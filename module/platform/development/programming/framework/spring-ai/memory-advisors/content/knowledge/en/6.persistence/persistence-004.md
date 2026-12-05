@@ -1,50 +1,50 @@
-# saveAll thay thế toàn bộ thông điệp của một hội thoại
+# saveAll Replaces All Messages of a Conversation
 
-> **Chương:** Kho lưu trữ  
+> **Chapter:** Persistence  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Trọng tâm:** Hiểu và thực hành hợp đồng `ChatMemoryRepository.saveAll` trong Spring AI, phân biệt ghi đè toàn bộ với thêm thông điệp, và bảo vệ tính nhất quán khi nhiều yêu cầu cùng thao tác với bộ nhớ.
+> **Focus:** Understand and practice the `ChatMemoryRepository.saveAll` contract in Spring AI, distinguish full replacement from appending messages, and protect consistency when multiple requests interact with memory concurrently.
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chính xác ý nghĩa của `saveAll(String conversationId, List<Message> messages)`: **thay toàn bộ tập thông điệp đang lưu cho một mã hội thoại** bằng danh sách mới.
-2. Phân biệt `ChatMemoryRepository.saveAll`, `ChatMemory.add`, `findByConversationId` và `deleteByConversationId`.
-3. Viết ví dụ Java cho thấy tin nhắn cũ bị thay thế, thứ tự của tin nhắn mới được bảo toàn và hội thoại khác không bị ảnh hưởng.
-4. Hiểu vì sao `MessageWindowChatMemory` có thể sử dụng `saveAll` để ghi lại cửa sổ hội thoại sau khi tính toán nội dung cần giữ.
-5. Nhận diện tình huống **lost update** khi hai luồng đọc rồi cùng ghi đè một cuộc hội thoại.
-6. Thiết kế quyền truy cập, lưu trữ bền vững, giới hạn chi phí và kiểm thử phù hợp trước khi dùng thao tác thay thế dữ liệu trong hệ thống thật.
+1. Explain accurately what `saveAll(String conversationId, List<Message> messages)` means: **replacing the entire set of stored messages for a conversation ID** with a new list.
+2. Distinguish `ChatMemoryRepository.saveAll`, `ChatMemory.add`, `findByConversationId`, and `deleteByConversationId`.
+3. Write a Java example demonstrating that old messages are replaced, the ordering of new messages is preserved, and other conversations remain unaffected.
+4. Understand why `MessageWindowChatMemory` can use `saveAll` to persist the conversation window after computing which content to retain.
+5. Identify the **lost update** scenario when two threads read and then concurrently overwrite the same conversation.
+6. Design appropriate access control, durable storage, cost limits, and testing before using full-replacement operations in a production system.
 
-> **Lưu ý phiên bản:** Bài này trình bày API `ChatMemoryRepository` thuộc Spring AI 1.x/2.x vì đó là chủ đề của module. Tài liệu Spring AI ghi nhận `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` cùng các repository liên quan đã **deprecated từ 2.1.0**, dự kiến loại bỏ ở 3.0.0, để chuyển sang **Session Memory**. Khi bắt đầu ứng dụng mới hoặc nâng phiên bản, kiểm tra phiên bản và tài liệu migration trước khi chọn API.
+> **Version note:** This lesson presents the `ChatMemoryRepository` API from Spring AI 1.x/2.x because that is the module's topic. Spring AI documentation notes that `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and related repositories were **deprecated in 2.1.0**, slated for removal in 3.0.0, in favor of **Session Memory**. When starting a new application or upgrading versions, check your version and the migration guide before choosing an API.
 
-## 2. Bối cảnh: lớp lưu trữ nằm ở đâu?
+## 2. Context: Where Does the Storage Layer Sit?
 
-Spring AI thường tách trách nhiệm quản lý ngữ cảnh hội thoại thành những lớp:
+Spring AI typically separates conversational context management responsibilities into distinct layers:
 
-| Lớp | Trách nhiệm | Ví dụ |
+| Layer | Responsibility | Example |
 | --- | --- | --- |
-| **ChatClient** | Tạo yêu cầu và gọi mô hình, có thể thông qua Advisor. | `chatClient.prompt().user(...).call()` |
-| **Memory Advisor** | Lấy ngữ cảnh trước lời gọi, cập nhật bộ nhớ theo vòng đời ChatClient. | `MessageChatMemoryAdvisor` |
-| **ChatMemory** | Quản lý bộ nhớ theo mã hội thoại và chính sách chọn/giữ message. | `MessageWindowChatMemory` |
-| **ChatMemoryRepository** | Lưu và tìm tập message thuộc từng mã hội thoại. | `InMemoryChatMemoryRepository`, `JdbcChatMemoryRepository` |
-| **Nguồn lưu trữ** | Chứa dữ liệu ở RAM, cơ sở dữ liệu hoặc backend khác. | RAM, JDBC, Redis và các backend được hỗ trợ |
+| **ChatClient** | Builds requests and invokes the model, optionally via Advisors. | `chatClient.prompt().user(...).call()` |
+| **Memory Advisor** | Retrieves context before the call and updates memory across the `ChatClient` lifecycle. | `MessageChatMemoryAdvisor` |
+| **ChatMemory** | Manages memory per conversation ID and message selection/retention policy. | `MessageWindowChatMemory` |
+| **ChatMemoryRepository** | Stores and retrieves message sets belonging to each conversation ID. | `InMemoryChatMemoryRepository`, `JdbcChatMemoryRepository` |
+| **Storage Backend** | Holds data in RAM, a database, or another backend. | RAM, JDBC, Redis, and supported backends |
 
-Sơ đồ đơn giản:
+Simple diagram:
 
 ~~~mermaid
 flowchart TB
-    App["Ứng dụng / ChatClient"] --> Advisor["Memory Advisor"]
+    App["Application / ChatClient"] --> Advisor["Memory Advisor"]
     Advisor --> Mem["ChatMemory"]
     Mem --> Repo["ChatMemoryRepository"]
-    Repo --> Store["RAM / cơ sở dữ liệu"]
-    Mem --> Note["Chính sách cửa sổ / chọn thông điệp"]
+    Repo --> Store["RAM / Database"]
+    Mem --> Note["Window policy / message selection"]
 ~~~
 
-Đối với một bộ nhớ theo cửa sổ, ứng dụng có thể gọi `ChatMemory.add` để “thêm hai tin mới”, nhưng phía trong `ChatMemory` có thể **đọc toàn bộ phần bộ nhớ đang giữ, tính danh sách mới và gọi repository.saveAll để thay thế danh sách cũ**. Đó là lý do `saveAll` có tên giống một lệnh lưu nhiều bản ghi, nhưng ý nghĩa phải được hiểu theo **hợp đồng của ChatMemoryRepository**, không suy từ tên.
+For a windowed memory, the application may call `ChatMemory.add` to "add two new messages", yet internally `ChatMemory` may **read the entire retained memory, compute the new list, and call `repository.saveAll` to replace the old list**. That is why `saveAll` looks like a batch-insert command by name, yet its meaning must be understood via **the `ChatMemoryRepository` contract**, not guessed from its name.
 
-## 3. Hợp đồng của ChatMemoryRepository
+## 3. The Contract of ChatMemoryRepository
 
-Trong API này, interface thuộc package `org.springframework.ai.chat.memory`. Những phương thức chính có dạng:
+In this API, the interface belongs to package `org.springframework.ai.chat.memory`. Its primary methods have the following form:
 
 ~~~java
 public interface ChatMemoryRepository {
@@ -59,89 +59,89 @@ public interface ChatMemoryRepository {
 }
 ~~~
 
-Đây là đoạn trình bày chữ ký để học; dùng interface do thư viện Spring AI cung cấp trong dự án, không tự khai báo lại với cùng tên.
+This snippet presents the signatures for learning; use the interface provided by the Spring AI library in your project rather than redeclaring it with the same name.
 
-### 3.1. Ý nghĩa của saveAll
+### 3.1. Meaning of saveAll
 
 ~~~java
 void saveAll(String conversationId, List<Message> messages);
 ~~~
 
-- **conversationId**: mã định danh cuộc hội thoại cần lưu.
-- **messages**: **danh sách đầy đủ mong muốn sau thao tác**, theo thứ tự sử dụng làm ngữ cảnh.
-- **Giá trị trả về**: `void`; phương thức không tự trả danh sách vừa lưu.
-- **Hậu điều kiện ở mức hợp đồng**: các message cũ của `conversationId` được **thay thế** bằng tập `messages` được chấp nhận bởi repository đó.
-- **Phạm vi**: nhắm vào **một** cuộc hội thoại xác định, không chủ định thay thế dữ liệu của các conversation ID khác.
+- **conversationId**: the identifier of the conversation to save.
+- **messages**: **the full desired list after the operation**, ordered as it will be used for context.
+- **Return value**: `void`; the method does not return the newly saved list.
+- **Contract-level postcondition**: old messages for `conversationId` are **replaced** with the `messages` set accepted by that repository.
+- **Scope**: targets **one** specific conversation and does not intend to alter data of other conversation IDs.
 
-Tài liệu Javadoc của Spring AI diễn đạt trực tiếp: `saveAll` **replaces all the existing messages** for the given conversation ID. Đây là khác biệt quyết định giữa `saveAll` và thao tác thêm lịch sử.
+Spring AI's Javadoc states directly: `saveAll` **replaces all the existing messages** for the given conversation ID. This is the decisive difference between `saveAll` and an append operation.
 
-### 3.2. Ví dụ trước và sau
+### 3.2. Before-and-After Example
 
-Giả sử repository đang chứa:
+Suppose the repository currently contains:
 
 ~~~text
 Conversation A:
-  [U1: "Tôi học Spring AI",
-   A1: "Bắt đầu với ChatClient",
-   U2: "Tiếp theo là gì?",
-   A2: "Ta tìm hiểu Advisor"]
+  [U1: "I am learning Spring AI",
+   A1: "Start with ChatClient",
+   U2: "What is next?",
+   A2: "Let's explore Advisors"]
 
 Conversation B:
-  [U1: "Tôi học PostgreSQL",
-   A1: "Ta bắt đầu từ SQL"]
+  [U1: "I am learning PostgreSQL",
+   A1: "Let's start with SQL"]
 ~~~
 
-Khi thực thi:
+When executing:
 
 ~~~java
 repository.saveAll(
     "A",
     List.of(
-        new UserMessage("Tôi chỉ cần phần ChatMemory"),
-        new AssistantMessage("Ta bắt đầu từ ChatMemoryRepository")
+        new UserMessage("I only need the ChatMemory section"),
+        new AssistantMessage("Let's start from ChatMemoryRepository")
     )
 );
 ~~~
 
-Trạng thái mong đợi:
+Expected state:
 
 ~~~text
 Conversation A:
-  [U3: "Tôi chỉ cần phần ChatMemory",
-   A3: "Ta bắt đầu từ ChatMemoryRepository"]
+  [U3: "I only need the ChatMemory section",
+   A3: "Let's start from ChatMemoryRepository"]
 
 Conversation B:
-  [U1: "Tôi học PostgreSQL",
-   A1: "Ta bắt đầu từ SQL"]
+  [U1: "I am learning PostgreSQL",
+   A1: "Let's start with SQL"]
 ~~~
 
-**U1, A1, U2, A2 của A không còn trong tập message của A mà repository cung cấp**. Chúng không được tự động nối tiếp vào cuối danh sách mới. Dữ liệu B không thay đổi do thao tác nhắm vào A.
+**A's U1, A1, U2, and A2 are no longer in A's message set returned by the repository.** They are not automatically appended before or after the new list. B's data is unchanged because the operation targets A.
 
-| Thao tác | Dữ liệu A trước | Dữ liệu A sau |
+| Operation | A's Data Before | A's Data After |
 | --- | --- | --- |
 | `saveAll("A", [U3, A3])` | `[U1, A1, U2, A2]` | `[U3, A3]` |
-| Gọi lại cùng `saveAll("A", [U3, A3])` | `[U3, A3]` | `[U3, A3]` |
+| Calling the same `saveAll("A", [U3, A3])` again | `[U3, A3]` | `[U3, A3]` |
 | `saveAll("A", [U4])` | `[U3, A3]` | `[U4]` |
-| `deleteByConversationId("A")` | `[U4]` | Không còn lịch sử A |
+| `deleteByConversationId("A")` | `[U4]` | No history left for A |
 
-Gọi lặp với **cùng một snapshot** thường mang lại cùng trạng thái nội dung cho hội thoại; nhưng điều đó không phải bảo đảm tính nguyên tử với yêu cầu đồng thời, không bảo đảm metadata phụ trợ như timestamp luôn bất biến, và cũng không tự tạo cơ chế chống retry ở mức nghiệp vụ.
+Repeating a call with **the exact same snapshot** generally produces the same message state for the conversation; however, that does not guarantee atomicity under concurrent requests, does not guarantee auxiliary metadata such as timestamps remain immutable, and does not constitute a business-level retry deduplication mechanism.
 
-### 3.3. saveAll khác add và delete như thế nào?
+### 3.3. How Does saveAll Differ from add and delete?
 
-| API | Tầng | Ý nghĩa |
+| API | Layer | Meaning |
 | --- | --- | --- |
-| `repository.saveAll(id, messages)` | **ChatMemoryRepository** | **Thay thế** toàn bộ danh sách message đang lưu cho `id`. |
-| `repository.findByConversationId(id)` | **ChatMemoryRepository** | Đọc danh sách message đang lưu của `id`. |
-| `repository.deleteByConversationId(id)` | **ChatMemoryRepository** | Xóa cuộc hội thoại thuộc `id` ở tầng repository. |
-| `memory.add(id, messages)` | **ChatMemory** | Thêm message mới **theo chính sách bộ nhớ**; triển khai có thể thực hiện read–process–saveAll. |
-| `memory.get(id)` | **ChatMemory** | Lấy message mà chính sách bộ nhớ trả về. |
-| `memory.clear(id)` | **ChatMemory** | Xóa bộ nhớ theo mã hội thoại. |
+| `repository.saveAll(id, messages)` | **ChatMemoryRepository** | **Replaces** the entire stored message list for `id`. |
+| `repository.findByConversationId(id)` | **ChatMemoryRepository** | Reads the stored message list for `id`. |
+| `repository.deleteByConversationId(id)` | **ChatMemoryRepository** | Deletes the conversation belonging to `id` at the repository layer. |
+| `memory.add(id, messages)` | **ChatMemory** | Adds new messages **according to the memory policy**; implementations may perform read–process–saveAll. |
+| `memory.get(id)` | **ChatMemory** | Retrieves messages returned by the memory policy. |
+| `memory.clear(id)` | **ChatMemory** | Clears memory for the conversation ID. |
 
-**Không có phương thức `repository.add(...)` phổ quát trong hợp đồng ChatMemoryRepository kể trên.** Nếu mục tiêu là duy trì bộ nhớ cho một lượt chat, dùng `ChatMemory.add` hoặc Memory Advisor thường rõ nghĩa hơn. Dùng `saveAll` trực tiếp khi cần chủ động thay thế snapshot có kiểm soát, ví dụ phục hồi hoặc chuẩn hóa một trạng thái bộ nhớ cụ thể.
+**There is no universal `repository.add(...)` method in the `ChatMemoryRepository` contract shown above.** If your goal is to maintain memory for a chat turn, using `ChatMemory.add` or a Memory Advisor is much clearer. Use `saveAll` directly when you intentionally need controlled snapshot replacement, such as restoring or normalizing a specific memory state.
 
-## 4. Thực hành 1: ghi snapshot A, thay thế A, giữ nguyên B
+## 4. Hands-On 1: Write Snapshot A, Replace A, Preserve B
 
-Ví dụ sau sử dụng `InMemoryChatMemoryRepository`, cho phép quan sát hành vi mà **không cần gọi LLM**, không yêu cầu API key hoặc database.
+The following example uses `InMemoryChatMemoryRepository`, letting you observe behavior **without calling an LLM** and requiring no API key or database.
 
 ~~~java
 import java.util.List;
@@ -161,22 +161,22 @@ public class SaveAllReplacementDemo {
         String alice = "student-alice-01";
         String bob = "student-bob-01";
 
-        // Snapshot đầu tiên của hai cuộc hội thoại.
+        // Initial snapshots for the two conversations.
         repository.saveAll(alice, List.of(
-                new UserMessage("Tôi học Java 21"),
-                new AssistantMessage("Ta sẽ dùng Java 21")
+                new UserMessage("I am learning Java 21"),
+                new AssistantMessage("We will use Java 21")
         ));
 
         repository.saveAll(bob, List.of(
-                new UserMessage("Tôi học Python"),
-                new AssistantMessage("Ta sẽ dùng Python")
+                new UserMessage("I am learning Python"),
+                new AssistantMessage("We will use Python")
         ));
 
-        // Cập nhật A bằng snapshot hoàn toàn mới:
-        // đây là REPLACE, không phải APPEND.
+        // Update A with a completely new snapshot:
+        // this is a REPLACE, not an APPEND.
         repository.saveAll(alice, List.of(
-                new UserMessage("Tôi chuyển sang Kotlin"),
-                new AssistantMessage("Ta sẽ dùng Kotlin")
+                new UserMessage("I am switching to Kotlin"),
+                new AssistantMessage("We will use Kotlin")
         ));
 
         List<Message> aliceMessages =
@@ -198,79 +198,79 @@ public class SaveAllReplacementDemo {
 }
 ~~~
 
-Kết quả kỳ vọng về nội dung:
+Expected content output:
 
 ~~~text
 Alice: 2
-USER: Tôi chuyển sang Kotlin
-ASSISTANT: Ta sẽ dùng Kotlin
+USER: I am switching to Kotlin
+ASSISTANT: We will use Kotlin
 Bob: 2
 ~~~
 
-Tùy kiểu biểu diễn `MessageType`, phần nhãn có thể được in khác đôi chút, nhưng **Alice không còn các message “Java 21”** trong kết quả `findByConversationId(alice)`. Danh sách của Bob vẫn có hai message ban đầu.
+Depending on how `MessageType` is formatted, the label may print slightly differently, yet **Alice no longer has the "Java 21" messages** in `findByConversationId(alice)`. Bob's list still holds its two original messages.
 
-Điều cần tự quan sát khi chạy ví dụ:
+Things to observe when running the example:
 
-1. Danh sách mới thay thế toàn bộ danh sách cũ của A, **kể cả khi số message mới nhỏ hơn**.
-2. Thứ tự message được đọc cần phù hợp thứ tự đã lưu; không tự đảo câu hỏi và câu trả lời.
-3. Hai conversation ID là hai phạm vi dữ liệu độc lập khi triển khai repository đúng hợp đồng.
-4. Không có lệnh nào tương tác với `ChatModel`; đây thuần túy là hoạt động lưu trữ.
+1. The new list replaces all of A's old list, **even when the new list has fewer messages**.
+2. The order of read messages must match the saved order; questions and answers must not get flipped.
+3. Two conversation IDs are two independent data scopes when the repository fulfills the contract.
+4. No call interacts with `ChatModel`; this is purely a storage operation.
 
-### 4.1. Vì sao phải truyền danh sách đầy đủ?
+### 4.1. Why Must You Pass the Full List?
 
-Một lỗi phổ biến:
+A common mistake:
 
 ~~~java
-// SAI nếu bạn muốn giữ lại lịch sử cũ:
+// WRONG if you want to keep previous history:
 repository.saveAll(
         conversationId,
-        List.of(new UserMessage("Tin nhắn mới")));
+        List.of(new UserMessage("New message")));
 ~~~
 
-Tập dữ liệu sau lời gọi chỉ gồm tin nhắn mới (theo hành vi thay thế của repository). Lịch sử đã có trước đó bị thay thế.
+After the call, the dataset contains only the new message (due to the repository's replacement behavior). Previous history has been replaced.
 
-Nếu bạn thực sự muốn tạo snapshot mới bằng lịch sử cũ cộng thêm một message, phải **xây dựng danh sách đầy đủ** trước khi gọi:
+If you truly want to create a new snapshot consisting of old history plus one message, you must **build the full list** before calling:
 
 ~~~java
 List<Message> snapshot =
         new ArrayList<>(
                 repository.findByConversationId(conversationId));
 
-snapshot.add(new UserMessage("Tin nhắn mới"));
+snapshot.add(new UserMessage("New message"));
 
 repository.saveAll(conversationId, snapshot);
 ~~~
 
-Mã trên minh họa ý nghĩa của `saveAll`; cần thêm `import java.util.ArrayList;`. **Đừng dùng trực tiếp mẫu read–append–saveAll này như giải pháp đồng thời cho sản phẩm**: hai yêu cầu có thể đọc cùng snapshot cũ rồi thay thế lẫn nhau, gây mất message.
+The snippet above illustrates what `saveAll` means; you will need `import java.util.ArrayList;`. **Do not use this read–append–saveAll pattern directly as a production concurrency solution**: two requests can read the same old snapshot and overwrite each other, losing messages.
 
-Nếu mục tiêu là thêm thông điệp theo chính sách bộ nhớ, dùng `ChatMemory.add`. Nếu mục tiêu là **giữ toàn bộ lịch sử pháp lý hoặc lịch sử thao tác bất biến**, nên thiết kế một kho append-only độc lập để lưu sự kiện, vì cửa sổ bộ nhớ có thể chủ động loại bỏ message cũ.
+If the goal is to add messages according to a memory policy, use `ChatMemory.add`. If the goal is to **keep a complete legal or immutable audit history**, design a separate append-only store for events, since windowed memory actively drops older messages.
 
-## 5. Vì sao MessageWindowChatMemory gọi saveAll?
+## 5. Why Does MessageWindowChatMemory Call saveAll?
 
-Hãy xem vòng đời logic của `MessageWindowChatMemory.add(id, newMessages)`:
+Consider the logical lifecycle of `MessageWindowChatMemory.add(id, newMessages)`:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng / Memory Advisor
+    participant App as Application / Memory Advisor
     participant Mem as MessageWindowChatMemory
     participant Repo as ChatMemoryRepository
 
     App->>Mem: add(conversationId, newMessages)
     Mem->>Repo: findByConversationId(conversationId)
     Repo-->>Mem: oldMessages
-    Note over Mem: Kết hợp lịch sử cũ + thông điệp mới
-    Note over Mem: Áp dụng cửa sổ và chính sách loại bỏ
+    Note over Mem: Combine old history + new messages
+    Note over Mem: Apply window and eviction policy
     Mem->>Repo: saveAll(conversationId, processedMessages)
-    Repo-->>Mem: Đã lưu snapshot mới
-    Mem-->>App: Hoàn tất
+    Repo-->>Mem: New snapshot saved
+    Mem-->>App: Done
 ~~~
 
-Bước `process` quan trọng. `MessageWindowChatMemory` cần tính toán cả danh sách phải được giữ sau khi thêm thông điệp mới, có thể loại bỏ message cũ. Sau đó nó **ghi đè** bằng `saveAll` để repository phản ánh đúng cửa sổ đã tính.
+The `process` step is crucial. `MessageWindowChatMemory` must compute the full list to retain after adding the new messages, potentially evicting older ones. It then **overwrites** via `saveAll` so the repository reflects the exact computed window.
 
-Có thể hình dung bằng mã giả:
+You can picture this in pseudocode:
 
 ~~~java
-// MÃ GIẢ minh họa luồng xử lý, không phải mã nguồn đầy đủ:
+// PSEUDOCODE illustrating the flow, not actual full source code:
 List<Message> oldMessages =
         repository.findByConversationId(conversationId);
 
@@ -280,46 +280,46 @@ List<Message> newSnapshot =
 repository.saveAll(conversationId, newSnapshot);
 ~~~
 
-`applyWindowPolicy` ở đây là **tên minh họa**, không phải API public cần gọi.
+`applyWindowPolicy` here is an **illustrative name**, not a public API to call.
 
-### 5.1. Ví dụ cửa sổ
+### 5.1. Window Example
 
-Giả sử có ba lượt trao đổi, mỗi lượt gồm một `UserMessage` và một `AssistantMessage`:
-
-~~~text
-Cửa sổ trước khi thêm:
-  U1: "Tôi học Java"
-  A1: "Tốt, ta bắt đầu"
-  U2: "Memory là gì?"
-  A2: "Memory giữ ngữ cảnh"
-
-Lượt mới:
-  U3: "Repository dùng để làm gì?"
-  A3: "Nó lưu trữ message"
-~~~
-
-Nếu chính sách chọn **4 message gần nhất** và các message tạo thành lượt hoàn chỉnh, snapshot sau xử lý có thể là:
+Suppose there are three exchanges, each containing one `UserMessage` and one `AssistantMessage`:
 
 ~~~text
-  U2: "Memory là gì?"
-  A2: "Memory giữ ngữ cảnh"
-  U3: "Repository dùng để làm gì?"
-  A3: "Nó lưu trữ message"
+Window before adding:
+  U1: "I am learning Java"
+  A1: "Great, let's begin"
+  U2: "What is Memory?"
+  A2: "Memory holds context"
+
+New turn:
+  U3: "What is Repository used for?"
+  A3: "It stores messages"
 ~~~
 
-`saveAll` lưu đúng snapshot này, khiến U1/A1 không còn thuộc phần ngữ cảnh được `MessageWindowChatMemory` giữ.
+If the policy keeps **the 4 most recent messages** and the messages form complete turns, the resulting snapshot can be:
 
-**Chi tiết theo phiên bản:** Spring AI có quy tắc giữ `SystemMessage` và tránh cắt ngang lượt hội thoại khi áp dụng cửa sổ ở các phiên bản mới. Vì vậy, `maxMessages(4)` không có nghĩa **luôn** lưu chính xác hai lượt gần nhất trong mọi cuộc hội thoại phức tạp; tool call, message hệ thống và ranh giới lượt có thể khiến số lượng thực tế khác. Bài này minh họa trường hợp đơn giản để hiểu quan hệ giữa chính sách cửa sổ và ghi đè snapshot.
+~~~text
+  U2: "What is Memory?"
+  A2: "Memory holds context"
+  U3: "What is Repository used for?"
+  A3: "It stores messages"
+~~~
 
-### 5.2. saveAll không thay bộ lọc cửa sổ
+`saveAll` stores this exact snapshot, removing U1/A1 from the context retained by `MessageWindowChatMemory`.
 
-`ChatMemoryRepository` chịu trách nhiệm lưu snapshot được chuyển vào; nó không mặc nhiên là nơi quyết định nên giữ bao nhiêu message hoặc có phải tóm tắt nội dung hay không.
+**Version-specific details:** Spring AI has rules in newer versions to preserve `SystemMessage` and avoid splitting conversation turns mid-turn when applying the window. Therefore, `maxMessages(4)` does not mean **always** storing exactly the last two turns in every complex conversation; tool calls, system messages, and turn boundaries can change the actual count. This lesson illustrates the simple case to clarify the relationship between window policy and snapshot replacement.
 
-Thay đổi `maxMessages`, chính sách loại bỏ hay bộ lọc lịch sử thuộc trách nhiệm của lớp `ChatMemory` hoặc logic ứng dụng. Thay `InMemoryChatMemoryRepository` bằng JDBC chỉ đổi **cơ chế lưu trữ**, không tự làm tăng cửa sổ hoặc giữ toàn bộ hội thoại mãi mãi.
+### 5.2. saveAll Does Not Replace the Window Filter
 
-## 6. Thực hành 2: dùng ChatMemory.add và quan sát repository
+`ChatMemoryRepository` is responsible for storing the snapshot passed to it; it is not inherently the component deciding how many messages to keep or whether to summarize content.
 
-Ví dụ tiếp theo cho thấy lời gọi `add` có thể dẫn đến việc thay thế snapshot trong repository mà ứng dụng không trực tiếp gọi `saveAll`.
+Changing `maxMessages`, eviction policies, or history filters belongs to the `ChatMemory` layer or application logic. Replacing `InMemoryChatMemoryRepository` with JDBC only changes the **storage mechanism**; it does not automatically enlarge the window or retain the entire conversation forever.
+
+## 6. Hands-On 2: Using ChatMemory.add and Observing the Repository
+
+The next example shows how calling `add` can result in replacing the snapshot in the repository without the application calling `saveAll` directly.
 
 ~~~java
 import java.util.List;
@@ -346,18 +346,18 @@ public class MemoryWindowDemo {
         String id = "student-01";
 
         memory.add(id, List.of(
-                new UserMessage("Tôi học Java"),
-                new AssistantMessage("Ta dùng Java")
+                new UserMessage("I am learning Java"),
+                new AssistantMessage("We are using Java")
         ));
 
         memory.add(id, List.of(
-                new UserMessage("Tôi muốn học Spring AI"),
-                new AssistantMessage("Ta bắt đầu từ ChatClient")
+                new UserMessage("I want to learn Spring AI"),
+                new AssistantMessage("Let's start from ChatClient")
         ));
 
         memory.add(id, List.of(
-                new UserMessage("Tiếp theo là Memory?"),
-                new AssistantMessage("Đúng, hãy học ChatMemory")
+                new UserMessage("Is Memory next?"),
+                new AssistantMessage("Yes, let's learn ChatMemory")
         ));
 
         List<Message> current =
@@ -370,70 +370,70 @@ public class MemoryWindowDemo {
 }
 ~~~
 
-Với các lượt đơn giản và cửa sổ 4 message, ví dụ có thể giữ bốn message của hai lượt sau, loại bỏ lượt “Tôi học Java”. `ChatMemory.get(id)` cũng có thể dùng để xem phần bộ nhớ đang được quản lý.
+With simple turns and a 4-message window, the example retains the four messages from the latter two turns, dropping the "I am learning Java" turn. `ChatMemory.get(id)` can also be used to inspect the managed memory portion.
 
-**Phân biệt vai trò:**
+**Distinguishing roles:**
 
-- `memory.add(id, ...)` thể hiện ý định **thêm message mới vào bộ nhớ**. Nó chịu trách nhiệm chính sách cửa sổ.
-- `repository.saveAll(id, snapshot)` thể hiện ý định **thay toàn bộ snapshot đã lưu**. Nó thực thi hợp đồng ở lớp lưu trữ.
+- `memory.add(id, ...)` expresses the intent to **add new messages to memory**. It is responsible for the window policy.
+- `repository.saveAll(id, snapshot)` expresses the intent to **replace the entire stored snapshot**. It enforces the storage-layer contract.
 
-Không nên gọi trực tiếp `saveAll` chỉ để “thêm một câu chat” nếu bạn đã dùng một `ChatMemory` hoặc Memory Advisor quản lý cùng hội thoại.
+Do not call `saveAll` directly just to "append a chat message" if you are already using a `ChatMemory` or Memory Advisor to manage that conversation.
 
-## 7. Danh sách rỗng và xóa hội thoại
+## 7. Empty Lists and Deleting Conversations
 
-Một câu hỏi hay gặp: 
+A frequent question: 
 
 ~~~java
 repository.saveAll(conversationId, List.of());
 ~~~
 
-Theo ý nghĩa thay thế, đây là một **snapshot không có message**. Nhưng thao tác ghi danh sách rỗng **không đồng nghĩa về mọi mặt** với:
+Under replacement semantics, this is an **empty message snapshot**. However, writing an empty list is **not equivalent in all respects** to:
 
 ~~~java
 repository.deleteByConversationId(conversationId);
 ~~~
 
-Khác biệt có thể nằm ở việc repository còn giữ một bản ghi/khóa hội thoại rỗng, kết quả của `findConversationIds()`, metadata, sự kiện audit hoặc cách xử lý transaction. Vì vậy:
+Differences may lie in whether the repository still keeps an empty conversation key/record, the output of `findConversationIds()`, metadata, audit events, or transaction handling. Therefore:
 
-- Muốn thay nội dung của một hội thoại bằng một snapshot rỗng: xem hành vi của triển khai `saveAll` cụ thể trước khi dùng.
-- Muốn **xóa cuộc hội thoại** ở tầng repository: sử dụng `deleteByConversationId`.
-- Muốn xóa qua abstraction `ChatMemory`: dùng `memory.clear(conversationId)`; với `MessageWindowChatMemory`, hành vi này ủy quyền việc xóa sang repository.
-- Muốn xóa dữ liệu người dùng theo chính sách quyền riêng tư: cần xử lý thêm bản sao lưu, log, chỉ mục Vector Store, lịch sử nghiệp vụ và các hệ thống ngoài repository nếu chúng có lưu dữ liệu liên quan.
+- If you want to replace a conversation's content with an empty snapshot: check the behavior of the specific `saveAll` implementation before using it.
+- If you want to **delete a conversation** at the repository layer: use `deleteByConversationId`.
+- If you want to delete through the `ChatMemory` abstraction: use `memory.clear(conversationId)`; with `MessageWindowChatMemory`, this delegates deletion to the repository.
+- If you want to erase user data under a privacy policy: also handle backups, logs, Vector Store indexes, business history, and systems outside the repository if they hold related data.
 
-Đừng thử nghiệm xóa trên dữ liệu thật. Trong môi trường bài học, nên sử dụng dữ liệu giả và repository in-memory.
+Never test deletion on real data. In lesson environments, use mock data and an in-memory repository.
 
-## 8. Lưu trữ bền vững: các repository có cùng hợp đồng nhưng khác thực thi
+## 8. Persistent Storage: Repositories Share a Contract but Differ in Execution
 
-Về mặt API, `saveAll` có cùng ý nghĩa thay thế. Về chi tiết thực hiện, từng repository có thể khác nhau.
+At the API level, `saveAll` carries the same replacement meaning. In implementation details, repositories can vary.
 
-| Backend | Đặc điểm cần hiểu | Lưu ý khi dùng saveAll |
+| Backend | Characteristics to Understand | Notes When Using saveAll |
 | --- | --- | --- |
-| **InMemoryChatMemoryRepository** | Lưu trong bộ nhớ của tiến trình, thuận tiện cho demo. | Dữ liệu mất khi restart; không đại diện cho transaction đa tiến trình. |
-| **JdbcChatMemoryRepository** | Lưu message trong cơ sở dữ liệu quan hệ; có thứ tự message theo cột lưu trữ. | Cần schema/migration phù hợp; xem transaction, metadata, các kiểu message được hỗ trợ. |
-| **Redis/Mongo/Neo4j/Cassandra** khi phiên bản và starter hỗ trợ | Đặc tính lưu trữ, thời hạn sống và chỉ mục khác nhau. | Xác minh giới hạn và cách triển khai replacement, loại message, atomicity, TTL, nhất quán. |
-| **Repository tự triển khai** | Do ứng dụng tự quyết định cách lưu/truy xuất. | Bắt buộc duy trì hợp đồng thay thế, cách ly theo ID và thử nghiệm đồng thời. |
+| **InMemoryChatMemoryRepository** | Stored in process memory; convenient for demos. | Data is lost on restart; does not represent cross-process transactions. |
+| **JdbcChatMemoryRepository** | Stores messages in a relational database; preserves message order via storage columns. | Requires proper schema/migrations; check transactions, metadata, and supported message types. |
+| **Redis/Mongo/Neo4j/Cassandra** when supported by version and starter | Different storage traits, TTL, and indexing. | Verify limits and how replacement, message types, atomicity, TTL, and consistency are implemented. |
+| **Custom repository** | Application defines how storage/retrieval works. | Must uphold the replacement contract, ID isolation, and concurrency testing. |
 
-Ví dụ khi dùng JDBC: thao tác cập nhật có thể yêu cầu xóa các bản ghi cũ của ID rồi ghi các bản ghi mới theo thứ tự. **Không suy ra rằng mọi hệ quản trị và cấu hình đều có transaction bảo đảm nguyên tử chỉ từ chữ ký `void saveAll(...)`.** Phải kiểm tra triển khai và cấu hình giao dịch thực tế.
+For example, with JDBC: an update may need to delete old records for that ID and insert new records in order. **Do not deduce that every DBMS and configuration provides atomic transactional guarantees just from the `void saveAll(...)` signature.** Inspect the actual implementation and transaction configuration.
 
-Một số repository/phiên bản của Spring AI có **giới hạn với message chứa tool calls** hoặc `ToolResponseMessage`, có thể lọc chúng khi lưu. Nếu sản phẩm cần lịch sử chính xác của vòng gọi công cụ, hãy kiểm tra tài liệu của backend và cân nhắc Session Memory. Không nên giả định `saveAll` ghi được mọi loại `Message` theo cùng một cách trên mọi repository.
+Some Spring AI repositories/versions have **limitations with messages containing tool calls** or `ToolResponseMessage` and may filter them out on save. If your product requires exact tool-call loop history, check backend documentation and consider Session Memory. Do not assume `saveAll` stores every `Message` subtype identically across all repositories.
 
-### 8.1. Điểm lưu ý về timestamp và thứ tự
+### 8.1. Notes on Timestamps and Ordering
 
-Với `JdbcChatMemoryRepository` trong các phiên bản Spring AI 2.x, tài liệu nêu cơ chế giữ thứ tự oldest-to-newest bằng `sequence_id` và metadata timestamp cho từng message. Các hệ lưu trữ khác có thể dùng cơ chế tương đương nhưng không nhất thiết giống nhau.
+For `JdbcChatMemoryRepository` in Spring AI 2.x releases, documentation describes preserving oldest-to-newest order via `sequence_id` and timestamp metadata per message. Other stores may use comparable mechanisms, though not necessarily identical ones.
 
-Để tái tạo ngữ cảnh đúng, **thứ tự message phải được giữ**, đặc biệt khi có nhiều lời gọi user/assistant hoặc tool. Nếu ứng dụng dựng snapshot mới, hãy tránh biến danh sách đã được sắp thứ tự thành một tập không bảo đảm thứ tự, và kiểm tra metadata quan trọng có được bảo toàn trong quá trình ghi/đọc hay không.
+To reconstruct context accurately, **message order must be preserved**, especially across multiple user/assistant or tool calls. When constructing a new snapshot, avoid turning an ordered list into an unordered collection, and verify that critical metadata survives write/read round-trips.
 
-## 9. Tính nhất quán: saveAll dễ gây mất cập nhật khi có hai yêu cầu song song
+## 9. Consistency: saveAll Is Prone to Lost Updates Under Parallel Requests
 
-Đây là rủi ro quan trọng của thao tác thay thế snapshot.
+This is a major risk of snapshot replacement operations.
 
-Giả sử repository đang lưu:
+Suppose the repository currently stores:
 
 ~~~text
 T0: [U1, A1]
 ~~~
 
-Hai request độc lập cùng thao tác trên ID `lesson-17`:
+Two independent requests operate simultaneously on ID `lesson-17`:
 
 ~~~mermaid
 sequenceDiagram
@@ -445,44 +445,44 @@ sequenceDiagram
     Repo-->>X: [U1, A1]
     Y->>Repo: findByConversationId(id)
     Repo-->>Y: [U1, A1]
-    Note over X: Tạo [U1, A1, U2, A2]
-    Note over Y: Tạo [U1, A1, U3, A3]
+    Note over X: Builds [U1, A1, U2, A2]
+    Note over Y: Builds [U1, A1, U3, A3]
     X->>Repo: saveAll(id, [U1, A1, U2, A2])
     Y->>Repo: saveAll(id, [U1, A1, U3, A3])
-    Note over Repo: Trạng thái cuối: [U1, A1, U3, A3]
-    Note over Repo: U2/A2 bị mất khỏi snapshot hiện tại
+    Note over Repo: Final state: [U1, A1, U3, A3]
+    Note over Repo: U2/A2 is lost from the current snapshot
 ~~~
 
-Đây là tình huống **lost update**: lần save thứ hai thay thế snapshot của lần save thứ nhất vì nó được tính từ bản đọc cũ.
+This is a **lost update**: the second save overwrites the first save's snapshot because it was computed from a stale read.
 
-**Dù một repository dùng cấu trúc dữ liệu an toàn giữa các thread, điều đó không chứng minh toàn bộ chuỗi đọc → xử lý → ghi là nguyên tử.** Tương tự, một DB transaction chỉ bao từng câu lệnh chưa tự giải quyết xung đột giữa hai snapshot đã được tính từ cùng một phiên bản cũ.
+**Even if a repository uses a thread-safe data structure, that does not make the entire read → process → write sequence atomic.** Likewise, a DB transaction wrapping individual statements alone does not resolve conflicts between two snapshots computed from the same stale version.
 
-### 9.1. Một số chiến lược
+### 9.1. Some Mitigation Strategies
 
-1. **Tuần tự hóa theo conversation ID:** mọi lượt của cùng hội thoại được đưa vào một hàng đợi/lock logic; các hội thoại khác vẫn có thể xử lý song song. Trong hệ nhiều instance cần một cơ chế phối hợp trên phạm vi hệ thống, không chỉ `synchronized` của một JVM.
-2. **Optimistic locking / versioning:** lưu số phiên bản của snapshot, chỉ chấp nhận ghi khi version hiện tại bằng version đã đọc; nếu xung đột, đọc lại và xác định cách gộp hoặc thử lại. `ChatMemoryRepository.saveAll` thông thường **không có tham số version**; muốn làm vậy cần lớp lưu trữ/logic riêng.
-3. **Giao dịch và kiểm soát khóa ở database:** dùng khả năng transaction/lock phù hợp với schema và trường hợp triển khai.
-4. **Event log append-only làm nguồn chuẩn:** ghi từng lượt dưới dạng sự kiện có ID duy nhất; phần ChatMemory là cửa sổ suy ra từ log. Cách này hỗ trợ truy vết, tái tạo và chống ghi trùng khi retry.
+1. **Serialize per conversation ID:** route all turns of the same conversation through a logical queue or lock; other conversations can still run in parallel. Multi-instance systems need distributed coordination, not just a single-JVM `synchronized` block.
+2. **Optimistic locking / versioning:** store a snapshot version number and accept writes only when the current version matches the read version; on conflict, re-read and decide how to merge or retry. Standard `ChatMemoryRepository.saveAll` **has no version parameter**; this requires a custom storage layer/logic.
+3. **Database transactions and lock control:** use transaction/locking capabilities suited to your schema and deployment.
+4. **Append-only event log as source of truth:** record each turn as an event with a unique ID; `ChatMemory` acts as a derived window over the log. This aids auditing, replay, and deduplication on retries.
 
-Đối với dịch vụ chỉ xử lý một hội thoại tuần tự, `saveAll` đơn giản có thể đủ. Đối với ứng dụng nhiều người dùng có khả năng gửi câu hỏi liên tiếp hoặc retry tự động, cần quyết định rõ chiến lược trước khi dựa vào trạng thái cuối.
+For a service handling single conversations sequentially, plain `saveAll` may suffice. For multi-user applications where consecutive messages or automatic retries can overlap, choose a concurrency strategy explicitly before relying on final state.
 
-### 9.2. Retry, duplicate và các thao tác nhạy cảm
+### 9.2. Retries, Duplicates, and Sensitive Operations
 
-`saveAll` với cùng danh sách có tính “ghi trạng thái mong muốn” nên thuận tiện cho việc lặp lại cùng snapshot. Tuy nhiên, nếu một tiến trình khác ghi message mới giữa hai lần thử, việc retry snapshot cũ vẫn có thể **ghi đè dữ liệu mới**. Hãy gắn idempotency key và phiên bản dữ liệu khi workflow có retry quan trọng.
+Calling `saveAll` with the same list has "write desired state" semantics, which helps when repeating the exact same snapshot. However, if another process wrote new messages between attempts, retrying a stale snapshot can still **overwrite newer data**. Attach idempotency keys and data versions whenever workflows rely on critical retries.
 
-Với thao tác phục hồi, xóa, compact hoặc thay snapshot hàng loạt, nên kiểm tra:
+For bulk restore, delete, compaction, or snapshot replacement operations, verify:
 
-- Conversation ID đúng và thuộc tenant/người dùng được phép.
-- Snapshot mới đã được dựng đủ, đúng thứ tự và hợp lệ.
-- Có chính sách backup/khôi phục khi dữ liệu có giá trị.
-- Có khóa hoặc điều kiện version để tránh ghi chồng các lượt đang hoạt động.
-- Có quan sát lỗi mà không làm lộ nội dung người dùng.
+- The conversation ID is valid and belongs to an authorized tenant/user.
+- The new snapshot is complete, properly ordered, and valid.
+- A backup/recovery policy exists for valuable data.
+- Locking or version checks prevent overwriting active turns.
+- Error observability does not expose user content.
 
-## 10. saveAll trong ChatClient và Memory Advisor
+## 10. saveAll in ChatClient and Memory Advisor
 
-Khi dùng `MessageChatMemoryAdvisor`, ứng dụng thường **không cần tự gọi `saveAll`**. Advisor đọc lịch sử qua `ChatMemory` và cập nhật bộ nhớ theo quá trình gọi ChatClient. Nếu `ChatMemory` là `MessageWindowChatMemory`, luồng `add` bên dưới có thể kết thúc bằng `repository.saveAll`.
+When using `MessageChatMemoryAdvisor`, the application typically **does not call `saveAll` directly**. The Advisor reads history via `ChatMemory` and updates memory during the `ChatClient` call. If `ChatMemory` is `MessageWindowChatMemory`, the underlying `add` flow can finish by calling `repository.saveAll`.
 
-Ví dụ cấu hình một ChatClient cho Spring Boot (đã có ChatModel được cấu hình):
+Example `ChatClient` configuration for Spring Boot (assuming a configured `ChatModel`):
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -522,7 +522,7 @@ public class AssistantMemoryConfig {
 }
 ~~~
 
-Gọi với conversation ID nhất quán:
+Call with a consistent conversation ID:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -537,8 +537,8 @@ public class CourseAssistant {
     }
 
     public String ask(String conversationId, String question) {
-        // Thực tế: phải kiểm tra người dùng có quyền
-        // với conversationId trước khi gọi ChatClient.
+        // In production: verify the user is authorized
+        // for conversationId before calling ChatClient.
         return chatClient.prompt()
                 .user(question)
                 .advisors(spec -> spec.param(
@@ -550,68 +550,68 @@ public class CourseAssistant {
 }
 ~~~
 
-**Không tự động gọi `repository.saveAll` lần nữa sau mỗi `chatClient.call()` nếu Memory Advisor đã quản lý bộ nhớ**. Việc đó có thể ghi đè snapshot mới bằng một danh sách cũ hoặc trùng quy trình ghi.
+**Do not automatically call `repository.saveAll` again after every `chatClient.call()` if a Memory Advisor is already managing memory.** Doing so can overwrite the new snapshot with a stale list or duplicate the write workflow.
 
-Khi xử lý `stream()`, phản hồi có thể kết thúc bình thường, lỗi hoặc bị hủy. Thời điểm Advisor lưu message phụ thuộc triển khai/phiên bản; không được giả định bộ nhớ luôn có nội dung hoàn chỉnh nếu người dùng ngắt luồng giữa chừng. Điều này đặc biệt cần quan tâm nếu có cơ chế saveAll/retry ở tầng lưu trữ.
+When using `stream()`, the response can complete normally, fail, or be cancelled. When the Advisor saves messages depends on the implementation/version; never assume memory always contains complete content if the user cancels the stream mid-way. This is especially important if you have custom `saveAll`/retry logic at the storage layer.
 
-## 11. Bộ nhớ hội thoại, lịch sử đầy đủ và Vector Store
+## 11. Conversational Memory, Full History, and Vector Store
 
-Ba khái niệm sau phục vụ các nhu cầu khác nhau:
+The following three concepts serve different needs:
 
-| Nhu cầu | Cách tổ chức thường phù hợp |
+| Need | Typically Appropriate Organization |
 | --- | --- |
-| Giữ một phần hội thoại gần đây để mô hình hiểu ngữ cảnh | `ChatMemory` có cửa sổ, kết hợp Memory Advisor và repository. |
-| Bảo toàn tất cả lượt trao đổi để audit, lịch sử giao diện hoặc khôi phục | Một hệ lưu lịch sử đầy đủ, tách khỏi chính sách eviction của ChatMemory. |
-| Nhắc lại các chi tiết liên quan trong lịch sử dài bằng nghĩa gần đúng | Vector Store/embedding và bộ lọc truy xuất phù hợp. |
+| Keep a recent portion of conversation for model context | Windowed `ChatMemory`, paired with a Memory Advisor and repository. |
+| Preserve all exchanges for auditing, UI history, or recovery | A full history store, separated from `ChatMemory` eviction policies. |
+| Recall relevant details in long histories by semantic similarity | `VectorStore`/embeddings and appropriate retrieval filters. |
 
-`repository.saveAll` **chỉ thay thế các message trong repository đang thao tác**. Nó không tự động làm mới embedding, xóa các vector tương ứng, sửa lịch sử nghiệp vụ độc lập hay đồng bộ bộ nhớ cache của các hệ khác.
+`repository.saveAll` **only replaces messages in the target repository**. It does not automatically refresh embeddings, delete corresponding vectors, update independent business history, or synchronize caches in other systems.
 
-Ví dụ, người học ban đầu chọn Java 17 rồi sau đó chọn Java 21. Sau khi cửa sổ ChatMemory bị thay bằng snapshot mới, dữ liệu “Java 17” có thể **vẫn còn trong Vector Store** nếu trước đó đã lập chỉ mục và không có chính sách cập nhật/xóa. Khi truy xuất, có thể xuất hiện thông tin mâu thuẫn. Thiết kế cần có thời điểm cập nhật, trạng thái phiên bản, lọc quyền, ưu tiên thông tin mới và quy trình đồng bộ khi xóa.
+For example, a learner initially chooses Java 17 and later chooses Java 21. After the `ChatMemory` window is replaced with the new snapshot, "Java 17" data may **still remain in the Vector Store** if it was previously indexed and no update/delete policy exists. Upon retrieval, conflicting information may appear. The design must address update timing, version status, permission filtering, recency priority, and deletion synchronization.
 
-Về chi phí, bản thân `saveAll` không sinh token đầu ra từ LLM, nhưng có chi phí ghi lưu trữ, chuyển/serialize danh sách và có thể ghi lại nhiều message mỗi lần. Token và độ trễ mô hình phát sinh khi lịch sử hoặc tài liệu truy xuất được đưa vào prompt. Cửa sổ giới hạn **số message** không trực tiếp giới hạn **số token**.
+Regarding cost, `saveAll` itself generates no LLM output tokens, yet incurs storage write, serialization, and potentially rewriting multiple messages per call. Token and model latency costs arise when history or retrieved documents are injected into the prompt. A window limiting **message count** does not directly limit **token count**.
 
-## 12. Bảo mật, quyền riêng tư và kiểm soát dữ liệu
+## 12. Security, Privacy, and Data Control
 
-Thay thế toàn bộ hội thoại là thao tác mạnh. Cần xử lý như một phép ghi nhạy cảm:
+Replacing an entire conversation is a powerful operation. Treat it as a sensitive write:
 
-### 12.1. Xác thực và phân quyền theo conversation ID
+### 12.1. Authentication and Authorization by Conversation ID
 
-Không nhận trực tiếp một ID từ trình duyệt rồi gọi:
+Never accept an ID directly from a browser and call:
 
 ~~~java
 repository.saveAll(userProvidedConversationId, messages);
 ~~~
 
-nếu chưa kiểm tra người dùng có quyền sửa cuộc hội thoại đó.
+without first verifying that the user is authorized to modify that conversation.
 
-Dòng chảy an toàn hơn:
+A safer flow:
 
 ~~~mermaid
 flowchart TD
-    Req["Yêu cầu thay đổi bộ nhớ"] --> Auth["Xác thực user / tenant"]
-    Auth --> Owner{"Có quyền sửa hội thoại?"}
-    Owner -->|Không| Reject["Từ chối, không gọi saveAll"]
-    Owner -->|Có| Validate["Kiểm tra conversation ID + snapshot"]
-    Validate --> Version["Kiểm tra phiên bản / thứ tự ghi nếu cần"]
+    Req["Memory modification request"] --> Auth["Authenticate user / tenant"]
+    Auth --> Owner{"Authorized to edit conversation?"}
+    Owner -->|No| Reject["Reject, do not call saveAll"]
+    Owner -->|Yes| Validate["Validate conversation ID + snapshot"]
+    Validate --> Version["Check version / write order if needed"]
     Version --> Save["repository.saveAll(verifiedId, messages)"]
-    Save --> Read["Kiểm tra trạng thái / ghi metric phù hợp"]
+    Save --> Read["Verify state / emit appropriate metrics"]
 ~~~
 
-Mã hội thoại duy nhất hoặc khó đoán là cần thiết nhưng **không thay cho phân quyền**. Trong môi trường nhiều tenant, repository thông thường chỉ có `conversationId`, nên ứng dụng phải xác nhận ánh xạ ID ↔ user/tenant bằng nguồn dữ liệu có thẩm quyền.
+Unique or hard-to-guess conversation IDs are necessary, yet **do not replace authorization**. In multi-tenant environments, standard repositories only hold `conversationId`, so the application must verify the ID ↔ user/tenant mapping against an authoritative data source.
 
-### 12.2. Tính toàn vẹn và giới hạn dữ liệu
+### 12.2. Data Integrity and Limits
 
-Trước khi thay snapshot:
+Before replacing a snapshot:
 
-- Kiểm tra `conversationId` hợp lệ, không null/rỗng và thuộc phạm vi cho phép.
-- Kiểm tra danh sách message và các phần tử, tránh null hoặc kiểu không được backend hỗ trợ.
-- Bảo toàn thứ tự, vai trò `SYSTEM`/`USER`/`ASSISTANT`/`TOOL` tương ứng với nghiệp vụ.
-- Áp dụng giới hạn kích thước, retention và giới hạn token ở tầng đưa dữ liệu vào prompt.
-- Xác định riêng cách đối xử với system message hoặc tool data; không để dữ liệu từ người dùng được tự nâng thành chỉ thị hệ thống.
+- Validate that `conversationId` is non-null/non-empty and within allowed scope.
+- Validate the message list and elements, avoiding nulls or types unsupported by the backend.
+- Preserve order and `SYSTEM`/`USER`/`ASSISTANT`/`TOOL` roles as required by business logic.
+- Enforce size limits, retention, and token budgets at the prompt-assembly layer.
+- Define explicit rules for handling system messages or tool data; never let user-supplied content elevate itself into system instructions.
 
-### 12.3. Không log nguyên văn lịch sử
+### 12.3. Do Not Log Verbatim History
 
-Nội dung trong `List<Message>` có thể chứa tên, thông tin học tập, thông tin nội bộ hoặc dữ liệu cá nhân. Khi cần quan sát, ưu tiên các metric như:
+Contents in `List<Message>` may include names, learning records, internal information, or personal data. When observability is needed, prefer metrics such as:
 
 ~~~text
 conversation_id_hash=...    replacement_message_count=12
@@ -619,11 +619,11 @@ repository=jdbc              duration_ms=18
 result=success               version=42
 ~~~
 
-Các giá trị chỉ là ví dụ về dạng log; phải tránh để hash/ID có thể trở thành con đường truy xuất dữ liệu vượt quyền. Không ghi toàn bộ prompt, token bí mật hoặc nội dung riêng tư vào log chỉ để chứng minh `saveAll` hoạt động.
+These values are only log-format examples; ensure hashes/IDs cannot become an unauthorized data lookup path. Never log full prompts, secret tokens, or private content just to prove `saveAll` ran.
 
-## 13. Kiểm thử hợp đồng thay thế bằng JUnit
+## 13. Testing Replacement Semantics with JUnit
 
-Một kiểm thử cấp đơn vị với repository in-memory có thể xác nhận ba điều cốt lõi: **thay toàn bộ**, **giữ thứ tự**, **không làm ảnh hưởng hội thoại khác**.
+A unit test with an in-memory repository can verify three core properties: **full replacement**, **order preservation**, and **isolation of other conversations**.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -646,18 +646,18 @@ class ChatMemoryRepositorySaveAllTest {
 
         repository.saveAll("alice", List.of(
                 new UserMessage("Java 17"),
-                new AssistantMessage("Đã nhớ Java 17"),
-                new UserMessage("Giải thích Advisor")
+                new AssistantMessage("Remembered Java 17"),
+                new UserMessage("Explain Advisor")
         ));
 
         repository.saveAll("bob", List.of(
                 new UserMessage("Python")
         ));
 
-        // Snapshot mới của Alice chỉ gồm hai message.
+        // Alice's new snapshot contains only two messages.
         repository.saveAll("alice", List.of(
                 new UserMessage("Java 21"),
-                new AssistantMessage("Đã nhớ Java 21")
+                new AssistantMessage("Remembered Java 21")
         ));
 
         List<Message> alice =
@@ -668,7 +668,7 @@ class ChatMemoryRepositorySaveAllTest {
 
         assertEquals(2, alice.size());
         assertEquals("Java 21", alice.get(0).getText());
-        assertEquals("Đã nhớ Java 21", alice.get(1).getText());
+        assertEquals("Remembered Java 21", alice.get(1).getText());
 
         assertEquals(1, bob.size());
         assertEquals("Python", bob.get(0).getText());
@@ -676,103 +676,103 @@ class ChatMemoryRepositorySaveAllTest {
 }
 ~~~
 
-Đây là **mã kiểm thử minh họa** cho API được trình bày. Không được coi kiểm thử một repository in-memory là bằng chứng về transaction, tương thích tool message hoặc tính bền vững của JDBC/Redis.
+This is **illustrative test code** for the API presented. Do not treat testing an in-memory repository as proof of transactions, tool-message compatibility, or durability in JDBC/Redis.
 
-Nếu xây dựng repository riêng hoặc triển khai production, cần bổ sung các loại kiểm thử:
+If building a custom repository or deploying to production, add tests covering:
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| Lưu hai snapshot liên tiếp cho cùng ID | Chỉ snapshot sau cùng được đọc về trong luồng tuần tự. |
-| Hai ID khác nhau | Không trộn message hoặc metadata giữa hai hội thoại. |
-| Danh sách rỗng và xóa | Hành vi của `saveAll(id, List.of())` và `deleteByConversationId(id)`, bao gồm `findConversationIds`. |
-| Khởi động lại | Repository bền vững có đọc lại dữ liệu đúng không? |
-| Tool/system message | Loại message và metadata có giữ đúng theo backend không? |
-| Hai yêu cầu đồng thời | Có lost update hoặc thứ tự không xác định không? |
-| Sự cố giữa chừng | Có snapshot dở dang hay rollback theo thiết kế không? |
-| Phân quyền tenant | Không thể thay nội dung của hội thoại không thuộc quyền truy cập. |
+| Save two consecutive snapshots for the same ID | Only the latest snapshot is read back in sequential execution. |
+| Two different IDs | No mixing of messages or metadata across conversations. |
+| Empty list and delete | Behavior of `saveAll(id, List.of())` and `deleteByConversationId(id)`, including `findConversationIds`. |
+| Application restart | Does the persistent repository read data back accurately? |
+| Tool/system messages | Are message types and metadata preserved by the backend? |
+| Two concurrent requests | Are there lost updates or non-deterministic ordering? |
+| Mid-operation failure | Are partial snapshots prevented or rolled back as designed? |
+| Tenant authorization | Cannot overwrite conversations outside allowed access scope. |
 
-Theo phạm vi **STEP 4**, bài này mới soạn nội dung và ví dụ. Việc biên dịch, chạy test trên dự án cụ thể và vòng QA học thuật được xử lý ở bước chuyên trách tiếp theo.
+Under the **STEP 4** scope, this lesson drafts the content and examples. Compiling, running tests in a specific project, and academic QA reviews are handled in the subsequent dedicated step.
 
-## 14. Sai lầm thường gặp
+## 14. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | How to Fix |
 | --- | --- | --- |
-| Mỗi lần gửi message mới thì mất hết lịch sử cũ | Gọi `saveAll(id, List.of(newMessage))` và tưởng nó append. | Dùng `ChatMemory.add` hoặc dựng snapshot đầy đủ một cách có kiểm soát. |
-| Sau khi tăng maxMessages vẫn không thấy các message đã bị loại | Cửa sổ trước đó đã ghi đè repository bằng snapshot rút gọn. | Thiết kế kho lịch sử dài hạn riêng nếu phải phục hồi dữ liệu cũ. |
-| Lượt hỏi–đáp biến mất khi nhắn đồng thời | Hai luồng cùng đọc snapshot cũ rồi `saveAll` đè nhau. | Tuần tự hóa theo conversation ID hoặc dùng version/transaction phù hợp. |
-| Không tìm được lịch sử sau restart | Dùng `InMemoryChatMemoryRepository`. | Chuyển sang repository bền vững, kiểm tra migration và schema. |
-| `saveAll` thành công nhưng thiếu tool messages | Backend/phiên bản lọc hoặc không hỗ trợ các loại message đó. | Kiểm tra hỗ trợ của repository và lựa chọn Session Memory khi phù hợp. |
-| Xóa `ChatMemory` nhưng thông tin cũ vẫn truy xuất qua Vector Store | Các kho dữ liệu độc lập chưa được đồng bộ. | Thiết kế xóa và cập nhật trên từng kho. |
-| Người dùng A có thể thay bộ nhớ B | Backend nhận ID từ client mà không kiểm tra quyền. | Phân quyền bằng user/tenant trước khi gọi repository. |
-| Thấy khác biệt giữa `saveAll(id, [])` và delete | Cách triển khai danh sách rỗng/khóa hội thoại khác nhau. | Dùng API xóa khi muốn xóa hội thoại; kiểm thử backend cụ thể. |
-| Token tăng dù cửa sổ giới hạn số message | Một message rất dài hoặc ngữ cảnh RAG được chèn thêm. | Giới hạn token thực tế và lọc/trích ngữ cảnh trước khi gọi mô hình. |
+| Every new message wipes out old history | Calling `saveAll(id, List.of(newMessage))` thinking it appends. | Use `ChatMemory.add` or construct the full snapshot carefully. |
+| Raising `maxMessages` still does not bring back evicted messages | The previous window already overwrote the repository with a shortened snapshot. | Design a separate long-term history store if older data must be recoverable. |
+| Q&A turns vanish under concurrent messaging | Two threads read the stale snapshot and `saveAll` overwrites one another. | Serialize by conversation ID or use appropriate versioning/transactions. |
+| No history found after restart | Using `InMemoryChatMemoryRepository`. | Switch to a persistent repository and check migrations and schema. |
+| `saveAll` succeeds but tool messages are missing | Backend/version filters out or does not support those message types. | Check repository support and consider Session Memory where appropriate. |
+| Clearing `ChatMemory` still leaves old info in Vector Store searches | Independent stores were not synchronized. | Implement coordinated deletion and updates across stores. |
+| User A can overwrite User B's memory | Backend accepts client-supplied ID without authorization. | Enforce user/tenant authorization before calling the repository. |
+| Differences between `saveAll(id, [])` and delete | Empty-list vs. conversation-key handling differs across implementations. | Use the delete API to delete conversations; test your specific backend. |
+| Token count grows despite a message-count window | One very long message or injected RAG context. | Enforce actual token budgets and filter/trim context before calling the model. |
 
-## 15. Bài thực hành: thay snapshot bộ nhớ có kiểm soát
+## 15. Practice Exercise: Controlled Memory Snapshot Replacement
 
-**Bối cảnh:** một trợ lý học Spring AI lưu ngữ cảnh của các buổi học. Người học A chuyển sang chương mới và muốn thay bộ nhớ hiện hành bằng hai message khởi tạo của chương. Người học B vẫn đang ở chương cũ.
+**Scenario:** a Spring AI study assistant stores session context. Learner A moves to a new chapter and wants to replace active memory with two starter messages for the new chapter. Learner B remains on the previous chapter.
 
-### Yêu cầu
+### Requirements
 
-1. Tạo `InMemoryChatMemoryRepository` và hai conversation ID riêng cho A, B.
-2. Dùng `saveAll` tạo ít nhất ba message cho A và hai message cho B; đọc bằng `findByConversationId`.
-3. Dùng `saveAll` thay A bằng đúng hai message của chương mới, rồi xác nhận toàn bộ message cũ của A không còn trong snapshot trả về, B không thay đổi.
-4. Gọi `saveAll` với cùng snapshot thêm lần nữa và quan sát dữ liệu nội dung; giải thích vì sao phép thay snapshot lặp vẫn có thể gây vấn đề nếu có luồng khác ghi xen giữa.
-5. Tạo `MessageWindowChatMemory` với cửa sổ nhỏ và thêm từng lượt bằng `memory.add`; so sánh việc **thêm theo chính sách** với **thay thế trực tiếp**.
-6. Giả lập hai yêu cầu cùng ID đọc một snapshot rồi lần lượt save hai snapshot khác nhau. Chỉ ra lịch sử đã bị mất và đề xuất một cách quản lý thứ tự.
-7. Nêu chính sách kiểm tra quyền của user/tenant trước khi thay dữ liệu; kiểm tra riêng trường hợp danh sách rỗng và xóa hội thoại trên backend đã chọn.
+1. Create an `InMemoryChatMemoryRepository` and two separate conversation IDs for A and B.
+2. Use `saveAll` to create at least three messages for A and two messages for B; read them via `findByConversationId`.
+3. Use `saveAll` to replace A with exactly two messages from the new chapter, then confirm all old messages of A are gone from the returned snapshot and B is unchanged.
+4. Call `saveAll` again with the same snapshot and inspect the content; explain why repeating snapshot replacement can still cause issues if another thread writes in between.
+5. Create a `MessageWindowChatMemory` with a small window and add turns via `memory.add`; compare **policy-based addition** with **direct replacement**.
+6. Simulate two requests on the same ID reading one snapshot and then sequentially saving two different snapshots. Identify which history was lost and propose an ordering strategy.
+7. State the user/tenant authorization policy prior to modifying data; verify separately how an empty list and conversation deletion behave on your chosen backend.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học đạt khi có thể giải thích và chứng minh bằng dữ liệu trả từ repository rằng:
+Learners pass when they can explain and demonstrate using repository return data that:
 
-- `saveAll` mang **ngữ nghĩa replace**, không phải append.
-- Một lệnh ghi chỉ nhắm vào conversation ID đã chỉ định.
-- `MessageWindowChatMemory` có thể dùng `saveAll` để ghi lại cửa sổ đã xử lý.
-- Thay snapshot không tự bảo đảm an toàn khi có hai luồng cùng đọc–ghi hoặc khi retry.
-- Lưu trữ bộ nhớ cho prompt phải được phân biệt với kho lịch sử đầy đủ, Vector Store và dữ liệu nghiệp vụ chuẩn.
+- `saveAll` carries **replace semantics**, not append.
+- A write operation targets only the specified conversation ID.
+- `MessageWindowChatMemory` can use `saveAll` to write back the processed window.
+- Snapshot replacement does not automatically guarantee safety under concurrent read-write flows or retries.
+- Prompt memory storage must be distinguished from full history archives, Vector Stores, and authoritative business records.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. `saveAll("A", [M3])` có giữ lại M1 và M2 cũ của A không?**
+**1. Does `saveAll("A", [M3])` preserve A's old M1 and M2?**
 
-Không. Trong hợp đồng `ChatMemoryRepository`, danh sách mới **thay thế** toàn bộ message cũ của A. Nếu muốn giữ M1/M2, chúng phải thuộc snapshot được lưu hoặc được quản lý bằng cơ chế thêm phù hợp.
+No. In the `ChatMemoryRepository` contract, the new list **replaces** all of A's previous messages. To retain M1/M2, they must be included in the saved snapshot or managed through an appropriate append mechanism.
 
-**2. Vì sao `ChatMemory.add` có thể làm repository chạy `saveAll`?**
+**2. Why can `ChatMemory.add` trigger `repository.saveAll`?**
 
-Vì một triển khai như `MessageWindowChatMemory` cần đọc lịch sử, bổ sung message mới, áp dụng chính sách cửa sổ và ghi lại **toàn bộ phần còn giữ**.
+Because an implementation like `MessageWindowChatMemory` needs to read history, add new messages, apply the window policy, and persist **the entire retained subset**.
 
-**3. Có thể dùng `saveAll` trực tiếp để append cho từng lượt chat không?**
+**3. Can `saveAll` be used directly to append each chat turn?**
 
-Không theo đúng nghĩa append. Phải có snapshot đầy đủ mới giữ được lịch sử, và cách read–modify–save dễ bị lost update khi có yêu cầu đồng thời. Khi dùng ChatMemory/Advisor, nên để lớp đó quản lý hành vi thêm.
+Not in the sense of an append. You need the full snapshot to keep history, and read-modify-save is vulnerable to lost updates under concurrent requests. When using `ChatMemory`/Advisor, let that layer manage additions.
 
-**4. `saveAll(id, List.of())` có luôn tương đương `deleteByConversationId(id)` không?**
+**4. Is `saveAll(id, List.of())` always equivalent to `deleteByConversationId(id)`?**
 
-Không nên giả định. Cần kiểm tra tác động lên khóa hội thoại, danh sách ID và metadata của repository cụ thể. Nếu mục tiêu là xóa hội thoại, ưu tiên API delete.
+Do not assume so. Check the impact on the conversation key, ID list, and metadata for the specific repository. If the goal is deleting a conversation, prefer the delete API.
 
-**5. Vì sao `maxMessages` không phải giới hạn token?**
+**5. Why is `maxMessages` not a token limit?**
 
-Vì message là đơn vị dữ liệu hội thoại, còn token phụ thuộc độ dài và cách mã hóa nội dung. Một message có thể tốn rất nhiều token.
+Because a message is a conversational unit, whereas tokens depend on length and content encoding. A single message can consume very many tokens.
 
-**6. Một thao tác `saveAll` an toàn với thread có bảo đảm hai lượt chat song song không mất dữ liệu không?**
+**6. Does a thread-safe `saveAll` operation guarantee two parallel chat turns will not lose data?**
 
-Không. Tính an toàn của **một phép ghi** khác với tính nguyên tử của **cả chuỗi đọc–xử lý–ghi**. Cần cơ chế tuần tự, version hoặc giao dịch tương ứng.
+No. Thread safety of **a single write** differs from atomicity of **the entire read–process–write sequence**. Serialization, versioning, or appropriate transactions are required.
 
-**7. `saveAll` có xóa lịch sử cùng nội dung đã lưu trong Vector Store không?**
+**7. Does `saveAll` delete matching history stored in a Vector Store?**
 
-Không. Vector Store và các kho lịch sử độc lập có vòng đời riêng, phải được đồng bộ theo chính sách của ứng dụng.
+No. A Vector Store and independent history stores have separate lifecycles and must be synchronized according to application policy.
 
-**8. Dùng Spring AI 2.1 trở lên có điều gì cần kiểm tra?**
+**8. What should be checked when using Spring AI 2.1 or newer?**
 
-API ChatMemory/ChatMemoryRepository đã deprecated từ 2.1.0, dự kiến loại bỏ ở 3.0.0. Cần xem Session Memory và tài liệu migration cho ứng dụng mới hoặc khi nâng cấp.
+The `ChatMemory`/`ChatMemoryRepository` APIs were deprecated in 2.1.0 and are slated for removal in 3.0.0. Review Session Memory and migration documentation for new apps or upgrades.
 
-## 17. Tóm tắt kiến thức
+## 17. Knowledge Summary
 
-`ChatMemoryRepository.saveAll(conversationId, messages)` nghĩa là **“hãy lưu danh sách message này làm trạng thái đầy đủ hiện tại của hội thoại được chỉ định”**. Nó là thao tác **thay thế snapshot** ở lớp lưu trữ, không phải thao tác thêm một hoặc nhiều tin nhắn vào cuối hội thoại.
+`ChatMemoryRepository.saveAll(conversationId, messages)` means **"save this message list as the current complete state of the specified conversation"**. It is a **snapshot replacement** operation at the storage layer, not an operation that appends one or more messages to the end of a conversation.
 
-Nhờ hợp đồng này, `MessageWindowChatMemory` có thể ghi lại một cửa sổ ngữ cảnh đã qua xử lý. Nhưng khi ứng dụng tự gọi `saveAll`, cần đặc biệt chú ý quyền truy cập conversation ID, loại và thứ tự message, tính bền vững, mất cập nhật khi ghi đồng thời, nội dung còn tồn tại trong các kho khác, và chi phí khi đưa ngữ cảnh vào mô hình.
+Thanks to this contract, `MessageWindowChatMemory` can save a processed context window. However, when the application calls `saveAll` directly, pay close attention to conversation ID authorization, message types and ordering, durability, lost updates under concurrent writes, lingering content in other stores, and the cost of injecting context into the model.
 
-**Nguồn tra cứu chính thức:**
+**Official References:**
 
-- [ChatMemoryRepository Javadoc — Spring AI 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): chữ ký và hợp đồng thay thế toàn bộ thông điệp.
-- [Chat Memory — Spring AI Reference](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): lớp bộ nhớ, repository, cửa sổ, Advisor, lưu trữ và hướng chuyển Session Memory.
-- [Upgrade Notes — Spring AI Reference](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi API và thông báo deprecated khi nâng phiên bản.
+- [ChatMemoryRepository Javadoc — Spring AI 2.0.1](https://docs.spring.io/spring-ai/docs/2.0.1/api/org/springframework/ai/chat/memory/ChatMemoryRepository.html): method signatures and full-message replacement contract.
+- [Chat Memory — Spring AI Reference](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): memory classes, repositories, windows, Advisors, persistence, and Session Memory migration guidance.
+- [Upgrade Notes — Spring AI Reference](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): API changes and deprecation notices across version upgrades.

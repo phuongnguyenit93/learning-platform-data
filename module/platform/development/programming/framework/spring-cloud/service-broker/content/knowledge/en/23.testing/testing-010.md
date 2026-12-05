@@ -1,83 +1,83 @@
-# Kiểm thử tích hợp kho dữ liệu và dịch vụ thật bằng Testcontainers khi phù hợp
+# Integration Testing Data Stores and Real Services with Testcontainers When Appropriate
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, broker phải phối hợp nhiều thành phần: HTTP API theo Open Service Broker API (OSB API), database lưu service instance và binding, queue/worker cho operation bất đồng bộ, secret store và provider adapter gọi dịch vụ hạ tầng. Unit test có thể xác minh logic của từng lớp, nhưng không đủ để phát hiện sai khác giữa database thật và database giả lập, lỗi migration, constraint không đúng, transaction race hoặc cách service thực sự khởi động.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the broker coordinates multiple components: the Open Service Broker API (OSB API) HTTP layer, databases storing service instances and bindings, queues/workers for asynchronous operations, secret stores, and provider adapters calling infrastructure services. Unit tests can verify individual layer logic, but they are insufficient to catch discrepancies between real and mocked databases, migration bugs, invalid constraints, transaction races, or how services actually start up.
 
-**Testcontainers** cho phép test tự khởi động các dependency thật trong container, sử dụng chúng trong lúc chạy test và dọn dẹp sau đó. Ví dụ, broker có thể chạy integration test với PostgreSQL thật thay vì H2, kiểm thử RabbitMQ bằng broker container, hoặc khởi động Redis để xác minh cache/locking. Điều này giúp kiểm tra behavior gần môi trường triển khai hơn mà không phải cài thủ công từng dịch vụ trên máy developer.
+**Testcontainers** lets tests spin up real dependencies inside containers, use them during test runs, and clean them up afterward. For example, a broker can run integration tests against real PostgreSQL instead of H2, test RabbitMQ with a broker container, or start Redis to verify caching/locking. This verifies behavior closer to deployment environments without requiring manual installation of every service on developer machines.
 
-Không phải dependency nào cũng nên chạy trong container ở mọi test. Với API cloud bên ngoài, provider có thể tính phí, cần credential hoặc tạo tài nguyên lâu dài; trong trường hợp đó, một HTTP stub có kiểm soát hoặc sandbox integration test riêng có thể phù hợp hơn. Mục tiêu là chọn đúng ranh giới cần kiểm chứng: dùng container cho dịch vụ có thể chạy cục bộ đáng tin cậy, mock/stub cho ranh giới bên ngoài cần tính xác định, và test sandbox có kiểm soát cho hành vi mà emulator không mô phỏng đầy đủ.
+Not every dependency should run inside a container for every test. For external cloud APIs, providers may charge fees, require credentials, or create long-lived resources; in such cases, a controlled HTTP stub or a dedicated sandbox integration test may fit better. The goal is choosing the right verification boundary: use containers for services that run reliably locally, mocks/stubs for external boundaries needing determinism, and controlled sandbox tests for behaviors emulators cannot fully mimic.
 
-## 1. Testcontainers giải quyết vấn đề gì?
+## 1. What Problem Does Testcontainers Solve?
 
-Integration test thường cần một hoặc nhiều dependency đang hoạt động. Nếu dùng database cài sẵn trên máy developer, kết quả phụ thuộc phiên bản, cấu hình, dữ liệu cũ và trạng thái môi trường. Nếu dùng database in-memory, test có thể không phản ánh đúng behavior của database production.
+Integration tests often require one or more running dependencies. Using a database pre-installed on a developer's machine ties results to local versions, configurations, stale data, and environment state. Using an in-memory database may fail to reflect production database behavior.
 
-Testcontainers giải quyết bằng cách quản lý vòng đời container trong test:
+Testcontainers solves this by managing container lifecycles inside tests:
 
-1. Test khai báo image và cấu hình service cần dùng.
-2. Test framework khởi động container trước khi test cần dependency chạy.
-3. Container mở port hoặc network alias cho test.
-4. Ứng dụng nhận endpoint, username, password và các property tương ứng.
-5. Test thực hiện request qua application thật.
-6. Sau khi test hoàn tất, container được dừng và tài nguyên được dọn dẹp.
+1. Tests declare the image and service configuration needed.
+2. The test framework starts the container before tests needing that dependency execute.
+3. The container exposes ports or network aliases to tests.
+4. The application receives endpoints, usernames, passwords, and corresponding properties.
+5. Tests issue requests through the real application.
+6. After tests finish, containers are stopped and resources cleaned up.
 
-Với service broker, cách này hữu ích để kiểm tra:
+For a service broker, this is useful for verifying:
 
-- Repository lưu instance, binding và operation trên database thật.
-- Flyway hoặc Liquibase migration chạy được trên đúng engine.
-- Unique constraint và transaction isolation ngăn tạo resource trùng.
-- Queue giao message và worker cập nhật operation state.
-- Redis lock hoặc cache hoạt động với cấu hình thật.
-- Provider adapter gọi một service có thể chạy trong container.
-- OSB HTTP request đi qua Spring application và persistence thật.
+- Repositories storing instances, bindings, and operations in a real database.
+- Flyway or Liquibase migrations executing on the exact production engine.
+- Unique constraints and transaction isolation preventing duplicate resources.
+- Queues delivering messages and workers updating operation states.
+- Redis locks or caches operating with real configuration.
+- Provider adapters calling a service capable of running inside a container.
+- OSB HTTP requests flowing through the real Spring application and persistence layer.
 
-Testcontainers không thay thế toàn bộ integration environment. Nó cung cấp dependency thật trong phạm vi test, còn việc kiểm tra ingress, TLS production, IAM cloud, quota tài khoản hoặc behavior riêng của managed provider có thể cần test ở môi trường khác.
+Testcontainers does not replace an entire integration environment. It supplies real dependencies within test scope, while verifying ingress, production TLS, cloud IAM, account quotas, or managed-provider-specific behavior may require separate environments.
 
-## 2. Chọn đúng ranh giới cần chạy thật
+## 2. Choosing the Right Boundary to Run Real Services
 
-Trước khi thêm container, hãy xác định test cần chứng minh điều gì. Không nên khởi động tất cả dependency cho mọi test vì sẽ làm suite chậm, khó debug và phụ thuộc Docker không cần thiết.
+Before adding a container, identify what the test must prove. Do not boot every dependency for every test, as that slows suites down, complicates debugging, and adds unnecessary Docker coupling.
 
-| Thành phần | Cách kiểm thử phù hợp | Lý do |
+| Component | Appropriate Test Strategy | Reason |
 |---|---|---|
-| PostgreSQL/MySQL broker store | Testcontainers với database thật | Kiểm tra SQL, migration, constraint, transaction |
-| Redis cache/lock | Redis container khi semantics Redis quan trọng | Kiểm tra TTL, atomic command và lock |
-| RabbitMQ/Kafka | Container tương ứng | Kiểm tra topology, serialization, redelivery |
-| HTTP provider API | WireMock hoặc stub server | Kịch bản lỗi có thể tái lập và xác định |
-| Provider có emulator đáng tin cậy | Emulator container nếu behavior cần thiết được hỗ trợ | Kiểm tra adapter mà không gọi cloud thật |
-| Managed cloud service | Sandbox integration test có kiểm soát | Chỉ môi trường thật mới xác nhận một số semantics |
-| Kubernetes API | Kind hoặc cluster test riêng khi cần | Kiểm tra RBAC, CRD, controller và resource lifecycle |
-| Secret manager | Fake/stub cho unit/integration cơ bản; sandbox riêng cho contract | Tránh tạo secret thật hoặc yêu cầu quyền rộng trong suite thường |
+| PostgreSQL/MySQL broker store | Testcontainers with real database | Verify SQL, migrations, constraints, transactions |
+| Redis cache/lock | Redis container when Redis semantics matter | Verify TTLs, atomic commands, and locks |
+| RabbitMQ/Kafka | Corresponding container | Verify topology, serialization, redelivery |
+| HTTP provider API | WireMock or stub server | Reproducible and deterministic failure scenarios |
+| Provider with reliable emulator | Emulator container if required behavior is supported | Test adapter without calling live cloud |
+| Managed cloud service | Controlled sandbox integration test | Only real environments verify certain semantics |
+| Kubernetes API | Kind or dedicated test cluster when needed | Verify RBAC, CRDs, controllers, and resource lifecycle |
+| Secret manager | Fake/stub for basic unit/integration; dedicated sandbox for contracts | Avoid creating real secrets or needing broad permissions in routine suites |
 
-Một broker có thể dùng PostgreSQL thật trong hầu hết integration tests, nhưng mock provider API để giả lập timeout, conflict và response lỗi. Một số test riêng sẽ chạy trên sandbox cloud để xác nhận API provider thực tế. Đây là sự phân chia hợp lý giữa tốc độ, độ tin cậy và chi phí.
+A broker might use real PostgreSQL in most integration tests while mocking provider APIs to simulate timeouts, conflicts, and error responses. A smaller set of dedicated tests runs against a cloud sandbox to confirm real provider APIs. This balances speed, reliability, and cost.
 
-## 3. Phân biệt unit, slice, integration và end-to-end test
+## 3. Distinguishing Unit, Slice, Integration, and End-to-End Tests
 
-Testcontainers thường phù hợp nhất với integration test, nhưng cần đặt nó trong chiến lược kiểm thử tổng thể.
+Testcontainers usually fits integration tests best, placed within an overall testing strategy.
 
-| Loại test | Phạm vi | Ví dụ trong service broker |
+| Test Type | Scope | Service Broker Example |
 |---|---|---|
-| Unit test | Một class hoặc domain component | Quota policy, state transition, fingerprint |
-| Spring slice test | Một phần Spring context | MVC controller, JSON serialization |
-| Integration test | Nhiều lớp cùng dependency thật | OSB endpoint + service + PostgreSQL |
-| Component test | Một component chạy như service độc lập | Broker app + PostgreSQL + RabbitMQ |
-| Provider contract test | Adapter đối chiếu contract provider | Request/response, retry, error mapping |
-| End-to-end test | Platform và nhiều hệ thống liên kết | Cloud Foundry/Kubernetes gọi broker và provider sandbox |
+| Unit test | Single class or domain component | Quota policy, state transitions, fingerprints |
+| Spring slice test | Portion of Spring context | MVC controllers, JSON serialization |
+| Integration test | Multiple layers with real dependencies | OSB endpoint + service + PostgreSQL |
+| Component test | Single component running as an independent service | Broker app + PostgreSQL + RabbitMQ |
+| Provider contract test | Adapter checked against provider contract | Request/response, retries, error mapping |
+| End-to-end test | Platform and multiple interconnected systems | Cloud Foundry/Kubernetes calling broker and provider sandbox |
 
-Không cần chạy container cho mọi unit test. Unit test nên nhanh, cô lập và không cần Docker. Integration test dùng Testcontainers để xác minh behavior của các thành phần thật. End-to-end test nên ít hơn, chạy ở pipeline hoặc môi trường phù hợp vì thường tốn thời gian và cần cấu hình nhiều hơn.
+Containers are unnecessary for every unit test. Unit tests should be fast, isolated, and Docker-free. Integration tests use Testcontainers to verify real dependency behavior. End-to-end tests should be fewer, running in appropriate pipelines or environments since they take longer and need heavier setup.
 
-## 4. Chuẩn bị dependency và môi trường Docker
+## 4. Preparing Dependencies and the Docker Environment
 
-Testcontainers cần runtime container tương thích, thường là Docker Engine hoặc Docker Desktop đang hoạt động. Trong CI, runner phải có quyền truy cập Docker daemon hoặc môi trường container runtime được hỗ trợ.
+Testcontainers requires a compatible container runtime, typically a running Docker Engine or Docker Desktop. In CI, runners must have access to a Docker daemon or supported container runtime environment.
 
-Các bước chuẩn bị:
+Preparation steps:
 
-1. Chọn phiên bản Testcontainers tương thích với JDK, JUnit và Spring Boot của dự án.
-2. Dùng dependency quản lý phiên bản thống nhất, chẳng hạn Testcontainers BOM.
-3. Thêm module JUnit Jupiter và module cho service cần chạy.
-4. Xác nhận Docker daemon sẵn sàng trước khi test.
-5. Chọn image version rõ ràng, tránh phụ thuộc tag trôi nổi trong pipeline quan trọng.
-6. Thiết lập timeout startup và wait strategy hợp lý.
-7. Đảm bảo CI có thể pull image hoặc dùng registry mirror đã cấu hình.
+1. Select a Testcontainers version compatible with your project's JDK, JUnit, and Spring Boot versions.
+2. Use unified dependency version management, such as the Testcontainers BOM.
+3. Add the JUnit Jupiter module and modules for the services to run.
+4. Confirm the Docker daemon is ready before running tests.
+5. Pin explicit image versions, avoiding floating tags in critical pipelines.
+6. Set reasonable startup timeouts and wait strategies.
+7. Ensure CI can pull images or uses a configured registry mirror.
 
-Ví dụ Gradle minh họa:
+Illustrative Gradle example:
 
 ~~~groovy
 dependencies {
@@ -87,15 +87,15 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven có thể khai báo BOM trong dependencyManagement và các module tương ứng trong test scope. Hãy dùng cùng một phiên bản Testcontainers cho core, JUnit integration và service module để tránh lỗi classpath.
+Maven projects can declare the BOM in `dependencyManagement` and corresponding modules in `test` scope. Use the exact same Testcontainers version across core, JUnit integration, and service modules to prevent classpath conflicts.
 
-Không cần thêm Testcontainers vào runtime scope của ứng dụng broker. Đây là dependency phục vụ test.
+Do not add Testcontainers to the broker application's runtime scope. It is a test-only dependency.
 
-## 5. Chạy PostgreSQL thật cho broker repository
+## 5. Running Real PostgreSQL for Broker Repositories
 
-Nếu production dùng PostgreSQL, integration test nên chạy PostgreSQL container thay vì giả định H2 tương đương. Hai database có thể khác nhau về kiểu dữ liệu, JSON operators, sequence, locking, constraint, collation và cú pháp SQL.
+If production runs PostgreSQL, integration tests should run a PostgreSQL container instead of assuming H2 is equivalent. The two engines differ in data types, JSON operators, sequences, locking, constraints, collations, and SQL syntax.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -127,51 +127,51 @@ class BrokerPostgresIntegrationTest {
 
     @Test
     void applicationStartsAgainstRealPostgres() {
-        // Thực hiện assertion qua repository hoặc HTTP endpoint.
+        // Perform assertions via repositories or HTTP endpoints.
     }
 }
 ~~~
 
-Ví dụ này minh họa cách wiring datasource. Hãy dùng image version được dự án chấp thuận; pipeline ổn định có thể pin version cụ thể hoặc digest để tránh image tag thay đổi ngoài ý muốn.
+This example demonstrates datasource wiring. Use image versions approved by the project; stable pipelines can pin exact versions or digests to prevent unexpected tag shifts.
 
-Test phải xác nhận ứng dụng thực sự kết nối container. Không để test vô tình dùng datasource local hoặc profile developer. Một cách là kiểm tra JDBC metadata trong test hoặc thực hiện một thao tác chỉ có trong engine production.
+Tests must verify the application actually connects to the container. Never allow tests to accidentally fall back to a local datasource or developer profile. One way is checking JDBC metadata in tests or executing an operation specific to the production engine.
 
-### 5.1. Dùng DynamicPropertySource hoặc ServiceConnection
+### 5.1. Using `DynamicPropertySource` or `ServiceConnection`
 
-Có hai cách thường gặp để đưa connection information vào Spring:
+There are two common ways to pass connection details into Spring:
 
-- **DynamicPropertySource:** đăng ký JDBC URL, username và password lấy từ container.
-- **ServiceConnection:** nếu phiên bản Spring Boot và Testcontainers tích hợp hỗ trợ, annotation có thể tự tạo connection details cho dependency tương ứng.
+- **`DynamicPropertySource`:** registers JDBC URL, username, and password retrieved from the container.
+- **`ServiceConnection`:** when supported by your Spring Boot and Testcontainers versions, the annotation can auto-generate connection details for matching dependencies.
 
-DynamicPropertySource có tính tường minh và phù hợp khi cấu hình tùy chỉnh. ServiceConnection giúp giảm boilerplate nhưng phụ thuộc phiên bản Spring Boot và module integration. Không giả định annotation này tồn tại trong mọi phiên bản dự án.
+`DynamicPropertySource` is explicit and suits custom configurations. `ServiceConnection` reduces boilerplate but depends on Spring Boot and integration module versions. Do not assume this annotation exists in every project version.
 
-### 5.2. Không dùng password production trong test
+### 5.2. Never Use Production Passwords in Tests
 
-Credentials container phải là test-only, không dùng lại secret môi trường thật. Testcontainers có thể sinh password ngẫu nhiên nếu test cần; nếu cấu hình cố định, chỉ dùng giá trị giả trong test. Không ghi secret provider hoặc vault thật vào log.
+Container credentials must be test-only, never reusing real environment secrets. Testcontainers can generate random passwords if needed; if hardcoded, use dummy test values only. Never log real provider or vault secrets.
 
-## 6. Kiểm tra database migration bằng engine thật
+## 6. Testing Database Migrations with the Real Engine
 
-Broker thường dùng Flyway hoặc Liquibase để tạo bảng service instance, binding, operation, outbox và quota. Migration có thể chạy trên H2 nhưng thất bại trên PostgreSQL do type, index, constraint hoặc SQL dialect.
+Brokers typically use Flyway or Liquibase to create service instance, binding, operation, outbox, and quota tables. Migrations can succeed on H2 yet fail on PostgreSQL due to types, indexes, constraints, or SQL dialects.
 
-Integration test nên khởi động container rỗng và để ứng dụng chạy migration như startup bình thường.
+Integration tests should start an empty container and let the application execute migrations just as during normal startup.
 
-Các assertion hữu ích:
+Useful assertions:
 
-- Tất cả migration hiện hành được áp dụng.
-- Schema history table có version mong đợi.
-- Primary key và unique constraint tồn tại.
-- Foreign key và index được tạo đúng.
-- JSON/JSONB, UUID, timestamp và numeric mapping hoạt động.
-- Migration từ schema version cũ sang mới giữ dữ liệu.
-- Migration lỗi khiến startup thất bại rõ ràng, không để schema ở trạng thái nửa chừng.
+- All current migrations are applied.
+- Schema history table shows the expected version.
+- Primary keys and unique constraints exist.
+- Foreign keys and indexes are created properly.
+- JSON/JSONB, UUID, timestamp, and numeric mappings work.
+- Migrating from an older schema version preserves existing data.
+- Broken migrations fail startup cleanly without leaving half-applied schemas.
 
-Không chỉ kiểm tra ứng dụng khởi động. Một test migration tốt cần tạo bản ghi đại diện, đọc lại và xác minh constraint bằng thao tác thật.
+Do not check only that the application starts. A thorough migration test inserts representative records, reads them back, and verifies constraints via real operations.
 
-## 7. Kiểm tra transaction và idempotency trên database thật
+## 7. Testing Transactions and Idempotency on a Real Database
 
-Idempotency của OSB phụ thuộc vào unique constraints và transaction. Test với database in-memory có thể không tái hiện đúng race condition hoặc isolation semantics production.
+OSB idempotency relies on unique constraints and transactions. In-memory database tests may not reproduce production race conditions or isolation semantics.
 
-Ví dụ, service broker dùng composite key cho instance:
+For example, a service broker using a composite key for instances:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -183,21 +183,21 @@ CREATE TABLE service_instance (
 );
 ~~~
 
-Integration test nên xác minh:
+Integration tests should verify:
 
-- Hai request cùng platformInstanceId và instanceId không tạo hai record.
-- Cùng ID nhưng fingerprint khác tạo conflict.
-- Binding key gồm platformInstanceId, instanceId và bindingId.
-- Worker retry không tăng quota hoặc reference count hai lần.
-- Optimistic locking phát hiện update trên version cũ.
-- Transaction rollback không để lại reservation một phần.
-- Outbox event được ghi cùng transaction với operation.
+- Two requests sharing `platformInstanceId` and `instanceId` do not create two records.
+- Same ID with a differing fingerprint raises a conflict.
+- Binding keys include `platformInstanceId`, `instanceId`, and `bindingId`.
+- Worker retries do not increment quotas or reference counts twice.
+- Optimistic locking detects updates against stale versions.
+- Transaction rollbacks leave no partial reservations behind.
+- Outbox events are written in the same transaction as operations.
 
-Test concurrency nên thực sự gửi hai request hoặc chạy hai transaction đồng thời. Không chỉ gọi cùng method tuần tự hai lần.
+Concurrency tests must genuinely send two requests or run two transactions simultaneously—never just call the same method sequentially twice.
 
-## 8. Kiểm thử cạnh tranh bằng hai request đồng thời
+## 8. Testing Contention with Two Concurrent Requests
 
-Ví dụ dưới đây minh họa cách đồng bộ hai thread trước khi gọi cùng một use case. Cách cụ thể có thể dùng ExecutorService, CountDownLatch hoặc test client gửi request song song.
+The example below illustrates synchronizing two threads before invoking the same use case. Implementations can use `ExecutorService`, `CountDownLatch`, or test clients sending parallel requests.
 
 ~~~java
 @Test
@@ -225,15 +225,15 @@ void concurrentProvisionCreatesOneInstance() throws Exception {
 }
 ~~~
 
-Đây là pseudocode cần bổ sung quản lý executor và cleanup trong test thực tế. Kết quả mong đợi là một resource reservation duy nhất; request thứ hai được phân loại thành retry cùng intent hoặc conflict theo fingerprint.
+This is pseudocode that needs executor management and cleanup in real tests. The expected outcome is a single resource reservation; the second request is classified as a same-intent retry or a fingerprint conflict.
 
-Để test thực sự có giá trị, hãy xác minh cả provider call count hoặc outbox event count, không chỉ số hàng database. Nếu database chỉ có một row nhưng provider adapter bị gọi hai lần, side effect vẫn có thể bị lặp.
+To make tests truly meaningful, assert provider call counts or outbox event counts too—not just database row counts. If the database has one row yet the provider adapter was invoked twice, side effects may still be duplicated.
 
-## 9. Chạy RabbitMQ hoặc Kafka container cho asynchronous operations
+## 9. Running RabbitMQ or Kafka Containers for Asynchronous Operations
 
-Nếu broker dùng queue để xử lý provision/update/deprovision, cần kiểm tra message topology, serialization, redelivery và worker behavior với broker thật.
+If the broker uses queues to process provision/update/deprovision, verify message topology, serialization, redelivery, and worker behavior against a real broker.
 
-Ví dụ RabbitMQ container:
+RabbitMQ container example:
 
 ~~~java
 @Testcontainers
@@ -254,78 +254,78 @@ class BrokerMessagingIntegrationTest {
 }
 ~~~
 
-Tên property cần khớp cấu hình Spring Boot của ứng dụng. Với Kafka, dùng module Kafka tương ứng và cấu hình bootstrap servers từ container.
+Property names must match the application's Spring Boot configuration. For Kafka, use the Kafka module and configure bootstrap servers from the container.
 
-Các test nên xác minh:
+Tests should verify:
 
-- Queue/exchange/topic được khai báo đúng.
-- Message chứa operation ID và resource namespace.
-- Worker nhận và deserialize event.
-- Message redelivery không tạo provider side effect lặp.
-- Ack chỉ diễn ra sau khi state đã commit.
-- Lỗi tạm thời được retry theo policy.
-- Poison message được đưa vào dead-letter path nếu thiết kế có hỗ trợ.
-- Restart worker không làm operation biến mất.
+- Queues/exchanges/topics are declared properly.
+- Messages include operation IDs and resource namespaces.
+- Workers consume and deserialize events.
+- Message redelivery creates no duplicate provider side effects.
+- Acknowledgments happen only after state commits.
+- Transient failures are retried per policy.
+- Poison messages route to dead-letter paths if designed to do so.
+- Worker restarts do not drop operations.
 
-Không dùng queue giả lập nếu mục tiêu test là xác minh routing, ack hoặc redelivery behavior của broker thật.
+Do not use a fake in-memory queue when the test objective is verifying routing, acknowledgments, or redelivery behavior of a real message broker.
 
-## 10. Kiểm tra Redis, lock và cache khi có ý nghĩa
+## 10. Testing Redis, Locks, and Caches When Meaningful
 
-Nếu broker dùng Redis cho distributed lock, cache hoặc idempotency token, container Redis có thể giúp kiểm tra semantics thực tế.
+If the broker uses Redis for distributed locks, caches, or idempotency tokens, a Redis container helps verify real semantics.
 
-Một số trường hợp:
+Cases include:
 
-- Lock có TTL và tự hết hạn khi worker chết.
-- Hai worker không cùng claim một operation.
-- Cache key có platformInstanceId và tenant scope.
-- Invalidation diễn ra sau update/deprovision.
-- Atomic command hoặc Lua script thực thi đúng.
-- Retry không tăng counter hoặc reference count hai lần.
+- Locks carry TTLs and expire when workers crash.
+- Two workers cannot claim the same operation simultaneously.
+- Cache keys include `platformInstanceId` and tenant scope.
+- Cache invalidation occurs after updates/deprovisions.
+- Atomic commands or Lua scripts execute accurately.
+- Retries do not increment counters or reference counts twice.
 
-Không nên test lock chỉ bằng cách gọi method tuần tự. Cần hai client/worker cùng tranh chấp key và xác minh chỉ một bên nhận quyền xử lý.
+Never test locks by calling methods sequentially. Two clients/workers must contend for the same key and verify only one wins processing rights.
 
-Nếu production dùng Redis cluster, sentinel hoặc managed Redis với cấu hình TLS/ACL đặc biệt, một Redis standalone container chỉ kiểm tra được phần semantics tương ứng. Những khác biệt về topology và authentication cần test riêng trong môi trường gần production.
+If production uses Redis Cluster, Sentinel, or managed Redis with special TLS/ACL settings, a standalone Redis container exercises only matching single-node semantics. Topology and authentication differences require separate tests in production-like environments.
 
-## 11. Kiểm thử provider adapter: container, stub hay sandbox?
+## 11. Testing Provider Adapters: Container, Stub, or Sandbox?
 
-Provider adapter là ranh giới giữa broker và hạ tầng. Chọn phương án theo loại provider:
+Provider adapters sit at the boundary between the broker and infrastructure. Choose the approach based on provider type:
 
-### 11.1. Provider có thể chạy trong container
+### 11.1. Providers That Can Run in Containers
 
-Nếu service thực tế là PostgreSQL, Redis hoặc RabbitMQ, broker có thể tạo resource riêng trong container rồi kiểm tra create, bind, revoke và delete thực sự.
+If the actual service is PostgreSQL, Redis, or RabbitMQ, the broker can provision dedicated resources inside a container and verify real create, bind, revoke, and delete flows.
 
-Ví dụ với PostgreSQL provider test, adapter có thể tạo database và role trên cùng container. Test xác minh user có thể kết nối, quyền đọc/ghi đúng và revoke khiến kết nối mới bị từ chối.
+For example, in a PostgreSQL provider test, the adapter creates databases and roles inside the container. Tests verify the user can connect, read/write permissions match, and revoking rejects new connections.
 
-### 11.2. Provider là HTTP API bên ngoài
+### 11.2. External HTTP API Providers
 
-Dùng WireMock hoặc HTTP stub để kiểm tra request method, path, headers, payload, timeout và mapping lỗi. Stub cho phép mô phỏng provider trả 429, 409, 500, timeout hoặc response malformed một cách xác định.
+Use WireMock or an HTTP stub to test request methods, paths, headers, payloads, timeouts, and error mapping. Stubs allow deterministic simulation of 429, 409, 500, timeouts, and malformed responses.
 
-Ví dụ stub HTTP không thay thế provider thật. Nó chỉ xác minh broker gửi đúng contract và xử lý response đúng. Khi cần xác nhận semantics thực tế, dùng sandbox provider có quota và cleanup rõ ràng.
+HTTP stubs do not replace real providers. They prove only that the broker sends the right contract and handles responses properly. When real semantics must be validated, use a provider sandbox with explicit quotas and cleanup.
 
-### 11.3. Provider emulator
+### 11.3. Provider Emulators
 
-Một emulator như LocalStack có thể hữu ích cho một số API AWS, nhưng không đảm bảo mô phỏng mọi behavior, IAM edge case, quota, consistency hoặc billing của cloud thật. Chỉ dùng emulator cho các chức năng đã được kiểm chứng là được hỗ trợ; bổ sung sandbox test cho behavior quan trọng mà emulator không bảo đảm.
+An emulator like LocalStack can help for certain AWS APIs, yet does not guarantee reproducing every behavior, IAM edge case, quota, consistency model, or billing rule of live clouds. Use emulators only for verified supported features; supplement with sandbox tests for critical behaviors emulators do not guarantee.
 
-Không gọi cloud production trong integration test mặc định. Test có thể tạo tài nguyên tính phí hoặc để lại resource nếu cleanup thất bại.
+Never call production clouds in default integration tests. Tests can incur charges or leave orphaned resources if cleanup fails.
 
-## 12. Kiểm thử OSB HTTP lifecycle end-to-end trong application
+## 12. Testing End-to-End OSB HTTP Lifecycles in the Application
 
-Một integration test có thể chạy Spring application thật, PostgreSQL container và provider adapter stub/containerized. Test gửi HTTP request theo OSB API qua server port thực tế hoặc MockMvc/WebTestClient theo cách test setup.
+An integration test can run the real Spring application, a PostgreSQL container, and a stubbed/containerized provider adapter. Tests send OSB API HTTP requests via a real server port or `MockMvc`/`WebTestClient` depending on test setup.
 
-Các luồng cần kiểm tra:
+Flows to check:
 
-| OSB endpoint | Hành vi cần xác minh |
+| OSB Endpoint | Behavior to Verify |
 |---|---|
-| GET catalog | Catalog và capability phản ánh implementation |
-| PUT service_instances | Reservation, provider create và state |
-| GET last_operation | Polling chỉ đọc operation state |
-| PATCH service_instances | Update parameters/plan theo policy |
-| PUT service_bindings | Tạo principal và trả credentials |
-| GET service_bindings | Retrieval nếu capability được công bố |
-| DELETE service_bindings | Revoke đúng principal |
-| DELETE service_instances | Deprovision đúng provider resource |
+| GET catalog | Catalog and capabilities reflect implementation |
+| PUT service_instances | Reservation, provider creation, and state |
+| GET last_operation | Polling reads operation state only |
+| PATCH service_instances | Parameter/plan updates per policy |
+| PUT service_bindings | Principal creation and credential return |
+| GET service_bindings | Retrieval if capability is advertised |
+| DELETE service_bindings | Exact principal revocation |
+| DELETE service_instances | Exact provider resource deprovisioning |
 
-Ví dụ HTTP request provision:
+Example HTTP provision request:
 
 ~~~http
 PUT /v2/service_instances/instance-42?accepts_incomplete=true
@@ -344,60 +344,60 @@ Authorization: Basic <test-credential>
 }
 ~~~
 
-Test nên xác minh status code, response body, database row, operation record, outbox event và provider call. Chỉ assert HTTP 202 là chưa đủ nếu operation không được lưu hoặc worker không thể tiếp tục.
+Tests should verify status codes, response bodies, database rows, operation records, outbox events, and provider calls. Asserting HTTP 202 alone is insufficient if operations fail to persist or workers cannot proceed.
 
-Nếu dùng Spring Cloud Open Service Broker, hãy dùng model/extension point đúng phiên bản dependency. Ví dụ HTTP ở trên mô tả contract OSB; không phải cam kết rằng mọi version thư viện có cùng method signature hoặc test utility.
+When using Spring Cloud Open Service Broker, use models/extension points matching your dependency version. The HTTP examples above describe the OSB contract; they do not imply every library version shares identical method signatures or test utilities.
 
-## 13. Testcontainers và Spring Boot context lifecycle
+## 13. Testcontainers and Spring Boot Context Lifecycle
 
-Spring TestContext có thể cache application context giữa các test class. Nếu container dừng sau khi một class hoàn tất nhưng context vẫn được cache, class tiếp theo có thể dùng connection trỏ tới container đã dừng.
+Spring TestContext can cache application contexts across test classes. If a container stops after one class finishes while the context remains cached, the next class may try using connections pointing to a stopped container.
 
-Cần chọn một chiến lược lifecycle rõ ràng:
+Choose an explicit lifecycle strategy:
 
-- Container static trong một test class khi context chỉ dùng trong class đó.
-- Singleton container dùng chung trong test suite khi Spring context được cache giữa nhiều class.
-- Dùng @DirtiesContext nếu cần đóng context cùng container theo ranh giới test.
-- Chia test suite theo dependency/lifecycle để không tái sử dụng context với endpoint đã hết hiệu lực.
+- Static container per test class when the context is scoped to that class alone.
+- Singleton container shared across the test suite when Spring contexts are cached across multiple classes.
+- `@DirtiesContext` when contexts must close alongside containers at test boundaries.
+- Partition test suites by dependency/lifecycle so contexts are never reused against defunct endpoints.
 
-Không trộn các chiến lược tùy tiện. Nếu dùng singleton container, phải bảo đảm shutdown được quản lý ở cuối suite và không có test chạy song song vô tình xóa dữ liệu của test khác.
+Do not mix strategies arbitrarily. If using singleton containers, ensure shutdown is managed at suite completion and parallel tests do not accidentally wipe another test's data.
 
-Với Spring Boot hỗ trợ ServiceConnection, connection details có thể được gắn vào context; nhưng vòng đời container vẫn phải tương thích với vòng đời context.
+With Spring Boot `ServiceConnection` support, connection details can bind to the context, yet container lifetimes must still align with context lifetimes.
 
-## 14. Cô lập dữ liệu giữa test
+## 14. Isolating Data Between Tests
 
-Một database container có thể được dùng cho nhiều test, nhưng mỗi test phải có dữ liệu độc lập.
+One database container can serve many tests, provided each test keeps independent data.
 
-Các cách thường dùng:
+Common approaches:
 
-- Tạo database hoặc schema riêng cho test class.
-- Dùng tenant ID, instance ID và binding ID duy nhất theo test.
-- Xóa record theo khóa nghiệp vụ sau mỗi test.
-- Dùng truncate theo thứ tự foreign key khi phù hợp.
-- Tạo container mới cho nhóm test cần isolation tuyệt đối.
-- Reset queue, cache và provider resource giữa test.
+- Create a dedicated database or schema per test class.
+- Use unique tenant IDs, instance IDs, and binding IDs per test.
+- Delete records by business key after each test.
+- Truncate tables in foreign-key order when appropriate.
+- Launch fresh containers for test groups requiring strict isolation.
+- Reset queues, caches, and provider resources between tests.
 
-Không dựa vào @Transactional rollback để dọn mọi test HTTP. Khi test gửi request tới Spring server chạy trên thread khác, transaction của test không tự động bao phủ transaction của request handler. Hãy cleanup rõ ràng bằng repository/service hoặc dùng database/schema mới.
+Do not rely on `@Transactional` rollback to clean up HTTP tests. When a test sends requests to a Spring server running on another thread, the test's transaction does not automatically wrap the request handler's transaction. Clean up explicitly via repositories/services or use fresh databases/schemas.
 
-Test parallel cần tránh chia sẻ cùng instance ID, binding ID, queue name và cache key. Nếu dùng resource ID cố định, hai test có thể tạo conflict không liên quan tới behavior đang kiểm tra.
+Parallel tests must avoid sharing instance IDs, binding IDs, queue names, or cache keys. Fixed resource IDs cause unrelated conflicts between concurrent tests.
 
-## 15. Chờ service sẵn sàng bằng health/readiness strategy
+## 15. Waiting for Service Readiness via Health/Readiness Strategies
 
-Container process đã chạy không đồng nghĩa service đã sẵn sàng nhận request. PostgreSQL có thể còn recovery, RabbitMQ đang khởi tạo plugin hoặc HTTP provider test server chưa mở port.
+A running container process does not mean the service is ready for traffic. PostgreSQL may still be recovering, RabbitMQ may be initializing plugins, or HTTP test servers may not have bound ports yet.
 
-Testcontainers có wait strategies để chờ log message, port hoặc health check. Hãy chọn điều kiện phản ánh readiness thực tế.
+Testcontainers provides wait strategies for log messages, ports, or health checks. Choose conditions reflecting real readiness.
 
-Nguyên tắc:
+Principles:
 
-- Ưu tiên health check hoặc port readiness được service hỗ trợ.
-- Chọn timeout phù hợp, tránh chờ vô hạn.
-- Không dùng sleep cố định để giả định service đã sẵn sàng.
-- Nếu service cần initialization script, chờ script hoàn tất.
-- Log container output khi startup thất bại để debug.
-- Với service có readiness nhiều giai đoạn, kiểm tra endpoint health thực tế.
+- Prefer service-supported health checks or port readiness.
+- Set reasonable timeouts; avoid infinite waits.
+- Never use fixed sleeps assuming a service is ready.
+- If a service runs initialization scripts, wait for script completion.
+- Capture container logs on startup failure for debugging.
+- For multi-stage readiness services, check actual health endpoints.
 
-Đối với asynchronous operation trong broker, dùng polling có timeout hoặc thư viện như Awaitility để chờ state condition. Tránh Thread.sleep dài vì test chậm và vẫn có thể flaky.
+For broker asynchronous operations, use bounded polling or libraries like Awaitility to await state conditions. Avoid long `Thread.sleep` calls because they slow tests down and remain flaky.
 
-Ví dụ:
+Example:
 
 ~~~java
 await()
@@ -409,124 +409,124 @@ await()
     );
 ~~~
 
-Cấu hình Awaitility cần phù hợp test runtime. Polling phải đọc state store hoặc API last operation, không kích hoạt side effect mới.
+Awaitility tuning should fit the test runtime. Polling must query state stores or the last-operation API without triggering new side effects.
 
-## 16. Test cleanup và dữ liệu provider
+## 16. Test Cleanup and Provider Data
 
-Cleanup là một phần của correctness. Test tạo database, role, queue hoặc bucket phải xóa chúng ngay cả khi assertion thất bại.
+Cleanup is part of correctness. Tests creating databases, roles, queues, or buckets must delete them even when assertions fail.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Dùng external name có prefix dành riêng cho test run.
-- Lưu danh sách provider resource đã tạo.
-- Cleanup trong finally hoặc lifecycle hook.
-- Xóa binding/principal trước khi xóa instance nếu provider yêu cầu.
-- Xác minh resource đã absent sau cleanup.
-- Giữ log resource ID để điều tra cleanup failure.
-- Không cleanup resource ngoài namespace của test.
-- Dùng TTL hoặc janitor job cho sandbox resources bị bỏ sót.
+- Prefix external names specifically for the test run.
+- Track all created provider resources.
+- Clean up inside `finally` blocks or lifecycle hooks.
+- Delete bindings/principals before deleting instances if required by the provider.
+- Verify resources are absent after cleanup.
+- Retain resource ID logs to investigate cleanup failures.
+- Never clean up resources outside the test's namespace.
+- Use TTLs or janitor jobs for leftover sandbox resources.
 
-Nếu test chỉ dùng container ephemeral, dừng container thường dọn phần lớn dữ liệu. Nhưng nếu container kết nối tới cloud sandbox hoặc provider thật, việc dừng container không tự xóa tài nguyên cloud đã tạo.
+If tests use only ephemeral containers, stopping the container discards most data. However, if tests connect to cloud sandboxes or real providers, stopping containers does not delete provisioned cloud resources.
 
-## 17. Test dữ liệu nhạy cảm và bảo mật
+## 17. Testing Sensitive Data and Security
 
-Service broker xử lý credentials trong binding và provider authentication. Integration test cần xác minh secret được lưu, trả và log đúng cách.
+Service brokers handle credentials in bindings and provider authentication. Integration tests must verify secrets are stored, returned, and logged safely.
 
-Các kiểm tra:
+Checks:
 
-- Password không xuất hiện trong application log.
-- Error response không trả stack trace hoặc provider secret.
-- Secret store chỉ cho broker test identity truy cập.
-- Binding response trả đúng credential của binding.
-- Tenant A không retrieve được binding của tenant B.
-- Unbind làm credential mất hiệu lực theo policy.
-- Provider API token không được serialize vào outbox message.
-- Container log không chứa secret production.
-- Test fixture dùng credential giả và được reset.
+- Passwords never appear in application logs.
+- Error responses never expose stack traces or provider secrets.
+- Secret stores allow access only to the test broker identity.
+- Binding responses return only the targeted binding's credentials.
+- Tenant A cannot retrieve Tenant B's bindings.
+- Unbinding invalidates credentials per policy.
+- Provider API tokens are never serialized into outbox messages.
+- Container logs contain no production secrets.
+- Test fixtures use dummy credentials and are reset.
 
-Không dùng snapshot database production hoặc secret thật làm fixture. Nếu cần test migration dữ liệu legacy, tạo fixture đã scrub PII và thay secret bằng giá trị test.
+Never use production database snapshots or real secrets as fixtures. If legacy data migration needs testing, build PII-scrubbed fixtures with test-only secrets.
 
-## 18. CI và hiệu năng test suite
+## 18. CI and Test Suite Performance
 
-Testcontainers có startup cost và phụ thuộc image pull. Để CI ổn định:
+Testcontainers incurs startup overhead and depends on image pulls. For stable CI:
 
-- Pin image version hoặc digest cho suite quan trọng.
-- Cache image layer hoặc dùng registry mirror.
-- Giới hạn số container chạy đồng thời.
-- Chia unit test nhanh và integration test cần Docker thành task riêng.
-- Chạy integration suite trên runner có Docker daemon được hỗ trợ.
-- Lưu container logs khi test thất bại.
-- Đặt timeout cho startup và toàn test.
-- Không bật container reuse trong CI nếu lifecycle chưa được kiểm soát.
-- Theo dõi thời gian startup, thời gian test và flakiness.
-- Chạy một tập smoke integration test trên mỗi pull request và suite rộng hơn theo lịch nếu chi phí cao.
+- Pin image versions or digests for critical suites.
+- Cache image layers or use a registry mirror.
+- Limit how many containers run concurrently.
+- Separate fast unit tests from Docker-based integration tests into distinct tasks.
+- Run integration suites on runners with a supported Docker daemon.
+- Archive container logs whenever tests fail.
+- Set timeouts for container startup and overall test execution.
+- Avoid enabling container reuse in CI unless lifecycles are strictly controlled.
+- Track startup duration, test duration, and flakiness.
+- Run smoke integration tests per pull request and broader suites on schedules if costs are high.
 
-Local developer có thể bật container reuse theo cấu hình Testcontainers phù hợp để tăng tốc, nhưng phải hiểu dữ liệu cũ có thể còn lại giữa lần chạy. CI nên ưu tiên môi trường sạch và tái lập được.
+Local developers can enable Testcontainers container reuse for faster iteration, understanding stale data may persist across runs. CI should prioritize clean, reproducible environments.
 
-## 19. Các lỗi thường gặp khi dùng Testcontainers
+## 19. Common Pitfalls with Testcontainers
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Dùng H2 thay PostgreSQL production | Không phát hiện SQL/transaction khác biệt | Test với PostgreSQL container |
-| Dùng image tag trôi nổi | Kết quả thay đổi theo thời điểm pull | Pin version hoặc digest |
-| Container chạy nhưng chưa ready | Test fail ngẫu nhiên | Wait strategy và health check |
-| Spring context cache nhưng container đã dừng | Connection refused ở test class sau | Đồng bộ container/context lifecycle |
-| Dùng @Transactional để rollback request HTTP | Dữ liệu test vẫn tồn tại | Cleanup rõ hoặc schema/database riêng |
-| Chạy test song song với ID cố định | Test va chạm dữ liệu | Unique test namespace |
-| Mock mọi provider behavior | Không phát hiện lỗi protocol hoặc service thật | Container/sandbox cho behavior quan trọng |
-| Coi emulator là cloud thật | Bỏ sót IAM/quota/consistency | Sandbox test có kiểm soát |
-| Không cleanup cloud resource | Tốn phí và để lại tài nguyên | Resource registry và janitor |
-| Chỉ assert HTTP response | Không phát hiện side effect trùng | Kiểm tra database, queue và provider |
-| Thread.sleep để chờ worker | Test chậm và flaky | Awaitility/polling có timeout |
-| Dùng secret production trong test | Rò rỉ credential | Test-only secrets và redaction |
+| Using H2 instead of production PostgreSQL | Misses SQL/transaction differences | Test with PostgreSQL container |
+| Using floating image tags | Results shift whenever images are pulled | Pin exact versions or digests |
+| Container started but not yet ready | Random test failures | Wait strategies and health checks |
+| Cached Spring context pointing to stopped container | Connection refused in subsequent test classes | Align container and context lifecycles |
+| Using `@Transactional` to roll back HTTP requests | Test data persists across tests | Explicit cleanup or dedicated schemas/databases |
+| Running parallel tests with fixed IDs | Cross-test data collisions | Unique test namespaces |
+| Mocking every provider behavior | Misses protocol bugs or real service behavior | Containers/sandboxes for critical behavior |
+| Treating emulators as live clouds | Misses IAM/quota/consistency quirks | Controlled sandbox tests |
+| Not cleaning up cloud resources | Extra costs and leaked resources | Resource registries and janitor jobs |
+| Asserting only HTTP responses | Misses duplicate side effects | Inspect databases, queues, and providers |
+| Using `Thread.sleep` to wait for workers | Slow and flaky tests | Bounded Awaitility/polling |
+| Using production secrets in tests | Credential exposure | Test-only secrets and redaction |
 
-## 20. Một bộ integration test tham khảo cho service broker
+## 20. Reference Integration Test Suite for a Service Broker
 
-Có thể tổ chức suite theo mục tiêu:
+Suites can be organized by objective:
 
-| Test suite | Dependencies | Điều cần chứng minh |
+| Test Suite | Dependencies | What to Prove |
 |---|---|---|
-| RepositoryIT | PostgreSQL | Mapping, constraint, transaction, migration |
-| LifecycleHttpIT | PostgreSQL + provider stub | OSB HTTP request, validation và response |
-| BindingProviderIT | PostgreSQL + PostgreSQL/RabbitMQ container | Tạo user/role, credentials, revoke |
-| AsyncOperationIT | PostgreSQL + RabbitMQ | Outbox, worker, retry, last_operation |
-| CacheLockIT | PostgreSQL + Redis | Lock, TTL, cache isolation |
-| ProviderContractIT | WireMock hoặc sandbox | Provider request/response và error mapping |
-| KubernetesAdapterIT | Kind/test cluster khi cần | RBAC, namespace, resource adoption |
-| SmokeIT | Dependency tối thiểu | Application startup và một lifecycle path |
+| RepositoryIT | PostgreSQL | Mappings, constraints, transactions, migrations |
+| LifecycleHttpIT | PostgreSQL + provider stub | OSB HTTP requests, validation, and responses |
+| BindingProviderIT | PostgreSQL + PostgreSQL/RabbitMQ container | User/role creation, credentials, revocation |
+| AsyncOperationIT | PostgreSQL + RabbitMQ | Outbox, workers, retries, `last_operation` |
+| CacheLockIT | PostgreSQL + Redis | Locks, TTLs, cache isolation |
+| ProviderContractIT | WireMock or sandbox | Provider requests/responses and error mapping |
+| KubernetesAdapterIT | Kind/test cluster when needed | RBAC, namespaces, resource adoption |
+| SmokeIT | Minimal dependencies | Application startup and one lifecycle path |
 
-Không nhất thiết tất cả suite phải chạy trong cùng một pipeline stage. Chọn dependency theo test objective để suite nhanh và dễ chẩn đoán.
+Not every suite must run in the same pipeline stage. Pick dependencies tailored to each test objective so suites stay fast and diagnosable.
 
-Một kịch bản integration đầy đủ có thể là:
+A complete integration scenario might look like:
 
-1. Khởi động PostgreSQL container và chạy schema migration.
-2. Khởi động provider container hoặc HTTP stub.
-3. Gửi GET catalog và xác minh offering/plan.
-4. Gửi PUT provision cho một instance.
-5. Xác minh reservation, provider resource mapping và operation state.
-6. Poll last operation đến terminal state.
-7. Gửi PUT binding và xác minh credential/permission.
-8. Gửi lại cùng request để xác minh idempotency.
-9. Gửi DELETE binding và xác minh credential bị revoke.
-10. Gửi DELETE instance và xác minh provider resource đã được giải phóng.
-11. Xác minh quota, outbox và audit không có record trùng.
-12. Dọn dữ liệu và dừng dependency containers.
+1. Start PostgreSQL container and run schema migrations.
+2. Start provider container or HTTP stub.
+3. Send `GET` catalog and verify offerings/plans.
+4. Send `PUT` provision for an instance.
+5. Verify reservation, provider resource mapping, and operation state.
+6. Poll `last_operation` to terminal state.
+7. Send `PUT` binding and verify credentials/permissions.
+8. Resend identical requests to verify idempotency.
+9. Send `DELETE` binding and verify credentials are revoked.
+10. Send `DELETE` instance and verify provider resources are released.
+11. Verify quotas, outbox, and audits have no duplicate records.
+12. Clean up data and stop dependency containers.
 
-## 21. Checklist quyết định dùng Testcontainers
+## 21. Checklist for Deciding to Use Testcontainers
 
-Trước khi thêm container vào một test, hãy tự hỏi:
+Before adding a container to a test, ask:
 
-- [ ] Test cần xác minh behavior nào mà mock không thể chứng minh?
-- [ ] Dependency có thể chạy cục bộ bằng container một cách đáng tin cậy không?
-- [ ] Image và phiên bản có tương thích với production không?
-- [ ] Test có cần database engine thật để xác minh SQL/transaction không?
-- [ ] Có thể dùng stub cho provider HTTP để kiểm soát lỗi và timeout không?
-- [ ] Nếu dùng emulator, behavior cần kiểm tra có được hỗ trợ không?
-- [ ] Nếu cần cloud thật, có sandbox, quota, credential và cleanup policy không?
-- [ ] Container readiness và lifecycle có đồng bộ với Spring context không?
-- [ ] Dữ liệu test có được cô lập khi chạy song song không?
-- [ ] Resource được tạo có cleanup ngay cả khi test fail không?
-- [ ] CI runner có Docker/runtime và image cache phù hợp không?
-- [ ] Logs và fixtures không chứa secret hoặc dữ liệu production?
+- [ ] Which behavior must this test verify that mocks cannot prove?
+- [ ] Can the dependency run reliably locally inside a container?
+- [ ] Are the image and version compatible with production?
+- [ ] Does the test require a real database engine to verify SQL/transactions?
+- [ ] Can an HTTP stub be used for provider APIs to control errors and timeouts?
+- [ ] If using an emulator, is the target behavior genuinely supported?
+- [ ] If a live cloud is required, do we have a sandbox, quotas, credentials, and cleanup policies?
+- [ ] Are container readiness and lifecycle synchronized with the Spring context?
+- [ ] Is test data isolated when running in parallel?
+- [ ] Are created resources cleaned up even when tests fail?
+- [ ] Does the CI runner have Docker/runtime support and adequate image caching?
+- [ ] Are logs and fixtures free of secrets and production data?
 
-Testcontainers phát huy giá trị khi nó kiểm chứng một dependency thật ở đúng ranh giới cần kiểm tra: PostgreSQL cho repository và transaction, RabbitMQ cho message delivery, Redis cho lock/cache hoặc service container cho provider adapter. Với API cloud không thể mô phỏng đầy đủ, hãy kết hợp stub xác định và sandbox test có kiểm soát. Khi integration tests xác minh cả HTTP contract, database state, queue/worker behavior, provider side effect và cleanup, Spring Cloud Service Broker có bằng chứng đáng tin cậy hơn rằng các luồng OSB hoạt động cùng nhau trong môi trường gần thực tế.
+Testcontainers delivers value when verifying real dependencies at the exact boundary under test: PostgreSQL for repositories and transactions, RabbitMQ for message delivery, Redis for locks/caches, or service containers for provider adapters. For cloud APIs that cannot be fully emulated, combine deterministic stubs with controlled sandbox tests. When integration tests verify HTTP contracts, database states, queue/worker behaviors, provider side effects, and cleanup together, Spring Cloud Service Broker gains reliable evidence that OSB flows work harmoniously in near-production environments.

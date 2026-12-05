@@ -1,23 +1,23 @@
-# Không dùng exclusion để thay việc sửa boundary
+# Do Not Use Exclusion Instead of Fixing Boundaries
 
-Spring Modulith cho phép loại một số class hoặc package khỏi quá trình kiểm tra mô hình module. Tính năng này hữu ích khi phạm vi quét có chứa mã kỹ thuật thực sự nằm ngoài phạm vi kiến trúc cần kiểm tra. Tuy nhiên, exclusion chỉ làm cho các type khớp điều kiện bị bỏ qua trong lần inspection đó. Nó không sửa package ownership, không tạo lại module boundary và không biến một dependency sai thành dependency hợp lệ.
+Spring Modulith allows excluding certain classes or packages from module model verification. This feature is useful when the scan scope contains technical code that genuinely lies outside the architectural scope to verify. However, exclusion only causes matching types to be ignored in that inspection. It does not fix package ownership, does not rebuild module boundaries, and does not turn an invalid dependency into a valid one.
 
-Nếu một package thuộc ứng dụng nhưng đang nằm sai module, hoặc một module truy cập trực tiếp vào phần nội bộ của module khác, thêm exclusion có thể khiến báo cáo bớt lỗi trong khi vấn đề thiết kế vẫn còn nguyên. Bài học này giúp bạn phân biệt trường hợp nên loại khỏi inspection với trường hợp cần sửa cấu trúc module.
+If a package belongs to the application but sits in the wrong module, or if one module directly accesses the internals of another module, adding an exclusion can make reports show fewer errors while the design problem remains intact. This lesson helps you distinguish cases that should be omitted from inspection from cases where the module structure needs to be fixed.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Giải thích exclusion package trong `ApplicationModules` tác động đến phần nào của quá trình kiểm tra.
-- Viết predicate loại class hoặc package bằng `JavaClass.Predicates.resideInAPackage(…)`.
-- Hiểu khác biệt giữa pattern khớp một package và pattern khớp cả cây package con.
-- Nhận diện dấu hiệu exclusion đang che giấu một boundary sai.
-- Chọn cách sửa phù hợp bằng cách di chuyển package, xác định module sở hữu, công bố named interface hoặc điều chỉnh dependency.
-- Giới hạn phạm vi exclusion và kiểm thử để ngăn nó mở rộng ngoài ý muốn.
+- Explain which part of verification is affected by package exclusion in `ApplicationModules`.
+- Write predicates to exclude classes or packages using `JavaClass.Predicates.resideInAPackage(…)`.
+- Understand the difference between a pattern matching a single package and a pattern matching an entire subpackage tree.
+- Recognize signs that an exclusion is hiding a broken boundary.
+- Choose the appropriate fix by moving packages, establishing module ownership, exposing a named interface, or adjusting dependencies.
+- Limit exclusion scope and add tests to prevent unintended expansion.
 
-## Exclusion trong Spring Modulith làm gì?
+## What Does Exclusion in Spring Modulith Do?
 
-`ApplicationModules` xây dựng mô hình module từ các type trong codebase. Mô hình này được dùng để kiểm tra cấu trúc module, quan hệ phụ thuộc và các quy tắc kiến trúc liên quan. Khi cần bỏ qua một số type hoặc package trong quá trình inspection, bạn có thể truyền một `DescribedPredicate` vào overload của `ApplicationModules.of(…)`:
+`ApplicationModules` builds a module model from the types in the codebase. This model is used to verify module structure, dependency relationships, and related architectural rules. When you need to skip certain types or packages during inspection, you can pass a `DescribedPredicate` to an overload of `ApplicationModules.of(…)`:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(
@@ -28,25 +28,25 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ```
 
-Tham số thứ hai là predicate mô tả các `JavaClass` cần bỏ qua. Tên tham số trong API là `ignored`, vì vậy predicate khớp với class nào thì class đó bị loại khỏi mô hình inspection.
+The second parameter is a predicate describing the `JavaClass` instances to ignore. The parameter name in the API is `ignored`, so whichever classes match the predicate are excluded from the inspection model.
 
-Điểm cần nhớ là exclusion có phạm vi ở mô hình phân tích của `ApplicationModules`. Nó không di chuyển class trong source code, không thay đổi package của class, không đổi cách Spring component scanning tìm bean, không thay đổi API runtime và không sửa cách các module gọi nhau. Nếu class bị loại vẫn được ứng dụng sử dụng khi chạy, quan hệ sử dụng đó vẫn tồn tại trong chương trình.
+Keep in mind that exclusion is scoped to the analysis model of `ApplicationModules`. It does not move classes in source code, change a class's package, alter how Spring component scanning finds beans, change runtime APIs, or alter how modules call each other. If an excluded class is still used by the application at runtime, that usage relationship still exists in the program.
 
-Do đó, exclusion có thể làm giảm số type và dependency mà Spring Modulith xem xét. Nó không thể chứng minh rằng phần mã bị bỏ qua đã tuân thủ kiến trúc. Một kiểm tra thành công sau khi loại package chỉ chứng minh phần còn lại của mô hình vượt qua các quy tắc đang được áp dụng.
+Consequently, exclusion can reduce the number of types and dependencies that Spring Modulith examines. It cannot prove that the skipped code complies with the architecture. A passing check after excluding a package only proves that the remaining part of the model passes the rules being applied.
 
-## Viết pattern package đúng phạm vi
+## Writing a Package Pattern with the Right Scope
 
-Spring Modulith sử dụng matcher package của ArchUnit cho các pattern trong `resideInAPackage(…)`. Một vài pattern thường gặp:
+Spring Modulith uses ArchUnit's package matcher for patterns in `resideInAPackage(…)`. Several common patterns:
 
-| Pattern | Phạm vi khớp | Ví dụ |
+| Pattern | Matching scope | Example |
 |---|---|---|
-| `com.example.db` | Chỉ package `com.example.db` | `com.example.db.DatabaseConfig` |
-| `com.example.db..` | Package `com.example.db` và mọi package con | `com.example.db.DatabaseConfig`, `com.example.db.internal.ConnectionFactory` |
-| `..example..` | Package có segment `example` ở bất kỳ vị trí nào trong tên package | `a.example`, `a.example.b`, `a.b.example.c.d` |
+| `com.example.db` | Only the `com.example.db` package | `com.example.db.DatabaseConfig` |
+| `com.example.db..` | The `com.example.db` package and all subpackages | `com.example.db.DatabaseConfig`, `com.example.db.internal.ConnectionFactory` |
+| `..example..` | Packages with an `example` segment at any position in the package name | `a.example`, `a.example.b`, `a.b.example.c.d` |
 
-Pattern `com.example.db` không tự động bao gồm `com.example.db.internal`. Nếu chủ đích là loại toàn bộ cây package, cần dùng `com.example.db..`. Ngược lại, pattern rộng như `..db..` có thể loại package `db` ở nhiều nhánh không liên quan. Hãy chọn pattern hẹp nhất đáp ứng mục đích và kiểm tra các package lân cận có tên gần giống.
+The pattern `com.example.db` does not automatically include `com.example.db.internal`. If the intent is to exclude the entire package tree, you must use `com.example.db..`. Conversely, a broad pattern like `..db..` can exclude `db` packages across multiple unrelated branches. Choose the narrowest pattern that meets the goal and check neighboring packages with similar names.
 
-Ví dụ, nếu chỉ mã được sinh tự động trong `com.acme.generated` nằm ngoài phạm vi kiểm tra module, có thể cấu hình:
+For example, if only auto-generated code in `com.acme.generated` falls outside module verification scope, you can configure:
 
 ```java
 ApplicationModules modules = ApplicationModules.of(
@@ -57,13 +57,13 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ```
 
-Trong ví dụ này, cả `com.acme.generated` và các package con của nó đều bị bỏ qua. Các package như `com.acme.orders` hoặc `com.acme.generatedSupport` không khớp pattern trên.
+In this example, both `com.acme.generated` and its subpackages are skipped. Packages such as `com.acme.orders` or `com.acme.generatedSupport` do not match the pattern above.
 
-## Vì sao exclusion không sửa được boundary?
+## Why Can't Exclusion Fix a Boundary?
 
-Boundary mô tả phần mã thuộc về một module, phần API module công bố và những dependency module khác được phép tạo. Exclusion chỉ điều chỉnh tập type được đưa vào một lần phân tích. Hai khái niệm này có mục đích khác nhau.
+Boundaries describe which code belongs to a module, which APIs a module exposes, and which dependencies other modules are allowed to create. Exclusion only adjusts the set of types included in one analysis run. These two concepts serve different purposes.
 
-Giả sử ứng dụng có cấu trúc:
+Suppose the application has the structure:
 
 ```text
 com.acme
@@ -76,43 +76,43 @@ com.acme
     └── ShippingService.java
 ```
 
-`ShippingService` cần thông tin đơn hàng nhưng lại gọi trực tiếp `OrderRepositoryAdapter`, một type nội bộ của module `orders`. Spring Modulith phát hiện dependency đi vào phần nội bộ và báo vi phạm.
+`ShippingService` needs order information, yet directly calls `OrderRepositoryAdapter`, an internal type of the `orders` module. Spring Modulith detects the dependency entering internal code and reports a violation.
 
-Nếu loại `com.acme.orders.internal..` khỏi inspection, một phần type liên quan đến vi phạm có thể biến mất khỏi mô hình. Nhưng `ShippingService` vẫn gọi `OrderRepositoryAdapter`; package vẫn nằm trong cấu trúc cũ; module `orders` vẫn chưa công bố hợp đồng mà `shipping` cần. Khi kiểm tra tiếp, nhóm có thể không còn nhìn thấy đầy đủ dependency cần sửa.
+If `com.acme.orders.internal..` is excluded from inspection, part of the types involved in the violation may disappear from the model. Yet `ShippingService` still calls `OrderRepositoryAdapter`; the package stays in the old structure; and the `orders` module still has not exposed the contract `shipping` needs. In subsequent checks, the team may no longer see the full dependency that needs fixing.
 
-Boundary đúng cần được thiết kế theo nhu cầu nghiệp vụ. Chẳng hạn, module `orders` có thể công bố `OrderLookup` trong named interface `api`, triển khai nó bên trong module và để `shipping` phụ thuộc vào hợp đồng đó. Dependency khi ấy đi qua API công khai thay vì truy cập adapter nội bộ.
+A proper boundary should be designed around business needs. For example, the `orders` module can expose `OrderLookup` in an `api` named interface, implement it inside the module, and have `shipping` depend on that contract. The dependency then goes through the public API instead of reaching into an internal adapter.
 
-## Khi nào nên sửa cấu trúc thay vì thêm exclusion?
+## When Should You Fix Structure Instead of Adding an Exclusion?
 
-Hãy sửa boundary khi package bị báo lỗi là một phần của ứng dụng và có trách nhiệm kiến trúc rõ ràng.
+Fix the boundary when the flagged package is part of the application and carries a clear architectural responsibility.
 
-**Package nghiệp vụ nằm sai module.** Nếu class xử lý đơn hàng nằm trong package `com.acme.shared` chỉ vì nhiều module đang dùng nó, hãy xác định module nào thực sự sở hữu hành vi đó. Di chuyển hành vi về module sở hữu và công bố API cần thiết. Nếu đó là capability dùng chung có vòng đời độc lập, hãy xem xét một module dùng chung với named interface được xác định rõ.
+**A business package resides in the wrong module.** If an order-processing class sits in `com.acme.shared` merely because multiple modules use it, determine which module truly owns that behavior. Move the behavior to the owning module and expose the necessary API. If it is a shared capability with an independent lifecycle, consider a shared module with a well-defined named interface.
 
-**Module truy cập implementation của module khác.** Nếu module gọi class trong `internal`, `persistence`, `adapter` hoặc package tương tự của module khác, hãy công bố một named interface phù hợp hoặc thiết kế lại lời gọi qua API nghiệp vụ. Exclusion package implementation chỉ che bớt dấu vết của dependency.
+**A module accesses another module's implementation.** If a module calls classes in `internal`, `persistence`, `adapter`, or a similar package of another module, expose an appropriate named interface or redesign the call through a business API. Excluding the implementation package only hides traces of the dependency.
 
-**Package `common`, `util` hoặc `shared` đang chứa nhiều trách nhiệm.** Tên package chung không tự tạo ra một boundary có ý nghĩa. Hãy tách các type theo trách nhiệm và quyền sở hữu. Một tiện ích thuần túy có thể thuộc module dùng chung; logic nghiệp vụ cần nằm trong module sở hữu nó.
+**A `common`, `util`, or `shared` package holds too many responsibilities.** A generic package name does not by itself establish a meaningful boundary. Separate types by responsibility and ownership. A pure utility may belong in a shared module; business logic must live in the module that owns it.
 
-**Package gốc hoặc chiến lược phát hiện module không đúng.** Nếu Spring Modulith đang xem một package gom nhóm kỹ thuật là module, hãy xem lại package của lớp ứng dụng, cấu trúc package, `@Modulithic`, `additionalPackages` hoặc detection strategy. Exclusion type không phải cách sửa một quy tắc discovery sai.
+**The root package or module detection strategy is wrong.** If Spring Modulith treats a technical grouping package as a module, review the application class's package, package layout, `@Modulithic`, `additionalPackages`, or the detection strategy. Excluding types is not the way to fix an incorrect discovery rule.
 
-**Quy tắc phụ thuộc không diễn đạt đúng ý định.** Nếu một dependency hợp lệ nhưng bị từ chối, hãy xem lại named interface, allowed dependencies và cách mô hình hóa module. Không loại package của bên cung cấp API chỉ để làm cho kiểm tra qua.
+**Dependency rules do not express intent accurately.** If a valid dependency is rejected, review named interfaces, allowed dependencies, and how modules are modeled. Do not exclude the API provider's package just to make the test pass.
 
-## Khi nào exclusion là lựa chọn hợp lý?
+## When Is Exclusion a Reasonable Choice?
 
-Exclusion phù hợp khi có bằng chứng rõ ràng rằng một nhóm type không thuộc phạm vi kiến trúc mà `ApplicationModules` đang chịu trách nhiệm xác minh, và việc bỏ qua chúng không làm mất kiểm tra đối với dependency nghiệp vụ cần quản lý.
+Exclusion is appropriate when there is clear evidence that a group of types does not belong to the architectural scope `ApplicationModules` is responsible for verifying, and skipping them does not drop checks on business dependencies that must be governed.
 
-Một số trường hợp có thể cân nhắc:
+Some cases worth considering:
 
-- Mã được sinh tự động từ schema hoặc công cụ bên ngoài, được đặt dưới package riêng và không đại diện cho module nghiệp vụ.
-- Một thư viện hoặc phần mã tích hợp cũ nằm bên trong package root do giới hạn lịch sử, trong khi nhóm đã xác định rõ phạm vi chuyển đổi kiến trúc.
-- Một tập type kỹ thuật chỉ phục vụ hạ tầng kiểm thử hoặc công cụ nội bộ và không phải đối tượng của mô hình module ứng dụng.
+- Code auto-generated from external schemas or tools, placed under a dedicated package, and not representing a business module.
+- A legacy library or integration block sitting inside the root package due to historical constraints, while the team has clearly defined the architectural transition scope.
+- A technical set of types serving only test infrastructure or internal tooling and not subject to the application module model.
 
-Ngay cả trong các trường hợp đó, cần kiểm tra xem type bị loại có phải là API mà module khác đang dùng hay không. Nếu một type được sinh tự động trở thành hợp đồng giao tiếp giữa các module, việc loại nó có thể che giấu thay đổi tương thích hoặc dependency không mong muốn. Khi đó, hãy xác định cách kiểm tra hợp đồng riêng thay vì bỏ qua toàn bộ package.
+Even in those cases, verify whether the excluded types serve as an API used by other modules. If an auto-generated type becomes a communication contract between modules, excluding it can mask compatibility changes or unwanted dependencies. In that case, establish a dedicated way to check the contract rather than skipping the entire package.
 
-Nếu exclusion chỉ được dùng trong giai đoạn chuyển đổi, hãy ghi rõ lý do, người chịu trách nhiệm, phạm vi package và điều kiện xóa exclusion. Một exclusion tạm thời không có thời hạn hoặc tiêu chí hoàn tất rất dễ trở thành vùng mù lâu dài.
+If exclusion is only used during a transition period, document the rationale, owner, package scope, and criteria for removing the exclusion. A temporary exclusion with no deadline or completion criteria easily becomes a permanent blind spot.
 
-## Ví dụ kiểm thử với exclusion có chủ đích
+## Test Example with Intentional Exclusion
 
-Giả sử `com.acme.generated` chứa các class được sinh tự động từ schema bên ngoài. Nhóm quyết định loại đúng package này khỏi mô hình module, đồng thời vẫn muốn bảo đảm các module nghiệp vụ được kiểm tra bình thường.
+Suppose `com.acme.generated` contains classes auto-generated from an external schema. The team decides to exclude that exact package from the module model while ensuring business modules continue to be verified as normal.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -142,65 +142,65 @@ class ModularityTests {
 }
 ```
 
-`GeneratedSchema` đại diện cho một class nằm trong package bị loại; `OrderService` đại diện cho một class nghiệp vụ phải tiếp tục nằm trong mô hình. Hãy thay chúng bằng type thực tế của ứng dụng. Kiểm tra cả hai phía giúp phát hiện trường hợp predicate quá rộng hoặc cấu hình vô tình loại cả mã nghiệp vụ.
+`GeneratedSchema` represents a class inside the excluded package; `OrderService` represents a business class that must remain in the model. Replace them with actual types from your application. Checking both sides helps catch cases where a predicate is too broad or a configuration accidentally excludes business code.
 
-Kiểm thử trên xác nhận phạm vi của mô hình sau exclusion. Nó không xác nhận các class được loại đã tuân thủ dependency rule. Nếu những class đó vẫn gọi hoặc được gọi bởi module nghiệp vụ, nhóm cần một kiểm tra phù hợp khác cho hợp đồng hoặc dependency đó.
+The test above confirms the scope of the model after exclusion. It does not verify that excluded classes comply with dependency rules. If those classes still call or are called by business modules, the team needs another appropriate check for those contracts or dependencies.
 
-## Quy trình xử lý một vi phạm trước khi quyết định exclusion
+## Process for Handling a Violation Before Deciding on Exclusion
 
-Khi `ApplicationModules.verify()` báo một dependency hoặc type không mong muốn, hãy đi theo trình tự sau:
+When `ApplicationModules.verify()` reports an unexpected dependency or type, follow this sequence:
 
-1. **Xác định type và package cụ thể.** Đọc vị trí source, trách nhiệm nghiệp vụ và các module đang sử dụng type đó.
-2. **Xác định package có thuộc ứng dụng không.** Nếu thuộc một capability nghiệp vụ, nó cần có module sở hữu và quy tắc công khai rõ ràng.
-3. **Phân loại nguyên nhân.** Có thể package nằm sai module, caller truy cập implementation, package root sai hoặc type thực sự nằm ngoài phạm vi kiến trúc.
-4. **Chọn cách sửa boundary.** Di chuyển type, tách module, công bố named interface, khai báo allowed dependency hoặc điều chỉnh discovery khi mô hình hiện tại chưa đúng.
-5. **Chỉ dùng exclusion khi có lý do về phạm vi inspection.** Viết predicate hẹp, ghi rõ tác động và kiểm tra type quan trọng vẫn còn trong mô hình.
-6. **Đưa quyết định vào review.** Người review cần biết package nào bị bỏ qua, vì sao nó không thuộc phạm vi kiểm tra và nhóm kiểm soát dependency liên quan bằng cách nào.
+1. **Identify the specific type and package.** Inspect its source location, business responsibility, and the modules using that type.
+2. **Determine whether the package belongs to the application.** If it belongs to a business capability, it needs an owning module and clear exposure rules.
+3. **Classify the root cause.** The package may sit in the wrong module, a caller may be accessing an implementation, the root package may be wrong, or the type truly lies outside the architectural scope.
+4. **Choose a boundary fix.** Move the type, split a module, expose a named interface, declare an allowed dependency, or adjust discovery when the current model is inaccurate.
+5. **Use exclusion only when justified by inspection scope.** Write a narrow predicate, document its impact, and verify critical types remain in the model.
+6. **Bring the decision to review.** Reviewers need to know which package is ignored, why it is outside verification scope, and how the team controls related dependencies.
 
-Quy trình này giữ cho mỗi vi phạm dẫn đến một quyết định kiến trúc có thể giải thích. Nếu sau khi xem xét, nhóm không thể trả lời vì sao package nằm ngoài phạm vi inspection, chưa nên thêm exclusion.
+This process ensures every violation leads to an explainable architectural decision. If, after review, the team cannot answer why a package lies outside inspection scope, an exclusion should not be added yet.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Rủi ro | Cách xử lý |
+| Practice | Risk | Solution |
 |---|---|---|
-| Loại cả `com.acme..` để làm kiểm tra nhanh chóng thành công | Gần như toàn bộ mô hình ứng dụng có thể bị bỏ qua | Thu hẹp predicate đến package thực sự ngoài phạm vi |
-| Dùng `com.acme.db` nhưng nghĩ rằng đã loại cả `db.internal` | Package con vẫn có thể xuất hiện trong inspection | Dùng `com.acme.db..` nếu thực sự muốn bao gồm package con |
-| Loại `shared` vì nhiều module đang phụ thuộc vào nó | Che khuất vấn đề sở hữu và dependency chung | Xác định module sở hữu hoặc tạo shared module với API rõ ràng |
-| Loại package `internal` của module để bỏ qua lỗi truy cập implementation | Mất tín hiệu về dependency đi vào nội bộ module | Đưa dependency qua named interface hoặc API công khai |
-| Thêm exclusion mà không ghi lý do và điều kiện gỡ bỏ | Vùng bị bỏ qua tồn tại vô thời hạn | Ghi owner, phạm vi và tiêu chí kết thúc |
-| Chỉ kiểm tra `verify()` sau khi thêm exclusion | Không biết predicate có loại nhầm type nghiệp vụ hay không | Kiểm tra cả type bị loại và type phải còn trong mô hình |
+| Excluding all of `com.acme..` to make the test pass quickly | Nearly the entire application model may be skipped | Narrow the predicate to the package genuinely out of scope |
+| Using `com.acme.db` while thinking `db.internal` is also excluded | Subpackages can still appear in inspection | Use `com.acme.db..` if you genuinely want to include subpackages |
+| Excluding `shared` because multiple modules depend on it | Hides ownership and shared-dependency problems | Establish an owning module or create a shared module with a clear API |
+| Excluding a module's `internal` package to silence an implementation-access error | Loses signals about dependencies reaching into module internals | Route dependencies through a named interface or public API |
+| Adding an exclusion without recording rationale and removal criteria | The skipped area persists indefinitely | Record the owner, scope, and exit criteria |
+| Running only `verify()` after adding an exclusion | Unclear whether the predicate accidentally excluded business types | Check both excluded types and types that must remain in the model |
 
-## Checklist review
+## Review Checklist
 
-Trước khi chấp nhận một exclusion, hãy xác nhận:
+Before accepting an exclusion, confirm:
 
-- [ ] Có thể nêu rõ vì sao package hoặc class nằm ngoài phạm vi inspection.
-- [ ] Predicate chỉ khớp đúng package cần bỏ qua.
-- [ ] Đã kiểm tra semantics của pattern với package con và package có tên gần giống.
-- [ ] Các dependency nghiệp vụ quan trọng vẫn được kiểm tra.
-- [ ] Các type nghiệp vụ dự kiến vẫn tồn tại trong `ApplicationModules`.
-- [ ] Nếu exclusion tạm thời, đã ghi owner và điều kiện gỡ bỏ.
-- [ ] Quyết định đã được ghi lại trong review hoặc tài liệu kiến trúc.
+- [ ] You can clearly state why the package or class lies outside the inspection scope.
+- [ ] The predicate matches only the intended package to skip.
+- [ ] Pattern semantics have been checked against subpackages and similarly named packages.
+- [ ] Critical business dependencies are still verified.
+- [ ] Expected business types still exist in `ApplicationModules`.
+- [ ] If the exclusion is temporary, the owner and removal criteria are recorded.
+- [ ] The decision is documented in the review or architecture documentation.
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một ứng dụng có hai module `orders` và `shipping`. `ShippingService` gọi trực tiếp `orders.internal.OrderRepositoryAdapter`. Kiểm tra kiến trúc báo lỗi. Nhóm đề xuất loại toàn bộ `com.acme.orders.internal..` khỏi `ApplicationModules` để pipeline xanh trở lại.
+An application has two modules `orders` and `shipping`. `ShippingService` directly calls `orders.internal.OrderRepositoryAdapter`. Architectural verification reports an error. The team proposes excluding all of `com.acme.orders.internal..` from `ApplicationModules` so the pipeline turns green again.
 
-Hãy trả lời:
+Answer the following:
 
-1. Exclusion làm thay đổi điều gì trong mô hình inspection và điều gì vẫn không thay đổi trong source code?
-2. Vì sao cách làm này có thể khiến nhóm mất tín hiệu về dependency sai?
-3. `orders` nên công bố hợp đồng nào để `shipping` lấy thông tin đơn hàng?
-4. Nếu package `com.acme.generated` thực sự nằm ngoài phạm vi kiểm tra, pattern nào phù hợp để loại cả package và package con?
-5. Bạn sẽ viết những assertion nào để bảo đảm exclusion không loại nhầm class nghiệp vụ?
+1. What does exclusion change in the inspection model, and what remains unchanged in source code?
+2. Why could this approach cause the team to lose signals about an invalid dependency?
+3. Which contract should `orders` expose for `shipping` to retrieve order information?
+4. If the `com.acme.generated` package truly lies outside verification scope, which pattern is appropriate to exclude both the package and its subpackages?
+5. Which assertions would you write to ensure the exclusion does not accidentally omit business classes?
 
-Một hướng giải quyết phù hợp là giữ `OrderRepositoryAdapter` bên trong `orders`, công bố một abstraction nghiệp vụ như `OrderLookup` qua named interface và để `ShippingService` phụ thuộc vào abstraction đó. Nếu `com.acme.generated` là mã nằm ngoài phạm vi inspection, có thể dùng `resideInAPackage("com.acme.generated..")` và kiểm tra một type được sinh ra bị loại trong khi type nghiệp vụ vẫn được giữ lại.
+An appropriate resolution is to keep `OrderRepositoryAdapter` inside `orders`, expose a business abstraction such as `OrderLookup` via a named interface, and have `ShippingService` depend on that abstraction. If `com.acme.generated` is code outside inspection scope, you can use `resideInAPackage("com.acme.generated..")` and assert that a generated type is excluded while business types are retained.
 
-## Kết luận
+## Conclusion
 
-Exclusion là bộ lọc cho mô hình inspection của `ApplicationModules`. Nó hữu ích khi cần bỏ qua một tập type thực sự nằm ngoài phạm vi kiến trúc đang kiểm tra. Với package thuộc ứng dụng và có trách nhiệm nghiệp vụ, hãy sửa quyền sở hữu, module boundary, named interface hoặc dependency rule. Một kiểm tra kiến trúc có giá trị khi nó tiếp tục nhìn thấy những quan hệ mà nhóm cần quản lý.
+Exclusion is a filter for the inspection model of `ApplicationModules`. It is useful when you need to skip a set of types that genuinely lie outside the architectural scope being checked. For packages belonging to the application with business responsibilities, fix ownership, module boundaries, named interfaces, or dependency rules. An architectural test has value only when it continues to observe the relationships the team needs to govern.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals, Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

@@ -1,239 +1,239 @@
-# Chọn mô hình Spring Batch scaling theo khả năng vận hành
+# Choosing a Spring Batch Scaling Model by Operational Readiness
 
-## 1. Vì sao khả năng vận hành phải là tiêu chí lựa chọn?
+## 1. Why Must Operational Readiness Be a Selection Criterion?
 
-Khi mở rộng Spring Batch cho workload dữ liệu lớn, câu hỏi thường được đặt ra là: “Nên dùng **multi-threaded step**, **parallel steps**, **partitioning** hay mô hình phân tán?”. Tuy nhiên, giải pháp có throughput cao nhất trong một lần benchmark chưa chắc là giải pháp phù hợp để chạy production hằng ngày. Đội ngũ phải còn đủ khả năng **quan sát, dừng, khôi phục, triển khai, điều tra và đối soát** khi một job chạy qua đêm gặp sự cố.
+When scaling Spring Batch for high-volume workloads, teams commonly ask: "Should we use a **multi-threaded step**, **parallel steps**, **partitioning**, or a distributed model?" Yet the solution with the highest throughput in a one-off benchmark is rarely the best fit for daily production operations. Your team must still be able to **observe, stop, recover, deploy, investigate, and reconcile** when an overnight job hits a failure.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, việc lựa chọn kiến trúc cần đồng thời đáp ứng các mục tiêu: tăng thông lượng dữ liệu, xác định đúng nút thắt, bảo đảm thread safety, thực thi retry/restart an toàn, và vận hành phù hợp với tài nguyên thực tế. Bài “**Chọn theo khả năng vận hành**” thuộc chương **Ma trận lựa chọn** xây dựng một phương pháp ra quyết định dựa trên năng lực của hệ thống và đội trực vận hành.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, architectural choices must simultaneously satisfy multiple goals: raising data throughput, targeting the true bottleneck, ensuring thread safety, executing retries/restarts safely, and operating within real resource budgets. This lesson—**"Choosing by Operational Readiness"** in the **Scaling Decision Matrix** chapter—lays out a decision framework grounded in system capabilities and on-call operational maturity.
 
-**Nguyên tắc đầu tiên:** chọn phương án ít phức tạp nhất **đạt SLA và các yêu cầu an toàn dữ liệu đã được kiểm chứng**. Nếu một single-threaded step tối ưu truy vấn đã hoàn thành trong cửa sổ cho phép, không nhất thiết phải triển khai broker và remote worker. Nếu workload cần phân tán qua nhiều node, chi phí hạ tầng, giám sát và xử lý sự cố phải được tính ngay từ khâu thiết kế.
+**First principle:** choose the least complex option that **meets the SLA and verified data-safety requirements**. If a query-tuned single-threaded step already finishes within the batch window, there is no reason to deploy a broker and remote workers. If the workload genuinely demands multi-node distribution, infrastructure, monitoring, and incident-response costs must be factored in from the design phase.
 
-### Một ví dụ để đặt vấn đề
+### Setting the Stage with an Example
 
-Cùng một yêu cầu “xử lý 30 triệu giao dịch mỗi đêm trong 3 giờ” có thể dẫn đến các lựa chọn khác nhau:
+The exact same requirement—"process 30 million transactions nightly within 3 hours"—can lead to different choices:
 
-- **Nhóm A** vận hành một ứng dụng JVM, có database đủ mạnh, có metrics và lịch chạy nhưng chưa có người trực broker: có thể phù hợp với **local partitioning** nếu dữ liệu chia theo key an toàn.
-- **Nhóm B** đã có Kubernetes, broker, distributed tracing, dashboard theo worker và quy trình khôi phục từng partition: có thể xem xét **remote partitioning** khi một JVM không đủ CPU/RAM.
-- **Nhóm C** chưa xác nhận reader/writer thread-safe hoặc chưa có cơ chế chống ghi trùng: cần **sửa tính đúng đắn trước khi thêm concurrency**, bất kể số máy có sẵn.
+- **Team A** operates one JVM application, has a strong database, metrics, and job scheduling, yet has no on-call owner for a broker: **local partitioning** may fit if data splits cleanly by key.
+- **Team B** already runs Kubernetes, a broker, distributed tracing, per-worker dashboards, and per-partition recovery procedures: **remote partitioning** is viable when one JVM lacks CPU/RAM.
+- **Team C** has not verified reader/writer thread safety or duplicate-write protection: they must **fix correctness before adding concurrency**, regardless of how many machines are available.
 
-Sự khác biệt nằm ở **năng lực vận hành được chứng minh**, không chỉ ở số CPU hay số replica có thể tạo ra.
+The difference lies in **proven operational capability**, not merely CPU cores or how many replicas can be spun up.
 
-## 2. Các năng lực vận hành phải đánh giá
+## 2. Operational Capabilities You Must Evaluate
 
-Khả năng vận hành không phải một nhãn chung “team có DevOps”. Cần đánh giá các năng lực kiểm chứng được.
+Operational readiness is not a vague label like "the team has DevOps." Evaluate concrete, verifiable capabilities.
 
-| Năng lực | Câu hỏi phải trả lời được | Bằng chứng thực tế |
+| Capability | Question you must be able to answer | Concrete evidence |
 | --- | --- | --- |
-| **Quan sát job và step** | Có biết job execution nào chậm/lỗi, bước nào bị kẹt? | Dashboard cho `JobExecution`, `StepExecution`, read/write/rollback count và duration |
-| **Truy vết đến worker** | Có nối được partition/chunk với thread, pod, instance, broker message? | Log mang `jobExecutionId`, `stepExecutionId`, partition ID, worker ID, correlation ID |
-| **Khôi phục có kiểm soát** | Worker chết giữa chunk thì ai restart? dữ liệu đã commit tới đâu? | Runbook stop/restart, drill failure, checklist đối soát và idempotency |
-| **Bảo vệ tài nguyên** | Ai giới hạn thread, DB connections, queue in-flight và autoscaling? | Pool budgets, max concurrency, backpressure, capacity benchmark |
-| **Triển khai và rollback** | Có thể nâng phiên bản worker mà không làm hỏng job đang chạy? | Quy trình drain/stop, compatibility test, rollback đã thử |
-| **Vận hành hạ tầng** | Ai chịu trách nhiệm broker, Kubernetes, DB, secret, networking? | Owner, SLO, alert routing, quyền thao tác, lịch trực |
-| **Chẩn đoán phụ thuộc** | Có phân biệt lỗi ứng dụng với database, broker, API nguồn? | DB wait/lock/latency; consumer lag, DLQ; resource/connection metrics |
-| **Đáp ứng khi sự cố** | Ai được gọi, trong bao lâu, khi nào phải ngừng nhận việc? | On-call rota, severity, escalation, thực hành game day |
-| **Tính đúng đắn nghiệp vụ** | Có phát hiện mất/trùng bản ghi sau retry hay restart không? | Reconciliation, unique key, idempotency, audit trail, kiểm thử tình huống lỗi |
+| **Job and step observability** | Can you tell which job execution is slow/failing and which step is stuck? | Dashboards for `JobExecution`, `StepExecution`, read/write/rollback counts, and durations |
+| **Worker-level tracing** | Can you link a partition/chunk to its thread, pod, instance, and broker message? | Logs carrying `jobExecutionId`, `stepExecutionId`, partition ID, worker ID, and correlation ID |
+| **Controlled recovery** | If a worker dies mid-chunk, who restarts it and how much committed? | Stop/restart runbooks, failure drills, reconciliation checklists, and idempotency |
+| **Resource protection** | Who bounds threads, DB connections, in-flight queues, and autoscaling? | Pool budgets, max concurrency, backpressure, capacity benchmarks |
+| **Deployment and rollback** | Can you upgrade worker versions without breaking an active job? | Drain/stop procedures, compatibility tests, tested rollbacks |
+| **Infrastructure ops** | Who owns the broker, Kubernetes, DB, secrets, and networking? | Owners, SLOs, alert routing, access permissions, on-call rotations |
+| **Dependency diagnostics** | Can you separate application bugs from DB, broker, or upstream API faults? | DB wait/lock/latency metrics; consumer lag, DLQs; resource/connection metrics |
+| **Incident response** | Who gets paged, how fast, and when must work intake stop? | On-call rota, severities, escalation paths, game-day drills |
+| **Business correctness** | Can you detect missing or duplicate records after retries or restarts? | Reconciliation, unique keys, idempotency, audit trails, fault tests |
 
-Ví dụ, có thể đọc log từng pod chưa đủ để kết luận “đã sẵn sàng remote partitioning”. Khi có 200 partition trên 20 pod, operator phải tìm được **partition nào chưa hoàn thành**, biết nó đã commit bao nhiêu, và phục hồi mà không chạy trùng dữ liệu.
+For instance, simply reading per-pod logs is insufficient to declare "ready for remote partitioning." With 200 partitions across 20 pods, operators must pinpoint **which partitions remain unfinished**, know how much each committed, and recover without duplicating data.
 
-Không chấm các năng lực chỉ dựa trên việc “đã cài monitoring”. Điểm đạt cần bằng chứng từ **một cuộc diễn tập lỗi** và một lần khôi phục thành công.
+Never score capabilities purely on "monitoring is installed." Passing requires evidence from a **fault drill** and a successful end-to-end recovery.
 
-## 3. Khả năng vận hành tối thiểu theo từng mô hình
+## 3. Minimum Operational Readiness per Model
 
-Các mô hình chính của Spring Batch có trách nhiệm vận hành khác nhau:
+Each core Spring Batch scaling model carries a different operational burden:
 
-| Mô hình | Khi nào đáng xem xét | Điều kiện tối thiểu để vận hành an toàn | Chi phí vận hành nổi bật |
+| Model | When worth considering | Minimum conditions for safe operations | Prominent operational costs |
 | --- | --- | --- | --- |
-| **Single-threaded step** | Job tuần tự vẫn đạt SLA; hoặc cần giữ thứ tự nghiêm ngặt | Log job/step, retry/restart, backup metadata, đối soát output | Thấp nhất; một đường xử lý dễ quan sát |
-| **Parallel steps** | Nhiều step/flow độc lập có thể chạy cùng lúc | Theo dõi từng step, xác minh dependency giữa flow, ngân sách tài nguyên chung | Điều phối nhánh, kiểm tra completion/failure của các flow |
-| **Multi-threaded step** | Item xử lý độc lập, reader/processor/writer đáp ứng thread safety | Kiểm thử state/checkpoint khi nhiều thread, theo dõi executor và DB pool | Thread race, thứ tự xử lý, khó truy ra item/chunk gây lỗi |
-| **Local partitioning** | Chia dữ liệu theo range/key/file được, một JVM vẫn đủ tài nguyên | Partition key ổn định, `StepExecution` riêng, kế hoạch restart từng partition, đo skew | Partition skew, DB contention, nhiều trạng thái step hơn |
-| **Remote partitioning** | Local partitioning đã đạt giới hạn một host hoặc cần phân bố nhiều node | Manager/worker observability, broker/RPC, quản lý worker lifecycle, correlation IDs, retry/restart và version compatibility | Mạng/broker, deployment đa instance, orphan worker, autoscaling |
-| **Remote chunking** | Một manager đọc nhanh, processor/writer đắt đỏ, cần phân phối chunk động | Message transport đáng tin cậy, backpressure, correlation, ack/retry/DLQ, idempotent writer | Đảm bảo xử lý lại, quản lý in-flight messages, manager bottleneck |
-| **Remote step execution** *(tùy phiên bản)* | Cần đặt nguyên một step trên môi trường/host khác | Theo dõi request/reply, tương thích version, worker discovery, metadata và failure recovery | Điều phối step từ xa và giao tiếp liên tiến trình |
+| **Single-threaded step** | Sequential job meets SLA, or strict ordering is mandatory | Job/step logs, retry/restart, metadata backups, output reconciliation | Lowest; single execution path easy to observe |
+| **Parallel steps** | Multiple independent steps/flows can run concurrently | Per-step tracking, verified inter-flow dependencies, shared resource budgets | Branch coordination, checking completion/failure across flows |
+| **Multi-threaded step** | Items are independent; reader/processor/writer are thread-safe | Multi-threaded state/checkpoint tests, executor and DB pool monitoring | Thread races, ordering drift, harder to isolate failing item/chunk |
+| **Local partitioning** | Data splits by range/key/file; one JVM still has enough resources | Stable partition keys, isolated `StepExecution`s, per-partition restart plans, skew metrics | Partition skew, DB contention, higher step-state volume |
+| **Remote partitioning** | Local partitioning hits single-host limits or multi-node distribution is needed | Manager/worker observability, broker/RPC, worker lifecycle management, correlation IDs, retry/restart, version compatibility | Network/broker ops, multi-instance deploys, orphan workers, autoscaling |
+| **Remote chunking** | Fast central reader, expensive processor/writer needing dynamic chunk distribution | Reliable messaging, backpressure, correlation, ACK/retry/DLQ, idempotent writer | Replay guarantees, in-flight message management, manager bottleneck |
+| **Remote step execution** *(version-dependent)* | Need to place an entire step in another environment/host | Request/reply tracking, version compatibility, worker discovery, metadata, and failure recovery | Remote step orchestration and inter-process communication |
 
-**Mô tả không phải mức độ ưu tiên cố định:** một multi-threaded step dùng reader không thread-safe có thể rủi ro hơn local partitioning dùng Step-scoped reader riêng trên mỗi partition. Chọn theo **đặc tính dữ liệu và thiết kế state** thực tế.
+**These descriptions are not a fixed priority ranking:** a multi-threaded step using a non-thread-safe reader can be riskier than local partitioning with isolated `@StepScope` readers per partition. Choose based on **actual data characteristics and state design**.
 
-Với **remote chunking**, Spring Batch có manager đọc và gửi chunk để worker xử lý; manager có thể trở thành nút thắt nếu chi phí đọc cao. Với **partitioning**, manager tạo các `StepExecution` phân vùng và worker thực thi các đơn vị công việc. Mô hình này có ý nghĩa khi phạm vi dữ liệu chia được rõ ràng. Cả hai cần kiểm chứng xử lý lại và tác dụng phụ ngoài giao dịch, không thể chỉ dựa vào trạng thái `COMPLETED`. 
+In **remote chunking**, Spring Batch uses a manager to read and dispatch chunks to workers; the manager can bottleneck if read cost is high. In **partitioning**, the manager creates partitioned `StepExecution`s and workers execute those units of work. That model shines when data ranges split cleanly. Both require verifying replay behavior and non-transactional side effects rather than relying on `COMPLETED` status alone.
 
-### Một sơ đồ trách nhiệm
+### A Responsibility Flowchart
 
 ```mermaid
 flowchart TD
-    A["SLA, dữ liệu, RPO/RTO, tài nguyên"] --> B{"Một JVM tối ưu đủ SLA?"}
-    B -->|Có| C["Single-threaded / Parallel steps phù hợp"]
-    B -->|Không| D{"Dữ liệu chia được thành phần độc lập?"}
-    D -->|Có| E{"Đội vận hành được nhiều node?"}
-    E -->|Không| F["Local partitioning"]
-    E -->|Có| G["Remote partitioning sau khi test recovery"]
-    D -->|Không| H{"Reader một nơi, process/write đắt?"}
-    H -->|Có| I{"Có broker, backpressure và idempotency?"}
-    I -->|Có| J["Xem xét remote chunking"]
-    I -->|Không| K["Hoàn thiện nền tảng hoặc đổi cách phân chia"]
-    H -->|Không| L["Đo lại bottleneck, tối ưu reader/DB/thuật toán"]
+    A["SLA, data, RPO/RTO, resources"] --> B{"Optimized single JVM meets SLA?"}
+    B -->|Yes| C["Single-threaded / Parallel steps fit"]
+    B -->|No| D{"Data splittable into independent slices?"}
+    D -->|Yes| E{"Team can operate multiple nodes?"}
+    E -->|No| F["Local partitioning"]
+    E -->|Yes| G["Remote partitioning after recovery tests"]
+    D -->|No| H{"Central reader, expensive process/write?"}
+    H -->|Yes| I{"Broker, backpressure, and idempotency ready?"}
+    I -->|Yes| J["Evaluate remote chunking"]
+    I -->|No| K["Harden foundation or change splitting approach"]
+    H -->|No| L["Re-measure bottlenecks, optimize reader/DB/algorithm"]
 ```
 
-Sơ đồ là hướng dẫn khảo sát ban đầu, không thay thế quyết định bằng các tiêu chí bắt buộc ở phần sau. **Parallel steps** chỉ có ích khi các step thật sự độc lập; không nên chạy đồng thời các bước có phụ thuộc dữ liệu.
+This diagram guides initial exploration and does not replace the mandatory gate checks below. **Parallel steps** help only when steps are genuinely independent; never run data-dependent steps concurrently.
 
-## 4. Phân cấp mức trưởng thành vận hành
+## 4. Operational Maturity Tiers
 
-Có thể dùng bốn cấp để trao đổi trong thiết kế. Đây là **thang tham khảo do bài học đề xuất**, không phải phân loại chính thức của Spring Batch.
+Four tiers can structure design discussions. This is a **lesson-proposed reference scale**, not an official Spring Batch classification.
 
-| Cấp | Năng lực thực tế | Mô hình nên ưu tiên khảo sát | Điều kiện để lên cấp |
+| Tier | Actual capability | Models to explore first | Criteria to advance |
 | --- | --- | --- | --- |
-| **L0 — Vận hành cơ bản** | Chạy job theo lịch, kiểm tra log và status thủ công; restart cần can thiệp trực tiếp | Single-threaded, tối ưu SQL/chunk, parallel steps đơn giản có dependency rõ | Dashboard job/step, backup và restart drill |
-| **L1 — Kiểm soát một JVM** | Có metric, structured log, thread/pool monitoring, cảnh báo, thử failure/restart | Multi-threaded step được chứng minh an toàn; local partitioning | Quan sát partition, tài nguyên, xử lý dữ liệu lệch/duplicate |
-| **L2 — Vận hành nhiều instance** | Có central logs, correlation ID, giới hạn replica/consumer, owner broker/cluster, runbook từ xa | Remote partitioning khi cần phân bố CPU/RAM | Game day mất worker/manager, rollout, broker outage và đối soát |
-| **L3 — Phục hồi phân tán có kiểm chứng** | Có SLO, tracing, DLQ/redelivery monitoring, autoscaling theo capacity, audit/idempotency được thử | Remote partitioning, remote chunking, nhiều job/cluster quy mô lớn | Duy trì định kỳ chaos drill, cost/capacity, policy thay đổi schema/version |
+| **L0 — Basic operations** | Scheduled runs, manual log/status checks; restarts need hands-on intervention | Single-threaded, SQL/chunk tuning, simple parallel steps with clear dependencies | Job/step dashboards, backups, restart drills |
+| **L1 — Single-JVM control** | Metrics, structured logs, thread/pool monitoring, alerts, failure/restart tests | Proven-safe multi-threaded step; local partitioning | Per-partition observability, resource budgets, skew/duplicate handling |
+| **L2 — Multi-instance ops** | Central logs, correlation IDs, replica/consumer caps, broker/cluster owners, remote runbooks | Remote partitioning when CPU/RAM distribution is needed | Game days for worker/manager loss, rollouts, broker outages, reconciliation |
+| **L3 — Verified distributed recovery** | SLOs, tracing, DLQ/redelivery monitoring, capacity-aware autoscaling, tested audit/idempotency | Remote partitioning, remote chunking, large multi-job/cluster scale | Ongoing chaos drills, cost/capacity reviews, schema/version change policies |
 
-Không bắt đội ngũ “đạt L3 mới được dùng phân tán” trong mọi trường hợp; thay vào đó, **phải đáp ứng toàn bộ điều kiện tối thiểu của mô hình được chọn**. Một nhóm nhỏ có broker managed service, logging và runbook tốt vẫn có thể vận hành remote partitioning nếu đã thử các tình huống hỏng quan trọng.
+Do not require every team to "hit L3 before using distributed processing"; instead, **satisfy 100% of the minimum requirements for your chosen model**. A small team using a managed broker with solid logging and runbooks can safely run remote partitioning once key failure modes are tested.
 
-Nâng cấp hệ thống monitoring không tự động nâng mức trưởng thành: cần xác nhận một người trực thật sự có thể **phát hiện, khoanh vùng, quyết định và phục hồi**.
+Upgrading monitoring tools does not automatically raise maturity: verify that an on-call engineer can genuinely **detect, isolate, decide, and recover**.
 
-## 5. Các cổng bắt buộc trước khi chấm điểm phương án
+## 5. Mandatory Gates Before Scoring Options
 
-Không được dùng điểm tổng hợp để hợp thức hóa một phương án **vi phạm điều kiện an toàn**. Hãy thực hiện các cổng sau theo thứ tự:
+Never use a weighted score to justify an option that **violates safety prerequisites**. Clear these gates in order:
 
-1. **Tính đúng đắn:** reader/writer có thể chạy song song an toàn? Nếu một chunk bị xử lý lại, có mất hoặc tạo trùng dữ liệu không? Có external side effect nào không idempotent?
-2. **Khả năng chia việc:** nguồn dữ liệu có partition key ổn định, range không chồng lấn, reader độc lập, hoặc workload xử lý được qua message? Có yêu cầu thứ tự toàn cục không?
-3. **Giới hạn tài nguyên:** database, broker, API downstream, mạng và CPU còn headroom? Có cơ chế giới hạn concurrency, pool size, in-flight và retry?
-4. **Khả năng khôi phục:** đã thử crash giữa transaction/commit, mất worker và restart bằng metadata hiện có? Có ai được phép dừng job và thực hiện recovery?
-5. **Quan sát và trách nhiệm:** log/metric có liên kết job, step, partition, worker, message? Có owner và SLA xử lý sự cố?
-6. **Tương thích triển khai:** manager/worker, schema `JobRepository`, `ExecutionContext`, serializer và giao thức message phù hợp; có rolling/rollback procedure được kiểm chứng?
+1. **Correctness:** can reader/writer run concurrently safely? If a chunk reprocesses, will data be lost or duplicated? Are external side effects non-idempotent?
+2. **Work splittability:** does the source have stable partition keys, non-overlapping ranges, and independent readers, or is message-based chunking viable? Is global ordering required?
+3. **Resource limits:** do the database, broker, downstream APIs, network, and CPU have headroom? Are concurrency, pool sizes, in-flight caps, and retries bounded?
+4. **Recoverability:** have you tested crashes mid-transaction/commit, lost workers, and restarts with existing metadata? Who is authorized to stop jobs and run recovery?
+5. **Observability and ownership:** do logs/metrics link job, step, partition, worker, and message? Are owners and incident SLAs assigned?
+6. **Deployment compatibility:** do manager/worker, `JobRepository` schema, `ExecutionContext`, serializers, and message protocols align; are rolling/rollback procedures tested?
 
-Nếu cổng quan trọng chưa đạt, kết quả không phải “điểm thấp” mà là **chưa được đưa vào danh sách phương án khả thi**. Chẳng hạn, một lựa chọn remote chunking có broker nhưng không thể theo dõi redelivery và không có idempotency cho API bên ngoài cần được hoàn thiện trước triển khai.
+If a critical gate fails, the result is not a "low score"—the option is **excluded from feasible candidates**. For example, a remote chunking candidate with a broker but zero redelivery tracking or external API idempotency must close those gaps before deployment.
 
-Một số tiêu chí là ràng buộc của nghiệp vụ, ví dụ “tuyệt đối không phát sinh giao dịch tài chính trùng” hoặc “file phải giữ đúng thứ tự dòng”. Chúng phải được đưa vào thiết kế reader, writer, partition và reconciliation từ đầu.
+Some criteria are hard business invariants, such as "never emit duplicate financial transactions" or "files must preserve exact row ordering." Bake these into reader, writer, partition, and reconciliation design from day one.
 
-## 6. Ma trận lựa chọn theo khả năng vận hành
+## 6. Operational Readiness Selection Matrix
 
-Bảng dưới là một ma trận **định tính** nhằm chỉ ra mức trách nhiệm tăng thêm, chưa phải kết quả benchmark.
+The table below is a **qualitative** matrix showing added operational responsibility, not benchmark results.
 
-Ký hiệu:
+Legend:
 
-- **T** — thấp, tương đối đơn giản để triển khai và vận hành.
-- **V** — vừa, cần kiểm thử và dashboard chuyên biệt.
-- **C** — cao, cần hạ tầng/quy trình vững.
-- **R** — rất cao, nhiều điểm phát sinh sự cố liên thành phần.
+- **L** — low, relatively straightforward to deploy and operate.
+- **M** — medium, requires dedicated testing and dashboards.
+- **H** — high, requires solid infrastructure and procedures.
+- **VH** — very high, many cross-component failure surfaces.
 
-| Khía cạnh vận hành | Single-threaded | Parallel steps | Multi-threaded step | Local partition | Remote partition | Remote chunk |
+| Operational aspect | Single-threaded | Parallel steps | Multi-threaded step | Local partition | Remote partition | Remote chunk |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Quản lý concurrency và tài nguyên | T | V | C | V | C | C |
-| Chẩn đoán lỗi đến đúng đơn vị xử lý | T | V | C | V | C | R |
-| Bảo đảm checkpoint/restart | V | V | C | V | C | R |
-| Quan sát DB/pool/lock contention | V | V | C | C | C | C |
-| Vận hành broker/network | T | T | T | T | C | R |
-| Rollout và tương thích giữa worker | T | T | T | T | C | C |
-| Xử lý message retry/redelivery/DLQ | T | T | T | T/C* | C* | R |
-| Tăng/giảm số worker ở nhiều node | — | — | — | — | C | C |
+| Concurrency and resource management | L | M | H | M | H | H |
+| Pinpointing faults to the unit of work | L | M | H | M | H | VH |
+| Guaranteeing checkpoints and restarts | M | M | H | M | H | VH |
+| Observing DB/pool/lock contention | M | M | H | H | H | H |
+| Operating broker and network | L | L | L | L | H | VH |
+| Rollouts and worker version compatibility | L | L | L | L | H | H |
+| Handling message retries/redelivery/DLQ | L | L | L | L/H* | H* | VH |
+| Scaling worker counts across nodes | — | — | — | — | H | H |
 
-*Remote partitioning có thể dùng nhiều kiểu `PartitionHandler`/transport. Broker-specific concerns phụ thuộc thiết kế thực tế; local partitioning không sử dụng broker. “—” nghĩa là mô hình này không tự giải quyết việc scale qua nhiều node.*
+*Remote partitioning can use multiple `PartitionHandler`/transport types. Broker-specific concerns depend on the concrete design; local partitioning does not use a broker. "—" means the model itself does not scale across multiple nodes.*
 
-Mức độ trong bảng thể hiện **khối lượng vận hành thường gặp**, không phải mức throughput. Remote partitioning có thể nhanh hơn local khi cần CPU của nhiều máy; nó cũng có thể chậm hơn do database/queue bottleneck. Benchmark trên workload thật vẫn là bắt buộc.
+Ratings reflect **typical operational effort**, not throughput. Remote partitioning can beat local partitioning when multi-host CPU is needed; it can also run slower if DB/queue bottlenecks dominate. Benchmarking on realistic workloads remains mandatory.
 
-### Chọn theo yêu cầu điển hình
+### Choosing by Typical Scenario
 
-| Tình huống | Phương án ưu tiên khảo sát | Vì sao |
+| Scenario | First option to evaluate | Why |
 | --- | --- | --- |
-| Job hoàn thành trước hạn, lỗi dễ xử lý | Giữ single-threaded | Tránh tăng bề mặt sự cố |
-| Nhiều step không phụ thuộc lẫn nhau | Parallel steps | Độ phức tạp nhỏ, dễ tách metric từng step |
-| Xử lý từng item tốn CPU, stateless, có cách bảo đảm checkpoint | Multi-threaded step hoặc local partitioning | Tận dụng một JVM, không cần broker |
-| Dataset chia theo key/time range, cần restart từng phần | Local partitioning | `StepExecution` riêng cho mỗi partition |
-| Local partitioning đạt giới hạn RAM/CPU một node, DB và broker còn dư | Remote partitioning | Phân bố workload, vẫn giữ đơn vị partition |
-| Manager đọc nhanh, công việc processor/writer đắt, cần xử lý chunk linh hoạt | Remote chunking | Phân phối chunk động; đánh đổi vận hành message |
-| DB đã bão hòa, query lock wait cao | Không tăng concurrency trước | Scale thêm worker có thể làm throughput giảm |
-| Yêu cầu thứ tự nghiêm ngặt/toàn cục | Tuần tự hoặc thiết kế lại phân vùng có trình tự | Concurrency có thể đảo thứ tự |
+| Job finishes ahead of SLA; failures are easy to handle | Keep single-threaded | Avoids expanding failure surface |
+| Multiple independent steps | Parallel steps | Low complexity, clean per-step metrics |
+| CPU-heavy per-item work, stateless, provable checkpoints | Multi-threaded step or local partitioning | Utilizes one JVM without a broker |
+| Dataset splits by key/time range; per-slice restarts needed | Local partitioning | Separate `StepExecution` per partition |
+| Local partitioning hits single-node RAM/CPU limits; DB/broker have headroom | Remote partitioning | Distributes load while keeping partition units |
+| Fast central reader, expensive processor/writer, need dynamic chunk balance | Remote chunking | Dynamic chunk dispatch; trades off messaging ops |
+| DB already saturated with high query lock waits | Do not raise concurrency first | Adding workers can drop throughput |
+| Strict/global ordering required | Sequential or redesigned ordered partitions | Concurrency can scramble order |
 
-## 7. Chấm điểm có trọng số sau khi qua các cổng
+## 7. Weighted Scoring After Clearing Gates
 
-Đối với nhiều phương án đều đáp ứng điều kiện bắt buộc, dùng một bảng điểm giúp quyết định được ghi nhận minh bạch. Công thức:
+When multiple options clear all mandatory gates, a scorecard makes the choice transparent. Formula:
 
 \[
 \mathrm{Score}(a)=\frac{\sum_{i=1}^{n} w_i\,s_{i,a}}{\sum_{i=1}^{n} w_i}
 \]
 
-Trong đó `w_i` là trọng số (tính bằng %), `s_{i,a}` là điểm của phương án `a` ở tiêu chí `i` từ **1 — kém** tới **5 — tốt**. Điểm cao nghĩa là **phù hợp hơn với điều kiện hiện tại**, không có nghĩa công nghệ ấy luôn tốt hơn.
+Where `w_i` is the weight (in %) and `s_{i,a}` is option `a`'s score on criterion `i` from **1 — poor** to **5 — strong**. A higher score means **a better fit for current conditions**, not universal technological superiority.
 
-### Ví dụ giả định
+### Hypothetical Example
 
-Một công ty có job import theo dải ID, hiện chạy trên một JVM 16 vCPU với database dùng chung. SLA 90 phút nhưng single-threaded mất 150 phút. Đội vận hành có metric/job dashboard, chưa có on-call broker. Kiểm thử xác nhận phân vùng theo dải ID và tính idempotency của writer. Các phương án được chấm:
+A company runs an ID-range import job on a 16-vCPU JVM with a shared database. SLA is 90 minutes, yet single-threaded takes 150 minutes. Operations has metrics/job dashboards, with no broker on-call yet. Tests confirm ID-range partitioning and writer idempotency. Candidates scored:
 
-| Tiêu chí | Trọng số | Single-threaded | Multi-threaded | Local partition | Remote partition |
+| Criterion | Weight | Single-threaded | Multi-threaded | Local partition | Remote partition |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Phù hợp ngân sách DB | 20 | 5 | 4 | 4 | 2 |
-| Restart an toàn | 25 | 5 | 2 | 4 | 4 |
-| Quan sát/điều tra | 20 | 5 | 4 | 4 | 2 |
-| Khả năng vận hành hiện có | 20 | 5 | 4 | 4 | 2 |
-| Đủ headroom để đạt SLA | 15 | 2 | 3 | 4 | 5 |
-| **Điểm có trọng số / 5** | **100** | **4,55** | **3,35** | **4,00** | **2,95** |
+| Fits DB budget | 20 | 5 | 4 | 4 | 2 |
+| Safe restarts | 25 | 5 | 2 | 4 | 4 |
+| Observability / debugging | 20 | 5 | 4 | 4 | 2 |
+| Existing ops readiness | 20 | 5 | 4 | 4 | 2 |
+| Headroom to meet SLA | 15 | 2 | 3 | 4 | 5 |
+| **Weighted score / 5** | **100** | **4.55** | **3.35** | **4.00** | **2.95** |
 
-**Cách sử dụng:** single-threaded có điểm 4,55 nhưng **không đạt cổng SLA**, nên bị loại. Remote partitioning chưa có quy trình broker/worker incident được kiểm chứng nên cũng chưa đủ điều kiện triển khai. Trong hai phương án còn lại, **local partitioning** có điểm 4,00, phù hợp để làm proof-of-concept và benchmark tiếp.
+**How to read it:** Single-threaded scores 4.55 yet **fails the SLA gate**, so it is eliminated. Remote partitioning lacks tested broker/worker incident procedures, so it is not ready for deployment either. Between the remaining candidates, **local partitioning** scores 4.00 and moves forward to PoC and benchmarking.
 
-Các điểm chỉ minh họa cách ra quyết định; muốn dùng trong dự án phải dựa vào khảo sát, số liệu và kết quả thử failure cụ thể. Thay đổi năng lực on-call hoặc workload có thể làm thứ hạng thay đổi.
+Scores merely illustrate decision structure; project usage requires real measurements, profiling, and failure-test results. Changes in on-call maturity or workload shift the rankings.
 
-Không quy kết “một dòng điểm thấp là rủi ro không đáng kể” khi đó là ràng buộc pháp lý hoặc mất dữ liệu. Các điều kiện không được phép vi phạm vẫn là **hard gate**, không cộng bù bằng điểm ở lĩnh vực khác.
+Never dismiss a low-scoring row as "minor risk" when it represents a regulatory rule or data loss. Violating non-negotiable constraints remains a **hard gate** that high scores elsewhere cannot offset.
 
-## 8. Ngân sách tài nguyên là điều kiện vận hành
+## 8. Resource Budgets Are an Operational Constraint
 
-Một mô hình scale an toàn phải xác định **số việc đồng thời thực tế**, không chỉ số worker được cấu hình. Nút thắt có thể ở CPU, database, storage, message broker hoặc API đối tác.
+A safe scaling model controls **actual concurrent work**, not just configured worker counts. Bottlenecks can live in CPU, database, storage, message broker, or partner APIs.
 
-### 8.1. Tính trần connection DB sơ bộ
+### 8.1. Preliminary DB Connection Ceiling
 
-Giả sử:
+Let:
 
-- `C_max`: trần kết nối của một database/endpoint.
-- `C_reserve`: dự phòng cho admin, failover và peak.
-- `C_online`: ngân sách cho các dịch vụ khác.
-- `C_manager`: manager, `JobRepository` và dịch vụ điều phối nếu cùng endpoint.
-- `W`: replica worker tối đa, `P`: pool size tối đa mỗi worker tới endpoint đó.
+- `C_max`: connection limit of a database/endpoint.
+- `C_reserve`: reserve for admin, failover, and peaks.
+- `C_online`: budget for other services.
+- `C_manager`: manager, `JobRepository`, and orchestration services sharing that endpoint.
+- `W`: max worker replicas, `P`: max pool size per worker to that endpoint.
 
-Điều kiện an toàn sơ bộ:
+Preliminary safety condition:
 
 \[
 W \times P + C_{\mathrm{online}} + C_{\mathrm{manager}} + C_{\mathrm{reserve}} \le C_{\mathrm{max}}
 \]
 
-Ví dụ database giới hạn 120 connections, dành 20 dự phòng, 55 cho dịch vụ online và 10 cho manager; còn **35 connections** cho worker. Mỗi pod có `maximumPoolSize=8`, nên trần theo connection là `floor(35/8)=4` pod, chưa xét CPU, lock hay các `DataSource` khác.
+For example, a database allows 120 connections; reserve 20 for admin/failover, 55 for online services, and 10 for the manager, leaving **35 connections** for workers. If each pod configures `maximumPoolSize=8`, the connection-based cap is `floor(35/8) = 4` pods, before accounting for CPU, locks, or additional `DataSource`s.
 
-Đây chỉ là giới hạn theo **slot**: nhiều pool, nhiều job hoặc nhiều ứng dụng cùng kết nối phải được tính chung. Ngay cả khi tổng connection thấp hơn trần, worker vẫn có thể vượt khả năng DB vì truy vấn chậm, lock contention hoặc IOPS.
+This is only a **slot limit**: multiple pools, concurrent jobs, and other apps sharing the endpoint must be summed together. Even below the connection cap, workers can overwhelm the DB via slow queries, lock contention, or IOPS.
 
-### 8.2. Giới hạn đồng thời ở các tầng
+### 8.2. Concurrency Limits Across Layers
 
 ```text
-Nguồn dữ liệu -> Manager / Scheduler
-                     | max active partitions / in-flight chunks
-                     v
-                 Worker replicas (maxReplicas)
-                     | consumerConcurrency / executorSize
-                     v
-                 Connection pools (maxPoolSize)
-                     |
-                     v
-                 Database / API downstream (actual capacity)
+Data source -> Manager / Scheduler
+                   | max active partitions / in-flight chunks
+                   v
+               Worker replicas (maxReplicas)
+                   | consumerConcurrency / executorSize
+                   v
+               Connection pools (maxPoolSize)
+                   |
+                   v
+               Database / downstream API (actual capacity)
 ```
 
-Cần xác định trần của **từng tầng**, theo dõi queue và độ trễ chờ. Với remote chunking, tăng số consumer chỉ hữu ích nếu manager tạo được đủ chunk và downstream xử lý được. Với remote partitioning, `gridSize`, số partition và concurrency của worker là các khái niệm khác nhau.
+Bound **every layer** and monitor queues and wait latencies. In remote chunking, adding consumers helps only if the manager produces chunks fast enough and downstream handles the writes. In remote partitioning, `gridSize`, partition count, and worker concurrency are distinct knobs.
 
-**Không dùng autoscaling theo queue depth đơn lẻ** khi queue dài vì database đang nghẽn; scale thêm có thể tạo retry storm. Cần kết hợp tín hiệu năng lực downstream hoặc ngưỡng ổn định do benchmark xác định. Backpressure và bounded retry giúp hệ thống chậm lại có kiểm soát khi tới trần.
+**Never autoscale solely on queue depth** when queues back up because the database is congested; scaling out can spark retry storms. Pair signals with downstream capacity metrics or benchmark-derived caps. Backpressure and bounded retries slow the system gracefully at saturation.
 
-## 9. Observability yêu cầu theo mô hình được chọn
+## 9. Required Observability for the Chosen Model
 
-Không nên ra quyết định triển khai nếu người trực không thể trả lời “việc đang kẹt ở đâu và từ lúc nào?”.
+Never approve a deployment if on-call engineers cannot answer: "Where is work stuck, and since when?"
 
-### 9.1. Bộ metric chung
+### 9.1. Common Metric Groups
 
-| Nhóm | Ví dụ metric/câu hỏi |
+| Group | Example metrics / questions |
 | --- | --- |
-| Kết quả job | Số job thành công/thất bại, thời lượng so với SLA, thời điểm lần chạy cuối |
-| Tiến độ step | Read/write/filter/skip/commit/rollback count; throughput theo thời gian |
-| Concurrency | Thread executor active/queued, partition active/completed/failed, worker count |
-| Phụ thuộc DB | Pool active/idle/pending, connection acquire latency, query p95, lock wait, DB CPU/I/O |
-| Khả năng phục hồi | Số lần restart, retry, độ dài backlog cần replay, duplicate/reconciliation discrepancy |
-| Phân tán | Queue age/lag, consumer count, broker ack/timeout/redelivery/DLQ, worker heartbeat |
+| Job outcomes | Succeeded/failed job counts, duration vs. SLA, last run timestamp |
+| Step progress | Read/write/filter/skip/commit/rollback counts; throughput over time |
+| Concurrency | Active/queued executor threads, active/completed/failed partitions, worker count |
+| DB dependencies | Pool active/idle/pending, connection acquire latency, query p95, lock waits, DB CPU/I/O |
+| Recoverability | Restart counts, retries, replay backlog size, duplicate/reconciliation discrepancies |
+| Distributed ops | Queue age/lag, consumer count, broker ACK/timeout/redelivery/DLQ, worker heartbeats |
 
-Không có một tập metric tên giống nhau cho mọi Spring Batch/Spring Boot/Micrometer version. Xác minh instrumentation thực tế, đặt dashboard và alert trên metric **được xuất ra**, tránh chép cấu hình prometheus không tồn tại.
+No single set of metric names is identical across every Spring Batch, Spring Boot, and Micrometer version. Verify actual emitted metrics and build dashboards and alerts around **what is actually exported**, rather than copying nonexistent Prometheus configs.
 
-### 9.2. Khóa tương quan cho mỗi bản ghi log
+### 9.2. Correlation Keys on Every Log Record
 
 ```text
 timestamp=2026-11-26T02:18:00Z level=ERROR
@@ -243,194 +243,193 @@ workerId=worker-pod-12 messageId=task-48017
 event=chunk_failed exception=SQLTransientConnectionException
 ```
 
-Đây là mẫu log minh họa, các trường phải do ứng dụng/instrumentation cung cấp. Với multi-threaded step, bổ sung thread name; với remote worker, thêm message/partition ID và delivery attempt. Không log raw dữ liệu thanh toán, credential hoặc payload chứa thông tin nhạy cảm.
+This is an illustrative log format; fields must be populated by application instrumentation. Add thread names for multi-threaded steps, and message/partition IDs plus delivery attempts for remote workers. Never log raw payment payloads, credentials, or sensitive PII.
 
-**Ngưỡng cảnh báo:** chọn dựa trên SLA, baseline và hành vi từng step. Không coi `LAST_UPDATED` trong `JobRepository` là heartbeat liên tục; một step xử lý chunk dài có thể không cập nhật metadata một lúc. Muốn phát hiện worker process ngừng sống, cần thêm runtime health hoặc heartbeat độc lập.
+**Alert thresholds:** base them on SLAs, baselines, and step characteristics. Never treat `LAST_UPDATED` in `JobRepository` as a continuous heartbeat; a step crunching a long chunk may go a while without updating metadata. Detecting dead worker processes requires separate runtime health checks or heartbeats.
 
-## 10. Restart và tính nhất quán: năng lực quyết định mô hình
+## 10. Restart and Consistency: Capabilities That Determine the Model
 
-Các lựa chọn scaling chỉ hữu ích khi thất bại có thể được phục hồi theo đúng nghiệp vụ.
+Scaling options only deliver value when failures recover accurately per business rules.
 
-### Các câu hỏi bắt buộc
+### Mandatory Questions
 
-1. **Checkpoint ở đâu?** `StepExecution`/`ExecutionContext`, offset file, keyset ID hay hệ thống nghiệp vụ riêng? Với partitioning, từng partition có context/step execution ra sao?
-2. **Chunk commit thế nào?** Transaction reader/writer và JobRepository có cùng transaction boundary không? Nếu khác, có cửa sổ đã ghi output nhưng metadata chưa cập nhật không?
-3. **Retry có thể lặp tác dụng phụ nào?** Database upsert, gửi email, gọi API, publish event, tạo file... Có idempotency key và unique constraint không?
-4. **Thất bại đến từ đâu?** Process killed, lost broker message, duplicate message, network timeout, DB deadlock, manager crash, worker OOM?
-5. **Ai thực hiện restart?** Theo đúng `JobInstance` và identifying parameters? Có worker cũ đang tiếp tục xử lý dải dữ liệu không?
-6. **Làm sao chứng minh hoàn tất?** So sánh output với expected count, hash, tổng tiền, nghiệp vụ đối soát và audit records.
+1. **Where are checkpoints stored?** `StepExecution`/`ExecutionContext`, file offsets, keyset IDs, or a custom business store? Under partitioning, how do per-partition contexts and `StepExecution`s behave?
+2. **How do chunks commit?** Do reader/writer transactions and `JobRepository` share the same transaction boundary? If not, is there a window where outputs commit before metadata updates?
+3. **Which side effects could retries repeat?** DB upserts, emails, API calls, published events, file creation? Are idempotency keys and unique constraints in place?
+4. **Where can failures originate?** Killed processes, lost broker messages, duplicate messages, network timeouts, DB deadlocks, manager crashes, worker OOMs?
+5. **Who triggers restarts?** Using the exact `JobInstance` and identifying parameters? Could an old worker still be writing the same data slice?
+6. **How is completion proven?** Reconciling outputs against expected counts, hashes, totals, business checks, and audit records.
 
-Với **multi-threaded step**, reader và `ExecutionContext` dùng chung có thể không bảo đảm checkpoint đúng thứ tự; cần kiểm thử trên implementation cụ thể. Với **partitioning**, mỗi `StepExecution` thường có trạng thái riêng giúp khoanh vùng và restart từng phần nhưng phải giữ phân vùng dữ liệu ổn định. Với **remote chunking**, cần xử lý redelivery/timeout và giữ writer idempotent; tính “exactly once” end-to-end không tự xuất hiện chỉ nhờ broker hoặc framework.
+In a **multi-threaded step**, shared readers and `ExecutionContext` may not checkpoint in strict order; verify against your concrete implementation. In **partitioning**, each `StepExecution` isolates state for partial restarts, provided data slices stay stable. In **remote chunking**, handle redeliveries/timeouts and keep writers idempotent; end-to-end "exactly-once" never emerges automatically from a broker or framework.
 
-### Drill lỗi tối thiểu
+### Minimum Failure Drills
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What must be proven |
 | --- | --- |
-| Worker chết ngay trước commit | Phần chưa commit được xử lý lại an toàn |
-| Worker chết sau khi gọi API ngoài transaction | Tác dụng phụ không bị tạo trùng ngoài quy tắc nghiệp vụ |
-| Mất kết nối DB/broker tạm thời | Retry giới hạn, backoff, không tạo tải khuếch đại |
-| Manager restart khi còn partition chạy | Không có hai worker cùng ghi một phạm vi dữ liệu ngoài ý muốn |
-| Partition lệch nhiều dữ liệu | Tiến độ được giám sát, không làm hàng loạt partition chờ vô thời hạn |
-| Deploy phiên bản mới giữa job | Có chính sách drain/stop và tương thích metadata/message |
-| Retry vượt giới hạn/DLQ có message | Có quy trình quyết định replay, điều tra và audit |
+| Worker dies right before commit | Uncommitted slice reprocesses safely |
+| Worker dies after calling external non-TX API | Side effects never duplicate beyond business rules |
+| Brief DB/broker disconnect | Bounded retries with backoff; no load amplification |
+| Manager restarts while partitions run | No two workers write the same data slice unintentionally |
+| Heavily skewed partition | Progress is tracked without stalling peer partitions indefinitely |
+| Deploying a new release mid-job | Drain/stop policy and metadata/message compatibility work |
+| Retries exhausted / messages in DLQ | Replay, triage, and audit procedures are verified |
 
-Nếu chưa vượt qua drill quan trọng, hãy giữ mô hình đơn giản hơn hoặc hoàn thiện năng lực khôi phục trước khi go-live.
+Until critical drills pass, keep a simpler model or mature recovery capabilities before going live.
 
-## 11. Năng lực triển khai, rollback và phân quyền
+## 11. Deployment, Rollback, and Access-Control Readiness
 
-Chọn mô hình phân tán đồng nghĩa chọn **một tập thay đổi vận hành**:
+Choosing a distributed model means adopting **a suite of operational changes**:
 
-- **Tương thích phiên bản:** manager và worker cần cùng hiểu partition keys, message payload, serializer và `ExecutionContext`. Nâng Spring Batch major version có thể ảnh hưởng metadata và restart của job lịch sử; cần kiểm tra migration guide theo version cụ thể.
-- **Drain/stop có kiểm soát:** dừng phát công việc mới, chờ chunk/partition đang chạy hoàn tất hoặc chuyển sang trạng thái có thể phục hồi, sau đó triển khai worker/manager theo kịch bản.
-- **Rollback:** khôi phục binary mà không khôi phục schema/metadata tương ứng có thể khiến bản cũ không đọc được dữ liệu mới; cần kế hoạch backup và restore được thử.
-- **Quyền thao tác:** operator có thể xem log và trạng thái, dừng job, chỉnh giới hạn worker; quyền chỉnh metadata hoặc xóa message phải được bảo vệ. Không khuyến khích cập nhật trực tiếp `BATCH_*` để “mở khóa” restart.
-- **Ownership:** ai quản trị autoscaler, database pool, broker DLQ, dashboard và on-call? Các giao diện chạy qua nhiều team cần quy định escalation.
+- **Version compatibility:** manager and workers must agree on partition keys, message payloads, serializers, and `ExecutionContext`. Major Spring Batch upgrades can impact historical metadata and restarts; review version-specific migration guides.
+- **Controlled drain/stop:** stop dispatching new work, wait for in-flight chunks/partitions to finish or reach a recoverable state, then deploy workers/managers in sequence.
+- **Rollback:** rolling back binaries without compatible schema/metadata handling can prevent older code from reading newer data; maintain tested backup and restore plans.
+- **Access controls:** operators can inspect logs/status, stop jobs, and adjust worker caps; direct metadata edits or queue purges must be tightly restricted. Direct SQL updates to `BATCH_*` tables to "unblock" restarts are discouraged.
+- **Ownership:** who manages autoscalers, DB pools, broker DLQs, dashboards, and on-call? Cross-team interfaces need explicit escalation paths.
 
-**Chi phí vận hành thường bị bỏ sót** gồm: môi trường staging có broker/DB tương đương, kiểm thử lỗi định kỳ, runbook, log retention, chi phí trực sự cố, khả năng khôi phục dữ liệu, và đào tạo người trực. Đánh giá tổng chi phí sở hữu, không chỉ tiền compute của worker.
+**Often-overlooked operational costs** include production-like staging brokers/DBs, periodic chaos tests, runbooks, log retention, on-call load, data-recovery capability, and operator training. Evaluate total cost of ownership, not just worker compute bills.
 
-## 12. Quy trình lựa chọn và đưa vào production
+## 12. Process for Selecting and Rolling Out to Production
 
-Một phương án có thể được đưa qua 6 bước, với đầu ra cụ thể mỗi bước.
+Take candidates through six structured steps with concrete deliverables at each step.
 
-### Bước 1 — Đo baseline và chỉ rõ nút thắt
+### Step 1 — Measure Baseline and Pinpoint Bottlenecks
 
-Chạy job hiện tại trên dữ liệu đại diện; ghi tổng thời gian, throughput records/s, CPU JVM, GC, SQL latency, DB pool wait, locks, storage I/O và lỗi. Phân tích thời gian đọc/xử lý/ghi, thời gian chờ và chi phí commit. Không chọn partitioning khi vấn đề thực là query N+1 hoặc DB hết connection.
+Run the current job on representative data; capture wall time, records/s, JVM CPU, GC, SQL latencies, DB pool waits, locks, storage I/O, and errors. Break down read/process/write time, wait time, and commit overhead. Never choose partitioning when the real problem is an N+1 query or an exhausted DB pool.
 
-### Bước 2 — Ghi yêu cầu cứng
+### Step 2 — Document Hard Requirements
 
-Ghi SLA/độ lệch được phép, RPO/RTO khi hỏng job, độ nhất quán, giới hạn DB/API, thứ tự dữ liệu, khối lượng tăng trưởng, yêu cầu audit và lịch cửa sổ batch. Xác định rõ job có được dừng, retry, skip hay chạy lại hay không.
+Capture SLA/tolerated drift, RPO/RTO on failure, consistency needs, DB/API limits, ordering rules, growth projections, audit requirements, and batch windows. Clarify whether the job supports stop, retry, skip, and restart.
 
-### Bước 3 — Đánh giá năng lực vận hành
+### Step 3 — Assess Operational Readiness
 
-Thu thập bằng chứng cho dashboard, logs, telemetry, owner, restart drill, broker/DB operation và compatibility/rollback. Nếu khả năng còn thiếu, chuyển thành công việc kỹ thuật có người phụ trách; không chỉ ghi “risk accepted” rồi scale production.
+Gather concrete proof for dashboards, logs, telemetry, owners, restart drills, broker/DB operations, and compatibility/rollbacks. Treat missing capabilities as owned engineering work items rather than stamping "risk accepted" and scaling to production anyway.
 
-### Bước 4 — Dựng proof-of-concept nhỏ
+### Step 4 — Build a Focused Proof of Concept
 
-Chọn 1–2 phương án đạt cổng và có tính độc lập dữ liệu rõ ràng. Thử các mức concurrency có giới hạn, dùng cùng dataset và tiêu chí nghiệp vụ. Với partitioning, kiểm thử cả partition lớn hơn hẳn phần còn lại.
+Pick 1–2 candidates that pass gates with crisp data independence. Test bounded concurrency levels on the same dataset and business criteria. For partitioning, include a partition noticeably larger than peer slices.
 
-### Bước 5 — Benchmark và diễn tập lỗi
+### Step 5 — Benchmark and Run Failure Drills
 
-Đo throughput, p95/p99 latency, resource cost, retry/rollback, database headroom và mức ảnh hưởng lên service khác. Cố ý làm chết một worker và mất kết nối downstream rồi chạy lại; so sánh dữ liệu đầu ra, kiểm tra phát hiện lỗi và thời gian hồi phục.
+Measure throughput, p95/p99 latency, resource cost, retries/rollbacks, DB headroom, and impact on co-located services. Deliberately kill a worker and sever downstream connectivity, then recover; compare outputs, verify error detection, and measure recovery duration.
 
-### Bước 6 — Triển khai theo từng mức
+### Step 6 — Roll Out Incrementally
 
-Đặt cấu hình ban đầu thận trọng, giới hạn worker/pool/backpressure; mở rộng dần khi số liệu xác nhận. Gắn alert và on-call, có khả năng rollback về mức concurrency thấp hơn hoặc dừng nhận việc. Sau sự cố, cập nhật ma trận năng lực dựa trên bài học thực tế.
+Start with conservative worker/pool/backpressure limits and expand only as metrics confirm stability. Wire alerts and on-call rotations, keeping rollback paths to lower concurrency or pause intake ready. After any incident, update the readiness matrix from lessons learned.
 
-### Cổng chấp nhận đề xuất
+### Production Acceptance Gate
 
-Một lựa chọn chỉ được đưa vào production khi:
+Promote a choice to production only when:
 
-- Đạt SLA với dataset và tải downstream đại diện.
-- Không làm cạn tài nguyên DB/API/middleware hoặc làm ứng dụng online mất SLA.
-- Có dashboard, alert, log tương quan và owner rõ ràng.
-- Đã thử stop/restart, kill worker và xử lý duplicate/redelivery.
-- Có phương án triển khai, khôi phục và rollback kiểm thử được.
-- Có tiêu chí kiểm tra tính đúng đắn của output, không chỉ `BatchStatus.COMPLETED`.
+- It meets SLA under representative data and downstream load.
+- It never exhausts DB/API/middleware resources or degrades online apps past their SLAs.
+- Dashboards, alerts, correlated logs, and explicit owners are active.
+- Stop/restart, worker kills, and duplicate/redelivery cases have been tested.
+- Deployment, recovery, and rollback plans are verified.
+- Output correctness is checked by business reconciliation, not solely `BatchStatus.COMPLETED`.
 
-## 13. Ba tình huống ra quyết định
+## 13. Three Decision Scenarios
 
-### Tình huống A — Nhóm vận hành một JVM, job I/O nhiều
+### Scenario A — Single-JVM Ops Team, I/O-Heavy Job
 
-Một job đọc 8 triệu dòng từ DB nguồn và ghi sang DB đích trong 2 giờ 20 phút, SLA 3 giờ. Database đang dùng gần hết connection ở giờ cao điểm; đội có log và restart cơ bản, chưa có queue/broker.
+A job reads 8 million rows from a source DB and writes to a target DB in 2 hours 20 minutes against a 3-hour SLA. The database nearly maxes out connections at peak hours; the team has basic logs and restarts, with no queue or broker.
 
-**Lựa chọn:** giữ single-threaded hoặc tối ưu JDBC batching, SQL, indexing, chunk size trước. Lợi ích tốc độ của remote worker không cần thiết để đạt SLA, trong khi DB đã gần bão hòa.
+**Choice:** stay single-threaded and optimize JDBC batching, SQL, indexing, and chunk size first. Remote worker speedups are unnecessary to hit the SLA while the DB is nearly saturated.
 
-**Khi đánh giá lại:** thời lượng job vượt SLA liên tục, dữ liệu tăng, SQL đã được tối ưu và benchmark chỉ ra downstream có headroom; lúc đó thử local partitioning trên một tập dữ liệu có biên chia rõ.
+**When to re-evaluate:** job duration consistently breaches SLA, volume grows, SQL is already tuned, and benchmarks prove downstream headroom—then pilot local partitioning on a cleanly splittable dataset.
 
-### Tình huống B — Có partition key ổn định và hỗ trợ quan sát step
+### Scenario B — Stable Partition Key and Strong Step Observability
 
-Job tính phí theo dải `accountId`, chạy 6 giờ trên một JVM 16 CPU, SLA 2 giờ. Database còn headroom, chia thành 8–16 dải có index và mỗi dải xử lý độc lập; có dashboard `StepExecution`, alert rollback và runbook restart.
+A fee-calculation job slices by `accountId` ranges and runs 6 hours on a 16-CPU JVM against a 2-hour SLA. The database has headroom, 8–16 indexed ranges execute independently, and the team already runs `StepExecution` dashboards, rollback alerts, and restart runbooks.
 
-**Lựa chọn:** thử **local partitioning** trên 4, 6, 8 concurrent partitions, xác minh tốc độ và skew. Cấu hình pool theo ngân sách DB, giữ reader/writer theo step scope phù hợp và kiểm thử một partition chết giữa chừng.
+**Choice:** pilot **local partitioning** at 4, 6, and 8 concurrent partitions, measuring speedup and skew. Size pools within the DB budget, keep readers/writers appropriately step-scoped, and test killing a partition mid-run.
 
-**Khi nâng lên remote:** local đã chạm trần CPU/RAM một máy, workload thực sự tiếp tục scale theo số core, và đội có on-call/giám sát cho worker đa node.
+**When to upgrade to remote:** local hits single-host CPU/RAM limits, workload genuinely keeps scaling with cores, and the team has multi-node worker monitoring and on-call readiness.
 
-### Tình huống C — Xử lý media bằng dịch vụ ngoài, nhiều message chậm
+### Scenario C — Media Processing via External Service, Slow Messages
 
-Manager đọc nhanh danh sách file; mỗi item phải gọi dịch vụ chuyển đổi ảnh/video tốn thời gian. Đội đã vận hành broker, có consumer metrics, retry/DLQ, backpressure và idempotency key. Một JVM bị giới hạn CPU/throughput của dịch vụ ngoài.
+The manager reads a file list rapidly; each item calls a slow image/video conversion service. The team already runs a broker with consumer metrics, retry/DLQ, backpressure, and idempotency keys. One JVM is bottlenecked by external service throughput/CPU.
 
-**Lựa chọn cần đánh giá:** **remote chunking**, bởi thời gian xử lý lớn hơn thời gian đọc và việc chia chunk động có thể hữu ích. Phải xác định quota của API ngoài, bảo vệ kết quả khi worker nhận lại message và kiểm tra manager không thành bottleneck.
+**Choice to evaluate:** **remote chunking**, because processing outweighs reading and dynamic chunking helps. Pin external API quotas, protect outputs on message redelivery, and verify the manager does not bottleneck.
 
-**Điều không được bỏ qua:** nếu API có rate limit nghiêm ngặt, tăng 30 consumer thay vì 5 consumer có thể làm tỷ lệ 429/retry tăng mạnh. Bám vào capacity của downstream và điều khiển in-flight thực tế.
+**Do not overlook:** if the API enforces a strict rate limit, scaling from 5 to 30 consumers can trigger sharp `429`/retry spikes. Anchor concurrency to downstream capacity and regulate actual in-flight work.
 
-## 14. Anti-pattern khi chọn theo công nghệ thay vì năng lực vận hành
+## 14. Anti-Patterns: Choosing by Tech Instead of Operational Readiness
 
-| Anti-pattern | Rủi ro | Thay bằng |
+| Anti-pattern | Risk | Replace with |
 | --- | --- | --- |
-| “Có Kubernetes thì dùng remote partitioning” | Cluster không tự cung cấp checkpoint/recovery | Chọn phân tán khi single JVM không đủ và quy trình worker đã được thử |
-| “Tăng worker đến khi CPU đạt 100%” | DB, I/O hoặc API có thể bão hòa trước CPU | Benchmark end-to-end và ngân sách downstream |
-| “Broker đảm bảo exactly-once” | Duplicate/redelivery hoặc side effect ngoài transaction vẫn có thể xảy ra | Idempotency, ack/retry design và đối soát |
-| “Reader thread-safe vì có @StepScope” | Scope phù hợp không thay thế kiểm thử trạng thái dùng chung | Kiểm tra concurrency, state và checkpoint trên đúng topology |
-| “Completed là output chắc chắn đúng” | Dữ liệu mất/trùng có thể không đổi batch status | Business reconciliation |
-| “Điểm tổng cao nhất thì chọn” | Một hard gate an toàn hoặc SLA chưa đạt | Loại phương án không đáp ứng trước khi chấm điểm |
-| “Scale out sẽ tự khử data skew” | Một partition lớn/hot key vẫn giữ cả job | Thiết kế partition, xử lý skew và đo phân bố |
-| “Cứ restart là ổn” | Worker cũ còn chạy, metadata checkpoint không phản ánh side effect | Runbook cô lập worker, idempotency và restart drill |
-| “Một dashboard có nghĩa đã vận hành được” | Không có on-call hoặc quyền thao tác kịp thời | Game day và escalation thực tế |
+| "We have Kubernetes, so let's use remote partitioning" | A cluster does not supply checkpoints or recovery automatically | Distribute only when one JVM is insufficient and worker recovery is proven |
+| "Scale workers until CPU hits 100%" | DB, I/O, or APIs can saturate long before CPU | End-to-end benchmarks and downstream budgets |
+| "The broker guarantees exactly-once" | Duplicates/redeliveries and non-TX side effects still happen | Idempotency, ACK/retry design, and reconciliation |
+| "The reader is thread-safe because it's `@StepScope`" | Proper scoping does not substitute for auditing shared state | Test concurrency, state, and checkpoints under the real topology |
+| "`COMPLETED` means output is guaranteed right" | Missing or duplicate records may leave batch status green | Business reconciliation |
+| "Highest total score wins automatically" | A safety or SLA hard gate may still be unmet | Eliminate non-compliant options before scoring |
+| "Scaling out eliminates data skew" | One huge partition or hot key still stalls the whole job | Partition design, skew handling, and distribution profiling |
+| "Restarting fixes everything" | Stale workers still running; checkpoints miss side effects | Worker isolation runbooks, idempotency, and restart drills |
+| "Having a dashboard means we're production-ready" | No on-call owner or authority to intervene quickly | Game days and real escalation paths |
 
-## 15. Mẫu Decision Record dùng khi review kiến trúc
+## 15. Decision Record Template for Architecture Reviews
 
-Khi chốt lựa chọn, ghi một tài liệu ngắn có thể review và được cập nhật sau mỗi lần vận hành:
+When locking in a decision, capture a concise reviewable record and update it after operational reviews:
 
-| Trường | Nội dung cần điền |
+| Field | What to fill in |
 | --- | --- |
-| Job và workload | Tên job, input size, phân bố dữ liệu, mức tăng trưởng |
-| SLO/SLA | Thời gian phải hoàn thành, yêu cầu RPO/RTO, mức gián đoạn chấp nhận được |
+| Job and workload | Job name, input size, data distribution, growth rate |
+| SLO/SLA | Completion deadline, RPO/RTO requirements, acceptable disruption |
 | Baseline | Throughput, duration, bottleneck, DB CPU/I/O/lock/pool metrics |
-| Hard gates | Idempotency, ordering, checkpoint, dữ liệu chia được, downstream capacity |
-| Ứng viên | Single-threaded, multi-threaded, parallel steps, local/remote partition, remote chunk |
-| Bằng chứng năng lực | Log correlation, dashboard, broker/DB owner, restart drill, rollout/rollback |
-| Ngân sách tài nguyên | Worker/threads/pool/in-flight tối đa; DB/API headroom |
-| Kết quả kiểm thử | Thời lượng, throughput, p95/p99, rollback/retry, failure recovery, reconciliation |
-| Quyết định và giới hạn | Mô hình chọn, cấu hình ban đầu, lý do và giới hạn concurrency |
-| Điều kiện đánh giá lại | Volume tăng, DB đổi, nhóm on-call thay đổi, SLA mới, sự cố lặp lại |
-| Owner và ngày review | Người chịu trách nhiệm vận hành và chu kỳ benchmark lại |
+| Hard gates | Idempotency, ordering, checkpoints, data splittability, downstream capacity |
+| Candidates | Single-threaded, multi-threaded, parallel steps, local/remote partition, remote chunk |
+| Readiness evidence | Log correlation, dashboards, broker/DB owners, restart drills, rollout/rollback |
+| Resource budget | Max workers/threads/pools/in-flight; DB/API headroom |
+| Test results | Duration, throughput, p95/p99, rollbacks/retries, failure recovery, reconciliation |
+| Decision and bounds | Chosen model, initial settings, rationale, concurrency caps |
+| Re-evaluation triggers | Volume growth, DB shifts, on-call team changes, new SLA, recurring incidents |
+| Owner and review date | Operational owner and next benchmark cadence |
 
-Ví dụ một câu quyết định đủ rõ: “Chọn **local partitioning 6 task đồng thời** vì benchmark trên 12 triệu bản ghi hoàn thành trong SLA, DB pool pending thấp, test kill một partition cho phép restart đúng, đội trực có dashboard theo `StepExecution`. Tạm thời không dùng remote partitioning do chưa có cơ chế bảo trì broker và quy trình rollout đa phiên bản”.
+Example of a crisp decision statement: "Adopt **local partitioning with 6 concurrent tasks** because benchmarks on 12 million records finished inside SLA with low DB pool pending, killing a partition restarted cleanly, and on-call has `StepExecution` dashboards. Defer remote partitioning until broker maintenance ownership and multi-version rollout procedures are established."
 
-Câu này tốt hơn “chọn partitioning vì scale tốt” vì chứa **bằng chứng, điều kiện và người chịu trách nhiệm**.
+This beats "pick partitioning because it scales well" by citing **evidence, guardrails, and ownership**.
 
-## 16. Bài tập tự đánh giá
+## 16. Self-Assessment Exercises
 
-### Bài tập 1 — Có thể scale ngay không?
+### Exercise 1 — Ready to Scale Now?
 
-Một job thường mất 75 phút, SLA 60 phút. Đội muốn tăng từ 4 lên 20 worker. DB đang 95% CPU, pool connection acquisition p95 tăng; chưa đo sự kiện rollback hay lock waits.
+A job typically takes 75 minutes against a 60-minute SLA. The team wants to scale from 4 to 20 workers. The DB sits at 95% CPU and p95 connection acquisition is climbing; rollbacks and lock waits haven't been measured yet.
 
-**Gợi ý đáp án:** chưa đủ điều kiện tăng worker. Bước tiếp theo là xác nhận nguyên nhân DB CPU cao, xem SQL plan, truy vấn nặng, lock/I/O và khả năng cải thiện throughput ở mức concurrency hiện tại. Cần capacity budget và benchmark theo nấc. Tăng worker có thể làm DB nghẽn hơn và kéo dài job.
+**Suggested answer:** not ready to add workers. Next steps are diagnosing high DB CPU, reviewing SQL plans, heavy queries, locks/I/O, and improving throughput at current concurrency. Establish a capacity budget and stepped benchmarks. Adding workers could worsen DB congestion and lengthen the job.
 
-### Bài tập 2 — Hai phương án cùng đạt SLA
+### Exercise 2 — Two Options Both Meet SLA
 
-Một job chia được thành 10 partition. Local partitioning 6 threads hoàn thành trong 45 phút, remote partitioning 12 pod hoàn thành trong 40 phút. SLA là 60 phút; đội có on-call JVM/DB nhưng broker chưa có owner.
+A job splits into 10 partitions. Local partitioning with 6 threads finishes in 45 minutes; remote partitioning across 12 pods finishes in 40 minutes. SLA is 60 minutes; the team has JVM/DB on-call, while the broker has no owner yet.
 
-**Gợi ý đáp án:** local partitioning là lựa chọn hợp lý hơn nếu đã thử restart và đo đủ headroom. Năm phút rút ngắn chưa đủ bù cho năng lực broker và incident response còn thiếu. Nếu dữ liệu tăng làm local không còn đạt SLA, hoàn thiện vận hành broker và đánh giá remote trong lần review tiếp theo.
+**Suggested answer:** local partitioning is the sounder choice provided restarts are tested and headroom is verified. Shaving 5 minutes does not justify taking on unowned broker operations and incident risk. If volume later pushes local past SLA, establish broker ops first and revisit remote at the next review.
 
-### Bài tập 3 — Lỗi khi một worker chết
+### Exercise 3 — Failure When One Worker Crashes
 
-Trong remote chunking, worker đã gọi API thanh toán thành công nhưng chết trước khi manager nhận phản hồi. Broker giao lại message và worker mới gọi API lần nữa. Framework có tự đảm bảo thanh toán chỉ thực hiện một lần không?
+In remote chunking, a worker calls a payment API successfully then dies before the manager gets the reply. The broker redelivers the message and a new worker calls the API again. Does the framework automatically guarantee the payment executes only once?
 
-**Gợi ý đáp án:** không thể dựa vào Spring Batch hoặc broker để đảm bảo đúng một tác dụng phụ bên ngoài transaction. Cần idempotency key theo transaction nghiệp vụ, kiểm tra kết quả đã tồn tại, cấu hình retry/ack hợp lý và quy trình đối soát. Mô hình chỉ nên go-live khi đã thử được tình huống này.
+**Suggested answer:** you cannot rely on Spring Batch or the broker alone to guarantee exactly-once external side effects outside transactions. You need business-transaction idempotency keys, checks for existing outcomes, proper retry/ACK handling, and reconciliation. Only go live once this failure scenario is tested and proven.
 
-## 17. Checklist trước khi chốt mô hình
+## 17. Pre-Signoff Checklist
 
-- [ ] Baseline với dữ liệu đại diện và nút thắt đã được đo.
-- [ ] SLA/RPO/RTO, ordering, audit và giới hạn nghiệp vụ được xác định.
-- [ ] Mọi phương án còn xét đều vượt qua các hard gate về tính đúng đắn.
-- [ ] Đã tính connection/pool/CPU/I/O/API và headroom của downstream.
-- [ ] Có dashboard job, step, partition, worker và broker tương ứng với mô hình.
-- [ ] Có log correlation đủ để truy ra lỗi trong một lần chạy.
-- [ ] Retry/restart đã được thử với crash trước/sau commit, timeout và redelivery.
-- [ ] Có idempotency/reconciliation, đặc biệt với external side effects.
-- [ ] Đã kiểm thử partition skew, thread safety và transaction boundaries khi liên quan.
-- [ ] Có on-call, runbook, quyền thao tác, rollback và version compatibility plan.
-- [ ] Benchmark chứng minh đáp ứng SLA mà không gây hại service dùng chung DB.
-- [ ] Quyết định được ghi vào Decision Record, có owner và điều kiện đánh giá lại.
+- [ ] Measured baseline on representative data and isolated bottlenecks.
+- [ ] Defined SLA/RPO/RTO, ordering, audit, and business constraints.
+- [ ] All shortlisted candidates cleared correctness hard gates.
+- [ ] Budgeted connections, pools, CPU, I/O, APIs, and downstream headroom.
+- [ ] Dashboards cover job, step, partition, worker, and broker per chosen model.
+- [ ] Log correlation traces failures within a single execution end-to-end.
+- [ ] Tested retries/restarts across crashes before/after commit, timeouts, and redeliveries.
+- [ ] Idempotency and reconciliation exist, especially for external side effects.
+- [ ] Tested partition skew, thread safety, and transaction boundaries where relevant.
+- [ ] On-call rotation, runbooks, access permissions, rollback, and version compatibility plans are ready.
+- [ ] Benchmarks prove SLA compliance without degrading co-located DB services.
+- [ ] Decision recorded with owner and re-evaluation triggers.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Scaling and Parallel Processing (6.0)](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): multi-threaded step, parallel steps, remote chunking, partitioning và remote step execution.
-- [Spring Batch Reference — Scaling and Parallel Processing (5.2)](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): lựa chọn mô hình, partitioning và các lưu ý phiên bản.
-- [Spring Batch Reference — Frequently Asked Questions](https://docs.spring.io/spring-batch/reference/6.0/faq.html): khuyến nghị thận trọng khi sử dụng concurrency và câu hỏi thread-safe reader.
-- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): transaction boundary, `JobRepository` và ảnh hưởng tới restart/idempotency.
-- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/6.0/schema-appendix.html): `JobExecution`, `StepExecution` và `ExecutionContext`.
+- [Spring Batch Reference — Scaling and Parallel Processing (6.0)](https://docs.spring.io/spring-batch/reference/6.0/scalability.html): multi-threaded steps, parallel steps, remote chunking, partitioning, and remote step execution.
+- [Spring Batch Reference — Scaling and Parallel Processing (5.2)](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): model selection, partitioning, and version-specific notes.
+- [Spring Batch Reference — Frequently Asked Questions](https://docs.spring.io/spring-batch/reference/6.0/faq.html): cautions on concurrency and thread-safe reader guidance.
+- [Spring Batch Reference — Configuring a Step](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring.html): transaction boundaries, `JobRepository`, and impact on restarts/idempotency.
+- [Spring Batch Reference — Metadata Schema](https://docs.spring.io/spring-batch/reference/6.0/schema-appendix.html): `JobExecution`, `StepExecution`, and `ExecutionContext`.
 
-**Thông điệp cuối:** chọn mô hình scaling là chọn cả **cơ chế xử lý** lẫn **khả năng vận hành khi cơ chế đó thất bại**. Một kiến trúc phù hợp cho Spring Batch dữ liệu lớn phải đạt throughput cần thiết, giữ dữ liệu đúng khi retry/restart, không vượt ngân sách hạ tầng và cho phép đội trực phát hiện–xử lý–khôi phục trong thời gian cam kết. Khi những điều kiện đó thay đổi, hãy cập nhật ma trận lựa chọn bằng số liệu và diễn tập thực tế.
-
+**Closing message:** choosing a scaling model means choosing both a **processing mechanism** and **how you will operate it when that mechanism fails**. A sound architecture for high-volume Spring Batch achieves required throughput, keeps data accurate across retries/restarts, stays within infrastructure budgets, and empowers on-call teams to detect, mitigate, and recover within agreed windows. Whenever those conditions shift, update the decision matrix with fresh measurements and real drills.

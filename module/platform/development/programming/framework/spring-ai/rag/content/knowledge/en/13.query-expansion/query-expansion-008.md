@@ -1,223 +1,223 @@
-# Đánh đổi tăng độ bao phủ với chi phí và nhiễu kết quả
+# Trading Off Higher Coverage Against Cost and Result Noise
 
-Trong Retrieval-Augmented Generation (RAG), mở rộng truy vấn (query expansion) tạo thêm những cách diễn đạt hoặc truy vấn liên quan từ câu hỏi ban đầu để tăng cơ hội tìm thấy tài liệu phù hợp. Kỹ thuật này hữu ích khi người dùng dùng từ đồng nghĩa, tên gọi khác, từ viết tắt hoặc cách diễn đạt khác với tài liệu. Tuy nhiên, mỗi truy vấn bổ sung có thể kéo theo thêm lượt tìm kiếm, thêm ứng viên trùng lặp và thêm nội dung không liên quan.
+In Retrieval-Augmented Generation (RAG), query expansion produces additional phrasings or related queries from an initial question to increase the likelihood of finding relevant documents. This technique helps when users use synonyms, alternative names, abbreviations, or phrasings different from the documentation. However, each extra query can bring additional search calls, duplicate candidates, and irrelevant content.
 
-Trong module **SPRING_AI_RAG**, cần đánh giá query expansion như một quyết định cân bằng giữa độ bao phủ, độ chính xác, độ trễ và chi phí. Tăng số truy vấn không tự động làm hệ thống tốt hơn. Một pipeline tốt chỉ mở rộng khi có lý do, kiểm soát số lượng ứng viên, hợp nhất kết quả có chủ đích và đo tác động trên tập câu hỏi đại diện.
+In the **SPRING_AI_RAG** module, query expansion should be evaluated as a trade-off between coverage, precision, latency, and cost. Increasing the number of queries does not automatically make the system better. A sound pipeline expands only with good reason, bounds candidate counts, merges results deliberately, and measures impact on a representative question set.
 
-## 1. Query expansion giải quyết vấn đề gì?
+## 1. What Problem Does Query Expansion Solve?
 
-Người dùng và tài liệu có thể diễn đạt cùng một khái niệm theo nhiều cách. Ví dụ, người dùng hỏi “làm sao hoàn tiền cho đơn hàng?” trong khi tài liệu dùng các thuật ngữ “hoàn trả giao dịch”, “refund” hoặc “quy trình hoàn tiền”. Tìm kiếm chỉ dựa trên một cách diễn đạt có thể bỏ sót đoạn phù hợp nếu mô hình embedding hoặc chỉ mục từ khóa không nhận ra quan hệ đó.
+Users and documents may express the same concept in multiple ways. For example, a user asks “how do I get a refund for an order?” while the documentation uses terms like “transaction reimbursement”, “refund”, or “refund process”. Searching with a single phrasing can miss the right passage if the embedding model or keyword index does not capture that relationship.
 
-Query expansion tạo thêm các biến thể để tìm kiếm theo nhiều cách diễn đạt:
+Query expansion creates additional variants to search across multiple phrasings:
 
 ~~~text
-Truy vấn gốc:
-Làm sao hoàn tiền cho đơn hàng?
+Original query:
+How do I get a refund for an order?
 
-Truy vấn mở rộng:
-1. Quy trình hoàn tiền cho đơn hàng được thực hiện thế nào?
-2. Cách refund một đơn hàng đã thanh toán.
-3. Điều kiện và các bước hoàn trả giao dịch mua hàng.
+Expanded queries:
+1. How is the order refund process carried out?
+2. How to refund a paid order.
+3. Eligibility conditions and steps to reimburse a purchase transaction.
 ~~~
 
-Các truy vấn có thể được chạy riêng hoặc theo một cơ chế tìm kiếm nhiều truy vấn. Kết quả sau đó được hợp nhất, loại trùng và xếp hạng để tạo một tập bằng chứng cuối cùng.
+Queries can be executed separately or via a multi-query search mechanism. Results are then merged, deduplicated, and ranked to build a final evidence set.
 
-Query expansion đặc biệt có ích khi:
+Query expansion is especially useful when:
 
-- Tài liệu và người dùng dùng thuật ngữ khác nhau.
-- Có từ viết tắt, tên đầy đủ, tên thương mại hoặc bí danh.
-- Một khái niệm nghiệp vụ có nhiều cách gọi theo phòng ban.
-- Câu hỏi ngắn và có thể được diễn đạt theo một số hướng tìm kiếm tương đương.
-- Kho tri thức gồm nhiều nguồn hoặc nhiều nhóm tài liệu có quy ước thuật ngữ khác nhau.
+- Documents and users use different terminology.
+- Abbreviations, full names, commercial names, or aliases exist.
+- A business concept goes by different names across departments.
+- The question is short and can be phrased in several equivalent search ways.
+- The knowledge base spans multiple sources or document groups with differing terminology conventions.
 
-Expansion không giải quyết được mọi vấn đề truy xuất. Nếu tài liệu chưa được nạp, chunk bị cắt sai hoặc metadata filter loại nhầm nguồn, tạo thêm truy vấn sẽ không khôi phục được bằng chứng đã thiếu hoặc không thể truy cập.
+Expansion does not fix every retrieval issue. If documents are unindexed, chunks are split poorly, or metadata filters wrongly exclude sources, adding more queries will not recover missing or inaccessible evidence.
 
-## 2. Độ bao phủ và nhiễu kết quả
+## 2. Coverage vs. Result Noise
 
-Hai khái niệm quan trọng khi đánh giá query expansion là **recall** và **precision**.
+Two key concepts when evaluating query expansion are **recall** and **precision**.
 
-- **Recall (độ bao phủ):** trong tất cả bằng chứng liên quan cần tìm, hệ thống lấy được bao nhiêu.
-- **Precision (độ chính xác):** trong số kết quả đã lấy, có bao nhiêu kết quả thực sự liên quan.
+- **Recall (coverage):** out of all relevant evidence that should be found, how much did the system retrieve?
+- **Precision (accuracy):** out of all retrieved results, how many are actually relevant?
 
-Mở rộng truy vấn thường nhắm đến việc tăng recall: mỗi biến thể có thể tìm được những tài liệu mà truy vấn gốc bỏ lỡ. Nhưng truy vấn rộng hoặc diễn đạt lệch cũng có thể thu về nhiều kết quả không liên quan, làm precision giảm.
+Query expansion typically aims to raise recall: each variant can surface documents missed by the original query. Yet overly broad or drifted phrasings can also pull in many irrelevant results, lowering precision.
 
-Ví dụ, câu hỏi “Chính sách khóa tài khoản khi đăng nhập sai” có thể được mở rộng thành:
+For instance, the question “Account lockout policy on failed logins” might be expanded into:
 
-- Số lần nhập sai mật khẩu trước khi khóa tài khoản.
-- Quy trình khóa tài khoản do đăng nhập thất bại.
-- Cách mở khóa tài khoản người dùng.
-- Chính sách bảo vệ tài khoản khỏi tấn công dò mật khẩu.
+- Number of wrong password attempts before locking an account.
+- Account lockout procedure due to failed logins.
+- How to unlock a user account.
+- Policy protecting accounts against password-guessing attacks.
 
-Ba truy vấn đầu có thể hỗ trợ các khía cạnh của câu hỏi. Truy vấn cuối có thể dẫn tới tài liệu về bảo mật đăng nhập nói chung, dù người dùng chỉ cần biết ngưỡng khóa và quy trình mở khóa. Nếu đưa tất cả kết quả vào context, mô hình có thể bị phân tán hoặc trả lời rộng hơn yêu cầu.
+The first three queries can support facets of the question. The last query might pull in general login security documentation, even though the user only needed the lockout threshold and unlock procedure. Putting all results into the context can distract the model or cause it to answer more broadly than requested.
 
-Có thể mô tả mục tiêu bằng hai câu hỏi:
+You can frame the goal with two questions:
 
-1. Các truy vấn bổ sung có tìm được bằng chứng mới mà truy vấn gốc bỏ lỡ không?
-2. Phần bằng chứng mới có đủ liên quan để bù cho chi phí và lượng nhiễu được thêm vào không?
+1. Do the additional queries retrieve new evidence that the original query missed?
+2. Is that new evidence relevant enough to justify the added cost and noise?
 
-Tăng recall chỉ có giá trị khi bằng chứng mới giúp trả lời đúng hơn. Nếu recall tăng nhưng context chứa quá nhiều nội dung thừa, chất lượng câu trả lời có thể không cải thiện.
+Higher recall is only valuable if the new evidence helps produce a more accurate answer. If recall rises while the context fills with redundant text, answer quality may not improve.
 
-## 3. Vì sao số lượng truy vấn làm tăng chi phí?
+## 3. Why Does Query Count Increase Cost?
 
-Giả sử một câu hỏi được mở rộng thành \(m\) truy vấn. Nếu mỗi truy vấn lấy tối đa \(K\) kết quả, số ứng viên thô có thể lên đến \(m \times K\), chưa tính các nguồn tìm kiếm khác như keyword search.
+Suppose a question is expanded into \(m\) queries. If each query retrieves up to \(K\) results, raw candidates can reach \(m \times K\), before counting other search sources such as keyword search.
 
-Ví dụ với 4 truy vấn và top K bằng 8:
+For example, with 4 queries and top K of 8:
 
 \[
-4 \times 8 = 32 \text{ ứng viên thô}
+4 \times 8 = 32 \text{ raw candidates}
 \]
 
-Tuy nhiên, số kết quả duy nhất có thể ít hơn do nhiều truy vấn cùng tìm thấy một chunk. Nếu không loại trùng, cùng một đoạn có thể chiếm nhiều vị trí trong context. Nếu giữ tất cả, ứng dụng phải xử lý nhiều nội dung hơn và có thể vượt ngân sách token.
+However, unique results may be fewer because multiple queries hit the same chunk. Without deduplication, the same passage can occupy multiple context slots. Keeping everything forces the application to process more text and can blow past the token budget.
 
-Chi phí tổng thể có thể hình dung như sau:
+Overall cost can be pictured as:
 
 ~~~text
-Tổng chi phí expansion
-  = Chi phí tạo truy vấn mở rộng
-  + Chi phí tìm kiếm cho các truy vấn
-  + Chi phí hợp nhất và loại trùng
-  + Chi phí reranking (nếu có)
-  + Chi phí token context và generation
+Total expansion cost
+  = Cost of generating expanded queries
+  + Search cost across all queries
+  + Merging and deduplication cost
+  + Reranking cost (if used)
+  + Context token and generation cost
 ~~~
 
-Các thành phần này phụ thuộc vào kiến trúc:
+These components depend on architecture:
 
-- Nếu dùng chat model để sinh biến thể, có thêm một lượt gọi model và token đầu vào/đầu ra.
-- Nếu chạy tìm kiếm riêng cho từng biến thể, số request tới vector store hoặc search service tăng.
-- Nếu chạy song song, thời gian có thể gần với truy vấn chậm nhất nhưng mức đồng thời và áp lực lên backend tăng.
-- Nếu hợp nhất nhiều ứng viên, chi phí xử lý, sắp xếp và reranking tăng.
-- Nếu context dài hơn, mô hình sinh tiêu thụ nhiều token và có thể có độ trễ cao hơn.
+- Using a chat model to generate variants adds an extra model call plus input/output tokens.
+- Running separate searches per variant increases requests to the vector store or search service.
+- Running in parallel can keep latency near the slowest query, yet increases concurrency and load on the backend.
+- Merging many candidates increases processing, sorting, and reranking cost.
+- Longer context consumes more generation tokens and can increase latency.
 
-Không nên chỉ đo chi phí của bước expansion. Cần đo tổng chi phí trên mỗi câu hỏi và chất lượng câu trả lời cuối cùng.
+Do not measure only the cost of the expansion step. Measure total cost per question alongside final answer quality.
 
-## 4. Những cách mở rộng truy vấn thường gặp
+## 4. Common Query Expansion Approaches
 
-Có nhiều chiến lược với mức chi phí và khả năng kiểm soát khác nhau.
+There are several strategies with different cost and control profiles.
 
-| Chiến lược | Cách hoạt động | Ưu điểm | Hạn chế |
+| Strategy | How It Works | Advantages | Limitations |
 |---|---|---|---|
-| Từ điển đồng nghĩa | Thêm thuật ngữ đã được quản lý trước | Nhanh, ổn định, dễ kiểm soát | Cần duy trì từ điển; khó bao phủ mọi cách diễn đạt |
-| Mở rộng theo taxonomy | Thêm tên cha/con hoặc nhóm khái niệm trong danh mục | Hữu ích với thuật ngữ nghiệp vụ có cấu trúc | Có thể mở rộng quá rộng nếu quan hệ taxonomy không chính xác |
-| Mô hình ngôn ngữ sinh nhiều truy vấn | Dùng LLM tạo các cách hỏi tương đương | Linh hoạt với ngôn ngữ tự nhiên | Có chi phí model và nguy cơ query drift |
-| Mở rộng theo entity/alias | Thay hoặc bổ sung tên đầy đủ, mã và bí danh | Hữu ích với sản phẩm, hệ thống, thuật ngữ nội bộ | Cần nguồn alias đáng tin cậy |
-| Mở rộng thủ công theo mẫu | Dùng template cho một số loại câu hỏi | Dễ dự đoán và kiểm thử | Ít linh hoạt với câu hỏi mới |
+| Synonym dictionary | Adds pre-managed equivalent terms | Fast, deterministic, easy to control | Requires maintaining dictionary; hard to cover all phrasings |
+| Taxonomy expansion | Adds parent/child names or category concepts | Useful for structured domain terminology | Can over-broaden if taxonomy relationships are imprecise |
+| LLM multi-query generation | Uses an LLM to generate equivalent phrasings | Flexible with natural language | Carries model cost and query drift risk |
+| Entity/alias expansion | Replaces or adds full names, codes, and aliases | Useful for products, systems, and internal terms | Requires a reliable alias source |
+| Template-based manual expansion | Uses templates for known question types | Predictable and easy to test | Less flexible for novel questions |
 
-Ví dụ, từ điển thuật ngữ nội bộ có thể ánh xạ “đơn nghỉ” với “yêu cầu nghỉ phép”, “leave request” và “đề nghị nghỉ”. Nếu nguồn tài liệu dùng nhất quán một thuật ngữ chuẩn, mở rộng bằng alias có thể tăng recall mà không cần gọi LLM.
+For example, an internal terminology dictionary can map “time off form” to “leave request”, “PTO request”, and “absence application”. If source documents consistently use a canonical term, alias expansion can boost recall without calling an LLM.
 
-Với câu hỏi tự nhiên phức tạp, mô hình ngôn ngữ có thể tạo nhiều cách diễn đạt khác nhau. Tuy nhiên, cần giới hạn số biến thể và yêu cầu chúng giữ cùng ý định, chủ thể, điều kiện và phạm vi của câu hỏi gốc.
+For complex natural-language questions, a language model can produce diverse phrasings. However, cap variant counts and require variants to keep the exact intent, subject, conditions, and scope of the original question.
 
-## 5. Mở rộng quá mức gây query drift
+## 5. Over-Expansion Causes Query Drift
 
-**Query drift** xảy ra khi các truy vấn mở rộng dần rời khỏi nhu cầu ban đầu. Mỗi biến thể có thể nghe hợp lý nhưng nhấn mạnh một chủ đề phụ hoặc thêm một giả định chưa được người dùng nêu.
+**Query drift** happens when expanded queries gradually wander away from the initial need. Each variant may sound plausible while emphasizing a sub-topic or adding an unstated assumption.
 
-Ví dụ:
+Example:
 
 ~~~text
-Câu hỏi gốc:
-Nhân viên thử việc có được nghỉ phép năm không?
+Original question:
+Are probationary employees entitled to annual leave?
 
-Các biến thể:
-1. Chính sách nghỉ phép năm của nhân viên thử việc.
-2. Điều kiện hưởng phép năm trong thời gian thử việc.
-3. Quyền lợi nghỉ phép và chế độ phúc lợi của nhân viên mới.
-4. Quy định về thời gian làm việc, hợp đồng và bảo hiểm của nhân viên mới.
+Variants:
+1. Annual leave policy for probationary employees.
+2. Eligibility conditions for annual leave during probation.
+3. Leave entitlements and benefits package for new hires.
+4. Rules on working hours, contracts, and insurance for new hires.
 ~~~
 
-Hai biến thể đầu bám sát câu hỏi. Biến thể thứ ba mở rộng sang phúc lợi nói chung; biến thể thứ tư đi xa hơn nữa. Kết quả của hai biến thể sau có thể chứa nhiều tài liệu không trả lời câu hỏi về phép năm.
+The first two variants stay close to the question. The third expands into general benefits; the fourth drifts even further. Results from the latter two variants may contain many documents that do not answer the annual leave question.
 
-Để hạn chế drift:
+To limit drift:
 
-- Yêu cầu biến thể giữ nguyên ý định tìm kiếm.
-- Giữ nguyên chủ thể, điều kiện, phủ định, mốc thời gian và định danh.
-- Chỉ thay đổi cách diễn đạt hoặc thuật ngữ tương đương.
-- Không thêm câu hỏi phụ chỉ vì chúng có liên quan đến chủ đề rộng.
-- Giới hạn số biến thể và loại các biến thể gần như trùng với truy vấn gốc.
-- So sánh mỗi biến thể với câu hỏi gốc trước khi gửi tới retriever.
+- Require variants to keep the exact search intent.
+- Preserve subject, conditions, negations, time milestones, and identifiers.
+- Change only wording or equivalent terminology.
+- Do not add sub-questions merely because they relate to a broader topic.
+- Cap variant counts and drop variants nearly identical to the original query.
+- Compare each variant against the original question before dispatching to the retriever.
 
-Nếu người dùng thực sự đặt nhiều câu hỏi độc lập, query decomposition là kỹ thuật phù hợp hơn việc tạo các biến thể diễn đạt. Expansion nên giữ một mục tiêu tìm kiếm và thay đổi cách biểu đạt mục tiêu đó.
+If the user truly asked multiple independent questions, query decomposition is better suited than paraphrasing variants. Expansion should keep a single search goal and vary how that goal is expressed.
 
-## 6. Chọn số lượng truy vấn mở rộng
+## 6. Choosing the Number of Expanded Queries
 
-Số lượng biến thể là một tham số quan trọng. Ít truy vấn có thể chưa bao phủ các cách diễn đạt cần thiết; quá nhiều truy vấn làm tăng chi phí, trùng lặp và nhiễu.
+Variant count is an important parameter. Too few queries may fail to cover needed phrasings; too many increase cost, duplication, and noise.
 
-Không có con số phù hợp cho mọi hệ thống. Có thể bắt đầu bằng một số lượng nhỏ, chẳng hạn 2 hoặc 3 biến thể bổ sung, rồi đánh giá trên tập truy vấn thực tế. Đây là điểm khởi đầu cho thử nghiệm, không phải mặc định của Spring AI hay khuyến nghị cố định.
+There is no single right number for every system. You can start small—such as 2 or 3 extra variants—and evaluate on a real query set. This is an experimental starting point, not a Spring AI default or fixed recommendation.
 
-Nên quyết định số lượng dựa trên:
+Base your choice on:
 
-- Mức độ mơ hồ về thuật ngữ.
-- Số lượng alias hoặc cách diễn đạt thường gặp.
-- Độ đa dạng của nguồn tài liệu.
-- Mức cải thiện recall khi thêm từng biến thể.
-- Tỷ lệ kết quả trùng lặp giữa các truy vấn.
-- Chi phí model, search và reranking.
-- Giới hạn latency của API.
+- Degree of terminology ambiguity.
+- Number of common aliases or phrasings.
+- Diversity of document sources.
+- Marginal recall gain from adding each variant.
+- Result overlap rate across queries.
+- Model, search, and reranking costs.
+- API latency limits.
 
-Có thể dùng chiến lược tăng dần:
+You can use an incremental strategy:
 
-1. Chạy truy vấn gốc.
-2. Nếu truy vấn rõ và kết quả đủ tốt, dừng.
-3. Nếu có dấu hiệu thiếu bằng chứng hoặc thuật ngữ chưa khớp, tạo một số biến thể.
-4. Tìm kiếm và hợp nhất ứng viên.
-5. Chỉ mở rộng thêm nếu kết quả mới có khả năng bổ sung bằng chứng cần thiết và ngân sách còn cho phép.
+1. Run the original query.
+2. If the query is clear and results are good enough, stop.
+3. If there are signs of missing evidence or vocabulary mismatch, generate a few variants.
+4. Search and merge candidates.
+5. Expand further only if new results are likely to add needed evidence and budget permits.
 
-Cách này giúp tránh mở rộng vô điều kiện cho mọi request.
+This avoids expanding unconditionally on every request.
 
-## 7. Điều chỉnh top K theo số truy vấn
+## 7. Adjusting top K with Query Count
 
-Nếu mỗi biến thể đều lấy top K lớn, tập ứng viên sẽ phình nhanh. Một cách kiểm soát là điều chỉnh K theo số truy vấn hoặc đặt ngân sách ứng viên tổng.
+If every variant fetches a large top K, the candidate pool balloons quickly. One way to control this is tuning K by query count or setting an overall candidate budget.
 
-Ví dụ:
+Example:
 
-| Số truy vấn | Top K mỗi truy vấn | Ứng viên thô tối đa |
+| Query Count | Top K per Query | Max Raw Candidates |
 |---:|---:|---:|
-| 1 (chỉ truy vấn gốc) | 10 | 10 |
+| 1 (original only) | 10 | 10 |
 | 2 | 6 | 12 |
 | 3 | 5 | 15 |
 | 4 | 4 | 16 |
 
-Bảng chỉ minh họa cách giữ tổng số ứng viên ở mức gần nhau. Top K thực tế phải được hiệu chỉnh theo chất lượng retrieval, số lượng tài liệu và khả năng tìm kiếm của backend. Giảm K quá mạnh có thể làm mất bằng chứng phù hợp ở một biến thể; giữ K quá lớn có thể đưa nhiều nhiễu vào bước hợp nhất.
+This table simply illustrates keeping total raw candidates roughly similar. Actual top K must be tuned to retrieval quality, corpus size, and backend search behavior. Cutting K too aggressively can lose relevant evidence in a variant; keeping K too large pushes excessive noise into merging.
 
-Một cách khác là đặt giới hạn số ứng viên duy nhất sau dedup, rồi rerank tập đó. Dù chọn cách nào, cần theo dõi recall trước và sau khi áp dụng giới hạn để biết bằng chứng có bị loại quá sớm hay không.
+Another option is capping unique candidates after deduplication, then reranking that set. Whichever approach you pick, monitor recall before and after applying limits to verify whether evidence is dropped too early.
 
-## 8. Hợp nhất kết quả, loại trùng và giữ nguồn gốc
+## 8. Merging Results, Deduplication, and Provenance
 
-Sau khi chạy nhiều truy vấn, hệ thống cần hợp nhất các danh sách kết quả. Không nên nối tuần tự mọi danh sách rồi đưa thẳng vào context, vì một chunk có thể xuất hiện nhiều lần và thứ tự giữa các danh sách không nhất quán.
+After running multiple queries, the system must merge the result lists. Do not sequentially concatenate every list straight into the context, because a single chunk can appear multiple times and ordering across lists is inconsistent.
 
-Một quy trình thường dùng:
+A common workflow:
 
-1. Thu thập kết quả từ truy vấn gốc và các biến thể.
-2. Chuẩn hóa định danh chunk hoặc document.
-3. Loại bản ghi trùng theo ID ổn định hoặc khóa nội dung phù hợp.
-4. Ghi nhận truy vấn nào tìm thấy từng chunk và thứ hạng tương ứng.
-5. Hợp nhất điểm hoặc thứ hạng.
-6. Rerank tập ứng viên duy nhất nếu cần.
-7. Chọn các chunk cuối cùng theo ngân sách token và chính sách truy xuất.
+1. Collect results from the original query and variants.
+2. Normalize chunk or document identifiers.
+3. Remove duplicate records by stable ID or an appropriate content key.
+4. Record which queries found each chunk and at what rank.
+5. Fuse scores or rankings.
+6. Rerank the unique candidate set if needed.
+7. Select final chunks within the token budget and retrieval policy.
 
-**Reciprocal Rank Fusion (RRF)** là một phương pháp hợp nhất dựa trên thứ hạng. Với một tài liệu xuất hiện ở nhiều danh sách, điểm tổng hợp có thể tính theo dạng:
+**Reciprocal Rank Fusion (RRF)** is a rank-based fusion method. For a document appearing in multiple lists, a composite score can be calculated as:
 
 \[
 RRF(d) = \sum_{q \in Q} \frac{1}{k + rank_q(d)}
 \]
 
-Trong đó:
+Where:
 
-- \(d\) là tài liệu hoặc chunk.
-- \(Q\) là tập truy vấn.
-- \(rank_q(d)\) là vị trí của tài liệu trong danh sách kết quả cho truy vấn \(q\).
-- \(k\) là hằng số làm giảm ảnh hưởng của các vị trí đầu.
+- \(d\) is a document or chunk.
+- \(Q\) is the set of queries.
+- \(rank_q(d)\) is the document's rank in the result list for query \(q\).
+- \(k\) is a constant dampening the weight of top positions.
 
-RRF giúp kết hợp các danh sách mà không cần so sánh trực tiếp điểm similarity có thang đo khác nhau. Nhưng một chunk được tìm thấy bởi nhiều truy vấn gần như trùng nhau không nhất thiết có nhiều bằng chứng độc lập; vì vậy cần kiểm soát chất lượng và tính đa dạng của biến thể.
+RRF lets you combine lists without directly comparing similarity scores across incompatible scales. However, a chunk matched by several near-duplicate queries does not necessarily carry more independent evidence; therefore, control variant quality and diversity.
 
-Khi loại trùng, nên giữ metadata về nguồn và các truy vấn đã tìm thấy chunk. Điều này hỗ trợ quan sát, debug và đánh giá xem biến thể nào đóng góp kết quả mới.
+When deduplicating, retain metadata about the source and the queries that matched the chunk. This supports observability, debugging, and evaluating which variants contribute new results.
 
-## 9. Tích hợp query expansion trong Spring AI
+## 9. Integrating Query Expansion in Spring AI
 
-Spring AI có abstraction cho query expansion trong pipeline RAG. Một bộ mở rộng có thể tạo nhiều truy vấn từ một Query để chuyển cho bước retrieval. Trong các phiên bản có **QueryExpander** và **MultiQueryExpander**, ứng dụng có thể cấu hình việc sinh nhiều truy vấn bằng chat model và chọn có giữ truy vấn gốc trong danh sách hay không.
+Spring AI provides query-expansion abstractions within the RAG pipeline. An expander can produce multiple queries from one Query for the retrieval step. In versions providing **QueryExpander** and **MultiQueryExpander**, applications can configure multi-query generation via a chat model and decide whether to retain the original query in the list.
 
-Tên package, builder và cách nối với advisor hoặc retriever có thể thay đổi theo phiên bản Spring AI. Cần đối chiếu API của phiên bản dự án đang sử dụng. Ví dụ khái niệm:
+Package names, builders, and how components connect to advisors or retrievers can vary across Spring AI releases. Check the API of your project's version. Conceptual example:
 
 ~~~java
-// Minh họa ý tưởng cấu hình, cần đối chiếu API theo phiên bản Spring AI.
+// Illustrative configuration idea; verify API against your Spring AI version.
 QueryExpander queryExpander = MultiQueryExpander.builder()
     .chatClientBuilder(chatClientBuilder)
     .numberOfQueries(3)
@@ -227,12 +227,12 @@ QueryExpander queryExpander = MultiQueryExpander.builder()
 List<Query> expandedQueries = queryExpander.expand(originalQuery);
 ~~~
 
-Trong một triển khai, **numberOfQueries** có thể được hiểu là số truy vấn được sinh hoặc giới hạn số biến thể tùy API cụ thể. Hãy kiểm tra contract của phiên bản đang dùng để tránh nhầm số biến thể với tổng số truy vấn bao gồm câu hỏi gốc.
+Depending on the implementation, **numberOfQueries** may mean generated queries or total variant cap per the specific API. Check your version's contract to avoid confusing variant count with total queries including the original question.
 
-Sau bước expansion, ứng dụng cần thực hiện retrieval cho từng truy vấn, áp dụng cùng filter bảo mật và hợp nhất kết quả. Ví dụ mã giả:
+After expansion, the application retrieves for each query, applies identical security filters, and merges results. Pseudocode example:
 
 ~~~java
-// Mã giả: retrieval fan-out và merge là logic điều phối của ứng dụng.
+// Pseudocode: retrieval fan-out and merge are application orchestration logic.
 List<Query> queries = queryExpander.expand(originalQuery);
 
 List<SearchResult> resultLists = new ArrayList<>();
@@ -254,245 +254,245 @@ List<Document> selected =
     contextSelector.selectWithinTokenBudget(candidates);
 ~~~
 
-Đoạn mã thể hiện trách nhiệm của ứng dụng, không khẳng định mọi lớp **SearchResult**, **resultMerger** hay **contextSelector** là API chuẩn của Spring AI. VectorStore và retriever cụ thể có thể cung cấp cách điều phối khác nhau. Điều cần bảo đảm là filter bắt buộc được áp dụng cho mọi truy vấn con và kết quả được hợp nhất trước khi dựng context.
+This snippet illustrates application responsibilities; it does not imply classes like **SearchResult**, **resultMerger**, or **contextSelector** are standard Spring AI APIs. Specific VectorStores and retrievers may offer different orchestration mechanisms. What matters is enforcing mandatory filters on every sub-query and merging results before assembling context.
 
-## 10. Giữ chính sách truy cập nhất quán trên mọi truy vấn
+## 10. Keeping Access Policies Consistent Across All Queries
 
-Query expansion có thể tạo nhiều biến thể nhưng không được làm thay đổi phạm vi quyền. Mỗi truy vấn con phải kế thừa security context của request ban đầu.
+Query expansion may generate multiple variants, but must never alter permission scope. Every sub-query must inherit the initial request's security context.
 
-Ví dụ, một người dùng thuộc tenant **tenant-42** yêu cầu tìm quy định hoàn tiền. Dù mô hình tạo thêm các truy vấn “refund”, “hoàn trả giao dịch” và “chính sách trả lại tiền”, tất cả truy vấn vẫn phải giới hạn trong tenant và nhóm tài liệu mà người dùng được phép xem.
+For instance, a user in tenant **tenant-42** requests refund rules. Even if the model generates extra queries like “refund”, “transaction reimbursement”, and “money-back policy”, every query must stay restricted to the tenant and document groups the user is permitted to view.
 
-Các nguyên tắc cần giữ:
+Principles to uphold:
 
-- Lấy tenant, principal, nhóm và vai trò từ nguồn xác thực đáng tin cậy.
-- Tạo filter bắt buộc ở phía máy chủ trước khi fan-out truy vấn.
-- Áp dụng filter cho vector search, keyword search và mọi retriever khác.
-- Không để mô hình tự chọn collection, namespace hoặc tenant.
-- Không dùng metadata hoặc cụm từ do người dùng yêu cầu làm bằng chứng cấp quyền.
-- Loại bỏ kết quả không được phép trước reranking, logging, caching và context building.
-- Phân vùng cache theo phạm vi quyền và ngữ cảnh truy vấn.
+- Obtain tenant, principal, groups, and roles from a trusted authentication source.
+- Build mandatory filters server-side before fanning out queries.
+- Apply filters to vector search, keyword search, and any other retriever.
+- Never let the model pick collections, namespaces, or tenants.
+- Never treat user-supplied metadata or phrases as authorization proof.
+- Strip unauthorized results before reranking, logging, caching, and context building.
+- Partition caches by permission scope and query context.
 
-Nếu backend không thể áp dụng một điều kiện ACL bắt buộc, cần dùng chiến lược cô lập hoặc tầng kiểm tra quyền được kiểm soát trước khi nội dung rời khỏi ranh giới dữ liệu. Không được chạy truy vấn rộng rồi chỉ lọc ở bước cuối nếu các kết quả ngoài quyền đã có thể xuất hiện trong thành phần trung gian.
+If the backend cannot enforce a mandatory ACL condition, use isolation strategies or a controlled authorization layer before content crosses data boundaries. Never run an unrestricted query and filter only at the final step if unauthorized results could surface in intermediate components.
 
-## 11. Ví dụ: mở rộng truy vấn cho thuật ngữ nghiệp vụ
+## 11. Example: Expanding Queries for Domain Terminology
 
-Giả sử người dùng hỏi:
+Suppose a user asks:
 
 ~~~text
-Nhân viên có thể xin WFH tối đa bao nhiêu ngày mỗi tháng?
+How many WFH days per month can an employee request?
 ~~~
 
-Kho tài liệu có thể dùng cụm “làm việc từ xa” hoặc “remote work” thay cho “WFH”. Nếu chỉ dùng câu hỏi gốc, hệ thống có thể bỏ lỡ tài liệu được viết theo thuật ngữ chính thức.
+The knowledge base might use “working from home” or “remote work” instead of “WFH”. Using only the original question may miss documents written with official terminology.
 
-Các truy vấn có thể là:
+Possible queries:
 
-1. Nhân viên được làm việc từ xa tối đa bao nhiêu ngày mỗi tháng?
-2. Giới hạn số ngày remote work hàng tháng cho nhân viên là bao nhiêu?
-3. Chính sách WFH quy định số ngày làm việc tại nhà tối đa như thế nào?
+1. How many days per month are employees allowed to work from home?
+2. What is the monthly remote work day limit for employees?
+3. How does the WFH policy specify maximum work-from-home days?
 
-Mỗi truy vấn tìm kiếm một cách diễn đạt gần nghĩa. Giả sử kết quả:
+Each query searches an equivalent phrasing. Suppose the results are:
 
-| Truy vấn | Kết quả chính | Nhận xét |
+| Query | Primary Result | Notes |
 |---|---|---|
-| Câu hỏi gốc | Tài liệu FAQ có từ WFH | Tìm được một phần nội dung |
-| Biến thể 1 | Chính sách nhân sự có cụm làm việc từ xa | Bổ sung nguồn chính thức |
-| Biến thể 2 | Bài hướng dẫn remote work | Có thể trùng nội dung với biến thể 1 |
-| Biến thể 3 | Thông báo nội bộ về WFH | Có thể là phiên bản cũ |
+| Original question | FAQ doc containing “WFH” | Finds partial content |
+| Variant 1 | HR policy using “working from home” | Adds authoritative source |
+| Variant 2 | Remote work guide | May overlap with variant 1 |
+| Variant 3 | Internal memo about WFH | May be an outdated version |
 
-Sau hợp nhất, hệ thống cần loại chunk trùng, kiểm tra metadata phiên bản và ưu tiên tài liệu hiện hành. Nếu biến thể thứ ba chỉ tìm được thông báo cũ, không nên đưa nó vào context chỉ vì nó là một kết quả mới. Số lượng nguồn tăng không đồng nghĩa chất lượng bằng chứng tăng.
+After merging, the system must remove duplicate chunks, inspect version metadata, and prioritize active documents. If the third variant only locates an old memo, do not insert it into context simply because it is a new hit. More sources do not equal better evidence quality.
 
-## 12. Đo phần đóng góp biên của mỗi biến thể
+## 12. Measuring Marginal Contribution of Each Variant
 
-Thay vì chỉ so sánh truy vấn gốc với toàn bộ tập mở rộng, có thể đo đóng góp của từng biến thể. Điều này cho biết biến thể nào thực sự tìm được bằng chứng mới.
+Instead of comparing only the original query against the entire expanded set, measure each variant's contribution. This shows which variants actually uncover new evidence.
 
-Với mỗi biến thể, ghi nhận:
+For each variant, track:
 
-- Số chunk duy nhất mới được tìm thấy.
-- Số chunk liên quan theo nhãn đánh giá.
-- Tỷ lệ trùng với kết quả đã có.
-- Số token ứng viên được thêm vào.
-- Mức cải thiện Recall@K hoặc metric retrieval sau hợp nhất.
-- Chi phí và độ trễ phát sinh.
+- Newly discovered unique chunks.
+- Relevant chunks per evaluation labels.
+- Overlap rate with already-retrieved results.
+- Candidate tokens added.
+- Improvement in Recall@K or post-merge retrieval metrics.
+- Added cost and latency.
 
-Ví dụ:
+Example:
 
-| Bước | Số chunk duy nhất mới | Bằng chứng liên quan mới | Tỷ lệ trùng |
+| Step | New Unique Chunks | New Relevant Evidence | Overlap Rate |
 |---|---:|---:|---:|
-| Truy vấn gốc | 8 | 5 | — |
-| Thêm biến thể A | 4 | 2 | 50% |
-| Thêm biến thể B | 2 | 0 | 75% |
-| Thêm biến thể C | 1 | 0 | 90% |
+| Original query | 8 | 5 | — |
+| Add variant A | 4 | 2 | 50% |
+| Add variant B | 2 | 0 | 75% |
+| Add variant C | 1 | 0 | 90% |
 
-Trong ví dụ, biến thể A bổ sung hai bằng chứng liên quan. B và C chủ yếu tạo kết quả trùng hoặc không liên quan. Hệ thống có thể dừng sau A nếu mục tiêu chất lượng đã đạt và ngân sách còn lại nên dành cho reranking hoặc generation.
+In this example, variant A adds two pieces of relevant evidence. B and C mostly yield duplicates or irrelevant hits. The system could stop after A once quality targets are met, reserving remaining budget for reranking or generation.
 
-Đây là cách nhìn theo **marginal gain** (mức đóng góp biên): lợi ích của một truy vấn mới cần được so sánh với chi phí tăng thêm của chính truy vấn đó.
+This is the **marginal gain** lens: the benefit of a new query must be weighed against the added cost of running that query.
 
-## 13. Chiến lược dừng mở rộng và ngân sách truy xuất
+## 13. Stopping Strategies and Retrieval Budgets
 
-Một pipeline có thể đặt các giới hạn rõ ràng:
+A pipeline can enforce explicit bounds:
 
-- Số biến thể tối đa.
-- Tổng số lần gọi search.
-- Tổng số ứng viên duy nhất.
-- Tổng token tối đa dành cho context.
-- Ngân sách thời gian cho expansion và retrieval.
-- Giới hạn concurrency và retry.
+- Maximum variant count.
+- Total search calls.
+- Total unique candidates.
+- Maximum tokens allocated to context.
+- Time budget for expansion and retrieval.
+- Concurrency and retry caps.
 
-Có thể dừng mở rộng khi:
+Expansion can stop when:
 
-- Đã có đủ bằng chứng liên quan theo tiêu chí đánh giá.
-- Biến thể mới không bổ sung chunk liên quan.
-- Tỷ lệ trùng lặp tăng cao.
-- Ngân sách token, thời gian hoặc request đã gần hết.
-- Truy vấn mới bắt đầu lệch khỏi ý định gốc.
+- Sufficient relevant evidence has been found per evaluation criteria.
+- New variants add no relevant chunks.
+- Duplication rate climbs high.
+- Token, time, or request budgets are nearly exhausted.
+- New queries start drifting from the original intent.
 
-Một cơ chế dừng thích ứng có thể hoạt động theo vòng lặp:
+An adaptive stopping mechanism can operate in a loop:
 
 ~~~text
-Truy vấn gốc
+Original query
     |
     v
-Tìm kiếm và đánh giá kết quả
+Search and evaluate results
     |
     v
-Đã đủ bằng chứng?
+Sufficient evidence?
    / \
- Có   Không
+ Yes  No
  |      |
- Dừng   Tạo biến thể tiếp theo
+Stop   Generate next variant
         |
         v
-   Tìm kiếm, dedup và đánh giá
+   Search, dedup, and evaluate
         |
         v
-   Còn ngân sách và có lợi ích biên?
+   Budget left and marginal gain?
        / \
-     Có   Không
+     Yes  No
      |      |
-   Lặp     Dừng
+   Loop   Stop
 ~~~
 
-Việc đánh giá “đủ bằng chứng” có thể dựa trên metric đã hiệu chỉnh, tín hiệu của reranker hoặc tiêu chí nghiệp vụ. Không nên dùng một ngưỡng similarity chung cho mọi mô hình và mọi vector store nếu chưa đánh giá.
+Evaluating “sufficient evidence” can rely on calibrated metrics, reranker signals, or business criteria. Do not rely on one universal similarity threshold across all models and vector stores without evaluation.
 
-## 14. Đánh giá expansion trên tập truy vấn chuẩn
+## 14. Evaluating Expansion on a Benchmark Query Set
 
-Để biết query expansion có hiệu quả, cần chuẩn bị tập câu hỏi có bằng chứng chuẩn (relevance judgments). Mỗi câu hỏi nên có danh sách tài liệu hoặc chunk liên quan và có thể gắn mức độ liên quan.
+To know whether query expansion helps, build a question set with ground-truth relevance judgments. Each question should list relevant documents or chunks, optionally with relevance grades.
 
-Tập đánh giá nên bao gồm:
+The evaluation set should include:
 
-- Câu hỏi dùng từ đồng nghĩa hoặc alias khác với tài liệu.
-- Câu hỏi chứa từ viết tắt và tên đầy đủ.
-- Câu hỏi bằng ngôn ngữ khác với ngôn ngữ của tài liệu.
-- Câu hỏi có thuật ngữ nghiệp vụ riêng.
-- Câu hỏi vốn đã rõ để đo xem expansion có làm giảm precision không.
-- Câu hỏi không có bằng chứng trong kho.
-- Câu hỏi có điều kiện, phủ định, mã và số liệu cần giữ chính xác.
+- Questions using synonyms or aliases different from the documents.
+- Questions containing abbreviations and full names.
+- Questions in a different language from the documents.
+- Questions with proprietary business terms.
+- Already-clear questions to test whether expansion hurts precision.
+- Questions with no supporting evidence in the corpus.
+- Questions with conditions, negations, codes, and numbers needing exact preservation.
 
-So sánh ít nhất các cấu hình:
+Compare at least these configurations:
 
-| Cấu hình | Cách chạy | Mục đích |
+| Configuration | Execution | Purpose |
 |---|---|---|
-| A | Chỉ truy vấn gốc | Baseline |
-| B | Truy vấn gốc + 1 biến thể | Đo lợi ích mở rộng nhỏ |
-| C | Truy vấn gốc + 2 hoặc 3 biến thể | Đo lợi ích và chi phí tăng thêm |
-| D | Expansion + dedup + rank fusion | Đo tác động của hợp nhất |
-| E | Expansion có điều kiện và giới hạn ngân sách | Đo hiệu quả vận hành |
+| A | Original query only | Baseline |
+| B | Original query + 1 variant | Measure small expansion gain |
+| C | Original query + 2 or 3 variants | Measure added gain and cost |
+| D | Expansion + dedup + rank fusion | Measure merging impact |
+| E | Conditional expansion with budget caps | Measure operational efficiency |
 
-Giữ cố định chunking, embedding model, vector store, filter, top K tổng, reranker và model sinh khi so sánh các cấu hình. Nếu thay nhiều thành phần cùng lúc, không thể xác định expansion có phải nguyên nhân làm kết quả thay đổi hay không.
+Hold chunking, embedding model, vector store, filters, total top K, reranker, and generation model fixed across configurations. Changing multiple components at once makes it impossible to attribute changes to expansion.
 
-Các chỉ số cần theo dõi:
+Metrics to monitor:
 
-- Recall@K và Precision@K.
-- MRR hoặc nDCG để đánh giá thứ hạng.
-- Context precision và context recall.
-- Tỷ lệ chunk trùng lặp.
-- Số ứng viên duy nhất trên mỗi truy vấn.
-- Tỷ lệ biến thể tạo ra bằng chứng liên quan mới.
-- Faithfulness và citation correctness của câu trả lời.
-- Latency, token, số request và chi phí trên mỗi câu hỏi thành công.
+- Recall@K and Precision@K.
+- MRR or nDCG to assess ranking.
+- Context precision and context recall.
+- Chunk duplication rate.
+- Unique candidates per query.
+- Fraction of variants producing new relevant evidence.
+- Answer faithfulness and citation correctness.
+- Latency, tokens, request count, and cost per successful question.
 
-Cần xem xét cả chất lượng retrieval và câu trả lời cuối. Expansion có thể cải thiện recall nhưng làm context rộng hơn; mô hình sinh có thể bị phân tán hoặc chọn nhầm phiên bản tài liệu nếu bước reranking và lọc nguồn không tốt.
+Inspect both retrieval quality and final answers. Expansion may raise recall while widening context; the generation model can get distracted or pick the wrong document version if reranking and source filtering are weak.
 
-## 15. Tối ưu độ trễ và chi phí
+## 15. Latency and Cost Optimization
 
-Mở rộng truy vấn có thể làm tăng độ trễ tuần tự nếu từng truy vấn được chạy lần lượt. Chạy song song có thể giảm thời gian chờ tổng nhưng làm tăng số request đồng thời và nguy cơ vượt quota.
+Query expansion increases sequential latency if queries execute one after another. Running in parallel lowers overall wait time but raises concurrent requests and quota risk.
 
-Một số cách tối ưu:
+Optimization tactics:
 
-1. Chỉ kích hoạt expansion cho nhóm truy vấn có nguy cơ bỏ sót do khác thuật ngữ.
-2. Ưu tiên từ điển alias và taxonomy có sẵn trước khi gọi LLM.
-3. Giới hạn số biến thể và tổng số ứng viên.
-4. Chạy song song trong giới hạn concurrency của provider.
-5. Dùng timeout và hủy các truy vấn còn lại khi ngân sách đã hết hoặc kết quả đủ tốt.
-6. Loại trùng trước reranking để tránh trả chi phí xếp hạng cho cùng một chunk nhiều lần.
-7. Giới hạn tổng token context và ưu tiên bằng chứng có nguồn đáng tin cậy.
-8. Cache biến thể cho truy vấn ổn định, nhưng phân vùng theo ngữ cảnh và chính sách dữ liệu.
-9. Theo dõi chi phí trên mỗi câu trả lời có bằng chứng, không chỉ số request.
+1. Trigger expansion only for query groups prone to terminology mismatches.
+2. Prefer pre-built alias dictionaries and taxonomies before calling an LLM.
+3. Cap variant counts and total candidates.
+4. Run in parallel within provider concurrency limits.
+5. Use timeouts and cancel remaining queries once budget runs out or results suffice.
+6. Deduplicate before reranking to avoid paying ranking costs on the same chunk repeatedly.
+7. Cap total context tokens and prioritize authoritative sources.
+8. Cache variants for stable queries, partitioned by context and data policy.
+9. Track cost per evidence-backed answer, not just cost per request.
 
-Nếu một câu hỏi thường xuyên lặp lại và có các alias ổn định, cache hoặc từ điển có thể giảm số lần gọi LLM. Với câu hỏi phụ thuộc lịch sử hội thoại, không được cache chỉ theo văn bản ngắn vì cùng một câu có thể mang ý nghĩa khác nhau trong các cuộc hội thoại khác nhau.
+If a question recurs frequently with stable aliases, caching or dictionaries can cut LLM calls. For conversation-history-dependent questions, never cache solely on short text because identical sentences carry different meanings across conversations.
 
-## 16. Quan sát pipeline và điều tra kết quả kém
+## 16. Pipeline Observability and Investigating Poor Results
 
-Để hiểu expansion đang giúp hay gây nhiễu, cần theo dõi từng bước thay vì chỉ quan sát câu trả lời cuối.
+To understand whether expansion helps or adds noise, trace every stage rather than looking only at final answers.
 
-Các thông tin hữu ích:
+Useful telemetry:
 
-- Câu hỏi gốc đã được chuẩn hóa hay chưa.
-- Số biến thể được sinh và số biến thể bị loại.
-- Phiên bản prompt và model expansion.
-- Thời gian và token cho bước sinh biến thể.
-- Số request retrieval, thời gian từng request và mã lỗi.
-- Số ứng viên thô, số ứng viên duy nhất và tỷ lệ trùng.
-- Kết quả hợp nhất, thứ hạng và kết quả reranking.
-- Số token context cuối cùng.
-- Filter tenant/ACL đã được áp dụng ở mọi nhánh.
-- Latency, cost và kết quả đánh giá được lấy mẫu.
+- Whether the original question was normalized.
+- Counts of generated and dropped variants.
+- Expansion prompt version and model.
+- Duration and tokens for variant generation.
+- Retrieval request count, per-request latency, and error codes.
+- Raw candidates, unique candidates, and duplication rate.
+- Merged results, ranks, and reranking outcomes.
+- Final context token count.
+- Confirmation that tenant/ACL filters ran on every branch.
+- Latency, cost, and sampled evaluation scores.
 
-Không ghi toàn bộ nội dung nhạy cảm hoặc lịch sử hội thoại vào log mặc định. Có thể ghi ID truy vấn, ID chunk, số lượng, mã biến thể, trạng thái và mã lỗi; nếu cần lưu nội dung truy vấn để debug thì phải có chính sách truy cập và thời gian lưu phù hợp.
+Never log full sensitive content or conversation history in default logs. Log query IDs, chunk IDs, counts, variant codes, statuses, and error codes; if query text must be logged for debugging, enforce access policies and retention limits.
 
-Khi expansion làm kết quả kém đi, kiểm tra theo thứ tự:
+When expansion worsens results, inspect in order:
 
-1. Biến thể có còn giữ ý định và điều kiện gốc không?
-2. Có biến thể nào bị drift sang chủ đề khác không?
-3. Tập kết quả tăng lên chủ yếu do chunk mới hay bản ghi trùng?
-4. Bộ hợp nhất có làm mất thứ hạng tốt của truy vấn gốc không?
-5. Reranker có ưu tiên đúng bằng chứng và phiên bản không?
-6. Context có vượt ngân sách hoặc chứa quá nhiều nguồn không liên quan?
-7. Filter bảo mật có được áp dụng nhất quán trên tất cả nhánh không?
+1. Do variants still preserve original intent and conditions?
+2. Did any variant drift into another topic?
+3. Did result counts grow mainly from new chunks or duplicate records?
+4. Did the merger lose strong rankings from the original query?
+5. Did the reranker prioritize the right evidence and version?
+6. Did context exceed budget or include too many unrelated sources?
+7. Were security filters applied consistently across every branch?
 
-Giữ lại truy vấn gốc và nguồn gốc từng kết quả giúp tái hiện lỗi, so sánh với baseline và tắt một biến thể gây hại mà không phải bỏ toàn bộ expansion.
+Retaining the original query and per-result provenance makes bugs reproducible, enables baseline comparisons, and lets you disable harmful variants without turning off all expansion.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Sinh quá nhiều biến thể | Tăng request, latency và chi phí | Đặt giới hạn số truy vấn và ngân sách |
-| Biến thể đi xa câu hỏi gốc | Thu về nhiều tài liệu không liên quan | Kiểm tra semantic drift và giữ điều kiện |
-| Không giữ truy vấn gốc | Có thể mất kết quả tốt nhất của baseline | Bao gồm truy vấn gốc trong quá trình hợp nhất |
-| Nối kết quả mà không dedup | Chunk lặp chiếm context | Khử trùng lặp theo ID ổn định |
-| Dùng điểm similarity từ nhiều truy vấn như cùng thang đo | Xếp hạng không nhất quán | Dùng rank fusion hoặc chuẩn hóa có đánh giá |
-| Top K lớn cho mọi biến thể | Candidate pool phình nhanh | Chia ngân sách K hoặc giới hạn ứng viên tổng |
-| Chỉ đo recall | Context có thể chứa nhiều nhiễu | Đo precision, context quality và answer quality |
-| Mở rộng không áp dụng ACL đồng nhất | Có thể lộ dữ liệu qua một nhánh tìm kiếm | Áp dụng filter bắt buộc cho mọi truy vấn |
-| Cache không xét ngữ cảnh | Dùng sai biến thể cho câu hỏi khác | Phân vùng cache theo context và phiên bản |
-| Không đo lợi ích biên | Tiếp tục truy vấn dù không có bằng chứng mới | Theo dõi marginal gain và dừng thích ứng |
+| Generating too many variants | Increases requests, latency, and cost | Cap query counts and budgets |
+| Variants drift from original question | Pulls in irrelevant documents | Check semantic drift and keep conditions |
+| Dropping the original query | Risk losing best baseline hits | Include original query in merging |
+| Concatenating results without dedup | Duplicate chunks crowd context | Deduplicate by stable ID |
+| Treating similarity scores across queries as equal scale | Inconsistent rankings | Use rank fusion or calibrated normalization |
+| Large top K for every variant | Candidate pool balloons fast | Split K budget or cap total candidates |
+| Measuring only recall | Context may contain heavy noise | Measure precision, context quality, and answer quality |
+| Expanding without uniform ACLs | Risk leaking data via one search branch | Enforce mandatory filters on every query |
+| Caching without context | Wrong variants applied to different questions | Partition cache by context and version |
+| Not measuring marginal gain | Keeps querying despite zero new evidence | Track marginal gain and stop adaptively |
 
-## 18. Checklist triển khai query expansion
+## 18. Query Expansion Deployment Checklist
 
-Trước khi đưa expansion vào pipeline Spring AI RAG, hãy xác minh:
+Before enabling expansion in a Spring AI RAG pipeline, verify:
 
-- Đã xác định rõ vấn đề retrieval mà expansion cần giải quyết.
-- Có baseline chỉ dùng câu hỏi gốc để so sánh.
-- Chiến lược mở rộng phù hợp với nguồn thuật ngữ và kiểu truy vấn.
-- Số lượng biến thể có giới hạn và giữ cùng ý định tìm kiếm.
-- Chủ thể, phủ định, điều kiện, thời gian, mã và con số được bảo toàn.
-- Truy vấn gốc được giữ trong tập kết quả.
-- Mọi nhánh retrieval áp dụng cùng tenant, ACL và filter bắt buộc.
-- Kết quả được dedup và hợp nhất trước khi tạo context.
-- Có giới hạn top K, số ứng viên, concurrency, latency và token context.
-- Có tiêu chí dừng khi lợi ích biên thấp hoặc ngân sách cạn.
-- Đánh giá cả Recall@K, Precision@K, thứ hạng, context và câu trả lời.
-- Theo dõi số truy vấn, tỷ lệ trùng, latency và cost trong production.
-- Cache và log tuân thủ chính sách bảo vệ dữ liệu.
+- The retrieval problem expansion is meant to solve is clearly identified.
+- An original-query-only baseline exists for comparison.
+- The expansion strategy fits terminology sources and query patterns.
+- Variant count is bounded and preserves search intent.
+- Subject, negations, conditions, dates, codes, and numbers are preserved.
+- The original query is retained in the result set.
+- Every retrieval branch enforces identical tenant, ACL, and mandatory filters.
+- Results are deduplicated and merged prior to context assembly.
+- Top K, candidate counts, concurrency, latency, and context tokens are bounded.
+- Stopping criteria exist for low marginal gain or exhausted budgets.
+- Evaluation covers Recall@K, Precision@K, rankings, context, and answers.
+- Query counts, duplication rates, latency, and cost are monitored in production.
+- Caches and logs comply with data protection policies.
 
-Query expansion giúp RAG tìm được nhiều cách diễn đạt của cùng một nhu cầu và có thể tăng độ bao phủ bằng chứng. Lợi ích đó chỉ bền vững khi số biến thể được kiểm soát, kết quả trùng được loại bỏ, thứ hạng được hợp nhất hợp lý và mọi truy vấn giữ nguyên phạm vi bảo mật. Trong Spring AI, hãy xem expansion là một bước retrieval có ngân sách: chỉ mở rộng khi dữ liệu đánh giá cho thấy bằng chứng mới đáng giá hơn chi phí và nhiễu mà nó tạo ra.
+Query expansion helps RAG uncover multiple phrasings of a single information need and can boost evidence coverage. That gain stays sustainable only when variant counts are controlled, duplicates are stripped, rankings are merged sensibly, and every query maintains identical security boundaries. In Spring AI, treat expansion as a budgeted retrieval step: expand only when evaluation data proves the added evidence outweighs the cost and noise it introduces.

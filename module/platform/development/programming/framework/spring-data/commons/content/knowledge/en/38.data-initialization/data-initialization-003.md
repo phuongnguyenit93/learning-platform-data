@@ -1,38 +1,38 @@
-# Kiểu miền trong dữ liệu mẫu và lựa chọn repository tương ứng
+# Domain types in sample data and matching repository selection
 
-## Mục tiêu và phạm vi
+## Objectives and scope
 
-Một file dữ liệu mẫu có thể chứa nhiều loại đối tượng: nhóm sản phẩm, sản phẩm, khách hàng hoặc đơn hàng. Khi nạp dữ liệu ở tầng repository, Spring Data cần biết mỗi object thuộc kiểu miền nào để chọn repository phù hợp.
+A sample data file can contain multiple types of objects: categories, products, customers, or orders. When loading data at the repository layer, Spring Data needs to know which domain type each object belongs to in order to pick the right repository.
 
-Bài học thuộc chương **Khởi tạo dữ liệu** của module **SPRING_DATA_COMMONS**. Trọng tâm là mối liên hệ giữa metadata kiểu trong fixture, object Java sau deserialization và metadata của repository đã được đăng ký.
+This lesson belongs to the **Data Initialization** chapter of the **SPRING_DATA_COMMONS** module. The focus is the relationship between type metadata in fixtures, Java objects after deserialization, and metadata of registered repositories.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của `_class` trong JSON repository populator.
-2. Chọn đúng domain type và ID type của repository.
-3. Phân biệt lỗi đọc kiểu, lỗi tìm repository và lỗi lưu dữ liệu.
-4. Xử lý fixture chứa nhiều aggregate mà không suy diễn cascade hoặc liên kết tự động.
-5. Nhận diện các giới hạn về nhiều store, reactive, chạy lại và transaction.
+1. Explain the role of `_class` in the JSON repository populator.
+2. Choose the right domain type and ID type for a repository.
+3. Distinguish type-reading errors, repository-lookup errors, and data-saving errors.
+4. Handle fixtures containing multiple aggregates without assuming automatic cascading or linking.
+5. Recognize limitations regarding multiple stores, reactive repositories, re-runs, and transactions.
 
-Ví dụ chính dùng Java 17 trở lên, Spring Data Commons 4.x với Jackson 3 và một ứng dụng MongoDB imperative đã được cấu hình. MongoDB chỉ là store minh họa. Cơ chế định tuyến theo kiểu thuộc Commons; model, mapping và hành vi lưu thực tế vẫn phải phù hợp module store.
+The primary example uses Java 17 or higher, Spring Data Commons 4.x with Jackson 3, and a configured imperative MongoDB application. MongoDB is purely an illustrative store. The type-based routing mechanism belongs to Commons; actual models, mappings, and save behavior must still fit the store module.
 
-Các đoạn JSON và Java trong bài là tài liệu thực hành. Chúng mô tả các resource/đơn vị mã nguồn của ví dụ, không yêu cầu mọi ứng dụng phải dùng đúng những package hoặc tên collection đó.
+The JSON and Java snippets in this lesson are practice material. They describe the example's resources and code units, without requiring every application to use those exact packages or collection names.
 
-## 1. Luồng từ dữ liệu mẫu đến repository
+## 1. Flow from sample data to repository
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~mermaid
 flowchart LR
-    A["Resource JSON hoặc XML"] --> B["ResourceReader"]
-    B --> C["Object có kiểu Java cụ thể"]
-    C --> D["Tra metadata repository theo kiểu miền"]
+    A["JSON or XML resource"] --> B["ResourceReader"]
+    B --> C["Object with concrete Java type"]
+    C --> D["Look up repository metadata by domain type"]
     D --> E["RepositoryInvoker"]
-    E --> F["save của repository đã chọn"]
-    F --> G["Mapping và thao tác lưu theo store"]
+    E --> F["save on selected repository"]
+    F --> G["Store-specific mapping and save operation"]
 ~~~
 
-Với JSON reader của ví dụ, một bản ghi:
+With the example's JSON reader, a record:
 
 ~~~json
 {
@@ -44,29 +44,29 @@ Với JSON reader của ví dụ, một bản ghi:
 }
 ~~~
 
-được dùng để tạo object `com.example.seed.Product`. Sau đó hạ tầng tìm repository quản lý kiểu object đó.
+is used to instantiate an object of `com.example.seed.Product`. The infrastructure then locates the repository managing that object's type.
 
-Nó không chọn repository bằng:
+It does not select the repository by:
 
-- Tiền tố của ID.
-- Tên file JSON.
-- Tên collection viết trong fixture.
-- Tên field `sku` hay `categoryId`.
-- Một bean name được đoán từ chuỗi `_class`.
+- ID prefix.
+- JSON filename.
+- A collection name written in the fixture.
+- Field names like `sku` or `categoryId`.
+- A bean name guessed from the `_class` string.
 
-Nếu object Java là Product, repository cần quản lý Product hoặc được metadata hạ tầng xác định là phù hợp với kiểu đó.
+If the Java object is Product, a repository must manage Product or be determined by infrastructure metadata as matching that type.
 
-Tổng quan cơ chế được trình bày trong [Spring Data Commons — Repository Populators](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.repository-populators).
+An overview of the mechanism is presented in [Spring Data Commons — Repository Populators](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.repository-populators).
 
-## 2. Ba khái niệm kiểu cần tách biệt
+## 2. Three type concepts to separate
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 |---|---|---|
-| Kiểu miền | `Product` | Kiểu object mà repository quản lý |
-| Kiểu ID | `String` | Kiểu định danh mà repository sử dụng |
-| Kiểu repository | `ProductRepository` | Interface cung cấp các thao tác cho domain type |
+| Domain type | `Product` | The object type managed by the repository |
+| ID type | `String` | The identifier type used by the repository |
+| Repository type | `ProductRepository` | Interface providing operations for the domain type |
 
-Ví dụ:
+Example:
 
 ~~~java
 public interface ProductRepository
@@ -74,21 +74,21 @@ public interface ProductRepository
 }
 ~~~
 
-Trong chữ ký này:
+In this signature:
 
-- Product là domain type.
-- String là ID type.
-- ProductRepository là interface repository.
+- Product is the domain type.
+- String is the ID type.
+- ProductRepository is the repository interface.
 
-`_class` trong fixture cần giúp reader tạo **Product**, không phải tạo ProductRepository.
+`_class` in the fixture must help the reader instantiate **Product**, not ProductRepository.
 
-Hai repository có thể cùng dùng ID kiểu String nhưng quản lý hai domain khác nhau. Việc cả hai record đều có `"id": "sample-001"` không làm chúng được định tuyến đến cùng repository.
+Two repositories can both use String as their ID type while managing two different domains. Having `"id": "sample-001"` in both records does not route them to the same repository.
 
-Các generic này là thành phần cơ bản của [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
+These generics are fundamental elements of [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html).
 
-### Domain type không nhất thiết trùng kiểu response API
+### Domain type does not necessarily match the API response type
 
-Nếu endpoint public trả `ProductSummaryResponse`, điều đó không có nghĩa fixture của repository nên dùng:
+If a public endpoint returns `ProductSummaryResponse`, that does not mean repository fixtures should use:
 
 ~~~json
 {
@@ -98,13 +98,13 @@ Nếu endpoint public trả `ProductSummaryResponse`, điều đó không có ng
 }
 ~~~
 
-Reader có thể tạo DTO đó nếu class tồn tại và dữ liệu hợp lệ. Nhưng nếu không có repository quản lý DTO này, bước chọn repository không thể hoạt động như mong muốn.
+The reader can instantiate that DTO if the class exists and the data is valid. However, if no repository manages this DTO, the repository selection step cannot work as intended.
 
-Muốn dùng schema fixture độc lập với domain, cần một loader ánh xạ fixture DTO sang aggregate trước khi gọi repository. Repository populator không tự suy ra phép ánh xạ từ việc các field trùng tên.
+To use a fixture schema independent of domain classes, you need a loader that maps fixture DTOs to aggregates before calling repositories. A repository populator does not automatically infer a mapping from matching field names.
 
-## 3. _class chọn class để tạo object
+## 3. _class selects the class to instantiate
 
-Trong Jackson resource reader của ví dụ, khóa kiểu mặc định là `_class`. Giá trị thường là tên class đầy đủ:
+In the example's Jackson resource reader, the default type key is `_class`. The value is typically a fully qualified class name:
 
 ~~~json
 {
@@ -114,34 +114,34 @@ Trong Jackson resource reader của ví dụ, khóa kiểu mặc định là `_c
 }
 ~~~
 
-Reader đọc metadata kiểu, resolve class bằng class loader và deserialize object về class đó.
+The reader reads the type metadata, resolves the class via the class loader, and deserializes the object into that class.
 
-Các thông tin khác nhau:
+Different values:
 
-| Giá trị | Có phù hợp mặc định với ví dụ không? |
+| Value | Suitable by default for the example? |
 |---|---|
-| `com.example.seed.Category` | Có, nếu class tồn tại và deserialize được |
-| `Category` | Không tự có cơ chế thêm package của ứng dụng |
-| `categoryRepository` | Là tên bean minh họa, không phải tên domain class |
-| `categories` | Có thể là tên collection, không tự là domain class |
-| `category` | Không tự trở thành alias domain |
+| `com.example.seed.Category` | Yes, if the class exists and is deserializable |
+| `Category` | No automatic mechanism prepends the application's package |
+| `categoryRepository` | An illustrative bean name, not a domain class name |
+| `categories` | Might be a collection name, not automatically a domain class |
+| `category` | Does not automatically become a domain alias |
 
-Khi đổi package hoặc đổi tên class, fixture dùng tên class đầy đủ cũng phải được cập nhật tương ứng.
+When renaming a package or class, fixtures using fully qualified class names must also be updated accordingly.
 
-Hành vi lookup có thể đối chiếu trong [JacksonResourceReader](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/JacksonResourceReader.html) và [mã nguồn reader](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/JacksonResourceReader.java).
+Lookup behavior can be checked against [JacksonResourceReader](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/JacksonResourceReader.html) and [the reader source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/JacksonResourceReader.java).
 
-### Đổi tên type key khác với tạo alias
+### Renaming the type key differs from creating aliases
 
-Reader có thể được cấu hình dùng khóa khác:
+The reader can be configured to use a different key:
 
 ~~~java
 JacksonResourceReader reader = new JacksonResourceReader();
 reader.setTypeKey("entityType");
 ~~~
 
-Khi đó fixture có thể đặt tên class dưới `entityType`. Thao tác này đổi **tên khóa**, không tạo một bảng ánh xạ từ `"product"` sang Product.class.
+Fixtures can then place the class name under `entityType`. This operation changes the **key name**; it does not create a lookup table from `"product"` to Product.class.
 
-Nếu muốn schema dạng:
+If you want a schema like:
 
 ~~~json
 {
@@ -151,13 +151,13 @@ Nếu muốn schema dạng:
 }
 ~~~
 
-cần một reader hoặc loader có quy tắc ánh xạ kind được định nghĩa rõ. Không chỉ đổi type key thành `kind` rồi kỳ vọng reader mặc định hiểu mọi tên rút gọn.
+you need a reader or loader with explicitly defined kind-mapping rules. Do not simply rename the type key to `kind` and expect the default reader to understand arbitrary shorthand names.
 
-Fixture chứa thông tin class nên là tài nguyên do ứng dụng kiểm soát. Không tái sử dụng trực tiếp cơ chế resolve class này để nhận tên class tùy ý từ request HTTP.
+Fixtures containing class information should be application-controlled resources. Do not directly reuse this class-resolution mechanism to accept arbitrary class names from HTTP requests.
 
-## 4. Ví dụ hai aggregate và hai repository
+## 4. Example with two aggregates and two repositories
 
-Để minh họa cụ thể, ta dùng hai record có mapping MongoDB.
+To illustrate concretely, we use two records with MongoDB mappings.
 
 ### 4.1. Category
 
@@ -207,11 +207,11 @@ public record Product(
 }
 ~~~
 
-Các constructor chỉ kiểm tra một số giá trị bắt buộc trong ví dụ. Chúng chưa kiểm tra tính duy nhất của SKU hoặc sự tồn tại của Category.
+The constructors only check a few required values in the example. They do not yet check SKU uniqueness or Category existence.
 
-Model dùng ID được gán trước và một field `categoryId` đơn giản. Nó không khai báo một quan hệ ORM hoặc một cơ chế tự đọc Category.
+The model uses pre-assigned IDs and a simple `categoryId` field. It does not declare an ORM relationship or an automatic Category lookup mechanism.
 
-### 4.3. Repository
+### 4.3. Repositories
 
 ~~~java
 package com.example.seed;
@@ -237,13 +237,13 @@ public interface ProductRepository
 }
 ~~~
 
-Ứng dụng cần có module MongoDB và cấu hình đăng ký các repository này. Annotation domain cùng cấu hình module giúp xác định store; chỉ có interface Commons không tự tạo kết nối database.
+The application needs the MongoDB module and configuration registering these repositories. Domain annotations together with module configuration determine the store; Commons interfaces alone do not create a database connection.
 
-Nếu thay sang JPA, JDBC hoặc store khác, phải thiết kế model/mapping và cấu hình phù hợp. Không thêm annotation của một store rồi coi record này tự trở thành entity hợp lệ cho mọi store khác.
+If switching to JPA, JDBC, or another store, design the appropriate model/mapping and configuration. Do not add one store's annotations and assume this record automatically becomes a valid entity for every other store.
 
-## 5. Một fixture có thể chứa nhiều kiểu miền
+## 5. One fixture can contain multiple domain types
 
-Giả sử resource `seed/catalog.json` có nội dung:
+Suppose resource `seed/catalog.json` has the contents:
 
 ~~~json
 [
@@ -262,33 +262,33 @@ Giả sử resource `seed/catalog.json` có nội dung:
 ]
 ~~~
 
-Mỗi phần tử top-level khai báo kiểu riêng. Hạ tầng có thể tạo một danh sách object Java không đồng nhất:
+Each top-level element declares its own type. The infrastructure can produce a heterogeneous list of Java objects:
 
 ~~~text
 Category
 Product
 ~~~
 
-Khi populate, từng object được đưa đến repository phù hợp.
+During population, each object is routed to its matching repository.
 
-| Phần tử | Class sau đọc JSON | Repository mong đợi |
+| Element | Class after JSON reading | Expected repository |
 |---|---|---|
-| Category mẫu | `Category.class` | CategoryRepository |
-| Product mẫu | `Product.class` | ProductRepository |
+| Sample Category | `Category.class` | CategoryRepository |
+| Sample Product | `Product.class` | ProductRepository |
 
-Không cần mỗi file chỉ chứa một domain type. Tách file theo aggregate vẫn có thể hữu ích cho việc tổ chức, thứ tự và chẩn đoán, nhưng tên file không thay thế metadata kiểu.
+You do not have to put only one domain type per file. Splitting files by aggregate can still help with organization, ordering, and diagnostics, yet filenames do not replace type metadata.
 
-### Giữ metadata ở root rõ ràng
+### Keep root metadata clear
 
-Đặt type key của mỗi root object ở vị trí dễ thấy và đúng schema của resource reader. Không dựa vào metadata nằm đâu đó trong object lồng để đoán kiểu root.
+Place each root object's type key in an obvious position matching the resource reader's schema. Do not rely on metadata tucked inside a nested object to guess the root type.
 
-Field `categoryId` chỉ chứa ID. Nó không làm populator tự tìm Category rồi thay field thành một object Category.
+The `categoryId` field only holds an ID. It does not make the populator automatically look up Category and replace the field with a Category object.
 
-Nếu bản ghi dùng một schema khác như `"category": {"id": "..."}`, đó là một mô hình khác cần constructor, mapping và quy tắc quan hệ phù hợp.
+If a record uses a different schema such as `"category": {"id": "..."}`, that is a different model requiring matching constructors, mappings, and relationship rules.
 
-## 6. Cấu hình populator đúng phiên bản Jackson
+## 6. Configuring the populator for the right Jackson version
 
-Với Spring Data Commons 4.x và Jackson 3, có thể dùng:
+With Spring Data Commons 4.x and Jackson 3, you can use:
 
 ~~~java
 package com.example.seed;
@@ -318,31 +318,31 @@ public class SampleDataConfiguration {
 }
 ~~~
 
-Snippet này chỉ cấu hình việc đọc resource và populate repository. Nó giả định database, mapping và repository đã được ứng dụng cấu hình, và profile `demo-data` được bật khi muốn nạp dữ liệu mẫu.
+This snippet only configures resource reading and repository population. It assumes the database, mappings, and repositories are already configured by the application, and the `demo-data` profile is active when sample data should be loaded.
 
-Factory bean tích hợp vào vòng đời application context. Không cần tự gọi populate ngay trong phương thức `@Bean` trước khi context hoàn tất đăng ký các thành phần cần thiết.
+The factory bean integrates into the application context lifecycle. You do not need to call populate directly inside the `@Bean` method before the context finishes registering required components.
 
-API được mô tả trong [JacksonRepositoryPopulatorFactoryBean](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html).
+The API is documented in [JacksonRepositoryPopulatorFactoryBean](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/JacksonRepositoryPopulatorFactoryBean.html).
 
-### Không trộn Jackson 2 và Jackson 3
+### Do not mix Jackson 2 and Jackson 3
 
-| Hạ tầng | Reader/factory minh họa | ObjectMapper tương ứng |
+| Infrastructure | Illustrative reader/factory | Corresponding ObjectMapper |
 |---|---|---|
-| Nhánh Jackson 3 của Commons 4.x | `JacksonResourceReader` / `JacksonRepositoryPopulatorFactoryBean` | `tools.jackson.databind.ObjectMapper` |
-| Nhánh Jackson 2 trong các phiên bản hỗ trợ | `Jackson2ResourceReader` / `Jackson2RepositoryPopulatorFactoryBean` | `com.fasterxml.jackson.databind.ObjectMapper` |
+| Jackson 3 line of Commons 4.x | `JacksonResourceReader` / `JacksonRepositoryPopulatorFactoryBean` | `tools.jackson.databind.ObjectMapper` |
+| Jackson 2 line in supported versions | `Jackson2ResourceReader` / `Jackson2RepositoryPopulatorFactoryBean` | `com.fasterxml.jackson.databind.ObjectMapper` |
 
-Các class mới không có số 3 trong tên. Không tự tạo tên `Jackson3RepositoryPopulatorFactoryBean` từ suy đoán.
+The newer classes do not have the number 3 in their names. Do not invent a name like `Jackson3RepositoryPopulatorFactoryBean` by guessing.
 
-Jackson2 factory đã được đánh dấu deprecated từ Commons 4.0 để chuyển sang factory mới. Điều đó không có nghĩa thay tên class là đủ nếu các dependency hoặc mapper vẫn thuộc nhánh Jackson khác.
+The Jackson2 factory has been deprecated since Commons 4.0 in favor of the new factory. That does not mean renaming the class alone suffices if dependencies or mappers still belong to the other Jackson branch.
 
-Xem thông tin phiên bản trong [Jackson2RepositoryPopulatorFactoryBean](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.html).
+See version details in [Jackson2RepositoryPopulatorFactoryBean](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.html).
 
-Nếu cấu hình mapper riêng, cần xử lý đúng metadata kiểu và các field domain. Reader mặc định được đối chiếu có chính sách bỏ qua unknown properties; vì vậy, JSON đọc được chưa chứng minh mọi tên field trong fixture đều đúng với ý định nghiệp vụ.
+If configuring a custom mapper, handle type metadata and domain fields properly. The referenced default reader has a policy of ignoring unknown properties; therefore, readable JSON does not prove every field name in the fixture matches business intent.
 
 
-## 7. Repository được chọn từ metadata đã đăng ký
+## 7. Repositories are selected from registered metadata
 
-`Repositories` là abstraction truy cập các repository cùng metadata trong bean factory. Có thể hỏi:
+`Repositories` is an abstraction for accessing repositories and their metadata in a bean factory. You can query:
 
 ~~~java
 Repositories repositories = new Repositories(applicationContext);
@@ -353,17 +353,17 @@ Optional<Object> selected =
     repositories.getRepositoryFor(Product.class);
 ~~~
 
-Các biến trong đoạn này giả định có một application context đã được cấu hình và khởi tạo phù hợp.
+Variables in this snippet assume an appropriately configured and initialized application context.
 
-Một bean tên `productRepository` không đủ để chứng minh nó là repository quản lý Product. Hạ tầng cần metadata domain/repository do quá trình tạo repository cung cấp.
+A bean named `productRepository` is not enough to prove it is the repository managing Product. The infrastructure needs domain/repository metadata produced during repository creation.
 
-Cũng không chọn repository bằng class proxy runtime của bean. Class proxy có thể mang tên kỹ thuật khác interface; metadata domain và repository interface mới là thông tin cần đối chiếu.
+Nor should you select a repository by the bean's runtime proxy class. The proxy class may bear an internal technical name different from the interface; domain metadata and repository interface are what must be checked.
 
-Xem API [Repositories](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html).
+See the [Repositories](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/Repositories.html) API.
 
-### Kiểm tra repository, domain và ID type cùng nhau
+### Verifying repository, domain, and ID type together
 
-Một công cụ kiểm tra cho ví dụ:
+An inspection utility for the example:
 
 ~~~java
 package com.example.seed;
@@ -436,7 +436,7 @@ public final class SeedRepositoryInspection {
 }
 ~~~
 
-Có thể gọi trong một test hoặc custom initializer:
+It can be called in a test or custom initializer:
 
 ~~~java
 SeedRepositoryInspection.requireTarget(
@@ -454,15 +454,15 @@ SeedRepositoryInspection.requireTarget(
 );
 ~~~
 
-Helper cố ý yêu cầu domain type và repository interface khớp chính xác với thiết kế của ví dụ. Nếu ứng dụng hỗ trợ các kiểu thay thế hoặc kế thừa, phải định nghĩa chính sách tương ứng.
+The helper intentionally requires the domain type and repository interface to match the example's design exactly. If your application supports subtypes or inheritance, define the corresponding policy.
 
-Đây là công cụ kiểm tra do ứng dụng tự viết. Factory populator mặc định không tự gọi helper này. Muốn kiểm tra tất cả target trước khi lưu, phải chủ động đưa bước đó vào loader phù hợp hoặc kiểm thử cấu hình trước khi dùng.
+This is an application-written inspection tool. The default populator factory does not call this helper automatically. To verify all targets before saving, explicitly incorporate this step into an appropriate loader or test the configuration before use.
 
-Các thông tin được dùng ở đây thuộc [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html) và [CrudMethods](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/CrudMethods.html).
+The metadata used here belongs to [RepositoryMetadata](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/RepositoryMetadata.html) and [CrudMethods](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/core/CrudMethods.html).
 
-## 8. Có repository chưa đủ; cần phương thức lưu phù hợp
+## 8. Having a repository is not enough; a suitable save method is required
 
-Một repository chỉ cung cấp đọc có thể hợp lệ cho ứng dụng:
+A read-only repository can be valid for the application:
 
 ~~~java
 public interface ProductReadRepository
@@ -472,19 +472,19 @@ public interface ProductReadRepository
 }
 ~~~
 
-Nhưng nó chưa cung cấp phương thức save mà initializer cần.
+Yet it does not provide the save method the initializer needs.
 
-Tương tự, `PagingAndSortingRepository` trong các thế hệ Spring Data hiện đại không tự kế thừa toàn bộ CRUD. Một interface có thể đọc và phân trang nhưng không có khả năng lưu tương ứng.
+Similarly, `PagingAndSortingRepository` in modern Spring Data generations does not automatically extend full CRUD. An interface can read and paginate without having a corresponding save capability.
 
-Không nhất thiết phải expose mọi phương thức của CrudRepository. Có thể định nghĩa các phương thức tương thích theo nhu cầu, nhưng phương thức lưu phải được hạ tầng nhận diện đúng.
+You do not have to expose every method of CrudRepository. You can define compatible methods as needed, provided the save method is properly recognized by the infrastructure.
 
-Một phương thức tùy biến tên `importProduct` không tự trở thành phương thức mà populator sẽ gọi chỉ vì nó nhận Product.
+A custom method named `importProduct` does not automatically become the method the populator calls just because it accepts Product.
 
-`RepositoryInvoker` là lớp trừu tượng hóa việc gọi các thao tác CRUD. Nếu không có save, việc gọi `invokeSave` không được xem là thành công. Xem [RepositoryInvoker](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/RepositoryInvoker.html).
+`RepositoryInvoker` is the class abstracting CRUD method invocation. Without a save method, calling `invokeSave` is not considered successful. See [RepositoryInvoker](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/support/RepositoryInvoker.html).
 
-### Generic base repository cần được cụ thể hóa
+### Generic base repositories must be specialized
 
-Ví dụ base interface:
+Example base interface:
 
 ~~~java
 import org.springframework.data.repository.CrudRepository;
@@ -496,33 +496,33 @@ public interface SeedBaseRepository<T, ID>
 }
 ~~~
 
-Một repository cụ thể cần bind T và ID, chẳng hạn Product và String. Không kỳ vọng một base interface còn generic sẽ tự chọn được kiểu miền cho mọi object mẫu.
+A concrete repository needs to bind T and ID, such as Product and String. Do not expect a still-generic base interface to resolve the domain type automatically for every sample object.
 
-`@NoRepositoryBean` giúp hạ tầng không cố tạo instance trực tiếp cho base repository đó. Metadata của repository concrete mới là thứ được dùng khi định tuyến fixture.
+`@NoRepositoryBean` prevents the infrastructure from trying to instantiate that base repository directly. The concrete repository's metadata is what gets used when routing fixtures.
 
-## 9. Có hai lần “chọn” khác nhau khi dùng nhiều module
+## 9. Two different "selections" when using multiple modules
 
-Trong ứng dụng nhiều store, cần phân biệt:
+In a multi-store application, distinguish:
 
-1. Lúc đăng ký bean: interface repository thuộc module nào?
-2. Lúc populate: object miền được đưa tới repository đã đăng ký nào?
+1. At bean registration time: which module does the repository interface belong to?
+2. At population time: which registered repository receives the domain object?
 
-`_class` giải quyết việc tạo kiểu object, không thay thế cấu hình chọn module.
+`_class` handles instantiating the object type; it does not replace module selection configuration.
 
-Ví dụ một hệ thống có:
+For example, a system with:
 
 ~~~text
 ProductDocument -> Mongo repository
 ProductEntity   -> JPA repository
 ~~~
 
-Hai domain class khác nhau giúp thể hiện hai mô hình lưu trữ rõ ràng. Fixture chỉ tới từng class và mỗi class phải có repository phù hợp trong context.
+Two distinct domain classes clearly express two storage models. The fixture points to each class, and each class must have a matching repository in the context.
 
-Khi nhiều repository factory xuất hiện, Spring Data có chế độ cấu hình chặt hơn để xác định binding dựa trên interface module, annotation domain và phạm vi scan. Xem [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules).
+When multiple repository factories are present, Spring Data offers stricter configuration modes to determine bindings based on module interfaces, domain annotations, and scan scopes. See [Using Repositories with Multiple Spring Data Modules](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html#repositories.multiple-modules).
 
-### Cùng một domain type, nhiều repository
+### Same domain type, multiple repositories
 
-Giả sử có hai repository cùng quản lý `Product.class` nhưng mục đích hoặc store khác nhau. Fixture:
+Suppose two repositories both manage `Product.class` but serve different purposes or stores. The fixture:
 
 ~~~json
 {
@@ -534,47 +534,47 @@ Giả sử có hai repository cùng quản lý `Product.class` nhưng mục đí
 }
 ~~~
 
-không tự chỉ rõ nó muốn dùng repository thứ nhất hay thứ hai.
+does not indicate on its own whether it wants the first or second repository.
 
-Không tự suy rằng:
+Do not assume that:
 
-- Cả hai repository sẽ cùng được gọi.
-- Tên file quyết định repository đích.
-- `@Qualifier` ở một service khác sẽ điều khiển populator.
-- Thứ tự scan luôn là một hợp đồng ổn định để chọn target.
+- Both repositories will be invoked together.
+- The filename decides the target repository.
+- A `@Qualifier` on another service controls the populator.
+- Scan order is always a stable contract for target selection.
 
-Cấu hình ưu tiên có thể ảnh hưởng cách registry chọn repository trong hạ tầng cụ thể. Nếu ứng dụng có nhiều ứng viên, cần kiểm tra kết quả lookup thực tế theo phiên bản/cấu hình thay vì dựa vào suy đoán.
+Priority configuration can affect how a registry selects repositories in a given infrastructure. If an application has multiple candidates, check the actual lookup result for your version/configuration rather than guessing.
 
-Có thể đối chiếu cơ chế registry trong [mã nguồn Repositories](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/support/Repositories.java).
+You can inspect the registry mechanism in [Repositories source code](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/support/Repositories.java).
 
-Nếu yêu cầu seed vào hai store, hãy dùng initializer gọi hai đích tường minh, hoặc tách model/context/luồng khởi tạo phù hợp. Một object trong fixture không phải một lệnh fan-out lưu vào mọi repository có kiểu gần giống.
+If you need to seed into two stores, use an initializer calling both targets explicitly, or separate models, contexts, or initialization flows appropriately. One object in a fixture is not a fan-out command saving to every repository of a similar type.
 
-### Interface và annotation module phải nhất quán
+### Module interfaces and annotations must stay consistent
 
-Nếu model dùng annotation của nhiều store, hoặc phạm vi scan chồng lấn, việc bind repository có thể trở nên không rõ ràng.
+If a model carries annotations from multiple stores, or scan scopes overlap, repository binding can become ambiguous.
 
-Trong ví dụ MongoDB chính, Category và Product có `@Document` và các repository được đăng ký qua module MongoDB. Nếu chuyển một repository sang `JpaRepository`, model cũng phải là model JPA phù hợp; không chỉ thay interface để “ép” dữ liệu mẫu sang một database khác.
+In the main MongoDB example, Category and Product carry `@Document` and repositories are registered through the MongoDB module. If switching a repository to `JpaRepository`, the model must also be a valid JPA model; do not just swap the interface to "force" sample data into a different database.
 
-Cách tạo repository và phạm vi scan được mô tả trong [Creating Repository Instances](https://docs.spring.io/spring-data/commons/reference/repositories/create-instances.html).
+Repository creation and scan scoping are described in [Creating Repository Instances](https://docs.spring.io/spring-data/commons/reference/repositories/create-instances.html).
 
-## 10. Không nhầm _class của fixture với type hint của store
+## 10. Do not confuse fixture _class with store type hints
 
-Spring Data MongoDB cũng có thể lưu field `_class` trong document để phục vụ type mapping. Có thể dùng `@TypeAlias` để thay cách biểu diễn type hint ở tầng mapping.
+Spring Data MongoDB can also store a `_class` field inside documents for type mapping. `@TypeAlias` can be used to customize how the type hint is represented at the mapping layer.
 
-Tuy cùng tên field, đây là hai điểm xử lý khác nhau:
+Despite sharing the same field name, these are two separate processing points:
 
-| Giai đoạn | Thành phần xử lý | Mục đích |
+| Stage | Processing component | Purpose |
 |---|---|---|
-| Đọc fixture JSON | Repository ResourceReader | Tạo object Java từ dữ liệu mẫu |
-| Đọc/ghi document MongoDB | MappingMongoConverter và type mapper | Chuyển giữa object và document trong store |
+| Reading JSON fixture | Repository ResourceReader | Instantiate Java objects from sample data |
+| Reading/writing MongoDB documents | MappingMongoConverter and type mapper | Convert between objects and documents in the store |
 
-Do đó, một alias MongoDB như:
+Therefore, a MongoDB alias such as:
 
 ~~~java
 @TypeAlias("product")
 ~~~
 
-không tự làm JacksonResourceReader mặc định hiểu:
+does not automatically make the default JacksonResourceReader understand:
 
 ~~~json
 {
@@ -582,15 +582,15 @@ không tự làm JacksonResourceReader mặc định hiểu:
 }
 ~~~
 
-Reader của ví dụ resolve tên class theo class loader. Muốn dùng alias ở fixture, phải có cơ chế giải alias trong chính luồng đọc fixture.
+The example's reader resolves class names via the class loader. To use aliases in fixtures, you need an alias-resolution mechanism inside the fixture reading path itself.
 
-Chính sách type hint của MongoDB được mô tả riêng trong [MongoDB Type Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/converters-type-mapping.html).
+MongoDB's type hint policy is covered separately in [MongoDB Type Mapping](https://docs.spring.io/spring-data/mongodb/reference/mongodb/converters-type-mapping.html).
 
-Tương tự, tên table, collection hoặc keyspace không phải một tên class. Đổi tên nơi lưu trữ có thể không yêu cầu đổi fixture nếu domain type và dữ liệu vẫn giữ hợp đồng tương ứng.
+Similarly, a table, collection, or keyspace name is not a class name. Renaming a storage target may not require changing fixtures if the domain type and data keep the same contract.
 
-## 11. Aggregate lồng nhau không được tự tách sang repository khác
+## 11. Nested aggregates are not automatically split to other repositories
 
-Ví dụ fixture Product có một object lồng:
+Example Product fixture containing a nested object:
 
 ~~~json
 {
@@ -605,156 +605,156 @@ Ví dụ fixture Product có một object lồng:
 }
 ~~~
 
-JSON này không khớp model Product chính của bài vì model đó có `categoryId`, không có property `category`.
+This JSON does not match the lesson's main Product model because that model has `categoryId`, not a `category` property.
 
-Ngay cả khi domain có property Category và reader tạo được graph, populator cũng không mặc nhiên coi từng object lồng là một root cần đưa tới repository riêng. Nó lưu root được reader trả về theo cơ chế populate.
+Even if the domain had a Category property and the reader built the graph, the populator does not implicitly treat each nested object as a root to route to its own repository. It saves the root returned by the reader through the populate mechanism.
 
-Việc lưu graph có thể là:
+Saving the graph might mean:
 
-- Embedded document trong một store.
-- Quan hệ có cascade trong một mô hình khác.
-- Tham chiếu cần lưu aggregate đích trước.
-- Một graph không được store hỗ trợ theo cấu hình đang có.
+- An embedded document in one store.
+- A cascaded relationship in another model.
+- A reference requiring the target aggregate to be saved first.
+- A graph unsupported by the store under the current configuration.
 
-Không lấy JSON lồng nhau làm bằng chứng có cascade hoặc có lookup theo ID.
+Do not treat nested JSON as proof of cascading or ID-based lookup.
 
-### ID tham chiếu không tự tạo ràng buộc
+### Referenced IDs do not automatically create constraints
 
-Trong fixture chính:
+In the main fixture:
 
 ~~~json
 "categoryId": "cat-drinks"
 ~~~
 
-chỉ gán một chuỗi cho Product. Nó chưa chứng minh Category tương ứng tồn tại.
+merely assigns a string to Product. It does not prove the corresponding Category exists.
 
-Nếu nghiệp vụ yêu cầu mọi Product phải tham chiếu Category hợp lệ, cần kiểm tra điều kiện đó ở tầng phù hợp. Thứ tự Category đứng trước Product trong file không thay thế kiểm tra quan hệ.
+If business rules require every Product to reference a valid Category, check that condition at the appropriate layer. Placing Category before Product in the file does not replace relationship validation.
 
-Nếu dùng ID do store sinh, các object mẫu phía sau cũng không tự nhận ID vừa được sinh cho object phía trước. Loader cần một cơ chế liên kết tường minh nếu muốn thực hiện việc đó.
+If using store-generated IDs, subsequent sample objects also do not automatically receive the ID just generated for an earlier object. A loader needs an explicit linking mechanism if you want that behavior.
 
-Có thể dùng ID mẫu ổn định khi model/store cho phép, hoặc dùng loader điều phối việc lưu và lấy instance trả về rồi thiết lập liên kết.
+You can use stable sample IDs when the model/store allows, or use a loader coordinating saves and capturing returned instances to establish links.
 
-## 12. Kiểu đúng chưa chứng minh save có đúng ý nghĩa
+## 12. The right type does not prove save has the right semantics
 
-Tìm được repository phù hợp chỉ giải quyết một giai đoạn.
+Finding the matching repository solves only one stage.
 
-Sau đó còn có:
+Still ahead are:
 
-- Constructor hoặc invariant của domain.
-- Mapping field và ID.
-- Cách phát hiện entity mới.
-- Version/optimistic locking.
-- Constraint của database.
-- Callback và auditing.
-- Transaction và lỗi hạ tầng.
+- Domain constructors or invariants.
+- Field and ID mappings.
+- New-entity detection.
+- Versioning/optimistic locking.
+- Database constraints.
+- Callbacks and auditing.
+- Transactions and infrastructure failures.
 
-Trong JPA, save có thể dẫn đến persist hoặc merge tùy trạng thái entity. ID gán sẵn và version ảnh hưởng cơ chế nhận diện entity mới. Xem [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
+In JPA, save can result in persist or merge depending on entity state. Pre-assigned IDs and versions affect new-entity detection. See [Persisting Entities](https://docs.spring.io/spring-data/jpa/reference/jpa/entity-persistence.html).
 
-Trong MongoDB, save/insert và mapping document có hợp đồng riêng. Không mặc định thay store thì mọi giá trị ID hay cách cập nhật vẫn có cùng ý nghĩa. Xem [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
+In MongoDB, save/insert and document mapping have their own contracts. Do not assume switching stores preserves identical ID semantics or update behavior. See [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
 
-### Chạy lại không tự trở thành idempotent
+### Re-running does not automatically become idempotent
 
-Một fixture dùng ID ổn định có thể giúp kết quả lặp lại dễ kiểm soát hơn ở một số model, nhưng chưa bảo đảm mọi lần chạy đều không có tác dụng phụ.
+A fixture using stable IDs can make repeated outcomes easier to control in some models, yet it does not guarantee every run is free of side effects.
 
-Cần xác định:
+Determine:
 
-- Lần sau cập nhật lại, bỏ qua hay báo lỗi nếu đã có dữ liệu?
-- Có được ghi đè dữ liệu đã được chỉnh sửa sau lần seed trước?
-- Có cần giữ createdAt hoặc version hiện tại?
-- Unique key ngoài ID có gây xung đột không?
-- Callback có tạo tác vụ hoặc event mỗi lần save không?
+- Should a subsequent run update, skip, or fail if data already exists?
+- May data edited after the previous seed be overwritten?
+- Must existing createdAt or version values be preserved?
+- Do unique keys besides the ID cause conflicts?
+- Do callbacks trigger tasks or events on every save?
 
-Repository populator không tự là một công cụ migration có version và trạng thái hoàn thành cho từng bản ghi.
+A repository populator is not a migration tool with per-record versioning and completion state.
 
-### Auditing chạy qua hạ tầng được cấu hình
+### Auditing runs through configured infrastructure
 
-Nếu domain có auditing, giá trị được lưu có thể chịu tác động của callback, DateTimeProvider và AuditorAware.
+If the domain uses auditing, saved values may be affected by callbacks, DateTimeProvider, and AuditorAware.
 
-Ở thời điểm khởi tạo, có thể chưa có người dùng HTTP hiện tại. Nếu cần danh tính hệ thống hoặc thời gian xác định trong test, phải cấu hình chúng phù hợp thay vì giả định fixture tự quyết định mọi metadata.
+At startup time, there may be no current HTTP user. If a system identity or deterministic timestamp is needed in tests, configure them appropriately instead of assuming fixtures dictate all metadata.
 
-Auditing cũng phải được bật theo module để hoạt động. Xem [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+Auditing must also be enabled per module to work. See [Spring Data Commons Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
 
-## 13. Vòng đời và transaction phải được hiểu đúng
+## 13. Lifecycle and transactions must be understood accurately
 
-Factory populator của ví dụ tích hợp với sự kiện refresh của application context tương ứng. Nó tạo registry repository từ context rồi populate các resource đã cấu hình.
+The example's populator factory integrates with the corresponding application context refresh event. It builds a repository registry from the context and populates the configured resources.
 
-Điều đó không có nghĩa:
+That does not mean:
 
-- Mỗi file luôn là một transaction duy nhất.
-- Mọi store được rollback cùng nhau nếu một phần tử lỗi.
-- Các runner hoặc initializer khác có thứ tự đúng chỉ vì được đặt tên tương tự.
-- Một lần khởi động thành công biến fixture thành dữ liệu chỉ được nạp một lần mãi mãi.
+- Every file is always a single transaction.
+- All stores roll back together if one element fails.
+- Other runners or initializers run in the right order merely because they have similar names.
+- One successful startup turns a fixture into permanently once-only loaded data.
 
-Cơ chế lifecycle được thể hiện trong [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
+The lifecycle mechanism is shown in [AbstractRepositoryPopulatorFactoryBean](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java).
 
-### Gọi save từng object không phải tự động bulk insert
+### Calling save per object is not automatic bulk insert
 
-Trong luồng populator được đối chiếu, từng object được đưa qua RepositoryInvoker rồi gọi save.
+In the referenced populator flow, each object is passed through RepositoryInvoker to call save.
 
-Một JSON array lớn không tự làm tất cả phần tử trở thành một lệnh bulk tối ưu của database. Nếu cần khối lượng dữ liệu lớn, chiến lược batch, import hoặc công cụ theo store cần được đánh giá riêng.
+A large JSON array does not turn all elements into an optimized database bulk statement. If large data volumes are needed, batching, import strategies, or store-specific tools must be evaluated separately.
 
-Nếu một thao tác lưu ở phần tử sau thất bại, các phần tử đã được lưu trước có thể còn tồn tại nếu không có transaction bao quanh phù hợp. Các resource trước đó cũng có thể đã được xử lý.
+If a save operation on a later element fails, earlier saved elements may remain if there is no appropriate surrounding transaction. Earlier resources may also have been processed already.
 
-Chỉ gắn `@Transactional` lên phương thức tạo factory bean không tự làm lần populate diễn ra sau đó nằm trong transaction của phương thức tạo bean.
+Putting `@Transactional` only on the factory bean method does not place the later population run inside that bean-creation method's transaction.
 
-Muốn có tính nguyên tử, phải xác định ranh giới thực thi thật, transaction manager và khả năng của store. Với nhiều store, không suy rằng có transaction phân tán chỉ vì tất cả repository cùng nằm trong một context.
+To achieve atomicity, identify the real execution boundary, transaction manager, and store capabilities. With multiple stores, do not assume distributed transactions exist just because all repositories live in the same context.
 
-Luồng save qua invoker được thể hiện trong [ResourceReaderRepositoryPopulator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
+The invoker save flow is shown in [ResourceReaderRepositoryPopulator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/main/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java).
 
-### Khi cần điều phối quan hệ hoặc quy tắc nghiệp vụ
+### When coordinating relationships or business rules is required
 
-Một custom initializer thường phù hợp hơn nếu phải:
+A custom initializer is often a better fit if you need to:
 
-- Đọc tất cả fixture rồi validate toàn bộ trước lần ghi đầu tiên.
-- Resolve alias hoặc mã nghiệp vụ thay vì tên class.
-- Gọi service tạo aggregate có invariant phức tạp.
-- Lưu đối tượng A, lấy ID được sinh rồi tạo B.
-- Chọn tường minh nhiều repository cho cùng một kiểu.
-- Áp dụng chính sách skip/update/replace theo dữ liệu đã có.
-- Kiểm soát transaction hoặc retry ở một ranh giới xác định.
+- Read all fixtures and validate everything before the first write.
+- Resolve aliases or business codes instead of class names.
+- Call services to create aggregates with complex invariants.
+- Save object A, obtain its generated ID, and then create B.
+- Explicitly select among multiple repositories for the same type.
+- Apply skip/update/replace policies against existing data.
+- Control transactions or retries at a defined boundary.
 
-Không bắt buộc viết custom loader cho mọi fixture. Với model đơn giản, repository rõ ràng và dữ liệu do dự án kiểm soát, populator có sẵn có thể đủ.
+You do not have to write a custom loader for every fixture. For simple models, clear repositories, and project-controlled data, the built-in populator may suffice.
 
-## 14. Reactive repository cần luồng khởi tạo tương ứng
+## 14. Reactive repositories need a matching initialization flow
 
-Ví dụ chính dùng repository imperative. Không suy rằng thay:
+The main example uses imperative repositories. Do not assume replacing:
 
 ~~~java
 CrudRepository<Product, String>
 ~~~
 
-bằng:
+with:
 
 ~~~java
 ReactiveCrudRepository<Product, String>
 ~~~
 
-sẽ giữ nguyên mọi hành vi của populator imperative.
+preserves all behavior of the imperative populator.
 
-Luồng ResourceReaderRepositoryPopulator được đối chiếu gọi `invokeSave` và không mô tả một pipeline điều phối publisher, subscription và completion cho các thao tác reactive.
+The referenced ResourceReaderRepositoryPopulator flow calls `invokeSave` and does not describe a pipeline coordinating publishers, subscriptions, and completion for reactive operations.
 
-Với reactive store, cần xác định cơ chế initializer được hỗ trợ hoặc tự điều phối việc lưu theo mô hình reactive. Tiêu chí hoàn tất phải là công việc lưu đã hoàn tất theo hợp đồng, không chỉ là đã tạo ra publisher.
+For reactive stores, identify supported initializer mechanisms or coordinate saves explicitly in the reactive model. Completion criteria must mean the save work actually completed under the contract, not merely that a publisher was constructed.
 
-Cũng không coi việc gọi `subscribe()` rồi kết thúc initializer ngay là bằng chứng seed đã xong. Lifecycle, lỗi và trạng thái sẵn sàng của ứng dụng phải gắn với quá trình thực thi thực tế.
+Nor is calling `subscribe()` and letting the initializer return immediately proof that seeding finished. Lifecycle, errors, and application readiness must be tied to actual execution.
 
-Khả năng của từng loại repository được nêu trong [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html). Cần kiểm tra thêm integration cụ thể của module store đang dùng.
+Capabilities of each repository kind are outlined in [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html). Also check the specific integration of your active store module.
 
-## 15. Kiểm thử theo ba giai đoạn
+## 15. Testing in three stages
 
-Một kiểm thử đầy đủ cần tách ít nhất ba câu hỏi:
+Thorough testing needs to separate at least three questions:
 
-| Giai đoạn | Câu hỏi |
+| Stage | Question |
 |---|---|
-| Đọc fixture | Mỗi phần tử trở thành đúng class và giữ đúng giá trị chưa? |
-| Chọn repository | Metadata trong context có trỏ tới đúng repository và save method chưa? |
-| Lưu thực tế | Dữ liệu đã có ở đúng store với ID, liên kết và constraint đúng chưa? |
+| Reading fixtures | Did each item become the right class and keep the right values? |
+| Selecting repositories | Does context metadata point to the right repository and save method? |
+| Actual saving | Is the data in the right store with valid IDs, links, and constraints? |
 
-Một parser test thành công không chứng minh database đã được ghi. Một ứng dụng không báo lỗi deserialize cũng chưa chứng minh field bị gõ sai đã được phát hiện.
+A passing parser test does not prove the database was written. An application starting without deserialization errors also does not prove misspelled fields were caught.
 
-### 15.1. Kiểm thử reader từ dữ liệu trong bộ nhớ
+### 15.1. Testing the reader from in-memory data
 
-Ví dụ dùng các record Category/Product ở trên và Jackson reader của Commons 4.x:
+Example using the Category/Product records above and the Commons 4.x Jackson reader:
 
 ~~~java
 package com.example.seed;
@@ -861,13 +861,13 @@ class SeedTypeResolutionTest {
 }
 ~~~
 
-Mẫu này dùng resource trong bộ nhớ và JUnit. Nó kiểm tra phần resolve type/deserialization, chưa tạo repository hoặc ghi dữ liệu.
+This sample uses in-memory resources and JUnit. It verifies type resolution/deserialization without creating repositories or writing data.
 
-Khi nâng cấp reader hoặc cấu hình mapper, cần giữ các test theo hợp đồng thực sự của phiên bản đang dùng. Không buộc một thông báo lỗi nội bộ dài của Jackson trở thành hợp đồng test nếu ứng dụng chỉ cần phân biệt đúng nhóm lỗi.
+When upgrading the reader or configuring mappers, keep tests aligned with the actual contract of your active version. Do not turn a long internal Jackson error message into a test contract if the application only needs to distinguish error categories.
 
-### 15.2. Kiểm tra metadata trong application context thật
+### 15.2. Inspecting metadata in a real application context
 
-Trong một integration test đã cấu hình module/store, tạo registry từ chính context đó rồi gọi helper:
+In an integration test with the module/store configured, create the registry from that context and invoke the helper:
 
 ~~~java
 Repositories repositories = new Repositories(context);
@@ -887,13 +887,13 @@ SeedRepositoryInspection.requireTarget(
 );
 ~~~
 
-Đoạn này cần context có repository thật và metadata do hạ tầng Spring Data tạo ra. Chỉ đăng ký một mock có tên giống repository vào bean factory không nhất thiết tạo đủ metadata để Repositories khám phá.
+This snippet requires a context with real repositories and metadata generated by Spring Data infrastructure. Merely registering a mock named like the repository in a bean factory does not necessarily create the metadata needed for Repositories discovery.
 
-Nếu mục đích của test là xác nhận module binding, phải dùng cấu hình module tương ứng thay vì chỉ mock kết quả lookup.
+If the test aims to verify module binding, use the corresponding module configuration instead of mocking lookup results.
 
-### 15.3. Readback qua repository
+### 15.3. Readback via repository
 
-Sau khi initializer hoàn tất trên một store test phù hợp:
+After the initializer completes against an appropriate test store:
 
 ~~~java
 Category category = categories
@@ -909,70 +909,70 @@ assertEquals("COFFEE-01", product.sku());
 assertEquals(category.id(), product.categoryId());
 ~~~
 
-Ở đoạn này, `categories` và `products` là repository được inject vào integration test. Cần cấu hình store test và kích hoạt initializer theo đúng lifecycle muốn kiểm tra.
+Here, `categories` and `products` are repositories injected into the integration test. Configure the test store and trigger the initializer under the exact lifecycle you want to test.
 
-Chỉ kiểm tra `count() > 0` có thể bỏ sót việc sai repository, sai kiểu hoặc sai liên kết. Nên đọc đúng ID và xác nhận những field quan trọng của fixture.
+Only checking `count() > 0` can miss wrong repositories, wrong types, or broken links. Read back by exact ID and assert key fixture fields.
 
-### 15.4. Kiểm tra lần chạy tiếp theo
+### 15.4. Verifying subsequent runs
 
-Chạy lại fixture trên dữ liệu đã tồn tại rồi xác nhận chính sách đã chọn:
+Re-run the fixture against existing data and verify the chosen policy:
 
-- Số bản ghi có thay đổi như dự kiến không?
-- Giá trị đã sửa có được giữ hay bị cập nhật theo chủ đích?
-- Có lỗi unique constraint hoặc optimistic locking không?
-- Auditing/callback có tác động đã được chấp nhận không?
-- Nếu một record lỗi giữa chừng, trạng thái còn lại có đúng ranh giới transaction đã thiết kế không?
+- Did the record count change as expected?
+- Were modified values preserved or updated intentionally?
+- Were there unique constraint or optimistic locking errors?
+- Did auditing/callbacks produce acceptable effects?
+- If one record failed mid-run, does the remaining state match the designed transaction boundary?
 
-Đây là mẫu kiểm thử và hướng thực hành; bài học không khẳng định đã chạy test trên một ứng dụng hoặc database cụ thể.
+These are testing patterns and practice guidance; the lesson does not claim tests were executed on a specific application or database.
 
-## 16. Phân loại lỗi để sửa đúng giai đoạn
+## 16. Classifying errors to fix the right stage
 
-| Hiện tượng | Giai đoạn cần kiểm tra | Nguyên nhân thường gặp |
+| Symptom | Stage to check | Common cause |
 |---|---|---|
-| Không tìm được type key | Đọc resource | Thiếu `_class` hoặc reader dùng type key khác |
-| Không resolve được class | Đọc kiểu | Sai package, đổi tên class, class không ở classpath |
-| Class đúng nhưng không tạo được object | Deserialization | Constructor, giá trị bắt buộc hoặc kiểu field không phù hợp |
-| Object là DTO ngoài domain | Chọn repository | Fixture trỏ tới kiểu không được repository quản lý |
-| Không tìm được repository | Đăng ký/lookup | Sai scan, profile, context hoặc domain generic |
-| Repository được chọn không như mong muốn | Registry | Nhiều repository cùng domain hoặc cấu hình module không rõ |
-| Có repository nhưng không save được | Invocation | Repository chỉ đọc hoặc không expose save phù hợp |
-| Save thất bại ở store | Mapping/persistence | ID, version, constraint, schema hoặc kết nối |
-| Product có categoryId nhưng Category không có | Dữ liệu/liên kết | Không có cơ chế kiểm tra hoặc seed liên quan chưa hoàn tất |
-| Lần sau xuất hiện thêm dữ liệu | Chính sách chạy lại | ID sinh mới hoặc seed không idempotent |
-| Type alias đọc được từ DB nhưng không đọc được fixture | Sai tầng metadata | Alias của store không tự là alias của ResourceReader |
-| Tạo publisher nhưng chưa có dữ liệu | Mô hình thực thi | Chưa điều phối completion của thao tác reactive |
-| Một số record đã có dù lần seed báo lỗi | Transaction | Không có ranh giới nguyên tử bao quanh toàn bộ công việc |
+| Type key not found | Resource reading | Missing `_class` or reader uses a different type key |
+| Class cannot be resolved | Type resolution | Wrong package, renamed class, class not on classpath |
+| Right class but object creation fails | Deserialization | Constructor, required values, or field types mismatch |
+| Object is a non-domain DTO | Repository selection | Fixture points to a type not managed by any repository |
+| No repository found | Registration/lookup | Wrong scan, profile, context, or domain generics |
+| Unexpected repository selected | Registry | Multiple repositories for the same domain or unclear module setup |
+| Repository exists but cannot save | Invocation | Read-only repository or missing compatible save method |
+| Save fails at the store | Mapping/persistence | ID, version, constraints, schema, or connection |
+| Product has categoryId but Category is absent | Data/linking | No validation mechanism or related seed did not complete |
+| Extra data appears on next run | Re-run policy | Newly generated IDs or non-idempotent seed |
+| Type alias readable from DB fails in fixture | Wrong metadata layer | Store alias is not automatically a ResourceReader alias |
+| Publisher created but no data written | Execution model | Completion of reactive operation was not coordinated |
+| Some records exist despite seed failure | Transactions | No atomic boundary wrapping the entire job |
 
-Sửa lỗi ở đúng giai đoạn giúp tránh những thay đổi không liên quan. Chẳng hạn, đổi tên bean repository không sửa được lỗi class loader; thêm field `collection` vào JSON cũng không sửa được việc DTO không có repository quản lý.
+Fixing errors at the right stage avoids irrelevant changes. For instance, renaming a repository bean will not fix a class loader failure; adding a `collection` field to JSON will not fix a DTO having no managing repository.
 
-## 17. Khi nào nên dùng lựa chọn nào?
+## 17. When to use which option?
 
-| Tình huống | Cách tiếp cận có thể phù hợp |
+| Scenario | Potentially suitable approach |
 |---|---|
-| Fixture nhỏ, domain rõ, mỗi domain có đích lưu rõ | Repository populator có sẵn |
-| Muốn đọc XML thay JSON | ResourceReader/unmarshaller phù hợp cùng cơ chế repository |
-| Muốn alias ổn định tách khỏi tên Java | Reader hoặc loader có bảng ánh xạ được kiểm soát |
-| Cần gọi service để tạo aggregate đúng nghiệp vụ | Custom initializer điều phối service |
-| Cần kết quả save để nối ID được sinh | Loader giữ instance/ID trả về và tạo quan hệ tường minh |
-| Cùng domain phải lưu vào hai store | Gọi từng đích rõ ràng, không dựa vào lookup mơ hồ |
-| Reactive store | Luồng seed có quản lý publisher, lỗi và completion |
-| Dữ liệu lớn hoặc migration có version | Cơ chế batch/import/migration phù hợp yêu cầu thực tế |
+| Small fixtures, clear domains, clear save targets | Built-in repository populator |
+| Prefer reading XML instead of JSON | Suitable ResourceReader/unmarshaller with repository mechanism |
+| Want stable aliases decoupled from Java names | Reader or loader with a controlled mapping table |
+| Need to call services to build valid business aggregates | Custom initializer orchestrating services |
+| Need save results to wire generated IDs | Loader retaining returned instances/IDs and linking explicitly |
+| Same domain must be saved to two stores | Call each target explicitly instead of relying on ambiguous lookup |
+| Reactive store | Seed flow managing publishers, errors, and completion |
+| Large data or versioned migrations | Batch/import/migration mechanism matching real requirements |
 
-Store-independent ở tầng Commons có nghĩa cơ chế dùng abstraction repository thay vì cố định một ngôn ngữ SQL. Nó không có nghĩa mọi store có cùng schema, transaction, cascade, ID generation hoặc lifecycle callback.
+Store-independent at the Commons layer means the mechanism uses the repository abstraction rather than hardcoding a single SQL dialect. It does not mean every store shares the same schema, transactions, cascading, ID generation, or lifecycle callbacks.
 
-## 18. Bài thực hành
+## 18. Practice exercises
 
-1. Định nghĩa hai aggregate có repository và ID type rõ ràng.
-2. Viết fixture có metadata kiểu cho từng root object.
-3. Dùng reader đúng phiên bản Jackson để kiểm tra class và giá trị sau deserialization.
-4. Đối chiếu repository interface, domain type, ID type và save method trong context.
-5. Nạp fixture vào một store test được hỗ trợ rồi đọc lại theo ID.
-6. Thử đổi type metadata thành tên bean repository và phân loại lỗi nhận được.
-7. Thử một class load được nhưng không có repository quản lý.
-8. Thử một repository chỉ đọc để quan sát khác biệt với lỗi deserialize.
-9. Thiết kế rõ việc liên kết hai aggregate thay vì dựa vào JSON lồng nhau.
-10. Chạy lại fixture và xác minh chính sách update/skip/error.
-11. Nếu có nhiều module, kiểm tra cả module binding lẫn runtime repository lookup.
-12. Khi cần alias, quan hệ phức tạp hoặc reactive, chọn loader đủ khả năng điều phối.
+1. Define two aggregates with explicit repositories and ID types.
+2. Write a fixture containing type metadata for each root object.
+3. Use the reader matching your Jackson version to inspect classes and values after deserialization.
+4. Inspect the repository interface, domain type, ID type, and save method in the context.
+5. Load the fixture into a supported test store and read records back by ID.
+6. Try changing type metadata to a repository bean name and classify the resulting error.
+7. Try a loadable class that has no managing repository.
+8. Try a read-only repository to observe how it differs from a deserialization error.
+9. Explicitly design how two aggregates are linked instead of relying on nested JSON.
+10. Re-run the fixture and verify your update/skip/error policy.
+11. If using multiple modules, check both module binding and runtime repository lookup.
+12. When aliases, complex relationships, or reactive flows are needed, choose a loader capable of coordinating them.
 
-Điều cần giải thích được là: **metadata kiểu tạo object miền; metadata repository xác định đích lưu; save đi qua implementation của store; đọc được fixture chưa đồng nghĩa chọn đúng repository hoặc đã khởi tạo dữ liệu thành công.**
+The key takeaway to explain is: **type metadata instantiates the domain object; repository metadata determines the save target; save executes through the store implementation; being able to read a fixture does not mean the right repository was chosen or data initialization succeeded.**

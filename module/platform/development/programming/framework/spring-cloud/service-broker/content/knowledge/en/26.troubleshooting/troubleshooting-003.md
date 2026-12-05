@@ -1,66 +1,66 @@
-# Yêu cầu bị từ chối do phiên bản giao thức, xác thực hoặc phân quyền
+# Requests Rejected Due to Protocol Version, Authentication, or Authorization
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-Khi Cloud Foundry hoặc một platform khác gọi Spring Cloud Service Broker, request có thể bị từ chối trước khi nghiệp vụ provision, update, bind hoặc deprovision được thực thi. Ba nguyên nhân thường gặp là platform gửi phiên bản Open Service Broker API (OSB API) mà broker không hỗ trợ, credentials giữa platform và broker không hợp lệ, hoặc caller đã được xác thực nhưng không có quyền trên tài nguyên.
+When Cloud Foundry or another platform calls a Spring Cloud Service Broker, a request can be rejected before business logic for provision, update, bind, or deprovision is executed. Three common causes are that the platform sends an Open Service Broker API (OSB API) version not supported by the broker, the credentials between the platform and the broker are invalid, or the caller is authenticated but lacks permission on the resource.
 
-Các nguyên nhân này có biểu hiện khác nhau và cần cách chẩn đoán riêng:
+These causes exhibit different symptoms and require distinct troubleshooting approaches:
 
-- **Phiên bản giao thức không được hỗ trợ:** broker không thể xử lý request theo phiên bản OSB API mà platform khai báo. Với phiên bản được khai báo nhưng không được hỗ trợ, broker trả HTTP 412 Precondition Failed.
-- **Lỗi xác thực:** broker không xác minh được credentials của platform. Response thường là HTTP 401 Unauthorized.
-- **Lỗi phân quyền:** broker xác minh được caller nhưng caller không được phép thực hiện hành động hoặc truy cập tenant/resource đó. Response thường là HTTP 403 Forbidden; có thể dùng 404 theo chính sách che giấu sự tồn tại của resource.
+- **Unsupported protocol version:** the broker cannot process the request according to the OSB API version declared by the platform. For a declared but unsupported version, the broker returns HTTP 412 Precondition Failed.
+- **Authentication failure:** the broker cannot verify the platform's credentials. The response is typically HTTP 401 Unauthorized.
+- **Authorization failure:** the broker identifies the caller, but the caller is not permitted to perform that action or access that tenant/resource. The response is typically HTTP 403 Forbidden; 404 may be used under a policy that conceals resource existence.
 
-Một lỗi kết nối TLS, route sai hoặc provider từ chối credentials của chính broker cũng có thể khiến thao tác thất bại, nhưng đó không phải cùng một loại lỗi với platform bị broker từ chối. Bài học này giúp phân biệt các lớp đó để tìm đúng điểm cần sửa.
+A TLS connection error, misconfigured route, or a provider rejecting the broker's own credentials can also cause an operation to fail, but those are not the same category of error as the platform being rejected by the broker. This lesson helps distinguish these layers so you can locate the exact component to fix.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Chẩn đoán lỗi X-Broker-API-Version và HTTP 412.
-- Phân biệt HTTP 401, 403 và 404 theo nguyên nhân.
-- Kiểm tra credentials Cloud Foundry dùng để gọi broker.
-- Xác minh ownership và quyền trên service instance/binding.
-- Nhận diện lỗi do reverse proxy, TLS, route hoặc provider credentials.
-- Cấu hình exception handling trong Spring Security/WebFlux.
-- Kiểm thử response OSB API và bảo đảm request bị từ chối không tạo side effect.
+- Troubleshoot `X-Broker-API-Version` errors and HTTP 412.
+- Distinguish HTTP 401, 403, and 404 by root cause.
+- Verify the credentials Cloud Foundry uses to call the broker.
+- Verify ownership and permissions on service instances/bindings.
+- Identify errors caused by reverse proxies, TLS, routes, or provider credentials.
+- Configure exception handling in Spring Security/WebFlux.
+- Test OSB API responses and ensure rejected requests do not create side effects.
 
-## 1. Xác định request bị từ chối ở tầng nào
+## 1. Identifying Which Layer Rejected the Request
 
-Không bắt đầu bằng việc thay đổi credentials hoặc sửa logic provision ngay khi thấy một request thất bại. Trước tiên hãy xác định request đã tới broker chưa và broker từ chối ở lớp nào.
+Do not begin by changing credentials or editing provision logic as soon as a request fails. First determine whether the request reached the broker and at which layer the broker rejected it.
 
 ~~~mermaid
 flowchart TD
-    A[Platform gửi request] --> B{TLS / DNS / Route thành công?}
-    B -->|Không| NET[Lỗi kết nối, TLS hoặc routing]
-    B -->|Có| C{OSB API version được hỗ trợ?}
-    C -->|Không| V412[412 Precondition Failed]
-    C -->|Có| D{Authentication thành công?}
-    D -->|Không| A401[401 Unauthorized]
-    D -->|Có| E{Authorization thành công?}
-    E -->|Không| A403[403 hoặc 404 theo policy]
-    E -->|Có| F[Validate nghiệp vụ và thực thi]
-    F --> G{Provider thành công?}
-    G -->|Không| PERR[Lỗi dependency / operation]
-    G -->|Có| OK[Trả kết quả OSB API]
+    A[Platform sends request] --> B{TLS / DNS / Route succeeded?}
+    B -->|No| NET[Connection, TLS, or routing error]
+    B -->|Yes| C{OSB API version supported?}
+    C -->|No| V412[412 Precondition Failed]
+    C -->|Yes| D{Authentication succeeded?}
+    D -->|No| A401[401 Unauthorized]
+    D -->|Yes| E{Authorization succeeded?}
+    E -->|No| A403[403 or 404 per policy]
+    E -->|Yes| F[Validate business rules and execute]
+    F --> G{Provider succeeded?}
+    G -->|No| PERR[Dependency / operation error]
+    G -->|Yes| OK[Return OSB API result]
 ~~~
 
-Thứ tự thực thi cụ thể phụ thuộc cách broker và framework tổ chức filter, nhưng các câu hỏi chẩn đoán vẫn có giá trị. Ví dụ, nếu TLS handshake thất bại thì broker chưa thể trả HTTP 401 hoặc 412 vì request chưa đi tới tầng HTTP của ứng dụng.
+The exact execution order depends on how the broker and framework organize filters, yet the diagnostic questions remain valid. For example, if the TLS handshake fails, the broker cannot yet return HTTP 401 or 412 because the request never reached the application's HTTP layer.
 
-Hãy thu thập các thông tin sau trước khi thay đổi cấu hình:
+Collect the following information before modifying any configuration:
 
-- Timestamp và correlation/trace ID.
-- HTTP method, path và status code.
-- Giá trị X-Broker-API-Version nhận được, nếu có.
-- Caller/platform registration đang sử dụng.
-- Response body đã được che thông tin nhạy cảm.
-- Log security filter và application service.
-- Việc request có tới provider hay chưa.
+- Timestamp and correlation/trace ID.
+- HTTP method, path, and status code.
+- Received `X-Broker-API-Version` value, if present.
+- Caller/platform registration being used.
+- Sanitized response body with sensitive data redacted.
+- Security filter and application service logs.
+- Whether the request reached the provider.
 
-Không ghi Authorization header hoặc password vào log để phục vụ chẩn đoán.
+Do not log the `Authorization` header or passwords for diagnostics.
 
-## 2. Lỗi phiên bản OSB API: X-Broker-API-Version và HTTP 412
+## 2. OSB API Version Errors: X-Broker-API-Version and HTTP 412
 
-Platform gửi header X-Broker-API-Version để cho broker biết phiên bản OSB API được dùng cho request. Broker phải kiểm tra phiên bản này theo phạm vi phiên bản mà implementation hỗ trợ.
+The platform sends the `X-Broker-API-Version` header to inform the broker which OSB API version is used for the request. The broker must validate this version against the range supported by its implementation.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 GET /v2/catalog HTTP/1.1
@@ -70,19 +70,19 @@ X-Broker-API-Version: <major>.<minor>
 Accept: application/json
 ~~~
 
-Nếu platform khai báo một phiên bản mà broker không hỗ trợ, broker trả HTTP 412 Precondition Failed. Đây là lỗi tương thích giao thức, không phải lỗi username/password và cũng không phải lỗi service plan.
+If the platform declares a version that the broker does not support, the broker returns HTTP 412 Precondition Failed. This is a protocol compatibility error, not a username/password error and not a service plan error.
 
-### 2.1. Dấu hiệu của lỗi version mismatch
+### 2.1. Symptoms of a Version Mismatch
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-- Catalog call bị từ chối ngay cả khi credentials đã được xác minh.
-- Response status là 412.
-- Error body có description nói phiên bản API không được hỗ trợ.
-- Log ghi nhận version header nằm ngoài supported range.
-- Các thao tác lifecycle cũng bị từ chối trước khi vào handler nghiệp vụ.
+- Catalog calls are rejected even when credentials have been verified.
+- Response status is 412.
+- Error body contains a `description` stating the API version is not supported.
+- Logs record that the version header is outside the supported range.
+- Lifecycle operations are also rejected before reaching business handlers.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -95,25 +95,25 @@ Content-Type: application/json
 }
 ~~~
 
-OSB error body dùng trường description để giải thích lỗi. Không đưa danh sách dependency, stack trace hoặc thông tin nội bộ vào response.
+The OSB error body uses the `description` field to explain the error. Do not include dependency lists, stack traces, or internal details in the response.
 
-### 2.2. Kiểm tra giá trị header
+### 2.2. Checking the Header Value
 
-Khi điều tra version mismatch:
+When investigating a version mismatch:
 
-1. Xác nhận platform thực sự gửi X-Broker-API-Version.
-2. Ghi lại giá trị header mà ứng dụng nhận được sau reverse proxy.
-3. Kiểm tra broker khai báo các phiên bản được hỗ trợ.
-4. Kiểm tra logic parse major/minor version.
-5. Xác nhận framework adapter không vô tình loại bỏ hoặc thay đổi header.
-6. So sánh phiên bản platform gửi với phiên bản broker triển khai.
-7. Chạy contract test cho các phiên bản nằm trong supported range.
+1. Confirm the platform actually sends `X-Broker-API-Version`.
+2. Record the header value received by the application after any reverse proxy.
+3. Check the supported versions declared by the broker.
+4. Check the major/minor version parsing logic.
+5. Verify the framework adapter does not inadvertently strip or alter the header.
+6. Compare the version sent by the platform with the versions implemented by the broker.
+7. Run contract tests for versions within the supported range.
 
-Không so sánh version bằng chuỗi đơn giản. Ví dụ so sánh từ điển có thể xếp "2.9" lớn hơn "2.10" dù thứ tự phiên bản thực tế ngược lại. Hãy parse thành các thành phần số theo định dạng phiên bản mà OSB API quy định.
+Do not compare versions using simple string comparison. For instance, lexicographical comparison can order `"2.9"` higher than `"2.10"` even though the actual version order is the reverse. Parse into numeric components according to the version format defined by the OSB API.
 
-### 2.3. Thiết kế supported range rõ ràng
+### 2.3. Designing an Explicit Supported Range
 
-Broker nên có chính sách phiên bản được hỗ trợ có thể kiểm tra và kiểm thử. Ví dụ minh họa:
+The broker should define an inspectable and testable supported version policy. Illustrative example:
 
 ~~~java
 public record ApiVersion(int major, int minor) {}
@@ -128,55 +128,55 @@ public boolean supports(ApiVersion requested) {
 }
 ~~~
 
-Các con số trong ví dụ chỉ minh họa cách biểu diễn range; hãy thay bằng các phiên bản mà broker thực sự triển khai và đã kiểm thử. Nếu broker hỗ trợ nhiều major version, policy cần mô tả riêng compatibility của từng major.
+The numbers in this example only illustrate how to represent a range; replace them with the versions your broker actually implements and has tested. If the broker supports multiple major versions, the policy must describe compatibility separately for each major version.
 
-Không chỉ tăng maximum version trong cấu hình để làm request qua được. Broker phải thực sự hiểu các semantics mới, field mới và quy tắc response của phiên bản đó.
+Do not simply bump the maximum version in configuration just to let requests pass. The broker must genuinely understand the new semantics, new fields, and response rules of that version.
 
-### 2.4. Khi header bị thiếu hoặc bị proxy làm mất
+### 2.4. When the Header Is Missing or Stripped by a Proxy
 
-OSB API platform request có header phiên bản. Nếu broker không nhận được header, hãy xác định request bị thiếu từ client hay bị loại bỏ trên đường truyền:
+OSB API platform requests carry the version header. If the broker does not receive the header, determine whether it was omitted by the client or stripped in transit:
 
-- Kiểm tra request log ở ingress/reverse proxy.
-- Kiểm tra cấu hình forward header.
-- Kiểm tra middleware hoặc gateway có allowlist header hay không.
-- So sánh request từ platform với request kiểm thử trực tiếp.
+- Check request logs at the ingress/reverse proxy.
+- Check header forwarding configuration.
+- Check whether middleware or a gateway enforces a header allowlist.
+- Compare a request from the platform against a direct test request.
 
-Không tự động gán một phiên bản mới nhất khi header bị thiếu. Cách xử lý cần tuân theo hợp đồng OSB API và policy của broker. Phân biệt rõ trường hợp header vắng mặt với trường hợp header có giá trị nhưng phiên bản không được hỗ trợ.
+Do not automatically default to a latest version when the header is missing. Handling must follow the OSB API contract and broker policy. Clearly distinguish a missing header from a present header carrying an unsupported version.
 
-### 2.5. Không nhầm API version với service plan version
+### 2.5. Do Not Confuse API Version with Service Plan Version
 
-X-Broker-API-Version là phiên bản giao thức giữa platform và broker. Nó không phải:
+`X-Broker-API-Version` is the protocol version between the platform and the broker. It is not:
 
-- Phiên bản Spring Boot.
-- Phiên bản Spring Cloud Open Service Broker dependency.
-- Version của service offering.
-- Version của service plan.
-- Version schema parameters của một sản phẩm database.
+- The Spring Boot version.
+- The Spring Cloud Open Service Broker dependency version.
+- The service offering version.
+- The service plan version.
+- The parameter schema version of a database product.
 
-Khi response 412 xuất hiện, hãy kiểm tra protocol header trước. Đổi plan hoặc đổi service offering không giải quyết được lỗi version mismatch.
+When a 412 response appears, inspect the protocol header first. Changing the plan or service offering will not fix a version mismatch error.
 
-## 3. Lỗi xác thực: HTTP 401 Unauthorized
+## 3. Authentication Errors: HTTP 401 Unauthorized
 
-Authentication xác minh platform/caller có đúng credentials để gọi broker hay không. Trong nhiều triển khai Cloud Foundry, administrator đăng ký broker cùng username và password. Cloud Controller dùng thông tin đó khi gửi request tới endpoint broker.
+Authentication verifies whether the platform/caller holds valid credentials to call the broker. In many Cloud Foundry deployments, an administrator registers the broker with a username and password. Cloud Controller uses those credentials when sending requests to broker endpoints.
 
-Ví dụ lệnh đăng ký:
+Example registration command:
 
 ~~~bash
 cf create-service-broker spring-cloud-broker broker-cf-user "<broker-password>" https://broker.example.com
 ~~~
 
-Nếu broker dùng HTTP Basic, credentials được gửi trong Authorization header. Khi broker không xác minh được credentials, response thường là HTTP 401 Unauthorized.
+If the broker uses HTTP Basic, credentials are sent in the `Authorization` header. When the broker cannot verify the credentials, the response is typically HTTP 401 Unauthorized.
 
-### 3.1. Dấu hiệu của lỗi 401
+### 3.1. Symptoms of a 401 Error
 
-- Broker log cho thấy thiếu Authorization header.
-- Username không tồn tại hoặc password không khớp.
-- Password đã rotate ở broker nhưng chưa cập nhật trong Cloud Controller.
-- Broker đọc nhầm environment variable hoặc secret.
-- Reverse proxy loại bỏ Authorization header.
-- Security filter đang dùng một authentication provider khác với cấu hình mong đợi.
+- Broker logs show a missing `Authorization` header.
+- Username does not exist or password does not match.
+- Password was rotated on the broker but not yet updated in Cloud Controller.
+- Broker reads the wrong environment variable or secret.
+- Reverse proxy strips the `Authorization` header.
+- Security filter uses an authentication provider different from the expected configuration.
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -190,46 +190,46 @@ Content-Type: application/json
 }
 ~~~
 
-Không phân biệt password nào sai trong response công khai. Không tiết lộ username có tồn tại hay không, giá trị hash hoặc cấu hình identity provider.
+Do not distinguish which password/field was wrong in public responses. Do not disclose whether a username exists, hash values, or identity provider configuration.
 
-### 3.2. Phân biệt credentials platform-to-broker và broker-to-provider
+### 3.2. Distinguishing Platform-to-Broker from Broker-to-Provider Credentials
 
-Đây là điểm thường gây nhầm lẫn:
+This is a frequent point of confusion:
 
-| Credentials | Dùng để làm gì? | Khi sai |
+| Credentials | Purpose | When Invalid |
 |---|---|---|
-| Cloud Controller → Broker | Xác thực platform khi gọi OSB API | Broker trả 401 cho request platform |
-| Broker → Cloud Provider | Broker xác thực khi gọi API provider | Provider trả 401/403 cho broker |
-| Workload → Service | Ứng dụng dùng binding credentials truy cập database/queue | Backend từ chối workload |
+| Cloud Controller → Broker | Authenticates the platform calling the OSB API | Broker returns 401 to the platform request |
+| Broker → Cloud Provider | Authenticates the broker calling provider APIs | Provider returns 401/403 to the broker |
+| Workload → Service | Application uses binding credentials to access database/queue | Backend rejects the workload |
 
-Nếu provider từ chối API token của broker, caller platform vẫn có thể đã xác thực thành công với broker. Không chuyển lỗi provider thành 401 của OSB request một cách máy móc. Hãy ghi nhận dependency failure, sửa provider credentials và cập nhật operation theo mô hình đồng bộ/bất đồng bộ.
+If a provider rejects the broker's API token, the platform caller may still have authenticated successfully with the broker. Do not mechanically convert a provider error into a 401 for the OSB request. Record a dependency failure, fix the provider credentials, and update the operation according to the synchronous/asynchronous model.
 
-### 3.3. Kiểm tra Cloud Foundry broker registration
+### 3.3. Checking Cloud Foundry Broker Registration
 
-Dùng CLI với tài khoản quản trị phù hợp:
+Use the CLI with an appropriate administrative account:
 
 ~~~bash
 cf service-brokers
 ~~~
 
-Xác nhận đúng broker registration và endpoint. Nếu credentials đã thay đổi, cập nhật registration:
+Confirm the exact broker registration and endpoint. If credentials have changed, update the registration:
 
 ~~~bash
 cf update-service-broker spring-cloud-broker broker-cf-user "<new-broker-password>" https://broker.example.com
 ~~~
 
-Kiểm tra kỹ tên broker và foundation đang target. Không nhầm credentials đăng nhập CLI của operator với credentials mà Cloud Controller dùng để gọi broker.
+Verify the broker name and target foundation carefully. Do not confuse the operator's CLI login credentials with the credentials Cloud Controller uses to call the broker.
 
-Quy trình kiểm tra:
+Verification steps:
 
-1. Xác nhận broker app đang chạy.
-2. Xác nhận security configuration đọc đúng secret.
-3. Gọi catalog trực tiếp bằng credentials đã cấp.
-4. Xác nhận Cloud Controller đang giữ cùng username/password.
-5. Cập nhật registration nếu có chênh lệch.
-6. Gọi lại catalog và kiểm tra log security.
+1. Confirm the broker app is running.
+2. Confirm the security configuration reads the right secret.
+3. Call the catalog directly using the provisioned credentials.
+4. Confirm Cloud Controller holds the matching username/password.
+5. Update the registration if there is a discrepancy.
+6. Call the catalog again and inspect security logs.
 
-Ví dụ kiểm tra endpoint trực tiếp:
+Example direct endpoint check:
 
 ~~~bash
 curl -i \
@@ -239,59 +239,59 @@ curl -i \
   "$BROKER_URL/v2/catalog"
 ~~~
 
-Dùng credentials giả trong tài liệu và môi trường test. Tránh lưu password thật vào shell history, CI output hoặc command log dùng chung.
+Use dummy credentials in documentation and test environments. Avoid leaving real passwords in shell history, CI output, or shared command logs.
 
-### 3.4. Rotate credentials không gây gián đoạn
+### 3.4. Rotating Credentials Without Downtime
 
-Khi thay password, broker và Cloud Controller phải chuyển sang cùng một giá trị. Một quy trình có thể là:
+When changing passwords, both the broker and Cloud Controller must transition to the same value. A safe process can be:
 
-1. Cấu hình broker chấp nhận credentials mới; nếu có thể, hỗ trợ overlap ngắn giữa cũ và mới.
-2. Cập nhật Cloud Foundry registration bằng cf update-service-broker.
-3. Gọi catalog và kiểm tra một request an toàn.
-4. Theo dõi lỗi 401 trong log.
-5. Thu hồi credentials cũ sau khi xác nhận platform dùng cấu hình mới.
+1. Configure the broker to accept the new credentials; if possible, support a brief overlap between old and new credentials.
+2. Update the Cloud Foundry registration using `cf update-service-broker`.
+3. Call the catalog and verify a safe request.
+4. Monitor logs for 401 errors.
+5. Revoke the old credentials once you confirm the platform is using the new configuration.
 
-Nếu đổi password ở broker trước và lập tức thu hồi giá trị cũ, Cloud Controller có thể nhận 401 trong khoảng thời gian chưa cập nhật registration.
+If you change the password on the broker first and immediately revoke the old value, Cloud Controller may receive 401s during the window before the registration is updated.
 
-## 4. Lỗi phân quyền: HTTP 403 Forbidden
+## 4. Authorization Errors: HTTP 403 Forbidden
 
-Authorization quyết định caller đã được xác thực có được phép thực hiện hành động trên resource hay không.
+Authorization determines whether an already-authenticated caller is permitted to perform an action on a resource.
 
-Ví dụ Cloud Controller dùng credentials hợp lệ để gọi broker, nhưng request deprovision tham chiếu một instance thuộc tenant/platform khác. Broker nhận diện được platform, song không cho phép platform đó xóa instance.
+For example, Cloud Controller uses valid credentials to call the broker, but a deprovision request references an instance owned by another tenant/platform. The broker identifies the platform, yet does not allow that platform to delete the instance.
 
-Đây là lỗi authorization. Đổi password sẽ không giải quyết được vấn đề.
+This is an authorization error. Changing passwords will not resolve the problem.
 
-### 4.1. Các phạm vi quyền cần kiểm tra
+### 4.1. Permission Scopes to Check
 
-| Phạm vi | Câu hỏi |
+| Scope | Question |
 |---|---|
-| Broker registration | Platform nào được phép gọi broker? |
-| Tenant/organization | Platform có quản lý tenant này không? |
-| Service instance | Instance có thuộc platform/tenant đang gọi không? |
-| Binding | Binding có thuộc đúng instance và consumer không? |
-| Operation | Caller có được thực hiện update/deprovision khi operation khác đang chạy không? |
-| Administrative action | Caller có quyền thao tác quản trị ngoài OSB API không? |
+| Broker registration | Which platforms are allowed to call the broker? |
+| Tenant/organization | Does the platform manage this tenant? |
+| Service instance | Does the instance belong to the calling platform/tenant? |
+| Binding | Does the binding belong to the exact instance and consumer? |
+| Operation | Is the caller allowed to run update/deprovision while another operation is in progress? |
+| Administrative action | Does the caller have permission for administrative operations outside the OSB API? |
 
-Thông tin như organization_guid, space_guid, instance_id hoặc binding_id có thể xuất hiện trong request tùy operation và platform. Broker phải kiểm tra chúng với dữ liệu ownership đã lưu. Không tin một tenant ID do client gửi như bằng chứng quyền truy cập.
+Information such as `organization_guid`, `space_guid`, `instance_id`, or `binding_id` may appear in requests depending on the operation and platform. The broker must verify them against stored ownership records. Do not trust a client-supplied tenant ID as proof of access permission.
 
-### 4.2. HTTP 403 hay 404?
+### 4.2. HTTP 403 or 404?
 
-HTTP 403 biểu thị caller đã được xác thực nhưng không có quyền. Tuy nhiên, với tài nguyên đa tenant, trả 403 có thể xác nhận một instance ID tồn tại.
+HTTP 403 indicates the caller is authenticated but lacks permission. However, for multi-tenant resources, returning 403 can confirm that an instance ID exists.
 
-Nếu chính sách bảo mật yêu cầu che sự tồn tại của resource, broker có thể trả 404 cho cả trường hợp resource không tồn tại và trường hợp caller không được phép nhìn thấy nó.
+If security policy requires concealing resource existence, the broker may return 404 both when the resource does not exist and when the caller is not permitted to see it.
 
-| Tình huống | Hành vi |
+| Situation | Behavior |
 |---|---|
-| Caller không có quyền trên endpoint công khai | 403 |
-| Instance tồn tại nhưng thuộc tenant khác và cần che existence | 404 theo policy |
-| Instance thực sự không tồn tại | 404 |
-| Caller có quyền nhưng state transition không hợp lệ | Business conflict, thường là 409 |
+| Caller lacks permission on a public endpoint | 403 |
+| Instance exists but belongs to another tenant and existence must be hidden | 404 per policy |
+| Instance genuinely does not exist | 404 |
+| Caller has permission but state transition is invalid | Business conflict, typically 409 |
 
-Nếu dùng 404 để che ownership, response body và cách xử lý cần nhất quán. Audit nội bộ vẫn phải phân biệt RESOURCE_NOT_FOUND và RESOURCE_ACCESS_DENIED để vận hành có thể điều tra.
+If using 404 to hide ownership, the response body and handling must be consistent. Internal audit logs must still distinguish `RESOURCE_NOT_FOUND` from `RESOURCE_ACCESS_DENIED` so operations can investigate.
 
-### 4.3. Kiểm tra ownership trong repository
+### 4.3. Checking Ownership in the Repository
 
-Có thể giới hạn phạm vi truy vấn theo platform và tenant đã xác thực:
+Queries can be scoped by the authenticated platform and tenant:
 
 ~~~sql
 SELECT instance_id,
@@ -305,45 +305,45 @@ WHERE instance_id = :instanceId
   AND tenant_id = :authorizedTenantId;
 ~~~
 
-Nếu không có kết quả, application service xử lý theo chính sách not found/forbidden. Cách này giảm nguy cơ đọc dữ liệu của tenant khác rồi mới kiểm tra quyền.
+If no row is returned, the application service handles it according to the not-found/forbidden policy. This reduces the risk of reading another tenant's data before performing the permission check.
 
-Với binding, cần kiểm tra cặp instance/binding và ownership. Không chỉ kiểm tra binding_id riêng lẻ.
+For bindings, check the instance/binding pair and ownership. Do not check `binding_id` in isolation.
 
-### 4.4. Phân quyền theo thao tác
+### 4.4. Per-Operation Authorization
 
-Một platform có thể được phép đọc catalog nhưng không được phép gọi administrative endpoint. Trong broker đa tenant hoặc có API quản trị riêng, cần phân biệt quyền:
+A platform may be allowed to read the catalog but not allowed to call administrative endpoints. In a multi-tenant broker or one with separate admin APIs, differentiate permissions for:
 
-- Đọc catalog.
-- Provision instance.
-- Update plan/parameters.
-- Deprovision instance.
-- Bind consumer.
-- Unbind binding.
-- Reconcile hoặc can thiệp operation.
+- Reading the catalog.
+- Provisioning an instance.
+- Updating a plan/parameters.
+- Deprovisioning an instance.
+- Binding a consumer.
+- Unbinding a binding.
+- Reconciling or intervening in an operation.
 
-Không suy ra quyền trên một hành động từ việc caller đã được xác thực hoặc đã có quyền trên hành động khác.
+Do not infer permission for one action simply because the caller is authenticated or holds permission for another action.
 
-## 5. Phân biệt 401, 403, 404 và 412
+## 5. Distinguishing 401, 403, 404, and 412
 
-Bốn status này thường bị nhầm lẫn khi điều tra lỗi platform-to-broker.
+These four statuses are frequently confused when investigating platform-to-broker failures.
 
-| Status | Ý nghĩa | Câu hỏi đầu tiên |
+| Status | Meaning | First Question |
 |---|---|---|
-| 401 Unauthorized | Broker không xác minh được caller | Authorization header và credentials có đúng không? |
-| 403 Forbidden | Caller đã xác thực nhưng không được phép | Caller có quyền trên endpoint/tenant/resource không? |
-| 404 Not Found | Resource không tồn tại hoặc được che theo policy | ID, namespace và ownership scope có đúng không? |
-| 412 Precondition Failed | Phiên bản OSB API được khai báo không được broker hỗ trợ | X-Broker-API-Version có nằm trong supported range không? |
+| 401 Unauthorized | Broker cannot verify the caller | Are the `Authorization` header and credentials valid? |
+| 403 Forbidden | Caller is authenticated but not permitted | Does the caller have permission for the endpoint/tenant/resource? |
+| 404 Not Found | Resource does not exist or is hidden by policy | Are the ID, namespace, and ownership scope right? |
+| 412 Precondition Failed | Declared OSB API version is not supported by the broker | Is `X-Broker-API-Version` within the supported range? |
 
-Không dùng status code như một nhãn chung cho mọi request bị từ chối. Client/platform có thể xử lý từng status theo cách khác nhau:
+Do not treat status codes as a generic label for every rejected request. Clients/platforms handle each status differently:
 
-- 401: kiểm tra hoặc cấp lại credentials.
-- 403: sửa quyền hoặc scope.
-- 404: kiểm tra resource identity và chính sách visibility.
-- 412: điều chỉnh compatibility giữa platform và broker.
+- 401: inspect or re-issue credentials.
+- 403: fix permissions or scope.
+- 404: inspect resource identity and visibility policy.
+- 412: align compatibility between the platform and the broker.
 
-### 5.1. Error body cần an toàn và nhất quán
+### 5.1. Keeping Error Bodies Safe and Consistent
 
-OSB API dùng JSON error response với trường description. Ví dụ:
+The OSB API uses a JSON error response with a `description` field. Example:
 
 ~~~json
 {
@@ -351,65 +351,65 @@ OSB API dùng JSON error response với trường description. Ví dụ:
 }
 ~~~
 
-Không trả:
+Do not return:
 
-- Authorization header hoặc password.
-- Stack trace.
-- SQL query và database hostname.
-- Provider access token.
-- Tenant/resource metadata mà caller không có quyền xem.
-- Nội dung cấu hình nội bộ của Spring Security.
+- `Authorization` headers or passwords.
+- Stack traces.
+- SQL queries and database hostnames.
+- Provider access tokens.
+- Tenant/resource metadata the caller is not permitted to view.
+- Internal Spring Security configuration details.
 
-Có thể ghi internal error code và correlation ID trong log. Nếu trả correlation ID cho caller, nó chỉ nên dùng để liên hệ log, không chứa dữ liệu bí mật.
+You can record an internal error code and correlation ID in logs. If returning a correlation ID to the caller, it should only be used to correlate logs and must not contain secret data.
 
-## 6. Chẩn đoán reverse proxy, ingress và TLS
+## 6. Troubleshooting Reverse Proxies, Ingress, and TLS
 
-Không phải mọi lỗi request đều do broker application. Một reverse proxy hoặc ingress có thể thay đổi header, path hoặc TLS trước khi request tới Spring Boot.
+Not every request rejection originates in the broker application. A reverse proxy or ingress may modify headers, paths, or TLS before the request reaches Spring Boot.
 
-### 6.1. Authorization header bị loại bỏ
+### 6.1. Authorization Header Stripped
 
-Một số proxy cần cấu hình rõ để forward header Authorization. Nếu header bị xóa:
+Some proxies require explicit configuration to forward the `Authorization` header. If the header is removed:
 
-- Broker thấy request không có credentials.
-- Security filter trả 401.
-- Gọi trực tiếp broker có thể thành công, nhưng gọi qua route platform lại thất bại.
+- The broker sees a request without credentials.
+- The security filter returns 401.
+- Calling the broker directly may succeed, while calling through the platform route fails.
 
-So sánh request tại ingress và broker app bằng log đã che dữ liệu. Chỉ ghi nhận header có mặt hay không và loại authentication, không ghi giá trị header.
+Compare the request at the ingress and at the broker app using redacted logs. Only log whether the header was present and the authentication scheme, not the header value itself.
 
-### 6.2. X-Broker-API-Version bị loại bỏ hoặc thay đổi
+### 6.2. X-Broker-API-Version Stripped or Modified
 
-Nếu proxy allowlist header không bao gồm X-Broker-API-Version, broker có thể thấy header bị thiếu và từ chối request như một lỗi protocol.
+If a proxy's header allowlist does not include `X-Broker-API-Version`, the broker may see a missing header and reject the request as a protocol error.
 
-Kiểm tra:
+Check:
 
 - Ingress header allowlist.
-- Gateway transformation rule.
-- Middleware có đổi tên header không.
-- Có nhiều proxy hop và mỗi hop có policy khác nhau không.
+- Gateway transformation rules.
+- Whether middleware renames the header.
+- Whether there are multiple proxy hops with different policies on each hop.
 
-HTTP header không phân biệt chữ hoa/thường theo chuẩn, nhưng tên header và giá trị phải được giữ đúng ngữ nghĩa. Không tự sửa giá trị version tại proxy để che lỗi compatibility.
+HTTP headers are case-insensitive per specification, yet header names and values must preserve their exact semantics. Do not overwrite the version value at the proxy to mask compatibility errors.
 
-### 6.3. TLS và routing
+### 6.3. TLS and Routing
 
-Các dấu hiệu:
+Symptoms:
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 |---|---|
 | TLS handshake failure | Certificate chain, hostname, expiry, CA trust |
-| DNS lookup failure | DNS record và network namespace |
-| Connection refused | Route, port, service endpoint và pod readiness |
-| 404 từ ingress | Host/path rule và base path |
-| 502/503 từ gateway | Upstream service, health và timeout |
-| 401 chỉ qua ingress | Authorization forwarding và auth middleware |
-| 412 chỉ qua ingress | Version header forwarding |
+| DNS lookup failure | DNS records and network namespace |
+| Connection refused | Route, port, service endpoint, and pod readiness |
+| 404 from ingress | Host/path rules and base path |
+| 502/503 from gateway | Upstream service, health, and timeouts |
+| 401 only via ingress | `Authorization` forwarding and auth middleware |
+| 412 only via ingress | Version header forwarding |
 
-TLS failure xảy ra trước khi HTTP request được xử lý. Vì vậy không cố sửa AuthenticationEntryPoint nếu client không hoàn thành được TLS handshake.
+A TLS failure occurs before an HTTP request is processed. Therefore, do not try to fix `AuthenticationEntryPoint` if the client cannot complete the TLS handshake.
 
-## 7. Tổ chức xử lý trong Spring Security và WebFlux
+## 7. Structuring Handling in Spring Security and WebFlux
 
-Trong WebFlux, Spring Security thường xử lý authentication/authorization ở security filter chain trước khi request tới handler OSB. Lỗi tại filter chain cần được ánh xạ riêng với business exception trong application service.
+In WebFlux, Spring Security normally handles authentication/authorization in the security filter chain before a request reaches the OSB handler. Filter-chain errors must be mapped separately from business exceptions in the application service.
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ~~~java
 @Bean
@@ -432,11 +432,11 @@ SecurityWebFilterChain brokerSecurity(
 }
 ~~~
 
-Cấu hình thực tế cần điều chỉnh theo security mechanism, health/management endpoints, phiên bản Spring Security và topology TLS. Không sao chép nguyên mẫu nếu project có nhiều filter chain.
+Actual configuration must be adjusted to match your security mechanism, health/management endpoints, Spring Security version, and TLS topology. Do not copy verbatim if your project has multiple filter chains.
 
-### 7.1. AuthenticationEntryPoint trả 401
+### 7.1. AuthenticationEntryPoint Returning 401
 
-ServerAuthenticationEntryPoint xử lý trường hợp chưa xác thực. Với HTTP Basic, response 401 cần challenge WWW-Authenticate phù hợp.
+`ServerAuthenticationEntryPoint` handles unauthenticated requests. With HTTP Basic, a 401 response needs an appropriate `WWW-Authenticate` challenge.
 
 ~~~java
 @Component
@@ -467,11 +467,11 @@ public class OsbAuthenticationEntryPoint
 }
 ~~~
 
-Đây là ví dụ minh họa. OsbErrorWriter cần ghi JSON có trường description, xử lý response đã commit và không để lỗi serialization tạo ra một response thứ hai.
+This is an illustrative example. `OsbErrorWriter` must write JSON containing the `description` field, handle already-committed responses, and avoid letting serialization errors trigger a second response.
 
-### 7.2. AccessDeniedHandler trả 403
+### 7.2. AccessDeniedHandler Returning 403
 
-ServerAccessDeniedHandler xử lý caller đã xác thực nhưng không được phép.
+`ServerAccessDeniedHandler` handles callers that are authenticated but not permitted.
 
 ~~~java
 @Component
@@ -498,11 +498,11 @@ public class OsbAccessDeniedHandler
 }
 ~~~
 
-Nếu policy dùng 404 để che resource, quyết định đó nên được thực hiện ở application/resource authorization layer nơi broker biết resource và tenant scope. Không biến mọi AccessDeniedException thành 404 nếu endpoint công khai cần trả 403.
+If policy uses 404 to hide resources, that decision should happen at the application/resource authorization layer where the broker knows the resource and tenant scope. Do not turn every `AccessDeniedException` into 404 if public endpoints should return 403.
 
-### 7.3. Kiểm tra OSB API version trước khi vào handler
+### 7.3. Checking OSB API Version Before Entering the Handler
 
-Có thể đặt version validation ở middleware hoặc lớp tích hợp OSB nếu framework chưa tự kiểm tra. Mục tiêu là bảo đảm request có version được hỗ trợ trước khi thực thi nghiệp vụ.
+Version validation can be placed in middleware or the OSB integration layer if the framework does not already check it automatically. The goal is to guarantee requests carry a supported version before executing business logic.
 
 Pseudo-code:
 
@@ -523,99 +523,99 @@ if (requested == null || !supportedVersions.contains(requested)) {
 return chain.filter(exchange);
 ~~~
 
-Đây là pseudocode để minh họa vị trí kiểm tra. Cần phân biệt header thiếu với header chứa phiên bản không hỗ trợ theo contract đang triển khai. Nếu Spring Cloud Open Service Broker version hiện tại đã kiểm tra header, không thêm một filter thứ hai có thể mâu thuẫn với framework.
+This is pseudocode to illustrate where the check sits. Distinguish a missing header from a header with an unsupported version according to the contract you implement. If your current Spring Cloud Open Service Broker version already validates the header, do not add a second filter that might conflict with the framework.
 
-### 7.4. Business exception không phải security exception
+### 7.4. Business Exceptions Are Not Security Exceptions
 
-Nếu caller có quyền nhưng instance đang ở trạng thái không cho phép update, đây là lỗi nghiệp vụ. Application service có thể phát InstanceStateConflictException và ánh xạ thành response phù hợp, thường là 409.
+If the caller has permission but the instance is in a state that disallows updates, that is a business error. The application service can throw `InstanceStateConflictException` and map it to an appropriate response, typically 409.
 
-Không dùng AccessDeniedException cho mọi trường hợp không thể thực hiện thao tác. Việc phân loại đúng giúp platform và operator biết cần sửa quyền hay chờ lifecycle operation.
+Do not use `AccessDeniedException` for every situation where an operation cannot run. Proper classification helps the platform and operators know whether to fix permissions or wait for a lifecycle operation.
 
-## 8. Quy trình chẩn đoán từng bước
+## 8. Step-by-Step Troubleshooting Workflow
 
-Khi nhận ticket “Cloud Foundry không gọi được service broker”, thực hiện theo trình tự sau:
+When receiving a ticket that "Cloud Foundry cannot call the service broker," follow this sequence:
 
-### Bước 1: Xác nhận request tới đúng endpoint
+### Step 1: Confirm the Request Reaches the Right Endpoint
 
-- Kiểm tra broker route và base URL.
-- Xác minh /v2/catalog được map đúng.
-- Kiểm tra DNS, TLS và ingress.
-- Phân biệt lỗi kết nối với HTTP response do broker trả.
+- Check the broker route and base URL.
+- Verify `/v2/catalog` is mapped properly.
+- Check DNS, TLS, and ingress.
+- Separate connection errors from HTTP responses returned by the broker.
 
-### Bước 2: Đọc status và response description
+### Step 2: Read the Status and Response Description
 
-- 412: kiểm tra X-Broker-API-Version.
-- 401: kiểm tra platform credentials và Authorization header.
-- 403: kiểm tra caller identity và policy.
-- 404: kiểm tra resource ID, scope và anti-enumeration policy.
+- 412: check `X-Broker-API-Version`.
+- 401: check platform credentials and the `Authorization` header.
+- 403: check caller identity and policy.
+- 404: check resource ID, scope, and anti-enumeration policy.
 
-Đừng chỉ dựa vào thông báo CLI; lấy status/body từ Cloud Controller logs hoặc broker access logs đã sanitize.
+Do not rely solely on CLI messages; pull status/body from sanitized Cloud Controller logs or broker access logs.
 
-### Bước 3: Kiểm tra header đã tới ứng dụng
+### Step 3: Verify Headers Arriving at the Application
 
-Ghi nhận an toàn:
+Record safely:
 
-- X-Broker-API-Version có mặt và giá trị.
-- Authorization header có mặt hay không.
-- Host và path sau proxy.
+- Whether `X-Broker-API-Version` is present and its value.
+- Whether the `Authorization` header is present.
+- Host and path after proxy.
 - Correlation ID.
 - HTTP method.
 
-Không ghi nội dung Authorization header.
+Do not log the content of the `Authorization` header.
 
-### Bước 4: Kiểm tra registration và credentials
+### Step 4: Check Registration and Credentials
 
-- Xác nhận đúng Cloud Foundry foundation.
-- Chạy cf service-brokers.
-- Kiểm tra tên broker, URL và registration được quản trị.
-- Nếu credentials thay đổi, dùng cf update-service-broker.
-- Gọi catalog trực tiếp với cùng credentials để so sánh.
+- Confirm the right Cloud Foundry foundation.
+- Run `cf service-brokers`.
+- Check the managed broker name, URL, and registration.
+- If credentials changed, use `cf update-service-broker`.
+- Call the catalog directly with the same credentials to compare.
 
-### Bước 5: Kiểm tra quyền và ownership
+### Step 5: Check Permissions and Ownership
 
-- Platform registration có được phép gọi broker không?
-- Instance có thuộc đúng platform/tenant không?
-- Binding có thuộc đúng instance không?
-- Hành động hiện tại có được phép theo policy không?
-- Có đang che existence bằng 404 hay không?
+- Is the platform registration permitted to call the broker?
+- Does the instance belong to the right platform/tenant?
+- Does the binding belong to the right instance?
+- Is the current action allowed by policy?
+- Is existence intentionally hidden with 404?
 
-### Bước 6: Xác minh provider chưa bị gọi
+### Step 6: Verify the Provider Was Not Called
 
-Với 412, 401 hoặc 403, thông thường request nên bị từ chối trước side effect provider. Kiểm tra provider adapter call count, audit và operation record. Nếu backend đã bị gọi trước khi authorization hoàn tất, cần sửa thứ tự kiểm tra.
+For 412, 401, or 403, requests should normally be rejected before any provider side effects occur. Check provider adapter call counts, audits, and operation records. If the backend was invoked before authorization completed, fix the check ordering.
 
-### Bước 7: Retest và quan sát
+### Step 7: Retest and Observe
 
-Sau khi sửa:
+After fixing:
 
-- Gọi catalog.
-- Thử một request lifecycle trên service instance thử nghiệm.
-- Xác nhận status/body đúng.
-- Kiểm tra không có duplicate operation hoặc resource.
-- Theo dõi log 401/403/412 sau khi cập nhật.
+- Call the catalog.
+- Try a lifecycle request on a test service instance.
+- Confirm the status and body are right.
+- Check that no duplicate operations or resources were created.
+- Monitor logs for 401/403/412 after the update.
 
-## 9. Ma trận chẩn đoán nhanh
+## 9. Quick Diagnosis Matrix
 
-| Dấu hiệu | Nguyên nhân ưu tiên | Hành động |
+| Symptom | Primary Cause | Action |
 |---|---|---|
-| Catalog trả 412 | OSB API version không hỗ trợ | So sánh header với supported range |
-| Header version không có tại app nhưng có ở proxy | Proxy strip header | Sửa header forwarding |
-| Catalog trả 401 | Platform credentials sai/thiếu | Kiểm tra registration và Basic Auth |
-| 401 chỉ xuất hiện sau rotate | Cloud Controller và broker chưa đồng bộ password | Cập nhật registration |
-| 401 chỉ qua ingress | Authorization header bị loại bỏ hoặc auth middleware xung đột | Kiểm tra proxy chain |
-| Request trả 403 | Caller xác thực được nhưng thiếu quyền | Kiểm tra platform/tenant/action policy |
-| 404 cho instance tồn tại | Có thể ownership policy đang che resource | Kiểm tra audit và tenant scope |
-| 403/404 xảy ra sau khi provider bị gọi | Authorization đặt sai vị trí | Chuyển kiểm tra quyền lên trước side effect |
-| Provider log có 401 nhưng broker access log không có 401 | Provider từ chối broker credentials | Sửa credentials broker-to-provider |
-| TLS error, không có HTTP status | Certificate, DNS hoặc route | Kiểm tra TLS/network trước security |
-| 412 sau deploy mới | Broker/framework đổi supported version range | Kiểm tra compatibility và regression test |
+| Catalog returns 412 | Unsupported OSB API version | Compare header against supported range |
+| Version header missing at app but present at proxy | Proxy strips the header | Fix header forwarding |
+| Catalog returns 401 | Wrong/missing platform credentials | Check registration and Basic Auth |
+| 401 appears only after rotation | Cloud Controller and broker passwords out of sync | Update registration |
+| 401 only via ingress | `Authorization` header stripped or auth middleware conflicts | Inspect proxy chain |
+| Request returns 403 | Caller authenticated but lacks permission | Check platform/tenant/action policy |
+| 404 for an existing instance | Ownership policy may be hiding the resource | Check audit logs and tenant scope |
+| 403/404 happens after provider was called | Authorization check placed too late | Move permission check before side effects |
+| Provider logs show 401, broker access logs show no 401 | Provider rejected broker credentials | Fix broker-to-provider credentials |
+| TLS error, no HTTP status | Certificate, DNS, or route | Check TLS/network before security |
+| 412 after new deploy | Broker/framework changed supported version range | Check compatibility and regression tests |
 
-## 10. Kiểm thử response 412, 401 và 403
+## 10. Testing 412, 401, and 403 Responses
 
-Không chỉ kiểm thử code path thành công. Mỗi nhóm từ chối cần có test riêng và xác nhận broker không gọi provider.
+Do not test only happy paths. Each rejection category needs its own tests confirming the broker does not invoke the provider.
 
-### 10.1. Test version mismatch
+### 10.1. Testing Version Mismatch
 
-Gửi một version ngoài supported range:
+Send a version outside the supported range:
 
 ~~~http
 GET /v2/catalog
@@ -623,18 +623,18 @@ X-Broker-API-Version: 99.99
 Authorization: Basic <test-credentials>
 ~~~
 
-Kỳ vọng:
+Expectations:
 
 - HTTP 412.
-- Body JSON có description.
-- Không gọi application operation hoặc provider adapter.
-- Log ghi version đã nhận theo cách không chứa secret.
+- JSON body contains `description`.
+- Application operation or provider adapter is not called.
+- Logs record the received version without exposing secrets.
 
-Ngoài version không hỗ trợ, cần test phiên bản thấp nhất và cao nhất mà broker cam kết hỗ trợ.
+In addition to unsupported versions, test the lowest and highest versions the broker commits to supporting.
 
-### 10.2. Test authentication
+### 10.2. Testing Authentication
 
-Dùng WebTestClient hoặc HTTP test client:
+Use `WebTestClient` or an HTTP test client:
 
 ~~~java
 webTestClient.get()
@@ -647,14 +647,14 @@ webTestClient.get()
         .jsonPath("$.description").exists();
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Không credentials nhận 401.
-- Credentials sai nhận 401.
-- Response không tiết lộ username/password nào sai.
-- Catalog/application service không bị gọi nếu filter chain từ chối trước đó.
+- Missing credentials receive 401.
+- Wrong credentials receive 401.
+- Response does not reveal whether username or password was wrong.
+- Catalog/application service is not invoked when the filter chain rejects beforehand.
 
-### 10.3. Test authorization
+### 10.3. Testing Authorization
 
 ~~~java
 webTestClient.delete()
@@ -671,87 +671,87 @@ webTestClient.delete()
         .expectStatus().isForbidden();
 ~~~
 
-Nếu policy che existence, test có thể mong đợi 404 thay vì 403. Trong cả hai trường hợp:
+If policy conceals existence, the test may expect 404 instead of 403. In either case:
 
-- Không gọi provider delete.
-- Không tạo operation deprovision.
-- Không trả dữ liệu của tenant khác.
-- Audit ghi nhận authorization denial.
+- Provider delete is not called.
+- No deprovision operation is created.
+- No data from the other tenant is returned.
+- Audit log records the authorization denial.
 
-### 10.4. Test phân biệt provider credentials
+### 10.4. Testing Provider Credential Distinction
 
-Giả lập provider trả 401 trong khi platform credentials hợp lệ. Kỳ vọng broker ghi dependency authentication failure và xử lý operation theo policy; không trả nhầm 401 để yêu cầu platform đăng nhập lại. Với async operation, lỗi được lưu trong operation và phản ánh qua last_operation.
+Simulate the provider returning 401 while platform credentials are valid. Expect the broker to record a dependency authentication failure and handle the operation per policy; do not mistakenly return 401 to ask the platform to log in again. For async operations, the failure is persisted on the operation and reflected via `last_operation`.
 
-## 11. Log, audit và metric phục vụ điều tra
+## 11. Logs, Audits, and Metrics for Investigation
 
-Để tìm nguyên nhân nhanh mà không làm lộ bí mật, log nên có:
+To find root causes quickly without leaking secrets, logs should include:
 
-- Correlation ID hoặc trace ID.
+- Correlation ID or trace ID.
 - Broker registration/platform ID.
-- HTTP method và route template.
-- OSB API version nhận được.
-- Kết quả authentication: success/failure.
-- Kết quả authorization: allowed/denied và policy code.
+- HTTP method and route template.
+- Received OSB API version.
+- Authentication result: success/failure.
+- Authorization result: allowed/denied and policy code.
 - Internal error code.
 - HTTP status.
-- Resource ID đã được che hoặc băm nếu cần.
-- Provider call có xảy ra hay không.
+- Masked or hashed resource ID if needed.
+- Whether a provider call occurred.
 
-Không log:
+Do not log:
 
-- Authorization header.
-- Password hoặc token.
+- `Authorization` headers.
+- Passwords or tokens.
 - Binding credentials.
-- Raw request parameters có secret.
-- Toàn bộ thông tin tenant khác mà caller không được phép xem.
+- Raw request parameters containing secrets.
+- Details of other tenants that the caller is not permitted to see.
 
-Metric có thể gồm:
+Metrics can include:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| osb_api_version_rejected_total | Số request bị từ chối vì version |
-| broker_authentication_failure_total | Số request 401 |
-| broker_authorization_denied_total | Số request bị từ chối quyền |
-| broker_resource_visibility_404_total | Số request trả 404 theo policy |
-| broker_provider_auth_failure_total | Số lần provider từ chối credentials của broker |
-| broker_request_rejected_total | Tổng request bị từ chối theo category |
+| `osb_api_version_rejected_total` | Requests rejected due to version |
+| `broker_authentication_failure_total` | 401 requests |
+| `broker_authorization_denied_total` | Requests denied by authorization |
+| `broker_resource_visibility_404_total` | Requests returning 404 per visibility policy |
+| `broker_provider_auth_failure_total` | Times the provider rejected the broker's credentials |
+| `broker_request_rejected_total` | Total rejected requests by category |
 
-Dùng label có cardinality thấp như endpoint group, status và error category. Không dùng username, password, tenant ID hoặc instance ID làm metric label.
+Use low-cardinality labels such as endpoint group, status, and error category. Do not use username, password, tenant ID, or instance ID as metric labels.
 
-## 12. Những lỗi xử lý thường gặp
+## 12. Common Handling Mistakes
 
-- **Trả 401 cho version mismatch:** platform sẽ kiểm tra credentials dù vấn đề nằm ở protocol header.
-- **Trả 412 cho password sai:** che khuất lỗi authentication và khiến việc sửa cấu hình sai hướng.
-- **So sánh version bằng chuỗi:** có thể chấp nhận hoặc từ chối nhầm phiên bản.
-- **Mặc định version khi header bị thiếu:** che lỗi proxy/client và tạo hành vi không nhất quán.
-- **Nhầm provider 401 với platform 401:** yêu cầu platform đổi credentials dù broker-to-provider mới là bên sai.
-- **Trả 403 cho resource thuộc tenant khác trong mọi trường hợp:** có thể làm lộ sự tồn tại của resource.
-- **Dùng 404 cho mọi lỗi:** platform không biết request sai ID hay bị policy từ chối.
-- **Kiểm tra quyền sau khi gọi provider:** có thể tạo side effect trái phép.
-- **Chỉ kiểm tra authentication ở ingress:** request nội bộ hoặc route khác có thể bỏ qua bảo vệ.
-- **Tin X-Broker-API-Originating-Identity như credentials:** header này không thay thế authentication của platform.
-- **Rotate password không đồng bộ:** Cloud Controller tiếp tục gửi credentials cũ.
-- **Tắt TLS verification để xử lý lỗi kết nối:** làm suy yếu bảo mật và che nguyên nhân thật.
+- **Returning 401 for version mismatch:** the platform will investigate credentials even though the issue is the protocol header.
+- **Returning 412 for a wrong password:** obscures authentication failures and misdirects configuration fixes.
+- **Comparing versions as strings:** can mistakenly accept or reject versions.
+- **Defaulting to a version when the header is missing:** hides proxy/client bugs and creates inconsistent behavior.
+- **Confusing provider 401 with platform 401:** tells the platform to change credentials when broker-to-provider is the broken side.
+- **Always returning 403 for cross-tenant resources:** can leak resource existence.
+- **Using 404 for every error:** prevents the platform from knowing whether the ID was wrong or denied by policy.
+- **Checking permissions after calling the provider:** can cause unauthorized side effects.
+- **Checking authentication only at the ingress:** internal requests or alternate routes can bypass protection.
+- **Trusting `X-Broker-API-Originating-Identity` as credentials:** this header does not replace platform authentication.
+- **Unsynchronized password rotation:** Cloud Controller keeps sending old credentials.
+- **Disabling TLS verification to fix connection errors:** weakens security and masks the real cause.
 
-## 13. Quy trình phòng ngừa tái diễn
+## 13. Recurrence Prevention Process
 
-Khi triển khai hoặc nâng cấp broker, hãy duy trì các kiểm tra sau:
+When deploying or upgrading the broker, maintain the following checks:
 
-1. Công bố rõ OSB API version range được hỗ trợ.
-2. Chạy contract test cho version thấp nhất, cao nhất và version không hỗ trợ.
-3. Kiểm tra reverse proxy giữ nguyên X-Broker-API-Version và Authorization.
-4. Quản lý broker registration credentials trong secret store.
-5. Có quy trình rotate credentials đồng bộ giữa broker và platform.
-6. Tách authentication, authorization và business exception mapping.
-7. Kiểm tra platform/tenant ownership trước khi gọi backend.
-8. Áp dụng policy 403/404 nhất quán để bảo vệ resource visibility.
-9. Phân biệt provider credentials với platform credentials.
-10. Theo dõi metric 401/403/412 và cảnh báo khi tăng bất thường.
-11. Kiểm thử từ đường mạng mà Cloud Controller thực sự sử dụng.
-12. Retest catalog và lifecycle sau mỗi lần thay đổi security, ingress hoặc OSB dependency.
+1. Explicitly publish the supported OSB API version range.
+2. Run contract tests for the lowest, highest, and unsupported versions.
+3. Verify reverse proxies preserve `X-Broker-API-Version` and `Authorization`.
+4. Store broker registration credentials in a secret store.
+5. Maintain a synchronized credential rotation process between broker and platform.
+6. Separate authentication, authorization, and business exception mapping.
+7. Verify platform/tenant ownership before calling the backend.
+8. Apply a consistent 403/404 policy to protect resource visibility.
+9. Distinguish provider credentials from platform credentials.
+10. Monitor 401/403/412 metrics and alert on unexpected spikes.
+11. Test along the actual network path Cloud Controller uses.
+12. Retest catalog and lifecycle flows after any security, ingress, or OSB dependency change.
 
-## Kết luận
+## Conclusion
 
-Request bị từ chối vì phiên bản giao thức, xác thực hoặc phân quyền là ba nhóm lỗi khác nhau. HTTP 412 chỉ ra phiên bản OSB API được khai báo không được broker hỗ trợ; HTTP 401 cho biết broker không xác minh được credentials của platform; HTTP 403 cho biết caller đã xác thực nhưng không có quyền. HTTP 404 có thể được dùng theo policy để che sự tồn tại của resource thuộc tenant khác.
+Requests rejected due to protocol version, authentication, or authorization represent three distinct error groups. HTTP 412 indicates the declared OSB API version is not supported by the broker; HTTP 401 means the broker could not verify the platform's credentials; HTTP 403 means the caller is authenticated but lacks permission. HTTP 404 may be used per policy to conceal the existence of resources belonging to other tenants.
 
-Trong Spring Cloud Service Broker, hãy kiểm tra X-Broker-API-Version, credentials Cloud Controller dùng khi đăng ký broker, security filter chain và ownership policy theo đúng thứ tự. Đồng thời phân biệt lỗi platform-to-broker với lỗi broker-to-provider, vì hai đường xác thực có credentials và cách phản hồi khác nhau. Response OSB cần có description an toàn, log cần đủ correlation để điều tra, và mọi request bị từ chối phải được xác minh là không tạo side effect ngoài ý muốn.
+In Spring Cloud Service Broker, inspect `X-Broker-API-Version`, the credentials Cloud Controller uses in the broker registration, the security filter chain, and ownership policies in the right order. Also distinguish platform-to-broker failures from broker-to-provider failures, since the two authentication paths have different credentials and error-handling behavior. OSB responses need a safe `description`, logs need sufficient correlation to investigate, and every rejected request must be verified not to cause unintended side effects.

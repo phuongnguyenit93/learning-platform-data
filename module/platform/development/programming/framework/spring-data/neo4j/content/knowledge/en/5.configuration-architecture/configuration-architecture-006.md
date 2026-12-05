@@ -1,29 +1,29 @@
-# Đăng ký Neo4jClient, Neo4jTemplate và Neo4jTransactionManager
+# Registering Neo4jClient, Neo4jTemplate, and Neo4jTransactionManager
 
-Bài học này thuộc chương **Cấu hình và kiến trúc** của module **SPRING_DATA_NEO4J**. Khi xây dựng tầng dữ liệu đồ thị, ứng dụng thường cần nhiều cách làm việc với cùng một Neo4j database: chạy Cypher trực tiếp, ánh xạ node và relationship thành entity, và quản lý transaction theo cơ chế của Spring. Spring Data Neo4j cung cấp `Neo4jClient`, `Neo4jTemplate` và `Neo4jTransactionManager` cho ba nhu cầu này.
+This lesson belongs to the **Configuration and Architecture** chapter of the **SPRING_DATA_NEO4J** module. When building a graph data layer, an application typically needs several ways to interact with the same Neo4j database: running Cypher directly, mapping nodes and relationships into entities, and managing transactions using Spring's transaction mechanism. Spring Data Neo4j provides `Neo4jClient`, `Neo4jTemplate`, and `Neo4jTransactionManager` for these three needs.
 
-Ba thành phần cần được cấu hình nhất quán. Chúng phải sử dụng cùng `Driver` và cùng cách chọn database để repository, template, client và `@Transactional` có thể tham gia cùng một transaction. Với cấu hình Java thuần, `AbstractNeo4jConfig` đã cung cấp phần lớn hạ tầng này. Với Spring Boot, starter thường tự động đăng ký các bean cần thiết dựa trên cấu hình ứng dụng.
+The three components must be configured consistently. They must share the same `Driver` and the same database selection strategy so repositories, the template, the client, and `@Transactional` can participate in the same transaction. With pure Java configuration, `AbstractNeo4jConfig` already provides most of this infrastructure. With Spring Boot, the starter automatically registers the required beans based on application configuration.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
-Trước khi đăng ký bean, cần phân biệt trách nhiệm của từng lớp:
+Before registering beans, distinguish each class's responsibility:
 
-| Thành phần | Trách nhiệm | Khi nào sử dụng |
+| Component | Responsibility | When to Use |
 |---|---|---|
-| `Driver` | Quản lý kết nối tới máy chủ Neo4j, connection pool và phiên làm việc | Thành phần nền tảng được các lớp còn lại dùng chung |
-| `Neo4jClient` | Thực thi Cypher và ánh xạ kết quả theo cách do ứng dụng chỉ định | Truy vấn tùy biến, thủ tục Cypher hoặc kết quả không phù hợp với entity chuẩn |
-| `Neo4jTemplate` | Cung cấp thao tác persistence và ánh xạ entity dựa trên mapping context | Lưu, tìm, đếm và thao tác với node entity mà không cần tạo repository riêng |
-| `Neo4jTransactionManager` | Kết nối transaction native của Neo4j với cơ chế transaction của Spring | Dùng `@Transactional` hoặc `TransactionTemplate` cho thao tác Neo4j |
+| `Driver` | Manages connections to the Neo4j server, the connection pool, and sessions | Foundational component shared by all other layers |
+| `Neo4jClient` | Executes Cypher and maps results in an application-defined way | Custom queries, Cypher procedures, or results that do not fit a standard entity |
+| `Neo4jTemplate` | Provides persistence operations and entity mapping based on the mapping context | Saving, finding, counting, and working with node entities without creating a dedicated repository |
+| `Neo4jTransactionManager` | Connects Neo4j native transactions with Spring's transaction mechanism | Using `@Transactional` or `TransactionTemplate` for Neo4j operations |
 
-`Neo4jClient` làm việc gần với Cypher và Java Driver hơn. Ứng dụng thường tự viết câu truy vấn, bind tham số và quyết định cách đọc từng cột trong record. `Neo4jTemplate` làm việc ở mức domain model: nó sử dụng mapping metadata để chuyển đổi giữa entity Java và cấu trúc đồ thị. Repository của Spring Data Neo4j cũng dựa trên hạ tầng template và transaction đã được đăng ký.
+`Neo4jClient` works closer to Cypher and the Java Driver. The application usually writes the query itself, binds parameters, and decides how to read each column in a record. `Neo4jTemplate` works at the domain-model level: it uses mapping metadata to convert between Java entities and graph structures. Spring Data Neo4j repositories also build on the registered template and transaction infrastructure.
 
-`Neo4jTransactionManager` triển khai `PlatformTransactionManager`. Spring sử dụng nó để mở, commit hoặc rollback transaction Neo4j khi chạy trong phạm vi quản lý transaction. Nó không phải connection pool và cũng không thay thế `Driver`.
+`Neo4jTransactionManager` implements `PlatformTransactionManager`. Spring uses it to open, commit, or roll back Neo4j transactions when running within a managed transaction scope. It is neither a connection pool nor a replacement for `Driver`.
 
-## 2. Đăng ký hạ tầng bằng AbstractNeo4jConfig
+## 2. Registering Infrastructure with AbstractNeo4jConfig
 
-Trong ứng dụng imperative không dùng Spring Boot, cách cấu hình Java phổ biến là mở rộng `AbstractNeo4jConfig`. Lớp cơ sở này tạo các thành phần như mapping context, conversions, `Neo4jClient`, `Neo4jTemplate` và transaction manager. Ứng dụng cần cung cấp `Driver` để các bean đó kết nối tới Neo4j.
+In an imperative application without Spring Boot, the common Java configuration approach is extending `AbstractNeo4jConfig`. This base class creates components such as the mapping context, conversions, `Neo4jClient`, `Neo4jTemplate`, and the transaction manager. The application must supply a `Driver` so those beans can connect to Neo4j.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import java.net.URI;
@@ -65,7 +65,7 @@ public class Neo4jConfiguration extends AbstractNeo4jConfig {
 }
 ```
 
-Đặt thông tin kết nối bên ngoài mã nguồn, chẳng hạn trong cấu hình môi trường:
+Externalize connection details from source code, for example in environment configuration:
 
 ```yaml
 app:
@@ -75,18 +75,18 @@ app:
     password: ${NEO4J_PASSWORD}
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `@Configuration` đưa lớp vào Spring application context.
-- `@EnableNeo4jRepositories` chỉ định package chứa repository. Hai thuộc tính `neo4jTemplateRef` và `transactionManagerRef` liên kết repository với đúng bean được đăng ký.
-- `driver()` cung cấp một `Driver` dùng chung. `destroyMethod = "close"` yêu cầu Spring đóng driver khi application context dừng.
-- `AbstractNeo4jConfig` đăng ký các bean hạ tầng còn lại dựa trên driver và mapping context.
+- `@Configuration` registers the class in the Spring application context.
+- `@EnableNeo4jRepositories` specifies the package containing repositories. The `neo4jTemplateRef` and `transactionManagerRef` attributes link repositories to the exact registered beans.
+- `driver()` provides a shared `Driver`. `destroyMethod = "close"` instructs Spring to close the driver when the application context stops.
+- `AbstractNeo4jConfig` registers the remaining infrastructure beans based on the driver and mapping context.
 
-Không tạo `Driver` mới trong từng service hoặc mỗi lần gọi repository. Driver được thiết kế để dùng chung trong ứng dụng; nó quản lý connection pool và nên tồn tại theo vòng đời application context.
+Do not create a new `Driver` in each service or on each repository call. The Driver is designed to be shared across the application; it manages the connection pool and should live for the lifetime of the application context.
 
-### Chọn database đích
+### Selecting the Target Database
 
-Nếu máy chủ chỉ dùng database mặc định, provider được cung cấp bởi `AbstractNeo4jConfig` có thể đáp ứng. Khi cần chỉ định một database cụ thể, có thể override `databaseSelectionProvider()`:
+If the server uses only the default database, the provider supplied by `AbstractNeo4jConfig` is sufficient. When you need to target a specific database, override `databaseSelectionProvider()`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -100,31 +100,31 @@ protected DatabaseSelectionProvider databaseSelectionProvider() {
 }
 ```
 
-Database `customer-graph` phải được tạo trước và tài khoản kết nối phải có quyền truy cập. Provider này được `AbstractNeo4jConfig` dùng để cấu hình client và transaction manager. Nếu tự tạo các bean thay thế, hãy truyền cùng một provider vào cả hai thành phần để tránh việc truy vấn và transaction nhắm tới hai database khác nhau.
+The `customer-graph` database must already exist and the connecting account must have permission to access it. This provider is used by `AbstractNeo4jConfig` to configure both the client and the transaction manager. If you manually create replacement beans, pass the same provider to both components to prevent queries and transactions from targeting two different databases.
 
-## 3. Những bean được đăng ký trong application context
+## 3. Beans Registered in the Application Context
 
-Khi mở rộng `AbstractNeo4jConfig`, ứng dụng không cần tự khởi tạo từng thành phần trong ví dụ cơ bản. Các bean chính được cung cấp như sau:
+When extending `AbstractNeo4jConfig`, the application does not need to manually instantiate each component in a basic setup. The main beans provided are as follows:
 
-| Tên bean | Kiểu bean được công bố | Vai trò |
+| Bean Name | Exposed Bean Type | Role |
 |---|---|---|
-| `driver` | `Driver` | Kết nối tới Neo4j; do ứng dụng cung cấp |
-| `neo4jClient` | `Neo4jClient` | Thực thi Cypher và ánh xạ record |
-| `neo4jTemplate` | `Neo4jOperations` (triển khai bởi `Neo4jTemplate`) | Thao tác với entity và graph mapping |
-| `transactionManager` | `PlatformTransactionManager` (triển khai bởi `Neo4jTransactionManager`) | Quản lý transaction Neo4j |
-| `neo4jMappingContext` | `Neo4jMappingContext` | Metadata ánh xạ entity |
-| `neo4jConversions` | `Neo4jConversions` | Chuyển đổi kiểu dữ liệu tùy chỉnh |
-| `databaseSelectionProvider` | `DatabaseSelectionProvider` | Chọn database cho thao tác |
+| `driver` | `Driver` | Connects to Neo4j; supplied by the application |
+| `neo4jClient` | `Neo4jClient` | Executes Cypher and maps records |
+| `neo4jTemplate` | `Neo4jOperations` (implemented by `Neo4jTemplate`) | Entity operations and graph mapping |
+| `transactionManager` | `PlatformTransactionManager` (implemented by `Neo4jTransactionManager`) | Manages Neo4j transactions |
+| `neo4jMappingContext` | `Neo4jMappingContext` | Entity mapping metadata |
+| `neo4jConversions` | `Neo4jConversions` | Custom data type conversions |
+| `databaseSelectionProvider` | `DatabaseSelectionProvider` | Selects the database for operations |
 
-Method `neo4jTemplate(...)` trong cấu hình nền công bố abstraction `Neo4jOperations`; bean được tạo là `Neo4jTemplate`. Vì vậy, có thể inject `Neo4jOperations` để phụ thuộc vào contract chung và không gắn service với implementation cụ thể.
+The `neo4jTemplate(...)` method in the base configuration exposes the `Neo4jOperations` abstraction; the created bean instance is `Neo4jTemplate`. Therefore, you can inject `Neo4jOperations` to depend on the general contract without coupling services to the concrete implementation.
 
-Tương tự, method `transactionManager(...)` công bố kiểu `PlatformTransactionManager`, trong khi implementation được tạo cho Neo4j là `Neo4jTransactionManager`. Ứng dụng service thường chỉ cần phụ thuộc vào abstraction `PlatformTransactionManager` nếu tạo `TransactionTemplate` thủ công.
+Similarly, the `transactionManager(...)` method exposes the `PlatformTransactionManager` type, while the created implementation for Neo4j is `Neo4jTransactionManager`. Application services typically only need to depend on the `PlatformTransactionManager` abstraction if constructing a `TransactionTemplate` manually.
 
-Các tên bean mặc định có ý nghĩa đối với `@EnableNeo4jRepositories`: repository mặc định tìm `neo4jTemplate` và `transactionManager`. Nếu đổi tên một bean, hãy cập nhật `neo4jTemplateRef` hoặc `transactionManagerRef` tương ứng.
+The default bean names matter to `@EnableNeo4jRepositories`: by default, repositories look for `neo4jTemplate` and `transactionManager`. If you rename either bean, update `neo4jTemplateRef` or `transactionManagerRef` accordingly.
 
-## 4. Cấu hình bằng Spring Boot
+## 4. Configuration with Spring Boot
 
-Với Spring Boot, dependency `spring-boot-starter-data-neo4j` kích hoạt auto-configuration cho Neo4j Driver và Spring Data Neo4j. Phần lớn ứng dụng chỉ cần cung cấp thuộc tính kết nối:
+With Spring Boot, the `spring-boot-starter-data-neo4j` dependency activates auto-configuration for the Neo4j Driver and Spring Data Neo4j. Most applications only need to supply connection properties:
 
 ```yaml
 spring:
@@ -138,13 +138,13 @@ spring:
       database: ${NEO4J_DATABASE:neo4j}
 ```
 
-Spring Boot tạo các bean cần thiết cho driver, client, template, mapping và transaction manager theo phiên bản dependency đang sử dụng. Các repository có thể được phát hiện theo package cấu hình của ứng dụng; nếu muốn chỉ định package riêng, dùng `@EnableNeo4jRepositories` với các tham số phù hợp.
+Spring Boot creates the required beans for the driver, client, template, mapping, and transaction manager according to the dependency versions in use. Repositories are discovered based on the application's configured packages; if you want to specify a separate package, use `@EnableNeo4jRepositories` with appropriate parameters.
 
-Trong ứng dụng đã dùng auto-configuration, tránh khai báo thêm một bộ `Driver`, `Neo4jClient`, `Neo4jTemplate` và transaction manager trùng vai trò. Nếu cần tùy biến, hãy kiểm tra điều kiện auto-configuration của phiên bản Spring Boot đang dùng và chỉ thay thế bean cần thay đổi. Không kết hợp tùy tiện một `Neo4jClient` từ driver này với transaction manager của driver khác.
+In an application already using auto-configuration, avoid declaring a duplicate set of `Driver`, `Neo4jClient`, `Neo4jTemplate`, and transaction manager beans. If customization is needed, inspect the auto-configuration conditions for your Spring Boot version and replace only the specific bean that needs changing. Never arbitrarily pair a `Neo4jClient` from one driver with a transaction manager from another driver.
 
-## 5. Sử dụng Neo4jClient cho Cypher tùy biến
+## 5. Using Neo4jClient for Custom Cypher
 
-`Neo4jClient` phù hợp khi cần kiểm soát câu Cypher hoặc ánh xạ kết quả theo cấu trúc riêng. Ví dụ, tìm tên khách hàng bằng thuộc tính ID:
+`Neo4jClient` is suitable when you need control over the Cypher statement or want to map results into a custom structure. For example, finding a customer's name by their ID property:
 
 ```java
 import java.util.Optional;
@@ -174,9 +174,9 @@ public class CustomerLookupService {
 }
 ```
 
-Ứng dụng bind tham số bằng `.bind(...).to(...)`, tránh ghép trực tiếp dữ liệu đầu vào vào chuỗi Cypher. `fetchAs(String.class)` khai báo kiểu kết quả mong muốn và `mappedBy(...)` chuyển giá trị trong record thành kiểu Java. Phương thức `one()` trả về `Optional` vì truy vấn có thể không tìm thấy node.
+The application binds parameters with `.bind(...).to(...)`, avoiding concatenating input directly into Cypher strings. `fetchAs(String.class)` declares the desired result type and `mappedBy(...)` converts the value in the record into a Java type. The `one()` method returns an `Optional` because the query might not find a matching node.
 
-Với truy vấn ghi không cần trả entity, có thể dùng `run()`:
+For write queries that do not need to return an entity, you can use `run()`:
 
 ```java
 neo4jClient.query("""
@@ -188,11 +188,11 @@ neo4jClient.query("""
     .run();
 ```
 
-`Neo4jClient` không tự động biến mọi kết quả Cypher thành domain entity như template. Khi cần map kết quả phức tạp, hãy khai báo mapper phù hợp hoặc cân nhắc dùng `Neo4jTemplate` hay repository.
+`Neo4jClient` does not automatically turn every Cypher result into a domain entity the way the template does. When mapping complex results, provide an appropriate mapper or consider using `Neo4jTemplate` or a repository.
 
-## 6. Sử dụng Neo4jTemplate cho thao tác entity
+## 6. Using Neo4jTemplate for Entity Operations
 
-`Neo4jTemplate` cung cấp thao tác persistence cấp cao và sử dụng mapping metadata của Spring Data Neo4j. Khi inject qua interface `Neo4jOperations`, service có thể lưu entity, tìm theo ID hoặc đếm số entity:
+`Neo4jTemplate` provides high-level persistence operations and uses Spring Data Neo4j's mapping metadata. When injected via the `Neo4jOperations` interface, a service can save entities, find by ID, or count entities:
 
 ```java
 import java.util.Optional;
@@ -224,13 +224,13 @@ public class CustomerGraphService {
 }
 ```
 
-Kiểu ID trong `findById` phải khớp với thuộc tính `@Id` của entity `Customer`. Template phù hợp khi cần thao tác entity nhưng không muốn tạo một repository chỉ cho một vài thao tác cơ bản. Repository vẫn là lựa chọn tốt khi cần API truy cập dữ liệu theo domain rõ ràng, derived query hoặc các phương thức `@Query` được tổ chức theo aggregate.
+The ID type passed to `findById` must match the `@Id` property of the `Customer` entity. The template fits well when you need entity operations without creating a repository solely for a few basic actions. Repositories remain the better choice when you want a clear domain-level data access API, derived queries, or `@Query` methods organized around an aggregate.
 
-## 7. Quản lý transaction với Neo4jTransactionManager
+## 7. Managing Transactions with Neo4jTransactionManager
 
-`Neo4jTransactionManager` kết nối transaction native của Neo4j với Spring transaction abstraction. Khi method service được đánh dấu `@Transactional`, Spring mở transaction trước khi chạy method và commit khi method kết thúc bình thường. Nếu có lỗi phù hợp với quy tắc rollback, transaction được rollback.
+`Neo4jTransactionManager` connects Neo4j native transactions with Spring's transaction abstraction. When a service method is annotated with `@Transactional`, Spring opens a transaction before executing the method and commits when the method completes normally. If an error occurs that matches rollback rules, the transaction is rolled back.
 
-Ví dụ phối hợp repository và client trong cùng một service:
+Example combining a repository and the client in the same service:
 
 ```java
 import com.example.graph.repository.CustomerRepository;
@@ -267,13 +267,13 @@ public class CustomerService {
 }
 ```
 
-Lệnh đọc qua repository và lệnh ghi qua `Neo4jClient` có thể tham gia cùng transaction Spring quản lý khi chúng dùng chung driver, database selection và transaction manager đã cấu hình. Nếu truy vấn ghi thất bại và lỗi làm transaction rollback, thay đổi trong transaction đó sẽ được hoàn tác.
+Reads via the repository and writes via `Neo4jClient` can participate in the same Spring-managed transaction when they share the configured driver, database selection, and transaction manager. If the write query fails and the error triggers a transaction rollback, changes within that transaction are reverted.
 
-`@Transactional` hoạt động qua proxy của Spring. Lời gọi phải đi qua proxy để transaction được mở; một method gọi method khác trong cùng object (self-invocation) hoặc gọi method private không tự động tạo thêm transaction chỉ vì method đích có annotation. Với luồng nội bộ cần kiểm soát rõ ràng, có thể dùng `TransactionTemplate`.
+`@Transactional` operates through a Spring proxy. Calls must pass through the proxy for a transaction to start; one method calling another method on the same object (self-invocation) or calling a private method does not automatically start a new transaction just because the target method has the annotation. For internal flows needing explicit control, you can use `TransactionTemplate`.
 
-### Dùng TransactionTemplate
+### Using TransactionTemplate
 
-`TransactionTemplate` hữu ích khi cần xác định ranh giới transaction trong một đoạn code hoặc trong method không được gọi qua proxy:
+`TransactionTemplate` is useful when you need to define a transaction boundary within a code block or inside a method not invoked through a proxy:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -307,13 +307,13 @@ public class CustomerMaintenanceService {
 }
 ```
 
-Nếu application có nhiều `PlatformTransactionManager`, cần inject đúng manager bằng `@Qualifier` hoặc cấu hình rõ tên bean. Khi đó, `@Transactional(transactionManager = "...")` cũng cần trỏ tới đúng bean. Repository có thể khai báo `transactionManagerRef` trong `@EnableNeo4jRepositories` để sử dụng transaction manager dành cho Neo4j.
+If the application has multiple `PlatformTransactionManager` beans, inject the right manager with `@Qualifier` or configure explicit bean names. In that case, `@Transactional(transactionManager = "...")` must also point to the exact bean name. Repositories can declare `transactionManagerRef` in `@EnableNeo4jRepositories` to use the Neo4j-specific transaction manager.
 
-## 8. Đảm bảo client và transaction manager dùng cùng cấu hình
+## 8. Ensuring Client and Transaction Manager Share the Same Configuration
 
-Một lỗi cấu hình thường gặp là `Neo4jClient` và `Neo4jTransactionManager` sử dụng các `Driver` hoặc `DatabaseSelectionProvider` khác nhau. Khi đó, một câu truy vấn có thể không tham gia transaction đang mở, hoặc truy vấn và transaction có thể nhắm tới database khác nhau.
+A common configuration mistake is having `Neo4jClient` and `Neo4jTransactionManager` use different `Driver` or `DatabaseSelectionProvider` instances. When that happens, a query may fail to join an open transaction, or the query and transaction may target different databases.
 
-Khi tự quản lý các bean thay thế (trong một cấu hình riêng, không khai báo trùng với bean kế thừa từ `AbstractNeo4jConfig`), hãy truyền cùng các dependency:
+When manually managing replacement beans (in a standalone configuration, without duplicating beans inherited from `AbstractNeo4jConfig`), pass the same dependencies:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -338,58 +338,58 @@ public PlatformTransactionManager transactionManager(
 }
 ```
 
-Đoạn cấu hình này minh họa hai thành phần phải dùng cùng `Driver` và provider. Trong ứng dụng đã mở rộng `AbstractNeo4jConfig`, không cần khai báo lại hai bean này nếu không có yêu cầu tùy biến; cấu hình nền đã tạo chúng và truyền chung các dependency phù hợp. Nếu tự quản lý `Neo4jTemplate`, cần bảo đảm nó sử dụng `Neo4jClient` và `Neo4jMappingContext` tương ứng với cùng bộ hạ tầng.
+This configuration snippet illustrates that both components must use the same `Driver` and provider. In an application already extending `AbstractNeo4jConfig`, you do not need to re-declare these two beans unless customization is required; the base configuration already creates them and wires the shared dependencies. If you manually manage `Neo4jTemplate`, ensure it uses the `Neo4jClient` and `Neo4jMappingContext` from the same infrastructure set.
 
-Neo4j hỗ trợ nhiều database. Nếu một transaction đang nhắm tới database A, các thao tác client tham gia transaction đó cũng phải dùng cùng lựa chọn database. Không thay đổi database selection tùy tiện giữa chừng trong cùng một transaction.
+Neo4j supports multiple databases. If a transaction targets database A, client operations participating in that transaction must also use the same database selection. Do not arbitrarily switch database selection mid-flight within a single transaction.
 
-## 9. Khi ứng dụng có nhiều nguồn dữ liệu
+## 9. When the Application Has Multiple Data Sources
 
-Một ứng dụng có thể vừa dùng Neo4j vừa dùng một cơ sở dữ liệu quan hệ. Mỗi loại tài nguyên cần transaction manager phù hợp. Ví dụ, `JpaTransactionManager` quản lý transaction JPA, còn `Neo4jTransactionManager` quản lý transaction Neo4j.
+An application can use both Neo4j and a relational database. Each resource type needs its corresponding transaction manager. For example, `JpaTransactionManager` manages JPA transactions, while `Neo4jTransactionManager` manages Neo4j transactions.
 
-Việc đặt hai annotation hoặc gọi hai repository trong cùng một method không tự động tạo một distributed transaction bao trùm cả hai hệ thống. Neo4j Java Driver transaction do `Neo4jTransactionManager` quản lý là transaction native của Neo4j; không giả định rằng nó tự tham gia một XA/JTA transaction cùng database quan hệ. Nếu nghiệp vụ cần phối hợp nhiều nguồn dữ liệu, hãy thiết kế cơ chế điều phối phù hợp, thường là pattern outbox/saga với xử lý bù và retry. Một local transaction manager không thể rollback tài nguyên do manager khác kiểm soát.
+Placing two annotations or calling two repositories inside the same method does not automatically create a distributed transaction spanning both systems. The Neo4j Java Driver transaction managed by `Neo4jTransactionManager` is a native Neo4j transaction; do not assume it automatically participates in an XA/JTA transaction alongside a relational database. If business logic must coordinate multiple data sources, design an appropriate coordination mechanism—typically an outbox/saga pattern with compensation and retries. A local transaction manager cannot roll back a resource controlled by another manager.
 
-Khi có nhiều transaction manager:
+When multiple transaction managers exist:
 
-- Đặt tên bean rõ ràng và dùng `@Qualifier` khi inject.
-- Chỉ định manager trong `@Transactional(transactionManager = "neo4jTransactionManager")` nếu bean Neo4j mang tên đó.
-- Cấu hình `transactionManagerRef` của `@EnableNeo4jRepositories` khớp tên bean thực tế.
-- Xác định ranh giới nhất quán dữ liệu giữa Neo4j và database quan hệ; cân nhắc phát sự kiện sau commit hoặc dùng outbox khi cần đồng bộ bất đồng bộ.
+- Give beans clear names and use `@Qualifier` when injecting.
+- Specify the manager in `@Transactional(transactionManager = "neo4jTransactionManager")` if the Neo4j bean has that name.
+- Configure `transactionManagerRef` on `@EnableNeo4jRepositories` to match the actual bean name.
+- Define data consistency boundaries between Neo4j and the relational database; consider publishing post-commit events or using an outbox when asynchronous synchronization is needed.
 
-## 10. Kiểm tra cấu hình
+## 10. Verifying the Configuration
 
-Sau khi cấu hình, có thể kiểm tra application context và hành vi transaction bằng integration test với Neo4j test harness hoặc Testcontainers.
+After configuring the components, you can verify the application context and transaction behavior through integration tests using the Neo4j test harness or Testcontainers.
 
-Các điểm cần xác minh:
+Points to verify:
 
-1. Application context khởi động thành công và chỉ có một bean `Driver` được dùng cho bộ hạ tầng Neo4j dự kiến.
-2. Có bean `Neo4jClient`, `Neo4jOperations`/`Neo4jTemplate` và `PlatformTransactionManager` triển khai bởi `Neo4jTransactionManager`.
-3. Repository được phát hiện đúng package và sử dụng đúng `neo4jTemplateRef` cùng `transactionManagerRef`.
-4. Một truy vấn `Neo4jClient` bind tham số thành công và trả về kiểu dữ liệu mong muốn.
-5. `Neo4jTemplate.save(...)` và `findById(...)` ánh xạ entity đúng với mapping context.
-6. Một service method `@Transactional` có thể kết hợp repository với `Neo4jClient` trong cùng transaction.
-7. Khi cố ý phát sinh lỗi sau thao tác ghi trong transaction, dữ liệu được rollback theo mong đợi.
-8. Khi application context đóng, driver được đóng đúng vòng đời.
+1. The application context starts cleanly and only one `Driver` bean is used by the intended Neo4j infrastructure.
+2. Beans exist for `Neo4jClient`, `Neo4jOperations`/`Neo4jTemplate`, and `PlatformTransactionManager` implemented by `Neo4jTransactionManager`.
+3. Repositories are discovered in the right package and use the expected `neo4jTemplateRef` and `transactionManagerRef`.
+4. A `Neo4jClient` query binds parameters successfully and returns the expected data type.
+5. `Neo4jTemplate.save(...)` and `findById(...)` map entities consistently with the mapping context.
+6. A `@Transactional` service method can combine a repository and `Neo4jClient` within the same transaction.
+7. When an error is intentionally thrown after a write operation inside a transaction, data rolls back as expected.
+8. When the application context shuts down, the driver is closed properly according to its lifecycle.
 
-Không chỉ kiểm tra bean tồn tại. Một cấu hình có thể khởi động thành công nhưng vẫn sai nếu repository tham chiếu nhầm template, client sử dụng database khác hoặc transaction manager không quản lý đúng driver.
+Do not merely check that beans exist. A configuration can start up successfully yet still behave incorrectly if repositories reference the wrong template, the client targets a different database, or the transaction manager manages the wrong driver.
 
-## 11. Phạm vi imperative và reactive
+## 11. Imperative and Reactive Scopes
 
-Bài học này tập trung vào API imperative: `Neo4jClient`, `Neo4jTemplate` và `Neo4jTransactionManager`. Nếu ứng dụng sử dụng reactive stack, cần dùng các thành phần tương ứng như `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate` và `ReactiveNeo4jTransactionManager`, đồng thời giữ transaction trong cùng reactive pipeline. Không trộn API imperative với reactive transaction manager trong một luồng xử lý và kỳ vọng chúng tự chia sẻ transaction.
+This lesson focuses on the imperative APIs: `Neo4jClient`, `Neo4jTemplate`, and `Neo4jTransactionManager`. If your application uses the reactive stack, use the corresponding components such as `ReactiveNeo4jClient`, `ReactiveNeo4jTemplate`, and `ReactiveNeo4jTransactionManager`, and keep transactions within the same reactive pipeline. Do not mix imperative APIs with a reactive transaction manager in a single execution flow and expect them to share a transaction automatically.
 
-## 12. Nguyên tắc cấu hình
+## 12. Configuration Guidelines
 
-- Dùng một `Driver` singleton dùng chung trong application context và đóng nó khi ứng dụng dừng.
-- Để `AbstractNeo4jConfig` hoặc Spring Boot auto-configuration tạo client, template và transaction manager trong cấu hình thông thường.
-- Dùng `Neo4jClient` khi cần Cypher tùy biến và ánh xạ record có chủ đích.
-- Dùng `Neo4jTemplate` khi cần thao tác entity dựa trên mapping metadata mà không cần repository riêng.
-- Dùng `Neo4jTransactionManager` thông qua `@Transactional` hoặc `TransactionTemplate` để quản lý transaction Neo4j.
-- Giữ cùng `Driver` và `DatabaseSelectionProvider` giữa client và transaction manager.
-- Khi có nhiều transaction manager, chỉ rõ bean được sử dụng ở service và repository.
-- Không xem transaction Neo4j là distributed transaction bao trùm các hệ thống khác.
+- Use a single shared `Driver` singleton in the application context and close it when the application shuts down.
+- Let `AbstractNeo4jConfig` or Spring Boot auto-configuration create the client, template, and transaction manager in standard setups.
+- Use `Neo4jClient` when you need custom Cypher and deliberate record mapping.
+- Use `Neo4jTemplate` when you need entity operations backed by mapping metadata without creating a dedicated repository.
+- Use `Neo4jTransactionManager` through `@Transactional` or `TransactionTemplate` to manage Neo4j transactions.
+- Keep the same `Driver` and `DatabaseSelectionProvider` across the client and transaction manager.
+- When multiple transaction managers exist, explicitly specify which bean is used on services and repositories.
+- Do not treat a Neo4j transaction as a distributed transaction spanning other systems.
 
-Khi ba thành phần được đăng ký đúng và dùng chung cấu hình kết nối, ứng dụng có thể phối hợp truy vấn Cypher, thao tác entity và transaction trong cùng một kiến trúc dữ liệu. Điều đó giúp tầng persistence giữ được ranh giới rõ ràng mà vẫn hỗ trợ cả repository, template và truy vấn tùy biến.
+When these three components are registered properly and share the same connection configuration, the application can coordinate Cypher queries, entity operations, and transactions within a unified data architecture. This keeps the persistence layer's boundaries clear while still supporting repositories, the template, and custom queries.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j – AbstractNeo4jConfig API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/config/AbstractNeo4jConfig.html)
 - [Spring Data Neo4j – Neo4jTransactionManager API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jTransactionManager.html)

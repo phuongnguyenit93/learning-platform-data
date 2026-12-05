@@ -1,44 +1,44 @@
-# Chọn mức nhất quán cho từng truy vấn Template trong Spring Data Couchbase
+# Choosing Consistency Level per Template Query in Spring Data Couchbase
 
-## 1. Mục tiêu và câu hỏi cần trả lời
+## 1. Objectives and Questions to Answer
 
-Trong **Spring Data Couchbase**, `CouchbaseTemplate` là API làm việc với document và truy vấn trực tiếp ở mức linh hoạt hơn Repository. Khi viết một phương thức dùng `findByQuery(...)`, lập trình viên có thể quyết định **scan consistency cho riêng truy vấn đó**, thay vì buộc mọi truy vấn của ứng dụng dùng cùng một mức độ mới dữ liệu.
+In **Spring Data Couchbase**, `CouchbaseTemplate` is an API for working with documents and queries directly at a more flexible level than Repository. When writing a method using `findByQuery(...)`, developers can decide **scan consistency for that individual query**, instead of forcing every query in the application to share the same data freshness level.
 
-Câu hỏi trọng tâm của chương **Tính nhất quán**:
+The central question of the **Consistency** chapter:
 
-> Khi một truy vấn SQL++ qua secondary index cần thấy các mutation vừa được xác nhận, làm thế nào yêu cầu Index Service bắt kịp dữ liệu mà không bắt các truy vấn khác phải chờ không cần thiết?
+> When a SQL++ query via a secondary index needs to see newly acknowledged mutations, how do you instruct the Index Service to catch up with the data without forcing other queries to wait unnecessarily?
 
-Spring Data Couchbase cung cấp hai cách quan trọng trong các dòng phiên bản hiện đại:
+Spring Data Couchbase provides two key approaches in modern version lines:
 
 ~~~java
-// Cách 1: option trên fluent query operation.
+// Option 1: option on the fluent query operation.
 template.findByQuery(OrderDocument.class)
         .withConsistency(QueryScanConsistency.REQUEST_PLUS)
         .matching(query)
         .all();
 
-// Cách 2: option nằm trong Query object.
+// Option 2: option placed in the Query object.
 Query query = Query.query(QueryCriteria.where("customerId").is(customerId))
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-Cả hai cách đều nhắm tới **scan consistency của truy vấn SQL++**. Không nên thiết lập hai mức mâu thuẫn trên cùng một query rồi trông chờ framework tự đoán ý định; trong bài này, từng ví dụ sẽ chọn **một** nơi khai báo nhất quán.
+Both approaches target **the scan consistency of the SQL++ query**. Do not set two conflicting levels on the same query and expect the framework to guess your intent; in this lesson, each example will choose **one** place to declare consistency.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `NOT_BOUNDED` và `REQUEST_PLUS` đối với query được thực thi qua index.
-2. Viết một DAO dùng `CouchbaseTemplate.findByQuery(...).withConsistency(...).matching(...).all()`.
-3. Đặt `Query.scanConsistency(...)` cho một Query riêng khi phù hợp API.
-4. Sử dụng `ReactiveCouchbaseTemplate` mà không vô tình block WebFlux.
-5. Thiết kế policy độ mới theo use case, SLO, pagination và ngân sách timeout.
-6. Phân biệt scan consistency với KV, CAS, TTL, durability và transaction.
-7. Viết integration test và quan sát để xác minh hành vi cũng như lựa chọn cấu hình.
+1. Distinguish `NOT_BOUNDED` and `REQUEST_PLUS` for queries executed via an index.
+2. Write a DAO using `CouchbaseTemplate.findByQuery(...).withConsistency(...).matching(...).all()`.
+3. Set `Query.scanConsistency(...)` on an individual Query when appropriate for the API.
+4. Use `ReactiveCouchbaseTemplate` without accidentally blocking WebFlux.
+5. Design freshness policies according to use case, SLO, pagination, and timeout budgets.
+6. Distinguish scan consistency from KV, CAS, TTL, durability, and transactions.
+7. Write integration tests and observability to verify both behavior and configuration choices.
 
-Phạm vi module **SPRING_DATA_COUCHBASE** rộng hơn riêng query: xây dựng tầng dữ liệu bằng document mapping, Repository, Template và SQL++, cùng thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, API reactive, hiệu năng và vận hành. Bài này tập trung vào **đặt mức nhất quán tại từng lần gọi Template**.
+The scope of the **SPRING_DATA_COUCHBASE** module is broader than queries alone: building a data layer with document mapping, Repository, Template, and SQL++, along with designing bucket/scope/collection, indexes, TTL, CAS, transactions, reactive APIs, performance, and operations. This lesson focuses on **setting consistency per Template call**.
 
-## 2. Một tình huống thực tế: vừa tạo đơn, vừa tải lịch sử
+## 2. A Practical Scenario: Creating an Order While Loading History
 
-Hệ thống bán hàng có collection `shop.sales.orders`. Một đơn hàng có metadata key `order::o-1001` và JSON body:
+A sales system has collection `shop.sales.orders`. An order has metadata key `order::o-1001` and JSON body:
 
 ~~~json
 {
@@ -49,86 +49,86 @@ Hệ thống bán hàng có collection `shop.sales.orders`. Một đơn hàng c�
 }
 ~~~
 
-Người dùng đặt hàng và ứng dụng lưu document thành công. Sau đó ứng dụng có hai nhu cầu:
+A user places an order and the application saves the document successfully. Afterward, the application has two needs:
 
-- **Xem đúng đơn vừa lưu:** đã có ID `order::o-1001`, có thể dùng KV theo key.
-- **Xem danh sách 20 đơn mới nhất của khách:** lọc theo `customerId`, sắp theo `createdAt`, phải dùng truy vấn theo field và index phù hợp.
+- **View the exact order just saved:** it already has ID `order::o-1001`, so KV by key can be used.
+- **View the customer's 20 newest orders:** filter by `customerId`, sort by `createdAt`, which must use a field query and an appropriate index.
 
-Hai nhu cầu này không nhất thiết cần cùng một chính sách đọc.
+These two needs do not necessarily require the same read policy.
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng save Order thành công"] --> D[("Couchbase Data Service")]
-    D --> E["KV get theo document ID"]
-    D --> M["Luồng mutation cập nhật index"]
+    A["App saves Order successfully"] --> D[("Couchbase Data Service")]
+    D --> E["KV get by document ID"]
+    D --> M["Mutation stream updates index"]
     M --> I[("Index Service")]
-    I --> Q["SQL++ query qua Template"]
-    E --> K["Chi tiết một Order"]
-    Q --> L{"Danh sách cần mới tới mức nào?"}
-    L -->|Cho phép trễ ngắn| N["NOT_BOUNDED"]
-    L -->|Cần index bắt kịp mốc request| R["REQUEST_PLUS"]
+    I --> Q["SQL++ query via Template"]
+    E --> K["Details of one Order"]
+    Q --> L{"How fresh must the list be?"}
+    L -->|Brief delay allowed| N["NOT_BOUNDED"]
+    L -->|Need index to catch up to request bound| R["REQUEST_PLUS"]
 ~~~
 
-Sau khi ghi, đường KV thường đọc được document qua active data path theo key đã biết, trong khi secondary index có thể cập nhật chậm hơn. `NOT_BOUNDED` không đợi index đủ mới trước khi scan; `REQUEST_PLUS` yêu cầu đợi mốc index thích hợp tại thời điểm query. Cả hai vẫn là truy vấn **trên dữ liệu thực**, không phải cách tạo một transaction mới.
+After writing, the KV path usually reads the document via the active data path by the known key, while the secondary index may update more slowly. `NOT_BOUNDED` does not wait for the index to be fresh before scanning; `REQUEST_PLUS` requires waiting for the appropriate index bound at query time. Both are still queries **over live data**, not a way to create a new transaction.
 
-## 3. Đặt đúng khái niệm: Query consistency không phải consistency của mọi thao tác
+## 3. Framing Concepts Correctly: Query Consistency Is Not Consistency for All Operations
 
-| Cơ chế | Trả lời câu hỏi | Có phải điều khiển bằng `withConsistency(REQUEST_PLUS)`? |
+| Mechanism | Question answered | Controlled by `withConsistency(REQUEST_PLUS)`? |
 | --- | --- | --- |
-| KV read theo ID | Document hiện tại theo key là gì? | Không, đây không phải index scan SQL++ |
-| Secondary index scan | Index dùng cho query đã bắt kịp mutation tới đâu? | **Có**, nếu query đi qua cơ chế tương ứng |
-| CAS / optimistic locking | Document có bị sửa từ lúc tôi đọc không? | Không |
-| Durability | Ghi đã đạt mức xác nhận bền nào? | Không |
-| TTL/expiry | Document hết hạn khi nào? | Không |
-| Multi-document transaction | Nhiều mutation có cùng ranh giới commit không? | Không |
-| Replica hoặc cross-cluster read | Bản sao đã bắt kịp nguồn tới đâu? | Không |
-| Search/FTS freshness | Search index đã phản ánh thay đổi gì? | Không; Search có API consistency riêng |
+| KV read by ID | What is the current document at this key? | No, this is not a SQL++ index scan |
+| Secondary index scan | How far has the index used by the query caught up with mutations? | **Yes**, if the query goes through the corresponding mechanism |
+| CAS / optimistic locking | Has the document been edited since I read it? | No |
+| Durability | What level of durable acknowledgment did the write reach? | No |
+| TTL/expiry | When does the document expire? | No |
+| Multi-document transaction | Do multiple mutations share commit boundaries? | No |
+| Replica or cross-cluster read | How far has the copy caught up with the source? | No |
+| Search/FTS freshness | What changes has the Search index reflected? | No; Search has its own consistency API |
 
-Giả sử bạn cập nhật `status` từ `CREATED` sang `CONFIRMED` và lưu thành công. Một SQL++ query `WHERE status = "CREATED"` dùng index chưa cập nhật có thể vẫn bị ảnh hưởng bởi trạng thái index cũ. Query `REQUEST_PLUS` có thể cần chờ index phản ánh mutation tới mốc được yêu cầu.
+Suppose you update `status` from `CREATED` to `CONFIRMED` and save successfully. A SQL++ query `WHERE status = "CREATED"` using an unrefreshed index may still be affected by the stale index state. A `REQUEST_PLUS` query may need to wait for the index to reflect mutations up to the requested bound.
 
-Tuy nhiên, `REQUEST_PLUS` **không tạo snapshot cố định** tại thời điểm cập nhật đó; một request khác có thể tiếp tục đổi đơn thành `CANCELLED`. Query thấy giá trị mới hơn không phải lỗi consistency.
+However, `REQUEST_PLUS` **does not create a fixed snapshot** at the time of that update; another request can continue changing the order to `CANCELLED`. Seeing a newer value in a query is not a consistency bug.
 
-## 4. Hai chế độ chọn theo từng truy vấn
+## 4. Two Modes Chosen per Query
 
 ### 4.1. NOT_BOUNDED
 
-`QueryScanConsistency.NOT_BOUNDED` biểu thị: query **không bắt buộc đợi** index cập nhật tới mốc tất cả mutation mới trước khi scan.
+`QueryScanConsistency.NOT_BOUNDED` means: the query **does not require waiting** for the index to update to the bound of all recent mutations before scanning.
 
-Đặc điểm:
+Characteristics:
 
-- Có thể trả kết quả nhanh hơn khi index còn đang bắt kịp dữ liệu.
-- Có thể tạm thời thiếu document mới, còn thông tin liên quan document đã sửa/xóa, tùy query plan.
-- **Không** có nghĩa “bắt buộc trả dữ liệu cũ”: index có thể đã đủ mới.
-- Phù hợp danh sách hoặc báo cáo chấp nhận độ trễ quan sát được.
+- Can return results faster when the index is still catching up with data.
+- May temporarily miss new documents or retain information regarding modified/deleted documents, depending on the query plan.
+- Does **not** mean "must return stale data": the index may already be fresh enough.
+- Suitable for lists or reports that tolerate observable lag.
 
 ### 4.2. REQUEST_PLUS
 
-`QueryScanConsistency.REQUEST_PLUS` yêu cầu index liên quan **đạt mốc consistency của query** trước khi scan. Đây là lựa chọn khi ứng dụng yêu cầu query theo field phải bao gồm những thay đổi đã được xác nhận trước mốc query, với điều kiện dữ liệu vẫn khớp `WHERE` và không bị loại bởi `ORDER BY/LIMIT`.
+`QueryScanConsistency.REQUEST_PLUS` requires relevant indexes to **reach the query's consistency bound** before scanning. This is the choice when the application requires field queries to include changes acknowledged prior to the query bound, provided the data still matches `WHERE` and is not excluded by `ORDER BY/LIMIT`.
 
-Đặc điểm:
+Characteristics:
 
-- Giúp thực hiện read-after-write qua SQL++ query theo field, không cần giữ mutation token.
-- Có thể làm query **đợi Index Service**, tăng latency hoặc timeout nếu index lag.
-- Không tự tạo index, sửa sai query, bảo đảm uniqueness hay đồng bộ tất cả dịch vụ.
-- Mutation **sau mốc query** vẫn có thể xảy ra; không nên suy rằng mọi row phản ánh đúng một thời điểm không thay đổi.
+- Enables read-after-write via field-based SQL++ queries without holding mutation tokens.
+- Can cause the query to **wait on the Index Service**, increasing latency or timing out if the index lags.
+- Does not automatically create indexes, fix broken queries, guarantee uniqueness, or synchronize all services.
+- Mutations **after the query bound** can still occur; do not assume all rows reflect a single unchanging point in time.
 
-### 4.3. Bảng quyết định
+### 4.3. Decision table
 
-| Nhu cầu | Policy gợi ý | Lý do |
+| Need | Suggested policy | Reason |
 | --- | --- | --- |
-| Báo cáo cập nhật định kỳ, chấp nhận trễ | `NOT_BOUNDED` | Không cần chi phí chờ index mới |
-| Lịch sử đơn bắt buộc phản ánh ghi vừa hoàn tất | `REQUEST_PLUS` | Query đợi index đạt mốc phù hợp |
-| Đọc một Order vừa ghi và đã có ID | KV `findById` | Không cần secondary index |
-| Kiểm tra email có duy nhất dưới nhiều request đồng thời | Ghi có điều kiện/giao dịch phù hợp | Scan consistency **không** biến check-then-insert thành atomic |
-| Xác nhận Order chỉ khi status hợp lệ | KV + CAS/conditional write | Giải quyết xung đột ở đường ghi |
-| Search văn bản tự nhiên | Search API + Search index | Không dùng SQL++ scan consistency thay Search |
-| Query cần thấy chính các mutation đã biết qua token | Mutation-state-based consistency nếu stack hỗ trợ | Cơ chế khác, thường cần token và API phù hợp |
+| Periodically refreshed report, tolerates lag | `NOT_BOUNDED` | No need to pay index wait cost |
+| Order history required to reflect just-completed write | `REQUEST_PLUS` | Query waits for index to reach appropriate bound |
+| Read one Order just written whose ID is already known | KV `findById` | No secondary index needed |
+| Check email uniqueness under concurrent requests | Appropriate conditional write/transaction | Scan consistency does **not** make check-then-insert atomic |
+| Confirm Order only if status is valid | KV + CAS/conditional write | Resolve contention on the write path |
+| Natural-text search | Search API + Search index | Do not use SQL++ scan consistency in place of Search |
+| Query must see specific known mutations via token | Mutation-state-based consistency if stack supports | Different mechanism, typically requiring tokens and matching API |
 
-Tư duy đúng là **SLO độ mới của từng use case**, thay vì “mức cao hơn luôn tốt hơn”.
+The right mindset is **freshness SLO per use case**, rather than "higher is always better".
 
-## 5. Chuẩn bị entity, keyspace và chỉ mục
+## 5. Preparing Entity, Keyspace, and Index
 
-Giả sử ứng dụng có bucket `shop`, scope `sales` và collection `orders` đã được tạo sẵn. Entity minh họa:
+Assume the application has bucket `shop`, scope `sales`, and collection `orders` already created. Illustrative entity:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -196,12 +196,12 @@ public class OrderDocument {
 }
 ~~~
 
-- `@Id` ánh xạ metadata document key, không phải một field JSON luôn tồn tại.
-- `@Version` gắn với CAS để hỗ trợ optimistic locking khi ghi, **khác** với index freshness.
-- `@Scope` và `@Collection` chỉ định keyspace theo khả năng của phiên bản Spring Data. Chỉ cấu hình bucket không tự làm entity chuyển sang collection mong muốn.
-- `createdAt` trong ví dụ là chuỗi ISO-8601 UTC có quy tắc thống nhất. Nếu sử dụng `Instant`, cần kiểm tra converter và kiểu dữ liệu thực tế trong index.
+- `@Id` maps the document key metadata, not necessarily a JSON body field that always exists.
+- `@Version` binds to CAS to support optimistic locking on writes, **different** from index freshness.
+- `@Scope` and `@Collection` specify the keyspace per your Spring Data version's capabilities. Configuring only the bucket does not automatically move entities into the desired collection.
+- `createdAt` in the example is a UTC ISO-8601 string with consistent formatting. If using `Instant`, check the converter and the actual data type stored in the index.
 
-Cấu hình Spring Boot khởi đầu:
+Starter Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -214,16 +214,16 @@ spring:
       bucket-name: shop
 ~~~
 
-Credential thực phải đến từ secret/environment; không đưa mật khẩu thật vào source control. Cluster và tài khoản phải có quyền Data/Query phù hợp. Với `findByQuery` cần một secondary index cho điều kiện lọc và sắp xếp.
+Real credentials must come from secrets/environment variables; do not put real passwords into source control. The cluster and account must have proper Data/Query permissions. `findByQuery` requires a secondary index for filtering and sorting predicates.
 
-SQL++ minh họa:
+Illustrative SQL++:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Ví dụ câu truy vấn phục vụ trang lịch sử:
+Example query serving the history page:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -234,11 +234,11 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Đây là query minh họa, không nhất thiết giống nguyên văn SQL++ do Spring Data tạo. Generated SQL++ có thể thêm điều kiện type discriminator và metadata để tái tạo entity. Cần kiểm tra `EXPLAIN`, index được dùng, quyền query và số row thật.
+This is an illustrative query, not necessarily identical verbatim to SQL++ generated by Spring Data. Generated SQL++ may add type discriminator conditions and metadata to reconstruct entities. Check `EXPLAIN`, the index used, query permissions, and actual row counts.
 
-## 6. Cách ưu tiên: chọn mức consistency ngay trên fluent Template operation
+## 6. Preferred Approach: Choosing Consistency Directly on the Fluent Template Operation
 
-Cách dễ đọc với một DAO là gọi **`withConsistency(...)`** trên kết quả của `findByQuery(Entity.class)`. Phương thức này nhận enum `QueryScanConsistency` của Java SDK và áp dụng cho **lần thực thi query đó**.
+A readable approach in a DAO is calling **`withConsistency(...)`** on the result of `findByQuery(Entity.class)`. This method accepts the Java SDK `QueryScanConsistency` enum and applies it to **that query execution**.
 
 ~~~java
 import static org.springframework.data.couchbase.core.query.Query.query;
@@ -276,9 +276,9 @@ public class OrderQueryDao {
 }
 ~~~
 
-Lưu ý về tên `query`: phương thức static `Query.query(...)` và biến cục bộ `Query query` cùng xuất hiện hợp lệ khi khai báo; sau khi xây dựng biến, lời gọi trên fluent Template nhận đúng object.
+Note on the name `query`: the static method `Query.query(...)` and the local variable `Query query` coexist validly when declared; once the variable is built, the call on the fluent Template receives the right object.
 
-Cách dùng từ application service:
+Usage from an application service:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryScanConsistency.NOT_BOUNDED;
@@ -291,31 +291,31 @@ List<OrderDocument> mustIncludeAcknowledgedWrites =
         dao.listByCustomer("c-1001", REQUEST_PLUS);
 ~~~
 
-Đây là **hai lần gọi cùng DAO** nhưng yêu cầu consistency khác nhau. Không cần tạo hai bean Template, không đổi cấu hình toàn cục và không gắn `@ScanConsistency` lên toàn bộ Repository.
+These are **two calls to the same DAO** requesting different consistencies. No need to create two Template beans, change global configuration, or attach `@ScanConsistency` to an entire Repository.
 
-### 6.1. Vì sao dùng QueryCriteria thay ghép SQL++ thủ công?
+### 6.1. Why use QueryCriteria instead of concatenating SQL++ manually?
 
-`QueryCriteria.where("customerId").is(customerId)` biểu diễn điều kiện một cách có cấu trúc để Spring Data chuyển thành truy vấn và binding tương ứng. Không nối chuỗi input người dùng vào SQL++ theo mẫu:
+`QueryCriteria.where("customerId").is(customerId)` expresses the condition in a structured way so Spring Data translates it into the appropriate query and bindings. Do not concatenate user input strings into SQL++ like this:
 
 ~~~java
-// Tránh: dữ liệu người dùng trở thành một phần cú pháp SQL++.
+// Avoid: user data becomes part of the SQL++ syntax.
 String sql = "SELECT * FROM orders WHERE customerId = '"
         + customerId + "'";
 ~~~
 
-Với query phức tạp, cách mapping và binding có thể cần bổ sung hoặc dùng SDK QueryOptions có parameters. Dù chọn API nào cũng phải kiểm soát injection, quyền tenant và data projection.
+For complex queries, mapping and binding may need additions or SDK `QueryOptions` with parameters. Regardless of the API chosen, control injection, tenant permissions, and data projections.
 
-### 6.2. Tại sao giới hạn 20 row?
+### 6.2. Why limit to 20 rows?
 
-`REQUEST_PLUS` không giúp một query thiếu `LIMIT` tránh trả hàng trăm nghìn document. Với lịch sử đơn, cần giới hạn tại server và thiết kế phân trang. Khi dùng `Sort`, bảo đảm field `createdAt` có kiểu/định dạng nhất quán và index phục vụ filter/sort phù hợp.
+`REQUEST_PLUS` does not keep a query lacking `LIMIT` from returning hundreds of thousands of documents. For order history, limit on the server and design pagination. When using `Sort`, ensure `createdAt` has a consistent type/format and an index supporting the filter/sort.
 
-### 6.3. Khi nào nên dùng `one()` thay `all()`?
+### 6.3. When should you use `one()` instead of `all()`?
 
-`all()` trả tập kết quả của query. Nếu domain invariant bảo đảm có tối đa một document theo điều kiện và API dùng `one()`, phải hiểu trường hợp không có hoặc có nhiều kết quả. Với email khách hàng, nếu uniqueness chưa được bảo vệ ở đường ghi, đừng giả định `one()` tự áp đặt tính duy nhất. Khi đã có metadata ID của document, ưu tiên KV `findById(...).one(id)`.
+`all()` returns the query's result set. If a domain invariant guarantees at most one document matches the condition and the API uses `one()`, handle the zero-result or multiple-result cases. For customer email, if uniqueness is not protected on the write path, do not assume `one()` enforces uniqueness by itself. When the document's metadata ID is already known, prefer KV `findById(...).one(id)`.
 
-## 7. Cách thứ hai: gắn consistency vào Query object
+## 7. Second Approach: Attaching Consistency to the Query Object
 
-Lớp `org.springframework.data.couchbase.core.query.Query` hỗ trợ `scanConsistency(QueryScanConsistency)`. Có thể tạo một Query object **mới cho mỗi lời gọi**, gắn mức tương ứng, rồi truyền vào `matching(query)`.
+The `org.springframework.data.couchbase.core.query.Query` class supports `scanConsistency(QueryScanConsistency)`. You can create a **new Query object per call**, set the appropriate level, and pass it to `matching(query)`.
 
 ~~~java
 import static org.springframework.data.couchbase.core.query.Query.query;
@@ -347,14 +347,14 @@ public class OrderQueryObjectDao {
 }
 ~~~
 
-Trong phương pháp này, **Query object mang consistency**, còn fluent operation không gọi `withConsistency(...)` riêng. Hai lựa chọn đều là một phần của API Spring Data Couchbase hiện đại; hãy xác minh hành vi tương ứng trong phiên bản được quản lý bởi Spring Boot của dự án.
+In this approach, **the Query object carries the consistency**, while the fluent operation does not call `withConsistency(...)` separately. Both options are part of modern Spring Data Couchbase APIs; verify the corresponding behavior in the version managed by your project's Spring Boot BOM.
 
-### 7.1. Không giữ một Query mutable làm biến dùng chung
+### 7.1. Do not hold a mutable Query as a shared variable
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ~~~java
-// KHÔNG nên chia sẻ một Query rồi thay đổi policy giữa các request.
+// DO NOT share a Query and mutate policy across requests.
 private static final Query SHARED =
         query(where("status").is("CREATED"));
 
@@ -362,11 +362,11 @@ private static final Query SHARED =
 // Request B: SHARED.scanConsistency(NOT_BOUNDED)
 ~~~
 
-`Query.scanConsistency(...)` là thao tác cấu hình instance. Nếu cùng object bị tái sử dụng và sửa đồng thời, hai request có thể ảnh hưởng lựa chọn của nhau. **Tái sử dụng bean CouchbaseTemplate**, nhưng xây Query mới trong từng method/request hoặc dùng cấu trúc bất biến do ứng dụng tự quản lý.
+`Query.scanConsistency(...)` mutates the instance configuration. If the same object is reused and modified concurrently, two requests can interfere with each other's settings. **Reuse the `CouchbaseTemplate` bean**, but construct a new `Query` per method/request or use immutable structures managed by the application.
 
-### 7.2. Không tạo hai nguồn cấu hình mâu thuẫn
+### 7.2. Do not create two conflicting configuration sources
 
-Tránh:
+Avoid:
 
 ~~~java
 Query query = query(where("status").is("CREATED"))
@@ -378,11 +378,11 @@ template.findByQuery(OrderDocument.class)
         .all();
 ~~~
 
-Ngay cả khi phiên bản xác định rõ mức ưu tiên, đoạn code buộc người đọc đoán ý định. Quy ước tốt là **một query chỉ chọn policy ở một nơi**; nếu tổ chức cần override theo layer, phải có hợp đồng và test precedence rõ ràng.
+Even if the version defines a clear precedence, this snippet forces readers to guess the intent. Good practice is **choosing policy in only one place per query**; if an organization needs layer overrides, establish explicit precedence contracts and tests.
 
-## 8. Chọn policy dựa vào SLO của từng use case
+## 8. Choosing Policy Based on Each Use Case's SLO
 
-Đừng nhận trực tiếp giá trị `REQUEST_PLUS` từ query parameter công khai mà không có giới hạn vì client có thể khiến hệ thống tốn chi phí chờ index. Một giải pháp là định nghĩa chính sách nghiệp vụ riêng:
+Do not accept `REQUEST_PLUS` directly from public query parameters without limits because clients could force expensive index waits across the system. One solution is defining your own domain policy:
 
 ~~~java
 public enum OrderReadFreshness {
@@ -391,7 +391,7 @@ public enum OrderReadFreshness {
 }
 ~~~
 
-Ánh xạ policy sang SDK enum ở persistence boundary:
+Map the policy to the SDK enum at the persistence boundary:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -428,47 +428,47 @@ public List<OrderDocument> recentOrdersForCustomer(
 }
 ~~~
 
-Đoạn trên biểu đạt **chính sách đơn giản cho ví dụ**, không phải một tín hiệu bảo mật. Trong thực tế, service cần biết luồng ghi trước đó có hoàn tất và có cùng keyspace không, giới hạn tải, và có thể chọn cách **trả Order vừa lưu** thay vì chạy lại query lịch sử.
+The snippet above expresses a **simple example policy**, not a security signal. In practice, the service must know whether the prior write flow completed in the same keyspace, enforce load limits, and may choose to **return the just-saved Order** instead of re-running a history query.
 
-### 8.1. Lợi ích khi tách policy khỏi API của SDK
+### 8.1. Benefits of decoupling policy from SDK APIs
 
-- Service nói bằng ngôn ngữ nghiệp vụ: “danh sách vừa đặt hàng phải mới”.
-- Persistence layer chịu trách nhiệm chuyển thành consistency option.
-- Test policy không cần nối tới Couchbase; test **tính đúng đắn query** vẫn cần database thật.
-- Có thể thay chiến lược khi xuất hiện khả năng mutation token, cache hay read model riêng mà không sửa mọi controller.
+- The service speaks in domain language: "the post-checkout list must be fresh".
+- The persistence layer is responsible for translating into a consistency option.
+- Testing the policy does not require connecting to Couchbase; testing **query correctness** still requires a real database.
+- You can swap strategies when adopting mutation tokens, caches, or dedicated read models without rewriting every controller.
 
-### 8.2. Khi nào nên khai báo luôn enum ở DAO?
+### 8.2. When should the DAO accept the enum directly?
 
-Nếu DAO chỉ dành cho application code nội bộ, nhận trực tiếp `QueryScanConsistency` cũng hợp lý. Nhiều lớp trừu tượng không có giá trị sẽ làm code khó đọc. Hãy chọn cách đơn giản nhất vẫn bảo vệ được ý định và SLO.
+If the DAO is strictly for internal application code, accepting `QueryScanConsistency` directly is also reasonable. Too many low-value abstraction layers make code harder to read. Choose the simplest approach that still protects intent and SLOs.
 
-## 9. Phạm vi cài đặt: một query khác với mặc định toàn Template
+## 9. Configuration Scope: One Query vs. Template-Wide Default
 
-`CouchbaseTemplate` có thể có default scan consistency được cấu hình qua bean/configuration theo phiên bản. Entity `@Document` hoặc Repository cũng có thể mang metadata consistency. Nhưng yêu cầu của bài là **chọn từng truy vấn**.
+`CouchbaseTemplate` may have a default scan consistency configured via bean/configuration depending on version. Entity `@Document` or Repository may also carry consistency metadata. However, the goal of this lesson is **per-query selection**.
 
-| Nơi chọn consistency | Phạm vi tác động dự kiến | Ưu điểm | Rủi ro |
+| Where consistency is chosen | Expected impact scope | Pros | Risks |
 | --- | --- | --- | --- |
-| `withConsistency(...)` trên fluent operation | Một lần gọi query | Rõ, cục bộ, dễ kiểm thử | Lặp code nếu nhiều query chung policy |
-| `Query.scanConsistency(...)` | Query instance được truyền tới Template | Đi cùng filter/sort/limit | Query mutable nếu tái sử dụng |
-| Metadata entity/repository | Nhiều thao tác liên quan type | Ít lặp cấu hình | Có thể chờ index ngoài ý muốn |
-| Template default | Nhiều query qua cùng bean | Chính sách mặc định nhất quán | Khó phân biệt endpoint cần nhanh |
-| SDK `QueryOptions.scanConsistency(...)` | Một SQL++ SDK query | Điều khiển trực tiếp | Bỏ qua một số mapping/converter Spring Data |
+| `withConsistency(...)` on fluent operation | Single query call | Clear, localized, easy to test | Code duplication if many queries share a policy |
+| `Query.scanConsistency(...)` | Query instance passed to Template | Lives alongside filter/sort/limit | Mutable Query if reused |
+| Entity/repository metadata | Multiple operations related to type | Less configuration repetition | May unintentionally wait on index |
+| Template default | Multiple queries through same bean | Consistent default policy | Harder to differentiate fast endpoints |
+| SDK `QueryOptions.scanConsistency(...)` | One SQL++ SDK query | Direct control | Bypasses some Spring Data mapping/converters |
 
-**Khuyến nghị cho lớp Query DAO:** bắt đầu bằng `withConsistency(...)` hoặc `Query.scanConsistency(...)` mỗi lần gọi. Chỉ đưa thành default rộng hơn nếu **mọi** query liên quan có cùng SLO và đã đo tác động.
+**Recommendation for Query DAOs:** start with `withConsistency(...)` or `Query.scanConsistency(...)` per call. Only promote to a broader default if **all** related queries share the exact same SLO and you have measured the impact.
 
-### 9.1. @ScanConsistency của Repository không thay Query của Template
+### 9.1. Repository `@ScanConsistency` does not replace Template Query settings
 
-`@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)` thuộc `org.springframework.data.couchbase.repository` và thường cấu hình **repository queries**. Nó không phải chú thích bắt buộc cho DAO dùng Template và không nên xem như cách đổi mọi SQL++ query trong ứng dụng.
+`@ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)` belongs to `org.springframework.data.couchbase.repository` and typically configures **repository queries**. It is not a required annotation for Template-based DAOs and should not be viewed as a way to change every SQL++ query in the application.
 
-Ví dụ:
+Example:
 
 ~~~java
 @ScanConsistency(query = QueryScanConsistency.REQUEST_PLUS)
 List<OrderDocument> findByCustomerId(String customerId);
 ~~~
 
-Đây là cách khai báo cho method Repository. Với Template custom query, ta có thể dùng chính `withConsistency(...)` ngay lúc thực thi, phù hợp khi mỗi yêu cầu nghiệp vụ cần độ mới khác nhau. Cần chú ý precedence giữa các cấu hình nếu dự án kết hợp nhiều tầng; xác nhận bằng integration test trên bộ phiên bản cụ thể.
+This is how you declare it on a Repository method. For custom Template queries, use `withConsistency(...)` right at execution time, which works well when different business requests require different freshness. Pay attention to precedence among configurations if your project combines multiple layers; verify via integration tests on your exact version stack.
 
-## 10. Phân biệt findById và findByQuery trong Template
+## 10. Distinguishing findById and findByQuery in Template
 
 ~~~java
 import org.springframework.data.couchbase.core.CouchbaseTemplate;
@@ -487,28 +487,28 @@ public class OrderDetailDao {
 }
 ~~~
 
-Ở đây `documentId` phải có dạng đầy đủ mà ứng dụng dùng, ví dụ `order::o-1001`. Thao tác `findById` là đường **KV**, không phải SQL++ secondary-index scan. Đặt `REQUEST_PLUS` cho query danh sách sẽ không tác động tới lệnh KV này.
+Here `documentId` must have the full form used by the application, such as `order::o-1001`. The `findById` operation is the **KV** path, not a SQL++ secondary-index scan. Setting `REQUEST_PLUS` on a list query will not affect this KV command.
 
-Sơ đồ phân loại:
+Classification diagram:
 
 ~~~mermaid
 flowchart TD
-    A{"Có biết document ID?"}
-    A -->|Có| K["template.findById(...).one(id)"]
-    A -->|Không, cần lọc theo field| Q["template.findByQuery(Entity.class)"]
-    K --> G["KV, không cần secondary index"]
-    Q --> P{"Cần query phản ánh mutation mới tới mốc request?"}
-    P -->|Có| R["withConsistency(REQUEST_PLUS)"]
-    P -->|Không| N["withConsistency(NOT_BOUNDED)"]
+    A{"Is the document ID known?"}
+    A -->|Yes| K["template.findById(...).one(id)"]
+    A -->|No, need to filter by field| Q["template.findByQuery(Entity.class)"]
+    K --> G["KV, no secondary index needed"]
+    Q --> P{"Must query reflect recent mutations up to request bound?"}
+    P -->|Yes| R["withConsistency(REQUEST_PLUS)"]
+    P -->|No| N["withConsistency(NOT_BOUNDED)"]
     R --> IDX["SQL++ / Index Service"]
     N --> IDX
 ~~~
 
-Điều này có thể giảm độ trễ đáng kể ở luồng **vừa ghi xong, biết key của document**: trả ngay kết quả `save/upsert` hoặc KV đọc lại thay vì ép query theo field phải chờ index.
+This can cut latency substantially in flows that **just wrote a document and know its key**: immediately return the `save/upsert` result or re-read via KV instead of forcing a field query to wait on the index.
 
-## 11. ReactiveCouchbaseTemplate: consistency riêng cho từng Flux/Mono
+## 11. ReactiveCouchbaseTemplate: Per-Flux/Mono Consistency
 
-Một ứng dụng Spring WebFlux có thể dùng `ReactiveCouchbaseTemplate`. Giao diện fluent query reactive cũng hỗ trợ `withConsistency(QueryScanConsistency)` trong các phiên bản tương thích.
+A Spring WebFlux application can use `ReactiveCouchbaseTemplate`. The reactive fluent query interface also supports `withConsistency(QueryScanConsistency)` in compatible versions.
 
 ~~~java
 import static org.springframework.data.couchbase.core.query.Query.query;
@@ -544,9 +544,9 @@ public class ReactiveOrderQueryDao {
 }
 ~~~
 
-`Flux<OrderDocument>` là luồng 0..n kết quả. Nó **không tự làm SQL++ query nhanh hơn**, không biến index thành nhất quán tức thì và cũng không làm mất chi phí đợi khi dùng `REQUEST_PLUS`.
+`Flux<OrderDocument>` is a 0..n stream of results. It **does not make SQL++ queries faster**, does not make indexes instantaneously consistent, and does not eliminate the wait cost when using `REQUEST_PLUS`.
 
-### 11.1. Ghép ghi trước rồi query sau
+### 11.1. Chaining write-before-query
 
 ~~~java
 import reactor.core.publisher.Flux;
@@ -564,44 +564,44 @@ public Flux<OrderDocument> saveThenLoadRecent(
 }
 ~~~
 
-Ví dụ giả định `savePublisher` chứa thao tác ghi thực và `reactiveOrderQueryDao` đã được inject. `thenMany` đảm bảo publisher query được subscribe **sau khi** publisher save hoàn tất thành công, nhưng không tự tạo transaction. Nếu write lỗi, query không tiếp tục theo luồng thành công bình thường.
+The example assumes `savePublisher` holds an actual write operation and `reactiveOrderQueryDao` is injected. `thenMany` ensures the query publisher is subscribed **after** the save publisher completes successfully, though it does not create a transaction. If the write fails, the query does not proceed along the success path.
 
-**Không dùng:**
+**Do not use:**
 
 ~~~java
-// Sai trong WebFlux event-loop:
+// Wrong on WebFlux event-loop:
 List<OrderDocument> rows = blockingTemplate
         .findByQuery(OrderDocument.class)
         .all();
 return Mono.just(rows);
 ~~~
 
-Đoạn trên gọi I/O blocking trước khi tạo `Mono`. Dùng Reactive Template thực sự khi cần pipeline non-blocking. Nếu phải tích hợp client blocking tạm thời, cô lập nó bằng scheduler dành cho blocking với giới hạn phù hợp, nhưng đó không biến truy cập bản chất thành non-blocking.
+The snippet above executes blocking I/O before constructing the `Mono`. Use `ReactiveCouchbaseTemplate` directly when a non-blocking pipeline is needed. If a blocking client must be integrated temporarily, isolate it on a bounded blocking scheduler, though that does not make the underlying access non-blocking.
 
-### 11.2. Backpressure không bỏ qua chỉ mục hoặc số hàng truy vấn
+### 11.2. Backpressure does not bypass indexes or query row counts
 
-Reactive `Flux` có thể giúp phối hợp kết quả, nhưng đừng truy vấn toàn bộ lịch sử rồi áp dụng `take(20)` tại Java để thay thế `LIMIT 20` ở server. Cần phân trang từ Query object và kiểm soát concurrency downstream; độ mới của index là một mối quan tâm khác với backpressure.
+Reactive `Flux` helps coordinate results, but do not query the entire history and apply `take(20)` in Java to replace server-side `LIMIT 20`. Paginate in the `Query` object and control downstream concurrency; index freshness is a separate concern from backpressure.
 
-## 12. Phân trang, sort, projection và độ mới dữ liệu
+## 12. Pagination, Sorting, Projection, and Data Freshness
 
-Một query `REQUEST_PLUS` đã đợi index bắt kịp vẫn có thể **không trả document bạn muốn** vì logic query:
+A `REQUEST_PLUS` query that waited for the index to catch up can still **not return the document you expected** due to query logic:
 
-- `WHERE` không khớp.
-- Tham số customerId/tenantId sai.
-- `ORDER BY` và `LIMIT` loại document khỏi trang.
-- Document thay đổi sau mốc consistency.
-- Generated query có type discriminator không khớp.
-- Entity map tới nhầm scope/collection.
-- Query plan không dùng index dự kiến.
-- Lỗi timeout/thiếu quyền bị tầng ứng dụng che giấu thành danh sách rỗng.
+- `WHERE` does not match.
+- Wrong customerId/tenantId parameter.
+- `ORDER BY` and `LIMIT` push the document off the page.
+- Document changed after the consistency bound.
+- Generated query has a mismatched type discriminator.
+- Entity maps to the wrong scope/collection.
+- Query plan does not use the expected index.
+- Timeout/permission errors are masked into an empty list by the application layer.
 
-Vì thế, hãy tách:
+Therefore, separate:
 
-1. **Query semantics:** điều kiện lọc, sắp xếp, projection, tenant và page.
-2. **Query index freshness:** mốc mutation index phải bắt kịp.
-3. **Domain consistency:** có cần CAS/transaction bảo vệ bất biến không?
+1. **Query semantics:** filters, sorting, projections, tenant, and page.
+2. **Query index freshness:** the mutation bound the index must catch up to.
+3. **Domain consistency:** whether CAS/transactions are needed to protect invariants.
 
-### 12.1. Query object có limit và sort
+### 12.1. Query object with limit and sort
 
 ~~~java
 Query query = Query.query(
@@ -612,21 +612,21 @@ Query query = Query.query(
         .limit(20);
 ~~~
 
-Đoạn trên minh họa ý định **sắp xếp ổn định**. Lưu ý: trường `id` của Java entity thường ánh xạ document ID metadata, **không nhất thiết là JSON body field**. Việc `Sort.by("id")` được chuyển thành biểu thức SQL++ nào phụ thuộc mapping; đừng sử dụng đoạn minh họa này như cam kết tie-breaker `META().id` ở mọi phiên bản. Nếu cần phân trang với tie-breaker theo metadata ID, hãy xem generated SQL++ và chọn query/projection hoặc SDK query rõ ràng.
+The snippet above illustrates the intent of **stable sorting**. Note: the Java entity's `id` field typically maps to document ID metadata, **not necessarily a JSON body field**. Which SQL++ expression `Sort.by("id")` translates to depends on mapping; do not treat this illustration as a guaranteed `META().id` tie-breaker in every version. If pagination requires a metadata ID tie-breaker, inspect the generated SQL++ and choose explicit queries/projections or SDK queries.
 
-### 12.2. Không hiểu LIMIT là bảo đảm read-your-writes
+### 12.2. Do not confuse LIMIT with a read-your-writes guarantee
 
-Một Order vừa tạo không xuất hiện trong 20 đơn mới nhất có thể là do có nhiều Order khác mới hơn theo sắp xếp; index hoàn toàn có thể đã mới. Trước khi tăng consistency, hãy xác nhận ID, điều kiện, thứ tự, pagination và document nguồn.
+A newly created Order missing from the 20 newest orders may happen because there are newer Orders per sort order; the index may be completely fresh. Before raising consistency, verify ID, conditions, sort order, pagination, and the source document.
 
-### 12.3. Count và các thao tác Template khác
+### 12.3. Count and other Template operations
 
-Template có các thao tác như `count(Query, Class<?>)`, `exists` hoặc `removeByQuery` theo khả năng phiên bản. Với query tổng hợp/count dựa vào index, cần đặt policy trên **đúng Query/operation**; không mặc định một cấu hình trên `findByQuery` sẽ áp dụng cho các phương thức khác trong ứng dụng. Với thao tác xóa theo điều kiện SQL++, còn phải cân nhắc concurrency, tính nguyên tử và an toàn nghiệp vụ; không chọn consistency như một cách thay thế transaction.
+Template has operations like `count(Query, Class<?>)`, `exists`, or `removeByQuery` depending on version capabilities. For index-based aggregate/count queries, set the policy on the **specific Query/operation**; do not assume a setting on `findByQuery` carries over to other methods in the application. For conditional SQL++ deletions, also evaluate concurrency, atomicity, and business safety; do not choose consistency as a substitute for transactions.
 
-## 13. Khi cần mức nhất quán theo mutation token
+## 13. When You Need Mutation-Token Consistency
 
-Bên cạnh `NOT_BOUNDED` và `REQUEST_PLUS`, Couchbase Java SDK hỗ trợ mô hình yêu cầu query đợi index phản ánh **những mutation cụ thể đã quan sát** bằng mutation token/state, thường được gọi là `at_plus` hoặc consistent-with.
+Alongside `NOT_BOUNDED` and `REQUEST_PLUS`, the Couchbase Java SDK supports asking a query to wait for the index to reflect **specific observed mutations** via a mutation token/state, commonly called `at_plus` or consistent-with.
 
-Ý tưởng:
+Concept:
 
 ~~~text
 SDK KV upsert Order A  -> mutation token A
@@ -636,29 +636,29 @@ SDK KV upsert Order B  -> mutation token B
                     MutationState(A,B)
                            |
                            v
-          Query yêu cầu consistent-with(state)
+          Query requests consistent-with(state)
                            |
                            v
-             Index bắt kịp các mốc đã chỉ ra
+             Index catches up to specified bounds
 ~~~
 
-### 13.1. Khác REQUEST_PLUS thế nào?
+### 13.1. How does it differ from REQUEST_PLUS?
 
-- `REQUEST_PLUS` đợi index đến mốc dữ liệu phù hợp của request mới.
-- Mutation-state-based consistency đợi những mutation cụ thể đã được nêu trong state, khi API hỗ trợ.
-- Token/state **không** đại diện cho snapshot lịch sử cố định hoặc transaction ID.
+- `REQUEST_PLUS` waits for the index up to the appropriate data bound of the new request.
+- Mutation-state-based consistency waits for the specific mutations listed in the state, when supported by the API.
+- A token/state does **not** represent a fixed historical snapshot or a transaction ID.
 
-### 13.2. Dùng với Template ra sao?
+### 13.2. How is it used with Template?
 
-Các fluent interfaces của Template có thể có các phương thức `consistentWith(...)` ở một số phiên bản, nhưng cần phân biệt overload/phương thức bị deprecated với `withConsistency(QueryScanConsistency)`. Khi cần truyền `MutationState`, hãy tra Java API đúng phiên bản và xác minh signature; đừng truyền một token tự chế hoặc timestamp của máy client.
+Template fluent interfaces may have `consistentWith(...)` methods in some versions, though you must distinguish overloads or deprecated methods from `withConsistency(QueryScanConsistency)`. When passing a `MutationState`, consult the exact Java API version and verify signatures; do not pass an invented token or client-machine timestamp.
 
-Nếu Spring Data layer không trả token trong kết quả `save` cần thiết cho luồng cụ thể, một **SDK gateway** có thể là nơi giữ kết quả mutation và chuyển mutation state sang truy vấn SDK. Khi làm vậy, phải giữ đúng keyspace, quyền, JSON mapping và logic CAS của các code path khác.
+If the Spring Data layer does not return the token needed from `save` for a specific flow, an **SDK gateway** can capture mutation results and pass the mutation state to an SDK query. When doing so, maintain matching keyspace, permissions, JSON mapping, and CAS logic with other code paths.
 
-**Khuyến nghị:** Chỉ đưa mutation token vào ứng dụng khi cần phân biệt các ghi của chính request với mutation khác. Với phần lớn query Template thông thường, quyết định rõ giữa `NOT_BOUNDED` và `REQUEST_PLUS` trước.
+**Recommendation:** Introduce mutation tokens into the application only when you need to distinguish one request's writes from other mutations. For most typical Template queries, first decide cleanly between `NOT_BOUNDED` and `REQUEST_PLUS`.
 
-## 14. Khi nào rơi xuống Couchbase Java SDK?
+## 14. When to Drop Down to the Couchbase Java SDK?
 
-Nếu Template không phơi bày một option đặc thù ở phiên bản đang dùng, có thể gọi Java SDK Query API trực tiếp với `QueryOptions`.
+If Template does not expose a specific option in the version in use, you can call the Java SDK Query API directly with `QueryOptions`.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -698,89 +698,89 @@ public class RawOrderQueryGateway {
 }
 ~~~
 
-SDK trả `QueryResult`/raw rows; nó **không tự áp dụng tất cả annotation và converter của Spring Data**. Một SQL++ query SDK có thể không tự thêm điều kiện `_class` và metadata mapping như Template. Chỉ cần khác JSON shape, discriminator hoặc projection là kết quả của hai lớp API có thể khác nhau, dù consistency giống hệt.
+The SDK returns `QueryResult`/raw rows; it **does not automatically apply all Spring Data annotations and converters**. An SDK SQL++ query may not automatically add `_class` filters and mapping metadata like Template does. Even slight differences in JSON shape, discriminator, or projection can cause the two API layers to return different results despite identical consistency.
 
-SDK thích hợp với những thao tác chuyên biệt như sub-document, KV mutation options hoặc token-based consistency nếu phiên bản Template không đáp ứng, nhưng đừng lạm dụng nó chỉ vì không rõ cách gọi `withConsistency(...)`.
+The SDK fits specialized operations such as sub-document, KV mutation options, or token-based consistency if your Template version lacks them, but do not overuse it just because `withConsistency(...)` syntax was unclear.
 
-## 15. CAS, TTL, transaction và durability: ranh giới không được trộn
+## 15. CAS, TTL, Transactions, and Durability: Boundaries Not to Mix
 
-### 15.1. CAS: ngăn mất cập nhật trên một document
+### 15.1. CAS: preventing lost updates on one document
 
 ~~~text
-A đọc Order, CAS = C1
-B đọc Order, CAS = C1
-A sửa status, ghi thành công -> CAS = C2
-B cố ghi object cũ với CAS = C1 -> conflict
+A reads Order, CAS = C1
+B reads Order, CAS = C1
+A edits status, write succeeds -> CAS = C2
+B tries to write old object with CAS = C1 -> conflict
 ~~~
 
-`@Version` ở Spring Data Couchbase có thể bảo vệ optimistic locking qua CAS. Bật `REQUEST_PLUS` trên query Template **không** ngăn B ghi đè A nếu đường ghi không có kiểm tra CAS/điều kiện thích hợp.
+`@Version` in Spring Data Couchbase can enforce optimistic locking via CAS. Enabling `REQUEST_PLUS` on a Template query does **not** stop B from overwriting A if the write path lacks proper CAS/conditional checks.
 
-### 15.2. TTL: document tự hết hạn theo metadata
+### 15.2. TTL: documents auto-expire via metadata
 
-Một session có TTL 30 phút phải được thiết lập expiry metadata qua API hỗ trợ, không chỉ thêm JSON field `expiresAt`. Search/query theo index có thể có độ trễ phản ánh expiry. Vì thế, không xác thực một session chỉ bằng một query Template theo field với mức consistency mặc định; nên kiểm tra bằng session key và quy tắc revoke/expiry.
+A session with a 30-minute TTL must set expiry metadata via a supported API, not merely add an `expiresAt` JSON field. Search/index queries can lag in reflecting expiry. Therefore, do not validate a session solely with a field-based Template query at default consistency; check by session key and revocation/expiry rules.
 
-### 15.3. Transaction: nhiều document phải cùng thành công
+### 15.3. Transactions: multiple documents must succeed together
 
-Nếu tạo Order đồng thời trừ Inventory ở hai document, cần transaction Couchbase phù hợp hoặc workflow bù trừ/idempotency. `REQUEST_PLUS` không làm `order.save` và `inventory.save` trở thành một transaction và không thay thế xử lý commit ambiguous.
+If creating an Order also deducts Inventory in two documents, you need an appropriate Couchbase transaction or compensating/idempotent workflow. `REQUEST_PLUS` does not turn `order.save` and `inventory.save` into a single transaction and does not replace handling ambiguous commits.
 
-### 15.4. Durability: bảo đảm ghi bền khác bảo đảm index mới
+### 15.4. Durability: durable write guarantees differ from fresh index guarantees
 
-Durability kiểm soát mức xác nhận mutation theo yêu cầu. SQL++ consistency kiểm soát mốc index trước khi scan. Một write có durability cao **không** tự làm query `NOT_BOUNDED` thấy ngay, và một query `REQUEST_PLUS` cũng không thay durability của write.
+Durability controls the required level of mutation persistence acknowledgment. SQL++ consistency controls the index bound before scanning. A high-durability write does **not** automatically make `NOT_BOUNDED` queries see it immediately, nor does a `REQUEST_PLUS` query change the write's durability.
 
-### 15.5. Cần ưu tiên nguồn có thẩm quyền
+### 15.5. Prefer authoritative sources
 
-Đừng dùng một query Template theo field với index có thể trễ để quyết định duy nhất email, tồn kho hoặc trạng thái thanh toán. Với bất biến nghiệp vụ, thiết kế ID/conditional write/CAS/transaction/idempotency trên **đường ghi**.
+Do not use a field-based Template query against a potentially lagging index to decide email uniqueness, inventory availability, or payment state. For business invariants, design IDs/conditional writes/CAS/transactions/idempotency on the **write path**.
 
-## 16. Phân tích hiệu năng và ngân sách timeout
+## 16. Performance Analysis and Timeout Budgets
 
-Khi query chạy với `REQUEST_PLUS`, tổng latency có thể gồm:
+When a query runs with `REQUEST_PLUS`, total latency can include:
 
 ~~~text
 Request -> Query Service
-   + lập kế hoạch query
-   + chờ Index Service đạt mốc consistency
+   + plan the query
+   + wait for Index Service to reach consistency bound
    + scan/fetch/filter/sort/project
-   + chuyển row về ứng dụng
-   + chuyển thành Java entity
+   + transfer rows back to application
+   + map into Java entities
 ~~~
 
-Với `NOT_BOUNDED`, query không cần đợi index tới mốc như `REQUEST_PLUS`, nhưng chi phí scan/fetch/sort vẫn có thể lớn nếu index/SQL++ thiết kế chưa tốt.
+With `NOT_BOUNDED`, the query does not need to wait for the index to reach a bound like `REQUEST_PLUS`, though scan/fetch/sort costs can still be high if the index/SQL++ design is poor.
 
-| Tín hiệu | Điều cần đo | Gợi ý xử lý |
+| Signal | What to measure | Suggested action |
 | --- | --- | --- |
-| p95/p99 tăng chỉ khi REQUEST_PLUS | Chờ index và mutation backlog | Sizing Index Service hoặc chọn policy có chọn lọc |
-| Cả hai mode đều chậm | Query plan, sort/fetch, mạng | `EXPLAIN`, index, projection, pagination |
-| REQUEST_PLUS timeout khi ghi hàng loạt | Index đang bắt kịp | Tăng query timeout hợp lý, giảm tải, xem SLO |
-| Nhiều request chờ cùng lúc | Concurrency, scheduler/thread pool | Giới hạn tải và quan sát hàng đợi |
-| Kết quả thiếu dù REQUEST_PLUS thành công | Filter/limit/tenant/type metadata | Debug query thay vì tăng consistency |
-| Query WebFlux chặn event loop | Dùng blocking Template trong reactive handler | Chuyển Reactive Template hoặc cô lập blocking |
+| p95/p99 spikes only with REQUEST_PLUS | Index wait and mutation backlog | Size Index Service or apply policy selectively |
+| Both modes are slow | Query plan, sort/fetch, network | `EXPLAIN`, indexes, projections, pagination |
+| REQUEST_PLUS times out during bulk writes | Index catching up | Set reasonable query timeouts, shed load, review SLO |
+| Many requests wait concurrently | Concurrency, scheduler/thread pools | Bound load and monitor queues |
+| Missing results even when REQUEST_PLUS succeeds | Filters/limits/mapping/tenant/type metadata | Debug query instead of raising consistency |
+| WebFlux query blocks event loop | Using blocking Template in reactive handler | Switch to Reactive Template or isolate blocking |
 
-### 16.1. Mức consistency có thể là chi phí chung của endpoint
+### 16.1. Consistency can become a shared endpoint cost
 
-Nếu một service gọi ba query `REQUEST_PLUS` tuần tự, tổng độ trễ có thể cộng nhiều khoảng chờ. Với request có thời hạn, cần tối ưu **workflow** chứ không chỉ từng query. Nếu đã có Order ID, một KV get có thể tránh query SQL++ và index wait.
+If a service invokes three `REQUEST_PLUS` queries sequentially, total latency can add multiple wait intervals. For time-budgeted requests, optimize the **workflow** rather than just individual queries. When an Order ID is already available, a KV get can avoid SQL++ queries and index waits altogether.
 
-### 16.2. Không tự động retry tất cả lỗi timeout
+### 16.2. Do not auto-retry every timeout error
 
-Timeout khi query không nhất thiết là lỗi dữ liệu; cần phân biệt query/cluster lỗi, index lag, quyền và ngân sách request. Với thao tác ghi, timeout có thể khiến kết quả commit không rõ; phải có idempotency và kiểm tra trạng thái trước khi retry. Với query đọc, retry có giới hạn/backoff có thể hợp lý, nhưng retry liên tục trên Index Service đang quá tải có thể khuếch đại sự cố.
+A query timeout is not necessarily a data error; distinguish query/cluster failures, index lag, permissions, and request budgets. For writes, timeouts can leave commit outcomes ambiguous; require idempotency and status checks before retrying. For read queries, bounded retries with backoff can make sense, though hammering an overloaded Index Service with retries can amplify an outage.
 
-## 17. Integration test: chứng minh chính sách từng query hoạt động
+## 17. Integration Tests: Proving Per-Query Policies Work
 
-Mock `CouchbaseTemplate` có thể kiểm tra DAO **chọn enum đúng**, nhưng không xác minh Index Service đã bắt kịp mutation. Cần cả **unit test cho policy** và **integration test với Couchbase thật**.
+Mocking `CouchbaseTemplate` can verify that the DAO **picks the right enum**, yet cannot verify that the Index Service caught up with mutations. You need both **unit tests for policy** and **integration tests against a real Couchbase instance**.
 
-### 17.1. Thiết kế test không flaky
+### 17.1. Designing a non-flaky test
 
-1. Chuẩn bị bucket/scope/collection riêng cho test và secondary index thích hợp.
-2. Sinh Order ID và customerId ngẫu nhiên để tránh đụng dữ liệu khác.
-3. Ghi Order bằng Template/Repository, xác nhận kết quả.
-4. Đọc `findById` theo key để xác minh document nguồn.
-5. Gọi query `NOT_BOUNDED` và ghi nhận kết quả; **không assert nó bắt buộc thiếu Order**.
-6. Gọi query `REQUEST_PLUS` khi không có mutation cạnh tranh/xóa document; xác nhận Order xuất hiện khi `WHERE` và `LIMIT` cho phép.
-7. Dọn fixture và đo thời gian p95/p99 dưới background write load phù hợp.
-8. Xác minh Query Service nhận đúng consistency policy bằng trace/query request diagnostics nếu muốn kiểm tra cấu hình, vì một kết quả có row tự nó chưa chứng minh REQUEST_PLUS đã được dùng.
+1. Prepare a dedicated test bucket/scope/collection and appropriate secondary indexes.
+2. Generate random Order IDs and customerIds to avoid colliding with other data.
+3. Write the Order via Template/Repository and confirm the result.
+4. Read `findById` by key to verify the source document.
+5. Run a `NOT_BOUNDED` query and record the result; **do not assert it must miss the Order**.
+6. Run a `REQUEST_PLUS` query without concurrent mutations/deletions; verify the Order appears when `WHERE` and `LIMIT` allow.
+7. Clean up fixtures and measure p95/p99 timings under representative background write load.
+8. Verify the Query Service receives the expected consistency policy via traces/query request diagnostics if checking configuration, since returning rows alone does not prove `REQUEST_PLUS` was used.
 
-### 17.2. Ví dụ Spring Boot integration test
+### 17.2. Spring Boot integration test example
 
-Ví dụ này giả định `OrderDocument` từ mục 5, một bean `CouchbaseTemplate` và index `customerId` đang online:
+This example assumes `OrderDocument` from section 5, a `CouchbaseTemplate` bean, and an online `customerId` index:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -838,59 +838,59 @@ class TemplateConsistencyIT {
 }
 ~~~
 
-Đây là **ví dụ kiểm thử phụ thuộc fixture**: phải chuẩn bị cluster test và index, cấu hình quyền, test isolation, cleanup và xử lý tình huống timeout/ambiguous mutation. Nếu insert thực sự đã ghi nhưng client không nhận ACK, cờ `saved` chưa chắc bật; suite thực cần cơ chế dọn dữ liệu theo tiền tố test để tránh tích lũy rác. Tuyệt đối không chạy test xóa dữ liệu trên môi trường production.
+This is a **fixture-dependent test example**: you must prepare a test cluster and indexes, configure permissions, handle test isolation, cleanup, and timeouts/ambiguous mutations. If an insert actually wrote data yet the client did not receive an ACK, the `saved` flag might not flip; real suites need a prefix-based cleanup mechanism to avoid accumulating stray data. Never run data-deleting tests against production.
 
-### 17.3. Không viết test ép NOT_BOUNDED phải stale
+### 17.3. Do not write tests forcing NOT_BOUNDED to be stale
 
 ~~~text
 Insert Order
 Query NOT_BOUNDED
-assert result KHÔNG chứa Order   // Sai: index có thể bắt kịp rất nhanh.
+assert result DOES NOT contain Order   // Wrong: the index may catch up very quickly.
 ~~~
 
-`NOT_BOUNDED` chỉ không **đòi hỏi** index phải mới tới mốc request; nó không bắt buộc engine bỏ qua mutation đã có. Một test ổn định cần kiểm tra điều đã được hứa, không kiểm tra khả năng delay ngẫu nhiên.
+`NOT_BOUNDED` merely does not **demand** the index be fresh up to the request bound; it does not force the engine to ignore existing mutations. A stable test verifies what is promised, not the chance of random delay.
 
-### 17.4. Kiểm chứng precedence của hai cách đặt
+### 17.4. Verifying precedence between the two ways of setting it
 
-Nếu dự án hỗ trợ cả `Query.scanConsistency(...)` và `withConsistency(...)`, nên có một test cho quy ước nội bộ: **không truyền hai chính sách mâu thuẫn trong cùng query**. Việc test chỉ dựa trên dữ liệu có thể tình cờ cho kết quả giống nhau; nếu cần xác nhận policy thực sự gửi xuống SDK, phải dùng metric/trace hoặc log cấu hình query ở môi trường test.
+If a project supports both `Query.scanConsistency(...)` and `withConsistency(...)`, maintain a test or check for the internal convention: **do not pass two conflicting policies on the same query**. Data-only tests might happen to yield identical results; if you must confirm the policy actually sent to the SDK, use metrics/traces or query configuration logs in the test environment.
 
-## 18. Xử lý lỗi và troubleshooting
+## 18. Error Handling and Troubleshooting
 
-| Hiện tượng | Khả năng nguyên nhân | Cách tiếp cận |
+| Symptom | Likely cause | Approach |
 | --- | --- | --- |
-| `findById` thấy Order, `findByQuery` chưa thấy | Index lag với NOT_BOUNDED | Chọn REQUEST_PLUS ở use case cần, hoặc trả saved Order |
-| REQUEST_PLUS làm API chậm | Index backlog, đợi mốc query | Đo Index Service, timeout và mức tải |
-| Query với REQUEST_PLUS trả thiếu row | `WHERE`, `LIMIT`, mapping, tenant filter, mutation sau query | Kiểm tra nguồn KV và generated SQL++ |
-| Query lỗi vì thiếu index | Chưa tạo index hoặc index không online | Chuẩn bị index; chạy `EXPLAIN` |
-| Query theo field trả sai collection | Scope/collection mapping sai | Kiểm tra `@Scope`/`@Collection` và configuration |
-| Java không nhận `withConsistency` | Thư viện/version sai hoặc gọi khác fluent interface | Đối chiếu Java API cùng phiên bản Spring Data |
-| Mã cũ dùng `consistentWith(QueryScanConsistency)` | API cũ hoặc chữ ký đã thay đổi | Ưu tiên `withConsistency` nếu version hỗ trợ; kiểm tra overload |
-| Dùng Query object được chia sẻ, policy thay đổi | Mutable query state | Xây Query mới theo request |
-| WebFlux bị block | Gọi `CouchbaseTemplate` thay Reactive Template | Chọn reactive API end-to-end |
-| Vừa xóa session nhưng query còn thấy ID | Index lag, TTL/cache | Xác thực session theo key, trạng thái bảo mật |
-| CAS conflict nhiều | Hot document/concurrent writes | Xử lý optimistic locking, xem lại aggregate |
-| Tạo Order trùng sau timeout | Thiếu idempotency | Kiểm tra theo key và bảo vệ đường ghi |
+| `findById` sees Order, `findByQuery` does not | Index lag under NOT_BOUNDED | Choose REQUEST_PLUS where needed, or return saved Order |
+| REQUEST_PLUS makes API slow | Index backlog, waiting for query bound | Measure Index Service, timeouts, and load |
+| REQUEST_PLUS query returns missing rows | `WHERE`, `LIMIT`, mapping, tenant filter, post-query mutation | Check KV source and generated SQL++ |
+| Query fails due to missing index | Index not created or not online | Prepare index; run `EXPLAIN` |
+| Field query searches wrong collection | Wrong scope/collection mapping | Check `@Scope`/`@Collection` and configuration |
+| Java does not resolve `withConsistency` | Wrong library/version or different fluent interface call | Consult Java API for your exact Spring Data version |
+| Legacy code uses `consistentWith(QueryScanConsistency)` | Older API or changed signature | Prefer `withConsistency` if version supports; check overloads |
+| Using a shared Query object and policy drifts | Mutable query state | Construct a fresh Query per request |
+| WebFlux gets blocked | Calling `CouchbaseTemplate` instead of Reactive Template | Use reactive API end-to-end |
+| Session just deleted yet query still sees ID | Index lag, TTL/cache | Validate session by key and security state |
+| Frequent CAS conflicts | Hot document/concurrent writes | Handle optimistic locking, review aggregate boundaries |
+| Duplicate Order created after timeout | Missing idempotency | Check by key and guard the write path |
 
-**Không nuốt mọi exception thành danh sách rỗng.** Trả empty cho timeout/index error có thể làm domain nghĩ “không có đơn” hoặc “email chưa ai đăng ký”, gây quyết định sai. Cần phân biệt không có kết quả thật với lỗi kết nối/query.
+**Do not swallow all exceptions into an empty list.** Returning empty on timeouts/index errors can mislead domain logic into thinking "no order exists" or "email is unregistered", causing wrong decisions. Distinguish genuinely empty results from connection/query failures.
 
-## 19. Bài tập thực hành
+## 19. Practical Exercises
 
-### Bài tập A — Chính sách riêng cho hai endpoint
+### Exercise A — Separate policies for two endpoints
 
-Hệ thống có:
+A system has:
 
-- `GET /orders/report`: báo cáo cập nhật định kỳ, cho phép chậm vài giây.
-- `GET /customers/{id}/orders` ngay sau `POST /orders`: bắt buộc có đơn vừa tạo nếu thuộc 20 đơn gần nhất.
+- `GET /orders/report`: periodically refreshed report, tolerates a few seconds of lag.
+- `GET /customers/{id}/orders` right after `POST /orders`: must include the newly created order if it is among the 20 most recent.
 
-**Yêu cầu:** Viết hai method gọi cùng `OrderQueryDao` với chính sách khác nhau.
+**Requirement:** Write two methods calling the same `OrderQueryDao` with different policies.
 
-*Hướng giải:* `NOT_BOUNDED` cho báo cáo; `REQUEST_PLUS` cho danh sách cần đủ mới. Đảm bảo query, index, sort và limit chính xác.
+*Suggested solution:* `NOT_BOUNDED` for the report; `REQUEST_PLUS` for the list requiring freshness. Ensure query, index, sort, and limit are accurate.
 
-### Bài tập B — Query object
+### Exercise B — Query object
 
-Một DAO tạo Query với `status = "CONFIRMED"`, limit 50.
+A DAO builds a Query with `status = "CONFIRMED"`, limit 50.
 
-**Yêu cầu:** Đặt `REQUEST_PLUS` tại **Query instance** chứ không phải trên fluent operation.
+**Requirement:** Set `REQUEST_PLUS` on the **Query instance** rather than on the fluent operation.
 
 ~~~java
 Query q = Query.query(QueryCriteria.where("status").is("CONFIRMED"))
@@ -902,87 +902,87 @@ return template.findByQuery(OrderDocument.class)
         .all();
 ~~~
 
-Giả định code nằm trong method có kiểu trả thích hợp và bean `template` đã inject.
+Assume the code resides in a method with the proper return type and the `template` bean is injected.
 
-### Bài tập C — Một Order đã có key
+### Exercise C — An Order already has a key
 
-Service vừa lưu đơn, có `saved.getId()`. Nó dùng `findByQuery` theo `customerId` với REQUEST_PLUS chỉ để lấy lại đúng đơn.
+A service just saved an order and has `saved.getId()`. It uses `findByQuery` by `customerId` with REQUEST_PLUS just to retrieve that exact order again.
 
-**Hỏi:** Đường nào phù hợp hơn?
+**Question:** Which path is better?
 
-*Hướng giải:* Trả saved entity hoặc `template.findById(OrderDocument.class).one(saved.getId())`. Không cần chờ index để xem một document có key rõ.
+*Suggested solution:* Return the saved entity or `template.findById(OrderDocument.class).one(saved.getId())`. There is no need to wait for an index to read a document whose key is clear.
 
-### Bài tập D — Lost update
+### Exercise D — Lost update
 
-A và B cùng đọc Order ở trạng thái CREATED. A xác nhận, B cố cập nhật bản cũ. B bật REQUEST_PLUS ở một query Template.
+A and B both read an Order in CREATED state. A confirms it, and B attempts to update the stale version. B enables REQUEST_PLUS on a Template query.
 
-**Hỏi:** REQUEST_PLUS có bảo vệ ghi đè không?
+**Question:** Does REQUEST_PLUS prevent overwrites?
 
-*Hướng giải:* Không. Dùng `@Version`/CAS hoặc conditional mutation ở đường ghi và xử lý conflict.
+*Suggested solution:* No. Use `@Version`/CAS or conditional mutations on the write path and handle conflicts.
 
-### Bài tập E — Reactive
+### Exercise E — Reactive
 
-Chuyển `listByCustomer(...)` sang WebFlux; một developer viết `Mono.just(blockingTemplate.findByQuery(...).all())`.
+Migrating `listByCustomer(...)` to WebFlux; a developer writes `Mono.just(blockingTemplate.findByQuery(...).all())`.
 
-**Hỏi:** Có non-blocking chưa?
+**Question:** Is it non-blocking?
 
-*Hướng giải:* Chưa, vì truy vấn blocking chạy trước khi Mono được tạo. Dùng `ReactiveCouchbaseTemplate` và trả `Flux` theo pipeline.
+*Suggested solution:* No, because the blocking query executes before the Mono is created. Use `ReactiveCouchbaseTemplate` and return `Flux` in the pipeline.
 
-### Bài tập F — Kiểm thử độ mới
+### Exercise F — Testing freshness
 
-Nhóm viết test yêu cầu truy vấn NOT_BOUNDED phải thiếu Order mới trong ít nhất một lần.
+A team writes a test requiring a NOT_BOUNDED query to miss a new Order at least once.
 
-**Hỏi:** Test đúng không?
+**Question:** Is the test valid?
 
-*Hướng giải:* Không. Độ trễ index không deterministic. Kiểm chứng REQUEST_PLUS qua hành vi được hứa; đo index lag bằng metric riêng.
+*Suggested solution:* No. Index lag is non-deterministic. Verify REQUEST_PLUS through its promised behavior; measure index lag via separate metrics.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. **`withConsistency(REQUEST_PLUS)` điều khiển điều gì?** Mốc freshness cần thiết cho scan index của một SQL++ query.
-2. **Nó có giúp `findById` nhanh/mới hơn không?** Không phải cơ chế đó; `findById` là KV theo key.
-3. **Khác biệt chính của NOT_BOUNDED?** Không chủ động đợi index đạt mốc mutation của request; có thể trả dữ liệu chưa mới.
-4. **REQUEST_PLUS có thể làm tăng latency không?** Có, nếu phải đợi index.
-5. **Cách khai báo trên Query object?** `query.scanConsistency(QueryScanConsistency.REQUEST_PLUS)`.
-6. **Tại sao không chia sẻ Query mutable?** Các request có thể can thiệp lẫn nhau khi đổi sort/limit/consistency.
-7. **`@ScanConsistency` của Repository có phải lựa chọn bắt buộc cho Template?** Không; fluent Template có thể chọn policy ngay trên lần query.
-8. **Nếu REQUEST_PLUS không thấy Order, nên xem gì?** Keyspace, field/filter, type discriminator, sort/limit, index state, lỗi và mutation cạnh tranh.
-9. **CAS khác scan consistency thế nào?** CAS kiểm tra concurrency của mutation; scan consistency yêu cầu độ mới của index cho query.
-10. **Muốn consistency theo mutation token có phải dùng timestamp máy client?** Không; cần token/state do database/SDK cung cấp.
-11. **Reactive Template có làm index cập nhật tức thì không?** Không; nó thay mô hình điều phối I/O.
-12. **Một request vừa ghi xong có cần query lại qua index để hiển thị Order đã lưu?** Thường không; saved entity hoặc KV theo ID đủ cho mục đích đó.
+1. **What does `withConsistency(REQUEST_PLUS)` control?** The freshness bound required for scanning the index of a SQL++ query.
+2. **Does it make `findById` faster or fresher?** Not that mechanism; `findById` is KV by key.
+3. **Key characteristic of NOT_BOUNDED?** Does not actively wait for the index to reach the request's mutation bound; may return unrefreshed data.
+4. **Can REQUEST_PLUS increase latency?** Yes, if it must wait on the index.
+5. **How is it declared on a Query object?** `query.scanConsistency(QueryScanConsistency.REQUEST_PLUS)`.
+6. **Why avoid sharing a mutable Query?** Concurrent requests can interfere with one another when changing sort/limit/consistency.
+7. **Is Repository `@ScanConsistency` mandatory for Template?** No; fluent Template can choose policy directly per query call.
+8. **If REQUEST_PLUS misses an Order, what should you inspect?** Keyspace, fields/filters, type discriminator, sort/limit, index state, errors, and concurrent mutations.
+9. **How does CAS differ from scan consistency?** CAS checks mutation concurrency; scan consistency requires index freshness for queries.
+10. **If you want mutation-token consistency, should you use the client machine's timestamp?** No; you need tokens/state provided by the database/SDK.
+11. **Does Reactive Template make indexes update instantaneously?** No; it changes the I/O orchestration model.
+12. **Does a request right after writing need to re-query via index to display the saved Order?** Usually no; the saved entity or KV by ID suffices for that purpose.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Đã xác định use case nào cần **một document theo key**, use case nào thực sự cần SQL++?
-- [ ] SQL++ index/filter/sort/projection đã được kiểm tra bằng `EXPLAIN`?
-- [ ] Policy độ mới được chọn ở đúng **mỗi Query/operation**, không làm mọi endpoint chờ index ngoài ý muốn?
-- [ ] Dùng `withConsistency(...)` **hoặc** `Query.scanConsistency(...)` rõ ràng, không tạo chính sách mâu thuẫn?
-- [ ] Query instance được tạo mới theo request, Template bean được tái sử dụng?
-- [ ] Đã phân biệt `NOT_BOUNDED`/`REQUEST_PLUS` và chấp nhận đánh đổi latency?
-- [ ] `ORDER BY`, `LIMIT`/pagination và tenant filter đã đúng?
-- [ ] Khai báo scope/collection khớp cluster và account được cấp quyền cần thiết?
-- [ ] Có SLA về độ mới; đã đo p50/p95/p99 query dưới background mutation load?
-- [ ] Đã kiểm soát timeout/retry, không coi lỗi query là danh sách rỗng?
-- [ ] CAS, TTL, transaction, durability và idempotency được thiết kế riêng?
-- [ ] Reactive path dùng Reactive Template nếu WebFlux cần non-blocking?
-- [ ] Có integration test read-after-write, xác minh cấu hình qua trace khi cần?
-- [ ] Không viết test đòi hỏi NOT_BOUNDED bắt buộc trả stale data?
-- [ ] Có logging/tracing không lộ bí mật và metric Index/Query Service để điều tra khi hệ thống chậm?
+- [ ] Identified which use cases need **one document by key** and which genuinely need SQL++?
+- [ ] Checked SQL++ indexes/filters/sorts/projections with `EXPLAIN`?
+- [ ] Selected freshness policy per **individual Query/operation**, avoiding unintentional index waits across all endpoints?
+- [ ] Used `withConsistency(...)` **or** `Query.scanConsistency(...)` cleanly without conflicting policies?
+- [ ] Constructed fresh Query instances per request while reusing the Template bean?
+- [ ] Distinguished `NOT_BOUNDED`/`REQUEST_PLUS` and accepted latency trade-offs?
+- [ ] Verified `ORDER BY`, `LIMIT`/pagination, and tenant filters?
+- [ ] Matched scope/collection declarations with the cluster and granted required account permissions?
+- [ ] Defined freshness SLAs; measured p50/p95/p99 query latency under background mutation load?
+- [ ] Controlled timeouts/retries without treating query errors as empty lists?
+- [ ] Designed CAS, TTL, transactions, durability, and idempotency separately?
+- [ ] Used Reactive Template on reactive paths if WebFlux requires non-blocking I/O?
+- [ ] Built read-after-write integration tests, verifying configuration via traces when needed?
+- [ ] Avoided tests demanding NOT_BOUNDED always return stale data?
+- [ ] Set up secret-safe logging/tracing and Index/Query Service metrics for slow-system diagnostics?
 
-## 22. Tài liệu kỹ thuật để đối chiếu phiên bản
+## 22. Technical Documentation for Version Reference
 
-Những API liên quan có thể được kiểm tra trong tài liệu chính thức Spring Data Couchbase; nên xem đúng dòng phiên bản dự án dùng:
+Related APIs can be checked in the official Spring Data Couchbase documentation; consult the exact version line your project uses:
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Couchbase `Query` API: `scanConsistency(QueryScanConsistency)`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/Query.html).
-- [Couchbase `QueryCriteria`: `where`, `is` và các điều kiện](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/QueryCriteria.html).
+- [Couchbase `QueryCriteria`: `where`, `is` and conditions](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/query/QueryCriteria.html).
 - [Fluent find-by-query `withConsistency(QueryScanConsistency)`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ExecutableFindByQueryOperation.FindByQueryWithConsistency.html).
 - [Reactive find-by-query `withConsistency(QueryScanConsistency)`](https://docs.spring.io/spring-data/couchbase/reference/api/java/org/springframework/data/couchbase/core/ReactiveFindByQueryOperation.FindByQueryWithConsistency.html).
 
-Tài liệu tham khảo là để kiểm tra **chữ ký API và cách sử dụng**, không thay thế kiểm thử trên bộ phiên bản Java, Spring Boot, Spring Data Couchbase, Couchbase Java SDK và Couchbase Server thực tế.
+Reference docs verify **API signatures and usage** and do not replace testing on your actual Java, Spring Boot, Spring Data Couchbase, Couchbase Java SDK, and Couchbase Server versions.
 
-## 23. Kết luận
+## 23. Conclusion
 
-**CouchbaseTemplate cho phép chọn mức nhất quán tại từng truy vấn SQL++**: dùng `findByQuery(Entity.class).withConsistency(QueryScanConsistency.REQUEST_PLUS).matching(query).all()` khi query cần đợi index đạt mốc request; dùng `NOT_BOUNDED` khi SLO cho phép index lag và cần tránh chờ không cần thiết. Một cách tương đương ở lớp Query là `Query.scanConsistency(...)`; nên chọn một vị trí cấu hình rõ ràng cho mỗi lần gọi.
+**`CouchbaseTemplate` lets you choose consistency per individual SQL++ query**: use `findByQuery(Entity.class).withConsistency(QueryScanConsistency.REQUEST_PLUS).matching(query).all()` when a query must wait for the index to reach the request bound; use `NOT_BOUNDED` when SLAs allow index lag and unnecessary waiting should be avoided. An equivalent approach at the Query class level is `Query.scanConsistency(...)`; choose one clear configuration site per call.
 
-Trong tầng truy cập **Spring Data Couchbase**, lựa chọn đúng không chỉ nằm ở enum. Cần biết query đi KV hay index, đúng bucket/scope/collection, có secondary index phù hợp, query được giới hạn và bảo vệ quyền truy cập; đồng thời tách riêng CAS, TTL, transaction, durability, token-based consistency và reactive. Khi đặt policy theo use case và đo bằng integration test cùng metric thực tế, hệ thống có thể cân bằng **độ mới dữ liệu, độ trễ và khả năng vận hành**.
+In the **Spring Data Couchbase** access layer, the right choice goes beyond picking an enum. Know whether a query uses KV or an index, target the right bucket/scope/collection, ensure suitable secondary indexes, bound queries, and enforce access control; while keeping CAS, TTL, transactions, durability, token-based consistency, and reactive execution distinct. Setting policy per use case and measuring with integration tests and real metrics lets your system balance **data freshness, latency, and operability**.

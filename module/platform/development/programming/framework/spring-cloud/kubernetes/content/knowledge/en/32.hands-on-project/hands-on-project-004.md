@@ -1,24 +1,24 @@
-# Theo dõi thuộc tính bị ghi đè từ nhiều nguồn
+# Tracing Properties Overridden Across Multiple Sources
 
-## Mục tiêu và sản phẩm của bài thực hành
+## Objectives and Deliverables of the Hands-On Lab
 
-Một giá trị đã được sửa trong ConfigMap nhưng ứng dụng vẫn trả về giá trị cũ. Nguyên nhân có thể là biến môi trường đang ghi đè, ứng dụng đọc một nguồn khác, Pod chưa nạp lại cấu hình hoặc bean vẫn giữ giá trị đã nhận lúc khởi tạo. Chỉ nhìn nội dung ConfigMap không phân biệt được những trường hợp này.
+A value was modified in a ConfigMap, yet the application still returns the old value. The cause could be an environment variable overriding it, the application reading a different source, the Pod not having reloaded configuration, or a bean still holding the value received at initialization. Looking at the ConfigMap content alone cannot distinguish these cases.
 
-Trong bài thực hành thuộc module **SPRING_CLOUD_KUBERNETES**, bạn xây dựng một ứng dụng nhỏ để theo dõi **một key không nhạy cảm: `demo.message`**. Kết quả cần quan sát gồm:
+In this hands-on exercise for the **SPRING_CLOUD_KUBERNETES** module, you will build a small application to trace **a single non-sensitive key: `demo.message`**. The outputs to observe include:
 
-- Giá trị hiệu lực trong Spring `Environment`.
-- Nguồn thắng và các nguồn có cùng key nhưng bị che.
-- Origin của thuộc tính nếu source hỗ trợ.
-- Giá trị trong `@ConfigurationProperties` và giá trị được inject lúc tạo bean.
-- Pod và profile liên quan đến lần quan sát.
+- Effective value in the Spring `Environment`.
+- Winning source and sources that contain the same key but are shadowed.
+- Property origin if the source supports it.
+- Value in `@ConfigurationProperties` and value injected at bean creation time.
+- Pod and active profiles associated with the observation.
 
-Lab sử dụng Spring Cloud Kubernetes để đọc ConfigMap và một Secret chứa dữ liệu đánh dấu giả lập. DiscoveryClient, LoadBalancer và Configuration Watcher không được bổ sung vào đường chạy cơ sở vì không cần để giải thích thứ tự ghi đè. Phần cuối chỉ ra cách phân biệt vấn đề ưu tiên với vấn đề refresh khi hệ thống có watcher.
+The lab uses Spring Cloud Kubernetes to read ConfigMaps and a Secret containing a mock marker value. DiscoveryClient, LoadBalancer, and Configuration Watcher are omitted from the baseline execution path because they are unnecessary for explaining override precedence. The final section shows how to distinguish precedence issues from refresh issues when a system uses a watcher.
 
-## 1. Mô hình cần kiểm chứng
+## 1. Model to Verify
 
-### 1.1. Thứ tự ưu tiên giữa các nhóm nguồn
+### 1.1. Precedence Order Across Source Groups
 
-Trong phạm vi ứng dụng thông thường của lab, dự đoán từ cao xuống thấp là:
+Within the scope of a typical application in this lab, the predicted order from highest to lowest is:
 
 ~~~text
 Command-line argument
@@ -27,40 +27,40 @@ SPRING_APPLICATION_JSON
         ↓
 Java system property
         ↓
-Biến môi trường của process
+Process environment variable
         ↓
-Config Data, gồm nguồn Kubernetes được import
+Config Data, including imported Kubernetes sources
         ↓
-Các giá trị mặc định còn lại
+Remaining default values
 ~~~
 
-Đây là phần thứ tự liên quan đến lab, không phải toàn bộ danh sách nguồn của Spring Boot. Nguồn trong test, servlet container, Devtools hoặc bootstrap có thể làm bối cảnh khác đi. Xem [Externalized Configuration của Spring Boot](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
+This is the subset of ordering relevant to the lab, not the exhaustive Spring Boot source list. Sources in tests, servlet containers, Devtools, or bootstrap can alter the context. See [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/3.5/reference/features/external-config.html).
 
-Các dạng biểu diễn sẽ được dùng cho cùng key:
+Representations used for the same key:
 
-| Nguồn | Cách biểu diễn |
+| Source | Representation |
 | --- | --- |
-| YAML ứng dụng | `demo.message: from-jar` hoặc cấu trúc YAML tương đương |
-| ConfigMap/Secret PropertySource | `demo.message` sau khi nguồn được xử lý |
-| Biến môi trường | `DEMO_MESSAGE=from-env` |
-| Java system property | `-Ddemo.message=from-jvm`, trước `-jar` |
-| JSON cấu hình | `{"demo":{"message":"from-json"}}` |
-| Command-line của Spring Boot | `--demo.message=from-cli`, sau tên JAR |
+| Application YAML | `demo.message: from-jar` or equivalent YAML structure |
+| ConfigMap/Secret PropertySource | `demo.message` after the source is processed |
+| Environment variable | `DEMO_MESSAGE=from-env` |
+| Java system property | `-Ddemo.message=from-jvm`, before `-jar` |
+| JSON configuration | `{"demo":{"message":"from-json"}}` |
+| Spring Boot command-line | `--demo.message=from-cli`, after the JAR name |
 
-Kubernetes không trực tiếp quyết định thứ tự trên. Kubernetes đưa file, biến môi trường hoặc resource API đến ứng dụng; Spring quyết định cách biến chúng thành PropertySource và chọn giá trị.
+Kubernetes does not directly determine the ordering above. Kubernetes delivers files, environment variables, or API resources to the application; Spring decides how to turn them into PropertySources and select values.
 
-### 1.2. Thứ tự bên trong nhóm Kubernetes
+### 1.2. Ordering Within the Kubernetes Group
 
-Trong tài liệu Spring Cloud Kubernetes nhánh 3.3:
+In the Spring Cloud Kubernetes 3.3 documentation:
 
-- Các ConfigMap trong danh sách sources được xử lý theo thứ tự; nguồn sau có thể ghi đè key trùng ở nguồn trước.
-- Khi cùng bật ConfigMap và Secret PropertySource có key trùng, ConfigMap có ưu tiên cao hơn Secret.
+- ConfigMaps in the sources list are processed in order; a later source can override a matching key from an earlier source.
+- When both ConfigMap and Secret PropertySources are enabled with overlapping keys, ConfigMap has higher precedence than Secret.
 
-Tham khảo [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html) và [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
+See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html) and [Order of ConfigMaps and Secrets](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/order_of_configMaps_and_secrets.html).
 
-Không suy luận “Secret luôn thắng vì chứa dữ liệu nhạy cảm”. Độ nhạy cảm của dữ liệu và mức ưu tiên cấu hình là hai thuộc tính khác nhau.
+Do not deduce that "Secret always wins because it contains sensitive data." Data sensitivity and configuration precedence are two separate properties.
 
-Trong lab này, dự đoán đầy đủ cho marker là:
+In this lab, the full prediction for the marker is:
 
 ~~~text
 from-cli
@@ -73,21 +73,21 @@ from-cli
   > from-jar
 ~~~
 
-Dấu `>` chỉ mức ưu tiên trong cấu hình đã chọn, không phải thứ tự thời gian tạo resource. Khi dùng bộ phiên bản hoặc cơ chế nạp khác, phải kiểm chứng lại bằng nguồn runtime.
+The `>` symbol denotes precedence within the selected configuration, not the chronological order in which resources were created. When using a different version set or loading mechanism, re-verify against runtime sources.
 
-## 2. Chuẩn bị môi trường và cấu trúc project
+## 2. Preparing the Environment and Project Structure
 
-Cần JDK 21, Maven, Docker, kubectl và một cluster lab. Ví dụ dưới đây dùng kind và PowerShell; cluster tên `property-lab` có context `kind-property-lab`.
+You need JDK 21, Maven, Docker, kubectl, and a lab cluster. The examples below use kind and PowerShell; the cluster named `property-lab` has context `kind-property-lab`.
 
-Nếu chưa có cluster lab này, có thể tạo:
+If this lab cluster does not exist yet, create it:
 
 ~~~powershell
 kind create cluster --name property-lab
 ~~~
 
-Nếu cluster đã tồn tại, sử dụng nó. Quy trình tạo cluster và nạp image tham khảo [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/).
+If the cluster already exists, use it. For cluster creation and image loading procedures, refer to [kind Quick Start](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-Tạo project với cấu trúc:
+Create a project with the structure:
 
 ~~~text
 property-lab/
@@ -101,11 +101,11 @@ property-lab/
   deployment.yaml
 ~~~
 
-Để có một bộ minh họa cố định, POM dùng Spring Boot `3.5.3` và Spring Cloud BOM `2025.0.3`. BOM này quản lý Spring Cloud Kubernetes `3.3.3`; xem [BOM tại tag 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml). Ghi lại phiên bản đã resolve khi chạy lab với bộ khác.
+To provide a pinned demonstration set, the POM uses Spring Boot `3.5.3` and Spring Cloud BOM `2025.0.3`. This BOM manages Spring Cloud Kubernetes `3.3.3`; see [BOM at tag 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml). Record the resolved versions if you run the lab with another set.
 
-### 2.1. Khai báo dependency
+### 2.1. Declaring Dependencies
 
-Nội dung `pom.xml`:
+Contents of `pom.xml`:
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -166,9 +166,9 @@ Nội dung `pom.xml`:
 </project>
 ~~~
 
-Lab không thêm starter bootstrap. Với nhánh đang xét, nguồn Kubernetes được nạp bằng `spring.config.import`; không đồng thời nạp cùng nguồn qua bootstrap. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+The lab does not add a bootstrap starter. For the target branch, Kubernetes sources are loaded using `spring.config.import`; do not load the same sources simultaneously via bootstrap. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-### 2.2. Khai báo ứng dụng và bean cấu hình
+### 2.2. Declaring Application and Configuration Bean
 
 `PropertyLabApplication.java`:
 
@@ -211,11 +211,11 @@ public class DemoProperties {
 }
 ~~~
 
-Giá trị khởi tạo `from-bean-default` thuộc bean. Nó không tự tạo một PropertySource trong Environment; chỉ được dùng nếu quá trình bind không cung cấp giá trị khác.
+The initial value `from-bean-default` belongs to the bean. It does not create a PropertySource in the Environment; it is only used if binding provides no other value.
 
-## 3. Tạo điểm quan sát chỉ dành cho marker
+## 3. Creating a Marker-Only Observation Endpoint
 
-### 3.1. Theo dõi Environment, bean và các nguồn có cùng key
+### 3.1. Inspecting Environment, Bean, and Overlapping Sources
 
 `PropertyProbe.java`:
 
@@ -259,7 +259,7 @@ public class PropertyProbe {
         List<Candidate> candidates = new ArrayList<>();
 
         for (PropertySource<?> source : environment.getPropertySources()) {
-            // Adapter tổng hợp; bỏ qua để không đếm lại nguồn bên dưới.
+            // Composite adapter; skip so underlying sources are not double-counted.
             if (!"configurationProperties".equals(source.getName())) {
                 collect(source, candidates);
             }
@@ -314,15 +314,15 @@ public class PropertyProbe {
 }
 ~~~
 
-Điểm quan sát cố định key `demo.message`, không nhận tên property tùy ý. Chỉ dùng các chuỗi đánh dấu trong lab; không đổi key thành mật khẩu hoặc token để thử.
+The probe fixes the key to `demo.message` and does not accept arbitrary property names. Only use marker strings in the lab; never change the key to a password or token for testing.
 
-Các source được duyệt theo thứ tự tìm kiếm của Environment. `priority` trong response là số thứ tự ứng viên có key, không phải một mã ưu tiên nội bộ của Spring. Tham khảo [MutablePropertySources](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/env/MutablePropertySources.html).
+Sources are traversed in the Environment's lookup order. `priority` in the response is the ordinal index of candidates containing the key, not an internal Spring priority code. See [MutablePropertySources](https://docs.spring.io/spring-framework/docs/6.2.x/javadoc-api/org/springframework/core/env/MutablePropertySources.html).
 
-Origin là thông tin tùy source cung cấp, có thể là tài nguyên và dòng/cột hoặc không có. Không suy ra nguồn chưa được nạp chỉ vì không có origin. Xem [OriginLookup](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/origin/OriginLookup.html).
+Origin is optional metadata provided by a source, such as resource name and line/column, or omitted. Do not assume a source was not loaded merely because origin is absent. See [OriginLookup](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/origin/OriginLookup.html).
 
-Đây là bộ quan sát cho một key scalar đơn giản. Nó không thay thế toàn bộ Binder của Spring Boot, không mô phỏng mọi trường hợp list/map hoặc placeholder nhiều tầng.
+This is an observer for a simple scalar key. It does not replace Spring Boot's full Binder, nor does it simulate every list/map case or multi-level placeholder resolution.
 
-### 3.2. Cấu hình nguồn và Actuator
+### 3.2. Source and Actuator Configuration
 
 `src/main/resources/application.yaml`:
 
@@ -383,22 +383,22 @@ management:
       enabled: false
 ~~~
 
-Các quyết định có chủ ý:
+Intentional choices:
 
-- Namespace được đặt rõ để tránh đọc nhầm tài nguyên cùng tên ở nơi khác.
-- Nguồn theo profile được tắt trong lượt cơ sở; không tự phát sinh thêm ConfigMap có hậu tố profile.
-- Không thêm prefix cho key; các nguồn thực sự cạnh tranh cùng `demo.message`.
-- Reload trong ứng dụng được tắt; ConfigMap thay đổi không tự trở thành giá trị mới trong JVM.
-- Health contributor Kubernetes được tắt để lab chỉ cần quyền đọc nguồn cấu hình; probe của ứng dụng vẫn được dùng.
-- Cổng management là 9090; truy cập qua port-forward đến Pod lab.
+- Namespace is set explicitly to avoid reading same-named resources elsewhere.
+- Profile-specific sources are disabled during the baseline run so no profile-suffixed ConfigMaps are implicitly searched.
+- No key prefixes are added; all sources genuinely compete on the same `demo.message` key.
+- In-app reload is disabled; ConfigMap changes do not automatically become new values in the JVM.
+- The Kubernetes health contributor is disabled so the lab only requires read permissions for config sources; application probes remain enabled.
+- Management port is 9090; accessed via port-forward to the lab Pod.
 
-Secret qua Kubernetes API phải được bật rõ và cần quyền phù hợp; đây không phải mặc định của cơ chế đọc Secret qua API. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
+Secrets via the Kubernetes API must be explicitly enabled and require appropriate RBAC permissions; this is not the default for API-based Secret reading. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/secrets-propertysource.html).
 
-Actuator `env` và `configprops` giữ `show-values: never`. Các giá trị bị che không có nghĩa source không tồn tại. Giá trị marker được đọc qua điểm quan sát riêng. Xem [sanitization của Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.sanitization).
+Actuator `env` and `configprops` keep `show-values: never`. Masked values do not mean a source does not exist. Marker values are read through the dedicated probe endpoint. See [Actuator sanitization](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html#actuator.endpoints.sanitization).
 
-## 4. Tạo dữ liệu và RBAC trong namespace lab
+## 4. Creating Data and RBAC in the Lab Namespace
 
-Nội dung `k8s-resources.yaml`:
+Contents of `k8s-resources.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -470,11 +470,11 @@ stringData:
   demo.message: from-secret
 ~~~
 
-Secret trên chỉ chứa một marker giả lập. Namespace dành riêng cho lab vì quyền list Secret có thể đọc dữ liệu Secret trong phạm vi namespace. Không dùng bộ quyền này nguyên trạng cho namespace chứa credential thật.
+The Secret above contains only a mock marker. A dedicated lab namespace is used because `list` permission on Secrets allows reading Secret data across the namespace. Do not reuse this permission set verbatim in namespaces containing real credentials.
 
-Ứng dụng chỉ đọc nguồn ban đầu, không có cơ chế watch trong lượt cơ sở nên mẫu không cấp quyền watch. Tính năng khác có thể cần các verb hoặc resource khác; không mở quyền chỉ để làm biến mất một lỗi không liên quan đến bài.
+The application only reads initial sources and has no watch mechanism in the baseline run, so the sample does not grant `watch`. Other features may require different verbs or resources; do not broaden permissions just to silence an unrelated error.
 
-Áp dụng:
+Apply:
 
 ~~~powershell
 $contextName = "kind-property-lab"
@@ -483,7 +483,7 @@ $ns = "property-lab"
 kubectl --context=$contextName apply -f k8s-resources.yaml
 ~~~
 
-Kiểm tra ServiceAccount nếu tài khoản operator có quyền impersonate:
+Check the ServiceAccount if the operator account has impersonate permissions:
 
 ~~~powershell
 $saSubject = "system:serviceaccount:$($ns):property-lab"
@@ -494,9 +494,9 @@ kubectl --context=$contextName auth can-i get secrets -n $ns --as=$saSubject
 kubectl --context=$contextName auth can-i list secrets -n $ns --as=$saSubject
 ~~~
 
-Nếu bị từ chối impersonation, chưa thể kết luận ServiceAccount của ứng dụng thiếu quyền. Trong mọi trường hợp, log request từ ứng dụng mới là bằng chứng đường đọc runtime đã hoạt động.
+If impersonation is denied, you cannot conclude the application's ServiceAccount lacks permissions. In all cases, application startup logs are the definitive evidence that the runtime read path succeeded.
 
-## 5. Build image và triển khai lượt cơ sở
+## 5. Building the Image and Deploying the Baseline Run
 
 ### 5.1. Dockerfile
 
@@ -507,7 +507,7 @@ COPY target/property-lab-0.0.1-SNAPSHOT.jar /app/app.jar
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Build và nạp image vào kind:
+Build and load the image into kind:
 
 ~~~powershell
 mvn package -DskipTests
@@ -515,13 +515,13 @@ docker build -t property-lab:1 .
 kind load docker-image property-lab:1 --name property-lab
 ~~~
 
-`JAVA_TOOL_OPTIONS` được JVM xử lý khi khởi động; args của container được nối sau ENTRYPOINT. Điều này giúp phân biệt `-Ddemo.message` với `--demo.message` trong các lượt sau.
+`JAVA_TOOL_OPTIONS` is processed by the JVM at startup; container `args` are appended after ENTRYPOINT. This makes it easy to distinguish `-Ddemo.message` from `--demo.message` in later rounds.
 
-Nếu dùng cluster khác, đưa image vào registry hoặc runtime mà cluster truy cập được và đổi trường image tương ứng.
+If using another cluster, push the image to a registry or runtime accessible to the cluster and update the image field accordingly.
 
 ### 5.2. Deployment
 
-Nội dung `deployment.yaml`:
+Contents of `deployment.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -576,7 +576,7 @@ spec:
             periodSeconds: 10
 ~~~
 
-Không cần tạo Service hay Ingress cho lab này. Dùng port-forward để đọc chính Pod được chọn.
+There is no need to create a Service or Ingress for this lab. Use port-forward to read the exact target Pod.
 
 ~~~powershell
 kubectl --context=$contextName apply -f deployment.yaml
@@ -584,24 +584,24 @@ kubectl --context=$contextName rollout status deployment/property-lab -n $ns --t
 kubectl --context=$contextName get pods -n $ns -l app=property-lab
 ~~~
 
-Nếu rollout không đạt, đọc log và sự kiện trước khi kiểm tra thứ tự ghi đè:
+If the rollout fails, read logs and events before investigating override precedence:
 
 ~~~powershell
 kubectl --context=$contextName logs deployment/property-lab -n $ns -c app --tail=150
 ~~~
 
-Phải giải quyết lỗi nạp nguồn/RBAC trước khi ghi nhận rằng một source “đã thua”. Không có source do không đọc được khác với có source nhưng bị nguồn khác che.
+Resolve source-loading or RBAC failures before recording that a source "lost." A source being absent due to a read failure is different from being present but shadowed by another source.
 
-## 6. Ghi nhận lần quan sát đầu tiên
+## 6. Recording the First Observation
 
-### 6.1. Chọn đúng Pod và mở port-forward
+### 6.1. Selecting the Right Pod and Opening port-forward
 
-Trong terminal dành cho port-forward, đặt context và namespace như ở trên rồi lấy một Pod đang chạy, không trong quá trình xóa:
+In the port-forward terminal, set context and namespace as above, then pick a running Pod that is not being deleted:
 
 ~~~powershell
 $podJson = kubectl --context=$contextName get pods -n $ns -l app=property-lab -o json
 if ($LASTEXITCODE -ne 0) {
-    throw "Khong doc duoc danh sach Pod"
+    throw "Unable to read Pod list"
 }
 
 $podName = (($podJson | ConvertFrom-Json).items |
@@ -613,13 +613,13 @@ $podName = (($podJson | ConvertFrom-Json).items |
     Select-Object -First 1).metadata.name
 
 if ([string]::IsNullOrWhiteSpace($podName)) {
-    throw "Chua co Pod phu hop de quan sat"
+    throw "No suitable Pod available to inspect yet"
 }
 
 kubectl --context=$contextName port-forward "pod/$podName" -n $ns 18080:8080 19090:9090
 ~~~
 
-Trong terminal khác:
+In another terminal:
 
 ~~~powershell
 $probe = Invoke-RestMethod "http://127.0.0.1:18080/lab/property"
@@ -627,23 +627,23 @@ $probe | Select-Object key, environment, bound, injectedAtConstruction, pod, act
 $probe.candidates | Format-Table priority, source, value, origin -AutoSize
 ~~~
 
-Kết quả dự kiến ở lượt cơ sở:
+Expected baseline output:
 
 ~~~text
 environment              = from-cm-override
 bound                    = from-cm-override
 injectedAtConstruction   = from-cm-override
 
-Thứ tự các ứng viên của demo.message:
+Candidate order for demo.message:
   from-cm-override
   from-cm-base
   from-secret
   from-jar
 ~~~
 
-Tên source và origin cụ thể có thể thay đổi theo implementation. Đừng viết bài kiểm tra phụ thuộc toàn bộ chuỗi tên source khi chỉ cần kiểm chứng nguồn và giá trị.
+Specific source names and origins can vary by implementation. Do not write checks that depend on the exact full source-name string when you only need to verify the source and value.
 
-### 6.2. Đối chiếu Actuator
+### 6.2. Cross-Checking with Actuator
 
 ~~~powershell
 $envView = Invoke-RestMethod "http://127.0.0.1:19090/actuator/env/demo.message"
@@ -652,28 +652,28 @@ $envView.activeProfiles
 $envView.propertySources | Select-Object name, property
 ~~~
 
-Endpoint property đơn cung cấp nguồn thắng và các PropertySource theo thứ tự ưu tiên; origin được hiển thị nếu có. Xem [API Environment của Actuator](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/env.html).
+The single-property endpoint returns the winning source and PropertySources in priority order; origin is shown if available. See [Actuator Environment API](https://docs.spring.io/spring-boot/3.5/api/rest/actuator/env.html).
 
-Giá trị có thể là `******` do sanitization. Giữ nguyên chế độ che; dùng `/lab/property` để so sánh marker.
+Values may show as `******` due to sanitization. Keep masking enabled; use `/lab/property` to compare markers.
 
-Có thể đọc `/actuator/configprops` để kiểm tra sự có mặt của bean prefix `demo` và thông tin bind được endpoint cung cấp. Giá trị bean trong lab đã có ở trường `bound`, nên không cần bật hiển thị toàn bộ cấu hình.
+You can query `/actuator/configprops` to verify the presence of the `demo` prefix bean and the binding metadata provided by the endpoint. The bean value is already exposed via `bound` in the lab, so there is no need to enable full configuration value display.
 
-Không dùng riêng source đầu tiên trong toàn bộ Environment để suy ra winner. Source đó có thể không chứa key đang xét; phải tìm ứng viên theo chính key.
+Do not use the first source in the overall Environment alone to infer the winner. That source might not contain the key under inspection; look up candidates by the exact key.
 
-## 7. Tăng dần lớp ghi đè
+## 7. Progressively Adding Override Layers
 
-Mỗi lượt bên dưới sửa **phần env/args của cùng container trong deployment.yaml**, giữ nguyên các trường còn lại. Dùng manifest làm nguồn điều khiển thống nhất cho các lượt.
+Each round below edits **only the env/args section of the same container in deployment.yaml**, leaving the remaining fields intact. Use the manifest as the unified control source across rounds.
 
-Sau khi sửa, chạy:
+After editing, run:
 
 ~~~powershell
 kubectl --context=$contextName apply -f deployment.yaml
 kubectl --context=$contextName rollout status deployment/property-lab -n $ns --timeout=180s
 ~~~
 
-Pod mới thay Pod cũ thì port-forward cũ có thể kết thúc. Dừng phiên cũ bằng Ctrl+C nếu cần, chọn lại Pod và mở port-forward như phần 6 trước khi đọc kết quả.
+When a new Pod replaces the old Pod, the old port-forward may close. Stop the old session with Ctrl+C if needed, select the new Pod, and reopen port-forward as in Section 6 before reading results.
 
-### 7.1. Lượt E: biến môi trường
+### 7.1. Round E: Environment Variable
 
 ~~~yaml
 env:
@@ -682,11 +682,11 @@ env:
 args: []
 ~~~
 
-Dự kiến ba trường giá trị đều là `from-env` sau khởi động mới. Các marker ConfigMap và Secret vẫn có trong danh sách ứng viên phía dưới.
+Expect all three value fields to show `from-env` after the fresh startup. The ConfigMap and Secret markers still appear in the candidate list below.
 
-Điều này chứng minh nguồn thấp hơn không bị xóa; nó chỉ không cung cấp giá trị hiệu lực cho key đang xét.
+This proves lower-precedence sources were not deleted; they simply do not supply the effective value for this key.
 
-### 7.2. Lượt J: thêm Java system property
+### 7.2. Round J: Adding Java System Property
 
 ~~~yaml
 env:
@@ -697,11 +697,11 @@ env:
 args: []
 ~~~
 
-Dự kiến winner là `from-jvm`; system property có ưu tiên cao hơn biến môi trường.
+Expect the winner to be `from-jvm`; system properties have higher precedence than environment variables.
 
-`JAVA_TOOL_OPTIONS` chỉ chứa marker của lab. Không dùng cách đưa credential thật vào log/lệnh khởi động để thử thứ tự ưu tiên.
+`JAVA_TOOL_OPTIONS` contains only the lab marker. Never put real credentials into startup commands or logs to test precedence.
 
-### 7.3. Lượt G: thêm SPRING_APPLICATION_JSON
+### 7.3. Round G: Adding SPRING_APPLICATION_JSON
 
 ~~~yaml
 env:
@@ -714,11 +714,11 @@ env:
 args: []
 ~~~
 
-Dự kiến winner là `from-json`. Dùng JSON trong YAML như trên để không phải xử lý nhiều lớp escape của PowerShell và native command.
+Expect the winner to be `from-json`. Embed JSON in YAML like this to avoid dealing with multi-layer PowerShell and native-command escaping.
 
-Không nhầm biến `SPRING_APPLICATION_JSON` với một biến môi trường thông thường chỉ được đọc tại vị trí systemEnvironment: Spring Boot tách nội dung JSON thành nguồn cấu hình có thứ tự riêng.
+Do not confuse `SPRING_APPLICATION_JSON` with a normal environment variable read only at the systemEnvironment position: Spring Boot extracts its JSON content into a separate configuration source with its own precedence slot.
 
-### 7.4. Lượt C: thêm command-line argument
+### 7.4. Round C: Adding Command-Line Argument
 
 ~~~yaml
 env:
@@ -732,35 +732,35 @@ args:
   - "--demo.message=from-cli"
 ~~~
 
-Dự kiến winner là `from-cli`. Lúc này danh sách marker cần giải thích được:
+Expect the winner to be `from-cli`. At this stage, the marker list should explain:
 
 ~~~text
 from-cli → from-json → from-jvm → from-env
          → from-cm-override → from-cm-base → from-secret → from-jar
 ~~~
 
-Nếu giá trị không như dự kiến, trước tiên xác minh container args/env thực tế, Pod đang được truy cập và cấu hình có nằm trong đúng lần rollout hay không. Đừng đổi thứ tự sources trong ConfigMap để chữa một command-line override.
+If the value does not match expectations, first verify the actual container args/env, which Pod is being accessed, and whether the configuration belongs to the right rollout. Do not reorder ConfigMap sources to fix a command-line override.
 
-## 8. Gỡ từng lớp và xác định nguồn dự phòng
+## 8. Removing Layers One by One and Observing Fallbacks
 
-### 8.1. Gỡ theo thứ tự ngược lại
+### 8.1. Removing in Reverse Order
 
-Từ lượt C, thực hiện các lượt riêng:
+Starting from Round C, execute these separate rounds:
 
-| Lượt | Thay đổi trong manifest | Winner dự kiến |
+| Round | Manifest Change | Expected Winner |
 | --- | --- | --- |
-| R1 | Bỏ args `--demo.message`, giữ ba env entry | `from-json` |
-| R2 | Bỏ entry `SPRING_APPLICATION_JSON` | `from-jvm` |
-| R3 | Bỏ entry `JAVA_TOOL_OPTIONS` | `from-env` |
-| R4 | Bỏ entry `DEMO_MESSAGE`, trở về `env: []` | `from-cm-override` |
+| R1 | Remove `--demo.message` from args, keep the three env entries | `from-json` |
+| R2 | Remove `SPRING_APPLICATION_JSON` entry | `from-jvm` |
+| R3 | Remove `JAVA_TOOL_OPTIONS` entry | `from-env` |
+| R4 | Remove `DEMO_MESSAGE` entry, revert to `env: []` | `from-cm-override` |
 
-Sau mỗi lượt: apply, chờ rollout, chọn lại Pod, mở port-forward và ghi kết quả.
+After each round: apply, wait for rollout, re-select the Pod, reopen port-forward, and record the result.
 
-Mục tiêu không chỉ là thấy giá trị đổi. Cần chỉ ra ứng viên tiếp theo đã trở thành winner và các nguồn khác vẫn ở đúng thứ tự.
+The goal is not merely to see the value change. You must show that the next candidate in line became the winner while the remaining sources stayed in order.
 
-### 8.2. Bỏ marker khỏi ConfigMap override
+### 8.2. Removing the Marker from the Override ConfigMap
 
-Trong `k8s-resources.yaml`, sửa riêng phần `application.yaml` của `lab-override` thành:
+In `k8s-resources.yaml`, edit only the `application.yaml` section of `lab-override` to:
 
 ~~~yaml
 data:
@@ -769,7 +769,7 @@ data:
       loaded-from-override: true
 ~~~
 
-Giữ nguyên resource và các tài nguyên còn lại. Sau đó:
+Keep the resource and all other resources in the file intact. Then run:
 
 ~~~powershell
 kubectl --context=$contextName apply -f k8s-resources.yaml
@@ -777,13 +777,13 @@ kubectl --context=$contextName rollout restart deployment/property-lab -n $ns
 kubectl --context=$contextName rollout status deployment/property-lab -n $ns --timeout=180s
 ~~~
 
-Sau khi kết nối lại Pod mới, dự kiến winner là `from-cm-base`.
+After reconnecting to the new Pod, expect the winner to be `from-cm-base`.
 
-Nguồn override vẫn có thể được nạp, nhưng không còn chứa key này. Việc nó không xuất hiện trong danh sách `candidates` không chứng minh source bị mất; danh sách chỉ gồm source có `demo.message`. Có thể kiểm tra riêng marker `lab.loaded-from-override` bằng cơ chế quan sát nội bộ thích hợp nếu cần.
+The override source is still loaded, but no longer contains this key. Its absence from the `candidates` list does not prove the source disappeared; the list only includes sources defining `demo.message`. You can separately check the `lab.loaded-from-override` marker via appropriate internal observation if needed.
 
-### 8.3. Bỏ marker khỏi ConfigMap base
+### 8.3. Removing the Marker from the Base ConfigMap
 
-Sửa dữ liệu của `lab-base` thành:
+Edit the data of `lab-base` to:
 
 ~~~yaml
 data:
@@ -792,13 +792,13 @@ data:
       loaded-from-base: true
 ~~~
 
-Apply resource, restart Deployment, chờ rollout và quan sát lại. Khi không có lớp env/JVM/JSON/CLI, winner dự kiến là `from-secret`.
+Apply the resources, restart the Deployment, wait for rollout, and observe again. Without env/JVM/JSON/CLI layers, the expected winner is `from-secret`.
 
-Đây là lượt chứng minh Secret đã được nạp từ trước nhưng bị ConfigMap che, thay vì suy từ việc resource Secret tồn tại trên cluster.
+This round proves the Secret was loaded all along but shadowed by the ConfigMaps, rather than inferring it merely because the Secret resource exists on the cluster.
 
-### 8.4. Tắt nguồn Secret để thấy giá trị từ JAR
+### 8.4. Disabling the Secret Source to Reveal the Value from the JAR
 
-Giữ cả hai ConfigMap không có `demo.message` như trên. Trong Deployment, dùng:
+Keep both ConfigMaps without `demo.message` as above. In the Deployment, use:
 
 ~~~yaml
 env:
@@ -807,48 +807,48 @@ env:
 args: []
 ~~~
 
-Apply và chờ rollout. Dự kiến winner là `from-jar`; nguồn Secret không còn tham gia theo cấu hình khởi động của lượt này.
+Apply and wait for rollout. Expect the winner to be `from-jar`; the Secret source no longer participates under this round's startup configuration.
 
-Khôi phục dữ liệu hai ConfigMap và phần env/args về lượt cơ sở sau khi hoàn thành chuỗi. Không dùng xóa Secret thật như phương pháp tìm nguồn dự phòng trong hệ thống vận hành.
+Restore both ConfigMaps and the env/args section back to the baseline run after completing the sequence. Never delete a real Secret as a way to discover fallback sources in a production system.
 
-## 9. Phân biệt ghi đè với chưa nạp lại cấu hình
+## 9. Distinguishing Overrides from Unreloaded Configuration
 
-### 9.1. Thử thay ConfigMap khi JVM chưa khởi động lại
+### 9.1. Modifying a ConfigMap Without Restarting the JVM
 
-Trở về lượt cơ sở. Đổi marker trong `lab-override` thành `from-cm-override-v2` và chỉ apply `k8s-resources.yaml`, chưa restart Deployment.
+Return to the baseline run. Change the marker in `lab-override` to `from-cm-override-v2` and apply only `k8s-resources.yaml`, without restarting the Deployment.
 
-Đọc lại `/lab/property` trên chính Pod đang chạy. Vì lab đã tắt reload và không triển khai Configuration Watcher, JVM không có lý do tự nạp lại PropertySource. Kết quả còn `from-cm-override` là phù hợp với thiết kế này.
+Query `/lab/property` on the same running Pod again. Because the lab disabled reload and did not deploy Configuration Watcher, the JVM has no reason to reload PropertySources on its own. Still seeing `from-cm-override` matches this design.
 
-Sau khi rollout restart và kết nối tới Pod mới, dự kiến thấy `from-cm-override-v2`.
+After running a rollout restart and connecting to the new Pod, expect to see `from-cm-override-v2`.
 
-| Lớp quan sát | Câu hỏi |
+| Observation Layer | Question |
 | --- | --- |
-| Resource trên API server | ConfigMap đã lưu giá trị mới chưa? |
-| Environment trong JVM | PropertySource đã được nạp lại chưa? |
-| Bean nghiệp vụ | Bean đã bind/refresh hoặc được tạo lại chưa? |
-| Replica được truy cập | Có đúng Pod/phiên bản cần kiểm tra không? |
+| Resource on API server | Has the ConfigMap stored the new value? |
+| Environment in JVM | Has the PropertySource been reloaded? |
+| Business bean | Has the bean rebound/refreshed or been recreated? |
+| Accessed replica | Is this the right Pod/revision to inspect? |
 
-### 9.2. Khi hệ thống có Configuration Watcher
+### 9.2. When the System Uses Configuration Watcher
 
-Trong hệ thống đã có watcher, kiểm tra thêm nguồn được theo dõi, sự kiện, yêu cầu refresh và việc ứng dụng áp dụng thay đổi. Không chỉ thấy resource đổi rồi kết luận mọi bean phải đổi.
+In a system that has a watcher, also check which sources are watched, emitted events, refresh requests, and how the application applies updates. Do not assume every bean must update simply because the resource changed.
 
-Các trường `environment`, `bound` và `injectedAtConstruction` có thể giúp định vị sự khác biệt. Tuy nhiên, controller trong lab không được gắn `@RefreshScope`; giá trị inject vào constructor không tự đọc lại ở mỗi request. Hành vi rebind/refresh phải được xác minh theo cơ chế thực sự bật.
+The `environment`, `bound`, and `injectedAtConstruction` fields help pinpoint differences. However, the controller in this lab is not annotated with `@RefreshScope`; constructor-injected values are not re-read on each request. Rebind/refresh behavior must be verified against the mechanism actually enabled.
 
-Nếu Environment đã nạp marker mới nhưng `DEMO_MESSAGE` vẫn cung cấp một giá trị có ưu tiên cao hơn, refresh đúng vẫn không làm ConfigMap trở thành winner. Cần giải quyết nguồn ghi đè, không lặp refresh vô hạn.
+If the Environment has loaded the new marker while `DEMO_MESSAGE` still supplies a higher-precedence value, even a proper refresh will not make the ConfigMap the winner. Resolve the overriding source rather than triggering endless refreshes.
 
-### 9.3. envFrom là một đường đưa dữ liệu khác
+### 9.3. envFrom Is a Separate Delivery Path
 
-Nếu cùng ConfigMap được đưa vào Pod bằng `envFrom` hoặc `env.valueFrom`, giá trị đó đi vào process environment. Còn trong lab, nguồn được đọc qua Kubernetes API thành PropertySource của Config Data.
+If the same ConfigMap is injected into the Pod using `envFrom` or `env.valueFrom`, those values enter the process environment. By contrast, in this lab the source is read via the Kubernetes API as a Config Data PropertySource.
 
-Cùng resource Kubernetes có thể xuất hiện qua hai đường với hai mức ưu tiên khác nhau. Trường hợp đó, chỉnh danh sách `config.sources` không đổi thứ tự của biến môi trường đã được inject.
+The same Kubernetes resource can appear via both paths at two different precedence levels. In that case, reordering `config.sources` will not change the precedence of already-injected environment variables.
 
-Biến môi trường được tạo từ ConfigMap không tự thay đổi trong process đang chạy khi ConfigMap đổi; cần tạo lại Pod để nhận giá trị mới theo cách đó. Xem [ConfigMaps của Kubernetes](https://kubernetes.io/docs/concepts/configuration/configmap/).
+Environment variables populated from a ConfigMap do not update automatically inside a running process when the ConfigMap changes; the Pod must be recreated to receive new values through that path. See [Kubernetes ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-## 10. Các biến thể giúp kiểm tra khả năng chẩn đoán
+## 10. Variants to Test Diagnostic Skills
 
-### 10.1. Chuỗi rỗng khác với không có key
+### 10.1. An Empty String Differs from an Absent Key
 
-Từ cấu hình không có CLI/JSON/JVM override, thử:
+From a configuration with no CLI/JSON/JVM overrides, try:
 
 ~~~yaml
 env:
@@ -857,26 +857,26 @@ env:
 args: []
 ~~~
 
-Chuỗi rỗng là một giá trị tồn tại. Dự kiến Environment và bean nhận chuỗi rỗng, không tự rơi xuống ConfigMap hoặc giá trị mặc định của `@Value`.
+An empty string is a present value. Expect Environment and the bean to receive the empty string rather than falling through to the ConfigMap or `@Value` default.
 
-Khi ghi báo cáo, biểu diễn rõ `""` thay vì để ô trống, tránh nhầm với chưa quan sát hoặc không có thuộc tính.
+When writing reports, explicitly display `""` instead of leaving a blank cell to avoid confusion with an unobserved or absent property.
 
-### 10.2. JSON null không phải cách xóa giá trị thấp hơn
+### 10.2. JSON null Is Not a Way to Delete Lower-Precedence Values
 
-Trong lượt có Java system property `from-jvm`, đổi JSON thành:
+In a round that has the Java system property `from-jvm`, change the JSON to:
 
 ~~~yaml
 - name: SPRING_APPLICATION_JSON
   value: '{"demo":{"message":null}}'
 ~~~
 
-Null trong nguồn JSON không che giá trị ở nguồn thấp hơn theo cơ chế của Spring Boot; dự kiến `from-jvm` lại có hiệu lực. Đây là khác biệt cần kiểm tra khi một công cụ sinh JSON dùng null để biểu diễn “không đặt”.
+`null` in a JSON source does not mask values in lower-precedence sources under Spring Boot's mechanism; expect `from-jvm` to take effect again. This is an important distinction to check when a JSON generator uses `null` to represent "unset."
 
-Không dùng null như một quy tắc xóa property chung cho mọi loại nguồn.
+Do not treat `null` as a universal property-deletion rule across all source types.
 
-### 10.3. Prefix làm đổi tên key
+### 10.3. Prefixes Change Key Names
 
-Sau khi loại hết lớp override ở cấp process, có thể thử cấu hình source override với:
+After removing all process-level override layers, try configuring the override source with:
 
 ~~~yaml
 spring:
@@ -889,84 +889,84 @@ spring:
             explicit-prefix: override
 ~~~
 
-Nguồn override lúc này cung cấp key dạng `override.demo.message` thay vì cạnh tranh trực tiếp với `demo.message`. Đây là đổi namespace của key, không phải giảm mức ưu tiên.
+The override source now provides the key `override.demo.message` instead of competing directly with `demo.message`. This changes the key's namespace rather than lowering its precedence.
 
-Biến thể sửa cấu hình đóng gói nên phải build image với tag mới, nạp image và cập nhật Deployment; chỉ sửa file trên máy không thay nội dung JAR đang chạy.
+Because this variant edits packaged configuration, you must build an image with a new tag, load the image, and update the Deployment; editing files on your workstation does not alter the running JAR.
 
-### 10.4. Profile tạo thêm nguồn cần truy vết
+### 10.4. Profiles Introduce Additional Sources to Trace
 
-Lượt cơ sở tắt `include-profile-specific-sources`. Nếu bật lại và kích hoạt profile, có thể có thêm nguồn Kubernetes tương ứng profile, hoặc thêm tài liệu cấu hình trong JAR.
+The baseline run disables `include-profile-specific-sources`. If re-enabled with an active profile, profile-specific Kubernetes sources or additional configuration documents inside the JAR may join the lookup.
 
-Khi kết quả khác dự kiến, ghi `activeProfiles` và tên source thực tế. Kiểm tra nguồn theo profile theo [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html), không chỉ tìm tên ConfigMap gốc.
+When results differ from predictions, record `activeProfiles` and actual source names. Check profile-specific sources per [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/configmap-propertysource.html) rather than looking only for the base ConfigMap name.
 
-### 10.5. Nhiều replica có thể đang giữ các ảnh chụp khác nhau
+### 10.5. Multiple Replicas May Hold Different Snapshots
 
-Thử tăng `replicas` lên hai, rồi quan sát từng Pod bằng port-forward với cổng local khác nhau. Luôn ghi trường `pod` của response.
+Try scaling `replicas` to two, then inspect each Pod using port-forward on different local ports. Always record the `pod` field in the response.
 
-Trong lúc rollout, hai Pod có thể chạy image, env hoặc ảnh chụp nguồn lúc khởi động khác nhau. Gọi qua Service cân bằng tải có thể khiến giá trị trông như thay đổi ngẫu nhiên dù từng Pod nhất quán.
+During a rollout, two Pods may run different images, env vars, or startup source snapshots. Calling through a load-balanced Service can make values appear to flip randomly even though each individual Pod is consistent.
 
-Không gọi đó là xung đột thứ tự ưu tiên trước khi loại trừ khác biệt replica và thời điểm nạp cấu hình.
+Do not classify that as a precedence conflict before ruling out replica and configuration-load-time differences.
 
-## 11. Runbook khi giá trị thực tế không đúng dự đoán
+## 11. Runbook When Actual Values Do Not Match Predictions
 
-| Hiện tượng | Điều cần kiểm tra trước | Bằng chứng quyết định |
+| Symptom | What to Check First | Decisive Evidence |
 | --- | --- | --- |
-| Không có candidate ConfigMap | Đường import, quyền, tên/namespace và key | Log nạp nguồn, tên source, dữ liệu marker |
-| Có candidate nhưng không thắng | Các source phía trên cho cùng key | Danh sách ứng viên theo thứ tự |
-| Đổi ConfigMap nhưng JVM giữ giá trị cũ | Reload/refresh có được bật và chạy không | So sánh resource, Environment và Pod |
-| Environment mới nhưng bean cũ | Vòng đời bean, rebind/refresh và cache | So sánh ba trường giá trị của probe |
-| Giá trị thắng từ systemEnvironment | Env trực tiếp, envFrom hoặc valueFrom | Pod template và source runtime |
-| Chỉ một số request thấy giá trị khác | Nhiều replica hoặc rollout chưa hoàn tất | Pod, image và thời điểm quan sát |
-| Actuator trả dấu sao | Sanitization | Source/origin và điểm quan sát marker |
-| Chuỗi rỗng thắng mọi nguồn dưới | Key có tồn tại với giá trị rỗng | Response JSON thể hiện `""` |
-| Giá trị khác giữa local và Pod | Profile, bootstrap, biến môi trường hoặc nguồn ngoài JAR | Bộ source runtime của từng môi trường |
+| No ConfigMap candidate | Import path, RBAC permissions, name/namespace, and key | Source-loading logs, source name, marker data |
+| Candidate exists but does not win | Higher sources for the same key | Ordered candidate list |
+| ConfigMap changed but JVM keeps old value | Whether reload/refresh is enabled and running | Compare resource, Environment, and Pod |
+| Environment updated but bean holds old value | Bean lifecycle, rebind/refresh, and cache | Compare the three value fields in the probe |
+| Winning value comes from systemEnvironment | Direct env, envFrom, or valueFrom | Pod template and runtime sources |
+| Only some requests see a different value | Multiple replicas or incomplete rollout | Pod, image, and observation timestamp |
+| Actuator shows asterisks | Sanitization | Source/origin and marker probe endpoint |
+| Empty string beats all lower sources | Key exists with an empty string value | JSON response showing `""` |
+| Value differs between local and Pod | Profiles, bootstrap, env vars, or external JAR sources | Runtime source list in each environment |
 
-Trình tự điều tra:
+Investigation flow:
 
 ~~~mermaid
 flowchart TD
-    A[Giá trị không như dự đoán] --> B[Xác định key canonical và Pod]
-    B --> C[Đọc giá trị Environment]
-    C --> D[Liệt kê các source có cùng key]
-    D --> E{Nguồn mong muốn có key?}
-    E -->|Không| F[Kiểm tra nạp nguồn, namespace, quyền và tên key]
-    E -->|Có nhưng bị che| G[Xác định nguồn ưu tiên cao hơn]
-    E -->|Có và đang thắng| H[Kiểm tra bean, refresh và cache nghiệp vụ]
+    A[Value does not match prediction] --> B[Identify canonical key and Pod]
+    B --> C[Read Environment value]
+    C --> D[List sources containing the same key]
+    D --> E{Does desired source have the key?}
+    E -->|No| F[Check source loading, namespace, permissions, and key name]
+    E -->|Yes, but shadowed| G[Identify the higher-priority source]
+    E -->|Yes, and winning| H[Check bean lifecycle, refresh, and business cache]
 ~~~
 
-Không bắt đầu bằng xóa biến môi trường hoặc Secret trên một workload thật. Trước tiên chứng minh nguồn nào cung cấp giá trị hiệu lực và mục đích của nguồn đó.
+Never start by deleting environment variables or Secrets on a real workload. First prove which source supplies the effective value and why that source exists.
 
-## 12. Bằng chứng bàn giao và tiêu chí hoàn thành
+## 12. Handover Evidence and Completion Criteria
 
-Với mỗi lượt, lưu bản ghi không nhạy cảm:
+For each round, save a non-sensitive record:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Lượt thử | Cơ sở, E, J, G, C hoặc R1–R4 |
-| Bộ phiên bản | Boot, Cloud BOM, Kubernetes client đã resolve |
-| Workload | Namespace, Deployment, Pod, image/tag hoặc digest |
-| Thời điểm | Sau rollout, sau apply nguồn hay trước refresh |
+| Test round | Baseline, E, J, G, C, or R1–R4 |
+| Version matrix | Resolved Boot, Cloud BOM, and Kubernetes client |
+| Workload | Namespace, Deployment, Pod, image/tag or digest |
+| Timing | After rollout, after resource apply, or before refresh |
 | Key | `demo.message` |
-| Giá trị | Environment, bound, injectedAtConstruction |
-| Winner | Tên source thực tế và origin nếu có |
-| Nguồn bị che | Danh sách các ứng viên còn lại |
-| Kết luận | Ghi đè, chưa nạp lại, chưa bind/refresh hoặc khác replica |
+| Values | Environment, bound, injectedAtConstruction |
+| Winner | Actual source name and origin if available |
+| Shadowed sources | Remaining candidates in order |
+| Conclusion | Override, not yet reloaded, not yet bound/refreshed, or different replica |
 
-Đạt yêu cầu bài thực hành khi:
+The hands-on exercise is complete when you:
 
-1. Dự đoán và giải thích đúng winner trong chuỗi ConfigMap/Secret/JAR.
-2. Chứng minh thứ tự env, system property, JSON và command-line bằng các lượt riêng.
-3. Gỡ từng lớp và thấy nguồn dự phòng tương ứng.
-4. Phân biệt source không được nạp với source có mặt nhưng bị che.
-5. Phân biệt cập nhật resource, cập nhật Environment và cập nhật bean.
-6. Quan sát đúng Pod, giữ các giá trị nhạy cảm được che và không mở endpoint dump tùy ý.
-7. Nêu được cách giới hạn nguồn, đặt prefix hoặc bỏ override dư thừa khi áp dụng vào hệ thống thật.
+1. Predict and explain the winner in the ConfigMap/Secret/JAR chain.
+2. Prove the ordering of env, system property, JSON, and command-line in separate rounds.
+3. Peel back each layer and observe the corresponding fallback source.
+4. Distinguish an unloaded source from a present but shadowed source.
+5. Distinguish resource updates, Environment updates, and bean updates.
+6. Target the right Pod, keep sensitive values masked, and avoid opening arbitrary dump endpoints.
+7. Explain how to scope sources, apply prefixes, or remove redundant overrides in real systems.
 
-Sau lab, có thể xóa riêng các resource đã tạo bằng manifest nếu không cần giữ:
+After the lab, you can delete the resources created from the manifests if you no longer need them:
 
 ~~~powershell
 kubectl --context=$contextName delete -f deployment.yaml
 kubectl --context=$contextName delete -f k8s-resources.yaml
 ~~~
 
-Manifest thứ hai có Namespace `property-lab` nên thao tác xóa cũng xóa namespace và tài nguyên bên trong. Chỉ dùng khi namespace này dành riêng cho lab và không chứa công việc khác cần giữ.
+The second manifest defines the `property-lab` Namespace, so deleting it also removes the namespace and all resources inside it. Only run this when the namespace is dedicated to the lab and holds no other work to preserve.

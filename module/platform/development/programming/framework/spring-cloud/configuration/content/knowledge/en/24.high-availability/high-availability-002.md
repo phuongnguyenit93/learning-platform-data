@@ -1,38 +1,38 @@
-# Cân bằng tải, địa chỉ ổn định và discovery-first
+# Load Balancing, Stable Addresses, and Discovery-First
 
-Spring Cloud Config tập trung cấu hình cho nhiều ứng dụng Spring Boot. Nếu Config Server chỉ chạy trên một máy hoặc client phải gọi trực tiếp một địa chỉ IP của instance, sự cố máy chủ, bảo trì hoặc thay đổi hạ tầng có thể làm nhiều ứng dụng không khởi động được hoặc không refresh được cấu hình. Để tăng tính sẵn sàng, cần chạy nhiều Config Server instance, cung cấp một địa chỉ truy cập ổn định và cho client tìm server thông qua service discovery khi kiến trúc phù hợp.
+Spring Cloud Config centralizes configuration for many Spring Boot applications. If Config Server runs on only a single machine or clients must call an instance IP address directly, host failures, maintenance, or infrastructure changes can prevent many applications from starting up or refreshing configuration. To increase availability, you need to run multiple Config Server instances, provide a stable access address, and let clients locate the server through service discovery when the architecture warrants it.
 
-Hai cách phổ biến để client tìm Config Server là **địa chỉ ổn định qua load balancer/DNS** và **discovery-first lookup** qua service registry. Cả hai đều cần health check, kiểm soát phiên bản cấu hình và cơ chế retry/failover. Thêm replica chỉ có ích khi các replica có thể phục vụ cùng một cấu hình và client có thể chuyển sang replica khỏe mạnh khi một instance gặp lỗi.
+Two common ways for clients to locate Config Server are a **stable address via load balancer/DNS** and **discovery-first lookup** via a service registry. Both require health checks, configuration version control, and retry/failover mechanisms. Adding replicas only helps when the replicas can serve the same configuration and clients can fail over to a healthy replica when an instance fails.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao Config Server cần nhiều instance và một endpoint ổn định.
-- Thiết kế load balancer hoặc DNS/service endpoint để client không phụ thuộc IP của từng instance.
-- Cấu hình health check, readiness, graceful shutdown và connection draining.
-- Mô tả cách Config Client dùng `DiscoveryClient` để tìm Config Server theo service ID.
-- Cấu hình discovery-first bằng `spring.cloud.config.discovery.enabled` và `service-id`.
-- So sánh stable endpoint với discovery-first và chọn cách phù hợp với hạ tầng.
-- Bảo đảm các Config Server replica đọc cùng phiên bản cấu hình từ Git, Vault, JDBC hoặc Native backend.
-- Cấu hình retry, timeout và chính sách fail-fast/optional cho Config Client.
-- Kiểm thử failover, đo RTO/RPO và phát hiện trạng thái cấu hình không nhất quán.
+- Explain why Config Server requires multiple instances and a stable endpoint.
+- Design a load balancer or DNS/service endpoint so clients do not depend on individual instance IPs.
+- Configure health checks, readiness, graceful shutdown, and connection draining.
+- Describe how Config Client uses `DiscoveryClient` to locate Config Server by service ID.
+- Configure discovery-first using `spring.cloud.config.discovery.enabled` and `service-id`.
+- Compare a stable endpoint with discovery-first and choose the approach that fits your infrastructure.
+- Ensure Config Server replicas read the same configuration version from Git, Vault, JDBC, or Native backends.
+- Configure retry, timeout, and fail-fast/optional policies for Config Client.
+- Test failover, measure RTO/RPO, and detect inconsistent configuration states.
 
-## 2. Tính sẵn sàng của Config Server ảnh hưởng đến ứng dụng như thế nào?
+## 2. How Config Server Availability Affects Applications
 
-Config Client thường lấy cấu hình từ xa trong quá trình khởi động. Nếu Config Server không sẵn sàng, ứng dụng có thể không khởi động được khi cấu hình từ xa là bắt buộc. Trong lúc chạy, Config Client cũng cần kết nối lại Config Server khi refresh hoặc khi có sự kiện từ Spring Cloud Bus.
+Config Clients typically fetch remote configuration during startup. If Config Server is unavailable, applications may fail to start when remote configuration is mandatory. At runtime, Config Clients also need to reconnect to Config Server during refreshes or when events arrive from Spring Cloud Bus.
 
-Một Config Server đơn lẻ tạo ra điểm lỗi tập trung:
+A single Config Server creates a centralized point of failure:
 
 ```mermaid
 flowchart LR
-    A[orders] --> S[Config Server duy nhất]
+    A[orders] --> S[Single Config Server]
     B[payments] --> S
     C[inventory] --> S
     S --> G[(Git / Vault / JDBC)]
 ```
 
-Nếu server dừng, nhiều ứng dụng có thể đồng thời mất khả năng lấy cấu hình. Khi có nhiều replica và một endpoint ổn định:
+If the server stops, many applications can simultaneously lose the ability to fetch configuration. With multiple replicas and a stable endpoint:
 
 ```mermaid
 flowchart LR
@@ -47,24 +47,24 @@ flowchart LR
     S3 --> G
 ```
 
-Load balancer loại instance không khỏe khỏi pool và chuyển request đến replica còn hoạt động. Client vẫn gọi một địa chỉ ổn định, không cần biết IP của từng Config Server.
+The load balancer removes unhealthy instances from the pool and routes requests to remaining active replicas. Clients still call one stable address without needing to know the IP of each Config Server.
 
-Tuy nhiên, tính sẵn sàng của toàn luồng còn phụ thuộc vào backend, service registry nếu dùng discovery, DNS, network, TLS, message broker và chính client. Ba Config Server replica cùng phụ thuộc một Git server đang ngừng hoạt động vẫn có thể cùng không phục vụ được cấu hình mới.
+However, the availability of the entire flow also depends on the backend, the service registry if discovery is used, DNS, network, TLS, the message broker, and the client itself. Three Config Server replicas all depending on a single Git server that goes down can still fail together to serve new configuration.
 
-## 3. Hai cách để client tìm Config Server
+## 3. Two Ways for Clients to Locate Config Server
 
-| Cách tiếp cận | Client kết nối đến | Thành phần chọn instance | Phù hợp khi |
+| Approach | Client connects to | Component selecting instance | Suitable when |
 | --- | --- | --- | --- |
-| Stable endpoint | DNS name hoặc virtual IP cố định của load balancer/service | Load balancer, ingress hoặc Kubernetes Service | Hạ tầng đã có endpoint ổn định và muốn client cấu hình đơn giản |
-| Discovery-first | Service ID của Config Server trong registry | `DiscoveryClient` và Spring Cloud LoadBalancer | Hệ thống đã vận hành service registry và muốn định tuyến theo instance đang đăng ký |
+| Stable endpoint | Fixed DNS name or virtual IP of a load balancer/service | Load balancer, ingress, or Kubernetes Service | Infrastructure already has a stable endpoint and simple client configuration is desired |
+| Discovery-first | Config Server service ID in the registry | `DiscoveryClient` and Spring Cloud LoadBalancer | System already operates a service registry and wants routing based on registered instances |
 
-Không cần áp dụng cả hai cách trong mọi hệ thống. Một Kubernetes Service hoặc internal load balancer thường đã cung cấp stable endpoint. Discovery-first hữu ích khi các ứng dụng đã dùng Eureka, Consul hoặc một implementation `DiscoveryClient` tương thích và cần tìm dịch vụ động.
+You do not need both approaches in every system. A Kubernetes Service or internal load balancer often already provides a stable endpoint. Discovery-first is useful when applications already use Eureka, Consul, or a compatible `DiscoveryClient` implementation and need dynamic service lookup.
 
-## 4. Cách 1: Stable endpoint qua DNS hoặc load balancer
+## 4. Approach 1: Stable Endpoint via DNS or Load Balancer
 
-Đây là mô hình dễ triển khai và dễ quan sát. Config Server replicas chạy ở các instance khác nhau, còn client chỉ biết một hostname như `config.internal.example`.
+This model is easy to deploy and observe. Config Server replicas run on different instances, while clients only know a single hostname such as `config.internal.example`.
 
-Ví dụ client dùng Config Data API:
+Example client using the Config Data API:
 
 ```yaml
 spring:
@@ -74,19 +74,19 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Hostname có thể trỏ đến:
+The hostname can point to:
 
-- Internal load balancer của cloud provider.
-- Ingress hoặc reverse proxy nội bộ.
-- Kubernetes Service dạng ClusterIP.
-- Virtual IP do hạ tầng mạng quản lý.
-- DNS record được cập nhật bởi hệ thống failover.
+- A cloud provider's internal load balancer.
+- An internal ingress or reverse proxy.
+- A ClusterIP Kubernetes Service.
+- A virtual IP managed by network infrastructure.
+- A DNS record updated by a failover system.
 
-Config Server replica không cần expose IP riêng cho mọi client. Khi một instance lỗi, load balancer chuyển request đến instance còn khỏe.
+Config Server replicas do not need to expose individual IPs to every client. When one instance fails, the load balancer routes requests to healthy instances.
 
-### Ví dụ cấu hình Config Server
+### Config Server configuration example
 
-Các replica cần cùng cấu hình ứng dụng và backend:
+Replicas must share the same application and backend configuration:
 
 ```yaml
 server:
@@ -104,9 +104,9 @@ spring:
           clone-on-start: true
 ```
 
-Đây là cấu hình minh họa. Mỗi replica dùng cùng repository URI, label mặc định và search paths. `clone-on-start` giúp phát hiện sớm một số lỗi clone repository khi server khởi động; nó không thay thế health check và giám sát fetch trong thời gian chạy.
+This is an illustrative configuration. Each replica uses the same repository URI, default label, and search paths. `clone-on-start` helps catch some repository clone errors early when the server starts; it does not replace health checks and runtime fetch monitoring.
 
-### Ví dụ client trỏ đến địa chỉ ổn định
+### Example client pointing to a stable address
 
 ```yaml
 spring:
@@ -116,13 +116,13 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Nếu endpoint yêu cầu authentication, client cần cung cấp credential theo cơ chế được tổ chức chọn. Không đưa username/password hoặc token thật vào file cấu hình được commit.
+If the endpoint requires authentication, the client must supply credentials using the mechanism chosen by the organization. Do not put real usernames/passwords or tokens into committed configuration files.
 
-## 5. Load balancer cần health check đúng
+## 5. Load Balancers Need Proper Health Checks
 
-Load balancer phải phân biệt instance đang chạy với instance thực sự sẵn sàng phục vụ request cấu hình.
+The load balancer must distinguish a running instance from an instance that is genuinely ready to serve configuration requests.
 
-Spring Boot Actuator cung cấp health endpoint. Với ứng dụng hỗ trợ health groups, có thể dùng readiness endpoint làm cơ sở cho readiness probe:
+Spring Boot Actuator provides health endpoints. For applications supporting health groups, the readiness endpoint can be used as the basis for a readiness probe:
 
 ```yaml
 management:
@@ -136,48 +136,48 @@ management:
         include: health,info
 ```
 
-Các URL thường dùng:
+Commonly used URLs:
 
 ```text
 /actuator/health/liveness
 /actuator/health/readiness
 ```
 
-Ý nghĩa:
+Meaning:
 
-- **Liveness:** tiến trình có còn sống và có thể tiếp tục chạy không. Liveness không nên thất bại chỉ vì một backend tạm thời không truy cập được, nếu việc restart liên tục sẽ làm tình hình xấu hơn.
-- **Readiness:** instance có sẵn sàng nhận request mới không. Có thể gắn readiness với điều kiện cần thiết để phục vụ cấu hình, tùy mức độ phụ thuộc của hệ thống.
-- **Backend health:** cần xác định riêng việc Config Server có thể đọc Git/Vault/JDBC hay không. Health indicator mặc định và cách kiểm tra repository phụ thuộc phiên bản, backend và cấu hình health contributor.
+- **Liveness:** whether the process is still alive and able to continue running. Liveness should not fail simply because a backend is temporarily unreachable if repeated restarts would make the situation worse.
+- **Readiness:** whether the instance is ready to accept new requests. Readiness can be tied to conditions required to serve configuration, depending on system dependency requirements.
+- **Backend health:** you must separately determine whether Config Server can read Git/Vault/JDBC. Default health indicators and repository check behavior depend on the version, backend, and health contributor configuration.
 
-Không mặc định rằng HTTP 200 từ `/actuator/health` chứng minh mọi application/profile/label đều có thể được trả về. Health check tổng quát có thể không kiểm tra hết từng repository hoặc từng path. Với hệ thống quan trọng, cần thêm synthetic check gọi một endpoint cấu hình mẫu bằng danh tính kiểm tra có quyền tối thiểu.
+Do not assume that HTTP 200 from `/actuator/health` proves every application/profile/label can be returned. A general health check may not verify every repository or every path. For critical systems, add a synthetic check calling a sample configuration endpoint using a least-privilege test identity.
 
-### Ví dụ health check của load balancer
+### Load balancer health check example
 
-Một health check hợp lý nên:
+A sensible health check should:
 
-1. Gọi readiness endpoint qua đúng network path mà client sẽ dùng.
-2. Xác minh TLS certificate và hostname nếu health checker hỗ trợ HTTPS.
-3. Dùng timeout ngắn và ngưỡng fail/success hợp lý.
-4. Đưa instance ra khỏi pool sau một số lần kiểm tra thất bại liên tiếp.
-5. Chỉ đưa instance trở lại pool khi đã ổn định qua một số lần kiểm tra thành công.
+1. Call the readiness endpoint over the exact network path clients will use.
+2. Verify the TLS certificate and hostname if the health checker supports HTTPS.
+3. Use a short timeout and reasonable fail/success thresholds.
+4. Remove the instance from the pool after a number of consecutive failed checks.
+5. Only return the instance to the pool once it stabilizes across several successful checks.
 
-Tránh cấu hình health check quá nhạy khiến một spike ngắn làm loại hàng loạt replica. Cũng tránh kiểm tra chỉ TCP port vì port mở chưa chứng minh ứng dụng có thể xử lý request.
+Avoid overly sensitive health check configurations where a brief spike causes a mass eviction of replicas. Also avoid checking only a TCP port, because an open port does not prove the application can process requests.
 
-## 6. Readiness và graceful shutdown
+## 6. Readiness and Graceful Shutdown
 
-Khi triển khai phiên bản mới hoặc bảo trì một Config Server replica, cần ngừng nhận request mới trước khi tiến trình dừng.
+When deploying a new version or performing maintenance on a Config Server replica, stop accepting new requests before stopping the process.
 
-Quy trình connection draining:
+Connection draining workflow:
 
-1. Đưa readiness của instance về trạng thái không sẵn sàng.
-2. Load balancer ngừng gửi request mới đến instance.
-3. Chờ các request đang xử lý hoàn tất trong giới hạn timeout.
-4. Đóng connection đến backend và message broker theo lifecycle của ứng dụng.
-5. Dừng tiến trình.
+1. Transition the instance's readiness to not-ready.
+2. Load balancer stops sending new requests to the instance.
+3. Wait for in-flight requests to complete within a timeout limit.
+4. Close connections to the backend and message broker following the application lifecycle.
+5. Stop the process.
 
-Trong Kubernetes, readiness probe giúp Service loại Pod khỏi endpoints khi Pod không còn sẵn sàng. `preStop` hook và `terminationGracePeriodSeconds` có thể phối hợp để drain request trước khi container kết thúc.
+In Kubernetes, a readiness probe helps the Service remove a Pod from endpoints when the Pod is no longer ready. A `preStop` hook and `terminationGracePeriodSeconds` can work together to drain requests before the container terminates.
 
-Ví dụ cấu hình triển khai minh họa:
+Illustrative deployment configuration example:
 
 ```yaml
 spec:
@@ -201,49 +201,49 @@ spec:
         failureThreshold: 3
 ```
 
-Đây là ví dụ cấu trúc Pod spec, cần điều chỉnh theo phiên bản Kubernetes, Actuator exposure và chính sách readiness thực tế. Không copy cấu hình probe nếu endpoint chưa được bật hoặc bị security chặn.
+This is an example Pod spec structure and must be adjusted for your Kubernetes version, Actuator exposure, and actual readiness policy. Do not copy probe configurations if the endpoints are not enabled or are blocked by security.
 
-## 7. Cấu hình nhiều Config Server replica nhất quán
+## 7. Configuring Multiple Config Server Replicas Consistently
 
-Mọi replica phải phục vụ cùng một logical configuration cho cùng application, profile và label. Nếu mỗi replica trả nội dung khác nhau, load balancing có thể khiến cùng một client nhận kết quả khác nhau giữa các lần gọi.
+Every replica must serve the same logical configuration for the same application, profile, and label. If replicas return different content, load balancing can cause the same client to receive different results across calls.
 
-Các điểm cần đồng nhất:
+Items to keep uniform:
 
-- Git repository URI, branch/tag/commit và search paths.
-- `default-label` và chính sách xử lý label không tồn tại.
-- Thuộc tính override chung, placeholder và encryption key nếu dùng mã hóa giá trị.
-- Kết nối Vault, namespace, mount path, KV version và policy.
-- JDBC schema, dữ liệu, transaction visibility và migration.
-- Native filesystem path và nội dung mount nếu dùng Native backend.
-- Phiên bản ứng dụng Config Server và Spring Cloud release train.
+- Git repository URI, branch/tag/commit, and search paths.
+- `default-label` and policy for handling non-existent labels.
+- Shared override properties, placeholders, and encryption keys if encrypted values are used.
+- Vault connection, namespace, mount path, KV version, and policy.
+- JDBC schema, data, transaction visibility, and migrations.
+- Native filesystem paths and mount contents if using the Native backend.
+- Config Server application version and Spring Cloud release train.
 
-### Git backend và local clone
+### Git backend and local clones
 
-Với Git backend, mỗi Config Server replica có thể duy trì local clone/cache riêng. Vì vậy:
+With a Git backend, each Config Server replica may maintain its own local clone/cache. Therefore:
 
-- Mọi replica cần trỏ cùng remote repository.
-- Khi branch thay đổi, thời điểm fetch có thể khác nhau giữa các replica.
-- Nếu `refresh-rate` hoặc cache policy cho phép giữ clone cũ, một replica có thể trả commit cũ trong khi replica khác đã fetch commit mới.
-- Dùng immutable commit SHA hoặc tag bất biến khi cần tái lập chính xác một lần triển khai.
-- Kiểm tra behavior của webhook/refresh notification và fetch trên từng replica.
+- All replicas must point to the same remote repository.
+- When a branch changes, fetch timing may differ across replicas.
+- If `refresh-rate` or cache policy allows keeping an old clone, one replica may return an old commit while another has already fetched the new commit.
+- Use an immutable commit SHA or immutable tag when exact reproducibility of a deployment is required.
+- Verify webhook/refresh notification and fetch behavior on each replica.
 
-Sticky session không giải quyết được vấn đề dữ liệu không đồng nhất. Nó chỉ có thể khiến một client tiếp tục gọi cùng replica trong một thời gian; replica đó vẫn có thể giữ commit cũ.
+Sticky sessions do not solve data inconsistency. They only make a client continue calling the same replica for a period of time; that replica may still hold an old commit.
 
-### Vault và JDBC backend
+### Vault and JDBC backends
 
-Với Vault, các replica nên dùng cùng namespace, mount, KV version và chính sách đọc. Vault itself cần HA/replication và token renewal được vận hành đúng.
+With Vault, replicas should use the same namespace, mount, KV version, and read policies. Vault itself needs HA/replication and properly operated token renewal.
 
-Với JDBC, các replica cần đọc cùng database hoặc một topology có consistency phù hợp. Nếu đọc từ các read replica có replication lag, hai Config Server có thể tạm thời trả các phiên bản cấu hình khác nhau.
+With JDBC, replicas need to read from the same database or a topology with suitable consistency. If reading from read replicas with replication lag, two Config Servers may temporarily return different configuration versions.
 
 ### Native backend
 
-Nếu dùng Native backend, không để mỗi container có một thư mục cấu hình riêng không đồng bộ. Hãy dùng artifact bất biến được phát hành cùng phiên bản, hoặc một volume dùng chung có quy trình cập nhật nguyên tử và quyền mount phù hợp. Không chỉnh sửa trực tiếp file trên một replica rồi kỳ vọng các replica khác tự nhận được.
+If using the Native backend, do not give each container its own unsynchronized configuration directory. Use an immutable artifact released per version, or a shared volume with an atomic update workflow and appropriate mount permissions. Do not edit files directly on one replica and expect other replicas to pick them up automatically.
 
-## 8. Cách 2: Discovery-first lookup
+## 8. Approach 2: Discovery-First Lookup
 
-Discovery-first cho phép Config Client tìm Config Server thông qua service registry thay vì biết trước URL của từng instance. Config Server đăng ký service ID trong registry; client dùng `DiscoveryClient` để tra cứu các instance và Spring Cloud LoadBalancer chọn một instance để gọi.
+Discovery-first lets Config Clients find Config Server through a service registry instead of knowing individual instance URLs ahead of time. Config Server registers a service ID in the registry; clients use `DiscoveryClient` to look up instances and Spring Cloud LoadBalancer selects an instance to call.
 
-Luồng:
+Flow:
 
 ```mermaid
 sequenceDiagram
@@ -252,17 +252,17 @@ sequenceDiagram
     participant LB as Spring Cloud LoadBalancer
     participant Server as Config Server replica
     Client->>Registry: Discover service ID configserver
-    Registry-->>Client: Danh sách instance đang đăng ký
-    Client->>LB: Chọn instance khỏe/phù hợp
+    Registry-->>Client: List of registered instances
+    Client->>LB: Select healthy/eligible instance
     LB->>Server: GET /orders/prod
     Server-->>Client: Environment/property sources
 ```
 
-Discovery-first đặc biệt hữu ích trong môi trường có nhiều service động và registry đã là thành phần nền tảng đáng tin cậy. Nó thêm một dependency trong giai đoạn khởi động: client phải truy cập được registry trước khi có thể tìm Config Server.
+Discovery-first is especially useful in environments with many dynamic services where the registry is already a reliable foundational component. It adds a startup dependency: the client must be able to reach the registry before it can locate Config Server.
 
-## 9. Đăng ký Config Server vào service registry
+## 9. Registering Config Server in the Service Registry
 
-Config Server cần có tên service ổn định, ví dụ `configserver`:
+Config Server needs a stable service name, such as `configserver`:
 
 ```yaml
 spring:
@@ -270,9 +270,9 @@ spring:
     name: configserver
 ```
 
-Khi dùng Eureka, Consul hoặc implementation DiscoveryClient khác, thêm starter tương ứng và cấu hình registration. Các thuộc tính cụ thể của registry khác nhau theo implementation.
+When using Eureka, Consul, or another DiscoveryClient implementation, add the corresponding starter and configure registration. Specific registry properties vary by implementation.
 
-Ví dụ minh họa phía Config Server dùng Eureka:
+Illustrative Config Server example using Eureka:
 
 ```yaml
 spring:
@@ -289,15 +289,15 @@ eureka:
       defaultZone: https://eureka.internal/eureka/
 ```
 
-Mọi replica Config Server đăng ký cùng service ID `configserver`, nhưng mỗi instance phải có metadata và instance identity riêng theo registry. Registry cần health check hoặc lease/heartbeat để loại instance đã chết.
+All Config Server replicas register under the same `configserver` service ID, but each instance must have its own metadata and instance identity per the registry. The registry needs health checks or leases/heartbeats to evict dead instances.
 
-Không đăng ký instance trước khi nó sẵn sàng phục vụ nếu registry không có health integration phù hợp. Nếu instance được đăng ký nhưng chưa clone được repository hoặc chưa mở endpoint, client có thể nhận một địa chỉ chưa thể phục vụ.
+Do not register an instance before it is ready to serve if the registry lacks proper health integration. If an instance is registered before it has cloned the repository or opened its endpoint, clients may receive an address that cannot yet serve requests.
 
-## 10. Cấu hình discovery-first ở Config Client
+## 10. Configuring Discovery-First on Config Client
 
-Config Client cần có implementation `DiscoveryClient` và cơ chế load balancing phù hợp. Với Eureka, thường dùng Eureka client starter; với Consul, dùng Consul discovery starter. Spring Cloud LoadBalancer cần có trong dependency graph nếu implementation không tự mang theo.
+Config Client needs a `DiscoveryClient` implementation and an appropriate load balancing mechanism. With Eureka, the Eureka client starter is typically used; with Consul, the Consul discovery starter is used. Spring Cloud LoadBalancer must be in the dependency graph if the implementation does not bring it in transitively.
 
-Ví dụ client:
+Client example:
 
 ```yaml
 spring:
@@ -312,11 +312,11 @@ spring:
         service-id: configserver
 ```
 
-Trong ví dụ, `service-id` là tên mà Config Server đăng ký trong registry. Giá trị mặc định thường là `configserver`, nhưng nên khai báo rõ nếu tổ chức dùng tên khác.
+In this example, `service-id` is the name under which Config Server registers in the registry. The default value is typically `configserver`, though you should declare it explicitly if your organization uses a different name.
 
-Các thuộc tính discovery phải sẵn sàng đủ sớm để Config Data import tìm được server. Đặt chúng trong cấu hình cục bộ, biến môi trường hoặc nguồn bootstrap phù hợp; không phụ thuộc vào chính Config Server để cấp thông tin cần thiết nhằm tìm Config Server.
+Discovery properties must be available early enough for Config Data import to locate the server. Place them in local configuration, environment variables, or an appropriate bootstrap source; do not rely on Config Server itself to supply the information needed to find Config Server.
 
-Ví dụ dependency Eureka phía client:
+Example Eureka client dependency:
 
 ```xml
 <dependency>
@@ -325,63 +325,63 @@ Ví dụ dependency Eureka phía client:
 </dependency>
 ```
 
-Dependency registry và Config Client phải dùng phiên bản tương thích được quản lý bằng Spring Cloud BOM. Nếu dự án dùng Consul hoặc registry khác, thay bằng starter tương ứng.
+Registry and Config Client dependencies must use compatible versions managed via the Spring Cloud BOM. If the project uses Consul or another registry, substitute the corresponding starter.
 
-## 11. Vấn đề bootstrap dependency và discovery-first
+## 11. Bootstrap Dependency Issues and Discovery-First
 
-Discovery-first thêm service registry vào chuỗi phụ thuộc khởi động:
+Discovery-first adds the service registry to the startup dependency chain:
 
 ```text
 Config Client
     -> Service Registry
-        -> tìm Config Server
-            -> Config Server đọc backend
-                -> trả cấu hình cho client
+        -> discover Config Server
+            -> Config Server reads backend
+                -> return configuration to client
 ```
 
-Vì vậy, client phải có đủ cấu hình để kết nối registry trước khi lấy cấu hình từ Config Server. Các thông tin bootstrap tối thiểu có thể gồm:
+Therefore, the client must have enough configuration to connect to the registry before fetching configuration from Config Server. Minimum bootstrap details may include:
 
-- Registry endpoint hoặc DNS.
-- Credential/TLS để xác thực với registry.
+- Registry endpoint or DNS.
+- Credentials/TLS to authenticate with the registry.
 - Config Server service ID.
-- Timeout và retry ban đầu.
+- Initial timeouts and retries.
 
-Không đặt duy nhất địa chỉ registry trong cấu hình chỉ có thể lấy từ Config Server. Điều đó tạo vòng phụ thuộc: client cần registry để tìm Config Server, nhưng cần Config Server để biết cách kết nối registry.
+Do not place the registry address exclusively in configuration that can only be retrieved from Config Server. That creates a circular dependency: the client needs the registry to find Config Server, yet needs Config Server to know how to connect to the registry.
 
-Nếu registry không sẵn sàng, client có thể không tìm được Config Server dù các Config Server replica vẫn đang hoạt động. Do đó, service registry cũng cần HA, health check, backup và giám sát riêng.
+If the registry is unavailable, clients may be unable to locate Config Server even while Config Server replicas are still running. Consequently, the service registry itself also needs HA, health checks, backups, and dedicated monitoring.
 
-## 12. Stable endpoint hay discovery-first?
+## 12. Stable Endpoint or Discovery-First?
 
-| Tiêu chí | Stable endpoint | Discovery-first |
+| Criterion | Stable endpoint | Discovery-first |
 | --- | --- | --- |
-| Cấu hình client | Một URL ổn định | Registry endpoint + service ID + discovery settings |
-| Dependency lúc khởi động | DNS/LB/network | Registry, discovery client và load balancer |
-| Cập nhật instance | Load balancer hoặc platform quản lý | Registry cập nhật đăng ký instance |
-| Quan sát lỗi | LB health, access log, server log | Registry health, discovery result, LB selection, server log |
-| Tính linh hoạt | Phụ thuộc khả năng của LB/DNS | Có thể tìm instance động theo metadata/registry |
-| Rủi ro chính | LB/DNS trở thành dependency quan trọng | Registry trở thành dependency quan trọng |
-| Phù hợp | Hạ tầng có load balancer/service endpoint ổn định | Hệ thống đã chuẩn hóa service discovery |
+| Client configuration | One stable URL | Registry endpoint + service ID + discovery settings |
+| Startup dependencies | DNS/LB/network | Registry, discovery client, and load balancer |
+| Instance updates | Managed by load balancer or platform | Registry updates instance registrations |
+| Error observability | LB health, access logs, server logs | Registry health, discovery results, LB selection, server logs |
+| Flexibility | Depends on LB/DNS capabilities | Can dynamically look up instances by metadata/registry |
+| Primary risk | LB/DNS becomes a critical dependency | Registry becomes a critical dependency |
+| Suitable for | Infrastructure with stable load balancer/service endpoints | Systems standardized on service discovery |
 
-Chọn stable endpoint khi mục tiêu chính là đơn giản hóa client và hạ tầng đã cung cấp virtual service đáng tin cậy. Chọn discovery-first khi registry là thành phần nền tảng đã được vận hành tốt và ứng dụng cần định tuyến theo service instance.
+Choose a stable endpoint when the main goal is simplifying client configuration and infrastructure already provides a reliable virtual service. Choose discovery-first when the registry is a well-operated foundational component and applications need instance-level service routing.
 
-Không nên dùng discovery-first chỉ để tránh cấu hình một hostname nếu hệ thống chưa có registry HA. Thêm một dịch vụ phụ thuộc có thể làm giảm tính sẵn sàng nếu registry chưa được thiết kế tốt.
+Do not adopt discovery-first just to avoid configuring a hostname if the system does not yet have an HA registry. Adding another service dependency can reduce availability if the registry is not well designed.
 
-## 13. Client retry, timeout và fail-fast
+## 13. Client Retry, Timeout, and Fail-Fast
 
-Ngay cả khi có nhiều Config Server, một request vẫn có thể thất bại tạm thời do network timeout, instance bị drain, registry chưa cập nhật hoặc backend chậm. Client cần timeout và retry có giới hạn.
+Even with multiple Config Servers, a request can still fail transiently due to network timeouts, an instance being drained, a stale registry, or a slow backend. Clients need bounded timeouts and retries.
 
-Nguyên tắc:
+Principles:
 
-- Dùng timeout kết nối và timeout đọc phù hợp với thời gian Config Server xử lý.
-- Retry có giới hạn, có backoff và jitter để tránh nhiều client cùng retry đồng thời.
-- Retry lỗi tạm thời như connection reset, timeout hoặc một số lỗi 5xx.
-- Không retry vô hạn với lỗi cấu hình cố định như 401/403, hostname mismatch, certificate không tin cậy hoặc application/profile/label sai.
-- Nếu cấu hình từ xa là bắt buộc, fail-fast giúp ứng dụng dừng sớm thay vì chạy với giá trị thiếu.
-- Nếu dùng optional import, chỉ tiếp tục khi có fallback an toàn và đã kiểm thử.
+- Use connection and read timeouts aligned with Config Server processing time.
+- Retry with limits, backoff, and jitter to prevent many clients from retrying simultaneously.
+- Retry transient errors such as connection resets, timeouts, or certain 5xx errors.
+- Do not retry indefinitely on permanent configuration errors such as 401/403, hostname mismatch, untrusted certificates, or invalid application/profile/label.
+- If remote configuration is mandatory, fail-fast helps the application stop early rather than running with missing values.
+- If using an optional import, proceed only when a safe, tested fallback exists.
 
-Với Config Data API, import không có `optional:` là bắt buộc theo mặc định. Có thể thêm retry parameters theo hỗ trợ của phiên bản Spring Cloud Config. Với bootstrap legacy, một số dự án dùng `spring.cloud.config.fail-fast` và cấu hình retry tương ứng. Không trộn thuộc tính giữa hai cơ chế mà chưa kiểm tra tài liệu phiên bản.
+With the Config Data API, imports without `optional:` are mandatory by default. Retry parameters can be added as supported by your Spring Cloud Config version. With legacy bootstrap, some projects use `spring.cloud.config.fail-fast` and corresponding retry properties. Do not mix properties between the two mechanisms without checking version documentation.
 
-Ví dụ optional khi có fallback an toàn:
+Example optional import when a safe fallback exists:
 
 ```yaml
 spring:
@@ -389,7 +389,7 @@ spring:
     import: "optional:configserver:https://config.internal.example"
 ```
 
-Ví dụ required:
+Example required import:
 
 ```yaml
 spring:
@@ -397,29 +397,29 @@ spring:
     import: "configserver:https://config.internal.example"
 ```
 
-Optional không làm Config Server HA hơn. Nó chỉ thay đổi cách client xử lý khi không lấy được nguồn cấu hình. Nếu thiếu cấu hình có thể khiến ứng dụng chạy sai môi trường hoặc lộ dữ liệu, hãy dùng import bắt buộc.
+Optional does not make Config Server more highly available. It only changes how the client behaves when it cannot retrieve the configuration source. If missing configuration could cause an application to run in the wrong environment or leak data, use a mandatory import.
 
-## 14. Không để load balancer che giấu lỗi backend
+## 14. Do Not Let the Load Balancer Mask Backend Errors
 
-Load balancer có thể thấy HTTP 200 từ Config Server nhưng nội dung cấu hình vẫn sai hoặc cũ. Ví dụ một replica còn local clone cũ, trong khi replica khác đã fetch commit mới.
+A load balancer may see HTTP 200 from Config Server while the configuration content is still wrong or stale. For example, one replica still holds an old local clone while another has fetched a new commit.
 
-Vì vậy, ngoài health check HTTP, nên có synthetic test:
+Therefore, beyond HTTP health checks, include synthetic tests:
 
-1. Chọn một application/profile/label đại diện.
-2. Gọi stable endpoint nhiều lần để request đi qua các replica khác nhau.
-3. Kiểm tra commit/version marker hoặc giá trị cấu hình không nhạy cảm.
-4. So sánh response giữa các replica.
-5. Kiểm tra lỗi khi backend tạm thời không sẵn sàng.
+1. Choose a representative application/profile/label.
+2. Call the stable endpoint multiple times so requests hit different replicas.
+3. Inspect the commit/version marker or non-sensitive configuration values.
+4. Compare responses across replicas.
+5. Verify error behavior when the backend is temporarily unavailable.
 
-Có thể thêm một property không nhạy cảm như `config.release-id` hoặc `config.revision` vào repository để xác định phiên bản cấu hình được trả về. Không dùng secret làm marker và không ghi toàn bộ Environment ra log.
+You can add a non-sensitive property such as `config.release-id` or `config.revision` to the repository to identify the configuration version returned. Do not use secrets as markers and do not log the entire Environment.
 
-Nếu mỗi replica có endpoint nội bộ riêng, kiểm tra trực tiếp từng replica trong môi trường vận hành có kiểm soát. Sau đó kiểm tra lại qua stable endpoint để xác nhận load balancer chỉ đưa traffic đến instance đã đạt readiness.
+If each replica has its own internal endpoint, check each replica directly in a controlled operational environment. Then re-check via the stable endpoint to confirm the load balancer only sends traffic to ready instances.
 
-## 15. Triển khai Config Server HA trên Kubernetes
+## 15. Deploying Config Server HA on Kubernetes
 
-Kubernetes Service cung cấp DNS và virtual IP ổn định cho các Pod Config Server. Client trong cùng cluster có thể gọi Service thay vì IP Pod.
+A Kubernetes Service provides stable DNS and a virtual IP for Config Server Pods. Clients within the same cluster can call the Service instead of Pod IPs.
 
-Ví dụ Service:
+Example Service:
 
 ```yaml
 apiVersion: v1
@@ -435,7 +435,7 @@ spec:
       targetPort: 8888
 ```
 
-Client có thể dùng địa chỉ nội bộ tương ứng:
+Clients can use the corresponding internal address:
 
 ```yaml
 spring:
@@ -443,103 +443,103 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Deployment nên có nhiều replica và readiness probe. Với dịch vụ cấu hình quan trọng, cân nhắc:
+The Deployment should have multiple replicas and a readiness probe. For critical configuration services, consider:
 
-- `PodDisruptionBudget` để hạn chế số Pod bị gián đoạn đồng thời.
-- `topologySpreadConstraints` hoặc anti-affinity để phân tán replica qua node/zone.
-- Rolling update với `maxUnavailable` phù hợp.
-- Resource requests/limits đủ cho clone/fetch và request đồng thời.
-- Graceful shutdown và termination grace period đủ để drain.
-- NetworkPolicy giới hạn ai được gọi Config Server.
-- Secret volume hoặc workload identity cho credential backend.
+- `PodDisruptionBudget` to limit the number of Pods disrupted simultaneously.
+- `topologySpreadConstraints` or anti-affinity to distribute replicas across nodes/zones.
+- Rolling updates with an appropriate `maxUnavailable`.
+- Resource requests/limits sufficient for clone/fetch and concurrent requests.
+- Graceful shutdown and a termination grace period long enough for draining.
+- `NetworkPolicy` restricting who can call Config Server.
+- Secret volumes or workload identity for backend credentials.
 
-Service chỉ route đến Pod được chọn bởi selector và endpoint readiness. Nó không tự bảo đảm Git repository, Vault hoặc database có tính sẵn sàng tương đương.
+A Service only routes to Pods selected by its selector and endpoint readiness. It does not automatically guarantee equivalent availability for the Git repository, Vault, or database.
 
-## 16. Failure domain và tránh lỗi đồng loạt
+## 16. Failure Domains and Avoiding Correlated Failures
 
-Ba replica trên cùng một node hoặc cùng một availability zone vẫn có thể cùng bị ảnh hưởng bởi một sự cố hạ tầng. Hãy phân tán failure domain:
+Three replicas on the same node or in the same availability zone can still all be affected by a single infrastructure outage. Distribute failure domains:
 
-- Chạy replica trên các worker node khác nhau.
-- Phân tán qua zone hoặc rack nếu nền tảng hỗ trợ.
-- Tránh để tất cả Config Server dùng cùng một volume đơn lẻ.
-- Dùng backend có HA riêng và tránh một NAT gateway/network path duy nhất nếu đó là điểm lỗi.
-- Đặt registry và broker trên topology phù hợp nếu discovery-first hoặc Bus là thành phần bắt buộc.
+- Run replicas across different worker nodes.
+- Spread across zones or racks if supported by the platform.
+- Avoid having all Config Servers share a single volume.
+- Use a backend with its own HA and avoid a single NAT gateway/network path if that is a single point of failure.
+- Place the registry and broker on appropriate topologies if discovery-first or Bus is required.
 
-Nếu Config Server replicas cùng dùng một backend, backend đó phải chịu được tải và lỗi độc lập. Nếu backend có replication lag, cần xác định mức nhất quán có thể chấp nhận và cách phát hiện replica đọc dữ liệu cũ.
+If Config Server replicas share a backend, that backend must handle the load and independent failures. If the backend has replication lag, define acceptable consistency levels and how to detect a replica reading stale data.
 
-## 17. Refresh và failover khi có nhiều Config Server
+## 17. Refresh and Failover with Multiple Config Servers
 
-Trong hệ thống dùng Spring Cloud Bus, các Config Server/client instance có thể cùng tham gia broker. Khi webhook hoặc pipeline yêu cầu refresh:
+In a system using Spring Cloud Bus, Config Server and client instances can join the same broker. When a webhook or pipeline triggers a refresh:
 
-1. Config Server nhận thông báo thay đổi.
-2. Server phát refresh event qua Bus.
-3. Các Config Client nhận event và gọi Config Server thông qua stable endpoint hoặc discovery-first.
-4. Load balancer/discovery chọn một Config Server khỏe.
-5. Config Server đọc backend và trả Environment mới.
-6. Client cập nhật Environment và rebind/refresh bean theo cơ chế ứng dụng.
+1. Config Server receives the change notification.
+2. The server publishes a refresh event via Bus.
+3. Config Clients receive the event and call Config Server via the stable endpoint or discovery-first.
+4. Load balancer/discovery selects a healthy Config Server.
+5. Config Server reads the backend and returns the new Environment.
+6. The client updates its Environment and rebinds/refreshes beans according to application mechanics.
 
-Nếu một Config Server chết sau khi event được phát, client có thể thử lại qua endpoint hoặc discovery. Nếu tất cả replica cùng không đọc được backend, tăng số Config Server không giải quyết được lỗi đó.
+If a Config Server dies after the event is published, clients can retry via the endpoint or discovery. If all replicas fail to read the backend, adding more Config Servers will not resolve that failure.
 
-Đảm bảo mọi Config Server replica có cùng encryption key nếu server giải mã giá trị được mã hóa trong repository. Nếu mỗi replica dùng key khác nhau, cùng một property source có thể giải mã thành công ở một instance nhưng thất bại ở instance khác.
+Ensure all Config Server replicas have the same encryption key if the server decrypts values encrypted in the repository. If each replica uses a different key, the same property source may decrypt successfully on one instance and fail on another.
 
-## 18. Chẩn đoán lỗi HA và discovery
+## 18. Diagnosing HA and Discovery Issues
 
-| Biểu hiện | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Client không kết nối được stable endpoint | DNS, LB, TLS hoặc network lỗi | Kiểm tra DNS resolution, certificate, LB listener và access log |
-| LB gửi request đến replica đang khởi động | Readiness check thiếu hoặc sai | Kiểm tra readiness endpoint và health policy của LB |
-| Client chỉ hoạt động khi gọi một IP cụ thể | Stable endpoint hoặc load balancer cấu hình sai | Kiểm tra target pool, routing và health check |
-| Discovery không tìm thấy Config Server | Service chưa đăng ký, service ID sai hoặc registry không sẵn sàng | Kiểm tra registry, `spring.application.name` và `service-id` |
-| Discovery trả instance đã chết | Heartbeat/lease hoặc health status chưa được cập nhật | Kiểm tra eviction, registry health và cache discovery |
-| Config Server replica trả giá trị khác nhau | Git clone/cache, label, backend hoặc key giải mã không đồng nhất | So sánh commit, repository config, marker và backend state |
-| Một replica liên tục bị loại khỏi LB | Backend hoặc health check không ổn định | Kiểm tra readiness, log, resource và backend connectivity |
-| Client khởi động thất bại khi registry down | Discovery là dependency bắt buộc trong bootstrap | Kiểm tra registry HA, local bootstrap config và retry |
-| Retry gây request tăng đột biến | Không có backoff/jitter hoặc retry vô hạn | Giới hạn retry và thêm exponential backoff/jitter |
-| Webhook refresh nhưng client lấy config cũ | Replica fetch/cache khác nhau hoặc label sai | Kiểm tra repository revision trên từng Config Server |
+| Client cannot connect to stable endpoint | DNS, LB, TLS, or network failure | Check DNS resolution, certificate, LB listener, and access logs |
+| LB sends requests to a starting replica | Missing or misconfigured readiness check | Check the readiness endpoint and LB health policy |
+| Client only works when calling one specific IP | Misconfigured stable endpoint or load balancer | Check target pool, routing, and health checks |
+| Discovery cannot find Config Server | Service not registered, wrong service ID, or registry unavailable | Check registry, `spring.application.name`, and `service-id` |
+| Discovery returns dead instances | Heartbeat/lease or health status not yet updated | Check eviction, registry health, and discovery cache |
+| Config Server replicas return different values | Inconsistent Git clone/cache, label, backend, or decryption key | Compare commits, repository config, markers, and backend state |
+| A replica is repeatedly removed from LB | Unstable backend or health check | Check readiness, logs, resources, and backend connectivity |
+| Client fails to start when registry is down | Discovery is a mandatory dependency in bootstrap | Check registry HA, local bootstrap config, and retries |
+| Retries cause request spikes | Missing backoff/jitter or infinite retries | Cap retries and add exponential backoff/jitter |
+| Webhook refreshes but clients get stale config | Replicas have different fetch/cache state or wrong label | Check repository revision on each Config Server |
 
-## 19. Quy trình kiểm thử failover
+## 19. Failover Testing Procedure
 
-Không kết luận hệ thống HA chỉ từ việc có ba replica trong Deployment. Hãy thử các tình huống lỗi có kiểm soát ở môi trường staging.
+Do not conclude a system is HA solely from having three replicas in a Deployment. Test controlled failure scenarios in staging.
 
-1. **Baseline:** gọi Config Server qua stable endpoint hoặc discovery-first, ghi lại response và config revision.
-2. **Một replica dừng:** dừng một Config Server instance và xác nhận client tiếp tục lấy cấu hình.
-3. **Drain:** đưa một replica về not-ready, xác nhận LB không gửi request mới đến instance đó.
-4. **Registry lỗi:** với discovery-first, mô phỏng registry không sẵn sàng và quan sát hành vi client mới khởi động và client đang chạy.
-5. **Backend lỗi:** mô phỏng Git/Vault/JDBC tạm thời không truy cập và xác nhận readiness/alert/fail-fast theo thiết kế.
-6. **Replica không đồng nhất:** kiểm tra phát hiện commit hoặc property marker khác nhau giữa các server.
-7. **Network timeout:** xác minh retry có giới hạn và không gây retry storm.
-8. **Refresh:** thay một cấu hình không nhạy cảm, phát refresh và xác nhận mọi client instance nhận giá trị mới.
-9. **Recovery:** đưa replica trở lại pool sau khi health check thành công và xác nhận nó đồng bộ với backend.
-10. **Đo RTO/RPO:** ghi thời gian phục hồi và mức thay đổi cấu hình có thể bị mất hoặc chưa được áp dụng.
+1. **Baseline:** call Config Server via the stable endpoint or discovery-first, recording the response and config revision.
+2. **Single replica down:** stop one Config Server instance and confirm clients continue fetching configuration.
+3. **Drain:** transition a replica to not-ready, confirming the LB sends no new requests to that instance.
+4. **Registry failure:** for discovery-first, simulate registry unavailability and observe behavior of newly starting and running clients.
+5. **Backend failure:** simulate temporary Git/Vault/JDBC unavailability and verify readiness/alerts/fail-fast as designed.
+6. **Divergent replicas:** test detection of differing commits or property markers between servers.
+7. **Network timeout:** verify retries are bounded and do not cause a retry storm.
+8. **Refresh:** change a non-sensitive setting, trigger refresh, and confirm all client instances receive the new value.
+9. **Recovery:** return the replica to the pool after health checks pass and confirm it synchronizes with the backend.
+10. **Measure RTO/RPO:** record recovery time and the degree of configuration changes that could be lost or not yet applied.
 
-### RTO và RPO
+### RTO and RPO
 
-- **RTO (Recovery Time Objective):** thời gian tối đa cho phép để hệ thống khôi phục khả năng phục vụ cấu hình.
-- **RPO (Recovery Point Objective):** mức mất hoặc độ trễ dữ liệu cấu hình có thể chấp nhận khi xảy ra sự cố.
+- **RTO (Recovery Time Objective):** the maximum allowable time for the system to restore its ability to serve configuration.
+- **RPO (Recovery Point Objective):** the acceptable level of configuration data loss or staleness during an outage.
 
-Với Config Server, RPO thường liên quan đến commit/secret version mà replica đang phục vụ; RTO liên quan đến thời gian chuyển traffic sang replica khác, khôi phục backend hoặc registry. Cần xác định mục tiêu theo yêu cầu thực tế thay vì mặc định rằng load balancer failover là tức thời.
+With Config Server, RPO usually relates to the commit/secret version served by replicas; RTO relates to the time to shift traffic to another replica, restore the backend, or restore the registry. Define targets based on actual requirements rather than assuming load balancer failover is instantaneous.
 
-## 20. Checklist production
+## 20. Production Checklist
 
-- [ ] Có ít nhất hai Config Server replica ở failure domain phù hợp.
-- [ ] Client dùng stable DNS/LB endpoint hoặc discovery-first đã được lựa chọn rõ ràng.
-- [ ] Endpoint ổn định có TLS, hostname verification và authentication phù hợp.
-- [ ] Load balancer health check dùng readiness, timeout và threshold hợp lý.
-- [ ] Liveness không phụ thuộc trực tiếp vào backend tạm thời theo cách gây restart storm.
-- [ ] Có graceful shutdown và connection draining.
-- [ ] Replica có cùng repository, label, search paths, encryption key và backend configuration.
-- [ ] Git clone/cache hoặc backend consistency được kiểm tra giữa các replica.
-- [ ] Nếu dùng discovery-first, registry endpoint có sẵn trước khi Config Client import cấu hình.
-- [ ] `spring.cloud.config.discovery.enabled` và `service-id` được cấu hình đúng.
-- [ ] DiscoveryClient và Spring Cloud LoadBalancer dependencies tương thích.
-- [ ] Registry có health check, heartbeat/lease và HA riêng.
-- [ ] Retry có giới hạn, timeout rõ ràng và backoff/jitter.
-- [ ] Chính sách fail-fast/optional phù hợp với mức độ bắt buộc của cấu hình.
-- [ ] Có synthetic check xác nhận cùng application/profile/label trả cùng revision.
-- [ ] Đã thử dừng replica, drain, backend failure và registry failure.
-- [ ] Đã đo RTO/RPO và có cảnh báo khi các replica không nhất quán.
+- [ ] At least two Config Server replicas across appropriate failure domains.
+- [ ] Clients clearly configured to use either a stable DNS/LB endpoint or discovery-first.
+- [ ] Stable endpoint has appropriate TLS, hostname verification, and authentication.
+- [ ] Load balancer health check uses readiness with reasonable timeouts and thresholds.
+- [ ] Liveness does not depend directly on temporary backend availability in a way that triggers a restart storm.
+- [ ] Graceful shutdown and connection draining are in place.
+- [ ] Replicas share the same repository, label, search paths, encryption key, and backend configuration.
+- [ ] Git clone/cache or backend consistency is verified across replicas.
+- [ ] If using discovery-first, the registry endpoint is available before Config Client imports configuration.
+- [ ] `spring.cloud.config.discovery.enabled` and `service-id` are properly configured.
+- [ ] DiscoveryClient and Spring Cloud LoadBalancer dependencies are compatible.
+- [ ] Registry has its own health checks, heartbeat/lease, and HA.
+- [ ] Bounded retries, explicit timeouts, and backoff/jitter are configured.
+- [ ] Fail-fast/optional policy matches how mandatory the configuration is.
+- [ ] Synthetic checks confirm the same application/profile/label returns the same revision.
+- [ ] Tested replica shutdown, draining, backend failure, and registry failure.
+- [ ] Measured RTO/RPO and configured alerts when replicas become inconsistent.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
 - [Spring Cloud Config — Config Client Discovery First Lookup](https://docs.spring.io/spring-cloud-config/reference/client.html)
 - [Spring Cloud Config — Config Server](https://docs.spring.io/spring-cloud-config/reference/server.html)

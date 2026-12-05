@@ -1,29 +1,29 @@
-# Kiểm tra tương thích khi thay repository cho cùng chính sách bộ nhớ
+# Compatibility Testing When Swapping Repositories Under the Same Memory Policy
 
-## 1. Mục tiêu và tình huống cần giải quyết
+## 1. Objective and Scenario to Solve
 
-Bạn đang xây một chatbot Spring Boot dùng `ChatClient`, `MessageChatMemoryAdvisor` và `MessageWindowChatMemory.maxMessages(10)`. Khi thử nghiệm, bộ nhớ dùng `InMemoryChatMemoryRepository`; lúc triển khai, nhóm phát triển muốn đổi sang JDBC, Redis, MongoDB hoặc Neo4j để lưu bền và dùng chung giữa nhiều instance. Câu hỏi không chỉ là **“ứng dụng còn khởi động được không?”** mà là:
+You are building a Spring Boot chatbot using `ChatClient`, `MessageChatMemoryAdvisor`, and `MessageWindowChatMemory.maxMessages(10)`. During prototyping, memory uses `InMemoryChatMemoryRepository`; for deployment, the team wants to switch to JDBC, Redis, MongoDB, or Neo4j for durable storage shared across multiple instances. The question is not merely **“Does the application still boot?”**—it is:
 
-> Sau khi thay `ChatMemoryRepository`, **cùng một chính sách bộ nhớ** có còn trả đúng message, giữ đúng thứ tự, giới hạn cửa sổ, tách các conversation, xóa theo ID và khôi phục lịch sử như trước hay không?
+> After swapping `ChatMemoryRepository`, does **the exact same memory policy** still return the right messages, preserve ordering, bound the window, isolate conversations, delete by ID, and restore history as before?
 
-Một ứng dụng có thể vẫn gọi model và trả lời hợp lý nhưng âm thầm mất `ToolResponseMessage`, đọc sai thứ tự, hết hạn bản ghi sớm hơn dự kiến hoặc trộn dữ liệu khi chọn nhầm `conversationId`. Vì vậy phải kiểm chứng ở **biên repository**, **biên ChatMemory** và **biên ChatClient/Advisor**, không chỉ dựa vào một câu trả lời do LLM sinh.
+An application may continue calling the model and replying plausibly while silently dropping `ToolResponseMessage`s, reading in reverse order, expiring records sooner than expected, or mixing data on a mistaken `conversationId`. Therefore you must verify at the **repository boundary**, the **`ChatMemory` boundary**, and the **`ChatClient`/Advisor boundary**, rather than relying solely on an LLM-generated reply.
 
-Trong module **SPRING_AI_MEMORY_ADVISORS**, chương **Tùy biến bộ nhớ**, bài này tập trung vào việc thay backend lưu trữ nhưng giữ nguyên ý nghĩa nghiệp vụ của hội thoại. Sau bài học, bạn có thể:
+Within the **SPRING_AI_MEMORY_ADVISORS** module, chapter **Memory Customization**, this lesson focuses on swapping storage backends while preserving conversational business semantics. After this lesson, you will be able to:
 
-- Phân định rõ **chính sách bộ nhớ** (`ChatMemory`) và **khả năng lưu trữ** (`ChatMemoryRepository`).
-- Viết một bộ **contract tests** dùng lại cho nhiều repository, gồm lưu/đọc/xóa, thứ tự, role, isolation, cửa sổ và system message.
-- Xác định những khác biệt không thể che bằng interface chung: tool calls, media/metadata, TTL, timestamp, schema và concurrency.
-- Cấu hình Spring Boot để đổi repository mà không vô tình tạo hai nguồn dữ liệu hoặc thay đổi chính sách.
-- Lập kế hoạch copy dữ liệu, kiểm chứng song song, cutover và rollback khi chuyển kho bền vững.
-- Đo rủi ro bảo mật, chi phí, hiệu năng, tính nhất quán và hiểu khi nào **Session Memory** thích hợp hơn việc đổi repository cũ.
+- Clearly separate **memory policy** (`ChatMemory`) from **storage capabilities** (`ChatMemoryRepository`).
+- Write a reusable suite of **contract tests** across repositories covering save/read/delete, ordering, roles, isolation, windowing, and system messages.
+- Identify differences hidden behind the common interface: tool calls, media/metadata, TTL, timestamps, schemas, and concurrency.
+- Configure Spring Boot to swap repositories without accidentally creating two data sources or altering policy.
+- Plan data copying, parallel verification, cutover, and rollback when migrating to persistent stores.
+- Assess security, cost, performance, and consistency risks, and know when **Session Memory** fits better than swapping legacy repositories.
 
-**Phạm vi phiên bản:** Ví dụ contract chủ yếu áp dụng Spring AI **1.1.x/2.0.x**; các API cũ vẫn chạy trên **2.1.0** nhưng `ChatMemory`, `ChatMemoryRepository`, các repository chat memory tích hợp và `MessageChatMemoryAdvisor` đã **deprecated từ 2.1.0**, dự kiến bỏ trong **3.0.0**. Với ứng dụng mới hoặc cần lịch sử đầy đủ của tool calling trên JDBC, ưu tiên **Session Memory**. Không áp dụng những khẳng định về backend của Spring AI 2.1.0 cho một phiên bản chưa kiểm chứng.
+**Version scope:** Contract examples primarily target Spring AI **1.1.x/2.0.x**; legacy APIs still run on **2.1.0**, though `ChatMemory`, `ChatMemoryRepository`, built-in chat memory repositories, and `MessageChatMemoryAdvisor` are **deprecated as of 2.1.0** and slated for removal in **3.0.0**. For greenfield apps or full tool-calling history on JDBC, prefer **Session Memory**. Do not apply Spring AI 2.1.0 backend claims to unverified versions.
 
-## 2. Ranh giới kiến trúc: “policy” không đồng nghĩa “repository”
+## 2. Architectural Boundary: “Policy” Is Not “Repository”
 
 ```mermaid
 flowchart TD
-    U["User request + conversationId đã phân quyền"] --> C["ChatClient"]
+    U["User request + authorized conversationId"] --> C["ChatClient"]
     C --> A["MessageChatMemoryAdvisor"]
     A --> M["ChatMemory: MessageWindowChatMemory(maxMessages=10)"]
     M --> R{"ChatMemoryRepository"}
@@ -33,16 +33,16 @@ flowchart TD
     C --> L["ChatModel"]
 ```
 
-Ba trách nhiệm được phân chia:
+Three responsibilities are separated:
 
-| Lớp | Trách nhiệm | Bất biến khi thay repository |
+| Layer | Responsibility | Invariants When Swapping Repositories |
 | --- | --- | --- |
-| `MessageChatMemoryAdvisor` | Lấy ID từ request, nạp message cũ vào prompt, lưu lượt qua `ChatMemory` | Cùng cách nhận `conversationId`, cùng thứ tự advisor và cách xử lý tool loop |
-| `ChatMemory` / `MessageWindowChatMemory` | Chính sách đọc–thêm–cắt theo số message, giữ system message và ranh giới lượt | Cùng `maxMessages`, cùng quy tắc xử lý `SystemMessage` và lượt |
-| `ChatMemoryRepository` | Lưu, khôi phục, xóa **snapshot message** theo ID | Phải đạt các contract mà chính sách và nghiệp vụ đang dựa vào |
-| `ChatModel` | Sinh phản hồi từ prompt được dựng | Không cần đổi chỉ vì thay kho memory |
+| `MessageChatMemoryAdvisor` | Extracts ID from request, injects prior messages into prompt, saves turn via `ChatMemory` | Same `conversationId` extraction, Advisor order, and tool-loop handling |
+| `ChatMemory` / `MessageWindowChatMemory` | Policy for reading, appending, and trimming by message count, retaining system messages and turn boundaries | Same `maxMessages`, same `SystemMessage` and turn-boundary rules |
+| `ChatMemoryRepository` | Saves, restores, and deletes **message snapshots** by ID | Must satisfy all contracts that the policy and business logic depend on |
+| `ChatModel` | Generates replies from the assembled prompt | Does not need changes solely due to swapping the memory store |
 
-**Có thể thay repository mà không đổi policy**, ví dụ:
+**You can swap the repository without changing the policy**, for example:
 
 ```java
 ChatMemory memory = MessageWindowChatMemory.builder()
@@ -51,20 +51,20 @@ ChatMemory memory = MessageWindowChatMemory.builder()
         .build();
 ```
 
-Biến `repository` có thể là bất kỳ triển khai nào của `ChatMemoryRepository`. Tuy nhiên, sự thay thế **về kiểu Java** không đồng nghĩa với tính tương đương **về dữ liệu, độ bền hay hiệu ứng phụ**.
+`repository` can be any `ChatMemoryRepository` implementation. However, substitutability **at the Java type level** does not imply equivalence **in data fidelity, durability, or side effects**.
 
-Một ví dụ khác cần phân biệt: `VectorStore` có thể lưu `Document` và embedding để truy hồi ngữ nghĩa, nhưng **không phải** một `ChatMemoryRepository` có thể thay trực tiếp bằng cách gán biến. `VectorStoreChatMemoryAdvisor` là cơ chế khác, đưa text ký ức gần nghĩa vào prompt; nó không bảo đảm giữ bản ghi message có role và thứ tự như `MessageWindowChatMemory`.
+Another distinction: `VectorStore` persists `Document`s and embeddings for semantic retrieval, yet is **not** a `ChatMemoryRepository` you can plug into that variable. `VectorStoreChatMemoryAdvisor` is a separate mechanism injecting semantically similar memory text into prompts; it does not guarantee ordered role-preserving message records like `MessageWindowChatMemory`.
 
-## 3. Hợp đồng tối thiểu của `ChatMemoryRepository`
+## 3. Minimum Contract of `ChatMemoryRepository`
 
-API repository cũ tập trung vào những thao tác sau:
+The legacy repository API centers on these operations:
 
 ```java
 import java.util.List;
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.messages.Message;
 
-// repository là bean được inject / tạo trong test.
+// repository is the bean injected / created in the test.
 repository.saveAll(conversationId, messages);
 
 List<Message> restored =
@@ -73,45 +73,45 @@ List<Message> restored =
 repository.deleteByConversationId(conversationId);
 ```
 
-**Lưu ý:** `saveAll(id, messages)` ghi **danh sách snapshot** của một conversation, **không phải** một append-only event log. Thao tác `ChatMemory.add` thường đọc dữ liệu cũ, thêm message, áp dụng window rồi gọi repository lưu lại. Nếu custom repository của bạn thực hiện `saveAll` như “append thêm tất cả phần tử” thì mỗi lần ChatMemory thêm lượt có thể **nhân đôi các message cũ**.
+**Note:** `saveAll(id, messages)` writes the **snapshot list** for a conversation, **not** an append-only event log. `ChatMemory.add` typically loads prior data, appends new messages, applies windowing, and asks the repository to save the result. If a custom repository implements `saveAll` as “append every element,” each `ChatMemory` turn can **duplicate older messages**.
 
-Các bất biến cần chốt trước khi thay kho:
+Invariants to lock down before swapping stores:
 
-1. **Partition:** Một ID chỉ đọc/ghi/xóa dữ liệu của ID đó; hai ID khác không bị lẫn.
-2. **Order:** `findByConversationId` trả theo thứ tự hợp lệ từ cũ đến mới; không phụ thuộc vào trật tự quét vật lý của database.
-3. **Snapshot:** Ghi lần thứ hai phải đưa dữ liệu về snapshot mới, không vô tình nối thêm một bản sao của snapshot cũ.
-4. **Type fidelity:** Với những message types được ứng dụng yêu cầu hỗ trợ, role, text, structured tool calls, tool results và metadata cần round-trip phù hợp.
-5. **Empty/delete:** ID mới cho danh sách rỗng; xóa một ID làm nó rỗng nhưng không xóa ID khác.
-6. **Window compatibility:** Policy phía `MessageWindowChatMemory` phải cắt đúng dưới dữ liệu mà repository khôi phục.
-7. **Durability/TTL:** Restart, nhiều JVM, thời hạn lưu và khả năng khôi phục phải đáp ứng yêu cầu sản phẩm.
-8. **Failure semantics:** Trường hợp timeout, ghi lỗi, cập nhật đồng thời không được dẫn đến một lịch sử bí mật bị trộn hoặc silently mất message quan trọng.
+1. **Partitioning:** an ID reads/writes/deletes only its own data; two IDs never bleed across.
+2. **Ordering:** `findByConversationId` returns messages in valid oldest-to-newest order regardless of physical database scan order.
+3. **Snapshot replacement:** a second write replaces the list with the new snapshot rather than appending a copy of the prior snapshot.
+4. **Type fidelity:** for every message type required by the app, roles, text, structured tool calls, tool results, and metadata round-trip cleanly.
+5. **Empty/delete semantics:** new IDs return empty lists; deleting one ID clears it without affecting other IDs.
+6. **Window compatibility:** `MessageWindowChatMemory`'s trimming policy behaves accurately over messages restored by the repository.
+7. **Durability/TTL:** restarts, multi-JVM sharing, retention deadlines, and recovery meet product requirements.
+8. **Failure semantics:** timeouts, write failures, and concurrent updates never silently mix histories or drop critical messages.
 
-Contract cơ bản **không cam kết** repository có optimistic locking, giao dịch xuyên toàn bộ chuỗi đọc–sửa–ghi, chuẩn hóa metadata giống hệt nhau hay khả năng lưu mọi loại `MessagePart`.
+The base contract **does not promise** optimistic locking, full-cycle transactions spanning read–modify–write, uniform metadata normalization, or persistence for every `MessagePart` subtype.
 
-## 4. Bảng tương thích các repository Chat Memory cũ
+## 4. Compatibility Matrix Across Legacy Chat Memory Repositories
 
-Trước khi chạy test, cần lập ma trận năng lực theo phiên bản Spring AI và cấu hình backend:
+Before running tests, build a capability matrix matched to your Spring AI version and backend configuration:
 
-| Repository | Khôi phục text user/assistant | Lưu đầy đủ tool-call/tool-response | Độ bền / môi trường | Điều cần thử riêng |
+| Repository | Restores User/Assistant Text | Full Tool-Call / Tool-Response Storage | Durability / Environment | Specific Items to Test |
 | --- | --- | --- | --- | --- |
-| `InMemoryChatMemoryRepository` | Có | **Có** | RAM một JVM, mất khi restart | Concurrency trong cùng JVM, không dùng chung giữa pod |
-| `JdbcChatMemoryRepository` | Có | **Không** ở API cũ: lọc tool messages khi ghi | RDBMS dùng chung nếu schema, transaction, connection đúng | `sequence_id`, migration schema, timestamp metadata, transaction |
-| `RedisChatMemoryRepository` | Có | **Có** (theo docs 2.x) | Redis Stack với persistence/HA tùy cấu hình | TTL, key prefix, giới hạn số message khi đọc, index |
-| `Neo4jChatMemoryRepository` | Có | **Có** (theo docs 2.x) | Graph DB với dữ liệu và index của backend | Labels, message index, tool nodes, consistency |
-| `MongoChatMemoryRepository` | Có | **Không**: tool messages bị lọc trong API cũ | MongoDB bền vững theo cấu hình cluster | TTL index, timestamp, thứ tự |
-| `CassandraChatMemoryRepository` | Có | **Không**: tool messages bị lọc trong API cũ | Distributed store với TTL tùy policy | Time-series schema, timestamp/order, TTL |
+| `InMemoryChatMemoryRepository` | Yes | **Yes** | Single-JVM RAM, lost on restart | Same-JVM concurrency; not shared across pods |
+| `JdbcChatMemoryRepository` | Yes | **No** in legacy API: filters tool messages on write | Shared RDBMS if schema, transactions, connections are right | `sequence_id`, schema migration, timestamp metadata, transactions |
+| `RedisChatMemoryRepository` | Yes | **Yes** (per 2.x docs) | Redis Stack with configured persistence/HA | TTL, key prefix, read message caps, indexes |
+| `Neo4jChatMemoryRepository` | Yes | **Yes** (per 2.x docs) | Graph DB with backend data and indexes | Labels, message indexes, tool nodes, consistency |
+| `MongoChatMemoryRepository` | Yes | **No**: tool messages filtered in legacy API | Durable MongoDB per cluster config | TTL index, timestamps, ordering |
+| `CassandraChatMemoryRepository` | Yes | **No**: tool messages filtered in legacy API | Distributed store with policy TTLs | Time-series schema, timestamp/order, TTL |
 
-**Ba lưu ý quan trọng:**
+**Three crucial notes:**
 
-- **“Không hỗ trợ tool” không có nghĩa tool không chạy.** Tool loop vẫn có thể hoạt động trong một lượt; thiếu chỉ xuất hiện khi cần **lưu/khôi phục transcript công cụ qua nhiều lượt**.
-- JDBC/MongoDB/Cassandra có thể **lọc im lặng** `AssistantMessage` chứa tool calls và `ToolResponseMessage` khi `saveAll`. Một integration test chỉ kiểm tra ứng dụng không ném exception sẽ bỏ sót lỗi mất dữ liệu.
-- `Neo4jChatMemoryRepository` là kho chat memory bằng đồ thị, **không** tự động trở thành `Neo4jVectorStore`; hai abstraction có mục đích khác nhau.
+- **“Lacks tool support” does not mean tools fail to run.** Tool loops still execute within a single turn; the gap appears when you must **save/restore tool transcripts across turns**.
+- JDBC/MongoDB/Cassandra may **silently filter out** `AssistantMessage`s carrying tool calls and `ToolResponseMessage`s during `saveAll`. An integration test checking only that no exception was thrown will miss this data loss.
+- `Neo4jChatMemoryRepository` is a graph-backed chat memory store—it does **not** automatically become `Neo4jVectorStore`; the two abstractions serve different purposes.
 
-Theo tài liệu Spring AI 2.0/2.1, mặc định `MessageChatMemoryAdvisor` ở order `HIGHEST_PRECEDENCE + 200`, ngoài `ToolCallingAdvisor` ở order `+300` nên thường chỉ ghi **user message và assistant final**. Chế độ mặc định tương thích với các repository trong bảng. **Chỉ khi yêu cầu lưu đầy đủ tool transcript** và đặt memory advisor **bên trong** tool loop mới cần contract chuyên sâu cho tool messages; với JDBC nên chuyển sang Session Memory thay vì chấp nhận mất dữ liệu.
+Per Spring AI 2.0/2.1 docs, `MessageChatMemoryAdvisor` defaults to order `HIGHEST_PRECEDENCE + 200`, sitting outside `ToolCallingAdvisor` at `+300`, so it normally records only **the user message and final assistant reply**. That default aligns with every repository in the table. **Only when full tool transcripts must be saved** with the memory advisor **inside** the tool loop do you need full tool-message support; on JDBC, migrate to Session Memory instead of accepting data loss.
 
-## 5. Đóng băng chính sách trước khi đổi kho
+## 5. Freezing the Policy Before Swapping the Store
 
-Ví dụ cấu hình Spring Boot, policy chỉ được định nghĩa **một lần** và repository là dependency có thể đổi:
+In Spring Boot configuration, define the policy **once** and keep the repository as a swappable dependency:
 
 ```java
 package com.example.memorycompat;
@@ -139,7 +139,7 @@ public class MemoryPolicyConfiguration {
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory memory) {
         return builder
                 .defaultSystem(
-                        "Bạn là trợ lý học Spring AI. Trả lời chính xác.")
+                        "You are a Spring AI study assistant. Answer accurately.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(memory).build())
                 .build();
@@ -147,9 +147,9 @@ public class MemoryPolicyConfiguration {
 }
 ```
 
-**Đừng đổi `maxMessages(8)` thành `maxMessages(20)` cùng lúc với việc chuyển database** rồi dùng kết quả sau chuyển để kết luận repository không tương thích. Mọi thay đổi policy, advisor order, model/provider, conversation ID format hoặc prompt template phải được ghi riêng trong một thí nghiệm khác.
+**Never change `maxMessages(8)` to `maxMessages(20)` at the same time you swap databases** and then blame incompatibilities on the repository. Isolate any changes to policy, advisor order, model/provider, conversation ID format, or prompt templates into separate experiments.
 
-Với mỗi request:
+On each request:
 
 ```java
 String answer = chatClient.prompt()
@@ -160,17 +160,17 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-`authorizedMemoryKey` là khóa conversation được **server kiểm tra quyền sở hữu** trước khi gọi `ChatClient`. Không để client chọn trực tiếp một ID của người khác; `ChatMemoryRepository` không tự xác thực user/tenant.
+`authorizedMemoryKey` is a conversation key whose **ownership was verified by the server** before invoking `ChatClient`. Never let clients pick someone else's ID; `ChatMemoryRepository` does not authenticate users or tenants.
 
-Nếu cần chọn giữa hai backend qua Spring Profiles, phải bảo đảm **chỉ có một bean `ChatMemoryRepository` được chọn** và autoconfiguration của starter không tạo một bean ngoài dự kiến. Đặc biệt, nếu cả JDBC và Redis starter cùng nằm trên classpath, cần xác minh chính xác thứ tự/điều kiện autoconfiguration hoặc tạo cấu hình có qualifier/profile rõ ràng. Không để một advisor đọc repository A trong khi probe hoặc tác vụ cleanup lại xóa repository B.
+When toggling between two backends via Spring Profiles, ensure **exactly one `ChatMemoryRepository` bean is active** and starter auto-configuration does not register a surprise second bean. Especially if both JDBC and Redis starters sit on the classpath, verify auto-configuration conditions or configure explicit qualifiers/profiles. Never let an Advisor read from repository A while a probe or cleanup job deletes from repository B.
 
-## 6. Viết contract test dùng lại: không phụ thuộc LLM
+## 6. Writing Reusable Contract Tests Independent of the LLM
 
-Bắt đầu với kiểm thử **trực tiếp repository** rồi kiểm thử chính sách `MessageWindowChatMemory`. Nhờ vậy nếu có khác biệt, bạn biết nó thuộc **storage** hay **memory policy**.
+Start by testing the **repository directly**, then test the **`MessageWindowChatMemory` policy**. That way, any discrepancy points clearly to **storage** or **memory policy**.
 
-### 6.1. Bộ kiểm tra lưu/đọc/thay snapshot và cô lập conversation
+### 6.1. Test Suite for Save/Read/Snapshot Replacement and Conversation Isolation
 
-Đoạn code JUnit dưới đây chạy được khi ứng dụng cung cấp một `ChatMemoryRepository` hợp lệ. Mọi ID thử đều có UUID để không va chạm với dữ liệu thật.
+This JUnit helper runs against any valid `ChatMemoryRepository`. All test IDs embed UUIDs to avoid colliding with real data.
 
 ```java
 package com.example.memorycompat;
@@ -210,18 +210,18 @@ public final class RepositoryCompatibilityChecks {
             assertTrue(repository.findByConversationId(alice).isEmpty());
 
             List<Message> firstSnapshot = List.of(
-                    new UserMessage("U1: Tôi học Java"),
-                    new AssistantMessage("A1: Đã rõ"));
+                    new UserMessage("U1: I am learning Java"),
+                    new AssistantMessage("A1: Understood"));
 
             repository.saveAll(alice, firstSnapshot);
             assertEquals(
                     List.of(MessageType.USER, MessageType.ASSISTANT),
                     roles(repository.findByConversationId(alice)));
             assertEquals(
-                    List.of("U1: Tôi học Java", "A1: Đã rõ"),
+                    List.of("U1: I am learning Java", "A1: Understood"),
                     texts(repository.findByConversationId(alice)));
 
-            // ID thứ hai không được nhìn thấy nội dung ID đầu.
+            // Second ID must never see contents of the first ID.
             repository.saveAll(bob, List.of(
                     new UserMessage("Bob: BOB-202")));
             assertEquals(
@@ -230,11 +230,11 @@ public final class RepositoryCompatibilityChecks {
             assertEquals(2,
                     repository.findByConversationId(alice).size());
 
-            // saveAll là GHI SNAPSHOT, không phải append.
+            // saveAll is SNAPSHOT WRITE, not append.
             repository.saveAll(alice, List.of(
-                    new UserMessage("U2: snapshot mới")));
+                    new UserMessage("U2: new snapshot")));
             assertEquals(
-                    List.of("U2: snapshot mới"),
+                    List.of("U2: new snapshot"),
                     texts(repository.findByConversationId(alice)));
 
             repository.deleteByConversationId(alice);
@@ -251,16 +251,16 @@ public final class RepositoryCompatibilityChecks {
 }
 ```
 
-Phép kiểm tra này chứng minh:
+This verification proves:
 
-- Thứ tự **USER → ASSISTANT** cùng text được giữ trong một snapshot đơn giản.
-- `saveAll` lần hai **thay danh sách** thay vì nhân đôi nội dung cũ.
-- Hai conversation được tách biệt.
-- `deleteByConversationId` chỉ xóa conversation được chỉ định.
+- **USER → ASSISTANT** order and text survive a simple snapshot.
+- A second `saveAll` **replaces the list** instead of duplicating prior content.
+- Two conversations remain isolated.
+- `deleteByConversationId` removes only the targeted conversation.
 
-Nó **chưa chứng minh** lưu được tool metadata, media, chạy song song an toàn, sống qua restart hoặc đã đáp ứng yêu cầu mã hóa/TTL. Đó là những contract mở rộng phải chạy theo từng backend.
+It **does not yet prove** tool metadata persistence, media handling, concurrency safety, survival across restarts, or encryption/TTL compliance. Those require extended backend-specific contract tests.
 
-### 6.2. Chạy cùng contract trên InMemory
+### 6.2. Running the Same Contract on InMemory
 
 ```java
 package com.example.memorycompat;
@@ -278,7 +278,7 @@ class InMemoryRepositoryContractTest {
 }
 ```
 
-Khi chuyển sang JDBC hoặc Redis, **không sửa nội dung `verifyBasicContract`**. Chỉ viết adapter test để inject đúng backend được thiết lập ở profile thử nghiệm, ví dụ:
+When switching to JDBC or Redis, **do not alter `verifyBasicContract`**. Simply write a test adapter injecting the backend configured under the test profile, e.g.:
 
 ```java
 package com.example.memorycompat;
@@ -301,11 +301,11 @@ class ConfiguredRepositoryContractTest {
 }
 ```
 
-Khi test backend thật, phải cấu hình **database thử nghiệm độc lập**, schema/migration đúng và tài khoản chỉ đủ quyền thử nghiệm. `@SpringBootTest` chỉ khởi tạo application context; nó không tự khởi chạy PostgreSQL, Redis Stack hoặc Neo4j. Có thể dùng Testcontainers trong vòng kiểm thử của dự án, nhưng **không chạy** test này trên database production.
+Against a real backend, configure an **isolated test database**, matching schemas/migrations, and least-privilege test credentials. `@SpringBootTest` only boots the application context; it does not start PostgreSQL, Redis Stack, or Neo4j automatically. Use Testcontainers in your project test suite, and **never run** this test against a production database.
 
-## 7. Kiểm chứng chính sách cửa sổ giống nhau
+## 7. Verifying Identical Window Policy Behavior
 
-Một backend trả đúng snapshot chưa có nghĩa toàn bộ `MessageWindowChatMemory` hoạt động như kỳ vọng dưới dữ liệu của backend đó. Kiểm tra qua **cùng builder và cùng `maxMessages`**:
+A backend returning exact snapshots does not automatically prove `MessageWindowChatMemory` behaves as expected over that backend's restored objects. Test using the **same builder and `maxMessages`**:
 
 ```java
 package com.example.memorycompat;
@@ -358,7 +358,7 @@ public final class WindowPolicyChecks {
                     new UserMessage("U3"),
                     new AssistantMessage("A3")));
 
-            // Chính sách 4 message phải loại lượt U1/A1.
+            // 4-message policy must evict turn U1/A1.
             assertEquals(
                     List.of("U2", "A2", "U3", "A3"),
                     texts(memory.get(id)));
@@ -376,27 +376,27 @@ public final class WindowPolicyChecks {
 }
 ```
 
-Ở kịch bản chỉ có user/assistant, kỳ vọng sau ba lượt với `maxMessages(4)` là **hai lượt gần nhất**. Trong Spring AI 2.x, cắt window chú ý **ranh giới lượt** và giữ `SystemMessage`; với tool calling có nhiều message trong một lượt, số message thực tế có thể **nhỏ hơn** `maxMessages`. Vì vậy:
+In a plain user/assistant scenario with `maxMessages(4)`, three turns should leave **the two most recent turns**. In Spring AI 2.x, window eviction respects **turn boundaries** and keeps `SystemMessage`; when tool calling adds multiple messages inside one turn, the retained count may be **fewer than** `maxMessages`. Therefore:
 
-1. Test `maxMessages` với cặp USER/ASSISTANT đơn giản để biết chính sách cơ bản còn nguyên.
-2. Test riêng một lượt chứa nhiều assistant/tool messages để biết việc cắt có giữ ranh giới lượt hay không.
-3. Test một `SystemMessage` mới thay thế system message cũ, đảm bảo không còn hai bản policy mâu thuẫn.
-4. Đo **tokens** nếu cần giới hạn context; `maxMessages=4` không phải tối đa 4 token hoặc 4.000 token.
+1. Test `maxMessages` with simple `USER`/`ASSISTANT` pairs to verify baseline policy behavior.
+2. Separately test a turn containing multiple assistant/tool messages to verify whether eviction honors turn boundaries.
+3. Test a new `SystemMessage` superseding an older one so two conflicting policies do not linger.
+4. Measure **tokens** if context budgeting is required; `maxMessages=4` caps neither at 4 tokens nor 4,000 tokens.
 
-**Phép thử SystemMessage gợi ý:** Thêm `new SystemMessage("policy v1")` rồi thêm một system message khác `"policy v2"` vào cùng ID; kiểm tra chỉ system message mới còn hiệu lực theo chính sách phiên bản. Mặt khác, **không cần** lưu system prompt mặc định của `ChatClient` vào memory mỗi turn: system instructions trong client và message do ứng dụng chủ động thêm vào memory là hai nguồn khác nhau.
+**Suggested `SystemMessage` test:** add `new SystemMessage("policy v1")` followed by `"policy v2"` under the same ID; verify only the newer system message remains active per your version's policy. Meanwhile, you **do not need** to save `ChatClient`'s default system prompt into memory every turn: client-level system instructions and application-persisted memory messages are separate sources.
 
-## 8. Contract mở rộng: tool calls, tool results và multimodal
+## 8. Extended Contracts: Tool Calls, Tool Results, and Multimodal Content
 
-Một repo mới có thể vượt các test text nhưng làm mất message cần thiết khi memory nằm **trong `ToolCallingAdvisor` loop**. Để kiểm tra, dùng fixture gồm:
+A new repository can pass text-only tests yet drop critical messages when memory sits **inside the `ToolCallingAdvisor` loop**. Test with a fixture like:
 
 ```text
-USER            "Tra cứu tiến độ của tôi"
+USER            "Look up my progress"
 ASSISTANT       ToolCall(id="call-42", name="getProgress", arguments="{}")
 TOOL            ToolResponse(id="call-42", name="getProgress", data="{...}")
-ASSISTANT       "Bạn đã hoàn thành 12 bài."
+ASSISTANT       "You have completed 12 lessons."
 ```
 
-Trong Spring AI 2.0/2.1, `AssistantMessage.ToolCall` và `ToolResponseMessage.ToolResponse` có constructor dữ liệu có ID để giữ tương quan. Ví dụ fixture:
+In Spring AI 2.0/2.1, `AssistantMessage.ToolCall` and `ToolResponseMessage.ToolResponse` provide ID-bearing constructors to preserve correlation. Fixture example:
 
 ```java
 import java.util.List;
@@ -418,15 +418,15 @@ ToolResponseMessage toolResult = ToolResponseMessage.builder()
         .build();
 
 List<Message> toolTurn = List.of(
-        new UserMessage("Tra cứu tiến độ của tôi"),
+        new UserMessage("Look up my progress"),
         requestTool,
         toolResult,
-        new AssistantMessage("Bạn đã hoàn thành 12 bài."));
+        new AssistantMessage("You have completed 12 lessons."));
 ```
 
-Các builder ở Spring AI 2.1.0 vẫn cung cấp các phương thức tương thích với `toolCalls(...)` và `responses(...)`, nhưng từ 2.1.0 message có thể chứa các **`MessagePart` có thứ tự**. Với ứng dụng dùng multimodal hoặc provider-specific parts, phải kiểm tra cả `getParts()`, media, reasoning và những thuộc tính còn cần thiết để replay, không chỉ `getText()`.
+Spring AI 2.1.0 builders still provide methods compatible with `toolCalls(...)` and `responses(...)`, yet starting in 2.1.0 messages can hold ordered **`MessagePart`s**. For multimodal or provider-specific parts, inspect `getParts()`, media, reasoning, and replay-critical attributes—not `getText()` alone.
 
-Một phép kiểm tra chuyên sâu có thể dùng cùng fixture:
+A deeper check using the same fixture:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -470,44 +470,44 @@ public static void verifyFullToolRoundTrip(
 }
 ```
 
-**Đoạn này là phương thức bổ sung vào một lớp test/helper**, không phải một class Java độc lập. Gọi nó **chỉ khi yêu cầu sản phẩm bắt buộc repository hỗ trợ đầy đủ tool messages**. Với `JdbcChatMemoryRepository`, `MongoChatMemoryRepository` và `CassandraChatMemoryRepository` của Chat Memory API cũ, thất bại là **kết quả đặc trưng năng lực backend**, không phải lý do xóa assertion để “làm test xanh”.
+**This snippet is a helper method to add inside a test/helper class**, not a standalone Java class. Invoke it **only when product requirements mandate full tool-message support in the repository**. Failing on legacy `JdbcChatMemoryRepository`, `MongoChatMemoryRepository`, or `CassandraChatMemoryRepository` is **expected characterization of backend capability**, not a reason to delete assertions to “make tests green.”
 
-### Không nhầm bảo toàn role với bảo toàn toàn bộ đối tượng
+### Do Not Confuse Role Preservation with Full Object Fidelity
 
-Một test chỉ so danh sách `[USER, ASSISTANT, TOOL]` có thể bỏ qua việc:
+A test checking only `[USER, ASSISTANT, TOOL]` can miss:
 
-- Tool call bị mất `id`, `name`, `arguments` hoặc thứ tự khi một assistant yêu cầu nhiều công cụ.
-- Tool response bị đổi ID, mất dữ liệu lỗi, media hoặc JSON.
-- Timestamp/metadata khác nhau sau round-trip.
-- Một `AssistantMessage` đa phương thức mất ảnh, âm thanh hoặc `MessagePart` provider-specific.
-- Kết quả nhiều tool calls không còn đúng tương quan khi reload.
+- Tool calls losing `id`, `name`, `arguments`, or ordering when an assistant invokes multiple tools.
+- Tool responses changing IDs or losing error flags, media, or JSON payloads.
+- Timestamps/metadata shifting across round-trips.
+- Multimodal `AssistantMessage`s losing images, audio, or provider-specific `MessagePart`s.
+- Multiple tool-call results losing correlation upon reload.
 
-Hãy xác định trước **tập trường nghiệp vụ thực sự cần bảo toàn**. Metadata kỹ thuật do repository tự thêm, như timestamp nội bộ, có thể không byte-for-byte giống snapshot ban đầu; điều đó không nhất thiết là lỗi nếu hợp đồng chấp nhận và dữ liệu nghiệp vụ vẫn đúng.
+Define upfront **which exact business fields must survive**. Technical metadata added by a repository, such as internal timestamps, need not match the input byte-for-byte as long as the contract permits it and domain fields stay intact.
 
-## 9. Timestamp, thứ tự và TTL: các khác biệt khó thấy
+## 9. Timestamps, Ordering, and TTL: Subtle Differences
 
-Ngay cả khi hai repository đều trả danh sách `Message`, cách chúng lưu và sắp xếp có thể khác:
+Even when two repositories both return `List<Message>`, how they persist and sort entries can differ:
 
-| Khía cạnh | Rủi ro khi đổi kho | Cách kiểm tra |
+| Dimension | Risk When Swapping Stores | How to Test |
 | --- | --- | --- |
-| Thứ tự message | Sắp theo timestamp có thể không phân biệt đủ những message ghi gần cùng thời điểm; nếu không có thứ tự ổn định thì lượt đảo | Tạo nhiều message liên tiếp, đọc lại và so đúng thứ tự nguồn; test cả sau restart |
-| Timestamp | Backend thêm metadata thời gian khi ghi, copy qua kho mới có thể mất thời gian gốc | Xác định trường timestamp nào là nguồn sự thật và cần migration |
-| TTL | Redis/Mongo/Cassandra có TTL khác nhau, hết hạn tự động ngoài chính sách window | Dùng clock/test có kiểm soát và kiểm tra read sau TTL, phân biệt xóa có chủ đích |
-| Giới hạn số message trả về | Redis có cấu hình `max-messages-per-conversation` và số conversation trả qua query | Test khi lượng message vượt giới hạn backend, không chỉ vượt `maxMessages` |
-| Index/schema | Thiếu index, schema cũ hoặc version sai | Migration, query plan, smoke test, replay/cutover validation |
-| SystemMessage | Thêm system mới, giữ hệ thống cũ hoặc cắt sai | Test cùng `MessageWindowChatMemory` và kiểm tra prompt sau advisor |
+| Message order | Sorting by timestamp may fail to tie-break rapid writes; without deterministic order, turns flip | Save multiple rapid messages, read back, assert exact source order; re-test after restart |
+| Timestamps | Backends inject write-time metadata; copying to a new store may lose original timestamps | Decide which timestamp field is authoritative and include it in migration |
+| TTL | Redis/Mongo/Cassandra enforce distinct TTL mechanics, expiring records outside window policy | Use controlled clocks/tests and verify reads past TTL, distinct from explicit deletes |
+| Returned message caps | Redis configures `max-messages-per-conversation` and query return limits | Test counts exceeding backend caps, not just `maxMessages` |
+| Indexes/schemas | Missing indexes, stale schemas, or wrong versions | Verify migrations, query plans, smoke tests, and replay/cutover validation |
+| `SystemMessage` | Adding new system messages, retaining old ones, or mis-trimming | Test with `MessageWindowChatMemory` and inspect post-Advisor prompts |
 
-### JDBC: `sequence_id` và schema từ Spring AI 2.0
+### JDBC: `sequence_id` and Schemas Since Spring AI 2.0
 
-Theo tài liệu Spring AI 2.0+, `JdbcChatMemoryRepository` giữ thứ tự bằng cột **`sequence_id`** và có cột `timestamp`. Timestamp được bộc lộ trong metadata qua `JdbcChatMemoryRepository.CONVERSATION_TS` ở bản có hỗ trợ. Khi nâng ứng dụng/swap repository từ schema cũ:
+Per Spring AI 2.0+ docs, `JdbcChatMemoryRepository` maintains ordering via a **`sequence_id`** column alongside a `timestamp` column. Timestamps are exposed in metadata under `JdbcChatMemoryRepository.CONVERSATION_TS` in supporting versions. When upgrading or swapping from older schemas:
 
-1. Đọc upgrade notes của **phiên bản thực tế** và xác định schema hiện có.
-2. Tạo migration Flyway/Liquibase cho cột/index theo hướng dẫn; không giả định ứng dụng sẽ tự nâng bảng production.
-3. Nếu cấu hình `initialize-schema=never`, chắc chắn migration đã chạy; nếu `embedded` mặc định, chỉ embedded database được tự khởi tạo.
-4. Kiểm tra thứ tự bằng một fixture nhiều message sau khi restart/triển khai trên nhiều pod.
-5. Không dùng thao tác “sắp theo timestamp rồi bỏ `sequence_id`” như một phép thay thế vô điều kiện.
+1. Read the upgrade notes for your **exact version** and inspect the existing schema.
+2. Author Flyway/Liquibase migrations for columns/indexes as documented; never assume production tables self-upgrade.
+3. With `initialize-schema=never`, ensure migrations ran first; the default `embedded` setting auto-initializes only embedded databases.
+4. Verify ordering with a multi-message fixture across restarts and multiple pods.
+5. Never treat “sort by timestamp and drop `sequence_id`” as an unconditional substitute.
 
-Ví dụ cấu hình JDBC:
+Example JDBC configuration:
 
 ```yaml
 spring:
@@ -519,25 +519,25 @@ spring:
             initialize-schema: never
 ```
 
-`initialize-schema: never` phù hợp nếu dự án **đã** dùng Flyway/Liquibase, không phải cách “tự sửa” lỗi không tìm thấy bảng. Cần biết database/schema/dialect mà ứng dụng đang kết nối.
+`initialize-schema: never` is appropriate when the project **already** runs Flyway/Liquibase—not as a workaround for missing-table errors. Know the exact database, schema, and dialect your app targets.
 
-### Redis, Mongo và Cassandra: chính sách hết hạn
+### Redis, Mongo, and Cassandra: Expiration Policies
 
-- Redis có thể cấu hình `time-to-live`, `key-prefix`, index và các giới hạn truy xuất; cần Redis Stack có RedisJSON/query engine phù hợp.
-- Mongo chỉ có TTL tác dụng khi **TTL index** đã được tạo/cấu hình; đặt thuộc tính TTL nhưng tắt `create-indices` có thể không tạo hiệu ứng mong muốn.
-- Cassandra có cấu hình TTL ở tầng backend và time-series storage; dữ liệu có thể hết hạn trước khi ứng dụng yêu cầu khôi phục.
+- Redis configures `time-to-live`, `key-prefix`, indexes, and query limits; requires Redis Stack with matching RedisJSON/query engine.
+- Mongo enforces TTL only when a **TTL index** exists; setting `ttl` while disabling `create-indices` may have no effect.
+- Cassandra applies backend write-level TTLs and time-series storage; records can expire before the application tries to restore them.
 
-Chính sách `maxMessages` và thời hạn lưu **khác nhau**: một cửa sổ có thể chỉ giữ sáu message dù database chưa đến TTL; ngược lại TTL có thể xóa sạch một conversation dù `maxMessages` là 100. Cần test cả hai trường hợp.
+`maxMessages` and storage retention are **orthogonal**: a window may keep six messages while the DB retains them well before TTL; conversely, TTL can wipe an entire conversation even when `maxMessages` is 100. Test both scenarios.
 
-## 10. Kiểm chứng hành vi qua ChatClient/Advisor
+## 10. Verifying Behavior Through ChatClient and Advisors
 
-Contract trực tiếp với repository chỉ cho thấy **storage** đáp ứng API. Một bước cuối phải kiểm tra **luồng thực sự của ChatClient**:
+Direct repository contract tests prove only that **storage** obeys the API. A final check must test the **actual `ChatClient` flow**:
 
 ```java
 String conversationId = "smoke-" + UUID.randomUUID();
 try {
     chatClient.prompt()
-            .user("Marker thử nghiệm là JAVA-42.")
+            .user("Test marker is JAVA-42.")
             .advisors(a -> a.param(
                     ChatMemory.CONVERSATION_ID, conversationId))
             .call()
@@ -547,7 +547,7 @@ try {
             chatMemory.get(conversationId);
 
     chatClient.prompt()
-            .user("Marker thử nghiệm tôi vừa nói là gì?")
+            .user("What test marker did I just say?")
             .advisors(a -> a.param(
                     ChatMemory.CONVERSATION_ID, conversationId))
             .call()
@@ -561,103 +561,103 @@ finally {
 }
 ```
 
-**Lưu ý:** `UUID`, `List`, `Message`, `ChatMemory` đã được import/cung cấp ở ngữ cảnh lớp sử dụng; đây là đoạn minh họa trong test, không phải chương trình độc lập. Kiểm tra:
+**Note:** `UUID`, `List`, `Message`, and `ChatMemory` are imported/available in the enclosing test class; this is an illustrative test snippet, not a standalone program. Verify:
 
-- Sau lượt một, có `UserMessage` và `AssistantMessage` hoàn chỉnh.
-- Trước lượt hai, memory advisor **đọc đúng marker** từ repository mới.
-- Prompt đi vào model lượt hai thật sự chứa lịch sử với **role**. Có thể dùng model giả hoặc custom advisor **ở sau memory advisor** để quan sát cấu trúc prompt trong test.
-- Sau lượt hai, số lượng/role, thứ tự và nội dung trong repository đúng cùng `maxMessages`.
-- Với ID mới, không có dữ liệu ID trước.
+- After turn one, complete `UserMessage` and `AssistantMessage` exist.
+- Before turn two, the memory advisor **reads back the exact marker** from the new repository.
+- The outbound prompt to the model on turn two actually includes history with **roles**. Use a mock model or a custom advisor **after the memory advisor** to observe the assembled prompt in tests.
+- After turn two, counts, roles, ordering, and contents in the repository match `maxMessages`.
+- A fresh ID sees zero data from prior IDs.
 
-**Không chỉ khẳng định dựa trên câu trả lời LLM.** Mô hình có thể suy đoán đúng marker do ngẫu nhiên hoặc trả lời sai dù history đã nạp. Hãy kiểm tra cấu trúc prompt, dữ liệu repository và assertion có tính tất định.
+**Never assert solely on the LLM's reply text.** A model might guess a marker or answer poorly despite accurate history injection. Inspect prompt structures, repository state, and deterministic assertions.
 
-Khi có `ToolCallingAdvisor`, phải chạy ít nhất một test **không có tool** và một test **có tool**. Memory advisor mặc định bên ngoài vòng tool thường chỉ cần repo lưu user/final assistant. Nếu cố chuyển memory advisor vào tool loop, dùng contract ở mục 8 để chứng minh repo lưu được tool transcript.
+When `ToolCallingAdvisor` is active, run at least one test **without tools** and one **with tools**. The default memory advisor outside the tool loop usually only needs the repo to store user/final assistant messages. If you move the memory advisor inside the tool loop, run section 8's contract test to prove the repo persists full tool transcripts.
 
-## 11. Kiểm tra đa instance, restart và khả năng phục hồi
+## 11. Multi-Instance, Restart, and Recovery Testing
 
-Một test trong một JVM không phát hiện được tất cả khác biệt về độ bền:
+Single-JVM tests cannot catch every durability difference:
 
 ```mermaid
 flowchart TD
-    U["User A + conversationId đúng quyền"] --> LB["Load balancer"]
+    U["User A + authorized conversationId"] --> LB["Load balancer"]
     LB --> P1["Pod A: ChatClient + MemoryWindow"]
     LB --> P2["Pod B: ChatClient + MemoryWindow"]
-    P1 --> DB[("Repository chung / persistent")]
+    P1 --> DB[("Shared / persistent repository")]
     P2 --> DB
     DB --> B["Backup / monitoring / retention"]
 ```
 
-Chạy các kịch bản sau trên môi trường thử:
+Execute these scenarios in a test environment:
 
-| Tình huống | Thao tác | Tiêu chí chấp nhận |
+| Scenario | Procedure | Acceptance Criteria |
 | --- | --- | --- |
-| Restart | Ghi hai lượt, restart app, đọc qua cùng ID | Lịch sử cần giữ vẫn có với backend bền vững |
-| Nhiều pod | Ghi qua A, đọc qua B | Cùng danh sách message, cùng thứ tự |
-| Failover | Dừng pod hoặc kết nối backend giữa lượt | Ứng dụng phân biệt lỗi chưa commit và đã commit, không tuyên bố lưu khi chưa xác nhận |
-| Recovery | Khôi phục bản backup ở môi trường test | Đúng schema, ID, order và các trường bắt buộc |
-| TTL | Chờ vượt TTL hoặc mô phỏng clock phù hợp | Hết hạn đúng policy và không lộ dữ liệu ở cache/index |
-| Isolation | Hai tenant có câu hỏi gần giống và ID khác | Không có message người này trong prompt người kia |
+| Restart | Save two turns, restart app, read with same ID | Retained history survives on durable backends |
+| Multi-pod | Write via Pod A, read via Pod B | Identical message list and ordering |
+| Failover | Kill pod or sever backend connection mid-turn | App distinguishes uncommitted vs. committed errors; never claims false save success |
+| Recovery | Restore a backup into a test environment | Exact schema, IDs, order, and mandatory fields intact |
+| TTL | Wait past TTL or simulate clock appropriately | Expires per policy without leaking from caches/indexes |
+| Isolation | Two tenants send nearly identical questions with distinct IDs | Zero cross-bleed into the other tenant's prompt |
 
-Repository không tự xác thực người dùng. **Một `conversationId` của người khác, dù tồn tại trên JDBC, vẫn phải bị tầng API từ chối trước khi đọc.** Nếu đã đổi cách sinh ID trong lần chuyển, cần mapping/migration từ ID cũ sang ID mới để tránh ghép hoặc mất các cuộc hội thoại.
+Repositories do not authenticate users. **Another user's `conversationId`, even if stored in JDBC, must be rejected by the API layer before reading.** If ID generation formats change during migration, maintain an old-to-new ID mapping/migration so conversations are neither merged nor lost.
 
-## 12. Cạnh tranh ghi: thay backend không tự giải quyết mất lượt
+## 12. Write Contention: Swapping Backends Does Not Fix Lost Turns
 
-`MessageWindowChatMemory` thường thực hiện một chuỗi **đọc → thêm/cắt → lưu snapshot**. Hai request đồng thời vào cùng `conversationId` có thể xảy ra:
+`MessageWindowChatMemory` typically executes **read → append/trim → save snapshot**. Two concurrent requests targeting the same `conversationId` can interleave:
 
 ```text
 T0: history = [U1, A1]
-T1: Request R2 đọc [U1, A1]
-T2: Request R3 đọc [U1, A1]
-T3: R2 ghi [U1, A1, U2, A2]
-T4: R3 ghi [U1, A1, U3, A3]
-=> R2 có thể bị mất dù request trả lời thành công.
+T1: Request R2 reads [U1, A1]
+T2: Request R3 reads [U1, A1]
+T3: R2 writes [U1, A1, U2, A2]
+T4: R3 writes [U1, A1, U3, A3]
+=> R2 may be lost even though the request succeeded.
 ```
 
-Ngay cả khi database dùng transaction cho từng `saveAll`, **tổng chuỗi đọc–sửa–ghi** do ChatMemory quản lý chưa chắc được bao trong cùng transaction/lock. Một repository trả dữ liệu “đúng contract” khi chạy tuần tự **chưa chắc** phù hợp với mức concurrency của ứng dụng.
+Even when each `saveAll` runs inside a database transaction, the **overall read–modify–write cycle** orchestrated by `ChatMemory` is rarely wrapped in a single lock or transaction. A repository that behaves “per contract” sequentially **may still fail** under your app's concurrency profile.
 
-Giải pháp thường dùng:
+Common mitigations:
 
-- **Mỗi conversation chỉ có một lượt đang xử lý:** tạo hàng đợi hoặc cơ chế tuần tự hóa theo memory key. Conversation khác vẫn chạy song song.
-- **Version/optimistic locking:** backend có cột/version và xử lý xung đột, retry ở tầng orchestration; contract cũ không cung cấp CAS trực tiếp nên cần mở rộng ứng dụng.
-- **Phân tán nhiều pod:** dùng cơ chế điều phối/queue hoặc distributed lock phù hợp; `synchronized` trong một JVM không ngăn pod khác ghi.
-- **Idempotency:** gắn request ID để retry không tạo hai lượt, nhất là khi tool có side effect.
-- **Thời điểm trả success:** phân biệt model đã phát answer với memory đã được commit; đo và phản hồi đúng khi ghi lỗi.
+- **One active turn per conversation:** queue or serialize per memory key while letting unrelated conversations run concurrently.
+- **Versioning / optimistic locking:** add a backend version column and resolve conflicts/retries at the orchestration layer; the legacy contract lacks built-in CAS, requiring application extension.
+- **Multi-pod distribution:** use distributed queues or leases/locks; in-JVM `synchronized` blocks do not stop peer pods from overwriting.
+- **Idempotency:** bind a request ID so retries never duplicate turns, especially when tools have side effects.
+- **Success timing:** distinguish “model produced an answer” from “memory committed”; instrument and handle write failures honestly.
 
-Thêm một integration test cho **hai request đồng thời cùng ID** và một test cho **hai ID khác nhau**. Test đồng thời có thể khó tái hiện nếu không dùng barrier/latch để ép hai request đọc cùng snapshot; không nên kết luận “không có race” chỉ vì chạy hai thread một lần thấy kết quả đúng.
+Add one integration test for **two concurrent requests on the same ID** and one for **two distinct IDs**. Concurrency bugs can stay hidden unless barriers/latches force both requests to read the same snapshot concurrently; never declare “race-free” just because two threads happened to pass once.
 
-## 13. Chuyển dữ liệu giữa hai repository an toàn
+## 13. Migrating Data Safely Between Two Repositories
 
-Thay một bean khi chạy trên database trống **không làm dữ liệu cũ tự xuất hiện**. Nếu user cần tiếp tục hội thoại qua deployment, phải có kế hoạch migration.
+Swapping a bean against an empty database **does not move old data automatically**. When users must continue conversations across deployments, plan a migration.
 
-### Các bước đề xuất
+### Recommended Steps
 
-1. **Inventory:** Liệt kê conversation IDs từ **conversation registry hoặc nguồn sự thật** có phân quyền. Không giả định mọi triển khai `ChatMemoryRepository` đều cung cấp API duyệt toàn bộ IDs.
-2. **Khoanh phạm vi:** Quyết định migrate snapshot **đã bị window cắt** hay cần transcript toàn phần. Nếu cửa sổ cũ đã xóa message, không thể tự khôi phục từ repository cũ.
-3. **Chốt policy:** Đóng băng `maxMessages`, advisor order, tokenizer assumptions, key format và các feature yêu cầu tool/media.
-4. **Backup:** Sao lưu kho cũ; xác nhận khả năng restore. Dùng dữ liệu được phép và chỉ truy cập môi trường bảo vệ.
-5. **Chọn phương thức copy:** Với cửa sổ bảo trì, tạm dừng ghi, đọc snapshot theo ID, ghi `saveAll` vào kho mới rồi kiểm tra lại.
-6. **So sánh:** Kiểm tra số conversation, danh sách role/text/order, trường cần thiết, ID không bị trộn, TTL và tool message fidelity.
-7. **Cutover:** Thay dependency injection/cấu hình để toàn bộ pod dùng **một** repository mới; chạy canary, theo dõi lỗi và p95 latency.
-8. **Rollback:** Giữ kho cũ ở trạng thái có thể khôi phục. Nếu đã có lượt mới ghi vào kho mới, rollback phải có cơ chế **chuyển ngược những lượt sau cutover**; đổi cấu hình về kho cũ mà không đồng bộ có thể mất history.
-9. **Retire:** Chỉ xóa dữ liệu/kho cũ sau khi đã qua thời hạn rollback và đáp ứng retention, backup, yêu cầu pháp lý.
+1. **Inventory:** enumerate conversation IDs from an authorized **conversation registry or source of truth**. Never assume every `ChatMemoryRepository` implementation exposes a complete, unthrottled ID scan.
+2. **Scope:** decide whether to migrate **window-trimmed snapshots** or full transcripts. Messages previously evicted by an older window cannot be resurrected from the old repository.
+3. **Freeze policy:** lock down `maxMessages`, advisor order, tokenizer assumptions, key formats, and tool/media requirements.
+4. **Backup:** back up the legacy store and verify restore capability using authorized access in protected environments.
+5. **Copy strategy:** during a maintenance window, pause writes, read snapshots by ID, write `saveAll` to the target store, and verify readback.
+6. **Compare:** check conversation counts, role/text/order lists, required fields, zero ID collisions, TTLs, and tool-message fidelity.
+7. **Cutover:** switch DI/configuration so every pod points to the **single** new repository; run a canary and watch error rates and p95 latency.
+8. **Rollback:** keep the old store recoverable. If new turns were already written to the new store, rollback requires **back-syncing post-cutover turns**; flipping config backward blindly loses recent history.
+9. **Retire:** decommission legacy data/stores only after the rollback window closes and retention, backup, and legal requirements are satisfied.
 
 ```mermaid
 flowchart LR
-    A["Repository cũ"] --> S["Xuất snapshot theo ID có quyền"]
-    S --> V["Kiểm tra role, order, metadata, tool types"]
-    V --> N["Repository mới"]
-    N --> P["Đọc lại / so sánh contract"]
+    A["Old repository"] --> S["Export snapshot per authorized ID"]
+    S --> V["Verify roles, order, metadata, tool types"]
+    V --> N["New repository"]
+    N --> P["Read back / compare contract"]
     P -->|"PASS"| C["Canary -> Cutover"]
-    P -->|"FAIL"| B["Dừng cutover, giữ kho cũ"]
+    P -->|"FAIL"| B["Halt cutover, keep old store"]
 ```
 
-**Không khuyến nghị bật dual-write tùy tiện** bằng cách gọi hai `saveAll` nối tiếp rồi coi là transaction phân tán. Một lần ghi có thể thành công và lần còn lại thất bại; hai message windows có thể cắt khác nhau khi ở trạng thái tạm thời không đồng bộ. Nếu cần zero-downtime, dùng outbox/change stream có thứ tự, watermark, retry idempotent và bước so sánh hậu kỳ trước khi đổi nguồn đọc.
+**Do not enable ad hoc dual-writes** by chaining two `saveAll` calls and treating them as a distributed transaction. One write can succeed while the other fails, or two message windows can diverge mid-flight. For zero-downtime migration, use an ordered outbox/change stream, watermarks, idempotent retries, and post-copy verification before switching reads.
 
-### Pseudocode migration minh họa
+### Illustrative Migration Pseudocode
 
 ```java
-// Hai bean oldRepository/newRepository phải trỏ tới hai backend
-// thử nghiệm hoặc môi trường migration đã được phê duyệt.
+// oldRepository and newRepository beans must point to approved
+// test or migration backends.
 for (String id : authorizedConversationIds) {
     List<Message> source =
             oldRepository.findByConversationId(id);
@@ -666,49 +666,49 @@ for (String id : authorizedConversationIds) {
     List<Message> restored =
             newRepository.findByConversationId(id);
 
-    // Dùng hàm so sánh theo contract cần thiết (role, text,
-    // order, metadata/tool/media). Không chỉ so số phần tử.
+    // Compare by required contract (roles, text, order,
+    // metadata/tools/media), not element count alone.
     verifyMigrationResult(id, source, restored);
 }
 ```
 
-`authorizedConversationIds` và `verifyMigrationResult` là **abstraction của ứng dụng**, không phải method tích hợp sẵn. Đối với một backend thiếu tool-message support, migration **phải fail có chủ đích** nếu nguồn có tool transcript cần giữ. Đừng bỏ những message không tương thích một cách im lặng rồi báo thành công.
+`authorizedConversationIds` and `verifyMigrationResult` are **application abstractions**, not built-in methods. Against a backend lacking tool-message support, migration **must fail deliberately** if the source contains tool transcripts that must be kept. Never silently drop incompatible messages and report success.
 
-## 14. Theo dõi hiệu năng, chi phí và hành vi thất bại
+## 14. Monitoring Performance, Cost, and Failure Behavior
 
-Việc thay InMemory bằng backend mạng làm xuất hiện độ trễ, pool connections, retry và chi phí khác. Dù API Java không đổi, latency của mỗi lượt có thể tăng vì memory advisor thường **đọc trước và ghi sau** lời gọi model.
+Replacing `InMemory` with a networked backend introduces network latency, connection pools, retries, and storage costs. Even with identical Java APIs, per-turn latency can rise because the memory advisor typically **reads before and writes after** the model call.
 
-| Chỉ số | Vì sao quan trọng | Cách đo |
+| Metric | Why It Matters | How to Measure |
 | --- | --- | --- |
-| `memoryReadP50/P95/P99` | Lịch sử được nạp trước khi model gọi | Timer quanh `ChatMemory.get` hoặc repository read |
-| `memoryWriteP50/P95` | Ghi sau lượt có thể ảnh hưởng trải nghiệm và tính nhất quán | Timer quanh save, xác nhận commit |
-| `memoryReadErrors` / `writeErrors` | Chat có thể trả answer nhưng memory chưa được lưu | Counter có phân loại timeout, connection, serialization |
-| `conversationSize` | Quá nhiều message hoặc một message quá lớn | Số lượng message và ước lượng token; không log PII |
-| `poolUtilization` | Nhiều pod có thể tạo áp lực lên JDBC/Redis/Neo4j pool | Driver/DB metrics, circuit breaker |
-| `expiredConversations` | TTL khác policy có thể làm mất history | Thống kê theo backend và thời hạn thực |
-| `duplicateOrLostTurns` | Race hoặc dual-write làm sai transcript | Kiểm tra request ID, version, event count |
-| `promptTokens` | Cửa sổ giữ message nhưng không đảm bảo trần token | Usage từ provider, so với token budget |
+| `memoryReadP50/P95/P99` | History loads before model execution | Timer around `ChatMemory.get` or repository read |
+| `memoryWriteP50/P95` | Post-turn writes affect UX and consistency | Timer around save and commit confirmation |
+| `memoryReadErrors` / `writeErrors` | Chat may return an answer while memory fails to commit | Counters categorized by timeout, connection, serialization |
+| `conversationSize` | Too many messages or an oversized message | Message count and estimated tokens; never log PII |
+| `poolUtilization` | Multiple pods can saturate JDBC/Redis/Neo4j pools | Driver/DB metrics and circuit breakers |
+| `expiredConversations` | Misaligned TTLs can drop active history | Counts by backend and actual expiration timestamps |
+| `duplicateOrLostTurns` | Races or dual-writes corrupt transcripts | Check request IDs, versions, event counts |
+| `promptTokens` | Message windows do not guarantee a token ceiling | Provider usage metrics compared against token budgets |
 
-**Chi phí:** JDBC có storage, backup, truy vấn; Redis có memory/TTL/index; Neo4j có node/relationship/index; model còn chịu input tokens khi nạp lại history. Chọn backend không chỉ theo latency thấp mà còn theo **độ bền, quyền riêng tư, khả năng khôi phục và semantics được kiểm chứng**.
+**Cost:** JDBC brings storage, backup, and query cost; Redis brings RAM/TTL/index cost; Neo4j brings node/relationship/index cost; and models still charge input tokens for replayed history. Pick backends not solely for low latency, but for **durability, privacy, recoverability, and verified semantics**.
 
-**Bảo mật:** Mọi message có thể chứa dữ liệu cá nhân, thông tin công ty, token trong tool result hoặc nội dung được đưa vào prompt qua RAG. Đảm bảo encryption at rest/in transit, phân quyền DB, TTL/retention đúng yêu cầu và quy trình xóa. Không xuất raw transcript sang metrics hoặc đưa thông tin khách hàng vào dữ liệu fixture.
+**Security:** every message may carry personal data, corporate secrets, tokens inside tool results, or RAG-injected context. Enforce encryption at rest and in transit, database permissions, compliant TTL/retention, and deletion workflows. Never export raw transcripts to metrics or copy customer data into test fixtures.
 
-**Observability:** Một phép đo thành công nên có tên loại repository và phiên bản schema; không nên gắn `conversationId` thật làm label metrics vì cardinality cao và có thể lộ định danh. Có thể dùng correlation ID đã ẩn danh trong logs có quyền truy cập hạn chế.
+**Observability:** healthy telemetry tags repository type and schema version; avoid using real `conversationId` values as metric labels due to high cardinality and identifier exposure. Use anonymized correlation IDs in access-restricted logs.
 
-## 15. Khi nên chuyển sang Session Memory thay vì đổi repository cũ?
+## 15. When Should You Switch to Session Memory Instead of Swapping Legacy Repositories?
 
-Từ **Spring AI 2.1.0**, Spring AI khuyến nghị **Session Memory** cho ứng dụng mới. Nó dùng **event log append-only** và một **active view** dựng prompt, nên window/compaction không phải xóa dữ liệu gốc. Nhờ có sự kiện có cấu trúc và quản lý ranh giới lượt, Session Memory phù hợp hơn khi cần tool transcript và các luồng phức tạp.
+Starting in **Spring AI 2.1.0**, Spring AI recommends **Session Memory** for new applications. It uses an **append-only event log** paired with an **active view** for prompts, so windowing/compaction never deletes underlying events. With structured events and turn-boundary management, Session Memory fits tool transcripts and complex flows much better.
 
-| Mục tiêu | API cũ: Chat Memory | API mới: Session Memory |
+| Goal | Legacy API: Chat Memory | New API: Session Memory |
 | --- | --- | --- |
-| Gắn vào `ChatClient` | `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService).build()` |
-| Khóa hội thoại | `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` hoặc `SessionAdvisors.session(id)` |
-| Chính sách cửa sổ | `MessageWindowChatMemory.maxMessages(n)` | Event filter/compaction trên active view |
-| Ghi & đọc | `ChatMemory.add/get/clear` | `SessionService.appendMessage/getActiveMessages/delete` và event log |
-| Backend bền vững | `JdbcChatMemoryRepository` (giới hạn tool) | `JdbcSessionRepository` (thiết kế lưu đủ tool messages) |
-| Thay kho | Có thể giữ nguyên `ChatMemory` khi backend tương thích | Cần triển khai/config `SessionRepository` phù hợp |
+| Wiring into `ChatClient` | `MessageChatMemoryAdvisor.builder(memory)` | `SessionAdvisors.builder(sessionService).build()` |
+| Conversation key | `ChatMemory.CONVERSATION_ID` | `MemoryAdvisor.CONVERSATION_ID` or `SessionAdvisors.session(id)` |
+| Window policy | `MessageWindowChatMemory.maxMessages(n)` | Event filters / compaction over the active view |
+| Write & read | `ChatMemory.add/get/clear` | `SessionService.appendMessage/getActiveMessages/delete` and event log |
+| Persistent backend | `JdbcChatMemoryRepository` (tool limitations) | `JdbcSessionRepository` (designed for full tool messages) |
+| Swapping stores | Can keep `ChatMemory` when backends match | Implement/configure an appropriate `SessionRepository` |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -721,81 +721,81 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Hãy tiếp tục buổi học Spring AI.")
+        .user("Please continue the Spring AI lesson.")
         .advisors(SessionAdvisors.session(sessionId))
         .call()
         .content();
 ```
 
-`chatModel`, `sessionService` và `sessionId` được cung cấp từ cấu hình/handler đã xác thực. Khi dùng `spring-ai-starter-model-session-jdbc`, `SessionService` được tự cấu hình trên `DataSource` tương thích. Chú ý:
+`chatModel`, `sessionService`, and `sessionId` come from verified configuration/handlers. With `spring-ai-starter-model-session-jdbc`, `SessionService` auto-configures over a compatible `DataSource`. Note:
 
-- `JdbcSessionRepository` **không tự đọc** các dòng của bảng `SPRING_AI_CHAT_MEMORY` cũ. Đây là migration dữ liệu và mô hình riêng.
-- `Session Memory` không tự bảo đảm quyền sở hữu ID, concurrency an toàn ở mọi điều kiện hoặc kết nối RAG/Vector Store; các contract nghiệp vụ vẫn phải kiểm tra.
-- Hãy sử dụng đúng **`AbstractSessionRepositoryContractTests`** (nếu phát triển một Session Repository tùy chỉnh) và test bổ sung cho concurrency/ACL/tool, thay vì áp nguyên xi mọi kiểm tra `ChatMemoryRepository` cũ sang abstraction mới.
+- `JdbcSessionRepository` **does not automatically read** legacy `SPRING_AI_CHAT_MEMORY` rows—it requires an explicit data and model migration.
+- `Session Memory` does not automatically enforce ID ownership, universal concurrency safety, or RAG/`VectorStore` linking; business contracts must still verify them.
+- Extend **`AbstractSessionRepositoryContractTests`** (when building a custom `SessionRepository`) plus dedicated concurrency/ACL/tool tests rather than reusing legacy `ChatMemoryRepository` checks verbatim.
 
-**Điểm quyết định:** Nếu yêu cầu chỉ là **thay InMemory bằng kho bền vững để giữ cặp USER/ASSISTANT gần nhất**, `ChatMemoryRepository` cũ có thể đáp ứng trước khi ứng dụng nâng cấp. Nếu yêu cầu là **log đủ mọi tool event, phục hồi xuyên phiên, JDBC bền vững và chính sách compaction theo turn**, nên đầu tư chuyển sang Session Memory thay vì hy vọng một database khác làm API cũ có đủ semantics.
+**Decision point:** if your sole requirement is **swapping InMemory for a persistent store to retain recent USER/ASSISTANT pairs**, legacy `ChatMemoryRepository` can suffice until you upgrade. If you need **complete tool-event logs, cross-session recovery, durable JDBC storage, and turn-based compaction**, invest in migrating to Session Memory rather than expecting a different database to give the legacy API capabilities it lacks.
 
-## 16. Ma trận kiểm thử và checklist go/no-go
+## 16. Test Matrix and Go/No-Go Checklist
 
-| ID | Test | Thực hiện với repository nguồn và đích | Mức ưu tiên |
+| ID | Test | Execute Against Both Source and Target Repositories | Priority |
 | --- | --- | --- | --- |
-| C01 | Empty ID trả danh sách rỗng | `findByConversationId` với ID mới | Bắt buộc |
-| C02 | Round-trip text và role | `USER → ASSISTANT`, so text/role/order | Bắt buộc |
-| C03 | Snapshot replacement | Ghi hai lần cùng ID, không nhân đôi | Bắt buộc |
-| C04 | Isolation | Hai ID/tenant, đọc chéo không lẫn | Bắt buộc |
-| C05 | Delete | Xóa một ID và kiểm tra ID khác không đổi | Bắt buộc |
-| C06 | Message window | `maxMessages(4)`, thêm ba lượt, giữ hai lượt cuối | Bắt buộc |
-| C07 | System messages | System mới thay system cũ, không mất chính sách | Bắt buộc nếu dùng system memory |
-| C08 | Tool messages | Assistant tool-call + ToolResponse ID và arguments | Bắt buộc nếu memory trong tool loop |
-| C09 | Metadata/media | Timestamp, media, ordered parts | Bắt buộc nếu nghiệp vụ cần |
-| C10 | Restart/multi-pod | Ghi từ pod A, đọc qua pod B và sau restart | Bắt buộc với kho bền |
-| C11 | TTL/retention | Hết hạn đúng thời gian, delete sạch | Bắt buộc nếu có retention |
-| C12 | Same-ID concurrency | Ép hai request đọc cùng snapshot, kiểm tra không mất lượt | Bắt buộc ở ứng dụng nhiều request |
-| C13 | Failover | DB tắt, network timeout, retry và phân biệt commit | Bắt buộc ở production |
-| C14 | Advisor end-to-end | Model/probe thấy lịch sử đúng, không bị trùng | Bắt buộc |
-| C15 | Schema/cutover | Migration, so sánh từng ID, rollback | Bắt buộc khi chuyển dữ liệu cũ |
-| C16 | Security | Người dùng B không đọc/xóa ID của A | Bắt buộc |
-| C17 | Load/cost | P95 memory I/O, số token, DB pool | Bắt buộc theo SLO |
+| C01 | Unknown ID returns empty list | `findByConversationId` with fresh ID | Mandatory |
+| C02 | Text and role round-trip | `USER → ASSISTANT`; compare text/roles/order | Mandatory |
+| C03 | Snapshot replacement | Two writes to same ID without duplication | Mandatory |
+| C04 | Isolation | Two IDs/tenants; cross-reads never leak | Mandatory |
+| C05 | Deletion | Delete one ID; verify other ID unchanged | Mandatory |
+| C06 | Message window | `maxMessages(4)`, add three turns, keep last two | Mandatory |
+| C07 | System messages | New system supersedes old without dropping policy | Mandatory if using system memory |
+| C08 | Tool messages | Assistant tool-call + `ToolResponse` ID and arguments | Mandatory if memory is in tool loop |
+| C09 | Metadata/media | Timestamps, media, ordered parts | Mandatory if required by domain |
+| C10 | Restart/multi-pod | Write from Pod A, read from Pod B and post-restart | Mandatory for durable stores |
+| C11 | TTL/retention | Expires on schedule and deletes cleanly | Mandatory if retention applies |
+| C12 | Same-ID concurrency | Force two requests to read same snapshot; no lost turns | Mandatory under concurrent load |
+| C13 | Failover | DB outage, network timeouts, retries, commit distinction | Mandatory in production |
+| C14 | End-to-end Advisor | Model/probe observes exact history without duplicates | Mandatory |
+| C15 | Schema/cutover | Migration, per-ID verification, rollback | Mandatory when moving legacy data |
+| C16 | Security | User B cannot read/delete A's ID | Mandatory |
+| C17 | Load/cost | P95 memory I/O, token usage, DB pool utilization | Mandatory per SLO |
 
-### Bài tập 1 — Cùng contract trên hai backend
+### Exercise 1 — Same Contract on Two Backends
 
-Chạy `RepositoryCompatibilityChecks.verifyBasicContract` và `WindowPolicyChecks.verify` với `InMemoryChatMemoryRepository`. Sau đó cấu hình một `JdbcChatMemoryRepository` ở database test, **không đổi** hai helper và so kết quả. Nếu có lỗi, ghi rõ nó thuộc API contract, schema, transaction hay data fixtures.
+Run `RepositoryCompatibilityChecks.verifyBasicContract` and `WindowPolicyChecks.verify` with `InMemoryChatMemoryRepository`. Then configure a `JdbcChatMemoryRepository` against a test database, **without changing** either helper, and compare results. For any failure, classify whether it stems from API contract, schema, transactions, or test fixtures.
 
-### Bài tập 2 — Chứng minh giới hạn tool messages
+### Exercise 2 — Proving Tool-Message Limits
 
-Tạo fixture gồm một `AssistantMessage` có tool call ID, `ToolResponseMessage` có cùng ID và assistant cuối. Ghi rồi đọc từ InMemory và JDBC Chat Memory cũ. So vai trò và structured metadata, giải thích vì sao ngoài tool loop ứng dụng vẫn có thể trả lời đúng dù JDBC không lưu tool messages.
+Build a fixture with an `AssistantMessage` containing a tool call ID, a `ToolResponseMessage` with the matching ID, and a final assistant message. Save and read back from both InMemory and legacy JDBC Chat Memory. Compare roles and structured metadata, and explain why the app can still answer correctly outside the tool loop even when JDBC omits tool messages.
 
-### Bài tập 3 — Giữ nguyên policy, thay đổi TTL
+### Exercise 3 — Same Policy, Different TTL
 
-Sử dụng cùng `MessageWindowChatMemory.maxMessages(8)` nhưng cấu hình TTL ngắn trên Redis test. Gửi một lượt, đọc ngay và đọc sau khi hết hạn. Giải thích vì sao TTL không phải là cửa sổ message và cần quy định thời hạn lưu riêng.
+Keep `MessageWindowChatMemory.maxMessages(8)` unchanged while configuring a short TTL on test Redis. Send one turn, read immediately, and read again after expiration. Explain why TTL is not a message window and requires its own retention specification.
 
-### Bài tập 4 — Phát hiện lost update
+### Exercise 4 — Catching Lost Updates
 
-Mô phỏng hai request đồng thời cùng ID. Sử dụng barrier để điều phối thời điểm đọc trước khi ghi; kiểm tra rằng snapshot cuối có đầy đủ cả hai lượt hoặc phát hiện xung đột theo policy. Đề xuất queue theo conversation hoặc optimistic versioning; đừng coi việc test thỉnh thoảng xanh là bằng chứng không có race.
+Simulate two concurrent requests for the same ID. Use a barrier to force both reads before either writes; check whether the final snapshot keeps both turns or detects conflicts per policy. Propose per-conversation queuing or optimistic versioning; never treat occasional green runs as proof of no race.
 
-### Bài tập 5 — Lập kế hoạch cutover và rollback
+### Exercise 5 — Planning Cutover and Rollback
 
-Giả sử hệ thống có 50.000 conversation, cần chuyển từ InMemory/Redis sang PostgreSQL JDBC và không được lẫn dữ liệu giữa hai tenant. Viết checklist inventory, tạo snapshot, giới hạn thời gian dừng ghi, schema migration, so đối chiếu, canary, rollback và các chỉ số tối thiểu để đưa quyết định go/no-go.
+Suppose a system with 50,000 conversations must move from InMemory/Redis to PostgreSQL JDBC with zero cross-tenant leaks. Draft an inventory checklist, snapshot export, write-pause window, schema migration, reconciliation, canary, rollback, and minimum go/no-go metrics.
 
-### Checklist cuối cùng
+### Final Checklist
 
-- [ ] `ChatMemory`, `maxMessages`, system policy và advisor order không bị thay đổi ngầm khi đổi backend.
-- [ ] Repository mới đạt toàn bộ **contract bắt buộc** cho loại message mà sản phẩm dùng.
-- [ ] Kiểm tra rõ backend có/không lưu tool calls, tool responses, media và metadata.
-- [ ] `conversationId` được server phân quyền, không dùng một ID mặc định chung.
-- [ ] Schema, sequence, timestamp và TTL đã được xác minh trên database thực.
-- [ ] Có test đa pod, restart, concurrent same-ID, failover và latency.
-- [ ] Dữ liệu cũ đã được copy, đối chiếu, backup và có kế hoạch rollback nhất quán.
-- [ ] Không tuyên bố tương thích chỉ vì code compile hoặc LLM trả lời hợp lý.
-- [ ] Đã xem xét hướng **Session Memory** khi yêu cầu vượt năng lực Chat Memory cũ.
+- [ ] `ChatMemory`, `maxMessages`, system policy, and Advisor order remain unchanged when swapping backends.
+- [ ] Target repository passes all **mandatory contracts** for every message type the product uses.
+- [ ] Verified explicitly whether the backend persists tool calls, tool responses, media, and metadata.
+- [ ] `conversationId` is server-authorized rather than a shared default ID.
+- [ ] Schemas, sequences, timestamps, and TTLs have been verified on the real database.
+- [ ] Multi-pod, restart, concurrent same-ID, failover, and latency tests exist.
+- [ ] Legacy data has been copied, reconciled, backed up, and paired with a consistent rollback plan.
+- [ ] Never declare compatibility merely because code compiles or the LLM answers plausibly.
+- [ ] Evaluated **Session Memory** wherever requirements exceed legacy Chat Memory capabilities.
 
-## 17. Kết luận và tài liệu tham khảo
+## 17. Conclusion and References
 
-**Cùng một `MessageWindowChatMemory` không bảo đảm mọi `ChatMemoryRepository` có hành vi hoàn toàn như nhau.** Để thay kho an toàn, phải giữ chính sách cố định và kiểm chứng độc lập **hợp đồng snapshot theo ID, role/thứ tự, cắt cửa sổ, loại message, TTL, độ bền và khả năng cập nhật đồng thời**. Sự khác biệt đáng chú ý nhất nằm ở việc nhiều repository cũ không lưu đầy đủ tool messages, trong khi những vấn đề như schema, TTL và race có thể chỉ lộ ra sau deployment. Một bộ test dùng lại, migration có đối chiếu và chính sách rollback rõ ràng là cách quyết định **go/no-go** có căn cứ.
+**The same `MessageWindowChatMemory` does not guarantee identical behavior across all `ChatMemoryRepository` backends.** To swap stores safely, freeze the policy and independently verify **per-ID snapshot contracts, roles/order, window eviction, message types, TTLs, durability, and concurrent update behavior**. The sharpest behavioral difference is that several legacy repositories filter out tool messages, while schema, TTL, and race defects may surface only after deployment. A reusable contract suite, reconciled migration, and clear rollback plan turn **go/no-go** into an evidence-based decision.
 
-- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, window eviction, conversation ID, repository và migration.
-- [Spring AI — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): InMemory/JDBC/Cassandra/Neo4j/MongoDB/Redis, thứ tự, schema, TTL và khả năng lưu tool messages. Đối chiếu bản 2.1.0 ổn định khi dùng trong dự án.
-- [Spring AI — Tool Calling Loop](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/loop.html): order memory/tool, những message được lưu mặc định và backend compatibility.
-- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): sự khác nhau giữa Chat Memory và Session event log, các bước API chuyển đổi.
-- [Spring AI — Spring AI 2.1.0 Release](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): ghi chú về Session Memory và deprecation của Chat Memory.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): `sequence_id` JDBC và thay đổi API khi nâng phiên bản.
+- [Spring AI — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, `MessageWindowChatMemory`, window eviction, conversation IDs, repositories, and migration.
+- [Spring AI — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): InMemory/JDBC/Cassandra/Neo4j/MongoDB/Redis ordering, schemas, TTLs, and tool-message persistence. Verify against the stable 2.1.0 release when adopting in projects.
+- [Spring AI — Tool Calling Loop](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/loop.html): memory/tool ordering, messages saved by default, and backend compatibility.
+- [Spring AI — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): differences between Chat Memory and Session event logs, plus API migration steps.
+- [Spring AI — Spring AI 2.1.0 Release](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): release notes on Session Memory and Chat Memory deprecation.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): JDBC `sequence_id` and version-upgrade API changes.

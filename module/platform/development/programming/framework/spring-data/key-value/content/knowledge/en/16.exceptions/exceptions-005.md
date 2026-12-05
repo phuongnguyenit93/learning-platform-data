@@ -1,20 +1,20 @@
-# Xử lý ID null, sai kiểu ID và entity thiếu định danh
+# Handling Null IDs, Mismatched ID Types, and Entities Missing Identifiers
 
-Spring Data KeyValue định vị một đối tượng bằng keyspace và ID. Vì vậy, các thao tác lưu, đọc, cập nhật hoặc xóa cần một định danh hợp lệ theo metadata của entity và kiểu ID mà repository công bố. Ba tình huống dễ gây lỗi là ID đang null, kiểu ID truyền vào không khớp với kiểu định danh của entity, và entity không có thuộc tính định danh mà mapping có thể nhận diện.
+Spring Data KeyValue locates an object by its keyspace and ID. Therefore, save, read, update, or delete operations require a valid identifier matching the entity's metadata and the ID type declared by the repository. Three error-prone situations are a null ID, a passed ID whose type does not match the entity's identifier type, and an entity lacking an identifier property recognized by mapping.
 
-Điều quan trọng là phân biệt **ID null**, **ID hợp lệ nhưng không tìm thấy bản ghi**, **ID sai kiểu** và **entity không có metadata ID**. Chúng không có cùng ý nghĩa và cũng không có cùng cách khắc phục.
+It is important to distinguish a **null ID**, a **valid ID with no matching record**, a **mismatched ID type**, and an **entity missing ID metadata**. They do not share the same meaning or the same fix.
 
-## 1. ID nằm ở đâu trong mô hình KeyValue?
+## 1. Where Does the ID Live in the KeyValue Model?
 
-Một bản ghi được định vị bằng cặp:
+A record is located by the pair:
 
 ~~~text
 (keyspace, id)
 ~~~
 
-Keyspace xác định vùng dữ liệu; ID xác định một bản ghi trong vùng đó. Với entity, Spring Data lấy ID từ thuộc tính được đánh dấu bằng annotation Spring Data **@Id**. Theo quy ước mapping, thuộc tính có tên **id** cũng có thể được nhận diện là ID khi không có thuộc tính **@Id** tường minh. Khi muốn dùng một tên khác như **productKey**, nên đánh dấu rõ ràng bằng **@Id**.
+The keyspace identifies the data region; the ID identifies a record within that region. On an entity, Spring Data reads the ID from the property annotated with Spring Data's **@Id**. By mapping convention, a property named **id** can also be recognized as the ID when no explicit **@Id** property exists. When you want to use another name such as **productKey**, annotate it explicitly with **@Id**.
 
-Ví dụ:
+Example:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -52,7 +52,7 @@ public class Product {
 }
 ~~~
 
-Repository cần khai báo kiểu ID khớp với thuộc tính định danh:
+The repository must declare an ID type matching the identifier property:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -64,203 +64,203 @@ public interface ProductRepository
 }
 ~~~
 
-Ở đây, Product.id là String, nên tham số ID của ProductRepository cũng phải là String. Keyspace products và ID P-100 cùng tạo thành địa chỉ của sản phẩm.
+Here, Product.id is a String, so the ID parameter of ProductRepository must also be String. The `products` keyspace and the `P-100` ID together form the product's address.
 
-## 2. Phân biệt bốn trạng thái thường gặp
+## 2. Distinguishing Four Common States
 
-| Trạng thái | Ví dụ | Ý nghĩa |
+| State | Example | Meaning |
 |---|---|---|
-| ID null | product.getId() == null | Entity chưa có giá trị định danh; có thể cần generator hoặc cấp ID trước |
-| ID hợp lệ nhưng chưa có entry | ID P-404 có đúng kiểu nhưng chưa được lưu | Tra cứu hợp lệ, kết quả là Optional.empty() |
-| ID sai kiểu | Entity dùng String, caller truyền 42L | Giá trị khóa không cùng kiểu với ID đã lưu; adapter có thể không tìm thấy hoặc từ chối |
-| Không có thuộc tính ID | Entity không có @Id và cũng không có property id theo quy ước | Mapping không có thuộc tính để đọc hoặc gán định danh cho entity |
+| Null ID | product.getId() == null | Entity does not have an identifier value yet; may need a generator or pre-assigned ID |
+| Valid ID with no entry | ID P-404 has the right type but has not been stored | Valid lookup; result is Optional.empty() |
+| Mismatched ID type | Entity uses String, caller passes 42L | Key value has a different type from the stored ID; adapter may fail to find or reject it |
+| Missing ID property | Entity has neither @Id nor a property named id by convention | Mapping has no property to read or assign the entity's identifier |
 
-Không nên chuyển mọi trường hợp trên thành cùng một thông báo “không tìm thấy”. Một ID null là đầu vào không hợp lệ đối với nhiều thao tác; một ID đúng kiểu nhưng không có entry là kết quả tra cứu bình thường; còn thiếu metadata ID là vấn đề thiết kế mô hình.
+Do not collapse all of the above into the same "not found" message. A null ID is invalid input for many operations; a correctly typed ID without an entry is a normal lookup result; and missing ID metadata is a model design issue.
 
-## 3. Xử lý entity có ID null
+## 3. Handling Entities with a Null ID
 
-Spring Data KeyValue cung cấp hai overload insert có ngữ nghĩa khác nhau:
+Spring Data KeyValue provides two insert overloads with different semantics:
 
 ~~~java
 <T> T insert(T objectToInsert);
 <T> T insert(Object id, T objectToInsert);
 ~~~
 
-### Dùng insert(entity) để sinh ID
+### Using insert(entity) to Generate an ID
 
-KeyValueOperations.insert(entity) yêu cầu entity có thuộc tính ID. Nếu thuộc tính chưa có giá trị, KeyValueTemplate sử dụng IdentifierGenerator được cấu hình để tạo ID phù hợp với kiểu của thuộc tính rồi gán lại vào entity.
+KeyValueOperations.insert(entity) requires the entity to have an ID property. If the property does not yet have a value, KeyValueTemplate uses the configured IdentifierGenerator to generate an ID matching the property's type and assigns it back to the entity.
 
-Ví dụ:
+Example:
 
 ~~~java
-Product draft = new Product(null, "Bàn phím cơ");
+Product draft = new Product(null, "Mechanical keyboard");
 
 Product inserted = operations.insert(draft);
 
 System.out.println(inserted.getId());
 ~~~
 
-Ví dụ này giả định operations là KeyValueOperations được cấu hình với một generator có thể tạo kiểu ID mà Product.id yêu cầu. Hãy kiểm tra generator đang dùng trong ứng dụng. Nếu kiểu ID không được generator hỗ trợ, hãy cấu hình IdentifierGenerator phù hợp hoặc tự cấp ID trước khi insert.
+This example assumes `operations` is a KeyValueOperations configured with a generator capable of producing the ID type required by Product.id. Check the generator used in your application. If the ID type is not supported by the generator, configure a suitable IdentifierGenerator or assign the ID before inserting.
 
-KeyValueTemplate có constructor nhận generator tường minh:
+KeyValueTemplate has a constructor accepting an explicit generator:
 
 ~~~java
 new KeyValueTemplate(adapter, mappingContext, identifierGenerator);
 ~~~
 
-Điều này cho phép ứng dụng thay đổi chiến lược cấp ID thay vì phụ thuộc vào một giả định chung về mọi kiểu dữ liệu.
+This lets the application swap the ID generation strategy instead of relying on a single assumption across all data types.
 
-### Dùng insert(id, entity) khi ứng dụng tự cấp ID
+### Using insert(id, entity) When the Application Supplies the ID
 
-Nếu ID đến từ mã nghiệp vụ, hệ thống nguồn hoặc một dịch vụ cấp ID riêng, hãy truyền ID tường minh:
+If the ID comes from a business code, an upstream system, or a dedicated ID service, pass the ID explicitly:
 
 ~~~java
 String id = "P-100";
-Product product = new Product(id, "Bàn phím cơ");
+Product product = new Product(id, "Mechanical keyboard");
 
 Product inserted = operations.insert(id, product);
 ~~~
 
-Overload này yêu cầu cả id và objectToInsert không null. Nên đặt cùng một giá trị vào tham số ID và thuộc tính @Id của entity. Nếu hai giá trị khác nhau, bản ghi có thể được lưu dưới khóa được truyền vào, trong khi object lại tự mô tả bằng một ID khác; điều đó khiến các lần đọc hoặc xóa theo ID trong entity không còn nhất quán.
+This overload requires both `id` and `objectToInsert` to be non-null. Place the exact same value in both the ID parameter and the entity's `@Id` property. If the two values differ, the record may be stored under the passed key while the object describes itself with another ID, causing subsequent reads or deletes using the entity's ID to be inconsistent.
 
-### Không truyền null vào overload ID tường minh
+### Do Not Pass null to the Explicit-ID Overload
 
-Lời gọi sau không hợp lệ:
+The following call is invalid:
 
 ~~~java
 operations.insert(null, product);
 ~~~
 
-Tham số ID của overload này phải khác null. Nếu muốn framework sinh ID từ thuộc tính của entity, dùng insert(product) và bảo đảm entity có ID property cùng generator phù hợp.
+The ID parameter of this overload must be non-null. If you want the framework to generate an ID into the entity's property, use `insert(product)` and ensure the entity has an ID property and a compatible generator.
 
-## 4. ID null khi dùng repository save
+## 4. Null IDs When Using Repository save
 
-Với SimpleKeyValueRepository, save(entity) hỏi EntityInformation.isNew(entity) để quyết định thao tác. Theo chiến lược mặc định dựa trên ID, ID tham chiếu null thường khiến entity được xem là mới; repository chuyển sang KeyValueOperations.insert(entity).
+With SimpleKeyValueRepository, `save(entity)` asks `EntityInformation.isNew(entity)` to choose the operation. Under the default ID-based strategy, a null reference ID normally marks the entity as new; the repository delegates to `KeyValueOperations.insert(entity)`.
 
 ~~~java
-Product draft = new Product(null, "Bàn phím cơ");
+Product draft = new Product(null, "Mechanical keyboard");
 Product saved = productRepository.save(draft);
 ~~~
 
-Nếu generator được cấu hình và hỗ trợ kiểu ID, giá trị được gán vào thuộc tính định danh trong quá trình insert. Nếu không có generator phù hợp, thao tác lưu có thể thất bại.
+If a generator is configured and supports the ID type, a value is assigned to the identifier property during insert. If no suitable generator exists, the save operation can fail.
 
-Không nên kết luận rằng mọi entity có ID null đều luôn đi theo cùng nhánh. @Version có thể tham gia nhận diện trạng thái mới; entity triển khai Persistable có thể tự cung cấp kết quả qua isNew(). Khi dùng các cơ chế này, hãy kiểm tra chiến lược thực tế của entity.
+Do not conclude that every entity with a null ID always follows the same branch. `@Version` can participate in newness detection; an entity implementing `Persistable` can provide its own decision via `isNew()`. When using these mechanisms, verify the entity's actual strategy.
 
-Với ID kiểu nguyên thủy như long, Java không có giá trị null. Giá trị mặc định 0 thường được Spring Data xem là trạng thái mới trong chiến lược ID mặc định. Nếu cần biểu diễn rõ trạng thái chưa được cấp ID, kiểu wrapper như Long có thể diễn đạt null trực tiếp.
+For primitive ID types such as `long`, Java has no `null` value. The default value `0` is generally treated by Spring Data as new under the default ID strategy. If you need to clearly represent an unassigned ID state, a wrapper type such as `Long` can express `null` directly.
 
-## 5. Phân biệt ID null với ID không tồn tại
+## 5. Distinguishing a Null ID from a Non-Existent ID
 
-Tra cứu theo ID cần một giá trị định danh không null:
+Looking up by ID requires a non-null identifier value:
 
 ~~~java
 Optional<Product> found =
         operations.findById("P-404", Product.class);
 ~~~
 
-Nếu P-404 có kiểu đúng nhưng không có entry trong keyspace products, kết quả là Optional.empty(). Đây là kết quả bình thường của một lần tra cứu.
+If `P-404` has the right type but has no entry in the `products` keyspace, the result is `Optional.empty()`. That is the normal outcome of a lookup.
 
-Ngược lại:
+Conversely:
 
 ~~~java
 operations.findById(null, Product.class);
 ~~~
 
-ID null không phải một yêu cầu tra cứu hợp lệ. API yêu cầu ID khác null và thường báo IllegalArgumentException, thay vì trả về Optional.empty().
+A null ID is not a valid lookup request. The API requires a non-null ID and typically throws `IllegalArgumentException` rather than returning `Optional.empty()`.
 
-Sự phân biệt này cũng áp dụng cho các thao tác khác:
+This distinction applies to other operations as well:
 
-| Thao tác | Đầu vào null | ID hợp lệ nhưng không có entry |
+| Operation | Null Input | Valid ID with No Entry |
 |---|---|---|
-| findById(id, type) | Bị từ chối | Trả Optional.empty() |
-| delete(id, type) | Bị từ chối | Trả null nếu không tìm thấy |
-| insert(id, entity) | Bị từ chối | Có thể insert nếu ID chưa tồn tại |
-| update(id, entity) | Bị từ chối | Hành vi ghi phụ thuộc adapter; Map adapter có thể tạo entry qua put |
+| findById(id, type) | Rejected | Returns Optional.empty() |
+| delete(id, type) | Rejected | Returns null if not found |
+| insert(id, entity) | Rejected | Can insert if ID does not exist yet |
+| update(id, entity) | Rejected | Write behavior depends on adapter; Map adapter may create entry via put |
 
-Vì thế, hãy kiểm tra null ở biên ứng dụng trước khi gọi API, rồi xử lý riêng trường hợp ID hợp lệ nhưng không có dữ liệu.
+Therefore, validate for null at the application boundary before calling the API, then handle valid-but-missing IDs separately.
 
-## 6. Sai kiểu ID giữa entity và repository
+## 6. Mismatched ID Type Between Entity and Repository
 
-Kiểu ID được khai báo ở generic của repository phải khớp với kiểu thuộc tính định danh trong entity.
+The ID type declared in the repository generic must match the type of the identifier property in the entity.
 
 ~~~java
-// Product có @Id String id
+// Product has @Id String id
 public interface ProductRepository
         extends KeyValueRepository<Product, String> {
 }
 ~~~
 
-Khai báo sau không phù hợp:
+The following declaration is mismatched:
 
 ~~~java
-// Không khớp với Product.id có kiểu String
+// Does not match Product.id of type String
 public interface ProductRepository
         extends KeyValueRepository<Product, Long> {
 }
 ~~~
 
-Java không tự bảo đảm generic ID của repository phản ánh đúng kiểu thuộc tính @Id bên trong entity. Một khai báo không nhất quán có thể vẫn vượt qua một số bước biên dịch, nhưng gây hành vi sai khi đọc, ghi hoặc xóa.
+Java does not automatically enforce that the repository's generic ID matches the `@Id` property type inside the entity. An inconsistent declaration may still pass some compilation checks, yet cause incorrect behavior when reading, writing, or deleting.
 
-### Sai kiểu ở tham số tra cứu
+### Type Mismatch in Lookup Arguments
 
-Giả sử đã lưu sản phẩm bằng ID chuỗi:
+Suppose a product was stored with a String ID:
 
 ~~~java
-operations.insert("42", new Product("42", "Bàn phím"));
+operations.insert("42", new Product("42", "Keyboard"));
 ~~~
 
-Sau đó gọi:
+And then you call:
 
 ~~~java
 Optional<Product> result =
         operations.findById(42L, Product.class);
 ~~~
 
-KeyValueOperations.findById nhận ID kiểu Object, nên lời gọi có thể biên dịch. Nhưng 42L là Long, còn khóa đã lưu là chuỗi "42". Với Map adapter, hai khóa này khác nhau theo quy tắc so sánh của Map, nên kết quả tra cứu là Optional.empty().
+`KeyValueOperations.findById` accepts an `Object` ID, so the call compiles. However, `42L` is a `Long`, while the stored key is the String `"42"`. With the Map adapter, these two keys are unequal under Map equality rules, so the lookup returns `Optional.empty()`.
 
-Với adapter khác, thao tác có thể được chuyển đổi theo quy tắc riêng hoặc bị từ chối. Không nên dựa vào việc adapter tự chuyển Long thành String hoặc ngược lại nếu chưa cấu hình và kiểm thử converter tương ứng.
+With other adapters, the value might be converted according to custom rules or rejected. Do not rely on an adapter automatically converting `Long` to `String` or vice versa unless a corresponding converter has been configured and tested.
 
-### Không tự chuyển kiểu ID bằng toString()
+### Do Not Blindly Convert IDs with toString()
 
-Không nên sửa lỗi bằng cách gọi String.valueOf(id) ở mọi nơi:
+Do not work around type mismatches by calling `String.valueOf(id)` everywhere:
 
 ~~~java
-// Không nên dùng như một quy tắc chuyển đổi ID tổng quát.
+// Do not use as a general ID conversion rule.
 operations.findById(String.valueOf(id), Product.class);
 ~~~
 
-Việc chuyển đổi tùy tiện có thể làm mất thông tin kiểu, tạo khóa không nhất quán hoặc khiến hai giá trị khác nhau trở thành cùng một chuỗi. Hãy thống nhất kiểu ID ở entity, repository, service và API.
+Arbitrary conversions can lose type information, create inconsistent keys, or collapse two distinct values into the same string. Standardize a single ID type across the entity, repository, service, and API.
 
-## 7. Giữ ID truyền vào và thuộc tính @Id nhất quán
+## 7. Keeping the Passed ID and `@Id` Property Consistent
 
-Overload insert(id, entity) và update(id, entity) cho phép truyền khóa tường minh. Điều này hữu ích khi entity không chứa ID hoặc ID được quản lý ở một thành phần khác. Nhưng nếu entity có thuộc tính @Id, hãy bảo đảm nó trùng với tham số.
+The `insert(id, entity)` and `update(id, entity)` overloads allow passing an explicit key. This is useful when the entity does not hold an ID or the ID is managed elsewhere. However, if the entity has an `@Id` property, ensure it matches the passed parameter.
 
-Ví dụ sai:
+Incorrect example:
 
 ~~~java
-Product product = new Product("P-100", "Bàn phím");
+Product product = new Product("P-100", "Keyboard");
 
-// Địa chỉ lưu là P-200, nhưng entity tự khai báo ID là P-100.
+// Storage address is P-200, but entity declares ID as P-100.
 operations.insert("P-200", product);
 ~~~
 
-Trong trường hợp này, adapter nhận khóa P-200; object lại mang P-100. Các luồng sau đó có thể gọi findById(product.getId(), Product.class) và không tìm thấy entry vừa lưu.
+In this case, the adapter receives key `P-200`; the object carries `P-100`. Subsequent flows calling `findById(product.getId(), Product.class)` will not find the entry just saved.
 
-Ví dụ đúng:
+Correct example:
 
 ~~~java
 String id = "P-100";
-Product product = new Product(id, "Bàn phím");
+Product product = new Product(id, "Keyboard");
 
 operations.insert(id, product);
 ~~~
 
-Nếu ID được tạo bởi hệ thống bên ngoài, hãy chuyển đổi và xác thực nó một lần tại ranh giới tích hợp, sau đó dùng cùng kiểu và cùng giá trị xuyên suốt luồng xử lý.
+If the ID is produced by an external system, convert and validate it once at the integration boundary, then use the same type and value throughout the processing flow.
 
-## 8. Entity thiếu thuộc tính định danh
+## 8. Entities Missing an Identifier Property
 
-Một entity có thể không khai báo @Id nhưng vẫn được nhận diện ID nếu có property theo quy ước tên id. Tuy nhiên, nếu lớp không có thuộc tính @Id và cũng không có property id phù hợp, mapping không có nơi để đọc hoặc gán định danh.
+An entity may omit `@Id` and still have its ID recognized if it has a property conventionally named `id`. However, if the class has neither an `@Id` property nor a suitable `id` property, mapping has nowhere to read or assign the identifier.
 
-Ví dụ entity không có ID:
+Example of an entity without an ID:
 
 ~~~java
 @KeySpace("imported-events")
@@ -281,17 +281,17 @@ public class ImportedEvent {
 }
 ~~~
 
-Lời gọi sau không có đủ metadata để sinh ID và gán trở lại entity:
+The following call lacks sufficient metadata to generate an ID and assign it back to the entity:
 
 ~~~java
 operations.insert(new ImportedEvent("event payload"));
 ~~~
 
-insert(entity) yêu cầu entity có ID property để generator gán giá trị. Khi không tìm thấy thuộc tính định danh, thao tác có thể thất bại với lỗi metadata hoặc IllegalArgumentException tùy điểm phát hiện lỗi trong phiên bản đang dùng.
+`insert(entity)` requires the entity to have an ID property so the generator can assign the value. When no identifier property is found, the operation can fail with a metadata error or `IllegalArgumentException`, depending on where the error is detected in the version in use.
 
-### Dùng ID tường minh nếu entity cố ý không giữ ID
+### Using Explicit IDs When the Entity Intentionally Holds No ID
 
-Nếu ID được quản lý hoàn toàn bên ngoài entity, KeyValueTemplate vẫn có overload nhận khóa tường minh:
+If the ID is managed entirely outside the entity, `KeyValueTemplate` still offers overloads taking an explicit key:
 
 ~~~java
 String eventKey = "source-a:evt-9001";
@@ -303,15 +303,15 @@ Optional<ImportedEvent> loaded =
         operations.findById(eventKey, ImportedEvent.class);
 ~~~
 
-Ở đây, keyspace được xác định theo metadata kiểu miền, còn khóa được truyền riêng. Cách làm này phù hợp với một số mô hình dữ liệu dạng value, nhưng ứng dụng phải giữ khóa bên ngoài entity để có thể cập nhật, tìm hoặc xóa bản ghi.
+Here, the keyspace is determined from domain type metadata, while the key is passed separately. This approach suits certain value-style data models, though the application must retain the external key to update, look up, or delete the record.
 
-Nếu cần dùng repository CRUD thông thường, hãy đưa một thuộc tính ID vào entity. SimpleKeyValueRepository.save(entity) phải lấy ID từ EntityInformation; delete(entity) cũng cần định danh của đối tượng. Một repository có generic ID nhưng entity không có ID metadata là mô hình không nhất quán.
+If you need to use a standard CRUD repository, include an ID property on the entity. `SimpleKeyValueRepository.save(entity)` must obtain the ID from `EntityInformation`; `delete(entity)` also requires the object's identifier. A repository declaring a generic ID while the entity lacks ID metadata is an inconsistent model.
 
-## 9. Chọn một trong hai cách khai báo định danh
+## 9. Choosing Between the Two Ways to Declare an Identifier
 
-### Dùng @Id với tên thuộc tính bất kỳ
+### Using `@Id` with Any Property Name
 
-Đây là lựa chọn rõ ràng nhất khi tên miền không dùng id:
+This is the clearest choice when the domain name is not `id`:
 
 ~~~java
 @KeySpace("products")
@@ -328,7 +328,7 @@ public class Product {
 }
 ~~~
 
-Repository tương ứng:
+Corresponding repository:
 
 ~~~java
 public interface ProductRepository
@@ -336,9 +336,9 @@ public interface ProductRepository
 }
 ~~~
 
-### Dùng quy ước property id
+### Using the `id` Property Convention
 
-Spring Data mapping có thể nhận diện property tên id theo quy ước:
+Spring Data mapping can recognize a property named `id` by convention:
 
 ~~~java
 @KeySpace("products")
@@ -354,26 +354,26 @@ public class Product {
 }
 ~~~
 
-Dù quy ước tên có thể hoạt động, dùng @Id tường minh giúp người đọc nhận ra ngay thuộc tính nào là định danh, đặc biệt khi lớp có nhiều trường mang tên gần giống như id, externalId hoặc productCode.
+Even though the naming convention works, an explicit `@Id` lets readers immediately identify which property is the identifier, especially when the class has multiple similarly named fields such as `id`, `externalId`, or `productCode`.
 
-## 10. Phân biệt lỗi tham số với lỗi metadata
+## 10. Distinguishing Parameter Errors from Metadata Errors
 
-Các lỗi ID có thể xuất hiện ở những thời điểm khác nhau:
+ID errors can surface at different times:
 
-| Thời điểm | Vấn đề | Cách điều tra |
+| Timing | Issue | What to Investigate |
 |---|---|---|
-| Khởi tạo mapping/repository | Entity không có ID property hoặc khai báo metadata mâu thuẫn | Kiểm tra @Id, property id và kiểu generic repository |
-| Insert entity | ID null nhưng generator không tạo được kiểu cần thiết | Kiểm tra IdentifierGenerator và khả năng gán lại thuộc tính |
-| Insert/update với ID tường minh | Tham số ID null | Xác thực tham số trước khi gọi template |
-| Find/delete theo ID | ID null | Kiểm tra dữ liệu request và tham số service |
-| Find theo ID sai kiểu | Khóa không khớp hoặc adapter từ chối chuyển đổi | So sánh kiểu runtime với kiểu thuộc tính @Id |
-| Đọc sau khi insert | Tham số ID khác với ID lưu thực tế | Kiểm tra cặp (keyspace, id) và giá trị trong entity |
+| Mapping/repository initialization | Entity lacks an ID property or has conflicting metadata | Check @Id, `id` property, and repository generic type |
+| Entity insert | ID is null but generator cannot produce required type | Check IdentifierGenerator and property mutability/assignment |
+| Insert/update with explicit ID | ID parameter is null | Validate parameter before calling template |
+| Find/delete by ID | ID is null | Check request data and service parameters |
+| Find by mismatched ID type | Key mismatch or adapter rejects conversion | Compare runtime type with @Id property type |
+| Reading after insert | Passed ID parameter differs from actually stored ID | Check `(keyspace, id)` pair and entity field value |
 
-Không nên chỉ dựa vào lớp ngoại lệ ngoài cùng. KeyValueTemplate có thể dùng PersistenceExceptionTranslator để chuyển một số runtime exception của adapter thành exception thuộc hệ thống Spring DAO. Hãy xem nguyên nhân gốc và stack trace để xác định lỗi xuất phát từ validation, mapping, generator hay backend.
+Do not rely solely on the outermost exception class. `KeyValueTemplate` can use `PersistenceExceptionTranslator` to translate certain adapter runtime exceptions into Spring DAO exceptions. Inspect the root cause and stack trace to determine whether the error originates from validation, mapping, generator, or backend.
 
-## 11. Ví dụ service kiểm soát ID ở một nơi
+## 11. Example Service Centralizing ID Control
 
-Một service có thể gom quy tắc cấp ID, kiểm tra null và thao tác template:
+A service can consolidate ID assignment rules, null checks, and template calls:
 
 ~~~java
 package com.example.keyvalue.product;
@@ -416,13 +416,13 @@ public class ProductService {
 }
 ~~~
 
-Phương thức createWithGeneratedId yêu cầu Product có ID property và generator hỗ trợ kiểu đó. Phương thức createWithAssignedId kiểm tra ID trước, sau đó dùng cùng giá trị trong entity và tham số template. findById phân biệt dữ liệu đầu vào không hợp lệ với trường hợp ID hợp lệ nhưng không tồn tại.
+The `createWithGeneratedId` method requires `Product` to have an ID property and a generator supporting that type. `createWithAssignedId` validates the ID first, then uses the same value in both the entity and the template parameter. `findById` separates invalid input from a valid ID that does not exist.
 
-Trong ứng dụng thực tế, quy tắc isBlank() chỉ phù hợp với ID dạng chuỗi. Nếu ID là UUID hoặc kiểu số, hãy dùng validation tương ứng với kiểu đó thay vì chuyển mọi ID thành chuỗi.
+In real applications, `isBlank()` only applies to string IDs. If the ID is a UUID or numeric type, apply validation appropriate to that type instead of converting every ID into a string.
 
-## 12. Kiểm thử các trường hợp ID
+## 12. Testing ID Scenarios
 
-Kiểm thử nên bao gồm cả kết quả hợp lệ và lỗi đầu vào. Ví dụ dưới đây giả định KeyValueOperations được cấu hình với Map adapter và Product dùng String ID:
+Tests should cover both valid outcomes and input errors. The example below assumes `KeyValueOperations` is configured with the Map adapter and `Product` uses String IDs:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -447,13 +447,13 @@ class ProductIdTest {
 
     @Test
     void findsProductWithIdOfTheDeclaredType() {
-        operations.insert("P-100", new Product("P-100", "Bàn phím"));
+        operations.insert("P-100", new Product("P-100", "Keyboard"));
 
         assertThat(operations.findById("P-100", Product.class))
                 .isPresent()
                 .get()
                 .extracting(Product::getName)
-                .isEqualTo("Bàn phím");
+                .isEqualTo("Keyboard");
     }
 
     @Test
@@ -465,7 +465,7 @@ class ProductIdTest {
 
     @Test
     void wrongRuntimeKeyTypeDoesNotMatchStringKeyInMapAdapter() {
-        operations.insert("42", new Product("42", "Bàn phím"));
+        operations.insert("42", new Product("42", "Keyboard"));
 
         assertThat(operations.findById(42L, Product.class))
                 .isEmpty();
@@ -473,80 +473,80 @@ class ProductIdTest {
 }
 ~~~
 
-Test wrongRuntimeKeyTypeDoesNotMatchStringKeyInMapAdapter thể hiện hành vi của Map adapter: khóa String "42" khác khóa Long 42L. Với adapter khác, hãy điều chỉnh assertion theo quy tắc chuyển đổi và lỗi mà adapter công bố.
+The `wrongRuntimeKeyTypeDoesNotMatchStringKeyInMapAdapter` test demonstrates Map adapter behavior: String key `"42"` differs from Long key `42L`. For other adapters, adjust assertions according to the conversion rules and exceptions documented by that adapter.
 
-Nên bổ sung kiểm thử cho các trường hợp:
+Additional test cases to include:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 |---|---|
-| ID null và generator hợp lệ | ID được tạo và gán vào entity |
-| ID null nhưng generator không hỗ trợ kiểu | Lỗi được nhận diện rõ, không ghi entry sai |
-| Insert với ID tường minh | ID truyền vào khớp thuộc tính @Id |
-| Insert với ID tường minh null | Bị từ chối |
-| Entity không có ID property | insert(entity) không thể tự gán ID |
-| Entity không có ID nhưng dùng explicit ID | Template đọc lại được bằng đúng khóa ngoài |
-| Repository generic sai kiểu | Cấu hình được phát hiện trong kiểm thử mapping/repository |
-| ID đúng kiểu nhưng không tồn tại | Trả Optional.empty() |
-| ID trùng trong cùng keyspace | Hành vi duplicate đúng với chính sách insert |
-| Cùng ID ở keyspace khác | Hai bản ghi vẫn độc lập |
+| Null ID and valid generator | ID is generated and assigned to the entity |
+| Null ID and unsupported generator type | Error is clearly reported without writing a bad entry |
+| Insert with explicit ID | Passed ID matches the @Id property |
+| Insert with null explicit ID | Rejected |
+| Entity without ID property | insert(entity) cannot assign an ID automatically |
+| Entity without ID using explicit ID | Template can read it back with the exact external key |
+| Mismatched repository generic type | Misconfiguration is caught in mapping/repository tests |
+| Correctly typed non-existent ID | Returns Optional.empty() |
+| Duplicate ID in same keyspace | Duplicate behavior matches insert policy |
+| Same ID in different keyspaces | Both records remain independent |
 
-## 13. Các lỗi thường gặp và cách khắc phục
+## 13. Common Mistakes and Fixes
 
-### Gọi findById với null rồi mong nhận Optional.empty()
+### Calling findById with null and expecting Optional.empty()
 
-ID null là tham số không hợp lệ. Hãy xác thực trước khi gọi repository hoặc template. Chỉ dùng Optional.empty() để biểu diễn ID hợp lệ nhưng không có bản ghi.
+A null ID is an invalid argument. Validate before calling the repository or template. Use `Optional.empty()` solely to represent a valid ID with no matching record.
 
-### Dùng insert(entity) cho lớp không có ID property
+### Using insert(entity) for a class without an ID property
 
-Generator cần biết kiểu thuộc tính đích để tạo và gán ID. Bổ sung @Id hoặc property id, hoặc dùng overload insert(id, entity) nếu khóa được quản lý bên ngoài.
+The generator needs to know the target property type to generate and assign an ID. Add `@Id` or an `id` property, or use the `insert(id, entity)` overload if keys are managed externally.
 
-### Dùng ID generic không khớp entity
+### Using a repository ID generic that mismatches the entity
 
-Đối chiếu kiểu thuộc tính @Id với tham số thứ hai của KeyValueRepository<T, ID>. Không dựa vào việc Java có thể biên dịch interface để kết luận metadata đúng.
+Match the `@Id` property type with the second type parameter of `KeyValueRepository<T, ID>`. Do not assume Java compiling the interface means metadata is valid.
 
-### Truyền ID dạng chuỗi thay cho số hoặc ngược lại
+### Passing string IDs instead of numeric IDs or vice versa
 
-Map adapter phân biệt các khóa theo kiểu và equality. Thống nhất một kiểu ID xuyên suốt API, entity và repository; chỉ chuyển đổi ở một ranh giới có quy tắc rõ ràng.
+The Map adapter distinguishes keys by runtime type and equality. Unify a single ID type across the API, entity, and repository; convert only at a boundary with explicit rules.
 
-### Truyền ID ngoài khác ID bên trong entity
+### Passing an external ID different from the entity's internal ID
 
-Đảm bảo tham số của insert(id, entity) hoặc update(id, entity) bằng thuộc tính @Id nếu entity có thuộc tính đó.
+Ensure the ID argument of `insert(id, entity)` or `update(id, entity)` equals the `@Id` property when the entity has one.
 
-### Dùng kiểu primitive khi cần biểu diễn ID chưa được cấp
+### Using primitive types when an unassigned ID must be represented
 
-Kiểu nguyên thủy không thể null. Nếu cần phân biệt chưa cấp ID với giá trị hợp lệ, cân nhắc wrapper như Long và hiểu quy tắc newness tương ứng.
+Primitives cannot be null. When you need to distinguish an unassigned ID from a valid value, consider a wrapper such as `Long` and understand the corresponding newness rules.
 
-### Che giấu mọi lỗi ID thành “not found”
+### Masking every ID error as "not found"
 
-Không chuyển IllegalArgumentException, lỗi mapping hoặc lỗi chuyển đổi thành Optional.empty(). Giữ riêng lỗi đầu vào, lỗi metadata và kết quả không có dữ liệu để việc xử lý ở service/API chính xác.
+Do not convert `IllegalArgumentException`, mapping errors, or conversion errors into `Optional.empty()`. Keep input errors, metadata errors, and absent-record results separate so service/API handling remains accurate.
 
-## 14. Checklist trước khi lưu hoặc tra cứu
+## 14. Checklist Before Saving or Looking Up
 
-- [ ] Entity có một ID property được nhận diện bằng @Id hoặc quy ước id.
-- [ ] Kiểu của ID property khớp generic ID của repository.
-- [ ] Nếu ID null, thao tác insert có generator phù hợp hoặc ứng dụng đã cấp ID.
-- [ ] Nếu dùng insert(id, entity), ID không null và khớp thuộc tính định danh.
-- [ ] Nếu dùng findById hoặc deleteById, tham số không null và đúng kiểu.
-- [ ] Đã phân biệt ID hợp lệ nhưng không có bản ghi với ID null.
-- [ ] Nếu entity không có ID property, chỉ dùng explicit ID khi ứng dụng tự quản lý khóa ngoài.
-- [ ] Adapter được kiểm thử với kiểu ID runtime thực tế.
-- [ ] Không dựa vào chuyển đổi ID ngầm nếu chưa cấu hình converter.
-- [ ] Log hoặc trace có đủ thông tin keyspace và ID để chẩn đoán.
+- [ ] The entity has an ID property recognized via `@Id` or the `id` convention.
+- [ ] The ID property type matches the repository's generic ID type.
+- [ ] If the ID is null, `insert` has a compatible generator or the application assigns an ID.
+- [ ] If using `insert(id, entity)`, the ID is non-null and matches the identifier property.
+- [ ] If using `findById` or `deleteById`, the argument is non-null and has the right type.
+- [ ] Valid IDs with no record are distinguished from null IDs.
+- [ ] If the entity lacks an ID property, explicit IDs are used only when the application manages keys externally.
+- [ ] The adapter has been tested with the actual runtime ID type.
+- [ ] Implicit ID conversion is not relied upon unless a converter is configured.
+- [ ] Logs or traces include sufficient keyspace and ID details for diagnosis.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. insert(entity) xử lý ID null như thế nào và entity cần có metadata gì?
-2. Vì sao insert(id, entity) không chấp nhận ID null?
-3. Khác biệt giữa findById(null, Product.class) và findById("P-404", Product.class) là gì?
-4. Vì sao KeyValueRepository<Product, Long> không phù hợp nếu thuộc tính @Id của Product có kiểu String?
-5. Với Map adapter, "42" và 42L có thể định vị cùng một entry không?
-6. Một entity không có @Id có thể dùng repository CRUD thông thường không? Cần kiểm tra quy ước nào trước?
-7. Khi nào overload insert(id, entity) phù hợp với entity không lưu ID bên trong?
-8. Vì sao phải giữ ID tham số và thuộc tính @Id nhất quán?
+1. How does `insert(entity)` handle a null ID, and what metadata must the entity have?
+2. Why does `insert(id, entity)` reject a null ID?
+3. What is the difference between `findById(null, Product.class)` and `findById("P-404", Product.class)`?
+4. Why is `KeyValueRepository<Product, Long>` inappropriate if `Product`'s `@Id` property is of type `String`?
+5. With the Map adapter, can `"42"` and `42L` locate the same entry?
+6. Can an entity without `@Id` use a standard CRUD repository? Which convention should be checked first?
+7. When is the `insert(id, entity)` overload appropriate for an entity that does not store its ID internally?
+8. Why must the ID parameter and the `@Id` property stay consistent?
 
-**Gợi ý:** Với mỗi lời gọi, ghi rõ kiểu Java của ID, giá trị runtime, keyspace và cách ID được lấy ra: từ entity, từ generator hay từ tham số tường minh. Sau đó xác định đây là lỗi đầu vào, lỗi metadata hay chỉ là trường hợp không có bản ghi.
+**Hint:** For each call, note the Java type of the ID, its runtime value, the keyspace, and how the ID is obtained: from the entity, from a generator, or from an explicit parameter. Then determine whether it is an input error, a metadata error, or simply a missing-record case.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue – KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
 - [Spring Data KeyValue – KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/docs/current/api/org/springframework/data/keyvalue/core/KeyValueOperations.html)

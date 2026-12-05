@@ -1,84 +1,84 @@
-# Phân biệt đọc dữ liệu thư mục với xác thực người dùng
+# Distinguishing directory data reads from user authentication
 
-Trong chương **Mô hình thư mục** của **SPRING_DATA_LDAP**, một ứng dụng thường phải thực hiện hai việc gần nhau nhưng có mục đích khác nhau: **đọc dữ liệu từ LDAP** và **xác thực người dùng bằng LDAP**. Cả hai đều có thể mở kết nối tới cùng một directory server, đều dùng DN, Bind và Search, nhưng kết quả của chúng không thể thay thế cho nhau.
+In the **Directory Model** chapter of **SPRING_DATA_LDAP**, an application often performs two closely related tasks with distinct purposes: **reading data from LDAP** and **authenticating users with LDAP**. Both may open connections to the same directory server and use DNs, Bind, and Search, yet their outcomes are never interchangeable.
 
-Ví dụ, một cổng nhân sự dùng tài khoản dịch vụ `uid=app-reader,ou=services,...` để tìm entry của nhân viên Lan, đọc `uid`, `cn` và `mail`. Search thành công chỉ chứng minh ứng dụng đã đọc được entry trong phạm vi ACL của service account. Nó **không chứng minh Lan biết mật khẩu của mình**. Để xác thực Lan, ứng dụng phải thực hiện Bind bằng danh tính và credential của Lan (hoặc dùng một cơ chế xác thực được tổ chức phê duyệt).
+For example, an HR portal uses the service account `uid=app-reader,ou=services,...` to look up employee Lan's entry and read `uid`, `cn`, and `mail`. A successful Search proves only that the application can read the entry within the service account's ACLs. It **does not prove Lan knows her password**. To authenticate Lan, the application must perform a Bind using Lan's identity and credentials (or use an authentication mechanism approved by the organization).
 
-Chiều ngược lại cũng quan trọng: Bind thành công bằng credential của Lan chỉ chứng minh directory chấp nhận lần xác thực đó tại thời điểm Bind. Nó **không tự cấp quyền đọc mọi thuộc tính**, không chứng minh Lan được phép xem hồ sơ của người khác và không thay thế authorization của ứng dụng.
+The reverse is equally important: a successful Bind with Lan's credentials proves only that the directory accepted that authentication attempt at Bind time. It **does not automatically grant permission to read all attributes**, does not prove Lan may view someone else's profile, and does not replace application authorization.
 
-**Mục tiêu:** phân biệt service Bind, user Bind, Search và authorization; hiểu cách resolve username thành DN; sử dụng Spring LDAP `LdapTemplate` cho đọc dữ liệu và `ContextSource`/Spring Security Bind authenticator cho xác thực; tránh đọc `userPassword` để tự so sánh; bảo vệ TLS và credential; và kiểm thử riêng luồng đọc với luồng xác thực trên directory thật.
+**Objective:** distinguish service Bind, user Bind, Search, and authorization; understand how usernames resolve to DNs; use Spring LDAP `LdapTemplate` for data reads and `ContextSource`/Spring Security Bind authenticators for authentication; avoid reading `userPassword` to compare manually; protect TLS and credentials; and test read flows separately from authentication flows against a real directory.
 
-## 1. Hai câu hỏi khác nhau: “Tôi đọc được gì?” và “Người này là ai?”
+## 1. Two different questions: "What can I read?" and "Who is this person?"
 
-| Hoạt động | Câu hỏi được trả lời | Danh tính LDAP thường dùng | Kết quả |
+| Operation | Question answered | Typical LDAP identity used | Outcome |
 | --- | --- | --- | --- |
-| **Search/Lookup** | Entry nào khớp điều kiện? Những thuộc tính nào được phép đọc? | Service Bind hoặc danh tính đọc được ủy quyền | Entry, DN, attributes hoặc kết quả không tìm thấy |
-| **User Bind authentication** | Directory có chấp nhận credential của người dùng này không? | Chính DN của người dùng và password người đó gửi | Bind success hoặc failure |
-| **Authorization** | Người dùng đã xác thực được làm gì trong ứng dụng? | Principal đã xác thực + policy/roles/attributes | Allow hoặc deny cho một hành động/tài nguyên |
+| **Search/Lookup** | Which entries match the condition? Which attributes may be read? | Service Bind or an authorized reader identity | Entry, DN, attributes, or not found |
+| **User Bind authentication** | Does the directory accept this user's credentials? | The user's own DN and the password they submitted | Bind success or failure |
+| **Authorization** | What may the authenticated user do in the application? | Authenticated principal + policy/roles/attributes | Allow or deny for an action/resource |
 
-Có thể tóm tắt:
+This can be summarized as:
 
 ```text
-Search thành công bằng service account
-    != người dùng cuối đã xác thực
+Successful Search using a service account
+    != authenticated end user
 
-User Bind thành công
-    != người dùng được phép làm mọi việc
+Successful User Bind
+    != user is permitted to do everything
 
-Đọc được attribute
-    != được quyền sửa attribute đó
+Readable attribute
+    != permission to modify that attribute
 ```
 
-### 1.1. Ví dụ thực tế
+### 1.1. Practical example
 
-Ứng dụng cần đăng nhập bằng UID:
+An application needs login by UID:
 
-1. Nhận username và password từ request đăng nhập.
-2. Dùng **service Bind** có quyền đọc tối thiểu để tìm DN tương ứng với username.
-3. Dùng **user Bind** với DN vừa tìm và password do người dùng nhập.
-4. Nếu Bind thành công, tạo Authentication principal.
-5. Nếu cần role/authority, thực hiện group lookup theo policy và ACL phù hợp.
-6. Áp authorization của ứng dụng trước khi cho truy cập API/tài nguyên.
+1. Receive username and password from the login request.
+2. Use a least-privilege **service Bind** to find the DN corresponding to the username.
+3. Perform a **user Bind** using the resolved DN and the user-supplied password.
+4. If the Bind succeeds, construct an Authentication principal.
+5. If roles/authorities are needed, perform a group lookup per policy and appropriate ACLs.
+6. Enforce application authorization before granting API/resource access.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant U as Người dùng
+    participant U as User
     participant APP as Spring application
     participant LDAP as LDAP directory
     U->>APP: Username + password
-    APP->>LDAP: Search DN bằng service Bind
-    LDAP-->>APP: DN của user (nếu tìm thấy và được phép đọc)
-    APP->>LDAP: Bind bằng DN user + password user
+    APP->>LDAP: Search DN using service Bind
+    LDAP-->>APP: User DN (if found and readable)
+    APP->>LDAP: Bind using user DN + user password
     LDAP-->>APP: Bind success/failure
-    alt Bind thành công
-        APP->>LDAP: Group Search theo policy (nếu cần)
-        LDAP-->>APP: Group data trong phạm vi ACL
+    alt Bind succeeds
+        APP->>LDAP: Group Search per policy (if needed)
+        LDAP-->>APP: Group data within ACL scope
         APP-->>U: Authentication result
-    else Bind thất bại
-        APP-->>U: Thông báo xác thực an toàn
+    else Bind fails
+        APP-->>U: Safe authentication failure message
     end
 ```
 
-Trong sequence này, service Bind và user Bind là **hai lần sử dụng danh tính khác nhau**. Search trước Bind user không xác thực người dùng; nó chỉ tìm DN để biết phải Bind bằng tên nào.
+In this sequence, service Bind and user Bind are **two different uses of identity**. Searching before user Bind does not authenticate the user; it merely discovers which DN to bind with.
 
-## 2. Service Bind là gì?
+## 2. What is a Service Bind?
 
-Service Bind là kết nối mà ứng dụng dùng một **service account** để thực hiện những tác vụ kỹ thuật như:
+A Service Bind is a connection in which the application uses a **service account** to perform technical tasks such as:
 
-- Tìm user theo `uid`, email hoặc mã nhân viên.
-- Đọc các thuộc tính được phép để dựng hồ sơ.
-- Tìm DN của group hoặc thành viên nhóm.
-- Đọc schema/metadata cần thiết trong phạm vi được cấp.
-- Thực hiện một số thao tác ghi nếu service account được cấp quyền cụ thể.
+- Searching for users by `uid`, email, or employee ID.
+- Reading permitted attributes to build profiles.
+- Searching for group DNs or group members.
+- Reading necessary schema/metadata within granted bounds.
+- Performing certain writes if the service account holds explicit permissions.
 
-Ví dụ một service account:
+Example service account:
 
 ```text
 uid=app-reader,ou=services,dc=example,dc=org
 ```
 
-Nó có thể được cấp quyền Search trong `ou=people` và đọc một tập thuộc tính:
+It might be granted Search permission in `ou=people` and read access to a specific set of attributes:
 
 ```text
 Allowed:
@@ -91,90 +91,90 @@ Not allowed:
     modify group membership
 ```
 
-Đây là **mô tả policy**, không phải cú pháp ACL dùng chung cho mọi server. ACL thực tế của OpenLDAP, Active Directory và các sản phẩm khác có cấu hình riêng.
+This is a **policy description**, not universal ACL syntax across all servers. Actual ACLs in OpenLDAP, Active Directory, and other products have product-specific configurations.
 
-### 2.1. Service Bind không xác thực mật khẩu người dùng
+### 2.1. A Service Bind does not verify a user's password
 
-Giả sử:
+Suppose:
 
 ```text
 Service account:
     uid=app-reader,...
-    password = secret của ứng dụng
+    password = application secret
 
-Người dùng Lan:
+User Lan:
     uid=lan,ou=people,...
-    password = secret Lan nhập
+    password = secret entered by Lan
 ```
 
-Nếu service account Bind thành công rồi Search ra entry Lan, ứng dụng mới biết:
+If the service account binds successfully and searches for Lan's entry, the application learns only that:
 
-- Entry Lan tồn tại trong phạm vi Search được phép.
-- Ứng dụng đọc được các thuộc tính được ACL cho phép.
-- DN của entry là DN mà Search trả về.
+- Lan's entry exists within the permitted Search scope.
+- The application can read the attributes permitted by ACLs.
+- The entry's DN is the DN returned by Search.
 
-Ứng dụng **chưa biết** password Lan đúng hay sai. Service account có password riêng; không được dùng kết quả Bind của nó làm bằng chứng xác thực cho người dùng cuối.
+The application **still does not know** whether Lan's password is right or wrong. The service account has its own password; never use its Bind outcome as proof of end-user authentication.
 
-### 2.2. Service account nên có quyền tối thiểu
+### 2.2. Service accounts should follow least privilege
 
-Một tài khoản đọc directory chỉ cần các quyền đúng với chức năng:
+A directory-reading account needs only permissions matching its role:
 
-| Use case | Quyền có thể cần |
+| Use case | Permissions potentially needed |
 | --- | --- |
-| Tìm user theo UID | Search trên base OU được phép và đọc attribute dùng để tìm |
-| Dựng profile | Read các attribute như `uid`, `cn`, `mail` |
-| Tìm group | Search/read các attribute group được policy cho phép |
-| Đổi email | Modify `mail` trên nhánh entry được quản lý |
-| Reset password | Quyền quản trị password riêng, được phê duyệt |
-| Xóa user | Quyền Delete rất nhạy cảm, tách khỏi account đọc thông thường |
+| Find user by UID | Search on permitted base OU and read the lookup attribute |
+| Build profile | Read attributes such as `uid`, `cn`, `mail` |
+| Find groups | Search/read group attributes allowed by policy |
+| Change email | Modify `mail` on the managed entry branch |
+| Reset password | Dedicated, approved password-administration privilege |
+| Delete user | Highly sensitive Delete permission, separated from normal reader accounts |
 
-Không dùng một Bind account có quyền directory administrator cho mọi luồng chỉ để tránh lỗi ACL. Quyền quá rộng làm tăng tác động nếu filter bị injection, ứng dụng bị xâm nhập hoặc credential bị lộ.
+Never give one Bind account directory administrator rights across all flows merely to avoid ACL errors. Over-broad permissions amplify the blast radius of filter injection, app compromise, or credential leaks.
 
-## 3. User Bind là gì?
+## 3. What is a User Bind?
 
-User Bind là thao tác LDAP Bind bằng **danh tính của chính người dùng** và credential người đó cung cấp. Với simple Bind:
+A User Bind is an LDAP Bind operation using **the user's own identity** and the credentials they provide. With simple Bind:
 
 ```text
 Bind DN:      uid=lan,ou=people,dc=example,dc=org
-Credentials:  password Lan vừa nhập
+Credentials:  password Lan just entered
 ```
 
-Nếu directory chấp nhận Bind, client nhận Bind success. Đây là bằng chứng xác thực theo cơ chế directory tại thời điểm đó.
+If the directory accepts the Bind, the client receives a Bind success. That constitutes authentication proof under the directory's mechanism at that moment.
 
-### 3.1. User Bind không cần đọc userPassword
+### 3.1. User Bind does not require reading userPassword
 
-Một hiểu nhầm nguy hiểm:
+A dangerous anti-pattern:
 
 ```text
 Search userPassword
-    -> lấy password hash
-    -> tự so sánh password người dùng gửi
+    -> retrieve password hash
+    -> compare against user-supplied password manually
 ```
 
-Không thiết kế xác thực theo cách này:
+Never design authentication this way:
 
-- `userPassword` có thể không được phép đọc bởi service account.
-- Giá trị có thể là hash theo scheme của server, salt, format hoặc cơ chế xác thực khác.
-- Một số directory dùng cơ chế lưu trữ/ủy quyền xác thực không thể tái tạo bằng phép so sánh chuỗi.
-- Đọc password hash mở rộng phạm vi rò rỉ credential.
-- Việc tự so sánh có thể bỏ qua password policy, account lockout, expiry và cơ chế audit của server.
+- `userPassword` may not even be readable by the service account.
+- The value may be hashed with server-specific schemes, salts, formats, or backed by another auth mechanism.
+- Some directories delegate or store credentials in ways impossible to replicate via string comparison.
+- Reading password hashes widens the exposure surface for credential leaks.
+- Manual comparison bypasses server password policies, account lockouts, expiration, and auditing.
 
-**Hãy để directory xác minh credential bằng Bind.** Không cần đọc password hash để chứng minh người dùng biết password.
+**Let the directory verify credentials via Bind.** There is no need to read password hashes to prove a user knows their password.
 
-### 3.2. Compare operation cũng không phải cách thay thế Bind
+### 3.2. The Compare operation is not a substitute for Bind either
 
-LDAP có Compare operation để kiểm tra một assertion có khớp attribute của entry hay không. Nhưng dùng `Compare(userPassword, suppliedPassword)` không phải cách xác thực password phổ quát:
+LDAP has a Compare operation to test whether an assertion matches an entry's attribute. However, using `Compare(userPassword, suppliedPassword)` is not a universal password-authentication approach:
 
-- ACL và schema có thể chặn Compare.
-- Password có thể được lưu dạng hash, không phải plaintext.
-- Matching rule của attribute không nhất thiết xác minh password theo password scheme.
-- Compare không tự áp dụng đầy đủ semantics Bind/password policy.
+- ACLs and schemas can block Compare.
+- Passwords may be stored hashed rather than plaintext.
+- The attribute's matching rule does not necessarily validate passwords under the active password scheme.
+- Compare does not automatically enforce full Bind semantics and password policies.
 
-Không thay Bind bằng Search hoặc Compare trên `userPassword`.
+Never replace Bind with Search or Compare on `userPassword`.
 
-## 4. Vì sao cần resolve username thành DN trước khi Bind?
+## 4. Why resolve a username to a DN before binding?
 
-Người dùng thường nhập `lan` hoặc email, trong khi LDAP Bind cần principal phù hợp với cấu hình directory, thường là DN:
+Users typically enter `lan` or an email, whereas LDAP Bind requires a principal matching directory configuration, usually a DN:
 
 ```text
 Input username:
@@ -184,15 +184,15 @@ LDAP user entry DN:
     uid=lan,ou=people,dc=example,dc=org
 ```
 
-Một số directory hỗ trợ Bind bằng UPN hoặc principal format khác, nhưng không được mặc định mọi LDAP server đều chấp nhận cùng định dạng. Một mô hình phổ biến là:
+Some directories accept a UPN or other principal format for Bind, yet you must not assume every LDAP server accepts the same format. A common pattern is:
 
-1. Search theo username bằng service Bind.
-2. Lấy DN của entry duy nhất.
-3. Bind bằng DN và password người dùng.
+1. Search by username using a service Bind.
+2. Retrieve the single matching entry's DN.
+3. Bind with that DN and the user's password.
 
-### 4.1. Search DN bằng filter an toàn
+### 4.1. Searching for a DN with a safe filter
 
-Ví dụ filter:
+Example filter:
 
 ```text
 (&(objectClass=inetOrgPerson)(uid=lan))
@@ -204,23 +204,23 @@ Base:
 ou=people,dc=example,dc=org
 ```
 
-Search cần được giới hạn:
+The search should be constrained:
 
-- Base DN cố định theo ứng dụng.
-- Scope phù hợp, ví dụ SUBTREE trong nhánh people.
-- Filter chỉ tìm đúng objectClass và attribute đăng nhập.
-- Assertion value được escape theo RFC 4515 qua builder/parameterized API.
-- Projection chỉ trả DN và thuộc tính cần thiết.
-- Có giới hạn thời gian/số kết quả.
+- Application-fixed base DN.
+- Appropriate scope, such as SUBTREE under the `people` branch.
+- Filter targeting only the intended objectClass and login attribute.
+- Assertion values escaped per RFC 4515 via a builder/parameterized API.
+- Projection returning only the DN and needed attributes.
+- Time and count limits enforced.
 
-Không ghép trực tiếp username vào filter:
+Never concatenate raw usernames into filters:
 
 ```java
-// Không an toàn
+// Unsafe
 String filter = "(&(objectClass=inetOrgPerson)(uid=" + username + "))";
 ```
 
-Thay vào đó, dùng Spring LDAP:
+Instead, use Spring LDAP:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -236,22 +236,22 @@ LdapQuery query = LdapQueryBuilder.query()
     .and("uid").is(username);
 ```
 
-Builder giúp giá trị `username` được xử lý như assertion value thay vì cú pháp filter. Tên attribute và objectClass vẫn do ứng dụng kiểm soát; không để caller tự gửi raw filter hoặc base DN.
+The builder treats `username` as an assertion value rather than filter syntax. Attribute names and objectClasses remain controlled by the application; never let callers submit raw filters or arbitrary base DNs.
 
-### 4.2. Zero, one hay nhiều kết quả?
+### 4.2. Zero, one, or multiple results?
 
-| Kết quả Search | Ý nghĩa | Hành động |
+| Search result | Meaning | Action |
 | --- | --- | --- |
-| 0 entry | Không tìm thấy trong phạm vi/ACL Search | Từ chối đăng nhập theo thông báo chung |
-| 1 entry | Có một DN ứng viên | Có thể tiếp tục user Bind |
-| Nhiều hơn 1 entry | Username không duy nhất trong phạm vi | Fail closed, sửa dữ liệu/namespace |
-| Search lỗi/partial/timeout | Không xác minh được DN | Báo dependency/authentication failure nội bộ; không coi như user không tồn tại |
+| 0 entries | Not found within current Search scope/ACLs | Reject login with a generic message |
+| 1 entry | Single candidate DN found | Proceed to user Bind |
+| More than 1 entry | Username is not unique in scope | Fail closed; fix data/namespace |
+| Search error/partial/timeout | Could not verify DN | Report internal dependency/authentication failure; do not treat as nonexistent user |
 
-Không lấy entry đầu tiên khi Search trả nhiều kết quả. Điều đó có thể xác thực nhầm account hoặc tạo hành vi không xác định giữa các lần Search.
+Never pick the first entry when Search returns multiple results. Doing so can authenticate the wrong account or introduce nondeterminism between searches.
 
-### 4.3. DN được Search trả về phải đúng dạng cho Bind
+### 4.3. The DN returned by Search must be in the right form for Bind
 
-Một số API Spring LDAP làm việc với DN tương đối theo `ContextSource.base`; Bind cần principal phù hợp với directory. Hãy xác minh DN trả về là full DN hay relative DN trước khi dùng:
+Some Spring LDAP APIs operate on DNs relative to `ContextSource.base`, while Bind needs a principal accepted by the directory. Verify whether the returned DN is a full DN or relative DN before using it:
 
 ```text
 ContextSource base:
@@ -264,15 +264,15 @@ Full DN:
     uid=lan,ou=people,dc=example,dc=org
 ```
 
-Không ghép suffix bằng `String + "," + base` nếu DN có ký tự đặc biệt hoặc API đã áp dụng base context. Dùng `Name`/`LdapName` và cơ chế build/compose DN đúng contract.
+Do not concatenate suffixes with `String + "," + base` when DNs may contain special characters or APIs already apply the base context. Use `Name`/`LdapName` and DN-building/composition mechanisms that match the API contract.
 
-## 5. Đọc dữ liệu bằng Spring LDAP LdapTemplate
+## 5. Reading data with Spring LDAP LdapTemplate
 
-Spring LDAP `LdapTemplate` cung cấp API Search/Lookup/Modify. Khi `ContextSource` được cấu hình service credentials, các thao tác đọc qua template thường dùng **service Bind** đã cấu hình.
+Spring LDAP `LdapTemplate` provides Search/Lookup/Modify APIs. When `ContextSource` is configured with service credentials, reads through the template normally use the configured **service Bind**.
 
-### 5.1. Cấu hình service Bind
+### 5.1. Configuring a service Bind
 
-Ví dụ Spring Boot:
+Spring Boot example:
 
 ```yaml
 spring:
@@ -283,11 +283,11 @@ spring:
     password: ${LDAP_SERVICE_BIND_PASSWORD}
 ```
 
-Các giá trị này là cấu hình kết nối minh họa. Password cần đến từ secret manager hoặc nguồn cấu hình an toàn; không commit secret thật vào repository.
+These values are illustrative connection settings. Passwords must come from a secret manager or secure configuration source; never commit real secrets to a repository.
 
-### 5.2. Search profile bằng LdapTemplate
+### 5.2. Searching profiles with LdapTemplate
 
-Ví dụ một reader:
+Example reader:
 
 ```java
 import java.util.List;
@@ -340,11 +340,11 @@ public final class PersonDirectoryReader {
 }
 ```
 
-Reader trên chỉ đọc `uid`, `cn` và `mail`. Nó không xác thực password người dùng. Search thành công bằng service Bind chỉ chứng minh service account được phép thực hiện truy vấn và đọc những field này.
+The reader above reads only `uid`, `cn`, and `mail`. It does not verify user passwords. A successful Search using the service Bind proves only that the service account is permitted to execute the query and read those fields.
 
-### 5.3. Spring Data LDAP repository cũng là lớp truy cập dữ liệu
+### 5.3. Spring Data LDAP repositories are also a data-access layer
 
-Ví dụ entity:
+Example entity:
 
 ```java
 import javax.naming.Name;
@@ -386,13 +386,13 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-`PersonRepository` giúp tìm và thao tác entry. Nó không tự xác minh password của người dùng cuối chỉ vì `findByUid` trả một entity. Cũng không được đọc field `userPassword` rồi coi repository là authentication provider.
+`PersonRepository` locates and manipulates entries. It does not verify an end user's password just because `findByUid` returns an entity. Nor should you read a `userPassword` field and treat the repository as an authentication provider.
 
-## 6. Xác thực người dùng bằng Bind
+## 6. Authenticating users with Bind
 
-Sau khi có DN đầy đủ, ứng dụng cần tạo Bind bằng **credential người dùng cung cấp**. Trong Spring LDAP, `ContextSource` có API lấy context theo principal/credentials. Một context được tạo thành công bằng user DN/password là kết quả của Bind thành công.
+Once you have the full DN, the application needs to bind using **the user-supplied credentials**. In Spring LDAP, `ContextSource` provides an API to obtain a context for a principal/credentials pair. Successfully obtaining a context with a user's DN/password reflects a successful Bind.
 
-### 6.1. Ví dụ Bind bằng ContextSource
+### 6.1. Bind example using ContextSource
 
 ```java
 import javax.naming.directory.DirContext;
@@ -410,7 +410,7 @@ public final class UserBindVerifier {
         DirContext userContext = null;
         try {
             userContext = contextSource.getContext(fullUserDn, password);
-            return true; // Context được tạo: Bind thành công.
+            return true; // Context created: Bind succeeded.
         } catch (org.springframework.ldap.AuthenticationException ex) {
             return false;
         } finally {
@@ -420,38 +420,38 @@ public final class UserBindVerifier {
 }
 ```
 
-Đây là ví dụ tối giản về **user Bind**; cần bổ sung phân loại lỗi vận hành và chính sách response phù hợp. Một số lỗi directory/TLS/transport có thể được wrap dưới exception khác; không bắt mọi exception rồi trả `false` như thể password chắc chắn sai. Cần phân biệt authentication rejection với dependency failure.
+This is a minimal **user Bind** example; add operational error classification and an appropriate response policy. Some directory/TLS/transport errors may be wrapped in other exceptions; do not catch every exception and return `false` as if the password were definitely wrong. Distinguish authentication rejection from dependency failure.
 
-Các điểm quan trọng:
+Key points:
 
-- `fullUserDn` phải là DN đúng của entry; không truyền username chưa resolve nếu server yêu cầu DN.
-- `password` là password người dùng nhập, chỉ tồn tại trong phạm vi cần thiết của lần Bind.
-- `ContextSource` phải cấu hình TLS và trust validation.
-- Context user-bound phải được đóng sau khi hoàn tất; không chia sẻ context đó giữa request/user khác.
-- Không log `fullUserDn` cùng password hoặc raw exception chứa thông tin nhạy cảm.
-- Kiểm tra cách ContextSource/pooling đang cấu hình; không để context đã xác thực bằng một user bị tái sử dụng như danh tính của user khác.
+- `fullUserDn` must be the entry's true DN; do not pass an unresolved username if the server expects a DN.
+- `password` is the user-entered password, kept in scope only for the duration of the Bind.
+- `ContextSource` must configure TLS and trust validation.
+- The user-bound context must be closed afterward; never share it across requests or other users.
+- Never log `fullUserDn` alongside passwords or raw exceptions containing sensitive details.
+- Check how `ContextSource`/pooling is configured; ensure a context authenticated as one user can never be reused under another user's identity.
 
-### 6.2. Không nhầm ContextSource default credentials với user credentials
+### 6.2. Do not confuse ContextSource default credentials with user credentials
 
-Nếu `ContextSource` được cấu hình:
+If `ContextSource` is configured with:
 
 ```yaml
 username: uid=app-reader,ou=services,dc=example,dc=org
 password: ${LDAP_SERVICE_BIND_PASSWORD}
 ```
 
-thì các thao tác `LdapTemplate` thông thường dùng service account đó. Để xác thực người dùng, phải gọi API user Bind với **principal và credential của user**, hoặc dùng Spring Security LDAP authenticator thực hiện Bind tương ứng. Chỉ Search user bằng service account rồi trả thành công là lỗi xác thực.
+then normal `LdapTemplate` operations use that service account. To authenticate a user, call the user Bind API with **the user's principal and credentials**, or use a Spring Security LDAP authenticator that executes the corresponding Bind. Simply searching for the user with the service account and returning success is an authentication flaw.
 
 ## 7. Spring Security LDAP: BindAuthenticator
 
-Spring Security LDAP cung cấp luồng xác thực dựa trên Bind. Mô hình thường gồm:
+Spring Security LDAP provides a Bind-based authentication flow. The typical model consists of:
 
-1. Resolve user DN bằng username (thông qua user search hoặc DN pattern).
-2. Bind bằng DN của user và password được cung cấp.
-3. Nếu Bind thành công, tạo authentication principal.
-4. Nếu cần, đọc group/authorities theo cấu hình riêng.
+1. Resolve the user DN from the username (via user search or DN pattern).
+2. Bind with the user's DN and supplied password.
+3. If the Bind succeeds, construct an authentication principal.
+4. If needed, load groups/authorities via a separate configuration.
 
-Một cấu hình khái niệm:
+Conceptual configuration:
 
 ```java
 import org.springframework.ldap.core.support.BaseLdapPathContextSource;
@@ -475,58 +475,58 @@ public BindAuthenticator createAuthenticator(
 }
 ```
 
-Đây là mảnh cấu hình cho luồng **username → user search → Bind**; các import/API chi tiết có thể khác theo phiên bản Spring Security LDAP. Cấu hình thực tế còn cần AuthenticationManager/provider, TLS, exception translation và authorization. Filter `(uid={0})` phải được xử lý theo cơ chế parameterization/escaping của user search; không tự thay placeholder bằng nối chuỗi.
+This is a configuration fragment for the **username → user search → Bind** flow; exact imports/APIs may vary by Spring Security LDAP version. Real configurations also require an `AuthenticationManager`/provider, TLS, exception translation, and authorization. The filter `(uid={0})` must rely on user search's parameterization/escaping; never substitute placeholders by string concatenation.
 
-### 7.1. DN pattern và user search
+### 7.1. DN pattern vs. user search
 
-Có hai cách phổ biến:
+Two common approaches:
 
-| Cách | Ví dụ | Khi nào phù hợp? |
+| Approach | Example | When appropriate? |
 | --- | --- | --- |
-| **DN pattern** | `uid={0},ou=people,dc=example,dc=org` | DN luôn theo một cấu trúc cố định và username được kiểm soát |
-| **User search** | Base `ou=people`, filter `(uid={0})` | DN có thể thay đổi hoặc cần tìm theo attribute |
+| **DN pattern** | `uid={0},ou=people,dc=example,dc=org` | DNs always follow one fixed structure and usernames are strictly controlled |
+| **User search** | Base `ou=people`, filter `(uid={0})` | DNs vary or lookup must match an attribute |
 
-DN pattern đơn giản nhưng dễ sai nếu:
+DN patterns are simple yet brittle when:
 
-- User nằm ở nhiều OU.
-- RDN dùng `cn` thay vì `uid`.
-- Username có ký tự cần escape theo RFC 4514.
-- Directory có nhiều naming context/tenant.
+- Users reside in multiple OUs.
+- RDNs use `cn` instead of `uid`.
+- Usernames contain characters needing RFC 4514 escaping.
+- The directory has multiple naming contexts/tenants.
 
-User search linh hoạt hơn nhưng phải xử lý filter injection, base/scope, duplicate result và quyền Search. Chọn cách phù hợp với schema/topology thật.
+User search is more flexible, though you must handle filter injection, base/scope, duplicate matches, and Search permissions. Pick the approach that matches your real schema and topology.
 
-### 7.2. Bind authentication khác password comparison
+### 7.2. Bind authentication differs from password comparison
 
-BindAuthenticator không cần đọc `userPassword`. Nó yêu cầu directory xác minh credential. Điều này giúp directory áp dụng password policy và các trạng thái như lockout/expiry theo khả năng server.
+`BindAuthenticator` does not need to read `userPassword`. It delegates credential verification to the directory. This lets the directory enforce password policies and statuses like lockout/expiration per server capabilities.
 
-Nếu Bind thất bại, LDAP code `49 invalidCredentials` có thể không phân biệt sai password, account locked hoặc expired. Không giả định mọi provider tự chuyển được các trạng thái chi tiết thành exception Spring Security chuyên biệt; cần adapter theo server nếu use case đòi hỏi.
+If Bind fails, LDAP code `49 invalidCredentials` may not distinguish wrong password, locked account, or expired account. Do not assume every provider automatically translates detailed states into specialized Spring Security exceptions; build server-specific adapters if your use case requires them.
 
-## 8. Sau khi xác thực: authorization là bước riêng
+## 8. After authentication: authorization is a separate step
 
-Bind thành công không đồng nghĩa người dùng được phép làm mọi việc. Ví dụ:
+A successful Bind does not mean the user is allowed to do everything. For example:
 
 ```text
-Lan Bind thành công
+Lan Bind succeeds
     -> authentication principal = Lan
-    -> group lookup cho Lan
-    -> map group allowlist thành authorities
-    -> kiểm tra quyền đọc báo cáo
+    -> group lookup for Lan
+    -> map allowlisted groups to authorities
+    -> check report-read permission
 ```
 
-Những kiểm tra khác nhau:
+Distinct checks:
 
-| Kiểm tra | Ví dụ | Câu hỏi |
+| Check | Example | Question |
 | --- | --- | --- |
-| Authentication | User Bind | Credential có được directory chấp nhận? |
-| LDAP ACL | Search `mail` | Danh tính đang dùng có được đọc field này? |
-| Group membership | `member`/`memberOf` | User thuộc group nào theo schema/server? |
-| Application authorization | Spring Security authority/policy | User có được gọi API hoặc truy cập tài nguyên này? |
+| Authentication | User Bind | Are the credentials accepted by the directory? |
+| LDAP ACL | Search `mail` | May the active identity read this field? |
+| Group membership | `member`/`memberOf` | Which groups does the user belong to per schema/server? |
+| Application authorization | Spring Security authority/policy | May the user call this API or access this resource? |
 
-Một user có thể Bind thành công nhưng bị ACL từ chối khi đọc một attribute. Một service account có thể Search thành công nhưng không được Modify. Một người có thể thuộc group `app-readers` nhưng không có quyền đọc tài liệu thuộc tenant khác.
+A user can Bind successfully yet be denied by ACLs when reading an attribute. A service account can Search successfully yet be denied Modify. A person can belong to `app-readers` yet lack permission to read documents in another tenant.
 
-### 8.1. Group lookup thường dùng service Bind
+### 8.1. Group lookup commonly uses the service Bind
 
-Sau user Bind thành công, ứng dụng có thể dùng service account đọc group data:
+After a successful user Bind, the application can use the service account to read group data:
 
 ```text
 User Bind success
@@ -535,114 +535,114 @@ User Bind success
     -> map approved group IDs to application authorities
 ```
 
-Không nhất thiết phải dùng user-bound context để Search group. Chọn danh tính đọc group theo ACL và policy. Nếu group lookup thất bại, không âm thầm gán role mặc định hoặc coi như không có group nếu ứng dụng cần kết quả đầy đủ.
+You do not necessarily need the user-bound context to Search groups. Choose the group-reading identity according to ACLs and policy. If group lookup fails, never silently assign default roles or assume no groups exist when the application requires complete results.
 
-### 8.2. Không biến tên group thành quyền một cách tùy tiện
+### 8.2. Do not turn group names into permissions arbitrarily
 
-Không cấp `ROLE_ADMIN` chỉ vì:
+Never grant `ROLE_ADMIN` merely because:
 
-- `cn` của group chứa chữ `admin`.
-- User có một giá trị `memberOf` chưa xác minh.
-- Service account đọc được một group entry.
+- A group's `cn` contains the word `admin`.
+- The user carries an unverified `memberOf` value.
+- The service account was able to read a group entry.
 
-Dùng allowlist định danh group đã phê duyệt (DN hoặc ID ổn định có namespace), xác định direct/transitive membership và mapping sang authority. Authorization còn có thể phụ thuộc tenant, resource, account state và policy version.
+Use an allowlist of approved group identifiers (DNs or namespaced stable IDs), clarify direct vs. transitive membership, and map them to authorities. Authorization may also depend on tenant, resource, account state, and policy version.
 
-## 9. Anonymous Bind và quyền đọc ẩn danh
+## 9. Anonymous Bind and anonymous read access
 
-LDAP server có thể cho phép anonymous Bind hoặc anonymous read theo cấu hình. Điều này không có nghĩa ứng dụng nên dùng anonymous Bind làm cơ chế xác thực người dùng.
+An LDAP server may permit anonymous Bind or anonymous reads by configuration. That does not mean the application should use anonymous Bind as a user-authentication mechanism.
 
-| Tình huống | Ý nghĩa |
+| Scenario | Meaning |
 | --- | --- |
-| Anonymous Bind được chấp nhận | Client kết nối mà không cung cấp danh tính xác thực |
-| Anonymous Search được phép | Client có thể đọc một tập dữ liệu công khai theo ACL |
-| User Bind thành công | Directory chấp nhận credential của user |
-| Service Bind thành công | Directory chấp nhận credential service account |
+| Anonymous Bind accepted | Client connected without providing an authenticated identity |
+| Anonymous Search permitted | Client can read a public dataset per ACLs |
+| User Bind succeeded | Directory accepted the user's credentials |
+| Service Bind succeeded | Directory accepted the service account's credentials |
 
-Một Search anonymous trả về entry công khai không chứng minh username/password của người dùng đúng. Ngược lại, server có thể cho phép anonymous đọc Root DSE nhưng vẫn yêu cầu Bind cho dữ liệu nhân viên.
+An anonymous Search returning a public entry does not prove a user's username/password are valid. Conversely, a server may allow anonymous reads of the Root DSE while requiring Bind for employee data.
 
-Trong môi trường ứng dụng, thường nên:
+In application environments, you should typically:
 
-- Tắt anonymous access cho dữ liệu nhạy cảm nếu policy yêu cầu.
-- Chỉ công bố Root DSE/metadata tối thiểu cần thiết.
-- Không dùng anonymous Bind để kiểm tra sự tồn tại của user.
-- Không cho anonymous account thực hiện Modify.
-- Test ACL anonymous riêng với service/user Bind.
+- Disable anonymous access to sensitive data if policy requires.
+- Expose only minimal necessary Root DSE/metadata.
+- Never use anonymous Bind to probe whether users exist.
+- Never allow anonymous accounts to perform Modify operations.
+- Test anonymous ACLs separately from service/user Binds.
 
-## 10. Connection identity, context lifecycle và pooling
+## 10. Connection identity, context lifecycle, and pooling
 
-LDAP connection có trạng thái xác thực. Một context đã Bind bằng service account khác với context đã Bind bằng user Lan.
+LDAP connections carry authentication state. A context bound as a service account differs from a context bound as user Lan.
 
 ```text
 Context A:
     Bind identity = uid=app-reader,...
-    dùng cho Search profile/group theo ACL service
+    used to Search profiles/groups per service ACLs
 
 Context B:
     Bind identity = uid=lan,...
-    dùng để xác minh password Lan
+    used to verify Lan's password
 ```
 
-Không dùng chung một context mutable giữa nhiều request hoặc thay principal/credential trên context đang được request khác sử dụng. Đóng context đúng vòng đời sau operation.
+Never share a mutable context across concurrent requests or swap principals/credentials on a context currently used by another request. Close contexts properly after each operation.
 
-### 10.1. Pooling cần xét danh tính Bind
+### 10.1. Pooling must account for Bind identity
 
-Connection pooling có thể cải thiện hiệu năng, đặc biệt cho service Bind. Nhưng user Bind có nhiều principal và credential khác nhau:
+Connection pooling can improve performance, especially for service Binds. User Binds, however, involve many different principals and credentials:
 
-- Pool phải bảo đảm connection trả về được xác thực/định danh đúng.
-- Không để context user-bound được mượn lại bởi một user khác.
-- Không giả định mọi pool key hoặc provider có cùng semantics.
-- Xem xét việc pooling user-authenticated connections có phù hợp policy và thư viện hay không.
-- Test đổi danh tính trên connection, connection validation, credential rotation và lỗi khi trả pool.
+- The pool must guarantee any returned connection is authenticated/identified properly.
+- Never allow a user-bound context to be borrowed by another user.
+- Do not assume all pool keys or providers share identical semantics.
+- Evaluate whether pooling user-authenticated connections complies with your policy and library behavior.
+- Test identity switching on connections, connection validation, credential rotation, and pool-return errors.
 
-Một cấu hình phổ biến là pool connection cho service account đọc directory, trong khi luồng user Bind được quản lý riêng theo semantics của authenticator/provider. Đây là lựa chọn thiết kế cần xác minh với implementation cụ thể, không phải quy tắc bắt buộc cho mọi thư viện.
+A common pattern is pooling connections for the service account reading the directory while managing user Binds separately per authenticator/provider semantics. This is a design choice to verify against your specific implementation, not a universal mandate for every library.
 
-### 10.2. Đừng giữ context user-bound như session dài hạn
+### 10.2. Do not hold a user-bound context as a long-lived session
 
-Bind success xác minh credential tại một thời điểm. Giữ kết nối user-bound lâu dài không tự bảo đảm account vẫn enabled hoặc password chưa bị reset/thu hồi. Ứng dụng vẫn cần session/token expiry, revocation và policy revalidation phù hợp.
+Bind success validates credentials at a point in time. Keeping a user-bound connection open long-term does not guarantee the account remains enabled or the password has not been reset/revoked. Applications still require proper session/token expiration, revocation, and policy revalidation.
 
-## 11. TLS và bảo vệ credential
+## 11. TLS and credential protection
 
-Simple Bind gửi password trong payload LDAP. Vì vậy, cả service Bind lẫn user Bind đều phải đi qua kết nối đã bảo vệ:
+Simple Bind transmits passwords inside the LDAP payload. Therefore, both service Binds and user Binds must travel over a protected connection:
 
-- Dùng **LDAPS** hoặc **StartTLS** theo cấu hình được hỗ trợ.
-- Xác minh certificate chain và hostname.
-- Không dùng trust-all SSL socket factory.
-- Nếu StartTLS thất bại, dừng xác thực; không fallback sang simple Bind plaintext.
-- Không truyền password trong URL/query string hoặc log.
-- Không lưu password người dùng trong cache.
-- Secret của service account phải được quản lý/rotation riêng.
+- Use **LDAPS** or **StartTLS** as supported by configuration.
+- Verify the certificate chain and hostname.
+- Never use a trust-all SSL socket factory.
+- If StartTLS fails, abort authentication; never fall back to plaintext simple Bind.
+- Never pass passwords in URLs/query strings or logs.
+- Never cache user passwords.
+- Service account secrets must be managed and rotated independently.
 
-Một số mã lỗi có thể liên quan đến mức bảo vệ:
+Several error codes relate to protection levels:
 
-| Mã LDAP | Tên | Ý nghĩa |
+| LDAP code | Name | Meaning |
 | ---: | --- | --- |
-| 8 | `strongerAuthRequired` | Server yêu cầu cơ chế/mức xác thực mạnh hơn |
-| 13 | `confidentialityRequired` | Operation yêu cầu bảo vệ tính bí mật |
-| 49 | `invalidCredentials` | Credential Bind không được chấp nhận |
-| 50 | `insufficientAccessRights` | Không đủ quyền cho operation |
+| 8 | `strongerAuthRequired` | Server requires a stronger authentication mechanism or level |
+| 13 | `confidentialityRequired` | Operation requires confidentiality protection |
+| 49 | `invalidCredentials` | Bind credentials rejected |
+| 50 | `insufficientAccessRights` | Insufficient permissions for the operation |
 
-TLS handshake failure có thể xảy ra trước khi LDAP Bind được gửi; khi đó không nhất thiết có LDAP result code. Không báo “sai password” khi thực tế certificate/hostname/truststore bị lỗi.
+A TLS handshake failure can occur before any LDAP Bind is sent; in that case there may be no LDAP result code. Never report "wrong password" when the actual issue is a certificate, hostname, or truststore failure.
 
-## 12. Phân biệt lỗi đọc dữ liệu với lỗi xác thực
+## 12. Distinguishing data-read errors from authentication errors
 
-| Hiện tượng | Luồng | Ý nghĩa có thể có | Hành động |
+| Symptom | Flow | Possible meaning | Action |
 | --- | --- | --- | --- |
-| Search trả 0 entry | Service Search | Không có entry trong base/scope/ACL hiện tại | Kiểm tra username/base và phản hồi chung |
-| Search trả nhiều entry | Service Search | Username không duy nhất hoặc scope quá rộng | Fail closed, sửa namespace |
-| Search code 32 | Service Search | Base/DN không tồn tại hoặc không thấy được | Kiểm tra cấu hình base |
-| Search code 50 | Service Search | Service Bind thiếu quyền đọc/Search | Sửa ACL tối thiểu |
-| User Bind code 49 | User Bind | Credential không được chấp nhận; có thể nhiều trạng thái policy | Không suy đoán nếu thiếu diagnostic |
-| Service Bind code 49 | Service Bind | Secret service account sai/expired/locked hoặc principal sai | Xử lý dependency credential |
-| Code 8/13 | Bind/operation | Yêu cầu bảo vệ/xác thực mạnh hơn | Kiểm tra TLS và auth mechanism |
-| Code 51/52 | Directory dependency | Busy/unavailable | Retry hữu hạn theo policy hoặc báo dependency |
-| TLS exception | Kết nối | Certificate, hostname, protocol hoặc truststore | Sửa TLS; không downgrade |
-| Timeout | Search/Bind | Không nhận kết quả đúng hạn | Phân loại dependency failure, không biến thành NotFound/BadCredentials giả |
+| Search returns 0 entries | Service Search | No matching entry in current base/scope/ACLs | Check username/base and return a generic response |
+| Search returns multiple entries | Service Search | Username not unique or scope too broad | Fail closed, fix namespace |
+| Search code 32 | Service Search | Base/DN missing or invisible | Check base configuration |
+| Search code 50 | Service Search | Service Bind lacks read/Search permission | Fix minimal ACLs |
+| User Bind code 49 | User Bind | Credentials rejected; could reflect several policy states | Do not guess without diagnostics |
+| Service Bind code 49 | Service Bind | Service secret wrong/expired/locked or wrong principal | Resolve dependency credentials |
+| Code 8/13 | Bind/operation | Stronger protection/authentication required | Check TLS and auth mechanism |
+| Code 51/52 | Directory dependency | Busy/unavailable | Bounded retry per policy or report dependency error |
+| TLS exception | Connection | Certificate, hostname, protocol, or truststore | Fix TLS; never downgrade |
+| Timeout | Search/Bind | Result not received in time | Classify as dependency failure, not fake NotFound/BadCredentials |
 
-**Không gộp mọi exception thành “đăng nhập sai”.** Điều đó vừa gây khó vận hành vừa có thể che sự cố service account hoặc TLS ảnh hưởng toàn bộ người dùng.
+**Never collapse all exceptions into "invalid login."** Doing so complicates operations and can hide service account or TLS outages affecting every user.
 
-## 13. Tách lớp trong ứng dụng Spring
+## 13. Layering in a Spring application
 
-Một thiết kế dễ kiểm thử:
+A testable design:
 
 ```mermaid
 flowchart TD
@@ -662,23 +662,23 @@ flowchart TD
     REPO --> LDAP
 ```
 
-Các thành phần có trách nhiệm:
+Component responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `UserDnResolver` | Tìm DN duy nhất từ username, filter an toàn và base/scope cố định |
-| `UserBindVerifier` | Xác minh password bằng Bind với DN người dùng |
-| `PersonDirectoryReader` | Đọc profile theo service Bind và ACL |
-| `GroupLookup` | Đọc group data theo schema và service identity được phép |
-| `AuthorityMapper` | Chuyển group IDs được allowlist thành authorities |
-| `ApplicationAuthorization` | Kiểm tra action/resource/tenant/policy |
-| `AuthenticationFailureHandler` | Trả thông báo chung và ghi audit nội bộ an toàn |
+| `UserDnResolver` | Resolves a unique DN from username using safe filters and fixed base/scope |
+| `UserBindVerifier` | Verifies password via Bind with the user's DN |
+| `PersonDirectoryReader` | Reads profiles using service Bind and ACLs |
+| `GroupLookup` | Reads group data per schema and authorized service identity |
+| `AuthorityMapper` | Maps allowlisted group IDs to authorities |
+| `ApplicationAuthorization` | Checks action/resource/tenant/policy |
+| `AuthenticationFailureHandler` | Returns generic public messages and writes safe internal audit logs |
 
-Không để controller tự Search, tự ghép DN, tự Bind và tự suy role trong một method dài. Tách adapter giúp test từng identity và từng quyền rõ ràng.
+Never let a controller run Search, build DNs, run Bind, and infer roles all inside one giant method. Separating adapters lets you test each identity and permission cleanly.
 
-## 14. Ví dụ luồng đăng nhập có các bước tách biệt
+## 14. Example login flow with separated steps
 
-Đây là **pseudocode ứng dụng** mô tả trình tự:
+Below is **application pseudocode** illustrating the sequence:
 
 ```text
 authenticate(username, suppliedPassword):
@@ -703,179 +703,179 @@ authenticate(username, suppliedPassword):
     return authentication(principal, authorities)
 ```
 
-Điểm cần nhớ:
+Key points:
 
-- DN lookup bằng service Bind không phải authentication.
-- User Bind là bước xác minh credential.
-- Group lookup là bước lấy dữ liệu quyền, không phải một phần của password verification.
-- Mapping group sang authority phải có allowlist/policy.
-- Nếu group lookup lỗi hoặc partial, không âm thầm cấp quyền rộng.
+- DN lookup via service Bind is not authentication.
+- User Bind is the credential-verification step.
+- Group lookup fetches authorization data; it is not part of password verification.
+- Group-to-authority mapping requires allowlists/policies.
+- If group lookup fails or is partial, never silently grant broad permissions.
 
-### 14.1. Không tiết lộ username tồn tại
+### 14.1. Do not disclose whether a username exists
 
-Trên endpoint login công khai, nên phản hồi tương tự cho:
+On public login endpoints, return the same response for:
 
-- Username không tìm thấy.
-- Password sai.
-- Account bị khóa/disabled/expired nếu không được phép tiết lộ.
+- Username not found.
+- Wrong password.
+- Locked/disabled/expired account when disclosure is disallowed.
 
-Thông báo ví dụ:
+Example message:
 
 ```text
-Không thể đăng nhập bằng thông tin đã cung cấp.
-Nếu cần hỗ trợ, vui lòng sử dụng kênh hỗ trợ tài khoản của tổ chức.
+Unable to sign in with the provided credentials.
+If you need assistance, please contact your organization's account support channel.
 ```
 
-Log nội bộ có thể ghi loại lỗi đã xác minh với quyền truy cập hạn chế; không log password, token, raw Bind data hoặc diagnostic chứa thông tin cá nhân.
+Internal logs may record verified failure categories under restricted access; never log passwords, tokens, raw Bind payloads, or diagnostics containing personal data.
 
-## 15. Kiểm thử đọc dữ liệu và xác thực như hai luồng độc lập
+## 15. Testing data reads and authentication as two independent flows
 
-Một bộ test chỉ xác nhận `PersonRepository.findByUid("lan")` trả về nhân viên không thể chứng minh login hoạt động. Ngược lại, Bind user thành công không chứng minh service account có quyền đọc `mail` hoặc group.
+A test suite that only verifies `PersonRepository.findByUid("lan")` returns an employee cannot prove login works. Conversely, a successful user Bind does not prove the service account has permission to read `mail` or groups.
 
-### 15.1. Bộ account test
+### 15.1. Test account set
 
-Tạo các danh tính test độc lập:
+Create independent test identities:
 
 ```text
 uid=app-reader,ou=services,...
-    Service account: đọc uid, cn, mail trong ou=people
+    Service account: reads uid, cn, mail in ou=people
 
 uid=lan,ou=people,...
-    User account: password đúng, enabled
+    User account: valid password, enabled
 
 uid=nam,ou=people,...
-    User account: password test khác
+    User account: another test password
 
 uid=disabled-test,ou=people,...
-    User account: disabled theo policy test
+    User account: disabled per test policy
 
 uid=reader-no-mail,ou=services,...
-    Service account: không được đọc mail
+    Service account: not permitted to read mail
 ```
 
-Không dùng password hoặc account production trong test. ACL và password policy cần được cấu hình trên directory test hoặc môi trường được ủy quyền.
+Never use production passwords or accounts in tests. Configure ACLs and password policies on a test directory or authorized environment.
 
-### 15.2. Ma trận kiểm thử
+### 15.2. Test matrix
 
-| Ca | Thao tác | Kỳ vọng |
+| Case | Action | Expectation |
 | --- | --- | --- |
-| R01 | Service Bind đúng credential | Context đọc được tạo |
-| R02 | Service Bind sai secret | Lỗi service dependency, không đánh dấu user password sai |
-| R03 | Search profile bằng service Bind | Trả đúng attributes được phép |
-| R04 | Search không có quyền đọc `mail` | Field bị ẩn/từ chối theo server ACL; không giả định user Bind sai |
-| R05 | User Bind với password đúng | Bind success |
-| R06 | User Bind với password sai | Bind failure; không retry mù |
-| R07 | Search DN user trước Bind | Không coi Search success là authentication |
-| R08 | User không tồn tại | Login response chung, không enumeration |
-| R09 | Search trả nhiều DN | Fail closed, không chọn entry đầu |
-| R10 | Username có ký tự đặc biệt | Filter builder escape đúng; không LDAP injection |
-| R11 | User DN có escaped comma | DN parser/Bind principal đúng |
-| R12 | ContextSource base relative DN | Không nhân đôi suffix khi Bind |
-| R13 | User Bind thành công, profile Search bị ACL từ chối | Authentication và read authorization được phân biệt |
-| R14 | Service Bind Search thành công, user password sai | Không tạo authenticated principal |
-| R15 | User Bind success, group lookup failure | Không tự cấp authorities |
-| R16 | Group Search trả partial/size limit | Không coi danh sách là đầy đủ |
-| R17 | Account locked/expired | Phân loại chỉ khi server cung cấp evidence đáng tin |
-| R18 | Service account expired/locked | Nhiều user bị ảnh hưởng; cảnh báo dependency |
-| R19 | TLS hostname không khớp | Kết nối thất bại; không fallback plaintext |
-| R20 | Anonymous Bind/Search | Quyền anonymous đúng policy, không dùng làm user authentication |
-| R21 | Context user-bound được đóng | Không tái sử dụng giữa request |
-| R22 | Pooling nhiều user identity | Không rò identity/credential giữa context |
-| R23 | Directory unavailable | Không biến thành empty Search hoặc bad password |
-| R24 | Timeout sau DN Search | Không dùng DN stale/partial nếu chưa xác minh |
-| R25 | Password thay đổi giữa hai lần đăng nhập | Bind mới phản ánh credential/policy |
-| R26 | Account disabled sau session đã cấp | Session/token xử lý theo revocation policy |
+| R01 | Service Bind with valid credentials | Read context created |
+| R02 | Service Bind with wrong secret | Service dependency error; does not flag user password as wrong |
+| R03 | Search profile via service Bind | Returns allowed attributes |
+| R04 | Search without permission to read `mail` | Field hidden/denied per server ACL; do not assume user Bind failed |
+| R05 | User Bind with correct password | Bind succeeds |
+| R06 | User Bind with wrong password | Bind fails; no blind retries |
+| R07 | Search user DN before Bind | Do not treat Search success as authentication |
+| R08 | Nonexistent user | Generic login response, no enumeration |
+| R09 | Search returns multiple DNs | Fail closed, do not pick first entry |
+| R10 | Username with special characters | Filter builder escapes properly; no LDAP injection |
+| R11 | User DN with escaped comma | DN parser/Bind principal accurate |
+| R12 | ContextSource base relative DN | Suffix not doubled during Bind |
+| R13 | User Bind succeeds, profile Search denied by ACL | Authentication and read authorization distinguished |
+| R14 | Service Bind Search succeeds, user password wrong | No authenticated principal created |
+| R15 | User Bind succeeds, group lookup fails | Authorities not invented |
+| R16 | Group Search returns partial/size limit | List not treated as complete |
+| R17 | Account locked/expired | Classified only when server supplies reliable evidence |
+| R18 | Service account expired/locked | Multiple users affected; dependency alert raised |
+| R19 | TLS hostname mismatch | Connection fails; no plaintext fallback |
+| R20 | Anonymous Bind/Search | Anonymous rights match policy; never used as user auth |
+| R21 | User-bound context closed | Not reused across requests |
+| R22 | Pooling multiple user identities | No identity/credential leakage across contexts |
+| R23 | Directory unavailable | Not turned into empty Search or bad password |
+| R24 | Timeout after DN Search | Stale/partial DN not used without verification |
+| R25 | Password changed between two logins | New Bind reflects updated credential/policy |
+| R26 | Account disabled after session issued | Session/token handled per revocation policy |
 
-### 15.3. Test service Bind không thể thay user Bind
+### 15.3. Test that Service Bind cannot replace User Bind
 
-Một test quan trọng:
+A crucial test:
 
-1. Cấu hình service account `app-reader` với password hợp lệ.
-2. Dùng service account Search entry Lan thành công.
-3. Gọi user Bind với password sai của Lan.
-4. Xác nhận user Bind thất bại.
-5. Xác nhận ứng dụng không tạo Authentication principal dù Search trước đó thành công.
+1. Configure service account `app-reader` with a valid password.
+2. Use the service account to Search Lan's entry successfully.
+3. Call user Bind with Lan's wrong password.
+4. Assert user Bind fails.
+5. Assert the application creates no Authentication principal even though the preceding Search succeeded.
 
-Test này chứng minh ứng dụng không nhầm “đọc thấy user” với “user đã chứng minh credential”.
+This test proves the application does not confuse "reading a user" with "the user proving their credentials."
 
-### 15.4. Test user Bind không tự cấp quyền đọc profile
+### 15.4. Test that User Bind does not automatically grant profile read access
 
-1. Bind user Lan thành công.
-2. Dùng user-bound context thử đọc thuộc tính bị ACL từ chối (nếu directory test cho phép cấu hình).
-3. Xác nhận Bind success không tự cấp quyền đọc field đó.
-4. Dùng service reader có ACL thích hợp để đọc profile theo luồng riêng.
-5. Xác nhận dữ liệu trả ra API vẫn tuân theo authorization của caller.
+1. Bind user Lan successfully.
+2. Using the user-bound context, try reading an attribute denied by ACLs (if the test directory supports configuring this).
+3. Assert Bind success did not grant permission to read that field.
+4. Use a service reader with appropriate ACLs to read the profile in a separate flow.
+5. Assert API responses still enforce caller authorization.
 
-### 15.5. Test với LDAP server thật hoặc tương thích
+### 15.5. Test against a real or compatible LDAP server
 
-Embedded directory hữu ích cho test Search/Bind cơ bản, nhưng không nhất thiết mô phỏng:
+An embedded directory is useful for basic Search/Bind tests, yet does not necessarily simulate:
 
-- ACL chi tiết của OpenLDAP/AD.
-- Password policy, lockout và expiry.
-- Response controls/diagnostic vendor-specific.
-- TLS certificate/hostname và truststore.
-- Referral, replication và multi-domain topology.
-- Connection pooling và provider behavior.
+- Detailed OpenLDAP/AD ACLs.
+- Password policies, lockouts, and expiration.
+- Vendor-specific response controls and diagnostics.
+- TLS certificates/hostnames and truststores.
+- Referrals, replication, and multi-domain topologies.
+- Connection pooling and provider behaviors.
 
-Với các yêu cầu này, dùng test instance có schema, ACL và policy tương ứng với môi trường triển khai. Không dùng production để thử password sai nhiều lần hoặc khóa account.
+For these requirements, use a test instance matching your deployment's schema, ACLs, and policies. Never use production to test repeated bad passwords or lock accounts.
 
-## 16. Các lỗi thiết kế thường gặp
+## 16. Common design anti-patterns
 
-| Anti-pattern | Vì sao sai? | Cách khắc phục |
+| Anti-pattern | Why is it wrong? | How to fix |
 | --- | --- | --- |
-| Service Bind Search thấy user ⇒ login thành công | Search chỉ chứng minh service account đọc được entry | User Bind bằng credential người dùng |
-| Đọc `userPassword` để so sánh | Hash/policy/ACL/server semantics không phù hợp | Để directory xác minh qua Bind |
-| Dùng service password để Bind thay user | Xác thực nhầm danh tính ứng dụng | Tách service identity và user identity |
-| Bind user rồi coi có quyền đọc mọi field | ACL áp theo Bind identity và attribute | Search/authorization theo quyền phù hợp |
-| Lấy entry đầu khi username trùng | Có thể xác thực nhầm DN | Yêu cầu đúng một kết quả, nếu nhiều thì fail |
-| Nối username vào filter | LDAP injection | Builder/parameterized search theo RFC 4515 |
-| Ghép DN bằng string | Escape/RDN/base sai | `LdapName`/`LdapNameBuilder` |
-| Coi lỗi Search là user không tồn tại | Che timeout, ACL, service Bind failure | Phân loại NotFound/Failure/Partial |
-| Coi mọi code 49 là password sai | Có thể là lockout/expiry hoặc trạng thái khác | Dùng evidence server-specific, fallback generic |
-| Dùng anonymous Search để xác thực | Không kiểm chứng credential người dùng | User Bind |
-| Cấp LDAP admin cho app-reader | Quyền quá rộng | ACL tối thiểu |
-| Chia sẻ context user-bound | Rò danh tính/credential giữa request | Context riêng, lifecycle rõ |
-| Group lookup lỗi vẫn cấp ROLE_USER/ADMIN mặc định | Quyền được suy ra từ dữ liệu thiếu | Fail theo policy, không tự phát minh authority |
-| TLS lỗi rồi fallback plaintext | Credential có thể bị lộ | Fail closed, sửa certificate/trust |
-| Log password/Bind request | Rò credential | Redaction và audit tối thiểu |
+| Service Bind Search finds user ⇒ login succeeds | Search only proves the service account can read the entry | Perform user Bind with user credentials |
+| Reading `userPassword` to compare | Incompatible with hashing/policies/ACLs/server semantics | Let the directory verify via Bind |
+| Using service password to Bind for a user | Authenticates the application identity by mistake | Separate service identity and user identity |
+| Binding as user and assuming read access to all fields | ACLs apply per Bind identity and attribute | Run Search/authorization with appropriate permissions |
+| Picking the first entry when usernames collide | May authenticate the wrong DN | Require a single result; fail if multiple |
+| Concatenating username into filter | LDAP injection | Builder/parameterized search per RFC 4515 |
+| Building DNs by string concatenation | Wrong escaping/RDN/base | `LdapName`/`LdapNameBuilder` |
+| Treating Search errors as user not found | Masks timeouts, ACLs, and service Bind failures | Classify NotFound/Failure/Partial separately |
+| Treating every code 49 as wrong password | May be lockout/expiration or another policy state | Use server-specific evidence, fall back to generic |
+| Using anonymous Search for authentication | Does not verify user credentials | User Bind |
+| Granting LDAP admin to `app-reader` | Over-privileged account | Minimal ACLs |
+| Sharing user-bound contexts | Identity/credential leak across requests | Dedicated context with explicit lifecycle |
+| Granting default `ROLE_USER`/`ADMIN` when group lookup fails | Permissions inferred from missing data | Fail per policy; never invent authorities |
+| Falling back to plaintext on TLS error | Credentials can be exposed | Fail closed; fix certificates/trust |
+| Logging passwords or Bind requests | Credential leak | Redaction and minimal auditing |
 
-## 17. Checklist triển khai
+## 17. Implementation checklist
 
-1. **Tách hai identity:** service account cho Search/read và user DN cho authentication.
-2. **Resolve DN an toàn:** base/scope cố định, filter builder, đúng một kết quả.
-3. **Không đọc password:** không Search/Compare `userPassword` để tự xác thực.
-4. **User Bind thật:** dùng DN người dùng và password người dùng qua TLS.
-5. **Đóng context:** không chia sẻ user-bound context giữa request.
-6. **Kiểm tra pooling:** bảo đảm danh tính Bind không bị dùng chéo.
-7. **ACL tối thiểu:** service reader chỉ đọc field/OU cần thiết.
-8. **Tách authentication và authorization:** Bind success không tự cấp role.
-9. **Group lookup có policy:** xác định direct/transitive, schema và completeness.
-10. **Phân loại lỗi đúng:** Search error, service Bind error, user Bind failure, TLS và timeout không bị gộp.
-11. **Chống enumeration:** thông báo công khai chung, log nội bộ có phân quyền.
-12. **TLS nghiêm ngặt:** CA/hostname validation, không downgrade.
-13. **Không cache credential:** không lưu password hoặc kết quả Bind như proof lâu dài.
-14. **Kiểm thử hai luồng riêng:** service Search success nhưng user Bind fail; user Bind success nhưng Search/ACL fail.
-15. **Kiểm thử directory đích:** schema, ACL, password policy, pooling và topology thực tế.
+1. **Separate the two identities:** service account for Search/read and user DN for authentication.
+2. **Resolve DNs safely:** fixed base/scope, filter builder, exactly one result.
+3. **Never read passwords:** do not Search/Compare `userPassword` to authenticate manually.
+4. **True user Bind:** use user DN and user password over TLS.
+5. **Close contexts:** never share user-bound contexts across requests.
+6. **Verify pooling:** ensure Bind identities cannot cross over.
+7. **Minimal ACLs:** service reader reads only needed fields/OUs.
+8. **Separate authentication and authorization:** Bind success does not grant roles automatically.
+9. **Policy-driven group lookup:** define direct/transitive rules, schema, and completeness checks.
+10. **Classify errors accurately:** never conflate Search errors, service Bind errors, user Bind failures, TLS, and timeouts.
+11. **Prevent enumeration:** generic public messages, access-controlled internal logs.
+12. **Strict TLS:** CA/hostname validation, no downgrades.
+13. **Never cache credentials:** do not store passwords or Bind outcomes as long-lived proof.
+14. **Test both flows independently:** service Search succeeds yet user Bind fails; user Bind succeeds yet Search/ACL fails.
+15. **Test against target directory:** real schema, ACLs, password policies, pooling, and topology.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-check questions
 
-1. **Service Bind dùng để làm gì?** Cho ứng dụng xác thực danh tính dịch vụ và thực hiện Search/read/write trong phạm vi ACL được cấp.
-2. **Search thành công bằng service account có chứng minh người dùng biết password không?** Không.
-3. **User Bind thành công chứng minh điều gì?** Directory chấp nhận credential của user tại thời điểm Bind.
-4. **User Bind thành công có đồng nghĩa được phép đọc mọi attribute không?** Không; ACL vẫn kiểm tra theo danh tính và thuộc tính.
-5. **Vì sao cần resolve username thành DN?** Nhiều LDAP server yêu cầu Bind principal theo DN; username trong form không nhất thiết là DN.
-6. **Nếu Search DN trả nhiều entry thì làm gì?** Fail closed và xử lý vấn đề uniqueness/namespace; không chọn entry đầu.
-7. **Có nên đọc `userPassword` để xác thực không?** Không; dùng Bind để directory kiểm chứng credential.
-8. **LDAP Compare trên `userPassword` có thay Bind được không?** Không phải cơ chế xác thực password phổ quát; không dùng thay Bind.
-9. **`LdapTemplate` với ContextSource service credentials thường đọc bằng identity nào?** Service Bind được cấu hình trong ContextSource.
-10. **Spring Security BindAuthenticator làm gì?** Resolve user DN (qua search/pattern) rồi Bind bằng password người dùng.
-11. **Authentication khác authorization thế nào?** Authentication xác minh danh tính; authorization quyết định hành động/tài nguyên được phép.
-12. **Group lookup có phải bước kiểm tra password không?** Không; đó là đọc dữ liệu để dựng authorities/policy sau authentication.
-13. **Vì sao phải tách service Bind và user Bind?** Chúng đại diện hai danh tính, credential, ACL và mục đích khác nhau.
-14. **Có thể chia sẻ context đã Bind bằng user Lan cho user Nam không?** Không; context mang identity và lifecycle riêng.
-15. **Anonymous Search có xác thực người dùng không?** Không; nó chỉ đọc dữ liệu mà ACL anonymous cho phép.
-16. **LDAP code 49 luôn là sai password không?** Không; có thể che các trạng thái xác thực/policy khác.
-17. **Nếu TLS handshake thất bại có nên thử simple Bind plaintext không?** Không; phải fail closed.
-18. **Test nào chứng minh Search không thay user Bind?** Service Search Lan thành công nhưng user Bind với password sai vẫn phải thất bại, không tạo principal.
+1. **What is a Service Bind used for?** To let the application authenticate its service identity and perform Search/read/write within granted ACLs.
+2. **Does a successful Search with a service account prove the user knows their password?** No.
+3. **What does a successful User Bind prove?** That the directory accepted the user's credentials at Bind time.
+4. **Does a successful User Bind mean permission to read every attribute?** No; ACLs still check identity and attributes.
+5. **Why resolve a username to a DN?** Many LDAP servers require a DN as the Bind principal; a form username is not necessarily a DN.
+6. **What should you do if a DN Search returns multiple entries?** Fail closed and address uniqueness/namespace issues; never pick the first entry.
+7. **Should you read `userPassword` to authenticate?** No; use Bind so the directory verifies credentials.
+8. **Can LDAP Compare on `userPassword` replace Bind?** It is not a universal password-authentication mechanism; do not replace Bind with it.
+9. **Which identity does `LdapTemplate` with a service-credential `ContextSource` normally read with?** The service Bind configured on the `ContextSource`.
+10. **What does Spring Security `BindAuthenticator` do?** Resolves the user DN (via search/pattern) and then binds with the user's password.
+11. **How does authentication differ from authorization?** Authentication verifies identity; authorization decides which actions/resources are permitted.
+12. **Is group lookup a password-checking step?** No; it reads data to build authorities/policies after authentication.
+13. **Why separate service Bind and user Bind?** They represent two distinct identities, credentials, ACLs, and purposes.
+14. **Can a context bound as user Lan be shared with user Nam?** No; a context carries its own identity and lifecycle.
+15. **Does an anonymous Search authenticate a user?** No; it only reads data permitted by anonymous ACLs.
+16. **Does LDAP code 49 always mean wrong password?** No; it can mask other authentication/policy states.
+17. **If the TLS handshake fails, should you try plaintext simple Bind?** No; fail closed.
+18. **Which test proves Search does not replace user Bind?** Service Search finds Lan successfully, yet user Bind with a wrong password still fails and creates no principal.
 
-**Ghi nhớ:** **Đọc dữ liệu thư mục** và **xác thực người dùng** là hai luồng độc lập. Service Bind cho phép ứng dụng Search/Lookup trong phạm vi ACL của service account; user Bind xác minh credential của chính người dùng. Spring LDAP `LdapTemplate` và Spring Data LDAP repository là công cụ truy cập entry, không tự chứng minh người dùng đã đăng nhập. Hãy resolve DN bằng Search an toàn, thực hiện user Bind qua TLS, không đọc `userPassword` để tự so sánh, tách group lookup khỏi authentication và áp authorization riêng. Kiểm thử cả hai chiều: service Search thành công nhưng user Bind sai phải bị từ chối; user Bind thành công nhưng ACL không cho đọc dữ liệu vẫn phải bị giới hạn.
+**Key takeaway:** **Reading directory data** and **authenticating users** are two independent flows. Service Bind lets the application Search/Lookup within the service account's ACLs; user Bind verifies the user's own credentials. Spring LDAP `LdapTemplate` and Spring Data LDAP repositories are entry-access tools, not proof that a user has logged in. Resolve DNs via safe Search, perform user Bind over TLS, never read `userPassword` for manual comparison, separate group lookup from authentication, and enforce authorization independently. Test both directions: a passing service Search with a failing user Bind must be rejected; a passing user Bind without read ACLs must still remain restricted.

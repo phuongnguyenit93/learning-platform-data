@@ -1,61 +1,61 @@
-# Giả lập ChatModel với phản hồi có hoặc không có tool call
+# Mocking ChatModel with Responses With and Without Tool Calls
 
-Trong một ứng dụng Spring AI sử dụng tool calling, mô hình có thể **trả lời trực tiếp** hoặc **yêu cầu ứng dụng gọi một công cụ**. Hai nhánh này cần được kiểm thử độc lập để phát hiện các lỗi như gọi tool khi không cần thiết, không gọi tool khi mô hình đã yêu cầu, gọi lặp, mất kết quả khi đưa vào lượt hội thoại tiếp theo hoặc trả câu trả lời cuối trước khi callback hoàn tất.
+In a Spring AI application using tool calling, the model can either **answer directly** or **request that the application invoke a tool**. Both branches must be tested independently to catch bugs such as calling a tool unnecessarily, failing to call a tool when requested, looping endlessly, dropping tool results in the next turn, or returning a final answer before the callback finishes.
 
-Không nên dùng API LLM thật để kiểm thử logic điều phối cơ bản. Phản hồi thực tế thay đổi theo model, prompt, sampling và trạng thái dịch vụ, nên khó tái hiện lỗi. Thay vào đó, **giả lập `ChatModel` bằng những `ChatResponse` xác định trước**, rồi kiểm tra số lượt gọi, nội dung prompt, các tool callback được thực thi và kết quả mà người dùng nhận được.
+You should not rely on real LLM APIs to test basic orchestration logic. Real responses vary by model, prompt, sampling, and service state, making bugs hard to reproduce. Instead, **mock `ChatModel` with deterministic `ChatResponse` fixtures**, then inspect turn counts, prompt contents, executed tool callbacks, and the final result delivered to the user.
 
-Trong module `SPRING_AI_TOOL_CALLING`, bài này tập trung vào kiểm thử ranh giới giữa `ChatModel`, `ChatClient`, `ToolCallingAdvisor`, `ToolCallback` và `ToolContext`. Mục tiêu là xác nhận ứng dụng chịu trách nhiệm thực thi công cụ đúng lúc, đúng tham số, đúng quyền và đúng số lần, chứ không chỉ xác nhận một câu trả lời văn bản.
+In the `SPRING_AI_TOOL_CALLING` module, this lesson focuses on testing the boundary among `ChatModel`, `ChatClient`, `ToolCallingAdvisor`, `ToolCallback`, and `ToolContext`. The goal is to confirm the application executes tools at the right time, with the right arguments, permissions, and invocation counts—not merely asserting a text reply.
 
-## 1. Phân biệt hai đường xử lý
+## 1. Distinguishing the Two Execution Paths
 
-Với Spring AI 2.1.x, `ChatModel.call(Prompt)` là API mức thấp: nó chỉ trả về phản hồi của model. **`ChatModel` không tự thực thi tool call.** Nếu ứng dụng sử dụng `ChatModel` trực tiếp, ứng dụng phải tự kiểm tra `ChatResponse.hasToolCalls()` và điều phối `ToolCallingManager`.
+In Spring AI 2.1.x, `ChatModel.call(Prompt)` is a low-level API: it only returns the model's response. **`ChatModel` does not execute tool calls automatically.** If an application uses `ChatModel` directly, the application must check `ChatResponse.hasToolCalls()` and orchestrate `ToolCallingManager` itself.
 
-Ngược lại, khi dùng `ChatClient` và đăng ký tools, `ToolCallingAdvisor` được tự động thêm vào chuỗi advisor theo cấu hình mặc định. Advisor phát hiện tool calls, gọi `ToolCallingManager`, ghi kết quả tool vào hội thoại, rồi gọi mô hình thêm một lượt cho tới khi nhận câu trả lời không chứa tool call.
+Conversely, when using `ChatClient` with registered tools, `ToolCallingAdvisor` is automatically added to the advisor chain under the default configuration. The advisor detects tool calls, delegates to `ToolCallingManager`, appends tool results to the conversation, and calls the model again until it receives a response with no tool calls.
 
 ~~~mermaid
 flowchart TD
-    A[Request của người dùng] --> B[Fake ChatModel trả ChatResponse]
+    A[User request] --> B[Fake ChatModel returns ChatResponse]
     B --> C{hasToolCalls?}
-    C -->|Không| D[Trả câu trả lời cuối, không gọi tool]
-    C -->|Có| E[ToolCallingAdvisor kiểm tra yêu cầu]
-    E --> F[ToolCallingManager gọi ToolCallback]
-    F --> G[ToolResponseMessage với callId và kết quả]
-    G --> H[ChatModel nhận prompt của lượt tiếp theo]
+    C -->|No| D[Return final answer, no tool called]
+    C -->|Yes| E[ToolCallingAdvisor inspects request]
+    E --> F[ToolCallingManager invokes ToolCallback]
+    F --> G[ToolResponseMessage with callId and result]
+    G --> H[ChatModel receives next-turn prompt]
     H --> B
 ~~~
 
-| Đối tượng được kiểm thử | Phản hồi giả lập | Kỳ vọng |
+| System under test | Mocked response | Expectation |
 | --- | --- | --- |
-| `ChatModel` trực tiếp | Không có tool call | `hasToolCalls() == false`; không thực thi callback |
-| `ChatModel` trực tiếp | Có tool call | `hasToolCalls() == true`; callback vẫn chưa chạy |
-| `ChatClient` + tool advisor | Không có tool call | Một lượt model, không chạy callback |
-| `ChatClient` + tool advisor | Tool call rồi câu trả lời cuối | Callback chạy đúng một lần; model được gọi lại với tool result |
-| `ChatClient` + tool advisor | Nhiều tool call liên tiếp | Thực thi đúng chuỗi đã kiểm soát và dừng ở câu trả lời cuối |
+| `ChatModel` directly | No tool call | `hasToolCalls() == false`; no callback executes |
+| `ChatModel` directly | With tool call | `hasToolCalls() == true`; callback still has not run |
+| `ChatClient` + tool advisor | No tool call | Single model turn, zero callbacks run |
+| `ChatClient` + tool advisor | Tool call then final answer | Callback runs once; model is re-called with tool result |
+| `ChatClient` + tool advisor | Multiple sequential tool calls | Executes controlled sequence and stops at final answer |
 
-Đừng áp dụng ngữ nghĩa Spring AI 1.x cho bài này: phiên bản cũ có vòng thực thi tool bên trong nhiều `ChatModel` cụ thể. Từ 2.0, vòng lặp đó chuyển sang `ToolCallingAdvisor` hoặc được ứng dụng điều khiển thủ công.
+Do not apply Spring AI 1.x semantics to this lesson: older versions embedded tool execution loops inside many specific `ChatModel` implementations. Starting in 2.0, that loop moved to `ToolCallingAdvisor` or is managed manually by the application.
 
-## 2. Chọn đúng loại kiểm thử
+## 2. Choosing the Right Test Type
 
-| Tầng kiểm thử | Nên giả lập gì? | Điều muốn khẳng định |
+| Test layer | What to mock/fake | What it verifies |
 | --- | --- | --- |
-| Unit test của service nghiệp vụ | Không cần ChatModel | Validation, authorization, idempotency và trạng thái nghiệp vụ |
-| Unit test của callback | Service/mock repository | Parsing, ToolContext, lỗi và side effect |
-| Component test `ChatClient` | Fake `ChatModel` và tool có bộ đếm | Vòng gọi mô hình → công cụ → mô hình |
-| Test điều phối `ChatModel` thủ công | Fake `ChatModel` + `ToolCallingManager` | Ứng dụng kiểm tra `hasToolCalls()` và tự quyết định dừng |
-| Integration test thật | Model/provider thử nghiệm trong môi trường cô lập | Tương thích provider, schema, streaming và cấu hình triển khai |
+| Business service unit test | No `ChatModel` needed | Validation, authorization, idempotency, and business state |
+| Callback unit test | Service/mock repository | Parsing, `ToolContext`, errors, and side effects |
+| `ChatClient` component test | Fake `ChatModel` and counter-instrumented tool | Model → tool → model loop |
+| Manual `ChatModel` orchestration test | Fake `ChatModel` + `ToolCallingManager` | App checks `hasToolCalls()` and decides when to stop |
+| Real integration test | Sandbox model/provider in an isolated environment | Provider compatibility, schemas, streaming, and deployment config |
 
-Hai nhánh **có tool** và **không có tool** thuộc component test, không nhất thiết phải khởi động toàn bộ `@SpringBootTest`. Một fake chạy ngay trong JVM nhanh, ổn định và có thể kiểm tra chính xác số lượt gọi. Integration test dùng provider thật chỉ nên bổ sung, không thay thế những assertion xác định.
+Both **with-tool** and **without-tool** branches belong to component tests and do not necessarily require booting a full `@SpringBootTest`. An in-JVM fake is fast, deterministic, and can inspect exact call counts. Integration tests against real providers should supplement, not replace, deterministic assertions.
 
-## 3. Dựng phản hồi ChatResponse có và không có tool call
+## 3. Building ChatResponse Fixtures With and Without Tool Calls
 
-Một `ChatResponse` thường chứa các `Generation`; mỗi `Generation` chứa `AssistantMessage`. Với Spring AI 2.1.x, `AssistantMessage.ToolCall` là record có bốn thành phần:
+A `ChatResponse` typically contains `Generation` entries; each `Generation` holds an `AssistantMessage`. In Spring AI 2.1.x, `AssistantMessage.ToolCall` is a record with four fields:
 
-- `id`: định danh một tool call trong phản hồi, dùng ghép kết quả trả về.
-- `type`: thường là `function` đối với tool function calling.
-- `name`: tên tool phải khớp với tool definition đã đăng ký.
-- `arguments`: JSON string chứa tham số mà mô hình đề xuất.
+- `id`: identifies a tool call within the response, used to correlate the tool result.
+- `type`: typically `function` for function-calling tools.
+- `name`: tool name, which must match a registered tool definition.
+- `arguments`: JSON string containing the parameters proposed by the model.
 
-Phản hồi chỉ có văn bản:
+Text-only reply:
 
 ~~~java
 static ChatResponse textReply(String content) {
@@ -67,7 +67,7 @@ static ChatResponse textReply(String content) {
 }
 ~~~
 
-Phản hồi yêu cầu gọi tool:
+Reply requesting a tool call:
 
 ~~~java
 static ChatResponse lookupOrderCall() {
@@ -87,25 +87,25 @@ static ChatResponse lookupOrderCall() {
 }
 ~~~
 
-Kiểm tra fixture trước khi dùng:
+Verify fixtures before using them:
 
 ~~~java
-assertThat(textReply("Xin chào").hasToolCalls()).isFalse();
+assertThat(textReply("Hello").hasToolCalls()).isFalse();
 assertThat(lookupOrderCall().hasToolCalls()).isTrue();
 ~~~
 
-Đừng tạo fixture chỉ chứa chuỗi `"calling lookup_order"` trong phần text và mong framework nhận ra tool call: đó vẫn chỉ là văn bản. Tương tự, JSON xuất hiện trong một câu trả lời cũng không tự trở thành lời gọi công cụ. Một tool call hợp lệ phải nằm trong `AssistantMessage.ToolCall`, gắn với `AssistantMessage` của response.
+Never build a fixture that merely puts `"calling lookup_order"` inside the text content expecting the framework to recognize a tool call: that is still plain text. Likewise, JSON appearing inside a text answer does not become a tool invocation. A valid tool call must be an `AssistantMessage.ToolCall` attached to the response's `AssistantMessage`.
 
-## 4. Fake ChatModel trả phản hồi theo kịch bản
+## 4. A Scripted Fake ChatModel
 
-Ta cần một fake có các đặc điểm:
+We need a fake with these properties:
 
-1. Nhận lần lượt các `ChatResponse` xác định trước.
-2. Ghi lại mỗi `Prompt` mà hệ thống gửi tới model.
-3. Báo lỗi ngay nếu ứng dụng gọi model nhiều hơn số lượt dự kiến.
-4. Không thực hiện HTTP request hoặc gọi provider thật.
+1. Accepts a sequence of predetermined `ChatResponse` objects.
+2. Records every `Prompt` sent to the model.
+3. Fails immediately if the application calls the model more times than scripted.
+4. Makes no HTTP requests and calls no real provider.
 
-Ví dụ fake dùng cho các test blocking:
+Example fake for blocking tests:
 
 ~~~java
 static final class ScriptedChatModel implements ChatModel {
@@ -124,7 +124,7 @@ static final class ScriptedChatModel implements ChatModel {
         prompts.add(prompt);
         if (responses.isEmpty()) {
             throw new AssertionError(
-                "Ứng dụng gọi ChatModel nhiều hơn kịch bản dự kiến");
+                "Application called ChatModel more times than scripted");
         }
         return responses.removeFirst();
     }
@@ -134,11 +134,11 @@ static final class ScriptedChatModel implements ChatModel {
         return ChatOptions.builder().build();
     }
 
-    // Fake này chỉ phục vụ API blocking.
+    // This fake supports the blocking API only.
     @Override
     public Flux<ChatResponse> stream(Prompt prompt) {
         return Flux.error(new UnsupportedOperationException(
-            "Dùng fake streaming riêng cho kiểm thử stream"));
+            "Use a separate streaming fake for stream tests"));
     }
 
     List<Prompt> capturedPrompts() {
@@ -151,13 +151,13 @@ static final class ScriptedChatModel implements ChatModel {
 }
 ~~~
 
-Fake này không tự trả thêm một phản hồi trống khi hết kịch bản. Nếu xảy ra vòng lặp tool ngoài dự kiến, test sẽ thất bại ở lượt gọi kế tiếp, giúp phát hiện sớm lỗi không có điều kiện dừng.
+This fake does not invent an empty reply when its script runs out. If an unexpected tool loop occurs, the test fails on the extra call, catching missing termination conditions early.
 
-Nếu dùng Mockito thay vì tự viết fake, có thể cấu hình `when(model.call(any(Prompt.class))).thenReturn(reply1, reply2)` và dùng `ArgumentCaptor<Prompt>`. Tuy nhiên, Mockito không tự phát hiện lượt gọi thừa nếu bạn không `verify` số lượt; scripted fake cho biết chính xác kịch bản nào đã bị tiêu thụ.
+If you use Mockito instead of writing a fake, you can stub `when(model.call(any(Prompt.class))).thenReturn(reply1, reply2)` and use `ArgumentCaptor<Prompt>`. However, Mockito does not automatically catch extra calls unless you `verify` exact counts; a scripted fake tells you precisely which scripted step was consumed.
 
-## 5. Tool kiểm thử có bộ đếm thực thi
+## 5. An Observable Tool with an Execution Counter
 
-Fake model không đồng nghĩa fake tool. Cần một tool callback đơn giản, có thể quan sát được để biết liệu `ToolCallingManager` đã thực sự chạy code hay chưa:
+A fake model does not mean a fake tool. You need a simple, observable tool callback to verify whether `ToolCallingManager` actually executed the code:
 
 ~~~java
 static final class OrderTools {
@@ -166,9 +166,9 @@ static final class OrderTools {
 
     @Tool(
         name = "lookup_order",
-        description = "Tra cứu trạng thái đơn hàng theo mã")
+        description = "Look up order status by order ID")
     public String lookupOrder(
-            @ToolParam(description = "Mã đơn hàng")
+            @ToolParam(description = "Order ID")
             String orderId) {
 
         invocations.incrementAndGet();
@@ -184,13 +184,13 @@ static final class OrderTools {
 }
 ~~~
 
-Tên `lookup_order` ở annotation phải giống `name` trong fixture tool call. `arguments` phải là JSON có field `orderId` trùng với tham số được mô hình hóa trong schema. `AtomicInteger` giúp test đếm chính xác ngay cả khi một phần logic sau này được thực thi trên luồng khác.
+The `lookup_order` name in the annotation must match `name` in the tool call fixture. `arguments` must be JSON containing an `orderId` field matching the schema parameter. `AtomicInteger` keeps counting accurately even if part of the execution runs on another thread later.
 
-Đối với tool ghi dữ liệu thật, không nên kiểm thử bằng cách gọi cơ sở dữ liệu thanh toán, gửi email hay API sản xuất. Hãy thay các dependency sau tool bằng fake repository hoặc mock service; tiếp tục kiểm tra quyền, idempotency và hiệu ứng nghiệp vụ trong các test chuyên biệt.
+For tools that mutate real data, never test against billing databases, email servers, or production APIs. Replace downstream dependencies behind the tool with fake repositories or mock services, and test permissions, idempotency, and business effects in dedicated tests.
 
-## 6. Bài kiểm thử JUnit 5 hoàn chỉnh
+## 6. Complete JUnit 5 Test Class
 
-Dưới đây là một lớp test tự chứa cho đường blocking, sử dụng Spring AI 2.1.x, JUnit Jupiter và AssertJ. Không cần API key, Docker hoặc model server. Với project Spring Boot, dependency `spring-boot-starter-test` thường cung cấp JUnit và AssertJ; đảm bảo project cũng có Spring AI `ChatClient`/`ChatModel` API tương ứng với BOM đang dùng.
+Below is a self-contained test class for the blocking path using Spring AI 2.1.x, JUnit Jupiter, and AssertJ. No API keys, Docker, or model server are required. In a Spring Boot project, `spring-boot-starter-test` typically supplies JUnit and AssertJ; ensure the project also includes the Spring AI `ChatClient`/`ChatModel` APIs matching your BOM.
 
 ~~~java
 import java.util.ArrayDeque;
@@ -243,9 +243,9 @@ class ToolCallingChatModelTest {
         private final AtomicInteger invocations = new AtomicInteger();
 
         @Tool(name = "lookup_order",
-              description = "Tra cứu trạng thái một đơn hàng")
+              description = "Look up the status of an order")
         public String lookupOrder(
-                @ToolParam(description = "Mã đơn hàng") String orderId) {
+                @ToolParam(description = "Order ID") String orderId) {
             invocations.incrementAndGet();
             return "PAID:" + orderId;
         }
@@ -297,17 +297,17 @@ class ToolCallingChatModelTest {
     @Test
     void textOnly_doesNotInvokeToolOrRecallModel() {
         ScriptedChatModel model =
-            new ScriptedChatModel(textReply("Xin chào!"));
+            new ScriptedChatModel(textReply("Hello!"));
         OrderTools tools = new OrderTools();
         ChatClient client = ChatClient.builder(model).build();
 
         String answer = client.prompt()
-            .user("Chào bạn")
+            .user("Hello there")
             .tools(tools)
             .call()
             .content();
 
-        assertThat(answer).isEqualTo("Xin chào!");
+        assertThat(answer).isEqualTo("Hello!");
         assertThat(tools.calls()).isZero();
         assertThat(model.prompts()).hasSize(1);
         assertThat(model.remaining()).isZero();
@@ -317,19 +317,19 @@ class ToolCallingChatModelTest {
     void toolCall_executesOnce_thenUsesResultInSecondPrompt() {
         ScriptedChatModel model = new ScriptedChatModel(
             toolReply(),
-            textReply("Đơn ORD-100 đã được thanh toán.")
+            textReply("Order ORD-100 has been paid.")
         );
         OrderTools tools = new OrderTools();
         ChatClient client = ChatClient.builder(model).build();
 
         String answer = client.prompt()
-            .user("Đơn ORD-100 đã thanh toán chưa?")
+            .user("Has order ORD-100 been paid?")
             .tools(tools)
             .call()
             .content();
 
         assertThat(answer)
-            .isEqualTo("Đơn ORD-100 đã được thanh toán.");
+            .isEqualTo("Order ORD-100 has been paid.");
         assertThat(tools.calls()).isEqualTo(1);
         assertThat(model.prompts()).hasSize(2);
         assertThat(model.remaining()).isZero();
@@ -365,7 +365,7 @@ class ToolCallingChatModelTest {
             .build();
 
         ChatResponse reply = model.call(
-            new Prompt("Tra cứu đơn ORD-100", options));
+            new Prompt("Look up order ORD-100", options));
 
         assertThat(reply.hasToolCalls()).isTrue();
         assertThat(reply.getResult().getOutput().getToolCalls())
@@ -376,46 +376,46 @@ class ToolCallingChatModelTest {
 }
 ~~~
 
-### Đọc kết quả kiểm thử
+### Interpreting the test results
 
-Trong `textOnly_doesNotInvokeToolOrRecallModel`, fake chỉ có **một** response là câu trả lời trực tiếp. Test khẳng định callback không chạy và ChatClient không yêu cầu thêm model turn. Nếu code sai và tự gọi model lần hai, fake báo lỗi vì hết kịch bản.
+In `textOnly_doesNotInvokeToolOrRecallModel`, the fake has **one** response containing a direct answer. The test confirms the callback does not run and `ChatClient` makes no extra model turn. If a bug triggers a second model call, the fake fails because the script is exhausted.
 
-Trong `toolCall_executesOnce_thenUsesResultInSecondPrompt`, fake có **hai** responses: response đầu yêu cầu tool, response thứ hai là câu trả lời cuối. Test khẳng định:
+In `toolCall_executesOnce_thenUsesResultInSecondPrompt`, the fake has **two** responses: the first requests a tool, and the second provides the final answer. The test confirms:
 
-- Công cụ đúng tên đã được cung cấp cho mô hình trong request.
-- Callback chạy đúng một lần.
-- `call-001` được giữ nguyên khi tạo `ToolResponseMessage`.
-- Prompt của lượt hai có kết quả `PAID:ORD-100` từ công cụ.
-- Client trả về câu trả lời cuối và không gọi model lượt ba.
+- The right tool name was supplied to the model in the request.
+- The callback executed once.
+- `call-001` was preserved when constructing `ToolResponseMessage`.
+- The second-turn prompt contains `PAID:ORD-100` from the tool.
+- The client returns the final answer and makes no third model call.
 
-Trong `rawChatModelDoesNotExecuteToolAutomatically`, test gọi trực tiếp `ChatModel.call(Prompt)` và nhận một response có tool call, nhưng không có `ToolCallingManager` hay advisor tham gia. Vì thế bộ đếm của callback vẫn bằng 0. Đây là trường hợp dễ nhầm khi chuyển code từ Spring AI 1.x.
+In `rawChatModelDoesNotExecuteToolAutomatically`, the test calls `ChatModel.call(Prompt)` directly and receives a response with a tool call, but neither `ToolCallingManager` nor an advisor is involved. Thus, the callback counter remains 0. This is a common pitfall when migrating code from Spring AI 1.x.
 
-**Lưu ý:** `textReply(...)` cuối cùng trong fake không thật sự đọc nội dung tool result rồi tự suy luận. Đó là câu trả lời được lập trình sẵn. Test xác minh **vòng điều phối và việc truyền kết quả**, chứ không chứng minh rằng LLM thực tế sẽ diễn giải đúng trạng thái đơn hàng. Năng lực suy luận và tính đúng đắn ngôn ngữ cần các evaluation hoặc integration test khác.
+**Note:** the final `textReply(...)` in the fake does not actually read the tool result and reason over it. It is a pre-scripted reply. The test verifies **the orchestration loop and result forwarding**, not that a real LLM would interpret order status accurately. Reasoning quality and linguistic correctness require separate evaluations or integration tests.
 
-## 7. Kiểm tra thông điệp ở từng vòng thay vì chỉ so sánh text
+## 7. Inspecting Messages per Turn Rather Than Comparing Text Only
 
-Một assertion kiểu `assertThat(answer).contains("đã thanh toán")` là chưa đủ. Code có thể trả câu trả lời định sẵn mà không hề gọi tool, hoặc đã gọi tool hai lần nhưng vẫn trả đúng text.
+An assertion like `assertThat(answer).contains("paid")` is insufficient. Code could return a canned answer without ever calling the tool, or call the tool twice and still produce the expected text.
 
-Nên quan sát đồng thời ba lớp:
+Inspect three layers simultaneously:
 
-| Quan sát | Assertion gợi ý | Bắt được lỗi |
+| Observation | Suggested assertion | Bug caught |
 | --- | --- | --- |
-| Số lần model chạy | `model.prompts().size()` | Loop chạy thiếu/dư lượt |
-| Số lần callback thực thi | Counter hoặc Mockito `verify(times(n))` | Tool bị bỏ qua hoặc lặp side effect |
-| Tool definitions gửi tới model | `ToolCallingChatOptions.getToolCallbacks()` | Tool thiếu, sai tên hoặc bị expose quá rộng |
-| Lịch sử lượt hai | `Prompt.getInstructions()` có `ToolResponseMessage` | Mất tool result hoặc mất liên kết call ID |
-| Nội dung tool result | `ToolResponse.responseData()` | Trả sai dữ liệu hoặc dùng lại kết quả cũ |
-| Kết quả cuối | `ChatClient.call().content()` | Không trả nội dung mong đợi |
+| Model call count | `model.prompts().size()` | Loop runs too few or too many turns |
+| Callback execution count | Counter or Mockito `verify(times(n))` | Skipped tool or duplicated side effects |
+| Tool definitions sent to model | `ToolCallingChatOptions.getToolCallbacks()` | Missing tool, wrong name, or over-exposed tools |
+| Turn-two history | `Prompt.getInstructions()` contains `ToolResponseMessage` | Lost tool result or broken call ID link |
+| Tool result content | `ToolResponse.responseData()` | Wrong data returned or stale result reused |
+| Final output | `ChatClient.call().content()` | Missing expected final answer |
 
-Tool-call ID là định danh dùng ghép câu trả lời của tool vào đúng lời gọi. Nó không phải idempotency key của hành động nghiệp vụ. Với tool có side effect, service phải có operation ID độc lập và cơ chế chống thực thi lặp.
+The tool-call ID correlates a tool response to its originating call. It is not a business action idempotency key. For tools with side effects, the service must enforce an independent operation ID and duplicate-execution protection.
 
-## 8. Biến thể có ToolContext
+## 8. Variant with ToolContext
 
-Trong ứng dụng thực tế, `ToolContext` chuyển những giá trị không dành cho model như tenant hoặc request ID tới callback. Khi test, không để model tự tạo `tenantId` từ JSON arguments. Tạo context ở phía request:
+In real applications, `ToolContext` passes non-model values such as tenant or request IDs to callbacks. In tests, never let the model invent `tenantId` in JSON arguments. Attach context on the request side:
 
 ~~~java
 String answer = client.prompt()
-    .user("Tra cứu ORD-100")
+    .user("Look up ORD-100")
     .tools(orderTools)
     .toolContext(Map.of(
         "tenantId", "tenant-test",
@@ -425,12 +425,12 @@ String answer = client.prompt()
     .content();
 ~~~
 
-Tool có thể nhận thêm tham số `ToolContext`:
+The tool can accept a `ToolContext` parameter:
 
 ~~~java
-@Tool(name = "lookup_order", description = "Tra cứu đơn theo tenant")
+@Tool(name = "lookup_order", description = "Look up order by tenant")
 public String lookupOrder(
-        @ToolParam(description = "Mã đơn hàng") String orderId,
+        @ToolParam(description = "Order ID") String orderId,
         ToolContext toolContext) {
 
     String tenantId =
@@ -442,110 +442,110 @@ public String lookupOrder(
 }
 ~~~
 
-Kiểm thử nên xác nhận `tenantId` đúng được truyền tới service; khi thiếu hoặc sai quyền, callback/service từ chối. Việc gắn context không thay thế xác thực principal và kiểm tra quyền trên tài nguyên. Với `ToolCallingChatOptions`, có thể đọc `getToolContext()` của prompt được fake ghi lại để xác minh các giá trị server đã đặt.
+Tests should verify the right `tenantId` reaches the service; when missing or unauthorized, the callback/service rejects it. Attaching context does not replace principal authentication and resource authorization checks. With `ToolCallingChatOptions`, you can inspect `getToolContext()` on prompts recorded by the fake to confirm server-supplied values.
 
-## 9. Các trường hợp âm và ranh giới an toàn
+## 9. Negative Cases and Safety Boundaries
 
-### Tool name không tồn tại
+### Nonexistent tool name
 
-Fake trả `AssistantMessage.ToolCall` có tên `delete_all_orders` nhưng request chỉ đăng ký `lookup_order`. Không được để việc model biết hoặc đoán tên khiến service quản trị chạy. Với cấu hình Spring AI 2.1.x mặc định, resolution fallback tắt: công cụ không được gắn vào request không được tự động resolve. Kiểm tra callback không được gọi; cách lỗi hiển thị hoặc được ném phụ thuộc `ToolExecutionExceptionProcessor` và cấu hình ứng dụng.
+The fake returns an `AssistantMessage.ToolCall` named `delete_all_orders`, while the request only registered `lookup_order`. Never allow a model knowing or guessing a tool name to run an administrative service. Under Spring AI 2.1.x defaults, resolution fallback is disabled: tools not attached to the request are not resolved automatically. Verify the callback is not called; how errors surface or throw depends on `ToolExecutionExceptionProcessor` and application configuration.
 
-### JSON arguments không hợp lệ
+### Invalid JSON arguments
 
-Fake có thể trả `arguments = "{bad json"` hoặc thiếu trường bắt buộc. Kiểm tra exception/result được xử lý rõ ràng, không gọi service nghiệp vụ với dữ liệu mặc định tự suy đoán. Một schema hợp lệ không thay thế validation nghiệp vụ.
+The fake might return `arguments = "{bad json"` or omit a required field. Verify that the exception/result is handled cleanly and never calls the business service with guessed defaults. A valid schema does not replace business validation.
 
-### Tool ném exception
+### Tool throws an exception
 
-Ví dụ callback gọi một service trả lỗi `403` hoặc `500`. Test cần xác nhận policy lỗi đã chọn:
+For example, the callback calls a service returning a `403` or `500` error. Tests must verify the chosen error policy:
 
-- Không retry lỗi authorization/validation.
-- Runtime exception có thể được chuyển về model thành tool result với processor mặc định.
-- Nếu bật `spring.ai.tools.throw-exception-on-error=true`, caller có thể nhận exception thay vì một phản hồi cuối thông thường.
-- Không gửi stack trace, secret hoặc payload nhạy cảm cho model và logs mặc định.
+- Never retry authorization or validation failures.
+- Runtime exceptions may be returned to the model as a tool result under the default processor.
+- With `spring.ai.tools.throw-exception-on-error=true`, the caller may receive the exception directly instead of a normal final response.
+- Never send stack traces, secrets, or sensitive payloads to the model or default logs.
 
-Đừng để fake luôn có một câu trả lời thứ hai “thành công” dù tool trước đó đã thất bại; nếu cần kiểm thử nhánh lỗi, hãy lập kịch bản kết quả đúng với chính sách xử lý lỗi được triển khai.
+Do not script the fake to always return a "success" second reply after a tool has failed; when testing error branches, script outcomes matching your implemented error-handling policy.
 
-### Model tiếp tục yêu cầu tool
+### Model keeps requesting tools
 
-Một fake có kịch bản `toolCall → toolCall → text` kiểm tra nhiều vòng. Đặt giới hạn iteration và deadline trong ứng dụng hoặc advisor; thêm bài test khi model không ngừng yêu cầu gọi tool. Fake nên thất bại khi số response bị dùng hết thay vì im lặng trả null hoặc lặp cùng câu trả lời.
+A fake scripted with `toolCall → toolCall → text` tests multi-round loops. Configure iteration limits and deadlines in your application or advisor, and add a test for when the model never stops requesting tools. The fake should fail when its scripted responses run out rather than silently returning `null` or repeating the same reply.
 
-### Không có tool nhưng mô hình yêu cầu tool
+### No tools registered, yet model requests a tool
 
-Phải có bài test cho request không đăng ký callback, nhưng model sinh tool call. Đây không phải bằng chứng model đã thực thi hành động. Ứng dụng cần từ chối hoặc xử lý theo chính sách; không tự động lấy công cụ nguy hiểm từ application-wide resolver.
+Write a test for a request with no callbacks registered where the model still emits a tool call. That is not proof the model executed anything. The application must reject or handle it per policy rather than silently resolving dangerous tools from an application-wide resolver.
 
-### returnDirect và confirmation
+### returnDirect and confirmation
 
-Tool có `returnDirect=true` có thể kết thúc vòng lặp ngay sau khi thực thi mà không gọi lại mô hình; đừng áp dụng assertion “luôn có hai model calls” cho nhánh đó. Khi một tool cần confirmation, workflow phải dừng để chờ quyết định; không giả lập confirmation bằng cách cho fake trả ngay câu trả lời thành công.
+A tool with `returnDirect=true` can terminate the loop right after execution without calling the model again; do not apply a "must have two model calls" assertion to that branch. When a tool requires confirmation, the workflow must pause awaiting a decision; never simulate confirmation by having the fake immediately return a success reply.
 
-## 10. Kiểm thử streaming khác blocking ở điểm nào?
+## 10. How Does Streaming Differ from Blocking Tests?
 
-Bài test trên cố ý chỉ kiểm thử `.call()`. Không tái sử dụng ScriptedChatModel blocking cho `.stream()` mà kỳ vọng hành vi tương đương. Streaming đi qua `Flux<ChatResponse>` và `MessageAggregator`, cần một kịch bản phát chunk đúng thứ tự.
+The test class above intentionally tests `.call()` only. Do not reuse a blocking `ScriptedChatModel` for `.stream()` expecting identical behavior. Streaming flows through `Flux<ChatResponse>` and `MessageAggregator`, requiring a properly ordered chunk script.
 
-Spring AI 2.1.x có thể phát các `ToolCallPart` từng phần khi model đang streaming arguments. **Partial tool-call delta không phải tool call hoàn chỉnh**: `getToolCalls()` và `hasToolCalls()` bỏ qua các phần này, nên `ToolCallingManager` không được thực thi chỉ vì nhận một fragment JSON. Phản hồi streaming cần phát **complete tool call** sau các delta, để aggregator/advisor nhận dạng một lời gọi có thể thực thi.
+Spring AI 2.1.x can emit incremental `ToolCallPart` chunks while the model streams arguments. **A partial tool-call delta is not a complete tool call**: `getToolCalls()` and `hasToolCalls()` ignore these fragments, so `ToolCallingManager` must not execute just because a JSON fragment arrived. The streaming response must emit a **complete tool call** after the deltas for the aggregator/advisor to recognize an executable call.
 
-Khi mở rộng bài test cho streaming:
+When extending tests for streaming:
 
-1. Tạo fake `ChatModel.stream(Prompt)` trả `Flux` có những chunk đã định nghĩa.
-2. Cho fake phát một hoặc nhiều partial argument chunks, rồi phát complete tool call.
-3. Xác nhận callback **không** chạy trên partial fragments và chỉ chạy đúng một lần sau complete tool call.
-4. Xác nhận tool result được đưa vào iteration tiếp theo và text output cuối khớp.
-5. Kiểm thử cancellation, timeout và giới hạn thời gian nếu ứng dụng dùng SSE hoặc WebFlux.
+1. Build a fake `ChatModel.stream(Prompt)` returning a `Flux` of scripted chunks.
+2. Have the fake emit one or more partial argument chunks, followed by a complete tool call.
+3. Verify the callback does **not** run on partial fragments and runs exactly once after the complete tool call.
+4. Verify the tool result feeds into the next iteration and the final text output matches.
+5. Test cancellation, timeouts, and time limits if your application uses SSE or WebFlux.
 
-Không gộp trực tiếp mọi `ChatResponse` chunk bằng cách lấy các tool call list rồi nối chuỗi; hãy dùng cơ chế aggregation của Spring AI để tránh tạo tool call trùng hoặc xử lý JSON chưa hoàn chỉnh.
+Do not manually combine every `ChatResponse` chunk by concatenating raw tool call lists; rely on Spring AI's aggregation mechanism to avoid duplicate tool calls or executing incomplete JSON.
 
-## 11. Ma trận kiểm thử tối thiểu
+## 11. Minimum Test Matrix
 
-| Kịch bản | Số model turns mong đợi | Tool executions mong đợi | Xác nhận trọng tâm |
+| Scenario | Expected model turns | Expected tool executions | Primary assertion |
 | --- | --- | --- | --- |
-| Text-only reply | 1 | 0 | Không tự gọi tool |
-| Tool reply, sau đó text | 2 | 1 | Có tool result ở prompt lượt 2 |
-| Hai tool calls trong cùng một reply, sau đó text | 2 | 2 | Hai kết quả gắn đúng call ID |
-| Tool call ở hai lượt liên tiếp, rồi text | 3 | 2 | Thứ tự và lịch sử đúng |
-| Response chứa text nói “call tool” nhưng không có ToolCall | 1 | 0 | Không nhận diện nhầm text |
-| Tool name chưa đăng ký | Theo chính sách lỗi | 0 | Không thực thi ngoài allowlist |
-| Arguments sai JSON/schema | Theo chính sách lỗi | 0 thành công | Validation trước side effect |
-| Tool thiếu quyền | Theo chính sách lỗi | 0 side effect | Authorization tại service |
-| Tool returnDirect | 1 | 1 | Không gửi tool result về model |
-| Tool yêu cầu confirmation | 1 trước khi duyệt | 0 trước khi duyệt | Pause đúng và không tự chạy |
-| Streaming partial ToolCallPart | Theo chunk/turn | 0 ở partial | Chỉ complete call mới được execute |
-| Model liên tục gọi tool | Bị chặn bởi limit | Hữu hạn | Không vòng lặp vô hạn |
+| Text-only reply | 1 | 0 | No tool invoked |
+| Tool reply, then text | 2 | 1 | Tool result present in turn-2 prompt |
+| Two tool calls in one reply, then text | 2 | 2 | Both results matched to call IDs |
+| Tool calls across two consecutive turns, then text | 3 | 2 | Correct ordering and history |
+| Reply contains text saying "call tool" with no `ToolCall` | 1 | 0 | Text is not misread as a tool call |
+| Unregistered tool name | Per error policy | 0 | Nothing executes outside allowlist |
+| Invalid JSON/schema arguments | Per error policy | 0 successful | Validation stops before side effects |
+| Unauthorized tool call | Per error policy | 0 side effects | Service enforces authorization |
+| `returnDirect` tool | 1 | 1 | Tool result not sent back to model |
+| Tool requiring confirmation | 1 before approval | 0 before approval | Pauses properly without auto-executing |
+| Streaming partial `ToolCallPart` | Per chunks/turns | 0 on partials | Executes only on complete call |
+| Model continuously requests tools | Stopped by limit | Finite | No infinite loop |
 
-Số lượt cụ thể phụ thuộc số tool call, `returnDirect`, confirmation và chính sách lỗi. Đừng hardcode một kỳ vọng “tool call luôn làm model gọi đúng hai lần” cho mọi workflow.
+Exact turn counts depend on the number of tool calls, `returnDirect`, confirmations, and error policies. Never hardcode a universal "a tool call always causes two model calls" expectation across all workflows.
 
-## 12. Các lỗi thường gặp khi giả lập ChatModel
+## 12. Common Mistakes When Mocking ChatModel
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Test chỉ so sánh câu trả lời cuối | Không phát hiện tool bị bỏ qua/lặp | Kiểm tra count và prompt history |
-| Trả chuỗi JSON trong content để giả tool call | `hasToolCalls()` vẫn false | Tạo `AssistantMessage.ToolCall` |
-| Dùng sai tên tool trong fixture | Tool manager không tìm thấy callback | Đồng bộ annotation `@Tool(name=...)` |
-| Fake tiếp tục trả một response cuối vô hạn | Che giấu lỗi vòng lặp | Queue hữu hạn, fail fast khi hết |
-| Gọi `ChatModel` trực tiếp nhưng đòi callback chạy | Hiểu sai kiến trúc 2.x | Dùng `ChatClient` hoặc tự gọi `ToolCallingManager` |
-| Giả lập cùng lúc cả ChatModel và ToolCallingManager | Không kiểm tra được kết nối thực giữa các lớp | Mock đúng ranh giới; giữ manager/advisor thật ở component test |
-| Dùng external API trong unit test | Chậm, dễ flaky và gây side effect | Fake model, mock downstream |
-| Không kiểm tra ToolContext | Bỏ sót lỗi tenant/user scope | Assert context server cấp và quyền ở service |
-| Cho streaming fake chỉ phát partial tool calls | Không có complete call để execute | Phát complete ToolCallPart sau deltas |
-| Dựa vào một model provider duy nhất | Không thấy khác biệt schema/provider | Thêm contract/integration tests riêng |
+| Only asserting the final text answer | Misses skipped or repeated tool calls | Assert call counts and prompt history |
+| Returning a JSON string in text content to fake a tool call | `hasToolCalls()` stays false | Construct `AssistantMessage.ToolCall` |
+| Wrong tool name in fixture | Tool manager cannot find callback | Match `@Tool(name=...)` annotation |
+| Fake returns a final response endlessly | Hides infinite loop bugs | Use a finite queue, fail fast when empty |
+| Calling `ChatModel` directly expecting callbacks to run | Misunderstands 2.x architecture | Use `ChatClient` or call `ToolCallingManager` explicitly |
+| Mocking both `ChatModel` and `ToolCallingManager` together | Fails to test real wiring between layers | Mock at the right boundary; keep real manager/advisor in component tests |
+| Calling external APIs in unit tests | Slow, flaky, causes side effects | Fake the model, mock downstream services |
+| Not inspecting `ToolContext` | Misses tenant/user scoping bugs | Assert server-supplied context and service authorization |
+| Streaming fake emits only partial tool calls | No complete call ever executes | Emit a complete `ToolCallPart` after deltas |
+| Relying on a single model provider | Misses schema/provider differences | Add separate contract/integration tests |
 
-## Bài thực hành
+## Hands-On Exercise
 
-Xây một assistant chỉ đọc có hai tool `lookup_order` và `lookup_customer`. Tạo `ScriptedChatModel` có thể phát:
+Build a read-only assistant with two tools: `lookup_order` and `lookup_customer`. Create a `ScriptedChatModel` capable of emitting:
 
-1. Câu trả lời văn bản không có tool call.
-2. Một tool call `lookup_order` rồi câu trả lời cuối.
-3. Hai tool call trong cùng một response rồi câu trả lời cuối.
-4. Tool call có tên không được đăng ký.
-5. Tool call chứa JSON sai hoặc chỉ đến tài nguyên không được phép.
+1. A plain text answer with no tool calls.
+2. A single `lookup_order` tool call followed by a final answer.
+3. Two tool calls in the same response followed by a final answer.
+4. A tool call with an unregistered name.
+5. A tool call with invalid JSON or targeting an unauthorized resource.
 
-Viết JUnit assertions để xác nhận số model turns, số callback executions, tool-call IDs, nội dung `ToolResponseMessage`, `ToolContext` và cơ chế dừng. Sau đó tạo fake stream riêng phát partial tool-call arguments và complete tool call; bảo đảm không thực thi callback ở giai đoạn partial.
+Write JUnit assertions verifying model turn counts, callback execution counts, tool-call IDs, `ToolResponseMessage` contents, `ToolContext`, and loop termination. Then create a separate streaming fake emitting partial tool-call arguments followed by a complete tool call, ensuring the callback does not execute during the partial stage.
 
-**Câu hỏi tự kiểm tra:** Vì sao `ChatResponse.hasToolCalls() == true` không đồng nghĩa công cụ đã chạy? Tại sao cần assert `ToolResponseMessage` ở prompt thứ hai thay vì chỉ kiểm tra câu trả lời cuối? Vì sao không thể dùng cùng một scripted fake blocking để khẳng định tính đúng đắn của streaming?
+**Self-check questions:** Why does `ChatResponse.hasToolCalls() == true` not mean a tool has already executed? Why assert `ToolResponseMessage` on the second prompt instead of checking only the final answer? Why can't the same blocking scripted fake prove streaming correctness?
 
-## Ghi nhớ
+## Key Takeaways
 
-Giả lập `ChatModel` bằng các `ChatResponse` xác định trước là cách kiểm thử ổn định nhất cho nhánh có và không có tool call. Trong Spring AI 2.1.x, `ChatModel` trả phản hồi thô, còn `ChatClient` với `ToolCallingAdvisor` điều phối tool callback và gọi mô hình lại. Kịch bản không có tool phải cho kết quả ngay với 0 executions; kịch bản có tool phải thực thi đúng callback, ghi kết quả kèm call ID vào lịch sử rồi nhận câu trả lời cuối. Luôn kiểm tra số lượt, arguments, tool result, quyền, điều kiện dừng và side effect; đừng chỉ so sánh text.
+Mocking `ChatModel` with predetermined `ChatResponse` fixtures is the most reliable way to test branches with and without tool calls. In Spring AI 2.1.x, `ChatModel` returns raw responses, while `ChatClient` with `ToolCallingAdvisor` orchestrates tool callbacks and re-invokes the model. The no-tool path must return immediately with 0 executions; the tool-calling path must execute the right callback, record the result with its call ID in history, and then obtain the final answer. Always assert turn counts, arguments, tool results, permissions, stop conditions, and side effects—never compare text alone.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)

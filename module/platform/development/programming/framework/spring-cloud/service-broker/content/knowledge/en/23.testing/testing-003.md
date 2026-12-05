@@ -1,28 +1,28 @@
-# Kiểm thử đơn vị vòng đời instance, binding và operation
+# Unit Testing Instance, Binding, and Operation Lifecycles
 
-Service broker xử lý nhiều trạng thái có liên hệ với nhau: service instance được provision, cập nhật và deprovision; binding được tạo và thu hồi; operation có thể chạy đồng bộ hoặc bất đồng bộ rồi được platform truy vấn qua `last_operation`. Một lỗi nhỏ trong chuyển trạng thái có thể tạo tài nguyên trùng, cấp credential cho instance đang bị xóa hoặc báo thành công khi provider chưa hoàn tất. Unit test giúp kiểm tra các quy tắc nghiệp vụ này nhanh chóng và độc lập với cloud provider thật.
+A service broker manages several interconnected state machines: service instances are provisioned, updated, and deprovisioned; bindings are created and revoked; operations may run synchronously or asynchronously and then get polled by the platform via `last_operation`. A small bug in a state transition can create duplicate resources, issue credentials for an instance being deleted, or report success before the provider finishes. Unit tests verify these business rules quickly and independently of a real cloud provider.
 
-Với `SPRING_CLOUD_SERVICE_BROKER`, unit test nên tập trung vào domain service và application service: đầu vào được validate, state transition có hợp lệ không, repository được cập nhật thế nào, provider được gọi đúng lúc nào, operation có được ghi nhận bền vững và lỗi được xử lý ra sao. Spring Cloud Open Service Broker cung cấp lớp adapter OSB API; unit test của service nghiệp vụ không cần khởi động toàn bộ HTTP server cho mọi trường hợp. Những kiểm tra mapping HTTP, serialization và filter/security thuộc contract/integration test riêng.
+With `SPRING_CLOUD_SERVICE_BROKER`, unit tests should focus on domain services and application services: whether inputs are validated, whether state transitions are valid, how repositories are updated, when the provider is called, whether operations are persisted durably, and how errors are handled. Spring Cloud Open Service Broker provides the OSB API adapter layer; unit tests for business services do not need to boot an entire HTTP server for every case. Verifying HTTP mapping, serialization, and filters/security belongs in separate contract/integration tests.
 
-## 1. Phạm vi của unit test
+## 1. Scope of Unit Tests
 
-Một unit test tốt kiểm tra một quy tắc hoặc một hành vi có ý nghĩa với chi phí thấp. Nó không cần database, message broker hoặc cloud provider thật.
+A good unit test verifies one meaningful rule or behavior at low cost. It does not require a real database, message broker, or cloud provider.
 
-| Thành phần | Unit test nên kiểm tra | Dependency thường mock/fake |
+| Component | What Unit Tests Should Verify | Typical Mocks/Fakes |
 |---|---|---|
-| Domain state machine | Chuyển trạng thái hợp lệ, từ chối chuyển trạng thái sai | Không cần Spring context |
-| Provision service | Validate request, tạo instance/operation, quyết định sync hay async | Repository, provider port, clock, operation service |
-| Update service | So sánh plan/parameters, kiểm tra capability và trạng thái instance | Repository, provider client |
-| Deprovision service | Ngăn xóa khi còn binding theo policy, cleanup đúng external ID | Repository, provider port |
-| Binding service | Consumer/instance hợp lệ, credential thuộc đúng binding, idempotency | Binding repository, credential provider |
-| Operation service | Lưu state, ánh xạ trạng thái và `last_operation` | Operation repository, clock |
-| Retry/reconciliation policy | Phân loại lỗi, tính `nextRetryAt`, không retry lỗi vĩnh viễn | Clock, policy config |
+| Domain state machine | Valid state transitions, rejecting invalid transitions | No Spring context needed |
+| Provision service | Validate request, create instance/operation, decide sync vs async | Repository, provider port, clock, operation service |
+| Update service | Compare plan/parameters, check capability and instance state | Repository, provider client |
+| Deprovision service | Block deletion while bindings remain per policy, clean up exact external ID | Repository, provider port |
+| Binding service | Valid consumer/instance, credential scoped to right binding, idempotency | Binding repository, credential provider |
+| Operation service | Persist state, map state and `last_operation` | Operation repository, clock |
+| Retry/reconciliation policy | Classify errors, compute `nextRetryAt`, never retry permanent errors | Clock, policy config |
 
-Unit test không chứng minh được HTTP contract của OSB API, transaction thật của database hoặc behavior của provider. Các trường hợp đó cần contract test, repository test hoặc integration test tương ứng. Mục tiêu ở đây là kiểm tra logic nghiệp vụ mà không biến mọi test thành một lần khởi động ứng dụng.
+Unit tests do not prove the OSB API HTTP contract, real database transactions, or provider behavior. Those belong to contract tests, repository tests, or integration tests respectively. The goal here is to test business logic without turning every test into an application startup.
 
-## 2. Xác định state machine trước khi viết test
+## 2. Defining the State Machine Before Writing Tests
 
-Trước khi viết assertion, cần biết các trạng thái và chuyển trạng thái hợp lệ. Một mô hình tham khảo:
+Before writing assertions, you must know the valid states and transitions. A reference model:
 
 ```mermaid
 stateDiagram-v2
@@ -40,7 +40,7 @@ stateDiagram-v2
     DEPROVISION_RETRY --> DEPROVISIONING: retry claimed
 ```
 
-Binding có state machine riêng:
+Bindings have their own state machine:
 
 ```text
 CREATING -> ACTIVE -> UNBINDING -> REVOKED
@@ -49,15 +49,15 @@ CREATING -> ACTIVE -> UNBINDING -> REVOKED
   FAILED     FAILED       RETRY
 ```
 
-Operation có thể dùng các trạng thái nội bộ như `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `RETRY` hoặc `UNKNOWN`. Đây là mô hình nội bộ; response OSB `last_operation` cần ánh xạ sang các state mà API hỗ trợ, thường là `in progress`, `succeeded` hoặc `failed`.
+Operations may use internal states such as `PENDING`, `IN_PROGRESS`, `SUCCEEDED`, `FAILED`, `RETRY`, or `UNKNOWN`. This is an internal model; the OSB `last_operation` response must map to the states supported by the API, typically `in progress`, `succeeded`, or `failed`.
 
-Unit test cần kiểm tra cả đường đi hợp lệ lẫn các chuyển trạng thái bị cấm. Ví dụ, `DEPROVISIONING` không được chuyển ngược thành `AVAILABLE` chỉ vì một worker provision/update cũ ghi kết quả muộn.
+Unit tests must check both valid paths and forbidden transitions. For example, `DEPROVISIONING` must never transition back to `AVAILABLE` simply because an old provision/update worker writes a late result.
 
-## 3. Chuẩn bị test fixture ổn định
+## 3. Preparing Stable Test Fixtures
 
-Không nên lặp lại hàng chục constructor dài trong từng test. Dùng fixture factory hoặc test data builder để tạo instance, binding, operation và request hợp lệ; mỗi test chỉ thay đổi phần liên quan đến tình huống đang kiểm tra.
+Do not repeat dozens of long constructor calls in every test. Use fixture factories or test data builders to construct valid instances, bindings, operations, and requests; each test alters only what relates to the scenario under test.
 
-Ví dụ builder đơn giản:
+Simple builder example:
 
 ```java
 public final class TestInstances {
@@ -89,11 +89,11 @@ public final class TestInstances {
 }
 ```
 
-Tên class, constructor và field ở đây minh họa cho domain model của ứng dụng; thay bằng model thực tế. Fixture nên có giá trị rõ ràng và hợp lệ. Tránh dùng một object mặc định với nhiều field `null`, vì test có thể vô tình kiểm tra một dữ liệu không giống production.
+Class, constructor, and field names here illustrate the application's domain model; replace them with your actual model. Fixtures should have clear, valid values. Avoid using a default object with many `null` fields, as tests might accidentally verify data unlike production.
 
-### Nguyên tắc đặt tên test
+### Test Naming Principles
 
-Tên test nên mô tả điều kiện và kết quả, ví dụ:
+Test names should describe the condition and outcome, for example:
 
 - `provision_creates_instance_and_operation_when_request_is_valid`
 - `provision_reuses_existing_operation_for_same_instance_request`
@@ -101,11 +101,11 @@ Tên test nên mô tả điều kiện và kết quả, ví dụ:
 - `unbind_revokes_only_credentials_of_requested_binding`
 - `last_operation_returns_failed_when_worker_marks_operation_failed`
 
-Tên cụ thể giúp đọc báo cáo test mà không phải mở từng method để hiểu lỗi.
+Specific names make test reports readable without opening each method to understand failures.
 
-## 4. Cấu hình JUnit 5 và Mockito
+## 4. Configuring JUnit 5 and Mockito
 
-Với service thuần Java, JUnit 5 và Mockito thường đủ. Dùng `MockitoExtension` để khởi tạo mock và inject dependency:
+For plain Java services, JUnit 5 and Mockito are usually sufficient. Use `MockitoExtension` to initialize mocks and inject dependencies:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -128,20 +128,20 @@ class ProvisionServiceTest {
 }
 ```
 
-`@InjectMocks` phù hợp với service có constructor dependency rõ ràng. Nếu cần `Clock`, policy hoặc mapper, khai báo mock/fake tương ứng và truyền vào constructor. Không cần `@SpringBootTest` cho một service chỉ chứa logic Java và dependency đã mock.
+`@InjectMocks` works well for services with explicit constructor dependencies. If `Clock`, policies, or mappers are needed, declare corresponding mocks/fakes and pass them into the constructor. `@SpringBootTest` is unnecessary for a service containing only Java logic and mocked dependencies.
 
-## 5. Kiểm thử provision đồng bộ
+## 5. Testing Synchronous Provisioning
 
-Với provider có thể hoàn tất nhanh, service có thể tạo instance và trả response đồng bộ. Test nên kiểm tra:
+For providers that complete quickly, the service can create the instance and return a synchronous response. Tests should verify:
 
-1. Service tìm thấy service/plan và xác minh request.
-2. Instance được lưu với trạng thái ban đầu phù hợp.
-3. Provider được gọi đúng một lần với parameters đã chuẩn hóa.
-4. External resource ID được lưu sau khi provider thành công.
-5. Instance chuyển sang `AVAILABLE` và operation (nếu có) được ghi nhận thành công.
-6. Provider không được gọi nếu request không hợp lệ.
+1. The service looks up the service/plan and validates the request.
+2. The instance is saved with the appropriate initial state.
+3. The provider is called exactly once with normalized parameters.
+4. The external resource ID is persisted after provider success.
+5. The instance transitions to `AVAILABLE` and the operation (if any) is recorded as succeeded.
+6. The provider is never called if the request is invalid.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```java
 @Test
@@ -167,9 +167,9 @@ void provision_marks_instance_available_after_provider_success() {
 }
 ```
 
-Đây là ví dụ theo service đồng bộ tự định nghĩa. Nếu ứng dụng dùng reactive API hoặc operation async, test cần kiểm tra publisher/operation state tương ứng thay vì giả định method trả về `ProvisionResult` trực tiếp.
+This example follows a custom synchronous service. If the application uses a reactive API or async operations, tests must verify the corresponding publisher/operation state rather than assuming the method returns `ProvisionResult` directly.
 
-### Kiểm tra provider không được gọi khi validation thất bại
+### Verifying the Provider Is Not Called When Validation Fails
 
 ```java
 @Test
@@ -184,21 +184,21 @@ void provision_rejects_invalid_plan_without_calling_provider() {
 }
 ```
 
-Assertion `verifyNoInteractions` hữu ích khi muốn chứng minh side effect không xảy ra. Chỉ dùng trên dependency mà test thực sự kỳ vọng chưa được gọi; nếu service có thao tác đọc repository để validate thì hãy verify chính xác các lời gọi đọc thay vì kiểm tra toàn bộ repository không tương tác.
+`verifyNoInteractions` is helpful when proving no side effects occurred. Use it only on dependencies you genuinely expect to remain untouched; if the service reads from a repository during validation, verify the exact read calls instead of asserting zero interactions on the entire repository.
 
-## 6. Kiểm thử provision bất đồng bộ
+## 6. Testing Asynchronous Provisioning
 
-Khi provider cần thời gian dài, broker thường lưu operation và trả `202 Accepted`. Unit test service nên kiểm tra operation được tạo bền vững trước khi job được phát đi, và không đánh dấu instance `AVAILABLE` ngay khi mới chấp nhận request.
+When a provider takes a long time, the broker typically saves an operation and returns `202 Accepted`. Service unit tests should verify that the operation is persisted durably before dispatching the job, and that the instance is not marked `AVAILABLE` immediately upon accepting the request.
 
-Các tình huống quan trọng:
+Key scenarios:
 
-- Request hợp lệ tạo instance `PROVISIONING` và operation `IN_PROGRESS`/`PENDING`.
-- Outbox event được tạo cùng operation theo application service contract.
-- Provider chưa được gọi trực tiếp trong HTTP acceptance path nếu worker chịu trách nhiệm side effect.
-- Request lặp cùng instance ID không tạo operation thứ hai.
-- Nếu request không cho phép async nhưng service bắt buộc async, trả lỗi `AsyncRequired` theo mapping OSB API.
+- Valid request creates an instance in `PROVISIONING` and an operation in `IN_PROGRESS`/`PENDING`.
+- An outbox event is created alongside the operation per the application service contract.
+- The provider is not called directly in the HTTP acceptance path if a worker handles side effects.
+- Repeated requests with the same instance ID do not create a second operation.
+- If the request disallows async while the service requires async, throw `AsyncRequired` per OSB API mapping.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -220,24 +220,24 @@ void accepts_async_provision_and_records_operation() {
 }
 ```
 
-Nếu outbox được ghi trực tiếp trong cùng database transaction, `outboxPublisher` trong ví dụ có thể là repository thay vì message publisher. Unit test kiểm tra application service gọi đúng port; transaction atomic thực sự cần repository/integration test riêng.
+If the outbox is written directly within the same database transaction, `outboxPublisher` in the example may be a repository rather than a message publisher. Unit tests verify the application service calls the right port; true transactional atomicity requires separate repository/integration tests.
 
-## 7. Kiểm thử state transition của instance
+## 7. Testing Instance State Transitions
 
-Nên có test cho từng transition quan trọng và những transition không được phép:
+Tests should exist for every key transition as well as disallowed transitions:
 
-| Trạng thái hiện tại | Sự kiện | Kết quả mong đợi |
+| Current State | Event | Expected Outcome |
 |---|---|---|
-| `PROVISIONING` | Provider xác nhận sẵn sàng | `AVAILABLE` |
-| `PROVISIONING` | Lỗi tạm thời | `PROVISION_RETRY` hoặc operation retry |
-| `AVAILABLE` | Update được chấp nhận | `UPDATING` |
-| `UPDATING` | Update thành công | `AVAILABLE` với cấu hình mới |
-| `AVAILABLE` | Deprovision được chấp nhận | `DEPROVISIONING` |
-| `DEPROVISIONING` | Provider xác nhận xóa | `DEPROVISIONED` |
-| `DEPROVISIONING` | Worker provision cũ báo success | Không được chuyển ngược sang `AVAILABLE` |
-| `DEPROVISIONED` | Bind mới | Bị từ chối |
+| `PROVISIONING` | Provider confirms ready | `AVAILABLE` |
+| `PROVISIONING` | Transient failure | `PROVISION_RETRY` or operation retry |
+| `AVAILABLE` | Update accepted | `UPDATING` |
+| `UPDATING` | Update succeeded | `AVAILABLE` with new configuration |
+| `AVAILABLE` | Deprovision accepted | `DEPROVISIONING` |
+| `DEPROVISIONING` | Provider confirms deletion | `DEPROVISIONED` |
+| `DEPROVISIONING` | Old provision worker reports success | Must not transition back to `AVAILABLE` |
+| `DEPROVISIONED` | New bind | Rejected |
 
-Ví dụ kiểm tra transition không hợp lệ:
+Example testing an invalid transition:
 
 ```java
 @Test
@@ -250,21 +250,21 @@ void deprovisioning_instance_cannot_become_available_from_stale_worker() {
 }
 ```
 
-Ví dụ này dùng version để biểu diễn worker cũ. Nếu domain model không nhận version trong method, kiểm tra optimistic locking ở application service/repository layer. Mấu chốt là kết quả cũ không được ghi đè trạng thái mới hơn.
+This example uses a version to represent a stale worker. If the domain model does not accept a version in its methods, verify optimistic locking at the application service/repository layer. The key point is that stale outcomes must never overwrite newer state.
 
-## 8. Kiểm thử update service instance
+## 8. Testing Service Instance Updates
 
-Update thường phụ thuộc capability `plan_updateable`, plan hiện tại, plan đích và parameter schema. Unit test cần bao phủ:
+Updates typically depend on the `plan_updateable` capability, current plan, target plan, and parameter schemas. Unit tests must cover:
 
-- Từ chối update khi service/plan không hỗ trợ.
-- Từ chối update khi instance đang provision hoặc deprovision.
-- Chấp nhận update khi instance ở trạng thái cho phép và target plan hợp lệ.
-- Gửi provider đúng delta/configuration thay vì tạo instance mới.
-- Chỉ cập nhật plan/parameters hiện tại sau khi provider xác nhận thành công theo policy.
-- Request lặp không áp dụng cùng một thay đổi nhiều lần.
-- Lỗi provider không để broker ghi trạng thái mới như thể update đã hoàn tất.
+- Rejecting updates when the service/plan does not support them.
+- Rejecting updates when the instance is provisioning or deprovisioning.
+- Accepting updates when the instance is in an eligible state and the target plan is valid.
+- Sending the exact delta/configuration to the provider rather than creating a new instance.
+- Updating current plan/parameters only after provider confirmation per policy.
+- Repeated requests do not apply the same change multiple times.
+- Provider failures do not leave the broker recording new state as if the update completed.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -281,21 +281,21 @@ void update_rejects_instance_that_is_deprovisioning() {
 }
 ```
 
-Đối với update bất đồng bộ, kiểm tra operation ID và trạng thái `UPDATING`; worker test riêng kiểm tra kết quả provider rồi cập nhật instance.
+For async updates, verify the operation ID and `UPDATING` state; separate worker tests verify provider outcomes and subsequent instance updates.
 
-## 9. Kiểm thử deprovision đồng bộ và bất đồng bộ
+## 9. Testing Synchronous and Asynchronous Deprovisioning
 
-Deprovision cần kiểm tra cả an toàn dữ liệu và side effect:
+Deprovisioning requires testing both data safety and side effects:
 
-- Instance không tồn tại hoặc service/plan không khớp được xử lý theo contract.
-- Binding còn hoạt động được xử lý theo chính sách; không xóa database đang được consumer sử dụng.
-- Provider chỉ được gọi với external resource ID đã lưu.
-- Khi provider xác nhận xóa, instance chuyển `DEPROVISIONED`.
-- Khi provider timeout chưa rõ kết quả, operation không được đánh dấu thành công giả.
-- Request DELETE lặp không tạo operation cleanup cạnh tranh hoặc xóa tài nguyên khác.
-- Khi cleanup async, `last_operation` phản ánh trạng thái worker đã lưu.
+- Non-existent instances or service/plan mismatches are handled per contract.
+- Active bindings are handled per policy; do not delete a database actively used by consumers.
+- The provider is called only with the stored external resource ID.
+- When the provider confirms deletion, the instance transitions to `DEPROVISIONED`.
+- When the provider times out with an unknown outcome, the operation is not falsely marked succeeded.
+- Repeated DELETE requests do not spawn competing cleanup operations or delete other resources.
+- For async cleanup, `last_operation` reflects the state persisted by the worker.
 
-Ví dụ kiểm tra binding còn hoạt động:
+Example testing remaining active bindings:
 
 ```java
 @Test
@@ -314,26 +314,26 @@ void deprovision_is_rejected_when_active_bindings_remain() {
 }
 ```
 
-Nếu thiết kế cho phép force cleanup binding trong deprovision, test phải xác minh thứ tự revoke binding credentials trước khi xóa tài nguyên instance. Không giả định một policy duy nhất cho mọi broker; test phải phản ánh policy đã chọn.
+If the design permits force-cleaning bindings during deprovisioning, tests must verify the ordering: revoking binding credentials before deleting the instance resource. Do not assume a single policy for all brokers; tests must reflect the chosen policy.
 
-## 10. Kiểm thử binding và unbinding
+## 10. Testing Binding and Unbinding
 
-Binding là quyền truy cập riêng của consumer. Unit test cần chứng minh binding không bị nhầm với instance và unbind chỉ tác động đúng credential.
+Bindings grant isolated access to a consumer. Unit tests must prove bindings are not confused across instances and unbinding affects only the targeted credential.
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-1. Service công bố `bindable=true` và instance đang `AVAILABLE` thì mới cho bind.
-2. `service_id`/`plan_id` khớp với instance đã provision.
-3. Consumer identity và tenant context được validate.
-4. Binding ID mới tạo credential riêng và lưu binding record.
-5. Retry cùng binding ID trả lại kết quả đã lưu hoặc operation hiện tại.
-6. Cùng binding ID nhưng consumer/instance khác bị từ chối.
-7. Instance đang `DEPROVISIONING` không nhận binding mới.
-8. Unbind thu hồi credential của binding tương ứng.
-9. Unbind lặp được xử lý idempotent.
-10. Lỗi revoke không đánh dấu binding đã thu hồi.
+1. Binding is allowed only when the service advertises `bindable=true` and the instance is `AVAILABLE`.
+2. `service_id`/`plan_id` match the provisioned instance.
+3. Consumer identity and tenant context are validated.
+4. A new binding ID creates dedicated credentials and saves a binding record.
+5. Retrying the same binding ID returns the stored result or current operation.
+6. Same binding ID with a different consumer/instance is rejected.
+7. An instance in `DEPROVISIONING` does not accept new bindings.
+8. Unbind revokes the corresponding binding's credentials.
+9. Repeated unbinds are handled idempotently.
+10. Revocation failures do not mark the binding as revoked.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -360,22 +360,22 @@ void bind_creates_scoped_credential_for_consumer() {
 }
 ```
 
-Trong test thật, không dùng secret production. Có thể dùng sentinel giả và xác minh nó không xuất hiện trong log/error. Nếu secret được lưu qua secret manager, test nên kiểm tra secret reference được lưu và credential không bị ghi vào record thông thường.
+In real tests, never use production secrets. Use dummy sentinel values and verify they do not appear in logs/errors. If secrets are stored via a secret manager, tests should verify the secret reference is persisted and raw credentials are not written to ordinary records.
 
-## 11. Kiểm thử operation và last_operation
+## 11. Testing Operations and `last_operation`
 
-Khi platform gọi `last_operation`, broker cần trả trạng thái operation đã lưu cho đúng instance và đúng operation ID. Unit test nên kiểm tra:
+When the platform calls `last_operation`, the broker must return the stored operation state for the exact instance and operation ID. Unit tests should verify:
 
-- Operation thuộc instance được truy vấn.
-- Operation ID không khớp không trả trạng thái của operation khác.
-- `IN_PROGRESS` ánh xạ thành `in progress`.
-- `SUCCEEDED` ánh xạ thành `succeeded`.
-- `FAILED` ánh xạ thành `failed` với description an toàn.
-- Operation hoàn tất không bị thay đổi chỉ vì platform polling nhiều lần.
-- Polling không gọi lại provider hoặc tạo side effect.
-- `Retry-After`/polling interval (nếu có) được tính theo policy và không âm.
+- The operation belongs to the queried instance.
+- A mismatched operation ID does not return another operation's state.
+- `IN_PROGRESS` maps to `in progress`.
+- `SUCCEEDED` maps to `succeeded`.
+- `FAILED` maps to `failed` with a safe description.
+- Completed operations are not mutated just because the platform polls repeatedly.
+- Polling does not re-invoke the provider or produce side effects.
+- `Retry-After`/polling intervals (if applicable) are computed per policy and are non-negative.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -394,11 +394,11 @@ void last_operation_returns_failed_without_restarting_provider_work() {
 }
 ```
 
-`LastOperationResult` là model domain minh họa. Response class thực tế do phiên bản Spring Cloud Open Service Broker quyết định. Test service tập trung vào state mapping; contract test riêng kiểm tra framework serialize đúng JSON OSB.
+`LastOperationResult` is an illustrative domain model. The actual response class is determined by the Spring Cloud Open Service Broker version. Service tests focus on state mapping; separate contract tests verify the framework serializes valid OSB JSON.
 
-## 12. Kiểm thử reactive service bằng StepVerifier
+## 12. Testing Reactive Services with `StepVerifier`
 
-Nếu service sử dụng Reactor `Mono`/`Flux`, không gọi `.block()` trong unit test để lấy kết quả. Dùng `StepVerifier` để kiểm tra emission, completion và error.
+If a service uses Reactor `Mono`/`Flux`, do not call `.block()` in unit tests to retrieve results. Use `StepVerifier` to verify emissions, completion, and errors.
 
 ```java
 @Test
@@ -424,9 +424,9 @@ void reactive_bind_emits_response_after_credential_is_saved() {
 }
 ```
 
-Các repository/provider method ở ví dụ là reactive port do ứng dụng định nghĩa. Với lỗi, dùng `.expectErrorMatches(...)` hoặc `.expectErrorSatisfies(...)`. Với publisher trì hoãn, có thể dùng `TestPublisher` để kiểm tra service chưa chuyển trạng thái trước khi provider hoàn tất.
+Repository/provider methods in the example are application-defined reactive ports. For errors, use `.expectErrorMatches(...)` or `.expectErrorSatisfies(...)`. For delayed publishers, `TestPublisher` can verify the service does not transition state before the provider finishes.
 
-Ví dụ kiểm tra error:
+Example error check:
 
 ```java
 StepVerifier.create(bindingService.bind(command))
@@ -436,20 +436,20 @@ StepVerifier.create(bindingService.bind(command))
 verifyNoInteractions(credentialProvider);
 ```
 
-## 13. Kiểm thử retry, idempotency và provider timeout
+## 13. Testing Retries, Idempotency, and Provider Timeouts
 
-Retry là phần quan trọng vì provider có thể đã thực hiện side effect nhưng response bị mất. Test cần mô phỏng ít nhất các trường hợp:
+Retries are critical because the provider may have already executed a side effect while the response was lost. Tests must simulate at least these scenarios:
 
-- Provider timeout trước khi tạo resource.
-- Provider tạo resource thành công nhưng response timeout.
-- Provider trả rate limit và `Retry-After`.
-- Provider trả lỗi vĩnh viễn như invalid request hoặc authorization failure.
-- Worker nhận lại cùng event hoặc operation sau restart.
-- Cùng instance/binding ID được gửi lại với fingerprint giống hoặc khác.
+- Provider times out before creating the resource.
+- Provider creates the resource successfully, but the response times out.
+- Provider returns rate limiting and `Retry-After`.
+- Provider returns permanent errors such as invalid request or authorization failure.
+- Worker receives the same event or operation again after restart.
+- Same instance/binding ID is resubmitted with an identical or different fingerprint.
 
-Unit test cần kiểm tra broker dùng cùng idempotency key qua các lần retry, không tăng attempt vô hạn và không tạo resource mới khi lookup tìm thấy resource cũ.
+Unit tests must verify the broker uses the same idempotency key across retries, does not increment attempts infinitely, and does not create a new resource when a lookup finds an existing one.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -468,11 +468,11 @@ void retry_uses_same_provider_idempotency_key() {
 }
 ```
 
-Test trên chỉ xác minh key ổn định qua hai lần gọi. Với tình huống timeout sau side effect, cần fake provider lưu resource trước khi ném timeout; lần sau fake provider phải trả lại cùng resource khi nhận cùng key. Như vậy test chứng minh hành vi idempotent thay vì chỉ đếm số lần gọi.
+The test above only proves the key remains stable across two calls. For timeout-after-side-effect scenarios, use a fake provider that persists the resource before throwing a timeout; on the next call, the fake provider must return the same resource when given the same key. That proves idempotent behavior rather than merely counting calls.
 
-## 14. Kiểm thử thời gian và retry schedule
+## 14. Testing Time and Retry Schedules
 
-Không dùng `Thread.sleep()` để chờ retry hoặc expiry trong unit test. Inject `Clock` để điều khiển thời gian:
+Never use `Thread.sleep()` to wait for retries or expirations in unit tests. Inject `Clock` to control time:
 
 ```java
 class OperationRetryPolicyTest {
@@ -491,20 +491,20 @@ class OperationRetryPolicyTest {
 }
 ```
 
-Nếu policy dùng exponential backoff và jitter, inject random/jitter source hoặc tách phần tính delay deterministic để test. Không phụ thuộc thời gian hệ thống thật vì test sẽ chập chờn theo tốc độ máy và lịch chạy CI.
+If a policy uses exponential backoff and jitter, inject a random/jitter source or extract deterministic delay calculation for testing. Do not rely on real wall-clock time because tests become flaky depending on machine speed and CI schedules.
 
-## 15. Kiểm thử bảo mật và dữ liệu nhạy cảm
+## 15. Testing Security and Sensitive Data Handling
 
-Unit test có thể kiểm tra một số quy tắc bảo mật ở service layer:
+Unit tests can verify several security rules at the service layer:
 
-- Tenant/consumer không khớp bị từ chối trước provider call.
-- Binding ID thuộc instance khác không được truy xuất credential.
-- Secret không xuất hiện trong error description hoặc log event.
-- Provider credential reference được lưu thay vì secret thô khi kiến trúc yêu cầu.
-- Deprovision chỉ sử dụng external resource ID đã xác minh.
-- Operation description không chứa raw provider response.
+- Tenant/consumer mismatches are rejected before calling the provider.
+- Binding IDs belonging to another instance cannot retrieve credentials.
+- Secrets do not appear in error descriptions or log events.
+- Provider credential references are stored instead of raw secrets when required by architecture.
+- Deprovisioning uses only the verified external resource ID.
+- Operation descriptions do not contain raw provider responses.
 
-Ví dụ dùng secret sentinel giả:
+Example using a dummy secret sentinel:
 
 ```java
 @Test
@@ -520,19 +520,19 @@ void error_description_does_not_expose_provider_secret() {
 }
 ```
 
-Để kiểm tra log redaction, có thể gắn appender test vào logging framework và xác minh secret sentinel không xuất hiện trong event. Không dùng credential thật trong fixture hoặc test report.
+To verify log redaction, attach a test appender to the logging framework and assert the secret sentinel does not appear in log events. Never use real credentials in fixtures or test reports.
 
-## 16. Kiểm thử worker và xử lý đồng thời
+## 16. Testing Workers and Concurrency Handling
 
-Unit test worker nên xác minh operation được claim, side effect chạy đúng bước và kết quả được ghi nhận. Một số trường hợp:
+Worker unit tests should verify that an operation is claimed, side effects execute in order, and outcomes are persisted. Cases include:
 
-- Operation đã `SUCCEEDED` thì worker không chạy provider lần nữa.
-- Worker không claim được lease thì không thực hiện side effect.
-- Operation bị hủy hoặc instance đã `DEPROVISIONING` thì worker cũ không ghi đè state.
-- Provider thành công nhưng result recorder lỗi thì operation có thể được reconcile.
-- Retry vượt giới hạn chuyển sang `FAILED` hoặc trạng thái cần can thiệp theo policy.
+- If an operation is already `SUCCEEDED`, the worker does not run the provider again.
+- If a worker fails to claim a lease, it executes no side effects.
+- If an operation is canceled or the instance is already `DEPROVISIONING`, a stale worker does not overwrite state.
+- If the provider succeeds but recording the result fails, the operation can be reconciled.
+- Exceeding retry limits transitions to `FAILED` or an intervention-required state per policy.
 
-Ví dụ kiểm tra worker bỏ qua operation đã hoàn tất:
+Example verifying a worker skips an already-completed operation:
 
 ```java
 @Test
@@ -547,11 +547,11 @@ void worker_does_not_repeat_completed_operation() {
 }
 ```
 
-Race condition giữa hai JVM hoặc transaction isolation thật không thể được chứng minh chỉ bằng mock. Dùng repository/database integration test để xác minh unique constraint, optimistic locking, lease claim và transaction boundary. Unit test vẫn hữu ích để kiểm tra worker tuân theo kết quả claim.
+Race conditions between two JVMs or real transaction isolation cannot be proven with mocks alone. Use repository/database integration tests to verify unique constraints, optimistic locking, lease claiming, and transaction boundaries. Unit tests remain valuable for verifying the worker respects the claim result.
 
-## 17. Dùng ArgumentCaptor để kiểm tra dữ liệu gửi provider
+## 17. Using `ArgumentCaptor` to Inspect Provider Payloads
 
-Không chỉ verify provider được gọi; hãy kiểm tra request chứa đúng external ID, resource name, plan và ownership metadata:
+Do not only verify that the provider was called; verify that the request contains the right external ID, resource name, plan, and ownership metadata:
 
 ```java
 @Test
@@ -568,67 +568,67 @@ void deprovision_uses_external_id_from_instance_record() {
 }
 ```
 
-Nếu provider request là object, capture object rồi kiểm tra field cụ thể. Tránh assertion quá chi tiết vào mọi field nội bộ không liên quan; test nên tập trung vào những giá trị quyết định hành vi và an toàn.
+If the provider request is an object, capture the object and assert on specific fields. Avoid over-specifying assertions on unrelated internal fields; tests should focus on values that determine behavior and safety.
 
-## 18. Tách unit test khỏi contract và integration test
+## 18. Separating Unit Tests from Contract and Integration Tests
 
-Không nên dùng một loại test để chứng minh mọi tầng:
+Do not use a single test type to prove every layer:
 
-| Loại test | Điều cần xác minh | Ví dụ công cụ |
+| Test Type | What to Verify | Example Tools |
 |---|---|---|
-| Domain unit test | State transition và policy | JUnit 5, AssertJ |
-| Service unit test | Orchestration và side effect boundary | JUnit 5, Mockito |
+| Domain unit test | State transitions and policies | JUnit 5, AssertJ |
+| Service unit test | Orchestration and side-effect boundaries | JUnit 5, Mockito |
 | Reactive unit test | Emission/error/completion | Reactor StepVerifier, TestPublisher |
-| Repository test | Query, unique constraint, optimistic locking | Testcontainers, database phù hợp |
+| Repository test | Queries, unique constraints, optimistic locking | Testcontainers, appropriate database |
 | OSB contract test | HTTP status, JSON schema, path/query/header mapping | WebTestClient/MockMvc, contract fixtures |
-| Provider adapter test | Mapping request/response và lỗi provider | MockWebServer/WireMock hoặc fake server |
-| End-to-end test | Platform, broker và provider phối hợp | Môi trường tích hợp riêng |
+| Provider adapter test | Request/response mapping and provider errors | MockWebServer/WireMock or fake server |
+| End-to-end test | Platform, broker, and provider collaboration | Dedicated integration environment |
 
-Unit test không cần khởi động Spring context. Nếu test cần xác minh bean wiring, filter chain, JSON serialization hoặc endpoint OSB thật, đó là test ở tầng cao hơn và nên được đặt tên/phân loại tương ứng.
+Unit tests do not need to start a Spring context. If a test must verify bean wiring, filter chains, JSON serialization, or real OSB endpoints, it belongs in a higher layer and should be named/categorized accordingly.
 
-## 19. Những anti-pattern thường gặp
+## 19. Common Anti-Patterns
 
-| Anti-pattern | Vấn đề | Cách cải thiện |
+| Anti-pattern | Problem | How to Improve |
 |---|---|---|
-| Chỉ assert HTTP status | Không chứng minh state/side effect đúng | Assert instance, binding, operation và provider interaction. |
-| Mock mọi domain object | Test chỉ xác minh cách gọi mock | Dùng domain object thật; mock boundary như repository/provider. |
-| `Thread.sleep()` trong test | Chậm và flaky | Inject `Clock`, dùng StepVerifier/TestPublisher. |
-| `@SpringBootTest` cho mọi unit test | Chậm, khó cô lập lỗi | Dùng JUnit/Mockito cho service; test context riêng khi cần. |
-| Không kiểm tra provider call | Có thể tạo side effect khi request invalid | Verify provider không được gọi trong negative path. |
-| Dùng cùng một test cho nhiều lifecycle action | Assertion khó đọc, khó định vị lỗi | Tách theo hành vi provision/update/bind/unbind/deprovision. |
-| Chỉ test happy path | Bỏ sót retry, timeout, duplicate và race | Thêm failure matrix và idempotency tests. |
-| Assert toàn bộ object quá chi tiết | Test dễ gãy khi refactor không đổi behavior | Assert field có ý nghĩa nghiệp vụ. |
-| Dùng secret thật trong fixture | Rò rỉ qua log/report | Dùng sentinel giả và kiểm tra redaction. |
+| Asserting only HTTP status | Does not prove state/side effects are right | Assert instance, binding, operation, and provider interactions. |
+| Mocking every domain object | Tests only verify mock wiring | Use real domain objects; mock boundaries like repositories/providers. |
+| `Thread.sleep()` in tests | Slow and flaky | Inject `Clock`, use StepVerifier/TestPublisher. |
+| `@SpringBootTest` for every unit test | Slow, hard to isolate failures | Use JUnit/Mockito for services; test context separately when needed. |
+| Not checking provider calls | Invalid requests might still trigger side effects | Verify provider is never called on negative paths. |
+| Testing multiple lifecycle actions in one test | Hard-to-read assertions, difficult fault isolation | Split by provision/update/bind/unbind/deprovision behavior. |
+| Testing only happy paths | Misses retries, timeouts, duplicates, and races | Add a failure matrix and idempotency tests. |
+| Overly brittle full-object assertions | Tests break on behavior-preserving refactors | Assert business-relevant fields. |
+| Using real secrets in fixtures | Leaks into logs/reports | Use dummy sentinels and test redaction. |
 
-## 20. Ma trận kiểm thử tối thiểu cho lifecycle
+## 20. Minimal Lifecycle Test Matrix
 
-| Nhóm | Happy path | Negative/failure path | Retry/concurrency |
+| Group | Happy Path | Negative/Failure Path | Retry/Concurrency |
 |---|---|---|---|
-| Provision | Tạo instance và resource | Plan sai, provider lỗi | Cùng instance ID, timeout sau side effect |
-| Update | Áp dụng cấu hình mới | Plan không updateable, state không hợp lệ | Request lặp, update cạnh tranh deprovision |
-| Deprovision | Cleanup hoàn tất | Còn binding, provider từ chối | DELETE lặp, timeout sau delete |
-| Bind | Tạo credential riêng | Instance không tồn tại, không bindable | Binding ID lặp, consumer mismatch |
-| Unbind | Revoke credential | Provider revoke lỗi | DELETE lặp, worker retry |
-| Operation | Trả in progress/succeeded/failed | Operation ID sai, instance mismatch | Polling nhiều lần không side effect |
+| Provision | Create instance and resource | Wrong plan, provider error | Same instance ID, timeout after side effect |
+| Update | Apply new configuration | Non-updateable plan, invalid state | Repeated request, update racing deprovision |
+| Deprovision | Cleanup completed | Active bindings remain, provider refuses | Repeated DELETE, timeout after delete |
+| Bind | Create dedicated credential | Non-existent instance, non-bindable | Duplicate binding ID, consumer mismatch |
+| Unbind | Revoke credential | Provider revoke failure | Repeated DELETE, worker retry |
+| Operation | Return in progress/succeeded/failed | Wrong operation ID, instance mismatch | Repeated polling causes no side effects |
 
-Không nhất thiết mọi hàng đều nằm trong cùng một test class. Hãy đặt test gần service/domain tương ứng và dùng fixture chung cho những dữ liệu thực sự lặp lại.
+Not every row has to live in the same test class. Place tests close to their corresponding service/domain and share fixtures only for genuinely repetitive data.
 
-## 21. Checklist trước khi hoàn tất unit test
+## 21. Checklist Before Completing Unit Tests
 
-- Mỗi lifecycle action có test cho happy path và ít nhất một negative path quan trọng.
-- State transition hợp lệ và transition bị cấm đều được kiểm tra.
-- Provider chỉ được gọi sau khi validation và authorization thành công.
-- Instance/binding/operation được lưu đúng trạng thái và đúng external ID.
-- Request lặp không tạo side effect mới ngoài ý muốn.
-- `last_operation` chỉ đọc state, không khởi chạy lại provider work.
-- Async acceptance không đánh dấu instance `AVAILABLE` quá sớm.
-- Timeout/unknown outcome được đối soát trước khi retry create.
-- Binding và unbinding chỉ tác động credential của binding tương ứng.
-- Worker cũ không ghi đè trạng thái mới hơn.
-- Test thời gian dùng `Clock`, không dùng sleep.
-- Reactive service được kiểm tra bằng StepVerifier/TestPublisher.
-- Secret sentinel không xuất hiện trong error/log.
-- Repository concurrency và transaction được kiểm tra ở integration test phù hợp.
-- OSB HTTP contract được kiểm tra riêng qua endpoint thật.
+- Every lifecycle action has a happy-path test and at least one critical negative-path test.
+- Both valid and forbidden state transitions are tested.
+- The provider is called only after validation and authorization succeed.
+- Instance/binding/operation records are persisted with the right states and external IDs.
+- Repeated requests produce no unintended side effects.
+- `last_operation` only reads state and never restarts provider work.
+- Async acceptance does not mark the instance `AVAILABLE` prematurely.
+- Timeouts/unknown outcomes are reconciled before retrying creation.
+- Binding and unbinding affect only the targeted binding's credentials.
+- Stale workers cannot overwrite newer state.
+- Time-dependent tests use `Clock`, never sleep.
+- Reactive services are tested with `StepVerifier`/`TestPublisher`.
+- Secret sentinels never appear in errors or logs.
+- Repository concurrency and transactions are tested in appropriate integration tests.
+- The OSB HTTP contract is tested separately via real endpoints.
 
-Unit test vòng đời instance, binding và operation có giá trị khi nó chứng minh được quy tắc nghiệp vụ và side effect boundary. Hãy kiểm tra state machine, định danh, idempotency, operation async và hành vi khi provider lỗi; dùng repository/provider mock để cô lập service, `Clock` để kiểm soát thời gian và StepVerifier cho reactive flow. Kết hợp unit test với contract/repository/integration test ở đúng tầng sẽ giúp Spring Cloud Service Broker phát hiện lỗi lifecycle sớm mà vẫn giữ bộ test nhanh, dễ đọc và đáng tin cậy.
+Unit tests for instance, binding, and operation lifecycles are valuable when they prove business rules and side-effect boundaries. Test state machines, identifiers, idempotency, async operations, and provider error handling; use repository/provider mocks to isolate services, `Clock` to control time, and `StepVerifier` for reactive flows. Combining unit tests with contract/repository/integration tests at the right layers helps a Spring Cloud Service Broker catch lifecycle bugs early while keeping the test suite fast, readable, and reliable.

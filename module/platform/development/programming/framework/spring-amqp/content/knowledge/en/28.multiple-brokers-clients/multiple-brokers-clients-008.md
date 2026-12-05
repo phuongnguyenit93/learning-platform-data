@@ -1,60 +1,60 @@
-# Connection name, metric và log cho từng broker hoặc khách hàng
+# Connection Names, Metrics, and Logs per Broker or Client
 
-## 1. Vì sao nhiều broker cần quan sát theo từng đích?
+## 1. Why Do Multiple Brokers Require Per-Target Observability?
 
-Trong **Spring AMQP**, ứng dụng gửi message bằng `RabbitTemplate`, định tuyến qua **exchange, queue, binding** và tiêu thụ qua `@RabbitListener`. Khi chỉ có một RabbitMQ broker, log “connection lost” hoặc “publisher timeout” có thể đủ để xác định nơi bắt đầu điều tra. Khi một ứng dụng phục vụ **nhiều broker hoặc nhiều khách hàng (tenant)**, các thông báo chung chung không trả lời được broker nào lỗi, nhóm khách hàng nào bị ảnh hưởng hoặc event nào chưa xử lý.
+In **Spring AMQP**, applications send messages via `RabbitTemplate`, route through **exchanges, queues, and bindings**, and consume via `@RabbitListener`. With a single RabbitMQ broker, a "connection lost" or "publisher timeout" log might be enough to start troubleshooting. When an application serves **multiple brokers or multiple clients (tenants)**, generic logs cannot tell you which broker failed, which client group is affected, or which events remain unprocessed.
 
-Ví dụ một hệ thống thanh toán dùng hai RabbitMQ cluster:
+For example, a payment system uses two RabbitMQ clusters:
 
-- **Orders**: nhận và phát sự kiện đơn hàng.
-- **Audit**: lưu thông tin sự kiện kiểm toán.
+- **Orders**: receives and emits order events.
+- **Audit**: stores audit event records.
 
-Nếu Audit bị disk alarm, Orders có thể vẫn hoạt động. Nếu lập trình viên vô tình tiêm `auditRabbitTemplate` thay cho `ordersRabbitTemplate`, event có thể đến **sai broker** mà tên exchange và routing key vẫn trông hợp lệ. Nếu listener nối sai vhost, queue có thể không tồn tại hoặc nhận message của ngữ cảnh khác.
+If Audit triggers a disk alarm, Orders may continue operating. If a developer accidentally injects `auditRabbitTemplate` instead of `ordersRabbitTemplate`, events can land on **the wrong broker** even though exchange names and routing keys look valid. If a listener connects to the wrong vhost, the queue may not exist or it may consume messages from another context.
 
-Ba lớp quan sát cần phối hợp:
+Three observability layers must work together:
 
-| Lớp | Mục tiêu | Ví dụ |
+| Layer | Goal | Example |
 | --- | --- | --- |
-| **Connection name** | Nhìn vào broker và nhận diện ứng dụng, môi trường, vai trò, instance. | `payment/prod/audit/publisher/pod-03/1` |
-| **Metrics** | Đo tỷ lệ lỗi, độ trễ và tải theo nhóm có số lượng hữu hạn. | `broker=audit`, `client_group=enterprise` |
-| **Structured logs/tracing** | Tìm đúng lần gửi, lần nhận và event nghiệp vụ cần điều tra. | `eventId`, `traceId`, `routingKey` |
+| **Connection name** | Inspect the broker and identify the app, environment, role, and instance. | `payment/prod/audit/publisher/pod-03/1` |
+| **Metrics** | Measure error rates, latency, and load across bounded-cardinality groups. | `broker=audit`, `client_group=enterprise` |
+| **Structured logs/tracing** | Locate the exact send, receive, and business event under investigation. | `eventId`, `traceId`, `routingKey` |
 
-Bài học tập trung vào **connection name, metric và log cho từng broker hoặc khách hàng** trong Spring AMQP. Các ví dụ lồng ghép publisher confirms, returns, retry, dead-letter và đối soát để giữ độ tin cậy đầu cuối.
+This lesson focuses on **connection names, metrics, and logs per broker or client** in Spring AMQP. Examples incorporate publisher confirms, returns, retries, dead-lettering, and reconciliation to preserve end-to-end reliability.
 
-## 2. Phân biệt broker, vhost, connection và khách hàng
+## 2. Distinguishing Broker, Vhost, Connection, and Client
 
-| Khái niệm | Ví dụ | Ranh giới |
+| Concept | Example | Boundary |
 | --- | --- | --- |
-| **Broker/cluster alias** | `orders`, `audit` | Tên logic ứng dụng dùng để biết đi tới hệ RabbitMQ nào. |
-| **RabbitMQ node** | `rabbit@node01` | Một tiến trình RabbitMQ; cluster có thể có nhiều node. |
-| **Virtual host** | `/orders`, `/audit` | Namespace của exchange/queue/binding và quyền truy cập trong một broker/cluster. |
-| **Connection** | Một TCP connection của client | Có user, vhost, node, client-provided name và nhiều channel. |
-| **Channel** | AMQP channel | Các publish/consume và delivery tag hoạt động trên channel. |
-| **Tenant/client** | Nhóm doanh nghiệp, gói dịch vụ hoặc khách hàng | Một tenant có thể dùng chung broker hoặc được cấp vhost/cluster riêng. |
+| **Broker/cluster alias** | `orders`, `audit` | Logical name used by the app to know which RabbitMQ system it targets. |
+| **RabbitMQ node** | `rabbit@node01` | A RabbitMQ process; a cluster can have multiple nodes. |
+| **Virtual host** | `/orders`, `/audit` | Namespace for exchanges/queues/bindings and access permissions within a broker/cluster. |
+| **Connection** | A client TCP connection | Has user, vhost, node, client-provided name, and multiple channels. |
+| **Channel** | AMQP channel | Publishes/consumes and delivery tags operate on a channel. |
+| **Tenant/client** | Business group, service tier, or customer | A tenant may share a broker or receive a dedicated vhost/cluster. |
 
-Hai mô hình thường gặp:
+Two common models:
 
 ~~~text
-Mô hình A: hai cluster riêng
+Model A: two separate clusters
   Spring Boot
     +-- ordersConnectionFactory --> Orders cluster, /orders
     +-- auditConnectionFactory  --> Audit cluster,  /audit
 
-Mô hình B: một cluster, nhiều vhost
+Model B: one cluster, multiple vhosts
   Spring Boot
     +-- tenantAConnectionFactory --> Shared cluster, /tenant-a
     +-- tenantBConnectionFactory --> Shared cluster, /tenant-b
 ~~~
 
-Vhost tách topology và quyền, **không tạo một node vật lý riêng**. Nhiều vhost trên cùng cluster vẫn chia sẻ tài nguyên broker như RAM/đĩa; memory/disk resource alarm ở một node có thể ảnh hưởng publisher của cả cluster.
+Vhosts separate topology and permissions; they **do not create separate physical nodes**. Multiple vhosts on the same cluster still share broker resources like RAM/disk; a memory/disk resource alarm on one node can throttle publishers across the entire cluster.
 
-**Connection name chỉ là metadata, không phải định danh bảo mật.** Client có thể dùng tên trùng; RabbitMQ vẫn phân quyền theo user/vhost/permissions. Không được đưa password, token, email hoặc dữ liệu nhạy cảm vào connection name.
+**A connection name is metadata only, not a security identity.** Clients can supply duplicate names; RabbitMQ still enforces authorization by user/vhost/permissions. Never put passwords, tokens, emails, or sensitive data in a connection name.
 
-## 3. Đặt connection name bằng ConnectionNameStrategy
+## 3. Setting Connection Names with ConnectionNameStrategy
 
-RabbitMQ AMQP 0-9-1 cho phép client khai báo **client-provided connection name**. Trên Spring AMQP, `CachingConnectionFactory.setConnectionNameStrategy(...)` nhận một chiến lược đặt tên được gọi khi tạo connection vật lý.
+RabbitMQ AMQP 0-9-1 lets clients declare a **client-provided connection name**. In Spring AMQP, `CachingConnectionFactory.setConnectionNameStrategy(...)` accepts a naming strategy invoked when opening a physical connection.
 
-Quy ước tên dễ tra cứu:
+An easily searchable naming convention:
 
 ~~~text
 <service>/<env>/<broker-alias>/<role>/<instance>/<sequence>
@@ -63,9 +63,9 @@ payment-service/prod/orders/client/pod-03/1
 payment-service/prod/audit/client/pod-03/1
 ~~~
 
-Trong đó, `role` có thể là `publisher`, `consumer` hoặc `client` nếu một connection được dùng cho nhiều nhiệm vụ. Không ghi tên role sai với vai trò thực tế. `instance` giúp phân biệt replica, `sequence` phân biệt các connection được tạo bởi cùng một instance.
+Here `role` can be `publisher`, `consumer`, or `client` when one connection serves multiple purposes. Never label a role inaccurately. `instance` distinguishes replicas, and `sequence` distinguishes connections opened by the same instance.
 
-Ví dụ strategy dùng `AtomicInteger`:
+Example strategy using `AtomicInteger`:
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -84,20 +84,20 @@ public final class RabbitConnectionNaming {
 }
 ~~~
 
-Tài liệu Spring AMQP gọi đây là **ConnectionNameStrategy**; nó **không chạy cho từng message hoặc channel**. `CachingConnectionFactory` có thể tái sử dụng một TCP connection cho nhiều channel. Sau reconnect, broker thấy connection mới, và strategy có thể tạo tên có sequence mới. Tên có thể trùng giữa những instance đặt cùng prefix; muốn phân biệt nên dùng instance ID duy nhất.
+Spring AMQP documentation calls this **`ConnectionNameStrategy`**; it **does not run per message or per channel**. `CachingConnectionFactory` can reuse one TCP connection across many channels. After a reconnect, the broker sees a new connection and the strategy may produce a new sequence number. Names can collide across instances using the same prefix; include a unique instance ID to differentiate them.
 
-Một cách ngắn hơn:
+A shorter form:
 
 ~~~java
 factory.setConnectionNameStrategy(
         ignored -> "payment-service/prod/orders/client");
 ~~~
 
-Cách này đủ cho một số môi trường test; với nhiều replica/connection, nên thêm instance và sequence.
+This suffices for some test setups; with multiple replicas/connections, include instance and sequence.
 
-## 4. Cấu hình hai broker rõ ràng trong Spring Boot
+## 4. Explicit Two-Broker Configuration in Spring Boot
 
-Giả định dùng Spring Boot, Java 17+ và dependency `spring-boot-starter-amqp`. Ứng dụng dùng hai bộ kết nối riêng và chỉ định bean cụ thể cho producer/consumer. **Thông tin host và vhost dưới đây là minh họa**, thay bằng endpoint và credential của môi trường.
+Assumes Spring Boot, Java 17+, and the `spring-boot-starter-amqp` dependency. The application uses two separate connection sets and explicitly qualifies beans for producers/consumers. **Hosts and vhosts below are illustrative**; substitute your environment's endpoints and credentials.
 
 ### 4.1. application.yml
 
@@ -120,9 +120,9 @@ app:
       password: ${AUDIT_RABBIT_PASSWORD}
 ~~~
 
-`app.amqp.*` là namespace **tự định nghĩa**, không được Spring Boot tự áp dụng vào mọi `CachingConnectionFactory` như `spring.rabbitmq.*`. Các giá trị phải được bind/đọc trong Java. Với production, cấu hình TLS, hostname verification, secret rotation và quyền tối thiểu cho từng user.
+`app.amqp.*` is a **custom-defined** namespace, not automatically applied by Spring Boot to every `CachingConnectionFactory` the way `spring.rabbitmq.*` is. Values must be bound/read in Java. For production, configure TLS, hostname verification, secret rotation, and least-privilege permissions per user.
 
-### 4.2. Tạo hai CachingConnectionFactory có tên riêng
+### 4.2. Creating Two Named CachingConnectionFactory Beans
 
 ~~~java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -175,7 +175,7 @@ public class MultiBrokerConnectionConfig {
         result.setConnectionNameStrategy(
                 ignored -> namePrefix + "/" + sequence.incrementAndGet());
 
-        // Tùy nhu cầu xác nhận publish trên hai broker.
+        // Based on publish confirmation needs across both brokers.
         result.setPublisherConfirmType(
                 CachingConnectionFactory.ConfirmType.CORRELATED);
         result.setPublisherReturns(true);
@@ -184,11 +184,11 @@ public class MultiBrokerConnectionConfig {
 }
 ~~~
 
-Mã minh họa chưa cấu hình TLS; không dùng nguyên cấu hình port 5672 không mã hóa nếu chính sách yêu cầu kết nối TLS. Cấu hình TLS trên từng underlying RabbitMQ Java client connection factory hoặc qua cách cấu hình Spring AMQP tương thích.
+This sample does not yet configure TLS; do not use unencrypted port 5672 directly when policy mandates TLS connections. Configure TLS on each underlying RabbitMQ Java client connection factory or via compatible Spring AMQP configuration.
 
-**Lưu ý:** một `CachingConnectionFactory` không nhất thiết chỉ có đúng một connection vật lý: số lượng còn phụ thuộc cache mode, listener, publisher connection riêng, reconnect và số instance ứng dụng.
+**Note:** a single `CachingConnectionFactory` does not necessarily open just one physical connection: the count also depends on cache mode, listeners, separate publisher connections, reconnects, and application replica count.
 
-### 4.3. Tạo RabbitTemplate và listener factory đúng broker
+### 4.3. Creating RabbitTemplate and Listener Factories for the Right Broker
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -243,11 +243,11 @@ public class MultiBrokerMessagingConfig {
 }
 ~~~
 
-`template.setMandatory(true)` cho phép nhận publisher returns với message không được route, khi factory và cơ chế callbacks/returns được cấu hình phù hợp. Confirm ACK vẫn chưa chứng minh listener đã xử lý message.
+`template.setMandatory(true)` allows receiving publisher returns for unroutable messages when the factory and callback/return handlers are configured properly. A confirm ACK still does not prove a listener processed the message.
 
-Nếu ứng dụng có nhiều bean cùng kiểu, dùng **`@Qualifier`** hoặc một cơ chế định tuyến rõ ràng. Tiêm `RabbitTemplate` không phân biệt có thể gây lỗi bean ambiguity hoặc chọn nhầm broker khi dùng `@Primary`. Không dùng `@Primary` để che giấu vấn đề thiết kế.
+When an application has multiple beans of the same type, use **`@Qualifier`** or an explicit routing mechanism. Unqualified `RabbitTemplate` injection causes bean ambiguity errors or silently picks the wrong broker when `@Primary` is used. Never use `@Primary` to mask a design flaw.
 
-### 4.4. Consumer chỉ rõ broker bằng containerFactory
+### 4.4. Consumers Specifying the Broker via containerFactory
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -260,7 +260,7 @@ public class BrokerConsumers {
         containerFactory = "ordersListenerFactory"
     )
     public void onOrder(String payload) {
-        // Đọc từ Orders broker và vhost /orders.
+        // Consumes from Orders broker and vhost /orders.
     }
 
     @RabbitListener(
@@ -268,18 +268,18 @@ public class BrokerConsumers {
         containerFactory = "auditListenerFactory"
     )
     public void onAudit(String payload) {
-        // Đọc từ Audit broker và vhost /audit.
+        // Consumes from Audit broker and vhost /audit.
     }
 }
 ~~~
 
-Các queue ở ví dụ **giả định đã được provision** đúng broker/vhost. Nếu ứng dụng quản lý exchange, queue và binding bằng `RabbitAdmin`, phải kiểm soát **admin nào khai báo topology nào**. Với nhiều `RabbitAdmin`, một `@Bean Queue` hoặc `Declarables` không được scope có thể bị khai báo ở nhiều broker ngoài ý muốn. Cần giới hạn declarable theo admin tương ứng hoặc provision bằng hạ tầng ngoài ứng dụng.
+The queues in this example are **assumed to be provisioned** on the right broker/vhost. If the app manages exchanges, queues, and bindings via `RabbitAdmin`, you must control **which admin declares which topology**. With multiple `RabbitAdmin` beans, an unscoped `@Bean Queue` or `Declarables` can be declared unexpectedly on multiple brokers. Scope declarables to their matching admin or provision them externally.
 
-Tên queue chỉ có ý nghĩa trong vhost nơi connection đang hoạt động. Hai cluster có thể có queue cùng tên; chúng không tự chia sẻ message.
+Queue names only have meaning within the vhost where the connection operates. Two clusters can have queues with the same name; they do not automatically share messages.
 
-## 5. Kiểm tra connection name thực tế
+## 5. Verifying Actual Connection Names
 
-Connection name chỉ xuất hiện khi underlying connection đã được tạo. Sau khi ứng dụng kết nối, mở **RabbitMQ Management → Connections** tại từng broker để kiểm tra:
+A connection name appears only after the underlying connection is established. Once the application connects, open **RabbitMQ Management → Connections** on each broker to inspect:
 
 ~~~text
 Orders cluster: payment-service/prod/orders/client/pod-03/1
@@ -289,53 +289,53 @@ Audit cluster:  payment-service/prod/audit/client/pod-03/1
                user=audit-app, vhost=/audit
 ~~~
 
-Có thể dùng CLI RabbitMQ trên broker:
+You can also use the RabbitMQ CLI on the broker:
 
 ~~~bash
 rabbitmqctl list_connections name user vhost state client_properties
 ~~~
 
-Tùy phiên bản RabbitMQ/Management, client-provided name có thể hiện trong trường riêng hoặc trong client properties. Nếu không thấy tên mong đợi, kiểm tra strategy được cài **trước lần mở connection**, app có thực sự dùng đúng connection factory, và connection có đang được tái sử dụng từ cache không. Khi điều tra, kết hợp **node, vhost, user, peer address, client-provided name và thời điểm tạo connection**.
+Depending on the RabbitMQ/Management version, the client-provided name may appear in its own field or inside client properties. If the expected name is missing, check that the strategy was set **before opening the connection**, that the app actually uses the right connection factory, and whether an existing cached connection is being reused. When investigating, combine **node, vhost, user, peer address, client-provided name, and connection creation timestamp**.
 
-## 6. Thiết kế metric theo từng broker hoặc nhóm khách hàng
+## 6. Designing Metrics per Broker or Client Group
 
-Một hệ thống có nhiều broker cần kết hợp dữ liệu từ **ba tầng**:
+A multi-broker system needs telemetry from **three layers**:
 
-| Tầng | Điều cần quan sát | Nguồn dữ liệu |
+| Layer | What to observe | Data source |
 | --- | --- | --- |
-| **RabbitMQ broker** | Connection state, RAM/disk alarm, số connection/channel, messages ready/unacked, publish/deliver/ACK rate. | RabbitMQ Management API, Prometheus plugin hoặc CLI. |
-| **Spring AMQP client** | Lượt gọi publish, confirm ACK/NACK, returned message, timeout, listener error/retry, duration. | Application metrics, Micrometer, callback/sự kiện Spring AMQP. |
-| **Nghiệp vụ** | Outbox pending, số job hoàn tất, consumer lag, DLQ quá hạn, kết quả theo nhóm khách hàng. | Database, transaction outbox/inbox, reconciliation job, business metrics. |
+| **RabbitMQ broker** | Connection state, RAM/disk alarms, connection/channel counts, ready/unacked messages, publish/deliver/ACK rates. | RabbitMQ Management API, Prometheus plugin, or CLI. |
+| **Spring AMQP client** | Publish attempts, confirm ACK/NACKs, returned messages, timeouts, listener errors/retries, duration. | Application metrics, Micrometer, Spring AMQP callbacks/events. |
+| **Business domain** | Outbox pending, completed jobs, consumer lag, aged DLQ items, outcomes per client group. | Database, transactional outbox/inbox, reconciliation jobs, business metrics. |
 
-Không đồng nhất `connection open` với broker khỏe, `publisher confirm ACK` với xử lý thành công, hoặc `queue depth = 0` với công việc hoàn thành. Một event có thể đã ACK khỏi queue nhưng tác vụ nghiệp vụ còn `RUNNING` ở database.
+Never equate `connection open` with a healthy broker, `publisher confirm ACK` with successful business processing, or `queue depth = 0` with completed work. An event might already be ACKed off the queue while the business task remains `RUNNING` in the database.
 
-### 6.1. Tag hữu ích nhưng phải giới hạn cardinality
+### 6.1. Useful Tags Must Bound Cardinality
 
-| Tag | Giá trị ví dụ | Khi nào dùng |
+| Tag | Example values | When to use |
 | --- | --- | --- |
-| `broker` | `orders`, `audit` | Hầu hết metric do application tự định nghĩa. |
-| `environment` | `dev`, `staging`, `prod` | Tách môi trường. |
-| `operation` | `publish`, `consume` | Tách vai trò xử lý. |
-| `client_group` | `internal`, `enterprise`, `standard` | Nhóm tenant có số lượng hạn chế. |
-| `result` | `ack`, `nack`, `timeout`, `returned` | Phân loại kết quả một bước xử lý. |
-| `listener` | `orders-inbox`, `audit-inbox` | Tên logic ổn định của listener. |
+| `broker` | `orders`, `audit` | Almost all custom application metrics. |
+| `environment` | `dev`, `staging`, `prod` | Separating environments. |
+| `operation` | `publish`, `consume` | Separating processing roles. |
+| `client_group` | `internal`, `enterprise`, `standard` | Bounded-size tenant tiers. |
+| `result` | `ack`, `nack`, `timeout`, `returned` | Classifying outcomes of a processing step. |
+| `listener` | `orders-inbox`, `audit-inbox` | Stable logical listener names. |
 
-**Không đưa `eventId`, `customerId`, `orderId`, email, connection name có sequence hoặc raw exception message vào metric tags.** Nếu có nhiều event/khách hàng, mỗi giá trị có thể tạo time series mới, gây bùng nổ cardinality, bộ nhớ và chi phí lưu trữ. Những ID chi tiết nên nằm trong **log/tracing/audit store** với quyền truy cập phù hợp.
+**Never put `eventId`, `customerId`, `orderId`, emails, sequenced connection names, or raw exception messages into metric tags.** With many events/customers, each distinct value creates a new time series, exploding cardinality, memory usage, and storage cost. Detailed IDs belong in **logs, traces, and audit stores** with appropriate access controls.
 
-Nếu hệ thống chỉ có một số rất ít tenant cố định, việc gắn nhãn tenant cụ thể có thể chấp nhận sau khi đánh giá quy mô. Với sản phẩm phục vụ hàng chục nghìn tenant, nên gắn `client_group` hoặc `service_tier` ở metrics, rồi dùng eventId/tenantId trong log để truy ngược một trường hợp.
+If a system has only a tiny fixed number of tenants, a concrete tenant tag may be acceptable after sizing. For products serving tens of thousands of tenants, tag metrics with `client_group` or `service_tier`, and use `eventId`/`tenantId` in logs to trace individual cases.
 
-### 6.2. Ví dụ Micrometer counter do ứng dụng tự định nghĩa
+### 6.2. Example Custom Micrometer Counters
 
-Spring Boot Actuator và Micrometer có thể giúp tạo metric theo nhãn hữu hạn:
+Spring Boot Actuator and Micrometer make it straightforward to emit bounded-tag metrics:
 
 ~~~xml
-<!-- Maven, đặt trong <dependencies> -->
+<!-- Maven, inside <dependencies> -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-actuator</artifactId>
 </dependency>
-<!-- Thêm registry Micrometer Prometheus tương thích với Spring Boot
-     nếu muốn export qua /actuator/prometheus. -->
+<!-- Add the Spring Boot-compatible Micrometer Prometheus registry
+     if exporting via /actuator/prometheus. -->
 ~~~
 
 ~~~java
@@ -370,41 +370,41 @@ public class BrokerOperationMetrics {
 }
 ~~~
 
-Đây là **metric ứng dụng tự tạo**, không phải tên metric RabbitMQ hoặc Spring AMQP tự xuất mặc định. Trong code thật, `broker` và `clientGroup` phải đến từ danh sách đã định, không nhận chuỗi bất kỳ từ request HTTP; `result` giới hạn vào các giá trị như `ack`, `nack`, `returned`, `timeout`. Có thể dùng enum hoặc lớp mapping để tránh tag không kiểm soát.
+These are **custom application metrics**, not default metric names exported by RabbitMQ or Spring AMQP. In production code, `broker` and `clientGroup` must come from a controlled allowlist, never arbitrary strings from HTTP requests; `result` should be restricted to values like `ack`, `nack`, `returned`, `timeout`. Use enums or mapping classes to avoid unbounded tags.
 
-**Phân biệt điểm đo:** `recordPublishRequest()` là số lần ứng dụng **cố publish**, không phải broker đã nhận. `recordPublishOutcome()` phải được gọi tại điểm thật sự biết kết quả confirm/return/timeout. Một confirm ACK nhưng có returned message không nên được báo thành công được route.
+**Distinguish measurement points:** `recordPublishRequest()` counts **publish attempts** by the application, not broker acceptance. `recordPublishOutcome()` must be called only where the confirm/return/timeout outcome is actually known. A confirm ACK accompanied by a returned message must never be reported as routed successfully.
 
-### 6.3. Micrometer Observation và trace
+### 6.3. Micrometer Observation and Tracing
 
-Các dòng Spring AMQP hiện đại có hỗ trợ **Micrometer Observation** cho `RabbitTemplate` và listener container. Ví dụ trên phiên bản hỗ trợ:
+Modern Spring AMQP releases support **Micrometer Observation** for `RabbitTemplate` and listener containers. Example on supported versions:
 
 ~~~java
-// Bật trên đúng template cụ thể nếu sử dụng Observation.
+// Enable on each specific template if using Observation.
 ordersTemplate.setObservationEnabled(true);
 auditTemplate.setObservationEnabled(true);
 ~~~
 
-Với listener, thiết lập observation trên **listener container factory** tương ứng theo API của phiên bản Spring AMQP đang dùng. Khi được cấu hình cùng Micrometer Tracing, publish/consume có thể đóng góp spans để điều tra luồng end-to-end.
+For listeners, enable observation on the corresponding **listener container factory** per your Spring AMQP version's API. Combined with Micrometer Tracing, publishes/consumes contribute spans to trace end-to-end flows.
 
-Tên tag, khả năng context propagation và tương tác giữa **Micrometer timers cũ** với Observation phụ thuộc phiên bản Spring AMQP/Spring Boot. Không giả định bật Observation sẽ tự gắn nhãn broker theo alias của ứng dụng; bổ sung metadata hoặc custom convention phù hợp phiên bản, và tránh instrument hai lần làm metric trùng.
+Tag names, context propagation, and interaction between **legacy Micrometer timers** and Observation depend on the Spring AMQP/Spring Boot version. Do not assume enabling Observation automatically tags your app's logical broker alias; add metadata or custom conventions per version, and avoid double-instrumenting that duplicates metrics.
 
-### 6.4. Dashboard nên có gì?
+### 6.4. What Should a Dashboard Include?
 
-| Panel | Phân tách hữu ích | Cảnh báo khi |
+| Panel | Useful breakdown | Alert when |
 | --- | --- | --- |
-| Connection blocked/reconnect | broker, node, environment | Một broker bị block kéo dài hoặc reconnect tăng bất thường. |
-| Confirm ACK/NACK/timeout | broker, result, client_group | Timeout/NACK tăng hoặc publish không có confirm trong SLA. |
-| Publisher returns | broker, exchange/routing loại cố định | Message không được route do topology sai. |
-| Queue ready/unacked, consumer count | broker, vhost, queue trọng yếu | Backlog liên tục tăng, consumer mất. |
-| Listener failures và retry | broker, listener, error_category | Lỗi tăng theo nhóm hoặc xuất hiện poison loop. |
-| Outbox oldest age, DLQ age | broker, client_group | Event tồn quá thời gian nghiệp vụ cho phép. |
-| End-to-end completion latency | service, client_group | P95/P99 vượt SLA, dù queue đang rỗng. |
+| Connection blocked/reconnects | broker, node, environment | A broker stays blocked or reconnects spike abnormally. |
+| Confirm ACK/NACK/timeouts | broker, result, client_group | Timeouts/NACKs rise or publishes lack confirms within SLA. |
+| Publisher returns | broker, fixed exchange/routing class | Messages fail to route due to broken topology. |
+| Queue ready/unacked, consumer count | broker, vhost, critical queue | Backlog climbs continuously or consumers drop to zero. |
+| Listener failures and retries | broker, listener, error_category | Error rates spike by group or a poison loop appears. |
+| Outbox oldest age, DLQ age | broker, client_group | Events sit beyond business SLA age. |
+| End-to-end completion latency | service, client_group | P95/P99 exceeds SLA, even while queues look empty. |
 
-RabbitMQ Prometheus plugin có các metric ở cấp node/queue tùy cấu hình; **không mặc định tên tag `broker` giống tag ứng dụng**. Có thể thêm nhãn cluster tại tầng scrape/monitoring cho từng RabbitMQ target; kiểm tra cách đặt label trong hệ thống đang dùng.
+The RabbitMQ Prometheus plugin exposes node/queue-level metrics depending on configuration; **do not assume it includes the same `broker` tag as your application**. You can attach cluster labels at the scrape/monitoring layer per RabbitMQ target; check your monitoring stack's labeling rules.
 
-## 7. Structured log cho từng broker và khách hàng
+## 7. Structured Logs per Broker and Client
 
-Log nên hỗ trợ truy vấn: “Trong 10 phút vừa qua, sự kiện nào của nhóm Enterprise đã publish đến broker Audit nhưng chưa có confirm hoặc consumer không tạo task?”. Để trả lời, cần các trường **ổn định và có ý nghĩa**:
+Logs should answer queries like: "Over the past 10 minutes, which Enterprise events were published to the Audit broker without receiving a confirm or without a consumer creating a task?" Answering that requires **stable, meaningful fields**:
 
 ~~~json
 {
@@ -423,19 +423,19 @@ Log nên hỗ trợ truy vấn: “Trong 10 phút vừa qua, sự kiện nào c�
 }
 ~~~
 
-Đây là **schema log đề xuất**, không phải payload RabbitMQ hoặc Spring AMQP tự xuất đầy đủ. Trong nhiều tổ chức, log theo tenant cần chính sách truy cập và thời hạn lưu phù hợp; không lưu password, access token hoặc toàn bộ nội dung message chứa dữ liệu nhạy cảm.
+This is a **recommended log schema**, not an automatic output format of RabbitMQ or Spring AMQP. In many organizations, tenant-scoped logs require access controls and retention policies; never log passwords, access tokens, or full message payloads containing sensitive data.
 
-Phân biệt:
+Distinguish:
 
-- **Broker alias**: hệ RabbitMQ nào đang xử lý.
-- **Business event ID**: định danh ổn định cho retry, idempotency và đối soát.
-- **Trace ID**: đường đi một request qua nhiều dịch vụ và message.
-- **AMQP correlation ID**: hữu ích cho request–reply; không mặc nhiên thay cho business ID.
-- **AMQP delivery tag**: chỉ có ý nghĩa trên một channel, không phải ID duy nhất toàn hệ thống.
+- **Broker alias**: which RabbitMQ system is handling the traffic.
+- **Business event ID**: stable identifier for retries, idempotency, and reconciliation.
+- **Trace ID**: request path across multiple services and messages.
+- **AMQP correlation ID**: useful for request–reply; does not automatically replace business IDs.
+- **AMQP delivery tag**: meaningful only on one channel, not a system-wide unique ID.
 
-### 7.1. Gắn MDC tại publisher
+### 7.1. Attaching MDC on the Publisher
 
-SLF4J `MDC` cho phép ghi ngữ cảnh theo luồng thực thi. Ví dụ:
+SLF4J `MDC` binds contextual fields to the execution thread. Example:
 
 ~~~java
 import org.slf4j.Logger;
@@ -486,7 +486,7 @@ public class OrdersPublisher {
             );
 
             correlation.getFuture().whenComplete((confirm, error) -> {
-                // Callback có thể chạy trên thread khác và không có MDC.
+                // Callback may run on another thread without MDC.
                 if (error != null || confirm == null) {
                     metrics.recordPublishOutcome("orders", "error");
                     log.warn("Publish outcome unknown broker={} eventId={}",
@@ -510,13 +510,13 @@ public class OrdersPublisher {
 }
 ~~~
 
-Mã minh họa dùng `CorrelationData.getFuture()` theo API Spring AMQP tương thích và yêu cầu **publisher confirm/returns** được bật như cấu hình trên. Nó chưa có outbox, bộ hẹn timeout và xử lý mọi nhánh lỗi khi `convertAndSend` ném exception; production cần bổ sung các trường hợp này và ghi kết quả vào persistent store.
+This snippet uses `CorrelationData.getFuture()` per compatible Spring AMQP APIs and requires **publisher confirms/returns** to be enabled as configured earlier. It does not yet include an outbox, timeout timer, or exception branches when `convertAndSend` throws; production code must handle those cases and persist outcomes durably.
 
-Trong callback, log ghi `broker`/`eventId` **tường minh** vì callback có thể chạy trên thread khác. Một `MDC.put(...)` ở thread HTTP không được bảo đảm tự truyền tới callback `CompletableFuture`, thread scheduler, `@Async` hoặc `@RabbitListener`. Dùng context propagation từ tracing framework hoặc truyền các giá trị cần thiết làm dữ liệu. `MDC.putCloseable` giúp khôi phục/xóa context sau mỗi request, tránh rò thông tin giữa các lần dùng thread pool.
+Inside the callback, logs explicitly pass `broker`/`eventId` because callbacks can execute on a different thread. An `MDC.put(...)` on an HTTP thread is not guaranteed to propagate into `CompletableFuture` callbacks, scheduled threads, `@Async`, or `@RabbitListener`. Use tracing context propagation or pass required values explicitly as data. `MDC.putCloseable` clears/restores context after each request, preventing leaks across pooled threads.
 
-**Không ghi `convertAndSend` trả về thành công nghiệp vụ.** Nó mới cho biết việc gọi API ở phía ứng dụng đã kết thúc; confirm, return và consumer ACK thuộc các bước khác nhau.
+**Never log `convertAndSend` returning as business success.** It only indicates the client-side API call completed; confirms, returns, and consumer ACKs are separate steps.
 
-### 7.2. Gắn MDC tại listener
+### 7.2. Attaching MDC on the Listener
 
 ~~~java
 import org.slf4j.Logger;
@@ -549,124 +549,124 @@ public class OrdersLoggedListener {
                     "orders.inbox.q",
                     message.getMessageProperties().getReceivedRoutingKey());
 
-            // Xử lý trong database transaction, dùng eventId để dedupe.
+            // Process inside a database transaction, using eventId to dedupe.
             log.info("Listener returned normally");
         }
     }
 }
 ~~~
 
-Listener trên minh họa log và kiểm tra `eventId`. Nếu message không có ID hợp lệ, exception cần được xử lý bằng **retry giới hạn/DLX/DLQ** hoặc error handler phù hợp; chỉ đặt `defaultRequeueRejected=false` mà queue không có DLX có thể làm message bị loại bỏ. Không bật đồng thời `BrokerConsumers.onOrder` và `OrdersLoggedListener` trên cùng queue khi chạy thử, vì hai listener cạnh tranh message.
+This listener demonstrates logging and validating `eventId`. If a message lacks a valid ID, the exception must be handled via **bounded retries/DLX/DLQ** or a suitable error handler; setting `defaultRequeueRejected=false` on a queue without a DLX can silently drop the message. Do not run `BrokerConsumers.onOrder` and `OrdersLoggedListener` concurrently on the same queue during testing, as they would compete for messages.
 
-Log “listener returned normally” cũng **chưa xác nhận ACK đã được broker ghi nhận**, vì listener container thực hiện ACK theo cấu hình sau khi lời gọi xử lý.
+Logging "Listener returned normally" also **does not prove the broker recorded the ACK**, since the listener container sends the ACK according to its configuration after the handler returns.
 
-## 8. Nhiều khách hàng và nguy cơ tăng số connection/metric
+## 8. Many Clients and the Risk of Exploding Connection/Metric Counts
 
-Không phải lúc nào một tenant cũng cần một `CachingConnectionFactory`:
+Not every tenant requires its own `CachingConnectionFactory`:
 
-| Quy mô và yêu cầu | Thiết kế thường cân nhắc | Điểm cần kiểm soát |
+| Scale and requirements | Commonly considered design | What to control |
 | --- | --- | --- |
-| Ít tenant, cô lập rõ ràng | Mỗi tenant có vhost hoặc cluster và factory riêng. | Connection/channel count, quyền, RAM, lifecycle. |
-| Rất nhiều tenant dùng chung hệ thống | Chia sẻ factory theo broker/nhóm, truyền tenant context ở tầng ứng dụng. | Không lộ dữ liệu chéo tenant, fairness, giới hạn tốc độ. |
-| Tenant yêu cầu cô lập cao | Cluster riêng, credential/TLS/network riêng khi cần. | Chi phí, vận hành, disaster recovery và SLA. |
+| Few tenants, strict isolation | Dedicated vhost or cluster and factory per tenant. | Connection/channel count, permissions, RAM, lifecycle. |
+| Many tenants sharing a system | Share factories by broker/tier; pass tenant context at the app layer. | Prevent cross-tenant leaks, enforce fairness and rate limits. |
+| Tenants demanding high isolation | Dedicated cluster and separate credentials/TLS/network where needed. | Cost, operations, disaster recovery, and SLAs. |
 
-Nếu có 100 tenant, 20 instance ứng dụng và mỗi instance mở một connection cho từng tenant, số connection có thể đã ở mức hàng nghìn trước khi tính connection phụ dành cho publisher/listener. Mỗi connection và channel tốn bộ nhớ và tài nguyên broker. Trước khi chọn thiết kế, cần đo giới hạn RabbitMQ và kịch bản tăng trưởng.
+With 100 tenants and 20 app instances each opening a connection per tenant, connection counts already hit thousands before counting separate publisher/listener connections. Each connection and channel consumes broker memory and resources. Measure RabbitMQ limits and growth projections before choosing a design.
 
-Với tenant chia sẻ connection, **connection name nên biểu thị broker/role/instance**, không cố nhồi mọi customer ID vào một tên. Metrics chỉ tag `client_group` hoặc lớp dịch vụ có số lượng hữu hạn; log/tracing ghi tenant alias an toàn và business event ID. Không tin một header `tenantId` do producer không đáng tin cậy gửi tới như cơ chế xác thực: service phải kiểm tra quyền tenant bằng nguồn đáng tin cậy.
+When tenants share connections, **the connection name should reflect broker/role/instance**—never cram every customer ID into a single name. Metrics should only tag bounded `client_group` or service tiers; logs/tracing record safe tenant aliases and business event IDs. Never trust a `tenantId` header from an untrusted producer as authentication: the service must verify tenant authority against a trusted source.
 
-## 9. Khi broker lỗi: metric và log phải hỗ trợ phục hồi đúng
+## 9. When a Broker Fails: Metrics and Logs Must Guide Safe Recovery
 
-Giả sử vào 10:00 broker Audit gặp disk alarm. Dashboard hiển thị:
+Suppose at 10:00 the Audit broker hits a disk alarm. The dashboard shows:
 
 ~~~text
-broker=orders: confirm p95 bình thường; consumer vẫn ACK.
-broker=audit:  publish confirm timeout tăng; connection blocked.
-RabbitMQ Audit: node-02 disk_free xuống dưới disk limit.
-Business: audit outbox pending age tăng.
+broker=orders: confirm p95 normal; consumers still ACKing.
+broker=audit:  publish confirm timeouts rising; connection blocked.
+RabbitMQ Audit: node-02 disk_free dropped below disk limit.
+Business: audit outbox pending age rising.
 ~~~
 
-Cách xử lý:
+How to respond:
 
-1. Xác nhận alarm và node bị ảnh hưởng qua RabbitMQ Management, `rabbitmq-diagnostics alarms` và metric tài nguyên.
-2. Giảm tốc hoặc tạm hoãn publisher Audit; giữ message quan trọng trong outbox bền vững. Tránh làm gián đoạn Orders nếu hai hệ có thể hoạt động độc lập.
-3. Khôi phục nguyên nhân thiếu đĩa/bộ nhớ; không dùng vòng lặp reconnect để che resource alarm.
-4. Khi broker Audit trở lại, xử lý outbox theo tốc độ có giới hạn, giữ nguyên eventId khi retry vì kết quả publish cũ có thể chưa rõ.
-5. Consumer Audit phải idempotent; đối soát dữ liệu nghiệp vụ trước khi kết luận đã phục hồi.
+1. Verify the alarm and affected node via RabbitMQ Management, `rabbitmq-diagnostics alarms`, and resource metrics.
+2. Throttle or pause the Audit publisher; retain critical messages in a durable outbox. Avoid disrupting Orders if both systems can operate independently.
+3. Resolve the root cause of disk/memory exhaustion; never rely on reconnect loops to mask resource alarms.
+4. Once the Audit broker recovers, drain the outbox at a rate-limited pace, preserving original `eventId` values on retry because prior publish outcomes may be unknown.
+5. Audit consumers must be idempotent; reconcile business data before declaring full recovery.
 
-**Không tự động chuyển message Audit sang Orders** chỉ để tránh lỗi nếu chưa có thiết kế fallback rõ ràng. Hai broker có thể phục vụ mục đích, quyền truy cập và consumers khác nhau.
+**Never automatically divert Audit messages onto Orders** just to suppress errors without an explicit fallback architecture. Two brokers may have different purposes, permissions, and consumers.
 
-### 9.1. Phân biệt các loại bằng chứng
+### 9.1. Distinguishing Types of Evidence
 
-| Bằng chứng | Biết được | Chưa biết được |
+| Evidence | What it tells you | What it does NOT tell you |
 | --- | --- | --- |
-| `convertAndSend` được gọi | Ứng dụng đã yêu cầu publish. | Broker đã lưu hoặc route message chưa. |
-| Publisher confirm ACK | Broker xác nhận publish theo cơ chế confirm. | Đã có consumer xử lý chưa. |
-| Publisher return | Message publish với mandatory không định tuyến được. | Không phải mọi lỗi consumer đều sinh return. |
-| Queue có message | Message hiện đang chờ xử lý. | Kết quả nghiệp vụ đã hoàn tất chưa. |
-| Consumer ACK | Delivery được xác nhận theo cơ chế ACK. | Mọi side effect ngoài RabbitMQ đã hoàn tất nguyên tử chưa. |
-| Outbox/inbox/task records | Có dấu vết để đối soát đầu cuối. | Chưa chắc hệ thống bên ngoài đã tạo đúng một tác dụng phụ nếu không có idempotency. |
+| `convertAndSend` invoked | The app requested a publish. | Whether the broker stored or routed the message. |
+| Publisher confirm ACK | The broker confirmed the publish per confirm semantics. | Whether a consumer has processed it. |
+| Publisher return | A mandatory publish could not be routed. | Not all consumer errors produce returns. |
+| Message in queue | The message is currently waiting for processing. | Whether the business outcome is complete. |
+| Consumer ACK | Delivery was acknowledged per ACK semantics. | Whether all external side effects committed atomically. |
+| Outbox/inbox/task records | Provides an end-to-end audit trail for reconciliation. | Does not guarantee an external system applied exactly one side effect without idempotency. |
 
-Muốn độ tin cậy đầu cuối, kết hợp **transactional outbox, eventId ổn định, publisher confirm/return, idempotent inbox, retry có giới hạn, DLQ và reconciliation**. Connection name và metric giúp xác định nơi lỗi, còn dữ liệu nghiệp vụ mới xác định công việc có thực sự hoàn tất.
+For end-to-end reliability, combine **transactional outbox, stable eventId, publisher confirms/returns, idempotent inbox, bounded retries, DLQs, and reconciliation**. Connection names and metrics pinpoint where a failure occurred, while business records prove whether work actually completed.
 
-## 10. Bảng sự cố thường gặp
+## 10. Common Incident Table
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Không thấy connection name mong đợi | Connection chưa mở, strategy cài muộn hoặc app dùng factory khác. | Kiểm tra factory đang được dùng và connection hiện có trong broker. |
-| Hai broker có connection name giống nhau | Cùng cấu hình tên nhưng endpoint khác. | Kiểm tra node, vhost, username và địa chỉ kết nối. |
-| Một factory xuất hiện nhiều connection | Reconnect, nhiều replica, publisher connection riêng hoặc cache mode. | Xem lifecycle và cấu hình factory. |
-| Queue Audit tăng dù code ghi gửi Orders | Tiêm nhầm template hoặc listener/admin trỏ sai broker. | Đối chiếu bean name, host/vhost và correlation eventId. |
-| Metrics không có tag `broker` | Exporter chưa có label này. | Thêm nhãn cluster ở tầng scrape hoặc custom application metrics. |
-| Số time series tăng rất nhanh | Gắn tenantId/eventId/connection name vào metric tags. | Gỡ nhãn cardinality cao và chuyển ID sang logs/traces. |
-| Confirm callback log mất tenant/broker | Thread callback không giữ MDC của thread gọi. | Capture context và truyền tường minh hoặc dùng context propagation. |
-| Broker A lỗi làm cả service ngừng | Thread pool/transaction/retry/connection dùng chung không được cô lập. | Xem bulkhead, timeout, queue và outbox cho từng broker. |
-| Đã có tên connection nhưng publish không tới queue | Routing sai hoặc topology chưa khai báo đúng vhost. | Kiểm tra mandatory returns, exchange–binding–queue và RabbitAdmin. |
+| Expected connection name missing | Connection not yet opened, strategy set too late, or app uses another factory. | Check which factory is active and inspect live connections on the broker. |
+| Two brokers show identical connection names | Same naming config, different endpoints. | Check node, vhost, username, and connection address. |
+| One factory creates multiple connections | Reconnects, multiple replicas, separate publisher connections, or cache mode. | Inspect lifecycle and factory configuration. |
+| Audit queue grows despite logs saying sent to Orders | Wrong template injected or listener/admin points to wrong broker. | Cross-check bean names, host/vhost, and correlated eventId. |
+| Metrics lack a `broker` tag | Exporter does not emit that label. | Add cluster labels at scrape layer or in custom app metrics. |
+| Time-series count grows rapidly | Putting tenantId/eventId/connection name with sequence in metric tags. | Remove high-cardinality labels and move IDs to logs/traces. |
+| Confirm callback logs lose tenant/broker | Callback thread lacks caller's MDC. | Capture context and pass explicitly or use context propagation. |
+| Broker A failure stalls entire service | Shared thread pool/transaction/retry/connection not isolated. | Check bulkheads, timeouts, queues, and outbox per broker. |
+| Connection named properly, yet publishes miss the queue | Wrong routing or topology missing in target vhost. | Check mandatory returns, exchange–binding–queue, and RabbitAdmin. |
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-**Bối cảnh:** Spring Boot service dùng Orders broker và Audit broker; khách hàng thuộc nhóm Standard hoặc Enterprise. Cần quan sát được broker nào lỗi, nhóm nào bị ảnh hưởng và event nào chưa được xử lý.
+**Context:** A Spring Boot service uses an Orders broker and an Audit broker; customers belong to Standard or Enterprise tiers. You need to observe which broker failed, which group is impacted, and which events remain unprocessed.
 
-1. Tạo hai `CachingConnectionFactory` với host/vhost/credential riêng, đặt `ConnectionNameStrategy` theo quy ước `service/env/broker/role/instance/sequence`.
-2. Tạo `ordersRabbitTemplate`, `auditRabbitTemplate` và các listener factory riêng. Provision exchange, queue, binding đúng từng broker; tránh khai báo nhầm qua RabbitAdmin.
-3. Khởi động ứng dụng và publish/consume thử mỗi broker. Kiểm tra client-provided connection name, user và vhost trong Management UI.
-4. Thêm metrics `app.amqp.publish.requests` và `app.amqp.publish.outcomes` với `broker`, `client_group`, `result`; xác nhận không chứa eventId/customerId trong metric tags.
-5. Dùng MDC để log `broker`, `eventId`, `exchange`, `routingKey` ở cả publisher/consumer; kiểm tra callback bất đồng bộ vẫn có broker và eventId tường minh.
-6. Cấu hình correlated confirms và publisher returns. Gửi một message tới routing key **không có binding** tại broker Audit; quan sát trường hợp broker confirm ACK nhưng message được return.
-7. Trong môi trường test, dừng consumer Audit hoặc ngắt kết nối Audit có kiểm soát; xác minh metric/log xác định đúng `broker=audit` còn Orders vẫn xử lý độc lập.
-8. Thêm outbox với eventId cố định và retry có giới hạn; kiểm tra consumer idempotency khi publish lại event cũ.
-9. Sinh nhiều eventId mới và chứng minh series count của metric không tăng theo eventId vì không dùng eventId làm nhãn.
+1. Create two `CachingConnectionFactory` beans with separate host/vhost/credentials, and set `ConnectionNameStrategy` following `service/env/broker/role/instance/sequence`.
+2. Create `ordersRabbitTemplate`, `auditRabbitTemplate`, and separate listener factories. Provision exchanges, queues, and bindings on the right brokers; prevent cross-declaration via `RabbitAdmin`.
+3. Start the app and publish/consume test messages on each broker. Inspect client-provided connection names, users, and vhosts in the Management UI.
+4. Add `app.amqp.publish.requests` and `app.amqp.publish.outcomes` metrics with `broker`, `client_group`, and `result`; verify neither `eventId` nor `customerId` appears in metric tags.
+5. Use MDC to log `broker`, `eventId`, `exchange`, and `routingKey` on both publisher and consumer; verify async callbacks explicitly include `broker` and `eventId`.
+6. Enable correlated confirms and publisher returns. Send a message with an **unbound routing key** on the Audit broker; observe confirm ACK paired with a returned message.
+7. In a test environment, stop the Audit consumer or cleanly disconnect Audit; verify metrics/logs identify `broker=audit` while Orders keeps processing independently.
+8. Add an outbox with stable `eventId` and bounded retries; verify consumer idempotency when replaying an old event.
+9. Generate many new `eventId` values and confirm metric series count does not grow with `eventId` because `eventId` is never used as a label.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Hai connection cùng tên `payment-service` có chắc thuộc cùng một broker không?
+**Q1.** Are two connections both named `payment-service` guaranteed to belong to the same broker?
 
-**Đáp án:** Không. Tên do client cung cấp, có thể trùng. Kiểm tra node, endpoint, user và vhost.
+**Answer:** No. Names are client-provided and can collide. Check node, endpoint, user, and vhost.
 
-**Câu 2.** Vì sao không gắn `customerId` và `eventId` làm Prometheus tag ở hệ thống SaaS lớn?
+**Q2.** Why shouldn't `customerId` and `eventId` be attached as Prometheus tags in a large SaaS system?
 
-**Đáp án:** Vì số lượng giá trị không giới hạn tạo ra cardinality rất cao; nên dùng nhóm cố định cho metric, lưu ID chi tiết ở log/tracing và bảng đối soát.
+**Answer:** Unbounded distinct values cause extremely high cardinality; use bounded groups for metrics and store detailed IDs in logs/traces and reconciliation tables.
 
-**Câu 3.** Broker Audit xác nhận ACK nhưng consumer Audit không nhận message. Đã giao thành công chưa?
+**Q3.** The Audit broker returns a confirm ACK, yet the Audit consumer does not receive the message. Was delivery successful?
 
-**Đáp án:** Chưa thể kết luận. Kiểm tra publisher return, mandatory, exchange–binding–queue, consumer và trạng thái downstream. Confirm ACK không xác nhận nghiệp vụ đã xử lý.
+**Answer:** Not conclusively. Check publisher returns, mandatory, exchange–binding–queue, consumers, and downstream state. A confirm ACK does not confirm business processing.
 
-**Câu 4.** MDC đặt ở thread HTTP có chắc tồn tại trong callback `CompletableFuture` không?
+**Q4.** Is MDC set on an HTTP thread guaranteed to exist inside a `CompletableFuture` callback?
 
-**Đáp án:** Không. Callback có thể chạy trên thread khác; truyền context cần thiết tường minh hoặc dùng tracing/context propagation.
+**Answer:** No. Callbacks may run on another thread; pass required context explicitly or use tracing/context propagation.
 
-**Câu 5.** Khi Audit broker không sẵn sàng, có nên tự dùng template Orders để gửi cùng message không?
+**Q5.** When the Audit broker is unavailable, should you automatically use the Orders template to send the same message?
 
-**Đáp án:** Không nếu chưa thiết kế fallback. Phải tôn trọng routing/permissions của từng broker, ghi bền vững vào outbox và retry an toàn với eventId cũ.
+**Answer:** Not without an explicit fallback design. Respect each broker's routing/permissions, persist durably in an outbox, and retry safely with the original `eventId`.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Với Spring AMQP nhiều RabbitMQ broker hoặc nhiều khách hàng, **đặt connection name có cấu trúc**, cấu hình **ConnectionFactory–RabbitTemplate–listener factory–RabbitAdmin** đúng từng broker, và thống nhất broker alias xuyên metric/log/tracing. **Metric tags** cần ít giá trị, còn **tenantId, eventId, traceId** phù hợp cho log hoặc audit có quyền kiểm soát. Kết hợp quan sát với **publisher confirms/returns, consumer ACK, retry, DLQ, outbox/inbox và đối soát** để phát hiện và phục hồi sự cố giao message. Connection name giúp định vị, không thay thế bảo đảm xử lý nghiệp vụ.
+In Spring AMQP with multiple RabbitMQ brokers or clients, **use structured connection names**, configure **ConnectionFactory–RabbitTemplate–listener factory–RabbitAdmin** per broker, and standardize broker aliases across metrics, logs, and tracing. **Metric tags** require low cardinality, whereas **tenantId, eventId, and traceId** belong in access-controlled logs or audit stores. Combine observability with **publisher confirms/returns, consumer ACKs, retries, DLQs, outbox/inbox, and reconciliation** to detect and recover from message-delivery failures. Connection names help pinpoint where traffic goes—they do not replace business-level delivery guarantees.
 
-### Tài liệu tham khảo để đối chiếu theo phiên bản
+### References for Version Verification
 
-- [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): CachingConnectionFactory, naming và kết nối publisher.
-- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms, returns và publish.
-- [Spring AMQP – Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener container factory.
-- [Spring AMQP – Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): observation/tracing; xác nhận API theo phiên bản.
-- [RabbitMQ – Connections](https://www.rabbitmq.com/docs/connections): trạng thái, properties và quản trị kết nối.
-- [RabbitMQ – Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): metric broker, node và queue.
+- [Spring AMQP – Connection and Resource Management](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): `CachingConnectionFactory`, naming, and publisher connections.
+- [Spring AMQP – RabbitTemplate](https://docs.spring.io/spring-amqp/reference/amqp/template.html): confirms, returns, and publishing.
+- [Spring AMQP – Receiving Messages](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html): listener container factories.
+- [Spring AMQP – Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): observation/tracing; verify APIs by version.
+- [RabbitMQ – Connections](https://www.rabbitmq.com/docs/connections): connection states, properties, and management.
+- [RabbitMQ – Prometheus Monitoring](https://www.rabbitmq.com/docs/prometheus): broker, node, and queue metrics.

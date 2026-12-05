@@ -1,38 +1,38 @@
-# Tách dữ liệu theo keyspace và kiểm chứng phạm vi định danh
+# Separating Data by Keyspace and Verifying Identifier Scope
 
-Trong bài thực hành tổng hợp này, bạn xây dựng một catalog nhỏ bằng Spring Data KeyValue và Map-backed adapter. Catalog có hai loại dữ liệu: Product và ServicePlan. Cả hai cùng dùng ID dạng String, và cố ý có thể dùng cùng giá trị ID, nhưng được lưu trong hai keyspace riêng.
+In this capstone practice, you build a small catalog using Spring Data KeyValue and a Map-backed adapter. The catalog has two data types: Product and ServicePlan. Both use String IDs, and can intentionally use the same ID value, but are stored in two separate keyspaces.
 
-Mục tiêu là chứng minh một định danh trong Spring Data KeyValue không chỉ là ID. Vị trí của entity được xác định bởi cặp **keyspace + ID**. Khi keyspace tách biệt, cùng một ID có thể tồn tại độc lập. Khi hai loại entity dùng chung keyspace, cùng ID có thể va chạm và một thao tác xóa theo keyspace có thể ảnh hưởng đến nhiều loại dữ liệu.
+The goal is to prove that an identifier in Spring Data KeyValue is not just an ID. An entity's location is determined by the pair **keyspace + ID**. When keyspaces are separate, the same ID can exist independently. When two entity types share a keyspace, the same ID can collide and a keyspace-level delete operation can affect multiple data types.
 
-Bạn sẽ cấu hình Map repositories, khai báo entity và repository, lưu rồi đọc lại dữ liệu, kiểm tra phạm vi đếm/xóa, sau đó tạo một tình huống dùng chung keyspace để quan sát lỗi khóa trùng.
+You will configure Map repositories, declare entities and repositories, save and read data back, verify count/delete scope, and then create a shared-keyspace scenario to observe a duplicate-key error.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, ứng dụng cần chứng minh được các hành vi sau:
+After completion, the application should demonstrate the following behaviors:
 
-1. Product và ServicePlan được ánh xạ vào hai keyspace riêng.
-2. Hai entity có thể dùng cùng ID item-001 mà không ghi đè lẫn nhau.
-3. Repository và KeyValueOperations đọc đúng entity theo ID và kiểu.
-4. count, findAll và deleteAll được giới hạn theo keyspace của entity.
-5. Xóa Product không làm mất ServicePlan có cùng ID.
-6. Khi hai loại entity cố ý dùng chung keyspace và cùng ID, thao tác insert-only phát hiện khóa đã tồn tại.
-7. Test có thể chạy lặp lại mà không phụ thuộc thứ tự hoặc dữ liệu còn sót.
+1. Product and ServicePlan are mapped to two separate keyspaces.
+2. Both entities can use the same ID item-001 without overwriting each other.
+3. Repository and KeyValueOperations read the right entity by ID and type.
+4. count, findAll, and deleteAll are scoped to the entity's keyspace.
+5. Deleting a Product does not remove a ServicePlan with the same ID.
+6. When two entity types intentionally share a keyspace and the same ID, an insert-only operation detects the existing key.
+7. Tests can be run repeatedly without depending on execution order or leftover data.
 
-Sơ đồ lưu trữ sau khi cấu hình đúng:
+Storage layout when configured correctly:
 
 ~~~text
 catalog-products
-└── item-001 -> Product("item-001", "Bàn phím cơ")
+└── item-001 -> Product("item-001", "Mechanical Keyboard")
 
 catalog-plans
-└── item-001 -> ServicePlan("item-001", "Bảo hành mở rộng")
+└── item-001 -> ServicePlan("item-001", "Extended Warranty")
 ~~~
 
-Cùng một giá trị ID xuất hiện ở hai keyspace, nhưng đó là hai entry khác nhau.
+The same ID value appears in both keyspaces, yet they are two distinct entries.
 
-## 2. Khởi tạo cấu hình Map repositories
+## 2. Initializing Map Repositories Configuration
 
-Tạo package ví dụ com.example.keyvalue.capstone. Bật Map repositories cho package chứa repository:
+Create an example package com.example.keyvalue.capstone. Enable Map repositories for the package containing the repositories:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -46,13 +46,13 @@ public class KeyValueConfiguration {
 }
 ~~~
 
-basePackageClasses yêu cầu Spring quét package chứa ProductRepository. Đặt ServicePlanRepository trong cùng package để cả hai repository được phát hiện.
+basePackageClasses tells Spring to scan the package containing ProductRepository. Place ServicePlanRepository in the same package so both repositories are discovered.
 
-Map adapter là lựa chọn phù hợp cho bài thực hành trong một JVM. Dữ liệu được giữ trong bộ nhớ của tiến trình và sẽ mất khi tiến trình kết thúc nếu ứng dụng không bổ sung persistence riêng.
+The Map adapter is a good fit for a single-JVM practice exercise. Data is held in the process's memory and will be lost when the process exits unless the application adds its own persistence.
 
-## 3. Khai báo Product và ServicePlan
+## 3. Declaring Product and ServicePlan
 
-Mỗi entity có thuộc tính ID được đánh dấu bằng org.springframework.data.annotation.Id. Dùng @KeySpace để đặt tên keyspace tường minh:
+Each entity has an ID property marked with org.springframework.data.annotation.Id. Use @KeySpace to specify the keyspace name explicitly:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -86,7 +86,7 @@ public class Product {
 }
 ~~~
 
-Entity thứ hai dùng cùng kiểu ID nhưng keyspace khác:
+The second entity uses the same ID type but a different keyspace:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -120,18 +120,18 @@ public class ServicePlan {
 }
 ~~~
 
-Hai entity cùng có ID String, nhưng mapping metadata cung cấp keyspace riêng:
+Both entities have a String ID, but the mapping metadata provides separate keyspaces:
 
-| Entity | Thuộc tính ID | Keyspace |
+| Entity | ID Property | Keyspace |
 |---|---|---|
 | Product | String id | catalog-products |
 | ServicePlan | String id | catalog-plans |
 
-Không dùng tên class hoặc package làm quy tắc định danh ngầm trong code nghiệp vụ. Đặt keyspace rõ ràng giúp thay đổi tên class mà không vô tình thay đổi phạm vi lưu trữ.
+Do not rely on class names or packages as implicit identification rules in business code. Setting an explicit keyspace lets you rename classes without accidentally changing storage scope.
 
-## 4. Khai báo repository theo đúng kiểu ID
+## 4. Declaring Repositories with Matching ID Types
 
-Mỗi repository khai báo entity type và ID type tương ứng:
+Each repository declares the corresponding entity type and ID type:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -153,11 +153,11 @@ public interface ServicePlanRepository
 }
 ~~~
 
-Tham số generic thứ nhất là kiểu entity; tham số thứ hai là kiểu của thuộc tính @Id. Nếu entity đổi ID sang UUID, repository cũng phải đổi generic ID và các lời gọi service cần dùng cùng kiểu.
+The first generic parameter is the entity type; the second parameter is the type of the @Id property. If an entity changes its ID to UUID, the repository must also change its generic ID type and service calls must use the same type.
 
-## 5. Tạo service thao tác hai keyspace
+## 5. Creating a Service Operating Across Both Keyspaces
 
-Service nhận hai repository qua constructor injection. Các phương thức không cần tự ghép keyspace với ID; repository dùng mapping metadata của entity:
+The service receives both repositories via constructor injection. Methods do not need to manually concatenate the keyspace with the ID; the repository uses the entity's mapping metadata:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -201,49 +201,49 @@ public class CatalogService {
 }
 ~~~
 
-Điểm cần chú ý: findById("item-001") ở ProductRepository và cùng lời gọi ở ServicePlanRepository không truy cập cùng một vùng lưu trữ. Mỗi repository biết kiểu entity mà nó quản lý và phân giải keyspace tương ứng.
+Key point: findById("item-001") on ProductRepository and the same call on ServicePlanRepository do not access the same storage region. Each repository knows the entity type it manages and resolves the corresponding keyspace.
 
-## 6. Lưu cùng ID vào hai keyspace và đọc lại
+## 6. Saving the Same ID to Both Keyspaces and Reading Back
 
-Dùng cùng một ID cho cả hai entity:
+Use the same ID for both entities:
 
 ~~~java
 String id = "item-001";
 
 Product savedProduct = catalogService.saveProduct(
-    new Product(id, "Bàn phím cơ")
+    new Product(id, "Mechanical Keyboard")
 );
 
 ServicePlan savedPlan = catalogService.savePlan(
-    new ServicePlan(id, "Bảo hành mở rộng")
+    new ServicePlan(id, "Extended Warranty")
 );
 
 Product product = catalogService.findProduct(id).orElseThrow();
 ServicePlan plan = catalogService.findPlan(id).orElseThrow();
 ~~~
 
-Kết quả mong đợi:
+Expected result:
 
 ~~~text
 Product:
   id   = item-001
-  name = Bàn phím cơ
+  name = Mechanical Keyboard
 
 ServicePlan:
   id   = item-001
-  name = Bảo hành mở rộng
+  name = Extended Warranty
 ~~~
 
-Hai bản ghi cùng tồn tại vì địa chỉ lưu trữ thực tế khác nhau:
+Both records coexist because their actual storage addresses differ:
 
 - ("catalog-products", "item-001")
 - ("catalog-plans", "item-001")
 
-Không cần tạo ID khác nhau chỉ để tránh xung đột giữa hai keyspace độc lập. Tuy nhiên, ID vẫn phải duy nhất trong phạm vi keyspace mà entity sử dụng.
+There is no need to generate different IDs solely to avoid conflicts between two independent keyspaces. However, IDs must still be unique within the keyspace used by that entity.
 
-## 7. Kiểm chứng bằng KeyValueOperations
+## 7. Verifying with KeyValueOperations
 
-Repository phù hợp cho CRUD theo entity. Khi cần xác minh trực tiếp qua API template, có thể inject KeyValueOperations:
+Repositories are well suited for per-entity CRUD. When you need to verify directly via the template API, you can inject KeyValueOperations:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -280,9 +280,9 @@ public class CatalogInspector {
 }
 ~~~
 
-Ở cấp KeyValueOperations, truyền kiểu entity để template phân giải keyspace và áp dụng mapping. Không truyền String.class chỉ vì ID có kiểu String; tham số Class<T> ở đây là kiểu entity cần đọc.
+At the KeyValueOperations level, pass the entity type so the template resolves the keyspace and applies mapping. Do not pass String.class just because the ID is a String; the Class<T> parameter here is the entity type to read.
 
-Có thể dùng inspector để kiểm tra cùng ID được tìm thấy độc lập qua hai kiểu:
+You can use the inspector to verify that the same ID is found independently across both types:
 
 ~~~java
 assertThat(inspector.findProduct("item-001")).isPresent();
@@ -291,30 +291,30 @@ assertThat(inspector.countProducts()).isEqualTo(1L);
 assertThat(inspector.countPlans()).isEqualTo(1L);
 ~~~
 
-## 8. Kiểm tra phạm vi xóa
+## 8. Checking Deletion Scope
 
-Xóa Product theo ID:
+Delete Product by ID:
 
 ~~~java
 catalogService.deleteProduct("item-001");
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~java
 assertThat(products.findById("item-001")).isEmpty();
 assertThat(plans.findById("item-001")).isPresent();
 ~~~
 
-Product biến mất khỏi catalog-products, còn ServicePlan vẫn ở catalog-plans.
+Product disappears from catalog-products, while ServicePlan remains in catalog-plans.
 
-Tương tự, products.deleteAll() chỉ nên được dùng trong phạm vi keyspace mà ProductRepository quản lý. Vì hai entity đã được tách keyspace, dọn Product không xóa ServicePlan.
+Similarly, products.deleteAll() should only be used within the keyspace scope managed by ProductRepository. Because the two entities have separate keyspaces, clearing Product does not delete ServicePlan.
 
-Không nhầm thao tác xóa theo entity với thao tác xóa toàn adapter. Ở cấp adapter, deleteAllOf(keyspace) xóa toàn bộ entry của keyspace được chỉ định; clear() xóa toàn bộ dữ liệu mà adapter quản lý. Chỉ dùng clear() trong test hoặc môi trường có thể reset toàn bộ store.
+Do not confuse per-entity deletion with adapter-wide deletion. At the adapter level, deleteAllOf(keyspace) deletes all entries in the specified keyspace; clear() deletes all data managed by the adapter. Only use clear() in tests or environments where resetting the entire store is acceptable.
 
-## 9. Tạo tình huống lỗi: hai entity dùng chung keyspace
+## 9. Creating an Error Scenario: Two Entities Sharing a Keyspace
 
-Bây giờ tạo hai entity thử nghiệm cùng ánh xạ vào catalog-shared:
+Now create two experimental entities that both map to catalog-shared:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -372,34 +372,34 @@ public class SharedServicePlan {
 }
 ~~~
 
-Hai kiểu entity giờ dùng chung keyspace. Nếu cả hai cùng dùng ID shared-001, chúng cạnh tranh cùng một vị trí lưu trữ. Để thể hiện create-only, dùng KeyValueOperations.insert(id, entity):
+Both entity types now share a keyspace. If both use ID shared-001, they compete for the same storage slot. To express create-only semantics, use KeyValueOperations.insert(id, entity):
 
 ~~~java
 String sharedId = "shared-001";
 
 operations.insert(
     sharedId,
-    new SharedProduct(sharedId, "Chuột")
+    new SharedProduct(sharedId, "Mouse")
 );
 
 assertThatThrownBy(() ->
     operations.insert(
         sharedId,
-        new SharedServicePlan(sharedId, "Bảo hành")
+        new SharedServicePlan(sharedId, "Warranty")
     )
 ).isInstanceOf(DuplicateKeyException.class);
 ~~~
 
-Lần insert thứ hai bị từ chối vì keyspace đã có ID đó. Đây là hành vi khác với save(): repository save dùng entity state detection để chọn insert hoặc update. Không dùng save như một cam kết create-only khi cần từ chối ID đã tồn tại.
+The second insert is rejected because the keyspace already contains that ID. This differs from save(): repository save uses entity state detection to choose insert or update. Do not use save as a create-only guarantee when you need to reject an existing ID.
 
-Trong thiết kế thật, hãy chọn một trong hai hướng:
+In real designs, choose one of two directions:
 
-- Tách keyspace khi hai loại entity có vòng đời và quy tắc định danh riêng.
-- Dùng chung keyspace khi chủ đích là cùng một namespace, đồng thời thiết kế ID duy nhất trên toàn namespace và quản lý type mapping rõ ràng.
+- Separate keyspaces when two entity types have independent lifecycles and identification rules.
+- Share a keyspace when the intent is a single namespace, while designing IDs to be unique across the entire namespace and managing type mapping explicitly.
 
-## 10. Kiểm thử tích hợp cho phạm vi định danh
+## 10. Integration Tests for Identifier Scope
 
-Test sau kiểm tra hai entity có thể dùng cùng ID ở hai keyspace riêng, và thao tác xóa một bên không ảnh hưởng bên còn lại:
+The following test verifies that two entities can use the same ID in two separate keyspaces, and deleting from one side does not affect the other:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -430,14 +430,14 @@ class KeyspaceIsolationIntegrationTest {
     void sameIdIsIndependentAcrossDifferentKeyspaces() {
         String id = "item-001";
 
-        products.save(new Product(id, "Bàn phím cơ"));
-        plans.save(new ServicePlan(id, "Bảo hành mở rộng"));
+        products.save(new Product(id, "Mechanical Keyboard"));
+        plans.save(new ServicePlan(id, "Extended Warranty"));
 
         Product product = products.findById(id).orElseThrow();
         ServicePlan plan = plans.findById(id).orElseThrow();
 
-        assertThat(product.getName()).isEqualTo("Bàn phím cơ");
-        assertThat(plan.getName()).isEqualTo("Bảo hành mở rộng");
+        assertThat(product.getName()).isEqualTo("Mechanical Keyboard");
+        assertThat(plan.getName()).isEqualTo("Extended Warranty");
         assertThat(products.count()).isEqualTo(1L);
         assertThat(plans.count()).isEqualTo(1L);
 
@@ -449,7 +449,7 @@ class KeyspaceIsolationIntegrationTest {
 }
 ~~~
 
-Test cho trường hợp dùng chung keyspace:
+Test for the shared-keyspace case:
 
 ~~~java
 package com.example.keyvalue.capstone;
@@ -474,12 +474,12 @@ class SharedKeyspaceCollisionTest {
     void insertRejectsDuplicateIdInSharedKeyspace() {
         String id = UUID.randomUUID().toString();
 
-        operations.insert(id, new SharedProduct(id, "Chuột"));
+        operations.insert(id, new SharedProduct(id, "Mouse"));
 
         assertThatThrownBy(() ->
             operations.insert(
                 id,
-                new SharedServicePlan(id, "Bảo hành")
+                new SharedServicePlan(id, "Warranty")
             )
         ).isInstanceOf(DuplicateKeyException.class);
 
@@ -488,56 +488,55 @@ class SharedKeyspaceCollisionTest {
 }
 ~~~
 
-Dùng ID ngẫu nhiên để test không phụ thuộc dữ liệu từ lần chạy trước. Test cần dùng cùng application context/adapter cho cả hai thao tác để thật sự kiểm tra cùng keyspace.
+Use random IDs so tests do not depend on data from previous runs. Tests must use the same application context/adapter for both operations to genuinely test the same keyspace.
 
-## 11. Chẩn đoán khi kết quả không như mong đợi
+## 11. Troubleshooting Unexpected Results
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Ghi Product nhưng đọc bằng ServicePlan trả rỗng | Hai entity dùng keyspace riêng | Đọc bằng đúng repository/entity type |
-| Cùng ID nhưng hai entity ghi đè | Hai entity dùng chung keyspace | Kiểm tra @KeySpace và ID |
-| Insert báo DuplicateKeyException | Cặp keyspace + ID đã tồn tại | Kiểm tra dữ liệu seed, test cleanup và generator |
-| findById trả rỗng sau save | Sai keyspace, ID runtime type hoặc adapter instance | So sánh metadata lúc ghi/đọc và bean wiring |
-| Xóa một loại làm mất loại khác | Hai loại cùng keyspace và thao tác xóa theo keyspace | Tách keyspace hoặc thiết kế quy tắc xóa theo type |
-| Test chạy riêng thì pass, chạy cả suite thì fail | Store dùng chung giữa test hoặc dữ liệu chưa được dọn | Cô lập context/store và tạo ID duy nhất |
+| Wrote Product but reading via ServicePlan returns empty | Two entities use separate keyspaces | Read with the matching repository/entity type |
+| Same ID causes two entities to overwrite each other | Two entities share a keyspace | Check @KeySpace and ID |
+| Insert throws DuplicateKeyException | Pair keyspace + ID already exists | Check seed data, test cleanup, and generator |
+| findById returns empty after save | Wrong keyspace, ID runtime type, or adapter instance | Compare metadata at write/read time and bean wiring |
+| Deleting one type removes another | Both types share a keyspace and a keyspace-level delete ran | Separate keyspaces or design per-type deletion rules |
+| Test passes alone, fails in suite | Store shared between tests or uncleaned data | Isolate context/store and generate unique IDs |
 
-Khi log chẩn đoán, ghi đủ ba thông tin: entity type, keyspace đã phân giải và ID kèm runtime type. Chỉ log ID dạng chuỗi có thể che giấu trường hợp "42" và 42L là hai khóa khác nhau trong Map.
+When logging diagnostics, include all three pieces of information: entity type, resolved keyspace, and ID along with its runtime type. Logging only the string representation of an ID can hide cases where "42" and 42L are two different keys in the Map.
 
-## 12. Mở rộng capstone
+## 12. Extending the Capstone
 
-Sau khi test cơ bản chạy đúng, có thể mở rộng theo các hướng:
+Once the basic tests pass, you can extend in the following directions:
 
-1. Thêm Customer với keyspace riêng và cố ý tái sử dụng ID item-001.
-2. Thêm query method cho Product và xác nhận query chỉ chạy trên keyspace của Product.
-3. Dùng KeyValueTemplate để đếm, đọc và xóa theo entity type.
-4. Tạo test cho hai entity cùng keyspace nhưng khác ID để chứng minh chúng có thể cùng tồn tại.
-5. Thử thay keyspace của ServicePlan rồi quan sát dữ liệu cũ không tự chuyển sang keyspace mới.
-6. Thêm migration nhỏ đọc keyspace cũ và ghi sang keyspace mới, sau đó đối chiếu số lượng.
-7. Chạy ứng dụng trong hai JVM riêng để xác nhận Map adapter không chia sẻ dữ liệu giữa process.
+1. Add Customer with its own keyspace and intentionally reuse ID item-001.
+2. Add a query method to Product and confirm the query runs only against Product's keyspace.
+3. Use KeyValueTemplate to count, read, and delete by entity type.
+4. Write a test for two entities in the same keyspace with different IDs to prove they can coexist.
+5. Try changing ServicePlan's keyspace and observe that old data does not automatically move to the new keyspace.
+6. Add a small migration that reads the old keyspace and writes to the new keyspace, then reconcile counts.
+7. Run the application in two separate JVMs to confirm the Map adapter does not share data across processes.
 
-Với mỗi mở rộng, hãy viết trước điều kiện mong đợi rồi mới thay đổi code. Điều đó giúp phân biệt lỗi mapping, lỗi định danh và giới hạn vốn có của Map adapter.
+For each extension, write down the expected condition first before changing code. That helps distinguish mapping bugs, identifier bugs, and inherent limitations of the Map adapter.
 
-## 13. Tiêu chí hoàn thành
+## 13. Completion Criteria
 
-- [ ] Có cấu hình @EnableMapRepositories quét đúng package.
-- [ ] Product và ServicePlan có @Id và @KeySpace tường minh.
-- [ ] Hai repository khai báo đúng generic entity và ID type.
-- [ ] Lưu được hai entity cùng ID ở hai keyspace riêng.
-- [ ] Đọc lại đúng entity qua repository và KeyValueOperations.
-- [ ] Count của từng entity phản ánh đúng phạm vi.
-- [ ] Xóa Product không ảnh hưởng ServicePlan.
-- [ ] Biến thể dùng chung keyspace thể hiện được va chạm ID.
-- [ ] Test duplicate insert xác nhận DuplicateKeyException.
-- [ ] Test dọn dữ liệu và có thể chạy lặp lại.
-- [ ] Có ghi chú rõ Map store là dữ liệu trong bộ nhớ của JVM.
+- [ ] @EnableMapRepositories is configured to scan the right package.
+- [ ] Product and ServicePlan have explicit @Id and @KeySpace.
+- [ ] Both repositories declare the matching generic entity and ID types.
+- [ ] Can save two entities with the same ID in two separate keyspaces.
+- [ ] Can read back the right entity via repository and KeyValueOperations.
+- [ ] Count of each entity reflects the proper scope.
+- [ ] Deleting Product does not affect ServicePlan.
+- [ ] Shared-keyspace variant demonstrates ID collision.
+- [ ] Duplicate insert test verifies DuplicateKeyException.
+- [ ] Tests clean up data and are repeatable.
+- [ ] Clearly notes that the Map store is in-memory within the JVM.
 
-Bài thực hành hoàn tất khi bạn giải thích được vì sao cùng một ID có thể hợp lệ ở hai keyspace khác nhau, nhưng có thể xung đột khi dùng chung keyspace. Đây là nền tảng để thiết kế namespace, chọn kiểu ID và giới hạn phạm vi thao tác trong Spring Data KeyValue.
+The exercise is complete when you can explain why the same ID can be valid in two different keyspaces, yet can conflict when sharing a keyspace. This is the foundation for designing namespaces, choosing ID types, and scoping operations in Spring Data KeyValue.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Core Concepts](https://docs.spring.io/spring-data/keyvalue/reference/repositories/core-concepts.html)
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/4.1/keyvalue/repository/map-repositories.html)
 - [KeyValueOperations API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)
 - [KeyValueTemplate API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueTemplate.html)
 - [KeyValueRepository API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/KeyValueRepository.html)
-

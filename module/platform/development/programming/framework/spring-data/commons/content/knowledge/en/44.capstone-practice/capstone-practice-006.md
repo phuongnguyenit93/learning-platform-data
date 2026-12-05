@@ -1,60 +1,60 @@
-# Tạo projection đóng, DTO và projection động
+# Creating Closed Projections, DTOs, and Dynamic Projections
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Trong chương **Thực hành tổng hợp** của **SPRING_DATA_COMMONS**, bài này xây ba cách đọc một phần dữ liệu đơn hàng:
+In the **Capstone Practice** chapter of **SPRING_DATA_COMMONS**, this lesson builds three ways to read partial order data:
 
-1. Projection đóng bằng interface.
-2. Projection dạng DTO.
-3. Projection động được chọn bằng Class<T>.
+1. Closed interface projection.
+2. DTO projection.
+3. Dynamic projection selected via `Class<T>`.
 
-Mục tiêu là diễn đạt rõ dữ liệu mà use case cần, giữ đúng filter và metadata phân trang, đồng thời kiểm chứng cách module store thực hiện query và mapping.
+The goal is to clearly express the data a use case needs, preserve filters and pagination metadata, and verify how the store module executes the query and mapping.
 
-Projection không phải một aggregate mới và không thay thế entity dùng cho các thao tác nghiệp vụ. Nó là hợp đồng đọc có hình dạng phù hợp với mục đích sử dụng.
+A projection is not a new aggregate and does not replace the entity used for business operations. It is a read contract shaped to fit a specific purpose.
 
-Các ví dụ dùng Java 17 và một module hỗ trợ những dạng projection/query được minh họa. Phần query tường minh sẽ chọn JPA để trình bày cụ thể; không coi cú pháp JPA là API dùng chung cho mọi store.
+Examples use Java 17 and a module supporting the illustrated projection/query forms. Explicit queries use JPA for concrete illustration; do not treat JPA syntax as a universal API for all stores.
 
-## 2. Mô hình dữ liệu dùng trong bài
+## 2. Data Model Used in This Lesson
 
-Giả sử aggregate PurchaseOrder có các property:
+Suppose the `PurchaseOrder` aggregate has these properties:
 
-| Property | Kiểu | Vai trò |
+| Property | Type | Role |
 | --- | --- | --- |
-| id | UUID | Identifier đơn |
-| customerId | UUID | Khách hàng của đơn |
-| customerNameSnapshot | String | Tên khách hàng được chụp khi tạo đơn |
-| status | OrderStatus | DRAFT, CONFIRMED hoặc CANCELLED |
-| totalAmount | BigDecimal | Tổng tiền được lưu theo chính sách đã chọn |
-| currency | String | Tiền tệ |
-| createdAt | Instant | Thời điểm tạo |
-| internalNote | String | Ghi chú không cần cho danh sách |
-| lines | Collection<OrderLine> | Chi tiết thuộc aggregate |
+| id | UUID | Order identifier |
+| customerId | UUID | Customer of the order |
+| customerNameSnapshot | String | Customer name captured at order creation |
+| status | OrderStatus | `DRAFT`, `CONFIRMED`, or `CANCELLED` |
+| totalAmount | BigDecimal | Total amount persisted per chosen policy |
+| currency | String | Currency |
+| createdAt | Instant | Creation timestamp |
+| internalNote | String | Note not needed for list views |
+| lines | Collection<OrderLine> | Details owned by the aggregate |
 
-Bài giả định totalAmount được lưu và cập nhật nhất quán với các dòng đơn. Nếu hệ thống chỉ có một getter Java tính tổng từ lines, không được mặc định projection sẽ biến getter đó thành phép tổng hợp ở store.
+This lesson assumes `totalAmount` is persisted and kept consistent with the order lines. If the system only has a Java getter computing the total from `lines`, do not assume a projection will turn that getter into a store-side aggregation.
 
-Để dùng giá trị tổng hợp trong danh sách, phải chọn một trường tổng đã được duy trì, query/aggregation cụ thể hoặc read model phù hợp.
+To use an aggregated total in list views, choose either a maintained total field, an explicit query/aggregation, or an appropriate read model.
 
-Màn hình danh sách chỉ cần:
+The list screen only needs:
 
 ~~~text
 id, status, totalAmount, currency, createdAt.
 ~~~
 
-Chi tiết dòng và internalNote không thuộc nhu cầu của màn hình này.
+Line details and `internalNote` do not belong to this screen's requirements.
 
-## 3. Phân biệt ba cách projection
+## 3. Distinguishing the Three Projection Approaches
 
-| Cách | Cấu trúc | Cách dùng chính |
+| Approach | Structure | Primary usage |
 | --- | --- | --- |
-| Projection đóng | Interface có accessor cho các property cần đọc | Hợp đồng đọc nhỏ, được framework tạo implementation/proxy phù hợp |
-| DTO | Class hoặc record với constructor thể hiện dữ liệu đầu ra | Giá trị cụ thể, dễ chuyển qua các tầng ứng dụng |
-| Projection động | Method generic nhận Class<T> | Cùng điều kiện truy vấn nhưng chọn hình dạng kết quả lúc gọi |
+| Closed projection | Interface with accessors for properties to read | Small read contract backed by framework-generated implementation/proxy |
+| DTO | Class or record with a constructor representing output data | Concrete values, easy to pass across application layers |
+| Dynamic projection | Generic method accepting `Class<T>` | Same query predicates while choosing the result shape at call time |
 
-Projection động không phải một loại dữ liệu thứ tư. Nó là cách chọn kiểu kết quả, chẳng hạn một interface đóng hoặc một DTO đã hỗ trợ.
+Dynamic projection is not a fourth data format. It is a way to select a result type—such as a supported closed interface or DTO.
 
-Không nên hiểu “đóng” là immutable theo mọi nghĩa hoặc là cơ chế kiểm soát quyền truy cập. Thuật ngữ này liên quan đến việc các property cần đọc được xác định qua projection, thay vì biểu thức tùy ý truy cập target.
+Do not interpret "closed" as immutable in every sense or as an access-control mechanism. The term refers to the readable properties being statically determined by the projection, rather than arbitrary expressions accessing the target.
 
-## 4. Tạo projection đóng
+## 4. Creating a Closed Projection
 
 ~~~java
 import java.math.BigDecimal;
@@ -79,27 +79,27 @@ public interface OrderCard {
 }
 ~~~
 
-Các accessor khớp với property của PurchaseOrder. displayTotal là phép tính từ những accessor đã có, không yêu cầu đọc lines hoặc một field ngoài hợp đồng.
+Accessors match properties of `PurchaseOrder`. `displayTotal` computes from the existing accessors without requiring `lines` or any out-of-contract field.
 
-Framework có thể tận dụng tập property được xác định để tối ưu query khi module hỗ trợ. Cần xem query/command thật để xác nhận field nào được lấy.
+The framework can leverage the determined property set to optimize the query when supported by the module. Inspect the actual query/command to confirm which fields are fetched.
 
-Không giả định mọi projection interface đều chỉ truyền đúng số field hiển thị. Cách tạo query, mapping và các quan hệ lồng nhau còn ảnh hưởng lượng dữ liệu.
+Do not assume every projection interface transfers only the exact displayed fields. Query generation, mapping, and nested relationships also affect how much data is loaded.
 
-### Tên accessor là một phần hợp đồng
+### Accessor Names Are Part of the Contract
 
-getTotalAmount khớp với totalAmount ở domain. Không tự đổi thành getTotal_amount chỉ vì tên cột vật lý là total_amount.
+`getTotalAmount` matches `totalAmount` on the domain model. Do not change it to `getTotal_amount` simply because the physical column name is `total_amount`.
 
-Alias của query tường minh, tên field lưu trữ và tên property Java cần được phân biệt theo loại query.
+Explicit query aliases, storage field names, and Java property names must be distinguished by query type.
 
-### Không cần gắn annotation entity lên projection
+### No Entity Annotations Needed on Projections
 
-OrderCard không phải entity, không có repository ghi riêng và không được dùng để bỏ qua các invariant khi cập nhật đơn.
+`OrderCard` is not an entity, has no dedicated write repository, and must not be used to bypass invariants when updating orders.
 
-Muốn xác nhận hoặc hủy đơn, service cần tải aggregate phù hợp rồi thực hiện hành vi nghiệp vụ, thay vì sửa một projection đọc.
+To confirm or cancel an order, the service must load the appropriate aggregate and invoke business behavior rather than editing a read projection.
 
-## 5. Khai báo query trả projection đóng
+## 5. Declaring Queries Returning a Closed Projection
 
-Có thể khai báo một method có tên thể hiện query riêng:
+You can declare a method whose name describes the specific query:
 
 ~~~java
 import java.util.Optional;
@@ -120,24 +120,24 @@ public interface PurchaseOrderReadRepository
 }
 ~~~
 
-Card là phần mô tả trong subject của tên method. Điều kiện được phân tích từ phần sau By.
+`Card` is the descriptive subject part of the method name. Predicates are parsed from the portion after `By`.
 
-Không cố đổi return type của một method CRUD kế thừa thành projection nếu signature đó không tương thích hoặc method có ngữ nghĩa dành riêng. Một derived query riêng như findCardById giúp thể hiện rõ nhu cầu đọc.
+Do not try to change the return type of an inherited CRUD method to a projection if that signature is incompatible or has reserved semantics. A dedicated derived query like `findCardById` clearly expresses the read intent.
 
-### Chọn Page hay Slice theo sản phẩm
+### Choosing Page or Slice Based on Product Needs
 
-Page phù hợp khi client cần tổng số. Slice phù hợp khi chỉ cần biết còn phần tiếp theo.
+`Page` fits when the client needs the total count. `Slice` fits when it only needs to know whether more items follow.
 
-Projection và phân trang là hai quyết định khác nhau:
+Projection and pagination are two separate decisions:
 
 ~~~text
-Projection: mỗi phần tử chứa gì?
-Page/Slice: một lần đọc trả phạm vi và metadata nào?
+Projection: what does each element contain?
+Page/Slice: what range and metadata does a single read return?
 ~~~
 
-Không chọn Page chỉ vì muốn dùng projection. Cũng không điền totalElements giả vào response khi query chỉ cung cấp Slice.
+Do not choose `Page` simply because you are using a projection. Nor should you fabricate `totalElements` in responses when the query only provides a `Slice`.
 
-## 6. Tạo DTO bằng record
+## 6. Creating a DTO with a Record
 
 ~~~java
 import java.math.BigDecimal;
@@ -153,13 +153,13 @@ public record OrderCardDto(
 }
 ~~~
 
-Record thể hiện một cấu trúc giá trị cụ thể. Các thành phần constructor khớp dữ liệu cần đọc.
+A `record` represents a concrete value structure. Its constructor components match the data to be read.
 
-Với derived DTO projection, module cần xác định được constructor và các property đầu vào theo cơ chế được hỗ trợ. Record có canonical constructor rõ, nhưng vẫn phải dùng kiểu dữ liệu và module phù hợp.
+For derived DTO projections, the module must be able to resolve the constructor and input properties according to its supported mechanism. Records have an explicit canonical constructor, though compatible data types and module support are still required.
 
-Nếu dùng class có nhiều constructor, cần làm rõ creator mà hạ tầng projection/mapping sử dụng. Annotation hoặc metadata hỗ trợ tùy module không tự sửa được thứ tự hay kiểu đối số sai.
+If using a class with multiple constructors, clarify which creator the projection/mapping infrastructure uses. Annotations or metadata supported by a module cannot automatically fix wrong argument order or mismatched types.
 
-Có thể thêm method repository:
+You can add a repository method:
 
 ~~~java
 Page<OrderCardDto> findDtoByCustomerIdAndStatus(
@@ -168,17 +168,17 @@ Page<OrderCardDto> findDtoByCustomerIdAndStatus(
         Pageable pageable);
 ~~~
 
-Tên Dto trong subject không phải yêu cầu phải có property dto trên domain. Predicate vẫn là customerId và status.
+`Dto` in the subject does not require a `dto` property on the domain. The predicates remain `customerId` and `status`.
 
-### DTO không có nested projection proxy tự động như interface
+### DTOs Do Not Automatically Provide Nested Projection Proxies Like Interfaces
 
-Nếu DTO cần thêm dữ liệu liên quan, phải định nghĩa rõ constructor, query hoặc bước mapping. Không giả định mọi object lồng đều được framework dựng theo cùng cơ chế projection interface.
+If a DTO needs additional related data, explicitly define the constructor, query, or mapping step. Do not assume nested objects are constructed by the framework using the same mechanism as interface projections.
 
-Cũng không thêm annotation persistence cho DTO chỉ để làm constructor projection hoạt động. Trước hết xác định module đang cần kiểu kết quả nào.
+Nor should you add persistence annotations to a DTO just to make constructor projection work. First confirm what result types your module supports.
 
-## 7. Tạo projection động
+## 7. Creating a Dynamic Projection
 
-Bổ sung method generic:
+Add a generic method:
 
 ~~~java
 <T> Page<T> findByCustomerIdAndStatus(
@@ -188,7 +188,7 @@ Bổ sung method generic:
         Class<T> projectionType);
 ~~~
 
-Ví dụ gọi cùng query với hai kiểu:
+Example calling the same query with two types:
 
 ~~~java
 Page<OrderCard> interfacePage =
@@ -206,21 +206,21 @@ Page<OrderCardDto> dtoPage =
                 OrderCardDto.class);
 ~~~
 
-Class<T> cho framework biết kiểu cần tạo cho T. Nó không mặc định trở thành điều kiện lọc dữ liệu.
+`Class<T>` tells the framework which type to materialize for `T`. It does not default to becoming a query filter criterion.
 
-Khi một Class parameter được nhận diện là tham số chọn projection, không dùng nó như thể đó vẫn là một query argument thông thường trong biểu thức hoặc điều kiện. Nếu cần một Class làm tham số nghiệp vụ, phải thiết kế signature riêng theo cơ chế module hỗ trợ, thay vì nhầm hai vai trò.
+When a `Class` parameter is recognized as a projection selector, do not treat it as an ordinary query parameter in expressions or predicates. If you need a `Class` as a business parameter, design a separate signature according to what the module supports instead of conflating the two roles.
 
-Projection động không có nghĩa mọi Class bất kỳ đều hợp lệ. Kiểu được chọn phải có cấu trúc mà query và module có thể cung cấp.
+Dynamic projection does not mean every arbitrary `Class` is valid. The chosen type must have a structure that the query and module can supply.
 
-### Đặt lựa chọn kiểu ở tầng ứng dụng
+### Keeping Type Selection in the Application Layer
 
-Một service có thể chọn OrderCard cho xử lý nội bộ hoặc OrderCardDto cho một response đã quy định.
+A service can pick `OrderCard` for internal processing or `OrderCardDto` for a specified response.
 
-Nếu HTTP cho phép lựa chọn view, nên nhận một mã view có hợp đồng rồi ánh xạ sang các kiểu hỗ trợ. Không để client phụ thuộc vào tên class Java.
+If HTTP allows selecting a view, accept a contracted view code and map it to supported types. Never expose Java class names as a client dependency.
 
-Không thay một response đã cam kết bằng entity đầy đủ chỉ vì method generic cũng có thể nhận một kiểu khác.
+Do not replace a contracted response with the full entity simply because the generic method can also accept another type.
 
-## 8. Hợp đồng repository hoàn chỉnh cho bài
+## 8. Complete Repository Contract for This Lesson
 
 ~~~java
 import java.util.Optional;
@@ -252,17 +252,17 @@ public interface PurchaseOrderReadRepository
 }
 ~~~
 
-Repository này phục vụ đọc. Có thể ghép hoặc tách khỏi repository ghi tùy kiến trúc, nhưng cần giữ rõ vai trò của projection và aggregate.
+This repository serves read operations. It can be merged with or separated from the write repository depending on architecture, while keeping projection and aggregate roles distinct.
 
-Các method cố định và method động ở đây dùng để thực hành ba cách. Trong một API sản phẩm, không bắt buộc giữ mọi method trùng khả năng nếu chỉ một hợp đồng là cần thiết.
+The fixed and dynamic methods here are for practicing all three approaches. In a production API, you do not need to keep redundant methods if only one contract is needed.
 
-## 9. Với JPA: query tường minh cho interface và DTO
+## 9. With JPA: Explicit Queries for Interfaces and DTOs
 
-Khi cần kiểm soát select list, có thể dùng query tường minh của module.
+When you need explicit control over the select list, use module-specific explicit queries.
 
-### Interface projection với alias
+### Interface Projection with Aliases
 
-Ví dụ bổ sung trong repository JPA:
+Additional example in a JPA repository:
 
 ~~~java
 @org.springframework.data.jpa.repository.Query(
@@ -290,11 +290,11 @@ Page<OrderCard> loadCards(
         Pageable pageable);
 ~~~
 
-Các alias khớp accessor của OrderCard. Cú pháp dùng entity name và property JPA, không phải mặc định tên bảng/cột.
+Aliases match the accessors of `OrderCard`. The syntax uses JPA entity names and properties, not necessarily table/column names.
 
-Count query cần giữ cùng điều kiện nghiệp vụ với content query. Không bỏ filter status ở count rồi trả tổng của một tập khác.
+The count query must keep the exact same business predicates as the content query. Never omit the `status` filter in `countQuery` and return the count of a different set.
 
-### DTO projection với constructor expression
+### DTO Projection with Constructor Expression
 
 ~~~java
 @org.springframework.data.jpa.repository.Query(
@@ -323,21 +323,21 @@ Page<OrderCardDto> loadCardDtos(
         Pageable pageable);
 ~~~
 
-Tên class đầy đủ phải khớp package thực tế của DTO. Thứ tự và kiểu đối số phải khớp constructor.
+The fully qualified class name must match the DTO's actual package. Argument order and types must match the constructor.
 
-Không sao chép alias như as totalAmount vào bên trong constructor expression rồi coi nó giống select list cho interface.
+Do not copy aliases like `as totalAmount` inside a constructor expression assuming it works like an interface select list.
 
-Một số môi trường có hỗ trợ viết lại query cho DTO trong các trường hợp cụ thể. Ví dụ ở đây dùng constructor expression tường minh để ý định rõ; không phụ thuộc vào việc mọi query đều được tự viết lại.
+Some environments support rewriting queries for DTOs in specific cases. The example here uses an explicit constructor expression so intent is clear; do not rely on every query being rewritten automatically.
 
-### Native query và module khác
+### Native Queries and Other Modules
 
-Native query có thể cần alias, kiểu kết quả và result mapping riêng. Một số kiểu số hoặc thời gian từ driver không tự khớp constructor DTO.
+Native queries may require dedicated aliases, result types, and result mappings. Some numeric or temporal types returned by drivers do not automatically match DTO constructors.
 
-Với document hoặc store khác, dùng query/projection mechanism tương ứng. Không chuyển JPQL thành chuỗi query của module khác chỉ bằng cách đổi annotation import.
+For document or other stores, use their corresponding query/projection mechanisms. Do not turn JPQL into another module's query string merely by swapping annotation imports.
 
-## 10. Chuyển projection thành DTO bằng Page.map
+## 10. Converting a Projection to a DTO via Page.map
 
-Có thể muốn giữ projection làm hợp đồng persistence, còn DTO do tầng API sở hữu.
+You may want to keep the projection as the persistence contract while the API layer owns the DTO.
 
 ~~~java
 Page<OrderCard> source =
@@ -355,26 +355,26 @@ Page<OrderCardDto> result = source.map(card ->
                 card.getCreatedAt()));
 ~~~
 
-Page.map chuyển nội dung và giữ metadata phân trang theo hợp đồng của Page.
+`Page.map` converts elements while preserving pagination metadata per the `Page` contract.
 
-Không chỉ lấy content rồi tạo một PageImpl mới mà bỏ mất Pageable hoặc totalElements. Khi đó dữ liệu từng phần có thể đúng nhưng metadata bị sai.
+Do not extract `content` and construct a new `PageImpl` that drops `Pageable` or `totalElements`. Doing so might return right partial items while corrupting metadata.
 
-Phép map này không tự yêu cầu một query mới, nhưng getter được gọi có thể có hành vi phụ thuộc projection/mapping. Với projection phẳng chỉ đọc các field đã chọn, cần kiểm chứng rằng không phát sinh tải quan hệ ngoài nhu cầu.
+This mapping step does not trigger a new query on its own, though invoking getters may have behavior dependent on projection/mapping. For flat projections reading only selected fields, verify that no unexpected relationship loading is triggered.
 
-Projection DTO của repository và DTO response phân trang là hai lớp khác nhau:
+A repository projection DTO and a paginated response DTO belong to two distinct layers:
 
 ~~~text
-OrderCardDto: hình dạng của một phần tử.
-PageResponse<OrderCardDto>: envelope HTTP do ứng dụng quy định.
+OrderCardDto: shape of a single element.
+PageResponse<OrderCardDto>: HTTP envelope defined by the application.
 ~~~
 
-Không dựa vào việc phần tử đã là DTO để kết luận JSON của đối tượng Page ngoài cùng có schema cố định.
+Do not assume that because elements are DTOs, the serialized JSON of the outer `Page` object has a guaranteed stable schema.
 
-## 11. Nullability và giá trị dẫn xuất
+## 11. Nullability and Derived Values
 
-Nếu một property thực sự cho phép thiếu, projection interface có thể sử dụng wrapper được Spring Data hỗ trợ.
+If a property genuinely permits missing values, a projection interface can use Spring Data-supported wrappers.
 
-Ví dụ một view khác:
+Example of another view:
 
 ~~~java
 import java.util.Optional;
@@ -386,49 +386,49 @@ public interface OrderCustomerLabel {
 }
 ~~~
 
-Nếu hợp đồng nghiệp vụ bắt buộc tên snapshot, không đổi sang Optional chỉ để che dữ liệu sai. Cần xử lý dữ liệu hoặc mapping theo chính sách.
+If the business contract requires the name snapshot, do not switch to `Optional` merely to mask bad data. Fix the data or mapping according to policy instead.
 
-Với DTO, kiểu như Integer biểu đạt null khác với int. Với record có invariant trong canonical constructor, dữ liệu không hợp lệ vẫn có thể bị từ chối khi materialize.
+With DTOs, types like `Integer` express `null` differently from `int`. With records enforcing invariants in their canonical constructor, invalid data can still be rejected during materialization.
 
-### Default method và open projection
+### Default Methods and Open Projections
 
-Một default method chỉ tính từ accessor đã chọn có nhu cầu dữ liệu rõ.
+A `default` method computing solely from selected accessors has clear data requirements.
 
-Nếu dùng biểu thức như Value truy cập target tùy ý, hạ tầng có thể không xác định được đầy đủ property cần lấy để tối ưu như projection đóng. Đừng coi mọi interface có vài getter đều có cùng đặc điểm tối ưu.
+If using expressions like `@Value` accessing arbitrary targets, the infrastructure may not be able to determine the exact properties needed for closed-projection optimizations. Do not assume every interface with a few getters shares identical optimization traits.
 
-Đối với giá trị phức tạp như tổng tiền từ collection, query aggregation hoặc một trường tổng được duy trì rõ ràng thường dễ kiểm chứng hơn việc trông chờ biểu thức tự giải quyết hiệu năng.
+For complex derived values such as line-item totals from a collection, an aggregation query or a clearly maintained total field is usually easier to verify than expecting an expression to solve performance automatically.
 
-## 12. Projection lồng và quan hệ cần được đo riêng
+## 12. Nested Projections and Relationships Must Be Measured Separately
 
-Nếu thêm một accessor lấy Customer hoặc lines, hình dạng query có thể đổi:
+If you add an accessor fetching `Customer` or `lines`, the query shape can change:
 
-- Join thêm dữ liệu.
-- Materialize đối tượng liên quan rộng hơn dự kiến.
-- Trả nhiều hàng rồi hợp nhất.
-- Hoặc phát sinh truy vấn khi đọc dữ liệu liên quan, tùy module.
+- Joining additional data.
+- Materializing related objects more broadly than expected.
+- Returning multiple rows and deduplicating/merging them.
+- Or issuing additional queries when reading related data, depending on the module.
 
-Không giả định nested projection tự bảo đảm chỉ đọc một field nhỏ của quan hệ.
+Never assume a nested projection automatically guarantees reading only one small field of a relation.
 
-Trong bài, dùng customerNameSnapshot có sẵn trên đơn tránh phải đọc Customer chỉ để hiển thị tên lịch sử. Đây là quyết định mô hình, không chỉ là mẹo chọn cột.
+In this lesson, using `customerNameSnapshot` directly on the order avoids reading `Customer` just to display the historical name. That is a modeling decision, not merely a column-selection trick.
 
-Nếu use case cần tên khách hàng hiện tại, phải khai báo đó là nhu cầu khác và thiết kế query tương ứng, thay vì âm thầm thay ý nghĩa snapshot.
+If a use case requires the customer's current name, declare that as a distinct requirement and design the corresponding query instead of silently altering snapshot semantics.
 
-## 13. Fixture có dữ liệu đối chứng
+## 13. Fixtures with Control Data
 
-Chọn các nhãn O1–O4 và C1–C2 để mô tả, rồi gán UUID cụ thể khi triển khai.
+Pick labels `O1`–`O4` and `C1`–`C2` for description, then assign concrete UUIDs during implementation.
 
-| Đơn | Khách hàng | Trạng thái | Tổng | Thời điểm |
+| Order | Customer | Status | Total | Timestamp |
 | --- | --- | --- | --- | --- |
 | O1 | C1 | CONFIRMED | 100.00 USD | T0 |
 | O2 | C1 | CONFIRMED | 200.00 USD | T0 |
 | O3 | C1 | DRAFT | 300.00 USD | T1 |
 | O4 | C2 | CONFIRMED | 400.00 USD | T0 |
 
-T1 sau T0. Mỗi đơn còn có internalNote và một số lines để kiểm tra chúng không thuộc nhu cầu card.
+`T1` is after `T0`. Each order also includes `internalNote` and some `lines` to confirm they are not part of card requirements.
 
-Truy vấn C1, CONFIRMED phải chỉ trả O1 và O2.
+Querying `C1, CONFIRMED` must return only `O1` and `O2`.
 
-Hai đơn cùng T0 giúp kiểm tra sort có khóa phân định. Ví dụ:
+Two orders sharing `T0` verify tie-broken sorting. For example:
 
 ~~~java
 PageRequest request = PageRequest.of(
@@ -439,13 +439,13 @@ PageRequest request = PageRequest.of(
                 Sort.Order.asc("id")));
 ~~~
 
-Cần chọn UUID của O1 đứng trước O2 theo cách so sánh mà mapping/store sử dụng và xác nhận điều đó trong fixture. Không giả định nhãn O1 tự tạo một thứ tự UUID.
+Choose `O1`'s UUID so it sorts before `O2` under the comparison used by your mapping/store and confirm that in the fixture. Do not assume the label `O1` automatically imposes UUID ordering.
 
-Có thể dùng ID theo chiến lược khác nếu store không có thứ tự UUID phù hợp với yêu cầu bài, nhưng phải giữ kiểu và thứ tự nhất quán trong hợp đồng.
+You may use a different ID strategy if the store lacks UUID ordering matching the exercise requirements, provided types and ordering remain consistent in the contract.
 
-## 14. Kiểm thử ba cách đọc trên repository thật
+## 14. Testing All Three Read Approaches Against a Real Repository
 
-Ví dụ test giả định fixture và các UUID C1, O1, O2 đã được thiết lập trong database thử nghiệm. Repository là bean thật của module.
+The example test assumes fixtures and UUIDs `C1`, `O1`, `O2` are seeded in a test database. The repository is a real module bean.
 
 ~~~java
 @Test
@@ -507,72 +507,72 @@ void readsTheSameCardThroughFixedAndDynamicProjections() {
 }
 ~~~
 
-Đoạn test dùng JUnit Jupiter và AssertJ. Việc so sánh record bằng equals giả định scale và biểu diễn dữ liệu trong fixture được kiểm soát; khi chỉ cần so sánh giá trị số, dùng assertion BigDecimal phù hợp.
+This test uses JUnit Jupiter and AssertJ. Comparing records with `equals` assumes scale and data representation in the fixture are controlled; when comparing only numeric value, use appropriate `BigDecimal` assertions.
 
-Cần thêm các ca:
+Add cases for:
 
-- Không có kết quả.
-- Chỉ có dữ liệu của khách hàng khác.
-- Có trạng thái khác trong cùng khách hàng.
-- Trang cuối chưa đầy.
-- Null ở field được phép.
-- Projection thiếu hoặc sai tên property.
-- Constructor DTO sai kiểu theo một trường hợp thử lỗi riêng.
-- Dynamic type không nằm trong tập kiểu mà ứng dụng hỗ trợ.
+- No matches.
+- Data belonging only to another customer.
+- Different statuses for the same customer.
+- Partially filled final page.
+- `null` in an allowed nullable field.
+- Projection with missing or misspelled property name.
+- DTO constructor with mismatched types in a dedicated negative test.
+- Dynamic type outside the application's supported set.
 
-Không khóa assertion vào tên class proxy do framework tạo. Cần kiểm tra hợp đồng accessor và dữ liệu.
+Do not tie assertions to framework-generated proxy class names. Verify accessor contracts and data instead.
 
-## 15. Kiểm chứng query và chi phí thực tế
+## 15. Verifying Actual Queries and Cost
 
-Test kết quả đúng chưa chứng minh projection đã giảm dữ liệu tải.
+Tests passing on results do not prove projections reduced transferred data.
 
-Nên quan sát:
+Observe:
 
-| Điểm đo | Điều cần xác nhận |
+| Measurement point | What to confirm |
 | --- | --- |
-| Query/command | Có chọn field cần thiết theo khả năng module không? |
-| Query count | Có count hoặc tải quan hệ phát sinh không? |
-| Số hàng/document | Có join làm nhân kết quả không? |
-| Dung lượng | InternalNote hoặc payload lines có bị tải ngoài nhu cầu không? |
-| Mapping | Có materialize entity đầy đủ rồi mới chuyển view không? |
-| DTO mapping | Có conversion hoặc constructor tốn kém ngoài dự kiến không? |
+| Query/command | Does it select only needed fields per module capabilities? |
+| Query count | Are extra count queries or relationship loads triggered? |
+| Row/document count | Do joins multiply result rows? |
+| Payload size | Are `internalNote` or `lines` payloads loaded unnecessarily? |
+| Mapping | Does it materialize the full entity before converting to a view? |
+| DTO mapping | Are there unexpected expensive conversions or constructors? |
 
-Page có thể cần count query, nhưng không mặc định mọi lần gọi luôn chạy cùng một số query cố định. Phép so sánh phải dùng cùng hợp đồng metadata.
+`Page` may need a count query, though do not assume every call always runs a fixed number of queries. Comparisons must use the same metadata contract.
 
-Chạy với dữ liệu đủ rộng và nhiều bản ghi để lợi ích có thể quan sát. Đo cùng điều kiện cache, sort, page size và workload.
+Run with wide enough data and sufficient records so differences are observable. Measure under identical cache, sort, page size, and workload conditions.
 
-Mock repository trả một OrderCardDto được tạo sẵn không xác minh alias, constructor projection hoặc select list của query thật.
+A mock repository returning a pre-built `OrderCardDto` does not verify aliases, constructor projections, or real query select lists.
 
-## 16. Các lỗi thực hành thường gặp
+## 16. Common Practice Errors
 
-| Lỗi | Nguyên nhân cần kiểm tra | Cách sửa |
+| Error | Cause to check | Fix |
 | --- | --- | --- |
-| Accessor trả null ngoài dự kiến | Sai property/alias hoặc field thực sự null | Đối chiếu domain, query và raw data |
-| DTO không được tạo | Constructor, kiểu đối số hoặc hỗ trợ module | Sửa hợp đồng DTO/query |
-| Lỗi PropertyReferenceException | Tên method hoặc property không khớp | Kiểm tra predicate và domain gốc |
-| Projection động chọn sai kiểu | Caller truyền Class không phù hợp | Chọn kiểu ở service theo hợp đồng |
-| Không dùng được Class trong query như mong đợi | Nó đã là tham số chọn projection | Tách vai trò tham số |
-| Metadata Page sai | Mapping thủ công làm mất Pageable/total | Dùng Page.map hoặc tạo đủ metadata |
-| Hết exception nhưng kết quả sai | Fixture không phân biệt filter/property | Thêm dữ liệu đối chứng |
-| Projection không giảm payload | Query hoặc nested mapping tải rộng | Đọc query thật và điều chỉnh |
-| Danh sách chậm do tính total | Query count hoặc aggregation đắt | Đánh giá đúng nhu cầu metadata |
-| DTO đọc bị dùng để ghi | Nhầm view với aggregate | Tách hợp đồng đọc và hành vi nghiệp vụ |
+| Accessor unexpectedly returns `null` | Wrong property/alias or field is actually `null` | Cross-check domain, query, and raw data |
+| DTO cannot be constructed | Constructor, argument types, or module support | Fix DTO/query contract |
+| `PropertyReferenceException` | Method name or property mismatch | Check predicate and root domain model |
+| Dynamic projection picks wrong type | Caller passed inappropriate `Class` | Select type in service per contract |
+| Cannot use `Class` in query as expected | It was consumed as the projection selector | Separate parameter roles |
+| Wrong `Page` metadata | Manual mapping dropped `Pageable`/total | Use `Page.map` or preserve full metadata |
+| Exceptions gone but wrong results | Fixture does not differentiate filter/properties | Add control data |
+| Projection does not reduce payload | Query or nested mapping loads broadly | Inspect actual query and adjust |
+| List is slow due to total calculation | Expensive count query or aggregation | Re-evaluate actual metadata need |
+| Read DTO used for writes | Confusing a view with an aggregate | Separate read contracts from business behavior |
 
-Nếu query hợp lệ nhưng DTO thiếu field cần cho client, đó là lỗi thiết kế hợp đồng đọc. Không tự thêm mọi field entity vào DTO cho đến khi chúng giống nhau.
+If a query is valid yet the DTO lacks a field needed by the client, that is a read-contract design issue. Do not blindly copy every entity field into the DTO until they become identical.
 
-## 17. Tiêu chí hoàn thành và sản phẩm bàn giao
+## 17. Completion Criteria and Deliverables
 
-Người học cần trình bày được:
+The learner should present:
 
-1. Một OrderCard đóng với accessor khớp property domain.
-2. Một OrderCardDto có constructor rõ và kiểu dữ liệu phù hợp.
-3. Các method cố định và một method động dùng Class<T>.
-4. Lời gọi có kiểu an toàn cho cả interface và DTO.
-5. Fixture kiểm tra đúng customer, status, sort và paging.
-6. Bằng chứng mapping/query hoạt động trên module store đã chọn.
-7. Cách chuyển phần tử sang DTO mà giữ metadata.
-8. Những giới hạn của projection lồng, nullability và query tùy biến.
+1. A closed `OrderCard` with accessors matching domain properties.
+2. An `OrderCardDto` with a clear constructor and suitable data types.
+3. Fixed methods and a dynamic method using `Class<T>`.
+4. Type-safe calls for both the interface and the DTO.
+5. Fixtures verifying customer, status, sorting, and pagination accurately.
+6. Evidence of mapping/query working on the chosen store module.
+7. Converting elements to DTOs while preserving metadata.
+8. Limitations of nested projections, nullability, and custom queries.
 
-Sản phẩm bàn giao gồm mã projection, hợp đồng repository, lựa chọn mapping/query và các kết quả kiểm chứng liên quan. Không cần mở rộng thành toàn bộ API bán hàng để hoàn thành mục tiêu này.
+Deliverables include projection code, repository contracts, mapping/query choices, and corresponding verification results. You do not need to build out an entire sales API to fulfill this objective.
 
-Projection hiệu quả bắt đầu từ dữ liệu use case thực sự cần. Interface đóng, DTO và lựa chọn động là ba cách tổ chức hợp đồng đọc; tính đúng đắn và lợi ích thực tế vẫn phải được xác nhận trên query cùng store cụ thể.
+Effective projections start from what the use case truly needs. Closed interfaces, DTOs, and dynamic selection are three ways to organize read contracts; correctness and practical benefits must still be confirmed against actual queries and the specific store.

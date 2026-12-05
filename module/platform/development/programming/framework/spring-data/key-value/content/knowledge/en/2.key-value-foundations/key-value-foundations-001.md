@@ -1,61 +1,61 @@
-# Cấu trúc cặp khóa–giá trị và cách tra cứu bằng khóa
+# Key–Value Pair Structure and Key-Based Lookup
 
-Spring Data KeyValue cung cấp mô hình lưu trữ trong đó một **khóa** xác định một **giá trị**. Ứng dụng dùng khóa để tìm lại đối tượng đã lưu mà không cần biết vị trí vật lý của dữ liệu. Mô hình này phù hợp với dữ liệu có định danh rõ ràng, chẳng hạn hồ sơ khách hàng theo mã, cấu hình theo tên hoặc sản phẩm theo SKU.
+Spring Data KeyValue provides a storage model in which a **key** identifies a **value**. Applications use the key to retrieve a stored object without needing to know the physical location of the data. This model fits data with explicit identifiers, such as customer profiles by code, configurations by name, or products by SKU.
 
-Trong Spring Data KeyValue, khóa thường được lấy từ trường định danh của entity, còn vùng chứa logic của dữ liệu được gọi là *keyspace*. **KeyValueTemplate** và repository che giấu phần lớn thao tác với adapter, giúp mã ứng dụng làm việc với entity Java thay vì tự quản lý cấu trúc lưu trữ.
+In Spring Data KeyValue, the key is typically derived from an entity's identifier field, while the logical container for data is called a *keyspace*. **KeyValueTemplate** and repositories hide most interactions with the adapter, allowing application code to work with Java entities instead of managing storage structures manually.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt keyspace, key và value trong một bản ghi key–value.
-- Giải thích vì sao địa chỉ của một bản ghi được xác định bởi cả keyspace và key.
-- Khai báo định danh entity bằng **@Id** và chỉ định keyspace bằng **@KeySpace**.
-- Tra cứu một entity theo khóa bằng **KeyValueTemplate** hoặc repository.
-- Nhận biết khi nào tra cứu theo khóa phù hợp và giới hạn của kiểu lưu trữ này.
+- Distinguish between keyspace, key, and value in a key–value record.
+- Explain why the address of a record is determined by both the keyspace and the key.
+- Declare an entity identifier with **@Id** and specify a keyspace with **@KeySpace**.
+- Look up an entity by key using **KeyValueTemplate** or a repository.
+- Recognize when key-based lookup is appropriate and the limitations of this storage style.
 
-## 1. Một bản ghi key–value gồm những gì?
+## 1. What Does a Key–Value Record Consist Of?
 
-Một bản ghi cơ bản có dạng:
+A basic record has the form:
 
 ~~~text
 key -> value
 ~~~
 
-- **Key (khóa):** giá trị định danh dùng để tìm bản ghi. Ví dụ: **CUS-1042**, **SKU-RED-01** hoặc **setting:timezone**.
-- **Value (giá trị):** dữ liệu gắn với khóa. Giá trị có thể là một đối tượng nghiệp vụ như **Customer**, **Product** hoặc một cấu trúc dữ liệu khác mà adapter hỗ trợ.
-- **Keyspace:** không gian tên logic gom các khóa cùng loại dữ liệu. Ví dụ: **customers**, **products** và **settings**.
+- **Key:** the identifier value used to locate the record. For example: **CUS-1042**, **SKU-RED-01**, or **setting:timezone**.
+- **Value:** the data associated with the key. The value can be a domain object such as **Customer**, **Product**, or another data structure supported by the adapter.
+- **Keyspace:** a logical namespace grouping keys of the same data type. For example: **customers**, **products**, and **settings**.
 
-Có thể hình dung keyspace như một vùng chứa hoặc một bảng logic. Trong mỗi keyspace, key xác định một value:
+You can think of a keyspace as a container or a logical table. Within each keyspace, a key identifies a value:
 
-| Keyspace | Key | Value minh họa |
+| Keyspace | Key | Illustrative value |
 |---|---|---|
 | **customers** | **CUS-1042** | **Customer(id=CUS-1042, name="An")** |
-| **customers** | **CUS-1043** | **Customer(id=CUS-1043, name="Bình")** |
-| **products** | **CUS-1042** | **Product(id=CUS-1042, name="Bàn phím")** |
+| **customers** | **CUS-1043** | **Customer(id=CUS-1043, name="Binh")** |
+| **products** | **CUS-1042** | **Product(id=CUS-1042, name="Keyboard")** |
 
-Hai bản ghi cuối cùng có cùng chuỗi key nhưng nằm trong hai keyspace khác nhau. Vì vậy, địa chỉ đầy đủ của bản ghi là cặp:
+The last two records have the same key string but reside in two different keyspaces. Therefore, the full address of a record is the pair:
 
 \[
-\text{Địa chỉ bản ghi} = (\text{keyspace}, \text{key})
+\text{Record address} = (\text{keyspace}, \text{key})
 \]
 
-Key **CUS-1042** trong **customers** không trùng địa chỉ với key **CUS-1042** trong **products**.
+The key **CUS-1042** in **customers** does not collide in address with the key **CUS-1042** in **products**.
 
-### Keyspace giúp phân tách dữ liệu
+### Keyspaces Help Separate Data
 
-Keyspace giúp adapter biết phải tìm trong vùng dữ liệu nào. Nếu ứng dụng lưu nhiều loại entity, mỗi loại có thể có keyspace riêng. Điều này hạn chế va chạm khóa giữa các loại dữ liệu và làm rõ phạm vi của một thao tác đọc, ghi hoặc xóa.
+The keyspace tells the adapter which data region to search. If an application stores multiple entity types, each type can have its own keyspace. This reduces key collisions across data types and clarifies the scope of a read, write, or delete operation.
 
-Tên keyspace cần ổn định và có ý nghĩa. Đổi tên keyspace có thể khiến dữ liệu cũ không còn được tìm thấy qua metadata mới, trừ khi ứng dụng có bước di chuyển dữ liệu tương ứng.
+Keyspace names should be stable and meaningful. Renaming a keyspace can prevent existing data from being found via the new metadata unless the application performs a corresponding data migration step.
 
-## 2. Ánh xạ entity Java thành key và value
+## 2. Mapping a Java Entity to Key and Value
 
-Spring Data KeyValue dùng metadata của entity để xác định keyspace và trường định danh. Hai annotation thường gặp là:
+Spring Data KeyValue uses entity metadata to determine the keyspace and identifier field. Two common annotations are:
 
-- **@Id** từ **org.springframework.data.annotation.Id**: đánh dấu thuộc tính làm khóa của entity.
-- **@KeySpace** từ **org.springframework.data.keyvalue.annotation.KeySpace**: chỉ định keyspace mà entity thuộc về.
+- **@Id** from **org.springframework.data.annotation.Id**: marks the property that serves as the entity's key.
+- **@KeySpace** from **org.springframework.data.keyvalue.annotation.KeySpace**: specifies the keyspace to which the entity belongs.
 
-Ví dụ một entity sản phẩm:
+Example of a product entity:
 
 ~~~java
 import java.math.BigDecimal;
@@ -73,7 +73,7 @@ public class Product {
     private BigDecimal price;
 
     protected Product() {
-        // Dành cho cơ chế ánh xạ đối tượng.
+        // For object mapping.
     }
 
     public Product(String id, String name, BigDecimal price) {
@@ -96,40 +96,40 @@ public class Product {
 }
 ~~~
 
-Với đối tượng:
+With the object:
 
 ~~~java
 Product product =
-    new Product("SKU-RED-01", "Bàn phím cơ", new BigDecimal("1250000"));
+    new Product("SKU-RED-01", "Mechanical keyboard", new BigDecimal("1250000"));
 ~~~
 
-metadata cho biết:
+the metadata indicates:
 
-| Thành phần | Giá trị |
+| Component | Value |
 |---|---|
-| Loại entity | **Product** |
+| Entity type | **Product** |
 | Keyspace | **products** |
-| Key lấy từ **@Id** | **SKU-RED-01** |
-| Value | Đối tượng **Product** cùng các thuộc tính của nó |
+| Key from **@Id** | **SKU-RED-01** |
+| Value | The **Product** object along with its properties |
 
-Adapter nhận keyspace, key và value để thực hiện thao tác lưu trữ. Ứng dụng không cần tự ghép chuỗi **products:SKU-RED-01** thành một khóa vật lý; việc biểu diễn địa chỉ cụ thể thuộc về adapter.
+The adapter receives the keyspace, key, and value to perform storage operations. The application does not need to manually concatenate **products:SKU-RED-01** into a physical key; representing the concrete address is the adapter's responsibility.
 
-### Chọn định danh tốt
+### Choosing a Good Identifier
 
-Một key tốt thường có các đặc điểm sau:
+A good key typically has the following characteristics:
 
-1. **Duy nhất trong keyspace:** hai entity khác nhau trong cùng keyspace không được dùng chung một key nếu chúng cần được lưu như hai bản ghi riêng.
-2. **Ổn định:** key không nên thay đổi trong suốt vòng đời của entity. Nếu nghiệp vụ cần đổi mã hiển thị, hãy cân nhắc dùng một ID ổn định làm **@Id** và lưu mã hiển thị thành thuộc tính khác.
-3. **Có thể xác định khi tra cứu:** phía gọi phải biết key hoặc có cách lấy key trước khi gọi thao tác đọc.
-4. **Có quy tắc chuẩn hóa rõ ràng:** nếu key bắt nguồn từ dữ liệu người dùng, hãy thống nhất cách xử lý chữ hoa, chữ thường, khoảng trắng và ký tự đặc biệt. Không nên phụ thuộc vào hành vi ngầm của từng adapter.
+1. **Unique within the keyspace:** two different entities in the same keyspace must not share a key if they need to be stored as two separate records.
+2. **Stable:** the key should not change over the entity's lifecycle. If the business requires changing a display code, consider using a stable ID as **@Id** and storing the display code as another property.
+3. **Determinable at lookup time:** the caller must know the key or have a way to obtain the key before invoking a read operation.
+4. **Clear normalization rules:** if the key originates from user input, standardize how uppercase, lowercase, whitespace, and special characters are handled. Do not rely on the implicit behavior of individual adapters.
 
-Không nên dùng tên người dùng hoặc một thuộc tính có thể chỉnh sửa làm ID nếu nghiệp vụ cho phép thay đổi thuộc tính đó thường xuyên.
+Avoid using a username or an editable attribute as the ID if the business allows changing that attribute frequently.
 
-## 3. Tra cứu trực tiếp bằng KeyValueTemplate
+## 3. Direct Lookup with KeyValueTemplate
 
-**KeyValueTemplate** triển khai abstraction **KeyValueOperations**. Template nhận entity, lấy thông tin keyspace và ID từ metadata, sau đó ủy quyền thao tác cho **KeyValueAdapter**.
+**KeyValueTemplate** implements the **KeyValueOperations** abstraction. The template accepts an entity, extracts keyspace and ID information from metadata, and delegates the operation to **KeyValueAdapter**.
 
-Với adapter dựa trên Map, có thể tạo template như sau:
+With a Map-based adapter, you can create a template as follows:
 
 ~~~java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -140,16 +140,16 @@ KeyValueOperations operations =
     new KeyValueTemplate(new MapKeyValueAdapter());
 ~~~
 
-Ví dụ lưu và đọc lại một sản phẩm:
+Example of saving and reading back a product:
 
 ~~~java
 Product product =
-    new Product("SKU-RED-01", "Bàn phím cơ", new BigDecimal("1250000"));
+    new Product("SKU-RED-01", "Mechanical keyboard", new BigDecimal("1250000"));
 
-// Lưu entity; keyspace và key được suy ra từ metadata của Product.
+// Save the entity; keyspace and key are inferred from Product metadata.
 operations.insert(product);
 
-// Tra cứu bằng key và kiểu entity.
+// Look up by key and entity type.
 Product found = operations.findById("SKU-RED-01", Product.class);
 
 if (found != null) {
@@ -157,36 +157,36 @@ if (found != null) {
 }
 ~~~
 
-Ở lời gọi **findById**, có hai thông tin quan trọng:
+In the **findById** call, there are two important pieces of information:
 
-- **SKU-RED-01** là key cần tìm.
-- **Product.class** cho biết loại entity cần ánh xạ và cung cấp metadata để xác định keyspace **products**.
+- **SKU-RED-01** is the key to look up.
+- **Product.class** specifies the entity type to map and provides metadata to determine the **products** keyspace.
 
-Về mặt khái niệm, thao tác đọc diễn ra theo luồng:
+Conceptually, the read operation follows this flow:
 
 ~~~mermaid
 flowchart TD
-    A["findById(key, Product.class)"] --> B["Đọc metadata của Product"]
-    B --> C["Xác định keyspace: products"]
-    B --> D["Nhận key: SKU-RED-01"]
-    C --> E["KeyValueTemplate gọi adapter"]
+    A["findById(key, Product.class)"] --> B["Read Product metadata"]
+    B --> C["Determine keyspace: products"]
+    B --> D["Receive key: SKU-RED-01"]
+    C --> E["KeyValueTemplate calls adapter"]
     D --> E
-    E --> F["Tìm value tại (products, SKU-RED-01)"]
-    F --> G["Ánh xạ value thành Product"]
-    G --> H["Trả entity cho ứng dụng"]
+    E --> F["Find value at (products, SKU-RED-01)"]
+    F --> G["Map value to Product"]
+    G --> H["Return entity to application"]
 ~~~
 
-Nếu không có bản ghi tương ứng, kết quả của thao tác đọc bằng template có thể là **null**. Vì vậy, hãy kiểm tra kết quả trước khi truy cập thuộc tính. Với repository theo hợp đồng Spring Data, **findById** trả về **Optional<T>**, nên cách xử lý vắng mặt sẽ khác.
+If there is no matching record, the result of a template read operation may be **null**. Therefore, check the result before accessing properties. With repositories following the Spring Data contract, **findById** returns **Optional<T>**, so absence is handled differently.
 
-### Vì sao cần truyền kiểu entity?
+### Why Pass the Entity Type?
 
-Chỉ truyền key là chưa đủ trong một kho có nhiều keyspace. Kiểu entity cung cấp metadata để template biết phạm vi cần tìm và cách ánh xạ value về đối tượng Java. Chẳng hạn, cùng key **CUS-1042** có thể xuất hiện trong **customers** và **products**; kiểu entity giúp phân biệt hai vùng dữ liệu đó.
+Passing only the key is not enough in a store with multiple keyspaces. The entity type provides metadata so the template knows which scope to search and how to map the value back to a Java object. For example, the same key **CUS-1042** may appear in both **customers** and **products**; the entity type distinguishes those two data regions.
 
-## 4. Tra cứu bằng repository
+## 4. Lookup Using a Repository
 
-Nếu ứng dụng đã cấu hình repository infrastructure cho adapter đang dùng, có thể thao tác qua repository. Repository cung cấp API quen thuộc của Spring Data và giữ phần truy xuất dữ liệu bên ngoài service.
+If the application has configured repository infrastructure for the adapter in use, you can operate through a repository. Repositories provide the familiar Spring Data API and keep data-access logic outside the service.
 
-Ví dụ:
+Example:
 
 ~~~java
 import java.util.Optional;
@@ -198,7 +198,7 @@ public interface ProductRepository
 }
 ~~~
 
-Một service có thể tra cứu như sau:
+A service can perform lookups as follows:
 
 ~~~java
 import java.util.Optional;
@@ -217,7 +217,7 @@ public class ProductService {
 }
 ~~~
 
-Repository dùng kiểu ID **String**, khớp với kiểu của thuộc tính **Product.id**. Hợp đồng **CrudRepository.findById** trả về **Optional<Product>**:
+The repository uses the ID type **String**, matching the type of the **Product.id** property. The **CrudRepository.findById** contract returns **Optional<Product>**:
 
 ~~~java
 products.findById("SKU-RED-01")
@@ -226,54 +226,53 @@ products.findById("SKU-RED-01")
     );
 ~~~
 
-Repository cần được đăng ký với cấu hình repository phù hợp cho KeyValue store hoặc adapter cụ thể. Khi wiring đã hoàn tất, mã nghiệp vụ chỉ cần phụ thuộc vào interface repository.
+The repository must be registered with the appropriate repository configuration for the KeyValue store or specific adapter. Once wiring is complete, business code only needs to depend on the repository interface.
 
-## 5. Tra cứu bằng key khác với tìm theo thuộc tính
+## 5. Key-Based Lookup vs. Property-Based Search
 
-Tra cứu theo key phù hợp khi đã biết định danh của bản ghi. Ví dụ:
+Key-based lookup is suitable when the record's identifier is already known. For example:
 
 ~~~java
 operations.findById("SKU-RED-01", Product.class);
 ~~~
 
-Nếu chỉ biết tên sản phẩm, chẳng hạn **Bàn phím cơ**, thì đây là một điều kiện trên value chứ không phải key. Ứng dụng cần dùng cơ chế truy vấn mà adapter hỗ trợ, hoặc thiết kế một chỉ mục/key riêng cho nhu cầu tra cứu đó.
+If only the product name is known, such as **Mechanical keyboard**, that is a condition on the value rather than the key. The application needs to use a query mechanism supported by the adapter, or design a dedicated index/key for that lookup requirement.
 
-| Nhu cầu | Loại thao tác | Ví dụ |
+| Requirement | Operation type | Example |
 |---|---|---|
-| Biết ID sản phẩm | Tra cứu trực tiếp theo key | **findById("SKU-RED-01", Product.class)** |
-| Biết tên sản phẩm | Truy vấn theo thuộc tính | Tìm **Product.name = "Bàn phím cơ"** |
-| Lấy các sản phẩm trong keyspace | Đọc tập entity theo loại | **findAllOf(Product.class)** nếu API/store đang dùng hỗ trợ |
-| Biết ID khách hàng | Tra cứu trong keyspace khách hàng | **findById("CUS-1042", Customer.class)** |
+| Product ID is known | Direct key-based lookup | **findById("SKU-RED-01", Product.class)** |
+| Product name is known | Property-based query | Find **Product.name = "Mechanical keyboard"** |
+| Retrieve products in a keyspace | Read entity collection by type | **findAllOf(Product.class)** if supported by the API/store in use |
+| Customer ID is known | Lookup in customer keyspace | **findById("CUS-1042", Customer.class)** |
 
-Tra cứu trực tiếp theo key thường có đường đi ngắn vì adapter có thể định vị value bằng địa chỉ **(keyspace, key)**. Truy vấn theo thuộc tính có thể phải duyệt hoặc sử dụng cơ chế chỉ mục riêng. Hiệu năng cụ thể phụ thuộc vào adapter và cách adapter triển khai truy vấn.
+Direct key-based lookup typically has a short execution path because the adapter can locate the value using the **(keyspace, key)** address. Property-based queries may have to scan or use a separate indexing mechanism. Specific performance depends on the adapter and how it implements queries.
 
-Đừng gọi **findById** với tên hoặc mã mô tả nếu thuộc tính đó không phải **@Id**. Spring Data sẽ dùng giá trị truyền vào như một key; nó không tự hiểu đó là điều kiện tìm kiếm trên mọi thuộc tính của entity.
+Do not call **findById** with a name or descriptive code if that property is not **@Id**. Spring Data treats the passed value as a key; it does not automatically interpret it as a search condition across all entity properties.
 
-## 6. Một số lỗi thường gặp
+## 6. Common Pitfalls
 
-**Dùng trùng ID trong cùng keyspace.** Nếu hai sản phẩm cùng có ID **SKU-RED-01**, chúng cùng trỏ đến một địa chỉ logic. Hãy bảo đảm quy tắc tạo ID không sinh ra va chạm.
+**Using duplicate IDs in the same keyspace.** If two products share the ID **SKU-RED-01**, they point to the same logical address. Ensure your ID generation rules do not produce collisions.
 
-**Cho rằng ID là duy nhất trên toàn bộ kho.** Trong mô hình có keyspace, ID được xét trong phạm vi keyspace. Hai loại entity khác nhau có thể có cùng chuỗi ID mà không nhất thiết xung đột.
+**Assuming IDs are unique across the entire store.** In a keyspace-based model, IDs are scoped to a keyspace. Different entity types can have the same ID string without necessarily conflicting.
 
-**Tra cứu bằng sai loại entity.** Gọi **findById(id, Customer.class)** khi bản ghi thuộc keyspace sản phẩm khiến template tìm trong metadata của **Customer**. Hãy truyền đúng kiểu entity.
+**Looking up with the wrong entity type.** Calling **findById(id, Customer.class)** when the record belongs to the product keyspace causes the template to search in **Customer** metadata. Pass the correct entity type.
 
-**Thay đổi ID sau khi lưu.** ID xác định địa chỉ bản ghi. Khi ID thay đổi, thao tác đọc bằng ID mới có thể không tìm thấy dữ liệu đã lưu dưới ID cũ. Hãy coi ID là bất biến; nếu cần đổi định danh, thực hiện quy trình tạo bản ghi mới và xử lý bản ghi cũ có chủ đích.
+**Changing the ID after saving.** The ID determines the record's address. When the ID changes, a read with the new ID may fail to find data stored under the old ID. Treat the ID as immutable; if an identifier must change, execute an intentional process to create a new record and handle the old one.
 
-**Nhầm key với toàn bộ value.** Key chỉ định vị bản ghi. Các thuộc tính như tên, giá hoặc trạng thái vẫn là dữ liệu trong value và cần truy vấn theo thuộc tính nếu muốn tìm bằng chúng.
+**Confusing the key with the entire value.** The key only locates the record. Attributes such as name, price, or status remain data inside the value and require property-based queries if you want to search by them.
 
-**Giả định Map có độ bền như cơ sở dữ liệu.** Map adapter lưu dữ liệu trong bộ nhớ của tiến trình. Dữ liệu có thể mất khi ứng dụng dừng hoặc khởi động lại và không tự tạo cơ chế sao lưu, đồng bộ hay chia sẻ dữ liệu giữa nhiều instance. Đây là lựa chọn hữu ích cho thực hành, kiểm thử hoặc dữ liệu tạm; yêu cầu độ bền cần một adapter và kho lưu trữ đáp ứng yêu cầu đó.
+**Assuming Map has database-level durability.** The Map adapter stores data in process memory. Data may be lost when the application stops or restarts, and it does not automatically provide backup, synchronization, or data sharing across multiple instances. It is a useful choice for practice, testing, or transient data; durability requirements call for an adapter and storage backend that meet those requirements.
 
-## 7. Tự kiểm tra
+## 7. Self-Check
 
-1. Một entity **Order** có **@KeySpace("orders")** và **@Id = "ORD-200"**. Địa chỉ logic của entity là gì?
-2. Có thể lưu một **Customer** và một **Product** cùng ID **100** không? Điều kiện nào quyết định việc đó có xung đột?
-3. Vì sao lời gọi **findById("Bàn phím cơ", Product.class)** không đồng nghĩa với tìm sản phẩm theo tên?
-4. Khi dùng **KeyValueTemplate**, kiểu entity được truyền vào giúp xác định những thông tin nào?
-5. Điều gì xảy ra với dữ liệu trong Map adapter khi tiến trình ứng dụng kết thúc?
+1. An **Order** entity has **@KeySpace("orders")** and **@Id = "ORD-200"**. What is the logical address of the entity?
+2. Can a **Customer** and a **Product** be stored with the same ID **100**? What condition determines whether that conflicts?
+3. Why is calling **findById("Mechanical keyboard", Product.class)** not equivalent to finding a product by name?
+4. When using **KeyValueTemplate**, what information does the passed entity type help determine?
+5. What happens to data in the Map adapter when the application process terminates?
 
-**Gợi ý trả lời:** địa chỉ gồm keyspace và key; ID có thể trùng giữa hai keyspace khác nhau; **findById** tìm theo ID đã ánh xạ; kiểu entity cung cấp metadata về keyspace và ánh xạ; Map adapter giữ dữ liệu trong bộ nhớ tiến trình nên dữ liệu không tự tồn tại qua lần khởi động sau.
+**Answer hints:** the address consists of the keyspace and key; IDs can repeat across different keyspaces; **findById** looks up by the mapped ID; the entity type provides metadata on keyspace and mapping; the Map adapter keeps data in process memory so data does not automatically persist across restarts.
 
-## Kết luận
+## Conclusion
 
-Cấu trúc key–value của Spring Data KeyValue dựa trên ba thành phần: keyspace xác định vùng dữ liệu, key xác định một bản ghi trong vùng đó và value chứa entity được lưu. **@KeySpace** cùng **@Id** cung cấp metadata cho việc ánh xạ; **KeyValueTemplate.findById** và repository **findById** giúp ứng dụng tra cứu theo định danh. Khi thiết kế entity, hãy chọn ID ổn định, bảo đảm tính duy nhất trong keyspace và phân biệt rõ tra cứu theo key với truy vấn theo thuộc tính.
-
+Spring Data KeyValue's key–value structure rests on three components: the keyspace identifies the data region, the key identifies a record within that region, and the value holds the stored entity. **@KeySpace** together with **@Id** provides metadata for mapping; **KeyValueTemplate.findById** and repository **findById** enable identifier-based lookup. When designing entities, choose stable IDs, ensure uniqueness within each keyspace, and clearly distinguish key-based lookup from property-based queries.

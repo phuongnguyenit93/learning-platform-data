@@ -1,18 +1,18 @@
-# Attribute, attribute value và multi-valued attribute trong LDAP
+# Attribute, Attribute Value, and Multi-Valued Attribute in LDAP
 
-Trong LDAP, một **entry** đại diện cho một đối tượng trong cây thư mục, chẳng hạn người dùng, nhóm hoặc đơn vị tổ chức. Entry được nhận diện bằng **Distinguished Name (DN)** và chứa các **attribute** (thuộc tính). Mỗi attribute có một tên/kiểu thuộc tính và một hoặc nhiều **attribute value** (giá trị). Hiểu đúng cấu trúc này là nền tảng để đọc, tìm kiếm và cập nhật dữ liệu bằng Spring LDAP.
+In LDAP, an **entry** represents an object in the directory tree, such as a user, group, or organizational unit. An entry is identified by its **Distinguished Name (DN)** and contains **attributes**. Each attribute has an attribute name/type and one or more **attribute values**. Understanding this structure accurately is the foundation for reading, searching, and updating data with Spring LDAP.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt entry, DN, attribute type, attribute value và attribute nhiều giá trị.
-- Đọc các thuộc tính được biểu diễn trong LDIF, kể cả khi một tên thuộc tính xuất hiện nhiều lần.
-- Giải thích vì sao schema, syntax, matching rule và ràng buộc `SINGLE-VALUE` ảnh hưởng đến dữ liệu được phép lưu.
-- Tìm kiếm entry theo một giá trị trong attribute nhiều giá trị; đọc và cập nhật những giá trị đó qua `LdapTemplate`.
-- Tránh các lỗi thường gặp về thứ tự giá trị, xóa nhầm dữ liệu, so sánh chuỗi và dữ liệu nhị phân.
+- Distinguish between entry, DN, attribute type, attribute value, and multi-valued attribute.
+- Read attributes represented in LDIF, including when an attribute name appears multiple times.
+- Explain why schema, syntax, matching rules, and the `SINGLE-VALUE` constraint affect what data can be stored.
+- Search for entries by a value inside a multi-valued attribute; read and update those values via `LdapTemplate`.
+- Avoid common mistakes involving value ordering, accidental data deletion, string comparison, and binary data.
 
-## 1. Entry, attribute và value liên hệ với nhau thế nào?
+## 1. How Do Entry, Attribute, and Value Relate?
 
-Hình dung một entry là hồ sơ nhân viên trong danh bạ:
+Imagine an entry as an employee record in a directory:
 
 ```text
 Entry: uid=lan,ou=people,dc=example,dc=org
@@ -23,22 +23,22 @@ Entry: uid=lan,ou=people,dc=example,dc=org
   objectClass -> {"top", "person", "organizationalPerson", "inetOrgPerson"}
 ```
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Entry** | Một bản ghi trong cây thư mục LDAP | Hồ sơ của người dùng `lan` |
-| **DN (Distinguished Name)** | Đường tên phân biệt dùng để định vị entry | `uid=lan,ou=people,dc=example,dc=org` |
-| **Attribute type** | Loại thuộc tính được định nghĩa trong schema; thường dùng tên ngắn như `cn`, `mail` | `mail` |
-| **Attribute value** | Một giá trị của attribute, có kiểu dữ liệu theo syntax của thuộc tính | `lan@example.org` |
-| **Multi-valued attribute** | Một attribute mang nhiều giá trị riêng biệt trong cùng entry | `mail` có hai địa chỉ |
-| **Single-valued attribute** | Một loại thuộc tính được schema giới hạn tối đa một giá trị | `employeeNumber` trong schema chuẩn thường dùng |
+| **Entry** | A record in the LDAP directory tree | User `lan`'s profile |
+| **DN (Distinguished Name)** | The distinguished path used to locate the entry | `uid=lan,ou=people,dc=example,dc=org` |
+| **Attribute type** | Attribute kind defined in the schema; typically uses a short name like `cn`, `mail` | `mail` |
+| **Attribute value** | A value of an attribute, with a data type governed by the attribute's syntax | `lan@example.org` |
+| **Multi-valued attribute** | An attribute holding multiple distinct values within the same entry | `mail` has two addresses |
+| **Single-valued attribute** | An attribute type constrained by the schema to at most one value | `employeeNumber` in commonly used standard schemas |
 
-Trong ví dụ, `cn` là **một attribute với hai value**, không phải hai attribute độc lập cùng tên. `objectClass` cũng là attribute nhiều giá trị: các giá trị của nó cho biết entry tuân theo những lớp đối tượng nào.
+In the example, `cn` is **one attribute with two values**, not two independent attributes sharing the same name. `objectClass` is also a multi-valued attribute: its values indicate which object classes the entry conforms to.
 
-**Phân biệt DN với dữ liệu thuộc tính:** `dn: uid=lan,ou=people,...` xác định vị trí/tên của entry; `uid: lan` là một thuộc tính của entry. Phần `uid=lan` trong DN là một Relative Distinguished Name (RDN). Giá trị dùng trong RDN phải phù hợp với thuộc tính đặt tên của entry, vì vậy không thể tùy tiện xóa giá trị đó như một giá trị thông thường.
+**Distinguishing DN from attribute data:** `dn: uid=lan,ou=people,...` specifies the entry's location/name; `uid: lan` is an attribute on the entry. The `uid=lan` part in the DN is a Relative Distinguished Name (RDN). The value used in the RDN must correspond to the entry's naming attribute, so you cannot arbitrarily delete that value as if it were an ordinary value.
 
-## 2. Biểu diễn attribute trong LDIF
+## 2. Representing Attributes in LDIF
 
-LDAP Data Interchange Format (**LDIF**) là định dạng văn bản để biểu diễn các entry và thay đổi LDAP. Một entry có thể được viết như sau:
+LDAP Data Interchange Format (**LDIF**) is a text format for representing LDAP entries and changes. An entry can be written as follows:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -55,39 +55,39 @@ mail: lan.work@example.org
 telephoneNumber: +84 28 1234 5678
 ```
 
-Đọc ví dụ theo các quy tắc:
+Read the example according to these rules:
 
-1. `dn` bắt đầu entry và xác định DN; các dòng tiếp theo biểu diễn attribute/value.
-2. Dòng `mail: ...` được lặp lại hai lần nghĩa là attribute `mail` có **hai giá trị**. Đây là cách thể hiện nhiều giá trị trong LDIF, không phải ghép thành một chuỗi phân cách bằng dấu phẩy.
-3. `cn` có hai giá trị tên hiển thị; `sn` trong entry mẫu chỉ có một giá trị. Việc **hiện có một giá trị** không tự chứng minh loại thuộc tính đó được schema đánh dấu `SINGLE-VALUE`.
-4. Các dòng `objectClass` biểu diễn các giá trị của cùng một attribute `objectClass`.
+1. `dn` starts the entry and defines its DN; subsequent lines represent attributes/values.
+2. Repeating the `mail: ...` line twice means the `mail` attribute has **two values**. This is how multiple values are represented in LDIF, rather than joining them into a comma-separated string.
+3. `cn` has two display name values; `sn` in the sample entry only has one value. Simply **currently having one value** does not prove that the attribute type is marked `SINGLE-VALUE` in the schema.
+4. The `objectClass` lines represent the values of the single `objectClass` attribute.
 
-LDIF còn có dạng `attribute:: BASE64` khi giá trị cần được biểu diễn bằng Base64, chẳng hạn dữ liệu nhị phân hoặc văn bản không phù hợp với dạng LDIF thuần. **Base64 là cách mã hóa biểu diễn, không phải cơ chế mã hóa bảo mật.** Khi đọc LDIF, không nên mặc định tất cả giá trị đều là chuỗi ASCII đơn giản.
+LDIF also supports the `attribute:: BASE64` form when a value needs to be Base64-encoded, such as binary data or text not suitable for plain LDIF. **Base64 is a representation encoding, not a security encryption mechanism.** When reading LDIF, do not assume every value is a simple ASCII string.
 
-## 3. Schema quyết định attribute được chứa giá trị gì
+## 3. Schema Determines What Values an Attribute Can Hold
 
-LDAP không xem mọi thuộc tính là những cặp `key → string` tùy ý. **Schema** định nghĩa loại thuộc tính và loại entry, trong đó có:
+LDAP does not treat all attributes as arbitrary `key → string` pairs. The **schema** defines attribute types and entry types, including:
 
-- **Attribute type:** tên hoặc OID, chẳng hạn `cn` hay `mail`.
-- **Syntax:** dạng dữ liệu được chấp nhận, ví dụ chuỗi văn bản, số theo cú pháp chuyên biệt, DN hoặc dữ liệu nhị phân.
-- **Matching rule:** cách máy chủ so sánh giá trị khi lọc và kiểm tra bằng nhau, chẳng hạn so sánh không phân biệt hoa/thường đối với một số thuộc tính văn bản.
-- **`SINGLE-VALUE`:** nếu có thì một entry chỉ được phép có tối đa một giá trị của loại thuộc tính đó; nếu không có thì có thể chứa nhiều giá trị, miễn các ràng buộc khác cho phép.
-- **Object class:** quy định nhóm thuộc tính **bắt buộc** (`MUST`) và **được phép** (`MAY`) trên entry thuộc lớp đó.
+- **Attribute type:** name or OID, such as `cn` or `mail`.
+- **Syntax:** accepted data format, such as text strings, numbers in a specialized syntax, DNs, or binary data.
+- **Matching rule:** how the server compares values during filtering and equality checks, such as case-insensitive comparison for certain text attributes.
+- **`SINGLE-VALUE`:** if present, an entry is allowed at most one value for that attribute type; if absent, it can hold multiple values as long as other constraints allow.
+- **Object class:** specifies the groups of **required** (`MUST`) and **allowed** (`MAY`) attributes on entries of that class.
 
-Hai câu hỏi về schema cần được tách rõ:
+Two questions about the schema must be clearly separated:
 
-| Câu hỏi | Ràng buộc liên quan |
+| Question | Relevant Constraint |
 | --- | --- |
-| Entry thuộc loại này **có được khai báo** `mail` không? | `MUST` / `MAY` của object class |
-| Nếu có `mail`, **được lưu bao nhiêu giá trị**? | Ràng buộc `SINGLE-VALUE` của attribute type và chính sách máy chủ |
+| **Is an entry of this type allowed to declare** `mail`? | `MUST` / `MAY` of the object class |
+| If `mail` is present, **how many values may be stored**? | `SINGLE-VALUE` constraint of the attribute type and server policy |
 
-Chẳng hạn, entry `inetOrgPerson` thường cho phép lưu `mail`, trong khi các thuộc tính `cn` và `sn` được yêu cầu thông qua lớp cha `person`. Việc `cn` là thuộc tính bắt buộc không có nghĩa nó chỉ chứa được một tên.
+For instance, an `inetOrgPerson` entry typically allows storing `mail`, while the `cn` and `sn` attributes are required via the parent class `person`. The fact that `cn` is a required attribute does not mean it can hold only one name.
 
-**Schema và cấu hình máy chủ là nguồn quyết định cuối cùng.** Không nên suy ra một thuộc tính chắc chắn có một hay nhiều giá trị chỉ từ tên, giao diện quản trị hoặc một entry mẫu. Những triển khai khác nhau có thể có schema mở rộng hoặc quy tắc nghiệp vụ riêng.
+**The schema and server configuration are the final authority.** Do not infer whether an attribute is strictly single-valued or multi-valued solely from its name, an admin UI, or a sample entry. Different deployments may have extended schemas or custom business rules.
 
-## 4. Multi-valued attribute là một tập giá trị
+## 4. A Multi-Valued Attribute Is a Set of Values
 
-Với LDAP, nhiều giá trị của một attribute thông thường được hiểu theo **ngữ nghĩa tập hợp**:
+In LDAP, multiple values of an attribute are normally interpreted with **set semantics**:
 
 ```text
 mail = {
@@ -96,43 +96,43 @@ mail = {
 }
 ```
 
-Ba hệ quả thực tế rất quan trọng:
+Three practical consequences are very important:
 
-**Không có thứ tự ổn định.** Thứ tự các dòng trong LDIF hay thứ tự phần tử do API trả về không phải thứ tự ưu tiên được LDAP bảo đảm. Đừng chọn `getStringAttribute("mail")` rồi mặc định đó là “email chính” nếu `mail` có nhiều giá trị. Nếu cần email chính, hãy thiết kế quy tắc nghiệp vụ hoặc thuộc tính riêng được schema cho phép.
+**There is no guaranteed order.** The order of lines in LDIF or the order of elements returned by an API is not a priority order guaranteed by LDAP. Do not call `getStringAttribute("mail")` and assume it is the "primary email" if `mail` has multiple values. If you need a primary email, design a business rule or a dedicated attribute permitted by the schema.
 
-**Không chấp nhận những giá trị trùng nhau theo matching rule.** Khi thêm một giá trị đã tồn tại về mặt so sánh LDAP, máy chủ có thể trả lỗi `attributeOrValueExists`. Ví dụ với attribute dùng quy tắc so sánh không phân biệt chữ hoa/chữ thường, `Lan Nguyen` và `LAN NGUYEN` có thể được xem là cùng giá trị. Điều này phụ thuộc matching rule của từng attribute; không áp dụng một cách so sánh chuỗi cho mọi thuộc tính.
+**Duplicate values under the matching rule are rejected.** When adding a value that already exists according to LDAP comparison semantics, the server may return an `attributeOrValueExists` error. For example, with an attribute using a case-insensitive matching rule, `Lan Nguyen` and `LAN NGUYEN` may be treated as the same value. This depends on each attribute's matching rule; do not apply a single string comparison rule to every attribute.
 
-**Thiếu attribute khác với một chuỗi rỗng.** Một entry có thể không chứa `mail`. Đây không phải cùng trạng thái với một `mail` có giá trị rỗng; giá trị rỗng có được chấp nhận hay không còn phụ thuộc syntax và schema. Khi không còn giá trị nào, thông thường attribute được xóa khỏi entry.
+**A missing attribute differs from an empty string.** An entry may omit `mail` entirely. This is not the same state as a `mail` attribute containing an empty string; whether an empty value is accepted depends on syntax and schema. When no values remain, the attribute is typically removed from the entry.
 
-Một thuộc tính nhiều giá trị cũng **không** có nghĩa là “mỗi value là một object con”. Ví dụ hai địa chỉ email chỉ là hai giá trị thuộc tính của cùng entry. Nếu mỗi địa chỉ cần nhiều thông tin riêng như loại, trạng thái xác minh hay thời gian hiệu lực, cấu trúc LDAP/schema phải được thiết kế phù hợp.
+A multi-valued attribute also does **not** mean "each value is a child object". For example, two email addresses are just two attribute values on the same entry. If each address needs its own metadata such as type, verification status, or validity period, the LDAP structure/schema must be designed accordingly.
 
-## 5. Tìm kiếm theo một giá trị trong tập
+## 5. Searching by a Value Within a Set
 
-Giả sử `mail` có hai địa chỉ như ví dụ. Bộ lọc LDAP:
+Suppose `mail` has two addresses as in the example. The LDAP filter:
 
 ```ldap
 (mail=lan.work@example.org)
 ```
 
-sẽ khớp entry nếu **có ít nhất một** giá trị `mail` đáp ứng phép so khớp của attribute. Không cần viết bộ lọc riêng để “duyệt từng phần tử”. Các ví dụ khác:
+will match the entry if **at least one** `mail` value satisfies the attribute's matching rule. There is no need to write a special filter to "iterate over each element". Other examples:
 
-| Bộ lọc | Ý nghĩa |
+| Filter | Meaning |
 | --- | --- |
-| `(mail=lan@example.org)` | Tìm entry có giá trị `mail` tương ứng |
-| `(mail=*)` | Tìm entry có attribute `mail` |
-| `(&(objectClass=inetOrgPerson)(mail=lan@example.org))` | Chỉ lấy những entry phù hợp cả hai điều kiện |
+| `(mail=lan@example.org)` | Find entries having the matching `mail` value |
+| `(mail=*)` | Find entries that possess the `mail` attribute |
+| `(&(objectClass=inetOrgPerson)(mail=lan@example.org))` | Return only entries satisfying both conditions |
 
-Để khớp **một trong hai** địa chỉ, dùng bộ lọc OR với ký tự `|`:
+To match **either** address, use an OR filter with the `|` operator:
 
 ```ldap
 (|(mail=lan@example.org)(mail=lan.work@example.org))
 ```
 
-> Lưu ý: Kết quả so khớp còn phụ thuộc matching rule, quyền truy cập và cấu hình tìm kiếm của máy chủ. Ví dụ trên dùng các giá trị cố định; với đầu vào người dùng, cần dùng API xây dựng filter an toàn để xử lý các ký tự đặc biệt trong LDAP filter.
+> Note: Matching results also depend on matching rules, access permissions, and server search configuration. The examples above use fixed values; with user input, use a safe filter-building API to handle special characters in LDAP filters.
 
-## 6. Đọc đầy đủ các giá trị bằng Spring LDAP
+## 6. Reading All Values with Spring LDAP
 
-Trong Spring LDAP, `LdapTemplate` giúp tìm kiếm entry; `DirContextOperations` cung cấp các phương thức đọc attribute. Ví dụ sau giả định `LdapTemplate` đã được cấu hình với `ContextSource` và base DN `dc=example,dc=org`:
+In Spring LDAP, `LdapTemplate` searches for entries, and `DirContextOperations` provides methods to read attributes. The following example assumes `LdapTemplate` is already configured with a `ContextSource` and base DN `dc=example,dc=org`:
 
 ```java
 import java.util.Arrays;
@@ -167,18 +167,18 @@ public class PeopleDirectory {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `query().base("ou=people")` tìm dưới nhánh người dùng, tương đối với base DN đã cấu hình. `where("uid").is(uid)` xây dựng điều kiện theo giá trị đầu vào thông qua query builder.
-- `getStringAttributes("mail")` đọc **tất cả** giá trị của attribute dạng chuỗi. Phương thức này phù hợp với `mail`; không dùng nó để diễn giải thuộc tính nhị phân như `jpegPhoto`.
-- Nếu `mail` vắng mặt, ví dụ trả về danh sách rỗng cho entry đó. Đừng giả định attribute tùy chọn luôn tồn tại.
-- Kết quả ngoài cùng là `List<List<String>>` vì tìm kiếm có thể trả nhiều entry; mỗi danh sách bên trong là tập các email của **một entry**. Không dựa vào thứ tự các email trong danh sách.
+- `query().base("ou=people")` searches under the people branch, relative to the configured base DN. `where("uid").is(uid)` builds the condition from the input value using the query builder.
+- `getStringAttributes("mail")` reads **all** values of the attribute as strings. This method is appropriate for `mail`; do not use it to interpret binary attributes such as `jpegPhoto`.
+- If `mail` is absent, the example returns an empty list for that entry. Never assume an optional attribute is always present.
+- The outer result is `List<List<String>>` because the search can return multiple entries; each inner list is the set of emails for **one entry**. Do not rely on the order of emails in the list.
 
-Với các thuộc tính nhị phân, cần dùng API truy cập giá trị đúng kiểu (chẳng hạn `byte[]`), thay vì ép tất cả về `String`. Khi ánh xạ sang DTO, hãy thể hiện rõ trường một giá trị và trường nhiều giá trị (ví dụ `String` so với `List<String>`).
+For binary attributes, use an API that accesses values with the proper type (such as `byte[]`), rather than forcing everything to `String`. When mapping to a DTO, clearly distinguish single-valued fields from multi-valued fields (e.g., `String` vs. `List<String>`).
 
-## 7. Thêm, xóa và thay thế value: hiểu đúng phạm vi cập nhật
+## 7. Adding, Removing, and Replacing Values: Understanding Update Scope
 
-Các thao tác cập nhật thuộc tính của JNDI cũng được sử dụng qua `LdapTemplate`. Khi entry đã có hai giá trị `mail`, bạn có thể thêm **một giá trị mới**:
+JNDI attribute modification operations are also invoked through `LdapTemplate`. When an entry already has two `mail` values, you can add **a new value**:
 
 ```java
 import javax.naming.directory.BasicAttribute;
@@ -198,9 +198,9 @@ ldapTemplate.modifyAttributes(
 );
 ```
 
-Đoạn code dùng DN **tương đối** với base DN `dc=example,dc=org` đã cấu hình. Điều kiện tiên quyết là schema cho phép thêm giá trị và tài khoản kết nối có quyền sửa entry.
+This code uses a DN **relative** to the configured base DN `dc=example,dc=org`. The prerequisites are that the schema allows adding the value and the bind account has permission to modify the entry.
 
-Nếu chỉ muốn bỏ một giá trị xác định:
+If you only want to remove a specific value:
 
 ```java
 ldapTemplate.modifyAttributes(
@@ -214,34 +214,34 @@ ldapTemplate.modifyAttributes(
 );
 ```
 
-Phân biệt ba loại sửa đổi:
+Distinguish the three modification types:
 
-| Thao tác JNDI | Tác động mong đợi |
+| JNDI Operation | Expected Effect |
 | --- | --- |
-| `ADD_ATTRIBUTE` với một value | Thêm value vào attribute nếu hợp lệ và chưa trùng |
-| `REMOVE_ATTRIBUTE` với value cụ thể | Xóa đúng value được chỉ định |
-| `REPLACE_ATTRIBUTE` | Thay **toàn bộ tập giá trị** của attribute bằng những giá trị cung cấp |
+| `ADD_ATTRIBUTE` with a value | Adds the value to the attribute if valid and not already present |
+| `REMOVE_ATTRIBUTE` with a specific value | Removes only the specified value |
+| `REPLACE_ATTRIBUTE` | Replaces the **entire set of values** of the attribute with the supplied values |
 
-**Cẩn thận với `REPLACE_ATTRIBUTE`:** nếu ban đầu có hai email và chỉ truyền một email, email còn lại sẽ bị mất khỏi attribute. Tương tự, thao tác xóa attribute mà **không chỉ ra value cụ thể** có thể xóa toàn bộ attribute. Hãy xác định rõ yêu cầu là “thêm một phần tử”, “bỏ một phần tử” hay “thay toàn bộ tập”.
+**Be careful with `REPLACE_ATTRIBUTE`:** if there were originally two emails and only one email is passed, the remaining email will be lost from the attribute. Similarly, removing an attribute **without specifying a concrete value** may delete the entire attribute. Be clear about whether the requirement is to "add an element", "remove an element", or "replace the entire set".
 
-Trên môi trường thật, ghi LDAP nên đi qua kết nối TLS bảo vệ thông tin đăng nhập và dữ liệu; bind account chỉ được cấp quyền cần thiết. Nếu máy chủ trả lỗi `attributeOrValueExists`, `constraintViolation`, `objectClassViolation` hoặc `insufficientAccessRights`, cần kiểm tra giá trị hiện có, schema và ACL tương ứng, không tự động ghi đè dữ liệu để bỏ qua lỗi.
+In real environments, LDAP writes should go over a TLS connection protecting credentials and data; the bind account should only be granted necessary permissions. If the server returns `attributeOrValueExists`, `constraintViolation`, `objectClassViolation`, or `insufficientAccessRights`, inspect existing values, schema, and ACLs accordingly rather than blindly overwriting data to bypass the error.
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| Hai dòng `mail` trong LDIF là hai attribute khác nhau | Chúng là hai value của cùng attribute `mail` |
-| Attribute xuất hiện một lần nghĩa là `SINGLE-VALUE` | Cardinality do schema quyết định, không suy ra từ dữ liệu hiện tại |
-| Giá trị đầu tiên là giá trị chính | Multi-valued attribute không bảo đảm thứ tự |
-| Có thể phân tách chuỗi `mail` bằng dấu phẩy để tạo nhiều email | Mỗi email là một value độc lập; dấu phẩy chỉ là ký tự trong một chuỗi nếu syntax cho phép |
-| So sánh các value luôn phân biệt hoa/thường | Quy tắc so sánh do matching rule quyết định |
-| `REPLACE_ATTRIBUTE` chỉ thay một phần tử | Nó có thể thay toàn bộ tập giá trị, làm mất các value khác |
-| Mọi attribute đều là chuỗi | LDAP có nhiều syntax, bao gồm cả giá trị nhị phân |
-| Có thể xóa `uid: lan` dù RDN đang là `uid=lan` | Thuộc tính/giá trị đặt tên liên quan đến DN; đổi tên entry phải dùng thao tác phù hợp |
+| Two `mail` lines in LDIF are two different attributes | They are two values of the same `mail` attribute |
+| An attribute appearing once means `SINGLE-VALUE` | Cardinality is determined by the schema, not inferred from current data |
+| The first value is the primary value | Multi-valued attributes do not guarantee ordering |
+| A `mail` string can be comma-separated to store multiple emails | Each email is an independent value; a comma is just a character inside a string if syntax allows |
+| Value comparisons are always case-sensitive | Comparison behavior is determined by the matching rule |
+| `REPLACE_ATTRIBUTE` updates only one element | It can replace the entire value set, losing other values |
+| Every attribute is a string | LDAP has multiple syntaxes, including binary values |
+| `uid: lan` can be deleted even when the RDN is `uid=lan` | Naming attributes/values are tied to the DN; renaming an entry requires the proper operation |
 
-## 9. Bài thực hành tự kiểm tra
+## 9. Self-Check Exercise
 
-Cho entry LDIF:
+Given the LDIF entry:
 
 ```ldif
 dn: uid=minh,ou=people,dc=example,dc=org
@@ -257,31 +257,31 @@ mail: minh@example.org
 mail: minh.team@example.org
 ```
 
-Hãy thử trả lời trước khi xem gợi ý:
+Try answering before checking the hints:
 
-1. Entry này có bao nhiêu **giá trị** `cn` và bao nhiêu giá trị `mail`? Có bao nhiêu attribute type khác nhau?
-2. Bộ lọc `(mail=minh.team@example.org)` có thể khớp entry không? Tại sao?
-3. Nếu cập nhật `mail` bằng `REPLACE_ATTRIBUTE` chỉ gồm `minh.new@example.org`, giá trị `minh@example.org` còn không?
-4. Có thể kết luận `uid` là loại attribute `SINGLE-VALUE` chỉ từ entry trên không?
-5. Trong Spring LDAP, vì sao nên đọc `mail` bằng `getStringAttributes`?
+1. How many `cn` **values** and how many `mail` values does this entry have? How many distinct attribute types are present?
+2. Can the filter `(mail=minh.team@example.org)` match this entry? Why?
+3. If `mail` is updated using `REPLACE_ATTRIBUTE` with only `minh.new@example.org`, does `minh@example.org` remain?
+4. Can we conclude that `uid` is a `SINGLE-VALUE` attribute type solely from the entry above?
+5. In Spring LDAP, why should `mail` be read with `getStringAttributes`?
 
-**Đáp án và giải thích:**
+**Answers and Explanations:**
 
-1. `cn` có 2 value; `mail` có 2 value. Có 5 attribute type: `objectClass`, `uid`, `cn`, `sn`, `mail`. `dn` là tên phân biệt trong LDIF, không tính như attribute thường của entry.
-2. Có, vì giá trị được tìm là một phần tử trong tập giá trị `mail`, giả sử máy chủ cho phép truy cập và matching rule phù hợp.
-3. Không. Thay thế toàn bộ `mail` bằng tập mới chỉ chứa `minh.new@example.org` sẽ loại bỏ cả hai email cũ.
-4. Không. Phải xem định nghĩa attribute type trong schema.
-5. Vì `mail` có thể có nhiều value; đọc một giá trị sẽ bỏ sót dữ liệu và không có bảo đảm value nào đứng đầu.
+1. `cn` has 2 values; `mail` has 2 values. There are 5 attribute types: `objectClass`, `uid`, `cn`, `sn`, `mail`. `dn` is the distinguished name in LDIF, not counted as a regular entry attribute.
+2. Yes, because the searched value is one element in the `mail` value set, assuming the server permits access and the matching rule applies.
+3. No. Replacing the entire `mail` attribute with a new set containing only `minh.new@example.org` removes both old email addresses.
+4. No. You must check the attribute type definition in the schema.
+5. Because `mail` can have multiple values; reading a single value would miss data and there is no guarantee which value comes first.
 
-## 10. Ghi nhớ và tài liệu tham khảo
+## 10. Takeaways and References
 
-Một entry LDAP được nhận diện bằng DN và chứa các attribute. **Attribute type** mô tả ý nghĩa, kiểu và quy tắc của thuộc tính; **attribute value** là từng giá trị cụ thể. Attribute nhiều giá trị chứa một tập các value, không có thứ tự được bảo đảm. Schema quyết định thuộc tính nào được phép có trên entry, cách so sánh giá trị và liệu thuộc tính bị giới hạn bởi `SINGLE-VALUE` hay không.
+An LDAP entry is identified by its DN and contains attributes. An **attribute type** describes the meaning, data type, and rules of the attribute; an **attribute value** is each concrete value. A multi-valued attribute holds a set of values with no guaranteed order. The schema determines which attributes are allowed on an entry, how values are compared, and whether an attribute is restricted by `SINGLE-VALUE`.
 
-Khi sử dụng Spring LDAP, hãy đọc đầy đủ giá trị bằng API phù hợp, xây bộ lọc qua query builder, và phân biệt rõ thao tác **thêm một value**, **xóa một value** với **thay toàn bộ attribute**. Đây là cơ sở cho các bài tiếp theo về schema, filter, tìm kiếm, ODM và xử lý entry an toàn.
+When using Spring LDAP, read all values using the appropriate API, construct filters via the query builder, and clearly distinguish **adding a value**, **removing a value**, and **replacing the entire attribute**. This provides the basis for upcoming lessons on schemas, filters, searching, ODM, and safe entry handling.
 
-Tìm hiểu thêm:
+Further reading:
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, attribute, schema và attribute type.
-- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): syntax và quy tắc so khớp.
-- [RFC 2849 — LDAP Data Interchange Format](https://www.rfc-editor.org/rfc/rfc2849): biểu diễn LDIF.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, truy vấn và ánh xạ dữ liệu.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, attributes, schema, and attribute types.
+- [RFC 4517 — LDAP: Syntaxes and Matching Rules](https://www.rfc-editor.org/rfc/rfc4517): syntaxes and matching rules.
+- [RFC 2849 — LDAP Data Interchange Format](https://www.rfc-editor.org/rfc/rfc2849): LDIF representation.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, queries, and data mapping.

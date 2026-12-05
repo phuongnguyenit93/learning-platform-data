@@ -1,52 +1,52 @@
-# Khởi tạo ứng dụng Spring Modulith nhỏ có ba module
+# Bootstrapping a Small Three-Module Spring Modulith Application
 
-> **Chương:** Dự án thực hành  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — xây dựng và kiểm chứng ranh giới kiến trúc bằng `ApplicationModules`, quy tắc phụ thuộc module, `@ApplicationModuleTest`, sự kiện, cơ sở dữ liệu, kiểm thử tích hợp và CI quality gate để ngăn phụ thuộc sai, hồi quy.
+> **Chapter:** Practice Project  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — building and verifying architectural boundaries with `ApplicationModules`, module dependency rules, `@ApplicationModuleTest`, events, databases, integration testing, and CI quality gates to prevent invalid dependencies and regressions.
 
-## 1. Đề bài, kiến trúc đích và tiêu chí hoàn thành
+## 1. Problem Statement, Target Architecture, and Completion Criteria
 
-Xây dựng một ứng dụng Spring Boot **chạy được** tên `shop`, tổ chức thành **ba application modules** do Spring Modulith phát hiện qua ba package con trực tiếp:
+Build a **runnable** Spring Boot application named `shop`, organized into **three application modules** discovered by Spring Modulith via three direct subpackages:
 
-| Module | Chịu trách nhiệm | Công bố cho module khác | Không được làm |
+| Module | Responsibility | Exposed to Other Modules | Forbidden Actions |
 | --- | --- | --- | --- |
-| `inventory` | Tra cứu số lượng tồn kho mẫu | `inventory.StockAvailability` | Không lộ JDBC repository nội bộ |
-| `orders` | Nhận yêu cầu đặt đơn, kiểm hàng, lưu đơn, phát `OrderPlaced` | `orders.PlaceOrderCommand`, `orders.OrderManagement`, `orders.OrderPlaced` | Không gọi `inventory.internal` hoặc ghi bảng của `billing` |
-| `billing` | Nhận `OrderPlaced`, tạo receipt/bản ghi tính tiền mẫu | Chưa cần công bố API khác | Không đọc `orders.internal` để lấy aggregate |
+| `inventory` | Look up sample stock availability | `inventory.StockAvailability` | Do not expose internal JDBC repository |
+| `orders` | Accept order placement requests, check stock, save orders, publish `OrderPlaced` | `orders.PlaceOrderCommand`, `orders.OrderManagement`, `orders.OrderPlaced` | Do not call `inventory.internal` or write to `billing` tables |
+| `billing` | Receive `OrderPlaced`, create sample receipt/billing record | No other API needs to be exposed yet | Do not read `orders.internal` to fetch aggregates |
 
-Các phụ thuộc có hướng rõ ràng:
+The dependencies have clear directionality:
 
 ```mermaid
 flowchart LR
     B["billing"] -->|"public OrderPlaced"| O["orders"]
     O -->|"public StockAvailability"| I["inventory"]
-    I --- S["Không phụ thuộc orders/billing"]
+    I --- S["No dependency on orders/billing"]
 ```
 
-Không có `inventory → orders`, `orders → billing` hoặc chu trình. Sự kiện giúp `orders` **không cần biết consumer** `billing`, dù `billing` phải biết kiểu event công bố từ `orders`.
+There is no `inventory → orders`, `orders → billing`, or cycle. Events allow `orders` to **avoid knowing the consumer** `billing`, even though `billing` must know the event type published from `orders`.
 
-**Kết quả nghiệm thu tối thiểu:**
+**Minimum acceptance criteria:**
 
-1. `POST /orders` với `SKU-001` và `quantity=2` trả HTTP `201`, ghi một row `placed_orders` và một row `billing_receipts`.
-2. `POST /orders` với `SKU-OUT` (hết hàng) trả HTTP `409`, không lưu order và không có billing receipt.
-3. `ApplicationModules.of(ShopApplication.class).verify()` **PASS** với cấu trúc đúng, **FAIL** nếu thêm phụ thuộc production trái boundary.
-4. `@ApplicationModuleTest` của `orders` chỉ dựng module đang kiểm và một stub cho public `StockAvailability`, rồi dùng `PublishedEvents` kiểm `OrderPlaced`.
-5. `@SpringBootTest` kiểm phối hợp cả ba modules, JDBC và synchronous event listener.
-6. Build chạy JUnit và trả exit code khác 0 khi một required test thất bại.
+1. `POST /orders` with `SKU-001` and `quantity=2` returns HTTP `201`, writes one `placed_orders` row and one `billing_receipts` row.
+2. `POST /orders` with `SKU-OUT` (out of stock) returns HTTP `409`, saves no order, and creates no billing receipt.
+3. `ApplicationModules.of(ShopApplication.class).verify()` **PASSes** with the valid structure and **FAILs** if a production dependency violating a boundary is added.
+4. `@ApplicationModuleTest` for `orders` boots only the module under test and a stub for public `StockAvailability`, then uses `PublishedEvents` to verify `OrderPlaced`.
+5. `@SpringBootTest` verifies the coordination of all three modules, JDBC, and the synchronous event listener.
+6. The build runs JUnit and returns a non-zero exit code when a required test fails.
 
-**Phạm vi có chủ đích:** Đây là dự án khởi tạo, chưa giải quyết reservation đồng thời, idempotency, durable outbox, broker retry hoặc security production. Phần mở rộng ở cuối chỉ rõ khi nào thêm các bảo đảm đó, để tránh đánh đồng “demo chạy” với “hệ thống exactly-once”.
+**Intentional scope:** This is a starter project and does not yet solve concurrent reservation, idempotency, durable outbox, broker retry, or production security. The extension section at the end specifies when to add those guarantees so we avoid equating a "working demo" with an "exactly-once system."
 
-## 2. Tạo project Maven và bố cục package
+## 2. Creating the Maven Project and Package Layout
 
-### 2.1. Công cụ và phiên bản mẫu
+### 2.1. Tools and Sample Versions
 
 - JDK **21**.
-- Maven Wrapper (`mvnw` / `mvnw.cmd`) từ Spring Initializr hoặc project tạo sẵn.
-- Spring Boot **3.5.0** và Spring Modulith **1.4.0** là **cặp phiên bản minh họa** cùng thế hệ; khi triển khai project mới, chọn patch hiện được hỗ trợ/tương thích theo BOM và kiểm dependency resolution của môi trường thực.
+- Maven Wrapper (`mvnw` / `mvnw.cmd`) from Spring Initializr or a pre-generated project.
+- Spring Boot **3.5.0** and Spring Modulith **1.4.0** are an **illustrative version pair** from the same generation; when creating a new project, choose currently supported/compatible patches according to the BOM and verify dependency resolution in your actual environment.
 - Spring Web, Spring JDBC, H2, Spring Modulith starter core/test, Spring Boot starter test.
 
-Các snippet dùng **Java 21**, JUnit Jupiter, AssertJ và JDBC. H2 chỉ là database **nhúng cho thực hành**, không được xem là bằng chứng hành vi locking/SQL tương đương PostgreSQL production.
+The snippets use **Java 21**, JUnit Jupiter, AssertJ, and JDBC. H2 is only an **embedded database for practice** and must not be treated as evidence of locking/SQL behavior equivalent to production PostgreSQL.
 
-### 2.2. `pom.xml` tối thiểu
+### 2.2. Minimal `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -126,9 +126,9 @@ Các snippet dùng **Java 21**, JUnit Jupiter, AssertJ và JDBC. H2 chỉ là da
 </project>
 ```
 
-**Lưu ý version:** Đây là mốc để tái hiện cấu trúc bài, không khẳng định là phiên bản mới nhất. Khi tạo project thật, dùng bản vá còn được hỗ trợ và BOM tương thích. Không tự phối Spring Boot mới với Spring Modulith cũ chỉ vì Maven resolve được dependencies.
+**Version note:** This is a baseline to reproduce the lesson's structure, not a claim that these are the latest versions. When creating a real project, use supported patch releases and a compatible BOM. Do not arbitrarily pair a newer Spring Boot with an older Spring Modulith just because Maven can resolve the dependencies.
 
-### 2.3. Bố cục file đích
+### 2.3. Target File Layout
 
 ```text
 shop-modulith/
@@ -159,9 +159,9 @@ shop-modulith/
         └── orders/OrdersModuleTest.java
 ```
 
-Đặt `ShopApplication` ở root package `com.example.shop`; ba package `inventory`, `orders`, `billing` nằm **ngang cấp** ngay dưới nó. Đừng vô tình đặt các module dưới `com.example.shop.config` hoặc `com.example.shop.app.modules` rồi giả định Spring Modulith sẽ tự nhận diện y hệt sơ đồ.
+Place `ShopApplication` in the root package `com.example.shop`; the three packages `inventory`, `orders`, and `billing` sit **at the same level** directly beneath it. Do not accidentally place the modules under `com.example.shop.config` or `com.example.shop.app.modules` and assume Spring Modulith will discover them identically to the diagram.
 
-### 2.4. Entry point
+### 2.4. Entry Point
 
 `src/main/java/com/example/shop/ShopApplication.java`:
 
@@ -180,9 +180,9 @@ public class ShopApplication {
 }
 ```
 
-Spring Boot component scan từ `com.example.shop` nên tìm thấy beans ở cả ba modules. Spring Modulith phân tích các package con trực tiếp thành các application modules theo cấu hình mặc định. **Component scanning và architectural verification là hai cơ chế khác nhau**: chạy ứng dụng được không có nghĩa mọi module dependency đều hợp lệ.
+Spring Boot component-scans from `com.example.shop`, so it finds beans across all three modules. Spring Modulith analyzes direct subpackages as application modules under the default configuration. **Component scanning and architectural verification are two different mechanisms**: the fact that the application runs does not mean all module dependencies are valid.
 
-## 3. Cấu hình H2 và dữ liệu seed nhỏ, có ownership
+## 3. H2 Configuration and Small, Ownership-Aligned Seed Data
 
 ### 3.1. `application.yml`
 
@@ -197,26 +197,26 @@ spring:
       mode: always
 ```
 
-Đây là **cấu hình local/demo**; không dùng trực tiếp với DB production. Với H2 trên classpath và không đặt JDBC URL thủ công, Spring Boot chọn embedded database; `generate-unique-name: true` tách tên database theo application context, tránh hai test contexts khác nhau cùng khởi tạo lại một database tên cố định. Boot chạy `schema.sql` trước `data.sql`. **Trong cùng một context được cache**, các test methods vẫn có thể thấy dữ liệu của nhau nếu không cleanup.
+This is a **local/demo configuration**; do not use it directly with a production DB. With H2 on the classpath and no manual JDBC URL set, Spring Boot picks an embedded database; `generate-unique-name: true` separates database names per application context, preventing two different test contexts from re-initializing the same fixed-name database. Boot executes `schema.sql` before `data.sql`. **Within the same cached context**, test methods can still see each other's data if not cleaned up.
 
 ### 3.2. `schema.sql`
 
 ```sql
--- Sở hữu: inventory
+-- Owner: inventory
 CREATE TABLE inventory_stock (
     sku VARCHAR(64) PRIMARY KEY,
     available_quantity INTEGER NOT NULL
         CHECK (available_quantity >= 0)
 );
 
--- Sở hữu: orders
+-- Owner: orders
 CREATE TABLE placed_orders (
     id UUID PRIMARY KEY,
     sku VARCHAR(64) NOT NULL,
     quantity INTEGER NOT NULL CHECK (quantity > 0)
 );
 
--- Sở hữu: billing
+-- Owner: billing
 CREATE TABLE billing_receipts (
     event_id UUID PRIMARY KEY,
     order_id UUID NOT NULL,
@@ -224,7 +224,7 @@ CREATE TABLE billing_receipts (
 );
 ```
 
-Schema chỉ gồm ba bảng — **mỗi module sở hữu một bảng**. `billing_receipts.order_id` là ID tham chiếu theo event contract, không phải lời mời để `billing` truy cập `orders.internal.JdbcOrderRepository`. Trong ứng dụng thật, mỗi module nên sở hữu migration/schema tương ứng; dùng Flyway/Liquibase, DB engine production và quy ước migration rõ thay vì phụ thuộc vào `schema.sql` cho mọi môi trường.
+The schema consists of only three tables — **each module owns one table**. `billing_receipts.order_id` is a reference ID per the event contract, not an invitation for `billing` to access `orders.internal.JdbcOrderRepository`. In a real application, each module should own its corresponding migration/schema; use Flyway/Liquibase, a production DB engine, and clear migration conventions instead of relying on `schema.sql` for all environments.
 
 ### 3.3. `data.sql`
 
@@ -236,11 +236,11 @@ INSERT INTO inventory_stock (sku, available_quantity)
 VALUES ('SKU-OUT', 0);
 ```
 
-**Hai SKU là đủ cho demo:** một positive control và một negative control. Không seed customer/payment/shipping graph vì yêu cầu hiện tại không dùng chúng. Seed cố định ở đây chỉ phục vụ ứng dụng local, trong integration tests cần dùng order IDs riêng và cleanup đúng rows.
+**Two SKUs are enough for the demo:** one positive control and one negative control. Do not seed a customer/payment/shipping graph because the current requirements do not use them. The fixed seed here only serves the local application; in integration tests, use distinct order IDs and clean up the exact rows.
 
-### 3.4. Ranh giới transaction cần giữ khi đọc ví dụ
+### 3.4. Transaction Boundary to Keep in Mind When Reading the Example
 
-Đặt đơn thành công sẽ làm hai thao tác JDBC trong **cùng transaction service**:
+Successful order placement performs two JDBC operations in **the same service transaction**:
 
 ```text
 OrderManagement.place(command)  @Transactional
@@ -251,11 +251,11 @@ OrderManagement.place(command)  @Transactional
 COMMIT
 ```
 
-Đây là **event synchronous** để khởi tạo dễ kiểm. Nếu `billing` ném runtime exception trong listener, transaction DB hiện tại có thể rollback. Điều đó cũng cho thấy các module đang **coupled về transaction và latency**: bài mở rộng sau sẽ chuyển sang sau-commit/async publication có cơ chế bền vững. Không tuyên bố demo đã đạt at-least-once/exactly-once hay bảo vệ khi broker crash.
+This is a **synchronous event** so the starter setup is easy to inspect. If `billing` throws a runtime exception inside the listener, the current DB transaction can roll back. That also shows the modules are **coupled in transaction and latency**: later extension lessons will move to after-commit/async publication with a durable mechanism. Do not claim the demo achieves at-least-once/exactly-once or protection against broker crashes.
 
-## 4. Module `inventory`: public port, private JDBC adapter
+## 4. `inventory` Module: Public Port, Private JDBC Adapter
 
-### 4.1. Public API chỉ trả kết quả tra cứu
+### 4.1. Public API Only Returns Lookup Results
 
 `src/main/java/com/example/shop/inventory/StockAvailability.java`:
 
@@ -268,9 +268,9 @@ public interface StockAvailability {
 }
 ```
 
-`orders` chỉ cần biết **còn đủ số lượng hay không**. Không truyền `InventoryEntity`, `InventoryJdbcRepository` hoặc `DataSource` ra ngoài module.
+`orders` only needs to know **whether sufficient stock is available**. Do not leak `InventoryEntity`, `InventoryJdbcRepository`, or `DataSource` outside the module.
 
-### 4.2. Implementation nằm trong `internal`
+### 4.2. Implementation Lives in `internal`
 
 `src/main/java/com/example/shop/inventory/internal/JdbcStockAvailability.java`:
 
@@ -310,30 +310,30 @@ public class JdbcStockAvailability implements StockAvailability {
 }
 ```
 
-Với `SKU-001`, module trả `true` khi quantity ≤ 10; với `SKU-OUT` hoặc SKU không tồn tại, trả `false`. Không cần mock JPA entity hoặc tạo một inventory graph ở module `orders`.
+For `SKU-001`, the module returns `true` when quantity ≤ 10; for `SKU-OUT` or a non-existent SKU, it returns `false`. There is no need to mock JPA entities or build an inventory graph in the `orders` module.
 
-**Giới hạn nghiệp vụ:** Tra cứu tồn kho không đồng nghĩa **giữ chỗ/trừ tồn kho**. Hai requests đồng thời có thể cùng đọc số lượng 10. Đây là giới hạn cố ý của MVP; nếu học tiếp concurrency, thêm `reserve`/optimistic locking tại module `inventory` và integration tests phù hợp.
+**Business limitation:** Checking stock availability is not the same as **reserving/deducting stock**. Two concurrent requests can both read a quantity of 10. This is an intentional MVP limitation; when moving on to concurrency, add `reserve`/optimistic locking inside the `inventory` module along with appropriate integration tests.
 
-### 4.3. Bài kiểm ranh giới đầu tiên
+### 4.3. First Boundary Check
 
-Trong service `orders` sẽ chỉ được:
+In the `orders` service, only the following is allowed:
 
 ```java
 import com.example.shop.inventory.StockAvailability;
 ```
 
-Không dùng:
+Do not use:
 
 ```java
-// Anti-pattern: production code orders truy cập API nội bộ.
+// Anti-pattern: orders production code accesses an internal API.
 import com.example.shop.inventory.internal.JdbcStockAvailability;
 ```
 
-Java có thể biên dịch vì `JdbcStockAvailability` là `public`, nhưng **Spring Modulith architecture verification** cần chặn dependency tới internal package theo cấu hình module mặc định. Đây là một phép thử có chủ đích ở mục 8.
+Java can compile it because `JdbcStockAvailability` is `public`, yet **Spring Modulith architecture verification** must block dependencies into an internal package under the default module configuration. This is an intentional test in section 8.
 
-## 5. Module `orders`: public command, transaction và REST endpoint
+## 5. `orders` Module: Public Command, Transaction, and REST Endpoint
 
-### 5.1. Command được validate ở ranh giới
+### 5.1. Command Validated at the Boundary
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -354,9 +354,9 @@ public record PlaceOrderCommand(
 }
 ```
 
-`orderId` do ứng dụng cấp một lần cho mỗi yêu cầu mới. Demo chưa hỗ trợ client-supplied idempotency key; vì vậy retry cùng HTTP request sau response timeout **có thể tạo một order mới**. Phần mở rộng sẽ bổ sung request identity khi giải bài toán retry thực tế.
+`orderId` is assigned once by the application for each new request. The demo does not yet support a client-supplied idempotency key; therefore, retrying the same HTTP request after a response timeout **can create a new order**. The extensions section will add request identity when addressing real-world retries.
 
-### 5.2. Event công bố qua public package
+### 5.2. Event Published via the Public Package
 
 `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
@@ -373,11 +373,11 @@ public record OrderPlaced(
 ) {}
 ```
 
-`OrderPlaced` nằm ở package gốc `orders`, nên có thể được module `billing` sử dụng như một contract công bố khi Spring Modulith áp dụng mô hình public package mặc định. Event ID được tách khỏi order ID, tạo nền tảng cho bài dedup/retry sau này.
+`OrderPlaced` resides in the root `orders` package, so it can be consumed by the `billing` module as a published contract when Spring Modulith applies the default public-package model. The event ID is separated from the order ID, laying the groundwork for deduplication/retry later.
 
-Không tự công bố `JdbcOrderRepository` hoặc một JPA entity chứa toàn bộ bảng internal vào event, vì nó sẽ làm `billing` lệ thuộc chi tiết persistence của `orders`.
+Do not expose `JdbcOrderRepository` or a JPA entity representing the full internal table inside the event, because doing so would couple `billing` to the persistence details of `orders`.
 
-### 5.3. Lỗi nghiệp vụ có tên
+### 5.3. Named Business Error
 
 `src/main/java/com/example/shop/orders/OutOfStockException.java`:
 
@@ -392,9 +392,9 @@ public class OutOfStockException extends RuntimeException {
 }
 ```
 
-Đây là ngoại lệ ứng dụng trong public API để controller có thể đổi thành HTTP `409`. Không nên dùng `RuntimeException("something failed")` không rõ nghĩa cho một nhánh nghiệp vụ cần kiểm thử.
+This is an application exception in the public API so the controller can map it to HTTP `409`. Avoid throwing an ambiguous `RuntimeException("something failed")` for a business branch that needs to be tested.
 
-### 5.4. JDBC repository thuộc `orders.internal`
+### 5.4. JDBC Repository in `orders.internal`
 
 `src/main/java/com/example/shop/orders/internal/JdbcOrderRepository.java`:
 
@@ -424,9 +424,9 @@ public class JdbcOrderRepository {
 }
 ```
 
-`OrderManagement` là một phần của module `orders` nên được phép gọi repository nội bộ của **chính module đó**. `billing` không được import trực tiếp repository để tìm order.
+`OrderManagement` is part of the `orders` module, so it is allowed to call that **same module's** internal repository. `billing` must not directly import the repository to look up orders.
 
-### 5.5. Application service ghi đơn rồi publish event
+### 5.5. Application Service Saves the Order and Publishes the Event
 
 `src/main/java/com/example/shop/orders/OrderManagement.java`:
 
@@ -480,11 +480,11 @@ public class OrderManagement {
 }
 ```
 
-Ranh giới module được giữ trong **imports**: `orders` chỉ biết `inventory.StockAvailability`, không biết implementation. `OrderManagement` không biết `billing` có listener hay không; đây là lợi ích chính của event publication trong mini project.
+Module boundaries are preserved in **imports**: `orders` knows only `inventory.StockAvailability`, not its implementation. `OrderManagement` does not know whether `billing` has a listener or not; this is the main benefit of event publication in the mini project.
 
-Về transaction, khi service được gọi qua Spring-managed bean/proxy, `@Transactional` bao quanh JDBC insert và event publication synchronous. Nếu một listener synchronous ghi DB cùng DataSource, các thao tác có thể cùng tham gia transaction. **Không** tự suy rằng bất kỳ external HTTP call, mail hay broker publish đều được rollback theo DB.
+Regarding transactions, when the service is invoked through a Spring-managed bean/proxy, `@Transactional` wraps the JDBC insert and synchronous event publication. If a synchronous listener writes to the DB using the same DataSource, those operations can participate in the same transaction. Do **not** assume that any external HTTP call, email, or broker publish is rolled back along with the DB.
 
-### 5.6. REST controller chỉ chuyển HTTP thành public command
+### 5.6. REST Controller Only Translates HTTP to the Public Command
 
 `src/main/java/com/example/shop/orders/OrderController.java`:
 
@@ -540,11 +540,11 @@ public class OrderController {
 }
 ```
 
-HTTP response chỉ trả `orderId`, **không** expose trực tiếp internal JDBC row hay event envelope ra client. Đây là bước nhỏ nhưng rõ ràng để phân biệt **HTTP DTO**, **application command** và **domain event**, dù cả ba có thể có một số fields giống nhau.
+The HTTP response returns only `orderId`, and does **not** directly expose internal JDBC rows or the event envelope to the client. This is a small but clear step to distinguish between **HTTP DTO**, **application command**, and **domain event**, even though all three may share some fields.
 
-## 6. Module `billing`: nhận sự kiện mà không gọi nội bộ `orders`
+## 6. `billing` Module: Consuming Events Without Calling `orders` Internals
 
-### 6.1. Listener synchronous đơn giản để quan sát luồng
+### 6.1. Simple Synchronous Listener to Observe the Flow
 
 `src/main/java/com/example/shop/billing/internal/BillingEventListener.java`:
 
@@ -578,21 +578,21 @@ public class BillingEventListener {
 }
 ```
 
-**Điểm cần quan sát:** `billing` import `orders.OrderPlaced` — public event contract — chứ không import `orders.internal.JdbcOrderRepository`. `orders` không có import ngược về `billing`; như vậy không tạo module cycle.
+**Point to observe:** `billing` imports `orders.OrderPlaced` — the public event contract — rather than `orders.internal.JdbcOrderRepository`. `orders` has no reverse import to `billing`; thus, no module cycle is created.
 
-### 6.2. Chính xác demo đã chứng minh điều gì?
+### 6.2. What Exactly Does the Demo Prove?
 
-| Đã có trong MVP | Chưa có trong MVP |
+| Included in MVP | Not Yet in MVP |
 | --- | --- |
-| Producer phát `OrderPlaced` qua `ApplicationEventPublisher` | Durable event publication/outbox |
-| Listener `@EventListener` được Spring gọi synchronous | Async processing / after-commit listener |
-| Billing ghi row có `eventId` để quan sát | Replay/idempotency khi cùng event được giao lại |
-| JDBC cùng DataSource có thể tham gia service transaction | Distributed transaction với external service |
-| Public event contract giữa hai modules | Authorization, privacy policy, consumer schema versioning |
+| Producer publishes `OrderPlaced` via `ApplicationEventPublisher` | Durable event publication/outbox |
+| `@EventListener` listener is invoked synchronously by Spring | Async processing / after-commit listener |
+| Billing writes a row with `eventId` for observation | Replay/idempotency when the same event is redelivered |
+| JDBC sharing the same DataSource can join the service transaction | Distributed transaction with an external service |
+| Public event contract between two modules | Authorization, privacy policy, consumer schema versioning |
 
-Vì bảng `billing_receipts.event_id` có primary key, một event ID được gửi lại có thể gặp duplicate-key exception. **Đó chưa phải xử lý duplicate an toàn**: muốn idempotent consumer, cần receipt + business effect trong một transaction, kiểm payload conflict và chính sách retry. Bài này chỉ khởi tạo ba modules và bảo vệ ranh giới, không tuyên bố hoàn tất các bài toán độ tin cậy.
+Because `billing_receipts.event_id` has a primary key, a re-sent event ID can trigger a duplicate-key exception. **That is not safe duplicate handling**: for an idempotent consumer, you need a receipt + business effect in one transaction, payload conflict checks, and a retry policy. This lesson only bootstraps the three modules and protects their boundaries; it does not claim to solve reliability problems.
 
-### 6.3. Sơ đồ gọi thực tế
+### 6.3. Actual Call Diagram
 
 ```mermaid
 sequenceDiagram
@@ -612,25 +612,25 @@ sequenceDiagram
     O-->>Client: 201 {orderId}
 ```
 
-Trình tự này quan sát được khi dùng `@EventListener` synchronous; khi thay bằng `@ApplicationModuleListener` hoặc broker listener bất đồng bộ, thứ tự commit/callback và cách test phải thay đổi. Không sửa annotation một cách máy móc rồi giữ các assertions “billing row có ngay sau HTTP 201” nếu listener trở thành eventual.
+This sequence is observed when using synchronous `@EventListener`; when switching to `@ApplicationModuleListener` or an asynchronous broker listener, the commit/callback ordering and testing approach must change. Do not mechanically change the annotation and keep assertions expecting "the billing row exists immediately after HTTP 201" if the listener becomes eventual.
 
-## 7. Chạy ứng dụng và kiểm tra bằng HTTP
+## 7. Running the Application and Testing via HTTP
 
-### 7.1. Boot project
+### 7.1. Boot the Project
 
-Tại thư mục `shop-modulith` (đã tạo Maven Wrapper):
+Inside the `shop-modulith` directory (with the Maven Wrapper created):
 
 ```bash
 # Linux/macOS:
 ./mvnw spring-boot:run
 
-# Windows PowerShell dùng wrapper tương đương:
+# Windows PowerShell uses the equivalent wrapper:
 # .\mvnw.cmd spring-boot:run
 ```
 
-Nếu Spring context không khởi động, xem root cause trước: thiếu JDBC/H2 dependency, SQL schema sai, trùng bean name, version BOM không tương thích hoặc package không nằm dưới `com.example.shop`. Đừng thêm dữ liệu fixture vô tội vạ để “chữa” lỗi dependency injection.
+If the Spring context fails to start, check the root cause first: missing JDBC/H2 dependency, invalid SQL schema, duplicate bean name, incompatible BOM versions, or packages not located under `com.example.shop`. Do not randomly add fixture data to "patch" a dependency injection failure.
 
-### 7.2. Happy path
+### 7.2. Happy Path
 
 ```bash
 curl -i -X POST http://localhost:8080/orders \
@@ -638,7 +638,7 @@ curl -i -X POST http://localhost:8080/orders \
   -d '{"sku":"SKU-001","quantity":2}'
 ```
 
-Kết quả kỳ vọng có HTTP `201 Created` và JSON chứa một `orderId` do server cấp:
+The expected result is HTTP `201 Created` and JSON containing a server-assigned `orderId`:
 
 ```json
 {
@@ -646,20 +646,20 @@ Kết quả kỳ vọng có HTTP `201 Created` và JSON chứa một `orderId` d
 }
 ```
 
-UUID ở trên chỉ minh họa **định dạng**, không phải ID cố định mà server thực sự trả. Với `OrderManagement` của ví dụ, thành công tạo:
+The UUID above only illustrates the **format**, not a fixed ID that the server actually returns. With the example's `OrderManagement`, success creates:
 
 ```text
 placed_orders:
-  id=<orderId vừa trả>, sku=SKU-001, quantity=2
+  id=<returned orderId>, sku=SKU-001, quantity=2
 
 billing_receipts:
-  event_id=<UUID riêng của OrderPlaced>
-  order_id=<cùng orderId>, quantity=2
+  event_id=<separate UUID of OrderPlaced>
+  order_id=<same orderId>, quantity=2
 ```
 
-Không tạo sẵn `billing_receipts` bằng SQL seed cho happy-path test: nếu seed kết quả trước khi gọi service, test có thể PASS dù listener production không làm gì.
+Do not pre-create `billing_receipts` via SQL seed for the happy-path test: if you seed the outcome before calling the service, the test can PASS even if the production listener does nothing.
 
-### 7.3. Không đủ hàng
+### 7.3. Out of Stock
 
 ```bash
 curl -i -X POST http://localhost:8080/orders \
@@ -667,7 +667,7 @@ curl -i -X POST http://localhost:8080/orders \
   -d '{"sku":"SKU-OUT","quantity":1}'
 ```
 
-Kỳ vọng HTTP `409 Conflict`:
+Expect HTTP `409 Conflict`:
 
 ```json
 {
@@ -675,9 +675,9 @@ Kỳ vọng HTTP `409 Conflict`:
 }
 ```
 
-Vì validation chưa bị lỗi và `StockAvailability.hasStock` trả `false`, `OrderManagement.place` ném `OutOfStockException` **trước** JDBC insert và event publication.
+Because validation succeeds and `StockAvailability.hasStock` returns `false`, `OrderManagement.place` throws `OutOfStockException` **before** the JDBC insert and event publication.
 
-### 7.4. Input không hợp lệ
+### 7.4. Invalid Input
 
 ```bash
 curl -i -X POST http://localhost:8080/orders \
@@ -685,24 +685,24 @@ curl -i -X POST http://localhost:8080/orders \
   -d '{"sku":"SKU-001","quantity":0}'
 ```
 
-Kỳ vọng HTTP `400 Bad Request` với `{"code":"INVALID_ORDER_INPUT"}`. Đây là validation của `PlaceOrderCommand`, không phải “hết hàng”. Không dùng cùng một fixture lỗi cho cả hai nhánh rồi coi chúng tương đương.
+Expect HTTP `400 Bad Request` with `{"code":"INVALID_ORDER_INPUT"}`. This is `PlaceOrderCommand` validation, not "out of stock." Do not use the same error fixture for both branches and treat them as equivalent.
 
-### 7.5. Một bảng smoke-test có thể copy vào pull request
+### 7.5. A Smoke-Test Table Ready to Copy into a Pull Request
 
-| Request | HTTP | Order row | Billing receipt |
+| Request | HTTP | Order Row | Billing Receipt |
 | --- | --- | --- | --- |
 | `SKU-001`, qty 2 | 201 | +1 | +1 |
 | `SKU-OUT`, qty 1 | 409 | +0 | +0 |
 | `SKU-001`, qty 0 | 400 | +0 | +0 |
-| SKU không tồn tại, qty 1 | 409 | +0 | +0 |
+| Non-existent SKU, qty 1 | 409 | +0 | +0 |
 
-Mỗi request happy-path tạo order ID mới; vì demo chưa dùng idempotency, gọi lại cùng HTTP JSON sẽ tạo đơn mới nếu đủ tồn kho. Test không được gắn nhãn “retry an toàn” cho behavior ấy.
+Each happy-path request creates a new order ID; because the demo does not yet use idempotency, resending the same HTTP JSON will create a new order if stock is sufficient. Tests must not label that behavior "safe retry."
 
-## 8. Kiểm ranh giới bằng `ApplicationModules.verify()`
+## 8. Checking Boundaries with `ApplicationModules.verify()`
 
-Ứng dụng chạy được và HTTP trả đúng chưa chứng minh module architecture được bảo vệ. Một dependency tới `inventory.internal` vẫn có thể compile nếu Java class ở package đó là `public`.
+A running application and correct HTTP responses do not prove that the module architecture is protected. A dependency on `inventory.internal` can still compile if the Java class in that package is `public`.
 
-### 8.1. Structural JUnit test độc lập với database data
+### 8.1. Structural JUnit Test Independent of Database Data
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -721,19 +721,19 @@ class ModuleArchitectureTest {
 }
 ```
 
-Không cần seed `inventory_stock`, `placed_orders` hay `billing_receipts` cho test này. `ApplicationModules.of(...)` phân tích cấu trúc ứng dụng và `verify()` kiểm các điều kiện kiến trúc được framework áp dụng như module boundary/cycles/dependencies.
+There is no need to seed `inventory_stock`, `placed_orders`, or `billing_receipts` for this test. `ApplicationModules.of(...)` analyzes the application structure and `verify()` checks architectural rules enforced by the framework such as module boundaries/cycles/dependencies.
 
-**Cách đọc kết quả:**
+**How to interpret the result:**
 
-- PASS: Không phát hiện vi phạm theo những quy tắc Spring Modulith đang kiểm. Nó **không** chứng minh transaction, JSON payload, event delivery hoặc security đúng.
-- FAIL: Đọc đường phụ thuộc giữa modules và kiểu Java gây vi phạm; sửa import/architecture, không tắt `verify()`.
+- PASS: No violations detected against the rules Spring Modulith checks. It does **not** prove that transactions, JSON payloads, event delivery, or security are correct.
+- FAIL: Read the dependency path between modules and the offending Java types; fix the import/architecture, do not disable `verify()`.
 
-### 8.2. Negative probe để chắc chắn gate có tác dụng
+### 8.2. Negative Probe to Ensure the Gate Works
 
-Trên nhánh thử **không merge**, thêm một kiểu Java production trong package `orders` có field tham chiếu trực tiếp tới **internal implementation** của `inventory`:
+On an **unmerged** test branch, add a production Java type in the `orders` package with a field directly referencing the **internal implementation** of `inventory`:
 
 ```java
-// Chỉ dùng tạm để chứng minh architectural test FAIL.
+// Temporary only to prove the architectural test FAILs.
 package com.example.shop.orders;
 
 import com.example.shop.inventory.internal.JdbcStockAvailability;
@@ -743,15 +743,15 @@ class IntentionallyBadDependency {
 }
 ```
 
-Do `JdbcStockAvailability` là `public` nên Java có thể compile, nhưng quan hệ bytecode `orders → inventory.internal` vi phạm public API boundary mặc định và `ModuleArchitectureTest` phải FAIL. Sau khi xác nhận, **xóa kiểu thử nghiệm** và trở lại phụ thuộc `StockAvailability` công bố.
+Because `JdbcStockAvailability` is `public`, Java can compile it, but the bytecode relationship `orders → inventory.internal` violates the default public API boundary and `ModuleArchitectureTest` must FAIL. After confirming, **delete the test type** and return to depending on the published `StockAvailability`.
 
-**Đừng chỉ thêm một `import` không sử dụng**: compiler có thể loại nó khỏi bytecode, khiến phép kiểm kiến trúc không có dependency thực để phát hiện. Dùng một field/constructor/method reference thật như ví dụ rồi khôi phục.
+**Do not just add an unused `import`**: the compiler may strip it from bytecode, leaving the architectural check with no real dependency to detect. Use an actual field/constructor/method reference like in the example, then revert.
 
-### 8.3. Thêm quy tắc phụ thuộc khi dự án lớn hơn
+### 8.3. Adding Dependency Rules as the Project Grows
 
-Khi cần chặt hơn, có thể cấu hình `@ApplicationModule(allowedDependencies = ...)` trong `package-info.java` hoặc `@NamedInterface` cho package công bố. Nhưng không cần thêm các annotation ấy ngay để có ba modules mặc định. Chỉ đưa vào sau khi đã biết chính xác module nào được phép phụ thuộc module nào.
+When stricter control is needed, you can configure `@ApplicationModule(allowedDependencies = ...)` in `package-info.java` or `@NamedInterface` for exposed packages. However, you do not need those annotations right away to have the three default modules. Only introduce them once you know exactly which module is allowed to depend on which.
 
-Một phép kiểm đúng cho bài hiện tại là:
+An accurate check for the current project is:
 
 ```text
 Allowed:
@@ -765,15 +765,15 @@ Disallowed:
   orders   -> inventory.internal.*
 ```
 
-### 8.4. Không dùng database integration test thay structural test
+### 8.4. Do Not Substitute a Database Integration Test for a Structural Test
 
-Một `@SpringBootTest` có thể PASS dù `orders` trực tiếp inject `JdbcStockAvailability` từ `inventory.internal`: functional result vẫn đúng nhưng kiến trúc bị chọc thủng. Structural gate và behavioral gate **bảo vệ những lỗi khác nhau**, cần cả hai trong CI.
+A `@SpringBootTest` can PASS even if `orders` directly injects `JdbcStockAvailability` from `inventory.internal`: the functional result is still right, yet the architecture is breached. Structural gates and behavioral gates **protect against different classes of bugs**, and CI needs both.
 
-## 9. `@ApplicationModuleTest` và integration tests trên ba modules
+## 9. `@ApplicationModuleTest` and Integration Tests Across Three Modules
 
-### 9.1. Test riêng module `orders`, stub public API từ `inventory`
+### 9.1. Testing the `orders` Module Standalone, Stubbing Public API from `inventory`
 
-`@ApplicationModuleTest` mặc định bootstrap module đang kiểm theo phạm vi standalone, nên production bean `inventory.internal.JdbcStockAvailability` có thể không được nạp. Đưa vào test một `StockAvailability` stub **qua public interface**.
+By default, `@ApplicationModuleTest` bootstraps the module under test in standalone scope, so the production bean `inventory.internal.JdbcStockAvailability` may not be loaded. Provide a `StockAvailability` stub in the test **via the public interface**.
 
 `src/test/java/com/example/shop/orders/OrdersModuleTest.java`:
 
@@ -844,16 +844,16 @@ class OrdersModuleTest {
 }
 ```
 
-**Ba điều đang được kiểm:** Public `OrderManagement` xử lý command; JDBC repository lưu row; Spring `PublishedEvents` nhận event mang cùng order ID/event ID. Test này không cần seed billing receipt vì `billing` không thuộc standalone module context.
+**Three things being verified:** Public `OrderManagement` handles the command; the JDBC repository saves the row; Spring `PublishedEvents` receives an event with the matching order ID/event ID. This test does not need to seed billing receipts because `billing` is not part of the standalone module context.
 
-**Các lưu ý để không hiểu sai:**
+**Notes to avoid misunderstanding:**
 
-- Vì orders vẫn có JDBC repository, **H2 và `schema.sql`** vẫn cần cho test module này. `@ApplicationModuleTest` không có nghĩa “không dùng DB” khi module production dùng DB.
-- Nếu bạn cấu hình module bootstrap mode khác, test bean có thể xung đột với production `StockAvailability`; giữ mode độc lập hoặc dùng test replacement phù hợp.
-- `anySatisfy` chỉ chứng minh **có** event phù hợp, chưa chứng minh **đúng một** event. Khi cần kiểm số lượng tuyệt đối, thêm assertion đếm phù hợp API `PublishedEvents` của Spring Modulith version hiện tại.
-- Lời gọi `management.place` đi qua Spring-managed bean/proxy. Không thêm `@Transactional` cho test method theo quán tính nếu đang muốn quan sát commit của service.
+- Because `orders` still has a JDBC repository, **H2 and `schema.sql`** are still required for this module test. `@ApplicationModuleTest` does not mean "no DB" when the production module uses a DB.
+- If you configure another module bootstrap mode, the test bean may conflict with the production `StockAvailability`; keep standalone mode or use an appropriate test replacement.
+- `anySatisfy` only proves **there is** a matching event, not **exactly one** event. When strict count verification is needed, add a count assertion matching the `PublishedEvents` API in your current Spring Modulith version.
+- The `management.place` call goes through the Spring-managed bean/proxy. Do not mechanically add `@Transactional` to the test method if you intend to observe the service's commit.
 
-### 9.2. Integration test ba modules + JDBC + listener thật
+### 9.2. Three-Module Integration Test + JDBC + Real Listener
 
 `src/test/java/com/example/shop/ShopFlowIntegrationTest.java`:
 
@@ -927,55 +927,55 @@ class ShopFlowIntegrationTest {
 }
 ```
 
-**Vì sao test integration này khác module test?**
+**Why is this integration test different from the module test?**
 
-- Spring Boot khởi tạo **cả ba modules**.
-- `inventory.internal.JdbcStockAvailability` được sử dụng thật từ seeded `inventory_stock`.
-- `billing.internal.BillingEventListener` thật nhận event synchronous.
-- Hai hàng ghi `placed_orders` và `billing_receipts` được quan sát sau service call/transaction.
+- Spring Boot initializes **all three modules**.
+- The real `inventory.internal.JdbcStockAvailability` is used against seeded `inventory_stock`.
+- The real `billing.internal.BillingEventListener` receives the synchronous event.
+- Both written rows in `placed_orders` and `billing_receipts` are observed after the service call/transaction.
 
-Test method **không** gắn `@Transactional`; nếu đặt transaction ngoài, thời điểm commit và các assertions ở cùng connection có thể khác với production. Hai tests dùng UUID riêng nên có thể chạy trong cùng H2 instance mà không đụng order IDs; nếu project chạy parallel, cần xem thêm schema lifecycle và shared seed.
+The test methods are **not** annotated with `@Transactional`; placing an outer transaction around them would change commit timing and same-connection assertions compared to production. The two tests use distinct UUIDs, so they can run against the same H2 instance without colliding on order IDs; if the project runs tests in parallel, you must also consider schema lifecycle and shared seeds.
 
-### 9.3. Các bằng chứng không được đánh đồng
+### 9.3. Evidence That Must Not Be Conflated
 
-| Test | Chứng minh được | Không chứng minh |
+| Test | Proves | Does Not Prove |
 | --- | --- | --- |
-| `ModuleArchitectureTest` | Boundary/module dependency tĩnh | Business flow, SQL, event commit |
-| `OrdersModuleTest` | Module orders + JDBC + published event contract | Billing listener full-context chạy |
-| `ShopFlowIntegrationTest` | Đồng bộ ba module qua một call và synchronous listener | Broker delivery, async retry, durability khi crash |
-| HTTP smoke test | REST/controller/error mapping | Kiến trúc không có import internal |
+| `ModuleArchitectureTest` | Static boundary/module dependencies | Business flow, SQL, event commit |
+| `OrdersModuleTest` | `orders` module + JDBC + published event contract | Full-context billing listener execution |
+| `ShopFlowIntegrationTest` | Coordination across three modules via a single call and synchronous listener | Broker delivery, async retry, crash durability |
+| HTTP smoke test | REST/controller/error mapping | Architecture free of internal imports |
 
-Đây là lý do bài thực hành yêu cầu **cả structural test, module test và full integration test** thay vì chỉ một `@SpringBootTest` lớn.
+This is why the practice project requires **structural tests, module tests, and full integration tests** rather than a single large `@SpringBootTest`.
 
-## 10. Quality gate trong CI và cách chẩn đoán một build đỏ
+## 10. Quality Gate in CI and How to Diagnose a Red Build
 
-### 10.1. Chạy cả ba nhóm test
+### 10.1. Running All Three Test Groups
 
-Với Maven Wrapper và các class có tên kết thúc bằng `Test` như ví dụ:
+With Maven Wrapper and test classes ending in `Test` as in the example:
 
 ```bash
-# Structural gate: nhanh, không cần chạy toàn bộ application context.
+# Structural gate: fast, no need to run the full application context.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Full JUnit tests + packaging/lifecycle đã cấu hình:
+# Full JUnit tests + configured packaging/lifecycle:
 ./mvnw -B verify
 ```
 
-Ở Windows PowerShell, đổi `./mvnw` thành `.\mvnw.cmd`. Nếu chưa có Maven Wrapper, tạo project qua Spring Initializr có wrapper hoặc dùng Maven được cài sẵn phù hợp version dự án.
+On Windows PowerShell, change `./mvnw` to `.\mvnw.cmd`. If you do not yet have the Maven Wrapper, generate the project via Spring Initializr with the wrapper or use a pre-installed Maven matching your project version.
 
-**Đọc test report**, không chỉ nhìn `BUILD SUCCESS`:
+**Read the test report**, not just `BUILD SUCCESS`:
 
-| Test | Kết quả phải thấy | Lỗi cần bắt |
+| Test | Expected Outcome | Failures to Catch |
 | --- | --- | --- |
-| `ModuleArchitectureTest` | Executed, PASS | Dependency tới `internal`/chu trình module |
-| `OrdersModuleTest` | Executed, PASS | Public event mapping hoặc module wiring sai |
-| `ShopFlowIntegrationTest` | Hai tests executed, PASS | Stock false vẫn save; billing listener không ghi |
+| `ModuleArchitectureTest` | Executed, PASS | Dependency on `internal` / module cycles |
+| `OrdersModuleTest` | Executed, PASS | Public event mapping or wrong module wiring |
+| `ShopFlowIntegrationTest` | Two tests executed, PASS | Saves even when stock is false; billing listener fails to write |
 
-Maven Surefire thường ghi report ở `target/surefire-reports`. Với ba class kết thúc bằng `Test`, default Surefire naming thông thường có thể tìm chúng; vẫn phải kiểm report, test count và cấu hình thực tế. Nếu về sau đặt tên integration test là `*IT`, cần cấu hình Maven Failsafe/lifecycle hoặc job riêng; `mvn verify` không tự đảm bảo mọi `*IT` được chạy.
+Maven Surefire usually writes reports under `target/surefire-reports`. With three classes ending in `Test`, default Surefire naming typically discovers them; you still must verify the reports, test counts, and actual configuration. If you later name integration tests `*IT`, you need to configure Maven Failsafe/lifecycle or a separate job; `mvn verify` does not automatically guarantee all `*IT` tests are run.
 
-### 10.2. Workflow CI mẫu (GitHub Actions)
+### 10.2. Sample CI Workflow (GitHub Actions)
 
-`.github/workflows/modulith-gate.yml` trong **project thực hành bạn tạo**, không phải file mà worker của bài học này tự sinh:
+`.github/workflows/modulith-gate.yml` in **the practice project you create**, not a file auto-generated by this lesson's worker:
 
 ```yaml
 name: modulith-gate
@@ -998,11 +998,11 @@ jobs:
         run: ./mvnw -B verify
 ```
 
-Workflow minh họa dùng JDK 21 và Maven Wrapper đã commit với project. Trong tổ chức thật, pin action revisions theo security policy và cấu hình branch protection để **`modulith-gate / verify` là required check**. Nếu Maven không được chạy do thiếu executable permission cho wrapper trên Linux, sửa quyền thực thi trong project, không bỏ qua job.
+The illustrative workflow uses JDK 21 and the Maven Wrapper committed with the project. In a real organization, pin action revisions per security policy and configure branch protection so **`modulith-gate / verify` is a required check**. If Maven cannot execute due to missing executable permission on the wrapper on Linux, fix the file permissions in the project rather than skipping the job.
 
-Không dùng `-DskipTests`, `mvn ... || true` hay CI `continue-on-error: true` để giữ trạng thái xanh khi test lỗi. Một gate kiến trúc bị skip sẽ không thể ngăn ranh giới bị phá khi merge.
+Do not use `-DskipTests`, `mvn ... || true`, or CI `continue-on-error: true` to keep the build green when tests fail. A skipped architectural gate cannot prevent boundary violations on merge.
 
-### 10.3. Sơ đồ quality gate
+### 10.3. Quality Gate Diagram
 
 ```mermaid
 flowchart TD
@@ -1017,96 +1017,96 @@ flowchart TD
     REPORT --> GREEN["Required check PASS"]
 ```
 
-### 10.4. Bảng lỗi thực tế trong buổi khởi tạo
+### 10.4. Practical Troubleshooting Table During Bootstrapping
 
-| Triệu chứng | Nguyên nhân đáng kiểm đầu tiên | Cách xử lý |
+| Symptom | First Cause to Check | Resolution |
 | --- | --- | --- |
-| Không có bean `StockAvailability` ở module test | `orders` test standalone loại bean `inventory.internal` | Import test stub qua public interface |
-| Full app có hai beans `StockAvailability` | Test config bị scan vào runtime hoặc chồng collaborator | Giữ `@TestConfiguration` trong test scope; xem context/import |
-| `JdbcTemplate` không khởi tạo | Thiếu Spring JDBC/H2 DataSource | Kiểm dependencies và embedded DB configuration |
-| `Table "PLACED_ORDERS" not found` | `schema.sql` chưa được chạy ở test context | Kiểm `spring.sql.init.mode`, file path và DataSource |
-| `Table already exists` ở context thứ hai | Hai contexts dùng chung H2 database tên cố định | Dùng unique database name per context; không chia sẻ JDBC URL ngoài ý muốn |
-| HTTP 409 cho `SKU-001` | Seed/StockAvailability mapping không đúng | Kiểm `data.sql` và query `inventory_stock` |
-| HTTP 500 thay vì 409 | Exception handler không bắt đúng `OutOfStockException` | Kiểm service throw và controller advice |
-| Billing row không có nhưng order row có | Listener chưa được scan, dùng async/after-commit không chờ hoặc lỗi event | Kiểm `@EventListener`, component scan, transaction lifecycle |
-| Module test PASS nhưng full integration FAIL | Stub của module test che lỗi bean/DB thật | Sửa full-context wiring, không biến integration thành toàn mock |
-| `verify()` FAIL khi code vẫn compile | Module import sai public/internal hoặc cycle | Xem dependency path, sửa qua public API |
-| CI xanh dù không chạy JUnit | Test discovery/task bị skip | Đọc Surefire XML; tạo required check thật |
+| Missing `StockAvailability` bean in module test | Standalone `orders` test excludes `inventory.internal` beans | Import a test stub via the public interface |
+| Full app has two `StockAvailability` beans | Test config was scanned into runtime or duplicate collaborators exist | Keep `@TestConfiguration` in test scope; inspect context/imports |
+| `JdbcTemplate` fails to initialize | Missing Spring JDBC/H2 DataSource | Check dependencies and embedded DB configuration |
+| `Table "PLACED_ORDERS" not found` | `schema.sql` did not run in the test context | Check `spring.sql.init.mode`, file path, and DataSource |
+| `Table already exists` in second context | Two contexts share a fixed-name H2 database | Use a unique database name per context; do not unintentionally share a JDBC URL |
+| HTTP 409 for `SKU-001` | Incorrect seed or `StockAvailability` mapping | Check `data.sql` and the `inventory_stock` query |
+| HTTP 500 instead of 409 | Exception handler does not catch `OutOfStockException` properly | Check service throw and controller advice |
+| Billing row missing while order row exists | Listener not scanned, using async/after-commit without waiting, or event failure | Check `@EventListener`, component scan, transaction lifecycle |
+| Module test PASSes but full integration FAILs | Module test stub masks a real bean/DB bug | Fix full-context wiring; do not turn integration into all mocks |
+| `verify()` FAILs even though code compiles | Invalid public/internal module import or cycle | Inspect dependency path and fix via public API |
+| CI green even though JUnit didn't run | Test discovery/task was skipped | Inspect Surefire XML; configure a real required check |
 
-### 10.5. Negative probes bảo vệ cả architecture lẫn behavior
+### 10.5. Negative Probes Protecting Both Architecture and Behavior
 
-Trên branch tạm, thực hiện từng thí nghiệm và **hoàn nguyên**:
+On a temporary branch, run each experiment and **revert**:
 
-1. Thêm field reference thật từ `orders` tới `inventory.internal.JdbcStockAvailability`: **structural test FAIL**.
-2. Trong `OrderManagement.place` bỏ lệnh `events.publishEvent(placed)`: **OrdersModuleTest FAIL** vì thiếu `PublishedEvents`.
-3. Trong `BillingEventListener` bỏ `jdbc.update(...)`: **ShopFlowIntegrationTest FAIL** vì không có receipt.
-4. Trong `JdbcStockAvailability` luôn trả `true`: integration negative case `SKU-OUT` **FAIL**.
+1. Add a real field reference from `orders` to `inventory.internal.JdbcStockAvailability`: **structural test FAILs**.
+2. In `OrderManagement.place`, remove `events.publishEvent(placed)`: **OrdersModuleTest FAILs** due to missing `PublishedEvents`.
+3. In `BillingEventListener`, remove `jdbc.update(...)`: **ShopFlowIntegrationTest FAILs** due to missing receipt.
+4. In `JdbcStockAvailability`, always return `true`: integration negative case `SKU-OUT` **FAILs**.
 
-Nếu một mutation không khiến test dự kiến đỏ, cần điều tra test đang kiểm nhầm đối tượng, dữ liệu seed không chạm nhánh cần kiểm, hay job thực tế không chạy test. **Không merge** code mutation.
+If a mutation does not turn the expected test red, investigate whether the test is asserting on the wrong target, the seed data fails to exercise that branch, or the job is not actually running the test. **Never merge** mutated code.
 
-## 11. Bài tập mở rộng, checklist bàn giao và tự kiểm tra
+## 11. Extension Exercises, Handover Checklist, and Self-Check
 
-### 11.1. Thực hành theo bốn chặng
+### 11.1. Practice in Four Stages
 
-**Chặng A — Khởi tạo skeleton:** Tạo Maven project, root `ShopApplication` và đúng ba package `inventory`, `orders`, `billing`. Thêm dependencies Modulith/JDBC/H2/test. Chạy `ModuleArchitectureTest` từ sớm để xác nhận module model có thể phân tích.
+**Stage A — Bootstrap skeleton:** Create the Maven project, root `ShopApplication`, and the exact three packages `inventory`, `orders`, `billing`. Add Modulith/JDBC/H2/test dependencies. Run `ModuleArchitectureTest` early to confirm the module model can be analyzed.
 
-**Chặng B — Chạy use case đầu tiên:** Viết `StockAvailability` public và implementation `inventory.internal`; `OrderManagement` dùng public API, lưu `placed_orders`, publish `OrderPlaced`. Thêm `BillingEventListener` chỉ nhận event public. Dùng đúng hai inventory seeds, thử HTTP 201/409/400.
+**Stage B — Run the first use case:** Implement public `StockAvailability` and `inventory.internal`; `OrderManagement` uses the public API, saves `placed_orders`, and publishes `OrderPlaced`. Add `BillingEventListener` consuming only the public event. Use the exact two inventory seeds and test HTTP 201/409/400.
 
-**Chặng C — Kiểm chứng ở đúng tầng:** Viết architectural test, module event test có stub `StockAvailability`, integration test full context kiểm billing receipt. Mỗi test có một lý do tồn tại, không seed dữ liệu thừa và không kéo repository internal của module khác vào fixture.
+**Stage C — Verify at the right layers:** Write the architectural test, the module event test with a `StockAvailability` stub, and the full-context integration test checking the billing receipt. Each test has a single reason to exist, avoids unnecessary seed data, and never pulls another module's internal repository into fixtures.
 
-**Chặng D — Cố ý làm sai và sửa:** Tạo dependency internal, bỏ publish, bỏ billing write. Với từng lỗi, dự đoán test nào FAIL; kiểm báo cáo thật, rồi hoàn nguyên. Chạy `mvn verify` như required check trước merge.
+**Stage D — Intentionally break and fix:** Introduce an internal dependency, remove event publication, and remove the billing write. For each fault, predict which test will FAIL; verify the actual report, then revert. Run `mvn verify` as a required check before merging.
 
-### 11.2. Checklist nghiệm thu project ba module
+### 11.2. Three-Module Project Acceptance Checklist
 
-- [ ] Có đúng ba application module packages trực tiếp: `inventory`, `orders`, `billing`.
-- [ ] `ShopApplication` ở root package, Spring Boot component scan thấy toàn bộ beans.
-- [ ] `pom.xml` dùng Spring Boot và Spring Modulith BOM tương thích; Java version thống nhất.
-- [ ] `inventory.StockAvailability` là public port; JDBC implementation nằm trong `inventory.internal`.
-- [ ] `orders.OrderManagement` chỉ import public `StockAvailability`, không dùng `inventory.internal`.
-- [ ] `orders` lưu `placed_orders` qua repository thuộc chính module.
-- [ ] `OrderPlaced` là public event contract; `billing` không đọc `orders.internal`.
-- [ ] `billing` có listener thật và tạo `billing_receipts` từ event.
-- [ ] `schema.sql`/`data.sql` phục vụ local demo, không bị sử dụng nhầm làm migration production.
-- [ ] HTTP happy path trả `201`, hết hàng `409`, input không hợp lệ `400`.
-- [ ] `ModuleArchitectureTest` chạy `ApplicationModules.verify()` và PASS với source đúng.
-- [ ] Negative architectural probe với **dependency được dùng thật** khiến `verify()` FAIL.
-- [ ] `@ApplicationModuleTest` boot module `orders`, stub dependency external qua public interface.
-- [ ] `PublishedEvents` thấy `OrderPlaced` được publish từ service thật và có đúng order identity/payload.
-- [ ] `@SpringBootTest` kiểm positive và negative path qua inventory/DB/billing.
-- [ ] Tests dùng UUID riêng theo scenario; cleanup không xóa rows của test khác.
-- [ ] Maven `verify` report các test đã thực thi; CI required check phản ánh failure.
-- [ ] Giới hạn synchronous listener, H2 demo, stock non-reservation và thiếu retry/idempotency được ghi rõ.
+- [ ] Exactly three direct application module packages exist: `inventory`, `orders`, `billing`.
+- [ ] `ShopApplication` is in the root package, and Spring Boot component scan discovers all beans.
+- [ ] `pom.xml` uses compatible Spring Boot and Spring Modulith BOMs; Java version is consistent.
+- [ ] `inventory.StockAvailability` is a public port; JDBC implementation resides in `inventory.internal`.
+- [ ] `orders.OrderManagement` imports only public `StockAvailability`, never `inventory.internal`.
+- [ ] `orders` saves `placed_orders` via its own module's repository.
+- [ ] `OrderPlaced` is a public event contract; `billing` does not read `orders.internal`.
+- [ ] `billing` has a real listener and creates `billing_receipts` from the event.
+- [ ] `schema.sql`/`data.sql` serve the local demo and are not misused as production migrations.
+- [ ] HTTP happy path returns `201`, out of stock returns `409`, invalid input returns `400`.
+- [ ] `ModuleArchitectureTest` runs `ApplicationModules.verify()` and PASSes on valid source.
+- [ ] Negative architectural probe with an **actually used dependency** makes `verify()` FAIL.
+- [ ] `@ApplicationModuleTest` boots the `orders` module and stubs external dependencies via public interfaces.
+- [ ] `PublishedEvents` sees `OrderPlaced` published by the real service with matching order identity/payload.
+- [ ] `@SpringBootTest` verifies both positive and negative paths across inventory/DB/billing.
+- [ ] Tests use distinct UUIDs per scenario; cleanup does not delete another test's rows.
+- [ ] Maven `verify` reports executed tests; CI required check reflects failures.
+- [ ] Limitations regarding synchronous listeners, H2 demo, non-reserving stock, and missing retry/idempotency are clearly documented.
 
-### 11.3. Hướng mở rộng có thứ tự sau khi MVP PASS
+### 11.3. Ordered Extension Path After MVP PASSes
 
-| Bước tiếp | Thay đổi nhỏ nhất | Kiểm chứng bổ sung |
+| Next Step | Minimal Change | Additional Verification |
 | --- | --- | --- |
-| **Inventory reservation** | Thêm `reserve` với transaction/locking | Hai requests đồng thời không oversell |
-| **Durable event** | Dùng Spring Modulith publication support/outbox theo phiên bản chọn | Event không mất khi transaction/relay lỗi |
-| **Async listener** | Chuyển theo semantics after-commit, ví dụ cơ chế `@ApplicationModuleListener` khi phù hợp | Đợi effect theo ID/timeout, không assert tức thì |
-| **Idempotent billing** | Receipt theo consumer+event ID và unique constraint | Redelivery cùng event không ghi effect hai lần |
-| **Production database** | Thay H2 bằng PostgreSQL/Testcontainers + Flyway | Migration, transaction, constraint và isolation |
-| **Observability & security** | Log metadata tối thiểu, auth/validation/metrics | Không lộ dữ liệu contact/token qua event/log |
+| **Inventory reservation** | Add `reserve` with transaction/locking | Two concurrent requests do not oversell |
+| **Durable events** | Use Spring Modulith publication support/outbox per chosen version | Events are not lost when transaction/relay fails |
+| **Async listener** | Switch to after-commit semantics, e.g. `@ApplicationModuleListener` when appropriate | Wait for effect by ID/timeout rather than asserting immediately |
+| **Idempotent billing** | Receipt keyed by consumer+event ID and unique constraint | Redelivering the same event does not write effects twice |
+| **Production database** | Replace H2 with PostgreSQL/Testcontainers + Flyway | Migrations, transactions, constraints, and isolation |
+| **Observability & security** | Minimal metadata logging, auth/validation/metrics | Do not leak contact/token data via events/logs |
 
-Đừng đưa tất cả mở rộng vào bài khởi tạo khiến người học mất điểm kiểm ban đầu. Chỉ chuyển bước khi **ba tests tối thiểu đã PASS** và các giới hạn của bước trước được hiểu.
+Do not cram all extensions into the starter exercise and overwhelm the learner's initial checkpoint. Only advance when **the three minimum tests already PASS** and the limitations of the previous step are understood.
 
-### 11.4. Câu hỏi tự kiểm tra
+### 11.4. Self-Check Questions
 
-1. Vì sao đặt `ShopApplication` trong `com.example.shop` lại ảnh hưởng khả năng nhận diện ba modules?
-2. Trong sơ đồ dependency, vì sao `billing → orders` hợp lệ khi chỉ tham chiếu public `OrderPlaced`, còn `orders → billing` tạo nguy cơ cycle?
-3. Java compile PASS có chứng minh một import `inventory.internal` là hợp lệ theo Spring Modulith không?
-4. Khi chỉ có `@ApplicationModuleTest` của `orders`, tại sao cần một `StockAvailability` test stub?
-5. Tại sao stub phải triển khai **public interface** thay vì inject `inventory.internal.JdbcStockAvailability`?
-6. `PublishedEvents` chứng minh được điều gì về `OrderPlaced`? Có chứng minh billing row đã commit không?
-7. Vì sao `ShopFlowIntegrationTest` phải quan sát cả `placed_orders` và `billing_receipts`?
-8. Với `@EventListener` synchronous, listener failure có thể ảnh hưởng transaction nguồn thế nào?
-9. Điều gì sẽ thay đổi trong test khi thay `@EventListener` bằng listener after-commit/async?
-10. Tại sao demo `StockAvailability.hasStock` chưa giải quyết được overselling?
-11. Vì sao bảng `billing_receipts.event_id` có primary key chưa đủ chứng minh idempotent redelivery?
-12. Nếu CI trả `BUILD SUCCESS` nhưng `OrdersModuleTest` không có trong report, bạn có coi quality gate đã bảo vệ event contract không?
+1. Why does placing `ShopApplication` inside `com.example.shop` affect discovery of the three modules?
+2. In the dependency diagram, why is `billing → orders` valid when referencing only public `OrderPlaced`, whereas `orders → billing` creates a cycle risk?
+3. Does a passing Java compilation prove that an `inventory.internal` import is valid according to Spring Modulith?
+4. When running `@ApplicationModuleTest` only for `orders`, why is a `StockAvailability` test stub needed?
+5. Why must the stub implement the **public interface** instead of injecting `inventory.internal.JdbcStockAvailability`?
+6. What does `PublishedEvents` prove about `OrderPlaced`? Does it prove that the billing row was committed?
+7. Why must `ShopFlowIntegrationTest` observe both `placed_orders` and `billing_receipts`?
+8. With a synchronous `@EventListener`, how can a listener failure affect the source transaction?
+9. What changes in the test when switching `@EventListener` to an after-commit/async listener?
+10. Why does the demo `StockAvailability.hasStock` not yet prevent overselling?
+11. Why is having a primary key on `billing_receipts.event_id` not sufficient to guarantee idempotent redelivery?
+12. If CI returns `BUILD SUCCESS` while `OrdersModuleTest` is absent from the report, would you consider the quality gate to have protected the event contract?
 
-### 11.5. Kết quả cần nộp khi hoàn thành dự án
+### 11.5. Deliverables Upon Project Completion
 
-Bộ sản phẩm thực hành của người học gồm: sơ đồ module dependency; source code Maven/Java/SQL/YAML theo cấu trúc; ba nhóm JUnit tests; ảnh/chụp nội dung HTTP `201`/`409` hoặc console test logs đã khử dữ liệu nhạy cảm; Surefire report xác nhận tests executed; và biên bản ngắn cho hai negative probes (một architectural, một behavioral) đã FAIL đúng lý do trên branch thử.
+The learner's deliverable package includes: the module dependency diagram; Maven/Java/SQL/YAML source code following the structure; three JUnit test groups; sanitized screenshots/text of HTTP `201`/`409` responses or console test logs; the Surefire report confirming tests executed; and a short log of two negative probes (one architectural, one behavioral) that FAILED for the expected reason on a test branch.
 
-**Ghi nhớ:** Khởi tạo ứng dụng Spring Modulith **ba module** không chỉ là tạo ba package. Cần public API đúng hướng (`orders → inventory`, `billing → orders` qua event), dữ liệu từng module có ownership rõ, flow chạy được và **ba lớp kiểm chứng**: `ApplicationModules.verify()` cho kiến trúc, `@ApplicationModuleTest`/`PublishedEvents` cho hành vi module, `@SpringBootTest` cho tích hợp JDBC/sự kiện. Khi CI thật sự chạy cả ba, dự án có một nền tảng nhỏ, dễ mở rộng và có khả năng phát hiện hồi quy từ sớm.
+**Remember:** Bootstrapping a **three-module** Spring Modulith application is more than creating three packages. You need properly directed public APIs (`orders → inventory`, `billing → orders` via events), clear data ownership per module, a runnable flow, and **three verification layers**: `ApplicationModules.verify()` for architecture, `@ApplicationModuleTest`/`PublishedEvents` for module behavior, and `@SpringBootTest` for JDBC/event integration. When CI genuinely runs all three, the project has a small, extensible foundation capable of catching regressions early.

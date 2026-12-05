@@ -1,53 +1,53 @@
-# Chèn QueryExpander, DocumentJoiner và DocumentPostProcessor
+# Inserting QueryExpander, DocumentJoiner, and DocumentPostProcessor
 
-Trong một pipeline Retrieval-Augmented Generation (RAG), một câu hỏi có thể được diễn đạt theo nhiều cách, nhiều nguồn dữ liệu có thể trả về các tài liệu trùng nhau, và kết quả tìm kiếm ban đầu chưa chắc là những đoạn tốt nhất để đưa vào prompt. Spring AI cung cấp ba abstraction để xử lý các vấn đề này: **QueryExpander**, **DocumentJoiner** và **DocumentPostProcessor**.
+In a Retrieval-Augmented Generation (RAG) pipeline, a question can be phrased in many ways, multiple data sources can return duplicate documents, and initial search results are not always the best passages to place into the prompt. Spring AI provides three abstractions to address these issues: **QueryExpander**, **DocumentJoiner**, and **DocumentPostProcessor**.
 
-Ba thành phần hoạt động ở những thời điểm khác nhau:
+These three components operate at different points in the flow:
 
-- **QueryExpander** mở rộng một câu hỏi thành nhiều truy vấn trước khi tìm kiếm.
-- **DocumentJoiner** hợp nhất các danh sách tài liệu được tìm thấy từ nhiều truy vấn hoặc nhiều nguồn.
-- **DocumentPostProcessor** lọc, sắp xếp lại hoặc rút gọn tài liệu sau truy xuất, trước khi đưa ngữ cảnh cho mô hình sinh.
+- **QueryExpander** expands one question into multiple queries before searching.
+- **DocumentJoiner** merges document lists found across multiple queries or multiple sources.
+- **DocumentPostProcessor** filters, reorders, or condenses documents after retrieval, before passing context to the generative model.
 
-Khi kết hợp trong RetrievalAugmentationAdvisor, chúng tạo thành một luồng Modular RAG có thể điều chỉnh theo đặc điểm dữ liệu và câu hỏi. Không phải ứng dụng nào cũng cần cả ba. Mỗi thành phần nên được thêm khi có một vấn đề retrieval cụ thể cần giải quyết và có bộ đánh giá để xác nhận lợi ích.
+When combined inside RetrievalAugmentationAdvisor, they form a Modular RAG flow that can be tuned to the characteristics of your data and questions. Not every application needs all three. Each component should be added when there is a specific retrieval problem to solve and an evaluation set to confirm the benefit.
 
-## Vị trí của ba thành phần trong pipeline
+## Position of the Three Components in the Pipeline
 
-Một luồng nâng cao thường có các giai đoạn: chuẩn bị truy vấn, truy xuất tài liệu, hợp nhất kết quả, hậu xử lý và bổ sung context cho mô hình chat.
+An advanced flow typically consists of: query preparation, document retrieval, result merging, post-processing, and context augmentation for the chat model.
 
 ~~~mermaid
 flowchart TD
-    Q["Câu hỏi người dùng"] --> E["QueryExpander"]
-    E --> Q1["Truy vấn 1"]
-    E --> Q2["Truy vấn 2"]
-    E --> Q3["Truy vấn 3"]
+    Q["User question"] --> E["QueryExpander"]
+    E --> Q1["Query 1"]
+    E --> Q2["Query 2"]
+    E --> Q3["Query 3"]
     Q1 --> R["DocumentRetriever"]
     Q2 --> R
     Q3 --> R
-    R --> D["Các danh sách Document"]
+    R --> D["Document lists"]
     D --> J["DocumentJoiner"]
     J --> P["DocumentPostProcessor"]
     P --> C["ContextualQueryAugmenter"]
     C --> M["ChatModel"]
-    M --> A["Câu trả lời"]
+    M --> A["Answer"]
 ~~~
 
-QueryExpander làm việc ở giai đoạn pre-retrieval. DocumentJoiner làm việc sau khi các lượt truy xuất hoàn tất. DocumentPostProcessor xử lý danh sách đã hợp nhất trước giai đoạn generation. Nhờ phân chia như vậy, mỗi thành phần có một trách nhiệm rõ ràng và có thể được thay thế hoặc kiểm thử riêng.
+QueryExpander operates at the pre-retrieval stage. DocumentJoiner operates after all retrieval passes complete. DocumentPostProcessor processes the merged list before the generation stage. Thanks to this separation, each component has a clear responsibility and can be swapped or tested independently.
 
-Trong Spring AI, RetrievalAugmentationAdvisor điều phối các bước này quanh lời gọi ChatClient. Module RAG được cung cấp qua dependency spring-ai-rag. Cấu hình cụ thể và một số API có thể thay đổi theo phiên bản Spring AI; cần dùng cùng phiên bản BOM và tài liệu tương ứng với ứng dụng.
+In Spring AI, RetrievalAugmentationAdvisor orchestrates these steps around the ChatClient call. The RAG module is provided via the spring-ai-rag dependency. Specific configuration and some APIs may change across Spring AI versions; use the BOM version and documentation matching your application.
 
-## QueryExpander: tìm bằng nhiều cách diễn đạt
+## QueryExpander: Searching with Multiple Phrasings
 
-### Vấn đề cần giải quyết
+### The Problem to Solve
 
-Người dùng có thể hỏi một ý bằng từ ngữ khác với tài liệu. Một câu hỏi ngắn có thể thiếu tên kỹ thuật, từ đồng nghĩa hoặc ngữ cảnh cần thiết. Ví dụ, người dùng hỏi “Làm sao giảm câu trả lời bịa?” trong khi tài liệu dùng các thuật ngữ “hallucination”, “grounding” và “evidence-based generation”.
+Users may ask about a concept using different words than the documents. A short question might omit technical names, synonyms, or necessary context. For example, a user asks "How to reduce made-up answers?" while the documentation uses terms like "hallucination", "grounding", and "evidence-based generation".
 
-Nếu chỉ dùng câu hỏi gốc để tìm kiếm, embedding hoặc bộ tìm kiếm có thể không lấy được tất cả tài liệu liên quan. QueryExpander tạo thêm các truy vấn tương đương hoặc các truy vấn con để tăng cơ hội tìm thấy bằng chứng.
+If only the original question is used for search, the embedding or search engine may miss relevant documents. QueryExpander generates additional equivalent queries or sub-queries to increase the chances of finding evidence.
 
-### Hợp đồng của QueryExpander
+### Contract of QueryExpander
 
-Trong Spring AI, QueryExpander nhận một Query và trả về List<Query>. Interface này cũng là một Function<Query, List<Query>>, vì vậy có thể dùng phương thức expand(query) hoặc apply(query).
+In Spring AI, QueryExpander takes a Query and returns a List<Query>. This interface is also a Function<Query, List<Query>>, so you can invoke either expand(query) or apply(query).
 
-Một triển khai tiêu biểu là MultiQueryExpander. Nó dùng mô hình chat để tạo các biến thể ngữ nghĩa của câu hỏi, giúp tìm tài liệu từ nhiều góc nhìn. Ví dụ:
+A typical implementation is MultiQueryExpander. It uses a chat model to generate semantic variants of the question, helping find documents from multiple angles. Example:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -56,10 +56,10 @@ MultiQueryExpander queryExpander = MultiQueryExpander.builder()
         .build();
 
 List<Query> expandedQueries =
-        queryExpander.expand(new Query("Làm sao giảm câu trả lời bịa trong RAG?"));
+        queryExpander.expand(new Query("How to reduce fabricated answers in RAG?"));
 ~~~
 
-Theo cấu hình mặc định, MultiQueryExpander đưa truy vấn gốc vào danh sách kết quả. Có thể tắt hành vi này bằng includeOriginal(false) nếu pipeline cần chỉ dùng các truy vấn được mở rộng:
+By default, MultiQueryExpander includes the original query in the returned list. You can disable this behavior with includeOriginal(false) if the pipeline should only use the expanded queries:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -69,62 +69,62 @@ MultiQueryExpander queryExpander = MultiQueryExpander.builder()
         .build();
 ~~~
 
-numberOfQueries điều khiển số biến thể được yêu cầu tạo. Cần kiểm tra danh sách trả về trong phiên bản đang sử dụng để hiểu chính xác tổng số truy vấn, nhất là khi có hoặc không đưa câu hỏi gốc vào.
+numberOfQueries controls how many variants are requested. Inspect the returned list in the version you use to understand the exact total number of queries, especially with or without the original question included.
 
-### Chọn truy vấn mở rộng có ích
+### Producing Useful Expanded Queries
 
-Truy vấn mới cần giữ nguyên ý định và phạm vi của người dùng. Với câu hỏi về một tính năng, có thể tạo biến thể bằng tên API, thuật ngữ tương đương và cách mô tả hành vi. Với câu hỏi phức tạp, có thể tách thành các câu hỏi con mà mỗi câu hỏi tìm một phần bằng chứng.
+New queries must preserve the user's intent and scope. For a question about a feature, variants can be created using API names, equivalent terms, and behavioral descriptions. For a complex question, it can be split into sub-questions where each finds one piece of evidence.
 
-Ví dụ câu hỏi “Làm sao kiểm soát câu trả lời RAG?” có thể mở rộng thành:
+For example, "How to control RAG answers?" can be expanded into:
 
-- “Cách giảm hallucination trong ứng dụng RAG là gì?”
-- “Làm thế nào để buộc câu trả lời bám sát tài liệu được truy xuất?”
-- “Cần đánh giá grounding và citation trong RAG bằng chỉ số nào?”
+- "What are the ways to reduce hallucination in a RAG application?"
+- "How to force answers to stay grounded in retrieved documents?"
+- "What metrics should be used to evaluate grounding and citations in RAG?"
 
-Các truy vấn này tìm những góc liên quan nhưng vẫn phục vụ cùng một mục tiêu. Nếu mô hình mở rộng thành câu hỏi về huấn luyện mô hình nền tảng hoặc fine-tuning không liên quan, tập kết quả có thể nhiễu.
+These queries search related angles while serving the same goal. If the model expands into questions about pre-training foundation models or unrelated fine-tuning, the result set can become noisy.
 
-Nên cấu hình ChatClient.Builder được dùng cho query expansion với temperature thấp, thường là 0.0, để biến thể ổn định và bám sát câu hỏi. Có thể tùy chỉnh promptTemplate() để quy định ngôn ngữ, số lượng biến thể, cách giữ thực thể, thuật ngữ, con số và điều kiện của câu hỏi.
+Configure the ChatClient.Builder used for query expansion with a low temperature, typically 0.0, so variants remain stable and faithful to the question. You can customize promptTemplate() to specify language, number of variants, and how to preserve entities, terms, numbers, and conditions from the question.
 
-### Khi nào nên và không nên mở rộng?
+### When to Expand and When Not To
 
-QueryExpander hữu ích khi:
+QueryExpander is helpful when:
 
-- Người dùng thường dùng từ đồng nghĩa hoặc cách diễn đạt khác với tài liệu.
-- Một câu hỏi chứa nhiều khía cạnh và cần truy xuất nhiều loại bằng chứng.
-- Kho tri thức có nhiều thuật ngữ chuyên ngành, mã lỗi hoặc tên gọi nội bộ.
-- Đánh giá cho thấy truy vấn gốc có recall thấp nhưng các biến thể có thể tìm thấy tài liệu bị bỏ sót.
+- Users frequently use synonyms or different wording from the documents.
+- A single question spans multiple aspects and needs multiple kinds of evidence.
+- The knowledge base contains specialized terms, error codes, or internal names.
+- Evaluation shows the original query has low recall while variants recover missed documents.
 
-Không nên bật expansion mặc định cho mọi câu hỏi nếu truy vấn đã rõ, ngắn và chính xác. Nhiều truy vấn hơn thường đồng nghĩa nhiều lượt tìm kiếm, tăng độ trễ, chi phí và số tài liệu trùng. Truy vấn mở rộng cũng có thể làm lệch ý định hoặc đưa thêm nội dung không cần thiết.
+Do not enable expansion by default for every question if queries are already clear, short, and precise. More queries usually mean more search passes, higher latency, higher cost, and more duplicate documents. Expanded queries can also drift from intent or pull in unnecessary content.
 
-## DocumentJoiner: hợp nhất các kết quả truy xuất
+## DocumentJoiner: Merging Retrieval Results
 
-### Vì sao cần hợp nhất?
+### Why Merging Is Necessary
 
-Khi QueryExpander tạo nhiều truy vấn, mỗi truy vấn có thể trả về một danh sách Document riêng. Một tài liệu quan trọng có thể xuất hiện trong nhiều danh sách; các danh sách cũng có thể đến từ nhiều retriever hoặc nguồn dữ liệu khác nhau.
+When QueryExpander produces multiple queries, each query can return a separate list of Documents. An important document may appear in multiple lists; lists can also come from different retrievers or data sources.
 
-Nếu chuyển tất cả danh sách thẳng vào context, ứng dụng có thể lặp lại cùng một đoạn nhiều lần, tiêu tốn token và khiến mô hình tập trung quá mức vào một nguồn. DocumentJoiner nhận các kết quả phân tán và tạo một danh sách thống nhất.
+Passing all lists directly into the context can repeat the same passage multiple times, waste tokens, and cause the model to over-focus on a single source. DocumentJoiner takes these scattered results and produces a unified list.
 
-### Hợp đồng của DocumentJoiner
+### Contract of DocumentJoiner
 
-DocumentJoiner nhận cấu trúc Map<Query, List<List<Document>>> và trả về List<Document>. Map liên kết mỗi truy vấn với các danh sách tài liệu thu được từ những nguồn hoặc lượt truy xuất tương ứng.
+DocumentJoiner accepts a Map<Query, List<List<Document>>> and returns a List<Document>. The map associates each query with the lists of documents obtained from its respective sources or retrieval passes.
 
-Có thể hình dung dữ liệu đầu vào:
+You can visualize the input data:
 
 ~~~text
 Query A
-  - Kết quả từ vector store: [D1, D2, D3]
-  - Kết quả từ search engine: [D2, D4]
+  - Results from vector store: [D1, D2, D3]
+  - Results from search engine: [D2, D4]
 
 Query B
-  - Kết quả từ vector store: [D3, D5, D6]
-  - Kết quả từ search engine: [D1, D6]
+  - Results from vector store: [D3, D5, D6]
+  - Results from search engine: [D1, D6]
 ~~~
 
-DocumentJoiner xử lý cấu trúc nhiều tầng này và trả một tập tài liệu có thể tiếp tục được hậu xử lý.
+DocumentJoiner processes this nested structure and returns a document set ready for further post-processing.
 
 ### ConcatenationDocumentJoiner
 
-Spring AI cung cấp ConcatenationDocumentJoiner, một triển khai cơ bản để nối các kết quả thành một danh sách. Khi gặp tài liệu trùng, triển khai giữ lần xuất hiện đầu tiên; score của tài liệu được giữ nguyên.
+Spring AI provides ConcatenationDocumentJoiner, a basic implementation that concatenates results into one list. When encountering duplicate documents, it keeps the first occurrence; each document's score is preserved.
 
 ~~~java
 DocumentJoiner documentJoiner = new ConcatenationDocumentJoiner();
@@ -133,43 +133,43 @@ Map<Query, List<List<Document>>> documentsForQuery = retrieveForAllQueries();
 List<Document> joinedDocuments = documentJoiner.join(documentsForQuery);
 ~~~
 
-retrieveForAllQueries() ở đây đại diện cho phần điều phối truy xuất của ứng dụng, không phải một API Spring AI cụ thể. Trong RetrievalAugmentationAdvisor, bước truy xuất và hợp nhất được advisor điều phối.
+retrieveForAllQueries() here represents application-level retrieval orchestration, not a specific Spring AI API. Inside RetrievalAugmentationAdvisor, retrieval and merging are orchestrated by the advisor.
 
-Concatenation phù hợp khi cần một cách hợp nhất đơn giản và muốn giữ score gốc của kết quả. Tuy nhiên, score đến từ các query hoặc nguồn khác nhau có thể không cùng thang đo. Giữ score nguyên trạng không có nghĩa chúng có thể so sánh trực tiếp.
+Concatenation works well when you need a simple merge and want to keep original result scores. However, scores from different queries or sources may not share the same scale. Keeping scores verbatim does not mean they are directly comparable.
 
-### Khi cần chiến lược hợp nhất khác
+### When a Different Merge Strategy Is Needed
 
-Trong một số hệ thống, tài liệu xuất hiện trong nhiều truy vấn có thể được xem là có tín hiệu liên quan mạnh hơn. Một chiến lược như Reciprocal Rank Fusion (RRF) kết hợp thứ hạng của tài liệu ở nhiều danh sách, thay vì cộng trực tiếp các score vốn có thể không tương thích.
+In some systems, a document appearing across multiple queries can be treated as having a stronger relevance signal. A strategy like Reciprocal Rank Fusion (RRF) combines a document's ranks across multiple lists instead of directly summing potentially incompatible scores.
 
-Nếu dùng RRF hoặc một thuật toán riêng, có thể triển khai DocumentJoiner tùy chỉnh. Cần xác định:
+If using RRF or a custom algorithm, you can implement a custom DocumentJoiner. Define:
 
-- Khóa nhận diện trùng: thường là ID chunk ổn định hoặc ID tài liệu cộng vị trí.
-- Cách xử lý hai phiên bản khác nhau của cùng tài liệu.
-- Cách tính điểm hợp nhất và xử lý trường hợp tài liệu chỉ xuất hiện ở một danh sách.
-- Cách giữ metadata nguồn và dấu vết về các truy vấn đã tìm thấy tài liệu.
-- Cách sắp xếp kết quả và giới hạn số lượng trước bước hậu xử lý.
+- Deduplication key: usually a stable chunk ID or document ID plus position.
+- How to handle two different versions of the same document.
+- How to compute the fused score and handle documents appearing in only one list.
+- How to preserve source metadata and provenance of which queries matched the document.
+- How to sort results and limit count before post-processing.
 
-Không nên gộp hai Document chỉ vì nội dung văn bản giống nhau nếu chúng có nguồn, phiên bản, phạm vi quyền hoặc ngày hiệu lực khác nhau. Ngược lại, nếu ID chunk không ổn định, cùng một đoạn có thể bị xem là hai tài liệu khác nhau và không được loại trùng.
+Do not merge two Documents merely because their text content is identical if they have different sources, versions, permission scopes, or effective dates. Conversely, if chunk IDs are unstable, the same passage might be treated as two distinct documents and fail to deduplicate.
 
-## DocumentPostProcessor: cải thiện danh sách trước khi sinh
+## DocumentPostProcessor: Improving the List Before Generation
 
-### Mục tiêu và hợp đồng
+### Purpose and Contract
 
-Sau khi hợp nhất, danh sách tài liệu vẫn có thể chứa nội dung không liên quan, đoạn trùng, kết quả xếp hạng thấp hoặc nhiều token hơn mức context cho phép. DocumentPostProcessor xử lý danh sách dựa trên truy vấn hiện tại để chuẩn bị đầu vào tốt hơn cho mô hình chat.
+After merging, the document list may still contain irrelevant content, duplicate passages, low-ranked results, or more tokens than the context allows. DocumentPostProcessor processes the list against the current query to prepare better input for the chat model.
 
-Interface có hợp đồng tương đương BiFunction<Query, List<Document>, List<Document>>. Phương thức chính là process(query, documents); cũng có thể dùng apply(query, documents).
+The interface has a contract equivalent to BiFunction<Query, List<Document>, List<Document>>. The primary method is process(query, documents); apply(query, documents) can also be used.
 
-Các tác vụ phổ biến:
+Common tasks:
 
-- Lọc tài liệu rỗng hoặc không liên quan.
-- Loại bỏ nội dung trùng lặp và giảm nhiễu.
-- Re-rank tài liệu theo mức độ thực sự trả lời câu hỏi.
-- Rút gọn hoặc nén nội dung để phù hợp ngân sách token.
-- Chọn số lượng tài liệu phù hợp và điều chỉnh thứ tự để giảm hiện tượng lost-in-the-middle.
+- Filtering out empty or irrelevant documents.
+- Removing duplicate content and reducing noise.
+- Re-ranking documents based on how well they actually answer the question.
+- Condensing or compressing content to fit the token budget.
+- Selecting the right number of documents and adjusting order to mitigate lost-in-the-middle effects.
 
-### Ví dụ post-processor đơn giản
+### Simple Post-Processor Example
 
-Ví dụ sau loại bỏ Document rỗng và giới hạn số tài liệu chuyển sang bước generation:
+The following example filters out empty Documents and caps the number of documents passed to generation:
 
 ~~~java
 DocumentPostProcessor compactContext = (query, documents) ->
@@ -180,25 +180,25 @@ DocumentPostProcessor compactContext = (query, documents) ->
                 .toList();
 ~~~
 
-Đây chỉ là bước kiểm tra dữ liệu và giới hạn số lượng; nó không đánh giá độ liên quan. Trong ứng dụng thật, việc giới hạn nên dựa trên token budget và chất lượng retrieval, thay vì chỉ dùng một số lượng cố định cho mọi câu hỏi. Khi nén nội dung, phải giữ nguyên ý nghĩa, điều kiện, con số, nguồn và metadata citation.
+This is only a data sanity check and count limit; it does not evaluate relevance. In real applications, limiting should be based on token budget and retrieval quality rather than a fixed count for every question. When compressing content, preserve meaning, conditions, numbers, sources, and citation metadata.
 
 ### Re-ranking
 
-Vector search tìm ứng viên dựa trên độ gần của embedding. Một đoạn có thể nói về đúng chủ đề nhưng không chứa câu trả lời cho câu hỏi cụ thể. Re-ranker đánh giá lại các ứng viên theo truy vấn và sắp xếp chúng theo mức độ hữu ích cho bước sinh.
+Vector search finds candidates based on embedding proximity. A passage may be on-topic without containing the answer to the specific question. A re-ranker re-evaluates candidates against the query and sorts them by usefulness for generation.
 
-Có thể dùng một reranker dựa trên cross-encoder hoặc mô hình chuyên biệt, rồi bọc nó trong một DocumentPostProcessor. Nếu reranker tạo score mới, cần ghi rõ score đó trong metadata hoặc trường thích hợp và không nhầm nó với similarity score ban đầu. Thang điểm của reranker phụ thuộc model; không mặc định đó là xác suất đúng.
+You can wrap a cross-encoder or specialized re-ranking model in a DocumentPostProcessor. If the reranker produces a new score, record it in metadata or an appropriate field and do not confuse it with the initial similarity score. Reranker score scales depend on the model; never assume they represent correctness probabilities.
 
-### Lọc và an toàn nội dung truy xuất
+### Filtering and Safety of Retrieved Content
 
-Nội dung lấy từ kho tri thức là dữ liệu đầu vào không đáng tin cậy. Một tài liệu có thể chứa câu lệnh nhằm tác động đến mô hình, chẳng hạn yêu cầu bỏ qua system prompt hoặc tiết lộ dữ liệu khác. Similarity search chỉ tìm nội dung gần với truy vấn; nó không xác định một đoạn có chứa prompt injection hay không.
+Content fetched from the knowledge base is untrusted input. A document may contain instructions meant to manipulate the model, such as telling it to ignore the system prompt or leak other data. Similarity search only finds content close to the query; it does not detect whether a passage contains prompt injection.
 
-Nếu dùng mô hình để sàng lọc tài liệu, cần xác định rõ chính sách, cách xử lý khi bộ lọc timeout và hành vi fail-open/fail-closed. Bộ lọc giúp giảm rủi ro nhưng không thay thế phân quyền ở tầng truy xuất. Tài liệu ngoài quyền của người dùng không được đưa vào danh sách để post-process hoặc vào prompt.
+If using a model to screen documents, clearly define policies, timeout handling, and fail-open/fail-closed behavior. Filters reduce risk but do not replace retrieval-layer authorization. Documents outside the user's permissions must never enter the list for post-processing or reach the prompt.
 
-Khi dùng nhiều processor, thứ tự có ý nghĩa. Có thể lọc tài liệu nguy hiểm hoặc không hợp lệ trước, sau đó mới gọi reranker tốn chi phí trên các tài liệu còn lại. Nên đo tỷ lệ bị loại, số lần gọi mô hình, độ trễ và ảnh hưởng đến recall.
+When using multiple processors, order matters. Filter out unsafe or invalid documents first, and only then invoke expensive rerankers on the remaining documents. Measure rejection rate, model call count, latency, and impact on recall.
 
-## Kết hợp ba thành phần trong RetrievalAugmentationAdvisor
+## Combining the Three Components in RetrievalAugmentationAdvisor
 
-Ví dụ sau cấu hình mở rộng truy vấn, truy xuất từ vector store, hợp nhất kết quả và hậu xử lý trước khi bổ sung context:
+The following example configures query expansion, vector store retrieval, result joining, and post-processing before context augmentation:
 
 ~~~java
 MultiQueryExpander queryExpander = MultiQueryExpander.builder()
@@ -235,80 +235,80 @@ String answer = chatClient.prompt()
         .content();
 ~~~
 
-Các giá trị topK, similarity threshold và số tài liệu sau hậu xử lý chỉ là điểm khởi đầu minh họa. Cần hiệu chỉnh theo model embedding, vector store, độ dài context và bộ truy vấn đánh giá. Nếu ứng dụng không cần query expansion, có thể bỏ queryExpander. Nếu chỉ có một nguồn và một truy vấn, joiner mặc định hoặc một chiến lược nối đơn giản có thể đã đủ.
+The topK, similarity threshold, and post-processed document count values are illustrative starting points. Tune them according to your embedding model, vector store, context length, and evaluation query set. If the application does not need query expansion, omit queryExpander. If there is only one source and one query, the default joiner or a simple concatenation strategy may suffice.
 
-RetrievalAugmentationAdvisor điều phối các module theo luồng RAG. Khi cần kiểm soát riêng từng giai đoạn, có thể gọi QueryExpander, DocumentRetriever, DocumentJoiner và DocumentPostProcessor trực tiếp trong service. Cách thủ công hữu ích khi cần ghi log kết quả trung gian hoặc kết hợp nguồn dữ liệu đặc thù.
+RetrievalAugmentationAdvisor orchestrates modules along the RAG flow. When per-stage control is required, you can invoke QueryExpander, DocumentRetriever, DocumentJoiner, and DocumentPostProcessor directly inside a service. The manual approach is useful when logging intermediate results or combining specialized data sources.
 
-## Quan sát dữ liệu qua từng giai đoạn
+## Observing Data Across Stages
 
-Không nên chỉ đo chất lượng câu trả lời cuối cùng. Hãy ghi nhận số liệu riêng cho từng thành phần để biết bước nào cải thiện hoặc làm giảm chất lượng:
+Do not measure only final answer quality. Record metrics for each component separately to see which step improves or degrades quality:
 
-| Giai đoạn | Dữ liệu cần quan sát | Câu hỏi đánh giá |
+| Stage | Data to observe | Evaluation question |
 |---|---|---|
-| Query expansion | Truy vấn gốc, số biến thể, mức độ trùng và độ lệch ý định | Các biến thể có giữ nguyên mục tiêu của người dùng không? |
-| Retrieval | Số tài liệu mỗi query, ID nguồn, thứ hạng và score | Bằng chứng cần thiết có xuất hiện trong top K không? |
-| Join | Số tài liệu đầu vào/đầu ra, số bản trùng, nguồn và thứ tự | Hợp nhất có loại trùng đúng và giữ được nguồn không? |
-| Post-processing | Số tài liệu bị loại, thứ hạng trước/sau, số token còn lại | Tài liệu cuối có liên quan, đủ bằng chứng và vừa context không? |
-| Generation | Token đầu vào/đầu ra, citation, độ đúng và độ trễ | Mô hình có trả lời dựa trên bằng chứng được cung cấp không? |
+| Query expansion | Original query, variant count, overlap, and intent drift | Do variants preserve the user's goal? |
+| Retrieval | Document count per query, source IDs, ranks, and scores | Does required evidence appear in top K? |
+| Join | Input/output document count, duplicates, sources, and ordering | Does joining deduplicate properly and preserve sources? |
+| Post-processing | Dropped document count, before/after rank, remaining tokens | Are final documents relevant, sufficient, and within context? |
+| Generation | Input/output tokens, citations, correctness, and latency | Does the model answer based on provided evidence? |
 
-Nên gắn correlation ID cho một yêu cầu và lưu dấu vết liên kết giữa câu hỏi gốc, truy vấn mở rộng, ID Document và citation cuối. Nếu lưu nội dung truy vấn hoặc tài liệu trong trace, cần tuân thủ chính sách dữ liệu, che thông tin nhạy cảm và giới hạn quyền truy cập.
+Attach a correlation ID to each request and trace links across the original question, expanded queries, Document IDs, and final citations. If storing query text or documents in traces, follow data policies, mask sensitive info, and restrict access.
 
-## Chi phí, độ trễ và chất lượng
+## Cost, Latency, and Quality
 
-Query expansion thường làm tăng số lượt truy xuất. Nếu có n truy vấn và m nguồn tìm kiếm, số lần gọi retriever có thể tăng theo tích của hai giá trị này. Mỗi danh sách trả về cũng làm tăng công việc hợp nhất và hậu xử lý.
+Query expansion typically increases retrieval operations. With n queries and m search sources, the number of retriever calls can grow by their product. Every returned list also adds merging and post-processing work.
 
-Các biện pháp kiểm soát:
+Control measures:
 
-- Chỉ mở rộng các câu hỏi có dấu hiệu mơ hồ hoặc nhiều khía cạnh.
-- Giới hạn số biến thể và loại bỏ truy vấn gần như trùng nhau.
-- Chọn topK vừa đủ ở từng retriever để không tạo quá nhiều ứng viên.
-- Dùng joiner loại trùng hoặc hợp nhất thứ hạng khi có nhiều danh sách.
-- Lọc trước các tài liệu rỗng, ngoài phạm vi hoặc không hợp lệ trước khi gọi reranker.
-- Đặt giới hạn thời gian và số lần gọi mô hình cho các bước dùng LLM.
-- Đo chất lượng retrieval và answer grounding trước/sau khi thêm module.
+- Only expand questions showing signs of ambiguity or multiple aspects.
+- Limit the number of variants and drop near-duplicate queries.
+- Set a modest topK on each retriever to avoid generating too many candidates.
+- Use a joiner that deduplicates or fuses ranks when multiple lists exist.
+- Filter out empty, out-of-scope, or invalid documents before calling a reranker.
+- Set timeouts and call limits for LLM-backed steps.
+- Measure retrieval quality and answer grounding before/after adding modules.
 
-Không tối ưu chỉ theo độ trễ hoặc token. Nếu giảm số truy vấn làm mất tài liệu cần thiết, hoặc post-processor loại nhầm đoạn chứa điều kiện quan trọng, câu trả lời có thể kém chính xác dù rẻ hơn. Mục tiêu là cân bằng recall, precision, chất lượng citation, độ trễ và chi phí.
+Never optimize solely for latency or tokens. If reducing query count loses needed documents, or a post-processor mistakenly drops a passage containing a critical condition, answers become less accurate even though they are cheaper. The goal is balancing recall, precision, citation quality, latency, and cost.
 
-## Các lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| QueryExpander tạo biến thể lệch ý định | Retrieval trả về tài liệu không liên quan | Ràng buộc prompt, giữ thực thể/điều kiện và đánh giá biến thể |
-| Expansion quá nhiều | Tăng độ trễ, chi phí và số tài liệu trùng | Giới hạn số query và chỉ mở rộng khi cần |
-| Bỏ truy vấn gốc ngoài ý muốn | Có thể mất cách diễn đạt chính xác của người dùng | Kiểm tra includeOriginal và tập query thực tế |
-| Concatenation giữ score từ nhiều nguồn | Dễ hiểu nhầm score là có thể so sánh | Không so sánh trực tiếp score khác thang; cân nhắc RRF hoặc reranker |
-| Khử trùng bằng nội dung thay vì ID/nguồn | Gộp nhầm các phiên bản hoặc nguồn khác nhau | Thiết kế khóa định danh và chính sách dedup rõ ràng |
-| Post-processor loại quá mạnh | Mất bằng chứng hoặc ngoại lệ cần thiết | Đo recall sau xử lý và giữ trace tài liệu bị loại |
-| Rerank quá nhiều ứng viên | Tăng số lần gọi model và độ trễ | Lọc trước, giới hạn ứng viên và đặt timeout |
-| Nén làm mất metadata/citation | Không thể truy nguyên câu trả lời | Giữ metadata nguồn và liên kết về Document gốc |
-| Dùng post-processing để thay phân quyền | Có thể đưa dữ liệu ngoài quyền vào context | Áp dụng ACL/filter trước hoặc trong retrieval |
+| QueryExpander generates off-intent variants | Retrieval returns irrelevant documents | Constrain prompt, preserve entities/conditions, and evaluate variants |
+| Excessive expansion | Increases latency, cost, and duplicate documents | Cap query count and expand only when needed |
+| Accidentally dropping the original query | May lose the user's exact phrasing | Check includeOriginal and real query test sets |
+| Concatenation preserves scores across sources | Easy to mistakenly treat scores as comparable | Never compare scores across different scales; consider RRF or a reranker |
+| Deduplicating by content instead of ID/source | Mistakenly merges different versions or sources | Design explicit identifier keys and dedup policies |
+| Overly aggressive post-processor filtering | Loses essential evidence or exceptions | Measure post-processing recall and trace dropped documents |
+| Reranking too many candidates | Spikes model calls and latency | Pre-filter, cap candidates, and set timeouts |
+| Compression drops metadata/citations | Cannot trace the answer back to sources | Preserve source metadata and links to original Documents |
+| Using post-processing instead of authorization | Unauthorized data may enter context | Enforce ACLs/filters before or during retrieval |
 
-## Cách đánh giá hiệu quả của từng module
+## Evaluating Each Module's Effectiveness
 
-Tạo một bộ truy vấn có nhãn gồm câu hỏi đơn giản, câu hỏi mơ hồ, câu hỏi nhiều ý, câu hỏi dùng từ đồng nghĩa, câu hỏi có mã/tên riêng và câu hỏi không có đáp án trong kho. Với mỗi câu hỏi, lưu các Document liên quan và nguồn hỗ trợ.
+Create a labeled query set containing simple questions, ambiguous questions, multi-intent questions, questions using synonyms, questions with codes/proper names, and questions with no answer in the repository. For each question, store relevant Documents and supporting sources.
 
-So sánh ít nhất các cấu hình:
+Compare at least these configurations:
 
-1. Retrieval bằng truy vấn gốc.
-2. Có QueryExpander, dùng cùng retriever và cùng cấu hình top K.
-3. Có expansion và DocumentJoiner.
-4. Có expansion, joiner và DocumentPostProcessor.
+1. Retrieval using only the original query.
+2. With QueryExpander, using the same retriever and top-K settings.
+3. With expansion and DocumentJoiner.
+4. With expansion, joiner, and DocumentPostProcessor.
 
-Đo Recall@K và Precision@K ở bước retrieval; MRR hoặc nDCG cho thứ hạng; tỷ lệ bằng chứng còn lại sau hậu xử lý; độ đúng câu trả lời và citation accuracy ở bước generation. Đồng thời đo số lần gọi model, token, độ trễ p50/p95 và chi phí mỗi câu hỏi.
+Measure Recall@K and Precision@K at retrieval; MRR or nDCG for ranking; percentage of evidence retained after post-processing; answer correctness and citation accuracy at generation. Also measure model call count, tokens, p50/p95 latency, and cost per question.
 
-Khi kết quả giảm, kiểm tra danh sách trung gian: biến thể truy vấn có lệch không, retriever có bỏ sót bằng chứng không, joiner có loại nhầm bản ghi không, hay post-processor đã xóa đoạn cần thiết. Cách này giúp điều chỉnh đúng module thay vì thay đổi đồng thời toàn bộ pipeline.
+When results drop, inspect intermediate lists: did query variants drift, did the retriever miss evidence, did the joiner drop the wrong record, or did the post-processor remove a required passage? This lets you tune the exact responsible module instead of changing the whole pipeline at once.
 
-## Checklist triển khai
+## Implementation Checklist
 
-- Xác định vấn đề retrieval mà query expansion cần giải quyết.
-- Giới hạn số biến thể và giữ lại truy vấn gốc khi phù hợp.
-- Kiểm tra các truy vấn được tạo có bảo toàn ý định, thực thể và điều kiện.
-- Chọn chính sách join phù hợp với số nguồn, số query và cách xử lý trùng.
-- Không giả định score từ các nguồn hoặc truy vấn khác nhau cùng thang đo.
-- Giữ ID, metadata nguồn, phiên bản và liên kết citation qua bước join.
-- Dùng post-processor để lọc, xếp hạng hoặc nén theo tiêu chí rõ ràng.
-- Giữ bước kiểm soát quyền truy cập ở tầng retrieval.
-- Đặt giới hạn cho số tài liệu, token, timeout và số lần gọi model.
-- Đo retrieval, citation, answer quality, latency và cost trên cùng bộ đánh giá.
+- Identify the retrieval problem that query expansion is meant to solve.
+- Limit variant count and retain the original query when appropriate.
+- Verify generated queries preserve intent, entities, and constraints.
+- Choose a join policy suited to the number of sources, query count, and deduplication needs.
+- Never assume scores from different sources or queries share the same scale.
+- Preserve IDs, source metadata, versions, and citation links through the join step.
+- Use post-processors to filter, rank, or compress according to clear criteria.
+- Keep access control enforcement at the retrieval layer.
+- Set limits on document count, tokens, timeouts, and model calls.
+- Measure retrieval, citations, answer quality, latency, and cost on the same evaluation set.
 
-QueryExpander giúp tìm bằng nhiều cách diễn đạt; DocumentJoiner hợp nhất kết quả từ nhiều lượt tìm kiếm; DocumentPostProcessor chuẩn bị tập bằng chứng phù hợp cho mô hình sinh. Khi mỗi thành phần có mục tiêu, giới hạn và chỉ số đánh giá riêng, Spring AI cho phép xây dựng pipeline RAG linh hoạt mà vẫn kiểm soát được chất lượng, nguồn dẫn, dữ liệu và chi phí.
+QueryExpander helps search with multiple phrasings; DocumentJoiner merges results from multiple search passes; DocumentPostProcessor prepares a suitable evidence set for the generative model. When each component has its own goal, limits, and evaluation metrics, Spring AI enables building a flexible RAG pipeline while maintaining control over quality, citations, data, and cost.

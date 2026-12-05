@@ -1,48 +1,48 @@
-# File ownership giữa worker
+# File Ownership Across Workers
 
-## 1. Vấn đề: chia nhiều worker nhưng ai được quyền xử lý file?
+## 1. The Problem: Splitting Across Multiple Workers—Who Owns Each File?
 
-Trong chương **File scaling** thuộc module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta cần mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và những mô hình phân tán phù hợp. Đối với dữ liệu dạng file, quyết định quan trọng không chỉ là **chạy bao nhiêu worker** mà còn là **worker nào sở hữu file nào, trong khoảng thời gian nào, và chuyện gì xảy ra khi worker bị lỗi**.
+In the **File scaling** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads using multi-threaded steps, parallel steps, partitioning, and suitable distributed patterns. For file-based data, the critical decision is not only **how many workers to run**, but also **which worker owns which file, for how long, and what happens when a worker fails**.
 
-Giả sử mỗi đêm hệ thống nhận 800 file CSV, mỗi file từ vài MB tới vài GB. Ta chạy 16 worker để parse, validate và nhập dữ liệu vào database. Nếu cả 16 worker cùng quét thư mục rồi tùy ý mở những file có đuôi `.csv`, những sự cố sau có thể xảy ra:
+Suppose every night the system receives 800 CSV files ranging from a few MB to several GB each. We run 16 workers to parse, validate, and ingest the data into a database. If all 16 workers scan the directory and arbitrarily open `.csv` files, the following failures can occur:
 
-- Hai worker đọc cùng một file, tạo **bản ghi trùng** ở đích.
-- Một worker đang xử lý nhưng worker khác đổi tên hoặc xóa file, khiến checkpoint không thể restart.
-- Hai writer mở cùng một file output, ghi xen dòng hoặc làm hỏng nội dung.
-- Worker crash sau khi commit dữ liệu nhưng trước khi thông báo hoàn thành; supervisor giao lại file mà không kiểm tra kết quả cũ.
-- Việc quét thư mục ở lần restart thấy danh sách file khác lần đầu, làm partition name và trạng thái lưu trong `JobRepository` không còn khớp.
+- Two workers read the same file, producing **duplicate records** at the target.
+- One worker is mid-processing while another renames or deletes the file, making checkpoint restart impossible.
+- Two writers open the same output file, interleaving lines or corrupting the contents.
+- A worker crashes after committing data but before reporting completion; the supervisor reassigns the file without checking prior results.
+- Rescanning the directory on restart sees a different file list than the first run, causing partition names and state stored in `JobRepository` to no longer match.
 
-**File ownership** là hợp đồng xác định **một phần việc logic gắn với file hoặc một vùng byte/bản ghi** được giao cho owner nào, tránh các owner không hợp lệ cùng gây tác dụng phụ. Trong Spring Batch, `Partitioner` và `StepExecution` giúp chia việc và checkpoint; nhưng nếu triển khai qua nhiều JVM/broker, ứng dụng vẫn phải thiết kế **claim, retry, idempotency và công bố kết quả** phù hợp.
+**File ownership** is the contract specifying which owner is assigned **a logical unit of work tied to a file or byte/record range**, preventing invalid owners from concurrently causing side effects. In Spring Batch, `Partitioner` and `StepExecution` manage work splitting and checkpoints; however, when deploying across multiple JVMs/brokers, the application must still design **claiming, retry, idempotency, and result publishing** properly.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **input ownership**, **output ownership**, **ownership của partition/attempt** và **quyền publish kết quả**.
-2. Thiết kế **manifest bất biến** cho một `JobInstance` để phân phối file cho worker mà không quét lại tùy tiện.
-3. Cấu hình local partitioning với một `FlatFileItemReader` `@StepScope` cho từng file trong Spring Batch 5.x.
-4. Giải thích vì sao `gridSize`, pool size, partition count và số file thực tế không nhất thiết bằng nhau.
-5. Dùng claim/lease/fencing để hạn chế việc xử lý trùng khi remote worker crash hoặc message được phát lại.
-6. Bảo vệ file output bằng tên riêng, staging, kiểm tra checksum và publish sau khi toàn bộ job hợp lệ.
-7. Xử lý checkpoint/restart, file đầu vào thay đổi, file lớn cần chia record range và những giới hạn của filesystem/object storage.
-8. Đo backlog, thời gian từng file, retry/duplicate, I/O throughput và chi phí metadata để chọn kiến trúc thực tế.
+1. Distinguish **input ownership**, **output ownership**, **partition/attempt ownership**, and **result publish ownership**.
+2. Design an **immutable manifest** for a `JobInstance` to distribute files to workers without arbitrary rescanning.
+3. Configure local partitioning with a `@StepScope` `FlatFileItemReader` per file in Spring Batch 5.x.
+4. Explain why `gridSize`, pool size, partition count, and actual file count do not necessarily match.
+5. Use claim/lease/fencing mechanisms to limit duplicate processing when a remote worker crashes or messages are redelivered.
+6. Protect output files using isolated filenames, staging, checksum verification, and publishing only after the entire job is valid.
+7. Handle checkpoints/restarts, mutated input files, large files requiring record-range splits, and filesystem/object storage limitations.
+8. Measure backlog, per-file duration, retries/duplicates, I/O throughput, and metadata overhead to choose a practical architecture.
 
-> **Nguyên tắc:** Một file chỉ nên có **một owner có quyền ghi kết quả cho một phần việc tại một thời điểm**, trừ khi hệ thống cố ý chia file thành những vùng độc lập với quy tắc record boundary rõ ràng. **Không nhận được heartbeat hoặc reply không chứng minh owner cũ đã ngừng.**
+> **Principle:** A file should have **only one owner permitted to write results for a unit of work at a time**, unless the system intentionally splits the file into independent regions with explicit record-boundary rules. **Missing a heartbeat or reply does not prove the previous owner has stopped.**
 
-## 2. Ba kiểu ownership phải phân biệt
+## 2. Three Types of Ownership to Distinguish
 
-| Kiểu | Tài nguyên được sở hữu | Tác dụng | Rủi ro nếu nhầm |
+| Type | Owned resource | Purpose | Risk if confused |
 | --- | --- | --- | --- |
-| **Input file ownership** | Một file/version hoặc range dữ liệu cần đọc | Chỉ worker được giao xử lý phần đầu vào đó | Hai worker đọc trùng, không xác định checkpoint |
-| **Output file ownership** | Đường dẫn/file tạm mà một worker ghi | Tránh nhiều writer cùng mở file và ghi đè | File hỏng, lost update, đè checkpoint |
-| **Publish ownership** | Quyền chuyển staging thành kết quả chính thức | Không công bố dữ liệu chưa đầy đủ | File cuối xuất hiện khi một số worker còn lỗi |
+| **Input file ownership** | A file/version or data range to read | Only the assigned worker processes that input slice | Two workers read duplicates; undefined checkpoints |
+| **Output file ownership** | The temp path/file a worker writes to | Prevents multiple writers from opening and overwriting the same file | Corrupt files, lost updates, overwritten checkpoints |
+| **Publish ownership** | Authority to promote staging to official output | Prevents publishing incomplete data | Final file appears while some workers are still failing |
 
-Ngoài ra còn có **execution ownership**: `StepExecution` hiện tại thuộc lần chạy nào, `JobInstance` nào và worker/attempt nào đang được phép thực thi. Một worker có thể đọc input mà không sở hữu đường dẫn output chung; một manager có thể có quyền công bố kết quả nhưng **không trực tiếp đọc từng dòng**.
+There is also **execution ownership**: which run, which `JobInstance`, and which worker/attempt is currently authorized to execute the `StepExecution`. A worker may read input without owning a shared output path; a manager may hold publish authority without **directly reading individual rows**.
 
-### Ví dụ
+### Example
 
 ```text
-Input manifest (cố định):
+Input manifest (fixed):
   file A: orders-01.csv, version V1
   file B: orders-02.csv, version V7
   file C: orders-03.csv, version V2
@@ -56,16 +56,16 @@ Publish:
   manager -> verify A + B + C -> publish manifest/result
 ```
 
-Worker JVM 1 xử lý **hai file** nhưng không phải cùng lúc; mỗi file vẫn là **một phần việc có owner và checkpoint**. Nếu worker JVM 1 crash giữa file C, dữ liệu của A đã hoàn thành không tự rollback. File C cần khôi phục dựa trên metadata và kết quả đích.
+Worker JVM 1 processes **two files**, but not simultaneously; each file remains **a unit of work with its own owner and checkpoint**. If worker JVM 1 crashes halfway through file C, already-completed data from file A is not automatically rolled back. File C must recover based on metadata and target state.
 
-## 3. Kiến trúc một file cho một partition
+## 3. One-File-Per-Partition Architecture
 
-Chiến lược dễ quản lý nhất khi có nhiều file độc lập là **mỗi file một partition**, với một `ExecutionContext` chứa định danh file/version/URI.
+The easiest strategy to manage when dealing with many independent files is **one file per partition**, with an `ExecutionContext` carrying the file identifier, version, and URI.
 
 ```mermaid
 flowchart TD
-    D["Discovery / intake"] --> S["Kiểm tra file READY,<br/>size/hash/version"]
-    S --> MF[("Manifest cố định<br/>theo JobInstance")]
+    D["Discovery / intake"] --> S["Verify file READY,<br/>size/hash/version"]
+    S --> MF[("Fixed manifest<br/>per JobInstance")]
     MF --> P["Partitioner"]
     P --> A["partition: file-A<br/>fileId + inputUri"]
     P --> B["partition: file-B<br/>fileId + inputUri"]
@@ -73,43 +73,43 @@ flowchart TD
     A --> WA["Worker A:<br/>FlatFileItemReader"]
     B --> WB["Worker B:<br/>FlatFileItemReader"]
     C --> WC["Worker C:<br/>FlatFileItemReader"]
-    WA --> ST[("DB / staging riêng")]
+    WA --> ST[("DB / isolated staging")]
     WB --> ST
     WC --> ST
     WA --> JR[("JobRepository")]
     WB --> JR
     WC --> JR
-    JR --> V["Manager đối soát trạng thái"]
+    JR --> V["Manager reconciles status"]
     ST --> V
-    V --> PUB["Publish kết quả"]
+    V --> PUB["Publish results"]
 ```
 
-Trong Spring Batch, manager `PartitionStep` dùng splitter và `PartitionHandler` để giao các worker `StepExecution`. Một worker step có cấu hình chung nhưng được tạo **trạng thái thực thi riêng** theo partition; `@StepScope` giúp reader nhận đúng file trong context của nó.
+In Spring Batch, the manager `PartitionStep` uses a splitter and `PartitionHandler` to dispatch worker `StepExecution` instances. A worker step shares a common definition, yet receives **isolated execution state** per partition; `@StepScope` ensures each reader opens the exact file from its own context.
 
-### 3.1. Những tham số khác nhau
+### 3.1. Distinct Parameters
 
-| Đại lượng | Ví dụ | Nó quyết định điều gì? |
+| Quantity | Example | What does it determine? |
 | --- | ---: | --- |
-| File trong manifest | 800 | Số đơn vị dữ liệu đầu vào |
-| Partition thực tế | 800 | Nếu partitioner trả **một partition/file** |
-| `gridSize` | 32 | Gợi ý đưa cho partitioner; không tự bảo đảm 32 partition |
-| Worker thread local | 16 | Số task có thể chạy đồng thời trong executor |
-| Worker JVM remote | 4 | Số process có thể nhận task; còn phụ thuộc concurrency từng JVM |
-| Chunk size | 500 | Nhịp xử lý/commit trong **mỗi** worker step |
-| Open file handles | Tùy thực tế | Bị ảnh hưởng bởi reader/writer, worker concurrency và OS |
+| Files in manifest | 800 | Number of input data units |
+| Actual partitions | 800 | If the partitioner returns **one partition/file** |
+| `gridSize` | 32 | Hint passed to the partitioner; does not enforce 32 partitions |
+| Local worker threads | 16 | Number of tasks running concurrently in the executor |
+| Remote worker JVMs | 4 | Number of processes receiving tasks; also depends on per-JVM concurrency |
+| Chunk size | 500 | Processing/commit cadence within **each** worker step |
+| Open file handles | Varies | Affected by reader/writer, worker concurrency, and OS |
 
-Nếu có 800 file nhưng chỉ 16 worker, **không cần mở 800 file cùng lúc**. Mỗi worker xử lý hết một partition rồi mới nhận phần việc kế tiếp. Tuy nhiên tạo 800 `StepExecution` và context có chi phí metadata; có thể nhóm nhiều file nhỏ thành mỗi partition một danh sách ổn định khi cần giảm overhead.
+With 800 files and only 16 workers, **you do not need to open 800 files at once**. Each worker finishes one partition before pulling the next unit of work. However, creating 800 `StepExecution` rows and contexts incurs metadata overhead; when overhead needs trimming, group small files into a fixed list per partition.
 
-## 4. Manifest là hợp đồng cố định của JobInstance
+## 4. The Manifest as the Fixed Contract of a JobInstance
 
-Một nguồn sai rất phổ biến là `Partitioner` quét lại thư mục `/dropbox/*.csv` mỗi khi chạy hoặc restart. Nếu file mới xuất hiện, file cũ bị chuyển chỗ hoặc thứ tự listing thay đổi, cùng tên `partition3` có thể trỏ sang file khác, trong khi `JobRepository` vẫn giữ checkpoint cũ.
+A very common bug is having the `Partitioner` rescan `/dropbox/*.csv` on every run or restart. If new files arrive, old files move, or listing order changes, the same `partition3` name can point to a different file while `JobRepository` still holds the old checkpoint.
 
-**Nên tách hai giai đoạn**:
+**Separate two phases**:
 
-1. **Discovery/intake:** xác định các file thực sự đã sẵn sàng, kiểm tra độ toàn vẹn, lập **manifest bất biến** cho kỳ chạy.
-2. **Processing:** partitioner đọc **manifest của đúng `JobInstance`** để phát các partition ổn định; restart không chọn file mới tùy tiện.
+1. **Discovery/intake:** identify files that are truly ready, verify integrity, and build an **immutable manifest** for the run.
+2. **Processing:** the partitioner reads the **manifest of that exact `JobInstance`** to emit stable partitions; restarts never pick up arbitrary new files.
 
-Ví dụ một mục manifest:
+Example manifest entry:
 
 ```json
 {
@@ -125,62 +125,62 @@ Ví dụ một mục manifest:
 }
 ```
 
-Giá trị hash được rút gọn chỉ để minh họa; triển khai thực phải dùng checksum đầy đủ. `jobKey` ở đây là định danh nghiệp vụ gắn với identifying parameters và manifest, **không thay thế** ID `JobInstance` do Spring Batch tạo.
+The hash value is truncated for illustration only; real implementations must store the full checksum. Here `jobKey` is a business identifier tied to identifying parameters and the manifest—it **does not replace** the `JobInstance` ID generated by Spring Batch.
 
-### Một file có thể có nhiều định danh
+### One File Can Have Multiple Identifiers
 
-| Định danh | Mục đích | Điều cần tránh |
+| Identifier | Purpose | What to avoid |
 | --- | --- | --- |
-| `inputUri` | Chỉ nơi mở file | URI có thể được tái sử dụng cho nội dung mới |
-| `fileId` | Định danh logic file của kỳ chạy | Không được thay đổi sau restart |
-| `checksum/versionId` | Chứng minh phiên bản nội dung cụ thể | Không tự coi filename là content hash |
-| `partitionName` | Khóa partition trong `StepExecution` | Không phụ thuộc thứ tự quét thư mục |
-| `jobKey/manifestId` | Giữ tập input cố định | Không đưa file mới vào run đang lỗi cần restart |
+| `inputUri` | Specifies where to open the file | A URI might be reused for new contents |
+| `fileId` | Logical file identifier for the run | Must not change across restarts |
+| `checksum/versionId` | Proves a specific content version | Never treat filename as a content hash |
+| `partitionName` | Partition key in `StepExecution` | Must not depend on directory scan order |
+| `jobKey/manifestId` | Keeps the input set fixed | Never inject new files into a failed run awaiting restart |
 
-**Không dùng basename đơn lẻ làm định danh toàn cục:** hai vendor có thể gửi cùng tên `data.csv`. Khóa tốt hơn thường gồm source, kỳ dữ liệu, file ID và version/hash. Với object storage có version ID, có thể lưu version ID; nếu hệ thống không bật versioning, cần staging/snapshot bất biến và checksum.
+**Never use a bare basename as a global identifier:** two vendors can send files both named `data.csv`. A stronger key combines source, business period, file ID, and version/hash. On versioned object storage, store the version ID; if versioning is disabled, use immutable staging/snapshots and checksums.
 
-### Làm sao biết file đã READY?
+### How Do You Know a File Is READY?
 
-- Producer upload vào **đường dẫn staging** rồi tạo completion marker hoặc publish metadata khi upload hoàn tất.
-- Trên một filesystem hỗ trợ, producer có thể ghi file tạm rồi **rename trong cùng filesystem** trước khi đánh dấu READY.
-- Với object storage, dùng object version/ETag/checksum và trạng thái hoàn tất upload; **không giả định rename là atomic** (thường là copy + delete).
-- Kiểm tra size, checksum, format và quyền truy cập trước khi manager dispatch.
-- Không dựa duy nhất vào “file size không thay đổi trong 5 giây” để coi file đã hoàn tất: producer có thể tạm ngừng lâu hơn.
+- Producers upload to a **staging path** and then write a completion marker or publish metadata once the upload finishes.
+- On filesystems that support it, producers can write a temporary file and **rename within the same filesystem** before marking it READY.
+- On object storage, rely on object version/ETag/checksum and upload completion status; **never assume rename is atomic** (it is usually copy + delete).
+- Verify size, checksum, format, and permissions before the manager dispatches work.
+- Never rely solely on "file size unchanged for 5 seconds" to declare a file complete: a producer may pause longer than that.
 
-Manifest nên được lưu bền vững ngoài `ExecutionContext` lớn, ví dụ bảng input manifest. `ExecutionContext` chỉ nên chứa **manifestId, fileId, URI/version** và checkpoint cần thiết; không chứa hàng nghìn URL, toàn bộ file bytes hoặc object lớn.
+Manifests should be persisted outside large `ExecutionContext` blobs, such as in an input manifest table. `ExecutionContext` should hold only **manifestId, fileId, URI/version**, and necessary checkpoints—not thousands of URLs, raw file bytes, or large objects.
 
-## 5. Input file ownership không chỉ là lock file
+## 5. Input File Ownership Is Not Just File Locking
 
-File lock ở mức hệ điều hành có thể hữu ích trong một số tình huống cục bộ, nhưng không nên coi nó là cách duy nhất để phân quyền batch phân tán:
+OS-level file locks can help in certain local scenarios, but should not be treated as the sole ownership mechanism in distributed batch processing:
 
-- Lock cơ chế advisory/mandatory khác nhau theo OS và filesystem.
-- Network filesystem có thể có ngữ nghĩa lock/lease riêng; crash/network partition khiến trạng thái khó suy đoán.
-- Object storage không có `FileChannel.lock()` kiểu local filesystem.
-- Một process đã mất lock vẫn có thể giữ buffer hoặc tiếp tục side effect ở database khác.
-- Khóa file không gắn mặc định với `JobInstance`/`StepExecution` và restart metadata.
+- Advisory/mandatory locking behavior varies by OS and filesystem.
+- Network filesystems have their own lock/lease semantics; crashes or network partitions make lock state unpredictable.
+- Object storage has no local-filesystem-style `FileChannel.lock()`.
+- A process that lost its lock may still hold buffered data or continue side effects against another database.
+- File locks are not natively tied to `JobInstance`/`StepExecution` and restart metadata.
 
-**Khuyến nghị:**
+**Recommendations:**
 
-1. Dùng partition assignment và `JobRepository` để mô tả **công việc Batch**.
-2. Với một cluster có nguy cơ dispatch trùng, dùng **claim/lease có tính atomic** ở hệ thống điều phối.
-3. Khi cần chuyển ownership tự động mà worker cũ có thể còn chạy, sử dụng **fencing** hoặc cơ chế từ chối tác dụng phụ của owner cũ.
-4. Bảo đảm dữ liệu đích xử lý an toàn việc phát lại bằng business key/idempotency.
+1. Use partition assignments and `JobRepository` to model **Batch work**.
+2. In a cluster where duplicate dispatch is possible, use an **atomic claim/lease** in the coordination store.
+3. When ownership must transfer automatically while an old worker might still be alive, use **fencing** or a mechanism to reject side effects from the old owner.
+4. Ensure target data stores safely handle replays via business keys/idempotency.
 
-Nếu tất cả worker chỉ **đọc một file bất biến**, việc nhiều worker mở file đọc có thể an toàn về mặt filesystem, nhưng **không đồng nghĩa nghiệp vụ cho phép xử lý cùng các record nhiều lần**. “Read-only file” không loại bỏ trách nhiệm phân vùng dữ liệu và dedup output.
+If all workers only **read an immutable file**, multiple workers opening it for reading may be filesystem-safe, yet **does not mean business logic permits processing the same records multiple times**. "Read-only file" does not remove the responsibility for partitioning data and deduplicating outputs.
 
-## 6. Ví dụ Spring Batch 5.x: một file một StepExecution
+## 6. Spring Batch 5.x Example: One File per StepExecution
 
-Ví dụ giả định có ba file CSV đầu vào đã được xác nhận READY và lưu trong manifest của một `JobInstance`. Mỗi record gồm `orderId,amount`; worker đọc một file bằng `FlatFileItemReader` rồi ghi kết quả vào bảng PostgreSQL `imported_order(file_id, order_id, amount)`. Cặp `(file_id, order_id)` có ràng buộc unique/primary key.
+This example assumes three input CSV files are already verified READY and recorded in a `JobInstance` manifest. Each record contains `orderId,amount`; a worker reads one file with `FlatFileItemReader` and writes rows to a PostgreSQL table `imported_order(file_id, order_id, amount)`. The pair `(file_id, order_id)` has a unique/primary key constraint.
 
-**Điều kiện để chạy thực tế:**
+**Prerequisites to run in practice:**
 
-- Java 17+, Spring Batch 5.x, Spring Framework tương thích.
-- Đã cấu hình `JobRepository`, `PlatformTransactionManager` và `DataSource`.
-- File phải có URI trỏ tới **cùng nội dung** mà worker đang chạy có quyền truy cập. `file:/data/...` ở manager có thể **không tồn tại** trên JVM remote nếu không có shared mount hoặc copy/lookup tương ứng.
-- Với restart, ba file bên dưới được lấy từ **manifest đã chốt**, không quét lại thư mục; ví dụ hard-code chỉ để dễ học.
-- File là UTF-8, có một dòng header, mỗi dòng dữ liệu chỉ gồm hai cột CSV đơn giản, **không có multiline quoted field**.
+- Java 17+, Spring Batch 5.x, compatible Spring Framework.
+- Configured `JobRepository`, `PlatformTransactionManager`, and `DataSource`.
+- File URIs must resolve to **the exact same contents** accessible by the executing worker. `file:/data/...` on the manager may **not exist** on a remote JVM without a shared mount or equivalent copy/lookup.
+- For restarts, the three files below come from a **locked manifest**, not a directory rescan; hardcoding is for readability only.
+- Files are UTF-8, have one header line, and each data row has two simple CSV columns with **no multiline quoted fields**.
 
-### 6.1. Partitioner từ manifest bất biến
+### 6.1. Partitioner from an Immutable Manifest
 
 ```java
 import java.util.LinkedHashMap;
@@ -201,8 +201,8 @@ class FileOwnershipBatchConfig {
 
     @Bean
     Partitioner fileManifestPartitioner() {
-        // Production: nạp từ manifest của JobInstance trước khi partition.
-        // Cùng JobInstance phải luôn có cùng danh sách và partitionName.
+        // Production: load from the JobInstance manifest before partitioning.
+        // The same JobInstance must always have the same list and partitionName values.
         List<FileEntry> frozenManifest = List.of(
             new FileEntry("file_001", "vendorA-001-v1",
                           "file:/data/ready/vendorA-001.csv"),
@@ -228,11 +228,11 @@ class FileOwnershipBatchConfig {
 }
 ```
 
-Ở ví dụ này, `gridSize` được nhận như tham số nhưng **không dùng để quyết định số partition**. Nếu manifest có ba file, partitioner trả ba context. Đây là hành vi hợp lệ của `Partitioner.partition(int)`: `gridSize` là **gợi ý**, còn map trả về mới xác định các partition thật.
+In this example, `gridSize` is accepted as a parameter but **not used to decide the number of partitions**. Since the manifest has three files, the partitioner returns three contexts. This is valid `Partitioner.partition(int)` behavior: `gridSize` is a **hint**, while the returned map defines the actual partitions.
 
-Không nên gắn partition name với số thứ tự do `Files.list(...)` hoặc API object listing trả về ở mỗi lần chạy. Nếu manifest đã tồn tại thì dùng lại tên `file_001`, `file_002`... tương ứng đúng file như lần đầu. Đối với file name do bên ngoài cung cấp, cần chuẩn hóa/sinh partition key không có ký tự nguy hiểm và không collision.
+Never derive partition names from the positional index returned by `Files.list(...)` or an object-listing API on each run. If a manifest already exists, reuse `file_001`, `file_002`, etc. mapped to the exact same files as the first run. For externally supplied filenames, sanitize/derive partition keys without unsafe characters or collisions.
 
-### 6.2. Reader theo StepExecution, không chia sẻ cursor
+### 6.2. Reader Scoped to StepExecution, No Shared Cursor
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -266,18 +266,18 @@ FlatFileItemReader<OrderRow> ownedFileReader(
 }
 ```
 
-Trong ví dụ, record `OrderRow` được khai báo ở phần cấu hình trước; khi tách code thành nhiều file Java, dùng class/record công khai hoặc import DTO tương ứng.
+In this snippet, the `OrderRow` record was declared in the configuration class above; when splitting across multiple Java files, use a public class/record or import the corresponding DTO.
 
-**Vì sao cần `@StepScope`?**
+**Why is `@StepScope` needed?**
 
-- Mỗi worker `StepExecution` có instance reader và cursor riêng.
-- `inputUri`, `fileId` được *late-bind* từ context của chính partition.
-- Reader có `ItemStream` và `saveState(true)` để ghi nhận vị trí đọc phục vụ restart.
-- Không dùng một singleton `FlatFileItemReader` mutable cho nhiều thread/partition.
+- Each worker `StepExecution` gets its own reader instance and cursor.
+- `inputUri` and `fileId` are *late-bound* from that partition's own context.
+- The reader implements `ItemStream` with `saveState(true)` to persist read position for restarts.
+- Never share a mutable singleton `FlatFileItemReader` across multiple threads or partitions.
 
-**Cảnh báo restart:** `saveState(true)` lưu tiến độ do reader hỗ trợ, nhưng không tự lưu lại toàn bộ nội dung file. Nếu file đổi, bị thay thế, xóa hoặc encoding/parser khác giữa hai lần chạy, checkpoint theo dòng có thể không còn nghĩa.
+**Restart warning:** `saveState(true)` persists progress tracked by the reader, not the file contents themselves. If the file is modified, replaced, deleted, or parsed with a different encoding/parser between runs, line-based checkpoints become meaningless.
 
-### 6.3. Writer vào database theo khóa nghiệp vụ
+### 6.3. Database Writer Keyed by Business Key
 
 ```java
 import javax.sql.DataSource;
@@ -307,9 +307,9 @@ JdbcBatchItemWriter<OrderRow> importedOrderWriter(
 }
 ```
 
-Ví dụ SQL dùng PostgreSQL; bảng đích cần `PRIMARY KEY (file_id, order_id)` hoặc unique constraint tương ứng. Lệnh `ON CONFLICT` cho phép lặp lại việc ghi cùng khóa mà không tạo **hai hàng**, nhưng **không tự đúng nghiệp vụ** nếu file đầu vào có các version khác nhau hoặc dữ liệu bị thay đổi giữa hai attempts. Với dữ liệu tài chính, thường cần thêm `sourceVersion`/`businessDate` và đối soát thay vì luôn để “last writer wins”.
+The SQL example uses PostgreSQL; the target table requires `PRIMARY KEY (file_id, order_id)` or an equivalent unique constraint. `ON CONFLICT` allows repeating a write for the same key without creating **two rows**, yet it is **not automatically business-correct** if input files have different versions or data mutates between attempts. For financial data, you typically need `sourceVersion`/`businessDate` and reconciliation rather than blind "last writer wins."
 
-### 6.4. Worker Step và manager PartitionStep
+### 6.4. Worker Step and Manager PartitionStep
 
 ```java
 import org.springframework.batch.core.Job;
@@ -375,31 +375,31 @@ Job ownedFileImportJob(
 }
 ```
 
-Đây là ví dụ **local partitioning** trong Spring Batch 5.x. Ba file tạo ba partition dù `gridSize=8`, và executor tối đa bốn thread nên không có nghĩa sẽ có tám worker đang chạy. Khi đưa sang remote partitioning, phải cấu hình remote handler, request/reply channel và triển khai worker step ở JVM khác.
+This is a **local partitioning** example in Spring Batch 5.x. Three files create three partitions even with `gridSize=8`, and the executor caps concurrency at four threads, so eight workers will not run simultaneously. Moving to remote partitioning requires configuring a remote handler, request/reply channels, and deploying the worker step on separate JVMs.
 
-**Quan trọng:** Đoạn code chỉ thực hiện **phân công file và nhập dữ liệu**. Nó chưa triển khai distributed claim/lease, manifest persistence, staged output, checksum, monitoring, transport hoặc quản trị files đã hoàn tất. Trong một JVM và chỉ một manager đang chạy hợp lệ, `PartitionStep` đã giúp chia `StepExecution` riêng; khi có duplicate delivery hoặc nhiều coordinator, cần phần ownership mở rộng ở mục tiếp theo.
+**Important:** This code only handles **file assignment and ingestion**. It does not yet implement distributed claim/lease, manifest persistence, staged output, checksums, monitoring, transport, or post-completion file lifecycle management. Within a single JVM and a single active manager, `PartitionStep` separates `StepExecution` instances; when duplicate delivery or multiple coordinators are possible, you need the extended ownership mechanisms in the next section.
 
-## 7. Distributed claim: không để hai worker nhận cùng một file
+## 7. Distributed Claim: Preventing Two Workers from Taking the Same File
 
-Trong local partitioning, manager và `TaskExecutorPartitionHandler` điều phối các partition trong một JVM. Với remote partitioning qua broker, một request có thể bị gửi lại khi worker crash, mất ACK hoặc manager timeout. **Không nên chỉ tin rằng một request message luôn đến đúng một consumer đúng một lần**.
+In local partitioning, the manager and `TaskExecutorPartitionHandler` coordinate partitions inside a single JVM. With remote partitioning over a broker, a request may be redelivered when a worker crashes, an ACK is lost, or the manager times out. **Never assume a request message always reaches exactly one consumer exactly once**.
 
-Một phương án là lưu **file work registry** bên ngoài schema Batch, có trạng thái và owner:
+One approach is storing a **file work registry** outside the Batch schema, tracking state and owner:
 
-| Cột | Vai trò |
+| Column | Role |
 | --- | --- |
-| `job_key` | Định danh nghiệp vụ cố định của run/manifest |
-| `file_id` | File/version logic trong manifest |
-| `input_uri` / `content_hash` | Đối chiếu nguồn bất biến |
-| `state` | `READY`, `CLAIMED`, `PROCESSED`, `PUBLISHED` hoặc `QUARANTINED` |
-| `owner_id` | Worker/process đang giữ claim |
-| `generation` | Số thế hệ ownership tăng dần |
-| `lease_expires_at` | Thời hạn lease theo đồng hồ của store |
-| `updated_at` | Phục vụ chẩn đoán và cảnh báo |
+| `job_key` | Fixed business identifier of the run/manifest |
+| `file_id` | Logical file/version in the manifest |
+| `input_uri` / `content_hash` | Verifies the immutable source |
+| `state` | `READY`, `CLAIMED`, `PROCESSED`, `PUBLISHED`, or `QUARANTINED` |
+| `owner_id` | Worker/process currently holding the claim |
+| `generation` | Monotonically increasing ownership generation number |
+| `lease_expires_at` | Lease expiration timestamp according to the store's clock |
+| `updated_at` | Used for diagnostics and alerting |
 
-### 7.1. Ví dụ PostgreSQL claim store
+### 7.1. PostgreSQL Claim Store Example
 
 ```sql
--- Bảng của ứng dụng, KHÔNG phải bảng BATCH_* chuẩn.
+-- Application table, NOT a standard BATCH_* table.
 CREATE TABLE batch_file_work (
     job_key           TEXT NOT NULL,
     file_id           TEXT NOT NULL,
@@ -419,9 +419,9 @@ CREATE INDEX batch_file_work_claimable_idx
     ON batch_file_work(state, lease_expires_at);
 ```
 
-Khi lập manifest, ứng dụng chèn đúng một row/file/version cho `job_key`; không cấp hai file khác nội dung nhưng cùng `file_id` trong một run.
+When building the manifest, the application inserts exactly one row per file/version for `job_key`; never register two files with different contents under the same `file_id` within a run.
 
-Một **claim nguyên tử** bằng PostgreSQL:
+An **atomic claim** in PostgreSQL:
 
 ```sql
 UPDATE batch_file_work
@@ -440,17 +440,17 @@ WHERE job_key = :jobKey
 RETURNING generation, input_uri, content_hash;
 ```
 
-Ý nghĩa:
+How it works:
 
-1. Chỉ **một** transaction có thể thành công theo điều kiện cập nhật khi tranh chấp cùng row tại một thời điểm.
-2. Worker chỉ bắt đầu xử lý khi nhận được một row trả về và lưu `generation`.
-3. Nếu không có row, phần việc đang được giữ bởi owner khác, đã hoàn thành hoặc không còn claimable: không xử lý tự phát.
-4. Worker xác minh URI/version/hash của input khớp manifest trước khi đọc.
-5. Lease hết hạn **không giết** worker cũ; nó chỉ cho phép coordinator **xem xét** chuyển quyền theo chính sách.
+1. Only **one** transaction can succeed under the update predicate when contending for the same row at a time.
+2. A worker starts processing only if a row is returned, and records `generation`.
+3. If no row is returned, the work unit is held by another owner, already finished, or no longer claimable: do not process it speculatively.
+4. The worker verifies that the input URI/version/hash matches the manifest before reading.
+5. An expired lease **does not kill** the old worker; it merely allows the coordinator to **consider** transferring ownership according to policy.
 
-**Đây là minh họa cho PostgreSQL**, chưa phải một giao thức failover production hoàn chỉnh. Cần chiến lược phát hiện process còn sống, kiểm soát claim giữa nhiều coordinator, transaction, retry và fencing tại tài nguyên đích.
+**This illustrates PostgreSQL mechanics**, not a complete production failover protocol. You still need liveness checks, multi-coordinator claim control, transaction handling, retries, and fencing at the target resource.
 
-### 7.2. Gia hạn lease và từ chối heartbeat của owner cũ
+### 7.2. Lease Renewal and Rejecting Stale Owner Heartbeats
 
 ```sql
 UPDATE batch_file_work
@@ -464,9 +464,9 @@ WHERE job_key = :jobKey
   AND lease_expires_at >= CURRENT_TIMESTAMP;
 ```
 
-Nếu `rowsAffected=0`, worker **không được coi mình vẫn sở hữu file**. Hệ thống phải chuyển sang đường mất ownership có kiểm soát, ngăn side effect mới và phát cảnh báo.
+If `rowsAffected=0`, the worker **must no longer consider itself the file owner**. The system must transition to a controlled ownership-loss path, block further side effects, and emit an alert.
 
-### 7.3. Fencing: lease hết hạn vẫn có zombie worker
+### 7.3. Fencing: An Expired Lease Can Still Leave a Zombie Worker
 
 ```mermaid
 sequenceDiagram
@@ -475,29 +475,29 @@ sequenceDiagram
     participant L as Claim store
     participant B as Worker B, gen=5
     participant D as Business DB / output
-    M->>A: Giao file F
+    M->>A: Assign file F
     A->>L: Claim F, generation=4
-    Note over A,L: Network tới claim store mất kết nối
-    M->>L: Lease gen=4 đã quá hạn
-    M->>B: Giao lại F
+    Note over A,L: Network connection to claim store lost
+    M->>L: Lease gen=4 expired
+    M->>B: Reassign F
     B->>L: Claim F, generation=5
-    A->>D: Cố ghi từ owner cũ
-    D-->>A: Phải từ chối nếu áp dụng fencing
-    B->>D: Ghi với generation=5
+    A->>D: Attempt write from old owner
+    D-->>A: Must reject when fencing is applied
+    B->>D: Write with generation=5
 ```
 
-**Cảnh báo:** `generation` trong claim store **chỉ là một token**, chưa tự chặn worker A ghi vào DB hoặc file. Để fencing thực sự:
+**Warning:** `generation` in the claim store is **only a token**; by itself it does not stop worker A from writing to the DB or a file. For real fencing:
 
-- Mỗi đường ghi quan trọng phải **kiểm tra generation hiện hành** tại nơi ghi hoặc qua một tài nguyên có atomic guard tương đương.
-- Nếu business DB và claim store là cùng DB, có thể thiết kế transaction serialize ownership row với business write; phải kiểm tra concurrency/lock trong bản triển khai.
-- Nếu ghi object storage hoặc API không hỗ trợ fencing, dùng idempotency, conditional write/version checks hoặc quy trình xác nhận owner cũ đã dừng trước failover.
-- Response/notification từ attempt cũ không được phép thay thế kết quả của generation mới.
+- Every critical write path must **verify the active generation** at the destination or via an equivalent atomic guard.
+- If the business DB and claim store share the same DB, transactions can serialize the ownership row with business writes; benchmark concurrency and locking in your implementation.
+- When writing to object storage or APIs without fencing support, use idempotency, conditional writes/version checks, or confirm the old owner has stopped before failing over.
+- Responses/notifications from an older attempt must never overwrite results from a newer generation.
 
-**Không dựa vào UUID attempt token đơn lẻ** để xác định owner mới hơn owner cũ: UUID phân biệt attempt nhưng không cho biết thứ tự generation.
+**Never rely solely on a UUID attempt token** to decide which owner is newer: UUIDs distinguish attempts but carry no generation ordering.
 
-### 7.4. Đánh dấu file đã xử lý
+### 7.4. Marking a File Processed
 
-Sau khi worker xử lý xong, một bước cập nhật có điều kiện có thể chuyển `CLAIMED` sang `PROCESSED`:
+Once the worker finishes, a conditional update transitions `CLAIMED` to `PROCESSED`:
 
 ```sql
 UPDATE batch_file_work
@@ -511,13 +511,13 @@ WHERE job_key = :jobKey
   AND state = 'CLAIMED';
 ```
 
-Chỉ khi row count đúng kỳ vọng, dữ liệu nghiệp vụ và checkpoint phù hợp mới coi file đã xử lý thành công. Nếu business writer commit ở DB khác với claim update, hai trạng thái **có thể lệch khi crash**; cần reconcile và idempotency. `PROCESSED` cũng chưa nhất thiết nghĩa dữ liệu đã được **publish** cho người dùng cuối.
+Mark a file processed only when expected row counts, business data, and checkpoints align. If the business writer commits to a different DB than the claim update, the two states **can diverge on crash**; reconciliation and idempotency are required. `PROCESSED` also does not automatically mean the data has been **published** to end consumers.
 
-## 8. Output ownership: không cho nhiều worker ghi chung một file
+## 8. Output Ownership: Never Let Multiple Workers Write to the Same File
 
-`FlatFileItemWriter` hỗ trợ state/restart nhưng **không thread-safe khi nhiều thread cùng dùng một writer**. Ngay cả khi mỗi worker có instance riêng, nếu hai instance cùng trỏ vào **một đường dẫn file**, vẫn có nguy cơ truncate, append chen lẫn, header/footer sai và nội dung hỏng.
+`FlatFileItemWriter` supports state/restart, yet is **not thread-safe when shared across threads**. Even if each worker has its own instance, two instances pointing to **the same file path** risk truncation, interleaved writes, broken headers/footers, and file corruption.
 
-Thiết kế khuyến nghị:
+Recommended layout:
 
 ```text
 JobInstance: 2026-11-26/orders-import
@@ -532,18 +532,18 @@ Worker partition2:
     staging/orders-import/partition2/attempt-1.csv.tmp
 
 Manager / finalizer:
-    kiểm tra mọi partition COMPLETED
-    kiểm tra checksum và business count
-    publish manifest hoặc kết quả tổng
+    verify all partitions COMPLETED
+    verify checksums and business counts
+    publish manifest or combined result
 ```
 
-**Tách ba khái niệm**:
+**Separate three concepts**:
 
-- `partitionName` xác định phần việc logic.
-- `attempt/generation` xác định lần worker ghi file tạm.
-- `finalOutputKey` xác định kết quả được công bố, không nên trỏ tới file đang được writer mở.
+- `partitionName` identifies the logical unit of work.
+- `attempt/generation` identifies a specific worker attempt writing a temporary file.
+- `finalOutputKey` identifies the published result and must never point to a file currently open by a writer.
 
-### 8.1. Tạo tên output theo context
+### 8.1. Generating Context-Scoped Output Names
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -570,23 +570,23 @@ FlatFileItemWriter<OrderRow> partitionOutputWriter(
 }
 ```
 
-Đây là **lựa chọn thay thế cho JDBC writer** ở mục 6 khi nghiệp vụ cần xuất file, không nên đồng thời dùng cả hai writer mà không có kế hoạch transaction/side-effect rõ ràng.
+This is an **alternative to the JDBC writer** in section 6 when the job needs to produce files; do not combine both writers simultaneously without a clear transaction/side-effect plan.
 
-`outputPath` phải do **manifest/partition assignment đáng tin cậy** sinh ra; không nối trực tiếp path do input file khai báo nếu có nguy cơ path traversal (`../`), symlink, ghi đè tài liệu ngoài staging hoặc collision giữa hai partition.
+`outputPath` must be generated by a **trusted manifest/partition assignment**; never concatenate paths supplied directly in input data if there is any risk of path traversal (`../`), symlinks, overwriting files outside staging, or collisions across partitions.
 
-**Cảnh báo restart file writer:** `saveState(true)` và khả năng restart của `FlatFileItemWriter` chỉ hoạt động đúng khi resource, writer name, checkpoint và cách quản lý file tương thích. Không tùy tiện bật `append(true)` hoặc `shouldDeleteIfExists(true)` để “sửa” lỗi mà chưa thử crash ở giữa chunk. File tạm của attempt mới và file cần resume của attempt cũ là **hai chiến lược khác nhau**; nếu chọn tên có generation mới thì phải quyết định dựng lại toàn file hay sao chép/phục hồi theo checkpoint một cách nhất quán.
+**File writer restart warning:** `saveState(true)` and `FlatFileItemWriter` restartability work properly only when the resource, writer name, checkpoint, and file lifecycle match. Do not blindly enable `append(true)` or `shouldDeleteIfExists(true)` to "fix" errors without testing mid-chunk crashes. Writing a fresh temp file per new attempt versus resuming an old attempt's file are **two different strategies**; if you include a new generation in the filename, decide consistently whether to rebuild the whole file or copy and resume from the checkpoint.
 
-### 8.2. Công bố file: atomic rename có điều kiện
+### 8.2. Publishing Files: Conditional Atomic Rename
 
-Trên một filesystem nhất định, rename/move **trong cùng filesystem** có thể cung cấp thao tác chuyển tên gần như atomic hoặc hỗ trợ `ATOMIC_MOVE`. Nhưng:
+On certain filesystems, renaming/moving **within the same filesystem** can provide near-atomic semantics or support `ATOMIC_MOVE`. However:
 
-- Không giả định filesystem/network share nào cũng hỗ trợ `ATOMIC_MOVE`.
-- Atomic rename chỉ bảo vệ **tên file**, không tự chứng minh dữ liệu đã được flush/fsync và bền vững sau mất điện.
-- Nếu cần durability cao, cân nhắc fsync file và thư mục theo khả năng OS/filesystem, rồi xác minh.
-- Move giữa hai filesystem có thể là copy rồi delete, không atomic.
-- Reader không nên nhìn thấy file `final` cho đến khi worker đã đóng file, xác minh checksum và manager đồng ý publish.
+- Never assume every filesystem or network share supports `ATOMIC_MOVE`.
+- An atomic rename protects only the **filename**; by itself it does not prove data was flushed/fsynced and durable across power loss.
+- When high durability is required, consider fsyncing the file and directory according to OS/filesystem capabilities, then verify.
+- Moving across two different filesystems may execute as copy-then-delete, which is not atomic.
+- Readers must not see the `final` file until the worker has closed it, verified the checksum, and the manager approves publishing.
 
-Ví dụ Java minh họa kiểm tra hỗ trợ atomic move:
+Java example checking atomic move support:
 
 ```java
 import java.nio.file.Files;
@@ -595,7 +595,7 @@ import java.nio.file.StandardCopyOption;
 
 void publishSameFilesystem(Path staged, Path finalPath)
         throws java.io.IOException {
-    // Chỉ gọi sau khi file staged đã đóng, verify và được phép publish.
+    // Only call after staged file is closed, verified, and approved for publishing.
     Files.move(
         staged,
         finalPath,
@@ -604,26 +604,26 @@ void publishSameFilesystem(Path staged, Path finalPath)
 }
 ```
 
-Nếu filesystem không hỗ trợ, lệnh có thể ném `AtomicMoveNotSupportedException`. Không nên fallback âm thầm sang copy/move không atomic nếu consumer yêu cầu “file xuất hiện là đã đầy đủ”. Thiết kế publish bằng manifest/ready marker hoặc chuyển dữ liệu tới nơi có thể đảm bảo contract cần thiết.
+If the filesystem does not support it, `Files.move` throws `AtomicMoveNotSupportedException`. Never silently fall back to non-atomic copy/move if consumers assume "file presence means complete data." Instead, publish via a manifest/ready marker or move outputs to storage that honors the required contract.
 
-### 8.3. Object storage: staging + manifest/pointer thay vì giả định rename
+### 8.3. Object Storage: Staging + Manifest/Pointer Instead of Assuming Rename
 
-Đối với S3-compatible hoặc object store:
+For S3-compatible or object storage:
 
-1. Worker upload tới **key staging riêng**, tốt nhất immutable theo attempt.
-2. Xác minh complete upload, size, checksum/version ID theo khả năng provider.
-3. Manager chỉ chọn các **successful attempt** có trạng thái chính xác.
-4. Publish **manifest phiên bản** hoặc cập nhật pointer/index theo conditional write nếu provider hỗ trợ.
-5. Consumer chỉ đọc tập key được liệt kê trong manifest đã publish.
-6. Dọn staging cũ theo retention sau khi hết cửa sổ restart/audit.
+1. Workers upload to an **isolated staging key**, ideally immutable per attempt.
+2. Verify upload completion, size, and checksum/version ID per provider capabilities.
+3. The manager selects only **successful attempts** in the proper state.
+4. Publish a **versioned manifest** or update a pointer/index using conditional writes if the provider supports them.
+5. Consumers read only the keys listed in the published manifest.
+6. Clean up old staging objects per retention rules after the restart/audit window closes.
 
-Không nên định nghĩa “rename object” như một thao tác file POSIX atomic. Với nhiều object output, **publish manifest** thường rõ ràng và dễ kiểm toán hơn việc coi hàng loạt upload là một transaction.
+Never treat "rename object" as a POSIX atomic file operation. With multiple output objects, **publishing a manifest** is clearer and easier to audit than treating a batch of uploads as a single transaction.
 
-## 9. Restart: file owner cũ đã làm gì trước khi crash?
+## 9. Restart: What Did the Previous File Owner Do Before Crashing?
 
-### 9.1. Crash trong quá trình đọc file
+### 9.1. Crash Mid-File Read
 
-Giả sử worker đọc file A chứa 10.000 record, chunk size 500; mười chunk đầu đã commit, chunk thứ 11 đang ghi:
+Suppose a worker reads file A with 10,000 records at chunk size 500; the first 10 chunks have committed, and chunk 11 is writing:
 
 ```mermaid
 sequenceDiagram
@@ -634,199 +634,199 @@ sequenceDiagram
     W->>R: read() file A (records 1..500)
     W->>DB: write chunk 1
     W->>JR: ItemStream checkpoint / StepExecution
-    W->>DB: commit theo transaction
-    Note over W: Đã xử lý nhiều chunk
+    W->>DB: commit transaction
+    Note over W: Multiple chunks processed
     W->>R: read() chunk 11
-    W->>DB: write records chưa commit
-    Note over W: Process crash
-    W-xJR: không ghi trạng thái cuối
-    Note over JR,DB: Restart từ checkpoint đã lưu hợp lệ
+    W->>DB: write uncommitted records
+    Note over W: Process crashes
+    W-xJR: fails to write final status
+    Note over JR,DB: Restart from last valid saved checkpoint
 ```
 
-Nếu metadata và business write thuộc **cùng transaction phù hợp**, giao dịch chưa commit thường rollback cùng checkpoint của chunk. Khi restart, reader quay lại trạng thái gần nhất đã lưu, và chunk chưa commit được thực hiện lại.
+If metadata and business writes share **a single appropriate transaction**, the uncommitted transaction normally rolls back along with the chunk's checkpoint. On restart, the reader resumes from the last saved state and replays the uncommitted chunk.
 
-Nếu metadata và business database dùng **hai transaction manager độc lập**, có cửa sổ lỗi: dữ liệu đã commit nhưng checkpoint chưa lưu. Khi replay, writer cần idempotent. Với file output hoặc HTTP POST, side effect thường không tham gia một JDBC transaction chung nên yêu cầu chống trùng càng quan trọng.
+If metadata and the business database use **two independent transaction managers**, a failure window exists: data may commit while the checkpoint is not saved. On replay, the writer must be idempotent. With file output or HTTP POSTs, side effects usually do not participate in a shared JDBC transaction, making deduplication even more critical.
 
-### 9.2. Ma trận crash quanh file ownership
+### 9.2. Crash Matrix Around File Ownership
 
-| Thời điểm lỗi | Điều chưa rõ | Hành động an toàn |
+| Failure point | What is uncertain? | Safe action |
 | --- | --- | --- |
-| File chưa READY nhưng đã được quét | Producer có còn ghi file? | Không dispatch; yêu cầu marker/manifest đáng tin |
-| Worker đã claim nhưng chưa mở file | Request có thật sự được nhận? | Kiểm tra owner, lease, process, broker |
-| Worker đọc nửa file rồi crash | Checkpoint và output đã commit đến đâu? | Khôi phục từ context, kiểm tra file/version |
-| Worker commit DB rồi crash trước reply | Manager đã thấy thành công chưa? | Đối chiếu DB và repository, không gửi lại mù |
-| Worker mất heartbeat nhưng còn sống | Owner cũ có thể tiếp tục ghi? | Fencing hoặc xác minh đã dừng trước failover |
-| Worker ghi file tạm rồi crash trước đóng | File tạm có thể thiếu footer/flush | Không publish, kiểm tra và resume/rebuild |
-| Worker `COMPLETED` nhưng publish thất bại | Staging còn nguyên? | Retry **publish idempotent**, không xử lý lại input tùy tiện |
-| Manager crash khi worker remote còn chạy | Worker cũ có thể đã tiếp tục commit | Xác minh ownership/StepExecution trước dispatch mới |
-| File bị ghi đè cùng URI giữa restart | Checkpoint đang ứng với nội dung cũ | Từ chối resume, dùng immutable version/snapshot |
+| File scanned before READY | Is the producer still writing? | Do not dispatch; require reliable markers/manifests |
+| Worker claimed but never opened file | Was the request actually received? | Check owner, lease, process, and broker |
+| Worker read half the file then crashed | Where did checkpoints and committed output stop? | Recover from context; verify file/version |
+| Worker committed DB then crashed before reply | Did the manager observe success? | Reconcile DB and repository; do not blindly resend |
+| Worker lost heartbeat while still alive | Might the old owner keep writing? | Apply fencing or verify termination before failover |
+| Worker wrote temp file then crashed before closing | Temp file may lack footer/flush | Do not publish; inspect and resume or rebuild |
+| Worker `COMPLETED` but publish failed | Is staging intact? | Retry **idempotent publish**; do not reprocess input needlessly |
+| Manager crashed while remote workers kept running | Old workers may have continued committing | Verify ownership/`StepExecution` before new dispatch |
+| File overwritten at same URI between restarts | Checkpoint corresponds to old contents | Refuse resume; use immutable versions/snapshots |
 
-**Không sửa `BATCH_STEP_EXECUTION.STATUS` hoặc `VERSION` bằng SQL tùy ý để mở khóa restart**. Trước khi dùng đường recovery quản trị phù hợp phiên bản, phải xác minh tiến trình cũ không còn tác dụng phụ và metadata/dữ liệu đích đã được đối soát.
+**Never arbitrarily edit `BATCH_STEP_EXECUTION.STATUS` or `VERSION` via raw SQL to force a restart**. Before applying version-appropriate administrative recovery, verify the old process can no longer cause side effects and reconcile metadata with target data.
 
-### 9.3. Tên partition và file version phải ổn định
+### 9.3. Partition Names and File Versions Must Remain Stable
 
-`JobInstance` được định danh bởi tên job và identifying `JobParameters`. Khi restart cùng `JobInstance`:
+A `JobInstance` is identified by job name and identifying `JobParameters`. When restarting the same `JobInstance`:
 
-- Dùng **cùng manifestId/version** và partition names.
-- Mỗi partition được khôi phục với **cùng fileId, URI/version và format**.
-- Các partition đã `COMPLETED` thường được bỏ qua theo cơ chế mặc định; phần thất bại/không hoàn tất được xem xét chạy lại.
-- Không đổi `gridSize`/thuật toán group khiến `partition3` trỏ sang file mới khi checkpoint cũ còn tồn tại.
-- Khi worker cũ còn `STARTED` sau crash, cần recovery metadata có kiểm soát trước khi restart hợp lệ.
+- Use the **exact same `manifestId`/version** and partition names.
+- Restore each partition with the **same `fileId`, URI/version, and format**.
+- Partitions already `COMPLETED` are skipped by default; failed/incomplete ones are reconsidered for re-execution.
+- Never change `gridSize` or grouping logic so that `partition3` points to a new file while an old checkpoint exists.
+- When an old worker remains `STARTED` after a crash, perform controlled metadata recovery before issuing a valid restart.
 
-**Process restart khác Batch restart.** Container được khởi động lại chỉ tạo một JVM mới; nó không tự chọn đúng `JobInstance` và khôi phục từng `StepExecution`.
+**Process restart is not Batch restart.** Restarting a container only starts a new JVM; it does not automatically select the right `JobInstance` and resume each `StepExecution`.
 
-## 10. Một file quá lớn: chia theo range có nghĩa là chia ownership
+## 10. One Oversized File: Range Splitting Means Ownership Splitting
 
-“Một file một partition” sẽ tạo *straggler* nếu một file 200 GB trong khi các file khác chỉ 100 MB. Có thể chia một file thành nhiều vùng dữ liệu, nhưng phải xác định **ranh giới bản ghi**.
+"One file per partition" creates *stragglers* if one file is 200 GB while others are 100 MB. You can split a single file into multiple data regions, provided you determine **record boundaries**.
 
-### 10.1. Đơn vị sở hữu lúc này là range, không phải cả file
+### 10.1. The Unit of Ownership Is Now a Range, Not the Whole File
 
 ```text
 File: events-2026-11-26.log (immutable)
 
-partition0 -> bytes [0, 128 MiB)          -> record boundaries được điều chỉnh
-partition1 -> bytes [128 MiB, 256 MiB)    -> record boundaries được điều chỉnh
-partition2 -> bytes [256 MiB, 384 MiB)    -> record boundaries được điều chỉnh
-partition3 -> bytes [384 MiB, end)        -> record boundaries được điều chỉnh
+partition0 -> bytes [0, 128 MiB)          -> adjusted record boundaries
+partition1 -> bytes [128 MiB, 256 MiB)    -> adjusted record boundaries
+partition2 -> bytes [256 MiB, 384 MiB)    -> adjusted record boundaries
+partition3 -> bytes [384 MiB, end)        -> adjusted record boundaries
 ```
 
-Nếu `partition1` bắt đầu ở byte 128 MiB giữa một dòng CSV, việc parse trực tiếp từ byte đó có thể tạo một record lỗi hoặc bỏ sót. Phải:
+If `partition1` starts at byte 128 MiB in the middle of a CSV line, parsing directly from that offset produces a corrupted or dropped record. You must:
 
-- Seek tới mốc byte rồi **tìm điểm bắt đầu record hợp lệ tiếp theo**.
-- Định nghĩa quy tắc **nửa mở** `[start,end)` để tránh hai partition xử lý cùng record.
-- Chỉ cho partition trước xử lý record bắt đầu trong vùng của nó theo quy tắc thống nhất.
-- Xử lý BOM, CRLF, UTF-8 multibyte characters, line ending và header.
-- Kiểm soát trường CSV có **newline bên trong dấu ngoặc kép**: tìm ký tự `\\n` không đủ để xác định record boundary.
-- Với `gzip` thông thường hoặc format nén không hỗ trợ seek/split, chia byte tùy ý thường không khả thi; cân nhắc chia thành file nhỏ từ upstream, giải nén/staging hoặc format splittable.
+- Seek to the byte offset and **find the start of the next valid record**.
+- Define a **half-open** rule `[start,end)` so two partitions never process the same record.
+- Let only the preceding partition process a record that begins inside its region under a consistent rule.
+- Handle BOMs, CRLF, multi-byte UTF-8 characters, line endings, and headers.
+- Guard against CSV fields with **newlines inside quotes**: searching for `\\n` alone is insufficient to locate record boundaries.
+- For standard `gzip` or non-seekable/non-splittable compression formats, arbitrary byte splitting is generally infeasible; consider upstream splitting, staged decompression, or a splittable format.
 
-**`FlatFileItemReader` mặc định không tự cung cấp thuật toán chia byte-range an toàn cho arbitrary CSV**. Nếu cần range-based reader, hãy xây dựng/test một reader có thể seek + parse đúng định dạng, hỗ trợ `ItemStream` và lưu checkpoint theo record boundary.
+**Default `FlatFileItemReader` does not provide a safe byte-range splitting algorithm for arbitrary CSVs**. If you need a range-based reader, build and test a reader that seeks and parses the format accurately, implements `ItemStream`, and checkpoints on record boundaries.
 
-### 10.2. Khi nào không nên chia trong file?
+### 10.2. When Should You Not Split Inside a File?
 
-- CSV có quoted multiline fields khó nhận diện boundary khi không parse toàn bộ.
-- File đang được producer append, không có snapshot/version bất biến.
-- File nén không hỗ trợ chia độc lập.
-- Mỗi record phụ thuộc vào state của record trước đó hoặc thứ tự toàn cục.
-- Dữ liệu có footer/trailer tổng hợp cần validate toàn file.
+- CSVs with quoted multiline fields where boundaries cannot be detected without full parsing.
+- Files still being appended to by a producer without an immutable snapshot/version.
+- Compressed files that do not support independent splitting.
+- Records whose processing depends on prior records' state or global ordering.
+- Data with summary footers/trailers requiring whole-file validation.
 
-Trong những trường hợp đó, giải pháp đơn giản và đáng tin hơn thường là **split upstream thành nhiều file có manifest** hoặc dùng staging/schema trung gian, thay vì ép random-access concurrency.
+In those cases, a simpler and more reliable solution is usually **splitting upstream into multiple manifested files** or using an intermediate staging/schema rather than forcing random-access concurrency.
 
-## 11. MultiResourceItemReader, MultiResourcePartitioner và file ownership
+## 11. MultiResourceItemReader, MultiResourcePartitioner, and File Ownership
 
-Spring Batch có nhiều lựa chọn đọc nhiều file:
+Spring Batch offers several options for reading multiple files:
 
-| Lựa chọn | Cách hoạt động | Điểm cần lưu ý |
+| Option | How it works | Key consideration |
 | --- | --- | --- |
-| `MultiResourceItemReader` | Một step đọc nhiều resource theo thứ tự | Không tự tạo một worker `StepExecution` cho mỗi file |
-| `MultiResourcePartitioner` | Tạo partition context từ nhiều resource | Phải giữ resource list và naming ổn định cho restart |
-| Custom `Partitioner` từ manifest | Quyết định file/group/range cụ thể, context rõ | Tự chịu trách nhiệm snapshot, naming và validation |
-| Remote chunking | Manager đọc file và gửi chunk item sang worker | Reader/file ownership tập trung ở manager, worker không sở hữu file nguồn |
-| Remote partitioning | Giao `StepExecution` với file URI/manifest cho worker | Worker phải truy cập được file phiên bản đúng, có duplicate/timeout policy |
+| `MultiResourceItemReader` | One step reads multiple resources sequentially | Does not create a separate worker `StepExecution` per file |
+| `MultiResourcePartitioner` | Creates partition contexts from multiple resources | Must keep resource list and naming stable for restarts |
+| Custom `Partitioner` from manifest | Assigns specific files/groups/ranges with explicit contexts | Application owns snapshots, naming, and validation |
+| Remote chunking | Manager reads files and ships item chunks to workers | Reader/file ownership stays on the manager; workers do not own source files |
+| Remote partitioning | Dispatches `StepExecution` with file URI/manifest to workers | Workers must access the exact file version; requires duplicate/timeout policies |
 
-Nếu có 20.000 file rất nhỏ, **một file một StepExecution** có thể làm JobRepository có quá nhiều metadata so với lượng công việc hữu ích. Có thể nhóm, ví dụ 50–200 file/partition, nhưng mỗi nhóm phải được snapshot **cố định**, có thứ tự và checkpoint đủ để biết **đang ở file nào và dòng nào**. Nếu chỉ lưu tên file cuối mà không lưu offset, một crash có thể khiến xử lý lặp nhiều dữ liệu.
+With 20,000 tiny files, **one file per `StepExecution`** can flood `JobRepository` with metadata relative to useful work. You can group them—say 50–200 files per partition—provided each group is **frozen** in a snapshot, ordered deterministically, and checkpointed well enough to track **which file and line** it is on. Recording only the last filename without an offset can cause heavy duplicate processing on crash.
 
-Không chuyển sang remote chunking chỉ để “worker sở hữu từng file”: trong remote chunking chuẩn, **manager mới là nơi đọc file**, worker thường sở hữu chunk message và business processing, không sở hữu input file.
+Do not switch to remote chunking just to "give workers ownership of individual files": in standard remote chunking, **the manager reads the files**, while workers own chunk messages and business processing rather than the input files.
 
-## 12. Storage và đường dẫn không đồng nghĩa với owner
+## 12. Storage and Path Do Not Equal Ownership
 
-### 12.1. Local filesystem
+### 12.1. Local Filesystem
 
-Ưu điểm: đọc tuần tự nhanh, seek/rename có thể hiệu quả, ít phụ thuộc mạng. Hạn chế: đường dẫn file trên manager **không nhất thiết tồn tại** trên worker JVM khác.
+Pros: fast sequential reads, efficient seek/rename, minimal network dependency. Cons: a file path on the manager **does not necessarily exist** on another worker JVM.
 
-Nếu worker remote nhận `file:/data/input/001.csv`, phải bảo đảm:
+If a remote worker receives `file:/data/input/001.csv`, ensure either:
 
-- Cùng file được mount ở đúng đường dẫn trên worker, **hoặc**
-- Có cơ chế chuyển file sang local staging của worker và xác minh checksum, **hoặc**
-- Dùng URI chung qua một service/object store phù hợp.
+- The same file is mounted at the exact same path on the worker, **or**
+- A mechanism transfers the file to worker-local staging and verifies its checksum, **or**
+- A shared URI via an appropriate service/object store is used.
 
-### 12.2. Shared filesystem/NFS
+### 12.2. Shared Filesystem/NFS
 
-Tất cả worker có thể nhìn thấy cùng path, nhưng quyền truy cập chung không tự ngăn worker trùng. Cần kiểm tra cache consistency, lock/rename semantics, giới hạn open files, network throughput và lỗi mount. Đặc biệt, không dựa hoàn toàn vào NFS file lock như distributed lease cho business side effects.
+All workers can see the same path, yet shared access does not stop workers from colliding. Check cache consistency, lock/rename semantics, open file limits, network throughput, and mount failures. In particular, never rely solely on NFS file locks as distributed leases for business side effects.
 
-### 12.3. Object storage
+### 12.3. Object Storage
 
-Input identity nên gắn với bucket/key cùng version/checksum. Worker đọc bằng client phù hợp, timeout và retry có giới hạn. Không giả định:
+Input identity should bind bucket/key with version/checksum. Workers read via an appropriate client with bounded timeouts and retries. Never assume:
 
-- Object key chỉ được ghi một lần.
-- ETag luôn là SHA-256 của file.
-- Rename/copy có ngữ nghĩa atomic như filesystem.
-- Multipart upload đang diễn ra đã sẵn sàng để consumer đọc theo kỳ vọng.
+- An object key is written only once.
+- An ETag is always the SHA-256 of the file.
+- Rename/copy has filesystem-like atomic semantics.
+- An in-progress multipart upload is ready for consumers to read as expected.
 
-Nếu phải kiểm toán, lưu version ID và checksum đáng tin cậy theo provider/hợp đồng upload, rồi kiểm tra trước khi xử lý.
+If auditing is required, record the reliable version ID and checksum per provider/upload contract and verify them before processing.
 
-### 12.4. Đường dẫn phải được kiểm soát
+### 12.4. Paths Must Be Validated
 
-Không cho producer tùy ý yêu cầu worker mở `file:/etc/...` hoặc ghi `../../results/xxx`. Dùng allowlist prefix/bucket, normalized path, kiểm tra symlink/race phù hợp môi trường, quyền tối thiểu và giới hạn kích thước/format để tránh path traversal, zip bomb hoặc dữ liệu độc hại.
+Never allow producers to instruct workers to open `file:/etc/...` or write `../../results/xxx`. Enforce prefix/bucket allowlists, path normalization, environment-appropriate symlink/race checks, least privilege, and size/format limits to prevent path traversal, zip bombs, or malicious payloads.
 
-## 13. Thread safety và tài nguyên của file worker
+## 13. Thread Safety and File Worker Resources
 
-### 13.1. @StepScope là theo StepExecution
+### 13.1. @StepScope Is Scoped to StepExecution
 
-Một `@StepScope FlatFileItemReader` trong partitioning tạo target riêng cho **mỗi worker `StepExecution`**, không phải target riêng cho **mỗi thread** bất kỳ. Nếu bật multi-threaded chunks bên trong cùng worker step, nhiều chunk thread vẫn có thể truy cập cùng reader và checkpoint. `FlatFileItemReader` và `FlatFileItemWriter` không nên được mặc định coi là thread-safe.
+A `@StepScope FlatFileItemReader` in partitioning creates a dedicated target instance for **each worker `StepExecution`**, not for **each arbitrary thread**. If you enable multi-threaded chunks inside the same worker step, multiple chunk threads will still access the same reader and checkpoint. `FlatFileItemReader` and `FlatFileItemWriter` must not be assumed thread-safe.
 
-Vì vậy, mô hình dễ restart hơn thường là **nhiều partition độc lập**, mỗi partition xử lý tuần tự file/range của mình, thay vì nhiều thread tranh nhau một reader/file writer.
+Accordingly, a more restart-friendly model is **multiple independent partitions**, each sequentially processing its own file/range, rather than multiple threads contending over one reader/file writer.
 
-### 13.2. Pool và tài nguyên I/O
+### 13.2. Pools and I/O Resources
 
-| Tài nguyên | Nguy cơ khi tăng worker | Metric nên đo |
+| Resource | Risk when adding workers | Metric to measure |
 | --- | --- | --- |
-| Open file descriptors | Quá giới hạn OS/JVM | Open handles, errors “too many open files” |
-| Disk throughput/IOPS | Nhiều đọc ngẫu nhiên làm chậm toàn job | Read bandwidth, IOPS, queue depth |
-| Shared filesystem | NFS/SMB bị bão hòa | Latency, throughput, server load |
-| Object storage/API | Rate limit, 429/503, request cost | Request rate, retry, P95/P99 latency |
-| Heap memory | Chunk lớn, nhiều reader buffer | Heap, GC, OOM |
-| JobRepository | Nhiều StepExecution và checkpoint | DB commit latency, metadata rows, pool pending |
-| Database đích | Lock/index/transaction contention | Commit latency, deadlock, connection wait |
-| File staging | Dung lượng tmp vượt giới hạn | Used/free space, stale temp files |
+| Open file descriptors | Exceeding OS/JVM limits | Open handles, "too many open files" errors |
+| Disk throughput/IOPS | Heavy random reads slow the entire job | Read bandwidth, IOPS, queue depth |
+| Shared filesystem | NFS/SMB saturation | Latency, throughput, server load |
+| Object storage/API | Rate limits, 429/503, request cost | Request rate, retries, P95/P99 latency |
+| Heap memory | Large chunks, many reader buffers | Heap, GC, OOM |
+| JobRepository | Many `StepExecution` rows and checkpoints | DB commit latency, metadata rows, pool pending |
+| Target database | Lock/index/transaction contention | Commit latency, deadlocks, connection wait |
+| Staging storage | Temp volume runs out of space | Used/free space, stale temp files |
 
-Với 16 worker, mỗi worker mở một input file và một output file, con số tối thiểu đã là khoảng 32 handle cho hai loại file đó, chưa kể log, thư viện, socket, connection pool và những resource khác. Đây chỉ là ví dụ, **không phải công thức cố định** cho OS open file limit.
+With 16 workers, each opening one input file and one output file, the baseline is roughly 32 handles just for those two file sets—not counting logs, libraries, sockets, connection pools, and other resources. This is only an illustration, **not a fixed formula** for OS open-file limits.
 
-## 14. Đo hiệu năng: ownership tốt còn cần cân bằng tải
+## 14. Measuring Performance: Good Ownership Still Needs Load Balancing
 
-Nếu mỗi worker xử lý một file độc lập, tổng thời gian manager thường bị chi phối bởi **file/partition chậm nhất** và số đợt xử lý khi worker ít hơn partition.
+When each worker processes an independent file, total manager runtime is typically governed by the **slowest file/partition** plus scheduling waves when workers are fewer than partitions.
 
 \[
 T_{\text{job}} \gtrsim \max(T_1,\ldots,T_P) + T_{\text{dispatch/aggregate}}
 \]
 
-Biểu thức này mô tả **giới hạn dưới trực giác** khi các partition có thể chạy song song; với 800 file và chỉ 16 worker, tổng thời gian còn phụ thuộc cách schedule nhiều đợt, backlog và mức độ tranh chấp I/O.
+This expression captures an **intuitive lower bound** when partitions run in parallel; with 800 files and only 16 workers, total runtime also depends on multi-wave scheduling, backlog, and I/O contention.
 
-### Ví dụ dữ liệu lệch
+### Skewed Data Example
 
-| File | Kích thước | Thời gian xử lý |
+| File | Size | Processing time |
 | --- | ---: | ---: |
-| `file_A.csv` | 120 MB | 30 giây |
-| `file_B.csv` | 150 MB | 35 giây |
-| `file_C.csv` | 8 GB | 22 phút |
-| `file_D.csv` | 100 MB | 25 giây |
+| `file_A.csv` | 120 MB | 30 seconds |
+| `file_B.csv` | 150 MB | 35 seconds |
+| `file_C.csv` | 8 GB | 22 minutes |
+| `file_D.csv` | 100 MB | 25 seconds |
 
-Chạy bốn worker không giúp job xong sau 35 giây nếu `file_C` giữ một worker suốt 22 phút. Giải pháp có thể là:
+Running four workers will not finish the job in 35 seconds if `file_C` ties up one worker for 22 minutes. Potential remedies:
 
-- Phân loại file lớn/nhỏ từ manifest rồi ưu tiên file lớn được giao sớm.
-- Nhóm nhiều file nhỏ để giảm metadata overhead.
-- Split **chỉ những file có format splittable** thành vùng an toàn.
-- Bổ sung worker khi I/O, DB và repository còn headroom.
-- Nếu đối tượng cần xử lý là cùng một file quá lớn, cân nhắc thay format upstream thay vì tăng `gridSize` vô nghĩa.
+- Classify large/small files from the manifest and prioritize dispatching large files early.
+- Group tiny files to reduce metadata overhead.
+- Split **only splittable file formats** into safe regions.
+- Add workers only when I/O, DB, and repository still have headroom.
+- If a single massive file is the bottleneck, consider changing the upstream format rather than pointlessly raising `gridSize`.
 
-### Chỉ số nên có
+### Metrics to Track
 
-| Metric | Nguồn | Câu hỏi |
+| Metric | Source | Question answered |
 | --- | --- | --- |
-| File READY/CLAIMED/PROCESSED/PUBLISHED | Manifest/claim store | Backlog còn bao nhiêu? |
-| Số duplicate claims, lease renew failures | Claim store | Có cạnh tranh hoặc zombie owner? |
-| File size và duration từng partition | Manifest/JobRepository | Có skew theo kích thước? |
-| Rows/s, bytes/s và parse error count | Reader/worker | Nút thắt parse hay I/O? |
-| Chunk commit/rollback/retry count | `StepExecution` | Đã tiến triển, có retry storm không? |
-| Open handles, disk/NFS/object latency | OS/storage | File system đang bão hòa? |
-| Queue age, redelivery, DLQ | Remote middleware | Worker có nhận kịp và ACK đúng? |
-| Staging bytes, orphan temp file age | Output storage | Có file tạm không được cleanup? |
-| Business keys/checksum/manifest completeness | Reconciliation | Output có đầy đủ và đúng không? |
+| Files READY/CLAIMED/PROCESSED/PUBLISHED | Manifest/claim store | How much backlog remains? |
+| Duplicate claims, lease renew failures | Claim store | Is there contention or a zombie owner? |
+| File size and per-partition duration | Manifest/JobRepository | Is there size skew? |
+| Rows/s, bytes/s, and parse error count | Reader/worker | Is the bottleneck parsing or I/O? |
+| Chunk commit/rollback/retry count | `StepExecution` | Is work progressing or hitting a retry storm? |
+| Open handles, disk/NFS/object latency | OS/storage | Is the filesystem saturated? |
+| Queue age, redelivery, DLQ | Remote middleware | Are workers keeping up and ACKing properly? |
+| Staging bytes, orphan temp file age | Output storage | Are temp files leaking without cleanup? |
+| Business keys/checksum/manifest completeness | Reconciliation | Is the output complete and accurate? |
 
-Đừng chỉ đo “số file đã xử lý”: một file 10 KB và một file 10 GB không có chi phí như nhau. Hãy kết hợp bytes, rows, số lỗi và thời gian xử lý từng partition.
+Never measure only "files processed": a 10 KB file and a 10 GB file do not cost the same. Combine bytes, rows, error counts, and per-partition durations.
 
-## 15. Quan sát qua JobRepository và manifest
+## 15. Observability via JobRepository and the Manifest
 
-### 15.1. Truy vấn các worker StepExecution
+### 15.1. Querying Worker StepExecutions
 
 ```sql
 SELECT
@@ -847,15 +847,15 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Trong partitioning, một job execution thường có **manager step** và các worker như `ownedFileWorker:file_001`, `ownedFileWorker:file_002`. Manager có thể tổng hợp counters của worker; **không cộng count manager với mọi worker** nếu không muốn đếm trùng.
+In partitioning, a job execution typically contains a **manager step** and workers such as `ownedFileWorker:file_001`, `ownedFileWorker:file_002`. The manager may aggregate worker counters; **do not sum manager counts with worker counts** or you will double-count.
 
-`LAST_UPDATED` là thời điểm metadata gần nhất được lưu, **không phải heartbeat bắt buộc theo chu kỳ cố định**. Một worker đang đọc/ghi chunk dài có thể chưa cập nhật metadata dù vẫn đang hoạt động.
+`LAST_UPDATED` records the last time metadata was saved—it is **not a fixed-interval mandatory heartbeat**. A worker reading/writing a long chunk may not update metadata while actively running.
 
-### 15.2. Kết hợp claim store với metadata
+### 15.2. Combining the Claim Store with Metadata
 
 ```sql
--- Minh họa PostgreSQL: ánh xạ file_id với step name
--- cần do ứng dụng quản lý; không suy nó từ SQL một cách mù.
+-- PostgreSQL illustration: mapping file_id to step name
+-- must be managed by the application; do not blindly infer it from SQL.
 SELECT
     job_key, file_id, state,
     owner_id, generation,
@@ -865,81 +865,81 @@ WHERE job_key = :jobKey
 ORDER BY file_id;
 ```
 
-Không có một cột mặc định trong `BATCH_STEP_EXECUTION` tự động ánh xạ sang `file_id` ứng dụng. Muốn dashboard join chính xác, nên lưu `partitionName`/`fileId` trong registry hoặc dùng context qua API `JobExplorer`, thay vì parse tên step theo quy tắc không được cam kết.
+No default column in `BATCH_STEP_EXECUTION` automatically maps to an application `file_id`. For accurate dashboard joins, store `partitionName`/`fileId` in your registry or read contexts via the `JobExplorer` API instead of parsing step names with unguaranteed conventions.
 
-### 15.3. Runbook khi file có owner không rõ
+### 15.3. Runbook When a File Has an Unclear Owner
 
-1. Xác định `jobKey/manifestId`, `fileId`, version/hash, `partitionName` và `StepExecutionId`.
-2. Kiểm tra file đang READY, CLAIMED, PROCESSED hay PUBLISHED; có attempt cũ nào chưa hoàn tất?
-3. Xác minh owner process/JVM/container thật và broker request/reply.
-4. Đọc `JobRepository`: status, checkpoint, read/write/commit/rollback count.
-5. Kiểm tra output tạm/DB đích: dữ liệu đã commit, checksum, số business key.
-6. Nếu lease hết hạn nhưng owner cũ chưa được fencing, **không giao lại vô điều kiện**.
-7. Nếu input URI đã đổi nội dung, **không resume với checkpoint cũ**; xử lý bằng quy trình snapshot/version.
-8. Chỉ khởi động lại cùng `JobInstance` sau khi metadata ở trạng thái cho phép, owner cũ không còn gây xung đột và writer có chính sách chống trùng.
-9. Khi mọi partition `COMPLETED` và reconciliation đạt, finalizer publish output.
-10. Dọn staging theo retention có kiểm tra và ghi lại audit.
+1. Identify `jobKey/manifestId`, `fileId`, version/hash, `partitionName`, and `StepExecutionId`.
+2. Check whether the file is READY, CLAIMED, PROCESSED, or PUBLISHED; are there incomplete earlier attempts?
+3. Inspect the actual owner process/JVM/container and broker request/reply queues.
+4. Read `JobRepository`: status, checkpoint, and read/write/commit/rollback counts.
+5. Inspect temp output/target DB: committed rows, checksums, and business key counts.
+6. If a lease expired without fencing the previous owner, **do not reassign unconditionally**.
+7. If the input URI's contents changed, **do not resume with the old checkpoint**; handle via the snapshot/version workflow.
+8. Restart the same `JobInstance` only after metadata is in a restartable state, the old owner can no longer conflict, and the writer enforces deduplication.
+9. Once all partitions are `COMPLETED` and reconciliation passes, the finalizer publishes output.
+10. Clean up staging according to audited retention rules and record an audit trail.
 
-**Không xóa file input ngay khi một worker báo `COMPLETED`**. Có thể còn nhu cầu restart, đối soát, audit hoặc các partition khác chưa xong; retention phải được quyết định ở cấp quy trình.
+**Never delete input files immediately when one worker reports `COMPLETED`**. Restarts, reconciliation, audits, or other unfinished partitions may still depend on them; retention must be decided at the workflow level.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Pitfalls
 
-| Ngộ nhận | Vì sao nguy hiểm | Cách làm đúng |
+| Misconception | Why it is dangerous | Correct approach |
 | --- | --- | --- |
-| “Mọi worker cùng quét thư mục là tự chia tải.” | Có thể cùng đọc một file | Manifest + partition assignment/claim |
-| “Một file chỉ cần đúng một thread đọc, không cần owner.” | Hai JVM vẫn có thể đọc trùng | Phân quyền theo fileId/version/jobKey |
-| “`gridSize(8)` nghĩa là đúng tám file/worker.” | Partitioner quyết định số entry; executor quyết định concurrency | Quan sát partition map và pool |
-| “`@StepScope` cho một reader riêng cho mọi chunk thread.” | Scope theo `StepExecution` | Một partition một reader hoặc xử lý thread-safety |
-| “Đổi tên file sau khi worker mở luôn an toàn.” | FS semantics và checkpoint có thể không khớp | Input immutable, lifecycle rõ |
-| “S3 rename atomic như POSIX.” | Thường là copy/delete, không phải một rename transaction | Staging + versioned manifest |
-| “File lock đủ cho exactly-once DB write.” | File lock không bao phủ transaction DB | Claim/fencing + business idempotency |
-| “Lease hết hạn nghĩa là worker cũ đã chết.” | Zombie worker vẫn có thể commit | Fencing hoặc xác minh đã dừng |
-| “UUID token tự ngăn owner cũ.” | Không có thứ tự hay kiểm tra ở đích | Monotonic generation và fenced writes |
-| “`FlatFileItemWriter` thread-safe nếu có nhiều instance.” | Nhiều instance cùng path vẫn ghi xung đột | Output path riêng cho partition/attempt |
-| “`saveState(true)` đủ để restart dù file đổi.” | Checkpoint không còn gắn với nội dung cũ | URI/version/hash/snapshot bất biến |
-| “Đếm newline để chia mọi CSV lớn.” | Quoted multiline, UTF-8, CRLF | Parser/range-aware reader hoặc split upstream |
-| “Commit DB xong rồi mất reply nghĩa là chưa xử lý.” | Output có thể đã được commit | Đối chiếu + idempotency |
-| “Chỉ cần worker `COMPLETED` thì xóa input.” | Có thể cần audit/restart/reconciliation | Retention và finalization cấp job |
-| “Cộng manager READ_COUNT với worker READ_COUNT.” | Metadata manager có thể đã tổng hợp worker | Chọn một nguồn count đúng phạm vi |
+| "Having all workers scan the directory auto-balances load." | Workers may read the same file | Manifest + partition assignment/claim |
+| "A file only needs one reader thread, no owner needed." | Two JVMs can still read duplicates | Assign ownership by `fileId`/version/`jobKey` |
+| "`gridSize(8)` means exactly eight files/workers." | Partitioner decides map entries; executor decides concurrency | Inspect partition map and thread pool |
+| "`@StepScope` gives every chunk thread its own reader." | Scoped per `StepExecution` | One reader per partition, or handle thread safety |
+| "Renaming a file after a worker opens it is always safe." | FS semantics and checkpoints may diverge | Immutable inputs, explicit lifecycle |
+| "S3 rename is atomic like POSIX." | Usually copy/delete, not an atomic rename transaction | Staging + versioned manifest |
+| "File locks are enough for exactly-once DB writes." | File locks do not cover DB transactions | Claims/fencing + business idempotency |
+| "Expired lease means the old worker is dead." | Zombie workers can still commit | Fencing or verified termination |
+| "A UUID token stops the old owner on its own." | No ordering or destination check | Monotonic generation and fenced writes |
+| "`FlatFileItemWriter` is thread-safe across multiple instances." | Multiple instances on the same path still collide | Dedicated output path per partition/attempt |
+| "`saveState(true)` is enough to restart even if the file changes." | Checkpoints no longer match old contents | Immutable URI/version/hash/snapshot |
+| "Counting newlines splits any large CSV." | Quoted multiline fields, UTF-8, CRLF | Parser/range-aware reader or upstream split |
+| "DB committed and reply lost means unprocessed." | Output may already be committed | Reconciliation + idempotency |
+| "Delete input as soon as a worker is `COMPLETED`." | Audit/restart/reconciliation may still need it | Job-level retention and finalization |
+| "Sum manager `READ_COUNT` with worker `READ_COUNT`." | Manager metadata may aggregate worker counts | Pick a single properly scoped count source |
 
-## 17. Bài thực hành: 1.200 file CSV, 12 worker
+## 17. Hands-On Exercise: 1,200 CSV Files, 12 Workers
 
-**Tình huống:** Mỗi đêm hệ thống nhận 1.200 file CSV của 15 đối tác, kích thước từ 20 KB đến 5 GB. Có ba JVM worker, mỗi JVM chạy bốn partition đồng thời. Một số worker có thể crash hoặc mất kết nối broker. Cần nhập dữ liệu không trùng, phục hồi sau lỗi và chỉ publish kết quả khi toàn bộ file hợp lệ.
+**Scenario:** Every night the system receives 1,200 CSV files from 15 partners, ranging from 20 KB to 5 GB. Three worker JVMs each run four partitions concurrently. Some workers may crash or lose broker connectivity. You must ingest data without duplicates, recover from failures, and publish results only when all files are valid.
 
-Thực hiện:
+Steps:
 
-1. **Manifest:** tạo danh sách file READY theo `businessDate`, ghi `fileId`, URI/version, size, checksum, format và partitionName. Lưu `manifestId` trong identifying job parameters hoặc context theo thiết kế.
-2. **Phân công:** tạo một file/partition cho nhóm file trung bình; benchmark metadata overhead khi có 1.200 `StepExecution`. Với file rất nhỏ, thiết kế manifest nhóm cố định.
-3. **Reader:** dùng `FlatFileItemReader` `@StepScope`, đọc từ URI trong `ExecutionContext` và bật checkpoint. Đảm bảo file input là immutable.
-4. **Writer:** ghi PostgreSQL với ràng buộc unique business key/file version và chiến lược UPSERT/validation rõ ràng.
-5. **Ownership:** dùng bảng `batch_file_work`, claim atomic và renew lease theo owner/generation; từ chối xử lý nếu claim thất bại.
-6. **Crash giữa chunk:** kill một worker JVM sau nhiều chunk đã commit. Đối chiếu `JobRepository`/input version/DB đích trước khi restart.
-7. **Redelivery:** cố ý phát lại cùng `StepExecutionRequest` sau khi worker cũ đã commit. Kiểm thử idempotency và nguy cơ hai owner cùng ghi.
-8. **Mất heartbeat:** làm worker không renew lease nhưng vẫn ghi DB; xác minh thiết kế fencing hoặc quy trình điều tra có ngăn zombie writer không.
-9. **Output file:** thay writer DB bằng mỗi partition một output temp file; thử restart sau crash trong khi file chưa đóng và kiểm tra footer/size/checksum.
-10. **Publish:** chỉ sau khi mọi partition `COMPLETED` và business reconciliation đạt, tạo manifest phiên bản kết quả; không coi object storage rename là atomic.
-11. **File lớn:** thử chia một file có 100 triệu dòng theo byte offset; viết test chống mất/trùng record ở boundary. Lặp lại với quoted multiline CSV để thấy giới hạn của newline split.
-12. **Tối ưu:** so sánh 4, 8, 12, 24 worker theo bytes/s, rows/s, FD, disk/network throughput, DB wait, repository latency và straggler duration.
-13. **Runbook:** mô tả cách xử lý file bị khóa claim, worker mất reply, input bị thay thế, staging orphan và publish lỗi.
+1. **Manifest:** build a list of READY files by `businessDate`, recording `fileId`, URI/version, size, checksum, format, and `partitionName`. Store `manifestId` in identifying job parameters or context per design.
+2. **Assignment:** create one file/partition for medium-sized files; benchmark metadata overhead for 1,200 `StepExecution` rows. For tiny files, design a fixed grouped manifest.
+3. **Reader:** use a `@StepScope` `FlatFileItemReader` reading from the URI in `ExecutionContext` with checkpointing enabled. Guarantee input files are immutable.
+4. **Writer:** write to PostgreSQL with a unique business key/file version constraint and an explicit UPSERT/validation strategy.
+5. **Ownership:** use the `batch_file_work` table with atomic claims and lease renewals keyed by owner/generation; abort processing if claiming fails.
+6. **Mid-chunk crash:** kill one worker JVM after several chunks have committed. Reconcile `JobRepository`/input version/target DB before restarting.
+7. **Redelivery:** intentionally redeliver the same `StepExecutionRequest` after the old worker already committed. Test idempotency and dual-owner write hazards.
+8. **Lost heartbeat:** stop a worker from renewing its lease while it keeps writing to the DB; verify whether your fencing design or investigation workflow blocks the zombie writer.
+9. **File output:** replace the DB writer with a per-partition temp output file; test restarting after a crash before file close and verify footers/size/checksum.
+10. **Publish:** only after every partition is `COMPLETED` and business reconciliation passes, generate a versioned output manifest; never assume object storage rename is atomic.
+11. **Large file:** split a 100-million-row file by byte offset; write tests guarding against lost or duplicated records at boundaries. Repeat with quoted multiline CSVs to observe the limits of newline splitting.
+12. **Tuning:** compare 4, 8, 12, and 24 workers across bytes/s, rows/s, open FDs, disk/network throughput, DB waits, repository latency, and straggler duration.
+13. **Runbook:** document procedures for stuck claim locks, lost worker replies, mutated inputs, orphaned staging files, and publish failures.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Input ownership, output ownership và publish ownership khác nhau ở đâu?
-2. Vì sao partitioner không nên quét lại danh sách file theo thứ tự bất kỳ khi restart?
-3. `gridSize`, số file, số partition và số thread có luôn giống nhau không?
-4. `@StepScope` giúp `FlatFileItemReader` tránh chia sẻ cursor giữa các worker như thế nào?
-5. Vì sao `FlatFileItemWriter` không nên được nhiều worker cùng ghi vào một output path?
-6. Một file đã commit DB nhưng response mất: cơ chế nào giúp replay không tạo trùng?
-7. Lease hết hạn có chứng minh owner cũ đã chết không? Vì sao cần fencing?
-8. Vì sao chỉ ghi `generation` trong registry chưa ngăn được owner cũ ghi DB?
-9. Trường hợp nào nên dùng `MultiResourceItemReader`, trường hợp nào nên dùng partitioning theo file?
-10. Tại sao không chia arbitrary CSV lớn bằng các byte range thô?
-11. Khi nào filesystem atomic move hữu ích và vì sao object storage cần manifest/pointer?
-12. Những metric nào giúp biết bottleneck nằm ở file I/O, JobRepository hay database đích?
-13. Nếu input file đổi nội dung trong lúc job lỗi, checkpoint còn đáng tin không?
-14. Vì sao một partition `COMPLETED` không tự chứng minh toàn bộ file set đã được publish đúng?
+1. How do input ownership, output ownership, and publish ownership differ?
+2. Why must a partitioner not rescan the file list in arbitrary order on restart?
+3. Are `gridSize`, file count, partition count, and thread count always identical?
+4. How does `@StepScope` prevent `FlatFileItemReader` from sharing cursors across workers?
+5. Why should multiple workers not write via `FlatFileItemWriter` to the same output path?
+6. A file committed to the DB but its reply was lost: what mechanism prevents duplicates on replay?
+7. Does an expired lease prove the previous owner is dead? Why is fencing needed?
+8. Why does merely storing `generation` in a registry fail to stop an old owner from writing to the DB?
+9. When should you use `MultiResourceItemReader` versus file-level partitioning?
+10. Why should large arbitrary CSVs not be split using raw byte ranges?
+11. When is filesystem atomic move useful, and why does object storage need a manifest/pointer?
+12. Which metrics reveal whether the bottleneck is file I/O, `JobRepository`, or the target database?
+13. If an input file's contents change while a job is failed, is the saved checkpoint still trustworthy?
+14. Why does a single `COMPLETED` partition not prove the entire file set has been published correctly?
 
-## 18. Tài liệu tham khảo
+## 18. References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 — FlatFileItemReader](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/flat-files/file-item-reader.html).
@@ -950,4 +950,4 @@ Thực hiện:
 - [Spring Batch 5.2 — Batch Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html).
 - [Spring Integration — Messaging Endpoints](https://docs.spring.io/spring-integration/reference/endpoint.html).
 
-**Ghi nhớ:** File scaling đáng tin cậy bắt đầu từ **manifest file/version cố định**, **một owner hợp lệ cho mỗi partition hoặc record range**, reader `@StepScope` với checkpoint riêng và output không ghi đè lẫn nhau. Spring Batch `PartitionStep` và `JobRepository` giúp quản lý thực thi/restart; khi mở rộng qua nhiều JVM và broker, cần thêm claim, fencing khi chuyển owner, idempotency và đối soát. Chỉ công bố file/output sau khi tất cả worker liên quan đã hoàn tất và dữ liệu thật đã được xác minh.
+**Key takeaway:** Reliable file scaling starts with a **fixed file/version manifest**, **one valid owner per partition or record range**, `@StepScope` readers with isolated checkpoints, and non-overlapping outputs. Spring Batch `PartitionStep` and `JobRepository` manage execution and restarts; when scaling across multiple JVMs and brokers, add claims, fencing on ownership transfer, idempotency, and reconciliation. Publish files/outputs only after all relevant workers complete and real data is verified.

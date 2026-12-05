@@ -1,27 +1,27 @@
-# Giá trị KV rời so với khối YAML hoặc properties
+# Discrete KV Entries vs. YAML or Properties Blobs
 
-Consul KV có thể lưu cấu hình theo hai cách phổ biến khi tích hợp Spring Cloud Consul Config: lưu từng thuộc tính thành một cặp key/value riêng, hoặc lưu cả tài liệu YAML/PROPERTIES trong một KV entry. Hai cách cùng dùng Consul làm nơi lưu trữ, nhưng khác nhau về cách tổ chức key, cách chỉnh sửa, phạm vi cập nhật và khả năng review thay đổi.
+Consul KV can store configuration in two common ways when integrating with Spring Cloud Consul Config: storing each property as an individual key/value pair, or storing an entire YAML/PROPERTIES document in a single KV entry. Both approaches use Consul as the backing store, but they differ in key organization, editing workflow, update scope, and change reviewability.
 
-Với **KEY_VALUE**, mỗi thuộc tính có một key riêng trong Consul. Với **YAML** hoặc **PROPERTIES**, một key chứa toàn bộ nội dung của tài liệu cấu hình cho một context. Chọn đúng format giúp cấu hình dễ quản lý, tránh ghi đè ngoài ý muốn và làm rõ cách Spring Cloud Config Client phân giải application, profile và giá trị cuối cùng.
+With **KEY_VALUE**, each property has its own key in Consul. With **YAML** or **PROPERTIES**, a single key holds the entire contents of a configuration document for a context. Choosing the right format keeps configuration maintainable, prevents unintended overwrites, and clarifies how the Spring Cloud Config Client resolves applications, profiles, and final values.
 
-## 1. Consul KV trong Spring Cloud Consul Config
+## 1. Consul KV in Spring Cloud Consul Config
 
-Spring Cloud Consul Config cho phép ứng dụng Spring Boot đọc cấu hình từ Consul Key/Value store. Các giá trị được tổ chức dưới những prefix/context để phân biệt cấu hình dùng chung, cấu hình theo ứng dụng và cấu hình theo profile.
+Spring Cloud Consul Config allows a Spring Boot application to read configuration from the Consul Key/Value store. Values are organized under prefixes/contexts to separate shared configuration, application-specific configuration, and profile-specific configuration.
 
-Một số thuộc tính định vị thường dùng:
+Commonly used locator properties:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 |---|---|
-| `spring.cloud.consul.host` | Hostname hoặc địa chỉ Consul agent/server. |
-| `spring.cloud.consul.port` | Cổng HTTP API của Consul, thường là `8500` trong cấu hình mặc định. |
-| `spring.cloud.consul.config.enabled` | Bật/tắt tích hợp Consul Config. |
-| `spring.cloud.consul.config.prefix` | Prefix gốc của vùng cấu hình, mặc định thường là `config`. |
-| `spring.cloud.consul.config.default-context` | Context dùng chung, mặc định thường là `application`. |
-| `spring.cloud.consul.config.profile-separator` | Ký tự phân cách tên context và profile, mặc định thường là dấu phẩy. |
-| `spring.cloud.consul.config.format` | Cách diễn giải dữ liệu: `KEY_VALUE`, `YAML`, `PROPERTIES` hoặc `FILES`. |
-| `spring.cloud.consul.config.data-key` | Tên key chứa nội dung tài liệu trong format dạng block, mặc định thường là `data`. |
+| `spring.cloud.consul.host` | Hostname or address of the Consul agent/server. |
+| `spring.cloud.consul.port` | Consul HTTP API port, typically `8500` in default setups. |
+| `spring.cloud.consul.config.enabled` | Enables/disables Consul Config integration. |
+| `spring.cloud.consul.config.prefix` | Root prefix of the configuration area, typically `config` by default. |
+| `spring.cloud.consul.config.default-context` | Shared context, typically `application` by default. |
+| `spring.cloud.consul.config.profile-separator` | Character separating context name and profile, typically a comma by default. |
+| `spring.cloud.consul.config.format` | How data is interpreted: `KEY_VALUE`, `YAML`, `PROPERTIES`, or `FILES`. |
+| `spring.cloud.consul.config.data-key` | Name of the key containing document contents in block formats, typically `data` by default. |
 
-Ví dụ cấu hình client:
+Client configuration example:
 
 ```yaml
 spring:
@@ -41,11 +41,11 @@ spring:
         format: KEY_VALUE
 ```
 
-Ví dụ dùng Config Data API. Ứng dụng cũ có thể dùng bootstrap context tùy phiên bản Spring Cloud Consul; không trộn hai cơ chế nạp cấu hình nếu chưa xác nhận thứ tự và hành vi của release train đang dùng.
+The example uses the Config Data API. Older applications may use the bootstrap context depending on the Spring Cloud Consul version; do not mix both configuration loading mechanisms without verifying the ordering and behavior of the release train in use.
 
-## 2. Cách tổ chức context theo application và profile
+## 2. Organizing Contexts by Application and Profile
 
-Giả sử client có:
+Suppose the client has:
 
 ```yaml
 spring:
@@ -53,7 +53,7 @@ spring:
     name: orders-service
 ```
 
-và đang chạy profile `prod`. Với prefix `config`, default context `application` và profile separator `,`, các context thường gặp gồm:
+and is running with the `prod` profile. With prefix `config`, default context `application`, and profile separator `,`, common contexts include:
 
 ```text
 config/application
@@ -62,18 +62,18 @@ config/orders-service
 config/orders-service,prod
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `config/application`: cấu hình mặc định dùng chung.
-- `config/application,prod`: cấu hình dùng chung cho profile `prod`.
-- `config/orders-service`: cấu hình mặc định riêng cho `orders-service`.
-- `config/orders-service,prod`: cấu hình riêng của `orders-service` trong profile `prod`.
+- `config/application`: shared default configuration.
+- `config/application,prod`: shared configuration for the `prod` profile.
+- `config/orders-service`: default configuration specific to `orders-service`.
+- `config/orders-service,prod`: configuration specific to `orders-service` in the `prod` profile.
 
-Spring Cloud Consul Config đọc các context phù hợp và đưa chúng vào Environment dưới dạng property source. Thứ tự ưu tiên chính xác cần được xác nhận theo phiên bản và cấu hình context đang dùng; không chỉ dựa vào thứ tự nhìn thấy trong Consul UI. Khi có khóa trùng nhau, hãy kiểm tra Environment/PropertySources của client để xác định nguồn thắng.
+Spring Cloud Consul Config reads matching contexts and adds them to the Environment as property sources. The exact precedence order should be verified for your version and context configuration; do not rely solely on the display order in the Consul UI. When duplicate keys exist, inspect the client's Environment/PropertySources to determine the winning source.
 
-## 3. Format KEY_VALUE: mỗi thuộc tính là một KV entry
+## 3. KEY_VALUE Format: Each Property Is a KV Entry
 
-Với `format: KEY_VALUE`, mỗi thuộc tính được lưu thành một cặp key/value riêng dưới context. Ví dụ context `orders-service,prod`:
+With `format: KEY_VALUE`, each property is stored as a separate key/value pair under the context. Example `orders-service,prod` context:
 
 ```text
 config/
@@ -84,7 +84,7 @@ config/
     └── logging.level.root = INFO
 ```
 
-Một số key có thể được ghi bằng Consul CLI:
+Keys can be written using the Consul CLI:
 
 ```bash
 consul kv put config/orders-service,prod/app.payment.endpoint https://payments.internal
@@ -93,27 +93,27 @@ consul kv put config/orders-service,prod/app.retry.max-attempts 4
 consul kv put config/orders-service,prod/logging.level.root INFO
 ```
 
-Trong ví dụ, path sau context là tên property và value là nội dung của thuộc tính. Cần giữ quy ước key nhất quán, đặc biệt với dấu chấm, dấu gạch nối và tên property lồng nhau. Cách ánh xạ key path thành property name phụ thuộc Spring Cloud Consul Config; nên kiểm tra Environment API khi dùng key có dấu `/` hoặc cấu trúc phân cấp.
+In this example, the path after the context is the property name and the value is the property's content. Keep key conventions consistent, especially regarding dots, hyphens, and nested property names. How key paths map to property names depends on Spring Cloud Consul Config; inspect the Environment API when using keys containing `/` or hierarchical structures.
 
-### Ưu điểm của KEY_VALUE
+### Advantages of KEY_VALUE
 
-- Có thể cập nhật một thuộc tính mà không phải ghi lại toàn bộ tài liệu cấu hình.
-- Dễ quản lý quyền theo prefix/key nếu ACL được thiết kế phù hợp.
-- Phù hợp với tập thuộc tính nhỏ, độc lập hoặc được cập nhật thường xuyên.
-- Dễ xem giá trị từng key trong Consul UI và thao tác bằng CLI/API.
+- Individual properties can be updated without rewriting the entire configuration document.
+- Easy to manage permissions per prefix/key if ACLs are designed appropriately.
+- Well suited for small, independent, or frequently updated property sets.
+- Easy to inspect individual key values in the Consul UI and manipulate them via CLI/API.
 
-### Giới hạn của KEY_VALUE
+### Limitations of KEY_VALUE
 
-- Số lượng KV entry tăng theo số thuộc tính.
-- Cấu hình có cấu trúc lồng nhau phải được biểu diễn bằng quy ước key riêng.
-- Một thay đổi gồm nhiều key có thể được quan sát ở các thời điểm khác nhau nếu ghi từng key riêng lẻ.
-- Khó review một thay đổi lớn như một tài liệu hoàn chỉnh nếu không có quy trình export/versioning riêng.
+- The number of KV entries grows with the number of properties.
+- Nested configuration structures must be represented using a dedicated key convention.
+- A multi-key change may be observed at different moments if written one key at a time.
+- Harder to review a large change as a complete document without a separate export/versioning workflow.
 
-## 4. Format YAML: lưu cả tài liệu trong một key
+## 4. YAML Format: Storing the Entire Document in One Key
 
-Với `format: YAML`, Spring Cloud Consul Config đọc nội dung YAML từ một KV entry trong context. Tên key chứa tài liệu được cấu hình bằng `data-key`, mặc định thường là `data`.
+With `format: YAML`, Spring Cloud Consul Config reads YAML content from a single KV entry within the context. The key name containing the document is configured via `data-key`, which typically defaults to `data`.
 
-Ví dụ cấu hình client:
+Client configuration example:
 
 ```yaml
 spring:
@@ -130,7 +130,7 @@ spring:
         data-key: data
 ```
 
-Consul KV có thể được tổ chức như sau:
+Consul KV can be organized as follows:
 
 ```text
 config/
@@ -138,7 +138,7 @@ config/
     └── data = "app:\n  payment:\n    timeout: 3s\n..."
 ```
 
-Giá trị của key `config/orders-service,prod/data` là toàn bộ tài liệu:
+The value of the `config/orders-service,prod/data` key is the full document:
 
 ```yaml
 app:
@@ -153,13 +153,13 @@ logging:
     root: INFO
 ```
 
-Có thể ghi nội dung từ file bằng Consul CLI:
+Content can be written from a file using the Consul CLI:
 
 ```bash
 consul kv put config/orders-service,prod/data @orders-service-prod.yml
 ```
 
-Hoặc dùng HTTP API với body là nội dung YAML:
+Or using the HTTP API with the YAML content as the body:
 
 ```bash
 curl --request PUT \
@@ -167,11 +167,11 @@ curl --request PUT \
   http://localhost:8500/v1/kv/config/orders-service,prod/data
 ```
 
-Với YAML block, cấu trúc lồng nhau được giữ nguyên và dễ đọc như file `application.yml` quen thuộc. Một lần cập nhật key `data` thay thế toàn bộ tài liệu ở context đó; vì vậy, nếu chỉ sửa một thuộc tính, cần gửi lại tài liệu đầy đủ để không vô tình xóa các thuộc tính khác.
+With a YAML block, nested structure is preserved and easy to read like a familiar `application.yml` file. Updating the `data` key replaces the entire document in that context; therefore, if you only modify one property, you must submit the full document so other properties are not accidentally deleted.
 
-## 5. Format PROPERTIES: lưu cả nội dung properties trong một key
+## 5. PROPERTIES Format: Storing the Entire Properties Content in One Key
 
-`PROPERTIES` cũng lưu tài liệu trong một KV entry, nhưng nội dung theo cú pháp Java properties:
+`PROPERTIES` also stores a document in a single KV entry, but with Java properties syntax:
 
 ```properties
 app.payment.endpoint=https://payments.internal
@@ -180,7 +180,7 @@ app.retry.max-attempts=4
 logging.level.root=INFO
 ```
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -191,54 +191,54 @@ spring:
         data-key: data
 ```
 
-Context Consul:
+Consul context:
 
 ```text
 config/orders-service,prod/data = "app.payment.endpoint=https://payments.internal\napp.payment.timeout=3s\n..."
 ```
 
-Có thể ghi file properties bằng:
+You can write a properties file via:
 
 ```bash
 consul kv put config/orders-service,prod/data @orders-service-prod.properties
 ```
 
-Properties block phù hợp khi nhóm đã dùng cú pháp `.properties`, muốn cấu trúc phẳng hoặc cần tương thích với quy trình quản lý file hiện có. YAML thường dễ đọc hơn khi cấu hình có nhiều object lồng nhau; properties thường rõ ràng với các khóa phẳng.
+A properties block works well when the team already uses `.properties` syntax, prefers a flat structure, or needs compatibility with existing file-management workflows. YAML is usually easier to read when configuration has many nested objects; properties are often clearer for flat keys.
 
-## 6. So sánh KV rời và block YAML/PROPERTIES
+## 6. Comparing Discrete KV and YAML/PROPERTIES Blocks
 
-| Tiêu chí | KEY_VALUE rời | YAML block | PROPERTIES block |
+| Criterion | Discrete KEY_VALUE | YAML block | PROPERTIES block |
 |---|---|---|---|
-| Đơn vị lưu trữ | Một entry cho mỗi thuộc tính. | Một entry cho cả tài liệu YAML. | Một entry cho cả tài liệu properties. |
-| Cấu trúc | Key/value riêng, thường dùng tên property làm key. | Hỗ trợ cấu trúc lồng nhau. | Cấu trúc phẳng bằng tên property đầy đủ. |
-| Sửa một thuộc tính | Ghi đúng entry tương ứng. | Đọc/sửa/ghi lại toàn bộ block. | Đọc/sửa/ghi lại toàn bộ block. |
-| Cập nhật nhiều thuộc tính | Nhiều thao tác nếu không dùng transaction. | Một lần ghi thay toàn bộ tài liệu. | Một lần ghi thay toàn bộ tài liệu. |
-| Review | Từng key dễ xem; thay đổi nhiều key cần gom lại để review. | Diff toàn bộ tài liệu rõ ràng nếu lưu file trong Git. | Diff toàn bộ tài liệu rõ ràng nếu lưu file trong Git. |
-| Phù hợp | Thuộc tính độc lập, cập nhật riêng lẻ. | Cấu hình có cấu trúc, nhiều nhóm thuộc tính. | Cấu hình phẳng hoặc hệ thống đã chuẩn hóa `.properties`. |
-| Rủi ro | Cập nhật từng key có thể tạo trạng thái trung gian. | Ghi đè block có thể làm mất key nếu dùng bản tài liệu cũ. | Tương tự YAML block; cần tránh ghi đè toàn bộ bằng bản cũ. |
+| Storage unit | One entry per property. | One entry for the entire YAML document. | One entry for the entire properties document. |
+| Structure | Individual key/values, typically using property names as keys. | Supports nested structure. | Flat structure using full property names. |
+| Editing one property | Write the corresponding entry. | Read/edit/rewrite the entire block. | Read/edit/rewrite the entire block. |
+| Updating multiple properties | Multiple operations unless using transactions. | A single write replaces the entire document. | A single write replaces the entire document. |
+| Review | Individual keys are easy to view; multi-key changes must be grouped for review. | Full-document diff is clear if files are stored in Git. | Full-document diff is clear if files are stored in Git. |
+| Best suited for | Independent properties, updated individually. | Structured configuration with many grouped properties. | Flat configuration or systems standardized on `.properties`. |
+| Risk | Per-key updates can create intermediate states. | Overwriting the block can drop keys if using an outdated copy. | Similar to YAML block; avoid overwriting the whole block with a stale version. |
 
-Không có format nào luôn tốt hơn. Chọn theo cách nhóm vận hành cập nhật và review cấu hình, số lượng thuộc tính, mức độ liên quan giữa các khóa và nhu cầu cập nhật nguyên tử.
+Neither format is universally better. Choose based on how the team updates and reviews configuration, the number of properties, the coupling between keys, and the need for atomic updates.
 
-## 7. Tính nhất quán khi cập nhật nhiều giá trị
+## 7. Consistency When Updating Multiple Values
 
-Giả sử một lần phát hành cần đổi đồng thời endpoint và timeout:
+Suppose a release needs to change both the endpoint and timeout simultaneously:
 
 ```text
 app.payment.endpoint
 app.payment.timeout
 ```
 
-Với KEY_VALUE, nếu ghi hai entry bằng hai lệnh riêng, client hoặc watcher có thể quan sát trạng thái trung gian: endpoint mới nhưng timeout cũ, hoặc ngược lại. Nếu hai thuộc tính phải thay đổi cùng nhau, cần một cách ghi có tính nguyên tử được Consul hỗ trợ và được client/version tích hợp sử dụng đúng, hoặc dùng một block tài liệu để thay đổi trong một KV write.
+With KEY_VALUE, if two entries are written via two separate commands, clients or watchers may observe an intermediate state: the new endpoint with the old timeout, or vice versa. If two properties must change together, you need an atomic write mechanism supported by Consul and used properly by the client/integration version, or a document block so both change in one KV write.
 
-Với YAML/PROPERTIES block, cả tài liệu nằm trong một KV entry. Một lần PUT thay thế giá trị của entry đó, nên các thuộc tính trong block được cập nhật cùng một thao tác lưu trữ. Tuy nhiên, điều này không làm cho toàn bộ nhiều context khác nhau trở thành một giao dịch duy nhất; nếu cần thay đổi đồng bộ giữa `application` và `orders-service`, vẫn cần quy trình phát hành và kiểm tra rõ ràng.
+With a YAML/PROPERTIES block, the entire document resides in one KV entry. A single PUT replaces that entry's value, so properties in the block are updated in a single storage operation. However, this does not make changes across multiple distinct contexts a single transaction; if synchronized updates between `application` and `orders-service` are required, a clear rollout and verification process is still necessary.
 
-Consul có hỗ trợ transaction API cho một số thao tác KV, nhưng transaction có giới hạn về số thao tác và điều kiện. Nếu dùng, hãy kiểm tra khả năng của phiên bản Consul và API client, đồng thời thiết kế xử lý lỗi khi transaction bị từ chối. Không giả định nhiều lệnh CLI riêng lẻ tự động được gom thành một transaction.
+Consul supports a transaction API for certain KV operations, though transactions have limits on operation counts and conditions. If you use it, verify your Consul version and API client capabilities and design error handling for rejected transactions. Do not assume separate CLI commands are automatically grouped into a transaction.
 
-## 8. Application, profile và nhiều context với từng format
+## 8. Applications, Profiles, and Multiple Contexts with Each Format
 
-Cả KEY_VALUE và block format đều sử dụng context theo application/profile. Khác biệt chỉ nằm ở cách lưu nội dung bên trong mỗi context.
+Both KEY_VALUE and block formats use application/profile contexts. The difference lies only in how content is stored inside each context.
 
-Ví dụ với `orders-service` và profile `prod`:
+Example with `orders-service` and profile `prod`:
 
 **KEY_VALUE**
 
@@ -252,19 +252,19 @@ config/orders-service,prod/app.payment.timeout = 3s
 **YAML block**
 
 ```text
-config/application/data = <YAML dùng chung>
-config/application,prod/data = <YAML dùng chung cho prod>
-config/orders-service/data = <YAML riêng orders>
-config/orders-service,prod/data = <YAML riêng orders-prod>
+config/application/data = <shared YAML>
+config/application,prod/data = <shared YAML for prod>
+config/orders-service/data = <orders-specific YAML>
+config/orders-service,prod/data = <orders-prod-specific YAML>
 ```
 
-Trong cả hai trường hợp, client yêu cầu application và profile theo cấu hình Spring Boot. Context mặc định và context theo profile được đọc theo quy tắc của Spring Cloud Consul Config. Nếu nhiều context có cùng property, cần kiểm tra property source order và giá trị cuối ở phía client.
+In both cases, the client requests the application and profile according to Spring Boot configuration. Default and profile-specific contexts are read according to Spring Cloud Consul Config rules. If multiple contexts contain the same property, check the property source order and final value on the client side.
 
-Khi dùng nhiều profile, `profile-separator` quyết định cách tạo context profile. Nếu thay separator, phải cập nhật layout Consul đồng bộ; nếu không, client có thể không tìm thấy context dù KV entry vẫn tồn tại.
+When using multiple profiles, `profile-separator` determines how profile contexts are formed. If you change the separator, update the Consul layout in lockstep; otherwise, clients may fail to find contexts even though the KV entries still exist.
 
-## 9. Cấu hình watch và áp dụng thay đổi
+## 9. Configuring Watch and Applying Changes
 
-Spring Cloud Consul Config có cơ chế watch để phát hiện thay đổi trong context. Ví dụ:
+Spring Cloud Consul Config provides a watch mechanism to detect changes in contexts. Example:
 
 ```yaml
 spring:
@@ -280,21 +280,21 @@ spring:
           strategy: REFRESH
 ```
 
-Các tùy chọn watch/reload và giá trị mặc định có thể thay đổi theo phiên bản Spring Cloud Consul. Cần kiểm tra reference documentation của release train đang dùng. Watch phát hiện thay đổi không đồng nghĩa mọi bean hay hạ tầng đều tự cập nhật; reload strategy cần được bật/cấu hình phù hợp và các bean phải hỗ trợ refresh.
+Watch/reload options and default values may vary across Spring Cloud Consul versions. Check the reference documentation for the release train you are using. Watch detecting a change does not automatically mean every bean or infrastructure component updates itself; the reload strategy must be enabled/configured appropriately and beans must support refresh.
 
-Với KEY_VALUE, thay đổi một entry có thể kích hoạt watch cho context tương ứng. Với YAML/PROPERTIES, thay đổi nội dung `data` cũng là một thay đổi KV của context. Nếu ứng dụng không tự áp dụng thay đổi, có thể cần endpoint refresh, Spring Cloud Bus hoặc restart tùy kiến trúc và loại thuộc tính.
+With KEY_VALUE, modifying an entry can trigger a watch event for the corresponding context. With YAML/PROPERTIES, modifying the `data` content is likewise a KV change in the context. If the application does not automatically apply the change, a refresh endpoint, Spring Cloud Bus, or a restart may be required depending on architecture and property type.
 
-Nhớ phân biệt:
+Remember the distinction:
 
-- **Watch:** phát hiện Consul KV đã thay đổi.
-- **Reload/refresh:** yêu cầu Spring nạp lại hoặc cập nhật cấu hình.
-- **Restart:** tạo lại application context và tài nguyên chỉ được khởi tạo lúc startup.
+- **Watch:** detects that Consul KV has changed.
+- **Reload/refresh:** asks Spring to reload or update configuration.
+- **Restart:** recreates the application context and resources initialized only at startup.
 
-## 10. Quyền truy cập và bảo vệ dữ liệu
+## 10. Access Control and Data Protection
 
-Consul KV là kho key/value cấu hình, không nên mặc định xem mọi dữ liệu lưu trong đó đã được bảo vệ như một secret manager chuyên dụng. Hãy bật Consul ACL, giới hạn token theo prefix/application và dùng TLS cho kết nối giữa ứng dụng với Consul.
+Consul KV is a configuration key/value store and should not be assumed by default to protect every stored value like a dedicated secret manager. Enable Consul ACLs, restrict tokens by prefix/application, and use TLS for connections between applications and Consul.
 
-Ví dụ policy ACL theo prefix:
+Example prefix-based ACL policy:
 
 ```hcl
 key_prefix "config/orders-service/" {
@@ -306,67 +306,67 @@ key_prefix "config/orders-service,prod/" {
 }
 ```
 
-Đây là ví dụ định hướng; cú pháp policy và cách tổ chức prefix phải được kiểm tra theo phiên bản Consul và layout thực tế. Tách token đọc runtime khỏi token ghi cấu hình. Chỉ pipeline phát hành hoặc operator được cấp quyền write.
+This is an illustrative example; policy syntax and prefix layout must be verified against your Consul version and actual directory layout. Separate runtime read tokens from configuration write tokens. Only release pipelines or operators should be granted write permission.
 
-Với dữ liệu nhạy cảm như mật khẩu database, API token hoặc private key, ưu tiên Vault hoặc secret manager chuyên dụng. Nếu vẫn lưu giá trị nhạy cảm trong Consul, phải đánh giá ACL, TLS, encryption at rest, audit và phạm vi backup theo chính sách tổ chức; không commit secret dạng rõ vào repository hay file cấu hình.
+For sensitive data such as database passwords, API tokens, or private keys, prefer Vault or a dedicated secret manager. If sensitive values are still stored in Consul, evaluate ACLs, TLS, encryption at rest, auditing, and backup scope per organizational policy; never commit plaintext secrets to repositories or configuration files.
 
-## 11. Lựa chọn format theo tình huống
+## 11. Choosing a Format by Scenario
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do |
+| Scenario | Typically suitable choice | Reason |
 |---|---|---|
-| Một vài cờ cấu hình độc lập được cập nhật riêng | KEY_VALUE | Thay đổi từng key, không phải ghi lại toàn bộ block. |
-| Nhiều thuộc tính lồng nhau, liên quan trong một lần phát hành | YAML | Cấu trúc dễ đọc và thay thế trong một KV entry. |
-| Nhóm quen thuộc với Java properties | PROPERTIES | Cú pháp phẳng, tương thích quy trình hiện tại. |
-| Cần diff/review rõ ràng theo commit | File YAML/PROPERTIES trong Git hoặc pipeline quản lý artifact | Consul KV tự thân không cung cấp quy trình review Git đầy đủ. |
-| Secret có độ nhạy cảm cao | Vault/secret manager | Chính sách secret, lease, rotation và audit chuyên biệt. |
+| A few independent configuration flags updated individually | KEY_VALUE | Change individual keys without rewriting an entire block. |
+| Many nested, related properties in a single release | YAML | Readable structure and atomic replacement within one KV entry. |
+| Team familiar with Java properties | PROPERTIES | Flat syntax, compatible with existing workflows. |
+| Clear commit-level diff/review needed | YAML/PROPERTIES files in Git or an artifact management pipeline | Consul KV alone does not provide a full Git review workflow. |
+| High-sensitivity secrets | Vault/secret manager | Dedicated secret policies, leases, rotation, and auditing. |
 
-Một hệ thống có thể dùng nhiều format ở các context hoặc ứng dụng khác nhau, nhưng nên chuẩn hóa trong từng nhóm để người vận hành không phải đoán một context đang lưu key rời hay block `data`.
+A system can use different formats across different contexts or applications, but standardize within each team so operators do not have to guess whether a context stores discrete keys or a `data` block.
 
-## 12. Kiểm tra và xử lý lỗi
+## 12. Verification and Troubleshooting
 
-Khi client không nhận đúng giá trị, kiểm tra từ Consul KV đến Spring Environment:
+When a client does not receive the expected value, check from Consul KV up to the Spring Environment:
 
-1. Xác nhận `spring.application.name` và profile thực tế của client.
-2. Xác nhận prefix, default-context và profile separator.
-3. Xác nhận `format` của client khớp layout dữ liệu đang lưu.
-4. Với KEY_VALUE, kiểm tra từng key và value dưới context.
-5. Với YAML/PROPERTIES, kiểm tra key `data-key` tồn tại và nội dung block hợp lệ.
-6. Xác nhận Consul ACL token có quyền đọc prefix tương ứng.
-7. Kiểm tra watch/reload có được bật và client có nhận thay đổi không.
-8. Kiểm tra property source order nếu cùng khóa xuất hiện trong nhiều context.
+1. Confirm the client's actual `spring.application.name` and active profiles.
+2. Confirm the prefix, default-context, and profile separator.
+3. Confirm the client's `format` matches the stored data layout.
+4. For KEY_VALUE, inspect each key and value under the context.
+5. For YAML/PROPERTIES, verify the `data-key` exists and the block content is valid.
+6. Confirm the Consul ACL token has read permission on the corresponding prefixes.
+7. Verify watch/reload is enabled and whether the client receives updates.
+8. Check property source order if the same key appears in multiple contexts.
 
-Có thể đọc một KV entry qua CLI:
+You can read a KV entry via CLI:
 
 ```bash
 consul kv get config/orders-service,prod/app.payment.timeout
 ```
 
-Hoặc lấy raw value qua HTTP API:
+Or fetch the raw value via the HTTP API:
 
 ```bash
 curl "http://localhost:8500/v1/kv/config/orders-service,prod/data?raw"
 ```
 
-Các lỗi thường gặp:
+Common errors:
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to check |
 |---|---|
-| Client không tìm thấy cấu hình | Sai prefix, application name, profile hoặc profile separator. |
-| KEY_VALUE đọc được nhưng YAML không đọc được | `format` không khớp hoặc thiếu `data-key`. |
-| YAML parse error | Nội dung block sai cú pháp, encoding hoặc indentation. |
-| Chỉ một số property bị thiếu | Sai tên key, key path không ánh xạ như mong đợi hoặc property nằm ở context khác. |
-| Ghi một thuộc tính làm mất các thuộc tính khác | Đã ghi đè toàn bộ block bằng tài liệu thiếu key. |
-| Client thấy trạng thái trung gian | Nhiều KEY_VALUE entry được ghi riêng và watch xảy ra giữa các lần ghi. |
-| Consul trả 403 | ACL token không có quyền đọc prefix. |
-| KV đã đổi nhưng bean chưa đổi | Watch/reload chưa bật, bean không refreshable hoặc property cần restart. |
+| Client finds no configuration | Wrong prefix, application name, profile, or profile separator. |
+| KEY_VALUE works but YAML cannot be read | Mismatched `format` or missing `data-key`. |
+| YAML parse error | Syntax, encoding, or indentation error in the block content. |
+| Only some properties are missing | Wrong key name, key path does not map as expected, or property is in another context. |
+| Writing one property wipes out other properties | Overwrote the entire block with a document missing other keys. |
+| Client observes intermediate state | Multiple KEY_VALUE entries written separately and watch fired between writes. |
+| Consul returns 403 | ACL token lacks read permission on the prefix. |
+| KV changed but bean did not update | Watch/reload not enabled, bean is not refreshable, or property requires restart. |
 
-## 13. Tổng kết
+## 13. Summary
 
-- Spring Cloud Consul Config có thể lưu cấu hình dạng KEY_VALUE rời hoặc tài liệu YAML/PROPERTIES trong một KV entry.
-- KEY_VALUE phù hợp với thuộc tính độc lập; mỗi property được cập nhật qua key riêng.
-- YAML/PROPERTIES block gom nhiều thuộc tính vào một key `data` (hoặc `data-key` tùy chỉnh); thay đổi block cần ghi lại toàn bộ tài liệu.
-- `prefix`, `default-context`, `profile-separator`, `format` và `data-key` quyết định cách client tìm và diễn giải dữ liệu.
-- Nhiều context application/profile có thể chứa cùng property; xác minh thứ tự `PropertySource` ở client thay vì suy đoán.
-- Cập nhật nhiều key riêng có thể tạo trạng thái trung gian; dùng block hoặc Consul transaction đã được kiểm chứng khi cần tính nhất quán.
-- Watch phát hiện thay đổi, reload/refresh áp dụng cấu hình và restart cần thiết cho thay đổi startup-only.
-- Bảo vệ Consul bằng ACL và TLS; dùng Vault hoặc secret manager cho dữ liệu nhạy cảm.
+- Spring Cloud Consul Config can store configuration as discrete KEY_VALUE entries or as YAML/PROPERTIES documents in a single KV entry.
+- KEY_VALUE suits independent properties; each property is updated via its own key.
+- YAML/PROPERTIES blocks group multiple properties into a single `data` key (or custom `data-key`); updating a block requires rewriting the full document.
+- `prefix`, `default-context`, `profile-separator`, `format`, and `data-key` govern how the client finds and interprets data.
+- Multiple application/profile contexts can hold the same property; verify `PropertySource` order on the client rather than guessing.
+- Updating multiple individual keys can create intermediate states; use a block or verified Consul transactions when consistency is required.
+- Watch detects changes, reload/refresh applies configuration, and restart is required for startup-only properties.
+- Protect Consul with ACLs and TLS; use Vault or a secret manager for sensitive data.

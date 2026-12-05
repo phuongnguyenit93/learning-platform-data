@@ -1,21 +1,21 @@
-# Metric về số lượt gọi, độ trễ, lỗi và tỷ lệ hoàn tất
+# Metrics for Call Counts, Latency, Errors, and Completion Rates
 
-Khi tích hợp Spring AI Tool Calling với dịch vụ nghiệp vụ, chỉ biết rằng một HTTP request trả `200 OK` hoặc mô hình đã sinh văn bản là chưa đủ để vận hành hệ thống. Một yêu cầu có thể gọi mô hình nhiều vòng, mỗi vòng có nhiều tool call; một callback có thể trả dữ liệu, yêu cầu phê duyệt, chấp nhận một công việc chạy nền, thất bại do quyền hoặc không tìm thấy tài nguyên. Muốn biết hệ thống **đang hoạt động tốt đến đâu**, cần đo riêng số lượt gọi, độ trễ, lỗi và tỷ lệ **thực sự hoàn tất mục tiêu người dùng**.
+When integrating Spring AI Tool Calling with business services, knowing that an HTTP request returned `200 OK` or that the model generated text is not enough to operate the system. A single request may call the model across multiple rounds, each with multiple tool calls; a callback may return data, request approval, accept a background job, fail due to permissions, or fail to find a resource. To know how well the system is **actually performing**, you need to separately measure call counts, latency, errors, and the rate at which **user goals actually complete**.
 
-Spring AI có Micrometer observations cho `ChatClient`, advisor, `ChatModel`, tool và nhiều thành phần khác. Các quan sát này cho biết thao tác nào chạy, tốn bao lâu, exception nào thoát ra và có thể nối trace từ request đến model/tool. Tuy nhiên, quan sát mặc định **không tự xác định** việc người dùng đã nhận được kết quả đúng nghiệp vụ, một đơn hàng đã được ghi thành công hay một job đã hoàn tất sau khi tool trả `QUEUED`. Ứng dụng cần bổ sung metric nghiệp vụ với định nghĩa và mẫu số nhất quán.
+Spring AI provides Micrometer observations for `ChatClient`, advisors, `ChatModel`, tools, and other components. These observations show which operations ran, how long they took, which exceptions escaped, and can link traces from the request to the model and tools. However, default observations **do not automatically determine** whether the user received a business-correct result, whether an order was successfully saved, or whether a job succeeded after a tool returned `QUEUED`. The application must add business metrics with consistent definitions and denominators.
 
-## 1. Ba tầng đo lường không được trộn lẫn
+## 1. Three Measurement Layers That Must Not Be Mixed
 
-Một yêu cầu “Kiểm tra đơn và vị trí giao hàng” có thể diễn ra như sau:
+A request like "Check my order and shipping location" might unfold as follows:
 
-1. Người dùng gửi một lượt yêu cầu (user turn).
-2. `ChatClient` gọi mô hình lần đầu (model round #1).
-3. Mô hình đề xuất `getOrder` và `getShipment` trong cùng phản hồi.
-4. `ToolCallingManager` thực thi hai tool call.
-5. Mô hình được gọi lần thứ hai (model round #2) để tổng hợp.
-6. Ứng dụng trả câu trả lời cuối.
+1. The user submits a request (user turn).
+2. `ChatClient` calls the model the first time (model round #1).
+3. The model proposes `getOrder` and `getShipment` in the same response.
+4. `ToolCallingManager` executes the two tool calls.
+5. The model is called a second time (model round #2) to synthesize the answer.
+6. The application returns the final answer.
 
-Khi đo, đây là **1 user turn, 2 model calls, 2 tool invocations** — không phải bốn “lượt hoàn tất”.
+When measuring, this is **1 user turn, 2 model calls, 2 tool invocations** — not four "completed turns".
 
 ```mermaid
 sequenceDiagram
@@ -24,10 +24,10 @@ sequenceDiagram
     participant C as ChatClient + ToolCallingAdvisor
     participant M as ChatModel
     participant T as Tool callbacks
-    U->>A: Một yêu cầu người dùng
-    A->>C: Bắt đầu turn
+    U->>A: One user request
+    A->>C: Start turn
     C->>M: Model call #1
-    M-->>C: Hai tool calls
+    M-->>C: Two tool calls
     C->>T: getOrder
     T-->>C: OrderData
     C->>T: getShipment
@@ -39,56 +39,56 @@ sequenceDiagram
     Note over A: 1 turn / 2 model calls / 2 tool invocations
 ```
 
-Bảng đơn vị đo:
+Measurement unit table:
 
-| Đơn vị | Tên gợi ý | Khi nào tăng? | Không đồng nghĩa với |
+| Unit | Suggested Name | When Does It Increment? | Not Equivalent To |
 | --- | --- | --- | --- |
-| User turn | `app.ai.turns` | Mỗi lượt từ lúc tiếp nhận đến khi có outcome rõ | Số tool call |
-| Model invocation | `gen_ai.client.operation` | Một lần gọi model (kể cả round trung gian) | Số lượt người dùng |
-| Tool invocation | `spring.ai.tool` | Một lần callback thực thi được quan sát | Mỗi lần model chỉ *đề xuất* tool |
-| Tool business outcome | `app.ai.tool.business.outcomes` | Kết quả nghiệp vụ của một attempt tool | Exception count |
-| Business operation | `app.ai.operations.terminal` | Một quy trình/job đi vào trạng thái kết thúc | Lần chấp nhận job |
-| Retry attempt | `app.ai.dependency.retries` | Retry dependency do ứng dụng thực hiện | Model correction retry |
+| User turn | `app.ai.turns` | Each turn from intake until a clear outcome | Tool call count |
+| Model invocation | `gen_ai.client.operation` | One model call (including intermediate rounds) | User turn count |
+| Tool invocation | `spring.ai.tool` | One observed callback execution | Each time the model merely *proposes* a tool |
+| Tool business outcome | `app.ai.tool.business.outcomes` | Business outcome of a tool attempt | Exception count |
+| Business operation | `app.ai.operations.terminal` | A workflow/job entering a terminal state | Job acceptance count |
+| Retry attempt | `app.ai.dependency.retries` | Dependency retry performed by the application | Model correction retry |
 
-Nếu dùng streaming, một stream có thể sinh nhiều chunk nhưng vẫn chỉ là **một** model invocation. Nếu model đề xuất hai tool trong một response, cần đếm hai callback attempt khi chúng thực sự được thực thi. Một tool bị từ chối trước execution (ví dụ chờ confirmation) không tự nhiên trở thành một observation thực thi thành công.
+When streaming is used, a stream may emit many chunks yet still remain **one** model invocation. If the model proposes two tools in one response, count two callback attempts when they actually execute. A tool rejected prior to execution (for example, awaiting confirmation) does not naturally become a successful execution observation.
 
-## 2. Những câu hỏi mà hệ thống giám sát phải trả lời
+## 2. Questions the Monitoring System Must Answer
 
-Trước khi thêm counter, hãy xác định quyết định vận hành cần hỗ trợ:
+Before adding counters, identify the operational decisions you need to support:
 
-- Một yêu cầu trung bình dùng mấy model rounds và mấy tool calls?
-- Tool nào có volume cao nhất, p95 latency cao nhất, timeout nhiều nhất?
-- Có bao nhiêu lỗi validation do arguments của mô hình, bao nhiêu lỗi quyền, bao nhiêu lỗi dependency?
-- Tỷ lệ yêu cầu hoàn tất mục tiêu, phải hỏi lại, chờ xác nhận, thất bại hoặc bỏ dở?
-- Với job dài, bao nhiêu job đang `QUEUED/RUNNING`, mất bao lâu để đi tới `SUCCEEDED` và tỷ lệ kết thúc thành công là bao nhiêu?
-- Có mô hình/tool/phiên bản nào gây regression sau khi release hoặc thay catalog?
-- Tăng số lượt tool call có làm tăng chi phí và thời gian nhưng không tăng task completion không?
+- On average, how many model rounds and how many tool calls does a request use?
+- Which tool has the highest volume, highest p95 latency, or most timeouts?
+- How many validation errors come from model arguments, how many from permissions, and how many from dependencies?
+- What share of requests complete their goal, need follow-up questions, await confirmation, fail, or are abandoned?
+- For long-running jobs, how many jobs are `QUEUED/RUNNING`, how long do they take to reach `SUCCEEDED`, and what is the terminal success rate?
+- Did a specific model/tool/version cause a regression after a release or catalog change?
+- Does increasing tool call turns increase cost and latency without improving task completion?
 
-Để trả lời, mỗi metric phải có tên, đơn vị, event phát sinh, tập tag được phép và mẫu số rõ ràng. Không định nghĩa tỷ lệ chỉ bằng một counter có tên “success” mà không chỉ ra nó đang so với cái gì.
+To answer these, every metric must have a clear name, unit, triggering event, allowed tag set, and denominator. Never define a rate using just a counter named "success" without specifying what it is divided by.
 
-## 3. Spring AI 2.1 đã ghi những observation nào?
+## 3. Which Observations Does Spring AI 2.1 Already Record?
 
-Spring AI 2.1.0 ghi các observation qua Micrometer. Khi Spring Boot có `ObservationRegistry`, metrics và tracing được cấu hình, các observation tạo timer/counter và span theo registry/exporter.
+Spring AI 2.1.0 records observations via Micrometer. When Spring Boot has an `ObservationRegistry` with metrics and tracing configured, these observations produce timers/counters and spans according to the registry/exporter.
 
-| Observation | Phạm vi đo | Tag low-cardinality quan trọng |
+| Observation | Measurement Scope | Key Low-Cardinality Tags |
 | --- | --- | --- |
-| `spring.ai.chat.client` | Thời gian một lời gọi `ChatClient.call()` hoặc `stream()` | `spring.ai.chat.client.stream`, `spring.ai.kind` |
-| `spring.ai.advisor` | Thời gian advisor; có thể bao gồm các advisor bên trong | `spring.ai.advisor.name` |
-| `gen_ai.client.operation` | Thời gian từng lần gọi model; có cả model/provider | `gen_ai.operation.name`, `gen_ai.system`, `gen_ai.request.model` |
-| `spring.ai.tool` | Thời gian thực thi một tool call | `spring.ai.tool.definition.name`, `spring.ai.tool.type` |
-| `db.vector.client.operation` | Truy vấn/ghi vào vector store nếu dùng | `db.operation.name`, `db.system` |
+| `spring.ai.chat.client` | Duration of a `ChatClient.call()` or `stream()` call | `spring.ai.chat.client.stream`, `spring.ai.kind` |
+| `spring.ai.advisor` | Advisor duration; may include inner advisors | `spring.ai.advisor.name` |
+| `gen_ai.client.operation` | Duration of each model call; includes model/provider | `gen_ai.operation.name`, `gen_ai.system`, `gen_ai.request.model` |
+| `spring.ai.tool` | Execution duration of a tool call | `spring.ai.tool.definition.name`, `spring.ai.tool.type` |
+| `db.vector.client.operation` | Vector store query/write operations if used | `db.operation.name`, `db.system` |
 
-Trong Spring AI 2.1, tool observation có `gen_ai.operation.name=execute_tool` và span name thường là `execute_tool <tool-name>`. API 1.0 trước đây có giá trị `framework`; không hard-code bộ lọc metric của version cũ khi triển khai dashboard mới.
+In Spring AI 2.1, tool observations carry `gen_ai.operation.name=execute_tool` and the span name is typically `execute_tool <tool-name>`. Older 1.0 APIs used `framework`; do not hardcode legacy metric filters when building new dashboards.
 
-Thông tin `spring.ai.tool.call.id` nằm ở **span attribute high-cardinality** để tra cứu một lời gọi, không phải tag metric. Tên tool là tag có phạm vi giới hạn theo catalog, nên thích hợp để phân nhóm; tool call ID, conversation ID, raw arguments và customer ID không nên đưa vào labels Prometheus.
+`spring.ai.tool.call.id` belongs in **high-cardinality span attributes** for looking up a specific call, not as a metric tag. Tool name is a catalog-bounded tag and is suitable for grouping; tool call ID, conversation ID, raw arguments, and customer ID should not be placed in Prometheus labels.
 
-### Timer của advisor có thể lồng nhau
+### Advisor Timers Can Be Nested
 
-Một timer `spring.ai.chat.client` bao gồm thời gian đi qua các advisor; timer advisor bao gồm những advisor/model/tool bên trong nó. Vì vậy, **không cộng trực tiếp thời lượng của ChatClient + advisor + model + tool** rồi gọi đó là tổng thời gian request. Các khoảng đo có thể chồng nhau. Muốn phân tích bottleneck, dùng trace tree hoặc đo những phân đoạn không chồng nhau ở application layer.
+A `spring.ai.chat.client` timer includes the time spent traversing advisors; an advisor timer includes the inner advisors/models/tools inside it. Therefore, **do not directly sum ChatClient + advisor + model + tool durations** and call that total request time. Measured intervals can overlap. To analyze bottlenecks, use the trace tree or measure non-overlapping segments at the application layer.
 
-## 4. Bật Actuator, metrics và Prometheus
+## 4. Enabling Actuator, Metrics, and Prometheus
 
-Ví dụ Gradle cho Spring Boot ứng dụng:
+Example Gradle configuration for a Spring Boot application:
 
 ```gradle
 dependencies {
@@ -97,7 +97,7 @@ dependencies {
 }
 ```
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 management:
@@ -124,75 +124,75 @@ spring:
         log-completion: false
 ```
 
-Các property ghi nội dung đang tắt theo mặc định trong tài liệu Spring AI; để chúng ở `false` như một chính sách bảo mật tường minh. `/actuator/prometheus` là endpoint giám sát, không nên mở ra Internet công cộng. Giới hạn qua mạng nội bộ, authentication/network policy và scrape credentials phù hợp.
+Content-logging properties are disabled by default in Spring AI documentation; keeping them explicitly `false` acts as a clear security policy. `/actuator/prometheus` is a monitoring endpoint and should not be exposed to the public Internet. Restrict it via internal networks, authentication/network policies, and appropriate scrape credentials.
 
-Sau khi ứng dụng phát sinh traffic, kiểm tra metric ở endpoint hoặc qua Prometheus. Nếu không thấy metric, kiểm tra dependency Actuator/registry, endpoint exposure, bean model thực sự được quan sát, và liệu đã có lời gọi nào kết thúc chưa. Một timer chưa từng được dùng có thể chưa xuất hiện; không suy luận “hệ thống không chạy” chỉ từ việc không thấy time series.
+After the application generates traffic, inspect metrics at the endpoint or in Prometheus. If metrics are missing, check Actuator/registry dependencies, endpoint exposure, whether the model bean is actually observed, and whether any calls have finished yet. A timer that has never been invoked may not appear yet; do not conclude "the system is not running" simply from an absent time series.
 
-## 5. Hiểu tên meter và đơn vị
+## 5. Understanding Meter Names and Units
 
-Các metric từ Spring AI dùng tên Micrometer với dấu chấm, ví dụ `spring.ai.tool`. Prometheus chuyển thành underscore và thêm suffix:
+Metrics from Spring AI use dot-separated Micrometer names, such as `spring.ai.tool`. Prometheus converts dots to underscores and adds suffixes:
 
-| Micrometer / Observation | Series Prometheus phổ biến | Ý nghĩa |
+| Micrometer / Observation | Common Prometheus Series | Meaning |
 | --- | --- | --- |
-| `spring.ai.tool` | `spring_ai_tool_seconds_count` | Số tool executions hoàn tất được ghi nhận |
-| `spring.ai.tool` | `spring_ai_tool_seconds_sum` | Tổng thời gian tool executions hoàn tất, đơn vị giây |
-| `spring.ai.tool` | `spring_ai_tool_seconds_max` | Thời gian lớn nhất trong cửa sổ registry |
-| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_count` | Số model operations hoàn tất |
-| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_sum` | Tổng thời gian model operations |
-| `gen_ai.client.token.usage` | `gen_ai_client_token_usage_total` | Token theo provider/model và token type |
+| `spring.ai.tool` | `spring_ai_tool_seconds_count` | Number of completed tool executions recorded |
+| `spring.ai.tool` | `spring_ai_tool_seconds_sum` | Total duration of completed tool executions in seconds |
+| `spring.ai.tool` | `spring_ai_tool_seconds_max` | Maximum duration in the registry window |
+| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_count` | Number of completed model operations |
+| `gen_ai.client.operation` | `gen_ai_client_operation_seconds_sum` | Total duration of model operations |
+| `gen_ai.client.token.usage` | `gen_ai_client_token_usage_total` | Tokens by provider/model and token type |
 
-Long-task timer cho operation đang chạy có thể có series dạng `*_active_seconds_count` tùy cấu hình/phiên bản registry. Không dùng số operation đã hoàn tất để suy ra concurrency hiện tại. Tên Prometheus cụ thể có thể khác giữa Spring AI/Spring Boot/registry; luôn kiểm tra `/actuator/prometheus` thực tế trước khi chốt PromQL.
+A long-task timer for an active operation may emit series like `*_active_seconds_count` depending on registry configuration/version. Do not use completed operation counts to infer current concurrency. Exact Prometheus series names can vary across Spring AI/Spring Boot/registry versions; always inspect `/actuator/prometheus` directly before finalizing PromQL queries.
 
-Với token usage, Spring AI có `gen_ai_token_type=input`, `output` và `total`. Khi tính tổng, dùng **hoặc** `total` **hoặc** `input+output`; cộng cả ba sẽ đếm đôi. Provider không cung cấp usage thì counter có thể thiếu dữ liệu: ghi trạng thái `usage_missing` ở metric ứng dụng nếu cần mức bao phủ, không tự coi thiếu usage bằng 0 token.
+For token usage, Spring AI uses `gen_ai_token_type=input`, `output`, and `total`. When computing totals, use **either** `total` **or** `input+output`; summing all three double-counts. When a provider does not supply usage, counters may miss data: record a `usage_missing` status in an application metric if coverage tracking is needed, rather than treating missing usage as 0 tokens.
 
-## 6. Đếm số tool calls theo đúng tầng
+## 6. Counting Tool Calls at the Right Layer
 
-Không nhầm giữa số lần mô hình **đề xuất** gọi và số lần tool thực sự **chạy**.
+Do not confuse how many times the model **proposed** a call with how many times a tool actually **ran**.
 
-| Tình huống | Tool proposed | Tool executed | Ghi nhận phù hợp |
+| Scenario | Tool Proposed | Tool Executed | Appropriate Recording |
 | --- | ---: | ---: | --- |
-| Mô hình yêu cầu một callback hợp lệ | 1 | 1 | Execution count tăng |
-| Mô hình yêu cầu 3 callback cùng lượt | 3 | Tùy số đã chạy | Đếm từng callback thực thi |
-| Tool chờ human confirmation | 1 | 0 ở thời điểm pause | `pending_approval`, không tăng “executed” |
-| Tool bị từ chối bởi policy trước execution | 1 | 0 | `denied_before_execution` |
-| Callback ném exception | 1 | 1 attempt | Execution count tăng và ghi error |
-| Callback trả DTO `NOT_FOUND` | 1 | 1 | Execution thành công về kỹ thuật nhưng outcome nghiệp vụ khác |
-| Người dùng hủy job trước khi worker nhận | 1 tool khởi chạy | Tool khởi chạy đã xong | Job trạng thái riêng; không tự tăng tool execution mới |
+| Model requests one valid callback | 1 | 1 | Execution count increments |
+| Model requests 3 callbacks in one turn | 3 | Depends on how many ran | Count each executed callback |
+| Tool awaits human confirmation | 1 | 0 at pause time | `pending_approval`, do not increment "executed" |
+| Tool rejected by policy prior to execution | 1 | 0 | `denied_before_execution` |
+| Callback throws an exception | 1 | 1 attempt | Execution count increments and records error |
+| Callback returns `NOT_FOUND` DTO | 1 | 1 | Technically successful execution, but distinct business outcome |
+| User cancels job before worker picks it up | 1 initiating tool | Initiating tool already finished | Separate job status; do not increment a new tool execution |
 
-Mặc định `spring.ai.tool` là chỉ số tốt cho callback executions được quan sát. Nếu muốn biết **model proposed tool calls**, hãy thu thập ở nơi xử lý `ChatResponse`/`AssistantMessage.ToolCall`, trước `ToolCallingManager`. Không dùng một tool invocation counter để báo “model tool-selection rate” vì những lời gọi không được thực thi có thể không có observation.
+By default, `spring.ai.tool` is a good metric for observed callback executions. If you want to know **model proposed tool calls**, collect them where `ChatResponse`/`AssistantMessage.ToolCall` is processed, before `ToolCallingManager`. Do not use a tool invocation counter to report "model tool-selection rate" because unexecuted calls may have no observation.
 
-Các metric gợi ý do ứng dụng định nghĩa:
+Suggested application-defined metrics:
 
-- `app.ai.tool.proposals`: số lời gọi tool mô hình đề xuất (bao gồm chưa được chạy).
-- `app.ai.tool.outcomes`: callback/service trả outcome nghiệp vụ, ví dụ `success`, `not_found`, `denied`, `partial`.
-- `app.ai.turn.tool.calls`: histogram/distribution về số callback attempts trong một user turn.
-- `app.ai.turn.model.calls`: distribution về model rounds trong user turn.
-- `app.ai.tool.corrections`: số model retries nhằm sửa arguments sau validation error.
+- `app.ai.tool.proposals`: number of tool calls proposed by the model (including those not yet executed).
+- `app.ai.tool.outcomes`: business outcomes returned by callbacks/services, e.g., `success`, `not_found`, `denied`, `partial`.
+- `app.ai.turn.tool.calls`: histogram/distribution of callback attempts within a user turn.
+- `app.ai.turn.model.calls`: distribution of model rounds within a user turn.
+- `app.ai.tool.corrections`: number of model retries aimed at fixing arguments after validation errors.
 
-Định nghĩa rõ nguồn phát event, tránh cùng một tool được cả callback wrapper và advisor hook tăng counter hai lần.
+Clearly define the event source so the same tool is not double-counted by both a callback wrapper and an advisor hook.
 
-## 7. Phân biệt bốn loại độ trễ
+## 7. Distinguishing Four Types of Latency
 
-“Độ trễ” không chỉ có một con số:
+"Latency" is not a single number:
 
-1. **End-to-end user turn latency**: từ ứng dụng tiếp nhận yêu cầu đến khi trả lời cuối hoặc trả trạng thái `WAITING_APPROVAL`/`QUEUED`.
-2. **Model latency**: thời gian từng `ChatModel.call()/stream()`, có thể cộng nhiều model rounds trong một turn.
-3. **Tool execution latency**: thời gian callback chạy, bao gồm mạng, database và logic nghiệp vụ bên dưới.
-4. **Business job completion latency**: thời gian từ khi nhận job đến trạng thái cuối `SUCCEEDED/FAILED/CANCELLED`; có thể kéo dài nhiều phút và không bằng HTTP response time.
+1. **End-to-end user turn latency**: from application intake until the final answer or `WAITING_APPROVAL`/`QUEUED` status is returned.
+2. **Model latency**: duration of each `ChatModel.call()/stream()`, which may sum across multiple model rounds in a turn.
+3. **Tool execution latency**: duration of callback execution, including network, database, and underlying business logic.
+4. **Business job completion latency**: time from job acceptance to terminal state `SUCCEEDED/FAILED/CANCELLED`; this can span minutes and does not equal HTTP response time.
 
-Với streaming còn có:
+For streaming, there are also:
 
-- **TTFT (time to first token)**: từ lúc bắt đầu request đến khi người dùng nhận được token có nội dung đầu tiên.
-- **Time to last token**: cho đến khi stream kết thúc.
-- **Time spent waiting for tool** và time-to-first-visible-content sau tool round.
+- **TTFT (time to first token)**: from request start until the user receives the first content token.
+- **Time to last token**: until the stream ends.
+- **Time spent waiting for tool** and time-to-first-visible-content after a tool round.
 
-Không dùng timestamp ngay khi `.stream()` trả một `Flux` để đo tổng streaming duration; pipeline phản ứng có thể chưa được subscribe. Bắt đầu đo ở subscribe/request boundary, TTFT khi nhận token thực sự có nội dung, và kết thúc ở terminal signal (complete/error/cancel). Nếu tool response được stream/aggregate, đừng đếm mỗi chunk như một tool call.
+Do not take a timestamp right when `.stream()` returns a `Flux` to measure total streaming duration; the reactive pipeline may not have been subscribed yet. Start measuring at the subscribe/request boundary, record TTFT when the first meaningful content token arrives, and end at the terminal signal (complete/error/cancel). If tool responses are streamed/aggregated, do not count each chunk as a tool call.
 
-## 8. Latency p50/p95/p99 và histogram
+## 8. Latency p50/p95/p99 and Histograms
 
-Average latency hữu ích nhưng có thể che tail latency. Một tool có 99 lượt chạy trong 100 ms và 1 lượt chạy 30 s có average thấp nhưng ảnh hưởng người dùng rất lớn. Theo dõi p50, p95 và p99 theo tool name/capability, kèm volume.
+Average latency is useful but can hide tail latency. A tool running 99 times in 100 ms and once in 30 s has a low average yet severely impacts users. Track p50, p95, and p99 by tool name/capability alongside volume.
 
-Muốn dùng `histogram_quantile` trong Prometheus, cần bật histogram cho timer quan tâm. Ví dụ `application.properties`:
+To use `histogram_quantile` in Prometheus, enable histograms on the timers of interest. Example `application.properties`:
 
 ```properties
 management.metrics.distribution.percentiles-histogram.spring.ai.tool=true
@@ -200,7 +200,7 @@ management.metrics.distribution.percentiles-histogram.gen_ai.client.operation=tr
 management.metrics.distribution.percentiles-histogram.app.ai.turn.duration=true
 ```
 
-Tính p95 của tool calls theo tên (kiểm tra đúng tên series do ứng dụng xuất):
+Compute p95 of tool calls by name (verify the exact series name exported by your application):
 
 ```promql
 histogram_quantile(
@@ -211,34 +211,34 @@ histogram_quantile(
 )
 ```
 
-Khi traffic thấp, p99 có thể không ổn định; cần hiển thị sample count, thời gian quan sát và có thể kéo dài cửa sổ. Bật histogram ở nhiều metric có hàng nghìn tag values sẽ làm tăng số time series; giới hạn label cardinality và chỉ bật bucket cho SLO quan trọng.
+At low traffic, p99 can be unstable; display sample count, observation window, and widen the window if needed. Enabling histograms on metrics with thousands of tag values multiplies time series count; restrict label cardinality and enable buckets only for key SLOs.
 
-## 9. Định nghĩa lỗi kỹ thuật, lỗi nghiệp vụ và kết quả không đầy đủ
+## 9. Defining Technical Errors, Business Errors, and Partial Results
 
-Một lần gọi tool “không ném exception” **không bảo đảm** người dùng nhận được kết quả mong muốn.
+A tool call that "does not throw an exception" **does not guarantee** the user got the expected outcome.
 
-| Trường hợp | Technical outcome | Business outcome | Ghi metric |
+| Case | Technical Outcome | Business Outcome | Metric Recording |
 | --- | --- | --- | --- |
-| Callback trả dữ liệu tồn kho hợp lệ | `success` | `success` | Tool execution bình thường |
-| Callback trả `NOT_FOUND` | `success` | `not_found` | Không tính vào exception error |
-| Callback trả `PARTIAL` | `success` | `partial` | Theo dõi data completeness |
-| `ToolExecutionExceptionProcessor` đổi validation exception thành chuỗi tool error cho model | Có thể được xem là thao tác đã xử lý, không còn uncaught exception | `invalid_arguments` | Ghi semantic outcome riêng |
-| Unauthorized bị ném ra caller | `error` nếu observation thấy exception | `denied` | Security counter + technical error tùy boundary |
-| Timeout dependency và caller nhận exception | `error` | `failed` | Exception timer và classified error |
-| Tool trả `JobAccepted(QUEUED)` | `success` | `accepted_pending` | Không tính là job completed |
-| Job chạy nền thất bại sau khi tool trả `QUEUED` | Tool call ban đầu vẫn thành công | `job_failed` | Ghi vào operation metric ở worker |
+| Callback returns valid inventory data | `success` | `success` | Normal tool execution |
+| Callback returns `NOT_FOUND` | `success` | `not_found` | Do not count as an exception error |
+| Callback returns `PARTIAL` | `success` | `partial` | Track data completeness |
+| `ToolExecutionExceptionProcessor` turns validation exception into a tool error string for the model | May be treated as handled, with no uncaught exception | `invalid_arguments` | Record a separate semantic outcome |
+| Unauthorized thrown to caller | `error` if the observation sees the exception | `denied` | Security counter + technical error depending on boundary |
+| Dependency timeout and caller receives exception | `error` | `failed` | Exception timer and classified error |
+| Tool returns `JobAccepted(QUEUED)` | `success` | `accepted_pending` | Do not count as job completed |
+| Background job fails after tool returned `QUEUED` | Initial tool call still succeeded | `job_failed` | Recorded in worker's operation metric |
 
-Vì Spring AI có thể chuyển exception thành tool response để mô hình sửa arguments, một số lỗi nghiệp vụ/validation **không hiện dưới tag `error!="none"`** của timer nếu ngoại lệ không thoát ra khỏi observation. Đồng thời, việc có lỗi exception không chứng minh mọi lần gọi đó gây thất bại ở cấp user turn: hệ thống có thể retry thành công.
+Because Spring AI can convert exceptions into tool responses so the model can fix arguments, some business/validation errors **do not appear under `error!="none"`** on the timer if the exception never escapes the observation. Conversely, an exception does not prove every such call failed at the user turn level: the system may retry and succeed.
 
-Bởi vậy dashboard nên có ít nhất hai góc nhìn: *exception/transport error rate* và *semantic business outcome rate*.
+Therefore, dashboards should provide at least two views: *exception/transport error rate* and *semantic business outcome rate*.
 
-## 10. Tỷ lệ hoàn tất cần có mẫu số nhất quán
+## 10. Completion Rates Need Consistent Denominators
 
-Một chỉ số “task completion rate” phải trả lời: **mục tiêu nào**, **tập yêu cầu nào**, **cửa sổ thời gian nào**, **khi nào xem là hoàn tất**.
+Any "task completion rate" metric must answer: **which goal**, **which request set**, **which time window**, and **when it counts as completed**.
 
-### 10.1 Turn completion rate
+### 10.1 Turn Completion Rate
 
-Ví dụ các outcome của một user turn:
+Example outcomes for a user turn:
 
 ```java
 public enum TurnOutcome {
@@ -254,45 +254,45 @@ public enum TurnOutcome {
 }
 ```
 
-Một định nghĩa vận hành có thể là:
+One operational definition could be:
 
 \[
 \text{Turn completion rate} =
-\frac{\text{turns có outcome = COMPLETED}}
-{\text{tất cả turn đã có outcome cuối của lượt xử lý}}
+\frac{\text{turns with outcome = COMPLETED}}
+{\text{all turns that reached a final turn-handling outcome}}
 \]
 
-Khi tính mẫu số, công bố rõ có bao gồm `NEEDS_INPUT`, `WAITING_APPROVAL` và `JOB_ACCEPTED` không. Một lựa chọn là coi chúng là **lượt đã được xử lý nhưng chưa hoàn tất mục tiêu**; như vậy completion rate phản ánh trải nghiệm hiện tại, không biến accepted thành succeeded.
+When computing the denominator, explicitly state whether `NEEDS_INPUT`, `WAITING_APPROVAL`, and `JOB_ACCEPTED` are included. One option is to treat them as **handled turns whose goal is not yet completed**; this way, completion rate reflects immediate experience without turning accepted into succeeded.
 
-Không dùng `HTTP 200`, `ChatResponse` có text hoặc `model finishReason=stop` làm bằng chứng duy nhất rằng mục tiêu đã xong. Cần quy tắc nghiệp vụ hoặc evaluator/feedback phù hợp. Với câu hỏi thông tin, có thể dựa trên kiểm tra response format, tool result, assertions hoặc đánh giá chất lượng riêng; phân biệt “assistant đã trả lời” với “câu trả lời đúng”.
+Do not use `HTTP 200`, non-empty `ChatResponse` text, or `model finishReason=stop` as sole proof that the goal succeeded. Use appropriate business rules or evaluators/feedback. For informational queries, you can rely on response format checks, tool results, assertions, or separate quality evaluation; distinguish "the assistant replied" from "the answer is correct".
 
-### 10.2 Business operation completion rate
+### 10.2 Business Operation Completion Rate
 
-Với job chạy nền, lưu outcome ở **trạng thái terminal**:
+For background jobs, record outcomes at **terminal states**:
 
 \[
 \text{Terminal job success rate} =
-\frac{\text{job chuyển sang SUCCEEDED}}
-{\text{job chuyển sang SUCCEEDED, FAILED hoặc CANCELLED}}
+\frac{\text{jobs transitioning to SUCCEEDED}}
+{\text{jobs transitioning to SUCCEEDED, FAILED, or CANCELLED}}
 \]
 
-Những job còn `QUEUED/RUNNING` không có trong mẫu số này. Đây là success rate của *job đã kết thúc*, không phải xác suất job mới nộp sẽ thành công. Nếu backlog tăng mạnh, terminal rate có thể vẫn cao trong khi số job tồn đọng ngày càng lớn.
+Jobs still `QUEUED/RUNNING` are excluded from this denominator. This is the success rate of *finished jobs*, not the probability that a newly submitted job will succeed. If a backlog grows rapidly, the terminal rate may stay high while pending jobs pile up.
 
-Để đo trải nghiệm từ lúc bắt đầu, tạo **cohort theo thời điểm job được nhận** rồi theo dõi tỷ lệ đạt `SUCCEEDED` trong một SLA, ví dụ 15 phút. Job không kết thúc trong SLA được xem là không đạt SLA của cohort dù sau đó thành công. Không so sánh số job bắt đầu tuần này với số job kết thúc tuần này nếu pipeline tồn đọng hoặc cross-week.
+To measure experience from intake, build **cohorts by job acceptance time** and track the share reaching `SUCCEEDED` within an SLA, such as 15 minutes. A job not finishing within the SLA counts as missing the cohort's SLA even if it succeeds later. Do not divide jobs finished this week by jobs started this week when the pipeline has carry-over or cross-week backlog.
 
-### 10.3 Tool-call execution success rate
+### 10.3 Tool-Call Execution Success Rate
 
 \[
 \text{Tool technical success rate} =
-\frac{\text{tool invocations không phát sinh uncaught error}}
-{\text{tool invocations đã kết thúc}}
+\frac{\text{tool invocations with no uncaught error}}
+{\text{completed tool invocations}}
 \]
 
-Chỉ số này hữu ích để giám sát hạ tầng, nhưng không thay thế completion rate của người dùng hoặc nghiệp vụ. Một turn có thể gọi ba tool thành công nhưng vẫn kết thúc `NEEDS_INPUT`.
+This metric is useful for infrastructure monitoring, but it does not replace user or business completion rates. A turn may invoke three tools successfully and still finish with `NEEDS_INPUT`.
 
-## 11. Ví dụ Micrometer: ghi metric turn ở lớp ứng dụng
+## 11. Micrometer Example: Recording Turn Metrics at the Application Layer
 
-Spring AI có timer cho các thành phần framework; ứng dụng cần tự đo outcome của **một lượt người dùng**. Ví dụ với Micrometer, dùng enum để giới hạn tag values:
+Spring AI provides timers for framework components; the application needs to measure the outcome of **a user turn**. Example with Micrometer using enums to bound tag values:
 
 ```java
 import io.micrometer.core.instrument.Counter;
@@ -351,9 +351,9 @@ public final class AiTurnMetrics {
 }
 ```
 
-Đây là metric **do ứng dụng định nghĩa**; Spring AI không tự xuất các tên `app.ai.*`. `WorkflowKind` và `TurnOutcome` có tập giá trị hữu hạn do code định nghĩa; không dùng tên người dùng, mã đơn, câu prompt hoặc ID hội thoại làm tag.
+These are **application-defined** metrics; Spring AI does not emit `app.ai.*` names automatically. `WorkflowKind` and `TurnOutcome` have finite, code-defined values; never use user names, order IDs, prompts, or conversation IDs as tags.
 
-Nơi gọi recorder:
+Where the recorder is called:
 
 ```java
 long startedNanos = System.nanoTime();
@@ -377,13 +377,13 @@ finally {
 }
 ```
 
-`TurnExecutionStats`, `AssistantResult`, `orchestrator` và `classifyOutcome` là thành phần ứng dụng cần triển khai. Đoạn ví dụ cho request đồng bộ; với streaming/reactive cần ghi ở terminal signal và bảo vệ chỉ ghi một lần. Sử dụng `System.nanoTime()` để đo duration, không lấy chênh lệch giữa hai `LocalDateTime` phụ thuộc clock.
+`TurnExecutionStats`, `AssistantResult`, `orchestrator`, and `classifyOutcome` are application components you implement. This snippet shows a synchronous request; for streaming/reactive flows, record at the terminal signal and guard to record only once. Use `System.nanoTime()` to measure duration rather than taking the difference between two clock-dependent `LocalDateTime` values.
 
-**Quan trọng:** mẫu số tăng một lần cho mỗi lượt xử lý thật sự kết thúc, không tăng mỗi lần model chạy. Nếu có retry ở HTTP/controller do client gửi lại cùng yêu cầu, phải xác định metric `turns` đếm *request attempts* hay *unique user intents* và dùng idempotency key khi muốn đo unique intents.
+**Important:** the denominator increments once per truly finished turn handling, not on every model call. If there are HTTP/controller retries where the client resends the same request, clarify whether `turns` counts *request attempts* or *unique user intents* and use an idempotency key when measuring unique intents.
 
-## 12. Ghi outcome nghiệp vụ của tool mà không đếm trùng
+## 12. Recording Business Tool Outcomes Without Double Counting
 
-Một callback có thể hoàn thành về kỹ thuật nhưng trả `NOT_FOUND`, `DENIED` hoặc `PARTIAL`. Có thể định nghĩa enum nghiệp vụ có giới hạn:
+A callback can complete technically while returning `NOT_FOUND`, `DENIED`, or `PARTIAL`. You can define a bounded business enum:
 
 ```java
 public enum BusinessToolOutcome {
@@ -396,7 +396,7 @@ public enum BusinessToolOutcome {
 }
 ```
 
-Ghi một event ở **cùng một boundary đã chọn**, ví dụ ngay sau service trả kết quả hoặc tại wrapper xử lý lỗi được chuẩn hóa:
+Record one event at the **chosen single boundary**, such as right after the service returns or in a standardized error-mapping wrapper:
 
 ```java
 public void recordBusinessToolOutcome(
@@ -414,29 +414,29 @@ public void recordBusinessToolOutcome(
 }
 ```
 
-`toolCatalog.requireKnownMetricName(...)` là hàm ứng dụng: nó chỉ trả tên tool thuộc catalog có giới hạn; tool không rõ có thể ánh xạ thành `other`. Không dùng raw URL, tên file hoặc resource ID làm `tool` tag.
+`toolCatalog.requireKnownMetricName(...)` is an application helper: it only returns a tool name from a bounded catalog; unknown tools can be mapped to `other`. Do not use raw URLs, file names, or resource IDs as the `tool` tag.
 
-Nên ghi semantic outcome sau khi đã phân loại validation, authorization và error-result mapping. Nếu `ToolExecutionExceptionProcessor` biến lỗi thành tool result, hãy đặt hook ở lớp biết được code lỗi đó; chỉ nhìn vào `catch (Exception)` quanh tool method sẽ bỏ sót lỗi đã được xử lý.
+Record the semantic outcome after validation, authorization, and error-result mapping have been classified. If `ToolExecutionExceptionProcessor` turns an error into a tool result, place the hook at the layer that sees that error code; relying solely on `catch (Exception)` around the tool method will miss handled errors.
 
-Nếu tool call bị chặn **trước** callback, ví dụ approval gate, metric riêng `app.ai.tool.proposals{decision="waiting_approval"}` phù hợp hơn là giả vờ có execution outcome. Với thao tác tạo job, kết quả callback `accepted_pending` không tạo `job_succeeded`; worker mới ghi outcome khi job terminal.
+If a tool call is blocked **before** the callback, such as at an approval gate, a separate metric like `app.ai.tool.proposals{decision="waiting_approval"}` is more accurate than pretending an execution outcome occurred. For job-creation operations, a callback returning `accepted_pending` does not emit `job_succeeded`; only the worker records the outcome when the job reaches a terminal state.
 
-## 13. Metric cho job dài và human approval
+## 13. Metrics for Long-Running Jobs and Human Approval
 
-Với nghiệp vụ chạy nền, cần đo nhiều thời gian độc lập:
+For background business processes, measure multiple independent durations:
 
-| Metric ứng dụng | Bắt đầu | Kết thúc |
+| Application Metric | Start | End |
 | --- | --- | --- |
 | Approval wait | `WAITING_APPROVAL` | `APPROVED/REJECTED/EXPIRED` |
 | Queue wait | `QUEUED` | `RUNNING` |
 | Execution duration | `RUNNING` | `SUCCEEDED/FAILED/CANCELLED` |
-| End-to-end job duration | Job được nhận | Trạng thái terminal |
-| Cancel acknowledgement | `CANCEL_REQUESTED` | `CANCELLED` hoặc terminal khác |
+| End-to-end job duration | Job accepted | Terminal state |
+| Cancel acknowledgement | `CANCEL_REQUESTED` | `CANCELLED` or another terminal state |
 
-Không mở một Micrometer `Timer.Sample` trong JVM lúc nhận job rồi giữ nó ở memory hàng giờ để “đo thời gian” nếu worker có thể chạy ở tiến trình khác. Lưu timestamp bền vững trong database, và khi chuyển trạng thái terminal mới tính `Duration.between(...)`, kiểm tra giá trị không âm, rồi ghi timer.
+Do not open a Micrometer `Timer.Sample` in JVM memory at job intake and hold it for hours to "measure time" if the worker may run in a different process. Persist durable timestamps in the database, and upon transitioning to a terminal state compute `Duration.between(...)`, validate it is non-negative, and record it to the timer.
 
-Để tránh tăng terminal counter nhiều lần do retry/broker duplicate, chỉ ghi metric tại **một transition terminal thành công** hoặc dùng event outbox có event ID để deduplicate. Khi triển khai chính xác-khi-một-lần không khả thi giữa database và exporter, có thể tính terminal counts từ nguồn trạng thái nghiệp vụ hoặc job events đáng tin cậy và đối soát với metrics.
+To avoid incrementing terminal counters multiple times due to retries or broker duplicates, record the metric only on **a single successful state transition** or use an outbox with an event ID for deduplication. When exact-once delivery between database and metrics exporter is not feasible, compute terminal counts from the authoritative business state or reliable job events and reconcile against metrics.
 
-Ví dụ event:
+Example event:
 
 ```json
 {
@@ -450,13 +450,13 @@ Ví dụ event:
 }
 ```
 
-`operationId` nên nằm trong audit log/trace hoặc event store, **không** nằm trong metric label.
+`operationId` belongs in audit logs/traces or event stores, **not** in metric labels.
 
-## 14. PromQL: số lượt gọi, lỗi và latency
+## 14. PromQL: Call Counts, Errors, and Latency
 
-Các ví dụ dưới đây dùng tên series Prometheus như tài liệu Spring AI 2.1. Kiểm tra series thực tế của ứng dụng trước khi đưa lên dashboard.
+The examples below use Prometheus series names from Spring AI 2.1 documentation. Verify your application's actual exported series before putting them on a dashboard.
 
-**Số tool executions mỗi giây theo tool:**
+**Tool executions per second by tool:**
 
 ```promql
 sum by (spring_ai_tool_definition_name) (
@@ -464,7 +464,7 @@ sum by (spring_ai_tool_definition_name) (
 )
 ```
 
-**Tỷ lệ exception của tool executions:**
+**Exception rate of tool executions:**
 
 ```promql
 sum by (spring_ai_tool_definition_name) (
@@ -479,9 +479,9 @@ clamp_min(
 )
 ```
 
-Đây là tỷ lệ exception được observation thấy, **không** phải tỷ lệ business failures. Nên hiển thị kèm volume; ở tool rất ít traffic, đừng bật alert dựa trên một mẫu đơn lẻ.
+This is the exception rate seen by the observation, **not** the business failure rate. Display it alongside volume; for very low-traffic tools, do not trigger alerts based on a single sample.
 
-**Số model calls mỗi phút:**
+**Model calls per minute:**
 
 ```promql
 sum by (gen_ai_request_model) (
@@ -489,7 +489,7 @@ sum by (gen_ai_request_model) (
 ) * 60
 ```
 
-**Average model latency theo provider:**
+**Average model latency by provider:**
 
 ```promql
 sum by (gen_ai_system) (
@@ -504,13 +504,13 @@ clamp_min(
 )
 ```
 
-**p95 latency của tool:** dùng histogram như mục 8, không lấy max làm p95. Với `app.ai.turn.duration` custom timer, có thể cấu hình histogram tương tự để tính p95 end-to-end.
+**Tool p95 latency:** use histograms as in Section 8; do not treat max as p95. For the custom `app.ai.turn.duration` timer, you can similarly configure a histogram to compute end-to-end p95.
 
-## 15. PromQL: tỷ lệ hoàn tất ở cấp ứng dụng
+## 15. PromQL: Application-Level Completion Rates
 
-Giả sử `AiTurnMetrics` ở mục 11 ghi counter `app.ai.turns`, Prometheus xuất `app_ai_turns_total` với tag `workflow` và `outcome`.
+Suppose `AiTurnMetrics` in Section 11 records the `app.ai.turns` counter, and Prometheus exports `app_ai_turns_total` with `workflow` and `outcome` tags.
 
-**Turn completion rate trên các lượt đã có outcome:**
+**Turn completion rate over turns with an outcome:**
 
 ```promql
 sum by (workflow) (
@@ -525,9 +525,9 @@ clamp_min(
 )
 ```
 
-Với completion rate này, `waiting_approval` và `job_accepted` nằm ở mẫu số nhưng không nằm ở tử số. Nếu tổ chức chỉ muốn tính những turn đã đi đến một outcome terminal “hoàn tất/thất bại”, phải đổi định nghĩa và loại pending khỏi mẫu số một cách tường minh; **không âm thầm thay công thức khi báo cáo SLO**.
+With this completion rate, `waiting_approval` and `job_accepted` sit in the denominator but not in the numerator. If your organization wants to count only turns that reached a terminal "completed/failed" outcome, update the definition and explicitly exclude pending states from the denominator; **never silently alter the formula when reporting SLOs**.
 
-**Semantic tool outcome rate**, khi ứng dụng ghi `app.ai.tool.business.outcomes`:
+**Semantic tool outcome rate**, when the application records `app.ai.tool.business.outcomes`:
 
 ```promql
 sum by (tool) (
@@ -542,9 +542,9 @@ clamp_min(
 )
 ```
 
-Cần kiểm tra contract của từng tool: `NOT_FOUND` đôi khi là kết quả hợp lệ đáp ứng mục tiêu “có tồn tại hay không?” và không nhất thiết tính vào failure. Có thể tách “semantic success” và “task achieved” thay vì bắt tất cả tool cùng công thức.
+Check each tool's contract: `NOT_FOUND` is sometimes a valid result answering "does it exist?" and should not necessarily count as a failure. You can separate "semantic success" and "task achieved" instead of forcing every tool into one formula.
 
-**Terminal job success rate** cần một counter ví dụ `app_ai_operations_terminal_total{status="succeeded|failed|cancelled"}` được worker ghi đúng một lần mỗi transition:
+**Terminal job success rate** needs a counter such as `app_ai_operations_terminal_total{status="succeeded|failed|cancelled"}` recorded by the worker exactly once per transition:
 
 ```promql
 sum(increase(app_ai_operations_terminal_total{status="succeeded"}[24h]))
@@ -555,29 +555,29 @@ clamp_min(
 )
 ```
 
-Nhớ rằng metric này chỉ nói về job đã kết thúc. Để đo job còn tồn đọng và SLA theo cohort, truy vấn job store hoặc xuất thêm gauge theo trạng thái, tuổi job đang chờ và histogram thời gian đến terminal.
+Remember that this metric only describes finished jobs. To track backlog and cohort SLAs, query the job store or export gauges by status, waiting job age, and a histogram of time to terminal state.
 
-## 16. Một dashboard thực dụng
+## 16. A Pragmatic Dashboard
 
-Một dashboard cho vận hành Spring AI Tool Calling có thể bố trí:
+An operational dashboard for Spring AI Tool Calling can be organized as follows:
 
-| Khu vực | Biểu đồ | Vì sao cần |
+| Section | Charts | Why It Matters |
 | --- | --- | --- |
-| Lưu lượng | User turns/phút; model calls/turn; tool calls/turn | Phát hiện vòng model/tool tăng bất thường |
-| Độ trễ | Turn p50/p95/p99; model p95; tool p95 theo tên | Tìm bottleneck và tail latency |
-| Độ ổn định | Tool exception rate; timeout; dependency error; correction retries | Phân biệt validation với lỗi hệ thống |
-| Chất lượng | Turn completion; business outcome; needs-input/partial rate | Không đánh đồng HTTP success với mục tiêu đã đạt |
-| Quy trình dài | Approval pending/expired; job queue depth; job age; terminal success | Phát hiện công việc bị mắc kẹt |
-| Chi phí liên quan | Input/output tokens theo model và số rounds | Nhìn thấy tác động khi model gọi tool nhiều vòng |
-| Triển khai | Model version, tool catalog version, release/canary | So sánh regression trước và sau cập nhật |
+| Traffic | User turns/min; model calls/turn; tool calls/turn | Spot abnormal spikes in model/tool loops |
+| Latency | Turn p50/p95/p99; model p95; tool p95 by name | Identify bottlenecks and tail latency |
+| Reliability | Tool exception rate; timeouts; dependency errors; correction retries | Distinguish validation issues from system failures |
+| Quality | Turn completion; business outcomes; needs-input/partial rates | Avoid equating HTTP success with goal completion |
+| Long-running flows | Approval pending/expired; job queue depth; job age; terminal success | Detect stuck work |
+| Cost-related | Input/output tokens by model and round count | See the impact when the model makes many tool rounds |
+| Rollouts | Model version, tool catalog version, release/canary | Compare regressions before and after updates |
 
-Sử dụng dimension có số giá trị thấp như `workflow`, `environment`, `provider`, `model`, `toolName` (từ catalog có giới hạn), `outcome` và `riskTier`. Nếu catalog có hàng nghìn tool, có thể gom các tool ít traffic vào nhóm `other` hoặc đặt giới hạn metric cardinality.
+Use low-cardinality dimensions such as `workflow`, `environment`, `provider`, `model`, `toolName` (from a bounded catalog), `outcome`, and `riskTier`. If a catalog has thousands of tools, group low-traffic tools under `other` or enforce metric cardinality caps.
 
-Ghi nhận các mốc deployment và catalog update trên dashboard. Nếu wrong-tool attempts hoặc invalid arguments tăng sau khi đổi description/schema, đây có thể là lỗi chọn tool chứ không phải sự cố backend.
+Annotate deployments and catalog updates on the dashboard. If wrong-tool attempts or invalid arguments spike after changing descriptions/schemas, that may be a tool-selection issue rather than a backend outage.
 
-## 17. Tracing để điều tra một lượt nhiều vòng
+## 17. Using Tracing to Investigate Multi-Round Turns
 
-Metric cho biết **có vấn đề**; trace giúp biết **vấn đề nằm ở đâu**. Một trace có thể có cây span:
+Metrics tell you **there is a problem**; traces help show **where the problem is**. A trace may contain a span tree like:
 
 ```text
 HTTP POST /assist
@@ -591,23 +591,23 @@ HTTP POST /assist
         └── gen_ai.client.operation (model round #2)
 ```
 
-Trong Spring AI 2.1, `spring.ai.tool.call.id` có thể có trên trace để nối tool request và result; `spring.ai.tool.definition.name` là nhãn phù hợp để tìm nhóm tool. Dùng trace ID và request ID cho log correlation, nhưng không đưa chúng thành metric tags.
+In Spring AI 2.1, `spring.ai.tool.call.id` can appear on traces to pair tool requests and results; `spring.ai.tool.definition.name` is an appropriate label for filtering by tool. Use trace IDs and request IDs for log correlation, but do not turn them into metric tags.
 
-Với asynchronous jobs, trace ban đầu và worker có thể chạy ở hai process/thời điểm khác nhau. Mang trace context hoặc span link qua message broker/outbox khi phù hợp; không giả định một parent span HTTP còn active hàng giờ. Liên kết job event bằng `operationId` trong log/audit store (được kiểm soát quyền).
+For asynchronous jobs, the initial trace and worker may run in different processes and at different times. Carry trace context or span links across the message broker/outbox when appropriate; do not assume an HTTP parent span stays active for hours. Link job events using `operationId` in access-controlled logs/audit stores.
 
-Lưu ý: context propagation của streaming/async có thể khác theo provider SDK. Cần kiểm thử trace ở production topology, không giả định mọi HTTP child span luôn gắn đúng parent chỉ vì tool observation đã xuất hiện.
+Note: context propagation for streaming/async can vary by provider SDK. Test tracing in your production topology rather than assuming every HTTP child span is properly parented simply because the tool observation appeared.
 
-## 18. Chống label cardinality và rò rỉ dữ liệu
+## 18. Preventing Label Cardinality Explosions and Data Leaks
 
-Prometheus metric labels phải có **số tập giá trị hữu hạn, nhỏ**. Những trường không nên dùng làm metric tag:
+Prometheus metric labels must have **a small, finite set of values**. Fields that should not be used as metric tags:
 
-- `conversationId`, `toolCallId`, `requestId`, `jobId` hoặc UUID bất kỳ.
-- `userId`, `tenantId` tùy ý nếu có rất nhiều tenant; thay bằng nhóm tenant/tier được duyệt.
-- Raw prompt, tool arguments, query string, URL/path, email, số điện thoại, mã khách hàng.
-- Exception message hoặc stack trace tự do.
-- Tên tool không được catalog chuẩn hóa từ bên ngoài.
+- `conversationId`, `toolCallId`, `requestId`, `jobId`, or any UUID.
+- Arbitrary `userId`, `tenantId` if there are many tenants; use approved tenant groups/tiers instead.
+- Raw prompts, tool arguments, query strings, URLs/paths, emails, phone numbers, customer IDs.
+- Free-form exception messages or stack traces.
+- Unnormalized external tool names outside the catalog.
 
-Spring AI theo quy ước low-cardinality keys được thêm vào metrics/traces, còn high-cardinality keys chỉ vào traces. Tool arguments/results **không xuất mặc định** vì có thể chứa dữ liệu nhạy cảm. Cấu hình:
+Spring AI follows the convention of adding low-cardinality keys to metrics/traces while keeping high-cardinality keys on traces only. Tool arguments/results are **not exported by default** because they may contain sensitive data. Configuration:
 
 ```properties
 spring.ai.tools.observations.include-content=false
@@ -617,45 +617,45 @@ spring.ai.chat.observations.log-prompt=false
 spring.ai.chat.observations.log-completion=false
 ```
 
-Khi debug cần dữ liệu chi tiết, ưu tiên sampling có phạm vi và redaction, kiểm soát quyền xem trace/log và retention. Không bật `include-content=true` chỉ để làm dashboard metric vì nó đưa dữ liệu người dùng/tool vào telemetry backend.
+When debugging requires detailed data, prefer scoped sampling and redaction with strict trace/log access controls and retention. Do not enable `include-content=true` just to build dashboard metrics, as it sends user/tool data into the telemetry backend.
 
-## 19. Alerting theo SLO, không theo một con số rời rạc
+## 19. Alerting on SLOs, Not Isolated Numbers
 
-SLO ví dụ cần chỉnh theo nghiệp vụ, không phải cấu hình mặc định của Spring AI:
+Example SLOs must be tuned to business requirements rather than treated as Spring AI defaults:
 
-| SLO gợi ý | Điều kiện cảnh báo | Tránh báo động giả bằng |
+| Suggested SLO | Alert Condition | Avoiding False Positives |
 | --- | --- | --- |
-| Tool read p95 dưới 1.5 s | p95 vượt mục tiêu trong 10 phút | Yêu cầu số call tối thiểu |
-| Tool technical error dưới 1% | Tỷ lệ exception tăng ổn định | Tách lỗi validation đã được xử lý |
-| User turn completion ít nhất 95% | Completion giảm theo 1 giờ/cohort | Không tính `JOB_ACCEPTED` là hoàn tất |
-| Job 99% đạt terminal trong 15 phút | Backlog/age tăng, SLA cohort giảm | Đọc job store, không chỉ timer callback |
-| Lỗi phân quyền bất thường | `denied` tăng so với baseline | Không log raw ID hoặc raw prompt |
-| Tool calls/turn tăng đột biến | Lượt model/tool lặp vượt baseline | Kiểm tra deploy và loại yêu cầu |
+| Tool read p95 under 1.5 s | p95 exceeds target for 10 minutes | Require a minimum call count |
+| Tool technical error under 1% | Exception rate rises steadily | Separate handled validation errors |
+| User turn completion at least 95% | Completion drops over 1h / cohort | Do not count `JOB_ACCEPTED` as completed |
+| 99% of jobs reach terminal state in 15 min | Backlog/age grows, cohort SLA drops | Read the job store, not only callback timers |
+| Abnormal authorization failures | `denied` spikes over baseline | Do not log raw IDs or raw prompts |
+| Sudden spike in tool calls/turn | Model/tool loops exceed baseline | Check recent deploys and request categories |
 
-Để alert, kết hợp **volume threshold**, **burn rate** hoặc thời gian duy trì, và so với đường cơ sở. Một tool chỉ được dùng hai lần trong một giờ, một lần lỗi, có “error rate = 50%” nhưng chưa đủ cơ sở kết luận outage toàn hệ thống.
+For alerts, combine **volume thresholds**, **burn rates** or sustained windows, and baseline comparisons. A tool called twice in an hour with one failure shows a "50% error rate", which is insufficient evidence of a system-wide outage.
 
-Đo `tool calls per turn` và `model rounds per turn` như tín hiệu runaway loop. Dùng giới hạn thực thi ở `ToolCallingManager`/orchestrator để **chặn** vòng lặp; metrics chỉ quan sát và cảnh báo, không thay thế safeguard.
+Track `tool calls per turn` and `model rounds per turn` as runaway-loop signals. Use execution limits in `ToolCallingManager`/the orchestrator to **halt** loops; metrics only observe and alert, never replace safeguards.
 
-## 20. Kiểm thử metric để tránh sai lệch âm thầm
+## 20. Testing Metrics to Prevent Silent Drift
 
-Bài test cần kiểm tra đúng đơn vị đếm và boundary:
+Tests should verify exact counting units and boundaries:
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| Một turn gọi 2 model rounds, 3 tools | 1 turn; modelCalls=2; toolCalls=3 |
-| Model trả text không cần tool | 1 turn; toolCalls=0 |
-| Một reply có 2 tools nhưng một bị chặn trước execution | 2 proposals; chỉ đếm execution thực tế |
-| Tool trả `NOT_FOUND` | Technical success; business outcome `not_found` |
-| Exception processor đổi lỗi thành tool response | Semantic error count vẫn tăng |
-| Retry cùng dependency trong một callback | Một model tool invocation; nhiều dependency attempts |
-| HTTP client retry nguyên request | Request attempts tăng; unique intent chỉ tăng theo idempotency definition |
-| Job trả `QUEUED` | Turn có thể `job_accepted`; job success chưa tăng |
-| Broker gửi duplicate terminal event | Job terminal counter không tăng hai lần theo business event |
-| Stream phát 50 chunks | Một model invocation; TTFT và terminal duration đo đúng |
-| Hai request đồng thời | Counter/turn stats không trộn giữa request |
-| Tool arguments chứa token | Không xuất token/PII trong metric tags hoặc trace content mặc định |
+| One turn makes 2 model rounds, 3 tools | 1 turn; modelCalls=2; toolCalls=3 |
+| Model returns text without tools | 1 turn; toolCalls=0 |
+| Reply proposes 2 tools, one blocked before execution | 2 proposals; only count actual execution |
+| Tool returns `NOT_FOUND` | Technical success; business outcome `not_found` |
+| Exception processor turns error into tool response | Semantic error count still increments |
+| Retrying same dependency inside one callback | One model tool invocation; multiple dependency attempts |
+| HTTP client retries entire request | Request attempts increment; unique intent increments per idempotency definition |
+| Job returns `QUEUED` | Turn may be `job_accepted`; job success does not increment yet |
+| Broker delivers duplicate terminal event | Job terminal counter does not increment twice per business event |
+| Stream emits 50 chunks | One model invocation; TTFT and terminal duration measured accurately |
+| Two concurrent requests | Counters/turn stats do not mix between requests |
+| Tool arguments contain a token | No token/PII exported in metric tags or default trace content |
 
-Ví dụ unit test với `SimpleMeterRegistry`:
+Example unit test with `SimpleMeterRegistry`:
 
 ```java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -691,34 +691,34 @@ void shouldCountOneTurnAndThreeToolCalls() {
 }
 ```
 
-Có thể mở rộng test để đọc `DistributionSummary`, kiểm tra `totalAmount()=3` cho `app.ai.turn.tool.calls` và `totalAmount()=2` cho `app.ai.turn.model.calls`. Với integration test Spring AI, dùng model stub và callback spy để đảm bảo số `spring.ai.tool` observations đúng, rồi kiểm tra `error` tag khi exception thoát ra. Không chạy model thật trong unit tests chỉ để xác nhận counter.
+You can extend the test to read `DistributionSummary` and assert `totalAmount()=3` for `app.ai.turn.tool.calls` and `totalAmount()=2` for `app.ai.turn.model.calls`. For Spring AI integration tests, use a stub model and callback spy to ensure `spring.ai.tool` observation counts are accurate, then check the `error` tag when an exception escapes. Do not call real models in unit tests just to verify counters.
 
-Cần một test riêng cho state transition của job: sau hai message “SUCCEEDED” trùng nhau, database chỉ có một terminal transition; số event nghiệp vụ có thể bị lặp ở broker nhưng số job hoàn tất không được nhân đôi trong nguồn thống kê chuẩn.
+Write a dedicated test for job state transitions: after two duplicate "SUCCEEDED" messages, the database records only one terminal transition; business events may be duplicated at the broker, but completed job counts must not be doubled in the canonical statistics source.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-- [ ] Phân biệt user turn, model round, tool proposal, tool execution, retry và business operation.
-- [ ] Ghi rõ event tăng mỗi counter và mẫu số của từng tỷ lệ.
-- [ ] Dùng Micrometer/Actuator để quan sát Spring AI ChatClient, advisor, model và tool.
-- [ ] Kiểm tra metric names/tags thực tế trong exporter theo phiên bản đang chạy.
-- [ ] Đo calls/turn, model rounds/turn, error/validation/denied/partial outcomes và completion.
-- [ ] Tách technical exception rate khỏi semantic business failure rate.
-- [ ] Tách response nhận job `QUEUED` khỏi job terminal `SUCCEEDED`.
-- [ ] Theo dõi end-to-end turn latency, model/tool latency, job queue/processing time, TTFT và terminal stream latency.
-- [ ] Bật histogram có chọn lọc cho p95/p99, tránh tăng số time series không kiểm soát.
-- [ ] Sử dụng workflow/outcome/tool tags có giá trị hữu hạn; không dùng user/job/call IDs làm labels.
-- [ ] Giữ tool arguments/results, prompts/completions khỏi telemetry mặc định.
-- [ ] Dùng trace ID/operation ID cho điều tra chi tiết, không nhét chúng vào metric labels.
-- [ ] Dùng job store/outbox/idempotency để đếm terminal transitions chính xác.
-- [ ] Có dashboard nhìn đủ lưu lượng, độ trễ, lỗi, completion, backlog và chi phí token.
-- [ ] Đặt SLO và alert theo traffic volume, error budget và thời gian duy trì.
-- [ ] Test cả sync, streaming, multi-tool, retry, exception processor, confirmation và async jobs.
-- [ ] Theo dõi metric sau mỗi lần đổi model, tool catalog hoặc approval policy.
+- [ ] Distinguish user turn, model round, tool proposal, tool execution, retry, and business operation.
+- [ ] Document the exact event incrementing each counter and the denominator of every rate.
+- [ ] Use Micrometer/Actuator to observe Spring AI ChatClient, advisors, models, and tools.
+- [ ] Verify actual metric names/tags in the exporter for the running version.
+- [ ] Measure calls/turn, model rounds/turn, error/validation/denied/partial outcomes, and completion.
+- [ ] Separate technical exception rate from semantic business failure rate.
+- [ ] Separate responses accepting a `QUEUED` job from terminal `SUCCEEDED` jobs.
+- [ ] Track end-to-end turn latency, model/tool latency, job queue/processing time, TTFT, and terminal stream latency.
+- [ ] Selectively enable histograms for p95/p99 while avoiding unbounded time series growth.
+- [ ] Use finite workflow/outcome/tool tags; never use user/job/call IDs as labels.
+- [ ] Keep tool arguments/results and prompts/completions out of default telemetry.
+- [ ] Use trace IDs/operation IDs for detailed investigation, not inside metric labels.
+- [ ] Use a job store/outbox/idempotency mechanism to count terminal transitions accurately.
+- [ ] Build dashboards covering traffic, latency, errors, completion, backlog, and token cost.
+- [ ] Set SLOs and alerts using traffic volume, error budgets, and sustained windows.
+- [ ] Test sync, streaming, multi-tool, retry, exception processor, confirmation, and async job flows.
+- [ ] Monitor metrics after every model change, tool catalog change, or approval policy update.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
-- [Spring AI — Metrics Reference (2.1-SNAPSHOT, tên series và ví dụ PromQL; kiểm tra khác biệt với 2.1.0)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html)
+- [Spring AI — Metrics Reference (2.1-SNAPSHOT, series names and PromQL examples; check differences with 2.1.0)](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/observability/metrics.html)
 - [Spring AI 2.1 — Tool Calling Observability](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1 — ToolCallingAdvisor lifecycle hooks](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
 - [Spring AI 2.1 — Upgrade Notes (tool span/tag changes)](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
@@ -726,4 +726,4 @@ Cần một test riêng cho state transition của job: sau hai message “SUCCE
 - [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)
 - [Micrometer — Concepts: Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 
-Một hệ thống Spring AI Tool Calling có thể có rất nhiều tool executions “thành công” về kỹ thuật nhưng vẫn không hoàn tất mục tiêu người dùng. Vì vậy, hãy dùng **Spring AI observations** để đo model/tool durations và exceptions, rồi bổ sung **application metrics** có outcome và mẫu số rõ ràng để đo tiến độ nghiệp vụ. Khi kết hợp số lượt gọi, latency, semantic errors, completion và tracing mà không làm lộ dữ liệu nhạy cảm, đội vận hành có thể tìm đúng nguyên nhân sự cố và đánh giá tác động của mỗi thay đổi.
+A Spring AI Tool Calling system can have plenty of technically "successful" tool executions while still failing to accomplish the user's goal. Therefore, use **Spring AI observations** to measure model/tool durations and exceptions, and add **application metrics** with clear outcomes and denominators to measure business progress. By combining call counts, latency, semantic errors, completion, and tracing without leaking sensitive data, operations teams can pinpoint root causes and assess the impact of every change.

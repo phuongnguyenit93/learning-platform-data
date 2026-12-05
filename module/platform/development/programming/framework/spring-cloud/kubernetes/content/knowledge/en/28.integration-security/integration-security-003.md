@@ -1,94 +1,94 @@
-# Xác minh TLS và bảo vệ kubeconfig
+# Verifying TLS and Protecting kubeconfig
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Bảo mật tích hợp** của module **SPRING_CLOUD_KUBERNETES**, bài này giải thích cách ứng dụng Spring xác minh danh tính Kubernetes API server và cách bảo vệ thông tin truy cập cluster. Các tính năng DiscoveryClient, đọc ConfigMap/Secret, theo dõi tài nguyên và Configuration Watcher đều cần một đường kết nối đáng tin cậy khi truy cập API; một cấu hình TLS yếu có thể làm lộ credential hoặc khiến ứng dụng tin dữ liệu từ sai máy chủ.
+In the **Integration Security** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson explains how a Spring application verifies the identity of the Kubernetes API server and how to protect cluster access credentials. DiscoveryClient, reading ConfigMaps/Secrets, watching resources, and Configuration Watcher all require a reliable connection when accessing the API; a weak TLS configuration can leak credentials or cause the application to trust data from the wrong server.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt xác minh chứng chỉ máy chủ, xác thực client và phân quyền RBAC.
-- Đọc các trường TLS, credential và context trong kubeconfig mà không phát tán bí mật.
-- Cấu hình nguồn CA đúng cho loại Kubernetes client đang sử dụng.
-- Kiểm tra cả kết nối hợp lệ lẫn việc từ chối CA hoặc hostname không hợp lệ.
-- Bảo vệ kubeconfig trên máy phát triển, trong CI và khi triển khai Spring Boot vào Pod.
-- Xử lý lỗi TLS và rò rỉ credential theo đúng nguyên nhân.
+- Distinguish server certificate verification, client authentication, and RBAC authorization.
+- Read TLS, credential, and context fields in kubeconfig without leaking secrets.
+- Configure the proper CA source for the type of Kubernetes client in use.
+- Test both valid connections and the rejection of invalid CAs or hostnames.
+- Protect kubeconfig on developer machines, in CI, and when deploying Spring Boot into Pods.
+- Troubleshoot TLS errors and credential leaks according to their root cause.
 
-Kiến thức cần có: HTTPS, Kubernetes ServiceAccount, namespace và cấu hình Spring Boot. Ví dụ Spring Cloud Kubernetes dùng **3.3.3 với Fabric8** làm mốc đối chiếu cụ thể; không mặc định rằng cùng một property được mọi loại client hoặc mọi phiên bản xử lý như nhau. Phiên bản thực tế của dự án phải theo Spring Cloud BOM tương thích.
+Prerequisites: HTTPS, Kubernetes ServiceAccount, namespaces, and Spring Boot configuration. The Spring Cloud Kubernetes examples use **3.3.3 with Fabric8** as a concrete reference baseline; do not assume the same properties are handled identically by every client type or version. Your project's actual version must follow the compatible Spring Cloud BOM.
 
-Các đường dẫn, tên miền và tên danh tính trong bài là dữ liệu minh họa. Bài không chứa token, private key hay kubeconfig thật. Khi thực hành, chỉ dùng cluster thử nghiệm và credential được cấp cho mục đích đó.
+Paths, domain names, and identity names in this lesson are illustrative data. This lesson contains no real tokens, private keys, or kubeconfigs. When practicing, use only test clusters and credentials issued for that purpose.
 
-## 1. Ba lớp kiểm tra độc lập
+## 1. Three Independent Verification Layers
 
-Giả sử ứng dụng `orders` gọi Kubernetes API để tìm các endpoint của `inventory`. Trước khi kết quả discovery có ý nghĩa, cần trả lời ba câu hỏi:
+Suppose the `orders` application calls the Kubernetes API to find endpoints for `inventory`. Before discovery results are meaningful, three questions must be answered:
 
-| Lớp | Câu hỏi | Vật liệu liên quan | Lỗi thường gặp |
+| Layer | Question | Related Artifacts | Common Errors |
 | --- | --- | --- | --- |
-| Xác minh máy chủ TLS | Đang kết nối đúng API server được tin cậy không? | CA, chuỗi chứng chỉ, tên DNS/IP, thời hạn | Unknown CA, hostname mismatch, chứng chỉ hết hạn |
-| Xác thực client | API server nhận diện người gọi là ai? | ServiceAccount token, client certificate hoặc credential plugin | Token không hợp lệ, credential hết hạn |
-| Phân quyền | Danh tính đó có được thực hiện thao tác này không? | Role, ClusterRole, binding và policy đang áp dụng | Không được `list` hoặc `watch` resource |
+| TLS server verification | Are we connecting to the right trusted API server? | CA, certificate chain, DNS/IP names, validity period | Unknown CA, hostname mismatch, expired certificate |
+| Client authentication | Who does the API server identify the caller as? | ServiceAccount token, client certificate, or credential plugin | Invalid token, expired credential |
+| Authorization | Is that identity permitted to perform this operation? | Role, ClusterRole, bindings, and active policies | Not permitted to `list` or `watch` resource |
 
-TLS có thể xác thực client bằng chứng chỉ trong quá trình handshake; bearer token thường được gửi ở lớp HTTP sau khi đã thiết lập TLS. Vì vậy, đây là ba trách nhiệm khác nhau dù một số bước diễn ra cùng một kết nối.
+TLS can authenticate the client via a certificate during the handshake; bearer tokens are typically sent at the HTTP layer after TLS is established. Thus, these are three distinct responsibilities even though some steps happen on the same connection.
 
 ```mermaid
 sequenceDiagram
     participant S as Spring Kubernetes client
     participant K as Kubernetes API server
-    S->>K: Kết nối tới endpoint đã cấu hình
-    K-->>S: Chứng chỉ máy chủ và chuỗi chứng chỉ
-    S->>S: Kiểm tra CA, thời hạn và danh tính máy chủ
-    Note over S,K: Nếu xác minh máy chủ thất bại, dừng kết nối
-    S->>K: Yêu cầu API với credential phù hợp
-    K->>K: Xác thực danh tính và kiểm tra quyền
-    K-->>S: Kết quả hoặc lỗi xác thực/phân quyền
+    S->>K: Connect to configured endpoint
+    K-->>S: Server certificate and certificate chain
+    S->>S: Verify CA, validity period, and server identity
+    Note over S,K: If server verification fails, terminate connection
+    S->>K: API request with appropriate credentials
+    K->>K: Authenticate identity and check permissions
+    K-->>S: Result or authentication/authorization error
 ```
 
-Không sửa lỗi CA bằng cách thêm RoleBinding. Không sửa lỗi thiếu quyền `watch` bằng cách nhập thêm CA. HTTP `401` thường hướng tới xác thực, `403` thường hướng tới phân quyền; cần đọc thông báo, danh tính và thành phần trả lỗi vì proxy hoặc chế độ anonymous có thể làm kết luận đơn giản này chưa đủ.
+Do not fix a CA error by adding a RoleBinding. Do not fix a missing `watch` permission error by importing another CA. HTTP `401` usually points to authentication, while `403` usually points to authorization; read the error message, identity, and responding component carefully because proxies or anonymous access modes can make that simple conclusion insufficient.
 
-Ví dụ suy luận: `orders` đọc được ConfigMap nhưng không watch được Service. Nếu hai thao tác đi qua cùng API endpoint và cùng client, hãy kiểm tra quyền của từng resource/verb trước khi thay đổi TLS.
+Reasoning example: `orders` can read a ConfigMap but cannot watch Services. If both operations go through the same API endpoint and the same client, check the permissions for each resource/verb before changing TLS settings.
 
-## 2. TLS phải kiểm tra cả chuỗi tin cậy và danh tính
+## 2. TLS Must Verify Both the Trust Chain and Identity
 
-### 2.1. Tin một CA không có nghĩa là tin mọi tên máy chủ
+### 2.1. Trusting a CA Does Not Mean Trusting Every Hostname
 
-Một kết nối HTTPS đúng cần kiểm tra chuỗi chứng chỉ tới trust anchor phù hợp, thời hạn và các ràng buộc chứng chỉ, đồng thời đối chiếu danh tính máy chủ với tên mà client kỳ vọng. Với DNS/IP, việc đối chiếu dựa trên loại định danh tương ứng trong Subject Alternative Name; không dựa vào việc Common Name nhìn có vẻ đúng. Tham khảo [RFC 9525 về danh tính dịch vụ trong TLS](https://www.rfc-editor.org/rfc/rfc9525.html).
+A proper HTTPS connection must verify the certificate chain up to an appropriate trust anchor, the validity period, and certificate constraints, while matching the server identity against the name expected by the client. For DNS/IP, matching is based on the corresponding identifier type in Subject Alternative Name; do not rely on a Common Name that merely looks right. Refer to [RFC 9525 on Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc9525.html).
 
-Ví dụ tự xây dựng:
+Self-constructed example:
 
-- Endpoint cấu hình là `https://api.dev.example.internal:6443`.
-- Chứng chỉ chứa DNS SAN `api.dev.example.internal` và được CA của môi trường dev ký.
-- Client có đúng CA dev và bật xác minh hostname: kết nối có cơ sở để vượt qua kiểm tra máy chủ.
-- Nếu tự đổi endpoint thành `https://10.20.30.40:6443`, chứng chỉ còn cần IP SAN tương ứng, hoặc một cấu hình tên TLS được nền tảng quy định và client hỗ trợ. DNS SAN cũ không mặc nhiên xác minh được IP.
+- The configured endpoint is `https://api.dev.example.internal:6443`.
+- The certificate contains DNS SAN `api.dev.example.internal` and is signed by the dev environment's CA.
+- The client has the right dev CA and hostname verification enabled: the connection has a valid basis to pass server verification.
+- If you arbitrarily change the endpoint to `https://10.20.30.40:6443`, the certificate also needs the corresponding IP SAN, or a TLS server name configuration mandated by the platform and supported by the client. The old DNS SAN does not automatically validate the IP.
 
-Không đổi URL sang một địa chỉ bất kỳ rồi tắt hostname verification để “kết nối được”. Hãy dùng endpoint chính thức hoặc sửa chứng chỉ/định tuyến theo thiết kế của cluster.
+Do not switch the URL to an arbitrary address and disable hostname verification just to "get connected." Use the official endpoint or fix the certificate/routing according to the cluster's design.
 
-### 2.2. CA của máy chủ khác với chứng chỉ của client
+### 2.2. Server CA Differs from Client Certificate
 
-| Thành phần | Vai trò | Mức bảo vệ cần có |
+| Component | Role | Protection Needed |
 | --- | --- | --- |
-| CA certificate/bundle | Giúp client xác minh API server | Bảo vệ tính toàn vẹn và nguồn cung cấp |
-| Server certificate | Máy chủ trình bày danh tính của mình | Quản lý chuỗi, SAN và thời hạn |
-| Client certificate | Có thể giúp API server xác thực client | Quản lý danh tính và thời hạn |
-| Client private key | Chứng minh quyền sử dụng client certificate | Giữ bí mật, giới hạn quyền đọc và sao chép |
-| Bearer token | Xác thực bằng việc nắm giữ token | Giữ bí mật và kiểm soát vòng đời |
+| CA certificate/bundle | Helps the client verify the API server | Protect integrity and provisioning source |
+| Server certificate | Server presents its identity | Manage chain, SANs, and expiration |
+| Client certificate | Can help the API server authenticate the client | Manage identity and expiration |
+| Client private key | Proves right to use the client certificate | Keep secret, restrict read and copy access |
+| Bearer token | Authenticates by token possession | Keep secret and control lifecycle |
 
-CA certificate thường không phải bí mật, nhưng kẻ sửa được CA mà ứng dụng tin có thể làm thay đổi ranh giới tin cậy. Không tải chứng chỉ từ chính endpoint đang bị nghi ngờ rồi lập tức tin nó mà chưa đối chiếu với nguồn quản trị đáng tin cậy.
+A CA certificate is usually not a secret, yet anyone able to tamper with the CA trusted by the application can alter its trust boundary. Do not download a certificate from the suspect endpoint itself and trust it immediately without verifying it against a trusted administrative source.
 
-CA dùng xác minh chứng chỉ **máy chủ** và CA được API server chấp nhận để xác thực chứng chỉ **client** có thể là hai CA khác nhau. Đừng dùng tên file giống nhau làm bằng chứng chúng có cùng vai trò.
+The CA used to verify the **server** certificate and the CA accepted by the API server to authenticate **client** certificates may be two different CAs. Do not treat matching file names as proof that they serve the same role.
 
-### 2.3. Những cấu hình không thay thế nhau
+### 2.3. Configurations That Do Not Substitute for One Another
 
-- `https://` cho biết giao thức được chọn; nó không chứng minh client đã bật mọi kiểm tra chứng chỉ.
-- Bật TLS cho cổng web Spring Boot bằng `server.ssl.*` không tự cấu hình trust cho Kubernetes client đi ra ngoài.
-- Metadata discovery đánh dấu instance là HTTPS không tự xây dựng trust store cho HTTP client nghiệp vụ.
-- Service mesh mTLS bảo vệ những chặng thuộc mesh theo cấu hình của nó; cần xác định riêng chặng ứng dụng tới Kubernetes API.
+- `https://` indicates the chosen protocol; it does not prove the client has all certificate checks enabled.
+- Enabling TLS on the Spring Boot web port via `server.ssl.*` does not automatically configure trust for an outbound Kubernetes client.
+- Discovery metadata marking an instance as HTTPS does not automatically build a trust store for business HTTP clients.
+- Service mesh mTLS protects hops within the mesh as configured; the hop from the application to the Kubernetes API must be evaluated separately.
 
-Ví dụ: `orders` phục vụ HTTPS cho người dùng, nhưng Kubernetes client trong cùng JVM vẫn dùng cấu hình CA sai. Việc trình duyệt mở được `orders` không kiểm chứng đường gọi API của client đó.
+Example: `orders` serves HTTPS to users, yet the Kubernetes client in the same JVM still uses the wrong CA configuration. The fact that a browser can open `orders` does not validate that client's API call path.
 
-## 3. Kubeconfig chứa những gì?
+## 3. What Is Inside a kubeconfig?
 
-Kubeconfig kết hợp thông tin cluster, cách xác thực và context. `current-context` chọn một bộ tham chiếu; namespace trong context chỉ là namespace mặc định, không phải ranh giới phân quyền. Đặc tả các trường nằm trong [kubeconfig v1](https://kubernetes.io/docs/reference/config-api/kubeconfig.v1/).
+A kubeconfig combines cluster information, authentication methods, and contexts. `current-context` selects a set of references; the namespace in a context is only a default namespace, not an authorization boundary. Field specifications are documented in [kubeconfig v1](https://kubernetes.io/docs/reference/config-api/kubeconfig.v1/).
 
-Ví dụ tham chiếu các file riêng, chỉ dành cho môi trường dev đã cấp chứng chỉ client:
+Example referencing external files, intended only for a dev environment with issued client certificates:
 
 ```yaml
 apiVersion: v1
@@ -113,38 +113,38 @@ contexts:
 current-context: orders-dev
 ```
 
-Tên `orders-reader-dev` là tên bản ghi cấu hình, không tự tạo Kubernetes user hoặc cấp quyền. Danh tính được API server nhận diện phụ thuộc credential thực tế. Chứng chỉ client cần được hệ thống cấp phát chấp nhận; các file minh họa ở trên không thể tự tạo bằng việc lưu YAML.
+The name `orders-reader-dev` is a configuration entry name; it does not automatically create a Kubernetes user or grant permissions. The identity recognized by the API server depends on the actual credential. Client certificates must be accepted by the issuing system; the illustrative files above cannot be self-created simply by saving YAML.
 
-Trong cách xử lý kubeconfig của kubectl, đường dẫn tương đối được hiểu theo vị trí kubeconfig. Đối với thư viện Java, cần kiểm tra API nạp file có giữ được vị trí gốc để phân giải đường dẫn hay không. Khi đóng gói môi trường chạy, kiểm chứng các đường dẫn thực tế thay vì chỉ thử từ một working directory thuận tiện.
+In kubectl's handling of kubeconfig, relative paths are resolved relative to the kubeconfig file's location. For Java libraries, check whether the file-loading API preserves the original location to resolve paths. When packaging the runtime environment, verify actual paths rather than testing only from a convenient working directory.
 
-### 3.1. Những trường phải xem kỹ
+### 3.1. Fields That Require Careful Inspection
 
-| Trường hoặc nhóm trường | Cần xác minh điều gì? |
+| Field or Field Group | What Must Be Verified? |
 | --- | --- |
-| `server` | Đúng cluster, đúng giao thức, đúng endpoint và port |
-| `certificate-authority` / `certificate-authority-data` | Đúng nguồn CA; dữ liệu nhúng có thể ghi đè đường dẫn |
-| `insecure-skip-tls-verify` | Không bật bỏ qua xác minh |
-| `tls-server-name` | Nếu có, tên đó phải là danh tính được nền tảng quy định |
-| `client-key`, `client-key-data`, `token`, `tokenFile` | Credential nằm ở đâu, ai đọc được và hết hạn lúc nào |
-| `exec` / `auth-provider` | Cơ chế lấy credential, chương trình được gọi và nguồn cài đặt |
-| `proxy-url` | Kết nối đi qua proxy nào, có thông tin xác thực trong URL không |
-| `contexts`, `current-context` | Có vô tình chọn production hoặc danh tính quản trị không |
+| `server` | Correct cluster, protocol, endpoint, and port |
+| `certificate-authority` / `certificate-authority-data` | Correct CA source; embedded data may override file path |
+| `insecure-skip-tls-verify` | Verification bypass is not enabled |
+| `tls-server-name` | If present, the name must be the platform-designated identity |
+| `client-key`, `client-key-data`, `token`, `tokenFile` | Where credentials live, who can read them, and when they expire |
+| `exec` / `auth-provider` | Credential retrieval mechanism, invoked program, and installation source |
+| `proxy-url` | Which proxy the connection goes through, and whether credentials appear in the URL |
+| `contexts`, `current-context` | Whether production or an admin identity is accidentally selected |
 
-`certificate-authority-data` và `client-key-data` thường được biểu diễn bằng Base64 trong kubeconfig YAML. Base64 là mã hóa biểu diễn để truyền/lưu dữ liệu, không cung cấp bảo mật như mã hóa có khóa. Chuyển private key sang trường `*-data` không làm nó an toàn để commit.
+`certificate-authority-data` and `client-key-data` are typically encoded in Base64 in kubeconfig YAML. Base64 is a representation encoding for data transport/storage and provides no confidentiality like keyed encryption. Moving a private key into a `*-data` field does not make it safe to commit.
 
-### 3.2. Kubeconfig còn có thể chỉ định chạy chương trình
+### 3.2. kubeconfig Can Also Specify Programs to Execute
 
-Credential plugin qua `users[].user.exec` có thể chạy một chương trình để lấy thông tin xác thực. Vì vậy, kubeconfig không chỉ là danh sách địa chỉ. Kubernetes yêu cầu chỉ dùng nguồn đáng tin cậy và cảnh báo kubeconfig được tạo có chủ đích xấu có thể dẫn tới thực thi mã hoặc lộ file; xem [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/).
+A credential plugin via `users[].user.exec` can execute a program to obtain credentials. Therefore, a kubeconfig is not merely a list of addresses. Kubernetes requires using only trusted sources and warns that a maliciously crafted kubeconfig can lead to code execution or file disclosure; see [Organizing Cluster Access Using kubeconfig Files](https://kubernetes.io/docs/concepts/configuration/organize-cluster-access-kubeconfig/).
 
-Khi nhận file mới, xem bằng trình soạn thảo đáng tin cậy trước khi dùng lệnh/API có thể khởi chạy cơ chế xác thực. Kiểm tra `command`, `args`, `env`, đường dẫn binary, thư mục làm việc liên quan và cách cập nhật plugin. Một tên lệnh hợp lệ nhưng được phân giải từ thư mục không kiểm soát trong `PATH` vẫn cần xem xét.
+When receiving a new file, inspect it in a trusted editor before running commands/APIs that might trigger the authentication mechanism. Check `command`, `args`, `env`, binary paths, relevant working directories, and how plugins are updated. Even a valid command name resolved from an uncontrolled directory in `PATH` still warrants review.
 
-Không gửi nguyên kubeconfig vào ticket hỗ trợ để người khác “thử giúp”. Có thể cung cấp endpoint đã được phép chia sẻ, loại client, lỗi đã che dữ liệu nhạy cảm, nguồn CA và các cờ kiểm tra TLS mà không gửi credential.
+Do not paste a full kubeconfig into a support ticket so someone else can "try helping." You can share an authorized endpoint, client type, sanitized error message, CA source, and TLS check flags without sharing credentials.
 
-## 4. Chọn rõ nguồn cấu hình trước khi chẩn đoán
+## 4. Explicitly Select the Configuration Source Before Diagnosing
 
-Trên máy phát triển, kubectl có thể dùng `--kubeconfig`, biến `KUBECONFIG` hoặc file mặc định. `KUBECONFIG` dạng danh sách dùng dấu `;` trên Windows và `:` trên Linux/macOS; quy tắc merge của kubectl không phải cam kết chung cho mọi thư viện Java.
+On a developer machine, kubectl may use `--kubeconfig`, the `KUBECONFIG` variable, or the default file. A `KUBECONFIG` list uses `;` on Windows and `:` on Linux/macOS; kubectl's merge rules are not a universal guarantee across all Java libraries.
 
-Để một phép thử kubectl có đích rõ ràng, sau khi đã kiểm tra file và plugin, dùng đường dẫn và context tường minh:
+To give a kubectl test an explicit target after inspecting files and plugins, specify the path and context explicitly:
 
 ```powershell
 $devKubeconfig = 'C:/Users/learner/.kube/orders-dev.yaml'
@@ -154,21 +154,21 @@ kubectl --kubeconfig $devKubeconfig --context $devContext config current-context
 kubectl --kubeconfig $devKubeconfig --context $devContext config view --minify -o 'jsonpath={.clusters[0].cluster.server}'
 ```
 
-Hai lệnh trên xem cấu hình; chúng không chứng minh đã handshake với API server. Chỉ in endpoint trong môi trường được phép chia sẻ địa chỉ nội bộ. Với file chưa tin cậy, kiểm tra nội dung tĩnh trước như phần trước đã nêu.
+These two commands inspect configuration; they do not prove a handshake with the API server succeeded. Print endpoints only in environments where sharing internal addresses is permitted. For untrusted files, perform static inspection first as noted earlier.
 
-Không dùng `kubectl config view --raw` trong log, bản ghi terminal hay báo cáo. Tùy cấu hình, thao tác này có thể hiện dữ liệu nhạy cảm. Tùy chọn `--flatten` còn có thể đưa nội dung file tham chiếu vào đầu ra, tạo thêm một bản credential cần bảo vệ. Đối chiếu [kubectl config view](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_view/).
+Do not use `kubectl config view --raw` in logs, terminal recordings, or reports. Depending on configuration, this operation can expose sensitive data. The `--flatten` option can also inline referenced files into the output, creating another copy of credentials to protect. Cross-reference [kubectl config view](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_config/kubectl_config_view/).
 
-Với ứng dụng Spring, phải xác định riêng nguồn mà **tiến trình Java** sử dụng. IDE có thể kế thừa biến môi trường khác terminal; container không có cùng đường dẫn với máy host. `kubectl` thành công bằng một context không chứng minh JVM đang dùng cùng cluster, CA và credential.
+For a Spring application, determine separately which source the **Java process** uses. An IDE may inherit different environment variables than a terminal; a container does not share the host's paths. `kubectl` succeeding with one context does not prove the JVM uses the same cluster, CA, and credentials.
 
-Thông tin chẩn đoán có thể ghi nhận theo danh sách cho phép: loại client, phiên bản, profile, endpoint đã loại thông tin user/password, namespace và các cờ xác minh. Không dump toàn bộ object cấu hình hoặc toàn bộ environment.
+Diagnostic information may be recorded using an allowlist: client type, version, profile, endpoint stripped of user/password info, namespace, and verification flags. Do not dump the entire configuration object or full environment.
 
-## 5. Cấu hình TLS theo loại Kubernetes client
+## 5. Configuring TLS by Kubernetes Client Type
 
-### 5.1. Fabric8 trong Spring Cloud Kubernetes 3.3.3
+### 5.1. Fabric8 in Spring Cloud Kubernetes 3.3.3
 
-Ở mốc này, auto-configuration lấy cấu hình nền của Fabric8 rồi áp các giá trị Spring được khai báo tường minh như master URL, CA và `trustCerts`. Có thể đối chiếu [Fabric8AutoConfiguration 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-autoconfig/src/main/java/org/springframework/cloud/kubernetes/fabric8/Fabric8AutoConfiguration.java).
+At this baseline, auto-configuration takes Fabric8's base configuration and applies explicitly declared Spring values such as master URL, CA, and `trustCerts`. You can reference [Fabric8AutoConfiguration 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-autoconfig/src/main/java/org/springframework/cloud/kubernetes/fabric8/Fabric8AutoConfiguration.java).
 
-Ví dụ phần cấu hình TLS cho ứng dụng chạy ngoài cluster trong môi trường dev:
+Example TLS configuration snippet for an application running out-of-cluster in a dev environment:
 
 ```yaml
 spring:
@@ -181,14 +181,14 @@ spring:
         trust-certs: false
 ```
 
-Đây chỉ là phần endpoint/trust, không phải cấu hình hoàn chỉnh để bật mọi tính năng Spring Cloud Kubernetes hoặc cung cấp credential. Client phải được tạo qua đúng auto-configuration đang xét; nếu ứng dụng khai báo bean `Config`/client riêng, phải kiểm tra đường tạo bean đó.
+This is only the endpoint/trust portion, not a complete configuration to enable all Spring Cloud Kubernetes features or supply credentials. The client must be created through the auto-configuration under review; if the application declares a custom `Config`/client bean, inspect that bean creation path.
 
-Các property được công bố trong [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). Nếu nguồn cấu hình nền còn có `ca-cert-data`, không suy ra chỉ thay `ca-cert-file` đã chọn đúng CA; cần xác định giá trị có hiệu lực và loại bỏ xung đột ở nguồn cấu hình phù hợp.
+Properties are published in [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html). If the underlying config source still contains `ca-cert-data`, do not assume merely changing `ca-cert-file` selected the right CA; determine the effective value and eliminate conflicts in the appropriate config source.
 
-Fabric8 có hai nhóm cờ cần phân biệt: tin mọi chứng chỉ và bỏ kiểm tra hostname. Theo [cấu hình chính thức của Fabric8](https://github.com/fabric8io/kubernetes-client#configuring-the-client), các biến tương ứng là `KUBERNETES_TRUST_CERTIFICATES` và `KUBERNETES_DISABLE_HOSTNAME_VERIFICATION`; cả hai phải không bật chế độ bỏ kiểm tra. Đối chiếu lại phiên bản Fabric8 thực tế do BOM chọn.
+Fabric8 has two flag groups to distinguish: trusting all certificates and disabling hostname verification. According to [Fabric8's official configuration](https://github.com/fabric8io/kubernetes-client#configuring-the-client), the corresponding variables are `KUBERNETES_TRUST_CERTIFICATES` and `KUBERNETES_DISABLE_HOSTNAME_VERIFICATION`; neither must enable verification bypass. Cross-check against the actual Fabric8 version selected by your BOM.
 
 ```yaml
-# Đoạn env minh họa trong Deployment dùng Fabric8 tương ứng
+# Illustrative env snippet in a Deployment using the corresponding Fabric8 client
 env:
   - name: KUBERNETES_TRUST_CERTIFICATES
     value: "false"
@@ -196,25 +196,25 @@ env:
     value: "false"
 ```
 
-Giá trị `false` trong một nguồn không bảo đảm custom HTTP client hoặc một nguồn ưu tiên khác không thay đổi hành vi. Kiểm tra bằng phép thử từ chối CA sai và hostname sai trên chính đường chạy cần bảo vệ.
+Setting `false` in one source does not guarantee a custom HTTP client or a higher-priority source has not altered behavior. Verify by testing rejection of a wrong CA and wrong hostname on the exact execution path being secured.
 
 ### 5.2. Kubernetes Java Client
 
-Không mặc định rằng YAML của Fabric8 được ánh xạ nguyên vẹn sang Kubernetes Java Client. Trong Spring Cloud Kubernetes 3.3.3, đường tạo `ApiClient` và helper riêng có thể được xem ở [KubernetesClientAutoConfiguration](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-autoconfig/src/main/java/org/springframework/cloud/kubernetes/client/KubernetesClientAutoConfiguration.java) và [KubernetesClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-autoconfig/src/main/java/org/springframework/cloud/kubernetes/client/KubernetesClientUtils.java).
+Do not assume Fabric8 YAML maps one-to-one onto Kubernetes Java Client. In Spring Cloud Kubernetes 3.3.3, the `ApiClient` creation path and dedicated helpers can be seen in [KubernetesClientAutoConfiguration](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-autoconfig/src/main/java/org/springframework/cloud/kubernetes/client/KubernetesClientAutoConfiguration.java) and [KubernetesClientUtils](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-client-autoconfig/src/main/java/org/springframework/cloud/kubernetes/client/KubernetesClientUtils.java).
 
-Khi dự án tự tạo `ApiClient`, cần rà soát nguồn kubeconfig/in-cluster config, CA, cờ `verifyingSsl` và HTTP transport thực tế. Thư viện có các API cấu hình xác minh SSL; một bean tự viết gọi `setVerifyingSsl(false)` có thể vô hiệu hóa mục tiêu bảo vệ dù cấu hình Spring nhìn có vẻ đúng. Tham khảo [Config của Kubernetes Java Client](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/util/Config.java), rồi đối chiếu tag phiên bản dự án dùng.
+When a project constructs `ApiClient` itself, review the kubeconfig/in-cluster config source, CA, the `verifyingSsl` flag, and the actual HTTP transport. The library provides SSL verification configuration APIs; a custom bean calling `setVerifyingSsl(false)` can defeat security goals even if Spring configuration looks correct. Refer to [Kubernetes Java Client Config](https://github.com/kubernetes-client/java/blob/master/util/src/main/java/io/kubernetes/client/util/Config.java), then check the version tag used by your project.
 
-Chỉ tự tạo bean khi có nhu cầu cụ thể và hiểu vòng đời client. Tránh chép một ví dụ tạo SSLContext hoặc HostnameVerifier chấp nhận mọi máy chủ để làm lỗi biến mất.
+Create custom beans only when there is a specific need and you understand the client lifecycle. Avoid copying an example that constructs a trust-all SSLContext or HostnameVerifier just to make errors disappear.
 
-### 5.3. JVM trust store không phải công tắc chung cho mọi transport
+### 5.3. The JVM Trust Store Is Not a Universal Switch for All Transports
 
-Một thư viện có thể dùng trust manager từ JVM hoặc tự xây trust manager từ CA trong kubeconfig/ServiceAccount. Vì vậy, nhập CA vào `cacerts`, đặt `javax.net.ssl.trustStore` hoặc tạo Spring SSL bundle chưa chắc tác động tới Kubernetes client đang chạy. Cần xác minh nơi transport lấy trust material; xem [JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
+A library may use the JVM trust manager or build its own trust manager from the CA in kubeconfig/ServiceAccount. Therefore, importing a CA into `cacerts`, setting `javax.net.ssl.trustStore`, or creating a Spring SSL bundle might not affect the running Kubernetes client. Verify where the transport obtains trust material; see [JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html).
 
-Ưu tiên thay đổi trust trong phạm vi client cần dùng. Thêm CA vào trust store toàn cục của một JVM còn gọi nhiều dịch vụ có thể mở rộng phạm vi tin cậy ngoài Kubernetes. PEM CA bundle và JKS/PKCS12 trust store cũng là các định dạng khác nhau; đổi phần mở rộng file không chuyển đổi định dạng.
+Prefer scoping trust changes to the specific client that needs them. Adding a CA to the global trust store of a JVM that calls many services can expand the trust boundary beyond Kubernetes. PEM CA bundles and JKS/PKCS12 trust stores are also different formats; renaming a file extension does not convert the format.
 
-## 6. Trong Pod: dùng danh tính workload phù hợp
+## 6. Inside a Pod: Use the Appropriate Workload Identity
 
-Ứng dụng chạy trong cluster thường sử dụng ServiceAccount dành cho workload và cấu hình in-cluster của thư viện. Các vị trí tiêu chuẩn thường gặp là:
+Applications running inside a cluster typically use a workload-specific ServiceAccount and the library's in-cluster configuration. Standard file locations commonly encountered are:
 
 ```text
 /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
@@ -222,9 +222,9 @@ Một thư viện có thể dùng trust manager từ JVM hoặc tự xây trust 
 /var/run/secrets/kubernetes.io/serviceaccount/namespace
 ```
 
-CA phục vụ xác minh máy chủ; token phục vụ xác thực. Không in nội dung token để chứng minh mount thành công. Cần bảo đảm quyền của user chạy container cho phép đọc các file cần thiết và kiểm tra cơ chế client cập nhật credential khi token luân chuyển.
+The CA is used to verify the server; the token is used for authentication. Do not print token contents to prove the mount succeeded. Ensure the container user's permissions allow reading the required files and verify the client's mechanism for refreshing credentials when tokens rotate.
 
-Ví dụ phần Pod template cho một ứng dụng **thực sự cần gọi API**:
+Example Pod template snippet for an application that **actually needs to call the API**:
 
 ```yaml
 spec:
@@ -234,30 +234,30 @@ spec:
       automountServiceAccountToken: true
 ```
 
-ServiceAccount phải tồn tại trong namespace của Pod và có RBAC đúng nhu cầu. Đây là phần template, chưa phải Deployment đầy đủ. Không mount kubeconfig quản trị lấy từ laptop vào Pod để thay thế ServiceAccount.
+The ServiceAccount must exist in the Pod's namespace and have RBAC matching its needs. This is a template snippet, not a full Deployment. Do not mount an admin kubeconfig taken from a laptop into a Pod in place of a ServiceAccount.
 
-Nếu ứng dụng chỉ dùng Kubernetes DNS/Service và cấu hình mount, không cần trực tiếp gọi API, có thể chọn `automountServiceAccountToken: false`. Khi đó phải bảo đảm các tính năng đang bật không còn cần credential API hoặc đã có một cơ chế cấp credential khác được thiết kế rõ ràng. Ý nghĩa automount được mô tả trong [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+If the application only uses Kubernetes DNS/Services and mounted configuration without calling the API directly, you can choose `automountServiceAccountToken: false`. In that case, ensure enabled features no longer require API credentials or that another explicitly designed credential mechanism is in place. Automount semantics are described in [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Cần phân tích theo tính năng:
+Analyze feature by feature:
 
-| Tính năng | Đường truy cập cần bảo vệ |
+| Feature | Access Path to Protect |
 | --- | --- |
-| DiscoveryClient trực tiếp | Ứng dụng tới Kubernetes API |
-| Đọc ConfigMap/Secret qua API | Ứng dụng tới Kubernetes API, cùng quyền cho resource tương ứng |
-| Đọc cấu hình từ volume | Đường phân phối file vào Pod và quyền đọc file |
-| HTTP DiscoveryClient | Ứng dụng tới Discovery Server; server tới Kubernetes API |
-| Configuration Watcher | Watcher tới API; watcher/bus tới ứng dụng nhận refresh |
-| HTTP client qua LoadBalancer | Ứng dụng tới instance hoặc Service được chọn |
+| Direct DiscoveryClient | Application to Kubernetes API |
+| Reading ConfigMap/Secret via API | Application to Kubernetes API, plus permissions on corresponding resources |
+| Reading configuration from volume | File delivery path into Pod and file read permissions |
+| HTTP DiscoveryClient | Application to Discovery Server; server to Kubernetes API |
+| Configuration Watcher | Watcher to API; watcher/bus to refresh-receiving application |
+| HTTP client via LoadBalancer | Application to selected instance or Service |
 
-Xác minh TLS ở một chặng không tự bảo vệ chặng khác. Ví dụ watcher xác minh tốt API server nhưng gọi endpoint refresh qua một đường không được kiểm soát vẫn cần được thiết kế lại cho phù hợp. Không chuyển credential Kubernetes cho downstream chỉ vì downstream được discovery tìm thấy.
+TLS verification on one hop does not automatically protect another hop. For example, a watcher that properly verifies the API server but calls a refresh endpoint over an uncontrolled path still needs proper redesign. Do not forward Kubernetes credentials to downstream services just because downstream was found via discovery.
 
-## 7. Bảo vệ kubeconfig và credential đi kèm
+## 7. Protecting kubeconfig and Associated Credentials
 
-### 7.1. Bảo vệ cả file lẫn thư mục chứa
+### 7.1. Protect Both the File and Its Parent Directory
 
-Kubeconfig tham chiếu private key bên ngoài thì key đó cũng nằm trong phạm vi bảo vệ. Nếu dùng credential plugin, cần bảo vệ binary, cấu hình plugin và credential cache của nó. Quyền chỉ đọc của kubeconfig không ngăn một người có quyền ghi thư mục cha thay thế file.
+If a kubeconfig references an external private key, that key is also within the protection scope. If using a credential plugin, protect the binary, plugin config, and its credential cache. Read-only permissions on a kubeconfig file do not prevent someone with write access to the parent directory from replacing the file.
 
-Trên Linux/macOS, với thư mục/file thuộc tài khoản của bạn, ví dụ quyền tối thiểu cho một kubeconfig dev riêng:
+On Linux/macOS, for directories/files owned by your account, an example of minimal permissions for a dedicated dev kubeconfig:
 
 ```sh
 chmod 700 "$HOME/.kube"
@@ -265,9 +265,9 @@ chmod 600 "$HOME/.kube/orders-dev.yaml"
 chmod 600 "$HOME/.kube/credentials/orders-reader.key"
 ```
 
-Các file phải tồn tại, owner phải đúng và những thư mục con chứa credential cũng phải được giới hạn phù hợp. Không dùng lệnh này một cách máy móc cho volume được nền tảng quản lý hoặc thư mục cần nhiều danh tính truy cập.
+The files must exist, ownership must be correct, and subdirectories containing credentials must also be appropriately restricted. Do not apply these commands mechanically to platform-managed volumes or directories needing multi-identity access.
 
-Trên Windows/NTFS, kiểm tra DACL của đúng file và các thư mục liên quan:
+On Windows/NTFS, inspect the DACLs of the exact files and related directories:
 
 ```powershell
 $devKubeconfig = 'C:/Users/learner/.kube/orders-dev.yaml'
@@ -277,59 +277,59 @@ icacls.exe $devKubeconfig
 icacls.exe $devPrivateKey
 ```
 
-`icacls` hiển thị hoặc chỉnh DACL; tài liệu chính thức nằm ở [Microsoft Learn](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls). Trong phần Security/Advanced của file và thư mục, kiểm tra cả quyền kế thừa lẫn quyền cấp trực tiếp, loại bỏ quyền đọc/ghi cho các nhóm không cần thiết theo chính sách của máy. Giữ quyền cho tài khoản vận hành và các principal quản trị hệ thống cần thiết.
+`icacls` displays or modifies DACLs; official documentation is on [Microsoft Learn](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/icacls). Under Security/Advanced for the files and folders, check both inherited and explicitly granted permissions, removing unnecessary read/write access for non-essential groups per machine policy. Retain permissions for the operating account and required system administration principals.
 
-Chỉ tắt kế thừa không tự xóa mọi quyền cấp trực tiếp. Chỉ đặt file read-only cũng không bảo đảm bí mật. ACL không ngăn một tiến trình đã chạy dưới chính tài khoản có quyền đọc lấy credential; vì thế cần dùng credential có quyền hẹp và thời hạn phù hợp.
+Disabling inheritance alone does not automatically remove all explicitly granted permissions. Setting a file read-only alone does not ensure confidentiality either. ACLs do not stop a process already running under the same authorized account from reading credentials; hence, use narrow-scoped credentials with appropriate lifetimes.
 
-### 7.2. Git, image và artifact
+### 7.2. Git, Images, and Artifacts
 
-- Lưu kubeconfig thật ngoài repository; trong repo chỉ có template với giá trị minh họa.
-- Dùng quy tắc ignore phù hợp và secret scanning, nhưng không coi ignore là biện pháp xử lý credential đã từng commit.
-- Không đưa kubeconfig vào Docker build context nếu không cần. Xóa file ở layer sau không xóa credential khỏi layer trước.
-- Không đưa kubeconfig vào JAR resources, source map, bản backup dự án hoặc artifact CI.
-- Kiểm tra terminal transcript, ảnh chụp màn hình và gói log trước khi chia sẻ.
+- Keep real kubeconfigs outside repositories; keep only templates with illustrative values in repos.
+- Use proper ignore rules and secret scanning, but do not treat ignore rules as remediation for a credential already committed.
+- Do not include kubeconfigs in Docker build contexts unnecessarily. Deleting a file in a later layer does not remove the credential from an earlier layer.
+- Do not include kubeconfigs in JAR resources, source maps, project backups, or CI artifacts.
+- Inspect terminal transcripts, screenshots, and log bundles before sharing.
 
-Một Kubernetes Secret cũng không tự làm kubeconfig trở nên an toàn với mọi người: cần kiểm soát RBAC, cách lưu trữ và quyền truy cập workload. Tài liệu [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) giải thích rằng Base64 không bảo đảm tính bí mật và quyền truy cập Secret cần được hạn chế.
+A Kubernetes Secret also does not automatically make a kubeconfig safe for everyone: you must control RBAC, storage, and workload access. The [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/) documentation explains that Base64 does not ensure confidentiality and access to Secrets must be restricted.
 
-### 7.3. CI và máy dùng chung
+### 7.3. CI and Shared Machines
 
-Job CI nên có danh tính riêng và quyền vừa đủ cho công việc; tránh dùng kubeconfig cá nhân có thể truy cập nhiều cluster. Nếu phải tạo file tạm từ secret store, chỉ cấp cho job cần nó, giới hạn ACL trước khi sử dụng và kiểm soát log/artifact/cache. Cleanup cuối job không thay thế việc xử lý một credential đã bị lộ.
+CI jobs should have dedicated identities and permissions scoped just enough for the job; avoid using a personal kubeconfig with access to multiple clusters. If a temporary file must be created from a secret store, supply it only to the job needing it, lock down ACLs before use, and control logs/artifacts/caches. End-of-job cleanup does not substitute for handling a compromised credential.
 
-Không truyền token thật trong đối số CLI, ví dụ qua `--token` trong lệnh được ghi log. Masking của CI chỉ là một lớp hỗ trợ; dữ liệu có thể đổi dạng hoặc xuất hiện ở nơi bộ lọc không nhận diện.
+Do not pass real tokens in CLI arguments, such as via `--token` in logged commands. CI masking is only a supporting layer; data can change format or appear where filters fail to recognize it.
 
-Với RBAC, giới hạn namespace, resource và verb theo các tính năng thực sự dùng; đọc Secret hàng loạt có mức ảnh hưởng khác với đọc Service. Tham khảo [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/). TLS đúng và quyền tối thiểu bổ sung cho nhau.
+With RBAC, restrict namespaces, resources, and verbs to the features actually used; bulk Secret reading carries a different impact than Service reading. Refer to [RBAC Good Practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/). Proper TLS and least privilege complement each other.
 
-## 8. Thực hành xác minh kết nối mà không lộ credential
+## 8. Hands-On Connection Verification Without Exposing Credentials
 
-### 8.1. Chuẩn bị nguồn tin cậy
+### 8.1. Preparing the Trust Source
 
-Dùng một API endpoint dev do nhóm quản trị cung cấp, CA bundle lấy qua kênh được xác thực và kubeconfig chỉ chứa danh tính thử nghiệm có quyền hẹp. Các lệnh OpenSSL dưới đây dành cho OpenSSL 3.5 hoặc phiên bản có các tùy chọn tương ứng.
+Use a dev API endpoint provided by the admin team, a CA bundle obtained through an authenticated channel, and a kubeconfig containing only a narrowly scoped test identity. The OpenSSL commands below target OpenSSL 3.5 or versions with matching options.
 
-Kiểm tra metadata của CA certificate cục bộ, không đọc private key:
+Inspect local CA certificate metadata without reading any private key:
 
 ```powershell
 openssl x509 -in 'C:/Users/learner/.kube/pki/dev-server-ca.pem' -noout -subject -issuer -dates -fingerprint -sha256
 ```
 
-Đối chiếu fingerprint với nguồn quản trị được xác thực. Với bundle nhiều chứng chỉ, lệnh trên không thay thế việc kiểm tra từng CA trong bundle. `x509` đọc thông tin từ file; nó chưa chứng minh endpoint mạng đang trình đúng chứng chỉ. Tùy chọn được mô tả trong [openssl-x509](https://docs.openssl.org/3.5/man1/openssl-x509/).
+Compare the fingerprint against the authenticated administrative source. For multi-certificate bundles, the command above does not replace checking every CA in the bundle. `x509` reads information from a file; it does not yet prove the network endpoint presents the matching certificate. Options are described in [openssl-x509](https://docs.openssl.org/3.5/man1/openssl-x509/).
 
-### 8.2. Kiểm tra máy chủ TLS riêng
+### 8.2. Testing Server TLS Separately
 
-Không cung cấp token hoặc client private key cho phép thử máy chủ này:
+Do not supply a token or client private key for this server check:
 
 ```powershell
 openssl s_client -connect api.dev.example.internal:6443 -servername api.dev.example.internal -verify_hostname api.dev.example.internal -verifyCAfile 'C:/Users/learner/.kube/pki/dev-server-ca.pem' -verify_return_error -brief
 ```
 
-`-servername` gửi SNI, còn `-verify_hostname` yêu cầu kiểm tra danh tính DNS. `-verifyCAfile` chỉ định tập CA dùng xác minh; `-verify_return_error` làm phép thử dừng khi xác minh thất bại. Nếu không yêu cầu dừng, `s_client` có thể tiếp tục để phục vụ chẩn đoán dù gặp lỗi chứng chỉ. Xem [openssl-s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
+`-servername` sends SNI, and `-verify_hostname` enforces DNS identity checking. `-verifyCAfile` specifies the CA set used for verification; `-verify_return_error` causes the test to abort when verification fails. Without requesting abort on error, `s_client` may continue for diagnostics despite certificate errors. See [openssl-s_client](https://docs.openssl.org/3.5/man1/openssl-s_client/).
 
-Sau khi quan sát kết quả, kết thúc kết nối tương tác nếu nó còn chờ. Nếu endpoint bắt buộc client certificate ở mức TLS, có thể xuất hiện lỗi yêu cầu credential client; cần phân biệt lỗi đó với việc không xác minh được chứng chỉ máy chủ.
+After observing the result, close the interactive connection if it remains open. If the endpoint requires a client certificate at the TLS level, an error requesting client credentials may appear; distinguish that error from failure to verify the server certificate.
 
-Kết quả này chỉ kiểm chứng đường mạng và trust settings của OpenSSL. Nó không xác minh JVM đang dùng cùng CA hay có credential/RBAC đúng.
+This result verifies only the network path and OpenSSL's trust settings. It does not verify that the JVM uses the same CA or has valid credentials/RBAC.
 
-### 8.3. Kiểm tra kubeconfig và quyền của danh tính dev
+### 8.3. Checking kubeconfig and Dev Identity Permissions
 
-Sau khi đã xem xét nguồn file/plugin, dùng đúng kubeconfig và context:
+After reviewing file/plugin sources, use the exact kubeconfig and context:
 
 ```powershell
 $devKubeconfig = 'C:/Users/learner/.kube/orders-dev.yaml'
@@ -341,101 +341,101 @@ kubectl --kubeconfig $devKubeconfig --context $devContext --request-timeout=10s 
 kubectl --kubeconfig $devKubeconfig --context $devContext --request-timeout=10s get services --namespace shop -o name
 ```
 
-`auth whoami` dùng khi phiên bản client/server hỗ trợ; nó giúp đối chiếu danh tính server nhận được, không hiển thị token để chẩn đoán. Xem [kubectl auth whoami](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/).
+Use `auth whoami` when supported by client/server versions; it helps cross-check the identity received by the server without printing tokens for diagnostics. See [kubectl auth whoami](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_whoami/).
 
-`auth can-i` kiểm tra khả năng được phân quyền cho một thao tác, không thực hiện watch dài hạn. Lệnh `get services -o name` kiểm tra thêm việc đọc resource thực tế; danh sách tên Service vẫn là thông tin nội bộ cần chia sẻ đúng phạm vi.
+`auth can-i` tests authorization for an operation without starting a long-lived watch. `get services -o name` further verifies reading actual resources; the list of Service names is still internal data to be shared only within permitted scope.
 
-Không dùng `--as` để giả định ứng dụng có cùng danh tính, vì đó là cơ chế impersonation với yêu cầu quyền riêng. Không dùng `--insecure-skip-tls-verify` trong các lệnh kiểm chứng này.
+Do not use `--as` to assume the application shares the same identity, as that is an impersonation mechanism with separate permission requirements. Do not use `--insecure-skip-tls-verify` in these verification commands.
 
-### 8.4. Kiểm tra trên chính ứng dụng Spring
+### 8.4. Testing on the Spring Application Itself
 
-Chạy ứng dụng với đúng starter, profile và môi trường triển khai dự kiến. Kích hoạt thao tác đọc API thật của tính năng cần dùng: discovery, tải cấu hình qua API hoặc watcher. Kiểm tra log đã che thông tin nhạy cảm để xác nhận endpoint, loại client và kết quả.
+Run the application with the intended starter, profile, and deployment environment. Trigger actual API read operations for the needed features: discovery, API configuration loading, or watcher. Check redacted logs to confirm endpoint, client type, and outcome.
 
-Không chỉ gọi một endpoint trả dữ liệu cache rồi coi đó là bằng chứng handshake mới thành công. Với informer/watch, cần quan sát khởi tạo và một lần thiết lập lại kết nối theo quy trình thử nghiệm; một kết nối cũ đang mở có thể che vấn đề khi nạp CA mới.
+Do not merely hit an endpoint returning cached data and treat it as proof that a new handshake succeeded. For informer/watch, observe initialization and one connection re-establishment per test procedure; an already-open connection can mask problems when loading a new CA.
 
-Tiêu chí cho lượt hợp lệ: client xác minh được máy chủ, API nhận đúng danh tính dev, thao tác được cấp quyền thành công và không có credential trong đầu ra. Việc đọc ConfigMap thành công không chứng minh luồng watch hoặc tải Secret cũng đã được kiểm tra.
+Criteria for a passing run: the client verifies the server, the API recognizes the right dev identity, authorized operations succeed, and no credentials appear in output. Succeeding at reading a ConfigMap does not prove the watch or Secret loading flow has also been verified.
 
-## 9. Phép thử âm: xác minh rằng kết nối sai bị từ chối
+## 9. Negative Testing: Verifying Invalid Connections Are Rejected
 
-Thành công với CA đúng chưa đủ để chứng minh client kiểm tra chứng chỉ. Hãy thử lỗi có kiểm soát trên môi trường dev, mỗi lần chỉ thay một yếu tố.
+Succeeding with the right CA is not enough to prove the client checks certificates. Test controlled failure cases in the dev environment, changing only one factor at a time.
 
-| Tình huống | Kết quả mong đợi | Điều được kiểm chứng |
+| Scenario | Expected Result | What Is Verified |
 | --- | --- | --- |
-| CA đúng, tên đúng | Vượt kiểm tra máy chủ; sau đó xử lý auth/RBAC | Cấu hình hợp lệ hoạt động |
-| CA không tin chuỗi máy chủ | Kết nối mới thất bại ở xác minh chứng chỉ | Không chấp nhận mọi chứng chỉ |
-| Tên kỳ vọng không thuộc SAN | Thất bại ở xác minh danh tính | Không bỏ hostname verification |
-| Credential dev hết hạn/không hợp lệ | Lỗi auth phù hợp sau hoặc trong TLS tùy cơ chế | Phân biệt credential với trust |
-| Credential đúng nhưng không được `watch` | Yêu cầu watch bị từ chối | RBAC được kiểm soát riêng |
+| Valid CA, valid name | Passes server check; proceeds to auth/RBAC | Valid configuration works |
+| CA does not trust server chain | New connection fails at certificate verification | Not accepting arbitrary certificates |
+| Expected name not in SAN | Fails at identity verification | Hostname verification is not disabled |
+| Expired/invalid dev credential | Appropriate auth error after or during TLS depending on mechanism | Separates credentials from trust |
+| Valid credential but lacking `watch` | Watch request is denied | RBAC is enforced independently |
 
-Ví dụ thử hostname sai bằng OpenSSL, vẫn kết nối tới endpoint dev thật và giữ nguyên SNI:
+Example of testing a wrong hostname with OpenSSL while still connecting to the real dev endpoint and keeping SNI unchanged:
 
 ```powershell
 openssl s_client -connect api.dev.example.internal:6443 -servername api.dev.example.internal -verify_hostname definitely-not-the-api.invalid -verifyCAfile 'C:/Users/learner/.kube/pki/dev-server-ca.pem' -verify_return_error -brief
 ```
 
-Tên `.invalid` ở đây chỉ là **giá trị cần đối chiếu**; lệnh không yêu cầu kết nối tới tên đó. Mong đợi lỗi hostname, không phải thành công rồi nhận phản hồi HTTP.
+The `.invalid` name here is solely the **value to verify against**; the command does not ask to connect to that name. Expect a hostname error, not success followed by an HTTP response.
 
-Để thử CA sai, thay file xác minh bằng một CA thử nghiệm hợp lệ nhưng không ký chuỗi máy chủ. Phải bảo đảm không còn trust anchor khác khiến chuỗi vẫn được tin; một file không đọc được chỉ kiểm tra lỗi đọc file, không chứng minh kiểm tra chuỗi chứng chỉ.
+To test a wrong CA, replace the verification file with a valid test CA that did not sign the server chain. Ensure no other trust anchor remains that would still trust the chain; an unreadable file only tests a file-read error and does not prove certificate chain checking.
 
-Sau đó lặp lại điều kiện tương ứng trên **transport của ứng dụng Spring**, bằng cấu hình dev hoặc endpoint TLS thử nghiệm được quản lý phù hợp. Tạo kết nối mới và kiểm tra rằng thao tác thực sự thất bại. Không gửi credential production đến máy chủ giả lập; dùng danh tính thử nghiệm hoặc endpoint không cần credential để kiểm tra TLS.
+Next, repeat the corresponding conditions on the **Spring application's transport**, using dev configuration or an appropriately managed test TLS endpoint. Open a new connection and verify the operation actually fails. Do not send production credentials to a mock server; use a test identity or an endpoint not requiring credentials to verify TLS.
 
-Không sửa kubeconfig đang dùng chung để thực hiện phép thử âm. Dùng cấu hình thử nghiệm tách biệt, giữ đúng endpoint/context được phép và khôi phục nguồn trust hợp lệ sau phép thử. Các phép thử này nhằm kiểm tra cơ chế từ chối; kết quả từ OpenSSL không thay thế kết quả của Java client.
+Do not modify a shared kubeconfig to run negative tests. Use a separate test configuration, keep authorized endpoints/contexts, and restore valid trust sources after testing. These tests verify rejection mechanisms; OpenSSL results do not replace results from the Java client.
 
-## 10. Chẩn đoán lỗi theo tầng
+## 10. Layered Error Diagnosis
 
-| Hiện tượng | Nhóm nguyên nhân cần xét | Cách xử lý đúng hướng |
+| Symptom | Cause Group to Investigate | Correct Direction to Fix |
 | --- | --- | --- |
-| `UnknownHostException` hoặc không phân giải được tên | DNS, endpoint sai, VPN chưa kết nối | Xác minh tên và đường phân giải trong môi trường chạy |
-| Timeout trước khi handshake | Route, firewall, proxy, NetworkPolicy | Kiểm tra kết nối tới đúng host/port |
-| `PKIX path building failed`, unknown authority | Sai CA, thiếu intermediate, transport đọc trust source khác | Kiểm tra chuỗi và nguồn CA thực sự được nạp |
-| Hostname/SAN mismatch | Sai URL, SAN không chứa tên/IP kỳ vọng | Sửa endpoint hoặc cấp chứng chỉ đúng thiết kế |
-| Certificate expired / not yet valid | Hết hạn, luân chuyển chưa hoàn tất hoặc đồng hồ lệch | Kiểm tra thời gian và quy trình PKI |
-| TLS báo lỗi yêu cầu/chứng chỉ client | Client certificate thiếu hoặc không được server chấp nhận | Kiểm tra cơ chế mTLS, client chain và hạn dùng |
-| HTTP `401` | Credential thiếu, hết hạn, audience/issuer không phù hợp | Kiểm tra cơ chế cấp credential, không in token |
-| HTTP `403` cho resource/verb | Danh tính hoặc RBAC không đúng | Đối chiếu user/group/ServiceAccount và binding |
-| kubectl chạy được nhưng Java lỗi | Khác context, CA, proxy, filesystem hoặc client | So sánh cấu hình hiệu lực có chọn lọc |
+| `UnknownHostException` or name resolution failure | DNS, wrong endpoint, VPN disconnected | Verify name and resolution path in runtime environment |
+| Timeout before handshake | Route, firewall, proxy, NetworkPolicy | Check connectivity to exact host/port |
+| `PKIX path building failed`, unknown authority | Wrong CA, missing intermediate, transport reading a different trust source | Verify chain and CA source actually loaded |
+| Hostname/SAN mismatch | Wrong URL, SAN lacks expected name/IP | Fix endpoint or issue certificate per design |
+| Certificate expired / not yet valid | Expiration, incomplete rotation, or clock skew | Check system time and PKI lifecycle |
+| TLS error requesting/rejecting client cert | Client certificate missing or rejected by server | Check mTLS mechanism, client chain, and expiration |
+| HTTP `401` | Credential missing, expired, wrong audience/issuer | Inspect credential provisioning without printing tokens |
+| HTTP `403` for resource/verb | Wrong identity or RBAC | Cross-check user/group/ServiceAccount and bindings |
+| kubectl works but Java fails | Different context, CA, proxy, filesystem, or client | Selectively compare effective configurations |
 
-Ví dụ tình huống: sau khi đổi laptop, `orders` gặp `PKIX path building failed`; nhóm đã sao chép kubeconfig nhưng quên thư mục `pki`. Cách khắc phục là nhận lại CA đúng và sửa đường dẫn/nguồn cấu hình. Bật trust-all có thể làm ứng dụng chạy tiếp nhưng xóa mất điều kiện nhận diện API server.
+Scenario example: after switching laptops, `orders` hits `PKIX path building failed`; the team copied the kubeconfig but forgot the `pki` directory. The fix is to obtain the right CA again and correct the path/configuration source. Enabling trust-all might let the app continue running, but removes verification of the API server's identity.
 
-Một proxy doanh nghiệp có thể thay đổi đường đi hoặc chứng chỉ quan sát được. Chỉ bổ sung CA proxy khi đó là thiết kế được phê duyệt cho lưu lượng Kubernetes; không tự tin mọi CA của proxy hoặc tự bỏ qua proxy bằng cấu hình ngoài quy định.
+A corporate proxy can alter the observed path or certificate. Add a proxy CA only when that is an approved design for Kubernetes traffic; do not blindly trust every proxy CA or bypass the proxy through unauthorized configuration.
 
-Khi cần bật TLS debug, sử dụng môi trường thử nghiệm, giới hạn thời gian và phạm vi log, kiểm tra đầu ra trước khi gửi đi. Không bật logging HTTP headers/body tràn lan; ConfigMap, Secret và header xác thực có mức nhạy cảm khác nhau.
+When TLS debugging is needed, use a test environment, limit log duration and scope, and inspect output before sharing. Do not enable broad HTTP headers/body logging indiscriminately; ConfigMaps, Secrets, and auth headers carry different sensitivity levels.
 
-## 11. Luân chuyển CA và xử lý rò rỉ
+## 11. CA Rotation and Leak Remediation
 
-### 11.1. Luân chuyển phải kiểm tra kết nối mới
+### 11.1. Rotation Must Be Verified with New Connections
 
-Có ba vòng đời riêng: chứng chỉ/CA máy chủ, credential client và object client/transport trong JVM. Thay file CA trên đĩa chưa chắc làm client đang chạy nạp lại ngay. Tương tự, Spring refresh cấu hình nghiệp vụ không mặc nhiên tái tạo TLS context của Kubernetes client.
+There are three separate lifecycles: server certificate/CA, client credentials, and client/transport objects inside the JVM. Replacing a CA file on disk does not guarantee a running client immediately reloads it. Likewise, Spring refreshing business configuration does not automatically recreate the Kubernetes client's TLS context.
 
-Một kế hoạch đổi CA cần xác định thời gian chồng lấn trust nếu hệ thống hỗ trợ, cách phân phối bundle mới, cách client nạp lại và cách xác minh kết nối mới. Triển khai theo đợt để quan sát lỗi trước khi chuyển toàn bộ workload. Không xóa CA cũ khi còn client hợp lệ chưa nhận được trust mới.
+A CA rotation plan must define the trust overlap window if supported by the system, how the new bundle is distributed, how clients reload it, and how new connections are verified. Roll out in waves to observe errors before migrating all workloads. Do not remove the old CA while valid clients have not yet received the new trust material.
 
-Với token luân chuyển, xác nhận phiên bản thư viện và cách đọc token file có hỗ trợ vòng đời dự kiến. Không chép token hiện tại vào một chuỗi cấu hình cố định rồi giả định nó tiếp tục được cập nhật.
+For rotating tokens, confirm the library version and token-file reading mechanism support the expected lifecycle. Do not copy a current token into a static configuration string and assume it will keep updating.
 
-### 11.2. Nếu kubeconfig hoặc key đã bị lộ
+### 11.2. If a kubeconfig or Key Has Been Exposed
 
-Xử lý theo credential thực sự có trong file, không chỉ đổi tên hoặc xóa kubeconfig khỏi máy:
+Respond according to the actual credentials inside the file, not merely by renaming or deleting the kubeconfig from a machine:
 
-1. Xác định các cluster, danh tính, token, key hoặc plugin cache nằm trong phạm vi lộ.
-2. Thu hồi/thay thế credential bằng cơ chế mà hệ thống xác thực hỗ trợ; giảm hoặc loại bỏ quyền liên quan khi cần để hạn chế ảnh hưởng.
-3. Kiểm tra nơi file đã đi qua: Git history, image layer, artifact, log, backup và máy nhận.
-4. Kiểm tra audit theo phạm vi được cấp quyền để tìm sử dụng bất thường.
-5. Cấp credential mới có quyền hẹp, rồi kiểm chứng credential cũ không còn thực hiện được các thao tác cần chặn.
+1. Identify the clusters, identities, tokens, keys, or plugin caches within the exposure scope.
+2. Revoke/replace credentials using mechanisms supported by the authentication system; reduce or remove associated permissions when needed to contain impact.
+3. Check everywhere the file passed through: Git history, image layers, artifacts, logs, backups, and recipient machines.
+4. Check audit logs across the granted permission scope for anomalous usage.
+5. Issue new credentials with narrow permissions, then verify old credentials can no longer perform operations that must be blocked.
 
-Không mặc định việc cấp client certificate mới làm certificate cũ mất hiệu lực. Cơ chế xác thực X.509 của Kubernetes có hạn chế về thu hồi chứng chỉ; phải làm việc với nhóm quản trị về quyền, thời hạn và PKI theo phiên bản cluster. Nguồn đối chiếu là [Kubernetes authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certs).
+Do not assume issuing a new client certificate invalidates the old certificate. Kubernetes X.509 authentication has certificate revocation limitations; coordinate with administrators on permissions, lifetimes, and PKI for your cluster version. Reference [Kubernetes authentication](https://kubernetes.io/docs/reference/access-authn-authz/authentication/#x509-client-certs).
 
-Nếu credential từng có đặc quyền rất cao, không suy ra chỉ xóa một RoleBinding đã chặn hết mọi đường truy cập. Kết quả xử lý phải dựa trên các quyền và cơ chế xác thực thực tế.
+If the credential ever held very high privileges, do not assume deleting one RoleBinding blocked all access paths. Remediation outcomes must be grounded in actual active permissions and authentication mechanisms.
 
-## 12. Hoàn tất một cấu hình tích hợp đáng tin cậy
+## 12. Completing a Trustworthy Integration Configuration
 
-Đối với `orders`, kết quả cần chứng minh được là: tiến trình Java chọn đúng cluster dev, sử dụng CA từ nguồn đáng tin cậy, từ chối chứng chỉ/tên không hợp lệ, gửi đúng danh tính workload và chỉ đọc/watch các resource cần thiết. Kubeconfig và mọi credential tham chiếu phải nằm ngoài artifact chia sẻ.
+For `orders`, what must be demonstrable is: the Java process selects the intended dev cluster, uses a CA from a trusted source, rejects invalid certificates/names, sends the intended workload identity, and only reads/watches necessary resources. The kubeconfig and any referenced credentials must stay outside shared artifacts.
 
-Bằng chứng có thể lưu gồm phiên bản client, profile triển khai, nguồn trust đã được xác nhận, kết quả thử hợp lệ/thử âm và các verb được cấp quyền. Không cần lưu token/private key để chứng minh phép thử thành công.
+Evidence that can be retained includes client version, deployment profile, verified trust source, positive/negative test results, and granted verbs. You do not need to save tokens/private keys to prove a test passed.
 
-Tự kiểm tra hiểu biết:
+Self-check questions:
 
-- `server.ssl.enabled=true` có đủ bảo vệ kết nối Kubernetes client không? **Không; phải kiểm tra transport đi ra và nguồn CA của nó.**
-- Kubeconfig chỉ có `namespace: shop` có ngăn danh tính truy cập namespace khác không? **Không; quyền do policy/RBAC quyết định.**
-- CA công khai có thể cho mọi người sửa tùy ý không? **Không; tính toàn vẹn của trust anchor quyết định máy chủ nào được tin.**
-- OpenSSL thành công có chứng minh Java không dùng trust-all không? **Không; cần thử từ chối trên chính Java client.**
-- Xóa kubeconfig khỏi commit mới nhất có xử lý xong một token đã lộ không? **Không; phải xử lý credential và các bản sao đã phát tán.**
-- Có cần bật mọi tính năng Spring Cloud Kubernetes chỉ vì ứng dụng chạy trong Pod không? **Không; chọn tính năng theo nhu cầu, từ đó xác định đúng kết nối và credential phải bảo vệ.**
+- Is `server.ssl.enabled=true` enough to protect the Kubernetes client connection? **No; you must inspect the outbound transport and its CA source.**
+- Does a kubeconfig having only `namespace: shop` prevent the identity from accessing other namespaces? **No; permissions are governed by policy/RBAC.**
+- Can a public CA be edited freely by anyone? **No; the integrity of the trust anchor determines which servers are trusted.**
+- Does OpenSSL succeeding prove Java is not using trust-all? **No; you must test rejection on the Java client itself.**
+- Does removing a kubeconfig from the latest commit finish remediating an exposed token? **No; you must handle the credential itself and all distributed copies.**
+- Do you need to enable every Spring Cloud Kubernetes feature just because an app runs in a Pod? **No; choose features by need, and from there determine the exact connections and credentials to protect.**

@@ -1,26 +1,26 @@
-# Network policy giữa các thành phần trong Spring Batch Scaling Operations
+# Network Policies Between Components in Spring Batch Scaling Operations
 
-Một cụm Spring Batch xử lý hàng chục triệu bản ghi bằng **remote partitioning**: manager phát yêu cầu qua RabbitMQ, nhiều worker nhận partition, đọc/ghi PostgreSQL và cập nhật `JobRepository`. Khi mở rộng worker từ 4 lên 24 Pod, mỗi Pod có thêm đường kết nối tới broker, database, DNS và endpoint giám sát. Nếu mạng nội bộ Kubernetes mặc định cho mọi Pod nói chuyện với mọi Pod, một workload bị xâm nhập trong namespace khác có thể thử truy cập broker hoặc database dù nó không có lý do nghiệp vụ. Ngược lại, nếu cấu hình `default-deny` thiếu đường đi hợp lệ, job có thể đứng ở trạng thái `STARTED`, manager không nhận replies, worker không mở được kết nối `JobRepository` hoặc cơ chế restart thất bại.
+A Spring Batch cluster processes tens of millions of records using **remote partitioning**: the manager dispatches requests via RabbitMQ, multiple workers pick up partitions, read/write PostgreSQL, and update `JobRepository`. When scaling workers from 4 to 24 Pods, each Pod adds connections to the broker, database, DNS, and monitoring endpoints. If Kubernetes internal networking allows every Pod to talk to every Pod by default, a compromised workload in another namespace could attempt to reach the broker or database despite having no business reason to do so. Conversely, if a `default-deny` configuration omits a legitimate path, jobs can stall in `STARTED`, the manager misses replies, workers fail to connect to `JobRepository`, or restarts break.
 
-Bài **“Network policy giữa các thành phần”** thuộc chương **Bảo mật** của module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu là thiết kế, triển khai và kiểm thử **phân đoạn mạng theo nguyên tắc tối thiểu quyền** cho manager, worker, message broker, JobRepository/business database và monitoring khi dùng **multi-threaded step, parallel steps, local/remote partitioning và remote chunking**. Nội dung nhấn mạnh cả **an toàn kết nối lẫn tính đúng nghiệp vụ**: chặn truy cập không cần thiết nhưng không làm mất dữ liệu, phá checkpoint, retry/restart hoặc báo `COMPLETED` giả.
+The lesson **"Network Policies Between Components"** belongs to the **Security** chapter of the `SPRING_BATCH_SCALING_OPERATIONS` module. Its goal is to design, deploy, and test **least-privilege network segmentation** for the manager, workers, message broker, JobRepository/business databases, and monitoring when using **multi-threaded steps, parallel steps, local/remote partitioning, and remote chunking**. It emphasizes both **connection security and business correctness**: blocking unnecessary access without losing data, breaking checkpoints, breaking retry/restart, or falsely reporting `COMPLETED`.
 
-Ví dụ dùng **Kubernetes `networking.k8s.io/v1 NetworkPolicy`**, RabbitMQ qua **AMQPS TCP/5671**, PostgreSQL TCP/5432, Spring Batch 5.2.x và Prometheus. Tất cả hostname, nhãn, namespace và cổng là **topology minh họa**; phải kiểm tra cấu hình thực tại cluster trước khi triển khai. Tệp YAML bên dưới là **mẫu cấu hình để học và điều chỉnh**, không được coi là policy production dùng nguyên xi.
+Examples use **Kubernetes `networking.k8s.io/v1 NetworkPolicy`**, RabbitMQ over **AMQPS TCP/5671**, PostgreSQL TCP/5432, Spring Batch 5.2.x, and Prometheus. All hostnames, labels, namespaces, and ports represent an **illustrative topology**; verify actual cluster settings before deploying. The YAML manifests below are **templates for learning and adaptation**, not copy-paste production policies.
 
-## 1. Phạm vi của NetworkPolicy
+## 1. Scope of NetworkPolicy
 
-`NetworkPolicy` chuẩn của Kubernetes là tài nguyên mô tả **những kết nối layer 4 được phép thiết lập** tới/từ các Pods theo:
+Standard Kubernetes `NetworkPolicy` is a resource describing **allowed Layer 4 connections** to/from Pods by:
 
-- `podSelector`: chọn Pods áp dụng policy trong namespace chứa policy.
-- `policyTypes`: chọn hướng `Ingress`, `Egress` hoặc cả hai.
-- `ingress[].from` và `ports`: nguồn/cổng nào được đến Pod đã chọn.
-- `egress[].to` và `ports`: Pod đã chọn được đi tới đích/cổng nào.
-- `namespaceSelector`, `podSelector` và `ipBlock`: chọn peers theo namespace, nhãn Pod hoặc CIDR.
+- `podSelector`: selects Pods within the policy's namespace to which the policy applies.
+- `policyTypes`: selects `Ingress`, `Egress`, or both directions.
+- `ingress[].from` and `ports`: which sources/ports may reach the selected Pods.
+- `egress[].to` and `ports`: which destinations/ports the selected Pods may initiate connections toward.
+- `namespaceSelector`, `podSelector`, and `ipBlock`: selects peers by namespace, Pod labels, or CIDR.
 
-NetworkPolicy chuẩn **không** thay thế **authentication, authorization, TLS/mTLS, rate limiting, firewall cấp node, RBAC hay kiểm soát HTTP path**. Nó không tự hiểu `JobExecutionId`, RabbitMQ queue/vhost, quyền đọc bảng `BATCH_*` hoặc business operation key.
+Standard NetworkPolicy **does not** replace **authentication, authorization, TLS/mTLS, rate limiting, node-level firewalls, RBAC, or HTTP path controls**. It has no awareness of `JobExecutionId`, RabbitMQ queues/vhosts, permissions on `BATCH_*` tables, or business operation keys.
 
-**Điều kiện bắt buộc:** CNI/network plugin phải **thực thi Kubernetes NetworkPolicy**. API server có thể nhận tài nguyên YAML nhưng policy **không có tác dụng lọc traffic** nếu môi trường không có network-policy enforcement. Phải kiểm tra plugin thực và thử luồng **được phép/không được phép** trên cluster.
+**Mandatory prerequisite:** the CNI/network plugin must **enforce Kubernetes NetworkPolicy**. The API server may accept YAML resources yet apply **zero traffic filtering** if the environment lacks network-policy enforcement. Verify the active plugin and test both **allowed and denied flows** on the cluster.
 
-## 2. Sơ đồ trust boundary cho Spring Batch phân tán
+## 2. Trust Boundary Diagram for Distributed Spring Batch
 
 ```mermaid
 flowchart LR
@@ -55,47 +55,47 @@ flowchart LR
     P -->|"Metrics scrape"| W2
 ```
 
-Mỗi mũi tên là **một luồng ứng dụng cần thiết trong ví dụ remote partitioning**, không phải lời khẳng định tất cả topology Spring Batch bắt buộc có cùng lưu lượng.
+Each arrow depicts **an application flow needed in this remote partitioning example**, not a claim that every Spring Batch topology has identical traffic.
 
-Đặc biệt:
+Specifically:
 
-- **Remote partitioning:** worker thường cần truy cập **shared JobRepository** để xử lý `StepExecution`, cùng business database/resource của worker step.
-- **Remote chunking:** manager đọc và gửi `ChunkRequest`; worker xử lý/writes và gửi `ChunkResponse`. Worker có thể **không cần kết nối JobRepository** trong cấu hình cụ thể. Chỉ mở DB cho worker khi nó thực sự dùng.
-- **Multi-threaded step, parallel steps và local partitioning trong một JVM:** các threads/flows **không tạo network hop nội bộ mới chỉ vì chạy song song**; NetworkPolicy vẫn kiểm các kết nối từ Pod đến DB, broker/API bên ngoài.
+- **Remote partitioning:** workers typically need access to the **shared JobRepository** to handle `StepExecution`, plus the worker step's business database/resources.
+- **Remote chunking:** manager reads and sends `ChunkRequest`; workers process/write and send `ChunkResponse`. Workers may **not need a JobRepository connection** in specific setups. Open DB access for workers only if they actually use it.
+- **Multi-threaded steps, parallel steps, and local partitioning within one JVM:** threads/flows **create no new internal network hops merely by running concurrently**; NetworkPolicy still governs Pod-to-DB, broker, and external API connections.
 
-## 3. Tạo bảng kết nối trước khi viết YAML
+## 3. Build a Connection Matrix Before Writing YAML
 
-| Source | Destination | Protocol/port ví dụ | Vì sao cần | Nếu bị chặn |
+| Source | Destination | Example Protocol/Port | Why Needed | If Blocked |
 | --- | --- | --- | --- | --- |
-| Manager | RabbitMQ | TCP/5671 | Publish requests, consume replies qua AMQPS | Dispatch/reply thất bại |
-| Worker | RabbitMQ | TCP/5671 | Consume requests, publish replies | Worker không nhận việc/không trả lời |
-| Manager | PostgreSQL | TCP/5432 | JobRepository, job state, reader tùy topology | Launch/checkpoint/restart lỗi |
-| Worker | PostgreSQL | TCP/5432 | Shared StepExecution và business writer | Commit/checkpoint thất bại |
-| Manager/Worker | CoreDNS | UDP/53, TCP/53 | Phân giải tên Service/broker/DB | `UnknownHostException`, connect fail |
-| Prometheus | Manager/Worker | TCP/8081 (minh họa) | Scrape metrics riêng, đã bảo vệ | Mất giám sát hoặc alarm no-data |
-| Prometheus | RabbitMQ metrics | TCP/15692 (nếu bật) | Theo dõi ready/unacked/retry | Mất broker metrics |
-| Manager/Worker | External API | TCP/443 và đích được kiểm soát | Processor enrich/callback nếu cần | Retry/backoff/HTTP failure |
-| RabbitMQ node | RabbitMQ peers | Phụ thuộc topology: Erlang clustering, discovery | Khi dùng cluster RabbitMQ | Cluster mất quorum/replication |
-| PostgreSQL node | DB peers/backup/monitoring | Phụ thuộc HA/backup | Replication, failover, backups | HA/recovery có thể hỏng |
+| Manager | RabbitMQ | TCP/5671 | Publish requests, consume replies via AMQPS | Dispatch/reply fails |
+| Worker | RabbitMQ | TCP/5671 | Consume requests, publish replies | Workers receive no work / cannot reply |
+| Manager | PostgreSQL | TCP/5432 | JobRepository, job state, reader per topology | Launch/checkpoint/restart fails |
+| Worker | PostgreSQL | TCP/5432 | Shared StepExecution and business writer | Commit/checkpoint fails |
+| Manager/Worker | CoreDNS | UDP/53, TCP/53 | Resolve Service/broker/DB names | `UnknownHostException`, connect fails |
+| Prometheus | Manager/Worker | TCP/8081 (illustrative) | Scrape dedicated, secured metrics port | Lost monitoring or no-data alerts |
+| Prometheus | RabbitMQ metrics | TCP/15692 (if enabled) | Monitor ready/unacked/retries | Lost broker metrics |
+| Manager/Worker | External API | TCP/443 and controlled target | Processor enrichment/callbacks if needed | Retry/backoff/HTTP failures |
+| RabbitMQ node | RabbitMQ peers | Topology-dependent: Erlang clustering, discovery | When running a RabbitMQ cluster | Cluster loses quorum/replication |
+| PostgreSQL node | DB peers/backup/monitoring | HA/backup-dependent | Replication, failover, backups | HA/recovery may break |
 
-**Phân biệt traffic client-server và peer-to-peer.** RabbitMQ manager/worker dùng **outbound TCP connection tới broker**, không nhất thiết phải cho broker thiết lập kết nối TCP mới vào Pod worker. Với cách kết nối này, **return traffic của kết nối đã được phép được CNI xử lý theo semantics NetworkPolicy**; không tạo rule mở ngược toàn bộ cổng worker chỉ để nhận ACK/reply qua kết nối AMQP đã thiết lập.
+**Distinguish client-server traffic from peer-to-peer traffic.** RabbitMQ manager/workers use **outbound TCP connections to the broker**, without requiring the broker to initiate new TCP connections into worker Pods. With this pattern, **return traffic on allowed connections is handled by the CNI under NetworkPolicy semantics**; never open all inbound ports on workers just to receive AMQP ACKs/replies over an already-established client connection.
 
-## 4. Chọn topology và mức cô lập
+## 4. Choosing Topology and Isolation Levels
 
-Mẫu minh họa sử dụng bốn namespaces:
+The illustrative setup uses four namespaces (plus `kube-system`):
 
 ```text
 batch-system    -> manager, worker
 messaging       -> RabbitMQ
 data            -> PostgreSQL
 observability   -> Prometheus
-kube-system     -> CoreDNS (hạ tầng chung)
+kube-system     -> CoreDNS (shared infrastructure)
 ```
 
-Pod labels quy ước:
+Pod label conventions:
 
 ```yaml
-# Chỉ mô tả nhãn cần có trên Pod template, không phải một manifest Pod đầy đủ.
+# Describes labels required on Pod templates only, not a full Pod manifest.
 batch-system:
   manager: {app: batch-manager}
   worker: {app: batch-worker}
@@ -107,7 +107,7 @@ observability:
   collector: {app: prometheus}
 ```
 
-Sử dụng namespace label tự động `kubernetes.io/metadata.name` khi Kubernetes version hỗ trợ, và xác minh:
+Use the automatic namespace label `kubernetes.io/metadata.name` when supported by your Kubernetes version, and verify:
 
 ```bash
 kubectl get namespace batch-system messaging data observability \
@@ -117,23 +117,23 @@ kubectl -n messaging get pods --show-labels
 kubectl -n data get pods --show-labels
 ```
 
-**Nhãn là cơ chế chọn network peers, không phải bằng chứng nhận dạng mật mã.** Quyền tạo/sửa Pod labels và namespaces phải được khóa bằng RBAC/admission control. Nếu một actor có thể tạo Pod tự gán `app: batch-manager` trong namespace cho phép, nó có thể khớp policy dù không phải manager thật.
+**Labels are a network peer-selection mechanism, not cryptographic identity proof.** Permissions to create/edit Pod labels and namespaces must be locked down via RBAC/admission control. If an actor can create a Pod self-labeled `app: batch-manager` inside an allowed namespace, it will match the policy even if it is not the real manager.
 
-## 5. Các nguyên tắc Kubernetes dễ bị hiểu sai
+## 5. Kubernetes Principles Frequently Misunderstood
 
-1. Pod **không được chọn bởi một NetworkPolicy ở một hướng** thường vẫn **không bị cô lập ở hướng đó** theo cơ chế NetworkPolicy; không mặc định có default deny.
-2. `Ingress` và `Egress` là **hai hướng độc lập**. Kết nối Pod A → Pod B cần được cho phép qua egress của A **và** ingress của B **nếu** mỗi phía đã được cô lập.
-3. Nhiều NetworkPolicies chọn cùng Pod được **hợp nhất theo phép OR/union các allow rules**; không có deny rule với độ ưu tiên cao hơn cho phép ở policy khác.
-4. `podSelector: {}` chọn **mọi Pod** trong namespace chứa policy, không chọn toàn cluster.
-5. `policyTypes: [Ingress, Egress]` với không có `ingress/egress` rule nghĩa là **không cho phép kết nối ứng dụng mới** theo hai hướng được kiểm soát, trừ các ngoại lệ nền tảng/CNI.
-6. `namespaceSelector` + `podSelector` **cùng một phần tử peer** là phép **AND**; hai phần tử khác nhau là phép **OR**.
-7. Traffic đến/từ **node chứa Pod** có các ngoại lệ theo Kubernetes; `hostNetwork`, CNI host endpoints và SNAT có thể làm isolation không giống Pod-to-Pod traffic thuần.
+1. A Pod **not selected by any NetworkPolicy in a given direction** remains **unisolated in that direction** under NetworkPolicy semantics; there is no built-in default deny.
+2. `Ingress` and `Egress` are **two independent directions**. A connection Pod A → Pod B must be allowed by A's egress **and** B's ingress **when** both sides are isolated.
+3. Multiple NetworkPolicies selecting the same Pod are **combined as an OR/union of allow rules**; there is no deny rule taking higher precedence over an allow in another policy.
+4. `podSelector: {}` selects **every Pod** in the policy's namespace, not cluster-wide.
+5. `policyTypes: [Ingress, Egress]` with no `ingress/egress` rules means **zero new application connections permitted** in either controlled direction, aside from platform/CNI exceptions.
+6. `namespaceSelector` + `podSelector` **within the same peer item** form an **AND**; across two separate items they form an **OR**.
+7. Traffic to/from the **host node running the Pod** has Kubernetes-specific exceptions; `hostNetwork`, CNI host endpoints, and SNAT can make isolation behave differently from pure Pod-to-Pod traffic.
 
-**Không quảng cáo một NetworkPolicy như tường lửa tuyệt đối chống mọi traffic node/host, ICMP, hostNetwork hoặc bypass CNI.** Test trên môi trường network plugin và cloud provider cụ thể.
+**Never advertise NetworkPolicy as an absolute firewall against all node/host traffic, ICMP, hostNetwork, or CNI bypasses.** Test against your specific network plugin and cloud provider.
 
-## 6. Default deny: khởi đầu với cả ingress và egress
+## 6. Default Deny: Starting with Both Ingress and Egress
 
-Manifest dưới đây áp dụng cho **mọi Pod trong namespace `batch-system`**:
+The manifest below applies to **every Pod in namespace `batch-system`**:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -148,46 +148,46 @@ spec:
     - Egress
 ```
 
-Tài nguyên này **cô lập ingress/egress theo NetworkPolicy**, nhưng **chưa có một kết nối cần thiết nào được mở**. Nếu áp vào namespace đang chạy batch mà chưa bổ sung allows, có thể làm broker/DB/DNS connections bị chặn, khiến JobExecution đang chạy lỗi và retry storm.
+This resource **isolates ingress/egress via NetworkPolicy**, yet **opens zero required connections**. Applying it to a running batch namespace without allow rules first will block broker/DB/DNS connections, failing active JobExecutions and triggering retry storms.
 
-Thực hiện theo lộ trình:
+Follow a phased rollout:
 
-1. Lập connection inventory và **chuẩn bị allow policies** trước.
-2. Test trong namespace/staging cách ly, gồm **negative tests**.
-3. Chỉ bật default deny cho workload production khi các luồng chức năng/giám sát/recovery đều đã kiểm.
-4. Theo dõi `Connection refused` vs timeout, DNS lookup, TLS handshake, broker/DB reconnect và JobRepository progress.
+1. Build the connection inventory and **prepare allow policies** first.
+2. Test in an isolated/staging namespace, including **negative tests**.
+3. Enable default deny for production workloads only after functional, monitoring, and recovery flows are verified.
+4. Watch `Connection refused` vs. timeouts, DNS lookups, TLS handshakes, broker/DB reconnects, and JobRepository progress.
 
-`default-deny` không phải “policy ưu tiên cuối cùng”: một allow-all policy khác có thể **mở lại** toàn bộ kết nối được chọn vì NetworkPolicies là **additive**. Phải rà soát **toàn bộ NetworkPolicies chọn cùng Pod**.
+`default-deny` is not a "final override policy": another allow-all policy can **reopen** all selected traffic because NetworkPolicies are **additive**. Audit **all NetworkPolicies selecting the same Pod**.
 
-## 7. NetworkPolicy không làm cùng công việc với RBAC hay TLS
+## 7. NetworkPolicy Does Not Do the Same Job as RBAC or TLS
 
-| Tầng | Công cụ | Giới hạn trách nhiệm |
+| Layer | Tool | Boundary of Responsibility |
 | --- | --- | --- |
-| Kubernetes API authorization | RBAC, service accounts, admission | Ai được tạo/sửa Pod, Secret, NetworkPolicy |
-| Network L3/L4 | NetworkPolicy/CNI | Pod nào có thể thiết lập TCP/UDP kết nối |
-| Transport confidentiality | TLS/mTLS | Chống nghe lén/sửa traffic trên đường |
-| Broker/database identity | RabbitMQ credentials/vhosts, PostgreSQL roles | Principal được đọc/ghi tài nguyên nào |
-| Application authorization | Job launch/stop/restart APIs, service auth | Ai được tác động `JobExecution` |
-| Business correctness | Transactions, idempotency, audit, reconciliation | Có mất/nhân đôi work khi lỗi mạng không |
+| Kubernetes API authorization | RBAC, service accounts, admission | Who can create/edit Pods, Secrets, NetworkPolicies |
+| Network L3/L4 | NetworkPolicy/CNI | Which Pods can establish TCP/UDP connections |
+| Transport confidentiality | TLS/mTLS | Prevents eavesdropping/tampering in transit |
+| Broker/database identity | RabbitMQ credentials/vhosts, PostgreSQL roles | Which resources a principal may read/write |
+| Application authorization | Job launch/stop/restart APIs, service auth | Who may act on a `JobExecution` |
+| Business correctness | Transactions, idempotency, audit, reconciliation | Whether network faults lose or duplicate work |
 
-**NetworkPolicy cho phép manager TCP/5671 tới RabbitMQ không đồng nghĩa manager được `consume` tất cả queues.** Broker phải dùng users/vhosts/permissions riêng. Tương tự TCP/5432 tới PostgreSQL không đồng nghĩa một DB role được phép `SELECT` mọi bảng hoặc chỉnh `BATCH_JOB_EXECUTION` tùy tiện.
+**Allowing the manager TCP/5671 to RabbitMQ in NetworkPolicy does not mean the manager can `consume` every queue.** The broker still needs separate users/vhosts/permissions. Similarly, TCP/5432 to PostgreSQL does not mean a DB role may `SELECT` every table or edit `BATCH_JOB_EXECUTION` arbitrarily.
 
-## 8. CNI và môi trường cần kiểm trước khi thiết kế
+## 8. CNI and Environment Checks Before Designing
 
-Kubernetes API `NetworkPolicy` có tồn tại **không bảo đảm** chính sách được thi hành. Kiểm:
+Having the Kubernetes `NetworkPolicy` API available **does not guarantee** policies are enforced. Check:
 
-- CNI đang dùng có hỗ trợ ingress **và** egress policy không?
-- Pod-to-Pod/Pod-to-Service traffic bị kiểm ở bước nào so với DNAT/SNAT?
-- Có traffic qua Service Mesh sidecar, eBPF, node-local DNS hay hostNetwork không?
-- Cluster có một namespace/system policy khác đang mở/khóa traffic không?
-- Có broker/DB **ngoài Kubernetes**, phải kiểm egress CIDR/hostname thay vì `podSelector`?
-- Có giới hạn firewall/security group cấp cloud node/ENI/broker LB/DB managed service không?
+- Does the active CNI support both ingress **and** egress policies?
+- At which point relative to DNAT/SNAT is Pod-to-Pod/Pod-to-Service traffic evaluated?
+- Does traffic pass through Service Mesh sidecars, eBPF, node-local DNS, or hostNetwork?
+- Is another namespace/system policy opening or blocking traffic?
+- Are any brokers/DBs **outside Kubernetes**, requiring egress CIDRs/hostnames instead of `podSelector`?
+- Are there cloud node/ENI/broker LB/managed DB firewall or security group restrictions?
 
-`kubectl apply` thành công chỉ chứng minh API lưu resource; cần **functional connectivity tests ở cả hướng được phép và bị cấm**, cùng logs/flow observability từ CNI nếu có.
+A successful `kubectl apply` only proves the API stored the resource; run **functional connectivity tests in both allowed and denied directions**, alongside CNI flow observability logs if available.
 
-## 9. Ingress và egress của client AMQP là hai phép kiểm khác nhau
+## 9. AMQP Client Ingress and Egress Are Two Separate Checks
 
-Manager/worker thiết lập TCP socket **đến** broker, ví dụ:
+Manager/workers open TCP sockets **to** the broker, e.g.:
 
 ```text
 manager Pod (ephemeral TCP port 43xxx)
@@ -197,13 +197,13 @@ Worker Pod (ephemeral TCP port 51xxx)
   ──── TCP/TLS ────> broker Pod TCP 5671
 ```
 
-Nếu `batch-system` default-deny egress, phải có allow egress manager/worker → broker. Nếu `messaging` default-deny ingress, phải có allow ingress broker ← manager/worker. Với các kết nối được phép, traffic phản hồi thường được cho phép theo stateful semantics; **không mở ingress all trên worker chỉ để nhận AMQP reply**, vì reply là message gửi qua kết nối client đã tạo tới broker.
+If `batch-system` enforces default-deny egress, add allow egress from manager/workers → broker. If `messaging` enforces default-deny ingress, add allow ingress on broker ← manager/workers. For permitted connections, return traffic is normally allowed via stateful semantics; **never open all ingress on workers just to receive AMQP replies**, because replies arrive over the client connection already initiated to the broker.
 
-Khi một topology dùng **HTTP callback/webhook từ broker hoặc gateway tới worker**, đó là **kết nối mới khác** và cần rule ingress riêng có TLS/auth. Đừng suy từ kiến trúc “message reply” rằng broker luôn mở TCP ngược về worker.
+When a topology uses **HTTP callbacks/webhooks from a broker or gateway to workers**, that is a **separate new connection** requiring its own ingress rule with TLS/auth. Never infer from "message replies" that brokers open reverse TCP connections back to workers.
 
-## 10. Cho manager kết nối đúng broker và JobRepository
+## 10. Allowing the Manager to Reach the Right Broker and JobRepository
 
-Trong **topology ví dụ remote partitioning**, manager cần AMQPS tới broker và PostgreSQL chứa JobRepository:
+In this **remote partitioning example topology**, the manager needs AMQPS to the broker and PostgreSQL hosting JobRepository:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -240,15 +240,15 @@ spec:
           port: 5432
 ```
 
-Với mỗi phần tử `to` phía trên, `namespaceSelector` và `podSelector` nằm **cùng một peer object**, nghĩa là **chỉ Pod mang nhãn tương ứng trong đúng namespace đó** được chọn. `ports` nằm cùng cấp với `to` nên áp vào những peers trong cùng rule.
+In each `to` entry above, `namespaceSelector` and `podSelector` sit inside **the same peer object**, meaning **only Pods carrying that label inside that exact namespace** are matched. `ports` sits alongside `to`, applying to the peers in that rule.
 
-**Không dùng hai phần tử `to` riêng** cho namespace và pod khi ý định là giới hạn cả hai: cấu hình ấy tạo phép OR, có thể mở quyền tới **mọi Pod trong namespace** hoặc **Pod cùng nhãn tại namespace hiện tại**.
+**Never use two separate `to` items** for namespace and pod when your intent is to constrain both: that produces an OR, potentially opening access to **every Pod in the namespace** or **matching-label Pods in the current namespace**.
 
-Một policy này chỉ cấp **egress** từ manager. Nếu broker hoặc DB có ingress isolation, phải cấp ingress tương ứng ở các namespaces đó. Nếu manager còn cần Kafka, Redis, object storage, Vault, external API hay `JobRepository` đặt tại DB khác, phải bổ sung **luồng thật sự dùng** sau review thay vì mở TCP/443 tới mọi nơi.
+This policy grants only **egress** from the manager. If the broker or DB enforces ingress isolation, add matching ingress rules in those namespaces. If the manager also needs Kafka, Redis, object storage, Vault, external APIs, or a `JobRepository` on another DB, add **only actually used flows** after review instead of opening TCP/443 everywhere.
 
-## 11. Cho worker kết nối đúng broker và database
+## 11. Allowing Workers to Reach the Right Broker and Database
 
-Worker remote partitioning trong ví dụ cần kết nối broker AMQPS và shared PostgreSQL:
+Remote partitioning workers in this example need the AMQPS broker and shared PostgreSQL:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -285,27 +285,27 @@ spec:
           port: 5432
 ```
 
-Điểm cần kiểm ở topology thật:
+Checkpoints for your real topology:
 
-- Worker có **truy cập `JobRepository`** không? Remote partitioning thường cần; remote chunking có thể không.
-- Business database có phải **cùng PostgreSQL** với JobRepository không? Nếu khác, phải cấp riêng đích và credential.
-- `ItemProcessor` có gọi external HTTP/gRPC không? Nếu có, cần đích/port riêng.
-- Worker có gọi metadata service/cloud credentials endpoint/Vault không? Phải xét cơ chế identity và egress từng loại.
-- Worker có cần kết nối tới **manager HTTP API** không? Không tự mở nếu giao thức chỉ là broker request/reply.
+- Do workers **access `JobRepository`**? Remote partitioning usually does; remote chunking may not.
+- Is the business database **the same PostgreSQL** as JobRepository? If separate, provision distinct targets and credentials.
+- Does `ItemProcessor` call external HTTP/gRPC services? If so, add specific destinations/ports.
+- Do workers call metadata services, cloud credential endpoints, or Vault? Account for each identity and egress path.
+- Do workers connect to a **manager HTTP API**? Never open it if the protocol is solely broker request/reply.
 
-Mở TCP/5432 là **quyền kết nối**, không phải quyền ghi bảng. Worker database principal nên có **quyền tối thiểu**, tránh cấp role owner/superuser.
+Opening TCP/5432 grants **network reachability**, not table write permissions. Worker database principals must hold **least privilege**, avoiding owner/superuser roles.
 
-## 12. Cho DNS hoạt động sau default-deny egress
+## 12. Keeping DNS Working Under Default-Deny Egress
 
-`default-deny` egress trong `batch-system` có thể chặn truy vấn DNS tới CoreDNS. Một số triệu chứng:
+`default-deny` egress in `batch-system` can block DNS queries to CoreDNS. Symptoms include:
 
 ```text
 java.net.UnknownHostException: rabbitmq.messaging.svc.cluster.local
 org.postgresql.util.PSQLException: The connection attempt failed
-Rabbit listener không reconnect sau restart Pod
+Rabbit listener fails to reconnect after Pod restart
 ```
 
-Policy ví dụ cho manager và worker:
+Example policy for manager and workers:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -338,22 +338,22 @@ spec:
           port: 53
 ```
 
-**Đây là rule cho một dạng CoreDNS deployment phổ biến**, phải xác minh `kubectl -n kube-system get pods --show-labels`. Cluster có **NodeLocal DNSCache, custom DNS, hostNetwork DNS, DNS-over-TLS/HTTPS hoặc kube-dns Service với đường network policy khác** có thể cần rule/biện pháp CNI khác. Không mặc định mọi cluster dùng `k8s-app=kube-dns` hay tất cả DNS traffic đi trực tiếp tới CoreDNS Pod.
+**This rule targets one common CoreDNS deployment pattern**; verify with `kubectl -n kube-system get pods --show-labels`. Clusters running **NodeLocal DNSCache, custom DNS, hostNetwork DNS, DNS-over-TLS/HTTPS, or kube-dns Services with different policy paths** may require different rules or CNI provisions. Never assume every cluster labels DNS `k8s-app=kube-dns` or sends all DNS directly to CoreDNS Pods.
 
-Nếu CNI thực thi policy trên Pod IP sau Service DNAT, chọn CoreDNS Pods có thể hoạt động; nếu cụm áp dụng đặc điểm NAT/Service khác, phải **thử lookup thực**. Đừng thay DNS rule bằng `to: [{}] ports: 53` mà không hiểu nó có thể cho truy cập **bất kỳ DNS server nào** trên cổng 53.
+If the CNI evaluates policies on Pod IPs after Service DNAT, selecting CoreDNS Pods works; if the cluster uses different NAT/Service behavior, **test real lookups**. Never replace the DNS rule with `to: [{}] ports: 53` without realizing it permits reaching **any DNS server** on port 53.
 
-### 12.1. DNS resolve thành công vẫn chưa chứng minh kết nối broker được phép
+### 12.1. Successful DNS Resolution Does Not Prove Broker Access Is Allowed
 
-`nslookup rabbitmq.messaging.svc.cluster.local` chỉ kiểm phần phân giải tên. Sau khi DNS trả IP, phải test **TCP/TLS/AMQP** tới broker, **PostgreSQL startup + TLS + auth** tới database và ACK/reply lifecycle. Kiểm cả:
+`nslookup rabbitmq.messaging.svc.cluster.local` tests only name resolution. Once DNS returns an IP, verify **TCP/TLS/AMQP** to the broker, **PostgreSQL startup + TLS + auth** to the database, and the ACK/reply lifecycle. Check:
 
-- FQDN Service nội bộ.
-- Broker/DB Pod hoặc endpoints sau rollout/scale.
-- Retry DNS khi endpoint đổi sau node rescheduling.
-- DNS cache TTL và JVM connection pool reconnect behavior.
+- Internal Service FQDNs.
+- Broker/DB Pods or endpoints after rollouts/scaling.
+- DNS retries when endpoints shift after node rescheduling.
+- DNS cache TTLs and JVM connection pool reconnect behavior.
 
-## 13. Default deny ingress cho broker mà không chặn client hợp lệ
+## 13. Default-Deny Ingress on the Broker Without Blocking Valid Clients
 
-Trong namespace `messaging`, cần phân đoạn **ingress** để ngăn các Pods tùy ý kết nối AMQP. Ví dụ này cố ý **chưa cô lập egress của RabbitMQ** vì broker clustering/peer discovery, DNS và operator/backup có nhiều phụ thuộc riêng phải kiểm kê trước.
+In namespace `messaging`, isolate **ingress** to prevent arbitrary Pods from opening AMQP connections. This example intentionally **leaves RabbitMQ egress unisolated yet** because broker clustering/peer discovery, DNS, and operators/backups have their own dependencies that must be inventoried first.
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -394,19 +394,19 @@ spec:
           port: 5671
 ```
 
-Lưu ý:
+Notes:
 
-- `metadata.namespace: messaging` xác định nơi chính sách được lưu.
-- `spec.podSelector: app=batch-rabbitmq` xác định **Pod đích**, không phải Kubernetes Service.
-- `from` giới hạn **Pod nguồn** bằng nhãn, namespace và cổng.
-- Ingress của broker được mở cho hai vai trò nhưng **không** mở management UI/AMQP cleartext TCP/5672.
-- Client phải được cấu hình **TLS endpoint TCP/5671** thật sự. Nếu RabbitMQ đang lắng nghe 5672 plaintext, policy này sẽ làm client không kết nối được, đó là điều kiện cần migrate/kiểm thử.
+- `metadata.namespace: messaging` determines where the policy lives.
+- `spec.podSelector: app=batch-rabbitmq` selects **target Pods**, not the Kubernetes Service.
+- `from` restricts **source Pods** by labels, namespace, and port.
+- Broker ingress opens for the two roles while **leaving off** management UI and cleartext AMQP TCP/5672.
+- Clients must target the **actual TLS endpoint TCP/5671**. If RabbitMQ only listens on plaintext 5672, this policy blocks clients—which is why migration and testing come first.
 
-**Không bật deny ingress toàn namespace messaging nếu RabbitMQ chạy cluster HA mà chưa thêm các luồng Erlang peer clustering và các health/operator/monitoring paths cần thiết.** `default deny` sẽ chặn cả Pod khác trong cùng namespace nếu chúng không nằm trong allow rules.
+**Never apply namespace-wide deny ingress to `messaging` when running HA RabbitMQ without first adding Erlang peer clustering and required health/operator/monitoring paths.** `default deny` blocks other Pods inside the same namespace too unless included in allow rules.
 
-## 14. Bảo vệ ingress PostgreSQL trong namespace data
+## 14. Protecting PostgreSQL Ingress in Namespace `data`
 
-Chọn DB Pods bằng `app=batch-postgres`, cho manager và worker của namespace `batch-system` tới TCP/5432:
+Select DB Pods via `app=batch-postgres`, allowing manager and workers from namespace `batch-system` on TCP/5432:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -447,22 +447,22 @@ spec:
           port: 5432
 ```
 
-**Phạm vi chỉ là database nội bộ ví dụ.** PostgreSQL thực tế có thể dùng operator/Patroni, streaming replication, backups, metrics exporter, PgBouncer, standby nodes hoặc managed cloud DB. `data-default-deny-ingress` áp dụng **mọi Pod trong namespace data**, nên nếu chưa cấp các đường đó sẽ gây outage. Production có thể chọn **default deny theo nhóm Pods**, hoặc chỉ chuyển toàn namespace sang default deny sau khi lập connection inventory đầy đủ.
+**Scope is strictly an illustrative in-cluster database.** Production PostgreSQL may involve operators/Patroni, streaming replication, backups, metrics exporters, PgBouncer, standby nodes, or managed cloud DBs. `data-default-deny-ingress` targets **every Pod in namespace `data`**, causing outages if those paths are omitted. Production rollouts may opt for **per-Pod-group default deny**, or apply namespace-wide default deny only after completing a full connection inventory.
 
-### 14.1. Database managed ngoài Kubernetes
+### 14.1. Managed Databases Outside Kubernetes
 
-Khi dùng AWS RDS, Cloud SQL, Azure Database hoặc PostgreSQL ngoài cluster, `namespaceSelector`/`podSelector` sẽ **không chọn được service đích**. NetworkPolicy chuẩn dùng `ipBlock.cidr` cho IP/CIDR; nhiều managed endpoints có IP thay đổi, NAT, load balancer và DNS rotation:
+With AWS RDS, Cloud SQL, Azure Database, or external PostgreSQL, `namespaceSelector`/`podSelector` **cannot select the destination service**. Standard NetworkPolicy uses `ipBlock.cidr` for IPs/CIDRs; many managed endpoints have rotating IPs, NATs, load balancers, and DNS rotation:
 
-- Nếu provider bảo đảm **ổn định CIDR**, dùng allowlist CIDR có quản trị và cloud firewall/security group đồng bộ.
-- Nếu cần policy theo FQDN, phải dùng **mở rộng của CNI/egress gateway** có cơ chế DNS/IP update được kiểm tra, **không** ghi `fqdn` vào Kubernetes NetworkPolicy chuẩn.
-- Cần kiểm sau DNAT/SNAT policy nhìn thấy **Pod IP, Service IP hay external IP**; Kubernetes không chuẩn hóa tất cả trường hợp.
-- Đừng đưa CIDR `0.0.0.0/0` chỉ để database connect “cho chắc”; nó phá mục tiêu least privilege.
+- If the provider guarantees **stable CIDRs**, enforce managed CIDR allowlists alongside matching cloud firewalls/security groups.
+- If FQDN-based policies are required, use a **CNI/egress gateway extension** with verified DNS/IP update behavior—**never** write `fqdn` inside standard Kubernetes NetworkPolicy.
+- Verify whether NetworkPolicy sees **Pod IPs, Service IPs, or external IPs** after DNAT/SNAT; Kubernetes does not standardize every case.
+- Never add `0.0.0.0/0` just to make the database connect "to be safe"; that defeats least privilege.
 
-NetworkPolicy, DB firewall và authentication phải cùng cho phép kết nối hợp lệ. Một phía đúng nhưng phía khác thiếu vẫn làm job thất bại.
+NetworkPolicy, DB firewalls, and authentication must all permit the legitimate connection. One layer configured right while another blocks still breaks the job.
 
-## 15. Cho Prometheus scrape mà không mở Actuator cho toàn cluster
+## 15. Allowing Prometheus Scrapes Without Exposing Actuator Cluster-Wide
 
-Giả sử Spring Boot Actuator của manager/worker dùng **management port TCP/8081**, Prometheus nằm ở `observability` và Pod được gắn `app=prometheus`:
+Suppose manager/worker Spring Boot Actuator uses **management port TCP/8081**, Prometheus lives in `observability`, and its Pod carries `app=prometheus`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -493,14 +493,14 @@ spec:
           port: 8081
 ```
 
-Policy này mở **toàn TCP port 8081** cho Prometheus Pods được chọn, không chỉ URI `/actuator/prometheus`. **NetworkPolicy chuẩn không lọc HTTP path**. Phải:
+This policy opens **all of TCP port 8081** to the selected Prometheus Pods, not solely `/actuator/prometheus`. **Standard NetworkPolicy does not filter HTTP paths.** You must:
 
-- Giới hạn Actuator exposure thật chỉ các endpoints cần (và áp auth nếu phù hợp).
-- Không public `/actuator/env`, `/heapdump`, `/configprops`, `/shutdown` chỉ vì port được cho phép.
-- Xác minh `management.server.port`, scheme (HTTP/HTTPS), Pod port thực và TLS/auth scrape.
-- Đảm bảo Prometheus **egress** tới Pods này nếu monitoring namespace cũng bị cô lập egress.
+- Restrict actual Actuator exposure strictly to needed endpoints (and require auth where appropriate).
+- Never expose `/actuator/env`, `/heapdump`, `/configprops`, or `/shutdown` merely because the port is restricted.
+- Verify `management.server.port`, scheme (HTTP/HTTPS), actual Pod port, and scrape TLS/auth.
+- Ensure Prometheus has **egress** to these Pods if the monitoring namespace also isolates egress.
 
-### 15.1. Cho Prometheus đọc RabbitMQ metrics riêng
+### 15.1. Allowing Prometheus to Scrape RabbitMQ Metrics Separately
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -527,11 +527,11 @@ spec:
           port: 15692
 ```
 
-RabbitMQ plugin Prometheus có port **15692 mặc định nếu bật HTTP**, và cổng TLS/port config có thể khác. Chính sách mở mạng không tự bật plugin, xác thực hoặc TLS. Nếu exporter nằm ở Pod riêng, phải chọn **Pod exporter** thật thay vì broker Pod.
+The RabbitMQ Prometheus plugin defaults to port **15692 when HTTP is enabled**, while TLS/custom port configs may differ. Opening the network port does not enable the plugin, authentication, or TLS. If the exporter runs in a separate Pod, select the **actual exporter Pod** rather than the broker Pod.
 
-## 16. Nếu namespace observability cũng chặn egress
+## 16. If Namespace `observability` Also Blocks Egress
 
-Một nguồn bị cô lập egress phải được cấp đường ra, ngay cả khi đích đã cấp ingress. Ví dụ Prometheus egress chỉ tới manager/worker metrics và broker metrics:
+An egress-isolated source must be granted outbound access even if the destination already allows ingress. Example Prometheus egress strictly to manager/worker metrics and broker metrics:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -572,14 +572,14 @@ spec:
           port: 15692
 ```
 
-Đây **không phải chính sách egress đầy đủ cho Prometheus**. Nó còn có thể cần DNS, Kubernetes API service discovery, Alertmanager, remote-write storage, Thanos, object storage và alert webhook. Nếu observability namespace được default-deny egress, phải **bổ sung những flows bắt buộc** trước khi bật deny. Một metrics scrape fail không nên khiến operator lầm tưởng tất cả workers đã chết và force-restart `JobExecution`.
+This is **not a complete egress policy for Prometheus**. It may also need DNS, Kubernetes API service discovery, Alertmanager, remote-write storage, Thanos, object storage, and alert webhooks. If `observability` enforces default-deny egress, **add all required flows** before turning on deny. A failed metrics scrape must never trick operators into thinking all workers died and force-restarting a `JobExecution`.
 
-## 17. Kiểm sự khác nhau giữa AND và OR ở peer selectors
+## 17. Checking the Difference Between AND and OR in Peer Selectors
 
-Hai ví dụ sau **không tương đương**:
+These two examples are **not equivalent**:
 
 ```yaml
-# ĐÚNG nếu chỉ muốn app=batch-worker trong namespace batch-system:
+# RIGHT when targeting only app=batch-worker inside namespace batch-system:
 from:
   - namespaceSelector:
       matchLabels:
@@ -590,7 +590,7 @@ from:
 ```
 
 ```yaml
-# KHÁC: hai lựa chọn độc lập (OR), mở rộng hơn dự kiến:
+# DIFFERENT: two independent items (OR), broader than intended:
 from:
   - namespaceSelector:
       matchLabels:
@@ -600,38 +600,38 @@ from:
         app: batch-worker
 ```
 
-**Giải thích:** Trong đoạn thứ hai, peer `namespaceSelector` đơn lẻ cho phép **mọi Pod trong batch-system**, còn `podSelector` đơn lẻ chọn Pods `app=batch-worker` **trong namespace nơi policy được tạo**. Nếu policy ở `messaging`, vế thứ hai là worker-labeled Pods ngay trong `messaging`, không phải worker trong `batch-system`.
+**Explanation:** In the second snippet, the standalone `namespaceSelector` allows **every Pod in `batch-system`**, while the standalone `podSelector` selects `app=batch-worker` Pods **in the namespace where the policy lives**. If the policy lives in `messaging`, the second item matches worker-labeled Pods inside `messaging`, not workers in `batch-system`.
 
-Kiểm bằng `kubectl describe networkpolicy` và kết nối âm/dương thực tế; YAML parser hợp lệ không có nghĩa semantics khớp yêu cầu security.
+Verify with `kubectl describe networkpolicy` and real positive/negative connection tests; valid YAML syntax does not guarantee security semantics match intent.
 
-## 18. Default-deny phải tính tới Pod chưa được gắn nhãn
+## 18. Default-Deny Must Account for Unlabeled or Relabeled Pods
 
-Trong rollout, manager Deployment đôi khi có Pod labels khác giữa các versions:
+During rollouts, a manager Deployment sometimes changes Pod labels between versions:
 
 ```yaml
-# Version cũ
+# Old version
 metadata:
   labels:
     app: batch-manager
 
-# Version mới (chỉ là ví dụ sai lệch)
+# New version (illustrative drift example)
 metadata:
   labels:
     app.kubernetes.io/name: invoice-manager
 ```
 
-Nếu NetworkPolicy vẫn chỉ chọn `app=batch-manager` trong allow egress, version mới **không được mở luồng broker/DB** dưới namespace default deny. Đây không phải lỗi DNS hay RabbitMQ. Kiểm:
+If NetworkPolicy still selects only `app=batch-manager` for egress, the new version **gets zero broker/DB connectivity** under namespace default deny. This is neither a DNS bug nor a RabbitMQ outage. Check:
 
-- `spec.template.metadata.labels` trong Deployment và actual Pod labels.
-- Label selectors của Service và NetworkPolicy có khớp không.
-- Job/cronjob Pods mới có labels như worker hay không.
-- Canary worker Pod có tên/ngẫu nhiên labels nhưng vẫn được chọn đúng hay không.
+- `spec.template.metadata.labels` in Deployments and actual running Pod labels.
+- Whether Service selectors and NetworkPolicy selectors agree.
+- Whether newly launched Job/CronJob Pods carry worker labels.
+- Whether canary worker Pods have distinct names/labels yet still match properly.
 
-Chọn label stable có ownership rõ, ví dụ `app.kubernetes.io/component=worker` hoặc `app=batch-worker`, và quản lý đồng bộ bằng manifests/GitOps. **Không gắn quyền kết nối vào label có thể do tenant tùy ý tự khai báo** mà không có admission/RBAC kiểm soát.
+Choose stable labels with clear ownership, such as `app.kubernetes.io/component=worker` or `app=batch-worker`, managed consistently via manifests/GitOps. **Never tie network privileges to labels tenants can arbitrarily self-assign** without admission/RBAC controls.
 
-## 19. Remote chunking: manager và worker có thật sự cần nói chuyện trực tiếp?
+## 19. Remote Chunking: Do Manager and Workers Actually Need Direct Communication?
 
-Với **Spring Batch Integration remote chunking** sử dụng RabbitMQ làm middleware:
+With **Spring Batch Integration remote chunking** over RabbitMQ:
 
 ```mermaid
 sequenceDiagram
@@ -640,30 +640,30 @@ sequenceDiagram
     participant W as Worker Pod
     participant DB as Business DB
     M->>Q: Publish ChunkRequest
-    Q-->>W: Deliver request trên client connection
+    Q-->>W: Deliver request over client connection
     W->>DB: Process/commit business chunk
     W->>Q: Publish ChunkResponse
-    Q-->>M: Deliver response trên client connection
+    Q-->>M: Deliver response over client connection
 ```
 
-Hai chiều **application messages** không đồng nghĩa có hai chiều **network-initiated TCP sockets giữa manager và worker**. Với kiểu AMQP thông thường:
+Bidirectional **application messages** do not imply bidirectional **network-initiated TCP sockets between manager and workers**. In standard AMQP:
 
-- Manager mở **outbound** TCP/TLS tới broker để publish requests, subscribe replies.
-- Worker mở **outbound** TCP/TLS tới broker để consume requests, publish replies.
-- Broker nhận **inbound** TCP từ cả hai.
-- Không bắt buộc mở `worker → manager TCP` hoặc `manager → worker TCP`.
+- Manager opens **outbound** TCP/TLS to the broker to publish requests and subscribe to replies.
+- Workers open **outbound** TCP/TLS to the broker to consume requests and publish replies.
+- Broker accepts **inbound** TCP from both.
+- Neither `worker → manager TCP` nor `manager → worker TCP` is required.
 
-Nếu ứng dụng khác dùng gRPC/REST **direct callback** hoặc HTTP partition handler, connectivity matrix phải thay đổi. Phải kiểm topology thực từ **Spring Integration channel adapters/bindings**, không suy từ tên `ChunkRequest`/`ChunkResponse` rằng worker phải được mở ingress mọi port.
+If another application uses **direct gRPC/REST callbacks** or HTTP partition handlers, the connectivity matrix changes. Inspect actual **Spring Integration channel adapters/bindings** rather than inferring from `ChunkRequest`/`ChunkResponse` names that workers need open inbound ports.
 
-### 19.1. Chặn sai broker path làm ảnh hưởng restart thế nào?
+### 19.1. How Does Blocking the Wrong Broker Path Affect Restarts?
 
-Giả sử NetworkPolicy chặn worker → RabbitMQ sau khi worker đã commit chunk. Worker không gửi được `ChunkResponse`, manager có thể timeout dù DB output đã tồn tại. Nếu operator coi reply timeout là bằng chứng chưa commit rồi dispatch lại, một payment writer thiếu idempotency có thể **ghi trùng**.
+Suppose NetworkPolicy blocks worker → RabbitMQ right after a worker commits a chunk. The worker cannot send `ChunkResponse`, so the manager may time out despite DB output already existing. If an operator treats reply timeout as proof of no commit and re-dispatches, a payment writer lacking idempotency could **double-write**.
 
-Runbook phải kiểm cả **broker request/reply state, manager pending correlation, business output và `JobExecution`** trước khi reassign. **Thất bại do network policy là lỗi transport, không được biến thành lỗi nghiệp vụ âm thầm.**
+Runbooks must inspect **broker request/reply state, manager pending correlations, business outputs, and `JobExecution`** before reassigning work. **A network-policy failure is a transport failure and must never silently become a business integrity failure.**
 
-## 20. Remote partitioning: shared JobRepository là đường mạng quan trọng
+## 20. Remote Partitioning: Shared JobRepository Is a Critical Network Path
 
-Trong remote partitioning, worker thực thi **child `StepExecution`**, thường tải và cập nhật state qua shared `JobRepository`. Một luồng hợp lệ:
+In remote partitioning, workers execute **child `StepExecution`s**, usually loading and updating state via a shared `JobRepository`. Valid flows:
 
 ```text
 Manager:
@@ -673,57 +673,57 @@ Manager:
 Worker:
   -> RabbitMQ AMQPS: receive StepExecutionRequest, send result
   -> Shared JobRepository: load/update child StepExecution
-  -> Business DB/file/object storage: work của partition
+  -> Business DB/file/object storage: partition work
 ```
 
-Nếu chặn worker → JobRepository TCP/5432 trong lúc chunk đang chạy:
+Blocking worker → JobRepository TCP/5432 mid-chunk causes:
 
-- Worker không ghi được metadata checkpoint hoặc step status.
-- Retry/reconnect có thể tăng, trong khi business database có thể đã commit một phần.
-- Manager có thể thấy `STARTED`/lỗi và chờ, không chứng minh worker đã chết.
-- Lần restart có thể replay phần input chưa được checkpoint.
+- Workers fail to record metadata checkpoints or step statuses.
+- Retries/reconnects spike while the business database may have committed partial work.
+- Manager may see `STARTED`/errors and stall without knowing whether workers died.
+- Subsequent restarts may replay input that lacked a saved checkpoint.
 
-**Chỉ cấp network connectivity không đủ:** worker còn cần DB credentials/permissions và transaction semantics đúng. Nếu nhiều data sources cùng tồn tại, tách rule JobRepository và business DB; **tránh cấp toàn bộ worker truy cập mọi database trong namespace data** chỉ vì tiện cấu hình.
+**Network reachability alone is not enough:** workers still need right DB credentials/permissions and transaction semantics. When multiple datasources exist, separate JobRepository rules from business DB rules; **avoid granting all workers access to every database in namespace `data`** out of convenience.
 
-### 20.1. Remote partitioning có thể dùng repository polling
+### 20.1. Remote Partitioning Can Use Repository Polling
 
-Một topology có thể dùng reply channel hoặc manager quan sát `JobRepository` để xác định child step completion. Nếu không có reply TCP path riêng, không cần mở network chỉ để “có reply”; nhưng manager/worker vẫn cần broker request path tương ứng nếu dispatch bằng middleware.
+A topology may use a reply channel or have the manager poll `JobRepository` to detect child step completion. Without a dedicated reply TCP path, no extra network rule is needed "for replies"; however, manager and workers still need the broker request path if dispatching via middleware.
 
-Test phải xác minh **cách dispatch, cách report completion và cách phát hiện worker chết** đúng với `PartitionHandler`/`StepExecutionRequestHandler` đã triển khai. Không viết policy theo một sơ đồ tham khảo rồi áp cho mọi pattern.
+Tests must verify **dispatch, completion reporting, and dead-worker detection** matching the exact `PartitionHandler`/`StepExecutionRequestHandler` deployed. Never copy policies from one reference diagram across every pattern blindly.
 
-## 21. Multi-threaded step, parallel steps và local partitioning
+## 21. Multi-Threaded Steps, Parallel Steps, and Local Partitioning
 
-Trong cùng JVM/Pod:
+Inside the same JVM/Pod:
 
-- Các chunks chạy trên `ThreadPoolTaskExecutor` cùng process **không cần kết nối TCP giữa threads**.
-- Hai parallel flows trong cùng job JVM **không cần Service/NetworkPolicy ingress riêng** chỉ vì chạy song song.
-- Local partitioning qua executor chỉ tạo thêm `StepExecution` và threads; không tạo remote worker network identity.
+- Chunks running on a `ThreadPoolTaskExecutor` in one process **need no TCP connections between threads**.
+- Two parallel flows inside the same job JVM **need no separate Service/NetworkPolicy ingress** merely for running concurrently.
+- Local partitioning via an executor creates additional `StepExecution`s and threads, not remote worker network identities.
 
-Nhưng concurrency có thể làm **nhiều connections outbound hơn** tới DB/API/broker:
+However, concurrency can open **more outbound connections** to DBs/APIs/brokers:
 
 ```text
 1 Pod × 8 active chunk threads
-=> đến 8 (hoặc hơn) DB/HTTP operations concurrent
-=> 1 NetworkPolicy vẫn chọn toàn Pod, không phân biệt từng thread
+=> up to 8 (or more) concurrent DB/HTTP operations
+=> 1 NetworkPolicy still selects the whole Pod, without distinguishing threads
 ```
 
-**NetworkPolicy không giới hạn số connections/requests per second hoặc chunk concurrency.** Dùng connection pools, bounded queues, rate limiting, retry budgets và observability để chống saturation. Network allow + TLS + valid credentials vẫn chưa bảo đảm worker không tạo retry storm lên DB khi quá tải.
+**NetworkPolicy does not cap connection counts, requests per second, or chunk concurrency.** Use connection pools, bounded queues, rate limiting, retry budgets, and observability to prevent saturation. Network allow + TLS + valid credentials still do not stop overloaded workers from causing DB retry storms.
 
-## 22. TLS cho RabbitMQ: NetworkPolicy không mã hóa AMQP
+## 22. TLS for RabbitMQ: NetworkPolicy Does Not Encrypt AMQP
 
-RabbitMQ theo tài liệu networking hỗ trợ AMQP client TCP/5672 không TLS và TCP/5671 với TLS (khi configured). Policy mẫu chỉ mở **5671** với giả định broker **đang lắng nghe TLS**. Kiểm:
+Per RabbitMQ networking docs, RabbitMQ supports non-TLS AMQP clients on TCP/5672 and TLS on TCP/5671 (when configured). The sample policies open only **5671**, assuming the broker **listens with TLS**. Verify:
 
-- Manager/worker dùng broker hostname phù hợp **SAN của server certificate**.
-- Client có trust anchor/CA đúng, bật **hostname verification**.
-- Broker bắt buộc TLS, chặn hoặc không expose plaintext listener nếu không cần.
-- Cert renewal/rotation không làm hàng trăm worker mất kết nối cùng lúc.
-- RabbitMQ users/vhosts/permissions được tách theo vai trò, không dùng `guest/guest`.
-- Credential/CA/client keys không đưa vào log, metrics labels, `ExecutionContext` hoặc message headers không được bảo vệ.
+- Manager/workers use a broker hostname matching the **server certificate's SAN**.
+- Clients hold the right trust anchor/CA and enable **hostname verification**.
+- The broker enforces TLS and blocks or disables plaintext listeners when unneeded.
+- Cert renewals/rotations do not disconnect hundreds of workers simultaneously.
+- RabbitMQ users/vhosts/permissions are role-scoped, never `guest/guest`.
+- Credentials/CAs/client keys never leak into logs, metric labels, `ExecutionContext`, or unprotected message headers.
 
-Ví dụ **dạng cấu hình minh họa**, không phải bản đầy đủ cho một phiên bản Spring Boot cụ thể:
+**Illustrative configuration snippet** (not a complete config for a specific Spring Boot version):
 
 ```yaml
-# application.yml — cần bổ sung SSL trust/key material qua cơ chế đã duyệt
+# application.yml — add SSL trust/key material via an approved mechanism
 spring:
   rabbitmq:
     host: rabbitmq.messaging.svc.cluster.local
@@ -732,47 +732,47 @@ spring:
       enabled: true
       validate-server-certificate: true
       verify-hostname: true
-    # username/password lấy từ Secret hoặc workload identity,
-    # tuyệt đối không nhúng trực tiếp vào YAML committed trong Git.
+    # username/password injected from Secret or workload identity;
+    # never embed directly in YAML committed to Git.
 ```
 
-**Bật `ssl.enabled` không tự cung cấp CA/client cert và cũng không chứng minh hostname validation đúng trên mọi Boot/AMQP client version.** Phải integration test TLS handshake thật, kiểm truststore/PEM, SAN, protocol/cipher policies, certificate rotation và client authentication requirements. Không “sửa” SSL handshake failure bằng cách tắt xác minh chứng chỉ.
+**Setting `ssl.enabled` neither supplies CAs/client certs automatically nor proves hostname validation works across every Boot/AMQP client version.** Integration-test actual TLS handshakes, truststores/PEMs, SANs, protocol/cipher policies, certificate rotations, and client auth requirements. Never "fix" SSL handshake failures by disabling certificate verification.
 
-## 23. TLS và quyền DB cho JobRepository/business database
+## 23. TLS and DB Permissions for JobRepository / Business Databases
 
-Một JDBC PostgreSQL URL minh họa:
+Illustrative PostgreSQL JDBC URL:
 
 ```text
 jdbc:postgresql://pg-primary.data.svc.cluster.local:5432/batchdb?sslmode=verify-full
 ```
 
-Để kết nối hoạt động:
+For connections to succeed:
 
-1. PostgreSQL server phải bật TLS, có certificate phù hợp với DNS hostname.
-2. JDBC driver phải tin CA và **verify-full** hoạt động với SAN/hostname.
-3. Pod có root certificate đúng trong trust/config driver.
-4. `pg_hba.conf`/DB firewall/role cho phép client principal hợp lệ.
-5. NetworkPolicy manager/worker egress và database ingress cùng cho phép TCP/5432.
-6. Kết nối qua pool/`JobRepository` còn phải hỗ trợ reconnect/restart an toàn.
+1. PostgreSQL server has TLS enabled with a certificate matching its DNS hostname.
+2. JDBC driver trusts the CA and **verify-full** validates SAN/hostname.
+3. Pods mount the right root certificate in driver trust/config.
+4. `pg_hba.conf`, DB firewall, and roles allow the valid client principal.
+5. Manager/worker egress and database ingress NetworkPolicies both allow TCP/5432.
+6. Pool/`JobRepository` connections also handle reconnect/restart safely.
 
-**Đừng lưu DB username/password hoặc JDBC URL chứa secret trong `JobParameters`, `ExecutionContext` hay HTTP diagnostics**. Các giá trị đó có thể xuất hiện trong JobRepository, logs hoặc trang quản trị; dùng Kubernetes Secret/secret manager và cơ chế inject an toàn.
+**Never store DB usernames/passwords or secret-bearing JDBC URLs in `JobParameters`, `ExecutionContext`, or HTTP diagnostics.** Those values surface in JobRepository, logs, or admin pages; use Kubernetes Secrets/secret managers and secure injection.
 
-### 23.1. Network segmentation không thay DB privilege segmentation
+### 23.1. Network Segmentation Does Not Replace DB Privilege Segmentation
 
-Ví dụ manager có thể cần tạo Job/Step metadata, còn một worker remote partitioning cần cập nhật child `StepExecution`. Quyền bảng `BATCH_*` cần theo **hành vi repository implementation/DAO** và transaction contract thực, không tự đoán rằng worker chỉ cần `SELECT`. Mỗi business DB writer nên dùng role có quyền tối thiểu đúng tables/procedures, tránh role superuser/DDL trên runtime.
+For instance, the manager may need to create Job/Step metadata while a remote partitioning worker updates child `StepExecution`s. `BATCH_*` table grants must match **actual repository DAO behavior** and transaction contracts rather than guessing workers need only `SELECT`. Each business DB writer should use a least-privilege role scoped to exact tables/procedures, avoiding runtime superuser/DDL privileges.
 
-## 24. ServiceAccount, RBAC và Pod labels phải là một phần của threat model
+## 24. ServiceAccounts, RBAC, and Pod Labels Must Be Part of the Threat Model
 
-Một Pod chỉ cần broker/DB connectivity thường **không cần** quyền gọi Kubernetes API. Dùng ServiceAccount riêng theo role và:
+A Pod needing only broker/DB connectivity typically **needs zero** Kubernetes API permissions. Use role-specific ServiceAccounts and:
 
-- `automountServiceAccountToken: false` nếu component không cần API.
-- Nếu thực sự cần Kubernetes API, dùng RBAC verbs/resources tối thiểu.
-- Chỉ operator/deploy controller được tạo/sửa `NetworkPolicy` hoặc đổi labels/security context quan trọng.
-- Không cho tenant tùy ý tạo Pod trong `batch-system` với `app=batch-manager` và lấy network allow của manager.
-- Bảo vệ Kubernetes Secrets, image pull credentials, workload identity và admission controls.
-- Giới hạn quyền `kubectl exec`/`pods/ephemeralcontainers` đối với workloads có DB/broker connectivity.
+- Set `automountServiceAccountToken: false` if the component does not call the API.
+- If Kubernetes API access is truly needed, grant minimal RBAC verbs/resources.
+- Restrict creating/editing `NetworkPolicy` or modifying critical labels/security contexts to operators/deploy controllers.
+- Prevent tenants from arbitrarily creating a Pod in `batch-system` labeled `app=batch-manager` to inherit manager network access.
+- Protect Kubernetes Secrets, image pull credentials, workload identities, and admission controls.
+- Restrict `kubectl exec` and `pods/ephemeralcontainers` on workloads holding DB/broker access.
 
-Một ví dụ Pod template fragment:
+Illustrative Pod template fragment:
 
 ```yaml
 spec:
@@ -788,91 +788,91 @@ spec:
           image: example.invalid/batch-worker:REPLACE_ME
 ```
 
-Đây chỉ là **đoạn Pod template minh họa**, không phải manifest Deployment hoàn chỉnh; container image phải được thay bằng image đã ký/kiểm soát trong registry thật. `automountServiceAccountToken=false` không thay thế Cloud IAM/secret permissions, và không dùng nếu worker đã được thiết kế cần truy cập Kubernetes API.
+This is strictly an **illustrative Pod template fragment**, not a complete Deployment manifest; replace the container image with a signed/controlled image from a real registry. `automountServiceAccountToken=false` does not replace Cloud IAM/secret permissions, and must be omitted if the worker is designed to call the Kubernetes API.
 
-## 25. Secret rotation, CA rotation và DNS endpoint changes
+## 25. Secret Rotation, CA Rotation, and DNS Endpoint Changes
 
-Với Spring Batch job kéo dài nhiều giờ, các yếu tố sau có thể thay đổi khi đang chạy:
+For multi-hour Spring Batch jobs, the following can change mid-run:
 
-- RabbitMQ client credential/password hoặc TLS CA.
-- PostgreSQL certificate/hostname.
-- Broker cluster leader, queue mirror/quorum member, Pod IP.
-- DB primary trong failover/replication.
-- CNI rule/Service endpoints khi scale hoặc node drain.
+- RabbitMQ client credentials/passwords or TLS CAs.
+- PostgreSQL certificates/hostnames.
+- Broker cluster leaders, queue mirror/quorum members, or Pod IPs.
+- DB primary during failover/replication.
+- CNI rules/Service endpoints during scaling or node drains.
 
-NetworkPolicy theo **Pod labels/namespace** thường linh hoạt hơn hardcode Pod IP; nhưng tên DNS và TLS hostname validation phải vẫn khớp endpoint hiện tại. Xây runbook:
+NetworkPolicies based on **Pod labels/namespaces** adapt better than hardcoded Pod IPs; however, DNS names and TLS hostname validation must still match current endpoints. Build a runbook:
 
-1. Rotate certificates/credentials với overlap thời gian phù hợp.
-2. Xác minh new connections thành công trước khi thu hồi old material.
-3. Quan sát broker reconnect, JDBC pool resets và job chunk failures.
-4. Kiểm `JobRepository`/business DB transaction outcome khi connection drop.
-5. Chỉ restart/reassign worker khi liveness, owner/fencing và idempotency đã được xác minh.
+1. Rotate certificates/credentials with an appropriate overlap window.
+2. Verify new connections succeed before revoking old material.
+3. Monitor broker reconnects, JDBC pool resets, and job chunk failures.
+4. Check `JobRepository`/business DB transaction outcomes on connection drops.
+5. Restart/reassign workers only after verifying liveness, ownership/fencing, and idempotency.
 
-**Không đưa secrets vào queue payload để “worker dễ kết nối lại”**. Dùng secret delivery mechanism riêng và kiểm log sanitization.
+**Never put secrets inside queue payloads so "workers can reconnect easily."** Use a dedicated secret delivery mechanism and verify log sanitization.
 
-## 26. External HTTP API: NetworkPolicy chuẩn không lọc FQDN
+## 26. External HTTP APIs: Standard NetworkPolicy Does Not Filter FQDNs
 
-Một worker `ItemProcessor` có thể gọi API:
+A worker `ItemProcessor` may call an external API:
 
 ```text
 https://partner-api.example.com/v1/enrich
 ```
 
-Vanilla `NetworkPolicy` không có trường chuẩn kiểu:
+Vanilla `NetworkPolicy` has no standard field like:
 
 ```yaml
-# KHÔNG HỢP LỆ đối với networking.k8s.io/v1 NetworkPolicy:
+# INVALID for networking.k8s.io/v1 NetworkPolicy:
 # egress:
 #   - to:
 #       - fqdn: partner-api.example.com
 ```
 
-Nếu partner cung cấp **IP/CIDR ổn định**, có thể mở TCP/443 tới IP đó bằng `ipBlock`, kết hợp DNS/TLS và firewall. Nếu IP thay đổi theo CDN, cần:
+If the partner supplies **stable IPs/CIDRs**, open TCP/443 to those IPs via `ipBlock`, combined with DNS/TLS and firewalls. If IPs rotate behind a CDN, use:
 
-- CNI cung cấp egress policy theo FQDN với hành vi/độ trễ update được kiểm chứng; hoặc
-- Egress proxy/gateway cố định và chỉ cho worker tới proxy; proxy thực thi allowlist HTTP host/TLS; hoặc
-- Private endpoint/service network do cloud cung cấp, kiểm security groups.
+- A CNI supporting FQDN egress policies with tested DNS/IP refresh behavior/latency; or
+- A fixed egress proxy/gateway allowing workers only to the proxy, while the proxy enforces HTTP host/TLS allowlists; or
+- Cloud-managed private endpoints/service networks with security group controls.
 
-**Không coi HTTPS/TCP 443 tới mọi IP là least privilege.** Nếu cần nhiều endpoints, tạo danh sách destinations và owners; dùng egress gateway để centralize audit và controls.
+**Never treat HTTPS/TCP 443 to every IP as least privilege.** When multiple endpoints are required, maintain an approved inventory of destinations and owners, and use an egress gateway to centralize auditing and controls.
 
-### 26.1. SNAT/DNAT và Service IP có thể làm rule ipBlock khó đoán
+### 26.1. SNAT/DNAT and Service IPs Can Make `ipBlock` Rules Unpredictable
 
-Kubernetes tài liệu nêu rõ việc match `ipBlock` có thể bị ảnh hưởng bởi **thứ tự NAT so với NetworkPolicy processing** khác nhau giữa CNI/cloud/Service. Đặc biệt traffic tới `ClusterIP` Service trỏ ra external IP không bảo đảm cùng semantics ở mọi môi trường. Không debug bằng cách “thêm 0.0.0.0/0 rồi quên”:
+Kubernetes documentation notes that `ipBlock` matching can vary depending on **when NAT executes relative to NetworkPolicy evaluation** across CNIs, clouds, and Services. Traffic to a `ClusterIP` Service backed by external IPs does not behave identically everywhere. Never debug by "adding `0.0.0.0/0` and forgetting it":
 
-1. Test direct Pod/endpoint IP và Service DNS riêng.
-2. Kiểm CNI flow logs/conntrack/egress gateway path nếu có.
-3. Xác minh actual destination sau NAT và nơi CNI áp rule.
-4. Điều chỉnh topology/egress gateway/cloud firewall thay vì bỏ toàn bộ egress restrictions.
+1. Test direct Pod/endpoint IPs and Service DNS separately.
+2. Inspect CNI flow logs, conntrack, or egress gateway paths if available.
+3. Verify the actual post-NAT destination and where the CNI enforces rules.
+4. Adjust topology, egress gateways, or cloud firewalls rather than dropping all egress restrictions.
 
-## 27. Broker HA và PostgreSQL HA cần policies riêng
+## 27. Broker HA and PostgreSQL HA Need Dedicated Policies
 
-Ví dụ bài dùng RabbitMQ/PostgreSQL như **mỗi một nhóm Pod đích**, nhưng deployment HA có thể cần nhiều đường nội bộ:
+The examples treat RabbitMQ and PostgreSQL as **single target Pod groups**, whereas HA deployments require internal paths:
 
-| Thành phần HA | Đường mạng ngoài client port | Lý do |
+| HA Component | Network Paths Beyond Client Ports | Purpose |
 | --- | --- | --- |
-| RabbitMQ cluster | Peer discovery `epmd` TCP/4369, Erlang distribution TCP/25672 mặc định (kiểm thực tế) | Nút broker trao đổi trạng thái |
-| RabbitMQ operators | Kubernetes API/metrics/health theo controller | Reconcile, lifecycle |
+| RabbitMQ cluster | Peer discovery `epmd` TCP/4369, Erlang distribution TCP/25672 by default (verify actual) | Broker nodes sync state |
+| RabbitMQ operators | Kubernetes API/metrics/health per controller | Reconciliation, lifecycle |
 | PostgreSQL replication | Streaming replication, operator health/backup endpoints | Primary/standby replication |
-| PgBouncer | Client→proxy và proxy→DB, hai policies khác nhau | Connection pooling |
-| Prometheus/alerts | Broker/DB exporters, Alertmanager/remote-write | Giám sát và thông báo |
-| Backup/restore | Backup agent→DB/object storage | Recovery/RPO-RTO |
+| PgBouncer | Client→proxy and proxy→DB (two separate policies) | Connection pooling |
+| Prometheus/alerts | Broker/DB exporters, Alertmanager/remote-write | Monitoring and alerting |
+| Backup/restore | Backup agent→DB/object storage | Recovery / RPO-RTO |
 
-Một `default-deny-ingress` áp dụng toàn namespace messaging/data mà chỉ có allow manager/worker sẽ **chặn HA paths**. Thực hiện traffic inventory từ Helm chart/Operator docs **của deployment cụ thể**, không đoán cổng mặc định nếu container config đã đổi. Đặc biệt RabbitMQ clustering port khác với client AMQP port và có thể dùng TLS riêng.
+A `default-deny-ingress` applied across `messaging`/`data` allowing only manager/workers will **break HA paths**. Inventory traffic from the Helm chart/Operator docs **of your exact deployment**, rather than guessing default ports when container configs vary. Note that RabbitMQ clustering ports differ from AMQP client ports and may use separate TLS.
 
-### 27.1. Egress isolation của broker/database nên là giai đoạn riêng
+### 27.1. Isolate Broker/Database Egress as a Separate Phase
 
-Không nên chỉ vì “default-deny all” mà lập tức chặn egress của broker/DB trước khi xác minh:
+Do not blindly block broker/DB egress under "default-deny all" before verifying:
 
-- DNS/peer discovery và client callbacks nếu có.
-- Replication/leader election/quorum traffic.
-- Cloud control plane, metadata/object storage, backup, KMS.
-- Health/metrics/alerting và certificate renewal.
+- DNS/peer discovery and any client callbacks.
+- Replication, leader election, and quorum traffic.
+- Cloud control plane, metadata/object storage, backups, and KMS.
+- Health checks, metrics, alerting, and certificate renewals.
 
-Sau khi kiểm kê, thêm **egress allows cụ thể cho những process đó**, rồi mới bật deny. Lựa chọn ingress-only cho broker/DB trong ví dụ là **quyết định triển khai theo giai đoạn**, không có nghĩa egress của chúng không cần bảo vệ.
+After inventorying, add **explicit egress allows for those processes** before enabling deny. Leaving broker/DB egress out of the initial example is a **phased rollout choice**, not a claim that their egress needs no protection.
 
-## 28. Kubernetes NetworkPolicy chỉ chọn Pod, không chọn Service
+## 28. Kubernetes NetworkPolicy Selects Pods, Not Services
 
-Một service `rabbitmq.messaging.svc.cluster.local` có thể trỏ tới nhiều Pod endpoints:
+A `rabbitmq.messaging.svc.cluster.local` Service can back multiple Pod endpoints:
 
 ```text
 RabbitMQ Service ClusterIP
@@ -881,9 +881,9 @@ RabbitMQ Service ClusterIP
   -> Pod broker-2 (app=batch-rabbitmq)
 ```
 
-`podSelector` trong NetworkPolicy thường chọn **Pod labels**, không phải `Service.metadata.labels`. Nếu Deployment/StatefulSet Pods không có nhãn `app=batch-rabbitmq` như manifest minh họa, policy có thể chọn **0 Pod** hoặc không cho đúng endpoints.
+`podSelector` in NetworkPolicy matches **Pod labels**, not `Service.metadata.labels`. If Deployment/StatefulSet Pods lack `app=batch-rabbitmq` as assumed in the sample manifest, the policy selects **0 Pods** or misses the intended endpoints.
 
-Trước khi triển khai:
+Before deploying:
 
 ```bash
 kubectl -n messaging get service rabbitmq -o wide
@@ -893,27 +893,27 @@ kubectl -n messaging get pods --show-labels
 kubectl -n messaging describe networkpolicy rabbitmq-amqps-from-batch
 ```
 
-Các lệnh **minh họa**, chỉ chạy nếu Service/namespace thật có tên tương ứng và caller được phép. `EndpointSlice` giúp kiểm đích Service, nhưng không thay thế test giao thức TLS/AMQP. Kubernetes Service port có thể khác `targetPort`; NetworkPolicy port phải được đối chiếu với **cổng đích mà datapath thực sự xử lý**, theo CNI.
+These commands are **illustrative**—run only if Services/namespaces match real names and the caller is authorized. `EndpointSlice` checks Service targets without replacing TLS/AMQP protocol tests. A Kubernetes Service `port` can differ from `targetPort`; match NetworkPolicy ports against **the actual destination port processed on the datapath** per your CNI.
 
-### 28.1. Named ports và chuyển đổi Service port
+### 28.1. Named Ports and Service Port Translation
 
-`NetworkPolicyPort` hỗ trợ cổng số hoặc tên; named port trong policy được tra theo **port name của Pod đích** theo semantics Kubernetes. Nếu Service expose `5671` rồi forward tới container `5673`, viết policy ingress TCP/5671 mà không kiểm Pod target port có thể sai.
+`NetworkPolicyPort` accepts numeric ports or names; a named port in a policy resolves to **the target Pod's container port name** under Kubernetes semantics. If a Service exposes `5671` forwarding to container port `5673`, writing an ingress policy for TCP/5671 without checking the Pod's target port can fail.
 
-Hãy lấy `Service.spec.ports[].port/targetPort` và `Pod.spec.containers[].ports[]` rồi test trên CNI thật. Đối với trường hợp có sidecar/proxy port translation, chỉ chọn port sau khi đo flow thực; đừng dựa trên tên `amqps` để mặc định port số.
+Inspect `Service.spec.ports[].port/targetPort` and `Pod.spec.containers[].ports[]`, then test on the real CNI. Where sidecars or proxies translate ports, choose policy ports after measuring the actual flow; never assume `amqps` implies a specific port number.
 
-## 29. Khi nào nên dùng một policy chung, khi nào tách policy?
+## 29. When to Combine Policies vs. Split Policies
 
-Chính sách trong ví dụ tách theo mục đích:
+The example splits policies by purpose:
 
-- `batch-default-deny`: cô lập hướng.
-- `batch-manager-egress`: quyền outbound của manager.
-- `batch-worker-egress`: quyền outbound của worker.
-- `batch-dns-egress`: hạ tầng DNS dùng chung.
-- `rabbitmq-amqps-from-batch`: inbound broker.
-- `postgres-from-batch`: inbound database.
+- `batch-default-deny`: directional isolation.
+- `batch-manager-egress`: manager outbound rules.
+- `batch-worker-egress`: worker outbound rules.
+- `batch-dns-egress`: shared DNS infrastructure.
+- `rabbitmq-amqps-from-batch`: broker inbound.
+- `postgres-from-batch`: database inbound.
 - `batch-metrics-ingress`: monitoring.
 
-Ưu điểm là **review từng quyền**, thêm/bỏ rule theo workflow và tránh nhúng một policy YAML vài trăm dòng. Tuy nhiên vì policies **additive**:
+Benefits include **per-permission code review**, adding/removing rules by workflow, and avoiding giant multi-hundred-line YAML files. However, because policies are **additive**:
 
 ```text
 allow A: batch-worker -> broker:5671
@@ -922,271 +922,271 @@ allow B: batch-worker -> any:443
 effective egress = broker:5671 OR any:443
 ```
 
-Một rule allow-all tồn tại ở policy khác **không bị default-deny “ghi đè”**. Khi audit, luôn liệt kê **tất cả policy chọn cùng Pods**, không chỉ file vừa sửa.
+An allow-all rule in another policy **is never "overridden" by default-deny**. During audits, list **every policy selecting the same Pods**, not just the file you edited.
 
-### 29.1. Namespace-wide default deny có thể quá rộng trong một bước
+### 29.1. Namespace-Wide Default Deny May Be Too Broad in One Step
 
-Nếu namespace hiện đang chứa manager, worker, debug agents, exporters, operators và init jobs, `podSelector: {}` chọn tất cả. Một hướng chuyển đổi ít rủi ro:
+If a namespace currently mixes managers, workers, debug agents, exporters, operators, and init jobs, `podSelector: {}` matches all of them. A lower-risk migration path:
 
-1. Tạo namespace riêng cho batch workloads mới hoặc canary với labels ổn định.
-2. Tạo allows và deny ở namespace đó, xác minh bằng integration tests.
-3. Migrate từng loại workload và theo dõi `JobExecution`/business outcome.
-4. Chỉ áp namespace-wide default deny lên production namespace cũ sau khi có **connection inventory đầy đủ**.
+1. Create a dedicated namespace for new batch workloads or a canary using stable labels.
+2. Apply allow and deny policies there and verify via integration tests.
+3. Migrate workloads one by one while monitoring `JobExecution`/business outcomes.
+4. Apply namespace-wide default deny to the legacy production namespace only after completing a **full connection inventory**.
 
-Đừng gắn allow-all tạm thời rồi quên xóa; nó có thể vô hiệu hóa ý định hardening mà dashboard vẫn hiển thị resource `default-deny` “đang tồn tại”.
+Never attach a temporary allow-all rule and forget to delete it; it quietly nullifies hardening while dashboards still show a `default-deny` resource "present."
 
-## 30. Manifest validation không thay kiểm thử mạng
+## 30. Manifest Validation Does Not Replace Network Testing
 
-Lệnh minh họa cho **file policy đã được review** tại máy/operator, không tạo file khác trong bài:
+Illustrative commands for a **reviewed policy file** run by an operator (creates no new files here):
 
 ```bash
-# Kiểm syntax và schema với API server; không áp chính sách.
+# Validate syntax and schema with the API server; does not apply policy.
 kubectl apply --dry-run=server -f reviewed-network-policies.yaml
 
-# Xem policy cùng namespace trước thay đổi.
+# Inspect existing policies in the same namespaces beforehand.
 kubectl -n batch-system get networkpolicies
 kubectl -n messaging get networkpolicies
 kubectl -n data get networkpolicies
 
-# Sau khi đã deploy ở staging:
+# After deploying to staging:
 kubectl -n batch-system describe networkpolicy batch-manager-egress
 kubectl -n batch-system describe networkpolicy batch-worker-egress
 kubectl -n messaging describe networkpolicy rabbitmq-amqps-from-batch
 kubectl -n data describe networkpolicy postgres-from-batch
 ```
 
-**Không áp lên production chỉ vì dry-run thành công.** API server chỉ xác minh manifest được chấp nhận; không chứng minh plugin thi hành, policy có chọn đúng Pod labels hay broker TLS hoạt động. Tham số `-f reviewed-network-policies.yaml` giả định operator đã gom các manifests vào tệp được quản lý theo GitOps; tên file chỉ minh họa.
+**Never push to production just because dry-run succeeded.** The API server only checks manifest acceptance; it does not prove the plugin enforces policies, selectors match real Pod labels, or broker TLS works. `-f reviewed-network-policies.yaml` assumes operators store manifests under GitOps; the filename is illustrative.
 
-### 30.1. Quy tắc kiểm thay đổi không làm gián đoạn job
+### 30.1. Testing Changes Without Disrupting Running Jobs
 
-Với job đang hoạt động, một network policy update có thể ảnh hưởng **new connections** và tùy CNI có thể ảnh hưởng established connections. Một job có connection pool còn sống có thể “chạy được” cho tới khi DB hoặc RabbitMQ reconnect, sau đó mới thất bại. Test phải **đóng/mở lại client connections** có kiểm soát trong staging, không chỉ ping một Pod đang giữ kết nối cũ.
+For active jobs, a NetworkPolicy update affects **new connections** and, depending on the CNI, may affect established connections. A job holding live pooled connections might "seem fine" until the DB or RabbitMQ reconnects, failing only afterward. Tests must **close and reopen client connections** controllably in staging rather than just pinging from a Pod holding an old socket.
 
-## 31. Positive tests: chứng minh mọi luồng được phép chạy
+## 31. Positive Tests: Proving Every Permitted Flow Works
 
-Trên môi trường staging có **cùng CNI, labels và policy stack**, thử từ một Pod mang đúng role:
+In a staging environment with the **same CNI, labels, and policy stack**, test from Pods carrying the exact roles:
 
-| Test | Nguồn | Đích | Bằng chứng |
+| Test | Source | Destination | Evidence |
 | --- | --- | --- | --- |
-| DNS | Manager | CoreDNS | Resolve broker/DB FQDN |
+| DNS | Manager | CoreDNS | Resolves broker/DB FQDN |
 | AMQPS TLS | Manager | RabbitMQ:5671 | Handshake + auth + publish/consume |
 | AMQPS TLS | Worker | RabbitMQ:5671 | Handshake + auth + consume/publish |
-| JobRepository | Manager | PostgreSQL:5432 | `JobExplorer`/launch/checkpoint thành công |
-| JobRepository | Worker | PostgreSQL:5432 | Child `StepExecution` load/update thành công |
-| Business write | Worker | Business DB | Commit chunk và output đúng |
-| Metrics | Prometheus | Manager/Worker:8081 | Scrape thành công, đúng endpoint |
-| Broker metrics | Prometheus | RabbitMQ:15692 | Broker exporter scrape thành công |
-| Restart | Worker mới sau crash | Broker/DB | Reconnect, replay đúng |
+| JobRepository | Manager | PostgreSQL:5432 | `JobExplorer`/launch/checkpoint succeed |
+| JobRepository | Worker | PostgreSQL:5432 | Child `StepExecution` load/update succeed |
+| Business write | Worker | Business DB | Commits chunks and output matches |
+| Metrics | Prometheus | Manager/Worker:8081 | Scrape succeeds on right endpoint |
+| Broker metrics | Prometheus | RabbitMQ:15692 | Broker exporter scrape succeeds |
+| Restart | New worker after crash | Broker/DB | Reconnects and replays cleanly |
 
-Lệnh chẩn đoán nếu image test chứa tools:
+Diagnostic commands if a test image includes tools:
 
 ```bash
-# DNS. Không đặt secrets trong command line.
+# DNS. Never place secrets on the command line.
 getent hosts rabbitmq.messaging.svc.cluster.local
 getent hosts pg-primary.data.svc.cluster.local
 
-# TCP connect chỉ là lớp đầu tiên, không chứng minh auth.
+# TCP connect is only the first layer; does not prove auth.
 nc -vz -w 3 rabbitmq.messaging.svc.cluster.local 5671
 nc -vz -w 3 pg-primary.data.svc.cluster.local 5432
 
-# TLS certificate check từ client có đúng CA/trust material.
+# TLS certificate check from a client holding proper CA/trust material.
 openssl s_client \
   -connect rabbitmq.messaging.svc.cluster.local:5671 \
   -servername rabbitmq.messaging.svc.cluster.local \
   -verify_return_error
 ```
 
-**Không chạy các lệnh này trong Pod production bằng cách cài thêm tool bừa bãi**. Dùng ephemeral debug Pod/test image có quyền truy cập tương đương, kiểm namespace/labels đúng và policy áp dụng. `nc` thành công chỉ chứng minh TCP connect; chưa đủ để chứng minh AMQP authentication, DB transaction, authorization hoặc TLS hostname validation của client ứng dụng.
+**Never run these inside production Pods by installing ad-hoc tools.** Use an ephemeral debug Pod/test image with matching permissions, verifying the right namespace, labels, and applied policies. A successful `nc` proves only TCP reachability; it does not prove AMQP auth, DB transactions, authorization, or application TLS hostname validation.
 
-### 31.1. Tests phải chạy từ cùng identity mạng
+### 31.1. Tests Must Run Under the Exact Network Identity
 
-Một debug Pod không có nhãn `app=batch-worker` sẽ **không nhận allow egress dành riêng cho worker**. Thất bại của Pod ấy **không chứng minh** worker thật bị chặn. Ngược lại, chạy test bằng Pod có label đặc quyền là bài học cho threat model: Pod labels phải được kiểm soát bằng admission/RBAC, và không để người dùng bình thường tự tạo Pod giả mạo.
+A debug Pod lacking `app=batch-worker` will **not receive worker-scoped egress allows**. Its failure **does not prove** real workers are blocked. Conversely, testing via Pods carrying privileged labels underscores the threat model: Pod labels must be guarded by admission/RBAC so ordinary users cannot spawn spoofed Pods.
 
-## 32. Negative tests: chứng minh những đường không cần bị chặn
+## 32. Negative Tests: Proving Unneeded Paths Are Blocked
 
-Ít nhất cần các ca:
+Include at least these cases:
 
-1. Một Pod **không thuộc batch-system** không được kết nối RabbitMQ TCP/5671 nếu không có policy khác cấp quyền.
-2. Một Pod `app=batch-worker` chỉ được AMQPS, không được truy cập RabbitMQ management UI TCP/15672/15671 nếu không được cho phép.
-3. Manager không được kết nối database admin endpoint không nằm trong allowlist.
-4. Worker không được truy cập external HTTPS host tùy ý nếu không có egress policy cấp quyền.
-5. Một Pod không phải Prometheus không được scrape manager Actuator TCP/8081.
-6. Một Pod trong cùng namespace `messaging` nhưng khác role không được AMQPS chỉ vì “cùng namespace”.
-7. Một Pod có label tương tự nhưng namespace sai không được khớp peer yêu cầu cả namespace AND pod label.
-8. Sau tạo Pod/restart/relabel, các quyền deny vẫn được giữ, không có giai đoạn policy mất tác dụng vì rollout.
+1. A Pod **outside `batch-system`** cannot connect to RabbitMQ TCP/5671 unless another policy explicitly allows it.
+2. An `app=batch-worker` Pod can reach AMQPS only, never RabbitMQ management UI TCP/15672/15671 if unpermitted.
+3. Manager cannot reach unlisted database admin endpoints.
+4. Workers cannot connect to arbitrary external HTTPS hosts lacking explicit egress policies.
+5. Non-Prometheus Pods cannot scrape manager Actuator TCP/8081.
+6. Another Pod in `messaging` with a different role cannot access AMQPS merely for being "in the same namespace."
+7. A Pod with a matching label in the wrong namespace cannot match a peer requiring both namespace AND pod label.
+8. Across Pod creation, restarts, and relabeling, denies remain intact with zero rollout windows dropping protection.
 
-**Định nghĩa success của negative test:** network connection **không thể thiết lập/không truyền được traffic theo protocol** trong giới hạn thời gian thử. Một HTTP 403 hoặc broker “authentication failed” chỉ chứng minh tầng ứng dụng từ chối; **TCP connection đã tới đích** nên **không phải bằng chứng NetworkPolicy deny**. Ngược lại nếu TLS lỗi truststore, cũng không thể kết luận network traffic bị chặn.
+**Definition of a passing negative test:** network connections **cannot establish or pass protocol traffic** within the test timeout. An HTTP 403 or broker "authentication failed" proves only application-layer rejection; **TCP already reached the target**, so it is **not proof of a NetworkPolicy deny**. Likewise, a TLS truststore error is not proof that network traffic was blocked.
 
-### 32.1. Cần xác minh tất cả allow-all policies khác
+### 32.1. Audit All Other Allow-All Policies
 
-Vì policy additive, nếu có `allow-all-egress` trên worker hoặc `allow-all-ingress` trên broker từ một chart khác, negative test sẽ thất bại dù manifest mới đúng cú pháp. Audit toàn bộ selected policies và source/destination namespaces. Không thể tạo một `deny` chuẩn để “ưu tiên cao hơn” allow-all khác; phải chỉnh/xóa chính allow rule gây mở quyền.
+Because policies are additive, an `allow-all-egress` on workers or `allow-all-ingress` on the broker from another chart causes negative tests to fail even when your new manifest has valid syntax. Audit all selected policies and source/destination namespaces. You cannot write a standard `deny` policy to "outrank" another allow-all; fix or remove the offending allow rule itself.
 
-## 33. Phân biệt lỗi DNS, TCP, TLS, xác thực và cấp quyền
+## 33. Distinguishing DNS, TCP, TLS, Authentication, and Authorization Errors
 
-Khi worker không kết nối tới broker:
+When a worker fails to connect to the broker:
 
-| Triệu chứng | Tầng nghi vấn | Cách kiểm |
+| Symptom | Suspected Layer | How to Check |
 | --- | --- | --- |
-| `UnknownHostException` | DNS rule/Service/CoreDNS | Resolve từ đúng Pod, coredns logs |
-| TCP connect timeout | NetworkPolicy/CNI/firewall/routing | Destination IP/port và flow logs |
-| TCP connection refused | Không có listener/port sai hoặc endpoint từ chối | Broker listeners, Service targetPort |
-| TLS handshake/cert verify failure | CA/SAN/cipher/cert expiry | TLS client logs, cert chain/rotation |
-| AMQP `ACCESS_REFUSED` | RabbitMQ user/vhost/permissions | Broker auth/authorization logs |
-| JDBC `permission denied` | PostgreSQL role/SQL permissions | DB logs, role grants |
-| Connection success, job still `STARTED` | Reply routing/JobRepository/job logic | Chunk/reply correlation, StepExecution |
-| Old connection works; reconnect fails | Policy rollout/TLS/DNS after rotation | Fresh connection test và network logs |
+| `UnknownHostException` | DNS rule / Service / CoreDNS | Resolve from the exact Pod; inspect coredns logs |
+| TCP connect timeout | NetworkPolicy / CNI / firewall / routing | Destination IP/port and flow logs |
+| TCP connection refused | Missing listener / wrong port / active reject | Broker listeners, Service targetPort |
+| TLS handshake/cert verify failure | CA / SAN / cipher / cert expiry | TLS client logs, cert chain/rotation |
+| AMQP `ACCESS_REFUSED` | RabbitMQ user / vhost / permissions | Broker auth/authorization logs |
+| JDBC `permission denied` | PostgreSQL role / SQL privileges | DB logs, role grants |
+| Connection succeeds, job stays `STARTED` | Reply routing / JobRepository / job logic | Chunk/reply correlation, StepExecution |
+| Old connections work; reconnect fails | Policy rollout / TLS / DNS after rotation | Fresh connection test and network logs |
 
-**Đừng “sửa NetworkPolicy” bằng cách mở mọi cổng khi lỗi thực là TLS SAN mismatch hoặc DB role.** Ngược lại, đừng reset database passwords hàng loạt khi CNI đang drop SYN. Mỗi tầng phải có diagnostic và owner riêng.
+**Never "fix NetworkPolicy" by opening all ports when the real bug is a TLS SAN mismatch or DB role.** Conversely, stop resetting database passwords wholesale while the CNI is dropping SYNs. Each layer needs its own diagnostics and owner.
 
-## 34. Kubernetes API, probes, webhooks và sidecars
+## 34. Kubernetes API, Probes, Webhooks, and Sidecars
 
-Một số đường mạng không thể suy chỉ từ business components:
+Several network paths cannot be inferred solely from business components:
 
-- **Kubelet liveness/readiness/startup probes:** thường khởi tạo từ node; Kubernetes NetworkPolicy có ngoại lệ cho traffic node→Pod theo mô hình chuẩn. CNI host policies có thể khác, cần thử thực.
-- **Kubernetes API:** ứng dụng không tự cần API chỉ vì chạy trong Pod. Nếu manager dùng Kubernetes Job launcher hoặc dynamic client, phải tính egress tới API server và RBAC theo service account.
-- **Mutating/validating admission webhooks:** traffic API server→webhook Pods thường nằm ngoài hướng client batch; không tự mở quyền broker cho webhook.
-- **Service mesh sidecars:** Envoy/Linkerd proxy có thể tạo kết nối control plane, certificate issuer, DNS và chuyển hướng traffic qua sidecar; policies theo Pod IP/port có thể tương tác với interception.
-- **Node-local agents:** log/metrics collectors đôi khi dùng hostNetwork, host ports hoặc scraping node; phải xem ngoại lệ NetworkPolicy/CNI.
-- **Init containers:** có thể cần DNS/DB để chạy migration hoặc fetch config trước worker chính. Nên tách migration/admin Job với quyền cao hơn và hạn sử dụng ngắn thay vì cấp worker runtime quyền DDL.
+- **Kubelet liveness/readiness/startup probes:** typically originate from the node; standard Kubernetes NetworkPolicy includes exceptions for node→Pod probe traffic. CNI host policies can differ, so test them directly.
+- **Kubernetes API:** apps do not automatically need the API just because they run in Pods. If the manager uses a Kubernetes Job launcher or dynamic client, include egress to the API server and ServiceAccount RBAC.
+- **Mutating/validating admission webhooks:** API server→webhook Pod traffic stays separate from batch client paths; never grant broker access to webhooks.
+- **Service mesh sidecars:** Envoy/Linkerd proxies add connections to control planes, cert issuers, and DNS while intercepting traffic; IP/port policies can interact with proxy interception.
+- **Node-local agents:** log/metrics collectors sometimes use hostNetwork, host ports, or node-level scraping; review CNI/NetworkPolicy exceptions.
+- **Init containers:** may need DNS/DB access for migrations or config fetching before the main worker starts. Separate high-privilege, short-lived migration/admin Jobs rather than granting runtime workers DDL rights.
 
-Không vì probe thất bại mà mặc định mở ingress của manager/worker từ toàn `kube-system`: traffic node/kubelet, system Pods và monitoring có các path khác nhau, cần xác minh thực.
+Never open manager/worker ingress to all of `kube-system` just because a probe failed: node/kubelet traffic, system Pods, and monitoring follow distinct paths that must be verified individually.
 
-## 35. Phân tích mối đe dọa: giả sử một worker bị xâm nhập
+## 35. Threat Analysis: Assuming One Worker Is Compromised
 
-Một worker Pod xử lý input không đáng tin hoặc thư viện có lỗ hổng bị chiếm quyền có thể trở thành điểm khởi phát **lateral movement** trong cluster. NetworkPolicy chỉ là một lớp giảm thiểu tác động:
+A worker Pod parsing untrusted input or running a vulnerable library can become a **lateral movement** pivot inside the cluster. NetworkPolicy is one layer limiting blast radius:
 
-| Đích mà worker bị xâm nhập muốn tiếp cận | Biện pháp network | Biện pháp ngoài network bắt buộc |
+| Target a Compromised Worker Wants | Network Control | Mandatory Non-Network Control |
 | --- | --- | --- |
-| Job manager API/admin port | Không mở worker→manager trừ giao thức thật cần | App auth, RBAC cho launch/stop/restart |
-| RabbitMQ queues/vhosts khác | Chỉ mở broker TLS port cần | Broker principal/vhost permissions riêng |
-| JobRepository hoặc business DB ngoài phạm vi | Chỉ mở đúng DB Pod/endpoint cần | DB roles, least privilege, audit |
-| Secret manager/KMS | Egress riêng theo workload identity | Policy cho principal, key rotation |
-| Kubernetes API | Không mở nếu worker không dùng | ServiceAccount và RBAC tối thiểu |
-| External internet/C2 | Không mở `0.0.0.0/0:443` tràn lan | Egress proxy/allowlist, detection |
-| Peer workers trong namespace | Không có allow ingress peer-to-peer nếu không cần | Pod security, process isolation |
-| Metrics/Actuator của workers khác | Chỉ cho monitoring scraper hợp lệ | Endpoint exposure/auth |
+| Job manager API/admin port | Block worker→manager unless strictly needed | App auth, RBAC for launch/stop/restart |
+| Other RabbitMQ queues/vhosts | Open only the needed broker TLS port | Per-principal/per-vhost broker permissions |
+| Out-of-scope JobRepository or business DB | Open only the exact needed DB Pod/endpoint | DB roles, least privilege, auditing |
+| Secret manager/KMS | Dedicated egress per workload identity | Principal policies, key rotation |
+| Kubernetes API | Leave closed if worker doesn't use it | Minimal ServiceAccount and RBAC |
+| External internet / C2 | Never open broad `0.0.0.0/0:443` | Egress proxy/allowlist, detection |
+| Peer workers in namespace | No peer-to-peer allow ingress unless needed | Pod security, process isolation |
+| Other workers' metrics/Actuator | Allow only legitimate monitoring scrapers | Endpoint exposure/auth |
 
-**Giới hạn quan trọng:** Nếu worker hợp lệ được phép tới DB và credential của nó có quyền ghi bảng nhạy cảm, NetworkPolicy **không thể ngăn chính worker đó ghi sai dữ liệu**. Cần validation, giới hạn quyền DB và bảo vệ business idempotency. Ngược lại, TLS **không** ngăn một worker được xác thực gọi sai API; đó là vấn đề authorization.
+**Key limitation:** if a valid worker is permitted to reach the DB and its credential holds write rights to sensitive tables, NetworkPolicy **cannot stop that worker from writing bad data**. Input validation, scoped DB grants, and business idempotency are still required. Likewise, TLS **does not** stop an authenticated worker from calling the wrong API; that belongs to authorization.
 
-### 35.1. Vai trò manager và worker không nhất thiết có cùng quyền
+### 35.1. Manager and Worker Roles Need Not Hold Identical Permissions
 
-Trong ví dụ, cả hai được truy cập PostgreSQL. Tại production có thể tách:
+In the example, both access PostgreSQL. Production can split them further:
 
-- `JobRepository`: database/role riêng cho metadata.
-- `business-read`: manager reader quyền đọc snapshot.
-- `business-write`: worker writer quyền ghi bảng kết quả.
-- `operations-admin`: service account/role độc lập thực hiện migration, JobOperator/admin tasks.
+- `JobRepository`: dedicated database/role for metadata.
+- `business-read`: manager reader permitted to read snapshots.
+- `business-write`: worker writer permitted to write result tables.
+- `operations-admin`: independent service account/role for migrations and JobOperator/admin tasks.
 
-Nếu dùng remote chunking mà worker không chạm JobRepository, **bỏ quyền egress tới JobRepository** của worker. Nếu manager không ghi business DB, bỏ quyền write ở DB roles. **Tối thiểu quyền dựa trên runtime call graph**, không dựa vào tên ứng dụng.
+In remote chunking where workers never touch JobRepository, **remove worker egress to JobRepository**. If the manager never writes the business DB, strip write grants from its DB roles. **Minimize permissions from the runtime call graph**, not from application names.
 
-## 36. Phân biệt security policy, reliability policy và backpressure
+## 36. Separating Security Policy, Reliability Policy, and Backpressure
 
-Một tình huống dễ phát sinh sự cố:
+A cascading failure scenario:
 
 ```text
-NetworkPolicy deny PostgreSQL 5432
--> 24 workers không mở được DB connection
--> Spring Retry liên tục thử kết nối
--> RabbitMQ unacked/backlog tăng
--> manager không nhận đủ replies
--> operator nhầm là thiếu workers và scale thành 48 Pods
--> tăng tải reconnect và kéo dài incident
+NetworkPolicy denies PostgreSQL 5432
+-> 24 workers fail to open DB connections
+-> Spring Retry continuously retries connecting
+-> RabbitMQ unacked/backlog grows
+-> manager misses replies
+-> operator mistakes this for under-provisioning and scales to 48 Pods
+-> increases reconnect load and prolongs the incident
 ```
 
-Các lớp cần phối hợp:
+Coordinated layers:
 
-- **NetworkPolicy:** chỉ đường cần được kết nối.
-- **Authentication/TLS:** kết nối đúng principal và không bị MITM.
-- **Retry/backoff:** phân biệt lỗi transient (DB failover) và cấu hình deny kéo dài; cap attempts, jitter.
-- **Backpressure:** bounded pending requests/queues; không dispatch vô hạn khi worker không commit.
-- **JobRepository:** lưu metadata/checkpoint; phục hồi đúng `JobInstance`.
-- **Idempotency:** nếu commit đã xảy ra nhưng ACK/reply lỗi, replay vẫn an toàn.
-- **Observability:** nối chart network-deny/DB connection error/broker ready/unacked/StepExecution progress.
+- **NetworkPolicy:** opens only paths that should connect.
+- **Authentication/TLS:** verifies legitimate principals without MITM.
+- **Retry/backoff:** distinguishes transient faults (DB failover) from persistent config denies; bounds attempts with jitter.
+- **Backpressure:** caps pending requests/queues; stops dispatching infinitely when workers cannot commit.
+- **JobRepository:** persists metadata/checkpoints; recovers the right `JobInstance`.
+- **Idempotency:** if commits occurred while ACKs/replies failed, replays remain safe.
+- **Observability:** correlates network-deny charts, DB connection errors, broker ready/unacked counts, and `StepExecution` progress.
 
-**Không tự động retry vĩnh viễn một lỗi cấu hình NetworkPolicy.** Với network deny chắc chắn, nó **không tự hết bằng cách chờ 100ms**, chỉ làm tiêu tài nguyên và kéo dài SLA. Bảo đảm fail rõ ràng, alert đúng owner và recovery policy.
+**Never retry a NetworkPolicy configuration block forever.** A deterministic network deny **will not heal by waiting 100ms**—it only burns resources and stretches SLA breaches. Fail fast, alert the right owner, and trigger recovery policies.
 
-## 37. Cách rollout policies mà không làm gián đoạn JobExecution
+## 37. Rolling Out Policies Without Interrupting Active JobExecutions
 
-**Giai đoạn 1 — Inventory:** thu connection tuples từ network telemetry, broker connection logs, DB `pg_stat_activity`, app configuration và Service/EndpointSlices. Xác định cả đường ít xuất hiện như secret rotation, startup migration, certificate issuer, JobOperator và retry.
+**Phase 1 — Inventory:** gather connection tuples from network telemetry, broker connection logs, DB `pg_stat_activity`, app configs, and Services/EndpointSlices. Include infrequent paths like secret rotation, startup migrations, certificate issuers, JobOperator, and retries.
 
-**Giai đoạn 2 — Review:** lưu manifests theo GitOps, rà lại selectors, CIDR, protocol/ports, namespace labels, Service targetPorts; kiểm cluster có CNI enforcement. Tách riêng deny/allow policies để reviewer nhìn rõ lý do mỗi quyền.
+**Phase 2 — Review:** track manifests in GitOps, verify selectors, CIDRs, protocols/ports, namespace labels, and Service targetPorts; confirm CNI enforcement on the cluster. Keep deny and allow policies separate so reviewers clearly see why each path exists.
 
-**Giai đoạn 3 — Staging:** triển khai topology tương đương với NetworkPolicies và chạy **positive + negative tests**, kèm các ca restart và DB/broker failover.
+**Phase 3 — Staging:** deploy an equivalent topology with NetworkPolicies and execute **positive + negative tests**, plus restart and DB/broker failover drills.
 
-**Giai đoạn 4 — Canary:** áp cho một namespace/new workload độc lập. Không chuyển một nửa worker của cùng `JobInstance` sang policy mới khi không có chiến lược versioning/ownership; tránh hai versions gây side effects trùng.
+**Phase 4 — Canary:** apply to an isolated namespace or independent new workload. Never migrate half the workers of a single `JobInstance` onto incompatible policies without versioning/ownership guards; avoid two versions causing duplicate side effects.
 
-**Giai đoạn 5 — Production:** apply controlled change window, quan sát connection resets, health, metrics scrape, `JobRepository` progress, RabbitMQ ready/unacked/replies. Không cần hứa “zero downtime” nếu CNI/plugin chưa được test khi thay policy trên connections đang mở.
+**Phase 5 — Production:** apply during a controlled change window, watching connection resets, health checks, metrics scrapes, `JobRepository` progress, and RabbitMQ ready/unacked/replies. Never promise "zero downtime" if the CNI's handling of established sockets during policy updates is untested.
 
-**Giai đoạn 6 — Verification/rollback:** nếu một allow rule thiếu gây outage, rollback manifest theo version đã review. **Không xóa toàn bộ NetworkPolicies một cách mù quáng** và bỏ cluster mở toang; có thể khôi phục allow path cụ thể khẩn cấp trong quy trình break-glass có TTL/audit.
+**Phase 6 — Verification/Rollback:** if a missing allow rule causes an outage, roll back to the reviewed manifest version. **Never blindly delete all NetworkPolicies** leaving the cluster wide open; use an audited, time-bounded break-glass allow rule for the exact missing path when urgent.
 
-### 37.1. Bảng rollout gate
+### 37.1. Rollout Gate Table
 
-| Cổng nghiệm thu | Điều kiện đạt |
+| Acceptance Gate | Pass Criteria |
 | --- | --- |
-| Manifest/schema | Server-side dry-run thành công; selectors/chosen ports đúng |
-| CNI | Negative test bị chặn thật; positive test vẫn thông |
-| TLS/auth | Broker/DB handshake và authorization đúng |
-| Batch behavior | Manager launch, worker write, reply correlation, checkpoint đúng |
-| Restart | Worker/manager crash và replay không mất/nhân đôi output |
-| Observability | Prometheus/Broker metrics, logging/alerting hoạt động |
-| HA | RabbitMQ/PostgreSQL failover/backup paths hoạt động |
-| Rollback | Có manifests phiên bản trước, owner, quyền và playbook đã thử |
+| Manifest/schema | Server-side dry-run passes; selectors/ports accurate |
+| CNI | Negative tests actually drop traffic; positive tests pass |
+| TLS/auth | Broker/DB handshakes and authorization succeed |
+| Batch behavior | Manager launches, workers write, replies correlate, checkpoints persist |
+| Restart | Worker/manager crashes and replays lose or duplicate zero output |
+| Observability | Prometheus/Broker metrics, logging, and alerts work |
+| HA | RabbitMQ/PostgreSQL failover and backup paths work |
+| Rollback | Prior manifest version, owners, permissions, and tested playbook ready |
 
-## 38. Failure injection: 22 ca cho NetworkPolicy
+## 38. Failure Injection: 22 Test Cases for NetworkPolicy
 
-**Chỉ thực hiện trên staging/lab cách ly** với broker/DB sandbox và `JobRepository` không chia sẻ production. Chuẩn bị input snapshot cố định và biết số business operations mong đợi trước mỗi ca.
+**Run strictly in isolated staging/lab environments** with sandboxed brokers/DBs and a `JobRepository` separate from production. Prepare a fixed input snapshot and exact expected business operation counts before each run.
 
-| # | Kịch bản | Quan sát kỹ thuật | Tiêu chí nghiệp vụ |
+| # | Scenario | Technical Observation | Business Criterion |
 | --- | --- | --- | --- |
-| 1 | Manager→RabbitMQ allow TCP/5671 | AMQPS/TLS/auth, queue publish | Chunk requests được nhận |
-| 2 | Worker→RabbitMQ allow TCP/5671 | Consumer ready/ACK/replies | Worker xử lý hợp lệ |
-| 3 | Manager→PostgreSQL allow 5432 | JobRepository connection | Launch/checkpoint được |
-| 4 | Worker→PostgreSQL allow 5432 | DB transaction/StepExecution | Output và state khớp |
-| 5 | DNS egress UDP/53 | Service FQDN lookup | Không mất job vì DNS |
-| 6 | DNS fallback TCP/53 | Large/TC DNS response | Lookup vẫn hoạt động |
-| 7 | Chặn manager→broker cố ý | TCP timeouts, retry bounded | Không đánh dấu dispatched hoàn tất |
-| 8 | Chặn worker→DB khi chunk chạy | Rollback/DB pool/metadata | Không thiếu hoặc ghi trùng output |
-| 9 | Chặn manager→DB khi job start | JobRepository failures | Không tạo COMPLETED giả |
-| 10 | Chặn worker→RabbitMQ sau DB commit | Reply/ACK timeout, redelivery | Idempotent replay |
-| 11 | Chặn Prometheus→worker:8081 | `up`/missing metrics alert | Không coi no-data là healthy |
-| 12 | Unauthorized Pod→broker:5671 | TCP deny trên CNI | Không truy cập broker |
-| 13 | Worker→broker admin port 15672 | Negative TCP test | Không mở UI/API |
-| 14 | Unauthorized Pod→DB 5432 | Negative TCP test | Không truy cập DB |
-| 15 | Giả Pod trong namespace sai có `app=batch-worker` | Peer selector AND | Không truy cập broker |
-| 16 | Policy khác cho allow-all ingress | Negative tests fail có chủ đích | Phát hiện rule mở rộng |
-| 17 | Scale worker từ 4→16 Pods | Labels/ingress/egress/DB pool | Không Pod mới bị bỏ sót |
-| 18 | Rotate broker TLS cert | TLS hostname/CA/reconnect | Chunk/replies không mất |
-| 19 | RabbitMQ failover/peer traffic | Cluster health + AMQPS | Không mất durable work |
-| 20 | PostgreSQL primary failover | New DNS/endpoints/DB retry | Correct restart/commit |
-| 21 | Restart manager khi pending replies | JobRepository + broker state | Không reassign trùng vô điều kiện |
-| 22 | Node drain và Pod reschedule | New Pod IP, label/selectors | Policy vẫn đúng; không drift |
+| 1 | Manager→RabbitMQ allow TCP/5671 | AMQPS/TLS/auth, queue publish | Chunk requests received |
+| 2 | Worker→RabbitMQ allow TCP/5671 | Consumer ready/ACK/replies | Worker processes cleanly |
+| 3 | Manager→PostgreSQL allow 5432 | JobRepository connection | Launches/checkpoints succeed |
+| 4 | Worker→PostgreSQL allow 5432 | DB transaction/StepExecution | Output and state match |
+| 5 | DNS egress UDP/53 | Service FQDN lookup | No job loss due to DNS |
+| 6 | DNS fallback TCP/53 | Large/TC DNS responses | Lookups still succeed |
+| 7 | Intentionally block manager→broker | TCP timeouts, bounded retries | Dispatch never marked complete |
+| 8 | Block worker→DB mid-chunk | Rollbacks/DB pool/metadata | No missing or duplicate output |
+| 9 | Block manager→DB at job start | JobRepository failures | No fake `COMPLETED` created |
+| 10 | Block worker→RabbitMQ after DB commit | Reply/ACK timeout, redelivery | Idempotent replay |
+| 11 | Block Prometheus→worker:8081 | `up`/missing-metrics alert | Never treat no-data as healthy |
+| 12 | Unauthorized Pod→broker:5671 | TCP deny at CNI | Broker unreachable |
+| 13 | Worker→broker admin port 15672 | Negative TCP test | UI/API unreachable |
+| 14 | Unauthorized Pod→DB 5432 | Negative TCP test | DB unreachable |
+| 15 | Spoof Pod in wrong namespace with `app=batch-worker` | Peer selector AND | Broker unreachable |
+| 16 | Another policy grants allow-all ingress | Negative tests deliberately fail | Over-permissive rule caught |
+| 17 | Scale workers from 4→16 Pods | Labels/ingress/egress/DB pool | Zero new Pods left isolated |
+| 18 | Rotate broker TLS cert | TLS hostname/CA/reconnect | Zero lost chunks/replies |
+| 19 | RabbitMQ failover / peer traffic | Cluster health + AMQPS | Durable work preserved |
+| 20 | PostgreSQL primary failover | New DNS/endpoints/DB retry | Clean restart/commit |
+| 21 | Restart manager while replies pending | JobRepository + broker state | No blind duplicate reassignment |
+| 22 | Node drain and Pod reschedule | New Pod IP, labels/selectors | Policy holds; zero drift |
 
-### 38.1. Mẫu bảng kết quả cần điền
+### 38.1. Result Matrix Template to Record
 
-| Run | Role/source | Destination | Expected allow/deny | Observed TCP/TLS/Auth | Job state | Business reconciliation |
+| Run | Role/Source | Destination | Expected Allow/Deny | Observed TCP/TLS/Auth | Job State | Business Reconciliation |
 | --- | --- | --- | --- | --- | --- | --- |
-| A | manager | broker:5671 | Allow | Đo | Đo | PASS/FAIL |
-| B | worker | postgres:5432 | Allow | Đo | Đo | PASS/FAIL |
-| C | unauthorized Pod | broker:5671 | Deny | Đo | N/A | PASS/FAIL |
-| D | worker | broker admin:15672 | Deny | Đo | N/A | PASS/FAIL |
-| E | worker after crash | broker/DB | Allow after restart | Đo | Đo | PASS/FAIL |
+| A | manager | broker:5671 | Allow | Measured | Measured | PASS/FAIL |
+| B | worker | postgres:5432 | Allow | Measured | Measured | PASS/FAIL |
+| C | unauthorized Pod | broker:5671 | Deny | Measured | N/A | PASS/FAIL |
+| D | worker | broker admin:15672 | Deny | Measured | N/A | PASS/FAIL |
+| E | worker after crash | broker/DB | Allow after restart | Measured | Measured | PASS/FAIL |
 
-**Không điền số hoặc `PASS` giả**. Test giữ manifest git SHA, CNI/plugin version, namespaces/pod labels, timestamp, broker/PostgreSQL topology, `JobExecutionId`, input snapshot và expected output để tái lập.
+**Never fabricate numbers or `PASS` results.** Record the manifest git SHA, CNI/plugin version, namespaces/pod labels, timestamps, broker/PostgreSQL topology, `JobExecutionId`, input snapshot, and expected output for reproducibility.
 
-## 39. Metrics và dấu vết phục vụ điều tra
+## 39. Metrics and Traces for Investigation
 
-Không phải mọi CNI có cùng tên counter `networkpolicy_denied_total`. Tên và granularity của flow verdicts tùy **Calico, Cilium, Antrea, cloud CNI** và cấu hình observability. Nên thu:
+Not every CNI names its counter `networkpolicy_denied_total`. Verdict names and granularity vary across **Calico, Cilium, Antrea, cloud CNIs**, and observability configs. Collect:
 
-| Nguồn | Điều cần nhìn | Chú ý |
+| Source | What to Inspect | Watch Out For |
 | --- | --- | --- |
-| CNI flow logs | Source/destination Pod, policy verdict, TCP SYN drop | Tên event và khả năng thấy host traffic tùy plugin |
-| Kubernetes Events | Pod/network/controller errors | Không chắc mọi deny đều phát Event |
-| RabbitMQ connections | Auth, TLS, reconnect, connection churn | Không đủ chứng minh NetworkPolicy deny |
-| PostgreSQL | Connection attempts, authentication, role errors | Kết nối bị chặn trước DB có thể không có DB log |
-| Spring Batch JobRepository | Job/StepExecution progress, rollback/retry | Metadata không phải heartbeat từng giây |
-| Spring Boot/Micrometer | Connection pool pending, retry, chunk time, errors | Không gắn job IDs vào labels cardinality cao |
-| Prometheus | `up`, scrape failures, broker ready/unacked, worker throughput | Missing metrics khác zero |
+| CNI flow logs | Source/dest Pod, policy verdict, TCP SYN drops | Event names and host-traffic visibility vary by plugin |
+| Kubernetes Events | Pod/network/controller errors | Not every deny emits an Event |
+| RabbitMQ connections | Auth, TLS, reconnects, connection churn | Insufficient alone to prove NetworkPolicy deny |
+| PostgreSQL | Connection attempts, auth, role errors | Traffic blocked before reaching DB leaves no DB log |
+| Spring Batch JobRepository | Job/StepExecution progress, rollbacks/retries | Metadata is not a per-second heartbeat |
+| Spring Boot/Micrometer | Connection pool pending, retries, chunk time, errors | Never put job IDs in high-cardinality labels |
+| Prometheus | `up`, scrape failures, broker ready/unacked, worker throughput | Missing metrics are not zero |
 
-Ghép flow logs với `JobExecutionId` qua **structured logs/traces tại ứng dụng** (nếu có trace context), không đưa `invoiceId`/`messageId` vào label Prometheus. Một flow bị deny có thể cùng lúc làm:
+Correlate flow logs with `JobExecutionId` through **application structured logs/traces** (where trace context exists), rather than attaching `invoiceId`/`messageId` as Prometheus labels. A single denied flow can simultaneously trigger:
 
 ```text
 worker connection failures ↑
@@ -1196,218 +1196,218 @@ committed items/s ↓
 manager pending replies ↑
 ```
 
-Đó là **triệu chứng đa tầng**; không nên alert chỉ dựa vào network deny rate vì một số traffic bị chặn là **đúng chủ đích** trong security negative tests.
+These are **multi-layer symptoms**; never alert solely on raw network deny rates since some blocked traffic is **intentional** during negative security tests.
 
-## 40. Runbook: Spring Batch treo sau khi áp NetworkPolicy
+## 40. Runbook: Spring Batch Hangs After Applying NetworkPolicy
 
-**Tình huống:** 15 phút sau khi bật `batch-default-deny`, manager `JobExecution` còn `STARTED`, worker không cập nhật `StepExecution`, RabbitMQ request queue tăng và database không thấy thêm committed rows.
+**Scenario:** 15 minutes after enabling `batch-default-deny`, manager `JobExecution` remains `STARTED`, workers stop updating `StepExecution`, the RabbitMQ request queue grows, and the database shows zero new committed rows.
 
-### Bước 1 — Khoanh phạm vi thay đổi
+### Step 1 — Scope the Change
 
-Ghi thời điểm policy deploy, manifest version/Git commit, CNI version, namespace, Pod labels, `JobInstance/JobExecutionId`, worker replicas và broker/DB endpoints. Đừng sửa đồng thời chunk size, retry limit, worker count và broker prefetch; điều đó che nguồn lỗi.
+Record the policy deployment timestamp, manifest version/Git commit, CNI version, namespace, Pod labels, `JobInstance/JobExecutionId`, worker replicas, and broker/DB endpoints. Never simultaneously alter chunk size, retry limit, worker count, and broker prefetch; that masks the root cause.
 
-### Bước 2 — Xem connection matrix theo từng hướng
+### Step 2 — Check the Connection Matrix by Direction
 
-Hỏi theo thứ tự:
+Ask in order:
 
-1. Manager **resolve** được DNS của broker/DB không?
-2. Manager **thiết lập** TCP/TLS broker:5671 và DB:5432 không?
-3. Worker resolve và connect TCP/TLS được các đích tương ứng không?
-4. Broker/database ingress đã **cho đúng source namespace+Pod labels** chưa?
-5. Có một policy khác đang mở hoặc chặn theo CNI-specific control không?
-6. Prometheus/exporters có còn thấy metrics không?
-7. RabbitMQ/DB có đang healthy không, hay lỗi không liên quan policy?
+1. Can the manager **resolve** broker/DB DNS?
+2. Can the manager **establish** TCP/TLS to broker:5671 and DB:5432?
+3. Can workers resolve and open TCP/TLS to their respective targets?
+4. Do broker/database ingress rules **allow the exact source namespace + Pod labels**?
+5. Is another policy or CNI-specific control opening or blocking traffic?
+6. Do Prometheus/exporters still report metrics?
+7. Are RabbitMQ/DB healthy, or is an unrelated outage occurring?
 
-**Nhớ:** Nếu egress worker và ingress DB đều bị cô lập, một kết nối hợp lệ phải qua **cả hai**. Không chỉ xem policy tại nguồn rồi tuyên bố port mở.
+**Remember:** when both worker egress and DB ingress are isolated, a valid connection must pass **both**. Never inspect only the source policy and declare the port open.
 
-### Bước 3 — Kiểm DNS trước khi debug TLS/auth
+### Step 3 — Check DNS Before Debugging TLS/Auth
 
-Nếu tên không resolve, kiểm CoreDNS/NodeLocal DNS path, UDP/TCP 53 và `/etc/resolv.conf` của Pod. Khi DNS thành công, test TCP connect mới có ý nghĩa. **Đừng thử TLS khi DNS chưa thông rồi gộp mọi lỗi vào “RabbitMQ down”.**
+If names fail to resolve, check CoreDNS/NodeLocal DNS paths, UDP/TCP 53, and Pod `/etc/resolv.conf`. Only once DNS succeeds do TCP connect tests make sense. **Never test TLS before DNS works and lump everything under "RabbitMQ down."**
 
-### Bước 4 — Phân loại lỗi sau TCP connect
+### Step 4 — Classify Post-TCP Failures
 
-- **Timeout/drop:** kiểm CNI flow verdict, NetworkPolicy, Service endpoint, cloud firewall.
-- **Connection refused/reset:** kiểm broker/DB listeners, targetPort và chính sách CNI có thể reject chủ động.
-- **TLS handshake failure:** kiểm cert/CA/SAN, không tắt verify hostname.
-- **Authentication/authorization failure:** kiểm RabbitMQ vhost permissions hoặc PostgreSQL roles.
-- **Kết nối thông nhưng business không tiến:** kiểm chunk processing, DB locks, JobRepository và reply correlation.
+- **Timeout/drop:** inspect CNI flow verdicts, NetworkPolicies, Service endpoints, and cloud firewalls.
+- **Connection refused/reset:** check broker/DB listeners, targetPorts, and CNI policies that actively reject.
+- **TLS handshake failure:** verify cert/CA/SAN without disabling hostname verification.
+- **Authentication/authorization failure:** check RabbitMQ vhost permissions or PostgreSQL roles.
+- **Connections succeed yet business makes no progress:** inspect chunk processing, DB locks, JobRepository, and reply correlation.
 
-### Bước 5 — Giảm retry amplification
+### Step 5 — Curb Retry Amplification
 
-Nếu network deny làm workers reconnect liên tục, pause/giảm new dispatch ở **ranh giới an toàn**, giữ work intent trong nguồn bền vững, bounded retry với backoff/jitter, giới hạn broker pending/unacked. Không tăng worker replicas ồ ạt khi nguyên nhân là policy deny; nó chỉ làm tăng connection attempts.
+If a network deny forces continuous worker reconnects, pause/throttle new dispatches at a **safe boundary**, preserve work intent in durable sources, bound retries with backoff/jitter, and cap broker pending/unacked counts. Never scale up worker replicas massively when the root cause is a policy deny; that only multiplies connection attempts.
 
-### Bước 6 — Restore đúng allow path
+### Step 6 — Restore the Exact Missing Allow Path
 
-Chỉ bổ sung/sửa **namespaceSelector, podSelector, protocol, port hoặc egress gateway** được xác minh là thiếu. Trong emergency, dùng break-glass allow **được giám sát, có thời hạn và người phê duyệt**, rồi thu hồi; tránh `allow-all-ingress/egress` không audit. Nếu rollback policy, khôi phục version đã biết đúng và kiểm cả **negative tests** để không làm mất bảo vệ.
+Add/fix only the verified missing **`namespaceSelector`, `podSelector`, protocol, port, or egress gateway**. In emergencies, apply a **monitored, time-bounded, approved break-glass allow** and revoke it afterward; avoid unaudited `allow-all-ingress/egress`. If rolling back, restore a known-good version and re-run **negative tests** so protection is not quietly dropped.
 
-### Bước 7 — Reconcile JobRepository, business DB và broker
+### Step 7 — Reconcile JobRepository, Business DB, and Broker
 
-Kiểm `StepExecution` status/`ExecutionContext`, broker ready/unacked/replies và committed business operations. Một worker có thể **đã commit xong nhưng không trả được reply** do broker egress bị chặn. Không coi timeout là lệnh gửi lại payment vô điều kiện. Nếu worker/manager crash để lại execution `STARTED` mồ côi, dùng runbook xác minh owner cũ đã dừng/fencing rồi mới phục hồi metadata hợp lệ; **không tự UPDATE bảng `BATCH_*` để ép hoàn thành**.
+Check `StepExecution` status/`ExecutionContext`, broker ready/unacked/replies, and committed business operations. A worker may have **finished committing yet failed to return its reply** because broker egress was blocked. Never treat a timeout as an unconditional instruction to resend payments. If a worker/manager crash left an orphaned `STARTED` execution, follow runbooks to verify the old owner stopped / is fenced before recovering metadata safely; **never manually `UPDATE` `BATCH_*` tables to force completion**.
 
-### Bước 8 — Xác minh khôi phục và đóng incident
+### Step 8 — Verify Recovery and Close the Incident
 
-- Manager/worker reconnect broker và DB thành công, không phải chỉ socket đang mở từ trước.
-- Chunk/reply processing và `JobRepository` tiến triển.
-- Broker backlog drain hoặc còn lại theo kế hoạch rõ ràng.
+- Manager/workers establish fresh broker and DB connections cleanly, not just surviving old sockets.
+- Chunk/reply processing and `JobRepository` advance.
+- Broker backlog drains or clears per plan.
 - Missing business keys = 0; duplicate committed external effects = 0.
-- Alert/metrics scrape và certificate/credential health trở lại bình thường.
-- Các đường unauthorized vẫn bị chặn; security posture không bị nới vô thời hạn.
+- Alerts, metrics scrapes, and certificate/credential health return to normal.
+- Unauthorized paths remain blocked; security posture is not left permanently relaxed.
 
-## 41. Những sai lầm phổ biến khi viết NetworkPolicy
+## 41. Common Mistakes When Writing NetworkPolicies
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| “Tạo NetworkPolicy thì CNI tự áp dụng” | Không có enforcement | Xác minh plugin và negative test |
-| “Có default-deny là mọi traffic đã bị chặn tuyệt đối” | Node/host/CNI exceptions và allow rules khác | Hiểu phạm vi, test thực tế |
-| “Một policy deny thắng policy allow” | Các allows là union, allow-all còn hiệu lực | Audit mọi selected policies |
-| “Chỉ cần ingress ở broker, không cần egress client” | Client bị cô lập egress vẫn không connect | Mở cả hai hướng khi cần |
-| “Worker nhận reply từ broker nên phải mở ingress all” | Mở lateral movement vô ích | Dùng client AMQP outbound; chỉ callback thật mới mở ingress |
-| “`namespaceSelector` và `podSelector` luôn là AND” | Hai peer entries khác nhau tạo OR | Đặt chung trong một peer object |
-| “`podSelector: {}` chọn toàn cluster” | Chỉ chọn namespace hiện tại | Hiểu namespace scope |
-| “Allow toàn namespace batch-system là đủ chi tiết” | Bất kỳ Pod trong namespace có thể truy cập | Thêm podSelector và RBAC/admission |
-| “Service label giống Pod label” | Policy không chọn đúng endpoints | Kiểm Pod template/EndpointSlice |
-| “Dùng Pod IP cố định cho broker/DB” | IP thay sau rollout | Dùng selectors và Service DNS |
-| “Mọi cluster dùng CoreDNS nhãn `k8s-app=kube-dns`” | DNS rule chọn sai | Kiểm hạ tầng DNS thực |
-| “DNS chỉ dùng UDP/53” | Một số queries cần TCP fallback | Cho cả UDP/TCP theo resolver thực |
-| “Deny egress không ảnh hưởng broker/DB HA” | Replication/backup/discovery lỗi | Lập inventory peer/HA flows |
-| “Port 5671 luôn sẵn sàng dù chưa bật RabbitMQ TLS” | Broker không lắng nghe TLS | Cấu hình TLS và test handshake |
-| “Mở TCP/5671 nghĩa broker đã phân quyền queue” | User có thể có vhost perms quá rộng | Broker authorization/credentials riêng |
-| “Mở TCP/5432 nghĩa DB role đã an toàn” | DB principal quá mạnh | Least-privilege DB roles |
-| “Mở metrics port chỉ cho phép `/actuator/prometheus`” | NetworkPolicy không filter HTTP path | Restrict Actuator + auth |
-| “TCP connect thành công nghĩa TLS + auth đúng” | Handshake/auth có thể fail | Kiểm cả TCP/TLS/app permissions |
-| “HTTP 403 là NetworkPolicy deny” | TCP đã tới application | Negative test phải chặn network flow |
-| “Policy chuẩn hỗ trợ FQDN egress” | `fqdn` không hợp lệ trong v1 | CNI extension/egress gateway |
-| “`ipBlock` luôn thấy Pod/Service IP trước NAT” | CNI/cloud có thể xử lý NAT khác | Xác minh datapath thực |
-| “Chặn worker→JobRepository chỉ gây timeout vô hại” | Checkpoint/restart drift | Test metadata + business consistency |
-| “Chặn reply tức worker chưa commit” | Có thể commit-before-reply | Reconcile/idempotency |
-| “Metrics mất nghĩa tất cả workers chết” | Scrape network có thể bị chặn | Alert `up` và kiểm CNI |
-| “NetworkPolicy chặn retry storm” | L4 không giới hạn attempts/s | Bounded retry/rate limit/backpressure |
-| “Cùng Pod có nhiều threads cần nhiều NetworkPolicies” | NetworkPolicy chọn Pod, không từng thread | Tập trung egress của process |
-| “Chỉ positive test là đủ” | Có thể còn allow-all mở rộng | Positive + negative tests |
-| “Dry-run thành công nghĩa policy enforce đúng” | API chỉ nhận YAML | Chạy tests trên CNI thật |
-| “Áp default-deny production trước, sửa dần” | Job đang chạy có thể outage | Staging/canary, allow trước deny |
-| “Dùng allow-all tạm mà không deadline” | Security posture bị mất lâu dài | Break-glass TTL/audit/rollback |
-| “Secret trong JobParameters tiện restart” | Secrets có thể lộ trong JobRepository/log | Secret manager/workload identity |
-| “Pod labels không cần khóa vì chỉ là metadata” | Attacker spoof role và match policy | RBAC/admission/namespace isolation |
+| "Creating a NetworkPolicy means the CNI enforces it automatically." | Zero enforcement | Verify plugin and run negative tests |
+| "Having default-deny blocks 100% of all traffic." | Node/host/CNI exceptions and other allow rules apply | Understand scope, test empirically |
+| "A deny policy overrides an allow policy." | Allows union additively; allow-all stays active | Audit all selected policies |
+| "Only broker ingress is needed, not client egress." | Egress-isolated clients still fail to connect | Open both sides when isolated |
+| "Workers receive broker replies so open all worker ingress." | Opens lateral movement needlessly | Use outbound AMQP client sockets; open ingress only for true callbacks |
+| "`namespaceSelector` and `podSelector` always AND together." | Two separate peer entries create OR | Put both inside one peer object |
+| "`podSelector: {}` selects the whole cluster." | Selects only the policy's namespace | Understand namespace scoping |
+| "Allowing the whole `batch-system` namespace is granular enough." | Any Pod in that namespace gains access | Add `podSelector` and RBAC/admission |
+| "Service labels match Pod labels." | Policy misses actual endpoints | Check Pod templates and EndpointSlices |
+| "Hardcode broker/DB Pod IPs." | IPs change across rollouts | Use selectors and Service DNS |
+| "Every cluster labels CoreDNS `k8s-app=kube-dns`." | DNS rule selects wrong target | Verify real DNS infrastructure |
+| "DNS uses only UDP/53." | Large queries need TCP fallback | Allow both UDP and TCP per resolver |
+| "Denying egress won't hurt broker/DB HA." | Replication, backups, and discovery break | Inventory peer and HA flows |
+| "Port 5671 is ready even before enabling RabbitMQ TLS." | Broker isn't listening on TLS | Configure TLS and test handshakes |
+| "Opening TCP/5671 means broker queue permissions are secure." | Users may hold overly broad vhost rights | Separate broker authorization/credentials |
+| "Opening TCP/5432 means the DB role is safe." | DB principal may be overly privileged | Enforce least-privilege DB roles |
+| "Opening the metrics port exposes only `/actuator/prometheus`." | NetworkPolicy does not filter HTTP paths | Restrict Actuator and require auth |
+| "TCP connect success means TLS + auth work." | Handshakes or auth can still fail | Test TCP, TLS, and app permissions |
+| "HTTP 403 proves NetworkPolicy denied it." | TCP reached the application | Negative tests must confirm network drops |
+| "Standard NetworkPolicy supports FQDN egress." | `fqdn` is invalid in v1 | Use CNI extensions or egress gateways |
+| "`ipBlock` always sees Pod/Service IPs pre-NAT." | CNIs/clouds handle NAT order differently | Test the real datapath |
+| "Blocking worker→JobRepository just causes harmless timeouts." | Checkpoint and restart drift | Test metadata + business consistency |
+| "Blocked reply means the worker never committed." | Commit-before-reply can occur | Reconcile and enforce idempotency |
+| "Missing metrics mean all workers died." | Scrape network path may be blocked | Check `up` alerts and CNI |
+| "NetworkPolicy stops retry storms." | L4 does not rate-limit attempts/s | Use bounded retries, rate limits, backpressure |
+| "A Pod with many threads needs many NetworkPolicies." | NetworkPolicy selects Pods, not threads | Model process-level egress |
+| "Positive tests alone are enough." | Broad allow-all policies stay hidden | Run positive + negative tests |
+| "Dry-run pass proves policies enforce properly." | API only validates YAML | Run real tests on the CNI |
+| "Roll out default-deny in prod first and patch later." | Running jobs suffer outages | Use staging/canary, allow before deny |
+| "Use a temporary allow-all without a deadline." | Security posture degrades permanently | Enforce break-glass TTL, audit, rollback |
+| "Secrets in JobParameters are handy for restarts." | Secrets leak into JobRepository/logs | Use secret managers/workload identity |
+| "Pod labels need no protection since they're just metadata." | Attackers spoof roles to match policies | Enforce RBAC/admission/namespace isolation |
 
-## 42. Câu hỏi tự kiểm tra
+## 42. Self-Check Questions
 
-**Câu 1.** Nếu cluster không có CNI hỗ trợ NetworkPolicy, tạo tài nguyên `kind: NetworkPolicy` có chặn Pod traffic không?
+**Question 1.** If a cluster lacks a CNI supporting NetworkPolicy, does creating a `kind: NetworkPolicy` resource block Pod traffic?
 
-**Đáp án:** Không theo Kubernetes NetworkPolicy API thuần túy; API resource có thể tồn tại nhưng cần network plugin thực thi. Test thực tế bắt buộc.
+**Answer:** Not under pure Kubernetes NetworkPolicy API semantics; the API resource can exist yet requires an enforcing network plugin. Real testing is mandatory.
 
-**Câu 2.** Worker đã được allow egress TCP/5432 tới database, nhưng database namespace có default-deny ingress. Kết nối có chắc thành công?
+**Question 2.** Workers have egress allowed on TCP/5432 to the database, yet the database namespace has default-deny ingress. Will connections definitely succeed?
 
-**Đáp án:** Không. Khi cả hai phía bị cô lập ở hướng liên quan, source egress **và** destination ingress phải cho phép.
+**Answer:** No. When both sides isolate their respective directions, source egress **and** destination ingress must both allow the flow.
 
-**Câu 3.** Một `batch-default-deny` có chặn traffic được cho phép bởi một `allow-all-egress` khác chọn cùng Pod không?
+**Question 3.** Does `batch-default-deny` block traffic permitted by another `allow-all-egress` selecting the same Pod?
 
-**Đáp án:** Không. NetworkPolicies additive theo union của allows; cần xóa/sửa allow-all để thực sự giới hạn.
+**Answer:** No. NetworkPolicies combine additively as a union of allows; you must remove or narrow the allow-all to restrict traffic.
 
-**Câu 4.** `podSelector: {}` trong policy namespace `data` chọn Pod nào?
+**Question 4.** Which Pods does `podSelector: {}` in namespace `data` select?
 
-**Đáp án:** Mọi Pod trong chính namespace `data`, không phải mọi Pod trong cluster.
+**Answer:** Every Pod inside namespace `data` itself, not every Pod across the cluster.
 
-**Câu 5.** Trong cùng peer entry, `namespaceSelector=messaging` và `podSelector=app=batch-rabbitmq` là AND hay OR?
+**Question 5.** Inside one peer entry, are `namespaceSelector=messaging` and `podSelector=app=batch-rabbitmq` AND or OR?
 
-**Đáp án:** AND. Chỉ các Pod đúng label trong namespace đã chọn được match. Hai peer entries riêng lại là OR.
+**Answer:** AND. Only Pods with that label inside the selected namespace match. Two separate peer entries are OR.
 
-**Câu 6.** Vì sao cả manager và worker đều phải có outbound TCP tới RabbitMQ, nhưng không cần mở worker ingress all?
+**Question 6.** Why must both manager and workers have outbound TCP to RabbitMQ without opening all inbound ingress on workers?
 
-**Đáp án:** Khi dùng AMQP client connections, mỗi bên tự mở socket tới broker; broker delivers messages qua connections đó. Reply message không phải một TCP callback trực tiếp broker→worker.
+**Answer:** With AMQP client connections, each side opens a socket to the broker; the broker delivers messages over those existing connections. Reply messages are not direct broker→worker TCP callbacks.
 
-**Câu 7.** Remote partitioning worker bị chặn DB JobRepository TCP/5432, nhưng business writer đã commit một số records. Rủi ro chính?
+**Question 7.** A remote partitioning worker is blocked from JobRepository TCP/5432 after its business writer committed some records. What is the main risk?
 
-**Đáp án:** Child `StepExecution`/checkpoint có thể không cập nhật, job treo hoặc restart replay; cần đối soát metadata với business output và idempotency.
+**Answer:** Child `StepExecution`/checkpoints fail to update, stalling the job or causing replays on restart; reconcile metadata with business outputs and ensure idempotency.
 
-**Câu 8.** Tại sao remote chunking worker không mặc định phải được mở JobRepository?
+**Question 8.** Why doesn't a remote chunking worker automatically need JobRepository access?
 
-**Đáp án:** Worker có thể chỉ xử lý `ChunkRequest` và gửi `ChunkResponse` qua middleware; quyền DB phải theo implementation thực tế, không copy nguyên remote partitioning matrix.
+**Answer:** Workers may only process `ChunkRequest` and emit `ChunkResponse` over middleware; DB access must reflect the actual implementation rather than blindly copying the remote partitioning matrix.
 
-**Câu 9.** NetworkPolicy mở TCP/5671 chứng minh RabbitMQ TLS/hostname/permission đã đúng chưa?
+**Question 9.** Does opening TCP/5671 in NetworkPolicy prove RabbitMQ TLS, hostnames, and permissions are properly configured?
 
-**Đáp án:** Chưa. Nó chỉ cho phép kết nối ở L4. Vẫn cần TLS handshake/CA/SAN, client auth và RabbitMQ vhost/queue permissions.
+**Answer:** No. It only permits L4 connectivity. You still need TLS handshakes/CA/SAN, client authentication, and RabbitMQ vhost/queue permissions.
 
-**Câu 10.** Sau default-deny egress, broker hostname không resolve. Nên sửa broker port trước hay DNS?
+**Question 10.** After applying default-deny egress, the broker hostname fails to resolve. Should you debug the broker port first or DNS?
 
-**Đáp án:** Kiểm DNS Pod/resolver và egress UDP/TCP 53 trước; khi tên resolve mới kiểm TCP/TLS broker.
+**Answer:** Check Pod DNS/resolver and UDP/TCP 53 egress first; only once the name resolves should you test broker TCP/TLS.
 
-**Câu 11.** Có thể chặn egress HTTP theo `partner-api.example.com` bằng trường `fqdn` của `networking.k8s.io/v1` không?
+**Question 11.** Can you block HTTP egress to `partner-api.example.com` using an `fqdn` field in `networking.k8s.io/v1`?
 
-**Đáp án:** Không. Vanilla NetworkPolicy không có FQDN peer field; dùng giải pháp CNI mở rộng, CIDR ổn định hoặc egress gateway với controls tương ứng.
+**Answer:** No. Vanilla NetworkPolicy lacks an FQDN peer field; use CNI extensions, stable CIDRs, or an egress gateway with proper controls.
 
-**Câu 12.** Vì sao Pod IP-based `ipBlock` có thể hoạt động khác khi truy cập Service qua DNAT?
+**Question 12.** Why can Pod IP-based `ipBlock` rules behave differently when reaching a Service via DNAT?
 
-**Đáp án:** Thứ tự network policy evaluation so với NAT có thể khác giữa CNI/cloud/Service implementations; cần test datapath thực và quan sát packet/flow.
+**Answer:** The ordering of NetworkPolicy evaluation relative to NAT varies across CNIs, clouds, and Services; test the actual datapath and observe packet/flow verdicts.
 
-**Câu 13.** Prometheus scrape vào TCP/8081 đã được mở, endpoint `/actuator/heapdump` có tự bị NetworkPolicy chặn trong cùng port không?
+**Question 13.** Once Prometheus scrapes are open on TCP/8081, does NetworkPolicy automatically block `/actuator/heapdump` on that same port?
 
-**Đáp án:** Không. NetworkPolicy L4 không phân biệt HTTP path; Actuator exposure, auth và service configuration phải giới hạn riêng.
+**Answer:** No. L4 NetworkPolicy does not distinguish HTTP paths; restrict Actuator exposure, authentication, and service configs separately.
 
-**Câu 14.** Một negative test tới RabbitMQ trả AMQP authentication error. Có chứng minh NetworkPolicy đã chặn không?
+**Question 14.** A negative test to RabbitMQ returns an AMQP authentication error. Does that prove NetworkPolicy blocked the connection?
 
-**Đáp án:** Không. Kết nối đã tới broker; đó là ứng dụng từ chối. Network deny test cần xác minh kết nối mạng bị drop/reject tại datapath.
+**Answer:** No. The connection reached the broker; that is an application-layer rejection. Network deny tests must verify packets are dropped/rejected on the datapath.
 
-**Câu 15.** Worker dùng 16 chunk threads, có cần 16 allow rules vào PostgreSQL không?
+**Question 15.** A worker uses 16 chunk threads; does it need 16 separate allow rules to PostgreSQL?
 
-**Đáp án:** Không. NetworkPolicy chọn Pod và đích/port, không chọn thread. Giới hạn concurrency do executor/JDBC pool/rate limits đảm nhiệm.
+**Answer:** No. NetworkPolicy selects Pods and target endpoints/ports, not threads. Concurrency limits are enforced by executors, JDBC pools, and rate limits.
 
-**Câu 16.** Worker timeout gửi reply sau khi đã commit business DB. Manager có nên dispatch lại ngay chỉ vì lag cao?
+**Question 16.** A worker times out sending its reply after committing to the business DB. Should the manager immediately re-dispatch just because lag is high?
 
-**Đáp án:** Không. Phải xác minh worker/metadata/broker và committed output; nếu replay cần stable business idempotency/fencing để không double write.
+**Answer:** No. Check worker, metadata, broker, and committed output state first; any replay requires stable business idempotency/fencing to prevent double writes.
 
-**Câu 17.** Vì sao không áp ingress default-deny toàn `messaging` nếu chưa kiểm RabbitMQ cluster ports?
+**Question 17.** Why should you avoid applying namespace-wide ingress default-deny to `messaging` before checking RabbitMQ cluster ports?
 
-**Đáp án:** Cluster peer discovery/Erlang distribution/operator/metrics có thể cần inbound khác TCP/5671; chặn thiếu làm mất quorum hoặc làm cluster không recover.
+**Answer:** Cluster peer discovery, Erlang distribution, operators, and metrics may need inbound ports beyond TCP/5671; missing them breaks quorum or cluster recovery.
 
-**Câu 18.** Điều gì chứng minh một thay đổi network policy thành công cho batch phân tán?
+**Question 18.** What proves a NetworkPolicy change succeeded for distributed batch?
 
-**Đáp án:** CNI enforce đúng allow và deny paths; TLS/auth hoạt động; JobRepository/checkpoint/worker replies/metrics/HA healthy; retry/restart đúng và business output đủ, không có committed side effects trùng.
+**Answer:** The CNI enforces both allow and deny paths; TLS/auth work; JobRepository, checkpoints, worker replies, metrics, and HA are healthy; retry/restart works and business outputs are complete with zero duplicate committed side effects.
 
-## 43. Checklist trước khi áp NetworkPolicy cho Spring Batch
+## 43. Checklist Before Applying NetworkPolicies to Spring Batch
 
-- [ ] Đã xác minh CNI/network plugin hỗ trợ **NetworkPolicy ingress và egress**.
-- [ ] Có connection inventory manager, worker, broker, JobRepository, DB, DNS, metrics, HA/backup và API ngoài.
-- [ ] Phân biệt topology: local threads/flows, remote chunking hay remote partitioning.
-- [ ] Các Pod/namespace labels thực khớp `podSelector`/`namespaceSelector`/Service EndpointSlice.
-- [ ] Default-deny được triển khai theo giai đoạn, không làm mất connectivity trước allow rules.
-- [ ] Chỉ cấp source egress và destination ingress cần thiết, hiểu policy additive.
-- [ ] Không có `allow-all-egress/ingress` khác làm vô hiệu hóa mục tiêu least privilege.
-- [ ] DNS UDP/TCP 53 đúng CoreDNS/NodeLocal DNS path; Service FQDN resolve.
-- [ ] RabbitMQ AMQPS TCP/5671 và PostgreSQL TCP/5432 theo port thực, không đoán từ docs.
-- [ ] Cổng clustering RabbitMQ/PostgreSQL replication và operator/backup đã được kiểm kê.
-- [ ] Ingress metrics chỉ từ đúng Prometheus agent/pod; Actuator exposure/auth riêng.
-- [ ] External API dùng controlled CIDR, private endpoint hoặc egress gateway; không mở `0.0.0.0/0:443` mù quáng.
-- [ ] TLS truststore/hostname validation, cert/credential rotation và broker/DB authorizations đã được test.
-- [ ] Worker/manager dùng ServiceAccount/RBAC/Pod labels được bảo vệ bởi admission controls.
-- [ ] Đã chạy server-side dry-run, inspect tất cả selected NetworkPolicies và verify CNI enforcement.
-- [ ] Đã chạy positive tests cho broker/DB/DNS/metrics/restart.
-- [ ] Đã chạy negative tests cho unauthorized Pods/management ports/non-allowed egress.
-- [ ] Đã thử reconnect sau Pod restart/cert rotation và lỗi policy khi chunk đang active.
-- [ ] Retry/backpressure có giới hạn khi network deny, không tạo storm hoặc mất work.
-- [ ] Có dashboard CNI verdict (nếu hỗ trợ), broker ready/unacked, JDBC pool, JobRepository progress, `up`.
-- [ ] Có runbook phân biệt DNS, TCP, TLS, authentication, authorization và business issues.
-- [ ] Có cơ chế rollback manifest bảo mật có audit/time-bound break-glass.
-- [ ] Đối soát business output, replay/idempotency và state `JobExecution` sau failure injection.
+- [ ] Verified the CNI/network plugin enforces **both ingress and egress NetworkPolicies**.
+- [ ] Built connection inventory covering manager, workers, broker, JobRepository, DBs, DNS, metrics, HA/backups, and external APIs.
+- [ ] Distinguished topology: local threads/flows, remote chunking, or remote partitioning.
+- [ ] Actual Pod/namespace labels match `podSelector`/`namespaceSelector`/Service EndpointSlices.
+- [ ] Default-deny rolled out in phases, never breaking connectivity before allow rules exist.
+- [ ] Granted only required source egress and destination ingress, accounting for additive policies.
+- [ ] Zero leftover `allow-all-egress/ingress` rules undermining least privilege.
+- [ ] DNS UDP/TCP 53 matches CoreDNS/NodeLocal DNS paths; Service FQDNs resolve.
+- [ ] RabbitMQ AMQPS TCP/5671 and PostgreSQL TCP/5432 match actual ports, not guesses from docs.
+- [ ] RabbitMQ clustering, PostgreSQL replication, and operator/backup ports inventoried.
+- [ ] Metrics ingress restricted to exact Prometheus agent/pods; Actuator exposure/auth secured separately.
+- [ ] External APIs use controlled CIDRs, private endpoints, or egress gateways—never blind `0.0.0.0/0:443`.
+- [ ] Tested TLS truststores/hostname validation, cert/credential rotation, and broker/DB authorizations.
+- [ ] Workers/manager use ServiceAccounts, RBAC, and Pod labels guarded by admission controls.
+- [ ] Executed server-side dry-run, inspected all selected NetworkPolicies, and verified CNI enforcement.
+- [ ] Passed positive tests for broker, DB, DNS, metrics, and restarts.
+- [ ] Passed negative tests for unauthorized Pods, management ports, and disallowed egress.
+- [ ] Tested reconnects after Pod restarts/cert rotation and policy faults mid-chunk.
+- [ ] Bounded retries/backpressure on network denies to prevent storms or lost work.
+- [ ] Dashboards monitor CNI verdicts (if supported), broker ready/unacked, JDBC pools, JobRepository progress, and `up`.
+- [ ] Runbooks clearly separate DNS, TCP, TLS, authentication, authorization, and business failures.
+- [ ] Secure manifest rollback and audited, time-bounded break-glass procedures ready.
+- [ ] Reconciled business outputs, replay/idempotency, and `JobExecution` state after failure injection.
 
-## 44. Tài liệu tham khảo
+## 44. References
 
-- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): isolation ingress/egress, additive allows, Pod/Namespace selectors, default deny và giới hạn implementation.
-- [Kubernetes — NetworkPolicy API v1](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/): schema `NetworkPolicy`, `NetworkPolicyPeer`, `NetworkPolicyPort`, `policyTypes`.
-- [Kubernetes — Namespace Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): ý nghĩa namespace và `kubernetes.io/metadata.name`.
-- [Kubernetes — NetworkPolicy Walkthrough](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/): cách cấu hình và thử kết nối giữa Pods.
-- [Kubernetes — Services](https://kubernetes.io/docs/concepts/services-networking/service/): `Service`, endpoints và traffic routing.
-- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): kiểm soát quyền tạo/sửa Pod, policies và service accounts.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, parallel flows, remote chunking và partitioning.
-- [Spring Batch 5.2 — Spring Batch Integration: Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): `ChunkRequest`/`ChunkResponse` và manager/worker.
-- [Spring Batch 5.2 — Spring Batch Integration: Remote Partitioning](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): `StepExecutionRequest`, shared repository và worker execution.
-- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator` và lifecycle recovery.
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): AMQP TLS/non-TLS port, Erlang clustering, metrics/management ports.
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS transport, trust/certificate verification và client configuration.
-- [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): metrics endpoint và TCP/15692 mặc định.
-- [RabbitMQ — Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACK/redelivery và ranh giới message delivery.
-- [PostgreSQL — SSL Support](https://www.postgresql.org/docs/current/ssl-tcp.html): kết nối TLS và server certificates.
-- [PostgreSQL — Client Verification](https://www.postgresql.org/docs/current/libpq-ssl.html): `verify-full` và trust/hostname semantics.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposure và bảo vệ management endpoints.
+- [Kubernetes — Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): ingress/egress isolation, additive allows, Pod/Namespace selectors, default deny, and implementation limits.
+- [Kubernetes — NetworkPolicy API v1](https://kubernetes.io/docs/reference/kubernetes-api/networking/network-policy-v1/): `NetworkPolicy`, `NetworkPolicyPeer`, `NetworkPolicyPort`, and `policyTypes` schemas.
+- [Kubernetes — Namespace Labels](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/): namespace semantics and `kubernetes.io/metadata.name`.
+- [Kubernetes — NetworkPolicy Walkthrough](https://kubernetes.io/docs/tasks/administer-cluster/declare-network-policy/): how to configure and test Pod-to-Pod connectivity.
+- [Kubernetes — Services](https://kubernetes.io/docs/concepts/services-networking/service/): `Service`, endpoints, and traffic routing.
+- [Kubernetes — RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/): controlling permissions to create/edit Pods, policies, and service accounts.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, parallel flows, remote chunking, and partitioning.
+- [Spring Batch 5.2 — Spring Batch Integration: Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): `ChunkRequest`/`ChunkResponse` and manager/workers.
+- [Spring Batch 5.2 — Spring Batch Integration: Remote Partitioning](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html): `StepExecutionRequest`, shared repository, and worker execution.
+- [Spring Batch 5.2 — Advanced Metadata Usage](https://docs.spring.io/spring-batch/reference/5.2/job/advanced-meta-data.html): `JobExplorer`, `JobOperator`, and lifecycle recovery.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): AMQP TLS/non-TLS ports, Erlang clustering, metrics/management ports.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS transport, trust/certificate verification, and client configuration.
+- [RabbitMQ — Prometheus and Grafana](https://www.rabbitmq.com/docs/prometheus): metrics endpoint and default TCP/15692.
+- [RabbitMQ — Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms): ACK/redelivery and message delivery boundaries.
+- [PostgreSQL — SSL Support](https://www.postgresql.org/docs/current/ssl-tcp.html): TLS connections and server certificates.
+- [PostgreSQL — Client Verification](https://www.postgresql.org/docs/current/libpq-ssl.html): `verify-full` and trust/hostname semantics.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing management endpoints.
 
-**Ghi nhớ:** Thiết kế **Network policy giữa các thành phần** của Spring Batch phải bắt đầu từ **luồng kết nối thực của mỗi topology**, không từ danh sách cổng được copy mù. Dùng **default-deny + allow đúng Pod/namespace/port**, kiểm **hai hướng egress/ingress**, cấp DNS và monitoring có chủ đích, bảo vệ broker/database bằng **TLS và quyền ứng dụng**, kiểm HA/sidecar/external API, rồi xác minh bằng **positive lẫn negative tests trên CNI thật**. Khi policy chặn một luồng lúc job đang chạy, phải điều tra và phục hồi **JobRepository, broker replies và business outcomes** trước khi retry/reassign, vì **network isolation tốt không được đánh đổi bằng mất dữ liệu hoặc duplicate side effects**.
+**Remember:** Designing **Network Policies between components** in Spring Batch must start from **each topology's actual connection flows**, not a blindly copied port list. Combine **default-deny + exact Pod/namespace/port allows**, verify **both egress and ingress directions**, intentionally allow DNS and monitoring, secure brokers/databases with **TLS and application permissions**, account for HA/sidecars/external APIs, and verify with **both positive and negative tests on the real CNI**. When a policy blocks a flow mid-job, investigate and reconcile **JobRepository, broker replies, and business outcomes** before retrying or reassigning—because **strong network isolation must never come at the cost of lost data or duplicate side effects**.

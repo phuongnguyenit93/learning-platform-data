@@ -1,77 +1,77 @@
-# DocumentReader, DocumentTransformer và DocumentWriter trong ETL
+# DocumentReader, DocumentTransformer, and DocumentWriter in ETL
 
-Trong Spring AI, quá trình đưa tài liệu vào hệ thống RAG có thể tổ chức theo mô hình ETL: đọc dữ liệu từ nguồn, biến đổi thành các Document phù hợp cho truy xuất, rồi ghi kết quả vào nơi lưu trữ. Ba abstraction chính là DocumentReader, DocumentTransformer và DocumentWriter. Chúng giúp tách việc lấy dữ liệu, chuẩn hóa/chia nhỏ dữ liệu và lưu trữ thành các bước có thể thay thế, kiểm thử và vận hành độc lập.
+In Spring AI, ingesting documents into a RAG system can be organized following the ETL model: reading data from a source, transforming it into Documents suitable for retrieval, and then writing the results to storage. The three primary abstractions are DocumentReader, DocumentTransformer, and DocumentWriter. They separate data extraction, normalization/chunking, and storage into steps that can be replaced, tested, and operated independently.
 
-Bài học này giải thích trách nhiệm và cách phối hợp ba thành phần trong một pipeline Spring AI. Trọng tâm là hiểu dữ liệu đi qua từng bước như thế nào, metadata được giữ ra sao, cách xử lý tài liệu từ nhiều định dạng và cách xây dựng quy trình nạp có thể chạy lại an toàn. Đây là nền tảng để chuẩn bị embedding và vector store cho ứng dụng SPRING_AI_RAG, đồng thời hỗ trợ truy vết nguồn, đánh giá chất lượng retrieval, bảo vệ dữ liệu và kiểm soát chi phí.
+This lesson explains the responsibilities of and coordination among the three components in a Spring AI pipeline. The focus is on understanding how data flows through each step, how metadata is preserved, how to handle documents from multiple formats, and how to build an ingestion process that can be re-run safely. This is the foundation for preparing embeddings and vector stores for SPRING_AI_RAG applications, while also supporting source provenance, retrieval quality evaluation, data protection, and cost control.
 
-## 1. ETL trong bài toán RAG
+## 1. ETL in RAG Problems
 
-ETL là viết tắt của Extract, Transform, Load:
+ETL stands for Extract, Transform, Load:
 
-- **Extract:** đọc dữ liệu từ file, hệ thống nội bộ, cơ sở dữ liệu, website hoặc nguồn khác.
-- **Transform:** trích xuất nội dung, làm sạch, chuẩn hóa, bổ sung metadata và chia tài liệu thành các đoạn phù hợp.
-- **Load:** ghi các Document đã chuẩn bị vào vector store hoặc đích lưu trữ khác.
+- **Extract:** read data from files, internal systems, databases, websites, or other sources.
+- **Transform:** extract content, clean, normalize, enrich metadata, and split documents into appropriate chunks.
+- **Load:** write prepared Documents to a vector store or another storage destination.
 
-Trong RAG, kết quả ETL thường là tập Document có nội dung văn bản, metadata và định danh ổn định. Vector store có thể dùng embedding model đã cấu hình để chuyển nội dung thành vector khi ghi dữ liệu. Khi người dùng đặt câu hỏi, hệ thống tìm các Document liên quan và đưa nội dung phù hợp vào context của LLM.
+In RAG, the ETL output is typically a set of Documents with text content, metadata, and stable identifiers. The vector store can use a configured embedding model to convert content into vectors when writing data. When a user asks a question, the system retrieves relevant Documents and passes appropriate content into the LLM context.
 
-ETL không chỉ là thao tác đọc file rồi gọi một lệnh lưu. Một tài liệu có thể chứa nhiều trang, bảng, tiêu đề, đoạn mã, hình ảnh hoặc thông tin nhạy cảm. Nếu bước trích xuất làm mất cấu trúc, bước chia đoạn có thể cắt rời điều kiện khỏi kết luận. Nếu metadata không được giữ, ứng dụng sẽ khó dẫn nguồn hoặc lọc theo quyền. Nếu bước ghi không quản lý phiên bản, chạy ingestion lần thứ hai có thể tạo dữ liệu trùng hoặc giữ lại nội dung đã hết hiệu lực.
+ETL is not merely reading a file and calling a save command. A document may contain multiple pages, tables, headings, code blocks, images, or sensitive information. If the extraction step loses structure, the chunking step may separate conditions from conclusions. If metadata is not preserved, the application will struggle to cite sources or filter by permissions. If the write step does not manage versions, running ingestion a second time may create duplicate data or retain expired content.
 
-### Luồng tổng quát
+### Overall Flow
 
 ~~~mermaid
 flowchart LR
-    A["Nguồn dữ liệu"] --> B["DocumentReader"]
+    A["Data source"] --> B["DocumentReader"]
     B --> C["Document"]
     C --> D["DocumentTransformer"]
     D --> E["Document / chunks"]
     E --> F["DocumentWriter"]
-    F --> G[("VectorStore hoặc đích lưu trữ")]
-    G --> H["Retrieval khi có câu hỏi"]
+    F --> G[("VectorStore or storage destination")]
+    G --> H["Retrieval on query"]
 ~~~
 
-Ba abstraction tương ứng với ba hợp đồng đơn giản:
+The three abstractions correspond to three simple contracts:
 
-| Thành phần | Hợp đồng Java | Trách nhiệm |
+| Component | Java Contract | Responsibility |
 |---|---|---|
-| DocumentReader | Supplier<List<Document>> | Cung cấp danh sách Document từ một nguồn |
-| DocumentTransformer | Function<List<Document>, List<Document>> | Nhận một batch Document và trả về batch đã biến đổi |
-| DocumentWriter | Consumer<List<Document>> | Nhận batch Document và ghi đến đích |
+| DocumentReader | Supplier<List<Document>> | Supplies a list of Documents from a source |
+| DocumentTransformer | Function<List<Document>, List<Document>> | Accepts a batch of Documents and returns the transformed batch |
+| DocumentWriter | Consumer<List<Document>> | Accepts a batch of Documents and writes them to a destination |
 
-Spring AI cung cấp các phương thức mang ý nghĩa miền nghiệp vụ bên cạnh các phương thức hàm Java:
+Spring AI provides domain-meaningful methods alongside the Java functional methods:
 
-| Hợp đồng hàm | Phương thức dễ đọc theo ETL |
+| Functional Contract | ETL-Readable Method |
 |---|---|
 | DocumentReader.get() | DocumentReader.read() |
 | DocumentTransformer.apply(...) | DocumentTransformer.transform(...) |
 | DocumentWriter.accept(...) | DocumentWriter.write(...) |
 
-Những phương thức theo tên ETL là cách gọi thuận tiện trên các abstraction tương ứng. Vì vậy, có thể kết hợp pipeline theo kiểu hàm hoặc dùng tên read, transform và write để mã nguồn dễ hiểu hơn.
+These ETL-named methods are convenient invocations on their respective abstractions. Therefore, you can compose a pipeline in functional style or use read, transform, and write to make the source code easier to understand.
 
-## 2. DocumentReader: đọc và trích xuất dữ liệu nguồn
+## 2. DocumentReader: Reading and Extracting Source Data
 
-DocumentReader chịu trách nhiệm lấy dữ liệu từ nguồn và tạo ra một hoặc nhiều Document. Reader nên tập trung vào việc hiểu định dạng và trích xuất nội dung. Việc chia chunk, tạo embedding hay ghi vector thường thuộc các bước sau.
+DocumentReader is responsible for retrieving data from a source and producing one or more Documents. A Reader should focus on understanding the format and extracting content. Chunking, generating embeddings, or writing vectors typically belong to later steps.
 
-Một Document trong Spring AI biểu diễn nội dung cùng metadata. Metadata có thể chứa tên file, đường dẫn nguồn, trang, tiêu đề, ngày phát hành, loại tài liệu, mã bản ghi hoặc các thuộc tính cần thiết cho lọc và truy vết.
+A Document in Spring AI represents content along with metadata. Metadata can contain the file name, source path, page, title, publication date, document type, record ID, or attributes needed for filtering and provenance.
 
-### Các reader thường gặp
+### Common Readers
 
-Spring AI có nhiều reader cho các định dạng khác nhau. Việc chọn reader phụ thuộc cấu trúc nguồn và mục tiêu trích xuất.
+Spring AI provides multiple readers for different formats. Choosing a reader depends on the source structure and extraction goals.
 
-| Reader | Nguồn phù hợp | Đặc điểm sử dụng |
+| Reader | Suitable Source | Usage Characteristics |
 |---|---|---|
-| TextReader | TXT và văn bản thuần | Đọc nội dung file thành Document; có thể bổ sung custom metadata |
-| JsonReader | JSON object hoặc array | Chọn các key cần trích xuất thành nội dung và tạo metadata |
-| MarkdownDocumentReader | Markdown | Có thể tách theo heading, paragraph, code block, blockquote hoặc horizontal rule theo cấu hình |
-| JsoupDocumentReader | HTML | Dùng CSS selector để chọn vùng nội dung; có thể lấy title, meta tag và URL liên kết |
-| PagePdfDocumentReader | PDF | Trích xuất theo trang hoặc nhóm trang |
-| ParagraphPdfDocumentReader | PDF có cấu trúc mục lục phù hợp | Có thể chia theo các mục/đoạn dựa trên PDF catalog |
-| TikaDocumentReader | Nhiều định dạng như DOC, DOCX, PPT, PPTX, PDF, HTML | Dùng Apache Tika để trích xuất nội dung từ nhiều loại file |
+| TextReader | TXT and plain text | Reads file content into a Document; can attach custom metadata |
+| JsonReader | JSON objects or arrays | Selects keys to extract into content and create metadata |
+| MarkdownDocumentReader | Markdown | Can split by heading, paragraph, code block, blockquote, or horizontal rule depending on configuration |
+| JsoupDocumentReader | HTML | Uses CSS selectors to select content regions; can capture title, meta tags, and link URLs |
+| PagePdfDocumentReader | PDF | Extracts by page or page groups |
+| ParagraphPdfDocumentReader | PDF with suitable table of contents structure | Can split by sections/paragraphs based on the PDF catalog |
+| TikaDocumentReader | Multiple formats such as DOC, DOCX, PPT, PPTX, PDF, HTML | Uses Apache Tika to extract content from many file types |
 
-Một số reader nằm trong module dependency riêng, chẳng hạn reader cho PDF, Markdown, HTML hoặc Tika. Cần thêm đúng dependency theo tài liệu Spring AI của phiên bản dự án đang sử dụng.
+Some readers reside in separate dependency modules, such as readers for PDF, Markdown, HTML, or Tika. You need to add the appropriate dependency according to the Spring AI documentation for the version used in your project.
 
-### Ví dụ đọc file văn bản
+### Example: Reading a Text File
 
-Giả sử tài liệu được đặt trong classpath tại resources/rag-lab/policies/refund-policy.txt:
+Suppose a document is placed in the classpath at resources/rag-lab/policies/refund-policy.txt:
 
 ~~~java
 Resource resource = new ClassPathResource(
@@ -86,11 +86,11 @@ reader.getCustomMetadata().put("category", "refund");
 List<Document> documents = reader.read();
 ~~~
 
-TextReader đọc nội dung file thành một Document. Reader tự bổ sung một số metadata như nguồn và charset; custom metadata cho phép ứng dụng thêm định danh và thông tin nghiệp vụ. Với file văn bản lớn, cần lưu ý toàn bộ nội dung được đọc vào bộ nhớ trước khi xử lý tiếp.
+TextReader reads the file content into a single Document. The Reader automatically adds some metadata such as source and charset; custom metadata allows the application to add identifiers and business information. For large text files, note that the entire content is read into memory before further processing.
 
-### Ví dụ đọc JSON
+### Example: Reading JSON
 
-Với dữ liệu JSON, ta có thể chọn trường mô tả làm nội dung Document:
+With JSON data, we can select descriptive fields as Document content:
 
 ~~~java
 JsonReader reader = new JsonReader(
@@ -102,11 +102,11 @@ JsonReader reader = new JsonReader(
 List<Document> documents = reader.read();
 ~~~
 
-Nếu JSON có nhiều trường, chỉ chọn những trường thực sự hữu ích cho truy xuất. Mã sản phẩm, loại sản phẩm, trạng thái và phiên bản thường nên được lưu thành metadata để có thể lọc chính xác; không nhất thiết ghép tất cả thành một đoạn văn dài.
+If JSON has many fields, select only the fields that are truly useful for retrieval. Product ID, product category, status, and version should generally be stored as metadata for accurate filtering; there is no need to concatenate everything into one long paragraph.
 
-### Ví dụ đọc HTML
+### Example: Reading HTML
 
-Khi đọc trang HTML, cần xác định vùng nội dung có giá trị. Nếu lấy toàn bộ body một cách máy móc, Document có thể chứa menu, footer, quảng cáo hoặc nội dung điều hướng lặp lại.
+When reading an HTML page, you need to identify the valuable content region. If you naively take the entire body, the Document may contain menus, footers, ads, or repetitive navigation content.
 
 ~~~java
 JsoupDocumentReaderConfig config =
@@ -123,37 +123,37 @@ JsoupDocumentReader reader =
 List<Document> documents = reader.read();
 ~~~
 
-Selector ở ví dụ chỉ lấy các đoạn paragraph nằm trong article. Với website thực tế, cần kiểm tra HTML mẫu và cấu trúc trang trước khi chọn selector.
+The selector in the example only captures paragraph elements inside article. For real websites, inspect sample HTML and the page structure before choosing a selector.
 
-### Chọn reader theo cấu trúc, không chỉ theo phần mở rộng
+### Choose a Reader by Structure, Not Just by Extension
 
-Hai file cùng phần mở rộng có thể có chất lượng trích xuất rất khác nhau. PDF có thể là văn bản có thể chọn, PDF scan cần OCR, hoặc PDF chứa bảng nhiều cột. Tài liệu DOCX có thể có bảng và header/footer; HTML có thể chứa phần nội dung chính trong một vùng cụ thể. Hãy mở một mẫu đầu vào và kiểm tra Document đầu ra trước khi chạy hàng loạt.
+Two files with the same extension can have very different extraction quality. A PDF might be selectable text, a scanned PDF requiring OCR, or a PDF containing multi-column tables. A DOCX document might have tables and headers/footers; HTML might contain the main content inside a specific region. Open a sample input and inspect the output Document before running in bulk.
 
-Đối với nguồn dữ liệu lớn, cần kiểm soát kích thước đầu vào, kích thước nội dung trích xuất, timeout và bộ nhớ. Một số reader có giới hạn số ký tự hoặc giới hạn tài nguyên để tránh tài liệu quá lớn làm cạn bộ nhớ. Chỉ tăng giới hạn sau khi hiểu tác động đến heap và thời gian xử lý.
+For large data sources, control input size, extracted content size, timeouts, and memory. Some readers have character limits or resource limits to prevent oversized documents from exhausting memory. Increase limits only after understanding the impact on heap and processing time.
 
-**Lưu ý an toàn:** không tạo reader từ URL do người dùng tùy ý gửi lên mà không kiểm tra. Một URL có thể trỏ đến địa chỉ nội bộ hoặc dịch vụ nhạy cảm. Nên dùng danh sách nguồn được cho phép, xác thực scheme/host, giới hạn redirect và kích thước tải xuống, đồng thời áp dụng timeout. Với upload, kiểm tra loại file thực tế, kích thước và quyền truy cập trước khi trích xuất.
+**Security note:** do not create a reader from arbitrary user-submitted URLs without validation. A URL could point to internal addresses or sensitive services. Use an allowlist of sources, validate scheme/host, limit redirects and download size, and apply timeouts. For uploads, check the actual file type, size, and access permissions before extraction.
 
-## 3. DocumentTransformer: biến đổi Document theo mục tiêu truy xuất
+## 3. DocumentTransformer: Transforming Documents for Retrieval Goals
 
-DocumentTransformer nhận một danh sách Document và trả về danh sách đã được biến đổi. Transformer có thể làm sạch nội dung, chuẩn hóa định dạng, chia nhỏ tài liệu, thêm metadata hoặc làm giàu ngữ cảnh.
+DocumentTransformer takes a list of Documents and returns a transformed list. A Transformer can clean content, normalize formatting, split documents, add metadata, or enrich context.
 
-Các transformer thường được nối tiếp nhau. Thứ tự rất quan trọng: nên loại bỏ phần thừa và giữ cấu trúc có ý nghĩa trước khi chia đoạn; sau đó mới áp dụng các bước làm giàu metadata cần thiết.
+Transformers are often chained sequentially. Order matters: remove noise and preserve meaningful structure before splitting into chunks; afterward, apply the necessary metadata enrichment steps.
 
-### Các nhóm biến đổi
+### Transformation Categories
 
-| Nhóm | Ví dụ | Mục đích |
+| Category | Example | Purpose |
 |---|---|---|
-| Chuẩn hóa nội dung | Chuẩn hóa khoảng trắng, ký tự lỗi, header/footer lặp | Giảm nhiễu và tạo nội dung nhất quán |
-| Chia đoạn | TokenTextSplitter | Tạo chunk phù hợp giới hạn token và retrieval |
-| Chuẩn hóa định dạng | ContentFormatTransformer | Đưa nội dung về định dạng thống nhất |
-| Làm giàu metadata bằng từ khóa | KeywordMetadataEnricher | Thêm từ khóa hỗ trợ tìm kiếm và phân loại |
-| Làm giàu metadata bằng tóm tắt | SummaryMetadataEnricher | Thêm tóm tắt của đoạn hoặc các phần liền kề |
+| Content normalization | Normalize whitespace, malformed characters, repeated headers/footers | Reduce noise and produce consistent content |
+| Splitting | TokenTextSplitter | Create chunks suitable for token limits and retrieval |
+| Format normalization | ContentFormatTransformer | Bring content to a uniform format |
+| Keyword metadata enrichment | KeywordMetadataEnricher | Add keywords to assist search and classification |
+| Summary metadata enrichment | SummaryMetadataEnricher | Add summaries of the chunk or adjacent sections |
 
-Không phải mọi bước đều cần LLM. Chuẩn hóa văn bản và chia chunk có thể thực hiện bằng quy tắc xác định. KeywordMetadataEnricher và SummaryMetadataEnricher dùng ChatModel để tạo metadata, do đó có thể tăng chi phí, độ trễ và rủi ro tạo metadata không chính xác. Chỉ nên dùng khi có nhu cầu được đánh giá rõ ràng.
+Not every step requires an LLM. Text normalization and chunk splitting can be done with deterministic rules. KeywordMetadataEnricher and SummaryMetadataEnricher use a ChatModel to generate metadata, which can increase cost, latency, and the risk of inaccurate metadata. Use them only when there is a clearly evaluated need.
 
-### Chia đoạn bằng TokenTextSplitter
+### Splitting with TokenTextSplitter
 
-Tài liệu dài thường cần được chia thành nhiều chunk để embedding và truy xuất. TokenTextSplitter là một DocumentTransformer dựa trên số token. Nó cố gắng giữ các điểm ngắt hợp lý theo dấu câu và có thể cấu hình kích thước, overlap cùng các giới hạn khác.
+Long documents often need to be split into multiple chunks for embedding and retrieval. TokenTextSplitter is a DocumentTransformer based on token count. It tries to preserve reasonable break points along punctuation and allows configuring size, overlap, and other limits.
 
 ~~~java
 TokenTextSplitter splitter = TokenTextSplitter.builder()
@@ -167,26 +167,26 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.transform(documents);
 ~~~
 
-Các tham số trong ví dụ là điểm bắt đầu để thử nghiệm, không phải cấu hình tối ưu cho mọi dữ liệu:
+The parameters in the example are a starting point for experimentation, not the optimal configuration for all data:
 
-- chunkSize đặt kích thước mục tiêu theo token.
-- minChunkSizeChars giúp tránh tạo các đoạn quá ngắn trong quá trình tìm điểm ngắt.
-- minChunkLengthToEmbed loại các đoạn dưới ngưỡng ký tự được cấu hình.
-- maxNumChunks giới hạn số chunk được tạo từ một lần xử lý.
-- keepSeparator quyết định có giữ dấu phân cách như newline trong chunk hay không.
-- chunkOverlap, nếu được cấu hình, giữ lại một phần token ở ranh giới hai chunk.
+- chunkSize sets the target size in tokens.
+- minChunkSizeChars helps avoid creating overly short segments when finding break points.
+- minChunkLengthToEmbed filters out segments below the configured character threshold.
+- maxNumChunks limits the number of chunks generated in a single pass.
+- keepSeparator determines whether to retain separators such as newlines inside the chunk.
+- chunkOverlap, if configured, retains a portion of tokens across the boundary between two chunks.
 
-Overlap có thể giữ ngữ cảnh khi câu hoặc ý nằm sát ranh giới, nhưng phần lặp được embedding và lưu nhiều lần, làm tăng dung lượng và chi phí. Cần đánh giá bằng câu hỏi thật thay vì tăng overlap theo cảm tính.
+Overlap can preserve context when sentences or ideas sit near a boundary, but the repeated portion is embedded and stored multiple times, increasing storage and cost. Evaluate with real queries rather than increasing overlap by guesswork.
 
-TokenTextSplitter giữ metadata từ Document gốc và sao chép metadata đó sang các chunk được tạo ra. Điều này rất quan trọng: mỗi chunk cần giữ docId, source, version, quyền truy cập và các trường cần thiết để dẫn nguồn sau retrieval.
+TokenTextSplitter preserves metadata from the source Document and copies it to the generated chunks. This is critical: each chunk needs to retain docId, source, version, access permissions, and the fields required for source citation after retrieval.
 
-### Làm giàu metadata
+### Metadata Enrichment
 
-KeywordMetadataEnricher có thể dùng ChatModel để sinh một số từ khóa và thêm chúng vào metadata, thường dưới khóa excerpt_keywords. Những từ khóa này có thể hỗ trợ lọc hoặc tìm kiếm tùy thiết kế ứng dụng. Vì đây là nội dung do model sinh, nên cần xem chúng là metadata gợi ý và đánh giá trước khi dùng làm điều kiện nghiệp vụ hoặc phân quyền.
+KeywordMetadataEnricher can use a ChatModel to generate several keywords and add them to metadata, typically under the key excerpt_keywords. These keywords can support filtering or search depending on application design. Because this is model-generated content, treat them as suggested metadata and evaluate them before using them as business conditions or access control.
 
-SummaryMetadataEnricher tạo tóm tắt và có thể bổ sung metadata cho phần hiện tại, phần trước hoặc phần tiếp theo. Tóm tắt giúp truy xuất trong các tài liệu có cấu trúc dài, nhưng không thay thế văn bản nguồn. Khi trả lời câu hỏi đòi hỏi con số, điều kiện hoặc câu chữ chính xác, retrieval vẫn cần đưa đoạn gốc có bằng chứng vào context.
+SummaryMetadataEnricher creates summaries and can add metadata for the current, previous, or next section. Summaries help retrieval in documents with long structures, but they do not replace the source text. When answering questions that require exact numbers, conditions, or wording, retrieval still needs to put the original chunk containing the evidence into the context.
 
-Ví dụ tạo keyword metadata:
+Example of generating keyword metadata:
 
 ~~~java
 KeywordMetadataEnricher enricher =
@@ -197,49 +197,49 @@ KeywordMetadataEnricher enricher =
 List<Document> enriched = enricher.transform(chunks);
 ~~~
 
-Ví dụ này phát sinh lời gọi ChatModel trong quá trình ingestion. Nếu chạy lại cùng một tài liệu, hệ thống có thể phải trả chi phí sinh từ khóa lần nữa. Có thể lưu kết quả enrichment theo phiên bản nội dung hoặc chỉ chạy khi nội dung nguồn thay đổi.
+This example triggers ChatModel calls during ingestion. If the same document is run again, the system may pay the cost of generating keywords again. You can cache enrichment results by content version or run enrichment only when source content changes.
 
-### Thứ tự transformer gợi ý
+### Recommended Transformer Order
 
-Một thứ tự cơ bản có thể là:
+A basic order can be:
 
-1. Chuẩn hóa nội dung và loại phần lặp không mang ý nghĩa.
-2. Bảo toàn tiêu đề, mục, số trang và thông tin cấu trúc.
-3. Chia tài liệu thành chunk.
-4. Kiểm tra chunk quá ngắn, trùng lặp hoặc mất ngữ cảnh.
-5. Bổ sung metadata xác định nguồn và phiên bản.
-6. Chỉ khi có ích mới chạy transformer làm giàu bằng LLM.
+1. Normalize content and remove meaningless boilerplate.
+2. Preserve headings, sections, page numbers, and structural information.
+3. Split the document into chunks.
+4. Check for chunks that are too short, duplicated, or missing context.
+5. Add metadata identifying the source and version.
+6. Run LLM-based enrichment transformers only when beneficial.
 
-Một số metadata cần được gắn từ đầu, ngay khi reader tạo Document, để mọi transformer có thể giữ lại. Metadata bổ sung sau chunking nên được áp dụng nhất quán cho từng chunk liên quan.
+Some metadata must be attached from the start, right when the reader creates the Document, so every transformer can retain it. Metadata added after chunking should be applied consistently to each relevant chunk.
 
-## 4. DocumentWriter: ghi Document đến đích lưu trữ
+## 4. DocumentWriter: Writing Documents to a Storage Destination
 
-DocumentWriter nhận danh sách Document đã qua biến đổi và chuyển chúng đến đích. Trong pipeline RAG, đích thường là VectorStore. VectorStore triển khai hợp đồng DocumentWriter, vì vậy có thể dùng phương thức write hoặc accept để ghi một batch.
+DocumentWriter receives the transformed list of Documents and delivers them to a destination. In a RAG pipeline, the destination is usually a VectorStore. VectorStore implements the DocumentWriter contract, so you can use the write or accept method to write a batch.
 
-Một số ứng dụng còn dùng FileDocumentWriter để ghi nội dung Document ra file, chẳng hạn phục vụ kiểm tra đầu ra trích xuất hoặc debug pipeline.
+Some applications also use FileDocumentWriter to write Document content to a file, for example to inspect extraction output or debug the pipeline.
 
-| Writer | Đích | Trường hợp sử dụng |
+| Writer | Destination | Use Case |
 |---|---|---|
-| VectorStore | Vector database hoặc vector index | Lưu Document để phục vụ similarity search |
-| FileDocumentWriter | File văn bản | Xuất kết quả trích xuất để kiểm tra hoặc lưu bản debug |
-| Custom DocumentWriter | Hệ thống do ứng dụng định nghĩa | Ghi vào kho dữ liệu, hàng đợi hoặc dịch vụ nội bộ theo yêu cầu |
+| VectorStore | Vector database or vector index | Store Documents to serve similarity search |
+| FileDocumentWriter | Text file | Export extraction results for inspection or saving debug output |
+| Custom DocumentWriter | Application-defined system | Write to a data store, queue, or internal service as required |
 
-### Ghi vào VectorStore
+### Writing to VectorStore
 
 ~~~java
 DocumentWriter writer = vectorStore;
 writer.write(chunks);
 ~~~
 
-Có thể gọi trực tiếp:
+You can call it directly:
 
 ~~~java
 vectorStore.accept(chunks);
 ~~~
 
-VectorStore sử dụng cấu hình embedding model tương ứng để tạo vector cho nội dung khi thêm Document. Khả năng upsert, xóa, lọc metadata, batch và giao dịch phụ thuộc implementation cụ thể. Cần kiểm tra hành vi khi ghi trùng ID và cách xử lý lỗi một phần.
+VectorStore uses the configured embedding model to generate vectors for content when adding Documents. Support for upsert, delete, metadata filtering, batching, and transactions depends on the specific implementation. Check behavior when writing duplicate IDs and how partial failures are handled.
 
-### Ghi ra file để kiểm tra
+### Writing to a File for Inspection
 
 ~~~java
 FileDocumentWriter fileWriter =
@@ -253,11 +253,11 @@ FileDocumentWriter fileWriter =
 fileWriter.write(chunks);
 ~~~
 
-FileDocumentWriter hữu ích để quan sát nội dung sau reader và transformer. Cần chú ý writer này dùng encoding mặc định của hệ điều hành theo triển khai tài liệu hiện hành; nếu cần file UTF-8 có bảo đảm, hãy dùng cơ chế ghi file mà ứng dụng kiểm soát encoding. Không dùng file preview làm kho dữ liệu chính cho retrieval.
+FileDocumentWriter is useful for observing content after readers and transformers. Note that this writer uses the operating system's default encoding according to current library documentation; if a guaranteed UTF-8 file is required, use a file-writing mechanism whose encoding is controlled by the application. Do not use a preview file as the primary store for retrieval.
 
-## 5. Ghép ba thành phần thành pipeline ETL
+## 5. Combining the Three Components into an ETL Pipeline
 
-Một pipeline cơ bản có thể viết theo từng bước để dễ debug:
+A basic pipeline can be written step by step for easy debugging:
 
 ~~~java
 Resource resource = new ClassPathResource(
@@ -287,9 +287,9 @@ DocumentWriter writer = vectorStore;
 writer.write(chunks);
 ~~~
 
-Đoạn mã trên là ví dụ trong một service đã được cấu hình Resource và VectorStore. Các import và dependency của reader cụ thể cần được bổ sung theo định dạng nguồn và phiên bản Spring AI.
+The snippet above is an example inside a service that already has Resource and VectorStore configured. Specific imports and reader dependencies need to be added according to the source format and Spring AI version.
 
-Có thể viết ngắn gọn hơn theo kiểu hàm:
+It can be written more concisely in functional style:
 
 ~~~java
 vectorStore.write(
@@ -299,11 +299,11 @@ vectorStore.write(
 );
 ~~~
 
-Cách viết ngắn phù hợp khi pipeline đơn giản. Trong giai đoạn phát triển và vận hành, giữ kết quả từng bước thành biến riêng thường hữu ích hơn: có thể ghi nhận số lượng Document đầu vào, số chunk đầu ra, kiểm tra metadata và xác định chính xác bước gây lỗi.
+The concise style suits simple pipelines. During development and operations, keeping the result of each step in a separate variable is often more helpful: you can log the number of input Documents, the number of output chunks, inspect metadata, and pinpoint the exact failing step.
 
-### Pipeline nhiều transformer
+### Multi-Transformer Pipeline
 
-Có thể nối nhiều transformer theo thứ tự:
+Multiple transformers can be chained in sequence:
 
 ~~~java
 List<Document> extracted = reader.read();
@@ -315,124 +315,124 @@ List<Document> enriched = metadataEnricher.transform(chunks);
 writer.write(enriched);
 ~~~
 
-Trong ví dụ, normalizer là transformer của ứng dụng và metadataEnricher là transformer đã cấu hình. Mỗi bước cần có hợp đồng rõ: đầu vào nào được chấp nhận, metadata nào được thêm hoặc giữ, và lỗi được báo như thế nào.
+In the example, normalizer is an application transformer and metadataEnricher is a configured transformer. Each step should have a clear contract: what input is accepted, what metadata is added or preserved, and how errors are reported.
 
-### Vì sao không nên gom toàn bộ logic vào một hàm?
+### Why Not Put All Logic into One Function?
 
-Nếu một hàm duy nhất vừa tải file, parse, chia chunk, gọi model để sinh metadata và ghi vector, rất khó xác định nguyên nhân khi kết quả sai. Tách theo ETL giúp:
+If a single function downloads files, parses, chunks, calls a model to generate metadata, and writes vectors, it becomes very hard to diagnose the root cause when results are wrong. Separating by ETL allows you to:
 
-- Thay parser mà không phải viết lại logic lưu vector.
-- Thử nhiều chiến lược chunking trên cùng dữ liệu đã trích xuất.
-- Kiểm tra nội dung và metadata trước khi gọi embedding.
-- Dùng cùng dữ liệu đã chuẩn bị để so sánh các vector store.
-- Đo chi phí riêng của trích xuất, enrichment và embedding.
+- Swap parsers without rewriting vector storage logic.
+- Experiment with multiple chunking strategies on the same extracted data.
+- Inspect content and metadata before calling embeddings.
+- Use the same prepared data to compare different vector stores.
+- Measure extraction, enrichment, and embedding costs separately.
 
-## 6. Quản lý metadata xuyên suốt pipeline
+## 6. Managing Metadata Across the Pipeline
 
-Metadata là cầu nối giữa chunk và tài liệu nguồn. Khi một câu trả lời cần dẫn nguồn, hệ thống phải truy ngược từ Document được retrieval đến file, phiên bản và vị trí cụ thể.
+Metadata is the bridge between a chunk and its source document. When an answer requires citations, the system must trace back from the retrieved Document to the specific file, version, and location.
 
-Một tập metadata tối thiểu thường gồm:
+A minimal metadata set usually includes:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 |---|---|---|
-| docId | POLICY-REFUND-001 | Định danh tài liệu gốc |
-| source | policies/refund-policy.txt | Đường dẫn hoặc URI nguồn đã được kiểm soát |
-| version | 3 | Phiên bản nội dung |
-| title | Chính sách hoàn tiền | Tên hiển thị |
-| page | 4 | Trang nguồn nếu có |
-| section | refund-period | Mục hoặc phần nội dung |
-| chunkIndex | 2 | Vị trí chunk trong tài liệu |
-| tenantId | tenant-a | Phạm vi dữ liệu nếu hệ thống đa tenant |
-| accessGroup | support-team | Nhóm được phép truy cập theo chính sách |
+| docId | POLICY-REFUND-001 | Original document identifier |
+| source | policies/refund-policy.txt | Controlled source path or URI |
+| version | 3 | Content version |
+| title | Refund policy | Display name |
+| page | 4 | Source page if applicable |
+| section | refund-period | Section or content part |
+| chunkIndex | 2 | Position of the chunk within the document |
+| tenantId | tenant-a | Data scope if the system is multi-tenant |
+| accessGroup | support-team | Group permitted to access according to policy |
 
-Không phải mọi trường đều cần cho mọi ứng dụng. Chỉ lưu metadata có mục đích rõ ràng và kiểm tra kiểu dữ liệu mà vector store hỗ trợ. Đặc biệt, tenantId và accessGroup phải được tạo từ nguồn tin cậy phía máy chủ. Không cho phép người tải tài liệu tự gán quyền truy cập tùy ý.
+Not every field is required for every application. Store only metadata with a clear purpose and check the data types supported by the vector store. In particular, tenantId and accessGroup must be generated from a trusted server-side source. Do not allow document uploaders to assign arbitrary access permissions.
 
-Khi transformer chia một Document thành nhiều chunk, metadata nguồn và quyền cần được sao chép sang tất cả chunk. Nếu metadata bị mất ở một bước, các chunk có thể vẫn được tìm thấy nhưng không thể xác định đúng nguồn hoặc lọc theo quyền.
+When a transformer splits one Document into multiple chunks, source and permission metadata must be copied to all chunks. If metadata is lost at any step, chunks may still be found but cannot be attributed to the right source or filtered by permissions.
 
-Cần phân biệt metadata dùng để mô tả tài liệu với metadata dùng để thực thi chính sách truy cập. Metadata mô tả có thể đến từ file nguồn sau khi kiểm tra. Metadata phân quyền phải được đối chiếu với danh tính và chính sách của ứng dụng; không thể coi một trường văn bản trong tài liệu là bằng chứng rằng người dùng được phép đọc nó.
+Distinguish metadata used to describe a document from metadata used to enforce access policies. Descriptive metadata may come from the source file after validation. Authorization metadata must be verified against application identity and policy; a text field inside a document cannot be treated as proof that a user is allowed to read it.
 
-## 7. Thiết kế ingestion có thể chạy lại an toàn
+## 7. Designing Safe Re-Runnable Ingestion
 
-Trong môi trường thật, ingestion có thể chạy nhiều lần do lịch đồng bộ, retry, người quản trị tải lại file hoặc job bị gián đoạn. Nếu mỗi lần chạy đều thêm vector mới mà không xác định bản ghi cũ, vector store sẽ chứa nhiều bản sao.
+In real environments, ingestion may run multiple times due to sync schedules, retries, administrator re-uploads, or interrupted jobs. If every run inserts new vectors without identifying old records, the vector store will accumulate duplicates.
 
-Một quy trình có thể chạy lại an toàn cần có định danh ổn định cho tài liệu và chunk. Có thể xây dựng ID chunk từ docId, version và chunkIndex, hoặc dùng ID do ứng dụng quản lý. Cách tạo ID cần ổn định giữa các lần chạy cùng một phiên bản corpus.
+A safely re-runnable process needs stable identifiers for documents and chunks. You can construct chunk IDs from docId, version, and chunkIndex, or use application-managed IDs. ID generation must be deterministic across runs for the same corpus version.
 
-Khi tài liệu thay đổi:
+When a document changes:
 
-1. Phát hiện tài liệu mới hoặc phiên bản mới.
-2. Đọc và biến đổi nội dung của phiên bản đó.
-3. Tạo định danh cho các chunk.
-4. Ghi các chunk của phiên bản mới.
-5. Chuyển trạng thái phiên bản sang active khi đã ghi đủ.
-6. Xóa hoặc ngừng truy xuất các chunk của phiên bản cũ theo chính sách lưu trữ.
+1. Detect the new document or new version.
+2. Read and transform the content of that version.
+3. Generate identifiers for the chunks.
+4. Write the chunks of the new version.
+5. Switch the version status to active once fully written.
+6. Delete or stop retrieving chunks of the old version according to retention policy.
 
-Với vector store không hỗ trợ transaction bao trùm nhiều batch, nên tránh xóa bản cũ trước khi chắc chắn bản mới đã được ghi đầy đủ. Một chiến lược an toàn là ghi phiên bản mới vào namespace/index riêng, kiểm tra số lượng và metadata, sau đó chuyển alias hoặc trạng thái active. Cơ chế cụ thể phụ thuộc vector store.
+For vector stores that do not support transactions spanning multiple batches, avoid deleting the old version before ensuring the new version has been completely written. A safe strategy is to write the new version into a separate namespace/index, verify counts and metadata, and then switch the alias or active status. The exact mechanism depends on the vector store.
 
-Khi tài liệu bị xóa hoặc thu hồi quyền, các chunk tương ứng phải được loại khỏi kết quả truy xuất. Xóa file nguồn không tự động xóa vector đã ghi trong kho. Cần có bảng hoặc registry ánh xạ docId/version sang các ID chunk để thực hiện xóa có mục tiêu.
+When a document is deleted or access is revoked, the corresponding chunks must be removed from retrieval results. Deleting the source file does not automatically remove vectors stored in the store. Maintain a table or registry mapping docId/version to chunk IDs to perform targeted deletion.
 
-## 8. Batch, hiệu năng và khả năng phục hồi
+## 8. Batching, Performance, and Resilience
 
-Đọc, biến đổi và ghi toàn bộ kho tài liệu trong một lần có thể gây áp lực bộ nhớ và làm job khó phục hồi. Với corpus lớn, nên xử lý theo batch hoặc theo tài liệu:
+Reading, transforming, and writing the entire document repository at once can cause memory pressure and make jobs hard to recover. For large corpora, process by batch or by document:
 
-- Giới hạn kích thước file và số ký tự trích xuất.
-- Chia danh sách Document thành batch có kích thước kiểm soát.
-- Giới hạn số tác vụ embedding chạy đồng thời theo quota và khả năng của provider.
-- Ghi nhận trạng thái từng tài liệu và từng batch.
-- Retry có giới hạn cho lỗi tạm thời như timeout hoặc rate limit.
-- Đưa tài liệu lỗi vào danh sách chờ xử lý lại, giữ nguyên nguyên nhân.
-- Tránh retry vô hạn với file lỗi định dạng hoặc dữ liệu không hợp lệ.
+- Limit file size and extracted character counts.
+- Split the Document list into controlled batch sizes.
+- Limit concurrent embedding tasks according to provider quotas and capacity.
+- Record status per document and per batch.
+- Retry with limits for transient errors such as timeouts or rate limits.
+- Place failed documents into a dead-letter / retry queue while preserving the failure reason.
+- Avoid infinite retries for malformed files or invalid data.
 
-Không phải reader nào cũng stream nội dung. Một số reader đọc toàn bộ file vào bộ nhớ rồi trả về danh sách Document. Khi cần xử lý file lớn, cần chọn reader phù hợp, giới hạn kích thước hoặc tự thiết kế cơ chế phân trang/streaming. Tương tự, writer có thể gửi batch đến vector store nhưng kích thước batch và giới hạn request phụ thuộc backend.
+Not every reader streams content. Some readers load the entire file into memory before returning a list of Documents. When handling large files, choose an appropriate reader, enforce size limits, or design pagination/streaming mechanisms. Similarly, a writer may send batches to the vector store, but batch size and request limits depend on the backend.
 
-Không nên tăng concurrency chỉ để giảm thời gian. Embedding provider có thể giới hạn request theo phút hoặc token; vector database có thể giới hạn batch hoặc kết nối. Đo độ trễ và tỷ lệ lỗi trước khi điều chỉnh.
+Do not increase concurrency solely to reduce runtime. Embedding providers may enforce per-minute request or token limits; vector databases may limit batch sizes or connections. Measure latency and error rates before tuning.
 
-## 9. Quan sát pipeline và xử lý lỗi theo từng chặng
+## 9. Pipeline Observability and Stage-by-Stage Troubleshooting
 
-Một job ingestion cần trả lời được: tài liệu nào đã được đọc, bao nhiêu Document được tạo, bao nhiêu chunk được ghi, phiên bản nào đang hoạt động và lỗi xảy ra ở bước nào.
+An ingestion job should be able to answer: which documents were read, how many Documents were created, how many chunks were written, which version is active, and at which step an error occurred.
 
-Có thể ghi nhận các chỉ số:
+You can track these metrics:
 
-| Chặng | Chỉ số nên theo dõi |
+| Stage | Metrics to Track |
 |---|---|
-| Reader | Số file đọc thành công/thất bại, thời gian đọc, số Document đầu ra, số ký tự |
-| Transformer | Số Document đầu vào, số chunk đầu ra, kích thước chunk, thời gian xử lý |
-| Enrichment | Số lần gọi model, token đầu vào/đầu ra, thời gian và lỗi |
-| Writer | Số chunk ghi thành công/thất bại, thời gian ghi, số lần retry |
-| Toàn job | Tổng thời gian, trạng thái, corpus version và số tài liệu hoàn tất |
+| Reader | Files read succeeded/failed, read duration, output Document count, character count |
+| Transformer | Input Document count, output chunk count, chunk sizes, processing duration |
+| Enrichment | Model call count, input/output tokens, duration, and errors |
+| Writer | Chunks written succeeded/failed, write duration, retry count |
+| Overall job | Total duration, status, corpus version, and completed document count |
 
-Dùng ingestionJobId hoặc correlationId để liên kết log của các bước. Log nên chứa docId, version, batchId và mã lỗi. Hạn chế ghi toàn bộ nội dung tài liệu vào log, đặc biệt khi nguồn có dữ liệu cá nhân, bí mật kinh doanh hoặc thông tin xác thực.
+Use ingestionJobId or correlationId to correlate logs across steps. Logs should include docId, version, batchId, and error code. Avoid logging full document contents, especially when sources contain personal data, trade secrets, or credentials.
 
-| Biểu hiện | Chặng cần kiểm tra | Hướng xử lý |
+| Symptom | Stage to Check | Remediation |
 |---|---|---|
-| Không tạo được Document | Reader | Kiểm tra quyền đọc, định dạng, encoding, parser và giới hạn file |
-| Nội dung bị thiếu hoặc lặp | Reader/Transformer | Kiểm tra selector, OCR, header/footer, cấu hình chia đoạn |
-| Chunk mất metadata | Transformer | Kiểm tra metadata đầu vào và hành vi sao chép của transformer |
-| Chunk quá ngắn hoặc quá dài | Transformer | Đo token, thử chunk size và điểm ngắt khác |
-| Ghi vector thất bại | Writer | Kiểm tra kết nối, schema metadata, quota, batch size và timeout |
-| Dữ liệu trùng sau retry | Writer/quản lý job | Kiểm tra ID ổn định, upsert và trạng thái job |
-| Tài liệu cũ vẫn được truy xuất | Quản lý phiên bản | Kiểm tra thao tác xóa, trạng thái active và bộ lọc version |
+| No Documents created | Reader | Check read permissions, format, encoding, parser, and file limits |
+| Missing or duplicated content | Reader/Transformer | Check selector, OCR, headers/footers, chunking configuration |
+| Chunks missing metadata | Transformer | Check input metadata and transformer copying behavior |
+| Chunks too short or too long | Transformer | Measure tokens, test different chunk sizes and break points |
+| Vector write failed | Writer | Check connectivity, metadata schema, quota, batch size, and timeout |
+| Duplicate data after retry | Writer/job management | Check stable IDs, upsert behavior, and job state |
+| Outdated documents still retrieved | Version management | Check deletion operations, active status, and version filters |
 
-Khi điều tra một câu trả lời RAG sai, nên kiểm tra từ nguồn đi về phía model: file gốc, Document do reader tạo, chunk sau transformer, dữ liệu đã ghi, kết quả retrieval và cuối cùng là context gửi cho LLM. Cách này giúp tìm được bước đầu tiên làm sai lệch bằng chứng.
+When investigating an incorrect RAG answer, inspect from the source toward the model: the original file, the Document produced by the reader, the chunks after the transformer, the stored data, the retrieval results, and finally the context sent to the LLM. This helps pinpoint the first step that distorted the evidence.
 
-## 10. Kiểm thử từng abstraction
+## 10. Testing Each Abstraction
 
-Ba abstraction có hợp đồng đầu vào/đầu ra rõ ràng nên có thể kiểm thử riêng mà không cần gọi LLM hoặc vector database trong mọi test.
+The three abstractions have clear input/output contracts, so they can be tested independently without calling an LLM or vector database in every test.
 
-**Kiểm thử reader:** dùng file fixture nhỏ, đọc thành Document và xác nhận nội dung, số lượng, charset cùng metadata nguồn. Với HTML, kiểm tra selector loại bỏ đúng vùng điều hướng. Với PDF, kiểm tra số trang và nội dung trích xuất.
+**Testing the reader:** use small fixture files, read them into Documents, and assert content, count, charset, and source metadata. For HTML, verify that the selector excludes navigation regions properly. For PDF, verify page count and extracted text.
 
-**Kiểm thử transformer:** đưa vào một Document có nội dung dài hơn giới hạn chunk, chạy splitter và xác nhận số chunk, giới hạn kích thước, metadata được giữ và không mất các câu quan trọng. Với nội dung tiếng Việt, kiểm tra dấu và điểm ngắt câu.
+**Testing the transformer:** pass in a Document whose content exceeds the chunk limit, run the splitter, and assert chunk count, size limits, preserved metadata, and that important sentences are not lost. For Vietnamese content, check diacritics and sentence break points.
 
-**Kiểm thử writer:** dùng một DocumentWriter giả để ghi nhận batch được truyền vào; xác nhận số lượng, ID và metadata. Sau đó có thể thêm integration test với vector store thật để kiểm tra ghi, tìm kiếm, lọc và xóa.
+**Testing the writer:** use a fake DocumentWriter to capture batches passed in; assert count, IDs, and metadata. Then add integration tests with a real vector store to verify writing, searching, filtering, and deletion.
 
-**Kiểm thử pipeline:** dùng một tài liệu fixture xuyên suốt reader → transformer → writer. Xác nhận tổng số chunk và khả năng truy vết từ mỗi chunk về tài liệu gốc. Kiểm thử lỗi ở mỗi chặng để bảo đảm job báo trạng thái rõ và không đánh dấu hoàn tất khi mới ghi được một phần.
+**Testing the pipeline:** run a fixture document through reader → transformer → writer. Assert total chunk count and traceability from each chunk back to the original document. Test failures at each stage to ensure the job reports clear status and does not mark completion when only partially written.
 
-Ví dụ một kiểm thử đơn giản cho transformer:
+Example of a simple unit test for a transformer:
 
 ~~~java
 @Test
 void splitterPreservesSourceMetadata() {
     Document source = new Document(
-        "Nội dung thử nghiệm đủ dài để được chia thành nhiều đoạn.",
+        "Test content long enough to be split into multiple chunks.",
         Map.of(
             "docId", "DOC-TEST-01",
             "source", "fixtures/test-policy.txt",
@@ -457,44 +457,43 @@ void splitterPreservesSourceMetadata() {
 }
 ~~~
 
-Đây là minh họa cấu trúc kiểm thử; các ngưỡng cần điều chỉnh theo hành vi splitter và phiên bản thư viện đang dùng. Nếu nội dung không vượt giới hạn chunk, splitter có thể trả về một chunk duy nhất. Hãy chọn fixture đủ dài để kiểm tra đúng hành vi cần xác minh.
+This illustrates the test structure; thresholds need to be adjusted according to splitter behavior and the library version in use. If the content does not exceed the chunk limit, the splitter may return a single chunk. Choose a fixture long enough to exercise the behavior being verified.
 
-## 11. Bài thực hành: nạp một chính sách vào VectorStore
+## 11. Hands-on Exercise: Ingesting a Policy into VectorStore
 
-Dùng một file chính sách hoàn tiền giả lập trong classpath. Mục tiêu là quan sát từng bước ETL và xác nhận metadata còn nguyên sau khi ghi.
+Use a simulated refund policy file in the classpath. The goal is to observe each ETL step and verify that metadata remains intact after writing.
 
-**Bước 1 — Chuẩn bị file.** Tạo refund-policy.txt chứa tiêu đề, thời hạn yêu cầu, điều kiện, thời gian xử lý và ngoại lệ. Lưu file bằng UTF-8.
+**Step 1 — Prepare the file.** Create refund-policy.txt containing a title, claim deadline, eligibility conditions, processing time, and exceptions. Save the file as UTF-8.
 
-**Bước 2 — Đọc file.** Tạo TextReader với Resource trỏ đến file. Bổ sung docId, version và category bằng custom metadata. Gọi read và kiểm tra Document đầu ra.
+**Step 2 — Read the file.** Create a TextReader with a Resource pointing to the file. Add docId, version, and category via custom metadata. Call read and inspect the output Document.
 
-**Bước 3 — Biến đổi.** Tạo TokenTextSplitter, chọn chunk size phù hợp. Gọi transform và kiểm tra từng chunk có nội dung đủ nghĩa, giữ docId, source và version.
+**Step 3 — Transform.** Create a TokenTextSplitter and choose an appropriate chunk size. Call transform and verify that each chunk has meaningful content and preserves docId, source, and version.
 
-**Bước 4 — Ghi dữ liệu.** Dùng VectorStore như một DocumentWriter và gọi write với danh sách chunk. Ghi nhận số chunk đã gửi và kết quả từ backend.
+**Step 4 — Write data.** Use VectorStore as a DocumentWriter and call write with the chunk list. Record the number of chunks sent and the backend response.
 
-**Bước 5 — Kiểm tra truy xuất.** Tìm câu hỏi “Tôi có bao lâu kể từ khi nhận hàng để yêu cầu hoàn tiền?”. Kết quả cần có đoạn chứa thời hạn và mốc tính thời gian. Kiểm tra metadata của Document trả về để xác định đúng nguồn.
+**Step 5 — Verify retrieval.** Query the question “How long after receiving an order do I have to request a refund?”. The results should contain the passage with the deadline and reference start point. Check the metadata of the returned Document to verify the correct source.
 
-**Bước 6 — Chạy lại ingestion.** Chạy cùng tài liệu thêm một lần và quan sát hành vi ghi trùng của vector store. Sau đó thiết kế ID/upsert hoặc quy trình thay phiên bản để job có thể chạy lại an toàn.
+**Step 6 — Re-run ingestion.** Run the same document one more time and observe the vector store's duplicate-writing behavior. Then design IDs/upserts or a version-replacement workflow so the job can be re-run safely.
 
-**Bước 7 — Thử cập nhật và xóa.** Tạo phiên bản chính sách mới trong môi trường thử nghiệm, xác nhận retrieval không còn trả nội dung phiên bản cũ khi phiên bản mới đã được kích hoạt. Thử xóa tài liệu và xác minh các chunk tương ứng không còn xuất hiện.
+**Step 7 — Test update and deletion.** Create a new policy version in the test environment and verify that retrieval no longer returns content from the old version once the new version is activated. Test deleting the document and verify the corresponding chunks no longer appear.
 
-## 12. Checklist hoàn thành
+## 12. Completion Checklist
 
-- [ ] Chọn reader phù hợp với định dạng và cấu trúc nguồn.
-- [ ] Kiểm tra nội dung trích xuất, charset và metadata trước khi biến đổi.
-- [ ] Bảo toàn docId, source, version và thông tin quyền qua mọi chunk.
-- [ ] Chọn transformer theo mục tiêu; đo chất lượng chunk thay vì chọn cấu hình tùy ý.
-- [ ] Hiểu chi phí và độ trễ nếu transformer gọi ChatModel để enrichment.
-- [ ] Dùng DocumentWriter để tách logic lưu trữ khỏi logic đọc và biến đổi.
-- [ ] Xác định hành vi ghi trùng, upsert và xóa theo vector store đang dùng.
-- [ ] Có ID ổn định và chiến lược phiên bản để ingestion có thể chạy lại.
-- [ ] Giới hạn kích thước file, batch, concurrency, timeout và retry.
-- [ ] Theo dõi trạng thái reader, transformer, writer và toàn job.
-- [ ] Có test riêng cho reader, transformer, writer và pipeline.
-- [ ] Kiểm tra retrieval sau khi ghi để xác nhận bằng chứng và nguồn còn nguyên.
+- [ ] Choose a reader matching the source format and structure.
+- [ ] Inspect extracted content, charset, and metadata before transforming.
+- [ ] Preserve docId, source, version, and permission info across all chunks.
+- [ ] Choose transformers by goal; measure chunk quality instead of guessing settings.
+- [ ] Understand cost and latency if a transformer calls ChatModel for enrichment.
+- [ ] Use DocumentWriter to decouple storage logic from reading and transformation logic.
+- [ ] Determine duplicate-write, upsert, and delete behavior for the vector store in use.
+- [ ] Have stable IDs and a versioning strategy so ingestion can be re-run safely.
+- [ ] Limit file size, batch size, concurrency, timeout, and retries.
+- [ ] Track status across reader, transformer, writer, and the overall job.
+- [ ] Have dedicated tests for reader, transformer, writer, and pipeline.
+- [ ] Test retrieval after writing to verify evidence and source provenance remain intact.
 
-## 13. Tài liệu tham khảo
+## 13. References
 
 - Spring AI Reference — ETL Pipeline: https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html
 
-Khi hiểu rõ DocumentReader, DocumentTransformer và DocumentWriter, người học có thể thiết kế ingestion thành các bước nhỏ, kiểm thử được và có thể thay thế. Điều đó giúp SPRING_AI_RAG tiếp nhận nhiều nguồn tài liệu, chuẩn hóa và chia chunk có kiểm soát, ghi dữ liệu vào vector store có thể truy vết, rồi cung cấp bằng chứng đáng tin cậy cho các bước retrieval và generation tiếp theo.
-
+By understanding DocumentReader, DocumentTransformer, and DocumentWriter, learners can design ingestion into small, testable, and replaceable steps. That enables SPRING_AI_RAG to ingest diverse document sources, normalize and chunk in a controlled way, write traceable data to the vector store, and supply reliable evidence for downstream retrieval and generation steps.

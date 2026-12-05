@@ -1,18 +1,18 @@
-# Thêm, bỏ hoặc thay thế liên kết trong collection
+# Adding, removing, or replacing links in a collection
 
-Trong mô hình đồ thị, một node thường có nhiều relationship cùng kiểu. Ví dụ, một người có thể theo dõi nhiều người khác, một nhóm có nhiều thành viên hoặc một đơn hàng chứa nhiều sản phẩm. Trong Spring Data Neo4j, các liên kết này thường được ánh xạ vào một collection trên entity như `List`, `Set` hoặc collection các lớp relationship properties.
+In a graph model, a node often has multiple relationships of the same type. For example, a person can follow many other people, a team has many members, or an order contains many products. In Spring Data Neo4j, these links are typically mapped to a collection on the entity such as `List`, `Set`, or a collection of relationship properties classes.
 
-Khi nghiệp vụ thay đổi, ứng dụng cần thêm liên kết mới, bỏ một liên kết hoặc thay toàn bộ tập liên kết. Để thao tác đúng, cần hiểu collection Java biểu diễn trạng thái quan hệ như thế nào, cách `save` đồng bộ trạng thái đó xuống Neo4j và những rủi ro khi lưu entity chỉ được tải một phần.
+When business state changes, the application needs to add a new link, remove a link, or replace the entire set of links. To perform these operations properly, you need to understand how a Java collection represents relationship state, how `save` synchronizes that state to Neo4j, and the risks of saving a partially loaded entity.
 
-## 1. Ánh xạ nhiều liên kết vào collection
+## 1. Mapping multiple links to a collection
 
-Giả sử ứng dụng mạng xã hội có quan hệ theo dõi giữa người dùng. Một người có thể theo dõi nhiều người khác, được biểu diễn bằng relationship có hướng `FOLLOWS`:
+Suppose a social network application has a follow relationship between users. A person can follow many other people, represented by a directed `FOLLOWS` relationship:
 
 ```text
 (Person)-[:FOLLOWS]->(Person)
 ```
 
-Trong entity, khai báo collection bằng `@Relationship`:
+In the entity, declare the collection using `@Relationship`:
 
 ```java
 import java.util.ArrayList;
@@ -54,18 +54,18 @@ public class Person {
 }
 ```
 
-Trường `following` ánh xạ các relationship đi ra từ node `Person` hiện tại. Mỗi phần tử trong collection là node đích của một relationship `FOLLOWS`. Ví dụ, nếu An theo dõi Bình và Chi, đồ thị có hai cạnh:
+The `following` field maps outgoing relationships from the current `Person` node. Each element in the collection is the target node of a `FOLLOWS` relationship. For example, if An follows Bình and Chi, the graph has two edges:
 
 ```text
 (An)-[:FOLLOWS]->(Bình)
 (An)-[:FOLLOWS]->(Chi)
 ```
 
-`direction = OUTGOING` mô tả hướng từ entity hiện tại đến các phần tử trong collection. Nếu muốn ánh xạ các relationship đi vào node hiện tại, dùng `Relationship.Direction.INCOMING`. Hướng này là hướng của relationship trong đồ thị, không phải thứ tự thêm phần tử vào collection.
+`direction = OUTGOING` describes the direction from the current entity to the elements in the collection. If you want to map relationships entering the current node, use `Relationship.Direction.INCOMING`. This direction is the relationship direction in the graph, not the insertion order of elements in the collection.
 
-## 2. Thêm một liên kết
+## 2. Adding a link
 
-Giả sử cần cho An theo dõi một người mới. Service đọc hai entity, thêm node đích vào collection và lưu entity nguồn:
+Suppose An needs to follow a new person. The service reads both entities, adds the target node to the collection, and saves the source entity:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -86,10 +86,10 @@ public class FollowService {
     @Transactional
     public void follow(String sourceKey, String targetKey) {
         Person source = personRepository.findByPersonKey(sourceKey)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người theo dõi"));
+            .orElseThrow(() -> new IllegalArgumentException("Follower not found"));
 
         Person target = personRepository.findByPersonKey(targetKey)
-            .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người được theo dõi"));
+            .orElseThrow(() -> new IllegalArgumentException("Target user not found"));
 
         boolean alreadyFollowing = source.getFollowing().stream()
             .anyMatch(person -> targetKey.equals(person.getPersonKey()));
@@ -102,9 +102,9 @@ public class FollowService {
 }
 ```
 
-Khi lưu `source`, Spring Data Neo4j ánh xạ collection `following` thành các relationship `FOLLOWS`. Việc kiểm tra trước khi thêm giúp service thể hiện rõ quy tắc không tạo liên kết trùng theo khóa nghiệp vụ. `@Transactional` gom thao tác đọc và ghi trong một đơn vị công việc.
+When saving `source`, Spring Data Neo4j maps the `following` collection into `FOLLOWS` relationships. Checking before adding allows the service to clearly enforce the rule against creating duplicate links by business key. `@Transactional` groups the read and write operations into one unit of work.
 
-Ví dụ Cypher tương đương về mặt ý nghĩa:
+Semantically equivalent Cypher example:
 
 ```cypher
 MATCH (source:Person {personKey: $sourceKey})
@@ -112,17 +112,17 @@ MATCH (target:Person {personKey: $targetKey})
 MERGE (source)-[:FOLLOWS]->(target)
 ```
 
-`MERGE` phù hợp khi muốn tạo liên kết nếu chưa có. Nếu dùng collection và `save`, hãy bảo đảm logic Java không thêm phần tử trùng và trạng thái collection phản ánh đúng những liên kết cần duy trì.
+`MERGE` is suitable when you want to create a link if it does not exist yet. If using a collection and `save`, ensure Java logic does not add duplicate elements and the collection state accurately reflects the links to be maintained.
 
-## 3. Bỏ một liên kết
+## 3. Removing a link
 
-Để An ngừng theo dõi Bình, bỏ Bình khỏi collection rồi lưu lại An:
+For An to stop following Bình, remove Bình from the collection and save An again:
 
 ```java
 @Transactional
 public void unfollow(String sourceKey, String targetKey) {
     Person source = personRepository.findByPersonKey(sourceKey)
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người theo dõi"));
+        .orElseThrow(() -> new IllegalArgumentException("Follower not found"));
 
     boolean removed = source.getFollowing().removeIf(
         person -> targetKey.equals(person.getPersonKey())
@@ -134,9 +134,9 @@ public void unfollow(String sourceKey, String targetKey) {
 }
 ```
 
-Sau khi lưu, liên kết tương ứng trong collection được đồng bộ theo trạng thái entity. Thao tác này chỉ bỏ relationship `FOLLOWS` giữa hai node. Node `Person` đại diện cho Bình vẫn tồn tại và các relationship khác của Bình vẫn được giữ.
+After saving, the corresponding link in the collection is synchronized according to the entity state. This operation only removes the `FOLLOWS` relationship between the two nodes. The `Person` node representing Bình still exists and Bình's other relationships remain intact.
 
-Có thể hình dung thao tác ở mức Cypher:
+You can visualize the operation at the Cypher level:
 
 ```cypher
 MATCH (source:Person {personKey: $sourceKey})
@@ -145,13 +145,13 @@ MATCH (source:Person {personKey: $sourceKey})
 DELETE r
 ```
 
-`DELETE r` xóa relationship đã tìm thấy. Không dùng `DETACH DELETE target` khi chỉ muốn bỏ một liên kết, vì lệnh đó xóa node đích cùng toàn bộ relationship gắn với node đó.
+`DELETE r` deletes the matched relationship. Do not use `DETACH DELETE target` when you only want to remove a link, because that command deletes the target node along with all relationships attached to it.
 
-## 4. Thay thế toàn bộ collection
+## 4. Replacing the entire collection
 
-Một số nghiệp vụ cần thay toàn bộ tập liên kết, ví dụ quản trị viên cập nhật danh sách thành viên của nhóm hoặc người dùng chọn lại toàn bộ danh sách quan tâm. Khi đó, collection mới cần đại diện cho trạng thái cuối cùng mong muốn.
+Some business operations need to replace the entire set of links, such as an administrator updating a team's member list or a user re-selecting their entire list of interests. In that case, the new collection must represent the final desired state.
 
-Ví dụ thêm phương thức thay thế danh sách theo khóa nghiệp vụ:
+Example adding a method to replace the list by business key:
 
 ```java
 public void replaceFollowing(List<Person> newFollowing) {
@@ -170,18 +170,18 @@ public void replaceFollowing(List<Person> newFollowing) {
 }
 ```
 
-Service gọi phương thức rồi lưu entity:
+The service calls the method and then saves the entity:
 
 ```java
 @Transactional
 public void replaceFollowing(String sourceKey, List<String> targetKeys) {
     Person source = personRepository.findByPersonKey(sourceKey)
-        .orElseThrow(() -> new IllegalArgumentException("Không tìm thấy người dùng"));
+        .orElseThrow(() -> new IllegalArgumentException("User not found"));
 
     List<Person> targets = personRepository.findAllByPersonKeyIn(targetKeys);
 
     if (targets.size() != targetKeys.stream().distinct().count()) {
-        throw new IllegalArgumentException("Danh sách chứa người dùng không tồn tại");
+        throw new IllegalArgumentException("List contains non-existent users");
     }
 
     source.replaceFollowing(targets);
@@ -189,49 +189,49 @@ public void replaceFollowing(String sourceKey, List<String> targetKeys) {
 }
 ```
 
-Trong ví dụ cần khai báo thêm phương thức truy vấn phù hợp trên repository:
+In the example, declare the appropriate query method on the repository:
 
 ```java
 List<Person> findAllByPersonKeyIn(Collection<String> personKeys);
 ```
 
-Khi thay thế, các liên kết cũ không còn trong collection đích sẽ bị loại khỏi trạng thái quan hệ được lưu; các liên kết mới sẽ được tạo. Node người dùng không bị xóa chỉ vì nó không còn nằm trong collection.
+Upon replacement, old links no longer in the target collection are removed from the persisted relationship state; new links are created. A user node is not deleted merely because it is no longer present in the collection.
 
-Không nên gọi phương thức thay thế nếu ý định chỉ là thêm một phần tử. Hãy phân biệt rõ ba lệnh nghiệp vụ: thêm một liên kết, bỏ một liên kết và thay toàn bộ danh sách. API rõ ràng giúp tránh vô tình xóa nhiều relationship.
+Do not call a replace method when the intent is only to add one element. Clearly distinguish the three business commands: add a link, remove a link, and replace the entire list. A clear API prevents accidentally deleting many relationships.
 
-## 5. Lưu ý về collection và trạng thái entity
+## 5. Considerations for collections and entity state
 
-Collection trong Java là biểu diễn trạng thái mà ứng dụng đưa cho Spring Data Neo4j khi lưu entity. Vì vậy, cần quản lý collection có chủ đích.
+A Java collection is the state representation that the application hands to Spring Data Neo4j when saving an entity. Therefore, collections must be managed intentionally.
 
-### Tránh lưu entity chỉ được tải một phần
+### Avoid saving a partially loaded entity
 
-Khi thao tác với một collection relationship, cần biết collection hiện tại đã được nạp đầy đủ hay chỉ là một phần kết quả. Nếu entity được dựng thủ công, lấy từ projection, hoặc được nạp bằng truy vấn tùy chỉnh chỉ trả về một phần quan hệ, việc lưu entity đó có thể khiến trạng thái relationship trong database không còn như mong muốn.
+When working with a relationship collection, you must know whether the current collection has been fully loaded or is only a partial result. If an entity is manually constructed, derived from a projection, or loaded by a custom query returning only a subset of relationships, saving that entity can leave relationship state in the database in an unintended condition.
 
-Ví dụ rủi ro: An đang theo dõi 100 người, nhưng truy vấn tùy chỉnh chỉ nạp 5 người đầu tiên vào `following`. Nếu dùng entity một phần đó làm trạng thái đầy đủ rồi lưu, 95 liên kết còn lại có thể bị loại khỏi tập quan hệ được đồng bộ.
+Risk example: An follows 100 people, but a custom query only loads the first 5 into `following`. If that partial entity is treated as the complete state and saved, the remaining 95 links may be dropped from the synchronized relationship set.
 
-Để cập nhật an toàn:
+To update safely:
 
-- Đọc entity cùng collection relationship cần thay đổi bằng cách tải phù hợp.
-- Chỉ dùng collection một phần cho mục đích đọc nếu không có ý định lưu lại entity đó.
-- Dùng projection/DTO cho truy vấn trả dữ liệu rút gọn, thay vì chuyển DTO thành entity rồi gọi `save`.
-- Nếu chỉ cần thêm hoặc xóa một cạnh trong đồ thị lớn, cân nhắc câu lệnh Cypher chuyên biệt để thao tác đúng relationship đó.
+- Load the entity together with the relationship collection to be modified using an appropriate fetch strategy.
+- Only use a partial collection for read purposes when there is no intent to save that entity back.
+- Use projections/DTOs for queries returning trimmed data, instead of converting DTOs into entities and calling `save`.
+- If you only need to add or delete a single edge in a large graph, consider a dedicated Cypher statement to manipulate that specific relationship.
 
-### Chọn List hay Set
+### Choosing List or Set
 
-| Collection | Đặc điểm | Điều cần chú ý |
+| Collection | Characteristics | Points to watch |
 |---|---|---|
-| `List<T>` | Giữ thứ tự trong bộ nhớ và cho phép phần tử trùng | Cần tự kiểm tra trùng; thứ tự của list Java không tự trở thành thứ tự relationship trong Neo4j. |
-| `Set<T>` | Biểu diễn tập phần tử duy nhất theo `equals`/`hashCode` | Cần triển khai equality ổn định; entity mới chưa có ID có thể gây vấn đề nếu dựa vào ID sinh tự động. |
+| `List<T>` | Preserves in-memory order and allows duplicate elements | Must check for duplicates manually; Java list order does not automatically become relationship order in Neo4j. |
+| `Set<T>` | Represents a unique set of elements by `equals`/`hashCode` | Needs a stable equality implementation; new entities without an ID yet can cause issues if relying on auto-generated IDs. |
 
-Neo4j không bảo đảm thứ tự tự nhiên của relationship. Nếu nghiệp vụ cần thứ tự như vị trí thành viên, thứ tự bước trong quy trình hoặc thứ tự sản phẩm, hãy lưu `position` trên relationship hoặc một property phù hợp và truy vấn với `ORDER BY`.
+Neo4j does not guarantee a natural ordering of relationships. If business rules require ordering such as member position, workflow step order, or product order, store a `position` on the relationship or an appropriate property and query with `ORDER BY`.
 
-Nếu dùng `Set`, tránh dựa vào `hashCode` thay đổi sau khi entity nhận ID sinh tự động. Một khóa nghiệp vụ ổn định có thể là cơ sở cho `equals`/`hashCode`, nhưng cần bảo đảm khóa đó duy nhất và bất biến.
+If using `Set`, avoid relying on a `hashCode` that changes after an entity receives an auto-generated ID. A stable business key can serve as the basis for `equals`/`hashCode`, provided that key is guaranteed unique and immutable.
 
-## 6. Relationship có thuộc tính riêng trong collection
+## 6. Relationships with their own properties in a collection
 
-Khi liên kết mang dữ liệu riêng, chẳng hạn vai trò thành viên hoặc thời điểm bắt đầu theo dõi, không nên chỉ dùng collection node đích vì sẽ không có chỗ rõ ràng để ánh xạ thuộc tính trên relationship. Spring Data Neo4j hỗ trợ `@RelationshipProperties` và `@TargetNode`.
+When a link carries its own data, such as member role or follow timestamp, do not simply use a collection of target nodes because there will be no explicit place to map properties on the relationship. Spring Data Neo4j supports `@RelationshipProperties` and `@TargetNode`.
 
-Ví dụ nhóm có nhiều thành viên, mỗi quan hệ `HAS_MEMBER` mang vai trò và ngày tham gia:
+For example, a team has many members, and each `HAS_MEMBER` relationship carries a role and join date:
 
 ```java
 import java.time.LocalDate;
@@ -263,17 +263,17 @@ public class TeamMembership {
 }
 ```
 
-Collection `memberships` chứa các đối tượng quan hệ, không phải trực tiếp các node `Person`. Mỗi phần tử xác định node đích qua `@TargetNode` và các property của relationship như `role`, `joinedOn`.
+The `memberships` collection holds relationship objects rather than `Person` nodes directly. Each element identifies the target node via `@TargetNode` and the relationship properties such as `role` and `joinedOn`.
 
-Thêm thành viên lúc này cần tạo đối tượng `TeamMembership` với node đích và các thuộc tính quan hệ. Bỏ thành viên là bỏ đối tượng membership tương ứng khỏi collection. Thay collection là thay tập membership, bao gồm cả dữ liệu vai trò và ngày tham gia.
+Adding a member now requires creating a `TeamMembership` object with the target node and relationship properties. Removing a member means removing the corresponding membership object from the collection. Replacing the collection replaces the set of memberships, including role and join date data.
 
-Nếu cần định danh riêng cho relationship trong những thao tác phức tạp, có thể dùng cơ chế ID relationship được Spring Data Neo4j hỗ trợ theo phiên bản đang sử dụng. Chỉ bổ sung khi có nhu cầu thực tế; với một quan hệ đơn giản có thuộc tính, `@RelationshipProperties` và `@TargetNode` đã thể hiện được mô hình.
+If an individual identifier for the relationship is needed in complex operations, you can use the relationship ID mechanism supported by your Spring Data Neo4j version. Add it only when actually needed; for a simple relationship with properties, `@RelationshipProperties` and `@TargetNode` already express the model.
 
-## 7. Khi nào nên cập nhật bằng Cypher trực tiếp?
+## 7. When should you update with direct Cypher?
 
-Collection mapping thuận tiện khi nghiệp vụ làm việc với một aggregate có số lượng quan hệ vừa phải và cần lưu trạng thái của entity. Nhưng nếu một node có hàng trăm nghìn relationship, việc nạp toàn bộ collection chỉ để thêm hoặc bỏ một cạnh có thể tốn bộ nhớ và thời gian.
+Collection mapping is convenient when business logic works with an aggregate having a moderate number of relationships and needs to save entity state. However, if a node has hundreds of thousands of relationships, loading the entire collection just to add or remove a single edge can consume significant memory and time.
 
-Trong trường hợp đó, có thể dùng Cypher chuyên biệt qua `Neo4jClient`:
+In that case, you can use dedicated Cypher via `Neo4jClient`:
 
 ```java
 neo4jClient.query("""
@@ -286,7 +286,7 @@ neo4jClient.query("""
     .run();
 ```
 
-Để bỏ một cạnh:
+To remove an edge:
 
 ```java
 neo4jClient.query("""
@@ -300,40 +300,40 @@ neo4jClient.query("""
     .run();
 ```
 
-Cypher trực tiếp chỉ tác động relationship được match. Tuy nhiên, entity đang nằm trong persistence context hoặc đã được đọc trước đó có thể không tự phản ánh thay đổi này trong bộ nhớ. Sau thao tác, hãy đọc lại dữ liệu khi cần trạng thái mới; tránh lưu một entity cũ với collection lỗi thời.
+Direct Cypher only affects the matched relationship. However, an entity residing in the persistence context or read beforehand may not automatically reflect this change in memory. After the operation, re-read the data when fresh state is needed; avoid saving an old entity with an outdated collection.
 
-Khi dùng Cypher trực tiếp để thêm hoặc xóa relationship, cần kiểm tra node nguồn và đích tồn tại, xử lý trường hợp không match, và đặt thao tác trong transaction phù hợp. Dùng tham số có tên thay vì nối chuỗi đầu vào vào câu Cypher.
+When using direct Cypher to add or delete relationships, verify that the source and target nodes exist, handle unmatched cases, and place the operation inside an appropriate transaction. Use named parameters instead of concatenating input strings into the Cypher query.
 
-## 8. Quy tắc nghiệp vụ và tính nhất quán
+## 8. Business rules and consistency
 
-Thêm hoặc bỏ relationship thường có quy tắc nghiệp vụ đi kèm. Ví dụ, một người không được tự theo dõi chính mình; thành viên không thể được thêm hai lần vào cùng nhóm; người dùng bị khóa không thể tạo liên kết mới.
+Adding or removing relationships often comes with business rules. For example, a person must not follow themselves; a member cannot be added twice to the same team; a locked user cannot create new links.
 
-Nên kiểm tra các quy tắc này ở service trước khi lưu:
+Validate these rules in the service before saving:
 
 ```java
 if (sourceKey.equals(targetKey)) {
-    throw new IllegalArgumentException("Không thể tự theo dõi chính mình");
+    throw new IllegalArgumentException("Cannot follow yourself");
 }
 ```
 
-Nếu có nhiều request đồng thời cùng thêm một liên kết, kiểm tra trong Java có thể không đủ để chống race condition. Có thể dùng `MERGE` trong Cypher cho thao tác tạo cạnh và/hoặc thiết kế constraint, khóa nghiệp vụ và transaction phù hợp. Neo4j cho phép nhiều relationship cùng loại giữa cùng hai node, vì vậy uniqueness của cặp đầu-cuối cần được bảo đảm bằng thiết kế thao tác hoặc mô hình dữ liệu.
+If multiple concurrent requests add the same link simultaneously, checking in Java may not be enough to prevent race conditions. You can use `MERGE` in Cypher for edge creation and/or design appropriate constraints, business locks, and transactions. Neo4j allows multiple relationships of the same type between the same two nodes, so uniqueness of the start-end pair must be guaranteed by operation design or data modeling.
 
-Với relationship có thuộc tính, cần xác định khóa nghiệp vụ của liên kết. Ví dụ, nếu một thành viên có thể tham gia cùng nhóm ở nhiều giai đoạn khác nhau, việc chỉ xác định theo cặp `(Team, Person)` có thể chưa đủ; có thể cần mô hình hóa kỳ tham gia hoặc trạng thái membership rõ ràng.
+For relationships with properties, determine the business key of the link. For example, if a member can join the same team across multiple different periods, identifying solely by the `(Team, Person)` pair may not suffice; you may need to explicitly model membership periods or status.
 
-## 9. Kiểm thử thêm, bỏ và thay thế liên kết
+## 9. Testing adding, removing, and replacing links
 
-Integration test nên kiểm tra trạng thái đồ thị sau mỗi thao tác, không chỉ kiểm tra collection trong bộ nhớ.
+Integration tests should verify the graph state after each operation, not just the collection in memory.
 
-Một kịch bản kiểm thử cho `FOLLOWS`:
+A test scenario for `FOLLOWS`:
 
-1. Tạo ba node người dùng An, Bình và Chi.
-2. Thêm Bình vào `following` của An rồi lưu; truy vấn Cypher xác nhận có một relationship `FOLLOWS`.
-3. Gọi thao tác thêm Bình lần nữa; xác nhận không phát sinh liên kết trùng theo quy tắc ứng dụng.
-4. Thêm Chi; xác nhận An có hai người được theo dõi.
-5. Bỏ Bình; xác nhận cạnh An → Bình không còn, nhưng node Bình và cạnh An → Chi vẫn tồn tại.
-6. Thay collection bằng danh sách chỉ có Bình; xác nhận trạng thái cuối cùng chỉ còn cạnh An → Bình.
+1. Create three user nodes An, Bình, and Chi.
+2. Add Bình to An's `following` and save; query with Cypher to verify one `FOLLOWS` relationship exists.
+3. Call the add Bình operation again; verify no duplicate link is created according to application rules.
+4. Add Chi; verify An has two followed users.
+5. Remove Bình; verify the An → Bình edge is gone, while Bình's node and the An → Chi edge still exist.
+6. Replace the collection with a list containing only Bình; verify the final state has only the An → Bình edge.
 
-Các truy vấn xác minh có thể dùng:
+Verification queries you can use:
 
 ```cypher
 MATCH (source:Person {personKey: $sourceKey})-[r:FOLLOWS]->(target:Person)
@@ -341,29 +341,29 @@ RETURN target.personKey AS targetKey, count(r) AS relationshipCount
 ORDER BY targetKey
 ```
 
-Để kiểm tra node đích vẫn còn sau khi bỏ relationship:
+To verify the target node still exists after removing the relationship:
 
 ```cypher
 MATCH (target:Person {personKey: $targetKey})
 RETURN count(target) AS targetStillExists
 ```
 
-Test nên chạy trên database cô lập và dọn dữ liệu sau mỗi trường hợp. Khi kiểm thử logic thay collection, cần xác nhận cả các liên kết bị loại lẫn liên kết được giữ lại.
+Tests should run against an isolated database and clean up data after each case. When testing collection replacement logic, verify both the removed links and the retained links.
 
-## 10. Lỗi thường gặp
+## 10. Common mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to fix |
 |---|---|---|
-| Thêm phần tử nhưng không thấy relationship mới | Chưa gọi `save`, hướng relationship không đúng hoặc node đích không được nhận diện | Kiểm tra repository save, `direction` và node đích. |
-| Một người xuất hiện nhiều lần trong collection | List cho phép trùng hoặc kiểm tra equality không đúng | Kiểm tra theo khóa nghiệp vụ ổn định trước khi thêm. |
-| Bỏ liên kết nhưng node đích biến mất khỏi kết quả khác | Nhầm xóa relationship với xóa node hoặc dùng `DETACH DELETE` | Chỉ xóa relationship cần bỏ; giữ nguyên node đích. |
-| Thay danh sách làm mất nhiều liên kết ngoài dự kiến | Lưu entity với collection chưa được nạp đầy đủ | Đọc đầy đủ collection cần thay đổi hoặc dùng Cypher chuyên biệt. |
-| Thứ tự quan hệ thay đổi sau khi đọc | Neo4j không bảo đảm thứ tự tự nhiên của relationship | Lưu property thứ tự và dùng `ORDER BY`. |
-| Thêm cạnh trùng khi có request đồng thời | Kiểm tra trùng chỉ thực hiện ở Java | Dùng `MERGE` và thiết kế transaction/constraint phù hợp. |
-| Relationship có role nhưng entity không lưu role | Ánh xạ trực tiếp node đích, bỏ qua dữ liệu trên cạnh | Dùng `@RelationshipProperties` và `@TargetNode`. |
+| Element added but no new relationship appears | `save` not called, wrong relationship direction, or target node not recognized | Check repository save, `direction`, and target node. |
+| A person appears multiple times in the collection | List allows duplicates or equality check is incorrect | Check by a stable business key before adding. |
+| Link removed but target node disappears from other results | Confused deleting a relationship with deleting a node, or used `DETACH DELETE` | Delete only the relationship to be removed; keep the target node intact. |
+| Replacing list drops more links than expected | Saved an entity with an incompletely loaded collection | Load the full collection to be modified or use dedicated Cypher. |
+| Relationship order changes after reading | Neo4j does not guarantee a natural order of relationships | Store an ordering property and use `ORDER BY`. |
+| Duplicate edges added under concurrent requests | Duplicate check performed only in Java | Use `MERGE` and design appropriate transactions/constraints. |
+| Relationship has a role but entity does not store the role | Mapped target node directly, ignoring data on the edge | Use `@RelationshipProperties` and `@TargetNode`. |
 
-## 11. Ghi nhớ
+## 11. Key takeaways
 
-Collection được ánh xạ bằng `@Relationship` biểu diễn các node liên kết với entity theo một kiểu và hướng relationship cụ thể. Để thêm, bỏ hoặc thay thế liên kết, hãy cập nhật collection theo đúng ý định nghiệp vụ rồi lưu entity trong transaction phù hợp. Việc bỏ phần tử khỏi collection chỉ loại bỏ liên kết tương ứng; node đích vẫn tồn tại.
+A collection mapped with `@Relationship` represents nodes linked to the entity by a specific relationship type and direction. To add, remove, or replace links, update the collection according to business intent and save the entity within an appropriate transaction. Removing an element from the collection only removes the corresponding link; the target node still exists.
 
-Hãy bảo đảm collection được nạp đầy đủ trước khi lưu, tránh dùng entity hoặc projection một phần làm trạng thái ghi. Với quan hệ có thuộc tính riêng, dùng `@RelationshipProperties` và `@TargetNode`. Khi số lượng liên kết lớn hoặc chỉ cần thay đổi một cạnh, Cypher trực tiếp qua `Neo4jClient` có thể phù hợp hơn, nhưng cần đọc lại trạng thái để tránh ghi đè bằng entity cũ. Các quy tắc này giúp ánh xạ quan hệ trong Spring Data Neo4j rõ ràng, an toàn và nhất quán với mô hình đồ thị.
+Ensure the collection is fully loaded before saving, and avoid using partially loaded entities or projections as write state. For relationships with their own properties, use `@RelationshipProperties` and `@TargetNode`. When the number of links is large or only a single edge needs changing, direct Cypher via `Neo4jClient` may be more appropriate, provided you reload state to avoid overwriting with a stale entity. These practices keep relationship mapping in Spring Data Neo4j clear, safe, and consistent with the graph model.

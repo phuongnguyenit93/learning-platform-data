@@ -1,36 +1,36 @@
-# Kiểu dữ liệu metadata và giới hạn lưu trữ giữa các kho vector
+# Metadata Data Types and Storage Limits Across Vector Stores
 
-Trong Spring AI, một Document thường gồm nội dung văn bản, metadata và định danh. Metadata bổ sung thông tin để lọc, phân quyền, phân loại và truy vết tài liệu trong quá trình tìm kiếm ngữ nghĩa. Dù Document của Spring AI cho phép metadata dưới dạng Map<String, Object>, mỗi VectorStore backend có thể hỗ trợ tập kiểu dữ liệu, toán tử lọc, giới hạn kích thước và cách lập chỉ mục khác nhau.
+In Spring AI, a Document typically consists of text content, metadata, and an identifier. Metadata adds information for filtering, authorization, classification, and document traceability during semantic search. Although Spring AI's Document allows metadata as a Map<String, Object>, each VectorStore backend may support different sets of data types, filter operators, size limits, and indexing mechanisms.
 
-Vì vậy, một metadata map hợp lệ trong Java chưa chắc có thể được lưu hoặc lọc giống nhau trên mọi kho vector. Khi thiết kế ứng dụng có khả năng đổi backend, cần xác định một tập kiểu dữ liệu dùng chung, quy tắc chuyển đổi rõ ràng và các giới hạn cần kiểm tra trước khi ghi. Điều này giúp tránh mất metadata, lỗi truy vấn hoặc kết quả lọc khác nhau giữa môi trường phát triển và production.
+Therefore, a metadata map that is valid in Java is not guaranteed to be stored or filtered identically across every vector store. When designing an application that might switch backends, define a shared set of data types, clear conversion rules, and limits to validate before writing. This prevents lost metadata, query errors, or inconsistent filtering behavior between development and production environments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của metadata trong Document và VectorStore của Spring AI.
-- Phân biệt kiểu dữ liệu trong Java với kiểu dữ liệu được backend lưu trữ và hỗ trợ filter.
-- Thiết kế schema metadata có thể di chuyển giữa nhiều VectorStore.
-- Nhận diện giới hạn về kích thước payload, kiểu giá trị, số trường, index và toán tử lọc.
-- Ánh xạ metadata vào PostgreSQL/pgvector và các họ vector database khác.
-- Kiểm tra dữ liệu trước khi ghi, bảo đảm filter và quyền truy cập hoạt động nhất quán.
+- Explain the role of metadata in Spring AI's Document and VectorStore.
+- Distinguish Java data types from data types stored and filter-supported by backends.
+- Design a metadata schema portable across multiple VectorStores.
+- Identify limits on payload size, value types, field counts, indexes, and filter operators.
+- Map metadata to PostgreSQL/pgvector and other vector database families.
+- Validate data before writing, ensuring filters and access controls behave consistently.
 
-## 1. Metadata trong Document và VectorStore
+## 1. Metadata in Document and VectorStore
 
-Document của Spring AI biểu diễn một đơn vị nội dung có thể được xử lý, embedding và lưu vào VectorStore. Metadata là tập thuộc tính mô tả đơn vị nội dung đó, ví dụ nguồn, loại tài liệu, thời điểm cập nhật, tenant hoặc quyền truy cập.
+Spring AI's Document represents a unit of content that can be processed, embedded, and stored in a VectorStore. Metadata is the set of attributes describing that unit of content—such as source, document type, update timestamp, tenant, or access permissions.
 
-Một bản ghi logic có thể gồm:
+A logical record may include:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| ID | doc-2026-001-chunk-03 | Nhận diện một Document hoặc chunk |
-| Text | Nội dung của đoạn tài liệu | Nội dung được embedding và trả về |
-| Metadata | source, tenant_id, created_at | Lọc, phân quyền và truy vết |
-| Embedding | Vector số | Tìm kiếm theo tương đồng ngữ nghĩa |
+| ID | doc-2026-001-chunk-03 | Identifies a Document or chunk |
+| Text | Content of the document segment | Content to be embedded and returned |
+| Metadata | source, tenant_id, created_at | Filtering, authorization, and traceability |
+| Embedding | Numeric vector | Semantic similarity search |
 
-Metadata không phải là embedding. Embedding biểu diễn nội dung trong không gian vector; metadata giữ những thuộc tính có cấu trúc để truy vấn theo điều kiện. Một truy vấn thực tế thường kết hợp cả hai: tìm vector gần câu hỏi rồi chỉ xét các bản ghi thỏa bộ lọc tenant, loại tài liệu hoặc trạng thái.
+Metadata is not the embedding. The embedding represents content in vector space; metadata holds structured attributes for conditional queries. A real-world query typically combines both: finding vectors close to the question and considering only records that satisfy filters on tenant, document type, or status.
 
-Trong Spring AI, metadata của Document được biểu diễn bằng Map<String, Object>. Cách biểu diễn này linh hoạt ở tầng Java, nhưng không có nghĩa mọi kiểu Java đều có thể serialize, lưu trữ và truy vấn như nhau trên mọi backend.
+In Spring AI, Document metadata is represented as a Map<String, Object>. This representation is flexible at the Java layer, but that does not mean every Java type can be serialized, stored, and queried the same way across every backend.
 
-Ví dụ một metadata map:
+Example metadata map:
 
 ~~~java
 Map<String, Object> metadata = new HashMap<>();
@@ -42,72 +42,72 @@ metadata.put("is_active", true);
 metadata.put("created_at", "2026-11-28T09:30:00Z");
 ~~~
 
-Ví dụ dùng các giá trị đơn giản để dễ chuyển đổi giữa backend. Kiểu thời gian được biểu diễn thành chuỗi ISO-8601 có múi giờ để tránh phụ thuộc vào cách một driver serialize Java time object.
+The example uses simple values for portability across backends. Timestamps are represented as ISO-8601 strings with a timezone offset to avoid depending on how a particular driver serializes Java time objects.
 
-## 2. Các nhóm kiểu dữ liệu metadata
+## 2. Metadata Data Type Categories
 
-Khi thiết kế schema, hãy phân biệt kiểu dữ liệu gốc, kiểu dữ liệu có cấu trúc và kiểu dữ liệu đặc thù.
+When designing a schema, distinguish primitive types, structured types, and backend-specific types.
 
-### 2.1. Chuỗi
+### 2.1. Strings
 
-Chuỗi phù hợp cho các thuộc tính như:
+Strings are suitable for attributes such as:
 
-- source hoặc source_uri.
-- tenant_id, owner_id và document_id.
-- document_type, category, language và status.
-- version, checksum hoặc content_hash.
-- access_level nếu tập giá trị được kiểm soát.
+- source or source_uri.
+- tenant_id, owner_id, and document_id.
+- document_type, category, language, and status.
+- version, checksum, or content_hash.
+- access_level when the value set is controlled.
 
-Chuỗi là kiểu dễ di chuyển nhất giữa các hệ thống, nhưng cần quy ước về độ dài, encoding, chuẩn hóa và phân biệt chữ hoa/chữ thường. Với ID dùng để filter, nên chuẩn hóa định dạng ngay từ ingestion để tránh tenant-42 và Tenant-42 trở thành hai giá trị khác nhau ngoài ý muốn.
+Strings are the most portable type across systems, but they require conventions for length, encoding, normalization, and case sensitivity. For IDs used in filters, normalize formatting during ingestion so tenant-42 and Tenant-42 do not unintentionally become two distinct values.
 
-Không nên chuyển mọi kiểu dữ liệu thành chuỗi. Ví dụ page_number hoặc is_active cần giữ kiểu số hoặc boolean nếu backend hỗ trợ, vì khi đó phép so sánh số và logic đúng/sai rõ ràng hơn.
+Do not turn every data type into a string. For instance, page_number or is_active should keep numeric or boolean types when supported by the backend, making numeric comparisons and true/false logic cleaner.
 
-### 2.2. Số nguyên và số thực
+### 2.2. Integers and Floating-Point Numbers
 
-Số thường dùng cho:
+Numbers are commonly used for:
 
 - page_number, chunk_index, revision_number.
-- priority, rank hoặc score nghiệp vụ.
-- timestamp dạng epoch nếu hệ thống quy định rõ đơn vị.
-- kích thước tài liệu hoặc số lượng trang.
+- priority, rank, or business score.
+- epoch timestamps when the unit is explicitly defined.
+- document size or page count.
 
-Cần thống nhất miền giá trị và độ chính xác. Java có nhiều kiểu số như Integer, Long, Float, Double và BigDecimal; backend có thể chuyển chúng về một hoặc vài kiểu số riêng. Số nguyên lớn có thể mất độ chính xác nếu bị chuyển thành số thực có độ chính xác hữu hạn.
+Agree on value ranges and precision. Java has multiple numeric types such as Integer, Long, Float, Double, and BigDecimal; backends may coerce them into one or a few native numeric types. Large integers can lose precision if converted into finite-precision floating-point numbers.
 
-Không dùng một field khi lúc ghi là số nhưng lúc khác lại là chuỗi, chẳng hạn page_number = 10 ở một bản ghi và page_number = "10" ở bản ghi khác. Kiểu dữ liệu không nhất quán làm filter, sort hoặc aggregation trở nên khó đoán.
+Do not write a field as a number in one record and a string in another—for example, page_number = 10 in one record and page_number = "10" in another. Inconsistent data types make filtering, sorting, and aggregation unpredictable.
 
-### 2.3. Boolean
+### 2.3. Booleans
 
-Boolean thích hợp cho các cờ như is_active, is_public, is_deleted hoặc requires_review. Hãy lưu true/false thực sự thay vì chuỗi "true" và "false".
+Booleans are well suited for flags like is_active, is_public, is_deleted, or requires_review. Store actual true/false values rather than the strings "true" and "false".
 
-Nếu một thuộc tính có nhiều trạng thái như draft, published, archived, hãy dùng chuỗi hoặc enum được chuyển thành chuỗi. Boolean chỉ phù hợp khi thuộc tính có đúng hai trạng thái có ý nghĩa.
+If an attribute has multiple states such as draft, published, archived, use a string or an enum serialized as a string. Booleans fit only when an attribute has exactly two meaningful states.
 
-### 2.4. Ngày giờ
+### 2.4. Date and Time
 
-Metadata thời gian thường dùng để lọc tài liệu theo ngày tạo, ngày hiệu lực hoặc ngày cập nhật. Có hai cách phổ biến:
+Temporal metadata is commonly used to filter documents by creation date, effective date, or update date. There are two common approaches:
 
-- Chuỗi ISO-8601 có múi giờ, ví dụ 2026-11-28T09:30:00Z.
-- Số nguyên epoch theo một đơn vị đã quy định, ví dụ epoch milliseconds.
+- ISO-8601 strings with timezone, e.g., 2026-11-28T09:30:00Z.
+- Epoch integers in a defined unit, e.g., epoch milliseconds.
 
-Chọn một quy ước và áp dụng thống nhất. Nếu dùng epoch, tên field nên thể hiện đơn vị như created_at_epoch_ms. Nếu dùng chuỗi, luôn ghi múi giờ hoặc chuẩn hóa về UTC. Không trộn LocalDateTime không có múi giờ với Instant có múi giờ trong cùng field.
+Pick one convention and apply it uniformly. If using epoch time, include the unit in the field name, such as created_at_epoch_ms. If using strings, always include a timezone or normalize to UTC. Never mix timezone-naive LocalDateTime values with timezone-aware Instant values in the same field.
 
-Một số backend hỗ trợ kiểu datetime riêng hoặc tự chuyển kiểu thời gian khi serialize; cần kiểm tra driver và filter API của implementation. Nếu backend chỉ hỗ trợ chuỗi và số, ứng dụng phải tự chuyển đổi nhất quán.
+Some backends support native datetime types or automatically convert temporal types during serialization; check the driver and filter API of the implementation. If the backend supports only strings and numbers, the application must perform conversions consistently.
 
-### 2.5. Mảng và danh sách
+### 2.5. Arrays and Lists
 
-Danh sách có thể dùng cho tags, allowed_groups hoặc labels. Tuy nhiên, hỗ trợ array khác nhau đáng kể:
+Lists can be used for tags, allowed_groups, or labels. However, array support varies substantially:
 
-- Có backend hỗ trợ danh sách chuỗi và toán tử chứa phần tử.
-- Có backend lưu array như một giá trị JSON nhưng filter chỉ hỗ trợ một số toán tử.
-- Có backend yêu cầu khai báo schema hoặc index riêng cho từng trường scalar.
-- Có backend không cho dùng một số kiểu collection trong filter metadata.
+- Some backends support string lists and element-containment operators.
+- Some backends store arrays as JSON values while supporting only certain filter operators.
+- Some backends require explicit schema or index declarations per scalar field.
+- Some backends disallow certain collection types in metadata filters.
 
-Nếu khả năng di chuyển quan trọng, ưu tiên các field scalar cho những điều kiện lọc cốt lõi. Chỉ dùng array khi backend mục tiêu hỗ trợ rõ ràng và ứng dụng cần truy vấn theo phần tử.
+If portability matters, prefer scalar fields for core filtering conditions. Use arrays only when the target backend explicitly supports them and the application needs element-level queries.
 
-### 2.6. Object lồng nhau và JSON
+### 2.6. Nested Objects and JSON
 
-Metadata có thể chứa object lồng nhau như thông tin tác giả hoặc thuộc tính nguồn. JSON linh hoạt nhưng không phải backend nào cũng hỗ trợ truy vấn sâu, index từng đường dẫn hoặc so sánh object.
+Metadata may contain nested objects such as author details or source attributes. JSON is flexible, but not every backend supports deep queries, per-path indexing, or object comparisons.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -118,71 +118,71 @@ Ví dụ:
 }
 ~~~
 
-Nếu chỉ cần hiển thị hoặc truy vết, object lồng nhau có thể phù hợp. Nếu cần filter thường xuyên theo source.system, hãy cân nhắc đưa thành field phẳng source_system để dễ lập chỉ mục và di chuyển.
+If only needed for display or traceability, nested objects can work well. If you frequently filter by source.system, consider flattening it into a top-level source_system field for easier indexing and portability.
 
-### 2.7. Null và field vắng mặt
+### 2.7. Nulls and Missing Fields
 
-Null và field không tồn tại không phải lúc nào cũng có cùng ý nghĩa. Một backend có thể loại bỏ field null, backend khác lưu null như giá trị JSON; filter cho null cũng có thể khác nhau.
+Null and an absent field do not always carry the same meaning. One backend may drop null fields while another stores null as a JSON value; null filtering can also differ.
 
-Với metadata dùng để filter, nên bỏ field khi không có giá trị hoặc dùng một trạng thái rõ ràng như unknown nếu nghiệp vụ cần phân biệt. Tránh lưu chuỗi rỗng hoặc "null" để thay thế null vì các cách biểu diễn này tạo ra giá trị thực và có thể khớp filter ngoài ý muốn.
+For metadata used in filters, omit the field when no value exists or use an explicit state such as unknown if business logic must distinguish them. Avoid storing empty strings or "null" as stand-ins for null, because those create real values that may match filters unexpectedly.
 
-## 3. Tập kiểu dữ liệu portable
+## 3. A Portable Set of Data Types
 
-Khi ứng dụng có thể chuyển giữa nhiều VectorStore, nên định nghĩa một tập kiểu portable nhỏ và có chủ đích.
+When an application may move across multiple VectorStores, define a small, intentional set of portable types.
 
-| Kiểu logic | Biểu diễn Java khuyến nghị | Quy ước lưu trữ portable | Ví dụ |
+| Logical Type | Recommended Java Representation | Portable Storage Convention | Example |
 |---|---|---|---|
-| Text/ID | String | Chuỗi UTF-8 | tenant_id |
-| Integer | Integer hoặc Long | Số nguyên trong miền được thống nhất | page_number |
-| Decimal | Double hoặc BigDecimal đã kiểm tra | Số thực với độ chính xác được chấp nhận | confidence |
+| Text/ID | String | UTF-8 string | tenant_id |
+| Integer | Integer or Long | Integer within an agreed range | page_number |
+| Decimal | Validated Double or BigDecimal | Floating-point with acceptable precision | confidence |
 | Boolean | Boolean | true/false | is_active |
-| Date/time | Instant hoặc String ISO-8601 | UTC ISO-8601 hoặc epoch với đơn vị rõ ràng | created_at |
-| String list | List<String> | Chỉ dùng nếu backend filter hỗ trợ | tags |
-| Object | Map<String, Object> | JSON có schema và giới hạn rõ | source_details |
+| Date/time | Instant or ISO-8601 String | UTC ISO-8601 or epoch with explicit unit | created_at |
+| String list | List<String> | Use only if backend filters support it | tags |
+| Object | Map<String, Object> | JSON with explicit schema and bounds | source_details |
 
-Đối với các field dùng để filter, ưu tiên string, integer, decimal và boolean. Dùng ngày giờ theo một quy ước thống nhất. Mảng và object lồng nhau cần được kiểm tra khả năng serialize, index và filter trên từng backend.
+For fields used in filters, prioritize string, integer, decimal, and boolean. Follow one consistent convention for dates and times. Arrays and nested objects must be verified for serialization, indexing, and filtering on each backend.
 
-Một schema portable không nhất thiết phải bỏ hết khả năng riêng của backend. Có thể duy trì một nhóm field chung cho logic nghiệp vụ và một vùng metadata mở rộng dành cho tính năng riêng, nhưng cần đặt tên và ranh giới rõ ràng để không vô tình phụ thuộc vào extension đó.
+A portable schema does not have to give up every backend-specific capability. You can maintain a core set of shared fields for business logic and an extension metadata area for backend-specific features, with clear naming and boundaries so you do not accidentally depend on that extension.
 
-## 4. Giới hạn lưu trữ cần kiểm tra
+## 4. Storage Limits to Check
 
-Không có một giới hạn metadata duy nhất áp dụng cho mọi vector database. Giới hạn có thể đến từ model API, Spring AI integration, driver, giao thức truyền dữ liệu, schema backend, index hoặc chính sách của tài khoản.
+No single metadata limit applies to every vector database. Limits may originate from the model API, Spring AI integration, driver, transport protocol, backend schema, index, or account plan policies.
 
-Những nhóm giới hạn thường gặp:
+Common limit categories:
 
-| Nhóm | Câu hỏi cần kiểm tra | Hậu quả khi vượt giới hạn |
+| Category | Question to Check | Consequence of Exceeding |
 |---|---|---|
-| Tổng payload | Một bản ghi được phép có bao nhiêu byte metadata và nội dung? | Request bị từ chối hoặc bản ghi không được ghi |
-| Số field | Có giới hạn số key trong metadata không? | Không lưu được bản ghi hoặc field bị bỏ |
-| Độ dài key | Tên field tối đa bao nhiêu ký tự/byte? | Lỗi schema hoặc lỗi validation |
-| Độ dài value | Chuỗi có giới hạn độ dài không? | Từ chối, cắt hoặc tăng payload quá mức |
-| Kiểu dữ liệu | Backend chấp nhận scalar, array, object, null nào? | Serialization error hoặc filter không hỗ trợ |
-| Độ sâu JSON | Object lồng nhau sâu đến mức nào? | Lỗi parse, giới hạn payload hoặc không index được |
-| Số chiều vector | Cột/index yêu cầu dimensions nào? | Vector không phù hợp schema |
-| Index/filter | Field nào được index và toán tử nào được hỗ trợ? | Filter lỗi hoặc truy vấn chậm |
-| Tốc độ ghi | Có giới hạn batch, request rate hoặc kích thước batch không? | Throttling, timeout hoặc partial failure |
+| Total payload | How many bytes of metadata and content are allowed per record? | Request rejected or record fails to write |
+| Field count | Is there a limit on the number of metadata keys? | Record fails to save or fields are dropped |
+| Key length | What is the maximum character/byte length for field names? | Schema error or validation failure |
+| Value length | Do strings have length limits? | Rejection, truncation, or excessive payload growth |
+| Data types | Which scalar, array, object, and null types does the backend accept? | Serialization error or unsupported filter |
+| JSON depth | How deeply can objects be nested? | Parse error, payload limit hit, or unindexable fields |
+| Vector dimensions | What dimensions does the column/index require? | Vector incompatible with schema |
+| Index/filter | Which fields are indexed and which operators are supported? | Filter error or slow queries |
+| Write throughput | Are there batch limits, request rate limits, or batch size limits? | Throttling, timeout, or partial failure |
 
-Kích thước metadata có thể ảnh hưởng cả chi phí lưu trữ lẫn độ trễ truy vấn. Một object JSON rất lớn hoặc hàng trăm field không cần thiết làm tăng payload, index và công việc serialize. Chỉ lưu thông tin phục vụ filter, truy vết hoặc hiển thị kết quả.
+Metadata size affects both storage cost and query latency. A huge JSON object or hundreds of unnecessary fields inflate payloads, indexes, and serialization overhead. Store only information that serves filtering, traceability, or result display.
 
-Không nên hard-code một con số giới hạn chung vào lớp domain. Hãy lưu giới hạn theo backend và phiên bản đang triển khai trong cấu hình vận hành, sau đó xác minh với tài liệu chính thức và thử nghiệm có kiểm soát.
+Do not hard-code a single universal limit constant into the domain layer. Store limits per deployed backend and version in operational configuration, then verify them against official documentation and controlled tests.
 
-## 5. Khác biệt giữa các họ VectorStore
+## 5. Differences Across VectorStore Families
 
-Các backend vector có mô hình metadata khác nhau. Bảng sau mô tả định hướng thiết kế; chi tiết về giới hạn, kiểu dữ liệu và filter cần xác nhận theo phiên bản server, SDK và integration thực tế.
+Vector backends use different metadata models. The table below outlines design guidance; exact limits, data types, and filter support must be verified against your actual server version, SDK, and integration.
 
-| Backend | Mô hình metadata thường gặp | Điểm cần chú ý khi thiết kế |
+| Backend | Typical Metadata Model | Key Design Considerations |
 |---|---|---|
-| PostgreSQL + pgvector | Cột JSONB hoặc cấu trúc quan hệ bên cạnh cột vector | Kiểu JSON được lưu linh hoạt; filter có thể dùng biểu thức JSONB hoặc filter abstraction của Spring AI; index cần được thiết kế riêng |
-| Pinecone | Metadata object với các scalar và một số dạng danh sách được hỗ trợ | Có giới hạn kích thước metadata theo record và quy tắc kiểu/array riêng; kiểm tra filter operators và field được index |
-| Qdrant | Payload JSON gắn với point | Payload linh hoạt, hỗ trợ filter theo key và kiểu; cần tạo payload index cho field được lọc thường xuyên |
-| Milvus | Scalar fields, schema collection và khả năng lưu JSON/dynamic field tùy cấu hình | Field schema, kiểu scalar, dynamic field và JSON path có hành vi riêng; cần thiết kế schema/index theo phiên bản |
-| Chroma | Metadata theo record với tập kiểu scalar và điều kiện lọc riêng | Xác minh kiểu giá trị và toán tử where; không mặc định array/object lồng nhau hoạt động như JSONB |
-| Redis vector search | Hash hoặc JSON document cùng vector field | Kiểu và đường dẫn filter phụ thuộc HASH/JSON; cần khai báo schema/index cho field truy vấn |
-| Elasticsearch/OpenSearch vector | Document JSON với dense vector và field mapping | Mapping quyết định kiểu, analyzer và khả năng filter; field động có thể gây mapping explosion |
+| PostgreSQL + pgvector | JSONB column or relational columns alongside the vector column | JSON types are stored flexibly; filters can use JSONB expressions or Spring AI's filter abstraction; indexes require dedicated design |
+| Pinecone | Metadata object with scalars and certain supported list forms | Per-record metadata size limits and specific type/array rules apply; check supported filter operators and indexed fields |
+| Qdrant | JSON payload attached to a point | Flexible payload supporting filtering by key and type; create payload indexes for frequently filtered fields |
+| Milvus | Scalar fields, collection schema, and optional JSON/dynamic fields depending on configuration | Field schemas, scalar types, dynamic fields, and JSON paths have specific behavior; design schema/indexes per version |
+| Chroma | Per-record metadata with specific scalar types and filter conditions | Verify supported value types and where operators; do not assume arrays/nested objects behave like JSONB |
+| Redis vector search | Hash or JSON document alongside a vector field | Filter types and paths depend on HASH vs. JSON; declare schema/indexes for queried fields |
+| Elasticsearch/OpenSearch vector | JSON document with dense vector and field mappings | Mappings govern types, analyzers, and filterability; dynamic fields can cause mapping explosion |
 
-### 5.1. PostgreSQL và pgvector
+### 5.1. PostgreSQL and pgvector
 
-Trong cách tích hợp phổ biến, vector được lưu ở cột vector, còn metadata có thể được lưu trong JSONB. Ví dụ cấu trúc SQL minh họa:
+In a common integration pattern, vectors reside in a vector column while metadata is stored in JSONB. Illustrative SQL structure:
 
 ~~~sql
 CREATE TABLE knowledge_chunks (
@@ -193,14 +193,14 @@ CREATE TABLE knowledge_chunks (
 );
 ~~~
 
-Ở đây vector(1536) quy định số chiều embedding, còn JSONB chứa metadata. Hai phần có schema và mục đích khác nhau: số chiều vector phải khớp model profile; metadata cần tuân thủ quy ước kiểu dữ liệu của ứng dụng.
+Here vector(1536) defines the embedding dimensions, while JSONB holds the metadata. The two columns have distinct schemas and purposes: vector dimensions must match the model profile; metadata must follow the application's data type conventions.
 
-Ví dụ ghi metadata:
+Example writing metadata:
 
 ~~~sql
 INSERT INTO knowledge_chunks (content, embedding, metadata)
 VALUES (
-    'Quy trình cấp quyền truy cập',
+    'Access provisioning procedure',
     '[0.12, 0.34, 0.56]'::vector,
     '{
       "tenant_id": "tenant-42",
@@ -211,33 +211,33 @@ VALUES (
 );
 ~~~
 
-Vector trong ví dụ chỉ có ba thành phần để minh họa cú pháp; không thể chèn vào cột vector(1536) ở trên. Khi triển khai, vector phải có đúng số chiều đã khai báo.
+The vector in the example has only three components to illustrate syntax; it cannot be inserted into the vector(1536) column above. In deployment, the vector must match the declared dimensionality.
 
-JSONB hỗ trợ nhiều kiểu JSON, nhưng không có nghĩa mọi đường dẫn đều tự động có index. Có thể tạo GIN index cho một số kiểu truy vấn JSONB hoặc expression index cho field được lọc thường xuyên. Cú pháp filter của Spring AI cũng phụ thuộc VectorStore implementation và phiên bản; cần kiểm tra biểu thức được chuyển thành SQL như thế nào.
+JSONB supports many JSON types, but that does not mean every path is automatically indexed. You can create GIN indexes for certain JSONB query patterns or expression indexes for frequently filtered fields. Spring AI's filter translation also depends on the VectorStore implementation and version; inspect how expressions are translated into SQL.
 
-### 5.2. Pinecone, Qdrant và các backend payload
+### 5.2. Pinecone, Qdrant, and Payload-Based Backends
 
-Một số backend lưu metadata như object đi kèm vector record. Dù object có thể linh hoạt, vẫn có giới hạn về tổng kích thước, kiểu giá trị, độ dài chuỗi và các toán tử filter.
+Some backends store metadata as an object attached to each vector record. Although the object can be flexible, limits still apply to total size, value types, string lengths, and filter operators.
 
-Với Qdrant, payload index cho các field được lọc nhiều giúp tối ưu truy vấn. Với Pinecone, cần tuân thủ tập kiểu metadata và giới hạn kích thước record được công bố cho loại index/plan đang dùng. Không nên giả định một object JSON hợp lệ với PostgreSQL cũng sẽ hợp lệ nguyên trạng trên các backend này.
+In Qdrant, creating payload indexes on heavily filtered fields optimizes query execution. In Pinecone, adhere to the supported metadata types and per-record size limits published for your index type/plan. Never assume a JSON object valid in PostgreSQL is automatically valid as-is on these backends.
 
-### 5.3. Milvus, Chroma và backend có schema riêng
+### 5.3. Milvus, Chroma, and Schema-Defined Backends
 
-Một số backend yêu cầu khai báo field trong collection schema hoặc chỉ hỗ trợ filter hiệu quả trên scalar field. Dynamic field hoặc JSON field có thể giúp linh hoạt hơn nhưng vẫn có quy tắc riêng về index và biểu thức filter.
+Some backends require declaring fields in a collection schema or support efficient filtering only on scalar fields. Dynamic fields or JSON fields can add flexibility but still follow specific indexing and filter expression rules.
 
-Khi chuyển backend, cần kiểm tra:
+When switching backends, check:
 
-- Field có phải khai báo trước không?
-- Giá trị có thể là string, integer, float, boolean, array hay JSON object?
-- Filter có hỗ trợ nested path hoặc membership không?
-- Có cần tạo index riêng cho từng field không?
-- Backend xử lý field vắng mặt, null và kiểu không khớp như thế nào?
+- Must fields be declared in advance?
+- Can values be string, integer, float, boolean, array, or JSON object?
+- Do filters support nested paths or membership checks?
+- Must separate indexes be created per field?
+- How does the backend handle absent fields, nulls, and type mismatches?
 
-## 6. Thiết kế metadata cho Spring AI
+## 6. Designing Metadata for Spring AI
 
-Vì Document dùng Map<String, Object>, ứng dụng nên tạo metadata qua một factory hoặc mapper thay vì để mỗi lớp tự thêm key tùy ý. Điều này giúp kiểm soát tên field, kiểu dữ liệu và quy tắc chuyển đổi.
+Because Document uses Map<String, Object>, the application should construct metadata through a factory or mapper rather than letting every class insert arbitrary keys. This keeps field names, data types, and conversion rules under control.
 
-Ví dụ một factory đơn giản:
+Example of a simple factory:
 
 ~~~java
 import java.time.Instant;
@@ -276,22 +276,22 @@ public final class DocumentMetadataFactory {
 }
 ~~~
 
-Factory giúp mọi Document có cùng tên field và cùng kiểu. Trong hệ thống thực tế, có thể bổ sung validation độ dài, tập giá trị hợp lệ, chuẩn hóa Unicode và quy tắc chuyển đổi thời gian.
+A factory ensures every Document shares the same field names and types. In production code, you can add length validation, allowed value sets, Unicode normalization, and timestamp conversion rules.
 
-Khi tạo Document, truyền metadata đã được chuẩn hóa theo API của phiên bản Spring AI đang dùng. Một số phiên bản hỗ trợ constructor nhận text và metadata; phiên bản khác có thể cung cấp builder hoặc phương thức tạo Document. Hãy dùng đúng API trong dự án.
+When creating a Document, pass the normalized metadata using the API of your Spring AI version. Some versions provide constructors accepting text and metadata; others provide builders or factory methods. Use the API matching your project.
 
-### Quy ước đặt tên
+### Naming Conventions
 
-- Dùng tên field ổn định, dễ đọc, ví dụ tenant_id, document_type, created_at.
-- Tránh đổi kiểu của cùng field giữa các bản ghi.
-- Tránh tên trùng với field nội bộ hoặc field đặc biệt của backend.
-- Dùng namespace hoặc tiền tố cho metadata riêng của ứng dụng nếu cần.
-- Định nghĩa field bắt buộc và field tùy chọn.
-- Ghi rõ field nào dùng để filter, field nào chỉ phục vụ hiển thị/truy vết.
+- Use stable, readable field names such as tenant_id, document_type, created_at.
+- Avoid changing the type of the same field across records.
+- Avoid names that collide with internal or reserved backend fields.
+- Use a namespace or prefix for application-specific metadata if needed.
+- Explicitly define required fields vs. optional fields.
+- Document which fields are used for filtering vs. only for display/traceability.
 
-## 7. Metadata filter và index
+## 7. Metadata Filters and Indexes
 
-Metadata chỉ hữu ích cho tìm kiếm có điều kiện khi VectorStore và backend hỗ trợ filter trên field đó. Ví dụ ứng dụng muốn tìm tài liệu thuộc tenant-42, đang active và là policy:
+Metadata is only useful for conditional search when the VectorStore and backend support filtering on that field. For example, suppose an application wants documents belonging to tenant-42 that are active and of type policy:
 
 ~~~text
 tenant_id = "tenant-42"
@@ -299,49 +299,49 @@ AND is_active = true
 AND document_type = "policy"
 ~~~
 
-Đây là biểu thức logic minh họa. Cú pháp cụ thể của Spring AI filter expression và toán tử được hỗ trợ phụ thuộc VectorStore implementation.
+This is an illustrative logical expression. Exact Spring AI filter expression syntax and supported operators depend on the VectorStore implementation.
 
-Các kiểu dữ liệu ảnh hưởng trực tiếp đến filter:
+Data types directly affect filtering:
 
-| Kiểu | Điều kiện thường gặp | Lưu ý |
+| Type | Common Conditions | Notes |
 |---|---|---|
-| String | bằng, khác, prefix hoặc membership tùy backend | Chuẩn hóa chữ hoa/thường và encoding |
-| Number | bằng, lớn hơn, nhỏ hơn, khoảng | Tránh trộn integer và string |
-| Boolean | true/false | Dùng boolean thực |
-| Date/time | trước, sau, khoảng thời gian | Chọn ISO-8601 hoặc epoch nhất quán |
-| Array | chứa phần tử hoặc giao tập hợp nếu hỗ trợ | Cú pháp và index khác nhau |
-| Object | lọc theo đường dẫn nếu hỗ trợ | Có thể cần JSON path hoặc field phẳng |
+| String | equals, not equals, prefix, or membership depending on backend | Normalize casing and encoding |
+| Number | equals, greater than, less than, range | Avoid mixing integers and strings |
+| Boolean | true/false | Use native booleans |
+| Date/time | before, after, time range | Choose consistent ISO-8601 or epoch |
+| Array | contains element or set intersection if supported | Syntax and indexing differ |
+| Object | path filtering if supported | May require JSON path or flattened fields |
 
-Field được lọc thường xuyên nên có index phù hợp nếu backend hỗ trợ. Không cần index mọi metadata field: index làm tăng chi phí ghi, dung lượng và công việc cập nhật. Hãy dựa trên query pattern thực tế để chọn field cần index.
+Frequently filtered fields should have appropriate indexes when supported by the backend. Do not index every metadata field: indexes increase write cost, storage footprint, and update overhead. Choose fields to index based on actual query patterns.
 
-### Filter không thay thế kiểm soát truy cập
+### Filters Do Not Replace Access Control
 
-Nếu ứng dụng dùng tenant_id hoặc access_group để phân quyền, filter phải được xây dựng từ danh tính đã xác thực ở server. Không lấy trực tiếp tenant_id hoặc quyền truy cập từ nội dung query do người dùng gửi rồi tin rằng filter đó là đủ.
+If the application uses tenant_id or access_group for authorization, filters must be constructed from server-side authenticated identity. Never take tenant_id or access permissions straight from a user-submitted query and assume that filter suffices.
 
-Thiết kế cần bảo đảm:
+Design must guarantee:
 
-- Backend chỉ trả về bản ghi thuộc phạm vi người dùng được phép.
-- Filter quyền truy cập được áp dụng ở mọi đường truy vấn, kể cả truy vấn nội bộ.
-- Không cho người dùng tự sửa metadata phân quyền thông qua API ghi tài liệu.
-- Kiểm thử trường hợp tenant A không thể truy xuất dữ liệu tenant B.
-- Không ghi thông tin bí mật hoặc dữ liệu cá nhân không cần thiết vào metadata.
+- The backend returns only records within the user's authorized scope.
+- Access-control filters are enforced on every query path, including internal queries.
+- Users cannot modify authorization metadata through document-writing APIs.
+- Tests verify that tenant A cannot retrieve tenant B's data.
+- Secrets or unnecessary personal data are never written into metadata.
 
-## 8. Kiểm tra metadata trước khi lưu
+## 8. Validating Metadata Before Storage
 
-Một lớp validation nên chạy trước khi gửi Document tới VectorStore. Những kiểm tra cơ bản:
+A validation layer should run before sending Documents to the VectorStore. Basic checks include:
 
-1. Key không rỗng và tuân theo quy ước tên.
-2. Giá trị thuộc tập kiểu dữ liệu cho phép.
-3. Chuỗi không vượt giới hạn ứng dụng đặt ra.
-4. Số nằm trong miền và độ chính xác được chấp nhận.
-5. Array có số phần tử và kiểu phần tử hợp lệ.
-6. Object lồng nhau có độ sâu và tổng kích thước giới hạn.
-7. Field bắt buộc như tenant_id và document_type luôn có giá trị.
-8. Không chứa dữ liệu nhạy cảm không cần thiết.
+1. Keys are non-empty and follow naming conventions.
+2. Values belong to the allowed set of data types.
+3. Strings do not exceed application-defined limits.
+4. Numbers fall within accepted ranges and precision.
+5. Arrays have valid element counts and element types.
+6. Nested objects have bounded depth and total size.
+7. Required fields such as tenant_id and document_type are always present.
+8. No unnecessary sensitive data is included.
 
-Nên đặt giới hạn nội bộ thấp hơn giới hạn cứng của backend để có khoảng dự phòng cho serialization, encoding và metadata bổ sung. Nếu backend thay đổi giới hạn hoặc SDK thêm field hệ thống, ứng dụng vẫn có thể hoạt động trong vùng an toàn.
+Set internal limits below the backend's hard limits to leave headroom for serialization, encoding, and system-added metadata. If a backend adjusts limits or an SDK adds system fields, the application continues operating within a safe margin.
 
-### Ví dụ kiểm tra tập kiểu portable
+### Example Validating a Portable Type Set
 
 ~~~java
 import java.util.Map;
@@ -391,51 +391,51 @@ public final class MetadataValidator {
 }
 ~~~
 
-Đây là ví dụ allowlist nhỏ cho schema portable. Trong code production, nên kiểm tra kiểu theo từng key, giới hạn độ dài chuỗi, kiểm tra giá trị hữu hạn của số thực và kiểm tra field bắt buộc. Không nên chỉ kiểm tra một danh sách kiểu chung vì page_number cần là số nguyên, còn tenant_id cần là chuỗi.
+This is a small allowlist example for a portable schema. In production code, validate types per key, enforce string length limits, check floating-point values for finiteness, and verify required fields. Checking only a shared list of types is insufficient because page_number must be an integer while tenant_id must be a string.
 
-## 9. Di chuyển metadata giữa các VectorStore
+## 9. Migrating Metadata Across VectorStores
 
-Chuyển từ backend này sang backend khác cần một bước mapping, không nên serialize Map<String, Object> rồi gửi nguyên trạng mà không kiểm tra.
+Moving from one backend to another requires a mapping step—never serialize Map<String, Object> and send it verbatim without verification.
 
-Một quy trình di chuyển:
+A migration workflow:
 
-1. Xuất schema metadata hiện tại: key, kiểu, độ dài, nullability và tần suất sử dụng.
-2. Liệt kê các filter expression đang được ứng dụng sử dụng.
-3. Đối chiếu kiểu dữ liệu và operator với backend đích.
-4. Chuyển đổi kiểu ngày giờ, số, array và object theo schema portable.
-5. Tạo collection/table/index mới theo giới hạn và filter capabilities của backend đích.
-6. Nạp thử một tập dữ liệu đại diện, bao gồm giá trị biên và field vắng mặt.
-7. Chạy lại các truy vấn filter và kiểm thử phân quyền.
-8. So sánh số bản ghi, metadata sau đọc lại và chất lượng retrieval.
-9. Chuyển traffic sau khi xác nhận kết quả; giữ khả năng quay lại backend cũ trong thời gian theo dõi.
+1. Export the current metadata schema: keys, types, lengths, nullability, and usage frequency.
+2. List all filter expressions currently used by the application.
+3. Cross-check data types and operators against the target backend.
+4. Convert dates/times, numbers, arrays, and objects according to the portable schema.
+5. Create the new collection/table/index respecting the target backend's limits and filter capabilities.
+6. Load a representative test dataset, including boundary values and absent fields.
+7. Re-run filter queries and authorization tests.
+8. Compare record counts, read-back metadata, and retrieval quality.
+9. Cut over traffic after verifying results; keep rollback capability to the old backend during monitoring.
 
-Ví dụ, một backend có thể lưu created_at dưới dạng timestamp, còn backend khác chỉ nhận string. Mapper cần chuyển cả dữ liệu cũ và filter truy vấn sang cùng quy ước; nếu chỉ chuyển dữ liệu mà không chuyển filter, truy vấn theo thời gian có thể không trả kết quả.
+For example, one backend might store created_at as a timestamp while another accepts only strings. The mapper must convert both historical data and query filters to the same convention; converting only the data without converting filters can cause time-based queries to return no results.
 
-Một backend có thể hỗ trợ array membership, trong khi backend khác không hỗ trợ. Khi đó, cần quyết định đưa array thành nhiều scalar field, dùng field phẳng riêng hoặc thực hiện một phần lọc ở ứng dụng. Cần đánh giá chi phí và tính đúng đắn trước khi chọn cách thay thế.
+One backend may support array membership while another does not. In that case, decide whether to split the array into multiple scalar fields, use dedicated flat fields, or perform partial filtering in the application. Evaluate cost and correctness before choosing an alternative.
 
-## 10. Các lỗi thường gặp
+## 10. Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Mitigation |
 |---|---|---|
-| Lưu mọi metadata thành chuỗi | So sánh số và boolean không còn đúng kiểu | Giữ kiểu scalar phù hợp |
-| Cùng key nhưng khác kiểu giữa các Document | Filter hoặc serialization lỗi, kết quả không nhất quán | Dùng schema và metadata factory |
-| Đưa object lớn vào metadata | Payload và index tăng, filter khó tối ưu | Chỉ lưu field cần thiết; chuyển dữ liệu lớn sang kho nội dung |
-| Dùng array mà không kiểm tra backend | Không lưu được hoặc không filter được | Xác minh array support và operator |
-| Dùng null, chuỗi rỗng và field vắng mặt lẫn lộn | Điều kiện lọc khó dự đoán | Định nghĩa rõ nullability |
-| Index mọi field | Tăng dung lượng và chi phí ghi | Chỉ index field theo query pattern |
-| Dùng metadata filter làm cơ chế phân quyền duy nhất | Người dùng có thể truy vấn sai tenant nếu filter bị bỏ qua | Xây filter phía server và kiểm thử cách ly dữ liệu |
-| Di chuyển dữ liệu nhưng không chuyển filter | Kết quả tìm kiếm khác sau migration | Version hóa và kiểm thử cả schema lẫn truy vấn |
-| Không giới hạn key/value | Payload quá lớn hoặc bị backend từ chối | Validate theo schema portable và giới hạn nội bộ |
+| Storing all metadata as strings | Numeric and boolean comparisons lose type semantics | Preserve appropriate scalar types |
+| Same key with different types across Documents | Filter or serialization errors, inconsistent results | Use a schema and metadata factory |
+| Putting large objects in metadata | Payload and index bloat, hard-to-optimize filters | Store only necessary fields; keep large payloads in content storage |
+| Using arrays without checking backend support | Fails to store or fails to filter | Verify array support and operators |
+| Mixing null, empty strings, and absent fields | Unpredictable filter conditions | Define nullability clearly |
+| Indexing every field | Increases storage footprint and write cost | Index fields based on query patterns |
+| Using metadata filters as the sole authorization check | Users may query across tenants if filters are bypassed | Build filters server-side and test data isolation |
+| Migrating data without migrating filters | Search results diverge after migration | Version and test both schema and queries |
+| Leaving key/value sizes unbounded | Payload too large or rejected by backend | Validate against portable schema and internal bounds |
 
-## Ghi nhớ
+## Key Takeaways
 
-- Document của Spring AI có nội dung, ID và metadata; metadata được biểu diễn bằng Map<String, Object>.
-- Kiểu Java hợp lệ chưa chắc được mọi VectorStore lưu hoặc filter giống nhau.
-- String, integer, decimal và boolean thường là nền tảng tốt cho schema metadata portable.
-- Ngày giờ cần quy ước UTC ISO-8601 hoặc epoch với đơn vị rõ ràng.
-- Array, object lồng nhau, null và filter operator phải được kiểm tra theo backend.
-- Giới hạn lưu trữ có thể liên quan payload, số field, độ dài key/value, kiểu dữ liệu, index và quota.
-- PostgreSQL/pgvector thường kết hợp cột vector với JSONB; các backend khác có schema và payload model riêng.
-- Chỉ index field có nhu cầu truy vấn thực tế; validate metadata trước khi ghi.
-- Metadata filter cần được xây dựng phía server và kết hợp với kiểm soát truy cập.
-- Khi đổi VectorStore, phải mapping dữ liệu và chuyển cả filter, index cùng kiểm thử phân quyền.
+- Spring AI's Document has content, an ID, and metadata; metadata is represented as Map<String, Object>.
+- Valid Java types are not guaranteed to be stored or filtered identically by every VectorStore.
+- String, integer, decimal, and boolean usually form a solid foundation for a portable metadata schema.
+- Dates and times need UTC ISO-8601 or epoch integers with an explicit unit.
+- Arrays, nested objects, nulls, and filter operators must be verified per backend.
+- Storage limits can affect payload size, field counts, key/value lengths, data types, indexes, and quotas.
+- PostgreSQL/pgvector commonly pairs a vector column with JSONB; other backends use their own schemas and payload models.
+- Index only fields with real query needs; validate metadata before writing.
+- Metadata filters should be constructed server-side and paired with access controls.
+- When switching VectorStores, map data and migrate filters, indexes, and authorization tests together.

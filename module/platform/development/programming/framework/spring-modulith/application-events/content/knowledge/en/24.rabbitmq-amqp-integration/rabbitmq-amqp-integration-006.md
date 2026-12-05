@@ -1,14 +1,14 @@
 # Prefetch
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua sự kiện nghiệp vụ. Khi sự kiện được chuyển qua RabbitMQ bằng AMQP, consumer phải nhận message với tốc độ phù hợp với năng lực xử lý của nó. RabbitMQ cung cấp cơ chế **prefetch** thông qua Quality of Service (QoS) để giới hạn số message đã giao nhưng chưa được consumer xác nhận (unacknowledged messages).
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable modules to communicate via business events. When events are forwarded through RabbitMQ using AMQP, consumers must receive messages at a pace aligned with their processing capacity. RabbitMQ provides **prefetch** via Quality of Service (QoS) to limit the number of messages delivered to a consumer that remain unacknowledged (unacknowledged messages).
 
-Prefetch là cơ chế backpressure ở phía consumer. Nó điều tiết lượng công việc đang nằm trong tay consumer, tránh để một consumer nhận quá nhiều message khi chưa xử lý xong. Giá trị phù hợp phụ thuộc vào thời gian xử lý, kích thước message, số consumer đồng thời, mức độ song song và yêu cầu phân phối công bằng.
+Prefetch is a consumer-side backpressure mechanism. It regulates the amount of in-flight work held by a consumer, preventing one consumer from pulling too many messages before finishing processing. The right value depends on processing duration, message size, concurrent consumer count, degree of parallelism, and fair-distribution requirements.
 
-## 1. Prefetch giải quyết vấn đề gì?
+## 1. What problem does prefetch solve?
 
-Giả sử module Order phát event OrderConfirmed. Adapter gửi event tới RabbitMQ, còn một ứng dụng Inventory nhận message để giữ hàng. Nếu consumer nhận message nhanh hơn khả năng xử lý, nhiều message sẽ nằm trong bộ nhớ của consumer hoặc ở trạng thái đã giao nhưng chưa xác nhận. Điều này làm tăng áp lực bộ nhớ, kéo dài thời gian chờ và có thể khiến một consumer giữ quá nhiều công việc trong khi consumer khác đang rảnh.
+Suppose the Order module emits an OrderConfirmed event. An adapter sends the event to RabbitMQ, while an Inventory application receives the message to reserve stock. If the consumer receives messages faster than it can process them, many messages accumulate in consumer memory or remain in a delivered-but-unacknowledged state. This increases memory pressure, lengthens wait times, and can leave one consumer holding too much work while another consumer sits idle.
 
-Prefetch giới hạn số message chưa được acknowledge mà broker có thể giao cho một consumer tại một thời điểm. Khi consumer xử lý và acknowledge message, broker có thể giao thêm message để lấp đầy hạn mức.
+Prefetch limits how many unacknowledged messages the broker can deliver to a consumer at a time. As the consumer processes and acknowledges messages, the broker can deliver additional messages to fill the quota.
 
 ~~~mermaid
 flowchart LR
@@ -22,62 +22,62 @@ flowchart LR
     G --> A
 ~~~
 
-Ví dụ, nếu mỗi consumer có prefetch bằng 10, broker có thể giao tối đa 10 message chưa xác nhận cho từng consumer theo semantics per-consumer của RabbitMQ. Khi Consumer A acknowledge một message, một message khác có thể được giao cho A nếu queue còn dữ liệu. Consumer B có hạn mức riêng.
+For example, if each consumer has prefetch set to 10, the broker can deliver up to 10 unacknowledged messages per consumer under RabbitMQ's per-consumer semantics. When Consumer A acknowledges a message, another message can be delivered to A if data remains in the queue. Consumer B has its own quota.
 
-Prefetch điều tiết số lượng message đang được xử lý hoặc chờ xử lý ở phía consumer. Nó không giới hạn tốc độ publisher, không thay thế publisher confirms và không chứng minh consumer đã hoàn tất nghiệp vụ. Đây là ba cơ chế ở các vị trí khác nhau trong luồng messaging.
+Prefetch regulates the number of messages being processed or awaiting processing on the consumer side. It does not limit publisher rate, does not replace publisher confirms, and does not prove the consumer completed business logic. These are three mechanisms at different points in the messaging flow.
 
-## 2. Unacknowledged message và consumer acknowledgement
+## 2. Unacknowledged messages and consumer acknowledgement
 
-RabbitMQ phân biệt message còn trong queue và message đã giao cho consumer nhưng chưa được xác nhận. Message chưa xác nhận được gọi là **unacknowledged**. Với acknowledgement thủ công, consumer phải gửi ACK sau khi xử lý thành công; khi channel hoặc connection đóng trước ACK, broker có thể đưa message chưa xác nhận trở lại trạng thái có thể giao cho consumer khác.
+RabbitMQ distinguishes messages still in a queue from messages already delivered to a consumer but not yet acknowledged. Unconfirmed messages are called **unacknowledged**. With manual acknowledgement, the consumer must send an ACK after successful processing; when a channel or connection closes before ACK, the broker can return unacknowledged messages to a deliverable state for another consumer.
 
-Các thao tác acknowledgement thường gặp trong AMQP 0-9-1:
+Common acknowledgement operations in AMQP 0-9-1:
 
-| Thao tác | Ý nghĩa |
+| Operation | Meaning |
 |---|---|
-| ACK | Consumer xác nhận đã xử lý message |
-| NACK | Consumer từ chối message; có thể yêu cầu requeue |
-| Reject | Từ chối một message; có thể yêu cầu requeue |
-| Requeue | Đưa message trở lại queue để giao lại |
-| Dead-letter | Chuyển message sang dead-letter exchange nếu queue được cấu hình phù hợp |
+| ACK | Consumer confirms the message was processed |
+| NACK | Consumer rejects the message; can request requeue |
+| Reject | Rejects a single message; can request requeue |
+| Requeue | Returns the message to the queue for redelivery |
+| Dead-letter | Routes the message to a dead-letter exchange if the queue is configured accordingly |
 
-Trong Spring AMQP, acknowledge mode quyết định container và listener phối hợp xác nhận message như thế nào:
+In Spring AMQP, the acknowledge mode dictates how the container and listener coordinate confirming messages:
 
-- **AUTO:** container xác nhận sau khi listener xử lý thành công; khi listener ném exception, container áp dụng error handling và reject/requeue theo cấu hình.
-- **MANUAL:** listener chủ động gửi ACK/NACK qua channel.
-- **NONE:** message được giao theo chế độ auto-ack của broker; broker coi message đã được xác nhận ngay khi giao.
+- **AUTO:** container acknowledges after the listener completes successfully; when the listener throws an exception, the container applies error handling and reject/requeue per configuration.
+- **MANUAL:** listener explicitly sends ACK/NACK via the channel.
+- **NONE:** messages are delivered under broker auto-ack mode; the broker considers messages confirmed immediately upon delivery.
 
-Prefetch có ý nghĩa khi broker theo dõi các message chưa xác nhận. Với chế độ auto-ack/NONE, broker không giữ message ở trạng thái unacknowledged để chờ listener xử lý xong, vì vậy prefetch không cung cấp cùng mức backpressure như chế độ có acknowledgement.
+Prefetch matters when the broker tracks unacknowledged messages. With auto-ack/NONE mode, the broker does not keep messages in an unacknowledged state waiting for listener completion, so prefetch does not provide the same level of backpressure as acknowledged modes.
 
-Với các luồng nghiệp vụ cần độ tin cậy, thường nên dùng acknowledgement sau khi listener hoàn thành công việc cần thiết. Nếu ACK trước khi dữ liệu nghiệp vụ được commit, ứng dụng có thể mất message khi process dừng sau ACK nhưng trước khi hoàn tất xử lý. Nếu ACK quá muộn hoặc listener bị treo, message tiếp tục chiếm một slot prefetch.
+For business flows requiring reliability, acknowledgement should usually happen after the listener finishes the required work. If ACKing before business data is committed, the application can lose messages if the process stops after ACK but before finishing processing. If ACKing too late or if the listener hangs, the message continues occupying a prefetch slot.
 
-## 3. RabbitMQ QoS và phạm vi áp dụng
+## 3. RabbitMQ QoS and scope of application
 
-AMQP 0-9-1 có lệnh QoS để thiết lập giới hạn delivery. Trong RabbitMQ, cách áp dụng prefetch có một điểm cần hiểu rõ: mặc định, khi cờ global không được bật, prefetch được áp dụng riêng cho từng consumer. Đây là hành vi mở rộng của RabbitMQ so với cách diễn giải channel-wide thường gặp trong đặc tả AMQP.
+AMQP 0-9-1 provides a QoS command to set delivery limits. In RabbitMQ, there is an important detail in how prefetch is applied: by default, when the global flag is not enabled, prefetch applies individually per consumer. This is a RabbitMQ extension compared to the channel-wide interpretation commonly found in the AMQP specification.
 
-Có hai phạm vi chính:
+There are two main scopes:
 
-| Phạm vi | Hành vi trong RabbitMQ |
+| Scope | Behavior in RabbitMQ |
 |---|---|
-| Per-consumer (global=false) | Mỗi consumer trên channel có giới hạn unacknowledged riêng |
-| Per-channel (global=true) | Các consumer trên cùng channel chia sẻ một giới hạn unacknowledged |
+| Per-consumer (global=false) | Each consumer on the channel has its own unacknowledged limit |
+| Per-channel (global=true) | Consumers on the same channel share a single unacknowledged limit |
 
-Nếu có hai consumer trên cùng channel và đặt prefetch 10 theo per-consumer, mỗi consumer có thể giữ tối đa 10 message chưa ACK, tức tổng cộng có thể là 20. Nếu đặt thêm giới hạn global 15, cả hai consumer cùng chịu giới hạn chung đó; giới hạn per-consumer và channel-wide có thể cùng có hiệu lực.
+If two consumers share the same channel and per-consumer prefetch is set to 10, each consumer can hold up to 10 unacked messages, meaning 20 total. If an additional global limit of 15 is set, both consumers are subject to that shared cap; per-consumer and channel-wide limits can take effect together.
 
-Trong RabbitMQ, giá trị prefetch bằng 0 có nghĩa là không đặt giới hạn số message chưa xác nhận. Điều này có thể khiến consumer nhận lượng message rất lớn trước khi xử lý xong. Với ứng dụng có payload lớn hoặc listener xử lý chậm, unlimited prefetch thường làm tăng rủi ro bộ nhớ và giảm khả năng phân phối công bằng.
+In RabbitMQ, a prefetch value of 0 means no limit on unacknowledged messages. This can cause a consumer to receive a very large volume of messages before completing processing. For applications with large payloads or slow listeners, unlimited prefetch typically increases memory risk and reduces fair distribution.
 
-Nếu dùng RabbitMQ Java client trực tiếp, lệnh QoS có thể được gọi trên channel:
+When using the RabbitMQ Java client directly, the QoS command can be called on the channel:
 
 ~~~java
 channel.basicQos(10);
 ~~~
 
-Lệnh trên thiết lập prefetch count 10 theo hành vi mặc định per-consumer của RabbitMQ. API cũng có overload để chỉ định cờ global; hãy dùng đúng phạm vi mong muốn và kiểm tra semantics của phiên bản client/broker đang triển khai.
+This command sets a prefetch count of 10 using RabbitMQ's default per-consumer behavior. The API also has overloads specifying the global flag; use the intended scope and verify the semantics of the client/broker version in use.
 
-Không nên giả định mọi broker AMQP đều có semantics per-consumer giống RabbitMQ. Nếu adapter có thể chạy trên nhiều broker, hãy xác định hành vi QoS của từng transport và kiểm thử với broker thực tế.
+Do not assume every AMQP broker shares RabbitMQ's per-consumer semantics. If an adapter may run across multiple brokers, verify the QoS behavior of each transport and test against the real broker.
 
-## 4. Cấu hình prefetch trong Spring AMQP
+## 4. Configuring prefetch in Spring AMQP
 
-Với Spring AMQP, prefetch được cấu hình trên message listener container. Khi dùng Spring Boot, có thể đặt cấu hình cho SimpleMessageListenerContainer qua application properties:
+With Spring AMQP, prefetch is configured on the message listener container. When using Spring Boot, settings for SimpleMessageListenerContainer can be set via application properties:
 
 ~~~yaml
 spring:
@@ -90,9 +90,9 @@ spring:
         max-concurrency: 8
 ~~~
 
-Trong ví dụ, container bắt đầu với 4 consumer và có thể tăng tới 8 theo cấu hình. Mỗi consumer có prefetch 20, do đó với semantics per-consumer, tổng số message chưa ACK mà container có thể giữ có thể xấp xỉ 4 × 20 = 80 khi có 4 consumer hoạt động, và có thể tăng tới 8 × 20 = 160 khi đạt concurrency tối đa. Đây là ước lượng cho các consumer đang hoạt động; giới hạn channel-wide nếu được bật và cách container tạo channel có thể làm thay đổi tổng số thực tế.
+In this example, the container starts with 4 consumers and can scale up to 8 per configuration. Each consumer has prefetch 20, so under per-consumer semantics, the total unacked messages the container can hold is roughly 4 × 20 = 80 with 4 active consumers, and can grow up to 8 × 20 = 160 at maximum concurrency. This is an estimate for active consumers; channel-wide limits if enabled and how the container creates channels can change the actual total.
 
-Nếu cấu hình factory bằng Java, có thể đặt prefetch và concurrency như sau:
+When configuring the factory in Java, prefetch and concurrency can be set as follows:
 
 ~~~java
 @Bean
@@ -112,7 +112,7 @@ SimpleRabbitListenerContainerFactory rabbitListenerContainerFactory(
 }
 ~~~
 
-Listener sử dụng factory:
+Listener using the factory:
 
 ~~~java
 @Component
@@ -137,22 +137,22 @@ class InventoryEventListener {
 }
 ~~~
 
-Tên factory, container type và các property cần phù hợp với cấu hình Spring Boot của ứng dụng. Spring AMQP có cả SimpleMessageListenerContainer và DirectMessageListenerContainer; khả năng cấu hình concurrency và channel khác nhau giữa hai loại. Hãy xác định container đang được dùng trước khi tính giới hạn message.
+Factory names, container types, and properties must match the application's Spring Boot configuration. Spring AMQP provides both SimpleMessageListenerContainer and DirectMessageListenerContainer; concurrency and channel configuration options differ between the two. Identify which container is in use before calculating message limits.
 
-Nếu cần giới hạn chung trên channel, Spring AMQP có tùy chọn global QoS ở các container/version hỗ trợ. Chỉ bật khi cần semantics channel-wide và đã hiểu cách container chia sẻ channel. Không bật global QoS chỉ vì muốn một con số tổng; nó có thể tạo thêm ràng buộc phối hợp giữa consumer trên cùng channel.
+If a shared channel-wide limit is needed, Spring AMQP offers a global QoS option in supporting containers/versions. Enable it only when channel-wide semantics are required and how the container shares channels is understood. Do not enable global QoS just to get a single aggregate number; it can introduce coordination constraints among consumers on the same channel.
 
-## 5. Prefetch, concurrency và throughput
+## 5. Prefetch, concurrency, and throughput
 
-Prefetch và concurrency là hai tham số khác nhau:
+Prefetch and concurrency are two different parameters:
 
-- **Concurrency** quyết định số consumer có thể nhận và xử lý message song song.
-- **Prefetch** quyết định mỗi consumer có thể giữ bao nhiêu message chưa ACK cùng lúc.
+- **Concurrency** determines how many consumers can receive and process messages in parallel.
+- **Prefetch** determines how many unacked messages each consumer can hold simultaneously.
 
-Tăng concurrency có thể tăng số tác vụ chạy đồng thời và tận dụng CPU hoặc I/O tốt hơn. Tăng prefetch có thể giảm thời gian consumer chờ broker giao thêm message, nhất là khi thời gian round-trip giữa broker và consumer đáng kể. Tuy nhiên, cả hai đều làm tăng lượng công việc đang được giữ ở phía consumer.
+Increasing concurrency can increase parallel tasks and utilize CPU or I/O better. Increasing prefetch can reduce the time a consumer waits for the broker to deliver more messages, especially when round-trip latency between broker and consumer is significant. However, both increase the amount of work held on the consumer side.
 
-Ví dụ với 4 consumer:
+Example with 4 consumers:
 
-| Prefetch mỗi consumer | Số message chưa ACK tối đa ước lượng |
+| Prefetch per consumer | Estimated max unacked messages |
 |---:|---:|
 | 1 | 4 |
 | 5 | 20 |
@@ -160,73 +160,73 @@ Ví dụ với 4 consumer:
 | 20 | 80 |
 | 50 | 200 |
 
-Bảng giả định 4 consumer hoạt động và giới hạn per-consumer. Nếu concurrency thay đổi động, tổng số message in-flight cũng thay đổi. Nếu dùng global QoS hoặc có nhiều queue/container, phải tính thêm phạm vi của từng giới hạn.
+The table assumes 4 active consumers and per-consumer limits. If concurrency changes dynamically, the total in-flight messages also changes. If global QoS or multiple queues/containers are used, account for the scope of each limit.
 
-Không nên tăng concurrency và prefetch cùng lúc mà không đo lường. Nếu tăng cả hai, sẽ khó biết thay đổi nào cải thiện throughput hoặc gây ra áp lực bộ nhớ. Hãy điều chỉnh từng tham số, quan sát kết quả và ghi lại cấu hình đã thử.
+Avoid increasing concurrency and prefetch simultaneously without measuring. If both are increased together, it becomes hard to tell which change improved throughput or caused memory pressure. Adjust one parameter at a time, observe results, and record tested configurations.
 
-## 6. Chọn giá trị prefetch
+## 6. Choosing a prefetch value
 
-Không có một giá trị prefetch phù hợp cho mọi loại event. Hãy chọn theo thời gian xử lý, độ biến thiên của thời gian xử lý, kích thước message, tài nguyên consumer và yêu cầu phân phối công việc.
+No single prefetch value fits every event type. Choose based on processing duration, processing time variance, message size, consumer resources, and work-distribution requirements.
 
-**Prefetch thấp** phù hợp khi mỗi message tốn nhiều tài nguyên, thời gian xử lý biến động mạnh hoặc cần phân phối công việc công bằng. Giá trị 1 giúp consumer chỉ giữ một message chưa ACK tại một thời điểm. Điều này giảm lượng công việc bị giữ bởi một consumer, nhưng có thể làm throughput thấp khi round-trip broker hoặc thời gian xử lý khiến consumer thường xuyên chờ message tiếp theo.
+**Low prefetch** fits when each message is resource-intensive, processing time varies widely, or fair work distribution is required. A value of 1 keeps a consumer holding only one unacked message at a time. This reduces work hoarded by one consumer, though it can lower throughput when broker round-trips or processing times leave consumers frequently waiting for the next message.
 
-**Prefetch trung bình** thường là điểm bắt đầu để cân bằng throughput và lượng công việc in-flight. Hãy bắt đầu với một giá trị hữu hạn, đo thời gian xử lý và độ trễ, sau đó tăng hoặc giảm theo kết quả.
+**Moderate prefetch** is usually the starting point to balance throughput and in-flight work. Start with a finite value, measure processing time and latency, then adjust up or down based on results.
 
-**Prefetch cao** có thể hữu ích khi message nhỏ, xử lý nhanh, consumer có đủ bộ nhớ và chi phí giao message đáng kể. Nhưng nếu listener xử lý chậm, nhiều message sẽ nằm trong buffer của consumer và chưa được ACK. Consumer đó có thể giữ công việc trong khi consumer khác rảnh.
+**High prefetch** can help when messages are small, processing is fast, consumers have ample memory, and delivery overhead is significant. However, if a listener slows down, many messages sit buffered in the consumer unacked. That consumer may hold onto work while other consumers remain idle.
 
-**Prefetch bằng 0** cho phép broker giao không giới hạn message chưa xác nhận theo QoS count. Chỉ dùng khi có lý do rõ ràng và đã kiểm soát dung lượng bộ nhớ cùng khả năng xử lý. Với phần lớn worker service, nên đặt giới hạn hữu hạn.
+**Prefetch of 0** lets the broker deliver unlimited unconfirmed messages under the QoS count. Use only with clear justification and strict control over memory and processing capacity. For most worker services, set a finite limit.
 
-Một cách chọn giá trị ban đầu:
+One way to choose an initial value:
 
-1. Đo thời gian xử lý trung bình và p95/p99 của listener.
-2. Đo kích thước payload trung bình và trường hợp lớn nhất hợp lệ.
-3. Xác định số consumer và giới hạn bộ nhớ dành cho xử lý message.
-4. Bắt đầu với prefetch thấp hoặc trung bình.
-5. Tăng dần từng bước trong môi trường tải đại diện.
-6. So sánh throughput, consumer utilization, unacked count, queue depth, latency và memory.
-7. Giữ giá trị đáp ứng SLO mà không tạo backlog quá lớn trong consumer.
+1. Measure average and p95/p99 listener processing times.
+2. Measure average payload size and the largest valid payload case.
+3. Determine consumer count and memory budget allocated for message processing.
+4. Start with a low or moderate prefetch.
+5. Increase incrementally in a representative load environment.
+6. Compare throughput, consumer utilization, unacked count, queue depth, latency, and memory.
+7. Keep the value that meets SLOs without creating excessive backlog inside consumers.
 
-Đừng chỉ tối ưu số message mỗi giây. Một cấu hình có throughput cao nhưng làm tăng p99 latency, memory pressure hoặc redelivery sau restart có thể làm trải nghiệm nghiệp vụ xấu hơn.
+Do not optimize solely for messages per second. A configuration with high throughput that increases p99 latency, memory pressure, or post-restart redeliveries can degrade business experience.
 
-## 7. Prefetch và phân phối công bằng
+## 7. Prefetch and fair distribution
 
-RabbitMQ thường giao message tới consumer có slot prefetch còn trống. Khi một consumer nhận trước nhiều message và chưa ACK, các message đó đã được phân bổ cho consumer đó. Consumer khác có thể rảnh nhưng không được giao những message đang nằm trong buffer của consumer đầu tiên.
+RabbitMQ typically delivers messages to consumers with available prefetch slots. When a consumer prefetches many messages without ACKing them yet, those messages are already allocated to that consumer. Other consumers may sit idle without being able to pick up messages buffered in the first consumer.
 
-Điều này quan trọng khi thời gian xử lý biến động. Giả sử Consumer A nhận 20 message, trong đó nhiều message cần gọi API chậm; Consumer B xử lý xong nhanh và trở nên rảnh. Nếu A vẫn giữ các message chưa ACK, B không thể lấy lại những message đó. Prefetch cao có thể làm giảm fairness.
+This matters when processing times vary. Suppose Consumer A receives 20 messages, many of which need a slow API call; Consumer B finishes fast and becomes idle. While A still holds unacked messages, B cannot reclaim them. High prefetch can reduce fairness.
 
-Prefetch thấp giúp broker phân phối công việc thường xuyên hơn khi slot được giải phóng. Prefetch bằng 1 thường tạo phân phối công bằng hơn giữa các consumer, đổi lại có thể giảm throughput. Nếu tác vụ có thời gian xử lý đồng đều và payload nhỏ, giá trị lớn hơn có thể tăng hiệu quả.
+Low prefetch helps the broker distribute work more evenly as slots free up. A prefetch of 1 generally yields fairer distribution across consumers, at the possible cost of lower throughput. If tasks have uniform processing times and small payloads, a higher value can improve efficiency.
 
-Prefetch không bảo đảm thứ tự hoàn tất. Với nhiều consumer, message được giao hoặc xử lý song song nên thứ tự ACK có thể khác thứ tự publish. Nếu nghiệp vụ yêu cầu ordering theo aggregate, hãy dùng partition/routing key hoặc thiết kế consumer kiểm tra sequence/version; không dựa vào prefetch để bảo đảm thứ tự.
+Prefetch does not guarantee completion order. With multiple consumers, messages are delivered or processed in parallel, so ACK order can differ from publish order. If business logic requires per-aggregate ordering, use partitioning/routing keys or design consumers to check sequence/version; do not rely on prefetch to guarantee ordering.
 
-## 8. Prefetch, memory và backpressure
+## 8. Prefetch, memory, and backpressure
 
-Prefetch giới hạn số lượng message chưa ACK, không giới hạn tổng số byte. Hai consumer có cùng prefetch nhưng payload khác kích thước có thể tiêu thụ bộ nhớ rất khác nhau.
+Prefetch limits the count of unacked messages, not total bytes. Two consumers with the same prefetch but different payload sizes can consume vastly different amounts of memory.
 
-Ước lượng đơn giản:
+Simple estimate:
 
-**Dung lượng payload in-flight ≈ số consumer × prefetch × kích thước payload trung bình.**
+**In-flight payload size ≈ consumer count × prefetch × average payload size.**
 
-Ví dụ 8 consumer, prefetch 25 và payload trung bình 40 KB có khoảng 8 MB payload thô có thể đang in-flight. Bộ nhớ thực tế cao hơn vì còn object sau deserialize, header, buffer, wrapper, dữ liệu tạm và chi phí runtime. Một payload lớn bất thường có thể làm mức sử dụng bộ nhớ tăng đáng kể.
+For example, 8 consumers, prefetch 25, and 40 KB average payload yield roughly 8 MB of raw payload potentially in-flight. Actual memory is higher due to deserialized objects, headers, buffers, wrappers, temporary data, and runtime overhead. An unusually large payload can cause memory usage to spike significantly.
 
-Backpressure hiệu quả cần kết hợp:
+Effective backpressure requires combining:
 
-- Prefetch hữu hạn để giới hạn số message chưa ACK.
-- Concurrency phù hợp với CPU, connection pool và downstream capacity.
-- Giới hạn kích thước message.
-- Timeout cho lời gọi phụ thuộc.
-- Giới hạn số tác vụ đồng thời khi listener gọi API hoặc cơ sở dữ liệu.
-- Retry có backoff và dead-letter cho message không thể xử lý.
-- Autoscaling dựa trên backlog và khả năng xử lý, không chỉ CPU.
+- Finite prefetch to bound unacked message count.
+- Concurrency sized for CPU, connection pools, and downstream capacity.
+- Message size limits.
+- Timeouts on dependent calls.
+- Concurrency limits when listeners call external APIs or databases.
+- Retries with backoff and dead-lettering for unprocessable messages.
+- Autoscaling based on backlog and processing capacity, not just CPU.
 
-Nếu consumer gọi một database có connection pool 10 nhưng concurrency tăng lên 50, nhiều listener có thể cùng chờ connection. Tăng prefetch không giải quyết nút thắt này; nó chỉ có thể giữ thêm message trong ứng dụng. Cần cân đối concurrency với giới hạn tài nguyên của các dependency.
+If a consumer calls a database with a connection pool of 10 while concurrency rises to 50, many listeners may block waiting for connections. Increasing prefetch does not solve this bottleneck; it only holds more messages inside the application. Align concurrency with dependency resource limits.
 
-## 9. Acknowledgement, lỗi và redelivery
+## 9. Acknowledgements, errors, and redelivery
 
-Một message chỉ giải phóng slot prefetch khi broker nhận được acknowledgement phù hợp. Nếu listener xử lý lâu, message tiếp tục nằm trong trạng thái unacknowledged. Nếu listener thất bại và message được requeue, message có thể được giao lại và chiếm slot ở lần xử lý tiếp theo.
+A message only frees a prefetch slot when the broker receives an appropriate acknowledgement. If a listener runs slowly, the message stays in the unacknowledged state. If the listener fails and the message is requeued, it can be redelivered and occupy a slot on the next attempt.
 
-Với Spring AMQP AUTO, container thường ACK khi listener hoàn tất thành công. Khi listener ném exception, error handler và cấu hình requeue/reject quyết định message có được giao lại hay chuyển sang dead-letter. Cần kiểm tra cấu hình thực tế của container, chính sách requeue mặc định, retry interceptor và dead-letter topology.
+With Spring AMQP AUTO, the container typically ACKs when the listener finishes successfully. When the listener throws an exception, the error handler and requeue/reject configuration decide whether the message is redelivered or routed to dead-letter. Check actual container settings, default requeue policies, retry interceptors, and dead-letter topology.
 
-Với MANUAL, listener chịu trách nhiệm ACK/NACK. Ví dụ minh họa:
+With MANUAL, the listener is responsible for ACK/NACK. Illustrative example:
 
 ~~~java
 @RabbitListener(
@@ -252,103 +252,102 @@ void handle(
 }
 ~~~
 
-Factory của ví dụ cần được cấu hình với acknowledge mode MANUAL. basicNack với requeue=true yêu cầu broker giao lại message; nếu nguyên nhân lỗi không được khắc phục, message có thể lặp vô hạn. requeue=false từ chối message và có thể chuyển message tới dead-letter exchange nếu queue được cấu hình dead-letter; nếu không có cấu hình phù hợp, message có thể bị loại bỏ.
+The factory in the example must be configured with MANUAL acknowledge mode. basicNack with requeue=true asks the broker to redeliver the message; if the root cause is not resolved, the message can loop infinitely. requeue=false rejects the message and can forward it to a dead-letter exchange if the queue is configured for dead-lettering; without appropriate configuration, the message may be dropped.
 
-Không ACK message trước khi nghiệp vụ quan trọng đã commit. Với thao tác có tác dụng phụ bên ngoài, cần idempotency key hoặc cơ chế đối soát vì process có thể dừng sau khi dịch vụ ngoài thực hiện xong nhưng trước khi consumer ACK.
+Do not ACK a message before critical business changes have committed. For operations with external side effects, use idempotency keys or reconciliation mechanisms because the process can stop after the external service finishes but before the consumer ACKs.
 
-## 10. Poison message và retry loop
+## 10. Poison messages and retry loops
 
-Poison message là message luôn thất bại khi xử lý, ví dụ JSON sai schema, thiếu field bắt buộc hoặc dữ liệu vi phạm invariant. Nếu requeue ngay lập tức và prefetch được giải phóng nhanh, broker có thể giao lại cùng message liên tục. Điều này tạo retry loop, tăng CPU/network và cản trở message hợp lệ.
+A poison message is a message that always fails processing, such as malformed JSON, missing required fields, or data violating invariants. If immediately requeued and prefetch frees quickly, the broker can redeliver the same message continuously. This creates a retry loop, driving up CPU/network usage and blocking valid messages.
 
-Nên phân loại lỗi:
+Classify errors:
 
-| Nhóm lỗi | Hướng xử lý |
+| Error group | Handling approach |
 |---|---|
-| Lỗi mạng hoặc dependency tạm thời | Retry có backoff và giới hạn |
-| Rate limit | Chờ theo chính sách dịch vụ, sau đó retry |
-| JSON malformed hoặc schema không hỗ trợ | Reject và dead-letter để điều tra |
-| Dữ liệu nghiệp vụ không hợp lệ | Dead-letter hoặc quy trình xử lý thủ công |
-| Lỗi code có thể khắc phục bằng deploy | Giữ message theo chính sách retry có kiểm soát |
-| Message đã xử lý trước đó | ACK sau khi xác định duplicate an toàn |
+| Transient network or dependency errors | Retry with backoff and limits |
+| Rate limits | Wait per service policy, then retry |
+| Malformed JSON or unsupported schema | Reject and dead-letter for investigation |
+| Invalid business data | Dead-letter or manual handling process |
+| Code bugs fixable via deploy | Hold messages under a controlled retry policy |
+| Previously processed message | ACK after confirming safe duplicate |
 
-Một retry topology có thể dùng retry queue với TTL và dead-letter exchange để trì hoãn lần giao tiếp theo. Khi số lần thử vượt giới hạn, message được đưa vào dead-letter queue. Cách thiết kế cụ thể phụ thuộc loại queue, broker version và cấu hình Spring AMQP.
+A retry topology can use retry queues with TTL and dead-letter exchanges to delay the next delivery attempt. Once attempts exceed the limit, the message goes to a dead-letter queue. Exact design depends on queue type, broker version, and Spring AMQP configuration.
 
-Prefetch cao có thể khiến một consumer giữ nhiều poison message hoặc message đang chờ xử lý. Khi channel đóng, nhiều message unacknowledged có thể được requeue cùng lúc, tạo một đợt redelivery lớn. Hãy quan sát redelivery count, unacked count và DLQ để phát hiện tình huống này.
+High prefetch can cause a consumer to hold multiple poison or pending messages. When the channel closes, many unacknowledged messages may be requeued simultaneously, triggering a large redelivery wave. Monitor redelivery counts, unacked counts, and DLQs to catch this scenario.
 
-## 11. Tương tác với Spring Modulith application events
+## 11. Interaction with Spring Modulith application events
 
-Trong một ứng dụng Spring Modulith, có thể có hai đoạn giao tiếp:
+In a Spring Modulith application, there can be two communication legs:
 
-1. Module nội bộ phát application event và listener trong cùng ứng dụng xử lý.
-2. Adapter externalize một integration event sang RabbitMQ; một ứng dụng hoặc service khác nhận qua AMQP.
+1. An internal module emits an application event and listeners in the same application handle it.
+2. An adapter externalizes an integration event to RabbitMQ; another application or service receives it via AMQP.
 
-Prefetch thuộc phía consumer AMQP. Nó giới hạn message broker giao cho consumer mà chưa được xác nhận. Prefetch không điều chỉnh số application event đang nằm trong Event Publication Registry và không thay thế trạng thái publication của Spring Modulith.
+Prefetch belongs to the AMQP consumer side. It limits messages the broker delivers to consumers while still unacknowledged. Prefetch does not govern the number of application events sitting in the Event Publication Registry and does not replace Spring Modulith publication state.
 
-Nếu một Rabbit listener nhận integration event rồi gọi use case hoặc phát application event nội bộ, cần quan sát cả hai ranh giới. ACK AMQP nên phản ánh việc xử lý message theo hợp đồng consumer; publication nội bộ có vòng đời riêng theo listener và registry. Đừng coi ACK từ RabbitMQ là bằng chứng mọi listener nội bộ đã hoàn tất nếu use case chỉ phát event rồi trả về.
+If a Rabbit listener receives an integration event and invokes a use case or emits internal application events, monitor both boundaries. AMQP ACK should reflect processing the message per the consumer contract; internal publications have their own lifecycle per listeners and the registry. Do not treat a RabbitMQ ACK as proof that all internal listeners finished if the use case merely published an event and returned.
 
-Với luồng externalization, adapter gửi event ra RabbitMQ thường quan tâm tới publisher confirms và trạng thái publication. Prefetch không kiểm soát publisher. Publisher confirms giúp producer biết broker đã xác nhận việc publish theo semantics của broker/client; consumer ACK xác nhận việc consumer đã nhận và xử lý message theo hợp đồng của consumer. Hai hướng xác nhận này cần được quan sát riêng.
+For the externalization flow, the adapter sending events to RabbitMQ is primarily concerned with publisher confirms and publication status. Prefetch does not control the publisher. Publisher confirms tell the producer the broker confirmed the publish per broker/client semantics; consumer ACK confirms the consumer received and processed the message per the consumer contract. Monitor these two confirmation directions separately.
 
-## 12. Metrics cần theo dõi khi tuning prefetch
+## 12. Metrics to monitor when tuning prefetch
 
-Khi thay đổi prefetch, theo dõi đồng thời phía broker và ứng dụng:
+When changing prefetch, monitor both the broker and the application simultaneously:
 
-| Tín hiệu | Điều cần quan sát |
+| Signal | What to observe |
 |---|---|
-| messages_ready | Message đang chờ trong queue |
-| messages_unacknowledged | Message đã giao nhưng chưa ACK |
-| consumer count | Số consumer đang hoạt động |
-| consumer utilization/capacity | Mức độ consumer có thể nhận thêm công việc, nếu broker version cung cấp |
-| delivery rate | Tốc độ broker giao message |
-| ACK rate | Tốc độ consumer xác nhận message |
-| redelivery rate | Số message được giao lại |
-| listener duration | Thời gian xử lý message |
-| queue depth / backlog age | Lượng message chờ và tuổi message cũ nhất |
-| JVM memory / GC | Áp lực bộ nhớ do payload và xử lý đồng thời |
+| messages_ready | Messages waiting in the queue |
+| messages_unacknowledged | Messages delivered but not yet ACKed |
+| consumer count | Number of active consumers |
+| consumer utilization/capacity | How much additional work consumers can take, if provided by the broker version |
+| delivery rate | Rate at which the broker delivers messages |
+| ACK rate | Rate at which consumers acknowledge messages |
+| redelivery rate | Number of redelivered messages |
+| listener duration | Message processing duration |
+| queue depth / backlog age | Pending message volume and age of the oldest message |
+| JVM memory / GC | Memory pressure from payloads and concurrent processing |
 
-Diễn giải các tín hiệu cùng nhau:
+Interpreting signals together:
 
-- **messages_ready cao, unacknowledged thấp:** consumer có thể thiếu concurrency, bị nghẽn hoặc không nhận message.
-- **unacknowledged cao, listener duration cao:** consumer đang giữ nhiều message và xử lý chậm; cân nhắc giảm prefetch hoặc xử lý nút thắt downstream.
-- **unacknowledged cao, memory tăng:** payload hoặc buffer có thể vượt khả năng bộ nhớ; giảm prefetch, giới hạn payload hoặc concurrency.
-- **ready giảm, throughput tăng, latency ổn định:** thay đổi prefetch có thể cải thiện sử dụng consumer.
-- **redelivery tăng:** kiểm tra ACK timing, listener exception, connection churn và retry policy.
+- **High messages_ready, low unacknowledged:** consumers may lack concurrency, be blocked, or not receiving messages.
+- **High unacknowledged, high listener duration:** consumers are holding many messages and processing slowly; consider lowering prefetch or resolving downstream bottlenecks.
+- **High unacknowledged, rising memory:** payloads or buffers may exceed memory capacity; reduce prefetch, limit payload size, or adjust concurrency.
+- **Falling ready, rising throughput, stable latency:** prefetch adjustment may be improving consumer utilization.
+- **Rising redeliveries:** check ACK timing, listener exceptions, connection churn, and retry policies.
 
-Tên metric của broker phụ thuộc phiên bản và loại queue. Dashboard cần ghi rõ đơn vị, phạm vi queue/consumer và khoảng thời gian lấy mẫu. Không so sánh số liệu từ các broker hoặc container khác nhau nếu semantics chưa được chuẩn hóa.
+Broker metric names depend on version and queue type. Dashboards must state units, queue/consumer scope, and sampling intervals clearly. Do not compare figures across different brokers or containers unless semantics are normalized.
 
-## 13. Kiểm thử prefetch và hành vi consumer
+## 13. Testing prefetch and consumer behavior
 
-Unit test của listener không đủ để chứng minh broker áp dụng QoS như mong muốn. Cần có kiểm thử tích hợp với RabbitMQ hoặc môi trường tương đương để xác minh message delivery, acknowledgement và redelivery.
+Listener unit tests are insufficient to prove the broker applies QoS as intended. Integration tests with RabbitMQ or an equivalent environment are needed to verify message delivery, acknowledgements, and redelivery.
 
-Các kịch bản hữu ích:
+Useful scenarios:
 
-1. **Prefetch limit:** giữ listener chưa ACK và xác nhận số message giao cho consumer không vượt hạn mức đã cấu hình.
-2. **ACK frees a slot:** xác nhận broker giao thêm message sau khi listener ACK một message.
-3. **Multiple consumers:** xác nhận phạm vi per-consumer và tổng unacknowledged phù hợp với concurrency.
-4. **Manual acknowledgement:** xác nhận ACK/NACK chỉ xảy ra theo nhánh xử lý dự kiến.
-5. **Consumer crash:** đóng channel khi còn message unacknowledged và xác nhận broker redelivery theo cấu hình.
-6. **Slow dependency:** làm listener chậm để quan sát queue depth, unacked count, latency và memory.
-7. **Poison message:** xác nhận retry có giới hạn và dead-letter hoạt động.
-8. **Duplicate delivery:** gửi lại cùng eventId và xác nhận consumer idempotent.
-9. **Load test:** so sánh nhiều mức prefetch với cùng concurrency và workload đại diện.
-10. **Ordering:** xác nhận giới hạn ordering của ứng dụng khi nhiều consumer xử lý song song.
+1. **Prefetch limit:** hold listeners without ACKing and confirm delivered messages to the consumer do not exceed the configured limit.
+2. **ACK frees a slot:** verify the broker delivers more messages after the listener ACKs a message.
+3. **Multiple consumers:** verify per-consumer scope and total unacknowledged counts align with concurrency.
+4. **Manual acknowledgement:** confirm ACK/NACK occurs only in the expected execution branches.
+5. **Consumer crash:** close the channel while messages remain unacknowledged and confirm broker redelivery per configuration.
+6. **Slow dependency:** slow down the listener to observe queue depth, unacked count, latency, and memory.
+7. **Poison message:** verify bounded retries and dead-lettering work.
+8. **Duplicate delivery:** resend the same eventId and verify consumer idempotency.
+9. **Load test:** compare multiple prefetch levels under identical concurrency and representative workloads.
+10. **Ordering:** verify application ordering boundaries when multiple consumers process concurrently.
 
-Trong test prefetch, cần cố ý giữ listener ở trạng thái đang xử lý hoặc chặn ACK để quan sát giới hạn. Nếu listener ACK ngay lập tức, số unacknowledged có thể không tăng đủ để chứng minh QoS. Hãy đo tại broker và consumer, không chỉ dựa vào số lần method được gọi.
+In prefetch tests, intentionally keep the listener busy or block ACK to observe the limit. If the listener ACKs immediately, unacknowledged counts may not build up enough to demonstrate QoS. Measure at both the broker and consumer, not merely by counting method invocations.
 
-## 14. Quy trình tuning trong môi trường thực tế
+## 14. Tuning workflow in production environments
 
-Có thể áp dụng quy trình sau khi triển khai RabbitMQ consumer:
+You can apply the following workflow when deploying RabbitMQ consumers:
 
-1. Xác định container type, acknowledge mode, số consumer và cách tạo channel.
-2. Đo kích thước message, listener duration và giới hạn tài nguyên downstream.
-3. Chọn prefetch hữu hạn ban đầu, chẳng hạn 1 hoặc 10 tùy workload.
-4. Giữ nguyên concurrency và workload trong lần đo đầu.
-5. Đo throughput, p95/p99 latency, messages_ready, messages_unacknowledged, redelivery và memory.
-6. Tăng hoặc giảm prefetch từng bước để tìm điểm cân bằng.
-7. Sau khi ổn định prefetch, mới thử điều chỉnh concurrency.
-8. Kiểm tra lại khi payload size, listener logic hoặc dependency thay đổi.
-9. Ghi lại giá trị cấu hình, lý do lựa chọn và kết quả đo để có thể so sánh sau này.
+1. Identify container type, acknowledge mode, consumer count, and channel creation behavior.
+2. Measure message size, listener duration, and downstream resource limits.
+3. Pick an initial finite prefetch, such as 1 or 10 depending on workload.
+4. Keep concurrency and workload constant during the baseline measurement.
+5. Measure throughput, p95/p99 latency, messages_ready, messages_unacknowledged, redeliveries, and memory.
+6. Step prefetch up or down to find the balance point.
+7. Only after stabilizing prefetch, experiment with tuning concurrency.
+8. Re-verify whenever payload size, listener logic, or dependencies change.
+9. Document configuration values, rationale, and measurement results for future comparison.
 
-Không có một giá trị prefetch tối ưu cố định cho mọi queue. Queue chứa event nhỏ và xử lý nhanh có thể cần cấu hình khác queue chứa message lớn hoặc tác vụ gọi nhiều dịch vụ ngoài. Giá trị cuối cùng phải dựa trên tải thực tế và SLO của nghiệp vụ.
+There is no single optimal prefetch value for every queue. Queues with small, fast-processed events may need different settings than queues with large messages or tasks calling multiple external services. The final value must be grounded in actual load and business SLOs.
 
-Prefetch là công cụ điều tiết delivery ở phía RabbitMQ consumer. Khi hiểu rõ unacknowledged message, acknowledgement mode, phạm vi QoS, concurrency và chi phí bộ nhớ, đội phát triển có thể chọn giới hạn phù hợp để cân bằng throughput, fairness và độ trễ. Kết hợp prefetch với idempotency, retry có giới hạn, dead-letter và observability giúp luồng application events qua AMQP ổn định hơn khi tải tăng hoặc consumer gặp sự cố.
-
+Prefetch is a delivery-throttling tool on the RabbitMQ consumer side. By understanding unacknowledged messages, acknowledgement modes, QoS scope, concurrency, and memory cost, teams can select appropriate limits to balance throughput, fairness, and latency. Combining prefetch with idempotency, bounded retries, dead-lettering, and observability keeps application event flows over AMQP stable as load rises or consumers encounter failures.

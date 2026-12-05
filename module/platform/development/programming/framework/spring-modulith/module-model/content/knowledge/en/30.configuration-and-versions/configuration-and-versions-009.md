@@ -1,77 +1,77 @@
-# Không suy diễn API từ tài liệu phiên bản khác
+# Do Not Infer APIs from Documentation of a Different Version
 
-Tài liệu Spring Modulith thường mô tả API, annotation, configuration property và hành vi theo một phiên bản cụ thể. Khi đọc tài liệu của phiên bản mới hơn phiên bản dự án đang sử dụng, bạn có thể thấy một class, method, thuộc tính annotation hoặc property chưa tồn tại trong dependency thực tế. Ngược lại, tài liệu cũ có thể bỏ qua API mới đã được bổ sung hoặc vẫn hướng dẫn cách cấu hình đã lỗi thời.
+Spring Modulith documentation describes APIs, annotations, configuration properties, and behavior for a specific version. When reading documentation for a newer version than the one your project uses, you may see a class, method, annotation attribute, or property that does not yet exist in your actual dependencies. Conversely, older documentation may omit newly added APIs or still describe outdated configuration approaches.
 
-Vì vậy, không được suy diễn rằng API xuất hiện trong tài liệu đang mở chắc chắn có trong ứng dụng. Cần xác định phiên bản artifact thực tế mà build đã resolve, mở tài liệu/Javadoc/source tương ứng với phiên bản đó, kiểm tra dependency graph và xác nhận bằng compiler hoặc test phù hợp.
+Therefore, never assume an API appearing in the documentation you currently have open exists in your application. Determine the actual artifact version resolved by your build, open the reference docs/Javadoc/source corresponding to that version, inspect the dependency graph, and verify with the compiler or appropriate tests.
 
-Trong SPRING_MODULITH_MODULE_MODEL, nguyên tắc này đặc biệt quan trọng khi sử dụng ApplicationModules, @ApplicationModule, @NamedInterface, allowedDependencies, runtime verification, event publication và các integration tùy chọn. Tên package hoặc tên tính năng giống nhau giữa hai phiên bản không bảo đảm chữ ký API, cấu hình hay semantics giống nhau.
+In SPRING_MODULITH_MODULE_MODEL, this principle is especially important when using `ApplicationModules`, `@ApplicationModule`, `@NamedInterface`, `allowedDependencies`, runtime verification, event publication, and optional integrations. Having the same package name or feature name between two versions does not guarantee identical API signatures, configuration, or semantics.
 
-## 1. Vì sao tài liệu phiên bản khác có thể gây lỗi?
+## 1. Why Can Documentation from Another Version Cause Errors?
 
-Một thư viện tiến hóa theo thời gian. Giữa hai phiên bản, nhà phát triển có thể:
+A library evolves over time. Between two versions, maintainers may:
 
-- Thêm class, method, annotation attribute hoặc enum value.
-- Đổi chữ ký method, kiểu trả về, constructor hoặc generic type.
-- Di chuyển class sang package hoặc artifact khác.
-- Đổi tên configuration property hoặc thay đổi prefix.
-- Thay đổi giá trị mặc định, điều kiện auto-configuration hoặc semantics runtime.
-- Đánh dấu API deprecated rồi loại bỏ ở phiên bản major tiếp theo.
-- Tách một integration thành artifact tùy chọn.
-- Thay đổi yêu cầu tương thích với Spring Boot, Spring Framework hoặc Java.
+- Add classes, methods, annotation attributes, or enum values.
+- Change method signatures, return types, constructors, or generic types.
+- Move classes to different packages or artifacts.
+- Rename configuration properties or change prefixes.
+- Change default values, auto-configuration conditions, or runtime semantics.
+- Deprecate APIs and later remove them in the next major version.
+- Split an integration into an optional artifact.
+- Change compatibility requirements with Spring Boot, Spring Framework, or Java.
 
-Ví dụ, một trang tài liệu của bản mới có thể hướng dẫn dùng một thuộc tính annotation hoặc property mới. Nếu dự án vẫn resolve bản cũ, mã nguồn có thể không biên dịch hoặc property có thể không được bind và không tạo ra hành vi như mong đợi.
+For example, a docs page for a newer version may instruct you to use a new annotation attribute or property. If the project still resolves an older version, the code might fail to compile or the property might fail to bind and not produce the expected behavior.
 
-Điều nguy hiểm hơn là một số cấu hình không gây lỗi compile. Spring có thể bỏ qua một property không được nhận diện, dùng giá trị mặc định hoặc không kích hoạt auto-configuration. Ứng dụng vẫn khởi động nhưng hành vi mong muốn không xuất hiện.
+Even more dangerous is that some configuration mistakes do not cause compile errors. Spring may silently ignore an unrecognized property, fall back to a default value, or skip activating an auto-configuration. The application still starts up, yet the desired behavior never takes effect.
 
-## 2. Xác định phiên bản thực tế trước khi đọc API
+## 2. Identify the Actual Version Before Reading APIs
 
-Phiên bản ghi trong file build không phải lúc nào cũng là phiên bản cuối cùng được sử dụng. Dependency có thể được quản lý bởi BOM, dependency management, version catalog, constraint, plugin hoặc một dependency bắc cầu.
+The version written in a build file is not always the final version used. Dependencies can be managed by a BOM, dependency management, a version catalog, constraints, plugins, or transitive dependencies.
 
-Trước khi tìm cách gọi API, xác định:
+Before attempting to call an API, determine:
 
-1. Phiên bản Spring Modulith mà build đã resolve.
-2. Các artifact Spring Modulith đang có trên compile classpath và runtime classpath.
-3. BOM hoặc dependency management nào quản lý các artifact đó.
-4. Có dependency nào ghi đè phiên bản do BOM cung cấp không.
-5. Test runtime có dùng tập dependency khác với production runtime không.
+1. Which Spring Modulith version the build actually resolved.
+2. Which Spring Modulith artifacts are on the compile classpath and runtime classpath.
+3. Which BOM or dependency management controls those artifacts.
+4. Whether any dependency overrides the version supplied by the BOM.
+5. Whether the test runtime uses a different set of dependencies than the production runtime.
 
 ### Gradle
 
-Có thể xem dependency graph của compile classpath:
+You can inspect the dependency graph of the compile classpath:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-modulith-core --configuration compileClasspath
 ~~~
 
-Và runtime classpath:
+And the runtime classpath:
 
 ~~~bash
 ./gradlew dependencyInsight --dependency spring-modulith-runtime --configuration runtimeClasspath
 ~~~
 
-Để xem các artifact Spring Modulith cùng lúc:
+To view all Spring Modulith artifacts at once:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Tên configuration có thể khác trong dự án Android, multi-project hoặc cấu hình Gradle tùy chỉnh. Hãy chọn configuration thực sự được dùng để biên dịch hoặc chạy ứng dụng.
+Configuration names may differ in Android projects, multi-project builds, or custom Gradle setups. Choose the configuration actually used to compile or run the application.
 
 ### Maven
 
-Xem dependency tree của các artifact thuộc group Spring Modulith:
+Inspect the dependency tree for artifacts in the Spring Modulith group:
 
 ~~~bash
 mvn dependency:tree -Dincludes=org.springframework.modulith
 ~~~
 
-Kiểm tra cả dependency management và dependency tree. Một phiên bản khai báo trong property hoặc BOM không nhất thiết chứng minh artifact đó đã được resolve đúng như dự kiến nếu có override hoặc mediation từ dependency khác.
+Check both dependency management and the dependency tree. A version declared in a property or BOM does not guarantee the artifact resolved as expected if another dependency introduces an override or mediation.
 
-## 3. Phân biệt phiên bản BOM và phiên bản artifact
+## 3. Distinguishing BOM Version and Artifact Version
 
-BOM quản lý một tập phiên bản dependency tương thích. Khi dự án import Spring Modulith BOM, các artifact thuộc bộ thư viện có thể được cấp phiên bản từ BOM mà không cần khai báo version riêng cho từng dependency.
+A BOM manages a compatible set of dependency versions. When a project imports the Spring Modulith BOM, artifacts in the library suite receive their versions from the BOM without declaring individual versions per dependency.
 
-Ví dụ Gradle:
+Gradle example:
 
 ~~~kotlin
 dependencies {
@@ -82,7 +82,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Maven:
+Maven example:
 
 ~~~xml
 <dependencyManagement>
@@ -98,117 +98,117 @@ Ví dụ Maven:
 </dependencyManagement>
 ~~~
 
-Đây là ví dụ cấu trúc quản lý phiên bản; hãy dùng phiên bản BOM được dự án chọn và xác nhận artifact thực tế có trong phiên bản đó.
+This is an example of version management structure; use the BOM version chosen by your project and confirm the artifact actually exists in that version.
 
-Không nên trộn các artifact Spring Modulith từ nhiều release tùy ý. Ví dụ, dùng core từ một phiên bản nhưng runtime hoặc integration từ phiên bản khác có thể tạo ra lỗi binary compatibility, thiếu class hoặc auto-configuration không tương thích.
+Do not arbitrarily mix Spring Modulith artifacts from different releases. For instance, using `core` from one version while pulling `runtime` or an integration from another version can cause binary compatibility failures, missing classes, or incompatible auto-configuration.
 
-Nếu cần override một artifact riêng lẻ, hãy xác nhận lý do và kiểm tra ma trận tương thích. Một override có thể làm mất bảo đảm đồng bộ mà BOM cung cấp.
+If you need to override a single artifact, verify the reason and check the compatibility matrix. An override can break the synchronization guarantees provided by the BOM.
 
-## 4. Không nhầm phiên bản Spring Boot với Spring Modulith
+## 4. Do Not Confuse Spring Boot Versions with Spring Modulith Versions
 
-Spring Boot, Spring Framework, Spring Modulith và Java có chu kỳ phát hành riêng. Số phiên bản của chúng không cần giống nhau.
+Spring Boot, Spring Framework, Spring Modulith, and Java have independent release cycles. Their version numbers do not need to match.
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Java | Phiên bản ngôn ngữ, bytecode và runtime |
-| Spring Boot | Nền tảng bootstrap, auto-configuration và dependency management |
-| Spring Framework | Container, transaction, event và các cơ chế nền tảng |
-| Spring Modulith | Mô hình application module, verification, events và documentation |
-| Integration artifact | Kết nối Spring Modulith với persistence hoặc messaging cụ thể |
+| Java | Language version, bytecode, and runtime |
+| Spring Boot | Bootstrap platform, auto-configuration, and dependency management |
+| Spring Framework | Container, transactions, events, and foundational mechanisms |
+| Spring Modulith | Application module model, verification, events, and documentation |
+| Integration artifacts | Connect Spring Modulith to specific persistence or messaging systems |
 
-Không suy luận rằng một phiên bản Spring Modulith sẽ chạy được với mọi phiên bản Spring Boot chỉ vì cả hai đều có số major gần nhau. Hãy xem compatibility information và dependency constraints của release được chọn.
+Do not infer that a Spring Modulith version will work with every Spring Boot version just because both have similar major numbers. Check the compatibility information and dependency constraints for the selected release.
 
-Khi nâng Spring Boot hoặc Spring Modulith, xác nhận lại:
+When upgrading Spring Boot or Spring Modulith, re-verify:
 
-- Java baseline được hỗ trợ.
-- Phiên bản Spring Framework mà Boot quản lý.
-- Phiên bản Spring Modulith tương thích với nền tảng đó.
-- Phiên bản integration artifact.
-- Các dependency bắc cầu có bị nâng hoặc hạ ngoài dự kiến không.
+- Supported Java baseline.
+- Spring Framework version managed by Boot.
+- Spring Modulith version compatible with that platform.
+- Integration artifact versions.
+- Whether any transitive dependencies were unexpectedly upgraded or downgraded.
 
-## 5. Dùng tài liệu đúng phiên bản
+## 5. Use Documentation for the Exact Version
 
-Tài liệu có URL dạng current hoặc không chỉ rõ version có thể trỏ tới release mới nhất. Không dùng trang đó làm bằng chứng duy nhất rằng API có mặt trong dự án cũ.
+Documentation with `current` in the URL or no explicit version typically points to the latest release. Never use that page as sole proof that an API exists in an older project.
 
-Quy trình đọc tài liệu:
+Documentation reading workflow:
 
-1. Xác định phiên bản artifact đã resolve.
-2. Mở reference documentation của đúng release.
-3. Chọn Javadoc của đúng artifact và version.
-4. Đọc release notes giữa phiên bản đang dùng và phiên bản có ví dụ mới.
-5. Kiểm tra migration guide nếu API đã đổi.
-6. Đối chiếu class và method trong JAR thực tế khi còn nghi ngờ.
+1. Identify the resolved artifact version.
+2. Open the reference documentation for that exact release.
+3. Select the Javadoc for the exact artifact and version.
+4. Read the release notes between the version in use and the version with the new example.
+5. Check the migration guide if the API changed.
+6. Inspect classes and methods inside the actual JAR whenever doubts remain.
 
-Nếu trang tài liệu có version selector, chọn chính xác phiên bản dự án. Nếu không tìm được tài liệu đúng phiên bản, dùng Javadoc/source JAR được phát hành cùng artifact hoặc source code tag tương ứng. Ghi rõ khoảng trống tài liệu thay vì mặc định trang current cũng đúng cho bản cũ.
+If the documentation site has a version selector, pick the exact project version. If documentation for the exact version cannot be found, consult the Javadoc/source JAR published alongside the artifact or the corresponding source code tag. Explicitly note documentation gaps instead of assuming the `current` page applies to older versions.
 
-### Nguồn nên ưu tiên
+### Preferred Sources
 
-| Nguồn | Dùng để xác nhận điều gì? |
+| Source | Used to verify what? |
 |---|---|
-| Dependency resolution của build | Phiên bản và artifact thực tế được dùng |
-| Reference documentation đúng release | Cách dùng tính năng trong phiên bản đó |
-| Javadoc đúng artifact/version | Class, method, annotation attribute và chữ ký public |
-| Source JAR hoặc source tag | Implementation, điều kiện và semantics khi Javadoc chưa đủ |
-| Release notes | API mới, thay đổi hành vi, deprecation và bug fixes |
-| Migration guide | Các bước chuyển giữa hai dòng phiên bản |
-| Configuration metadata của JAR | Property được nhận diện, kiểu dữ liệu và metadata mặc định |
+| Build dependency resolution | Actual version and artifacts in use |
+| Release-specific reference documentation | How features are used in that version |
+| Artifact/version-specific Javadoc | Public classes, methods, annotation attributes, and signatures |
+| Source JAR or source tag | Implementation, conditions, and semantics when Javadoc is insufficient |
+| Release notes | New APIs, behavior changes, deprecations, and bug fixes |
+| Migration guide | Steps to move between two version lines |
+| Configuration metadata in the JAR | Recognized properties, data types, and default metadata |
 
-Một blog, câu trả lời diễn đàn hoặc ví dụ từ repository khác có thể giúp tìm hướng, nhưng phải đối chiếu lại với các nguồn của đúng release.
+A blog post, forum answer, or example from another repository can help point you in the right direction, but it must be verified against sources for the exact release.
 
-## 6. Kiểm tra class và method có thực sự tồn tại
+## 6. Verify That Classes and Methods Actually Exist
 
-Tên class trong tài liệu không đủ để kết luận class có trên classpath. Cần xác nhận:
+A class name in documentation is not enough to conclude the class is on the classpath. Confirm:
 
-- Artifact chứa class đã được khai báo và resolve chưa?
-- Class có nằm trong package đó ở đúng version không?
-- Class có phải public API hay chỉ là implementation nội bộ?
-- Constructor hoặc method cần dùng có public và có chữ ký tương ứng không?
-- API có bị deprecated hoặc thay thế ở phiên bản đó không?
+- Has the artifact containing the class been declared and resolved?
+- Is the class in that package in this exact version?
+- Is the class part of the public API or merely an internal implementation?
+- Is the needed constructor or method public with the corresponding signature?
+- Is the API deprecated or replaced in that version?
 
-Có thể xem nội dung JAR:
+You can inspect the contents of a JAR:
 
 ~~~bash
 jar tf path/to/spring-modulith-core.jar
 ~~~
 
-Nếu cần kiểm tra chữ ký class đã biên dịch, dùng javap:
+If you need to inspect compiled class signatures, use `javap`:
 
 ~~~bash
 javap -classpath path/to/spring-modulith-core.jar \
   org.springframework.modulith.core.ApplicationModules
 ~~~
 
-Các lệnh này chỉ kiểm tra artifact đã resolve. Chúng không thay thế Javadoc hoặc source khi cần hiểu contract và semantics.
+These commands only inspect the resolved artifact. They do not replace Javadoc or source when you need to understand contracts and semantics.
 
-Nếu class không có trong JAR, hãy xác định nó thuộc artifact khác, được thêm ở release mới hơn hay đã bị di chuyển. Không tự tạo class thay thế hoặc đổi import theo phỏng đoán.
+If the class is missing from the JAR, determine whether it belongs to a different artifact, was added in a newer release, or was relocated. Do not create substitute classes or guess imports.
 
-## 7. Xác minh annotation attribute và enum value
+## 7. Verify Annotation Attributes and Enum Values
 
-Annotation là API có thể thay đổi giữa các phiên bản. Một ví dụ dùng thuộc tính mới có thể không biên dịch với phiên bản cũ:
+Annotations are APIs that can change between versions. An example using a new attribute may not compile against an older version:
 
 ~~~java
 @ApplicationModule(id = "inventory")
 package com.example.shop.inventory;
 ~~~
 
-Trước khi dùng thuộc tính id, phải xác nhận annotation ApplicationModule của đúng artifact có attribute đó. Tương tự, không suy diễn rằng một enum value, annotation target hoặc default value trong tài liệu bản mới cũng tồn tại trong bản đang dùng.
+Before using the `id` attribute, verify that the `ApplicationModule` annotation in your exact artifact actually has that attribute. Similarly, do not assume an enum value, annotation target, or default value from newer docs exists in the version you are using.
 
-Kiểm tra:
+Check:
 
-- Tên annotation và package import.
-- Attribute có tồn tại không.
-- Kiểu attribute có đúng không: String, enum, array hay class.
-- Giá trị mặc định là gì.
-- Annotation được phép đặt ở package, type hay method.
-- Attribute có thay đổi semantics giữa các release không.
+- Annotation name and import package.
+- Whether the attribute exists.
+- Whether the attribute type matches: `String`, enum, array, or class.
+- What the default value is.
+- Whether the annotation is allowed on packages, types, or methods.
+- Whether the attribute's semantics changed between releases.
 
-Compiler giúp phát hiện attribute hoặc kiểu không tồn tại. Nhưng compiler không chứng minh default value và semantics runtime đúng như kỳ vọng. Đọc Javadoc/source đúng phiên bản và viết test cho hành vi cần thiết.
+The compiler catches missing attributes or mismatched types. However, the compiler does not prove that default values and runtime semantics match expectations. Read the Javadoc/source for the exact version and write tests for required behavior.
 
-## 8. Xác minh configuration property
+## 8. Verify Configuration Properties
 
-Configuration property có thể thay đổi tên, prefix, kiểu dữ liệu, default value hoặc điều kiện kích hoạt. Đây là nhóm API dễ bị dùng sai mà không gây compile error.
+Configuration properties can change names, prefixes, data types, default values, or activation conditions. This is the API category most easily misused without triggering a compile error.
 
-Ví dụ một tài liệu mới hướng dẫn:
+For example, newer docs might instruct:
 
 ~~~yaml
 spring:
@@ -217,64 +217,64 @@ spring:
       verification-enabled: true
 ~~~
 
-Không được giả định property này tồn tại hoặc có tác dụng trong mọi phiên bản Spring Modulith. Hãy xác nhận:
+Never assume this property exists or takes effect in every Spring Modulith version. Verify:
 
-1. Phiên bản có hỗ trợ runtime verification không.
-2. Artifact runtime tương ứng có trên runtime classpath không.
-3. Property prefix và key đúng với phiên bản đó không.
-4. Giá trị mặc định và kiểu dữ liệu là gì.
-5. Auto-configuration có được kích hoạt trong môi trường hiện tại không.
-6. Có điều kiện classpath, bean hoặc profile nào khác không.
+1. Does this version support runtime verification?
+2. Is the corresponding runtime artifact on the runtime classpath?
+3. Do the property prefix and key match this version?
+4. What are the default value and data type?
+5. Is auto-configuration activated in the current environment?
+6. Are there any other classpath, bean, or profile conditions?
 
-### Nguồn kiểm tra property
+### Sources for Checking Properties
 
-- Reference documentation đúng release.
-- Configuration metadata được đóng gói trong JAR, thường có file spring-configuration-metadata.json.
-- Lớp @ConfigurationProperties và auto-configuration trong source đúng version.
-- Condition evaluation report của Spring Boot khi cần chẩn đoán.
+- Release-specific reference documentation.
+- Configuration metadata packaged in the JAR, typically `spring-configuration-metadata.json`.
+- `@ConfigurationProperties` and auto-configuration classes in the version-matched source.
+- Spring Boot's condition evaluation report when diagnostics are needed.
 
-Không dùng việc ứng dụng khởi động thành công làm bằng chứng rằng property đã được nhận diện. Một property lạ có thể bị bỏ qua hoặc không kích hoạt behavior như mong muốn. Hãy kiểm tra metadata và hành vi observable.
+Do not treat a successful application startup as proof that a property was recognized. An unknown property can be silently ignored or fail to trigger the intended behavior. Check metadata and observable behavior.
 
-## 9. Kiểm tra artifact tùy chọn và runtime classpath
+## 9. Check Optional Artifacts and the Runtime Classpath
 
-Spring Modulith có các artifact cho core, runtime, events, documentation và tích hợp công nghệ khác. Một class hoặc tính năng có thể thuộc artifact riêng thay vì core.
+Spring Modulith provides separate artifacts for core, runtime, events, documentation, and various technology integrations. A class or feature may belong to a dedicated artifact rather than `core`.
 
-Ví dụ các tình huống:
+Example scenarios:
 
-- Code compile được vì integration artifact nằm trong test classpath, nhưng production runtime không có artifact đó.
-- Tài liệu của một integration giả định JPA hoặc broker adapter đã được thêm, trong khi dự án chỉ có core.
-- Một auto-configuration không chạy vì dependency điều kiện chưa có.
-- Dependency bị exclude hoặc scope khiến class không xuất hiện trong runtime.
+- Code compiles because an integration artifact is on the test classpath, yet the production runtime lacks that artifact.
+- Documentation for an integration assumes a JPA or broker adapter has been added, while the project only has `core`.
+- An auto-configuration does not run because a conditional dependency is missing.
+- A dependency is excluded or scoped such that classes do not appear at runtime.
 
-Hãy kiểm tra compileClasspath, runtimeClasspath, testRuntimeClasspath và dependency scope. Đừng thêm mọi artifact chỉ để làm cho một class import được; trước hết xác định tính năng cần dùng và artifact chính thức cung cấp nó.
+Inspect `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, and dependency scopes. Do not add every artifact just to make a class importable; first identify the required feature and the official artifact that provides it.
 
-## 10. Compile thành công chưa đủ xác nhận API
+## 10. Successful Compilation Is Not Enough to Confirm an API
 
-Compiler xác nhận mã nguồn có thể liên kết với chữ ký API đang có trên compile classpath. Nó không xác nhận tất cả hành vi runtime.
+The compiler verifies that source code binds against API signatures present on the compile classpath. It does not verify all runtime behavior.
 
-Một ví dụ có thể compile nhưng vẫn sai vì:
+An example can compile and still be wrong because:
 
-- Property không được bind.
-- Auto-configuration bị điều kiện classpath hoặc bean làm vô hiệu.
-- Listener chạy ở transaction phase khác với giả định.
-- Default value khác với tài liệu của phiên bản khác.
-- Một API public tồn tại nhưng semantics đã thay đổi.
-- Compile classpath và runtime classpath không đồng nhất.
+- A property fails to bind.
+- Auto-configuration is disabled by a classpath or bean condition.
+- A listener runs in a different transaction phase than assumed.
+- A default value differs from documentation of another version.
+- A public API exists, yet its semantics changed.
+- The compile classpath and runtime classpath are inconsistent.
 
-Do đó, chọn mức xác minh theo rủi ro:
+Therefore, choose verification depth proportional to risk:
 
-| Câu hỏi | Cách xác minh |
+| Question | How to verify |
 |---|---|
-| Class/method có tồn tại? | Javadoc, JAR, javap và compile |
-| Chữ ký có đúng? | Javadoc/JAR và compile probe |
-| Property có được nhận diện? | Configuration metadata và binding/auto-configuration test |
-| Behavior có đúng? | Unit hoặc integration test |
-| Runtime artifact có đủ? | Runtime dependency graph và startup test |
-| API có còn được hỗ trợ? | Javadoc, deprecation notice và release notes |
+| Does the class/method exist? | Javadoc, JAR, `javap`, and compilation |
+| Is the signature right? | Javadoc/JAR and compile probe |
+| Is the property recognized? | Configuration metadata and binding/auto-configuration test |
+| Is the behavior right? | Unit or integration test |
+| Are runtime artifacts complete? | Runtime dependency graph and startup test |
+| Is the API still supported? | Javadoc, deprecation notices, and release notes |
 
-## 11. Dùng một compile probe nhỏ để xác nhận giả định
+## 11. Use a Small Compile Probe to Confirm Assumptions
 
-Khi không chắc một API có trong phiên bản đã resolve, tạo một test hoặc source probe nhỏ trong dự án hiện tại. Ví dụ, nếu cần xác nhận một method:
+When unsure whether an API exists in the resolved version, create a small test or source probe inside the current project. For instance, to verify a method:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -287,159 +287,159 @@ class ApiAvailabilityProbe {
 }
 ~~~
 
-Đây chỉ là ví dụ về cách compiler kiểm tra method reference; hãy thay bằng API đang cần xác minh. Compile probe nên dùng đúng module, source set và dependency configuration của ứng dụng.
+This is merely an example of letting the compiler verify a method reference; replace it with the API you need to confirm. The compile probe should use the application's actual module, source set, and dependency configuration.
 
-Không tạo một project mẫu với dependency version mới nhất rồi kết luận API có mặt trong ứng dụng. Probe phải resolve cùng BOM, dependency constraints và artifact như dự án thực tế.
+Do not spin up a sample project with the latest dependency version and conclude the API is present in your application. The probe must resolve the same BOM, dependency constraints, and artifacts as the real project.
 
-Sau khi xác nhận API compile, viết test hành vi nếu tính năng có semantics quan trọng. Đặc biệt với event, transaction, runtime verification và auto-configuration, compile thành công chưa đủ.
+After confirming the API compiles, write behavior tests if the feature has critical semantics. Especially for events, transactions, runtime verification, and auto-configuration, successful compilation is not enough.
 
-## 12. Đọc release notes và migration guide trước khi nâng cấp
+## 12. Read Release Notes and Migration Guides Before Upgrading
 
-Khi API trong tài liệu mới không có trong phiên bản hiện tại, có hai hướng:
+When an API in newer docs is absent in your current version, there are two paths:
 
-- Dùng API tương đương được hỗ trợ ở phiên bản đang chạy.
-- Lên kế hoạch nâng cấp tới phiên bản cung cấp API đó.
+- Use the equivalent API supported in the currently running version.
+- Plan an upgrade to the version that provides that API.
 
-Không nên tự viết một bản mô phỏng API mới nếu chưa đánh giá sự khác nhau về semantics.
+Do not write your own imitation of a new API without evaluating semantic differences.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-1. Đọc release notes của từng mốc từ version hiện tại tới version đích.
-2. Tìm các mục breaking changes, deprecations và behavior changes.
-3. Đọc migration guide và compatibility requirements.
-4. Xác nhận Spring Boot, Spring Framework và Java baseline.
-5. Cập nhật BOM và các artifact liên quan đồng bộ.
-6. Kiểm tra dependency graph sau khi resolve.
-7. Biên dịch và chạy test architecture, context, integration.
-8. Đánh giá cấu hình môi trường và property đã đổi.
-9. Triển khai thử ở staging và quan sát behavior trước production.
+1. Read the release notes for every milestone from the current version to the target version.
+2. Look for breaking changes, deprecations, and behavior changes.
+3. Read the migration guide and compatibility requirements.
+4. Confirm the Spring Boot, Spring Framework, and Java baselines.
+5. Update the BOM and related artifacts together.
+6. Inspect the dependency graph after resolution.
+7. Compile and run architecture, context, and integration tests.
+8. Evaluate environment configuration and changed properties.
+9. Deploy to staging and observe behavior before production.
 
-Không nhảy qua release notes của phiên bản trung gian nếu dự án nâng qua nhiều major/minor release. Một thay đổi được giới thiệu ở phiên bản trung gian có thể ảnh hưởng tới cách nâng lên phiên bản đích.
+Do not skip intermediate release notes when upgrading across multiple major/minor releases. A change introduced in an intermediate version can affect how you upgrade to the target version.
 
-## 13. Phân biệt API public, internal và API đã deprecated
+## 13. Distinguish Public, Internal, and Deprecated APIs
 
-Không phải mọi class có thể import đều là contract phù hợp để ứng dụng phụ thuộc lâu dài.
+Not every importable class is a suitable contract for an application to depend on long-term.
 
-| Trạng thái | Cách hiểu |
+| Status | How to understand |
 |---|---|
-| Public API được tài liệu hóa | Có thể sử dụng theo contract của đúng phiên bản |
-| Public nhưng không được khuyến nghị | Cần đọc ghi chú ổn định và phạm vi hỗ trợ |
-| Internal implementation | Không nên phụ thuộc trực tiếp dù class có thể truy cập |
-| Deprecated API | Có thể vẫn tồn tại nhưng đã có cảnh báo hoặc hướng thay thế |
-| API bị loại bỏ | Không thể dùng trong artifact hiện tại |
-| API thuộc integration artifact | Chỉ có khi artifact tương ứng có mặt trên classpath |
+| Documented public API | Safe to use according to the contract of that exact version |
+| Public but discouraged | Check stability notes and support scope |
+| Internal implementation | Should not be depended on directly even if accessible |
+| Deprecated API | May still exist, but carries warnings or a replacement path |
+| Removed API | Unavailable in the current artifact |
+| API from an integration artifact | Available only when the corresponding artifact is on the classpath |
 
-Với Spring Modulith, cần phân biệt API dùng để xây dựng module model với các lớp triển khai nội bộ. Không dựa vào việc một package bắt đầu bằng tên spring.modulith hoặc class có modifier public để kết luận mọi member là contract ổn định. Hãy xem Javadoc, annotation API status nếu có, deprecation và source của đúng release.
+In Spring Modulith, distinguish APIs meant for building the module model from internal implementation classes. Do not rely on a package starting with `spring.modulith` or a class having `public` visibility to conclude every member is a stable contract. Check Javadoc, API status annotations if present, deprecations, and source for the exact release.
 
-## 14. Những ví dụ suy diễn sai thường gặp
+## 14. Common Examples of Unsafe Inference
 
-| Suy diễn | Vì sao không an toàn | Cách xác minh |
+| Inference | Why it is unsafe | How to verify |
 |---|---|---|
-| Tài liệu current có method thì version cũ cũng có | Method có thể mới được thêm | Javadoc và JAR đúng version |
-| Annotation ở ví dụ có attribute mới thì dự án dùng được | Attribute có thể chưa tồn tại | Kiểm tra annotation type trong artifact đã resolve |
-| Property trong trang mới sẽ hoạt động ở bản cũ | Property có thể chưa được bind hoặc có prefix khác | Configuration metadata và auto-configuration đúng release |
-| Có core artifact là có mọi integration | Integration có thể ở artifact riêng | Dependency graph và tài liệu artifact |
-| BOM version giống artifact version được khai báo | Có thể bị override hoặc mediation | Dependency insight/tree |
-| Test compile được nghĩa là production chạy được | Runtime classpath có thể thiếu artifact | Kiểm tra runtimeClasspath và startup test |
-| Class public là API được hỗ trợ | Có thể là internal hoặc deprecated | Javadoc, source và API status |
-| Ví dụ từ blog chạy được với mọi Spring Boot | Compatibility matrix có thể khác | Kiểm tra Boot/Framework/Java requirements |
+| The `current` docs have a method, so older versions have it too | The method may have been added recently | Version-matched Javadoc and JAR |
+| An annotation in an example has a new attribute, so the project can use it | The attribute may not exist yet | Inspect the annotation type in the resolved artifact |
+| A property from a new page will work in an older version | The property may not bind or may have a different prefix | Release-matched configuration metadata and auto-configuration |
+| Having the `core` artifact means all integrations are included | Integrations may live in separate artifacts | Dependency graph and artifact documentation |
+| The BOM version equals every declared artifact's resolved version | Overrides or mediation may alter it | Dependency insight/tree |
+| Tests compile, so production will run | Runtime classpath may be missing an artifact | Check `runtimeClasspath` and startup tests |
+| A `public` class is a supported API | It may be internal or deprecated | Javadoc, source, and API status |
+| A blog example works with any Spring Boot version | Compatibility matrix may differ | Check Boot/Framework/Java requirements |
 
-## 15. Quy trình xác minh API trước khi đưa vào code
+## 15. API Verification Workflow Before Writing Code
 
-Mỗi khi định sử dụng một API, hãy thực hiện:
+Whenever planning to use an API, follow these steps:
 
-1. **Ghi rõ giả định.** Xác định class, method, annotation attribute hoặc property cần dùng.
-2. **Xác định phiên bản resolve.** Đọc dependency graph thay vì chỉ nhìn version variable.
-3. **Xác định artifact sở hữu API.** Core, runtime hay integration.
-4. **Mở nguồn đúng release.** Reference docs, Javadoc hoặc source JAR tương ứng.
-5. **Đối chiếu chữ ký.** Package, visibility, parameters, return type, enum và default.
-6. **Đối chiếu semantics.** Transaction, auto-configuration, default behavior và điều kiện classpath.
-7. **Compile probe.** Dùng đúng project classpath để kiểm tra API thực sự liên kết được.
-8. **Test hành vi.** Viết unit/context/integration test theo rủi ro.
-9. **Ghi lại version.** Trong ghi chú kỹ thuật hoặc PR, nêu phiên bản artifact đã xác minh.
-10. **Review khi nâng cấp.** Lặp lại quy trình khi BOM hoặc artifact version thay đổi.
+1. **State the assumption explicitly.** Identify the class, method, annotation attribute, or property you intend to use.
+2. **Identify the resolved version.** Read the dependency graph instead of only looking at a version variable.
+3. **Identify the owning artifact.** Core, runtime, or integration.
+4. **Open release-matched sources.** Corresponding reference docs, Javadoc, or source JAR.
+5. **Verify the signature.** Package, visibility, parameters, return type, enum values, and defaults.
+6. **Verify semantics.** Transactions, auto-configuration, default behavior, and classpath conditions.
+7. **Compile probe.** Use the real project classpath to verify the API links cleanly.
+8. **Behavior test.** Write unit/context/integration tests commensurate with risk.
+9. **Record the version.** In technical notes or PRs, state the verified artifact version.
+10. **Re-review on upgrades.** Repeat the process whenever the BOM or artifact versions change.
 
-Nếu chưa xác minh được một giả định, hãy đánh dấu nó là chưa xác nhận và không trình bày như một API chắc chắn tồn tại.
+If an assumption has not been verified, mark it as unconfirmed rather than presenting it as an API guaranteed to exist.
 
-## 16. Ví dụ quy trình điều tra một method không tìm thấy
+## 16. Example Workflow for Investigating a Missing Method
 
-Giả sử code dùng một method được copy từ tài liệu mới nhưng compiler báo không tìm thấy method.
+Suppose code uses a method copied from newer documentation, and the compiler reports the method cannot be found:
 
 ~~~text
 Cannot resolve method 'someMethod(...)'
 ~~~
 
-Không nên ngay lập tức đổi tên method hoặc nâng một artifact riêng. Hãy kiểm tra:
+Do not immediately rename the method or bump a single artifact. Check:
 
-1. Dependency insight/tree cho biết phiên bản nào được resolve?
-2. Có nhiều version Spring Modulith trong graph không?
-3. Class chứa method có thuộc artifact đã khai báo không?
-4. Javadoc của đúng version có method đó không?
-5. Method có tên khác, overload khác hoặc chỉ xuất hiện ở release mới hơn không?
-6. Có migration note chỉ cách thay thế API cũ không?
+1. What version does dependency insight/tree show as resolved?
+2. Are multiple Spring Modulith versions present in the graph?
+3. Does the class containing the method belong to a declared artifact?
+4. Does the Javadoc for that exact version contain the method?
+5. Does the method have a different name, different overload, or appear only in a newer release?
+6. Is there a migration note explaining how to replace the old API?
 
-Nếu method chỉ có từ release mới, chọn API được hỗ trợ trong version hiện tại hoặc lên kế hoạch nâng đồng bộ BOM. Không copy implementation nội bộ của thư viện vào ứng dụng chỉ để tránh nâng cấp.
+If the method only exists in a newer release, use an API supported in the current version or plan a coordinated BOM upgrade. Never copy internal library implementations into the application just to avoid upgrading.
 
-## 17. Ví dụ điều tra một property không có tác dụng
+## 17. Example Workflow for Investigating an Ineffective Property
 
-Giả sử ứng dụng khai báo một property từ tài liệu mới nhưng runtime behavior không thay đổi. Quy trình:
+Suppose an application declares a property from newer documentation, yet runtime behavior does not change. Workflow:
 
-1. Xác nhận runtime artifact có trong runtimeClasspath.
-2. Xác nhận version của artifact đó.
-3. Tìm property trong configuration metadata của artifact.
-4. Kiểm tra prefix, key, type và default value.
-5. Xem auto-configuration condition có được thỏa mãn không.
-6. Kiểm tra profile và nguồn property có ghi đè giá trị không.
-7. Viết context test hoặc quan sát startup behavior để xác nhận tính năng thực sự được bật.
+1. Verify the runtime artifact is on `runtimeClasspath`.
+2. Verify the version of that artifact.
+3. Search for the property in the artifact's configuration metadata.
+4. Check prefix, key, type, and default value.
+5. Check whether auto-configuration conditions are satisfied.
+6. Check profiles and property sources that might override the value.
+7. Write a context test or observe startup behavior to confirm the feature is actually enabled.
 
-Đừng coi việc YAML hợp lệ hoặc ứng dụng khởi động thành công là bằng chứng property có hiệu lực. YAML parser chỉ xác nhận cú pháp, không xác nhận Spring Modulith có bind property đó.
+Do not treat valid YAML or successful startup as proof that the property took effect. A YAML parser only validates syntax; it does not confirm Spring Modulith binds that property.
 
-## 18. Ghi rõ phiên bản trong ví dụ và tài liệu nội bộ
+## 18. State Versions Explicitly in Examples and Internal Documentation
 
-Khi viết hướng dẫn cho nhóm, tránh đưa một snippet không có ngữ cảnh version nếu API có khác biệt giữa các release.
+When writing guides for a team, avoid presenting snippets without version context if APIs differ across releases.
 
-Một ví dụ tốt nên nêu:
+A good example should state:
 
-- Spring Modulith version hoặc version range đã kiểm tra.
-- Artifact cần thiết.
-- Spring Boot/Java baseline nếu có yêu cầu tương thích.
-- Property mặc định và điều kiện kích hoạt.
-- API thay thế nếu hướng dẫn còn hỗ trợ phiên bản cũ.
+- Tested Spring Modulith version or version range.
+- Required artifacts.
+- Spring Boot/Java baseline if there are compatibility requirements.
+- Default property values and activation conditions.
+- Alternative APIs if the guide still supports older versions.
 
-Ví dụ cách ghi:
+Example wording:
 
 ~~~text
-Ví dụ này đã được xác minh với Spring Modulith <version>
-và artifact <artifact-name>. Nếu dự án dùng version khác,
-hãy đối chiếu Javadoc và configuration metadata tương ứng.
+This example has been verified with Spring Modulith <version>
+and artifact <artifact-name>. If the project uses a different version,
+check the corresponding Javadoc and configuration metadata.
 ~~~
 
-Không dùng placeholder trong tài liệu cuối của dự án nếu người đọc cần một version cụ thể để copy. Hãy thay placeholder bằng version đã kiểm tra hoặc nói rõ ví dụ là minh họa.
+Avoid placeholders in final project documentation if readers need a concrete version to copy. Replace placeholders with the tested version or explicitly state that the example is illustrative.
 
-## 19. Checklist trước khi sử dụng API Spring Modulith
+## 19. Checklist Before Using a Spring Modulith API
 
-- [ ] Xác định Spring Modulith version thực tế đã resolve.
-- [ ] Xác nhận BOM và các artifact cùng bộ được quản lý đồng bộ.
-- [ ] Kiểm tra compileClasspath, runtimeClasspath và testRuntimeClasspath.
-- [ ] Xác định artifact chứa class hoặc tính năng cần dùng.
-- [ ] Dùng reference documentation đúng release.
-- [ ] Đối chiếu Javadoc/source của đúng artifact và version.
-- [ ] Kiểm tra method signature, annotation attribute, enum và constructor.
-- [ ] Kiểm tra deprecation, removal và migration note.
-- [ ] Kiểm tra configuration property trong metadata và auto-configuration.
-- [ ] Không giả định property mới có tác dụng trong version cũ.
-- [ ] Compile probe bằng dependency graph thực tế.
-- [ ] Viết test cho behavior, transaction và runtime condition cần xác nhận.
-- [ ] Ghi version đã xác minh trong tài liệu hoặc pull request.
-- [ ] Lặp lại việc xác minh sau khi đổi BOM hoặc nâng cấp dependency.
+- [ ] Identified the actual resolved Spring Modulith version.
+- [ ] Confirmed the BOM and sibling artifacts are managed consistently.
+- [ ] Checked `compileClasspath`, `runtimeClasspath`, and `testRuntimeClasspath`.
+- [ ] Identified the artifact containing the required class or feature.
+- [ ] Consulted release-matched reference documentation.
+- [ ] Cross-referenced Javadoc/source for the exact artifact and version.
+- [ ] Checked method signatures, annotation attributes, enums, and constructors.
+- [ ] Checked deprecations, removals, and migration notes.
+- [ ] Checked configuration properties in metadata and auto-configuration.
+- [ ] Did not assume new properties work in older versions.
+- [ ] Ran a compile probe against the actual dependency graph.
+- [ ] Wrote tests for behaviors, transactions, and runtime conditions requiring verification.
+- [ ] Recorded the verified version in documentation or pull requests.
+- [ ] Repeated verification after changing the BOM or upgrading dependencies.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Không suy diễn API từ tài liệu phiên bản khác là nguyên tắc quan trọng khi sử dụng Spring Modulith. Tài liệu current có thể mô tả class, method, annotation attribute hoặc configuration property chưa tồn tại trong phiên bản dự án. Một ví dụ compile được ở project khác cũng không chứng minh API có mặt trong dependency graph của ứng dụng hiện tại.
+Not inferring APIs from documentation of a different version is a crucial discipline when working with Spring Modulith. The `current` docs can describe classes, methods, annotation attributes, or configuration properties that do not exist in your project's version. An example compiling in another project does not prove the API is present in your current application's dependency graph.
 
-Hãy bắt đầu từ phiên bản artifact thực tế đã resolve, xác định đúng artifact chứa tính năng, đối chiếu reference documentation/Javadoc/source và release notes cùng phiên bản, sau đó xác nhận bằng compile probe và test runtime phù hợp. Đặc biệt, kiểm tra riêng configuration property vì property không được nhận diện có thể không gây lỗi compile. Quản lý BOM đồng bộ, hiểu khác biệt giữa compile và runtime classpath, và ghi rõ version đã xác minh giúp tránh phụ thuộc vào API không tồn tại hoặc behavior không được hỗ trợ.
+Start from the actually resolved artifact version, identify the exact artifact providing the feature, cross-reference release-matched reference docs/Javadoc/source and release notes, and confirm with a compile probe and appropriate runtime tests. Pay particular attention to configuration properties, as unrecognized properties often cause no compile errors. Synchronized BOM management, understanding compile vs. runtime classpath differences, and recording verified versions help avoid depending on nonexistent APIs or unsupported behavior.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Reference Documentation](https://docs.spring.io/spring-modulith/reference/)
 - [Spring Modulith — API Documentation](https://docs.spring.io/spring-modulith/docs/current/api/)

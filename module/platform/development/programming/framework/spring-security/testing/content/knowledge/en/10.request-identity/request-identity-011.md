@@ -1,12 +1,12 @@
-# Tạo post-processor riêng cho quy ước kiểm thử ứng dụng
+# Building Custom Post-Processors for Application Test Conventions
 
-Các request post-processor có sẵn của Spring Security Test như `user(...)`, `anonymous()`, `authentication(...)` và `csrf()` đáp ứng phần lớn tình huống kiểm thử HTTP. Tuy nhiên, ứng dụng thường có quy ước riêng: header tenant, mã tổ chức, correlation ID, principal domain, thông tin thiết bị hoặc metadata mà controller/filter cần đọc. Khi nhiều test phải lặp lại cùng cách chuẩn bị những dữ liệu đó, ta có thể tạo **`RequestPostProcessor` tùy chỉnh** để đóng gói fixture thành một API ngắn gọn, nhất quán và dễ bảo trì.
+The built-in Spring Security Test request post-processors such as `user(...)`, `anonymous()`, `authentication(...)`, and `csrf()` cover most HTTP testing scenarios. However, real applications often have their own conventions: tenant headers, organization IDs, correlation IDs, domain principals, device info, or metadata that controllers and filters read. When multiple tests repeat the same setup for that data, you can build a **custom `RequestPostProcessor`** to encapsulate the fixture into a concise, consistent, and maintainable API.
 
-Bài học thuộc chương **Danh tính trên yêu cầu** của module `SPRING_SECURITY_TESTING`. Người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Trọng tâm ở đây là cách tạo post-processor riêng cho quy ước kiểm thử của ứng dụng, kết hợp nó với processor có sẵn, kiểm soát phạm vi từng request và tránh biến fixture test thành một đường tắt làm sai lệch hành vi bảo mật.
+This lesson belongs to the **Request Identity** chapter of the `SPRING_SECURITY_TESTING` module. Learners verify real authentication, authorization, and HTTP protection using `spring-security-test` in Servlet and Reactive applications. The focus here is how to build custom post-processors for your application's test conventions, compose them with built-in processors, control per-request scope, and avoid turning test fixtures into shortcuts that distort security behavior.
 
-## 1. `RequestPostProcessor` là gì?
+## 1. What Is a `RequestPostProcessor`?
 
-`RequestPostProcessor` là giao diện của Spring MVC Test, thuộc package `org.springframework.test.web.servlet.request`. Nó nhận một `MockHttpServletRequest` và trả về request đã được điều chỉnh trước khi `MockMvc` thực thi:
+`RequestPostProcessor` is a Spring MVC Test interface in package `org.springframework.test.web.servlet.request`. It takes a `MockHttpServletRequest` and returns the customized request before `MockMvc` executes it:
 
 ```java
 package org.springframework.test.web.servlet.request;
@@ -17,51 +17,51 @@ public interface RequestPostProcessor {
 }
 ```
 
-Các processor có sẵn như `user(...)` và `csrf()` cũng triển khai giao diện này. Chúng có thể thêm header, tham số, cookie, thuộc tính request hoặc thông tin bảo mật được Spring Security Test sử dụng.
+Built-in post-processors such as `user(...)` and `csrf()` also implement this interface. They can add headers, parameters, cookies, request attributes, or security data used by Spring Security Test.
 
-Ta áp dụng processor bằng `.with(...)`:
+Apply a post-processor with `.with(...)`:
 
 ```java
 mockMvc.perform(get("/api/reports")
         .with(customRequestPostProcessor()));
 ```
 
-Khi `MockMvc` xây dựng request, processor được gọi để điều chỉnh request trước khi request đi qua servlet filter chain và controller. Đây là điểm mở rộng phù hợp để chuẩn bị những quy ước test lặp lại.
+When `MockMvc` constructs a request, the post-processor is invoked to adjust the request before it enters the servlet filter chain and controller. This makes it the right extension point for setting up recurring test conventions.
 
 ```mermaid
 flowchart LR
-    A["MockMvc request builder"] --> B["RequestPostProcessor tùy chỉnh"]
-    B --> C["MockHttpServletRequest đã chuẩn bị"]
+    A["MockMvc request builder"] --> B["Custom RequestPostProcessor"]
+    B --> C["Prepared MockHttpServletRequest"]
     C --> D["Spring Security filter chain"]
     D --> E["Controller / exception handling"]
 ```
 
-Một post-processor **không phải filter** và không thay thế cấu hình Spring Security. Nó chuẩn bị request test; filter chain và ứng dụng vẫn quyết định request được phép hay bị từ chối.
+A post-processor is **not a filter** and does not replace Spring Security configuration. It prepares the test request; the filter chain and application still decide whether the request is permitted or denied.
 
-## 2. Khi nào nên tạo processor riêng?
+## 2. When Should You Create a Custom Post-Processor?
 
-Hãy cân nhắc tạo helper khi nhiều bài test cùng lặp lại một nhóm thao tác:
+Consider building a helper when multiple tests repeat the same setup steps:
 
-- Mọi request của một tenant phải gửi header `X-Tenant-ID` theo quy ước của ứng dụng.
-- Controller cần principal có `accountId`, `tenantId` hoặc thông tin domain riêng.
-- Các test đều cần một authentication với một tập authority cụ thể.
-- API nội bộ yêu cầu metadata như `X-Client-Name` hoặc `X-Correlation-ID`.
-- Một nhóm endpoint cần kết hợp danh tính, tenant và một số header mặc định.
+- Every request for a tenant must send an `X-Tenant-ID` header per application convention.
+- Controllers require a principal carrying `accountId`, `tenantId`, or custom domain attributes.
+- Tests routinely need an authentication with a specific set of authorities.
+- Internal APIs expect metadata such as `X-Client-Name` or `X-Correlation-ID`.
+- A group of endpoints combines identity, tenant, and several default headers.
 
-Không cần tạo processor cho mọi giá trị đơn lẻ. Nếu chỉ một test cần thêm một header, `header(...)` hoặc `.with(request -> ...)` có thể đủ. Processor riêng có giá trị khi nó đặt tên được một **quy ước test có ý nghĩa** và tránh lặp lại logic chuẩn bị.
+You do not need a custom post-processor for every single value. If only one test adds one header, `header(...)` or `.with(request -> ...)` may be enough. A custom post-processor becomes valuable when it names a **meaningful test convention** and removes repetitive setup code.
 
-| Tình huống | Cách phù hợp |
+| Scenario | Suitable approach |
 | --- | --- |
-| Một request chỉ thêm header | Dùng processor có sẵn hoặc lambda ngắn |
-| Nhiều test cùng gửi header tenant | Tạo `tenantHeader(tenantId)` |
-| Nhiều test cần user chuẩn với role | Bao `user(username).roles(...)` trong helper |
-| Controller cần custom principal và authority | Tạo `Authentication` phù hợp rồi gắn `SecurityContext` |
-| Cần kiểm tra CSRF | Dùng `csrf()` có sẵn; không tự viết lại nếu không có quy ước riêng |
-| Cần kiểm tra login thật/session | Gửi credentials qua login filter và kiểm tra session; processor giả lập không thay thế luồng đó |
+| A single request just adds a header | Use built-in helper or short lambda |
+| Many tests send the tenant header | Create `tenantHeader(tenantId)` |
+| Many tests need a standard user with roles | Wrap `user(username).roles(...)` in a helper |
+| Controller needs a custom principal and authorities | Build the matching `Authentication` and attach `SecurityContext` |
+| Need to test CSRF | Use built-in `csrf()`; do not rewrite it unless there is a custom convention |
+| Need to test real login/session | Send credentials through the login filter and inspect the session; mock post-processors do not replace that flow |
 
-## 3. Processor đơn giản: chuẩn bị header theo quy ước ứng dụng
+## 3. Simple Post-Processor: Preparing a Header per Application Convention
 
-Giả sử các endpoint báo cáo nhận tenant từ header `X-Tenant-ID`. Ta tạo một helper nhỏ:
+Suppose reporting endpoints read the tenant from the `X-Tenant-ID` header. We create a small helper:
 
 ```java
 package com.example.testsecurity;
@@ -82,7 +82,7 @@ public final class AppRequestPostProcessors {
 }
 ```
 
-Trong test:
+In tests:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -90,17 +90,17 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-`setHeader(...)` đặt giá trị header cho request mock. Khi cần nhiều header, có thể thêm các lời gọi `setHeader(...)` trong cùng processor hoặc tạo một helper nhận một cấu trúc metadata rõ ràng.
+`setHeader(...)` sets the header value on the mock request. When multiple headers are needed, add `setHeader(...)` calls inside the same processor or build a helper accepting a clear metadata structure.
 
-Không nên đưa logic nghiệp vụ phức tạp vào processor. Ví dụ trên chỉ chuẩn bị đầu vào HTTP; controller/filter phải kiểm tra header đó có hợp lệ và có được phép dùng cho principal hiện tại hay không.
+Do not put complex business logic inside a post-processor. The example above only prepares HTTP input; the controller/filter must still check whether that header is valid and allowed for the current principal.
 
-**Lưu ý bảo mật:** header `X-Tenant-ID` do client gửi lên không tự trở thành nguồn danh tính đáng tin cậy. Ứng dụng phải xác minh tenant được yêu cầu thuộc phạm vi người dùng đã xác thực hoặc lấy tenant từ một nguồn đã được tin cậy. Processor chỉ giúp test tạo header nhất quán; nó không biến header thành bằng chứng quyền truy cập.
+**Security note:** a client-supplied `X-Tenant-ID` header does not by itself become a trusted identity source. The application must verify that the requested tenant belongs to the authenticated user's scope or derive the tenant from a trusted source. The post-processor only helps tests produce headers consistently; it does not turn a header into proof of access rights.
 
-## 4. Kết hợp processor riêng với `user(...)` có sẵn
+## 4. Combining a Custom Post-Processor with Built-In `user(...)`
 
-Nếu principal chuẩn `UserDetails` đã đủ, ta có thể bọc processor của Spring Security thay vì tự tạo authentication:
+If the standard `UserDetails` principal is sufficient, you can delegate to Spring Security's built-in post-processor instead of building the authentication manually:
 
-Đây là biến thể mở rộng của helper ở mục 3. Khi đưa vào dự án, giữ các phương thức trong một lớp `AppRequestPostProcessors` duy nhất.
+This is an extended variation of the helper in section 3. When placing it in a project, keep the methods in a single `AppRequestPostProcessors` class.
 
 ```java
 package com.example.testsecurity;
@@ -135,7 +135,7 @@ public final class AppRequestPostProcessors {
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -144,13 +144,13 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Helper trên đóng gói hai quy ước: header tenant và người dùng có role. Nó vẫn sử dụng cách tạo principal chuẩn của Spring Security Test, nên phù hợp nếu controller đọc username/authority thông thường. Nếu controller yêu cầu principal domain tùy chỉnh, cần helper tạo đúng kiểu principal như phần tiếp theo.
+The helper above encapsulates two conventions: the tenant header and a user with roles. It still uses Spring Security Test's standard principal creation, so it fits when controllers read ordinary usernames/authorities. If controllers require a custom domain principal, build a helper that produces that exact principal type as shown next.
 
-Nên đặt helper trong source set test, ví dụ `src/test/java`, để nó không trở thành API production hoặc vô tình được dùng như cơ chế xác thực thật.
+Keep helpers in the test source set, such as `src/test/java`, so they never become production APIs or get misused as a real authentication mechanism.
 
-## 5. Tạo principal domain và gắn SecurityContext trong processor
+## 5. Creating a Domain Principal and Attaching SecurityContext in the Post-Processor
 
-Giả sử ứng dụng có controller cần biết tenant của principal. Ta tạo principal domain triển khai `java.security.Principal`:
+Suppose the application has a controller that needs the principal's tenant. We create a domain principal implementing `java.security.Principal`:
 
 ```java
 package com.example.security;
@@ -169,7 +169,7 @@ public record TenantPrincipal(
 }
 ```
 
-Bây giờ processor tùy chỉnh có thể tạo `Authentication` đã xác thực với principal đúng kiểu và authority do test cung cấp:
+Now the custom post-processor can build an authenticated `Authentication` carrying the exact principal type and test-provided authorities:
 
 ```java
 package com.example.testsecurity;
@@ -228,15 +228,15 @@ public final class AppRequestPostProcessors {
 }
 ```
 
-Processor tạo context **bên trong `postProcessRequest`**, vì vậy mỗi lần áp dụng nó tạo một context mới. Điều này tránh chia sẻ một `SecurityContext` mutable giữa nhiều request test. Principal là `TenantPrincipal`, không phải `UserDetails`; do đó controller có thể nhận nó qua `@AuthenticationPrincipal TenantPrincipal`.
+The post-processor creates the context **inside `postProcessRequest`**, so each invocation creates a fresh context. This avoids sharing a mutable `SecurityContext` across multiple test requests. The principal is `TenantPrincipal`, not `UserDetails`; thus controllers can accept it via `@AuthenticationPrincipal TenantPrincipal`.
 
-Trong ví dụ, authority được truyền nguyên văn. Nếu test gọi `tenantUser("alice", "acme", "reports:read")`, token có authority `reports:read`. Không có bước tự động thêm tiền tố `ROLE_` như helper dùng `user(...).roles(...)`.
+In this example, authorities are passed verbatim. When a test calls `tenantUser("alice", "acme", "reports:read")`, the token holds authority `reports:read`. There is no automatic `ROLE_` prefixing like helpers using `user(...).roles(...)`.
 
-## 6. Ví dụ ứng dụng: kiểm tra tenant, principal và quyền
+## 6. Sample Application: Verifying Tenant, Principal, and Authorities
 
-Giả sử API `GET /api/tenants/{tenantId}/reports` cần authority `reports:read`. Controller kiểm tra tenant trong URL khớp với tenant của principal và header request.
+Suppose `GET /api/tenants/{tenantId}/reports` requires authority `reports:read`. The controller checks that the tenant in the URL matches both the principal's tenant and the request header.
 
-Cấu hình bảo mật:
+Security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -319,11 +319,11 @@ class ReportController {
 }
 ```
 
-Controller dùng principal để đối chiếu danh tính đã xác thực với tenant được yêu cầu. Header được kiểm tra như một phần của quy ước request, nhưng bản thân header không cấp quyền; authorization filter chain yêu cầu `reports:read` cho GET và `reports:publish` cho POST trước khi controller chạy.
+The controller uses the principal to check the authenticated identity against the requested tenant. The header is validated as part of the request convention, yet the header itself grants no permissions; the authorization filter chain requires `reports:read` for GET and `reports:publish` for POST before the controller runs.
 
-## 7. Kiểm thử bằng helper riêng
+## 7. Testing with the Custom Helper
 
-Các test sau dùng helper `tenantUser(...)` để tạo danh tính và header nhất quán:
+The tests below use `tenantUser(...)` to build consistent identities and headers:
 
 ```java
 import static com.example.testsecurity.AppRequestPostProcessors.tenantUser;
@@ -380,20 +380,20 @@ class TenantRequestPostProcessorTests {
 }
 ```
 
-Đọc kết quả theo tầng xử lý:
+Inspect results by processing layer:
 
-| Ca kiểm thử | Principal | Authority | Tenant URL / principal / header | Kết quả |
+| Test case | Principal | Authority | URL / principal / header tenant | Result |
 | --- | --- | --- | --- | --- |
-| Đọc tenant đúng | Alice / `acme` | `reports:read` | `acme / acme / acme` | `200` |
-| Thiếu quyền | Alice / `acme` | `reports:write` | `acme / acme / acme` | `403` từ filter chain |
-| Principal khác tenant | Alice / `other` | `reports:read` | `acme / other / other` | `403` từ controller |
-| Header bị ghi đè | Alice / `acme` | `reports:read` | `acme / acme / other` | `403` từ controller |
+| Read matching tenant | Alice / `acme` | `reports:read` | `acme / acme / acme` | `200` |
+| Missing authority | Alice / `acme` | `reports:write` | `acme / acme / acme` | `403` from filter chain |
+| Principal from another tenant | Alice / `other` | `reports:read` | `acme / other / other` | `403` from controller |
+| Overridden header | Alice / `acme` | `reports:read` | `acme / acme / other` | `403` from controller |
 
-Test thiếu authority bị filter chain chặn trước khi controller chạy. Hai test tenant mismatch có đủ authority nên vào controller và bị từ chối ở quy tắc nghiệp vụ. Cách phân chia này giúp biết rõ post-processor đang chuẩn bị dữ liệu nào và tầng nào quyết định kết quả.
+The missing-authority test is blocked by the filter chain before the controller runs. The two tenant-mismatch tests hold sufficient authority, so they enter the controller and are rejected by business rules. Separating cases like this clarifies exactly what data the post-processor prepares and which layer makes each decision.
 
-## 8. Kết hợp processor riêng với `csrf()` và processor có sẵn
+## 8. Combining Custom Post-Processors with `csrf()` and Built-In Helpers
 
-Không cần tự viết lại những chức năng mà Spring Security Test đã cung cấp. Ví dụ, nếu endpoint `POST` cần tenant, principal và CSRF, kết hợp helper riêng với `csrf()`:
+Do not reimplement capabilities already provided by Spring Security Test. For example, if a `POST` endpoint requires tenant, principal, and CSRF, combine your custom helper with `csrf()`:
 
 ```java
 import static com.example.testsecurity.AppRequestPostProcessors.tenantUser;
@@ -409,15 +409,15 @@ mockMvc.perform(post("/api/tenants/acme/reports")
     .andExpect(content().string("published-for-acme"));
 ```
 
-Ở đây helper riêng đặt principal, authorities và header tenant; `csrf()` đặt CSRF token hợp lệ. Hai processor có trách nhiệm khác nhau nên có thể kết hợp trên cùng request.
+Here the custom helper sets principal, authorities, and the tenant header; `csrf()` adds a valid CSRF token. Both post-processors have distinct responsibilities, so they compose cleanly on the same request.
 
-Nếu cần kiểm tra lỗi CSRF, giữ nguyên principal đủ quyền rồi bỏ `csrf()` hoặc dùng `csrf().useInvalidToken()`. Nếu cần kiểm tra thiếu quyền, cung cấp CSRF token hợp lệ để `403` thực sự đến từ authorization rule.
+To test a CSRF failure, keep a sufficiently privileged principal and omit `csrf()` or use `csrf().useInvalidToken()`. To test missing authorization, provide a valid CSRF token so `403` truly comes from the authorization rule.
 
-Không nên nhúng CSRF vào helper `tenantUser(...)` nếu chỉ một số endpoint cần token. Việc ghép các trách nhiệm độc lập ở nơi gọi giúp test thể hiện rõ request nào cần bảo vệ CSRF.
+Avoid embedding CSRF inside `tenantUser(...)` if only some endpoints require a token. Composing independent concerns at the call site makes it clear which requests require CSRF protection.
 
-## 9. Kết hợp các processor bằng composition
+## 9. Combining Post-Processors via Composition
 
-Một processor riêng có thể gọi processor khác bên trong `postProcessRequest`. Đây là cách hữu ích khi quy ước ứng dụng gồm nhiều bước chuẩn bị:
+A custom post-processor can invoke another post-processor inside `postProcessRequest`. This is helpful when an application convention involves multiple preparation steps:
 
 ```java
 public static RequestPostProcessor readerInTenant(
@@ -434,11 +434,11 @@ public static RequestPostProcessor readerInTenant(
 }
 ```
 
-Đoạn helper này nằm trong cùng lớp `AppRequestPostProcessors`; cần có import `SecurityMockMvcRequestPostProcessors` và `RequestPostProcessor` như các ví dụ trước.
+This helper lives in the same `AppRequestPostProcessors` class and needs the same `SecurityMockMvcRequestPostProcessors` and `RequestPostProcessor` imports as previous examples.
 
-Trong ví dụ này, helper bọc `user(username).roles("READER")` và bổ sung header. Processor gốc vẫn chịu trách nhiệm tạo authentication theo quy ước của Spring Security Test.
+In this example, the helper wraps `user(username).roles("READER")` and adds the header. The underlying post-processor remains responsible for creating the authentication per Spring Security Test conventions.
 
-Có thể tạo một hàm tổng quát để ghép nhiều processor:
+You can also create a general utility to compose multiple post-processors:
 
 ```java
 public static RequestPostProcessor compose(
@@ -454,7 +454,7 @@ public static RequestPostProcessor compose(
 }
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 mockMvc.perform(get("/api/reports")
@@ -464,41 +464,41 @@ mockMvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-Hàm `compose(...)` áp dụng processor theo thứ tự được truyền vào. Thứ tự có ý nghĩa nếu hai processor cùng ghi vào một header, parameter hoặc attribute; processor sau có thể ghi đè giá trị trước nếu dùng API setter. Chỉ nên tạo composition helper khi nó làm quy ước test dễ đọc hơn; nếu không, nhiều lời gọi `.with(...)` riêng thường minh bạch hơn.
+`compose(...)` applies post-processors in the order passed. Order matters if two processors write the same header, parameter, or attribute; a later processor may overwrite an earlier value if using setter APIs. Only introduce a composition helper when it makes test conventions more readable; otherwise, multiple explicit `.with(...)` calls are usually more transparent.
 
-## 10. Những quy tắc thiết kế processor dễ bảo trì
+## 10. Guidelines for Designing Maintainable Post-Processors
 
-Một helper test tốt cần giữ các đặc tính sau:
+A good test helper preserves these properties:
 
-1. **Tên mô tả ý định:** `tenantUser(...)` dễ hiểu hơn `setup1(...)`.
-2. **Tạo dữ liệu mới theo request:** không dùng chung `SecurityContext` mutable giữa nhiều lần gọi.
-3. **Giữ trách nhiệm nhỏ:** danh tính, tenant header và CSRF là các phần riêng; chỉ ghép khi quy ước thực sự cần.
-4. **Dùng authority rõ ràng:** phân biệt `roles("ADMIN")` tạo `ROLE_ADMIN` với `authorities("reports:read")` giữ nguyên tên quyền.
-5. **Không tự cấp quyền ẩn:** helper không nên mặc định thêm `ROLE_ADMIN` hoặc bỏ qua authorization để test luôn xanh.
-6. **Đặt trong source set test:** tránh đóng gói fixture kiểm thử thành cơ chế xác thực production.
-7. **Không che giấu dữ liệu đầu vào:** tham số helper nên cho thấy username, tenant và authority nào đang được sử dụng.
-8. **Dùng lại API chuẩn khi có thể:** `csrf()`, `anonymous()`, `jwt()` và `oauth2Login()` đã giải quyết những tình huống chuyên biệt tốt hơn helper tự chế.
+1. **Intent-revealing names:** `tenantUser(...)` is clearer than `setup1(...)`.
+2. **Fresh data per request:** never share a mutable `SecurityContext` across calls.
+3. **Focused responsibilities:** identity, tenant header, and CSRF are separate concerns; combine them only when the convention genuinely needs it.
+4. **Explicit authorities:** distinguish `roles("ADMIN")` producing `ROLE_ADMIN` from `authorities("reports:read")` keeping the exact permission string.
+5. **No hidden privileges:** helpers should never secretly add `ROLE_ADMIN` or bypass authorization just to make tests pass.
+6. **Live in the test source set:** avoid packaging test fixtures as production authentication mechanisms.
+7. **Do not obscure inputs:** helper parameters should make clear which username, tenant, and authorities are used.
+8. **Reuse standard APIs whenever possible:** `csrf()`, `anonymous()`, `jwt()`, and `oauth2Login()` already handle specialized scenarios better than handwritten replacements.
 
-Một helper quá tổng quát với nhiều boolean như `admin=true`, `anonymous=false`, `csrf=true` khó đọc và dễ tạo tổ hợp không hợp lệ. Ưu tiên các factory nhỏ có tên thể hiện mục tiêu của test.
+An overly generic helper full of booleans like `admin=true`, `anonymous=false`, `csrf=true` is hard to read and invites invalid combinations. Prefer small factories whose names communicate the test's intent.
 
-## 11. Phạm vi và giới hạn của post-processor riêng
+## 11. Scope and Limitations of Custom Post-Processors
 
-Custom `RequestPostProcessor` chỉ sửa `MockHttpServletRequest` trong quá trình xây request test. Nó không:
+A custom `RequestPostProcessor` only modifies `MockHttpServletRequest` while building a test request. It does not:
 
-- Gọi `AuthenticationManager` hoặc xác minh password.
-- Tạo tài khoản trong database hay gọi `UserDetailsService` trừ khi chính code helper tự làm điều đó (thường không nên).
-- Lưu `SecurityContext` vào session để request kế tiếp tự khôi phục.
-- Thực hiện JWT signature validation, OAuth2 redirect/code exchange hoặc OIDC ID Token verification.
-- Thay thế filter, authorization rule, CSRF protection hoặc controller.
-- Biến header client gửi lên thành thông tin đáng tin cậy.
+- Call `AuthenticationManager` or verify passwords.
+- Create accounts in a database or invoke `UserDetailsService` unless the helper explicitly does so (usually discouraged).
+- Save `SecurityContext` into a session for automatic restoration on the next request.
+- Perform JWT signature validation, OAuth2 redirects/code exchange, or OIDC ID Token verification.
+- Replace filters, authorization rules, CSRF protection, or controllers.
+- Turn client-sent headers into trusted data.
 
-Nếu muốn kiểm tra đăng nhập/session thật, hãy gửi credentials qua login filter, lấy `MockHttpSession` và gửi lại session ở request tiếp theo. Nếu muốn kiểm tra JWT thật, gửi Bearer token qua filter chain với decoder/validator phù hợp. Custom processor hữu ích cho kiểm tra controller và authorization sau khi danh tính đã được chuẩn bị.
+To test real login/session flows, send credentials through the login filter, capture `MockHttpSession`, and resend it on the subsequent request. To test real JWTs, send a Bearer token through the filter chain with an appropriate decoder/validator. Custom post-processors excel at testing controllers and authorization once an identity has been prepared.
 
-## 12. Ranh giới Servlet và Reactive
+## 12. Servlet and Reactive Boundary
 
-`RequestPostProcessor` và `MockHttpServletRequest` thuộc Spring MVC Test/Servlet. Với WebFlux, test dùng `WebTestClient` và các cơ chế `SecurityMockServerConfigurers` qua `mutateWith(...)`. Không truyền custom processor của `MockMvc` sang `WebTestClient`.
+`RequestPostProcessor` and `MockHttpServletRequest` belong to Spring MVC Test/Servlet. In WebFlux, tests use `WebTestClient` and `SecurityMockServerConfigurers` mechanisms via `mutateWith(...)`. Do not pass custom `MockMvc` processors to `WebTestClient`.
 
-Ví dụ Reactive dùng configurer có sẵn:
+Reactive example using built-in configurers:
 
 ```java
 WebTestClient securedClient = WebTestClient
@@ -516,18 +516,18 @@ securedClient
     .expectStatus().isOk();
 ```
 
-Nếu ứng dụng Reactive có quy ước tenant riêng, hãy tạo helper phù hợp với API của `WebTestClient` hoặc một `ExchangeFilterFunction`/configurer theo đúng mục tiêu. Cần giữ rõ khác biệt giữa chuẩn bị request HTTP và đưa security context vào Reactor Context. Không tái sử dụng trực tiếp code thao tác `MockHttpServletRequest` trong môi trường Reactive.
+If a Reactive application has custom tenant conventions, build helpers compatible with `WebTestClient` APIs or an `ExchangeFilterFunction`/configurer suited to that goal. Keep a clear boundary between preparing HTTP request inputs and populating the security context into the Reactor Context. Do not reuse code that mutates `MockHttpServletRequest` in a Reactive environment.
 
-## 13. Bài tập: thiết kế processor theo quy ước của một API
+## 13. Exercise: Designing a Post-Processor for an API Convention
 
-Giả sử API `GET /api/tenants/{tenantId}/invoices` yêu cầu authority `invoice:read` và header `X-Tenant-ID` phải khớp với tenant của principal. Hãy tạo helper `invoiceReader(username, tenantId)` và viết các ca:
+Suppose `GET /api/tenants/{tenantId}/invoices` requires the `invoice:read` authority and the `X-Tenant-ID` header must match the principal's tenant. Build a helper `invoiceReader(username, tenantId)` and write test cases where:
 
-1. Principal Alice, tenant `north`, có `invoice:read` và header `north`: request được phép.
-2. Principal Alice có `invoice:write`: request bị filter chain từ chối.
-3. Principal Alice thuộc tenant `south` nhưng URL yêu cầu `north`: controller từ chối.
-4. Principal đúng tenant nhưng header bị ghi đè thành `south`: controller từ chối.
-5. Dùng `anonymous()` để xác nhận header tenant không tự xác thực request.
-6. Với endpoint POST, ghép helper với `csrf()`; kiểm tra riêng thiếu/sai token.
-7. Dùng lại cùng một instance `RequestPostProcessor` cho hai request và xác nhận mỗi request nhận context mới theo cách helper được triển khai.
+1. Principal Alice, tenant `north`, with `invoice:read` and header `north`: request is permitted.
+2. Principal Alice with `invoice:write`: request is rejected by the filter chain.
+3. Principal Alice belonging to tenant `south` while the URL asks for `north`: controller rejects it.
+4. Principal with the right tenant but header overridden to `south`: controller rejects it.
+5. Use `anonymous()` to confirm the tenant header does not by itself authenticate the request.
+6. For a POST endpoint, pair the helper with `csrf()`; test missing/invalid tokens separately.
+7. Reuse the same `RequestPostProcessor` instance across two requests and verify each request receives a fresh context per the helper's implementation.
 
-Khi hoàn thành, hãy giải thích helper đang chuẩn bị **header nào**, **principal kiểu gì**, **authority nào**, **context nào** và **request nào**. Một post-processor riêng tốt giúp test diễn đạt quy ước của ứng dụng ngắn gọn và nhất quán, trong khi vẫn để Spring Security filter chain và logic nghiệp vụ quyết định request được phép hay bị từ chối.
+Once finished, explain **which header**, **which principal type**, **which authorities**, **which context**, and **which request** the helper prepares. A well-designed custom post-processor lets tests express application conventions concisely and consistently, while still letting the Spring Security filter chain and business logic decide whether each request is permitted or denied.

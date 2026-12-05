@@ -1,12 +1,12 @@
-# Giữ trợ giúp và ví dụ đồng bộ với hợp đồng thực thi
+# Keeping Help and Examples Synchronized with the Execution Contract
 
-Người dùng thường đọc trợ giúp trước khi chạy một command lần đầu. Họ dựa vào tên lệnh, mô tả, option, argument, giá trị mặc định và ví dụ để quyết định cú pháp cần nhập. Nếu trợ giúp nói `--customer-code` nhưng command thực tế nhận `--code`, hoặc ví dụ dùng một option đã bị xóa, người dùng sẽ gặp lỗi ngay cả khi phần nghiệp vụ vẫn hoạt động đúng.
+Users typically read help before running a command for the first time. They rely on the command name, description, options, arguments, default values, and examples to decide what syntax to enter. If help says `--customer-code` while the command actually accepts `--code`, or an example uses an option that has been removed, users will encounter errors even when the business logic itself works properly.
 
-Spring Shell cung cấp command `help` và metadata trên command, option, argument để tạo hướng dẫn ngay trong terminal. Cách tốt nhất để giữ trợ giúp chính xác là xem metadata khai báo của command như một phần hợp đồng công khai, rồi kiểm tra ví dụ bằng chính parser và command đang chạy. Bài viết sử dụng mô hình annotation Spring Shell 4.x.
+Spring Shell provides the `help` command and metadata on commands, options, and arguments to generate guidance right in the terminal. The best way to keep help accurate is to treat command declaration metadata as part of the public contract, then test examples against the live parser and command. This article uses the Spring Shell 4.x annotation model.
 
-## Các cách xem trợ giúp trong Spring Shell
+## Ways to View Help in Spring Shell
 
-Ứng dụng Spring Shell có command dựng sẵn `help`. Người dùng có thể dùng ba cách phổ biến:
+A Spring Shell application includes the built-in `help` command. Users have three common ways to access it:
 
 ```text
 help
@@ -14,9 +14,9 @@ help customer create
 customer create --help
 ```
 
-`help` liệt kê các command mà shell đã đăng ký, kèm mô tả ngắn và nhóm tương ứng. `help customer create` hiển thị chi tiết command, gồm tên, cú pháp, option, kiểu dữ liệu và thông tin bắt buộc. Với command dựa trên `AbstractCommand`, `-h` và `--help` chuyển sang luồng hiển thị trợ giúp thay vì thực thi command. Các command method được Spring Shell bọc bằng `MethodInvokerCommandAdapter`, một lớp kế thừa `AbstractCommand`, nên có thể dùng cách gọi này.
+`help` lists the commands registered with the shell, along with their short descriptions and corresponding groups. `help customer create` displays command details, including name, syntax, options, data types, and required information. For commands based on `AbstractCommand`, `-h` and `--help` switch to the help display flow instead of executing the command. Command methods are wrapped by Spring Shell using `MethodInvokerCommandAdapter`, a subclass of `AbstractCommand`, so they support this invocation style.
 
-Ví dụ:
+Example:
 
 ```text
 shell:> help
@@ -27,56 +27,56 @@ Built-In Commands
     help: Show help about available commands
     version: Show version info
 
-Khách hàng
-    customer create: Tạo hồ sơ khách hàng mới.
-    customer show: Xem thông tin khách hàng.
+Customers
+    customer create: Create a new customer profile.
+    customer show: View customer information.
 
 shell:> help customer create
 NAME
-    customer create - Tạo hồ sơ khách hàng mới.
+    customer create - Create a new customer profile.
 
 SYNOPSIS
     customer create --code String --name String [--note String]
 
 OPTIONS
-    --code      Mã khách hàng [Mandatory]
-    --name      Tên hiển thị [Mandatory]
-    --note      Ghi chú tùy chọn [Optional]
+    --code      Customer code [Mandatory]
+    --name      Display name [Mandatory]
+    --note      Optional note [Optional]
 ```
 
-Đây là ví dụ minh họa cấu trúc thông tin, không phải bản output cố định cho mọi phiên bản hoặc cấu hình. Tên section, cách căn lề và cách trình bày giá trị mặc định có thể thay đổi. Khi viết kiểm thử, nên xác minh thông tin quan trọng có mặt thay vì khóa toàn bộ chuỗi output theo từng dấu cách.
+This is an illustrative example of information structure, not a fixed output for every version or configuration. Section titles, alignment, and how default values are presented may vary. When writing tests, verify that essential information is present rather than locking the entire output string down to every space.
 
-## Metadata là nguồn tạo trợ giúp
+## Metadata Is the Source of Help
 
-Trong mô hình annotation 4.x, `@Command` mô tả command ở cấp phương thức. Các thuộc tính quan trọng gồm:
+In the 4.x annotation model, `@Command` describes a command at the method level. Key attributes include:
 
-| Thuộc tính | Mục đích | Cách dùng |
+| Attribute | Purpose | How to use |
 | --- | --- | --- |
-| `name` | Tên command người dùng nhập | Dùng tên ngắn, nhất quán và ổn định |
-| `description` | Mô tả ngắn xuất hiện trong danh sách command | Viết một câu nói rõ tác dụng |
-| `help` | Hướng dẫn chi tiết hơn cho command | Giải thích mục đích, điều kiện và ví dụ |
-| `group` | Nhóm command trong danh sách trợ giúp | Nhóm theo năng lực nghiệp vụ |
-| `alias` | Tên gọi thay thế | Chỉ thêm alias cần hỗ trợ lâu dài |
-| `hidden` | Đánh dấu command không hiển thị trong danh sách trợ giúp | Dùng cho command nội bộ hoặc hỗ trợ, không dùng thay phân quyền |
+| `name` | Command name typed by users | Use short, consistent, and stable names |
+| `description` | Short description appearing in the command list | Write a single sentence clearly stating its effect |
+| `help` | More detailed instructions for the command | Explain purpose, prerequisites, and examples |
+| `group` | Command group in the help listing | Group by business capability |
+| `alias` | Alternative invocation names | Only add aliases intended for long-term support |
+| `hidden` | Marks the command to be omitted from the help listing | Use for internal or support commands, never as a substitute for authorization |
 
-Metadata của tham số cũng ảnh hưởng trực tiếp đến trợ giúp:
+Parameter metadata also directly shapes help output:
 
-| Annotation | Metadata | Nội dung trợ giúp được tạo |
+| Annotation | Metadata | Generated help content |
 | --- | --- | --- |
-| `@Option` | `longName`, `shortName` | Tên option dài và ngắn |
-| `@Option` | `description` | Ý nghĩa của option |
-| `@Option` | `required` | Option bắt buộc hay tùy chọn |
-| `@Option` | `defaultValue` | Giá trị mặc định đã khai báo |
-| `@Argument` | `index` | Vị trí của argument |
-| `@Argument` | `description` | Ý nghĩa của argument |
-| `@Argument` | `defaultValue` | Giá trị mặc định của argument |
-| `@Arguments` | `description`, `arity` | Mô tả và số token được thu thập |
+| `@Option` | `longName`, `shortName` | Long and short option names |
+| `@Option` | `description` | Meaning of the option |
+| `@Option` | `required` | Whether the option is required or optional |
+| `@Option` | `defaultValue` | Declared default value |
+| `@Argument` | `index` | Position of the argument |
+| `@Argument` | `description` | Meaning of the argument |
+| `@Argument` | `defaultValue` | Default value of the argument |
+| `@Arguments` | `description`, `arity` | Description and number of tokens collected |
 
-`description` nên ngắn vì được dùng ở danh sách command. `help` nên bổ sung thông tin người dùng cần để sử dụng command, chẳng hạn một ví dụ đầy đủ hoặc điều kiện quan trọng. Không sao chép một đoạn văn dài vào cả hai thuộc tính vì danh sách `help` sẽ trở nên khó đọc.
+`description` should stay short because it is used in the command listing. `help` should add the details users need to use the command, such as a complete example or important prerequisites. Do not copy a long paragraph into both attributes, or the `help` listing becomes hard to read.
 
-## Khai báo command với mô tả và ví dụ nhất quán
+## Declaring Commands with Consistent Descriptions and Examples
 
-Ví dụ dưới đây đăng ký command tạo khách hàng. Tên option, mô tả, tính bắt buộc, constraint và ví dụ trong `help` đều dựa trên cùng chữ ký phương thức.
+The example below registers a customer creation command. Option names, descriptions, required flags, constraints, and examples in `help` are all derived from the same method signature.
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -97,96 +97,96 @@ public class CustomerCommands {
 
     @Command(
             name = "customer create",
-            description = "Tạo hồ sơ khách hàng mới.",
-            group = "Khách hàng",
+            description = "Create a new customer profile.",
+            group = "Customers",
             alias = {"customer add"},
-            help = "Tạo khách hàng mới. Ví dụ: customer create "
+            help = "Create a new customer. Example: customer create "
                     + "--code CUS-123456 --name \"Nguyen Van An\" "
-                    + "[--note \"Khách hàng doanh nghiệp\"]. "
-                    + "Mã khách hàng dài từ 6 đến 20 ký tự; tên dài từ 2 đến 80 ký tự.")
+                    + "[--note \"Enterprise customer\"]. "
+                    + "Customer code is 6 to 20 characters; name is 2 to 80 characters.")
     public String create(
             @Option(longName = "code", shortName = 'c', required = true,
-                    description = "Mã khách hàng")
-            @NotBlank(message = "Mã khách hàng không được để trống.")
+                    description = "Customer code")
+            @NotBlank(message = "Customer code must not be blank.")
             @Size(min = 6, max = 20,
-                    message = "Mã khách hàng phải dài từ 6 đến 20 ký tự.")
+                    message = "Customer code must be between 6 and 20 characters.")
             String code,
 
             @Option(longName = "name", shortName = 'n', required = true,
-                    description = "Tên hiển thị")
-            @NotBlank(message = "Tên khách hàng không được để trống.")
+                    description = "Display name")
+            @NotBlank(message = "Customer name must not be blank.")
             @Size(min = 2, max = 80,
-                    message = "Tên khách hàng phải dài từ 2 đến 80 ký tự.")
+                    message = "Customer name must be between 2 and 80 characters.")
             String name,
 
             @Option(longName = "note",
-                    description = "Ghi chú tùy chọn, tối đa 250 ký tự")
+                    description = "Optional note, up to 250 characters")
             @Size(max = 250,
-                    message = "Ghi chú không được vượt quá 250 ký tự.")
+                    message = "Note must not exceed 250 characters.")
             String note) {
 
         customerService.create(code, name, note);
-        return "Đã tạo khách hàng " + code;
+        return "Created customer " + code;
     }
 }
 ```
 
-Các cách gọi hợp lệ:
+Valid invocations:
 
 ```text
 customer create --code CUS-123456 --name "Nguyen Van An"
-customer create -c CUS-123456 -n "Nguyen Van An" --note "Khách hàng doanh nghiệp"
+customer create -c CUS-123456 -n "Nguyen Van An" --note "Enterprise customer"
 customer add --code CUS-123456 --name "Nguyen Van An"
 ```
 
-Ví dụ trong thuộc tính `help` dùng tên command chính `customer create`, hai option bắt buộc `--code` và `--name`, cùng option tùy chọn `--note`. Các short name `-c` và `-n` cũng khớp với khai báo. Alias `customer add` là đường gọi thay thế; nếu đưa alias vào tài liệu, phải bảo đảm nó vẫn được đăng ký và kiểm thử.
+The example in `help` uses the primary command name `customer create`, the two required options `--code` and `--name`, and the optional `--note` option. The short names `-c` and `-n` also match the declarations. Alias `customer add` is an alternative invocation path; if an alias is documented, ensure it remains registered and tested.
 
-Khi người dùng chạy:
+When users run:
 
 ```text
 help customer create
 customer create --help
 ```
 
-họ có thể xem hướng dẫn ngắn và metadata của các tham số. Nếu nhập chuỗi trắng cho `--name`, Bean Validation từ chối trước khi gọi service. Mô tả constraint trong `help` giúp người dùng biết trước giới hạn, còn thông báo validation chỉ ra điều kiện chưa đạt khi họ nhập sai.
+they can view the short instructions and parameter metadata. If they enter a blank string for `--name`, Bean Validation rejects it before calling the service. Describing constraints in `help` lets users know limits up front, while validation messages pinpoint the unmet condition when they enter invalid input.
 
-## Phân biệt `description` và `help`
+## Distinguishing `description` and `help`
 
-Hai thuộc tính phục vụ hai thời điểm khác nhau:
+The two attributes serve two different moments:
 
 ```java
 @Command(
         name = "order cancel",
-        description = "Hủy một đơn hàng.",
-        help = "Hủy đơn hàng đang ở trạng thái cho phép hủy. "
-                + "Ví dụ: order cancel --code ORD-2026-001. "
-                + "Đơn đã giao không thể hủy.")
+        description = "Cancel an order.",
+        help = "Cancel an order currently in a cancellable state. "
+                + "Example: order cancel --code ORD-2026-001. "
+                + "Delivered orders cannot be cancelled.")
 ```
 
-- `description` xuất hiện khi người dùng gọi `help` để duyệt danh sách command. Nó cần đủ ngắn để đọc nhanh.
-- `help` cung cấp phần giải thích dài hơn, gồm ví dụ và điều kiện quan trọng.
+- `description` appears when users run `help` to browse the command list. It needs to be short enough to scan quickly.
+- `help` provides a longer explanation, including examples and important preconditions.
 
-Không dùng `description` để liệt kê tất cả option. Các option đã có `description` riêng, và Spring Shell có thể trình bày chúng trong phần chi tiết. Không dùng `help` để công bố một cú pháp mà parser không chấp nhận.
+Do not use `description` to list every option. Options already have their own `description`, and Spring Shell can display them in the details section. Do not use `help` to advertise syntax that the parser does not accept.
 
-## Mô tả option và argument đúng với parser
+## Describing Options and Arguments Accurately for the Parser
 
-Mỗi option nên có một mô tả trả lời câu hỏi: giá trị này dùng để làm gì? Tên option nên thể hiện dữ liệu, không chỉ lặp lại tên biến Java.
+Each option should have a description that answers: what is this value used for? Option names should describe the data rather than merely repeating Java variable names.
 
 ```java
-@Command(name = "report export", description = "Xuất báo cáo theo định dạng chỉ định.")
+@Command(name = "report export", description = "Export a report in the specified format.")
 public String export(
         @Option(longName = "format", shortName = 'f', required = true,
-                description = "Định dạng xuất: CSV, JSON hoặc XML") ReportFormat format,
+                description = "Export format: CSV, JSON, or XML") ReportFormat format,
         @Option(longName = "output", shortName = 'o',
-                description = "Đường dẫn file kết quả") File output,
+                description = "Destination file path") File output,
         @Option(longName = "overwrite", defaultValue = "false",
-                description = "Cho phép ghi đè file đã tồn tại") boolean overwrite) {
+                description = "Allow overwriting an existing file") boolean overwrite) {
 
     return reportService.export(format, output, overwrite);
 }
 ```
 
-Ví dụ gọi phải phản ánh đúng kiểu và yêu cầu của tham số:
+Invocation examples must accurately reflect parameter types and requirements:
 
 ```text
 report export --format CSV
@@ -194,34 +194,34 @@ report export -f JSON --output ./reports/orders.json
 report export --format XML --output ./reports/orders.xml --overwrite true
 ```
 
-Khi dùng enum, mô tả các giá trị hợp lệ để người dùng không phải đoán. Khi option nhận `File`, ghi rõ đó là file nguồn hay đích. Khi option có mặc định, giải thích hành vi mặc định nếu điều đó ảnh hưởng đến kết quả. Nếu option là bắt buộc, đánh dấu `required = true` để parser và trợ giúp cùng thể hiện yêu cầu.
+When using an enum, list valid values so users do not have to guess. When an option takes a `File`, specify whether it is a source or destination file. When an option has a default, explain the default behavior if it affects the outcome. If an option is mandatory, mark `required = true` so both the parser and help express the requirement.
 
-### Argument theo vị trí
+### Positional Arguments
 
-Nếu command dùng `@Argument`, hãy mô tả chính xác dữ liệu và vị trí của nó:
+If a command uses `@Argument`, describe its data and position accurately:
 
 ```java
 @Command(
         name = "customer show",
-        description = "Xem hồ sơ khách hàng theo mã.",
-        help = "Ví dụ: customer show CUS-123456")
+        description = "View a customer profile by code.",
+        help = "Example: customer show CUS-123456")
 public String show(
-        @Argument(index = 0, description = "Mã khách hàng") String code) {
+        @Argument(index = 0, description = "Customer code") String code) {
     return customerService.describe(code);
 }
 ```
 
-Ví dụ phải đặt argument sau tên command:
+Examples must place the argument after the command name:
 
 ```text
 customer show CUS-123456
 ```
 
-Không mô tả `code` như một option `--code` nếu method khai báo nó là positional argument. Nếu muốn người dùng gọi bằng tên, chuyển tham số sang `@Option` và cập nhật ví dụ tương ứng.
+Do not describe `code` as a `--code` option if the method declares it as a positional argument. If you want users to pass it by name, switch the parameter to `@Option` and update the examples accordingly.
 
-### Nhiều argument với `@Arguments`
+### Multiple Arguments with `@Arguments`
 
-Với một command nhận nhiều token, `@Arguments` có thể gom phần argument còn lại vào mảng hoặc collection. Nếu đặt `arity`, ví dụ phải truyền đúng số lượng token:
+For a command accepting multiple tokens, `@Arguments` can collect the remaining arguments into an array or collection. If `arity` is set, examples must pass the exact expected number of tokens:
 
 ```java
 import java.util.List;
@@ -232,20 +232,20 @@ import org.springframework.shell.core.command.annotation.Command;
 
 @Command(
         name = "label add",
-        description = "Thêm nhiều nhãn cho một mục.",
-        help = "Ví dụ: label add ITEM-42 urgent review customer-visible")
+        description = "Add multiple labels to an item.",
+        help = "Example: label add ITEM-42 urgent review customer-visible")
 public String add(
-        @Argument(index = 0, description = "Mã mục") String itemCode,
-        @Arguments(description = "Danh sách nhãn") List<String> labels) {
+        @Argument(index = 0, description = "Item code") String itemCode,
+        @Arguments(description = "List of labels") List<String> labels) {
     return labelService.add(itemCode, labels);
 }
 ```
 
-Nếu thay đổi từ một argument đơn sang `@Arguments`, hãy cập nhật `help`, script mẫu, tài liệu bên ngoài và kiểm thử cú pháp. Thay đổi arity cũng là thay đổi hợp đồng vì nó quyết định parser thu thập bao nhiêu token.
+If you change from a single argument to `@Arguments`, update `help`, sample scripts, external docs, and syntax tests. Changing arity is also a contract change because it determines how many tokens the parser consumes.
 
-## Đồng bộ command builder với trợ giúp
+## Keeping Command Builders Synchronized with Help
 
-Nếu ứng dụng đăng ký command bằng `Command.Builder`, các metadata tương ứng vẫn cần được khai báo trên đối tượng command:
+If an application registers commands using `Command.Builder`, the corresponding metadata still needs to be declared on the command object:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -260,16 +260,16 @@ public class OrderCommandConfiguration {
     Command orderStatusCommand(OrderService orderService) {
         CommandOption code = CommandOption.with()
                 .longName("code")
-                .description("Mã đơn hàng")
+                .description("Order code")
                 .required(true)
                 .type(String.class)
                 .build();
 
         return Command.builder()
                 .name("order status")
-                .description("Xem trạng thái đơn hàng.")
-                .group("Đơn hàng")
-                .help("Ví dụ: order status --code ORD-2026-001")
+                .description("View order status.")
+                .group("Orders")
+                .help("Example: order status --code ORD-2026-001")
                 .options(code)
                 .execute(context -> orderService.describe(
                         context.getOptionByLongName("code").value()))
@@ -278,114 +278,114 @@ public class OrderCommandConfiguration {
 }
 ```
 
-`Command.Builder` có các phương thức tương ứng như `name`, `description`, `group`, `help`, `aliases`, `options` và `arguments`. Nếu metadata chỉ được khai báo một phần, trợ giúp cũng chỉ có thể hiển thị một phần. Vì vậy, khi tạo command bằng builder, đừng chỉ tập trung vào lambda thực thi; hãy cung cấp đủ tên, mô tả và mô tả option/argument.
+`Command.Builder` provides matching methods such as `name`, `description`, `group`, `help`, `aliases`, `options`, and `arguments`. If metadata is only partially declared, help can only display partial details. Therefore, when building commands with the builder, do not focus solely on the execution lambda; supply full names, descriptions, and option/argument descriptions.
 
-Trong ví dụ, option `code` được khai báo bắt buộc và có mô tả; `help` dùng đúng tên command và tên option. Target đọc giá trị bằng tên option sau khi parser đã xử lý. Nếu đổi tên option thành `order-code`, cần sửa cả phần đọc trong target và ví dụ trong help.
+In the example, the `code` option is marked required and given a description; `help` uses the exact command name and option name. The target reads the value by option name after the parser has processed input. If you rename the option to `order-code`, update both the lookup in the target and the example in help.
 
-## Hidden command, alias và khả năng sử dụng
+## Hidden Commands, Aliases, and Usability
 
-`alias` cho phép một command có thêm tên gọi. Chọn alias dễ nhớ, không xung đột với command khác và giữ ổn định nếu người dùng đã đưa alias vào script. Khi alias chỉ nhằm tương thích với tên cũ, có thể ghi rõ trong help rằng tên chính là tên được khuyến nghị.
+`alias` lets a command have additional invocation names. Choose memorable aliases that do not collide with other commands and keep them stable once users put them into scripts. When an alias exists only for compatibility with an older name, state in help that the primary name is recommended.
 
-`hidden = true` đánh dấu command không hiển thị trong danh sách trợ giúp thông thường. Không dùng thuộc tính này như một cơ chế bảo mật: người biết tên command vẫn có thể thử gọi nó. Kiểm tra quyền phải nằm trong application service hoặc lớp bảo mật phù hợp. Command quan trọng đối với quy trình người dùng không nên bị ẩn nếu không có tài liệu khác hướng dẫn cách gọi.
+`hidden = true` marks a command so it does not appear in standard help listings. Do not use this attribute as a security mechanism: anyone who knows the command name can still attempt to invoke it. Permission checks must live in the application service or an appropriate security layer. Commands important to user workflows should not be hidden unless other documentation explains how to invoke them.
 
-## Giữ ví dụ sử dụng khớp với hợp đồng thực thi
+## Keeping Usage Examples Aligned with the Execution Contract
 
-Ví dụ là một phần của giao diện command. Trước khi đưa ví dụ vào `help`, kiểm tra từng thành phần:
+Examples are part of the command interface. Before putting an example into `help`, verify every piece:
 
-| Thành phần ví dụ | Phải khớp với |
+| Example component | Must match |
 | --- | --- |
-| Tên command | `@Command(name = ...)` hoặc `Command.Builder.name(...)` |
-| Alias | `@Command(alias = ...)` hoặc `Command.Builder.aliases(...)` |
-| Tên option dài/ngắn | `@Option(longName, shortName)` hoặc metadata `CommandOption` |
-| Argument | `@Argument(index = ...)` hoặc `CommandArgument` |
-| Giá trị bắt buộc | `required` và parser hiện tại |
-| Giá trị mặc định | `defaultValue` và hành vi thực tế khi bỏ qua option |
-| Kiểu dữ liệu | Kiểu Java, converter và các giá trị hợp lệ |
-| Quote | Quy tắc parser với chuỗi có khoảng trắng hoặc ký tự đặc biệt |
-| Validation | Constraint và thông báo lỗi thực tế |
-| Kết quả | Output hoặc trạng thái thực thi mà command thực sự trả về |
+| Command name | `@Command(name = ...)` or `Command.Builder.name(...)` |
+| Aliases | `@Command(alias = ...)` or `Command.Builder.aliases(...)` |
+| Long/short option names | `@Option(longName, shortName)` or `CommandOption` metadata |
+| Arguments | `@Argument(index = ...)` or `CommandArgument` |
+| Required values | `required` and the current parser |
+| Default values | `defaultValue` and actual behavior when the option is omitted |
+| Data types | Java types, converters, and valid values |
+| Quoting | Parser rules for strings with spaces or special characters |
+| Validation | Constraints and actual error messages |
+| Output | Actual output or exit status returned by the command |
 
-Với Spring Shell 4.x, option có tên và argument vị trí có thể xuất hiện theo các thứ tự khác nhau sau phần tên command. Tuy vậy, ví dụ nên chọn một kiểu trình bày nhất quán, dễ đọc. Chuỗi có khoảng trắng phải được đặt trong dấu nháy đơn hoặc kép. Option boolean có thể được viết như flag hoặc truyền rõ `true`/`false` theo parser 4.x; nếu command dùng mặc định hoặc cần phân biệt trạng thái không truyền, hãy mô tả rõ hành vi đó.
+In Spring Shell 4.x, named options and positional arguments can appear in various orders after the command name. Nevertheless, examples should stick to one consistent, readable style. Strings containing spaces must be wrapped in single or double quotes. Boolean options can be written as flags or passed explicitly as `true`/`false` per the 4.x parser; if a command uses a default or needs to distinguish an omitted state, clearly describe that behavior.
 
-Không sao chép ví dụ từ một phiên bản Spring Shell khác mà chưa chạy thử. Cú pháp parser, annotation và cách trình bày help có thể thay đổi giữa các major version.
+Do not copy examples from a different Spring Shell version without running them. Parser syntax, annotations, and help rendering can change across major versions.
 
-## Kiểm tra trợ giúp bằng chính command đang chạy
+## Testing Help Against the Live Command
 
-Một quy trình đơn giản giúp phát hiện tài liệu lỗi thời:
+A simple workflow helps catch stale documentation:
 
-1. Chạy `help` và xác nhận command xuất hiện dưới nhóm đúng với mô tả ngắn dễ hiểu.
-2. Chạy `help <command>` và kiểm tra tên, synopsis, option, argument, kiểu, required và default value.
-3. Chạy `<command> --help` hoặc `<command> -h` để xác minh luồng trợ giúp ngắn hoạt động.
-4. Sao chép từng ví dụ trong thuộc tính `help` vào shell và thực thi với dữ liệu thử nghiệm.
-5. Thử bỏ option bắt buộc, truyền sai kiểu và vi phạm constraint để kiểm tra thông báo lỗi.
-6. Khi đổi chữ ký phương thức hoặc tên option, cập nhật metadata, ví dụ và kiểm thử trong cùng thay đổi.
+1. Run `help` and confirm the command appears under the right group with a clear short description.
+2. Run `help <command>` and verify name, synopsis, options, arguments, types, required flags, and default values.
+3. Run `<command> --help` or `<command> -h` to verify the short help flow works.
+4. Copy every example in the `help` attribute into the shell and execute it with test data.
+5. Try omitting a required option, passing a wrong type, and violating a constraint to inspect error messages.
+6. Whenever changing a method signature or option name, update metadata, examples, and tests in the same change.
 
-Ví dụ với command tạo khách hàng:
+Example for the customer creation command:
 
 ```text
 help customer create
 customer create --help
 customer create --code CUS-123456 --name "Nguyen Van An"
-customer create --code CUS-123456 --name "Nguyen Van An" --note "Khách hàng doanh nghiệp"
+customer create --code CUS-123456 --name "Nguyen Van An" --note "Enterprise customer"
 ```
 
-Kiểm thử nên tập trung vào những điều người dùng cần biết, chẳng hạn:
+Tests should focus on what users need to know, such as:
 
-- Danh sách help có chứa tên command và mô tả ngắn.
-- Help chi tiết có tên option, mô tả, trạng thái bắt buộc và mặc định.
-- Ví dụ trong help được parser chấp nhận và gọi đúng command.
-- Tên option không tồn tại bị từ chối.
-- Option bắt buộc bị thiếu tạo thông báo rõ ràng.
-- Dữ liệu sai constraint không gọi application service.
+- The help listing contains the command name and short description.
+- Detailed help shows option names, descriptions, required status, and defaults.
+- Examples in help are accepted by the parser and invoke the intended command.
+- Nonexistent option names are rejected.
+- Missing required options produce clear messages.
+- Constraint-violating input does not call the application service.
 
-Không nên kiểm tra toàn bộ output help bằng một chuỗi snapshot cứng nếu thứ tự hoặc căn lề có thể thay đổi theo phiên bản. Hãy kiểm tra các phần có ý nghĩa hoặc chuẩn hóa output trước khi so sánh. Nếu dự án cần giữ nguyên định dạng help cho người dùng hoặc script tự động, hãy coi đó là một giao diện cần kiểm thử tương thích khi nâng cấp.
+Avoid asserting the entire help output against a rigid snapshot string if ordering or alignment can change across versions. Assert meaningful sections or normalize output before comparing. If a project must preserve exact help formatting for users or automated scripts, treat it as a compatibility interface to test during upgrades.
 
-## Ví dụ lỗi do trợ giúp không đồng bộ
+## Example Bug Caused by Out-of-Sync Help
 
-Giả sử command ban đầu khai báo:
+Suppose a command originally declared:
 
 ```java
 @Option(longName = "customer-code", required = true)
 String code
 ```
 
-Sau một lần refactor, nhóm phát triển đổi tên option thành `code` nhưng quên cập nhật ví dụ trong `help`:
+After a refactoring, the team renamed the option to `code` yet forgot to update the example in `help`:
 
 ```text
 customer create --customer-code CUS-123456 --name "Nguyen Van An"
 ```
 
-Người dùng sao chép ví dụ và nhận lỗi không nhận diện option. Cách sửa phải cập nhật đồng thời ba nơi:
+Users copy the example and hit an unrecognized option error. The fix must update all three places together:
 
 ```java
 @Option(longName = "code", required = true,
-        description = "Mã khách hàng") String code
+        description = "Customer code") String code
 ```
 
 ```text
 customer create --code CUS-123456 --name "Nguyen Van An"
 ```
 
-Và kiểm thử thực thi ví dụ mới. Nếu cần giữ cú pháp cũ để không làm hỏng script đã phát hành, khai báo `customer-code` như một alias option nếu API phiên bản đang dùng hỗ trợ, hoặc duy trì một command alias tương thích; không để help tiếp tục quảng bá một cú pháp mà parser không nhận.
+And test executing the new example. If the old syntax must be preserved to avoid breaking released scripts, declare `customer-code` as an option alias if your version's API supports it, or maintain a compatible command alias; never let help keep advertising syntax the parser rejects.
 
-## Checklist trước khi phát hành command
+## Pre-Release Command Checklist
 
-- [ ] Tên command và group phản ánh đúng chức năng.
-- [ ] `description` ngắn, rõ và kết thúc bằng dấu câu nhất quán.
-- [ ] `help` giải thích điều kiện quan trọng và có ví dụ đã chạy thử.
-- [ ] Mỗi option có tên, mô tả và kiểu phù hợp.
-- [ ] Option bắt buộc và tùy chọn được đánh dấu đúng.
-- [ ] Giá trị mặc định trong help khớp với hành vi thực tế.
-- [ ] Argument có index và mô tả đúng vị trí.
-- [ ] `@Arguments` có arity phù hợp với ví dụ.
-- [ ] Alias được kiểm thử và không xung đột.
-- [ ] Hidden command không bị dùng thay cho kiểm soát quyền.
-- [ ] `help`, `help <command>` và `--help` đã được kiểm tra.
-- [ ] Ví dụ thành công và ví dụ lỗi đã được thực thi trên đúng phiên bản Spring Shell.
+- [ ] Command name and group accurately reflect its functionality.
+- [ ] `description` is short, clear, and ends with consistent punctuation.
+- [ ] `help` explains key preconditions and includes a tested example.
+- [ ] Each option has an appropriate name, description, and type.
+- [ ] Required and optional options are marked accurately.
+- [ ] Default values in help match actual runtime behavior.
+- [ ] Arguments have accurate index positions and descriptions.
+- [ ] `@Arguments` has an arity matching the examples.
+- [ ] Aliases are tested and free of conflicts.
+- [ ] Hidden commands are not used as a substitute for permission checks.
+- [ ] `help`, `help <command>`, and `--help` have all been verified.
+- [ ] Both success and error examples have been executed on the target Spring Shell version.
 
-Khi metadata, trợ giúp và ví dụ cùng mô tả một hợp đồng, người dùng có thể tự khám phá command ngay trong terminal và sao chép ví dụ với kết quả dự đoán được. Mỗi thay đổi tên, kiểu, tính bắt buộc hoặc validation của tham số cũng cần được xem là thay đổi giao diện CLI, vì vậy hãy cập nhật hướng dẫn và kiểm thử đồng thời với phần thực thi.
+When metadata, help text, and examples all describe a single contract, users can self-discover commands directly in the terminal and copy examples with predictable results. Any change to a parameter's name, type, required status, or validation must also be treated as a CLI interface change, so update documentation and tests alongside the implementation.
 
-## Tài liệu tham khảo
+## References
 
 - [Help – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/commands/builtin/help.html)
 - [Option Help – Spring Shell 4.0.3](https://docs.spring.io/spring-shell/reference/commands/help.html)

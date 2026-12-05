@@ -1,26 +1,26 @@
-# findAll, count và nguy cơ quét dữ liệu rộng
+# findAll, count, and the Risk of Wide Scans
 
-Trong **Spring Data Cassandra**, hai lời gọi `repository.findAll()` và `repository.count()` trông giống các phương thức CRUD quen thuộc ở Spring Data JPA. Tuy nhiên, chúng có thể trở thành thao tác rất tốn kém khi bảng Apache Cassandra chứa nhiều partition, phân bố trên nhiều replica và có hàng triệu dòng dữ liệu.
+In **Spring Data Cassandra**, `repository.findAll()` and `repository.count()` look just like familiar CRUD methods from Spring Data JPA. However, they can become very expensive operations when an Apache Cassandra table contains many partitions distributed across multiple replicas and millions of rows.
 
-Lý do nằm ở mô hình lưu trữ: **Cassandra tối ưu truy vấn theo partition key và clustering columns**, không vận hành như một cơ sở dữ liệu quan hệ có thể tùy ý duyệt và đếm toàn bảng ở chi phí thấp. `findAll()` thường tương ứng một truy vấn lấy tất cả các hàng mà không có điều kiện partition; `count()` thường phải thực hiện phép đếm trên phạm vi toàn bảng. Các API này **hợp lệ**, nhưng độ rộng của thao tác phụ thuộc dữ liệu và câu CQL mà chúng tạo ra.
+The reason lies in the storage model: **Cassandra optimizes queries by partition key and clustering columns**, rather than operating like a relational database that can arbitrarily scan and count entire tables cheaply. `findAll()` generally corresponds to a query fetching all rows with no partition constraint; `count()` typically performs a table-wide count. These APIs are **valid**, yet the breadth of the operation depends on the data and the CQL statements they generate.
 
-Bài thuộc chương **Repository** của module **SPRING_DATA_CASSANDRA**. Mục tiêu là hiểu chi phí của các thao tác rộng, phân biệt `LIMIT` và paging với định tuyến partition, thay bằng truy vấn phù hợp, đồng thời biết khi nào cần bảng tổng hợp hoặc quy trình thống kê riêng.
+This lesson belongs to the **Repository** chapter of the **SPRING_DATA_CASSANDRA** module. The goal is to understand the cost of wide operations, distinguish `LIMIT` and paging from partition routing, replace them with targeted queries, and know when an aggregate table or separate statistics pipeline is needed.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao `findAll()` trên bảng lớn làm tăng I/O, lưu lượng mạng và bộ nhớ ứng dụng.
-2. Phân biệt `SELECT * FROM table`, `SELECT COUNT(*) FROM table` và các truy vấn có `WHERE` giới hạn đủ partition key.
-3. Nêu rõ `CassandraRepository.findAll(Pageable)` trả về **`Slice<T>`** và dùng **paging state** để duyệt tuần tự.
-4. Phân biệt **page size**, `LIMIT`, **tổng số hàng** và **số partition bị truy cập**.
-5. Thiết kế API truy vấn có mục tiêu theo partition key, clustering columns và nhu cầu nghiệp vụ.
-6. Xây dựng chiến lược đếm cho dashboard/endpoint mà không gọi `count()` toàn bảng trên mỗi request.
-7. Quan sát và chẩn đoán câu truy vấn rộng qua metrics, tracing, query log và khối lượng dữ liệu thật.
+1. Explain why `findAll()` on a large table increases I/O, network traffic, and application memory usage.
+2. Distinguish `SELECT * FROM table`, `SELECT COUNT(*) FROM table`, and queries with a `WHERE` clause specifying the full partition key.
+3. State clearly that `CassandraRepository.findAll(Pageable)` returns **`Slice<T>`** and uses **paging state** to iterate sequentially.
+4. Distinguish **page size**, `LIMIT`, **total row count**, and **number of partitions accessed**.
+5. Design targeted query APIs based on partition keys, clustering columns, and business requirements.
+6. Build counting strategies for dashboards/endpoints without running a full-table `count()` on every request.
+7. Observe and diagnose wide queries via metrics, tracing, query logs, and realistic data volumes.
 
-## 2. Repository API che giấu chi phí CQL như thế nào?
+## 2. How Do Repository APIs Hide CQL Costs?
 
-Giả sử ứng dụng có entity `OrderByCustomerMonth` và repository:
+Suppose an application has the `OrderByCustomerMonth` entity and repository:
 
 ```java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -30,7 +30,7 @@ public interface OrderRepository
 }
 ```
 
-Ba lời gọi khác nhau:
+Three different calls:
 
 ```java
 List<OrderByCustomerMonth> all = repository.findAll();
@@ -40,73 +40,73 @@ long total = repository.count();
 Optional<OrderByCustomerMonth> one = repository.findById(orderKey);
 ```
 
-Các thao tác có ý nghĩa rất khác nhau:
+These operations have very different meanings:
 
-| API | Ý tưởng truy vấn CQL | Phạm vi công việc |
+| API | Conceptual CQL Query | Work Scope |
 |---|---|---|
-| `findAll()` | `SELECT ... FROM orders_by_customer_month`, không `WHERE` | Có thể đọc **mọi partition** trong bảng |
-| `count()` | `SELECT COUNT(*) FROM orders_by_customer_month` | Có thể phải **đếm qua toàn bảng** |
-| `findById(orderKey)` | `SELECT ... WHERE` đủ primary key | Đọc có mục tiêu một hàng trong một partition |
-| `findAll(CassandraPageRequest.first(20))` | Đọc từng slice của tập kết quả, có paging state | Chỉ giới hạn **lượng dữ liệu trả mỗi lượt**; phạm vi vẫn rộng nếu query không có `WHERE` |
+| `findAll()` | `SELECT ... FROM orders_by_customer_month`, no `WHERE` | Can read **every partition** in the table |
+| `count()` | `SELECT COUNT(*) FROM orders_by_customer_month` | May have to **count across the entire table** |
+| `findById(orderKey)` | `SELECT ... WHERE` with full primary key | Targeted read of one row in one partition |
+| `findAll(CassandraPageRequest.first(20))` | Reads slices of the result set with paging state | Only bounds **data returned per round trip**; scope stays wide without `WHERE` |
 
-Bảng trên mô tả **ý nghĩa thực thi**, không khẳng định nguyên văn một câu CQL duy nhất được tạo ở mọi phiên bản. Câu lệnh thực còn phụ thuộc Spring Data, mapping, options và phiên bản Java driver.
+The table above describes **execution semantics**, not a literal guarantee of one fixed CQL string across every version. Exact generated statements also depend on Spring Data, mapping, options, and Java driver versions.
 
-Theo API **Spring Data Cassandra 4.5**, `CassandraRepository` có `findAll(Pageable)` trả về `Slice<T>`; `findAll()` và `count()` được kế thừa từ repository CRUD. Điều này giúp lập trình thuận tiện, nhưng các method được cung cấp sẵn **không đồng nghĩa chúng phù hợp cho mọi endpoint production**.
+Per the **Spring Data Cassandra 4.5** API, `CassandraRepository` exposes `findAll(Pageable)` returning `Slice<T>`; `findAll()` and `count()` are inherited from the CRUD repository. This makes coding convenient, yet built-in methods **do not automatically mean they suit every production endpoint**.
 
-### 2.1. Vì sao findAll vẫn chạy dù không có partition key?
+### 2.1. Why Does findAll Still Run Without a Partition Key?
 
-Một câu như:
+A statement like:
 
 ```sql
 SELECT * FROM shop.orders_by_customer_month;
 ```
 
-là truy vấn CQL **hợp lệ**: nó yêu cầu toàn bộ các hàng của bảng. Cassandra phải xử lý các partition trên phạm vi token của bảng và tập hợp các kết quả để gửi về client. Số lượng node, SSTable, tombstone, kích thước row và số hàng đều có thể góp phần làm tăng tổng tài nguyên.
+is **valid** CQL: it requests all rows in the table. Cassandra must process partitions across the table's token ranges and gather results to send to the client. Node count, SSTables, tombstones, row size, and row count all contribute to total resource consumption.
 
-Ngược lại, truy vấn lọc theo một cột thường không có index có thể bị từ chối:
+Conversely, a query filtering on a regular non-indexed column may be rejected:
 
 ```sql
--- Giả sử status không có index và không thuộc primary key.
+-- Assume status has no index and is not part of the primary key.
 SELECT * FROM shop.orders_by_customer_month
 WHERE status = 'PAID';
 ```
 
-Đây là hai vấn đề khác nhau:
+These are two distinct issues:
 
-- **Không có `WHERE`**: Cassandra hiểu yêu cầu đọc toàn bảng và cho phép thực hiện, nhưng có thể rất tốn kém.
-- **Có `WHERE` không phù hợp với khóa/index**: Cassandra có thể từ chối để tránh truy vấn cần quét dữ liệu khó kiểm soát.
+- **No `WHERE`:** Cassandra understands this as a full-table read and allows it, though it can be very expensive.
+- **`WHERE` not aligned with keys/indexes:** Cassandra may reject it to prevent uncontrolled data scans.
 
-`ALLOW FILTERING` không phải lựa chọn để chữa các lệnh trên. Nó cho phép Cassandra thực hiện kiểu lọc vốn có thể cần scan rộng; không xây dựng đường truy cập hiệu quả từ một regular column.
+`ALLOW FILTERING` is not the solution to fix the statements above. It permits Cassandra to perform filtering that may require broad scanning; it does not build an efficient access path from a regular column.
 
-### 2.2. Sơ đồ luồng đọc rộng
+### 2.2. Diagram of a Wide Read Flow
 
 ```mermaid
 flowchart TD
     A["HTTP GET /orders"] --> B["repository.findAll()"]
-    B --> C["CQL không giới hạn partition"]
-    C --> D["Coordinator điều phối đọc nhiều token range / replica"]
-    D --> E["Nhiều partition và row được đọc"]
-    E --> F["Java driver nhận các trang kết quả"]
-    F --> G["Spring Data ánh xạ entity"]
-    G --> H["List toàn bộ trong ứng dụng"]
-    H --> I["Serialize JSON trả về client"]
-    J["Tăng số row / kích thước row"] --> E
+    B --> C["Unbounded partition-less CQL"]
+    C --> D["Coordinator orchestrates reads across token ranges / replicas"]
+    D --> E["Many partitions and rows are read"]
+    E --> F["Java driver receives result pages"]
+    F --> G["Spring Data maps entities"]
+    G --> H["Full List materialized in application"]
+    H --> I["JSON serialized back to client"]
+    J["Growing row count / row size"] --> E
     J --> G
     J --> I
 ```
 
-`findAll()` còn có chi phí **sau Cassandra**: Java driver giải mã kết quả, converter tạo entity, ứng dụng giữ danh sách và web framework serialize JSON. Một endpoint có thể hết bộ nhớ hoặc timeout ngay cả khi Cassandra vẫn phục vụ được nhiều trang dữ liệu.
+`findAll()` also carries costs **after Cassandra**: the Java driver decodes results, converters instantiate entities, the application holds the list in memory, and the web framework serializes JSON. An endpoint can run out of memory or time out even while Cassandra is still serving pages of data.
 
-**Hệ quả:** số row tăng từ 1.000 lên 10 triệu có thể làm cùng một lời gọi `findAll()` trở nên không khả thi. Không nên xem `findAll()` là câu lệnh “hiển thị tất cả” an toàn mặc định trên bảng sản xuất.
+**Consequence:** growing from 1,000 rows to 10 million rows can make the exact same `findAll()` call unviable. Never treat `findAll()` as a safe default "show everything" command on production tables.
 
-## 3. Thực hành với bảng thiết kế theo truy vấn
+## 3. Hands-On with a Query-Driven Table
 
-### 3.1. Schema theo khách hàng và tháng
+### 3.1. Schema by Customer and Month
 
-Hệ thống cần lấy **20 đơn hàng mới nhất của một khách trong một tháng**. Vì request biết cả `customer_id` và `order_month`, chúng ta thiết kế:
+The system needs to fetch **a customer's 20 latest orders in a month**. Since the request knows both `customer_id` and `order_month`, we design:
 
 ```sql
--- Giả sử keyspace shop đã tồn tại.
+-- Assume the shop keyspace already exists.
 CREATE TABLE IF NOT EXISTS shop.orders_by_customer_month (
     customer_id uuid,
     order_month text,
@@ -118,13 +118,13 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Trong đó:
+Here:
 
-- `(customer_id, order_month)` là **composite partition key**; cả hai giá trị cùng xác định một partition.
-- `created_at` và `order_id` là **clustering columns**; các hàng trong partition được sắp theo thứ tự khai báo.
-- `status` và `amount` là **regular columns**; không tự cung cấp đường truy cập theo trạng thái hoặc số tiền.
+- `(customer_id, order_month)` is the **composite partition key**; both values together identify one partition.
+- `created_at` and `order_id` are **clustering columns**; rows within a partition are ordered as declared.
+- `status` and `amount` are **regular columns**; they do not inherently provide access paths by status or amount.
 
-### 3.2. Nạp dữ liệu mẫu để so sánh
+### 3.2. Loading Sample Data for Comparison
 
 ```sql
 INSERT INTO shop.orders_by_customer_month
@@ -176,37 +176,37 @@ VALUES (
 );
 ```
 
-Có **sáu row thuộc ba partition logic**:
+There are **six rows across three logical partitions**:
 
-| Khách | Tháng | Số row | Phạm vi |
+| Customer | Month | Row Count | Scope |
 |---|---|---:|---|
 | `1111…` | `2026-11` | 3 | Partition A |
 | `1111…` | `2026-10` | 1 | Partition B |
 | `2222…` | `2026-11` | 2 | Partition C |
 
-Các UUID và giá tiền là dữ liệu mô phỏng. Trong cluster thật, mỗi partition sẽ được định tuyến theo token và replication strategy; không giả định ba partition tương đương ba node vật lý.
+The UUIDs and prices are simulated data. In a real cluster, each partition is routed by token and replication strategy; do not assume three partitions equal three physical nodes.
 
-### 3.3. So sánh ba truy vấn
+### 3.3. Comparing Three Queries
 
-**Toàn bảng:**
+**Full table:**
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status
 FROM shop.orders_by_customer_month;
 ```
 
-Kỳ vọng sáu row của dữ liệu mẫu. CQL không cam kết **thứ tự toàn cục theo `created_at`** khi truy vấn nhiều partition, dù trong mỗi partition có clustering order.
+Expects all six sample rows. CQL does not guarantee a **global ordering by `created_at`** across multiple partitions, even though clustering order holds within each partition.
 
-**Đếm toàn bảng:**
+**Full-table count:**
 
 ```sql
 SELECT COUNT(*)
 FROM shop.orders_by_customer_month;
 ```
 
-Kỳ vọng `6` nếu chỉ có các dữ liệu trên và không có mutation khác. Cassandra phải thực hiện phép đếm các row phù hợp; đây không phải đọc một trường metadata “total_rows” có sẵn, chính xác và cập nhật tức thời.
+Expects `6` if only the sample data exists and no other mutations occurred. Cassandra must count the matching rows; this is not reading a precomputed, exact, instantaneously updated "total_rows" metadata field.
 
-**Đọc có mục tiêu:**
+**Targeted read:**
 
 ```sql
 SELECT customer_id, order_month, created_at, order_id, status, amount
@@ -216,44 +216,44 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Kỳ vọng ba row trong partition A, mới nhất theo `created_at` trước. Đây mới là **mẫu truy vấn mà bảng được thiết kế để phục vụ**.
+Expects the three rows in Partition A, newest first by `created_at`. This is the **query pattern the table was designed to serve**.
 
-### 3.4. Khi bảng phát triển lên hàng trăm triệu hàng
+### 3.4. When the Table Grows to Hundreds of Millions of Rows
 
-Với sáu row, đọc/đếm toàn bảng hầu như không gây vấn đề. Nhưng cùng câu CQL trên tập dữ liệu lớn có thể:
+With six rows, full-table reads/counts cause virtually no trouble. Yet the same CQL on a massive dataset can:
 
-- Huy động nhiều token range, partition và replica.
-- Đọc nhiều SSTable, xử lý tombstone/TTL và dữ liệu chồng lấn.
-- Phát sinh tải CPU/I/O, network giữa coordinator và các replica.
-- Kéo dài vòng đời request, chiếm connection và tài nguyên driver.
-- Tạo áp lực heap, GC, serialization hoặc bộ nhớ khi kết quả được gom thành `List`.
-- Làm tăng độ trễ của các request khác chia sẻ cluster.
+- Involve many token ranges, partitions, and replicas.
+- Read numerous SSTables, processing tombstones/TTLs and overlapping data.
+- Generate CPU/I/O load and network traffic between coordinator and replicas.
+- Prolong request lifetimes, tying up connections and driver resources.
+- Create heap pressure, GC pauses, serialization overhead, or OOM when results collect into a `List`.
+- Increase latency for other requests sharing the cluster.
 
-Do đó, **nguy cơ chính nằm ở giới hạn dữ liệu cần duyệt**, không nằm ở độ dài câu CQL hay số dòng Java.
+Therefore, **the primary risk lies in the bound of data that must be traversed**, not in CQL statement length or lines of Java.
 
-## 4. count(): phép đếm chính xác có thể rất đắt
+## 4. count(): Exact Counting Can Be Very Expensive
 
-### 4.1. Không giả định COUNT(*) là O(1)
+### 4.1. Never Assume COUNT(*) Is O(1)
 
-Trong một số cơ sở dữ liệu khác, người dùng quen với metadata hoặc index hỗ trợ đếm nhanh. Với Cassandra, `SELECT COUNT(*)` tính số row được trả trong **phạm vi truy vấn** và thông thường phải duyệt dữ liệu thuộc phạm vi đó.
+In some other databases, users are accustomed to metadata or indexes enabling fast counts. In Cassandra, `SELECT COUNT(*)` counts the rows returned within the **query scope** and normally must scan the data in that scope.
 
-Ví dụ:
+Example:
 
 ```sql
--- Phạm vi rộng: bảng có bao nhiêu row?
+-- Wide scope: how many rows are in the table?
 SELECT COUNT(*) FROM shop.orders_by_customer_month;
 
--- Phạm vi hẹp hơn: một khách trong một tháng có bao nhiêu row?
+-- Narrower scope: how many rows does one customer have in one month?
 SELECT COUNT(*) FROM shop.orders_by_customer_month
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11';
 ```
 
-Câu đầu có thể đọc rộng trên cluster. Câu sau chỉ tập trung vào một partition nên **thường rẻ hơn đáng kể**, nhưng vẫn phải kiểm đếm số row trong partition đó; nếu partition cực lớn hoặc nhiều tombstone, nó vẫn có thể tốn tài nguyên. Không coi câu có `WHERE` là thao tác hằng số thời gian.
+The first query can read broadly across the cluster. The second focuses on a single partition so it is **usually significantly cheaper**, yet it still must count rows inside that partition; if the partition is huge or tombstone-heavy, it can still be resource-intensive. Never treat a query with `WHERE` as a constant-time operation.
 
-### 4.2. Repository.count() gây chi phí ở đâu?
+### 4.2. Where Does Repository.count() Incur Cost?
 
-Ví dụ một endpoint dashboard:
+Example dashboard endpoint:
 
 ```java
 @GetMapping("/admin/orders/total")
@@ -262,29 +262,29 @@ public long countOrders() {
 }
 ```
 
-Dù code chỉ có một dòng, nếu mỗi request gọi một lần và bảng có hàng triệu row, nhiều request đồng thời sẽ làm lặp lại phép đếm rộng. Tăng số instance của ứng dụng cũng có thể **nhân tải đọc lên cluster**.
+Even though the code is a single line, if every request calls it once and the table has millions of rows, concurrent requests will repeatedly trigger wide counts. Scaling up application instances can also **multiply read load on the cluster**.
 
-Để tránh nhầm, bảng dưới phân loại câu hỏi nghiệp vụ:
+To avoid confusion, the table below categorizes business questions:
 
-| Câu hỏi | Phương án khuyến nghị ban đầu |
+| Question | Recommended Starting Approach |
 |---|---|
-| “Đơn của khách này trong tháng?” | Đọc/đếm trong đúng partition `(customer_id, order_month)` |
-| “Có đơn mã X không?” | Bảng `orders_by_id`, `findById` theo partition key |
-| “Tổng đơn hôm nay cho dashboard?” | Bảng tổng hợp theo ngày, cập nhật bởi luồng xử lý phù hợp |
-| “Tổng đơn từ ngày đầu hệ thống?” | Job thống kê hoặc aggregate/read model; xác định độ mới cần thiết |
-| “Xuất tất cả đơn để phân tích?” | Batch/export riêng, quét có kiểm soát, không dùng HTTP request đồng bộ |
+| "This customer's orders in a month?" | Read/count within the exact `(customer_id, order_month)` partition |
+| "Does order ID X exist?" | `orders_by_id` table, `findById` by partition key |
+| "Total orders today for a dashboard?" | Daily summary table updated by an appropriate processing flow |
+| "Total orders since system launch?" | Analytics job or aggregate/read model; define required freshness |
+| "Export all orders for analysis?" | Dedicated batch/export with controlled scans, not synchronous HTTP requests |
 
-### 4.3. COUNT(*) không phải nguồn số liệu “miễn phí”
+### 4.3. COUNT(*) Is Not a "Free" Metric Source
 
-Số liệu “tổng đơn” còn phụ thuộc định nghĩa nghiệp vụ: đếm **row trong bảng** khác đếm **đơn duy nhất** nếu hệ thống phi chuẩn hóa mỗi đơn vào nhiều read model. Với bảng `orders_by_customer_month`, mỗi đơn có thể xuất hiện một row nếu ứng dụng bảo đảm uniqueness theo khóa, nhưng bản sao dữ liệu ở bảng khác không được cộng thêm như đơn mới.
+The "total orders" figure also depends on business definitions: counting **table rows** differs from counting **unique orders** if the system denormalizes each order into multiple read models. In `orders_by_customer_month`, each order may appear as one row if the application enforces key uniqueness, while copies in other tables must not be double-counted as new orders.
 
-Đếm cũng chịu ảnh hưởng của TTL, xóa, dữ liệu ghi mới và consistency level. Muốn có số liệu cho báo cáo tài chính, đối soát hoặc kiểm toán, cần xác định **thời điểm chốt**, chiến lược hòa giải và nguồn dữ liệu chuẩn; không nên chỉ đặt lịch gọi `repository.count()` rồi coi kết quả là một snapshot giao dịch toàn cluster.
+Counts are also affected by TTLs, deletes, in-flight writes, and consistency levels. For financial reporting, reconciliation, or auditing numbers, define a **cutoff point**, reconciliation strategy, and canonical data source; never just schedule `repository.count()` and treat the output as a cluster-wide transactional snapshot.
 
-### 4.4. COUNT và LIMIT là hai ý niệm khác nhau
+### 4.4. COUNT and LIMIT Are Different Concepts
 
-`LIMIT 20` trên `SELECT` trả tối đa 20 row kết quả, còn `COUNT(*)` dùng phép tổng hợp. Tránh đặt `LIMIT` vào phép đếm toàn bảng rồi nghĩ nó là phép đếm đầy đủ được tối ưu. Nếu chỉ cần trả lời “có ít nhất một row không?”, sử dụng query tồn tại hoặc truy vấn theo key với `LIMIT 1` thay vì cố đếm toàn bộ.
+`LIMIT 20` on `SELECT` returns at most 20 result rows, whereas `COUNT(*)` performs aggregation. Avoid slapping `LIMIT` onto a full-table count thinking it becomes an optimized full count. If you only need to answer "does at least one row exist?", use an existence query or key-scoped query with `LIMIT 1` rather than counting everything.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT order_id
@@ -294,11 +294,11 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 1;
 ```
 
-Câu này hỏi “có row nào trong **partition này** không?”, không tính chính xác tổng row của partition.
+This asks "is there any row in **this partition**?", without computing the exact total row count of the partition.
 
-## 5. LIMIT, fetch size và paging state: ba khái niệm độc lập
+## 5. LIMIT, Fetch Size, and Paging State: Three Independent Concepts
 
-### 5.1. LIMIT giới hạn kết quả, không tự giới hạn số partition
+### 5.1. LIMIT Caps Output Rows, Not Partitions Touched
 
 ```sql
 SELECT *
@@ -306,25 +306,25 @@ FROM shop.orders_by_customer_month
 LIMIT 20;
 ```
 
-Câu này trả tối đa 20 row; nó **không chỉ định khách hàng nào** và không định nghĩa “20 đơn mới nhất toàn hệ thống”. Khi quét qua nhiều partition, thứ tự chung không bảo đảm ổn định hay theo `created_at`.
+This query returns at most 20 rows; it **specifies no customer** and does not define "the 20 newest orders across the whole system". When scanning across multiple partitions, overall ordering is not guaranteed to be stable or sorted by `created_at`.
 
-Nếu cần “20 đơn mới nhất trên toàn nền tảng”, cần một **read model riêng** theo thời gian/bucket và chiến lược tránh partition nóng. Không thể thay bằng `findAll().stream().sorted(...).limit(20)`: câu đó kéo toàn bộ dữ liệu về Java mới sắp xếp, trái mục tiêu giảm I/O.
+If you need "the 20 latest orders platform-wide", you need a **dedicated read model** partitioned by time/bucket along with a strategy to prevent hot partitions. You cannot replace it with `findAll().stream().sorted(...).limit(20)`: that pulls the entire dataset into Java before sorting, defeating the goal of minimizing I/O.
 
-### 5.2. Fetch size/Page size chỉ giới hạn mỗi lượt truyền
+### 5.2. Fetch Size / Page Size Only Bounds Each Network Round Trip
 
-Java driver dùng paging để lấy kết quả thành các trang mạng; `fetch size` kiểm soát số row mục tiêu trong một lần fetch (có các giới hạn thực tế theo kích thước dữ liệu/protocol). Ví dụ 100 row mỗi trang **không có nghĩa query chỉ đọc 100 row trong toàn bộ vòng đời**.
+The Java driver uses paging to retrieve results in network pages; `fetch size` controls the target row count per fetch (subject to practical payload/protocol limits). For instance, 100 rows per page **does not mean the query only reads 100 rows over its lifetime**.
 
-Nếu code gọi `repository.findAll()` rồi materialize toàn bộ `List`, driver vẫn có thể tiếp tục lấy các trang cho tới khi hết dữ liệu, bất kể fetch size nhỏ. Lợi ích paging ở lớp network không tự loại bỏ tổng chi phí đọc hoặc chi phí giữ dữ liệu trong ứng dụng.
+If code calls `repository.findAll()` and materializes an entire `List`, the driver can keep fetching pages until all data is exhausted, regardless of a small fetch size. Network-level paging benefits do not eliminate total read cost or application memory retention cost.
 
-### 5.3. Spring Data Cassandra hỗ trợ Slice để duyệt tiến
+### 5.3. Spring Data Cassandra Supports Slice for Forward Traversal
 
-Theo tài liệu Spring Data Cassandra 4.5, `CassandraRepository` có:
+Per Spring Data Cassandra 4.5 documentation, `CassandraRepository` provides:
 
 ```java
 Slice<T> findAll(Pageable pageable);
 ```
 
-Cách dùng:
+Usage:
 
 ```java
 import org.springframework.data.cassandra.core.query.CassandraPageRequest;
@@ -339,50 +339,50 @@ if (first.hasNext()) {
 }
 ```
 
-**Ý nghĩa:**
+**Meaning:**
 
-- `CassandraPageRequest.first(20)` yêu cầu trang đầu tiên.
-- `Slice` chứa các entity hiện có và khả năng tiếp tục, **không bắt buộc tính tổng số row** để tạo “total pages”.
-- `first.nextPageable()` mang thông tin cần thiết để tiếp tục bằng **paging state**.
-- Cassandra paging là **forward-only**: không truy cập trực tiếp “trang số 1.000” chỉ bằng offset như SQL quan hệ.
-- Đây vẫn là một truy vấn toàn bảng nếu không có `WHERE`. Paging giúp chia nhỏ khối lượng, **không làm biến mất fan-out hoặc tổng số dữ liệu phải đọc**.
+- `CassandraPageRequest.first(20)` requests the first page.
+- `Slice` holds the current entities and whether more exist, **without needing to count total rows** to produce "total pages".
+- `first.nextPageable()` carries the information needed to continue using **paging state**.
+- Cassandra paging is **forward-only**: you cannot jump directly to "page 1,000" via an offset like in relational SQL.
+- This is still a full-table query if there is no `WHERE` clause. Paging breaks work into chunks; **it does not eliminate fan-out or total data read**.
 
-Chỉ dùng `findAll(Pageable)` cho quá trình quản trị/batch thực sự cần duyệt rộng, có quyền truy cập và điều tiết tải. Đối với API người dùng, ưu tiên paging **bên trong partition** đã xác định, thông qua query method có `WHERE` phù hợp.
+Only use `findAll(Pageable)` for administrative/batch processes that genuinely require broad traversal, with proper authorization and throttling. For user-facing APIs, prefer paging **within an identified partition** via a query method with an appropriate `WHERE` clause.
 
-### 5.4. Vì sao không chọn Page để lấy tổng số trang?
+### 5.4. Why Not Choose Page to Get Total Pages?
 
-Spring Data Commons phân biệt:
+Spring Data Commons distinguishes:
 
-| Kết quả | Biết tổng số phần tử/trang? | Chi phí bổ sung |
+| Return Type | Knows Total Elements/Pages? | Extra Cost |
 |---|---|---|
-| `List<T>` | Không | Phụ thuộc tổng dữ liệu được yêu cầu/materialize |
-| `Slice<T>` | Không cần | Có thể biết còn trang sau mà không đếm toàn bộ |
-| `Page<T>` | Có | Thường phải có **count query** để lấy tổng số |
+| `List<T>` | No | Depends on total data requested/materialized |
+| `Slice<T>` | Not needed | Can indicate whether a next page exists without counting everything |
+| `Page<T>` | Yes | Typically requires a **count query** to obtain the total |
 
-Cassandra Repository có `findAll(Pageable)` trả về **`Slice`**, không phải cơ chế `PageRequest.of(page, size)` dựa trên `OFFSET` truyền thống. Tránh chuyển model API “trang N/tổng số trang” từ JPA sang Cassandra mà không đổi thiết kế.
+Cassandra Repository's `findAll(Pageable)` returns **`Slice`**, rather than traditional `OFFSET`-based `PageRequest.of(page, size)` mechanics. Avoid porting a "page N of total pages" API contract from JPA to Cassandra without redesigning.
 
-### 5.5. Paging state có những giới hạn vận hành nào?
+### 5.5. Operational Constraints of Paging State
 
-Paging state gắn với truy vấn và quá trình duyệt. Khi dùng cursor trong API:
+Paging state is tied to a specific query and traversal. When exposing cursors in an API:
 
-- Không coi paging state là một số trang hay offset.
-- Giữ nguyên câu CQL, bind parameters, giới hạn và ý nghĩa filter giữa các lượt trang; không tái sử dụng state cho một truy vấn khác.
-- Xử lý an toàn cursor do client gửi về (opaque token), giới hạn kích thước và không log dữ liệu nhạy cảm tùy chính sách.
-- Các mutation đồng thời có thể làm dữ liệu giữa các trang thay đổi; paging không phải ảnh chụp bất biến của toàn bảng.
-- Khi client không cần trang tiếp theo, dừng; đừng đọc nốt mọi trang chỉ để tính tổng.
+- Never treat paging state as a page number or offset.
+- Keep the exact CQL statement, bound parameters, limits, and filter semantics identical across pages; never reuse a state token for a different query.
+- Handle client-submitted cursors safely (opaque tokens), limit size, and avoid logging sensitive data per policy.
+- Concurrent mutations can alter data across pages; paging is not an immutable snapshot of the entire table.
+- When the client does not request the next page, stop; do not read remaining pages just to compute a total.
 
-## 6. Thiết kế bảng đáp ứng câu hỏi nghiệp vụ
+## 6. Designing Tables to Answer Business Questions
 
-### 6.1. Ví dụ: hai access pattern khác nhau
+### 6.1. Example: Two Different Access Patterns
 
-Một đơn hàng có thể cần được truy cập theo:
+An order may need to be accessed via:
 
-1. **Danh sách** 20 đơn gần nhất của một khách trong một tháng.
-2. **Chi tiết** của một đơn từ `order_id` bất kỳ.
+1. **List** of a customer's 20 most recent orders in a month.
+2. **Details** of any order given its `order_id`.
 
-Một bảng duy nhất `orders_by_customer_month` không đáp ứng thuận lợi cả hai theo cùng khóa. Vì vậy, Cassandra thường sử dụng **denormalization**: ghi cùng dữ liệu nghiệp vụ vào nhiều read model.
+A single `orders_by_customer_month` table cannot serve both conveniently under the same key. Therefore, Cassandra typically uses **denormalization**: writing the same business data to multiple read models.
 
-Bảng thứ nhất như ở mục 3. Bảng thứ hai:
+The first table is shown in Section 3. The second table:
 
 ```sql
 CREATE TABLE IF NOT EXISTS shop.orders_by_id (
@@ -395,37 +395,37 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_id (
 );
 ```
 
-Hai truy vấn tương ứng:
+Two corresponding queries:
 
 ```sql
--- Access pattern 1: một partition của khách trong tháng.
+-- Access pattern 1: one customer-month partition.
 SELECT * FROM shop.orders_by_customer_month
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11'
 LIMIT 20;
 
--- Access pattern 2: một đơn theo ID.
+-- Access pattern 2: one order by ID.
 SELECT * FROM shop.orders_by_id
 WHERE order_id = 00000000-0000-0000-0000-000000000001;
 ```
 
-Đánh đổi: ứng dụng/luồng xử lý phải quản lý việc ghi các read model liên quan, retry, sửa/xóa và tính nhất quán cuối cùng. Không suy ra các bảng phi chuẩn hóa tự đồng bộ như foreign key hoặc transaction đa bảng ở RDBMS.
+Trade-off: the application/pipeline must manage writes across related read models, retries, updates/deletes, and eventual consistency. Do not assume denormalized tables synchronize automatically like RDBMS foreign keys or multi-table transactions.
 
-### 6.2. Partition key và clustering quyết định hiệu năng
+### 6.2. Partition Keys and Clustering Determine Performance
 
-| Nhu cầu | Thiết kế khởi đầu |
+| Requirement | Starting Design |
 |---|---|
-| Lấy đơn theo ID | Partition key `order_id` |
-| Lấy đơn gần nhất của khách trong tháng | Partition key `(customer_id, order_month)`, clustering `created_at DESC` |
-| Xem sự kiện một thiết bị trong ngày | Partition key `(device_id, event_day)`, clustering `event_time` |
-| Xem thống kê tổng theo ngày | Bảng aggregate có key `(tenant_id, event_day)` hoặc thiết kế tương ứng |
-| Lọc toàn bộ đơn theo status tùy ý | Read model theo status/bucket hoặc index có kế hoạch, không mặc định quét toàn bảng |
+| Fetch order by ID | Partition key `order_id` |
+| Fetch customer's latest orders in a month | Partition key `(customer_id, order_month)`, clustering `created_at DESC` |
+| View a device's events for a day | Partition key `(device_id, event_day)`, clustering `event_time` |
+| View daily aggregate statistics | Aggregate table keyed by `(tenant_id, event_day)` or equivalent design |
+| Filter all orders by arbitrary status | Status/bucket read model or planned index, not default full-table scan |
 
-**Bucketing** giới hạn kích thước và độ nóng của partition, nhưng tăng số partition nếu truy vấn qua nhiều tháng. Chọn bucket phù hợp tăng trưởng và cách người dùng duyệt dữ liệu; không đặt `customer_id` và `order_month` vào partition key chỉ vì ví dụ dùng như vậy.
+**Bucketing** limits partition size and hotness, though it increases the number of partitions if queries span many months. Choose buckets fitting growth and user browsing patterns; do not put `customer_id` and `order_month` in the partition key blindly just because the example does.
 
-### 6.3. Tránh dùng CassandraRepository.findAll() cho API người dùng
+### 6.3. Avoiding CassandraRepository.findAll() in User APIs
 
-Một endpoint như:
+An endpoint such as:
 
 ```java
 @GetMapping("/orders")
@@ -434,19 +434,19 @@ public List<OrderByCustomerMonth> orders() {
 }
 ```
 
-là thiết kế kém khi dữ liệu tăng. Thay API để nhận đúng tham số truy cập:
+is a poor design as data grows. Change the API to require proper access parameters:
 
 ```text
 GET /customers/{customerId}/orders?month=2026-11&limit=20
 ```
 
-Sau đó repository truy vấn đúng partition. Với yêu cầu lấy nhiều tháng, ứng dụng cần truy vấn từng bucket cần thiết, dừng theo giới hạn hiển thị và gộp có thứ tự rõ ràng. Không coi `ORDER BY created_at` trên nhiều partition là sắp xếp toàn cục sẵn có.
+Then the repository queries the exact partition. For multi-month requests, the application must query only the necessary buckets, stop at the display limit, and merge in explicit order. Do not assume `ORDER BY created_at` across multiple partitions provides global sorting out of the box.
 
-## 7. Ví dụ Java: repository truy vấn theo partition
+## 7. Java Example: Partition-Scoped Repository Queries
 
-Các ví dụ sau dùng kiểu API phổ biến trong **Spring Data Cassandra 4.5**. Giả sử `CqlSession` đã cấu hình keyspace `shop`, table đã được tạo qua migration, và các file Java thuộc cùng package để giảm import không cần thiết.
+The examples below follow common **Spring Data Cassandra 4.5** API conventions. Assume `CqlSession` is configured for keyspace `shop`, the table was created via migration, and Java files share a package to reduce boilerplate imports.
 
-### 7.1. Khóa tổng hợp
+### 7.1. Composite Key
 
 ```java
 import java.io.Serializable;
@@ -554,9 +554,9 @@ public class OrderByCustomerMonth {
 }
 ```
 
-`@PrimaryKeyColumn(type = PARTITIONED)` biểu diễn hai thành phần partition key, còn `type = CLUSTERED` biểu diễn hai clustering columns. Kiểu ID repository là **`OrderKey`**, không phải chỉ `UUID` của customer.
+`@PrimaryKeyColumn(type = PARTITIONED)` represents the two partition key components, while `type = CLUSTERED` represents the two clustering columns. The repository ID type is **`OrderKey`**, not just the customer `UUID`.
 
-### 7.2. Định nghĩa phương thức có giới hạn khóa và số row
+### 7.2. Defining a Key-Bounded and Row-Limited Method
 
 ```java
 import java.util.List;
@@ -579,23 +579,23 @@ public interface OrderRepository
 }
 ```
 
-`latestInMonth` đọc tối đa 20 row từ **một partition**, theo clustering order đã định nghĩa. `LIMIT 20` được cố định trong ví dụ để tránh user input không kiểm soát. Với ứng dụng thật, giới hạn có thể được cấu hình nhưng phải có **ngưỡng tối đa** rõ ràng; muốn paging trong partition, dùng query method/`CassandraTemplate` và paging state phù hợp.
+`latestInMonth` reads at most 20 rows from **one partition**, in the defined clustering order. `LIMIT 20` is fixed in the example to prevent unbounded user input. In a real application, limits may be configurable yet must enforce a clear **maximum cap**; to page within a partition, use an appropriate query method/`CassandraTemplate` with paging state.
 
-**Không cần gọi `findAll()` trước rồi lọc theo Java**:
+**Never call `findAll()` first and filter in Java**:
 
 ```java
-// Tránh: toàn bảng được materialize trước khi lọc ở Java.
+// Avoid: the entire table is materialized before filtering in Java.
 repository.findAll().stream()
     .filter(row -> row.getKey().getCustomerId().equals(customerId))
     .limit(20)
     .toList();
 ```
 
-Phép `filter` trên Java chỉ chạy **sau** khi dữ liệu đã đi từ Cassandra qua mạng và mapper; nó không đẩy ràng buộc partition key xuống CQL.
+Java's `filter` runs **after** data has traveled from Cassandra over the network and through the mapper; it does not push the partition key predicate down to CQL.
 
-## 8. Dùng CassandraTemplate khi cần điều khiển Query
+## 8. Using CassandraTemplate When Query Control Is Needed
 
-`CassandraTemplate` cho phép xây query có `Criteria`, giới hạn row và phép đếm có điều kiện. Ví dụ:
+`CassandraTemplate` allows building queries with `Criteria`, row limits, and conditional counts. Example:
 
 ```java
 import java.util.List;
@@ -640,32 +640,32 @@ public class MonthlyOrderQueryService {
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `Query.query(...)` nhận các `CriteriaDefinition`; `Query.limit(20)` trả một query có giới hạn.
-- `template.select(...)` trả những entity đáp ứng đủ partition key; nó không biến bộ lọc Java thành query.
-- `template.count(Query, Entity.class)` cho phép đếm một partition, **vẫn phải đọc đủ dữ liệu thuộc phạm vi cần đếm**.
-- Nếu thay `partition(...)` bằng `Query.empty()` cho phép đếm/đọc toàn bảng, nguy cơ tải rộng quay lại.
+- `Query.query(...)` accepts `CriteriaDefinition`s; `Query.limit(20)` returns a bounded query.
+- `template.select(...)` returns entities matching the full partition key; it does not turn Java filters into queries.
+- `template.count(Query, Entity.class)` can count a single partition, yet **still must read the data within the counted scope**.
+- Replacing `partition(...)` with `Query.empty()` allows full-table counting/reading, bringing back wide-scan risks.
 
-Việc chọn `CassandraTemplate` thay repository chỉ thay API Java; **hiệu năng phụ thuộc CQL, schema và dữ liệu thực**, không phụ thuộc tên abstraction.
+Choosing `CassandraTemplate` over a repository only changes the Java API; **performance depends on CQL, schema, and real data**, not the abstraction name.
 
-## 9. Nếu thật sự cần tổng số: thiết kế read model cho thống kê
+## 9. If You Truly Need Totals: Design a Statistics Read Model
 
-### 9.1. Phân loại “tổng số” trước khi chọn cách tính
+### 9.1. Classify the "Total" Before Choosing How to Compute It
 
-Một yêu cầu như “hiển thị tổng số đơn” có thể mang nhiều ý nghĩa:
+A requirement like "display total orders" can mean several things:
 
-- Tổng đơn của một khách trong tháng đang xem.
-- Tổng đơn của tất cả khách hôm nay.
-- Tổng đơn đã thanh toán trong một ngày.
-- Tổng đơn chưa bị xóa, không tính đơn hết TTL.
-- Tổng số được chốt tại một thời điểm với yêu cầu kiểm toán.
+- Total orders for one customer in the viewed month.
+- Total orders across all customers today.
+- Total paid orders on a specific day.
+- Total non-deleted orders, excluding TTL-expired orders.
+- A finalized cutoff total for auditing purposes.
 
-Các định nghĩa này đòi **mẫu dữ liệu và mức độ chính xác khác nhau**. Hãy xác định độ mới chấp nhận được (ví dụ trễ vài giây/phút) và có cần số liệu chính xác tức thì hay không.
+These definitions demand **different data models and accuracy guarantees**. Define acceptable staleness (e.g., seconds/minutes of lag) and whether exact real-time numbers are actually required.
 
-### 9.2. Bảng aggregate/read model
+### 9.2. Aggregate / Read-Model Table
 
-Có thể lưu số liệu đã được tổng hợp theo ngày và trạng thái:
+You can store pre-aggregated counts by day and status:
 
 ```sql
 CREATE TABLE shop.order_daily_totals (
@@ -676,7 +676,7 @@ CREATE TABLE shop.order_daily_totals (
 );
 ```
 
-Đọc dashboard:
+Dashboard read:
 
 ```sql
 SELECT total_orders
@@ -685,13 +685,13 @@ WHERE report_day = '2026-11-25'
   AND status = 'PAID';
 ```
 
-Truy vấn này có **toàn bộ primary key**, nên đọc một row có mục tiêu. Tuy nhiên, bảng không tự cập nhật: cần một **luồng tính toán aggregate** từ sự kiện đơn hàng hoặc batch có kiểm soát. Nếu công việc aggregate dùng xử lý bất đồng bộ, con số có thể bị trễ; cần thể hiện thời điểm cập nhật trong API.
+This query includes the **full primary key**, so it performs a targeted single-row read. However, the table does not update itself: you need an **aggregation pipeline** fed by order events or controlled batches. If aggregation runs asynchronously, numbers may lag; expose the "last updated at" timestamp in the API.
 
-**Quan trọng:** Với cột `bigint` thông thường, không được mặc định thực hiện `UPDATE total_orders = total_orders + 1` như một phép tăng nguyên tử của Cassandra. Cập nhật/ghi lại tổng số phải được tổ chức theo quy trình nhất quán (ví dụ một tác vụ tổng hợp có phân quyền ghi, dedup sự kiện, snapshot).
+**Important:** With an ordinary `bigint` column, never assume `UPDATE total_orders = total_orders + 1` works as an atomic Cassandra increment. Updating/writing totals must follow a consistent process (e.g., an aggregation task with single-writer ownership, event deduplication, snapshots).
 
-### 9.3. Cassandra counter: nhanh để đọc nhưng khó để đảm bảo chính xác
+### 9.3. Cassandra Counters: Fast to Read, Hard to Guarantee Exact
 
-Cassandra hỗ trợ loại `counter` riêng:
+Cassandra supports a dedicated `counter` type:
 
 ```sql
 CREATE TABLE shop.order_counts_by_month (
@@ -702,7 +702,7 @@ CREATE TABLE shop.order_counts_by_month (
 );
 ```
 
-Tăng counter:
+Incrementing a counter:
 
 ```sql
 UPDATE shop.order_counts_by_month
@@ -711,7 +711,7 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11';
 ```
 
-Đọc một count theo khóa:
+Reading a count by key:
 
 ```sql
 SELECT order_total
@@ -720,60 +720,60 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11';
 ```
 
-Đây là **bảng counter chuyên dụng**, không trộn regular column với counter theo cách tùy ý. Counter mutation **không idempotent**: retry sau timeout khi lần ghi trước đã được áp dụng có thể tăng trùng. Xóa đơn, chuyển trạng thái, TTL và xử lý sự kiện phát lại làm bài toán khó hơn.
+This is a **dedicated counter table**—never mix regular columns with counter columns arbitrarily. Counter mutations are **not idempotent**: retrying after a timeout when the prior write succeeded can double-increment. Order deletions, status transitions, TTLs, and event replays complicate counting further.
 
-Vì vậy, không thay một `repository.count()` chậm bằng counter rồi tự khẳng định kết quả **chính xác tuyệt đối**. Muốn đếm đáng tin cậy, phải có cơ chế dedup/idempotency, đối soát và chính sách nhất quán phù hợp; đôi khi bảng aggregate được tái tính theo batch sẽ thích hợp hơn.
+Thus, never swap a slow `repository.count()` for a counter and claim **absolute exactness**. Reliable counts require deduplication/idempotency, reconciliation, and suitable consistency policies; often a batch-recomputed aggregate table is a better fit.
 
-### 9.4. Kết hợp số liệu gần đúng và số liệu chốt
+### 9.4. Combining Approximate Real-Time Metrics and Finalized Numbers
 
-Một dashboard hoạt động theo phút có thể hiển thị aggregate gần thời gian thực, có ghi rõ “cập nhật lúc…”. Một báo cáo chốt cuối ngày có thể chạy batch/analytics tách khỏi đường phục vụ API rồi ghi kết quả vào bảng thống kê.
+An operational dashboard updated per minute can display near-real-time aggregates labeled "updated at…". An end-of-day finalized report can run a batch/analytics job separated from the API serving path and write results into a statistics table.
 
-Không nên dùng `SELECT COUNT(*)` rộng trên mỗi request để vừa muốn thời gian thực, vừa muốn chính xác tuyệt đối mà không đánh giá giới hạn phân tán và chi phí.
+Never use a wide `SELECT COUNT(*)` on every request attempting to get both real-time freshness and exactness without assessing distributed limits and costs.
 
-## 10. Có lúc nào findAll() hoặc count() toàn bảng là phù hợp?
+## 10. Are Full-Table findAll() or count() Ever Appropriate?
 
-Không phải mọi lệnh rộng đều sai. Có những trường hợp hợp lệ:
+Not every wide command is wrong. Valid cases include:
 
-- Bảng cấu hình có **vài chục row** và kích thước được ràng buộc rõ.
-- Công cụ vận hành có quyền riêng, chạy thưa, chủ động theo dõi tài nguyên.
-- Script migration/export/batch được điều tiết, chia theo token range hoặc phương án quét phù hợp, có khả năng checkpoint và retry.
-- Kiểm tra dữ liệu mẫu trong local lab, nơi biết chắc chỉ có ít row.
+- Configuration tables with **a few dozen rows** and strictly bounded growth.
+- Restricted operational tools running infrequently with active resource monitoring.
+- Throttled migration/export/batch scripts split by token ranges or suitable scan strategies with checkpointing and retries.
+- Checking sample data in a local lab where only a handful of rows exist.
 
-Điều kiện để chấp nhận phải **có thể kiểm chứng**: bảng nhỏ tới mức nào, tốc độ tăng ra sao, có SLA nào, công việc chạy khi nào và giới hạn số lượt đồng thời.
+Acceptability must be **verifiable**: how small is the table, how fast does it grow, what SLAs apply, when does the job run, and what concurrency limits exist.
 
-Không dùng `findAll()` để làm một tác vụ batch khối lượng lớn nếu nó gom toàn bộ vào một `List` rồi mới xử lý. Đối với job đọc rộng, cần thiết kế phân đoạn, cơ chế checkpoint, truy vấn và concurrency riêng; kể cả `findAll(Pageable)` vẫn có tổng I/O lớn nếu đi qua mọi trang.
+Never use `findAll()` for a high-volume batch job if it collects everything into a single `List` before processing. For wide-read jobs, design partitioning/range splitting, checkpointing, queries, and bounded concurrency; even `findAll(Pageable)` still incurs heavy total I/O if it traverses every page.
 
-### 10.1. Quy tắc hạn chế tải cho job toàn bảng
+### 10.1. Throttling Rules for Full-Table Jobs
 
-Một job đọc dữ liệu rộng nên có:
+A wide-read job should have:
 
-1. Phạm vi dữ liệu đã xác định: khoảng ngày, tenant, token range hay read model.
-2. Kế hoạch giới hạn tốc độ, concurrency và thời gian thực thi.
-3. Cursor/checkpoint để tiếp tục nếu job thất bại.
-4. Cảnh báo độ trễ của các request trực tuyến trong khi job chạy.
-5. Kết quả idempotent hoặc có cơ chế chống xử lý trùng khi retry.
+1. Defined data scope: date range, tenant, token range, or read model.
+2. Rate limiting, concurrency caps, and execution time windows.
+3. Cursors/checkpoints to resume if the job fails.
+4. Latency alerting for online requests while the job runs.
+5. Idempotent outputs or duplicate-processing protection on retries.
 
-Mô hình này khác endpoint HTTP người dùng cần trả kết quả trong vài trăm mili giây.
+This model differs fundamentally from user HTTP endpoints expected to respond in hundreds of milliseconds.
 
-## 11. Chẩn đoán truy vấn rộng trước khi tối ưu
+## 11. Diagnosing Wide Queries Before Optimizing
 
-### 11.1. Những chỉ số nên quan sát
+### 11.1. Metrics Worth Watching
 
-| Nhóm quan sát | Câu hỏi |
+| Observation Group | Question |
 |---|---|
-| Số request và endpoint | Có endpoint gọi `findAll()`/`count()` quá thường xuyên không? |
-| Latency p50/p95/p99 | Có tương quan với kích thước bảng, giờ cao điểm hay background job không? |
-| Driver metrics | Request latency, timeout, in-flight requests, connection pool và số trang kết quả |
-| Node metrics | Local read latency, SSTable count, tombstone scans, CPU, disk I/O và network |
-| JVM ứng dụng | Heap occupancy, GC pause, `OutOfMemoryError` khi nhận/serialize `List` |
-| Topology/replication | Node/replica nào chậm; coordinator có phải liên hệ nhiều nguồn không? |
-| Data skew | Có partition quá lớn hoặc tenant đặc biệt nóng không? |
+| Request volume and endpoints | Is any endpoint calling `findAll()`/`count()` too frequently? |
+| p50/p95/p99 latency | Does it correlate with table size, peak hours, or background jobs? |
+| Driver metrics | Request latency, timeouts, in-flight requests, connection pool, and page counts |
+| Node metrics | Local read latency, SSTable count, tombstone scans, CPU, disk I/O, and network |
+| Application JVM | Heap occupancy, GC pauses, `OutOfMemoryError` when materializing/serializing `List` |
+| Topology/replication | Are specific nodes/replicas slow; must coordinators contact many sources? |
+| Data skew | Are there oversized partitions or unusually hot tenants? |
 
-Lưu ý: **Cassandra không có một query planner/EXPLAIN giống nhiều RDBMS**. Dùng schema CQL, metadata, metrics và tracing để hiểu đường đọc. Tracing có overhead, chỉ bật có chọn lọc với truy vấn đại diện.
+Note: **Cassandra does not have a SQL-style query planner / EXPLAIN like many RDBMSs**. Use CQL schemas, metadata, metrics, and tracing to understand read paths. Tracing adds overhead, so enable it selectively on representative queries only.
 
-### 11.2. Kiểm tra bằng cqlsh
+### 11.2. Inspecting with cqlsh
 
-Ở môi trường được phép thử:
+In an authorized test environment:
 
 ```sql
 DESCRIBE TABLE shop.orders_by_customer_month;
@@ -789,48 +789,48 @@ LIMIT 20;
 TRACING OFF;
 ```
 
-Một truy vấn có partition key đầy đủ nên là điểm bắt đầu để đo độ trễ ổn định. Đừng bật tracing cho `SELECT * FROM table` cực lớn trên production chỉ để xác nhận điều đã rõ: nó cần đọc rộng.
+A query with the full partition key should be the baseline for measuring stable latency. Never enable tracing on a huge `SELECT * FROM table` in production just to confirm what is already obvious: that it performs a wide read.
 
-Lệnh quan sát ở node có quyền tương ứng:
+Diagnostic command on an authorized node:
 
 ```bash
 nodetool tablestats shop.orders_by_customer_month
 ```
 
-Đọc số lượng SSTable, local read latency, các chỉ số tombstone và kích thước partition. Giá trị thống kê theo node khác với tổng row đếm chính xác trên toàn cluster; **không coi `tablestats` như API lấy `COUNT(*)` chuẩn để trả người dùng**.
+Inspect SSTable counts, local read latency, tombstone indicators, and partition sizes. Per-node estimates differ from an exact cluster-wide row count; **never treat `tablestats` as a substitute API for returning `COUNT(*)` to users**.
 
-### 11.3. Hướng điều tra khi endpoint tăng chậm dần
+### 11.3. Investigation Steps When an Endpoint Gradually Slows Down
 
-1. Xác định method Spring Data nào được gọi thực sự (`findAll`, `count`, query derivation hay `@Query`).
-2. Ghi lại CQL/statement và bind values **không lộ dữ liệu nhạy cảm**.
-3. Xem có đủ partition key không, có `LIMIT` thực sự không, và có đang phân trang theo đúng cursor không.
-4. So sánh số row trả về với số row **cần trả cho nghiệp vụ**.
-5. Đối chiếu latency ở driver, node và thời gian convert/serialize trong JVM.
-6. Chọn thay đổi đúng nguyên nhân: query theo partition, read model, bảng aggregate, giới hạn concurrency hoặc job export riêng.
-7. Kiểm thử với dữ liệu/tải tương tự production, rồi đo p95/p99 trước và sau.
+1. Identify which Spring Data method is actually invoked (`findAll`, `count`, derived query, or `@Query`).
+2. Capture the CQL/statement and bound values **without exposing sensitive data**.
+3. Check whether the full partition key is present, whether a real `LIMIT` applies, and whether pagination uses a proper cursor.
+4. Compare rows returned from Cassandra against rows **actually needed by business logic**.
+5. Correlate driver latency, node latency, and JVM conversion/serialization time.
+6. Apply the root-cause fix: partition-scoped query, read model, aggregate table, concurrency limits, or dedicated export job.
+7. Benchmark with production-like data/load, measuring p95/p99 before and after.
 
-**Cảnh báo thực hành:** giảm fetch size có thể giúp giới hạn mỗi lần truyền hoặc áp lực bộ nhớ của một luồng duyệt, nhưng nếu endpoint vẫn gọi `findAll()` để gom 10 triệu entity, vấn đề nền tảng chưa được sửa.
+**Practical warning:** shrinking fetch size can limit per-round-trip payload or streaming memory pressure, yet if an endpoint still calls `findAll()` to collect 10 million entities, the underlying problem remains unsolved.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common Misconceptions
 
-| Nhận định | Thực tế |
+| Misconception | Reality |
 |---|---|
-| “`findAll()` chỉ là một câu CQL nên chắc nhanh.” | Một câu CQL có thể đọc rất nhiều partition, row và SSTable. |
-| “Không có `WHERE` thì Cassandra từ chối.” | `SELECT * FROM table` hợp lệ; **phạm vi lớn** mới là rủi ro chính. |
-| “`count()` lấy số row từ metadata, O(1).” | `COUNT(*)` thường phải duyệt dữ liệu trong phạm vi cần đếm. |
-| “Thêm `LIMIT 20` là có 20 row mới nhất toàn bảng.” | Truy vấn nhiều partition không có thứ tự toàn cục như vậy. |
-| “`fetch size = 100` nghĩa là chỉ đọc 100 row.” | Chỉ giới hạn mỗi trang/lượt fetch; duyệt hết các trang vẫn đọc hết kết quả. |
-| “`Slice` giúp tránh mọi scan.” | `Slice` tránh phụ thuộc tổng số trang, nhưng query gốc vẫn có thể rộng. |
-| “`PageRequest.of(100, 20)` nhảy thẳng đến trang 100.” | Cassandra dùng paging state để đi tiếp, không hỗ trợ offset tùy ý theo kiểu RDBMS. |
-| “Tăng consistency level sẽ làm count nhanh hơn.” | Consistency level là quy tắc phản hồi replica, không tạo index/tổng số row sẵn có. |
-| “Đổi Repository sang CassandraTemplate sẽ tự tối ưu.” | CQL và schema mới quyết định đường đọc; API Java không tự sửa phân vùng. |
-| “Counter luôn cho tổng chính xác dù request retry.” | Mutation counter không idempotent; retry có thể làm tăng trùng. |
+| "`findAll()` is just one CQL query, so it must be fast." | One CQL query can read huge numbers of partitions, rows, and SSTables. |
+| "Without `WHERE`, Cassandra rejects the query." | `SELECT * FROM table` is valid; **wide scope** is the real risk. |
+| "`count()` reads a precomputed row count from metadata in O(1)." | `COUNT(*)` generally has to scan the data within the counted scope. |
+| "Adding `LIMIT 20` gives the 20 newest rows across the table." | Multi-partition queries have no such global ordering. |
+| "`fetch size = 100` means only 100 rows are read." | It only caps each page/fetch; iterating all pages still reads the full result. |
+| "`Slice` avoids all scans." | `Slice` avoids a total-page count query, yet the underlying query can still be wide. |
+| "`PageRequest.of(100, 20)` jumps straight to page 100." | Cassandra uses forward paging state, not arbitrary RDBMS-style offsets. |
+| "Raising consistency level makes counts faster." | Consistency level governs replica responses, not indexes or cached totals. |
+| "Switching from Repository to CassandraTemplate automatically optimizes it." | CQL and schema determine the read path; the Java API does not fix partitioning. |
+| "Counters always give exact totals even when requests retry." | Counter mutations are not idempotent; retries can double-count. |
 
-## 13. Bài tập thực hành
+## 13. Practical Exercises
 
-### Bài 1 — Phân loại truy vấn
+### Exercise 1 — Classifying Queries
 
-Với bảng `orders_by_customer_month`, hãy phân loại các lệnh sau là **đọc mục tiêu một partition**, **đọc rộng**, hay **không phù hợp khóa**:
+Given `orders_by_customer_month`, classify each statement as **targeted single-partition read**, **wide read**, or **key-incompatible**:
 
 ```sql
 -- A
@@ -855,11 +855,11 @@ WHERE customer_id = 11111111-1111-1111-1111-111111111111
   AND order_month = '2026-11';
 ```
 
-**Đáp án:** A và D đọc rộng; B đọc mục tiêu; C không phù hợp khóa hiện có nếu không có index; E đếm một partition nhưng có thể vẫn tốn kém nếu partition lớn.
+**Answer:** A and D are wide reads; B is a targeted read; C does not fit the existing keys without an index; E counts a single partition, though it can still be expensive if that partition is large.
 
-### Bài 2 — Sửa endpoint
+### Exercise 2 — Fixing an Endpoint
 
-Endpoint hiện có:
+Existing endpoint:
 
 ```java
 @GetMapping("/orders")
@@ -868,50 +868,50 @@ public List<OrderByCustomerMonth> allOrders() {
 }
 ```
 
-Hãy đề xuất URL nhận `customerId`, `orderMonth` và giới hạn kết quả. Đổi logic đọc sang `latestInMonth(customerId, month)`. Giải thích vì sao `repository.findAll().stream().limit(20)` vẫn không đạt mục tiêu.
+Propose a URL accepting `customerId`, `orderMonth`, and a result limit. Change the read logic to `latestInMonth(customerId, month)`. Explain why `repository.findAll().stream().limit(20)` still fails the goal.
 
-### Bài 3 — Phân biệt Slice và Page
+### Exercise 3 — Distinguishing Slice and Page
 
-Viết code dùng `CassandraPageRequest.first(20)` rồi `nextPageable()`. Trả lời:
+Write code using `CassandraPageRequest.first(20)` followed by `nextPageable()`. Answer:
 
-1. Tại sao `Slice` không cần gọi `repository.count()`?
-2. Vì sao dùng `findAll(Pageable)` vẫn có thể duyệt toàn bảng?
-3. Khi nào nên dừng lấy trang?
+1. Why does `Slice` avoid calling `repository.count()`?
+2. Why can `findAll(Pageable)` still scan the entire table?
+3. When should you stop fetching pages?
 
-### Bài 4 — Đếm toàn bảng và đếm partition
+### Exercise 4 — Full-Table Count vs. Partition Count
 
-Tạo dữ liệu sáu row ở mục 3. Chạy `COUNT(*)` toàn bảng và `COUNT(*)` trong partition A. Đưa ra giá trị mong đợi, sau đó giải thích tại sao tỷ lệ chi phí không thể suy ra trực tiếp từ 6/3 row khi có replication, SSTable hoặc tombstone.
+Insert the six rows from Section 3. Run full-table `COUNT(*)` and Partition A `COUNT(*)`. State expected outputs, then explain why cost ratios cannot be extrapolated linearly from 6/3 rows when replication, SSTables, or tombstones are involved.
 
-### Bài 5 — Bảng số liệu thống kê
+### Exercise 5 — Statistics Table
 
-Thiết kế bảng hiển thị “số đơn `PAID` theo ngày”. Chọn primary key, nguồn sự kiện cập nhật, quy tắc xử lý ghi trùng và chiến lược đối soát. Nêu sự khác biệt giữa bảng `bigint` aggregate và Cassandra `counter`.
+Design a table displaying "count of `PAID` orders per day". Choose the primary key, update event source, duplicate-write handling rules, and reconciliation strategy. Contrast a `bigint` aggregate table with a Cassandra `counter`.
 
-### Bài 6 — Đọc rộng có kiểm soát
+### Exercise 6 — Controlled Wide Reads
 
-Một công việc xuất tất cả đơn hàng mỗi tuần phải xử lý hàng chục triệu row. Lập kế hoạch quét theo phạm vi đã định nghĩa, có cursor/checkpoint, giới hạn concurrency và giám sát p95 của request trực tuyến. Giải thích vì sao không sử dụng `findAll()` để gom toàn bộ entity vào heap.
+A weekly order export job must process tens of millions of rows. Plan a bounded-range scan with cursors/checkpoints, concurrency limits, and online request p95 monitoring. Explain why `findAll()` should not collect all entities onto the heap.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. **`findAll()` có luôn lỗi khi bảng lớn không?** Không. Nó hợp lệ, nhưng có thể rất tốn I/O, mạng và bộ nhớ, nên cần kiểm soát phạm vi.
-2. **`count()` có đọc một số tổng đã lưu sẵn trên Cassandra node không?** Không nên giả định; phép `COUNT(*)` thông thường cần xử lý các row thuộc phạm vi.
-3. **`SELECT * FROM table LIMIT 20` có tạo danh sách 20 đơn mới nhất trên toàn cluster không?** Không; không có thứ tự toàn cục nếu chưa thiết kế bảng/truy vấn phù hợp.
-4. **`fetch size` nhỏ có sửa được `findAll()` materialize hàng triệu entity không?** Không. Nó chỉ chia trang kết quả, tổng dữ liệu vẫn lớn.
-5. **`findAll(Pageable)` của CassandraRepository trả về gì?** `Slice<T>` trong Spring Data Cassandra 4.5, với paging state để duyệt tiếp.
-6. **Vì sao không thể nhảy thẳng tới trang thứ 500?** Vì Cassandra paging là tuần tự theo state, không có offset tùy ý tương đương.
-7. **Tại sao `COUNT(*) WHERE customer_id = ... AND order_month = ...` thường tốt hơn count toàn bảng?** Vì phạm vi được giới hạn vào một partition, nhưng vẫn cần đếm row trong partition.
-8. **Khi nào nên dùng bảng aggregate?** Khi hệ thống phải trả tổng số nhanh/lặp lại, có thể định nghĩa quy tắc cập nhật, mức độ mới và đối soát.
-9. **Counter update có idempotent không?** Không. Retry có thể làm tăng trùng nếu lần ghi trước đã được áp dụng.
-10. **Nguyên tắc đầu tiên khi tối ưu repository Cassandra là gì?** Bắt đầu từ **access pattern, partition key và CQL thực tế**, sau đó mới chọn API Java và điều chỉnh paging.
+1. **Does `findAll()` always throw an error on large tables?** No. It is valid, yet it can consume heavy I/O, network, and memory, so scope must be controlled.
+2. **Does `count()` read a pre-stored total from a Cassandra node?** Do not assume so; standard `COUNT(*)` typically processes the rows within its scope.
+3. **Does `SELECT * FROM table LIMIT 20` produce the 20 latest orders cluster-wide?** No; there is no global ordering without a table/query designed for it.
+4. **Does a small `fetch size` fix `findAll()` materializing millions of entities?** No. It only chunks page transfers; total data remains large.
+5. **What does `CassandraRepository.findAll(Pageable)` return?** `Slice<T>` in Spring Data Cassandra 4.5, carrying paging state to continue forward.
+6. **Why can't you jump straight to page 500?** Because Cassandra paging is sequential via state tokens, with no equivalent arbitrary offset.
+7. **Why is `COUNT(*) WHERE customer_id = ... AND order_month = ...` generally better than a full-table count?** Because scope is restricted to one partition, though rows inside that partition still must be counted.
+8. **When should you use an aggregate table?** When the system must serve repeated fast totals and can define update rules, freshness guarantees, and reconciliation.
+9. **Are counter updates idempotent?** No. Retries can double-increment if the prior write already succeeded.
+10. **What is the first rule when optimizing a Cassandra repository?** Start with the **access pattern, partition key, and actual CQL**, then choose the Java API and tune paging.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `findAll()`, `Slice`, `CassandraPageRequest` và đặc điểm paging tuần tự.
-- [Spring Data Cassandra 4.5 — CassandraRepository API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): `findAll(Pageable)`, `findAll()` và `count()` từ CRUD.
-- [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): tạo trang đầu, paging state và giới hạn forward-only.
-- [Spring Data Cassandra 4.5 — Query API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/Query.html): `Query.query`, `and`, `limit` và `pageRequest`.
-- [Spring Data Cassandra — CassandraTemplate API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraTemplate.html): `select` và `count(Query, Class<?>)`.
-- [Spring Data — Defining Query Methods](https://docs.spring.io/spring-data/cassandra/reference/repositories/query-methods-details.html): `Page`, `Slice`, `Limit` và chi phí count query.
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `SELECT`, `COUNT(*)`, `LIMIT`, `PER PARTITION LIMIT`, `ORDER BY` và `ALLOW FILTERING`.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): thiết kế bảng theo truy vấn và partition key.
-- [Apache Cassandra — Counters](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html#counters): cú pháp tăng/giảm counter và giới hạn CQL.
-- [Apache Cassandra — nodetool tablestats](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/nodetool/tablestats.html): quan sát số liệu đọc theo bảng.
+- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `findAll()`, `Slice`, `CassandraPageRequest`, and sequential paging traits.
+- [Spring Data Cassandra 4.5 — CassandraRepository API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/repository/CassandraRepository.html): `findAll(Pageable)`, `findAll()`, and `count()` from CRUD.
+- [Spring Data Cassandra 4.5 — CassandraPageRequest API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/CassandraPageRequest.html): creating the first page, paging state, and forward-only bounds.
+- [Spring Data Cassandra 4.5 — Query API](https://docs.spring.io/spring-data/cassandra/docs/4.5.x/api/org/springframework/data/cassandra/core/query/Query.html): `Query.query`, `and`, `limit`, and `pageRequest`.
+- [Spring Data Cassandra — CassandraTemplate API](https://docs.spring.io/spring-data/cassandra/docs/current/api/org/springframework/data/cassandra/core/CassandraTemplate.html): `select` and `count(Query, Class<?>)`.
+- [Spring Data — Defining Query Methods](https://docs.spring.io/spring-data/cassandra/reference/repositories/query-methods-details.html): `Page`, `Slice`, `Limit`, and count query costs.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `SELECT`, `COUNT(*)`, `LIMIT`, `PER PARTITION LIMIT`, `ORDER BY`, and `ALLOW FILTERING`.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven table and partition key design.
+- [Apache Cassandra — Counters](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html#counters): counter increment/decrement syntax and CQL limits.
+- [Apache Cassandra — nodetool tablestats](https://cassandra.apache.org/doc/stable/cassandra/managing/tools/nodetool/tablestats.html): observing per-table read metrics.

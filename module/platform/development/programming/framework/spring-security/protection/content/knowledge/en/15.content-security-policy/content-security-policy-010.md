@@ -1,133 +1,133 @@
-# img-src, font-src và tài nguyên từ dịch vụ bên ngoài
+# img-src, font-src, and Third-Party Resources
 
-> **Chương:** Chính sách nội dung CSP  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Content Security Policy (CSP)  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Bài toán: ảnh và font thường không nằm cùng nơi với HTML
+## 1. Problem: Images and Fonts Often Live Separately from HTML
 
-Một ứng dụng quản lý đơn hàng chạy ở `https://app.example.com`. HTML và JavaScript được phục vụ từ chính ứng dụng, nhưng ảnh sản phẩm nằm ở `https://images.example.net`, bộ font của thương hiệu nằm ở `https://fonts.example.net` và stylesheet của một thư viện UI được tải từ `https://styles.example.net`.
+An order management application runs at `https://app.example.com`. HTML and JavaScript are served by the application itself, while product images live at `https://images.example.net`, brand fonts live at `https://fonts.example.net`, and a UI library's stylesheet loads from `https://styles.example.net`.
 
-Đội phát triển bật CSP:
+The team enables CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'
 ~~~
 
-Sau triển khai, script nội bộ vẫn chạy nhưng ảnh sản phẩm không xuất hiện, icon dạng font trở thành ô vuông và một số thành phần giao diện dùng font dự phòng. Đây chưa chắc là lỗi server, URL hay mạng: trình duyệt có thể đang thực thi **Content Security Policy (CSP)** và chặn các nguồn chưa được cấp phép.
+After deployment, internal scripts still run, yet product images disappear, font icons turn into boxes, and some UI components fall back to system fonts. This is not necessarily a server, URL, or network failure: the browser may be enforcing **Content Security Policy (CSP)** and blocking unauthorized sources.
 
-Hai directive trọng tâm là:
+Two core directives here are:
 
-- **`img-src`:** giới hạn các nguồn tài nguyên ảnh trong những ngữ cảnh chịu kiểm tra ảnh của CSP, như phần tử `<img>` hoặc ảnh nền CSS.
-- **`font-src`:** giới hạn nguồn tệp font được trình duyệt tải, thường thông qua `@font-face` trong CSS.
+- **`img-src`:** restricts image resource sources in CSP image-checking contexts, such as `<img>` elements or CSS background images.
+- **`font-src`:** restricts font file sources loaded by the browser, typically via `@font-face` in CSS.
 
-Đối với tài nguyên bên thứ ba, một trang còn cần cho phép **đúng bước tải**: stylesheet bên ngoài chịu `style-src`, font được stylesheet tham chiếu chịu `font-src` và ảnh trong CSS có thể chịu `img-src`. Chỉ cho phép domain CSS không có nghĩa mọi tệp font hoặc ảnh được kéo theo đều được phép.
+For third-party resources, a page also needs to permit **each loading step**: external stylesheets are governed by `style-src`, fonts referenced by those stylesheets by `font-src`, and images in CSS by `img-src`. Allowing only the CSS domain does not mean every font or image it pulls in is allowed.
 
-**Kết quả cần đạt:** người học có thể thiết kế allowlist ảnh/font theo nguồn thực tế; lý giải fallback `default-src`; xử lý ảnh `data:`/`blob:` và font cross-origin; phân biệt CSP với CORS; cấu hình trên Spring Security Servlet/WebFlux; kiểm thử và chẩn đoán các vấn đề frontend khi dùng CDN.
+**Expected outcomes:** learners can design image/font allowlists based on real sources; explain `default-src` fallback; handle `data:`/`blob:` images and cross-origin fonts; distinguish CSP from CORS; configure Spring Security Servlet/WebFlux; and test and diagnose frontend issues with CDNs.
 
-## 2. Đọc một chính sách có img-src và font-src
+## 2. Reading a Policy with img-src and font-src
 
-Giả sử tài liệu nhận header sau:
+Suppose a document receives the following header:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' https://styles.example.net; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net; connect-src 'self' https://api.example.net; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-Hãy tách các nhóm:
+Let's break down each group:
 
-| Directive | Phạm vi chính trong ví dụ | Nguồn được cho phép |
+| Directive | Primary Scope in Example | Allowed Sources |
 |---|---|---|
-| `default-src 'none'` | Giá trị dự phòng cho các fetch directive khi chưa có directive chuyên biệt | Không nguồn nào |
-| `script-src 'self'` | JavaScript theo phạm vi của script directive | Cùng origin |
-| `style-src 'self' https://styles.example.net` | CSS/stylesheet | Cùng origin và stylesheet CDN |
-| `img-src 'self' https://images.example.net` | Ảnh được tải theo phạm vi CSP | Cùng origin và image CDN |
-| `font-src 'self' https://fonts.example.net` | Webfont được tải | Cùng origin và font CDN |
-| `connect-src 'self' https://api.example.net` | Kết nối từ JS như fetch/XHR | Cùng origin và API |
-| `object-src 'none'` | Object/embed | Không nguồn nào |
-| `base-uri 'self'` | Base URL do thẻ `<base>` khai báo | Cùng origin |
-| `form-action 'self'` | Đích gửi form | Cùng origin |
-| `frame-ancestors 'none'` | Những origin được nhúng trang hiện tại | Không origin nào |
+| `default-src 'none'` | Fallback value for fetch directives lacking specialized directives | No sources |
+| `script-src 'self'` | JavaScript within script directive scope | Same origin |
+| `style-src 'self' https://styles.example.net` | CSS/stylesheets | Same origin and stylesheet CDN |
+| `img-src 'self' https://images.example.net` | Images loaded within CSP scope | Same origin and image CDN |
+| `font-src 'self' https://fonts.example.net` | Webfonts loaded | Same origin and font CDN |
+| `connect-src 'self' https://api.example.net` | JS connections such as fetch/XHR | Same origin and API |
+| `object-src 'none'` | Object/embed | No sources |
+| `base-uri 'self'` | Base URL declared by `<base>` tags | Same origin |
+| `form-action 'self'` | Form submission targets | Same origin |
+| `frame-ancestors 'none'` | Origins allowed to embed the current page | No origins |
 
-Nguồn `'self'` về cơ bản chỉ origin của tài liệu (scheme, host và port theo quy tắc khớp nguồn CSP), **không phải tất cả subdomain**. Ví dụ `https://images.example.net` không tự thuộc `'self'` của trang `https://app.example.com`.
+`'self'` essentially refers to the document's origin (scheme, host, and port per CSP source-matching rules), **not all subdomains**. For instance, `https://images.example.net` is not automatically part of `'self'` for `https://app.example.com`.
 
-Đây là chính sách minh họa: hệ thống nào có video, iframe, worker, manifest, script/style inline, analytics hoặc nguồn khác phải kiểm kê và bổ sung directive tương ứng. Không nên sao chép nguyên policy vào production khi chưa xác định nhu cầu của ứng dụng.
+This is an illustrative policy: systems with video, iframes, workers, manifests, inline scripts/styles, analytics, or other sources must inventory them and add matching directives. Do not copy a policy verbatim into production without verifying application requirements.
 
-## 3. Fallback của img-src và font-src về default-src
+## 3. Fallback of img-src and font-src to default-src
 
-Cả `img-src` và `font-src` là **fetch directive** có fallback về `default-src` nếu chúng không được khai báo. Tuy nhiên, khi đã khai báo directive riêng, nguồn của `default-src` **không tự cộng vào** danh sách đó.
+Both `img-src` and `font-src` are **fetch directives** that fall back to `default-src` when omitted. However, once an explicit directive is declared, `default-src`'s sources **are not automatically appended** to that list.
 
-### 3.1. Không khai báo img-src
+### 3.1. Omitting img-src
 
 ~~~http
 Content-Security-Policy: default-src 'self'
 ~~~
 
-Trong chính sách này, ảnh cùng origin được phép theo fallback; ảnh ở `https://images.example.net` có thể bị chặn.
+In this policy, same-origin images are allowed via fallback; images at `https://images.example.net` can be blocked.
 
-Nếu bạn đổi thành:
+If you change it to:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; img-src https://images.example.net
 ~~~
 
-thì ảnh cùng origin **có thể bị chặn**, bởi `img-src` giờ chỉ liệt kê CDN ảnh. Muốn cho phép cả hai:
+then same-origin images **can be blocked**, because `img-src` now lists only the image CDN. To allow both:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; img-src 'self' https://images.example.net
 ~~~
 
-### 3.2. Không khai báo font-src
+### 3.2. Omitting font-src
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self'
 ~~~
 
-Ở đây, CSS cùng origin có thể tải, nhưng các tệp font ngoài không được phép chỉ vì đã có `style-src 'self'`. `font-src` vắng mặt nên nguồn font rơi về `default-src 'none'`.
+Here, same-origin CSS can load, yet external font files are not permitted merely because `style-src 'self'` is present. `font-src` is absent, so font sources fall back to `default-src 'none'`.
 
-Nếu bổ sung:
+If you add:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self' https://fonts.example.net
 ~~~
 
-thì font ở cùng origin hoặc ở CDN font được cho phép theo CSP. Tất nhiên, trình duyệt vẫn phải tải được tài nguyên thật và có thể còn áp dụng CORS cho webfont cross-origin.
+then fonts at the same origin or the font CDN are permitted under CSP. Naturally, the browser still must fetch real assets and may also apply CORS for cross-origin webfonts.
 
-### 3.3. Ma trận dự đoán
+### 3.3. Prediction Matrix
 
-Giả sử trang `https://app.example.com`:
+Assuming page `https://app.example.com`:
 
 | CSP | `/images/logo.png` | `https://images.example.net/p.png` | `/fonts/site.woff2` | `https://fonts.example.net/site.woff2` |
 |---|---|---|---|---|
-| `default-src 'self'` | Cho phép | Chặn | Cho phép | Chặn |
-| `default-src 'none'` | Chặn | Chặn | Chặn | Chặn |
-| `default-src 'none'; img-src 'self' https://images.example.net` | Cho phép | Cho phép | Chặn | Chặn |
-| `default-src 'none'; font-src 'self' https://fonts.example.net` | Chặn | Chặn | Cho phép | Cho phép |
-| `default-src 'none'; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net` | Cho phép | Cho phép | Cho phép | Cho phép |
+| `default-src 'self'` | Allowed | Blocked | Allowed | Blocked |
+| `default-src 'none'` | Blocked | Blocked | Blocked | Blocked |
+| `default-src 'none'; img-src 'self' https://images.example.net` | Allowed | Allowed | Blocked | Blocked |
+| `default-src 'none'; font-src 'self' https://fonts.example.net` | Blocked | Blocked | Allowed | Allowed |
+| `default-src 'none'; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net` | Allowed | Allowed | Allowed | Allowed |
 
-“Cho phép” nghĩa là **không bị policy CSP đó từ chối**, không đồng nghĩa nguồn tồn tại, file hợp lệ hay tất cả kiểm tra của trình duyệt đã thành công. Nếu response có thêm CSP thực thi từ proxy/CDN, phải thỏa **mọi** policy liên quan.
+"Allowed" means **not refused by that CSP policy**—it does not mean the resource exists, the file is valid, or all browser checks succeed. If the response also carries an enforcing CSP from a proxy/CDN, **every** relevant policy must be satisfied.
 
-## 4. img-src kiểm soát ảnh xuất hiện ở đâu?
+## 4. Where Does img-src Control Images?
 
-Các tình huống phổ biến:
+Common scenarios:
 
 ~~~html
-<!-- Ảnh trong nội dung -->
+<!-- Content images -->
 <img src="/images/logo.png" alt="Logo">
-<img src="https://images.example.net/products/42.webp" alt="Sản phẩm">
+<img src="https://images.example.net/products/42.webp" alt="Product">
 
-<!-- Responsive image: browser chọn một ứng viên -->
+<!-- Responsive image: browser selects one candidate -->
 <picture>
   <source media="(min-width: 800px)"
           srcset="https://images.example.net/hero-large.webp">
-  <img src="/images/hero-small.webp" alt="Giới thiệu">
+  <img src="/images/hero-small.webp" alt="Introduction">
 </picture>
 
-<!-- Một số trường hợp còn có icon trong head -->
+<!-- Some cases also have icons in head -->
 <link rel="icon" href="/images/favicon.png">
 ~~~
 
-Trong các ngữ cảnh ảnh chịu CSP, `img-src` kiểm soát nguồn ảnh mà browser định tải. Khi dùng `srcset` hoặc `<picture>`, browser có thể chọn một URL khác nhau tùy kích thước màn hình, density, định dạng được hỗ trợ. Cần kiểm thử **những ứng viên thật sự được lựa chọn**, không chỉ đọc một giá trị `src` trong HTML.
+In image contexts governed by CSP, `img-src` controls which image sources the browser may load. With `srcset` or `<picture>`, the browser can pick a different URL depending on viewport width, pixel density, and supported formats. Test **all candidates that may actually be selected**, rather than reading just one `src` attribute in HTML.
 
-### 4.1. Ảnh nền trong CSS
+### 4.1. Background Images in CSS
 
 ~~~css
 .product-card {
@@ -135,83 +135,83 @@ Trong các ngữ cảnh ảnh chịu CSP, `img-src` kiểm soát nguồn ảnh m
 }
 ~~~
 
-Nếu stylesheet chứa quy tắc này được tải thành công, browser còn thực hiện một request ảnh. Request ảnh cần được `img-src` cho phép. Do đó:
+If the stylesheet containing this rule loads successfully, the browser also initiates an image request. That image request must be allowed by `img-src`. Thus:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self' https://images.example.net
 ~~~
 
-cho phép CSS cùng origin và ảnh nền từ CDN về mặt CSP. Nếu chỉ có `style-src 'self'` mà `img-src` không phù hợp, nền vẫn có thể không xuất hiện.
+permits same-origin CSS and CDN background images under CSP. With only `style-src 'self'` and an unsuitable `img-src`, the background may still fail to appear.
 
-**Phân biệt:** `style-src` nói tới stylesheet và nội dung style; `img-src` nói tới các request ảnh do stylesheet hoặc HTML khởi tạo. Đừng mở rộng `style-src` để sửa lỗi bị chặn ở `img-src`.
+**Distinction:** `style-src` governs stylesheets and style content; `img-src` governs image requests initiated by stylesheets or HTML. Never broaden `style-src` to fix a block occurring in `img-src`.
 
-### 4.2. SVG, icon và ảnh động
+### 4.2. SVG, Icons, and Animated Images
 
-Một tệp SVG được tải qua `<img src="/icons/mark.svg">` thường nằm trong cơ chế xử lý ảnh của browser, nên nguồn của nó chịu `img-src`. Tuy nhiên, SVG còn có thể được dùng như tài liệu độc lập, nhúng qua `<object>` hoặc `<iframe>`, lúc đó các chính sách áp dụng không đồng nhất với SVG dùng làm ảnh.
+An SVG file loaded via `<img src="/icons/mark.svg">` typically goes through the browser's image-handling pipeline, so its source is governed by `img-src`. However, SVG can also be used as a standalone document or embedded via `<object>` or `<iframe>`, where applied policies differ from SVG used as an image.
 
-Không nên tuyên bố “mọi SVG đều vô hại” chỉ vì `img-src` cho phép chúng. Cần xem xét cách phục vụ file, kiểu nội dung, policy và khả năng người dùng upload SVG. CSP không thay thế kiểm tra MIME type, xử lý upload an toàn hoặc các biện pháp chống nội dung chủ động.
+Do not claim "every SVG is harmless" merely because `img-src` allows it. Examine how files are served, content types, policies, and whether users can upload SVGs. CSP does not replace MIME type checking, safe upload handling, or defenses against active content.
 
-Với favicon và các loại icon do browser hoặc manifest tự tải, mức áp dụng CSP có thể khác nhau giữa ngữ cảnh và trình duyệt. Hãy kiểm thử trên browser mục tiêu; đừng dựa vào `img-src` làm cơ chế bảo vệ duy nhất cho mọi đường tải icon.
+For favicons and icons fetched automatically by the browser or manifests, CSP enforcement can vary across contexts and browsers. Test on target browsers; never rely on `img-src` as the sole defense for every icon-loading path.
 
-## 5. data: và blob: trong img-src
+## 5. data: and blob: in img-src
 
-Không phải ảnh nào cũng đến từ một URL `https://...`. Ứng dụng có thể tạo ảnh tại browser:
+Not every image comes from an `https://...` URL. Applications can construct images in the browser:
 
 ~~~html
-<!-- data URL: ví dụ dùng để minh họa định dạng -->
-<img alt="Chấm màu"
+<!-- data URL: example illustrating format -->
+<img alt="Color dot"
      src="data:image/png;base64,BASE64_PNG_PLACEHOLDER">
 ~~~
 
-Hoặc dùng `Blob` và object URL:
+Or use `Blob` and object URLs:
 
 ~~~javascript
-const bytes = new Uint8Array([/* dữ liệu ảnh hợp lệ */]);
+const bytes = new Uint8Array([/* valid image bytes */]);
 const blob = new Blob([bytes], { type: "image/png" });
 const url = URL.createObjectURL(blob);
 
 const image = document.getElementById("preview");
 image.src = url;
 
-// Chỉ hủy object URL khi chắc chắn không còn cần dùng.
+// Only revoke the object URL once it is definitely no longer needed.
 image.addEventListener("load", () => {
   URL.revokeObjectURL(url);
 }, { once: true });
 ~~~
 
-Hai lược đồ này khác nhau:
+These two schemes differ:
 
-- `data:` chứa dữ liệu ngay trong URL, không phải request tới một origin HTTPS thông thường.
-- `blob:` tham chiếu tài nguyên Blob thông qua object URL do browser tạo; nó có cơ chế origin và vòng đời riêng.
+- `data:` embeds the data directly inside the URL rather than making a request to a standard HTTPS origin.
+- `blob:` references a Blob resource via a browser-generated object URL; it has its own origin and lifecycle mechanics.
 
-Với CSP:
+With CSP:
 
 ~~~http
 Content-Security-Policy: img-src 'self' https://images.example.net
 ~~~
 
-những URL `data:` hoặc `blob:` không được tự cho phép chỉ vì có `'self'` trong danh sách. Nếu ứng dụng có nhu cầu thực:
+`data:` or `blob:` URLs are not automatically allowed just because `'self'` is listed. If the application has a genuine need:
 
 ~~~http
 Content-Security-Policy: img-src 'self' https://images.example.net data: blob:
 ~~~
 
-Điều này cho phép thêm hai dạng nguồn ảnh theo CSP, nhưng **không nên thêm mặc định nếu không dùng**. Đặc biệt, không vì cần `data:` cho một biểu tượng nhỏ mà nới `script-src` bằng `data:` hoặc `'unsafe-inline'`. Các nhóm tài nguyên được cấu hình độc lập và có rủi ro khác nhau.
+This allows those two image source types under CSP, yet **should not be added by default if unused**. In particular, never loosen `script-src` with `data:` or `'unsafe-inline'` just because a tiny icon needed `data:`. Resource groups are configured independently and carry distinct risks.
 
-### Khi nào cân nhắc data:/blob:?
+### When to Consider data:/blob:?
 
-| Nhu cầu | Hướng xử lý ưu tiên |
+| Need | Preferred Approach |
 |---|---|
-| Logo, avatar, icon tĩnh | Dùng file cùng origin hoặc CDN ảnh đã kiểm soát |
-| Ảnh preview vừa được người dùng chọn | Có thể dùng `blob:`, quản lý object URL và kiểm tra loại file |
-| Ảnh nhỏ được nhúng trong HTML/CSS do build tool tạo | Có thể cần `data:` trong `img-src` sau khi kiểm kê |
-| Dữ liệu ảnh được nhập từ URL bất kỳ của người dùng | Không tự động thêm mọi host vào CSP; xử lý URL/nguồn ảnh với quy tắc riêng |
+| Static logos, avatars, icons | Same-origin files or controlled image CDN |
+| Image preview freshly selected by user | `blob:` can work; manage object URLs and validate file types |
+| Tiny images inlined into HTML/CSS by build tools | May need `data:` in `img-src` after auditing |
+| Image data entered from arbitrary user-supplied URLs | Never auto-add arbitrary hosts to CSP; handle image URLs/sources with dedicated controls |
 
-Một ví dụ minh họa `Blob` rỗng hoặc không chứa dữ liệu PNG hợp lệ sẽ **không** hiển thị ảnh dù CSP có cho phép `blob:`. CSP chỉ là một bước kiểm tra, không biến dữ liệu tùy ý thành file ảnh hợp lệ.
+An illustrative empty `Blob` or one lacking valid PNG bytes will **not** render an image even if CSP allows `blob:`. CSP is only one check—it does not turn arbitrary bytes into a valid image file.
 
-## 6. font-src và @font-face: CSS được tải nhưng font có thể bị chặn
+## 6. font-src and @font-face: CSS Loads, Yet Fonts Can Be Blocked
 
-Webfont được khai báo trong CSS:
+Webfonts declared in CSS:
 
 ~~~css
 @font-face {
@@ -227,23 +227,23 @@ body {
 }
 ~~~
 
-Để browser sử dụng webfont:
+For the browser to use the webfont:
 
-1. Tài liệu phải tải hoặc nhận được CSS theo `style-src`/directive style phù hợp.
-2. Browser phân tích `@font-face` và phát request tới URL font.
-3. Request font phải thỏa `font-src` hoặc fallback `default-src`.
-4. Với font tải **cross-origin**, browser thường áp dụng yêu cầu CORS; server font cần trả response CORS hợp lệ.
-5. File font phải tồn tại, đúng định dạng và có nội dung sử dụng được.
+1. The document must load or receive CSS per `style-src`/applicable style directives.
+2. The browser parses `@font-face` and initiates a request to the font URL.
+3. The font request must satisfy `font-src` or fallback `default-src`.
+4. For **cross-origin** fonts, browsers typically enforce CORS; the font server must return valid CORS headers.
+5. The font file must exist, have a valid format, and contain usable data.
 
-Một chính sách đáp ứng hai nhóm:
+A policy covering both groups:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; style-src 'self' https://styles.example.net; font-src 'self' https://fonts.example.net
 ~~~
 
-Nếu bạn chỉ thêm CDN vào `style-src` mà bỏ `font-src`, browser vẫn có thể từ chối tệp `.woff2`. Nếu stylesheet nằm ở `styles.example.net` còn font nằm ở `fonts.example.net`, đó là **hai source expression khác nhau**, không được suy ra lẫn nhau.
+If you add the CDN only to `style-src` and omit `font-src`, the browser can still reject the `.woff2` file. If stylesheets reside at `styles.example.net` while fonts reside at `fonts.example.net`, those are **two distinct source expressions** and cannot be inferred from each other.
 
-### 6.1. Ví dụ HTML dùng stylesheet CDN
+### 6.1. HTML Example Using a CDN Stylesheet
 
 ~~~html
 <head>
@@ -251,22 +251,22 @@ Nếu bạn chỉ thêm CDN vào `style-src` mà bỏ `font-src`, browser vẫn 
         href="https://styles.example.net/brand.css">
 </head>
 <body>
-  <h1>Quản lý đơn hàng</h1>
+  <h1>Order Management</h1>
 </body>
 ~~~
 
-Giả sử `brand.css` chứa `@font-face` trỏ tới `fonts.example.net`. Browser cần cho phép cả:
+Suppose `brand.css` contains `@font-face` pointing to `fonts.example.net`. The browser needs both allowed:
 
 ~~~http
 style-src 'self' https://styles.example.net
 font-src 'self' https://fonts.example.net
 ~~~
 
-Hai dòng này là **các đoạn directive minh họa**, không phải hai HTTP header riêng. Trong cấu hình thực tế, ghép chúng vào một giá trị CSP với dấu `;` phù hợp.
+These two lines are **illustrative directive fragments**, not two separate HTTP headers. In real configuration, combine them into one CSP value separated by `;`.
 
-### 6.2. Font cục bộ và fallback font
+### 6.2. Local Fonts and Fallback Fonts
 
-Tệp ở `/fonts/company.woff2` thuộc cùng origin nếu ứng dụng thực sự phục vụ tệp đó:
+A file at `/fonts/company.woff2` is same-origin if the application actually serves that file:
 
 ~~~css
 @font-face {
@@ -276,38 +276,38 @@ Tệp ở `/fonts/company.woff2` thuộc cùng origin nếu ứng dụng thực 
 }
 ~~~
 
-Với `font-src 'self'`, nguồn font cùng origin được cho phép về mặt CSP. Nhưng font không tải được vẫn có thể khiến browser dùng font dự phòng. Người học cần phân biệt **bị CSP từ chối** với **bị CORS chặn**, HTTP 404, MIME không phù hợp, file lỗi hoặc font không có glyph cần dùng.
+With `font-src 'self'`, the same-origin font source is permitted under CSP. Yet failure to load the font can still cause the browser to use a fallback font. Learners must distinguish **rejected by CSP** from **blocked by CORS**, HTTP 404, mismatched MIME types, corrupted files, or fonts lacking needed glyphs.
 
-`font-display: swap` là lựa chọn hiển thị trong CSS để tránh văn bản bị ẩn quá lâu, **không phải directive CSP** và không cấp thêm quyền mạng.
+`font-display: swap` is a CSS display setting to avoid hiding text too long—it is **not a CSP directive** and grants no network permissions.
 
-## 7. CDN font và CORS: hai phép kiểm tra độc lập
+## 7. Font CDNs and CORS: Two Independent Checks
 
-Một nhầm lẫn phổ biến: thêm domain font vào `font-src` rồi kết luận lỗi webfont cross-origin chắc chắn hết.
+A common misconception: adding the font domain to `font-src` guarantees all cross-origin webfont errors disappear.
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: font-src 'self' https://fonts.example.net
 ~~~
 
-Header này chỉ nói **tài liệu cho phép nguồn font** theo CSP. Khi font ở `https://fonts.example.net` được tải từ tài liệu `https://app.example.com`, browser còn xử lý chính sách **CORS** dành cho font cross-origin. Server font cần đáp ứng cơ chế CORS; ví dụ đơn giản nếu chỉ cho frontend cụ thể:
+This header only states that **the document permits the font source** under CSP. When a font at `https://fonts.example.net` is loaded by a document at `https://app.example.com`, the browser also enforces **CORS** for cross-origin fonts. The font server must satisfy CORS; a simple example allowing one specific frontend:
 
 ~~~http
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Tùy việc request có credentials hay không và cách CDN cấu hình, phản hồi CORS cần phù hợp với loại request. Với những font công khai không dùng credentials, nhà cung cấp có thể dùng `Access-Control-Allow-Origin: *`; điều này là cấu hình CORS của **font server**, không có nghĩa CSP của trang nên mở `font-src *`.
+Depending on whether the request carries credentials and how the CDN is configured, the CORS response must match the request mode. For public fonts without credentials, providers may send `Access-Control-Allow-Origin: *`; that is the **font server's** CORS configuration, and does not mean the page's CSP should open `font-src *`.
 
-| Trạng thái | `font-src` của trang | CORS của font server | Kết quả có thể xảy ra |
+| Status | Page's `font-src` | Font Server's CORS | Possible Outcome |
 |---|---|---|---|
-| Không cho phép CDN | Chặn | Bất kỳ | Font bị CSP từ chối |
-| Cho phép CDN, CORS không phù hợp | Cho phép | Chặn | Browser không dùng được font cross-origin |
-| Cho phép CDN, CORS phù hợp | Cho phép | Cho phép | Font có thể tải và dùng nếu file hợp lệ |
-| Cho phép CDN, CDN trả 404 | Cho phép | Có thể phù hợp | Font vẫn không tồn tại |
+| CDN not allowed | Blocks | Any | Font refused by CSP |
+| CDN allowed, CORS mismatch | Allows | Blocks | Browser cannot use cross-origin font |
+| CDN allowed, CORS valid | Allows | Allows | Font loads and renders if file is valid |
+| CDN allowed, CDN returns 404 | Allows | May match | Font still missing |
 
-### 7.1. Preload font và crossorigin
+### 7.1. Font Preloading and crossorigin
 
-Ứng dụng có thể preload tệp font để cải thiện hiệu năng:
+An application can preload font files to improve performance:
 
 ~~~html
 <link rel="preload"
@@ -317,25 +317,25 @@ Tùy việc request có credentials hay không và cách CDN cấu hình, phản
       crossorigin>
 ~~~
 
-Đối với preload font cross-origin, `crossorigin` giúp đặt chế độ yêu cầu phù hợp; thiếu hoặc đặt sai có thể gây tải lại, lỗi CORS hoặc không tái sử dụng được preload như dự kiến. Dù preload, browser vẫn kiểm tra CSP `font-src` và các điều kiện khác. Chỉ preload font thực sự được dùng; không preload toàn bộ bộ font nếu không cần.
+For preloading cross-origin fonts, `crossorigin` sets the matching request mode; omitting or misconfiguring it can trigger duplicate downloads, CORS errors, or failure to reuse the preloaded asset. Even with preload, the browser still checks CSP `font-src` and other conditions. Preload only fonts actually used; avoid preloading an entire font family unnecessarily.
 
-### 7.2. Không sửa lỗi CORS bằng cách tắt CSP
+### 7.2. Never Fix CORS Errors by Turning Off CSP
 
-Nếu Console cho biết `Refused to load the font ... because it violates ... font-src`, hãy sửa chính sách CSP của **trang HTML** sau khi xác minh nguồn font.
+If Console reports `Refused to load the font ... because it violates ... font-src`, update the **HTML page's** CSP policy after verifying the font source.
 
-Nếu Console cho biết font bị **CORS policy** chặn, kiểm tra header CORS trên response font của CDN, request origin, credentials và cache. Thêm `font-src *` không thể tự làm server font trả header CORS đúng.
+If Console reports the font was blocked by **CORS policy**, check CORS headers on the CDN's font response, request origin, credentials, and caching. Adding `font-src *` cannot make a font server emit valid CORS headers.
 
-## 8. Ảnh cross-origin, CORS và canvas: hiển thị được chưa chắc đọc pixel được
+## 8. Cross-Origin Images, CORS, and Canvas: Displaying Does Not Mean Reading Pixels
 
-Một ảnh từ CDN có thể hiển thị:
+An image from a CDN can display:
 
 ~~~html
 <img id="productImage"
      src="https://images.example.net/products/42.png"
-     alt="Sản phẩm">
+     alt="Product">
 ~~~
 
-Nếu `img-src` cho phép CDN, browser có thể hiển thị ảnh mà **không cần cơ chế CORS để chỉ hiển thị ảnh đơn thuần**. Tuy nhiên, nếu JavaScript muốn vẽ ảnh ấy vào canvas rồi đọc pixel:
+If `img-src` permits the CDN, the browser can display the image **without requiring CORS for basic image rendering**. However, if JavaScript tries drawing that image onto a canvas and reading pixels:
 
 ~~~javascript
 const image = document.getElementById("productImage");
@@ -347,13 +347,13 @@ const pixels = context.getImageData(0, 0, 1, 1);
 console.log(pixels.data);
 ~~~
 
-canvas có thể bị coi là *tainted* vì ảnh cross-origin không được tải theo cơ chế CORS thích hợp. Khi đó `getImageData(...)`, `toDataURL()` hoặc việc xuất pixel có thể gặp `SecurityError`, **dù ảnh đã hiển thị**. Đây là giới hạn nguồn gốc của canvas, không phải lỗi `img-src`.
+the canvas can be marked *tainted* because the cross-origin image was not loaded using CORS. Then `getImageData(...)`, `toDataURL()`, or pixel exports can throw `SecurityError`, **even though the image rendered visibly**. This is a canvas origin restriction, not an `img-src` failure.
 
-Nếu thực sự cần xử lý pixel từ CDN khác origin, có thể tải ảnh bằng CORS:
+If pixel processing from a cross-origin CDN is genuinely required, load the image with CORS:
 
 ~~~javascript
 const image = new Image();
-image.crossOrigin = "anonymous"; // Đặt TRƯỚC khi bắt đầu tải src.
+image.crossOrigin = "anonymous"; // Set BEFORE starting to load src.
 image.src = "https://images.example.net/products/42.png";
 
 image.addEventListener("load", () => {
@@ -363,45 +363,45 @@ image.addEventListener("load", () => {
   const context = canvas.getContext("2d");
   context.drawImage(image, 0, 0);
 
-  // Chỉ đọc được pixel nếu CORS và các điều kiện khác cho phép.
+  // Pixel reads succeed only if CORS and other conditions permit.
   console.log(context.getImageData(0, 0, 1, 1).data);
 });
 ~~~
 
-CDN ảnh cần trả header `Access-Control-Allow-Origin` phù hợp với trang. Việc đặt `crossOrigin` trên client mà server không cho CORS có thể làm **việc tải ảnh theo CORS thất bại** thay vì giải quyết vấn đề. CSP `img-src` vẫn phải cho phép nguồn ảnh.
+The image CDN must return an `Access-Control-Allow-Origin` header matching the page. Setting `crossOrigin` on the client when the server does not allow CORS can cause **the CORS image load itself to fail** rather than fixing the issue. CSP `img-src` must still allow the image source.
 
-**Không nhầm `connect-src` với `img-src`:** ảnh được tạo bằng `new Image()` hoặc `<img>` vẫn nằm trong nhóm ảnh; còn nếu ứng dụng lấy ảnh bằng `fetch(...)` rồi chuyển thành Blob, chính request `fetch` chịu `connect-src`, và việc gắn Blob URL vào ảnh có thể cần `blob:` trong `img-src`.
+**Do not confuse `connect-src` with `img-src`:** images loaded via `new Image()` or `<img>` remain in the image group; by contrast, if the app fetches an image via `fetch(...)` and converts it to a Blob, the `fetch` request falls under `connect-src`, and assigning the Blob URL to an image may require `blob:` in `img-src`.
 
-## 9. Tài nguyên từ dịch vụ bên ngoài: kiểm kê theo chuỗi tải
+## 9. Third-Party Service Resources: Inventory by Loading Chain
 
-Một CDN có thể phục vụ nhiều nhóm tài nguyên, nhưng CSP phân biệt theo **loại request**, không đơn giản theo tên nhà cung cấp. Ví dụ giả định:
+A single CDN may serve multiple resource types, yet CSP distinguishes by **request type**, not simply by provider name. Hypothetical example:
 
-| Yêu cầu giao diện | Endpoint thực tế | Directive cần xem xét |
+| UI Requirement | Actual Endpoint | Directive to Check |
 |---|---|---|
-| CSS thư viện UI | `https://styles.example.net/ui.css` | `style-src` |
-| Webfont mà CSS UI dùng | `https://fonts.example.net/ui.woff2` | `font-src` |
-| Ảnh sản phẩm | `https://images.example.net/p/42.webp` | `img-src` |
-| Ảnh nền trong CSS | `https://images.example.net/bg.webp` | `img-src` |
-| JavaScript widget | `https://scripts.example.net/widget.js` | `script-src` |
-| API dữ liệu sản phẩm | `https://api.example.net/products` | `connect-src` |
-| Iframe hỗ trợ | `https://help.example.net/embed` | `frame-src` |
-| Dữ liệu gửi qua HTML form | `https://pay.example.net/checkout` | `form-action` |
+| UI library CSS | `https://styles.example.net/ui.css` | `style-src` |
+| Webfont used by UI CSS | `https://fonts.example.net/ui.woff2` | `font-src` |
+| Product images | `https://images.example.net/p/42.webp` | `img-src` |
+| CSS background images | `https://images.example.net/bg.webp` | `img-src` |
+| Widget JavaScript | `https://scripts.example.net/widget.js` | `script-src` |
+| Product data API | `https://api.example.net/products` | `connect-src` |
+| Support iframe | `https://help.example.net/embed` | `frame-src` |
+| Data submitted via HTML form | `https://pay.example.net/checkout` | `form-action` |
 
-Để thiết kế chính sách đúng, cần **đi theo chuỗi tải tài nguyên thực tế**: HTML → CSS → `@font-face`/`url(...)`; HTML → JS → fetch/WebSocket; HTML → picture/srcset. Việc một tài nguyên gốc đã được tải không tự cấp quyền cho những request con mà nó tạo ra.
+To design an accurate policy, **follow the actual resource-loading chain**: HTML → CSS → `@font-face`/`url(...)`; HTML → JS → fetch/WebSocket; HTML → picture/srcset. Allowing an initial resource does not automatically authorize sub-requests it initiates.
 
-### 9.1. Không cho phép toàn bộ CDN theo thói quen
+### 9.1. Do Not Allow Entire CDNs Out of Habit
 
-Ví dụ một cấu hình quá rộng:
+Example of an overly broad configuration:
 
 ~~~http
 Content-Security-Policy: default-src https:; img-src https: data:; font-src https:
 ~~~
 
-Trong nhiều hệ thống, `https:` mở quyền tải từ phần lớn host HTTPS, làm giảm khả năng hạn chế các nguồn không được tin cậy. Nếu nội dung bị chèn tạo URL ảnh tới host bên ngoài, `img-src https:` có thể không ngăn được request ấy. Vì thế nên dùng **host chính xác** và chỉ thêm `data:`/`blob:` khi thực sự cần.
+In many systems, `https:` grants loading permission from most HTTPS hosts, weakening restriction of untrusted sources. If injected content creates an image URL pointing to an external host, `img-src https:` may fail to block that request. Use **exact hosts** and only add `data:`/`blob:` when truly needed.
 
-### 9.2. Đường dẫn, biến thể ảnh và CDN redirect
+### 9.2. Paths, Image Variants, and CDN Redirects
 
-Nhiều dịch vụ ảnh sử dụng:
+Many image services use:
 
 ~~~text
 https://images.example.net/products/42.webp?w=400
@@ -409,41 +409,41 @@ https://images.example.net/products/42.webp?w=800
 https://images.example.net/avatars/u123.png
 ~~~
 
-Một host allowlist có thể đáp ứng nhiều biến thể kích thước nếu cùng host. Tuy vậy, nếu CDN trả redirect sang một hostname khác, hoặc môi trường staging dùng subdomain riêng, việc khớp nguồn có thể khác và browser có thể từ chối. CSP có quy tắc riêng khi khớp URL qua redirect; không nên suy rằng mọi URL chuyển hướng được phép chỉ vì đích ban đầu hợp lệ.
+A host allowlist can cover multiple size variants on the same host. However, if a CDN returns a redirect to another hostname, or staging uses a separate subdomain, source matching may fail and the browser may reject it. CSP has specific URL-matching rules across redirects; never assume every redirected URL is allowed merely because the initial target was valid.
 
-Khi nhà cung cấp thường xuyên đổi host, tránh việc tự động mở `*`. Có thể cân nhắc proxy ảnh/font qua một origin do ứng dụng kiểm soát hoặc ký hợp đồng ổn định endpoint, nhưng proxy cần bảo vệ chống SSRF, giới hạn domain đích, kích thước, loại file, cache và dữ liệu nhạy cảm.
+When providers rotate hosts frequently, avoid opening `*`. You may consider proxying images/fonts through an application-controlled origin or contracting stable endpoints, though any proxy must defend against SSRF, restrict target domains, size, file types, caching, and sensitive data.
 
-### 9.3. Quyền riêng tư khi tải tài nguyên ngoài
+### 9.3. Privacy When Loading External Resources
 
-Một request ảnh hoặc font có thể tiết lộ thông tin như địa chỉ IP, thời điểm truy cập và một số metadata HTTP cho nhà cung cấp. URL ảnh có query string chứa dữ liệu định danh cũng có thể gây lộ thông tin. CSP cho phép host **không có nghĩa** doanh nghiệp đã phê duyệt mọi dữ liệu gửi đến host đó.
+An image or font request can reveal details such as IP address, access timing, and HTTP metadata to the provider. Image URLs with query strings containing identifying data can also leak information. Allowing a host in CSP **does not mean** the organization approved sending arbitrary data to that host.
 
-Với ảnh bên thứ ba, hãy cân nhắc chính sách `Referrer-Policy`, thiết kế URL không lộ bí mật và nhu cầu thật sự trước khi cho phép một dịch vụ. Với font, đôi khi tự phục vụ tệp đã được cấp phép hợp lệ từ origin ứng dụng giúp giảm phụ thuộc và rủi ro quyền riêng tư; cần tuân thủ điều kiện bản quyền/phân phối font.
+For third-party images, evaluate `Referrer-Policy`, secret-free URL design, and real necessity before allowing a service. For fonts, self-hosting properly licensed files from the application's origin sometimes reduces dependencies and privacy exposure; comply with font licensing/distribution terms.
 
-## 10. Chiến lược chính sách CSP cho ứng dụng Spring
+## 10. CSP Policy Strategy for a Spring Application
 
-Một policy minh họa cho dashboard:
+An illustrative dashboard policy:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' https://styles.example.net; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net; connect-src 'self' https://api.example.net; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ~~~
 
-**Quy trình chọn nguồn:**
+**Source selection workflow:**
 
-1. Xác định **origin phục vụ HTML** và tài nguyên nào được phục vụ cùng origin.
-2. Kiểm kê tất cả nguồn ảnh, bao gồm `srcset`, CSS background, nội dung người dùng upload, preview `blob:`, data URL và ảnh của thư viện UI.
-3. Kiểm kê nguồn CSS và nguồn font **riêng biệt**, bao gồm các URL bên trong `@font-face`, biến thể font weight và font icons.
-4. Kiểm tra CORS của font CDN, CORS cho ảnh nếu ứng dụng đọc pixel trên canvas, và TLS/redirect.
-5. Cấp phép host cụ thể theo từng directive; tránh nới `default-src` hoặc các directive không liên quan.
-6. Thử với Report-Only trên trang đang vận hành trước khi bật thực thi nếu có nguy cơ làm hỏng frontend.
-7. Kiểm tra response HTML thực tế qua reverse proxy/CDN; duy trì test cho các tài nguyên quan trọng.
+1. Identify the **origin serving HTML** and which assets are served same-origin.
+2. Inventory all image sources, including `srcset`, CSS backgrounds, user-uploaded content, `blob:` previews, data URLs, and UI library images.
+3. Inventory CSS sources and font sources **separately**, including URLs inside `@font-face`, font-weight variants, and icon fonts.
+4. Check font CDN CORS, image CORS if the app reads pixels on canvas, and TLS/redirects.
+5. Allow specific hosts per directive; avoid loosening `default-src` or unrelated directives.
+6. Test with Report-Only on live pages before enforcing if there is risk of breaking the frontend.
+7. Verify actual HTML responses behind reverse proxies/CDNs; maintain tests for critical assets.
 
-### Bảo vệ lớp khác không được bỏ qua
+### Other Defense Layers Not to Skip
 
-`img-src` và `font-src` không thay thế chống XSS bằng mã hóa đầu ra/sanitize HTML. Chúng không tạo CSRF token, không thiết lập CORS của API, không ép TLS như HSTS và không bảo vệ cookie/session. Mô-đun `SPRING_SECURITY_HTTP_PROTECTION` sử dụng các cơ chế HTTP và browser này như **nhiều lớp độc lập bổ sung nhau**.
+`img-src` and `font-src` do not replace XSS prevention via output encoding/HTML sanitization. They do not generate CSRF tokens, configure API CORS, enforce TLS like HSTS, or secure cookies/sessions. `SPRING_SECURITY_HTTP_PROTECTION` treats these HTTP and browser mechanisms as **multiple independent, complementary layers**.
 
-## 11. Cấu hình trong Spring Security Servlet
+## 11. Configuration in Spring Security Servlet
 
-Với Spring MVC/Servlet, sử dụng `SecurityFilterChain` và API cấu hình CSP của `HttpSecurity`:
+With Spring MVC/Servlet, use `SecurityFilterChain` and `HttpSecurity`'s CSP configuration API:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -478,11 +478,11 @@ public class SecurityConfig {
 }
 ~~~
 
-Spring Security phát header theo chuỗi do ứng dụng cung cấp; nó **không tự quét template, CSS hoặc CDN** để nhận biết `img-src`/`font-src`. Chỉ những response đi qua chain này mới nhận header từ cấu hình đó. Cần xem trang đăng nhập, dashboard, trang lỗi và các nguồn HTML nếu ứng dụng dùng nhiều `SecurityFilterChain`.
+Spring Security emits the header according to the application-supplied string; it **does not scan templates, CSS, or CDNs** to infer `img-src`/`font-src`. Only responses passing through this chain receive the header from this config. Check login pages, dashboards, error pages, and HTML sources if the application uses multiple `SecurityFilterChain` beans.
 
-### 11.1. HeaderWriter trực tiếp
+### 11.1. Direct HeaderWriter
 
-Nếu Servlet stack đã dùng custom header writers:
+If the Servlet stack already uses custom header writers:
 
 ~~~java
 import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
@@ -499,15 +499,15 @@ ContentSecurityPolicyHeaderWriter writer =
 http.headers(headers -> headers.addHeaderWriter(writer));
 ~~~
 
-Đây là **cách khác** để phát CSP trong Servlet, không phải thao tác bắt buộc thực hiện thêm sau DSL ở trên. Nếu có nhiều CSP thực thi, browser áp dụng tất cả; chính sách thứ hai có thể chặn ảnh/font mà chính sách thứ nhất đã cho phép.
+This is an **alternative way** to emit CSP in Servlet, not an extra step required after the DSL above. If multiple enforcing CSPs exist, the browser applies all of them; a second policy can block images/fonts allowed by the first.
 
-### 11.2. Dự án dùng Spring chỉ làm API
+### 11.2. Projects Using Spring Only as an API
 
-Khi HTML/JavaScript của frontend được trả từ CDN ở `https://app.example.com` còn Spring MVC chỉ trả JSON ở `https://api.example.net`, đặt CSP trên JSON response **không áp dụng** chính sách đó cho tài liệu HTML của frontend. Phải cấu hình CSP ở **server phục vụ HTML**. Nếu ứng dụng đồng thời trả HTML cho màn quản trị, CSP có thể cần triển khai tại cả hai origin theo nhu cầu.
+When frontend HTML/JavaScript is served from a CDN at `https://app.example.com` while Spring MVC returns only JSON at `https://api.example.net`, putting CSP on JSON responses **does not apply** that policy to the frontend's HTML document. CSP must be configured on the **HTML-serving server**. If the app also serves HTML for an admin console, CSP may need deployment on both origins as needed.
 
-## 12. Cấu hình Spring Security Reactive/WebFlux
+## 12. Spring Security Reactive/WebFlux Configuration
 
-Với WebFlux, dùng `ServerHttpSecurity` và `SecurityWebFilterChain`; ý nghĩa của CSP với browser không đổi:
+With WebFlux, use `ServerHttpSecurity` and `SecurityWebFilterChain`; CSP browser semantics remain unchanged:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -542,48 +542,48 @@ public class ReactiveSecurityConfig {
 }
 ~~~
 
-Đối với WebFlux serving HTML hoặc SSR templates, chính sách nên nằm trên response HTML thực sự. Đối với WebFlux chỉ cung cấp API, cần phối hợp hệ thống frontend để cấu hình CSP đúng nơi.
+For WebFlux serving HTML or SSR templates, the policy belongs on actual HTML responses. For WebFlux serving only APIs, coordinate with the frontend system to configure CSP in the right place.
 
-### 12.1. Không dùng CSP để sửa lỗi phát font ở backend
+### 12.1. Do Not Use CSP to Fix Backend Font-Serving Errors
 
-Nếu server font (Spring MVC static resources, WebFlux static resources hoặc CDN) trả 404, MIME sai hoặc CORS thiếu, việc nới `font-src` chưa chắc giúp. Phải kiểm tra từng lớp: **CSP của trang → request font → HTTP status/MIME → CORS của font server → font hợp lệ**.
+If the font server (Spring MVC static resources, WebFlux static resources, or CDN) returns 404, wrong MIME type, or missing CORS, loosening `font-src` will not fix it. Inspect each layer: **page CSP → font request → HTTP status/MIME → font server CORS → valid font**.
 
-Tương tự, nếu ảnh nằm sau authorization hoặc URL có chữ ký hết hạn, `img-src` có thể cho phép request nhưng response vẫn là 401/403 hoặc lỗi file. Hãy phân biệt những trường hợp đó khi debug.
+Similarly, if an image sits behind authorization or an expired signed URL, `img-src` may permit the request while the response is still 401/403 or a broken file. Distinguish those cases when debugging.
 
-## 13. Report-Only khi siết nguồn ảnh và font
+## 13. Report-Only When Tightening Image and Font Sources
 
-Một ứng dụng đang có nhiều ảnh/font từ các CDN khác nhau có thể triển khai thử policy mới:
+An application currently pulling images/fonts from various CDNs can test a new policy safely:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net; report-uri /_csp/report
 ~~~
 
-Đây là **candidate policy**, dùng để quan sát nguồn ảnh/font ngoài allowlist. Report-Only **không chặn chỉ vì chính sách thử nghiệm đó**. Nếu response đồng thời có CSP thực thi, CSP thực thi vẫn có quyền chặn tài nguyên.
+This is a **candidate policy**, used to observe image/font sources outside the allowlist. Report-Only **does not block solely due to that experimental policy**. If the response simultaneously carries an enforcing CSP, the enforcing CSP still retains blocking authority.
 
-Một vi phạm `img-src` hoặc `font-src` có thể xuất hiện trên DevTools Console/Issues và, nếu trình duyệt hỗ trợ reporting và đã cấu hình endpoint, được gửi về collector. Không phải mọi violation đều là tấn công: có thể do ảnh của thư viện UI, font variant ít sử dụng, extension hoặc CDN chuyển host.
+An `img-src` or `font-src` violation can appear in DevTools Console/Issues and, if the browser supports reporting and an endpoint is configured, be sent to the collector. Not every violation is an attack: it could be UI library assets, rarely used font variants, extensions, or CDN host migrations.
 
-### Quy trình triển khai an toàn
+### Safe Rollout Workflow
 
-| Bước | Việc cần làm | Bằng chứng cần thu thập |
+| Step | Action | Evidence to Collect |
 |---|---|---|
-| 1. Kiểm kê | Ghi nguồn ảnh/font và chuỗi tải CSS → font, HTML/CSS → ảnh | Danh sách origin và tính năng sử dụng |
-| 2. Candidate CSP | Bật Report-Only trên HTML ở môi trường phù hợp | Các vi phạm `img-src`/`font-src` theo route/browser |
-| 3. Phân loại | Xác nhận nguồn hợp lệ, bỏ CDN cũ hoặc sửa đường dẫn | Origin được chủ sản phẩm phê duyệt |
-| 4. Kiểm tra CORS | Với font cross-origin và ảnh cần đọc pixel | Response CORS và test browser |
-| 5. Enforcement | Chuyển candidate sang `Content-Security-Policy` có kiểm soát | Ảnh/font hợp lệ hiển thị, nguồn ngoài vẫn bị chặn |
-| 6. Theo dõi | Đọc Console/report sau triển khai, kiểm tra proxy/CDN | Không có hồi quy quan trọng, policy còn chặt |
+| 1. Inventory | Document image/font sources and CSS → font, HTML/CSS → image chains | List of origins and features using them |
+| 2. Candidate CSP | Enable Report-Only on HTML in an appropriate environment | `img-src`/`font-src` violations by route/browser |
+| 3. Triage | Confirm valid sources, drop legacy CDNs, or fix paths | Origins approved by product owners |
+| 4. Check CORS | For cross-origin fonts and images needing canvas pixel reads | CORS responses and browser tests |
+| 5. Enforcement | Promote candidate to `Content-Security-Policy` in controlled stages | Legitimate images/fonts render; unlisted sources remain blocked |
+| 6. Monitor | Watch Console/reports post-rollout; inspect proxies/CDNs | No major regressions; policy stays tight |
 
-**Không cần loại bỏ mọi report**: extension, nguồn không đáng tin và các request bị chặn có thể tiếp tục tạo violation. Quan trọng là **tính năng hợp lệ không bị chặn** và những nguồn được mở đều có lý do rõ ràng.
+**You do not need zero reports**: extensions, untrusted sources, and blocked requests can keep generating violations. What matters is that **legitimate features are not broken** and any opened sources have clear justification.
 
-Collector nhận report phải kiểm soát kích thước body, rate limit và dữ liệu nhạy cảm; không tin trường URL hoặc policy mà client gửi. CSP reporting giúp quan sát nhưng không thay thế giám sát lỗi tải tài nguyên thông thường.
+A report-receiving collector must enforce body size limits, rate limits, and sensitive-data minimization; never trust URL or policy fields sent by clients. CSP reporting aids observation, yet does not replace standard asset-loading error monitoring.
 
-## 14. Kiểm thử bằng MockMvc và WebTestClient
+## 14. Testing with MockMvc and WebTestClient
 
-Các test phía server kiểm tra **header CSP được phát đúng**, không mô phỏng đầy đủ hoạt động tải ảnh/font của trình duyệt.
+Server-side tests verify **the CSP header is emitted properly**; they do not fully simulate browser image/font loading.
 
-### 14.1. Servlet với MockMvc
+### 14.1. Servlet with MockMvc
 
-Giả sử có route HTML `/dashboard` trong ứng dụng và security filters được bật trong test:
+Assuming the app has the `/dashboard` HTML route and security filters enabled in tests:
 
 ~~~java
 import static org.hamcrest.Matchers.containsString;
@@ -605,12 +605,12 @@ mockMvc.perform(get("/dashboard"))
     ));
 ~~~
 
-Nếu route yêu cầu đăng nhập, phải chuẩn bị authentication trong test để kiểm tra đúng response HTML mục tiêu. Tránh kết luận CSP sai khi request chỉ nhận redirect 302 hoặc response 401/403.
+If the route requires login, set up authentication in the test to inspect the intended HTML response. Avoid concluding CSP is broken when a request simply receives a 302 redirect or 401/403 response.
 
-### 14.2. Reactive với WebTestClient
+### 14.2. Reactive with WebTestClient
 
 ~~~java
-// Trong lớp test WebFlux đã có WebTestClient và route HTML /dashboard.
+// Inside a WebFlux test class with WebTestClient and the /dashboard HTML route.
 webTestClient.get()
     .uri("/dashboard")
     .exchange()
@@ -621,104 +621,104 @@ webTestClient.get()
     );
 ~~~
 
-Nếu muốn kiểm tra font, có thể thêm assertion riêng cho `font-src`. Nếu hệ thống áp dụng nhiều policy hoặc proxy chỉnh sửa header, cần test ở tầng trả HTML cuối cùng cho browser.
+To verify fonts as well, add a separate assertion for `font-src`. If the system applies multiple policies or a proxy modifies headers, test at the layer returning final HTML to the browser.
 
-## 15. Ma trận kiểm thử trực tiếp trên trình duyệt
+## 15. Direct Browser Verification Matrix
 
-Với ứng dụng demo ở `https://app.example.com`, cho CSP:
+With the demo app at `https://app.example.com`, given CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' https://styles.example.net; img-src 'self' https://images.example.net; font-src 'self' https://fonts.example.net; object-src 'none'; base-uri 'self'
 ~~~
 
-Hãy thử trong môi trường mà bạn kiểm soát:
+test in an environment you control:
 
-| Hành vi | Kỳ vọng theo CSP | Kiểm tra thêm |
+| Behavior | Expectation Under CSP | Additional Checks |
 |---|---|---|
-| `<img src="/images/logo.png">` | Cho phép | 200 và đúng MIME/file |
-| `<img src="https://images.example.net/p.png">` | Cho phép | CDN tồn tại, CORS nếu cần canvas |
-| `<img src="https://untrusted.example/p.png">` | Chặn | Console/Network báo `img-src` |
-| CSS nền từ `images.example.net` | Cho phép | CSS phải tải được theo `style-src` |
-| CSS `@font-face` trỏ `fonts.example.net` | Cho phép về CSP | CORS font, font file, glyph |
-| CSS font ở `https://other-fonts.example.net` | Chặn | Console chỉ ra `font-src` |
-| `data:image/png;base64,...` | Chặn nếu không có `data:` | Phân biệt file dữ liệu sai với CSP |
-| Ảnh preview bằng `blob:` | Chặn nếu chưa mở `blob:` | Kiểm tra object URL và revoke |
-| CSS ở `styles.example.net`, font ở `fonts.example.net` | Cần cả `style-src` và `font-src` phù hợp | Xem hai request khác nhau |
-| `fetch("https://images.example.net/p.png")` từ JS | Không do `img-src` quyết định ở bước fetch | `connect-src`/CORS của fetch |
+| `<img src="/images/logo.png">` | Allowed | 200 status and valid MIME/file |
+| `<img src="https://images.example.net/p.png">` | Allowed | CDN availability, CORS if canvas needed |
+| `<img src="https://untrusted.example/p.png">` | Blocked | Console/Network reports `img-src` |
+| CSS background from `images.example.net` | Allowed | CSS must also load per `style-src` |
+| CSS `@font-face` pointing to `fonts.example.net` | Allowed under CSP | Font CORS, font file, glyphs |
+| CSS font at `https://other-fonts.example.net` | Blocked | Console indicates `font-src` |
+| `data:image/png;base64,...` | Blocked unless `data:` is allowed | Distinguish malformed data from CSP |
+| Preview image using `blob:` | Blocked unless `blob:` is opened | Check object URL and revocation |
+| CSS at `styles.example.net`, font at `fonts.example.net` | Requires both matching `style-src` and `font-src` | Inspect two separate requests |
+| `fetch("https://images.example.net/p.png")` from JS | Not governed by `img-src` at fetch step | Fetch's `connect-src`/CORS |
 
-### Quy trình kiểm thử có thể lặp lại
+### Repeatable Testing Workflow
 
-1. Mở DevTools → Network; chọn request **document HTML** để xem giá trị CSP. Không nhầm CSP trên response ảnh hoặc font với CSP của tài liệu.
-2. Ở Network, lọc theo **Img**, **Font** và **CSS**; kiểm tra URL, status, redirect và response headers của từng request.
-3. Mở Console/Issues, tìm thông báo `Refused to load the image` hoặc `Refused to load the font` và directive gây chặn.
-4. Kiểm tra `srcset`/`picture` ở kích thước màn hình khác nhau; browser có thể tải ứng viên ảnh khác.
-5. Với font CDN, mở request font để xem CORS header. Với ảnh dùng canvas, kiểm tra `crossOrigin` được đặt trước `src` và việc đọc pixel có hoạt động.
-6. Tạo một ảnh ngoài allowlist để xác nhận chính sách thực thi vẫn từ chối nguồn không được phép.
-7. Lặp lại trên browser mục tiêu và qua reverse proxy/CDN của staging/production, bởi nguồn và cách browser xử lý asset có thể thay đổi.
+1. Open DevTools → Network; select the **HTML document** request to read the CSP value. Do not confuse CSP on an image or font response with the document's CSP.
+2. In Network, filter by **Img**, **Font**, and **CSS**; inspect URL, status, redirects, and response headers for each request.
+3. Open Console/Issues and look for `Refused to load the image` or `Refused to load the font` plus the blocking directive.
+4. Test `srcset`/`picture` across viewport widths; the browser may fetch different image candidates.
+5. For font CDNs, open the font request to inspect CORS headers. For canvas images, verify `crossOrigin` is set before `src` and pixel reads work.
+6. Test an image outside the allowlist to verify the enforcing policy still rejects unauthorized sources.
+7. Repeat on target browsers and through staging/production reverse proxies/CDNs, since asset origins and browser handling may differ.
 
-Chú ý: một ảnh không hiển thị có thể do đường dẫn sai, phản hồi 403/404, MIME hoặc nội dung file hỏng. Không phải mọi ô ảnh trống đều có nghĩa `img-src` đang chặn.
+Note: an image failing to render can stem from a wrong path, 403/404 response, MIME mismatch, or corrupt file. Not every broken image box means `img-src` is blocking it.
 
-## 16. Chẩn đoán các xung đột phổ biến
+## 16. Diagnosing Common Conflicts
 
-| Triệu chứng | Cách xác định | Hướng xử lý |
+| Symptom | How to Diagnose | Resolution |
 |---|---|---|
-| Ảnh từ CDN bị chặn, ảnh nội bộ vẫn hiện | CSP có `img-src 'self'` nhưng thiếu CDN | Thêm **đúng origin ảnh** nếu được phê duyệt |
-| Ảnh nội bộ bị chặn sau khi thêm CDN | `img-src https://images.example.net` đã thay thế fallback `default-src 'self'` | Thêm `'self'` trực tiếp vào `img-src` |
-| Font chữ trở thành font hệ thống | Font bị CSP/CORS/404 hoặc file không dùng được | Kiểm tra Network Font, Console, `font-src` và CORS |
-| Stylesheet tải được nhưng font không tải | CSS và font dùng hai origin, hai directive khác nhau | Khai báo `font-src` phù hợp; kiểm tra CORS font |
-| CSS nền không hiện dù stylesheet có mặt | Ảnh nền chịu `img-src` | Kiểm tra URL ảnh, `img-src`/fallback |
-| `srcset` có lúc hiện lúc không | Browser chọn ảnh từ host khác theo màn hình | Kiểm kê mọi ứng viên, test responsive |
-| Preview người dùng tải lên không hiện | Blob URL cần `blob:` hoặc dữ liệu không hợp lệ | Đánh giá `img-src blob:` và vòng đời object URL |
-| Icon base64 không hiện | CSP không cho `data:` hoặc data URL sai | Chỉ thêm `data:` vào `img-src` nếu cần và kiểm tra payload |
-| Ảnh hiển thị nhưng canvas không đọc pixel | Canvas bị taint do ảnh cross-origin không tải theo CORS | Dùng `crossOrigin` và CORS đúng từ CDN ảnh |
-| Font cross-origin báo CORS dù CSP cho phép | CDN font thiếu `Access-Control-Allow-Origin` phù hợp | Sửa CORS ở **font server/CDN** |
-| CDN trả redirect sang host lạ | CSP URL matching hoặc nguồn đích không khớp | Xác minh chuỗi redirect và host được phê duyệt |
-| Local đúng, production sai | Origin, port, path, TLS hoặc CDN khác | Đọc response HTML production và các asset URL thực tế |
-| Chỉ thấy lỗi khi login/error page | Trang đó do security chain/container/proxy khác phục vụ | Xác định nơi trả HTML và policy tương ứng |
-| Một CSP cho phép nhưng browser vẫn chặn | Có thêm CSP thực thi khác | Kiểm tra tất cả `Content-Security-Policy` header |
-| Report-Only báo vi phạm nhưng ảnh vẫn hiện | Report-Only không chặn | Chuyển sang enforced CSP sau kiểm thử |
-| API JSON có CSP nhưng HTML thiếu | CSP đặt tại backend API không phục vụ HTML | Cấu hình tại HTML server/CDN |
+| CDN images blocked while internal images show | CSP has `img-src 'self'` missing the CDN | Add the **exact image origin** if approved |
+| Internal images blocked after adding CDN | `img-src https://images.example.net` replaced `default-src 'self'` fallback | Add `'self'` directly into `img-src` |
+| Text falls back to system font | Font blocked by CSP/CORS/404 or invalid file | Inspect Network Font, Console, `font-src`, and CORS |
+| Stylesheet loads yet fonts fail to load | CSS and fonts use two different origins and directives | Declare matching `font-src`; check font CORS |
+| CSS backgrounds missing even though stylesheet loads | Background images fall under `img-src` | Check image URL, `img-src`/fallback |
+| `srcset` shows intermittently | Browser picks images from a different host by screen size | Inventory all candidates; test responsively |
+| User-selected upload preview missing | Blob URL needs `blob:` or invalid data | Evaluate `img-src blob:` and object URL lifecycle |
+| Base64 icon missing | CSP disallows `data:` or invalid data URL | Add `data:` to `img-src` only if needed and verify payload |
+| Image displays yet canvas cannot read pixels | Canvas tainted by non-CORS cross-origin image | Use `crossOrigin` and proper CORS from image CDN |
+| Cross-origin font reports CORS despite CSP allowing it | Font CDN lacks matching `Access-Control-Allow-Origin` | Fix CORS on the **font server/CDN** |
+| CDN redirects to unfamiliar host | CSP URL matching or target origin mismatch | Verify redirect chain and approved hosts |
+| Works locally, fails in production | Origin, port, path, TLS, or CDN differs | Inspect production HTML response and actual asset URLs |
+| Error appears only on login/error pages | Page served by another security chain/container/proxy | Identify where HTML is served and its policy |
+| One CSP allows it yet browser still blocks | Another enforcing CSP is present | Inspect all `Content-Security-Policy` headers |
+| Report-Only logs violation yet images still show | Report-Only does not block | Switch to enforced CSP after testing |
+| JSON API has CSP yet HTML lacks it | CSP placed on backend API not serving HTML | Configure on HTML server/CDN |
 
-### Những điều không nên làm
+### Things Not to Do
 
-- Không mở `img-src *` hoặc `font-src https:` chỉ để xóa thông báo Console.
-- Không cho phép mọi domain hình ảnh do người dùng nhập tự động trở thành source expression. Nếu ứng dụng hiển thị ảnh bên ngoài, cần chiến lược kiểm soát URL, proxy hoặc cơ chế ảnh phù hợp.
-- Không nới `script-src`/`default-src` chỉ vì một font hoặc ảnh bị chặn.
-- Không tắt CORS/CSRF/session protection để sửa lỗi CSP: chúng là những cơ chế khác.
-- Không coi `img-src` là biện pháp chống thất thoát dữ liệu tuyệt đối nếu `connect-src`, `form-action` hay các đường tải khác đang mở quá rộng.
-- Không coi font/ảnh được CSP cho phép là nội dung đáng tin tuyệt đối; phải kiểm soát nguồn, dữ liệu và những tác động về quyền riêng tư.
+- Do not open `img-src *` or `font-src https:` merely to clear Console messages.
+- Do not let arbitrary user-entered image domains automatically become source expressions. If an app displays external images, use URL controls, a proxy, or an appropriate image pipeline.
+- Do not relax `script-src`/`default-src` merely because one font or image was blocked.
+- Do not disable CORS/CSRF/session protection to fix CSP errors: they are separate mechanisms.
+- Do not treat `img-src` as a complete anti-exfiltration safeguard if `connect-src`, `form-action`, or other channels remain overly open.
+- Do not treat fonts/images permitted by CSP as unconditionally trustworthy content; govern sources, payloads, and privacy implications.
 
-## 17. Bài thực hành tổng hợp
+## 17. Capstone Practice Exercise
 
-**Bối cảnh:** Trang dashboard Spring Boot sử dụng HTML và JavaScript cùng origin, ảnh sản phẩm từ `images.example.net`, CSS từ `styles.example.net` và font từ `fonts.example.net`. Giao diện còn có chức năng preview ảnh local trước khi upload.
+**Context:** A Spring Boot dashboard uses same-origin HTML and JavaScript, product images from `images.example.net`, CSS from `styles.example.net`, and fonts from `fonts.example.net`. The UI also supports local image preview before upload.
 
-1. Cấu hình `default-src 'none'`; thêm `script-src 'self'`, `style-src 'self' https://styles.example.net`, `img-src 'self' https://images.example.net` và `font-src 'self' https://fonts.example.net`.
-2. Dùng MockMvc hoặc WebTestClient kiểm tra đúng CSP header trên route HTML.
-3. Tạo trang hiển thị ảnh cùng origin, ảnh CDN và ảnh từ host không được phép. Dùng Console/Network ghi lại kết quả.
-4. Đặt một ảnh nền trong stylesheet CDN. Giải thích vì sao ngoài `style-src` vẫn cần `img-src`.
-5. Thêm CSS `@font-face` trỏ font CDN. Nếu font bị chặn, phân biệt lỗi `font-src`, CORS và HTTP status.
-6. Với ảnh CDN dùng trong canvas, thử đọc pixel không cấu hình CORS, sau đó kiểm tra phương án `crossOrigin="anonymous"` và header CORS của CDN.
-7. Tạo preview bằng `URL.createObjectURL(file)` từ file người dùng chọn hợp lệ; trước tiên quan sát CSP với `img-src` không có `blob:`, sau đó mở `blob:` cho chính nhóm ảnh nếu cần.
-8. Đổi policy thành `default-src 'self'; img-src https://images.example.net` để kiểm tra ảnh cùng origin có bị chặn không; khôi phục bằng cách thêm `'self'` trực tiếp.
-9. Thử trong kích thước màn hình khác nhau với `srcset`/`picture` để phát hiện URL ảnh ngoài allowlist.
-10. Bật Report-Only trong một môi trường thử nghiệm; phân loại violation hợp lệ rồi mới bật `Content-Security-Policy` thực thi.
-11. So sánh cấu hình Servlet và Reactive/WebFlux, giải thích vì sao CSP cần nằm trên response HTML khi frontend và API tách origin.
+1. Configure `default-src 'none'`; add `script-src 'self'`, `style-src 'self' https://styles.example.net`, `img-src 'self' https://images.example.net`, and `font-src 'self' https://fonts.example.net`.
+2. Use MockMvc or WebTestClient to verify the exact CSP header on the HTML route.
+3. Build a page displaying a same-origin image, a CDN image, and an unauthorized-host image. Record outcomes via Console/Network.
+4. Put a background image inside the CDN stylesheet. Explain why `img-src` is still required in addition to `style-src`.
+5. Add CSS `@font-face` pointing to the font CDN. If the font is blocked, distinguish `font-src`, CORS, and HTTP status errors.
+6. For a CDN image used in canvas, try reading pixels without CORS configuration, then test `crossOrigin="anonymous"` and CDN CORS headers.
+7. Create a preview with `URL.createObjectURL(file)` from a valid user-selected file; first observe CSP when `img-src` lacks `blob:`, then open `blob:` for images only if needed.
+8. Change the policy to `default-src 'self'; img-src https://images.example.net` to verify whether same-origin images get blocked; restore by adding `'self'` directly.
+9. Test across viewport sizes with `srcset`/`picture` to spot image URLs outside the allowlist.
+10. Enable Report-Only in a test environment; triage legitimate violations before enabling enforcing `Content-Security-Policy`.
+11. Compare Servlet and Reactive/WebFlux configurations, explaining why CSP must reside on HTML responses when frontend and API have separate origins.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-1. Khi không khai báo `img-src`/`font-src`, điều gì xảy ra nếu có `default-src 'none'`?
-2. Vì sao `default-src 'self'; img-src https://images.example.net` có thể chặn ảnh cùng origin?
-3. Một stylesheet được phép bởi `style-src` có tự động cho phép font và ảnh được CSS tham chiếu không?
-4. Tại sao font cross-origin có thể bị từ chối dù `font-src` đã cho CDN?
-5. Vì sao ảnh từ CDN có thể hiển thị nhưng canvas vẫn không đọc được pixel?
-6. Khi nào nên thêm `data:`/`blob:` vào `img-src`, và tại sao không nên tự thêm vào `script-src`?
-7. `srcset` hoặc CSS background ảnh hưởng như thế nào đến việc kiểm kê nguồn ảnh?
-8. Khi một CDN trả redirect đến hostname khác, bạn cần kiểm tra những gì?
-9. Điều gì khác nhau giữa CSP trên API JSON và CSP trên tài liệu HTML?
-10. Vì sao mở quá rộng `img-src` có thể làm tăng rủi ro theo dõi hoặc truyền dữ liệu qua URL ảnh?
+1. When `img-src`/`font-src` are omitted, what happens if `default-src 'none'` is set?
+2. Why can `default-src 'self'; img-src https://images.example.net` block same-origin images?
+3. Does a stylesheet allowed by `style-src` automatically authorize fonts and images referenced by that CSS?
+4. Why can a cross-origin font be rejected even when `font-src` allows the CDN?
+5. Why can a CDN image display visibly while canvas still fails to read pixels?
+6. When should `data:`/`blob:` be added to `img-src`, and why should they not be added automatically to `script-src`?
+7. How do `srcset` or CSS backgrounds affect image source inventorying?
+8. When a CDN returns a redirect to another hostname, what must you check?
+9. What differs between CSP on a JSON API and CSP on an HTML document?
+10. Why can overly broad `img-src` increase tracking or data exfiltration risk via image URLs?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-**`img-src` kiểm soát các nguồn ảnh; `font-src` kiểm soát nguồn webfont.** Cả hai có fallback từ `default-src` khi không được khai báo, nhưng khi đã xuất hiện, danh sách nguồn của chúng **không tự được cộng thêm** từ `default-src`. Trong hệ thống có tài nguyên bên ngoài, CSS, ảnh và font có thể nằm ở những origin riêng, nên phải cấp phép theo **loại request thực tế**.
+**`img-src` controls image sources; `font-src` controls webfont sources.** Both fall back to `default-src` when omitted, yet once present, their source lists **do not automatically inherit** from `default-src`. In systems with external assets, CSS, images, and fonts may reside on separate origins, so permissions must match **actual request types**.
 
-Với font CDN, cần kiểm tra thêm CORS từ server font; với ảnh cross-origin sử dụng trong canvas, hiển thị ảnh và quyền đọc pixel là hai vấn đề khác nhau. Chỉ thêm `data:`/`blob:` khi sản phẩm thật sự cần. Trong Spring Security Servlet/WebFlux, ứng dụng đặt CSP trên response HTML được browser sử dụng, kiểm thử trên cả server và trình duyệt, đồng thời phối hợp CSP với xử lý HTML an toàn, CORS, CSRF, HSTS, HTTP firewall và bảo vệ session.
+For font CDNs, also check CORS from the font server; for cross-origin images drawn on canvas, displaying an image and reading its pixels are separate concerns. Only add `data:`/`blob:` when the product genuinely needs them. In Spring Security Servlet/WebFlux, place CSP on the HTML responses consumed by browsers, test both server and browser, and combine CSP with safe HTML handling, CORS, CSRF, HSTS, HTTP firewall, and session protection.

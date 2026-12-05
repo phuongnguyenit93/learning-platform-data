@@ -1,16 +1,16 @@
-# Truyền trace context, correlationId và messageId
+# Propagating Trace Context, correlationId, and messageId
 
-## 1. Bài toán: theo dấu một yêu cầu đi qua RabbitMQ
+## 1. The Problem: Tracing a Request Through RabbitMQ
 
-Một API nhận `POST /orders`, ghi đơn hàng rồi gửi sự kiện `OrderCreated` bằng `RabbitTemplate` tới RabbitMQ. Exchange định tuyến event vào queue `orders.created.q`; `@RabbitListener` ở dịch vụ fulfillment nhận, lưu tác vụ giao hàng, sau đó publish tiếp một lệnh khác.
+An API receives `POST /orders`, saves the order, and sends an `OrderCreated` event via `RabbitTemplate` to RabbitMQ. An exchange routes the event to queue `orders.created.q`; a `@RabbitListener` in the fulfillment service receives it, saves a shipping task, and publishes a downstream command.
 
-Khi hệ thống xảy ra lỗi, chỉ xem log ở API rất khó trả lời: **request nào sinh ra message**, **delivery nào được giao lại**, **consumer nào thực hiện side effect**, **message nào là phản hồi của request/reply**? Những câu hỏi này liên quan tới ba nhóm định danh:
+When an error occurs, reading only API logs makes it hard to answer: **which request produced this message**, **which delivery was redelivered**, **which consumer executed the side effect**, and **which message is the reply in a request/reply exchange**? These questions involve three groups of identifiers:
 
-- **Trace context** liên kết các bước thực thi của cùng một distributed trace qua HTTP, RabbitMQ và các dịch vụ tiếp theo.
-- **`correlationId`** liên kết các message hoặc bước nghiệp vụ thuộc cùng một yêu cầu/workflow; trong RPC của Spring AMQP nó còn có vai trò ghép request với reply.
-- **`messageId`** định danh một message/sự kiện logic để tra cứu, điều tra và khi thiết kế phù hợp có thể dùng cho deduplication.
+- **Trace context** links execution steps of the same distributed trace across HTTP, RabbitMQ, and downstream services.
+- **`correlationId`** links messages or business steps belonging to the same request/workflow; in Spring AMQP RPC it also matches replies to requests.
+- **`messageId`** identifies a logical message/event for lookup, investigation, and—when designed properly—deduplication.
 
-Bài thuộc chương **Quan sát hệ thống** của module **`SPRING_AMQP`**, với nền tảng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, acknowledgement, retry và dead-letter. Mục tiêu là **truyền đúng ngữ cảnh qua message**, bảo đảm log/trace liên kết được với hành vi nghiệp vụ nhưng không ngộ nhận trace thành bảo đảm giao nhận hay idempotency.
+This lesson belongs to the **Observability** chapter of the **`SPRING_AMQP`** module, building on `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, acknowledgements, retries, and dead-lettering. The goal is **propagating context properly across messages** so logs and traces correlate with business behavior without mistaking tracing for delivery guarantees or idempotency.
 
 ```mermaid
 sequenceDiagram
@@ -20,33 +20,33 @@ sequenceDiagram
     participant C as Fulfillment @RabbitListener
     participant D as Database
     H->>P: POST /orders (trace T)
-    P->>D: Lưu order ORD-42
+    P->>D: Save order ORD-42
     P->>R: publish event E1<br/>trace context T, correlationId C1, messageId E1
     R->>C: deliver event E1
-    Note over C: Consumer span thuộc trace T
-    C->>D: Ghi fulfillment (idempotent E1)
-    C-->>R: ACK sau commit
-    Note over H,C: Trace và log cùng nối được yêu cầu<br/>nhưng ACK/commit vẫn là cơ chế riêng
+    Note over C: Consumer span belongs to trace T
+    C->>D: Write fulfillment (idempotent E1)
+    C-->>R: ACK after commit
+    Note over H,C: Trace and logs link the request together<br/>but ACK/commit remain separate mechanisms
 ```
 
-## 2. Phân biệt các định danh một cách chính xác
+## 2. Distinguishing Each Identifier Accurately
 
-| Thành phần | Do ai tạo/quản lý? | Phạm vi | Dùng để làm gì? |
+| Component | Created/managed by | Scope | Purpose |
 | --- | --- | --- | --- |
-| `traceId` | Hệ thống tracing (Micrometer Tracing/OpenTelemetry/Brave) | Một distributed trace | Tìm toàn bộ các span liên quan cùng đường đi thực thi |
-| `spanId` | Tracer tạo cho mỗi span | Một thao tác quan sát cụ thể | Phân biệt publish, receive, DB, HTTP trong trace |
-| `traceparent` | Propagator theo chuẩn W3C Trace Context | Metadata qua ranh giới process/message | Mang trace ID, parent span ID và trace flags để consumer tiếp nối trace |
-| `tracestate` | Propagator/vendor tracing | Metadata qua ranh giới | Mang trạng thái bổ sung của tracing; không phải payload nghiệp vụ |
-| `baggage` | Cơ chế propagation được cấu hình | Dữ liệu ngữ cảnh cần đi qua nhiều dịch vụ | Truyền vài giá trị được cho phép; **không** dùng cho dữ liệu nhạy cảm |
-| `MessageProperties.messageId` | Ứng dụng hoặc message converter/cơ chế riêng | Một **logical message/event** | Tra cứu, đối chiếu và có thể dedup theo hợp đồng nghiệp vụ |
-| `MessageProperties.correlationId` | Ứng dụng hoặc hạ tầng RPC | Một workflow/request hoặc chuỗi request/reply | Liên kết những message liên quan |
-| `CorrelationData.id` | Client publisher trong Spring AMQP | Một thao tác publish theo publisher confirms | Ghép publisher ACK/NACK/return với lần gửi, **không** phải `correlationId` nghiệp vụ |
-| `deliveryTag` | RabbitMQ broker trên consuming channel | **Một channel** | Chỉ định delivery để consumer `basicAck`/`basicNack` |
-| `redelivered` | RabbitMQ đặt khi delivery được giao lại | Một lần giao message | Gợi ý về redelivery, không chứng minh side effect đã xảy ra |
+| `traceId` | Tracing system (Micrometer Tracing/OpenTelemetry/Brave) | One distributed trace | Finds all related spans along an execution path |
+| `spanId` | Tracer per span | One specific observed operation | Distinguishes publish, receive, DB, and HTTP within a trace |
+| `traceparent` | W3C Trace Context propagator | Metadata across process/message boundaries | Carries trace ID, parent span ID, and trace flags so consumers continue the trace |
+| `tracestate` | Propagator/tracing vendor | Metadata across boundaries | Carries extra tracing state; not business payload |
+| `baggage` | Configured propagation mechanism | Contextual data crossing multiple services | Passes a few permitted values; **never** use for sensitive data |
+| `MessageProperties.messageId` | Application or message converter/custom mechanism | One **logical message/event** | Lookup, reconciliation, and optional dedup by business contract |
+| `MessageProperties.correlationId` | Application or RPC infrastructure | A workflow/request or request/reply pair | Correlates related messages |
+| `CorrelationData.id` | Publisher client in Spring AMQP | One publish operation under publisher confirms | Matches broker confirm ACK/NACK/return to a send call; **not** business `correlationId` |
+| `deliveryTag` | RabbitMQ broker on a consuming channel | **One channel** | Identifies a delivery for consumer `basicAck`/`basicNack` |
+| `redelivered` | RabbitMQ when a delivery is sent again | One message delivery | Hints at redelivery; does not prove side effects occurred |
 
-**Điểm dễ nhầm nhất:** `correlationId` và `messageId` là thuộc tính của AMQP message; `traceId`/`spanId` là ngữ cảnh quan sát. Một message có thể mang **cả ba** mà không mâu thuẫn.
+**Most common confusion:** `correlationId` and `messageId` are AMQP message properties; `traceId`/`spanId` are observability context. One message can carry **all three** with no conflict.
 
-Ví dụ một đơn hàng qua ba sự kiện:
+Example of one order producing three events:
 
 ```text
 Workflow correlationId = checkout-req-123
@@ -55,64 +55,64 @@ Event OrderCreated: messageId=evt-001
 Event PaymentCaptured: messageId=evt-002
 Event ShipmentBooked: messageId=evt-003
 
-Trace có thể gồm:
- traceId=trace-A cho HTTP checkout và các publish gần nhau;
- traceId=trace-B cho một batch/replay bắt đầu lại sau nhiều ngày.
+Traces may include:
+ traceId=trace-A for HTTP checkout and nearby publishes;
+ traceId=trace-B for a batch/replay restarted days later.
 ```
 
-`correlationId` giữ ổn định theo workflow nếu ứng dụng chủ động đặt; `messageId` khác nhau cho **các event logic khác nhau**, nhưng nên giữ ổn định khi **gửi lại cùng event**. Trace có thể thay đổi qua retry, cron hoặc replay, nên **không dùng trace ID làm khóa idempotency bền vững**.
+`correlationId` stays stable across a workflow if the application sets it intentionally; `messageId` differs across **distinct logical events**, yet should stay identical when **resending the same event**. Traces can change across retries, cron jobs, or replays, so **never use trace ID as a durable idempotency key**.
 
-## 3. Trace context được gửi qua headers như thế nào?
+## 3. How Is Trace Context Sent via Headers?
 
-Khi sử dụng **W3C Trace Context**, producer truyền các header như:
+When using **W3C Trace Context**, the producer transmits headers such as:
 
 ```text
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
-tracestate: <giá trị nếu được propagator sử dụng>
+tracestate: <value if used by the propagator>
 ```
 
-Cấu trúc `traceparent` dạng:
+The `traceparent` structure is:
 
 ```text
 version-trace-id-parent-id-trace-flags
    00    32 hex   16 hex      2 hex
 ```
 
-Ví dụ trên có trace ID `4bf92f...e4736`, parent span ID `00f067aa0ba902b7`. Khi consumer nhận message, tracing instrumentation **trích xuất** remote parent, rồi tạo consumer span mới. Span mới có **span ID khác** nhưng được liên kết vào trace theo quan hệ parent/link của instrumentation.
+In this example, trace ID is `4bf92f...e4736` and parent span ID is `00f067aa0ba902b7`. When the consumer receives the message, tracing instrumentation **extracts** the remote parent and starts a new consumer span. The new span gets a **different span ID** but links into the trace via parent/link relationships defined by the instrumentation.
 
-Không phải mọi ứng dụng đều dùng W3C: Brave có thể cấu hình B3 hoặc một propagation format khác. Vì vậy:
+Not every application uses W3C: Brave can be configured with B3 or another propagation format. Therefore:
 
-1. Chọn và tài liệu hóa **một propagation format** cho producer/consumer.
-2. Kiểm tra trace headers thực tế trên message test; **đừng giả định luôn tồn tại `traceparent`** khi ứng dụng đang cấu hình B3.
-3. Để **Micrometer/OpenTelemetry propagator** inject/extract trace context; tránh tự dựng chuỗi `traceparent` từ UUID nghiệp vụ.
-4. Không dùng `traceparent` làm `correlationId`, và không ghi đè trace headers bằng một `MessagePostProcessor` tùy ý.
+1. Standardize and document **one propagation format** across producers and consumers.
+2. Inspect actual trace headers on test messages; **never assume `traceparent` always exists** when the app is configured for B3.
+3. Let the **Micrometer/OpenTelemetry propagator** inject and extract trace context; avoid hand-crafting `traceparent` strings from business UUIDs.
+4. Never use `traceparent` as `correlationId`, and do not overwrite trace headers with an arbitrary `MessagePostProcessor`.
 
-Trong AMQP 0-9-1, trace context thường đi trong `MessageProperties.headers`. Nếu qua bridge, dead-letter, retry hoặc service viết bằng ngôn ngữ khác, hãy xác minh headers được **giữ lại/biến đổi đúng kiểu**, thay vì chỉ kiểm tra body.
+In AMQP 0-9-1, trace context travels in `MessageProperties.headers`. When crossing bridges, dead-lettering, retries, or services in other languages, verify headers are **preserved and typed correctly** rather than checking only the body.
 
-### Trace context có phải dữ liệu nghiệp vụ không?
+### Is Trace Context Business Data?
 
-**Không.** Trace dùng để quan sát một lần thực thi và có thể bị sampling, mất exporter hoặc hết thời gian lưu trữ. Hệ thống vẫn phải chạy đúng khi không có trace headers. Với message từ một producer cũ không có tracing, consumer cần **bắt đầu trace mới** (nếu tracing bật) và vẫn xử lý nghiệp vụ bình thường.
+**No.** Traces observe a single execution and are subject to sampling, exporter loss, or retention expiry. Systems must still function correctly when trace headers are absent. For messages from a legacy producer without tracing, the consumer should **start a new trace** (if tracing is enabled) and process business logic normally.
 
-## 4. Kích hoạt Micrometer Observation ở cả producer và consumer
+## 4. Enabling Micrometer Observation on Both Producer and Consumer
 
-Spring AMQP **3.0 trở lên** hỗ trợ Micrometer Observation cho `RabbitTemplate` và listener container. Khi bật Observation và cấu hình tracing bridge, Spring có thể tạo producer/consumer spans và chuyển trace context qua message. Nếu chỉ bật producer mà consumer không bật, bạn có thể thấy span gửi nhưng **không thấy span xử lý message** như mong muốn.
+Spring AMQP **3.0 and later** supports Micrometer Observation for `RabbitTemplate` and listener containers. When Observation is enabled and a tracing bridge is configured, Spring creates producer/consumer spans and propagates trace context across messages. Enabling only the producer without the consumer leaves you with send spans but **no linked message-processing spans**.
 
-### 4.1. Dependency và cấu hình cho Spring Boot 3.x
+### 4.1. Dependencies and Configuration for Spring Boot 3.x
 
-Ví dụ Gradle (để Spring Boot quản lý các phiên bản phụ thuộc):
+Gradle example (letting Spring Boot manage dependency versions):
 
 ```gradle
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-amqp")
     implementation("org.springframework.boot:spring-boot-starter-actuator")
 
-    // Một lựa chọn tracing: Micrometer Tracing + OpenTelemetry.
+    // One tracing choice: Micrometer Tracing + OpenTelemetry.
     implementation("io.micrometer:micrometer-tracing-bridge-otel")
     runtimeOnly("io.opentelemetry:opentelemetry-exporter-otlp")
 }
 ```
 
-Một ứng dụng dùng Brave/Zipkin có bộ dependency khác; **không** bật hai tracing bridge vô tình cùng lúc. Để gửi traces tới collector trong môi trường thật, cấu hình endpoint, TLS và exporter phù hợp phiên bản Spring Boot đang chạy.
+An application using Brave/Zipkin requires a different dependency set; **never** enable two tracing bridges accidentally at once. To export traces to a collector in real environments, configure endpoint, TLS, and exporter properties matching your Spring Boot version.
 
 ```yaml
 spring:
@@ -128,14 +128,14 @@ spring:
 management:
   tracing:
     sampling:
-      probability: 1.0 # Chỉ dùng trong lab; production đặt theo ngân sách.
+      probability: 1.0 # Lab only; set by budget in production.
 ```
 
-Các thuộc tính trên áp dụng cho **RabbitMQ AMQP 0-9-1** với `RabbitTemplate` và simple listener container trong Boot 3.x. Nếu dùng `DirectRabbitListenerContainer`, cấu hình `spring.rabbitmq.listener.direct.observation-enabled=true`. Đối với những template/factory **tự tạo thủ công**, đừng mặc nhiên cho rằng property Boot sẽ tác động lên mọi bean riêng — hãy bật Observation trên chính bean.
+These properties apply to **RabbitMQ AMQP 0-9-1** with `RabbitTemplate` and the simple listener container in Boot 3.x. If using `DirectRabbitListenerContainer`, set `spring.rabbitmq.listener.direct.observation-enabled=true`. For **manually constructed** templates/factories, do not assume Boot properties affect custom beans—enable Observation directly on those beans.
 
-**Lưu ý version:** Trong các phiên bản Spring Boot mới có module RabbitMQ AMQP 1.0 riêng, tên property và lớp client khác. Bài này tập trung Spring AMQP 0-9-1; không sao chép cấu hình `spring.rabbitmq.*` sang client AMQP 1.0 rồi kỳ vọng tracing hoạt động giống hệt.
+**Version note:** In newer Spring Boot versions with separate RabbitMQ AMQP 1.0 modules, property names and client classes differ. This lesson focuses on Spring AMQP 0-9-1; do not copy `spring.rabbitmq.*` settings to an AMQP 1.0 client expecting identical tracing behavior.
 
-### 4.2. Cấu hình Java tường minh cho bean tự tạo
+### 4.2. Explicit Java Configuration for Custom Beans
 
 ```java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -169,13 +169,13 @@ public class ObservedRabbitConfiguration {
 }
 ```
 
-Ví dụ giả định Spring Boot có `ObservationRegistry` phù hợp và tracing bridge được cấu hình. Với ứng dụng thuần Spring không dùng Boot, cần **cung cấp và đăng ký `ObservationRegistry`/tracing handlers** thích hợp; chỉ gọi `setObservationEnabled(true)` khi registry thực tế là noop sẽ **không tự tạo distributed traces**.
+This example assumes Spring Boot provides a suitable `ObservationRegistry` and a configured tracing bridge. In plain Spring without Boot, you must **provide and register an `ObservationRegistry` and tracing handlers**; calling `setObservationEnabled(true)` when the registry is effectively a no-op will **not generate distributed traces**.
 
-Khi bật Observation, các Micrometer Timer cũ do thành phần AMQP tự thu thập được thay bằng timers từ Observation. Tránh **đếm đôi** khi nâng dashboard/alerts. Một số tình huống **batch listener** không tạo observation theo từng batch do semantics tracing mơ hồ; phải kiểm tra loại listener thực tế trước khi kỳ vọng có span cho từng message.
+When Observation is enabled, legacy Micrometer Timers automatically collected by AMQP components are replaced by Observation timers. Avoid **double-counting** when updating dashboards or alerts. Certain **batch listener** modes do not create per-batch observations due to ambiguous tracing semantics; verify your listener type before expecting per-message spans.
 
-## 5. Ví dụ đầy đủ: publish với `messageId`, `correlationId` và trace tự động
+## 5. Complete Example: Publishing with `messageId`, `correlationId`, and Automatic Tracing
 
-Giả sử một HTTP request đã được Spring tracing tạo span hiện tại. Ta gửi `OrderCreated` tới direct exchange, queue và binding rõ ràng. `RabbitTemplate` quan sát lúc publish và inject trace context thông qua tracing bridge.
+Assume an HTTP request already has an active span from Spring tracing. We send `OrderCreated` to an explicit direct exchange, queue, and binding. `RabbitTemplate` observes the publish and injects trace context via the tracing bridge.
 
 ### 5.1. Topology
 
@@ -218,9 +218,9 @@ public class ObservabilityTopology {
 }
 ```
 
-`RabbitAdmin` có thể khai báo topology này khi có connection và các bean được quản lý. Exchange và queue durable **không** tự biến việc publish thành exactly once; nếu producer cần bảo đảm publish, phải dùng publisher confirms/returns và retry/outbox phù hợp.
+`RabbitAdmin` can declare this topology when a connection is established and the beans are managed. Durable exchanges and queues do **not** by themselves make publishing exactly once; if producers need publish guarantees, use publisher confirms/returns and retry/outbox patterns.
 
-### 5.2. Producer gắn định danh nhưng **không** tự viết `traceparent`
+### 5.2. Producer Attaches Identifiers Without Manually Writing `traceparent`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -246,15 +246,15 @@ public class OrderEventPublisher {
     public String publishCreated(
             String orderId,
             String requestCorrelationId) {
-        // Sinh eventId khi phát sinh logical event.
-        // Nếu gửi lại cùng event, PHẢI sử dụng lại ID đã lưu.
+        // Generate eventId when the logical event originates.
+        // If resending the same event, MUST reuse the stored ID.
         String eventId = UUID.randomUUID().toString();
         String correlationId = requestCorrelationId != null
                 ? requestCorrelationId
                 : UUID.randomUUID().toString();
 
-        // JSON minh họa với orderId đã được validate ở API.
-        // Production nên dùng ObjectMapper với DTO/schema rõ ràng.
+        // Illustrative JSON with orderId already validated at the API.
+        // Production should use ObjectMapper with an explicit DTO/schema.
         String json = """
                 {"eventId":"%s","orderId":"%s","eventType":"OrderCreated"}
                 """.formatted(eventId, orderId);
@@ -270,8 +270,8 @@ public class OrderEventPublisher {
         Message message =
                 new Message(json.getBytes(StandardCharsets.UTF_8), props);
 
-        // Observation của RabbitTemplate sẽ inject propagation headers
-        // theo propagator/tracer đang cấu hình.
+        // RabbitTemplate Observation injects propagation headers
+        // per the configured propagator/tracer.
         rabbitTemplate.send(
                 "orders.events.x", "orders.created", message);
         return eventId;
@@ -279,11 +279,11 @@ public class OrderEventPublisher {
 }
 ```
 
-Ví dụ dùng `RabbitTemplate.send` với bytes đã tạo để tránh phụ thuộc implicit message conversion. **Cảnh báo:** Nội suy `orderId` thẳng vào JSON chỉ an toàn khi giá trị đã được validate/escape; ứng dụng thật hãy serialize DTO bằng Jackson. `messageId` trong code là do **ứng dụng gán**, không phải RabbitMQ mặc định đảm bảo mọi message đều có một ID duy nhất.
+This example uses `RabbitTemplate.send` with raw bytes to avoid depending on implicit message conversion. **Warning:** string-interpolating `orderId` directly into JSON is safe only when already validated/escaped; real applications should serialize DTOs with Jackson. In this code, `messageId` is **assigned by the application**—RabbitMQ does not automatically guarantee a unique ID on every message.
 
-Đặc biệt, `rabbitTemplate.send(...)` có thể return trước khi nhận publisher confirmation. Nếu cần đảm bảo tính bền vững, dùng `CorrelationData` cho publisher confirms, `mandatory`/returns để phát hiện không route được, và transactional outbox cho nghiệp vụ DB → event. `CorrelationData.id` được dùng **đối chiếu lần gửi**, không nhất thiết trùng `MessageProperties.correlationId`.
+In particular, `rabbitTemplate.send(...)` can return before publisher confirmation arrives. When durability guarantees are needed, use `CorrelationData` for publisher confirms, `mandatory`/returns to catch unroutable messages, and a transactional outbox for DB → event consistency. `CorrelationData.id` is for **correlating a send attempt**, and need not match `MessageProperties.correlationId`.
 
-### 5.3. Consumer đọc định danh và bảo toàn trace qua `@RabbitListener`
+### 5.3. Consumer Reads Identifiers and Preserves Trace via `@RabbitListener`
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -318,8 +318,8 @@ public class OrderCreatedListener {
             throw new IllegalArgumentException("Missing messageId");
         }
 
-        // Không tin vô điều kiện giá trị header từ bên ngoài;
-        // giới hạn ký tự/độ dài trước khi gắn vào log.
+        // Do not blindly trust external header values;
+        // restrict characters/length before putting into logs.
         String safeCorrelation = safeForLog(correlationId);
 
         try (MDC.MDCCloseable correlation =
@@ -331,13 +331,13 @@ public class OrderCreatedListener {
                     new String(message.getBody(), StandardCharsets.UTF_8);
             log.info("Received OrderCreated");
 
-            // Service cần ghi nhận đã xử lý eventId trong transaction
-            // cùng side effect của order; không chỉ check trong RAM.
+            // Service must record processed eventId in the same transaction
+            // as order side effects; do not rely solely on an in-memory check.
             dedupService.applyOnce(messageId, json);
             log.info("OrderCreated committed");
         }
-        // AUTO acknowledge sau khi listener hoàn tất thành công.
-        // Nếu DB transaction ném lỗi, container áp dụng chính sách lỗi.
+        // AUTO acknowledges after the listener finishes successfully.
+        // If the DB transaction throws, the container applies its error policy.
     }
 
     private static String safeForLog(String raw) {
@@ -357,13 +357,13 @@ interface OrderDedupService {
 }
 ```
 
-`OrderDedupService` là hợp đồng minh họa cần triển khai: transaction ghi event ID vào inbox có unique constraint cùng lúc cập nhật nghiệp vụ; khi nhận lại cùng ID thì không thực hiện side effect lần nữa. Với default `AcknowledgeMode.AUTO`, listener trả về **sau khi** service transaction commit; container sau đó mới ACK delivery.
+`OrderDedupService` is an illustrative contract to implement: a database transaction inserts the event ID into a unique-constrained inbox table alongside business updates; receiving the same ID again skips repeating side effects. Under default `AcknowledgeMode.AUTO`, the listener returns **after** the service transaction commits; only then does the container ACK the delivery.
 
-**MDC không tạo trace context**. MDC chỉ gắn dữ liệu vào log của thread đang chạy. Trace ID/span ID thường được bridge tracing thêm vào MDC trong scope của span; `MDC.putCloseable` ở trên chỉ bổ sung correlation ID/event ID và **tự xóa** khi rời scope, tránh dữ liệu của message trước bị rò sang message tiếp theo trên cùng thread.
+**MDC does not create trace context.** MDC only attaches fields to logs on the active thread. Trace ID/span ID are normally injected into MDC by the tracing bridge within a span's scope; `MDC.putCloseable` above adds `correlationId`/`eventId` and **clears them automatically** on scope exit so prior message metadata never leaks to the next message on the same thread.
 
-## 6. Xem một distributed trace và log đúng cách
+## 6. Inspecting a Distributed Trace and Logs Properly
 
-Giả sử một message có:
+Suppose a message carries:
 
 ```text
 messageId     = evt-001
@@ -371,7 +371,7 @@ correlationId = checkout-2026-42
 traceparent   = 00-4bf92f3577b34da6a3ce929d0e0e4736-...-01
 ```
 
-Khi cả producer và consumer bật Observation/tracing, backend tracing có thể hiển thị:
+When both producer and consumer enable Observation/tracing, the tracing backend may display:
 
 ```text
 Trace 4bf92f3577b34da6a3ce929d0e0e4736
@@ -379,13 +379,13 @@ Trace 4bf92f3577b34da6a3ce929d0e0e4736
   │   ├── DB create order
   │   └── spring.rabbit.template (PRODUCER)
   └── spring.rabbit.listener (CONSUMER)
-      ├── orders.process (business span tùy chọn)
+      ├── orders.process (optional business span)
       └── DB save fulfillment
 ```
 
-Đây là **sơ đồ logic**; quan hệ parent/link giữa messaging spans và thời điểm xuất hiện span phụ thuộc instrumentation, sampling và cách producer/consumer chạy. Với message đi qua retry queue nhiều giờ sau đó, hệ thống có thể bắt đầu trace mới hoặc liên kết lịch sử bằng event ID thay vì cố duy trì một trace bất tận.
+This is a **logical diagram**; parent/link relationships between messaging spans and when spans appear depend on instrumentation, sampling, and how producer/consumer run. For messages passing through a retry queue hours later, systems may start a new trace or link history by event ID instead of stretching one trace indefinitely.
 
-Ví dụ log có cấu trúc:
+Example structured log:
 
 ```json
 {
@@ -402,9 +402,9 @@ Ví dụ log có cấu trúc:
 }
 ```
 
-Không cần log toàn bộ body có thông tin thanh toán, địa chỉ hay dữ liệu cá nhân. Tracing backend cũng có giới hạn retention; khi cần đối soát dài hạn, hãy lưu các ID nghiệp vụ ổn định trong database/log theo chính sách lưu trữ phù hợp.
+Avoid logging full message bodies containing payment info, addresses, or personal data. Tracing backends also have retention limits; for long-term reconciliation, store stable business IDs in a database or audit log under proper retention policies.
 
-### Thêm business span mà không đưa `orderId` vào metric tag
+### Adding a Business Span Without Putting `orderId` in Metric Tags
 
 ```java
 import io.micrometer.observation.Observation;
@@ -440,11 +440,11 @@ public class ObservedOrderProcessor {
 }
 ```
 
-Observation này có thể trở thành span con của listener span **nếu đang có context quan sát hợp lệ**. `operation=apply-event` có cardinality thấp; không thêm `eventId`, `correlationId`, `orderId`, `traceId` vào **low-cardinality metric tags**, vì mỗi message có giá trị khác nhau sẽ gây nổ số time series. Nếu thực sự cần gắn ID vào trace spans, cân nhắc span attributes có kiểm soát quyền truy cập/chi phí và tuyệt đối không ghi PII.
+This Observation becomes a child span of the listener span **when a valid active observation context exists**. `operation=apply-event` is low-cardinality; never put `eventId`, `correlationId`, `orderId`, or `traceId` into **low-cardinality metric tags**, because distinct values per message explode time series counts. If IDs are genuinely needed on trace spans, consider access- and cost-controlled span attributes and never log PII.
 
-## 7. Truyền correlationId qua request/reply
+## 7. Propagating correlationId Across Request/Reply
 
-Ở mô hình RPC (`RabbitTemplate.convertSendAndReceive(...)` kết hợp listener trả kết quả), `correlationId` của AMQP có ý nghĩa đặc biệt:
+In the RPC pattern (`RabbitTemplate.convertSendAndReceive(...)` paired with a replying listener), AMQP `correlationId` serves a special role:
 
 ```mermaid
 sequenceDiagram
@@ -456,24 +456,24 @@ sequenceDiagram
     Q->>B: Deliver request
     B->>R: Reply + correlationId=C123
     R->>A: Match outstanding request C123
-    Note over A,B: Trace context tiếp nối qua message<br/>nhưng correlationId dùng để ghép reply
+    Note over A,B: Trace context continues across messages<br/>while correlationId matches the reply
 ```
 
-`RabbitTemplate` có logic quản lý correlation cho request/reply, bao gồm phát sinh/ghi lại correlation cần thiết để ghép reply. Một số cấu hình có thể **ghi đè hoặc dùng một property/header correlation khác**. Do vậy không nên tự ý thay `MessageProperties.correlationId` bằng ID phiên HTTP ngay trước RPC mà chưa xem cấu hình `RabbitTemplate` (`userCorrelationId`, correlation key và reply handling).
+`RabbitTemplate` manages correlation for request/reply, including generating or recording the correlation needed to match replies. Some configurations may **overwrite or use a different correlation property/header**. Therefore, do not blindly replace `MessageProperties.correlationId` with an HTTP session ID right before an RPC call without checking `RabbitTemplate` settings (`userCorrelationId`, correlation key, and reply handling).
 
-**Khuyến nghị phân tách:**
+**Recommended separation:**
 
-- Dùng **`correlationId` AMQP** theo contract RPC khi framework cần ghép reply.
-- Nếu cần correlation nghiệp vụ xuyên toàn workflow, dùng header ứng dụng riêng, chẳng hạn `x-business-correlation-id`, hoặc trường `workflowId` trong payload.
-- Dùng **trace context** để liên kết spans của request, xử lý và reply; không thay traceId bằng correlationId RPC.
-- Khi publish **reply**, preserve correlation theo quy tắc request/reply; không lấy `messageId` của reply thay cho correlation.
-- `messageId` của request và reply là **hai message logic khác nhau**; có thể gán hai ID khác nhau nhưng cùng `workflowId`.
+- Use **AMQP `correlationId`** according to the RPC contract when the framework needs it to match replies.
+- When you need business correlation across an entire workflow, use a dedicated application header such as `x-business-correlation-id` or a `workflowId` field in the payload.
+- Use **trace context** to link request, processing, and reply spans; never replace `traceId` with RPC `correlationId`.
+- When publishing a **reply**, preserve correlation per request/reply rules; do not substitute the reply's `messageId` for correlation.
+- Request and reply `messageId` values belong to **two distinct logical messages**; they can have different IDs while sharing the same `workflowId`.
 
-Ở các phiên bản Spring AMQP, hỗ trợ observation cho reply message có thể khác nhau. Ví dụ từ Spring AMQP **4.2**, reply do listener gửi được tạo producer observation riêng và truyền trace context khi observation bật. Khi cần trace reply trong các phiên bản trước, hãy kiểm tra bằng integration test thay vì khẳng định reply tự có span và `traceparent`.
+Across Spring AMQP versions, Observation support for reply messages varies. For example, starting in Spring AMQP **4.2**, listener-sent replies receive their own producer observation and propagate trace context when Observation is enabled. When tracing replies on earlier versions, verify with integration tests instead of assuming replies automatically carry spans and `traceparent`.
 
-## 8. Retry, requeue và DLQ: giữ ID nào, đổi trace ra sao?
+## 8. Retry, Requeue, and DLQ: Which IDs Stay, How Traces Change?
 
-Một message có thể đi qua những giai đoạn:
+A message may pass through these stages:
 
 ```mermaid
 flowchart LR
@@ -486,21 +486,21 @@ flowchart LR
     REPLAY --> Q
 ```
 
-| Bước | `messageId`/event ID | Business correlation | Trace context |
+| Step | `messageId`/event ID | Business correlation | Trace context |
 | --- | --- | --- | --- |
-| Retry/redelivery **cùng delivery logic** | Giữ ổn định để dedup | Giữ ổn định | Broker có thể giữ headers từ publish ban đầu; consumer có span thực thi mới |
-| Dead-letter do broker thực hiện | Thường giữ identity của message, thêm dead-letter metadata như `x-death` | Có thể giữ nguyên | Trace headers có thể được chuyển tiếp, nhưng đừng coi `x-death` là trace |
-| Ứng dụng publish một **bản sao retry** | Giữ event ID **nếu đó vẫn là cùng logical event**; dùng attempt count riêng | Giữ workflow correlation | Có thể sinh publish span mới; không copy traceparent cũ một cách mù quáng |
-| Tạo event nghiệp vụ tiếp theo | **messageId mới** | Có thể giữ workflow ID | Trace hiện tại được inject vào message mới |
-| Manual replay sau nhiều ngày | Giữ original event ID nếu đang replay cùng side effect | Giữ business correlation hoặc lineage | Trace mới với liên kết/audit tới trace cũ nếu cần; không giả định trace cũ còn tồn tại |
+| Retry/redelivery of the **same logical delivery** | Keep stable for dedup | Keep stable | Broker may keep original publish headers; consumer gets a new execution span |
+| Broker-performed dead-lettering | Usually preserves message identity and adds dead-letter metadata like `x-death` | Can stay unchanged | Trace headers may be forwarded, though do not mistake `x-death` for tracing |
+| Application publishes a **retry copy** | Keep event ID **if it is still the same logical event**; track attempt count separately | Keep workflow correlation | May emit a new publish span; do not blindly copy stale `traceparent` |
+| Emitting a follow-up business event | **New `messageId`** | Can keep `workflowId` | Current trace context is injected into the new message |
+| Manual replay days later | Keep original event ID if replaying the same side effect | Keep business correlation or lineage | New trace with audit/links back to the old trace if needed; do not assume the old trace still exists |
 
-Nếu viết relay/retry bằng cách **copy nguyên headers của message nhận rồi publish lại**, headers `traceparent`, `tracestate` hoặc B3 từ lần publish cũ có thể **không phản ánh đúng span hiện hành**. Hãy để instrumentation inject ngữ cảnh từ scope đang hoạt động; giữ business ID ổn định, đồng thời có chính sách hợp lý cho retry metadata (attempt count, reason, original queue).
+If you build a relay/retry by **copying every received header verbatim and republishing**, old `traceparent`, `tracestate`, or B3 headers from the original publish may **misrepresent the current active span**. Let instrumentation inject context from the active scope; keep business IDs stable while managing retry metadata (attempt count, reason, original queue) cleanly.
 
-**Lưu ý quan trọng về dedup:** RabbitMQ không tự tạo `messageId` cho mọi message. Nếu producer ban đầu không gán ID, consumer phải có một khóa idempotency nghiệp vụ khác, ví dụ `eventId` trong JSON. `deliveryTag` **không dùng** được vì tăng theo channel và thay đổi khi redelivery.
+**Important dedup note:** RabbitMQ does not generate `messageId` automatically for every message. If the original producer omits an ID, the consumer must rely on another business idempotency key, such as `eventId` in JSON. `deliveryTag` **cannot be used** because it is scoped to a channel and changes on redelivery.
 
-### Publisher confirm không phải consumer ACK
+### Publisher Confirm Is Not Consumer ACK
 
-Trong Spring AMQP:
+In Spring AMQP:
 
 ```java
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -514,19 +514,19 @@ rabbitTemplate.convertAndSend(
         confirmCorrelation);
 ```
 
-`CorrelationData.id` ở đây dùng để **ghép kết quả publisher confirm**. Nó có thể khác `MessageProperties.correlationId` và `messageId`. Publisher confirm ACK nghĩa là broker đã xử lý publish theo semantics của publisher confirms, **không** có nghĩa consumer đã ACK hay database của consumer đã commit.
+Here `CorrelationData.id` **matches the publisher confirm result**. It can differ from `MessageProperties.correlationId` and `messageId`. A publisher confirm ACK means the broker accepted the publish under confirm semantics—**not** that a consumer ACKed or committed to its database.
 
-Với message không route được, kết quả confirm có thể ACK; vì thế cần `mandatory=true` và returned message nếu bắt buộc xác minh message vào queue. Các giá trị correlation chỉ hỗ trợ **điều tra** và ghép tín hiệu, không tự tăng độ bền của đường truyền.
+For unroutable messages, a confirm can still ACK; hence you need `mandatory=true` and returned messages if verifying queue ingress is required. Correlation values only aid **investigation** and signal matching; they do not make delivery durable by themselves.
 
-## 9. Không mất trace context khi chuyển sang thread khác
+## 9. Preserving Trace Context Across Thread Hops
 
-Tracing context và MDC thường được giữ theo **thread-local scope**. Nếu listener gọi:
+Tracing context and MDC are typically stored in a **thread-local scope**. If a listener invokes:
 
 ```java
 executor.execute(() -> shippingService.bookShipment(orderId));
 ```
 
-thì `shippingService` trên thread khác có thể **không có current trace/span**, log mất `traceId` và downstream publish tạo một trace rời rạc. Để giải quyết, Spring Framework 6.1+ cung cấp `ContextPropagatingTaskDecorator` (với Micrometer Context Propagation):
+then `shippingService` on the worker thread may have **no current trace/span**, logs lose `traceId`, and downstream publishes start disconnected traces. To solve this, Spring Framework 6.1+ offers `ContextPropagatingTaskDecorator` (with Micrometer Context Propagation):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -552,78 +552,78 @@ public class TraceContextExecutorConfiguration {
 }
 ```
 
-Đây là **cách truyền observability context**, không bảo đảm công việc đã hoàn tất. Với `@RabbitListener` `AcknowledgeMode.AUTO`, nếu method chỉ submit task rồi return, container có thể **ACK trước khi task thực sự hoàn thành**. Để xử lý công việc dài, dùng listener đồng bộ chờ kết quả hoặc async return (`CompletableFuture`) với acknowledgement/lifecycle phù hợp, và kiểm thử shutdown/redelivery.
+This is a **way to propagate observability context**, not a guarantee that work finished. With `@RabbitListener` `AcknowledgeMode.AUTO`, if the method merely submits a task and returns, the container can **ACK before the task actually completes**. For long-running work, wait synchronously in the listener or use async returns (`CompletableFuture`) with proper acknowledgement/lifecycle handling, and test shutdown/redelivery.
 
-### Truyền gì sang `CompletableFuture`, Reactor hoặc scheduler?
+### What to Propagate to `CompletableFuture`, Reactor, or Schedulers?
 
-- `CompletableFuture.supplyAsync(..., executor)` dùng đúng executor có context propagation.
-- Với Reactor, kiểm tra cơ chế Reactor context propagation và `spring.reactor.context-propagation` theo phiên bản Boot.
-- Với scheduled job bắt đầu **không có incoming request**, nên tạo một root trace mới; đừng giữ vĩnh viễn scope/trace của request cũ.
-- Với outbox relay hoặc retry sau nhiều giờ, `eventId` và `correlationId` nghiệp vụ mới là khóa liên kết đáng tin cậy; trace có thể được liên kết qua span links hoặc log metadata, không phải bằng cách giữ một ThreadLocal đã kết thúc.
+- `CompletableFuture.supplyAsync(..., executor)` using the context-propagating executor.
+- With Reactor, check Reactor context propagation and `spring.reactor.context-propagation` for your Boot version.
+- For scheduled jobs starting **without an incoming request**, start a fresh root trace; never retain an old request's scope/trace forever.
+- For outbox relays or retries hours later, business `eventId` and `correlationId` are the reliable linking keys; traces can connect via span links or log metadata rather than clinging to a closed `ThreadLocal`.
 
-## 10. Metric, log và trace bổ sung cho nhau
+## 10. Metrics, Logs, and Traces Complement Each Other
 
-Ba loại tín hiệu có mục tiêu khác nhau:
+Each of the three signals answers a different question:
 
-| Tín hiệu | Trả lời câu hỏi | Ví dụ |
+| Signal | Question answered | Examples |
 | --- | --- | --- |
-| **Metrics** | Hệ thống đang chậm/lỗi bao nhiêu? | `spring.rabbit.listener` timer; backlog `messages_ready`; DLQ size |
-| **Logs** | Một lần xử lý đã làm gì, outcome nào? | `eventId`, `correlationId`, queue, `redelivered`, error type |
-| **Traces** | Các thao tác qua service liên quan thế nào, mất thời gian ở đâu? | HTTP → Rabbit publish → listener → DB/HTTP |
+| **Metrics** | How slow or error-prone is the system overall? | `spring.rabbit.listener` timer; `messages_ready` backlog; DLQ size |
+| **Logs** | What did one specific execution do, and what was the outcome? | `eventId`, `correlationId`, queue, `redelivered`, error type |
+| **Traces** | How do operations across services relate, and where did time go? | HTTP → Rabbit publish → listener → DB/HTTP |
 
-Spring AMQP có Micrometer Observation metrics như `spring.rabbit.template` và `spring.rabbit.listener`; khi tracing bật, chúng cũng có span conventions. Các chỉ số RabbitMQ broker như số consumer, queue depth, `messages_unacknowledged`, redelivery và DLQ còn cần dashboard từ broker hoặc metrics exporter — **không** suy rằng chỉ bật trace ở Spring sẽ có đầy đủ broker metrics.
+Spring AMQP provides Micrometer Observation metrics such as `spring.rabbit.template` and `spring.rabbit.listener`; when tracing is enabled, they also emit spans per conventions. RabbitMQ broker indicators like consumer count, queue depth, `messages_unacknowledged`, redeliveries, and DLQ still require broker dashboards or metrics exporters—do **not** assume turning on Spring tracing automatically gives full broker metrics.
 
-### Chọn metric tags có cardinality thấp
+### Choosing Low-Cardinality Metric Tags
 
-| Tag nên dùng khi có kiểm soát | Không nên đưa vào metric tag |
+| Controlled tags to use | Avoid putting into metric tags |
 | --- | --- |
 | `service`, `environment`, `listener.id` | `messageId`, `eventId` |
-| `queue` hoặc exchange có tập tên hữu hạn | `correlationId` |
+| Bounded `queue` or exchange names | `correlationId` |
 | `outcome` (`success`, `retry`, `dead-letter`) | `traceId`, `spanId` |
-| `exception.class` với số loại được kiểm soát | `orderId`, `paymentId`, `userId` |
-| `routingKey` nếu tập giá trị nhỏ, ổn định | Routing key chứa tenant/user ID động |
+| `exception.class` with bounded exception types | `orderId`, `paymentId`, `userId` |
+| `routingKey` if values are small and stable | Routing keys containing dynamic tenant/user IDs |
 
-Nếu muốn dùng tên queue để gắn metric, tránh sinh hàng nghìn queue động cùng tên duy nhất rồi đưa nguyên tên vào tag. Cần đặt baseline/SLO rõ ràng: tỷ lệ lỗi, p95/p99 xử lý, độ trễ publish/confirm, redelivery rate và thời gian tồn tại message trong queue.
+When tagging metrics by queue name, avoid spawning thousands of dynamic uniquely named queues and putting their raw names into tags. Define clear baselines/SLOs: error rate, p95/p99 processing latency, publish/confirm latency, redelivery rate, and message age in queues.
 
-### Cấu trúc log khuyến nghị
+### Recommended Log Structure
 
-Một record log cho một delivery nên có:
+A log record for a single delivery should include:
 
 ```text
 timestamp
 service / environment / version
-traceId / spanId (khi tracing active và có sampling/bridge phù hợp)
-correlationId hoặc workflowId
-messageId hoặc eventId
+traceId / spanId (when tracing is active with sampling/bridge)
+correlationId or workflowId
+messageId or eventId
 queue / listenerId / redelivered
 businessOperation / attempt / outcome
-errorCode (nếu có)
+errorCode (if any)
 ```
 
-Không log toàn bộ RabbitMQ `Message` nếu payload chứa dữ liệu nhạy cảm. Header từ bên ngoài có thể rất dài hoặc chứa ký tự điều khiển; cần sanitize và giới hạn độ dài trước khi đưa vào log.
+Do not log the entire RabbitMQ `Message` if payloads contain sensitive data. External headers can be overly long or contain control characters; sanitize and truncate before logging.
 
-## 11. Checklist kiểm thử truyền context xuyên RabbitMQ
+## 11. Checklist for Testing Context Propagation Across RabbitMQ
 
-Trước khi nói một ứng dụng “đã có distributed tracing”, cần kiểm tra bằng **tình huống cụ thể** trên môi trường test:
+Before claiming an app "has distributed tracing", verify with **concrete scenarios** in a test environment:
 
-| Mã | Tình huống | Kỳ vọng |
+| Code | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | HTTP có span hiện tại → `RabbitTemplate` publish → listener nhận | Producer và consumer spans được nối theo propagation đã chọn |
-| T02 | Consumer nhận message từ legacy producer không có trace headers | Listener vẫn xử lý; tracing có thể khởi tạo root mới |
-| T03 | Producer đặt `messageId=E1`, `correlationId=C1` | Consumer nhận đúng E1/C1 qua AMQP properties |
-| T04 | Publish lại **cùng logical event** sau confirm timeout | Giữ E1; DB inbox không tạo side effect trùng |
-| T05 | Consumer DB commit rồi mất kết nối trước ACK | Redelivery có thể xảy ra; dedup E1 vẫn đúng |
-| T06 | Message chuyển DLX/DLQ | Có thể đối chiếu original ID, x-death và queue; không trông chờ trace cũ còn được export |
-| T07 | Listener publish event thứ hai E2 | E2 có messageId khác E1, workflow correlation có thể giữ C1 |
-| T08 | `@Async` hoặc executor trong listener | Context tiếp tục trên thread mới khi task decorator được cấu hình |
-| T09 | Bật sampling thấp | Nghiệp vụ và correlation ID vẫn hoạt động dù trace không được export |
-| T10 | RPC request/reply | Spring ghép đúng reply bằng correlation; tracing không làm thay đổi cơ chế ghép |
-| T11 | Consumer batch hoặc native stream | Xác minh mức độ observation hỗ trợ thực tế, không giả định mỗi message đều có một span |
-| T12 | Producer dùng B3, consumer chỉ nhận W3C | Phát hiện trace bị tách; chuẩn hóa propagator |
+| T01 | Active HTTP span → `RabbitTemplate` publish → listener receives | Producer and consumer spans link under the chosen propagation format |
+| T02 | Consumer receives message from legacy producer without trace headers | Listener still processes; tracing may start a new root trace |
+| T03 | Producer sets `messageId=E1`, `correlationId=C1` | Consumer reads exact E1/C1 via AMQP properties |
+| T04 | Republish the **same logical event** after confirm timeout | Keeps E1; DB inbox creates no duplicate side effects |
+| T05 | Consumer commits DB then drops connection before ACK | Redelivery may happen; E1 dedup remains accurate |
+| T06 | Message moves to DLX/DLQ | Original ID, `x-death`, and queue can be traced; do not rely on the old trace still being exported |
+| T07 | Listener publishes a second event E2 | E2 gets a new `messageId` distinct from E1; workflow correlation can keep C1 |
+| T08 | `@Async` or executor inside listener | Context continues on worker thread when task decorator is configured |
+| T09 | Low sampling rate enabled | Business logic and correlation IDs still work even when traces are not exported |
+| T10 | RPC request/reply | Spring matches replies via correlation; tracing does not alter matching semantics |
+| T11 | Batch consumer or native stream | Verify actual Observation support level; do not assume one span per message |
+| T12 | Producer uses B3, consumer expects W3C | Detect split traces; standardize propagator |
 
-### Một integration test nhỏ cho `messageId` và `correlationId`
+### A Small Integration Test for `messageId` and `correlationId`
 
-Đối với test cần quan sát headers trước khi listener thật consume, tạo **queue kiểm thử riêng** không được listener chạy nền cùng subscribe. Giả sử queue `trace.test.q` tồn tại và được bind vào exchange `trace.test.x` với routing key `trace.test`.
+For tests inspecting headers before a real listener consumes them, use a **dedicated test queue** with no background listener subscribed. Assume queue `trace.test.q` exists and is bound to exchange `trace.test.x` with routing key `trace.test`.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -663,74 +663,74 @@ class AmqpIdentityIT {
 }
 ```
 
-Test trên **chỉ xác minh AMQP message properties**; nó không đủ chứng minh trace context đã truyền. Để kiểm thử tracing, tạo incoming Observation/span khi publish, dùng tracing exporter/test span handler hoặc một `@RabbitListener` được instrument, rồi so sánh **trace ID được extract ở consumer** với producer. Nếu chọn W3C propagation, có thể kiểm tra header `traceparent` hợp lệ, nhưng không hard-code tên header khi hệ thống dùng B3.
+The test above **verifies only AMQP message properties**; it does not prove trace context propagated. To test tracing, start an incoming Observation/span during publish, use a tracing exporter/test span handler or an instrumented `@RabbitListener`, and compare the **extracted trace ID at the consumer** with the producer's. When using W3C propagation, you can check for a valid `traceparent` header, but do not hard-code that header name if the system uses B3.
 
-Khi dùng publisher confirms ở test, đợi xác nhận trước khi kết luận publish đã tới broker. `RabbitTemplate.receive` là polling đơn giản; nó không thay cho kiểm thử consumer listener span. **Không chạy test trên production queue** vì `receive()` thực sự lấy delivery khỏi queue và có thể ACK.
+When using publisher confirms in tests, wait for confirmation before concluding a publish reached the broker. `RabbitTemplate.receive` is simple polling and does not substitute for testing consumer listener spans. **Never run tests against a production queue** because `receive()` actively consumes and may ACK deliveries.
 
-## 12. Xử lý sự cố và triệu chứng thường gặp
+## 12. Common Troubleshooting Symptoms
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/khắc phục |
+| Symptom | Common cause | How to check/fix |
 | --- | --- | --- |
-| Log consumer không có `traceId` | Observation chưa bật ở listener, thiếu tracing bridge, không có registry, hoặc lost context | Xác minh `observation-enabled`, dependencies, và scope/thread |
-| Producer có trace nhưng consumer mở trace mới | Propagator khác nhau, headers bị strip, converter/bridge làm mất headers | Inspect message headers test, chuẩn hóa W3C/B3 |
-| Trace hiển thị nhưng không thấy log | Log pattern không hiện MDC hoặc pipeline filter | Cấu hình structured logging, trace/span fields và ingestion |
-| Span publish có nhưng không có span nhận | Listener factory custom chưa bật Observation | Bật `setObservationEnabled(true)` trên đúng factory |
-| Span nhận hiển thị nhưng DB chưa commit | Trace span đo execution, không tự bảo đảm transaction | Dựa vào DB commit/ACK, không suy kết quả từ span |
-| `messageId` null ở nhiều message | Producer không gán ID | Bắt buộc eventId ở schema hoặc đặt `messageId` ở producer |
-| `correlationId` đổi bất ngờ trong RPC | `RabbitTemplate` quản lý request/reply correlation | Tách business workflow ID khỏi RPC correlation, kiểm tra template config |
-| Sau async task trace bị đứt | Executor chưa propagate observation | `ContextPropagatingTaskDecorator`, kiểm tra thread boundary |
-| Retry tạo nhiều trace riêng | Replay không còn active parent hoặc header bị thay | Nối bằng eventId/workflowId; dùng link/context có chủ đích |
-| Metrics bùng nổ time series | Đưa orderId/traceId vào labels | Chỉ dùng low-cardinality tags |
-| Phát hiện trace ID trong log nhưng không có trên backend | Sampling/exporter chưa cấu hình hoặc exporter lỗi | Kiểm tra sampling, endpoint, network, exporter logs |
-| DLQ đầy nhưng dashboard traces không phản ánh | Tracing chỉ nhìn application calls, không phản ánh đầy đủ broker state | Kết hợp queue/DLQ metrics, alerts và log nghiệp vụ |
+| Consumer logs lack `traceId` | Observation disabled on listener, missing tracing bridge, missing registry, or lost context | Verify `observation-enabled`, dependencies, and scope/thread |
+| Producer has trace but consumer starts a new trace | Mismatched propagator, stripped headers, converter/bridge dropped headers | Inspect headers on a test message; align W3C/B3 |
+| Trace appears in backend but missing from logs | Log pattern omits MDC or pipeline filters it | Configure structured logging, trace/span fields, and ingestion |
+| Publish span exists but no consume span | Custom listener factory did not enable Observation | Call `setObservationEnabled(true)` on the right factory |
+| Consume span appears yet DB did not commit | Trace spans measure execution, not transaction safety | Rely on DB commit/ACK; never infer outcome from a span |
+| `messageId` null on many messages | Producer does not set an ID | Require `eventId` in schema or set `messageId` in producer |
+| `correlationId` changes unexpectedly in RPC | `RabbitTemplate` manages request/reply correlation | Separate business workflow ID from RPC correlation; check template config |
+| Trace breaks after async handoff | Executor does not propagate observations | Add `ContextPropagatingTaskDecorator`; inspect thread boundaries |
+| Retries spawn multiple separate traces | Replay lacks active parent or headers were replaced | Link by `eventId`/`workflowId`; use explicit span links/context |
+| Metrics time series explosion | Putting `orderId`/`traceId` in labels | Use low-cardinality tags only |
+| `traceId` in logs but absent in backend | Sampling/exporter misconfigured or exporter failing | Check sampling, endpoint, network, and exporter logs |
+| DLQ fills up yet trace dashboards look fine | Tracing watches application calls, not full broker state | Pair with queue/DLQ metrics, alerts, and business logs |
 
-### Khi điều tra một message “mất tích”
+### When Investigating a "Missing" Message
 
-Thứ tự kiểm tra nên là:
+Follow this order:
 
-1. Tìm `eventId`/`messageId` trong outbox hoặc log producer: **ý định publish đã commit chưa?**
-2. Đối chiếu publisher confirm/return: **exchange và binding có route vào queue không?**
-3. Tra backlog, `ready`/`unacked`, consumer và DLQ: **broker đang giữ ở đâu?**
-4. Tìm `correlationId` để tổng hợp các event thuộc workflow.
-5. Mở trace (nếu có) để xác định điểm chậm/lỗi trong từng service.
-6. Kiểm tra inbox/DB state để xác nhận nghiệp vụ đã commit hay chưa.
+1. Look up `eventId`/`messageId` in the outbox or producer logs: **did the intent to publish commit?**
+2. Check publisher confirms/returns: **did the exchange and binding route to the queue?**
+3. Check backlog, `ready`/`unacked`, consumers, and DLQ: **where is the broker holding it?**
+4. Search `correlationId` to gather all events belonging to the workflow.
+5. Open the trace (if present) to pinpoint slowness or failures inside each service.
+6. Inspect the inbox/DB state to verify whether business side effects committed.
 
-Không đảo thứ tự bằng cách “không thấy trace nên suy message không được publish”. Trace có thể bị sampling hoặc exporter mất kết nối trong khi publish và xử lý vẫn thành công.
+Never invert this order by assuming "no trace means the message was never published." Traces can be dropped by sampling or an unreachable exporter while publishing and processing succeeded.
 
-## 13. Bảo mật và quản trị dữ liệu quan sát
+## 13. Security and Governance of Observability Data
 
-Trace headers đi qua ranh giới tin cậy giống những dữ liệu inbound khác. Không cho phép client tự gắn ID bất kỳ rồi sử dụng làm khóa phân quyền hoặc khóa idempotency mà không validate.
+Trace headers cross trust boundaries like any other inbound data. Never let clients inject arbitrary IDs and treat them as authorization keys or trusted idempotency keys without validation.
 
-- `traceparent` phải được kiểm tra định dạng bởi propagator; định danh được cung cấp từ bên ngoài **không phải bằng chứng xác thực**.
-- `baggage` có thể đi qua nhiều dịch vụ và xuất hiện ở headers/logs. **Không** đưa token, password, email, số thẻ hoặc nội dung khách hàng vào baggage.
-- `correlationId` do người dùng truyền nên có giới hạn độ dài/ký tự và có thể được thay bằng ID do ứng dụng cấp; không tin giá trị này để cấp quyền truy cập.
-- `messageId`/eventId phải có chính sách uniqueness và dedup theo domain; không dùng ID bất kỳ làm điều kiện “đã thanh toán” khi chưa kiểm tra trạng thái DB.
-- Traces, logs và messages có **vòng đời lưu trữ khác nhau**. Nếu cần chứng cứ nghiệp vụ lâu dài, dùng audit database có kiểm soát, không dựa hoàn toàn vào trace backend.
-- Giới hạn số span/attributes và sampling để tránh quá tải hệ thống quan sát trong những luồng message khối lượng lớn.
+- `traceparent` must be validated by the propagator; externally supplied identifiers are **not authentication proof**.
+- `baggage` can cross many services and appear in headers/logs. **Never** put tokens, passwords, emails, card numbers, or customer content in baggage.
+- Client-supplied `correlationId` should enforce length/character limits and may be replaced with an application-issued ID; never trust it for access control.
+- `messageId`/`eventId` must follow domain uniqueness and dedup rules; never accept an arbitrary ID as "already paid" without checking DB state.
+- Traces, logs, and messages have **different retention lifecycles**. When long-term business evidence is required, use a controlled audit database rather than relying solely on a tracing backend.
+- Limit span/attribute volume and sampling rates to avoid overwhelming observability infrastructure under high message throughput.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Phân biệt `traceId`, `spanId`, `correlationId` và `messageId` bằng ví dụ `OrderCreated → PaymentCaptured`.
-2. Nếu consumer nhận lại cùng message sau ACK bị mất, tại sao `deliveryTag` không thể làm dedup key?
-3. `RabbitTemplate.setObservationEnabled(true)` giải quyết điều gì, và vì sao vẫn cần bật Observation trên listener factory?
-4. Vì sao hai dịch vụ sử dụng khác propagation format (W3C/B3) có thể hiển thị thành hai trace dù cùng một message?
-5. Một ứng dụng đã cấu hình tracing nhưng publish trong `CompletableFuture.supplyAsync` dùng executor mặc định. Trace có thể bị đứt ở đâu, và cách sửa?
-6. Với Spring AMQP request/reply, vì sao việc ghi đè `MessageProperties.correlationId` bằng workflow ID có thể làm ghép reply thất bại?
-7. Khi publish lại cùng sự kiện vì confirm timeout, nên giữ hay tạo mới `messageId`? Trường hợp nào mới nên tạo ID mới?
-8. Tại sao không nên dùng `eventId` hoặc `traceId` làm Micrometer metric labels?
-9. Khi broker dead-letter một message sang DLQ, cần lưu dấu những metadata nào để điều tra? Trace cũ có chắc còn được export không?
-10. Hãy thiết kế test chứng minh producer và consumer cùng trace, trong khi `messageId` và `correlationId` được bảo toàn độc lập.
-11. Nếu log đã có `traceId` nhưng trace backend trống, cần kiểm tra sampling và exporter như thế nào?
-12. Trình bày quy trình truy vết một `OrderPaid` bị “mất” từ outbox đến publisher confirm, queue/DLQ và bảng inbox.
+1. Distinguish `traceId`, `spanId`, `correlationId`, and `messageId` using an `OrderCreated → PaymentCaptured` example.
+2. If a consumer receives the same message again after a lost ACK, why can't `deliveryTag` serve as a dedup key?
+3. What does `RabbitTemplate.setObservationEnabled(true)` solve, and why must Observation still be enabled on the listener factory?
+4. Why can two services using different propagation formats (W3C/B3) show up as two disconnected traces for the same message?
+5. An app configures tracing but publishes inside `CompletableFuture.supplyAsync` using the default executor. Where can the trace break, and how do you fix it?
+6. In Spring AMQP request/reply, why can overwriting `MessageProperties.correlationId` with a workflow ID break reply matching?
+7. When republishing the same event after a confirm timeout, should you reuse or regenerate `messageId`? When should a new ID be generated?
+8. Why shouldn't `eventId` or `traceId` be used as Micrometer metric labels?
+9. When the broker dead-letters a message to a DLQ, which metadata should be preserved for investigation? Is the original trace guaranteed to still be exported?
+10. Design a test proving producer and consumer share one trace while `messageId` and `correlationId` are preserved independently.
+11. If logs show `traceId` but the tracing backend is empty, how should you inspect sampling and the exporter?
+12. Walk through tracing a "missing" `OrderPaid` from outbox to publisher confirm, queue/DLQ, and the inbox table.
 
-**Ghi nhớ:** Trace context dùng để **nối các span thực thi**, `correlationId` dùng để **ghép workflow hoặc RPC**, còn `messageId` định danh **logical message/event**. Hãy bật Micrometer Observation ở cả `RabbitTemplate` và `@RabbitListener` container, truyền trace qua propagator, giữ business IDs ổn định qua retry, dùng idempotency/ACK để bảo vệ nghiệp vụ và kết hợp traces với logs, metrics của RabbitMQ để có quan sát toàn diện.
+**Takeaway:** Trace context **links execution spans**, `correlationId` **ties workflows or RPC pairs**, and `messageId` identifies **a logical message/event**. Enable Micrometer Observation on both `RabbitTemplate` and `@RabbitListener` containers, propagate traces via the propagator, keep business IDs stable across retries, protect business invariants with idempotency and ACKs, and combine traces with logs and RabbitMQ metrics for full observability.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): bật Observation cho RabbitTemplate/listener factory, conventions và giới hạn với batch listener.
-- [Spring AMQP — Micrometer Observability Metrics/Spans](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): các observation names/tags của template và listener.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, exporter và sampling.
-- [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): context propagation qua thread/reactive pipeline.
-- [Spring Boot — RabbitMQ Configuration Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.template.observation-enabled` và listener observation.
-- [W3C — Trace Context](https://www.w3.org/TR/trace-context/): định dạng `traceparent` và `tracestate`.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): phân biệt publisher confirms, delivery acknowledgement và redelivery.
+- [Spring AMQP — Micrometer Observation](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/micrometer-observation.html): enabling Observation for `RabbitTemplate`/listener factories, conventions, and batch listener limitations.
+- [Spring AMQP — Micrometer Observability Metrics/Spans](https://docs.spring.io/spring-amqp/reference/appendix/micrometer.html): observation names/tags for templates and listeners.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, exporters, and sampling.
+- [Spring Boot — Observability and Context Propagation](https://docs.spring.io/spring-boot/reference/actuator/observability.html): context propagation across threads/reactive pipelines.
+- [Spring Boot — RabbitMQ Configuration Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.template.observation-enabled` and listener observation.
+- [W3C — Trace Context](https://www.w3.org/TR/trace-context/): `traceparent` and `tracestate` formats.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): distinguishing publisher confirms, delivery acknowledgements, and redeliveries.

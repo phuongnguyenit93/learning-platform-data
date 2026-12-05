@@ -1,56 +1,56 @@
-# Tách quyền đọc, ghi, migration và gọi procedure
+# Separating Read, Write, Migration, and Procedure Execution Privileges
 
-Một ứng dụng Spring Data Neo4j thường có nhiều loại thao tác: API đọc dữ liệu, API cập nhật graph, pipeline triển khai schema và một số chức năng gọi stored procedure. Nếu tất cả cùng kết nối bằng tài khoản Neo4j có quyền rộng, một lỗi trong API đọc hoặc một câu Cypher bị chèn sai có thể gây thay đổi dữ liệu, xóa graph hoặc thực hiện thao tác quản trị ngoài dự kiến.
+A Spring Data Neo4j application typically performs several kinds of operations: read APIs, graph-updating APIs, schema deployment pipelines, and features that invoke stored procedures. If all of them connect using a single Neo4j account with broad privileges, a bug in a read API or an improperly injected Cypher statement can alter data, delete the graph, or execute unintended administrative operations.
 
-Neo4j cung cấp Role-Based Access Control (RBAC) để gán quyền cho role rồi gán role cho user. Một thiết kế vận hành an toàn nên tách ít nhất bốn nhóm danh tính: **reader**, **writer**, **schema migrator** và **procedure caller**. Mỗi user chỉ nhận role phù hợp với công việc; migration và thủ tục đặc quyền không chạy bằng credential của ứng dụng runtime.
+Neo4j provides Role-Based Access Control (RBAC) to assign privileges to roles and assign roles to users. A secure operational design should separate at least four identity groups: **reader**, **writer**, **schema migrator**, and **procedure caller**. Each user receives only the role suited to its task; migrations and privileged procedures do not run under runtime application credentials.
 
-## 1. Phân biệt ba phạm vi quyền của Neo4j
+## 1. Distinguishing Neo4j's Three Privilege Scopes
 
-Neo4j có các privilege scope khác nhau. Cần chọn đúng scope trước khi viết lệnh `GRANT`:
+Neo4j has different privilege scopes. Choose the right scope before writing `GRANT` statements:
 
-| Scope | Dùng cho | Ví dụ |
+| Scope | Used For | Examples |
 | --- | --- | --- |
-| `ON GRAPH` | Đọc và thay đổi node, relationship, property | `MATCH`, `CREATE`, `DELETE`, `SET PROPERTY` |
-| `ON DATABASE` | Kết nối database, quản lý index, constraint và tên label/type/property | `ACCESS`, `CREATE INDEX`, `CREATE CONSTRAINT`, `NAME MANAGEMENT` |
-| `ON DBMS` | Quyền áp dụng toàn DBMS như gọi procedure, quản lý user/role/database | `EXECUTE PROCEDURE`, `EXECUTE BOOSTED PROCEDURE` |
+| `ON GRAPH` | Reading and modifying nodes, relationships, and properties | `MATCH`, `CREATE`, `DELETE`, `SET PROPERTY` |
+| `ON DATABASE` | Connecting to a database, managing indexes, constraints, and label/type/property names | `ACCESS`, `CREATE INDEX`, `CREATE CONSTRAINT`, `NAME MANAGEMENT` |
+| `ON DBMS` | DBMS-wide privileges such as calling procedures and managing users/roles/databases | `EXECUTE PROCEDURE`, `EXECUTE BOOSTED PROCEDURE` |
 
-Ví dụ, quyền đọc `Product` là graph privilege; quyền tạo uniqueness constraint cho `Product.sku` là database privilege; quyền gọi `acme.reporting.summary` là DBMS privilege. Cấp một loại quyền không tự cấp hai loại còn lại.
+For example, reading `Product` is a graph privilege; creating a uniqueness constraint on `Product.sku` is a database privilege; calling `acme.reporting.summary` is a DBMS privilege. Granting one type of privilege does not automatically grant the other two.
 
 ```mermaid
 flowchart TD
     A[Neo4j RBAC] --> B[GRAPH]
     A --> C[DATABASE]
     A --> D[DBMS]
-    B --> B1[Đọc node/relationship]
-    B --> B2[Tạo, sửa, xóa graph]
+    B --> B1[Read nodes/relationships]
+    B --> B2[Create, update, delete graph]
     C --> C1[ACCESS database]
-    C --> C2[Index và constraint]
-    C --> C3[Label, relationship type, property name]
+    C --> C2[Indexes and constraints]
+    C --> C3[Labels, relationship types, property names]
     D --> D1[EXECUTE PROCEDURE]
     D --> D2[EXECUTE BOOSTED PROCEDURE]
-    D --> D3[Quản trị user/role/database]
+    D --> D3[Manage users/roles/databases]
 ```
 
-Các lệnh quản trị role và privilege thường được chạy bằng tài khoản quản trị trên database `system`. Quyền dữ liệu ứng dụng lại được giới hạn trên database đích, ví dụ `appdb`.
+Commands to administer roles and privileges are typically run using an administrative account against the `system` database. Application data privileges are scoped to the target database, such as `appdb`.
 
-## 2. Nguyên tắc least privilege
+## 2. The Principle of Least Privilege
 
-Least privilege nghĩa là mỗi user chỉ được cấp quyền tối thiểu để hoàn thành nhiệm vụ của mình. Không cấp `admin`, `ALL GRAPH PRIVILEGES`, `ALL DATABASE PRIVILEGES` hoặc `ALL DBMS PRIVILEGES` cho ứng dụng runtime chỉ để tránh lỗi thiếu quyền.
+Least privilege means each user is granted only the minimum privileges needed to perform its job. Do not grant `admin`, `ALL GRAPH PRIVILEGES`, `ALL DATABASE PRIVILEGES`, or `ALL DBMS PRIVILEGES` to the runtime application merely to avoid permission errors.
 
-Một phân chia thực tế:
+A practical separation:
 
-| Danh tính | Nhiệm vụ | Quyền chính | Không nên có |
+| Identity | Responsibility | Primary Privileges | Should Not Have |
 | --- | --- | --- | --- |
-| `app_read_user` | API truy vấn và báo cáo | `ACCESS`, `MATCH` trên graph cần đọc | `CREATE`, `DELETE`, schema management |
-| `app_write_user` | Ghi entity và relationship | `ACCESS`, `MATCH`/`MERGE` hoặc write privileges có scope | Tạo/xóa index, constraint, quản trị DBMS |
-| `schema_migrator` | Migration schema khi deploy | `ACCESS`, index/constraint/name management | Quyền ghi graph runtime nếu migration không backfill dữ liệu |
-| `procedure_runner` | Gọi một nhóm procedure đã duyệt | `ACCESS`, `EXECUTE PROCEDURE` cụ thể và graph privilege mà procedure cần | `EXECUTE BOOSTED` hoặc admin procedures nếu không có yêu cầu |
+| `app_read_user` | Query and reporting APIs | `ACCESS`, `MATCH` on the graph to be read | `CREATE`, `DELETE`, schema management |
+| `app_write_user` | Writing entities and relationships | `ACCESS`, `MATCH`/`MERGE` or scoped write privileges | Creating/dropping indexes, constraints, DBMS admin |
+| `schema_migrator` | Schema migrations during deploy | `ACCESS`, index/constraint/name management | Runtime graph write rights if migrations do not backfill data |
+| `procedure_runner` | Calling an approved set of procedures | `ACCESS`, specific `EXECUTE PROCEDURE` and graph privileges needed by the procedure | `EXECUTE BOOSTED` or admin procedures unless required |
 
-Một user Neo4j có thể được gán nhiều role và quyền hiệu lực là tổng hợp từ các role đó. Nếu cùng một user được gán cả reader, writer và migrator, việc tách role không còn giúp giới hạn credential runtime. Hãy tách user/service account tương ứng với ranh giới triển khai và vận hành.
+A Neo4j user can be assigned multiple roles, and effective privileges are the union of those roles. If the same user is assigned reader, writer, and migrator roles together, role separation no longer limits runtime credentials. Separate users/service accounts along deployment and operational boundaries.
 
-## 3. Tạo role và gán cho user
+## 3. Creating Roles and Assigning Them to Users
 
-Ví dụ dưới đây giả định database ứng dụng tên `appdb` và các user đã được tạo bởi quy trình quản trị danh tính riêng:
+The examples below assume the application database is named `appdb` and the users have already been created by a separate identity management process:
 
 ```cypher
 CREATE ROLE app_reader IF NOT EXISTS;
@@ -64,17 +64,17 @@ GRANT ROLE schema_migrator TO app_migration_user;
 GRANT ROLE procedure_runner TO app_procedure_user;
 ```
 
-Tài khoản quản trị cần có quyền quản lý role và gán role. Không đưa password thật vào migration script hoặc source code; user provisioning và secret rotation nên do quy trình bảo mật quản lý.
+The administrative account must have privileges to manage and assign roles. Never place real passwords in migration scripts or source code; user provisioning and secret rotation should be managed by a security workflow.
 
-## 4. Role chỉ đọc dữ liệu
+## 4. Read-Only Role
 
-Để kết nối tới database, user cần `ACCESS`. Để tìm node/relationship và đọc property, Neo4j có ba read privilege:
+To connect to a database, a user needs `ACCESS`. To find nodes/relationships and read properties, Neo4j has three read privileges:
 
-- `TRAVERSE`: cho phép tìm/thấy node hoặc relationship.
-- `READ`: cho phép đọc property trên entity đã được phép traverse.
-- `MATCH`: kết hợp `TRAVERSE` và `READ`.
+- `TRAVERSE`: allows finding/seeing nodes or relationships.
+- `READ`: allows reading properties on entities already permitted to be traversed.
+- `MATCH`: combines `TRAVERSE` and `READ`.
 
-Role reader chỉ cần `ACCESS` và `MATCH` trên phần graph được phép đọc:
+A reader role only needs `ACCESS` and `MATCH` on the permitted portion of the graph:
 
 ```cypher
 GRANT ACCESS ON DATABASE appdb TO app_reader;
@@ -86,11 +86,11 @@ GRANT MATCH {*} ON GRAPH appdb RELATIONSHIPS PURCHASED
 TO app_reader;
 ```
 
-Trong ví dụ, reader chỉ được tìm Customer, Product và relationship PURCHASED. Nếu ứng dụng cần đọc thêm `Category` hoặc `BELONGS_TO`, bổ sung đúng label/type đó. Không cấp `MATCH {*} ON GRAPH *` nếu user chỉ làm việc với một database hoặc một tập graph cụ thể.
+In this example, the reader can only match `Customer`, `Product`, and the `PURCHASED` relationship. If the application also needs to read `Category` or `BELONGS_TO`, add those exact labels/types. Do not grant `MATCH {*} ON GRAPH *` if the user only works with one database or a specific subset of the graph.
 
-### Giới hạn property nhạy cảm
+### Restricting Sensitive Properties
 
-Có thể chỉ cấp quyền đọc một số property thay vì toàn bộ property:
+You can grant read access to specific properties instead of all properties:
 
 ```cypher
 GRANT MATCH { customerId, displayName, status }
@@ -98,22 +98,22 @@ ON GRAPH appdb NODES Customer
 TO app_reader;
 ```
 
-Không có quyền `MATCH` với property bị ẩn thì query đọc property đó có thể trả giá trị không hiển thị theo semantics của RBAC. Nếu cần ẩn field như `nationalId`, `salary` hoặc `secret`, hãy thiết kế privilege theo property và kiểm thử truy vấn thực tế.
+Without `MATCH` permission on hidden properties, queries reading those properties behave according to RBAC visibility semantics. If fields such as `nationalId`, `salary`, or `secret` must be hidden, design property-level privileges and test actual queries.
 
-`MATCH {*} ` bao gồm cả property được thêm trong tương lai. Vì vậy, nếu graph có thể xuất hiện field nhạy cảm mới, quyền đọc wildcard cần được đánh giá lại khi schema thay đổi.
+`MATCH {*}` also includes properties added in the future. Therefore, if new sensitive fields may appear in the graph later, wildcard read privileges must be re-evaluated when the schema evolves.
 
-## 5. Role ghi dữ liệu
+## 5. Write Role
 
-Neo4j có các write privilege riêng:
+Neo4j has distinct write privileges:
 
-- `CREATE`: tạo node và relationship.
-- `DELETE`: xóa node và relationship.
-- `SET PROPERTY`: cập nhật property.
-- `SET LABEL` và `REMOVE LABEL`: thêm hoặc gỡ label.
-- `MERGE`: privilege tổng hợp cho `TRAVERSE`, `READ`, `CREATE` và `SET PROPERTY` để dùng Cypher `MERGE`.
-- `WRITE`: cấp toàn bộ thao tác ghi trên graph.
+- `CREATE`: creates nodes and relationships.
+- `DELETE`: deletes nodes and relationships.
+- `SET PROPERTY`: updates properties.
+- `SET LABEL` and `REMOVE LABEL`: adds or removes labels.
+- `MERGE`: compound privilege combining `TRAVERSE`, `READ`, `CREATE`, and `SET PROPERTY` to use Cypher `MERGE`.
+- `WRITE`: grants all write operations on the graph.
 
-Nếu ứng dụng chủ yếu upsert node/relationship bằng `MERGE`, có thể cấp `MATCH`/`MERGE` theo label và relationship type cần thiết:
+If the application primarily upserts nodes/relationships with `MERGE`, you can grant `MATCH`/`MERGE` for the required labels and relationship types:
 
 ```cypher
 GRANT ACCESS ON DATABASE appdb TO app_writer;
@@ -127,42 +127,42 @@ ON GRAPH appdb RELATIONSHIPS PURCHASED
 TO app_writer;
 ```
 
-`MERGE` cho phép tìm entity, tạo entity nếu chưa có và cập nhật property theo pattern. Nó không tự cấp quyền xóa. Nếu chức năng nghiệp vụ thật sự cần xóa Product, cấp riêng:
+`MERGE` allows matching entities, creating them if missing, and updating properties per the pattern. It does not automatically grant deletion rights. If business logic genuinely needs to delete `Product` nodes, grant it explicitly:
 
 ```cypher
 GRANT DELETE ON GRAPH appdb NODES Product TO app_writer;
 ```
 
-`DETACH DELETE` còn phải truy cập các relationship liên quan; quyền traverse bị giới hạn có thể khiến thao tác xóa detach không thực hiện được trong mọi trường hợp. Hãy kiểm thử theo graph pattern thật và chỉ cấp quyền relationship cần thiết.
+`DETACH DELETE` must also access connected relationships; restricted traverse privileges can prevent detach delete from succeeding in all cases. Test against real graph patterns and grant only the required relationship privileges.
 
-### Khi nào dùng `WRITE`?
+### When to Use `WRITE`?
 
 ```cypher
 GRANT MATCH {*} ON GRAPH appdb ELEMENTS * TO app_writer;
 GRANT WRITE ON GRAPH appdb TO app_writer;
 ```
 
-`WRITE` tiện cho user cần mọi thao tác ghi, nhưng rộng hơn `MERGE` hoặc các quyền riêng. Nó không tự cấp `CREATE NEW LABEL`, `CREATE NEW RELATIONSHIP TYPE` hay `CREATE NEW PROPERTY NAME`; các quyền quản lý tên thuộc `ON DATABASE`. Chỉ dùng `WRITE` khi ứng dụng thực sự cần create/delete/set trên toàn graph.
+`WRITE` is convenient for a user that needs all write operations, but it is broader than `MERGE` or individual privileges. It does not automatically grant `CREATE NEW LABEL`, `CREATE NEW RELATIONSHIP TYPE`, or `CREATE NEW PROPERTY NAME`; name management privileges belong under `ON DATABASE`. Only use `WRITE` when the application truly needs create/delete/set across the entire graph.
 
-## 6. Phân biệt ghi dữ liệu với tạo tên schema
+## 6. Distinguishing Data Writes from Schema Name Creation
 
-Neo4j tách quyền tạo graph element khỏi quyền tạo tên mới:
+Neo4j separates creating graph elements from creating new schema token names:
 
-| Thao tác | Privilege |
+| Operation | Privilege |
 | --- | --- |
-| Tạo node hoặc relationship với label/type đã tồn tại | Graph `CREATE` hoặc `MERGE` |
-| Sửa property đã tồn tại | Graph `SET PROPERTY` hoặc `MERGE` |
-| Tạo label mới | Database `CREATE NEW LABEL` |
-| Tạo relationship type mới | Database `CREATE NEW TYPE` |
-| Tạo property key mới | Database `CREATE NEW NAME` |
+| Creating a node or relationship with an existing label/type | Graph `CREATE` or `MERGE` |
+| Updating an existing property | Graph `SET PROPERTY` or `MERGE` |
+| Creating a new label | Database `CREATE NEW LABEL` |
+| Creating a new relationship type | Database `CREATE NEW TYPE` |
+| Creating a new property key | Database `CREATE NEW NAME` |
 
-Vì vậy, runtime writer có thể tạo `(:Product)` nếu label `Product` đã được provision, nhưng không nhất thiết có quyền tự tạo label mới `(:PremiumProduct)`. Tương tự, việc thêm property key chưa từng xuất hiện có thể cần `CREATE NEW PROPERTY NAME`.
+Thus, a runtime writer can create `(:Product)` if the `Product` label is already provisioned, yet may not have permission to create a brand-new label `(:PremiumProduct)`. Likewise, adding a property key that has never appeared before may require `CREATE NEW PROPERTY NAME`.
 
-Thiết kế tốt thường để migration tạo label, relationship type và property name trước; runtime user chỉ thao tác dữ liệu trên vocabulary đã được duyệt. Cách này tránh việc code runtime vô tình mở rộng schema ngoài quy trình review.
+Good design usually lets migrations create labels, relationship types, and property names upfront; runtime users only manipulate data within the approved vocabulary. This prevents runtime code from accidentally expanding the schema outside the review process.
 
-## 7. Role chỉ chạy schema migration
+## 7. Schema Migration Role
 
-Schema migration thường cần tạo/xóa index, constraint và quản lý tên label/type/property. Các quyền này nằm ở database scope:
+Schema migrations typically need to create/drop indexes, constraints, and manage label/type/property names. These privileges live at the database scope:
 
 ```cypher
 GRANT ACCESS ON DATABASE appdb TO schema_migrator;
@@ -178,7 +178,7 @@ GRANT SHOW CONSTRAINT ON DATABASE appdb TO schema_migrator;
 GRANT NAME MANAGEMENT ON DATABASE appdb TO schema_migrator;
 ```
 
-`NAME MANAGEMENT` bao gồm tạo label mới, relationship type mới và property name mới. Nếu migration chỉ cần một loại token, có thể cấp hẹp hơn:
+`NAME MANAGEMENT` encompasses creating new labels, relationship types, and property names. If a migration only needs one token kind, you can grant it more narrowly:
 
 ```cypher
 GRANT CREATE NEW LABEL ON DATABASE appdb TO schema_migrator;
@@ -186,23 +186,23 @@ GRANT CREATE NEW TYPE ON DATABASE appdb TO schema_migrator;
 GRANT CREATE NEW NAME ON DATABASE appdb TO schema_migrator;
 ```
 
-Role này có thể tạo index/constraint nhưng không cần quyền cập nhật nội dung Customer hoặc Product. Không cấp graph `WRITE` cho migration user nếu migration chỉ thay đổi schema.
+This role can create indexes/constraints without needing rights to update `Customer` or `Product` data. Do not grant graph `WRITE` to the migration user if the migration only alters schema.
 
-### Migration schema và migration dữ liệu là hai pha khác nhau
+### Schema Migration and Data Migration Are Two Different Phases
 
-Một migration có thể gồm:
+A migration may consist of:
 
-1. Tạo index hoặc constraint.
-2. Thêm label/relationship type/property name mới.
-3. Backfill hoặc chuyển đổi dữ liệu cũ.
+1. Creating indexes or constraints.
+2. Adding new labels, relationship types, or property names.
+3. Backfilling or transforming existing data.
 
-Hai bước đầu dùng database schema privileges. Bước backfill là thao tác dữ liệu, cần graph read/write privileges tương ứng. Nếu migration có backfill, nên dùng một role tạm thời hoặc phase credential riêng có quyền giới hạn theo label/property cần cập nhật; sau khi deploy xong, thu hồi quyền tạm thời.
+The first two steps use database schema privileges. The backfill step is a data operation requiring corresponding graph read/write privileges. If a migration includes a backfill, use a temporary role or separate phase credential restricted to the labels/properties being updated; once deployment finishes, revoke the temporary privileges.
 
-Quản lý schema trong database `appdb` cũng khác với provisioning database hoặc user/role ở cấp DBMS. Quyền `CREATE DATABASE`, `DROP DATABASE`, user management và role management không thuộc role schema migrator thông thường.
+Managing schema within `appdb` also differs from provisioning databases or users/roles at the DBMS level. `CREATE DATABASE`, `DROP DATABASE`, user management, and role management do not belong to a standard schema migrator role.
 
-## 8. Role chỉ gọi procedure
+## 8. Procedure Caller Role
 
-Quyền chạy procedure được cấp ở DBMS scope, ví dụ:
+Procedure execution rights are granted at the DBMS scope, for example:
 
 ```cypher
 GRANT ACCESS ON DATABASE appdb TO procedure_runner;
@@ -211,11 +211,11 @@ GRANT EXECUTE PROCEDURE acme.reporting.*
 ON DBMS TO procedure_runner;
 ```
 
-Role này được phép gọi các procedure trong namespace `acme.reporting`. Tên procedure được so khớp theo pattern; nên dùng namespace riêng cho procedure nội bộ thay vì cấp wildcard cho mọi procedure.
+This role is permitted to call procedures in the `acme.reporting` namespace. Procedure names are matched by pattern; use a dedicated namespace for internal procedures rather than granting a wildcard across all procedures.
 
-`EXECUTE PROCEDURE` chỉ cho phép gọi procedure. Các thao tác mà procedure thực hiện vẫn chịu kiểm tra quyền của user gọi. Nếu procedure đọc graph, caller cần graph read privilege phù hợp; nếu procedure ghi graph, caller cần graph write privilege phù hợp.
+`EXECUTE PROCEDURE` only allows invoking the procedure. Operations the procedure performs inside remain subject to the calling user's privileges. If the procedure reads the graph, the caller needs matching graph read privileges; if it writes to the graph, the caller needs matching graph write privileges.
 
-Ví dụ nếu `acme.reporting.customerSummary` chỉ đọc Customer và PURCHASED:
+For example, if `acme.reporting.customerSummary` only reads `Customer` and `PURCHASED`:
 
 ```cypher
 GRANT MATCH {*}
@@ -227,16 +227,16 @@ ON GRAPH appdb RELATIONSHIPS PURCHASED
 TO procedure_runner;
 ```
 
-Không cấp `WRITE` cho procedure runner chỉ vì procedure được gọi bằng `CALL`. Hãy xác định procedure có đọc hay ghi và cấp graph privilege đúng với hành vi đó.
+Do not grant `WRITE` to a procedure runner merely because procedures are invoked with `CALL`. Determine whether the procedure reads or writes and grant graph privileges matching its actual behavior.
 
-## 9. Phân biệt `EXECUTE PROCEDURE` và `EXECUTE BOOSTED PROCEDURE`
+## 9. Distinguishing `EXECUTE PROCEDURE` and `EXECUTE BOOSTED PROCEDURE`
 
-Neo4j hỗ trợ procedure chạy với quyền của user gọi hoặc chạy với quyền nâng cao (boosted):
+Neo4j supports running procedures with the caller's privileges or with elevated (boosted) privileges:
 
-- `EXECUTE PROCEDURE`: cho phép gọi procedure; procedure chạy theo privilege thông thường của user.
-- `EXECUTE BOOSTED PROCEDURE`: cho phép nâng quyền trong lúc procedure chạy, nhưng không tự cho phép gọi procedure.
+- `EXECUTE PROCEDURE`: allows calling the procedure; it runs with the user's normal privileges.
+- `EXECUTE BOOSTED PROCEDURE`: allows privilege elevation while the procedure runs, but does not by itself allow calling the procedure.
 
-Muốn chạy một procedure ở chế độ boosted, cần cả hai privilege:
+To run a procedure in boosted mode, both privileges are required:
 
 ```cypher
 GRANT EXECUTE PROCEDURE acme.reporting.exportSummary
@@ -246,27 +246,27 @@ GRANT EXECUTE BOOSTED PROCEDURE acme.reporting.exportSummary
 ON DBMS TO procedure_runner;
 ```
 
-Quyền nâng cao chỉ áp dụng trong lúc procedure thực thi. Nó có thể khiến procedure nhìn thấy hoặc thay đổi dữ liệu mà user thông thường không có quyền truy cập. Vì vậy, chỉ cấp boosted cho procedure cụ thể đã review code, input validation, output và side effect.
+Elevated privileges apply only while the procedure executes. They can allow a procedure to see or modify data the user normally cannot access. Therefore, grant boosted privileges only for specific procedures whose code, input validation, output, and side effects have been reviewed.
 
-Không dùng:
+Do not use:
 
 ```cypher
 GRANT EXECUTE BOOSTED PROCEDURE * ON DBMS TO procedure_runner;
 ```
 
-cho tài khoản runtime thông thường. Wildcard boosted có thể nâng quyền cho rất nhiều procedure, kể cả procedure được cài thêm sau này.
+for a standard runtime account. A boosted wildcard can elevate privileges for a vast set of procedures, including procedures installed later.
 
-### Admin procedure
+### Admin Procedures
 
-Procedure được đánh dấu `@Admin` cần quyền elevated để thực thi. Neo4j có `EXECUTE ADMIN PROCEDURES` tương đương cấp quyền thực thi và boosted cho các admin procedure. Đây là quyền rất mạnh; không cấp cho role gọi procedure nghiệp vụ thông thường. Nếu một tác vụ thực sự cần admin procedure, nên chạy bằng service account vận hành riêng, giới hạn thời gian và giám sát.
+Procedures annotated with `@Admin` require elevated privileges to run. Neo4j provides `EXECUTE ADMIN PROCEDURES`, which grants execution and boosted privileges for admin procedures. This is a very powerful privilege; do not grant it to roles calling normal business procedures. If a task genuinely requires an admin procedure, run it under a dedicated operational service account, time-bounded and monitored.
 
-User-defined function (UDF) có privilege riêng là `EXECUTE USER DEFINED FUNCTION` và `EXECUTE BOOSTED USER DEFINED FUNCTION`. Không dùng `EXECUTE PROCEDURE` để cấp quyền cho UDF; hãy kiểm tra đúng loại đối tượng được gọi.
+User-defined functions (UDFs) have their own privileges: `EXECUTE USER DEFINED FUNCTION` and `EXECUTE BOOSTED USER DEFINED FUNCTION`. Do not use `EXECUTE PROCEDURE` to grant rights for a UDF; verify the exact object type being invoked.
 
-## 10. Kiểm tra role `PUBLIC` trước khi tạo allowlist procedure
+## 10. Inspecting the `PUBLIC` Role Before Creating a Procedure Allowlist
 
-Neo4j tự gán role `PUBLIC` cho mọi user. Theo cấu hình mặc định, role này có quyền truy cập home database và quyền thực thi procedure/function. Vì vậy, chỉ cấp `EXECUTE PROCEDURE acme.reporting.*` cho một role riêng chưa chắc đã tạo được allowlist thực sự nếu user còn nhận quyền rộng qua `PUBLIC`.
+Neo4j automatically assigns the `PUBLIC` role to every user. Under default configuration, this role holds privileges to access the home database and execute procedures/functions. Therefore, merely granting `EXECUTE PROCEDURE acme.reporting.*` to a separate role may not create a true allowlist if the user still inherits broad permissions via `PUBLIC`.
 
-Kiểm tra quyền hiện tại:
+Inspect current privileges:
 
 ```cypher
 SHOW ROLE PUBLIC PRIVILEGES AS COMMANDS;
@@ -274,32 +274,32 @@ SHOW ROLE procedure_runner PRIVILEGES AS COMMANDS;
 SHOW USER app_procedure_user PRIVILEGES AS COMMANDS;
 ```
 
-Nếu `PUBLIC` đang cấp quyền thực thi rộng, hãy đánh giá tác động trước khi thay đổi. Có thể dùng `DENY EXECUTE PROCEDURE` cho procedure nhạy cảm để chặn quyền hiệu lực:
+If `PUBLIC` is granting broad execution rights, assess the impact before making changes. You can use `DENY EXECUTE PROCEDURE` for sensitive procedures to block effective access:
 
 ```cypher
 DENY EXECUTE PROCEDURE dbms.cluster*
 ON DBMS TO procedure_runner;
 ```
 
-Ví dụ trên chỉ là minh họa; chọn namespace thực sự cần chặn và kiểm tra các ứng dụng khác dùng chung role `PUBLIC` trước khi áp dụng chính sách ở cấp đó. `DENY` có ưu tiên hơn grant tương ứng, vì vậy một grant khác không thể đơn giản ghi đè deny.
+The example above is illustrative; select the namespaces that genuinely need blocking and check other applications sharing the `PUBLIC` role before enforcing policy at that level. `DENY` takes precedence over corresponding grants, so another grant cannot simply override a deny.
 
-## 11. Hiểu đúng `GRANT`, `DENY` và `REVOKE`
+## 11. Properly Understanding `GRANT`, `DENY`, and `REVOKE`
 
-| Lệnh | Ý nghĩa |
+| Statement | Meaning |
 | --- | --- |
-| `GRANT` | Cấp quyền cho role |
-| `DENY` | Từ chối quyền tương ứng; deny có ưu tiên hơn grant |
-| `REVOKE GRANT` | Gỡ privilege đã grant |
-| `REVOKE DENY` | Gỡ privilege đã deny |
-| `REVOKE` không ghi GRANT/DENY | Gỡ các privilege phù hợp theo cú pháp lệnh |
+| `GRANT` | Grants a privilege to a role |
+| `DENY` | Denies the corresponding privilege; deny takes precedence over grant |
+| `REVOKE GRANT` | Removes a granted privilege |
+| `REVOKE DENY` | Removes a denied privilege |
+| `REVOKE` without GRANT/DENY | Removes matching privileges according to statement syntax |
 
-`DENY` không xóa grant cũ. Ví dụ, nếu role có cả `GRANT EXECUTE PROCEDURE *` và `DENY EXECUTE PROCEDURE dbms.cluster.*`, quyền gọi nhóm `dbms.cluster.*` vẫn bị từ chối. Nếu muốn xóa grant ban đầu, dùng `REVOKE GRANT ...` thay vì chỉ thêm deny.
+`DENY` does not delete an earlier grant. For example, if a role has both `GRANT EXECUTE PROCEDURE *` and `DENY EXECUTE PROCEDURE dbms.cluster.*`, calling `dbms.cluster.*` procedures remains denied. If you want to remove the original grant, use `REVOKE GRANT ...` instead of just adding a deny.
 
-Không dùng `DENY` như cách thu hồi grant thông thường. Hãy phân biệt rõ: deny là chính sách chặn; revoke là thay đổi cấu hình privilege đã tồn tại.
+Do not use `DENY` as a routine way to undo a grant. Keep the distinction clear: deny is an explicit blocking policy; revoke modifies existing privilege configuration.
 
-## 12. Gán user riêng cho từng workload
+## 12. Assigning Dedicated Users per Workload
 
-Sau khi tạo role và cấp privilege, gán mỗi user đúng vai trò:
+After creating roles and granting privileges, assign each user its proper role:
 
 ```cypher
 GRANT ROLE app_reader TO app_read_user;
@@ -308,16 +308,16 @@ GRANT ROLE schema_migrator TO app_migration_user;
 GRANT ROLE procedure_runner TO app_procedure_user;
 ```
 
-Không gán `schema_migrator` cho user mà Spring Boot dùng trong production request. Pipeline deploy có thể lấy credential migration từ secret store trong thời gian chạy migration rồi bỏ credential khỏi môi trường runtime.
+Do not assign `schema_migrator` to the user Spring Boot uses during production requests. The deployment pipeline can fetch migration credentials from the secret store while running migrations and omit those credentials from the runtime environment.
 
-Nếu cùng một microservice có endpoint đọc và ghi, có hai hướng:
+If the same microservice exposes both read and write endpoints, there are two options:
 
-- Dùng service/process riêng cho read và write, mỗi service có một Driver credential và role tương ứng.
-- Tạo nhiều Driver/Neo4jClient/transaction manager có tên riêng trong cùng application context, sau đó inject đúng client/manager vào component phù hợp.
+- Run separate services/processes for reads and writes, each with a matching Driver credential and role.
+- Configure multiple named Driver/`Neo4jClient`/transaction manager beans in the same application context, then inject the appropriate client/manager into each component.
 
-Spring Boot mặc định thường cấu hình một Driver chính từ `spring.neo4j.authentication.username/password`. Nếu mọi repository và `Neo4jClient` dùng chung Driver đó, chúng cùng kết nối bằng một Neo4j identity. Việc thêm `@Transactional(readOnly = true)` không đổi credential hoặc privilege ở server.
+By default, Spring Boot configures one primary Driver from `spring.neo4j.authentication.username/password`. If all repositories and `Neo4jClient` share that Driver, they connect under the same Neo4j identity. Adding `@Transactional(readOnly = true)` does not change server-side credentials or privileges.
 
-### `readOnly = true` không thay thế RBAC
+### `readOnly = true` Does Not Replace RBAC
 
 ```java
 @Transactional(readOnly = true)
@@ -326,11 +326,11 @@ public List<Product> findProducts() {
 }
 ```
 
-`readOnly = true` là transaction hint/semantics ở tầng Spring và transaction manager. Nó không cấp quyền `MATCH`, cũng không biến một user có quyền ghi thành user chỉ đọc trong Neo4j. Nếu cần enforcement bảo mật, hãy dùng Neo4j role/privilege và credential đúng.
+`readOnly = true` is a transaction hint/semantics at the Spring and transaction manager layer. It does not grant `MATCH`, nor does it turn a write-capable user into a read-only user inside Neo4j. When security enforcement is required, use Neo4j roles/privileges and the right credentials.
 
-## 13. Gọi procedure từ Spring Data Neo4j
+## 13. Calling Procedures from Spring Data Neo4j
 
-Procedure có thể được gọi bằng `Neo4jClient` hoặc custom repository query. Ví dụ:
+Procedures can be invoked with `Neo4jClient` or custom repository queries. Example:
 
 ```java
 import java.util.Map;
@@ -361,18 +361,18 @@ public class ReportingProcedureClient {
 }
 ```
 
-Driver credential của `Neo4jClient` phải thuộc user được cấp `EXECUTE PROCEDURE` cho procedure này. Nếu procedure chạy trong transaction Spring, nó dùng cùng connection identity/transaction context của client tương ứng. Không kỳ vọng procedure tự chuyển sang user migration hoặc admin.
+The Driver credential used by `Neo4jClient` must belong to a user granted `EXECUTE PROCEDURE` for this procedure. If the procedure runs inside a Spring transaction, it shares the connection identity and transaction context of that client. Do not expect a procedure to switch automatically to the migration or admin user.
 
-Nếu ứng dụng cần gọi procedure bằng một user khác, cấu hình client/Driver riêng cho workload đó hoặc dùng cơ chế impersonation đã được quản trị và cấp quyền đúng. Không truyền username tùy ý từ request để thay đổi security principal.
+If the application needs to invoke a procedure as another user, configure a separate client/Driver for that workload or use a properly governed and authorized impersonation mechanism. Never pass an arbitrary username from a request to switch the security principal.
 
-## 14. Tách schema migration khỏi runtime Spring Boot
+## 14. Separating Schema Migration from Spring Boot Runtime
 
-Quy trình triển khai nên có hai loại credential:
+The deployment pipeline should use two distinct credential sets:
 
 ```mermaid
 flowchart TD
     A[CI/CD deploy] --> B[Schema migration job]
-    B --> C[Credential schema_migrator]
+    B --> C[schema_migrator credential]
     C --> D[CREATE INDEX / CONSTRAINT / NAME MANAGEMENT]
     A --> E[Start application]
     E --> F[Runtime credential]
@@ -380,7 +380,7 @@ flowchart TD
     G --> H[Neo4j graph]
 ```
 
-Ví dụ cấu hình runtime chỉ chứa user ứng dụng:
+Example runtime configuration containing only the application user:
 
 ```yaml
 spring:
@@ -391,13 +391,13 @@ spring:
       password: ${NEO4J_RUNTIME_PASSWORD}
 ```
 
-Migration job nhận `NEO4J_MIGRATION_USER` và `NEO4J_MIGRATION_PASSWORD` từ secret store trong pipeline deploy. Không đưa migration credential vào image hoặc biến môi trường của pod runtime sau khi migration kết thúc.
+The migration job retrieves `NEO4J_MIGRATION_USER` and `NEO4J_MIGRATION_PASSWORD` from the secret store during the deploy pipeline. Do not place migration credentials into container images or runtime pod environment variables after migration completes.
 
-Nếu migration cần data backfill, hãy cấp graph privileges tạm thời trong đúng thời gian migration và thu hồi sau khi hoàn tất. Không gộp quyền DDL và quyền DML vào một tài khoản vĩnh viễn chỉ vì migration tool dùng một connection.
+If a migration requires a data backfill, grant temporary graph privileges strictly for the migration duration and revoke them upon completion. Do not permanently combine DDL and DML privileges onto one account just because the migration tool uses a single connection.
 
-## 15. Kiểm tra privilege sau khi cấu hình
+## 15. Verifying Privileges After Configuration
 
-Không nên chỉ đọc script `GRANT` rồi giả định user có đúng quyền. Kiểm tra role và quyền hiệu lực:
+Do not just read a `GRANT` script and assume the user has the right permissions. Inspect roles and effective privileges:
 
 ```cypher
 SHOW ROLES;
@@ -409,83 +409,83 @@ SHOW ROLE procedure_runner PRIVILEGES AS COMMANDS;
 SHOW USER app_read_user PRIVILEGES AS COMMANDS;
 ```
 
-Kiểm tra user riêng biệt quan trọng vì quyền hiệu lực có thể đến từ nhiều role, bao gồm `PUBLIC` và built-in roles. Hãy xác minh không có role ngoài ý muốn như `publisher`, `architect` hoặc `admin` được gán cho user runtime.
+Checking individual users is essential because effective permissions may come from multiple roles, including `PUBLIC` and built-in roles. Verify that unintended roles such as `publisher`, `architect`, or `admin` are not assigned to runtime users.
 
-## 16. Kiểm thử ma trận quyền
+## 16. Testing the Privilege Matrix
 
-Kiểm thử authorization nên có cả thao tác được phép và thao tác phải bị từ chối:
+Authorization testing should cover both allowed actions and actions that must be denied:
 
-| User | Thao tác | Kỳ vọng |
+| User | Action | Expected Outcome |
 | --- | --- | --- |
-| `app_read_user` | `MATCH` Customer/Product | Thành công |
-| `app_read_user` | `CREATE` Product | Bị từ chối |
-| `app_read_user` | `CREATE INDEX` | Bị từ chối |
-| `app_write_user` | `MERGE` Product đã có label/property | Thành công |
-| `app_write_user` | `DROP CONSTRAINT` | Bị từ chối |
-| `app_migration_user` | `CREATE INDEX` hoặc `CREATE CONSTRAINT` | Thành công |
-| `app_migration_user` | `DELETE` Customer | Bị từ chối nếu không cấp graph delete |
-| `app_procedure_user` | `CALL acme.reporting.customerSummary` | Thành công |
-| `app_procedure_user` | Gọi procedure ngoài allowlist | Bị từ chối theo chính sách hiệu lực |
-| `app_procedure_user` | `CALL` admin procedure | Bị từ chối nếu không cấp admin/boosted privilege |
+| `app_read_user` | `MATCH` Customer/Product | Succeeds |
+| `app_read_user` | `CREATE` Product | Denied |
+| `app_read_user` | `CREATE INDEX` | Denied |
+| `app_write_user` | `MERGE` Product with existing label/property | Succeeds |
+| `app_write_user` | `DROP CONSTRAINT` | Denied |
+| `app_migration_user` | `CREATE INDEX` or `CREATE CONSTRAINT` | Succeeds |
+| `app_migration_user` | `DELETE` Customer | Denied unless graph delete was granted |
+| `app_procedure_user` | `CALL acme.reporting.customerSummary` | Succeeds |
+| `app_procedure_user` | Call procedure outside allowlist | Denied per effective policy |
+| `app_procedure_user` | `CALL` admin procedure | Denied unless admin/boosted privilege was granted |
 
-Chạy integration test với Neo4j Enterprise hoặc Aura tier hỗ trợ fine-grained RBAC. Mock `Neo4jClient` không thể xác minh server-side authorization. Với mỗi role, kiểm tra cả query hợp lệ lẫn query cố ý vượt quyền.
+Run integration tests against Neo4j Enterprise or an Aura tier that supports fine-grained RBAC. Mocking `Neo4jClient` cannot verify server-side authorization. For each role, test both valid queries and intentionally over-privileged queries.
 
-## 17. Built-in roles và khi nào nên dùng custom role
+## 17. Built-in Roles and When to Use Custom Roles
 
-Neo4j có các built-in role như `reader`, `editor`, `publisher`, `architect` và `admin`. Chúng tiện cho nhu cầu chung, nhưng thường rộng hơn một workload cụ thể:
+Neo4j provides built-in roles such as `reader`, `editor`, `publisher`, `architect`, and `admin`. They are convenient for general use, but are often broader than a specific workload requires:
 
-| Built-in role | Phạm vi khái quát |
+| Built-in Role | General Scope |
 | --- | --- |
-| `reader` | Đọc graph trên các database được role cho phép |
-| `editor` | Đọc và ghi dữ liệu hiện có |
-| `publisher` | Đọc/ghi và tạo label, relationship type, property name mới |
-| `architect` | Publisher cộng quản lý index/constraint |
-| `admin` | Quản trị rộng ở cấp DBMS |
+| `reader` | Reads graphs across databases permitted to the role |
+| `editor` | Reads and writes existing data |
+| `publisher` | Reads/writes and creates new labels, relationship types, and property names |
+| `architect` | Publisher plus index/constraint management |
+| `admin` | Broad DBMS-level administration |
 
-Nếu mục tiêu là tách rõ runtime write với schema migration, không nên dùng `architect` cho runtime writer vì role này bao gồm quyền quản lý index/constraint. Nếu cần giới hạn graph, property hoặc procedure cụ thể, hãy tạo custom role và privilege theo đúng scope.
+If the goal is to cleanly separate runtime writes from schema migrations, do not assign `architect` to a runtime writer because that role includes index/constraint management. When you need to restrict specific graphs, properties, or procedures, create custom roles and scoped privileges.
 
-## 18. Giới hạn theo edition và deployment
+## 18. Edition and Deployment Limitations
 
-Fine-grained RBAC với graph/database/DBMS privileges và custom privilege management cần Neo4j Enterprise Edition hoặc AuraDB tier hỗ trợ như Business Critical và Virtual Dedicated Cloud. Community Edition và Aura tier không hỗ trợ cùng mức fine-grained privilege control; cần kiểm tra edition/tier thực tế trước khi thiết kế role matrix phụ thuộc vào các privilege này.
+Fine-grained RBAC with graph/database/DBMS privileges and custom privilege management requires Neo4j Enterprise Edition or supported AuraDB tiers such as Business Critical and Virtual Dedicated Cloud. Community Edition and standard Aura tiers do not support the same level of fine-grained privilege control; verify your actual edition/tier before designing a role matrix that depends on these privileges.
 
-Một số built-in role có sẵn không đồng nghĩa mọi lệnh `GRANT`, `DENY`, `EXECUTE BOOSTED` hoặc property-based access control đều khả dụng trên mọi edition. Hãy đối chiếu phiên bản server và `SHOW SUPPORTED PRIVILEGES` trong môi trường triển khai.
+Having some built-in roles available does not mean every `GRANT`, `DENY`, `EXECUTE BOOSTED`, or property-based access control command is available on every edition. Cross-check your server version and run `SHOW SUPPORTED PRIVILEGES` in the deployment environment.
 
-## 19. Lỗi thường gặp
+## 19. Common Mistakes
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Reader không truy vấn được database | Có graph `MATCH` nhưng thiếu database `ACCESS` | Cấp `ACCESS ON DATABASE` |
-| Reader thấy node nhưng không đọc được property | Có `TRAVERSE` nhưng thiếu `READ`, hoặc property bị deny | Cấp `MATCH`/`READ` đúng property và kiểm tra deny |
-| Writer dùng `MERGE` bị từ chối | Thiếu quyền `MATCH`, `CREATE` hoặc `SET PROPERTY` trong compound privilege | Cấp `MERGE` đúng graph element hoặc quyền thành phần |
-| Writer tạo label mới thất bại | Thiếu `CREATE NEW LABEL` trên database | Đưa token creation vào migration hoặc cấp quyền có scope |
-| Migration tạo index thất bại | Thiếu `CREATE INDEX` hoặc database access | Cấp database privilege tương ứng |
-| Migration tạo constraint thất bại | Thiếu `CREATE CONSTRAINT` | Cấp quyền trên database đích |
-| Procedure có execute privilege nhưng vẫn lỗi khi đọc graph | Procedure chạy theo privilege của caller | Cấp graph read/write privilege cần thiết hoặc đánh giá boosted thật kỹ |
-| Procedure không chạy boosted | Chỉ có `EXECUTE BOOSTED PROCEDURE` mà thiếu `EXECUTE PROCEDURE` | Cấp cả hai cho đúng procedure |
-| Procedure ngoài allowlist vẫn chạy | User thừa quyền từ `PUBLIC` hoặc role khác | Kiểm tra quyền user hiệu lực và targeted DENY |
-| Runtime user có quyền DDL | Bị gán role `architect` hoặc `schema_migrator` | Tách user/role và thu hồi quyền không cần thiết |
-| DENY không gỡ grant cũ | Nhầm `DENY` với `REVOKE` | Dùng `REVOKE GRANT` để xóa grant |
+| Reader cannot query database | Has graph `MATCH` but lacks database `ACCESS` | Grant `ACCESS ON DATABASE` |
+| Reader sees node but cannot read property | Has `TRAVERSE` without `READ`, or property is denied | Grant `MATCH`/`READ` on the right properties and check denies |
+| Writer using `MERGE` is denied | Missing `MATCH`, `CREATE`, or `SET PROPERTY` in compound privilege | Grant `MERGE` on the right graph elements or individual privileges |
+| Writer fails to create a new label | Missing `CREATE NEW LABEL` on database | Move token creation into migrations or grant scoped privilege |
+| Migration fails to create index | Missing `CREATE INDEX` or database access | Grant the corresponding database privilege |
+| Migration fails to create constraint | Missing `CREATE CONSTRAINT` | Grant the privilege on the target database |
+| Procedure has execute privilege yet fails reading graph | Procedure runs with the caller's privileges | Grant required graph read/write privileges or carefully evaluate boosted |
+| Procedure does not run boosted | Has `EXECUTE BOOSTED PROCEDURE` without `EXECUTE PROCEDURE` | Grant both for the exact procedure |
+| Out-of-allowlist procedure still runs | User inherits permission from `PUBLIC` or another role | Inspect user effective privileges and apply targeted DENY |
+| Runtime user has DDL permissions | Assigned `architect` or `schema_migrator` role | Separate users/roles and revoke unnecessary privileges |
+| DENY does not remove an earlier grant | Confusing `DENY` with `REVOKE` | Use `REVOKE GRANT` to remove the grant |
 
-## 20. Checklist vận hành
+## 20. Operational Checklist
 
-1. Liệt kê workload: đọc, ghi, schema migration, procedure execution và DBMS provisioning.
-2. Tạo user riêng cho runtime reader, runtime writer, migration và procedure caller.
-3. Cấp `ACCESS` đúng database trước khi cấp graph privilege.
-4. Giới hạn `MATCH` theo label, relationship type và property cần đọc.
-5. Dùng `MERGE` hoặc các write privilege cụ thể; tránh `WRITE` nếu không cần toàn bộ thao tác ghi.
-6. Giữ `CREATE INDEX`, `CREATE CONSTRAINT` và `NAME MANAGEMENT` ở migration identity.
-7. Cấp `EXECUTE PROCEDURE` theo tên procedure; không wildcard toàn DBMS nếu không có lý do.
-8. Chỉ cấp `EXECUTE BOOSTED PROCEDURE` khi đã review rủi ro và cấp đồng thời execute thường.
-9. Kiểm tra quyền mặc định từ `PUBLIC` và mọi built-in role được gán.
-10. Kiểm tra quyền hiệu lực bằng `SHOW USER ... PRIVILEGES`.
-11. Kiểm thử cả thao tác hợp lệ và thao tác phải bị từ chối trên Neo4j thật.
-12. Lưu secret ngoài source code, xoay credential và thu hồi quyền tạm sau migration.
+1. Inventory workloads: reads, writes, schema migrations, procedure execution, and DBMS provisioning.
+2. Create dedicated users for runtime reader, runtime writer, migration, and procedure caller.
+3. Grant `ACCESS` on the right database before granting graph privileges.
+4. Restrict `MATCH` to the labels, relationship types, and properties that must be read.
+5. Use `MERGE` or specific write privileges; avoid `WRITE` unless all write operations are required.
+6. Keep `CREATE INDEX`, `CREATE CONSTRAINT`, and `NAME MANAGEMENT` on the migration identity.
+7. Grant `EXECUTE PROCEDURE` by procedure name; avoid DBMS-wide wildcards without justification.
+8. Grant `EXECUTE BOOSTED PROCEDURE` only after risk review and alongside standard execute.
+9. Inspect default permissions from `PUBLIC` and any assigned built-in roles.
+10. Verify effective privileges using `SHOW USER ... PRIVILEGES`.
+11. Test both allowed operations and operations that must be denied against real Neo4j.
+12. Store secrets outside source code, rotate credentials, and revoke temporary privileges after migrations.
 
-## Kết luận
+## Conclusion
 
-Tách quyền đọc, ghi, migration và procedure bằng các Neo4j user/role riêng giúp giới hạn tác động khi ứng dụng lỗi hoặc credential bị lộ. Reader cần `ACCESS` và `MATCH`; writer cần graph privileges phù hợp với `MERGE`, `CREATE`, `SET` hoặc `DELETE`; migrator cần database privileges cho index, constraint và name management; procedure caller cần `EXECUTE PROCEDURE` đúng tên và chỉ nhận boosted khi thật sự cần. Luôn phân biệt graph, database và DBMS scope, kiểm tra quyền kế thừa từ `PUBLIC`, xác minh privilege hiệu lực và chạy test âm để chứng minh các thao tác vượt quyền bị từ chối.
+Separating read, write, migration, and procedure privileges using distinct Neo4j users and roles limits the blast radius when applications have bugs or credentials leak. Readers need `ACCESS` and `MATCH`; writers need graph privileges tailored to `MERGE`, `CREATE`, `SET`, or `DELETE`; migrators need database privileges for indexes, constraints, and name management; procedure callers need named `EXECUTE PROCEDURE` rights and should receive boosted mode only when truly necessary. Always distinguish graph, database, and DBMS scopes, inspect privileges inherited from `PUBLIC`, verify effective privileges, and run negative tests to prove out-of-scope operations are denied.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Operations Manual — Role-based access control](https://neo4j.com/docs/operations-manual/current/authentication-authorization/manage-privileges/)
 - [Neo4j Operations Manual — Read privileges](https://neo4j.com/docs/operations-manual/current/authentication-authorization/privileges-reads/)

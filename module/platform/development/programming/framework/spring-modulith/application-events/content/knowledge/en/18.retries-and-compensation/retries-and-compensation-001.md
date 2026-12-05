@@ -1,54 +1,54 @@
 # Retry event
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và giữ ranh giới module rõ ràng. Khi một listener gặp lỗi, ứng dụng cần một cách thử xử lý lại mà không làm mất sự kiện và không tạo ra tác dụng phụ lặp ngoài ý muốn. Đây là vai trò của retry event.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate through business events, reducing direct dependencies and keeping module boundaries clear. When a listener encounters an error, the application needs a way to retry processing without losing the event and without creating unintended duplicate side effects. This is the role of event retry.
 
-Bài này tập trung vào vòng đời một lần giao sự kiện đến listener, cách Spring Modulith ghi nhận publication chưa hoàn tất, cách kích hoạt retry và các điều kiện để retry an toàn. Retry xử lý lỗi kỹ thuật có thể phục hồi; compensation xử lý trạng thái nghiệp vụ cần được đảo hoặc điều chỉnh khi không thể tiếp tục quy trình ban đầu.
+This lesson focuses on the lifecycle of delivering an event to a listener, how Spring Modulith records incomplete publications, how to trigger retries, and the conditions for safe retries. Retry handles recoverable technical errors; compensation handles business state that needs to be reversed or adjusted when the original workflow cannot continue.
 
-## 1. Vì sao listener cần retry?
+## 1. Why do listeners need retry?
 
-Giả sử module Order lưu đơn hàng và phát sự kiện OrderPlaced. Module Inventory nhận sự kiện để giữ hàng. Giao dịch tạo đơn hàng có thể đã commit thành công, nhưng listener giữ hàng lại gặp timeout khi gọi dịch vụ kho. Nếu chỉ dựa vào lời gọi listener trong bộ nhớ, tiến trình có thể dừng trước khi xử lý xong và ứng dụng không còn cách biết sự kiện nào chưa được giao thành công.
+Suppose the Order module saves an order and publishes an OrderPlaced event. The Inventory module receives the event to reserve stock. The order creation transaction may have committed successfully, but the inventory reservation listener encounters a timeout when calling the inventory service. Relying only on in-memory listener calls means the process could stop before finishing, leaving the application with no way to know which events were not delivered successfully.
 
-Các lỗi thường gặp gồm:
+Common errors include:
 
-- Dịch vụ phụ thuộc tạm thời không khả dụng hoặc trả về lỗi mạng.
-- Cơ sở dữ liệu, message broker hay API bên ngoài bị timeout.
-- Giới hạn tốc độ khiến lời gọi bị từ chối tạm thời.
-- Ứng dụng khởi động lại đúng lúc listener đang xử lý.
-- Listener đã thực hiện một phần công việc rồi mới phát sinh lỗi.
+- Dependent services are temporarily unavailable or return network errors.
+- Databases, message brokers, or external APIs time out.
+- Rate limiting causes calls to be temporarily rejected.
+- The application restarts right while the listener is processing.
+- The listener has completed part of the work before an error occurs.
 
-Không phải lỗi nào cũng nên retry. Timeout, lỗi kết nối và HTTP 503 thường có thể phục hồi. Dữ liệu không hợp lệ, vi phạm quy tắc nghiệp vụ hoặc yêu cầu bị từ chối vĩnh viễn cần được sửa dữ liệu, xử lý thủ công hoặc bù trừ. Retry vô hạn một lỗi không thể phục hồi chỉ làm tăng tải và che khuất nguyên nhân.
+Not every error should be retried. Timeouts, connection errors, and HTTP 503 are usually recoverable. Invalid data, business rule violations, or permanently rejected requests require data fixes, manual handling, or compensation. Infinitely retrying an unrecoverable error only increases load and obscures the root cause.
 
-## 2. Vòng đời publication trong Spring Modulith
+## 2. Publication lifecycle in Spring Modulith
 
-Spring Modulith cung cấp Event Publication Registry để theo dõi việc giao một event đến từng transactional listener. Registry lưu một publication cho mỗi listener cần nhận event. Khi listener xử lý thành công, publication được đánh dấu hoàn tất. Nếu listener thất bại, publication vẫn ở trạng thái chưa hoàn tất để ứng dụng có thể kiểm tra và gửi lại.
+Spring Modulith provides the Event Publication Registry to track the delivery of an event to each transactional listener. The registry stores one publication for each listener that needs to receive the event. When a listener processes successfully, the publication is marked as completed. If the listener fails, the publication remains in an incomplete state so the application can inspect and resubmit it.
 
-Với listener dùng **@ApplicationModuleListener**, luồng xử lý thông thường có các đặc điểm:
+For listeners using **@ApplicationModuleListener**, the typical processing flow has the following characteristics:
 
-- Listener được gọi sau khi giao dịch phát event commit.
-- Việc xử lý listener diễn ra bất đồng bộ.
-- Listener chạy trong một giao dịch riêng, độc lập với giao dịch đã phát event.
+- The listener is invoked after the transaction that published the event commits.
+- Listener processing runs asynchronously.
+- The listener executes in its own separate transaction, independent of the transaction that published the event.
 
-Nhờ vậy, lỗi ở module nhận không làm rollback giao dịch nghiệp vụ đã commit ở module phát. Registry cũng có thể ghi nhận publication chưa hoàn tất để khôi phục sau đó.
+As a result, an error in the receiving module does not roll back the already-committed business transaction in the publishing module. The registry can also record incomplete publications for later recovery.
 
 ~~~mermaid
 flowchart TD
-    A["OrderService lưu đơn hàng"] --> B["Phát OrderPlaced trong transaction"]
-    B --> C["Registry ghi publication cho listener"]
-    C --> D{"Transaction commit?"}
-    D -->|Không| E["Rollback: publication cùng transaction bị rollback"]
-    D -->|Có| F["Listener bắt đầu xử lý sau commit"]
-    F --> G{"Listener thành công?"}
-    G -->|Có| H["Đánh dấu publication completed"]
-    G -->|Không| I["Publication còn incomplete"]
-    I --> J["Retry theo chính sách ứng dụng"]
+    A["OrderService saves the order"] --> B["Publish OrderPlaced in transaction"]
+    B --> C["Registry records publication for listener"]
+    C --> D{"Transaction committed?"}
+    D -->|No| E["Rollback: publication is rolled back with transaction"]
+    D -->|Yes| F["Listener starts processing after commit"]
+    F --> G{"Listener succeeded?"}
+    G -->|Yes| H["Mark publication completed"]
+    G -->|No| I["Publication remains incomplete"]
+    I --> J["Retry per application policy"]
     J --> F
 ~~~
 
-Registry chỉ phát huy tác dụng bền vững khi ứng dụng dùng implementation lưu publication vào cơ sở dữ liệu phù hợp, chẳng hạn adapter JDBC hoặc JPA của Spring Modulith. Cần cấu hình dependency, schema và transaction manager tương ứng với cách ứng dụng đang lưu dữ liệu. Nếu chỉ dùng cơ chế lưu trong bộ nhớ, trạng thái theo dõi có thể mất khi tiến trình dừng; cách đó không đáp ứng yêu cầu phục hồi qua lần khởi động lại.
+The registry only provides durable tracking when the application uses an implementation that persists publications to an appropriate database, such as Spring Modulith's JDBC or JPA adapter. Dependencies, schema, and transaction manager must be configured to match how the application stores data. If only an in-memory mechanism is used, tracking state can be lost when the process stops; that approach does not satisfy recovery requirements across restarts.
 
-## 3. Phát event và xử lý bằng module listener
+## 3. Publishing events and handling with module listeners
 
-Event nên mô tả một sự kiện nghiệp vụ đã xảy ra, mang dữ liệu đủ để listener xử lý mà không phải truy cập trực tiếp repository nội bộ của module phát. Nên có một mã định danh ổn định để hỗ trợ chống xử lý trùng.
+An event should describe a business occurrence that has already happened, carrying enough data for the listener to process without directly accessing internal repositories of the publishing module. It should include a stable identifier to support deduplication.
 
 ~~~java
 public record OrderPlaced(
@@ -58,7 +58,7 @@ public record OrderPlaced(
 ) {}
 ~~~
 
-Module Order phát event trong cùng transaction với thao tác lưu đơn hàng:
+The Order module publishes the event within the same transaction as saving the order:
 
 ~~~java
 @Service
@@ -90,7 +90,7 @@ class OrderService {
 }
 ~~~
 
-Module Inventory đăng ký listener để giữ hàng:
+The Inventory module registers a listener to reserve stock:
 
 ~~~java
 @Component
@@ -109,13 +109,13 @@ class ReserveInventoryOnOrderPlaced {
 }
 ~~~
 
-Lời gọi **publishEvent** không có nghĩa listener đã hoàn thành ngay tại thời điểm đó. Module phát chỉ công bố sự kiện trong transaction của nó. Registry theo dõi publication, còn listener xử lý sau commit theo cấu hình của annotation. Vì vậy, module Order không cần gọi trực tiếp InventoryService và không cần biết chi tiết giữ hàng được triển khai ra sao.
+Calling **publishEvent** does not mean the listener has finished at that moment. The publishing module only publishes the event within its transaction. The registry tracks the publication, while the listener processes after commit according to the annotation's configuration. Thus, the Order module does not need to call InventoryService directly and does not need to know how stock reservation is implemented.
 
-Event là hợp đồng giữa các module. Khi thay đổi cấu trúc event, cần cân nhắc các listener đang tiêu thụ hợp đồng đó. Tránh đưa entity JPA, repository hoặc đối tượng nội bộ có vòng đời phụ thuộc persistence vào payload. Một event nhỏ, bất biến và có phiên bản rõ ràng sẽ dễ lưu trữ, phát lại và tương thích hơn.
+An event is a contract between modules. When changing an event's structure, consider the listeners consuming that contract. Avoid putting JPA entities, repositories, or internal objects with persistence-dependent lifecycles into the payload. A small, immutable, and clearly versioned event is easier to store, replay, and keep compatible.
 
-## 4. Kích hoạt retry từ publication chưa hoàn tất
+## 4. Triggering retry from incomplete publications
 
-Có thể dùng **IncompleteEventPublications** để yêu cầu Spring Modulith gửi lại các publication chưa hoàn tất. Ví dụ sau cung cấp một thao tác retry các publication cũ hơn một khoảng thời gian:
+You can use **IncompleteEventPublications** to ask Spring Modulith to resubmit incomplete publications. The following example provides an operation to retry publications older than a certain duration:
 
 ~~~java
 @Component
@@ -135,7 +135,7 @@ class EventPublicationRetry {
 }
 ~~~
 
-Ứng dụng có thể gọi thao tác này từ một tác vụ vận hành, một job được lập lịch hoặc một luồng quản trị có phân quyền. Ngưỡng thời gian giúp tránh gửi lại publication vừa được tạo hoặc listener có thể vẫn đang xử lý. Nếu chỉ muốn gửi lại một nhóm event cụ thể, API cũng hỗ trợ lọc publication:
+The application can invoke this operation from an operational task, a scheduled job, or a role-restricted administrative flow. The age threshold helps avoid resubmitting publications that were just created or that a listener might still be processing. If you only want to resubmit a specific group of events, the API also supports filtering publications:
 
 ~~~java
 public void retryOrderPlacedPublications() {
@@ -145,35 +145,35 @@ public void retryOrderPlacedPublications() {
 }
 ~~~
 
-Bộ lọc theo kiểu event là ví dụ đơn giản. Trong ứng dụng thực tế, cần cân nhắc cả listener đích, thời điểm phát, trạng thái quy trình và nguyên nhân lỗi nếu những thông tin đó được quản lý ở tầng ứng dụng. Chỉ gọi retry cho publication đã đủ điều kiện theo chính sách.
+Filtering by event type is a simple example. In a real application, you should also consider the target listener, publication timestamp, workflow state, and failure cause if that information is managed at the application layer. Only trigger retries for publications eligible under the policy.
 
-Event Publication Registry theo dõi publication đã hoàn tất hay còn dang dở. Ứng dụng vẫn cần thiết kế chính sách retry phù hợp: khoảng chờ, số lần thử tối đa, backoff, jitter, ngắt retry khi dịch vụ phụ thuộc đang lỗi diện rộng và cách đưa trường hợp vượt giới hạn sang xử lý thủ công. Không nên chạy một job gửi lại liên tục mà không có giới hạn, vì listener lỗi cố định có thể bị gọi dồn dập.
+The Event Publication Registry tracks whether publications are completed or still incomplete. The application still needs to design an appropriate retry policy: wait intervals, maximum attempts, backoff, jitter, halting retries when a dependent service has a widespread outage, and how to route cases exceeding limits to manual handling. Do not run a resubmission job continuously without limits, because a permanently failing listener could be invoked repeatedly in bursts.
 
-Một chính sách cơ bản có thể phân loại như sau:
+A basic policy can be categorized as follows:
 
-| Loại lỗi | Hướng xử lý |
+| Error type | Handling approach |
 |---|---|
-| Timeout, mất kết nối, HTTP 503 | Retry có backoff và jitter |
-| HTTP 429 hoặc bị giới hạn tốc độ | Tôn trọng thời gian chờ từ dịch vụ, sau đó retry |
-| Dữ liệu thiếu hoặc sai định dạng | Dừng retry tự động, chuyển sang sửa dữ liệu |
-| Vi phạm quy tắc nghiệp vụ | Ghi nhận kết quả nghiệp vụ; cân nhắc compensation |
-| Vượt số lần retry | Đưa vào hàng chờ xử lý thủ công hoặc quy trình bù trừ |
+| Timeout, connection loss, HTTP 503 | Retry with backoff and jitter |
+| HTTP 429 or rate limited | Respect wait duration from service, then retry |
+| Missing or malformed data | Stop automatic retry, route to data correction |
+| Business rule violation | Record business outcome; consider compensation |
+| Retry limit exceeded | Route to manual handling queue or compensation workflow |
 
-Backoff tăng dần giúp giảm tải khi dịch vụ phụ thuộc đang phục hồi. Jitter phân tán thời điểm retry của nhiều event, tránh việc tất cả listener cùng gọi lại một dịch vụ tại một thời điểm. Số lần retry và thời gian chờ phải phù hợp với mức độ quan trọng, thời hạn nghiệp vụ và khả năng chịu tải của hệ thống.
+Increasing backoff helps reduce load while a dependent service is recovering. Jitter spreads out retry timing across multiple events, avoiding all listeners calling the same service simultaneously. Retry counts and wait durations must align with criticality, business deadlines, and system load capacity.
 
-## 5. Làm listener idempotent để retry an toàn
+## 5. Making listeners idempotent for safe retries
 
-Một tình huống quan trọng là listener đã thực hiện tác dụng phụ thành công nhưng tiến trình dừng trước khi registry kịp ghi nhận publication hoàn tất. Khi phục hồi, cùng event có thể được giao lại. Do đó, không thể giả định một listener chỉ chạy đúng một lần.
+An important scenario is when a listener has successfully executed a side effect, but the process stops before the registry can mark the publication as completed. Upon recovery, the same event may be delivered again. Therefore, you cannot assume a listener will run strictly once.
 
-Listener cần idempotent: nhận cùng một event nhiều lần vẫn đưa hệ thống về cùng một trạng thái nghiệp vụ như xử lý một lần. Có thể thực hiện theo các cách sau:
+Listeners must be idempotent: receiving the same event multiple times still brings the system to the same business state as processing it once. This can be achieved in the following ways:
 
-1. Gắn eventId duy nhất vào payload và dùng nó làm khóa chống trùng.
-2. Với thay đổi dữ liệu nội bộ, ghi dấu event đã xử lý và cập nhật dữ liệu nghiệp vụ trong cùng một transaction.
-3. Đặt unique constraint cho eventId trong bảng inbox hoặc bảng theo dõi xử lý.
-4. Với API bên ngoài, truyền eventId làm idempotency key nếu nhà cung cấp hỗ trợ.
-5. Nếu dịch vụ bên ngoài không hỗ trợ idempotency key, lưu trạng thái từng bước và đối soát kết quả trước khi gửi lại.
+1. Attach a unique eventId to the payload and use it as a deduplication key.
+2. For internal data changes, record that the event was processed and update business data within the same transaction.
+3. Place a unique constraint on eventId in an inbox table or processing tracking table.
+4. For external APIs, pass eventId as an idempotency key if supported by the provider.
+5. If an external service does not support idempotency keys, persist step-by-step state and reconcile results before resending.
 
-Ví dụ, một bảng inbox có thể lưu eventId đã được xử lý:
+For example, an inbox table can store processed eventIds:
 
 ~~~sql
 CREATE TABLE processed_event (
@@ -182,75 +182,74 @@ CREATE TABLE processed_event (
 );
 ~~~
 
-Khi nhận event, listener cố ghi eventId vào bảng này trong cùng transaction với thay đổi nghiệp vụ. Nếu khóa đã tồn tại, listener biết event đã được xử lý và có thể kết thúc an toàn. Nếu transaction thất bại, cả dấu xử lý và thay đổi nghiệp vụ cùng rollback. Cú pháp xử lý xung đột cụ thể phụ thuộc hệ quản trị cơ sở dữ liệu.
+When receiving an event, the listener attempts to insert eventId into this table within the same transaction as the business update. If the key already exists, the listener knows the event was already processed and can exit safely. If the transaction fails, both the processing marker and the business changes roll back together. Exact conflict-handling syntax depends on the database management system.
 
-Với lời gọi ra ngoài transaction cơ sở dữ liệu, idempotency key là đặc biệt quan trọng. Ví dụ, nếu cổng thanh toán đã nhận yêu cầu hoàn tiền nhưng kết nối bị ngắt trước khi ứng dụng nhận phản hồi, retry bằng một yêu cầu mới có thể tạo hai lần hoàn tiền. Dùng cùng khóa idempotency cho mọi lần thử của cùng một nghiệp vụ giúp nhà cung cấp nhận diện đó là cùng một yêu cầu.
+For calls outside the database transaction, an idempotency key is especially critical. For instance, if a payment gateway receives a refund request but the connection drops before the application gets the response, retrying with a new request could issue two refunds. Using the same idempotency key for all attempts of the same business operation lets the provider recognize it as the same request.
 
-Không nên coi Event Publication Registry là cam kết exactly-once cho mọi tác dụng phụ. Registry giúp lưu trạng thái và khôi phục publication; việc chống tác dụng phụ trùng vẫn thuộc trách nhiệm của listener và hệ thống được gọi.
+Do not treat the Event Publication Registry as an exactly-once guarantee for all side effects. The registry helps persist state and recover publications; preventing duplicate side effects remains the responsibility of the listener and the downstream system being called.
 
-## 6. Compensation khi retry không thể tiếp tục
+## 6. Compensation when retry cannot continue
 
-Retry và compensation giải quyết hai vấn đề khác nhau:
+Retry and compensation solve two different problems:
 
-- Retry thử thực hiện lại cùng một bước khi nguyên nhân lỗi có khả năng biến mất.
-- Compensation thực hiện một hành động nghiệp vụ mới để đưa quy trình về trạng thái chấp nhận được khi bước ban đầu không thể hoàn thành.
+- Retry attempts to perform the same step again when the cause of failure is likely transient.
+- Compensation performs a new business action to bring the workflow to an acceptable state when the initial step cannot be completed.
 
-Ví dụ: đơn hàng đã được thanh toán nhưng không thể giữ hàng sau số lần retry cho phép. Ứng dụng có thể chuyển đơn sang trạng thái cần xử lý, yêu cầu hoàn tiền và phát event OrderCompensationRequested. Việc hoàn tiền là một thao tác nghiệp vụ độc lập, có thể cần retry riêng và cũng phải idempotent.
+For example: an order has been paid, but stock cannot be reserved after the allowed number of retries. The application can transition the order to a needs-attention state, request a refund, and publish an OrderCompensationRequested event. Issuing a refund is an independent business operation that may need its own retries and must also be idempotent.
 
-Một quy trình bù trừ nên có các thuộc tính:
+A compensation workflow should have the following properties:
 
-- Có trạng thái rõ ràng, chẳng hạn PENDING, IN_PROGRESS, COMPLETED và FAILED.
-- Có mã định danh riêng hoặc khóa idempotency để tránh bù trừ hai lần.
-- Ghi nhận lý do, thời điểm, event gốc và bước đã hoàn thành.
-- Có chính sách retry riêng cho hành động bù trừ.
-- Có cơ chế đưa trường hợp không thể tự động giải quyết sang người vận hành.
+- Clear states, such as PENDING, IN_PROGRESS, COMPLETED, and FAILED.
+- Its own identifier or idempotency key to prevent compensating twice.
+- Recording of reason, timestamp, original event, and completed steps.
+- A dedicated retry policy for the compensation action.
+- A mechanism to escalate cases that cannot be resolved automatically to operators.
 
-Không nên xóa publication chưa hoàn tất chỉ để làm sạch danh sách lỗi khi chưa hiểu trạng thái nghiệp vụ. Xóa dấu vết có thể khiến ứng dụng mất khả năng phát lại hoặc đối soát. Chỉ dọn dữ liệu theo chính sách lưu trữ đã xác định và sau khi trạng thái nghiệp vụ được giải quyết.
+Do not delete incomplete publications just to clean up an error list without understanding the business state. Deleting records can cause the application to lose the ability to replay or reconcile. Only purge data according to a defined retention policy and after the business state has been resolved.
 
-## 7. Quan sát và vận hành retry
+## 7. Observing and operating retries
 
-Một cơ chế retry chỉ hữu ích khi đội vận hành biết nó đang hoạt động ra sao. Nên theo dõi tối thiểu:
+A retry mechanism is only useful when the operations team knows how it is behaving. At a minimum, monitor:
 
-- Số publication chưa hoàn tất, phân nhóm theo listener và loại event.
-- Tuổi của publication chưa hoàn tất lâu nhất.
-- Số lần retry, tỷ lệ retry thành công và tỷ lệ thất bại kéo dài.
-- Thời gian xử lý listener và thời gian từ lúc phát event đến lúc hoàn tất.
-- Số quy trình đang chờ compensation hoặc xử lý thủ công.
+- Number of incomplete publications, grouped by listener and event type.
+- Age of the oldest incomplete publication.
+- Retry count, retry success rate, and sustained failure rate.
+- Listener processing duration and time from event publication to completion.
+- Number of workflows awaiting compensation or manual intervention.
 
-Log có cấu trúc nên mang theo eventId, orderId hoặc aggregateId, tên listener, loại event và mã lỗi. Không ghi toàn bộ payload nhạy cảm vào log. Khi cảnh báo, cần đưa ra thông tin đủ để truy vấn publication và xác định module nhận đang gặp vấn đề.
+Structured logs should include eventId, orderId or aggregateId, listener name, event type, and error code. Do not log full sensitive payloads. When alerting, provide enough details to query the publication and identify the failing receiving module.
 
-Một màn hình hoặc thao tác quản trị retry nên cho phép người vận hành xem event, listener đích, thời điểm phát, trạng thái và lỗi gần nhất; chọn retry có chủ đích; đồng thời lưu lại người thực hiện và kết quả. Quyền retry hoặc xóa publication cần được giới hạn vì thao tác này có thể kích hoạt lại tác dụng phụ nghiệp vụ.
+A retry administration screen or operation should allow operators to inspect the event, target listener, publication timestamp, status, and most recent error; selectively trigger targeted retries; and record who performed the action and the outcome. Permissions to retry or delete publications should be restricted, because these actions can re-trigger business side effects.
 
-Cũng cần đặt thời hạn lưu trữ cho publication đã hoàn tất để dữ liệu registry không tăng vô hạn. Việc dọn dẹp phải giữ đủ thời gian phục vụ điều tra và đối soát. Publication chưa hoàn tất cần được xử lý theo quy trình riêng, không áp dụng máy móc cùng chính sách với publication đã hoàn tất.
+Also define a retention period for completed publications so registry data does not grow unbounded. Cleanup must keep enough history for investigation and reconciliation. Incomplete publications must be handled through a separate workflow rather than mechanically applying the same policy used for completed publications.
 
-## 8. Kiểm thử luồng retry
+## 8. Testing retry flows
 
-Nên kiểm thử với cấu hình registry và cơ sở dữ liệu gần với môi trường triển khai. Một listener giả lập chỉ ném exception trong unit test có thể chứng minh nhánh xử lý lỗi, nhưng chưa xác nhận được publication có được lưu bền vững và phục hồi sau khi ứng dụng khởi động lại hay không.
+Test with a registry configuration and database close to the deployment environment. A mocked listener that simply throws an exception in a unit test can verify the error-handling branch, but cannot confirm whether publications are durably persisted and recovered after an application restart.
 
-Các kịch bản tích hợp nên bao gồm:
+Integration scenarios should include:
 
-1. **Transaction phát event rollback:** đơn hàng không được commit và không để lại publication đã commit.
-2. **Listener thất bại:** giao dịch tạo đơn hàng vẫn commit; publication tương ứng còn incomplete.
-3. **Retry thành công:** sau khi nguyên nhân lỗi được loại bỏ, gửi lại publication và xác nhận listener hoàn tất.
-4. **Khởi động lại ứng dụng:** publication chưa hoàn tất vẫn còn trong kho lưu trữ bền vững và có thể được gửi lại.
-5. **Giao event trùng:** gửi cùng eventId nhiều lần nhưng tác dụng phụ nghiệp vụ chỉ được áp dụng một lần.
-6. **Retry vượt giới hạn:** quy trình chuyển sang trạng thái chờ xử lý hoặc compensation theo chính sách.
-7. **Compensation thất bại:** lỗi của bước bù trừ được theo dõi và phục hồi độc lập.
+1. **Publishing transaction rolls back:** the order is not committed and leaves no committed publication.
+2. **Listener fails:** the order creation transaction still commits; the corresponding publication remains incomplete.
+3. **Retry succeeds:** after the root cause is removed, resubmit the publication and verify the listener completes.
+4. **Application restart:** incomplete publications remain in durable storage and can be resubmitted.
+5. **Duplicate event delivery:** sending the same eventId multiple times applies the business side effect only once.
+6. **Retries exceed limit:** the workflow transitions to pending or compensation state according to policy.
+7. **Compensation fails:** failure of the compensating step is tracked and recovered independently.
 
-Khi kiểm thử retry, hãy xác nhận cả ba kết quả: trạng thái nghiệp vụ, trạng thái publication và số lần tác dụng phụ thực sự xảy ra. Không chỉ kiểm tra rằng phương thức listener đã được gọi.
+When testing retries, assert all three outcomes: business state, publication state, and the actual number of times the side effect occurred. Do not only assert that the listener method was called.
 
-## 9. Quy trình áp dụng
+## 9. Adoption workflow
 
-Khi triển khai retry event cho một luồng nghiệp vụ, có thể đi theo trình tự sau:
+When implementing event retries for a business flow, you can follow this sequence:
 
-1. Xác định event và listener nào cần khả năng phục hồi; giữ event payload bất biến và có eventId ổn định.
-2. Bảo đảm publication registry dùng kho lưu trữ bền vững và tham gia đúng transaction.
-3. Dùng listener phù hợp, thường là **@ApplicationModuleListener** cho xử lý sau commit, bất đồng bộ và trong transaction riêng.
-4. Làm listener idempotent trước khi bật retry tự động.
-5. Xác định loại lỗi có thể retry, backoff, jitter, giới hạn lần thử và thời hạn xử lý.
-6. Xây dựng nhánh compensation cho trường hợp nghiệp vụ không thể tiếp tục.
-7. Bổ sung log, metrics, cảnh báo và thao tác vận hành có phân quyền.
-8. Kiểm thử rollback, listener failure, retry, restart, duplicate delivery và compensation.
+1. Identify which events and listeners require resilience; keep event payloads immutable with a stable eventId.
+2. Ensure the publication registry uses durable storage and participates in the proper transaction.
+3. Use an appropriate listener, typically **@ApplicationModuleListener** for post-commit, asynchronous, separate-transaction processing.
+4. Make listeners idempotent before enabling automatic retries.
+5. Define retryable error types, backoff, jitter, attempt limits, and processing timeouts.
+6. Build compensation branches for cases where the business flow cannot proceed.
+7. Add logs, metrics, alerts, and role-restricted operational controls.
+8. Test rollback, listener failure, retry, restart, duplicate delivery, and compensation.
 
-Retry event trong Spring Modulith kết hợp khả năng theo dõi publication với chính sách phục hồi do ứng dụng xác định. Khi registry được lưu bền vững, listener idempotent và quy trình compensation được quản lý rõ ràng, các module có thể giao tiếp qua application events mà vẫn kiểm soát được lỗi phát sinh sau khi giao dịch nghiệp vụ đã commit.
-
+Event retry in Spring Modulith combines publication tracking with application-defined recovery policies. When the registry is durably stored, listeners are idempotent, and compensation workflows are clearly managed, modules can communicate through application events while keeping failures that occur after a business transaction commits under control.

@@ -1,117 +1,117 @@
-# Vai trò của Spring AI trong việc kết nối mô hình embeddings với kho vector
+# Spring AI's Role in Connecting Embedding Models with Vector Stores
 
-Trong một ứng dụng tìm kiếm ngữ nghĩa hoặc Retrieval-Augmented Generation (RAG), mô hình embeddings và kho vector đảm nhiệm hai công việc khác nhau. Mô hình embeddings chuyển văn bản thành các vector số để biểu diễn ý nghĩa; kho vector lưu những vector đó cùng nội dung và metadata, sau đó tìm các mục gần với câu truy vấn. Spring AI cung cấp lớp tích hợp để ứng dụng Spring sử dụng hai thành phần này qua những API Java thống nhất.
+In a semantic search or Retrieval-Augmented Generation (RAG) application, the embedding model and the vector store handle two distinct jobs. The embedding model converts text into numerical vectors to represent meaning; the vector store persists those vectors along with content and metadata, then finds items close to the query. Spring AI provides an integration layer so Spring applications can use both components through unified Java APIs.
 
-Nhờ Spring AI, mã nghiệp vụ có thể làm việc với các khái niệm như **EmbeddingModel**, **Document** và **VectorStore** mà không phải tự triển khai toàn bộ quy trình gọi mô hình, chuyển đổi dữ liệu và truy vấn từng hệ quản trị vector. Ứng dụng vẫn cần lựa chọn mô hình, thiết kế cách chia tài liệu, cấu hình kho dữ liệu và kiểm soát quyền truy cập phù hợp với bài toán.
+Thanks to Spring AI, business code can work with concepts such as **EmbeddingModel**, **Document**, and **VectorStore** without manually implementing the entire workflow of calling models, converting data, and querying each vector database. The application still needs to choose the model, design document splitting, configure the data store, and enforce access controls appropriate for the problem.
 
-## 1. Vì sao cần kết nối embeddings với kho vector?
+## 1. Why Connect Embeddings with a Vector Store?
 
-Tìm kiếm từ khóa thường dựa vào việc văn bản truy vấn và tài liệu có những từ giống nhau. Cách này hữu ích khi người dùng biết chính xác thuật ngữ cần tìm, nhưng có thể bỏ sót tài liệu diễn đạt cùng ý bằng từ ngữ khác.
+Keyword search usually relies on the query text and the document containing identical words. This approach works well when users know the exact terms to search for, but can miss documents expressing the same idea with different wording.
 
-Tìm kiếm ngữ nghĩa biểu diễn văn bản thành vector trong một không gian nhiều chiều. Những đoạn văn có ý nghĩa gần nhau thường có vector gần nhau theo một độ đo tương đồng hoặc khoảng cách được hệ thống hỗ trợ. Ví dụ, truy vấn “cách khôi phục mật khẩu” có thể tìm được tài liệu nói về “quy trình đặt lại thông tin đăng nhập”, dù hai câu không dùng cùng cụm từ.
+Semantic search represents text as vectors in a multi-dimensional space. Passages with similar meanings generally have vectors close to each other according to a similarity or distance metric supported by the system. For example, a query for "how to recover password" can find a document about "credential reset procedure", even though the two phrases do not share the same words.
 
-Để thực hiện quy trình này, ứng dụng cần phối hợp hai năng lực:
+To carry out this workflow, an application needs to coordinate two capabilities:
 
-- **Tạo biểu diễn ngữ nghĩa:** chuyển nội dung tài liệu và câu hỏi thành vector bằng một mô hình embeddings.
-- **Lưu trữ và truy xuất vector:** lưu vector, nội dung liên quan và metadata; tìm các vector phù hợp với vector truy vấn.
+- **Generating semantic representations:** converting document content and questions into vectors using an embedding model.
+- **Storing and retrieving vectors:** persisting vectors, related content, and metadata; finding vectors matching the query vector.
 
-Nếu tự tích hợp từng nhà cung cấp, ứng dụng phải xử lý riêng cách gọi mô hình, định dạng dữ liệu, thao tác ghi và cú pháp tìm kiếm. Spring AI giảm phần mã kết nối đó bằng các abstraction chung, trong khi vẫn cho phép chọn nhà cung cấp mô hình và công nghệ lưu trữ phù hợp.
+If integrating each provider manually, the application must separately handle model invocation, data formatting, write operations, and query syntax. Spring AI reduces that glue code through shared abstractions while still allowing you to choose the appropriate model provider and storage technology.
 
-## 2. Ba thành phần chính trong Spring AI
+## 2. Three Core Components in Spring AI
 
-### 2.1. EmbeddingModel: chuyển văn bản thành vector
+### 2.1. EmbeddingModel: Converting Text into Vectors
 
-**EmbeddingModel** là abstraction đại diện cho mô hình tạo embeddings. Đầu vào là văn bản hoặc tập văn bản; đầu ra là các vector số có số chiều do mô hình quy định. Mỗi vector là biểu diễn được mô hình học từ dữ liệu huấn luyện, không phải bản dịch trực tiếp của từng từ thành một con số.
+**EmbeddingModel** is the abstraction representing an embedding generation model. The input is text or a collection of texts; the output is numerical vectors with dimensionality defined by the model. Each vector is a representation learned by the model from training data, not a direct word-by-word translation into numbers.
 
-Mô hình embeddings thường được dùng ở hai thời điểm:
+The embedding model is typically used at two points in time:
 
-1. **Khi nạp dữ liệu:** tạo vector cho từng đoạn tài liệu để có thể lưu và tìm kiếm.
-2. **Khi truy vấn:** tạo vector cho câu hỏi để so sánh với các vector tài liệu đã lưu.
+1. **At ingestion time:** generating vectors for each document passage so they can be stored and searched.
+2. **At query time:** generating a vector for the question to compare against stored document vectors.
 
-Hai thời điểm này cần dùng cùng mô hình hoặc các mô hình được thiết kế tương thích trong cùng không gian vector. Nếu thay mô hình hoặc thay đổi số chiều embeddings, các vector cũ có thể không còn so sánh được với vector mới. Khi đó cần đánh giá và thường phải tạo lại embeddings, đồng thời xây dựng lại index tương ứng.
+These two points must use the same model or models designed to be compatible within the same vector space. If you change the model or change embedding dimensionality, old vectors may no longer be comparable with new vectors. When that happens, you must evaluate and usually regenerate embeddings, as well as rebuild the corresponding indexes.
 
-**EmbeddingModel** không chịu trách nhiệm quản lý vòng đời tài liệu hay lưu trữ kết quả tìm kiếm. Nó tập trung vào việc tạo biểu diễn vector.
+**EmbeddingModel** is not responsible for managing document lifecycles or storing search results. It focuses solely on generating vector representations.
 
-### 2.2. Document: đơn vị dữ liệu được đưa vào kho vector
+### 2.2. Document: The Unit of Data Put into a Vector Store
 
-Spring AI dùng **Document** để đóng gói nội dung văn bản cùng metadata. Nội dung có thể là một đoạn được tách từ tài liệu lớn; metadata có thể chứa nguồn, loại tài liệu, mã khách hàng, ngôn ngữ, phiên bản hoặc thông tin phân loại.
+Spring AI uses **Document** to encapsulate text content together with metadata. The content can be a passage split from a larger document; metadata can include source, document type, customer ID, language, version, or classification details.
 
-Metadata giúp ứng dụng:
+Metadata helps the application:
 
-- Lọc kết quả theo loại tài liệu, nguồn hoặc trạng thái.
-- Giới hạn truy xuất theo tenant hay phạm vi người dùng được phép xem.
-- Truy ngược kết quả về tài liệu gốc để hiển thị nguồn hoặc cập nhật dữ liệu.
-- Quản lý phiên bản và hỗ trợ xóa, thay thế những đoạn đã lỗi thời.
+- Filter results by document type, source, or status.
+- Restrict retrieval by tenant or the scope a user is permitted to view.
+- Trace results back to the original document to display sources or update data.
+- Manage versions and support deleting or replacing outdated passages.
 
-**Document** là đơn vị trao đổi giữa tầng xử lý nội dung và **VectorStore**. Việc trích xuất văn bản, làm sạch, chia chunk và xác định metadata thường thuộc trách nhiệm của pipeline nạp dữ liệu trong ứng dụng.
+**Document** is the unit of exchange between the content processing layer and **VectorStore**. Text extraction, cleaning, chunking, and determining metadata usually belong to the application's ingestion pipeline.
 
-### 2.3. VectorStore: lưu trữ và tìm kiếm theo độ tương đồng
+### 2.3. VectorStore: Storing and Searching by Similarity
 
-**VectorStore** là abstraction của Spring AI cho thao tác với kho vector. Các phương thức thường dùng gồm:
+**VectorStore** is Spring AI's abstraction for interacting with a vector store. Commonly used methods include:
 
-- **add(...):** thêm các Document vào kho.
-- **similaritySearch(...):** tìm các tài liệu gần với nội dung truy vấn.
-- **delete(...):** xóa các mục đã lưu theo định danh.
+- **add(...):** adds Documents to the store.
+- **similaritySearch(...):** finds documents close to the query content.
+- **delete(...):** deletes stored entries by identifier.
 
-Với những triển khai **VectorStore** thông dụng của Spring AI, adapter được cấu hình cùng **EmbeddingModel** sẽ tạo embeddings cho tài liệu khi ghi và tạo embedding cho câu truy vấn khi tìm kiếm. Sau đó adapter trao đổi với hệ quản trị vector để lưu hoặc truy xuất dữ liệu. Chi tiết triển khai và khả năng hỗ trợ có thể khác nhau theo adapter và nhà cung cấp.
+In typical Spring AI **VectorStore** implementations, the adapter configured with **EmbeddingModel** generates embeddings for documents on write and generates an embedding for the query string on search. The adapter then communicates with the vector database to persist or retrieve data. Implementation details and supported capabilities can vary by adapter and provider.
 
-Ứng dụng làm việc với abstraction **VectorStore**, còn adapter cụ thể đảm nhiệm giao tiếp với công nghệ lưu trữ. Chẳng hạn, một ứng dụng có thể sử dụng PGvector để lưu vector trong PostgreSQL. Việc thay đổi backend vẫn cần kiểm tra các khác biệt về kiểu dữ liệu, metadata filter, index, metric và cấu hình, nhưng phần mã nghiệp vụ có thể giữ cách gọi ở mức abstraction.
+The application works against the **VectorStore** abstraction, while the specific adapter handles communicating with the storage technology. For instance, an application can use PGvector to store vectors in PostgreSQL. Switching backends still requires checking differences in data types, metadata filters, indexes, metrics, and configuration, but business code can keep calling at the abstraction level.
 
-### 2.4. Spring AI đóng vai trò lớp tích hợp
+### 2.4. Spring AI's Role as an Integration Layer
 
-Spring AI kết nối các thành phần trên thông qua:
+Spring AI connects these components through:
 
-- **API thống nhất:** cung cấp các interface và kiểu dữ liệu chung để mã ứng dụng không phải phụ thuộc trực tiếp vào API riêng của từng nhà cung cấp.
-- **Tích hợp Spring Boot:** các starter và auto-configuration phù hợp có thể tạo bean cho mô hình embeddings và kho vector dựa trên dependency cùng cấu hình ứng dụng.
-- **Dependency injection:** service có thể nhận **EmbeddingModel** hoặc **VectorStore** qua constructor, thuận tiện cho việc kiểm thử và thay thế cấu hình.
-- **Truy vấn có điều kiện:** **SearchRequest** cho phép mô tả truy vấn, số lượng kết quả, ngưỡng tương đồng và biểu thức lọc metadata khi adapter hỗ trợ.
+- **Unified APIs:** providing shared interfaces and data types so application code does not have to depend directly on each provider's proprietary API.
+- **Spring Boot integration:** appropriate starters and auto-configuration can create beans for the embedding model and vector store based on dependencies and application configuration.
+- **Dependency injection:** services can receive **EmbeddingModel** or **VectorStore** via constructor injection, making testing and swapping configurations convenient.
+- **Conditional queries:** **SearchRequest** allows specifying the query, number of results, similarity threshold, and metadata filter expression when supported by the adapter.
 
-Spring AI không tự quyết định tài liệu nào cần được nạp, cách chia chunk nào là tốt nhất hay người dùng nào được xem dữ liệu nào. Những quyết định đó thuộc thiết kế ứng dụng và cấu hình hạ tầng.
+Spring AI does not decide on its own which documents need to be ingested, what chunking strategy is best, or which users may view which data. Those decisions belong to application design and infrastructure configuration.
 
-## 3. Luồng dữ liệu từ tài liệu đến kết quả tìm kiếm
+## 3. Data Flow from Documents to Search Results
 
-Hai luồng chính là nạp dữ liệu và truy xuất dữ liệu. Cả hai cùng sử dụng mô hình embeddings để đưa văn bản vào một không gian vector nhất quán.
+The two main flows are data ingestion and data retrieval. Both use the embedding model to place text into a consistent vector space.
 
 ~~~mermaid
 flowchart TD
-    A["Tài liệu nguồn"] --> B["Trích xuất, làm sạch và chia chunk"]
-    B --> C["Tạo Document kèm metadata"]
+    A["Source documents"] --> B["Extract, clean, and chunk"]
+    B --> C["Create Document with metadata"]
     C --> D["VectorStore.add"]
-    D --> E["EmbeddingModel tạo vector"]
-    E --> F[("Kho vector")]
+    D --> E["EmbeddingModel generates vectors"]
+    E --> F[("Vector store")]
 
-    Q["Câu hỏi của người dùng"] --> S["VectorStore.similaritySearch"]
-    S --> M["EmbeddingModel tạo vector truy vấn"]
+    Q["User question"] --> S["VectorStore.similaritySearch"]
+    S --> M["EmbeddingModel generates query vector"]
     M --> F
-    F --> R["Các Document phù hợp nhất"]
-    R --> P["Ứng dụng sử dụng kết quả"]
+    F --> R["Most relevant Documents"]
+    R --> P["Application uses results"]
 ~~~
 
-### 3.1. Nạp tài liệu
+### 3.1. Document Ingestion
 
-Một pipeline nạp dữ liệu thường thực hiện các bước sau:
+An ingestion pipeline typically performs the following steps:
 
-1. Nhận tài liệu từ file, cơ sở dữ liệu, trang web hoặc nguồn nghiệp vụ.
-2. Trích xuất nội dung, chuẩn hóa văn bản và loại bỏ phần không cần thiết.
-3. Chia tài liệu thành các chunk có kích thước phù hợp. Có thể tạo phần chồng lấn giữa các chunk để giữ ngữ cảnh ở ranh giới đoạn.
-4. Tạo **Document** cho mỗi chunk, gắn metadata cần thiết.
-5. Gọi **VectorStore.add(...)**. Với adapter được cấu hình theo cách thông dụng, Spring AI phối hợp với **EmbeddingModel** để tạo vector rồi yêu cầu kho vector lưu vector cùng dữ liệu tài liệu.
+1. Receive documents from files, databases, web pages, or business sources.
+2. Extract content, normalize text, and remove unnecessary parts.
+3. Split documents into appropriately sized chunks. Overlap can be added between chunks to preserve context across passage boundaries.
+4. Create a **Document** for each chunk, attaching necessary metadata.
+5. Call **VectorStore.add(...)**. With a typically configured adapter, Spring AI coordinates with **EmbeddingModel** to generate vectors and asks the vector store to persist the vectors alongside the document data.
 
-Chia chunk trước khi tạo embeddings giúp một tài liệu dài được biểu diễn thành những đơn vị có ngữ cảnh tập trung hơn. Nếu lưu cả tài liệu quá dài thành một vector, kết quả tìm kiếm có thể khó xác định đúng phần thông tin cần thiết.
+Chunking before generating embeddings allows a long document to be represented as units with more focused context. If an entire overly long document is stored as a single vector, search results may struggle to pinpoint the specific piece of information needed.
 
-### 3.2. Truy xuất theo câu hỏi
+### 3.2. Query-Based Retrieval
 
-Khi người dùng đặt câu hỏi, ứng dụng gửi nội dung truy vấn cùng các điều kiện tìm kiếm đến **VectorStore**. Adapter tạo embedding cho câu hỏi, tìm các vector gần nhất trong kho và trả về những **Document** tương ứng.
+When a user asks a question, the application sends the query content along with search conditions to **VectorStore**. The adapter generates an embedding for the question, searches for the nearest vectors in the store, and returns the corresponding **Document** instances.
 
-Kết quả thường được giới hạn bằng số lượng hàng đầu (**topK**), ngưỡng tương đồng và bộ lọc metadata. Ứng dụng có thể dùng các đoạn được tìm thấy để hiển thị trực tiếp hoặc đưa vào ngữ cảnh cho mô hình ngôn ngữ trong một quy trình RAG.
+Results are typically bounded by the top count (**topK**), a similarity threshold, and metadata filters. The application can use the retrieved passages for direct display or pass them as context to a language model in a RAG workflow.
 
-Tìm kiếm vector chỉ cung cấp các đoạn có khả năng liên quan. Nó không tự xác minh câu trả lời, không thay thế kiểm tra quyền truy cập và cũng không bảo đảm mọi kết quả đều đúng với ý định người dùng.
+Vector search only supplies potentially relevant passages. It does not verify answers on its own, does not replace access-control checks, and does not guarantee every result matches the user's intent.
 
-## 4. Ví dụ: nạp và tìm kiếm tài liệu qua VectorStore
+## 4. Example: Ingesting and Searching Documents via VectorStore
 
-Giả sử ứng dụng quản lý các hướng dẫn nội bộ. Pipeline đã trích xuất văn bản và chia tài liệu thành các chunk. Mỗi chunk có nội dung, nguồn và danh mục. Các bean **VectorStore** đã được cấu hình bằng starter và thông tin kết nối phù hợp với mô hình embeddings cùng kho vector mà ứng dụng chọn.
+Suppose an application manages internal guides. The pipeline has already extracted text and split documents into chunks. Each chunk has content, a source, and a category. The **VectorStore** beans have been configured with the appropriate starter and connection settings for the embedding model and vector store chosen by the application.
 
-Ví dụ sau tập trung vào API ở tầng nghiệp vụ; cấu hình cụ thể của nhà cung cấp được đặt riêng trong cấu hình Spring Boot.
+The following example focuses on the service-layer API; provider-specific settings are placed separately in Spring Boot configuration.
 
 ~~~java
 import java.util.List;
@@ -163,101 +163,101 @@ record KnowledgeChunk(String text, String source, String category) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Constructor injection giúp Spring cung cấp bean **VectorStore** đã cấu hình.
-- Mỗi chunk được chuyển thành một **Document**, trong đó nội dung là văn bản cần tìm kiếm và metadata lưu nguồn cùng danh mục.
-- **vectorStore.add(documents)** chuyển các tài liệu đến adapter để tạo embeddings và lưu vào kho theo cấu hình.
-- **SearchRequest** mô tả câu hỏi, giới hạn tối đa năm kết quả, đặt ngưỡng tương đồng minh họa và lọc theo danh mục **guide**.
-- **similaritySearch(request)** trả về các **Document** phù hợp để service tiếp tục xử lý.
+- Constructor injection lets Spring supply the configured **VectorStore** bean.
+- Each chunk is converted into a **Document**, where content is the searchable text and metadata stores source and category.
+- **vectorStore.add(documents)** passes the documents to the adapter to generate embeddings and save them to the store as configured.
+- **SearchRequest** specifies the question, caps results at five, sets an illustrative similarity threshold, and filters by the **guide** category.
+- **similaritySearch(request)** returns matching **Document** instances for the service to process further.
 
-Giá trị ngưỡng **0.72** chỉ có tính minh họa. Ý nghĩa và thang điểm phụ thuộc vào adapter, metric và cách triển khai tìm kiếm. Cần đo trên bộ câu hỏi thực tế để chọn ngưỡng phù hợp. Cú pháp metadata filter cũng cần đối chiếu với khả năng của vector store đang sử dụng.
+The threshold value **0.72** is purely illustrative. Its meaning and score scale depend on the adapter, metric, and search implementation. Measure against a real question set to select an appropriate threshold. Metadata filter syntax must also be verified against the capabilities of the vector store in use.
 
-Trong ứng dụng nhiều tenant, điều kiện lọc cần được tạo từ danh tính và quyền đã xác thực ở phía máy chủ. Không nhận trực tiếp biểu thức filter tùy ý từ người dùng. Bộ lọc ở tầng truy xuất cần được kết hợp với kiểm soát quyền ở tầng nghiệp vụ và cơ chế bảo vệ dữ liệu của hệ thống.
+In multi-tenant applications, filter conditions must be constructed from authenticated identity and permissions on the server side. Never accept arbitrary filter expressions directly from users. Retrieval-layer filters must be combined with business-layer authorization and the system's data protection mechanisms.
 
-## 5. Ranh giới trách nhiệm giữa Spring AI và ứng dụng
+## 5. Boundary of Responsibilities Between Spring AI and the Application
 
-Phân chia trách nhiệm rõ ràng giúp tránh kỳ vọng rằng chỉ cần cấu hình một **VectorStore** là toàn bộ hệ thống tìm kiếm đã hoàn chỉnh.
+A clear separation of responsibilities helps avoid expecting that merely configuring a **VectorStore** gives you a complete search system.
 
-| Thành phần | Trách nhiệm chính | Ví dụ công việc |
+| Component | Primary Responsibility | Example Tasks |
 |---|---|---|
-| Ứng dụng | Điều phối nghiệp vụ và quản lý dữ liệu nguồn | Chọn tài liệu, xác thực quyền, lên lịch nạp lại |
-| Pipeline xử lý tài liệu | Chuẩn hóa và chia nội dung | Trích xuất PDF, loại bỏ phần thừa, chia chunk |
-| **EmbeddingModel** | Tạo biểu diễn vector | Tạo vector cho chunk và câu truy vấn |
-| **Document** | Đóng gói nội dung và metadata | Lưu đoạn văn, nguồn và danh mục |
-| **VectorStore** | Cung cấp thao tác lưu và truy xuất vector | Thêm, tìm kiếm, xóa tài liệu |
-| Hệ quản trị vector | Lưu dữ liệu và thực thi truy vấn theo khả năng backend | Quản lý collection/table, index và metric |
-| Tầng RAG hoặc giao diện | Sử dụng kết quả truy xuất | Xếp hạng bổ sung, dựng prompt, hiển thị nguồn |
+| Application | Business orchestration and source data management | Selecting documents, verifying permissions, scheduling re-ingestion |
+| Document processing pipeline | Normalizing and splitting content | Extracting PDFs, removing noise, chunking |
+| **EmbeddingModel** | Generating vector representations | Creating vectors for chunks and search queries |
+| **Document** | Encapsulating content and metadata | Holding text passage, source, and category |
+| **VectorStore** | Providing vector storage and retrieval operations | Adding, searching, deleting documents |
+| Vector database | Persisting data and executing queries per backend capabilities | Managing collections/tables, indexes, and metrics |
+| RAG or UI layer | Consuming retrieval results | Additional reranking, building prompts, displaying sources |
 
-Spring AI giúp thống nhất cách ứng dụng gọi mô hình và kho vector. Chất lượng tìm kiếm vẫn phụ thuộc vào mô hình embeddings, dữ liệu đầu vào, cách chia chunk, metadata, cấu hình index và cách đánh giá kết quả.
+Spring AI standardizes how applications invoke models and vector stores. Search quality still depends on the embedding model, input data, chunking strategy, metadata, index configuration, and result evaluation.
 
-## 6. Những điểm cần thiết kế khi triển khai
+## 6. Design Considerations for Implementation
 
-### Chọn mô hình embeddings phù hợp
+### Choosing the Right Embedding Model
 
-Đánh giá mô hình theo ngôn ngữ của dữ liệu, chất lượng trên miền nghiệp vụ, số chiều vector, độ trễ, giới hạn kích thước đầu vào và chi phí. Với dữ liệu tiếng Việt, nên kiểm thử bằng câu hỏi và tài liệu tiếng Việt thực tế thay vì chỉ dựa vào kết quả benchmark tổng quát.
+Evaluate models based on your data's language(s), domain quality, vector dimensionality, latency, input size limits, and cost. For Vietnamese data, test with real Vietnamese questions and documents rather than relying solely on general benchmarks.
 
-Mô hình dùng lúc nạp dữ liệu và lúc truy vấn phải tương thích. Cần ghi nhận tên mô hình, phiên bản và số chiều trong quy trình vận hành để có thể tái tạo hoặc lập kế hoạch re-embedding khi thay đổi.
+The model used during data ingestion and query time must be compatible. Record the model name, version, and dimensionality in operational procedures so you can reproduce results or plan re-embedding when changing models.
 
-### Chọn kích thước chunk và metadata
+### Choosing Chunk Size and Metadata
 
-Chunk quá dài có thể chứa nhiều chủ đề khiến vector kém tập trung; chunk quá ngắn có thể mất ngữ cảnh. Kích thước phù hợp phụ thuộc vào cấu trúc tài liệu và mô hình. Nên thử nghiệm nhiều cấu hình với cùng một tập câu hỏi đánh giá.
+Chunks that are too long can contain multiple topics, making the vector unfocused; chunks that are too short can lose context. The right size depends on document structure and the model. Test multiple configurations against the same evaluation question set.
 
-Metadata cần đủ để lọc, phân quyền và truy nguồn. Tránh đưa thông tin nhạy cảm vào metadata nếu không cần thiết; đồng thời không coi metadata filter là cơ chế phân quyền duy nhất.
+Metadata needs to be sufficient for filtering, authorization, and source attribution. Avoid placing sensitive information into metadata unless necessary; at the same time, do not treat metadata filtering as the sole authorization mechanism.
 
-### Đồng bộ dữ liệu và xử lý cập nhật
+### Data Synchronization and Handling Updates
 
-Khi tài liệu nguồn thay đổi, ứng dụng cần xác định các chunk cũ phải được cập nhật hoặc xóa. Nên có định danh ổn định cho tài liệu và phiên bản, theo dõi trạng thái xử lý, xử lý retry có kiểm soát và tránh tạo bản ghi trùng khi một tác vụ nạp được chạy lại.
+When source documents change, the application needs to identify old chunks that must be updated or deleted. Use stable identifiers for documents and versions, track processing status, handle controlled retries, and avoid creating duplicate records when an ingestion job is re-run.
 
-Nếu thay mô hình embeddings, cần đánh giá khả năng tương thích trước khi trộn vector mới và cũ trong cùng index. Khi số chiều hoặc không gian vector thay đổi, thường cần tạo index mới hoặc tái tạo dữ liệu embeddings cho toàn bộ phạm vi liên quan.
+If changing the embedding model, evaluate compatibility before mixing new and old vectors in the same index. When dimensionality or vector space changes, you generally need to create a new index or regenerate embedding data for the entire affected scope.
 
-### Cấu hình index và đánh giá truy xuất
+### Index Configuration and Retrieval Evaluation
 
-Vector store có thể cung cấp nhiều metric và loại index khác nhau. Cần chọn cấu hình tương thích với mô hình, quy mô dữ liệu, yêu cầu độ trễ và chất lượng mong muốn. Không nên xem điểm tương đồng giữa các backend là thang đo có thể so sánh trực tiếp.
+Vector stores may offer multiple metrics and index types. Choose settings compatible with the model, data scale, latency requirements, and desired quality. Do not treat similarity scores across different backends as directly comparable scales.
 
-Đánh giá bằng một tập câu hỏi có đáp án hoặc tài liệu liên quan đã biết. Theo dõi các chỉ số như tỷ lệ tìm thấy tài liệu phù hợp trong top K, độ chính xác của kết quả, độ trễ, số lượng token được đưa vào RAG và chi phí tạo embeddings. Điều chỉnh **topK**, ngưỡng tương đồng, chunking và filter dựa trên dữ liệu đánh giá.
+Evaluate using a question set with known answers or known relevant documents. Track metrics such as the rate of finding relevant documents in the top K, result precision, latency, number of tokens fed into RAG, and embedding generation cost. Tune **topK**, similarity threshold, chunking, and filters based on evaluation data.
 
-### Bảo mật và quyền truy cập
+### Security and Access Control
 
-Vector store có thể chứa nội dung nghiệp vụ đã được chuyển thành embeddings. Vector không làm dữ liệu trở nên vô hại hoặc tự động ẩn danh. Cần áp dụng xác thực, phân quyền, mã hóa, quản lý bí mật kết nối, chính sách lưu giữ và xóa dữ liệu phù hợp.
+A vector store may contain business content converted into embeddings. Vectors do not render data harmless or automatically anonymous. Apply appropriate authentication, authorization, encryption, connection secret management, retention policies, and data deletion processes.
 
-Với dữ liệu phân tách theo tenant hoặc người dùng, ứng dụng phải xác định phạm vi được phép truy vấn từ thông tin xác thực đáng tin cậy. Không cho phép người dùng tự thay đổi filter để truy cập dữ liệu của phạm vi khác. Cũng cần kiểm thử các trường hợp tài liệu bị thu hồi quyền hoặc xóa khỏi nguồn nhưng vẫn còn trong kho vector.
+For data partitioned by tenant or user, the application must determine the allowed query scope from trusted authentication information. Do not allow users to alter filters to access data outside their scope. Also test cases where access to a document is revoked or the document is deleted from the source while still remaining in the vector store.
 
-## 7. Spring AI trong một kiến trúc RAG
+## 7. Spring AI in a RAG Architecture
 
-Trong RAG, Spring AI giúp kết nối tầng truy xuất với mô hình embeddings và vector store. Khi có câu hỏi, ứng dụng tìm các **Document** liên quan, kiểm tra quyền và mức phù hợp, rồi chọn những đoạn cần thiết để đưa vào prompt cho mô hình ngôn ngữ. Mô hình ngôn ngữ sử dụng ngữ cảnh đó để tạo câu trả lời; ứng dụng có thể hiển thị kèm nguồn tài liệu.
+In RAG, Spring AI helps connect the retrieval layer with embedding models and vector stores. When a question arrives, the application searches for relevant **Document** entries, checks permissions and relevance, and selects the needed passages to place into the prompt for the language model. The language model uses that context to generate an answer; the application can display source citations alongside it.
 
-Quy trình có thể được nhìn theo ba phần:
+The workflow can be viewed in three parts:
 
-1. **Ingestion:** tài liệu được trích xuất, chia chunk, tạo **Document**, embedding và lưu vào vector store.
-2. **Retrieval:** câu hỏi được embedding, so khớp với vector đã lưu và trả về các đoạn phù hợp.
-3. **Generation:** ứng dụng chọn ngữ cảnh, dựng prompt và gọi mô hình ngôn ngữ để tạo câu trả lời.
+1. **Ingestion:** documents are extracted, chunked, wrapped as **Document**, embedded, and saved into the vector store.
+2. **Retrieval:** the question is embedded, matched against stored vectors, and relevant passages are returned.
+3. **Generation:** the application selects context, builds the prompt, and invokes the language model to produce an answer.
 
-**VectorStore** giải quyết phần lưu trữ và truy xuất ngữ nghĩa. Việc chọn kết quả cuối cùng, kiểm tra quyền, quản lý prompt, gọi mô hình sinh và kiểm chứng câu trả lời vẫn cần được thiết kế trong quy trình RAG của ứng dụng.
+**VectorStore** handles semantic storage and retrieval. Selecting final results, checking permissions, managing prompts, invoking the generative model, and verifying answers still must be designed within the application's RAG pipeline.
 
-## 8. Khi nào abstraction của Spring AI hữu ích?
+## 8. When Is Spring AI's Abstraction Useful?
 
-Spring AI đặc biệt hữu ích khi ứng dụng Spring cần thử nghiệm hoặc vận hành các mô hình embeddings và vector store từ nhiều nhà cung cấp, đồng thời muốn giữ mã nghiệp vụ ở mức API chung. Ví dụ, nhóm phát triển có thể bắt đầu với một vector store phù hợp môi trường thử nghiệm rồi đánh giá việc chuyển sang PGvector hoặc một backend khác khi yêu cầu vận hành thay đổi.
+Spring AI is especially useful when a Spring application needs to experiment with or operate embedding models and vector stores from multiple providers while keeping business code at a shared API level. For example, a development team can start with a vector store suited for testing and then evaluate migrating to PGvector or another backend as operational requirements evolve.
 
-Trước khi chuyển backend, cần xác minh adapter đích hỗ trợ các tính năng ứng dụng đang dùng: metadata filter, xóa theo ID, loại metric, giới hạn batch, cơ chế index, khả năng lưu metadata và hành vi trả về kết quả. Abstraction giúp giảm phụ thuộc, nhưng không xóa bỏ khác biệt vận hành giữa các hệ thống.
+Before switching backends, verify that the target adapter supports the features the application uses: metadata filters, delete by ID, metric types, batch limits, indexing mechanisms, metadata storage capabilities, and result return behavior. Abstractions reduce coupling, but they do not erase operational differences between systems.
 
-Nếu ứng dụng chỉ cần tìm kiếm từ khóa hoặc dữ liệu có cấu trúc với điều kiện chính xác, cơ sở dữ liệu quan hệ hay công cụ tìm kiếm truyền thống có thể phù hợp hơn. Embeddings và vector store phát huy giá trị khi mức độ liên quan về ngữ nghĩa là một yêu cầu quan trọng.
+If an application only needs keyword search or structured data with exact conditions, a relational database or traditional search engine may be a better fit. Embeddings and vector stores deliver value when semantic relevance is an important requirement.
 
-## 9. Các lỗi thường gặp
+## 9. Common Issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không ghi được vector | Chưa cấu hình đúng bean, thông tin kết nối hoặc schema | Kiểm tra dependency, cấu hình và quyền truy cập backend |
-| Lỗi không tương thích số chiều | Model và index dùng kích thước vector khác nhau | Đồng bộ cấu hình; tạo lại embeddings/index khi cần |
-| Kết quả tìm kiếm kém liên quan | Chunk chưa hợp lý, model không phù hợp hoặc dữ liệu nhiễu | Kiểm tra dữ liệu, thử chunking và model trên bộ đánh giá |
-| Không tìm thấy tài liệu mong đợi | Ngưỡng quá cao, filter quá chặt hoặc tài liệu chưa được nạp | Kiểm tra trạng thái ingestion, filter, **topK** và threshold |
-| Trả về dữ liệu ngoài phạm vi người dùng | Thiếu hoặc áp dụng sai điều kiện phân quyền | Xác định filter từ ngữ cảnh xác thực phía máy chủ và kiểm thử phân tách tenant |
-| Dữ liệu cũ vẫn xuất hiện | Quy trình cập nhật hoặc xóa vector chưa đồng bộ | Theo dõi phiên bản tài liệu và xử lý xóa/cập nhật theo định danh ổn định |
+| Unable to write vectors | Misconfigured bean, connection details, or schema | Check dependencies, configuration, and backend permissions |
+| Dimensionality mismatch error | Model and index use different vector sizes | Align configuration; regenerate embeddings/index as needed |
+| Poorly relevant search results | Suboptimal chunking, unsuitable model, or noisy data | Inspect data; test chunking and models on the evaluation set |
+| Expected document not found | Threshold too high, filter too strict, or document not ingested | Check ingestion status, filters, **topK**, and threshold |
+| Data outside user's scope returned | Missing or misapplied authorization condition | Derive filters from server-side auth context and test tenant isolation |
+| Stale data still appears | Vector update or deletion pipeline out of sync | Track document versions and handle delete/update via stable IDs |
 
-Khi điều tra lỗi, nên kiểm tra lần lượt từ pipeline tài liệu, model embeddings, cấu hình **VectorStore**, dữ liệu đã lưu, filter truy vấn đến bước sử dụng kết quả. Cách này giúp xác định lỗi nằm ở khâu tạo vector, lưu trữ, truy xuất hay xử lý nghiệp vụ.
+When investigating issues, check step-by-step from the document pipeline, embedding model, **VectorStore** configuration, stored data, and query filters to how results are consumed. This helps pinpoint whether the fault lies in vector generation, storage, retrieval, or business processing.
 
-## 10. Kết luận
+## 10. Conclusion
 
-Spring AI đóng vai trò lớp kết nối giữa mô hình embeddings và kho vector trong ứng dụng Spring. **EmbeddingModel** tạo vector từ văn bản, **Document** mang nội dung cùng metadata, còn **VectorStore** cung cấp API để thêm, tìm kiếm và xóa dữ liệu. Các adapter và cấu hình Spring Boot giúp ứng dụng tích hợp những nhà cung cấp cụ thể qua một cách sử dụng nhất quán.
+Spring AI acts as the integration layer connecting embedding models and vector stores in Spring applications. **EmbeddingModel** generates vectors from text, **Document** carries content alongside metadata, and **VectorStore** provides APIs to add, search, and delete data. Adapters and Spring Boot configurations help applications integrate specific providers through a consistent usage model.
 
-Để hệ thống tìm kiếm ngữ nghĩa hoạt động tốt, cần phối hợp abstraction của Spring AI với pipeline tài liệu có chất lượng, mô hình embeddings tương thích, metadata có ích, cấu hình vector store phù hợp và cơ chế phân quyền rõ ràng. Khi những phần này được thiết kế và đánh giá cùng nhau, Spring AI trở thành nền tảng tích hợp thuận tiện cho tìm kiếm ngữ nghĩa và tầng retrieval của các ứng dụng RAG.
+For a semantic search system to perform well, Spring AI's abstractions must be paired with a quality document pipeline, a compatible embedding model, useful metadata, appropriate vector store settings, and clear authorization controls. When these pieces are designed and evaluated together, Spring AI becomes a convenient integration foundation for semantic search and the retrieval layer of RAG applications.

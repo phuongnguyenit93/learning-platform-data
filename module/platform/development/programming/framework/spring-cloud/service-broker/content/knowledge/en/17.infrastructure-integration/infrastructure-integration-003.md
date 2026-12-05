@@ -1,20 +1,20 @@
-# Cấp phát cơ sở dữ liệu, bộ nhớ đệm hoặc dịch vụ nhắn tin qua broker
+# Provisioning Databases, Caches, or Messaging Services via a Broker
 
-## 1. Vai trò của broker khi cấp phát dịch vụ hạ tầng
+## 1. The Broker's Role When Provisioning Infrastructure Services
 
-Service broker cung cấp một giao diện thống nhất để nền tảng yêu cầu tạo, cập nhật, binding và thu hồi dịch vụ. Người dùng chọn service và plan trong catalog; nền tảng gửi yêu cầu theo Open Service Broker API (OSB API); broker chuyển yêu cầu đó thành các thao tác cụ thể trên hệ thống hạ tầng.
+A service broker provides a unified interface for platforms to request creating, updating, binding, and revoking services. Users choose a service and plan from the catalog; the platform sends requests via the Open Service Broker API (OSB API); the broker translates those requests into concrete operations on infrastructure systems.
 
-Với module `SPRING_CLOUD_SERVICE_BROKER`, một broker có thể cung cấp nhiều loại dịch vụ như cơ sở dữ liệu quan hệ, bộ nhớ đệm và hệ thống nhắn tin. Mỗi loại dịch vụ có vòng đời và cách cấp phát khác nhau:
+With the `SPRING_CLOUD_SERVICE_BROKER` module, a single broker can offer multiple types of services such as relational databases, caches, and messaging systems. Each service type has a different lifecycle and provisioning approach:
 
-- Database có thể cần tạo database/schema, user, role, quyền, backup policy và endpoint kết nối.
-- Cache có thể cần tạo logical database, key namespace, ACL user, quota và endpoint Redis hoặc cache provider.
-- Messaging có thể cần tạo virtual host, exchange, queue, topic, subscription, credential, ACL và quota.
+- A database may require creating a database/schema, user, role, permissions, backup policy, and connection endpoint.
+- A cache may require creating a logical database, key namespace, ACL user, quota, and Redis or cache provider endpoint.
+- Messaging may require creating a virtual host, exchange, queue, topic, subscription, credentials, ACLs, and quotas.
 
-OSB API chuẩn hóa hợp đồng giữa nền tảng và broker. Nó không quy định broker phải tạo database, Redis instance hay Kafka topic bằng công nghệ nào. Broker chịu trách nhiệm ánh xạ service/plan sang provider phù hợp, xác thực tham số, quản lý trạng thái và bảo đảm tài nguyên được tạo đúng phạm vi.
+The OSB API standardizes the contract between the platform and the broker. It does not prescribe which technology the broker must use to create a database, Redis instance, or Kafka topic. The broker is responsible for mapping the service/plan to the right provider, validating parameters, managing state, and ensuring resources are created in the proper scope.
 
 ```mermaid
 flowchart LR
-    Platform[Nền tảng ứng dụng]
+    Platform[Application Platform]
     API[OSB API]
     Broker[Spring Cloud Service Broker]
     Plan[Service / Plan resolver]
@@ -28,28 +28,28 @@ flowchart LR
     Strategy --> MQ
 ```
 
-Broker thường đóng vai trò control plane: tiếp nhận yêu cầu, điều phối provider, lưu mapping giữa service instance và tài nguyên thật, cấp credential qua binding và thu hồi tài nguyên khi deprovision. Ứng dụng sử dụng dịch vụ thông qua endpoint và credential do broker cấp; ứng dụng không cần biết chi tiết API quản trị của từng provider.
+The broker typically acts as a control plane: receiving requests, orchestrating providers, persisting mappings between service instances and real resources, issuing credentials through bindings, and reclaiming resources on deprovision. Applications consume the service via endpoints and credentials provided by the broker; applications do not need to know the administrative API details of each provider.
 
-## 2. Ánh xạ service, plan và loại tài nguyên
+## 2. Mapping Service, Plan, and Resource Types
 
-Một service definition mô tả một sản phẩm dịch vụ. Các plan của service định nghĩa cấp tài nguyên hoặc tính năng. Broker sử dụng `service_id` và `plan_id` để chọn cấu hình nội bộ tương ứng.
+A service definition describes a service product. The service's plans define resource tiers or features. The broker uses `service_id` and `plan_id` to select the corresponding internal configuration.
 
-Ví dụ catalog có thể cung cấp:
+Example catalog offerings:
 
-| Service | Plan | Tài nguyên hoặc đặc tính |
+| Service | Plan | Resource or Characteristics |
 |---|---|---|
-| `postgresql` | `starter` | Database logic trong shared PostgreSQL cluster, dung lượng và connection giới hạn. |
-| `postgresql` | `isolated` | Managed PostgreSQL instance riêng, backup và cấu hình HA. |
-| `redis-cache` | `basic` | Allocation logic trên shared Redis cluster, ACL và quota riêng. |
-| `redis-cache` | `dedicated` | Redis deployment hoặc managed cache instance riêng. |
-| `rabbitmq` | `standard` | Virtual host, user và queue/exchange trên shared RabbitMQ cluster. |
-| `kafka` | `event-stream` | Topic, ACL, partition và quota trên Kafka cluster được quản lý. |
+| `postgresql` | `starter` | Logical database in a shared PostgreSQL cluster with bounded storage and connections. |
+| `postgresql` | `isolated` | Dedicated managed PostgreSQL instance with backups and HA configuration. |
+| `redis-cache` | `basic` | Logical allocation on a shared Redis cluster with dedicated ACLs and quotas. |
+| `redis-cache` | `dedicated` | Dedicated Redis deployment or managed cache instance. |
+| `rabbitmq` | `standard` | Virtual host, user, and queues/exchanges on a shared RabbitMQ cluster. |
+| `kafka` | `event-stream` | Topic, ACLs, partitions, and quotas on a managed Kafka cluster. |
 
-Các tên service và plan trên là ví dụ. Broker cần giữ ID ổn định vì các instance hiện hữu sẽ tiếp tục tham chiếu đến ID đó trong update, retrieve và deprovision.
+The service and plan names above are examples. The broker must keep IDs stable because existing instances will continue referencing those IDs during updates, retrievals, and deprovisioning.
 
-OSB API không bắt buộc có một trường chuẩn tên `provider`, `resourceMode` hoặc `databaseEngine` trong plan. Những lựa chọn này thường nằm trong cấu hình nội bộ của broker. Có thể dùng metadata catalog để hiển thị đặc tính dịch vụ, nhưng không nên coi metadata tùy chỉnh là nguồn quyết định quyền cấp phát.
+The OSB API does not require standard fields named `provider`, `resourceMode`, or `databaseEngine` in a plan. These choices usually reside in the broker's internal configuration. Catalog metadata can be used to display service characteristics, but custom metadata should not be treated as the authoritative source for provisioning entitlements.
 
-Ví dụ cấu hình nội bộ:
+Example internal configuration:
 
 ```yaml
 servicePlans:
@@ -79,11 +79,11 @@ servicePlans:
       maxQueues: 30
 ```
 
-Đây là cấu hình ứng dụng broker, không phải cấu trúc JSON catalog bắt buộc. Không cho request từ nền tảng tự chọn provider hoặc nâng cấp resource mode ngoài plan. Broker phải tra cấu hình tin cậy theo `service_id` và `plan_id` đã được xác thực.
+This is broker application configuration, not a mandatory catalog JSON structure. Do not allow platform requests to choose providers or upgrade resource modes outside the plan. The broker must look up trusted configuration using validated `service_id` and `plan_id` values.
 
-## 3. Request provisioning từ nền tảng
+## 3. Provisioning Requests from the Platform
 
-Nền tảng yêu cầu tạo service instance bằng:
+The platform requests creating a service instance using:
 
 ```http
 PUT /v2/service_instances/{instance_id}?accepts_incomplete=true HTTP/1.1
@@ -110,30 +110,30 @@ Accept: application/json
 }
 ```
 
-Các dữ liệu chính:
+Key fields:
 
-- `instance_id` trong path là định danh do nền tảng cấp và được dùng xuyên suốt vòng đời instance.
-- `service_id` và `plan_id` xác định sản phẩm và cấp dịch vụ.
-- `organization_guid`, `space_guid` và `context` cung cấp ngữ cảnh consumer hoặc nền tảng nếu có.
-- `parameters` chứa cấu hình bổ sung được broker cho phép, ví dụ tên database hoặc retention.
-- `accepts_incomplete=true` cho biết nền tảng chấp nhận xử lý bất đồng bộ.
+- `instance_id` in the path is the identifier assigned by the platform and used throughout the instance lifecycle.
+- `service_id` and `plan_id` identify the product and service tier.
+- `organization_guid`, `space_guid`, and `context` supply consumer or platform context when present.
+- `parameters` contains additional broker-permitted configuration, such as database name or retention.
+- `accepts_incomplete=true` indicates the platform accepts asynchronous processing.
 
-Broker phải kiểm tra mọi tham số ở server. JSON Schema trong catalog giúp nền tảng tạo biểu mẫu và kiểm tra dữ liệu sớm, nhưng không thay thế validation phía broker. Không nhận trực tiếp các trường tùy ý như `providerUrl`, `adminPassword`, `clusterAdmin` hoặc `resourceMode` nếu chúng cho phép caller vượt qua ranh giới plan hay quyền quản trị.
+The broker must validate all parameters server-side. JSON Schema in the catalog helps the platform render forms and validate inputs early, but it does not replace server-side broker validation. Do not directly accept arbitrary fields such as `providerUrl`, `adminPassword`, `clusterAdmin`, or `resourceMode` if they would let callers bypass plan boundaries or administrative permissions.
 
-## 4. Quy trình provisioning tổng quát
+## 4. General Provisioning Workflow
 
-Một quy trình provisioning có thể được chia thành các bước độc lập:
+A provisioning workflow can be broken down into independent steps:
 
-1. Xác thực broker client, phiên bản OSB API và request identity.
-2. Tìm service definition và plan từ catalog registry.
-3. Validate parameters, context, consumer và quota.
-4. Kiểm tra `instance_id` để xử lý idempotency.
-5. Tạo bản ghi instance và operation trong database broker.
-6. Chọn provisioning strategy dựa trên service, plan và cấu hình nội bộ.
-7. Gọi provider adapter để tạo allocation hoặc tài nguyên dedicated.
-8. Lưu provider resource ID, allocation, trạng thái và thông tin vận hành.
-9. Tạo hoặc tham chiếu credential an toàn để binding sau này.
-10. Chuyển instance sang `ACTIVE` khi tài nguyên đã sẵn sàng và trả response OSB.
+1. Authenticate the broker client, OSB API version, and request identity.
+2. Look up the service definition and plan from the catalog registry.
+3. Validate parameters, context, consumer, and quota.
+4. Check `instance_id` to handle idempotency.
+5. Create instance and operation records in the broker database.
+6. Select a provisioning strategy based on service, plan, and internal configuration.
+7. Call the provider adapter to create the allocation or dedicated resource.
+8. Save the provider resource ID, allocation, status, and operational info.
+9. Create or reference secure credentials for subsequent bindings.
+10. Transition the instance to `ACTIVE` once the resource is ready and return the OSB response.
 
 ```mermaid
 sequenceDiagram
@@ -156,21 +156,21 @@ sequenceDiagram
     B-->>P: 201 Created or 202 Accepted
 ```
 
-Sơ đồ mô tả đường đi tổng quát. Nếu provider cần nhiều bước hoặc thời gian dài, broker trả `202 Accepted` sau khi lưu operation bền vững và để worker hoàn tất công việc. Không trả `201 Created` khi dịch vụ chưa đạt điều kiện sẵn sàng mà broker đã cam kết.
+The diagram illustrates the general path. If the provider requires multiple steps or a long duration, the broker returns `202 Accepted` after durably saving the operation and lets a worker complete the work. Do not return `201 Created` before the service meets the readiness conditions committed by the broker.
 
-## 5. Cấp phát cơ sở dữ liệu
+## 5. Provisioning Databases
 
-Database provisioning tạo một database service instance có endpoint, cấu hình và chính sách truy cập riêng. Broker có thể dùng shared database cluster hoặc tạo managed database instance dedicated tùy plan.
+Database provisioning creates a database service instance with its own endpoint, configuration, and access policy. The broker can use a shared database cluster or create a dedicated managed database instance depending on the plan.
 
-### 5.1. Shared database
+### 5.1. Shared Database
 
-Trong mô hình shared, nhiều service instance dùng chung cluster hoặc database server nhưng mỗi instance cần phân vùng và quyền riêng. Ví dụ với PostgreSQL, broker có thể:
+In the shared model, multiple service instances share a cluster or database server, yet each instance needs its own partition and permissions. For example, with PostgreSQL, the broker can:
 
-- Tạo database riêng cho mỗi instance hoặc schema riêng nếu mô hình sản phẩm cho phép.
-- Tạo role/user riêng cho từng binding, không dùng chung superuser.
-- Gán quyền tối thiểu trên database/schema tương ứng.
-- Đặt giới hạn connection, storage hoặc workload theo plan.
-- Áp dụng backup, encryption và audit theo chính sách chung của cluster.
+- Create a dedicated database per instance, or a dedicated schema if the product model allows.
+- Create a separate role/user per binding, never sharing a superuser.
+- Grant least-privilege permissions on the corresponding database/schema.
+- Set connection, storage, or workload limits per plan.
+- Apply backup, encryption, and auditing according to shared cluster policies.
 
 ```sql
 CREATE DATABASE orders_inst_1001;
@@ -178,64 +178,64 @@ CREATE ROLE bind_inst_1001 LOGIN PASSWORD '<generated-secret>';
 GRANT CONNECT ON DATABASE orders_inst_1001 TO bind_inst_1001;
 ```
 
-Đây là ví dụ rút gọn. Trong production, broker cần kết nối bằng provider credential được bảo vệ, sinh secret an toàn, cấu hình quyền trên schema/object đúng phạm vi và xử lý việc cấp credential qua binding. Không đặt password thật trong source code hoặc log.
+This is a simplified example. In production, the broker needs to connect using protected provider credentials, generate secrets securely, configure properly scoped schema/object privileges, and handle issuing credentials via bindings. Never put real passwords in source code or logs.
 
-Shared cluster tiết kiệm chi phí và tăng mật độ sử dụng, nhưng cần quota và cô lập. Database riêng không tự động bảo đảm cách ly nếu user có quyền trên database khác hoặc nếu broker dùng credential quản trị chung cho ứng dụng.
+Shared clusters save cost and increase utilization density, but require quotas and isolation. Having a separate database does not automatically guarantee isolation if a user has privileges on other databases or if the broker shares an administrative credential across applications.
 
-### 5.2. Dedicated database
+### 5.2. Dedicated Database
 
-Với plan dedicated, broker có thể gọi cloud provider API để tạo managed database instance hoặc server riêng. Các bước thường gồm:
+With a dedicated plan, the broker can call a cloud provider API to create a dedicated managed database instance or server. Typical steps include:
 
-1. Kiểm tra quota vùng, loại instance và giới hạn tài khoản provider.
-2. Tạo database resource với tag liên kết về `instance_id`.
-3. Cấu hình network, subnet, firewall, TLS và encryption.
-4. Cấu hình backup, retention, monitoring và HA nếu plan yêu cầu.
-5. Chờ provider chuyển trạng thái sang `AVAILABLE` hoặc trạng thái sẵn sàng tương ứng.
-6. Lưu resource ID, endpoint và thông tin kết nối không nhạy cảm.
+1. Check regional quotas, instance types, and provider account limits.
+2. Create the database resource with a tag linking back to `instance_id`.
+3. Configure networking, subnets, firewalls, TLS, and encryption.
+4. Configure backups, retention, monitoring, and HA if required by the plan.
+5. Wait for the provider to transition to `AVAILABLE` or the corresponding ready state.
+6. Store the resource ID, endpoint, and non-sensitive connection info.
 
-Dedicated database có mức cô lập và khả năng điều chỉnh cao hơn, nhưng provisioning thường lâu hơn và tốn chi phí. Broker cần xử lý bất đồng bộ nếu thời gian tạo vượt quá giới hạn request HTTP.
+Dedicated databases offer stronger isolation and tunability, though provisioning usually takes longer and costs more. The broker must handle operations asynchronously if creation time exceeds HTTP request timeouts.
 
-### 5.3. Thông tin trả về qua binding
+### 5.3. Information Returned via Binding
 
-Provisioning tạo service instance và tài nguyên nền. Thông tin truy cập cho ứng dụng thường được cấp ở bước service binding. Binding có thể trả hostname, port, database name, username, password, CA certificate hoặc URI kết nối.
+Provisioning creates the service instance and underlying resource. Application access details are typically issued during the service binding step. A binding can return hostname, port, database name, username, password, CA certificate, or connection URI.
 
-Không nên trả password hoặc API key trong response provisioning nếu hợp đồng service không yêu cầu. Credential nên được tạo theo binding để mỗi consumer có thể được thu hồi độc lập.
+Avoid returning passwords or API keys in provisioning responses unless required by the service contract. Credentials should be created per binding so each consumer can be revoked independently.
 
-## 6. Cấp phát bộ nhớ đệm
+## 6. Provisioning Caches
 
-Cache provisioning có thể tạo Redis, Valkey hoặc một dịch vụ cache tương đương. Broker cần phân biệt tài nguyên compute/cache server với namespace logic mà từng service instance sử dụng.
+Cache provisioning can create Redis, Valkey, or an equivalent caching service. The broker must distinguish compute/cache server resources from the logical namespace used by each service instance.
 
-### 6.1. Shared cache
+### 6.1. Shared Cache
 
-Với shared Redis cluster, mỗi instance có thể được cấp:
+With a shared Redis cluster, each instance can be granted:
 
-- ACL user riêng và password/token riêng.
-- Key namespace hoặc prefix được quy định rõ.
-- Giới hạn command, connection, memory hoặc throughput nếu provider hỗ trợ.
-- TLS endpoint và chính sách network.
-- Metadata để truy vết allocation về instance.
+- Its own ACL user and password/token.
+- A clearly defined key namespace or prefix.
+- Command, connection, memory, or throughput limits if supported by the provider.
+- A TLS endpoint and network policy.
+- Metadata to trace the allocation back to the instance.
 
-Redis logical database index hoặc key prefix không tự động tạo ranh giới bảo mật mạnh. Nếu dùng chung cluster cho nhiều tenant, broker cần ACL và quyền truy cập giới hạn ở mức provider hỗ trợ. Không để client của một instance có quyền đọc/ghi key của instance khác chỉ vì chúng cùng kết nối tới một Redis endpoint.
+A Redis logical database index or key prefix does not automatically create a strong security boundary. When sharing a cluster across multiple tenants, the broker needs ACLs and restricted access privileges at the level supported by the provider. Never let a client of one instance read or write keys of another instance simply because they connect to the same Redis endpoint.
 
-### 6.2. Dedicated cache
+### 6.2. Dedicated Cache
 
-Plan cao cấp có thể cấp managed Redis instance hoặc cluster riêng. Broker tạo resource, cấu hình subnet/security group, TLS, backup nếu dịch vụ hỗ trợ, memory size, replica và failover. Khi provider sẵn sàng, broker lưu endpoint và resource ID; credential consumer vẫn được cấp ở binding.
+Higher-tier plans can provision a dedicated managed Redis instance or cluster. The broker creates the resource, configures subnets/security groups, TLS, backups if supported, memory size, replicas, and failover. Once the provider is ready, the broker stores the endpoint and resource ID; consumer credentials are still issued at binding time.
 
-### 6.3. Quota và eviction policy
+### 6.3. Quotas and Eviction Policies
 
-Cache là tài nguyên có giới hạn và thường có eviction policy. Broker cần công bố hoặc mô tả giới hạn plan, ví dụ memory, connection, throughput và chính sách eviction. Không nên để một tenant chiếm hết memory của shared cluster.
+Cache is a finite resource and usually has an eviction policy. The broker needs to publish or document plan limits such as memory, connections, throughput, and eviction policies. Do not let one tenant consume all memory in a shared cluster.
 
-Nếu plan cho phép tùy chỉnh eviction policy, broker phải validate giá trị trong allowlist và bảo đảm provider có thể áp dụng. Không nhận mọi giá trị cấu hình tự do từ request.
+If a plan allows customizing the eviction policy, the broker must validate values against an allowlist and ensure the provider can apply them. Do not accept arbitrary free-form configuration values from requests.
 
-## 7. Cấp phát dịch vụ nhắn tin
+## 7. Provisioning Messaging Services
 
-Messaging provisioning phụ thuộc loại broker. RabbitMQ thường tổ chức tài nguyên quanh virtual host, exchange, queue, user và permission. Kafka thường tổ chức quanh topic, partition, ACL, quota và consumer group.
+Messaging provisioning depends on the broker technology. RabbitMQ typically organizes resources around virtual hosts, exchanges, queues, users, and permissions. Kafka typically organizes around topics, partitions, ACLs, quotas, and consumer groups.
 
 ### 7.1. RabbitMQ
 
-Với shared RabbitMQ cluster, một instance có thể nhận virtual host riêng, user riêng, permission giới hạn trong virtual host và quota theo chính sách. Broker có thể tạo exchange/queue mặc định hoặc để ứng dụng tạo theo quyền được cấp.
+With a shared RabbitMQ cluster, an instance can receive a dedicated virtual host, dedicated user, permissions scoped to that virtual host, and policy-based quotas. The broker can pre-create default exchanges/queues or let applications create them within granted permissions.
 
-Ví dụ thao tác khái niệm:
+Conceptual operation example:
 
 ```text
 Create virtual host: /tenant-inst-1001
@@ -246,40 +246,40 @@ Set permissions:
   read      = ^app.*
 ```
 
-Các biểu thức permission trên chỉ minh họa cách giới hạn tên resource; phải điều chỉnh theo naming convention và chính sách thực tế. Không cấp quyền quản trị toàn cluster cho consumer.
+The permission regexes above only illustrate how resource names can be constrained; adapt them to actual naming conventions and policies. Do not grant cluster-wide administrative privileges to consumers.
 
-Với dedicated messaging plan, broker có thể tạo một RabbitMQ deployment hoặc managed cluster riêng, cấu hình node, storage, TLS, monitoring và backup. Đây là thao tác nặng và thường phù hợp với asynchronous provisioning.
+With a dedicated messaging plan, the broker can create a dedicated RabbitMQ deployment or managed cluster, configuring nodes, storage, TLS, monitoring, and backups. This is a heavy operation and generally suits asynchronous provisioning.
 
 ### 7.2. Apache Kafka
 
-Kafka provisioning thường tạo topic hoặc cấp quyền trên một cluster hiện hữu thay vì tạo cluster mới cho mọi service instance. Broker có thể:
+Kafka provisioning typically creates topics or grants permissions on an existing cluster rather than spinning up a new cluster for every service instance. The broker can:
 
-- Tạo topic theo instance ID hoặc tenant namespace.
-- Thiết lập partition và replication factor theo plan.
-- Thiết lập retention và cleanup policy.
-- Tạo principal hoặc credential riêng cho binding.
-- Gán ACL cho topic và consumer group theo quyền tối thiểu.
-- Thiết lập quota producer/consumer nếu cluster hỗ trợ.
+- Create topics scoped by instance ID or tenant namespace.
+- Set partition counts and replication factors per plan.
+- Configure retention and cleanup policies.
+- Create a dedicated principal or credential for each binding.
+- Assign least-privilege ACLs for topics and consumer groups.
+- Set producer/consumer quotas if supported by the cluster.
 
-Một binding Kafka có thể trả bootstrap servers, topic name, security protocol, username/password hoặc certificate reference. Không cấp quyền đọc/ghi mọi topic nếu ứng dụng chỉ cần một tập topic cụ thể.
+A Kafka binding can return bootstrap servers, topic name, security protocol, username/password, or certificate references. Never grant read/write access to all topics if an application only needs a specific set of topics.
 
-### 7.3. Shared messaging và dedicated messaging
+### 7.3. Shared Messaging vs. Dedicated Messaging
 
-| Tiêu chí | Shared cluster | Dedicated cluster |
+| Criterion | Shared cluster | Dedicated cluster |
 |---|---|---|
-| Provisioning | Tạo vhost/topic/user/ACL hoặc namespace. | Tạo cluster hoặc deployment riêng. |
-| Thời gian | Thường nhanh hơn. | Thường lâu hơn. |
-| Cô lập | Dựa vào ACL, quota và namespace. | Có thể cô lập compute/network mạnh hơn. |
-| Chi phí | Tối ưu khi nhiều tenant. | Cao hơn vì dành riêng tài nguyên. |
-| Ảnh hưởng sự cố | Cluster chung có thể ảnh hưởng nhiều instance. | Có thể giới hạn phạm vi ảnh hưởng. |
+| Provisioning | Creates vhost/topic/user/ACL or namespace. | Creates a dedicated cluster or deployment. |
+| Duration | Usually faster. | Usually slower. |
+| Isolation | Relies on ACLs, quotas, and namespaces. | Can provide stronger compute/network isolation. |
+| Cost | Optimal with many tenants. | Higher due to dedicated resources. |
+| Blast radius | Shared cluster issues can affect multiple instances. | Can bound the impact scope. |
 
-Dù shared hay dedicated, broker vẫn phải quản lý credential riêng theo binding và thu hồi chúng khi unbind.
+Whether shared or dedicated, the broker must still manage separate credentials per binding and revoke them upon unbind.
 
-## 8. Kiến trúc provider adapter trong Spring
+## 8. Provider Adapter Architecture in Spring
 
-Không nên để service OSB gọi trực tiếp nhiều SDK cloud khác nhau. Hãy tách hợp đồng OSB khỏi chi tiết provider bằng application service và adapter.
+Avoid having OSB services call multiple cloud SDKs directly. Separate the OSB contract from provider details using application services and adapters.
 
-Một cấu trúc có thể gồm:
+A possible structure:
 
 ```text
 broker
@@ -309,7 +309,7 @@ broker
     OperationRepository
 ```
 
-Ví dụ abstraction nội bộ:
+Example internal abstraction:
 
 ```java
 public interface ResourceProvisioningStrategy {
@@ -323,9 +323,9 @@ public interface ResourceProvisioningStrategy {
 }
 ```
 
-Các kiểu `ServiceKind`, `ResourceMode`, `ProvisioningCommand` và `ResourceAllocation` là model do ứng dụng định nghĩa. Adapter cụ thể có thể dùng JDBC hoặc SDK provider, nhưng application service không cần biết chi tiết API của PostgreSQL, Redis, RabbitMQ hay Kafka.
+`ServiceKind`, `ResourceMode`, `ProvisioningCommand`, and `ResourceAllocation` are application-defined models. Concrete adapters can use JDBC or provider SDKs, while the application service does not need to know API specifics of PostgreSQL, Redis, RabbitMQ, or Kafka.
 
-Ví dụ chọn strategy:
+Example strategy selection:
 
 ```java
 public Mono<ResourceAllocation> provision(ProvisioningCommand command) {
@@ -340,13 +340,13 @@ public Mono<ResourceAllocation> provision(ProvisioningCommand command) {
 }
 ```
 
-Đây là mã minh họa cho tầng application, không phải API của Spring Cloud. Có thể đăng ký từng strategy thành Spring bean và inject danh sách qua constructor. Khi không có strategy phù hợp, broker phải từ chối request có kiểm soát thay vì tự chọn provider mặc định không an toàn.
+This is illustrative application-layer code, not a Spring Cloud API. Each strategy can be registered as a Spring bean and injected as a list via constructor. When no matching strategy exists, the broker must reject the request cleanly instead of falling back to an unsafe default provider.
 
-## 9. Kết nối với ServiceInstanceService
+## 9. Connecting to ServiceInstanceService
 
-Spring Cloud Open Service Broker cung cấp `ServiceInstanceService` để ứng dụng xử lý vòng đời service instance. Framework ánh xạ request HTTP OSB sang request model và gọi bean tương ứng.
+Spring Cloud Open Service Broker provides `ServiceInstanceService` for applications to handle the service instance lifecycle. The framework maps HTTP OSB requests to request models and invokes the corresponding bean.
 
-Một phần implementation provisioning minh họa:
+Illustrative provisioning implementation snippet:
 
 ```java
 import org.springframework.cloud.servicebroker.model.instance.CreateServiceInstanceRequest;
@@ -366,19 +366,19 @@ public Mono<CreateServiceInstanceResponse> createServiceInstance(
 }
 ```
 
-Đây là phần thân phương thức trong bean triển khai `ServiceInstanceService`; các kiểu `ProvisioningService`, `ProvisioningCommand` và kết quả `result` do ứng dụng định nghĩa. Bean thực tế cần triển khai các phương thức vòng đời khác mà broker hỗ trợ. Implementation đầy đủ cần xử lý idempotency, lỗi nghiệp vụ và response bất đồng bộ.
+This is a method body inside a bean implementing `ServiceInstanceService`; `ProvisioningService`, `ProvisioningCommand`, and `result` are application-defined types. The actual bean must implement the other lifecycle methods supported by the broker. A complete implementation must handle idempotency, business errors, and asynchronous responses.
 
-Với thao tác cần chạy nền, broker lưu operation trước rồi trả response có `async(true)` và operation ID theo API của phiên bản thư viện. Không tạo task chỉ trong memory của request rồi trả `202`, vì task có thể mất khi process restart.
+For operations that must run in the background, the broker persists the operation first and then returns a response with `async(true)` and an operation ID according to the library version's API. Do not launch an in-memory-only task during the request and return `202`, because the task would be lost if the process restarts.
 
-## 10. Xử lý bất đồng bộ và trạng thái operation
+## 10. Handling Asynchronous Execution and Operation States
 
-Tạo managed database, cache cluster hoặc messaging deployment có thể mất nhiều phút. OSB API hỗ trợ asynchronous provisioning thông qua query parameter `accepts_incomplete=true`.
+Creating a managed database, cache cluster, or messaging deployment can take several minutes. The OSB API supports asynchronous provisioning via the `accepts_incomplete=true` query parameter.
 
-- Nếu thao tác hoàn tất đồng bộ, broker trả `201 Created`.
-- Nếu thao tác được tiếp nhận và chạy nền, broker trả `202 Accepted` cùng `operation` tùy chọn.
-- Nếu thao tác bắt buộc bất đồng bộ nhưng client không chấp nhận, broker trả `422 Unprocessable Entity` với lỗi `AsyncRequired`.
+- If the operation completes synchronously, the broker returns `201 Created`.
+- If the operation is accepted and runs in the background, the broker returns `202 Accepted` with an optional `operation`.
+- If the operation must be asynchronous and the client does not accept it, the broker returns `422 Unprocessable Entity` with the `AsyncRequired` error.
 
-Ví dụ response bất đồng bộ:
+Example asynchronous response:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -389,13 +389,13 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng polling:
+Platform polling:
 
 ```http
 GET /v2/service_instances/inst-1001/last_operation?service_id=postgresql&plan_id=isolated&operation=provision-inst-1001 HTTP/1.1
 ```
 
-Response last operation dùng `state` với các giá trị `in progress`, `succeeded` hoặc `failed`. Broker có thể có trạng thái nội bộ chi tiết hơn như `WAITING_FOR_PROVIDER`, `CREATING_DATABASE`, `CONFIGURING_ACL` hoặc `VERIFYING_ENDPOINT`, nhưng phải ánh xạ chúng về giá trị OSB API.
+The last operation response uses `state` with values `in progress`, `succeeded`, or `failed`. The broker can track more granular internal states such as `WAITING_FOR_PROVIDER`, `CREATING_DATABASE`, `CONFIGURING_ACL`, or `VERIFYING_ENDPOINT`, but must map them back to OSB API values.
 
 ```mermaid
 stateDiagram-v2
@@ -409,24 +409,24 @@ stateDiagram-v2
     CLEANUP_REQUIRED --> FAILED: Compensation complete
 ```
 
-Operation phải được lưu bền vững để polling vẫn hoạt động khi worker restart hoặc request được xử lý bởi replica khác. Có thể dùng database operation store, message queue và transactional outbox để bảo đảm công việc không bị mất giữa lúc lưu trạng thái và publish event.
+Operations must be stored durably so polling still works if a worker restarts or requests are handled by another replica. A database operation store, message queue, and transactional outbox can be used to ensure work is not lost between persisting state and publishing events.
 
-## 11. Idempotency và chống cấp phát trùng
+## 11. Idempotency and Preventing Duplicate Provisioning
 
-Nền tảng có thể retry PUT khi response bị mất hoặc timeout. Provider cũng có thể đã tạo tài nguyên nhưng broker chưa nhận được response. Nếu không có idempotency, một instance có thể bị cấp hai database hoặc hai cache resource.
+The platform may retry a `PUT` when a response is lost or times out. The provider might also have created the resource without the broker receiving the response. Without idempotency, a single instance could get two databases or two cache resources.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng `instance_id` làm định danh nghiệp vụ chính cho provisioning.
-- Đặt unique constraint cho instance ID trong phạm vi platform.
-- Nếu request lặp có cùng service, plan và tham số có ý nghĩa, trả kết quả hoặc operation hiện tại.
-- Nếu cùng instance ID nhưng service/plan hoặc tham số mâu thuẫn, trả `409 Conflict` theo hợp đồng phù hợp.
-- Lưu operation và provider idempotency key trước khi gọi provider.
-- Nếu provider không hỗ trợ idempotency key, gắn tag theo instance ID và tra cứu tài nguyên trước khi tạo lại.
-- Không sinh tên tài nguyên ngẫu nhiên mới cho mỗi lần retry.
-- Với shared resource, reservation capacity phải nguyên tử để tránh cấp vượt quota khi có request đồng thời.
+- Use `instance_id` as the primary business identifier for provisioning.
+- Place a unique constraint on instance ID within the platform scope.
+- If a repeated request has the same service, plan, and meaningful parameters, return the current result or operation.
+- If the same instance ID has conflicting service/plan or parameters, return `409 Conflict` according to the contract.
+- Persist the operation and provider idempotency key before calling the provider.
+- If the provider does not support idempotency keys, attach a tag with the instance ID and look up the resource before recreating.
+- Never generate a new random resource name on every retry.
+- For shared resources, capacity reservation must be atomic to avoid over-allocating quota under concurrent requests.
 
-Ví dụ tên tài nguyên có thể được tạo ổn định từ instance ID và một suffix an toàn:
+Example resource names derived stably from the instance ID and a safe suffix:
 
 ```text
 database: broker_inst_1001
@@ -435,13 +435,13 @@ rabbit-vhost: /broker-inst-1001
 kafka-topic-prefix: broker.inst.1001
 ```
 
-Tên thực tế cần tuân thủ giới hạn ký tự, độ dài và quy tắc naming của provider. Không đưa trực tiếp chuỗi chưa validate từ client vào tên resource hoặc lệnh quản trị.
+Actual names must comply with the provider's character limits, length bounds, and naming rules. Never pass unvalidated strings from clients directly into resource names or administrative commands.
 
-## 12. Transaction, saga và compensation
+## 12. Transactions, Sagas, and Compensation
 
-Provisioning một dịch vụ thường gồm nhiều hệ thống không tham gia cùng một database transaction. Ví dụ tạo database thành công nhưng cấu hình backup thất bại; tạo RabbitMQ vhost thành công nhưng tạo user thất bại. Broker không thể dùng một transaction SQL duy nhất để rollback tất cả provider.
+Provisioning a service often involves multiple systems that do not participate in a single database transaction. For example, database creation succeeds while backup configuration fails; RabbitMQ vhost creation succeeds while user creation fails. The broker cannot use a single SQL transaction to roll back all providers.
 
-Hãy mô hình hóa provisioning như một saga gồm các bước có trạng thái:
+Model provisioning as a stateful saga:
 
 ```mermaid
 flowchart TD
@@ -461,137 +461,137 @@ flowchart TD
     Compensate --> Failed
 ```
 
-Ví dụ compensation:
+Compensation examples:
 
-| Bước đã thực hiện | Bước bù khi provisioning thất bại |
+| Completed Step | Compensating Action on Provisioning Failure |
 |---|---|
 | Reserve quota | Release reservation. |
-| Create database | Drop database nếu đã xác minh đúng instance và chưa có dữ liệu cần giữ. |
-| Create database user | Revoke credential và drop user. |
+| Create database | Drop database if ownership is verified and no data needs to be kept. |
+| Create database user | Revoke credentials and drop user. |
 | Create Redis ACL user | Disable/delete ACL user. |
-| Create RabbitMQ vhost | Xóa vhost nếu không có resource khác sử dụng. |
-| Create Kafka topic | Xóa topic chỉ khi chính sách và ownership cho phép; nếu không, chuyển sang cleanup workflow. |
+| Create RabbitMQ vhost | Delete vhost if no other resources use it. |
+| Create Kafka topic | Delete topic only when policy and ownership allow; otherwise move to cleanup workflow. |
 
-Compensation cũng phải idempotent. Nếu không thể cleanup ngay, ghi `CLEANUP_REQUIRED`, lưu resource ID và đưa vào hàng đợi retry/reconciliation. Không xóa operation record chỉ vì provisioning thất bại.
+Compensation must also be idempotent. If immediate cleanup fails, record `CLEANUP_REQUIRED`, save the resource ID, and enqueue it for retry/reconciliation. Do not delete the operation record just because provisioning failed.
 
-## 13. Quản lý credential và service binding
+## 13. Credential Management and Service Bindings
 
-Provisioning tạo tài nguyên service instance; binding cấp quyền sử dụng cho một consumer cụ thể. Hai vòng đời này nên tách biệt.
+Provisioning creates the service instance resource; binding grants usage access to a specific consumer. These two lifecycles should remain separate.
 
-Ví dụ database instance có thể được nhiều ứng dụng binding. Mỗi binding nhận username/password riêng với quyền cần thiết. Khi một ứng dụng unbind, broker revoke credential của ứng dụng đó nhưng giữ database và credential của các ứng dụng khác.
+For example, a database instance can be bound by multiple applications. Each binding receives its own username/password with the required permissions. When one application unbinds, the broker revokes that application's credentials while keeping the database and other applications' credentials intact.
 
-Với cache, binding có thể cấp ACL user và key permissions. Với RabbitMQ, binding có thể cấp user/password cùng virtual host và permission. Với Kafka, binding có thể cấp principal, certificate hoặc SASL credential và ACL cho topic/consumer group.
+For caches, bindings can issue ACL users and key permissions. For RabbitMQ, bindings can issue username/password along with the virtual host and permissions. For Kafka, bindings can issue principals, certificates, or SASL credentials and ACLs for topics/consumer groups.
 
-Credential cần được:
+Credentials must be:
 
-- Sinh bằng bộ tạo số ngẫu nhiên mật mã an toàn.
-- Lưu trong secret manager hoặc kho được mã hóa.
-- Trả qua binding response theo hợp đồng.
-- Không ghi vào log, metric label hoặc operation description.
-- Thu hồi khi unbind và rotate theo chính sách.
-- Giới hạn quyền theo instance, binding và plan.
+- Generated with a cryptographically secure random generator.
+- Stored in a secret manager or encrypted vault.
+- Returned via the binding response per contract.
+- Excluded from logs, metric labels, and operation descriptions.
+- Revoked upon unbind and rotated according to policy.
+- Scoped with permissions per instance, binding, and plan.
 
-Không trả provider admin credential cho ứng dụng. Broker dùng credential quản trị ở adapter; consumer chỉ nhận credential riêng có phạm vi truy cập tối thiểu.
+Never return provider admin credentials to applications. The broker uses admin credentials inside adapters; consumers only receive dedicated credentials with minimal access scope.
 
-## 14. Deprovisioning và cleanup theo loại provider
+## 14. Deprovisioning and Cleanup by Provider Type
 
-Khi nền tảng xóa service instance, broker cần thu hồi đúng tài nguyên đã tạo:
+When the platform deletes a service instance, the broker must reclaim the exact resources created:
 
-- Database: xóa database/schema, role, backup hoặc snapshot theo retention policy và giải phóng quota.
-- Cache: xóa ACL user, namespace hoặc allocation; chỉ xóa dedicated cache resource khi thuộc instance.
-- RabbitMQ: revoke user, xóa permission và vhost/queue thuộc instance.
-- Kafka: revoke principal/ACL, xử lý topic theo chính sách dữ liệu và retention.
+- Database: delete database/schema, roles, backups, or snapshots per retention policy and release quota.
+- Cache: delete ACL user, namespace, or allocation; only delete a dedicated cache resource when it belongs to the instance.
+- RabbitMQ: revoke user, delete permissions and vhost/queues belonging to the instance.
+- Kafka: revoke principals/ACLs and handle topics according to data and retention policies.
 
-Không xóa shared cluster khi chỉ một instance bị deprovision. Với Kafka, xóa topic có thể làm mất dữ liệu và không thể khôi phục; cần xác định retention và chính sách xóa rõ ràng. Với database, cần phân biệt xóa instance với giữ snapshot theo yêu cầu backup.
+Never delete a shared cluster when only one instance is deprovisioned. For Kafka, deleting a topic can permanently lose data; retention and deletion policies must be clearly defined. For databases, distinguish deleting the instance from retaining snapshots per backup requirements.
 
-Deprovision có thể bất đồng bộ. Broker lưu operation, trả `202 Accepted` nếu client chấp nhận, sau đó cung cấp trạng thái qua last operation. Nếu provider resource đã bị xóa ngoài luồng, adapter cần xác minh ownership và coi bước xóa đã hoàn tất khi provider xác nhận resource không còn tồn tại; vẫn tiếp tục dọn credential, ACL và tài nguyên phụ.
+Deprovision can be asynchronous. The broker persists the operation, returns `202 Accepted` if the client accepts it, and reports progress via last operation. If the provider resource was already deleted out-of-band, the adapter must verify ownership and treat the deletion step as complete once the provider confirms the resource no longer exists; continue cleaning up credentials, ACLs, and auxiliary resources.
 
-## 15. Bảo mật và cô lập tenant
+## 15. Security and Tenant Isolation
 
-Broker có quyền quản trị tài nguyên hạ tầng nên là thành phần có đặc quyền cao. Một lỗi trong mapping hoặc authorization có thể làm lộ dữ liệu giữa các tenant.
+Because the broker holds administrative privileges over infrastructure resources, it is a high-privilege component. A bug in mapping or authorization can expose data across tenants.
 
-Các biện pháp quan trọng:
+Key measures:
 
-- Xác thực nền tảng bằng cơ chế broker authentication đã cấu hình và dùng HTTPS.
-- Xác minh `instance_id`, service ID, plan ID và platform context ở server.
-- Chỉ cho phép plan chọn provider/resource mode đã được cấu hình.
-- Dùng provider credential có quyền tối thiểu, tách theo môi trường hoặc tài khoản khi phù hợp.
-- Áp dụng ACL, RBAC, network policy và quota cho từng instance/binding.
-- Mã hóa dữ liệu khi truyền và khi lưu; quản lý secret qua secret manager.
-- Không log password, token, private key hoặc toàn bộ request parameters nếu có dữ liệu nhạy cảm.
-- Gắn tag ownership để đối soát resource, nhưng không đặt secret hoặc dữ liệu cá nhân trong tag.
-- Ghi audit cho create, update, bind, unbind và delete.
+- Authenticate the platform via configured broker authentication and enforce HTTPS.
+- Verify `instance_id`, service ID, plan ID, and platform context on the server.
+- Only allow plans to select pre-configured providers/resource modes.
+- Use least-privilege provider credentials separated by environment or account where appropriate.
+- Enforce ACLs, RBAC, network policies, and quotas per instance/binding.
+- Encrypt data in transit and at rest; manage secrets via a secret manager.
+- Never log passwords, tokens, private keys, or full request parameters when sensitive data may be present.
+- Attach ownership tags for resource reconciliation, without placing secrets or personal data in tags.
+- Write audit logs for create, update, bind, unbind, and delete.
 
-Không dùng `organization_name`, `space_name` hoặc tên tenant do client gửi làm căn cứ duy nhất để phân quyền. Ưu tiên ID ổn định từ context đã xác thực và kiểm tra theo trust boundary của nền tảng.
+Do not rely solely on `organization_name`, `space_name`, or client-supplied tenant names for authorization. Prefer stable IDs from authenticated contexts and verify against the platform's trust boundary.
 
-## 16. Quan sát và vận hành
+## 16. Observability and Operations
 
-Broker cần cung cấp metric và log để người vận hành biết provisioning đang chậm ở bước nào và provider nào đang gặp sự cố.
+The broker needs metrics and logs so operators can tell which step is slowing down provisioning and which provider is experiencing issues.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số instance theo service, plan, provider và trạng thái.
-- Tỷ lệ provisioning thành công/thất bại.
-- Thời gian provisioning p50/p95/p99 theo plan và provider.
-- Số operation `IN_PROGRESS` quá thời hạn.
-- Số lần retry và compensation.
-- Capacity/quota còn lại của shared pool.
-- Số tài nguyên provider không có broker record hoặc allocation.
-- Số cleanup pending và resource drift được phát hiện.
+- Instance count by service, plan, provider, and status.
+- Provisioning success/failure rates.
+- Provisioning latency p50/p95/p99 by plan and provider.
+- Count of `IN_PROGRESS` operations exceeding thresholds.
+- Retry and compensation counts.
+- Remaining capacity/quota in shared pools.
+- Count of provider resources without a broker record or allocation.
+- Pending cleanups and detected resource drift count.
 
-Log nên gắn `instance_id`, `operation_id`, service ID, plan ID và provider resource ID đã được kiểm soát. Dùng trace ID hoặc request identity để nối các bước giữa API, worker và provider adapter. Không dùng instance ID hoặc tenant ID làm metric label có cardinality không giới hạn nếu hệ thống giám sát không chịu được.
+Logs should include `instance_id`, `operation_id`, service ID, plan ID, and controlled provider resource IDs. Use trace IDs or request identities to correlate steps across API, worker, and provider adapter. Do not use instance IDs or tenant IDs as unbounded-cardinality metric labels if the monitoring system cannot handle them.
 
-Reconciliation định kỳ có thể so sánh broker record với tài nguyên provider, phát hiện resource mồ côi, allocation mất mapping, credential chưa revoke hoặc quota bị kẹt. Job này cần giới hạn concurrency, tôn trọng API rate limit và có cơ chế tránh hai worker cùng xử lý một allocation.
+Periodic reconciliation can compare broker records against provider resources to detect orphaned resources, allocations missing mappings, unrevoked credentials, or stuck quotas. This job needs concurrency limits, respect for API rate limits, and locking to prevent two workers from processing the same allocation simultaneously.
 
-## 17. Kiểm thử provisioning qua broker
+## 17. Testing Provisioning Through the Broker
 
-Kiểm thử nên bao phủ từng loại provider và toàn bộ vòng đời:
+Testing should cover every provider type and the entire lifecycle:
 
-| Nhóm kiểm thử | Nội dung |
+| Test Group | Coverage |
 |---|---|
-| Catalog/plan mapping | Service ID và plan ID chọn đúng provider strategy. |
-| Parameter validation | Tên database, memory, retention, topic và quota nằm trong giới hạn. |
-| Database | Database/schema/user được tạo; quyền chỉ đúng phạm vi; endpoint sẵn sàng. |
-| Cache | ACL user, key namespace, memory và connection quota đúng plan. |
-| Messaging | Vhost/topic, ACL, partition, queue và retention được cấu hình đúng. |
-| Shared isolation | Instance A không đọc/ghi tài nguyên của instance B. |
-| Dedicated lifecycle | Provider resource được tạo và thu hồi đúng ID. |
-| Idempotency | Retry cùng instance ID không tạo resource trùng. |
-| Async | `202` có operation; last operation chuyển đúng state và kết thúc đúng lúc. |
-| Partial failure | Compensation dọn được các bước đã tạo hoặc lưu cleanup pending. |
-| Binding | Credential riêng được cấp và thu hồi độc lập. |
-| Deprovision | Không xóa shared cluster hoặc dữ liệu ngoài phạm vi instance. |
-| Security | Secret không xuất hiện trong response sai phạm vi hoặc log. |
-| Reconciliation | Phát hiện resource mồ côi và operation bị kẹt. |
+| Catalog/plan mapping | Service ID and plan ID select the right provider strategy. |
+| Parameter validation | Database name, memory, retention, topic, and quota stay within bounds. |
+| Database | Database/schema/user are created; permissions are properly scoped; endpoint is ready. |
+| Cache | ACL user, key namespace, memory, and connection quota match plan. |
+| Messaging | Vhost/topic, ACL, partitions, queues, and retention are configured correctly. |
+| Shared isolation | Instance A cannot read/write Instance B's resources. |
+| Dedicated lifecycle | Provider resources are created and reclaimed by exact ID. |
+| Idempotency | Retries with the same instance ID do not create duplicate resources. |
+| Async | `202` includes operation; last operation transitions states properly and finishes on time. |
+| Partial failure | Compensation cleans up completed steps or records pending cleanup. |
+| Binding | Separate credentials are issued and revoked independently. |
+| Deprovision | Does not delete shared clusters or data outside instance scope. |
+| Security | Secrets do not appear in out-of-scope responses or logs. |
+| Reconciliation | Detects orphaned resources and stuck operations. |
 
-Nên có unit test cho plan resolver và strategy selector, adapter test với provider giả lập, integration test cho service interface OSB và contract test cho HTTP endpoint. Test với provider thật nên dùng môi trường sandbox, quota giới hạn và dữ liệu không nhạy cảm.
+Include unit tests for plan resolvers and strategy selectors, adapter tests against simulated providers, integration tests for the OSB service interface, and contract tests for HTTP endpoints. Tests against real providers should use sandbox environments, limited quotas, and non-sensitive data.
 
-## 18. Checklist trước khi đưa broker vào production
+## 18. Pre-Production Broker Checklist
 
-1. Catalog mô tả đúng service, plan, bindable và các capability đã triển khai.
-2. Service/plan ID ổn định và ánh xạ đến cấu hình nội bộ có kiểm soát.
-3. Mọi parameters được validate ở server; không cho caller tự chọn quyền quản trị hoặc provider tùy ý.
-4. Có provider adapter riêng cho database, cache và messaging.
-5. Shared resource có ACL, quota, reservation nguyên tử và ownership rõ ràng.
-6. Dedicated resource có tag, resource ID, network, encryption và backup policy.
-7. Provisioning ghi instance/operation trước khi gọi provider.
-8. Xử lý bất đồng bộ đúng `accepts_incomplete`, `202`, `operation` và last operation.
-9. Idempotency và compensation xử lý retry, timeout và lỗi một phần.
-10. Credential chỉ được cấp qua binding và được lưu trong secret manager.
-11. Unbind và deprovision chỉ thu hồi tài nguyên đúng ownership.
-12. Có metric, audit, alert và reconciliation cho tài nguyên drift.
-13. Kiểm thử cả shared/dedicated, database/cache/messaging và các tình huống provider lỗi.
+1. Catalog accurately describes services, plans, `bindable`, and implemented capabilities.
+2. Service/plan IDs are stable and map to controlled internal configuration.
+3. All parameters are validated server-side; callers cannot arbitrarily choose admin privileges or providers.
+4. Dedicated provider adapters exist for databases, caches, and messaging.
+5. Shared resources enforce ACLs, quotas, atomic reservations, and clear ownership.
+6. Dedicated resources have tags, resource IDs, networking, encryption, and backup policies.
+7. Provisioning persists instance/operation before calling the provider.
+8. Asynchronous handling adheres to `accepts_incomplete`, `202`, `operation`, and last operation.
+9. Idempotency and compensation handle retries, timeouts, and partial failures.
+10. Credentials are only issued via bindings and stored in a secret manager.
+11. Unbind and deprovision only reclaim resources matching ownership.
+12. Metrics, audits, alerts, and reconciliation exist for resource drift.
+13. Both shared/dedicated, database/cache/messaging, and provider failure scenarios are tested.
 
-## 19. Nguyên tắc cần ghi nhớ
+## 19. Principles to Remember
 
-- OSB API chuẩn hóa giao tiếp nền tảng-broker; broker chịu trách nhiệm chuyển service/plan thành tài nguyên hạ tầng thật.
-- Database, cache và messaging có mô hình allocation khác nhau, không nên dùng một lệnh provisioning chung thiếu chính sách riêng.
-- Service plan là đầu vào để broker chọn shared/dedicated mode, provider và quota từ cấu hình tin cậy.
-- Spring Cloud `ServiceInstanceService` tiếp nhận vòng đời instance; application service và provider adapter thực hiện nghiệp vụ hạ tầng.
-- Tài nguyên phải được kiểm tra quyền, cô lập tenant và gắn mapping với `instance_id`.
-- Tác vụ dài cần operation bền vững, `202 Accepted`, last operation và worker có thể phục hồi.
-- Idempotency, saga, compensation và reconciliation giúp broker xử lý timeout, retry và lỗi một phần.
-- Credential consumer thuộc vòng đời binding; provider admin credential không được trả cho ứng dụng.
-- Deprovision phải xóa đúng allocation, giữ shared infrastructure và tuân thủ chính sách dữ liệu.
+- The OSB API standardizes platform-broker communication; the broker is responsible for turning services/plans into real infrastructure resources.
+- Databases, caches, and messaging have different allocation models and should not share a single generic provisioning command lacking dedicated policies.
+- Service plans are the input for the broker to select shared/dedicated mode, provider, and quota from trusted configuration.
+- Spring Cloud `ServiceInstanceService` handles the instance lifecycle; application services and provider adapters execute infrastructure logic.
+- Resources must be authorization-checked, tenant-isolated, and mapped to `instance_id`.
+- Long-running tasks require durable operations, `202 Accepted`, last operation, and recoverable workers.
+- Idempotency, sagas, compensation, and reconciliation help the broker handle timeouts, retries, and partial failures.
+- Consumer credentials belong to the binding lifecycle; provider admin credentials must never be returned to applications.
+- Deprovisioning must delete the exact allocation, preserve shared infrastructure, and obey data policies.
 
-Khi tách rõ hợp đồng OSB, cấu hình plan, provisioning strategy và provider adapter, một Spring Cloud Service Broker có thể cung cấp database, cache và messaging qua cùng một giao diện trong khi vẫn giữ được quyền kiểm soát về tài nguyên, bảo mật và vòng đời.
+By cleanly separating the OSB contract, plan configuration, provisioning strategies, and provider adapters, a Spring Cloud Service Broker can provision databases, caches, and messaging through a single interface while retaining full control over resources, security, and lifecycle.

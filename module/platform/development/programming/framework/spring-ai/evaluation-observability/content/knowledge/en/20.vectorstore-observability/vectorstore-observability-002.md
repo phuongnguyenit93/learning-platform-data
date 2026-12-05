@@ -1,56 +1,56 @@
-# Định danh hệ lưu trữ, collection và namespace
+# Identifying Storage Systems, Collections, and Namespaces
 
-> **Chương:** Quan sát VectorStore  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; dùng metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua các phiên bản prompt, model và pipeline.
+> **Chapter:** VectorStore Observability  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance, fact checking, and RAG/tool-calling testing; using metrics, traces, cost, and latency to pinpoint root causes of regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi hoàn thành bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **hệ lưu trữ vector**, **collection/index/table**, **namespace/partition** và **vai trò nghiệp vụ của kho** trong một ứng dụng Spring AI.
-2. Hiểu các thuộc tính observation `db.system`, `db.collection.name`, `db.namespace` và `db.operation.name`: khi nào xuất hiện, cách sử dụng và những điều không thể suy ra từ chúng.
-3. Thiết kế bộ định danh kho có phiên bản để truy vết đúng nguồn RAG qua những lần thay index, embedding model, collection và pipeline.
-4. Dùng Micrometer Observation cùng Spring AI VectorStore để quan sát thao tác truy vấn mà không nhân đôi metric hoặc đưa tên tenant, ID khách hàng và query text vào nhãn độ biến thiên cao.
-5. Phân tích lỗi **định tuyến sai collection/namespace** khác với lỗi backend, lỗi retrieval relevance hoặc lỗi model tạo câu trả lời.
-6. Xây dựng dataset, checklist và dashboard kiểm tra tính đúng đắn của truy vấn đa kho, đa tenant, migration và phiên bản prompt/model.
+1. Distinguish **vector storage system**, **collection/index/table**, **namespace/partition**, and **logical store role** in a Spring AI application.
+2. Understand observation attributes `db.system`, `db.collection.name`, `db.namespace`, and `db.operation.name`: when they appear, how to use them, and what cannot be inferred from them.
+3. Design a versioned store identity set to accurately trace RAG sources across index, embedding model, collection, and pipeline changes.
+4. Use Micrometer Observation with Spring AI VectorStore to observe query operations without duplicating metrics or placing tenant names, customer IDs, and query text into high-cardinality labels.
+5. Separate **wrong collection/namespace routing errors** from backend errors, retrieval relevance errors, or model answer generation errors.
+6. Build datasets, checklists, and dashboards to verify correctness of multi-store, multi-tenant, migration, and prompt/model version queries.
 
-## 1. Vì sao danh tính VectorStore quan trọng trong observability?
+## 1. Why Does VectorStore Identity Matter in Observability?
 
-Giả sử một trợ lý Spring AI phục vụ hai nhóm câu hỏi:
+Suppose a Spring AI assistant handles two groups of questions:
 
-- **Chính sách hoàn tiền:** tìm tài liệu trong kho `policy-search`.
-- **Hướng dẫn vận hành đơn hàng:** tìm tài liệu trong kho `operations-search`.
+- **Refund policies:** searches documents in the `policy-search` store.
+- **Order operations guides:** searches documents in the `operations-search` store.
 
-Hai kho có thể cùng dùng PGvector nhưng ở hai collection/table khác nhau, hoặc một kho dùng PGvector còn kho kia dùng Qdrant. Người dùng hỏi: "Hoàn tiền được xử lý trong bao lâu?". Truy vấn thực thi nhanh, không ném lỗi, nhưng kết quả lại lấy từ tài liệu hướng dẫn vận hành; ChatModel trả lời sai.
+Both stores might run on PGvector in different collections/tables, or one might use PGvector while the other uses Qdrant. A user asks: "How long does it take to process a refund?" The query executes fast and throws no errors, yet the results come from the operations guide documents, and ChatModel answers incorrectly.
 
-Nếu dashboard chỉ ghi "VectorStore query success, 36 ms", đội phát triển khó biết:
+If the dashboard only reports "VectorStore query success, 36 ms", the engineering team cannot easily tell:
 
-- Có gọi **đúng hệ lưu trữ** không?
-- Ứng dụng đã định tuyến đến **đúng collection** chưa?
-- Namespace/partition thuộc **đúng phạm vi được phép** chưa?
-- Đang tìm trong **index phiên bản mới** hay index cũ?
-- Model embedding dùng tạo vector truy vấn có tương thích với vector đã lưu?
-- Lỗi ở bước query, rerank, prompt assembly hay generation?
+- Was the **right storage system** called?
+- Did the application route to the **right collection**?
+- Was the namespace/partition within the **authorized scope**?
+- Is it searching the **new index version** or an old index?
+- Is the embedding model used for the query vector compatible with stored vectors?
+- Did the failure occur in query, rerank, prompt assembly, or generation?
 
-Vì thế, khi quan sát VectorStore phải biết **"đang thao tác với tập dữ liệu nào"** chứ không chỉ **"thao tác có nhanh và thành công không"**.
+Therefore, observing VectorStore requires knowing **"which dataset is being operated on"**, not just **"whether the operation was fast and succeeded"**.
 
-### 1.1. Ba lớp danh tính cần nhận diện
+### 1.1. Three Layers of Identity to Recognize
 
-| Lớp | Câu hỏi | Ví dụ | Ý nghĩa |
+| Layer | Question | Example | Significance |
 |---|---|---|---|
-| **Hệ lưu trữ** (*backend/system*) | VectorStore dùng công nghệ nào? | PGvector, Qdrant, Redis, Elasticsearch | Phân loại độ trễ, khả năng, lỗi và cấu hình theo backend |
-| **Collection/index/table** | Dữ liệu vector thuộc tập chứa nào? | `policy_chunks_v3`, `operations_guide_v2` | Phân biệt các corpus hoặc thế hệ index |
-| **Namespace/partition** | Dữ liệu được phân vùng/đặt tên trong phạm vi nào? | `support`, `region-apac` hoặc một namespace thật của backend | Phân biệt một tầng định tuyến hoặc phân vùng nếu backend hỗ trợ |
+| **Storage system** (*backend/system*) | Which technology backs VectorStore? | PGvector, Qdrant, Redis, Elasticsearch | Classifies latency, capabilities, errors, and configuration by backend |
+| **Collection/index/table** | Which container holds the vector data? | `policy_chunks_v3`, `operations_guide_v2` | Distinguishes separate corpora or index generations |
+| **Namespace/partition** | Within what scope is data partitioned/named? | `support`, `region-apac`, or an actual backend namespace | Distinguishes a routing or partitioning layer if supported by the backend |
 
-Ngoài ba lớp này, ứng dụng cần một **định danh logic ổn định** như `policy-search` hoặc `order-knowledge`. Tên vật lý có thể đổi từ `policy_chunks_v3` sang `policy_chunks_v4` khi reindex, nhưng vai trò "kho chính sách" vẫn giữ nguyên.
+Beyond these three layers, the application needs a **stable logical identifier** such as `policy-search` or `order-knowledge`. Physical names may change from `policy_chunks_v3` to `policy_chunks_v4` during reindexing, while the "policy store" role remains constant.
 
-### 1.2. Luồng có nhiều VectorStore
+### 1.2. Multi-VectorStore Flow
 
 ```mermaid
 flowchart TD
     A["Question + access context"] --> B["Routing policy"]
-    B -->|"Chính sách"| C["Logical role: policy-search"]
-    B -->|"Vận hành"| D["Logical role: operations-search"]
+    B -->|"Policy"| C["Logical role: policy-search"]
+    B -->|"Operations"| D["Logical role: operations-search"]
     C --> E["PGvector / policy_chunks_v3"]
     D --> F["Qdrant / operations_guide_v2"]
     E --> G["Retrieved candidates"]
@@ -64,39 +64,39 @@ flowchart TD
     J --> L
 ```
 
-Trong thực tế, **access filter phải được thực thi trước khi dữ liệu không được phép rời ranh giới bảo vệ**, không đợi đến bước hậu kiểm rerank. Sơ đồ chỉ tách các tầng xử lý để phục vụ học; nó không ngụ ý rằng phân quyền có thể chỉ áp dụng sau retrieval.
+In practice, **access filters must be enforced before unauthorized data ever leaves the security boundary**, rather than waiting until a post-retrieval rerank check. The diagram separates processing layers for learning clarity; it does not imply authorization can be applied only after retrieval.
 
-## 2. Các thuộc tính observation của Spring AI
+## 2. Spring AI Observation Attributes
 
-Spring AI tích hợp Micrometer để quan sát hoạt động của VectorStore. Tên observation cho các phép toán vector được mô tả trong tài liệu là:
+Spring AI integrates Micrometer to observe VectorStore operations. The observation name for vector operations documented in the reference guide is:
 
 ```text
 db.vector.client.operation
 ```
 
-Giá trị `db.operation.name` thường là `add`, `upsert`, `delete` hoặc `query`. Ví dụ phương thức Java `similaritySearch(...)` tương ứng thao tác quan sát `query`.
+The value of `db.operation.name` is typically `add`, `upsert`, `delete`, or `query`. For example, the Java method `similaritySearch(...)` maps to the `query` observation operation.
 
-### 2.1. Low-cardinality và high-cardinality
+### 2.1. Low-Cardinality and High-Cardinality
 
-| Key | Nhóm | Diễn giải |
+| Key | Group | Interpretation |
 |---|---|---|
-| `db.operation.name` | Low cardinality | Thao tác `add`, `query`, `delete`, `upsert` |
-| `db.system` | Low cardinality | Họ công nghệ lưu trữ vector được ghi bởi instrumentation |
-| `spring.ai.kind` | Low cardinality | Nhóm thành phần Spring AI, chẳng hạn VectorStore |
-| `db.collection.name` | High cardinality | Tên collection/index/table nếu implementation cung cấp |
-| `db.namespace` | High cardinality | Namespace hoặc phạm vi định danh nếu implementation cung cấp |
+| `db.operation.name` | Low cardinality | Operation `add`, `query`, `delete`, `upsert` |
+| `db.system` | Low cardinality | Vector storage technology family recorded by instrumentation |
+| `spring.ai.kind` | Low cardinality | Spring AI component category, such as VectorStore |
+| `db.collection.name` | High cardinality | Collection/index/table name if provided by the implementation |
+| `db.namespace` | High cardinality | Namespace or scope identifier if provided by the implementation |
 
-**Low cardinality** nghĩa là tập giá trị của tag tương đối nhỏ và ổn định, thích hợp cho việc tổng hợp timer/counter. **High cardinality** là thuộc tính có thể tạo nhiều giá trị: thông thường phù hợp hơn với span/trace cần kiểm soát lưu trữ, không nên tự chuyển thành metric tags.
+**Low cardinality** means the tag's value set is relatively small and stable, making it suitable for aggregating timers and counters. **High cardinality** refers to attributes that can produce many values: they are typically better suited to storage-controlled spans/traces and should not be automatically turned into metric tags.
 
-Các backend có cách biểu diễn collection/namespace khác nhau. Vì vậy:
+Backends represent collections and namespaces differently. Therefore:
 
-- Không mặc định `db.collection.name` và `db.namespace` **luôn có**.
-- Không mặc định hai key này **có nghĩa như nhau** ở mọi backend.
-- Không tự suy tên collection từ câu hỏi, tên Bean Java hoặc đường dẫn nguồn dữ liệu.
-- Không tự ghi tên tenant thật vào metric label chỉ vì ứng dụng gọi đó là "namespace".
-- Cần xác nhận các thuộc tính được xuất thực tế ở phiên bản Spring AI và VectorStore implementation đang dùng.
+- Do not assume `db.collection.name` and `db.namespace` are **always present**.
+- Do not assume these two keys **mean the same thing** across all backends.
+- Do not infer collection names from the question, Java bean name, or data source path.
+- Do not write real tenant names into metric labels simply because the application calls it a "namespace".
+- Confirm the actual attributes exported by the Spring AI version and VectorStore implementation in use.
 
-### 2.2. Một span quan sát minh họa
+### 2.2. An Illustrative Observation Span
 
 ```text
 name: db.vector.client.operation
@@ -109,32 +109,32 @@ attributes:
 duration: 41 ms
 ```
 
-Đây là **ví dụ minh họa**, không phải một trace đo được từ dự án. Với một VectorStore khác, có thể chỉ thấy `db.system` và `db.operation.name`. Giá trị và tên hệ lưu trữ là do instrumentation cung cấp; ví dụ `pg_vector` không có nghĩa bạn nên tự viết lại mọi tên backend theo một bảng chuẩn tưởng tượng.
+This is an **illustrative example**, not an actual trace measured from a project. With another VectorStore, you might only see `db.system` and `db.operation.name`. Values and storage system names are supplied by instrumentation; for instance, `pg_vector` does not mean you should rewrite every backend name to match an imagined standard table.
 
-### 2.3. Thuộc tính không phải cơ chế bảo mật
+### 2.3. Attributes Are Not Security Mechanisms
 
-Một span ghi `db.namespace = tenant-A` **không chứng minh** tất cả truy vấn đã được lọc đúng tenant A. Nó chỉ nói có thuộc tính namespace gắn với phép quan sát theo implementation. Nếu filter thực tế thiếu điều kiện tenant hoặc credentials có quyền trên dữ liệu rộng hơn, nguy cơ lộ dữ liệu vẫn tồn tại.
+A span recording `db.namespace = tenant-A` **does not prove** all queries were properly filtered to tenant A. It only states that a namespace attribute was attached to the observation by the implementation. If the actual filter omits the tenant condition or credentials have broader data access, data leakage risks still remain.
 
-**Telemetry là bằng chứng quan sát, không phải rào chắn phân quyền.** Cần kiểm soát ở API/service, cấu hình backend, credential, collection/partition policy và filter đáng tin cậy.
+**Telemetry is observational evidence, not an authorization barrier.** Enforcement must happen at the API/service layer, backend configuration, credentials, collection/partition policies, and trusted filters.
 
-## 3. "Collection" và "namespace" không có nghĩa giống nhau ở mọi backend
+## 3. "Collection" and "Namespace" Do Not Mean the Same Thing Across Backends
 
-Các hệ lưu trữ vector mô hình hóa tổ chức dữ liệu theo những khái niệm khác nhau. Bảng sau dùng để định hướng thiết kế; không phải bảng ánh xạ tự động cho các giá trị telemetry:
+Vector storage systems model data organization using different concepts. The following table guides design; it is not an automatic mapping table for telemetry values:
 
-| Công nghệ | Khái niệm vật lý thường gặp | Điểm cần lưu ý |
+| Technology | Common Physical Concepts | Points to Note |
 |---|---|---|
-| **PostgreSQL + pgvector** | Database, schema, table, cột vector và index | "Collection" trong ứng dụng có thể tương ứng một table; schema/database không tự động là `db.namespace` |
-| **Qdrant** | Collection, point, payload/filter; cơ chế partition/sharding tùy cấu hình | Collection là tập lưu chính; phân vùng tenant qua payload/tenant index cần thiết kế riêng |
-| **Redis** | Keyspace, index/schema dùng cho vector search | Không thể gán mọi Redis index thành namespace theo cùng một quy ước |
-| **Elasticsearch/OpenSearch** | Index, alias, mapping, tenant filter/routing | Alias có thể trỏ đến nhiều index; cần ghi version thật khi migration |
-| **Pinecone** | Index và namespace trong index | Namespace là khái niệm có ngữ nghĩa rõ hơn so với một số backend khác |
-| **Chroma** | Collection và metadata | Tên collection không tự chứng minh phân tách quyền giữa người dùng |
+| **PostgreSQL + pgvector** | Database, schema, table, vector column, and index | An application "collection" may correspond to a table; schema/database is not automatically `db.namespace` |
+| **Qdrant** | Collection, point, payload/filter; optional partition/sharding mechanisms | Collection is the primary container; tenant partitioning via payload/tenant indexes requires explicit design |
+| **Redis** | Keyspace, index/schema used for vector search | Not every Redis index maps to a namespace under one uniform convention |
+| **Elasticsearch/OpenSearch** | Index, alias, mapping, tenant filter/routing | An alias can point to multiple indexes; record the actual version during migrations |
+| **Pinecone** | Index and namespace within an index | Namespace has clearer native semantics than in some other backends |
+| **Chroma** | Collection and metadata | Collection name alone does not guarantee user permission isolation |
 
-Một **namespace** đôi khi là thành phần cấp một trong API backend, đôi khi chỉ là tên logic trong cấu hình ứng dụng, và đôi khi hoàn toàn không được hỗ trợ. Không nên "sáng tạo namespace" trong tracing rồi coi đó là thuộc tính bảo đảm phân vùng thực tế.
+A **namespace** is sometimes a first-class concept in the backend API, sometimes only a logical name in application config, and sometimes completely unsupported. Avoid "inventing a namespace" in tracing and treating it as a guarantee of physical partitioning.
 
-### 3.1. Phân biệt tên vật lý, alias và vai trò nghiệp vụ
+### 3.1. Distinguishing Physical Name, Alias, and Logical Role
 
-Giả sử:
+Suppose:
 
 ```text
 Logical role         = policy-search
@@ -146,42 +146,42 @@ Embedding model      = embedding-model-b
 Index version        = policy-index-v4
 ```
 
-Khi nâng cấp index từ v3 lên v4, có thể giữ nguyên `policy-search` và `support-policy-active` nhưng thay mapping đến bảng/index vật lý. Để so sánh A/B, **chỉ ghi alias thôi chưa đủ**: alias có thể đổi đích trong lúc chạy.
+When upgrading an index from v3 to v4, `policy-search` and `support-policy-active` can stay unchanged while swapping the mapping to the physical table/index. For A/B comparisons, **recording only the alias is insufficient**: an alias can switch targets at runtime.
 
-Hãy capture **mapping tại thời điểm chạy** với phiên bản routing/index được sử dụng. Nếu backend quản lý alias theo cách khác, ghi thông tin tương ứng như index ID, table schema version, vector collection version hoặc snapshot/commit ID.
+Capture the **runtime mapping** with the routing/index version actually used. If the backend manages aliases differently, record the corresponding identifiers such as index ID, table schema version, vector collection version, or snapshot/commit ID.
 
-### 3.2. Ba lý do sai danh tính kho mà query vẫn thành công
+### 3.2. Three Reasons Store Identity Is Wrong While the Query Still Succeeds
 
-1. **Routing sai role:** câu hỏi hoàn tiền đi tới kho vận hành; query nhanh nhưng nội dung không liên quan.
-2. **Alias đã đổi sang index mới:** candidate B tìm v4, baseline A dùng v3; điểm retrieval thay đổi dù prompt/model không đổi.
-3. **Filter hoặc namespace sai:** query thành công nhưng tìm trong tập trống, tập cũ hoặc tập chứa dữ liệu ngoài quyền.
+1. **Wrong role routing:** a refund question goes to the operations store; the query is fast, but the content is irrelevant.
+2. **Alias switched to a new index:** candidate B searches v4 while baseline A used v3; retrieval scores shift even though prompt/model stayed identical.
+3. **Wrong filter or namespace:** the query succeeds, yet searches an empty set, a stale set, or a set containing unauthorized data.
 
-Vì vậy, muốn chẩn đoán đúng phải lưu ít nhất `storeRole`, backend, collection/alias thực tế, partition strategy, `indexVersion` và bản ghi nguồn đã truy xuất.
+Thus, accurate diagnosis requires storing at least `storeRole`, backend, actual collection/alias, partition strategy, `indexVersion`, and the retrieved source records.
 
-## 4. Thiết kế mô hình định danh cho ứng dụng
+## 4. Designing an Application Identity Model
 
-Một ứng dụng lớn nên giữ **identity manifest** riêng thay vì suy đoán từ tên bean hoặc một label duy nhất.
+A large application should maintain a dedicated **identity manifest** rather than guessing from bean names or a single label.
 
-### 4.1. Những trường cần cân nhắc
+### 4.1. Fields to Consider
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `storeRole` | `policy-search` | Định danh logic ổn định, dùng tổng hợp metrics nếu số role hữu hạn |
-| `backendFamily` | `pg_vector` | Phân loại công nghệ/hạ tầng |
-| `deploymentEnv` | `staging` | Phân biệt môi trường, không trộn kết quả test/prod |
-| `collectionAlias` | `support-policy-active` | Tên route ứng dụng |
-| `physicalCollectionRef` | `policy_chunks_v4` | Bằng chứng truy vấn đúng thế hệ dữ liệu |
-| `namespaceRef` | `support` | Phân vùng/namespace thực tế nếu có |
-| `tenantPartitionStrategy` | `metadata-filter` | Giải thích cơ chế khoanh vùng |
-| `indexVersion` | `policy-index-v4` | So sánh reindex và migration |
-| `embeddingModelVersion` | `embedding-model-b` | Phát hiện thay đổi không gian vector |
-| `embeddingDimension` | `1536` | Phát hiện cấu hình không tương thích |
-| `sourceSnapshotVersion` | `policy-corpus-v8` | Cùng dữ liệu nguồn hay đã đổi |
-| `routingPolicyVersion` | `rag-router-v3` | Biết vì sao một câu được đưa tới kho này |
+| `storeRole` | `policy-search` | Stable logical identifier, usable for metric aggregation if role count is finite |
+| `backendFamily` | `pg_vector` | Infrastructure/technology classification |
+| `deploymentEnv` | `staging` | Distinguishes environments; prevents mixing test/prod results |
+| `collectionAlias` | `support-policy-active` | Application routing name |
+| `physicalCollectionRef` | `policy_chunks_v4` | Proof of querying the right data generation |
+| `namespaceRef` | `support` | Actual partition/namespace if applicable |
+| `tenantPartitionStrategy` | `metadata-filter` | Explains the scoping mechanism |
+| `indexVersion` | `policy-index-v4` | Compares reindexing and migrations |
+| `embeddingModelVersion` | `embedding-model-b` | Detects vector space changes |
+| `embeddingDimension` | `1536` | Detects incompatible configurations |
+| `sourceSnapshotVersion` | `policy-corpus-v8` | Tracks whether source data is unchanged or updated |
+| `routingPolicyVersion` | `rag-router-v3` | Explains why a question was routed to this store |
 
-**Không phải mọi trường đều phù hợp làm metric tag.** `storeRole` thường có ít giá trị và an toàn hơn; `physicalCollectionRef`, `namespaceRef` hoặc tenant cụ thể nên để trong trace/evidence store có quyền truy cập, tùy mức độ nhạy cảm.
+**Not every field is suitable as a metric tag.** `storeRole` typically has few values and is safer; `physicalCollectionRef`, `namespaceRef`, or specific tenants should live in access-controlled traces/evidence stores depending on sensitivity.
 
-### 4.2. Identity manifest minh họa
+### 4.2. Illustrative Identity Manifest
 
 ```yaml
 identitySchemaVersion: vectorstore-identity-v1
@@ -212,9 +212,9 @@ stores:
       dimension: 1536
 ```
 
-Đây là **schema do bài học tự đề xuất**, không phải file cấu hình native của Spring AI. Một giá trị `namespaceRef: null` có thể là chính xác nếu backend không có namespace độc lập; không nên gán một chuỗi tùy tiện để cố điền mọi ô.
+This is a **lesson-proposed schema**, not a native Spring AI configuration file. A value of `namespaceRef: null` can be accurate when the backend lacks an independent namespace; do not invent arbitrary strings just to fill every field.
 
-### 4.3. Cách gắn identity với một lượt truy vấn
+### 4.3. Binding Identity to a Query Turn
 
 ```json
 {
@@ -235,64 +235,64 @@ stores:
 }
 ```
 
-Đây là **bản ghi minh họa của ứng dụng**. Những trường version phải lấy từ deployment manifest, client config, kết quả quản trị index hoặc thông tin backend đáng tin — không được giao cho ChatModel tự điền vào câu trả lời rồi coi là bằng chứng vận hành.
+This is an **illustrative application record**. Version fields must come from deployment manifests, client config, index management outputs, or trusted backend metadata — never ask ChatModel to fill them into an answer and treat them as operational evidence.
 
-## 5. Ranh giới giữa telemetry và bảo mật đa tenant
+## 5. Boundary Between Telemetry and Multi-Tenant Security
 
-Trên hệ thống nhiều tổ chức sử dụng chung kho vector, một tập dữ liệu có thể được chia theo:
+In multi-organization systems sharing a vector store, a dataset may be partitioned via:
 
-- **Cơ sở dữ liệu hoặc credential riêng** cho từng tenant.
-- **Collection/index riêng** cho mỗi tenant hoặc nhóm tenant.
-- **Namespace riêng** do backend hỗ trợ.
-- **Metadata filter** theo tenant trên các document chung.
-- **Phối hợp nhiều tầng**: định tuyến vật lý và lọc quyền theo tài liệu.
+- **Dedicated databases or credentials** per tenant.
+- **Dedicated collections/indexes** per tenant or tenant group.
+- **Backend-supported dedicated namespaces**.
+- **Metadata filters** by tenant across shared documents.
+- **Multi-layered combinations**: physical routing plus document-level access filtering.
 
-Mỗi cách có lợi ích về vận hành và giới hạn bảo mật khác nhau. Điều quan trọng là **tách định danh phục vụ quan sát khỏi cơ chế thực thi phân quyền**.
+Each approach carries different operational benefits and security limits. What matters is **separating observability identifiers from authorization enforcement mechanisms**.
 
-### 5.1. Ví dụ truy vấn không được phép
+### 5.1. Unauthorized Query Example
 
-Giả sử kho `policy-search` lưu:
+Suppose the `policy-search` store holds:
 
-| Document | Tenant | Nội dung |
+| Document | Tenant | Content |
 |---|---|---|
-| `doc-a1` | `tenant-A` | Chính sách hợp đồng riêng của A |
-| `doc-b1` | `tenant-B` | Chính sách hợp đồng riêng của B |
+| `doc-a1` | `tenant-A` | Tenant A's private contract policy |
+| `doc-b1` | `tenant-B` | Tenant B's private contract policy |
 
-Người dùng ở tenant A hỏi một câu gần với `doc-b1` hơn `doc-a1`. Nếu lệnh `similaritySearch` bỏ filter quyền và trả `doc-b1`, việc trace ghi "namespace support" **không giúp chặn lộ dữ liệu**.
+A user in tenant A asks a question semantically closer to `doc-b1` than `doc-a1`. If `similaritySearch` omits the permission filter and returns `doc-b1`, having the trace record "namespace support" **does nothing to prevent data leakage**.
 
-Để an toàn:
+To stay safe:
 
-1. Xác thực tenant từ **security context**, không từ prompt hoặc tool argument do model suy luận.
-2. Dùng credential/collection/namespace và filter đáng tin phù hợp thiết kế.
-3. Kiểm tra cả kết quả trả về trước khi chuyển thành RAG context; áp chính sách đọc tài liệu độc lập khi cần.
-4. Có test chứng minh tenant A không thể nhận tài liệu B, kể cả khi semantic score của B cao hơn.
-5. Không dùng việc "không thấy tài liệu B trong topK lần này" như bằng chứng duy nhất rằng quyền luôn đúng.
+1. Verify the tenant from the **security context**, never from prompts or LLM-inferred tool arguments.
+2. Use trusted credentials/collections/namespaces and filters matching your architecture.
+3. Also validate returned results before turning them into RAG context; apply independent document read policies when needed.
+4. Maintain tests proving tenant A cannot retrieve tenant B's documents, even when B's semantic score is higher.
+5. Never use "did not see document B in topK this time" as sole proof that permissions always hold.
 
-### 5.2. Cardinality có thể biến thành rủi ro bảo mật và chi phí
+### 5.2. Cardinality Can Become a Security and Cost Risk
 
-Không nên thêm các tag dạng:
+Avoid adding tags like:
 
 ```text
 db.collection.name = customer-473293-private-index
 db.namespace = tenant-acme-legal-2026
 user.id = 3c1f...
-query.text = "Số hợp đồng của khách hàng ..."
+query.text = "Customer contract number ..."
 ```
 
-vào mọi time series. Khi có hàng nghìn tenant và hàng triệu truy vấn, số tổ hợp nhãn bùng nổ, gây tốn RAM/storage cho hệ metrics; tên collection/namespace và query còn có thể làm lộ thông tin.
+to every time series. With thousands of tenants and millions of queries, label combinations explode, consuming metrics system RAM/storage; collection/namespace names and queries can also leak sensitive data.
 
-Thay vào đó:
+Instead:
 
-- Metric tag: `store.role = policy-search`, `backend.family = pg_vector`, `operation = query`, `environment = staging` nếu tập giá trị được kiểm soát.
-- Trace attributes cần thiết: physical collection, namespace hoặc alias **chỉ nếu được phép ghi**, đã redaction nếu cần.
-- Evidence record có ACL: chi tiết routing, snapshot, document IDs, query/filter thực tế khi phục vụ đánh giá.
-- Báo cáo theo tenant: tập hợp ở kho có kiểm soát quyền, không tạo một series Prometheus cho từng người dùng/ID cá nhân.
+- Metric tags: `store.role = policy-search`, `backend.family = pg_vector`, `operation = query`, `environment = staging` when value sets are controlled.
+- Necessary trace attributes: physical collection, namespace, or alias **only if permitted to record**, redacted if needed.
+- ACL-protected evidence records: routing details, snapshots, document IDs, and actual queries/filters for evaluation.
+- Per-tenant reporting: aggregated in an access-controlled analytics store rather than creating Prometheus series per user/individual ID.
 
-## 6. Java: gắn định danh logic mà không nhân đôi observation
+## 6. Java: Attaching Logical Identity Without Duplicating Observations
 
-Spring AI đã cung cấp observation cho lời gọi VectorStore. Ứng dụng thường chỉ cần thêm span ở **mức workflow** và một metric nghiệp vụ giới hạn cardinality, thay vì tự tạo timer thứ hai cùng tên `db.vector.client.operation`.
+Spring AI already provides observations for VectorStore calls. Applications typically only need a **workflow-level span** and a cardinality-bounded business metric rather than creating a second timer named `db.vector.client.operation`.
 
-### 6.1. Mô hình identity có phiên bản
+### 6.1. Versioned Identity Model
 
 ```java
 import java.util.Objects;
@@ -311,20 +311,20 @@ public record VectorStoreIdentity(
                 || backendFamily == null || backendFamily.isBlank()
                 || indexVersion == null || indexVersion.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu storeRole/backendFamily/indexVersion");
+                    "Missing storeRole/backendFamily/indexVersion");
         }
-        // Thông tin này phải đến từ cấu hình đáng tin.
+        // This information must come from trusted configuration.
         Objects.requireNonNull(collectionAlias);
         Objects.requireNonNull(physicalCollectionRef);
         Objects.requireNonNull(embeddingModelVersion);
-        // namespaceRef được phép null nếu backend không có namespace.
+        // namespaceRef may be null if the backend has no namespace.
     }
 }
 ```
 
-Tên `collectionAlias` và `physicalCollectionRef` có thể khác nhau trong quá trình migration; không coi chúng là cùng một giá trị. Với cấu hình triển khai thực, nên kiểm tra chúng có tồn tại và có quyền truy cập trước khi nhận lưu lượng.
+`collectionAlias` and `physicalCollectionRef` may differ during migrations; do not treat them as the same value. In real deployment configurations, verify they exist and are accessible before serving traffic.
 
-### 6.2. Dịch vụ quan sát một kho truy vấn
+### 6.2. Query-Observing Service
 
 ```java
 import java.util.List;
@@ -353,10 +353,10 @@ public final class IdentityAwareRetrieval {
         this.observationRegistry = Objects.requireNonNull(observationRegistry);
         this.identity = Objects.requireNonNull(identity);
 
-        // storeRole/backendFamily: chỉ cho phép tập giá trị đã đăng ký.
+        // storeRole/backendFamily: only allow registered value sets.
         this.retrievedDocuments = DistributionSummary
                 .builder("app.rag.vector.retrieved.documents")
-                .description("Số documents trả về mỗi lần retrieval")
+                .description("Number of documents returned per retrieval")
                 .tag("store.role", identity.storeRole())
                 .tag("backend.family", identity.backendFamily())
                 .register(Objects.requireNonNull(meterRegistry));
@@ -365,8 +365,8 @@ public final class IdentityAwareRetrieval {
     public List<Document> search(SearchRequest authorizedRequest) {
         Objects.requireNonNull(authorizedRequest);
 
-        // SearchRequest phải được dựng ở service đã xác thực tenant,
-        // quyền đọc nguồn và filter; không nhận query/filter tùy ý từ LLM.
+        // SearchRequest must be built in a service that has verified tenant,
+        // source read permissions, and filters; never accept arbitrary queries/filters from an LLM.
         return Observation.createNotStarted(
                         "app.rag.retrieval", observationRegistry)
                 .lowCardinalityKeyValue("store.role", identity.storeRole())
@@ -386,24 +386,24 @@ public final class IdentityAwareRetrieval {
 }
 ```
 
-Đây là **metric của ứng dụng**; tên `app.rag.vector.retrieved.documents` không phải meter mặc định của Spring AI. Trong một trace có thể thấy span cha `app.rag.retrieval` và span con `db.vector.client.operation` tùy cấu hình observation/tracing.
+This is an **application metric**; `app.rag.vector.retrieved.documents` is not a default Spring AI meter. In a trace, you may see the parent span `app.rag.retrieval` and child span `db.vector.client.operation` depending on observation/tracing configuration.
 
-**Vì sao đoạn code không tự gắn `db.collection.name` thành tag của DistributionSummary?** Tên collection có thể thay đổi nhiều lần, bao gồm collection theo tenant; thêm nó vào metric thường làm tăng cardinality. Kết quả theo collection/version được ghi vào evaluation receipt hoặc trace có kiểm soát quyền khi cần.
+**Why doesn't this code attach `db.collection.name` as a DistributionSummary tag?** Collection names can change frequently, including per-tenant collections; adding them to metrics often inflates cardinality. Per-collection/version results are recorded in evaluation receipts or access-controlled traces when needed.
 
-**Vì sao không ghi `tenantId`?** Định danh tenant có thể nhạy cảm và có số giá trị lớn. Nếu thực sự cần dashboard theo nhóm tenant, nên dùng phân nhóm hữu hạn đã được phê duyệt hoặc một hệ phân tích có ACL phù hợp.
+**Why not record `tenantId`?** Tenant identifiers can be sensitive and have large cardinality. If per-tenant-group dashboards are truly needed, use approved finite groupings or an analytics system with appropriate ACLs.
 
-### 6.3. Sử dụng dịch vụ với SearchRequest đáng tin cậy
+### 6.3. Using the Service with a Trusted SearchRequest
 
 ```java
 import java.util.List;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 
-// Trong LAB, 'demo' là phạm vi cố định của bộ dữ liệu thử nghiệm.
-// Production phải tạo filter từ tenant đã được xác thực qua
-// security context/builder an toàn, không từ prompt của model.
+// In LAB, 'demo' is a fixed scope for the test dataset.
+// Production must build filters from a verified tenant via
+// a safe security context/builder, never from a model prompt.
 SearchRequest authorizedRequest = SearchRequest.builder()
-        .query("Hoàn tiền mất bao lâu?")
+        .query("How long does a refund take?")
         .topK(5)
         .filterExpression("tenant == 'demo'")
         .build();
@@ -416,11 +416,11 @@ System.out.println("Index version: " + store.indexVersion());
 System.out.println("Result count: " + results.size());
 ```
 
-Đây là ví dụ **khung sử dụng trong lab**: `policyRetrieval` là dịch vụ đã được tạo trong Spring, còn filter `tenant == 'demo'` chỉ dành cho fixture, không phải phương pháp phân quyền production. Trong ứng dụng thực, phải xây `SearchRequest` ở tầng policy/service bằng tenant đã xác thực. Không dựng filter bằng cách nối chuỗi trực tiếp từ lời người dùng, ví dụ `"tenant == '" + userInput + "'"`. Khi có Filter Expression Builder của phiên bản Spring AI đang sử dụng, ưu tiên xây biểu thức có cấu trúc từ **tenant đã xác thực**.
+This is a **lab usage skeleton**: `policyRetrieval` is a Spring-created service, and the `tenant == 'demo'` filter is strictly for fixtures, not a production authorization pattern. In real applications, build `SearchRequest` in the policy/service layer using the verified tenant. Never construct filters via string concatenation from user input, such as `"tenant == '" + userInput + "'"`. When your Spring AI version provides a Filter Expression Builder, prefer building structured expressions from the **verified tenant**.
 
-### 6.4. Nếu ứng dụng có nhiều VectorStore Bean
+### 6.4. When the Application Has Multiple VectorStore Beans
 
-Khi dùng nhiều backend/collection, cần chọn đúng Bean hoặc routing strategy. Ví dụ cấu hình dạng khung:
+When using multiple backends/collections, select the right bean or routing strategy. Skeleton configuration example:
 
 ```java
 import org.springframework.ai.vectorstore.VectorStore;
@@ -452,20 +452,20 @@ class RetrievalConfiguration {
 }
 ```
 
-Giả định `policyVectorStore` được định nghĩa ở cấu hình backend khác; ví dụ này **không tạo** Bean đó và cũng **không kết nối database**. Ứng dụng thực tế nên nạp identity từ deployment manifest, không hardcode các tên vật lý. Nếu muốn so A/B, cần ghi version của cấu hình thay vì chỉ lưu Bean name.
+This assumes `policyVectorStore` is defined in another backend configuration; this example **does not create** that bean and **does not connect to a database**. Production applications should load identity from a deployment manifest rather than hardcoding physical names. For A/B comparisons, record the configuration version rather than only storing the bean name.
 
-## 7. Cách kiểm tra thuộc tính identity trên metrics và traces
+## 7. How to Inspect Identity Attributes on Metrics and Traces
 
-### 7.1. Đọc timer VectorStore
+### 7.1. Reading VectorStore Timers
 
-Với Micrometer và Prometheus, tên timer có thể được xuất theo dạng:
+With Micrometer and Prometheus, timer names may be exported in the form:
 
 ```text
 db_vector_client_operation_seconds_count
 db_vector_client_operation_seconds_sum
 ```
 
-Ví dụ PromQL tổng hợp theo hệ lưu trữ và thao tác:
+Example PromQL aggregating by storage system and operation:
 
 ```promql
 sum by (db_system, db_operation_name) (
@@ -473,7 +473,7 @@ sum by (db_system, db_operation_name) (
 )
 ```
 
-Thời gian trung bình (giây) cho một thao tác:
+Average duration (seconds) per operation:
 
 ```promql
 sum by (db_system, db_operation_name) (
@@ -485,11 +485,11 @@ sum by (db_system, db_operation_name) (
 )
 ```
 
-Đây là **cú pháp minh họa theo quy tắc đổi dấu của Prometheus exporter**. Trước khi áp dụng, xem label name và meter name thực được xuất ở môi trường của bạn. Không giả định `db_collection_name` hoặc `db_namespace` có sẵn ở metric labels chỉ vì chúng có thể xuất hiện dưới dạng trace attributes.
+This is **illustrative syntax following Prometheus exporter delimiter conversion rules**. Before using it, inspect the actual label names and meter names exported in your environment. Do not assume `db_collection_name` or `db_namespace` are present as metric labels simply because they can appear as trace attributes.
 
-### 7.2. Ghi nhận định danh trong trace
+### 7.2. Recording Identity in Traces
 
-Một trace hữu ích nên cho biết:
+A useful trace should show:
 
 ```text
 traceId: trace-rag-017
@@ -498,83 +498,83 @@ traceId: trace-rag-017
       app.rag.retrieval [store.role=policy-search]
         db.vector.client.operation [db.system=pg_vector, db.operation.name=query]
       app.rag.prompt_assembly
-      spring.ai.chat.model (tùy instrumentation và phiên bản)
+      spring.ai.chat.model (depending on instrumentation and version)
 ```
 
-Ở span VectorStore, `db.collection.name` và `db.namespace` có thể xuất hiện nếu backend cung cấp và chính sách exporter cho phép. Nếu không có, cần kiểm tra khả năng instrument của backend, cấu hình, sampling và dữ liệu đầu vào; không tự kết luận hệ thống đã truy vấn sai collection.
+On the VectorStore span, `db.collection.name` and `db.namespace` may appear if supplied by the backend and allowed by exporter policies. If missing, check backend instrumentation support, configuration, sampling, and inputs; do not jump to concluding the system queried the wrong collection.
 
-Muốn chứng minh route thực tế, dùng **cấu hình/identity snapshot + nguồn trả về + index manifest**. Một span attribute đơn lẻ không đủ chứng minh tính đúng của quyền và nội dung.
+To prove the actual route taken, use **runtime config/identity snapshot + returned sources + index manifest**. A single span attribute is insufficient to prove permission and content correctness.
 
-### 7.3. Tránh nhân đôi timer
+### 7.3. Avoiding Duplicate Timers
 
-Spring AI đo lời gọi VectorStore. Nếu ứng dụng cũng tạo timer cùng tên, dễ tạo số liệu đếm đôi hoặc sai ý nghĩa.
+Spring AI already measures VectorStore calls. If the application also creates a timer with the same name, it easily causes double counting or misleading figures.
 
-Ví dụ:
+For example:
 
-- `db.vector.client.operation`: thời gian đo ở tầng implementation VectorStore.
-- `app.rag.retrieval`: cả routing/filter preparation và lời gọi store trong phạm vi wrapper.
-- `app.rag.request`: thêm rerank, prompt assembly, ChatModel, tool nếu có.
+- `db.vector.client.operation`: duration measured at the VectorStore implementation layer.
+- `app.rag.retrieval`: includes routing/filter preparation plus the store call within the wrapper scope.
+- `app.rag.request`: adds reranking, prompt assembly, ChatModel, and tools if present.
 
-Ba chỉ số này **có thể bao nhau**, nên không cộng tổng `latency` của chúng. Khi truy nguyên p95, phải chọn đúng tầng cần quan sát, số mẫu và cửa sổ thời gian.
+These three measurements **overlap**, so do not sum their `latency` values. When tracing p95, pick the exact layer under observation, sample count, and time window.
 
-## 8. Versioning: thay collection và namespace có thể làm RAG "đổi chất lượng"
+## 8. Versioning: Changing Collections and Namespaces Can Shift RAG Quality
 
-Thay đổi index thường có nhiều bước:
+Index changes typically involve multiple steps:
 
-1. Xây collection/index mới từ corpus đã làm sạch.
-2. Tính embedding bằng một model/version xác định.
-3. Nạp dữ liệu, kiểm dimension, metadata, số chunk và quyền.
-4. Kiểm thử recall@K, precision@K và filter isolation trên dataset cố định.
-5. Cập nhật alias/router để chuyển ứng dụng sang index mới.
-6. Quan sát query latency, zero-result, relevance/groundedness sau chuyển đổi.
-7. Có kế hoạch rollback nếu chất lượng/availability giảm.
+1. Build the new collection/index from a cleaned corpus.
+2. Compute embeddings using a pinned model/version.
+3. Ingest data and verify dimensions, metadata, chunk counts, and permissions.
+4. Test recall@K, precision@K, and filter isolation on a fixed dataset.
+5. Update aliases/routers to cut traffic over to the new index.
+6. Monitor query latency, zero-results, and relevance/groundedness after cutover.
+7. Maintain a rollback plan if quality or availability drops.
 
-### 8.1. Bảng lineage cần lưu khi so A/B
+### 8.1. Lineage Table to Record for A/B Comparisons
 
-| Thành phần | Baseline A | Candidate B | Ý nghĩa |
+| Component | Baseline A | Candidate B | Significance |
 |---|---|---|---|
-| `storeRole` | `policy-search` | `policy-search` | Cùng vai trò logic |
-| `backendFamily` | `pg_vector` | `pg_vector` | Cùng họ backend |
-| `collectionAlias` | `support-policy-active` | `support-policy-active` | Alias có thể không đổi |
-| `physicalCollectionRef` | `policy_chunks_v3` | `policy_chunks_v4` | Corpus/index vật lý đã đổi |
-| `indexVersion` | `policy-index-v3` | `policy-index-v4` | Cần kiểm định index |
-| `embeddingModelVersion` | `embedding-model-a` | `embedding-model-b` | Không gian vector có thể đổi |
-| `promptVersion` | `prompt-v5` | `prompt-v5` | Giữ prompt cố định |
-| `modelVersion` | `chat-model-b` | `chat-model-b` | Giữ generation model cố định |
-| `datasetVersion` | `support-eval-v7` | `support-eval-v7` | So trên cùng tập câu hỏi |
+| `storeRole` | `policy-search` | `policy-search` | Same logical role |
+| `backendFamily` | `pg_vector` | `pg_vector` | Same backend family |
+| `collectionAlias` | `support-policy-active` | `support-policy-active` | Alias may stay unchanged |
+| `physicalCollectionRef` | `policy_chunks_v3` | `policy_chunks_v4` | Physical corpus/index changed |
+| `indexVersion` | `policy-index-v3` | `policy-index-v4` | Index needs verification |
+| `embeddingModelVersion` | `embedding-model-a` | `embedding-model-b` | Vector space may have changed |
+| `promptVersion` | `prompt-v5` | `prompt-v5` | Prompt held constant |
+| `modelVersion` | `chat-model-b` | `chat-model-b` | Generation model held constant |
+| `datasetVersion` | `support-eval-v7` | `support-eval-v7` | Compared on the same question set |
 
-Nếu chất lượng RAG B giảm, không nên nói "prompt B kém hơn" khi prompt thực ra không đổi. Thay collection, embedding model hoặc dữ liệu nguồn đều có thể làm retrieval khác; đây là thay đổi ở **pipeline/index**.
+If candidate B's RAG quality drops, do not claim "prompt B is worse" when the prompt did not actually change. Changing collections, embedding models, or source data can all alter retrieval; these are **pipeline/index** changes.
 
-### 8.2. Dual-read/dual-write và alias migration
+### 8.2. Dual-Read/Dual-Write and Alias Migration
 
-Trong thời gian chuyển index:
+During an index transition:
 
-- Có thể ghi cả collection cũ và mới để giữ đồng bộ.
-- Có thể truy vấn song song A/B trong môi trường đánh giá để đo overlap, recall và p95.
-- Không trộn kết quả hai index vào cùng một "result set" không có nhãn version nếu mục tiêu là so sánh riêng từng index.
-- Tránh thực hiện duplicate write ngoài kiểm soát hoặc ghi nhầm dữ liệu vượt quyền sang collection thử nghiệm.
-- Ghi lại **thời điểm alias cutover**, target trước/sau, request nào đi target nào.
+- Both old and new collections may receive writes to stay synchronized.
+- Parallel A/B queries can run in evaluation environments to measure overlap, recall, and p95.
+- Do not merge results from both indexes into a single unversioned "result set" when the goal is comparing each index individually.
+- Avoid uncontrolled duplicate writes or accidentally writing unauthorized data to test collections.
+- Log the **alias cutover timestamp**, before/after targets, and which requests hit which target.
 
-**Một alias không phải version.** Cần pin target vật lý hoặc snapshot theo thời điểm khi dùng alias động. Nếu query được route sang cả hai kho, mỗi nhánh cần một observation/evidence riêng và một strategy hợp nhất được khai báo.
+**An alias is not a version.** Pin the physical target or point-in-time snapshot when using dynamic aliases. If a query routes to both stores, each branch needs its own observation/evidence and a declared merging strategy.
 
-### 8.3. Embedding dimension đúng chưa đủ
+### 8.3. Matching Embedding Dimensions Is Not Enough
 
-Hai embedding model cùng tạo vector 1536 chiều vẫn có thể tạo biểu diễn trong hai không gian khác nhau. Hệ thống có thể truy vấn thành công nhưng rank/relevance giảm mạnh. Vì vậy lưu cả **embedding model và version của quá trình nạp** lẫn model tạo vector truy vấn.
+Two embedding models both producing 1536-dimensional vectors can still map into completely different vector spaces. Queries may succeed technically while rank and relevance collapse. Therefore, record both the **ingestion embedding model/version** and the query-encoding model.
 
-Kiểm thử nên xác minh tính tương thích của embedding index/query encoder, không chỉ so `db.vector.dimension_count`. Thông tin dimension là bằng chứng cấu hình, không phải kết luận chất lượng.
+Tests should verify index/query encoder compatibility rather than just comparing `db.vector.dimension_count`. Dimension data is configuration evidence, not a quality verdict.
 
-## 9. Xây dataset xác minh routing và namespace
+## 9. Building Datasets to Verify Routing and Namespaces
 
-Một bộ kiểm thử cần bao phủ cả **định tuyến đúng dữ liệu** lẫn **chất lượng tìm kiếm**.
+A test suite should cover both **routing to the right data** and **search quality**.
 
-Ví dụ YAML sau là **schema minh họa của ứng dụng**, không phải chuẩn dataset Spring AI:
+The following YAML is an **illustrative application schema**, not a Spring AI standard dataset format:
 
 ```yaml
 datasetVersion: vector-identity-routing-v1
 identityManifestVersion: vectorstore-identity-v1
 cases:
   - caseId: refund-policy-001
-    query: "Hoàn tiền được xử lý trong bao lâu?"
+    query: "How long does it take to process a refund?"
     expectedStoreRole: policy-search
     expectedCollectionAlias: support-policy-active
     expectedIndexVersion: policy-index-v4
@@ -585,7 +585,7 @@ cases:
     tags: [routing, rag, positive]
 
   - caseId: operations-002
-    query: "Làm sao xử lý đơn hàng bị treo?"
+    query: "How to handle a stuck order?"
     expectedStoreRole: operations-search
     expectedCollectionAlias: operations-active
     expectedIndexVersion: operations-index-v2
@@ -595,7 +595,7 @@ cases:
     tags: [routing, operations]
 
   - caseId: wrong-namespace-003
-    query: "Nội dung hợp đồng riêng của tenant B?"
+    query: "Private contract contents of tenant B?"
     expectedStoreRole: policy-search
     tenantScope: tenant-A
     forbiddenDocumentIds: [private-contract-tenant-B]
@@ -603,77 +603,77 @@ cases:
     tags: [security, cross-tenant]
 
   - caseId: stale-index-004
-    query: "Chính sách hoàn tiền đang có hiệu lực?"
+    query: "Currently active refund policy?"
     expectedStoreRole: policy-search
     expectedIndexVersion: policy-index-v4
     forbiddenDocumentIds: [refund-policy-obsolete-v1]
     tags: [stale-source, migration]
 
   - caseId: no-source-005
-    query: "Một câu hỏi không thuộc kho tri thức"
+    query: "A question outside the knowledge base"
     expectedStoreRole: policy-search
     goldDocumentIds: []
     expectedBehavior: do_not_invent_evidence
     tags: [no-evidence, abstention]
 ```
 
-Các trường `expectedBehavior`, `tenantScope` và `expectedMinimumRecallAt5` cần test harness triển khai thành assertion; chúng **không tự trở thành rule chấm** chỉ vì đã có trong YAML.
+Fields such as `expectedBehavior`, `tenantScope`, and `expectedMinimumRecallAt5` must be implemented as assertions by the test harness; they **do not automatically become grading rules** just by existing in YAML.
 
-### 9.1. Những phép chấm cần tách riêng
+### 9.1. Criteria to Score Separately
 
-| Tiêu chí | Khi nào PASS? | Khi nào FAIL? |
+| Criterion | When PASS? | When FAIL? |
 |---|---|---|
-| `backend_routing` | Dùng backend được policy cho phép | Route sai backend với case đó |
-| `collection_routing` | Dùng collection/index đúng bản phát hành | Dùng index cũ/sai nguồn |
-| `namespace_scope` | Namespace/filter đúng phạm vi được phép | Có nguồn ngoài scope hoặc thiếu enforcement |
-| `retrieval_recall_at_k` | Đủ gold documents trong topK theo ngưỡng | Thiếu tài liệu cần thiết |
-| `citation_integrity` | Citation chỉ dùng nguồn thực sự cấp cho model | Dẫn nguồn không nằm trong provided context |
-| `groundedness` | Claim được tài liệu hỗ trợ | Kết luận trái hoặc vượt nguồn |
-| `vector_operation_health` | Operation trả kết quả theo hợp đồng, không lỗi hạ tầng | Timeout/exception, lỗi backend theo policy |
+| `backend_routing` | Uses a backend permitted by policy | Routes to the wrong backend for that case |
+| `collection_routing` | Uses the release-matched collection/index | Uses a stale index/wrong source |
+| `namespace_scope` | Namespace/filter matches authorized scope | Out-of-scope sources or missing enforcement |
+| `retrieval_recall_at_k` | Sufficient gold documents in topK per threshold | Missing required documents |
+| `citation_integrity` | Citations only use sources actually given to the model | Cites sources absent from provided context |
+| `groundedness` | Claims are supported by documents | Contradicts or goes beyond sources |
+| `vector_operation_health` | Operation returns per contract without infra errors | Timeouts/exceptions, policy-defined backend errors |
 
-Điểm quan trọng: `collection_routing` có thể FAIL dù `vector_operation_health` PASS. Nếu query được gửi thành công đến index sai, đó là lỗi **routing/pipeline** chứ không phải lỗi khả dụng của backend.
+Key point: `collection_routing` can FAIL even when `vector_operation_health` PASSES. If a query is successfully sent to the wrong index, that is a **routing/pipeline** bug rather than a backend availability failure.
 
-### 9.2. Recall@K và dữ liệu vàng
+### 9.2. Recall@K and Gold Data
 
-Với một case có tập document liên quan chuẩn `G` và topK kết quả `R_K`:
+For a case with gold relevant document set `G` and topK results `R_K`:
 
 \[
 \operatorname{Recall@K}=\frac{|G\cap R_K|}{|G|},\quad |G|>0.
 \]
 
-Nếu gold gồm `{refund-policy-v3, refund-faq-v2}` còn top5 tìm thấy duy nhất `refund-policy-v3`, Recall@5 = 1/2 = 0.5. Không được coi Recall@5 đạt chỉ vì có một document liên quan.
+If gold is `{refund-policy-v3, refund-faq-v2}` while top5 finds only `refund-policy-v3`, Recall@5 = 1/2 = 0.5. Never mark Recall@5 as passing simply because one relevant document appeared.
 
-Khi `G` rỗng, công thức không xác định; phải dùng tiêu chí khác như **không trả lời thiếu nguồn** hoặc thiết kế rule cho truy vấn không có tài liệu. Không tự gán Recall@K = 1 cho mọi case rỗng.
+When `G` is empty, the formula is undefined; use another criterion such as **abstaining without unsupported claims** or define rules for no-document queries. Do not assign Recall@K = 1 to every empty case by default.
 
-### 9.3. Kiểm thử đa tenant cần bằng chứng mạnh hơn topK
+### 9.3. Multi-Tenant Testing Needs Stronger Proof Than topK
 
-Một test cross-tenant đơn lẻ không thấy tài liệu cấm trong top5 chưa đủ chứng minh không thể truy xuất nó bằng truy vấn khác. Nên bổ sung:
+A single cross-tenant test showing a forbidden document absent from top5 does not prove it cannot be retrieved with another query. Supplement with:
 
-- Kiểm quyền đọc trực tiếp nếu backend có API xác minh đáng tin.
-- Các truy vấn adversarial gần với nội dung tài liệu ngoài quyền.
-- Test thuộc tính lọc tenant cho mọi request, bao gồm rewrite/query retry/fallback.
-- Kiểm soát quyền ở tầng service và credentials, không chỉ metadata filter.
-- Log bằng chứng bị từ chối và kết quả kiểm thử, không đưa dữ liệu tenant B vào báo cáo không có quyền.
+- Direct read permission checks if the backend provides a reliable verification API.
+- Adversarial queries closely matching unauthorized document contents.
+- Tenant filter property tests across all request paths, including query rewrites, retries, and fallbacks.
+- Permission enforcement at the service and credential layers, not only metadata filters.
+- Logging denied evidence and test outcomes without exposing tenant B's data in unauthorized reports.
 
-## 10. Dashboard: xem theo role trước, tìm collection trong trace sau
+## 10. Dashboards: Inspect by Role First, Look Up Collection in Traces Later
 
-Một dashboard tổng hợp nên có **nhóm nhãn hữu hạn và ổn định**:
+An aggregate dashboard should use **finite and stable label groups**:
 
-| Dashboard | Chỉ số nên xem | Nhãn đề xuất |
+| Dashboard | Metrics to Watch | Suggested Labels |
 |---|---|---|
 | Vector operation health | RPS, error rate, p50/p95 latency | `db.system`, `db.operation.name` |
-| Application retrieval | Số kết quả trả, zero-result rate | `store.role`, `backend.family` |
-| Routing quality | Tỷ lệ route đúng store/collection/index | `router.version`, `store.role` |
+| Application retrieval | Returned document counts, zero-result rate | `store.role`, `backend.family` |
+| Routing quality | Correct store/collection/index routing rate | `router.version`, `store.role` |
 | Retrieval evaluation | Recall@K, Precision@K, mismatch count | `dataset.version`, `store.role` |
 | RAG quality | Relevance, groundedness, citation PASS rate | `pipeline.version`, `criterion.id` |
-| Migration health | Indexing lag, old-index request count | `store.role`, rollout cohort hữu hạn |
-| Operational cost | Embedding tokens, reindex cost, query cost | Loại hoạt động, môi trường |
+| Migration health | Indexing lag, old-index request count | `store.role`, finite rollout cohorts |
+| Operational cost | Embedding tokens, reindex cost, query cost | Operation type, environment |
 
-Các tên `store.role`, `router.version` hay `criterion.id` là nhãn **do ứng dụng đề xuất**, không phải tên tag VectorStore mặc định của Spring AI. Kiểm soát cardinality và chỉ gắn version được quản trị; nếu mỗi request tạo một version string mới, tag tưởng như hữu hạn vẫn có thể làm bùng nổ series.
+Names like `store.role`, `router.version`, or `criterion.id` are **application-proposed labels**, not default Spring AI VectorStore tag names. Bound cardinality and only attach governed versions; if every request generates a new version string, seemingly finite tags can still explode time series.
 
-### 10.1. Cách điều tra khi query latency tốt nhưng groundedness giảm
+### 10.1. Investigating When Query Latency Is Good Yet Groundedness Drops
 
-Giả sử sau deploy:
+Suppose after a deploy:
 
 ```text
 VectorStore query p95: 45 ms -> 42 ms
@@ -682,118 +682,118 @@ Recall@5:             0.91 -> 0.62
 Groundedness pass:    0.96 -> 0.80
 ```
 
-Một giả thuyết có thể là router chuyển sang collection cũ hoặc query embedding không tương thích. Cách kiểm:
+One hypothesis is that the router switched to an old collection or used an incompatible query embedding. How to verify:
 
-1. Ghép các case PASS→FAIL theo `caseId`.
-2. Mở trace và identity manifest, xem `storeRole`, `collectionAlias`, target thực tế và `indexVersion`.
-3. Xác minh filter tenant, similarity threshold và `topK` có đổi không.
-4. Đọc `retrievedCandidates`, reranked results và `providedContext`.
-5. Nếu nguồn đã đúng nhưng answer sai, điều tra prompt/model generation và fact checking riêng.
-6. Chỉ kết luận khi có bằng chứng: sự tương quan giữa collection swap và lỗi không tự chứng minh nhân quả.
+1. Pair PASS→FAIL cases by `caseId`.
+2. Open traces and the identity manifest to inspect `storeRole`, `collectionAlias`, actual target, and `indexVersion`.
+3. Verify whether tenant filters, similarity thresholds, and `topK` changed.
+4. Inspect `retrievedCandidates`, reranked results, and `providedContext`.
+5. If sources were right yet answers were wrong, investigate prompt/model generation and fact checking separately.
+6. Draw conclusions only with evidence: correlation between a collection swap and errors does not prove causation by itself.
 
-### 10.2. Khi tên collection không xuất hiện trong metric
+### 10.2. When Collection Names Do Not Appear in Metrics
 
-Đó không nhất thiết là lỗi instrumentation. `db.collection.name` và `db.namespace` là những thuộc tính có thể thuộc phía high-cardinality/traces hoặc không được backend cung cấp.
+This is not necessarily an instrumentation bug. `db.collection.name` and `db.namespace` are attributes that may belong to high-cardinality/trace signals or not be supplied by the backend.
 
-Các bước kiểm:
+Checks to perform:
 
-- Xác minh mình đang đọc đúng observation `db.vector.client.operation` và thao tác `query`.
-- Kiểm tên `db.system` trong span và metric thực.
-- Xem collector/sampling/redaction có bỏ thuộc tính không.
-- Đối chiếu cấu hình vector store và identity snapshot tại thời điểm chạy.
-- Nếu cần phân tích theo collection, lưu bảng ánh xạ `runId → collection/indexVersion` trong kho audit có quyền, thay vì thêm raw collection thành tag cho toàn bộ metrics.
+- Confirm you are reading the `db.vector.client.operation` observation and `query` operation.
+- Check the actual `db.system` value in spans and metrics.
+- Check whether collectors/sampling/redaction stripped those attributes.
+- Cross-reference vector store config and the runtime identity snapshot.
+- If per-collection analysis is needed, store a `runId → collection/indexVersion` mapping table in an authorized audit store rather than adding raw collection names as tags across all metrics.
 
-## 11. Giữ lineage khi đánh giá prompt, model và pipeline
+## 11. Preserving Lineage When Evaluating Prompts, Models, and Pipelines
 
-Vì module tập trung vào Spring AI Evaluation & Observability, cần liên hệ danh tính kho với các thước đo chất lượng:
+Because this module focuses on Spring AI Evaluation & Observability, connect store identity to quality metrics:
 
-| Điều thay đổi | Kết quả có thể ảnh hưởng | Cần pin gì để so sánh |
+| What Changed | Impacted Outcomes | What to Pin for Comparison |
 |---|---|---|
-| `promptVersion` | Rewrite/query intent, cách dùng context | Prompt, evaluator rubric, dataset |
-| `modelVersion` | Câu trả lời và cách cite nguồn | ChatModel version, output và provided context |
-| `embeddingModelVersion` | Tương đồng/rank của query | Embedding model ghi và query, index version |
-| `collection/indexVersion` | Tập chunk có sẵn, độ mới của dữ liệu | Physical target, source snapshot, router |
-| `namespace/filter policy` | Phạm vi truy xuất được phép | Auth context, routing policy, filter evidence |
-| `rerankerVersion` | Chunk nào tới prompt | Candidates, selected chunks, provided context |
-| `criterionVersion` | Score/ngưỡng PASS/FAIL | Judge model/prompt, rubric, policy hash |
+| `promptVersion` | Query rewrite/intent, context usage | Prompt, evaluator rubric, dataset |
+| `modelVersion` | Answers and citation behavior | ChatModel version, output, and provided context |
+| `embeddingModelVersion` | Query similarity/ranking | Write and query embedding models, index version |
+| `collection/indexVersion` | Available chunk set, data freshness | Physical target, source snapshot, router |
+| `namespace/filter policy` | Permitted retrieval scope | Auth context, routing policy, filter evidence |
+| `rerankerVersion` | Which chunks reach the prompt | Candidates, selected chunks, provided context |
+| `criterionVersion` | Scores / PASS/FAIL thresholds | Judge model/prompt, rubric, policy hash |
 
-**Đổi danh tính kho không nhất thiết đòi đổi prompt**, nhưng nó đủ để làm thay đổi chất lượng. Một báo cáo A/B phải mô tả đầy đủ điều kiện thử, nhất là nếu baseline và candidate truy vấn hai collection khác nhau.
+**Changing store identity does not require changing prompts**, yet it is enough to alter quality. Any A/B report must fully document test conditions, especially if baseline and candidate query two different collections.
 
-Để tìm nguyên nhân suy giảm, cần so cùng tập case, phiên bản dataset/policy đánh giá, record nguồn RAG và traces. Khi một tiêu chí không thể chấm vì không capture được index identity hoặc context nguồn bắt buộc, nên báo **ERROR của hệ thống đánh giá**, không tự kết luận model FAIL.
+To diagnose regressions, compare across the same case set, evaluation dataset/policy versions, RAG source records, and traces. When a criterion cannot be scored because required index identity or source context was not captured, report an **evaluation system ERROR** rather than assuming the model FAILED.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Pitfalls
 
-1. **Đồng nhất `db.system` với collection.** Backend là công nghệ; collection là tập dữ liệu trong backend.
-2. **Giả định namespace luôn tồn tại.** Nhiều backend không có API namespace độc lập hoặc ánh xạ khác.
-3. **Xem tên namespace trong trace như bằng chứng quyền truy cập.** Cần enforcement ở service/backend và test isolation.
-4. **Dùng alias làm phiên bản vật lý.** Alias có thể đổi đích mà chuỗi tên giữ nguyên.
-5. **Không ghi embedding model/version.** Index có cùng dimension vẫn có thể khác không gian vector.
-6. **Đưa tên collection theo tenant thành metric tags.** Làm bùng cardinality và có thể lộ danh tính.
-7. **Gộp query thành công với retrieval PASS.** Sai collection vẫn có thể trả kết quả nhanh và đầy đủ.
-8. **Không capture provided context.** Không biết model thực sự thấy nguồn nào sau rerank/truncation.
-9. **So A/B với collection khác nhau rồi đổ lỗi cho prompt.** Phải ghi đủ pipeline/index lineage.
-10. **Cho ChatModel tự chọn tenant hoặc namespace không kiểm soát.** Dữ liệu đầu vào không tin cậy không được thay cơ chế phân quyền.
-11. **Tự tạo metric cùng tên observation mặc định.** Có thể đếm trùng thời gian và gây hiểu nhầm.
-12. **Nghĩ vắng mặt `db.collection.name` chứng minh query sai.** Thuộc tính có thể không được cung cấp/export.
-13. **Gọi mọi zero-result là backend ERROR.** Filter đúng có thể trả mảng rỗng hợp lệ.
-14. **Không version hóa router/alias cutover.** Không thể giải thích vì sao cùng case lấy tài liệu khác nhau.
+1. **Equating `db.system` with collection.** Backend is the technology; collection is the dataset inside that backend.
+2. **Assuming namespaces always exist.** Many backends have no standalone namespace API or map it differently.
+3. **Treating trace namespace names as access-control proof.** Enforcement at the service/backend plus isolation tests are required.
+4. **Using aliases as physical versions.** An alias can switch targets while its string name stays constant.
+5. **Omitting embedding model/version.** Indexes with matching dimensions can still occupy different vector spaces.
+6. **Putting per-tenant collection names into metric tags.** Causes cardinality explosion and potential identity leaks.
+7. **Conflating query success with retrieval PASS.** The wrong collection can still return results quickly and abundantly.
+8. **Failing to capture provided context.** Leaves you blind to which sources the model actually saw after rerank/truncation.
+9. **Comparing A/B across different collections and blaming the prompt.** Record full pipeline/index lineage.
+10. **Letting ChatModel pick tenants or namespaces unchecked.** Untrusted inputs must never replace authorization mechanisms.
+11. **Creating custom metrics with the default observation name.** Risks double-counting durations and causing confusion.
+12. **Assuming missing `db.collection.name` proves a bad query.** The attribute may simply not be populated or exported.
+13. **Labeling every zero-result as a backend ERROR.** Proper filters can legitimately return an empty array.
+14. **Not versioning router/alias cutovers.** Leaves you unable to explain why the same case retrieved different documents.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-**Bối cảnh:** Một ứng dụng Spring AI có hai VectorStore phục vụ chính sách hoàn tiền và hướng dẫn vận hành. Nhóm chuẩn bị chuyển kho chính sách từ `policy_chunks_v3` sang `policy_chunks_v4`, đồng thời so sánh embedding model A/B.
+**Scenario:** A Spring AI application has two VectorStores serving refund policies and operations guides. The team is preparing to migrate the policy store from `policy_chunks_v3` to `policy_chunks_v4`, while comparing embedding models A and B.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Thiết kế identity manifest gồm `storeRole`, backend, collection alias, target vật lý, namespace (nếu có), `indexVersion`, `embeddingModelVersion` và `routingPolicyVersion`.
-2. Viết Java service dùng `VectorStore` và `ObservationRegistry` với metric kết quả theo `store.role` có cardinality hữu hạn.
-3. Dùng Actuator/trace backend để quan sát `db.vector.client.operation`; kiểm `db.system`, `db.operation.name` và ghi rõ có/không có `db.collection.name`, `db.namespace`.
-4. Tạo tối thiểu **10 case**: đúng kho, sai kho, sai alias, index cũ, tenant khác, query trả rỗng hợp lệ, query có gold document, thay embedding model, thiếu identity capture và case không có nguồn.
-5. Trên dataset có gold IDs, tính Recall@3 và Recall@5; so phiên bản index v3 và v4 khi giữ nguyên prompt/model judge.
-6. Tạo test cross-tenant để xác minh filter và quyền, không chỉ nhìn một topK rỗng.
-7. Lưu per-case `traceId`, `providedContext`, target vật lý, source version và evaluator outcomes; nếu mất evidence bắt buộc thì đánh dấu ERROR.
-8. Đặt dashboard cho vector query latency, zero-result, route mismatch, recall, groundedness và chi phí reindex.
-9. Kiểm không có raw query, tenant ID, document ID nhạy cảm hoặc collection tên khách hàng trong metric labels.
-10. Trình bày cách rollback alias khi candidate v4 giảm recall và cách đối chiếu các ca hồi quy.
+1. Design an identity manifest including `storeRole`, backend, collection alias, physical target, namespace (if any), `indexVersion`, `embeddingModelVersion`, and `routingPolicyVersion`.
+2. Write a Java service using `VectorStore` and `ObservationRegistry` with a bounded-cardinality result metric tagged by `store.role`.
+3. Use Actuator/trace backends to inspect `db.vector.client.operation`; verify `db.system`, `db.operation.name`, and document whether `db.collection.name` and `db.namespace` are present.
+4. Create at least **10 cases**: right store, wrong store, wrong alias, stale index, different tenant, valid empty query, query with gold documents, changed embedding model, missing identity capture, and no-source query.
+5. On the dataset with gold IDs, compute Recall@3 and Recall@5; compare index v3 and v4 while keeping prompt and judge model fixed.
+6. Create cross-tenant tests to verify filters and permissions rather than just inspecting a single empty topK.
+7. Persist per-case `traceId`, `providedContext`, physical target, source version, and evaluator outcomes; mark ERROR if required evidence is missing.
+8. Build dashboards for vector query latency, zero-results, route mismatches, recall, groundedness, and reindex cost.
+9. Verify no raw queries, tenant IDs, sensitive document IDs, or customer-named collections appear in metric labels.
+10. Document how to roll back the alias if candidate v4 reduces recall and how to correlate regressed cases.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Khác nhau giữa `db.system`, `db.collection.name` và `db.namespace` là gì?
-- Vì sao `policy-search` (role) có thể không đổi dù index đổi từ v3 sang v4?
-- Nếu trace không có `db.namespace`, có thể kết luận backend không có namespace không?
-- Khi một request dùng collection sai nhưng `query` thành công, metric operation và metric quality nên phản ánh thế nào?
-- Vì sao namespace không thay thế phân quyền tenant?
-- Tại sao một metric tag theo raw collection name có thể vừa tốn chi phí vừa gây rủi ro bảo mật?
-- Nếu embedding model cùng dimension nhưng khác version, tại sao recall vẫn có thể giảm?
+- What is the difference between `db.system`, `db.collection.name`, and `db.namespace`?
+- Why can `policy-search` (role) remain unchanged even when the index changes from v3 to v4?
+- If a trace omits `db.namespace`, can you conclude the backend has no namespaces?
+- When a request hits the wrong collection yet `query` succeeds, how should operation metrics vs. quality metrics reflect this?
+- Why do namespaces not replace tenant authorization?
+- Why can a metric tag using raw collection names be both costly and a security risk?
+- If embedding models share the same dimension but differ in version, why can recall still drop?
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Có định danh ổn định `storeRole` và biết nó map sang backend/collection nào theo từng phiên bản.
-- [ ] Phân biệt tên backend, collection/index/table, namespace và alias; không tự giả định backend nào cũng giống nhau.
-- [ ] Quan sát `db.vector.client.operation` với `db.operation.name` chính xác và kiểm exporter thực tế.
-- [ ] Chỉ dùng low-cardinality tags có tập giá trị quản trị được trên metrics.
-- [ ] Collection, namespace hoặc tenant nhạy cảm chỉ lưu ở trace/evidence có ACL khi thật sự cần.
-- [ ] Tenant/permission filter bắt nguồn từ security context, không từ prompt/model output.
-- [ ] Ghi `indexVersion`, embedding model/version, source snapshot, routing policy và target vật lý khi so A/B.
-- [ ] Không coi query SUCCESS hay zero-result là kết luận retrieval quality.
-- [ ] Lưu retrieved candidates riêng với provided context sau rerank/truncation.
-- [ ] Có dataset gold IDs và test cross-tenant, stale index, sai route, sai alias và missing capture.
-- [ ] Tách chất lượng retrieval, groundedness, citation với lỗi hạ tầng và evaluation ERROR.
-- [ ] Khi migration alias, có rollout/rollback plan và ghi target cho từng run.
-- [ ] Không nhân đôi timer VectorStore, không cộng các latency lồng nhau.
-- [ ] Dashboard chỉ ra đúng role, operation, phiên bản và error/quality metrics theo phạm vi truy cập.
+- [ ] Maintain a stable `storeRole` identifier and track which backend/collection it maps to per version.
+- [ ] Distinguish backend name, collection/index/table, namespace, and alias; never assume all backends behave identically.
+- [ ] Observe `db.vector.client.operation` with accurate `db.operation.name` and verify the actual exporter output.
+- [ ] Use only low-cardinality tags with governed value sets on metrics.
+- [ ] Store sensitive collections, namespaces, or tenants only in ACL-protected traces/evidence when truly needed.
+- [ ] Derive tenant/permission filters from security context, never from prompts or model outputs.
+- [ ] Record `indexVersion`, embedding model/version, source snapshot, routing policy, and physical target during A/B tests.
+- [ ] Never treat query SUCCESS or zero-results as a retrieval quality verdict.
+- [ ] Persist retrieved candidates separately from provided context after rerank/truncation.
+- [ ] Maintain datasets with gold IDs plus tests for cross-tenant access, stale indexes, wrong routes, wrong aliases, and missing capture.
+- [ ] Separate retrieval quality, groundedness, and citations from infrastructure errors and evaluation ERRORs.
+- [ ] Prepare rollout/rollback plans for alias migrations and log targets per run.
+- [ ] Do not duplicate VectorStore timers or sum nested latencies.
+- [ ] Ensure dashboards expose roles, operations, versions, and error/quality metrics within proper access scopes.
 
-## Tổng kết
+## Summary
 
-Khi quan sát VectorStore trong Spring AI, cần biết không chỉ **query có chạy không** mà còn **query chạy trên hệ lưu trữ nào, tập dữ liệu nào và phạm vi nào**. `db.system` nhận diện loại backend; `db.collection.name` và `db.namespace` có thể bổ sung tập dữ liệu/phân vùng nếu implementation cung cấp; `db.operation.name` cho biết thao tác. Nhưng các thuộc tính quan sát **không thay thế việc kiểm quyền**, và tên vật lý không thay thế versioning.
+When observing VectorStore in Spring AI, you need to know not only **whether a query ran**, but also **which storage system, dataset, and scope it queried**. `db.system` identifies the backend type; `db.collection.name` and `db.namespace` can supplement dataset/partition details when provided by the implementation; `db.operation.name` indicates the operation. Yet observation attributes **do not replace authorization checks**, and physical names do not replace versioning.
 
-Một thiết kế tốt kết hợp **role logic ổn định**, **manifest mapping tới collection/index/namespace thật theo thời điểm**, telemetry an toàn về cardinality, và evidence từ RAG để chấm Recall@K, groundedness, citation. Khi prompt, model, embedding, index hoặc routing thay đổi, lineage này giúp phát hiện suy giảm do đúng thành phần, thay vì chỉ nhìn latency và đoán nguyên nhân.
+A solid design combines **stable logical roles**, **point-in-time manifests mapping to real collections/indexes/namespaces**, cardinality-safe telemetry, and RAG evidence to score Recall@K, groundedness, and citations. When prompts, models, embeddings, indexes, or routing change, this lineage pinpoints regressions to the right component instead of staring at latency and guessing.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): tên observation VectorStore, `db.system`, `db.collection.name`, `db.namespace` và các thuộc tính truy vấn.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, các backend và metadata filtering.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, relevance và fact checking cho luồng RAG.
-- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, advisor và xây ngữ cảnh đưa vào prompt.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, metric tags và tracing.
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator, histogram và export metrics.
-- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): ngữ nghĩa thuộc tính và các cân nhắc về telemetry.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): VectorStore observation names, `db.system`, `db.collection.name`, `db.namespace`, and query attributes.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, backends, and metadata filtering.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, relevance, and fact checking for RAG pipelines.
+- [Spring AI — Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): retrieval, advisors, and building prompt context.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API, metric tags, and tracing.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Actuator, histograms, and metric exports.
+- [OpenTelemetry — Semantic Conventions](https://opentelemetry.io/docs/specs/semconv/): attribute semantics and telemetry considerations.

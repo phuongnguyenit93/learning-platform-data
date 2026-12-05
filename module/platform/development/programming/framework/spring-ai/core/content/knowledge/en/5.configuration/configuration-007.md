@@ -1,57 +1,57 @@
-# Khai báo ChatModel và ChatClient thủ công
+# Manually Declaring ChatModel and ChatClient
 
-Trong module **SPRING_AI_CORE**, Spring AI cung cấp các abstraction để ứng dụng Spring Boot gửi yêu cầu đến mô hình AI. `ChatModel` là giao diện gọi mô hình ở mức thấp hơn: nhận `Prompt` và trả về `ChatResponse`. `ChatClient` là API fluent xây dựng trên `ChatModel`, giúp tạo yêu cầu, thêm system/user message, truyền tùy chọn và đọc kết quả thuận tiện.
+In the **SPRING_AI_CORE** module, Spring AI provides abstractions for a Spring Boot application to send requests to AI models. `ChatModel` is the lower-level model-calling interface: it accepts a `Prompt` and returns a `ChatResponse`. `ChatClient` is a fluent API built on top of `ChatModel` that makes constructing requests, adding system/user messages, passing options, and reading results convenient.
 
-Spring Boot có thể tự cấu hình các bean này khi ứng dụng thêm provider starter và khai báo thuộc tính cần thiết. Tuy nhiên, có những trường hợp cần chủ động tạo đối tượng: tùy chỉnh cách khởi tạo provider, dùng nhiều model trong cùng ứng dụng, thiết lập các cấu hình chat riêng theo nghiệp vụ hoặc kiểm soát rõ dependency được inject vào service. Khi đó, ta có thể khai báo `@Bean` trong một lớp `@Configuration`.
+Spring Boot can auto-configure these beans when the application adds a provider starter and declares the required properties. However, there are cases where you need to create objects explicitly: customizing how the provider is initialized, using multiple models in the same application, establishing distinct chat configurations per business capability, or controlling exactly which dependencies are injected into services. In those cases, you can declare `@Bean` methods in a `@Configuration` class.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích khi nào cần khai báo `ChatModel` và `ChatClient` thủ công.
-- Tạo provider API, model và client thành các Spring bean.
-- Cấu hình model cùng các tùy chọn mặc định mà không hard-code credential.
-- Inject đúng model/client khi ứng dụng có nhiều cấu hình AI.
-- Phân biệt cấu hình thủ công với cơ chế auto-configuration của Spring Boot.
+- Explain when `ChatModel` and `ChatClient` need to be declared manually.
+- Define the provider API, model, and client as Spring beans.
+- Configure the model and default options without hardcoding credentials.
+- Inject the right model/client when the application has multiple AI configurations.
+- Distinguish manual configuration from Spring Boot's auto-configuration mechanism.
 
-## 1. Quan hệ giữa ChatModel và ChatClient
+## 1. Relationship Between ChatModel and ChatClient
 
-`ChatModel` là abstraction đại diện cho khả năng gọi một mô hình chat. Mỗi provider có implementation riêng, ví dụ OpenAI có `OpenAiChatModel`. Ứng dụng có thể gọi model trực tiếp bằng `call(Prompt)` để kiểm soát rõ đối tượng đầu vào và đọc `ChatResponse`.
+`ChatModel` is the abstraction representing the ability to call a chat model. Each provider has its own implementation—for example, OpenAI has `OpenAiChatModel`. Applications can call the model directly via `call(Prompt)` to explicitly control the input object and read `ChatResponse`.
 
-`ChatClient` cung cấp giao diện dễ đọc hơn cho các luồng hội thoại thông thường. Nó được tạo từ một `ChatModel` và có thể cấu hình các mặc định như system message hoặc options. Một `ChatClient` không tự thay thế provider hay model; nó sử dụng `ChatModel` được truyền vào khi khởi tạo.
+`ChatClient` provides a more readable interface for typical conversational flows. It is created from a `ChatModel` and can configure defaults such as system messages or options. A `ChatClient` does not replace the provider or model itself; it uses the `ChatModel` passed at creation time.
 
 ```mermaid
 flowchart TD
     A[Spring configuration] --> B[Provider API client]
     B --> C[ChatModel implementation]
     C --> D[ChatClient]
-    C --> E[Service dùng ChatModel trực tiếp]
-    D --> F[Service dùng ChatClient]
+    C --> E[Service using ChatModel directly]
+    D --> F[Service using ChatClient]
 ```
 
-| Thành phần | Trách nhiệm | Khi nào dùng |
+| Component | Responsibility | When to Use |
 |---|---|---|
-| Provider API client | Giao tiếp với API cụ thể của nhà cung cấp. | Khi tự tạo model implementation hoặc cần tùy chỉnh client của provider. |
-| `ChatModel` | Chuẩn hóa thao tác gọi mô hình, nhận `Prompt` và trả `ChatResponse`. | Khi cần kiểm soát rõ prompt, response, metadata hoặc muốn xây dựng abstraction riêng. |
-| `ChatClient` | Cung cấp API fluent để xây dựng yêu cầu chat. | Khi triển khai service hội thoại, trợ lý hoặc tính năng sinh nội dung. |
+| Provider API client | Communicates with the specific provider API. | When manually creating a model implementation or customizing the provider client. |
+| `ChatModel` | Standardizes model invocation, accepting `Prompt` and returning `ChatResponse`. | When you need fine-grained control over prompts, responses, metadata, or want to build your own abstraction. |
+| `ChatClient` | Provides a fluent API for building chat requests. | When implementing conversational services, assistants, or content-generation features. |
 
-Trong một ứng dụng thông thường, service nghiệp vụ có thể chỉ phụ thuộc vào `ChatClient`. Những tầng cần xử lý sâu response hoặc tích hợp đặc thù có thể dùng trực tiếp `ChatModel`.
+In a typical application, business services can depend solely on `ChatClient`. Layers requiring deep response processing or specialized integration can use `ChatModel` directly.
 
-## 2. Khi nào nên khai báo bean thủ công?
+## 2. When Should Beans Be Declared Manually?
 
-Khai báo thủ công hữu ích trong các tình huống sau:
+Manual declaration is useful in the following scenarios:
 
-- Cần tùy chỉnh cách tạo provider API client hoặc thiết lập model options mặc định.
-- Ứng dụng sử dụng nhiều model, chẳng hạn một model cho hỗ trợ khách hàng và một model cho phân loại nội dung.
-- Mỗi chức năng cần system prompt hoặc mặc định riêng, được đóng gói trong một `ChatClient` riêng.
-- Cần thay thế model bằng implementation hoặc cấu hình do ứng dụng quản lý.
-- Muốn khai báo rõ ràng dependency và lựa chọn model tại điểm inject.
+- Needing to customize how the provider API client is created or set default model options.
+- Using multiple models in the application, such as one model for customer support and another for content classification.
+- Each feature needing its own system prompt or defaults, encapsulated in a dedicated `ChatClient`.
+- Replacing a model with an application-managed implementation or configuration.
+- Explicitly declaring dependencies and selecting models at injection sites.
 
-Nếu chỉ dùng một provider với cấu hình tiêu chuẩn, auto-configuration thường ít mã hơn. Khi đã có lý do cần tự quản lý bean, hãy tập trung cấu hình tại một lớp Spring configuration để vòng đời và dependency dễ kiểm soát.
+If you only use one provider with standard settings, auto-configuration usually requires less code. When you have a reason to manage beans yourself, centralize the configuration in a Spring configuration class so lifecycles and dependencies remain easy to track.
 
-## 3. Khai báo ChatModel cho một provider
+## 3. Declaring ChatModel for a Provider
 
-Ví dụ dưới đây sử dụng OpenAI làm provider minh họa. Cần có provider starter tương thích với phiên bản Spring AI trong dự án. Mã dùng API builder của OpenAI integration; tên package và API khởi tạo cụ thể cần thống nhất với phiên bản dependency mà dự án quản lý.
+The example below uses OpenAI as an illustrative provider. You need a provider starter compatible with the Spring AI version in your project. The code uses the OpenAI integration's builder API; exact package names and initialization APIs must align with the dependency version managed by your project.
 
-Trước tiên, đặt các thuộc tính trong `application.yml`:
+First, set the properties in `application.yml`:
 
 ```yaml
 spring:
@@ -63,9 +63,9 @@ spring:
           model: ${OPENAI_CHAT_MODEL:gpt-4o-mini}
 ```
 
-API key được lấy từ biến môi trường. Tên model có thể có giá trị mặc định vì đây là cấu hình không bí mật; cần chọn model mà credential và tài khoản provider hiện tại được phép sử dụng.
+The API key comes from an environment variable. The model name can have a default value because it is non-secret configuration; choose a model that the current credentials and provider account are permitted to use.
 
-Tạo lớp cấu hình:
+Create the configuration class:
 
 ```java
 package com.example.ai.config;
@@ -107,19 +107,19 @@ public class AiModelConfiguration {
 }
 ```
 
-Các bean được tạo theo dependency:
+Beans are created in dependency order:
 
-1. Spring tạo `OpenAiApi` từ credential đã được nạp vào cấu hình.
-2. Spring inject `OpenAiApi` và tên model vào phương thức tạo `ChatModel`.
-3. `OpenAiChatModel` giữ provider API client cùng options mặc định và được đăng ký dưới kiểu abstraction `ChatModel`.
+1. Spring creates `OpenAiApi` from the credentials loaded into configuration.
+2. Spring injects `OpenAiApi` and the model name into the `ChatModel` factory method.
+3. `OpenAiChatModel` holds the provider API client and default options, and is registered under the `ChatModel` abstraction type.
 
-Việc khai báo kiểu trả về là `ChatModel` giúp service phụ thuộc vào abstraction chung. Nếu cần dùng API đặc thù của implementation, có thể khai báo kiểu cụ thể hoặc inject bằng qualifier phù hợp. Với cấu hình trên, không cần tạo model mới trong mỗi lần xử lý request; Spring quản lý bean và inject vào các thành phần sử dụng.
+Declaring the return type as `ChatModel` lets services depend on the common abstraction. If you need implementation-specific APIs, you can declare the concrete type or inject with an appropriate qualifier. With the configuration above, there is no need to create a new model per request; Spring manages the bean and injects it into consuming components.
 
-`temperature(0.2)` chỉ là giá trị minh họa. Hãy chọn options dựa trên tác vụ và khả năng provider. Tham số có thể được provider bỏ qua hoặc giới hạn; giá trị temperature thấp cũng không bảo đảm nội dung luôn đúng hay hoàn toàn tất định.
+`temperature(0.2)` is only an illustrative value. Choose options based on the task and provider capabilities. Parameters may be ignored or clamped by the provider; a low temperature also does not guarantee always-correct or fully deterministic output.
 
-## 4. Khai báo ChatClient từ ChatModel
+## 4. Declaring ChatClient from ChatModel
 
-Sau khi có bean `ChatModel`, tạo `ChatClient` bằng `ChatClient.builder(...)`. Có thể thiết lập system message mặc định và những cấu hình dùng chung cho client:
+Once you have a `ChatModel` bean, create a `ChatClient` using `ChatClient.builder(...)`. You can set a default system message and shared settings for the client:
 
 ```java
 package com.example.ai.config;
@@ -138,18 +138,18 @@ public class AiClientConfiguration {
             @Qualifier("openAiChatModel") ChatModel chatModel) {
         return ChatClient.builder(chatModel)
                 .defaultSystem("""
-                    Bạn là trợ lý hỗ trợ khách hàng.
-                    Trả lời bằng tiếng Việt, rõ ràng và ngắn gọn.
-                    Nếu thiếu dữ liệu để kết luận, hãy yêu cầu bổ sung.
+                    You are a customer support assistant.
+                    Answer clearly and concisely in English.
+                    If data is missing to reach a conclusion, ask for additional details.
                     """)
                 .build();
     }
 }
 ```
 
-`@Qualifier("openAiChatModel")` chỉ rõ bean `ChatModel` mà client phụ thuộc. Cách này không phụ thuộc vào việc tên tham số có được giữ trong bytecode khi biên dịch hay không, đồng thời giúp người đọc nhận ra quan hệ giữa hai bean.
+`@Qualifier("openAiChatModel")` explicitly identifies the `ChatModel` bean the client depends on. This does not depend on whether parameter names are preserved in bytecode during compilation, and it makes the relationship between the two beans obvious to readers.
 
-Sau khi khai báo bean, service chỉ cần inject `ChatClient`:
+After declaring the bean, services simply inject `ChatClient`:
 
 ```java
 package com.example.ai.service;
@@ -177,11 +177,11 @@ public class SupportAssistant {
 }
 ```
 
-`defaultSystem` được áp dụng như mặc định của client. Request vẫn có thể cung cấp user message và những nội dung cần thiết cho từng lần gọi. Không đưa dữ liệu riêng của người dùng vào default system vì bean thường được dùng chung giữa nhiều request.
+`defaultSystem` is applied as the client's default. Requests can still supply user messages and context needed for each call. Never put per-user private data into `defaultSystem` because the bean is typically shared across many requests.
 
-## 5. Dùng nhiều ChatModel và ChatClient trong cùng ứng dụng
+## 5. Using Multiple ChatModel and ChatClient Beans in the Same Application
 
-Một ứng dụng có thể cần các cấu hình AI khác nhau. Ví dụ, model hỗ trợ khách hàng cần câu trả lời tiếng Việt tự nhiên, còn model phân loại yêu cầu cần đầu ra ngắn theo nhãn. Có thể khai báo nhiều bean `ChatModel`, sau đó tạo client riêng cho từng mục đích.
+An application may require different AI configurations. For example, a customer support model may need natural English responses, while a request classification model needs short label outputs. You can declare multiple `ChatModel` beans, then build dedicated clients for each purpose.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -222,7 +222,7 @@ public class MultiModelConfiguration {
             @org.springframework.beans.factory.annotation.Qualifier("supportChatModel")
             ChatModel model) {
         return ChatClient.builder(model)
-                .defaultSystem("Bạn là trợ lý hỗ trợ khách hàng bằng tiếng Việt.")
+                .defaultSystem("You are a customer support assistant responding in English.")
                 .build();
     }
 
@@ -231,13 +231,13 @@ public class MultiModelConfiguration {
             @org.springframework.beans.factory.annotation.Qualifier("classificationChatModel")
             ChatModel model) {
         return ChatClient.builder(model)
-                .defaultSystem("Phân loại yêu cầu theo các nhãn đã cho.")
+                .defaultSystem("Classify the request according to the given labels.")
                 .build();
     }
 }
 ```
 
-Trong mã thực tế, có thể import `Qualifier` để tránh dùng tên đầy đủ của annotation. Các bean có tên giúp phân biệt vai trò; khi inject vào service, hãy chỉ rõ qualifier:
+In real code, import `Qualifier` to avoid using the annotation's fully qualified name. Named beans help distinguish roles; when injecting into a service, specify the qualifier explicitly:
 
 ```java
 @Service
@@ -252,17 +252,17 @@ public class TicketClassifier {
 }
 ```
 
-Nếu có nhiều bean cùng kiểu mà injection không có qualifier hoặc bean mặc định, Spring có thể báo lỗi không xác định được ứng viên. `@Primary` có thể đánh dấu một bean ưu tiên chung, nhưng `@Qualifier` thường rõ ràng hơn khi mỗi service có mục đích khác nhau. Không nên dựa vào thứ tự khai báo bean để chọn model.
+If multiple beans of the same type exist and injection lacks a qualifier or default bean, Spring may throw an ambiguous-candidate error. `@Primary` can mark one general preferred bean, though `@Qualifier` is usually clearer when each service has a distinct purpose. Do not rely on bean declaration order to select a model.
 
-Ví dụ trên dùng chung `OpenAiApi` cho hai model để minh họa việc tách options và client. Nếu mỗi model cần endpoint, credential hoặc provider khác nhau, hãy tạo provider API client riêng và inject đúng client vào từng model. Không dùng chung credential nếu chính sách bảo mật yêu cầu tách theo tác vụ hoặc môi trường.
+The example above shares `OpenAiApi` across both models to illustrate separating options and clients. If each model requires a different endpoint, credential, or provider, create separate provider API clients and inject the right client into each model. Do not share credentials if security policy requires isolation by task or environment.
 
-## 6. Kết hợp cấu hình mặc định và tùy chọn theo request
+## 6. Combining Default Configuration with Per-Request Options
 
-Options được đặt khi tạo `ChatModel` thường là mặc định của model. Với tác vụ cần điều chỉnh riêng, có thể truyền options trong yêu cầu qua API của `ChatClient` hoặc tạo `Prompt` với chat options tương ứng. Ví dụ minh họa với `ChatClient`:
+Options set when creating `ChatModel` serve as the model's defaults. For tasks needing per-call adjustments, you can pass options in the request via the `ChatClient` API or construct a `Prompt` with the corresponding chat options. Example with `ChatClient`:
 
 ```java
 String conciseAnswer = chatClient.prompt()
-        .user("Tóm tắt lợi ích của dependency injection trong ba ý.")
+        .user("Summarize the benefits of dependency injection in three bullet points.")
         .options(OpenAiChatOptions.builder()
                 .temperature(0.1)
                 .build())
@@ -270,72 +270,72 @@ String conciseAnswer = chatClient.prompt()
         .content();
 ```
 
-Các options theo request có thể ghi đè hoặc kết hợp với mặc định theo quy tắc của abstraction và provider. Hãy kiểm tra hành vi của phiên bản Spring AI đang dùng, đặc biệt khi options chứa model, giới hạn token hoặc tham số riêng. Không cho phép người dùng cuối tùy ý chọn mọi tham số provider nếu điều đó có thể làm tăng chi phí hoặc vượt chính sách vận hành.
+Per-request options can override or merge with defaults according to the abstraction's and provider's rules. Check the behavior of your Spring AI version, especially when options include the model, token limits, or provider-specific parameters. Do not allow end users to freely set arbitrary provider parameters if doing so could increase costs or violate operational policies.
 
-Không nên tạo một `ChatClient` mới cho từng request chỉ để thay đổi một vài tham số. Giữ bean dùng chung cho cấu hình ổn định; truyền dữ liệu động và options được phép trong từng lần gọi. Nếu cần client với system prompt hoặc chính sách khác nhau, tạo bean riêng để ranh giới nghiệp vụ được thể hiện rõ.
+Do not create a new `ChatClient` for each request merely to change a few parameters. Keep shared beans for stable configuration; pass dynamic data and permitted options on each call. If you need clients with different system prompts or policies, create separate beans so business boundaries remain explicit.
 
-## 7. Phân biệt cấu hình thủ công và auto-configuration
+## 7. Distinguishing Manual Configuration from Auto-Configuration
 
-Khi thêm starter Spring AI cho provider, Spring Boot có thể tự tạo các bean như provider API client, `ChatModel` và builder của `ChatClient` dựa trên classpath cùng thuộc tính cấu hình. Cấu hình thủ công bổ sung bean do ứng dụng kiểm soát.
+When you add a Spring AI provider starter, Spring Boot can automatically create beans such as the provider API client, `ChatModel`, and `ChatClient.Builder` based on the classpath and configuration properties. Manual configuration adds beans controlled by the application.
 
-Hai cách có thể tương tác với nhau:
+The two approaches can interact:
 
-| Cách cấu hình | Đặc điểm | Lưu ý |
+| Configuration Approach | Characteristics | Notes |
 |---|---|---|
-| Auto-configuration | Tạo bean theo starter và thuộc tính. | Ít mã, thuận tiện cho trường hợp tiêu chuẩn. |
-| Khai báo `@Bean` thủ công | Ứng dụng chủ động tạo provider client, model và client. | Kiểm soát rõ hơn nhưng cần quản lý dependency và xung đột bean. |
-| Kết hợp có chủ đích | Một số bean dùng mặc định, một số bean do ứng dụng tạo riêng. | Phải hiểu điều kiện auto-configuration và tên/kiểu bean để tránh tạo trùng hoặc inject nhầm. |
+| Auto-configuration | Creates beans from starter and properties. | Less code, convenient for standard setups. |
+| Manual `@Bean` declarations | Application explicitly constructs provider client, model, and client. | Finer control, but requires managing dependencies and bean conflicts. |
+| Deliberate combination | Some beans use defaults while others are created by the application. | Must understand auto-configuration conditions and bean names/types to avoid duplicates or wrong injection. |
 
-Nhiều auto-configuration sử dụng điều kiện như `@ConditionalOnMissingBean` để không tạo bean mặc định khi ứng dụng đã cung cấp bean tương ứng. Tuy nhiên, điều kiện chính xác phụ thuộc starter và phiên bản. Hãy kiểm tra báo cáo điều kiện auto-configuration hoặc log khởi động khi ứng dụng có bean trùng kiểu.
+Many auto-configurations use conditions such as `@ConditionalOnMissingBean` to skip creating default beans when the application already provides a matching bean. However, exact conditions depend on the starter and version. Check the auto-configuration condition report or startup logs when the application has beans of the same type.
 
-Tránh vô tình khai báo hai `ChatModel` cùng mục đích, hoặc tạo một `ChatClient` từ model khác với model mà service mong đợi. Nếu muốn tự quản lý hoàn toàn, cần xác định rõ những auto-configuration nào vẫn được bật và những bean nào thuộc trách nhiệm của ứng dụng. Không loại trừ toàn bộ auto-configuration của Spring AI một cách tùy tiện vì có thể làm mất các thành phần hỗ trợ khác.
+Avoid accidentally declaring two `ChatModel` beans for the same purpose, or building a `ChatClient` from a different model than the service expects. If you want full manual control, identify clearly which auto-configurations remain active and which beans are the application's responsibility. Do not arbitrarily exclude all Spring AI auto-configurations, as that can drop other supporting components.
 
-## 8. Quản lý cấu hình và bảo mật
+## 8. Configuration Management and Security
 
-Khai báo thủ công không có nghĩa là ghi credential trực tiếp vào phương thức `@Bean`. Hãy lấy API key từ biến môi trường, secret manager hoặc nguồn cấu hình an toàn. Không đưa secret vào constructor literal, mã kiểm thử được commit, log hoặc exception.
+Manual declaration does not mean placing credentials directly inside `@Bean` methods. Read API keys from environment variables, a secret manager, or a secure configuration source. Never put secrets into constructor literals, committed test code, logs, or exceptions.
 
-Các giá trị có thể cấu hình bên ngoài gồm:
+Values suited for external configuration include:
 
-- API key và endpoint của provider.
-- Tên model mặc định.
-- Temperature, giới hạn token và các options phù hợp.
-- Timeout, retry hoặc giới hạn kết nối ở lớp client nếu provider/API hỗ trợ.
-- System prompt mặc định theo chức năng, nếu chính sách cho phép quản lý bằng cấu hình.
+- Provider API keys and endpoints.
+- Default model names.
+- Temperature, token limits, and appropriate options.
+- Client-layer timeouts, retries, or connection limits if supported by the provider/API.
+- Feature-specific default system prompts, if policy allows managing them via configuration.
 
-Chỉ những giá trị thực sự cần thay đổi theo môi trường mới nên đưa ra cấu hình. Không biến mọi tham số thành property nếu điều đó làm ứng dụng khó hiểu hoặc cho phép người vận hành thay đổi ngoài ý muốn. Credential cần quyền truy cập tối thiểu và được tách giữa môi trường phát triển, kiểm thử và production.
+Externalize only values that genuinely need to vary by environment. Do not turn every parameter into a property if doing so makes the application hard to understand or lets operators make unintended changes. Credentials should carry least-privilege access and be separated across development, test, and production environments.
 
-## 9. Kiểm thử cấu hình bean
+## 9. Testing Bean Configuration
 
-Có thể kiểm tra cấu hình thủ công ở nhiều mức:
+Manual configuration can be tested at multiple levels:
 
-1. **Context test:** khởi tạo Spring context với cấu hình test và xác nhận các bean mong đợi được tạo, inject đúng qualifier.
-2. **Unit test service:** mock `ChatClient` hoặc abstraction phù hợp để kiểm tra service truyền yêu cầu và xử lý kết quả.
-3. **Kiểm thử model:** dùng fake/mock `ChatModel` để kiểm tra logic tạo prompt, xử lý `ChatResponse` mà không gọi provider thật.
-4. **Integration test:** gọi provider trong môi trường có kiểm soát để xác minh credential, model ID và options thực sự được chấp nhận.
+1. **Context tests:** start the Spring context with test configuration and verify expected beans are created and injected with the right qualifiers.
+2. **Service unit tests:** mock `ChatClient` or an appropriate abstraction to verify the service sends requests and handles responses properly.
+3. **Model tests:** use a fake/mock `ChatModel` to test prompt construction and `ChatResponse` handling without calling a real provider.
+4. **Integration tests:** call the provider in a controlled environment to verify credentials, model ID, and options are actually accepted.
 
-Integration test cần credential riêng, giới hạn chi phí và không nên mặc định chạy trong mọi vòng build nếu phụ thuộc dịch vụ bên ngoài. Không log giá trị cấu hình để chứng minh bean đã được tạo; chỉ kiểm tra kiểu bean, tên bean hoặc trạng thái cấu hình mà không tiết lộ secret.
+Integration tests require dedicated credentials, cost limits, and should not run by default in every build cycle if they depend on external services. Never log configuration values to prove a bean was created; inspect only bean types, bean names, or configuration status without exposing secrets.
 
-## 10. Các lỗi thường gặp
+## 10. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tạo được `OpenAiApi` | Thiếu API key hoặc cấu hình provider không hợp lệ. | Kiểm tra biến môi trường và placeholder; không in key ra log. |
-| Không tạo được `ChatModel` | Sai API của phiên bản, thiếu dependency provider hoặc options không hợp lệ. | Kiểm tra starter/BOM và API builder tương ứng phiên bản. |
-| `NoUniqueBeanDefinitionException` | Có nhiều bean `ChatModel` hoặc `ChatClient` mà injection không chỉ rõ ứng viên. | Dùng `@Qualifier` hoặc chọn một `@Primary` phù hợp. |
-| Service dùng nhầm model | Client được tạo từ bean khác với bean dự kiến. | Đặt tên bean theo chức năng và inject qualifier tường minh. |
-| Có bean trùng do auto-configuration | Cấu hình thủ công và starter cùng tạo bean hoặc điều kiện back-off không như dự kiến. | Xem condition report và cấu hình rõ bean thuộc ứng dụng hay starter. |
-| Model từ chối hoặc lỗi khi gọi | Credential, model ID, quyền hoặc giới hạn provider không phù hợp. | Kiểm tra cấu hình provider và xử lý exception ở tầng gọi mô hình. |
+| Unable to create `OpenAiApi` | Missing API key or invalid provider configuration. | Check environment variables and placeholders; never print keys to logs. |
+| Unable to create `ChatModel` | Wrong API for the version, missing provider dependency, or invalid options. | Verify starter/BOM and builder API for the exact version. |
+| `NoUniqueBeanDefinitionException` | Multiple `ChatModel` or `ChatClient` beans exist and injection does not specify a candidate. | Use `@Qualifier` or mark an appropriate `@Primary`. |
+| Service uses the wrong model | Client was built from a different bean than intended. | Name beans by function and inject qualifiers explicitly. |
+| Duplicate beans from auto-configuration | Both manual configuration and starter create beans, or back-off condition did not trigger as expected. | Inspect the condition report and clarify whether the bean belongs to the application or starter. |
+| Model rejects or errors on call | Credentials, model ID, permissions, or provider limits do not match. | Check provider configuration and handle exceptions at the model-calling layer. |
 
-## 11. Checklist trước khi sử dụng ChatModel và ChatClient thủ công
+## 11. Checklist Before Using Manual ChatModel and ChatClient
 
-- [ ] Provider starter và API builder khớp với phiên bản Spring AI trong dự án.
-- [ ] `ChatModel` được khai báo thành bean và nhận cấu hình từ nguồn bên ngoài.
-- [ ] `ChatClient` được tạo từ đúng `ChatModel`.
-- [ ] System prompt mặc định không chứa dữ liệu riêng của từng request.
-- [ ] Các bean có tên và qualifier rõ ràng khi ứng dụng dùng nhiều model/client.
-- [ ] Auto-configuration được kiểm tra để tránh bean trùng hoặc inject nhầm.
-- [ ] API key không xuất hiện trong mã nguồn, file cấu hình được commit hoặc log.
-- [ ] Options mặc định và options theo request được giới hạn phù hợp.
-- [ ] Có kiểm thử context, service và integration ở mức cần thiết.
+- [ ] Provider starter and builder APIs match the project's Spring AI version.
+- [ ] `ChatModel` is declared as a bean and receives configuration from external sources.
+- [ ] `ChatClient` is built from the intended `ChatModel`.
+- [ ] Default system prompts contain no per-request private data.
+- [ ] Beans have clear names and qualifiers when the application uses multiple models/clients.
+- [ ] Auto-configuration has been checked to prevent duplicate beans or wrong injection.
+- [ ] API keys never appear in source code, committed config files, or logs.
+- [ ] Default options and per-request options are appropriately constrained.
+- [ ] Context, service, and integration tests are in place at the required levels.
 
-Khai báo `ChatModel` và `ChatClient` thủ công giúp ứng dụng kiểm soát rõ cách tạo model, tùy chọn mặc định và dependency của từng chức năng. Khi kết hợp bean configuration, qualifier và cấu hình bên ngoài một cách nhất quán, ứng dụng Spring Boot có thể tổ chức nhiều luồng AI dễ bảo trì, kiểm thử và vận hành hơn.
+Manually declaring `ChatModel` and `ChatClient` gives an application explicit control over model construction, default options, and per-feature dependencies. When combining bean configuration, qualifiers, and externalized configuration consistently, Spring Boot applications can structure multiple AI flows in a way that is easier to maintain, test, and operate.

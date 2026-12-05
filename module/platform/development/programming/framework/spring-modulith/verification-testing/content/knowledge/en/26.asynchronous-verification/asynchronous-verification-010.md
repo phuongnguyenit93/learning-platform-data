@@ -1,25 +1,25 @@
-# Kiểm tra retry mà không kéo dài toàn bộ test suite
+# Testing Retries Without Slowing Down the Entire Test Suite
 
-> **Chương:** Async verification  
+> **Chapter:** Async verification  
 > **Module:** `SPRING_MODULITH_VERIFICATION_TESTING`  
-> **Trọng tâm:** Chứng minh chính sách retry của consumer Spring Modulith hoạt động đúng **mà không bắt mọi JUnit test chờ exponential backoff bằng thời gian thật**. Nội dung tập trung vào failure injection, backoff deterministic, retry budget, kiểm chứng listener sau commit, idempotency và phân tầng quality gate CI.
+> **Focus:** Proving that Spring Modulith consumer retry policies work accurately **without forcing every JUnit test to wait out real-time exponential backoff**. Covers failure injection, deterministic backoff, retry budgets, post-commit listener verification, idempotency, and layered CI quality gates.
 
-## 1. Định nghĩa đúng điều cần kiểm tra khi nói “retry hoạt động”
+## 1. Defining Exactly What to Verify When Saying “Retries Work”
 
-**Vấn đề:** Consumer `shipping` xử lý sự kiện `OrderPlaced(orderId)` và gọi dịch vụ tạo nhãn vận chuyển. API này có thể trả lỗi tạm thời (429/503/network timeout), lỗi vĩnh viễn (payload sai/4xx không retry được) hoặc thành công. Production sử dụng chính sách:
+**Problem:** The `shipping` consumer handles `OrderPlaced(orderId)` and calls a shipping-label creation service. That API may return transient failures (429/503/network timeout), permanent failures (bad payload / non-retryable 4xx), or success. Production uses this policy:
 
-- Tối đa **3 lần gọi** cho **một lần xử lý** (`maxAttempts = 3`, tính cả lần đầu).
-- Sau lần thất bại tạm thời thứ nhất chờ 100 ms, sau lần thứ hai chờ 200 ms, giới hạn tối đa 500 ms.
-- **Không chờ sau lần thử cuối** vì không còn lần thử nào.
-- Lỗi vĩnh viễn được chuyển ra ngay, không retry.
-- Nếu retry hết lượt: phải giữ exception hoặc outcome FAILED phù hợp để cơ chế ngoài (publication recovery, dead-letter, workflow state) quyết định tiếp.
-- Nếu đã tạo nhãn thành công: ghi business effect theo `orderId` một cách idempotent.
+- At most **3 calls** per **single processing attempt** (`maxAttempts = 3`, including the initial attempt).
+- Wait 100 ms after the first transient failure, 200 ms after the second, capped at 500 ms.
+- **No waiting after the final attempt** since no further attempts remain.
+- Permanent errors propagate immediately without retry.
+- When retries exhaust: preserve the exception or an appropriate `FAILED` outcome so outer mechanisms (publication recovery, dead-letter, workflow state) decide next steps.
+- Once label creation succeeds: persist the business effect keyed by `orderId` idempotently.
 
-Đối với bài học này, các con số là **hợp đồng minh họa**, không phải thông số Spring Modulith mặc định.
+For this lesson, these numbers are an **illustrative contract**, not Spring Modulith defaults.
 
-### Vì sao test retry dễ kéo dài suite?
+### Why Do Retry Tests Easily Slow Down a Suite?
 
-Một test kiểu sau chỉ tình cờ chứng minh workflow đã có kết quả:
+A test like this only happens to verify that the workflow produced a result:
 
 ~~~java
 @Test
@@ -32,68 +32,68 @@ void eventually_issues_label() throws Exception {
 }
 ~~~
 
-Nó **luôn chậm ít nhất 5 giây**, không khẳng định đúng số lần gọi, không phân biệt loại lỗi và vẫn có thể flaky khi CI bận. Nhiều test tương tự cộng dồn thời gian và che dấu retry sai chính sách.
+It **always takes at least 5 seconds**, fails to assert the exact attempt count, fails to distinguish error categories, and can still flake under CI load. Many similar tests add up and conceal broken retry policies.
 
-Thay vào đó, đặt câu hỏi theo **bằng chứng cần thu**:
+Instead, ask based on **the evidence needed**:
 
-| Mệnh đề | Oracle đúng | Có cần chờ thời gian thật? |
+| Claim | Right oracle | Need real-time wait? |
 | --- | --- | --- |
-| 503 hai lần rồi thành công | Kết quả success, số lần gọi = 3 | **Không** |
-| Backoff tăng 100 → 200 ms | Danh sách duration được yêu cầu | **Không** |
-| Hết 3 lần vẫn fail | Exception cuối, số lần gọi = 3, chỉ 2 backoff | **Không** |
-| 400 không retry | Một lần gọi, không pause | **Không** |
-| Interrupt trong backoff | Worker ngừng theo policy và giữ interrupt | **Không** |
-| `OrderPlaced` được publish | `PublishedEvents` đúng payload | **Không** |
-| Consumer sau commit thật sự xử lý | Public business state sau T2 commit | **Có chờ eventual**, nhưng giới hạn ngắn, không sleep cố định |
-| Publication pending được replay sau restart | Persistent adapter + recovery outcome | **Có thể tốn hơn**; chỉ ở reliability suite chuyên biệt |
-| Retry không tạo side effect trùng | Unique key/idempotent business oracle | Không phải chờ nguyên backoff, cần test concurrency/replay |
+| 503 twice then success | Success result, call count = 3 | **No** |
+| Backoff grows 100 → 200 ms | List of requested durations | **No** |
+| Fails all 3 attempts | Final exception, call count = 3, only 2 backoffs | **No** |
+| 400 does not retry | Single call, zero pauses | **No** |
+| Interrupt during backoff | Worker stops per policy and preserves interrupt | **No** |
+| `OrderPlaced` published | `PublishedEvents` matching payload | **No** |
+| Consumer handles after commit | Public business state after T2 commit | **Bounded eventual wait**, short budget, no fixed sleep |
+| Pending publication replayed after restart | Persistent adapter + recovery outcome | **May take longer**; isolated to dedicated reliability suite |
+| Retries create no duplicate side effects | Unique key / idempotent business oracle | No need to wait full backoff; needs concurrency/replay tests |
 
-**Mục tiêu học tập:** Sau bài học, bạn có thể thiết kế test có thể phân biệt lỗi retry policy, lỗi scheduling, lỗi transaction và lỗi event publication registry mà không buộc toàn bộ suite mô phỏng mỗi giây chờ production.
+**Learning goal:** After this lesson, you can design tests that distinguish retry-policy bugs, scheduling bugs, transaction bugs, and event publication registry bugs without forcing the whole suite to simulate every second of production delays.
 
-## 2. Tách ba lớp retry trước khi viết test
+## 2. Separate Three Retry Layers Before Writing Tests
 
-Trong ứng dụng modular, cùng một event có thể được thử lại ở nhiều tầng:
+In a modular application, the same event may be retried across multiple layers:
 
 ~~~mermaid
 flowchart TD
-    E["OrderPlaced đã commit T1"] --> M["@ApplicationModuleListener"]
-    M --> Q["Tạo/duy trì work item PENDING trong T2"]
-    Q --> W["Worker processing: gọi LabelGateway"]
+    E["OrderPlaced committed T1"] --> M["@ApplicationModuleListener"]
+    M --> Q["Create/keep PENDING work item in T2"]
+    Q --> W["Worker processing: call LabelGateway"]
     W --> X{"Gateway outcome"}
-    X -- "Transient" --> B["Backoff + lần thử tiếp theo"]
+    X -- "Transient" --> B["Backoff + next attempt"]
     B --> W
-    X -- "Success" --> S["Ghi nhãn READY bằng short transaction"]
-    X -- "Exhausted/permanent" --> F["FAILED / retry pending theo policy"]
-    F --> R["Recovery / replay theo contract"]
+    X -- "Success" --> S["Write READY label via short transaction"]
+    X -- "Exhausted/permanent" --> F["FAILED / pending retry per policy"]
+    F --> R["Recovery / replay per contract"]
 ~~~
 
-**Đừng coi các lớp retry này là một:**
+**Do not treat these retry layers as one:**
 
-1. **Call-level retry:** Cùng một lần worker thực thi có nhiều lần gọi `LabelGateway.createLabel`. Đây là nơi kiểm tra `maxAttempts`, backoff và phân loại exception.
-2. **Workflow retry:** Một work item PENDING được lên lịch chạy lại về sau, có thể sau restart. Cần kiểm tra durable state, `nextAttemptAt`, terminal outcome và không duplicate.
-3. **Event publication replay:** Event Publication Registry có thể theo dõi một publication chưa completed và cho phép resubmit tùy adapter/configuration/version. Đây là một lần **handler invocation mới**, không nhất thiết là “lần thứ tư” của retry gateway.
+1. **Call-level retry:** A single worker execution invokes `LabelGateway.createLabel` multiple times. This is where you verify `maxAttempts`, backoff, and exception classification.
+2. **Workflow retry:** A `PENDING` work item is scheduled to run again later, potentially after restart. Verify durable state, `nextAttemptAt`, terminal outcome, and zero duplicates.
+3. **Event publication replay:** The Event Publication Registry can track an incomplete publication and permit resubmission depending on adapter/configuration/version. This is a **new handler invocation**, not necessarily a “fourth attempt” of gateway retries.
 
-**Bẫy nhân số lượt:** Nếu mỗi handler invocation gọi gateway tối đa 3 lần, và registry replay handler 3 lần, tổng gateway calls **có thể lên tới 9** trong một kịch bản. Chỉ assert “tối đa 3 lần” tại cấp global event là sai khi hợp đồng chỉ áp dụng per-invocation. Cần idempotency và budget ở đúng lớp.
+**Attempt-multiplication trap:** If each handler invocation calls the gateway up to 3 times, and the registry replays the handler 3 times, total gateway calls **can reach 9** in one scenario. Asserting “at most 3 calls” globally at the event level is wrong when the contract applies per invocation. Enforce idempotency and budgets at the right layer.
 
-### Phân tầng test để tránh kéo dài suite
+### Layering Tests to Avoid Slowing the Suite
 
-| Test type | Nội dung | Môi trường | Cách tiết kiệm thời gian |
+| Test type | Scope | Environment | How time is saved |
 | --- | --- | --- | --- |
-| Unit policy | Max attempts, delay cap, transient/permanent | Không Spring | Fake `WaitStrategy`; không ngủ |
-| Unit state machine | PENDING → RETRY_WAIT → READY/FAILED | In-memory | Fake clock/scheduler |
-| `@ApplicationModuleTest` | Producer publish đúng event | Module bootstrap | Không đợi consumer ngoài scope |
-| Worker integration | Gateway fake + DB state/idempotency | Spring/JPA | Fake wait, assert calls và committed state |
-| Cross-module integration | `@ApplicationModuleListener` và T1/T2 | Spring + DB | `Awaitility` bounded, chỉ một vài kịch bản |
-| Recovery Testcontainers | Pending publication, restart/resubmit | DB persistent | Một nhóm CI riêng, không sao chép vào mọi unit test |
-| Critical E2E | API cuối thấy terminal outcome | Web/container | Chỉ vài happy/failure paths bắt buộc |
+| Policy unit | Max attempts, delay cap, transient/permanent | No Spring | Fake `WaitStrategy`; no sleeping |
+| State machine unit | PENDING → RETRY_WAIT → READY/FAILED | In-memory | Fake clock/scheduler |
+| `@ApplicationModuleTest` | Producer emits right event | Module bootstrap | No waiting for out-of-scope consumers |
+| Worker integration | Fake gateway + DB state/idempotency | Spring/JPA | Fake wait; assert calls and committed state |
+| Cross-module integration | `@ApplicationModuleListener` and T1/T2 | Spring + DB | Bounded `Awaitility`, targeted scenarios only |
+| Testcontainers recovery | Pending publications, restart/resubmit | Persistent DB | Dedicated CI stage, never copied into every unit test |
+| Critical E2E | Final API sees terminal outcome | Web/container | Just a few required happy/failure paths |
 
-**Nguyên tắc thiết kế:** Thay vì chỉnh ngưỡng Awaitility xuống quá nhỏ để “tăng tốc”, loại bỏ **thời gian chờ giả lập không cần thiết ở tầng logic** và chỉ dùng thời gian thật tại boundary async cần chứng minh.
+**Design principle:** Instead of shrinking Awaitility thresholds too tightly to “speed up”, eliminate **unnecessary simulated waiting in the logic layer** and spend real time only at async boundaries that must be proven.
 
-## 3. Thiết kế retry core với thời gian chờ có thể thay thế
+## 3. Designing the Retry Core with Substitutable Wait Time
 
-Mục này tạo một retry executor **thuần Java**, không phụ thuộc Spring context. Nó chấp nhận `WaitStrategy` để production có thể chờ thực, còn test chỉ **ghi nhận duration được yêu cầu**.
+This section builds a **pure Java** retry executor with no Spring context dependency. It accepts a `WaitStrategy` so production can perform real waits while tests simply **record requested durations**.
 
-### RetryPolicy: đếm lần thử và backoff
+### RetryPolicy: Counting Attempts and Backoff
 
 **`src/main/java/com/example/shop/shipping/internal/retry/RetryPolicy.java`**
 
@@ -122,8 +122,8 @@ public record RetryPolicy(
     }
 
     /**
-     * failedAttempt = 1 nghĩa là lần gọi thứ nhất vừa thất bại.
-     * Không gọi hàm này khi đã hết maxAttempts.
+     * failedAttempt = 1 means the first attempt just failed.
+     * Do not call this once maxAttempts has been reached.
      */
     public Duration delayAfter(int failedAttempt) {
         if (failedAttempt < 1 || failedAttempt >= maxAttempts) {
@@ -134,7 +134,7 @@ public record RetryPolicy(
         Duration current = firstDelay;
 
         for (int i = 1; i < failedAttempt; i++) {
-            // Tránh nhân 2 vượt cap và tránh overflow Duration.
+            // Avoid doubling past the cap and avoid Duration overflow.
             if (current.compareTo(maxDelay.dividedBy(2)) >= 0) {
                 return maxDelay;
             }
@@ -148,11 +148,11 @@ public record RetryPolicy(
 }
 ~~~
 
-Định nghĩa ở đây: `maxAttempts` **tính cả lần đầu**. Nếu `maxAttempts=3`, có thể có **ba calls nhưng chỉ hai delays**. Ví dụ `firstDelay=100ms` và `maxDelay=500ms` cho chuỗi yêu cầu chờ **100ms, 200ms**. Nếu nhiều lần hơn, delay tăng dần cho đến cap.
+Definition here: `maxAttempts` **includes the initial attempt**. With `maxAttempts=3`, there can be **three calls but only two delays**. For example, `firstDelay=100ms` and `maxDelay=500ms` yields requested waits of **100ms, 200ms**. With more attempts, delays double up to the cap.
 
-Policy này cố ý **không có jitter** để phép thử ranh giới dễ xác định. Nếu production thêm jitter, kiểm tra thuật toán với nguồn ngẫu nhiên được inject/seed thay vì so sánh số mili giây thực chạy trên CI.
+This policy intentionally **omits jitter** so boundary tests are deterministic. If production adds jitter, test the algorithm with an injected/seeded randomness source rather than comparing wall-clock milliseconds on CI.
 
-### WaitStrategy: ranh giới thay thế thời gian thật
+### WaitStrategy: Boundary Replacing Wall-Clock Time
 
 **`src/main/java/com/example/shop/shipping/internal/retry/WaitStrategy.java`**
 
@@ -184,9 +184,9 @@ public final class ThreadWaitStrategy implements WaitStrategy {
 }
 ~~~
 
-`ThreadWaitStrategy` là adapter **minh họa cho synchronous call-level retry**, không phải lựa chọn mặc định tốt nhất trong mọi Spring listener. Khi backoff dài hoặc có throughput cao, **không giữ transaction JPA mở trong lúc sleep**; tách scheduling khỏi transaction và dùng durable work item/`TaskScheduler` hay queue phù hợp. Đặc biệt, `@ApplicationModuleListener` thường chạy trong transaction riêng: không đặt backoff production kéo dài vào handler transaction đó chỉ vì unit test sử dụng code này.
+`ThreadWaitStrategy` is an **illustrative adapter for synchronous call-level retries**, not the best default in every Spring listener. For long backoffs or high throughput, **never hold a JPA transaction open while sleeping**; decouple scheduling from transactions using durable work items, `TaskScheduler`, or an appropriate queue. In particular, `@ApplicationModuleListener` typically runs in its own transaction: never place long production backoffs inside that handler transaction just because unit tests use this code.
 
-### RetryExecutor: chỉ retry lỗi có phân loại
+### RetryExecutor: Retrying Only Classified Failures
 
 **`src/main/java/com/example/shop/shipping/internal/retry/RetryExecutor.java`**
 
@@ -216,7 +216,7 @@ public final class RetryExecutor {
                 return operation.get();
             } catch (TransientGatewayFailure failure) {
                 if (attempt >= policy.maxAttempts()) {
-                    // Giữ lỗi cuối; không ngủ sau lần thử cuối.
+                    // Preserve final failure; do not sleep after last attempt.
                     throw failure;
                 }
 
@@ -231,7 +231,7 @@ public final class RetryExecutor {
                 }
             }
             // IllegalArgumentException, auth/permanent failures,
-            // Error... không bị bắt để retry.
+            // Errors... are not caught for retry.
         }
     }
 
@@ -253,16 +253,16 @@ public final class RetryExecutor {
 }
 ~~~
 
-Phân loại lỗi là **quyết định nghiệp vụ**: timeout, rate limit/503 có thể transient; invalid credentials, invalid payload thường không nên retry vô hạn. Chỉ bắt `TransientGatewayFailure`, không bắt tất cả `RuntimeException`. Các retry sau mất kết nối có thể gặp tình huống remote đã xử lý request nhưng response bị mất; **idempotency key bằng `orderId`** là cần thiết để tránh nhãn trùng.
+Failure classification is a **business decision**: timeouts, rate limits/503s may be transient; invalid credentials or invalid payloads normally should not retry indefinitely. Catch only `TransientGatewayFailure`, never every `RuntimeException`. Retries after dropped connections can encounter cases where the remote system processed the request yet the response was lost; an **idempotency key equal to `orderId`** is required to prevent duplicate labels.
 
-### Ranh giới cần lưu ý
+### Boundaries to Keep in Mind
 
-- `Thread.sleep(Duration.toMillis())` làm tròn phần nhỏ hơn 1 ms; với policy thời gian nano giây, dùng implementation precision phù hợp hoặc scheduler. Ví dụ giả định delays theo milliseconds.
-- Retry executor đồng bộ giữ thread trong quá trình chờ; với job có delay tính bằng phút, nên dùng scheduling bất đồng bộ/durable thay vì một thread chờ.
-- Retry executor không tự kiểm soát Spring transaction, không định nghĩa retry registry, không bảo đảm exactly-once.
-- Mỗi lời gọi `run` có budget riêng. Nếu handler bị replay nhiều lần, cần giới hạn/recovery policy ở cấp workflow và idempotency.
+- `Thread.sleep(Duration.toMillis())` truncates sub-millisecond parts; for nanosecond policies, use higher-precision implementations or a scheduler. The examples assume millisecond delays.
+- Synchronous retry executors occupy a thread while waiting; for minute-scale delays, use asynchronous/durable scheduling rather than blocking a thread.
+- The retry executor does not manage Spring transactions, define a retry registry, or guarantee exactly-once delivery.
+- Each `run` call has its own budget. If a handler replays multiple times, enforce workflow-level caps/recovery policies and idempotency.
 
-## 4. JUnit 5 kiểm tra đầy đủ hành vi retry mà không ngủ
+## 4. JUnit 5 Thoroughly Testing Retry Behavior Without Sleeping
 
 **`src/test/java/com/example/shop/shipping/internal/retry/RetryExecutorTest.java`**
 
@@ -296,7 +296,7 @@ class RetryExecutorTest {
 
         var retry = new RetryExecutor(
                 POLICY,
-                waits::add); // Giá trị return của List.add bị bỏ qua.
+                waits::add); // Return value of List.add is ignored.
 
         String result = retry.run(() -> {
             if (calls.incrementAndGet() <= 2) {
@@ -369,22 +369,22 @@ class RetryExecutorTest {
 }
 ~~~
 
-**Điểm quan trọng:** `waits::add` là một method reference cho functional interface có return `void`; Java cho phép bỏ qua return boolean của `List.add` trong ngữ cảnh này. Nếu muốn rõ ràng hơn, dùng `delay -> { waits.add(delay); }`.
+**Important note:** `waits::add` is a method reference for a `void`-returning functional interface; Java allows discarding `List.add`'s boolean return in this context. For extra clarity, write `delay -> { waits.add(delay); }`.
 
-### Vì sao test này nhanh mà không mất bằng chứng?
+### Why Is This Test Fast Without Losing Evidence?
 
-Bởi vì nó assert **lệnh yêu cầu chờ bao lâu**, không đo **thread thực sự bị pause bao lâu**. Các phép thử phân biệt:
+Because it asserts **how long the policy asked to wait**, not **how long a thread was physically paused**. These checks distinguish:
 
-- Đúng 3 calls khi fail hai lần, thành công lần thứ ba.
-- Đúng 2 delays, không delay thừa sau success/exhaustion.
-- Lỗi permanent không retry.
-- Giới hạn exponential backoff có áp dụng cap.
+- Exactly 3 calls when failing twice and succeeding on the third.
+- Exactly 2 delays, with no extra delay after success or exhaustion.
+- Permanent errors not retried.
+- Exponential backoff cap enforced.
 
-**Không viết `assertThat(System.nanoTime() - start).isLessThan(...)` để chứng minh thuật toán.** Đo thời gian chạy là nhiễu của CI; phép đo đúng ở đây là sequence do policy phát ra.
+**Do not write `assertThat(System.nanoTime() - start).isLessThan(...)` to prove the algorithm.** Measuring wall-clock execution suffers from CI noise; the proper measurement here is the sequence emitted by the policy.
 
-### Kiểm tra interruption riêng, không lây interrupt sang test khác
+### Testing Interruption Separately Without Polluting Other Tests
 
-Một `WaitStrategy` giả có thể ném `InterruptedException`. `RetryExecutor` phải set interrupt flag rồi ném `RetryInterruptedFailure`. Vì thao tác này đặt interrupt flag trên thread đang chạy, **nên thực hiện trong một test-owned worker thread** để không làm bẩn thread của JUnit. Pseudocode:
+A fake `WaitStrategy` can throw `InterruptedException`. `RetryExecutor` must restore the interrupt flag and throw `RetryInterruptedFailure`. Because this sets the interrupt flag on the executing thread, **run it inside a test-owned worker thread** so the JUnit thread is not left interrupted. Pseudocode:
 
 ~~~java
 ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -415,45 +415,45 @@ try {
 }
 ~~~
 
-Cần imports Java concurrency, JUnit và AssertJ. Test này chỉ kiểm tra interruption policy, không phải một retry timer chạy lâu.
+Requires Java concurrency, JUnit, and AssertJ imports. This test verifies interruption handling policy only, not a long-running retry timer.
 
-## 5. Test thời gian bằng virtual scheduling thay vì clock thật
+## 5. Testing Time via Virtual Scheduling Instead of Real Clocks
 
-`WaitStrategy` có tác dụng khi **call-level retry đang đồng bộ**. Nếu production dùng delayed tasks (khuyến khích cho backoff dài), test nên thay đồng hồ/scheduler, **không làm production worker sleep hàng phút để kiểm tra một trạng thái**.
+`WaitStrategy` helps when **call-level retries are synchronous**. When production uses delayed tasks (recommended for long backoffs), tests should substitute the clock/scheduler rather than **making production workers sleep for minutes to test a state transition**.
 
-### Mô hình state machine với thời điểm được inject
+### State Machine Model with Injected Time
 
 ~~~text
 PENDING (attempts=0)
    -> RUNNING (attempts=1)
    -> Transient error
    -> RETRY_WAIT (attempts=1, nextAttemptAt = now + 100ms)
-   -> Clock advance 100ms (ảo)
+   -> Clock advances 100ms (virtual)
    -> RUNNING (attempts=2)
    -> Transient error
    -> RETRY_WAIT (attempts=2, nextAttemptAt = now + 200ms)
-   -> Clock advance 200ms (ảo)
+   -> Clock advances 200ms (virtual)
    -> RUNNING (attempts=3)
    -> Success -> READY
 ~~~
 
-Các thành phần nên tách:
+Components to separate:
 
-| Thành phần | Production | Test |
+| Component | Production | Test |
 | --- | --- | --- |
-| `Clock` | `Clock.systemUTC()` | `Clock.fixed(...)` hoặc `Clock.offset(...)` |
-| Delayed execution | `TaskScheduler`/durable queue | Manual scheduler/virtual-time driver |
-| Backoff policy | Duration + jitter theo cấu hình | Deterministic jitter/seed nếu có |
-| Gateway | HTTP client thật | Scripted fake: 503, 503, OK |
-| Work state | DB PENDING/RETRY_WAIT/READY/FAILED | Query state, assert version/attempt count |
-| Event publication | Spring events + registry theo config | Producer test + targeted integration |
+| `Clock` | `Clock.systemUTC()` | `Clock.fixed(...)` or `Clock.offset(...)` |
+| Delayed execution | `TaskScheduler` / durable queue | Manual scheduler / virtual-time driver |
+| Backoff policy | Configured duration + jitter | Deterministic jitter/seed if used |
+| Gateway | Real HTTP client | Scripted fake: 503, 503, OK |
+| Work state | DB PENDING/RETRY_WAIT/READY/FAILED | Query state; assert version/attempt count |
+| Event publication | Spring events + registry per config | Producer test + targeted integration |
 
-### Virtual-time assertion mẫu
+### Sample Virtual-Time Assertion
 
 ~~~java
-// Pseudocode: TestClock/TestScheduler/WorkDriver là
-// abstractions được thiết kế trong dự án, không có sẵn
-// như API mặc định của Spring Modulith.
+// Pseudocode: TestClock/TestScheduler/WorkDriver are
+// project-designed abstractions, not built-in
+// default Spring Modulith APIs.
 var clock = new TestClock("2026-01-01T00:00:00Z");
 var scheduler = new TestScheduler(clock);
 var gateway = scriptedGateway(503, 503, "LABEL-OK");
@@ -473,32 +473,32 @@ assertThat(worker.status(orderId)).isEqualTo(READY);
 assertThat(worker.attempts(orderId)).isEqualTo(3);
 ~~~
 
-Đây là **pseudocode test design** để thể hiện cơ chế, chưa copy/paste chạy độc lập. Điểm cốt lõi: kiểm tra **thời điểm do scheduler lên kế hoạch** và **thứ tự state transitions**, không đợi real 300ms trong mỗi test.
+This is **test-design pseudocode** illustrating the mechanism, not runnable standalone copy-paste code. Core idea: verify **scheduled timestamps** and **state-transition order** without waiting a real 300ms in every test.
 
-### Không nhầm các cơ chế virtual time
+### Do Not Confuse Virtual-Time Mechanisms
 
-- Inject `java.time.Clock` **chỉ** làm code đọc thời gian hiện tại theo clock giả. Nó **không tự làm `Thread.sleep`, `TaskScheduler` hoặc Spring `@Scheduled` chạy nhanh hơn**.
-- Virtual-time của Reactor (ví dụ `StepVerifier.withVirtualTime`) chỉ hữu ích với pipeline tương thích và scheduler được điều khiển đúng cách; không tự điều khiển JUnit, JDBC hoặc Spring application events.
-- Nếu production framework chỉ có scheduler thật, test backoff policy bằng pure Java và giữ **một** targeted integration smoke test thực cho scheduling, thay vì cố giả “ảo hóa” cả ứng dụng.
-- Tránh assertions kiểu “retry thứ hai phải chạy trong đúng 100 ± 2 ms” trên shared CI; có thể thử timing theo khoảng rộng ở smoke test khi thật sự có SLA, nhưng không dùng nó kiểm tra thuật toán core.
+- Injecting `java.time.Clock` **only** changes what time code reads as “now”. It **does not automatically make `Thread.sleep`, `TaskScheduler`, or Spring `@Scheduled` run faster**.
+- Reactor virtual time (e.g., `StepVerifier.withVirtualTime`) only helps compatible pipelines with properly controlled schedulers; it does not control JUnit, JDBC, or Spring application events.
+- When the production framework only offers real schedulers, test the backoff policy in pure Java and keep **one** targeted real scheduling smoke test rather than trying to “virtualize” the entire application.
+- Avoid assertions like “the second retry must run within 100 ± 2 ms” on shared CI; use generous windows in smoke tests when timing SLAs truly exist, never to test core algorithm math.
 
-## 6. Thiết kế Spring Modulith: listener nhận việc, worker mới retry
+## 6. Spring Modulith Design: Listener Receives Work, Worker Retries
 
-Không nên biến `@ApplicationModuleListener` thành chỗ giữ transaction JPA mở trong nhiều giây để `Thread.sleep` giữa các lần gọi remote:
+Do not turn `@ApplicationModuleListener` into a place holding a JPA transaction open for seconds while calling `Thread.sleep` between remote calls:
 
 ~~~java
 @ApplicationModuleListener
 void on(OrderPlaced event) {
-    // Phản mẫu nếu transaction của listener bao cả backoff dài:
+    // Anti-pattern if the listener's transaction spans long backoff:
     String labelRef = retry.run(
             () -> remoteGateway.issue(event.orderId()));
     receipts.save(new Receipt(event.orderId(), labelRef));
 }
 ~~~
 
-`@ApplicationModuleListener` trong cấu hình Spring Modulith thông dụng xử lý **sau transaction producer commit**, bất đồng bộ và trong transaction mới. Nếu mỗi lần retry ngủ ngay trong listener, hệ thống có thể giữ connection/lock/T2 lâu hơn cần thiết. Test fake wait sẽ che chi phí này nếu production architecture không được review.
+`@ApplicationModuleListener` in common Spring Modulith setups runs **after the producer transaction commits**, asynchronously, and in a new transaction. Sleeping on retries inside the listener holds connections/locks/T2 open longer than needed. Fake-wait tests will mask this cost unless production architecture is reviewed.
 
-### Đặt ba trách nhiệm đúng chỗ
+### Putting Three Responsibilities in the Right Places
 
 ~~~mermaid
 sequenceDiagram
@@ -513,7 +513,7 @@ sequenceDiagram
     O-->>L: @ApplicationModuleListener AFTER_COMMIT
     L->>D: create PENDING if absent
     L->>D: COMMIT T2
-    Note over L,S: Event đã được nhận, nhãn chưa nhất thiết READY
+    Note over L,S: Event accepted; label not necessarily READY yet
     S->>D: claim PENDING job
     S->>G: issue(id, idempotencyKey)
     G-->>S: transient 503
@@ -523,11 +523,11 @@ sequenceDiagram
     S->>D: short transaction mark READY
 ~~~
 
-- **Event ingress:** `OrderPlaced` công khai được gửi tới consumer `shipping`; listener ghi một work item `PENDING`. Listener không cần retry remote API ngay.
-- **Retry orchestration:** Một worker xử lý những item đến hạn, áp dụng `RetryPolicy` của mục 3 và giao tiếp external gateway. Với backoff tính bằng giây/phút, scheduler nên lưu `nextAttemptAt`, không giữ thread/DB transaction ngủ.
-- **State persistence:** Một bean khác ghi `READY` hoặc trạng thái lỗi với **transaction ngắn**, keyed by `orderId`. Không gộp remote call và DB update vào một transaction dài.
+- **Event ingress:** Public `OrderPlaced` arrives at consumer `shipping`; the listener writes a `PENDING` work item. The listener does not need to retry the remote API immediately.
+- **Retry orchestration:** A worker processes due items, applies section 3's `RetryPolicy`, and talks to the external gateway. For second/minute backoffs, the scheduler should store `nextAttemptAt` rather than holding threads/DB transactions asleep.
+- **State persistence:** Another bean records `READY` or failure state in a **short transaction**, keyed by `orderId`. Never combine remote calls and DB updates into one long transaction.
 
-### Public API và internal ports minh họa
+### Illustrative Public API and Internal Ports
 
 **`src/main/java/com/example/shop/orders/OrderPlaced.java`**
 
@@ -601,9 +601,9 @@ public interface LabelStateWriter {
 }
 ~~~
 
-Đây là **các port dùng làm contract cho ví dụ**, cần adapter JPA và schema thật. `createPendingIfAbsent` phải chịu duplicate delivery (unique key, conditional insert/upsert), không chỉ `existsById` rồi `save` vì hai listener đồng thời có thể cùng nhìn thấy absent.
+These are **contract ports for the example**, requiring real JPA adapters and schemas. `createPendingIfAbsent` must tolerate duplicate delivery (unique keys, conditional insert/upsert), not merely `existsById` then `save` since two concurrent listeners could both observe absence.
 
-### Listener ngắn, không backoff
+### Short Listener Without Backoff
 
 **`src/main/java/com/example/shop/shipping/internal/OrderPlacedListener.java`**
 
@@ -631,7 +631,7 @@ class OrderPlacedListener {
 }
 ~~~
 
-### Worker không có outer @Transactional bao remote calls
+### Worker Without an Outer @Transactional Wrapping Remote Calls
 
 **`src/main/java/com/example/shop/shipping/internal/LabelWorkProcessor.java`**
 
@@ -659,27 +659,27 @@ class LabelWorkProcessor {
         this.retries = retries;
     }
 
-    // Một lượt worker processing; không mở transaction dài.
+    // One worker processing pass; no long outer transaction.
     void process(UUID id) {
         String key = id.toString();
 
         String labelReference = retries.run(
                 () -> gateway.issue(id, key));
 
-        // Adapter writer triển khai @Transactional ngắn,
-        // ghi READY có unique orderId.
+        // Writer adapter implements short @Transactional,
+        // persisting READY with unique orderId.
         writer.markReady(id, labelReference);
     }
 }
 ~~~
 
-**Giới hạn:** `LabelWorkProcessor.process` chưa phải durable scheduler. Production cần định nghĩa claim/reclaim work item, trạng thái `RETRY_WAIT`, terminal `FAILED` và xử lý crash. Khi `retries.run` ném sau khi exhausted, caller/scheduler phải cập nhật outcome theo policy. Có thể dùng synchronous short retry cho transient 503, nhưng không nên giữ một worker thread chờ backoff dài chỉ vì API này có `WaitStrategy`.
+**Limitation:** `LabelWorkProcessor.process` is not yet a durable scheduler. Production needs work-item claiming/reclaiming, `RETRY_WAIT` state, terminal `FAILED`, and crash handling. When `retries.run` throws after exhaustion, the caller/scheduler must record the outcome per policy. Synchronous short retries can handle transient 503s, yet never block a worker thread on long backoffs merely because this API accepts a `WaitStrategy`.
 
-## 7. Cross-module integration test nhanh nhưng vẫn kiểm tra DB commit
+## 7. Fast Cross-Module Integration Test That Still Verifies DB Commit
 
-Một **integration test có trọng tâm** nên giữ các thành phần Spring thực (producer, event handoff, consumer listener, repository, transaction) nhưng thay hai thứ gây chi phí/lỗi không liên quan: **external provider** và **backoff chờ thời gian thật**.
+A **focused integration test** keeps real Spring components (producer, event handoff, consumer listener, repository, transactions) while replacing two sources of unrelated cost/noise: **external providers** and **real-time backoff sleeps**.
 
-Giả định dự án có public `OrderCommands.place(customerId)` trả UUID, và implementations của `LabelStatusQueries`, `PendingLabelCommands`, `LabelStateWriter`, `RetryExecutor` tương ứng các ports mục 6. Ví dụ dưới đây là **khung tích hợp cần ghép vào dự án**, không phải toàn bộ ứng dụng độc lập.
+Assumes the project has public `OrderCommands.place(customerId)` returning a `UUID`, plus implementations of `LabelStatusQueries`, `PendingLabelCommands`, `LabelStateWriter`, and `RetryExecutor` matching section 6's ports. The example below is an **integration skeleton to wire into a project**, not a standalone full application.
 
 **`src/test/java/com/example/shop/shipping/internal/LabelRetryIntegrationTest.java`**
 
@@ -726,8 +726,8 @@ class LabelRetryIntegrationTest {
     void transient_twice_then_ready_after_commit() {
         UUID id = orders.place("CUS-" + UUID.randomUUID());
 
-        // @ApplicationModuleListener xử lý sau commit T1.
-        // Chờ work item trong T2; không assert tức thời.
+        // @ApplicationModuleListener runs after T1 commit.
+        // Await work item in T2; do not assert immediately.
         await()
                 .atMost(Duration.ofSeconds(4))
                 .pollInterval(Duration.ofMillis(50))
@@ -735,10 +735,10 @@ class LabelRetryIntegrationTest {
                         assertThat(labels.stateFor(id))
                                 .isEqualTo(LabelStatus.PENDING));
 
-        // Chạy một lượt worker bằng tay (không đợi timer).
+        // Drive one worker pass manually (no timer wait).
         worker.process(id);
 
-        // Mark READY được ghi trong transaction ngắn.
+        // READY recorded inside a short transaction.
         assertThat(labels.stateFor(id))
                 .isEqualTo(LabelStatus.READY);
         assertThat(gateway.callsFor(id)).isEqualTo(3);
@@ -761,7 +761,7 @@ class LabelRetryIntegrationTest {
                             Duration.ofMillis(100),
                             Duration.ofMillis(500)),
                     ignoredDelay -> {
-                        // Không ngủ thời gian thật trong test.
+                        // Do not sleep real time in tests.
                     });
         }
 
@@ -809,48 +809,48 @@ class LabelRetryIntegrationTest {
 }
 ~~~
 
-### Test này nhanh ở đâu, và không chứng minh điều gì?
+### Where Is This Test Fast, and What Does It Not Prove?
 
-- `FakeConfig` cung cấp `RetryExecutor` dùng **zero-wait strategy** nhưng **giữ nguyên số lần retry và delay policy** (delay policy đã có unit tests ở mục 4).
-- `ScriptedGateway` luôn ném transient hai lần đầu rồi success; assert **3 gateway calls** và **cùng idempotency key** trong cả ba attempts.
-- `Awaitility` chỉ đợi event hậu commit tạo work item `PENDING`. Nó không ngủ cố định một khoảng giả định.
-- `worker.process(id)` được gọi trực tiếp, nên test **không xác minh scheduler production tự kích hoạt đúng giờ**. Thêm **một targeted scheduling smoke test** có trigger/clock được kiểm soát cho điều đó.
-- `labels.stateFor(id) == READY` nên thực hiện query mới sau writer transaction commit; nếu adapter dùng asynchronous save, chuyển sang Awaitility bounded.
-- `@Primary` chỉ thay bean đúng nếu wiring không bị qualifier/bean resolution khác chi phối. Kiểm tra cấu hình dependency thật.
-- Cần **tắt/đóng băng scheduler tự động** trong profile test hoặc dùng controlled scheduler để nó không claim PENDING trước khi test kiểm tra. Không mặc định property `shipping.scheduler.enabled=false` tồn tại nếu dự án chưa định nghĩa.
+- `FakeConfig` supplies a `RetryExecutor` using a **zero-wait strategy** while **preserving retry count and delay policy** (delay policy is already unit tested in section 4).
+- `ScriptedGateway` deterministically throws transient failures on the first two attempts then succeeds; asserts **3 gateway calls** and the **same idempotency key** across all three attempts.
+- `Awaitility` only waits for the after-commit event to create the `PENDING` work item. It does not sleep a fixed guessed duration.
+- `worker.process(id)` is invoked directly, so the test **does not verify the production scheduler triggers on time automatically**. Add **one targeted scheduling smoke test** with controlled triggers/clocks for that.
+- `labels.stateFor(id) == READY` should run a fresh query after the writer transaction commits; if the adapter writes asynchronously, switch to bounded Awaitility.
+- `@Primary` replaces the right bean only if qualifiers or other bean resolution rules do not override it. Check actual dependency wiring.
+- **Disable/freeze automatic schedulers** in the test profile or use a controlled scheduler so it does not claim `PENDING` before the test checks it. Never assume a property like `shipping.scheduler.enabled=false` exists unless defined in the project.
 
-**Không gắn outer `@Transactional` lên method test**: nó có thể giữ T1 chưa commit và ngăn listener `AFTER_COMMIT`. Test này chủ đích kiểm chứng publication → PENDING transaction, rồi worker → READY transaction.
+**Never put an outer `@Transactional` on the test method**: it can keep T1 uncommitted and suppress the `AFTER_COMMIT` listener. This test deliberately verifies publication → `PENDING` transaction, then worker → `READY` transaction.
 
-### So sánh ba phép thử tách rời
+### Comparing Three Decoupled Tests
 
-| Test | Mệnh đề | Cách chạy nhanh |
+| Test | Claim | How it stays fast |
 | --- | --- | --- |
-| Producer `@ApplicationModuleTest` với `PublishedEvents` | `OrderPlaced` đúng ID/payload | Không bootstrap consumer |
-| Listener integration | T1 commit → one PENDING work item | Awaitility bounded sau commit |
-| Worker retry integration | 503, 503, OK → one READY, 3 calls | Scripted gateway + zero wait |
+| Producer `@ApplicationModuleTest` with `PublishedEvents` | `OrderPlaced` has right ID/payload | Does not bootstrap consumer |
+| Listener integration | T1 commit → one `PENDING` work item | Bounded Awaitility after commit |
+| Worker retry integration | 503, 503, OK → one `READY`, 3 calls | Scripted gateway + zero wait |
 
-**Không dùng `PublishedEvents` để kết luận retry đã hoàn tất.** Nó chỉ xác nhận producer đã publish event; cả label attempts và DB outcome nằm ở các ranh giới khác.
+**Never use `PublishedEvents` to conclude retries finished.** It only confirms the producer emitted the event; both label attempts and DB outcomes sit at different boundaries.
 
-## 8. Event Publication Registry, recovery và idempotency: test đúng tầng
+## 8. Event Publication Registry, Recovery, and Idempotency: Test the Right Layer
 
-Spring Modulith có Event Publication Registry cùng persistence adapters; khi handler thất bại, publication **có thể còn chưa completed** tùy adapter/version/configuration, và được resubmit qua cơ chế được hỗ trợ. Đây là **replay một handler invocation**, khác với call-level retry của `RetryExecutor`.
+Spring Modulith includes an Event Publication Registry with persistence adapters; when a handler fails, the publication **may remain incomplete** depending on adapter/version/configuration, and can be resubmitted via supported mechanisms. That is **replaying a handler invocation**, distinct from call-level retries inside `RetryExecutor`.
 
-### Ranh giới registry trong thiết kế bài này
+### Registry Boundary in This Lesson's Design
 
-`@ApplicationModuleListener` chỉ ghi `PENDING` và return. Registry có thể ghi nhận publication **đã được xử lý bởi listener**, nhưng external label vẫn chưa READY. Do vậy:
+`@ApplicationModuleListener` only writes `PENDING` and returns. The registry may record the publication **as processed by the listener**, while the external label is still not `READY`. Therefore:
 
-- **Registry completed** chứng minh event đã được listener xử lý theo semantics của registry.
-- **Work item PENDING** chứng minh yêu cầu được ghi bền để scheduler có thể xử lý.
-- **Label READY** chứng minh bước tạo nhãn đã hoàn tất theo business oracle.
-- **Retry exhaustion** không tự quyết định registry status nếu lỗi xảy ra ở worker **sau khi listener đã return**.
+- **Registry completed** proves the event was processed by the listener per registry semantics.
+- **Work item PENDING** proves the request is durably recorded for the scheduler to process.
+- **Label READY** proves label creation finished per business oracle.
+- **Retry exhaustion** does not govern registry status if failure occurs in the worker **after the listener returned**.
 
-### Đừng chờ maintenance timer nhiều phút trong JUnit
+### Do Not Wait Multi-Minute Maintenance Timers Inside JUnit
 
-Với recovery test, hãy dùng **trigger resubmit rõ ràng theo API thật của version đang dùng**, không `Thread.sleep` một khoảng bằng production recovery interval.
+For recovery tests, use an **explicit resubmission trigger per the real API of your version**, rather than `Thread.sleep` for an entire production recovery interval.
 
 ~~~java
-// Pseudocode: không phải API tên chuẩn mọi phiên bản
-// Spring Modulith. Cần adapter/registry được cấu hình thật.
+// Pseudocode: not standard API names across every
+// Spring Modulith version. Requires real configured adapter/registry.
 UUID id = publishAndForceListenerFailure();
 
 assertThat(publications.pendingFor(id))
@@ -859,7 +859,7 @@ assertThat(publications.pendingFor(id))
 
 disableFailureInjection();
 
-// Gọi cơ chế resubmit được hỗ trợ thay vì đợi timer.
+// Invoke supported resubmission mechanism instead of waiting for timer.
 recovery.resubmitIncomplete();
 
 await()
@@ -870,69 +870,69 @@ await()
         });
 ~~~
 
-`pendingFor` và `resubmitIncomplete` ở trên là **pseudocode interfaces**, không được tuyên bố có chữ ký đó trong mọi Spring Modulith version. Nếu adapter không hỗ trợ trigger thủ công, dùng profile test với interval nhỏ cho **duy nhất** recovery test, không áp dụng cho mọi unit test.
+`pendingFor` and `resubmitIncomplete` above are **pseudocode interfaces**, not claimed to exist with those signatures in every Spring Modulith version. If an adapter lacks manual triggers, use a test profile with a short interval for **only** the recovery test, never across every unit test.
 
-### Một retry không đồng nghĩa một external effect
+### One Retry Does Not Mean One External Effect
 
 ~~~text
 Attempt 1: POST /labels key=orderId
-           provider đã tạo LABEL-42
-           response thất lạc -> local timeout
+           provider already created LABEL-42
+           response lost -> local timeout
 
 Attempt 2: POST /labels key=orderId
-           provider trả lại LABEL-42 theo idempotency key
+           provider returns LABEL-42 by idempotency key
 
-Local DB: chỉ một row READY (orderId)
+Local DB: only one READY row (orderId)
 ~~~
 
-Trong fake provider, tạo map `idempotencyKey → labelRef`; khi cùng key gửi lại, trả label cũ. Assert **một external label** và **một DB row**. Nếu chỉ assert `gateway.callsFor(id) == 2`, bạn chưa chứng minh không sinh duplicate effect.
+In the fake provider, keep a map `idempotencyKey → labelRef`; when the same key is sent again, return the existing label. Assert **one external label** and **one DB row**. Asserting only `gateway.callsFor(id) == 2` does not prove no duplicate effect occurred.
 
-### Các lỗi reliability dễ bị che
+### Reliability Bugs Easily Masked
 
-| Hiện tượng | Rủi ro |
+| Symptom | Risk |
 | --- | --- |
-| Inner retry 3 lần, outer registry replay 3 lần | Có thể 9 remote calls nếu không giới hạn cross-layer |
-| T1 commit nhưng listener fail | Publication pending nếu adapter theo dõi; cần recovery |
-| Listener ghi PENDING rồi return | Registry completed nhưng label vẫn chưa READY |
-| Worker fail sau 2 attempts | Work item cần RETRY_WAIT/FAILED policy riêng |
-| Provider đã xử lý request nhưng client timeout | Cần idempotency key/reconciliation |
-| Hai workers claim cùng PENDING item | Cần claim atomic, unique constraints, concurrency test |
+| Inner retry 3 times, outer registry replay 3 times | Up to 9 remote calls without cross-layer limits |
+| T1 commits yet listener fails | Publication pending if tracked by adapter; needs recovery |
+| Listener writes PENDING and returns | Registry completed while label still not READY |
+| Worker fails after 2 attempts | Work item needs separate `RETRY_WAIT`/`FAILED` policy |
+| Provider processed request yet client timed out | Needs idempotency key / reconciliation |
+| Two workers claim same PENDING item | Needs atomic claim, unique constraints, concurrency tests |
 
-Không khẳng định exactly-once delivery chỉ từ một test READY. **Exactly-once business effect** phải được bảo vệ bằng idempotency, unique key, xử lý duplicate và test replay.
+Never claim exactly-once delivery from a single `READY` test. **Exactly-once business effects** must be protected by idempotency, unique keys, duplicate handling, and replay tests.
 
-## 9. Ngân sách CI: nhóm nhiều test không ngủ, ít test có scheduler thật
+## 9. CI Budget: Many Non-Sleeping Tests, Few Real-Scheduler Tests
 
-Không có “một timeout chuẩn” cho tất cả. Chọn oracle và thời hạn theo lớp:
+There is no “one standard timeout” for everything. Choose oracles and deadlines by layer:
 
-| Nhóm | Bằng chứng | Chi phí chờ hợp lý |
+| Group | Evidence | Reasonable wait cost |
 | --- | --- | --- |
-| Unit retry | Calls, delays, classification, exhaustion | Không real sleep |
-| Unit state machine | PENDING/RETRY_WAIT, `nextAttemptAt` | Clock/scheduler ảo |
-| Module publication | Event producer đúng | Không chờ consumer |
-| Worker + DB integration | READY/FAILED/idempotency | Fake gateway, zero-wait |
-| Cross-module IT | Listener sau commit và T2 visible | Awaitility bounded |
-| Scheduler smoke | Đúng job được trigger khi due | Delay test profile nhỏ |
-| Registry/DB recovery | Persisted publication, restart/resubmit | Stage chuyên biệt |
-| E2E | Client nhìn terminal state | Vài case quan trọng |
+| Unit retry | Calls, delays, classification, exhaustion | Zero real sleep |
+| Unit state machine | `PENDING`/`RETRY_WAIT`, `nextAttemptAt` | Virtual clock/scheduler |
+| Module publication | Producer event accuracy | No consumer wait |
+| Worker + DB integration | `READY`/`FAILED`/idempotency | Fake gateway, zero-wait |
+| Cross-module IT | Post-commit listener and T2 visibility | Bounded Awaitility |
+| Scheduler smoke | Right job triggered when due | Small test-profile delay |
+| Registry/DB recovery | Persisted publication, restart/resubmit | Dedicated stage |
+| E2E | Client observes terminal state | A few critical cases |
 
-### Khi nào dùng duration thật?
+### When to Use Real Durations?
 
-Chỉ khi mệnh đề cần chứng minh là **integration với scheduler thực** hoặc một latency target. Ngay cả khi đó, không assert “thực thi chính xác tại 100 ms” trên CI có scheduling jitter; dùng cửa sổ đủ rộng và báo event/attempt timeline. Thuật toán exponential backoff đã được unit test bằng history.
+Only when the claim under proof is **integration with a real scheduler** or a latency target. Even then, never assert “executed at exactly 100 ms” on CI with scheduling jitter; use generous windows and log event/attempt timelines. The exponential backoff math is already unit-tested via history.
 
-### Các tầng timeout không thay thế nhau
+### Timeout Layers Do Not Substitute for Each Other
 
 ~~~text
 per-call gateway timeout
     -> retry policy maxAttempts
     -> scheduled work item deadline
-    -> Awaitility atMost cho business terminal state
-    -> JUnit @Timeout cho test method
+    -> Awaitility atMost for terminal business state
+    -> JUnit @Timeout for test method
     -> CI job timeout
 ~~~
 
-`Awaitility.atMost` **không cancel worker** khi hết hạn. Nếu test thất bại, giữ diagnostics: `orderId`, attempt count, failure classification, `nextAttemptAt`, last gateway error, DB state, registry state. Không xóa PENDING publication hoặc work item chỉ để suite xanh.
+`Awaitility.atMost` **does not cancel workers** on expiration. When a test fails, preserve diagnostics: `orderId`, attempt count, failure classification, `nextAttemptAt`, last gateway error, DB state, registry state. Never delete `PENDING` publications or work items just to turn the suite green.
 
-### Quality gate gắn kiến trúc và behavior
+### Quality Gates Linking Architecture and Behavior
 
 ~~~mermaid
 flowchart LR
@@ -941,13 +941,13 @@ flowchart LR
     A --> M["@ApplicationModuleTest publication"]
     M --> I["Fast worker & listener integration"]
     I --> S["Targeted scheduler smoke"]
-    S --> G{"Gates bắt buộc đạt?"}
-    G -- "Có" --> OK["Merge/release policy"]
-    G -- "Không" --> FIX["Sửa retry/timing/transaction"]
-    I --> R["Registry recovery stage khi cần"]
+    S --> G{"Required gates pass?"}
+    G -- "Yes" --> OK["Merge/release policy"]
+    G -- "No" --> FIX["Fix retry/timing/transaction"]
+    I --> R["Registry recovery stage when needed"]
 ~~~
 
-**Architecture test độc lập:**
+**Independent architecture test:**
 
 ~~~java
 package com.example.shop;
@@ -964,64 +964,63 @@ class ModulithBoundaryTest {
 }
 ~~~
 
-`shipping` import public `orders.OrderPlaced`, không truy cập `orders.internal.persistence`. `verify()` phát hiện dependency cycle/truy cập ngoài module API theo cấu hình, **không** kiểm tra retry attempts. Giữ cả hai quality gates thay vì dùng một E2E test lớn để thay thế.
+`shipping` imports public `orders.OrderPlaced`, without accessing `orders.internal.persistence`. `verify()` detects dependency cycles and access outside module APIs per config, **not** retry attempts. Keep both quality gates rather than replacing them with one large E2E test.
 
-### Troubleshooting theo triệu chứng
+### Troubleshooting by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Phép kiểm phù hợp |
+| Symptom | Possible cause | Right check |
 | --- | --- | --- |
-| Retry unit chạy nhiều giây | Dùng production `Thread.sleep` | Fake `WaitStrategy` |
-| 3 calls nhưng có 3 delays | Chờ cả sau last attempt | Assert history đúng 2 durations |
-| 400 vẫn retry | Catch quá rộng | Permanent-failure test |
-| 503 chỉ gọi một lần | Retry config/proxy/classifier sai | Count attempts, bean wiring |
-| Backoff cap sai | Phép nhân overflow/giới hạn sai | Policy unit test |
-| `Clock.fixed` mà scheduler vẫn đợi thật | Clock không virtualize scheduler | Controlled scheduler/manual advance |
-| Producer `PublishedEvents` xanh, label không READY | Listener/worker khác scope | Cross-module IT |
-| Label READY nhưng registry pending | Replay khác call-level outcome | Registry state riêng |
-| Registry completed nhưng label PENDING | Listener chỉ ghi work item | Đúng boundary; test worker |
-| Test PENDING flaky | Scheduler thật claim quá nhanh | Pause scheduler trong test |
-| Test timeout sau Spring event | Outer test `@Transactional` rollback T1 | Cho producer commit thật |
-| CI chỉ fail khi parallel | Fake/shared data/UUID bị trùng | Test-scoped state, correlation ID |
-| Provider tạo hai nhãn | Mất idempotency key | Provider fake/history, unique DB key |
+| Retry unit test takes seconds | Using production `Thread.sleep` | Fake `WaitStrategy` |
+| 3 calls yet 3 delays | Waiting even after last attempt | Assert history has exactly 2 durations |
+| 400 still retries | Catch clause too broad | Permanent-failure test |
+| 503 calls only once | Wrong retry config/proxy/classifier | Count attempts, bean wiring |
+| Wrong backoff cap | Multiplication overflow / bad cap check | Policy unit test |
+| `Clock.fixed` yet scheduler still waits real time | Clock does not virtualize scheduler | Controlled scheduler / manual advance |
+| Producer `PublishedEvents` green, label not READY | Listener/worker out of scope | Cross-module IT |
+| Label READY yet registry pending | Replay differs from call-level outcome | Separate registry state |
+| Registry completed yet label PENDING | Listener only writes work item | Expected boundary; test worker |
+| `PENDING` test flaky | Real scheduler claims too fast | Pause scheduler in test |
+| Test times out after Spring event | Outer `@Transactional` rolls back T1 | Let producer commit for real |
+| CI fails only in parallel | Shared fake/data/UUID collisions | Test-scoped state, correlation IDs |
+| Provider creates two labels | Missing idempotency key | Fake provider/history, unique DB key |
 
-## 10. Bài thực hành và checklist
+## 10. Practice Exercises and Checklist
 
-### Bài thực hành có trọng tâm
+### Focused Practice Exercises
 
-1. **Transient + success:** Script 503, 503, OK. Assert đúng 3 calls và danh sách delays `[100ms, 200ms]` nhưng không dùng sleep trong test.
-2. **Exhaustion:** Script 503 mãi; assert exception cuối và không đợi sau attempt thứ ba.
-3. **Permanent failure:** Script invalid payload/401 cấu hình sai; assert 1 call, 0 delays.
-4. **Policy cap:** Dùng 5 attempts, cap 250 ms; assert delay sequence `[100ms, 200ms, 250ms, 250ms]`.
-5. **Virtual scheduler:** Dùng fake clock + controlled due-job driver; kiểm tra `nextAttemptAt` và state transitions. Đừng nghĩ `Clock.fixed` tự chạy timer.
-6. **Listener và transaction:** Commit `OrderPlaced`, Awaitility đợi một PENDING work item, rồi gọi worker với fake gateway; xác nhận READY trên public query.
-7. **Duplicate event/idempotency:** Gửi lại cùng event và mô phỏng response lost sau provider side effect; kiểm tra chỉ một label reference và một DB row.
-8. **Registry recovery:** Inject listener failure, query pending publication, trigger resubmit theo API thực của version; không đợi maintenance interval.
-9. **CI:** Đưa unit retry, module publication, integration listener/worker và scheduler smoke/recovery theo risk gate. Đo thời gian suite trước/sau khi bỏ sleeps cố định.
+1. **Transient + success:** Script 503, 503, OK. Assert exactly 3 calls and delay list `[100ms, 200ms]` without sleeping in the test.
+2. **Exhaustion:** Script permanent 503s; assert final exception and no wait after the third attempt.
+3. **Permanent failure:** Script invalid payload / misconfigured 401; assert 1 call, 0 delays.
+4. **Policy cap:** Use 5 attempts with 250 ms cap; assert delay sequence `[100ms, 200ms, 250ms, 250ms]`.
+5. **Virtual scheduler:** Use a fake clock + controlled due-job driver; verify `nextAttemptAt` and state transitions. Do not assume `Clock.fixed` drives timers on its own.
+6. **Listener and transactions:** Commit `OrderPlaced`, await one `PENDING` work item with Awaitility, then drive the worker with a fake gateway; confirm `READY` via public query.
+7. **Duplicate events / idempotency:** Re-send the same event and simulate a lost response after the provider side effect; verify only one label reference and one DB row.
+8. **Registry recovery:** Inject a listener failure, query pending publication, and trigger resubmission per your version's real API without waiting out maintenance intervals.
+9. **CI:** Add retry unit, module publication, listener/worker integration, and scheduler smoke/recovery gates per risk. Measure suite duration before and after removing fixed sleeps.
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-- [ ] `maxAttempts` được xác định rõ là số lần gọi **tính cả lần đầu**.
-- [ ] Có test transient failure → success và exhausted outcome.
-- [ ] Có test permanent fail-fast, unexpected exception và interruption.
-- [ ] Không delay sau last attempt/success; assert số waits riêng số calls.
-- [ ] Backoff/cap/jitter được kiểm tra bằng data deterministic.
-- [ ] Unit tests không cần chờ production `Thread.sleep`.
-- [ ] `Clock` giả không bị coi là scheduler ảo nếu chưa inject scheduler.
-- [ ] Listener `@ApplicationModuleListener` không giữ transaction mở xuyên backoff dài.
-- [ ] Work item `PENDING` được tạo idempotently sau T1 commit.
-- [ ] Worker gateway retry và DB writer transaction có ranh giới riêng.
-- [ ] Cross-module test có Awaitility bounded, không sleep cố định.
-- [ ] Test profile kiểm soát scheduler để không race với driver manual.
-- [ ] `PublishedEvents` không bị nhầm với completion của worker.
-- [ ] Retry ở cấp gateway, work item, registry được phân biệt.
-- [ ] Idempotency key không đổi qua mọi attempts và replays.
-- [ ] External effect không nhân đôi khi response thất lạc.
-- [ ] Recovery test dùng đúng adapter/version/API, không bịa API.
-- [ ] Test data, fake counts và retry queues cô lập giữa các test.
-- [ ] Scheduler smoke còn tồn tại, dù phần lớn tests dùng virtual time.
-- [ ] `ApplicationModules.verify()` và quality gate CI vẫn được chạy.
-- [ ] Khi timeout có diagnostic về attempt, state, failure và publication.
+- [ ] `maxAttempts` is clearly defined as total calls **including the initial attempt**.
+- [ ] Tests cover transient failure → success and exhausted outcomes.
+- [ ] Tests cover permanent fail-fast, unexpected exceptions, and interruption.
+- [ ] No delay after final attempt/success; wait counts asserted separately from call counts.
+- [ ] Backoff/cap/jitter verified using deterministic data.
+- [ ] Unit tests never wait on production `Thread.sleep`.
+- [ ] Fake `Clock` is not mistaken for a virtual scheduler unless the scheduler is injected too.
+- [ ] `@ApplicationModuleListener` never holds a transaction open across long backoffs.
+- [ ] `PENDING` work item is created idempotently after T1 commits.
+- [ ] Worker gateway retries and DB writer transactions have separate boundaries.
+- [ ] Cross-module tests use bounded Awaitility, never fixed sleeps.
+- [ ] Test profile controls schedulers to avoid racing with manual drivers.
+- [ ] `PublishedEvents` is never confused with worker completion.
+- [ ] Gateway-level, work-item-level, and registry-level retries are distinguished.
+- [ ] Idempotency key remains invariant across all attempts and replays.
+- [ ] External effects do not duplicate when responses are lost.
+- [ ] Recovery tests use the exact real adapter/version/API without inventing APIs.
+- [ ] Test data, fake counts, and retry queues are isolated across tests.
+- [ ] A scheduler smoke test still exists even when most tests use virtual time.
+- [ ] `ApplicationModules.verify()` and CI quality gates continue to run.
+- [ ] Timeouts provide diagnostics on attempts, state, failures, and publications.
 
-**Ghi nhớ:** Kiểm tra retry nhanh không phải bỏ qua backoff, mà là **đổi thời gian thành dữ liệu có thể kiểm chứng** bằng `WaitStrategy`, fake clock hoặc controlled scheduler. Dùng unit tests cho số lần thử/phân loại lỗi, targeted integration cho event sau commit và state READY, reliability suite cho registry/recovery và idempotency. Như vậy vừa ngăn hồi quy retry của Spring Modulith vừa **không kéo dài toàn bộ test suite**.
-
+**Key takeaway:** Fast retry testing does not mean skipping backoff—it means **turning time into verifiable data** using `WaitStrategy`, fake clocks, or controlled schedulers. Use unit tests for attempt counts and failure classification, targeted integration for post-commit events and `READY` state, and a reliability suite for registry recovery and idempotency. That prevents Spring Modulith retry regressions **without slowing down the entire test suite**.
 

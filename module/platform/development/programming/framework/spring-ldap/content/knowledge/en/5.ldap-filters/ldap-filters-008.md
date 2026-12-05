@@ -1,47 +1,47 @@
-# Phân biệt filter với điều kiện Java sau khi đọc dữ liệu
+# Distinguishing LDAP Filters from Post-Read Java Conditions
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong **SPRING_LDAP**, chúng ta thường phải chọn những entry của dịch vụ thư mục thỏa một điều kiện nào đó. Có hai nơi để thực hiện phép lọc:
+In **SPRING_LDAP**, we often need to select directory entries that satisfy a given condition. Filtering can happen in two places:
 
-- **LDAP filter:** được gửi trong yêu cầu tìm kiếm; **directory server** quyết định entry nào thỏa điều kiện rồi mới trả dữ liệu cho client.
-- **Điều kiện Java:** chạy trong JVM **sau khi** ứng dụng đã nhận dữ liệu LDAP, ví dụ `if`, `Predicate` hoặc `Stream.filter(...)`.
+- **LDAP filter:** sent inside the search request; the **directory server** decides which entries satisfy the condition before returning data to the client.
+- **Java condition:** runs inside the JVM **after** the application receives LDAP data, such as `if`, `Predicate`, or `Stream.filter(...)`.
 
-Cả hai đều có thể cho danh sách hiển thị giống nhau trên một bộ dữ liệu nhỏ. Nhưng chúng khác nhau về **chi phí truyền dữ liệu**, **quy tắc so sánh**, **bộ nhớ**, **phân trang**, **quyền truy cập**, **xử lý lỗi** và **khả năng tối ưu của máy chủ**. Hiểu ranh giới này giúp ứng dụng Spring dùng `LdapTemplate`, `LdapClient` hoặc LDAP ODM hiệu quả và an toàn hơn.
+Both approaches can produce the same displayed list on a small dataset. However, they differ in **network transfer cost**, **comparison rules**, **memory usage**, **pagination**, **access control**, **error handling**, and **server optimization potential**. Understanding this boundary helps Spring applications use `LdapTemplate`, `LdapClient`, or LDAP ODM more efficiently and safely.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện chính xác filter chạy trên LDAP server và predicate chạy trong Java.
-2. Chọn base DN, scope, filter và danh sách attribute của một yêu cầu tìm kiếm.
-3. Quyết định điều kiện nào nên được đẩy xuống LDAP, điều kiện nào cần giữ ở tầng ứng dụng.
-4. Phân biệt cách LDAP so sánh giá trị với `String.equals`, `endsWith`, so sánh số/chuỗi và giá trị `null` của Java.
-5. Nhìn ra tác động lên pagination, size limit, quyền truy cập, escaping filter và hiệu năng.
-6. Viết ví dụ Spring LDAP và kiểm thử cả tập kết quả **trước** lẫn **sau** khi lọc Java.
+1. Accurately distinguish filters evaluated on the LDAP server from predicates evaluated in Java.
+2. Choose base DN, scope, filter, and attribute list for a search request.
+3. Decide which conditions belong in LDAP and which must remain in the application layer.
+4. Distinguish how LDAP compares values from Java's `String.equals`, `endsWith`, numeric/string comparisons, and `null` values.
+5. Recognize the impact on pagination, size limits, access permissions, filter escaping, and performance.
+6. Write Spring LDAP examples and test result sets both **before** and **after** Java filtering.
 
-## 1. Tình huống: tìm nhân viên thuộc phòng ban và có email công ty
+## 1. Scenario: finding employees in a department with a company email
 
-Giả sử một directory server quản lý entry người dùng dưới nhánh `ou=People,dc=example,dc=org`. Các entry mẫu:
+Suppose a directory server manages user entries under `ou=People,dc=example,dc=org`. Sample entries:
 
-| Entry (RDN) | `departmentNumber` | `mail` | Khớp điều kiện phòng 42 và email công ty? |
+| Entry (RDN) | `departmentNumber` | `mail` | Matches department 42 and company email? |
 | --- | --- | --- | --- |
-| `uid=lan` | `42` | `lan@example.org` | Có |
-| `uid=mai` | `42` | `mai@partner.net` | Không, khác domain |
-| `uid=nam` | `17` | `nam@example.org` | Không, khác phòng |
-| `uid=huy` | `42` | Thiếu `mail` | Không, chưa có email |
+| `uid=lan` | `42` | `lan@example.org` | Yes |
+| `uid=mai` | `42` | `mai@partner.net` | No, different domain |
+| `uid=nam` | `17` | `nam@example.org` | No, different department |
+| `uid=huy` | `42` | Missing `mail` | No, no email yet |
 
-Các entry ví dụ được giả định thuộc `inetOrgPerson`. Đây là dữ liệu học tập: thuộc tính phòng có thể có tên/schema khác trên directory thực tế và phải được đối chiếu trước khi triển khai.
+The sample entries are assumed to belong to `inetOrgPerson`. This is learning data: department attributes may have different names or schemas in a real directory and must be verified before implementation.
 
-Ta muốn danh sách người thuộc phòng `42` với email kết thúc bằng `@example.org`. Có hai cách tiếp cận.
+We want a list of people in department `42` with an email ending in `@example.org`. There are two approaches.
 
-**Cách A — LDAP server lọc cả hai điều kiện**
+**Approach A — The LDAP server filters both conditions**
 
 ```ldap
 (&(objectClass=inetOrgPerson)(departmentNumber=42)(mail=*@example.org))
 ```
 
-Với bộ dữ liệu trên, khi schema và matching rule phù hợp, server chọn Lan và trả entry này cho ứng dụng.
+On the dataset above, given a matching schema and matching rule, the server selects Lan and returns only that entry to the application.
 
-**Cách B — LDAP lọc phòng, Java lọc email**
+**Approach B — LDAP filters department, Java filters email**
 
 LDAP filter:
 
@@ -49,7 +49,7 @@ LDAP filter:
 (&(objectClass=inetOrgPerson)(departmentNumber=42))
 ```
 
-Server có thể trả **Lan, Mai, Huy**. Ứng dụng tiếp tục lọc:
+The server may return **Lan, Mai, Huy**. The application then filters:
 
 ```java
 List<Person> result = peopleFromLdap.stream()
@@ -58,39 +58,39 @@ List<Person> result = peopleFromLdap.stream()
         .toList();
 ```
 
-Kết quả cuối cùng trong ví dụ vẫn là Lan, nhưng ứng dụng **đã nhận ba entry thay vì một**. Nếu số lượng nhân viên lên đến hàng trăm nghìn, chênh lệch số entry truyền và giải mã có thể đáng kể. Tuy vậy, không thể khẳng định hai cách luôn ra cùng kết quả trên dữ liệu thực tế: **LDAP matching rule** có thể khác ngữ nghĩa `String.endsWith` của Java.
+The final result in this example is still Lan, yet the application **received three entries instead of one**. With hundreds of thousands of employees, the difference in transferred and decoded entries can be substantial. Still, you cannot assume both approaches always return identical results on real data: **LDAP matching rules** can differ from Java's `String.endsWith` semantics.
 
-## 2. Hai bước lọc nằm ở đâu trong luồng Spring LDAP?
+## 2. Where do the two filtering steps sit in the Spring LDAP flow?
 
 ```mermaid
 flowchart TD
     A["Spring application"] --> B["SearchRequest: base DN, scope, LDAP filter, attributes"]
-    B --> C["Directory server: đánh giá filter theo schema và ACL"]
-    C --> D["Chỉ trả entry/attribute phù hợp và được phép đọc"]
-    D --> E["LdapTemplate / LdapClient / ODM ánh xạ"]
-    E --> F{"Có quy tắc bổ sung ở Java?"}
-    F -->|Có| G["Predicate hoặc Stream.filter"]
-    F -->|Không| H["Trả kết quả nghiệp vụ"]
+    B --> C["Directory server: evaluates filter against schema and ACLs"]
+    C --> D["Returns only matching and readable entries/attributes"]
+    D --> E["LdapTemplate / LdapClient / ODM mapping"]
+    E --> F{"Additional rules in Java?"}
+    F -->|Yes| G["Predicate or Stream.filter"]
+    F -->|No| H["Return business results"]
     G --> H
 ```
 
-| Tiêu chí | LDAP filter (trên server) | Điều kiện Java (sau khi đọc) |
+| Criterion | LDAP filter (on server) | Java condition (post-read) |
 | --- | --- | --- |
-| **Vị trí thực thi** | Directory server | JVM của ứng dụng |
-| **Tập dữ liệu được xem xét** | Các entry thuộc base DN/scope theo khả năng truy cập | Những entry đã được trả về cho client |
-| **Ngôn ngữ** | Cú pháp filter LDAP (RFC 4515) | `if`, `Predicate`, `Stream`, logic Java |
-| **Quy tắc so sánh** | LDAP schema và matching rule của server | Phép toán/kiểu dữ liệu của Java |
-| **Dữ liệu trên mạng** | Có thể giảm số entry cần truyền | Không giảm số entry đã truyền tới JVM |
-| **Chỉ mục** | Server có thể dùng index cho thuộc tính được lọc | Java chỉ xử lý tập kết quả đã nhận |
-| **Dữ liệu ngoài directory** | Không trực tiếp truy cập thông tin chỉ có trong ứng dụng | Có thể kết hợp trạng thái phiên, cấu hình, dữ liệu nghiệp vụ |
-| **Phân trang** | Điều kiện được áp trước khi server trả các trang kết quả | Lọc bớt phần đã nhận, có thể làm trang hiển thị thiếu dòng |
-| **Phân quyền** | Server phải áp ACL độc lập với filter | Không thay thế ACL và quyền ứng dụng |
+| **Execution location** | Directory server | Application JVM |
+| **Dataset inspected** | Entries within base DN/scope per access permissions | Entries already returned to the client |
+| **Language** | LDAP filter syntax (RFC 4515) | `if`, `Predicate`, `Stream`, Java logic |
+| **Comparison rules** | Server's LDAP schema and matching rules | Java operators and data types |
+| **Network traffic** | Can reduce entries transferred | Does not reduce entries already sent to the JVM |
+| **Indexes** | Server can use indexes for filtered attributes | Java only processes the received result set |
+| **External data** | Cannot directly access application-only data | Can combine session state, config, and business data |
+| **Pagination** | Condition applied before server builds result pages | Filtering received entries can leave pages short of rows |
+| **Authorization** | Server must enforce ACLs independently of filters | Does not replace ACLs and application permissions |
 
-**Nguyên tắc cốt lõi:** Filter trong SearchRequest quyết định **entry nào được LDAP server chọn**; predicate Java quyết định **entry nào được giữ lại sau khi client đã nhận dữ liệu**.
+**Core principle:** The filter in a SearchRequest decides **which entries the LDAP server selects**; Java predicates decide **which entries to keep after the client receives data**.
 
-### Base DN, scope và danh sách attribute là những lựa chọn riêng
+### Base DN, scope, and attribute list are separate choices
 
-Ví dụ một truy vấn:
+Example query:
 
 ```text
 Base DN: ou=People,dc=example,dc=org
@@ -99,37 +99,37 @@ Filter : (&(objectClass=inetOrgPerson)(departmentNumber=42))
 Attrs  : uid, cn, mail
 ```
 
-- **Base DN** là nhánh bắt đầu tìm kiếm.
-- **Scope** quyết định xét entry ở base (`BASE`), các con trực tiếp (`ONELEVEL`) hay toàn bộ cây con (`SUBTREE`).
-- **Filter** quyết định entry nào khớp.
-- **Attributes** quyết định những thuộc tính nào được yêu cầu trả về trên mỗi entry đã khớp.
+- **Base DN** is the branch where the search starts.
+- **Scope** decides whether to check the base entry (`BASE`), immediate children (`ONELEVEL`), or the entire subtree (`SUBTREE`).
+- **Filter** decides which entries match.
+- **Attributes** decides which attributes are requested back for each matching entry.
 
-Ở ví dụ trên, `departmentNumber` có trong **filter** nhưng không trong `Attrs`, nên client không nên giả định nó sẽ xuất hiện trong kết quả. Nếu Java cần so sánh lại phòng ban sau khi đọc, phải chủ động yêu cầu server trả thuộc tính đó. Khi có thể lọc ngay ở LDAP, việc tải thêm thuộc tính chỉ để tự lọc lần hai thường không cần thiết.
+In the example above, `departmentNumber` appears in the **filter** but not in `Attrs`, so the client must not assume it will appear in the returned entries. If Java needs to re-check the department after reading, it must explicitly request that attribute from the server. When LDAP can filter it directly, fetching extra attributes only to filter a second time is usually unnecessary.
 
-Trong Spring LDAP, `ContextSource` có thể đã cấu hình base `dc=example,dc=org`. Khi đó `base("ou=People")` ở query là **tương đối** với base đã cấu hình; không lặp hậu tố hai lần.
+In Spring LDAP, `ContextSource` may already configure the base `dc=example,dc=org`. Then `base("ou=People")` in a query is **relative** to that configured base; do not repeat the suffix twice.
 
-## 3. Những điều kiện nên đưa vào LDAP filter
+## 3. Conditions that belong in the LDAP filter
 
-Với thuộc tính đã có trên directory và matching rule phù hợp, nên cân nhắc đưa điều kiện vào yêu cầu search:
+For attributes already present in the directory with suitable matching rules, prefer placing conditions in the search request:
 
-| Nhu cầu | Filter LDAP | Ý nghĩa |
+| Requirement | LDAP filter | Meaning |
 | --- | --- | --- |
-| Mã tài khoản bằng Lan | `(uid=lan)` | Equality |
-| Có email | `(mail=*)` | Presence |
-| Phòng 42 và có email | `(&(departmentNumber=42)(mail=*))` | AND |
-| Họ Nguyễn hoặc Trần | `(|(sn=Nguyen)(sn=Tran))` | OR |
-| Không khớp uid Lan | `(!(uid=lan))` | NOT theo ngữ nghĩa LDAP |
-| Email có hậu tố ví dụ | `(mail=*@example.org)` | Substring, theo matching rule |
-| Tên bắt đầu bằng Lan | `(cn=Lan*)` | Substring |
-| Thuộc object class người dùng | `(objectClass=inetOrgPerson)` | Phân loại entry |
+| Account ID equals lan | `(uid=lan)` | Equality |
+| Has an email | `(mail=*)` | Presence |
+| Department 42 and has email | `(&(departmentNumber=42)(mail=*))` | AND |
+| Surname Nguyen or Tran | `(|(sn=Nguyen)(sn=Tran))` | OR |
+| Does not match uid lan | `(!(uid=lan))` | NOT under LDAP semantics |
+| Email has example suffix | `(mail=*@example.org)` | Substring, per matching rule |
+| Name starts with Lan | `(cn=Lan*)` | Substring |
+| Belongs to user object class | `(objectClass=inetOrgPerson)` | Entry classification |
 
-LDAP hỗ trợ toán tử như AND (`&`), OR (`|`), NOT (`!`), equality, presence, substring và một số phép matching khác. Nó **không** cung cấp một cơ chế tổng quát để chạy tùy ý biểu thức Java hoặc gọi một service của ứng dụng ngay trên directory server.
+LDAP supports operators such as AND (`&`), OR (`|`), NOT (`!`), equality, presence, substring, and a few other matching forms. It does **not** provide a general mechanism to run arbitrary Java expressions or call an application service inside the directory server.
 
-Ví dụ `(mail=*@example.org)` cũng **không tương đương tuyệt đối** Java `mail.endsWith("@example.org")` nếu matching rule LDAP không phân biệt hoa thường mà biểu thức Java thì phân biệt.
+For instance, `(mail=*@example.org)` is also **not strictly equivalent** to Java's `mail.endsWith("@example.org")` if the LDAP matching rule is case-insensitive while the Java expression is case-sensitive.
 
-### Kiểm tra từ dòng lệnh với `ldapsearch`
+### Testing from the command line with `ldapsearch`
 
-Trong môi trường thử nghiệm đã bật TLS và có account chỉ đọc:
+In a test environment with TLS enabled and a read-only account:
 
 ```bash
 ldapsearch -LLL -x \
@@ -140,11 +140,11 @@ ldapsearch -LLL -x \
   uid cn mail
 ```
 
-Trong đó `uid cn mail` là **danh sách attribute trả về**, không phải phần filter. Tùy máy chủ, quyền và dữ liệu, kết quả có thể rỗng hoặc không trả một số attribute. `-W` yêu cầu mật khẩu qua prompt; không đưa mật khẩu vào lệnh, source code hay log.
+Here `uid cn mail` is the **returned attribute list**, not part of the filter. Depending on the server, permissions, and data, results may be empty or omit certain attributes. `-W` prompts for the password interactively; never put passwords in commands, source code, or logs.
 
-## 4. Đẩy điều kiện xuống server với Spring LDAP
+## 4. Pushing conditions down to the server with Spring LDAP
 
-Giả sử ứng dụng Spring Boot đã có dependency Spring LDAP và cấu hình:
+Suppose a Spring Boot application already has the Spring LDAP dependency and configuration:
 
 ```properties
 spring.ldap.urls=ldaps://ldap.example.org:636
@@ -153,11 +153,11 @@ spring.ldap.username=cn=svc-reader,ou=Services,dc=example,dc=org
 spring.ldap.password=${LDAP_BIND_PASSWORD}
 ```
 
-Đây là các giá trị minh họa. TLS cần xác thực chứng chỉ server đúng, secret phải được quản lý an toàn, và quyền bind của tài khoản dịch vụ phải phù hợp.
+These are illustrative values. TLS must properly verify the server certificate, secrets must be managed securely, and the service account's bind permissions must be scoped appropriately.
 
-### 4.1. Tìm trong LDAP bằng `LdapQueryBuilder`
+### 4.1. Searching in LDAP with `LdapQueryBuilder`
 
-Ví dụ Java 17 sử dụng `record`:
+Java 17 example using a `record`:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -207,19 +207,19 @@ class DirectoryPeopleRepository {
 }
 ```
 
-Đọc đoạn mã:
+Walkthrough:
 
-1. `base("ou=People")` và `SearchScope.SUBTREE` giới hạn phạm vi cây.
-2. `where(...).and(...)` tạo **LDAP filter** cho server, không phải bộ lọc Java trên các object.
-3. `attributes("uid", "cn", "mail")` giảm các loại thuộc tính được yêu cầu; `departmentNumber` vẫn có thể dùng trong filter dù không trả về.
-4. `ldapTemplate.search` chuyển kết quả server sang `PersonRow`.
-5. Mapper xử lý `null` khi thuộc tính thiếu. Nếu attribute là đa trị, `firstString` chỉ là ví dụ cho trường đơn giá trị; không dùng helper này khi nghiệp vụ phải đọc toàn bộ giá trị.
+1. `base("ou=People")` and `SearchScope.SUBTREE` bound the tree scope.
+2. `where(...).and(...)` creates an **LDAP filter** for the server, not a Java filter over objects.
+3. `attributes("uid", "cn", "mail")` reduces the attributes requested; `departmentNumber` can still be used in the filter without being returned.
+4. `ldapTemplate.search` maps server results into `PersonRow`.
+5. The mapper handles `null` when an attribute is absent. For multi-valued attributes, `firstString` is only an example for single-valued fields; do not use this helper when business logic needs all values.
 
-Nếu cần lọc cả hậu tố email và server hỗ trợ phù hợp, hãy bổ sung điều kiện substring ở **filter LDAP** bằng API builder dành cho filter của phiên bản đang chạy. Không viết chuỗi filter bằng cách nối trực tiếp giá trị người dùng.
+If you also need to filter by email suffix and the server supports it properly, add the substring condition in the **LDAP filter** using your version's filter builder API. Never construct filter strings by directly concatenating user input.
 
-### 4.2. Cách “đọc hết rồi lọc Java” có vấn đề gì?
+### 4.2. What is wrong with "read everything then filter in Java"?
 
-Ví dụ dưới đây có thể chạy trên bộ dữ liệu nhỏ nhưng không tốt khi số entry lớn:
+The snippet below may run on a small dataset, but scales poorly when entry counts grow:
 
 ```java
 List<PersonRow> allPeople = ldapTemplate.search(
@@ -239,18 +239,18 @@ List<PersonRow> companyEmail = allPeople.stream()
         .toList();
 ```
 
-Mã ví dụ còn chưa lọc theo phòng: nếu tiếp tục kiểm tra phòng trong Java, bạn phải ánh xạ `departmentNumber` vào DTO hoặc đọc thêm. Quan trọng hơn, các entry khác đã đi qua mạng, được giải mã và được giữ tạm trong JVM trước khi bỏ đi. Bài toán lớn còn có thể gặp giới hạn kích thước kết quả của LDAP server.
+The example does not even filter by department yet: to check department in Java as well, you would have to map `departmentNumber` into the DTO or fetch more fields. More importantly, all the discarded entries already crossed the network, got decoded, and sat temporarily in JVM memory. At larger scales, this also hits LDAP server size limits.
 
-Không phải filter trên server lúc nào cũng nhanh: chi phí phụ thuộc index, schema, số entry, server và network. Nhưng nếu điều kiện LDAP được hỗ trợ với đúng ngữ nghĩa, **lọc càng sớm trên server càng giảm dữ liệu thừa chuyển tới client**.
+Server-side filtering is not guaranteed to be fast in every case: cost depends on indexes, schema, entry count, server, and network. Still, whenever an LDAP condition is supported with the right semantics, **filtering earlier on the server reduces unnecessary data sent to the client**.
 
-## 5. Khi nào cần điều kiện Java sau khi đọc dữ liệu?
+## 5. When are Java conditions needed after reading data?
 
-Một số điều kiện **không tồn tại trong dữ liệu LDAP** hoặc cần logic của ứng dụng. Ví dụ, trang danh bạ có bộ lọc “người yêu thích” do người dùng đánh dấu; danh sách `favoriteUids` nằm trong ứng dụng và không được lưu trong LDAP.
+Some conditions **do not exist in LDAP data** or depend on application logic. For example, a directory page has a "favorites" filter marked by the current user; the `favoriteUids` set lives in the application and is not stored in LDAP.
 
-Luồng xử lý phù hợp:
+Appropriate flow:
 
-1. LDAP filter chọn **ứng viên thuộc phòng 42**.
-2. Java tiếp tục lọc ứng viên theo tập `favoriteUids` của người dùng.
+1. The LDAP filter selects **candidates in department 42**.
+2. Java further filters candidates against the user's `favoriteUids` set.
 
 ```java
 import java.util.List;
@@ -271,49 +271,49 @@ List<PersonRow> favoritesInDepartment(
 }
 ```
 
-Với bảng dữ liệu đầu bài, LDAP lọc phòng 42 sẽ trả Lan, Mai và Huy. Nếu tập `favoriteUids` là `{"lan", "nam"}`, Java chỉ giữ **Lan**: Nam nằm trong danh sách yêu thích nhưng đã bị loại bởi điều kiện phòng ở LDAP server.
+With the dataset at the start of the lesson, LDAP filtering for department 42 returns Lan, Mai, and Huy. If `favoriteUids` is `{"lan", "nam"}`, Java keeps only **Lan**: Nam is in the favorites set, but was already excluded by the department filter on the LDAP server.
 
-Các điều kiện thường cần Java hoặc một dịch vụ nghiệp vụ:
+Conditions that commonly require Java or another business service:
 
-| Điều kiện | Vì sao không thể đưa thẳng vào LDAP filter chuẩn? |
+| Condition | Why it cannot go straight into a standard LDAP filter |
 | --- | --- |
-| Hồ sơ có trong danh sách yêu thích hiện tại của người xem | Thông tin này thuộc ứng dụng, không lưu ở entry LDAP |
-| Xếp hạng theo một thuật toán và dữ liệu ngoài LDAP | Filter LDAP không chạy mã Java tùy ý |
-| Kiểm tra quy tắc nghiệp vụ sử dụng kết quả từ một service khác | LDAP server không có ngữ cảnh từ service đó |
-| Quy tắc hiển thị thay đổi theo phiên hoặc cấu hình UI | Thuộc trạng thái ứng dụng |
-| Biến đổi dữ liệu thành DTO và định dạng cho giao diện | Đây là xử lý sau truy vấn, không phải điều kiện chọn entry trên server |
+| Profile is in the viewer's current favorites list | This data belongs to the application, not the LDAP entry |
+| Ranking via an algorithm and non-LDAP data | LDAP filters do not execute arbitrary Java code |
+| Business rule check using output from another service | The LDAP server has no context from that service |
+| Display rules varying by session or UI configuration | Belongs to application state |
+| Transforming data into DTOs and formatting for UI | Post-query processing, not server-side entry selection |
 
-Nếu chỉ có ít `favoriteUids` và biết chính xác DN của chúng, một thiết kế khác có thể tìm hoặc `lookup` trực tiếp những entry đó. Nếu số lượng rất lớn, cần cân nhắc index/bộ nhớ đệm/tầng lưu trữ nghiệp vụ riêng. Chọn giải pháp dựa trên số lượt truy vấn và khối lượng dữ liệu, tránh máy móc “lọc hết ở Java” hoặc “biến mọi điều kiện thành một LDAP filter khổng lồ”.
+If there are only a few `favoriteUids` and their exact DNs are known, another design can search or `lookup` those entries directly. If counts are very large, consider dedicated indexes, caching, or an application-level store. Choose the solution based on query volume and data size rather than mechanically "filtering everything in Java" or "turning every condition into a massive LDAP filter".
 
-### Đừng tự đồng nhất UI filtering với authorization
+### Do not equate UI filtering with authorization
 
-Điều kiện “yêu thích” ở trên chỉ quyết định nội dung hiển thị. Nếu ứng dụng cần kiểm soát **người dùng nào được xem entry nào**, phải có chính sách quyền rõ ràng, được áp trước khi trả dữ liệu, và quyền truy cập LDAP của account dịch vụ phải được giới hạn thích hợp. Java `.filter(canView)` chạy sau khi đã tải dữ liệu **không thay thế** ACL của LDAP.
+The "favorites" condition above only determines what is displayed. If the application needs to control **which user is allowed to view which entry**, enforce an explicit authorization policy before returning data, and restrict the LDAP service account's permissions appropriately. Java `.filter(canView)` executed after loading data **does not replace** LDAP ACLs.
 
-## 6. Những khác biệt ngữ nghĩa dễ gây lỗi
+## 6. Semantic differences that easily cause bugs
 
-Ngay cả khi hai phép lọc trông giống nhau, LDAP và Java có thể khác kết quả.
+Even when two filters look similar, LDAP and Java can yield different results.
 
-### 6.1. So sánh theo schema và matching rule
+### 6.1. Schema-based comparison and matching rules
 
-LDAP lưu giá trị theo **attribute syntax** và đánh giá các assertion bằng **matching rule** gắn với loại thuộc tính. Các quy tắc có thể quy định chuẩn hóa chữ hoa, chữ thường, khoảng trắng và cách so sánh.
+LDAP stores values according to **attribute syntax** and evaluates assertions using the **matching rule** bound to the attribute type. Rules can specify case folding, whitespace normalization, and comparison behavior.
 
-Ví dụ, nếu thuộc tính `mail` có substring matching không phân biệt hoa/thường:
+For example, if the `mail` attribute has case-insensitive substring matching:
 
 ```ldap
 (mail=*@example.org)
 ```
 
-có thể khớp giá trị `LAN@EXAMPLE.ORG`. Nhưng Java:
+can match the value `LAN@EXAMPLE.ORG`. In Java, however:
 
 ```java
 "LAN@EXAMPLE.ORG".endsWith("@example.org") // false
 ```
 
-không khớp. Không được suy rằng `equalsIgnoreCase`, `toLowerCase` hay `String.compareTo` tự động mô phỏng đúng matching rule LDAP; cần xác định rõ quy tắc nghiệp vụ và kiểm thử theo schema/server.
+does not match. Never assume `equalsIgnoreCase`, `toLowerCase`, or `String.compareTo` automatically replicates an LDAP matching rule; clarify business rules and test against the target schema and server.
 
-### 6.2. Thuộc tính đa trị
+### 6.2. Multi-valued attributes
 
-Một nhóm có thể có nhiều giá trị `member`:
+A group can have multiple `member` values:
 
 ```ldif
 dn: cn=Developers,ou=Groups,dc=example,dc=org
@@ -323,94 +323,94 @@ member: uid=lan,ou=People,dc=example,dc=org
 member: uid=mai,ou=People,dc=example,dc=org
 ```
 
-LDAP filter:
+The LDAP filter:
 
 ```ldap
 (member=uid=mai,ou=People,dc=example,dc=org)
 ```
 
-có thể khớp nhóm nếu **một giá trị** `member` khớp theo matching rule. Trong Java, chỉ gọi `attrs.get("member").get()` có thể lấy một giá trị bất kỳ và bỏ sót những giá trị còn lại. Để tự đánh giá đầy đủ, hãy duyệt mọi giá trị của attribute hoặc dùng filter LDAP nếu nó diễn đạt đúng.
+matches the group if **one** `member` value matches under the matching rule. In Java, calling only `attrs.get("member").get()` can grab an arbitrary value and miss the rest. To evaluate thoroughly in Java, iterate through every value of the attribute—or use an LDAP filter if it expresses the requirement accurately.
 
-Schema nhóm có thể khác nhau giữa OpenLDAP, AD DS và các dịch vụ thư mục khác; không mặc định mọi server đều dùng `member` hay `memberOf` theo cùng cách.
+Group schemas differ across OpenLDAP, AD DS, and other directory servers; do not assume every server uses `member` or `memberOf` identically.
 
-### 6.3. Thuộc tính thiếu và logic phủ định
+### 6.3. Missing attributes and negation logic
 
-Nếu một entry không có `mail`:
+If an entry lacks `mail`:
 
-- Java mapper có thể trả `null`. Giá trị `null` cũng có thể xuất hiện vì client **không yêu cầu** `mail` hoặc không được quyền đọc nó.
-- LDAP presence filter `(mail=*)` kiểm tra sự hiện diện thuộc tính trong phạm vi truy vấn theo ngữ nghĩa LDAP và quyền hiện hành.
-- LDAP filter phủ định `(!(mail=*@example.org))` không mặc nhiên giống với việc phủ định một biểu thức Java có thể ném `NullPointerException`.
+- The Java mapper may return `null`. A `null` can also occur because the client **did not request** `mail` or lacked permission to read it.
+- The LDAP presence filter `(mail=*)` checks attribute presence within the query scope under LDAP semantics and active permissions.
+- The negated LDAP filter `(!(mail=*@example.org))` is not automatically equivalent to negating a Java expression that might throw a `NullPointerException`.
 
-LDAP có ngữ nghĩa đánh giá filter bao gồm trạng thái **Undefined** trong một số trường hợp (bên cạnh TRUE/FALSE). Phép NOT với các biểu thức không xác định không thể quy giản về boolean hai giá trị của Java trong mọi tình huống. Khi muốn chọn người **có email nhưng không thuộc một domain**, hãy kết hợp điều kiện hiện diện với phủ định theo đúng schema và kiểm thử thực tế, ví dụ:
+LDAP filter evaluation semantics include an **Undefined** state in certain cases (in addition to TRUE/FALSE). Applying NOT to undefined expressions cannot be reduced to two-valued Java booleans in every scenario. When you want people **who have an email, not under a specific domain**, combine presence with negation according to the schema and test against the real server, for example:
 
 ```ldap
 (&(mail=*)(!(mail=*@example.org)))
 ```
 
-Với thuộc tính đa trị, điều kiện phủ định còn cần được đọc theo ý nghĩa “không có giá trị nào làm assertion đó khớp”, thay vì đơn giản là kiểm tra một giá trị đầu tiên trong Java.
+For multi-valued attributes, a negated condition must also be read as "no value satisfies that assertion", rather than simply checking the first value in Java.
 
-### 6.4. Kiểu dữ liệu, dấu và khoảng trắng
+### 6.4. Data types, diacritics, and whitespace
 
-Một số thuộc tính LDAP có kiểu cú pháp như DN, số nguyên, generalized time hoặc giá trị nhị phân. Java mapper có thể nhận kiểu dữ liệu khác `String`. Việc ép mọi thứ sang chuỗi rồi so sánh dễ dẫn đến lỗi và cần được đối chiếu với schema.
+Some LDAP attributes have syntaxes such as DN, integer, generalized time, or binary values. A Java mapper may receive types other than `String`. Coercing everything to strings before comparing easily introduces bugs and must be checked against the schema.
 
-Hãy kiểm thử những ca biên:
+Test edge cases thoroughly:
 
-- Chữ hoa/chữ thường: `LAN@example.org` và `lan@example.org`.
-- Tên có khoảng trắng hoặc Unicode: `Nguyễn Văn An`.
-- Entry không có thuộc tính hoặc thuộc tính có nhiều giá trị.
-- Giá trị chứa các ký tự đặc biệt của LDAP filter.
-- Thuộc tính có ordering/substring matching rule khác kỳ vọng Java.
+- Letter casing: `LAN@example.org` and `lan@example.org`.
+- Names with spaces or Unicode: `Nguyễn Văn An`.
+- Entries with missing attributes or multi-valued attributes.
+- Values containing special LDAP filter characters.
+- Attributes whose ordering or substring matching rules differ from Java expectations.
 
-**Điều kiện thực sự tương đương chỉ khi được chứng minh trên cùng tập ứng viên, cùng quy tắc so sánh và cùng cách xử lý giá trị thiếu/đa trị.**
+**Two conditions are truly equivalent only when verified over the same candidate set, comparison rules, and missing/multi-valued handling.**
 
-## 7. Lọc ở Java có thể phá vỡ ý nghĩa phân trang
+## 7. Filtering in Java can break pagination semantics
 
-Giả sử LDAP server trả một trang 100 entry, Java chỉ giữ 12 entry sau `Stream.filter`:
+Suppose the LDAP server returns a page of 100 entries, and Java keeps only 12 entries after `Stream.filter`:
 
 ```text
-LDAP trang 1: 100 entry
-Java filter : 12 entry đạt điều kiện
-UI          : hiển thị 12
-LDAP trang 2: có thể còn nhiều entry đạt điều kiện Java
+LDAP page 1: 100 entries
+Java filter: 12 matching entries
+UI         : displays 12
+LDAP page 2: may still contain more entries matching the Java condition
 ```
 
-Nếu giao diện yêu cầu **mỗi trang 20 hồ sơ**, lấy 20 entry LDAP rồi lọc Java sẽ không bảo đảm đủ 20 dòng. Cũng không thể suy tổng số kết quả cuối cùng từ số entry của một trang trước lọc.
+If the UI requires **20 profiles per page**, fetching 20 LDAP entries and filtering in Java will not guarantee 20 rows. Nor can you deduce the final total result count from the entry count of one pre-filtered page.
 
-Cần chọn cách tổ chức phù hợp:
+Choose a suitable strategy:
 
-1. Nếu điều kiện biểu diễn được bằng LDAP, **đưa điều kiện vào search filter trước khi phân trang**.
-2. Nếu bắt buộc lọc Java, tiếp tục đọc các trang ứng viên theo một thuật toán có giới hạn cho đến khi đủ kết quả hoặc hết dữ liệu; xử lý cursor và tổng số theo **tập cuối cùng**.
-3. Nếu điều kiện phức tạp và dữ liệu lớn, cân nhắc cấu trúc dữ liệu/chỉ mục riêng, hoặc một API tìm kiếm được thiết kế cho truy vấn tổng hợp.
+1. If the condition can be expressed in LDAP, **place it in the search filter before paginating**.
+2. If Java filtering is unavoidable, fetch candidate pages in a bounded loop until enough matching items are collected or data runs out; manage cursors and totals against the **final filtered set**.
+3. If conditions are complex and data is large, consider a dedicated index/data structure or a search API built for composite queries.
 
-Giới hạn trả về của server, paged results, time limit và số lượng thuộc tính là những yếu tố **độc lập**. Yêu cầu ít attribute không hạn chế số entry. Java `.limit(20)` chỉ cắt trên danh sách đã tải về, không sửa giới hạn trong SearchRequest đã được thực thi.
+Server return limits, paged results, time limits, and attribute counts are **independent** knobs. Requesting fewer attributes does not limit the number of entries. Java `.limit(20)` only truncates the already-downloaded list; it does not alter the limit inside the executed `SearchRequest`.
 
-### Cân nhắc hiệu năng theo từng lớp
+### Per-layer performance considerations
 
-| Công cụ | Tác dụng chính |
+| Mechanism | Primary effect |
 | --- | --- |
-| Base DN và scope | Giới hạn vùng dữ liệu được xét |
-| LDAP filter và index của server | Chọn tập entry và có thể tối ưu đánh giá |
-| Danh sách attribute trả về | Giảm loại dữ liệu mỗi entry chuyển qua mạng |
-| Size/time limit và phân trang LDAP | Kiểm soát số kết quả và thời gian theo khả năng client/server |
-| Java post-filter | Lọc theo logic/nguồn dữ liệu ngoài LDAP trên tập đã nhận |
-| Connection/context pooling | Có thể giảm chi phí thiết lập context khi được cấu hình đúng |
-| TLS | Bảo vệ truyền thông và credential, cần xác minh chứng chỉ |
+| Base DN and scope | Bounds the directory region evaluated |
+| LDAP filter and server indexes | Selects matching entries and can optimize evaluation |
+| Returned attribute list | Reduces which fields per entry cross the network |
+| Size/time limits and LDAP paging | Bounds result count and execution time per client/server support |
+| Java post-filter | Filters received entries using external logic/data |
+| Connection/context pooling | Can lower context setup cost when configured properly |
+| TLS | Protects transport and credentials; requires certificate verification |
 
-Không bật pooling tùy tiện cho các context có danh tính bind khác nhau hoặc luồng StartTLS mà chưa kiểm tra tương tác giữa pool, TLS và quyền; đó là vấn đề vận hành tách biệt với chọn nơi lọc dữ liệu.
+Do not enable pooling indiscriminately across contexts with different bind identities or StartTLS flows without checking interactions among pooling, TLS, and permissions; that is an operational concern separate from where filtering runs.
 
-## 8. Bảo mật: chống LDAP injection và phân biệt quyền
+## 8. Security: preventing LDAP injection and separating authorization
 
-**Không tạo LDAP filter bằng nối chuỗi với input từ người dùng**:
+**Never build an LDAP filter by concatenating user input**:
 
 ```java
-// KHÔNG AN TOÀN: input có thể làm biến dạng cú pháp LDAP filter.
+// UNSAFE: input can distort LDAP filter syntax.
 String ldapFilter = "(&(objectClass=inetOrgPerson)(uid="
         + uidFromRequest + "))";
 ```
 
-Cú pháp filter LDAP (RFC 4515) có các ký tự đặc biệt như `*`, `(`, `)`, dấu gạch chéo ngược và NUL. Nếu không encode đúng ngữ cảnh, input có thể biến giá trị dự định thành toán tử, wildcard hoặc một filter khác.
+LDAP filter syntax (RFC 4515) reserves special characters such as `*`, `(`, `)`, backslash, and NUL. Without context-appropriate encoding, input can turn an intended value into an operator, wildcard, or different filter.
 
-Hãy truyền giá trị qua **API xây dựng filter**:
+Pass values through a **filter-building API**:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -422,11 +422,11 @@ var ldapQuery = query()
         .and("uid").is(uidFromRequest);
 ```
 
-`LdapQueryBuilder` giúp tách cấu trúc filter với giá trị cần escape. `LdapNameBuilder` dành cho **DN/RDN**; quy tắc escape DN (RFC 4514) khác với escape filter (RFC 4515). Không dùng một hàm escape cho cả hai.
+`LdapQueryBuilder` separates filter structure from values that need escaping. `LdapNameBuilder` is for **DNs/RDNs**; DN escaping rules (RFC 4514) differ from filter escaping rules (RFC 4515). Never reuse one escape function for both.
 
-### Một Java filter đúng vẫn có thể đi kèm luồng truy cập sai
+### A valid Java filter can still accompany an unsafe access flow
 
-Nếu tài khoản dịch vụ LDAP có quyền đọc rất rộng và ứng dụng tải toàn bộ hồ sơ rồi mới áp:
+If the LDAP service account has overly broad read permissions and the application loads all profiles before applying:
 
 ```java
 people.stream()
@@ -434,22 +434,22 @@ people.stream()
       .toList();
 ```
 
-thì trước khi lọc, hồ sơ đã đi qua tầng mạng, mapper và bộ nhớ JVM. Một lỗi logging, debug hoặc nhánh xử lý khác có thể tiếp xúc với dữ liệu không cần thiết. Cần:
+then before filtering runs, those profiles have already crossed the network, the mapper, and JVM memory. A logging bug, debug dump, or alternate code path could expose unauthorized data. Ensure you:
 
-- Quy định **ACL trên directory server** và danh tính bind có quyền tối thiểu.
-- Giới hạn base DN, scope, filter và danh sách attribute theo chức năng.
-- Thực thi authorization của ứng dụng phù hợp với yêu cầu người dùng, ngoài ACL của LDAP.
-- Sử dụng **LDAPS hoặc StartTLS** đã xác thực certificate/hostname; không tắt xác minh chứng chỉ để kết nối được.
-- Không log mật khẩu, toàn bộ attribute nhạy cảm, hoặc các dữ liệu không cần cho chẩn đoán.
+- Define **ACLs on the directory server** and use a least-privilege bind identity.
+- Restrict base DN, scope, filter, and attribute list to each feature's needs.
+- Enforce application authorization aligned with user requirements in addition to LDAP ACLs.
+- Use **LDAPS or StartTLS** with certificate/hostname verification; never disable certificate checks just to make a connection succeed.
+- Never log passwords, sensitive attributes, or unnecessary diagnostic payloads.
 
-LDAP search chỉ tìm dữ liệu; nó **không chứng minh người đang đăng nhập đã được xác thực**. Authentication có thể dùng bind hoặc cơ chế nhận dạng phù hợp; authorization là quyết định riêng của server/ứng dụng.
+LDAP search only retrieves data; it **does not prove the signed-in user is authenticated**. Authentication uses bind or an appropriate identity mechanism; authorization is a separate server/application decision.
 
-## 9. Đừng biến lỗi LDAP thành danh sách rỗng
+## 9. Never turn LDAP errors into an empty list
 
-Java filter chỉ nên hoạt động trên **kết quả tìm kiếm đã thành công**. Không nên làm:
+Java filters should only run on **successful search results**. Avoid doing this:
 
 ```java
-// SAI VỀ NGỮ NGHĨA: lỗi directory thành kết quả tìm kiếm rỗng.
+// SEMANTICALLY WRONG: directory error turns into an empty search result.
 try {
     return repository.findByDepartment(department);
 } catch (Exception e) {
@@ -457,45 +457,45 @@ try {
 }
 ```
 
-Directory server có thể trả lỗi kết nối, timeout, credential sai, thiếu quyền, filter sai hoặc size limit. Spring LDAP ánh xạ nhiều lỗi truy cập qua lớp exception của mình; hãy phân loại lỗi theo API/phiên bản và đưa ra phản hồi nghiệp vụ phù hợp.
+The directory server can return connection errors, timeouts, invalid credentials, insufficient permissions, bad filters, or size limit errors. Spring LDAP maps many access failures to its exception hierarchy; classify errors according to your API/version and return appropriate business responses.
 
-| Tình huống | Kết quả nên được phân biệt |
+| Situation | Outcomes that must be distinguished |
 | --- | --- |
-| Search chạy thành công, không entry nào khớp | Kết quả rỗng hợp lệ |
-| Đã nhận 100 entry, Java filter loại hết | Kết quả sau xử lý rỗng; vẫn có entry LDAP ban đầu |
-| LDAP không kết nối được | Lỗi hạ tầng, chưa thể xác định tập dữ liệu |
-| Credential bind sai | Lỗi xác thực |
-| Account không được search nhánh hoặc attribute | Lỗi quyền, tùy hành vi server |
-| Truy vấn vượt giới hạn/thời gian | Kết quả không hoàn chỉnh hoặc lỗi giới hạn; cần xem contract của API |
+| Search succeeded, no entry matched | Legitimate empty result |
+| Received 100 entries, Java filter discarded all | Empty post-processed result; LDAP entries existed initially |
+| Cannot connect to LDAP | Infrastructure error, dataset unknown |
+| Invalid bind credentials | Authentication error |
+| Account lacks permission to search branch or attribute | Authorization error, depending on server behavior |
+| Query exceeded size/time limit | Partial results or limit error; check API contract |
 
-Việc “không thấy người dùng” vì bị loại bởi Java filter không đồng nghĩa với việc entry không tồn tại. Nếu cần diễn đạt rõ trạng thái nghiệp vụ cho caller, hãy giữ riêng **không tìm thấy ở LDAP**, **không đạt điều kiện ứng dụng** và **truy vấn thất bại**.
+"No user found" because the Java filter rejected candidates is not equivalent to the entry not existing. When callers need clear business states, keep **not found in LDAP**, **failed application criteria**, and **query failed** distinct.
 
-## 10. Đo lường ba chiến lược một cách công bằng
+## 10. Measuring three strategies fairly
 
-Trên bốn entry mẫu đầu bài, so sánh:
+On the four sample entries from the start of the lesson, compare:
 
-| Phương án | LDAP filter | Điều kiện Java | Số entry LDAP trả (fixture mẫu) |
+| Strategy | LDAP filter | Java condition | Entries returned by LDAP (sample fixture) |
 | --- | --- | --- | --- |
-| **A** | Phòng 42 **và** mail `*@example.org` | Không cần lọc thêm | 1 |
-| **B** | Chỉ phòng 42 | Lọc hậu tố email | 3 |
-| **C** | Chỉ `objectClass=inetOrgPerson` | Lọc phòng và email, nếu đã tải đủ thuộc tính | 4 |
+| **A** | Dept 42 **and** mail `*@example.org` | No extra filtering needed | 1 |
+| **B** | Dept 42 only | Filter email suffix | 3 |
+| **C** | Only `objectClass=inetOrgPerson` | Filter department and email, if required attributes were loaded | 4 |
 
-Đây là **số đếm suy ra từ dữ liệu giả định**, không phải benchmark của hệ thống thật. Với C, nếu cần lọc phòng ở Java thì phải yêu cầu/ánh xạ `departmentNumber`; chỉ map `PersonRow(uid, cn, mail)` như ví dụ ban đầu sẽ **không đủ thông tin** để làm điều đó.
+These are **counts derived from hypothetical data**, not production benchmarks. For C, filtering department in Java requires requesting and mapping `departmentNumber`; mapping only `PersonRow(uid, cn, mail)` as in the earlier example **would lack the information** needed to do so.
 
-Khi đo thật:
+When measuring in practice:
 
-1. Giữ nguyên **server, base DN, scope, account bind và dữ liệu**.
-2. Thử A, B, C với cùng yêu cầu đầu ra.
-3. Ghi **số entry server trả**, số entry Java giữ và danh sách attribute được yêu cầu.
-4. Đo byte truyền, thời gian mạng, thời gian mapping, thời gian filter và độ trễ tổng nếu có công cụ phù hợp.
-5. Lặp đủ lần để giảm ảnh hưởng cache, pooling, TLS handshake và dao động của server.
-6. Kiểm chứng dữ liệu hiển thị giống nhau theo yêu cầu nghiệp vụ, đặc biệt với các ca biến thể hoa/thường và giá trị thiếu.
+1. Keep the **server, base DN, scope, bind account, and dataset** constant.
+2. Test A, B, and C with the exact same output requirements.
+3. Record **entries returned by the server**, entries kept by Java, and the requested attribute list.
+4. Measure bytes transferred, network time, mapping time, filter time, and total latency with proper tooling.
+5. Repeat enough iterations to smooth out caching, pooling, TLS handshakes, and server variance.
+6. Verify identical displayed output per business requirements, especially for case variations and missing values.
 
-Không suy rằng phương án ít entry hơn **luôn** có thời gian ngắn hơn: chi phí xây dựng/đánh giá filter phụ thuộc schema và index server. Kết luận tối ưu cần số đo và kiểm chứng đúng ngữ nghĩa.
+Do not assume the strategy returning fewer entries **always** takes less time: filter evaluation cost depends on server schemas and indexes. Optimization conclusions require measurements and semantic verification.
 
-## 11. Kiểm thử điều kiện ở cả hai phía
+## 11. Testing conditions on both sides
 
-Unit test có thể kiểm tra predicate Java độc lập với LDAP:
+Unit tests can verify Java predicates independently of LDAP:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -523,82 +523,82 @@ class PostFilterTest {
 }
 ```
 
-Test trên chỉ xác nhận **lọc ở Java**; nó không chứng minh LDAP filter được gửi đúng. Cần integration test trên directory test với fixture có kiểm soát:
+The test above only verifies **Java-side filtering**; it does not prove the right LDAP filter was sent. Write integration tests against a test directory with controlled fixtures:
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test case | What to verify |
 | --- | --- |
-| Filter phòng 42 | Server trả đúng ứng viên thuộc phòng 42 |
-| Filter phòng 42 và email công ty | Tập server trả khớp schema/matching rule |
-| Attribute trong filter không nằm trong projection | Dùng để lọc nhưng không tự có mặt trong response |
-| Email thiếu/`null` | Mapper và post-filter không lỗi |
-| Email chữ hoa | Nhận diện chênh lệch giữa LDAP substring và Java `endsWith` |
-| Thuộc tính đa trị | Không làm mất các giá trị khi Java cần xét tất cả |
-| Input chứa `*`, `(`, `)` hoặc dấu gạch chéo ngược | Filter builder không bị biến input thành cú pháp khác |
-| Paging và post-filter | Không bỏ sót kết quả từ các trang kế tiếp |
-| Bind thiếu quyền hoặc mất kết nối | Báo lỗi khác với không có kết quả |
-| TLS certificate không tin cậy | Không tiếp tục truyền credential qua kết nối không an toàn |
+| Filter department 42 | Server returns the exact candidates in department 42 |
+| Filter department 42 and company email | Server result set aligns with schema/matching rules |
+| Attribute in filter omitted from projection | Used for filtering without appearing automatically in response |
+| Missing/`null` email | Mapper and post-filter do not throw errors |
+| Uppercase email | Detect divergence between LDAP substring and Java `endsWith` |
+| Multi-valued attributes | No values lost when Java needs to inspect all of them |
+| Input containing `*`, `(`, `)`, or backslash | Filter builder does not turn input into syntax |
+| Paging with post-filter | Does not drop valid items from subsequent pages |
+| Insufficient bind permissions or lost connection | Reports failure distinctly from empty results |
+| Untrusted TLS certificate | Refuses to send credentials over an insecure connection |
 
-Nếu dùng `LdapClient` API fluent hoặc ODM, hãy đối chiếu API theo phiên bản Spring LDAP. Một phép lọc trên Java object **sau khi** ODM mapping vẫn là điều kiện client-side; không mặc nhiên được chuyển thành LDAP search filter.
+If using `LdapClient`'s fluent API or ODM, check the exact API for your Spring LDAP version. Filtering Java objects **after** ODM mapping is still client-side filtering; it is not automatically translated into an LDAP search filter.
 
-## 12. Cây quyết định và bài tập
+## 12. Decision tree and exercise
 
 ```mermaid
 flowchart TD
-    A["Có điều kiện chọn entry"] --> B{"Dữ liệu điều kiện có trong LDAP?"}
-    B -->|Không| C["Dùng LDAP lấy ứng viên hẹp, lọc tiếp ở Java"]
-    B -->|Có| D{"Matching rule LDAP phù hợp yêu cầu?"}
-    D -->|Có| E["Đặt điều kiện trong LDAP filter"]
-    D -->|Không| F["LDAP lọc thô, Java kiểm tra chính xác"]
-    C --> G["Kiểm tra scope, projection, ACL, paging"]
+    A["Entry selection condition"] --> B{"Is condition data in LDAP?"}
+    B -->|No| C["Use LDAP for narrow candidates, filter further in Java"]
+    B -->|Yes| D{"Does LDAP matching rule fit requirement?"}
+    D -->|Yes| E["Put condition in LDAP filter"]
+    D -->|No| F["Coarse filter in LDAP, exact check in Java"]
+    C --> G["Verify scope, projection, ACLs, paging"]
     E --> G
     F --> G
-    G --> H["Test ngữ nghĩa, hiệu năng và lỗi"]
+    G --> H["Test semantics, performance, and errors"]
 ```
 
-**Bài tập tổng hợp:** Xây chức năng danh bạ thuộc phòng `42` với tùy chọn “chỉ xem người yêu thích”. Dùng `ContextSource` và `LdapTemplate` ở môi trường thử nghiệm.
+**Comprehensive exercise:** Build a directory listing feature for department `42` with a "favorites only" toggle. Use `ContextSource` and `LdapTemplate` in a test environment.
 
-1. Tạo search với base `ou=People`, scope `SUBTREE`, filter gồm `objectClass=inetOrgPerson` và `departmentNumber=42`.
-2. Chỉ yêu cầu trả `uid`, `cn`, `mail`, map sang `PersonRow` và xử lý attribute thiếu.
-3. Khi tùy chọn yêu thích bật, lọc bằng Java `favoriteUids.contains(person.uid())`; khi tắt, giữ tập LDAP trả về.
-4. So sánh với phương án tải toàn bộ `ou=People` rồi dùng Java lọc phòng.
-5. Kiểm tra tập kết quả trước/sau, hành vi khi giá trị mail thiếu, chữ hoa, phân trang và kết nối lỗi.
-6. Ghi kết quả đo và giải thích vì sao không thể chỉ dựa vào số dòng của UI để kết luận LDAP đã lọc đúng.
+1. Create a search with base `ou=People`, scope `SUBTREE`, and filter combining `objectClass=inetOrgPerson` and `departmentNumber=42`.
+2. Request only `uid`, `cn`, and `mail`, map to `PersonRow`, and handle missing attributes.
+3. When the favorites toggle is enabled, filter in Java using `favoriteUids.contains(person.uid())`; when disabled, keep the LDAP result set.
+4. Compare with an approach that loads all of `ou=People` and filters department in Java.
+5. Test before/after result sets, missing `mail`, uppercase letters, pagination, and connection failures.
+6. Record measurements and explain why UI row count alone cannot prove LDAP filtered correctly.
 
-**Tiêu chí đạt:** Với fixture Lan/Mai/Nam/Huy, LDAP chọn đúng Lan, Mai, Huy cho phòng 42; nếu tập yêu thích chỉ có Lan và Nam, Java cuối cùng giữ Lan. Ứng dụng không đánh đồng kết quả rỗng với lỗi LDAP, không ghép input thô vào filter, và không yêu cầu các attribute không dùng.
+**Acceptance criteria:** With the Lan/Mai/Nam/Huy fixture, LDAP selects Lan, Mai, and Huy for department 42; if `favorites` contains only Lan and Nam, Java ultimately keeps Lan. The application never confuses empty results with LDAP errors, never concatenates raw input into filters, and never requests unused attributes.
 
-### Tự kiểm tra
+### Self-check
 
-**Câu 1.** `stream().filter(...)` có giúp giảm những entry đã được LDAP server truyền về không?
+**Question 1.** Does `stream().filter(...)` reduce the number of entries transferred by the LDAP server?
 
-**Đáp án:** Không. Nó chỉ loại phần tử trên tập đã nhận. Muốn giảm số entry server gửi, dùng base/scope/LDAP filter phù hợp.
+**Answer:** No. It only filters elements from the already-received collection. To reduce entries sent by the server, use an appropriate base, scope, and LDAP filter.
 
-**Câu 2.** LDAP filter dùng `departmentNumber`. Java có tự đọc được thuộc tính này nếu request chỉ trả `uid cn mail`?
+**Question 2.** The LDAP filter uses `departmentNumber`. Can Java automatically read that attribute if the request only returns `uid cn mail`?
 
-**Đáp án:** Không nên giả định. Thuộc tính dùng trong filter không tự được chọn trả về; nếu Java cần nó, hãy yêu cầu tường minh.
+**Answer:** Never assume so. Attributes used in a filter are not automatically returned; if Java needs one, request it explicitly.
 
-**Câu 3.** Vì sao `(mail=*@example.org)` không nhất thiết tương đương `mail.endsWith("@example.org")`?
+**Question 3.** Why is `(mail=*@example.org)` not necessarily equivalent to `mail.endsWith("@example.org")`?
 
-**Đáp án:** LDAP dùng matching rule của schema; Java dùng quy tắc của `String`, đặc biệt có thể khác với chữ hoa/thường và chuẩn hóa.
+**Answer:** LDAP uses the schema's matching rule; Java uses `String` rules, which can differ especially regarding case sensitivity and normalization.
 
-**Câu 4.** Tại sao lọc Java trên trang LDAP đầu tiên không đủ để kết luận đã tìm hết kết quả?
+**Question 4.** Why is Java filtering on the first LDAP page insufficient to conclude all matches have been found?
 
-**Đáp án:** Trang sau có thể còn các entry thỏa điều kiện Java; phải phân trang theo một chiến lược phù hợp với tập kết quả cuối.
+**Answer:** Subsequent pages may still contain entries that satisfy the Java condition; pagination must follow a strategy aligned with the final filtered set.
 
-**Câu 5.** Vì sao không nên bắt mọi exception LDAP và trả `List.of()`?
+**Question 5.** Why should you avoid catching every LDAP exception and returning `List.of()`?
 
-**Đáp án:** Nó che lỗi xác thực, thiếu quyền, timeout hoặc sự cố mạng thành kết quả rỗng giả.
+**Answer:** It disguises authentication errors, missing permissions, timeouts, or network outages as false empty results.
 
-## Tổng kết
+## Summary
 
-**LDAP filter** được thực thi bởi directory server trước khi trả entry, dựa trên base DN, scope, schema và matching rule. **Điều kiện Java** được thực thi sau khi dữ liệu đã tới ứng dụng; nó hữu ích khi cần áp dụng quy tắc dựa trên dữ liệu/logic không có trong LDAP. Hai cách lọc có thể cho kết quả giống nhau ở một bộ dữ liệu nhỏ nhưng không mặc nhiên tương đương về chi phí, ngữ nghĩa hoặc tính an toàn.
+**LDAP filters** are executed by the directory server before returning entries, governed by base DN, scope, schema, and matching rules. **Java conditions** run after data reaches the application; they are useful for rules relying on non-LDAP data or application logic. Both approaches may return identical results on a small dataset, yet they are not equivalent in cost, semantics, or security.
 
-Trong **SPRING_LDAP**, hãy dùng `LdapQueryBuilder` để biểu diễn điều kiện LDAP và `LdapTemplate.search` (hoặc API tương ứng của `LdapClient`/ODM) để lấy tập ứng viên hẹp. Sau đó mới dùng Java cho điều kiện ứng dụng thật sự cần thiết. Kiểm soát thêm **attribute projection, quyền tối thiểu, TLS, timeout, paging, pooling** và kiểm thử lỗi để hệ thống truy cập thư mục an toàn, ổn định.
+In **SPRING_LDAP**, use `LdapQueryBuilder` to express LDAP conditions and `LdapTemplate.search` (or the corresponding `LdapClient`/ODM API) to fetch a narrow candidate set. Only then apply Java filtering for conditions that truly require application logic. Also enforce **attribute projection, least-privilege permissions, TLS, timeouts, paging, pooling**, and error testing to keep directory access safe and reliable.
 
-### Tài liệu tham khảo
+### References
 
-- **RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol**: search request, filter, kết quả và giới hạn.
-- **RFC 4512 — LDAP: Directory Information Models**: schema và loại thuộc tính.
-- **RFC 4515 — LDAP: String Representation of Search Filters**: cú pháp filter và escaping.
-- **RFC 4517 — LDAP: Syntaxes and Matching Rules**: cách so sánh giá trị.
-- **Spring LDAP Reference Documentation**: `LdapQueryBuilder`, `LdapTemplate`, `LdapClient`, LDAP ODM, xử lý lỗi.
+- **RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol**: search request, filter, results, and limits.
+- **RFC 4512 — LDAP: Directory Information Models**: schemas and attribute types.
+- **RFC 4515 — LDAP: String Representation of Search Filters**: filter syntax and escaping.
+- **RFC 4517 — LDAP: Syntaxes and Matching Rules**: value comparison semantics.
+- **Spring LDAP Reference Documentation**: `LdapQueryBuilder`, `LdapTemplate`, `LdapClient`, LDAP ODM, error handling.
 - **Java SE JNDI API**: `Attributes`, `Attribute`, `SearchControls`.

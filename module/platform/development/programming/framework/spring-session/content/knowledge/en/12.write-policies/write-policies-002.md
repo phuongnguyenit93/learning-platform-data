@@ -1,89 +1,89 @@
-# FlushMode.ON_SAVE và FlushMode.IMMEDIATE trên repository hỗ trợ
+# FlushMode.ON_SAVE and FlushMode.IMMEDIATE on Supported Repositories
 
-Spring Session cho phép ứng dụng tiếp tục dùng API `HttpSession` trong khi dữ liệu phiên được lưu ở repository như Redis hoặc JDBC. Mỗi request có thể tạo session mới, cập nhật metadata hoặc thay đổi nhiều thuộc tính. `FlushMode` quyết định **khi nào các thay đổi của session được ghi xuống kho lưu trữ**.
+Spring Session lets an application continue using the `HttpSession` API while session data is stored in a repository such as Redis or JDBC. Each request may create a new session, update metadata, or modify multiple attributes. `FlushMode` decides **when session changes are written to the backing store**.
 
-Hai chế độ thường gặp là `FlushMode.ON_SAVE` và `FlushMode.IMMEDIATE`. `ON_SAVE` gom các thay đổi trong quá trình xử lý request và ghi khi repository nhận lệnh `save`. `IMMEDIATE` cố gắng ghi thay đổi xuống kho lưu trữ ngay khi thay đổi xảy ra. Việc chọn chế độ ảnh hưởng độ trễ, số lần ghi, khả năng quan sát thay đổi từ request khác và thời điểm lỗi lưu trữ xuất hiện.
+The two common modes are `FlushMode.ON_SAVE` and `FlushMode.IMMEDIATE`. `ON_SAVE` batches changes during request processing and writes them when the repository receives a `save` call. `IMMEDIATE` attempts to write changes to the backing store as soon as a change occurs. Choosing a mode affects latency, write count, visibility of changes from other requests, and when storage errors surface.
 
-## 1. FlushMode điều khiển điều gì?
+## 1. What Does FlushMode Control?
 
-`FlushMode` là chính sách ghi session của Spring Session, được định nghĩa trong API Spring Session. Repository hỗ trợ chế độ này sẽ dùng nó để quyết định thời điểm đẩy thay đổi session xuống kho dữ liệu.
+`FlushMode` is a Spring Session write policy defined in the Spring Session API. Repositories that support this mode use it to decide when to push session changes to the data store.
 
-| Chế độ | Hành vi chính | Thời điểm ghi thường gặp trong ứng dụng Servlet |
+| Mode | Core behavior | Typical write timing in a Servlet app |
 |---|---|---|
-| `ON_SAVE` | Chỉ ghi thay đổi khi gọi `SessionRepository.save(session)` | `SessionRepositoryFilter` lưu session khi request kết thúc hoặc response cần commit |
-| `IMMEDIATE` | Ghi thay đổi xuống repository ngay khi có thể sau khi thay đổi xảy ra | Khi tạo session hoặc cập nhật thuộc tính/metadata theo API session |
+| `ON_SAVE` | Writes changes only when `SessionRepository.save(session)` is called | `SessionRepositoryFilter` saves the session when the request ends or the response must commit |
+| `IMMEDIATE` | Writes changes to the repository as soon as possible after a change occurs | When creating a session or updating attributes/metadata via the session API |
 
-`ON_SAVE` thường là lựa chọn mặc định của các cấu hình Spring Session Data Redis. Nó cho phép ứng dụng thay đổi nhiều thuộc tính trên đối tượng session trong một request rồi lưu ở giai đoạn cuối. `IMMEDIATE` hữu ích khi thay đổi cần được các request khác nhìn thấy sớm hơn, nhưng có thể tạo thêm thao tác ghi và độ trễ mạng.
+`ON_SAVE` is typically the default in Spring Session Data Redis configurations. It allows the application to modify multiple attributes on the session object during a request and save at the end. `IMMEDIATE` is useful when changes need to become visible to other requests sooner, though it can add write operations and network latency.
 
-Không phải mọi `SessionRepository` đều có cùng khả năng hoặc cùng cách triển khai flush. Hãy xác nhận repository implementation và phiên bản Spring Session đang dùng có hỗ trợ cấu hình `FlushMode` hay không. Không suy luận rằng đổi enum trong cấu hình sẽ làm mọi backend tự động có hành vi giống nhau.
+Not every `SessionRepository` has the same capabilities or implements flushing the same way. Confirm whether the repository implementation and Spring Session version you use support configuring `FlushMode`. Do not assume that changing the enum in configuration automatically gives every backend identical behavior.
 
-## 2. Đường đi của một request với ON_SAVE
+## 2. Request Path with ON_SAVE
 
-Trong ứng dụng Servlet, `SessionRepositoryFilter` bọc request và response để các lời gọi `HttpSession` làm việc với session của Spring Session. Với `ON_SAVE`, thay đổi thường được giữ trong đối tượng session đang gắn với request, sau đó filter gọi repository lưu session khi vòng đời request đi tới giai đoạn save.
+In a Servlet application, `SessionRepositoryFilter` wraps the request and response so that `HttpSession` calls interact with the Spring Session session. With `ON_SAVE`, changes are typically held on the session object attached to the request, and then the filter invokes the repository to save the session when the request lifecycle reaches the save stage.
 
 ```mermaid
 sequenceDiagram
-    participant Client as Trình duyệt
+    participant Client as Browser
     participant Filter as SessionRepositoryFilter
     participant App as Controller / Security
     participant Repo as SessionRepository
-    participant Store as Redis hoặc JDBC
+    participant Store as Redis or JDBC
 
     Client->>Filter: Request + session cookie
-    Filter->>Repo: Tìm session
-    Repo->>Store: Đọc session
-    Store-->>Repo: Metadata và attributes
+    Filter->>Repo: Find session
+    Repo->>Store: Read session
+    Store-->>Repo: Metadata and attributes
     Repo-->>Filter: Session
-    Filter->>App: Request đã bọc
+    Filter->>App: Wrapped request
     App->>App: setAttribute(A)
     App->>App: setAttribute(B)
-    App-->>Filter: Hoàn tất filter chain
+    App-->>Filter: Finish filter chain
     Filter->>Repo: save(session)
-    Repo->>Store: Ghi thay đổi
-    Store-->>Repo: Kết quả ghi
-    Repo-->>Filter: Hoàn tất save
+    Repo->>Store: Write changes
+    Store-->>Repo: Write result
+    Repo-->>Filter: Finish save
     Filter-->>Client: Response
 ```
 
-Giả sử một request cập nhật `cartId`, `locale` và `lastViewedProduct`. Với `ON_SAVE`, mã ứng dụng có thể gọi nhiều lần `setAttribute`; các thay đổi được giữ trong session hiện tại và được lưu khi repository nhận lệnh save ở cuối request. Điều này tránh phải ghi từng thay đổi trung gian xuống Redis hoặc JDBC.
+Suppose a request updates `cartId`, `locale`, and `lastViewedProduct`. With `ON_SAVE`, application code can call `setAttribute` multiple times; changes are kept in the current session and saved when the repository receives the save call at the end of the request. This avoids writing each intermediate change to Redis or JDBC.
 
-Một request khác đọc cùng session trước khi request đầu tiên lưu có thể vẫn thấy trạng thái cũ. Đây là hệ quả quan trọng của thời điểm ghi. Nếu hai request cùng cập nhật một session, thứ tự tải và lưu có thể dẫn đến cạnh tranh hoặc ghi đè; `ON_SAVE` không tự cung cấp transaction hoặc khóa cho session.
+Another request reading the same session before the first request saves may still see the old state. That is an important consequence of write timing. If two requests update the same session concurrently, the order of loads and saves can cause races or overwrites; `ON_SAVE` does not itself provide transactions or locking for a session.
 
-## 3. Đường đi của một request với IMMEDIATE
+## 3. Request Path with IMMEDIATE
 
-Với `IMMEDIATE`, repository ghi thay đổi càng sớm càng tốt sau khi API session nhận thay đổi. Trong ví dụ cập nhật ba thuộc tính, ứng dụng có thể tạo ra nhiều thao tác ghi trong cùng một request thay vì đợi đến cuối request.
+With `IMMEDIATE`, the repository writes changes as early as possible after the session API receives a change. In the example of updating three attributes, the application may generate multiple write operations within the same request rather than waiting until the end of the request.
 
 ```mermaid
 sequenceDiagram
-    participant Client as Trình duyệt
+    participant Client as Browser
     participant Filter as SessionRepositoryFilter
     participant App as Controller / Security
     participant Repo as SessionRepository
-    participant Store as Redis hoặc JDBC
+    participant Store as Redis or JDBC
 
     Client->>Filter: Request + session cookie
-    Filter->>Repo: Tìm session
-    Repo->>Store: Đọc session
-    Store-->>Repo: Session hiện tại
+    Filter->>Repo: Find session
+    Repo->>Store: Read session
+    Store-->>Repo: Current session
     Repo-->>Filter: Session
-    Filter->>App: Request đã bọc
+    Filter->>App: Wrapped request
     App->>Repo: setAttribute(A)
-    Repo->>Store: Ghi thay đổi A
-    Store-->>Repo: Xác nhận
+    Repo->>Store: Write change A
+    Store-->>Repo: Ack
     App->>Repo: setAttribute(B)
-    Repo->>Store: Ghi thay đổi B
-    Store-->>Repo: Xác nhận
-    App-->>Filter: Hoàn tất filter chain
+    Repo->>Store: Write change B
+    Store-->>Repo: Ack
+    App-->>Filter: Finish filter chain
     Filter-->>Client: Response
 ```
 
-Các thao tác thực tế có thể được repository tối ưu hoặc thực hiện theo lô tùy implementation; sơ đồ chỉ thể hiện nguyên tắc ghi sớm. Khi một thay đổi đã được ghi thành công, request khác dùng cùng repository có thể quan sát thay đổi đó trước khi request hiện tại hoàn tất. Điều này hữu ích với một số luồng cần chia sẻ trạng thái sớm, nhưng không có nghĩa toàn bộ request được commit nguyên tử.
+Actual operations may be optimized or batched by the repository depending on the implementation; the diagram shows the principle of eager writes. Once a change has been written successfully, another request using the same repository can observe that change before the current request finishes. This helps in certain flows that need early state sharing, but it does not mean the entire request is committed atomically.
 
-Nếu request cập nhật nhiều thuộc tính liên quan với nhau, request khác có thể quan sát trạng thái trung gian giữa các lần ghi. Ví dụ, `checkoutStatus` đã chuyển sang `PAYING` trong khi `paymentReference` chưa được ghi. Vì vậy, không nên dùng `IMMEDIATE` để giả định nhiều thuộc tính được cập nhật như một transaction duy nhất.
+If a request updates several related attributes, another request may observe an intermediate state between writes. For example, `checkoutStatus` has transitioned to `PAYING` while `paymentReference` has not yet been written. Therefore, do not use `IMMEDIATE` to assume multiple attributes update as a single transaction.
 
-## 4. Cấu hình FlushMode với Spring Session Data Redis
+## 4. Configuring FlushMode with Spring Session Data Redis
 
-Với cấu hình Java tường minh cho Servlet, có thể chọn `flushMode` trong annotation bật Redis HTTP session:
+With explicit Java configuration for Servlet applications, you can choose `flushMode` on the annotation that enables Redis HTTP sessions:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -95,11 +95,11 @@ import org.springframework.session.data.redis.config.annotation.web.http.EnableR
         maxInactiveIntervalInSeconds = 1800,
         flushMode = FlushMode.ON_SAVE)
 class RedisSessionConfiguration {
-    // RedisConnectionFactory được cung cấp trong application context.
+    // RedisConnectionFactory is provided in the application context.
 }
 ```
 
-Để dùng chế độ ghi sớm, đổi giá trị thành `FlushMode.IMMEDIATE`:
+To use the immediate flush mode, change the value to `FlushMode.IMMEDIATE`:
 
 ```java
 @Configuration
@@ -107,13 +107,13 @@ class RedisSessionConfiguration {
         maxInactiveIntervalInSeconds = 1800,
         flushMode = FlushMode.IMMEDIATE)
 class ImmediateRedisSessionConfiguration {
-    // Cấu hình Redis connection được cung cấp riêng.
+    // Redis connection configuration is provided separately.
 }
 ```
 
-Hai đoạn trên là hai cấu hình thay thế nhau. Trong một application context, chỉ nên có một cấu hình repository/filter phù hợp; không đăng ký hai cấu hình cùng tạo `SessionRepositoryFilter`.
+The two snippets above are mutually exclusive alternatives. Within one application context, there should be only one appropriate repository/filter configuration; do not register two configurations that both create a `SessionRepositoryFilter`.
 
-Với Spring Boot, phiên bản hỗ trợ property binding cho Redis session có thể cấu hình trong `application.yml`:
+With Spring Boot, versions that support property binding for Redis sessions can configure it in `application.yml`:
 
 ```yaml
 spring:
@@ -122,7 +122,7 @@ spring:
       flush-mode: on-save
 ```
 
-Hoặc:
+Or:
 
 ```yaml
 spring:
@@ -131,145 +131,145 @@ spring:
       flush-mode: immediate
 ```
 
-Tên property và cách auto-configuration phụ thuộc phiên bản Spring Boot/Spring Session. Hãy kiểm tra cấu hình được hỗ trợ trong phiên bản dự án và xác nhận bean repository thực tế đã nhận đúng chế độ. Không kết hợp cấu hình auto-configuration với annotation tường minh nếu việc đó tạo ra repository hoặc filter trùng lặp.
+Property names and auto-configuration behavior depend on the Spring Boot/Spring Session version. Check the configuration supported in your project's version and verify that the actual repository bean received the intended mode. Do not combine auto-configuration properties with explicit annotations if doing so creates duplicate repositories or filters.
 
-## 5. Khi nào nên chọn ON_SAVE?
+## 5. When Should You Choose ON_SAVE?
 
-`ON_SAVE` phù hợp với phần lớn request web thông thường vì một request thường là đơn vị xử lý tự nhiên: đọc session, cập nhật trạng thái và lưu khi hoàn tất. Một số lợi ích:
+`ON_SAVE` suits most standard web requests because a request is usually the natural unit of work: read the session, update state, and save upon completion. Several benefits include:
 
-- **Giảm số lần ghi trung gian:** nhiều thay đổi trong cùng request có thể được lưu ở giai đoạn save thay vì ghi ngay sau từng thao tác.
-- **Giảm round trip:** ít thao tác ghi riêng lẻ hơn có thể giảm độ trễ mạng và tải Redis/JDBC.
-- **Giữ luồng xử lý đơn giản:** controller thao tác trên session hiện tại; repository lưu thay đổi theo vòng đời filter.
-- **Phù hợp với cập nhật không cần quan sát tức thời:** request khác chỉ cần thấy trạng thái sau khi request hiện tại hoàn tất lưu.
+- **Fewer intermediate writes:** multiple changes within the same request can be persisted during the save phase rather than written immediately after each operation.
+- **Fewer round trips:** fewer individual write operations can reduce network latency and Redis/JDBC load.
+- **Simpler processing flow:** controllers operate on the current session; the repository saves changes per the filter lifecycle.
+- **Suitable when immediate visibility is unnecessary:** other requests only need to see the state after the current request finishes saving.
 
-Ví dụ một request cập nhật ngôn ngữ giao diện, tab gần đây và thông tin giỏ hàng. Nếu không có request đồng thời cần đọc trạng thái trung gian, `ON_SAVE` thường đáp ứng tốt.
+For example, a request updates UI language, recently viewed tab, and cart information. If no concurrent request needs to read intermediate state, `ON_SAVE` generally works well.
 
-Tuy nhiên, `ON_SAVE` không có nghĩa chắc chắn chỉ có một lệnh Redis hoặc một câu SQL cho cả request. Repository có thể cần nhiều thao tác để lưu metadata, attributes hoặc expiration. Ý nghĩa của chế độ là thời điểm gọi lưu, còn số lệnh backend phụ thuộc implementation.
+However, `ON_SAVE` does not guarantee there is only a single Redis command or a single SQL statement for the whole request. The repository may require multiple operations to store metadata, attributes, or expiration. The mode defines when saving is invoked, while the number of backend commands depends on the implementation.
 
-## 6. Khi nào nên chọn IMMEDIATE?
+## 6. When Should You Choose IMMEDIATE?
 
-`IMMEDIATE` có thể phù hợp khi thay đổi session cần được request khác nhìn thấy sớm, trước khi request hiện tại hoàn tất. Ví dụ:
+`IMMEDIATE` can be suitable when session changes must be visible to another request early, before the current request finishes. For example:
 
-- Một luồng điều phối có request phụ đọc session ngay sau khi thuộc tính được cập nhật.
-- Một bước xác thực cập nhật metadata phiên và cần lưu sớm để một thành phần khác quan sát.
-- Ứng dụng cần giảm khoảng thời gian thay đổi chỉ nằm trong bộ nhớ của request hiện tại.
+- An orchestration flow where a secondary request reads the session right after an attribute is updated.
+- An authentication step that updates session metadata and needs it persisted early for another component to observe.
+- An application needing to minimize the time window during which changes reside only in the current request's memory.
 
-Đổi lại, `IMMEDIATE` có thể:
+In return, `IMMEDIATE` can:
 
-- Tăng số thao tác ghi và round trip tới Redis/JDBC.
-- Tăng latency của các lời gọi cập nhật session trong request.
-- Làm lỗi kết nối repository xuất hiện ngay tại thao tác thay đổi, ảnh hưởng trực tiếp tới luồng ứng dụng.
-- Cho phép request khác nhìn thấy trạng thái từng phần khi một request đang cập nhật nhiều thuộc tính.
+- Increase write operations and round trips to Redis/JDBC.
+- Increase latency on session-updating calls within the request.
+- Surface repository connection errors right at the mutating operation, directly impacting application flow.
+- Allow other requests to observe partial state while a request is updating multiple attributes.
 
-Không nên chọn `IMMEDIATE` chỉ vì tên gọi nghe có vẻ an toàn hơn. Nó chỉ thay đổi thời điểm ghi; nó không bảo đảm transaction, thứ tự cập nhật giữa nhiều request hoặc tính nhất quán của dữ liệu nghiệp vụ.
+Do not choose `IMMEDIATE` just because the name sounds safer. It only changes write timing; it does not guarantee transactions, ordering across concurrent requests, or business data consistency.
 
-## 7. So sánh chi tiết
+## 7. Detailed Comparison
 
-| Tiêu chí | `ON_SAVE` | `IMMEDIATE` |
+| Criterion | `ON_SAVE` | `IMMEDIATE` |
 |---|---|---|
-| Thời điểm ghi | Khi gọi `save` | Ngay khi thay đổi được xử lý, theo khả năng repository |
-| Thay đổi trong request | Thường được giữ đến giai đoạn save | Được đẩy xuống store sớm hơn |
-| Khả năng request khác thấy thay đổi | Sau khi request lưu session | Có thể thấy sau từng lần ghi thành công |
-| Số lần ghi | Thường ít ghi trung gian hơn | Có thể nhiều thao tác ghi hơn |
-| Latency | Có thể dồn chi phí ghi về cuối request | Chi phí ghi có thể xuất hiện ở từng thao tác cập nhật |
-| Thời điểm lỗi ghi | Thường ở giai đoạn save cuối request | Có thể xảy ra ngay trong thao tác cập nhật |
-| Tính nguyên tử nhiều thuộc tính | Không được bảo đảm | Không được bảo đảm |
-| Use case thường gặp | Request web thông thường | Cần công bố thay đổi session sớm |
+| Write timing | When `save` is called | As soon as a change is processed, per repository capabilities |
+| Changes during request | Usually held until the save phase | Pushed to the store earlier |
+| Visibility to other requests | After the request saves the session | May be visible after each successful write |
+| Write count | Typically fewer intermediate writes | Potentially more write operations |
+| Latency | Write cost concentrated near the end of the request | Write cost may appear on each update operation |
+| When write errors surface | Usually at the save phase at request end | May occur right inside the update operation |
+| Multi-attribute atomicity | Not guaranteed | Not guaranteed |
+| Typical use case | Standard web requests | Need to publish session changes early |
 
-## 8. Phân biệt FlushMode với SaveMode
+## 8. Distinguishing FlushMode from SaveMode
 
-`FlushMode` và `SaveMode` liên quan nhau nhưng điều khiển hai vấn đề khác nhau:
+`FlushMode` and `SaveMode` are related but govern two different concerns:
 
-- `FlushMode` quyết định **khi nào** thay đổi được ghi xuống repository.
-- `SaveMode` quyết định **thuộc tính nào** được xem là cần lưu khi repository lưu session.
+- `FlushMode` decides **when** changes are written to the repository.
+- `SaveMode` decides **which attributes** are considered in need of saving when the repository saves the session.
 
-Ví dụ, `SaveMode.ON_SET_ATTRIBUTE` tập trung vào các thuộc tính được gán qua `setAttribute`. `SaveMode.ON_GET_ATTRIBUTE` có thể đánh dấu thuộc tính được đọc để lưu lại thay đổi trên object mutable theo cơ chế hỗ trợ. `SaveMode.ALWAYS` yêu cầu lưu rộng hơn. Tên và hành vi chi tiết cần đối chiếu API của phiên bản Spring Session đang dùng.
+For example, `SaveMode.ON_SET_ATTRIBUTE` focuses on attributes assigned via `setAttribute`. `SaveMode.ON_GET_ATTRIBUTE` can mark attributes that were read so that mutations on mutable objects are saved according to the supported mechanism. `SaveMode.ALWAYS` requests broader saving. Exact names and behavior should be checked against the API of the Spring Session version you use.
 
-Nếu ứng dụng lấy một object mutable từ session rồi sửa trực tiếp mà không gọi `setAttribute` lại, việc thay đổi có được nhận ra hay không phụ thuộc `SaveMode` và repository. Chuyển sang `FlushMode.IMMEDIATE` không tự động làm Spring Session phát hiện mọi thay đổi sâu bên trong object Java. Để hành vi dễ dự đoán, ưu tiên object bất biến hoặc gán lại attribute sau khi cập nhật.
+If an application retrieves a mutable object from the session and modifies it directly without calling `setAttribute` again, whether the change is recognized depends on `SaveMode` and the repository. Switching to `FlushMode.IMMEDIATE` does not automatically make Spring Session detect every deep mutation inside a Java object. For predictable behavior, prefer immutable objects or re-assign the attribute after updating.
 
-Ví dụ:
+Example:
 
 ```java
 Cart cart = (Cart) session.getAttribute("cart");
 cart.addItem(item);
 
-// Gán lại để repository nhận biết rõ thay đổi attribute.
+// Re-set so the repository explicitly recognizes the attribute change.
 session.setAttribute("cart", cart);
 ```
 
-## 9. Ảnh hưởng tới request đồng thời
+## 9. Impact on Concurrent Requests
 
-Flush sớm không đồng nghĩa với khóa session. Hai request có thể cùng nạp một session, sau đó thay đổi các thuộc tính gần như đồng thời. Ví dụ:
+Eager flushing does not mean session locking. Two requests can load the same session and modify attributes nearly simultaneously. For example:
 
-1. Request A đọc `cartCount = 1`.
-2. Request B cũng đọc `cartCount = 1`.
-3. A tăng lên 2 và lưu.
-4. B tăng từ snapshot cũ lên 2 và lưu.
+1. Request A reads `cartCount = 1`.
+2. Request B also reads `cartCount = 1`.
+3. A increments to 2 and saves.
+4. B increments from its stale snapshot to 2 and saves.
 
-Kết quả cuối có thể là 2 thay vì 3. Với `ON_SAVE`, việc ghi có thể xảy ra ở cuối từng request; với `IMMEDIATE`, thay đổi có thể được ghi sớm hơn. Cả hai đều không tự biến chuỗi đọc-sửa-ghi thành thao tác nguyên tử.
+The final result may be 2 instead of 3. With `ON_SAVE`, writes may occur at the end of each request; with `IMMEDIATE`, changes may be written earlier. Neither automatically turns a read-modify-write sequence into an atomic operation.
 
-Nếu dữ liệu cần cập nhật đồng thời, hãy dùng cơ chế phù hợp với loại dữ liệu: atomic command/transaction của Redis, optimistic locking, database transaction, distributed lock có thiết kế cẩn thận hoặc lưu dữ liệu nghiệp vụ trong kho chuyên dụng. Không dùng session làm database có bảo đảm transaction cho giỏ hàng, số dư hoặc trạng thái thanh toán.
+If data requires concurrent updates, use a mechanism suited to the data type: Redis atomic commands/transactions, optimistic locking, database transactions, carefully designed distributed locks, or storing business data in a dedicated store. Do not use the session as a transactional database for carts, balances, or payment state.
 
-Đối với các thuộc tính session độc lập, thiết kế tên thuộc tính và thao tác cập nhật để giảm ghi đè lẫn nhau. Với các trường có quan hệ phụ thuộc, cân nhắc lưu chúng thành một value bất biến duy nhất và cập nhật theo một thao tác có kiểm soát, nhưng vẫn cần cơ chế concurrency thích hợp nếu nhiều request có thể ghi đồng thời.
+For independent session attributes, design attribute names and update operations to minimize mutual overwrites. For interdependent fields, consider storing them as a single immutable value updated in a controlled operation, while still applying appropriate concurrency control if multiple requests can write simultaneously.
 
-## 10. Thời điểm lỗi và xử lý khi repository không khả dụng
+## 10. Error Timing and Handling When the Repository Is Unavailable
 
-Với `ON_SAVE`, lỗi ghi thường xuất hiện khi filter/repository thực hiện save ở giai đoạn cuối request hoặc khi response được commit. Controller có thể đã hoàn tất phần lớn logic trước khi lỗi được phát hiện. Hãy bảo đảm ứng dụng có exception handling và logging phù hợp cho lỗi lưu session; không ghi session ID hoặc attributes vào log.
+With `ON_SAVE`, write errors typically surface when the filter/repository performs the save near the end of the request or when the response commits. The controller may already have completed most of its logic before the error is detected. Ensure the application has appropriate exception handling and logging for session save failures; never log session IDs or attributes.
 
-Với `IMMEDIATE`, lỗi có thể xuất hiện ngay khi code tạo session hoặc gọi `setAttribute`/thay đổi metadata. Điều này làm lỗi gần với thao tác gây ra nó hơn, nhưng cũng có nghĩa một request có thể thất bại giữa chừng sau khi một số thay đổi trước đó đã được ghi.
+With `IMMEDIATE`, errors can appear right when code creates the session or calls `setAttribute`/updates metadata. This brings the failure closer to the operation that caused it, but also means a request can fail mid-way after some earlier changes have already been written.
 
-Trong cả hai chế độ:
+In both modes:
 
-- Không giả định repository ghi thành công chỉ vì code đã gọi API session.
-- Không tự retry vô hạn khi Redis/JDBC lỗi; cấu hình timeout và retry phù hợp để tránh kéo dài request.
-- Xác định response phù hợp nếu không thể lưu trạng thái cần thiết cho request hiện tại.
-- Không fallback sang session in-memory cục bộ một cách âm thầm khi ứng dụng đang yêu cầu session dùng chung; điều đó có thể làm trạng thái phân tán không nhất quán.
-- Dùng metrics cho repository latency, write failures, connection errors và request failures.
-- Kiểm thử trường hợp lỗi xảy ra ở giữa nhiều lần cập nhật với `IMMEDIATE` và ở bước save cuối với `ON_SAVE`.
+- Do not assume the repository succeeded just because code called the session API.
+- Do not retry infinitely when Redis/JDBC fails; configure sensible timeouts and retries to avoid stalling requests.
+- Define an appropriate response when state required by the current request cannot be saved.
+- Do not silently fall back to local in-memory sessions when the application requires shared sessions; that can cause inconsistent distributed state.
+- Track metrics for repository latency, write failures, connection errors, and request failures.
+- Test failures occurring mid-way through multiple updates with `IMMEDIATE` and at the final save step with `ON_SAVE`.
 
-## 11. Tác động tới response và session ID
+## 11. Impact on Response and Session ID
 
-Trong Servlet, `SessionRepositoryFilter` phối hợp việc lưu session với vòng đời response. Với `ON_SAVE`, filter phải lưu session trước hoặc trong giai đoạn response commit theo cơ chế wrapper. Nếu lưu thất bại, response có thể bị ảnh hưởng tùy thời điểm commit và container. Vì vậy, cần kiểm thử trường hợp response lớn, streaming hoặc code chủ động flush response sớm.
+In Servlets, `SessionRepositoryFilter` coordinates session saving with the response lifecycle. With `ON_SAVE`, the filter must save the session before or during response commit via its wrapper mechanism. If saving fails, the response may be affected depending on commit timing and the container. Therefore, test large responses, streaming responses, or code that explicitly flushes the response early.
 
-Với `IMMEDIATE`, các thay đổi đã được ghi trước khi response hoàn tất, nhưng việc tạo session và phát hành cookie session ID vẫn chịu sự điều phối của filter và `HttpSessionIdResolver`. Không nhầm việc dữ liệu đã được ghi sớm với việc trình duyệt đã nhận cookie. Nếu response bị mất sau khi server đã ghi session, Redis có thể còn một session mà client chưa nhận được ID; TTL sẽ giúp dữ liệu đó hết hạn nếu không được sử dụng.
+With `IMMEDIATE`, changes have already been written before the response completes, yet session creation and issuing the session ID cookie remain coordinated by the filter and `HttpSessionIdResolver`. Do not confuse data being written early with the browser having received the cookie. If the response is lost after the server has written the session, Redis may hold a session whose ID the client never received; TTL will expire that data if unused.
 
-## 12. Kiểm thử và so sánh hai chế độ
+## 12. Testing and Comparing the Two Modes
 
-Nên kiểm thử bằng repository thực tế, đặc biệt nếu dùng Redis trong production. Mock session có thể xác nhận logic controller nhưng không chứng minh thời điểm ghi của repository.
+Test with a real repository, especially if using Redis in production. Mock sessions can verify controller logic but do not prove repository write timing.
 
-Các kịch bản nên có:
+Scenarios to cover:
 
-1. **ON_SAVE cơ bản:** tạo session, thay đổi nhiều attributes và xác nhận request kế tiếp đọc được giá trị sau khi request trước hoàn tất.
-2. **IMMEDIATE cơ bản:** cập nhật attribute và kiểm tra repository có thể quan sát thay đổi trước khi request hiện tại kết thúc trong một test có điều khiển.
-3. **Request đồng thời:** gửi hai request cùng session và thay đổi cùng/khác attributes; xác nhận ứng dụng xử lý cạnh tranh theo thiết kế.
-4. **Repository latency:** đo số lần ghi, latency mỗi request và tổng thời gian response ở cả hai chế độ.
-5. **Repository unavailable:** làm Redis/JDBC mất kết nối trong test và xác nhận exception được xử lý ở đúng giai đoạn dự kiến.
-6. **Response commit:** kiểm thử request tạo session và commit response sớm để xác nhận cookie và session được xử lý đúng.
-7. **Mutable attribute:** sửa object sau khi lấy từ session và kiểm tra tác động của SaveMode; không quy kết hành vi đó cho FlushMode.
-8. **Nhiều instance:** ghi session qua instance A và đọc qua instance B, xác nhận cấu hình flush/save giống nhau giữa các node.
+1. **Basic ON_SAVE:** create a session, modify multiple attributes, and confirm the next request reads the values after the previous request completes.
+2. **Basic IMMEDIATE:** update an attribute and verify the repository can observe the change before the current request finishes in a controlled test.
+3. **Concurrent requests:** send two requests with the same session modifying the same and different attributes; verify the application handles contention as designed.
+4. **Repository latency:** measure write count, per-request latency, and total response time in both modes.
+5. **Repository unavailable:** disconnect Redis/JDBC in tests and confirm exceptions are handled at the expected stage.
+6. **Response commit:** test a request that creates a session and commits the response early to confirm cookies and sessions are handled properly.
+7. **Mutable attribute:** modify an object after retrieving it from the session and check `SaveMode`'s effect; do not attribute that behavior to `FlushMode`.
+8. **Multiple instances:** write a session through instance A and read through instance B, confirming identical flush/save configuration across nodes.
 
-Khi benchmark, dùng cùng payload, số lượng request, Redis/JDBC topology và tải đồng thời. So sánh p50/p95/p99 latency, throughput, số thao tác ghi, lỗi timeout và mức sử dụng CPU/network. Không kết luận `IMMEDIATE` tốt hơn chỉ vì một request đơn lẻ đọc được dữ liệu sớm; cần đánh giá tải toàn hệ thống.
+When benchmarking, use identical payloads, request counts, Redis/JDBC topology, and concurrent load. Compare p50/p95/p99 latency, throughput, write operation count, timeout errors, and CPU/network usage. Do not conclude `IMMEDIATE` is better merely because a single request can read data earlier; evaluate system-wide load.
 
-## 13. Hướng dẫn chọn chế độ
+## 13. Mode Selection Guide
 
-| Nhu cầu | Lựa chọn khởi đầu | Lý do |
+| Need | Starting choice | Reason |
 |---|---|---|
-| Request đọc/ghi session thông thường | `ON_SAVE` | Hạn chế ghi trung gian và phù hợp vòng đời request |
-| Nhiều thay đổi trong một request, không cần chia sẻ trạng thái giữa chừng | `ON_SAVE` | Có thể giảm round trip |
-| Request khác cần thấy một thay đổi session trước khi request hiện tại kết thúc | Cân nhắc `IMMEDIATE` | Ghi sớm hơn sau mỗi thay đổi được hỗ trợ |
-| Dữ liệu có cập nhật đồng thời hoặc cần transaction | Không giải quyết chỉ bằng FlushMode | Cần cơ chế concurrency/transaction phù hợp |
-| Backend có latency ghi cao | Thường thử `ON_SAVE` trước | Giảm số lần ghi trung gian trong một request |
-| Cần phát hiện lỗi ghi gần thao tác thay đổi | Cân nhắc `IMMEDIATE` | Lỗi có thể xuất hiện sớm hơn trong request |
+| Typical session read/write requests | `ON_SAVE` | Limits intermediate writes and fits the request lifecycle |
+| Multiple changes in one request without mid-request sharing | `ON_SAVE` | Can reduce round trips |
+| Another request needs to see a session change before the current request ends | Consider `IMMEDIATE` | Writes earlier after each supported change |
+| Data has concurrent updates or needs transactions | Not solved by FlushMode alone | Requires proper concurrency/transaction mechanisms |
+| Backend with high write latency | Usually try `ON_SAVE` first | Reduces intermediate writes within a request |
+| Need write errors detected close to the mutating operation | Consider `IMMEDIATE` | Errors can surface earlier in the request |
 
-Hãy bắt đầu từ `ON_SAVE` nếu không có yêu cầu cụ thể về khả năng quan sát thay đổi trước khi request kết thúc. Chỉ chuyển sang `IMMEDIATE` sau khi xác định rõ request nào cần hành vi đó và đã đo ảnh hưởng tới latency, throughput cùng concurrency.
+Start with `ON_SAVE` unless you have a specific requirement for change visibility before the request completes. Switch to `IMMEDIATE` only after identifying which requests require that behavior and measuring the impact on latency, throughput, and concurrency.
 
-## 14. Nguyên tắc cần nhớ
+## 14. Key Principles to Remember
 
-- `FlushMode.ON_SAVE` ghi session khi repository nhận lệnh `save`, thường ở giai đoạn cuối request trong ứng dụng Servlet.
-- `FlushMode.IMMEDIATE` ghi thay đổi sớm nhất có thể sau khi thao tác session xảy ra.
-- `IMMEDIATE` có thể tăng số lần ghi và cho request khác thấy trạng thái trung gian; `ON_SAVE` có thể trì hoãn khả năng quan sát đến khi save.
-- Cả hai chế độ đều không cung cấp transaction hoặc khóa cho nhiều request cùng cập nhật session.
-- `FlushMode` điều khiển thời điểm ghi; `SaveMode` điều khiển thuộc tính nào được lưu. Hai chính sách không thay thế nhau.
-- Thời điểm lỗi repository có thể khác: thường ở giai đoạn save với `ON_SAVE`, có thể ngay thao tác cập nhật với `IMMEDIATE`.
-- Cookie session ID và response commit vẫn do filter/resolver quản lý; ghi dữ liệu sớm không có nghĩa client đã nhận cookie.
-- Xác nhận repository hỗ trợ chế độ, cấu hình nhất quán giữa các instance và kiểm thử bằng Redis/JDBC thực tế.
+- `FlushMode.ON_SAVE` writes the session when the repository receives a `save` call, typically at the end of the request in a Servlet app.
+- `FlushMode.IMMEDIATE` writes changes as early as possible after session operations occur.
+- `IMMEDIATE` can increase write operations and expose intermediate state to other requests; `ON_SAVE` defers visibility until save.
+- Neither mode provides transactions or locking for multiple requests updating a session simultaneously.
+- `FlushMode` controls when writes happen; `SaveMode` controls which attributes are saved. The two policies do not replace each other.
+- Repository error timing can differ: typically at the save phase with `ON_SAVE`, and potentially right at the update operation with `IMMEDIATE`.
+- Session ID cookies and response commits are still managed by the filter/resolver; writing data early does not mean the client has received the cookie.
+- Confirm repository support for the mode, keep configuration consistent across instances, and test against real Redis/JDBC.

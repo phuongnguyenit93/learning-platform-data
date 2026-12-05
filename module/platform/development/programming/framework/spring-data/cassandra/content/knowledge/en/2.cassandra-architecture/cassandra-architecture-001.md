@@ -1,24 +1,24 @@
-# Cluster, node, datacenter và rack trong Apache Cassandra
+# Cluster, Node, Datacenter, and Rack in Apache Cassandra
 
-Apache Cassandra là cơ sở dữ liệu NoSQL phân tán theo mô hình *peer-to-peer*: dữ liệu được chia thành nhiều **partition**, phân bố trên các **node** và nhân bản để hệ thống tiếp tục phục vụ khi một số máy hoặc vùng hạ tầng gặp sự cố. Khi dùng **Spring Data Cassandra**, ứng dụng thao tác thông qua entity mapping, repository, `CassandraTemplate` hoặc CQL, nhưng tốc độ, khả năng chịu lỗi và mức nhất quán của truy vấn vẫn phụ thuộc vào cách Cassandra tổ chức cluster.
+Apache Cassandra is a distributed NoSQL database following a *peer-to-peer* model: data is split into multiple **partitions**, distributed across **nodes**, and replicated so the system continues serving traffic when some machines or infrastructure zones fail. When using **Spring Data Cassandra**, applications interact through entity mapping, repositories, `CassandraTemplate`, or CQL, yet query speed, fault tolerance, and consistency level still depend on how Cassandra organizes the cluster.
 
-Bài này tập trung vào bốn khái niệm nền tảng: **cluster, node, datacenter và rack**. Từ đó, ta sẽ thấy vì sao partition key, replication factor, consistency level và cấu hình driver của Spring có quan hệ trực tiếp với kiến trúc triển khai.
+This lesson focuses on four foundational concepts: **cluster, node, datacenter, and rack**. From there, we will see why the partition key, replication factor, consistency level, and Spring driver configuration are directly tied to deployment architecture.
 
-## 1. Bốn cấp tổ chức của một hệ Cassandra
+## 1. Four Organizational Tiers of a Cassandra System
 
-| Khái niệm | Ý nghĩa | Cần nhớ |
+| Concept | Meaning | Key Takeaway |
 | --- | --- | --- |
-| **Cluster** | Tập hợp các node Cassandra cùng tham gia một hệ thống phân tán, chia sẻ thông tin về topology và schema. | Một cluster có thể gồm nhiều datacenter; không có node trung tâm làm chủ toàn bộ dữ liệu. |
-| **Node** | Một tiến trình/instance Cassandra, thường chạy trên một máy hoặc VM/container, lưu dữ liệu cục bộ và giao tiếp với các node khác. | Node giữ các token range và những replica được phân công; bất kỳ node phù hợp nào cũng có thể làm **coordinator** cho yêu cầu CQL. |
-| **Datacenter (DC)** | Nhóm node được Cassandra gán cùng tên DC để phản ánh ranh giới triển khai và chính sách nhân bản. | Có thể tương ứng một khu vực địa lý, một trung tâm dữ liệu hoặc một nhóm hạ tầng; tên DC là tên **logic** trong Cassandra. |
-| **Rack** | Nhóm node trong một DC được gán cùng tên rack, đại diện cho một miền sự cố nhỏ hơn DC. | Có thể ánh xạ tới rack vật lý, availability zone hoặc nhóm mạng/nguồn điện độc lập, tùy cách vận hành. |
+| **Cluster** | A collection of Cassandra nodes participating in a single distributed system, sharing topology and schema information. | A cluster can span multiple datacenters; there is no central node owning all data. |
+| **Node** | A Cassandra process/instance, typically running on a machine or VM/container, storing local data and communicating with other nodes. | A node holds token ranges and assigned replicas; any suitable node can act as **coordinator** for a CQL request. |
+| **Datacenter (DC)** | A group of nodes assigned the same DC name in Cassandra to reflect deployment boundaries and replication policies. | It can correspond to a geographic region, a physical datacenter, or an infrastructure group; the DC name is a **logical** name in Cassandra. |
+| **Rack** | A group of nodes within a DC assigned the same rack name, representing a smaller failure domain than a DC. | It can map to a physical rack, an availability zone, or an independent network/power group, depending on operations. |
 
-Quan hệ phân cấp thường được hình dung như sau:
+The hierarchical relationship is typically visualized as follows:
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng Spring Data Cassandra"] --> DRIVER["Java driver: ưu tiên dc_hcm"]
-    subgraph CLUSTER["Một cluster Cassandra"]
+    APP["Spring Data Cassandra Application"] --> DRIVER["Java driver: prefers dc_hcm"]
+    subgraph CLUSTER["A Cassandra Cluster"]
         subgraph HCM["Datacenter dc_hcm"]
             H1["Node H1 · rack_1"]
             H2["Node H2 · rack_2"]
@@ -30,29 +30,29 @@ flowchart TB
             N3["Node N3 · rack_3"]
         end
     end
-    DRIVER -->|"Kết nối CQL tới coordinator"|H1
+    DRIVER -->|"CQL connection to coordinator"|H1
 ```
 
-Sơ đồ là ví dụ **một cluster gồm hai DC, mỗi DC có ba node ở ba rack logic**. Các đường nối minh họa nơi client gửi yêu cầu; chúng không đại diện toàn bộ luồng nhân bản nội bộ. Trong thực tế, mỗi rack có thể chứa nhiều node và mỗi node thường nắm nhiều token range.
+The diagram is an example of **one cluster with two DCs, each having three nodes across three logical racks**. The arrows illustrate where the client sends requests; they do not represent all internal replication flows. In practice, each rack can contain multiple nodes and each node typically owns multiple token ranges.
 
-### Cluster không có nút chủ cố định
+### Cluster Without a Fixed Primary Node
 
-Khác với kiến trúc primary/replica truyền thống, Cassandra không buộc mọi thao tác phải đi qua một máy chủ duy nhất. Node nhận yêu cầu từ driver đóng vai trò **coordinator** cho yêu cầu đó: xác định những replica liên quan, chuyển/thu thập kết quả và phản hồi client. Lần truy vấn tiếp theo có thể do node khác làm coordinator.
+Unlike traditional primary/replica architectures, Cassandra does not force all operations through a single server. The node receiving a request from the driver acts as the **coordinator** for that request: identifying the relevant replicas, forwarding/collecting results, and responding to the client. The next query may use a different node as coordinator.
 
-Các node trao đổi thông tin thành viên và trạng thái qua cơ chế **gossip**. **Seed node** chỉ là điểm liên lạc ban đầu giúp node mới khám phá cluster; seed **không phải** master, và node seed cũng không độc quyền quản lý schema, đọc hay ghi. Khi thêm hoặc thay node, dữ liệu cần được truyền qua cơ chế streaming; gossip chỉ truyền thông tin trạng thái, không chuyển toàn bộ dữ liệu.
+Nodes exchange membership and state information via **gossip**. A **seed node** is merely an initial contact point to help a new node discover the cluster; a seed is **not** a master, nor do seed nodes hold exclusive control over schema, reads, or writes. When adding or replacing nodes, data must be transferred through streaming; gossip only propagates state metadata, not full data.
 
-## 2. Node lưu gì và partition được đặt ở đâu?
+## 2. What Does a Node Store and Where Are Partitions Placed?
 
-Mỗi node Cassandra có bộ nhớ, CPU, mạng và ổ đĩa riêng. Dữ liệu ghi thường đi qua **commit log** và **memtable**, rồi được lưu thành **SSTable**; các tác vụ compaction, repair và đọc/ghi đều tiêu thụ tài nguyên của node. Một node không có cái nhìn “toàn bộ dữ liệu” dưới dạng một ổ lưu trữ dùng chung.
+Each Cassandra node has its own memory, CPU, network, and disk. Written data typically flows through the **commit log** and **memtable**, then gets persisted as **SSTables**; compaction, repair, and read/write operations all consume node resources. No single node has a "whole-data" view as a shared storage volume.
 
-Với một bảng có partition key, Cassandra xác định vị trí dữ liệu theo chuỗi khái niệm:
+For a table with a partition key, Cassandra determines data placement through a conceptual chain:
 
-1. Lấy **partition key** từ bản ghi hoặc câu truy vấn.
-2. Dùng **partitioner** (phổ biến là `Murmur3Partitioner`) biến giá trị khóa thành **token**.
-3. Xác định vị trí của token trong không gian token (*ring* là mô hình trực quan).
-4. Chọn các **replica node** theo chiến lược nhân bản của **keyspace**, số bản sao ở từng DC và topology/rack.
+1. Extract the **partition key** from the record or query.
+2. Use a **partitioner** (commonly `Murmur3Partitioner`) to hash the key value into a **token**.
+3. Locate the token's position in the token space (a *ring* is the visual model).
+4. Select the **replica nodes** according to the **keyspace**'s replication strategy, the replica count per DC, and the topology/rack layout.
 
-Ví dụ, bảng đơn hàng có `customer_id` là partition key. Các đơn của cùng một khách hàng nằm trong cùng một logical partition, được lưu trên những node mang replica của partition đó. Truy vấn lọc đúng `customer_id` có thể được định tuyến tới các replica thích hợp; truy vấn thiếu partition key thường buộc Cassandra làm việc trên phạm vi rộng hơn và có thể không được hỗ trợ hiệu quả.
+For example, an orders table has `customer_id` as its partition key. Orders for the same customer belong to the same logical partition, stored on the nodes holding replicas of that partition. Queries filtering accurately by `customer_id` can be routed to the appropriate replicas; queries missing the partition key typically force Cassandra to work over a much broader scope and may not be efficiently supported.
 
 ```sql
 CREATE TABLE commerce.orders_by_customer (
@@ -63,34 +63,34 @@ CREATE TABLE commerce.orders_by_customer (
     PRIMARY KEY ((customer_id), created_at, order_id)
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 
--- Lấy các đơn gần đây của một khách hàng.
+-- Fetch recent orders for a customer.
 SELECT created_at, order_id, total
 FROM commerce.orders_by_customer
 WHERE customer_id = 11111111-1111-1111-1111-111111111111
 LIMIT 20;
 ```
 
-Ở ví dụ trên, `customer_id` quyết định **partition**; `created_at` và `order_id` là **clustering columns**, quyết định thứ tự các hàng *bên trong* partition. Chúng không tự tạo các partition mới. Thiết kế partition key phải cân bằng phân phối tải và kiểu truy vấn; khách hàng có quá nhiều bản ghi có thể tạo partition quá lớn, lúc đó cần cân nhắc chia theo kỳ thời gian hoặc một khóa bổ sung có chủ đích.
+In the example above, `customer_id` determines the **partition**; `created_at` and `order_id` are **clustering columns**, determining the ordering of rows *within* the partition. They do not create new partitions on their own. Partition key design must balance load distribution and query patterns; a customer with too many records can create an overly large partition, in which case splitting by time bucket or an intentional composite partition key should be considered.
 
-### Token range, vnode và replica không phải một khái niệm
+### Token Range, Vnode, and Replica Are Distinct Concepts
 
-- **Token range** là khoảng trong không gian băm mà node chịu trách nhiệm theo phân bổ token.
-- **Virtual node (vnode)** cho phép một node nhận nhiều token/range thay vì chỉ một đoạn liên tiếp trên ring; điều này hỗ trợ phân bố dữ liệu và cân bằng khi thay đổi topology.
-- **Replica** là một bản sao của **partition** trên một node. Số lượng và vị trí replica được quyết định bởi chính sách replication, không đơn thuần bằng số token range.
+- **Token range** is an interval in the hash space that a node is responsible for according to token assignment.
+- **Virtual node (vnode)** allows one node to own multiple tokens/ranges instead of just one contiguous segment on the ring; this aids data distribution and rebalancing during topology changes.
+- **Replica** is a copy of a **partition** on a node. The number and placement of replicas are governed by the replication policy, not simply by the number of token ranges.
 
-Do đó, “partition ở node nào?” không có câu trả lời chỉ dựa trên tên DC hay rack: cần biết partition key, token map và replication strategy của keyspace.
+Therefore, "which node holds a partition?" cannot be answered from the DC or rack name alone: you need the partition key, token map, and the keyspace's replication strategy.
 
-## 3. Datacenter và rack quyết định khả năng chịu lỗi ra sao?
+## 3. How Do Datacenter and Rack Determine Fault Tolerance?
 
-Một **datacenter** là ranh giới quan trọng trong chiến lược nhân bản và trong việc chọn node của client. Tên `dc_hcm`, `dc_hn` trong ví dụ là tên logic do quản trị viên cấu hình; không tự động trở thành DC chỉ vì máy nằm ở Thành phố Hồ Chí Minh hay Hà Nội. Cassandra dùng thông tin topology do **snitch** cung cấp để biết mỗi node thuộc DC/rack nào.
+A **datacenter** is a key boundary in the replication strategy and in client node selection. Names like `dc_hcm` and `dc_hn` in the example are logical names configured by the administrator; a machine does not automatically become a DC just because it is physically in Ho Chi Minh City or Hanoi. Cassandra uses topology information provided by the **snitch** to know which DC/rack each node belongs to.
 
-Một **rack** là đơn vị mô tả rủi ro sự cố chung bên trong DC. Nếu các node đặt trên cùng nguồn điện hoặc cùng availability zone nhưng lại bị khai báo thành nhiều rack độc lập, Cassandra có thể phân bổ replica theo một hình dung sai về khả năng chịu lỗi. Ngược lại, đặt các node ở những miền sự cố riêng vào cùng một rack cũng làm mất lợi ích của rack awareness.
+A **rack** is a unit describing shared failure risk within a DC. If nodes are placed on the same power supply or the same availability zone yet declared as multiple independent racks, Cassandra may distribute replicas based on a mistaken view of fault tolerance. Conversely, putting nodes in separate failure domains into the same rack forfeits the benefits of rack awareness.
 
-Với `NetworkTopologyStrategy`, Cassandra cố gắng phân bố replica giữa các rack khác nhau **trong từng DC** khi topology cho phép. Ví dụ, một DC có ba node thuộc ba rack, RF = 3, có thể giữ ba replica của một partition trên ba rack. Khi chỉ có ít rack hơn RF, các replica vẫn phải được đặt trên những node khả dụng; không thể kỳ vọng có đủ RF miền sự cố độc lập.
+With `NetworkTopologyStrategy`, Cassandra attempts to spread replicas across different racks **within each DC** when topology permits. For instance, a DC with three nodes across three racks and RF = 3 can hold the three replicas of a partition on three separate racks. When fewer racks than RF exist, replicas must still be placed on available nodes; you cannot expect RF independent failure domains.
 
-**Lưu ý:** replication factor (RF) là số **bản sao của mỗi partition trong một DC** với `NetworkTopologyStrategy`, không phải số bản sao trên mỗi rack. Một rack cũng không tương đương một node.
+**Note:** Replication factor (RF) is the number of **copies of each partition within one DC** under `NetworkTopologyStrategy`, not the number of copies per rack. Nor is a rack equivalent to a node.
 
-### Cấu hình replication theo từng DC
+### Configuring Per-DC Replication
 
 ```sql
 CREATE KEYSPACE commerce
@@ -102,58 +102,58 @@ WITH replication = {
 AND durable_writes = true;
 ```
 
-Đoạn CQL trên có nghĩa: với **mỗi partition** trong keyspace `commerce`, Cassandra đặt mục tiêu có **3 replica tại `dc_hcm`** và **3 replica tại `dc_hn`**. Đây là cấu hình *trên keyspace*; hai bảng thuộc cùng keyspace sử dụng chính sách replication ấy. Tên DC trong CQL phải **khớp chính xác** với tên DC mà các node báo cáo.
+The CQL above means: for **each partition** in keyspace `commerce`, Cassandra aims to maintain **3 replicas in `dc_hcm`** and **3 replicas in `dc_hn`**. This is a *keyspace-level* setting; any two tables in the same keyspace share that replication policy. DC names in CQL must **match exactly** the DC names reported by the nodes.
 
-Để hiện thực cấu hình này một cách lành mạnh, mỗi DC cần đủ node và phân bố rack phù hợp. RF = 3 với chỉ hai node trong DC không tạo ra ba bản sao độc lập trên ba máy; thêm replica cũng tiêu thụ dung lượng đĩa và lưu lượng mạng. Replication tăng khả năng chịu lỗi, nhưng không thay thế backup, snapshot hay quy trình phục hồi lỗi xóa dữ liệu.
+To realize this configuration soundly, each DC needs enough nodes and appropriate rack distribution. RF = 3 with only two nodes in a DC does not yield three independent copies across three machines; additional replicas also consume disk space and network bandwidth. Replication increases fault tolerance, but does not replace backups, snapshots, or recovery procedures for accidental data deletion.
 
-## 4. Một thao tác ghi/đọc đi qua cluster như thế nào?
+## 4. How Does a Write/Read Operation Traverse the Cluster?
 
-Giả sử Spring Data Cassandra kết nối vào `dc_hcm`, truy vấn một partition có RF = 3 tại mỗi DC:
+Suppose Spring Data Cassandra connects to `dc_hcm` and accesses a partition with RF = 3 in each DC:
 
 ```mermaid
 sequenceDiagram
-    participant A as Ứng dụng Spring
-    participant C as Coordinator tại dc_hcm
+    participant A as Spring Application
+    participant C as Coordinator at dc_hcm
     participant R1 as Replica HCM 1
     participant R2 as Replica HCM 2
     participant R3 as Replica HCM 3
-    A->>C: Ghi partition P (LOCAL_QUORUM)
-    C->>R1: Gửi mutation
-    C->>R2: Gửi mutation
-    C->>R3: Gửi mutation
+    A->>C: Write partition P (LOCAL_QUORUM)
+    C->>R1: Send mutation
+    C->>R2: Send mutation
+    C->>R3: Send mutation
     R1-->>C: ACK
     R2-->>C: ACK
-    C-->>A: Thành công khi đủ 2 ACK từ dc_hcm
-    Note over C,R3: Replica còn lại và DC khác được đồng bộ theo cơ chế replication
+    C-->>A: Succeeds once 2 ACKs arrive from dc_hcm
+    Note over C,R3: Remaining replica and other DC are synchronized via replication
 ```
 
-Đây là luồng **minh họa** để giải thích số phản hồi cần chờ; lịch gửi thực tế do coordinator quyết định, và các replica ở DC khác cũng thuộc kế hoạch replication. Dòng “thành công” với `LOCAL_QUORUM` **không** bảo đảm tại thời điểm đó mọi replica ở cả hai DC đã nhận cùng dữ liệu.
+This is an **illustrative** flow to explain how many responses must be awaited; the actual dispatch schedule is determined by the coordinator, and replicas in the other DC are also part of the replication plan. Returning "success" under `LOCAL_QUORUM` does **not** guarantee that at that exact instant every replica in both DCs has received the same data.
 
-Với thao tác **đọc**, driver chọn một coordinator phù hợp; coordinator liên hệ các replica cần thiết theo consistency level, đối chiếu phiên bản/timestamp khi cần và trả kết quả. Replica có thể tạm thời khác nhau khi mạng hoặc node lỗi; các cơ chế như repair giúp khôi phục sự đồng bộ. Cassandra không cung cấp cùng semantics giao dịch xuyên nhiều partition như một RDBMS truyền thống.
+For a **read** operation, the driver selects an appropriate coordinator; the coordinator contacts the required replicas according to the consistency level, reconciles versions/timestamps when needed, and returns the result. Replicas can temporarily diverge during network or node failures; mechanisms such as repair help restore synchronization. Cassandra does not provide the same multi-partition transactional semantics as a traditional RDBMS.
 
-### Consistency level liên hệ với DC
+### How Consistency Levels Relate to DCs
 
-| Consistency level | Điều kiện phản hồi, nhìn từ ví dụ RF = 3 ở mỗi DC | Đánh đổi |
+| Consistency level | Response requirement, seen from the RF = 3 per DC example | Trade-off |
 | --- | --- | --- |
-| `LOCAL_ONE` | Một replica tại DC cục bộ phản hồi. | Độ trễ và số replica cần thiết thấp; một lần đọc có thể chưa thấy bản ghi mới nhất nếu replica chậm đồng bộ. |
-| `LOCAL_QUORUM` | Cần đa số replica **trong DC cục bộ**: `floor(3/2) + 1 = 2`. | Cân bằng độ sẵn sàng và độ nhất quán trong một DC. |
-| `QUORUM` | Cần đa số tính trên **tổng số replica** của các DC liên quan; với tổng RF = 6 là 4. | Có thể cần phản hồi qua liên kết giữa các DC, làm tăng độ trễ. |
-| `EACH_QUORUM` | **Khi ghi**, cần quorum tại **mỗi DC**; ở ví dụ là 2 ACK từ từng DC. | Siết điều kiện xác nhận ghi qua các DC; không dùng như lựa chọn nhất quán đọc thông thường. |
-| `ALL` | Cần phản hồi từ tất cả replica. | Nhạy với việc mất một replica, dễ giảm availability. |
+| `LOCAL_ONE` | One replica in the local DC responds. | Low latency and minimal replica requirement; a read may miss the latest write if a replica lags behind. |
+| `LOCAL_QUORUM` | Requires a majority of replicas **in the local DC**: `floor(3/2) + 1 = 2`. | Balances availability and consistency within one DC. |
+| `QUORUM` | Requires a majority across the **total number of replicas** of all involved DCs; with total RF = 6, this is 4. | May require responses over cross-DC links, increasing latency. |
+| `EACH_QUORUM` | **On writes**, requires a quorum in **each DC**; in the example, 2 ACKs from every DC. | Tightens write acknowledgment across DCs; not used as a standard read consistency choice. |
+| `ALL` | Requires responses from all replicas. | Sensitive to losing a single replica, easily reducing availability. |
 
-Với RF = 3 tại một DC, một thao tác đọc `LOCAL_QUORUM` và một thao tác ghi `LOCAL_QUORUM` có các tập replica giao nhau vì `2 + 2 > 3`. Điều này hỗ trợ đọc thấy ghi đã xác nhận trong DC ấy theo mô hình consistency của Cassandra. Tuy nhiên, **quorum không đồng nghĩa linearizability**, không tự xử lý mọi xung đột ghi đồng thời; Cassandra thường giải quyết các phiên bản theo timestamp. Những yêu cầu điều kiện hóa cập nhật như “chỉ ghi nếu chưa tồn tại” cần cân nhắc lightweight transaction (LWT) và chi phí của nó.
+With RF = 3 in a DC, a `LOCAL_QUORUM` read and a `LOCAL_QUORUM` write have overlapping replica sets because `2 + 2 > 3`. This helps reads observe acknowledged writes within that DC under Cassandra's consistency model. However, **quorum does not imply linearizability**, nor does it automatically resolve all concurrent write conflicts; Cassandra typically resolves versions by timestamp. Requirements that condition updates such as "write only if not already existing" call for evaluating lightweight transactions (LWT) and their cost.
 
-### Ví dụ sự cố
+### Failure Scenarios
 
-Nếu `dc_hcm` có ba replica và **một replica bị mất liên lạc**, các truy vấn `LOCAL_QUORUM` thường vẫn có thể hoàn thành nhờ hai replica còn lại. Nếu **hai replica** trong DC ấy không phản hồi, `LOCAL_QUORUM` tại `dc_hcm` sẽ không đạt dù `dc_hn` còn đủ ba node. Muốn tiếp tục phục vụ từ `dc_hn`, ứng dụng cần có cách chuyển lưu lượng/khôi phục kết nối tới DC đó và dùng mức consistency phù hợp. Không nên giả định việc failover diễn ra hoàn toàn tự động ở mọi tầng.
+If `dc_hcm` has three replicas and **one replica becomes unreachable**, `LOCAL_QUORUM` queries can generally still complete via the remaining two replicas. If **two replicas** in that DC stop responding, `LOCAL_QUORUM` in `dc_hcm` will fail even if `dc_hn` still has all three nodes up. To continue serving from `dc_hn`, the application needs a way to route traffic/re-establish connections to that DC and use an appropriate consistency level. One should not assume failover happens completely automatically at every layer.
 
-Đặc biệt, `LOCAL_QUORUM` ở `dc_hcm` và `LOCAL_QUORUM` ở `dc_hn` dựa trên **hai tập replica cục bộ khác nhau**. Một ghi vừa được xác nhận trong DC này không nhất thiết đã xuất hiện ngay tại DC kia. Nếu bài toán cần xác nhận ghi ở cả hai DC trước khi trả kết quả, phải đánh giá những consistency level phù hợp và chi phí độ trễ/availability.
+In particular, `LOCAL_QUORUM` in `dc_hcm` and `LOCAL_QUORUM` in `dc_hn` rely on **two different local replica sets**. A write just acknowledged in one DC has not necessarily appeared immediately in the other DC. If the use case requires write confirmation in both DCs before returning a result, you must evaluate suitable consistency levels alongside their latency and availability costs.
 
-## 5. Ứng dụng Spring Data Cassandra nhìn thấy topology như thế nào?
+## 5. How Does a Spring Data Cassandra Application See the Topology?
 
-Spring Data Cassandra cung cấp API ánh xạ bảng, `CassandraRepository`, `CassandraTemplate` và lớp truy cập CQL. Phía dưới, **Java driver** quản lý kết nối, metadata topology, chọn coordinator và chính sách cân bằng tải. Vì vậy, cấu hình **local datacenter** trong driver là quan trọng khi cluster có nhiều DC.
+Spring Data Cassandra provides table-mapping APIs, `CassandraRepository`, `CassandraTemplate`, and a CQL access layer. Underneath, the **Java driver** manages connections, topology metadata, coordinator selection, and load-balancing policies. Hence, configuring the **local datacenter** in the driver is critical when a cluster spans multiple DCs.
 
-Ví dụ cấu hình ứng dụng **Spring Boot 3.x**:
+Example **Spring Boot 3.x** application configuration:
 
 ```yaml
 spring:
@@ -163,73 +163,73 @@ spring:
     keyspace-name: commerce
 ```
 
-Các IP chỉ là ví dụ. `contact-points` là những điểm kết nối ban đầu để driver khám phá cluster, **không** phải danh sách đầy đủ các node hay “master”. `local-datacenter` phải đúng tên DC đang được Cassandra công bố; driver có thể ưu tiên coordinator ở DC đó để tránh round-trip liên vùng không cần thiết. Tùy phiên bản Spring Boot/driver, tên property và cách cấu hình nâng cao có thể khác; cần đối chiếu với phiên bản đang dùng.
+The IPs are illustrative only. `contact-points` are initial connection endpoints for the driver to discover the cluster—they are **not** a complete list of nodes or "masters." `local-datacenter` must match the exact DC name advertised by Cassandra; the driver can prioritize coordinators in that DC to avoid unnecessary cross-region round-trips. Depending on the Spring Boot/driver version, property names and advanced configuration styles may vary; always verify against the version in use.
 
-Ứng dụng có thể đặt consistency level theo yêu cầu của thao tác (chẳng hạn ghi/đọc `LOCAL_QUORUM` cho dữ liệu cần tính cập nhật cao). Đây là lựa chọn theo từng yêu cầu hoặc profile của driver, không tự phát sinh chỉ vì đã dùng `CassandraRepository` hay `CassandraTemplate`.
+The application can set the consistency level per operation requirement (for example, `LOCAL_QUORUM` reads/writes for data requiring high freshness). This is a per-request or driver-profile choice—it does not arise automatically just from using `CassandraRepository` or `CassandraTemplate`.
 
-**Ranh giới trách nhiệm:**
+**Responsibility Boundaries:**
 
-| Tầng | Quyết định chính |
+| Layer | Key Responsibilities |
 | --- | --- |
-| **CQL schema/keyspace** | Partition key, clustering columns, `NetworkTopologyStrategy`, RF từng DC. |
-| **Cluster Cassandra** | Node thực giữ token range/replica, DC/rack topology, trạng thái thành viên, repair/streaming. |
-| **Java driver / Spring Boot** | Contact points, local DC, chọn coordinator, timeout/retry policy và consistency của request. |
-| **Spring Data Cassandra** | Entity mapping, repository, template, chuyển thao tác ứng dụng thành CQL phù hợp. |
+| **CQL schema/keyspace** | Partition key, clustering columns, `NetworkTopologyStrategy`, RF per DC. |
+| **Cassandra cluster** | Actual nodes holding token ranges/replicas, DC/rack topology, membership state, repair/streaming. |
+| **Java driver / Spring Boot** | Contact points, local DC, coordinator selection, timeout/retry policies, and request consistency. |
+| **Spring Data Cassandra** | Entity mapping, repositories, templates, translating application operations into appropriate CQL. |
 
-Entity mapping đúng cú pháp không cứu được một truy vấn truy cập sai partition key; ngược lại, một schema thiết kế theo truy vấn và cấu hình local DC hợp lý có thể tránh nhiều thao tác đọc quét và độ trễ liên vùng.
+Syntactically valid entity mapping cannot rescue a query hitting the wrong partition key; conversely, a query-driven schema paired with proper local DC configuration avoids many full scans and cross-region latency penalties.
 
-## 6. Kiểm tra topology khi triển khai và xử lý sự cố
+## 6. Verifying Topology During Deployment and Troubleshooting
 
-Các lệnh sau dành cho môi trường Cassandra mà bạn có quyền quan sát; chúng giúp kiểm chứng các giả định trong bài:
+The following commands are meant for a Cassandra environment where you have observability access; they help verify the assumptions discussed in this lesson:
 
 ```bash
-# Kiểm tra các node theo datacenter, rack, trạng thái Up/Down.
+# Check nodes by datacenter, rack, and Up/Down status.
 nodetool status
 
-# Xem thông tin cluster và cấu hình liên quan.
+# View cluster info and related configuration.
 nodetool describecluster
 ```
 
 ```sql
--- Chạy bằng cqlsh để kiểm tra tên DC/rack của node đang kết nối.
+-- Run in cqlsh to check the DC/rack name of the connected node.
 SELECT data_center, rack, host_id
 FROM system.local;
 
--- Kiểm tra replication strategy và RF thực tế của keyspace.
+-- Check the actual replication strategy and RF of the keyspace.
 SELECT keyspace_name, replication
 FROM system_schema.keyspaces
 WHERE keyspace_name = 'commerce';
 ```
 
-Đọc `nodetool status` cần phân biệt **node Up/Down** và **trạng thái gia nhập/rời ring** (Normal, Joining, Leaving, Moving). Node ở trạng thái `UN` thường nghĩa là *Up/Normal*, không có nghĩa mọi truy vấn đến node ấy chắc chắn nhanh hay dữ liệu đã được repair đầy đủ.
+When reading `nodetool status`, distinguish between **node Up/Down** and **ring join/leave state** (Normal, Joining, Leaving, Moving). A node in `UN` state usually means *Up/Normal*, which does not guarantee that every query to that node is fast or that data has been fully repaired.
 
-Khi kiểm tra một cluster mới hoặc tìm nguyên nhân latency cao, hãy lần lượt hỏi:
+When inspecting a new cluster or diagnosing high latency, ask in turn:
 
-1. Các tên datacenter và rack mà node báo cáo có đúng với miền sự cố thực không? Có node bị cấu hình sai snitch/topology không?
-2. RF theo từng DC có nhỏ hơn hoặc bằng số node khỏe mạnh dự kiến và phân bổ rack đủ độc lập không?
-3. Driver Spring có khai báo đúng `local-datacenter` và đang gửi lưu lượng tới coordinator mong muốn không?
-4. Các thao tác quan trọng đang dùng consistency level nào? Có vô tình đòi quorum xuyên DC cho đường truy vấn nhạy độ trễ không?
-5. Partition key có phân bố lưu lượng đồng đều không? Một “hot partition” có thể làm nóng cùng một nhóm replica ngay cả khi cluster còn nhiều node rảnh.
-6. Khi thay node, thay RF hay mất kết nối kéo dài, kế hoạch **repair** và vận hành dữ liệu đã được thực hiện chưa? Hinted handoff chỉ hỗ trợ khắc phục lỗi ngắn hạn, không thay thế anti-entropy repair.
+1. Do the datacenter and rack names reported by nodes match actual failure domains? Are any nodes misconfigured with the wrong snitch/topology?
+2. Is the per-DC RF less than or equal to the expected healthy node count, and is the rack spread sufficiently independent?
+3. Does the Spring driver declare the correct `local-datacenter` and send traffic to the intended coordinators?
+4. Which consistency level do critical operations use? Are they accidentally requiring cross-DC quorum on a latency-sensitive query path?
+5. Does the partition key distribute traffic evenly? A "hot partition" can overload the same group of replicas even when the cluster has plenty of idle nodes.
+6. After node replacements, RF changes, or prolonged outages, have **repair** plans and data maintenance been executed? Hinted handoff only assists with short-term outage recovery and does not replace anti-entropy repair.
 
-| Hiện tượng | Khả năng liên quan đến topology | Hướng xác minh |
+| Symptom | Likely Topology Relation | Verification Direction |
 | --- | --- | --- |
-| Truy vấn từ một khu vực rất chậm | Coordinator/replica ở DC xa, đường mạng liên DC hoặc consistency quá chặt. | Kiểm tra local DC của driver, địa chỉ coordinator, loại consistency và RTT. |
-| Mất một rack gây lỗi nhiều truy vấn | Replica bị tập trung trong cùng miền sự cố, RF hoặc rack mapping chưa phù hợp. | Đối chiếu `nodetool status`, snitch và replication của keyspace. |
-| Có node mới mà dung lượng chưa cân bằng | Streaming/bootstrapping chưa hoàn tất, phân bố token hoặc kích thước partition lệch. | Kiểm tra trạng thái node, tiến độ streaming và phân phối dữ liệu. |
-| Một số giá trị đọc chưa giống nhau | Replica có thể chưa đồng bộ, repair chưa đầy đủ hoặc ghi đồng thời xung đột. | Đối chiếu consistency, timestamp, tình trạng replica và lịch repair. |
+| Queries from one region are very slow | Coordinator/replicas in a distant DC, cross-DC network links, or overly strict consistency. | Check driver local DC, coordinator address, consistency type, and RTT. |
+| Losing one rack causes widespread query errors | Replicas concentrated in the same failure domain, unsuitable RF or rack mapping. | Cross-check `nodetool status`, snitch, and keyspace replication. |
+| New node added but disk usage remains unbalanced | Streaming/bootstrapping incomplete, skewed token distribution or partition sizes. | Check node status, streaming progress, and data distribution. |
+| Some read values are inconsistent | Replicas out of sync, incomplete repairs, or conflicting concurrent writes. | Check consistency, timestamps, replica health, and repair schedule. |
 
-## 7. Tình huống tổng hợp
+## 7. Synthesis Scenario
 
-Một hệ thống bán hàng chạy ở hai DC `dc_hcm` và `dc_hn`, mỗi DC có ba node trên ba rack riêng. Keyspace `commerce` dùng `NetworkTopologyStrategy` với RF = 3 ở mỗi DC. Ứng dụng bán hàng tại Thành phố Hồ Chí Minh chạy Spring Data Cassandra, khai báo `local-datacenter: dc_hcm` và ghi với `LOCAL_QUORUM`.
+An e-commerce system runs in two DCs, `dc_hcm` and `dc_hn`, each with three nodes across three separate racks. Keyspace `commerce` uses `NetworkTopologyStrategy` with RF = 3 in each DC. The Ho Chi Minh City sales service runs Spring Data Cassandra, declares `local-datacenter: dc_hcm`, and writes with `LOCAL_QUORUM`.
 
-- **Khách tạo đơn:** driver gửi thao tác CQL tới coordinator phù hợp ở `dc_hcm`; coordinator phối hợp các replica của partition do `customer_id` xác định. Khi đủ hai ACK từ replica `dc_hcm`, thao tác ghi có thể trả về thành công.
-- **Một node `dc_hcm` ngừng hoạt động:** nếu hai replica cần thiết còn phản hồi, `LOCAL_QUORUM` vẫn đạt; hệ thống cần xử lý node hỏng và sau đó bảo đảm dữ liệu được đồng bộ.
-- **Cả `dc_hcm` mất kết nối:** ứng dụng chỉ cấu hình phục vụ từ `dc_hcm` không tự có khả năng xử lý hoàn chỉnh từ `dc_hn`. Kế hoạch chuyển vùng ứng dụng/driver và đánh giá dữ liệu đã nhân bản cần được thiết kế trước.
-- **Truy vấn mọi đơn hàng trong hệ thống không có `customer_id`:** cluster có nhiều node không biến truy vấn này thành thao tác hiệu quả. Với Cassandra, cần một bảng/luồng dữ liệu phục vụ đúng kiểu truy vấn hoặc một hệ thống phân tích thích hợp.
+- **Customer places an order:** the driver sends the CQL operation to an appropriate coordinator in `dc_hcm`; the coordinator coordinates the replicas of the partition identified by `customer_id`. Once two ACKs arrive from `dc_hcm` replicas, the write can return success.
+- **One `dc_hcm` node goes down:** if the two required replicas still respond, `LOCAL_QUORUM` still succeeds; the system must handle the failed node and afterward ensure data synchronization.
+- **All of `dc_hcm` loses connectivity:** an application configured solely to serve from `dc_hcm` does not automatically gain full capability to serve from `dc_hn`. Traffic/driver region-failover plans and evaluation of replicated data must be designed in advance.
+- **Querying all orders in the system without `customer_id`:** having many nodes in a cluster does not turn this query into an efficient operation. With Cassandra, you need a table/data pipeline tailored to that query pattern or a suitable analytics system.
 
-**Tự kiểm tra:** (1) Seed node khác coordinator ở điểm nào? (2) Với RF = 3, `LOCAL_QUORUM` cần mấy replica phản hồi trong DC cục bộ? (3) Đặt ba replica trên ba rack logic có lợi gì so với đặt cùng một miền sự cố? (4) Vì sao driver cần biết local DC? (5) Vì sao không thể xác định replica chỉ từ tên một node?
+**Self-check:** (1) How does a seed node differ from a coordinator? (2) With RF = 3, how many replicas must respond in the local DC for `LOCAL_QUORUM`? (3) What is the benefit of placing three replicas across three logical racks rather than in the same failure domain? (4) Why does the driver need to know the local DC? (5) Why can't you determine replica placement from a single node's name alone?
 
-**Đáp án gợi ý:** (1) Seed hỗ trợ khám phá ban đầu, coordinator xử lý từng yêu cầu. (2) Hai. (3) Giảm rủi ro mất cùng lúc nhiều replica khi một rack/vùng hạ tầng lỗi. (4) Để ưu tiên đường kết nối và coordinator cục bộ, kiểm soát độ trễ liên DC. (5) Cần partition key/token map cùng replication strategy và topology.
+**Suggested answers:** (1) Seeds assist initial cluster discovery; coordinators handle individual requests. (2) Two. (3) Reduces the risk of losing multiple replicas simultaneously when one rack/infrastructure zone fails. (4) To prioritize local connections and coordinators, controlling cross-DC latency. (5) You need the partition key/token map along with the replication strategy and topology.
 
-Khi nắm vững quan hệ **cluster → datacenter → rack → node**, bạn có thể nối thiết kế bảng theo truy vấn với vị trí replica, tính nhất quán của request và cách Spring Data Cassandra thực sự truy cập một hệ thống dữ liệu phân tán.
+Once you understand the **cluster → datacenter → rack → node** hierarchy, you can connect query-driven table design to replica placement, request consistency, and how Spring Data Cassandra actually interacts with a distributed data system.

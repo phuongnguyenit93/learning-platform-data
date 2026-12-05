@@ -1,26 +1,26 @@
-# Thiết kế quy tắc ghi đè rõ ràng và kiểm thử bằng ví dụ xung đột
+# Designing Clear Override Rules and Testing with Conflict Examples
 
-Trong một hệ thống dùng Spring Cloud Config, cùng một thuộc tính có thể xuất hiện ở nhiều nơi: file mặc định trong ứng dụng, file theo profile, Git repository, Config Server, biến môi trường, JVM system property hoặc tham số dòng lệnh. Spring Boot vẫn có thể khởi động bình thường dù một key bị khai báo nhiều lần, nhưng giá trị cuối cùng có thể khác với điều mà người viết cấu hình mong đợi.
+In a system using Spring Cloud Config, the same property can appear in many places: default files inside the application, profile-specific files, Git repositories, Config Server, environment variables, JVM system properties, or command-line arguments. Spring Boot can still start normally even when a key is declared multiple times, yet the final value may differ from what the configuration author expected.
 
-Muốn cấu hình nhất quán, nhóm cần xác định nguồn nào sở hữu từng nhóm thuộc tính, nguồn nào được phép ghi đè, và cách kiểm chứng khi có xung đột. Bài viết trình bày các lớp ưu tiên trong Spring Boot và Spring Cloud Config, hai chính sách ghi đè thường gặp, cách đọc PropertySource và ví dụ kiểm thử có thể tái lập.
+To keep configuration consistent, a team must define which source owns each group of properties, which sources are allowed to override, and how to verify behavior when conflicts occur. This lesson covers the precedence layers in Spring Boot and Spring Cloud Config, two common override policies, how to inspect `PropertySource` entries, and reproducible test examples.
 
-## 1. Phân biệt các lớp ưu tiên
+## 1. Distinguishing Precedence Layers
 
-Không có một quy tắc duy nhất giải thích mọi xung đột. Cấu hình được hợp nhất qua nhiều giai đoạn:
+No single rule explains every conflict. Configuration is merged across multiple stages:
 
-1. **Chọn tập cấu hình từ xa**: application, profile và label xác định file hoặc revision mà Config Server đọc.
-2. **Kết hợp property source ở Config Server**: file chung, file theo profile, file theo application và các backend composite đóng góp nguồn thuộc tính.
-3. **Nạp Config Data ở client**: các file và location import được đưa vào Spring Environment theo thứ tự Config Data.
-4. **Hợp nhất Environment của Spring Boot**: biến môi trường, JVM system properties, tham số dòng lệnh và các nguồn khác có vị trí ưu tiên riêng.
-5. **Binding và sử dụng**: `@ConfigurationProperties`, `@Value` hoặc `Environment` đọc giá trị đã phân giải.
+1. **Select the remote configuration set**: application, profile, and label determine which files or revision Config Server reads.
+2. **Combine property sources on Config Server**: shared files, profile-specific files, application-specific files, and composite backends contribute property sources.
+3. **Load Config Data on the client**: files and imported locations enter the Spring `Environment` in Config Data order.
+4. **Merge the Spring Boot Environment**: environment variables, JVM system properties, command-line arguments, and other sources hold distinct precedence positions.
+5. **Bind and consume**: `@ConfigurationProperties`, `@Value`, or `Environment` read the resolved value.
 
-Ví dụ, Git có thể trả `orders.http.read-timeout=10s`, nhưng client vẫn có thể nhận giá trị khác nếu chính sách remote override cho phép một nguồn cục bộ ưu tiên cao hơn. Ngược lại, hai file trong repository cùng khai báo key thì cần xem thứ tự property source do Config Server trả về.
+For example, Git may return `orders.http.read-timeout=10s`, yet the client may still receive another value if the remote override policy lets a local source take higher precedence. Conversely, if two files in the repository declare the same key, check the property source order returned by Config Server.
 
-Sơ đồ các giai đoạn:
+Stage diagram:
 
 ```mermaid
 flowchart TD
-    A[Application + Profile + Label] --> B[Config Server chọn file và revision]
+    A[Application + Profile + Label] --> B[Config Server selects files and revision]
     B --> C[Remote PropertySources]
     C --> D[Client Config Data imports]
     E[Classpath / File / Config tree] --> D
@@ -30,36 +30,36 @@ flowchart TD
     H --> I[ConfigurationProperties / Value / Environment]
 ```
 
-Cần chẩn đoán đúng lớp trước khi thay đổi cấu hình. Nếu Config Server đã trả sai giá trị, kiểm tra repository, profile, label và thứ tự remote source. Nếu response từ server đúng nhưng client nhận sai, kiểm tra Config Data import và các property source phía client.
+Diagnose the right layer before modifying configuration. If Config Server already returns the wrong value, check the repository, profile, label, and remote source order. If the server response is right but the client receives the wrong value, check Config Data imports and client-side property sources.
 
-## 2. Thiết lập quyền sở hữu thuộc tính
+## 2. Establishing Property Ownership
 
-Trước khi chọn thứ tự ưu tiên, hãy thống nhất nguồn nào chịu trách nhiệm cho từng nhóm key. Một bảng ownership giúp giảm việc nhiều nhóm cùng chỉnh một thuộc tính.
+Before choosing precedence order, agree on which source is responsible for each group of keys. An ownership table reduces multiple teams editing the same property.
 
-| Nhóm thuộc tính | Nguồn sở hữu khuyến nghị | Nguồn override được phép |
+| Property Group | Recommended Owning Source | Allowed Override Sources |
 | --- | --- | --- |
-| Giá trị mặc định an toàn | Classpath trong ứng dụng | File triển khai hoặc Config Server |
-| Timeout, retry, feature flag theo môi trường | Git qua Config Server | Quy trình release cấu hình; ngoại lệ runtime có kiểm soát |
-| Secret như password, API token | Vault/secret manager hoặc config tree | Quy trình rotate secret |
-| Thông số vận hành khẩn cấp | Nguồn runtime được quản trị | Environment variable hoặc command line theo quyền hạn |
-| Thiết lập chẩn đoán cục bộ | File riêng trên máy phát triển | Chỉ môi trường phát triển |
+| Safe default values | Classpath inside the application | Deployment file or Config Server |
+| Environment-specific timeouts, retries, feature flags | Git via Config Server | Configuration release process; controlled runtime exceptions |
+| Secrets such as passwords, API tokens | Vault/secret manager or config tree | Secret rotation workflow |
+| Emergency operational parameters | Managed runtime source | Environment variable or command line per authorization |
+| Local diagnostic settings | Separate file on developer machine | Development environment only |
 
-Không nên để Git và Vault cùng sở hữu một key nếu không có lý do rõ ràng. Tương tự, không nên cho biến môi trường tùy ý ghi đè mọi thuộc tính production nếu chỉ cần cho phép override một vài thông số khẩn cấp.
+Do not let Git and Vault co-own a key without a clear reason. Likewise, do not let environment variables arbitrarily override every production property if you only need overrides for a few emergency parameters.
 
-Có thể ghi lại quy tắc theo từng key quan trọng:
+You can document rules per critical key:
 
-| Key | Giá trị chuẩn | Chủ sở hữu | Có cho override runtime? |
+| Key | Standard Value | Owner | Runtime Override Allowed? |
 | --- | --- | --- | --- |
-| `orders.http.read-timeout` | Git theo profile | Platform team | Có, chỉ trong sự cố có phê duyệt |
-| `orders.retry.max-attempts` | Git theo profile | Service team | Không |
-| `orders.db.password` | Vault | Security/DB owner | Không qua biến môi trường tùy ý |
-| `feature.new-checkout-enabled` | Git theo profile | Product team | Theo quy trình release |
+| `orders.http.read-timeout` | Git per profile | Platform team | Yes, only during approved incidents |
+| `orders.retry.max-attempts` | Git per profile | Service team | No |
+| `orders.db.password` | Vault | Security/DB owner | Not via arbitrary environment variables |
+| `feature.new-checkout-enabled` | Git per profile | Product team | Per release process |
 
-Ownership cần đi kèm review và audit. Nếu không xác định ai có quyền thay đổi key, một quy tắc precedence đúng về kỹ thuật vẫn có thể tạo ra thay đổi khó kiểm soát trong vận hành.
+Ownership must be paired with review and audit. Without defining who is permitted to change a key, even a technically accurate precedence rule can produce hard-to-control operational changes.
 
-## 3. Thứ tự ưu tiên trong Config Server và Spring Boot
+## 3. Precedence Order in Config Server and Spring Boot
 
-Ở phía Config Server, các file có thể được chọn theo application và profile, ví dụ:
+On the Config Server side, files can be selected by application and profile, for example:
 
 ```text
 application.yml
@@ -68,15 +68,15 @@ orders-service.yml
 orders-service-prod.yml
 ```
 
-Config Server trả về các property source trong Environment JSON. Khi có nhiều nguồn cùng khai báo một key, thứ tự property source được trả về quyết định nguồn nào thắng theo cơ chế phân giải của Spring.
+Config Server returns property sources in the Environment JSON. When multiple sources declare the same key, the returned property source order determines which source wins under Spring's resolution mechanism.
 
-Ở phía client, Spring Boot tiếp tục kết hợp remote property source với các nguồn Config Data khác. Các import được xử lý theo thứ tự khai báo; import đứng sau có thể ghi đè import đứng trước khi cùng khai báo key. Cấu hình được import có ưu tiên cao hơn document khai báo import đó.
+On the client side, Spring Boot continues combining remote property sources with other Config Data sources. Imports are processed in declaration order; a later import can override an earlier import when both declare the key. Imported configuration has higher precedence than the document declaring that import.
 
-Các nguồn ngoài Config Data như command-line arguments, JVM system properties và environment variables cũng có vị trí ưu tiên riêng. Vì vậy, không nên lấy thứ tự file trong Git làm thứ tự ưu tiên tổng thể của ứng dụng.
+Sources outside Config Data such as command-line arguments, JVM system properties, and environment variables also have their own precedence positions. Therefore, do not treat file ordering in Git as the application's overall precedence order.
 
-Có thể dùng ví dụ sau để theo dõi một key:
+You can use the following example to track a single key:
 
-| Nguồn | Giá trị khai báo |
+| Source | Declared Value |
 | --- | --- |
 | `classpath:/defaults.yml` | `5s` |
 | `file:./config/common.yml` | `8s` |
@@ -84,13 +84,13 @@ Có thể dùng ví dụ sau để theo dõi một key:
 | Environment variable | `3s` |
 | Command line | `2s` |
 
-Giá trị cuối không thể kết luận chỉ từ bảng này nếu chưa xác định chính sách remote override. Nếu remote property source được đặt ở ưu tiên cao theo mặc định, giá trị từ Config Server có thể thắng các file cục bộ. Nếu server cho phép local override theo chính sách đã chọn, biến môi trường hoặc command line có thể thắng remote. Hãy kiểm thử thay vì giả định.
+The final value cannot be concluded from this table alone without knowing the remote override policy. If the remote property source is given high precedence by default, the Config Server value can beat local files. If the server permits local overrides under the chosen policy, environment variables or the command line can beat remote. Test rather than assume.
 
-## 4. Chính sách A: Config Server là nguồn có thẩm quyền
+## 4. Policy A: Config Server as the Authoritative Source
 
-Đây là lựa chọn phù hợp khi nhóm muốn cấu hình tập trung quyết định giá trị cho các môi trường dùng chung. Config Server cung cấp giá trị đã được review; file cục bộ và biến môi trường không được phép âm thầm thay đổi các key đó.
+This option fits when the team wants centralized configuration to govern values for shared environments. Config Server supplies reviewed values; local files and environment variables are not permitted to silently alter those keys.
 
-Ví dụ repository Git:
+Example Git repository:
 
 ```yaml
 # orders-service-prod.yml
@@ -101,7 +101,7 @@ orders:
     max-attempts: 4
 ```
 
-Client import Config Server:
+Client importing Config Server:
 
 ```yaml
 spring:
@@ -113,25 +113,25 @@ spring:
     import: "configserver:http://config-server:8888"
 ```
 
-Theo chính sách mặc định của Spring Cloud Config, remote property source thường được đặt ở mức ưu tiên cao hơn cấu hình cục bộ. Không bật các cờ cho phép override nếu muốn giữ hành vi này. Khi đó, một file local có thể chứa giá trị mặc định hoặc hỗ trợ phát triển, nhưng không được dùng để thay đổi các key do Config Server quản lý.
+Under Spring Cloud Config's default policy, remote property sources are typically placed at higher precedence than local configuration. Do not enable override-permitting flags if you want to preserve this behavior. In that setup, a local file can hold defaults or development aids, but cannot be used to change keys managed by Config Server.
 
-Ưu điểm:
+Benefits:
 
-- Giá trị production được quản lý tập trung và review tại một nơi.
-- Các instance nhận cùng chính sách cấu hình theo application/profile/label.
-- Giảm nguy cơ một container có biến môi trường cũ làm lệch hành vi.
-- Dễ truy vết thay đổi qua Git revision.
+- Production values are centrally managed and reviewed in one place.
+- Instances receive the same configuration policy per application/profile/label.
+- Reduces the risk of a container with stale environment variables drifting in behavior.
+- Changes are easy to trace through Git revisions.
 
-Điểm cần cân nhắc là thao tác khẩn cấp qua environment variable hoặc command line sẽ không ghi đè remote nếu chính sách không cho phép. Nếu cần cơ chế override khẩn cấp, phải thiết kế một ngoại lệ có kiểm soát, thay vì thêm biến môi trường tùy ý.
+The trade-off is that emergency operations via environment variables or command-line arguments will not override remote values unless the policy permits it. If an emergency override mechanism is required, design a controlled exception rather than adding arbitrary environment variables.
 
-## 5. Chính sách B: cho phép runtime override có giới hạn
+## 5. Policy B: Allowing Bounded Runtime Overrides
 
-Một số nền tảng cần cho phép operator override một số giá trị bằng environment variable, JVM system property hoặc command line, ví dụ giảm timeout hoặc tạm thời vô hiệu hóa một tính năng. Spring Cloud Config cung cấp các thuộc tính điều khiển remote override.
+Some platforms need to let operators override specific values via environment variables, JVM system properties, or the command line—for example, reducing a timeout or temporarily disabling a feature. Spring Cloud Config provides properties that control remote overrides.
 
-Các thuộc tính này phải được đặt trong **cấu hình từ xa do Config Server cung cấp**, không phải chỉ thêm vào file local của client:
+These properties must be placed in **the remote configuration supplied by Config Server**, not merely added to the client's local file:
 
 ```yaml
-# application.yml trong Git repository
+# application.yml in the Git repository
 spring:
   cloud:
     config:
@@ -140,23 +140,23 @@ spring:
       overrideSystemProperties: false
 ```
 
-Ý nghĩa khái quát:
+General meaning:
 
-| Thuộc tính | Vai trò |
+| Property | Role |
 | --- | --- |
-| `spring.cloud.config.allowOverride` | Cho phép nguồn cục bộ có thể ghi đè remote property source |
-| `spring.cloud.config.overrideNone` | Khi `true`, cho phép các nguồn cục bộ override remote |
-| `spring.cloud.config.overrideSystemProperties` | Điều khiển việc các nguồn hệ thống như environment, system properties và command line có thể override remote hay không |
+| `spring.cloud.config.allowOverride` | Allows local sources to override the remote property source |
+| `spring.cloud.config.overrideNone` | When `true`, allows local sources to override remote |
+| `spring.cloud.config.overrideSystemProperties` | Controls whether system sources such as environment variables, system properties, and command line can override remote |
 
-Với `allowOverride: true`, `overrideNone: false` và `overrideSystemProperties: false`, mục tiêu là cho phép các nguồn hệ thống như environment variables, JVM system properties và command-line arguments override remote, trong khi các file cấu hình local không tự động được ưu tiên hơn remote theo cùng cách.
+With `allowOverride: true`, `overrideNone: false`, and `overrideSystemProperties: false`, the goal is to let system sources such as environment variables, JVM system properties, and command-line arguments override remote values, while local configuration files are not automatically elevated ahead of remote in the same way.
 
-Nếu đặt `overrideNone: true`, các nguồn cục bộ có thể override remote rộng hơn. Chỉ bật khi đã chấp nhận rõ ràng rằng file cấu hình local và các nguồn khác có thể thay đổi giá trị do Config Server cung cấp.
+Setting `overrideNone: true` lets local sources override remote more broadly. Enable it only after explicitly accepting that local configuration files and other sources may alter values supplied by Config Server.
 
-Các cờ này có quy tắc chi tiết phụ thuộc phiên bản Spring Cloud Config. Hãy xác minh với release train đang sử dụng và thử nghiệm bằng một key không nhạy cảm. Đặc biệt, `allowOverride` phải được gửi từ phía server trong property source từ xa; đặt nó ở client không thể tự cấp quyền override cho client.
+The exact rules for these flags depend on the Spring Cloud Config version. Verify with the release train in use and test using a non-sensitive key. In particular, `allowOverride` must be sent from the server side in the remote property source; setting it on the client cannot grant override permission to the client itself.
 
-## 6. Ví dụ xung đột có thể tái lập
+## 6. A Reproducible Conflict Example
 
-Giả sử `orders-service-prod.yml` trong Git đặt:
+Suppose `orders-service-prod.yml` in Git sets:
 
 ```yaml
 orders:
@@ -164,7 +164,7 @@ orders:
     read-timeout: 10s
 ```
 
-File local `config/common.yml` đặt:
+Local file `config/common.yml` sets:
 
 ```yaml
 orders:
@@ -172,56 +172,56 @@ orders:
     read-timeout: 8s
 ```
 
-Biến môi trường của container đặt:
+The container environment variable sets:
 
 ```text
 ORDERS_HTTP_READTIMEOUT=3s
 ```
 
-Tham số dòng lệnh đặt:
+The command-line argument sets:
 
 ```text
 --orders.http.read-timeout=2s
 ```
 
-Có thể kiểm tra theo từng tình huống:
+You can test each scenario:
 
-| Tình huống | Chính sách | Giá trị dự kiến |
+| Scenario | Policy | Expected Value |
 | --- | --- | --- |
-| Chỉ có Git remote | Config Server authoritative | `10s` |
-| Git remote và local file | Remote authoritative | `10s` |
-| Git remote và environment variable | Runtime override được cho phép | `3s` |
-| Git remote và command line | Runtime override được cho phép | `2s` |
-| Local file đứng sau file defaults trong imports, không có remote key | Config Data import order | Giá trị từ import đứng sau |
+| Git remote only | Config Server authoritative | `10s` |
+| Git remote and local file | Remote authoritative | `10s` |
+| Git remote and environment variable | Runtime override allowed | `3s` |
+| Git remote and command line | Runtime override allowed | `2s` |
+| Local file placed after defaults file in imports, no remote key | Config Data import order | Value from the later import |
 
-Tên biến môi trường theo quy tắc relaxed binding: viết hoa, thay dấu chấm bằng dấu gạch dưới và loại bỏ dấu gạch ngang. Vì vậy `orders.http.read-timeout` trở thành `ORDERS_HTTP_READTIMEOUT`.
+The environment variable name follows relaxed binding rules: uppercase, replacing dots with underscores, and removing hyphens. Thus `orders.http.read-timeout` becomes `ORDERS_HTTP_READTIMEOUT`.
 
-Đây là các kết quả mong đợi theo chính sách đã mô tả; phải xác nhận bằng phiên bản Spring Boot/Spring Cloud thực tế. Nếu kết quả khác, hãy kiểm tra response Environment của Config Server, các remote override flags và property source ở client.
+These are expected outcomes under the described policy; confirm them against your actual Spring Boot/Spring Cloud version. If the outcome differs, inspect Config Server's `Environment` response, remote override flags, and client-side property sources.
 
-## 7. Kiểm tra remote response trước khi kiểm tra client
+## 7. Check the Remote Response Before Checking the Client
 
-Trước tiên, xác nhận Config Server trả đúng dữ liệu:
+First, confirm Config Server returns the right data:
 
 ```bash
 curl http://localhost:8888/orders-service/prod/main
 ```
 
-Trong JSON response, kiểm tra:
+In the JSON response, check:
 
-- `name` có phải `orders-service`.
-- `profiles` có chứa `prod`.
-- `label` và revision Git có đúng bản phát hành.
-- `propertySources` có chứa key `orders.http.read-timeout`.
-- Key có xuất hiện trong nhiều source hay không.
-- Thứ tự source có phù hợp với chính sách đã thiết kế.
+- Whether `name` is `orders-service`.
+- Whether `profiles` includes `prod`.
+- Whether `label` and the Git revision match the release.
+- Whether `propertySources` contains key `orders.http.read-timeout`.
+- Whether the key appears in multiple sources.
+- Whether the source order matches the designed policy.
 
-Nếu Config Server trả `10s` đúng như repository, nhưng client đọc `3s`, vấn đề nằm ở bước hợp nhất phía client hoặc ở nguồn khác có quyền override. Nếu Config Server trả `8s` hoặc giá trị khác, cần kiểm tra file/profile/label và thứ tự property source ở server trước.
+If Config Server returns `10s` matching the repository, yet the client reads `3s`, the issue lies in client-side merging or another source permitted to override. If Config Server returns `8s` or another value, inspect files/profile/label and server-side property source order first.
 
-Không lưu response chứa password hoặc token vào file chia sẻ. Khi debug bằng script, chỉ in tên property source, revision và sự hiện diện của key; không in giá trị secret.
+Do not save responses containing passwords or tokens to shared files. When debugging with scripts, print only property source names, revisions, and key presence; never print secret values.
 
-## 8. Kiểm tra giá trị hiệu lực trong Spring Environment
+## 8. Verifying Effective Values in Spring Environment
 
-Có thể expose Actuator endpoint `env` và `configprops` trong môi trường kiểm thử:
+You can expose Actuator endpoints `env` and `configprops` in a test environment:
 
 ```yaml
 management:
@@ -231,15 +231,15 @@ management:
         include: health,env,configprops
 ```
 
-Sau khi ứng dụng khởi động, truy vấn key cụ thể:
+After the application starts, query the specific key:
 
 ```bash
 curl http://localhost:8080/actuator/env/orders.http.read-timeout
 ```
 
-Response có thể cho biết giá trị và nguồn property source, tùy phiên bản Actuator và chính sách sanitization. Endpoint `configprops` giúp kiểm tra giá trị đã bind vào bean cấu hình. Chỉ bật các endpoint này trong mạng quản trị, bật xác thực và phân quyền; không expose công khai vì có thể làm lộ cấu hình nhạy cảm.
+The response can show the value and property source, depending on the Actuator version and sanitization policy. The `configprops` endpoint lets you verify values bound into configuration beans. Only enable these endpoints on administrative networks with authentication and authorization; never expose them publicly, as they can leak sensitive configuration.
 
-Có thể kiểm tra từ code bằng `Environment`:
+You can check from code via `Environment`:
 
 ```java
 @Component
@@ -258,7 +258,7 @@ public class ConfigDiagnostics {
 }
 ```
 
-Để quan sát thứ tự PropertySource mà không in giá trị secret:
+To observe `PropertySource` order without printing secret values:
 
 ```java
 @Component
@@ -281,11 +281,11 @@ public class PropertySourceReporter {
 }
 ```
 
-Đoạn code chỉ in tên nguồn có chứa key, không in giá trị. Dùng nó trong môi trường kiểm thử hoặc công cụ chẩn đoán nội bộ; tránh tạo log quá nhiều khi ứng dụng khởi động.
+This snippet prints only the names of sources containing the key, not the values. Use it in test environments or internal diagnostic tools; avoid generating excessive logs during application startup.
 
-## 9. Kiểm thử binding bằng Spring Boot
+## 9. Testing Binding with Spring Boot
 
-Một bean cấu hình có kiểu rõ ràng giúp kiểm tra giá trị cuối cùng:
+A strongly typed configuration bean makes verifying the final value straightforward:
 
 ```java
 @ConfigurationProperties(prefix = "orders.http")
@@ -295,7 +295,7 @@ public record OrdersHttpProperties(
 }
 ```
 
-Đăng ký lớp bằng `@ConfigurationPropertiesScan` hoặc `@EnableConfigurationProperties`:
+Register the class with `@ConfigurationPropertiesScan` or `@EnableConfigurationProperties`:
 
 ```java
 @SpringBootApplication
@@ -307,7 +307,7 @@ public class OrdersApplication {
 }
 ```
 
-Có thể viết integration test để xác nhận client nhận giá trị remote khi không có runtime override:
+You can write an integration test to confirm the client receives remote values when no runtime override is present:
 
 ```java
 @SpringBootTest(properties = {
@@ -335,25 +335,25 @@ class RemoteConfigurationIT {
 }
 ```
 
-Test này cần Config Server đang chạy và repository có cấu hình đúng. Nó xác nhận cả giá trị trong Environment và kết quả binding. Đảm bảo môi trường test không vô tình có biến môi trường hoặc command line đang ghi đè key.
+This test requires Config Server to be running with the repository properly configured. It verifies both the value in `Environment` and the bound result. Ensure the test environment does not accidentally have an environment variable or command-line argument overriding the key.
 
-Để kiểm tra chính sách runtime override, khởi động cùng ứng dụng với biến môi trường hoặc command line theo từng lần chạy. Ví dụ:
+To test the runtime override policy, launch the same application with an environment variable or command-line argument per run. For example:
 
 ```bash
 ORDERS_HTTP_READTIMEOUT=3s java -jar orders-service.jar
 ```
 
-Hoặc:
+Or:
 
 ```bash
 java -jar orders-service.jar --orders.http.read-timeout=2s
 ```
 
-Với chính sách B, kiểm tra Actuator hoặc một test endpoint không nhạy cảm để xác nhận giá trị runtime đã thắng. Với chính sách A, xác nhận giá trị remote vẫn giữ nguyên. Không cần viết một test riêng cho mọi biến thể; chọn các xung đột đại diện cho từng loại nguồn và kiểm tra trong CI hoặc môi trường tích hợp.
+Under Policy B, check Actuator or a non-sensitive test endpoint to confirm the runtime value won. Under Policy A, confirm the remote value remains unchanged. You do not need a separate test for every permutation; select representative conflicts for each source type and verify them in CI or an integration environment.
 
-## 10. Kiểm thử xung đột giữa nhiều file Config Data
+## 10. Testing Conflicts Among Multiple Config Data Files
 
-Có thể kiểm tra thứ tự giữa các import cục bộ mà không cần Config Server. Ví dụ:
+You can test the ordering of local imports without Config Server. For example:
 
 ```yaml
 spring:
@@ -379,43 +379,42 @@ orders:
     read-timeout: 8s
 ```
 
-Với thứ tự import trên, location được import sau có thể ghi đè giá trị của location trước. Có thể đảo hai dòng import rồi khởi động lại để xác nhận kết quả thay đổi. Lưu ý rằng đây là thử nghiệm thứ tự Config Data cục bộ; khi thêm Config Server, remote property source còn chịu chính sách override của Spring Cloud Config.
+With the import order above, the location imported later can override the value from the earlier location. You can swap the two import lines and restart to confirm the result changes. Note that this tests local Config Data ordering; when Config Server is added, remote property sources are also subject to Spring Cloud Config's override policy.
 
-## 11. Quy tắc thiết kế để tránh xung đột
+## 11. Design Rules to Prevent Conflicts
 
-Một chính sách dễ vận hành thường có các nguyên tắc sau:
+An easy-to-operate policy usually follows these principles:
 
-- Mỗi key có một nguồn sở hữu chính; tránh ghi trùng cùng một key ở nhiều backend.
-- Cấu hình dùng chung và cấu hình theo profile có quy ước tên file rõ ràng.
-- Chọn rõ Config Server authoritative hay cho phép runtime override có giới hạn.
-- Đặt remote override flags ở repository từ xa theo đúng tài liệu phiên bản đang dùng.
-- Dành environment variables và command line cho những override runtime đã được phê duyệt.
-- Không dùng override để che giấu lỗi cấu hình bắt buộc hoặc bỏ qua validation.
-- Kiểm tra response Environment trước, sau đó kiểm tra Environment và bean binding ở client.
-- Ghi nhận application, profile, label, Git revision và chính sách override của từng lần triển khai.
-- Bảo vệ Actuator và không in giá trị secret khi chẩn đoán.
+- Every key has one primary owning source; avoid duplicating the same key across multiple backends.
+- Shared configuration and profile-specific configuration follow clear filename conventions.
+- Explicitly choose whether Config Server is authoritative or allows bounded runtime overrides.
+- Place remote override flags in the remote repository according to the documentation for your version.
+- Reserve environment variables and command-line arguments for approved runtime overrides.
+- Never use overrides to mask missing required configuration or bypass validation.
+- Check the server's `Environment` response first, then check `Environment` and bean binding on the client.
+- Record the application, profile, label, Git revision, and override policy for each deployment.
+- Protect Actuator and never print secret values during diagnostics.
 
-Khi có xung đột, hãy xác định key, liệt kê mọi nguồn đang cung cấp key đó, xác định chính sách đã chọn và kiểm tra nguồn thắng. Không nên chữa từng trường hợp bằng cách thêm một giá trị vào file ngẫu nhiên; hãy sửa ownership hoặc chính sách chung để các instance có cùng kết quả.
+When a conflict occurs, identify the key, list every source providing that key, determine the chosen policy, and inspect the winning source. Do not patch individual cases by adding a value to an arbitrary file; fix ownership or the shared policy so all instances produce the same result.
 
-## 12. Quy trình review một thay đổi cấu hình
+## 12. Review Workflow for a Configuration Change
 
-Trước khi phát hành một thay đổi có thể ghi đè key hiện có, reviewer có thể thực hiện:
+Before releasing a change that could override an existing key, reviewers can follow these steps:
 
-1. Tìm các file hoặc backend đang khai báo key đó.
-2. Xác định nguồn sở hữu theo bảng ownership.
-3. Kiểm tra profile và label của môi trường mục tiêu.
-4. Đánh giá thay đổi có tác động đến các ứng dụng khác hay không.
-5. Kiểm tra remote override flags và các nguồn runtime được phép.
-6. Chạy test binding và test xung đột đại diện.
-7. Kiểm tra response Environment và revision Git.
-8. Triển khai thử, theo dõi metric/log và xác nhận các instance cùng nhận giá trị.
-9. Ghi lại revision và rollback plan nếu thay đổi gây lỗi.
+1. Find all files or backends declaring that key.
+2. Identify the owning source from the ownership table.
+3. Verify the profile and label of the target environment.
+4. Assess whether the change affects other applications.
+5. Check remote override flags and permitted runtime sources.
+6. Run binding tests and representative conflict tests.
+7. Check the `Environment` response and Git revision.
+8. Perform a staged rollout, monitor metrics/logs, and confirm instances receive the same value.
+9. Record the revision and a rollback plan in case the change causes errors.
 
-Quy trình này đặc biệt quan trọng với các key điều khiển timeout, retry, connection pool, feature flag và endpoint dịch vụ. Một giá trị bị override có thể làm tăng tải, thay đổi hành vi retry hoặc khiến một dịch vụ kết nối sang môi trường không mong muốn.
+This workflow is especially important for keys controlling timeouts, retries, connection pools, feature flags, and service endpoints. An unexpected overridden value can increase load, alter retry behavior, or cause a service to connect to an unintended environment.
 
-## 13. Kết luận vận hành
+## 13. Operational Conclusion
 
-Thứ tự ưu tiên là một phần của thiết kế hệ thống cấu hình. Config Server có thể tập trung quyền quyết định, hoặc cho phép một số nguồn runtime override trong phạm vi giới hạn. Cả hai mô hình đều có thể hoạt động tốt nếu quyền sở hữu key rõ ràng, các cờ override được đặt đúng phía server và xung đột được kiểm thử trước khi phát hành.
+Precedence order is part of configuration system design. Config Server can centralize decision-making authority, or allow specific runtime sources to override within defined bounds. Both models work well when key ownership is clear, override flags are properly placed on the server side, and conflicts are tested before release.
 
-Hãy coi một cấu hình hợp lệ là cấu hình có thể giải thích được: biết key đến từ đâu, vì sao nguồn đó thắng, thuộc phiên bản nào và cách kiểm tra lại kết quả trên từng client. Khi nhóm duy trì được quy tắc này, việc thay đổi cấu hình cho nhiều ứng dụng Spring Boot sẽ dễ review, dễ truy vết và ít tạo ra sai khác khó chẩn đoán giữa các môi trường.
-
+Treat a valid configuration as one that is explainable: you know where the key came from, why that source won, which version it belongs to, and how to re-verify the result on every client. When a team maintains this discipline, configuration changes across multiple Spring Boot applications remain easy to review, easy to trace, and far less likely to cause hard-to-diagnose drift between environments.

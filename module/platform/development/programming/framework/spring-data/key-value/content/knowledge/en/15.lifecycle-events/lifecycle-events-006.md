@@ -1,22 +1,22 @@
-# Đọc khóa, keyspace, kiểu dữ liệu và dữ liệu kèm sự kiện
+# Reading Keys, Keyspaces, Data Types, and Event Payloads
 
-Trong Spring Data KeyValue, một entity thường được định danh bằng keyspace và key (ID). Khi một thao tác lưu trữ phát ra sự kiện, phần metadata đi kèm giúp listener biết sự kiện liên quan đến nhóm dữ liệu nào, khóa nào, kiểu entity nào và payload nào.
+In Spring Data KeyValue, an entity is typically identified by a keyspace and a key (ID). When a storage operation emits an event, the accompanying metadata tells listeners which data group, which key, which entity type, and which payload the event relates to.
 
-Đọc đúng các thông tin này rất hữu ích khi xây dựng audit log, đồng bộ dữ liệu, cache invalidation, giám sát hoặc tích hợp với các thành phần khác. Tuy nhiên, cần tách bạch **metadata định danh** với **payload entity**, đồng thời xác định rõ event đến từ Spring Data infrastructure, adapter hay do ứng dụng tự phát.
+Reading this information accurately is essential when building audit logs, data synchronization, cache invalidation, monitoring, or integration with other components. However, you must separate **identifying metadata** from the **entity payload**, and clearly determine whether the event comes from Spring Data infrastructure, the adapter, or the application itself.
 
-Một sự kiện có thể mang các thông tin:
+An event can carry the following information:
 
-- **Keyspace:** nhóm logic chứa bản ghi, ví dụ customers.
-- **Key / ID:** định danh bản ghi trong keyspace, ví dụ cus-001.
-- **Type:** kiểu entity liên quan, ví dụ Customer.
-- **Value / payload:** dữ liệu entity hoặc dữ liệu mô tả thao tác.
-- **Source / operation:** thành phần phát sự kiện hoặc loại thao tác, nếu event contract có cung cấp.
+- **Keyspace:** the logical group containing the record, e.g., customers.
+- **Key / ID:** the record identifier within the keyspace, e.g., cus-001.
+- **Type:** the related entity type, e.g., Customer.
+- **Value / payload:** the entity data or operation-describing data.
+- **Source / operation:** the component that published the event or the operation type, if provided by the event contract.
 
-Không phải mọi adapter đều phát cùng một loại event hoặc cung cấp cùng payload. Hãy kiểm tra hợp đồng event của adapter và phiên bản Spring Data KeyValue đang dùng trước khi phụ thuộc vào một accessor cụ thể.
+Not every adapter publishes the same event types or provides the same payloads. Verify the event contract of your adapter and Spring Data KeyValue version before relying on any specific accessor.
 
-## 1. Phân biệt key, keyspace, type và value
+## 1. Distinguishing Key, Keyspace, Type, and Value
 
-Giả sử ứng dụng lưu một khách hàng:
+Suppose the application stores a customer:
 
 ```java
 @KeySpace("customers")
@@ -30,64 +30,64 @@ public class Customer {
 }
 ```
 
-Với một entity có ID cus-001, metadata logic có thể được hiểu như sau:
+For an entity with ID cus-001, the logical metadata can be understood as follows:
 
-| Thành phần | Giá trị ví dụ | Ý nghĩa |
+| Component | Example Value | Meaning |
 |---|---|---|
-| Keyspace | customers | Nhóm logic của entity Customer |
-| Key / ID | cus-001 | Định danh bản ghi trong keyspace |
-| Type | Customer.class | Kiểu Java của entity |
-| Value | Customer instance | Dữ liệu entity được lưu hoặc liên quan đến thao tác |
+| Keyspace | customers | Logical group of the Customer entity |
+| Key / ID | cus-001 | Record identifier within the keyspace |
+| Type | Customer.class | Java class of the entity |
+| Value | Customer instance | Entity data stored or involved in the operation |
 
-Cặp keyspace và key tạo ra định danh logic:
+The keyspace and key pair forms the logical identifier:
 
 ```text
 ("customers", "cus-001")
 ```
 
-Một entity Order có thể có cùng key cus-001 nhưng nằm trong keyspace orders. Vì vậy, chỉ ghi key mà bỏ qua keyspace có thể làm log hoặc hệ thống downstream không phân biệt được hai bản ghi.
+An Order entity could have the same key cus-001 while residing in the orders keyspace. Therefore, logging only the key and omitting the keyspace can prevent logs or downstream systems from distinguishing the two records.
 
-Type và value cũng khác nhau. Type cho biết lớp dữ liệu; value là instance chứa giá trị thực tế. Payload có thể là entity, một projection, một cấu trúc dữ liệu hoặc thậm chí không có giá trị nếu event chỉ mô tả việc xóa.
+Type and value also differ. Type identifies the data class; value is the instance holding the actual data. The payload may be an entity, a projection, a data structure, or even absent if the event only describes a deletion.
 
-## 2. Sự kiện trong Spring và Spring Data KeyValue
+## 2. Events in Spring and Spring Data KeyValue
 
-Spring ApplicationEvent là cơ chế truyền thông điệp trong phạm vi ApplicationContext. Thành phần phát event sử dụng ApplicationEventPublisher; listener có thể nhận event bằng @EventListener hoặc implement ApplicationListener.
+Spring `ApplicationEvent` is a messaging mechanism scoped to an `ApplicationContext`. Event publishers use `ApplicationEventPublisher`; listeners can receive events via `@EventListener` or by implementing `ApplicationListener`.
 
-Trong Spring Data, các module và adapter có thể phát event riêng để thông báo thao tác lưu trữ. Một event thuộc hạ tầng KeyValue có thể mang metadata keyspace, key/ID và dữ liệu liên quan. Nhưng không nên suy luận rằng mọi lệnh save, insert, update, delete hoặc mọi adapter đều phát một chuỗi event giống nhau.
+In Spring Data, modules and adapters can publish their own events to notify about storage operations. An event from the KeyValue infrastructure can carry keyspace, key/ID, and related data metadata. However, do not infer that every save, insert, update, delete command or every adapter emits the exact same sequence of events.
 
-Cần phân biệt ba nguồn event:
+Distinguish three sources of events:
 
-1. **Store/infrastructure event:** do module hoặc adapter phát ra theo hợp đồng của nó.
-2. **Domain event:** do aggregate hoặc mô hình miền nghiệp vụ công bố, thường thông qua cơ chế repository domain events của Spring Data.
-3. **Application event do ứng dụng tự phát:** do service phát khi một hành động nghiệp vụ hoàn tất hoặc đạt một mốc cụ thể.
+1. **Store/infrastructure event:** emitted by the module or adapter according to its own contract.
+2. **Domain event:** published by an aggregate or domain model, typically via Spring Data's repository domain events mechanism.
+3. **Application-published event:** published by a service when a business action completes or reaches a specific milestone.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
     A["Service / Repository"]
     B["KeyValueTemplate"]
     C["KeyValueAdapter"]
-    D["Backend lưu trữ"]
+    D["Storage backend"]
     E["Event publisher"]
     F["ApplicationEvent"]
     G["@EventListener"]
     H["Audit / cache / integration"]
 
     A --> B --> C --> D
-    B -. "nếu infrastructure phát event" .-> E
-    C -. "nếu adapter phát event" .-> E
+    B -. "if infrastructure publishes event" .-> E
+    C -. "if adapter publishes event" .-> E
     A -. "domain/application event" .-> E
     E --> F --> G --> H
 ```
 
-Sơ đồ cho thấy event có thể được phát ở nhiều tầng. Điểm phát và thời điểm phát phụ thuộc implementation. Không nên giả định event luôn được phát sau khi dữ liệu đã commit bền vững, đặc biệt khi adapter chỉ lưu trong bộ nhớ hoặc không có transaction.
+The diagram shows that events can be published at multiple layers. Where and when an event is published depends on the implementation. Do not assume an event is always published after data is durably committed, especially when the adapter only stores data in memory or lacks transactions.
 
-## 3. Đọc metadata từ KeyValueEvent
+## 3. Reading Metadata from KeyValueEvent
 
-Khi phiên bản Spring Data KeyValue hoặc adapter sử dụng cung cấp `KeyValueEvent`, hãy xem event đó là hợp đồng dữ liệu cụ thể của module. Những thông tin cần kiểm tra là keyspace, key/ID, type và value.
+When the Spring Data KeyValue version or adapter in use provides `KeyValueEvent`, treat that event as a module-specific data contract. The fields to inspect are keyspace, key/ID, type, and value.
 
-Một listener có thể được viết theo dạng:
+A listener can be written like this:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -116,11 +116,11 @@ public class KeyValueEventLogger {
 }
 ```
 
-Tên accessor cụ thể cần đối chiếu với Javadoc của release train đang dùng. Một số API có thể gọi định danh là ID thay vì key; khi đó hãy dùng accessor tương ứng mà event class cung cấp. Nếu event có type metadata riêng, ưu tiên metadata đó thay vì luôn suy ra type từ payload, vì payload có thể null hoặc không phải entity gốc.
+Exact accessor names should be verified against the Javadoc for the release train in use. Some APIs may name the identifier ID rather than key; use the corresponding accessor provided by the event class. If the event includes dedicated type metadata, prefer that metadata over inferring the type from the payload, since the payload may be null or not the original entity.
 
-Đừng ép cast payload sang Customer trước khi kiểm tra type. Một event có thể liên quan đến nhiều entity hoặc một thao tác xóa không mang entity đầy đủ.
+Do not cast the payload to Customer before checking its type. An event may relate to multiple entities or a delete operation that carries no full entity.
 
-Ví dụ kiểm tra type an toàn:
+Safe type-checking example:
 
 ```java
 Object value = event.getValue();
@@ -130,23 +130,23 @@ if (value instanceof Customer customer) {
 }
 ```
 
-Nếu payload là null hoặc kiểu khác Customer, listener vẫn có thể xử lý metadata mà không ném ClassCastException.
+If the payload is null or a type other than Customer, the listener can still process metadata without throwing `ClassCastException`.
 
-## 4. Phân tích payload và kiểu dữ liệu
+## 4. Analyzing Payloads and Data Types
 
-Payload không phải lúc nào cũng là entity đầy đủ. Tùy loại event và thời điểm phát, value có thể là:
+The payload is not always a complete entity. Depending on the event type and publishing time, value can be:
 
-- Entity trước khi lưu.
-- Entity sau khi chuyển đổi hoặc cập nhật.
-- Giá trị được đọc từ backend.
-- ID hoặc dữ liệu tối thiểu phục vụ event.
-- Null đối với một số thao tác hoặc event không mang payload.
+- The entity before saving.
+- The entity after conversion or update.
+- The value read from the backend.
+- An ID or minimal data for the event.
+- Null for certain operations or payload-free events.
 
-Vì vậy, listener nên kiểm tra payload trước khi đọc thuộc tính:
+Therefore, listeners should check the payload before reading properties:
 
 ```java
 if (value == null) {
-    // Chỉ xử lý metadata: keyspace, key và loại thao tác.
+    // Process metadata only: keyspace, key, and operation type.
     return;
 }
 
@@ -155,13 +155,13 @@ if (value instanceof Customer customer) {
 }
 ```
 
-Nếu event có trường type rõ ràng, hãy dùng trường đó để xác định kiểu entity ngay cả khi payload không có. Nếu không có type metadata, `value.getClass()` chỉ cho biết kiểu runtime của object đang được đính kèm, không nhất thiết là kiểu persistent entity gốc nếu payload đã được chuyển thành DTO hoặc wrapper.
+If the event has an explicit type field, use that field to identify the entity type even when the payload is absent. If there is no type metadata, `value.getClass()` only reveals the runtime class of the attached object, which is not necessarily the original persistent entity class if the payload was converted to a DTO or wrapper.
 
-Không nên serialize payload tùy tiện để ghi log. Entity có thể chứa email, số điện thoại, token hoặc thông tin riêng tư. Hãy chọn một tập field cho phép ghi nhận và che dữ liệu nhạy cảm.
+Do not blindly serialize payloads for logging. Entities may contain emails, phone numbers, tokens, or private information. Select an allowlisted set of fields to record and mask sensitive data.
 
-## 5. Đăng ký listener bằng @EventListener
+## 5. Registering Listeners with @EventListener
 
-`@EventListener` là cách ngắn gọn để lắng nghe event trong Spring ApplicationContext:
+`@EventListener` is a concise way to listen for events in the Spring ApplicationContext:
 
 ```java
 import org.springframework.context.event.EventListener;
@@ -179,15 +179,15 @@ public class CustomerLifecycleListener {
 }
 ```
 
-Spring phát hiện bean listener khi component scanning hoạt động. Khi event có kiểu phù hợp được publish trong ApplicationContext, method listener được gọi.
+Spring detects listener beans when component scanning is active. When a matching event is published in the ApplicationContext, the listener method is invoked.
 
-Một listener có thể nhận event cụ thể thay vì nhận mọi ApplicationEvent. Cách này giảm nhánh kiểm tra kiểu và giúp hợp đồng của listener rõ ràng hơn.
+A listener can accept a specific event rather than every ApplicationEvent. This reduces type-checking branches and makes the listener's contract clearer.
 
-Nếu cần xử lý nhiều event khác nhau, có thể khai báo nhiều method listener hoặc dùng một method nhận interface/base type chung mà các event triển khai. Hãy tránh một listener tổng quát quá lớn phải tự phân tích hàng loạt kiểu không liên quan.
+If you need to handle multiple distinct events, declare multiple listener methods or use a method accepting a common interface/base type implemented by those events. Avoid an overly broad generic listener that has to manually parse many unrelated types.
 
-## 6. Tự định nghĩa event mang đủ metadata
+## 6. Defining Custom Events with Full Metadata
 
-Nếu adapter hiện tại không phát event có metadata mà ứng dụng cần, hãy định nghĩa application event rõ ràng ở tầng service. Ví dụ dùng Java record:
+If the current adapter does not emit events containing the metadata your application needs, define explicit application events at the service layer. Example using a Java record:
 
 ```java
 public record CustomerChangedEvent(
@@ -200,7 +200,7 @@ public record CustomerChangedEvent(
 }
 ```
 
-Enum mô tả loại thay đổi:
+Enum describing the change type:
 
 ```java
 public enum ChangeKind {
@@ -210,7 +210,7 @@ public enum ChangeKind {
 }
 ```
 
-Service publish event sau khi thao tác lưu thành công theo hợp đồng của adapter:
+The service publishes the event after the save operation succeeds per the adapter's contract:
 
 ```java
 import org.springframework.context.ApplicationEventPublisher;
@@ -247,26 +247,26 @@ public class CustomerService {
 }
 ```
 
-Ví dụ trên minh họa application event do service phát. Trong ứng dụng thực tế, cần xác định CREATED hay UPDATED dựa trên quy tắc nghiệp vụ hoặc trạng thái trước khi lưu; đoạn code dùng UPDATED như một giá trị minh họa đơn giản.
+The example above illustrates an application event published by a service. In a real application, determine `CREATED` vs. `UPDATED` from business rules or pre-save state; the snippet uses `UPDATED` simply as an illustrative value.
 
-Với thao tác xóa, payload entity có thể không còn sẵn sau khi xóa. Nếu listener cần dữ liệu trước khi xóa, service nên đọc entity trước, thực hiện delete, rồi phát event có payload snapshot phù hợp. Nếu chỉ cần metadata, event có thể chứa keyspace, key, type và changeKind mà không cần toàn bộ entity.
+For delete operations, the entity payload may no longer be available afterward. If listeners need data prior to deletion, the service should read the entity first, perform the delete, and then publish an event with an appropriate snapshot payload. If only metadata is required, the event can carry keyspace, key, type, and changeKind without the full entity.
 
-## 7. Phân biệt domain event và store event
+## 7. Distinguishing Domain Events from Store Events
 
-Domain event biểu đạt một điều có ý nghĩa trong nghiệp vụ, ví dụ CustomerRegistered hoặc OrderCancelled. Store event mô tả một thao tác ở tầng lưu trữ, ví dụ một key được ghi hoặc xóa.
+A domain event expresses something meaningful in the business domain, such as `CustomerRegistered` or `OrderCancelled`. A store event describes a storage-layer operation, such as a key being written or deleted.
 
-| Tiêu chí | Domain event | Store/infrastructure event |
+| Criterion | Domain event | Store/infrastructure event |
 |---|---|---|
-| Ý nghĩa | Một điều đã xảy ra trong miền nghiệp vụ | Một thao tác hoặc thay đổi ở tầng lưu trữ |
-| Nguồn phát | Aggregate/service/domain layer | Spring Data module hoặc adapter |
-| Payload | Dữ liệu nghiệp vụ cần cho consumer | Keyspace, key, type, value hoặc metadata thao tác |
-| Phụ thuộc backend | Thấp hơn | Có thể phụ thuộc adapter |
-| Ví dụ | CustomerRegistered | KeyValueEvent |
-| Consumer thường dùng | Notification, workflow, integration | Audit kỹ thuật, cache invalidation, monitoring |
+| Meaning | Something that occurred in the business domain | An operation or change at the storage layer |
+| Source | Aggregate/service/domain layer | Spring Data module or adapter |
+| Payload | Business data needed by consumers | Keyspace, key, type, value, or operation metadata |
+| Backend coupling | Lower | May depend on the adapter |
+| Example | CustomerRegistered | KeyValueEvent |
+| Typical consumers | Notifications, workflows, integrations | Technical audits, cache invalidation, monitoring |
 
-Spring Data repository hỗ trợ domain events thông qua `@DomainEvents` và `@AfterDomainEventPublication` trong các aggregate phù hợp. Cơ chế này cho phép repository công bố các domain event được aggregate cung cấp khi các thao tác repository liên quan được gọi.
+Spring Data repositories support domain events via `@DomainEvents` and `@AfterDomainEventPublication` on suitable aggregates. This mechanism lets repositories publish domain events supplied by an aggregate when relevant repository operations are called.
 
-Ví dụ:
+Example:
 
 ```java
 import java.util.Collection;
@@ -301,20 +301,20 @@ public class Customer extends AbstractAggregateRoot<Customer> {
 }
 ```
 
-Trong ví dụ, `CustomerRegistered` là domain event. `AbstractAggregateRoot` giữ các event đã đăng ký và cung cấp chúng cho repository infrastructure theo hợp đồng Spring Data. Hãy xác nhận repository implementation đang dùng hỗ trợ cơ chế domain events trong phiên bản dự án.
+In this example, `CustomerRegistered` is a domain event. `AbstractAggregateRoot` holds registered events and exposes them to repository infrastructure per the Spring Data contract. Verify that the repository implementation you use supports the domain events mechanism in your project's version.
 
-Không dùng domain event để thay thế metadata keyspace/key nếu consumer cần biết chi tiết lưu trữ. Ngược lại, không để domain consumer phụ thuộc vào một event kỹ thuật chỉ vì nó được phát sau thao tác ghi.
+Do not use domain events to replace keyspace/key metadata when consumers need storage details. Conversely, do not couple domain consumers to a technical event solely because it is emitted after a write operation.
 
-## 8. Thời điểm phát event và tính nhất quán
+## 8. Event Timing and Consistency
 
-`ApplicationEventPublisher` mặc định phát event đồng bộ trong ApplicationContext. Listener có thể chạy ngay trong luồng gọi publishEvent. Điều này có nghĩa:
+By default, `ApplicationEventPublisher` publishes events synchronously within the ApplicationContext. Listeners may execute immediately inside the `publishEvent` call flow. This means:
 
-- Listener chậm có thể làm chậm thao tác gọi.
-- Exception từ listener đồng bộ có thể ảnh hưởng luồng xử lý tùy multicaster và cấu hình.
-- Event được phát sau một lệnh save không tự bảo đảm dữ liệu đã commit trong một transaction bên ngoài.
-- Nếu thao tác lưu không transactional, event chỉ phản ánh vị trí trong luồng chương trình nơi publisher được gọi.
+- A slow listener can slow down the calling operation.
+- Exceptions from synchronous listeners can affect the execution flow depending on the multicaster and configuration.
+- An event published after a save call does not automatically guarantee that data has committed in an outer transaction.
+- If the save operation is non-transactional, the event only reflects the point in program execution where the publisher was called.
 
-Nếu ứng dụng dùng transaction manager và cần listener chỉ chạy sau commit, có thể dùng `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`:
+If the application uses a transaction manager and requires listeners to run only after commit, you can use `@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)`:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -326,18 +326,18 @@ public class CustomerAfterCommitListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onCustomerChanged(CustomerChangedEvent event) {
-        // Chỉ xử lý sau commit khi có transaction phù hợp.
+        // Process only after commit when an appropriate transaction exists.
     }
 }
 ```
 
-Cơ chế này chỉ có ý nghĩa khi event được publish trong transaction được Spring quản lý và có transaction synchronization phù hợp. Nếu không có transaction đang hoạt động, listener transactional có thể không được gọi theo cách mà ứng dụng kỳ vọng; cần kiểm tra cấu hình fallbackExecution nếu muốn xử lý cả trường hợp đó.
+This mechanism is meaningful only when the event is published inside a Spring-managed transaction with suitable transaction synchronization. If no transaction is active, a transactional listener may not execute as expected; check the `fallbackExecution` setting if you also want to handle that case.
 
-MapKeyValueAdapter lưu trong bộ nhớ và bản thân nó không cung cấp transaction bền vững. Không dùng `AFTER_COMMIT` để suy ra Map adapter có khả năng rollback hoặc bảo đảm durability.
+`MapKeyValueAdapter` stores data in memory and does not provide durable transactions by itself. Do not use `AFTER_COMMIT` to infer that the Map adapter supports rollback or guarantees durability.
 
-## 9. Listener bất đồng bộ và thứ tự xử lý
+## 9. Asynchronous Listeners and Processing Order
 
-Có thể chạy listener bất đồng bộ bằng `@Async` nếu ứng dụng bật async processing:
+You can run listeners asynchronously with `@Async` if the application enables async processing:
 
 ```java
 import org.springframework.scheduling.annotation.Async;
@@ -350,23 +350,23 @@ public class CustomerAsyncListener {
     @Async
     @EventListener
     public void onCustomerChanged(CustomerChangedEvent event) {
-        // Ví dụ: gửi thông tin tới một hệ thống phụ.
+        // Example: send information to a secondary system.
     }
 }
 ```
 
-Cần bật async processing bằng `@EnableAsync` ở cấu hình Spring. Khi listener chạy bất đồng bộ:
+Async processing must be enabled with `@EnableAsync` in Spring configuration. When a listener runs asynchronously:
 
-- Luồng gọi publisher không đợi listener hoàn thành.
-- Thứ tự xử lý giữa nhiều event không được bảo đảm nếu executor không có cấu hình phù hợp.
-- Exception trong listener không quay lại luồng gọi như listener đồng bộ.
-- Ứng dụng cần quản lý executor, queue, retry và shutdown.
+- The thread calling the publisher does not wait for the listener to finish.
+- Processing order across multiple events is not guaranteed unless the executor is configured accordingly.
+- Exceptions in the listener do not propagate back to the caller as with synchronous listeners.
+- The application must manage the executor, queue, retries, and shutdown.
 
-Nếu event quan trọng và không được phép mất khi ứng dụng dừng, ApplicationEvent trong bộ nhớ không đủ. Hãy cân nhắc transactional outbox, message broker hoặc cơ chế lưu event bền vững phù hợp với kiến trúc hệ thống.
+If an event is critical and must not be lost when the application stops, in-memory `ApplicationEvent` is insufficient. Consider a transactional outbox, message broker, or durable event store suited to your system architecture.
 
-## 10. Kiểm tra type và xử lý payload an toàn
+## 10. Type Checking and Safe Payload Handling
 
-Một listener nên xác thực kiểu dữ liệu trước khi sử dụng payload:
+A listener should validate the data type before using the payload:
 
 ```java
 @EventListener
@@ -386,15 +386,15 @@ public void onCustomerChanged(CustomerChangedEvent event) {
 }
 ```
 
-Với event tự định nghĩa, type và payload được kiểm soát bởi ứng dụng. Nếu event đến từ adapter, cần đọc type metadata hoặc kiểm tra `instanceof` theo contract thực tế.
+With self-defined events, type and payload are controlled by the application. If events come from an adapter, read type metadata or check `instanceof` according to the actual contract.
 
-Không nên dùng tên lớp từ một chuỗi không tin cậy để tải class bằng reflection. Nếu event đi qua message broker, hãy dùng schema hoặc allowlist type đã được định nghĩa, rồi validate payload trước khi deserialize.
+Do not use a class name from an untrusted string to load a class via reflection. If events travel through a message broker, use a schema or an allowlist of defined types, and validate the payload before deserializing.
 
-Khi cần tương thích nhiều phiên bản, tránh để consumer phụ thuộc vào tên implementation class cụ thể. Tạo một interface event ở tầng ứng dụng để chuẩn hóa keyspace, key, type và payload mà consumer cần.
+When multi-version compatibility is needed, avoid coupling consumers to specific implementation class names. Create an application-level event interface to standardize the keyspace, key, type, and payload needed by consumers.
 
-## 11. Kiểm thử event listener
+## 11. Testing Event Listeners
 
-Một test nên xác nhận listener đọc đúng metadata và payload. Với application event do service tự phát, có thể kiểm tra publisher được gọi bằng event đúng:
+Tests should confirm that listeners read metadata and payloads accurately. For service-published application events, you can verify that the publisher was invoked with the expected event:
 
 ```java
 import static org.mockito.ArgumentMatchers.any;
@@ -426,65 +426,65 @@ class CustomerServiceTest {
 }
 ```
 
-Đây là ví dụ minh họa; test fixture cần khởi tạo repository, publisher và service bằng mock tương ứng. Test cũng cần import các matcher Mockito được sử dụng.
+This is an illustrative example; the test fixture must initialize the repository, publisher, and service with the appropriate mocks. The test also needs to import the Mockito matchers used.
 
-Nếu kiểm thử event do adapter phát, hãy dùng ApplicationContext và adapter thực tế của module. Xác minh rõ thao tác nào phát event, event được phát khi nào, payload có giá trị gì và hành vi ra sao khi không tìm thấy key.
+When testing adapter-emitted events, use the module's real `ApplicationContext` and adapter. Explicitly verify which operations emit events, when events are published, what values the payload holds, and how missing keys behave.
 
-Các trường hợp nên kiểm tra:
+Cases to verify:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Confirm |
 |---|---|
-| Ghi entity | Keyspace, key và type đúng |
-| Đọc entity | Payload đúng kiểu và đúng dữ liệu |
-| Xóa entity | Event có key và keyspace dù payload có thể vắng mặt |
-| Key không tồn tại | Event có phát hay không theo contract |
-| Hai keyspace cùng ID | Listener phân biệt bằng cả keyspace và key |
-| Payload null | Listener không ném NullPointerException |
-| Event không phải Customer | Listener không cast sai |
-| Listener đồng bộ lỗi | Luồng publish có hành vi lỗi được hiểu rõ |
-| Listener async lỗi | Error được log/monitor/retry theo thiết kế |
+| Write entity | Correct keyspace, key, and type |
+| Read entity | Payload has correct type and data |
+| Delete entity | Event includes key and keyspace even if payload may be absent |
+| Non-existent key | Whether an event is published per contract |
+| Two keyspaces sharing an ID | Listener distinguishes using both keyspace and key |
+| Null payload | Listener does not throw NullPointerException |
+| Non-Customer event | Listener does not perform an invalid cast |
+| Synchronous listener error | Failure behavior of the publishing flow is well understood |
+| Async listener error | Errors are logged/monitored/retried as designed |
 
-## 12. Giới hạn của event khi dùng Map adapter
+## 12. Limitations of Events When Using the Map Adapter
 
-MapKeyValueAdapter giữ dữ liệu trong Map của tiến trình JVM. Event được phát trong ApplicationContext cũng là thông điệp nội bộ của tiến trình, trừ khi ứng dụng tự chuyển tiếp nó ra hệ thống bên ngoài.
+`MapKeyValueAdapter` holds data in a Map within the JVM process. Events published in the ApplicationContext are also process-internal messages unless the application forwards them to an external system.
 
-Một số giới hạn:
+Limitations include:
 
-- Khởi động lại JVM làm mất dữ liệu Map.
-- Event trong bộ nhớ không tự được lưu để phát lại sau restart.
-- Nhiều instance không tự chia sẻ event hoặc Map.
-- Listener thành công không đồng nghĩa dữ liệu đã được sao lưu hoặc commit bền vững.
-- Event không thay thế cơ chế đồng bộ giữa các instance.
+- Restarting the JVM loses Map data.
+- In-memory events are not automatically persisted for replay after restart.
+- Multiple instances do not automatically share events or Maps.
+- A successful listener does not mean data has been backed up or durably committed.
+- Events do not replace cross-instance synchronization mechanisms.
 
-Nếu ứng dụng cần audit bền vững, nên ghi audit record vào nơi lưu trữ phù hợp hoặc gửi event qua message broker. Nếu cần đảm bảo event chỉ được phát khi dữ liệu đã commit, hãy thiết kế transaction/outbox theo khả năng backend; Map adapter không cung cấp đảm bảo đó.
+If the application needs durable audits, write audit records to an appropriate persistent store or send events through a message broker. If you need to guarantee events are emitted only when data commits, design a transaction/outbox solution per backend capabilities; the Map adapter provides no such guarantee.
 
-## 13. Lỗi thường gặp khi đọc event
+## 13. Common Errors When Reading Events
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Keyspace rỗng | Event không mang keyspace hoặc listener dùng nhầm event type | Kiểm tra contract và event source |
-| Chỉ log key nên không phân biệt bản ghi | Bỏ qua keyspace | Luôn ghi cặp keyspace + key |
-| Type khác với entity mong đợi | Payload là DTO/wrapper hoặc event của kiểu khác | Dùng type metadata và kiểm tra instanceof |
-| Payload null | Event chỉ mang metadata hoặc thao tác xóa không giữ entity | Thiết kế listener chấp nhận payload vắng mặt |
-| Không nhận được event | Adapter không publish event hoặc listener không thuộc cùng ApplicationContext | Kiểm tra publisher, adapter và component scan |
-| Listener chạy trước commit | Dùng ApplicationEvent đồng bộ thay vì transactional listener | Dùng transaction event khi backend có transaction |
-| Event bị mất sau restart | Event chỉ nằm trong bộ nhớ | Dùng outbox hoặc broker nếu cần độ bền |
-| Listener làm chậm thao tác lưu | Listener chạy đồng bộ và xử lý lâu | Chuyển phần việc phù hợp sang async hoặc queue |
-| Duplicate event | Retry hoặc nhiều tầng cùng publish | Thiết kế consumer idempotent bằng event ID/business key |
+| Empty keyspace | Event does not carry keyspace or listener uses wrong event type | Check the contract and event source |
+| Logging only key fails to distinguish records | Omitting keyspace | Always record the keyspace + key pair |
+| Type differs from expected entity | Payload is a DTO/wrapper or event belongs to another type | Use type metadata and check instanceof |
+| Null payload | Event only carries metadata or delete operation does not retain entity | Design listeners to accept an absent payload |
+| Events not received | Adapter does not publish events or listener is outside the same ApplicationContext | Check publisher, adapter, and component scan |
+| Listener runs before commit | Using synchronous ApplicationEvent instead of a transactional listener | Use transaction events when the backend supports transactions |
+| Events lost after restart | Events reside only in memory | Use an outbox or broker if durability is required |
+| Listener slows down save operations | Listener runs synchronously and performs slow work | Move suitable work to async or a queue |
+| Duplicate events | Retries or multiple layers publishing the same action | Design idempotent consumers using an event ID/business key |
 
-## 14. Quy trình đọc và xử lý một sự kiện
+## 14. Workflow for Reading and Processing an Event
 
-1. Xác định event được phát từ Spring Data infrastructure, adapter hay service.
-2. Kiểm tra event class và accessor trong đúng phiên bản dependency.
-3. Đọc keyspace và key/ID để xác định bản ghi.
-4. Đọc type metadata nếu có; nếu không, kiểm tra kiểu runtime của payload.
-5. Kiểm tra payload null trước khi cast hoặc truy cập property.
-6. Chỉ lấy những field cần thiết cho listener.
-7. Không log payload nhạy cảm hoặc deserialize type tùy ý.
-8. Xác định event phát đồng bộ, bất đồng bộ hay sau transaction commit.
-9. Viết listener idempotent nếu có khả năng nhận event lặp.
-10. Kiểm thử cả event hợp lệ, payload null, type khác và key không tồn tại.
-11. Nếu cần bảo đảm không mất event, dùng cơ chế phát và lưu event bền vững.
-12. Ghi rõ adapter nào thực sự phát event; không suy luận từ việc repository save thành công.
+1. Identify whether the event is emitted by Spring Data infrastructure, the adapter, or a service.
+2. Check the event class and accessors in the exact dependency version.
+3. Read the keyspace and key/ID to identify the record.
+4. Read type metadata if present; otherwise, inspect the payload's runtime type.
+5. Check for a null payload before casting or accessing properties.
+6. Extract only the fields needed by the listener.
+7. Avoid logging sensitive payloads or deserializing arbitrary types.
+8. Determine whether the event is emitted synchronously, asynchronously, or after transaction commit.
+9. Write idempotent listeners if duplicate events are possible.
+10. Test valid events, null payloads, other types, and non-existent keys.
+11. If zero event loss must be guaranteed, use a durable event publishing and storage mechanism.
+12. Document explicitly which adapter actually emits events; do not infer this from repository save succeeding.
 
-Trong Spring Data KeyValue, keyspace và key định danh bản ghi, type cho biết kiểu dữ liệu, còn payload chứa dữ liệu liên quan đến sự kiện. Đọc đủ bốn thành phần giúp listener xử lý đúng entity và đúng nhóm dữ liệu. Khi tách event hạ tầng khỏi domain event, xác minh contract của adapter và thiết kế consumer an toàn, ứng dụng có thể dùng sự kiện để audit, đồng bộ và tích hợp mà không phụ thuộc vào giả định sai về vòng đời dữ liệu.
+In Spring Data KeyValue, the keyspace and key identify the record, the type indicates the data class, and the payload holds the data associated with the event. Reading all four parts lets listeners handle the right entity and the right data group. By separating infrastructure events from domain events, verifying adapter contracts, and designing safe consumers, applications can use events for auditing, synchronization, and integration without relying on false assumptions about the data lifecycle.

@@ -1,36 +1,36 @@
-# Gửi thông điệp đầu tiên và nhận bằng @RabbitListener
+# Sending Your First Message and Receiving It with @RabbitListener
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Khởi tạo** của module **Spring AMQP**, chúng ta sẽ tạo một ứng dụng Spring Boot nhỏ có thể **gửi một thông điệp qua RabbitMQ và nhận chính thông điệp đó bằng `@RabbitListener`**. Đây là bước thực hành nền tảng trước khi đi vào định tuyến message, publisher confirm, acknowledgement, retry, dead-letter, giao dịch và quan sát vận hành.
+In the **Setup** chapter of the **Spring AMQP** module, we will build a small Spring Boot application that can **send a message through RabbitMQ and receive that exact message using `@RabbitListener`**. This is the foundational hands-on step before diving into message routing, publisher confirms, acknowledgements, retries, dead-lettering, transactions, and operational observability.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Khởi chạy RabbitMQ tại máy phát triển và cấu hình Spring Boot kết nối tới broker.
-- Khai báo một **direct exchange**, một **queue** và **binding** nối chúng.
-- Dùng `RabbitTemplate.convertAndSend(...)` để publish payload kiểu `String`.
-- Dùng `@RabbitListener` để nhận message từ queue mà không phải tự quản lý connection/channel.
-- Theo dõi đường đi của message, biết giới hạn của lần thử gửi/nhận đầu tiên và tự xử lý những lỗi cấu hình thường gặp.
+- Start RabbitMQ on your development machine and configure Spring Boot to connect to the broker.
+- Declare a **direct exchange**, a **queue**, and a **binding** connecting them.
+- Use `RabbitTemplate.convertAndSend(...)` to publish a `String` payload.
+- Use `@RabbitListener` to receive messages from a queue without manually managing connections/channels.
+- Trace a message's path, understand the limitations of a first send/receive test, and troubleshoot common configuration errors.
 
-Để bài thực hành tập trung, **producer và consumer chạy trong cùng một ứng dụng Spring Boot**, nhưng về mặt kiến trúc có thể tách thành các dịch vụ khác nhau mà không đổi cơ chế exchange → queue → consumer.
+To keep this exercise focused, **the producer and consumer run inside the same Spring Boot application**, though architecturally they can be split into separate services without changing the exchange → queue → consumer mechanism.
 
-## 2. Nhìn toàn cảnh luồng message
+## 2. Overview of the Message Flow
 
-Giả sử ứng dụng gửi chuỗi:
+Suppose the application sends the string:
 
 ```text
-Xin chào RabbitMQ từ Spring AMQP!
+Hello RabbitMQ from Spring AMQP!
 ```
 
-Luồng dữ liệu sẽ như sau:
+The data flow will look like this:
 
 ```mermaid
 flowchart LR
     P["DemoPublisher<br/>RabbitTemplate"] -->|"exchange=demo.events<br/>routingKey=demo.hello"| E["Direct exchange<br/>demo.events"]
     E -->|"binding key=demo.hello"| Q["Queue<br/>demo.hello.q"]
-    Q -->|"giao message"| C["DemoConsumer<br/>@RabbitListener"]
-    C -.->|"ack sau khi xử lý xong"| Q
-    subgraph App["Ứng dụng Spring Boot"]
+    Q -->|"deliver message"| C["DemoConsumer<br/>@RabbitListener"]
+    C -.->|"ack after processing succeeds"| Q
+    subgraph App["Spring Boot Application"]
         P
         C
     end
@@ -40,35 +40,35 @@ flowchart LR
     end
 ```
 
-| Thành phần | Nằm ở đâu? | Vai trò trong bài |
+| Component | Where does it live? | Role in this lesson |
 | --- | --- | --- |
-| `RabbitTemplate` | Ứng dụng Java | Chuyển chuỗi thành message và gửi đến broker. |
-| **Exchange** `demo.events` | RabbitMQ | Nhận message và quyết định queue đích dựa trên binding. |
-| **Routing key** `demo.hello` | Thông tin khi publish | Giá trị dùng để direct exchange so khớp với binding key. |
-| **Binding** | RabbitMQ | Nối exchange `demo.events` với queue `demo.hello.q`. |
-| **Queue** `demo.hello.q` | RabbitMQ | Chứa message để consumer lấy ra xử lý. |
-| `@RabbitListener` | Ứng dụng Java | Đăng ký consumer và gọi phương thức nhận khi có delivery. |
+| `RabbitTemplate` | Java application | Converts the string into a message and sends it to the broker. |
+| **Exchange** `demo.events` | RabbitMQ | Receives messages and decides the target queue based on bindings. |
+| **Routing key** `demo.hello` | Metadata when publishing | Value used by the direct exchange to match against binding keys. |
+| **Binding** | RabbitMQ | Connects exchange `demo.events` to queue `demo.hello.q`. |
+| **Queue** `demo.hello.q` | RabbitMQ | Holds messages for consumers to fetch and process. |
+| `@RabbitListener` | Java application | Registers a consumer and invokes the handler method upon delivery. |
 
-**Phân biệt:** `@RabbitListener` nghe **queue**, không nghe trực tiếp exchange. Producer publish đến **exchange**, không cần biết consumer nào đang hoạt động.
+**Distinction:** `@RabbitListener` listens to a **queue**, not directly to an exchange. The producer publishes to an **exchange** without needing to know which consumers are active.
 
-Ở đây chúng ta dùng **AMQP 0-9-1**, giao thức mà `RabbitTemplate` và listener container thông thường của Spring AMQP sử dụng.
+Here we use **AMQP 0-9-1**, the protocol used by `RabbitTemplate` and standard Spring AMQP listener containers.
 
-## 3. Chuẩn bị môi trường
+## 3. Preparing the Environment
 
-### 3.1. Các thành phần cần có
+### 3.1. Prerequisites
 
-- **JDK 17 trở lên** và môi trường Spring Boot phù hợp.
-- **Maven** hoặc Maven Wrapper (`mvnw`) để chạy dự án.
-- **RabbitMQ** đang hoạt động; cách thuận tiện cho máy phát triển là chạy bằng Docker.
-- Một IDE Java như IntelliJ IDEA, VS Code hoặc terminal.
+- **JDK 17 or higher** and a compatible Spring Boot environment.
+- **Maven** or Maven Wrapper (`mvnw`) to run the project.
+- A running **RabbitMQ** instance; the most convenient option on a development machine is running it via Docker.
+- A Java IDE such as IntelliJ IDEA, VS Code, or a terminal.
 
-Không cần tách thành hai dự án producer/consumer ở bài đầu; chúng ta dùng một project và hai Spring component riêng biệt.
+There is no need to split into two separate producer/consumer projects in this first lesson; we use one project with two separate Spring components.
 
-### 3.2. Khởi chạy RabbitMQ với Docker
+### 3.2. Starting RabbitMQ with Docker
 
-Nếu đã có RabbitMQ tại `localhost:5672`, bỏ qua bước tạo container.
+If you already have RabbitMQ running at `localhost:5672`, skip creating the container.
 
-Ví dụ chạy RabbitMQ 4.x với giao diện quản trị:
+Example running RabbitMQ 4.x with the management UI:
 
 ```bash
 docker run -d --name spring-amqp-demo-rabbit \
@@ -77,40 +77,40 @@ docker run -d --name spring-amqp-demo-rabbit \
   rabbitmq:4-management
 ```
 
-Với **PowerShell**, có thể viết lệnh trên một dòng:
+With **PowerShell**, you can run the command on a single line:
 
 ```powershell
 docker run -d --name spring-amqp-demo-rabbit -p 5672:5672 -p 15672:15672 rabbitmq:4-management
 ```
 
-Kiểm tra container:
+Inspect the container:
 
 ```bash
 docker ps --filter name=spring-amqp-demo-rabbit
 docker logs spring-amqp-demo-rabbit
 ```
 
-Hai cổng thường dùng:
+Two commonly used ports:
 
-| Cổng | Mục đích |
+| Port | Purpose |
 | --- | --- |
-| `5672` | Kết nối AMQP 0-9-1 từ ứng dụng Spring Boot. |
-| `15672` | RabbitMQ Management UI khi plugin quản trị được bật. |
+| `5672` | AMQP 0-9-1 connection from the Spring Boot application. |
+| `15672` | RabbitMQ Management UI when the management plugin is enabled. |
 
-Truy cập **http://localhost:15672**, đăng nhập `guest` / `guest` trong môi trường local mặc định. RabbitMQ thường giới hạn tài khoản `guest` cho kết nối loopback; đối với môi trường từ xa hoặc production, tạo user riêng với quyền thích hợp và quản lý mật khẩu an toàn.
+Visit **http://localhost:15672** and log in with `guest` / `guest` in the default local setup. RabbitMQ normally restricts the `guest` account to loopback connections; for remote or production environments, create a dedicated user with appropriate permissions and manage passwords securely.
 
-> Lưu ý: Các lệnh và thông số trong bài giả định **ứng dụng Spring Boot chạy trực tiếp trên máy** và RabbitMQ container được publish cổng ra `localhost`. Nếu Spring Boot cũng chạy trong Docker Compose, `localhost` trỏ tới container ứng dụng; khi đó cần dùng tên service RabbitMQ trong mạng Compose thay cho `localhost`.
+> Note: Commands and settings in this lesson assume **the Spring Boot application runs directly on the host machine** and the RabbitMQ container publishes its ports to `localhost`. If Spring Boot also runs inside Docker Compose, `localhost` points to the application container itself; in that case, use the RabbitMQ service name on the Compose network instead of `localhost`.
 
-## 4. Tạo dự án Spring Boot có hỗ trợ AMQP
+## 4. Creating a Spring Boot Project with AMQP Support
 
-Bạn có thể tạo project bằng **Spring Initializr** rồi chọn:
+You can generate a project using **Spring Initializr** and choose:
 
 - Project: Maven.
 - Language: Java.
-- Spring Boot: phiên bản ổn định tương thích JDK đang dùng.
+- Spring Boot: a stable version compatible with your JDK.
 - Dependency: **Spring for RabbitMQ** (Spring AMQP).
 
-Với một project Spring Boot Maven sẵn có, thêm dependency sau vào `pom.xml` (phiên bản do Spring Boot dependency management quản lý):
+For an existing Maven Spring Boot project, add the following dependency to `pom.xml` (version managed by Spring Boot dependency management):
 
 ```xml
 <dependency>
@@ -119,17 +119,17 @@ Với một project Spring Boot Maven sẵn có, thêm dependency sau vào `pom.
 </dependency>
 ```
 
-Nếu dùng Gradle:
+If using Gradle:
 
 ```groovy
 implementation 'org.springframework.boot:spring-boot-starter-amqp'
 ```
 
-Starter này cung cấp tích hợp Spring AMQP/RabbitMQ và cơ chế tự cấu hình trong Spring Boot, bao gồm các bean như `RabbitTemplate`, connection factory, listener infrastructure và việc khai báo các đối tượng topology khi được cấu hình mặc định.
+This starter provides Spring AMQP/RabbitMQ integration and Spring Boot auto-configuration, including beans like `RabbitTemplate`, the connection factory, listener infrastructure, and declaring topology objects when configured with defaults.
 
-**Bài này không cần `spring-boot-starter-web`:** message được gửi một lần khi ứng dụng sẵn sàng, thay vì phải tạo REST API để kích hoạt publisher.
+**This lesson does not need `spring-boot-starter-web`:** the message is sent once when the application is ready, instead of building a REST API to trigger the publisher.
 
-Ví dụ cấu trúc project sau khi hoàn thành:
+Example project structure once complete:
 
 ```text
 spring-amqp-first-message/
@@ -146,11 +146,11 @@ spring-amqp-first-message/
             └── application.yml
 ```
 
-Tất cả các lớp Java trong ví dụ dùng package `com.example.amqpdemo`. Nếu project có package khác, hãy thay đồng nhất trong toàn bộ file.
+All Java classes in the example use package `com.example.amqpdemo`. If your project uses a different package, update it consistently across all files.
 
-## 5. Kết nối Spring Boot với RabbitMQ
+## 5. Connecting Spring Boot to RabbitMQ
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -166,19 +166,19 @@ spring:
         acknowledge-mode: auto
 ```
 
-Giải thích:
+Explanation:
 
-- `host` và `port` chỉ ra RabbitMQ broker nơi Spring AMQP sẽ kết nối.
-- `username` / `password` dùng để xác thực với broker. Chỉ dùng `guest/guest` trong bài lab local.
-- `acknowledge-mode: auto` là chế độ mà listener container **gửi ack sau khi xử lý thành công**. Đây không phải `autoAck=true` của RabbitMQ Java client, vốn có ngữ nghĩa xác nhận ngay khi giao.
+- `host` and `port` specify the RabbitMQ broker to which Spring AMQP will connect.
+- `username` / `password` authenticate against the broker. Only use `guest/guest` in local labs.
+- `acknowledge-mode: auto` is the mode where the listener container **sends an ack after processing succeeds**. This is not the RabbitMQ Java client's `autoAck=true`, which acknowledges immediately upon delivery.
 
-Chế độ `AUTO` thường là mặc định của Spring AMQP listener container, nhưng chúng ta viết rõ để học cách xác nhận delivery. Ở bài đầu không cần cấu hình publisher confirms, manual ack hoặc retry.
+`AUTO` mode is usually the default for Spring AMQP listener containers, though we write it explicitly to learn how delivery acknowledgement works. In this first lesson, there is no need to configure publisher confirms, manual acks, or retries.
 
-Để ứng dụng có thông tin bí mật phù hợp khi triển khai thật, có thể chuyển thông tin đăng nhập sang biến môi trường; tránh commit mật khẩu production vào repository.
+To ensure the application uses proper secrets in real deployments, move credentials to environment variables; avoid committing production passwords to the repository.
 
-## 6. Viết mã ứng dụng
+## 6. Writing the Application Code
 
-### 6.1. Lớp khởi động Spring Boot
+### 6.1. Spring Boot entry point class
 
 File `src/main/java/com/example/amqpdemo/SpringAmqpDemoApplication.java`:
 
@@ -197,9 +197,9 @@ public class SpringAmqpDemoApplication {
 }
 ```
 
-Annotation `@SpringBootApplication` kích hoạt component scanning để tìm các lớp `@Configuration` và `@Component` trong package hiện tại cùng các package con.
+The `@SpringBootApplication` annotation enables component scanning to find `@Configuration` and `@Component` classes in the current package and its subpackages.
 
-### 6.2. Khai báo exchange, queue và binding
+### 6.2. Declaring the exchange, queue, and binding
 
 File `src/main/java/com/example/amqpdemo/RabbitConfig.java`:
 
@@ -243,19 +243,19 @@ public class RabbitConfig {
 }
 ```
 
-Chúng ta đã khai báo ba đối tượng có vai trò khác nhau:
+We declared three objects with distinct roles:
 
-| Bean | Đối tượng được tạo ở broker | Tác dụng |
+| Bean | Object created on broker | Purpose |
 | --- | --- | --- |
-| `demoExchange()` | Direct exchange tên `demo.events` | So routing key với binding key theo khớp chính xác. |
-| `demoQueue()` | Durable queue tên `demo.hello.q` | Là nơi consumer nhận message. |
-| `demoBinding(...)` | Binding với key `demo.hello` | Nối exchange với queue. |
+| `demoExchange()` | Direct exchange named `demo.events` | Matches routing key against binding key using exact match. |
+| `demoQueue()` | Durable queue named `demo.hello.q` | Where the consumer receives messages. |
+| `demoBinding(...)` | Binding with key `demo.hello` | Connects the exchange to the queue. |
 
-**Durable queue** có nghĩa định nghĩa queue tồn tại qua lần restart broker theo cơ chế tương ứng. Điều này **không tự bảo đảm** mọi lần publish sẽ được lưu an toàn: còn cần xét delivery mode, loại queue, publisher confirm và cấu hình broker.
+A **durable queue** means the queue definition survives a broker restart under the corresponding mechanism. This **does not automatically guarantee** every published message will be safely persisted: you also need to consider delivery mode, queue type, publisher confirms, and broker configuration.
 
-Với cấu hình mặc định thông thường của Spring Boot, `RabbitAdmin` có thể tự động khai báo các bean `Queue`, `Exchange` và `Binding` này lên broker khi có connection. Bản thân các bean Java chưa phải là dữ liệu thực trên RabbitMQ; chúng cần được khai báo thông qua cơ chế admin hoặc công cụ quản trị.
+With Spring Boot's typical default configuration, `RabbitAdmin` can automatically declare these `Queue`, `Exchange`, and `Binding` beans on the broker once a connection is established. Java beans themselves are not yet actual resources on RabbitMQ; they must be declared via the admin mechanism or management tools.
 
-### 6.3. Gửi message bằng RabbitTemplate
+### 6.3. Sending a message with RabbitTemplate
 
 File `src/main/java/com/example/amqpdemo/DemoPublisher.java`:
 
@@ -278,7 +278,7 @@ public class DemoPublisher {
 
     @EventListener(ApplicationReadyEvent.class)
     public void sendFirstMessage() {
-        String message = "Xin chào RabbitMQ từ Spring AMQP!";
+        String message = "Hello RabbitMQ from Spring AMQP!";
 
         rabbitTemplate.convertAndSend(
                 RabbitConfig.EXCHANGE,
@@ -286,12 +286,12 @@ public class DemoPublisher {
                 message
         );
 
-        System.out.println("[PUBLISHER] Da gui: " + message);
+        System.out.println("[PUBLISHER] Sent: " + message);
     }
 }
 ```
 
-Đọc kỹ lệnh cốt lõi:
+Examine the core statement carefully:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -301,16 +301,16 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-- `convertAndSend(...)` dùng `MessageConverter` để chuyển `String` thành AMQP message và publish tới broker.
-- Giá trị `demo.events` phải trùng tên exchange đã khai báo.
-- Routing key `demo.hello` phải khớp binding key để direct exchange chuyển message vào `demo.hello.q`.
-- Trong ví dụ, payload là chuỗi thuần; chưa cần JSON converter hoặc class DTO.
+- `convertAndSend(...)` uses a `MessageConverter` to convert the `String` into an AMQP message and publish it to the broker.
+- The value `demo.events` must match the declared exchange name.
+- Routing key `demo.hello` must match the binding key so the direct exchange routes the message to `demo.hello.q`.
+- In this example, the payload is a plain string; no JSON converter or DTO class is needed yet.
 
-**Vì sao dùng `ApplicationReadyEvent`?** Spring gọi phương thức `sendFirstMessage()` khi ứng dụng đã khởi động sẵn sàng. Cách này cho phép thử gửi thông điệp đầu tiên mà không thêm REST controller. Mỗi lần khởi động ứng dụng, publisher sẽ gửi **một message mới**.
+**Why use `ApplicationReadyEvent`?** Spring invokes `sendFirstMessage()` once the application has started and is ready. This lets you test sending your first message without adding a REST controller. Each time the application starts, the publisher sends **one new message**.
 
-Dòng log `[PUBLISHER] Da gui` chỉ xác nhận **lời gọi publish đã trả về mà không ném exception trong đoạn mã này**. Nó **chưa chứng minh** broker đã lưu bền vững, message đã route thành công hoặc consumer đã hoàn tất xử lý. Những xác nhận này sẽ được bổ sung trong các bài về publisher confirms và reliability.
+The log line `[PUBLISHER] Sent` only confirms that **the publish call returned without throwing an exception in this snippet**. It **does not prove** that the broker persisted it durably, that the message was routed successfully, or that the consumer finished processing it. Those confirmations will be added in the lessons on publisher confirms and reliability.
 
-### 6.4. Nhận message bằng @RabbitListener
+### 6.4. Receiving the message with @RabbitListener
 
 File `src/main/java/com/example/amqpdemo/DemoConsumer.java`:
 
@@ -325,36 +325,36 @@ public class DemoConsumer {
 
     @RabbitListener(queues = RabbitConfig.QUEUE)
     public void receive(String message) {
-        System.out.println("[CONSUMER] Da nhan: " + message);
+        System.out.println("[CONSUMER] Received: " + message);
     }
 }
 ```
 
-Phần quan trọng nhất:
+The most important part:
 
 ```java
 @RabbitListener(queues = "demo.hello.q")
 public void receive(String message) {
-    // Xử lý payload nhận từ queue.
+    // Process payload received from the queue.
 }
 ```
 
-Khi Spring Boot khởi tạo listener:
+When Spring Boot initializes the listener:
 
-1. Spring AMQP tạo và quản lý listener container.
-2. Container đăng ký một consumer với broker cho queue `demo.hello.q`.
-3. Khi RabbitMQ giao message, Spring thực hiện chuyển đổi payload rồi gọi `receive(String message)`.
-4. Nếu phương thức hoàn thành bình thường và container ở chế độ `AUTO`, container gửi acknowledgement cho delivery đó.
+1. Spring AMQP creates and manages a listener container.
+2. The container registers a consumer with the broker for queue `demo.hello.q`.
+3. When RabbitMQ delivers a message, Spring converts the payload and invokes `receive(String message)`.
+4. If the method completes normally and the container is in `AUTO` mode, the container sends an acknowledgement for that delivery.
 
-Các thành phần connection, channel, consumer callback và cơ chế gọi phương thức do framework quản lý. Vì thế bạn chỉ cần chú trọng vào phần xử lý nghiệp vụ trong `receive(...)`.
+Connections, channels, consumer callbacks, and method invocation mechanics are handled by the framework. As a result, you can focus on business logic inside `receive(...)`.
 
-**Không nên thêm `@EnableRabbit` chỉ theo thói quen:** Spring Boot với AMQP auto-configuration thông thường đã thiết lập hỗ trợ `@RabbitListener`. Với cấu hình Spring Framework thuần (không dùng Boot), bạn cần tự kích hoạt annotation-driven listener, chẳng hạn qua `@EnableRabbit`, và cấu hình container factory tương ứng.
+**Do not add `@EnableRabbit` merely out of habit:** Spring Boot with AMQP auto-configuration normally sets up `@RabbitListener` support already. In plain Spring Framework setups (without Boot), you must enable annotation-driven listeners yourself, e.g., via `@EnableRabbit`, and configure the corresponding container factory.
 
-## 7. Chạy thử và quan sát kết quả
+## 7. Running and Observing the Results
 
-### 7.1. Chạy ứng dụng
+### 7.1. Running the application
 
-Đảm bảo broker đang chạy, sau đó tại thư mục gốc project, chạy một trong các lệnh phù hợp:
+Make sure the broker is running, then from the project root directory run one of the appropriate commands:
 
 **Windows PowerShell (Maven Wrapper):**
 
@@ -368,53 +368,53 @@ Các thành phần connection, channel, consumer callback và cơ chế gọi ph
 ./mvnw spring-boot:run
 ```
 
-Hoặc nếu đã cài Maven:
+Or if Maven is installed globally:
 
 ```bash
 mvn spring-boot:run
 ```
 
-Khi chạy thành công, console sẽ có những dòng có nội dung tương tự:
+When it runs successfully, the console will contain lines similar to:
 
 ```text
-[PUBLISHER] Da gui: Xin chào RabbitMQ từ Spring AMQP!
-[CONSUMER] Da nhan: Xin chào RabbitMQ từ Spring AMQP!
+[PUBLISHER] Sent: Hello RabbitMQ from Spring AMQP!
+[CONSUMER] Received: Hello RabbitMQ from Spring AMQP!
 ```
 
-Thứ tự thực tế giữa các log có thể thay đổi bởi việc gửi và nhận được xử lý bất đồng bộ. Nếu ứng dụng khởi động nhưng consumer chưa kịp nhận ngay, quan sát log và kết nối broker trước khi kết luận có lỗi.
+The exact order of the logs can vary because sending and receiving happen asynchronously. If the application starts up and the consumer has not received the message immediately, inspect the logs and broker connection before concluding there is an error.
 
-Khi muốn thử lại: dừng ứng dụng bằng `Ctrl+C` rồi chạy lại. `ApplicationReadyEvent` sẽ kích hoạt thêm một lần publish; ứng dụng không lưu tiến trình đã gửi trước đó.
+When you want to test again: stop the application with `Ctrl+C` and start it again. `ApplicationReadyEvent` will trigger another publish; the application does not remember previously sent messages.
 
-### 7.2. Kiểm tra RabbitMQ Management UI
+### 7.2. Inspecting the RabbitMQ Management UI
 
-Tại **http://localhost:15672**:
+At **http://localhost:15672**:
 
-1. Mở tab **Exchanges** và tìm `demo.events`.
-2. Kiểm tra exchange có binding từ `demo.events` đến queue `demo.hello.q` với routing key `demo.hello`.
-3. Mở tab **Queues and Streams** (tên tab có thể khác đôi chút theo phiên bản) và chọn `demo.hello.q`.
-4. Xem **Consumers**, **Ready**, **Unacked** và biểu đồ message rates.
+1. Open the **Exchanges** tab and find `demo.events`.
+2. Verify the exchange has a binding from `demo.events` to queue `demo.hello.q` with routing key `demo.hello`.
+3. Open the **Queues and Streams** tab (the exact tab name may vary slightly across versions) and select `demo.hello.q`.
+4. View **Consumers**, **Ready**, **Unacked**, and the message rates chart.
 
-Nếu listener đang hoạt động và message được ack nhanh, chỉ số **Ready** có thể vẫn bằng `0` sau khi bạn mở trang; điều đó **không phải** dấu hiệu gửi thất bại. Quan sát log consumer và số liệu delivery/ack để xác nhận message đã được tiêu thụ.
+If the listener is active and the message is acknowledged quickly, the **Ready** count may already be `0` when you open the page; that is **not** a sign of a failed send. Check consumer logs and delivery/ack counters to verify the message was consumed.
 
-### 7.3. Lần theo một message
+### 7.3. Tracing a single message
 
-| Bước | Thành phần | Việc xảy ra |
+| Step | Component | What happens |
 | --- | --- | --- |
-| 1 | `ApplicationReadyEvent` | Spring gọi `DemoPublisher.sendFirstMessage()`. |
-| 2 | `RabbitTemplate` | Chuyển chuỗi thành AMQP message, gửi tới exchange `demo.events` với routing key `demo.hello`. |
-| 3 | RabbitMQ exchange | Kiểm tra binding, chọn queue `demo.hello.q`. |
-| 4 | RabbitMQ queue | Nhận message và giao tới consumer được đăng ký. |
-| 5 | Listener container | Chuyển nội dung message thành `String` rồi gọi `DemoConsumer.receive(...)`. |
-| 6 | Phương thức consumer | In log xác nhận payload đã tới ứng dụng. |
-| 7 | Listener container | Khi xử lý thành công trong chế độ `AUTO`, gửi ack để broker hoàn tất delivery. |
+| 1 | `ApplicationReadyEvent` | Spring invokes `DemoPublisher.sendFirstMessage()`. |
+| 2 | `RabbitTemplate` | Converts the string into an AMQP message and sends it to exchange `demo.events` with routing key `demo.hello`. |
+| 3 | RabbitMQ exchange | Checks bindings and selects queue `demo.hello.q`. |
+| 4 | RabbitMQ queue | Accepts the message and delivers it to the registered consumer. |
+| 5 | Listener container | Converts the message body to `String` and invokes `DemoConsumer.receive(...)`. |
+| 6 | Consumer method | Prints the log confirming the payload reached the application. |
+| 7 | Listener container | Upon successful processing in `AUTO` mode, sends an ack so the broker completes the delivery. |
 
-Lưu ý: trạng thái message ở queue, delivery tới consumer, thực thi nghiệp vụ và ack là các sự kiện **khác nhau**. Sau này, ta cần thiết kế logic chống xử lý trùng khi consumer bị mất kết nối hoặc lỗi giữa các bước.
+Note: queue message state, delivery to the consumer, business execution, and ack are **distinct** events. Later on, you will need to design logic against duplicate processing if the consumer loses its connection or fails between steps.
 
-## 8. Hiểu cấu hình bằng những thay đổi nhỏ
+## 8. Understanding Configuration Through Small Experiments
 
-### Thử nghiệm A — Đổi routing key và quan sát message không được nhận
+### Experiment A — Change the routing key and observe an unreceived message
 
-Trong `DemoPublisher`, tạm đổi:
+In `DemoPublisher`, temporarily change:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -424,63 +424,63 @@ rabbitTemplate.convertAndSend(
 );
 ```
 
-Direct exchange không có binding key `demo.unknown`, nên message sẽ không đến `demo.hello.q`. Với publish thông thường, nếu không bật `mandatory`/publisher returns hoặc alternate exchange, message có thể bị broker loại bỏ mà `convertAndSend` không báo lỗi cho ứng dụng.
+The direct exchange has no binding key `demo.unknown`, so the message will not arrive in `demo.hello.q`. With a normal publish, if `mandatory`/publisher returns or an alternate exchange is not configured, the message may be dropped by the broker without `convertAndSend` throwing an error to the application.
 
-Khôi phục `RabbitConfig.ROUTING_KEY` sau thử nghiệm. Khi cần phát hiện message không route được trong ứng dụng thật, phải cấu hình **publisher returns** và theo dõi callback/kết quả tương ứng.
+Restore `RabbitConfig.ROUTING_KEY` after the experiment. When you need to detect unroutable messages in real applications, configure **publisher returns** and handle the corresponding callback/result.
 
-### Thử nghiệm B — Xem queue làm gì khi consumer không chạy
+### Experiment B — Observe what the queue does when no consumer is running
 
-Nếu chỉ có một application vừa publish vừa consume, hai vai trò thường cùng dừng khi bạn tắt ứng dụng. Để quan sát message tồn tại trước khi được tiêu thụ, bạn có thể:
+When a single application both publishes and consumes, both roles stop together when you shut down the application. To observe a message waiting before being consumed, you can:
 
-1. Chạy ứng dụng một lần để exchange/queue/binding được khai báo.
-2. Dừng ứng dụng.
-3. Dùng mục **Publish message** của exchange `demo.events` trong Management UI, nhập routing key `demo.hello` và payload ví dụ `Xin chao khi consumer vang mat`.
-4. Kiểm tra queue `demo.hello.q` đang có message ở trạng thái **Ready**.
-5. Khởi động lại ứng dụng: listener sẽ đọc message đang chờ (đồng thời `ApplicationReadyEvent` sẽ gửi thêm message mới).
+1. Run the application once so the exchange/queue/binding are declared.
+2. Stop the application.
+3. Use the **Publish message** section on the `demo.events` exchange in the Management UI, enter routing key `demo.hello`, and a sample payload such as `Hello while consumer is absent`.
+4. Verify queue `demo.hello.q` shows a message in the **Ready** state.
+5. Restart the application: the listener will read the waiting message (while `ApplicationReadyEvent` also sends a new one).
 
-Thử nghiệm này cho thấy broker và ứng dụng không cần luôn chạy cùng lúc; broker có thể giữ message trong queue cho consumer nhận sau, trong phạm vi các bảo đảm về độ bền và cấu hình thực tế.
+This experiment demonstrates that the broker and application do not always have to run at the same time; the broker can hold messages in a queue for consumers to pick up later, within the limits of actual durability guarantees and configuration.
 
-### Thử nghiệm C — Thêm một listener khác trên cùng queue
+### Experiment C — Add another listener on the same queue
 
-Nếu tạo hai consumer cùng nhận từ `demo.hello.q`, RabbitMQ sẽ phân phối các delivery cho các consumer cạnh tranh; **mỗi message thường được giao cho một consumer tại một thời điểm**, không mặc định phát bản sao cho cả hai.
+If you create two consumers reading from `demo.hello.q`, RabbitMQ distributes deliveries across the competing consumers; **each message is normally delivered to one consumer at a time**, not broadcast as a copy to both by default.
 
-Nếu mục tiêu là một event cần gửi đến cả Email Service lẫn Audit Service, hãy tạo **hai queue độc lập** và binding cả hai vào exchange. Mỗi service dùng `@RabbitListener` với queue riêng của mình.
+If the goal is for one event to reach both an Email Service and an Audit Service, create **two independent queues** and bind both to the exchange. Each service uses `@RabbitListener` on its own queue.
 
-## 9. Khắc phục lỗi thường gặp
+## 9. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra và xử lý |
+| Symptom | Possible cause | How to check and resolve |
 | --- | --- | --- |
-| `Connection refused` khi khởi động | Broker chưa chạy, sai host/port hoặc không publish cổng container. | Kiểm tra `docker ps`, `docker logs`; xác nhận ứng dụng đang kết nối tới `localhost:5672` từ máy host. |
-| `ACCESS_REFUSED` hoặc authentication failure | Sai user/password hoặc hạn chế tài khoản `guest`. | Kiểm tra `spring.rabbitmq.*` và vị trí ứng dụng chạy; tạo user có quyền phù hợp cho môi trường khác local. |
-| `NOT_FOUND - no exchange` | Exchange chưa được khai báo, cấu hình tên sai hoặc cơ chế `RabbitAdmin` không hoạt động. | Kiểm tra tab Exchanges, tên trong `RabbitConfig`, log khởi tạo và quyền tạo topology. |
-| Queue đã tồn tại nhưng khai báo thất bại với `PRECONDITION_FAILED` | Queue cùng tên nhưng khác thuộc tính durable/arguments/type. | Đối chiếu topology thực trên broker; điều chỉnh cấu hình nhất quán. Trong lab có thể dùng tên mới để tránh dữ liệu cũ. |
-| Publisher in log nhưng consumer không in log | Routing key sai, thiếu binding, listener chưa kết nối hoặc khác virtual host. | Kiểm tra exchange → binding → queue → consumer, log listener và cấu hình kết nối. |
-| `@RabbitListener` không được gọi | Bean không được scan, thiếu AMQP starter, listener bị tắt hoặc sai tên queue. | Kiểm tra package, annotation `@Component`, dependency và cấu hình listener startup. |
-| Payload hiển thị không đúng | Producer/consumer dùng bộ chuyển đổi nội dung không tương thích. | Với bài đầu giữ `String`; khi dùng JSON cần thống nhất format, content type và converter. |
-| Message nhận lại nhiều lần | Consumer ném exception, mất kết nối trước ack hoặc được cấu hình requeue. | Kiểm tra log lỗi, acknowledge mode, retry và DLQ; thiết kế xử lý idempotent. |
+| `Connection refused` on startup | Broker is not running, wrong host/port, or container port not published. | Check `docker ps`, `docker logs`; verify the app connects to `localhost:5672` from the host machine. |
+| `ACCESS_REFUSED` or authentication failure | Wrong username/password or `guest` account restriction. | Check `spring.rabbitmq.*` and where the app runs; create a user with proper permissions for non-local environments. |
+| `NOT_FOUND - no exchange` | Exchange not declared, misspelled name, or `RabbitAdmin` did not run. | Check Exchanges tab, names in `RabbitConfig`, startup logs, and topology creation permissions. |
+| Queue already exists but declaration fails with `PRECONDITION_FAILED` | Queue with the same name has different durable/arguments/type properties. | Compare actual broker topology; align configuration consistently. In labs, you can use a new name to avoid stale data. |
+| Publisher logs send but consumer logs nothing | Wrong routing key, missing binding, listener not connected, or different virtual host. | Check exchange → binding → queue → consumer, listener logs, and connection config. |
+| `@RabbitListener` is never invoked | Bean not scanned, missing AMQP starter, listener disabled, or wrong queue name. | Check package, `@Component` annotation, dependencies, and listener startup config. |
+| Payload renders improperly | Producer and consumer use incompatible content converters. | Keep `String` for this first lesson; when using JSON, align format, content type, and converter. |
+| Message received multiple times | Consumer threw an exception, lost connection before ack, or requeue is configured. | Check error logs, acknowledge mode, retry, and DLQ; design idempotent processing. |
 
-Một vấn đề dễ bị bỏ qua là **virtual host**. RabbitMQ có thể có nhiều vhost, mỗi vhost là một không gian topology riêng. Producer và consumer cần cùng kết nối tới vhost có exchange/queue/binding mong muốn. Ví dụ local mặc định thường dùng `/`; nếu dùng vhost riêng, phải cấu hình `spring.rabbitmq.virtual-host` tương ứng.
+An easily overlooked detail is **virtual host**. RabbitMQ can host multiple vhosts, each acting as an isolated topology namespace. Producer and consumer must connect to the same vhost containing the desired exchange/queue/binding. Default local examples usually use `/`; if using a custom vhost, configure `spring.rabbitmq.virtual-host` accordingly.
 
-## 10. Những điều cần nhớ trước khi xây hệ thống đáng tin cậy
+## 10. Things to Remember Before Building Reliable Systems
 
-Bài lab đã chứng minh rằng Spring AMQP giúp gửi/nhận message mà không cần tự viết code xử lý AMQP channel. Tuy nhiên, một lần chạy thành công **chưa đủ** để khẳng định hệ thống chịu lỗi.
+This lab demonstrated that Spring AMQP lets you send/receive messages without writing raw AMQP channel-handling code. However, a single successful run is **not enough** to claim a system is fault-tolerant.
 
-| Mức cần quan tâm | Bài đầu đã làm gì? | Khi triển khai thật cần gì thêm? |
+| Area of concern | What the first lesson did | What else is needed in production? |
 | --- | --- | --- |
-| **Routing** | Direct exchange, queue, binding và routing key chính xác. | Chính sách khi message không có binding phù hợp; publisher returns/alternate exchange. |
-| **Publish** | `RabbitTemplate.convertAndSend(...)`. | Publisher confirms và cách xử lý khi broker không xác nhận. |
-| **Delivery** | `@RabbitListener` nhận message từ queue. | Acknowledge/requeue có chủ đích, prefetch và concurrency phù hợp. |
-| **Lỗi consumer** | Ví dụ chỉ in chuỗi, không ném exception. | Retry có giới hạn, error handler, dead-letter exchange/queue và quan sát lỗi. |
-| **Dữ liệu nghiệp vụ** | Payload `String`. | Hợp đồng message rõ ràng, schema/versioning, JSON converter khi cần. |
-| **Tránh thao tác trùng** | Chưa có side effect. | Idempotency/deduplication khi message được giao lại. |
-| **Giao dịch** | Chưa phối hợp với cơ sở dữ liệu. | Xem xét transaction boundary và transactional outbox cho phát event từ DB. |
-| **Quan sát** | Console log và RabbitMQ Management UI. | Metrics, tracing, alert, backlog và độ trễ xử lý. |
+| **Routing** | Direct exchange, queue, binding, and exact routing key. | Policy for messages with no matching binding; publisher returns/alternate exchange. |
+| **Publishing** | `RabbitTemplate.convertAndSend(...)`. | Publisher confirms and handling when the broker does not confirm. |
+| **Delivery** | `@RabbitListener` receives messages from a queue. | Intentional acknowledge/requeue behavior, appropriate prefetch and concurrency. |
+| **Consumer errors** | Example only prints a string, never throws exceptions. | Bounded retries, error handlers, dead-letter exchange/queue, and error monitoring. |
+| **Business data** | `String` payload. | Clear message contracts, schema/versioning, JSON converter when needed. |
+| **Preventing duplicate actions** | No side effects yet. | Idempotency/deduplication when messages are redelivered. |
+| **Transactions** | Not yet coordinated with a database. | Consider transaction boundaries and transactional outbox for publishing events from DB. |
+| **Observability** | Console logs and RabbitMQ Management UI. | Metrics, tracing, alerts, backlog, and processing latency. |
 
-Một điểm rất quan trọng: với chế độ `AUTO`, khi phương thức `receive(...)` hoàn thành bình thường, framework sẽ xác nhận delivery. Nếu mã của bạn **nuốt exception** rồi trả về thành công dù nghiệp vụ chưa được xử lý, broker vẫn có thể coi delivery đó đã hoàn tất. Hãy thiết kế rõ trường hợp thành công và thất bại thay vì giả định “có `@RabbitListener` là đảm bảo xử lý thành công”.
+One critical point: in `AUTO` mode, when `receive(...)` returns normally, the framework acknowledges the delivery. If your code **swallows exceptions** and returns normally even though business work was not completed, the broker still considers that delivery finished. Explicitly design both success and failure paths instead of assuming "having `@RabbitListener` guarantees successful processing."
 
-### Tổng kết
+### Summary
 
-Bạn vừa xây dựng một chu trình AMQP 0-9-1 tối thiểu:
+You have just built a minimal AMQP 0-9-1 cycle:
 
 ```text
 RabbitTemplate.convertAndSend(...)
@@ -488,12 +488,12 @@ RabbitTemplate.convertAndSend(...)
       -> Binding ("demo.hello")
       -> Queue ("demo.hello.q")
       -> @RabbitListener(...)
-      -> ack (nếu xử lý thành công trong AUTO mode)
+      -> ack (if processing succeeds in AUTO mode)
 ```
 
-Từ nền tảng này, bạn đã có thể phát triển các ví dụ thực tế hơn: đưa thông điệp JSON của `OrderCreated` vào exchange phù hợp, dùng nhiều queue cho từng dịch vụ, xác thực publisher confirm, thêm retry/dead-letter và quan sát hoạt động của RabbitMQ khi một consumer gặp lỗi.
+From this foundation, you can build more realistic examples: publishing JSON `OrderCreated` messages to appropriate exchanges, using multiple queues per service, verifying publisher confirms, adding retry/dead-lettering, and observing RabbitMQ behavior when a consumer fails.
 
-### Tài liệu chính thức để đọc tiếp
+### Official Documentation for Further Reading
 
 - [Spring AMQP Reference](https://docs.spring.io/spring-amqp/reference/)
 - [Spring AMQP — Sending Messages](https://docs.spring.io/spring-amqp/reference/amqp/sending-messages.html)

@@ -1,88 +1,88 @@
-# Gia hạn, hết hạn và lỗi lấy token theo cơ chế đang dùng
+# Renewal, Expiration, and Token Acquisition Errors by Mechanism in Use
 
-> **Chương:** Ứng dụng khách OAuth2  
+> **Chapter:** OAuth2 Clients  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Kiểm chứng việc OAuth2 client dùng lại access token, lấy token mới hoặc refresh token, xử lý token hết hạn và phản ứng với lỗi từ authorization server/resource server. Các ví dụ sử dụng `spring-security-test` trong bối cảnh Servlet (`MockMvc`, `SecurityContext`) và Reactive (`WebTestClient`), đồng thời phân biệt test OAuth2 client thật với test dùng principal/token giả lập như `@WithMockUser`, `oauth2Login()`, `jwt()`.
+> **Objective:** Verify how an OAuth2 client reuses access tokens, acquires new tokens or refreshes tokens, handles expired tokens, and reacts to errors from the authorization server or resource server. Examples use `spring-security-test` in Servlet (`MockMvc`, `SecurityContext`) and Reactive (`WebTestClient`) contexts, while distinguishing real OAuth2 client tests from tests using mock principals/tokens such as `@WithMockUser`, `oauth2Login()`, and `jwt()`.
 
-OAuth2 client là thành phần **xin và sử dụng token để gọi một API khác**. Nó có thể chạy phía sau một ứng dụng web có người dùng đã đăng nhập, hoặc là một tác vụ nền giao tiếp giữa hai dịch vụ. Trong cả hai trường hợp, token có thời hạn; cách lấy token mới khác nhau theo authorization grant và dữ liệu đã được authorization server cấp.
+An OAuth2 client is the component that **requests and uses tokens to call another API**. It may run behind a web application with logged-in users, or as a background task communicating between two services. In both cases, tokens have lifetimes; how a new token is obtained depends on the authorization grant and the data issued by the authorization server.
 
-Một bộ kiểm thử chỉ đưa sẵn `OAuth2AuthorizedClient` hoặc `@WithMockUser` vào `SecurityContext` có thể chứng minh controller hoạt động với một danh tính hợp lệ. Nhưng bộ test đó không chứng minh rằng OAuth2 client tự lấy token, dùng lại token còn hạn, refresh đúng lúc hoặc xử lý lỗi từ token endpoint. Muốn kiểm tra những hành vi này, cần **giữ `OAuth2AuthorizedClientManager` và các provider thật**, chỉ giả lập endpoint hoặc dịch vụ phụ thuộc ở ranh giới phù hợp.
+A test suite that merely injects a pre-built `OAuth2AuthorizedClient` or `@WithMockUser` into `SecurityContext` can prove a controller works with a valid identity. However, that test suite does not prove the OAuth2 client acquires tokens on its own, reuses unexpired tokens, refreshes on time, or handles token endpoint errors. To test these behaviors, **keep the real `OAuth2AuthorizedClientManager` and providers**, mocking only external endpoints or dependent services at the appropriate boundary.
 
-## 1. Phân biệt bốn sự kiện thường bị gộp thành “refresh token”
+## 1. Distinguishing Four Events Commonly Lumped Together as "Refresh Token"
 
-| Sự kiện | Điều xảy ra | Có gửi request tới token endpoint? | Điều kiện quan trọng |
+| Event | What Happens | Calls the Token Endpoint? | Key Conditions |
 | --- | --- | --- | --- |
-| **Dùng lại access token còn hiệu lực** | Lấy `OAuth2AuthorizedClient` đã lưu và dùng access token cũ | Thông thường không | Token còn đủ hạn theo chính sách clock skew và provider |
-| **Xin access token mới bằng `client_credentials`** | Client tự xác thực bằng thông tin của ứng dụng để lấy token mới | Có, `grant_type=client_credentials` | Registration, client authentication và token endpoint hợp lệ |
-| **Refresh access token** | Dùng refresh token đã được cấp để đổi lấy access token mới | Có, `grant_type=refresh_token` | Có refresh token, client/provider hỗ trợ refresh, refresh token còn được chấp nhận |
-| **Đăng nhập hoặc ủy quyền lại** | Người dùng quay lại authorization server để làm authorization-code flow | Có nhiều HTTP bước; không chỉ token endpoint | Session/consent/chính sách IdP và redirect flow còn hoạt động |
+| **Reuse an unexpired access token** | Retrieves stored `OAuth2AuthorizedClient` and uses existing access token | Typically no | Token remains valid under clock skew and provider policy |
+| **Request a new access token via `client_credentials`** | Client authenticates with application credentials to get a new token | Yes, `grant_type=client_credentials` | Valid registration, client authentication, and token endpoint |
+| **Refresh an access token** | Uses an issued refresh token to exchange for a new access token | Yes, `grant_type=refresh_token` | Refresh token exists, client/provider supports refresh, refresh token is still accepted |
+| **Re-login or re-authorize** | User returns to the authorization server for an authorization-code flow | Multiple HTTP steps; not just token endpoint | Active session/consent/IdP policy and redirect flow |
 
-**Không phải grant nào cũng có refresh token.** `client_credentials` thường nhận access token mà không có refresh token; khi hết hạn, client gọi lại token endpoint bằng thông tin của chính ứng dụng. Với `authorization_code`, authorization server *có thể* cấp refresh token. Việc cấp hay không còn tùy scope, consent, chính sách IdP và khả năng của client.
+**Not every grant has a refresh token.** `client_credentials` usually receives an access token without a refresh token; upon expiration, the client calls the token endpoint again using the application's own credentials. With `authorization_code`, the authorization server *may* issue a refresh token. Whether one is issued depends on scopes, consent, IdP policy, and client capabilities.
 
-Theo OAuth2, cụm từ “gia hạn token” trong trao đổi nhóm có thể nói đến hai thao tác khác nhau: **refresh bằng refresh token** và **xin lại một access token mới bằng grant ban đầu**. Trong code và test, phải đặt đúng tên grant để tránh mô phỏng sai.
+Under OAuth2, the phrase "token renewal" in team discussions can refer to two different operations: **refreshing with a refresh token** and **re-requesting a new access token with the original grant**. In code and tests, name the exact grant to avoid simulating the wrong mechanism.
 
-### 1.1. Hai tuyến xử lý phổ biến
+### 1.1. Two common processing paths
 
 ```mermaid
 flowchart TD
-    A["Gọi API cần OAuth2 access token"] --> B["OAuth2AuthorizedClientManager"]
-    B --> C{"Access token đã lưu<br/>còn đủ hạn?"}
-    C -->|Có| D["Dùng token hiện tại"]
-    C -->|Không| E{"Grant và trạng thái client"}
+    A["Call API needing an OAuth2 access token"] --> B["OAuth2AuthorizedClientManager"]
+    B --> C{"Is stored access token<br/>still valid?"}
+    C -->|Yes| D["Use current token"]
+    C -->|No| E{"Grant and client state"}
     E -->|client_credentials| F["POST /token<br/>grant_type=client_credentials"]
-    E -->|Có refresh token hợp lệ| G["POST /token<br/>grant_type=refresh_token"]
-    E -->|authorization_code không refresh được| H["Cần luồng ủy quyền lại<br/>hoặc xử lý lỗi theo ứng dụng"]
-    F --> I{"Token response hợp lệ?"}
+    E -->|Has valid refresh token| G["POST /token<br/>grant_type=refresh_token"]
+    E -->|authorization_code unable to refresh| H["Requires re-authorization flow<br/>or app-level error handling"]
+    F --> I{"Valid token response?"}
     G --> I
-    I -->|Có| J["Lưu authorized client cập nhật"]
-    I -->|Không| K["OAuth2AuthorizationException<br/>và failure handling"]
-    J --> L["Gửi request tới resource server"]
+    I -->|Yes| J["Save updated authorized client"]
+    I -->|No| K["OAuth2AuthorizationException<br/>and failure handling"]
+    J --> L["Send request to resource server"]
     D --> L
 ```
 
-Sơ đồ diễn tả mục đích nghiệp vụ; thứ tự chọn provider và hành vi trả về còn phụ thuộc `OAuth2AuthorizedClientProvider` được đăng ký. Không có provider hỗ trợ tương ứng thì manager **không tự tìm một cách khác** để lấy token.
+This diagram illustrates business intent; provider selection order and return behavior also depend on the registered `OAuth2AuthorizedClientProvider` instances. Without a matching provider, the manager **will not invent another way** to acquire a token.
 
-## 2. Các thành phần Spring Security chịu trách nhiệm
+## 2. Spring Security Components Responsible
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `ClientRegistration` | Cấu hình grant, client ID/secret, token URI, scope, cách xác thực client |
-| `ClientRegistrationRepository` / `ReactiveClientRegistrationRepository` | Tra cứu registration bằng `registrationId` |
-| `OAuth2AuthorizedClient` | Token đã được cấp cho một `ClientRegistration` và principal name; có access token, có thể có refresh token |
-| `OAuth2AuthorizedClientService` / `ReactiveOAuth2AuthorizedClientService` | Lưu và đọc authorized client, phù hợp đặc biệt với tác vụ nền |
-| `OAuth2AuthorizedClientRepository` / `ServerOAuth2AuthorizedClientRepository` | Lưu hoặc tra cứu authorized client theo ngữ cảnh web request |
-| `OAuth2AuthorizedClientProvider` / `ReactiveOAuth2AuthorizedClientProvider` | Thực hiện logic cụ thể của grant: authorization code, refresh token, client credentials… |
-| `OAuth2AuthorizedClientManager` / `ReactiveOAuth2AuthorizedClientManager` | Phối hợp tra cứu, ủy quyền lại, lưu kết quả và xử lý lỗi |
-| `OAuth2AccessTokenResponseClient` / `ReactiveOAuth2AccessTokenResponseClient` | Gọi token endpoint và chuyển HTTP response thành token response |
+| `ClientRegistration` | Grant configuration, client ID/secret, token URI, scopes, client authentication method |
+| `ClientRegistrationRepository` / `ReactiveClientRegistrationRepository` | Looks up registration by `registrationId` |
+| `OAuth2AuthorizedClient` | Token issued for a `ClientRegistration` and principal name; holds access token and optional refresh token |
+| `OAuth2AuthorizedClientService` / `ReactiveOAuth2AuthorizedClientService` | Saves and loads authorized clients, especially suited for background tasks |
+| `OAuth2AuthorizedClientRepository` / `ServerOAuth2AuthorizedClientRepository` | Saves or looks up authorized clients within a web request context |
+| `OAuth2AuthorizedClientProvider` / `ReactiveOAuth2AuthorizedClientProvider` | Implements grant-specific logic: authorization code, refresh token, client credentials, etc. |
+| `OAuth2AuthorizedClientManager` / `ReactiveOAuth2AuthorizedClientManager` | Coordinates lookup, re-authorization, persistence, and error handling |
+| `OAuth2AccessTokenResponseClient` / `ReactiveOAuth2AccessTokenResponseClient` | Calls the token endpoint and parses HTTP responses into token responses |
 
-Hai manager quan trọng phía Servlet:
+Two key managers on the Servlet side:
 
-- `DefaultOAuth2AuthorizedClientManager` gắn với `OAuth2AuthorizedClientRepository` và ngữ cảnh `HttpServletRequest`/`HttpServletResponse`, thường dùng trong luồng web có người dùng.
-- `AuthorizedClientServiceOAuth2AuthorizedClientManager` gắn với `OAuth2AuthorizedClientService`, phù hợp tiến trình nền hoặc dịch vụ chạy ngoài servlet request.
+- `DefaultOAuth2AuthorizedClientManager` binds to `OAuth2AuthorizedClientRepository` and `HttpServletRequest`/`HttpServletResponse` context, typically used in user-facing web flows.
+- `AuthorizedClientServiceOAuth2AuthorizedClientManager` binds to `OAuth2AuthorizedClientService`, suitable for background processes or services running outside servlet requests.
 
-Trong WebFlux, hai hướng tương ứng gồm `DefaultReactiveOAuth2AuthorizedClientManager` cho ngữ cảnh server request và `AuthorizedClientServiceReactiveOAuth2AuthorizedClientManager` cho tác vụ không có request.
+In WebFlux, the two equivalents are `DefaultReactiveOAuth2AuthorizedClientManager` for server request contexts and `AuthorizedClientServiceReactiveOAuth2AuthorizedClientManager` for requestless tasks.
 
-### 2.1. Một token được “lưu theo ai”?
+### 2.1. "Who" is a token stored under?
 
-`OAuth2AuthorizedClient` liên kết với `registrationId` và `principalName`. Hai yêu cầu cùng client registration nhưng principal khác có thể có hai authorized client khác nhau.
+`OAuth2AuthorizedClient` is tied to `registrationId` and `principalName`. Two requests sharing a client registration but differing in principal can hold two distinct authorized clients.
 
-Với `authorization_code`, principal thường là người dùng đang đăng nhập. **Không chia sẻ refresh token của người dùng A cho B.** Với `client_credentials`, một principal kỹ thuật ổn định (ví dụ `billing-batch-job`) giúp cache token nhất quán giữa các lần tác vụ chạy; thay đổi principal name ở mỗi request có thể gây cấp token lặp lại không cần thiết.
+With `authorization_code`, the principal is usually the logged-in user. **Never share user A's refresh token with user B.** With `client_credentials`, a stable technical principal (such as `billing-batch-job`) keeps token caching consistent across job runs; changing the principal name on every request can cause unnecessary repeated token issuance.
 
-Lưu ý bảo mật: `OAuth2AuthorizedClient` chứa thông tin xác thực có giá trị. Chỉ dùng store đáng tin cậy, tránh log access/refresh token, giới hạn quyền đọc storage và quản lý hết hạn/thu hồi theo chính sách hệ thống.
+Security note: `OAuth2AuthorizedClient` holds valuable credentials. Use only trusted stores, avoid logging access/refresh tokens, restrict read permissions on storage, and manage expiration/revocation per system policy.
 
-### 2.2. Kiểm tra thời hạn không đơn thuần là so sánh bằng đúng giây hết hạn
+### 2.2. Expiration checks are not simply comparing exact expiration seconds
 
-Access token thường có `issuedAt` và `expiresAt`; token endpoint có thể công bố `expires_in` (số giây). Spring Security providers thường dùng **clock skew** để coi token gần hết hạn là cần thay mới, tránh token hết hạn trong lúc đang gọi downstream.
+Access tokens typically have `issuedAt` and `expiresAt`; token endpoints may advertise `expires_in` (seconds). Spring Security providers commonly apply **clock skew** to treat a nearly expired token as needing replacement, preventing a token from expiring mid-flight during a downstream call.
 
-Ví dụ token hết hạn lúc 14:00, provider có skew 60 giây có thể chủ động thay token trước 14:00. Khi viết test, đừng mặc định `expiresAt > now` là đủ để provider sử dụng lại token. Cần kiểm tra cấu hình provider và clock skew cụ thể.
+For example, if a token expires at 14:00, a provider with a 60-second skew can proactively replace the token before 14:00. When writing tests, do not assume `expiresAt > now` guarantees the provider will reuse the token. Check the specific provider and clock skew configuration.
 
-Một test ổn định nên tạo fixture đã hết hạn **cách hiện tại vài phút**, và token mới còn hạn **nhiều phút**. Với các ca ranh giới giây, hãy dùng clock điều khiển được nếu provider hỗ trợ hoặc test riêng chính sách thời gian; tránh phụ thuộc vào `Thread.sleep(...)`.
+A stable test should construct expired fixtures **several minutes in the past** and fresh tokens **many minutes in the future**. For second-level boundary cases, use a controllable clock if supported by the provider or test time policy explicitly; avoid relying on `Thread.sleep(...)`.
 
-## 3. Cấu hình client credentials cho tác vụ nền Servlet
+## 3. Configuring Client Credentials for a Servlet Background Task
 
-Giả sử một batch service gọi Billing API, dùng registration `billing-service`. Test sẽ mô phỏng token endpoint, còn Spring Security thực hiện client authentication, form request và parse token response.
+Suppose a batch service calls the Billing API using the `billing-service` registration. Tests will simulate the token endpoint, while Spring Security handles client authentication, request formatting, and token response parsing.
 
-Dependency cơ bản (Spring Boot 3.x / Spring Security 6.x):
+Basic dependencies (Spring Boot 3.x / Spring Security 6.x):
 
 ```groovy
 dependencies {
@@ -94,7 +94,7 @@ dependencies {
 }
 ```
 
-Ví dụ bean manager chạy không phụ thuộc servlet request:
+Example manager bean running independently of servlet requests:
 
 ```java
 @Configuration
@@ -120,9 +120,9 @@ class OAuth2ClientManagerConfig {
 }
 ```
 
-Provider `clientCredentials()` xin token theo grant đó; provider `refreshToken()` chỉ hoạt động với authorized client có refresh token. Đăng ký cả hai không làm client credentials tự có refresh token.
+The `clientCredentials()` provider requests tokens for that grant; the `refreshToken()` provider only acts on authorized clients that have a refresh token. Registering both does not cause client credentials to acquire a refresh token automatically.
 
-Một tác vụ dùng manager:
+A task using the manager:
 
 ```java
 OAuth2AuthorizeRequest request = OAuth2AuthorizeRequest
@@ -133,23 +133,23 @@ OAuth2AuthorizeRequest request = OAuth2AuthorizeRequest
 OAuth2AuthorizedClient client = manager.authorize(request);
 if (client == null) {
     throw new IllegalStateException(
-        "Không có provider xử lý registration billing-service");
+        "No provider handles registration billing-service");
 }
 
 String tokenValue = client.getAccessToken().getTokenValue();
-// Gửi tokenValue dưới dạng Authorization: Bearer tới Billing API.
-// Không log tokenValue hoặc trả token thô qua API của ứng dụng.
+// Send tokenValue as Authorization: Bearer to the Billing API.
+// Do not log tokenValue or return the raw token through application APIs.
 ```
 
-Không nên rải mã gọi manager và gắn header Bearer trên từng controller. Đặt nó trong tầng HTTP client hoặc service để đồng bộ chính sách lỗi, timeout và kiểm thử.
+Avoid scattering manager calls and Bearer header attachment across individual controllers. Place them in an HTTP client or service layer to keep error policies, timeouts, and tests consistent.
 
-## 4. Kiểm thử cấp lại token `client_credentials` với MockWebServer
+## 4. Testing `client_credentials` Token Re-Acquisition with MockWebServer
 
-Ví dụ tiếp theo không mock `OAuth2AuthorizedClientManager`: ta chỉ fake HTTP token endpoint. Mọi thành phần `ClientCredentialsOAuth2AuthorizedClientProvider`, token-response client và authorized-client service đều chạy thật.
+The next example does not mock `OAuth2AuthorizedClientManager`: we only fake the HTTP token endpoint. `ClientCredentialsOAuth2AuthorizedClientProvider`, the token-response client, and the authorized-client service all run for real.
 
-### 4.1. Test access token cũ hết hạn thì xin token mới
+### 4.1. Test that an expired old access token triggers acquiring a new one
 
-Các static import thường dùng gồm JUnit `assertEquals/assertNotNull`, Spring `AuthorizationGrantType.CLIENT_CREDENTIALS`, `ClientAuthenticationMethod.CLIENT_SECRET_BASIC`; các class chính nằm trong `org.springframework.security.oauth2.client.*` và `org.springframework.security.oauth2.core.*`.
+Common static imports include JUnit `assertEquals/assertNotNull`, Spring `AuthorizationGrantType.CLIENT_CREDENTIALS`, `ClientAuthenticationMethod.CLIENT_SECRET_BASIC`; key classes live in `org.springframework.security.oauth2.client.*` and `org.springframework.security.oauth2.core.*`.
 
 ```java
 @Test
@@ -186,7 +186,7 @@ void expiredClientCredentialsTokenIsReacquired() throws Exception {
         var service =
             new InMemoryOAuth2AuthorizedClientService(registrations);
 
-        // Chuẩn bị authorized client cũ, đã hết hạn từ 5 phút trước.
+        // Seed an old authorized client that expired 5 minutes ago.
         Instant now = Instant.now();
         OAuth2AccessToken expiredToken = new OAuth2AccessToken(
             OAuth2AccessToken.TokenType.BEARER,
@@ -238,15 +238,15 @@ void expiredClientCredentialsTokenIsReacquired() throws Exception {
 }
 ```
 
-**Về mã test:** `OAuth2AuthorizedClientService.saveAuthorizedClient(...)` nhận thêm một `Authentication`, để lưu theo `authentication.getName()`. Dùng principal name cố định `billing-batch-job` cho cả bước seed và `authorize(...)`. Fixture dùng credential `"N/A"` cho authentication nội bộ của test; không phải password gửi tới token endpoint. Token endpoint nhận `test-client-id/test-client-secret` qua HTTP Basic theo `ClientRegistration`.
+**About the test code:** `OAuth2AuthorizedClientService.saveAuthorizedClient(...)` also takes an `Authentication`, storing under `authentication.getName()`. Use the fixed principal name `billing-batch-job` for both seeding and `authorize(...)`. The fixture uses `"N/A"` as the credential for the internal test authentication; that is not the password sent to the token endpoint. The token endpoint receives `test-client-id/test-client-secret` via HTTP Basic according to `ClientRegistration`.
 
-Để kiểm tra chắc chắn token còn hạn được **dùng lại** và không phát sinh request mới, có thể seed `OAuth2AccessToken` với `expiresAt = now.plusSeconds(3600)`, gọi manager và assert token value giữ nguyên; dùng `tokenServer.getRequestCount() == 0` khi mock server chưa được gọi. Nên tách test này ra khỏi ca token hết hạn để cache từ test trước không gây nhiễu.
+To verify that an unexpired token is **reused** without generating a new request, seed an `OAuth2AccessToken` with `expiresAt = now.plusSeconds(3600)`, invoke the manager, and assert the token value remains unchanged; check `tokenServer.getRequestCount() == 0` when the mock server was never called. Keep that test separate from the expired-token case so cached state from a prior test does not interfere.
 
-Trong code thực, có thể dùng `OAuth2AuthorizedClientService` lưu bằng JDBC hoặc repository khác; test nên kiểm tra cả cơ chế lưu nếu đó là yêu cầu triển khai. MockWebServer được dùng vì nó giúp kiểm chứng đúng grant, HTTP method, header và cách parse response.
+In production code, `OAuth2AuthorizedClientService` may use JDBC or another repository; tests should verify that storage mechanism as well if required by deployment. `MockWebServer` is used because it verifies the exact grant, HTTP method, headers, and response parsing.
 
-### 4.2. Token endpoint trả lỗi cấp token mới
+### 4.2. Token endpoint returns an error when acquiring a new token
 
-Với grant client credentials, `invalid_client` có thể cho biết client ID/secret hoặc phương thức client authentication sai; `invalid_scope` cho biết scope request không được chấp nhận. Đây không phải lỗi do người dùng chưa đăng nhập vào ứng dụng.
+With client credentials, `invalid_client` can indicate a wrong client ID/secret or client authentication method; `invalid_scope` indicates requested scopes were rejected. These are not errors caused by a user not being logged into the application.
 
 ```java
 tokenServer.enqueue(new MockResponse()
@@ -267,13 +267,13 @@ assertEquals("invalid_client",
     failure.getError().getErrorCode());
 ```
 
-Đoạn trên là một mảnh test **đặt trong cùng fixture** với `tokenServer`, `manager` và `authorizeRequest` vừa trình bày. Tùy phiên bản hoặc HTTP response converter, exception có thể được bọc/ánh xạ với mã lỗi khác; kiểm tra mã lỗi thực nhận và chính sách lớp service. Điều bắt buộc trong bài test là: **không sử dụng token cũ đã hết hạn để tiếp tục gọi downstream** và không báo thành công giả.
+The snippet above is a test fragment **placed within the same fixture** with `tokenServer`, `manager`, and `authorizeRequest` shown earlier. Depending on library version or HTTP response converter, exceptions may be wrapped or mapped to different error codes; check the actual error code received and service-layer policy. What is mandatory in tests is: **never use the expired old token to keep calling downstream** and never report a false success.
 
-Không tự retry vô hạn khi `invalid_client` hoặc `invalid_scope`: đây thường là lỗi cấu hình/quyền. Với timeout, `server_error`, `temporarily_unavailable` hoặc HTTP `429`, có thể retry có giới hạn kèm backoff theo chính sách; đồng thời phân biệt lỗi cấp token với lỗi của API đích.
+Do not retry indefinitely on `invalid_client` or `invalid_scope`: those are usually configuration or permission errors. For timeouts, `server_error`, `temporarily_unavailable`, or HTTP `429`, bounded retries with backoff may apply per policy; also distinguish token-acquisition errors from target-API errors.
 
-## 5. Refresh token của authorization code: đường đi và ca kiểm thử
+## 5. Authorization Code Refresh Tokens: Path and Test Cases
 
-Đối với ứng dụng web dùng `oauth2Login()` hoặc authorization code, `OAuth2AuthorizedClient` có thể chứa refresh token. Provider `refreshToken()` gửi:
+For web apps using `oauth2Login()` or authorization code, `OAuth2AuthorizedClient` may carry a refresh token. The `refreshToken()` provider sends:
 
 ```http
 POST /token HTTP/1.1
@@ -283,11 +283,11 @@ Authorization: Basic <client credentials>
 grant_type=refresh_token&refresh_token=refresh-v1
 ```
 
-Đây là ví dụ hình thức; client authentication và các tham số khác tùy registration/authorization server. Refresh token không phải lúc nào cũng được cấp, không được gửi trong header Bearer tới resource server và không nên in ra log.
+This is a schematic example; client authentication and other parameters depend on the registration and authorization server. Refresh tokens are not always issued, must never be sent in Bearer headers to resource servers, and must never be logged.
 
-### 5.1. Cấu hình cho client có refresh token
+### 5.1. Configuration for a client with refresh tokens
 
-Ở Servlet web app có request/session:
+In a Servlet web app with requests/sessions:
 
 ```java
 @Bean
@@ -307,11 +307,11 @@ OAuth2AuthorizedClientManager userAuthorizedClientManager(
 }
 ```
 
-`DefaultOAuth2AuthorizedClientManager` dành cho request web; khi test trực tiếp ngoài request, sử dụng service-based manager và seed authorized client như ví dụ bên dưới. Điều quan trọng là **provider chain có `refreshToken()`**, không phải chỉ có `authorizationCode()`.
+`DefaultOAuth2AuthorizedClientManager` is meant for web requests; when testing directly outside a request, use a service-based manager and seed the authorized client as shown below. What matters is that **the provider chain includes `refreshToken()`**, not only `authorizationCode()`.
 
-### 5.2. Seed token hết hạn và refresh token thật trong fixture
+### 5.2. Seeding an expired token and real refresh token in the fixture
 
-Kịch bản: người dùng `alice` đã hoàn tất OAuth2 login và authorized client có refresh token `refresh-v1`. Không cần chạy trình duyệt hay redirect để test logic refresh; seed đúng state ở `OAuth2AuthorizedClientService`, sau đó gọi manager thật và stub token endpoint.
+Scenario: user `alice` has completed OAuth2 login and the authorized client holds refresh token `refresh-v1`. You do not need to drive a browser or redirects to test refresh logic; seed the exact state in `OAuth2AuthorizedClientService`, then invoke the real manager against a stubbed token endpoint.
 
 ```java
 @Test
@@ -399,84 +399,84 @@ void expiredUserAccessTokenIsRefreshed() throws Exception {
 }
 ```
 
-Test này không tự thực hiện authorization-code redirect, nhưng chứng minh provider refresh được sử dụng, refresh token được gửi đúng và authorized client nhận access/refresh token mới. Khi IdP triển khai **refresh-token rotation**, cần xác minh token mới được lưu và token cũ không được tái sử dụng trong lần refresh tiếp theo.
+This test does not execute an authorization-code redirect itself, yet it proves the refresh provider is invoked, the refresh token is sent accurately, and the authorized client receives the new access and refresh tokens. When the IdP implements **refresh-token rotation**, verify that the new token is persisted and the old token is not reused on the next refresh.
 
-**Trường hợp token response không có `refresh_token`:** không mặc định đó là lỗi. Một số authorization server chỉ phát access token mới và giữ refresh token cũ; hành vi lưu/giữ refresh token phụ thuộc Spring Security provider và hợp đồng IdP. Hãy kiểm tra chính xác token được lưu sau refresh. Nếu IdP yêu cầu rotation nhưng client vẫn giữ token cũ, cần sửa luồng lưu authorized client.
+**When the token response omits `refresh_token`:** do not assume that is an error. Some authorization servers issue only a new access token and keep the old refresh token valid; how the refresh token is preserved depends on the Spring Security provider and IdP contract. Inspect the exact token persisted after refresh. If the IdP requires rotation yet the client retains the old token, fix the authorized-client persistence flow.
 
-### 5.3. Không có refresh token thì sao?
+### 5.3. What if there is no refresh token?
 
-Với `authorization_code` mà IdP không cấp refresh token, provider `refreshToken()` không thể refresh. Trong một ứng dụng web tương tác, cần đưa người dùng qua authorization flow lại khi chính sách đòi hỏi một token mới; có thể là redirect/re-auth, không phải một request refresh tự tạo từ client.
+With `authorization_code` where the IdP did not issue a refresh token, the `refreshToken()` provider cannot refresh. In an interactive web app, the user must go through the authorization flow again when policy requires a fresh token; that may involve a redirect/re-auth, not a self-initiated refresh request from the client.
 
-Với `client_credentials`, chỉ cần cấu hình provider `clientCredentials()` để xin token mới khi access token hết hạn. Không nên cố tạo một `OAuth2RefreshToken` giả cho grant vốn không được cấp refresh token.
+With `client_credentials`, simply configure the `clientCredentials()` provider to request a new token when the access token expires. Do not fabricate a fake `OAuth2RefreshToken` for a grant that does not receive refresh tokens.
 
-## 6. Những lỗi phải phân biệt: token endpoint, refresh token, downstream API
+## 6. Errors to Distinguish: Token Endpoint, Refresh Token, Downstream API
 
-| Nguồn lỗi | Dấu hiệu thường gặp | Hành vi nên kiểm thử |
+| Error Source | Common Symptoms | Behavior to Test |
 | --- | --- | --- |
-| Token endpoint: `invalid_client` | Client ID, secret hoặc authentication method không được chấp nhận | Ghi nhận lỗi cấu hình; không dùng token cũ, không retry vô hạn |
-| Token endpoint: `invalid_scope` / `unauthorized_client` | Scope/grant không được phép | Từ chối thao tác và báo đúng nguyên nhân theo chính sách |
-| Token endpoint: `invalid_grant` khi refresh | Refresh token hết hạn, bị thu hồi hoặc không hợp lệ | Không lặp lại refresh với token cũ; xử lý xóa/invalidating authorized client và yêu cầu ủy quyền lại nếu cần |
-| Token endpoint: `server_error`, `temporarily_unavailable` | IdP tạm thời lỗi | Retry giới hạn/backoff có điều kiện; giữ log/metrics phù hợp |
-| Token endpoint: timeout, mất kết nối, HTTP 5xx/429, JSON hỏng | Không lấy được token response hợp lệ | Bảo đảm fail rõ ràng; tránh gửi downstream bằng token hết hạn |
-| Resource server: `401 invalid_token` | Token đã bị thu hồi hoặc không được API đích chấp nhận | Xử lý thông báo/làm mới authorized client theo failure handler; cân nhắc retry có giới hạn |
-| Resource server: `403 insufficient_scope` | Token có thể hợp lệ nhưng không đủ quyền | Không tự coi refresh là cách cấp thêm quyền; cần scope/consent/policy phù hợp |
-| Resource server: timeout/5xx | Lỗi API đích sau khi đã lấy token | Xử lý như lỗi downstream riêng, không quy kết thành lỗi OAuth2 token endpoint |
+| Token endpoint: `invalid_client` | Client ID, secret, or authentication method rejected | Record config error; do not use old token, do not retry infinitely |
+| Token endpoint: `invalid_scope` / `unauthorized_client` | Scope/grant not permitted | Reject operation and report the true cause per policy |
+| Token endpoint: `invalid_grant` on refresh | Refresh token expired, revoked, or invalid | Do not keep retrying refresh with old token; handle deleting/invalidating authorized client and require re-authorization if needed |
+| Token endpoint: `server_error`, `temporarily_unavailable` | IdP temporarily failing | Conditional bounded retry/backoff; emit appropriate logs/metrics |
+| Token endpoint: timeout, connection drop, HTTP 5xx/429, malformed JSON | Cannot obtain valid token response | Fail cleanly; avoid calling downstream with an expired token |
+| Resource server: `401 invalid_token` | Token revoked or rejected by target API | Handle failure notification/eviction via failure handler; consider bounded retry |
+| Resource server: `403 insufficient_scope` | Token may be valid but lacks permissions | Do not treat refresh as a way to escalate privileges; requires proper scope/consent/policy |
+| Resource server: timeout/5xx | Target API failed after token was already acquired | Handle as a separate downstream error, not an OAuth2 token endpoint failure |
 
-### 6.1. `invalid_grant` không giống `invalid_client`
+### 6.1. `invalid_grant` is not `invalid_client`
 
-Với refresh, lỗi `invalid_grant` thường có ý nghĩa **refresh token không còn sử dụng được**. Cách phục hồi điển hình trong app web là loại bỏ authorized client không còn hợp lệ và đưa người dùng qua authorization flow phù hợp. Với client credentials, `invalid_client` liên quan cấu hình ứng dụng, sửa secret/cert hoặc grant permission mới là hướng xử lý.
+With refresh, `invalid_grant` usually means **the refresh token can no longer be used**. Typical recovery in a web app is removing the stale authorized client and sending the user through an appropriate authorization flow. With client credentials, `invalid_client` relates to application configuration, where fixing the secret/cert or grant permissions is the remedy.
 
-Spring Security có các `OAuth2AuthorizationFailureHandler` và implementation hỗ trợ xóa authorized client khi cần. Hành vi mặc định có thể khác nhau theo manager, cách tích hợp WebClient và version. Đừng chỉ tin rằng cứ bị `invalid_grant` thì token chắc chắn biến mất trong mọi store. **Kiểm tra state trước/sau lỗi** và xác định failure handler thực sự được cấu hình.
+Spring Security includes `OAuth2AuthorizationFailureHandler` implementations that support removing an authorized client when needed. Default behavior can differ by manager, WebClient integration, and version. Do not simply assume `invalid_grant` makes the token vanish from every store. **Inspect state before and after the failure** and verify which failure handler is actually configured.
 
-Ví dụ kiểm thử mức service:
+Service-level test example:
 
 ```java
-// Pseudocode mô tả assertion; dùng fixture refresh ở mục 5.
+// Pseudocode describing assertions; use the refresh fixture from section 5.
 tokenEndpointReplies("invalid_grant", 400);
 
 assertThrows(OAuth2AuthorizationException.class,
     () -> manager.authorize(request));
 
-// Nếu chính sách yêu cầu xóa authorized client, kiểm tra
-// loadAuthorizedClient("user-portal", "alice") là null,
-// hoặc kiểm tra failure handler đã được gọi để xóa nó.
+// If policy requires removing the authorized client, check
+// loadAuthorizedClient("user-portal", "alice") is null,
+// or verify the failure handler was invoked to remove it.
 ```
 
-`tokenEndpointReplies(...)` là **helper minh họa**, không phải API của Spring Security. Bài test thực cần xây HTTP response của MockWebServer và cấu hình failure handler theo quy tắc của ứng dụng.
+`tokenEndpointReplies(...)` is an **illustrative helper**, not a Spring Security API. Real tests must build the MockWebServer HTTP response and configure the failure handler according to application rules.
 
-### 6.2. Lỗi `401` khi gọi API đích có phải refresh ngay?
+### 6.2. Should a `401` from the target API always trigger an immediate refresh?
 
-Không phải lúc nào cũng vậy. Resource server có thể từ chối vì token đã bị thu hồi trước hạn, issuer/audience không hợp lệ hoặc sử dụng token sai đích. Exchange filter có thể được cấu hình để báo thất bại cho authorized-client manager và xóa client đã lưu; ở lần gọi sau, manager xin token mới theo grant thích hợp.
+Not always. The resource server may reject a token because it was revoked early, has an invalid issuer/audience, or was sent to the wrong target. The exchange filter can be configured to report failure to the authorized-client manager and remove the stored client; on the next call, the manager requests a new token using the appropriate grant.
 
-Ở Servlet, `ServletOAuth2AuthorizedClientExchangeFilterFunction` có cơ chế tích hợp failure handler; ở Reactive là `ServerOAuth2AuthorizedClientExchangeFilterFunction`. Tùy cách khởi tạo filter function (bằng repository hay bằng manager), failure handler mặc định có thể khác nhau; cần xác nhận cấu hình hiện dùng.
+On Servlet, `ServletOAuth2AuthorizedClientExchangeFilterFunction` integrates failure handlers; on Reactive, it is `ServerOAuth2AuthorizedClientExchangeFilterFunction`. Depending on how the filter function is constructed (via repository or via manager), default failure handlers can differ; confirm your active configuration.
 
-Đừng bật retry vô hạn kiểu “API trả 401 → refresh → gọi lại → 401 → refresh…”. Cần giới hạn số lần, bảo vệ request có side effect và phân biệt nguyên nhân `invalid_token` với `insufficient_scope`. Trả `403` do thiếu quyền không có nghĩa refresh token sẽ tự tạo thêm scope.
+Avoid infinite retry loops like "API returns 401 → refresh → retry → 401 → refresh…". Bound retry counts, protect requests with side effects, and distinguish `invalid_token` from `insufficient_scope`. A `403` due to missing permissions does not mean refreshing the token will conjure additional scopes.
 
-## 7. MockMvc: giữ bảo mật HTTP đầu vào và kiểm tra OAuth2 client đầu ra
+## 7. MockMvc: Keeping Inbound HTTP Security and Testing the Outbound OAuth2 Client
 
-Một ứng dụng vừa có HTTP login, vừa gọi dịch vụ bằng access token, thực chất có **hai đường bảo mật**:
+An application that both handles HTTP login and calls external services with access tokens actually has **two security paths**:
 
 ```mermaid
 flowchart LR
-    A["Test với MockMvc"] --> B["Spring Security filter chain<br/>HTTP đầu vào"]
+    A["Test with MockMvc"] --> B["Spring Security filter chain<br/>Inbound HTTP"]
     B --> C["Controller / service"]
-    C --> D["OAuth2AuthorizedClientManager<br/>token đầu ra"]
+    C --> D["OAuth2AuthorizedClientManager<br/>Outbound token"]
     D --> E["Mock authorization server<br/>POST /token"]
     C --> F["Mock downstream API<br/>Authorization: Bearer"]
 ```
 
-Các helper từ `spring-security-test` có mục tiêu khác nhau:
+Helpers from `spring-security-test` have different goals:
 
-| Test helper / kỹ thuật | Kiểm chứng được | Không tự kiểm chứng |
+| Test Helper / Technique | What It Verifies | What It Does Not Verify By Itself |
 | --- | --- | --- |
-| `@WithMockUser` | Authorization của request đi vào với principal đã tạo sẵn | OAuth2 login, token endpoint, refresh token |
-| `oauth2Login()` / `oidcLogin()` | Principal và authorities của request sau login giả lập | Authorization-code flow thật, token exchange, refresh |
-| `oauth2Client()` | Hành vi code khi đã có `OAuth2AuthorizedClient` được đưa vào test | Tự động xin/refresh token qua HTTP |
-| Bearer JWT thật + `MockMvc` | Resource Server xác minh token đầu vào nếu decoder/filter thật được giữ | OAuth2 client lấy token để gọi API khác |
-| Manager thật + token endpoint HTTP stub | Hành vi cấp token mới/refresh/parse lỗi/authorized-client persistence | Bản thân login callback với IdP thật |
-| Manager thật + token endpoint stub + downstream stub | Token được gắn vào request outbound, xử lý lỗi bên ngoài | Kết nối IdP production |
+| `@WithMockUser` | Inbound request authorization with a pre-built principal | OAuth2 login, token endpoint, refresh token |
+| `oauth2Login()` / `oidcLogin()` | Request principal and authorities after mock login | Real authorization-code flow, token exchange, refresh |
+| `oauth2Client()` | Code behavior when a pre-built `OAuth2AuthorizedClient` is supplied to the test | Automatic token acquisition/refresh over HTTP |
+| Real Bearer JWT + `MockMvc` | Resource Server verification of inbound tokens if real decoder/filter is kept | OAuth2 client acquiring tokens to call other APIs |
+| Real manager + token endpoint HTTP stub | New token issuance, refresh, error parsing, authorized-client persistence | Login callback itself against a live IdP |
+| Real manager + token endpoint stub + downstream stub | Token attached to outbound request, external error handling | Production IdP connectivity |
 
-Ví dụ kiểm thử controller sau khi người dùng đã đăng nhập bằng OAuth2:
+Example testing a controller after a user has logged in with OAuth2:
 
 ```java
 @SpringBootTest
@@ -494,19 +494,19 @@ class BillingEndpointIT {
 }
 ```
 
-Test này giả định `GET /api/billing` tồn tại và yêu cầu `ROLE_USER`. Nó kiểm tra security filter, controller và nội dung trả về nếu có assertion bổ sung. **Nó không chứng minh token được lấy hay refresh**. Để kiểm chứng việc đó, request controller cần thật sự gọi service có manager thật, trong khi token endpoint và downstream API được stub; kiểm tra request count, grant type và header `Authorization` của API đích.
+This test assumes `GET /api/billing` exists and requires `ROLE_USER`. It tests the security filter, controller, and response body if further assertions are added. **It does not prove a token was acquired or refreshed**. To verify that, the controller request must actually invoke the service holding a real manager while the token endpoint and downstream API are stubbed; inspect request counts, grant type, and the `Authorization` header on the target API.
 
-Nếu endpoint HTTP đầu vào không cho anonymous, hãy có test `401` hoặc `302` (chuyển tới đăng nhập OAuth2) theo cấu hình entry point; nếu user thiếu role, assert `403`. Đừng lẫn mã trả về **đầu vào ứng dụng** với `401/403` mà downstream API trả cho OAuth2 client của ứng dụng.
+If the inbound HTTP endpoint forbids anonymous users, add a `401` or `302` (redirect to OAuth2 login) test matching the entry point configuration; if the user lacks a role, assert `403`. Never confuse **inbound application status codes** with `401/403` returned by a downstream API to the application's OAuth2 client.
 
-### 7.1. Vì sao `oauth2Client()` làm test refresh xanh giả?
+### 7.1. Why can `oauth2Client()` give a false green on refresh tests?
 
-`oauth2Client("user-portal")` của MockMvc tạo/cài sẵn `OAuth2AuthorizedClient` cho request. Đây là lựa chọn tốt khi mục tiêu là xử lý token đã có, nhưng nếu test không đi qua manager và token endpoint thì việc đổi thời hạn fixture chưa chắc kích hoạt refresh. Một ca được phép khi đã có token **không đủ chứng cứ** cho cơ chế đổi token.
+MockMvc's `oauth2Client("user-portal")` creates/pre-installs an `OAuth2AuthorizedClient` on the request. It is a good choice when the goal is testing handling of an existing token, but if the test never goes through the manager and token endpoint, changing fixture expiration may not trigger refresh at all. Passing when a token is already supplied **is insufficient evidence** for token renewal mechanics.
 
-Khi muốn test refresh, nên có ít nhất một assertion trực tiếp về `grant_type=refresh_token` ở token stub, token mới được lưu, và request downstream dùng token mới. Với client credentials tương ứng là `grant_type=client_credentials`.
+When testing refresh, include at least one direct assertion on `grant_type=refresh_token` at the token stub, persistence of the new token, and the downstream request using the new token. For client credentials, assert `grant_type=client_credentials` accordingly.
 
-## 8. Reactive: quản lý token không chặn luồng bằng WebTestClient
+## 8. Reactive: Non-Blocking Token Management with WebTestClient
 
-WebFlux dùng `ReactiveOAuth2AuthorizedClientManager` và các provider trả `Mono<OAuth2AuthorizedClient>`. Với một worker không có HTTP server request:
+WebFlux uses `ReactiveOAuth2AuthorizedClientManager` and providers returning `Mono<OAuth2AuthorizedClient>`. For a worker without an HTTP server request:
 
 ```java
 @Bean
@@ -527,7 +527,7 @@ ReactiveOAuth2AuthorizedClientManager reactiveServiceManager(
 }
 ```
 
-Ví dụ thực thi:
+Execution example:
 
 ```java
 OAuth2AuthorizeRequest request =
@@ -539,7 +539,7 @@ Mono<OAuth2AuthorizedClient> clientMono =
     reactiveManager.authorize(request);
 
 return clientMono.switchIfEmpty(Mono.error(
-    new IllegalStateException("Không có authorized client phù hợp")))
+    new IllegalStateException("No matching authorized client")))
     .flatMap(client -> webClient.get()
         .uri("https://billing.example.test/api/invoices")
         .headers(h -> h.setBearerAuth(
@@ -548,11 +548,11 @@ return clientMono.switchIfEmpty(Mono.error(
         .bodyToMono(String.class));
 ```
 
-Đây là mảnh mã bên trong một method trả `Mono<String>`, với `reactiveManager` và `webClient` được inject. Trong WebFlux, không gọi `block()` trên event-loop để đợi refresh, tránh làm nghẽn luồng xử lý.
+This is a code fragment inside a method returning `Mono<String>`, with `reactiveManager` and `webClient` injected. In WebFlux, never call `block()` on an event-loop thread to wait for refresh, avoiding blocking execution threads.
 
-### 8.1. Kiểm thử Reactive provider
+### 8.1. Testing the Reactive provider
 
-Có thể dùng WebTestClient cho HTTP đầu vào và `StepVerifier` cho manager, tùy phạm vi cần kiểm chứng:
+You can use `WebTestClient` for inbound HTTP and `StepVerifier` for the manager, depending on the scope under verification:
 
 ```java
 StepVerifier.create(reactiveManager.authorize(request))
@@ -563,75 +563,75 @@ StepVerifier.create(reactiveManager.authorize(request))
     .verifyComplete();
 ```
 
-Fixture cần một `ReactiveOAuth2AuthorizedClientService` chứa access token đã hết hạn, `ReactiveClientRegistrationRepository` và token endpoint stub phát token mới. Đừng mock `ReactiveOAuth2AuthorizedClientManager` nếu mục tiêu là kiểm tra refresh. Với luồng thông thường, `Mono.empty()` có thể biểu thị provider không thể ủy quyền theo cấu hình hiện tại; xử lý rõ như ví dụ ở trên.
+The fixture needs a `ReactiveOAuth2AuthorizedClientService` holding an expired access token, a `ReactiveClientRegistrationRepository`, and a stubbed token endpoint issuing a new token. Do not mock `ReactiveOAuth2AuthorizedClientManager` if the goal is testing refresh. In normal flows, `Mono.empty()` can indicate the provider cannot authorize under the current configuration; handle it explicitly as shown above.
 
-Với API WebFlux dùng OIDC/OAuth2 login, `WebTestClient.bindToApplicationContext(applicationContext).apply(SecurityMockServerConfigurers.springSecurity())` cho phép giữ các WebFilter trong test. `mockOAuth2Login()` và `mockOAuth2Client()` (nếu hỗ trợ trong phiên bản đang dùng) cài đặt trạng thái OAuth2 cho test, nhưng không thay thế token endpoint stub và provider thật.
+For WebFlux APIs using OIDC/OAuth2 login, `WebTestClient.bindToApplicationContext(applicationContext).apply(SecurityMockServerConfigurers.springSecurity())` keeps WebFilters active in tests. `mockOAuth2Login()` and `mockOAuth2Client()` (where supported in your version) configure OAuth2 test state, yet do not replace a token endpoint stub and real provider.
 
-Nếu dùng `WebClient` gắn `ServerOAuth2AuthorizedClientExchangeFilterFunction`, cần kiểm tra cách client registration được chọn và failure handler xử lý lỗi `401/403` từ downstream. Không mặc định rằng cứ gọi `retrieve()` là token được refresh một lần và request tự retry; chính sách retry phải được thiết kế và kiểm thử riêng.
+When using `WebClient` with `ServerOAuth2AuthorizedClientExchangeFilterFunction`, verify how the client registration is selected and how the failure handler processes `401/403` errors from downstream. Do not assume that merely calling `retrieve()` automatically refreshes a token once and retries the request; retry policies must be designed and tested explicitly.
 
-## 9. Kịch bản tích hợp hai đầu: cấp token rồi gọi resource server
+## 9. End-to-End Integration Scenario: Acquire Token Then Call Resource Server
 
-Một bài tích hợp đủ sâu nên chạy tối thiểu các bước:
+A thorough integration suite should walk through at least these steps:
 
-1. Token endpoint stub trả `access-v1` còn hạn. Gọi service lần đầu: assert `POST /token` đúng grant và downstream nhận `Bearer access-v1`.
-2. Gọi lại cùng `registrationId/principalName` khi token còn hạn: assert manager dùng token đã lưu và không cần token request mới.
-3. Seed hoặc làm token hết hạn với thời gian kiểm soát. Lần gọi tiếp theo nhận `access-v2` từ token endpoint: assert downstream nhận token mới, không dùng `access-v1`.
-4. Với authorization code, chuẩn bị refresh token cũ; token endpoint phản hồi `refresh-v2`. Assert authorized-client storage giữ đúng token mới.
-5. Token endpoint trả `invalid_grant`: assert request downstream không bị gọi bằng access token hết hạn; state của authorized client được xử lý đúng theo failure handler.
-6. Downstream trả `401 invalid_token` rồi `403 insufficient_scope` trong hai test khác nhau: assert cơ chế xử lý lỗi, eviction/retry hoặc thông báo đúng với từng trường hợp.
+1. Stub token endpoint returns valid `access-v1`. Call the service the first time: assert `POST /token` uses the right grant and downstream receives `Bearer access-v1`.
+2. Call again with the same `registrationId/principalName` while the token is valid: assert the manager reuses the stored token with no new token request.
+3. Seed or expire the token using controlled time. The next call receives `access-v2` from the token endpoint: assert downstream receives the new token and does not use `access-v1`.
+4. With authorization code, prepare an old refresh token; the token endpoint replies with `refresh-v2`. Assert authorized-client storage keeps the new token.
+5. Token endpoint returns `invalid_grant`: assert downstream is not called with the expired access token; authorized client state is handled according to the failure handler.
+6. Downstream returns `401 invalid_token` and then `403 insufficient_scope` in two separate tests: assert error handling, eviction/retry, or reporting matches each case.
 
-Ở tất cả bước, thử nghiệm nên tách endpoint mock thành hai server hoặc hai route khác nhau. Dùng URL trên loopback và port ngẫu nhiên, không gọi dịch vụ OAuth2 production. Mỗi test nên có kho authorized client/clock/fixture độc lập để không phụ thuộc thứ tự chạy.
+Across all steps, separate the mock endpoints into two servers or two distinct routes. Use loopback URLs on random ports, never calling production OAuth2 services. Each test should have an isolated authorized-client store, clock, and fixture so tests do not depend on execution order.
 
-### 9.1. Bảng ma trận cần bao phủ
+### 9.1. Coverage matrix table
 
-| Grant / trạng thái | Cấu hình test | Kết quả mong đợi |
+| Grant / State | Test Setup | Expected Outcome |
 | --- | --- | --- |
-| `client_credentials`, chưa có token | Stub token endpoint trả 200 | Xin token mới, lưu token, downstream nhận Bearer |
-| `client_credentials`, token còn hạn | Seed token còn hạn | Dùng token cũ, không gọi token endpoint |
-| `client_credentials`, token hết hạn | Seed token quá hạn | Xin token mới bằng `client_credentials` |
-| `authorization_code`, token hết hạn có refresh token | Seed refresh token, stub 200 | Gọi `refresh_token`, lưu access token mới |
-| `authorization_code`, token hết hạn không có refresh token | Không seed refresh token | Không tự refresh thành công; xử lý reauthorization theo ứng dụng |
-| Refresh token bị thu hồi | Stub `invalid_grant` | Thất bại rõ ràng; chính sách xóa authorized client/đăng nhập lại |
-| Sai secret hoặc grant permission | Stub `invalid_client`/`unauthorized_client` | Không retry vô hạn; báo lỗi cấu hình |
-| Token endpoint tạm thời lỗi | Timeout/5xx/429 | Lỗi được phân loại; retry giới hạn nếu được cấu hình |
-| Downstream từ chối token | `401 invalid_token` | Failure handler/reacquire có kiểm soát, không dùng token cũ mãi |
-| Downstream không đủ scope | `403 insufficient_scope` | Không kỳ vọng refresh tự nâng quyền |
-| Concurrent requests cùng token hết hạn | Nhiều luồng cùng principal/registration | Đo khả năng phát sinh nhiều token requests; cân nhắc single-flight/locking nếu cần |
+| `client_credentials`, no token yet | Stub token endpoint returns 200 | Requests new token, saves token, downstream receives Bearer |
+| `client_credentials`, valid token | Seed unexpired token | Reuses old token, does not call token endpoint |
+| `client_credentials`, expired token | Seed expired token | Requests new token via `client_credentials` |
+| `authorization_code`, expired token with refresh token | Seed refresh token, stub 200 | Calls `refresh_token`, saves new access token |
+| `authorization_code`, expired token without refresh token | Do not seed refresh token | Does not auto-refresh; handles reauthorization per application |
+| Refresh token revoked | Stub `invalid_grant` | Clear failure; policy removes authorized client / requires re-login |
+| Wrong secret or grant permission | Stub `invalid_client`/`unauthorized_client` | No infinite retries; reports configuration error |
+| Token endpoint temporary failure | Timeout/5xx/429 | Error classified; bounded retry if configured |
+| Downstream rejects token | `401 invalid_token` | Controlled failure handler/reacquire, never keeps reusing stale token |
+| Downstream insufficient scope | `403 insufficient_scope` | Do not expect refresh to escalate permissions |
+| Concurrent requests with same expired token | Multiple threads with same principal/registration | Measure possibility of multiple token requests; consider single-flight/locking if needed |
 
-### 9.2. Kiểm tra việc cấp token đồng thời
+### 9.2. Testing concurrent token acquisition
 
-Nếu nhiều request cùng lúc thấy token đã hết hạn, một số hệ thống sẽ gửi nhiều request tới token endpoint trước khi token mới được lưu. Spring Security manager không nên bị mặc định xem là cơ chế “single-flight” cho mọi store và tình huống. Với tải lớn, cần đo thật số token requests và cân nhắc cache/synchronization ở lớp thích hợp.
+When multiple requests observe an expired token simultaneously, some systems send multiple requests to the token endpoint before the new token is saved. Spring Security's manager should not be assumed to act as a "single-flight" mechanism across every store and scenario. Under high load, measure actual token request counts and consider caching/synchronization at the appropriate layer.
 
-Thử nghiệm concurrency nên có barrier cho nhiều task cùng bắt đầu, token endpoint stub đếm request, và assertion phù hợp với hợp đồng mong muốn. Không khóa toàn bộ thread bằng `synchronized` một cách tùy tiện trong Reactive code; điều phối bất đồng bộ và storage phân tán cần thiết kế riêng.
+Concurrency tests should use a barrier so multiple tasks start together, a token endpoint stub counting requests, and assertions matching the desired contract. Avoid arbitrarily locking threads with `synchronized` in Reactive code; asynchronous coordination and distributed storage require dedicated designs.
 
-## 10. Lỗi thường gặp khi viết bài kiểm thử OAuth2 client
+## 10. Common Mistakes When Writing OAuth2 Client Tests
 
-| Biểu hiện | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Possible Cause | Where to Check |
 | --- | --- | --- |
-| Access token không được refresh dù đã hết hạn | Thiếu provider `refreshToken()`; refresh token không có; manager không được gọi | Xem grant, provider chain, authorized client và request path |
-| `client_credentials` cố gửi `refresh_token` | Test/implementation giả định mọi grant có refresh token | Thay bằng xin token mới với grant `client_credentials` |
-| Token endpoint bị gọi lặp lại liên tục | Principal name thay đổi, storage không lưu, token mới rất ngắn hạn, skew quá lớn | Kiểm tra principal name, token expiry và sự kiện save |
-| Token còn hạn nhưng test vẫn gọi lại token endpoint | Token gần hạn trong vùng clock skew | Dùng fixture xa ranh giới hết hạn hoặc cấu hình clock rõ |
-| Refresh thành công nhưng lần sau dùng refresh token cũ | Storage chưa cập nhật hoặc refresh rotation không được lưu | Assert token mới trong authorized-client service/repository |
-| Test `@WithMockUser` xanh nhưng production lỗi lấy token | Test chỉ dựng principal, không chạy OAuth2 client manager | Thêm test manager thật + HTTP token stub |
-| Downstream `401` nhưng token vẫn tiếp tục được dùng | Chưa kết nối authorization failure handler, eviction policy không khớp | Kiểm tra WebClient exchange filter và store |
-| Downstream `403` được xử lý như token hết hạn | Nhầm `insufficient_scope` với `invalid_token` | Tách authentication, authorization và quyền scope |
-| Reactive code bị treo | Dùng HTTP client blocking hoặc `block()` trên event-loop | Sử dụng reactive manager/WebClient, kiểm thử timeout bất đồng bộ |
-| Test phụ thuộc thứ tự | Dùng chung authorized-client store và token stub state | Cô lập fixture hoặc reset store đúng cách |
-| Secret/token lộ trong CI logs | Log toàn bộ request/token | Giới hạn log, che header, không ghi refresh token thật |
+| Access token is not refreshed despite expiration | Missing `refreshToken()` provider; no refresh token present; manager not invoked | Inspect grant, provider chain, authorized client, and request path |
+| `client_credentials` tries to send `refresh_token` | Test/implementation assumes every grant has a refresh token | Replace with requesting a new token via `client_credentials` |
+| Token endpoint called repeatedly on every request | Principal name changes, storage fails to save, very short token lifetime, skew too large | Check principal name, token expiry, and save events |
+| Token is still valid yet test calls token endpoint again | Token is near expiry within the clock skew window | Use fixtures well away from the expiry boundary or set an explicit clock |
+| Refresh succeeds but next call uses the old refresh token | Storage not updated or refresh rotation not persisted | Assert the new token in the authorized-client service/repository |
+| `@WithMockUser` test passes, production fails to get tokens | Test only built a principal without running the OAuth2 client manager | Add real manager + HTTP token stub tests |
+| Downstream returns `401` yet token keeps being reused | Authorization failure handler not wired, eviction policy mismatch | Inspect WebClient exchange filter and store |
+| Downstream `403` handled as expired token | Confusing `insufficient_scope` with `invalid_token` | Separate authentication, authorization, and scope permissions |
+| Reactive code hangs | Using a blocking HTTP client or `block()` on an event-loop | Use reactive manager/WebClient, test async timeouts |
+| Order-dependent tests | Shared authorized-client store and token stub state | Isolate fixtures or reset store properly |
+| Secrets/tokens exposed in CI logs | Logging full requests/tokens | Restrict logs, mask headers, never log real refresh tokens |
 
-## 11. Bài thực hành
+## 11. Hands-on Exercise
 
-Xây dựng một service gọi `Billing API` bằng OAuth2 client có registration `billing-service`, dùng `client_credentials`. Dựng HTTP stub token endpoint và stub Billing API. Viết test cho token chưa có, còn hạn, hết hạn, sai secret và timeout. Sau đó thêm registration `user-portal` theo `authorization_code`; seed authorized client có refresh token và viết các ca refresh thành công, refresh token bị thu hồi, phản hồi có/không có refresh token mới.
+Build a service calling the `Billing API` using an OAuth2 client registered as `billing-service` with `client_credentials`. Set up an HTTP stub token endpoint and a stub Billing API. Write tests for missing token, valid token, expired token, wrong secret, and timeout. Then add a `user-portal` registration using `authorization_code`; seed an authorized client with a refresh token and write cases for successful refresh, revoked refresh token, and responses with/without a new refresh token.
 
-Tiếp theo, đặt service phía sau một endpoint Servlet bảo vệ bởi Spring Security. Dùng `MockMvc` + `oauth2Login()` để kiểm tra authorization HTTP đầu vào; trong cùng test hoặc test service riêng, kiểm tra token manager thật xử lý phần outbound. Làm bản tương đương trên WebFlux với `WebTestClient` và reactive manager.
+Next, place the service behind a Servlet endpoint protected by Spring Security. Use `MockMvc` + `oauth2Login()` to test inbound HTTP authorization; in the same test or a separate service test, verify the real token manager handles outbound calls. Build an equivalent version on WebFlux with `WebTestClient` and a reactive manager.
 
-**Một bài làm đạt yêu cầu khi chứng minh được:**
+**A solution meets requirements when it proves:**
 
-1. Access token còn hạn được dùng lại theo chính sách expiry/skew thực sự của manager.
-2. `client_credentials` hết hạn sẽ xin token mới bằng đúng grant; `authorization_code` chỉ refresh được khi có refresh token phù hợp.
-3. Token response mới được lưu đúng theo `registrationId + principalName`; refresh-token rotation không khiến client tiếp tục dùng token đã bị thay.
-4. Lỗi token endpoint và lỗi downstream được phân biệt; không retry vô hạn và không gửi token hết hạn như thể hợp lệ.
-5. Test xác định rõ phần nào được giả lập (principal, authorized client, token endpoint hoặc downstream) và phần nào thật sự được kiểm chứng (filter chain, manager/provider, lưu token, HTTP request).
+1. Unexpired access tokens are reused according to the manager's actual expiry/skew policy.
+2. Expired `client_credentials` acquires a new token with the right grant; `authorization_code` refreshes only when an appropriate refresh token exists.
+3. New token responses are persisted under `registrationId + principalName`; refresh-token rotation does not leave the client reusing a superseded token.
+4. Token endpoint errors and downstream errors are distinguished; no infinite retries occur and expired tokens are never sent as if valid.
+5. Tests clearly distinguish what is mocked (principal, authorized client, token endpoint, or downstream) from what is genuinely verified (filter chain, manager/provider, token storage, HTTP requests).
 
-**Ghi nhớ:** Trong `SPRING_SECURITY_TESTING`, `@WithMockUser`, `oauth2Login()` và `oauth2Client()` là công cụ đúng khi kiểm tra hành vi của ứng dụng với trạng thái xác thực đã có. Để chứng minh **gia hạn, hết hạn và lỗi lấy token**, phải chạy đúng OAuth2 authorized-client manager/provider cho grant đang dùng và quan sát tương tác với token endpoint giả lập cùng trạng thái token được lưu.
+**Takeaway:** In `SPRING_SECURITY_TESTING`, `@WithMockUser`, `oauth2Login()`, and `oauth2Client()` are the right tools for testing application behavior given an existing authentication state. To prove **renewal, expiration, and token acquisition errors**, run the actual OAuth2 authorized-client manager/provider for the active grant and observe interactions with a mock token endpoint alongside persisted token state.

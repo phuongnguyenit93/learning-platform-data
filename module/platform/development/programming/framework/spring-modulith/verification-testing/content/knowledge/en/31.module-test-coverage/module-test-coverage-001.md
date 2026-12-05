@@ -1,57 +1,57 @@
-# Đo module nào đã có module test
+# Measuring Which Modules Have Module Tests
 
-Trong Spring Modulith, hỏi **“module nào đã có module test?”** không thể trả lời chính xác bằng cách đếm file có hậu tố `*Test.java` hoặc nhìn tỷ lệ line coverage của JaCoCo. Điều cần đo là một phép đối chiếu có căn cứ:
+In Spring Modulith, asking **“which modules have module tests?”** cannot be answered accurately by counting files with the `*Test.java` suffix or looking at JaCoCo line coverage percentages. What needs to be measured is an evidence-backed mapping:
 
-**Tập application module mà `ApplicationModules` thực sự nhận diện** ↔ **tập test dùng `@ApplicationModuleTest`, đặt đúng module và thực sự được JUnit thực thi**.
+**The set of application modules actually discovered by `ApplicationModules`** ↔ **the set of tests using `@ApplicationModuleTest`, placed in the right module, and actually executed by JUnit**.
 
-Một module có test class khai báo nhưng bị `@Disabled`, bị loại khỏi CI hoặc chỉ chứa `contextLoads()` không nên được báo cáo ngang mức với module đã kiểm tra behavior, event và transaction. Vì thế bảng đo cần **nhiều trạng thái bằng chứng**, không gói mọi thứ vào một con số “coverage = 100%”.
+A module with a declared test class that is `@Disabled`, excluded from CI, or only contains `contextLoads()` should not be reported on the same level as a module whose behavior, events, and transactions have been verified. Therefore, the measurement table needs **multiple evidence states** instead of collapsing everything into a single “coverage = 100%” number.
 
-Bài thuộc chương **Coverage theo module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Trọng tâm là phương pháp kiểm kê và tự động xác minh test coverage **theo từng module**, phối hợp kiến trúc `ApplicationModules.verify()`, `@ApplicationModuleTest`, kiểm thử sự kiện/database và CI quality gate. Ví dụ dùng Java 17+, JUnit 5, Spring Modulith Test và Spring Test phù hợp phiên bản; không giả định các ví dụ đã được chạy trên một repository cụ thể.
+This lesson belongs to the **Module Coverage** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The focus is on methods to inventory and automatically verify test coverage **per module**, combining `ApplicationModules.verify()`, `@ApplicationModuleTest`, event/database testing, and CI quality gates. Examples use Java 17+, JUnit 5, Spring Modulith Test, and Spring Test appropriate to the version; it does not assume the examples were executed against a specific repository.
 
-## 1. Định nghĩa chính xác “đã có module test”
+## 1. Precisely Defining “Has Module Tests”
 
-Một module chỉ có tên trong báo cáo không đủ để gọi là đã được kiểm chứng. Hãy ghi ít nhất năm trạng thái theo **từng module**:
+Simply having a module name appear in a report is not enough to call it verified. Record at least five states **per module**:
 
-| Mức | Tên trạng thái | Bằng chứng tối thiểu | Không được suy diễn |
+| Level | State Name | Minimum Evidence | Must Not Be Inferred |
 |---|---|---|---|
-| D | **Discovered** | `ApplicationModules` nhận diện được module | Đã có test |
-| R | **Registered** | Có test class được kiểm kê, đúng package/module, dùng `@ApplicationModuleTest` | JUnit đã chạy test |
-| E | **Executed** | Có kết quả thực thi JUnit của test thuộc module trong CI hiện tại | Test đã thành công |
-| P | **Passed** | Test thực thi có kết quả đạt, không lỗi/thất bại theo chính sách | Assertions đủ sâu |
-| Q | **Qualified** | Có case hành vi/negative path/hợp đồng cần thiết được assert và review | Mọi rủi ro tích hợp đã được kiểm tra |
+| D | **Discovered** | `ApplicationModules` recognizes the module | Has tests |
+| R | **Registered** | Has an inventoried test class, in the right package/module, using `@ApplicationModuleTest` | JUnit executed the tests |
+| E | **Executed** | Has JUnit execution results for tests belonging to the module in the current CI run | Tests succeeded |
+| P | **Passed** | Executed tests passed without errors/failures per policy | Assertions are sufficiently deep |
+| Q | **Qualified** | Required behavioral/negative path/contract cases are asserted and reviewed | All integration risks have been tested |
 
-**Câu trả lời hữu ích** phải là bảng trạng thái D/R/E/P/Q theo từng module. Nếu chỉ cần một chỉ số để điều hành, hãy chọn **R = có module test hợp lệ** làm coverage khai báo, nhưng luôn hiển thị **E và P** cạnh nó.
+**A useful answer** must be a D/R/E/P/Q status table per module. If a single operational metric is needed, choose **R = has a valid module test** as declared coverage, but always display **E and P** alongside it.
 
-### 1.1. Ví dụ vì sao một con số đánh lừa
+### 1.1. Example of Why a Single Number Misleads
 
-Giả sử Spring Modulith nhận diện ba module `catalog`, `orders`, `shipping`:
+Suppose Spring Modulith discovers three modules: `catalog`, `orders`, and `shipping`:
 
-| Module | Có `@ApplicationModuleTest` | Có JUnit result CI hiện tại | Kết quả | Mức ý nghĩa |
+| Module | Has `@ApplicationModuleTest` | Has Current CI JUnit Result | Result | Significance Level |
 |---|---|---|---|---|
-| catalog | Có | Có | Pass | Kiểm tra lookup sản phẩm |
-| orders | Có | Có | Pass | Kiểm tra publish event |
-| shipping | Có | Không, test bị exclude | Không có kết quả | **Chưa có bằng chứng chạy** |
+| catalog | Yes | Yes | Pass | Verifies product lookup |
+| orders | Yes | Yes | Pass | Verifies event publishing |
+| shipping | Yes | No, test excluded | No result | **No execution evidence yet** |
 
-Tỷ lệ **registered** là 3/3, nhưng **executed** chỉ 2/3. Ghi “module test coverage 100%” mà không làm rõ trạng thái sẽ che việc shipping chưa được chạy.
+The **registered** rate is 3/3, but **executed** is only 2/3. Reporting “module test coverage 100%” without clarifying the state hides the fact that `shipping` never ran.
 
-### 1.2. Không trộn module test với các loại test khác
+### 1.2. Do Not Mix Module Tests with Other Test Types
 
-Một module có thể có hàng chục unit tests nhưng **chưa có `@ApplicationModuleTest`**. Ngược lại, một class `@ApplicationModuleTest` chỉ chứa `contextLoads()` có thể có mặt nhưng chưa chứng minh use case.
+A module may have dozens of unit tests yet **no `@ApplicationModuleTest`**. Conversely, an `@ApplicationModuleTest` class containing only `contextLoads()` may exist without proving any use case.
 
-| Loại test | Đếm vào “có module test”? | Ghi chú |
+| Test Type | Count Toward “Has Module Test”? | Notes |
 |---|---|---|
-| Unit test thuần JUnit/Mockito | Không, ở cột R | Ghi nhận riêng unit coverage |
-| `@ApplicationModuleTest` đặt đúng module | Có, nếu thỏa quy ước registry | Cần thêm bằng chứng E/P |
-| `@SpringBootTest` full context | Không tự động | Đây là integration/wiring evidence |
-| `ApplicationModules.verify()` | Không tự động | Đây là architecture verification toàn ứng dụng |
-| `@ApplicationModuleTest` bị skip | R có thể có; E/P không | Phải phơi bày skipped/excluded |
-| Test consumer event độc lập bằng `@ApplicationModuleTest` | Có | Cần assertion kết quả consumer |
+| Pure JUnit/Mockito unit test | No, in column R | Track unit coverage separately |
+| `@ApplicationModuleTest` placed in the right module | Yes, if it satisfies registry conventions | Still needs E/P evidence |
+| Full-context `@SpringBootTest` | Not automatically | This is integration/wiring evidence |
+| `ApplicationModules.verify()` | Not automatically | This is application-wide architecture verification |
+| Skipped `@ApplicationModuleTest` | R may be yes; E/P no | Must expose skipped/excluded status |
+| Standalone event consumer test with `@ApplicationModuleTest` | Yes | Needs consumer outcome assertions |
 
-## 2. Lấy mẫu số từ ApplicationModules, không từ tên thư mục
+## 2. Take the Denominator from ApplicationModules, Not Directory Names
 
-**Sai lầm lớn nhất khi đo coverage là mẫu số sai.** Nếu chỉ đếm những module có test class, kết quả luôn là “100%” vì module chưa có test biến mất khỏi phép đo.
+**The biggest mistake when measuring coverage is the wrong denominator.** If you only count modules that already have a test class, the result is always “100%” because untested modules disappear from the measurement.
 
-Giả sử package root:
+Suppose the root package is:
 
 ```text
 com.acme.shop
@@ -61,9 +61,9 @@ com.acme.shop
 └── shipping
 ```
 
-Với module detection mặc định, các package con trực tiếp thường tạo thành application modules. Nhưng cấu hình phát hiện module tùy biến, nested modules, named modules hoặc package root khác có thể làm kết quả thay đổi. **Phải dùng model thật**.
+With default module detection, direct subpackages usually form application modules. However, custom module detection configurations, nested modules, named modules, or a different root package can change the result. **You must use the real model.**
 
-### 2.1. Test kiểm tra mẫu số
+### 2.1. Test to Verify the Denominator
 
 File `src/test/java/com/acme/shop/ModuleDiscoveryTests.java`:
 
@@ -94,11 +94,11 @@ class ModuleDiscoveryTests {
 }
 ```
 
-`getIdentifier()` được sử dụng theo API Spring Modulith có `ApplicationModuleIdentifier`; nếu dự án dùng phiên bản có API khác, điều chỉnh truy cập identifier theo version đã quản lý. **Không thay tập module tự phát hiện bằng danh sách viết tay chỉ để làm báo cáo đẹp.**
+`getIdentifier()` is used per the Spring Modulith API that provides `ApplicationModuleIdentifier`; if the project uses a version with a different API, adjust identifier access to match the managed version. **Do not replace the discovered module set with a handwritten list just to make the report look good.**
 
-`contains(...)` xác minh ba module kỳ vọng có mặt, không giả định app chỉ có ba module. Nếu thêm `billing`, nó cũng phải được đưa vào mẫu số khi là application module thật. API `modules.getModuleByName("orders")` hữu ích khi cần kiểm tra một module cụ thể, nhưng **không được thay phép liệt kê toàn bộ module** dùng làm mẫu số.
+`contains(...)` verifies that the three expected modules are present without assuming the app has only three modules. If `billing` is added, it must also enter the denominator when it is a real application module. The API `modules.getModuleByName("orders")` is useful when checking a specific module, but **must not replace enumerating all modules** used as the denominator.
 
-### 2.2. Architecture test đứng cạnh module coverage
+### 2.2. Architecture Test Alongside Module Coverage
 
 ```java
 package com.acme.shop;
@@ -115,35 +115,35 @@ class ModuleArchitectureTests {
 }
 ```
 
-Hai phép kiểm khác nhau:
+These are two distinct checks:
 
-- **Module discovery**: “Tôi đang đo đúng các module nào?”
-- **`verify()`**: “Những dependency giữa các module ấy có thỏa quy tắc kiến trúc không?”
+- **Module discovery**: “Which exact modules am I measuring?”
+- **`verify()`**: “Do dependencies between those modules satisfy architectural rules?”
 
-`verify()` pass **không** làm module `shipping` trở thành “đã có module test”. Còn coverage test pass **không** chứng minh dependency cycle, internal API access hoặc `allowedDependencies` đã hợp lệ.
+Passing `verify()` does **not** make the `shipping` module count as “having a module test.” Likewise, passing a coverage test does **not** prove dependency cycles, internal API access, or `allowedDependencies` are valid.
 
-### 2.3. Khi nào loại trừ một module khỏi mẫu số?
+### 2.3. When to Exclude a Module from the Denominator?
 
-Nếu một module chỉ là configuration/bootstrap không có behavior module-level cần test, có thể đặt **ngoại lệ được phê duyệt** và báo cáo hai con số:
+If a module is purely configuration/bootstrap with no module-level behavior to test, you may define an **approved exception** and report two numbers:
 
-- `discoveredModules`: tổng số module theo model.
-- `eligibleModules`: các module phải có module test theo chính sách.
+- `discoveredModules`: total modules according to the model.
+- `eligibleModules`: modules required by policy to have module tests.
 
-Ngoại lệ cần có **module ID, lý do, owner và thời điểm review**. Không xóa module khỏi denominator sau khi thấy chưa có test, và không tự chuyển nó thành “covered” nhờ một test của module khác.
+Exceptions require a **module ID, reason, owner, and review date**. Do not delete a module from the denominator after noticing it lacks tests, and do not mark it “covered” because of a test in another module.
 
-## 3. Quy ước đếm một test cho đúng module
+## 3. Conventions for Attributing a Test to the Right Module
 
-Một class chỉ được gắn vào module X khi quy ước sau được đáp ứng:
+A class is only attributed to module X when the following conventions are met:
 
-1. Class có `@ApplicationModuleTest` theo chính sách nhóm.
-2. Test class thuộc package của X, tốt nhất **package root X**: `com.acme.shop.orders`.
-3. Có ít nhất một test case thực sự được JUnit khám phá/chạy; không chỉ có annotation ở class rỗng.
-4. Test subject thuộc module X, thường được truy cập qua public API của X.
-5. Collaborator ngoài module được mock/fake hoặc đưa vào bootstrap mode **có chủ đích**.
-6. Có assertion đầu ra/hợp đồng phù hợp; không chỉ xác nhận context khởi động.
-7. CI bắt buộc chạy test và giữ report của chính revision cần kiểm.
+1. The class has `@ApplicationModuleTest` per team policy.
+2. The test class belongs to X's package, preferably **X's root package**: `com.acme.shop.orders`.
+3. There is at least one test case actually discovered/executed by JUnit; not merely an annotation on an empty class.
+4. The test subject belongs to module X, typically accessed through X's public API.
+5. External collaborators outside the module are mocked/faked or brought into the bootstrap mode **intentionally**.
+6. There are appropriate output/contract assertions; not merely verifying that the context starts.
+7. CI enforces running the test and retains the report from the exact revision under verification.
 
-### 3.1. Convention để việc kiểm kê đơn giản
+### 3.1. Convention to Keep Inventory Simple
 
 ```text
 src/test/java/com/acme/shop
@@ -155,27 +155,27 @@ src/test/java/com/acme/shop
 └── ModuleTestInventoryTests.java
 ```
 
-`@ApplicationModuleTest` của orders đặt tại `com.acme.shop.orders` giúp Spring Modulith Test xác định module cần bootstrap theo package class. Test dưới `com.acme.shop.test` với tên `OrdersModuleTests` không nên tự được gán cho orders chỉ vì tên có chữ “Orders”.
+Placing orders' `@ApplicationModuleTest` under `com.acme.shop.orders` lets Spring Modulith Test identify the module to bootstrap from the class package. A test under `com.acme.shop.test` named `OrdersModuleTests` should not automatically be attributed to `orders` just because its name contains “Orders”.
 
-Một module có thể có **nhiều** module test classes. Báo cáo nên liệt kê tất cả test classes, nhưng tỷ lệ coverage **đếm module duy nhất**, không phải số class. Ví dụ orders có 12 test classes vẫn đóng góp **một module** vào numerator.
+A module can have **multiple** module test classes. Reports should list all test classes, but the coverage ratio **counts unique modules**, not class count. For example, if `orders` has 12 test classes, it still contributes **one module** to the numerator.
 
-### 3.2. Vì sao annotation không đồng nghĩa chạy thành công?
+### 3.2. Why an Annotation Does Not Equal Successful Execution?
 
-`@ApplicationModuleTest` đặt trên class có thể giúp thiết lập Spring TestContext. Nó không bảo đảm:
+Placing `@ApplicationModuleTest` on a class helps set up the Spring TestContext. It does not guarantee:
 
-- Class được Maven Surefire/Gradle Test task discover.
-- Test không bị `@Disabled` hoặc bị filter.
-- Context tạo được đầy đủ bean.
-- Một method đã chạy và không fail.
-- Có assertion nghiệp vụ quan trọng.
+- The class is discovered by Maven Surefire or the Gradle Test task.
+- The test is not `@Disabled` or filtered out.
+- The context can instantiate all beans.
+- At least one method actually ran without failing.
+- Meaningful business assertions exist.
 
-Vì vậy **R phải được đối chiếu với JUnit execution report**, không thay bằng phép quét tên file.
+Therefore, **R must be cross-checked against JUnit execution reports**, not replaced by filename scanning.
 
-## 4. Ví dụ ba module test thực sự cần kiểm đếm
+## 4. Example of Three Module Tests Worth Inventorying
 
-Để kiểm kê có nghĩa, dùng một ứng dụng nhỏ nhưng có **hành vi** ở cả ba module. Mã bên dưới được chia theo file; chỉ ví dụ Spring Boot thông thường, không thay thế production database/payment integration.
+To make inventorying meaningful, use a small application that has **behavior** in all three modules. The code below is split by file; it is a standard Spring Boot example and does not replace production database/payment integrations.
 
-### 4.1. Hợp đồng và logic catalog
+### 4.1. Catalog Contract and Logic
 
 File `catalog/ProductLookup.java`:
 
@@ -245,9 +245,9 @@ class CatalogModuleTests {
 }
 ```
 
-Test này có **hai case hành vi thật** cho demo lookup. Tuy nhiên adapter dùng hằng số in-memory, nên không được diễn giải nó là database integration test.
+This test has **two real behavioral cases** for the demo lookup. However, the adapter uses an in-memory constant, so it must not be interpreted as a database integration test.
 
-### 4.2. Orders kiểm tra catalog qua public API và publish event
+### 4.2. Orders Checks Catalog via Public API and Publishes an Event
 
 File `orders/PlaceOrder.java`:
 
@@ -335,7 +335,7 @@ class DefaultPlaceOrder implements PlaceOrder {
 }
 ```
 
-Test tại `orders/OrdersModuleTests.java`:
+Test at `orders/OrdersModuleTests.java`:
 
 ```java
 package com.acme.shop.orders;
@@ -402,11 +402,11 @@ class OrdersModuleTests {
 }
 ```
 
-Ở `@ApplicationModuleTest` mặc định `STANDALONE`, `@MockitoBean ProductLookup` cung cấp collaborator từ catalog qua **public interface**, không khởi động adapter catalog thật. `PublishedEvents` chứng minh orders publish event theo assertions, không chứng minh shipping đã xử lý.
+In the default `STANDALONE` mode of `@ApplicationModuleTest`, `@MockitoBean ProductLookup` provides the collaborator from `catalog` via its **public interface**, without starting the real `catalog` adapter. `PublishedEvents` proves `orders` publishes the event according to the assertions, not that `shipping` has processed it.
 
-**Lưu ý phiên bản:** `@MockitoBean` cần Spring Framework 6.2 trở lên; dự án Spring Boot cũ có thể cần `@MockBean`. Đừng thay bằng Mockito `@Mock` thuần nếu Spring phải inject bean ấy.
+**Version note:** `@MockitoBean` requires Spring Framework 6.2 or later; older Spring Boot projects may need `@MockBean`. Do not replace it with plain Mockito `@Mock` if Spring must inject that bean.
 
-### 4.3. Shipping tiêu thụ event contract
+### 4.3. Shipping Consumes the Event Contract
 
 File `shipping/package-info.java`:
 
@@ -515,17 +515,17 @@ class ShippingModuleTests {
 }
 ```
 
-Test shipping tự tạo input **public event contract**, không import `orders.internal`. Với `@EventListener` và multicaster đồng bộ mặc định, assertion có thể chạy ngay sau `publishEvent`.
+The `shipping` test constructs the **public event contract** input itself without importing `orders.internal`. With `@EventListener` and the default synchronous multicaster, the assertion can run immediately after `publishEvent`.
 
-**Giới hạn:** projection chỉ lưu trạng thái trong JVM. Test này đủ để đánh dấu module shipping **có module behavior test** trong demo, nhưng chưa chứng minh database commit, idempotency hay xử lý async.
+**Limitation:** the projection only stores state in the JVM. This test is enough to mark the `shipping` module as **having a module behavior test** in the demo, but it does not prove database commit, idempotency, or async processing.
 
-## 5. Java/JUnit inventory gate: phát hiện module thiếu module test
+## 5. Java/JUnit Inventory Gate: Detecting Modules Missing Module Tests
 
-Một cách dễ kiểm toán là quản lý **registry rõ ràng** từ `module identifier` tới `fully qualified module test class name`. Sau đó dùng `ApplicationModules` làm nguồn module IDs, không suy module từ danh sách test.
+An auditable approach is to maintain an **explicit registry** from `module identifier` to `fully qualified module test class name`. Then use `ApplicationModules` as the source of module IDs instead of inferring modules from the test list.
 
-Ưu điểm của registry: đơn giản, review được trong PR, không phụ thuộc classpath scanning tùy biến. Nhược điểm: phải cập nhật khi thêm/đổi module hoặc test; vì thế **registry cần một JUnit gate tự kiểm chứng**.
+Advantages of a registry: simple, reviewable in PRs, and does not depend on custom classpath scanning. Disadvantage: it must be updated when adding/renaming a module or test; therefore, **the registry needs a self-verifying JUnit gate**.
 
-### 5.1. Test kiểm kê có thể chạy bằng JUnit 5
+### 5.1. Inventory Test Runnable with JUnit 5
 
 File `src/test/java/com/acme/shop/ModuleTestInventoryTests.java`:
 
@@ -542,8 +542,8 @@ import org.springframework.modulith.test.ApplicationModuleTest;
 
 class ModuleTestInventoryTests {
 
-    // Đây là manifest do nhóm review.
-    // Module mới thiếu registry entry sẽ làm test fail.
+    // This is the manifest reviewed by the team.
+    // A new module missing a registry entry will fail the test.
     private static final Map<String, String> MODULE_TESTS = Map.of(
         "catalog",
         "com.acme.shop.catalog.CatalogModuleTests",
@@ -563,8 +563,8 @@ class ModuleTestInventoryTests {
             .forEach(module -> discovered.add(
                 module.getIdentifier().toString()));
 
-        // Không đếm chỉ module có tên trong manifest.
-        // Ở bài demo, tất cả module phải có test.
+        // Do not count only modules listed in the manifest.
+        // In this demo, all modules must have tests.
         assertThat(MODULE_TESTS.keySet())
             .containsExactlyInAnyOrderElementsOf(discovered);
 
@@ -579,12 +579,12 @@ class ModuleTestInventoryTests {
             );
 
             assertThat(testClass.getPackageName())
-                .as("Test package của module %s", moduleId)
+                .as("Test package of module %s", moduleId)
                 .isEqualTo("com.acme.shop." + moduleId);
 
             assertThat(testClass.isAnnotationPresent(
                 ApplicationModuleTest.class
-            )).as("%s phải có @ApplicationModuleTest",
+            )).as("%s must have @ApplicationModuleTest",
                 testClassName)
               .isTrue();
         }
@@ -592,25 +592,25 @@ class ModuleTestInventoryTests {
 }
 ```
 
-Test gate này kiểm chứng **R — registered coverage**:
+This gate test verifies **R — registered coverage**:
 
-- Đối chiếu mọi module được phát hiện với manifest.
-- Phát hiện thiếu module mới nếu chưa đăng ký.
-- Phát hiện manifest trỏ vào class không còn tồn tại.
-- Phát hiện package sai khi nhóm quy ước module test đặt ở package root.
-- Phát hiện class không có **annotation trực tiếp** `@ApplicationModuleTest`.
+- Matches every discovered module against the manifest.
+- Detects a missing new module if not yet registered.
+- Detects a manifest pointing to a class that no longer exists.
+- Detects an incorrect package when team convention places module tests in the root package.
+- Detects a class lacking the **direct annotation** `@ApplicationModuleTest`.
 
-Nếu nhóm dùng composed/meta-annotation cho module test, phải sửa bước phát hiện annotation thành cơ chế hỗ trợ meta-annotation (ví dụ Spring annotation utilities), thay vì nhận nhầm là thiếu test. Nếu một module có nhiều test classes, thay `Map<String, String>` bằng `Map<String, List<String>>` và kiểm tra tất cả classes.
+If the team uses a composed/meta-annotation for module tests, the annotation check must be updated to support meta-annotations (for example, Spring annotation utilities) instead of falsely reporting missing tests. If a module has multiple test classes, replace `Map<String, String>` with `Map<String, List<String>>` and check all classes.
 
-### 5.2. Vì sao registry gate chưa đủ?
+### 5.2. Why the Registry Gate Alone Is Not Enough?
 
-Nó **không chạy test classes trong registry** và cũng không chứng minh có `@Test` methods. Class `@ApplicationModuleTest` có thể rỗng hoặc `@Disabled`; reflection vẫn thấy annotation. Vì vậy báo cáo chỉ được ghi **Registered = yes**, còn **Executed/Passed** phải lấy từ JUnit runtime reports.
+It **does not execute the test classes in the registry** and does not prove there are `@Test` methods. An `@ApplicationModuleTest` class can be empty or `@Disabled`; reflection still sees the annotation. Therefore, the report may only record **Registered = yes**, while **Executed/Passed** must come from JUnit runtime reports.
 
-Một module test có 50 methods không được tính là 50 module. Tỷ lệ module coverage luôn là **số module duy nhất**.
+A module test with 50 methods must not be counted as 50 modules. The module coverage ratio is always the **number of unique modules**.
 
-### 5.3. Tránh “ngoại lệ âm thầm”
+### 5.3. Avoiding “Silent Exceptions”
 
-Nếu không yêu cầu tất cả modules có module test, thiết kế manifest ngoại lệ minh bạch:
+If not all modules are required to have module tests, design a transparent exception manifest:
 
 ```text
 module-id | eligible | reason | owner | review-date
@@ -620,24 +620,24 @@ shipping  | yes      |        | ...   |
 bootstrap | no       | configuration-only, covered by wiring test | ... | ...
 ```
 
-Không dùng `discovered.retainAll(MODULE_TESTS.keySet())` hoặc lọc module thiếu test để numerator bằng denominator. Đó là một dạng **coverage xanh giả**.
+Do not use `discovered.retainAll(MODULE_TESTS.keySet())` or filter out untested modules so the numerator equals the denominator. That is a form of **false-green coverage**.
 
-## 6. Bằng chứng đã chạy: đọc kết quả JUnit chứ không chỉ đọc source
+## 6. Execution Evidence: Read JUnit Results, Not Just Source Code
 
-Sau khi registry đạt, bước quyết định là biết **những test nào thực sự được chạy trong CI hiện tại**.
+Once the registry passes, the decisive step is knowing **which tests actually ran in the current CI run**.
 
-### 6.1. Nguồn báo cáo phổ biến
+### 6.1. Common Report Sources
 
-- **Maven Surefire**: thường tạo các file `target/surefire-reports/TEST-*.xml`.
-- **Maven Failsafe**: nếu integration tests được cấu hình riêng, có các report tương ứng dưới `target/failsafe-reports`.
-- **Gradle Test**: thường tạo `build/test-results/test/TEST-*.xml`.
-- **Gradle integrationTest**: nếu có custom test task/source set, vị trí report tùy task.
+- **Maven Surefire**: typically generates `target/surefire-reports/TEST-*.xml` files.
+- **Maven Failsafe**: if integration tests are configured separately, corresponding reports live under `target/failsafe-reports`.
+- **Gradle Test**: typically generates `build/test-results/test/TEST-*.xml`.
+- **Gradle integrationTest**: if a custom test task/source set exists, the report location depends on the task.
 
-Các vị trí là convention, không phải đảm bảo cho mọi build. Nếu có report path tùy biến, phải lấy đúng từ cấu hình dự án.
+These locations are conventions, not guarantees for every build. If custom report paths exist, pull the exact paths from the project configuration.
 
-### 6.2. Correlate class name → module ID
+### 6.2. Correlating Class Name → Module ID
 
-Sau khi chạy JUnit, đọc từng XML `<testcase>` và lấy `classname`. Với registry ở mục 5, map chính xác:
+After running JUnit, inspect each XML `<testcase>` and read `classname`. Using the registry from section 5, map directly:
 
 ```text
 com.acme.shop.catalog.CatalogModuleTests   -> catalog
@@ -645,7 +645,7 @@ com.acme.shop.orders.OrdersModuleTests     -> orders
 com.acme.shop.shipping.ShippingModuleTests -> shipping
 ```
 
-Ví dụ JUnit XML được rút gọn:
+Abbreviated JUnit XML example:
 
 ```xml
 <testsuite tests="2" failures="0" errors="0" skipped="0">
@@ -658,14 +658,14 @@ Ví dụ JUnit XML được rút gọn:
 </testsuite>
 ```
 
-Đối với mỗi module:
+For each module:
 
-- **Executed** khi có ít nhất một testcase tương ứng thực sự bắt đầu/được báo cáo, không bị skip toàn bộ.
-- **Passed** khi các test bắt buộc của module đều có kết quả thành công theo policy, không có failures/errors và không bị skip ngoài kế hoạch.
-- **Missing** khi class có trong registry nhưng không có kết quả thực thi ở test reports của run.
-- **Failed** khi có assertion failure, context bootstrap error hoặc test execution error.
+- **Executed** when at least one matching testcase actually started/was reported and was not completely skipped.
+- **Passed** when the module's required tests all succeeded per policy, with no failures/errors and no unplanned skips.
+- **Missing** when the class is in the registry but has no execution results in the run's test reports.
+- **Failed** when there is an assertion failure, context bootstrap error, or test execution error.
 
-### 6.3. Pseudocode của bộ đối chiếu report
+### 6.3. Pseudocode for the Report Correlator
 
 ```text
 modules = ApplicationModules.of(ShopApplication).identifiers
@@ -689,33 +689,33 @@ fail CI if required module:
     has no registered test, no executed test, or failed required tests
 ```
 
-Đây là **thuật toán minh họa**, không phải parser đã chạy. Với `@Nested`, parameterized hoặc dynamic tests, JUnit report có thể đặt classname hoặc method name theo cách khác; phải xác định policy ánh xạ class con/engine tương ứng. Không “tự gán” những testcase không khớp vào một module để làm coverage cao hơn.
+This is **illustrative pseudocode**, not an executed parser. For `@Nested`, parameterized, or dynamic tests, JUnit reports may format `classname` or method names differently; define a mapping policy for inner classes/engines accordingly. Do not “auto-assign” unmatched testcases to a module to inflate coverage.
 
-### 6.4. Bảo vệ tính mới của báo cáo
+### 6.4. Protecting Report Freshness
 
-Trước khi đo:
+Before measuring:
 
-1. Thực thi test suite ở **commit/revision cần kiểm**.
-2. Dùng clean test outputs hoặc một workspace mới để tránh đọc report cũ.
-3. Kiểm tra test task không bị skip hoặc exclude `*ModuleTests`.
-4. Thu thập tất cả report directories từ test tasks bắt buộc.
-5. Khớp registry classnames với report testcase classnames.
-6. Phân biệt **không có report** với **test fail** và **test skipped**; cả ba không phải PASS.
+1. Execute the test suite on the **commit/revision under verification**.
+2. Use clean test outputs or a fresh workspace to avoid reading stale reports.
+3. Verify the test task is not skipped or excluding `*ModuleTests`.
+4. Collect all report directories from required test tasks.
+5. Match registry classnames against report testcase classnames.
+6. Distinguish **missing report** from **test failed** and **test skipped**; none of the three is PASS.
 
-**Một `BUILD SUCCESS` không phải chứng cứ đủ** nếu module test classes chưa được chạy.
+**A `BUILD SUCCESS` is not sufficient proof** if module test classes were never executed.
 
-## 7. Công thức coverage và ma trận báo cáo có ích
+## 7. Coverage Formulas and Useful Reporting Matrix
 
-Đặt:
+Let:
 
-- `M` = tập modules được phát hiện bởi `ApplicationModules`.
-- `E` = tập modules thuộc chính sách cần có module test (thường `E = M`).
-- `R` = tập modules có test class hợp lệ trong registry.
-- `X` = tập modules có test case thực sự được chạy trong CI.
-- `P` = tập modules có các test bắt buộc được chạy thành công.
-- `Q` = tập modules có bằng chứng behavior/contract đáp ứng checklist review.
+- `M` = set of modules discovered by `ApplicationModules`.
+- `E` = set of modules required by policy to have module tests (usually `E = M`).
+- `R` = set of modules with a valid test class in the registry.
+- `X` = set of modules with test cases actually executed in CI.
+- `P` = set of modules whose required tests executed and passed.
+- `Q` = set of modules with behavior/contract evidence meeting the review checklist.
 
-Các chỉ số:
+The metrics:
 
 \[
 \text{Registered coverage} = \frac{|E\cap R|}{|E|}\times 100\%
@@ -729,17 +729,17 @@ Các chỉ số:
 \text{Passed coverage} = \frac{|E\cap P|}{|E|}\times 100\%
 \]
 
-Nếu `E` rỗng, **không hiển thị 100%** theo quy ước toán học không xác định; báo “N/A — cần xem cấu hình/phạm vi”.
+If `E` is empty, **do not display 100%** per undefined division rules; report “N/A — check configuration/scope”.
 
-### 7.1. Một báo cáo mẫu
+### 7.1. Sample Report
 
-| Module | Registered | Executed | Passed | Case thực chạy | Gap |
+| Module | Registered | Executed | Passed | Cases Actually Run | Gap |
 |---|---|---|---|---:|---|
-| catalog | Yes | Yes | Yes | 2 | Không |
-| orders | Yes | Yes | Yes | 3 | Thiếu DB integration nếu production có persistence |
-| shipping | Yes | No | No data | 0 | Test bị exclude khỏi CI |
+| catalog | Yes | Yes | Yes | 2 | None |
+| orders | Yes | Yes | Yes | 3 | Missing DB integration if production uses persistence |
+| shipping | Yes | No | No data | 0 | Test excluded from CI |
 
-Tóm tắt có thể ghi:
+A summary can read:
 
 ```text
 Discovered modules: 3
@@ -752,57 +752,57 @@ Missing execution evidence: shipping
 Build gate: FAIL
 ```
 
-Trong ví dụ, không được ghi “shipping failed test” nếu không có testcase chạy; trạng thái đúng là **NO EXECUTION EVIDENCE**. Điều này giúp ưu tiên sửa task/filter CI thay vì điều tra lỗi nghiệp vụ không tồn tại.
+In this example, do not report “shipping failed test” if no testcase ran; the accurate status is **NO EXECUTION EVIDENCE**. This prioritizes fixing the CI task/filter rather than investigating a nonexistent business logic bug.
 
-### 7.2. Đừng so sánh sai các chỉ số
+### 7.2. Do Not Miscompare Metrics
 
-**JaCoCo line/branch coverage** rất hữu ích để biết code nào được thực thi, nhưng nó **không thay thế module test coverage**:
+**JaCoCo line/branch coverage** is very useful to know which code was executed, but it **does not replace module test coverage**:
 
-- 95% lines covered trong orders có thể đến từ `@SpringBootTest` end-to-end, chưa có `@ApplicationModuleTest` dành cho orders.
-- Một `@ApplicationModuleTest` đã chạy có thể có low line coverage nếu chỉ kiểm tra một use case.
-- Cả hai con số có giá trị, nhưng **định nghĩa và mẫu số khác nhau**.
+- 95% lines covered in `orders` might come from an end-to-end `@SpringBootTest`, with no `@ApplicationModuleTest` dedicated to `orders`.
+- An executed `@ApplicationModuleTest` might have low line coverage if it only checks one use case.
+- Both numbers have value, but **their definitions and denominators differ**.
 
-Nên hiển thị chúng cạnh nhau, không cộng hoặc nhân tùy ý thành một “coverage score” thiếu diễn giải.
+Display them side by side; do not arbitrarily add or multiply them into an uninterpretable “coverage score.”
 
-### 7.3. Phân biệt “có test” với “đủ test”
+### 7.3. Distinguishing “Has Tests” from “Sufficient Tests”
 
-Trong công việc thực tế, nên bổ sung một bảng **hợp đồng/rủi ro theo module**:
+In real work, supplement with a **per-module contract/risk table**:
 
-| Module | Contract test | Negative path | Event/Integration | Database/Transaction |
+| Module | Contract Test | Negative Path | Event/Integration | Database/Transaction |
 |---|---|---|---|---|
-| catalog | Lookup hợp lệ | Sản phẩm không tồn tại | Không bắt buộc trong demo | Cần khi dùng DB thật |
-| orders | Place order | Quantity/product invalid | `PublishedEvents` | Cần nếu lưu order |
-| shipping | Nhận event | Payload/error handling | Consumer test | Cần nếu persist shipment |
+| catalog | Valid lookup | Nonexistent product | Optional in demo | Needed when using a real DB |
+| orders | Place order | Invalid quantity/product | `PublishedEvents` | Needed if persisting orders |
+| shipping | Receive event | Payload/error handling | Consumer test | Needed if persisting shipments |
 
-Bảng này trả lời **“module nào cần bổ sung test gì?”**, thay vì chỉ “module nào có class”. Nếu một module sử dụng database thực, có thể bổ sung integration test với **Testcontainers** để kiểm migration, constraint và trạng thái sau commit; giữ kết quả đó ở cột integration riêng, không đánh tráo nó thành điều kiện duy nhất để gọi một module “có `@ApplicationModuleTest`”.
+This table answers **“which module needs what tests added?”**, rather than just “which module has a class.” If a module uses a real database, integration tests with **Testcontainers** can be added to verify migrations, constraints, and post-commit state; keep those results in a separate integration column rather than making them the sole condition for calling a module “covered by `@ApplicationModuleTest`.”
 
-## 8. Các kiểu coverage xanh giả cần bắt trong quá trình kiểm chứng
+## 8. False-Green Coverage Patterns to Catch During Verification
 
-### 8.1. Module test class tồn tại nhưng không có test method
+### 8.1. Module Test Class Exists Without Test Methods
 
 ```java
 @ApplicationModuleTest
 class EmptyOrdersModuleTests {
-    // Không có @Test, @ParameterizedTest hoặc test case động.
+    // No @Test, @ParameterizedTest, or dynamic test cases.
 }
 ```
 
-Registry phản ánh `R = yes`, nhưng không có `E = yes`. Chặn bằng cách đối chiếu **JUnit XML runtime**, không chỉ reflection.
+The registry shows `R = yes`, but not `E = yes`. Block this by checking **JUnit XML runtime reports**, not reflection alone.
 
-### 8.2. Test bị @Disabled hoặc filter theo tag
+### 8.2. Test Is @Disabled or Filtered by Tag
 
 ```java
 @ApplicationModuleTest
-@org.junit.jupiter.api.Disabled("Chờ refactor")
+@org.junit.jupiter.api.Disabled("Waiting for refactor")
 class ShippingModuleTests {
     @org.junit.jupiter.api.Test
     void handlesEvent() {}
 }
 ```
 
-`@Disabled` là một trạng thái chính thức, **không phải PASS**. Nếu test dùng `@Tag("slow")` nhưng CI chỉ chạy tag `fast`, report có thể hoàn toàn thiếu class. Ghi rõ **EXCLUDED/NOT EXECUTED** thay vì covered.
+`@Disabled` is a formal status, **not PASS**. If a test uses `@Tag("slow")` while CI only runs the `fast` tag, the report may omit the class altogether. Record **EXCLUDED/NOT EXECUTED** instead of covered.
 
-### 8.3. Test contextLoads() không có behavior assertion
+### 8.3. contextLoads() Test Without Behavior Assertions
 
 ```java
 @ApplicationModuleTest
@@ -812,31 +812,31 @@ class OrdersModuleTests {
 }
 ```
 
-Đây có thể là **bootstrap evidence**, nhưng không chứng minh place order phát đúng event, xử lý input sai, transaction hay repository semantics. Có thể đếm R/E/P tùy policy, nhưng **Q = chưa đạt** nếu không có assertion hợp đồng.
+This can serve as **bootstrap evidence**, but it does not prove placing an order emits the right event, handles invalid input, or obeys transaction and repository semantics. You may count R/E/P depending on policy, but **Q = not met** without contract assertions.
 
-### 8.4. Module test chạy nhưng subject bị mock
+### 8.4. Module Test Runs with the Subject Mocked
 
-Nếu `@MockitoBean PlaceOrder` thay cho implementation orders thật, test có thể xanh nhờ stub và không kiểm tra use case. Code review cần yêu cầu test chạy **real subject** và mock đúng collaborator ngoài module.
+If `@MockitoBean PlaceOrder` replaces the real `orders` implementation, the test can pass via stubbing without testing the use case. Code review must require running the **real subject** and mocking only external collaborators.
 
-### 8.5. Test package không đúng module
+### 8.5. Test Package Does Not Match the Module
 
-`@ApplicationModuleTest` đặt trong `com.acme.shop.testing` rồi gán cho orders theo tên file là rủi ro. Registry gate ở mục 5 kiểm tra package theo module ID. Với nested modules/cách bố trí khác, cần quy tắc ánh xạ được duy trì và kiểm chứng riêng.
+Placing an `@ApplicationModuleTest` in `com.acme.shop.testing` and attributing it to `orders` by filename is risky. The registry gate in section 5 checks the package against the module ID. For nested modules or alternative layouts, maintain and separately verify explicit mapping rules.
 
-### 8.6. Một test integration được đếm cho mọi module liên quan
+### 8.6. One Integration Test Counted for Every Involved Module
 
-Một end-to-end test `CreateOrderAndShipTests` có thể gọi catalog, orders và shipping. Không vì thế ghi cả ba module có **module test**. Nó là system/integration evidence; module test coverage vẫn cần lớp test theo module riêng nếu policy yêu cầu.
+An end-to-end test `CreateOrderAndShipTests` may call `catalog`, `orders`, and `shipping`. That does not mean all three modules have **module tests**. It is system/integration evidence; module test coverage still requires per-module test classes when policy mandates it.
 
-### 8.7. Architecture xanh nhưng module coverage rỗng
+### 8.7. Green Architecture with Empty Module Coverage
 
-`ApplicationModules.verify()` có thể đạt dù chưa viết bất kỳ `@ApplicationModuleTest` nào. Dùng hai cổng **architecture và module-test coverage** độc lập; không thay thế lẫn nhau.
+`ApplicationModules.verify()` can pass even if no `@ApplicationModuleTest` has been written yet. Keep **architecture and module-test coverage** as two independent gates; neither substitutes for the other.
 
-### 8.8. Báo cáo CI cũ hoặc build task không bao phủ module test
+### 8.8. Stale CI Reports or Build Tasks Missing Module Tests
 
-Báo cáo JUnit XML còn từ run trước có thể tạo **executed coverage giả**. CI cần clean workspace/output và gắn artifact vào run/commit cụ thể. Nếu có Maven Surefire và Failsafe, Gradle `test` và `integrationTest`, phải thu đúng report theo những task thực sự chạy.
+JUnit XML reports leftover from a previous run can create **false executed coverage**. CI must clean the workspace/outputs and bind artifacts to the specific run/commit. When both Maven Surefire and Failsafe or Gradle `test` and `integrationTest` exist, collect reports from every task that actually executes.
 
-## 9. CI quality gate: từ danh sách module đến điều kiện chặn merge
+## 9. CI Quality Gate: From Module List to Merge Blocking Conditions
 
-Mô hình gate nên tách **bằng chứng khai báo** và **bằng chứng thực thi**.
+The gate model should separate **declarative evidence** from **execution evidence**.
 
 ```mermaid
 flowchart TD
@@ -845,116 +845,116 @@ flowchart TD
     DISC --> REG["ModuleTestInventoryTests: registry/annotation/package"]
     ARCH --> R{"Structure + registry PASS?"}
     REG --> R
-    R -->|No| FIX["Chặn merge, bổ sung module test hoặc sửa graph"]
+    R -->|No| FIX["Block merge, add module test or fix graph"]
     R -->|Yes| EXEC["Run JUnit @ApplicationModuleTest suite"]
-    EXEC --> XML["Collect JUnit XML của run hiện tại"]
-    XML --> MATCH["Join test classname với module ID"]
-    MATCH --> E{"Module test executed/passed theo policy?"}
+    EXEC --> XML["Collect JUnit XML from current run"]
+    XML --> MATCH["Join test classname with module ID"]
+    MATCH --> E{"Module test executed/passed per policy?"}
     E -->|No| FIX
-    E -->|Yes| DEPTH["Event/DB/integration gates khi áp dụng"]
-    DEPTH --> FINAL{"Required checks đều đạt?"}
-    FINAL -->|Yes| REVIEW["Sẵn sàng review/merge"]
+    E -->|Yes| DEPTH["Event/DB/integration gates when applicable"]
+    DEPTH --> FINAL{"All required checks pass?"}
+    FINAL -->|Yes| REVIEW["Ready for review/merge"]
     FINAL -->|No| FIX
 ```
 
-### 9.1. Lệnh minh họa với Maven Wrapper
+### 9.1. Illustrative Command with Maven Wrapper
 
 ```bash
-# Build sạch để tránh lấy XML report từ run cũ.
+# Clean build to avoid reading XML reports from a previous run.
 ./mvnw -B clean verify
 ```
 
-Theo cấu hình Maven thực tế, `verify` sẽ kích hoạt các plugin/test phases đã khai báo. Nếu dự án dùng Failsafe/profile riêng, phải xác nhận integration tests cần thiết đã chạy. Sau bước đó, CI đọc `target/surefire-reports` và (nếu có) `target/failsafe-reports`, áp dụng thuật toán mục 6 rồi xuất bảng theo module.
+Depending on the actual Maven configuration, `verify` triggers the declared plugins and test phases. If the project uses Failsafe or a dedicated profile, confirm the required integration tests ran. Afterward, CI reads `target/surefire-reports` and (if present) `target/failsafe-reports`, applies the algorithm from section 6, and outputs the per-module table.
 
-Có thể chạy `ModuleArchitectureTests` hoặc `ModuleTestInventoryTests` như **job fail-fast** trước một suite tốn kém, nhưng job độc lập không thay thế execution report gate.
+You can run `ModuleArchitectureTests` or `ModuleTestInventoryTests` as a **fail-fast job** before an expensive suite, but an isolated job does not replace the execution report gate.
 
-### 9.2. Lệnh minh họa với Gradle Wrapper
+### 9.2. Illustrative Command with Gradle Wrapper
 
 ```bash
-# Chạy clean test task đã cấu hình.
+# Run the configured clean test task.
 ./gradlew clean test
 ```
 
-Nếu có task `integrationTest`, phải cấu hình CI gọi task đó và thu đúng XML report. Một số ứng dụng có custom test suites hoặc tag filtering: cần kiểm rõ task discovery để không mất `@ApplicationModuleTest` classes.
+If an `integrationTest` task exists, configure CI to invoke it and collect its XML reports. Some applications have custom test suites or tag filtering: inspect task discovery carefully so `@ApplicationModuleTest` classes are not dropped.
 
-### 9.3. Chính sách merge tối thiểu nên áp dụng
+### 9.3. Minimum Merge Policy to Enforce
 
-- **Architecture check PASS**: `verify()` và module discovery.
-- **Registration check PASS**: module thuộc policy phải có test class hợp lệ.
-- **Execution check PASS**: từng module yêu cầu có ít nhất một testcase non-skipped ở đúng run.
-- **Result check PASS**: required module tests không fail/error và skipped theo chính sách.
-- **Contract/integration check PASS**: các rủi ro event/DB/transaction bắt buộc đã được kiểm bằng suite tương ứng.
-- **Traceability**: bảng coverage kèm commit SHA, test task, môi trường và artifacts.
+- **Architecture check PASS**: `verify()` and module discovery.
+- **Registration check PASS**: modules in policy must have valid test classes.
+- **Execution check PASS**: each required module has at least one non-skipped testcase in that run.
+- **Result check PASS**: required module tests have no failures/errors and no policy-violating skips.
+- **Contract/integration check PASS**: mandatory event/DB/transaction risks are covered by their respective suites.
+- **Traceability**: coverage table includes commit SHA, test task, environment, and artifacts.
 
-Không ép tất cả mọi module có DB test nếu module không sở hữu dữ liệu. Nhưng nếu một module có event listener after-commit hoặc persistence quan trọng, **module test existence** không đủ để bỏ qua integration evidence.
+Do not force every module to have a DB test if it owns no data. However, if a module has after-commit event listeners or critical persistence, **module test existence** alone is not enough to waive integration evidence.
 
-### 9.4. Thử red–green cho gate kiểm kê
+### 9.4. Red–Green Testing the Inventory Gate
 
-Thử có kiểm soát trên nhánh riêng:
+Perform controlled checks on a separate branch:
 
-1. Xóa entry `shipping` khỏi registry → registry JUnit test phải đỏ.
-2. Khôi phục, đổi class name thành không tồn tại → test phải đỏ vì `ClassNotFoundException`.
-3. Khôi phục, đổi package của module test → policy check đỏ.
-4. Khôi phục, `@Disabled` shipping test → JUnit execution gate phải đỏ hoặc báo không có execution.
-5. Khôi phục, làm assertion `OrderSubmitted.quantity` sai → producer test đỏ.
-6. Khôi phục, bỏ shipping listener → consumer test đỏ.
-7. Chạy lại trên revision đúng, xuất bảng và lưu report.
+1. Remove the `shipping` entry from the registry → the registry JUnit test must turn red.
+2. Restore it, change the class name to a nonexistent one → test must turn red with `ClassNotFoundException`.
+3. Restore it, change the module test's package → policy check turns red.
+4. Restore it, `@Disabled` the shipping test → JUnit execution gate must fail or report no execution.
+5. Restore it, assert the wrong `OrderSubmitted.quantity` → producer test turns red.
+6. Restore it, remove the shipping listener → consumer test turns red.
+7. Re-run on the clean revision, emit the table, and save the report.
 
-Nếu gate vẫn xanh ở một ca thử âm tính, **đừng xem coverage metric là đáng tin** trước khi sửa bộ phát hiện.
+If the gate stays green during a negative test case, **do not trust the coverage metric** until the detector is fixed.
 
-## 10. Checklist đo lường và bài tập thực hành
+## 10. Measurement Checklist and Hands-On Exercise
 
-### 10.1. Checklist dành cho người triển khai
+### 10.1. Implementer Checklist
 
-| # | Điều phải kiểm | Bằng chứng lưu lại |
+| # | Item to Verify | Evidence to Retain |
 |---|---|---|
-| 1 | Package root của `ShopApplication` đúng? | Module discovery result |
-| 2 | `ApplicationModules` nhận đủ modules? | Danh sách module IDs |
-| 3 | Có ngoại lệ coverage được phê duyệt? | Module ID, reason, owner |
-| 4 | Từng eligible module có registry entry? | `ModuleTestInventoryTests` |
-| 5 | Test class có `@ApplicationModuleTest`? | Annotation check |
-| 6 | Test class ở đúng module package? | Package check |
-| 7 | Một module có nhiều test class được đếm một lần? | Aggregation theo ID |
-| 8 | Test thực sự có JUnit testcase trong run hiện tại? | XML report/classname |
-| 9 | Skipped/excluded/fail không bị coi là pass? | Status map |
-| 10 | Subject module là bean thật, collaborator mock có chủ đích? | Test source review |
-| 11 | Có assertion behavior, negative path hoặc contract cần thiết? | JUnit methods và assertions |
-| 12 | Event producer và consumer được tách bằng chứng? | `PublishedEvents`/consumer tests |
-| 13 | DB/transaction integration được đo riêng khi cần? | DB test reports |
-| 14 | `ApplicationModules.verify()` chạy độc lập? | Architecture report |
-| 15 | Artifact có gắn commit SHA và test task? | CI metadata |
-| 16 | Gate fail khi thiếu module test hoặc test bị skip? | Red–green proof |
+| 1 | Is the root package of `ShopApplication` correct? | Module discovery result |
+| 2 | Does `ApplicationModules` detect all modules? | List of module IDs |
+| 3 | Are there approved coverage exceptions? | Module ID, reason, owner |
+| 4 | Does each eligible module have a registry entry? | `ModuleTestInventoryTests` |
+| 5 | Does the test class have `@ApplicationModuleTest`? | Annotation check |
+| 6 | Is the test class in the right module package? | Package check |
+| 7 | Is a module with multiple test classes counted once? | Aggregation by ID |
+| 8 | Does the test actually have JUnit testcases in the current run? | XML report/classname |
+| 9 | Are skipped/excluded/failed tests prevented from counting as pass? | Status map |
+| 10 | Is the module subject a real bean with deliberate collaborator mocks? | Test source review |
+| 11 | Are required behavioral, negative-path, or contract assertions present? | JUnit methods and assertions |
+| 12 | Are event producer and consumer evidence separated? | `PublishedEvents`/consumer tests |
+| 13 | Is DB/transaction integration measured separately when needed? | DB test reports |
+| 14 | Does `ApplicationModules.verify()` run independently? | Architecture report |
+| 15 | Are artifacts tagged with commit SHA and test task? | CI metadata |
+| 16 | Does the gate fail on missing module tests or skipped tests? | Red–green proof |
 
-### 10.2. Bài tập thực hành từng bước
+### 10.2. Step-by-Step Hands-On Exercise
 
-**Bối cảnh:** ứng dụng có `catalog`, `orders` và `shipping`. Ban đầu chỉ có `CatalogModuleTests` và `OrdersModuleTests`.
+**Context:** the application has `catalog`, `orders`, and `shipping`. Initially only `CatalogModuleTests` and `OrdersModuleTests` exist.
 
-**Phần A — Tạo baseline.** Chạy `ApplicationModules.of(ShopApplication.class)` để nhận danh sách module. Ghi tổng số module và các module thuộc scope; kiểm tra `verify()` riêng. Không lấy denominator từ test files.
+**Part A — Create the baseline.** Run `ApplicationModules.of(ShopApplication.class)` to get the module list. Record total modules and in-scope modules; run `verify()` separately. Do not derive the denominator from test files.
 
-**Phần B — Tạo registry.** Thêm `ModuleTestInventoryTests` với hai entries catalog/orders. Chạy nó và đọc lỗi cho `shipping`. Không nới điều kiện để gate xanh; bổ sung module test shipping theo đúng public event contract.
+**Part B — Create the registry.** Add `ModuleTestInventoryTests` with the two entries for `catalog`/`orders`. Run it and observe the failure for `shipping`. Do not relax the rule to make the gate green; add the `shipping` module test using the public event contract.
 
-**Phần C — Kiểm tra bằng chứng chạy.** Thực thi JUnit suite, thu JUnit XML và đối chiếu `classname` với registry. Nếu shipping bị filter/`@Disabled`, báo **registered yes / executed no**. Sau khi bật test và chạy lại, báo **executed yes / passed yes** nếu assertions đạt.
+**Part C — Verify execution evidence.** Run the JUnit suite, collect JUnit XML, and match `classname` against the registry. If `shipping` is filtered/`@Disabled`, report **registered yes / executed no**. After enabling the test and re-running, report **executed yes / passed yes** if assertions pass.
 
-**Phần D — Kiểm tra chiều sâu.** Với orders, assert `PublishedEvents` đúng type/payload và negative cases; với shipping, publish `OrderSubmitted` và assert consumer effect. Đánh dấu rõ database chưa được kiểm trong ví dụ in-memory. Nếu thay bằng persistence thật, bổ sung transaction/DB integration test độc lập.
+**Part D — Verify depth.** For `orders`, assert `PublishedEvents` with the right type/payload and negative cases; for `shipping`, publish `OrderSubmitted` and assert the consumer effect. Clearly note that the database is not tested in the in-memory example. If replaced with real persistence, add an independent transaction/DB integration test.
 
-**Phần E — Gắn CI quality gate.** Yêu cầu `ModuleArchitectureTests`, `ModuleTestInventoryTests`, suite module tests và XML execution verifier đạt trước merge. Cố ý tạo lần lượt missing registry entry, disabled test và sai payload; mỗi lỗi phải được phát hiện ở gate tương ứng.
+**Part E — Attach the CI quality gate.** Require `ModuleArchitectureTests`, `ModuleTestInventoryTests`, the module test suite, and the XML execution verifier to pass before merge. Intentionally introduce a missing registry entry, a disabled test, and an incorrect payload one by one; each error must be caught by its corresponding gate.
 
-### 10.3. Câu hỏi tự kiểm tra
+### 10.3. Self-Check Questions
 
-**Có 12 unit test trong module catalog nhưng không có `@ApplicationModuleTest`. Catalog “có module test” chưa?** Chưa theo định nghĩa R ở bài này; unit coverage là cột khác.
+**There are 12 unit tests in the `catalog` module but no `@ApplicationModuleTest`. Does `catalog` “have module tests”?** Not by the R definition in this lesson; unit coverage is a separate column.
 
-**Registry có class `ShippingModuleTests` nhưng CI filter bỏ class. Shipping covered chưa?** Có khai báo, **chưa có execution evidence**; không báo passed.
+**The registry has `ShippingModuleTests`, but CI filters the class out. Is `shipping` covered?** It is declared, **has no execution evidence**; do not report passed.
 
-**Một end-to-end test chạy toàn ứng dụng có đếm cho cả ba module?** Không, trừ khi chính sách đo một loại coverage khác. Nó không thay sự hiện diện của test module-level.
+**Does one end-to-end test running the whole application count for all three modules?** No, unless policy measures a different coverage type. It does not replace the presence of module-level tests.
 
-**`verify()` xanh có cho phép báo module-test coverage 100% không?** Không. Architecture verification và test existence/real execution là những phép kiểm khác nhau.
+**Does a green `verify()` allow reporting 100% module-test coverage?** No. Architecture verification and test existence/actual execution are separate checks.
 
-**Có nên coi một `contextLoads()` pass là module đã được kiểm chứng đủ?** Chỉ có bootstrap evidence; cần assertion hành vi và các rủi ro liên quan để đạt qualified evidence.
+**Should a passing `contextLoads()` be considered sufficient verification for a module?** It only provides bootstrap evidence; behavioral assertions and relevant risk checks are needed to reach qualified evidence.
 
-**Nếu CI chỉ chạy suite ở commit cũ?** Báo cáo không hợp lệ cho commit mới; mọi tỷ lệ thực thi phải gắn vào đúng run/revision.
+**What if CI only ran the suite on an older commit?** The report is invalid for the new commit; all execution rates must be bound to the exact run/revision.
 
-## Kết luận
+## Conclusion
 
-Để **đo module nào đã có module test**, hãy lấy danh sách module từ **`ApplicationModules`**, đối chiếu với registry hoặc cơ chế discovery của **`@ApplicationModuleTest`**, rồi **xác minh việc chạy thật bằng JUnit reports**. Báo cáo tối thiểu phải tách **Discovered, Registered, Executed và Passed**; bổ sung đánh giá behavior/contract cho những module có rủi ro sự kiện, database hoặc transaction.
+To **measure which modules have module tests**, obtain the module list from **`ApplicationModules`**, cross-check it against a registry or discovery mechanism for **`@ApplicationModuleTest`**, and **verify actual execution using JUnit reports**. At minimum, the report must separate **Discovered, Registered, Executed, and Passed**; supplement with behavioral/contract evaluations for modules carrying event, database, or transaction risks.
 
-`ApplicationModules.verify()` giữ **module boundaries** hợp lệ; `@ApplicationModuleTest` cho bằng chứng hành vi theo module; producer/consumer và database integration tests cung cấp bằng chứng sâu hơn. Khi registry, JUnit XML và required checks được đưa vào **CI quality gate**, một module mới thiếu test, một class bị skip hay một test chạy fail sẽ hiện thành **gap rõ ràng**, thay vì bị che dưới con số “coverage 100%” không đủ căn cứ.
+`ApplicationModules.verify()` keeps **module boundaries** valid; `@ApplicationModuleTest` provides per-module behavioral evidence; producer/consumer and database integration tests provide deeper verification. When the registry, JUnit XML, and required checks are wired into a **CI quality gate**, a new module missing tests, a skipped class, or a failing test surfaces as a **clear gap**, rather than being hidden behind an unsubstantiated “100% coverage” figure.

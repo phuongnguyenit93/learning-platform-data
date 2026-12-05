@@ -1,117 +1,117 @@
-# URL server, base DN và base package khi cấu hình Spring LDAP
+# Server URL, Base DN, and Base Package When Configuring Spring LDAP
 
-## 1. Ba giá trị dễ bị nhầm vì cùng nói về “vị trí”
+## 1. Three values easily confused because they all refer to “location”
 
-Khi tích hợp ứng dụng Spring với dịch vụ thư mục LDAP, lập trình viên cần biết **máy chủ nào sẽ nhận yêu cầu**, **nhánh dữ liệu nào được dùng làm gốc truy cập** và **mã Java nào được Spring quản lý**. Ba câu hỏi tương ứng với **server URL**, **base DN** và **base package**:
+When integrating a Spring application with an LDAP directory service, developers need to know **which server will receive requests**, **which data branch is used as the access root**, and **which Java code is managed by Spring**. These three questions correspond to **server URL**, **base DN**, and **base package**:
 
-| Khái niệm | Ví dụ | Xác định điều gì? | Thuộc hệ thống nào? |
+| Concept | Example | What does it specify? | Which system does it belong to? |
 | --- | --- | --- | --- |
-| **Server URL** | `ldaps://ldap.example.org:636` | Địa chỉ, giao thức và cổng của dịch vụ LDAP | Kết nối mạng/LDAP |
-| **Base DN** | `dc=example,dc=org` | Hậu tố DN dùng làm gốc cho các thao tác LDAP tương đối | Cây thư mục LDAP |
-| **Base package** | `com.example.identity.directory` | Vùng package Java được Spring quét để tìm component/repository theo cấu hình | Mã nguồn và Spring container |
+| **Server URL** | `ldaps://ldap.example.org:636` | Address, protocol, and port of the LDAP service | Network/LDAP connection |
+| **Base DN** | `dc=example,dc=org` | DN suffix used as the root for relative LDAP operations | LDAP directory tree |
+| **Base package** | `com.example.identity.directory` | Java package scope scanned by Spring to find components/repositories per configuration | Source code and Spring container |
 
-**Base DN và base package là hai khái niệm hoàn toàn khác nhau.** Base DN là một tên LDAP gồm các RDN, phân tách bằng dấu phẩy. Base package là tên namespace Java gồm các phần phân tách bằng dấu chấm. Spring không thể suy ra `dc=example,dc=org` từ `com.example.identity.directory`, cũng không thể biết package Java cần quét dựa vào URL máy chủ LDAP.
+**Base DN and base package are two completely different concepts.** A base DN is an LDAP name composed of RDNs separated by commas. A base package is a Java namespace composed of segments separated by dots. Spring cannot infer `dc=example,dc=org` from `com.example.identity.directory`, nor can it know which Java package to scan based on an LDAP server URL.
 
-Bài học thuộc chương **Cấu hình ContextSource**. Trọng tâm là cấu hình chính xác URL và base DN cho `LdapContextSource`, đồng thời xác định đúng base package khi dùng component scanning hoặc Spring Data LDAP repositories. Các ví dụ còn cho thấy mối liên hệ với filter, tìm kiếm, ODM, xác thực, TLS, pooling, xử lý lỗi và kiểm thử LDAP an toàn.
+This lesson belongs to the **ContextSource Configuration** chapter. The focus is on properly configuring the URL and base DN for `LdapContextSource`, while also specifying the correct base package when using component scanning or Spring Data LDAP repositories. The examples also illustrate the connection to filters, searching, ODM, authentication, TLS, pooling, error handling, and safe LDAP testing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể giải thích sự khác nhau giữa ba loại “base”, cấu hình chúng ở đúng vị trí, đọc được DN hiệu lực của một truy vấn Spring LDAP, chẩn đoán lỗi “không tìm thấy entry” và lỗi “không tìm thấy repository bean”, cũng như kiểm tra kết nối qua TLS bằng quyền tối thiểu.
+After this lesson, you will be able to explain the difference between the three types of “base”, configure them in the right places, read the effective DN of a Spring LDAP query, diagnose “entry not found” and “repository bean not found” errors, and verify connections over TLS using least privilege.
 
-## 2. Server URL: địa chỉ để mở kết nối LDAP
+## 2. Server URL: the address to open an LDAP connection
 
-### 2.1. URL xác định giao thức, máy chủ và cổng
+### 2.1. The URL specifies protocol, host, and port
 
-Hai dạng endpoint thường gặp là:
+Two common endpoint forms are:
 
 ```text
 ldap://ldap.example.org:389
 ldaps://ldap.example.org:636
 ```
 
-Ở đây:
+Here:
 
-- `ldap://` chỉ kết nối LDAP thông thường ở thời điểm thiết lập; **không có nghĩa kết nối đã được mã hóa**.
-- `ldaps://` yêu cầu thiết lập TLS ngay từ đầu kết nối.
-- `ldap.example.org` là tên máy chủ; cổng `389` và `636` là giá trị phổ biến, có thể thay đổi theo hạ tầng.
-- URL không quyết định DN người dùng, search scope, filter hoặc quyền đọc/ghi.
+- `ldap://` indicates a plain LDAP connection at connection establishment time; **it does not mean the connection is encrypted**.
+- `ldaps://` requires establishing TLS right from the start of the connection.
+- `ldap.example.org` is the hostname; ports `389` and `636` are common values and may vary depending on infrastructure.
+- The URL does not determine user DNs, search scope, filters, or read/write permissions.
 
-Nếu hạ tầng dùng **StartTLS**, ứng dụng có thể bắt đầu bằng `ldap://` rồi nâng cấp kết nối lên TLS **trước khi gửi mật khẩu hoặc dữ liệu nhạy cảm**. Việc dùng `ldap://` trong cấu hình không tự động bật StartTLS. Cách triển khai StartTLS phải được hỗ trợ bởi thư viện/JNDI provider và cần kiểm tra vòng đời context, chứng chỉ, hostname và khả năng pooling.
+If the infrastructure uses **StartTLS**, the application can start with `ldap://` and then upgrade the connection to TLS **before sending passwords or sensitive data**. Using `ldap://` in configuration does not automatically enable StartTLS. The StartTLS implementation must be supported by the library/JNDI provider and requires checking context lifecycle, certificates, hostname, and pooling behavior.
 
-Trong ví dụ tiếp theo, ứng dụng sử dụng LDAPS để làm rõ việc tách URL khỏi DN. Máy chủ giả định đã có chứng chỉ đúng tên và ứng dụng tin cậy chuỗi chứng chỉ đó.
+In the next example, the application uses LDAPS to clearly illustrate separating the URL from the DN. The server is assumed to have a certificate with a matching name and the application trusts that certificate chain.
 
-### 2.2. Không nhầm URL với DN
+### 2.2. Do not confuse URL with DN
 
-Hai thành phần sau trả lời hai câu hỏi khác nhau:
+The following two components answer two different questions:
 
 ```text
 URL:     ldaps://ldap.example.org:636
 Base DN: dc=example,dc=org
 ```
 
-URL trả lời “**kết nối đến đâu?**”, còn DN trả lời “**tìm kiếm trong vùng nào của thư mục?**”. Cùng một LDAP server có thể quản lý nhiều naming context hoặc nhiều OU; ngược lại, một vùng dữ liệu có thể được phục vụ qua nhiều endpoint thuộc hạ tầng nhân bản.
+The URL answers “**where to connect?**”, while the DN answers “**which region of the directory to search?**”. The same LDAP server may manage multiple naming contexts or multiple OUs; conversely, a data region may be served through multiple endpoints in a replicated infrastructure.
 
-Một số dạng LDAP URL trong tiêu chuẩn có thể chứa thêm phần DN và truy vấn. Trong cấu hình Spring LDAP minh họa ở bài này, nên giữ `url` ở dạng **scheme + host + port**, rồi đặt DN vào thuộc tính `base` riêng. Tránh thêm `dc=example,dc=org` trong URL và lặp lại hậu tố đó ở `base` mà không kiểm tra cách provider xử lý, vì có thể gây nhầm lẫn DN hiệu lực.
+Some standard LDAP URL formats can also include DN and query parts. In the Spring LDAP configuration demonstrated in this lesson, keep `url` in the form **scheme + host + port**, and put the DN in the separate `base` property. Avoid adding `dc=example,dc=org` in the URL and repeating that suffix in `base` without checking how the provider handles it, as this can cause confusion over the effective DN.
 
-### 2.3. Nhiều server URL không đồng nghĩa tự động nhất quán dữ liệu
+### 2.3. Multiple server URLs do not automatically mean data consistency
 
-`LdapContextSource` ở những phiên bản Spring LDAP hỗ trợ cấu hình danh sách URL để provider lựa chọn endpoint. Điều đó không bảo đảm mọi server có dữ liệu đồng bộ tức thời, mọi server đều có quyền ghi hoặc một thao tác đã gửi được retry an toàn. Cần xác định rõ hạ tầng replication/failover, phương thức bind, timeout và hành vi khi kết nối mất giữa thao tác. Nếu máy chủ đã nhận một lần tạo entry rồi client mất response, không nên mù quáng gửi lại lệnh tạo mà chưa kiểm tra trạng thái.
+`LdapContextSource` in certain Spring LDAP versions supports configuring a list of URLs so the provider can choose an endpoint. That does not guarantee every server has instantaneously synchronized data, every server has write permissions, or that a submitted operation can be safely retried. You must clearly determine the replication/failover infrastructure, bind method, timeouts, and behavior when a connection drops mid-operation. If the server has already received an entry creation request and the client loses the response, do not blindly resend the create command without checking the state first.
 
-## 3. Base DN: gốc logic của các thao tác thư mục
+## 3. Base DN: the logical root of directory operations
 
-### 3.1. DN và cấu trúc cây LDAP
+### 3.1. DNs and LDAP tree structure
 
-**Distinguished Name (DN)** định vị một entry duy nhất trong cây LDAP theo ngữ cảnh tên của server. Các thành phần **Relative Distinguished Name (RDN)** thường đi từ entry hiện tại lên các entry cha, chẳng hạn:
+A **Distinguished Name (DN)** locates a unique entry in the LDAP tree under the server's naming context. The **Relative Distinguished Name (RDN)** components typically go from the current entry up to parent entries, for example:
 
 ```text
 uid=alice,ou=people,dc=example,dc=org
 ```
 
-Trong đó `uid=alice` là RDN của người dùng, `ou=people` là OU chứa người dùng, còn `dc=example,dc=org` là hậu tố của nhánh thư mục trong ví dụ.
+Where `uid=alice` is the user's RDN, `ou=people` is the OU containing users, and `dc=example,dc=org` is the suffix of the directory branch in the example.
 
 ```text
 dc=example,dc=org                       <-- naming-context root
 |
-+-- ou=people                           <-- base tìm người dùng
++-- ou=people                           <-- user search base
 |   |
 |   +-- uid=alice
 |   +-- ou=engineering
 |       +-- uid=bob
 |
-+-- ou=groups                           <-- base tìm nhóm
++-- ou=groups                           <-- group search base
     +-- cn=developers
 ```
 
-Khi đặt `base = dc=example,dc=org` trong `LdapContextSource`, các DN tương đối mà ứng dụng truyền cho `LdapTemplate` được giải quyết dưới hậu tố đó. Ví dụ:
+When setting `base = dc=example,dc=org` in `LdapContextSource`, relative DNs that the application passes to `LdapTemplate` are resolved under that suffix. For example:
 
 ```text
 ContextSource base: dc=example,dc=org
 Query base:         ou=people
-DN trên server:     ou=people,dc=example,dc=org
+DN on server:       ou=people,dc=example,dc=org
 ```
 
-Với một lệnh lookup entry, DN tương đối `uid=alice,ou=people` tương ứng với `uid=alice,ou=people,dc=example,dc=org` trên server. Không thêm `dc=example,dc=org` lần nữa vào DN tương đối nếu `ContextSource` đã có base này.
+For an entry lookup call, the relative DN `uid=alice,ou=people` corresponds to `uid=alice,ou=people,dc=example,dc=org` on the server. Do not append `dc=example,dc=org` again to a relative DN if `ContextSource` already has this base.
 
-### 3.2. Base DN không nhất thiết bằng naming-context root
+### 3.2. Base DN does not necessarily equal the naming-context root
 
-Server LDAP có thể công bố `namingContexts: dc=example,dc=org` trong **Root DSE** (entry đặc biệt có DN rỗng). Đó là một vùng tên server cung cấp. Ứng dụng tìm người dùng có thể chọn base hẹp hơn, chẳng hạn `ou=people,dc=example,dc=org`, nếu chỉ cần truy cập nhánh người dùng. Khi đó truy vấn `ou=groups` không còn là DN tương đối nằm trong base được chọn theo cách dùng template thông thường.
+An LDAP server may advertise `namingContexts: dc=example,dc=org` in the **Root DSE** (a special entry with an empty DN). That is a naming region provided by the server. An application searching for users can choose a narrower base, such as `ou=people,dc=example,dc=org`, if it only needs to access the users branch. In that case, querying `ou=groups` is no longer a relative DN under the chosen base when using the template normally.
 
-| Vị trí | Vai trò |
+| Location | Role |
 | --- | --- |
-| `""` | DN rỗng của Root DSE, dùng khám phá metadata server |
-| `dc=example,dc=org` | Ví dụ naming-context root được server công bố |
-| `ou=people,dc=example,dc=org` | Ví dụ base DN phù hợp cho nghiệp vụ tìm người dùng |
-| `uid=alice,ou=people,dc=example,dc=org` | DN của một entry cụ thể |
+| `""` | Empty DN of the Root DSE, used for server metadata discovery |
+| `dc=example,dc=org` | Example naming-context root advertised by the server |
+| `ou=people,dc=example,dc=org` | Example base DN suitable for user lookup business logic |
+| `uid=alice,ou=people,dc=example,dc=org` | DN of a specific entry |
 
-**Base DN không quyết định search scope.** Dù gốc là `ou=people`, một truy vấn có thể chỉ xét entry tại base, con trực tiếp hoặc toàn bộ subtree, tùy `SearchScope`/`SearchControls` của lời gọi. Bộ lọc `(uid=alice)` lại quyết định entry nào trong phạm vi được lựa chọn sẽ được trả về.
+**Base DN does not determine search scope.** Even if the root is `ou=people`, a query can examine only the entry at the base, direct children, or the entire subtree, depending on the `SearchScope`/`SearchControls` of the call. The filter `(uid=alice)` determines which entries within the chosen scope are returned.
 
-### 3.3. Base DN cần dựa trên thư mục thực tế
+### 3.3. Base DN should be based on the actual directory
 
-Không nên suy base DN từ email domain hoặc tên hostname. Các thư mục có thể dùng hậu tố `o=example`, `dc=corp,dc=example,dc=org`, `dc=ad,dc=example,dc=org` hoặc những partition khác. Đặc biệt với Active Directory, có thể tồn tại nhiều naming context cho domain, Configuration, Schema và các application partition. Root DSE có thể hỗ trợ khám phá, nhưng tài khoản bind, vị trí entry và chính sách ACL mới xác định nhánh nghiệp vụ phù hợp.
+Do not guess the base DN from an email domain or hostname. Directories may use suffixes like `o=example`, `dc=corp,dc=example,dc=org`, `dc=ad,dc=example,dc=org`, or other partitions. Especially with Active Directory, multiple naming contexts may exist for the domain, Configuration, Schema, and application partitions. Root DSE can assist with discovery, but the bind account, entry locations, and ACL policies determine the appropriate business branch.
 
-## 4. Base package: nơi Spring tìm các lớp Java
+## 4. Base package: where Spring looks for Java classes
 
-Trong mã Java, **package** là namespace, ví dụ:
+In Java code, a **package** is a namespace, for example:
 
 ```text
 com.example.identity
@@ -127,11 +127,11 @@ com.example.identity
         └── PersonRepository.java
 ```
 
-Ở đây, `com.example.identity` là package gốc thuận tiện cho **component scanning**. `com.example.identity.directory.repository` là package chứa repository interface. Cả hai nằm trong code Java; chúng **không phải** DN, OU hay vị trí có thể tìm trên LDAP server.
+Here, `com.example.identity` is a convenient root package for **component scanning**. `com.example.identity.directory.repository` is the package containing repository interfaces. Both live in Java code; they are **not** DNs, OUs, or locations searchable on the LDAP server.
 
-### 4.1. Component scanning với Spring Boot
+### 4.1. Component scanning with Spring Boot
 
-Một ứng dụng Spring Boot điển hình đặt class `@SpringBootApplication` ở package cha để Spring tự phát hiện các bean có annotation phù hợp ở các package con:
+A typical Spring Boot application places the `@SpringBootApplication` class in a parent package so Spring automatically discovers annotated beans in subpackages:
 
 ```java
 package com.example.identity;
@@ -147,9 +147,9 @@ public class IdentityApplication {
 }
 ```
 
-Nếu `LdapConfiguration` hoặc `DirectoryService` nằm ngoài vùng package được Spring quét, bean mong đợi có thể không được đăng ký, dẫn tới lỗi như “No qualifying bean of type ...”. Trường hợp đó liên quan **component scanning**. Thay đổi LDAP `base` hoặc sửa search filter sẽ không chữa được lỗi bean chưa được phát hiện.
+If `LdapConfiguration` or `DirectoryService` is outside the package scope scanned by Spring, the expected bean may not be registered, leading to errors such as “No qualifying bean of type ...”. That case relates to **component scanning**. Changing the LDAP `base` or fixing the search filter will not cure an undiscovered bean error.
 
-Khi cấu trúc dự án yêu cầu quét nhiều package khác nhau, có thể chỉ định rõ:
+When the project structure requires scanning multiple different packages, you can specify them explicitly:
 
 ```java
 @SpringBootApplication(scanBasePackages = {
@@ -159,11 +159,11 @@ Khi cấu trúc dự án yêu cầu quét nhiều package khác nhau, có thể 
 public class IdentityApplication { /* ... */ }
 ```
 
-Đây là minh họa cách cấu hình component scan; mã thực tế cần có import và phương thức `main` như ví dụ trước. `scanBasePackages` điều khiển **component scanning**, không tự thay thế mọi cơ chế quét Spring Data repository/entity của các mô-đun dữ liệu.
+This illustrates how to configure component scanning; actual code needs imports and the `main` method as in the previous example. `scanBasePackages` controls **component scanning**, and does not automatically replace all Spring Data repository/entity scanning mechanisms of data modules.
 
-### 4.2. Spring Data LDAP repository có vùng quét riêng
+### 4.2. Spring Data LDAP repositories have their own scan scope
 
-Nếu ứng dụng sử dụng **Spring Data LDAP**, có thể bật phát hiện LDAP repository bằng `@EnableLdapRepositories` và chỉ rõ `basePackages`:
+If the application uses **Spring Data LDAP**, you can enable LDAP repository detection with `@EnableLdapRepositories` and specify `basePackages`:
 
 ```java
 package com.example.identity.config;
@@ -179,7 +179,7 @@ public class LdapRepositoryConfiguration {
 }
 ```
 
-Để dùng annotation này, dự án cần dependency **Spring Data LDAP** tương ứng với phiên bản Spring đang chạy; `LdapTemplate` thuộc Spring LDAP không đồng nghĩa dự án đã có Spring Data LDAP repositories. Annotation trên yêu cầu Spring tìm các repository interface trong **package Java được chỉ định**, chẳng hạn:
+To use this annotation, the project needs the **Spring Data LDAP** dependency matching the running Spring version; having `LdapTemplate` from Spring LDAP does not imply the project has Spring Data LDAP repositories. The annotation above instructs Spring to look for repository interfaces in the **specified Java package**, for example:
 
 ```java
 package com.example.identity.directory.repository;
@@ -191,11 +191,11 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ```
 
-Ví dụ giả định `Person` là lớp ODM đã ánh xạ hợp lệ theo schema và có trường DN định danh, và dự án có các dependency Spring Data LDAP cần thiết. Base package ở `@EnableLdapRepositories` chỉ ảnh hưởng **việc phát hiện repository interface**, không biến package đó thành `ou=people` hoặc gốc LDAP. Cách cấu hình repository tự động của Spring Boot phụ thuộc phiên bản và dependency; không nên bật cùng lúc nhiều cấu hình tạo trùng repository bean.
+This example assumes `Person` is a valid ODM class mapped according to the schema with an identifying DN field, and that the project has the necessary Spring Data LDAP dependencies. The base package on `@EnableLdapRepositories` only affects **repository interface discovery**; it does not turn that package into `ou=people` or an LDAP root. How Spring Boot auto-configures repositories depends on the version and dependencies; avoid enabling multiple configurations simultaneously that create duplicate repository beans.
 
-### 4.3. ODM và base package liên quan thế nào?
+### 4.3. How do ODM and base package relate?
 
-Một lớp ODM có thể dùng `@Entry(base = "ou=people", objectClasses = ...)` để mô tả loại entry và nhánh LDAP mà lớp ánh xạ đến:
+An ODM class can use `@Entry(base = "ou=people", objectClasses = ...)` to describe the entry type and LDAP branch to which the class maps:
 
 ```java
 package com.example.identity.directory.model;
@@ -218,15 +218,15 @@ public class Person {
     @Attribute(name = "sn")
     private String surname;
 
-    // Getter/setter hoặc cách truy cập thuộc tính phù hợp với mapper.
+    // Getters/setters or property accessors appropriate for the mapper.
 }
 ```
 
-Đoạn `@Entry(base = "ou=people")` ở đây mô tả **base DN tương đối cho ánh xạ LDAP**, khác với `@EnableLdapRepositories(basePackages = "...")` mô tả **vị trí package Java**. Cả hai có từ *base* nhưng phục vụ những chức năng khác nhau. Domain class không phải repository interface; Spring Data tìm repository qua vùng quét repository, sau đó sử dụng thông tin ánh xạ của domain class liên quan. Cách ánh xạ, yêu cầu constructor và API repository phụ thuộc phiên bản dự án.
+The `@Entry(base = "ou=people")` snippet here describes the **relative base DN for LDAP mapping**, unlike `@EnableLdapRepositories(basePackages = "...")`, which describes a **Java package location**. Both contain the word *base* but serve different functions. Domain classes are not repository interfaces; Spring Data locates repositories via the repository scan scope, and then uses the mapping information of the associated domain class. Mapping behavior, constructor requirements, and repository APIs depend on the project version.
 
-## 5. Cấu hình `LdapContextSource` bằng Java Config
+## 5. Configuring `LdapContextSource` with Java Config
 
-Ví dụ sau cấu hình kết nối LDAP và `LdapTemplate` trong Spring Framework. Các giá trị được đọc từ cấu hình môi trường để việc triển khai ở local, test và production không cần sửa mã:
+The following example configures the LDAP connection and `LdapTemplate` in Spring Framework. Values are read from environment configuration so deployments in local, test, and production do not require code changes:
 
 ```java
 package com.example.identity.config;
@@ -272,23 +272,23 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-Spring quản lý vòng đời bean `LdapContextSource` và khởi tạo các tài nguyên cần thiết theo hợp đồng của implementation. Khi dùng template, ứng dụng không tự tạo/đóng `DirContext` cho từng thao tác thông thường. Các thư viện phía dưới vẫn là JNDI/LDAP, nên thao tác trên server có thể thất bại vì TLS, bind, schema hoặc quyền truy cập.
+Spring manages the lifecycle of the `LdapContextSource` bean and initializes the required resources according to the implementation's contract. When using the template, the application does not manually open/close `DirContext` for typical operations. The underlying libraries are still JNDI/LDAP, so server operations can fail due to TLS, bind, schema, or access permissions.
 
-Các giá trị cấu hình có ý nghĩa độc lập:
+The configuration values have independent meanings:
 
 ```text
-app.ldap.url       -> server nào, giao thức và cổng nào?
-app.ldap.base      -> gốc LDAP nào cho DN tương đối?
-app.ldap.bind-dn   -> kết nối dưới danh tính nào?
-app.ldap.bind-password -> bí mật của danh tính bind là gì?
-basePackages       -> lớp Java/repository nào được Spring phát hiện?
+app.ldap.url           -> which server, protocol, and port?
+app.ldap.base          -> which LDAP root for relative DNs?
+app.ldap.bind-dn       -> under which identity to connect?
+app.ldap.bind-password -> what is the secret for the bind identity?
+basePackages           -> which Java classes/repositories are discovered by Spring?
 ```
 
-Tài khoản bind nên chỉ có quyền cần thiết; ví dụ service chỉ tìm người dùng không cần quyền xóa hay sửa schema. Tài khoản dịch vụ không đồng nghĩa với tài khoản người dùng được xác thực trong quy trình đăng nhập.
+The bind account should only have necessary permissions; for example, a service that only looks up users does not need delete or schema modification privileges. A service account is not the same as a user account authenticated during a login flow.
 
-### 5.1. Cấu hình bằng Spring Boot properties
+### 5.1. Configuring with Spring Boot properties
 
-Với Spring Boot và dependency LDAP starter thích hợp, có thể dùng cơ chế cấu hình LDAP của Boot thay cho bean thủ công, ví dụ:
+With Spring Boot and the appropriate LDAP starter dependency, you can use Boot's LDAP configuration mechanism instead of manual beans, for example:
 
 ```yaml
 spring:
@@ -299,13 +299,13 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`spring.ldap.urls` và `spring.ldap.base` thuộc nhóm cấu hình kết nối Boot, không phải `scanBasePackages`. Việc Boot có tạo bean `ContextSource`/`LdapTemplate` như mong đợi phụ thuộc dependency, auto-configuration, các bean người dùng đã khai báo và phiên bản. Khi dùng Java Config ở phần trước, các tên `app.ldap.*` là property **do ứng dụng tự định nghĩa**; chúng không tự động là property chuẩn của Spring Boot.
+`spring.ldap.urls` and `spring.ldap.base` belong to Boot's connection configuration group, not `scanBasePackages`. Whether Boot creates `ContextSource`/`LdapTemplate` beans as expected depends on dependencies, auto-configuration, user-declared beans, and the version. When using Java Config as in the previous section, the `app.ldap.*` names are **application-defined** properties; they are not automatically standard Spring Boot properties.
 
-Không trộn nhiều cách cấu hình mà không biết bean nào được tiêm vào repository. Nếu hệ thống có nhiều LDAP server hoặc nhiều base DN, nên đặt tên bean/`@Qualifier` rõ ràng để một repository không vô tình truy vấn nhầm thư mục.
+Do not mix multiple configuration approaches without knowing which bean gets injected into repositories. If the system has multiple LDAP servers or multiple base DNs, give clear bean names/`@Qualifier` annotations so a repository does not accidentally query the wrong directory.
 
-## 6. Từ cấu hình đến một truy vấn thực tế
+## 6. From configuration to an actual query
 
-Giả sử có các entry:
+Suppose the following entries exist:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -316,7 +316,7 @@ sn: Nguyen
 mail: alice@example.org
 ```
 
-Ứng dụng cần tìm người dùng theo `uid`. Với `LdapTemplate`, ta có thể tạo truy vấn từ DN tương đối và filter builder:
+The application needs to find a user by `uid`. With `LdapTemplate`, we can build a query from a relative DN and the filter builder:
 
 ```java
 package com.example.identity.directory;
@@ -359,15 +359,15 @@ public class DirectoryUserLookup {
 }
 ```
 
-Với `ContextSource.base = dc=example,dc=org`, code trên tìm trong `ou=people,dc=example,dc=org`. `SearchScope.SUBTREE` duyệt chính OU và các nhánh con; filter `.where("uid").is(uid)` chọn những entry có giá trị `uid` phù hợp. Query builder xử lý escaping **giá trị filter**; nó không tự xác nhận quyền truy cập, schema hay tính duy nhất toàn cục của `uid`.
+With `ContextSource.base = dc=example,dc=org`, the code above searches inside `ou=people,dc=example,dc=org`. `SearchScope.SUBTREE` traverses the OU itself and its child branches; the filter `.where("uid").is(uid)` selects entries with a matching `uid` value. The query builder handles escaping **filter values**; it does not automatically validate access permissions, schema, or global uniqueness of `uid`.
 
-Khi không có kết quả, thường nhận danh sách rỗng. Khi base DN không tồn tại, bind bị từ chối hoặc mất kết nối/TLS lỗi, có thể nhận ngoại lệ Spring LDAP. Không nên nuốt mọi ngoại lệ và trả rỗng vì như vậy sẽ che giấu lỗi vận hành.
+When there are no results, you typically receive an empty list. When the base DN does not exist, bind is rejected, or the connection/TLS fails, you may receive a Spring LDAP exception. Do not swallow all exceptions and return an empty list, as doing so hides operational errors.
 
-Nếu dùng Spring Data LDAP repository hoặc ODM, base package chỉ quyết định lớp/đối tượng nào được ứng dụng phát hiện; khi thực hiện tìm kiếm thực tế, vẫn phải chọn base DN, scope và filter như với `LdapTemplate`.
+If using a Spring Data LDAP repository or ODM, the base package only determines which classes/objects are discovered by the application; when performing an actual search, you still have to choose the base DN, scope, and filter just as with `LdapTemplate`.
 
-## 7. Kiểm chứng URL và base DN bằng `ldapsearch`
+## 7. Verifying URL and base DN with `ldapsearch`
 
-Trước khi chạy code Spring, nên thử endpoint và nhánh thư mục với công cụ dòng lệnh. Với tài khoản chỉ đọc và máy chủ thử nghiệm:
+Before running Spring code, test the endpoint and directory branch with a command-line tool. Using a read-only account and a test server:
 
 ```bash
 ldapsearch -LLL -x \
@@ -378,20 +378,20 @@ ldapsearch -LLL -x \
   dn cn uid
 ```
 
-`-H` dùng URL đầy đủ, `-D` là bind DN, `-b` là **base DN đầy đủ** của lệnh `ldapsearch`, `-s sub` là subtree search. `-W` yêu cầu nhập mật khẩu tương tác, tránh ghi mật khẩu trên dòng lệnh. Kết quả nên có DN của entry `alice` nếu dữ liệu, quyền và filter phù hợp.
+`-H` takes the full URL, `-D` is the bind DN, `-b` is the **full base DN** for the `ldapsearch` command, and `-s sub` specifies a subtree search. `-W` prompts interactively for the password, avoiding putting passwords on the command line. The output should contain the DN of the `alice` entry if the data, permissions, and filter match.
 
-Chú ý khác biệt giữa hai cách biểu diễn base:
+Note the difference between the two ways of expressing the base:
 
 ```text
-ldapsearch -b "ou=people,dc=example,dc=org"    # DN đầy đủ
-LdapTemplate .base("ou=people")                  # DN tương đối nếu ContextSource.base là dc=example,dc=org
+ldapsearch -b "ou=people,dc=example,dc=org"    # Full DN
+LdapTemplate .base("ou=people")                # Relative DN if ContextSource.base is dc=example,dc=org
 ```
 
-Nếu `ldapsearch` thành công nhưng Spring không tìm thấy entry, đối chiếu **base được cấu hình trong bean đang thực sự được tiêm**, DN tương đối truyền cho template, filter, tài khoản bind và scope. Sự khác biệt có thể nằm ở cấu hình hoặc quyền, không nhất thiết nằm ở network.
+If `ldapsearch` succeeds but Spring fails to find the entry, cross-check **the base configured on the bean actually being injected**, the relative DN passed to the template, the filter, the bind account, and the scope. The discrepancy may lie in configuration or permissions, not necessarily in the network.
 
-### 7.1. Dùng Root DSE để khám phá naming context
+### 7.1. Using Root DSE to discover naming contexts
 
-Khi chưa biết hậu tố DN, có thể hỏi Root DSE bằng DN rỗng và scope `base`:
+When the DN suffix is unknown, you can query the Root DSE using an empty DN and `base` scope:
 
 ```bash
 ldapsearch -LLL -x \
@@ -400,76 +400,76 @@ ldapsearch -LLL -x \
   "(objectClass=*)" namingContexts
 ```
 
-Ví dụ có thể trả `namingContexts: dc=example,dc=org`. Máy chủ có thể giới hạn thuộc tính hiển thị ẩn danh; khi cần, dùng tài khoản được cấp quyền và `-W`. Đừng mặc định naming context đầu tiên là nhánh người dùng chính, nhất là với thư mục có schema/configuration partitions hoặc nhiều miền.
+For example, it might return `namingContexts: dc=example,dc=org`. The server may restrict attributes visible anonymously; when necessary, use an authorized account with `-W`. Do not assume the first naming context is the primary user branch, especially in directories with schema/configuration partitions or multiple domains.
 
-Một điểm khác biệt quan trọng: `ldapTemplate.lookup("")` trên template đã cấu hình `base = dc=example,dc=org` thông thường tra cứu **entry tại base của context**, không phải Root DSE. Muốn đọc Root DSE tuyệt đối, có thể cấu hình một `ContextSource` riêng không đặt base hoặc dùng cách truy cập được provider hỗ trợ để tham chiếu DN rỗng ở gốc máy chủ.
+One important distinction: `ldapTemplate.lookup("")` on a template configured with `base = dc=example,dc=org` normally looks up **the entry at the context's base**, not the Root DSE. To read the absolute Root DSE, you can configure a separate `ContextSource` without a base set, or use a provider-supported access method to reference the empty DN at the server root.
 
-## 8. Kiểm chứng base package mà không cần truy cập LDAP
+## 8. Verifying base package without accessing LDAP
 
-Khi ứng dụng không tạo bean repository hoặc service, hãy kiểm tra **cấu trúc package và cấu hình quét** trước. Ví dụ class chạy ứng dụng đặt tại:
+When the application fails to create a repository or service bean, check the **package structure and scan configuration** first. For example, the application runner class is placed at:
 
 ```text
 com.example.identity.IdentityApplication
 ```
 
-Trong trường hợp mặc định, Spring component scanning theo phạm vi của package này và các package con. Một `@Repository` nằm ở `com.example.identity.directory` sẽ được thấy; một `@Repository` nằm ở `com.other.directory` có thể không được thấy nếu không cấu hình quét thêm.
+By default, Spring component scanning covers this package and its subpackages. A `@Repository` located in `com.example.identity.directory` will be found; a `@Repository` located in `com.other.directory` may not be found unless additional scanning is configured.
 
-Nếu sử dụng Spring Data LDAP, `@EnableLdapRepositories(basePackages = "com.example.identity.directory.repository")` yêu cầu tìm repository interface trong package đó và các package con. Nếu tên package sai hoặc interface nằm ngoài vùng quét, bean repository có thể không được tạo. **Đây là lỗi wiring của Spring container**, khác với LDAP `noSuchObject` khi server không tìm thấy DN.
+If using Spring Data LDAP, `@EnableLdapRepositories(basePackages = "com.example.identity.directory.repository")` instructs Spring to find repository interfaces in that package and its subpackages. If the package name is wrong or the interface lies outside the scan scope, the repository bean may not be created. **This is a Spring container wiring error**, different from LDAP `noSuchObject` when the server cannot find a DN.
 
-### Bảng chẩn đoán ba loại cấu hình
+### Diagnostic table for the three configuration types
 
-| Biểu hiện | Cấu hình cần kiểm tra trước | Vì sao? |
+| Symptom | Configuration to check first | Why? |
 | --- | --- | --- |
-| `UnknownHostException`, connection refused hoặc TLS handshake lỗi | URL/hostname/port/chứng chỉ/truststore | Chưa truy cập server LDAP đúng cách |
-| LDAP result `32` / `noSuchObject` | Base DN, DN tương đối, entry cha và quyền | Server không tìm được DN được yêu cầu hoặc không thể hiển thị nó |
-| Search trả rỗng dù server hoạt động | Base DN, scope, filter, ACL và dữ liệu thực tế | Có thể truy vấn sai nhánh hoặc không có entry phù hợp |
-| `NoSuchBeanDefinitionException` cho `LdapTemplate` | Dependency, auto-configuration, `@Configuration` và component scan | Chưa đăng ký bean vào Spring container |
-| `No qualifying bean` cho Spring Data LDAP repository | `@EnableLdapRepositories`, basePackages và dependency | Repository interface chưa được phát hiện/khởi tạo |
-| Có nhiều bean `ContextSource` không rõ bean nào được chọn | Bean name/`@Qualifier`, auto-configuration | Có thể truy cập nhầm server hoặc base DN |
-| LDAP result `50` / `insufficientAccessRights` | Bind DN và ACL | Kết nối thành công nhưng danh tính không có quyền thao tác |
+| `UnknownHostException`, connection refused, or TLS handshake error | URL/hostname/port/certificate/truststore | The LDAP server is not yet being reached properly |
+| LDAP result `32` / `noSuchObject` | Base DN, relative DN, parent entries, and permissions | The server cannot find the requested DN or cannot reveal it |
+| Search returns empty even though the server is working | Base DN, scope, filter, ACLs, and actual data | May be querying the wrong branch or no entry matches |
+| `NoSuchBeanDefinitionException` for `LdapTemplate` | Dependencies, auto-configuration, `@Configuration`, and component scan | Bean has not been registered in the Spring container |
+| `No qualifying bean` for a Spring Data LDAP repository | `@EnableLdapRepositories`, basePackages, and dependencies | The repository interface has not been discovered/instantiated |
+| Multiple `ContextSource` beans and unclear which is selected | Bean names/`@Qualifier`, auto-configuration | May be accessing the wrong server or base DN |
+| LDAP result `50` / `insufficientAccessRights` | Bind DN and ACLs | Connection succeeded, but the identity lacks permission to perform the operation |
 
-Những nhóm lỗi này có thể xuất hiện đồng thời. Ví dụ, sau khi sửa base package để Spring tạo được repository, truy vấn vẫn có thể thất bại vì base DN sai. Mỗi lần sửa cần kiểm tra đúng tầng để tránh thay đổi các tham số không liên quan.
+These error categories can occur simultaneously. For example, after fixing the base package so Spring creates the repository, the query can still fail because of a wrong base DN. Each fix should verify the right layer to avoid changing unrelated parameters.
 
-## 9. Bảo mật và cấu hình môi trường
+## 9. Security and environment configuration
 
-### 9.1. TLS và chứng chỉ
+### 9.1. TLS and certificates
 
-Khi dùng `ldaps://`, máy khách phải xác minh chuỗi chứng chỉ và tên máy chủ. Nếu truststore thiếu CA hoặc hostname không khớp, nên sửa chứng chỉ, endpoint hoặc truststore. Không vô hiệu hóa TLS hostname verification để làm cho ví dụ chạy bằng mọi giá. Khi dùng StartTLS, cần đảm bảo nâng cấp trước thao tác gửi mật khẩu simple bind và đánh giá tương tác với tái sử dụng connection.
+When using `ldaps://`, the client must verify the certificate chain and hostname. If the truststore is missing a CA or the hostname does not match, fix the certificate, endpoint, or truststore. Do not disable TLS hostname verification just to make an example run at any cost. When using StartTLS, ensure the upgrade happens before sending a simple bind password and evaluate interactions with connection reuse.
 
-### 9.2. Mật khẩu và quyền tối thiểu
+### 9.2. Passwords and least privilege
 
-Đừng lưu mật khẩu LDAP trong repository Git hoặc log. Dùng biến môi trường, secret manager hoặc cơ chế cấp bí mật được quản trị. Tài khoản chỉ tra cứu người dùng không cần quyền thay đổi entry hay schema. Nếu có chức năng cập nhật, quyền ghi nên giới hạn theo OU và thuộc tính cần thiết. Base DN chỉ là phạm vi logic thuận tiện; **phân quyền vẫn do ACL của LDAP server quyết định**.
+Do not store LDAP passwords in a Git repository or in logs. Use environment variables, a secret manager, or a managed secret provisioning mechanism. An account that only looks up users does not need permission to modify entries or schema. If update functionality exists, write permissions should be restricted to the necessary OUs and attributes. The base DN is only a convenient logical scope; **authorization is still enforced by the LDAP server's ACLs**.
 
-### 9.3. Timeout, pooling và hiệu năng
+### 9.3. Timeouts, pooling, and performance
 
-Một URL đúng không bảo đảm truy vấn nhanh. Cần cấu hình timeout kết nối/đọc phù hợp với JNDI provider, giới hạn phạm vi tìm kiếm và số lượng kết quả; có thể dùng paging khi server hỗ trợ. Pooling có thể giảm chi phí tạo context trong workload phù hợp, nhưng cần kiểm tra tương tác với TLS/StartTLS và các danh tính bind. Không chia sẻ context đã bind với người dùng này cho request của người dùng khác.
+A correct URL does not guarantee fast queries. Configure connect/read timeouts appropriate for the JNDI provider, limit search scope and result count, and use paging when supported by the server. Pooling can reduce context creation overhead under suitable workloads, but check interactions with TLS/StartTLS and bind identities. Do not share a context bound as one user for requests of another user.
 
-Không nên dùng pooling để che giấu một truy vấn với base quá rộng hoặc filter không được index. Nếu hệ thống dùng nhiều LDAP URL để failover, cần xác định chính sách retry, replication và xử lý trường hợp không biết thao tác ghi đã thành công hay chưa.
+Do not use pooling to mask a query with an overly broad base or an unindexed filter. If the system uses multiple LDAP URLs for failover, define retry policies, replication expectations, and handling for cases where it is unknown whether a write operation succeeded.
 
-## 10. Bài thực hành: cấu hình và xác minh ba “vị trí”
+## 10. Hands-on exercise: configure and verify the three “locations”
 
-**Bối cảnh:** Một ứng dụng Spring Boot cần tìm `uid` của người dùng trong nhánh `ou=people` của thư mục LDAP thử nghiệm. Mã Java đặt ở `com.example.identity`; LDAP server cung cấp naming context `dc=example,dc=org`.
+**Scenario:** A Spring Boot application needs to look up a user's `uid` in the `ou=people` branch of a test LDAP directory. The Java code is in `com.example.identity`; the LDAP server provides the naming context `dc=example,dc=org`.
 
-1. **Xác định URL:** cấu hình `ldaps://ldap.example.org:636`, kiểm tra DNS, cổng, chứng chỉ và truststore. Không gửi mật khẩu khi kết nối chưa được bảo vệ.
-2. **Xác định base DN:** đọc Root DSE hoặc tài liệu quản trị; chọn `dc=example,dc=org` cho `ContextSource` và `ou=people` làm search base tương đối. Viết ra DN đầy đủ của truy vấn để kiểm tra.
-3. **Đặt cấu hình:** dùng `app.ldap.url`, `app.ldap.base`, `app.ldap.bind-dn`, `app.ldap.bind-password` với bean Java Config, hoặc nhóm `spring.ldap.*` theo cấu hình Boot tương ứng; không tạo trùng bean vô ý.
-4. **Chạy truy vấn:** tạo `LdapTemplate` từ `ContextSource`, dùng `query().base("ou=people").where("uid").is("alice")` và so sánh với lệnh `ldapsearch -b "ou=people,dc=example,dc=org"`.
-5. **Kiểm tra base package:** đặt class `DirectoryUserLookup` trong package con của application class. Xác nhận Spring tạo bean và tiêm `LdapTemplate` thành công.
-6. **Kiểm tra repository scanning:** nếu dùng Spring Data LDAP, đặt repository interface vào `com.example.identity.directory.repository` và cấu hình `@EnableLdapRepositories` tương ứng. Cố ý cấu hình sai tên package trong môi trường test để quan sát lỗi bean không tồn tại; khôi phục cấu hình đúng.
-7. **Phân biệt lỗi:** thử base LDAP không tồn tại, thử URL không truy cập được và thử base package không chứa repository. Ghi lại biểu hiện và khẳng định chúng thuộc ba tầng khác nhau.
-8. **Kiểm tra quyền:** chạy truy vấn bằng tài khoản chỉ đọc và thử một thao tác ghi vào entry thử nghiệm theo quy trình cho phép; xác định cách LDAP server phản hồi ACL.
-9. **Kiểm thử môi trường:** chạy cùng cấu hình code với các giá trị URL/base/credentials riêng cho test, không sử dụng dữ liệu tài khoản thật; bảo đảm log không chứa mật khẩu và thông tin nhạy cảm.
+1. **Determine the URL:** configure `ldaps://ldap.example.org:636`, verify DNS, port, certificate, and truststore. Never send passwords over an unprotected connection.
+2. **Determine the base DN:** read the Root DSE or administration documentation; choose `dc=example,dc=org` for `ContextSource` and `ou=people` as the relative search base. Write down the full DN of the query to verify.
+3. **Set configuration:** use `app.ldap.url`, `app.ldap.base`, `app.ldap.bind-dn`, `app.ldap.bind-password` with Java Config beans, or the `spring.ldap.*` group under Boot configuration accordingly; avoid accidentally creating duplicate beans.
+4. **Run the query:** create `LdapTemplate` from `ContextSource`, use `query().base("ou=people").where("uid").is("alice")`, and compare with `ldapsearch -b "ou=people,dc=example,dc=org"`.
+5. **Check base package:** place the `DirectoryUserLookup` class in a subpackage of the application class. Confirm Spring creates the bean and injects `LdapTemplate` successfully.
+6. **Check repository scanning:** if using Spring Data LDAP, place the repository interface in `com.example.identity.directory.repository` and configure `@EnableLdapRepositories` accordingly. Intentionally misconfigure the package name in a test environment to observe the missing bean error; restore the correct configuration.
+7. **Distinguish errors:** try a nonexistent LDAP base, an unreachable URL, and a base package that contains no repository. Record the symptoms and confirm they belong to three different layers.
+8. **Check permissions:** run the query with a read-only account and attempt a write operation on a test entry following an authorized procedure; observe how the LDAP server responds with ACLs.
+9. **Environment testing:** run the same code configuration with separate URL/base/credentials values for testing, without using real account data; ensure logs contain no passwords or sensitive information.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `ldaps://ldap.example.org:636` không cho biết phải tìm người dùng dưới OU nào?
-2. Khi `ContextSource.base = dc=example,dc=org`, `.base("ou=people")` tương ứng với DN đầy đủ nào?
-3. Vì sao `@EnableLdapRepositories(basePackages = "com.example.identity.directory.repository")` không thay thế `ContextSource.setBase("dc=example,dc=org")`?
-4. Nếu Spring báo không tìm thấy `PersonRepository` bean nhưng `ldapsearch` vẫn chạy tốt, nên kiểm tra yếu tố gì trước?
-5. Vì sao `ldapTemplate.lookup("")` trên context đã đặt base có thể không đọc Root DSE?
-6. Một server URL có TLS hợp lệ đã đủ khẳng định ứng dụng có quyền đọc và ghi mọi entry chưa? Vì sao?
-7. Khi dùng hai `ContextSource` trỏ hai máy chủ khác nhau, cần làm gì để repository luôn nhận đúng bean?
+1. Why does `ldaps://ldap.example.org:636` not tell you which OU to search for users under?
+2. When `ContextSource.base = dc=example,dc=org`, what full DN does `.base("ou=people")` correspond to?
+3. Why does `@EnableLdapRepositories(basePackages = "com.example.identity.directory.repository")` not replace `ContextSource.setBase("dc=example,dc=org")`?
+4. If Spring reports that the `PersonRepository` bean cannot be found while `ldapsearch` still runs fine, what should you check first?
+5. Why might `ldapTemplate.lookup("")` on a context with a base set fail to read the Root DSE?
+6. Is a server URL with valid TLS enough to confirm the application has permission to read and write every entry? Why or why not?
+7. When using two `ContextSource` beans pointing to two different servers, what should you do so a repository always receives the right bean?
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-**Server URL** xác định địa chỉ và phương thức kết nối với LDAP; **base DN** xác định gốc logic cho các DN tương đối trong truy vấn; **base package** xác định vùng mã Java mà Spring quét để đăng ký component hoặc repository. Cả ba cần được cấu hình đúng, nhưng chúng thuộc **những tầng độc lập**. `LdapContextSource` kết nối URL, base DN và danh tính bind để cung cấp context; `LdapTemplate`, `LdapClient` hoặc ODM sử dụng context đó cho các thao tác LDAP. Khi kết nối và tìm kiếm thất bại, hãy chẩn đoán chính xác tầng mạng/TLS, cây DN/filter/ACL hay cơ chế quét bean/repository. Kết hợp kiểm thử bằng `ldapsearch`, xác minh bean Spring, cấu hình bí mật an toàn và phân quyền tối thiểu giúp triển khai Spring LDAP rõ ràng, dễ bảo trì và đáng tin cậy.
+**Server URL** specifies the address and method for connecting to LDAP; **base DN** specifies the logical root for relative DNs in queries; **base package** specifies the Java code scope that Spring scans to register components or repositories. All three must be configured properly, yet they belong to **independent layers**. `LdapContextSource` combines URL, base DN, and bind identity to provide contexts; `LdapTemplate`, `LdapClient`, or ODM uses that context for LDAP operations. When connections and searches fail, diagnose accurately whether the issue is in the network/TLS layer, the DN tree/filter/ACL layer, or the bean/repository scanning mechanism. Combining verification via `ldapsearch`, Spring bean checks, secure secret configuration, and least-privilege permissions yields a clear, maintainable, and reliable Spring LDAP setup.

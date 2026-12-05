@@ -1,104 +1,104 @@
-# Đọc ma trận hỗ trợ giữa Spring AI, MCP Java SDK và đặc tả MCP
+# Reading the Support Matrix Across Spring AI, MCP Java SDK, and the MCP Specification
 
-> **Chương:** Hợp đồng giao thức và tương thích phiên bản  
-> **Phạm vi:** SPRING_AI_MCP — cách ứng dụng Spring AI dùng Model Context Protocol (MCP) để làm việc với tools, resources và prompts qua MCP Server/Client, kết nối với `ChatClient`, lựa chọn transport, kiểm soát quyền và xử lý lỗi.  
-> **Mốc tham chiếu:** 28/11/2026. Những phiên bản nêu đích danh bên dưới là các mốc có tài liệu công khai xác nhận tại thời điểm này; khi triển khai, luôn kiểm tra BOM và tài liệu của **đúng bản đang chạy**.
+> **Chapter:** Protocol Contract and Version Compatibility  
+> **Scope:** SPRING_AI_MCP — how a Spring AI application uses the Model Context Protocol (MCP) to work with tools, resources, and prompts via MCP Server/Client, wire into `ChatClient`, choose a transport, enforce authorization, and handle errors.  
+> **Reference date:** November 28, 2026. The named versions below are milestones confirmed in public documentation as of this date; when deploying, always inspect the BOM and documentation for the **exact version you are running**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **phiên bản Spring AI**, **phiên bản MCP Java SDK** và **phiên bản đặc tả MCP**; không đánh đồng chúng.
-- Đọc một ma trận hỗ trợ và nhận biết ý nghĩa của các trạng thái: hỗ trợ, hỗ trợ có điều kiện, không hỗ trợ, chưa xác minh.
-- Xác định xem MCP Client và MCP Server có nói cùng **thế hệ giao thức (legacy/modern)**, dùng transport tương thích và cùng cung cấp tính năng mong muốn hay không.
-- Giải thích khác biệt giữa thương lượng phiên bản của MCP legacy và cơ chế phiên bản trên từng yêu cầu của MCP modern.
-- Kiểm tra dependency thực tế, cấu hình Spring AI, tool discovery, `ChatClient`, phân quyền và các lỗi khi nâng cấp MCP.
+- Distinguish **Spring AI version**, **MCP Java SDK version**, and **MCP specification version**; never conflate them.
+- Read a support matrix and recognize the meaning of its statuses: supported, conditionally supported, unsupported, and unverified.
+- Determine whether an MCP Client and MCP Server speak the same **protocol generation (legacy/modern)**, use a compatible transport, and provide the desired features.
+- Explain the difference between version negotiation in legacy MCP and the per-request versioning mechanism in modern MCP.
+- Verify resolved dependencies, Spring AI configuration, tool discovery, `ChatClient`, authorization, and MCP upgrade failures.
 
-## 1. Vì sao chỉ xem một số phiên bản là chưa đủ?
+## 1. Why Checking a Single Version Number Is Not Enough
 
-Một nhóm xây ứng dụng Spring AI với trợ lý hỗ trợ khách hàng. Họ có MCP Server công bố ba khả năng:
+A team builds a Spring AI application with a customer support assistant. They have an MCP Server exposing three capabilities:
 
-- `tools/list`, `tools/call` để tra cứu đơn hàng;
-- `resources/list`, `resources/read` để lấy chính sách đổi trả;
-- `prompts/list`, `prompts/get` để lấy mẫu prompt tư vấn.
+- `tools/list`, `tools/call` to look up orders;
+- `resources/list`, `resources/read` to retrieve the return policy;
+- `prompts/list`, `prompts/get` to fetch consultation prompt templates.
 
-Nhóm muốn nâng cấp Spring AI vì đã thấy thông báo hỗ trợ MCP mới. Họ có thể gặp một trong các tình huống:
+The team wants to upgrade Spring AI because they saw an announcement about new MCP support. They may run into one of these situations:
 
-1. Ứng dụng build thành công nhưng client dùng chế độ **legacy**, còn server chỉ nói giao thức **modern**.
-2. Đặc tả và Java SDK đều hỗ trợ một chức năng, nhưng Spring AI starter đang dùng **không expose** chức năng ấy qua transport được chọn.
-3. Client kết nối và lấy được tools nhưng không hỗ trợ cách server yêu cầu **elicitation** hoặc thông báo thay đổi danh sách.
-4. BOM của Spring AI quản lý phiên bản SDK, nhưng một dependency khai báo tay kéo vào **SDK khác dòng**, gây lỗi lớp/phương thức ở runtime.
-5. Tool hoạt động nhưng không được đăng ký hoặc công bố cho `ChatClient`, nên mô hình không thể yêu cầu dùng tool.
+1. The application builds cleanly, yet the client runs in **legacy** mode while the server only speaks the **modern** protocol.
+2. Both the specification and Java SDK support a feature, yet the Spring AI starter in use **does not expose** that feature over the selected transport.
+3. The client connects and fetches tools, yet does not support how the server requests **elicitation** or list-change notifications.
+4. The Spring AI BOM manages the SDK version, yet a manually declared dependency pulls in a **different SDK line**, causing runtime class/method errors.
+5. The tool works, yet is neither registered nor exposed to `ChatClient`, so the model cannot request it.
 
-Đó là lý do cần đọc ma trận ở nhiều chiều; nhãn “MCP supported” chỉ là điểm khởi đầu.
+That is why you must read the matrix across multiple dimensions; a label saying "MCP supported" is only the starting point.
 
-## 2. Ba trục phiên bản phải phân biệt
+## 2. Three Version Axes You Must Distinguish
 
-| Trục | Ví dụ | Ai phát hành? | Câu hỏi cần trả lời |
+| Axis | Example | Released By | Question to Answer |
 |---|---|---|---|
-| **Spring AI release** | `1.1.8`, `2.0.x`, `2.1.0` | Spring AI | Starter nào, lớp tích hợp và auto-configuration nào có mặt? |
-| **MCP Java SDK release** | `0.18.3`, `1.0.x`, `2.2.0` | Dự án MCP Java SDK | Thư viện Java biết những protocol revisions, API và transport nào? |
-| **MCP protocol revision** | `2025-06-18`, `2025-11-25`, `2026-07-28` | Đặc tả Model Context Protocol | Client/server trao đổi những thông điệp, metadata, vòng đời và phương thức nào? |
+| **Spring AI release** | `1.1.8`, `2.0.x`, `2.1.0` | Spring AI | Which starters, integration classes, and auto-configurations are present? |
+| **MCP Java SDK release** | `0.18.3`, `1.0.x`, `2.2.0` | MCP Java SDK project | Which protocol revisions, APIs, and transports does the Java library know? |
+| **MCP protocol revision** | `2025-06-18`, `2025-11-25`, `2026-07-28` | Model Context Protocol specification | Which messages, metadata, lifecycle, and methods do client and server exchange? |
 
-**Quy tắc:** `2.2.0` là SemVer của **Java SDK**, còn `2026-07-28` là ngày định danh một **bản sửa đổi đặc tả giao thức**. Hai con số này không có quan hệ tăng cùng nhau. Tương tự, Spring AI `2.1.0` không có nghĩa “MCP protocol 2.1”.
+**Rule:** `2.2.0` is the SemVer of the **Java SDK**, whereas `2026-07-28` is the date identifier of a **protocol specification revision**. These two numbers do not increment together. Likewise, Spring AI `2.1.0` does not mean "MCP protocol 2.1".
 
-Thêm hai yếu tố thường xuất hiện bên cạnh ma trận:
+Two additional factors commonly appear alongside the matrix:
 
-- **Spring Boot / Java runtime:** phiên bản nền tảng để Spring AI starter có thể nạp và hoạt động. Chẳng hạn, Spring AI 2.1.0 phát hành cùng nền Spring Boot 4.2; Java SDK hiện đại yêu cầu môi trường Java phù hợp với dòng SDK.
-- **Transport và capability:** cùng phiên bản SDK vẫn có thể có nhiều lộ trình kết nối (stdio, SSE, Streamable HTTP, stateless HTTP), trong khi mỗi lộ trình không nhất thiết hỗ trợ mọi kiểu protocol và chức năng.
+- **Spring Boot / Java runtime:** the baseline version required for Spring AI starters to load and operate. For example, Spring AI 2.1.0 shipped alongside the Spring Boot 4.2 baseline; modern Java SDKs require a Java runtime matching the SDK line.
+- **Transport and capabilities:** a single SDK version can still have multiple connection paths (stdio, SSE, Streamable HTTP, stateless HTTP), while each path does not necessarily support every protocol mode and feature.
 
-Một ma trận hữu ích ghi đủ thông tin **release line, resolved dependency, protocol revision, transport, API/client type, capability, ghi chú giới hạn**.
+A useful matrix records **release line, resolved dependency, protocol revision, transport, API/client type, capabilities, and limitation notes**.
 
-## 3. Đọc một ma trận phiên bản thực tế (mốc 28/11/2026)
+## 3. Reading a Real Version Matrix (as of November 28, 2026)
 
-Bảng dưới tổng hợp những mốc **có căn cứ trực tiếp trong tài liệu hoặc release note**, không phải cam kết rằng mọi bản vá trong cùng release line đều có dependency giống nhau.
+The table below summarizes milestones **directly grounded in documentation or release notes**, not a guarantee that every patch within the same release line shares identical dependencies.
 
-| Dòng Spring AI / mốc | Quan hệ với MCP Java SDK | MCP protocol và phạm vi được xác nhận | Điều cần hiểu đúng |
+| Spring AI Line / Milestone | Relationship to MCP Java SDK | Confirmed MCP Protocol and Scope | What to Understand Accurately |
 |---|---|---|---|
-| **Spring AI 1.1.8** | Release note nêu nâng lên **MCP Java SDK 0.18.3** | Dòng tích hợp MCP trước Spring AI 2.x | Không suy ra hỗ trợ bản MCP `2026-07-28`; phải đối chiếu thêm SDK và transport cụ thể. |
-| **Spring AI 2.0.x** | Theo hướng dẫn chuyển sang 2.0, yêu cầu SDK **1.0.0 RC1 trở lên**; phiên bản resolved thực tế do BOM và bản vá quyết định | Dòng MCP legacy, có các lựa chọn HTTP/stdio và starter | Chuyển package của Spring transport từ SDK sang Spring AI; con số tối thiểu **không có nghĩa** mọi SDK cao hơn đều an toàn để override. |
-| **Spring AI 2.1.0 GA** | Bản phát hành công bố tích hợp **MCP Java SDK 2.2.0** | Hỗ trợ **MCP 2026-07-28 (modern)** cả client và server, bên cạnh các tích hợp legacy | Chế độ modern cần **cấu hình đúng**, không tự bật cho mọi kết nối cũ; khả năng transport giữa client/server có khác biệt. |
+| **Spring AI 1.1.8** | Release notes state upgrade to **MCP Java SDK 0.18.3** | Pre-Spring AI 2.x MCP integration line | Do not infer support for MCP `2026-07-28`; cross-check the specific SDK and transport. |
+| **Spring AI 2.0.x** | Per the 2.0 migration guide, requires SDK **1.0.0 RC1 or higher**; actual resolved version depends on BOM and patch | Legacy MCP line, with HTTP/stdio options and starters | Moved Spring transport packages from the SDK to Spring AI; a minimum number **does not mean** any higher SDK is safe to override. |
+| **Spring AI 2.1.0 GA** | Release announcement confirms **MCP Java SDK 2.2.0** integration | Supports **MCP 2026-07-28 (modern)** on both client and server, alongside legacy integrations | Modern mode requires **explicit configuration** and does not auto-enable for legacy connections; transport capabilities differ between client and server. |
 
-Nguồn gốc cần đối chiếu:
+Primary sources to cross-check:
 
-- [Thông báo Spring AI 2.1.0 GA (20/11/2026)](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — xác nhận Spring AI 2.1, MCP Java SDK 2.2.0, MCP `2026-07-28`.
-- [Spring AI MCP reference](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html) — danh sách starter, transport và yêu cầu/migration SDK ở dòng 2.x.
-- [Spring AI GitHub releases](https://github.com/spring-projects/spring-ai/releases) — xem release notes của đúng bản vá; ví dụ dòng 1.1.8 có mục nâng MCP SDK 0.18.3.
-- [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases) — theo dõi thay đổi SDK, gồm việc bổ sung giao thức modern ở `2.2.0`.
+- [Spring AI 2.1.0 GA Announcement (Nov 20, 2026)](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/) — confirms Spring AI 2.1, MCP Java SDK 2.2.0, MCP `2026-07-28`.
+- [Spring AI MCP reference](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html) — list of starters, transports, and SDK requirements/migration in the 2.x line.
+- [Spring AI GitHub releases](https://github.com/spring-projects/spring-ai/releases) — inspect release notes for your exact patch; e.g., the 1.1.8 line notes upgrading MCP SDK to 0.18.3.
+- [MCP Java SDK releases](https://github.com/modelcontextprotocol/java-sdk/releases) — track SDK changes, including the addition of the modern protocol in `2.2.0`.
 
-### Ma trận phiên bản thư viện không phải ma trận kết nối
+### A Library Version Matrix Is Not a Connection Matrix
 
-Ngay cả khi cặp Spring AI 2.1.0 + MCP SDK 2.2.0 là một kết hợp được phát hành, bạn vẫn phải xác định **cặp client/server** muốn dùng:
+Even when Spring AI 2.1.0 + MCP SDK 2.2.0 is a released combination, you must still evaluate the **client/server pair** you intend to connect:
 
-| Spring AI client | MCP Server đối tác | Khả năng hoạt động | Điều kiện/giới hạn |
+| Spring AI Client | Peer MCP Server | Operability | Conditions / Limitations |
 |---|---|---|---|
-| 2.1.0, Streamable HTTP, `protocol=MODERN` | Server modern `2026-07-28` | **Có, theo tài liệu** | Đúng endpoint, xác thực, capabilities và method; Java SDK modern tương thích. |
-| 2.1.0, Streamable HTTP, không khai báo `protocol` | Server **chỉ modern** | **Không theo cấu hình mặc định** | Mặc định client dùng legacy; phải chọn modern. |
-| 2.1.0, legacy client | Server legacy với revision chung | **Có điều kiện** | Legacy client/server thương lượng được revision; transport và quyền hợp lệ. |
-| 2.1.0, modern client | Server **chỉ legacy** | **Không theo cấu hình modern cố định** | Không mặc định chuyển hệ giao thức; cần cấu hình kết nối legacy phù hợp. |
-| 2.0.x, legacy | Server **chỉ modern** | **Không được bảo đảm** | Không suy diễn hỗ trợ modern chỉ từ tên “Streamable HTTP”; cần năng lực modern của Spring AI/SDK. |
+| 2.1.0, Streamable HTTP, `protocol=MODERN` | Modern server `2026-07-28` | **Yes, per docs** | Correct endpoint, authentication, capabilities, and methods; modern Java SDK compatible. |
+| 2.1.0, Streamable HTTP, `protocol` unset | **Modern-only** server | **Not with default config** | Client defaults to legacy; modern must be explicitly selected. |
+| 2.1.0, legacy client | Legacy server with common revision | **Conditional** | Legacy client/server negotiate a revision; transport and permissions valid. |
+| 2.1.0, modern client | **Legacy-only** server | **Not with fixed modern config** | Does not auto-switch protocol generations; configure an appropriate legacy connection. |
+| 2.0.x, legacy | **Modern-only** server | **Not guaranteed** | Do not infer modern support merely from the name "Streamable HTTP"; requires Spring AI/SDK modern capability. |
 
-**Không xem “chung HTTP” hoặc “chung tên tool” là bằng chứng tương thích giao thức.** Một endpoint trả HTTP 200 nhưng trả JSON không đúng hợp đồng MCP cũng không được tính là kết nối thành công.
+**Do not treat "both speak HTTP" or "same tool name" as proof of protocol compatibility.** An endpoint returning HTTP 200 with JSON outside the MCP contract does not count as a successful connection.
 
-## 4. Trục protocol: legacy và modern là hai thế hệ khác nhau
+## 4. Protocol Axis: Legacy and Modern Are Two Different Generations
 
-Đặc tả MCP từ `2025-11-25` trở về trước thuộc nhóm **legacy/handshake**. Bản sửa đổi `2026-07-28` thay đổi đáng kể mô hình tương tác, thường gọi là **modern/stateless**.
+MCP specifications from `2025-11-25` and earlier belong to the **legacy/handshake** group. Revision `2026-07-28` substantially changes the interaction model, commonly called **modern/stateless**.
 
-| Đặc điểm | Legacy: `2025-11-25` và trước đó | Modern: `2026-07-28` |
+| Characteristic | Legacy: `2025-11-25` and Earlier | Modern: `2026-07-28` |
 |---|---|---|
-| Mở đầu trao đổi | `initialize`, rồi `notifications/initialized` | Không có `initialize` handshake |
-| Chọn revision | Thương lượng trong khởi tạo một lần cho kết nối | Khai báo phiên bản **trên từng request** |
-| Capabilities | Trao đổi lúc khởi tạo | Metadata capabilities của client đi theo request |
-| Khám phá thông tin server | Kết quả `initialize` và các phương thức `*/list` | `server/discover` công bố thông tin server, phiên bản |
-| Trạng thái phiên | Có thể duy trì session; HTTP có các quy tắc phiên riêng | Không phụ thuộc session; xử lý mỗi request độc lập |
-| Server cần yêu cầu tương tác ngược | Cơ chế server→client trong phiên | Cơ chế nhiều lượt yêu cầu/phản hồi (MRTR) cho các chức năng phù hợp |
-| Thông báo thay đổi | Phương thức notification/subscription theo legacy | `subscriptions/listen` cho luồng đăng ký |
-| Hợp đồng HTTP | Tùy transport legacy, gồm SSE hoặc Streamable HTTP | Mô hình HTTP POST của modern; xử lý riêng tiến trình/transport nếu hỗ trợ |
-| Mặc định của Spring AI 2.1 client nếu không chọn modern | Legacy | **Phải chỉ định** `MODERN` cho cấu hình Streamable HTTP |
+| Opening exchange | `initialize`, then `notifications/initialized` | No `initialize` handshake |
+| Revision selection | Negotiated once during initialization for the connection | Declared **per request** |
+| Capabilities | Exchanged during initialization | Client capability metadata travels with the request |
+| Discovering server info | `initialize` result and `*/list` methods | `server/discover` advertises server info and versions |
+| Session state | May maintain sessions; HTTP has specific session rules | Sessionless; each request processed independently |
+| Server needing reverse interaction | Server→client mechanism within the session | Multi-Request Turn / Multi-Response (MRTR) mechanism for eligible features |
+| Change notifications | Legacy notification/subscription methods | `subscriptions/listen` for subscription streams |
+| HTTP contract | Depends on legacy transport, including SSE or Streamable HTTP | Modern HTTP POST model; separate process/transport handling where supported |
+| Spring AI 2.1 client default if modern not set | Legacy | **Must specify** `MODERN` in Streamable HTTP config |
 
-### 4.1. Legacy: thương lượng revision trong `initialize`
+### 4.1. Legacy: Negotiating Revision in `initialize`
 
-Bản legacy dùng bước khởi tạo để đối chiếu phiên bản/capability trước khi chạy các nghiệp vụ như `tools/list` hoặc `tools/call`. Ví dụ giản lược thể hiện hình dạng khởi tạo thường gặp:
+Legacy releases use an initialization step to align on version/capabilities before running business operations such as `tools/list` or `tools/call`. A simplified example showing the typical initialization shape:
 
 ```json
 {
@@ -116,12 +116,12 @@ Bản legacy dùng bước khởi tạo để đối chiếu phiên bản/capabi
 }
 ```
 
-Server trả `protocolVersion` đã chọn cùng `capabilities` và `serverInfo`. Client phải xác nhận rằng revision trả về được hỗ trợ và tiếp tục theo đúng quy tắc handshake. **Không nên tự giả định** hai phía sẽ lấy bản lớn nhất theo thứ tự ngày hay tự hạ cấp được mọi extension.
+The server returns its selected `protocolVersion` along with `capabilities` and `serverInfo`. The client must confirm the returned revision is supported and follow the handshake rules. **Do not assume** both sides will automatically pick the latest date or downgrade arbitrary extensions.
 
-Tài liệu MCP Java SDK mô tả legacy client có thể lấy kết quả phiên bản sau khi khởi tạo:
+MCP Java SDK documentation shows how a legacy client retrieves the negotiated version after initialization:
 
 ```java
-// Minh họa API cho MCP Java SDK legacy; transport phải được tạo trước.
+// Illustrative API for legacy MCP Java SDK; transport must be created first.
 McpSyncClient client = McpClient.sync(transport).build();
 InitializeResult initialized = client.initialize();
 
@@ -129,48 +129,48 @@ String negotiatedProtocolRevision = initialized.protocolVersion();
 System.out.println("Negotiated MCP revision: " + negotiatedProtocolRevision);
 ```
 
-Ví dụ trên dùng lớp legacy theo tài liệu SDK; khi code thực tế, đối chiếu tên import, kiểu `InitializeResult` và các builder với bản đã khóa. Tài liệu SDK hiện ghi nhận các revision legacy `2024-11-05`, `2025-03-26`, `2025-06-18` và `2025-11-25` trong bộ transport legacy tương ứng. **Khả năng giao thức cụ thể thuộc bản SDK đó**, không mặc định áp dụng hồi tố cho mọi SDK cũ.
+The snippet uses legacy classes per the SDK documentation; in real code, verify imports, the `InitializeResult` type, and builders against your pinned version. The SDK docs currently list legacy revisions `2024-11-05`, `2025-03-26`, `2025-06-18`, and `2025-11-25` in the corresponding legacy transport suite. **Specific protocol capabilities belong to that SDK release** and do not retroactively apply to older SDKs.
 
-### 4.2. Modern: phiên bản trên từng request, không có handshake
+### 4.2. Modern: Per-Request Versioning, No Handshake
 
-Ở revision `2026-07-28`, request có metadata chỉ ra protocol revision và năng lực của client; trong HTTP còn có header `MCP-Protocol-Version`. Client có thể dùng `server/discover` để xem server hỗ trợ gì hoặc nhận lỗi phiên bản khi gửi request không được hỗ trợ.
+In revision `2026-07-28`, requests carry metadata indicating the protocol revision and client capabilities; in HTTP, there is also the `MCP-Protocol-Version` header. A client can use `server/discover` to see what the server supports or receive a version error when sending an unsupported request.
 
 ```mermaid
 sequenceDiagram
     participant C as MCP Client (modern)
     participant S as MCP Server (modern)
-    C->>S: server/discover (tìm revision và capabilities)
-    S-->>C: Khả năng server và revisions hỗ trợ
+    C->>S: server/discover (find revision and capabilities)
+    S-->>C: Server capabilities and supported revisions
     C->>S: tools/list + _meta(protocolVersion, capabilities)
-    S-->>C: Tools hợp lệ
+    S-->>C: Valid tools
     C->>S: tools/call + _meta(protocolVersion, capabilities)
-    S-->>C: Kết quả tool hoặc lỗi hợp đồng
+    S-->>C: Tool result or contract error
 ```
 
-Đối với một revision không được hỗ trợ, đặc tả modern định nghĩa lỗi `UnsupportedProtocolVersionError` với danh sách phiên bản server chấp nhận. Một client có thể chọn phiên bản giao nhau và thử lại **nếu cơ chế và phiên bản SDK cho phép**. Việc đổi từ legacy sang modern là thay đổi mô hình wire lớn, vì thế **không kỳ vọng tự fallback qua hai thế hệ giao thức** trừ khi implementation xác nhận rõ.
+For an unsupported revision, the modern specification defines `UnsupportedProtocolVersionError` containing the list of versions the server accepts. A client can choose an intersecting version and retry **if the mechanism and SDK version allow**. Switching from legacy to modern is a major wire-model shift, so **do not expect automatic fallback across both protocol generations** unless an implementation explicitly guarantees it.
 
-Nguồn đặc tả: [MCP 2026-07-28 — Versioning and Compatibility](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/versioning.mdx).
+Specification source: [MCP 2026-07-28 — Versioning and Compatibility](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/versioning.mdx).
 
-### 4.3. Những từ trông giống nhau nhưng khác nghĩa
+### 4.3. Terms That Look Similar but Mean Different Things
 
-- **“Stateless Streamable HTTP” legacy** là một cách triển khai không giữ session trong dòng legacy; **không đồng nhất** với đặc tả modern `2026-07-28`.
-- **“Streamable HTTP”** là tên một loại transport; dùng được transport đó **không chứng minh** SDK đã hỗ trợ modern wire format.
-- **“Protocol revision”** khác **“version của MCP Server ứng dụng”** trong trường `serverInfo.version`; server có thể có phiên bản phần mềm `4.5.1` mà vẫn nói `2025-11-25`.
-- **“Capabilities hỗ trợ”** khác **“capabilities đang được phép với người dùng hiện tại”**; quyền truy cập phải được thực thi ở server/backend.
+- **Legacy "Stateless Streamable HTTP"** is a sessionless mode within the legacy line; **not identical** to the modern `2026-07-28` specification.
+- **"Streamable HTTP"** is the name of a transport type; supporting that transport **does not prove** an SDK supports the modern wire format.
+- **"Protocol revision"** differs from the **"MCP Server application version"** in `serverInfo.version`; a server can have software version `4.5.1` and still speak `2025-11-25`.
+- **"Supported capabilities"** differs from **"capabilities currently permitted for the active user"**; access control must be enforced on the server/backend.
 
-## 5. Đọc ma trận ở lớp Spring AI starter và transport
+## 5. Reading the Matrix at the Spring AI Starter and Transport Layer
 
-Từ tài liệu Spring AI 2.1.0, cần đọc ít nhất hai chiều: **client hay server** và **transport nào**.
+From the Spring AI 2.1.0 documentation, read at least two dimensions: **client vs. server** and **which transport**.
 
-### 5.1. MCP Server starters
+### 5.1. MCP Server Starters
 
-| Nơi chạy MCP Server | Starter Spring AI | Lựa chọn chế độ |
+| Where the MCP Server Runs | Spring AI Starter | Mode Selection |
 |---|---|---|
-| Tiến trình stdio | `spring-ai-starter-mcp-server` | `spring.ai.mcp.server.stdio=true`; thêm `spring.ai.mcp.server.protocol=MODERN` nếu chạy modern |
-| WebMVC | `spring-ai-starter-mcp-server-webmvc` | `spring.ai.mcp.server.protocol=SSE`, `STREAMABLE`, `STATELESS` hoặc `MODERN` tùy mục tiêu |
-| WebFlux | `spring-ai-starter-mcp-server-webflux` | Tương tự: `SSE`, `STREAMABLE`, `STATELESS` hoặc `MODERN` |
+| Stdio process | `spring-ai-starter-mcp-server` | `spring.ai.mcp.server.stdio=true`; add `spring.ai.mcp.server.protocol=MODERN` if running modern |
+| WebMVC | `spring-ai-starter-mcp-server-webmvc` | `spring.ai.mcp.server.protocol=SSE`, `STREAMABLE`, `STATELESS`, or `MODERN` depending on target |
+| WebFlux | `spring-ai-starter-mcp-server-webflux` | Same: `SSE`, `STREAMABLE`, `STATELESS`, or `MODERN` |
 
-Mã cấu hình modern server ở dạng tối thiểu:
+Minimal modern server configuration:
 
 ```yaml
 spring:
@@ -182,17 +182,17 @@ spring:
         protocol: MODERN
 ```
 
-Với WebMVC/WebFlux, việc công bố HTTP endpoint còn phụ thuộc starter, security và cấu hình network tương ứng. Với stdio, ngoài `protocol=MODERN` còn cần `spring.ai.mcp.server.stdio=true`. Ví dụ này không tự cung cấp các tool nghiệp vụ: ứng dụng vẫn cần khai báo công cụ, resource hoặc prompt.
+With WebMVC/WebFlux, exposing the HTTP endpoint also depends on the starter, security, and network config. With stdio, besides `protocol=MODERN`, you also need `spring.ai.mcp.server.stdio=true`. This example does not provide business tools by itself: the application still needs to declare tools, resources, or prompts.
 
-### 5.2. MCP Client starters và cấu hình modern
+### 5.2. MCP Client Starters and Modern Configuration
 
-| Client starter | Các kênh legacy | Modern `2026-07-28` được tài liệu 2.1.0 xác nhận |
+| Client Starter | Legacy Channels | Modern `2026-07-28` Confirmed in 2.1.0 Docs |
 |---|---|---|
-| `spring-ai-starter-mcp-client` | stdio, SSE, Streamable HTTP | Cấu hình Streamable HTTP qua JDK `HttpClient` với `protocol=MODERN` |
-| `spring-ai-starter-mcp-client-webflux` | SSE và Streamable HTTP qua WebFlux | Cấu hình kết nối modern vẫn dùng **JDK `HttpClient`**; không suy rằng modern WebFlux transport có mặt |
-| Custom client transport | Tùy `McpClientTransport` | Có thể tích hợp modern stdio qua `NamedModernClientMcpTransport` theo tài liệu, cần cấu hình bằng mã |
+| `spring-ai-starter-mcp-client` | stdio, SSE, Streamable HTTP | Streamable HTTP configured via JDK `HttpClient` with `protocol=MODERN` |
+| `spring-ai-starter-mcp-client-webflux` | SSE and Streamable HTTP via WebFlux | Modern connection config still uses **JDK `HttpClient`**; do not assume a modern WebFlux transport exists |
+| Custom client transport | Depends on `McpClientTransport` | Can integrate modern stdio via `NamedModernClientMcpTransport` per docs, requiring programmatic config |
 
-Ví dụ đặt **một kết nối** modern bên cạnh **một kết nối** legacy trong Spring AI 2.1.0:
+Example placing **one modern connection** alongside **one legacy connection** in Spring AI 2.1.0:
 
 ```yaml
 spring:
@@ -206,38 +206,38 @@ spring:
               protocol: MODERN
             billing-legacy:
               url: http://localhost:8082
-              # Không đặt protocol: mặc định LEGACY
+              # protocol not set: defaults to LEGACY
 ```
 
-Đối với modern, `url` là base URL và `endpoint` (mặc định `/mcp`) được ghép vào cuối. Ví dụ `http://localhost:8081` dẫn tới `http://localhost:8081/mcp`. Với legacy, quy tắc ghép endpoint có thể khác; sao chép cấu hình URL của legacy sang modern có thể tạo đường dẫn sai như `/mcp/mcp`. Vì vậy kiểm tra cả **địa chỉ gửi thực tế**, không chỉ giá trị `url` trên YAML.
+For modern, `url` is the base URL and `endpoint` (default `/mcp`) is appended at the end. For example, `http://localhost:8081` resolves to `http://localhost:8081/mcp`. For legacy, endpoint appending rules can differ; copying a legacy URL config directly to modern may produce an invalid path such as `/mcp/mcp`. Therefore, verify the **actual target URL sent on the wire**, not just the YAML `url` value.
 
-Trong tài liệu Spring AI 2.1.0, kết nối modern khai báo thuộc tính `protocol=MODERN`; các kết nối không khai báo vẫn dùng legacy. Đây là lựa chọn **theo từng connection**. Việc ứng dụng có cả hai loại connection không làm một server chỉ-legacy bỗng hiểu hiện đại.
+In Spring AI 2.1.0 docs, modern connections declare `protocol=MODERN`; connections without it default to legacy. This choice is **per connection**. Having both connection types in one application does not magically make a legacy-only server understand modern.
 
-Nguồn: [MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html) và [MCP Modern Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html).
+Sources: [MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html) and [MCP Modern Server](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html).
 
-## 6. Đọc tiếp ma trận capability: “kết nối được” vẫn chưa chắc “dùng được”
+## 6. Reading Deeper into the Capability Matrix: "Connected" Still Does Not Mean "Usable"
 
-Protocol và transport khớp mới là điều kiện nền. Spring AI hỗ trợ MCP để ứng dụng AI sử dụng **tools, resources, prompts**, nhưng phải xác minh từng khả năng trong cấu hình thực tế.
+Matching protocol and transport is only the baseline condition. Spring AI supports MCP so AI applications can use **tools, resources, and prompts**, yet you must verify each capability in your real configuration.
 
-| Khả năng nghiệp vụ | Cách kiểm chứng ở MCP | Điều dễ bị bỏ sót |
+| Business Capability | How to Verify in MCP | What Is Commonly Missed |
 |---|---|---|
-| Gọi công cụ tra cứu đơn | Tool có trong `tools/list`, schema đầu vào hợp lệ; `tools/call` trả kết quả đúng | Tool callback cần được đăng ký với `ChatClient`, mô hình có thể không chọn tool |
-| Đọc quy định đổi trả | Server công bố resource, `resources/list` và `resources/read` hoạt động | Không phải resource nào cũng được tự động đưa vào prompt |
-| Lấy prompt mẫu | `prompts/list` và `prompts/get` với tham số hợp lệ | Prompt MCP là khả năng riêng, không mặc định là tool calling |
-| Thông báo thay đổi tools/resources | Phương thức notification/listen phù hợp protocol; client xử lý cache | Legacy và modern dùng cơ chế khác nhau, không thể thay một method bằng tên gần giống |
-| Yêu cầu người dùng nhập thêm | Server/client và host hỗ trợ flow elicitation của đúng revision | Modern có cơ chế nhiều lượt; server không thể tùy ý gọi API legacy trong phiên modern |
-| Dùng nhiều MCP Server trong `ChatClient` | Client kết nối từng server, tool provider trả đúng danh sách | Có thể trùng tên tool, thiếu quyền hoặc gọi sai server |
+| Calling an order lookup tool | Tool appears in `tools/list`, valid input schema; `tools/call` returns accurate result | Tool callback must be registered with `ChatClient`; model might still not pick the tool |
+| Reading return policy | Server exposes resource; `resources/list` and `resources/read` work | Not every resource is automatically injected into the prompt |
+| Fetching prompt templates | `prompts/list` and `prompts/get` with valid parameters | MCP prompts are a separate capability, not tool calling by default |
+| Tool/resource change notifications | Notification/listen method matches protocol; client handles cache | Legacy and modern use different mechanisms; one method cannot replace a similarly named one |
+| Requesting extra user input | Server/client and host support elicitation flow for the right revision | Modern uses a multi-turn mechanism; server cannot arbitrarily invoke legacy APIs inside a modern interaction |
+| Using multiple MCP Servers in `ChatClient` | Client connects to each server; tool provider returns proper list | Tool name collisions, missing permissions, or routing to the wrong server |
 
-**Không suy ra mọi feature từ khả năng của đặc tả.** Một feature có thể được đặc tả định nghĩa nhưng không được SDK hiện tại triển khai, không được Spring AI adapter expose, không được server công bố hoặc bị giới hạn bởi cấu hình/người dùng.
+**Do not infer every feature from the specification's capabilities.** A feature may be defined in the spec yet unimplemented in the current SDK, unexposed by the Spring AI adapter, unpublished by the server, or restricted by configuration/user policy.
 
-Ví dụ trong Spring AI 2.1.0: tài liệu client modern phân biệt các handler được hỗ trợ (như elicitation, progress) với một số handler legacy (như sampling/logging) chưa dùng cho modern client theo cách tương ứng. Vì vậy không đánh dấu một ô “đầy đủ” chỉ vì SDK có tên feature.
+For example, in Spring AI 2.1.0, the modern client docs distinguish supported handlers (such as elicitation and progress) from certain legacy handlers (such as sampling/logging) that are not yet used the same way in the modern client. Never check a box as "fully supported" solely because the SDK contains a feature name.
 
-### MCP Client → tool calling của `ChatClient`
+### MCP Client → `ChatClient` Tool Calling
 
-MCP Client có thể khám phá tools, nhưng **đăng ký tool với mô hình là bước riêng**. Trong Spring AI, MCP tool provider cung cấp các `ToolCallback`/`ToolCallbackProvider` có thể gắn vào `ChatClient`. Tài liệu Spring AI 2.1.0 ghi rõ MCP provider không mặc nhiên được auto-register vào mọi `ChatClient`.
+An MCP Client can discover tools, yet **registering tools with the model is a separate step**. In Spring AI, an MCP tool provider supplies `ToolCallback`/`ToolCallbackProvider` instances that can be attached to `ChatClient`. Spring AI 2.1.0 docs explicitly note that MCP providers are not automatically registered into every `ChatClient` by default.
 
 ```java
-// Sơ đồ wiring giản lược: cấu hình MCP client đã tạo provider bean.
+// Simplified wiring diagram: MCP client config has created the provider bean.
 @Bean
 ChatClient assistant(ChatClient.Builder builder,
                      SyncMcpToolCallbackProvider mcpTools) {
@@ -247,24 +247,24 @@ ChatClient assistant(ChatClient.Builder builder,
 }
 ```
 
-Khi giao diện tool phù hợp, Spring AI điều phối yêu cầu mô hình và gửi lệnh thực thi đến MCP Client. Nếu `tools/list` thành công nhưng mô hình không thấy tool, hãy kiểm tra **provider và thời điểm lấy tool callbacks** trước khi đổ lỗi cho protocol revision. Tên bean, class và cấu hình `SYNC/ASYNC` cần đối chiếu API của bản Spring AI đang dùng.
+When the tool interface matches, Spring AI orchestrates model requests and dispatches execution commands to the MCP Client. If `tools/list` succeeds yet the model cannot see the tool, check the **provider and when tool callbacks are resolved** before blaming the protocol revision. Bean names, classes, and `SYNC/ASYNC` configuration must be verified against the API of your running Spring AI release.
 
-## 7. BOM, dependency và thay đổi package: phần mà wire protocol không giúp được
+## 7. BOM, Dependencies, and Package Moves: Where the Wire Protocol Cannot Help
 
-Có ít nhất ba loại “tương thích” cần tách:
+At least three kinds of "compatibility" must be separated:
 
-1. **Binary/API:** Spring AI starter có chạy với class/method thực tế của MCP Java SDK trên classpath không?
-2. **Protocol/wire:** MCP Client và Server có truyền hiểu cùng revision và serialization không?
-3. **Tính năng/nghiệp vụ:** Transport, capability, schema và quyền truy cập có cho phép thao tác cần làm không?
+1. **Binary/API:** Does the Spring AI starter run cleanly against the actual MCP Java SDK classes/methods on the classpath?
+2. **Protocol/wire:** Do MCP Client and Server speak the same revision and serialization?
+3. **Feature/business:** Do transport, capabilities, schemas, and access permissions allow the required operation?
 
-Một thư viện không nhất thiết giữ tương thích binary chỉ vì client/server vẫn nói được một revision MCP cũ.
+A library does not automatically preserve binary compatibility simply because client and server can still speak an older MCP revision.
 
-### 7.1. Ưu tiên BOM được kiểm chứng
+### 7.1. Prefer a Verified BOM
 
-Khi dùng Spring AI starter, hãy để BOM của Spring AI quản lý các dependency liên quan:
+When using Spring AI starters, let the Spring AI BOM manage related dependencies:
 
 ```xml
-<!-- Ví dụ minh họa cho Spring AI 2.1.0; phù hợp với Spring Boot baseline của dòng này. -->
+<!-- Illustrative example for Spring AI 2.1.0; matches the Spring Boot baseline of this line. -->
 <dependencyManagement>
     <dependencies>
         <dependency>
@@ -285,192 +285,192 @@ Khi dùng Spring AI starter, hãy để BOM của Spring AI quản lý các depe
 </dependencies>
 ```
 
-Đây là **phần khai báo phụ thuộc**, không phải `pom.xml` hoàn chỉnh. Spring Boot parent/BOM, plugin và Java phải được cấu hình nhất quán. Không khai báo đè `mcp-core`, `mcp-bom` hoặc `mcp-spring-webflux` theo một hướng dẫn của dòng cũ mà chưa kiểm tra phiên bản đã được giải quyết thực tế.
+This is a **dependency declaration snippet**, not a complete `pom.xml`. Spring Boot parent/BOM, plugins, and Java version must be configured consistently. Do not override `mcp-core`, `mcp-bom`, or `mcp-spring-webflux` based on an older guide without checking the actual resolved versions.
 
-### 7.2. Spring AI 2.0 đổi nơi sở hữu Spring transports
+### 7.2. Spring AI 2.0 Changed Ownership of Spring Transports
 
-Từ Spring AI 2.0, các module Spring-specific transport như `mcp-spring-webflux`, `mcp-spring-webmvc` đã chuyển khỏi group của MCP Java SDK sang group của Spring AI. Vì thế, hướng dẫn Maven/Gradle và import Java ở dự án cũ có thể không còn đúng.
+Starting with Spring AI 2.0, Spring-specific transport modules such as `mcp-spring-webflux` and `mcp-spring-webmvc` moved from the MCP Java SDK group to the Spring AI group. Consequently, Maven/Gradle guides and Java imports from older projects may no longer be valid.
 
-| Thành phần | Trước khi chuyển (dòng cũ) | Sau khi chuyển (Spring AI 2.0+) |
+| Component | Before Move (Older Line) | After Move (Spring AI 2.0+) |
 |---|---|---|
-| Maven group cho Spring MCP WebFlux transport | `io.modelcontextprotocol.sdk` | `org.springframework.ai` |
-| Maven group cho Spring MCP WebMVC transport | `io.modelcontextprotocol.sdk` | `org.springframework.ai` |
-| Package class WebFlux transport | `io.modelcontextprotocol.*` | `org.springframework.ai.mcp.*` |
-| Cách hạn chế xung đột | Kiểm soát thủ công/đúng BOM cũ | Dùng Spring AI BOM và starter đúng phiên bản |
+| Maven group for Spring MCP WebFlux transport | `io.modelcontextprotocol.sdk` | `org.springframework.ai` |
+| Maven group for Spring MCP WebMVC transport | `io.modelcontextprotocol.sdk` | `org.springframework.ai` |
+| WebFlux transport class package | `io.modelcontextprotocol.*` | `org.springframework.ai.mcp.*` |
+| How to prevent conflicts | Manual control / matching old BOM | Use the right Spring AI BOM and starters |
 
-**Lỗi ở lớp này** thường là `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError` hoặc cấu hình bean/auto-configuration không nạp được; khác với lỗi `UnsupportedProtocolVersion` mà MCP Server gửi khi hai phía không hiểu chung revision.
+**Failures at this layer** typically surface as `ClassNotFoundException`, `NoClassDefFoundError`, `NoSuchMethodError`, or failing bean/auto-configuration loading; this differs from an `UnsupportedProtocolVersion` error sent by an MCP Server when peers lack a shared revision.
 
-### 7.3. Lấy bằng chứng từ dependency đã resolve
+### 7.3. Gather Evidence from Resolved Dependencies
 
-Với dự án thật, ma trận phải ghi phiên bản **đang được build tool resolve**, không chỉ phiên bản mong muốn trong tài liệu:
+In a real project, your matrix must record the versions **actually resolved by the build tool**, not only the desired versions from docs:
 
-- Maven: `mvn dependency:tree`, sau đó lọc các artifact `spring-ai-*` và `io.modelcontextprotocol.sdk:*`.
-- Gradle: `./gradlew dependencyInsight --dependency mcp-core --configuration runtimeClasspath`, hoặc xem `dependencies` trên cấu hình runtime liên quan.
-- So sánh `spring-ai-bom`, phiên bản thực của `mcp-core` và các transport module; xác định có dependency nào tự ghi đè phiên bản hay không.
-- Đối chiếu release notes của **bản vá** đang chạy, tránh suy ra một Maven coordinate chỉ từ release line.
+- Maven: `mvn dependency:tree`, then filter for `spring-ai-*` and `io.modelcontextprotocol.sdk:*` artifacts.
+- Gradle: `./gradlew dependencyInsight --dependency mcp-core --configuration runtimeClasspath`, or inspect `dependencies` on the relevant runtime configuration.
+- Compare `spring-ai-bom`, the resolved `mcp-core` version, and transport modules; verify whether any dependency overrides versions.
+- Cross-check the release notes of the **exact patch** you run rather than inferring a Maven coordinate solely from a release line.
 
-Các lệnh trên dành cho người học khi thao tác dự án thực; bài này không cần chạy build để hiểu cách đọc ma trận.
+These commands are for when you work on an actual project; this lesson does not require running a build to understand how to read a matrix.
 
-## 8. Quy trình xác minh tương thích cho một kết nối Spring AI MCP
+## 8. Compatibility Verification Workflow for a Spring AI MCP Connection
 
 ```mermaid
 flowchart TD
-    A["Xác định mục tiêu: tool/resource/prompt"] --> B["Chốt Spring AI + Spring Boot"]
-    B --> C["Lấy version MCP Java SDK thực tế từ BOM/dependency tree"]
-    C --> D{"Legacy hay modern?"}
-    D -->|"Legacy"| E["Kiểm tra initialize / revision chung"]
-    D -->|"Modern"| F["Kiểm tra 2026-07-28, server/discover, per-request metadata"]
-    E --> G["Kiểm tra transport + endpoint + auth"]
+    A["Define goal: tool/resource/prompt"] --> B["Pin Spring AI + Spring Boot"]
+    B --> C["Get actual MCP Java SDK version from BOM/dependency tree"]
+    C --> D{"Legacy or modern?"}
+    D -->|"Legacy"| E["Check initialize / shared revision"]
+    D -->|"Modern"| F["Check 2026-07-28, server/discover, per-request metadata"]
+    E --> G["Check transport + endpoint + auth"]
     F --> G
-    G --> H["Kiểm tra capability, schema, tên tool"]
-    H --> I["Gắn MCP tool provider vào ChatClient khi cần"]
-    I --> J["Chạy kiểm thử lỗi và nghiệp vụ"]
+    G --> H["Check capabilities, schema, tool names"]
+    H --> I["Wire MCP tool provider into ChatClient when needed"]
+    I --> J["Run error and business tests"]
 ```
 
-Một **phiếu xác minh kết nối** nên chứa các trường dưới đây:
+A **connection verification record** should include the following fields:
 
-| Trường cần ghi | Ví dụ điền |
+| Field to Record | Example Entry |
 |---|---|
-| Ứng dụng / vai trò | `support-assistant` / MCP Client |
+| Application / role | `support-assistant` / MCP Client |
 | Spring AI, Spring Boot | `2.1.0` / `4.2` |
-| MCP Java SDK resolved | `2.2.0` (xác nhận từ dependency tree) |
-| MCP Server | `order-mcp-server`, phần mềm `1.0.0` |
+| MCP Java SDK resolved | `2.2.0` (verified from dependency tree) |
+| MCP Server | `order-mcp-server`, software `1.0.0` |
 | Protocol revision / mode | `2026-07-28` / `MODERN` |
 | Transport | Streamable HTTP (modern), `/mcp` |
-| Auth | Bearer token theo request, phân quyền theo user |
-| Capability cần dùng | `tools/list` và `tools/call`, cụ thể `getOrder` |
-| Kiểm thử | Discovery thành công; tool call thành công; tham số lỗi/quyền lỗi được từ chối |
-| Ghi chú | Nếu chuyển sang stdio modern client, cần cấu hình adapter riêng theo hướng dẫn 2.1.0 |
+| Auth | Per-request Bearer token, user-scoped authorization |
+| Capabilities needed | `tools/list` and `tools/call`, specifically `getOrder` |
+| Testing | Discovery succeeded; tool call succeeded; invalid params/unauthorized calls rejected |
+| Notes | If switching to modern stdio client, configure dedicated adapter per 2.1.0 guide |
 
-Ma trận phát hành cho biết *có thể* dùng kết hợp nào; phiếu trên ghi lại *kết nối cụ thể đã hoạt động ra sao*.
+The release matrix tells you which combinations *can* work; the record above captures *how a specific connection was verified to work*.
 
-## 9. Năm kịch bản chẩn đoán tương thích
+## 9. Five Compatibility Diagnostic Scenarios
 
-### Kịch bản A — Bản SDK đủ mới nhưng client vẫn gửi legacy
+### Scenario A — SDK Is New Enough, Yet Client Still Sends Legacy
 
-- **Hiện tượng:** Spring AI `2.1.0`, SDK `2.2.0`, server chỉ hỗ trợ modern; client kết nối lỗi.
-- **Nguyên nhân có thể:** Kết nối Streamable HTTP thiếu `protocol: MODERN`; default là `LEGACY`.
-- **Hướng xử lý:** Đối chiếu cấu hình client/server, transport và URL endpoint; bật modern cho **đúng connection**; kiểm tra lại discovery và tool call.
+- **Symptom:** Spring AI `2.1.0`, SDK `2.2.0`, server only supports modern; client connection fails.
+- **Probable cause:** Streamable HTTP connection is missing `protocol: MODERN`; default is `LEGACY`.
+- **Resolution:** Check client/server configuration, transport, and endpoint URL; enable modern on the **specific connection**; re-test discovery and tool calls.
 
-### Kịch bản B — Cùng legacy nhưng thiếu revision chung
+### Scenario B — Both Are Legacy, Yet Lack a Common Revision
 
-- **Hiện tượng:** Server từ chối ngay `initialize`.
-- **Nguyên nhân có thể:** Client và server không có giao điểm revision (hoặc phiên bản SDK/transport không còn hỗ trợ revision mà phía kia yêu cầu).
-- **Hướng xử lý:** Ghi lại các revision hai bên công bố/hỗ trợ, đối chiếu thông điệp lỗi và nâng cấp có kiểm soát một phía; không cố sửa payload tool vì tool chưa được gọi.
+- **Symptom:** Server rejects `initialize` immediately.
+- **Probable cause:** Client and server have no overlapping revision (or the SDK/transport version no longer supports the revision required by the peer).
+- **Resolution:** Record the revisions declared/supported by both sides, inspect the error message, and perform a controlled upgrade on one side; do not try tweaking tool payloads since tools were never reached.
 
-### Kịch bản C — Vẫn build nhưng lỗi class transport khi chạy
+### Scenario C — Build Succeeds, Yet Transport Class Fails at Runtime
 
-- **Hiện tượng:** `ClassNotFoundException` khi nâng từ Spring AI 1.x lên 2.x.
-- **Nguyên nhân có thể:** Dependency/import trỏ vào `mcp-spring-webflux` hoặc `mcp-spring-webmvc` thuộc group/package cũ.
-- **Hướng xử lý:** Dùng starter/BOM đúng dòng, sửa package import và xem resolved dependencies trước khi kiểm tra protocol.
+- **Symptom:** `ClassNotFoundException` when upgrading from Spring AI 1.x to 2.x.
+- **Probable cause:** Dependencies/imports point to `mcp-spring-webflux` or `mcp-spring-webmvc` under the old group/package.
+- **Resolution:** Use the right BOM/starter line, update package imports, and inspect resolved dependencies before debugging the protocol.
 
-### Kịch bản D — Kết nối thành công nhưng không thấy `getOrder` trong chatbot
+### Scenario D — Connection Succeeds, Yet `getOrder` Is Missing in the Chatbot
 
-- **Hiện tượng:** MCP Client liệt kê được tool, nhưng mô hình không gọi được.
-- **Nguyên nhân có thể:** `SyncMcpToolCallbackProvider` chưa gắn vào `ChatClient`; tên tool bị lọc, trùng hoặc bị hạn chế theo quyền.
-- **Hướng xử lý:** So sánh kết quả `tools/list` với tool definitions gửi tới mô hình; xác minh wiring và access policy.
+- **Symptom:** MCP Client lists the tool, yet the model never calls it.
+- **Probable cause:** `SyncMcpToolCallbackProvider` is not wired into `ChatClient`; tool name is filtered, collided, or restricted by permissions.
+- **Resolution:** Compare `tools/list` output against the tool definitions sent to the model; verify wiring and access policy.
 
-### Kịch bản E — Tool discovery hoạt động, elicitation hoặc change notification hỏng
+### Scenario E — Tool Discovery Works, Elicitation or Change Notifications Break
 
-- **Hiện tượng:** Tool có thể gọi nhưng luồng tương tác bổ sung hoặc cập nhật danh sách không hoạt động.
-- **Nguyên nhân có thể:** Host/SDK chỉ hỗ trợ tập con của capability, hoặc sử dụng cơ chế legacy khi server là modern.
-- **Hướng xử lý:** Đối chiếu ô capability của cả server lẫn client, kiểm tra handler thực sự được đăng ký và áp dụng phương thức tương ứng với revision.
+- **Symptom:** Tools are callable, yet interactive prompts or list updates fail.
+- **Probable cause:** Host/SDK supports only a subset of capabilities, or legacy mechanisms are used against a modern server.
+- **Resolution:** Compare capability entries for both server and client, verify registered handlers, and use methods matching the active revision.
 
-Đối với cả năm kịch bản, lưu log có mã tương quan, thời gian request, protocol mode, transport và mã lỗi; **không ghi token truy cập hoặc dữ liệu nhạy cảm** vào log debug.
+Across all five scenarios, log correlation IDs, request timestamps, protocol mode, transport, and error codes; **never write access tokens or sensitive data** to debug logs.
 
-## 10. Bộ kiểm thử tối thiểu cho ma trận hỗ trợ
+## 10. Minimum Test Suite for a Support Matrix
 
-Đừng đánh dấu “PASS” chỉ từ việc Spring Boot khởi động. Một cặp client/server có thể vượt qua startup nhưng lỗi khi xử lý request đầu tiên.
+Never mark "PASS" solely because Spring Boot booted. A client/server pair can pass startup and still fail on the very first request.
 
-| Ca kiểm thử | Điều cần xác minh | Điều kiện PASS |
+| Test Case | What to Verify | PASS Criterion |
 |---|---|---|
-| Build và nạp class | BOM + Spring Boot + MCP SDK + transport | Không có lỗi xung đột class/bean/API |
-| Kết nối legacy | `initialize`, protocol revision negotiated | Cả hai đồng ý revision, hoàn tất init |
-| Kết nối modern | `server/discover` hoặc request có metadata phiên bản | Server chấp nhận revision và phản hồi đúng schema |
-| Sai revision | Gửi một revision không hỗ trợ (trong môi trường thử nghiệm) | Trả lỗi đúng chuẩn, không tự thực thi tool |
-| Sai transport/endpoint | Đổi `/mcp` thành endpoint không tồn tại | Lỗi được phát hiện rõ, không bị coi là tool result |
-| Tool discovery | `tools/list` | Có tool cần thiết, schema và tên chính xác |
-| Tool calling | Gọi `getOrder` với tham số hợp lệ | Kết quả nghiệp vụ đúng, quyền truy cập được áp dụng |
-| Schema sai | Thiếu `orderId` hoặc sai kiểu | Lỗi validation rõ ràng, không chạy nghiệp vụ |
-| Authorization | User không được phép đọc đơn khác | Trả lỗi truy cập, không lộ dữ liệu |
-| MCP Server mất kết nối | Timeout/network failure | Ứng dụng thông báo không có kết quả, không bịa trạng thái đơn |
-| Tool trong ChatClient | Prompt cần `getOrder` | Quan sát được tool callback, kết quả đi vào model turn |
-| Thông báo thay đổi | Thêm/bỏ tool ở server, thử cache/stream | Client xử lý theo cơ chế và cấu hình revision đó |
+| Build and class loading | BOM + Spring Boot + MCP SDK + transport | No class/bean/API conflicts |
+| Legacy connection | `initialize`, negotiated protocol revision | Both agree on revision and complete init |
+| Modern connection | `server/discover` or request with version metadata | Server accepts revision and replies with valid schema |
+| Wrong revision | Send an unsupported revision (in test environment) | Standard error returned; tool does not execute |
+| Wrong transport/endpoint | Change `/mcp` to a nonexistent endpoint | Error detected clearly; not mistaken for a tool result |
+| Tool discovery | `tools/list` | Required tools present with exact names and schemas |
+| Tool calling | Invoke `getOrder` with valid parameters | Correct business result; authorization enforced |
+| Invalid schema | Missing `orderId` or wrong type | Clear validation error; business logic does not run |
+| Authorization | User unauthorized to read another order | Access error returned; no data leaked |
+| MCP Server disconnect | Timeout/network failure | Application reports missing result; does not fabricate order status |
+| Tool in `ChatClient` | Prompt requiring `getOrder` | Tool callback observed; result enters model turn |
+| Change notifications | Add/remove tool on server; test cache/stream | Client handles per revision mechanism and configuration |
 
-Với các tính năng nâng cao (resources, prompts, roots, sampling, elicitation, completion, progress), thêm ca thử riêng cho từng tính năng thực sự sử dụng. Không giả định một cuộc kiểm thử `tools/call` đã bao phủ tất cả MCP.
+For advanced features (resources, prompts, roots, sampling, elicitation, completion, progress), add dedicated test cases for each feature actually used. Never assume a single `tools/call` test covers all of MCP.
 
-## 11. Chiến lược nâng cấp khi thay đổi đặc tả hoặc SDK
+## 11. Upgrade Strategy When Specification or SDK Changes
 
-### Giữ ổn định những điều đã biết
+### Keep Known State Recorded
 
-Lưu một bản ghi phiên bản và ma trận cho từng môi trường (dev/staging/prod). Ghi cả Spring Boot, Spring AI BOM, MCP SDK resolved, server version, protocol mode, transport, schema và các capability đang dùng. Cách này giúp so sánh trước/sau nâng cấp và khoanh vùng lỗi.
+Maintain a version and matrix record per environment (dev/staging/prod). Capture Spring Boot, Spring AI BOM, resolved MCP SDK, server version, protocol mode, transport, schemas, and active capabilities. This lets you compare before/after upgrades and isolate regressions.
 
-### Nâng cấp theo lớp
+### Upgrade in Layers
 
-1. Xác nhận Spring Boot/Java baseline phù hợp Spring AI mục tiêu.
-2. Cập nhật Spring AI BOM/starter; kiểm tra thay đổi package và dependency.
-3. Đọc release notes của MCP Java SDK tương ứng; xác định protocol revisions mới/cũ cùng breaking changes.
-4. Cấu hình mode/transport/endpoint của từng MCP connection và tính năng cần thiết.
-5. Chạy thử cặp client/server với các bài test bản thường và bản lỗi; đo thời gian phản hồi, quan sát luồng tool calling.
-6. Khi cần phục vụ cả client cũ và mới, dùng các endpoint/server hoặc chiến lược tương thích được tài liệu của **đúng phiên bản** xác nhận. Không giả định một server tự trả lời được cả hai thế hệ giao thức.
+1. Confirm the Spring Boot/Java baseline fits the target Spring AI release.
+2. Update the Spring AI BOM/starters; inspect package and dependency changes.
+3. Read the corresponding MCP Java SDK release notes; identify new/retired protocol revisions and breaking changes.
+4. Configure mode/transport/endpoints for each MCP connection and required feature.
+5. Run the client/server pair against happy-path and failure tests; measure latency and observe the tool-calling flow.
+6. When serving both old and new clients is required, use endpoints/servers or compatibility strategies confirmed by the docs of the **exact version**. Do not assume a single server automatically answers both protocol generations.
 
-Nếu chuyển **legacy → modern**, không chỉ sửa chuỗi `protocolVersion`. Cần kiểm tra việc bỏ handshake/session, metadata theo request, quy tắc authentication và phân tách người dùng, phát hiện thay đổi danh sách, cơ chế tương tác nhiều lượt, cách gắn tools vào `ChatClient`.
+When migrating **legacy → modern**, do not just change the `protocolVersion` string. Check the removal of handshake/session, per-request metadata, authentication and user isolation rules, list-change detection, multi-turn interactions, and how tools wire into `ChatClient`.
 
-### Giữ nguyên kiểm soát quyền qua mọi bản nâng cấp
+### Preserve Access Control Across Every Upgrade
 
-MCP xác định hợp đồng tương tác, **không thay thế** authorization. Khi legacy MCP Client của Spring AI dùng bean dùng chung, một phiên có thể được tái sử dụng qua nhiều request của người dùng; không coi một session là danh tính user. Modern không dùng session; danh tính và quyền vẫn cần được truyền/xác minh trên từng request và trong backend. Đặc biệt, việc `tools/list` trả một công cụ không đồng nghĩa user được quyền đọc mọi đơn hàng mà tool có thể truy cập.
+MCP defines the interaction contract, **not authorization**. When a legacy Spring AI MCP Client uses a shared bean, one session may be reused across multiple user requests; do not equate a session with a user identity. Modern is sessionless; identity and permissions must still be propagated and verified per request and in the backend. In particular, `tools/list` returning a tool does not mean a user is authorized to read every order that tool can access.
 
-## 12. Sai lầm thường gặp khi đọc ma trận
+## 12. Common Mistakes When Reading a Support Matrix
 
-**“Spring AI hỗ trợ MCP nên hỗ trợ mọi revision.”** Sai. Hỗ trợ MCP là khả năng tích hợp chung; từng revision cần SDK, adapter, transport và chế độ tương ứng.
+**"Spring AI supports MCP, so it supports every revision."** False. MCP support is a general integration capability; each revision requires the matching SDK, adapter, transport, and mode.
 
-**“SDK 2.2.0 đồng nghĩa protocol 2.2.0.”** Sai. SDK dùng SemVer; MCP spec dùng nhãn ngày như `2026-07-28`.
+**"SDK 2.2.0 means protocol 2.2.0."** False. The SDK uses SemVer; the MCP spec uses date labels like `2026-07-28`.
 
-**“MCP HTTP nào cũng là modern.”** Sai. Legacy có SSE, Streamable HTTP và cấu hình stateless riêng. `MODERN` là một lựa chọn giao thức, không phải chỉ thay URL từ SSE sang HTTP.
+**"Every MCP HTTP connection is modern."** False. Legacy has SSE, Streamable HTTP, and separate stateless configs. `MODERN` is a protocol choice, not merely changing a URL from SSE to HTTP.
 
-**“Có cùng protocol revision thì mọi thao tác đều dùng được.”** Sai. Phải kiểm tra capabilities, policy, schema và ứng dụng host có tích hợp được tính năng hay không.
+**"Matching protocol revision means every operation works."** False. You must verify capabilities, policies, schemas, and whether the host application integrates the feature.
 
-**“Đã lấy được tools từ MCP thì ChatClient tự dùng.”** Chưa chắc. Cần đảm bảo `ToolCallbackProvider` được gắn vào `ChatClient` và runtime thực thi tool call.
+**"Once tools are fetched from MCP, `ChatClient` uses them automatically."** Not guaranteed. Ensure `ToolCallbackProvider` is attached to `ChatClient` and tool-call execution is enabled at runtime.
 
-**“Mọi bản Spring AI 2.0.x chắc chắn dùng đúng một SDK.”** Sai. Patch release/BOM có thể quản lý dependency khác nhau; phải xem dependency tree của build cụ thể.
+**"Every Spring AI 2.0.x release definitely uses the exact same SDK."** False. Patch releases/BOMs can manage different dependency versions; inspect the dependency tree of your concrete build.
 
-**“Chỉ kiểm thử happy path là đủ.”** Sai. Lỗi phiên bản, endpoint, quyền, schema và mạng thường xuất hiện khi thay client/server độc lập hoặc triển khai đa môi trường.
+**"Testing only the happy path is enough."** False. Version, endpoint, permission, schema, and network issues surface when client/server evolve independently or deploy across environments.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercise
 
-Cho hệ thống sau:
+Given the following system:
 
-- Ứng dụng `support-assistant` chạy Spring AI `2.1.0`, Spring Boot `4.2`, SDK MCP resolved `2.2.0`.
-- MCP Server chỉ nhận protocol `2026-07-28` ở `http://orders:8080/mcp`, công bố `getOrder(orderId)`.
-- Ứng dụng cấu hình `spring.ai.mcp.client.streamable-http.connections.orders.url=http://orders:8080` nhưng **không có** trường `protocol`.
-- Log Spring Boot cho thấy ứng dụng đã khởi động; chatbot trả “Tôi không có dữ liệu đơn hàng”.
+- Application `support-assistant` runs Spring AI `2.1.0`, Spring Boot `4.2`, resolved MCP SDK `2.2.0`.
+- The MCP Server accepts only protocol `2026-07-28` at `http://orders:8080/mcp` and exposes `getOrder(orderId)`.
+- The application configures `spring.ai.mcp.client.streamable-http.connections.orders.url=http://orders:8080` **without** a `protocol` field.
+- Spring Boot logs show the application started; the chatbot replies "I do not have order data".
 
-**Câu hỏi 1:** Có thể kết luận SDK không hỗ trợ `2026-07-28` không?  
-**Gợi ý trả lời:** Không. SDK `2.2.0` đã có modern, nhưng connection mặc định ở legacy.
+**Question 1:** Can you conclude the SDK does not support `2026-07-28`?  
+**Suggested answer:** No. SDK `2.2.0` includes modern support, but the connection defaults to legacy.
 
-**Câu hỏi 2:** Thay đổi cấu hình nào cần làm trước?  
-**Gợi ý trả lời:** Thêm `protocol: MODERN` trong kết nối `orders`; kiểm tra endpoint thực được ghép thành `http://orders:8080/mcp`.
+**Question 2:** What configuration change is needed first?  
+**Suggested answer:** Add `protocol: MODERN` under the `orders` connection; verify the resulting endpoint resolves to `http://orders:8080/mcp`.
 
-**Câu hỏi 3:** Sau khi kết nối modern thành công, chatbot vẫn không gọi `getOrder`. Nên kiểm tra gì?  
-**Gợi ý trả lời:** Kết quả `tools/list`, tên/schema tool, `ToolCallbackProvider` gắn với `ChatClient`, lựa chọn tool của mô hình và quyền của user.
+**Question 3:** After the modern connection succeeds, the chatbot still does not call `getOrder`. What should you check?  
+**Suggested answer:** `tools/list` output, tool name/schema, `ToolCallbackProvider` attached to `ChatClient`, model tool selection, and user permissions.
 
-**Câu hỏi 4:** Có thể đổi thành `protocolVersion: 2025-11-25` để server modern chạy tạm không?  
-**Gợi ý trả lời:** Không thể tự tin áp dụng. Server chỉ modern và hai thế hệ dùng hợp đồng khác nhau. Cần kết nối đúng mode hoặc một lớp chuyển đổi/triển khai dual-era có tài liệu xác nhận.
+**Question 4:** Can you change to `protocolVersion: 2025-11-25` as a temporary workaround for the modern server?  
+**Suggested answer:** Not reliably. The server is modern-only and the two generations use different contracts. You need to connect in the right mode or use a documented adapter/dual-era implementation.
 
-## 14. Checklist đọc một ma trận trong dự án thật
+## 14. Checklist for Reading a Matrix in a Real Project
 
-- [ ] Tôi đã ghi tách biệt **Spring AI version**, **MCP Java SDK version** và **MCP protocol revision**.
-- [ ] Tôi đã xác nhận dependency được resolve từ BOM/build, không chỉ suy đoán từ hướng dẫn.
-- [ ] Tôi đã biết client/server dùng **legacy hay modern** và cấu hình đúng mode cho từng kết nối.
-- [ ] Tôi đã kiểm tra transport, endpoint, xác thực và giới hạn mạng.
-- [ ] Tôi đã kiểm tra khả năng MCP **thực sự cần**: tools, resources, prompts và các tính năng bổ sung.
-- [ ] Tôi đã kiểm tra tool discovery, wiring vào `ChatClient` và quyền thực thi.
-- [ ] Tôi đã thử bản đúng, bản sai revision, schema sai, thiếu quyền, timeout và đổi capability.
-- [ ] Tôi đã ghi nguồn tài liệu của đúng release và kết quả thử nghiệm để lần nâng cấp sau có thể đối chiếu.
+- [ ] I recorded **Spring AI version**, **MCP Java SDK version**, and **MCP protocol revision** separately.
+- [ ] I verified dependencies resolved by the BOM/build rather than guessing from guides.
+- [ ] I know whether client/server uses **legacy or modern** and configured the right mode per connection.
+- [ ] I verified transport, endpoint, authentication, and network constraints.
+- [ ] I verified the **actually required** MCP capabilities: tools, resources, prompts, and additional features.
+- [ ] I verified tool discovery, wiring into `ChatClient`, and execution authorization.
+- [ ] I tested valid requests, wrong revisions, invalid schemas, missing permissions, timeouts, and capability changes.
+- [ ] I recorded the documentation sources for the exact release and test results for future upgrades to reference.
 
-## Nguồn tham khảo chính thức
+## Official References
 
-1. [Spring AI 2.1.0 GA — announcement, 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/).
+1. [Spring AI 2.1.0 GA — announcement, Nov 20, 2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/).
 2. [Spring AI — Model Context Protocol overview](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-overview.html).
 3. [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html).
 4. [Spring AI — Modern MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-modern-server-boot-starter-docs.html).
@@ -479,4 +479,4 @@ Cho hệ thống sau:
 7. [MCP specification `2026-07-28` — versioning and compatibility](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/versioning.mdx).
 8. [MCP Java SDK — versioning policy](https://github.com/modelcontextprotocol/java-sdk/blob/main/VERSIONING.md).
 
-Tài liệu ngoài có thể được cập nhật sau ngày ghi mốc. Khi lập ma trận đưa vào vận hành, ghi **ngày kiểm chứng, phiên bản tài liệu và phiên bản binary thực tế** để những kết luận hỗ trợ có thể được tái kiểm tra.
+External documentation may be updated after the reference date. When compiling an operational matrix, record the **verification date, documentation version, and actual binary versions** so support conclusions can be re-verified.

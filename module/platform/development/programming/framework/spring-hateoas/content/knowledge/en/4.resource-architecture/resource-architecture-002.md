@@ -1,60 +1,60 @@
-# Resource representation
+# Resource Representation
 
-Trong REST, **resource (tài nguyên)** là khái niệm mà server công bố và client truy cập qua URI. **Representation (biểu diễn tài nguyên)** là dạng dữ liệu cụ thể được trao đổi khi client đọc hoặc gửi thông tin về tài nguyên đó. Một tài nguyên có thể có nhiều representation tùy theo trạng thái hiện tại, quyền truy cập, nhu cầu của client và media type được thương lượng.
+In REST, a **resource** is a concept exposed by the server and accessed by a client via a URI. A **representation** is the concrete form of data exchanged when a client reads or sends information about that resource. A resource can have multiple representations depending on its current state, access permissions, client needs, and the negotiated media type.
 
-Spring HATEOAS giúp xây dựng representation chứa cả dữ liệu lẫn hypermedia. Thay vì trả một đối tượng nghiệp vụ thô hoặc tự ghép JSON có trường `_links`, ứng dụng có thể dùng `RepresentationModel`, `EntityModel`, `CollectionModel` và assembler để định nghĩa hợp đồng phản hồi rõ ràng. Cách tổ chức này tách mô hình lưu trữ khỏi dữ liệu công bố qua API, đồng thời giúp client khám phá các tài nguyên liên quan bằng link.
+Spring HATEOAS helps build representations containing both data and hypermedia. Instead of returning a raw business object or manually assembling JSON with a `_links` field, an application can use `RepresentationModel`, `EntityModel`, `CollectionModel`, and assemblers to define a clear response contract. This organization separates the storage model from the data exposed through the API while helping clients discover related resources via links.
 
-## Resource và representation khác nhau thế nào?
+## How Are Resource and Representation Different?
 
-Resource là một khái niệm trừu tượng của API. Ví dụ `/orders/42` nhận diện một đơn hàng. Tại một thời điểm, tài nguyên đó có trạng thái như mã đơn, trạng thái xử lý, tổng tiền và khách hàng liên quan. Client không nhất thiết được nhìn thấy toàn bộ trạng thái nội bộ này.
+A resource is an abstract API concept. For example, `/orders/42` identifies an order. At a given moment, that resource has state such as the order ID, processing status, total amount, and associated customer. The client does not necessarily get to see all of this internal state.
 
-Representation là cách server chọn và trình bày thông tin của tài nguyên trong một lần trao đổi. Cùng đơn hàng `/orders/42` có thể được biểu diễn theo nhiều cách:
+A representation is how the server selects and presents information about the resource in a single exchange. The same order `/orders/42` can be represented in several ways:
 
-- Một representation tóm tắt chỉ có mã đơn và trạng thái để hiển thị trong danh sách.
-- Một representation chi tiết có thêm tổng tiền, địa chỉ giao hàng và các mục hàng.
-- Một representation dành cho nhân viên vận hành có thêm thông tin xử lý nội bộ nếu người dùng có quyền.
-- Một representation HAL có dữ liệu đơn hàng cùng các link tới chính đơn hàng, khách hàng và các thao tác khả dụng.
+- A summary representation containing only the order ID and status for display in a list.
+- A detailed representation including the total amount, shipping address, and line items.
+- A representation for operations staff including internal processing details if the user has permission.
+- A HAL representation containing the order data alongside links to the order itself, the customer, and available actions.
 
-Do đó, URI nhận diện tài nguyên; representation là nội dung server chọn để trao đổi về tài nguyên tại thời điểm request. Thay đổi representation không nhất thiết đồng nghĩa thay đổi tài nguyên hoặc mô hình nghiệp vụ phía server.
+Therefore, the URI identifies the resource; the representation is the content the server chooses to exchange about the resource at the time of the request. Changing a representation does not necessarily mean changing the resource or the server-side business model.
 
-## Phân biệt domain entity, DTO và representation model
+## Distinguishing Domain Entity, DTO, and Representation Model
 
-Các lớp này có vai trò khác nhau trong ứng dụng:
+These layers play distinct roles in an application:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| Domain entity | Mô hình nghiệp vụ và trạng thái do ứng dụng quản lý; có thể gắn với persistence. | `Order` chứa trạng thái đơn, khách hàng và các quy tắc nghiệp vụ. |
-| DTO (Data Transfer Object) | Cấu trúc dữ liệu được thiết kế để truyền qua ranh giới ứng dụng. | `OrderSummary` chỉ có `id`, `status` và `total`. |
-| Representation | Nội dung và metadata cụ thể được trao đổi cho một tài nguyên qua HTTP. | JSON của đơn hàng, có thể kèm liên kết hypermedia. |
-| Spring HATEOAS model | Kiểu Java dùng để xây representation có link. | `EntityModel<OrderSummary>`. |
+| Domain entity | Business model and state managed by the application; may be tied to persistence. | `Order` containing order status, customer, and business rules. |
+| DTO (Data Transfer Object) | Data structure designed to cross application boundaries. | `OrderSummary` with only `id`, `status`, and `total`. |
+| Representation | Concrete content and metadata exchanged for a resource over HTTP. | JSON of the order, optionally accompanied by hypermedia links. |
+| Spring HATEOAS model | Java type used to build representations with links. | `EntityModel<OrderSummary>`. |
 
-Không nên mặc định trả trực tiếp JPA entity làm response. Entity có thể chứa trường nội bộ, quan hệ lazy, tham chiếu vòng hoặc cấu trúc thay đổi theo cách tổ chức persistence. Nếu serialize entity trực tiếp, thay đổi trong database model có thể vô tình trở thành thay đổi hợp đồng API. DTO giúp chọn chính xác trường được công bố và ổn định cấu trúc response theo nhu cầu của client.
+You should not return a JPA entity directly as a response by default. An entity may contain internal fields, lazy relationships, circular references, or structures that change with how persistence is organized. Serializing an entity directly can cause changes in the database model to inadvertently become API contract changes. DTOs let you pick the exact exposed fields and stabilize the response structure according to client needs.
 
-Representation model của Spring HATEOAS có thể bọc DTO. Nhờ đó, ứng dụng giữ được ranh giới rõ: domain model thực hiện nghiệp vụ, DTO mô tả dữ liệu trao đổi, còn HATEOAS model gắn thêm các điều khiển hypermedia.
+Spring HATEOAS representation models can wrap DTOs. As a result, the application maintains clear boundaries: the domain model executes business logic, the DTO describes the exchanged data, and the HATEOAS model attaches hypermedia controls.
 
-## Thành phần của một representation
+## Components of a Representation
 
-Một representation có thể được hiểu qua ba phần liên quan:
+A representation can be understood through three related parts:
 
-1. **Dữ liệu tài nguyên:** những thuộc tính client cần để hiểu trạng thái hoặc nội dung, ví dụ `id`, `status`, `total`.
-2. **Metadata biểu diễn:** thông tin giúp diễn giải dữ liệu, thường được xác định qua media type và các metadata HTTP liên quan. Ví dụ `application/hal+json` cho biết cấu trúc hypermedia HAL JSON.
-3. **Điều khiển hypermedia:** link và các thông tin tương tác cho phép client khám phá tài nguyên liên quan hoặc hành động tiếp theo.
+1. **Resource data:** the attributes the client needs to understand the state or content, such as `id`, `status`, `total`.
+2. **Representation metadata:** information that helps interpret the data, typically determined by the media type and related HTTP metadata. For example, `application/hal+json` indicates the HAL JSON hypermedia structure.
+3. **Hypermedia controls:** links and interaction metadata that enable clients to discover related resources or next actions.
 
-Không phải representation nào cũng cần tất cả các thuộc tính nghiệp vụ. Chỉ đưa dữ liệu cần thiết cho use case và quyền truy cập tương ứng. Link cũng có ý nghĩa hợp đồng: `self` chỉ tài nguyên hiện tại, `customer` có thể chỉ tài nguyên khách hàng, còn `orders` có thể chỉ collection. Client dựa vào quan hệ (`rel`) để hiểu link, thay vì suy luận từ chuỗi URL.
+Not every representation needs all business attributes. Include only the data needed for the corresponding use case and access permissions. Links also carry contract semantics: `self` points to the current resource, `customer` can point to the customer resource, and `orders` can point to the collection. Clients rely on the relation (`rel`) to understand a link rather than inferring it from the URL string.
 
-## Mô hình hóa representation bằng Spring HATEOAS
+## Modeling Representations with Spring HATEOAS
 
-Spring HATEOAS cung cấp một số kiểu cơ bản:
+Spring HATEOAS provides several core types:
 
-| Kiểu | Công dụng |
+| Type | Purpose |
 | --- | --- |
-| `RepresentationModel<T>` | Lớp cơ sở cho representation có thể gắn một hoặc nhiều `Link`. |
-| `EntityModel<T>` | Bọc một đối tượng nội dung cùng các link của representation đó. |
-| `CollectionModel<T>` | Biểu diễn một tập hợp các model và có thể gắn link cho cả collection. |
-| `PagedModel<T>` | Biểu diễn collection có thông tin phân trang. |
-| `RepresentationModelAssembler<T, D>` | Chuyển đối tượng nguồn thành model đích, tập trung logic tạo dữ liệu và link. |
+| `RepresentationModel<T>` | Base class for representations that can attach one or more `Link` instances. |
+| `EntityModel<T>` | Wraps a content object along with that representation's links. |
+| `CollectionModel<T>` | Represents a collection of models and can attach collection-wide links. |
+| `PagedModel<T>` | Represents a collection with pagination metadata. |
+| `RepresentationModelAssembler<T, D>` | Converts a source object into a target model, centralizing data and link creation logic. |
 
-Ví dụ, định nghĩa một DTO dành cho response chi tiết:
+For example, define a DTO for a detailed response:
 
 ```java
 import java.math.BigDecimal;
@@ -66,7 +66,7 @@ public record OrderRepresentation(
 ) {}
 ```
 
-Assembler chuyển domain entity thành DTO rồi bọc trong `EntityModel`:
+The assembler converts the domain entity into a DTO and wraps it in an `EntityModel`:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -99,9 +99,9 @@ class OrderModelAssembler implements
 }
 ```
 
-`Order`, `OrderController`, `CustomerController` và các getter trong ví dụ là thành phần thuộc ứng dụng. `methodOn(...)` cho phép Spring HATEOAS suy ra URI từ mapping controller; lời gọi mô phỏng không chạy logic nghiệp vụ của endpoint. Assembler chỉ công bố các trường được chọn trong `OrderRepresentation` và gắn ba quan hệ `self`, `orders`, `customer`.
+`Order`, `OrderController`, `CustomerController`, and the getters in the example are application-defined components. `methodOn(...)` lets Spring HATEOAS derive the URI from the controller mapping; the proxy invocation does not run the endpoint's business logic. The assembler exposes only the selected fields in `OrderRepresentation` and attaches the three relations `self`, `orders`, and `customer`.
 
-Controller có thể dùng assembler cho cả tài nguyên đơn lẻ và collection:
+The controller can use the assembler for both single resources and collections:
 
 ```java
 @RestController
@@ -130,13 +130,13 @@ class OrderController {
 }
 ```
 
-Các kiểu `OrderRepository` và `OrderNotFoundException` được lược giản để tập trung vào representation. Với collection, mỗi phần tử có thể có link `self`, trong khi collection có thể có link riêng tới chính nó, bộ lọc hoặc trang tiếp theo. Khi có phân trang, dùng mô hình phân trang phù hợp và cung cấp các link điều hướng để client không phải tự tính URI trang.
+Types like `OrderRepository` and `OrderNotFoundException` are simplified to keep the focus on representations. For a collection, each element can have its own `self` link, while the collection can have its own links to itself, filters, or the next page. When pagination is present, use the appropriate pagination model and provide navigation links so clients do not have to compute page URIs manually.
 
-## Representation trong HAL JSON
+## Representations in HAL JSON
 
-HAL (*Hypertext Application Language*) là một định dạng hypermedia phổ biến. Với HAL JSON, dữ liệu của tài nguyên thường nằm ở các thuộc tính thông thường; link được nhóm trong `_links`; tài nguyên liên quan được nhúng có thể nằm trong `_embedded`.
+HAL (*Hypertext Application Language*) is a widely used hypermedia format. In HAL JSON, resource data typically sits in standard properties; links are grouped under `_links`; and embedded related resources can sit under `_embedded`.
 
-Ví dụ representation của đơn hàng:
+Example representation of an order:
 
 ```json
 {
@@ -157,56 +157,56 @@ Ví dụ representation của đơn hàng:
 }
 ```
 
-Trong ví dụ, ba trường đầu là dữ liệu DTO, còn `_links` cung cấp các đường điều hướng. Client có thể tìm relation `customer` để lấy thông tin khách hàng mà không phải tự ghép URI từ `customerId`.
+In this example, the first three fields are DTO data, while `_links` provides navigation paths. The client can look up the `customer` relation to retrieve customer information without building a URI from `customerId`.
 
-Khi response có nhiều tài nguyên liên quan, server có thể chọn chỉ trả link hoặc nhúng representation con dưới `_embedded`. Hai cách có mục đích khác nhau:
+When a response involves multiple related resources, the server can choose to return only links or embed child representations under `_embedded`. Both approaches serve different goals:
 
-- **Link:** client có thể truy cập tài nguyên liên quan khi cần; dữ liệu được lấy qua request riêng.
-- **Embedded representation:** server gửi kèm dữ liệu liên quan trong response hiện tại, giảm số request nhưng làm response lớn hơn và có thể tạo bản sao dữ liệu tại thời điểm trả lời.
+- **Link:** the client can fetch the related resource when needed; the data is retrieved via a separate request.
+- **Embedded representation:** the server includes related data in the current response, reducing request count at the cost of larger responses and potential point-in-time data duplication.
 
-Chọn link hay embedded dựa trên nhu cầu sử dụng, kích thước dữ liệu, tần suất thay đổi và yêu cầu nhất quán. Không nên nhúng toàn bộ cây quan hệ chỉ vì có thể làm được; response quá sâu và quá lớn khiến client tải dữ liệu không cần thiết, đồng thời làm hợp đồng khó tiến hóa.
+Choosing between links and embedding depends on usage patterns, payload size, change frequency, and consistency requirements. Avoid embedding an entire relationship tree simply because it is possible; overly deep and large responses force clients to download unnecessary data and make the contract harder to evolve.
 
-## Media type và content negotiation
+## Media Types and Content Negotiation
 
-Representation phải được diễn giải theo định dạng mà client và server thống nhất. HTTP dùng media type để mô tả định dạng nội dung. Một số ví dụ:
+A representation must be interpreted according to a format agreed upon by client and server. HTTP uses media types to describe content formats. Some examples:
 
-- `application/json`: JSON thông thường, không quy định cấu trúc hypermedia cụ thể.
-- `application/hal+json`: JSON tuân theo cấu trúc HAL.
-- `application/problem+json`: JSON mô tả lỗi theo Problem Details.
+- `application/json`: plain JSON, defining no specific hypermedia structure.
+- `application/hal+json`: JSON conforming to the HAL structure.
+- `application/problem+json`: JSON describing errors according to Problem Details.
 
-Client có thể gửi `Accept: application/hal+json` để thể hiện mong muốn nhận HAL JSON. Server phản hồi với `Content-Type` phù hợp khi hỗ trợ định dạng đó. Đây là content negotiation. Header `Accept` mô tả định dạng client muốn nhận; `Content-Type` mô tả định dạng của nội dung response hoặc request body.
+Clients can send `Accept: application/hal+json` to indicate they want HAL JSON. The server responds with the matching `Content-Type` when it supports that format. This is content negotiation. The `Accept` header describes the format the client wants to receive; `Content-Type` describes the format of the response or request body.
 
-Với Spring Boot, dependency `spring-boot-starter-hateoas` cung cấp tích hợp Spring HATEOAS và cấu hình hỗ trợ hypermedia cho Spring MVC. Khi controller trả các kiểu model HATEOAS, message converter phù hợp sẽ chuyển chúng thành representation theo media type được chọn. Cấu hình ứng dụng và request của client quyết định định dạng thực tế; không nên giả định mọi client đều tự động nhận HAL nếu không có thỏa thuận về media type.
+With Spring Boot, the `spring-boot-starter-hateoas` dependency provides Spring HATEOAS integration and configures hypermedia support for Spring MVC. When a controller returns HATEOAS model types, the appropriate message converter serializes them into a representation matching the selected media type. Application configuration and the client's request determine the actual format; do not assume every client automatically receives HAL without media type agreement.
 
-## Chọn representation phù hợp
+## Choosing the Right Representation
 
-Một API có thể cung cấp representation khác nhau cho các use case khác nhau mà vẫn tham chiếu cùng tài nguyên. Khi thiết kế, hãy cân nhắc:
+An API can provide different representations for different use cases while still referencing the same resource. When designing representations, consider:
 
-- **Mục đích sử dụng:** danh sách cần trường tóm tắt; trang chi tiết có thể cần thêm nội dung.
-- **Quyền truy cập:** chỉ đưa dữ liệu người gọi được phép xem. Việc ẩn một trường trong representation không thay thế kiểm tra quyền ở server.
-- **Tính ổn định của hợp đồng:** tránh để thay đổi cấu trúc bảng hoặc entity tự động làm thay đổi JSON công khai.
-- **Kích thước và độ trễ:** chỉ nhúng dữ liệu thực sự cần thiết; dùng phân trang cho collection lớn.
-- **Khả năng điều hướng:** cung cấp các relation ổn định để client khám phá tài nguyên liên quan và thao tác khả dụng.
-- **Media type:** chọn định dạng mà client có thể diễn giải và công bố rõ trong hợp đồng API.
+- **Intended use:** lists need summary fields; detail pages may need richer content.
+- **Access permissions:** include only data the caller is allowed to see. Hiding a field in a representation does not replace server-side authorization checks.
+- **Contract stability:** avoid letting table or entity changes automatically alter the public JSON.
+- **Size and latency:** embed only genuinely necessary data; use pagination for large collections.
+- **Navigability:** provide stable relations so clients can discover related resources and available operations.
+- **Media type:** choose a format clients can parse and document it clearly in the API contract.
 
-Nếu cần một representation tóm tắt và một representation chi tiết, có thể tạo hai DTO hoặc hai assembler tương ứng. Tránh dùng một DTO khổng lồ với nhiều trường nullable chỉ để phục vụ mọi màn hình, vì client khó biết trường nào luôn có mặt và server khó duy trì hợp đồng.
+If you need both a summary representation and a detail representation, you can create two corresponding DTOs or two assemblers. Avoid creating one giant DTO with many nullable fields just to serve every screen, because clients will struggle to know which fields are guaranteed and the server will struggle to maintain the contract.
 
-## Khả năng tiến hóa của representation
+## Representation Evolvability
 
-Representation là một phần của hợp đồng API. Thêm một trường tùy chọn thường dễ tương thích hơn việc đổi tên hoặc đổi kiểu một trường hiện có, nhưng tác động còn phụ thuộc cách client giải mã dữ liệu. Đổi relation, thay đổi media type hoặc thay link bằng dữ liệu nhúng cũng có thể ảnh hưởng đến hành vi client.
+A representation is part of the API contract. Adding an optional field is usually more compatible than renaming or changing the type of an existing field, though the impact also depends on how clients deserialize data. Changing relations, switching media types, or replacing links with embedded data can also affect client behavior.
 
-Để API tiến hóa có kiểm soát:
+To evolve the API in a controlled way:
 
-1. Giữ ý nghĩa của URI và relation đã công bố ổn định.
-2. Chỉ công bố trường dữ liệu cần thiết và xác định rõ trường bắt buộc hay tùy chọn.
-3. Dùng DTO để tách hợp đồng HTTP khỏi cấu trúc persistence.
-4. Kiểm tra representation thực tế bằng integration test, bao gồm dữ liệu, media type và các link quan trọng.
-5. Khi thay đổi không tương thích, lập kế hoạch versioning hoặc giai đoạn chuyển tiếp để client có thời gian thích nghi.
+1. Keep the meaning of published URIs and relations stable.
+2. Expose only necessary data fields and clearly specify which fields are required versus optional.
+3. Use DTOs to decouple the HTTP contract from persistence structures.
+4. Verify actual representations with integration tests, covering data, media types, and key links.
+5. For breaking changes, plan versioning or a transition period so clients have time to adapt.
 
-Trong Spring HATEOAS, assembler là nơi phù hợp để tập trung việc ánh xạ domain object sang representation và gắn link. Khi cấu trúc nội bộ thay đổi, có thể điều chỉnh assembler hoặc DTO để giữ hợp đồng bên ngoài ổn định. Khi nhu cầu client thay đổi, có thể thêm một representation hoặc relation mới mà không phải phơi bày cách lưu trữ bên trong.
+In Spring HATEOAS, the assembler is the right place to centralize mapping domain objects to representations and attaching links. When internal structures change, you can adjust the assembler or DTO while keeping the external contract stable. When client needs change, you can introduce a new representation or relation without exposing internal storage details.
 
-## Tóm tắt cách tư duy
+## Summary of Mindset
 
-Khi thiết kế một endpoint, trước hết xác định tài nguyên mà URI nhận diện. Tiếp theo chọn dữ liệu nào cần xuất hiện trong representation cho use case đó, chuyển dữ liệu từ domain object sang DTO, rồi dùng Spring HATEOAS model và assembler để bổ sung link. Cuối cùng xác định media type, cách biểu diễn collection hoặc embedded resource, và kiểm thử response như một hợp đồng HTTP.
+When designing an endpoint, first identify the resource that the URI represents. Next, select which data belongs in the representation for that use case, map data from domain objects to DTOs, and then use Spring HATEOAS models and assemblers to add links. Finally, determine the media type, how collections or embedded resources are represented, and test the response as an HTTP contract.
 
-Một representation tốt giúp client hiểu tài nguyên hiện tại, biết cách tìm tài nguyên liên quan và khám phá các tương tác được server công bố. Nó đồng thời bảo vệ ứng dụng khỏi việc để cấu trúc nội bộ của domain hoặc database quyết định trực tiếp hợp đồng API.
+A well-designed representation helps the client understand the current resource, find related resources, and discover interactions advertised by the server. At the same time, it protects the application from letting internal domain or database structures dictate the API contract directly.

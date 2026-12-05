@@ -1,79 +1,79 @@
-# Principal tùy chỉnh trong ứng dụng OAuth2 và OIDC
+# Custom Principals in OAuth2 and OIDC Applications
 
-> **Chương:** Đăng nhập OAuth2 và OIDC  
+> **Chapter:** OAuth2 and OIDC Login  
 > **Module:** `SPRING_SECURITY_TESTING`  
-> **Mục tiêu:** Thiết kế và kiểm chứng principal chứa danh tính nội bộ sau OAuth2/OIDC login, đồng thời giữ các thông tin chuẩn của nhà cung cấp danh tính. Bài học dùng `spring-security-test`, `MockMvc`, `WebTestClient` và các phép thử được phép/bị từ chối; phân biệt kiểm thử bằng `SecurityContext` giả lập với kiểm thử ánh xạ người dùng thực.
+> **Objective:** Design and verify a principal containing an internal identity after OAuth2/OIDC login while preserving standard identity provider details. This lesson uses `spring-security-test`, `MockMvc`, `WebTestClient`, and allow/deny checks; it distinguishes tests using a mock `SecurityContext` from tests verifying real user mapping.
 
-Một ứng dụng nhận đăng nhập qua Google, Microsoft Entra ID hoặc một OpenID Provider có thể biết người dùng qua `sub`, tên, email và các claim khác. Nhưng nghiệp vụ của ứng dụng cần thêm `localUserId`, trạng thái tài khoản, vai trò nội bộ, tổ chức/tenant hoặc quyền theo dữ liệu của chính ứng dụng. Đó là lúc cần **principal tùy chỉnh**: một đối tượng mô tả người dùng đã xác thực, đủ để controller và cơ chế phân quyền sử dụng, nhưng không làm mất ngữ nghĩa của OAuth2/OIDC.
+An application accepting login via Google, Microsoft Entra ID, or an OpenID Provider knows the user through `sub`, name, email, and other claims. Yet application business logic often needs `localUserId`, account status, internal roles, organization/tenant, or permissions tied to the application's own data. That is when you need a **custom principal**: an object representing the authenticated user that controllers and authorization mechanisms can use without losing OAuth2/OIDC semantics.
 
-Sai lầm phổ biến là viết bài test `@WithMockUser(username = "alice", roles = "ADMIN")`, thấy endpoint trả `200` rồi kết luận việc tạo principal sau OIDC login đã đúng. Bài test ấy cung cấp sẵn một principal kiểu Spring Security `User`; nó không chạy `OidcUserService`, không nối người dùng với bảng tài khoản nội bộ và không kiểm tra danh tính của nhà cung cấp. Muốn kiểm chứng đầy đủ cần tách mục tiêu rõ ràng.
+A common mistake is writing a `@WithMockUser(username = "alice", roles = "ADMIN")` test, seeing the endpoint return `200`, and concluding that principal creation after OIDC login works properly. That test supplies a Spring Security `User` principal; it does not run `OidcUserService`, does not link the user to an internal account table, and does not check the provider's identity. Verifying everything thoroughly requires separating those goals clearly.
 
-## 1. Principal nào xuất hiện sau đăng nhập?
+## 1. Which Principal Appears After Login?
 
-Các luồng dưới đây có kiểu principal và điểm tích hợp khác nhau:
+The flows below have different principal types and integration points:
 
-| Cơ chế xác thực | `Authentication` phổ biến | Principal / dữ liệu quan trọng | Điểm tạo/chỉnh sửa |
+| Authentication Mechanism | Common `Authentication` | Principal / Key Data | Creation / Customization Point |
 | --- | --- | --- | --- |
 | Username/password | `UsernamePasswordAuthenticationToken` | `UserDetails` | `UserDetailsService`, `AuthenticationProvider` |
-| OAuth2 Login (không OIDC) | `OAuth2AuthenticationToken` | `OAuth2User`, attributes từ UserInfo endpoint | `OAuth2UserService<OAuth2UserRequest, OAuth2User>` |
-| OIDC Login | `OAuth2AuthenticationToken` | `OidcUser` với ID Token và có thể có UserInfo | `OAuth2UserService<OidcUserRequest, OidcUser>` |
-| Resource Server nhận Bearer JWT | `JwtAuthenticationToken` | `Jwt`, claims và authorities | `JwtDecoder`, `JwtAuthenticationConverter` |
-| Test với `@WithMockUser` | Thường là `UsernamePasswordAuthenticationToken` | `User` của Spring Security Test | Test listener tạo `SecurityContext` |
+| OAuth2 Login (non-OIDC) | `OAuth2AuthenticationToken` | `OAuth2User`, attributes from UserInfo endpoint | `OAuth2UserService<OAuth2UserRequest, OAuth2User>` |
+| OIDC Login | `OAuth2AuthenticationToken` | `OidcUser` with ID Token and optionally UserInfo | `OAuth2UserService<OidcUserRequest, OidcUser>` |
+| Resource Server accepting Bearer JWT | `JwtAuthenticationToken` | `Jwt`, claims, and authorities | `JwtDecoder`, `JwtAuthenticationConverter` |
+| Test with `@WithMockUser` | Usually `UsernamePasswordAuthenticationToken` | Spring Security Test `User` | Test listener creating `SecurityContext` |
 
-**OIDC là lớp nhận dạng (identity) trên OAuth2.** Với OIDC login, `OidcUser` có phương thức như `getIdToken()`, `getUserInfo()`, `getClaims()` và `getAuthorities()`. Một `OAuth2User` thông thường không bảo đảm có ID Token hoặc claim `sub` theo quy tắc OIDC.
+**OIDC is an identity layer on top of OAuth2.** With OIDC login, `OidcUser` provides methods such as `getIdToken()`, `getUserInfo()`, `getClaims()`, and `getAuthorities()`. A plain `OAuth2User` does not guarantee an ID Token or an OIDC-compliant `sub` claim.
 
-Trong các ứng dụng chỉ xác thực Bearer JWT, callback `oauth2Login().userInfoEndpoint(...)` không được chạy. Nếu muốn custom principal/authority cho Resource Server, cần thiết kế ở `JwtAuthenticationConverter` hoặc cơ chế tương ứng, không trộn hai luồng.
+In applications that only authenticate Bearer JWTs, the `oauth2Login().userInfoEndpoint(...)` callback never runs. To customize the principal or authorities for a Resource Server, design it at `JwtAuthenticationConverter` or an equivalent mechanism—do not mix the two flows.
 
-### 1.1. Ví dụ yêu cầu nghiệp vụ
+### 1.1. Example Business Requirements
 
-Ứng dụng quản lý đơn hàng có endpoint `GET /api/me` và `GET /api/orders`:
+An order-management application has endpoints `GET /api/me` and `GET /api/orders`:
 
-- IdP xác thực người dùng và trả `iss = https://idp.example.test/tenant-a`, `sub = oidc-42`.
-- Kho tài khoản nội bộ ánh xạ cặp `(iss, sub)` thành `localUserId = member-17`.
-- Tài khoản nội bộ có vai trò `READER` và còn hoạt động.
-- Controller `/api/me` trả `localUserId`; `/api/orders` yêu cầu `ROLE_READER`.
-- Nếu tài khoản bị khóa hoặc không có vai trò, hệ thống phải từ chối đúng ở tầng tương ứng.
+- The IdP authenticates the user and returns `iss = https://idp.example.test/tenant-a`, `sub = oidc-42`.
+- The internal account store maps the `(iss, sub)` pair to `localUserId = member-17`.
+- The internal account has the `READER` role and is active.
+- Controller `/api/me` returns `localUserId`; `/api/orders` requires `ROLE_READER`.
+- If the account is locked or lacks the role, the system must deny access at the appropriate layer.
 
-Không dùng email làm khóa định danh chính: email có thể đổi, chưa được xác minh, bị tái sử dụng hoặc trùng giữa các nhà cung cấp. Với OIDC, **cặp issuer + subject** là nền tảng an toàn hơn để liên kết danh tính. Với OAuth2 không OIDC, dùng định danh người dùng ổn định do provider quy định kèm định danh provider/registration; phải hiểu đặc tả từng provider.
+Do not use email as the primary identifier key: email can change, be unverified, be recycled, or collide across providers. With OIDC, the **issuer + subject pair** is a safer foundation for linking identities. For non-OIDC OAuth2, use a stable provider-defined user identifier together with the provider/registration identifier; understand each provider's specification.
 
-### 1.2. Luồng dữ liệu
+### 1.2. Data Flow
 
 ```mermaid
 flowchart TD
-    A["Trình duyệt → OAuth2/OIDC Login"] --> B["Provider trả authorization code"]
-    B --> C["Spring Security đổi code lấy token"]
-    C --> D["Xác minh ID Token / lấy UserInfo"]
-    D --> E["OidcUserService chuẩn"]
-    E --> F["AppOidcUserService tùy chỉnh"]
-    F --> G["Tra local account bằng (iss, sub)"]
-    G -->|Bị vô hiệu hóa| H["Login failure"]
-    G -->|Còn hoạt động| I["AppOidcPrincipal<br/>localUserId + OIDC claims + authorities"]
+    A["Browser → OAuth2/OIDC Login"] --> B["Provider returns authorization code"]
+    B --> C["Spring Security exchanges code for tokens"]
+    C --> D["Verify ID Token / fetch UserInfo"]
+    D --> E["Standard OidcUserService"]
+    E --> F["Custom AppOidcUserService"]
+    F --> G["Look up local account by (iss, sub)"]
+    G -->|Disabled| H["Login failure"]
+    G -->|Active| I["AppOidcPrincipal<br/>localUserId + OIDC claims + authorities"]
     I --> J["OAuth2AuthenticationToken / SecurityContext"]
-    J --> K{"Endpoint yêu cầu ROLE_READER?"}
-    K -->|Thiếu quyền| L["403 Forbidden"]
-    K -->|Đủ quyền| M["Controller nhận localUserId"]
+    J --> K{"Endpoint requires ROLE_READER?"}
+    K -->|Missing role| L["403 Forbidden"]
+    K -->|Authorized| M["Controller receives localUserId"]
 ```
 
-Lưu ý rằng với ứng dụng web sử dụng `oauth2Login()`, request chưa đăng nhập thường **được chuyển hướng tới trang đăng nhập (302)**, thay vì mặc định trả `401` như Resource Server Bearer. Kết quả thực tế phụ thuộc entry point và cách cấu hình từng endpoint.
+Note that in web applications using `oauth2Login()`, an unauthenticated request is usually **redirected to the login page (302)** rather than returning `401` by default like a Resource Server Bearer endpoint. Actual behavior depends on the entry point and per-endpoint configuration.
 
-## 2. Những quy tắc khi xây dựng principal nội bộ
+## 2. Rules for Designing an Internal Principal
 
-Một principal tốt có các thuộc tính sau:
+A well-designed principal has these properties:
 
-1. **Giữ nguyên dữ liệu nhận dạng đã xác thực.** OIDC principal phải bảo toàn ID Token, UserInfo và khả năng truy xuất claims. Nếu thay `OidcUser` bằng POJO không tương thích, các phần khác của Spring Security hoặc code đang dùng OIDC API có thể hỏng.
-2. **Thêm danh tính nội bộ tách biệt.** `localUserId` là khóa nghiệp vụ của ứng dụng; `sub` là định danh trong phạm vi issuer. Chúng không nhất thiết giống nhau.
-3. **Chỉ tạo authority đáng tin cậy.** Quyền `ROLE_READER`, `ROLE_ADMIN` nên xuất phát từ chính sách nội bộ hoặc nguồn đã được xác minh và ánh xạ rõ. Không tin một claim tự đặt là `role=ADMIN` chỉ vì xuất hiện trong JSON.
-4. **Không dùng email/display name để xác thực liên kết tài khoản.** Đọc tên/email để hiển thị; liên kết account bằng khóa nhà cung cấp đáng tin cậy.
-5. **Giữ principal đủ gọn cho session.** Tránh nhét entity JPA, kết nối HTTP, secret hoặc các object nặng. Không serialize/log raw ID Token, access token hoặc principal nguyên khối ra API.
-6. **Xem xét cập nhật quyền.** Quyền được chụp tại thời điểm đăng nhập có thể cũ khi admin đổi vai trò. Nếu yêu cầu thu hồi ngay, cần cơ chế làm mới session/authorities hoặc kiểm tra quyền tại thời điểm request.
+1. **Preserve verified identity data.** An OIDC principal should preserve the ID Token, UserInfo, and claim accessors. Replacing `OidcUser` with an incompatible POJO can break other parts of Spring Security or code using the OIDC API.
+2. **Add internal identity separately.** `localUserId` is the application's business key; `sub` is the identifier scoped to the issuer. They do not need to be the same.
+3. **Create only trustworthy authorities.** `ROLE_READER` and `ROLE_ADMIN` should originate from internal policy or a verified source with explicit mapping. Do not trust a self-asserted `role=ADMIN` claim merely because it appears in JSON.
+4. **Do not use email or display name to validate account linking.** Read name/email for display; link accounts using a trusted provider key.
+5. **Keep the principal compact enough for the session.** Avoid stuffing JPA entities, HTTP connections, secrets, or heavy objects into it. Never serialize or log raw ID Tokens, access tokens, or the full principal out to an API.
+6. **Consider authority updates.** Authorities captured at login time can become stale when an admin changes roles. If immediate revocation is required, implement a session/authority refresh mechanism or check permissions per request.
 
-Đặc biệt, `getName()` của `DefaultOidcUser` thường được chọn từ `sub`. Có thể lưu `localUserId` riêng và để `getName()` giữ ý nghĩa OIDC. Đừng đổi ngữ nghĩa `getName()` ở một nơi rồi ngầm giả định cả ứng dụng đều dùng cùng một khóa.
+In particular, `DefaultOidcUser.getName()` is usually derived from `sub`. You can store `localUserId` separately and let `getName()` keep its OIDC meaning. Do not change `getName()` semantics in one place while implicitly assuming the rest of the application uses the same key.
 
-## 3. Xây dựng principal OIDC tùy chỉnh
+## 3. Building a Custom OIDC Principal
 
-### 3.1. Mô hình tài khoản nội bộ
+### 3.1. Internal Account Model
 
-Giả sử bảng liên kết danh tính có khóa duy nhất `(issuer, subject)`, trỏ đến tài khoản nội bộ:
+Suppose an identity-linking table has a unique key `(issuer, subject)` pointing to an internal account:
 
 ```java
 public record LocalAccount(
@@ -87,11 +87,11 @@ public interface LocalAccountService {
 }
 ```
 
-Hợp đồng `resolveOidc` có thể tra cứu hoặc đăng ký lần đầu theo chính sách riêng. Nếu ứng dụng tự tạo tài khoản, phải làm rõ thời điểm được phép tạo, tenant, email verification và chống liên kết nhầm. Trạng thái `enabled=false` nghĩa là hệ thống từ chối đăng nhập dù IdP đã xác thực thành công.
+The `resolveOidc` contract can look up or auto-provision on first login according to your policy. If the application auto-provisions accounts, specify clearly when creation is allowed, tenant boundaries, email verification, and safeguards against mis-linking. Having `enabled=false` means the system rejects login even though the IdP authenticated the user.
 
-### 3.2. Mở rộng `DefaultOidcUser` để giữ OIDC API
+### 3.2. Extending `DefaultOidcUser` to Preserve the OIDC API
 
-`DefaultOidcUser` đã triển khai `OidcUser`. Trong trường hợp chỉ bổ sung local ID, kế thừa là một cách gọn:
+`DefaultOidcUser` already implements `OidcUser`. When only adding a local ID, subclassing is a concise approach:
 
 ```java
 public final class AppOidcPrincipal extends DefaultOidcUser {
@@ -112,15 +112,15 @@ public final class AppOidcPrincipal extends DefaultOidcUser {
 }
 ```
 
-`super(..., "sub")` nói rằng tên principal được lấy từ claim `sub`. `userInfo` có thể không được nhà cung cấp trả về nếu không gọi UserInfo endpoint; code dùng principal phải chấp nhận trường hợp này. Dùng `getLocalUserId()` khi cần tài khoản trong cơ sở dữ liệu.
+`super(..., "sub")` specifies that the principal name is taken from the `sub` claim. `userInfo` may not be returned by the provider if the UserInfo endpoint is not called; code using the principal must tolerate this. Use `getLocalUserId()` when querying the database account.
 
-Các kiểu nằm trong `org.springframework.security.oauth2.core.oidc` và `org.springframework.security.oauth2.core.oidc.user`, cùng `GrantedAuthority` của Spring Security Core. Nếu ứng dụng cần nhiều thuộc tính nội bộ, cân nhắc một cấu trúc bất biến hoặc lớp composition triển khai đầy đủ `OidcUser` thay vì tạo vô số subclass. Dù chọn cách nào, những accessor OIDC chuẩn phải giữ được hành vi.
+These types live in `org.springframework.security.oauth2.core.oidc` and `org.springframework.security.oauth2.core.oidc.user`, along with `GrantedAuthority` from Spring Security Core. If the application needs many internal fields, consider an immutable structure or a composition class implementing `OidcUser` in full rather than creating endless subclasses. Whichever approach you pick, standard OIDC accessors must retain their behavior.
 
-Không trả trực tiếp `AppOidcPrincipal` thành JSON từ controller: đối tượng kế thừa còn chứa `idToken` và nhiều claims. Nên chuyển sang DTO chỉ gồm các trường ứng dụng cho phép công khai.
+Do not return `AppOidcPrincipal` directly as JSON from a controller: the subclass still contains `idToken` and many claims. Convert it into a DTO containing only fields the application permits to expose.
 
-### 3.3. Ánh xạ kết quả xác thực với tài khoản nội bộ
+### 3.3. Mapping the Authentication Result to an Internal Account
 
-Thay vì tự làm lại việc nhận token và giải mã claims, **ủy quyền bước lấy người dùng OIDC cho `OidcUserService` chuẩn**, sau đó kết hợp dữ liệu nội bộ:
+Instead of reimplementing token receipt and claim decoding, **delegate standard OIDC user loading to `OidcUserService`**, then merge internal data:
 
 ```java
 public final class AppOidcUserService
@@ -154,7 +154,7 @@ public final class AppOidcUserService
         authorities.addAll(providerUser.getAuthorities());
 
         for (String role : local.roles()) {
-            // roles nội bộ lưu dạng READER, ADMIN, không có ROLE_
+            // Internal roles are stored as READER, ADMIN without ROLE_
             authorities.add(
                 new SimpleGrantedAuthority("ROLE_" + role));
         }
@@ -168,11 +168,11 @@ public final class AppOidcUserService
 }
 ```
 
-Mã trên có chủ đích giữ authorities được Spring Security cung cấp (ví dụ `OIDC_USER` và scope authorities), sau đó thêm vai trò nội bộ. Trong hệ thống thực tế, cần giới hạn giá trị `role` theo danh mục cho phép, kiểm soát dữ liệu từ bảng vai trò và tránh ghép prefix trùng `ROLE_ROLE_ADMIN`. Nếu chính sách yêu cầu chỉ dùng authority nội bộ, hãy chọn lọc thay vì luôn hợp nhất mọi authority từ IdP.
+The code above intentionally retains authorities supplied by Spring Security (such as `OIDC_USER` and scope authorities), then adds internal roles. In a real system, restrict `role` values to an allowlist, validate data from the roles table, and avoid double-prefixing like `ROLE_ROLE_ADMIN`. If policy requires using internal authorities only, select deliberately rather than always merging every authority from the IdP.
 
-Không truy cập claims **trước** khi `delegate.loadUser(request)` hoàn thành. Bước chuẩn còn thực hiện những kiểm tra và tương tác UserInfo cần thiết. Việc tự viết lại OIDC user loading dễ bỏ sót tương thích claim và kiểm tra UserInfo.
+Do not access claims **before** `delegate.loadUser(request)` completes. The standard step also performs necessary checks and UserInfo interactions. Rewriting OIDC user loading from scratch easily misses claim compatibility and UserInfo checks.
 
-### 3.4. Đăng ký trong `SecurityFilterChain`
+### 3.4. Registering in `SecurityFilterChain`
 
 ```java
 @Configuration
@@ -202,13 +202,13 @@ class SecurityConfig {
 }
 ```
 
-Ví dụ dùng `oauth2Login()` cho ứng dụng web Servlet với một OIDC `ClientRegistration` đã được cấu hình (client ID, client secret nếu cần, redirect URI, authorization/token/JWK/UserInfo endpoints). Không sao chép client secret thật vào fixture test. Với API stateful dùng session, hãy để chính sách CSRF mặc định hoặc cấu hình có chủ đích; không cần tắt CSRF để thử `GET`.
+This example uses `oauth2Login()` for a Servlet web application with a configured OIDC `ClientRegistration` (client ID, client secret if needed, redirect URI, authorization/token/JWK/UserInfo endpoints). Never copy real client secrets into test fixtures. For stateful session-based APIs, keep the default CSRF policy or configure it intentionally; do not disable CSRF just to test `GET`.
 
-Lệnh `userInfoEndpoint().oidcUserService(...)` chỉ tác động tới OIDC. Đối với OAuth2 login không có OIDC, dùng `userService(...)` riêng; đừng mong `AppOidcUserService` được gọi cho tài khoản social login không dùng OpenID Connect.
+`userInfoEndpoint().oidcUserService(...)` affects OIDC only. For non-OIDC OAuth2 login, use `userService(...)` separately; do not expect `AppOidcUserService` to be called for social login accounts that do not use OpenID Connect.
 
-## 4. Lấy custom principal trong controller và method security
+## 4. Reading the Custom Principal in Controllers and Method Security
 
-Sau đăng nhập thành công, Spring Security đặt `OAuth2AuthenticationToken` trong `SecurityContext`; `getPrincipal()` là `AppOidcPrincipal` do service trả về.
+After a successful login, Spring Security places an `OAuth2AuthenticationToken` in `SecurityContext`; `getPrincipal()` is the `AppOidcPrincipal` returned by the service.
 
 ```java
 public record MeResponse(String localUserId, String providerSubject) {}
@@ -231,17 +231,17 @@ class MeController {
 }
 ```
 
-Ở đây, `@AuthenticationPrincipal` lấy principal đã xác thực, thay vì tự đọc session hoặc tự gọi IdP. DTO chỉ chứa local ID và subject trong bối cảnh minh họa; trong sản phẩm thật cần cân nhắc có công khai subject hay không.
+Here, `@AuthenticationPrincipal` obtains the authenticated principal instead of reading the session manually or calling the IdP directly. The DTO only includes local ID and subject for illustration; in production, consider whether the subject should be exposed.
 
-`hasRole("READER")` sẽ kiểm tra `ROLE_READER`. Nếu dùng `@EnableMethodSecurity`, `@PreAuthorize` có hiệu lực bên cạnh quy tắc tại HTTP filter chain. Nếu không bật method security, annotation ấy không tự kích hoạt.
+`hasRole("READER")` checks for `ROLE_READER`. With `@EnableMethodSecurity`, `@PreAuthorize` takes effect alongside rules in the HTTP filter chain. Without enabling method security, that annotation does nothing on its own.
 
-Trường hợp một request được xác thực qua đường khác (ví dụ JWT Resource Server), principal có thể là `Jwt` thay vì `AppOidcPrincipal`. Endpoint hỗ trợ nhiều kiểu xác thực cần một abstraction thích hợp hoặc chuyển đổi riêng; không ép kiểu principal mà không kiểm soát cơ chế xác thực.
+If a request is authenticated through another mechanism (such as a Resource Server JWT), the principal may be a `Jwt` instead of `AppOidcPrincipal`. Endpoints supporting multiple authentication mechanisms need an appropriate abstraction or conversion layer; never cast the principal without guarding the authentication type.
 
-## 5. Kiểm thử ánh xạ principal bằng unit test
+## 5. Testing Principal Mapping with Unit Tests
 
-Đây là phép thử **thực sự chạy `AppOidcUserService.loadUser`**: mock phụ thuộc IdP ở ranh giới `delegate`, mock kho tài khoản nội bộ, còn logic ánh xạ principal chạy thật.
+This test **actually runs `AppOidcUserService.loadUser`**: it mocks the IdP dependency at the `delegate` boundary and mocks the internal account store, while the principal-mapping logic runs for real.
 
-Tạo một ID Token chỉ dành cho unit test:
+Create an ID Token strictly for unit tests:
 
 ```java
 static OidcIdToken fakeIdToken() {
@@ -259,7 +259,7 @@ static OidcIdToken fakeIdToken() {
 }
 ```
 
-Trong test unit, giá trị `id-token-for-unit-test` chỉ là fixture; nó **không có chữ ký hợp lệ**. Ta đang kiểm tra logic ánh xạ sau khi `delegate` trả người dùng, không tuyên bố đã kiểm tra JWT hoặc OIDC callback.
+In a unit test, `id-token-for-unit-test` is only a fixture; it **does not have a valid signature**. We are testing the mapping logic after `delegate` returns the user, not claiming to have verified JWT signatures or the OIDC callback.
 
 ```java
 @Test
@@ -295,9 +295,9 @@ void mapsIssuerAndSubjectToLocalAccount() {
 }
 ```
 
-Các import quan trọng: `OidcIdToken`, `OidcUser`, `DefaultOidcUser`, `OidcUserAuthority`, `OAuth2UserService`, `OidcUserRequest`, `LocalAccountService`, Mockito `mock/when/verify` và JUnit `assertInstanceOf/assertEquals/assertTrue`. Với code production, `fakeIdToken()` chỉ nên tồn tại trong test.
+Key imports: `OidcIdToken`, `OidcUser`, `DefaultOidcUser`, `OidcUserAuthority`, `OAuth2UserService`, `OidcUserRequest`, `LocalAccountService`, Mockito `mock/when/verify`, and JUnit `assertInstanceOf/assertEquals/assertTrue`. In production codebases, `fakeIdToken()` should exist only in tests.
 
-Kiểm thử đường bị từ chối tại chính lớp mapper:
+Testing the rejection path directly in the mapper layer:
 
 ```java
 @Test
@@ -320,15 +320,15 @@ void rejectsDisabledLocalAccount() {
 }
 ```
 
-Trong bộ test production, có thể thêm assertion về error code `local_account_disabled`, kiểm tra `resolveOidc` chỉ gọi một lần và xác nhận không tạo principal khi tài khoản bị khóa.
+In a production test suite, you can also assert the error code `local_account_disabled`, verify `resolveOidc` is called once, and confirm no principal is created when the account is disabled.
 
-Những ca unit test bổ sung nên có: không tìm thấy local account, vai trò rỗng, hai issuer có cùng `sub`, thay đổi email không thay đổi mapping, cấp sai vai trò bị từ chối, và delegation giữ nguyên ID Token/UserInfo. Nếu policy cho phép tự đăng ký, kiểm tra giao dịch tạo tài khoản và ràng buộc unique `(issuer, subject)` để không tạo trùng khi callback đồng thời.
+Additional unit test cases to include: local account not found, empty roles, two issuers sharing the same `sub`, changing email does not change mapping, invalid role rejected, and delegation preserves ID Token/UserInfo. If policy permits auto-registration, test account-creation transactions and the unique `(issuer, subject)` constraint so concurrent callbacks do not create duplicates.
 
-## 6. MockMvc: kiểm thử endpoint nhận custom principal
+## 6. MockMvc: Testing Endpoints Accepting the Custom Principal
 
-Trong bài test web, ta muốn xác nhận `@AuthenticationPrincipal AppOidcPrincipal` hoạt động và filter chain áp dụng quyền nội bộ. Không cần dựng giả OIDC authorization code callback cho mục tiêu này; dùng `oidcLogin().oidcUser(...)` của `spring-security-test`.
+In web tests, we want to confirm `@AuthenticationPrincipal AppOidcPrincipal` works and the filter chain enforces internal permissions. You do not need to mock an OIDC authorization code callback for that goal; use `oidcLogin().oidcUser(...)` from `spring-security-test`.
 
-Helper tạo principal dành riêng cho test:
+Test-only principal helper:
 
 ```java
 static AppOidcPrincipal testPrincipal(boolean reader) {
@@ -343,7 +343,7 @@ static AppOidcPrincipal testPrincipal(boolean reader) {
 }
 ```
 
-Với ứng dụng có `SecurityFilterChain` và một OIDC client registration test hợp lệ:
+In an application with `SecurityFilterChain` and a valid test OIDC client registration:
 
 ```java
 @SpringBootTest
@@ -378,7 +378,7 @@ class CustomOidcPrincipalMvcIT {
 }
 ```
 
-Các static import thường dùng:
+Common static imports:
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.oidcLogin;
@@ -386,19 +386,19 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Các bài test này có ý nghĩa:
+What these tests mean:
 
-- `oidcLogin().oidcUser(principal)` đưa vào test một OIDC principal xác thực sẵn. Điều này giúp kiểm tra **kiểu principal, nội dung local ID, 200/403 và authorization**.
-- `@AutoConfigureMockMvc(addFilters = true)` giữ các Servlet filter của ứng dụng. Request vẫn bị kiểm tra quyền và các bảo vệ HTTP phù hợp.
-- Các test trên **không gọi `AppOidcUserService.loadUser()`**, không đi qua redirect sang IdP, không đổi authorization code lấy token và không xác minh ID Token thật.
+- `oidcLogin().oidcUser(principal)` injects a pre-authenticated OIDC principal into the test. This verifies **principal type, local ID content, 200/403 status, and authorization**.
+- `@AutoConfigureMockMvc(addFilters = true)` keeps the application's Servlet filters active. Requests are still checked for authorities and HTTP protections.
+- These tests **do not call `AppOidcUserService.loadUser()`**, do not go through an IdP redirect, do not exchange an authorization code for tokens, and do not verify a real ID Token.
 
-Nếu dùng `@WithMockUser` cho `GET /api/me`, principal mặc định là `User` chứ không phải `AppOidcPrincipal`. Với `@AuthenticationPrincipal AppOidcPrincipal`, Spring có thể trả `null` khi kiểu không phù hợp (hoặc gây lỗi nếu bật kiểm tra kiểu nghiêm ngặt). Vì vậy, test custom principal phải cung cấp **đúng kiểu**.
+If you use `@WithMockUser` on `GET /api/me`, the default principal is `User` rather than `AppOidcPrincipal`. With `@AuthenticationPrincipal AppOidcPrincipal`, Spring may pass `null` when types mismatch (or throw an error if strict type checking is enabled). Therefore, tests for a custom principal must supply **the exact type**.
 
-### 6.1. `@WithSecurityContext` khi cần tái sử dụng fixture
+### 6.1. `@WithSecurityContext` for Reusable Fixtures
 
-Nhiều bài kiểm thử muốn có annotation riêng, chẳng hạn `@WithAppOidcUser(localUserId = "member-17")`. Có thể xây dựng `@WithSecurityContext(factory = ...)` để tạo `OAuth2AuthenticationToken` chứa `AppOidcPrincipal` trong `SecurityContext`.
+Many test suites prefer a custom annotation such as `@WithAppOidcUser(localUserId = "member-17")`. You can build `@WithSecurityContext(factory = ...)` to create an `OAuth2AuthenticationToken` holding `AppOidcPrincipal` inside `SecurityContext`.
 
-Ví dụ ý tưởng của factory:
+Core idea for the factory:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -414,13 +414,13 @@ context.setAuthentication(authentication);
 return context;
 ```
 
-Đoạn trên là phần thân trọng tâm của `WithSecurityContextFactory.createSecurityContext(...)`, **không phải một lớp factory hoàn chỉnh**. Khi triển khai, khai báo annotation, factory class và các trường cấu hình tương ứng. Kiểm tra `registrationId` có khớp với test client registration mà endpoint cần nếu code còn sử dụng authorized client.
+This snippet shows only the core body of `WithSecurityContextFactory.createSecurityContext(...)`, **not a complete factory class**. When implementing it, declare the annotation, factory class, and corresponding configuration fields. Check that `registrationId` matches the test client registration needed by endpoints if code also uses an authorized client.
 
-Fixture annotation làm test đọc nhanh nhưng vẫn là **authenticated principal giả lập**. Nó không thay được unit test mapper hoặc integration test callback.
+A fixture annotation makes tests concise to read, but it remains a **mock authenticated principal**. It cannot replace mapper unit tests or callback integration tests.
 
-## 7. WebTestClient trên WebFlux
+## 7. WebTestClient on WebFlux
 
-Trong ứng dụng Reactive, WebFlux dùng `SecurityWebFilterChain` và principal OIDC cũng có thể được truy cập trong handler sau OAuth2/OIDC login. Với test bind trực tiếp vào application context, áp dụng Spring Security test configurer:
+In Reactive applications, WebFlux uses `SecurityWebFilterChain`, and an OIDC principal can likewise be accessed in handlers after OAuth2/OIDC login. For tests bound directly to the application context, apply the Spring Security test configurer:
 
 ```java
 WebTestClient client = WebTestClient
@@ -430,7 +430,7 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Sau đó cung cấp đúng custom principal cho request:
+Then provide the exact custom principal to the request:
 
 ```java
 client.mutateWith(
@@ -452,13 +452,13 @@ client.mutateWith(
     .expectStatus().isForbidden();
 ```
 
-Đoạn minh họa giả định ứng dụng có handler `/api/me` và `/api/orders` tương đương Servlet, với luật yêu cầu `ROLE_READER` và WebFlux security được nạp từ context. Nếu dùng `WebTestClient.bindToServer()` đến một server đang chạy thật, không thể tự mang principal giả lập từ bộ test sang server thông qua `mutateWith(mockOidcLogin())`; phải thực hiện đăng nhập qua HTTP hoặc dùng một cơ chế test được server hỗ trợ có kiểm soát.
+This illustration assumes the application has WebFlux `/api/me` and `/api/orders` handlers equivalent to the Servlet ones, with a rule requiring `ROLE_READER` and WebFlux security loaded from the context. If using `WebTestClient.bindToServer()` against a real running server, `mutateWith(mockOidcLogin())` cannot carry a mock principal from the test suite over to the server; you must log in over HTTP or use a controlled test mechanism supported by the server.
 
-Tương tự Servlet, `mockOidcLogin()` tạo trạng thái đã xác thực để kiểm thử endpoint. **Nó không thực hiện authorization-code flow, token exchange, xác minh chữ ký ID Token hay ánh xạ `OidcUserService`.** Muốn test các phần đó cần tạo môi trường IdP mô phỏng ở tầng HTTP.
+Just like Servlet, `mockOidcLogin()` establishes an authenticated state to test endpoints. **It does not execute the authorization-code flow, token exchange, ID Token signature verification, or `OidcUserService` mapping.** To test those parts, build a mock IdP at the HTTP layer.
 
-## 8. Trường hợp OAuth2 login không phải OIDC
+## 8. Non-OIDC OAuth2 Login Case
 
-Không phải provider nào cũng hỗ trợ OIDC. Với OAuth2 login thuần, Spring Security dùng `OAuth2User` và `DefaultOAuth2UserService`. Ta có thể dùng một principal dạng composition để giữ attributes từ provider:
+Not every provider supports OIDC. For pure OAuth2 login, Spring Security uses `OAuth2User` and `DefaultOAuth2UserService`. We can use a composition-based principal to retain attributes from the provider:
 
 ```java
 public final class AppOAuth2Principal implements OAuth2User {
@@ -496,7 +496,7 @@ public final class AppOAuth2Principal implements OAuth2User {
 }
 ```
 
-Kết nối vào `OAuth2UserService`:
+Wiring into `OAuth2UserService`:
 
 ```java
 @Bean
@@ -510,7 +510,7 @@ OAuth2UserService<OAuth2UserRequest, OAuth2User> appOAuth2UserService(
             .getRegistrationId();
         String providerUserId = remote.getName();
 
-        // Liên kết bằng provider và user ID ổn định, không bằng email.
+        // Link by provider and stable user ID, not by email.
         LocalAccount local =
             accounts.resolveOAuth2(provider, providerUserId);
         if (local == null || !local.enabled()) {
@@ -528,9 +528,9 @@ OAuth2UserService<OAuth2UserRequest, OAuth2User> appOAuth2UserService(
 }
 ```
 
-Phương thức `resolveOAuth2(String provider, String providerUserId)` được khai báo trong `LocalAccountService` ở mục 3. `remote.getName()` chỉ ổn định nếu `ClientRegistration`/`userNameAttributeName` và mapping provider được cấu hình đúng; không mặc định rằng tên người dùng hiển thị là khóa vĩnh viễn.
+The `resolveOAuth2(String provider, String providerUserId)` method was declared in `LocalAccountService` in section 3. `remote.getName()` is stable only if `ClientRegistration`/`userNameAttributeName` and provider mappings are configured properly; do not assume a display username is a permanent key.
 
-Đăng ký service này trong DSL:
+Register this service in the DSL:
 
 ```java
 .oauth2Login(oauth2 -> oauth2.userInfoEndpoint(info -> info
@@ -538,65 +538,65 @@ Phương thức `resolveOAuth2(String provider, String providerUserId)` được
     .oidcUserService(appOidcUserService)))
 ```
 
-Hai service cùng thuộc phần cấu hình user info nhưng hoạt động cho **hai luồng khác nhau**. Với OAuth2 thuần, test endpoint bằng `oauth2Login().oauth2User(customOAuth2Principal)` của MockMvc; với OIDC, dùng `oidcLogin().oidcUser(customOidcPrincipal)`. Không tự ép `OAuth2User` thành `OidcUser`.
+Both services live in the user info configuration section, yet serve **two distinct flows**. For pure OAuth2, test endpoints with `oauth2Login().oauth2User(customOAuth2Principal)` in MockMvc; for OIDC, use `oidcLogin().oidcUser(customOidcPrincipal)`. Never force an `OAuth2User` into `OidcUser`.
 
-## 9. Kiểm thử đăng nhập OAuth2/OIDC thực khác gì test principal?
+## 9. How Testing Real OAuth2/OIDC Login Differs from Principal Tests
 
-Các test dùng `oidcLogin()` hoặc `mockOidcLogin()` vượt qua nhiều bước giao thức theo chủ đích. Nếu sản phẩm có yêu cầu xác minh **callback end-to-end**, cần mô phỏng OpenID Provider theo đúng tầng HTTP:
+Tests using `oidcLogin()` or `mockOidcLogin()` intentionally bypass several protocol steps. If the product requires verifying the **end-to-end callback**, simulate an OpenID Provider at the HTTP layer:
 
-1. Cấu hình test `ClientRegistration` trỏ authorization endpoint, token endpoint, JWKS endpoint và UserInfo endpoint của mock IdP.
-2. Bắt đầu từ `/oauth2/authorization/{registrationId}` và giữ session cùng state phát sinh.
-3. Gửi callback tới `/login/oauth2/code/{registrationId}` với `code` và `state` hợp lệ; mock IdP trả access token và ID Token ký bằng test key.
-4. Kiểm tra client xác minh các điều kiện liên quan, gồm `state`, `nonce` (trong OIDC), issuer, audience, signature và thời hạn khi áp dụng.
-5. Cho `AppOidcUserService` chạy thật; có thể mock **kho tài khoản nội bộ** để kiểm soát dữ liệu và kiểm chứng đã tra cứu đúng cặp `(iss, sub)`.
-6. Sau callback, dùng cùng phiên đăng nhập để gọi `/api/me` và `/api/orders`; kiểm chứng local ID, authority và trạng thái bị từ chối.
+1. Configure a test `ClientRegistration` pointing to the mock IdP's authorization, token, JWKS, and UserInfo endpoints.
+2. Start at `/oauth2/authorization/{registrationId}` and preserve the session along with the generated `state`.
+3. Send the callback to `/login/oauth2/code/{registrationId}` with a valid `code` and `state`; the mock IdP returns an access token and an ID Token signed with a test key.
+4. Verify the client checks relevant constraints, including `state`, `nonce` (in OIDC), issuer, audience, signature, and expiration where applicable.
+5. Let `AppOidcUserService` run for real; you may mock the **internal account store** to control data and assert that the exact `(iss, sub)` pair was queried.
+6. After the callback, reuse the same login session to call `/api/me` and `/api/orders`; verify local ID, authorities, and denied states.
 
-Đây là bài tích hợp giao thức, tốn thiết lập hơn test controller. Không cố gắng thay thế nó bằng cách tạo `SecurityContext` trực tiếp. Ngược lại, khi chỉ muốn kiểm tra một nhánh phân quyền, không cần khởi động IdP mock và thực hiện toàn bộ callback.
+This is a protocol integration test and takes more setup than a controller test. Do not try to replace it by injecting `SecurityContext` directly. Conversely, when you only need to check an authorization branch, there is no need to boot a mock IdP and run the entire callback.
 
-Có thể dùng HTTP stub như WireMock/MockWebServer cho các điểm gọi bên ngoài. Khi mock ở tầng HTTP, các bộ xác minh ID Token/UserInfo và `OidcUserService` của ứng dụng vẫn chạy; cần cấu hình phù hợp với phiên bản Spring Security cụ thể.
+You can use an HTTP stub like WireMock or MockWebServer for external calls. When mocking at the HTTP layer, the application's ID Token/UserInfo validators and `OidcUserService` still run; configure them according to your specific Spring Security version.
 
-### Ma trận kiểm thử gợi ý
+### Suggested Test Matrix
 
-| Mục tiêu | Công cụ | Bằng chứng cần có |
+| Goal | Tool | Required Evidence |
 | --- | --- | --- |
-| Ánh xạ `iss + sub → localUserId` | Unit test `AppOidcUserService` với delegate và repository mock | Gọi đúng lookup, trả principal đúng kiểu/ID |
-| Không cấp quyền cho tài khoản vô hiệu hóa | Unit test mapper | Ném `OAuth2AuthenticationException` phù hợp |
-| Controller đọc custom principal | `MockMvc.with(oidcLogin().oidcUser(...))` | `@AuthenticationPrincipal`, DTO đúng |
-| Role nội bộ bảo vệ endpoint | MockMvc hoặc WebTestClient với custom principal | Vai trò đủ → `200`; thiếu → `403` |
-| Session giữ principal sau callback | Integration test browser session | Request tiếp theo dùng cùng principal |
-| OIDC callback xử lý token và UserInfo thật | HTTP stub IdP + OAuth2 client thật | Giao thức, token validation và mapper cùng chạy |
-| Bearer JWT dùng custom authority | Resource Server test với `JwtAuthenticationConverter` | Quyền của JWT được ánh xạ đúng, không phụ thuộc `OidcUserService` |
+| Mapping `iss + sub → localUserId` | Unit test for `AppOidcUserService` with mocked delegate and repository | Right lookup called; principal returned with right type/ID |
+| Denying disabled accounts | Unit test for mapper | Appropriate `OAuth2AuthenticationException` thrown |
+| Controller reading custom principal | `MockMvc.with(oidcLogin().oidcUser(...))` | `@AuthenticationPrincipal` populated; right DTO returned |
+| Internal roles protecting endpoints | MockMvc or WebTestClient with custom principal | Role present → `200`; missing → `403` |
+| Session preserving principal after callback | Browser-session integration test | Subsequent requests use the same principal |
+| OIDC callback processing real tokens and UserInfo | HTTP stub IdP + real OAuth2 client | Protocol, token validation, and mapper all execute |
+| Bearer JWT using custom authorities | Resource Server test with `JwtAuthenticationConverter` | JWT authorities mapped properly without relying on `OidcUserService` |
 
-## 10. Bẫy thường gặp và cách chẩn đoán
+## 10. Common Pitfalls and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Cách sửa |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| `@AuthenticationPrincipal AppOidcPrincipal` là `null` | Dùng `@WithMockUser` hoặc đăng nhập theo flow khác | Cấp đúng kiểu `OidcUser` trong test; phân nhánh principal cho các cơ chế khác |
-| Login qua IdP thành công nhưng `/api/orders` trả `403` | Principal thiếu `ROLE_READER` hoặc prefix role sai | Kiểm tra local role mapping, `hasRole` và danh sách authorities |
-| Test controller xanh nhưng production thiếu local ID | Test dùng `oidcLogin().oidcUser(...)`, bỏ qua mapper | Thêm unit test mapper và integration callback |
-| Một người có hai tài khoản nội bộ | Liên kết theo email hoặc chỉ theo `sub`, thiếu issuer | Dùng khóa liên kết đủ provider/issuer và subject, unique constraint |
-| OIDC UserInfo mất sau khi custom | Thay `OidcUser` bằng POJO, hoặc không truyền UserInfo khi tạo wrapper | Giữ `OidcUser` API và `getUserInfo()` |
-| API trả ID Token/claims nhạy cảm | Trả trực tiếp principal từ controller | Dùng response DTO giới hạn trường công khai |
-| Role trong session không cập nhật | Authorities lấy một lần khi login | Thiết kế lại session refresh/validation khi thay quyền |
-| Test chờ `401` nhưng nhận `302` | `oauth2Login` kích hoạt redirect tới login | Assert đúng login entry point và cơ chế xác thực của ứng dụng |
-| `AppOidcUserService` không được gọi | Chỉ test mock principal; hoặc dùng OAuth2 thuần / Resource Server | Kiểm tra flow thực và điểm đăng ký `oidcUserService` |
-| Đã mock principal nhưng authorization không chạy | Test dựng `MockMvc` không áp dụng security hoặc tắt filters | Dùng `@AutoConfigureMockMvc(addFilters=true)` / `springSecurity()` |
+| `@AuthenticationPrincipal AppOidcPrincipal` is `null` | Using `@WithMockUser` or logging in via a different flow | Supply the right `OidcUser` type in tests; branch principal handling for other mechanisms |
+| IdP login succeeds, yet `/api/orders` returns `403` | Principal lacks `ROLE_READER` or wrong role prefix | Check local role mapping, `hasRole`, and authorities list |
+| Controller tests pass, yet production lacks local ID | Tests use `oidcLogin().oidcUser(...)`, skipping mapper | Add mapper unit tests and callback integration tests |
+| One person gets two internal accounts | Linked by email or only by `sub` without issuer | Link by provider/issuer + subject and enforce a unique constraint |
+| OIDC UserInfo lost after customization | Replaced `OidcUser` with POJO, or forgot to pass UserInfo to wrapper | Preserve the `OidcUser` API and `getUserInfo()` |
+| API returns sensitive ID Token/claims | Controller returns principal directly | Use a response DTO restricted to public fields |
+| Roles in session do not update | Authorities captured once at login | Design session refresh/revalidation when permissions change |
+| Test expects `401` but receives `302` | `oauth2Login` triggers redirect to login | Assert the configured login entry point and authentication mechanism |
+| `AppOidcUserService` is never called | Only testing mock principals, or using pure OAuth2 / Resource Server | Check the real flow and `oidcUserService` registration point |
+| Principal mocked, yet authorization does not run | Test builds `MockMvc` without security or disables filters | Use `@AutoConfigureMockMvc(addFilters=true)` / `springSecurity()` |
 
-Khi điều tra, xem principal runtime bằng assertion có kiểm soát, chẳng hạn `assertInstanceOf(AppOidcPrincipal.class, authentication.getPrincipal())`. Tránh log `toString()` của toàn bộ ID Token, access token hay attributes từ nhà cung cấp. Các thử nghiệm liên quan đến mật khẩu, token hoặc callback nên dùng tài khoản và khóa chỉ dành cho test.
+When investigating, inspect the runtime principal with controlled assertions such as `assertInstanceOf(AppOidcPrincipal.class, authentication.getPrincipal())`. Avoid logging `toString()` of full ID Tokens, access tokens, or provider attributes. Experiments involving passwords, tokens, or callbacks should use test-only accounts and keys.
 
-## 11. Bài thực hành
+## 11. Practice Exercise
 
-Xây dựng hai endpoint `GET /api/me` và `GET /api/orders`. Cấu hình OAuth2/OIDC login trong ứng dụng Servlet; sau đăng nhập, principal giữ `OidcIdToken`, `OidcUserInfo` và thêm `localUserId` theo cặp `(issuer, subject)`. Role `READER` lấy từ kho nội bộ và bảo vệ `/api/orders`.
+Build the two endpoints `GET /api/me` and `GET /api/orders`. Configure OAuth2/OIDC login in a Servlet application; after login, the principal retains `OidcIdToken` and `OidcUserInfo` and adds `localUserId` keyed by `(issuer, subject)`. The `READER` role comes from an internal store and protects `/api/orders`.
 
-Thực hiện các phép thử:
+Perform the following checks:
 
-1. Unit test mapper với hai issuer khác nhau nhưng cùng `sub`, xác nhận chúng không bị liên kết nhầm.
-2. Unit test tài khoản nội bộ bị khóa, không tồn tại hoặc không có role phù hợp.
-3. MockMvc test custom principal trả đúng DTO và endpoint `/api/orders` cho `200` khi có `ROLE_READER`, `403` khi thiếu.
-4. Chạy phiên bản tương đương với WebTestClient ở ứng dụng Reactive, dùng `mockOidcLogin().oidcUser(...)` để cung cấp đúng principal.
-5. Viết ít nhất một integration test callback OIDC có IdP stub, để kiểm tra `AppOidcUserService` thật sự được gọi sau xác thực của provider.
-6. So sánh `@WithMockUser`, `oidcLogin()` và callback thực để giải thích chính xác mỗi test đã kiểm chứng điều gì.
+1. Unit-test the mapper with two different issuers sharing the same `sub`, confirming they are not cross-linked.
+2. Unit-test disabled, non-existent, or role-less internal accounts.
+3. MockMvc-test that the custom principal returns the right DTO and `/api/orders` returns `200` with `ROLE_READER` and `403` without it.
+4. Run an equivalent `WebTestClient` test in a Reactive application using `mockOidcLogin().oidcUser(...)` to supply the custom principal.
+5. Write at least one OIDC callback integration test with an IdP stub to verify `AppOidcUserService` is actually called after provider authentication.
+6. Compare `@WithMockUser`, `oidcLogin()`, and a real callback to explain precisely what each test verifies.
 
-**Tiêu chí đạt:** Người học phân biệt được danh tính OIDC với tài khoản nội bộ, không dựa vào email để liên kết tài khoản, bảo toàn OIDC API trong principal tùy chỉnh, kiểm tra role đúng bằng Spring Security Test và không đánh đồng principal giả lập với xác thực OAuth2/OIDC thực.
+**Completion criteria:** Learners distinguish OIDC identity from internal accounts, do not rely on email for account linking, preserve the OIDC API in custom principals, verify roles properly with Spring Security Test, and do not equate mock principals with real OAuth2/OIDC authentication.
 
-**Ghi nhớ:** Principal tùy chỉnh là **kết quả của xác thực kết hợp với ánh xạ tài khoản trong ứng dụng**. Test `@WithMockUser` và `oidcLogin()` rất hữu ích để xác nhận controller và quyền truy cập; test `OidcUserService` mới chứng minh quy tắc liên kết tài khoản, còn test callback/IdP stub mới kiểm chứng đầy đủ đường đăng nhập thực.
+**Key takeaway:** A custom principal is **the outcome of authentication combined with application-side account mapping**. `@WithMockUser` and `oidcLogin()` tests are great for verifying controllers and access control; `OidcUserService` tests prove account-linking rules; and callback/IdP-stub tests fully verify the real login path.

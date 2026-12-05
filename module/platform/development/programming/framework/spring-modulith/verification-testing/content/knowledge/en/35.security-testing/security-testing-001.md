@@ -1,38 +1,38 @@
-# Không đưa secret thật vào module test
+# Do Not Put Real Secrets in Module Tests
 
-## 1. Nguyên tắc: test ranh giới, không cấp quyền ngoài hệ thống
+## 1. Principle: test boundaries, do not grant external system access
 
-Trong học phần `SPRING_MODULITH_VERIFICATION_TESTING`, bài `@ApplicationModuleTest` cần kiểm chứng một hành vi của module mà **không cần API key thanh toán, mật khẩu database production, OAuth client secret hay JWT signing key thật**. Một secret có hiệu lực không phải “dữ liệu test” chỉ vì nó được dùng ở môi trường staging hoặc sandbox.
+In the `SPRING_MODULITH_VERIFICATION_TESTING` module, an `@ApplicationModuleTest` needs to verify a module's behavior **without real payment API keys, production database passwords, OAuth client secrets, or JWT signing keys**. A valid secret is not "test data" just because it is used in a staging or sandbox environment.
 
-Đưa credential thật vào module test tạo ra hai vấn đề đồng thời:
+Putting real credentials into module tests creates two problems at once:
 
-- **Rò rỉ bảo mật:** secret có thể nằm trong `src/test/resources`, log, exception, HTTP cassette, báo cáo JUnit, screenshot hoặc CI artifact.
-- **Lỗi kiểm thử:** test phụ thuộc mạng, quota, account, quyền truy cập và thay đổi của dịch vụ ngoài; test có thể thất bại hoặc xanh giả vì lý do không liên quan đến logic module.
+- **Security leaks:** secrets can end up in `src/test/resources`, logs, exceptions, HTTP cassettes, JUnit reports, screenshots, or CI artifacts.
+- **Testing failures:** tests depend on the network, quotas, accounts, permissions, and changes in external services; tests can fail or pass falsely for reasons unrelated to module logic.
 
-Mục tiêu bài thuộc chương **Security testing**: viết ví dụ Java/JUnit chính xác để cô lập credential tại outbound adapter, kiểm chứng `@ApplicationModuleTest` không cần provider key, và đặt guard vào CI. Kiểm tra ranh giới bằng `ApplicationModules.verify()`, luật phụ thuộc giữa module, sự kiện, database và integration test vẫn quan trọng, nhưng **không được thay thế việc cô lập secret**.
+The goal of this lesson in the **Security testing** chapter is to write accurate Java/JUnit examples to isolate credentials at the outbound adapter, verify `@ApplicationModuleTest` without provider keys, and place guards in CI. Boundary checks using `ApplicationModules.verify()`, inter-module dependency rules, events, databases, and integration tests remain important, but **must not replace secret isolation**.
 
-**Quy tắc:** nếu một bài module test chỉ cần chứng minh listener đã gọi gateway đúng tham số, cấp cho nó quyền gọi gateway thật là thừa và nguy hiểm. Hãy thay boundary bằng mock, fake hoặc local stub theo đúng phạm vi kiểm thử.
+**Rule:** if a module test only needs to prove that a listener called a gateway with the right arguments, granting it permission to call the real gateway is unnecessary and dangerous. Replace the boundary with a mock, fake, or local stub appropriate for the test scope.
 
-## 2. Secret thật, dữ liệu giả và credential sandbox
+## 2. Real secrets, fake data, and sandbox credentials
 
-| Loại dữ liệu | Có dùng trong module test không? | Giải pháp |
+| Data type | Use in module tests? | Solution |
 | --- | --- | --- |
-| API key có hiệu lực ở production | **Không** | Mock outbound port |
-| Sandbox API key có hiệu lực | **Không cho module test thông thường** | Test live provider riêng, nếu thật sự bắt buộc |
-| Mật khẩu production/staging database | **Không** | Testcontainers, schema và account kiểm thử cô lập |
-| OAuth client secret đang hoạt động | **Không** | Local identity provider/mock OAuth endpoint |
-| JWT private signing key thực | **Không** | `@WithMockUser`, `jwt()` hoặc khóa ephemeral tạo trong test |
-| Cloud credential cho tài nguyên thật | **Không** | Local emulator hoặc fake client |
-| `synthetic-test-only-token` | Có, vì không cấp quyền | Fixture cho local stub |
-| UUID, BigDecimal, trạng thái nghiệp vụ giả | Có | Test data ngẫu nhiên/có kiểm soát |
+| Valid production API key | **No** | Mock the outbound port |
+| Valid sandbox API key | **No for ordinary module tests** | Separate live provider test, if truly required |
+| Production/staging database password | **No** | Testcontainers, isolated test schema and account |
+| Active OAuth client secret | **No** | Local identity provider / mock OAuth endpoint |
+| Real JWT private signing key | **No** | `@WithMockUser`, `jwt()`, or ephemeral keys generated in test |
+| Cloud credentials for real resources | **No** | Local emulator or fake client |
+| `synthetic-test-only-token` | Yes, because it grants no access | Fixture for local stub |
+| UUIDs, BigDecimals, fake business state | Yes | Randomized/controlled test data |
 
-**Sandbox credential vẫn là secret** nếu nó thực sự xác thực được ở nhà cung cấp. Không sao chép nó vào `application-test.yml` để “bài test giống production”.
+**A sandbox credential is still a secret** if it can actually authenticate with the provider. Do not copy it into `application-test.yml` to make "tests look like production".
 
-Nguồn secret lọt vào test có thể là source, file `.env`, environment variable trên máy developer/CI, Kubernetes secret được mount, cấu hình Spring, dependency build script, HTTP recording hoặc log debug. Giải pháp không chỉ là xóa chuỗi hardcode, mà còn **giới hạn khả năng test nhận hoặc sử dụng secret thật**.
+Sources through which secrets leak into tests can include source code, `.env` files, environment variables on developer/CI machines, mounted Kubernetes secrets, Spring configuration, build script dependencies, HTTP recordings, or debug logs. The solution is not just deleting hardcoded strings, but also **restricting the test's ability to receive or use real secrets**.
 
-## 3. Thiết kế boundary cho module `payment`
+## 3. Designing the boundary for the `payment` module
 
-Giả sử `payment` nhận `PaymentRequested` rồi gọi nhà cung cấp thanh toán. Domain/listener chỉ biết một outbound port, adapter mới biết cấu hình Authorization header.
+Suppose `payment` receives `PaymentRequested` and then calls a payment provider. The domain/listener only knows about an outbound port; only the adapter knows about configuring the Authorization header.
 
 ```text
 com.example.shop
@@ -51,16 +51,16 @@ flowchart TD
     HANDLER --> PORT["PaymentGateway outbound port"]
     PORT --> TEST["Module test: Mockito mock"]
     PORT --> PROD["Production: ProviderPaymentGateway"]
-    PROD --> CONFIG["Secret chỉ ở runtime adapter"]
+    PROD --> CONFIG["Secret only in runtime adapter"]
     PROD --> PROVIDER["Payment provider"]
-    TEST --> ASSERT["JUnit verify nghiệp vụ"]
+    TEST --> ASSERT["JUnit business verification"]
 ```
 
-Ranh giới này giúp **một module test kiểm chứng event handling mà không khởi tạo HTTP request ngoài**. Các lớp `internal` không cần public chỉ vì test cần truy cập chúng; test có thể đặt trong cùng package.
+This boundary allows **a module test to verify event handling without making external HTTP requests**. `internal` classes do not need to be made public just so tests can access them; tests can be placed in the same package.
 
-## 4. Domain event và outbound port tuyệt đối không chứa credential
+## 4. Domain events and outbound ports must never contain credentials
 
-Event công khai, chỉ chứa dữ liệu nghiệp vụ:
+Public event, containing only business data:
 
 ```java
 // com/example/shop/payment/PaymentRequested.java
@@ -73,7 +73,7 @@ public record PaymentRequested(UUID orderId, BigDecimal amount) {
 }
 ```
 
-Outbound port nội bộ:
+Internal outbound port:
 
 ```java
 // com/example/shop/payment/internal/PaymentGateway.java
@@ -121,13 +121,13 @@ final class PaymentEventHandler {
 }
 ```
 
-Không có `providerApiToken` trong `PaymentRequested`; token không đi qua `ApplicationEventPublisher`, không bị nhân bản sang event registry, broker, log hoặc module subscriber.
+There is no `providerApiToken` in `PaymentRequested`; the token does not pass through `ApplicationEventPublisher`, and is not replicated to the event registry, broker, logs, or subscribing modules.
 
-**Nếu event được externalize sang Kafka/RabbitMQ**, nguyên tắc này càng quan trọng: transport payload phải là dữ liệu giao tiếp được cho phép, không phải nơi truyền secret cho adapter nhận.
+**If events are externalized to Kafka/RabbitMQ**, this principle becomes even more important: the transport payload must be permitted communication data, not a channel for passing secrets to a receiving adapter.
 
-## 5. Adapter production chỉ nạp secret tại thời điểm runtime
+## 5. Production adapters load secrets only at runtime
 
-Ví dụ adapter dùng Spring Framework 6.1+ `RestClient`:
+Example adapter using Spring Framework 6.1+ `RestClient`:
 
 ```java
 // com/example/shop/payment/internal/ProviderPaymentGateway.java
@@ -178,17 +178,17 @@ final class ProviderPaymentGateway implements PaymentGateway {
 }
 ```
 
-Đây là **khung kỹ thuật**, không phải client thanh toán production đầy đủ; còn thiếu timeout, retry policy, idempotency key và error mapping. Điều quan trọng ở đây là **token chỉ xuất hiện trong adapter**, không trong event/domain/test.
+This is a **technical skeleton**, not a full production payment client; it omits timeouts, retry policies, idempotency keys, and error mapping. What matters here is that **the token appears only in the adapter**, not in events, domain logic, or tests.
 
-- Không hardcode credential trong Java, YAML, test fixtures hoặc fallback.
-- Không log token hay tạo `toString()` của cấu hình chứa token.
-- Exception khi thiếu secret chỉ mô tả **thiếu cấu hình**, không in giá trị.
-- Production lấy token qua secret manager/configuration injection được kiểm soát.
-- Module test sẽ **thay bean này**, không nạp secret runtime.
+- Do not hardcode credentials in Java, YAML, test fixtures, or fallbacks.
+- Do not log the token or generate a `toString()` on a configuration object that contains the token.
+- An exception when a secret is missing should only describe **missing configuration**, not print the value.
+- Production obtains the token via a controlled secret manager or configuration injection.
+- Module tests will **replace this bean**, without loading runtime secrets.
 
-## 6. Unit test Java/JUnit với mock outbound port
+## 6. Java/JUnit unit tests with a mocked outbound port
 
-Unit test không cần Spring context hoặc quyền truy cập provider:
+Unit tests do not need a Spring context or provider access:
 
 ```java
 // src/test/java/com/example/shop/payment/internal/
@@ -238,13 +238,13 @@ class PaymentEventHandlerUnitTests {
 }
 ```
 
-Hai test xác nhận **hành vi nghiệp vụ** và nhánh từ chối input. Test không biết token có tồn tại hay không; không cần gọi `System.getenv` hoặc Spring property resolution.
+Both tests verify **business behavior** and the input rejection branch. The tests do not know whether a token exists; there is no need to call `System.getenv` or Spring property resolution.
 
-**Giới hạn:** đây là unit test class, không kiểm tra Spring đã đăng ký `@EventListener`. Để kiểm tra wiring mà vẫn không cần secret, dùng `@ApplicationModuleTest`.
+**Limitation:** this is a plain class unit test and does not verify that Spring has registered `@EventListener`. To verify wiring while still needing no secret, use `@ApplicationModuleTest`.
 
-## 7. `@ApplicationModuleTest` thay đúng outbound bean bằng `@MockitoBean`
+## 7. `@ApplicationModuleTest` replaces the exact outbound bean with `@MockitoBean`
 
-Ví dụ test nằm trong `payment.internal` để nhìn thấy interface package-private:
+Example test placed in `payment.internal` so it can see the package-private interface:
 
 ```java
 // src/test/java/com/example/shop/payment/internal/
@@ -296,17 +296,17 @@ class PaymentSecretIsolationModuleTests {
 }
 ```
 
-**Điều được kiểm chứng:** module `payment` khởi động được trong phạm vi test, `PaymentEventHandler` là Spring bean nhận application event, và sự kiện được chuyển thành đúng lời gọi port. `ProviderPaymentGateway` được thay bằng mock theo tên bean nên **không có HTTP egress, không cần key thật**.
+**What is verified:** the `payment` module starts up within the test scope, `PaymentEventHandler` is a Spring bean receiving application events, and the event is translated into the expected port call. `ProviderPaymentGateway` is replaced by a mock by bean name, so there is **no HTTP egress and no real key needed**.
 
-**Phiên bản:** `@MockitoBean` thuộc Spring Framework 6.2+, cần Spring Boot/Spring Modulith tương thích. Trên bản cũ, dùng cơ chế thay bean tương ứng như `@MockBean` với cấu hình phiên bản phù hợp.
+**Version note:** `@MockitoBean` is part of Spring Framework 6.2+ and requires a compatible Spring Boot/Spring Modulith version. On older versions, use the corresponding bean replacement mechanism such as `@MockBean` with the appropriate version configuration.
 
-**Lưu ý runtime:** `@EventListener` mặc định đồng bộ. Nếu dùng `@Async` hoặc `@TransactionalEventListener(AFTER_COMMIT)`, assertion tức thời không còn đủ; hãy chờ tác động nghiệp vụ với `Scenario`/Awaitility hoặc kích hoạt commit đúng, **không dùng `Thread.sleep`**.
+**Runtime note:** `@EventListener` is synchronous by default. If you use `@Async` or `@TransactionalEventListener(AFTER_COMMIT)`, immediate assertions are no longer sufficient; wait for business side effects with `Scenario`/Awaitility or trigger commit properly, **never use `Thread.sleep`**.
 
-Test này không nên được “chữa” bằng cách inject một API token có hiệu lực nếu context chưa khởi động. Phải tìm đúng bean/configuration đang cần secret.
+This test should not be "fixed" by injecting a valid API token if the context fails to start. Find the exact bean or configuration requiring the secret.
 
-## 8. Vì sao chỉ thêm `@Primary` fake bean là chưa đủ?
+## 8. Why simply adding a `@Primary` fake bean is not enough
 
-Một phương án có vẻ dễ:
+An approach that looks easy:
 
 ```java
 @TestConfiguration
@@ -320,22 +320,22 @@ class FakeGatewayConfiguration {
 }
 ```
 
-`@Primary` chỉ ưu tiên bean khi autowire; **không bảo đảm production adapter bean không được khởi tạo**. Adapter có thể vẫn resolve `@Value("${payments.provider.token}")` hoặc một background bean khác vẫn gọi provider.
+`@Primary` only prioritizes the bean during autowiring; **it does not guarantee the production adapter bean will not be instantiated**. The adapter might still resolve `@Value("${payments.provider.token}")`, or another background bean might still call the provider.
 
-Để loại bỏ production dependency khỏi module test:
+To remove the production dependency from module tests:
 
-1. Override chính xác bean outbound bằng `@MockitoBean` hoặc cơ chế test bean replacement thích hợp.
-2. Hoặc loại production adapter khỏi context bằng cấu hình điều kiện/profile **được thiết kế rõ và kiểm thử**.
-3. Kiểm tra có nhiều `PaymentGateway` implementation hay không; nếu có, dùng tên/qualifier xác định đúng target.
-4. Rà soát các bean độc lập khác có `RestClient`, `WebClient` hoặc scheduler tự khởi động.
+1. Override the exact outbound bean using `@MockitoBean` or the appropriate test bean replacement mechanism.
+2. Or exclude the production adapter from the context using a **clearly designed and tested** conditional configuration or profile.
+3. Check whether multiple `PaymentGateway` implementations exist; if so, use a bean name/qualifier to target the right one.
+4. Audit other independent beans that have `RestClient`, `WebClient`, or auto-starting schedulers.
 
-**Không phải cứ inject được fake là production dependency đã biến mất.**
+**Injecting a fake does not automatically make the production dependency disappear.**
 
-## 9. Nếu cấu hình bị validate khi khởi động: dùng property giả, không dùng key thật
+## 9. If configuration is validated at startup: use synthetic properties, not real keys
 
-Có hệ thống đăng ký `@ConfigurationProperties` với `@Validated`/`@NotBlank`. Dù outbound adapter đã bị thay thế, một configuration bean vẫn có thể bắt buộc có giá trị property để Spring context bootstrap.
+Some systems register `@ConfigurationProperties` with `@Validated`/`@NotBlank`. Even if the outbound adapter is replaced, a configuration bean may still require property values for the Spring context to bootstrap.
 
-Với **module test**, có thể cung cấp dữ liệu giả chỉ để qua binding validation:
+For **module tests**, you can supply synthetic values solely to satisfy binding validation:
 
 ```java
 @ApplicationModuleTest
@@ -344,20 +344,20 @@ Với **module test**, có thể cung cấp dữ liệu giả chỉ để qua bi
     "payments.provider.token=synthetic-test-only-token"
 })
 class PaymentConfigurationIsolationTests {
-    // Nếu chỉ test hành vi module, vẫn phải mock/exclude adapter
-    // để không có HTTP request thực.
+    // If only testing module behavior, you must still mock/exclude the adapter
+    // so that no real HTTP requests are made.
 }
 ```
 
-`127.0.0.1` là loopback; `synthetic-test-only-token` không cấp quyền. Đây là **giá trị giả**, không phải credential sandbox.
+`127.0.0.1` is loopback; `synthetic-test-only-token` grants no access. This is a **synthetic value**, not a sandbox credential.
 
-**Không dùng** property fallback chứa token thật, ví dụ cú pháp `${PAYMENT_TOKEN:real-value}`. Không trỏ test về URL production/sandbox khi câu hỏi test không liên quan nhà cung cấp. Một mock bean có thể làm adapter không được tạo, nhưng config bean khác vẫn validate; cần xử lý **scope configuration**, không tắt validation production vô điều kiện.
+**Do not use** fallback properties containing real tokens, such as `${PAYMENT_TOKEN:real-value}`. Do not point tests to production or sandbox URLs when the test question is unrelated to the provider. A mock bean can prevent the adapter from being created while another config bean still validates; handle **configuration scoping** rather than unconditionally disabling production validation.
 
-Production phải **fail fast khi thiếu secret bắt buộc**, còn module test nên độc lập với secret vì nó không thực hiện đường egress.
+Production must **fail fast when a required secret is missing**, whereas module tests should be independent of secrets because they do not exercise the egress path.
 
-## 10. HTTP adapter test dùng WireMock và synthetic token
+## 10. HTTP adapter tests using WireMock and a synthetic token
 
-Nếu cần xác nhận adapter gửi HTTP đúng, dùng **local stub** thay provider thật. WireMock chạy trên loopback với port động; token giả chỉ giúp kiểm tra Authorization header.
+When you need to verify that the adapter sends the right HTTP request, use a **local stub** instead of the real provider. WireMock runs on loopback with a dynamic port; a synthetic token only helps verify the Authorization header.
 
 ```java
 // src/test/java/com/example/shop/payment/internal/
@@ -431,28 +431,28 @@ class ProviderPaymentGatewayHttpTests {
 }
 ```
 
-Yêu cầu: WireMock 3.x hoặc API tương thích, Spring `RestClient` và JUnit Jupiter. Không cần key thật hay mạng ra ngoài. Test ở cùng package để khởi tạo adapter package-private.
+Requirements: WireMock 3.x or compatible API, Spring `RestClient`, and JUnit Jupiter. No real key or external network is needed. The test sits in the same package to instantiate the package-private adapter.
 
-**Giới hạn:** local stub kiểm tra HTTP request format, không khẳng định provider thật chấp nhận credential hoặc xử lý giao dịch. Một live sandbox smoke test (nếu bắt buộc) là **job riêng** có secret sandbox được giới hạn scope và bảo mật, không phải `@ApplicationModuleTest`.
+**Limitation:** a local stub verifies HTTP request formatting, not that the real provider accepts the credential or processes the transaction. A live sandbox smoke test (if required) is a **separate job** with tightly scoped and secured sandbox secrets, not an `@ApplicationModuleTest`.
 
-## 11. Đúng mục tiêu thì đúng loại test
+## 11. Match the test type to the goal
 
-| Mục tiêu | Test thực hiện | Thành phần giả | Có cần secret thật? |
+| Goal | Test to run | Fake component | Real secret needed? |
 | --- | --- | --- | --- |
-| Validate event và gọi port | JUnit/Mockito | `PaymentGateway` | Không |
-| Kiểm tra Spring event wiring | `@ApplicationModuleTest` | `@MockitoBean` outbound adapter | Không |
-| Kiểm tra HTTP headers/JSON | WireMock adapter test | Local HTTP provider | Không |
-| Kiểm tra event payload | JSON allow-list/contract | DTO/fixture | Không |
-| Kiểm tra transaction | Testcontainers database | Test DB/account | Không dùng credential production |
-| Kiểm tra access policy | Spring Security Test | Principal/token context giả | Không |
-| Kiểm tra JWT signature | Decoder/verifier + ephemeral key | Khóa được sinh trong test | Không |
-| Live provider sandbox | Integration job tách biệt | Không stub provider | **Có thể cần sandbox credential**, không cấp cho module tests |
+| Validate event and call port | JUnit/Mockito | `PaymentGateway` | No |
+| Verify Spring event wiring | `@ApplicationModuleTest` | `@MockitoBean` outbound adapter | No |
+| Verify HTTP headers/JSON | WireMock adapter test | Local HTTP provider | No |
+| Verify event payload | JSON allow-list/contract | DTO/fixture | No |
+| Verify transactions | Testcontainers database | Test DB/account | Do not use production credentials |
+| Verify access policy | Spring Security Test | Fake principal/token context | No |
+| Verify JWT signature | Decoder/verifier + ephemeral key | Key generated inside test | No |
+| Live provider sandbox | Separate integration job | No provider stub | **May need sandbox credential**, do not grant to module tests |
 
-Module test nên bảo vệ domain + wiring **không có quyền thực hiện tác động ngoài**. Adapter test kiểm chứng request qua stub, còn integration thật có policy riêng về credentials, dữ liệu, quota và log.
+Module tests should protect domain + wiring **without permission to perform external side effects**. Adapter tests verify requests via a stub, while live integration has separate policies for credentials, data, quotas, and logs.
 
-## 12. Spring Security test identity không dùng mật khẩu/JWT thật
+## 12. Spring Security test identity without real passwords/JWTs
 
-Khi mục tiêu là kiểm tra **authorization**, Spring Security Test có thể tạo security context thử nghiệm.
+When the goal is to test **authorization**, Spring Security Test can create a test security context.
 
 ```java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -463,20 +463,20 @@ import org.springframework.security.test.context.support.WithMockUser;
     authorities = {"SCOPE_payments.write"}
 )
 void allowsAuthorizedBusinessAction() {
-    // Gọi service/controller thật trong test context và assert
-    // quyết định authorization hoặc business response.
+    // Call real service/controller in the test context and assert
+    // authorization decision or business response.
 }
 ```
 
-`@WithMockUser` không đòi mật khẩu hay OAuth client secret thật. **Nhưng nó cũng không kiểm tra chữ ký JWT** hoặc OAuth token exchange.
+`@WithMockUser` does not require a real password or OAuth client secret. **However, it also does not verify JWT signatures** or OAuth token exchange.
 
-Với Spring Security MockMvc resource server có thể dùng request post-processor:
+With Spring Security MockMvc resource server, you can use a request post-processor:
 
 ```java
 import static org.springframework.security.test.web.servlet.request
         .SecurityMockMvcRequestPostProcessors.jwt;
 
-// Đoạn minh họa bên trong test MockMvc với endpoint thực:
+// Illustrative snippet inside a MockMvc test against a real endpoint:
 mockMvc.perform(
         post("/api/payments")
                 .with(jwt().jwt(builder ->
@@ -492,7 +492,7 @@ mockMvc.perform(
 );
 ```
 
-`mockMvc`, `post`, `csrf`, `requestJson` và endpoint phải được thiết lập theo ứng dụng. `jwt()` tạo authentication test; **không chứng minh signature verification**. Để kiểm tra cryptography, dùng khóa test riêng:
+`mockMvc`, `post`, `csrf`, `requestJson`, and the endpoint must be set up according to the application. `jwt()` creates a test authentication; **it does not prove signature verification**. To test cryptography, use dedicated test keys:
 
 ```java
 import java.security.KeyPair;
@@ -504,18 +504,18 @@ generator.initialize(2048);
 KeyPair ephemeralTestKeys = generator.generateKeyPair();
 ```
 
-Dùng key pair test trong memory cho JWT signing/verification hoặc JWKS server local; không sao chép production private key vào repository hoặc fixture.
+Use an in-memory test key pair for JWT signing/verification or a local JWKS server; do not copy production private keys into the repository or fixtures.
 
-**Chuyển tiếp:** Những test trên đã cô lập outbound port và identity; tiếp theo cần bảo vệ event/log/CI để secret không lọt qua các đường quan sát khác.
+**Transition:** The tests above isolate outbound ports and identity; next, protect events, logs, and CI so secrets cannot leak through other observability paths.
 
-## 13. Event payload phải có allow-list dữ liệu
+## 13. Event payloads must have a data allow-list
 
-Một event là dữ liệu có thể đi qua nhiều người nghe, event publication registry, logging và có thể được externalize tới message broker. Không biến nó thành phương tiện chuyển secret đến adapter.
+An event is data that can pass through multiple listeners, the event publication registry, logging, and potentially be externalized to a message broker. Do not turn it into a vehicle for passing secrets to an adapter.
 
-Ví dụ **không nên thiết kế**:
+Example **anti-pattern to avoid**:
 
 ```java
-// Anti-pattern minh họa, KHÔNG dùng làm public event:
+// Illustrative anti-pattern, DO NOT use as a public event:
 record PaymentRequestedUnsafe(
         UUID orderId,
         BigDecimal amount,
@@ -524,9 +524,9 @@ record PaymentRequestedUnsafe(
 }
 ```
 
-Thay vào đó, giữ `PaymentRequested(orderId, amount)` và bổ sung Authorization tại outbound adapter. Cơ chế này không chỉ tránh rò rỉ: nó còn tránh làm module khác phụ thuộc vào cấu hình bảo mật của module `payment`.
+Instead, keep `PaymentRequested(orderId, amount)` and attach Authorization at the outbound adapter. This mechanism not only prevents leaks: it also avoids making other modules depend on the `payment` module's security configuration.
 
-Một test dùng allow-list các trường xuất bản:
+A test using an allow-list of published fields:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -557,50 +557,50 @@ class PaymentEventContractTests {
 }
 ```
 
-Nếu ai đó thêm `providerApiKey`, `accessToken` hoặc field mới khác vào event, allow-list test buộc thay đổi phải được review thay vì vô tình đi vào contract.
+If someone adds `providerApiKey`, `accessToken`, or another new field to the event, the allow-list test forces the change to be reviewed instead of slipping into the contract unnoticed.
 
-**Giới hạn:** field name allow-list chưa chứng minh giá trị của một field đã được cho phép không chứa credential hoặc PII. Cần xét data classification và test mapping/serialization khi event được gửi ra ngoài.
+**Limitation:** a field name allow-list does not prove that the value of an allowed field is free of credentials or PII. Consider data classification and test mapping/serialization when events are sent externally.
 
-## 14. Bảo vệ không lộ Authorization qua log và exception
+## 14. Prevent leaking Authorization via logs and exceptions
 
-Secret có thể không nằm trong event nhưng lại xuất hiện ở:
+A secret might not be in an event yet still appear in:
 
-- Request/response logging của `RestClient`/`WebClient` hoặc HTTP interceptors.
-- `Throwable.getMessage()`, stack trace chứa URL/query parameter nhạy cảm.
-- Lombok `@Data`, record `toString()` hoặc log nguyên config bean.
-- `MockMvc` print, JUnit assertion có actual/expected là token.
-- HTTP cassette, snapshot, test report, container logs và CI artifact.
-- Actuator `env`/`configprops` nếu masking và quyền truy cập sai.
+- Request/response logging of `RestClient`/`WebClient` or HTTP interceptors.
+- `Throwable.getMessage()`, stack traces containing sensitive URLs/query parameters.
+- Lombok `@Data`, record `toString()`, or logging an entire config bean.
+- `MockMvc` print output, JUnit assertions whose actual/expected values are tokens.
+- HTTP cassettes, snapshots, test reports, container logs, and CI artifacts.
+- Actuator `env`/`configprops` if masking and access permissions are misconfigured.
 
-Các biện pháp cần kiểm chứng:
+Controls to verify:
 
-1. **Không log Authorization/Cookie/key headers**, kể cả ở DEBUG.
-2. Không đưa token vào exception message; chỉ báo thiếu/sai cấu hình hoặc status code đã sanitize.
-3. Không serialize config có secret vào event/DTO.
-4. Khi dùng recorded HTTP fixture, loại bỏ credential **trước khi lưu file**.
-5. Dùng một **synthetic marker**, không dùng token thật, để test đường log lỗi.
+1. **Never log Authorization/Cookie/key headers**, even at DEBUG level.
+2. Never include tokens in exception messages; only report missing/invalid configuration or a sanitized status code.
+3. Never serialize configs containing secrets into events or DTOs.
+4. When using recorded HTTP fixtures, strip credentials **before saving the file**.
+5. Use a **synthetic marker**, not a real token, to test error logging paths.
 
-Ví dụ phần assertion của một bài test có `OutputCaptureExtension` hoặc test appender:
+Example assertion portion of a test with `OutputCaptureExtension` or a test appender:
 
 ```java
 String dummy = "synthetic-test-only-token";
 
-// 1. Cấu hình adapter chỉ nhận dummy và local provider stub.
-// 2. Stub trả HTTP 503 để kích hoạt đường exception/log thật.
-// 3. Capture log của đúng code path được kiểm thử.
+// 1. Configure the adapter to accept only dummy and the local provider stub.
+// 2. Have the stub return HTTP 503 to trigger the real exception/log path.
+// 3. Capture logs of the exact code path under test.
 
 assertThat(capturedLogs).doesNotContain(dummy);
 ```
 
-`capturedLogs` là **biến minh họa được cung cấp bởi test fixture log capture**, không phải API có sẵn của Spring Modulith. Một test chỉ assert chuỗi rỗng không chứa token là vô nghĩa: phải **kích hoạt đường lỗi mà bạn muốn bảo vệ** và kiểm tra dữ liệu capture thực tế.
+`capturedLogs` is **an illustrative variable supplied by the log-capture test fixture**, not a built-in Spring Modulith API. A test that merely asserts an empty string does not contain a token is meaningless: you must **trigger the error path you want to protect** and inspect the actual captured output.
 
-**Cẩn thận:** log redaction được kiểm tra trên một đường chạy không tự bảo đảm mọi request interceptor, background thread và mức log khác đều an toàn. Kết hợp review cấu hình logging, secret scanning và tests cho các nhánh rủi ro.
+**Caution:** log redaction verified on one execution path does not automatically guarantee that all request interceptors, background threads, and other log levels are safe. Combine logging configuration reviews, secret scanning, and tests for risky branches.
 
-## 15. Production fail-fast không mâu thuẫn với module test không secret
+## 15. Production fail-fast does not conflict with secret-free module tests
 
-Trong production, thiếu credential bắt buộc nên khiến hệ thống **không khởi động adapter ngoài** hoặc báo lỗi có kiểm soát, thay vì giả tạo Authorization header rỗng.
+In production, missing a required credential should cause the system to **refuse to start the outbound adapter** or report a controlled error, instead of fabricating an empty Authorization header.
 
-Ví dụ cấu hình triển khai theo biến runtime:
+Example deployment configuration using runtime variables:
 
 ```yaml
 payments:
@@ -609,44 +609,44 @@ payments:
     token: ${PAYMENTS_PROVIDER_TOKEN}
 ```
 
-Đây là cú pháp placeholder, không phải khuyến khích lưu giá trị trong repository. Cơ chế thực tế có thể là secret manager, orchestrator injection hoặc vault do vận hành cung cấp.
+This is placeholder syntax, not a recommendation to store values in the repository. The actual mechanism can be a secret manager, orchestrator injection, or vault provided by operations.
 
-Nếu dùng `@ConfigurationProperties` cùng Bean Validation để kiểm tra `@NotBlank`, test riêng có thể cố ý không cấp token và xác minh fail-fast. **Không cần một token thật để test nhánh thiếu token.**
+If using `@ConfigurationProperties` with Bean Validation to check `@NotBlank`, a dedicated test can intentionally omit the token and verify fail-fast behavior. **You do not need a real token to test the missing-token branch.**
 
-Phân biệt ba ngữ cảnh:
+Distinguish three contexts:
 
-| Ngữ cảnh | Yêu cầu về secret | Hành vi đúng |
+| Context | Secret requirement | Correct behavior |
 | --- | --- | --- |
-| Production cấu hình outbound adapter | Bắt buộc có credential hợp lệ | Fail-fast nếu thiếu hoặc invalid |
-| Module test dùng mock outbound port | Không cần credential | Context khởi động, test business behavior |
-| Local adapter test dùng WireMock | Token giả đủ cú pháp | Request tới loopback, assert header và JSON |
+| Production outbound adapter config | Valid credential required | Fail-fast if missing or invalid |
+| Module test with mocked outbound port | No credential needed | Context starts, tests business behavior |
+| Local adapter test with WireMock | Syntactically sufficient dummy token | Request goes to loopback, assert header and JSON |
 
-**Không làm yếu production validation** chỉ để bài module test qua. Hãy sửa bean registration hoặc test context scope. Nếu một config bean vẫn được bind dù adapter đã mock, cung cấp synthetic property test-only hoặc điều chỉnh điều kiện nạp cấu hình, không tìm key thật của developer.
+**Do not weaken production validation** just to make module tests pass. Fix bean registration or test context scope. If a config bean is still bound even though the adapter is mocked, supply synthetic test-only properties or adjust configuration loading conditions—do not hunt for a developer's real key.
 
-## 16. Chặn egress ngoài ý muốn trong môi trường test
+## 16. Block unintended egress in the test environment
 
-Ngay cả khi test không trực tiếp gọi provider, một số bean có thể tự tạo network request:
+Even when a test does not directly call a provider, some beans can initiate network requests on their own:
 
-- Scheduler, health checker, startup listener hoặc recovery job.
-- Auto-configured HTTP client dùng endpoint mặc định.
-- Một adapter thứ hai không bị mock.
-- Event externalization đến Kafka/broker ngoài.
-- Test `@SpringBootTest` bootstrap toàn ứng dụng thay vì module liên quan.
+- Schedulers, health checkers, startup listeners, or recovery jobs.
+- Auto-configured HTTP clients using default endpoints.
+- A second adapter that was not mocked.
+- Event externalization to Kafka or an external broker.
+- `@SpringBootTest` tests bootstrapping the entire application instead of the relevant module.
 
-**Mục tiêu:** module test phải có **zero unnecessary egress**. Một số cách:
+**Goal:** module tests must have **zero unnecessary egress**. Ways to achieve this:
 
-1. Rà soát bean được `@ApplicationModuleTest` bootstrap thực tế.
-2. Thay mọi outbound port mà kịch bản có thể chạm.
-3. Với network integration test, trỏ về WireMock/local emulator hoặc Testcontainers, không URL thật.
-4. Ở CI, giới hạn network egress của job nếu hạ tầng cho phép.
-5. Chạy test với credential provider **không được cấp** để phát hiện dependency ngầm.
-6. Khi test bắt buộc truy cập dependency repository, tách quyền đó với quyền gọi provider nghiệp vụ.
+1. Audit the beans actually bootstrapped by `@ApplicationModuleTest`.
+2. Replace every outbound port the scenario might touch.
+3. For network integration tests, point to WireMock, a local emulator, or Testcontainers, never real URLs.
+4. In CI, restrict job network egress if infrastructure permits.
+5. Run tests with provider credentials **unset** to uncover hidden dependencies.
+6. When tests must access a dependency repository, separate those permissions from permissions to call business providers.
 
-Một fake token có thể tránh lỗi xác thực, nhưng **không tự làm việc gọi HTTP ra ngoài trở nên an toàn**. Cần bảo đảm endpoint chỉ nằm trên loopback/test container, hoặc ngăn yêu cầu trước khi gửi.
+A fake token may prevent authentication errors, but **it does not automatically make outbound HTTP calls safe**. Ensure endpoints only target loopback or test containers, or block requests before they are sent.
 
-## 17. Testcontainers database không dùng mật khẩu production
+## 17. Testcontainers database without production passwords
 
-Nếu module `payment` cần kiểm tra transaction/idempotency, có thể dùng PostgreSQL Testcontainers. Dữ liệu và credential chỉ thuộc database tạm thời:
+If the `payment` module needs to verify transactions or idempotency, you can use PostgreSQL Testcontainers. Data and credentials belong strictly to the ephemeral database:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -676,22 +676,22 @@ class PaymentDatabaseTests {
         );
     }
 
-    // Khi chạy dưới Spring test context, bổ sung @SpringBootTest
-    // hoặc cấu hình application/test slice tương ứng.
+    // When running under a Spring test context, add @SpringBootTest
+    // or the appropriate application/test slice configuration.
 }
 ```
 
-Đoạn code minh họa lifecycle/properties; cần Spring Test context (`@SpringBootTest` hoặc cấu hình tương đương), JDBC/JPA driver và schema fixture phù hợp để thực hiện một DB integration test hoàn chỉnh.
+This snippet illustrates lifecycle and properties; you need a Spring Test context (`@SpringBootTest` or equivalent configuration), a JDBC/JPA driver, and suitable schema fixtures for a complete DB integration test.
 
-Credential của **test container** không phải credential production; vẫn không nên ghi nó vào log. Đảm bảo không có fallback kết nối nhầm database staging/production khi Docker khởi động lỗi. Một test DB riêng **không** tự bảo đảm outbound payment adapter đã bị cô lập.
+**Test container** credentials are not production credentials; even so, they should not be logged. Ensure there is no fallback that accidentally connects to a staging or production database if Docker fails to start. A dedicated test DB does **not** automatically guarantee the outbound payment adapter is isolated.
 
-### Transaction và event không cần secret thật
+### Transactions and events without real secrets
 
-Khi test `@TransactionalEventListener(AFTER_COMMIT)` hay outbox, hãy kiểm tra commit/rollback bằng database test và test event publication tương ứng. Secret của HTTP provider không liên quan đến việc xác minh **ràng buộc transaction**; đừng cho phép test “đi xuyên” sang provider thật chỉ vì event đã được commit.
+When testing `@TransactionalEventListener(AFTER_COMMIT)` or an outbox, verify commit/rollback with database tests and corresponding event publication tests. The HTTP provider's secret is unrelated to verifying **transaction boundaries**; do not allow tests to "pass through" to the real provider just because an event was committed.
 
-## 18. CI: job module tests không được inject provider secret
+## 18. CI: the module tests job must not inject provider secrets
 
-Ví dụ GitHub Actions cho unit/module/architecture tests:
+Example GitHub Actions workflow for unit, module, and architecture tests:
 
 ```yaml
 name: spring-modulith-security-tests
@@ -717,42 +717,42 @@ jobs:
         run: ./mvnw -B test
 ```
 
-**Điểm quan trọng:** job này **không truyền** `PAYMENTS_PROVIDER_TOKEN`, OAuth client secret hoặc JWT signing key production vào `env`. Nó chỉ cần những quyền tối thiểu để checkout/build/test.
+**Key point:** this job **does not pass** `PAYMENTS_PROVIDER_TOKEN`, OAuth client secrets, or production JWT signing keys into `env`. It only needs minimal permissions to check out, build, and test.
 
-Trong một tổ chức, CI có thể cần quyền tải private dependencies hoặc Docker images; vẫn phải cấp scope tối thiểu cho đúng job và không chuyển thông tin đăng nhập đó vào code nghiệp vụ. Kiểm tra reusable workflows/`secrets: inherit` và injection tự động để tránh nhận ngầm secret ngoài ý muốn.
+In an organization, CI may need permissions to pull private dependencies or Docker images; still grant least privilege to the specific job and do not pass those credentials into business code. Check reusable workflows, `secrets: inherit`, and automatic injection to avoid unintentionally receiving hidden secrets.
 
-Một **live sandbox smoke job**, nếu cần, phải tách riêng khỏi `@ApplicationModuleTest`:
+A **live sandbox smoke job**, if needed, must be separated from `@ApplicationModuleTest`:
 
-- Có owner, policy truy cập và lịch chạy rõ.
-- Dùng sandbox credential cấp riêng, scope nhỏ và rotate được.
-- Không cấp secret cho pull request không tin cậy.
-- Có quota, test data cleanup và cơ chế giới hạn tác dụng ngoài.
-- Không đưa response chứa credential vào logs/artifacts.
+- Have a clear owner, access policy, and schedule.
+- Use dedicated, narrowly scoped, rotatable sandbox credentials.
+- Never expose secrets to untrusted pull requests.
+- Have quotas, test data cleanup, and mechanisms to limit external impact.
+- Never put responses containing credentials into logs or artifacts.
 
-**Không bao giờ dùng CI secret production để chữa lỗi “Could not resolve placeholder” của module test.**
+**Never use production CI secrets to fix a "Could not resolve placeholder" error in module tests.**
 
-## 19. Secret scanning và regression test phải bổ sung cho nhau
+## 19. Secret scanning and regression tests must complement each other
 
-Secret scanning có thể phát hiện pattern giống API keys trong source, history hoặc artifacts tùy công cụ; nó **không chứng minh test không gọi service thật**. Ngược lại, unit/module test không cần key vẫn có thể bỏ sót một token bị commit trong fixture.
+Secret scanning can detect API-key-like patterns in source, history, or artifacts depending on the tool; it **does not prove tests do not call real services**. Conversely, unit/module tests that require no keys can still miss a token committed in a fixture.
 
-Cần ít nhất ba gate:
+At least three gates are needed:
 
-1. **Static/secret scanning:** tìm và chặn secret có hiệu lực hoặc dữ liệu nghi vấn; review false positives.
-2. **Runtime module isolation:** chạy `@ApplicationModuleTest` không cấp provider secret; outbound bean mock và không có egress.
-3. **Output contract/log tests:** event payload, wire DTO, log/error không chứa credential.
+1. **Static/secret scanning:** detect and block valid secrets or suspicious data; review false positives.
+2. **Runtime module isolation:** run `@ApplicationModuleTest` with no provider secrets supplied; outbound beans mocked and zero egress.
+3. **Output contract/log tests:** event payloads, wire DTOs, logs, and errors contain no credentials.
 
-Một cách kiểm chứng hiệu lực gate ở nhánh thử nghiệm:
+One way to verify gate effectiveness on a test branch:
 
-- Thêm một field ngoài allow-list vào `PaymentRequested` → event contract test phải đỏ.
-- Xóa mock bean của module test khi production adapter vẫn đòi secret → test phải thất bại rõ, không tự lấy token từ môi trường.
-- Sửa log adapter để cố in synthetic token trong đường lỗi test → redaction test phải đỏ.
-- Thử đổi module để import một `payment.internal` implementation từ module khác → architecture test phải đỏ.
+- Add a field outside the allow-list to `PaymentRequested` → the event contract test must fail.
+- Remove the module test's mock bean while the production adapter still requires a secret → the test must fail clearly, not pick up a token from the environment.
+- Modify adapter logging to deliberately print the synthetic token in the test error path → the redaction test must fail.
+- Attempt to change a module to import a `payment.internal` implementation from another module → the architecture test must fail.
 
-Không cần tạo hay ghi **credential thật** vào repository để chứng minh scanner hoạt động. Dùng synthetic test markers theo hướng dẫn công cụ và chính sách của tổ chức.
+There is no need to create or write **real credentials** into the repository to prove the scanner works. Use synthetic test markers per the tool's documentation and organizational policy.
 
-## 20. `ApplicationModules.verify()` kiểm cấu trúc, không kiểm giá trị secret
+## 20. `ApplicationModules.verify()` checks structure, not secret values
 
-Bài kiểm chứng cấu trúc:
+Structural verification test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -770,145 +770,145 @@ class ModuleArchitectureTests {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `payment.PaymentRequested` là API event công khai của module.
-- `payment.internal.PaymentGateway` và `ProviderPaymentGateway` là implementation.
-- Module khác không nên import adapter hoặc kiểu cấu hình secret nội bộ.
-- Package boundaries/`allowedDependencies` có thể được kiểm bằng `verify()` theo cấu hình ứng dụng.
+- `payment.PaymentRequested` is the module's public event API.
+- `payment.internal.PaymentGateway` and `ProviderPaymentGateway` are implementations.
+- Other modules should not import the adapter or internal secret configuration types.
+- Package boundaries/`allowedDependencies` can be verified by `verify()` according to application configuration.
 
-**Giới hạn:** `ApplicationModules.verify()` không quét token trong fixture, không kiểm URL environment và không đọc log để tìm Authorization header. Nếu cần, bổ sung ArchUnit/static analysis rule như “domain không phụ thuộc `RestClient`/`HttpHeaders`” hoặc “event API không khai báo `apiKey`”; đây là **quy tắc bổ sung do dự án thiết kế**, không phải phép kiểm mặc định của `verify()`.
+**Limitation:** `ApplicationModules.verify()` does not scan tokens in fixtures, check environment URLs, or read logs for Authorization headers. If needed, add ArchUnit/static analysis rules such as "domain does not depend on `RestClient`/`HttpHeaders`" or "event APIs do not declare `apiKey`"; these are **project-designed supplementary rules**, not default checks of `verify()`.
 
-### Ma trận kết hợp kiểm chứng
+### Combined verification matrix
 
-| Bảo đảm | Công cụ | Bằng chứng |
+| Guarantee | Tool | Evidence |
 | --- | --- | --- |
-| Không vi phạm module dependency | `ApplicationModules.verify()` | Test architecture đạt |
-| Business event được xử lý | `@ApplicationModuleTest` | Mock port nhận đúng lời gọi |
-| Không gọi external provider | Mock/adaptor isolation + CI egress policy | Không có outbound HTTP ngoài |
-| Không đưa token vào message | JSON event allow-list | Field/schema đúng |
-| HTTP adapter định dạng đúng | WireMock + synthetic token | Header/path/body đúng ở local stub |
-| Không lộ token khi lỗi | Log capture/redaction test | Không thấy synthetic marker |
-| Không lưu real credential trong repo | Secret scanning/review | Quét/review các tệp thay đổi |
-| Database idempotency/transaction | Testcontainers DB | Commit/rollback/invariant đúng |
-| Job CI không có provider credentials | CI permission/secret policy | Workflow cấu hình quyền tối thiểu |
+| No module dependency violations | `ApplicationModules.verify()` | Architecture test passes |
+| Business events are handled | `@ApplicationModuleTest` | Mock port receives expected calls |
+| No external provider calls | Mock/adapter isolation + CI egress policy | No outbound external HTTP |
+| No tokens in messages | JSON event allow-list | Fields/schema match |
+| HTTP adapter formats correctly | WireMock + synthetic token | Headers/path/body match on local stub |
+| No token leaked on error | Log capture/redaction test | No synthetic marker found |
+| No real credentials stored in repo | Secret scanning/review | Changed files scanned/reviewed |
+| Database idempotency/transactions | Testcontainers DB | Commit/rollback/invariants hold |
+| CI job has no provider credentials | CI permission/secret policy | Workflow configured with least privilege |
 
-## 21. Những anti-pattern cần phát hiện khi review
+## 21. Anti-patterns to catch during review
 
-| Anti-pattern | Rủi ro | Cách thay thế |
+| Anti-pattern | Risk | Alternative |
 | --- | --- | --- |
-| Copy API key từ production vào `application-test.yml` | Credential nằm trong Git/history/CI | Mock outbound port |
-| Dùng sandbox key trong mọi module test | Lộ sandbox key, tốn quota và flaky | Local stub + dummy token |
-| Test gọi `System.getenv("PAYMENTS_PROVIDER_TOKEN")` | Vô tình dùng key developer hoặc CI | Inject test double, không đọc secret thật |
-| `@Primary` fake bean nhưng production bean vẫn được tạo | Adapter vẫn resolve secret/egress | Override/exclude đúng bean |
-| Hardcode provider base URL trong test | Request ra ngoài ý muốn | WireMock/Testcontainers |
-| Log cả Authorization header | Credential vào logs/artifacts | Redaction/sanitized log |
-| Truyền token trong event/DTO | Secret lan qua module/broker | Chỉ outbound adapter dùng token |
-| Dùng private signing key thật để test JWT | Token test có thể được hệ thật tin tưởng | Fake JWT context/ephemeral keys |
-| Tắt validation production để test qua | Production thiếu key vẫn chạy sai | Tách test scope, giữ fail-fast |
-| Chỉ chạy `verify()` rồi coi đã an toàn secret | Không kiểm dữ liệu runtime | Secret scan + payload/log/egress tests |
-| Bật `continue-on-error: true` cho security job | CI xanh dù test sai | Required checks bắt buộc |
-| Chụp cassette HTTP request thật | Header credential trong fixture | Stub local, scrub mọi recording |
+| Copying production API keys into `application-test.yml` | Credentials end up in Git/history/CI | Mock outbound port |
+| Using sandbox keys in every module test | Exposes sandbox key, wastes quota, flaky | Local stub + dummy token |
+| Test calls `System.getenv("PAYMENTS_PROVIDER_TOKEN")` | Accidentally uses developer or CI key | Inject test double, never read real secrets |
+| `@Primary` fake bean while production bean is still created | Adapter still resolves secret/egress | Override/exclude the exact bean |
+| Hardcoding provider base URL in tests | Unintended external requests | WireMock/Testcontainers |
+| Logging the full Authorization header | Credentials enter logs/artifacts | Redaction/sanitized logging |
+| Passing tokens in events/DTOs | Secrets spread across modules/brokers | Only outbound adapter uses tokens |
+| Using real private signing keys to test JWT | Test tokens may be trusted by real systems | Fake JWT context/ephemeral keys |
+| Disabling production validation so tests pass | Production runs misconfigured without key | Split test scope, keep fail-fast |
+| Running only `verify()` and assuming secret safety | Does not check runtime data | Secret scan + payload/log/egress tests |
+| Setting `continue-on-error: true` on security jobs | CI stays green even when tests fail | Mandatory required checks |
+| Recording live HTTP request cassettes | Credential headers saved in fixtures | Local stubs, scrub all recordings |
 
-Một test tốt phải **không phụ thuộc credential thật** ngay cả khi developer có quyền truy cập môi trường production. Như vậy việc thay môi trường, máy hoặc CI runner không vô tình thay quyền của bài test.
+A good test must **not depend on real credentials** even when a developer has access to the production environment. That way, changing environments, machines, or CI runners never inadvertently changes what the test is authorized to access.
 
-## 22. Chẩn đoán lỗi “module test cần secret”
+## 22. Diagnosing "module test requires a secret" errors
 
-Ví dụ exception:
+Example exception:
 
 ```text
 Could not resolve placeholder 'payments.provider.token'
 ```
 
-Đừng thêm secret thật vào môi trường. Kiểm tra tuần tự:
+Do not add a real secret to the environment. Check in order:
 
 ```mermaid
 flowchart TD
-    ERROR["@ApplicationModuleTest đòi provider token"] --> BEAN{"Bean nào resolve secret?"}
-    BEAN -->|"Provider adapter"| MOCK["@MockitoBean hoặc loại bean đúng scope"]
-    BEAN -->|"Validated config bean"| CONFIG["Test-only synthetic property / tách config"]
-    MOCK --> MULTI{"Còn adapter khác?"}
-    MULTI -->|"Có"| EGRESS["Rà soát bean, scheduler, listener"]
-    MULTI -->|"Không"| VERIFY["Chạy module test không credential"]
+    ERROR["@ApplicationModuleTest demands provider token"] --> BEAN{"Which bean resolves the secret?"}
+    BEAN -->|"Provider adapter"| MOCK["@MockitoBean or scope-exclude bean"]
+    BEAN -->|"Validated config bean"| CONFIG["Test-only synthetic property / split config"]
+    MOCK --> MULTI{"Any other adapters?"}
+    MULTI -->|"Yes"| EGRESS["Audit beans, schedulers, listeners"]
+    MULTI -->|"No"| VERIFY["Run module test without credentials"]
     CONFIG --> VERIFY
     EGRESS --> VERIFY
-    VERIFY --> OUT{"HTTP egress hoặc log leak?"}
-    OUT -->|"Có"| FIX["Sửa ranh giới và redaction"]
-    OUT -->|"Không"| PASS["Kiểm assertions và CI"]
+    VERIFY --> OUT{"HTTP egress or log leak?"}
+    OUT -->|"Yes"| FIX["Fix boundary and redaction"]
+    OUT -->|"No"| PASS["Check assertions and CI"]
 ```
 
-Checklist cụ thể:
+Concrete checklist:
 
-1. Xem **bean creation stack trace**, xác định class đang resolve property.
-2. Nếu là outbound adapter, mock hoặc exclude **bean thực tế**; đừng chỉ inject fake ở chỗ khác.
-3. Nếu là properties validation, tách cấu hình hoặc cấp **synthetic value** chỉ trong test.
-4. Nếu có nhiều implementation, dùng bean name/qualifier rõ ràng.
-5. Kiểm tra các `@Configuration`, scheduler, listener và auto-configuration liên quan.
-6. Xác nhận `@ApplicationModuleTest` đang bootstrap đúng module, không vô tình toàn ứng dụng.
-7. Xác nhận token giả dùng ở adapter test chỉ đi đến loopback.
-8. Xác nhận event/contract không chứa field credential.
-9. Xác nhận CI không tự inject provider secret.
-10. Chạy test và xem báo cáo để chắc nó thực sự được khám phá, không bị skip.
+1. Inspect the **bean creation stack trace** to identify the class resolving the property.
+2. If it is an outbound adapter, mock or exclude the **actual bean**; do not merely inject a fake elsewhere.
+3. If it is properties validation, separate the configuration or supply a **synthetic value** only in tests.
+4. If multiple implementations exist, use an explicit bean name/qualifier.
+5. Check related `@Configuration` classes, schedulers, listeners, and auto-configurations.
+6. Confirm `@ApplicationModuleTest` bootstraps only the intended module, not inadvertently the entire application.
+7. Confirm any synthetic token used in adapter tests goes only to loopback.
+8. Confirm events/contracts contain no credential fields.
+9. Confirm CI does not automatically inject provider secrets.
+10. Run the tests and inspect the report to be sure they were actually discovered, not skipped.
 
-**Một lỗi missing secret trong module test thường là tín hiệu test boundary chưa được cô lập**, không phải lời mời nạp credential thật.
+**A missing-secret error in a module test is usually a signal that the test boundary is not yet isolated**, not an invitation to supply real credentials.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-check exercises
 
-**Câu 1.** Vì sao API key sandbox vẫn không phù hợp cho `@ApplicationModuleTest` kiểm tra `PaymentEventHandler`?
+**Question 1.** Why is a sandbox API key still inappropriate for an `@ApplicationModuleTest` checking `PaymentEventHandler`?
 
-**Đáp án:** Nó vẫn là secret có hiệu lực. Test chỉ cần biết handler gọi port nào với dữ liệu gì; có thể thay port bằng mock.
+**Answer:** It is still a valid secret. The test only needs to verify which port the handler calls and with what data; the port can be replaced with a mock.
 
-**Câu 2.** Test có `@Primary` fake gateway, nhưng Spring vẫn báo thiếu `payments.provider.token`. Vì sao?
+**Question 2.** A test has a `@Primary` fake gateway, yet Spring still reports `payments.provider.token` is missing. Why?
 
-**Đáp án:** Production gateway bean vẫn có thể được khởi tạo; `@Primary` chỉ chọn injection ưu tiên. Cần override/exclude đúng adapter hoặc cấu hình bean registration.
+**Answer:** The production gateway bean can still be instantiated; `@Primary` only selects the preferred injection candidate. You must override or exclude the exact adapter or adjust bean registration.
 
-**Câu 3.** Adapter test cần kiểm tra Authorization header. Có cần key thật không?
+**Question 3.** An adapter test needs to verify the Authorization header. Is a real key needed?
 
-**Đáp án:** Không. WireMock loopback và synthetic token đủ để kiểm format header.
+**Answer:** No. WireMock loopback and a synthetic token are sufficient to verify header formatting.
 
-**Câu 4.** `@WithMockUser` có chứng minh JWT signature verification không?
+**Question 4.** Does `@WithMockUser` prove JWT signature verification?
 
-**Đáp án:** Không. Nó cung cấp principal/authority giả; cần test JWT decoder riêng với ephemeral test key nếu muốn kiểm chứng chữ ký.
+**Answer:** No. It supplies a fake principal/authorities; test the JWT decoder separately with an ephemeral test key if you want to verify signatures.
 
-**Câu 5.** Event được externalize có thêm `providerApiKey` nhưng test module vẫn đạt. Thiếu phép kiểm nào?
+**Question 5.** An externalized event has `providerApiKey` added to it, yet the module test still passes. Which check is missing?
 
-**Đáp án:** Contract/allow-list event payload và data classification; không truyền secret trong event.
+**Answer:** Event payload contract/allow-list testing and data classification; never pass secrets inside events.
 
-**Câu 6.** Một module test chỉ chạy được khi CI inject `PAYMENTS_PROVIDER_TOKEN`. Giải pháp nên làm gì?
+**Question 6.** A module test only passes when CI injects `PAYMENTS_PROVIDER_TOKEN`. What should be done?
 
-**Đáp án:** Xác định bean nào yêu cầu secret, tách outbound adapter khỏi module test, dùng fake config nếu bắt buộc và không cấp real token.
+**Answer:** Identify which bean requires the secret, decouple the outbound adapter from the module test, use synthetic config if required, and do not supply real tokens.
 
-**Câu 7.** Test WireMock dùng token giả nhưng HTTP logging in toàn bộ Authorization. Vẫn cần sửa không?
+**Question 7.** A WireMock test uses a dummy token, but HTTP logging prints the entire Authorization header. Does it still need fixing?
 
-**Đáp án:** Có. Khi production chạy, chính đường log ấy có thể làm lộ token thật. Test dùng marker giả để phát hiện, sau đó sửa redaction.
+**Answer:** Yes. In production, that exact logging path would expose the real token. Tests use a synthetic marker to detect the issue, after which redaction must be fixed.
 
-**Câu 8.** `ApplicationModules.verify()` đạt thì có chắc mọi secret fixture đều an toàn không?
+**Question 8.** If `ApplicationModules.verify()` passes, does that guarantee all secret fixtures are safe?
 
-**Đáp án:** Không. `verify()` kiểm dependency tĩnh; secret scanning, event/log tests và CI policy bảo vệ mặt khác.
+**Answer:** No. `verify()` checks static dependencies; secret scanning, event/log tests, and CI policies protect other dimensions.
 
-**Câu 9.** Dùng Testcontainers database có tự cách ly adapter gọi payment provider không?
+**Question 9.** Does using a Testcontainers database automatically isolate the adapter that calls the payment provider?
 
-**Đáp án:** Không. Nó chỉ cô lập database; port HTTP vẫn phải mock hoặc trỏ stub cục bộ.
+**Answer:** No. It only isolates the database; the HTTP port must still be mocked or pointed to a local stub.
 
-**Câu 10.** Một API key thật từng bị commit rồi bị xóa ở commit tiếp theo. Có phải đã an toàn?
+**Question 10.** A real API key was committed and then deleted in the next commit. Is it safe now?
 
-**Đáp án:** Không. Cần coi key có thể đã lộ, rotate/revoke, audit usage và xử lý history/artifacts theo quy trình của tổ chức.
+**Answer:** No. Treat the key as potentially compromised, rotate/revoke it, audit usage, and clean up history/artifacts according to organizational procedures.
 
-## 24. Checklist trước khi merge
+## 24. Pre-merge checklist
 
-- **Domain boundary:** event, module API và domain service không chứa `apiKey`, OAuth client secret hoặc private key.
-- **Port/adapter:** outbound secret chỉ thuộc adapter production, không truyền xuyên các module.
-- **Module tests:** `@ApplicationModuleTest` thay outbound bean thật bằng mock hoặc test double; không cần provider key.
-- **Bean replacement:** xác minh đúng tên/qualifier và không còn adapter khác có egress.
-- **Test properties:** không có real credential hay fallback real value trong `application-test.yml`.
-- **Local integration:** WireMock/local emulator với dummy token, URL loopback, không gọi provider ngoài.
-- **Security:** `@WithMockUser`/`jwt()` kiểm tra authorization; ephemeral key khi kiểm tra signature.
-- **Event contract:** chỉ chứa field đã chấp thuận, có test allow-list theo yêu cầu.
-- **Logs:** Authorization/token/password không nằm trong exception, captured logs, snapshot hoặc artifact.
-- **Database:** dùng database/container kiểm thử, không có production DB credential.
-- **Production config:** giữ fail-fast khi thiếu secret bắt buộc.
-- **Kiến trúc:** `ApplicationModules.verify()` bảo vệ hướng phụ thuộc và `allowedDependencies`.
-- **CI:** secret scanning, module tests, local HTTP tests và required checks chạy thật; job module tests không nhận provider secrets.
-- **Sự cố:** khi đã lộ secret thật, thực hiện rotate/revoke và audit chứ không chỉ xóa dòng code.
+- **Domain boundary:** events, module APIs, and domain services contain no `apiKey`, OAuth client secret, or private key.
+- **Port/adapter:** outbound secrets belong only to production adapters, never passed across modules.
+- **Module tests:** `@ApplicationModuleTest` replaces real outbound beans with mocks or test doubles; no provider key needed.
+- **Bean replacement:** exact bean name/qualifier verified and no other egress adapters remain active.
+- **Test properties:** no real credentials or real-value fallbacks in `application-test.yml`.
+- **Local integration:** WireMock/local emulator with dummy token, loopback URL, no calls to external providers.
+- **Security:** `@WithMockUser`/`jwt()` tests authorization; ephemeral keys used when testing signatures.
+- **Event contract:** contains only approved fields, with allow-list tests as required.
+- **Logs:** Authorization/tokens/passwords do not appear in exceptions, captured logs, snapshots, or artifacts.
+- **Database:** uses test database/container, no production DB credentials.
+- **Production config:** preserves fail-fast when required secrets are missing.
+- **Architecture:** `ApplicationModules.verify()` protects dependency direction and `allowedDependencies`.
+- **CI:** secret scanning, module tests, local HTTP tests, and required checks actually run; the module tests job receives no provider secrets.
+- **Incidents:** if a real secret was exposed, rotate/revoke and audit rather than merely deleting the line of code.
 
-**Kết luận:** Module test phải chứng minh **hành vi Spring Modulith mà không có quyền tác động lên hệ thống thật**. Cách làm là đặt secret sau outbound port, thay adapter bằng `@MockitoBean` trong `@ApplicationModuleTest`, dùng WireMock cùng synthetic token khi kiểm tra HTTP, dùng security context/ephemeral key cho authentication và bảo vệ event/log/CI bằng allow-list, redaction và least privilege. `ApplicationModules.verify()` giúp giữ ranh giới cấu trúc; secret scanning và runtime tests giữ ranh giới dữ liệu và quyền truy cập. **Không sử dụng secret thật làm điều kiện để một module test đạt.**
+**Conclusion:** Module tests must prove **Spring Modulith behavior without permission to affect real systems**. The approach is to place secrets behind outbound ports, replace adapters with `@MockitoBean` in `@ApplicationModuleTest`, use WireMock with synthetic tokens when testing HTTP, use security contexts/ephemeral keys for authentication, and protect events, logs, and CI with allow-lists, redaction, and least privilege. `ApplicationModules.verify()` helps maintain structural boundaries; secret scanning and runtime tests maintain data and access boundaries. **Never use real secrets as a condition for a module test to pass.**

@@ -1,116 +1,116 @@
-# Retry sang bản sao khác và tính lũy đẳng của yêu cầu
+# Retrying to Another Replica and Request Idempotency
 
-> Chương: Cân bằng tải — Module: SPRING_CLOUD_KUBERNETES.
+> Chapter: Load Balancing — Module: SPRING_CLOUD_KUBERNETES.
 
-Khi một request tới Pod A thất bại, thử lại qua Pod B có thể giúp ứng dụng vượt qua lỗi cục bộ. Tuy nhiên, client không nhận được response chưa có nghĩa Pod A chưa xử lý request. Nếu A đã tạo một phiếu giữ hàng rồi kết nối bị đứt, việc gửi lại sang B có thể tạo thêm một phiếu và trừ tồn kho lần nữa.
+When a request to Pod A fails, retrying against Pod B can help the application survive a localized error. However, the client not receiving a response does not mean Pod A never processed the request. If A already created an inventory reservation and then the connection dropped, resending to B can create another reservation and deduct stock a second time.
 
-Vì vậy, retry cần trả lời đồng thời hai câu hỏi: lần tiếp theo được gửi tới đâu, và lặp lại thao tác có làm phát sinh tác dụng nghiệp vụ ngoài ý muốn không. Spring Cloud LoadBalancer hỗ trợ lựa chọn instance và retry theo chính sách; ứng dụng vẫn phải thiết kế tính lũy đẳng cho nghiệp vụ.
+Therefore, retries must answer two questions at once: where the next attempt goes, and whether repeating the operation causes unintended business side effects. Spring Cloud LoadBalancer supports instance selection and policy-based retries; the application must still design idempotency for business operations.
 
-Bài học dùng `order-service` gọi `inventory` trong namespace `shop`. Phần cấu hình retry minh họa một đường **GET chỉ đọc**. Phần giữ hàng dùng POST để phân tích thiết kế chống trùng, không mặc định POST đã an toàn khi bật cùng cấu hình.
+This lesson uses `order-service` calling `inventory` in the `shop` namespace. The retry config section illustrates a **read-only GET** path. The reservation section uses POST to analyze deduplication design, without assuming POST is safe under the same config.
 
-## 1. Phân biệt một thao tác với nhiều lần thử
+## 1. Distinguishing one operation from multiple attempts
 
-Một thao tác logic là điều caller muốn thực hiện, chẳng hạn “giữ hai sản phẩm cho đơn hàng O-128”. Một lần thử là một lần truyền request để thực hiện thao tác đó.
+A logical operation is what the caller intends to perform, such as “reserve two items for order O-128.” An attempt is one request transmission made to carry out that operation.
 
 ```text
-Thao tác logic: giữ hàng cho O-128
-    attempt 1 → Pod A → client gặp timeout
-    attempt 2 → Pod B → client nhận kết quả
+Logical operation: reserve inventory for O-128
+    attempt 1 → Pod A → client times out
+    attempt 2 → Pod B → client receives result
 ```
 
-Hai attempt không nên được hiểu là hai ý định giữ hàng độc lập. Nếu server không nhận ra chúng thuộc cùng thao tác, nó có thể xử lý hai lần một cách hoàn toàn hợp lệ theo logic hiện có.
+Two attempts must not be interpreted as two independent reservation intents. If the server does not recognize they belong to the same operation, it may quite legitimately process both under existing logic.
 
-Cần phân biệt thêm:
+Distinguish further:
 
-| Cơ chế | Việc nó làm |
+| Mechanism | What it does |
 | --- | --- |
-| Retry | Thực hiện thêm một lần thử sau điều kiện lỗi đã chọn |
-| Load balancing | Chọn đích từ tập instance ứng viên |
-| Tránh instance vừa lỗi | Ưu tiên ứng viên khác trong ngữ cảnh retry nếu có |
-| Circuit breaker | Kiểm soát việc tiếp tục gọi dựa trên trạng thái lỗi theo chính sách |
-| Idempotency | Giữ tác dụng nghiệp vụ của thao tác lặp trong giới hạn đã định nghĩa |
+| Retry | Performs another attempt after selected error conditions |
+| Load balancing | Picks a target from the candidate instance set |
+| Avoiding previous instance | Prefers another candidate in retry context when available |
+| Circuit breaker | Controls continued calling based on error state per policy |
+| Idempotency | Keeps the business effect of repeated operations within defined bounds |
 
-Retry không tự đánh dấu Pod là hỏng vĩnh viễn, không thay Kubernetes readiness và không tự cung cấp bảo đảm “chỉ xử lý đúng một lần”.
+Retry does not permanently mark a Pod as broken, does not replace Kubernetes readiness, and does not provide an “exactly-once processing” guarantee by itself.
 
-## 2. Tình huống nguy hiểm: đã commit nhưng mất response
+## 2. The dangerous scenario: committed yet response lost
 
 ```mermaid
 sequenceDiagram
     participant C as order-service
     participant A as inventory Pod A
-    participant DB as Kho dữ liệu dùng chung
+    participant DB as Shared data store
     participant B as inventory Pod B
-    C->>A: POST giữ hàng, thao tác O-128
-    A->>DB: Tạo phiếu R-1 và cập nhật tồn kho
-    DB-->>A: Commit thành công
-    A--xC: Response không tới được client
-    Note over C: Client chỉ biết đã chờ quá hạn
-    C->>B: Retry cùng ý định giữ hàng
-    Note over B,DB: Nếu không nhận diện trùng, có thể tạo R-2
+    C->>A: POST reserve inventory, operation O-128
+    A->>DB: Create reservation R-1 and update stock
+    DB-->>A: Commit succeeds
+    A--xC: Response fails to reach client
+    Note over C: Client only knows it timed out
+    C->>B: Retry same reservation intent
+    Note over B,DB: Without deduplication, may create R-2
 ```
 
-Client có ít nhất ba khả năng cần xét khi timeout:
+A client has at least three possibilities to consider upon timeout:
 
-1. Server chưa nhận request.
-2. Server đang xử lý.
-3. Server đã hoàn tất nhưng response không tới được client.
+1. The server never received the request.
+2. The server is still processing it.
+3. The server finished processing, yet the response failed to reach the client.
 
-Đổi Pod không giúp client phân biệt ba trạng thái đó. Hủy chờ ở phía client cũng không tự rollback giao dịch đã commit hoặc bảo đảm server dừng xử lý.
+Switching Pods does not help the client distinguish those three states. Canceling the wait on the client also does not roll back a committed transaction or guarantee the server stopped processing.
 
-Đây là lý do thao tác ghi cần một giao thức phục hồi kết quả hoặc chống trùng. Tăng số replica chỉ tăng số nơi có thể nhận request, không giải quyết tính duy nhất của tác dụng nghiệp vụ.
+This is why write operations require a result-recovery or deduplication protocol. Increasing replica count only increases places that can receive requests; it does not solve uniqueness of business side effects.
 
-## 3. “Instance khác” có ý nghĩa gì trong Kubernetes?
+## 3. What does “another instance” mean in Kubernetes?
 
-Theo [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html), hai chế độ POD và SERVICE có tập đích khác nhau.
+According to [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html), POD and SERVICE modes have different target sets.
 
 ### 3.1. POD
 
-Ở đường POD, DiscoveryClient cung cấp các instance endpoint. Với backend thông thường, client có thể chọn lần đầu `10.244.1.10:8080`, rồi lần sau chọn `10.244.2.11:8080`.
+On the POD path, DiscoveryClient supplies endpoint instances. With a typical backend, the client may select `10.244.1.10:8080` first and `10.244.2.11:8080` next.
 
-Trong ngữ cảnh này, việc đổi `ServiceInstance` có thể tương ứng với đổi Pod thực sự. Cần quan sát địa chỉ endpoint và danh tính Pod để xác nhận.
+In this context, changing `ServiceInstance` can correspond to changing the actual Pod. Inspect endpoint addresses and Pod identities to confirm.
 
-Nếu tập ứng viên chỉ có một instance, không có bản sao khác để chuyển tới. Nếu cache discovery còn dữ liệu cũ, lần retry cũng có thể chọn một đích đã lỗi hoặc đang kết thúc.
+If the candidate set holds only one instance, there is no other replica to shift to. If the discovery cache holds stale data, a retry may also pick a failed or terminating target.
 
 ### 3.2. SERVICE
 
-Ở đường SERVICE, instance mà phía Spring chọn có thể là địa chỉ DNS của Kubernetes Service:
+On the SERVICE path, the instance chosen on the Spring side can be the DNS address of a Kubernetes Service:
 
 ```text
 inventory.shop.svc.cluster.local:80
 ```
 
-Đằng sau địa chỉ đó, cơ chế mạng Kubernetes mới chọn backend cho kết nối. Chọn lại một ServiceInstance không phải bảo đảm chọn được một Pod khác.
+Behind that address, Kubernetes networking selects the backend for the connection. Re-selecting a ServiceInstance is not a guarantee of picking a different Pod.
 
-Khi chỉ có một Service ứng viên, phía Spring không có danh sách Pod để loại trực tiếp Pod vừa xử lý lỗi. Connection reuse, session affinity và cách vận hành dataplane cũng có thể khiến các lần gọi tiếp tục tới cùng backend.
+When only one Service candidate exists, Spring has no Pod list to directly exclude the Pod that just failed. Connection reuse, session affinity, and dataplane behavior can also send subsequent calls to the same backend.
 
-| Điều cần chứng minh | POD | SERVICE |
+| What must be proved | POD | SERVICE |
 | --- | --- | --- |
-| Phía Spring chọn đích khác | So sánh endpoint/instance được chọn | So sánh Service được chọn |
-| Backend cuối khác Pod | Có thể đối chiếu với endpoint | Cần quan sát backend thực tế |
-| Không lặp nghiệp vụ | Cần cơ chế lũy đẳng | Vẫn cần cơ chế lũy đẳng |
+| Spring side picked a different target | Compare selected endpoints/instances | Compare selected Services |
+| Final backend is a different Pod | Can cross-check with endpoint | Must observe actual backend |
+| No duplicate business side effects | Requires idempotency mechanism | Still requires idempotency mechanism |
 
-Không coi việc chuyển từ POD sang SERVICE là biện pháp chống thực thi trùng.
+Do not treat switching from POD to SERVICE as a duplicate-execution safeguard.
 
-## 4. Retry cùng instance và retry sang instance mới
+## 4. Same-instance retry vs. next-instance retry
 
-Spring Cloud LoadBalancer phân biệt hai giới hạn:
+Spring Cloud LoadBalancer distinguishes two limits:
 
-- `max-retries-on-same-service-instance`: số retry trên instance đã chọn.
-- `max-retries-on-next-service-instance`: số retry đi qua lần lựa chọn instance tiếp theo.
+- `max-retries-on-same-service-instance`: retries on the already selected instance.
+- `max-retries-on-next-service-instance`: retries going through a subsequent instance selection.
 
-Các số này đếm retry, không đếm request đầu tiên. Với chính sách không retry cùng instance và chỉ một lần lựa chọn tiếp theo:
+These numbers count retries, not the initial request. With a policy of zero same-instance retries and one next-instance selection:
 
 ```text
-Request đầu tiên: 1
-Retry cùng instance: 0
-Retry qua lần chọn tiếp theo: tối đa 1
+Initial request: 1
+Same-instance retries: 0
+Next-selection retries: max 1
 
-→ tối đa 2 attempt ở tầng retry LoadBalancer này
+→ max 2 attempts at this LoadBalancer retry layer
 ```
 
-Giới hạn trên không bao gồm retry của gateway, service mesh, HTTP transport, SDK hoặc caller bên ngoài. Nếu có những lớp đó, phải tính và quan sát riêng.
+The limit above excludes retries in gateways, service meshes, HTTP transports, SDKs, or external callers. When those layers exist, account for and observe them separately.
 
-Tài liệu [Retrying Failed Requests](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#retrying-failed-requests) mô tả `RetryAwareServiceInstanceListSupplier` để tránh instance vừa được chọn khi có ứng viên khác. Thuộc tính liên quan là:
+The [Retrying Failed Requests](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/common-abstractions.html#retrying-failed-requests) documentation describes `RetryAwareServiceInstanceListSupplier` to avoid the previously selected instance when other candidates exist. The relevant property is:
 
 ```yaml
 spring:
@@ -120,13 +120,13 @@ spring:
         avoid-previous-instance: true
 ```
 
-Đây là hành vi trong ngữ cảnh retry, không phải danh sách cấm dùng chung cho mọi request. Nó cũng không bảo đảm mọi attempt trong chuỗi dài đều tới một Pod chưa từng được thử: sau A rồi B, một lần chọn tiếp có thể lại là A tùy chính sách và tập ứng viên.
+This operates within the retry context, not as a shared blocklist across all requests. Nor does it guarantee every attempt in a long chain hits a never-before-tried Pod: after A then B, a later selection may return to A depending on policy and candidate set.
 
-Nếu dùng supplier tùy chỉnh, cần kiểm tra chuỗi supplier có tiếp nhận ngữ cảnh request và còn thực hiện hành vi tránh instance cũ hay không.
+When using a custom supplier, verify the supplier chain receives the request context and still preserves previous-instance avoidance.
 
-## 5. Cấu hình mẫu cho đường GET chỉ đọc
+## 5. Sample configuration for a read-only GET path
 
-Ví dụ sử dụng WebClient reactive và starter Fabric8 trong dự án Spring Boot có Spring Cloud BOM tương thích:
+Example using reactive WebClient and the Fabric8 starter in a Spring Boot project with a compatible Spring Cloud BOM:
 
 ```xml
 <dependency>
@@ -139,7 +139,7 @@ Ví dụ sử dụng WebClient reactive và starter Fabric8 trong dự án Sprin
 </dependency>
 ```
 
-Ứng dụng minh họa chỉ sử dụng chính sách này để đọc dữ liệu `inventory`. Đối chiếu thuộc tính với nhánh tài liệu đúng bộ phiên bản dự án trước khi triển khai:
+The illustrative application uses this policy solely to read `inventory` data. Cross-check properties against the documentation branch matching your project's version suite before deploying:
 
 ```yaml
 spring:
@@ -174,37 +174,37 @@ spring:
           jitter: 0.5
 ```
 
-Các giá trị là lựa chọn của bài thực hành, không phải khuyến nghị áp dụng giống nhau cho mọi hệ thống.
+Values are lab choices, not universal recommendations for every system.
 
-### Ý nghĩa các quyết định
+### Meaning of the decisions
 
-| Cấu hình | Mục đích trong ví dụ |
+| Configuration | Purpose in the example |
 | --- | --- |
-| `mode: POD` | Có góc nhìn endpoint khi thử đổi bản sao |
-| Retry cùng instance bằng 0 | Không chủ động dành lượt retry cho cùng đích |
-| Retry lần chọn tiếp theo bằng 1 | Giữ số attempt ở tầng LoadBalancer nhỏ |
-| `avoid-previous-instance: true` | Tránh đích vừa chọn nếu có ứng viên khác |
-| `retryable-status-codes: [503]` | Minh họa một mã lỗi tạm thời đã được chọn có chủ ý |
-| Backoff có giới hạn và jitter | Giãn thời điểm thử lại, giảm việc nhiều caller cùng dồn request |
-| Không retry mọi exception | Tránh biến mọi lỗi cấu hình, lập trình hoặc nghiệp vụ thành lý do thử lại |
+| `mode: POD` | Provides endpoint-level visibility when trying another replica |
+| Same-instance retries = 0 | Does not proactively spend retry attempts on the same target |
+| Next-selection retries = 1 | Keeps attempt count at the LoadBalancer layer small |
+| `avoid-previous-instance: true` | Avoids the just-chosen target when another candidate exists |
+| `retryable-status-codes: [503]` | Illustrates an intentionally selected transient status code |
+| Bounded backoff with jitter | Spaces out retries and reduces synchronized bursts across callers |
+| Do not retry all exceptions | Avoids turning config, programming, or business errors into retry triggers |
 
-HTTP 503 không bảo đảm thao tác ghi chưa xảy ra. Trong ví dụ GET đúng ngữ nghĩa chỉ đọc, việc lặp request dễ kiểm soát hơn; với POST phải xét hợp đồng riêng.
+HTTP 503 does not guarantee a write operation did not occur. In a truly read-only GET example, repeating requests is easier to control; for POST, evaluate its own contract.
 
-### Phạm vi và implementation có ảnh hưởng
+### Scope and implementation nuances
 
-Ví dụ dùng cấu hình toàn cục cho ứng dụng thực hành. Trong ứng dụng có nhiều service ID, cần đánh giá và thu hẹp theo client, chẳng hạn tiền tố `spring.cloud.loadbalancer.clients.<serviceId>.retry` ở phiên bản hỗ trợ.
+The example uses global configuration for the lab application. In applications with multiple service IDs, evaluate and scope per client, such as the `spring.cloud.loadbalancer.clients.<serviceId>.retry` prefix on supported versions.
 
-Cơ chế bật retry khác nhau giữa reactive WebClient và blocking RestTemplate. Với WebClient, bài chủ động bật thuộc tính retry; không thêm Spring Retry rồi mặc định nó điều khiển cùng một đường reactive. Cũng không suy ra mọi HTTP client đều dùng chính sách này.
+Retry enablement differs between reactive WebClient and blocking RestTemplate. With WebClient, this lesson explicitly enables retry properties; do not add Spring Retry and assume it drives the same reactive path. Nor should you assume every HTTP client uses this policy.
 
-`retry-on-all-operations: false` thể hiện việc không mở rộng retry theo method một cách đại trà. Không dùng thuộc tính này như bảo đảm chống lặp POST trong mọi nhánh lỗi. Chẳng hạn, [implementation reactive ở Spring Cloud Commons 5.1.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/reactive/RetryableLoadBalancerExchangeFilterFunction.java) kiểm tra method ở nhánh mã trạng thái và lọc exception ở nhánh khác.
+`retry-on-all-operations: false` avoids broadly extending retries across methods. Do not treat this property as an ironclad guard against repeating POST across every error branch. For instance, the [reactive implementation in Spring Cloud Commons 5.1.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/reactive/RetryableLoadBalancerExchangeFilterFunction.java) checks the HTTP method in the status-code branch and filters exceptions in a separate branch.
 
-Vì vậy, với thao tác ghi chưa có hợp đồng chống trùng, dùng một đường client được kiểm soát để không tự retry thao tác đó; xác nhận cả nhánh status code và nhánh exception bằng implementation thực tế. Không chỉ kiểm tra một boolean rồi kết luận POST đã được bảo vệ.
+Therefore, for write operations without a deduplication contract, use a controlled client path that does not auto-retry that operation; verify both the status-code branch and exception branch against the actual implementation. Do not inspect a single boolean and conclude POST is protected.
 
-Giá trị bật backoff trong ví dụ là `true`; cấu trúc thuộc tính và việc áp dụng backoff được thể hiện trong [LoadBalancerProperties của Commons 5.1.0](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerProperties.java).
+Backoff is enabled with `true` in the example; the property structure and backoff application appear in [Commons 5.1.0 LoadBalancerProperties](https://github.com/spring-cloud/spring-cloud-commons/blob/v5.1.0/spring-cloud-commons/src/main/java/org/springframework/cloud/client/loadbalancer/LoadBalancerProperties.java).
 
-## 6. WebClient chỉ cung cấp thao tác đọc
+## 6. WebClient exposing only read operations
 
-Khai báo builder được tích hợp LoadBalancer và cấu hình timeout kết nối, response:
+Declare a LoadBalancer-integrated builder and configure connect and response timeouts:
 
 ```java
 package example.retry;
@@ -235,7 +235,7 @@ public class InventoryReadConfiguration {
 }
 ```
 
-Client chỉ có phương thức GET:
+Client with only a GET method:
 
 ```java
 package example.retry;
@@ -269,64 +269,64 @@ public class InventoryReadClient {
 }
 ```
 
-Các lớp nằm trong phạm vi component scan của ứng dụng Spring Boot đã cấu hình discovery. Backend phải có API `GET /stocks/{sku}`, Service và endpoint hợp lệ, cùng quyền đọc discovery và đường mạng phù hợp.
+These classes sit within the component scan scope of a Spring Boot application configured for discovery. The backend must expose `GET /stocks/{sku}`, valid Service and endpoints, plus proper discovery read permissions and network connectivity.
 
-Địa chỉ `http://inventory` là service ID cho builder đã tích hợp. Nếu thay bằng Pod IP đã được chọn và giữ cố định URL đó, một cơ chế retry HTTP bên ngoài không tự có đủ thông tin để đổi bản sao.
+The address `http://inventory` is the service ID for the integrated builder. If replaced with a previously selected Pod IP and pinned to that URL, an external HTTP retry mechanism lacks the information needed to switch replicas.
 
-Không thêm `.retry()` hoặc `.retryWhen(...)` bao ngoài ví dụ chỉ để “chắc chắn retry”. Việc đó có thể tạo thêm vòng retry độc lập, làm số attempt lớn hơn giới hạn đã cấu hình tại LoadBalancer.
+Do not wrap the example in `.retry()` or `.retryWhen(...)` just “to make sure retries happen.” That can add an independent retry loop, pushing total attempts above the limit configured in LoadBalancer.
 
-Theo [Reactor Netty HTTP Client](https://projectreactor.io/docs/netty/release/reference/http-client.html#_timeout_configuration), timeout kết nối, timeout response và timeout trên toàn chuỗi có phạm vi khác nhau. `responseTimeout` không nên được coi là giới hạn toàn bộ một attempt gồm cả chờ pool, phân giải DNS và các giai đoạn khác.
+Per [Reactor Netty HTTP Client](https://projectreactor.io/docs/netty/release/reference/http-client.html#_timeout_configuration), connect timeout, response timeout, and whole-chain timeout have different scopes. `responseTimeout` should not be treated as a bound on an entire attempt including pool wait, DNS resolution, and other stages.
 
-`.timeout(1500ms)` ở cuối ví dụ giới hạn thời gian chờ của chuỗi trả kết quả này, bao gồm những lần retry nằm bên trong nó. Nó không bảo đảm mỗi timeout sẽ kích hoạt retry ở filter LoadBalancer, và không bảo đảm server ngừng xử lý khi client hủy chờ.
+`.timeout(1500ms)` at the end of the example bounds the wait time of this result chain, including retries inside it. It does not guarantee every timeout triggers a retry in the LoadBalancer filter, nor does it guarantee the server stops processing when the client stops waiting.
 
-Một lỗi phát sinh khi đọc body sau khi filter đã nhận response có thể nằm ngoài phạm vi retry của filter. Vì vậy, cần xác nhận vị trí exception và loại exception thực tế trước khi mở rộng chính sách.
+An error occurring while reading the body after the filter already received the response may fall outside the filter's retry scope. Confirm the actual exception location and type before widening policies.
 
-## 7. Chọn lỗi nào đáng thử lại?
+## 7. Choosing which errors are worth retrying
 
-| Tình huống | Cách cân nhắc |
+| Situation | How to weigh it |
 | --- | --- |
-| Kết nối tới một endpoint không thiết lập được | Có thể là lỗi cục bộ; xét retry giới hạn nếu còn đích và còn thời gian |
-| 503 tạm thời trên một replica | Có thể thử lại theo hợp đồng endpoint; vẫn xét tính lũy đẳng |
-| Response timeout | Kết quả xử lý có thể chưa rõ; thao tác ghi cần chống trùng hoặc truy vấn trạng thái |
-| 400 do dữ liệu không hợp lệ | Sửa request; lặp nguyên request thường không giúp |
-| 401/403 do credential hoặc quyền | Sửa quan hệ xác thực/phân quyền; không thử hàng loạt Pod |
-| 404/409 theo quy tắc nghiệp vụ | Xử lý theo hợp đồng API, không mặc định là lỗi hạ tầng |
-| 429 hoặc lỗi phụ thuộc dùng chung | Xét giới hạn tải, chỉ dẫn của server và ngân sách retry |
-| Lỗi decode hoặc sai schema response | Kiểm tra tương thích; đổi Pod có thể chỉ che lỗi triển khai |
+| Connection to an endpoint cannot be established | May be a local fault; consider bounded retry if targets and time remain |
+| Transient 503 on one replica | Can retry per endpoint contract; still evaluate idempotency |
+| Response timeout | Processing outcome may be unknown; writes need deduplication or status query |
+| 400 due to invalid input | Fix the request; repeating the identical request usually does not help |
+| 401/403 due to credentials or permissions | Fix auth/authz configuration; do not sweep across Pods |
+| 404/409 per business rules | Handle per API contract; do not assume infrastructure error |
+| 429 or shared dependency failure | Consider load limits, server directives, and retry budget |
+| Decode error or response schema mismatch | Check compatibility; switching Pods may just hide deployment skew |
 
-Không retry mọi 5xx một cách đồng nhất. Nếu cả A và B đều phụ thuộc cùng một database đang quá tải, đổi Pod không loại bỏ nguyên nhân mà còn làm database nhận thêm yêu cầu.
+Do not retry all 5xx responses uniformly. If both A and B depend on the same overloaded database, switching Pods does not remove the cause and adds load to the database.
 
-Nếu API cung cấp `Retry-After`, chính sách cần hiểu ý nghĩa chỉ dẫn đó và deadline còn lại. Chỉ thêm 429 hoặc 503 vào danh sách mã retry không chứng minh client đã tự chờ theo `Retry-After`.
+If an API supplies `Retry-After`, the policy must understand that directive and remaining deadline. Merely adding 429 or 503 to the retryable status list does not prove the client automatically waits for `Retry-After`.
 
-Exception cũng cần được phân loại theo client thực tế: lỗi transport có thể được bọc trong exception khác. Khi hết lượt retry, lỗi trả về còn có thể là lỗi bao ngoài. Không biến mọi exception thành dữ liệu thành công mặc định vì như vậy caller mất thông tin về kết quả chưa xác định.
+Exceptions must also be classified per actual client: transport errors may be wrapped inside another exception. When retries are exhausted, the surfaced error may also be a wrapper exception. Never convert every exception into default success data, because the caller loses information about uncertain outcomes.
 
-## 8. Lũy đẳng là tính chất của tác dụng được yêu cầu
+## 8. Idempotency is a property of the intended effect
 
-Theo [HTTP Semantics, RFC 9110 mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2), lũy đẳng nghĩa là nhiều request giống nhau có cùng tác dụng được yêu cầu trên server như một request. Điều đó không bắt buộc các response giống nhau từng byte.
+Per [HTTP Semantics, RFC 9110 section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2), idempotency means multiple identical requests have the same intended effect on the server as a single request. It does not require byte-for-byte identical responses.
 
-Ví dụ:
+Examples:
 
-| Thao tác | Phân tích tính lũy đẳng |
+| Operation | Idempotency analysis |
 | --- | --- |
-| GET đọc tồn kho | Có ngữ nghĩa lũy đẳng khi API thực sự chỉ đọc theo hợp đồng |
-| PUT đặt trạng thái tài nguyên thành một giá trị xác định | Có thể lặp cùng ý định mà không cộng dồn tác dụng |
-| DELETE cùng một tài nguyên | Có ngữ nghĩa lũy đẳng dù lần sau có thể trả kết quả khác |
-| POST tạo một phiếu giữ hàng mới | Mặc định có khả năng tạo thêm phiếu mỗi lần gọi |
-| PATCH “tăng số lượng thêm 1” | Lặp có thể cộng thêm nhiều lần; không tự lũy đẳng |
+| GET reading stock | Has idempotent semantics when the API truly only reads per contract |
+| PUT setting resource state to a definite value | Can repeat the same intent without compounding effects |
+| DELETE the same resource | Has idempotent semantics even though later calls may return a different status |
+| POST creating a new inventory reservation | By default risks creating another reservation per call |
+| PATCH “increment quantity by 1” | Repeating can add multiple times; not inherently idempotent |
 
-Một GET được lập trình để “đọc rồi trừ kho” vẫn nguy hiểm khi lặp dù tên method là GET. Ngược lại, một POST có thể được thiết kế chống trùng bằng giao thức của ứng dụng; chỉ đổi tên method không tạo ra giao thức đó.
+A GET coded to “read and decrement stock” is still unsafe to repeat despite its GET method name. Conversely, a POST can be made deduplicating via an application-level protocol; changing the method name alone does not create that protocol.
 
-Đối với PUT hoặc DELETE trong hệ thống có cập nhật đồng thời, còn cần xác định request cũ có được áp dụng sau một cập nhật mới hay không. Version hoặc điều kiện như `If-Match` có thể phục vụ kiểm soát đồng thời; đây là vấn đề cần xét thêm ngoài việc cùng request bị gửi lại.
+For PUT or DELETE in systems with concurrent updates, also determine whether an older request may overwrite a newer update. Versions or preconditions like `If-Match` provide concurrency control; this is an extra concern beyond re-sending the same request.
 
-### Lũy đẳng không đồng nghĩa cùng response
+### Idempotency does not mean identical responses
 
-Lần DELETE đầu có thể trả 204, lần sau trả 404, trong khi trạng thái mong muốn cuối cùng vẫn là tài nguyên đã được xóa.
+The first DELETE may return 204 and the next 404, while the desired final state remains that the resource is deleted.
 
-Đối với API tạo phiếu giữ hàng có cơ chế trả kết quả cũ, hợp đồng có thể quy định phát lại cùng mã phiếu và nội dung nghiệp vụ. Những header như thời điểm xử lý hoặc thông tin trace có thể khác. Phải công bố điều gì được giữ ổn định thay vì yêu cầu “hai HTTP response giống tuyệt đối”.
+For a reservation-creation API that replays prior results, the contract can specify replaying the same reservation ID and business payload. Headers such as processing timestamp or trace metadata may differ. Specify what stays invariant instead of demanding “two strictly identical HTTP responses.”
 
-## 9. Thiết kế POST với khóa lũy đẳng dùng chung
+## 9. Designing POST with a shared idempotency key
 
-Ví dụ quy ước API của ứng dụng:
+Example application API convention:
 
 ```http
 POST /reservations HTTP/1.1
@@ -340,59 +340,59 @@ Idempotency-Key: op-6ef56488-42f4-4f40-a664-b0ac85645233
 }
 ```
 
-`Idempotency-Key` ở đây là một hợp đồng do API thiết kế. Spring Cloud Kubernetes không tự lưu khóa hoặc ngăn tạo bản ghi trùng khi thấy header này.
+`Idempotency-Key` here is an application-designed API contract. Spring Cloud Kubernetes does not automatically store keys or prevent duplicate records when it sees this header.
 
-### 9.1. Sinh khóa một lần cho thao tác logic
+### 9.1. Generating a key once per logical operation
 
-Caller tạo khóa khi bắt đầu ý định giữ hàng và giữ nguyên khóa đó cho các attempt, kể cả lần gửi lại sau khi tiến trình caller được phục hồi nếu thao tác còn đang được theo dõi.
-
-```text
-Bắt đầu thao tác O-128
-    key = tạo một lần
-    payload = cố định cho thao tác
-
-attempt 1 → key cũ, payload cũ
-attempt 2 → key cũ, payload cũ
-truy vấn phục hồi → tham chiếu cùng thao tác
-```
-
-Nếu tạo một UUID mới trong mỗi vòng retry, server sẽ thấy các thao tác khác nhau. Nếu người dùng thực sự yêu cầu thêm một lần giữ hàng độc lập, caller cần khóa mới cho ý định mới.
-
-Key không thay quyền truy cập. Server vẫn xác thực caller và kiểm tra caller có quyền thao tác hoặc đọc kết quả tương ứng.
-
-### 9.2. Xác định phạm vi khóa
-
-Một bản ghi chống trùng có thể được định danh bởi:
+The caller generates the key when initiating the reservation intent and keeps that same key across attempts, including re-submissions after caller process recovery while the operation is still tracked.
 
 ```text
-(tenant hoặc chủ thể hợp lệ, loại thao tác, idempotency key)
+Start operation O-128
+    key = generated once
+    payload = fixed for the operation
+
+attempt 1 → same key, same payload
+attempt 2 → same key, same payload
+recovery query → references the same operation
 ```
 
-Ví dụ loại thao tác là `CREATE_RESERVATION_V1`. Không dùng khóa toàn cục theo cách khiến tenant khác có thể vô tình nhận hoặc đoán kết quả của nhau.
+If a fresh UUID is generated inside each retry iteration, the server sees distinct operations. If the user genuinely requests an additional independent reservation, the caller needs a new key for the new intent.
 
-Server lưu fingerprint của dữ liệu có ý nghĩa: order ID, SKU, quantity và các trường ảnh hưởng nghiệp vụ. Cách chuẩn hóa dữ liệu và phiên bản fingerprint phải rõ ràng; không băm JSON theo một thứ tự tùy ý rồi coi mọi cách biểu diễn tương đương đều khác nhau.
+A key does not replace access control. The server still authenticates the caller and checks whether the caller is authorized to execute the operation or read its result.
 
-Cùng key nhưng payload có ý nghĩa khác phải bị từ chối hoặc xử lý theo hợp đồng xung đột đã công bố. Không trả kết quả cũ như thể request mới đã được thực hiện.
+### 9.2. Scoping the key
 
-### 9.3. Mọi Pod cần cùng nhìn thấy trạng thái chống trùng
+A deduplication record can be keyed by:
+
+```text
+(tenant or valid principal, operation type, idempotency key)
+```
+
+For example, operation type `CREATE_RESERVATION_V1`. Never use global keys in a way that allows different tenants to accidentally collide on or guess each other's results.
+
+The server stores a fingerprint of meaningful payload fields: order ID, SKU, quantity, and fields affecting business semantics. Data canonicalization and fingerprint versioning must be explicit; do not hash raw JSON with arbitrary key ordering and treat equivalent representations as different.
+
+Same key with a semantically different payload must be rejected or handled per a documented conflict contract. Never replay the old result as if the new request had been executed.
+
+### 9.3. Every Pod must see the same deduplication state
 
 ```mermaid
 flowchart LR
-    C["Caller giữ nguyên key"] --> A["Pod A"]
+    C["Caller keeps same key"] --> A["Pod A"]
     C --> B["Pod B"]
-    A --> S["Kho dữ liệu dùng chung có ràng buộc duy nhất"]
+    A --> S["Shared data store with unique constraint"]
     B --> S
 ```
 
-Một `ConcurrentHashMap` trong Pod A không giúp Pod B nhận ra request trước đó. Cache trong bộ nhớ còn mất khi Pod restart hoặc khi scale replica.
+A `ConcurrentHashMap` in Pod A will not help Pod B recognize the earlier request. In-memory caches are also lost on Pod restarts or replica scaling.
 
-Cần một cơ chế lưu trữ và phối hợp phù hợp với ranh giới nghiệp vụ. Với ví dụ giữ hàng nằm trong một database giao dịch, có thể đặt bản ghi chống trùng và thay đổi tồn kho trong cùng database để kiểm soát tính nguyên tử.
+You need a storage and coordination mechanism aligned with business boundaries. When reservations live inside a transactional database, placing the deduplication record and stock changes in the same database provides atomicity.
 
-ConfigMap không phải nơi lưu khóa chống trùng theo request. Secret cũng không phải kho giao dịch cho kết quả thao tác. Configuration Watcher phục vụ cập nhật cấu hình, không giải quyết việc hai Pod cùng xử lý một ý định.
+ConfigMap is not a store for per-request idempotency keys. Secret is not a transaction store for operation outcomes either. Configuration Watcher serves configuration updates, not coordinating two Pods handling the same intent.
 
-## 10. Ví dụ giao dịch chống trùng ở phía server
+## 10. Server-side deduplication transaction example
 
-Schema PostgreSQL minh họa:
+Illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE reservation_idempotency (
@@ -411,11 +411,11 @@ CREATE TABLE reservation_idempotency (
 );
 ```
 
-Schema chỉ minh họa phần chống trùng, không bao gồm bảng tồn kho, bảng phiếu và toàn bộ ràng buộc nghiệp vụ.
+This schema illustrates only the deduplication table; it omits stock tables, reservation tables, and full business constraints.
 
-Đặt unique key trong database để xử lý cạnh tranh. Kiểu “SELECT chưa thấy, rồi INSERT” ở code ứng dụng không đủ: A và B có thể cùng đọc thấy chưa có bản ghi.
+Enforce a unique key in the database to handle concurrency. Application-level “SELECT if missing, then INSERT” is insufficient: A and B can both observe no existing row.
 
-Một thao tác giữ chỗ khóa có thể dùng:
+A key-claim operation can use:
 
 ```sql
 INSERT INTO reservation_idempotency (
@@ -431,204 +431,204 @@ DO NOTHING
 RETURNING idempotency_key;
 ```
 
-Các giá trị bắt đầu bằng `:` là tham số bind của tầng truy cập dữ liệu, không phải chuỗi để nội suy vào SQL. [PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html) mô tả hành vi unique conflict và `ON CONFLICT`; cơ chế đó chỉ là một phần của giao dịch nghiệp vụ.
+Values prefixed with `:` are data-access bind parameters, not strings to interpolate into SQL. [PostgreSQL INSERT](https://www.postgresql.org/docs/current/sql-insert.html) describes unique conflicts and `ON CONFLICT` behavior; that mechanism is only one part of the business transaction.
 
-### 10.1. Luồng đơn giản khi toàn bộ thay đổi ở cùng database
+### 10.1. Simple flow when all changes live in the same database
 
 ```text
-Xác thực caller, xác định tenant và chuẩn hóa payload
-Bắt đầu transaction
+Authenticate caller, identify tenant, and canonicalize payload
+Begin transaction
 
-Thử chèn bản ghi chống trùng bằng unique key
+Attempt to insert deduplication row using unique key
 
-Nếu chèn được:
-    Thực hiện kiểm tra và cập nhật tồn kho
-    Tạo phiếu giữ hàng R-1
-    Lưu reservation_id, response và state = COMPLETED
-    Commit cùng transaction
-    Trả kết quả đã commit
+If inserted:
+    Check and update stock
+    Create reservation R-1
+    Save reservation_id, response, and state = COMPLETED
+    Commit the same transaction
+    Return committed result
 
-Nếu key đã tồn tại:
-    Đọc kết quả đã được commit của key đó
-    Kiểm tra request_hash
-    Nếu cùng ý định và COMPLETED:
-        Trả kết quả tương ứng R-1
-    Nếu payload khác:
-        Trả lỗi xung đột theo hợp đồng
-    Nếu chưa thể xác định kết quả:
-        Chờ có giới hạn hoặc trả trạng thái xử lý theo hợp đồng
+If key already exists:
+    Read committed result for that key
+    Verify request_hash
+    If same intent and COMPLETED:
+        Return corresponding result R-1
+    If payload differs:
+        Return conflict error per contract
+    If result cannot be determined yet:
+        Wait boundedly or return in-progress status per contract
 ```
 
-Với mô hình này, không commit riêng bản ghi `IN_PROGRESS` rồi mới bắt đầu cập nhật tồn kho trong transaction khác. Mục tiêu là thay đổi nghiệp vụ và kết quả chống trùng cùng được commit hoặc cùng rollback.
+In this model, do not commit an `IN_PROGRESS` row separately before starting stock updates in another transaction. The goal is for business changes and the deduplication outcome to commit together or roll back together.
 
-Khi A và B cạnh tranh cùng key, cơ chế unique/locking có thể làm một transaction phải chờ. Phải chọn isolation, thời hạn chờ và cách đọc lại phù hợp. Nếu transaction bị hủy bởi lỗi cạnh tranh, cần thực hiện bước đọc/phục hồi trong ngữ cảnh transaction hợp lệ; không tiếp tục dùng một transaction đã lỗi.
+When A and B contend on the same key, unique/locking mechanics may block one transaction. Choose isolation levels, wait timeouts, and re-read logic carefully. If a transaction aborts due to concurrency conflict, perform recovery reads inside a valid transaction context; never keep using an aborted transaction.
 
-Nếu không đọc được bản ghi sau xung đột trong điều kiện hiện tại, không được mặc định mình có quyền thực hiện nghiệp vụ lần nữa. Phải giải quyết trạng thái quan sát hoặc báo kết quả chưa xác định theo hợp đồng.
+If the row cannot be read after a conflict under current conditions, do not assume permission to execute the business operation again. Resolve the observed state or report an indeterminate outcome per contract.
 
-### 10.2. Những cửa sổ lỗi cần đóng
+### 10.2. Failure windows to close
 
-| Điểm xảy ra lỗi | Hành vi mong muốn trong mô hình một transaction |
+| Failure point | Desired behavior in single-transaction model |
 | --- | --- |
-| Trước khi commit | Thay đổi nghiệp vụ và bản ghi chưa hoàn tất cùng rollback |
-| Sau commit nhưng trước response | Retry đọc kết quả đã lưu và trả cùng phiếu |
-| Hai Pod nhận cùng key đồng thời | Chỉ một bên sở hữu lần thực hiện nghiệp vụ; bên kia đi theo luồng trùng |
-| Cùng key, payload khác | Không chạy thao tác mới bằng kết quả của payload cũ |
-| Pod xử lý chết sau commit | Pod khác phục hồi từ kho dữ liệu dùng chung |
+| Before commit | Business changes and incomplete record roll back together |
+| After commit but before response | Retry reads saved result and returns the same reservation |
+| Two Pods receive same key concurrently | Only one owns execution; the other follows duplicate flow |
+| Same key, different payload | Never executes new operation using old payload's outcome |
+| Processing Pod crashes after commit | Another Pod recovers from shared data store |
 
-Đặc biệt tránh chuỗi sau:
+Specifically avoid this sequence:
 
 ```text
-Commit trừ kho
-    → Pod chết
-    → chưa ghi kết quả chống trùng
-    → Pod khác thấy thiếu kết quả và trừ tiếp
+Commit stock deduction
+    → Pod dies
+    → deduplication result not yet saved
+    → another Pod sees missing result and deducts again
 ```
 
-Đây là khoảng hở mà việc chỉ lưu “đã làm” sau thao tác nghiệp vụ có thể tạo ra.
+This is the gap created when recording “done” only after the business transaction.
 
-### 10.3. Khi có hệ thống ngoài transaction
+### 10.3. When external systems sit outside the transaction
 
-Nếu thao tác còn gửi sự kiện, gọi một dịch vụ khác hoặc thực hiện tác dụng ngoài database, transaction nội bộ không tự bao trùm tất cả.
+If the operation also emits events, calls another service, or triggers external side effects, a local database transaction does not span everything automatically.
 
-Có thể cần outbox, mã thao tác dùng chung ở hệ thống nhận và cơ chế xử lý trùng tại consumer. Nếu commit `IN_PROGRESS` để xử lý dài hoặc bất đồng bộ, phải thiết kế quyền sở hữu, phục hồi sau lỗi và cách ngăn worker cũ tiếp tục ghi sau khi mất quyền xử lý.
+You may need an outbox, shared operation IDs in downstream systems, and consumer-side deduplication. If committing `IN_PROGRESS` for long or async processing, design ownership, crash recovery, and fencing so stale workers cannot keep writing after losing ownership.
 
-Không khẳng định “exactly once” cho toàn bộ luồng chỉ vì bảng chống trùng có unique key. Bảo đảm thực tế phải được mô tả theo từng ranh giới lưu trữ và hệ thống tham gia.
+Never claim “exactly once” for an entire pipeline merely because a deduplication table has a unique key. Real guarantees must be stated per storage boundary and participating system.
 
-## 11. Thời hạn lưu kết quả và cách phục hồi
+## 11. Result retention period and recovery
 
-Khóa chống trùng có một khoảng thời gian được hỗ trợ. Nếu server xóa bản ghi quá sớm, một retry đến muộn có thể lại được hiểu là thao tác mới.
+An idempotency key has a supported retention window. If the server deletes records too early, a late retry can be misread as a new operation.
 
-Cần thống nhất:
+Agree on:
 
-- Caller có thể gửi lại trong bao lâu, kể cả sau restart hoặc mất kết nối dài.
-- Server giữ key và kết quả trong bao lâu.
-- Kết quả nào được lưu, chẳng hạn thành công hoặc một số lỗi nghiệp vụ đã hoàn tất.
-- Cách truy vấn trạng thái khi hết deadline nhưng kết quả chưa rõ.
-- Hành vi khi key đã hết hạn hoặc cùng key được dùng lại.
+- How long the caller may resubmit, including after restarts or extended disconnects.
+- How long the server retains keys and results.
+- Which outcomes are stored, such as success or completed business rejections.
+- How to query status when deadlines expire with an unclear outcome.
+- Behavior when a key expires or the same key is reused.
 
-Chỉ lưu TTL dài hơn một lần timeout HTTP là chưa đủ. Khoảng phục hồi có thể còn gồm tác vụ nền, queue hoặc lần gửi lại của người dùng.
+Keeping a TTL slightly longer than one HTTP timeout is not enough. Recovery windows may also involve background jobs, queues, or user retries.
 
-Với thao tác tạo phiếu, có thể cung cấp API tra cứu theo mã thao tác đã được xác thực. Khi caller không biết POST trước đã thành công chưa, truy vấn kết quả có thể hợp lý hơn tiếp tục gửi thao tác tạo mới bằng key khác.
+For creation operations, provide an authenticated lookup API by operation ID. When a caller does not know whether an earlier POST succeeded, querying the outcome is safer than sending a fresh create request with a new key.
 
-Nếu hết mọi lượt retry, caller nên nhận lỗi phù hợp hoặc trạng thái “kết quả chưa xác định” theo hợp đồng. Không trả “không tạo phiếu” nếu hệ thống chưa chứng minh được điều đó.
+Once all retries are exhausted, the caller should receive an appropriate error or an “outcome unknown” state per contract. Never report “not created” unless the system has proved it.
 
-## 12. Ngân sách thời gian và khuếch đại tải
+## 12. Time budgets and load amplification
 
-Retry chỉ có ích khi còn thời gian và hệ thống còn khả năng phục vụ.
+Retries help only when time remains and the system retains capacity to serve.
 
-Một mô hình ngân sách đơn giản:
+A simple budget model:
 
 ```text
-Tổng thời gian chờ
-    = thời gian các attempt
-    + thời gian backoff
-    + chi phí discovery, pool và xử lý liên quan
+Total wait time
+    = duration of attempts
+    + backoff duration
+    + discovery, pool, and related overhead
 ```
 
-Ví dụ thiết kế một thao tác đọc có deadline 1500 ms. Có thể dành tối đa 500 ms cho mỗi attempt theo giới hạn thực sự áp dụng, khoảng chờ retry và phần dự phòng cho các giai đoạn còn lại. Đây là phân bổ thiết kế; không suy ra chỉ đặt response timeout 500 ms đã chặn được mọi giai đoạn trong 500 ms.
+For instance, designing a read operation with a 1500 ms deadline. You might allocate up to 500 ms per attempt per enforced limits, a retry backoff interval, and headroom for remaining stages. This is a design allocation; do not assume setting a 500 ms response timeout alone caps every stage at 500 ms.
 
-Không bắt đầu retry mới nếu ngân sách còn lại không đủ cho một lần thử có ý nghĩa. Khi deadline tổng kết thúc, việc tiếp tục dồn request nền có thể chỉ tăng tải mà caller không còn dùng được kết quả.
+Do not start another retry if remaining budget is too small for a meaningful attempt. Once the overall deadline expires, continuing background retries only adds load whose results the caller can no longer use.
 
-### Nhiều tầng retry nhân số lần gọi
+### Stacked retry layers multiply request counts
 
-Giả sử một request được gateway thử tối đa hai lượt. Mỗi lượt qua ứng dụng lại được LoadBalancer thử tối đa hai lượt, và SDK phía dưới còn có hai lượt nữa:
+Suppose a gateway retries a request up to two times. Each attempt reaching the application is retried up to twice by LoadBalancer, and a downstream SDK retries twice more:
 
 ```text
-Số lần gọi ở tầng sâu có thể lên tới:
+Calls at the deepest layer can reach:
     2 × 2 × 2 = 8
 ```
 
-Ví dụ minh họa các vòng retry lồng nhau và đều được kích hoạt; không phải công thức mặc định cho mọi thư viện. Cần biết tầng nào thực sự sở hữu retry, các tầng còn lại làm gì và tổng tải cho phép là bao nhiêu.
+This illustrates nested retry loops all active together, not a default formula for every library. Know which layer truly owns retries, what remaining layers do, and what total load is acceptable.
 
-Backoff và jitter giúp giảm đồng bộ thời điểm, nhưng không tạo thêm năng lực database. Kết hợp giới hạn attempt, timeout, giới hạn đồng thời và cơ chế ngừng gọi phù hợp với sự cố.
+Backoff and jitter reduce synchronized spikes, yet create no extra database capacity. Combine attempt caps, timeouts, concurrency limits, and circuit-breaking suited to the failure mode.
 
-## 13. Quan sát attempt và tác dụng nghiệp vụ riêng
+## 13. Observing attempts and business side effects separately
 
-Để chứng minh retry sang bản sao khác hoạt động, cần nhiều hơn response cuối 200.
+Proving retry to another replica works requires more than a final 200 response.
 
-| Dữ liệu cần quan sát | Mục đích |
+| Data to observe | Purpose |
 | --- | --- |
-| Mã thao tác logic ổn định | Nối các attempt thuộc cùng ý định |
-| Số attempt hoặc span của từng lượt | Biết thực tế đã gọi bao nhiêu lần |
-| Service ID, instance được chọn | Biết phía LoadBalancer đã chọn đích nào |
-| Pod thực sự nhận request | Xác nhận thay backend trong đường triển khai |
-| Loại exception, mã trạng thái và thời gian | Xác định điều kiện kích hoạt retry |
-| Kết quả chống trùng và mã phiếu | Biết xử lý mới hay trả lại kết quả đã có |
-| Thay đổi tồn kho thực tế | Kiểm chứng tác dụng nghiệp vụ chỉ xảy ra theo hợp đồng |
+| Stable logical operation ID | Correlates attempts belonging to the same intent |
+| Attempt number or per-attempt span | Shows how many calls actually occurred |
+| Service ID, selected instance | Shows which target LoadBalancer selected |
+| Pod actually receiving request | Confirms backend switch in the deployed path |
+| Exception type, status code, and timing | Identifies what triggered the retry |
+| Deduplication outcome and reservation ID | Shows fresh execution vs. replayed result |
+| Actual stock change | Verifies business side effects matched the contract |
 
-Tách metric “tỷ lệ thành công của thao tác” khỏi “tỷ lệ lỗi của từng attempt”. Nếu chỉ nhìn response cuối, nhiều retry có thể đang che việc một replica hỏng hoặc cache discovery chậm cập nhật.
+Separate the “operation success rate” metric from the “per-attempt error rate” metric. Looking only at final responses allows retries to hide a broken replica or a lagging discovery cache.
 
-Không đưa từng idempotency key vào label metric vì số lượng giá trị sẽ tăng theo request. Log hoặc trace cần kiểm soát dữ liệu nhạy cảm và có thể dùng tham chiếu phù hợp thay vì ghi toàn bộ key, token hoặc payload.
+Do not put individual idempotency keys into metric labels because cardinality grows per request. Logs and traces must protect sensitive data and can use safe references instead of printing full keys, tokens, or payloads.
 
-Trace ID giúp liên kết thông tin quan sát; nó không tự trở thành ràng buộc duy nhất trong database. Tương tự, một header request ID không tự có ngữ nghĩa chống trùng nếu server chưa triển khai hợp đồng đó.
+A Trace ID correlates telemetry; it does not automatically act as a database unique constraint. Likewise, a request ID header carries no deduplication semantics unless the server implements that contract.
 
-## 14. Kịch bản thực hành theo từng loại lỗi
+## 14. Practice scenarios by failure type
 
-Các kịch bản dưới dành cho môi trường thử nghiệm có ít nhất hai backend. Dùng công cụ gây lỗi hoặc cơ chế thử nghiệm được kiểm soát, không mở một endpoint gây lỗi công khai trong triển khai thật.
+The scenarios below are for a test environment with at least two backends. Use fault injection or controlled test mechanisms, never an open fault-triggering endpoint in real deployments.
 
-### 14.1. GET lỗi tạm thời trước khi trả dữ liệu
+### 14.1. Transient GET failure before returning data
 
-Chuẩn bị một endpoint đọc để Pod A trả 503 theo điều kiện thử nghiệm, còn Pod B có thể trả 200. Giữ nguyên service ID và ghi lại lựa chọn của LoadBalancer.
+Prepare a read endpoint so Pod A returns 503 under test conditions while Pod B returns 200. Keep the service ID constant and record LoadBalancer selections.
 
-Quan sát xem có attempt đầu tới A và lần chọn tiếp tới B hay không. Không phụ thuộc vào việc round-robin chắc chắn chọn A trước; điều kiện thử nghiệm phải xác định được đích đầu hoặc ghi nhận đủ dữ liệu để diễn giải.
+Observe whether the first attempt hits A and the next selection hits B. Do not rely on round-robin definitely picking A first; the test setup must control initial targeting or record enough telemetry to interpret runs.
 
-Đối chiếu số attempt ở tầng LoadBalancer với cấu hình. Nếu server nhận nhiều request hơn dự kiến, kiểm tra retry tại transport, proxy và các lớp khác.
+Compare LoadBalancer-layer attempt counts against configuration. If the server receives more requests than expected, inspect retries in transport, proxies, and other layers.
 
-### 14.2. Chỉ còn một instance
+### 14.2. Only one instance remains
 
-Giữ một backend ứng viên. Kích hoạt lỗi phù hợp và quan sát kết quả.
+Leave one backend candidate. Trigger the configured error and observe the outcome.
 
-Mục tiêu là xác nhận hệ thống xử lý được trường hợp không có bản sao thay thế. `avoid-previous-instance` không sinh ra một Pod mới và không thay quy trình scale hoặc cập nhật readiness.
+The goal is verifying the system handles having no fallback replica. `avoid-previous-instance` does not spawn a new Pod and does not replace scaling or readiness workflows.
 
-### 14.3. POST commit thành công rồi mất response
+### 14.3. POST commits then loses response
 
-Dùng API giữ hàng đã có chống trùng. Sau khi transaction commit, mô phỏng response không tới caller. Gửi lại cùng key và cùng payload tới một Pod khác theo đường thử nghiệm được phép.
+Use the deduplication-enabled reservation API. After the transaction commits, simulate the response failing to reach the caller. Resend the same key and payload to another Pod through an authorized test path.
 
-Điều cần chứng minh:
+What must be proved:
 
 ```text
-Có nhiều attempt
-Có thể có nhiều Pod tiếp nhận
-Chỉ có một phiếu giữ hàng cho thao tác
-Tồn kho chỉ thay đổi một lần theo hợp đồng
-Caller nhận lại cùng mã phiếu đã tạo
+Multiple attempts occurred
+Multiple Pods may have handled requests
+Only one reservation exists for the operation
+Stock changed only once per contract
+Caller receives back the same created reservation ID
 ```
 
-Nếu chỉ kiểm tra hai response đều có cùng JSON nhưng tồn kho đã giảm hai lần, cơ chế chưa đạt yêu cầu.
+If you only check that two responses contain matching JSON while stock dropped twice, the mechanism fails the requirement.
 
-### 14.4. Hai request đồng thời cùng key
+### 14.4. Two concurrent requests with the same key
 
-Gửi hai request cùng thao tác vào hai Pod trong thời điểm gần nhau. Xác nhận unique constraint và giao dịch xử lý được cạnh tranh, không chỉ trường hợp request thứ hai đến sau khi request đầu đã hoàn tất.
+Send two requests for the same operation to two Pods nearly simultaneously. Verify the unique constraint and transaction handle contention, not just the case where the second request arrives after the first finished.
 
-Sau đó thử cùng key nhưng quantity khác. Kết quả phải đi theo hợp đồng xung đột, không tạo thêm phiếu hoặc trả nhầm kết quả như thể payload mới đã được chấp nhận.
+Next, test the same key with a different quantity. The result must follow the conflict contract, never creating an extra reservation or misreturning an old result as if the new payload were accepted.
 
-### 14.5. Hết deadline và phục hồi kết quả
+### 14.5. Deadline expiry and result recovery
 
-Tạo tình huống caller hết deadline trong khi server có thể đã hoàn thành. Dùng cơ chế tra cứu thao tác thay vì tạo ngay một key mới.
+Create a scenario where the caller's deadline expires while the server may have completed. Use the operation lookup mechanism rather than immediately creating a new key.
 
-Ghi rõ caller có thể kết luận điều gì. “Client hết thời gian chờ” và “server không tạo phiếu” phải được biểu diễn là hai thông tin khác nhau.
+Document what the caller can conclude. “Client timed out” and “server did not create reservation” must be represented as two distinct facts.
 
-### 14.6. Phụ thuộc dùng chung bị lỗi
+### 14.6. Shared dependency failure
 
-Cho các replica cùng gặp một lỗi phụ thuộc trong môi trường thử nghiệm. Quan sát retry count, lưu lượng và độ trễ.
+Make all replicas hit a shared dependency failure in the test environment. Observe retry counts, traffic volume, and latency.
 
-Nếu đổi Pod không cải thiện kết quả nhưng tăng số request, giảm hoặc ngừng retry theo chính sách thích hợp. Không xem tỷ lệ đổi Pod cao là một chỉ số thành công riêng của hệ thống.
+If switching Pods does not improve outcomes while increasing request load, reduce or stop retries per appropriate policy. Do not treat a high Pod-switching rate as a standalone success metric.
 
-## 15. Giữ ranh giới trách nhiệm khi triển khai
+## 15. Keeping responsibility boundaries clear in deployment
 
-Retry request nghiệp vụ nằm ở HTTP client và chính sách chịu lỗi của ứng dụng. Retry của Kubernetes client khi đọc API, cập nhật ConfigMap/Secret hoặc hoạt động Configuration Watcher là những đường khác; không thay đổi chúng với kỳ vọng request giữ hàng sẽ tự an toàn hơn.
+Business request retries belong in the HTTP client and application resilience policies. Kubernetes client retries when reading APIs, ConfigMap/Secret updates, or Configuration Watcher are separate paths; do not alter them expecting reservation requests to become safer on their own.
 
-Một chính sách retry đủ cụ thể cần ghi lại:
+A concrete retry policy should document:
 
-| Quyết định | Ví dụ trong bài |
+| Decision | Example in this lesson |
 | --- | --- |
-| Thao tác nào được tự retry | GET đọc tồn kho; POST chỉ sau khi có hợp đồng riêng |
-| Lỗi nào kích hoạt | Mã trạng thái và exception đã được chọn, kiểm chứng theo client |
-| Đổi đích ở tầng nào | ServiceInstance endpoint trong POD mode |
-| Giới hạn attempt | Một request đầu và tối đa một retry ở tầng LoadBalancer của ví dụ |
-| Ngân sách thời gian | Deadline tổng, timeout từng giai đoạn và backoff có giới hạn |
-| Cách chống trùng thao tác ghi | Key ổn định, dữ liệu dùng chung và giao dịch phù hợp |
-| Khi kết quả chưa rõ | Truy vấn trạng thái hoặc trả trạng thái theo hợp đồng |
-| Bằng chứng vận hành | Attempt, instance, Pod nhận và tác dụng nghiệp vụ thực tế |
+| Which operations auto-retry | Stock-reading GET; POST only after dedicated contract exists |
+| Which errors trigger retry | Chosen status codes and exceptions, verified per client |
+| Layer where target switches | ServiceInstance endpoint in POD mode |
+| Attempt cap | Initial request plus at most one retry at example's LoadBalancer layer |
+| Time budget | Total deadline, per-stage timeouts, and bounded backoff |
+| Write deduplication method | Stable key, shared store, and appropriate transaction |
+| When outcome is unclear | Query status or report indeterminate state per contract |
+| Operational evidence | Attempts, selected instances, receiving Pods, and real business effect |
 
-Chỉ bật thêm một lượt retry khi đã biết lần lặp đó có ích cho loại lỗi đang xét, còn trong ngân sách và không làm thay đổi ý định nghiệp vụ của caller.
+Enable an extra retry only when you know repeating helps that specific error class, fits within the budget, and preserves the caller's business intent.

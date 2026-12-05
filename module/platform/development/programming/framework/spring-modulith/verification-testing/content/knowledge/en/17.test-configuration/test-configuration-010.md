@@ -1,27 +1,27 @@
-# Cấu hình message broker hoặc event infrastructure
+# Configuring Message Brokers or Event Infrastructure
 
-Một ứng dụng Spring Modulith có thể publish sự kiện `OrderPlaced` từ module `orders` để module `notifications` xử lý. Nếu còn phải gửi thông tin ra hệ thống bên ngoài qua Kafka hoặc RabbitMQ, đội phát triển cần cấu hình **message broker, serializer, routing, cơ chế ghi nhận publication và transaction** sao cho bài kiểm thử chạy ổn định, không kết nối nhầm hạ tầng production và thực sự phát hiện lỗi truyền nhận.
+A Spring Modulith application can publish an `OrderPlaced` event from the `orders` module for the `notifications` module to handle. If it must also send information to external systems via Kafka or RabbitMQ, the team needs to configure **the message broker, serializers, routing, publication tracking, and transactions** so tests run reliably, never connect to production infrastructure by mistake, and genuinely catch delivery bugs.
 
-Những câu hỏi này **khác nhau**: “service có phát Spring application event không?”, “transaction đã commit chưa?”, “event publication registry có theo dõi listener chưa?”, “message đã đến broker chưa?”, “consumer đã xử lý thành công chưa?”. Một bài test chỉ dùng Mockito hoặc `PublishedEvents` không tự trả lời được tất cả.
+These questions are **distinct**: "Did the service publish a Spring application event?", "Did the transaction commit?", "Did the event publication registry track the listener?", "Did the message reach the broker?", "Did the consumer process it successfully?" A test using only Mockito or `PublishedEvents` cannot answer all of them on its own.
 
-Bài thuộc chương **Test configuration** trong **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới kiến trúc bằng `ApplicationModules` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử event/database/tích hợp và tổ chức quality gate CI để ngăn phụ thuộc sai và hồi quy. Chúng ta sẽ học cách cấu hình **message broker hoặc event infrastructure** theo đúng nghĩa của từng lớp, từ Spring event bus nội bộ tới Kafka/RabbitMQ và cơ chế publication bền vững.
+This lesson belongs to the **Test configuration** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**: verifying architectural boundaries with `ApplicationModules` and dependency rules, practicing `@ApplicationModuleTest`, event/database/integration testing, and organizing CI quality gates to prevent invalid dependencies and regressions. We will learn how to configure **message brokers or event infrastructure** at the proper layer, from the internal Spring event bus to Kafka/RabbitMQ and durable publication tracking.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Spring application event**, **transactional event listener**, **Spring Modulith Event Publication Registry** và **broker message**.
-2. Giải thích vì sao `@ApplicationModuleTest` ở chế độ `STANDALONE` có thể kiểm tra producer mà không cần Kafka/RabbitMQ.
-3. Viết test `PublishedEvents` để xác minh event type, ID và payload do module phát.
-4. Dùng `Scenario` khi kiểm tra consumer bất đồng bộ hoặc trạng thái cuối cùng thay vì dùng `Thread.sleep` tùy tiện.
-5. Cấu hình Kafka hoặc RabbitMQ Testcontainers bằng `@ServiceConnection` hay `@DynamicPropertySource`.
-6. Kiểm tra việc **gửi và nhận message qua broker thật** trong môi trường test, đồng thời hiểu giới hạn của bài smoke test này.
-7. Giải thích cách Spring Modulith chọn event externalization, `@Externalized` và routing target.
-8. Hiểu cơ chế ghi nhận publication theo transaction, resubmission, idempotency và những giới hạn của lời hứa “delivery thành công”.
-9. Thiết kế kiểm thử transaction/DB, broker integration và consumer contract mà không đánh đồng các nghĩa vụ.
-10. Đưa `ApplicationModules.verify()` cùng producer, registry, broker và consumer tests vào CI.
+1. Distinguish **Spring application events**, **transactional event listeners**, **Spring Modulith Event Publication Registry**, and **broker messages**.
+2. Explain why `@ApplicationModuleTest` in `STANDALONE` mode can test the producer without Kafka/RabbitMQ.
+3. Write `PublishedEvents` tests to verify event types, IDs, and payloads emitted by a module.
+4. Use `Scenario` when testing asynchronous consumers or eventual state instead of arbitrary `Thread.sleep` calls.
+5. Configure Kafka or RabbitMQ Testcontainers via `@ServiceConnection` or `@DynamicPropertySource`.
+6. Verify **sending and receiving messages through a real broker** in a test environment while understanding the limits of such a smoke test.
+7. Explain how Spring Modulith selects event externalization, `@Externalized`, and routing targets.
+8. Understand transaction-bound publication tracking, resubmission, idempotency, and the limits of "successful delivery" guarantees.
+9. Design transaction/DB tests, broker integration tests, and consumer contract tests without conflating their responsibilities.
+10. Include `ApplicationModules.verify()` alongside producer, registry, broker, and consumer tests in CI.
 
-## 2. Bốn lớp của một luồng sự kiện
+## 2. Four Layers of an Event Flow
 
 ```mermaid
 flowchart LR
@@ -33,29 +33,29 @@ flowchart LR
     C["External consumer"]
     O -->|"Spring event"| L
     O -->|"Spring event"| E
-    O -.->|"Theo dõi publication cho listener phù hợp"| R
-    R -.->|"Hoàn tất / thất bại / resubmit"| E
+    O -.->|"Tracks publication for eligible listeners"| R
+    R -.->|"Complete / fail / resubmit"| E
     E -->|"Broker message"| K --> C
 ```
 
-Sơ đồ là **mô hình khái niệm**, không mô tả trình tự đồng bộ cho mọi trường hợp. Event Publication Registry tích hợp với cơ chế publication của Spring khi dự án cấu hình persistence thích hợp; nó không phải một broker Kafka thu nhỏ. Module `orders` không cần biết URL broker nếu chính hạ tầng integration chịu trách nhiệm externalization.
+The diagram is a **conceptual model**, not a description of synchronous ordering for every case. The Event Publication Registry integrates with Spring's publication mechanism when the project configures matching persistence; it is not a mini Kafka broker. The `orders` module does not need to know the broker URL if integration infrastructure owns externalization.
 
-| Lớp | Công nghệ/ví dụ | Bài test trả lời câu gì? |
+| Layer | Technology/example | What question does the test answer? |
 | --- | --- | --- |
-| **Application event** | `ApplicationEventPublisher`, `OrderPlaced` | Producer có phát event đúng payload không? |
-| **Module listener + transaction** | `@TransactionalEventListener`, `@ApplicationModuleListener` | Listener có chạy sau commit và thực hiện side effect không? |
-| **Publication registry** | `spring-modulith-starter-jdbc`, JPA/MongoDB… | Publication có được ghi, đánh dấu hoàn tất/thất bại và được xử lý lại an toàn không? |
-| **External broker** | Kafka, RabbitMQ/AMQP, JMS | Message có đi tới topic/exchange/queue và consumer có đọc/ack đúng không? |
+| **Application event** | `ApplicationEventPublisher`, `OrderPlaced` | Did the producer emit an event with the right payload? |
+| **Module listener + transaction** | `@TransactionalEventListener`, `@ApplicationModuleListener` | Did the listener run after commit and perform side effects? |
+| **Publication registry** | `spring-modulith-starter-jdbc`, JPA/MongoDB... | Was the publication recorded, marked completed/failed, and safely reprocessed? |
+| **External broker** | Kafka, RabbitMQ/AMQP, JMS | Did the message reach the topic/exchange/queue and did the consumer read/ack properly? |
 
-**Không đồng nghĩa:** `publishEvent(...)` gọi thành công ≠ row publication đã được commit ≠ broker nhận message ≠ consumer xử lý thành công. Mỗi dấu bằng bị bỏ qua có thể trở thành một lỗ hổng trong test suite.
+**Not equivalent:** `publishEvent(...)` succeeding ≠ publication row committed ≠ broker received message ≠ consumer processed successfully. Every skipped equals sign can become a gap in your test suite.
 
-### Hai hướng tích hợp thường gặp
+### Two common integration directions
 
-**Nội bộ ứng dụng:** `orders` phát `OrderPlaced`, `notifications` nhận bằng Spring event listener. Hai application module vẫn chạy **trong cùng một process**.
+**In-process:** `orders` emits `OrderPlaced`, and `notifications` consumes it via a Spring event listener. Both application modules still run **inside the same process**.
 
-**Ra bên ngoài:** một event được chọn để externalize; hạ tầng Spring Modulith chuyển thành broker message. Một service độc lập đọc Kafka/RabbitMQ. Dòng dữ liệu này có **network, serialization, routing và delivery semantics**, nên không thể chỉ kiểm tra bằng mock.
+**Externalized:** an event is selected for externalization; Spring Modulith infrastructure converts it into a broker message. An independent service reads Kafka/RabbitMQ. This data flow involves **networking, serialization, routing, and delivery semantics**, so it cannot be verified with mocks alone.
 
-## 3. Kiến trúc ví dụ
+## 3. Example Architecture
 
 ```text
 src/main/java/com/acme/shop/
@@ -85,7 +85,7 @@ src/test/resources/
 └── application-broker-test.yml
 ```
 
-Lớp khởi động ở root package:
+Application entry class in the root package:
 
 ```java
 // src/main/java/com/acme/shop/ShopApplication.java
@@ -98,19 +98,19 @@ public class ShopApplication {
 }
 ```
 
-Với cách phát hiện application module mặc định, `orders` và `notifications` là hai module. Vì `notifications` tham chiếu event của `orders`, cạnh phụ thuộc kiểu Java là **`notifications → orders`**, dù sự kiện được phát từ `orders` và được xử lý tại `notifications`.
+Under default application module detection, `orders` and `notifications` are two modules. Because `notifications` references `orders`'s event, the Java type dependency edge is **`notifications → orders`**, even though events are emitted by `orders` and handled by `notifications`.
 
 ```mermaid
 flowchart LR
-    N["notifications<br/>listener"] -->|"Tham chiếu kiểu OrderPlaced"| O["orders<br/>public events API"]
+    N["notifications<br/>listener"] -->|"References OrderPlaced type"| O["orders<br/>public events API"]
     O -->|"Runtime publish"| N
 ```
 
-Đồ thị dependency **tĩnh** và hướng luồng sự kiện **runtime** không phải cùng một thứ. `ApplicationModules.verify()` xác minh dependency tĩnh; `@ApplicationModuleTest` và các phép kiểm thử event xác minh runtime.
+The **static** dependency graph and the **runtime** event flow direction are not the same thing. `ApplicationModules.verify()` verifies static dependencies; `@ApplicationModuleTest` and event tests verify runtime behavior.
 
-## 4. Hợp đồng event và producer của module orders
+## 4. Event Contract and Producer in the orders Module
 
-Public API cho use case:
+Public API for the use case:
 
 ```java
 // src/main/java/com/acme/shop/orders/OrderManagement.java
@@ -123,7 +123,7 @@ public interface OrderManagement {
 }
 ```
 
-Định nghĩa immutable event:
+Immutable event definition:
 
 ```java
 // src/main/java/com/acme/shop/orders/events/OrderPlaced.java
@@ -135,7 +135,7 @@ public record OrderPlaced(UUID orderId, String sku, int quantity) {
 }
 ```
 
-Để module khác tham chiếu package `orders.events` theo đúng module boundary:
+So another module can reference package `orders.events` in compliance with module boundaries:
 
 ```java
 // src/main/java/com/acme/shop/orders/events/package-info.java
@@ -143,7 +143,7 @@ public record OrderPlaced(UUID orderId, String sku, int quantity) {
 package com.acme.shop.orders.events;
 ```
 
-Service production:
+Production service:
 
 ```java
 // src/main/java/com/acme/shop/orders/internal/DefaultOrderManagement.java
@@ -167,7 +167,7 @@ class DefaultOrderManagement implements OrderManagement {
     @Override
     public UUID place(String sku, int quantity) {
         if (sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Dữ liệu đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order data");
         }
 
         UUID id = UUID.randomUUID();
@@ -177,11 +177,11 @@ class DefaultOrderManagement implements OrderManagement {
 }
 ```
 
-Phiên bản **đơn giản** này chưa lưu database và **chưa mở transaction**. Nó phù hợp để minh họa test **producer phát event**. Khi tiến tới `@TransactionalEventListener(AFTER_COMMIT)`, registry hoặc externalization, chúng ta phải bổ sung **một transaction thực sự commit** (xem mục 14) thay vì giả định `publishEvent(...)` tự tạo transaction.
+This **simplified** version does not persist to a database and **does not open a transaction**. It fits illustrating **producer event emission** tests. When moving on to `@TransactionalEventListener(AFTER_COMMIT)`, the registry, or externalization, we must add **a transaction that actually commits** (see section 14) rather than assuming `publishEvent(...)` creates a transaction by itself.
 
-## 5. Module test nhanh: PublishedEvents không cần broker
+## 5. Fast Module Test: PublishedEvents Without a Broker
 
-Đặt test trong package của module `orders`:
+Place the test in the `orders` module's package:
 
 ```java
 // src/test/java/com/acme/shop/orders/OrdersEventModuleTest.java
@@ -221,33 +221,33 @@ class OrdersEventModuleTest {
 }
 ```
 
-Với bootstrap mặc định `STANDALONE`:
+With default `STANDALONE` bootstrapping:
 
-1. Spring Modulith nạp **module `orders`**, không tự nạp `notifications`.
-2. `DefaultOrderManagement` là bean **thật**.
-3. `ApplicationEventPublisher` thật phát `OrderPlaced`.
-4. `PublishedEvents` thu thập Spring application events để JUnit assert.
-5. Không cần Kafka, RabbitMQ, Docker hay external consumer chỉ để xác minh producer.
+1. Spring Modulith loads the **`orders` module**, without automatically loading `notifications`.
+2. `DefaultOrderManagement` is a **real** bean.
+3. The real `ApplicationEventPublisher` publishes `OrderPlaced`.
+4. `PublishedEvents` collects Spring application events for JUnit assertions.
+5. No Kafka, RabbitMQ, Docker, or external consumer is needed just to verify the producer.
 
-**Giới hạn bắt buộc:** test đạt không chứng minh `notifications` đã xử lý, Event Publication Registry đã ghi record, Kafka topic có message hoặc consumer bên ngoài đã nhận event. Nếu project đã bật externalization auto-configuration cho event `@Externalized`, cần tổ chức test/profile/dependency để không vô tình khởi động broker ở phép kiểm tra hẹp; mã mẫu trên chưa đánh dấu event để externalize.
+**Mandatory limitation:** passing this test does not prove `notifications` handled it, Event Publication Registry wrote a record, a Kafka topic has a message, or an external consumer received the event. If a project enables externalization auto-configuration for `@Externalized` events, organize tests/profiles/dependencies so narrow tests do not accidentally start a broker; the sample code above has not yet marked the event for externalization.
 
-### Cấu hình scope là vấn đề độc lập
+### Scope configuration is an independent concern
 
-`@ApplicationModuleTest` có các mode:
+`@ApplicationModuleTest` modes:
 
-| Mode | Nạp application module nào? | Dùng cho |
+| Mode | Which application modules are loaded? | Used for |
 | --- | --- | --- |
-| `STANDALONE` | Module đang test | Producer hoặc consumer ở phạm vi hẹp; fake cổng ngoài nếu cần |
-| `DIRECT_DEPENDENCIES` | Module đang test và dependency trực tiếp | Tích hợp những module có phụ thuộc kiểu Java trực tiếp |
-| `ALL_DEPENDENCIES` | Module đang test và toàn cây dependency | Test integration rộng, chi phí khởi động cao hơn |
+| `STANDALONE` | Only the module under test | Narrow producer or consumer tests; fake external ports if needed |
+| `DIRECT_DEPENDENCIES` | Module under test and direct dependencies | Integrating modules with direct Java type dependencies |
+| `ALL_DEPENDENCIES` | Module under test and full dependency tree | Broader integration tests, higher startup cost |
 
-Một listener `notifications` **phụ thuộc vào** event `orders`, nên test đặt trong `orders` ở `DIRECT_DEPENDENCIES` cũng **không đương nhiên nạp `notifications`**: mode mở rộng theo **dependency của module đang test**, không theo mọi module phụ thuộc ngược vào nó.
+Because `notifications`'s listener **depends on** `orders`'s event, a test placed in `orders` with `DIRECT_DEPENDENCIES` **does not automatically load `notifications` either**: modes expand along **dependencies of the module under test**, not modules that depend back on it.
 
-## 6. @ApplicationModuleListener và transaction
+## 6. @ApplicationModuleListener and Transactions
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để triển khai giao tiếp giữa module qua event. Theo mặc định trên các dòng hiện đại, annotation là shortcut cho **transactional event listener chạy bất đồng bộ, có transaction riêng** (tương ứng ý tưởng `@Async` + `@Transactional(propagation = REQUIRES_NEW)` + `@TransactionalEventListener`).
+Spring Modulith provides `@ApplicationModuleListener` to implement event-based cross-module communication. By default in modern lines, the annotation is a shortcut for an **asynchronous transactional event listener running in its own transaction** (conceptually matching `@Async` + `@Transactional(propagation = REQUIRES_NEW)` + `@TransactionalEventListener`).
 
-Ví dụ consumer `notifications`:
+Example `notifications` consumer:
 
 ```java
 // src/main/java/com/acme/shop/notifications/internal/OrderPlacedListener.java
@@ -273,21 +273,21 @@ class OrderPlacedListener {
 }
 ```
 
-`NotificationGateway` trong ví dụ là một **cổng do module `notifications` định nghĩa**, không phải class chuẩn của Spring; project thực tế cần interface/bean tương ứng. Phần này minh họa consumer, không phải đoạn code độc lập có thể biên dịch chỉ bằng copy.
+`NotificationGateway` in this example is a **port defined by the `notifications` module**, not a standard Spring class; a real project needs the corresponding interface/bean. This snippet illustrates the consumer, not standalone copy-pasteable compilable code.
 
-### Vì sao producer không tự thấy listener chạy?
+### Why doesn't the producer automatically see the listener run?
 
-- `notifications` là application module khác, nằm **ngoài context `STANDALONE` của `orders`**.
-- `@ApplicationModuleListener` quan tâm tới giao dịch/phase; ví dụ producer ở mục 4 **không có transaction** nên không được dùng để suy ra after-commit behavior.
-- Listener là **async**; ngay cả khi được bootstrap, không thể assert side effect ngay lập tức mà không có cơ chế chờ.
-- Gateway có thể gọi API bên ngoài; nên dùng fake/mock ở test consumer hẹp và integration test thật cho adapter khi cần.
+- `notifications` is another application module, sitting **outside `orders`'s `STANDALONE` context**.
+- `@ApplicationModuleListener` cares about transactions/phases; the producer example in section 4 **has no transaction**, so it must not be used to infer after-commit behavior.
+- The listener is **async**; even when bootstrapped, you cannot assert side effects immediately without a waiting mechanism.
+- The gateway may call external APIs; fake/mock it in narrow consumer tests and write real integration tests for the adapter when needed.
 
-### Scenario thay vì sleep
+### Scenario instead of sleep
 
-Spring Modulith `Scenario` hỗ trợ kích hoạt event và chờ một **event khác hoặc thay đổi trạng thái**:
+Spring Modulith `Scenario` supports triggering an event and waiting for **another event or state change**:
 
 ```java
-// Mảnh method trong một @ApplicationModuleTest của notifications.
+// Method fragment inside an @ApplicationModuleTest for notifications.
 @Test
 void recordsNotificationAfterEvent(Scenario scenario) {
     var id = UUID.randomUUID();
@@ -301,45 +301,45 @@ void recordsNotificationAfterEvent(Scenario scenario) {
 }
 ```
 
-Giả thiết `notificationProjection` là test-visible Spring bean/port truy vấn trạng thái xử lý của consumer và test đã cung cấp dependencies cần thiết. Method là **mảnh minh họa**, chưa có cấu hình đầy đủ cho transaction listener. Cần import `Scenario` (Spring Modulith test), `UUID` và AssertJ. Một test consumer hoàn chỉnh có thể dùng database thật, fake email adapter, timeouts có giới hạn và cơ chế `Scenario` phù hợp version.
+Assume `notificationProjection` is a test-visible Spring bean/port querying the consumer's processing state and the test supplies required dependencies. This method is an **illustrative fragment**, lacking full configuration for transaction listeners. Import `Scenario` (Spring Modulith test), `UUID`, and AssertJ. A complete consumer test can use a real database, fake email adapter, bounded timeouts, and version-appropriate `Scenario` APIs.
 
-**Lưu ý về dữ liệu test:** `Scenario.publish(...)` và `Scenario.stimulate(...)` thực thi stimulus trong **transaction callback riêng** để transactional listeners nhận được event. Thay đổi database từ stimulus đó **không mặc nhiên rollback** cùng test transaction bên ngoài; phải dọn dữ liệu có chủ đích, chẳng hạn qua `Scenario.andCleanup(...)` hoặc fixture cleanup phù hợp.
+**Note on test data:** `Scenario.publish(...)` and `Scenario.stimulate(...)` execute the stimulus inside a **separate transaction callback** so transactional listeners receive the event. Database changes from that stimulus **do not automatically roll back** with an outer test transaction; clean up data intentionally, e.g., via `Scenario.andCleanup(...)` or appropriate fixture cleanup.
 
-**Không dùng `Thread.sleep(200)` rồi tin rằng async listener chắc chắn hoàn tất**: timing CI và scheduler thay đổi. Chờ điều kiện nghiệp vụ có timeout rõ ràng sẽ ổn định hơn.
+**Do not call `Thread.sleep(200)` and assume an async listener definitely finished**: CI timing and schedulers vary. Waiting on a business condition with an explicit timeout is far more reliable.
 
-## 7. Chọn event infrastructure ở cấp nào?
+## 7. Which Level of Event Infrastructure Should You Choose?
 
-| Mục tiêu | Cấu hình/test phù hợp | Không nên nhầm với |
+| Goal | Suitable configuration/test | Do not confuse with |
 | --- | --- | --- |
-| `orders` publish đúng payload | `@ApplicationModuleTest` + `PublishedEvents` | Broker đã nhận message |
-| `notifications` xử lý event | `@ApplicationModuleTest` consumer + `Scenario`, fake gateway có chủ đích | External consumer đã ack |
-| Ghi publication bền vững theo transaction | Event Publication Registry + persistent store + integration test | Kafka offset/consumer commit |
-| Kafka topic/serializer hoạt động | Kafka Testcontainers + producer/consumer thực | Event externalization tự động đúng |
-| RabbitMQ exchange/routing/queue hoạt động | RabbitMQ Testcontainers + AMQP client thực | Giao dịch ghi đơn đã commit |
-| Chọn `@Externalized` và gửi ra broker | Spring Modulith externalization + transaction + test broker + consumer assertion | Chỉ gọi `KafkaTemplate.send(...)` thủ công |
-| Consumer khác service xử lý idempotent | Consumer contract + broker/database/inbox phù hợp | Producer unit test |
+| `orders` publishes the right payload | `@ApplicationModuleTest` + `PublishedEvents` | Broker having received the message |
+| `notifications` processes the event | Consumer `@ApplicationModuleTest` + `Scenario`, intentional fake gateway | External consumer having acked |
+| Durable transaction-bound publication tracking | Event Publication Registry + persistent store + integration test | Kafka offset/consumer commit |
+| Kafka topic/serializer works | Kafka Testcontainers + real producer/consumer | Automatic event externalization working |
+| RabbitMQ exchange/routing/queue works | RabbitMQ Testcontainers + real AMQP client | Order persistence transaction committed |
+| Selecting `@Externalized` and sending to broker | Spring Modulith externalization + transaction + test broker + consumer assertion | Manually calling `KafkaTemplate.send(...)` only |
+| External-service consumer processes idempotently | Consumer contract + appropriate broker/database/inbox | Producer unit test |
 
-**Định nghĩa test trước khi chọn hạ tầng.** Không phải cứ có event là phải dựng Kafka trong mọi module test; nhưng một test end-to-end của externalization phải có broker thực hoặc một phép xác minh có mức bảo đảm tương đương.
+**Define the test before choosing infrastructure.** Having events does not mean spinning up Kafka in every module test; however, an end-to-end test of externalization must involve a real broker or an equivalent level of verification.
 
-## 8. Kafka và RabbitMQ khác nhau ở đâu?
+## 8. How Do Kafka and RabbitMQ Differ?
 
-| Thuộc tính | Kafka | RabbitMQ / AMQP |
+| Attribute | Kafka | RabbitMQ / AMQP |
 | --- | --- | --- |
-| Đơn vị định tuyến phổ biến | Topic, record key, partition | Exchange, routing key, queue và binding |
-| Client Spring | Spring Kafka | Spring AMQP |
-| Config Spring Boot | `spring.kafka.bootstrap-servers`, serializers/deserializers, group ID | `spring.rabbitmq.host`, port, username/password, listener container |
-| Testcontainers | `KafkaContainer` / `ConfluentKafkaContainer` theo version | `RabbitMQContainer` |
+| Common routing unit | Topic, record key, partition | Exchange, routing key, queue, and binding |
+| Spring client | Spring Kafka | Spring AMQP |
+| Spring Boot config | `spring.kafka.bootstrap-servers`, serializers/deserializers, group ID | `spring.rabbitmq.host`, port, username/password, listener container |
+| Testcontainers | `KafkaContainer` / `ConfluentKafkaContainer` depending on version | `RabbitMQContainer` |
 | Consumer progress | Offsets, consumer groups | Delivery acknowledgement, requeue, prefetch |
-| Rủi ro khi test | Auto topic creation, offsets, group rebalance, key/partition | Sai exchange/binding, routing key, DLQ/ack/requeue |
+| Testing risks | Auto topic creation, offsets, group rebalance, key/partition | Wrong exchange/binding, routing key, DLQ/ack/requeue |
 
-JMS, Spring Messaging và các broker khác cũng được Spring Modulith hỗ trợ thông qua artifact phù hợp. **Không quy broker thành một “event bus” chung với semantics đồng nhất**: việc ghi message thành công và xác nhận consumer đã xử lý có ý nghĩa khác giữa các nền tảng.
+JMS, Spring Messaging, and other brokers are also supported by Spring Modulith via matching artifacts. **Do not collapse brokers into a single generic "event bus" with identical semantics**: writing a message successfully and confirming consumer processing mean different things across platforms.
 
-### Dependencies cần định nghĩa rõ
+### Dependencies must be explicitly defined
 
-Đối với Spring Modulith **externalization lên Kafka**, thường cần:
+For Spring Modulith **externalization to Kafka**, you typically need:
 
 ```groovy
-// Ví dụ các dependency Gradle, version được quản lý bởi BOM của project.
+// Example Gradle dependencies; versions are managed by the project BOM.
 dependencies {
     implementation 'org.springframework.kafka:spring-kafka'
     implementation 'org.springframework.modulith:spring-modulith-events-kafka'
@@ -350,10 +350,10 @@ dependencies {
 }
 ```
 
-Đối với RabbitMQ/AMQP:
+For RabbitMQ/AMQP:
 
 ```groovy
-// Chọn cấu hình AMQP thay cho Kafka nếu ứng dụng dùng RabbitMQ.
+// Choose AMQP configuration instead of Kafka if the app uses RabbitMQ.
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-amqp'
     implementation 'org.springframework.modulith:spring-modulith-events-amqp'
@@ -364,13 +364,13 @@ dependencies {
 }
 ```
 
-Các mảnh Gradle trên **không phải một build file hoàn chỉnh**: còn cần Spring Boot, Spring Modulith BOM/version tương thích, Spring Modulith testing và các dependencies của project. Không cần cài cả Kafka và RabbitMQ nếu ứng dụng chỉ dùng một broker.
+These Gradle snippets are **not a complete build file**: you also need Spring Boot, compatible Spring Modulith BOM/versions, Spring Modulith testing, and project dependencies. Do not install both Kafka and RabbitMQ if the application uses only one broker.
 
-## 9. Kafka Testcontainers: cấp endpoint động
+## 9. Kafka Testcontainers: Supplying Dynamic Endpoints
 
-Trong CI, không nên hard-code `localhost:9092`. Một Kafka container có thể expose bootstrap address với **mapped port** mà test chỉ biết sau khi khởi động.
+In CI, never hard-code `localhost:9092`. A Kafka container exposes a bootstrap address on a **mapped port** known only after startup.
 
-Spring Boot hỗ trợ `@ServiceConnection` cho các Kafka container tương thích. Ví dụ:
+Spring Boot supports `@ServiceConnection` for compatible Kafka containers. Example:
 
 ```java
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -389,16 +389,16 @@ class KafkaConnectionExample {
 }
 ```
 
-Testcontainers có các loại Kafka container khác nhau tùy version và Docker image. Ví dụ này dùng namespace `org.testcontainers.kafka.ConfluentKafkaContainer` của Testcontainers hiện đại; hãy xác nhận version hiện có trong dự án. Spring Boot cần dependency `spring-boot-testcontainers` phù hợp để nhận diện service connection và tạo `KafkaConnectionDetails`.
+Testcontainers provides different Kafka container classes depending on version and Docker image. This example uses modern Testcontainers' `org.testcontainers.kafka.ConfluentKafkaContainer`; verify the version in your project. Spring Boot needs the matching `spring-boot-testcontainers` dependency to recognize service connections and produce `KafkaConnectionDetails`.
 
-**Cơ chế `@ServiceConnection` tạo connection details cho auto-configuration**, không nhất thiết đặt `spring.kafka.bootstrap-servers` như một literal property mà `Environment.getProperty(...)` sẽ trả đúng. Để kiểm tra endpoint thật, xem thông tin kết nối được client sử dụng hoặc gửi/nhận message qua broker.
+**`@ServiceConnection` creates connection details for auto-configuration**, rather than necessarily setting `spring.kafka.bootstrap-servers` as a literal property that `Environment.getProperty(...)` returns. To check the real endpoint, inspect the connection details used by the client or send/receive messages through the broker.
 
-### Phương án @DynamicPropertySource
+### The @DynamicPropertySource alternative
 
-Khi không dùng `@ServiceConnection` hoặc cần thêm property custom:
+When not using `@ServiceConnection` or needing custom properties:
 
 ```java
-// Thay thế, KHÔNG cần gắn @ServiceConnection cho cùng container.
+// Alternative; NO need to attach @ServiceConnection to the same container.
 @Container
 static ConfluentKafkaContainer kafka =
         new ConfluentKafkaContainer(
@@ -411,13 +411,13 @@ static void kafkaProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Method `@DynamicPropertySource` phải `static` và nhận `DynamicPropertyRegistry`. `registry.add` nhận **`Supplier`**, vì vậy dùng `kafka::getBootstrapServers` thay vì gọi getter ngay khi khai báo.
+The `@DynamicPropertySource` method must be `static` and accept `DynamicPropertyRegistry`. `registry.add` expects a **`Supplier`**, so pass `kafka::getBootstrapServers` instead of calling the getter at declaration time.
 
-`@DynamicPropertySource` **không tự khởi động Kafka**; Testcontainers/JUnit hoặc cơ chế khác vẫn phải quản lý lifecycle. Không cần đồng thời dùng hai phương án cho một endpoint nếu không có lý do cụ thể.
+`@DynamicPropertySource` **does not start Kafka itself**; Testcontainers/JUnit or another mechanism must manage the lifecycle. Do not use both mechanisms for the same endpoint without a specific reason.
 
-## 10. Profile và serializer cho Kafka transport test
+## 10. Profiles and Serializers for Kafka Transport Tests
 
-Ví dụ cấu hình test chỉ gửi và nhận chuỗi:
+Example test configuration for sending and receiving strings only:
 
 ```yaml
 # src/test/resources/application-broker-test.yml
@@ -433,22 +433,22 @@ spring:
       group-id: orders-broker-probe
 ```
 
-Khi test khai báo `@ActiveProfiles("broker-test")`, Spring Boot dùng file này làm phần cấu hình theo profile. Không đặt credentials/endpoint production vào `src/test/resources`.
+When a test declares `@ActiveProfiles("broker-test")`, Spring Boot loads this file as profile-specific configuration. Never put production credentials/endpoints into `src/test/resources`.
 
-### Lưu ý về message serialization
+### Note on message serialization
 
-Transport test dùng `StringSerializer`/`StringDeserializer` để kiểm tra **kết nối broker và topic**, không phải format JSON cuối cùng của `OrderPlaced`. Khi kiểm thử externalization thật, cần:
+A transport test uses `StringSerializer`/`StringDeserializer` to test **broker connectivity and topics**, not the final JSON format of `OrderPlaced`. When testing real externalization, you must:
 
-- Chọn payload được phép public ra ngoài, có version/schema phù hợp.
-- Xác định serializer/converter do adapter Spring Modulith và Spring Messaging/Kafka sử dụng.
-- Kiểm tra event ID, loại event, timestamp/schema version và key/routing cần thiết.
-- Test backward/forward compatibility nếu nhiều consumer khác phiên bản.
+- Choose a payload safe to expose externally, with proper versioning/schema.
+- Identify the serializer/converter used by the Spring Modulith adapter and Spring Messaging/Kafka.
+- Verify event IDs, event types, timestamps/schema versions, and required keys/routing.
+- Test backward/forward compatibility if multiple consumers run different versions.
 
-Một test chuỗi thành công **không chứng minh Jackson serialization hay event externalization tự động đã đúng**.
+A passing string test **does not prove Jackson serialization or automatic event externalization is correct**.
 
-## 11. Kafka transport test: gửi và nhận qua broker thật
+## 11. Kafka Transport Test: Sending and Receiving via a Real Broker
 
-Ví dụ này tạo Kafka broker trong Testcontainers và một **test-only Kafka listener** để quan sát record. Nó chứng minh broker round trip với Spring Kafka; **không tự động chứng minh `@Externalized`** (sẽ có phép kiểm tra riêng ở mục 16).
+This example starts a Kafka broker in Testcontainers and a **test-only Kafka listener** to observe records. It proves a broker round trip with Spring Kafka; **it does not automatically prove `@Externalized`** (covered by a separate test in section 16).
 
 ```java
 // src/test/java/com/acme/shop/orders/KafkaTransportModuleTest.java
@@ -536,32 +536,32 @@ class KafkaTransportModuleTest {
 }
 ```
 
-### Những điều kiện để ví dụ chạy
+### Conditions for the example to run
 
-- Spring Boot Kafka auto-configuration và Spring Kafka/`KafkaTemplate` có trên test classpath.
-- `spring-boot-testcontainers` cùng Testcontainers Kafka/JUnit Jupiter phù hợp, Docker có thể chạy.
-- Spring Kafka topic administration kích hoạt để `NewTopic` được tạo trên broker test.
-- Kafka listener infrastructure được bật bằng `@EnableKafka` trong `BrokerFixture`.
-- Producer và consumer đã dùng `StringSerializer`/`StringDeserializer` trong profile `broker-test`.
-- Group ID/topic của test không tranh chấp với test khác khi chạy song song.
+- Spring Boot Kafka auto-configuration and Spring Kafka/`KafkaTemplate` are on the test classpath.
+- Compatible `spring-boot-testcontainers` and Testcontainers Kafka/JUnit Jupiter are present, with a working Docker runtime.
+- Spring Kafka topic administration is active so `NewTopic` is created on the test broker.
+- Kafka listener infrastructure is enabled via `@EnableKafka` in `BrokerFixture`.
+- Producer and consumer use `StringSerializer`/`StringDeserializer` in the `broker-test` profile.
+- Test group ID/topic do not collide with other tests during parallel runs.
 
-`BlockingQueue.poll(timeout)` chờ tối đa một khoảng thời gian và trả `null` nếu chưa nhận; nó **không chứng minh network luôn phản hồi trong 15 giây ở mọi CI**. Điều chỉnh timeout có cơ sở, thu thập log broker khi fail và không “sửa” race bằng `Thread.sleep` không điều kiện.
+`BlockingQueue.poll(timeout)` waits up to a bounded duration and returns `null` if nothing arrives; it **does not guarantee the network always responds within 15 seconds on every CI runner**. Tune timeouts sensibly, collect broker logs on failure, and never "fix" races with unconditional `Thread.sleep`.
 
-### Test đã bảo vệ những gì?
+### What did the test verify?
 
-| Có kiểm tra | Chưa kiểm tra |
+| Verified | Not yet verified |
 | --- | --- |
-| Container Kafka khởi động và client Spring kết nối được | `@Externalized` có chọn đúng event type không |
-| Topic và producer send hoạt động với String payload | Mã hóa JSON/Avro/Protobuf của domain event |
-| Listener test nhận được record từ broker | Registry persistence/resubmission |
-| Record payload trả về đúng | Consumer nghiệp vụ ghi database/ack/idempotency |
-| Endpoint test do `@ServiceConnection` cung cấp | Kafka cluster production và security ACL/TLS |
+| Kafka container starts and Spring client connects | Whether `@Externalized` selects the right event type |
+| Topic and producer send work with String payloads | JSON/Avro/Protobuf encoding of domain events |
+| Test listener receives the record from the broker | Registry persistence/resubmission |
+| Record payload matches | Business consumer DB writes/ack/idempotency |
+| Test endpoint supplied by `@ServiceConnection` | Production Kafka cluster and ACL/TLS security |
 
-Đừng đặt tên bài test này là “externalization hoạt động end-to-end” nếu trong test bạn **tự gọi `KafkaTemplate.send(...)`** thay vì kích hoạt một use case tạo domain event.
+Do not name this test "externalization works end-to-end" if inside the test you **manually call `KafkaTemplate.send(...)`** instead of triggering a use case that emits a domain event.
 
-## 12. RabbitMQ transport test: queue và acknowledgement không phải Kafka offset
+## 12. RabbitMQ Transport Test: Queues and Acknowledgements Are Not Kafka Offsets
 
-Nếu ứng dụng dùng Spring AMQP, Testcontainers có `RabbitMQContainer`. Spring Boot `@ServiceConnection` có thể tạo `RabbitConnectionDetails` để kết nối tới broker test mà không hard-code host port hoặc dùng credentials production.
+If the application uses Spring AMQP, Testcontainers provides `RabbitMQContainer`. Spring Boot `@ServiceConnection` can produce `RabbitConnectionDetails` to connect to the test broker without hard-coding host ports or using production credentials.
 
 ```java
 // src/test/java/com/acme/shop/orders/RabbitTransportModuleTest.java
@@ -612,13 +612,13 @@ class RabbitTransportModuleTest {
 }
 ```
 
-Ở đây chuỗi rỗng `""` là **default exchange** của RabbitMQ, còn `queueName` là routing key trỏ tới queue được declare. Đây là một **transport smoke test**; trong production, event externalization có thể gửi tới **exchange riêng** với routing key và binding riêng. Đừng suy ra topology production đúng chỉ vì default-exchange test xanh.
+Here the empty string `""` is RabbitMQ's **default exchange**, and `queueName` is the routing key targeting the declared queue. This is a **transport smoke test**; in production, event externalization may publish to a **dedicated exchange** with custom routing keys and bindings. Do not infer that production topology is right simply because a default-exchange test passes.
 
-Để chạy ví dụ, cần Spring AMQP/Rabbit starter, `spring-boot-testcontainers`, module RabbitMQ Testcontainers, Docker runtime và `AmqpAdmin` auto-configuration. Với project dùng exchange/queue thật, cần thêm phép kiểm tra exchange type, binding, routing key, dead-letter policy, ack/requeue, retry và message conversion.
+To run the example, you need the Spring AMQP/Rabbit starter, `spring-boot-testcontainers`, the Testcontainers RabbitMQ module, a Docker runtime, and `AmqpAdmin` auto-configuration. For projects using real exchanges/queues, add checks for exchange types, bindings, routing keys, dead-letter policies, ack/requeue, retries, and message conversion.
 
-### Nếu không dùng @ServiceConnection
+### When not using @ServiceConnection
 
-Có thể đăng ký host và mapped port qua `@DynamicPropertySource`:
+You can register host and mapped port via `@DynamicPropertySource`:
 
 ```java
 @DynamicPropertySource
@@ -629,28 +629,28 @@ static void rabbitProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Đoạn này là **mảnh cấu hình thay thế**, giả định `rabbit` là `@Container static` đã khởi động và ứng dụng dùng thông tin đăng nhập của broker test. Với container có credentials khác mặc định, phải cấp thêm username/password bằng nguồn phù hợp. `@DynamicPropertySource` **không tự khởi động RabbitMQ** và không tự declare queue/exchange.
+This snippet is an **alternative configuration fragment**, assuming `rabbit` is a started `@Container static` and the app uses the test broker's credentials. For containers with non-default credentials, supply username/password via an appropriate source. `@DynamicPropertySource` **does not start RabbitMQ** or declare queues/exchanges.
 
-## 13. Spring Modulith event externalization: chọn event để gửi ra broker
+## 13. Spring Modulith Event Externalization: Selecting Events to Send to a Broker
 
-Spring Modulith hỗ trợ **event externalization**: lựa chọn những Spring application events được phép chuyển ra broker, chuẩn bị message và xác định routing target. Các artifact tương ứng bao gồm:
+Spring Modulith supports **event externalization**: selecting which Spring application events may be forwarded to a broker, preparing messages, and determining routing targets. Matching artifacts include:
 
-| Nền tảng | Spring Modulith artifact | Ghi chú |
+| Platform | Spring Modulith artifact | Notes |
 | --- | --- | --- |
-| Kafka | `spring-modulith-events-kafka` | Topic và record key theo cấu hình routing |
-| AMQP/RabbitMQ | `spring-modulith-events-amqp` | Exchange/routing key; cần Spring AMQP |
-| JMS | `spring-modulith-events-jms` | Đặc tính routing khác Kafka/AMQP |
-| Spring Messaging | `spring-modulith-events-messaging` | Đưa vào `MessageChannel` đã định nghĩa |
+| Kafka | `spring-modulith-events-kafka` | Topic and record key per routing config |
+| AMQP/RabbitMQ | `spring-modulith-events-amqp` | Exchange/routing key; requires Spring AMQP |
+| JMS | `spring-modulith-events-jms` | Different routing characteristics from Kafka/AMQP |
+| Spring Messaging | `spring-modulith-events-messaging` | Forwards to a defined `MessageChannel` |
 
-**Không phải mọi application event đều mặc định được gửi ra ngoài.** Việc lựa chọn và mapping payload cần có chủ đích, tránh vô tình publish những event chỉ dành cho nội bộ hoặc chứa dữ liệu nhạy cảm.
+**Not every application event is sent externally by default.** Selection and payload mapping must be deliberate to avoid accidentally publishing internal-only events or sensitive data.
 
-### Đánh dấu event externalizable
+### Marking an event as externalizable
 
-Khi muốn event `OrderPlaced` trở thành integration event gửi tới Kafka topic `shop.orders.placed`, có thể đánh dấu:
+When `OrderPlaced` should become an integration event sent to Kafka topic `shop.orders.placed`, mark it as:
 
 ```java
-// BIẾN THỂ dành cho integration với event externalization.
-// Thay định nghĩa OrderPlaced không annotate ở mục 4.
+// VARIANT for integration with event externalization.
+// Replaces the unannotated OrderPlaced definition in section 4.
 package com.acme.shop.orders.events;
 
 import java.util.UUID;
@@ -661,36 +661,36 @@ public record OrderPlaced(UUID orderId, String sku, int quantity) {
 }
 ```
 
-Annotation `@Externalized` thuộc Spring Modulith Events API; việc thêm annotation không tự khởi động Kafka hay tạo topic. Còn cần:
+`@Externalized` belongs to the Spring Modulith Events API; adding the annotation does not start Kafka or create topics. You also need:
 
-1. Artifact externalization của broker tương ứng, Spring Kafka/AMQP configuration.
-2. Broker endpoint, serializer/converter và topology hợp lệ.
-3. Event type được chọn theo quy tắc externalization.
-4. **Transaction/event infrastructure** phù hợp để listener externalization được kích hoạt đúng.
-5. Test integration nhận được message thực từ broker.
+1. The matching broker externalization artifact and Spring Kafka/AMQP configuration.
+2. A valid broker endpoint, serializer/converter, and topology.
+3. The event type selected by externalization rules.
+4. Appropriate **transaction/event infrastructure** so the externalization listener triggers properly.
+5. An integration test receiving the real message from the broker.
 
-`@Externalized("shop.orders.placed")` tạo **routing target tĩnh**. Với Kafka, target này thường tương ứng topic; với AMQP, cần hiểu exchange/routing của adapter và những binding trong broker. Khi muốn routing key động, Spring Modulith hỗ trợ quy ước `target::key` và biểu thức SpEL; không cần đưa logic routing phức tạp vào mọi domain event nếu một cấu hình mapping chung rõ ràng hơn.
+`@Externalized("shop.orders.placed")` creates a **static routing target**. For Kafka, this target usually maps to a topic; for AMQP, understand the adapter's exchange/routing behavior and broker bindings. When dynamic routing keys are needed, Spring Modulith supports `target::key` conventions and SpEL expressions; avoid stuffing complex routing logic into every domain event if centralized mapping config is clearer.
 
-### Chọn event và DTO dành cho bên ngoài
+### Choosing events and DTOs meant for external consumers
 
-Một `OrderPlaced` nội bộ có thể chứa nhiều thông tin mà consumer bên ngoài không cần. Nếu đưa trực tiếp JPA entity hoặc một object có quan hệ lazy loading ra broker, dễ gặp lỗi serializer và nguy cơ lộ dữ liệu.
+An internal `OrderPlaced` might hold details external consumers do not need. Sending a JPA entity or an object with lazy-loading associations directly to a broker easily causes serializer failures and data leaks.
 
-Nên dùng immutable value object hoặc tạo **integration DTO** riêng với:
+Prefer immutable value objects or dedicated **integration DTOs** with:
 
-- `eventId` độc nhất để consumer deduplicate.
-- `schemaVersion` hoặc một contract evolution rõ ràng.
-- `orderId` và những trường nghiệp vụ cần thiết.
-- Không chứa password, token hoặc dữ liệu cá nhân vượt phạm vi đã thỏa thuận.
-- Định dạng thời gian/time zone ổn định.
+- A unique `eventId` for consumer deduplication.
+- A `schemaVersion` or clear contract evolution strategy.
+- `orderId` and required business fields.
+- No passwords, tokens, or personal data beyond the agreed contract.
+- Consistent timestamp/timezone formats.
 
-Spring Modulith có `EventExternalizationConfiguration` cho việc chọn, mapping, thêm headers và routing programmatically. Các API cụ thể thay đổi theo dòng version; hãy dùng dependency management phù hợp và đối chiếu tài liệu phiên bản trước khi copy một DSL phức tạp.
+Spring Modulith provides `EventExternalizationConfiguration` for programmatic selection, mapping, header enrichment, and routing. Exact APIs evolve across versions; manage dependencies consistently and check version-specific documentation before copying complex DSLs.
 
-## 14. Vì sao cần transaction khi event gắn với thay đổi database?
+## 14. Why Are Transactions Needed When Events Tie to Database Changes?
 
-Ví dụ `DefaultOrderManagement` ở mục 4 publish Spring event nhưng **không có transaction**. Để minh họa nghĩa vụ “chỉ gửi đơn đã commit”, một implementation production thực tế có thể:
+The `DefaultOrderManagement` example in section 4 publishes a Spring event **without a transaction**. To illustrate the guarantee of "only emit for committed orders," a real production implementation might look like:
 
 ```java
-// MẢNH MINH HỌA logic ghi DB + event trong một service @Transactional.
+// ILLUSTRATIVE FRAGMENT of DB write + event logic inside a @Transactional service.
 @Transactional
 public UUID place(String sku, int quantity) {
     UUID id = UUID.randomUUID();
@@ -701,9 +701,9 @@ public UUID place(String sku, int quantity) {
 }
 ```
 
-Đây là đoạn method cần nằm trong Spring-managed bean, với repository có transaction manager thật. Nó **không phải phiên bản thay trực tiếp vào lớp ở mục 4 mà không thêm dependency**. `@Transactional` chỉ phát huy hiệu lực khi method được gọi qua Spring proxy/transaction interceptor phù hợp, không phải vì Java tự có transaction.
+This method must live inside a Spring-managed bean with a repository backed by a real transaction manager. It is **not a drop-in replacement for section 4's class without adding dependencies**. `@Transactional` only takes effect when invoked through a matching Spring proxy/transaction interceptor, not simply because Java has transactions natively.
 
-### Luồng logic của transactional event listener
+### Logical flow of a transactional event listener
 
 ```mermaid
 sequenceDiagram
@@ -713,41 +713,41 @@ sequenceDiagram
     participant P as Spring event publisher
     participant L as AFTER_COMMIT listener
     C->>S: place(...)
-    S->>D: INSERT order trong transaction
+    S->>D: INSERT order in transaction
     S->>P: publish OrderPlaced
-    P-->>L: Đăng ký xử lý theo phase
+    P-->>L: Registers phase handling
     S->>D: COMMIT
-    D-->>S: Commit thành công
-    P-->>L: Callback sau commit
-    L-->>C: Xử lý bất đồng bộ hoặc đồng bộ
+    D-->>S: Commit succeeded
+    P-->>L: Post-commit callback
+    L-->>C: Async or sync processing
 ```
 
-Sơ đồ nhằm giải thích **ranh giới phase**, không hứa callback async sẽ hoàn tất trước khi caller nhận response. Với `@TransactionalEventListener(phase = AFTER_COMMIT)`, event phải được publish trong transaction thực sự; nếu không có transaction và không bật fallback phù hợp, listener không nhất thiết được gọi.
+The diagram explains **phase boundaries**, not a promise that async callbacks finish before the caller receives a response. With `@TransactionalEventListener(phase = AFTER_COMMIT)`, the event must be published inside a real transaction; without a transaction or an enabled fallback, the listener will not necessarily be invoked.
 
-### Bẫy của @Transactional trên test method
+### The @Transactional pitfall on test methods
 
 ```java
 @Test
 @Transactional
 void publishesEventButTestTransactionRollsBack() {
     orders.place("SKU-42", 2);
-    // Test method thường rollback sau khi return.
+    // Test method normally rolls back after returning.
 }
 ```
 
-Khi test transaction bao bên ngoài, service `@Transactional` với propagation `REQUIRED` thường tham gia transaction ấy. Test có thể assert `PublishedEvents` thấy `OrderPlaced`, nhưng cuối method **rollback**, do đó `AFTER_COMMIT` listener không được kích hoạt như một transaction commit thật.
+When a test transaction wraps from outside, a `@Transactional` service with `REQUIRED` propagation typically joins that transaction. The test can assert `PublishedEvents` saw `OrderPlaced`, yet the method **rolls back** at the end, so `AFTER_COMMIT` listeners do not trigger as in a real committed transaction.
 
-Nếu mục tiêu là event **sau commit**, có thể:
+When testing **post-commit** events, you can:
 
-- Không đặt `@Transactional` ở test method; để service tự mở/commit transaction.
-- Hoặc dùng `TestTransaction.flagForCommit()` và `TestTransaction.end()` ở đúng thời điểm, rồi assert sau commit.
-- Khi listener async, dùng `Scenario`/Awaitility với timeout để quan sát side effect.
+- Omit `@Transactional` on the test method so the service opens/commits its own transaction.
+- Or use `TestTransaction.flagForCommit()` and `TestTransaction.end()` at the right point, then assert after commit.
+- When listeners are async, use `Scenario`/Awaitility with timeouts to observe side effects.
 
-**Không nên dùng `@Commit` rồi assert trong cùng test method và mặc định callback sau commit đã chạy trước assertion**: commit của test transaction thông thường diễn ra lúc method hoàn tất.
+**Do not use `@Commit`, assert inside the same test method, and assume post-commit callbacks already ran before your assertion**: a test transaction's commit normally occurs when the method completes.
 
-## 15. Event Publication Registry: không phải message broker
+## 15. Event Publication Registry: Not a Message Broker
 
-Spring Modulith có **Event Publication Registry** để theo dõi những event publication tới các transactional listeners phù hợp. Khi có persistence integration (JDBC/JPA/MongoDB/Neo4j tùy version) và event serializer, registry có thể lưu thông tin publication trong transaction nghiệp vụ để hỗ trợ recovery/resubmission.
+Spring Modulith provides an **Event Publication Registry** to track event publications to eligible transactional listeners. With persistence integration (JDBC/JPA/MongoDB/Neo4j depending on version) and an event serializer, the registry stores publication records inside the business transaction to support recovery/resubmission.
 
 ```mermaid
 flowchart TD
@@ -755,30 +755,30 @@ flowchart TD
     ORDER[("orders table")]
     LOG[("event publication log")]
     EVENT["publish OrderPlaced"]
-    LISTENER["Transactional listener<br/>hoặc externalizer"]
+    LISTENER["Transactional listener<br/>or externalizer"]
     DONE["Mark completed / failed"]
     TX --> ORDER
     TX --> EVENT --> LOG
     LOG -.-> LISTENER --> DONE
 ```
 
-**Cần có eligible listener và persistence module thích hợp.** Ở test `STANDALONE` chỉ nạp `orders` nhưng không có transactional listener nào được bootstrap cho `OrderPlaced`, không thể tùy tiện kết luận mỗi event đều tạo một registry record.
+**Both eligible listeners and a matching persistence module are required.** In a `STANDALONE` test loading only `orders` with no bootstrapped transactional listener for `OrderPlaced`, you cannot assume every emitted event creates a registry record.
 
 ### Persistence starters
 
-| Persistent store | Spring Modulith starter ví dụ |
+| Persistent store | Example Spring Modulith starter |
 | --- | --- |
 | JDBC | `spring-modulith-starter-jdbc` |
 | JPA | `spring-modulith-starter-jpa` |
 | MongoDB | `spring-modulith-starter-mongodb` |
 | Neo4j | `spring-modulith-starter-neo4j` |
 
-Các starter tương ứng cung cấp cơ chế lưu publication và serializer mặc định khi đủ dependency. Chúng **không tự thay** Kafka/RabbitMQ client. Khi muốn externalize lên broker, cần cả event externalization artifact và broker infrastructure.
+These starters provide publication storage and default serializers when dependencies are met. They **do not replace** Kafka/RabbitMQ clients. To externalize to a broker, you need both the event externalization artifact and broker infrastructure.
 
-Đối với JDBC, starter có cơ chế **khởi tạo bảng event publication** trừ khi đã có schema hoặc dự án tắt schema initialization để dùng Flyway/Liquibase. Ví dụ trong dự án muốn migration tự quản:
+For JDBC, the starter includes **event publication table initialization** unless the schema already exists or the project disables schema initialization to use Flyway/Liquibase. Example when a project manages schemas via migrations:
 
 ```yaml
-# Ví dụ configuration khi đội phát triển tự quản schema bằng migration:
+# Example configuration when the team manages schema via migrations:
 spring:
   modulith:
     events:
@@ -787,88 +787,88 @@ spring:
           enabled: false
 ```
 
-**Không sao chép cấu hình trên mà không tạo bảng schema đúng version bằng migration**: tắt auto initialization nhưng thiếu bảng sẽ khiến registry không ghi được.
+**Do not copy the configuration above without creating the version-appropriate schema table via migrations**: disabling auto-initialization without creating the table prevents the registry from recording publications.
 
-### Publication lifecycle và trạng thái
+### Publication lifecycle and states
 
-Trong Spring Modulith 2.x, publication có thể trải qua các trạng thái như `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED` và `RESUBMITTED`; các khả năng khác nhau theo version và chính sách resubmission. Tránh viết test phụ thuộc cứng vào schema/status enum của một version khác với project.
+In Spring Modulith 2.x, publications can transition through states such as `PUBLISHED`, `PROCESSING`, `COMPLETED`, `FAILED`, and `RESUBMITTED`; exact capabilities vary by version and resubmission policies. Avoid writing tests tightly coupled to schemas/status enums from a different version than your project's.
 
-Một publication “completed” thường có nghĩa **listener tương ứng hoàn tất theo cơ chế registry**, không phải consumer ngoài ứng dụng chắc chắn đã thực hiện side effect thành công. Kafka producer acknowledgment, RabbitMQ confirm và consumer commit/ack còn là những hợp đồng khác.
+A "completed" publication normally means **the corresponding listener completed according to registry rules**, not that an external application definitely committed its own side effects. Kafka producer acknowledgments, RabbitMQ confirms, and consumer commits/acks remain separate contracts.
 
-### Đừng nhầm Event Publication Registry với full outbox
+### Do not confuse Event Publication Registry with a full outbox
 
-Spring Modulith native externalization dựa trên transactional event listener và cơ chế registry để theo dõi/resubmit; tài liệu chính thức lưu ý cơ chế đó **không tương đương một outbox implementation đầy đủ** với mọi thuộc tính mà hệ phân tán có thể yêu cầu. Các dòng Spring Modulith mới có tích hợp outbox qua những giải pháp như Namastack/JobRunr khi dự án cần.
+Spring Modulith's native externalization relies on transactional event listeners and registry tracking/resubmission; the official docs note this mechanism **is not equivalent to a full outbox implementation** with every guarantee distributed systems may require. Newer Spring Modulith lines integrate outbox patterns via solutions like Namastack/JobRunr when projects need them.
 
-Với hệ thống có yêu cầu nghiêm ngặt về **atomic business record + message delivery**, cần xem xét design outbox/inbox, atomicity, crash window, ordering và idempotency bằng một bài integration/failure test riêng, không chỉ xem registry có dòng dữ liệu.
+For systems with strict requirements on **atomic business records + message delivery**, evaluate outbox/inbox designs, atomicity, crash windows, ordering, and idempotency with dedicated integration/failure tests rather than merely checking a registry row exists.
 
-## 16. Test externalization thật: từ use case tới Kafka message
+## 16. Testing Real Externalization: From Use Case to Kafka Message
 
-Khác với bài `KafkaTransportModuleTest` ở mục 11 (gửi bằng `KafkaTemplate` trực tiếp), phép kiểm tra **event externalization** phải kích hoạt **business use case**:
+Unlike `KafkaTransportModuleTest` in section 11 (sending directly via `KafkaTemplate`), testing **event externalization** must trigger the **business use case**:
 
 ```mermaid
 flowchart LR
-    TEST["JUnit gọi orders.place()"]
+    TEST["JUnit calls orders.place()"]
     SERVICE["@Transactional service<br/>INSERT + publishEvent"]
     REG[("Event registry / DB")]
     EXT["Spring Modulith externalizer"]
     K[("Kafka topic<br/>shop.orders.placed")]
-    PROBE["Consumer test đọc record"]
+    PROBE["Test consumer reads record"]
     TEST --> SERVICE
     SERVICE --> REG
     SERVICE -->|"OrderPlaced after commit"| EXT --> K --> PROBE
 ```
 
-Một integration test đáng tin cậy cần chuẩn bị:
+A reliable integration test needs:
 
-1. **Đăng ký event:** kiểu `OrderPlaced` có `@Externalized("shop.orders.placed")` hoặc cấu hình programmatic tương đương.
-2. **Module broker:** dependency `spring-modulith-events-kafka` và Spring Kafka tương thích.
-3. **Business transaction:** service thực sự dùng repository/DataSource và transaction manager, có commit khi use case thành công.
-4. **Publication store nếu cần:** Spring Modulith JDBC/JPA starter và schema/migration hợp lệ.
-5. **Kafka Testcontainers:** `@ServiceConnection` hoặc `@DynamicPropertySource` cấp bootstrap servers test, topic được tạo trước khi assertion.
-6. **Consumer/probe:** đọc message thực từ Kafka, giải mã format và đối chiếu `orderId`/payload/schema.
-7. **Điều kiện chờ:** không giả định listener async hoặc broker send hoàn tất tức thì; dùng polling/`Scenario`/Awaitility với timeout.
-8. **Đối chứng rollback:** khi business transaction rollback, không được coi event về một đơn chưa commit là publish thành công ra ngoài.
+1. **Registered event:** `OrderPlaced` annotated with `@Externalized("shop.orders.placed")` or equivalent programmatic configuration.
+2. **Broker module:** `spring-modulith-events-kafka` dependency and compatible Spring Kafka.
+3. **Business transaction:** service actually uses a repository/DataSource and transaction manager, committing on success.
+4. **Publication store if needed:** Spring Modulith JDBC/JPA starter and valid schema/migrations.
+5. **Kafka Testcontainers:** `@ServiceConnection` or `@DynamicPropertySource` providing test bootstrap servers, with the topic created before assertions.
+6. **Consumer/probe:** reads real messages from Kafka, decodes the format, and verifies `orderId`/payload/schema.
+7. **Waiting condition:** never assume async listeners or broker sends finish instantly; use polling/`Scenario`/Awaitility with timeouts.
+8. **Rollback control case:** when the business transaction rolls back, an event for an uncommitted order must not be treated as successfully published externally.
 
-### Đặc tả test minh họa
+### Illustrative test specification
 
 ```text
 Given
-  - PostgreSQL test đã chạy migration orders + publication log
-  - Kafka test đã tạo topic shop.orders.placed
-  - Spring Modulith externalization và @Externalized đã được bật
-  - Không có consumer khác tranh chấp group của test probe
+  - Test PostgreSQL has run orders + publication log migrations
+  - Test Kafka has created topic shop.orders.placed
+  - Spring Modulith externalization and @Externalized are enabled
+  - No other consumer competes for the test probe's group
 
 When
-  - Gọi OrderManagement.place("SKU-42", 2) trên service thật
-  - Service ghi DB và transaction commit
+  - Call OrderManagement.place("SKU-42", 2) on the real service
+  - Service writes DB and transaction commits
 
 Then
-  - SELECT tìm thấy order đã commit
-  - Kafka test consumer nhận record trên shop.orders.placed
-  - Payload chứa đúng orderId, sku, quantity
-  - Nếu cấu hình registry, publication lifecycle phù hợp
+  - SELECT finds the committed order
+  - Test Kafka consumer receives a record on shop.orders.placed
+  - Payload contains the expected orderId, sku, quantity
+  - If registry is configured, publication lifecycle matches
 
 And when
-  - Cố tình gây lỗi SQL để transaction rollback
+  - Intentionally trigger an SQL error to roll back the transaction
 
 Then
-  - Không có order record commit
-  - Không gửi một message thành công đại diện cho order rollback
+  - No order record is committed
+  - No success message representing the rolled-back order is sent
 ```
 
-Đây là **đặc tả test tích hợp**, không phải một JUnit class tự đủ để copy/paste. Cách lấy record phụ thuộc serializer, consumer factory và thiết kế event; cách kiểm tra registry phụ thuộc persistence/version. Đừng assert “không có message” chỉ bằng `poll(0)`: cần một **khoảng quan sát có giới hạn** và consumer group/offset được kiểm soát.
+This is an **integration test specification**, not a self-contained copy/paste JUnit class. How records are read depends on serializers, consumer factories, and event design; how the registry is checked depends on persistence/version. Do not assert "no message" with just `poll(0)`: use a **bounded observation window** and controlled consumer groups/offsets.
 
-### Hai trường hợp cần bảo vệ độc lập
+### Two independent failure modes to guard against
 
-- **Broker down trước khi send:** externalization thất bại, registry có thể ghi publication chưa hoàn tất/thất bại theo lifecycle tương ứng để khôi phục.
-- **Broker đã nhận nhưng ứng dụng crash trước khi đánh dấu hoàn tất:** hệ thống có thể resend, dẫn tới **message trùng**. Consumer cần cơ chế idempotency; không thể chỉ dựa vào expectation “một event = một message đúng một lần”.
+- **Broker down before send:** externalization fails, and the registry can record an incomplete/failed publication per its lifecycle for recovery.
+- **Broker received message, yet app crashes before marking completed:** the system may resend, producing **duplicate messages**. Consumers need idempotency; you cannot rely solely on "one event = exactly one message."
 
-## 17. Resubmission, completion mode và chính sách xử lý lỗi
+## 17. Resubmission, Completion Mode, and Error Policies
 
-Spring Modulith có API/quy tắc cho việc quản lý publication chưa hoàn tất hoặc thất bại. Một số cấu hình đáng chú ý:
+Spring Modulith provides APIs/rules for managing incomplete or failed publications. Notable properties:
 
 ```yaml
-# Ví dụ cấu hình có chủ đích; xem lại theo version dự án.
+# Intentional configuration example; review per project version.
 spring:
   modulith:
     events:
@@ -876,97 +876,97 @@ spring:
       completion-mode: UPDATE
 ```
 
-- `republish-outstanding-events-on-restart` mặc định thường **false**; bật một cách tùy tiện trên hệ thống nhiều instance có thể gây chạy lại trong khi instance khác vẫn đang xử lý.
-- `completion-mode = UPDATE` mặc định giữ record đã hoàn tất với completion date; một số version hỗ trợ `DELETE` để xóa khi hoàn tất, có trade-off giữa auditability và dung lượng bảng.
-- Quản lý retry/resubmission cần backoff, giới hạn số lần, quan sát lỗi và idempotency – **không bật vô hạn chỉ để test xanh**.
-- Ở dòng Spring Modulith mới, event publication lifecycle có thêm trạng thái và công cụ quản lý failed/abandoned; cần đối chiếu API với version đang sử dụng.
+- `republish-outstanding-events-on-restart` normally defaults to **`false`**; enabling it carelessly in multi-instance deployments can re-run events while another instance is still processing them.
+- `completion-mode = UPDATE` keeps completed records with a completion timestamp by default; some versions support `DELETE` to remove on completion, trading auditability for table size.
+- Retry/resubmission management needs backoff, attempt limits, failure visibility, and idempotency — **never enable infinite retries just to make tests pass**.
+- Newer Spring Modulith lines expand event publication lifecycle states and tools for failed/abandoned publications; check the API for your exact version.
 
-### Test retry đúng mục tiêu
+### Testing retries on target
 
-Một bài test cần mô phỏng **lỗi có kiểm soát**:
+A test should simulate a **controlled failure**:
 
-1. Cho transactional listener/externalizer fail một lần hoặc tắt broker sau khi tạo publication.
-2. Xác nhận publication không bị coi là hoàn tất sai.
-3. Khôi phục dependency rồi kích hoạt resubmission bằng cơ chế/API phù hợp.
-4. Xác nhận side effect/record được xử lý thành công.
-5. Lặp event và xác minh consumer không tạo duplicate business effect.
+1. Make the transactional listener/externalizer fail once or stop the broker after creating a publication.
+2. Verify the publication is not falsely marked completed.
+3. Restore the dependency and trigger resubmission via the appropriate mechanism/API.
+4. Verify the side effect/record succeeded.
+5. Replay the event and verify the consumer produces no duplicate business effects.
 
-**Không cần cố ý kill process trong mọi pull request**, nhưng hệ thống có cam kết recovery cần ít nhất một nhóm failure-path integration tests định kỳ hoặc trong pipeline phù hợp.
+**You do not need to kill processes in every pull request**, yet systems promising recovery need at least a suite of failure-path integration tests running periodically or in an appropriate pipeline.
 
-## 18. Consumer idempotency: broker ACK không bằng xử lý nghiệp vụ
+## 18. Consumer Idempotency: Broker ACK Does Not Equal Business Processing
 
-Một broker có thể giao lại message sau crash hoặc timeout. Ngay cả khi producer có registry, consumer vẫn có thể nhận trùng nếu:
+A broker can redeliver messages after crashes or timeouts. Even when the producer has a registry, a consumer can receive duplicates if:
 
-- Message đã được xử lý nhưng consumer chưa commit Kafka offset/ack RabbitMQ.
-- Producer retry vì không nhận được xác nhận chính xác.
-- Registry resubmit một publication sau lỗi hoặc timeout.
-- Consumer group rebalance hoặc retry/requeue tạo delivery lặp.
+- The message was processed yet the consumer crashed before committing the Kafka offset or RabbitMQ ack.
+- The producer retried because it missed the confirmation.
+- The registry resubmitted a publication after an error or timeout.
+- Consumer group rebalancing or retry/requeue caused redelivery.
 
-### Quy tắc thiết kế
+### Design rule
 
-**Dùng định danh event ổn định**. Một consumer lưu `eventId` hoặc khóa nghiệp vụ phù hợp trong bảng inbox/processed-events (cùng transaction với side effect) để tránh xử lý trùng:
+**Use a stable event identifier.** A consumer stores `eventId` or an appropriate business key in an inbox/processed-events table (inside the same transaction as the side effect) to prevent duplicate handling:
 
 ```sql
--- Ví dụ ý tưởng schema inbox; tên bảng/SQL tùy dự án.
+-- Example inbox schema idea; table names/SQL depend on your project.
 CREATE TABLE processed_events (
     event_id UUID PRIMARY KEY,
     processed_at TIMESTAMPTZ NOT NULL
 );
 ```
 
-Luồng consumer khái niệm:
+Conceptual consumer flow:
 
 ```text
 BEGIN TRANSACTION
-  - Thử INSERT event_id vào processed_events
-  - Nếu đã tồn tại: kết luận event đã xử lý / bỏ qua an toàn
-  - Nếu mới: thực hiện business side effect
+  - Attempt to INSERT event_id into processed_events
+  - If already exists: conclude event already processed / safely skip
+  - If new: perform business side effect
 COMMIT
-Sau khi commit phù hợp: ACK / commit offset
+After appropriate commit: ACK / commit offset
 ```
 
-Thứ tự ack/commit, concurrency, isolation và lỗi giữa DB-broker khác nhau giữa Kafka và RabbitMQ. Không nên biến pseudocode thành cam kết **exactly-once** cho mọi hạ tầng mà chưa kiểm chứng khả năng transaction phối hợp.
+Ack/commit ordering, concurrency, isolation, and DB-broker failure modes differ between Kafka and RabbitMQ. Do not turn pseudocode into an **exactly-once** promise for every infrastructure stack without verifying coordinated transaction capabilities.
 
-### Consumer contract test cần gì?
+### What do consumer contract tests need?
 
-| Rủi ro | Phép kiểm tra |
+| Risk | Check |
 | --- | --- |
-| JSON/schema thay đổi | Đọc payload thật, deserialize vào contract DTO/version |
-| Event trùng | Giao cùng `eventId` hai lần, side effect chỉ một lần |
-| Message lỗi liên tục | Retry/backoff/DLQ hoặc failure policy đúng |
-| Offset/ACK xảy ra quá sớm | Mô phỏng xử lý DB fail, xác nhận khả năng redelivery |
-| Ordering khi nhiều message | Test partition/key và xử lý out-of-order theo yêu cầu |
-| Header/correlation ID sai | Assert message metadata và log correlation phù hợp |
+| JSON/schema drift | Read real payloads; deserialize into contract DTO/version |
+| Duplicate events | Deliver the same `eventId` twice; side effect occurs only once |
+| Repeatedly failing messages | Verify retry/backoff/DLQ or failure policy |
+| Offset/ACK happens too early | Simulate DB failure; verify redelivery capability |
+| Ordering across multiple messages | Test partitions/keys and out-of-order handling per requirements |
+| Wrong headers/correlation IDs | Assert message metadata and log correlation |
 
-Consumer contract nên được chạy trong service thực sự **sở hữu consumer**, không chỉ trong test module producer.
+Consumer contracts should run inside the service that actually **owns the consumer**, not solely inside the producer's module tests.
 
-## 19. Kiểm thử event + database: ai được commit trước?
+## 19. Testing Events + Database: What Commits First?
 
-Khi `orders` lưu đơn rồi publish `OrderPlaced`, có ít nhất ba mốc quan sát:
+When `orders` persists an order and publishes `OrderPlaced`, there are at least three observation points:
 
-| Mốc | Điều đã được bảo đảm | Điều chưa được bảo đảm |
+| Milestone | What is guaranteed | What is NOT yet guaranteed |
 | --- | --- | --- |
-| Sau `publisher.publishEvent(...)` | Producer đã gọi API và các listener phù hợp có thể được kích hoạt/đăng ký | Transaction đã commit, broker nhận, consumer chạy |
-| Sau commit business transaction | Bản ghi orders đã commit; transactional event phase có thể chạy | Broker chắc chắn có message và consumer đã hoàn tất |
-| Sau broker send acknowledgement | Broker xác nhận thao tác theo cơ chế producer/config | Consumer application đã persist side effect |
+| After `publisher.publishEvent(...)` | Producer called the API and matching listeners may be triggered/registered | Transaction committed, broker received, consumer ran |
+| After business transaction commit | Order record committed; transactional event phase can run | Broker definitely has message and consumer finished |
+| After broker send acknowledgement | Broker acknowledged per producer/config semantics | Consumer application persisted side effects |
 
-Từ đó suy ra ba bài test riêng:
+This leads to three distinct tests:
 
-1. **Producer module test**: `PublishedEvents` và payload, không cần broker.
-2. **Transaction/registry integration test**: PostgreSQL và listener/registry thật, kiểm tra commit/rollback và trạng thái publication.
-3. **Broker/consumer integration test**: Kafka/RabbitMQ thực và consumer test với assertion payload/side effect.
+1. **Producer module test:** `PublishedEvents` and payloads, no broker needed.
+2. **Transaction/registry integration test:** real PostgreSQL and listeners/registry, testing commits/rollbacks and publication states.
+3. **Broker/consumer integration test:** real Kafka/RabbitMQ and consumer tests asserting payloads/side effects.
 
-### Khi nào giữ publisher thật?
+### When to keep the real publisher?
 
-Nếu đang kiểm tra `PublishedEvents` hoặc event lifecycle, **không mock `ApplicationEventPublisher`**. Mockito mock có thể cho phép `verify(publisher).publishEvent(...)` nhưng làm mất cơ chế dispatch thực mà test muốn xác nhận.
+When checking `PublishedEvents` or event lifecycles, **do not mock `ApplicationEventPublisher`**. A Mockito mock lets you `verify(publisher).publishEvent(...)`, yet loses the real dispatch pipeline the test aims to verify.
 
-Khi chỉ test một method thuần không dùng Spring, có thể mock publisher như một **unit test**; hãy ghi rõ giới hạn đó và không gọi nó là event infrastructure integration test.
+When testing a pure method without Spring, you may mock the publisher as a **unit test**; state that limitation clearly and do not call it an event infrastructure integration test.
 
-## 20. Kiểm chứng kiến trúc trước khi khởi động broker
+## 20. Verifying Architecture Before Starting Brokers
 
-Tính đúng của Kafka/RabbitMQ không thể hợp thức hóa một dependency Java sai. Ví dụ module `notifications` có thể import `orders.events.OrderPlaced` khi package được khai báo `@NamedInterface("events")`; nhưng không nên tham chiếu `orders.internal.DefaultOrderManagement` hoặc repository của `orders`.
+Kafka/RabbitMQ working properly cannot legitimize an invalid Java dependency. For example, `notifications` may import `orders.events.OrderPlaced` when the package declares `@NamedInterface("events")`; yet it must not reference `orders.internal.DefaultOrderManagement` or `orders`'s repository.
 
-Một giới hạn ở phía `notifications`:
+A constraint on the `notifications` side:
 
 ```java
 // src/main/java/com/acme/shop/notifications/package-info.java
@@ -976,7 +976,7 @@ Một giới hạn ở phía `notifications`:
 package com.acme.shop.notifications;
 ```
 
-Kiểm chứng cấu trúc bằng JUnit:
+Verifying structure with JUnit:
 
 ```java
 // src/test/java/com/acme/shop/ArchitectureVerificationTest.java
@@ -1005,148 +1005,148 @@ class ArchitectureVerificationTest {
 }
 ```
 
-`verify()` kiểm tra các nhóm quy tắc quan trọng:
+`verify()` enforces critical rule groups:
 
-- Không có **chu trình phụ thuộc** giữa các application module.
-- Không tham chiếu **kiểu nội bộ** của module khác theo mô hình module đóng.
-- Tuân thủ giới hạn `allowedDependencies` nếu module nguồn khai báo.
+- No **dependency cycles** between application modules.
+- No references to **internal types** of other modules under the closed module model.
+- Compliance with `allowedDependencies` restrictions when declared by the source module.
 
-**Không cần Docker, Kafka hoặc RabbitMQ** để chạy bài test kiến trúc này. Nó không xác nhận serialization hay broker routing, nhưng giúp phát hiện import sai trước khi tốn tài nguyên bootstrap container.
+**No Docker, Kafka, or RabbitMQ is needed** to run this architectural test. It does not validate serialization or broker routing, yet catches illegal imports before spending resources bootstrapping containers.
 
-### Broker client nên nằm ở đâu?
+### Where should broker clients live?
 
-Nếu module `orders` trực tiếp dùng `KafkaTemplate` trong từng use case, module business sẽ phụ thuộc vào công nghệ hạ tầng. Trong nhiều thiết kế, Spring Modulith event externalization cho phép `orders` chỉ publish **domain event**, còn một **integration adapter/auto-configuration** chịu trách nhiệm đưa event ra broker.
+If the `orders` module uses `KafkaTemplate` directly in every use case, the business module becomes coupled to infrastructure technology. In many designs, Spring Modulith event externalization lets `orders` emit only **domain events**, while an **integration adapter/auto-configuration** forwards events to the broker.
 
-Khi phải dùng broker client trực tiếp, hãy đặt nó sau một interface/cổng có trách nhiệm rõ và chỉ expose API liên module cần thiết. Đừng để `orders` import repository, HTTP client hoặc Kafka consumer nội bộ của `notifications` chỉ để “nhận được event”.
+When a broker client must be used directly, place it behind a clear interface/port and expose only necessary cross-module APIs. Never let `orders` import `notifications`'s repositories, HTTP clients, or internal Kafka consumers just to "get events delivered."
 
-## 21. Chẩn đoán lỗi message broker và event infrastructure
+## 21. Troubleshooting Message Broker and Event Infrastructure Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `PublishedEvents` không có `OrderPlaced` | Use case không publish, nhánh validation dừng trước hoặc service bị mock | Giữ producer thật, kiểm tra input và publisher |
-| Producer test xanh nhưng listener không chạy | `STANDALONE` của `orders` không nạp `notifications` | Viết test tại consumer module hoặc integration test có listener |
-| `@ApplicationModuleListener` không xử lý event | Event không phát trong transaction phù hợp; listener bị loại khỏi context | Kiểm tra transaction, listener registration, dùng `Scenario` để phát stimulus |
-| Listener `AFTER_COMMIT` không chạy trong test | Test `@Transactional` rollback | Tạo commit thật hoặc `TestTransaction.flagForCommit()` + `end()` |
-| `NoSuchBeanDefinitionException` cho Kafka/Rabbit client | Thiếu starter/dependency hoặc auto-configuration bị giới hạn | Kiểm tra test classpath và Spring Boot auto-config |
-| `Connection refused` tới broker | Container chưa chạy, bootstrap servers sai hoặc context cache giữ endpoint cũ | Kiểm tra `@Container`, connection details, lifecycle |
-| Kafka send timeout | Topic chưa tạo, broker chưa sẵn sàng, security/serializer sai | Kiểm tra `NewTopic`, bootstrap, serializer và log |
-| Kafka listener nhận dữ liệu khác | Consumer group/offset từ test khác, message cũ, schema mismatch | Dùng topic/group ID test riêng, dữ liệu và offset có kiểm soát |
-| RabbitMQ nhận `null` | Queue/exchange/routing/binding sai hoặc message chưa được gửi | Declare topology, kiểm tra routing key, timeout |
-| Queue có message nhưng consumer không chạy | Listener không đăng ký hoặc ack/requeue/config khác | Kiểm tra container listener, group/queue và error handler |
-| Có event nhưng không có registry record | Không có persistence starter hoặc không có eligible transactional listener được nạp | Kiểm tra artifacts, schema, listener type và scope |
-| Registry ghi record nhưng không mark completed | Listener lỗi, broker không phản hồi hoặc process chết trước completion | Kiểm tra failed/incomplete publications và policy retry |
-| Consumer xử lý hai lần | Redelivery, producer retry hoặc resubmission | Idempotency bằng `eventId`/inbox, kiểm thử duplicate |
-| Message được gửi nhưng bên ngoài không hiểu | JSON/schema/header/version không tương thích | Test contract và consumer deserialization thực |
-| Test broker chạy xanh nhưng `verify()` fail | Mã production có cycle/internal access/allowlist violation | Sửa thiết kế module, không chỉnh broker để né |
+| `PublishedEvents` lacks `OrderPlaced` | Use case did not publish, validation exited early, or service was mocked | Keep real producer; check inputs and publisher |
+| Producer test passes yet listener does not run | `orders` `STANDALONE` excludes `notifications` | Write tests in the consumer module or integration tests with the listener |
+| `@ApplicationModuleListener` does not handle event | Event not emitted in a proper transaction; listener excluded from context | Check transactions, listener registration, use `Scenario` to publish stimulus |
+| `AFTER_COMMIT` listener does not run in test | `@Transactional` test rolled back | Trigger a real commit or `TestTransaction.flagForCommit()` + `end()` |
+| `NoSuchBeanDefinitionException` for Kafka/Rabbit client | Missing starter/dependency or auto-configuration restricted | Check test classpath and Spring Boot auto-config |
+| `Connection refused` to broker | Container not running, wrong bootstrap servers, or context cache holds stale endpoint | Check `@Container`, connection details, lifecycle |
+| Kafka send times out | Topic not created, broker not ready, wrong security/serializer | Check `NewTopic`, bootstrap config, serializers, and logs |
+| Kafka listener receives unexpected data | Consumer group/offset from another test, stale messages, schema mismatch | Use isolated test topics/group IDs, controlled data and offsets |
+| RabbitMQ receives `null` | Wrong queue/exchange/routing/binding or message not yet sent | Declare topology, check routing keys, timeouts |
+| Queue has messages yet consumer stays idle | Listener not registered or different ack/requeue/config | Check listener containers, groups/queues, and error handlers |
+| Event emitted yet no registry record exists | Missing persistence starter or no eligible transactional listener loaded | Check artifacts, schema, listener types, and scope |
+| Registry logs record yet never marks completed | Listener failed, broker unresponsive, or process crashed before completion | Inspect failed/incomplete publications and retry policy |
+| Consumer processes twice | Redelivery, producer retry, or resubmission | Enforce idempotency via `eventId`/inbox; test duplicates |
+| Message sent yet external system cannot parse it | Incompatible JSON/schema/headers/versions | Test real contracts and consumer deserialization |
+| Broker test passes yet `verify()` fails | Production code has cycle/internal access/allowlist violation | Fix module design; do not adjust broker to dodge |
 
-### Trình tự điều tra nên áp dụng
+### Investigation sequence to follow
 
-1. **Xác định lớp đang fail**: Spring publisher, transactional listener, registry, Kafka/Rabbit transport hay external consumer.
-2. Kiểm tra package và mode của `@ApplicationModuleTest` để biết listener/adapter nào được bootstrap.
-3. Kiểm tra use case có thật sự publish event; `PublishedEvents` bắt được type/payload dự kiến không.
-4. Nếu event gắn với DB, xác định có transaction commit hay chỉ rollback của test method.
-5. Kiểm tra broker container, connection details, serializer và topic/exchange/queue topology.
-6. Kiểm tra `@Externalized`, artifact Spring Modulith, event selection và routing.
-7. Khi có registry, kiểm tra schema, publication status và resubmission policy theo version.
-8. Kiểm tra consumer group/offset hoặc Rabbit ACK, state của consumer và idempotency.
-9. Khi lỗi chỉ xuất hiện trong cả suite, kiểm tra lifecycle container, cache `ApplicationContext` và test chạy song song.
-10. Chạy `ApplicationModules.verify()` riêng để không đánh đồng lỗi cấu trúc với lỗi messaging runtime.
+1. **Identify which layer is failing:** Spring publisher, transactional listener, registry, Kafka/Rabbit transport, or external consumer.
+2. Check the package and mode of `@ApplicationModuleTest` to see which listeners/adapters are bootstrapped.
+3. Check whether the use case actually published the event; does `PublishedEvents` capture the expected type/payload?
+4. If the event ties to DB changes, check whether a real transaction commits or a test method rolls back.
+5. Check broker containers, connection details, serializers, and topic/exchange/queue topology.
+6. Check `@Externalized`, Spring Modulith artifacts, event selection, and routing.
+7. When using a registry, check schema, publication status, and version-specific resubmission policies.
+8. Check consumer groups/offsets or Rabbit ACKs, consumer state, and idempotency.
+9. When failures only appear across the full suite, inspect container lifecycles, `ApplicationContext` caching, and parallel execution.
+10. Run `ApplicationModules.verify()` separately so structural bugs are never conflated with messaging runtime bugs.
 
-## 22. Context cache và broker test chạy song song
+## 22. Context Cache and Parallel Broker Tests
 
-Spring TestContext có cache `ApplicationContext`. Còn `@Container static` của Testcontainers thường được quản lý theo test class. Nếu một Spring context được reuse nhưng broker container mà nó trỏ tới đã dừng, producer/listener có thể tiếp tục dùng **bootstrap address đã hết hạn**.
+Spring TestContext caches `ApplicationContext` instances. Meanwhile, Testcontainers `@Container static` fields are normally scoped per test class. If a Spring context is reused after the broker container it pointed to has stopped, producers/listeners may keep using an **expired bootstrap address**.
 
 ```text
 Test class A
   Kafka container A -> host:port A
-  Spring context A  -> Kafka client dùng port A
+  Spring context A  -> Kafka client uses port A
 
-Test class A kết thúc -> container A dừng
+Test class A finishes -> container A stops
 
 Test class B
-  Reuse context cũ? -> Kafka client vẫn trỏ port A
+  Reuses old context? -> Kafka client still points to port A
   Kafka container B -> host:port B
-  => test suite flaky / connection refused
+  => flaky test suite / connection refused
 ```
 
-Đây là **rủi ro phụ thuộc vào cách lifecycle/cache được tổ chức**, không có nghĩa mọi test dùng `@ServiceConnection` đều gặp vấn đề.
+This is a **risk depending on how lifecycles and caching are organized**, not a claim that every `@ServiceConnection` test encounters this issue.
 
-### Hướng thiết kế
+### Design guidance
 
-- Dùng broker/container test **ổn định theo vòng đời phù hợp với context** khi muốn share context.
-- Nếu mỗi test class cần broker khác, tách context configuration thật sự hoặc dùng `@DirtiesContext` có chọn lọc.
-- Khi dùng static `@DynamicPropertySource` kế thừa từ superclass nhưng container khác nhau giữa subclasses, lưu ý giá trị supplier **không tự tạo cache key mới chỉ vì port đổi**.
-- Tách Kafka topic, consumer group và Rabbit queue test khi chạy song song để tránh tranh chấp dữ liệu.
-- Xóa test records/queues có chính sách; không test dựa vào dữ liệu từ execution trước.
-- Không bật global broker credentials/profiles của môi trường production trong CI.
+- Use a test broker/container **stable across the context's lifetime** when sharing contexts.
+- If each test class needs a distinct broker, truly separate context configurations or use `@DirtiesContext` selectively.
+- When inheriting a static `@DynamicPropertySource` from a superclass while subclasses run different containers, remember supplier values **do not automatically create new cache keys solely because ports change**.
+- Isolate Kafka topics, consumer groups, and Rabbit queues when running in parallel to avoid data contention.
+- Clean up test records/queues deterministically; never rely on data left over from prior runs.
+- Never activate global production broker credentials/profiles in CI.
 
-### @DirtiesContext không phải cách chữa đầu tiên
+### @DirtiesContext is not the first resort
 
-`@DirtiesContext` khiến Spring bootstrap context mới, có thể rất chậm khi nạp broker clients, transaction infrastructure và schemas. Ưu tiên thiết kế lifecycle dữ liệu/containers đúng; chỉ dùng làm mới context khi không còn cách cô lập phù hợp.
+`@DirtiesContext` forces Spring to bootstrap a fresh context, which can be very slow when loading broker clients, transaction infrastructure, and schemas. Prefer designing data/container lifecycles cleanly; refresh the context only when no simpler isolation option exists.
 
-## 23. Quality gate CI: mỗi mức kiểm tra bảo vệ một rủi ro
+## 23. CI Quality Gate: Each Verification Tier Guards a Specific Risk
 
-Một pipeline hợp lý có thể chia tầng:
+A sound pipeline can be tiered:
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> COMPILE["Compile + unit tests"]
     COMPILE --> ARCH["ApplicationModules.verify()<br/>module dependencies"]
-    ARCH --> PASS_ARCH{"Kiến trúc hợp lệ?"}
-    PASS_ARCH -->|"Không"| FAIL["Chặn merge / điều tra lỗi"]
-    PASS_ARCH -->|"Có"| PRODUCER["@ApplicationModuleTest<br/>PublishedEvents"]
-    PRODUCER --> P{"Producer event hợp lệ?"}
-    P -->|"Không"| FAIL
-    P -->|"Có"| LOCAL["Scenario consumer + DB transaction tests"]
-    LOCAL --> L{"Commit / listener đúng?"}
-    L -->|"Không"| FAIL
-    L -->|"Có"| BROKER["Kafka/Rabbit Testcontainers<br/>transport & externalization tests"]
-    BROKER --> B{"Message và contract đúng?"}
-    B -->|"Không"| FAIL
-    B -->|"Có"| RELIABILITY["Failure/retry/idempotency tests<br/>theo yêu cầu"]
-    RELIABILITY --> END{"Các gate bắt buộc đạt?"}
-    END -->|"Không"| FAIL
-    END -->|"Có"| MERGE["Cho phép merge theo quy trình"]
+    ARCH --> PASS_ARCH{"Architecture valid?"}
+    PASS_ARCH -->|"No"| FAIL["Block merge / investigate error"]
+    PASS_ARCH -->|"Yes"| PRODUCER["@ApplicationModuleTest<br/>PublishedEvents"]
+    PRODUCER --> P{"Producer events valid?"}
+    P -->|"No"| FAIL
+    P -->|"Yes"| LOCAL["Scenario consumer + DB transaction tests"]
+    LOCAL --> L{"Commit / listeners valid?"}
+    L -->|"No"| FAIL
+    L -->|"Yes"| BROKER["Kafka/Rabbit Testcontainers<br/>transport & externalization tests"]
+    BROKER --> B{"Messages and contracts valid?"}
+    B -->|"No"| FAIL
+    B -->|"Yes"| RELIABILITY["Failure/retry/idempotency tests<br/>as required"]
+    RELIABILITY --> END{"Required gates pass?"}
+    END -->|"No"| FAIL
+    END -->|"Yes"| MERGE["Allow merge per workflow"]
 ```
 
-| Quality gate | Yêu cầu tiêu biểu | Có thể chạy khi không có Docker? |
+| Quality gate | Typical requirement | Runnable without Docker? |
 | --- | --- | --- |
-| Architecture | `verify()` + kiểm tra tập module chủ chốt | **Có** |
-| Producer module | Payload/event type và error branch bằng `PublishedEvents` | Thường **có** |
-| Consumer module | Listener thật, `Scenario` và side effects | Tùy database/external port |
-| Transaction/registry | Real DB, commit/rollback, publication lifecycle | Thường cần test DB |
-| Transport | Kafka/RabbitMQ broker round-trip | Cần broker/container |
-| Externalization | Business use case → `@Externalized` → broker | Cần broker + transaction/context phù hợp |
-| Reliability | Broker down, retry, duplicates, consumer idempotency | Cần hạ tầng failure simulation |
+| Architecture | `verify()` + core module-set checks | **Yes** |
+| Producer module | Payload/event types and error branches via `PublishedEvents` | Usually **yes** |
+| Consumer module | Real listeners, `Scenario`, and side effects | Depends on DB/external ports |
+| Transaction/registry | Real DB, commits/rollbacks, publication lifecycle | Usually needs a test DB |
+| Transport | Kafka/RabbitMQ broker round trip | Needs broker/container |
+| Externalization | Business use case → `@Externalized` → broker | Needs broker + matching transaction/context |
+| Reliability | Broker down, retries, duplicates, consumer idempotency | Needs failure-simulation infrastructure |
 
-Ví dụ lệnh minh họa, khi dự án đã cấu hình build:
+Illustrative commands when the project has configured builds:
 
 ```bash
-# Maven Wrapper, có gắn integration tests vào lifecycle:
+# Maven Wrapper, with integration tests wired into lifecycle:
 ./mvnw verify
 
-# Gradle Wrapper, có gắn integration test suites vào check:
+# Gradle Wrapper, with integration test suites wired into check:
 ./gradlew check
 ```
 
-Không mặc định các lệnh trên **tự chạy mọi broker integration test**. Nếu Maven Failsafe hoặc Gradle integration suite chưa được nối vào lifecycle/task, nhóm phải cấu hình và kiểm tra report trong CI. Trong bước soạn bài này **không chạy Maven/Gradle, Docker hay STEP 6 QA chuyên môn**.
+Do not assume the commands above **automatically run every broker integration test**. If Maven Failsafe or Gradle integration suites are not wired into the lifecycle/tasks, the team must configure them and verify CI reports. Authoring this lesson **does not run Maven/Gradle, Docker, or specialized STEP 6 QA**.
 
-### Điều kiện hạ tầng CI
+### CI infrastructure requirements
 
-1. Runner có Docker/container runtime hoặc hạ tầng broker test được quản lý phù hợp.
-2. Image Kafka/RabbitMQ được pin version có chủ đích; tránh thay đổi bất ngờ của tag `latest`.
-3. Spring Boot/Spring Modulith/Spring Kafka/Testcontainers dùng version tương thích.
-4. Không hard-code broker host port; lấy từ service connection hoặc dynamic property.
-5. Topic/group/queue/schema test được tạo bằng fixture và dọn đúng lifecycle.
-6. Không đưa secrets production vào file test hoặc log.
-7. Có timeout hữu hạn và log chẩn đoán khi consumer không nhận message.
-8. Test producer, externalization và consumer được tách khi cần để biết chính xác tầng nào fail.
-9. Các trường hợp retry/redelivery dùng idempotency key và xác minh side effect, không chỉ đếm message.
-10. Test kiến trúc vẫn chạy độc lập khi hạ tầng container gặp sự cố.
+1. Runners have Docker/container runtimes or properly managed test broker infrastructure.
+2. Kafka/RabbitMQ images are intentionally pinned by version; avoid unexpected shifts on `latest` tags.
+3. Spring Boot/Spring Modulith/Spring Kafka/Testcontainers use compatible versions.
+4. Never hard-code broker host ports; obtain them from service connections or dynamic properties.
+5. Test topics/groups/queues/schemas are created by fixtures and cleaned up per lifecycle.
+6. Never place production secrets into test files or logs.
+7. Use finite timeouts and diagnostic logs when consumers fail to receive messages.
+8. Separate producer, externalization, and consumer tests when needed to pinpoint which tier failed.
+9. Retry/redelivery tests use idempotency keys and verify business side effects, not merely message counts.
+10. Architecture tests still run independently even if container infrastructure is experiencing issues.
 
-## 24. Bài thực hành: chọn test đúng cho từng cam kết
+## 24. Practice Exercise: Picking the Right Test for Each Guarantee
 
-Giả sử hệ thống bán vé gồm ba application modules:
+Suppose a ticketing system has three application modules:
 
 ```text
 com.example.ticket
@@ -1162,9 +1162,9 @@ com.example.ticket
     └── internal/BookingConfirmedListener.java
 ```
 
-Hệ thống dùng PostgreSQL lưu vé, Spring application event `BookingConfirmed` cho `notifications` và Kafka topic `ticket.booking-confirmed` cho hệ thống báo cáo bên ngoài.
+The system uses PostgreSQL to persist bookings, the Spring application event `BookingConfirmed` for `notifications`, and the Kafka topic `ticket.booking-confirmed` for an external reporting system.
 
-Một test đang có:
+An existing test:
 
 ```java
 @ApplicationModuleTest
@@ -1188,83 +1188,83 @@ class BookingEventTest {
 }
 ```
 
-Đây là **mảnh test giả định** interface `SeatAvailability`, `BookingManagement`, kiểu `BookingConfirmed` và import tương ứng đã được tạo trong project. Nó chỉ cho thấy hướng kiểm thử producer bằng Spring Modulith.
+This is a **hypothetical test fragment** assuming `SeatAvailability`, `BookingManagement`, `BookingConfirmed`, and corresponding imports already exist in the project. It only illustrates producer testing with Spring Modulith.
 
-### Câu hỏi
+### Questions
 
-1. Test trên chứng minh Spring producer đã publish `BookingConfirmed` chưa? Phạm vi nào?
-2. Test trên chứng minh Kafka topic có record chưa? Vì sao?
-3. Nếu `BookingConfirmedListener` nằm trong `notifications`, test `STANDALONE` của `booking` có nạp listener đó không?
-4. Nếu listener dùng `@ApplicationModuleListener`, vì sao cần transaction/`Scenario` hoặc test commit phù hợp?
-5. Nếu producer code chỉ gọi `KafkaTemplate.send(...)` trong transport smoke test, điều gì vẫn chưa được kiểm chứng về Spring Modulith externalization?
-6. Khi dùng Kafka Testcontainers, property/connection details nào phải cấp từ mapped endpoint của container?
-7. RabbitMQ cần kiểm tra thêm những thứ gì ngoài “connection succeeded”?
-8. `@Externalized("ticket.booking-confirmed")` tự khởi động Kafka và tạo database publication log chưa?
-9. Nếu bật JDBC event publication registry nhưng **không có eligible transactional listener** trong test context, có nên bắt buộc assert một publication row cho mọi event không?
-10. Nếu test method có `@Transactional` và tự rollback, test có chứng minh `AFTER_COMMIT` listener chạy không?
-11. Khi Kafka broker down đúng lúc externalization, test recovery nên kiểm tra những phần nào?
-12. Nếu producer đã gửi message nhưng crash trước khi mark publication completed, nguy cơ gì xảy ra?
-13. Consumer nhận cùng `eventId` hai lần cần làm gì để tránh gửi email hoặc trừ tiền hai lần?
-14. Nếu `notifications` import `booking.internal.JdbcBookingRepository`, một transport test xanh có làm module dependency đó hợp lệ không?
-15. Làm gì nếu Kafka test chạy riêng đạt nhưng chạy cả suite fail `Connection refused` với port cũ?
-16. Hãy thiết kế quality gate CI kiểm chứng lần lượt module boundary, producer, transaction, broker externalization và consumer.
+1. Does the test above prove the Spring producer published `BookingConfirmed`? Within what scope?
+2. Does the test prove a Kafka topic has a record? Why?
+3. If `BookingConfirmedListener` lives in `notifications`, does a `STANDALONE` test of `booking` load that listener?
+4. If the listener uses `@ApplicationModuleListener`, why are transactions/`Scenario` or appropriate commit tests needed?
+5. If producer code only calls `KafkaTemplate.send(...)` in a transport smoke test, what remains unverified about Spring Modulith externalization?
+6. When using Kafka Testcontainers, which properties/connection details must come from the container's mapped endpoint?
+7. For RabbitMQ, what else must be checked beyond "connection succeeded"?
+8. Does `@Externalized("ticket.booking-confirmed")` automatically start Kafka and create the database publication log?
+9. If the JDBC event publication registry is enabled yet **no eligible transactional listener** exists in the test context, should you unconditionally assert a publication row for every event?
+10. If a test method has `@Transactional` and rolls back, does the test prove the `AFTER_COMMIT` listener ran?
+11. When the Kafka broker goes down right at externalization time, what should recovery tests check?
+12. If the producer sent a message yet crashed before marking the publication completed, what risk arises?
+13. What must a consumer receiving the same `eventId` twice do to avoid sending duplicate emails or double-charging?
+14. If `notifications` imports `booking.internal.JdbcBookingRepository`, does a passing transport test make that module dependency valid?
+15. What should you check if the Kafka test passes standalone yet fails in the full suite with `Connection refused` on an old port?
+16. Design a CI quality gate verifying module boundaries, producer, transactions, broker externalization, and consumers in turn.
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. **Có, trong test context module `booking`**, nếu method chạy thành công và `PublishedEvents` quan sát đúng event. Nó không bảo đảm broker hoặc consumer.
-2. **Chưa.** `PublishedEvents` ghi nhận Spring application event, không đọc Kafka topic.
-3. **Không đương nhiên.** `STANDALONE` chỉ nạp module `booking`, không phải module khác phụ thuộc ngược vào `booking`.
-4. `@ApplicationModuleListener` liên quan tới transactional event/async; phải có event stimulus với transaction commit và chờ side effect được xử lý.
-5. Chưa kiểm tra **event selection, `@Externalized`, routing/mapping và lifecycle externalizer** do Spring Modulith tạo.
-6. Dùng `@ServiceConnection` để Boot tạo `KafkaConnectionDetails` hoặc `@DynamicPropertySource` đăng ký `spring.kafka.bootstrap-servers` từ `kafka::getBootstrapServers`.
-7. Exchange, routing key, queue binding, converter, ack/requeue, dead-letter/retry, consumer processing và idempotency theo thiết kế.
-8. **Không.** Cần broker-specific artifact/client, test/production infrastructure, configuration và persistence starter/schema nếu dùng registry.
-9. **Không.** Registry theo dõi publication tới các transactional listeners đủ điều kiện; thiếu listener/registry persistence thì không có nghĩa phải có row.
-10. **Không.** Rollback mặc định khiến callback after-commit thường không chạy; cần commit thật hoặc `TestTransaction`.
-11. Publication status, khả năng phục hồi/resubmit, broker message khi hoạt động lại, side effect và số lần xử lý thực tế.
-12. Có thể **resend và tạo duplicate message**; consumer phải idempotent.
-13. Dùng `eventId` bền vững và inbox/processed-events hoặc constraint/transaction phù hợp, ACK sau khi xử lý thành công.
-14. **Không.** Import internal API vẫn là vấn đề của Spring Modulith; phải sửa dependency và chạy `ApplicationModules.verify()`.
-15. Xem vòng đời `@Container` và Spring TestContext cache; context/client có thể giữ bootstrap endpoint của broker đã dừng.
-16. `verify()`; module `PublishedEvents`; transaction + registry/`Scenario`; Kafka/Rabbit Testcontainers + externalization; consumer idempotency/retry; tất cả là gate bắt buộc theo rủi ro.
+1. **Yes, inside the `booking` module test context**, if the method succeeds and `PublishedEvents` observes the right event. It does not guarantee the broker or consumers.
+2. **Not yet.** `PublishedEvents` records Spring application events; it does not read Kafka topics.
+3. **Not automatically.** `STANDALONE` loads only the `booking` module, not other modules that depend back on `booking`.
+4. `@ApplicationModuleListener` ties into transactional events/async; you need an event stimulus with a committed transaction and a wait for side effects to complete.
+5. **Event selection, `@Externalized`, routing/mapping, and externalizer lifecycle** performed by Spring Modulith remain unverified.
+6. Use `@ServiceConnection` so Boot creates `KafkaConnectionDetails`, or `@DynamicPropertySource` registering `spring.kafka.bootstrap-servers` from `kafka::getBootstrapServers`.
+7. Exchanges, routing keys, queue bindings, converters, ack/requeue, dead-letter/retries, consumer processing, and idempotency per design.
+8. **No.** You need broker-specific artifacts/clients, test/production infrastructure, configuration, and persistence starters/schemas if using the registry.
+9. **No.** The registry tracks publications to eligible transactional listeners; without matching listeners/registry persistence, rows are not guaranteed.
+10. **No.** Default rollback prevents after-commit callbacks from firing; use a real commit or `TestTransaction`.
+11. Publication status, recovery/resubmission capability, broker delivery once restored, side effects, and actual processing counts.
+12. It may **resend and create duplicate messages**; consumers must be idempotent.
+13. Use a stable `eventId` with an inbox/processed-events table or matching constraints/transactions, ACKing only after successful processing.
+14. **No.** Importing an internal API remains a Spring Modulith violation; fix the dependency and run `ApplicationModules.verify()`.
+15. Check `@Container` lifecycles and Spring TestContext caching; a cached context/client may still hold the bootstrap endpoint of a stopped broker.
+16. `verify()`; module `PublishedEvents`; transaction + registry/`Scenario`; Kafka/Rabbit Testcontainers + externalization; consumer idempotency/retries — all enforced per risk.
 
-### Bài mở rộng
+### Extension Exercise
 
-Thiết kế bốn bài test độc lập:
+Design four independent tests:
 
-- **BookingProducerTest:** `@ApplicationModuleTest` `STANDALONE`, fake `SeatAvailability`, xác nhận `PublishedEvents`.
-- **BookingTransactionEventTest:** PostgreSQL test + service `@Transactional` + listener `AFTER_COMMIT`; assert DB commit và side effect.
-- **BookingKafkaExternalizationTest:** Kafka Testcontainers + event `@Externalized` + business use case thật; consumer đọc message và assert contract.
-- **BookingConsumerIdempotencyTest:** cùng `eventId` giao hai lần, chỉ một business side effect và ACK/offset phù hợp.
+- **BookingProducerTest:** `@ApplicationModuleTest` `STANDALONE`, fake `SeatAvailability`, asserting `PublishedEvents`.
+- **BookingTransactionEventTest:** test PostgreSQL + `@Transactional` service + `AFTER_COMMIT` listener; assert DB commit and side effects.
+- **BookingKafkaExternalizationTest:** Kafka Testcontainers + `@Externalized` event + real business use case; consumer reads the message and asserts the contract.
+- **BookingConsumerIdempotencyTest:** same `eventId` delivered twice, only one business side effect, and proper ACK/offset handling.
 
-Giải thích **vì sao test dùng `KafkaTemplate.send(...)` thủ công không thay được `BookingKafkaExternalizationTest`**, dù cả hai đều dùng cùng Kafka container.
+Explain **why a test calling `KafkaTemplate.send(...)` manually cannot replace `BookingKafkaExternalizationTest`**, even though both use the same Kafka container.
 
-## 25. Checklist trước khi merge
+## 25. Pre-Merge Checklist
 
-- [ ] Test đã xác định rõ đang kiểm tra **Spring event**, listener, registry, broker hay consumer.
-- [ ] `@ApplicationModuleTest` nằm trong package module đúng và dùng mode phù hợp.
-- [ ] Producer module test giữ `ApplicationEventPublisher` thật khi dùng `PublishedEvents`.
-- [ ] Event type/payload/id được assert, không chỉ kiểm tra method không ném exception.
-- [ ] Listener async được chờ bằng `Scenario` hoặc công cụ phù hợp, timeout hữu hạn.
-- [ ] Test `AFTER_COMMIT` có transaction commit thật, không chỉ rollback của test method.
-- [ ] Event Publication Registry có starter, serializer, schema và eligible listener đúng scope.
-- [ ] Policy completion/resubmission được cấu hình theo version và hành vi mong muốn.
-- [ ] Không bật retry vô hạn hoặc republish trên restart thiếu quản lý nhiều instance.
-- [ ] Kafka/RabbitMQ endpoint lấy từ Testcontainers/service connection; không hard-code host port.
-- [ ] Serializer/deserializer và event mapping phù hợp schema/contract.
-- [ ] Kafka topic/group hoặc Rabbit exchange/queue/binding được chuẩn bị có chủ đích.
-- [ ] Transport smoke test và externalization-from-use-case test được phân biệt rõ.
-- [ ] Consumer xử lý message trùng an toàn bằng `eventId`/idempotency policy.
-- [ ] Có test failure-path cho broker unavailable/retry khi hệ thống cam kết recovery.
-- [ ] Không mock mất chính broker client/repository/listener đang là đối tượng cần kiểm chứng.
-- [ ] Container lifecycle phù hợp Spring TestContext cache, nhất là khi test song song.
-- [ ] Không có secrets hay thông tin nhạy cảm production trong test resources và log.
-- [ ] `ApplicationModules.verify()` và assertion tập module chạy độc lập trong CI.
-- [ ] Integration tests bắt buộc thực sự được gắn vào Maven/Gradle CI task.
+- [ ] Tests clearly distinguish whether they verify **Spring events**, listeners, registry, brokers, or consumers.
+- [ ] `@ApplicationModuleTest` resides in the right module package and uses an appropriate mode.
+- [ ] Producer module tests retain the real `ApplicationEventPublisher` when using `PublishedEvents`.
+- [ ] Event types/payloads/IDs are asserted, rather than merely checking no exception was thrown.
+- [ ] Async listeners are awaited via `Scenario` or appropriate tools with bounded timeouts.
+- [ ] `AFTER_COMMIT` tests perform real transaction commits, not just test-method rollbacks.
+- [ ] Event Publication Registry has matching starters, serializers, schemas, and eligible listeners in scope.
+- [ ] Completion/resubmission policies match your version and desired behavior.
+- [ ] Infinite retries or multi-instance-unsafe republish-on-restart are not blindly enabled.
+- [ ] Kafka/RabbitMQ endpoints come from Testcontainers/service connections; host ports are never hard-coded.
+- [ ] Serializers/deserializers and event mappings match schemas/contracts.
+- [ ] Kafka topics/groups or Rabbit exchanges/queues/bindings are deliberately provisioned.
+- [ ] Transport smoke tests and use-case-to-externalization tests are clearly distinguished.
+- [ ] Consumers safely handle duplicate messages using `eventId`/idempotency policies.
+- [ ] Failure-path tests exist for broker-unavailable/retry scenarios when recovery is promised.
+- [ ] The broker client, repository, or listener actually under verification is not mocked out.
+- [ ] Container lifecycles align with Spring TestContext caching, especially in parallel test runs.
+- [ ] No production secrets or sensitive info appear in test resources or logs.
+- [ ] `ApplicationModules.verify()` and module-set assertions run independently in CI.
+- [ ] Mandatory integration tests are genuinely wired into Maven/Gradle CI tasks.
 
-**Ghi nhớ:** Spring application event, transactional listener, Event Publication Registry và Kafka/RabbitMQ là **những ranh giới trách nhiệm khác nhau**. `@ApplicationModuleTest` + `PublishedEvents` kiểm chứng producer hẹp, `Scenario` kiểm chứng listener/event-driven behavior, Testcontainers và `@ServiceConnection`/`@DynamicPropertySource` giúp chạy broker thật, còn externalization integration test phải đi **từ business use case tới message thực**. Registry hỗ trợ quan sát/recovery nhưng không xóa nhu cầu idempotency hoặc biến mọi delivery thành “exactly once”. `ApplicationModules.verify()` bảo vệ kiến trúc, các test event/broker/database bảo vệ runtime; cả hai cùng nằm trong quality gate CI.
+**Key takeaway:** Spring application events, transactional listeners, the Event Publication Registry, and Kafka/RabbitMQ are **distinct boundaries of responsibility**. `@ApplicationModuleTest` + `PublishedEvents` verifies narrow producers, `Scenario` verifies listener/event-driven behavior, Testcontainers and `@ServiceConnection`/`@DynamicPropertySource` run real brokers, and externalization integration tests must go **from business use case to actual message**. The registry supports observability/recovery, yet does not eliminate the need for idempotency or turn every delivery into "exactly once." `ApplicationModules.verify()` protects architecture while event/broker/database tests protect runtime; both belong in CI quality gates.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)
 - [Spring Modulith — Working with Application Events, Registry and Externalization](https://docs.spring.io/spring-modulith/reference/events.html)

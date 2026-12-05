@@ -1,87 +1,87 @@
-# Đo thời gian serialize
+# Measuring Serialization Time
 
-Một response Spring HATEOAS đi qua nhiều công đoạn trước khi được gửi tới client: controller lấy dữ liệu, assembler tạo `RepresentationModel`, link được bổ sung, HTTP message converter chọn định dạng, rồi Jackson serialize representation thành JSON và ghi vào response stream. Khi endpoint chậm, cần biết phần nào chiếm thời gian. Đo toàn bộ request chỉ cho biết độ trễ tổng; nó không cho biết riêng chi phí serialize.
+A Spring HATEOAS response goes through several stages before reaching the client: the controller fetches data, the assembler builds a `RepresentationModel`, links are added, an HTTP message converter selects the format, and Jackson serializes the representation into JSON and writes it to the response stream. When an endpoint is slow, you need to know which part takes the time. Measuring the entire request only tells you total latency; it does not isolate serialization cost.
 
-Bài này tập trung đo thời gian chuyển các model như `EntityModel`, `CollectionModel` và `PagedModel` thành JSON HAL. Có hai mục tiêu khác nhau:
+This lesson focuses on measuring the time to convert models such as `EntityModel`, `CollectionModel`, and `PagedModel` into HAL JSON. There are two distinct goals:
 
-- **Benchmark trong môi trường kiểm soát:** so sánh chi phí serialize của DTO, model HATEOAS, collection và page bằng JMH.
-- **Quan sát khi ứng dụng chạy:** ghi thời gian converter/serializer bằng Micrometer để theo dõi xu hướng, percentile và ảnh hưởng của dữ liệu thực.
+- **Benchmarking in a controlled environment:** comparing the serialization cost of DTOs, HATEOAS models, collections, and pages using JMH.
+- **Observing in a running application:** recording converter/serializer durations with Micrometer to track trends, percentiles, and the impact of real data.
 
-Đo đúng ranh giới giúp tránh tối ưu nhầm. Nếu assembler mất 40 ms để tạo link nhưng Jackson chỉ mất 2 ms để serialize, thay serializer sẽ không giải quyết nguyên nhân chính.
+Measuring the right boundary avoids optimizing the wrong layer. If the assembler takes 40 ms to build links while Jackson takes only 2 ms to serialize, replacing the serializer will not solve the root cause.
 
-## Một response HATEOAS tiêu tốn thời gian ở đâu?
+## Where Does a HATEOAS Response Spend Time?
 
-Với Spring MVC, controller thường trả một object có `@ResponseBody` hoặc `ResponseEntity`. Spring chọn `HttpMessageConverter` theo kiểu body và media type; converter JSON dùng Jackson để ghi representation vào response. Spring HATEOAS đăng ký cấu hình Jackson đặc thù để `Link`, `EntityModel`, `CollectionModel` và `PagedModel` được serialize theo hypermedia format đã chọn.
+With Spring MVC, a controller typically returns an object annotated with `@ResponseBody` or wrapped in `ResponseEntity`. Spring selects an `HttpMessageConverter` based on body type and media type; the JSON converter uses Jackson to write the representation to the response. Spring HATEOAS registers specialized Jackson configuration so `Link`, `EntityModel`, `CollectionModel`, and `PagedModel` serialize according to the selected hypermedia format.
 
 ```mermaid
 flowchart TD
-    A[HTTP request] --> B[Controller và service]
-    B --> C[Assembler tạo representation]
-    C --> D[Thêm links, embedded resources, affordances]
-    D --> E[Spring chọn HttpMessageConverter]
+    A[HTTP request] --> B[Controller and service]
+    B --> C[Assembler builds representation]
+    C --> D[Add links, embedded resources, affordances]
+    D --> E[Spring selects HttpMessageConverter]
     E --> F[Jackson JsonMapper + HATEOAS module]
     F --> G[JSON bytes]
-    G --> H[Ghi response stream]
+    G --> H[Write response stream]
     H --> I[Client]
 ```
 
-Các công đoạn có chi phí riêng:
+Each stage has its own cost:
 
-| Công đoạn | Công việc | Cách đo phù hợp |
+| Stage | Work Performed | Appropriate Measurement |
 |---|---|---|
-| Truy vấn và xử lý nghiệp vụ | Database, remote call, mapping | Timer ở service/repository hoặc tracing span |
-| Assembly | Tạo DTO, `EntityModel`, collection, page | Timer quanh assembler hoặc factory |
-| Tạo link | Tính URI, relation, URI template, affordance | Timer riêng khi có lý do; thường gộp trong assembly |
-| Serialization | Jackson đọc object graph và tạo JSON token/bytes | JMH hoặc timer quanh `JsonMapper`/converter |
-| Ghi response | Ghi bytes vào servlet output stream, có thể chịu backpressure | Đo converter write và request latency; cân nhắc network/container |
-| Toàn request | Từ nhận request đến hoàn tất response | `http.server.requests` hoặc distributed tracing |
+| Query and business logic | Database, remote calls, mapping | Timer at service/repository or tracing span |
+| Assembly | Creating DTOs, `EntityModel`, collections, pages | Timer around assembler or factory |
+| Link generation | Computing URIs, relations, URI templates, affordances | Separate timer when justified; usually grouped in assembly |
+| Serialization | Jackson traversing object graph and generating JSON tokens/bytes | JMH or timer around `JsonMapper`/converter |
+| Writing response | Writing bytes to servlet output stream, subject to backpressure | Measure converter write and request latency; account for network/container |
+| Full request | From receiving request to completing response | `http.server.requests` or distributed tracing |
 
-`http.server.requests` là metric hữu ích để theo dõi latency API, nhưng nó bao gồm nhiều công đoạn trên. Không nên coi giá trị của metric này là thời gian serialize.
+`http.server.requests` is a useful metric for monitoring API latency, but it encompasses all the stages above. Its value should not be treated as serialization time.
 
-## Serialization của HATEOAS có thêm những gì?
+## What Does HATEOAS Serialization Add?
 
-Một DTO thông thường thường chỉ chứa field dữ liệu. Representation HATEOAS còn có thể chứa:
+A plain DTO typically contains only data fields. A HATEOAS representation may also include:
 
-- `_links`: link `self`, link collection, link điều hướng, relation tùy chỉnh và URI template.
-- `_embedded`: các resource lồng nhau, mỗi resource có thể có field và link riêng.
-- `page`: metadata phân trang trong `PagedModel`.
-- `_templates`: template và property mô tả affordance trong HAL-FORMS.
-- CURIE và relation mapping: tên relation có thể cần được rút gọn hoặc mở rộng.
-- Các serializer và handler đặc thù của media type.
+- `_links`: `self` links, collection links, navigation links, custom relations, and URI templates.
+- `_embedded`: nested resources, each potentially carrying its own fields and links.
+- `page`: pagination metadata in `PagedModel`.
+- `_templates`: templates and properties describing affordances in HAL-FORMS.
+- CURIEs and relation mappings: relation names may need compaction or expansion.
+- Media-type-specific serializers and handlers.
 
-Chi phí không chỉ phụ thuộc số field. Một collection 20 phần tử, mỗi phần tử có 4 link, có thể tạo nhiều object và nhiều thao tác serialize hơn một DTO có cùng số field nghiệp vụ. Embedded resource lồng sâu, affordance phong phú hoặc URI template cũng có thể làm representation lớn hơn.
+Cost does not depend only on field count. A 20-item collection where each item has 4 links can instantiate many more objects and execute more serialization steps than a DTO with the same number of business fields. Deeply nested embedded resources, rich affordances, or URI templates can also enlarge the representation.
 
-Để hiểu yếu tố nào làm tăng chi phí, hãy benchmark các trường hợp khác nhau thay vì chỉ đo một endpoint tổng hợp:
+To understand which factors drive cost, benchmark distinct variants rather than measuring only one composite endpoint:
 
-| Biến thể | Điều cần quan sát |
+| Variant | What to Observe |
 |---|---|
-| DTO không có link | Baseline của dữ liệu nghiệp vụ |
-| `EntityModel` không có link | Chi phí wrapper representation |
-| `EntityModel` có vài link | Chi phí serialize relation và `href` |
-| `CollectionModel` 10/50/100 phần tử | Tác động của số embedded item |
-| `PagedModel` | Chi phí thêm metadata và pagination links |
-| HAL-FORMS | Chi phí `_templates` và affordance |
-| Embedded resource lồng nhau | Tác động của độ sâu object graph |
+| DTO without links | Baseline for business data |
+| `EntityModel` without links | Representation wrapper overhead |
+| `EntityModel` with a few links | Cost of serializing relations and `href` |
+| `CollectionModel` with 10/50/100 items | Impact of embedded item count |
+| `PagedModel` | Overhead of metadata and pagination links |
+| HAL-FORMS | Overhead of `_templates` and affordances |
+| Nested embedded resources | Impact of object graph depth |
 
-## Phân biệt thời gian serialize với thời gian ghi response
+## Distinguishing Serialization Time from Response Write Time
 
-Có hai ranh giới đo thường dùng:
+There are two common measurement boundaries:
 
-**Đo Jackson trực tiếp:** gọi `JsonMapper.writeValueAsBytes(model)`. Khoảng thời gian đo bao gồm việc Jackson serialize object và tạo byte array UTF-8. Cách này phù hợp với benchmark serializer vì không có database hoặc network trong vùng đo.
+**Measuring Jackson directly:** call `JsonMapper.writeValueAsBytes(model)`. The measured duration covers Jackson serializing the object and producing a UTF-8 byte array. This fits serializer benchmarks because neither database nor network sits inside the measured scope.
 
-**Đo message converter:** đo quanh `HttpMessageConverter.write(...)`. Khoảng thời gian này bao gồm serialize và ghi body vào `HttpOutputMessage`; nó phản ánh chi phí ghi response phía server sát với MVC hơn, nhưng có thể chịu ảnh hưởng của output stream/container.
+**Measuring the message converter:** measure around `HttpMessageConverter.write(...)`. This duration covers serialization plus writing the body to `HttpOutputMessage`; it reflects server-side MVC response writing more closely, though it can be influenced by the output stream or container.
 
-Không dùng `ResponseBodyAdvice.beforeBodyWrite(...)` để kết luận thời gian serialize đã hoàn tất. Callback này chạy sau khi converter được chọn nhưng ngay trước khi converter ghi body. Nó phù hợp để quan sát hoặc thay đổi body trước serialization, không phải callback kết thúc serialization.
+Do not use `ResponseBodyAdvice.beforeBodyWrite(...)` to infer when serialization finished. That callback executes after the converter is selected but right before the converter writes the body. It is suitable for inspecting or modifying the body before serialization, not as an end-of-serialization callback.
 
-Nếu muốn so sánh riêng Jackson, dùng benchmark trực tiếp. Nếu muốn hiểu thời gian converter thực tế trong MVC, đo quanh `write(...)`. Nếu muốn biết client phải chờ bao lâu, đo request latency và kiểm tra network/container riêng.
+To compare Jackson in isolation, use a direct benchmark. To understand real MVC converter time, measure around `write(...)`. To know how long clients wait, measure request latency and inspect network/container behavior separately.
 
-## Dùng đúng JsonMapper đang cấu hình cho HAL
+## Use the Exact JsonMapper Configured for HAL
 
-Spring Boot cung cấp auto-configuration cho Spring HATEOAS. Với Spring Boot 4 và Jackson 3, ứng dụng nhận bean `tools.jackson.databind.json.JsonMapper` đã được cấu hình cùng hypermedia support. Spring HATEOAS đăng ký module và serializer để `RepresentationModel` được render theo HAL.
+Spring Boot provides auto-configuration for Spring HATEOAS. With Spring Boot 4 and Jackson 3, the application receives a `tools.jackson.databind.json.JsonMapper` bean preconfigured with hypermedia support. Spring HATEOAS registers modules and serializers so `RepresentationModel` renders as HAL.
 
-Khi benchmark, hãy dùng mapper từ cấu hình ứng dụng hoặc cấu hình benchmark giống hệt production. Không tạo một `new JsonMapper()` mặc định rồi dùng để đo `EntityModel`; mapper trống không có đủ cấu hình HAL nên kết quả có thể không phản ánh response thật.
+When benchmarking, use the mapper from the application configuration or configure the benchmark identically to production. Do not instantiate a bare `new JsonMapper()` to measure `EntityModel`; an unconfigured mapper lacks HAL configuration, so results will not reflect real responses.
 
-Ví dụ service dùng mapper đã được inject:
+Example service using an injected mapper:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -103,19 +103,19 @@ public class RepresentationSerializer {
 }
 ```
 
-Đây là ví dụ cho luồng ứng dụng chủ động serialize thành byte array. Trong controller Spring MVC thông thường, hãy trả `EntityModel` hoặc `PagedModel` để `HttpMessageConverter` ghi response. Không cần gọi service này từ mọi controller chỉ để lấy metric.
+This example illustrates an application flow that explicitly serializes to a byte array. In standard Spring MVC controllers, return `EntityModel` or `PagedModel` so `HttpMessageConverter` writes the response. There is no need to call this service from every controller solely to collect metrics.
 
-Với dự án Spring Boot 3/Spring HATEOAS dùng Jackson 2, mapper có kiểu `com.fasterxml.jackson.databind.ObjectMapper`. Không trộn `ObjectMapper` Jackson 2 với `JsonMapper` Jackson 3 trong cùng cấu hình. Các nguyên tắc benchmark giống nhau, nhưng import và converter phải theo phiên bản thực tế của dự án.
+For Spring Boot 3 / Spring HATEOAS projects using Jackson 2, the mapper type is `com.fasterxml.jackson.databind.ObjectMapper`. Do not mix Jackson 2 `ObjectMapper` with Jackson 3 `JsonMapper` in the same configuration. Benchmarking principles remain the same, while imports and converters must match the project's actual version.
 
-## Benchmark serialization bằng JMH
+## Benchmarking Serialization with JMH
 
-JMH (Java Microbenchmark Harness) được thiết kế để đo các thao tác nhỏ trên JVM. Nó quản lý warmup, measurement iterations, fork JVM và chế độ đo. Không nên thay JMH bằng một vòng `System.nanoTime()` trong JUnit vì kết quả dễ bị ảnh hưởng bởi JIT compilation, GC, class loading, CPU scheduling và test runner.
+JMH (Java Microbenchmark Harness) is designed to measure small operations on the JVM. It manages warm-up, measurement iterations, JVM forks, and measurement modes. Do not replace JMH with a `System.nanoTime()` loop in JUnit, because results are easily skewed by JIT compilation, GC, class loading, CPU scheduling, and the test runner.
 
-### Chuẩn bị dữ liệu ngoài vùng benchmark
+### Prepare Data Outside the Benchmark Scope
 
-Tạo các representation trong `@Setup(Level.Trial)`. Việc dựng model, tạo link và khởi động Spring context không được đặt bên trong method `@Benchmark` nếu mục tiêu là đo riêng serialization.
+Build representations inside `@Setup(Level.Trial)`. Constructing models, generating links, and booting a Spring context must not sit inside `@Benchmark` methods if the goal is to measure serialization alone.
 
-Ví dụ dưới đây sử dụng Spring Boot context tối giản để lấy `JsonMapper` đã cấu hình cho HATEOAS. `BenchmarkApplication` là application configuration của benchmark, có cùng Spring HATEOAS auto-configuration và Jackson customizer với ứng dụng thực tế.
+The example below boots a minimal Spring Boot context to obtain a `JsonMapper` configured for HATEOAS. `BenchmarkApplication` is the benchmark's application configuration, sharing the same Spring HATEOAS auto-configuration and Jackson customizers as the real application.
 
 ```java
 import java.util.List;
@@ -255,62 +255,62 @@ public class HalSerializationBenchmark {
 }
 ```
 
-`BenchmarkApplication` nên là một cấu hình Spring Boot nhẹ có `spring-boot-starter-hateoas`, cùng `JsonMapperBuilderCustomizer` hoặc cấu hình hypermedia mà ứng dụng production đang sử dụng. Benchmark khởi động servlet context trên cổng ngẫu nhiên để kích hoạt cùng auto-configuration Spring MVC/HATEOAS; không có request HTTP nào được gửi trong method benchmark. Nếu ứng dụng bật `@EnableHypermediaSupport` hoặc `HalConfiguration` tùy chỉnh, hãy đưa đúng cấu hình đó vào benchmark. Context chỉ khởi động một lần trong `@Setup(Level.Trial)`, không nằm trong vùng đo của từng lần serialize.
+`BenchmarkApplication` should be a lightweight Spring Boot configuration with `spring-boot-starter-hateoas` along with any `JsonMapperBuilderCustomizer` or hypermedia configuration used in production. The benchmark starts a servlet context on a random port to trigger the same Spring MVC/HATEOAS auto-configuration; no HTTP requests are sent inside benchmark methods. If the application enables `@EnableHypermediaSupport` or a custom `HalConfiguration`, include that exact configuration in the benchmark. The context starts once in `@Setup(Level.Trial)`, outside the timed scope of each serialization call.
 
-Các benchmark method trả về `byte[]`, nhờ đó kết quả serialization được sử dụng và JMH không thể loại bỏ thao tác như một kết quả không quan sát được. `writeValueAsBytes` cũng tính chi phí tạo byte array; đây là một phần thường có trong serialization thực tế. Nếu mục tiêu là đo một ranh giới khác, hãy định nghĩa benchmark riêng và ghi rõ nó bao gồm những gì.
+Benchmark methods return `byte[]` so the serialized output is consumed and JMH cannot eliminate the work as dead code. `writeValueAsBytes` also includes byte array allocation cost, which is normally part of real serialization. If the goal is to measure a different boundary, define a separate benchmark and state clearly what it includes.
 
-### Chạy benchmark
+### Running the Benchmark
 
-Đặt benchmark trong source set/module JMH riêng và cấu hình JMH annotation processor theo hướng dẫn của OpenJDK. Khi build tạo ra benchmark jar, có thể chạy:
+Place benchmarks in a dedicated JMH source set/module and configure the JMH annotation processor per OpenJDK guidelines. Once the build produces the benchmark jar, run:
 
 ```bash
 java -jar target/benchmarks.jar HalSerializationBenchmark
 ```
 
-Để quan sát allocation và GC:
+To inspect allocations and GC:
 
 ```bash
 java -jar target/benchmarks.jar HalSerializationBenchmark -prof gc
 ```
 
-Tên jar và đường dẫn phụ thuộc build tool/plugin của dự án. JMH khuyến nghị dùng một benchmark project riêng hoặc archetype chính thức để annotation processor và generated harness được cấu hình đúng. Không nên lấy kết quả chạy trực tiếp từ IDE làm số liệu chuẩn.
+Jar names and paths depend on the project's build tool and plugins. JMH recommends a separate benchmark project or official archetype so the annotation processor and generated harness are configured properly. Avoid treating runs executed directly inside an IDE as authoritative numbers.
 
-### Đọc kết quả
+### Reading Results
 
-Với `Mode.AverageTime` và `OutputTimeUnit(MICROSECONDS)`, JMH báo thời gian trung bình cho mỗi operation. Có thể dùng thêm `Mode.SampleTime` để quan sát phân phối sample latency hoặc `Mode.Throughput` để đo số operation mỗi đơn vị thời gian. Không so sánh số liệu từ các mode khác nhau như thể chúng cùng đơn vị.
+With `Mode.AverageTime` and `OutputTimeUnit(MICROSECONDS)`, JMH reports average time per operation. You can also use `Mode.SampleTime` to observe sample latency distributions or `Mode.Throughput` to measure operations per unit of time. Do not compare numbers across different modes as if they shared the same unit.
 
-Khi đọc kết quả, kiểm tra:
+When reviewing results, check:
 
-- Thời gian mỗi operation và độ dao động giữa các fork.
-- Allocation bytes/op từ `-prof gc`.
-- GC count/time và dấu hiệu allocation pressure.
-- Kích thước output bytes của từng representation.
-- Số item, số link, số field và độ sâu embedded trong dữ liệu benchmark.
+- Time per operation and variance across forks.
+- Allocation bytes/op from `-prof gc`.
+- GC count/time and signs of allocation pressure.
+- Serialized output byte size for each representation.
+- Item count, link count, field count, and embedded depth in the benchmark data.
 
-Nếu cần đo payload size, serialize từng representation một lần trong `@Setup` và ghi lại `bytes.length` ngoài method benchmark. Không thêm `println`, log hoặc ghi file vào method `@Benchmark`, vì I/O sẽ làm sai số liệu.
+If you need payload size, serialize each representation once during `@Setup` and record `bytes.length` outside benchmark methods. Do not add `println`, logging, or file writes inside `@Benchmark` methods, because I/O distorts measurements.
 
-## Thiết kế phép đo để so sánh có ý nghĩa
+## Designing Measurements for Meaningful Comparisons
 
-Benchmark chỉ có giá trị khi các phương án khác nhau ở đúng yếu tố cần so sánh. Một số nguyên tắc:
+A benchmark is valuable only when alternatives differ solely in the factor being compared. Key principles:
 
-1. Dùng cùng một `JsonMapper` đã cấu hình HAL cho mọi biến thể.
-2. Tạo dữ liệu trong `@Setup`, không query database hoặc tạo UUID ngẫu nhiên trong method benchmark.
-3. Giữ số field nghiệp vụ giống nhau khi so DTO với `EntityModel`.
-4. Tăng dần số link để đo chi phí relation/`href`.
-5. Tăng dần số embedded item để quan sát độ tăng theo kích thước collection.
-6. Benchmark `PagedModel` riêng vì nó còn serialize metadata và pagination links.
-7. Nếu dùng HAL-FORMS, chạy benchmark với media type/configuration và model có affordance tương ứng.
-8. Giữ JVM, Java version, heap, CPU, OS và dependency version cố định khi so sánh.
-9. Chạy warmup và nhiều fork; không lấy một lần đo duy nhất làm kết luận.
-10. Chạy `-prof gc` để biết tối ưu thời gian có làm allocation tăng hay không.
+1. Use the same HAL-configured `JsonMapper` across all variants.
+2. Build data in `@Setup`; never query databases or generate random UUIDs inside benchmark methods.
+3. Keep business field counts identical when comparing DTOs with `EntityModel`.
+4. Increase link counts progressively to measure relation/`href` cost.
+5. Increase embedded item counts progressively to observe scaling with collection size.
+6. Benchmark `PagedModel` separately because it also serializes page metadata and pagination links.
+7. If using HAL-FORMS, run benchmarks with the corresponding media type/configuration and models containing affordances.
+8. Keep JVM, Java version, heap, CPU, OS, and dependency versions fixed when comparing.
+9. Run warm-ups and multiple forks; never draw conclusions from a single run.
+10. Run `-prof gc` to check whether time optimizations increase allocations.
 
-Nên dùng dữ liệu đại diện cho endpoint thật: một order có số line trung bình, collection có page size phổ biến, số relation thực tế và độ sâu embedded giống production. Một benchmark chỉ có 1 link và 1 field không dự báo được collection chứa hàng trăm resource.
+Use data representative of real endpoints: an order with an average line count, collections with typical page sizes, realistic relation counts, and production-like embedded depth. A benchmark with only 1 link and 1 field does not predict collections containing hundreds of resources.
 
-## Đo thời gian serialize trong ứng dụng với Micrometer
+## Measuring Serialization Time in the Application with Micrometer
 
-JMH trả lời câu hỏi “serializer mất bao lâu trong môi trường kiểm soát?”. Production cần câu trả lời “serialization đang tốn bao lâu với traffic và dữ liệu thật?”. Micrometer `Timer` phù hợp để ghi thời gian các thao tác ngắn và tần suất thực hiện.
+JMH answers "how long does the serializer take in a controlled environment?" Production requires answering "how long is serialization taking with real traffic and real data?" Micrometer `Timer` is well-suited for recording durations of short, frequent operations.
 
-Nếu ứng dụng có luồng serialize rõ ràng bằng `JsonMapper`, có thể đo trực tiếp:
+If the application has an explicit serialization path using `JsonMapper`, it can measure directly:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -347,15 +347,15 @@ public class TimedRepresentationSerializer {
 }
 ```
 
-`Timer.Sample` ghi nhận thời điểm bắt đầu và dừng timer trong `finally`, vì vậy cả trường hợp serialize ném exception cũng được tính vào số lần thực hiện và thời gian. Timer được cấu hình thành bean và inject một lần, không tạo meter mới cho từng request.
+`Timer.Sample` captures the start timestamp and stops the timer in `finally`, so even calls where serialization throws an exception are recorded in count and duration. The `Timer` is configured as a bean and injected once rather than creating a new meter per request.
 
-Ví dụ này đo đúng lời gọi `JsonMapper.writeValueAsBytes` và tạo byte array. Nó không đo database, assembler, controller hay network. Nếu ứng dụng trả object trực tiếp để Spring MVC tự serialize, service này không nằm trên đường xử lý và không thể đại diện cho thời gian converter thực tế.
+This example measures strictly the `JsonMapper.writeValueAsBytes` call and byte array creation. It does not measure database, assembler, controller, or network time. If the application returns objects directly for Spring MVC to serialize automatically, this service is not on the execution path and cannot represent real converter durations.
 
-### Đo quanh HttpMessageConverter trong Spring MVC
+### Measuring Around HttpMessageConverter in Spring MVC
 
-Để đo gần với response MVC thật, đặt timer quanh lời gọi `HttpMessageConverter.write(...)` của converter đang ghi HAL response. Phần cốt lõi trong một decorator converter có thể được triển khai như sau:
+To measure close to real MVC responses, wrap a timer around `HttpMessageConverter.write(...)` on the converter writing HAL responses. The core of a converter decorator can be implemented as follows:
 
-Đoạn trích giả định decorator đã có field `MeterRegistry registry`, `Timer serializationTimer` và `HttpMessageConverter<Object> delegate` được cấu hình từ Spring; một implementation generic thực tế cần giữ kiểu `T` tương ứng của converter được bọc.
+This snippet assumes the decorator already has `MeterRegistry registry`, `Timer serializationTimer`, and a Spring-configured `HttpMessageConverter<Object> delegate` field; a real generic implementation must preserve the wrapped converter's type parameter `T`.
 
 ```java
 void writeWithTiming(
@@ -372,17 +372,17 @@ void writeWithTiming(
 }
 ```
 
-Đây là phần cốt lõi của decorator, không phải một converter hoàn chỉnh. Converter thực tế còn phải giữ nguyên `canRead`, `canWrite`, supported media types, generic type support và thứ tự chọn converter. Nếu wrap converter mà bỏ mất `GenericHttpMessageConverter` hoặc khả năng xử lý generic type, các response như `PagedModel<EntityModel<Order>>` có thể được chọn sai hoặc serialize khác đi.
+This is the core logic of the decorator, not a complete converter. A real converter must also preserve `canRead`, `canWrite`, supported media types, generic type support, and converter ordering. If wrapping a converter loses `GenericHttpMessageConverter` or generic type handling, responses such as `PagedModel<EntityModel<Order>>` may be matched incorrectly or serialized differently.
 
-Thời gian quanh `delegate.write(...)` bao gồm serialization và việc ghi body qua output message. Nó gần với chi phí response body hơn đo trực tiếp `JsonMapper`, nhưng vẫn có thể bao gồm buffering và hoạt động của output stream. Hãy đặt tên metric đúng với ranh giới đo, ví dụ `api.hateoas.converter.write`, thay vì khẳng định đó là CPU time thuần của Jackson.
+Time around `delegate.write(...)` includes serialization and writing the body through the output message. It is closer to response-body cost than measuring `JsonMapper` directly, though it can still include buffering and output stream behavior. Name the metric according to the boundary measured, such as `api.hateoas.converter.write`, instead of claiming it is pure Jackson CPU time.
 
-`ResponseBodyAdvice` không tự đo được thời gian kết thúc của `write(...)`: callback của nó chạy trước khi converter ghi body. Nếu chỉ cần biết toàn bộ request chậm hay nhanh, dùng metric request của Spring Boot/Actuator và tracing; không cần thay converter.
+`ResponseBodyAdvice` cannot measure the end of `write(...)` on its own: its callback runs before the converter writes the body. If you only need to know whether the whole request is fast or slow, use Spring Boot/Actuator request metrics and tracing without replacing converters.
 
-## Theo dõi phân phối latency thay vì chỉ xem trung bình
+## Track Latency Distributions Instead of Averages Alone
 
-`Timer` của Micrometer ghi ít nhất count và total time. Tùy registry và cấu hình, có thể xuất histogram, max hoặc percentile. Với API, p95 và p99 thường hữu ích hơn average vì một số response collection lớn có thể làm tail latency tăng mạnh dù trung bình vẫn thấp.
+Micrometer's `Timer` records at least count and total time. Depending on the registry and configuration, it can publish histograms, max, or percentiles. For APIs, p95 and p99 are usually more informative than averages because a few large collection responses can spike tail latency even when the average stays low.
 
-Có thể bật percentile histogram và SLO bucket cho metric:
+You can enable percentile histograms and SLO buckets for the metric:
 
 ```java
 import java.time.Duration;
@@ -412,32 +412,32 @@ class SerializationMetricsConfiguration {
 }
 ```
 
-Đoạn cấu hình này giả định `registry` là `MeterRegistry` được inject. Histogram có thể làm tăng số time series và bộ nhớ; chọn bucket theo SLO và range thực tế, không bật mọi percentile cho mọi metric một cách đại trà. Nếu backend hỗ trợ histogram percentile có thể tổng hợp, đây thường là cách phù hợp hơn client-side percentile khi cần gộp nhiều instance.
+This configuration assumes `registry` is an injected `MeterRegistry`. Histograms increase time-series count and memory usage; choose buckets based on real SLOs and ranges instead of enabling all percentiles across every metric indiscriminately. When the monitoring backend supports aggregatable histogram percentiles, they are usually preferable to client-side percentiles across multiple instances.
 
-### Gắn tag có cardinality thấp
+### Use Low-Cardinality Tags
 
-Có thể tách timer theo format và loại representation:
+You can split timers by format and representation kind:
 
-| Tag | Giá trị ví dụ |
+| Tag | Example Values |
 |---|---|
 | `format` | `hal`, `hal-forms` |
 | `model` | `entity`, `collection`, `paged` |
 | `outcome` | `success`, `error` |
 
-Không đưa các giá trị có cardinality cao vào tag:
+Do not put high-cardinality values into tags:
 
-- URL đầy đủ hoặc ID tài nguyên.
-- User ID, tenant ID hoặc correlation ID.
-- Tên relation tùy ý do client gửi.
-- Class name của từng DTO nếu số lượng class lớn.
+- Full URLs or resource IDs.
+- User IDs, tenant IDs, or correlation IDs.
+- Arbitrary client-supplied relation names.
+- Individual DTO class names if there are many classes.
 
-Tag cardinality cao tạo nhiều meter và time series, làm tăng chi phí bộ nhớ và hệ thống monitoring. Nếu cần phân tích endpoint cụ thể, dùng tracing hoặc log có sampling thay vì tạo tag động cho mọi URI.
+High-cardinality tags create excessive meters and time series, driving up memory usage and monitoring costs. If you need to analyze specific endpoints, use sampled tracing or logs instead of dynamic tags for every URI.
 
-## Đo kích thước payload song song với thời gian
+## Measure Payload Size Alongside Duration
 
-Thời gian serialize và kích thước JSON có liên quan nhưng không đồng nhất. Một serializer có thể nhanh nhưng tạo payload lớn; một response có thể serialize nhanh nhưng mất nhiều thời gian truyền qua mạng.
+Serialization time and JSON size are related but not identical. A serializer can be fast yet emit a huge payload; a response can serialize quickly yet take a long time over the network.
 
-Với luồng serialize thành byte array, có thể ghi kích thước bằng `DistributionSummary`:
+When serializing to a byte array, record size with `DistributionSummary`:
 
 ```java
 import io.micrometer.core.instrument.DistributionSummary;
@@ -452,100 +452,100 @@ byte[] body = serializer.serialize(model);
 payloadSize.record(body.length);
 ```
 
-Đặt `record(body.length)` sau khi serialize thành công. Nếu đo converter ghi trực tiếp vào HTTP response stream, muốn biết kích thước body cần một cơ chế đếm bytes riêng; không thể suy ra chính xác từ thời gian converter.
+Call `record(body.length)` after serialization succeeds. When measuring a converter that writes directly to the HTTP response stream, knowing body size requires a separate byte-counting mechanism; it cannot be inferred accurately from converter duration.
 
-Khi đọc số liệu, hãy xem đồng thời:
+When reading metrics, inspect simultaneously:
 
-- p50/p95/p99 của serialization timer.
-- bytes/op hoặc payload size.
-- allocation bytes/op và GC.
-- số item trong collection và số link trung bình trên mỗi item.
-- request latency tổng và network response size.
+- p50/p95/p99 of the serialization timer.
+- bytes/op or payload size.
+- allocation bytes/op and GC.
+- items per collection and average links per item.
+- total request latency and network response size.
 
-Nếu p95 tăng cùng payload size, nguyên nhân có thể là collection lớn hoặc embedded graph sâu. Nếu thời gian tăng nhưng payload size gần như không đổi, hãy xem allocation, custom serializer, CPU contention hoặc chi phí tính toán trong serializer.
+If p95 rises together with payload size, the cause may be large collections or deep embedded graphs. If time rises while payload size remains nearly flat, inspect allocations, custom serializers, CPU contention, or computation inside serializers.
 
-## Những yếu tố thường làm serialization chậm
+## Factors That Commonly Slow Down Serialization
 
-| Yếu tố | Vì sao tốn thời gian | Hướng điều tra |
+| Factor | Why It Takes Time | Where to Investigate |
 |---|---|---|
-| Collection lớn | Nhiều item và link cần serialize | Giới hạn page size, kiểm tra pagination |
-| Embedded resource lồng sâu | Object graph lớn, nhiều serializer được gọi | Giảm embedded depth hoặc chỉ nhúng dữ liệu client cần |
-| Quá nhiều link trên mỗi item | Tạo nhiều JSON object cho relation và `href` | Kiểm tra relation nào thực sự cần thiết |
-| Affordance/HAL-FORMS phong phú | Phải serialize template, method và property metadata | So sánh HAL với HAL-FORMS trên cùng dữ liệu |
-| CURIE và custom relation | Có thêm logic mapping relation | Đo trước khi tối ưu; giữ relation contract rõ ràng |
-| Custom Jackson serializer | Có thể thực hiện reflection, mapping hoặc lookup lặp | Profile serializer và loại bỏ công việc lặp |
-| Pretty printing | Tạo thêm whitespace và bytes | Tắt indentation trong production nếu không cần |
-| Object graph có getter tính toán | Getter có thể chạy logic khi Jackson đọc property | Tránh getter có I/O hoặc tính toán nặng |
-| Cấu hình mapper khác production | Benchmark không đại diện serializer thật | Dùng đúng JsonMapper và module của ứng dụng |
+| Large collections | Many items and links to serialize | Limit page size, review pagination |
+| Deeply nested embedded resources | Large object graphs, many serializers invoked | Reduce embedded depth or embed only client-needed data |
+| Too many links per item | Creates many JSON objects for relations and `href` | Check which relations are genuinely necessary |
+| Rich affordances/HAL-FORMS | Must serialize templates, methods, and property metadata | Compare HAL vs. HAL-FORMS on identical data |
+| CURIEs and custom relations | Adds relation mapping logic | Measure before optimizing; keep relation contract clear |
+| Custom Jackson serializers | May perform repeated reflection, mapping, or lookups | Profile the serializer and eliminate repeated work |
+| Pretty printing | Emits extra whitespace and bytes | Disable indentation in production if unneeded |
+| Object graphs with computed getters | Getters may run logic when Jackson reads properties | Avoid getters with I/O or heavy computation |
+| Mapper configuration differing from production | Benchmark does not reflect the real serializer | Use the application's exact `JsonMapper` and modules |
 
-Không nên xóa link chỉ để giảm vài microsecond nếu link đó là một phần của workflow client. Tối ưu phải giữ nguyên semantics và khả năng khám phá mà API đã cam kết.
+Do not remove a link just to save a few microseconds if that link is part of a client workflow. Optimization must preserve the semantics and discoverability committed by the API.
 
-## Đọc kết quả và quyết định tối ưu
+## Reading Results and Deciding What to Optimize
 
-Giả sử benchmark cho thấy:
+Suppose a benchmark reports:
 
-| Representation | Average time | Output size |
+| Representation | Average Time | Output Size |
 |---|---:|---:|
-| DTO đơn | 8 µs | 420 bytes |
-| `EntityModel` có 3 link | 12 µs | 690 bytes |
-| `CollectionModel` 20 item | 95 µs | 13 KB |
-| `PagedModel` 20 item | 108 µs | 13.8 KB |
+| Plain DTO | 8 µs | 420 bytes |
+| `EntityModel` with 3 links | 12 µs | 690 bytes |
+| `CollectionModel` 20 items | 95 µs | 13 KB |
+| `PagedModel` 20 items | 108 µs | 13.8 KB |
 
-Đây chỉ là số liệu minh họa để giải thích cách đọc, không phải kết quả benchmark của một ứng dụng thực tế. Trong ví dụ, chi phí tăng chủ yếu khi số embedded item tăng. Chênh lệch giữa collection và page nhỏ hơn chênh lệch giữa DTO đơn và collection; vì vậy, cần kiểm tra page size và payload trước khi tối ưu serializer cho một metadata page.
+These are illustrative numbers to explain interpretation, not benchmark results from a real application. In this example, cost increases mainly as embedded item count grows. The gap between collection and page is smaller than between a single DTO and a collection; therefore, review page size and payload before optimizing the serializer for page metadata.
 
-Một quy trình điều tra có thể làm theo:
+An investigation workflow can follow these steps:
 
-1. Chọn endpoint có p95/p99 hoặc CPU cao dựa trên metric production.
-2. Ghi nhận media type, số item, số link, embedded depth và payload size.
-3. Đo riêng assembly và serialization để tìm phần chiếm thời gian.
-4. Tạo JMH benchmark với representation tương tự và đúng JsonMapper.
-5. Dùng `-prof gc` để xác định allocation và GC pressure.
-6. Thử một thay đổi tại một thời điểm, ví dụ giảm embedded depth hoặc bỏ một lookup lặp trong custom serializer.
-7. Chạy lại benchmark với cùng JVM, dữ liệu, fork và môi trường.
-8. Kiểm tra response JSON và link contract vẫn đúng sau tối ưu.
-9. Triển khai canary hoặc theo dõi production để xác nhận p95/p99 cải thiện.
+1. Pick an endpoint with high p95/p99 or CPU based on production metrics.
+2. Record media type, item count, link count, embedded depth, and payload size.
+3. Measure assembly and serialization separately to find where time is spent.
+4. Build a JMH benchmark with similar representations and the exact `JsonMapper`.
+5. Use `-prof gc` to identify allocations and GC pressure.
+6. Test one change at a time, such as reducing embedded depth or removing a repeated lookup in a custom serializer.
+7. Re-run the benchmark with the same JVM, data, forks, and environment.
+8. Verify JSON output and link contracts remain valid after optimization.
+9. Roll out via canary or monitor production to confirm p95/p99 improves.
 
-Nếu serialization chỉ chiếm một phần rất nhỏ của request latency, việc tối ưu nó có thể không tạo ra thay đổi đáng kể ở thời gian client quan sát. Hãy ưu tiên công đoạn chiếm nhiều thời gian nhất.
+If serialization accounts for only a tiny fraction of request latency, optimizing it may produce no noticeable change in client-observed response time. Prioritize the stage consuming the largest share of time.
 
-## Những sai lầm thường gặp khi đo
+## Common Measurement Mistakes
 
-| Sai lầm | Vì sao kết quả sai | Cách khắc phục |
+| Mistake | Why Results Are Wrong | How to Fix |
 |---|---|---|
-| Đo cả controller rồi gọi đó là serialize time | Bao gồm service, database và assembly | Tách timer theo ranh giới |
-| Tạo `JsonMapper` mới cho mỗi lần đo | Đo cả mapper construction và module setup | Reuse mapper đã cấu hình |
-| Khởi tạo representation trong `@Benchmark` | Đo cả object/link assembly | Dựng dữ liệu ở `@Setup` |
-| Dùng JUnit với `System.currentTimeMillis()` | Độ phân giải và JVM noise lớn | Dùng JMH cho microbenchmark |
-| Chạy benchmark một lần | JIT và GC làm kết quả không ổn định | Warmup, nhiều measurement và fork |
-| Chạy benchmark trong IDE rồi kết luận | Môi trường không kiểm soát | Chạy benchmark jar trên môi trường ổn định |
-| So DTO và HAL bằng mapper khác nhau | Cấu hình serializer không tương đương | Dùng cùng mapper được cấu hình cho production |
-| Bỏ qua allocation và payload size | Chỉ tối ưu latency mà có thể tăng memory/bytes | Đo thêm `-prof gc` và payload size |
-| Đưa request ID vào metric tag | Tạo cardinality lớn | Chỉ dùng tag có tập giá trị hữu hạn |
-| Dùng `ResponseBodyAdvice` làm timer kết thúc serialization | Advice chạy trước converter write | Đo quanh converter `write(...)` hoặc mapper |
-| Bỏ link để benchmark nhanh hơn | Thay đổi hợp đồng hypermedia | Dùng dữ liệu đại diện và giữ semantics |
+| Measuring the whole controller and calling it serialization time | Includes service, database, and assembly | Separate timers by boundary |
+| Creating a new `JsonMapper` on every measurement | Measures mapper construction and module setup | Reuse the configured mapper |
+| Building representations inside `@Benchmark` | Measures object/link assembly too | Build data in `@Setup` |
+| Using JUnit with `System.currentTimeMillis()` | Coarse resolution and heavy JVM noise | Use JMH for microbenchmarks |
+| Running a benchmark once | JIT and GC skew results | Use warm-up, multiple measurements, and forks |
+| Running benchmarks inside an IDE and drawing conclusions | Uncontrolled environment | Run the benchmark jar in a stable environment |
+| Comparing DTO and HAL with different mappers | Non-equivalent serializer configuration | Use the same production-configured mapper |
+| Ignoring allocations and payload size | Optimizing latency alone can increase memory/bytes | Also measure `-prof gc` and payload size |
+| Putting request IDs into metric tags | Causes high cardinality | Only use tags with bounded value sets |
+| Using `ResponseBodyAdvice` as a serialization-end timer | Advice runs before converter write | Measure around converter `write(...)` or mapper |
+| Removing links to benchmark faster | Alters the hypermedia contract | Use representative data and preserve semantics |
 
-## Checklist đo thời gian serialize
+## Checklist for Measuring Serialization Time
 
-1. Xác định ranh giới cần đo: mapper, converter hay toàn request.
-2. Dùng đúng `JsonMapper`/`ObjectMapper` và hypermedia module của ứng dụng.
-3. Chuẩn bị `EntityModel`, `CollectionModel`, `PagedModel` và dữ liệu đại diện.
-4. Dùng JMH với warmup, measurement iterations và fork.
-5. So sánh DTO baseline với representation có link và embedded resources.
-6. Ghi output size và allocation cùng thời gian.
-7. Dùng Micrometer `Timer` để theo dõi production p50/p95/p99.
-8. Dùng tag có cardinality thấp, không đưa ID hoặc URI động vào metric.
-9. Đối chiếu serializer time với assembly time và `http.server.requests`.
-10. Kiểm tra hypermedia contract sau mỗi tối ưu.
+1. Define the boundary to measure: mapper, converter, or full request.
+2. Use the application's exact `JsonMapper`/`ObjectMapper` and hypermedia modules.
+3. Prepare representative `EntityModel`, `CollectionModel`, `PagedModel`, and test data.
+4. Use JMH with warm-up, measurement iterations, and forks.
+5. Compare baseline DTOs against representations with links and embedded resources.
+6. Record output size and allocations alongside duration.
+7. Use Micrometer `Timer` to monitor production p50/p95/p99.
+8. Use low-cardinality tags; never put dynamic IDs or URIs into metrics.
+9. Compare serializer time against assembly time and `http.server.requests`.
+10. Verify the hypermedia contract after each optimization.
 
-## Kết luận
+## Conclusion
 
-Đo thời gian serialize trong Spring HATEOAS cần tách rõ chi phí assembly, Jackson serialization, ghi response và latency toàn request. JMH phù hợp để benchmark riêng `EntityModel`, `CollectionModel`, `PagedModel` và các biến thể HAL với đúng mapper đã cấu hình. Micrometer `Timer` giúp theo dõi thời gian thực tế và percentile trong production; payload size cùng allocation giúp giải thích vì sao latency thay đổi. Khi dữ liệu benchmark đại diện cho số item, link, affordance và embedded depth thật, kết quả sẽ chỉ ra nên tối ưu serializer, representation hay công đoạn khác mà vẫn giữ nguyên khả năng điều hướng của API.
+Measuring serialization time in Spring HATEOAS requires cleanly separating assembly cost, Jackson serialization, response writing, and full-request latency. JMH fits isolated benchmarking of `EntityModel`, `CollectionModel`, `PagedModel`, and HAL variants using the properly configured mapper. Micrometer `Timer` tracks real-world durations and percentiles in production, while payload size and allocations help explain why latency shifts. When benchmark data reflects real item counts, link counts, affordances, and embedded depth, measurements reveal whether to optimize the serializer, the representation, or another stage while preserving API navigability.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring HATEOAS Reference – Configuration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#configuration): đăng ký hypermedia support và Jackson module cho `RepresentationModel`.
-- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration và `JsonMapper` được cấu hình cho hypermedia.
-- [Spring Framework – @ResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responsebody.html): response body được ghi qua `HttpMessageConverter`.
-- [Spring Framework – HTTP Message Conversion](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html): converter JSON và cách sử dụng Jackson mapper.
-- [OpenJDK JMH](https://github.com/openjdk/jmh): benchmark harness cho JVM, cách thiết lập benchmark project và các sample.
-- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): đo duration, count, total time, histogram và `Timer.Sample`.
-- [Micrometer – Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): cấu hình percentile histogram và SLO buckets.
+- [Spring HATEOAS Reference – Configuration](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#configuration): registering hypermedia support and Jackson modules for `RepresentationModel`.
+- [Spring Boot – Spring HATEOAS](https://docs.spring.io/spring-boot/reference/web/spring-hateoas.html): auto-configuration and `JsonMapper` configured for hypermedia.
+- [Spring Framework – @ResponseBody](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responsebody.html): response bodies written via `HttpMessageConverter`.
+- [Spring Framework – HTTP Message Conversion](https://docs.spring.io/spring-framework/reference/web/webmvc/message-converters.html): JSON converters and Jackson mapper usage.
+- [OpenJDK JMH](https://github.com/openjdk/jmh): JVM benchmark harness, project setup, and samples.
+- [Micrometer – Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): measuring duration, count, total time, histograms, and `Timer.Sample`.
+- [Micrometer – Histograms and Percentiles](https://docs.micrometer.io/micrometer/reference/concepts/histogram-quantiles.html): configuring percentile histograms and SLO buckets.

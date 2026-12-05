@@ -1,32 +1,32 @@
-# Module identifier và module name thường có cardinality thấp
+# Module Identifier and Module Name Usually Have Low Cardinality
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **Cardinality** của học phần **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**, ta tìm hiểu vì sao hai nhãn `module.identifier` và `module.name` thường là lựa chọn phù hợp để phân loại metrics và traces của ứng dụng Spring Boot sử dụng Spring Modulith.
+In the **Cardinality** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module, we explore why the two labels `module.identifier` and `module.name` are usually well-suited for classifying metrics and traces in a Spring Boot application using Spring Modulith.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **cardinality của metric label** và vì sao một metric name có thể tạo rất nhiều time series khác nhau.
-2. Mô tả ý nghĩa của `module.identifier`, `module.name` trong **Module Entry Span** và các **application event metrics** do Spring Modulith tạo.
-3. Chứng minh bằng ví dụ rằng số module hữu hạn làm cho hai thuộc tính này **thường có cardinality thấp** trong một bản triển khai.
-4. Phân biệt **số giá trị duy nhất của từng tag** với **số tổ hợp tag thực sự xuất hiện**; tránh nhân hai nhãn có tương quan như những biến độc lập.
-5. Ước lượng chi phí cardinality khi thêm `module.invocation-type`, event type, environment, instance, tenant hoặc business ID.
-6. Nhận biết các tình huống mà cardinality vẫn tăng: module rename, nhiều release cùng chạy, tập hợp nhiều service, dữ liệu gắn nhãn sai và lưu trữ telemetry dài hạn.
-7. Thiết kế dashboard, quy tắc cảnh báo và bước kiểm chứng để khai thác metadata module mà không đưa dữ liệu nhạy cảm hoặc giá trị không giới hạn vào metric tags.
+1. Explain **metric label cardinality** and why a single metric name can produce many distinct time series.
+2. Describe the roles of `module.identifier` and `module.name` in **Module Entry Spans** and **application event metrics** produced by Spring Modulith.
+3. Demonstrate by example that a finite module count makes these two attributes **usually low cardinality** within a deployment.
+4. Distinguish **unique values per tag** from **tag combinations that actually occur**; avoid multiplying two correlated labels as if they were independent variables.
+5. Estimate cardinality cost when adding `module.invocation-type`, event type, environment, instance, tenant, or business IDs.
+6. Recognize scenarios where cardinality still grows: module renames, concurrent releases, multi-service aggregation, mislabeled data, and long-term telemetry retention.
+7. Design dashboards, alerting rules, and verification steps to leverage module metadata without putting sensitive or unbounded values into metric tags.
 
-**Phạm vi:** Spring Modulith giúp tài liệu hóa ranh giới application module bằng module graph và Actuator, đồng thời quan sát các tương tác runtime qua Micrometer, event metrics, tracing và context propagation. Bài học tập trung vào **độ đa dạng của các giá trị nhãn** trong chuỗi metrics; cách áp dụng low/high cardinality còn phụ thuộc phiên bản framework, registry, exporter và backend giám sát cụ thể.
+**Scope:** Spring Modulith helps document application module boundaries via the module graph and Actuator, while observing runtime interactions through Micrometer, event metrics, tracing, and context propagation. This lesson focuses on **label value diversity** in metric series; how low/high cardinality behaves also depends on specific framework versions, registries, exporters, and monitoring backends.
 
 ---
 
-## 1. Cardinality là gì?
+## 1. What Is Cardinality?
 
-Trong hệ thống metrics, một **time series** thường được phân biệt bằng:
+In a metrics system, a **time series** is typically distinguished by:
 
-- tên phép đo (**metric name**), ví dụ `module.events.published`;
-- tập các cặp **key=value** của metric tags, ví dụ `module.identifier=orders` và `module.name=Orders`;
-- đôi khi có các nhãn bổ sung do hạ tầng gắn vào, như `service`, `environment`, `instance`, `cluster`.
+- the measurement name (**metric name**), e.g., `module.events.published`;
+- the set of metric tag **key=value** pairs, e.g., `module.identifier=orders` and `module.name=Orders`;
+- occasionally additional infrastructure labels attached externally, such as `service`, `environment`, `instance`, or `cluster`.
 
-Ví dụ ba dòng sau là ba series phân biệt của cùng một tên metric vì tổ hợp tag khác nhau:
+For example, the three lines below are three distinct series of the same metric name because their tag sets differ:
 
 ~~~text
 module.events.published{module.identifier="orders",module.name="Orders"}
@@ -34,42 +34,42 @@ module.events.published{module.identifier="inventory",module.name="Inventory"}
 module.events.published{module.identifier="payments",module.name="Payments"}
 ~~~
 
-**Cardinality của một tag** là số lượng giá trị khác nhau mà tag đó có thể nhận trong tập dữ liệu đang xét. Chẳng hạn, với ba series trên:
+**The cardinality of a tag** is the number of distinct values that tag can take within the dataset under examination. For example, across the three series above:
 
-- cardinality của `module.identifier` là **3**;
-- cardinality của `module.name` là **3**;
-- số tổ hợp hai tag đã thực sự quan sát được là **3**, không phải 3 × 3 = 9.
+- the cardinality of `module.identifier` is **3**;
+- the cardinality of `module.name` is **3**;
+- the number of actually observed two-tag combinations is **3**, not 3 × 3 = 9.
 
-**Cardinality của phép đo theo bộ nhãn** là số tổ hợp khác nhau thực sự được tạo cho cùng một metric name trong một phạm vi thời gian và tập nguồn dữ liệu được xác định. Số lượng này quan trọng đối với việc lưu trữ, lập chỉ mục và truy vấn metrics backend.
+**The cardinality of a measurement by label set** is the number of distinct combinations actually created for the same metric name within a defined time range and data source scope. This count matters for storage, indexing, and querying in the metrics backend.
 
-### 1.1. Low cardinality và high cardinality
+### 1.1. Low Cardinality and High Cardinality
 
-Micrometer Observation phân loại key-values thành hai nhóm:
+Micrometer Observation categorizes key-values into two groups:
 
-| Nhóm | Đặc điểm | Ví dụ phù hợp |
+| Group | Characteristics | Suitable Examples |
 | --- | --- | --- |
-| **Low-cardinality key-values** | Có tập giá trị **hữu hạn, được kiểm soát** trong phạm vi vận hành mong đợi. | `module.identifier`, `module.name`, `module.invocation-type`, `result=SUCCESS/ERROR`. |
-| **High-cardinality key-values** | Có thể có rất nhiều giá trị, thường thay đổi theo request, thực thể hoặc method. | `orderId`, `customerId`, `traceId`, URL có ID động; `module.method` được Spring Modulith phân loại ở nhóm high-cardinality observation keys. |
+| **Low-cardinality key-values** | Has a **finite, controlled** value set within expected operational scope. | `module.identifier`, `module.name`, `module.invocation-type`, `result=SUCCESS/ERROR`. |
+| **High-cardinality key-values** | Can have very many values, often changing per request, entity, or method. | `orderId`, `customerId`, `traceId`, URLs with dynamic IDs; `module.method` is classified by Spring Modulith in the high-cardinality observation keys group. |
 
-Theo tài liệu Micrometer, **chỉ low-cardinality key-values được dùng làm meter tags** trong các handler metrics tiêu chuẩn của Observation API. High-cardinality key-values không được đưa vào meters theo cơ chế đó để tránh bùng nổ số series. Tracing có thể khai thác một số high-cardinality attributes khi hạ tầng cho phép.
+According to Micrometer documentation, **only low-cardinality key-values are used as meter tags** by standard Observation API metric handlers. High-cardinality key-values are excluded from meters by that mechanism to prevent series explosions. Tracing may still consume high-cardinality attributes when the infrastructure permits.
 
-Điều này **không có nghĩa** cứ đánh dấu high-cardinality là có thể đưa dữ liệu nhạy cảm vào hệ thống. Trace attributes cũng cần giới hạn lưu trữ, phân quyền và chính sách xử lý dữ liệu.
+This **does not mean** marking something high-cardinality allows dumping sensitive data into the system. Trace attributes also require storage limits, access controls, and data handling policies.
 
-### 1.2. Cardinality phụ thuộc phạm vi đang đo
+### 1.2. Cardinality Depends on Measurement Scope
 
-Một câu “tag có cardinality bằng 8” chỉ có ý nghĩa khi nói rõ:
+A statement like “a tag has cardinality 8” only makes sense when specifying:
 
-- Ở **một instance** hay toàn bộ service?
-- Trong **một bản phát hành** hay nhiều năm release?
-- Trên **một metric name** hay toàn bộ các metric?
-- Với **một environment** hay hàng chục environment?
-- Trong một cửa sổ 5 phút hay toàn bộ retention?
+- On **one instance** or across the whole service?
+- Within **one release** or across years of releases?
+- On **one metric name** or across all metrics?
+- In **one environment** or across dozens of environments?
+- Over a 5-minute window or across full retention?
 
-Ví dụ, một ứng dụng hiện chỉ có tám module; sau một năm đổi tên và bổ sung module, backend lưu lịch sử có thể đã thấy hai mươi tên kỹ thuật khác nhau. Điều đó vẫn có thể là cardinality thấp so với request ID, nhưng không đồng nghĩa hai con số ở mọi thời điểm đều bằng tám.
+For instance, an application may currently have only eight modules; after a year of renames and added modules, historical storage in the backend might contain twenty distinct technical names. That is still low cardinality compared to request IDs, yet it does not mean the count stays eight at all points in time.
 
-## 2. Spring Modulith xác định hai nhãn này như thế nào?
+## 2. How Does Spring Modulith Determine These Two Labels?
 
-Spring Modulith nhận diện **application module** từ cấu trúc và quy tắc cấu hình của ứng dụng. Một ứng dụng thương mại điện tử có thể được chia thành:
+Spring Modulith detects **application modules** from the application's structure and configuration rules. An e-commerce application might be divided into:
 
 ~~~text
 com.example.shop
@@ -80,11 +80,11 @@ com.example.shop
 └── catalog
 ~~~
 
-Trong một ứng dụng có cấu trúc module ổn định, số module là một tập hữu hạn do **mã nguồn và cấu hình module detection** quyết định, khác với số đơn hàng hoặc số người dùng có thể tăng mỗi ngày.
+In an application with a stable module structure, the number of modules is a finite set determined by **source code and module detection configuration**, unlike order counts or user counts that grow daily.
 
-### 2.1. Ý nghĩa của `module.identifier`
+### 2.1. Meaning of `module.identifier`
 
-`module.identifier` biểu diễn **định danh kỹ thuật của application module** được Spring Modulith nhận diện. Với ví dụ trên:
+`module.identifier` represents the **technical identifier of the application module** detected by Spring Modulith. In the example above:
 
 ~~~text
 orders
@@ -94,28 +94,28 @@ shipping
 catalog
 ~~~
 
-Đây là các giá trị mang ý nghĩa kiến trúc, thích hợp để lọc câu hỏi:
+These are architecturally meaningful values suitable for filtering questions such as:
 
-- Trong module nào có các lời gọi đang chậm?
-- Module nào đã phát các domain events được instrumentation ghi nhận?
-- Có module mới hoặc module bị đổi tên sau bản phát hành vừa rồi không?
+- In which module are calls running slow?
+- Which module emitted the domain events recorded by instrumentation?
+- Is there a new or renamed module after the latest release?
 
-Định danh kỹ thuật này **không phải**:
+This technical identifier is **not**:
 
-- business ID như `orderId` hoặc `paymentId`;
-- trace ID hoặc span ID;
-- một ID mới được tạo cho mỗi request;
-- khóa được bảo đảm bất biến qua mọi refactor của ứng dụng.
+- a business ID like `orderId` or `paymentId`;
+- a trace ID or span ID;
+- a fresh ID generated per request;
+- a key guaranteed immutable across every application refactoring.
 
-Một refactor có thể thay đổi identifier nếu cách nhận diện hoặc tên module thay đổi. Vì vậy nên coi identifier ổn định **trong phiên bản và chính sách module detection đã xác định**, thay vì cam kết bất biến vĩnh viễn.
+A refactoring can change the identifier if module detection or naming changes. Thus, treat the identifier as stable **within a given release and module detection policy**, rather than promising permanent immutability.
 
-### 2.2. Ý nghĩa của `module.name`
+### 2.2. Meaning of `module.name`
 
-`module.name` là **tên module** được đưa vào thông tin quan sát để đọc và phân nhóm. Nó thường liên hệ với cùng tập application modules mà identifier đại diện.
+`module.name` is the **module name** included in observability metadata for readability and grouping. It typically maps to the same set of application modules represented by the identifier.
 
-Ví dụ:
+Example:
 
-| `module.identifier` | `module.name` minh họa |
+| `module.identifier` | Illustrative `module.name` |
 | --- | --- |
 | `orders` | `Order Management` |
 | `inventory` | `Inventory` |
@@ -123,163 +123,163 @@ Ví dụ:
 | `shipping` | `Shipping` |
 | `catalog` | `Product Catalog` |
 
-Tên hiển thị có thể khác identifier và có thể đổi vì cách diễn đạt nghiệp vụ. Điều đó làm nó phù hợp cho dashboard nhưng **không nên dùng tên hiển thị làm business key bền vững** để liên kết dữ liệu từ nhiều hệ thống qua thời gian, trừ khi đội phát triển sở hữu một quy tắc định danh riêng.
+Display names can differ from identifiers and change for business phrasing. That makes them convenient for dashboards, yet **display names should not serve as durable business keys** linking data across systems over time unless the team owns an explicit naming contract.
 
-### 2.3. Tài liệu Spring Modulith xếp vào nhóm low-cardinality
+### 2.3. Spring Modulith Documentation Classifies Them as Low Cardinality
 
-Theo tài liệu Spring Modulith:
+According to Spring Modulith documentation:
 
-- Module Entry Span mang các keys `module.identifier`, `module.name`, `module.invocation-type` và `module.method`.
-- Enum `ModulithObservations.LowKeys` mô tả `MODULE_IDENTIFIER`, `MODULE_NAME` và `INVOCATION_TYPE`.
-- `module.method` được mô tả trong nhóm key có cardinality cao cho module observations.
-- Metric tổng hợp `module.events.published` có các low-cardinality keys `module.event.type`, `module.identifier` và `module.name`.
-- Metric riêng theo event type cũng có các key `module.identifier` và `module.name`, có thể được tùy biến thêm bằng application event metrics customizer.
+- Module Entry Spans carry the keys `module.identifier`, `module.name`, `module.invocation-type`, and `module.method`.
+- The `ModulithObservations.LowKeys` enum defines `MODULE_IDENTIFIER`, `MODULE_NAME`, and `INVOCATION_TYPE`.
+- `module.method` is documented under the high-cardinality keys group for module observations.
+- The aggregate `module.events.published` metric has low-cardinality keys `module.event.type`, `module.identifier`, and `module.name`.
+- Per-event-type metrics also carry `module.identifier` and `module.name` keys, and can be further customized via an application event metrics customizer.
 
-**Điểm cần phân biệt:** “được framework xếp vào low-cardinality” là **quy ước instrumentation** phản ánh cấu trúc ứng dụng thông thường. Nó không phải một bằng chứng toán học rằng bất kỳ giá trị nào ứng dụng gắn vào key này cũng luôn ít và ổn định.
+**Important distinction:** “classified as low-cardinality by the framework” is an **instrumentation convention** reflecting typical application structure. It is not a mathematical proof that any value an application puts into this key will always remain small and stable.
 
-## 3. Vì sao hai nhãn thường có cardinality thấp?
+## 3. Why Do Both Labels Usually Have Low Cardinality?
 
-Có ba nguyên nhân:
+There are three reasons:
 
-1. **Tập module gắn với kiến trúc, không gắn với từng giao dịch.** Thêm một order, một payment hoặc một request không làm ứng dụng tự có thêm một application module.
-2. **Số module thường thay đổi qua release, không theo traffic.** Tăng số request từ 100 lên 1.000.000 vẫn đi qua cùng một tập module ở bản build đang chạy, nếu kiến trúc không đổi.
-3. **Identifier và name thường tương quan mạnh.** Một module kỹ thuật thường có một tên hiển thị tại một thời điểm, nên số tổ hợp `(module.identifier, module.name)` gần bằng số module chứ không phải tích của hai cardinality độc lập.
+1. **The module set is tied to architecture, not individual transactions.** Adding an order, payment, or request does not automatically create a new application module.
+2. **Module count usually changes across releases, not with traffic.** Scaling requests from 100 to 1,000,000 still traverses the same set of modules in the running build, provided the architecture hasn't changed.
+3. **Identifier and name are strongly correlated.** One technical module normally has one display name at a given point in time, so the number of `(module.identifier, module.name)` combinations is roughly the module count rather than the product of two independent cardinalities.
 
-### 3.1. Số module và số sự kiện là những đại lượng rất khác
+### 3.1. Module Count and Event Volume Are Very Different Quantities
 
-Ví dụ một ứng dụng có:
+Suppose an application has:
 
 - 8 application modules;
-- 250.000 đơn hàng/ngày;
-- 500.000 application event publications/ngày;
-- 40.000 người dùng hoạt động/ngày.
+- 250,000 orders/day;
+- 500,000 application event publications/day;
+- 40,000 active users/day.
 
-Khi gắn `module.identifier` vào metric publication:
+When attaching `module.identifier` to publication metrics:
 
-- số **lần đo** có thể tăng theo số event;
-- số **giá trị identifier khác nhau** vẫn thường nằm trong tập 8 module;
-- số **time series theo nhãn module** không cần tăng thành 500.000 nếu không có nhãn động khác.
+- the **measurement count** can increase with event volume;
+- the number of **distinct identifier values** still generally remains within the 8-module set;
+- the number of **time series by module label** need not grow to 500,000 if no other dynamic labels exist.
 
-Counter trong mỗi series có thể tăng từ 0 lên số rất lớn; giá trị counter lớn **không làm tăng cardinality**. Cardinality tăng khi số **bộ nhãn khác nhau** tăng.
+The counter inside each series can grow from 0 to a huge number; a large counter value **does not increase cardinality**. Cardinality increases when the number of **distinct label sets** increases.
 
-### 3.2. Tên module có thể đổi nhưng vẫn thuộc tập nhỏ
+### 3.2. Module Names May Change Yet Still Stay in a Small Set
 
-Giả sử release đầu:
+Suppose the first release has:
 
 ~~~text
 module.identifier=orders
 module.name=Orders
 ~~~
 
-Release sau đổi tên hiển thị:
+A later release changes the display name:
 
 ~~~text
 module.identifier=orders
 module.name=Order Management
 ~~~
 
-Trong một thời điểm chỉ có một release, một identifier có thể gắn với một name. Nhưng nếu backend lưu cả hai release, nó sẽ thấy hai bộ nhãn:
+At any moment with one active release, one identifier pairs with one name. However, if the backend retains both releases, it sees two label sets:
 
 ~~~text
 (orders, Orders)
 (orders, Order Management)
 ~~~
 
-Cardinality theo thời gian đã tăng thêm một chút, nhưng về bản chất vẫn bị giới hạn theo **số tên module mà ứng dụng đã sử dụng**, không tăng theo request.
+Cardinality over time grew slightly, yet fundamentally it remains bounded by **the number of module names the application has used**, not growing per request.
 
-Vì vậy kết luận đúng là: **module identifier và module name thường có cardinality thấp trong phạm vi một bản triển khai; cần theo dõi thay đổi khi tổng hợp nhiều release và service**.
+Therefore the accurate conclusion is: **module identifier and module name usually have low cardinality within a single deployment; monitor changes when aggregating multiple releases and services**.
 
-## 4. Tính số series đúng: không nhân máy móc mọi cardinality
+## 4. Calculating Series Count Properly: Do Not Blindly Multiply Every Cardinality
 
-Một sai lầm thường gặp là thấy 8 identifier và 8 name rồi dự đoán 64 bộ nhãn. Điều đó chỉ là một **giới hạn trên** khi hai tập có thể kết hợp tùy ý; trong kiến trúc thực tế hai nhãn có quan hệ ánh xạ theo module.
+A common mistake is seeing 8 identifiers and 8 names and predicting 64 label sets. That is only an **upper bound** when two sets can combine arbitrarily; in real architecture, the two labels have a module-level mapping relationship.
 
-Giả sử 8 module, mỗi module có một identifier duy nhất và một name:
+Suppose there are 8 modules, each with one unique identifier and one name:
 
-| Module | identifier | name | Cặp thực tế |
+| Module | identifier | name | Actual Pairs |
 | --- | --- | --- | --- |
 | 1 | `orders` | `Orders` | 1 |
 | 2 | `payments` | `Payments` | 1 |
 | 3 | `inventory` | `Inventory` | 1 |
-| 4–8 | Các module còn lại | Các tên tương ứng | 5 |
+| 4–8 | Remaining modules | Corresponding names | 5 |
 
-Ta có:
+We have:
 
 \[
 |\mathrm{identifiers}|=8,\quad |\mathrm{names}|=8,\quad
 |\mathrm{pairs}|=8.
 \]
 
-**Không có 64 cặp** nếu mỗi identifier tại một thời điểm chỉ đi với một name.
+**There are not 64 pairs** if each identifier pairs with only one name at a given time.
 
-### 4.1. Khi thêm invocation type
+### 4.1. When Adding Invocation Type
 
-Giả sử mỗi module có thể được đi vào qua hai loại invocation: `bean` và `event listener`. Trong trường hợp **mọi module đều phát sinh đủ cả hai loại**, số tổ hợp tối đa cho một observation name là:
+Suppose each module can be entered via two invocation types: `bean` and `event listener`. In the case where **every module sees both invocation types**, the maximum combinations for one observation name is:
 
 \[
 8\ \text{module pairs}\times 2\ \text{invocation types}=16.
 \]
 
-Nếu chỉ có 3 module có event listener, số tổ hợp thực còn ít hơn 16.
+If only 3 modules have event listeners, actual combinations are fewer than 16.
 
-Tuy nhiên, việc một backend có bao nhiêu series thật còn phụ thuộc vào:
+Still, how many real series exist in a backend also depends on:
 
-- tên meter/observation được tạo;
-- tag nào thực sự được chuyển thành metric label;
-- sample hoặc path nào đã chạy;
-- các nhãn common tags, resource labels và instance labels đi kèm;
-- cách backend chuẩn hóa tên và tag.
+- which meter/observation names are created;
+- which tags are actually converted into metric labels;
+- which samples or code paths have executed;
+- accompanying common tags, resource labels, and instance labels;
+- how the backend normalizes names and tags.
 
-### 4.2. Khi thêm môi trường và instance
+### 4.2. When Adding Environment and Instance
 
-Giả sử:
+Suppose:
 
-- 8 module;
-- tối đa 2 invocation types trên mỗi module;
-- 3 environment;
-- 5 instance trên mỗi environment.
+- 8 modules;
+- at most 2 invocation types per module;
+- 3 environments;
+- 5 instances per environment.
 
-Nếu mọi tổ hợp đều xuất hiện và cùng một metric name, **giới hạn trên minh họa** là:
+If every combination occurs under one metric name, the **illustrative upper bound** is:
 
 \[
 8\times 2\times 3\times 5=240\ \text{series}.
 \]
 
-Đây chỉ là ví dụ tính với các tổ hợp đầy đủ. Trong thực tế instance có thể không tạo cùng loại meter, backend có thể đặt instance/namespace ở tầng khác hoặc thiếu một số tổ hợp.
+This is purely a full-combination illustration. In reality, instances may not create identical meters, backends may place instance/namespace at another layer, or certain combinations may never execute.
 
-Để ước lượng đúng, cần **đếm bộ nhãn được tạo trong pipeline thật**, không chỉ nhân số giá trị mỗi tag.
+To estimate accurately, **count label sets actually produced in the real pipeline**, rather than just multiplying individual tag value counts.
 
-### 4.3. Khi thêm orderId
+### 4.3. When Adding orderId
 
-Giả sử trên mỗi module có 100.000 orderId khác nhau và ứng dụng gắn `orderId` làm một **low-cardinality metric tag**. Nếu tất cả kết hợp xảy ra, số series có thể tăng theo hàng trăm nghìn hoặc nhiều hơn.
+Suppose each module handles 100,000 distinct `orderId`s and the application attaches `orderId` as a **low-cardinality metric tag**. If all combinations occur, series counts can jump by hundreds of thousands or more.
 
-Đây là sự thay đổi về **bản chất cardinality**: số đơn tăng theo nghiệp vụ, trong khi số module thường tăng theo thiết kế và release.
+This is a shift in the **nature of cardinality**: order counts grow with business activity, whereas module counts usually grow with design and releases.
 
-| Nhãn | Nguồn tạo giá trị | Xu hướng cardinality |
+| Label | Value Source | Cardinality Trend |
 | --- | --- | --- |
-| `module.identifier` | Mô hình application module | Thường thấp và giới hạn theo kiến trúc. |
-| `module.name` | Tên module | Thường thấp, có thể tăng sau rename/release. |
-| `module.invocation-type` | Nhóm kiểu gọi được framework phân loại | Rất ít giá trị trong mô hình hiện tại. |
-| `module.event.type` | Các kiểu application event trong mã nguồn | Thường hữu hạn, nhưng nhiều hơn số module và có thể tăng qua release. |
-| `orderId` | Mỗi đơn hàng | Cao; tăng theo số giao dịch. |
-| `traceId` | Mỗi trace | Rất cao, không dùng làm metric label. |
-| `customerEmail` | Người dùng | Cao và nhạy cảm. |
+| `module.identifier` | Application module model | Usually low and bounded by architecture. |
+| `module.name` | Module name | Usually low; may grow after renames/releases. |
+| `module.invocation-type` | Invocation kinds classified by framework | Very few values in the current model. |
+| `module.event.type` | Application event types in source code | Usually finite, though higher than module count and can grow across releases. |
+| `orderId` | Per order | High; grows with transaction volume. |
+| `traceId` | Per trace | Very high; never use as a metric label. |
+| `customerEmail` | Per user | High and sensitive. |
 
-## 5. Vị trí của các nhãn trong Spring Modulith
+## 5. Where Labels Appear in Spring Modulith
 
 ### 5.1. Module Entry Span
 
-Spring Modulith có thể instrument lời gọi vào các Spring components thuộc API của application module, tạo Micrometer observations/spans cho module entry. Các key được tài liệu hóa gồm:
+Spring Modulith can instrument calls into Spring components belonging to an application module's API, creating Micrometer observations/spans for module entries. Documented keys include:
 
-| Tag | Ý nghĩa |
+| Tag | Meaning |
 | --- | --- |
-| `module.identifier` | Định danh application module được đi vào. |
-| `module.name` | Tên application module. |
-| `module.invocation-type` | Loại điểm vào, ví dụ “bean” hoặc “event listener”. |
-| `module.method` | Method đã được thực thi tại điểm instrument. |
+| `module.identifier` | Identifier of the entered application module. |
+| `module.name` | Name of the application module. |
+| `module.invocation-type` | Entry kind, e.g., “bean” or “event listener”. |
+| `module.method` | Method executed at the instrumented point. |
 
-Trong các observation keys được Spring Modulith công bố, ba key đầu là nhóm low-cardinality; `module.method` thuộc nhóm high-cardinality.
+Among the observation keys published by Spring Modulith, the first three are low-cardinality; `module.method` belongs to the high-cardinality group.
 
-Một ví dụ span được mô tả dưới dạng **giả lập**:
+A **mocked** example span looks like:
 
 ~~~yaml
 name: "inventory module entry"
@@ -291,149 +291,149 @@ attributes:
 durationMs: 17
 ~~~
 
-Đây **không phải** định dạng payload bắt buộc của framework. Tên span và thuộc tính thực tế phụ thuộc tracing bridge, convention, exporter và backend.
+This is **not** a mandatory payload format from the framework. Actual span names and attributes depend on the tracing bridge, conventions, exporter, and backend.
 
-Mặc dù `module.method` cũng là một tập hữu hạn trong bytecode của bản build, Spring Modulith phân loại nó là high-cardinality observation key vì số lượng method và biến thể có thể cao hơn các chiều đo theo module. Không nên tự gắn method vào metric tag chỉ vì “mã nguồn có ít method” nếu chưa đánh giá cardinality và pipeline.
+Even though `module.method` is also a finite set in a build's bytecode, Spring Modulith classifies it as a high-cardinality observation key because method counts and variants can greatly exceed module-level dimensions. Do not attach methods as metric tags simply because “the codebase has few methods” without evaluating cardinality and your pipeline.
 
-### 5.2. Event publications metric
+### 5.2. Event Publications Metric
 
-Spring Modulith mô tả hai nhóm metric:
+Spring Modulith describes two metric groups:
 
-| Metric | Vai trò | Low-cardinality keys được tài liệu hóa |
+| Metric | Role | Documented Low-Cardinality Keys |
 | --- | --- | --- |
-| `module.events.published` | Counter tổng hợp các event publications được quan sát. | `module.event.type`, `module.identifier`, `module.name`. |
-| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter cho một loại event. | `module.identifier`, `module.name`; có thể gắn thêm tag cụ thể cho event. |
+| `module.events.published` | Aggregate counter of observed event publications. | `module.event.type`, `module.identifier`, `module.name`. |
+| `module.events.published.$moduleIdentifier.$simpleEventTypeName` | Counter for a single event type. | `module.identifier`, `module.name`; extra event-specific tags can be attached. |
 
-Ví dụ `OrderSubmitted` được phát từ luồng `orders` có thể được biểu diễn theo hướng dẫn framework với module identifier/name tương ứng.
+For example, `OrderSubmitted` emitted from the `orders` flow can be represented per framework conventions with the corresponding module identifier/name.
 
-**Cẩn thận:** Những counters này phản ánh **event publications được instrumentation ghi nhận**, không đồng nghĩa số đơn thành công, số listener đã commit hoặc số event duy nhất khi có retry. Module tags giúp phân loại nguồn quan sát, không biến metric thành sổ cái nghiệp vụ.
+**Caution:** These counters reflect **event publications recorded by instrumentation**, which is not synonymous with successful orders, committed listeners, or unique events when retries happen. Module tags categorize the observation source rather than turning metrics into a business ledger.
 
-### 5.3. Module graph và Actuator không phải time series
+### 5.3. Module Graph and Actuator Are Not Time Series
 
-Module graph hoặc `GET /actuator/modulith` cho biết **cấu trúc và quan hệ phụ thuộc** tại phiên bản ứng dụng. Chúng không phải tập metrics time series, nhưng có thể giúp đối chiếu:
+The module graph or `GET /actuator/modulith` describes **structure and dependency relationships** in an application build. They are not time series metrics, yet they help cross-check:
 
-- Bao nhiêu application modules được Spring Modulith nhận diện?
-- Tên kỹ thuật và tên hiển thị hiện tại là gì?
-- Có module mới sau refactor không?
-- Những module nào được kỳ vọng xuất hiện trong span/metrics?
+- How many application modules does Spring Modulith recognize?
+- What are the current technical and display names?
+- Is there a new module after refactoring?
+- Which modules are expected to appear in spans/metrics?
 
-Nếu module có trong graph nhưng chưa thấy trong telemetry, có thể đơn giản vì đường xử lý chưa chạy, instrumentation chưa bao phủ, sampling hoặc exporter; không tự suy ra module không tồn tại.
+If a module exists in the graph but is absent from telemetry, it may simply be because that code path has not executed, instrumentation does not cover it, or sampling/exporter rules filtered it; do not conclude the module does not exist.
 
-## 6. Sơ đồ: module graph ổn định, metrics có lượng sự kiện lớn
+## 6. Diagram: Stable Module Graph, High Event Volume in Metrics
 
 ~~~mermaid
 flowchart TB
-    subgraph STRUCT["Một bản build Spring Boot"]
+    subgraph STRUCT["A Spring Boot Build"]
         O["orders"]
         P["payments"]
         I["inventory"]
         S["shipping"]
     end
-    O -->|"publish OrderSubmitted"| E1["Nhiều event publications"]
-    P -->|"publish PaymentCaptured"| E2["Nhiều event publications"]
-    I -->|"publish StockRejected"| E3["Nhiều event publications"]
+    O -->|"publish OrderSubmitted"| E1["Many event publications"]
+    P -->|"publish PaymentCaptured"| E2["Many event publications"]
+    I -->|"publish StockRejected"| E3["Many event publications"]
     E1 --> MET["Micrometer metrics"]
     E2 --> MET
     E3 --> MET
     MET --> TAG["module.identifier, module.name"]
-    TAG --> TS["Tập series theo module có giới hạn"]
-    E1 -.-> ID["orderId, eventId thay đổi theo giao dịch"]
-    ID -.-> WARN["Không đưa ID động vào low-cardinality metric tags"]
+    TAG --> TS["Bounded module-level series set"]
+    E1 -.-> ID["orderId, eventId vary per transaction"]
+    ID -.-> WARN["Do not put dynamic IDs into low-cardinality metric tags"]
 ~~~
 
-Sơ đồ nhấn mạnh: **lượng event có thể rất lớn nhưng tập module của bản build thường nhỏ và ổn định**. Chỉ các event được instrument, chuyển thành metric và lưu thành công mới xuất hiện trong backend; số lượng quan sát có thể chịu ảnh hưởng pipeline và cấu hình.
+The diagram emphasizes: **event volume can be huge while the build's module set stays small and stable**. Only events that are instrumented, converted to metrics, and successfully stored appear in the backend; observed counts can be affected by pipeline and configuration.
 
-## 7. Khi nào nhận định “cardinality thấp” không còn đủ?
+## 7. When Is “Low Cardinality” No Longer Sufficient?
 
-Các nhãn module không tự an toàn trong mọi bối cảnh. Một số ngoại lệ cần quản lý:
+Module labels are not automatically safe in every context. Several exceptions require governance:
 
-### 7.1. Nhiều service đẩy dữ liệu vào cùng một backend
+### 7.1. Multiple Services Pushing Data to the Same Backend
 
-Giả sử có 50 service, mỗi service có 10 application modules. Tập module identifier **toàn backend** có thể chứa hàng trăm giá trị. Nếu nhiều service dùng lại tên như `orders`, việc gắn `service.name` là cần thiết để phân biệt nguồn.
+Suppose 50 services each have 10 application modules. The **backend-wide** set of module identifiers can contain hundreds of values. If multiple services reuse names like `orders`, attaching `service.name` is essential to distinguish sources.
 
-Cardinality của bộ nhãn `(service.name, module.identifier)` lúc đó phụ thuộc **số cặp thực tế**, không chỉ số identifier duy nhất trên tất cả service.
+The cardinality of the `(service.name, module.identifier)` label pair then depends on the **actual number of pairs**, not just unique identifiers across all services.
 
-Nếu không có `service.name`, phép tổng hợp `module.identifier=orders` có thể vô tình cộng số liệu từ nhiều ứng dụng khác nhau. Dữ liệu không nhất thiết sai về mặt thống kê, nhưng cách diễn giải dashboard có thể sai phạm vi.
+Without `service.name`, aggregating `module.identifier=orders` could accidentally sum numbers across different applications. The raw statistics might not be “wrong,” but dashboard interpretation would have the wrong scope.
 
-### 7.2. Rolling deployment và nhiều release
+### 7.2. Rolling Deployments and Multiple Releases
 
-Khi triển khai canary/rolling, hai phiên bản chạy đồng thời có thể có tên module khác nhau. Dashboard trong một giờ có thể thấy:
+During canary/rolling deployments, two running versions may have different module names. Over one hour, a dashboard might see:
 
 ~~~text
 release=2026.11-a, module.identifier=checkout
 release=2026.11-b, module.identifier=orders
 ~~~
 
-Đó có thể là **thay đổi có chủ đích về kiến trúc**, không nhất thiết lỗi observability. Cần ghi nhận revision hoặc version nguồn để giải thích khác biệt.
+That can be an **intentional architectural change**, not necessarily an observability bug. Record source revision or version to explain the difference.
 
-Một điều cần tránh là gắn **mã build duy nhất của mọi request** vào metric tags; build revision thường hữu hạn theo deployment, nhưng cũng tăng số series trong thời gian rollout và retention. Phải tính tập giá trị thực cùng nhãn môi trường/instance.
+Avoid attaching a **per-request unique build code** to metric tags; build revisions are normally finite per deployment, yet they still expand series during rollout and retention windows. Calculate real value sets together with environment/instance labels.
 
-### 7.3. Tên hiển thị đổi thường xuyên
+### 7.3. Frequently Changing Display Names
 
-`module.name` có thể bị đổi để phù hợp thuật ngữ tổ chức. Nếu dashboard nhóm theo name và mỗi tuần đổi cách viết, lịch sử sẽ bị phân mảnh thành nhiều series.
+`module.name` may be edited to match organizational terminology. If dashboards group by name and phrasing changes weekly, history fragments into multiple series.
 
-Nên:
+Recommended practices:
 
-- Dùng `module.identifier` làm trục phân nhóm kỹ thuật khi identity ổn định trong dự án.
-- Dùng `module.name` cho hiển thị khi phù hợp.
-- Có mapping/migration khi đổi identifier hoặc display name.
-- Review sự thay đổi module graph cùng PR/release.
+- Use `module.identifier` as the technical grouping axis when identity is stable in the project.
+- Use `module.name` for human-readable display where appropriate.
+- Maintain mapping/migration steps when changing identifiers or display names.
+- Review module graph changes alongside PRs/releases.
 
-Không coi tên kỹ thuật bất biến tuyệt đối: refactor hoặc thay cấu hình module detection cũng có thể đổi identifier.
+Do not treat technical names as strictly immutable: refactoring or changing module detection configuration can change identifiers as well.
 
-### 7.4. Tự gắn giá trị động sai vào key của framework
+### 7.4. Assigning Dynamic Values to Framework Keys
 
-Một custom `ModulithObservationConvention` hoặc `ObservationFilter` có thể sửa `module.name` thành một giá trị lấy từ request, ví dụ:
+A custom `ModulithObservationConvention` or `ObservationFilter` could overwrite `module.name` with a request-derived value, for example:
 
 ~~~java
-// KHÔNG NÊN: biến tên module thành nhãn động theo từng đơn.
+// DO NOT DO THIS: turns module name into a per-order dynamic label.
 context.addLowCardinalityKeyValue(
     KeyValue.of("module.name", "orders-" + orderId)
 );
 ~~~
 
-Đây là **mẫu phản ví dụ**, không phải khuyến nghị. Bằng việc làm vậy, ứng dụng phá ngữ nghĩa tên module và biến tag vốn có cardinality thấp thành một tập gần như vô hạn.
+This is an **anti-pattern**, not a recommendation. Doing so breaks module name semantics and turns a low-cardinality tag into a nearly unbounded set.
 
-Nếu cần gắn nhóm nghiệp vụ, hãy dùng **tag khác** với tập giá trị được kiểm soát, ví dụ `shop.channel=WEB|STORE|PARTNER|OTHER`. Đừng ghi đè các key framework dùng để nhận diện module.
+If you need business grouping, use a **separate tag** with a controlled value set, such as `shop.channel=WEB|STORE|PARTNER|OTHER`. Do not overwrite framework keys used for module identification.
 
-### 7.5. Module tạo động không thuộc mô hình Spring Modulith thông thường
+### 7.5. Dynamic Modules Outside the Standard Spring Modulith Model
 
-Trong Spring Modulith, application module thường được phát hiện từ cấu trúc mã nguồn/cấu hình của bản triển khai. Một hệ thống plugin động hoặc tenant tự định nghĩa “module” theo request sẽ có ngữ nghĩa khác. Không nên áp dụng máy móc giả định cardinality thấp của **application module framework** cho ID plugin, tenant hoặc workflow động.
+In Spring Modulith, application modules are typically detected from the deployment's source structure/configuration. A dynamic plugin system or tenant-defined per-request “module” has different semantics. Do not mechanically apply the low-cardinality assumption of **framework application modules** to dynamic plugin, tenant, or workflow IDs.
 
-### 7.6. Thêm tags không giới hạn vào metric riêng của event
+### 7.6. Adding Unbounded Tags to Per-Event Metrics
 
-`ModulithEventMetricsCustomizer` cho phép làm giàu counter theo event type, nhưng người viết customizer có thể đưa một field nhiều giá trị vào meter. Khi đó **metric vẫn có `module.identifier` cardinality thấp**, nhưng **tổng số series của metric có thể rất lớn** do một tag khác.
+`ModulithEventMetricsCustomizer` lets you enrich per-event-type counters, yet an author could attach a many-valued field to the meter. In that case, **the metric still has low-cardinality `module.identifier`**, yet **the metric's total series count can become huge** due to the other tag.
 
-Vì thế, đừng kết luận “metric an toàn” chỉ vì hai trường `module.identifier` và `module.name` an toàn. Cần kiểm tra **mọi tag trên meter cuối cùng**.
+Therefore, do not conclude “the metric is safe” just because `module.identifier` and `module.name` are safe. Audit **every tag on the final meter**.
 
-## 8. Đặt tên và phạm vi phân nhóm cho dashboard
+## 8. Naming and Grouping Scope for Dashboards
 
-Một dashboard hữu ích có thể bắt đầu bằng những chiều sau:
+A useful dashboard can start with these dimensions:
 
-| Câu hỏi | Nhãn nhóm gợi ý | Cần phân biệt |
+| Question | Suggested Grouping Labels | Nuance to Distinguish |
 | --- | --- | --- |
-| Module nào xuất hiện nhiều ở các entry spans? | `service.name`, `module.identifier` | Số span đã quan sát chịu ảnh hưởng sampling, không phải toàn bộ số lời gọi. |
-| Thời gian xử lý của từng module thế nào? | `module.identifier` và các tag còn lại được backend hỗ trợ | Duration của span/timer không phải độ trễ toàn workflow. |
-| Module nào publish nhiều events? | `module.identifier`, `module.event.type` | Counter publication khác với số consumer hoàn tất. |
-| Event nào tăng theo module? | `module.identifier`, loại event | Có thể có retry/duplicate publication. |
-| Có thay đổi tên module sau release? | `service.name`, `module.identifier`, `module.name`, revision | Rename có thể tạo series mới; đừng nhầm với tăng traffic. |
+| Which module appears most in entry spans? | `service.name`, `module.identifier` | Observed span count is affected by sampling, not total calls. |
+| How long does each module take to process? | `module.identifier` and other backend-supported tags | Span/timer duration is not end-to-end workflow latency. |
+| Which module publishes the most events? | `module.identifier`, `module.event.type` | Publication counters differ from completed consumer counts. |
+| Which events are rising per module? | `module.identifier`, event type | Retries or duplicate publications may exist. |
+| Did a module name change after a release? | `service.name`, `module.identifier`, `module.name`, revision | Renames can create new series; do not mistake them for traffic spikes. |
 
-### 8.1. Không bắt buộc giữ cả hai tag trong mọi panel
+### 8.1. You Do Not Have to Keep Both Tags in Every Panel
 
-Nếu `module.identifier` và `module.name` là cặp ánh xạ gần một-một, việc giữ cả hai có thể có giá trị cho hiển thị, nhưng **không nhất thiết làm tăng số series theo tích số**.
+If `module.identifier` and `module.name` form a nearly one-to-one mapping, keeping both can help readability while **not necessarily multiplying series counts**.
 
-Khi định nghĩa dashboard:
+When defining dashboards:
 
-- dùng identifier để lọc kỹ thuật nếu mục tiêu là phân tích ổn định;
-- dùng name cho phần trình bày cho con người nếu phù hợp;
-- khi nhóm dữ liệu từ nhiều service, phải giữ định danh của service;
-- khi số module lớn, sắp xếp/lọc top N để UI dễ đọc, không thay đổi ngầm ý nghĩa phép đo.
+- use identifier for technical filtering when stable analysis is the goal;
+- use name for human display where helpful;
+- when aggregating multiple services, always retain the service identifier;
+- when module counts are large, sort/filter top N for UI readability without silently altering measurement meaning.
 
-### 8.2. Đừng tự tạo “tên module” theo request
+### 8.2. Do Not Invent Per-Request “Module Names”
 
-Một dashboard muốn phân nhóm theo khách hàng hoặc chiến dịch có thể bị cám dỗ biến `module.name` thành `orders-campaign-123`. Điều này làm lẫn kiến trúc với nghiệp vụ và phá khả năng liên kết module graph.
+A dashboard wanting to group by customer or campaign might be tempted to turn `module.name` into `orders-campaign-123`. This mixes architecture with business data and breaks module graph correlation.
 
-Nếu cần phân nhóm nghiệp vụ, dùng một nhãn **được định nghĩa riêng** và duy trì tập giá trị hữu hạn như:
+If business grouping is needed, define a **dedicated label** and maintain a finite value set such as:
 
 ~~~text
 shop.channel=WEB
@@ -441,13 +441,13 @@ shop.channel=STORE
 shop.channel=OTHER
 ~~~
 
-Vẫn cần đo xem thêm nhãn này nhân số series lên bao nhiêu; không phải mọi giá trị enum đều nên thành metric tag nếu dashboard không sử dụng.
+Still measure how much adding this label multiplies series count; not every enum value belongs in a metric tag if dashboards do not use it.
 
-## 9. Ví dụ cấu hình ứng dụng Spring Boot
+## 9. Spring Boot Application Configuration Examples
 
-### 9.1. Bật observability của Spring Modulith
+### 9.1. Enabling Spring Modulith Observability
 
-Với Gradle và BOM Spring Modulith tương thích đã được quản lý:
+With Gradle and a compatible managed Spring Modulith BOM:
 
 ~~~groovy
 dependencies {
@@ -455,7 +455,7 @@ dependencies {
 }
 ~~~
 
-Starter Insight đưa vào hạ tầng liên quan Module Actuator và observability. Nếu chỉ cần instrumentation mà không cần starter đầy đủ, có thể dùng `spring-modulith-observability-core` theo hướng dẫn phiên bản đang chạy.
+The Insight starter brings in Module Actuator and observability infrastructure. If you only need instrumentation without the full starter, you can use `spring-modulith-observability-core` per your running version's guide.
 
 Maven:
 
@@ -467,11 +467,11 @@ Maven:
 </dependency>
 ~~~
 
-**Lưu ý:** Bật instrumentation không đồng nghĩa một tracing backend đã được cấu hình. Để xuất spans cần Micrometer tracing bridge/exporter và cấu hình thu thập tương ứng. Metrics và traces có thể có các cơ chế lưu trữ, sampling và thời hạn retention khác nhau.
+**Note:** Enabling instrumentation does not mean a tracing backend is configured. Exporting spans requires a Micrometer tracing bridge/exporter and collector setup. Metrics and traces may have different storage mechanisms, sampling, and retention periods.
 
-### 9.2. Kiểm tra qua Actuator một cách có kiểm soát
+### 9.2. Inspecting Controlled Actuator Output
 
-Nếu ứng dụng đang dùng Spring Boot Actuator và muốn xem danh sách metric ở môi trường phát triển:
+If the application uses Spring Boot Actuator and you want to view metric lists in a development environment:
 
 ~~~yaml
 management:
@@ -481,7 +481,7 @@ management:
         include: health,metrics,modulith
 ~~~
 
-Đây là **cấu hình chủ động expose**, không phải mặc định mở tất cả endpoint. Với cổng và base path mặc định, có thể thử:
+This is an **explicit exposure configuration**, not exposing all endpoints by default. With default port and base path, you can test:
 
 ~~~bash
 curl --fail-with-body --silent --show-error \
@@ -491,13 +491,13 @@ curl --fail-with-body --silent --show-error \
   http://localhost:8080/actuator/modulith
 ~~~
 
-`/actuator/modulith` cho biết thông tin **cấu trúc module**, giúp đối chiếu số lượng identifier/name. `/actuator/metrics` cho biết các meters đã được đăng ký nếu có dữ liệu. Tên meter/label trên exporter như Prometheus có thể được chuẩn hóa khác nhau.
+`/actuator/modulith` reveals **module structure**, helping verify identifier/name counts. `/actuator/metrics` shows registered meters once data exists. Meter/label names on exporters such as Prometheus may be normalized differently.
 
-Trong production, các endpoint quản trị phải được phân quyền và giới hạn mạng phù hợp. Metadata module có thể tiết lộ kiến trúc nội bộ; không tự expose ra công cộng.
+In production, management endpoints must be protected with appropriate authorization and network restrictions. Module metadata can expose internal architecture; never leave it open publicly.
 
-### 9.3. Đừng tự instrument trùng module spans khi đã có framework
+### 9.3. Do Not Manually Re-Instrument Module Spans Already Handled by the Framework
 
-Ví dụ sau minh họa trực tiếp **ngữ nghĩa low-cardinality của Micrometer**, không phải cách mặc định để tái tạo module entry spans:
+The following example directly illustrates **Micrometer's low-cardinality semantics**, not a default way to recreate module entry spans:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -510,31 +510,31 @@ void demonstrateLowCardinality(ObservationRegistry registry) {
         .lowCardinalityKeyValue("module.name", "Inventory")
         .lowCardinalityKeyValue("module.invocation-type", "bean")
         .observe(() -> {
-            // Công việc minh họa, cố ý lược bỏ logic nghiệp vụ.
+            // Illustrative work; business logic intentionally omitted.
         });
 }
 ~~~
 
-Vì các giá trị được chọn từ tập module hữu hạn, một metric handler tiêu chuẩn có thể tạo series được nhóm theo ba nhãn tương ứng. Tuy nhiên, mã trên **là custom observation riêng có tên `shop.demo.module`**; nó không phải module span do Spring Modulith tự phát hiện và không nên thêm vào luồng production đã được instrument chỉ để đếm trùng lời gọi.
+Because values come from a finite module set, a standard metric handler can create series grouped by those three labels. However, the code above is a **separate custom observation named `shop.demo.module`**; it is not a Spring Modulith auto-detected module span and should not be added to already-instrumented production paths just to double-count calls.
 
-Khi muốn dùng telemetry framework, ưu tiên các observation do Spring Modulith tạo khi lời gọi đi qua API module phù hợp.
+When leveraging framework telemetry, prefer the observations created by Spring Modulith when calls cross eligible module APIs.
 
-## 10. Kiểm tra cardinality bằng dữ liệu thực
+## 10. Verifying Cardinality with Real Data
 
-### 10.1. Bốn con số nên theo dõi
+### 10.1. Four Numbers to Track
 
-Trên hệ thống quan sát, có thể theo dõi bốn mức:
+In your observability system, monitor four levels:
 
-1. **Số application module thực:** lấy từ module graph/tài liệu của bản build.
-2. **Số `module.identifier` riêng biệt đã xuất hiện:** theo khoảng thời gian và nguồn dữ liệu cụ thể.
-3. **Số cặp `(module.identifier,module.name)`:** giúp phát hiện cùng identifier đang có nhiều name do rolling upgrade hoặc đổi cấu hình.
-4. **Số series cho từng metric name và tổ hợp tất cả tags:** đây mới là yếu tố trực tiếp tác động đến metrics backend.
+1. **Actual application module count:** from the build's module graph/documentation.
+2. **Distinct `module.identifier` count observed:** within a specific time window and data source.
+3. **Count of `(module.identifier,module.name)` pairs:** catches the same identifier having multiple names from rolling upgrades or config changes.
+4. **Series count per metric name and full tag combination:** this directly impacts the metrics backend.
 
-Một hệ thống có 12 module, 12 identifier và 13 cặp identifier/name sau đổi tên vẫn có thể hoàn toàn bình thường. Ngược lại, 12 identifier nhưng một metric có 500.000 series gợi ý **tag khác** gây bùng nổ.
+A system with 12 modules, 12 identifiers, and 13 identifier/name pairs after a rename can be completely normal. Conversely, 12 identifiers where one metric has 500,000 series points to **another tag** causing the explosion.
 
-### 10.2. Pseudo-query để kiểm tra
+### 10.2. Pseudo-Queries for Verification
 
-Các phép tính sau mô tả **ý tưởng**, không phải cú pháp chuẩn của PromQL, Grafana hay một backend cụ thể:
+The expressions below illustrate **concepts**, not standard syntax for PromQL, Grafana, or a specific backend:
 
 ~~~text
 unique_module_ids = COUNT_DISTINCT(module.identifier)
@@ -548,11 +548,11 @@ series_per_metric =
     COUNT_DISTINCT( (metric_name, all_metric_tag_values) )
 ~~~
 
-Khi thực hiện, luôn thêm điều kiện `service`, `environment` và khung thời gian. Không gộp số liệu của 50 service rồi so với số module của một service.
+When evaluating, always scope by `service`, `environment`, and time window. Do not aggregate numbers from 50 services and compare them against the module count of a single service.
 
-### 10.3. Đọc các nhãn thực sự có trong MeterRegistry
+### 10.3. Inspecting Tags Actually Present in MeterRegistry
 
-Đây là một đoạn **mã chẩn đoán Java** để thống kê các cặp module đã xuất hiện trong meters hiện đang được đăng ký. Nó không trả về tất cả module trong kiến trúc, vì một module chưa phát sinh metric có thể chưa có meter.
+Below is a **Java diagnostic snippet** to list module pairs appearing in currently registered meters. It does not return every module in the architecture, because a module that has not emitted metrics yet may have no meters.
 
 ~~~java
 import io.micrometer.core.instrument.Meter;
@@ -574,41 +574,41 @@ class ModuleTagInspector {
 }
 ~~~
 
-**Lưu ý khi diễn giải:**
+**Notes on interpretation:**
 
-- Đây là tập **cặp đã đăng ký trong JVM**, không phải số series đang lưu trong Prometheus hoặc backend khác.
-- Các meter có thể được tạo **lười** khi luồng chạy lần đầu, nên một module chưa được gọi có thể chưa xuất hiện.
-- Bộ lọc ở ví dụ lấy mọi meter mang `module.identifier`; nếu chỉ phân tích event metrics, cần lọc thêm metric name.
-- Code hiển thị dữ liệu đã được framework/tagging thực sự đưa vào registry; không chứng minh spans đã xuất thành công.
-- Đừng dùng inspector làm polling tần suất cao nếu registry lớn; thích hợp cho kiểm tra chẩn đoán hoặc test có kiểm soát.
+- This is the set of **pairs registered in the JVM**, not the series count stored in Prometheus or another backend.
+- Meters may be created **lazily** on first execution, so an uninvoked module might not appear yet.
+- The filter in this example picks every meter carrying `module.identifier`; if analyzing only event metrics, filter by metric name as well.
+- The code shows data actually placed into the registry by framework/tagging; it does not prove spans were exported successfully.
+- Do not run this inspector at high polling frequency on a large registry; it suits diagnostics or controlled tests.
 
-### 10.4. Đối chiếu module graph với metric labels
+### 10.4. Reconciling Module Graph with Metric Labels
 
-Giả sử `/actuator/modulith` mô tả 10 module nhưng inspector chỉ thấy 6 cặp module. Những giả thuyết hợp lý:
+Suppose `/actuator/modulith` describes 10 modules while the inspector only sees 6 module pairs. Plausible hypotheses:
 
-- Bốn module không xuất hiện trong các luồng đã chạy.
-- Một số module không có event publication hoặc API entry được instrument.
-- Observation có thể không dẫn tới meter tương ứng do handler/cấu hình.
-- Tên/keys đã bị tùy biến hoặc không được registry xuất theo cách inspector kỳ vọng.
-- Tập meters mới quan sát chưa đủ thời gian hoặc ứng dụng đang dùng phiên bản khác.
+- Four modules were not exercised in the flows that ran.
+- Some modules have no event publications or instrumented API entries.
+- Observations may not produce corresponding meters due to handler/configuration setup.
+- Names/keys were customized or not exported by the registry in the way the inspector expects.
+- The meter set was not observed long enough, or the application is running a different version.
 
-Không nên tự suy ra “4 module bị mất” chỉ từ chênh lệch số cặp; cần so sánh **cùng instance, revision và phạm vi đo**.
+Do not immediately conclude “4 modules are missing” from a pair-count mismatch alone; compare **the same instance, revision, and measurement scope**.
 
-## 11. Bảo vệ cardinality bằng thiết kế, rồi mới đến giới hạn kỹ thuật
+## 11. Protect Cardinality by Design First, Then Technical Limits
 
-### 11.1. Quy tắc thiết kế nên ưu tiên
+### 11.1. Design Rules to Prioritize
 
-- Giữ `module.identifier` là **định danh module**, không gán `orderId` hay `tenantId` vào đó.
-- Dùng `module.name` theo metadata module, tránh nối chuỗi động từ request.
-- Chỉ thêm những nhãn có **tập giá trị xác định** và phục vụ truy vấn/alert thật.
-- Chuẩn hóa các giá trị lấy từ bên ngoài bằng enum/whitelist: `OTHER` cho giá trị lạ.
-- Định nghĩa ngữ nghĩa của nhãn cùng chủ sở hữu và vòng đời phiên bản.
-- Tính cardinality của **tổ hợp tất cả tags**; nhớ common tags và resource labels.
-- Không đưa PII, payment token, email hay business ID duy nhất vào meter tags.
+- Keep `module.identifier` as a **module identifier**; never assign `orderId` or `tenantId` to it.
+- Keep `module.name` aligned with module metadata; avoid concatenating dynamic request strings.
+- Only add labels with **defined value sets** that serve real queries/alerts.
+- Normalize external values using enums/whitelists: use `OTHER` for unknown values.
+- Document label semantics, ownership, and release lifecycle.
+- Compute cardinality across the **combination of all tags**; remember common tags and resource labels.
+- Never put PII, payment tokens, emails, or unique business IDs into meter tags.
 
-### 11.2. Ví dụ normalize một tag nghiệp vụ
+### 11.2. Example Normalizing a Business Tag
 
-Giả sử ứng dụng thêm `sales.channel` cho metric của event `OrderSubmitted`. Thay vì lấy raw String làm nhãn:
+Suppose an application adds `sales.channel` to the `OrderSubmitted` event metric. Instead of passing a raw String as a label:
 
 ~~~java
 static String safeChannel(String raw) {
@@ -625,11 +625,11 @@ static String safeChannel(String raw) {
 }
 ~~~
 
-Việc chuẩn hóa đảm bảo `sales.channel` có nhiều nhất bốn giá trị theo chính sách trên. Nó không sửa metadata của `module.identifier` hay `module.name`, vốn phản ánh kiến trúc.
+Normalization guarantees `sales.channel` has at most four values under this policy. It does not alter `module.identifier` or `module.name` metadata, which reflect architecture.
 
-### 11.3. MeterFilter.maximumAllowableTags như lớp phòng vệ
+### 11.3. MeterFilter.maximumAllowableTags as a Defensive Layer
 
-Micrometer cung cấp `MeterFilter.maximumAllowableTags(...)` để giới hạn số giá trị của một tag trên nhóm meter. Ví dụ minh họa:
+Micrometer provides `MeterFilter.maximumAllowableTags(...)` to cap the number of values for a tag across a meter group. Illustrative example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -647,166 +647,166 @@ void addDefensiveLimit(MeterRegistry registry) {
 }
 ~~~
 
-Ví dụ giới hạn tối đa **64 giá trị khác nhau** cho `module.identifier` trên các meters có tên bắt đầu bằng tiền tố đã định. Đây là một **guardrail** trong môi trường minh họa; 64 không phải khuyến nghị mặc định cho mọi hệ thống.
+This example caps `module.identifier` at **64 distinct values** on meters whose names start with the specified prefix. It is a **guardrail** in an illustrative setting; 64 is not a universal default recommendation for every system.
 
-**Hạn chế cần hiểu:**
+**Limitations to understand:**
 
-- Nếu vượt ngưỡng, `MeterFilter.deny()` có thể khiến meter mới bị từ chối: bạn sẽ **mất một phần telemetry**, không giải quyết được nguyên nhân đặt nhãn sai.
-- Giới hạn chỉ một tag không đảm bảo tổng số series thấp khi các tags khác có nhiều giá trị.
-- Cần đăng ký filter **sớm trước khi meters được tạo** và kiểm tra cách khởi tạo MeterRegistry trong Spring Boot thực tế.
-- Dùng ngưỡng theo số module dự kiến, kế hoạch mở rộng và thời gian migration; theo dõi khi cơ chế phòng vệ kích hoạt.
-- Ưu tiên **sửa nguồn nhãn và normalization**, dùng meter filter làm lớp bảo vệ cuối.
+- Once the threshold is exceeded, `MeterFilter.deny()` can reject new meters: you will **lose part of your telemetry** without fixing the root cause of mislabeling.
+- Capping a single tag does not guarantee low total series count when other tags have many values.
+- Register the filter **early before meters are created** and check how `MeterRegistry` is initialized in your Spring Boot setup.
+- Set thresholds based on expected module count, expansion plans, and migration overlap; monitor when the guardrail triggers.
+- Prioritize **fixing label sources and normalization**, using meter filters as the final safety net.
 
-Tài liệu Micrometer cũng cung cấp các công cụ quan sát/dò tag có cardinality lớn. Đây là cách bổ sung bằng chứng khi nghi ngờ series tăng bất thường.
+Micrometer documentation also provides tools for inspecting/detecting high-cardinality tags. They provide supporting evidence when abnormal series growth is suspected.
 
-## 12. Ước lượng ngân sách cardinality
+## 12. Estimating a Cardinality Budget
 
-Một quy trình đánh giá đơn giản cho một metric cụ thể:
+A straightforward assessment workflow for a specific metric:
 
-1. Liệt kê tất cả tags có thể xuất hiện trên meter, **bao gồm tags mặc định** của Spring Modulith và các common tags do registry/exporter gắn.
-2. Phân loại mỗi tag là **tập cố định**, **tập tăng theo release**, **tập tăng theo instance** hoặc **tập tăng theo business entities**.
-3. Tìm các cặp tag có **quan hệ phụ thuộc**; ví dụ name thường phụ thuộc identifier trong một revision.
-4. Ước lượng giới hạn trên của **số tổ hợp hợp lệ** thay vì nhân tất cả các cardinality độc lập.
-5. Đo số series thực tế trên backend cùng khoảng thời gian, môi trường và metric name.
-6. Đặt ngân sách và cảnh báo cho số series mới, nhãn động hoặc tốc độ tăng bất thường.
-7. Khi vượt ngân sách, điều tra nhãn sinh thêm giá trị thay vì vội xóa `module.identifier`.
+1. List all tags that can appear on the meter, **including Spring Modulith default tags** and common tags added by the registry/exporter.
+2. Classify each tag as **fixed set**, **grows per release**, **grows per instance**, or **grows with business entities**.
+3. Identify tag pairs with **dependent relationships**; e.g., name usually depends on identifier within a revision.
+4. Estimate an upper bound on **valid combinations** instead of multiplying every cardinality independently.
+5. Measure actual series count on the backend for the same time window, environment, and metric name.
+6. Set budgets and alerts for new series count, dynamic labels, or abnormal growth rates.
+7. When exceeding the budget, investigate whichever tag is generating extra values rather than hastily removing `module.identifier`.
 
-### 12.1. Bài toán minh họa
+### 12.1. Illustrative Calculation
 
-Một ứng dụng chạy trong 2 environment; mỗi environment có 4 instance. Mã nguồn có 12 application modules, mỗi module có 1 name; instrumentation phân loại tối đa 2 invocation types.
+An application runs in 2 environments; each environment has 4 instances. The codebase has 12 application modules, each with 1 name; instrumentation classifies at most 2 invocation types.
 
-Giới hạn trên minh họa theo bộ nhãn `(environment,instance,module.identifier,module.name,invocation-type)` là:
+The illustrative upper bound for `(environment,instance,module.identifier,module.name,invocation-type)` is:
 
 \[
 2\times4\times12\times2=192.
 \]
 
-Nếu thêm `sales.channel` có 4 giá trị **và mọi tổ hợp đều xuất hiện trên cùng một metric**, giới hạn trên trở thành:
+If `sales.channel` with 4 values is added **and every combination occurs on the same metric**, the upper bound becomes:
 
 \[
 192\times4=768.
 \]
 
-Nhưng nếu chỉ event publication metrics có `sales.channel`, còn module invocation metrics không có tag đó, **không được áp dụng 768 cho mọi metric**. Phải tính riêng từng tên metric và bộ tags thực tế.
+However, if only event publication metrics carry `sales.channel`, while module invocation metrics do not, **do not apply 768 to every metric**. Calculate separately for each metric name and its actual tag set.
 
-Nếu thêm `orderId` có 100.000 giá trị, số series có thể bùng nổ. Giải pháp là không dùng ID giao dịch làm low-cardinality tag, dù `module.identifier` và `module.name` vẫn có cardinality thấp.
+If `orderId` with 100,000 values is added, series counts can explode. The solution is never using transaction IDs as low-cardinality tags, even when `module.identifier` and `module.name` remain low cardinality.
 
-## 13. Các hiểu nhầm thường gặp
+## 13. Common Misconceptions
 
-### 13.1. “Cardinality thấp nghĩa là counter ít tăng”
+### 13.1. “Low cardinality means the counter rarely increments”
 
-Sai. Một series mang `module.identifier=orders` có thể đếm hàng triệu event publications. **Counter value** và **số series** là hai đại lượng khác nhau.
+False. A series carrying `module.identifier=orders` can count millions of event publications. **Counter value** and **series count** are two different quantities.
 
-### 13.2. “Có 10 identifier và 10 name thì chắc chắn 100 series”
+### 13.2. “10 identifiers and 10 names definitely means 100 series”
 
-Sai. Nếu mỗi identifier ứng với một name ở bản đang chạy, chỉ có khoảng 10 **cặp hợp lệ**. Phải đếm tổ hợp thực, không nhân máy móc các tag phụ thuộc nhau.
+False. If each identifier maps to one name in the running release, there are only about 10 **valid pairs**. Count actual combinations rather than mechanically multiplying dependent tags.
 
-### 13.3. “Dùng module.name làm business key là an toàn”
+### 13.3. “Using module.name as a business key is safe”
 
-Không có bảo đảm. Tên module có thể đổi; tên kỹ thuật cũng có thể đổi do refactor hoặc cấu hình detection. Khi lưu lịch sử dài hạn, cần mapping và chính sách migration.
+Not guaranteed. Module names can change; technical names can also change due to refactoring or detection config updates. For long-term historical storage, maintain mapping and migration policies.
 
-### 13.4. “Low-cardinality key không bao giờ làm tăng chi phí”
+### 13.4. “Low-cardinality keys never increase cost”
 
-Sai. Dù chỉ có 10 giá trị, nó vẫn là một chiều phân loại. Trong tổ hợp với event type, instance, environment, trạng thái hoặc tag khác, tổng số series vẫn tăng. “Low” nghĩa là giới hạn hợp lý, **không nghĩa là miễn phí**.
+False. Even with just 10 values, it is still a classification dimension. Combined with event types, instances, environments, statuses, or other tags, total series still multiply. “Low” means reasonably bounded, **not free**.
 
-### 13.5. “Nếu high-cardinality thì thêm vào metrics vì framework tự biết”
+### 13.5. “If something is high-cardinality, put it in metrics and the framework handles it”
 
-Sai. Micrometer mô tả high-cardinality metadata phục vụ quan sát như tracing; meter handlers tiêu chuẩn tránh đưa nó vào meter tags. Khi một đoạn custom code tự tạo `Counter.Builder.tags(...)` với business ID, framework không tự làm ID đó trở nên an toàn.
+False. Micrometer designates high-cardinality metadata for signals like tracing; standard meter handlers avoid adding it to meter tags. When custom code directly calls `Counter.Builder.tags(...)` with a business ID, the framework does not magically make that ID safe.
 
-### 13.6. “Tất cả module đều phải có metric nếu ứng dụng healthy”
+### 13.6. “Every module must appear in metrics if the app is healthy”
 
-Sai. Module graph mô tả cấu trúc; metrics và spans mô tả những hoạt động đã được instrument và thu thập. Một module chưa phát event hoặc chưa có lời gọi API được quan sát có thể không xuất hiện trên dashboard.
+False. The module graph describes structure; metrics and spans describe instrumented and collected runtime activity. A module that has not emitted events or received observed API calls may not show up on dashboards.
 
-### 13.7. “Số module spans bằng số request”
+### 13.7. “Module span count equals request count”
 
-Sai. Một request có thể đi qua nhiều module hoặc sinh nhiều spans; sampling có thể làm mất dấu vết trong backend. Một event có thể được xử lý qua retry hoặc bất đồng bộ. Invocation metrics/traces không nên được diễn giải thành số giao dịch duy nhất nếu thiếu định nghĩa đo phù hợp.
+False. One request may traverse multiple modules or emit multiple spans; sampling can drop traces in the backend. An event may also be processed via retries or asynchronously. Invocation metrics/traces should not be interpreted as unique transaction counts without a matching measurement definition.
 
-### 13.8. “Bổ sung orderId vào module.name giúp điều tra dễ hơn”
+### 13.8. “Appending orderId to module.name makes investigation easier”
 
-Về ngắn hạn có thể thấy dữ liệu chi tiết, nhưng làm sai ý nghĩa `module.name` và gây nổ cardinality. Dùng **trace/log correlation** có phân quyền cho ID nghiệp vụ, giữ module tags để phân nhóm kiến trúc.
+In the short term you might see granular values, yet it corrupts `module.name` semantics and causes cardinality explosion. Use access-controlled **trace/log correlation** for business IDs, and keep module tags for architectural grouping.
 
-## 14. Tình huống xử lý sự cố: series tăng 200 lần dù số module không đổi
+## 14. Troubleshooting Scenario: Series Grow 200x While Module Count Is Unchanged
 
-Giả sử một dịch vụ `shop-service` có 15 modules. Sau release mới, số active metrics series tăng gấp 200, trong khi Actuator vẫn liệt kê 15 module.
+Suppose a `shop-service` has 15 modules. After a new release, active metric series jump 200x, while Actuator still lists 15 modules.
 
-Quy trình điều tra:
+Investigation workflow:
 
-1. **Xác nhận phạm vi đo:** số series của metric nào tăng, ở environment nào, trên bao nhiêu instance? Có thay đổi retention hoặc scrape target không?
-2. **Xem bộ tag trước/sau release:** `module.identifier` có thêm hàng nghìn giá trị không hay vẫn khoảng 15? `module.name` có bị gắn ID động không?
-3. **Kiểm tra các customizers:** `ModulithEventMetricsCustomizer` có lấy `event.orderId()`, `event.customerId()` hoặc raw input làm tag?
-4. **Kiểm tra common tags và resource labels:** deployment có tăng instance hoặc thêm revision/dynamic route tag không?
-5. **Tính lại số tổ hợp:** ghi nhận các tag thực sự đi cùng một metric name; không chỉ nhìn từng tag.
-6. **Sửa nguồn nhãn gây tăng:** thay dữ liệu động bằng nhóm hữu hạn, bảo toàn hai module tags có ý nghĩa kiến trúc.
-7. **Kiểm tra lại trên staging:** chạy những tình huống có traffic đại diện, đo số series và xác nhận dashboard/alert không bị phá nghĩa.
-8. **Theo dõi sau triển khai:** series cũ có thể tiếp tục tồn tại trong retention của backend; việc sửa code không xóa ngay dữ liệu lịch sử.
+1. **Confirm measurement scope:** which metric's series increased, in which environment, across how many instances? Did retention or scrape targets change?
+2. **Compare tag sets pre/post release:** did `module.identifier` gain thousands of values or stay around 15? Was `module.name` concatenated with a dynamic ID?
+3. **Inspect customizers:** is `ModulithEventMetricsCustomizer` pulling `event.orderId()`, `event.customerId()`, or raw input as a tag?
+4. **Inspect common tags and resource labels:** did the deployment scale instances or add a revision/dynamic route tag?
+5. **Recompute combination counts:** examine which tags actually co-occur on a single metric name, not just each tag in isolation.
+6. **Fix the offending tag source:** replace dynamic data with finite groups while preserving the two architecturally meaningful module tags.
+7. **Re-verify in staging:** run representative traffic scenarios, measure series count, and confirm dashboards/alerts retain their meaning.
+8. **Monitor post-deployment:** old series may persist until backend retention expires; fixing code does not delete historical data immediately.
 
-### Sơ đồ quyết định
+### Decision Flowchart
 
 ~~~mermaid
 flowchart TD
-    A["Series tăng bất thường"] --> B{"module.identifier có giá trị mới?"}
-    B -->|"Có"| C["Kiểm tra refactor, nhiều service/release,\ncustom convention hoặc tag sai"]
-    B -->|"Không"| D{"module.name có biến thể mới?"}
-    D -->|"Có"| E["Kiểm tra rename, display name,\ntag được nối dữ liệu động"]
-    D -->|"Không"| F["Xem tất cả tags của metric đang tăng"]
-    F --> G{"Có tag theo orderId/userId/URL?"}
-    G -->|"Có"| H["Bỏ ID động khỏi metric tags;\ndùng nhóm hữu hạn"]
-    G -->|"Không"| I["Kiểm tra instance, release, event type,\ncommon tags và exporter"]
-    C --> J["Đo lại bộ nhãn trên staging"]
+    A["Abnormal series growth"] --> B{"New values in module.identifier?"}
+    B -->|"Yes"| C["Check refactoring, multi-service/release,\ncustom convention, or wrong tag"]
+    B -->|"No"| D{"New variants in module.name?"}
+    D -->|"Yes"| E["Check renames, display names,\ntags concatenated with dynamic data"]
+    D -->|"No"| F["Inspect all tags on the growing metric"]
+    F --> G{"Tag with orderId/userId/URL?"}
+    G -->|"Yes"| H["Remove dynamic IDs from metric tags;\nuse finite groups"]
+    G -->|"No"| I["Check instances, releases, event types,\ncommon tags, and exporter"]
+    C --> J["Re-measure label sets in staging"]
     E --> J
     H --> J
     I --> J
 ~~~
 
-Điểm quan trọng của tình huống: **nếu module count không đổi, nguyên nhân tăng series có thể nằm ở một tag khác**; không nhất thiết cần xóa metadata module vốn đang hữu ích.
+Key takeaway from this scenario: **if module count did not change, the series growth likely comes from another tag**; there is no need to strip useful module metadata.
 
-## 15. Checklist thiết kế dashboard và metric tags
+## 15. Dashboard and Metric Tag Design Checklist
 
-- [ ] Đã xác định metric name, nguồn dữ liệu, environment và khoảng thời gian quan sát.
-- [ ] Hiểu `module.identifier` là định danh application module theo kiến trúc hiện tại.
-- [ ] Hiểu `module.name` là tên module, có thể thay đổi qua release.
-- [ ] Đã đối chiếu số module trong module graph/Actuator với tập module tags thu thập được.
-- [ ] Đã kiểm tra hai tag có quan hệ gần một-một, tránh nhân cardinality sai.
-- [ ] Đã tính thêm `module.invocation-type`, `module.event.type` và các tags thực tế khác.
-- [ ] Có quy tắc tách service/environment khi nhiều ứng dụng cùng gửi telemetry.
-- [ ] Đã cân nhắc rolling/canary deployments và việc đổi tên module.
-- [ ] Không ghi đè `module.identifier` hoặc `module.name` bằng dữ liệu theo request.
-- [ ] Không đưa `orderId`, `eventId`, `traceId`, email hoặc payment token vào metric tags.
-- [ ] Có giới hạn/whitelist cho các tag nghiệp vụ do customizer thêm.
-- [ ] Có phép đo số series thực tế trên backend, không chỉ ước lượng bằng lý thuyết.
-- [ ] Có cảnh báo cho sự tăng bất thường của cardinality hoặc series mới.
-- [ ] Nếu dùng `MeterFilter`, đã biết hệ quả **từ chối meter mới** khi vượt ngưỡng.
-- [ ] Dashboard và báo cáo không diễn giải số module spans/event publications thành số nghiệp vụ hoàn tất.
+- [ ] Defined metric name, data source, environment, and observation window.
+- [ ] Understood `module.identifier` as the application module identifier per current architecture.
+- [ ] Understood `module.name` as the module name, which may change across releases.
+- [ ] Reconciled module count in the module graph/Actuator against collected module tags.
+- [ ] Checked for near one-to-one tag correlations to avoid wrongly multiplying cardinality.
+- [ ] Accounted for `module.invocation-type`, `module.event.type`, and other actual tags.
+- [ ] Established rules to separate service/environment when multiple apps share a telemetry backend.
+- [ ] Accounted for rolling/canary deployments and module renames.
+- [ ] Never overwritten `module.identifier` or `module.name` with per-request data.
+- [ ] Never placed `orderId`, `eventId`, `traceId`, emails, or payment tokens into metric tags.
+- [ ] Enforced limits/whitelists on business tags added by customizers.
+- [ ] Measured actual backend series counts, not just theoretical estimates.
+- [ ] Configured alerts for abnormal cardinality growth or new series bursts.
+- [ ] If using `MeterFilter`, understood the trade-off of **denying new meters** past the cap.
+- [ ] Ensured dashboards and reports do not misinterpret module spans/event publications as completed business transactions.
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-1. **Định nghĩa:** Một metric có 7 values cho `module.identifier` và 7 values cho `module.name`. Khi nào số bộ nhãn là 7, khi nào có thể lớn hơn 7?
-2. **Tính toán:** Có 9 modules, mỗi module có một name, 2 invocation types, 3 environments. Ước lượng giới hạn trên của bộ nhãn theo ba chiều trên trong trường hợp mọi tổ hợp xuất hiện.
-3. **Kỹ thuật:** Vì sao số lần `OrderSubmitted` được publish tăng từ 1.000 lên 1.000.000 không tự làm tăng cardinality của `module.identifier`?
-4. **Refactor:** Release cũ dùng identifier `checkout`, release mới dùng `orders`. Cần lưu thêm dữ liệu gì để dashboard hiểu đúng thay đổi?
-5. **Đọc dữ liệu:** Actuator có 12 modules nhưng metrics chỉ hiển thị 8 module identifiers. Hãy nêu ít nhất bốn lý do hợp lý.
-6. **Thiết kế tag:** Một kỹ sư gắn `orderId` vào `module.name` để phân biệt giao dịch. Hãy viết phản biện về semantics, cardinality, bảo mật và cách thay thế.
-7. **Đo lường:** Hệ thống có nhiều service đều có module `payments`. Dashboard chỉ lọc `module.identifier=payments`; dữ liệu có thể bị hiểu sai như thế nào?
-8. **Ngân sách:** Một metric event có 10 modules, 5 event types và một tag `sales.channel` có 4 values. Hãy tính giới hạn trên khi mọi tổ hợp hợp lệ, sau đó giải thích tại sao giới hạn này có thể lớn hơn số series thực.
-9. **Đối chiếu:** Khi `module.name` đổi qua hai bản phát hành nhưng `module.identifier` giữ nguyên, cardinality của từng tag và cặp tag sẽ biến đổi thế nào trong retention gồm cả hai bản?
-10. **Giới hạn bảo vệ:** `MeterFilter.maximumAllowableTags(...)` có thể ngăn việc tạo meter mới khi quá ngưỡng. Vì sao đây là lớp phòng vệ cuối cùng và cần có cảnh báo khi bị kích hoạt?
-11. **Traces:** Vì sao `module.method` nằm trong nhóm high-cardinality của Module Entry Span, dù số method trong một bản build cũng hữu hạn?
-12. **Nghiệp vụ:** Vì sao metrics có `module.identifier=payments` và `module.name=Payments` không đủ chứng minh thanh toán đã commit hoặc không bị xử lý hai lần?
+1. **Definition:** A metric has 7 values for `module.identifier` and 7 values for `module.name`. When is the label set count 7, and when could it exceed 7?
+2. **Calculation:** There are 9 modules, each with one name, 2 invocation types, and 3 environments. Estimate the upper bound of label sets across those dimensions if every combination occurs.
+3. **Engineering:** Why does `OrderSubmitted` publication count growing from 1,000 to 1,000,000 not automatically increase the cardinality of `module.identifier`?
+4. **Refactoring:** An old release used identifier `checkout`, and the new release uses `orders`. What extra metadata is needed for dashboards to interpret the transition correctly?
+5. **Data reading:** Actuator lists 12 modules, yet metrics only show 8 module identifiers. Give at least four plausible reasons.
+6. **Tag design:** An engineer appends `orderId` to `module.name` to distinguish transactions. Write a critique covering semantics, cardinality, security, and alternatives.
+7. **Measurement:** Multiple services each have a `payments` module. A dashboard filters only by `module.identifier=payments`; how could the data be misinterpreted?
+8. **Budget:** An event metric spans 10 modules, 5 event types, and a `sales.channel` tag with 4 values. Calculate the upper bound when every valid combination occurs, then explain why this bound may exceed actual series count.
+9. **Reconciliation:** When `module.name` changes across two releases while `module.identifier` stays the same, how do per-tag and tag-pair cardinalities change within a retention window spanning both releases?
+10. **Defensive limit:** `MeterFilter.maximumAllowableTags(...)` can block creating new meters beyond a threshold. Why is this a last line of defense and why must alerts fire when triggered?
+11. **Traces:** Why is `module.method` placed in the high-cardinality group for Module Entry Spans even though the number of methods in a build is finite?
+12. **Business semantics:** Why are metrics with `module.identifier=payments` and `module.name=Payments` insufficient to prove a payment committed or was not processed twice?
 
-## 17. Tổng kết
+## 17. Summary
 
-`module.identifier` và `module.name` **thường có cardinality thấp** vì giá trị của chúng đi theo **tập application module được định nghĩa bởi kiến trúc ứng dụng**, thay vì đi theo từng request hoặc business entity. Trong một bản triển khai, mỗi identifier thường tương ứng một name nên số cặp giá trị thực tế gần bằng **số module**, không phải tích của hai tập giá trị độc lập.
+`module.identifier` and `module.name` **usually have low cardinality** because their values follow the **set of application modules defined by the application's architecture**, rather than varying per request or business entity. Within a single deployment, each identifier normally corresponds to one name, so the actual number of pairs is close to the **number of modules**, not the product of two independent value sets.
 
-Đây là lý do Spring Modulith đặt chúng vào nhóm **low-cardinality keys** cho Module Entry observations và event publication metrics. Chúng giúp phân tích tương tác giữa modules, kiểm tra module graph và phân loại telemetry bằng các nhãn có ý nghĩa kiến trúc.
+This is why Spring Modulith places them in the **low-cardinality keys** group for Module Entry observations and event publication metrics. They support analyzing inter-module interactions, verifying the module graph, and categorizing telemetry with architecturally meaningful labels.
 
-Tuy nhiên, low cardinality **không bảo đảm tổng số series thấp** nếu ứng dụng thêm tags động, trộn nhiều service, nhiều release hoặc dùng custom convention ghi đè identifier/name sai ý nghĩa. Cần tính **tổ hợp labels thực tế**, kiểm soát các tag nghiệp vụ, theo dõi cardinality trên backend và giữ các business IDs trong cơ chế correlation phù hợp thay vì metric labels.
+However, low cardinality **does not guarantee low total series count** if the application adds dynamic tags, mixes multiple services or releases, or uses custom conventions that misuse identifier/name. Calculate **actual label combinations**, govern business tags, monitor cardinality in the backend, and keep business IDs in proper correlation mechanisms rather than metric labels.
 
-### Tài liệu tham khảo
+### References
 
-1. [Spring Modulith — Production-ready Features: Observability Spans, Event Metrics và Low Cardinality Keys](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+1. [Spring Modulith — Production-ready Features: Observability Spans, Event Metrics, and Low Cardinality Keys](https://docs.spring.io/spring-modulith/reference/production-ready.html).
 2. [Spring Modulith Javadoc — ModulithObservations.LowKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.LowKeys.html).
 3. [Spring Modulith Javadoc — ModulithObservations.HighKeys](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.HighKeys.html).
-4. [Micrometer — Observation Introduction: low và high cardinality](https://docs.micrometer.io/micrometer/reference/observation/introduction.html).
-5. [Micrometer — Observation Components: metric handlers và key-values](https://docs.micrometer.io/micrometer/reference/observation/components.html).
-6. [Micrometer — High Cardinality Tags Detector và MeterFilter](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html).
-7. [Spring Boot — Metrics và Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).
+4. [Micrometer — Observation Introduction: low and high cardinality](https://docs.micrometer.io/micrometer/reference/observation/introduction.html).
+5. [Micrometer — Observation Components: metric handlers and key-values](https://docs.micrometer.io/micrometer/reference/observation/components.html).
+6. [Micrometer — High Cardinality Tags Detector and MeterFilter](https://docs.micrometer.io/micrometer/reference/concepts/high-cardinality-tags-detector.html).
+7. [Spring Boot — Metrics and Actuator](https://docs.spring.io/spring-boot/reference/actuator/metrics.html).

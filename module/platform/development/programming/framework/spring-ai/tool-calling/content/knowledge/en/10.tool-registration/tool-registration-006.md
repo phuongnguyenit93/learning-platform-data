@@ -1,35 +1,35 @@
-# Quy tắc kết hợp hoặc ghi đè giữa mặc định và cấu hình lúc gọi
+# Combination and Override Rules Between Defaults and Invocation-Time Configuration
 
-Spring AI cho phép đăng ký công cụ ở nhiều cấp: cấu hình mặc định của `ChatClient`, cấu hình riêng cho một request và tùy chọn trực tiếp trên `ChatModel`. Các cấp này không có cùng quy tắc kết hợp. Nếu không phân biệt rõ, bạn có thể vô tình gửi thiếu công cụ cần thiết, làm một công cụ nhạy cảm xuất hiện ở quá nhiều request hoặc nghĩ rằng một công cụ cùng tên sẽ tự động thay thế công cụ khác.
+Spring AI lets you register tools at multiple levels: default configuration on `ChatClient`, per-request configuration, and direct options on `ChatModel`. These levels do not follow the same combination rules. If you do not distinguish them clearly, you can accidentally omit needed tools, expose a sensitive tool to too many requests, or assume a tool with the same name will automatically replace another.
 
-Trong tài liệu Spring AI 2.1.0, các quy tắc chính là:
+In the Spring AI 2.1.0 documentation, the primary rules are:
 
-- Với `ChatClient`, `.tools(...)` ở thời điểm gọi được nối thêm vào `.defaultTools(...)` của client.
-- Với `ChatModel` gọi trực tiếp, danh sách tool callback ở request options thay thế danh sách trong default options của model.
-- Với `ToolContext`, context mặc định và context ở request được gộp; giá trị runtime thắng khi trùng khóa.
+- With `ChatClient`, invocation-time `.tools(...)` is appended to the client's `.defaultTools(...)`.
+- When calling `ChatModel` directly, the tool callback list in the request options replaces the list in the model's default options.
+- With `ToolContext`, default context and request context are merged; the runtime value wins on key collisions.
 
-Một chi tiết phụ thuộc release line: tài liệu Spring AI 2.1.1-SNAPSHOT mô tả `.tools(...)` thay callback list nằm trong `.options(...)` khi cùng request cấu hình cả hai. Phần dưới ghi rõ phạm vi phiên bản này; hãy kiểm tra lại trước khi áp dụng cho một release khác.
+One release-line-dependent detail: Spring AI 2.1.1-SNAPSHOT documentation states that `.tools(...)` replaces the callback list inside `.options(...)` when both are configured on the same request. The section below explicitly scopes this version note; verify it before relying on it for another release.
 
-Đây là quy tắc kết hợp danh sách và map. Nó không có nghĩa một tool cùng tên sẽ được thay thế theo kiểu ghi đè từng phần tử. Tên công cụ vẫn phải duy nhất trong tập công cụ cuối cùng.
+These are list- and map-combination rules. They do not mean a tool with the same name replaces another element-by-element. Tool names must still be unique in the final tool set.
 
-## Phân biệt các tầng cấu hình
+## Distinguishing configuration layers
 
-Trước khi chọn cách đăng ký, hãy xác định bạn đang dùng API nào và cấu hình được đặt ở đâu.
+Before choosing how to register tools, identify which API you are using and where configuration is placed.
 
-| Tầng | API thường gặp | Phạm vi |
+| Layer | Common API | Scope |
 |---|---|---|
-| Mặc định của `ChatClient` | `ChatClient.builder(chatModel).defaultTools(...)` | Công cụ mặc định của các request tạo từ client đó. |
-| Theo từng request `ChatClient` | `chatClient.prompt().tools(...)` | Bổ sung công cụ cho request hiện tại. |
-| Options của request `ChatClient` | `chatClient.prompt().options(...)` với `ToolCallingChatOptions` | Tùy chọn tool callback nằm trong options của request; có quy tắc ưu tiên riêng khi đồng thời gọi `.tools(...)`. |
-| Mặc định của `ChatModel` | `ToolCallingChatOptions` được đặt khi tạo model | Công cụ trong default options của instance model. |
-| Theo từng request `ChatModel` | `Prompt` chứa `ToolCallingChatOptions` | Danh sách tool callback cho request trực tiếp tới model. |
-| Context mặc định và runtime | `defaultToolContext(...)`, `toolContext(...)` | Dữ liệu phụ trợ chuyển vào tool khi thực thi, không phải danh sách công cụ. |
+| `ChatClient` defaults | `ChatClient.builder(chatModel).defaultTools(...)` | Default tools for requests created from that client. |
+| Per-request `ChatClient` | `chatClient.prompt().tools(...)` | Appends tools for the current request. |
+| `ChatClient` request options | `chatClient.prompt().options(...)` with `ToolCallingChatOptions` | Tool callback options inside request options; has specific precedence rules when `.tools(...)` is also called. |
+| `ChatModel` defaults | `ToolCallingChatOptions` set when creating the model | Tools in the default options of the model instance. |
+| Per-request `ChatModel` | `Prompt` containing `ToolCallingChatOptions` | Tool callback list for a direct request to the model. |
+| Default and runtime context | `defaultToolContext(...)`, `toolContext(...)` | Auxiliary data passed into tools at execution time, not the tool list. |
 
-Đừng gộp các tầng này thành một khái niệm “default tools”. `ChatClient` còn có advisor điều phối vòng gọi công cụ; `ChatModel` là API thấp hơn và không tự thực thi tool call trong Spring AI 2.x.
+Do not lump these layers together into a single "default tools" concept. `ChatClient` also includes an advisor orchestrating the tool-calling loop; `ChatModel` is a lower-level API and does not automatically execute tool calls in Spring AI 2.x.
 
-## Quy tắc của ChatClient: runtime tools được nối thêm
+## ChatClient rule: runtime tools are appended
 
-Với `ChatClient`, `.defaultTools(...)` đăng ký tập công cụ dùng chung cho request được tạo từ client. `.tools(...)` bổ sung các công cụ chỉ cần trong một lần gọi.
+With `ChatClient`, `.defaultTools(...)` registers a shared tool set for requests created from the client. `.tools(...)` adds tools needed only for a single invocation.
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -37,40 +37,40 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn hàng DH-100 và thông tin tài khoản của tôi")
+        .user("Look up order DH-100 and my account information")
         .tools(shippingTools)
         .call()
         .content();
 ```
 
-Trong ví dụ, request có tập công cụ gồm:
+In this example, the request has a tool set consisting of:
 
-- `accountTools` và `orderQueryTools` từ cấu hình mặc định.
-- `shippingTools` được thêm riêng cho request hiện tại.
+- `accountTools` and `orderQueryTools` from the default configuration.
+- `shippingTools` added specifically for the current request.
 
-Request tiếp theo dùng cùng `chatClient` vẫn có hai nhóm mặc định, nhưng không tự động giữ `shippingTools` của lần gọi trước. Đây là cách tổ chức phù hợp khi một số công cụ luôn cần thiết còn các công cụ chuyên biệt chỉ phù hợp với một luồng nghiệp vụ.
+The next request using the same `chatClient` still has the two default groups, but does not automatically retain `shippingTools` from the previous call. This structure works well when some tools are always needed while specialized tools fit only a single business flow.
 
-`defaultTools(...)` và `tools(...)` nhận được nhiều loại đối tượng: instance có phương thức `@Tool`, `ToolCallback`, `ToolCallbackProvider`, hoặc mảng/collection của các loại này. Có thể kết hợp nhiều cách khai báo trong cùng một tập.
+`defaultTools(...)` and `tools(...)` accept multiple object kinds: instances with `@Tool` methods, `ToolCallback`, `ToolCallbackProvider`, or arrays/collections of them. You can mix multiple declaration styles within the same set.
 
-Một nguồn mặc định khác có thể nằm ở `ChatModel` bên dưới: model có thể đã được cấu hình `ToolCallingChatOptions.toolCallbacks(...)`. Khi `ChatClient` gửi danh sách tool ở cấp request, danh sách request-level này ghi đè callback list trong default options của `ChatModel`. Vì vậy, đừng giả định `ChatClient.defaultTools(...)` sẽ tự động hợp nhất thêm danh sách đã đặt trong `ChatModel` options. Hãy chọn một nơi quản lý danh mục tool hoặc tự hợp nhất danh sách mà request cần.
+Another default source can sit on the underlying `ChatModel`: the model may have been configured with `ToolCallingChatOptions.toolCallbacks(...)`. When `ChatClient` sends a request-level tool list, this request-level list overrides the callback list in `ChatModel`'s default options. Therefore, do not assume `ChatClient.defaultTools(...)` automatically merges in a list set on `ChatModel` options. Pick one place to manage the tool catalog or merge the needed list yourself.
 
-### Có thể dùng runtime tools để loại bỏ default tools không?
+### Can runtime tools be used to remove default tools?
 
-Không. Với `ChatClient` 2.1.0, `.tools(...)` là phép bổ sung, không phải phép thay thế `.defaultTools(...)`. Nếu client mặc định có `accountTools` và `orderQueryTools`, việc gọi `.tools(reportTool)` vẫn giữ hai nhóm mặc định và thêm `reportTool`.
+No. With `ChatClient` 2.1.0, `.tools(...)` is additive, not a replacement for `.defaultTools(...)`. If a client defaults to `accountTools` and `orderQueryTools`, calling `.tools(reportTool)` still keeps both default groups and adds `reportTool`.
 
-Nếu một request phải có tập công cụ giới hạn, hãy thiết kế client hoặc luồng đăng ký phù hợp với tập đó. Các cách thường dùng:
+If a request must have a restricted tool set, design the client or registration flow around that set. Common approaches:
 
-- Tạo các `ChatClient` riêng theo nhóm quyền hoặc theo loại tác vụ, mỗi client có default tools phù hợp.
-- Không đăng ký các công cụ cần lọc làm mặc định; chọn và truyền danh sách theo từng request.
-- Tạo `ToolCallbackProvider` hoặc lớp chọn công cụ theo quyền đã xác thực trước khi gửi request.
+- Create separate `ChatClient` instances per permission group or task type, each with appropriate default tools.
+- Do not register filtered tools as defaults; select and pass the list per request.
+- Build a `ToolCallbackProvider` or tool-selection layer based on authenticated permissions before sending the request.
 
-Không cố “xóa” một công cụ mặc định bằng cách truyền một tool khác cùng tên. Trùng tên được xử lý như xung đột, không phải cơ chế thay thế an toàn.
+Never try to "delete" a default tool by passing another tool with the same name. Duplicate names are treated as conflicts, not a safe override mechanism.
 
-## Lưu ý khi kết hợp options(...) và tools(...)
+## Caveat when combining options(...) and tools(...)
 
-Một request có thể nhận `ChatOptions` qua `.options(...)`. Nếu options đó chứa `ToolCallingChatOptions.toolCallbacks(...)` và cùng request cũng gọi `.tools(...)`, không được mặc định rằng hai danh sách sẽ được nối lại. Tài liệu Spring AI 2.1.1-SNAPSHOT mô tả `.tools(...)` thay thế callback list nằm trong `.options(...)`. Vì chi tiết này gắn với release line cụ thể, hãy kiểm tra tài liệu/Javadoc đúng phiên bản đang khóa trước khi dựa vào nó.
+A request can receive `ChatOptions` via `.options(...)`. If those options contain `ToolCallingChatOptions.toolCallbacks(...)` and the same request also calls `.tools(...)`, do not assume the two lists are concatenated. Spring AI 2.1.1-SNAPSHOT documentation notes that `.tools(...)` replaces the callback list in `.options(...)`. Because this detail is tied to a specific release line, check the documentation/Javadoc for your locked version before relying on it.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 ToolCallingChatOptions options = ToolCallingChatOptions.builder()
@@ -78,16 +78,16 @@ ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .build();
 
 chatClient.prompt()
-        .user("Tìm thông tin đơn hàng")
+        .user("Find order information")
         .options(options)
         .tools(shippingTool)
         .call()
         .content();
 ```
 
-Trong trường hợp được mô tả ở tài liệu 2.1.1-SNAPSHOT, không nên giả định request có cả `defaultCallbacks` lẫn `shippingTool`. `.tools(shippingTool)` thay callback list trong options của request. Nếu muốn tự kiểm soát tập callback ở request này, hãy tạo một danh sách đầy đủ rồi truyền nó qua một đường cấu hình rõ ràng.
+In the case described in the 2.1.1-SNAPSHOT documentation, do not assume the request has both `defaultCallbacks` and `shippingTool`. `.tools(shippingTool)` replaces the callback list in the request options. If you want explicit control over the callback set for this request, construct one complete list and pass it through one clear configuration path.
 
-Ví dụ tạo danh sách hợp nhất tường minh:
+Example building an explicit merged list:
 
 ```java
 List<ToolCallback> requestTools = new ArrayList<>(defaultCallbacks);
@@ -98,17 +98,17 @@ ToolCallingChatOptions options = ToolCallingChatOptions.builder()
         .build();
 
 chatClient.prompt()
-        .user("Tìm thông tin đơn hàng và vận chuyển")
+        .user("Find order and shipping information")
         .options(options)
         .call()
         .content();
 ```
 
-Ở đây, code của ứng dụng tự quyết định tập công cụ cuối cùng. Tránh vừa truyền danh sách qua `.options(...)` vừa truyền một danh sách khác qua `.tools(...)` nếu không có lý do rõ ràng.
+Here, your application code explicitly determines the final tool set. Avoid passing one list via `.options(...)` and another via `.tools(...)` without a clear reason.
 
-## Quy tắc của ChatModel: runtime options thay thế default options
+## ChatModel rule: runtime options replace default options
 
-Khi gọi `ChatModel` trực tiếp, công cụ được đặt trong `ToolCallingChatOptions.toolCallbacks(...)`. Nếu instance model đã có danh sách mặc định và request cũng cung cấp một danh sách, danh sách ở request thay thế danh sách mặc định hoàn toàn.
+When calling `ChatModel` directly, tools are placed in `ToolCallingChatOptions.toolCallbacks(...)`. If the model instance already has a default list and the request also supplies a list, the request list completely replaces the default list.
 
 ```java
 ToolCallback[] defaultTools = {
@@ -129,11 +129,11 @@ ToolCallingChatOptions runtimeOptions = ToolCallingChatOptions.builder()
         .build();
 
 ChatResponse response = chatModel.call(
-        new Prompt("Tạo báo cáo đơn hàng", runtimeOptions)
+        new Prompt("Generate order report", runtimeOptions)
 );
 ```
 
-Trong ví dụ, model nhận `reportTool`; ba công cụ mặc định không được nối thêm tự động. Nếu muốn giữ các công cụ mặc định và bổ sung một công cụ, ứng dụng phải hợp nhất danh sách trước khi tạo runtime options.
+In this example, the model receives `reportTool`; the three default tools are not appended automatically. If you want to keep the default tools and add a tool, the application must merge the lists before building the runtime options.
 
 ```java
 List<ToolCallback> combined = new ArrayList<>(Arrays.asList(defaultTools));
@@ -144,28 +144,28 @@ ToolCallingChatOptions runtimeOptions = ToolCallingChatOptions.builder()
         .build();
 ```
 
-Quy tắc này áp dụng cho đường gọi `ChatModel` trực tiếp. Không lấy quy tắc append của `ChatClient` để suy luận rằng `ChatModel` cũng tự hợp nhất hai danh sách.
+This rule applies to the direct `ChatModel` calling path. Do not extrapolate `ChatClient`'s append rule to assume `ChatModel` merges the two lists automatically.
 
-### ChatModel trực tiếp không tự chạy vòng tool calling
+### Direct ChatModel does not run the tool-calling loop automatically
 
-Trong Spring AI 2.x, `ChatModel.call(prompt)` và `ChatModel.stream(prompt)` gửi định nghĩa công cụ cho mô hình và trả về response chứa tool call nếu mô hình yêu cầu. Chúng không tự thực thi callback rồi gọi lại mô hình. Caller phải tự điều phối vòng lặp, hoặc dùng `ChatClient` với `ToolCallingAdvisor` nếu muốn framework quản lý chu trình đó.
+In Spring AI 2.x, `ChatModel.call(prompt)` and `ChatModel.stream(prompt)` send tool definitions to the model and return a response containing tool calls if requested by the model. They do not execute callbacks and call the model back automatically. The caller must orchestrate the loop manually, or use `ChatClient` with `ToolCallingAdvisor` if you want the framework to manage that cycle.
 
-Vì vậy, khi dùng `ChatModel` trực tiếp, trách nhiệm của ứng dụng bao gồm:
+Therefore, when using `ChatModel` directly, the application's responsibilities include:
 
-1. Tạo danh sách callback hoàn chỉnh cho request.
-2. Gửi `Prompt` cùng tool options.
-3. Kiểm tra response có tool call hay không.
-4. Gọi `ToolCallingManager` để thực thi callback và tạo conversation history mới.
-5. Gửi history cùng danh sách options cần thiết cho lượt tiếp theo.
-6. Dừng khi mô hình trả câu trả lời cuối hoặc khi đạt giới hạn vòng lặp.
+1. Building the complete callback list for the request.
+2. Sending the `Prompt` along with tool options.
+3. Checking whether the response contains tool calls.
+4. Calling `ToolCallingManager` to execute callbacks and construct the updated conversation history.
+5. Sending the history along with the required options for the next turn.
+6. Stopping when the model returns a final answer or when the loop limit is reached.
 
-Không nhầm việc “đã gửi tool definition cho model” với việc “callback đã được thực thi”.
+Do not confuse "tool definitions were sent to the model" with "callbacks were executed."
 
-## ToolContext: map mặc định được gộp với map runtime
+## ToolContext: default map merged with runtime map
 
-`ToolContext` là dữ liệu phụ trợ đi vào callback khi thực thi. Nó không phải danh sách công cụ và cũng không được gửi cho mô hình như JSON arguments.
+`ToolContext` is auxiliary data passed into callbacks at execution time. It is not a tool list and is not sent to the model as JSON arguments.
 
-`ChatClient.Builder` có `defaultToolContext(...)`; request có `toolContext(...)`. Nếu cùng một khóa xuất hiện ở cả hai map, giá trị runtime được ưu tiên.
+`ChatClient.Builder` has `defaultToolContext(...)`; the request has `toolContext(...)`. If the same key appears in both maps, the runtime value takes precedence.
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -177,7 +177,7 @@ ChatClient chatClient = ChatClient.builder(chatModel)
         .build();
 
 String answer = chatClient.prompt()
-        .user("Tra cứu đơn DH-100")
+        .user("Look up order DH-100")
         .toolContext(Map.of(
                 "requestId", requestId,
                 "locale", "en-US"
@@ -186,125 +186,125 @@ String answer = chatClient.prompt()
         .content();
 ```
 
-Context cuối cùng có `application=support-portal`, `requestId` của request hiện tại và `locale=en-US` vì giá trị runtime ghi đè `vi-VN`.
+The final context contains `application=support-portal`, the current request's `requestId`, and `locale=en-US` because the runtime value overrides `vi-VN`.
 
-Không đặt `userId`, `tenantId` hoặc quyền của người dùng vào context mặc định của một client dùng chung cho nhiều người. Hãy tạo các giá trị định danh từ security context đã xác thực ở từng request và truyền chúng qua `toolContext(...)`. Nếu quên truyền runtime key, một giá trị mặc định cũ có thể bị dùng nhầm trong phạm vi không mong muốn.
+Do not place `userId`, `tenantId`, or user permissions into the default context of a multi-user shared client. Derive identity values from the authenticated security context on each request and pass them via `toolContext(...)`. If you forget to pass a runtime key, an old default value could be used unintentionally in the wrong scope.
 
-## Trùng tên không phải là ghi đè
+## Duplicate names are not overrides
 
-Tên công cụ là khóa mà mô hình dùng để yêu cầu thực thi. Trong tập công cụ cuối cùng của một request, mỗi tên phải duy nhất.
+The tool name is the key the model uses to request execution. Within a request's final tool set, every name must be unique.
 
-Với `ChatClient`, danh sách từ default và runtime được hợp nhất rồi kiểm tra. Nếu hai callback có cùng tên, request thất bại với `IllegalStateException`. Spring AI không tự chọn callback runtime để thay callback mặc định cùng tên.
+With `ChatClient`, lists from defaults and runtime are merged and then validated. If two callbacks share the same name, the request fails with `IllegalStateException`. Spring AI does not pick the runtime callback to replace a default callback with the same name.
 
-Với đường `ChatModel` trực tiếp hoặc vòng lặp tự viết bằng danh sách callback ghép thủ công, bước kiểm tra danh sách hợp nhất của `ChatClient` không tự chạy. Bộ phân giải theo tên có thể chọn callback đầu tiên trong danh sách mà không báo lỗi. Điều này đặc biệt nguy hiểm khi trộn callback nội bộ với công cụ từ MCP hoặc nguồn từ xa.
+On the direct `ChatModel` path or a custom loop using a manually assembled callback list, `ChatClient`'s merged-list validation does not run automatically. A name-based resolver might select the first callback in the list without raising an error. This is especially dangerous when mixing internal callbacks with tools from MCP or remote sources.
 
-Hãy xử lý xung đột bằng cách:
+Handle conflicts by:
 
-- Đặt tên riêng theo miền nghiệp vụ, ví dụ `orders_getStatus` và `shipping_getTracking`.
-- Dùng prefix cho các công cụ đến từ server hoặc provider khác nhau.
-- Lọc bỏ callback không cần thiết trước khi đăng ký.
-- Kiểm tra tên duy nhất trên danh sách cuối cùng trước khi gửi tới `ChatModel` hoặc custom loop.
+- Giving distinct names per business domain, e.g., `orders_getStatus` and `shipping_getTracking`.
+- Using prefixes for tools coming from different servers or providers.
+- Filtering out unneeded callbacks before registration.
+- Validating name uniqueness on the final list before sending to `ChatModel` or a custom loop.
 
-Không dựa vào thứ tự đăng ký để thay thế callback cùng tên. Thứ tự không phải một chính sách override đáng tin cậy.
+Do not rely on registration order to override callbacks with the same name. Ordering is not a reliable override policy.
 
-## ToolCallbackResolver và resolution fallback
+## ToolCallbackResolver and resolution fallback
 
-Spring AI có `ToolCallbackResolver` để tìm callback theo tên. Trong cấu hình mặc định, `StaticToolCallbackResolver` được tạo từ các bean `ToolCallback` và các `ToolCallbackProvider` phù hợp trong application context. Việc một callback tồn tại trong resolver không đồng nghĩa nó luôn được gửi cho mô hình trong mọi request.
+Spring AI uses `ToolCallbackResolver` to find callbacks by name. In the default configuration, `StaticToolCallbackResolver` is built from eligible `ToolCallback` beans and `ToolCallbackProvider` beans in the application context. The fact that a callback exists in the resolver does not mean it is sent to the model on every request.
 
-Mặc định, `spring.ai.tools.resolution.fallback.enabled=false`: chỉ callback gắn với request mới được thực thi. Nếu bật fallback, một tool call có tên không nằm trong callback list của request vẫn có thể được tìm trong resolver và thực thi.
+By default, `spring.ai.tools.resolution.fallback.enabled=false`: only callbacks attached to the request are executed. If fallback is enabled, a tool call whose name is not in the request's callback list can still be found in the resolver and executed.
 
 ```properties
-# Mặc định: chỉ thực thi các callback được gắn vào request
+# Default: execute only callbacks attached to the request
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Không bật fallback chỉ để tiện tra cứu công cụ theo tên. Khi bật, mọi callback mà resolver có thể tìm thấy có thể trở thành khả năng thực thi dù request không chủ động đính kèm chúng, bao gồm cả công cụ ghi hoặc công cụ có mức rủi ro cao. Nếu cần cơ chế này, hãy kiểm soát resolver, giới hạn danh mục callback mà nó trả về và tiếp tục kiểm tra quyền trong từng callback/service.
+Do not enable fallback merely for the convenience of looking up tools by name. When enabled, any callback the resolver can locate becomes executable even if the request did not intentionally attach it, including write or high-risk tools. If you need this mechanism, strictly control the resolver, constrain the catalog of callbacks it returns, and continue checking permissions inside each callback/service.
 
-## Chọn công cụ mặc định theo quyền và mức rủi ro
+## Choosing default tools by permissions and risk level
 
-Default tools tiện lợi nhưng làm tăng phạm vi công cụ luôn có sẵn cho các request của client. Hãy phân loại công cụ trước khi đăng ký:
+Default tools are convenient, but they expand the set of tools always available to requests on that client. Classify tools before registering them:
 
-| Nhóm | Cách đăng ký thường phù hợp | Lý do |
+| Group | Typical Registration Approach | Reason |
 |---|---|---|
-| Công cụ đọc ít rủi ro, dùng thường xuyên | Có thể đặt làm default nếu quyền vẫn được kiểm tra lúc chạy | Giảm lặp cấu hình ở các request phổ biến. |
-| Công cụ chuyên biệt theo luồng nghiệp vụ | Thêm bằng `.tools(...)` ở request | Chỉ xuất hiện khi tác vụ cần đến. |
-| Công cụ ghi dữ liệu hoặc có tác động lớn | Chỉ cung cấp sau khi kiểm tra quyền và điều kiện ở request | Tránh làm công cụ nhạy cảm luôn có mặt trong mọi cuộc hội thoại. |
-| Công cụ từ MCP hoặc nguồn bên ngoài | Lọc, namespace và đăng ký có chủ đích | Tránh xung đột tên và giảm phạm vi của nguồn chưa hoàn toàn do ứng dụng kiểm soát. |
+| Low-risk, frequently used read tools | Can be set as defaults if permissions are still checked at runtime | Reduces repetitive configuration on common requests. |
+| Business-flow-specific tools | Add via `.tools(...)` on the request | Appears only when the task needs it. |
+| Data-writing or high-impact tools | Provide only after checking permissions and preconditions per request | Prevents sensitive tools from always being present in every conversation. |
+| Tools from MCP or external sources | Filter, namespace, and register intentionally | Avoids name collisions and limits the scope of sources not fully controlled by the app. |
 
-Việc không cung cấp công cụ ở request là một lớp giảm bề mặt tấn công, nhưng không thay thế authorization bên trong callback/service. Mỗi lần thực thi vẫn phải kiểm tra quyền trên tài nguyên cụ thể.
+Omitting a tool from a request is a surface-reduction layer, not a replacement for authorization inside the callback/service. Every execution must still verify permissions on the specific resource.
 
-## Ví dụ chọn cách cấu hình theo tình huống
+## Examples of choosing configuration by scenario
 
-| Tình huống | Cách cấu hình |
+| Scenario | Configuration Approach |
 |---|---|
-| Mọi request hỗ trợ tra cứu đơn hàng | Đăng ký `orderQueryTool` bằng `defaultTools(...)`. |
-| Chỉ request tạo báo cáo cần `reportTool` | Thêm `reportTool` bằng `.tools(...)` ở request. |
-| Request cần danh sách tool chính xác, không dùng default | Dùng client có default set phù hợp hoặc tạo tập callback được lọc trước khi gọi. |
-| Gọi `ChatModel` trực tiếp và cần default cộng thêm tool | Hợp nhất default callbacks với runtime callback bằng code trước khi tạo `ToolCallingChatOptions`. |
-| Cùng request cần truyền `requestId` mới | Truyền qua `.toolContext(...)`; giá trị runtime thắng context default cùng khóa. |
-| Tích hợp local tools và MCP tools | Đảm bảo tên duy nhất, namespace nguồn ngoài và kiểm tra danh sách cuối cùng. |
+| Every request supports looking up orders | Register `orderQueryTool` with `defaultTools(...)`. |
+| Only report-generation requests need `reportTool` | Add `reportTool` via `.tools(...)` on the request. |
+| Request needs an exact tool list without defaults | Use a client with an appropriate default set or build a filtered callback set before calling. |
+| Calling `ChatModel` directly and need defaults plus another tool | Merge default callbacks with the runtime callback in code before building `ToolCallingChatOptions`. |
+| Same request needs to pass a new `requestId` | Pass via `.toolContext(...)`; runtime values override default context keys. |
+| Integrating local tools and MCP tools | Ensure unique names, namespace external sources, and validate the final list. |
 
-## Kiểm thử quy tắc kết hợp và ghi đè
+## Testing combination and override rules
 
-Đừng chỉ kiểm tra câu trả lời cuối của mô hình. Hãy xác minh chính xác tập định nghĩa công cụ và context mà request nhận được.
+Do not test only the model's final text answer. Verify the exact set of tool definitions and context the request receives.
 
-| Trường hợp kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 |---|---|
-| `ChatClient` có default A, B và runtime C | Model nhận A, B, C. |
-| `ChatClient` có default A, B và request không gọi `.tools(...)` | Model nhận A, B. |
-| `ChatClient` có default A, B; request thêm callback trùng tên A | Validation báo lỗi trùng tên; không tự thay thế A. |
-| Request có `.options(...)` chứa A, B và `.tools(C)` | Callback list từ `.tools(C)` được dùng thay callback list trong options request. |
-| `ChatModel` default A, B và runtime C | Model chỉ nhận C. |
-| `ChatModel` default A, B và runtime list A, B, C do ứng dụng hợp nhất | Model nhận A, B, C. |
-| Default context có `locale=vi-VN`, runtime có `locale=en-US` | Callback nhận `locale=en-US`. |
-| Hai request đồng thời có `userId` khác nhau | Mỗi callback nhận context của đúng request; không rò dữ liệu giữa request. |
-| Local tool và MCP tool trùng tên qua `ChatClient` | Request bị từ chối do tên trùng; cần đổi tên hoặc lọc nguồn. |
-| Custom ChatModel loop có tên trùng | Kiểm tra thủ công danh sách; không dựa vào validation tự động của ChatClient. |
+| `ChatClient` has defaults A, B and runtime C | Model receives A, B, C. |
+| `ChatClient` has defaults A, B and request omits `.tools(...)` | Model receives A, B. |
+| `ChatClient` has defaults A, B; request adds a callback named A | Validation fails on duplicate name; does not replace A. |
+| Request has `.options(...)` containing A, B and `.tools(C)` | Callback list from `.tools(C)` is used instead of the callback list in request options. |
+| `ChatModel` defaults A, B and runtime C | Model receives only C. |
+| `ChatModel` defaults A, B and application-merged runtime list A, B, C | Model receives A, B, C. |
+| Default context has `locale=vi-VN`, runtime has `locale=en-US` | Callback receives `locale=en-US`. |
+| Two concurrent requests with different `userId` values | Each callback receives its own request's context; no cross-request data leakage. |
+| Local tool and MCP tool share a name via `ChatClient` | Request is rejected due to duplicate name; rename or filter the source. |
+| Custom `ChatModel` loop has duplicate names | Validate the list manually; do not rely on `ChatClient`'s automatic validation. |
 
-Nên tách phần tạo danh sách callback thành một hàm có thể unit test. Hàm đó nhận quyền/tác vụ đã xác định và trả về danh sách tool đã lọc, không lấy tên tool tùy ý từ đầu vào người dùng rồi đăng ký trực tiếp.
+Extract callback-list construction into a unit-testable function. That function takes verified permissions/task and returns a filtered tool list, rather than taking arbitrary tool names from user input and registering them directly.
 
-## Lưu ý về phiên bản Spring AI
+## Spring AI version notes
 
-Quy tắc kết hợp đã thay đổi giữa các dòng phiên bản. Tài liệu Spring AI 1.0 mô tả trường hợp default tools và runtime tools của `ChatClient` là runtime tools thay thế hoàn toàn default tools. Tài liệu Spring AI 2.1.0 hiện hành mô tả `.tools(...)` của `ChatClient` nối thêm vào `.defaultTools(...)`. Không sao chép ví dụ từ tài liệu 1.x mà không kiểm tra release line của dự án.
+Combination rules have changed across release lines. Spring AI 1.0 documentation describes `ChatClient` default tools and runtime tools such that runtime tools completely replace default tools. Current Spring AI 2.1.0 documentation describes `ChatClient` `.tools(...)` as appending to `.defaultTools(...)`. Do not copy examples from 1.x docs without checking your project's release line.
 
-Ngoài ra, API cấu hình cũng thay đổi giữa các phiên bản. Trong Spring AI 2.x, `ChatClient` dùng `.tools(...)` và `.defaultTools(...)` cho callback, provider hoặc object có `@Tool`; context được cấu hình riêng bằng `.toolContext(...)` và `.defaultToolContext(...)`. Hãy kiểm tra Javadoc/tài liệu đúng phiên bản được khóa trong dependency.
+In addition, configuration APIs changed across versions. In Spring AI 2.x, `ChatClient` uses `.tools(...)` and `.defaultTools(...)` for callbacks, providers, or `@Tool` objects; context is configured separately with `.toolContext(...)` and `.defaultToolContext(...)`. Check the Javadoc/documentation matching the exact version locked in your dependencies.
 
-Tài liệu tham khảo chính thức:
+Official references:
 
 - [Spring AI 2.1.0 – Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
 - [Spring AI 2.1.0 – ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html)
 - [Spring AI 1.0 – Tool Calling](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
-- [Spring AI 2.1.1-SNAPSHOT – Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (đang phát triển; dùng để đối chiếu chi tiết `options(...)`/`.tools(...)` và kiểm tra lại khi nâng cấp)
+- [Spring AI 2.1.1-SNAPSHOT – Tool Specification Reference](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/tools/reference.html) (in development; use to cross-check `options(...)`/`.tools(...)` details and re-verify when upgrading)
 
-## Bài tập thực hành
+## Practice exercise
 
-Tạo một `ChatClient` cho ứng dụng hỗ trợ khách hàng:
+Create a `ChatClient` for a customer support application:
 
-1. Đăng ký `customerLookupTool` và `orderQueryTool` làm default tools.
-2. Chỉ thêm `shipmentTrackingTool` ở request hỏi về giao hàng.
-3. Thử thêm một callback cùng tên với `orderQueryTool` và quan sát lỗi trùng tên.
-4. Tạo một request có `ToolCallingChatOptions` riêng; kiểm tra sự khác nhau khi đồng thời dùng `.options(...)` và `.tools(...)`.
-5. Dùng `defaultToolContext` cho `application` và `locale`, sau đó truyền `locale` mới cùng `requestId` ở request.
-6. Tạo một ví dụ gọi `ChatModel` trực tiếp với default callbacks và runtime callbacks; chứng minh runtime list thay thế defaults.
-7. Tạo danh sách hợp nhất tường minh để giữ cả defaults và tool bổ sung.
-8. Kiểm tra quyền trên từng tool trong service, kể cả khi tool đã được đăng ký làm mặc định.
+1. Register `customerLookupTool` and `orderQueryTool` as default tools.
+2. Add `shipmentTrackingTool` only on requests asking about delivery.
+3. Try adding a callback with the same name as `orderQueryTool` and observe the duplicate-name error.
+4. Build a request with separate `ToolCallingChatOptions`; inspect the difference when using `.options(...)` and `.tools(...)` together.
+5. Use `defaultToolContext` for `application` and `locale`, then pass a new `locale` and `requestId` on the request.
+6. Create an example calling `ChatModel` directly with default callbacks and runtime callbacks; prove that the runtime list replaces defaults.
+7. Build an explicit merged list to preserve both defaults and additional tools.
+8. Enforce authorization per tool in the service, even when the tool is registered as a default.
 
-Bạn hoàn thành khi có thể dự đoán chính xác tập tool và context của mỗi request, giải thích vì sao `ChatClient` và `ChatModel` khác nhau, và phát hiện được xung đột tên trước khi công cụ được thực thi.
+You are done when you can accurately predict each request's tool set and context, explain why `ChatClient` and `ChatModel` behave differently, and catch name conflicts before tools execute.
 
-## Danh sách kiểm tra
+## Checklist
 
-- [ ] Đã xác định đang dùng `ChatClient` hay gọi `ChatModel` trực tiếp.
-- [ ] Đã phân biệt `defaultTools(...)`, `.tools(...)` và callback trong `ToolCallingChatOptions`.
-- [ ] Với `ChatClient`, đã tính runtime tools là phần bổ sung vào defaults.
-- [ ] Với `ChatModel`, đã tính runtime callback list là phần thay thế defaults.
-- [ ] Không cấu hình cùng callback list ở `.options(...)` và `.tools(...)` nếu chưa chủ động quyết định thứ tự ưu tiên.
-- [ ] Đã kiểm tra tên duy nhất trên tập công cụ cuối cùng.
-- [ ] Không dùng trùng tên như một cách ghi đè callback.
-- [ ] Đã kiểm tra `ToolCallbackResolver` và giữ resolution fallback tắt trừ khi có chính sách rõ ràng.
-- [ ] Context runtime được tạo từ nguồn tin cậy và ghi đè default context khi trùng khóa.
-- [ ] Không đặt user/tenant identity vào context mặc định dùng chung cho nhiều người.
-- [ ] Công cụ nhạy cảm chỉ được cung cấp khi cần và luôn kiểm tra quyền lúc thực thi.
-- [ ] Đã kiểm thử danh sách cuối cùng, context và khác biệt giữa các API trên phiên bản Spring AI của dự án.
+- [ ] Identified whether using `ChatClient` or calling `ChatModel` directly.
+- [ ] Distinguished `defaultTools(...)`, `.tools(...)`, and callbacks in `ToolCallingChatOptions`.
+- [ ] For `ChatClient`, accounted for runtime tools appending to defaults.
+- [ ] For `ChatModel`, accounted for the runtime callback list replacing defaults.
+- [ ] Avoided configuring callback lists in both `.options(...)` and `.tools(...)` without deliberately deciding precedence.
+- [ ] Validated unique names across the final tool set.
+- [ ] Did not use duplicate names as a way to override callbacks.
+- [ ] Reviewed `ToolCallbackResolver` and kept resolution fallback disabled unless governed by an explicit policy.
+- [ ] Built runtime context from trusted sources and relied on it to override matching keys in default context.
+- [ ] Kept user/tenant identities out of shared multi-user default context.
+- [ ] Provided sensitive tools only when needed and always enforced authorization at execution time.
+- [ ] Tested the final list, context, and API differences on the project's Spring AI version.
 
-Hãy coi việc đăng ký công cụ là quyết định về phạm vi quyền mà mô hình được phép yêu cầu trong một request. Hiểu đúng quy tắc kết hợp giúp ứng dụng cung cấp đúng tập công cụ, tránh xung đột tên và giữ dữ liệu theo request trong đúng ngữ cảnh thực thi.
+Treat tool registration as a decision about the scope of permissions the model is allowed to request within a request. Understanding the exact combination rules helps the application provide the right tool set, avoid name collisions, and keep per-request data within its proper execution context.

@@ -1,70 +1,70 @@
-# QuerydslBinderCustomizer cho quy tắc theo repository
+# QuerydslBinderCustomizer for Repository-Level Rules
 
-Một endpoint tìm khách hàng có thể nhận `name=Lan`, `status=ACTIVE` hoặc nhiều trạng thái cùng lúc. Nếu chỉ bật Querydsl Web Support rồi chấp nhận mọi quy tắc mặc định, API có thể không diễn đạt đúng nhu cầu tìm kiếm: tên cần tìm gần đúng, email cần so khớp chính xác không phân biệt hoa thường, còn các trường nội bộ không nên trở thành bộ lọc công khai.
+A customer search endpoint might receive `name=Lan`, `status=ACTIVE`, or multiple statuses at once. If you only enable Querydsl Web Support and accept all default rules, the API may not express the desired search semantics: names need partial matching, emails need exact case-insensitive matching, and internal fields should not become public filters.
 
-Trong chương **Bộ lọc và payload web** của **Spring Data Commons**, `QuerydslBinderCustomizer` là điểm mở rộng để mô tả cách biến giá trị query parameter thành biểu thức Querydsl theo domain/repository. Bài học tập trung vào quy tắc binding; truy vấn thực tế, phân trang, projection và khả năng thực thi vẫn cần được đối chiếu với module lưu trữ hỗ trợ Querydsl.
+In the **Web Filters and Payloads** chapter of **Spring Data Commons**, `QuerydslBinderCustomizer` is the extension point for describing how query parameter values are turned into Querydsl expressions per domain/repository. This lesson focuses on binding rules; actual querying, pagination, projections, and execution capabilities still need to be checked against the Querydsl-supporting storage module.
 
-## 1. Binding nằm ở đâu trong đường truy vấn?
+## 1. Where Does Binding Fit in the Query Path?
 
-Một đường xử lý điển hình trong Spring MVC:
+A typical processing path in Spring MVC:
 
 ```text
-Query parameter HTTP
-    → chuyển giá trị sang kiểu thuộc tính
-    → QuerydslBindings áp dụng quy tắc binding
-    → Predicate của client
-    → service ghép phạm vi tenant và điều kiện bắt buộc
-    → QuerydslPredicateExecutor của repository
-    → truy vấn của module lưu trữ
+HTTP query parameter
+    → convert value to property type
+    → QuerydslBindings applies binding rules
+    → client Predicate
+    → service combines tenant scope and mandatory conditions
+    → repository QuerydslPredicateExecutor
+    → storage module query
 ```
 
-`QuerydslBinderCustomizer` tùy biến bước tạo predicate từ tham số web. Nó không phải một repository implementation, không thực thi truy vấn khi khai báo rule và không tự thiết lập transaction.
+`QuerydslBinderCustomizer` customizes the step that builds a predicate from web parameters. It is not a repository implementation, does not execute queries when declaring rules, and does not manage transactions on its own.
 
-Các thành phần chính:
+Main components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `@QuerydslPredicate` | Đánh dấu đối số controller cần được phân giải thành predicate |
-| `QuerydslBindings` | Lưu quy tắc cho path, kiểu dữ liệu và tập thuộc tính được phép |
-| `QuerydslBinderCustomizer<QType>` | Cung cấp các quy tắc binding cho root Querydsl tương ứng |
-| Q-type, ví dụ `QCustomer` | Mô tả có kiểu của các thuộc tính domain |
-| `QuerydslPredicateExecutor<Customer>` | Thực thi các predicate theo khả năng module |
-| Service nghiệp vụ | Quyết định phạm vi dữ liệu và điều kiện không được client bỏ qua |
+| `@QuerydslPredicate` | Marks a controller argument to be resolved into a predicate |
+| `QuerydslBindings` | Stores rules for paths, data types, and the set of allowed properties |
+| `QuerydslBinderCustomizer<QType>` | Provides binding rules for the corresponding Querydsl root |
+| Q-type, e.g., `QCustomer` | Typed descriptor of domain properties |
+| `QuerydslPredicateExecutor<Customer>` | Executes predicates according to module capabilities |
+| Business service | Determines data scope and conditions that clients cannot bypass |
 
-Một predicate đúng cú pháp không đồng nghĩa người gọi được phép xem mọi bản ghi mà predicate đó khớp.
+A syntactically valid predicate does not mean the caller is authorized to view every record matching that predicate.
 
-## 2. Điều kiện hỗ trợ của ví dụ
+## 2. Example Prerequisites
 
-Các ví dụ giả định:
+The examples assume:
 
-- Ứng dụng dùng Spring MVC và Spring Data Web với tích hợp Querydsl phù hợp.
-- Module persistence hỗ trợ Querydsl cho kiểu repository đang dùng.
-- Q-type đã được sinh tương thích với mô hình domain và bộ thư viện của dự án.
-- Repository được tạo thành bean và được hạ tầng Spring Data phát hiện.
-- Các converter cần thiết cho kiểu dữ liệu của thuộc tính đã được cấu hình.
+- The application uses Spring MVC and Spring Data Web with appropriate Querydsl integration.
+- The persistence module supports Querydsl for the repository type in use.
+- Q-types have been generated compatibly with the domain model and the project's libraries.
+- The repository is instantiated as a bean and discovered by the Spring Data infrastructure.
+- Required converters for property data types are configured.
 
-`QuerydslBinderCustomizer` thuộc cơ chế chung của Spring Data, nhưng không làm mọi module tự có `QuerydslPredicateExecutor`. Không thêm một interface rồi mặc định backend đã thực hiện được mọi phép toán Querydsl.
+`QuerydslBinderCustomizer` belongs to the common Spring Data mechanism, but does not give every module a `QuerydslPredicateExecutor`. Do not add an interface and assume the backend can execute all Querydsl operations.
 
-Với cấu hình Spring MVC chủ động, `@EnableSpringDataWebSupport` là một cách bật hỗ trợ Spring Data Web. Ứng dụng Spring Boot phù hợp có thể đã được cấu hình tự động. Cần hiểu hạ tầng đang dùng trước khi tự đăng ký thêm resolver hoặc thay conversion service.
+With manual Spring MVC configuration, `@EnableSpringDataWebSupport` is one way to enable Spring Data Web support. Compatible Spring Boot applications may already have it auto-configured. Understand the active infrastructure before manually registering additional resolvers or replacing the conversion service.
 
-Ví dụ dùng `QCustomer` như một lớp đã được sinh. Không tự viết Q-type bằng tay để che một lỗi cấu hình sinh metadata. Khi áp dụng trong dự án thực tế, cấu hình build, namespace và dependency Querydsl phải khớp với phiên bản/module đang sử dụng.
+The examples treat `QCustomer` as a generated class. Do not hand-write a Q-type to mask a metadata generation configuration issue. When applying in a real project, build configuration, namespaces, and Querydsl dependencies must match the version/module in use.
 
-## 3. Domain minh họa và hợp đồng bộ lọc
+## 3. Illustrative Domain and Filter Contract
 
-Giả sử `Customer` có các thuộc tính:
+Suppose `Customer` has the following properties:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Illustrative Type | Role |
 |---|---|---|
-| `id` | `Long` | Định danh |
-| `name` | `String` | Tên công khai |
-| `email` | `String` | Email tìm kiếm |
-| `status` | `CustomerStatus` | Trạng thái khách hàng |
-| `age` | `Integer` | Tuổi dùng trong ví dụ bộ lọc |
-| `tenantId` | `UUID` | Phạm vi tenant của ứng dụng |
-| `deleted` | `boolean` | Trạng thái xóa mềm |
-| `internalScore` | Kiểu số | Dữ liệu nội bộ |
+| `id` | `Long` | Identifier |
+| `name` | `String` | Public name |
+| `email` | `String` | Searchable email |
+| `status` | `CustomerStatus` | Customer status |
+| `age` | `Integer` | Age used in filter examples |
+| `tenantId` | `UUID` | Application tenant scope |
+| `deleted` | `boolean` | Soft-delete flag |
+| `internalScore` | Numeric type | Internal data |
 
-Enum dùng trong ví dụ:
+Enum used in the examples:
 
 ```java
 enum CustomerStatus {
@@ -74,22 +74,22 @@ enum CustomerStatus {
 }
 ```
 
-Giả định Q-type có các path tương ứng như `root.name`, `root.email`, `root.status` và `root.age`.
+Assume the Q-type has corresponding paths such as `root.name`, `root.email`, `root.status`, and `root.age`.
 
-Hợp đồng tìm kiếm công khai được chọn là:
+The chosen public search contract is:
 
 ```text
-name     → chứa chuỗi, không phân biệt hoa thường
-email    → bằng giá trị, không phân biệt hoa thường
-status   → thuộc tập giá trị được gửi
-age      → mặc định bằng giá trị, trừ khi chủ động đổi sang rule khoảng
+name     → contains substring, case-insensitive
+email    → equals value, case-insensitive
+status   → belongs to submitted value set
+age      → equals value by default, unless explicitly changed to a range rule
 ```
 
-`tenantId`, `deleted` và `internalScore` không thuộc bộ lọc công khai. Tenant và điều kiện chưa xóa sẽ được service thêm từ chính sách của ứng dụng.
+`tenantId`, `deleted`, and `internalScore` are not part of the public filters. Tenant and non-deleted conditions are added by the service based on application policy.
 
-## 4. Khai báo customizer ngay trên repository
+## 4. Declaring the Customizer Directly on the Repository
 
-Một repository có thể kết hợp CRUD, khả năng thực thi predicate và quy tắc binding:
+A repository can combine CRUD, predicate execution capability, and binding rules:
 
 ```java
 import java.util.Optional;
@@ -128,15 +128,15 @@ interface CustomerRepository extends
 }
 ```
 
-Đây là chữ ký minh họa cho một module hỗ trợ các interface tương ứng. `Customer` vẫn cần mapping hợp lệ của module, còn `QCustomer` phải phản ánh đúng mô hình đó.
+This is an illustrative signature for a module supporting the corresponding interfaces. `Customer` still needs valid module mapping, and `QCustomer` must accurately reflect that model.
 
-Khi hạ tầng Querydsl Web phát hiện customizer của repository cho domain phù hợp, các rule này có thể được dùng để phân giải predicate mà không cần lặp lại lớp cấu hình ở mọi controller.
+When the Querydsl Web infrastructure detects the repository's customizer for the matching domain, these rules can be used to resolve predicates without repeating configuration across every controller.
 
-`customize(...)` mô tả quy tắc tạo biểu thức; nó không phải nơi gọi database để kiểm tra từng giá trị filter.
+`customize(...)` describes expression-building rules; it is not a place to query the database to check individual filter values.
 
-## 5. Rule theo kiểu và rule theo thuộc tính
+## 5. Type-Based Rules and Property-Specific Rules
 
-Rule sau áp dụng cho các path kiểu chuỗi được phép binding và không có rule riêng:
+The following rule applies to bindable string paths that have no path-specific rule:
 
 ```java
 bindings.bind(String.class)
@@ -144,120 +144,120 @@ bindings.bind(String.class)
                 path.containsIgnoreCase(value));
 ```
 
-Trong ví dụ, `name=Lan` được diễn giải như tên chứa `Lan` không phân biệt hoa thường, theo ngữ nghĩa mà Querydsl và module chuyển thành truy vấn.
+In the example, `name=Lan` is interpreted as name containing `Lan` case-insensitively, according to the semantics Querydsl and the module translate into a query.
 
-Email có rule riêng:
+Email has its own rule:
 
 ```java
 bindings.bind(root.email)
         .first((path, value) -> path.equalsIgnoreCase(value));
 ```
 
-Rule theo path cụ thể được dùng cho `email` thay vì rule kiểu chuỗi chung. Nhờ đó, `email=lan@example.com` không mang nghĩa tìm mọi email có chứa đoạn đó.
+The path-specific rule is used for `email` instead of the general string-type rule. Consequently, `email=lan@example.com` does not mean finding every email containing that substring.
 
-Không nên kết luận rằng rule chứa chuỗi luôn nhanh hoặc luôn dùng được index theo cùng một cách. Hàm xử lý hoa thường, collation, cấu trúc index và chiến lược truy vấn phụ thuộc kho dữ liệu.
+Do not conclude that a substring rule is always fast or always uses indexes in the same way. Case-handling functions, collation, index structure, and query strategy depend on the data store.
 
-Rule chuỗi chung cũng cần được cân nhắc về phạm vi. Nếu mọi trường chuỗi mới đều tự được mở cho binding, một rule thuận tiện có thể làm thay đổi API khi domain phát triển. Whitelist rõ ràng giúp tách quyết định công khai thuộc tính khỏi kiểu Java của thuộc tính.
+Broad string rules should also have their scope carefully considered. If every new string field is automatically opened to binding, a convenient rule can alter the API as the domain evolves. An explicit allowlist separates the decision to expose a property from the property's Java type.
 
-## 6. Whitelist và blacklist giải quyết bài toán khác nhau
+## 6. Allowlists and Denylists Solve Different Problems
 
-Với blacklist:
+With a denylist:
 
 ```java
 bindings.excluding(root.tenantId, root.deleted, root.internalScore);
 ```
 
-Ứng dụng chỉ rõ các path bị loại khỏi binding. Tuy nhiên, một thuộc tính domain mới có thể vẫn trở thành đường lọc nếu cơ chế mặc định cho phép nó.
+The application explicitly names the paths excluded from binding. However, a new domain property may still become a filter path if the default mechanism allows it.
 
-Với whitelist:
+With an allowlist:
 
 ```java
 bindings.excludeUnlistedProperties(true);
 bindings.including(root.name, root.email, root.status, root.age);
 ```
 
-Ứng dụng chỉ mở các thuộc tính đã chọn. Đây là lựa chọn hữu ích khi API cần giữ tập bộ lọc ổn định trong lúc domain bổ sung trường nội bộ.
+The application opens only the selected properties. This is a useful choice when the API needs to keep the filter surface stable while internal fields are added to the domain.
 
-Hai điểm cần phân biệt:
+Two points to distinguish:
 
-1. Không được binding không đồng nghĩa request chắc chắn bị trả HTTP 400.
-2. Không được binding không đồng nghĩa server đã thêm điều kiện bảo vệ dữ liệu tương ứng.
+1. Not being bound does not mean the request is guaranteed to return HTTP 400.
+2. Not being bound does not mean the server has added the corresponding data-protection condition.
 
-Nếu client gửi `internalScore=100`, hạ tầng binding có thể bỏ qua path không được phép. Nếu hợp đồng API yêu cầu từ chối mọi tên tham số không được hỗ trợ, cần có bước kiểm tra tên query parameter riêng.
+If a client sends `internalScore=100`, the binding infrastructure may ignore the disallowed path. If the API contract requires rejecting all unsupported parameter names, a separate query parameter name validation step is required.
 
-Bước kiểm tra đó phải biết cả các tham số điều khiển hợp lệ như `page`, `size`, `sort`, qualifier hoặc tham số khác của endpoint; không dùng whitelist của thuộc tính domain làm toàn bộ whitelist HTTP một cách máy móc.
+That validation step must account for other valid control parameters such as `page`, `size`, `sort`, qualifiers, or other endpoint parameters; do not mechanically reuse the domain property allowlist as the entire HTTP parameter allowlist.
 
-Đặc biệt, loại `tenantId` khỏi binding chỉ ngăn client tạo điều kiện qua path đó. Nó không tự giới hạn truy vấn theo tenant hiện tại.
+In particular, excluding `tenantId` from binding only prevents the client from building a condition via that path. It does not automatically scope the query to the current tenant.
 
-## 7. Giá trị lặp: first và all không có cùng ngữ nghĩa
+## 7. Repeated Values: first and all Do Not Share Semantics
 
-### 7.1. first dùng một giá trị
+### 7.1. first Uses a Single Value
 
-Với rule:
+With the rule:
 
 ```java
 bindings.bind(root.email)
         .first((path, value) -> path.equalsIgnoreCase(value));
 ```
 
-Ứng dụng chọn binding dựa vào giá trị đầu tiên được xử lý cho path. Gửi lặp `email` không tự biến điều kiện thành OR hoặc IN.
+The application chooses the binding based on the first value processed for the path. Sending repeated `email` parameters does not automatically turn the condition into OR or IN.
 
-Nếu API chỉ chấp nhận một email, nên công bố và kiểm tra cardinality thay vì để client tự suy đoán cách xử lý nhiều giá trị.
+If the API only accepts one email, document and validate cardinality instead of letting clients guess how multiple values are handled.
 
-### 7.2. all cho phép định nghĩa ngữ nghĩa của tập giá trị
+### 7.2. all Lets You Define Value-Set Semantics
 
-Với trạng thái:
+For status:
 
 ```java
 bindings.bind(root.status)
         .all((path, values) -> Optional.of(path.in(values)));
 ```
 
-Request:
+The request:
 
 ```http
 GET /api/customers?status=ACTIVE&status=TRIAL
 ```
 
-được chọn để diễn đạt một điều kiện kiểu:
+is configured to express a condition like:
 
 ```text
 status IN (ACTIVE, TRIAL)
 ```
 
-Không phải `status = ACTIVE AND status = TRIAL`.
+Not `status = ACTIVE AND status = TRIAL`.
 
-`all(...)` không tự có nghĩa OR cho mọi rule. Chính biểu thức mà customizer trả về quyết định cách các giá trị được kết hợp. Có thể viết `in`, một khoảng hoặc một biểu thức khác phù hợp, nhưng cần công bố đúng cú pháp và ý nghĩa.
+`all(...)` does not automatically mean OR for every rule. The expression returned by the customizer determines how values are combined. You can write `in`, a range, or another suitable expression, provided the syntax and semantics are clearly documented.
 
-Giá trị được chuyển sang kiểu của path theo hạ tầng conversion. Một chuỗi không chuyển được thành `CustomerStatus` là lỗi chuyển đổi đầu vào, không phải một trạng thái mới được tự thêm vào enum.
+Values are converted to the path's type via the conversion infrastructure. A string that cannot be converted to `CustomerStatus` is an input conversion error, not a new status added to the enum.
 
-Không mặc định `status=ACTIVE,TRIAL` luôn tương đương hai query parameter lặp trong mọi cấu hình conversion. Nếu API chọn một cú pháp, hãy công bố và kiểm chứng đúng cú pháp đó.
+Do not assume `status=ACTIVE,TRIAL` is always equivalent to two repeated query parameters across every conversion setup. If the API chooses a syntax, publish and verify that exact syntax.
 
-## 8. Kết hợp nhiều thuộc tính
+## 8. Combining Multiple Properties
 
-Một request minh họa:
+An illustrative request:
 
 ```http
 GET /api/customers?name=Lan&email=lan@example.com&status=ACTIVE&status=TRIAL&page=0&size=20&sort=name,asc&sort=id,asc
 ```
 
-Với customizer ở phần 4, phần bộ lọc có ý nghĩa khái niệm:
+With the section 4 customizer, the filter portion has the conceptual meaning:
 
 ```text
-name chứa "Lan", không phân biệt hoa thường
-AND email bằng "lan@example.com", không phân biệt hoa thường
-AND status thuộc {ACTIVE, TRIAL}
+name contains "Lan", case-insensitive
+AND email equals "lan@example.com", case-insensitive
+AND status in {ACTIVE, TRIAL}
 ```
 
-Nhóm tham số `page`, `size`, `sort` được hạ tầng phân trang/sắp xếp xử lý theo cấu hình của nó. Chúng không phải các thuộc tính được thêm vào `QuerydslBindings` trong ví dụ.
+The `page`, `size`, and `sort` parameter group is handled by the pagination/sorting infrastructure according to its configuration. They are not properties added to `QuerydslBindings` in this example.
 
-Binding nhiều thuộc tính thường hình thành tổ hợp điều kiện theo cơ chế predicate builder. Nếu API cần biểu thức OR phức tạp giữa các trường, dấu ngoặc lồng nhau hoặc một ngôn ngữ tìm kiếm đầy đủ, đừng suy ra rằng chỉ cần thêm tên query parameter là cơ chế này tự hiểu.
+Binding multiple properties typically forms a conjunction according to the predicate builder mechanism. If the API needs complex OR expressions across fields, nested parentheses, or a full search language, do not assume simply adding query parameter names will make this mechanism understand them.
 
-Một path dạng chuỗi không phải chỗ để chèn tùy ý SQL, JPQL hoặc toán tử riêng. Quy tắc được customizer mã hóa bằng API Querydsl có kiểu; client chỉ cung cấp các giá trị theo hợp đồng đã công bố.
+A string path is not a place to inject arbitrary SQL, JPQL, or custom operators. Rules are encoded by the customizer using typed Querydsl APIs; clients only supply values per the published contract.
 
-## 9. Dùng predicate ở controller và giữ phạm vi trong service
+## 9. Using the Predicate in the Controller and Enforcing Scope in the Service
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 import com.querydsl.core.types.Predicate;
@@ -288,11 +288,11 @@ class CustomerController {
 }
 ```
 
-`CustomerPageResponse` là DTO biểu diễn trang của ứng dụng, giả định có phương thức `from(Page<CustomerView>)`. Cách bọc kết quả web là quyết định riêng với binding bộ lọc.
+`CustomerPageResponse` is an application page representation DTO, assumed to have a `from(Page<CustomerView>)` method. How web results are wrapped is a separate decision from filter binding.
 
-Khai báo `root = Customer.class` làm rõ domain dùng để phân giải path. Điều này đặc biệt hữu ích khi kiểu trả về của controller là DTO và không đủ để suy ra root domain.
+Declaring `root = Customer.class` clarifies the domain used to resolve paths. This is especially useful when the controller's return type is a DTO and insufficient to infer the root domain.
 
-Phần cốt lõi trong service có thể là:
+The core logic in the service can be:
 
 ```java
 import java.util.UUID;
@@ -327,21 +327,21 @@ public Page<CustomerView> searchVisible(
 }
 ```
 
-Các dependency `tenantContext`, `pagingPolicy` và `repository` thuộc service của ứng dụng. Ví dụ giả định `CustomerView` là DTO có ID và tên; module hỗ trợ `findAll(Predicate, Pageable)` tương ứng.
+The dependencies `tenantContext`, `pagingPolicy`, and `repository` belong to the application service. The example assumes `CustomerView` is a DTO with an ID and name, and the module supports the corresponding `findAll(Predicate, Pageable)`.
 
-Điều kiện tenant và chưa xóa được thêm từ phía server dù client không gửi bộ lọc nào. Dùng `AND` giữ phạm vi bắt buộc; ghép tenant với bộ lọc client bằng `OR` có thể làm rộng tập kết quả ngoài chủ đích.
+The tenant and non-deleted conditions are added on the server even when the client sends no filters. Using `AND` preserves the mandatory scope; combining tenant with client filters using `OR` could widen the result set unintentionally.
 
-Customizer không biết đầy đủ danh tính và chính sách nghiệp vụ của từng lần gọi. Không dùng việc có annotation `@QuerydslPredicate` làm bằng chứng rằng truy vấn đã được giới hạn quyền.
+The customizer does not know the full identity and business policy of each invocation. Never treat the presence of `@QuerydslPredicate` as proof that the query is access-scoped.
 
-## 10. Mở rộng rule khoảng cho một thuộc tính
+## 10. Extending a Range Rule for a Property
 
-Giả sử endpoint muốn thay ngữ nghĩa của `age` thành khoảng đóng:
+Suppose the endpoint wants to change the semantics of `age` to a closed range:
 
 ```text
 age=18&age=65 → 18 <= age <= 65
 ```
 
-Có thể thay rule của path bằng một binding nhận nhiều giá trị:
+You can replace the path's rule with a multi-value binding:
 
 ```java
 import java.util.ArrayList;
@@ -353,7 +353,7 @@ bindings.bind(root.age).all((path, values) -> {
 
     if (bounds.size() != 2) {
         throw new InvalidCustomerFilterException(
-                "age cần đúng hai cận: cận dưới và cận trên");
+                "age requires exactly two bounds: lower bound and upper bound");
     }
 
     int lower = bounds.get(0);
@@ -361,24 +361,24 @@ bindings.bind(root.age).all((path, values) -> {
 
     if (lower < 0 || upper > 150 || lower > upper) {
         throw new InvalidCustomerFilterException(
-                "Khoảng age không hợp lệ");
+                "Invalid age range");
     }
 
     return Optional.of(path.between(lower, upper));
 });
 ```
 
-Đây là đoạn đặt bên trong `customize(...)`, với `root.age` là path số nguyên. Nó là **một lựa chọn hợp đồng thay thế** cho cách lọc tuổi mặc định, không phải rule được tự thêm vào ví dụ phần 4.
+This snippet goes inside `customize(...)`, with `root.age` as an integer path. It is **an alternative contract choice** to the default age filter, not a rule automatically added to the section 4 example.
 
-Ngưỡng 0–150 chỉ là quy tắc minh họa. Hợp đồng cần xác định thứ tự hai giá trị là cận dưới rồi cận trên, và hạ tầng phải bảo toàn cách xử lý giá trị lặp mà endpoint sử dụng.
+The 0–150 threshold is merely an illustrative rule. The contract must define the order of the two values as lower bound then upper bound, and the infrastructure must preserve the repeated-value handling used by the endpoint.
 
-Nếu API cần tên rõ hơn như `minAge` và `maxAge`, có thể thiết kế DTO bộ lọc hoặc cơ chế binding riêng thích hợp. Không mặc định hai tên tùy ý sẽ tự được ghép thành khoảng chỉ vì domain có thuộc tính `age`.
+If the API needs clearer names like `minAge` and `maxAge`, design a filter DTO or an appropriate custom binding mechanism. Do not assume two arbitrary names will automatically combine into a range simply because the domain has an `age` property.
 
-Một lỗi thiết kế là trả `Optional.empty()` cho khoảng sai chỉ để bỏ qua điều kiện. Nếu người dùng yêu cầu lọc tuổi nhưng điều kiện bị bỏ qua, truy vấn có thể rộng hơn mong muốn. Với input không hợp lệ, thường cần phản hồi lỗi rõ ràng theo hợp đồng.
+A common design mistake is returning `Optional.empty()` for an invalid range just to ignore the condition. If the user requests an age filter and the condition is skipped, the query can be broader than intended. For invalid input, an explicit error response per the contract is usually required.
 
-## 11. Xử lý giá trị sai và tên tham số không hỗ trợ
+## 11. Handling Invalid Values and Unsupported Parameter Names
 
-Exception minh họa cho rule khoảng:
+Illustrative exception for the range rule:
 
 ```java
 final class InvalidCustomerFilterException extends RuntimeException {
@@ -389,7 +389,7 @@ final class InvalidCustomerFilterException extends RuntimeException {
 }
 ```
 
-Một advice có thể ánh xạ exception có chủ đích sang HTTP 400:
+An advice can map intentional exceptions to HTTP 400:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -415,27 +415,27 @@ record FilterError(String code, String message) {
 }
 ```
 
-Thông báo của exception trong ví dụ là nội dung do ứng dụng tự kiểm soát. Không dùng handler bắt mọi exception rồi trả nguyên thông báo kỹ thuật của Querydsl, driver hoặc kho dữ liệu.
+Exception messages in the example are controlled by the application. Do not use a catch-all handler that returns raw technical messages from Querydsl, drivers, or data stores.
 
-Các nhóm lỗi cần được phân biệt:
+Error categories to distinguish:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error category | Example | Remediation |
 |---|---|---|
-| Chuyển đổi kiểu | `age=abc`, enum không hợp lệ | Lỗi đầu vào theo cơ chế conversion và advice phù hợp |
-| Giá trị nghiệp vụ | Khoảng tuổi đảo cận | Exception có chủ đích và phản hồi 400 |
-| Tên filter không được công khai | `internalScore=100` | Bỏ qua hoặc từ chối theo hợp đồng đã chọn |
-| Hạ tầng truy vấn | Timeout, lỗi kết nối | Chính sách lỗi hạ tầng, không giả làm filter sai |
-| Cấu hình metadata | Q-type hoặc repository không khớp | Sửa cấu hình, không biến thành kết quả tìm kiếm rỗng |
+| Type conversion | `age=abc`, invalid enum | Input error via conversion mechanism and appropriate advice |
+| Business value | Inverted age range | Intentional exception and 400 response |
+| Unexposed filter name | `internalScore=100` | Ignore or reject per the chosen contract |
+| Query infrastructure | Timeout, connection failure | Infrastructure error policy, do not disguise as bad filter |
+| Metadata configuration | Q-type or repository mismatch | Fix configuration, do not turn into empty search results |
 
-Handler minh họa chỉ xử lý exception tùy biến. Những exception chuyển đổi của hạ tầng cần được tích hợp vào chính sách lỗi chung theo kiểu thực tế mà stack đang dùng phát sinh.
+The illustrative handler only handles the custom exception. Infrastructure conversion exceptions must be integrated into the overall error policy according to the actual types thrown by your stack.
 
-Không nên bắt mọi `IllegalArgumentException` của toàn ứng dụng rồi coi đó đều là lỗi bộ lọc. Cùng kiểu exception có thể đến từ lỗi lập trình hoặc lớp khác.
+Do not catch every `IllegalArgumentException` across the entire application and treat them all as filter errors. The same exception type can originate from programming bugs or other layers.
 
-## 12. Quy tắc theo repository và quy tắc theo endpoint
+## 12. Repository-Level Rules vs. Endpoint-Level Rules
 
-Đặt customizer trên repository thích hợp khi các endpoint dùng cùng một hợp đồng bộ lọc cho domain đó. Ví dụ mọi màn hình tìm khách hàng đều tìm tên bằng contains-ignore-case và không công khai trường nội bộ.
+Placing the customizer on the repository is appropriate when endpoints share the same filter contract for that domain. For example, every customer search screen searches names with contains-ignore-case and keeps internal fields private.
 
-Nếu endpoint quản trị và endpoint công khai cần hợp đồng khác nhau, có thể dùng customizer được chỉ định trên annotation:
+If admin endpoints and public endpoints need different contracts, you can specify a customizer on the annotation:
 
 ```java
 @QuerydslPredicate(
@@ -444,7 +444,7 @@ Nếu endpoint quản trị và endpoint công khai cần hợp đồng khác nh
 Predicate filter
 ```
 
-Một lớp cấu hình độc lập minh họa:
+An illustrative standalone configuration class:
 
 ```java
 import com.querydsl.core.types.dsl.StringPath;
@@ -468,89 +468,89 @@ class PublicCustomerBindings implements QuerydslBinderCustomizer<QCustomer> {
 }
 ```
 
-Customizer được chọn tường minh cần tự nêu rõ tập thuộc tính và ngữ nghĩa cần duy trì. Không giả định đây luôn là phép cộng mọi rule của repository với mọi rule của endpoint; cần hiểu cơ chế chọn customizer của bộ phiên bản đang dùng.
+An explicitly selected customizer should state the full set of properties and semantics it maintains. Do not assume it is always a union of all repository rules with all endpoint rules; understand how customizer selection works in your version.
 
-Dù endpoint chỉ mở `name`, service vẫn phải thêm phạm vi tenant, trạng thái công khai và các điều kiện bắt buộc. Việc lựa chọn customizer không thay thế chính sách truy cập.
+Even if an endpoint only opens `name`, the service must still add tenant scope, visibility status, and mandatory conditions. Customizer selection does not replace access policies.
 
-Nếu dự án có cơ chế mặc định chung như `QuerydslBinderCustomizerDefaults` ở phiên bản hỗ trợ, cần xác định rõ phạm vi và quan hệ với rule cụ thể. Một thay đổi default toàn cục có thể ảnh hưởng nhiều repository; rule thuộc tính công khai của từng API vẫn nên được mô tả rõ.
+If the project has a shared default mechanism such as `QuerydslBinderCustomizerDefaults` in a supported version, clearly determine its scope and relationship to specific rules. A global default change can affect multiple repositories; each API's public property rules should still be explicitly documented.
 
-## 13. Binding bộ lọc không kiểm soát mọi đầu vào
+## 13. Filter Binding Does Not Control All Inputs
 
-`QuerydslBindings` trong bài xử lý query parameter được dùng để tạo predicate. Nó không tự định nghĩa toàn bộ payload JSON của request body, không thay DTO ghi dữ liệu và không thay Bean Validation.
+`QuerydslBindings` in this lesson processes query parameters used to build predicates. It does not define the entire JSON payload of a request body, replace write DTOs, or replace Bean Validation.
 
-Các chính sách khác vẫn cần được xử lý ở lớp phù hợp:
+Other policies still need handling at the appropriate layer:
 
-| Chính sách | Vì sao cần riêng |
+| Policy | Why it is needed separately |
 |---|---|
-| Whitelist sort | Thuộc tính được phép lọc không tự là danh sách thuộc tính được phép sắp xếp |
-| Giới hạn page size | Binder không tự giới hạn số bản ghi trả về |
-| Giới hạn số giá trị lặp | Một rule `in` vẫn có thể nhận tập giá trị quá lớn nếu không có giới hạn |
-| Độ dài chuỗi tìm kiếm | Contains với chuỗi quá ngắn hoặc rất dài có thể không phù hợp hợp đồng |
-| Tenant và quyền | Cần gắn với danh tính và nghiệp vụ, không lấy từ filter tự do |
-| Schema response | Predicate đúng không tự tạo một biểu diễn trang ổn định |
+| Sort allowlist | Filterable properties do not automatically form the list of sortable properties |
+| Page size limit | The binder does not limit the number of returned records |
+| Repeated value limit | An `in` rule can still receive too many values without a cap |
+| Search string length | Contains with overly short or very long strings may violate the contract |
+| Tenant and permissions | Must be tied to identity and business rules, not taken from free-form filters |
+| Response schema | A valid predicate does not automatically create a stable page representation |
 
-Không công khai path lồng nhau một cách vô tình. Việc đi qua quan hệ hoặc collection có thể ảnh hưởng cách tạo join, độ chọn lọc và chi phí truy vấn tùy module.
+Do not accidentally expose nested paths. Traversing relationships or collections can affect join generation, selectivity, and query cost depending on the module.
 
-Cũng không suy ra rule Querydsl sẽ áp dụng cho derived query, Query by Example hoặc mọi repository fragment. Chỉ đường xử lý sử dụng binding web tương ứng mới có quy tắc này; các cách truy vấn khác có hợp đồng riêng.
+Also do not infer that Querydsl rules apply to derived queries, Query by Example, or every repository fragment. Only the processing path using the corresponding web binding applies these rules; other query mechanisms have their own contracts.
 
-## 14. Tình huống kiểm chứng khi tích hợp
+## 14. Integration Verification Scenarios
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| `name=Lan` | Dùng contains-ignore-case theo rule chuỗi |
-| `email=lan@example.com` | Rule riêng của email được dùng thay rule chuỗi chung |
-| Hai giá trị `status` | Một điều kiện thuộc tập giá trị, không phải hai equality mâu thuẫn |
-| Hai giá trị email với rule first | Theo cardinality đã công bố, không tự suy ra OR |
-| Không có filter | Điều kiện tenant/chưa xóa vẫn được service áp dụng |
-| `tenantId` do client gửi | Không thay thế tenant đã xác định của người dùng |
-| Thuộc tính mới được thêm vào domain | Không tự mở thành filter nếu dùng whitelist |
-| Filter bị loại khỏi binding | Theo chính sách bỏ qua hoặc từ chối đã công bố |
-| `age=abc` | Lỗi chuyển kiểu được phân biệt với khoảng tuổi sai |
-| Khoảng tuổi đảo cận | Không âm thầm bỏ điều kiện |
-| Sort dùng trường ngoài chính sách | Được kiểm soát bởi chính sách sort riêng |
-| Endpoint chọn customizer riêng | Không vô tình mở thêm path từ hợp đồng khác |
-| Module không hỗ trợ Querydsl mong muốn | Phát hiện giới hạn khả năng thay vì giả định interface là đủ |
+| `name=Lan` | Uses contains-ignore-case per the string rule |
+| `email=lan@example.com` | Email's specific rule is used instead of the general string rule |
+| Two `status` values | A single membership condition, not two conflicting equalities |
+| Two email values with first rule | Follows published cardinality, does not implicitly become OR |
+| No filters | Tenant/non-deleted conditions are still applied by the service |
+| `tenantId` sent by client | Does not override the user's resolved tenant |
+| New property added to domain | Does not automatically become a filter when using an allowlist |
+| Excluded filter | Follows published ignore or reject policy |
+| `age=abc` | Type conversion error distinguished from invalid age range |
+| Inverted age range | Does not silently drop the condition |
+| Sort uses out-of-policy field | Controlled by the separate sort policy |
+| Endpoint picks a dedicated customizer | Does not accidentally expose paths from another contract |
+| Module lacks desired Querydsl support | Capability limitation detected rather than assuming an interface is enough |
 
-Khi chẩn đoán, nên xác định root domain, repository được phát hiện, customizer được chọn, path được phép và predicate sau khi ghép phạm vi server. Sau đó mới đối chiếu truy vấn của module.
+When diagnosing, identify the root domain, discovered repository, selected customizer, allowed paths, and the predicate after combining server scope. Only then compare against the module's executed query.
 
-Không dùng việc nhận được HTTP 200 và danh sách rỗng làm bằng chứng binding đã đúng. Kết quả đó có thể đến từ filter bị bỏ qua, enum sai được xử lý không đúng hoặc điều kiện được kết hợp khác mong muốn.
+Do not use receiving HTTP 200 and an empty list as proof that binding works. That result could come from an ignored filter, mishandled invalid enum, or conditions combined differently than intended.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Tình huống 1: Đã loại tenantId khỏi binding nên cho rằng truy vấn đã an toàn theo tenant
+### Scenario 1: Excluded tenantId from binding and assumed the query is tenant-safe
 
-Service gọi thẳng `repository.findAll(clientFilter, pageable)`.
+The service calls `repository.findAll(clientFilter, pageable)` directly.
 
-**Phân tích:** việc loại path chỉ ngăn client tạo filter tương ứng. Service vẫn cần thêm điều kiện tenant từ danh tính tin cậy vào mọi truy vấn thuộc phạm vi tenant.
+**Analysis:** Excluding the path only prevents the client from creating a filter for it. The service must still add the tenant condition from a trusted identity to every tenant-scoped query.
 
-### Tình huống 2: Rule chung dùng containsIgnoreCase, nhưng email cần so khớp chính xác
+### Scenario 2: General rule uses containsIgnoreCase, but email needs exact match
 
-Nhóm phát triển định bỏ rule chuỗi chung để sửa email.
+The development team plans to remove the general string rule to fix email.
 
-**Phân tích:** có thể giữ rule theo kiểu và thêm rule theo path `root.email`. Rule cụ thể giúp diễn đạt khác biệt mà không làm mất hành vi tìm tên.
+**Analysis:** You can keep the type-based rule and add a path-specific rule for `root.email`. The specific rule expresses the distinction without losing name search behavior.
 
-### Tình huống 3: Client gửi nhiều status nhưng customizer dùng first
+### Scenario 3: Client sends multiple statuses but the customizer uses first
 
-Ứng dụng mong nhận tập trạng thái, nhưng rule chỉ dùng một giá trị.
+The application expects a set of statuses, yet the rule uses only one value.
 
-**Phân tích:** cần định nghĩa binding nhiều giá trị bằng `all(...)` và biểu thức phù hợp, chẳng hạn `in(values)`. Đồng thời phải công bố cú pháp và giới hạn số giá trị.
+**Analysis:** Define a multi-value binding using `all(...)` and an appropriate expression, such as `in(values)`. Also publish the syntax and value-count limit.
 
-### Tình huống 4: Filter sai bị bỏ qua bằng Optional.empty
+### Scenario 4: Invalid filter skipped via Optional.empty
 
-Một khoảng tuổi đảo cận bị chuyển thành không có điều kiện tuổi.
+An inverted age range is converted into no age condition at all.
 
-**Phân tích:** truy vấn có thể rộng hơn yêu cầu của người dùng. Nên phân biệt input không hợp lệ với input không được gửi và trả lỗi có chủ đích khi hợp đồng yêu cầu.
+**Analysis:** The query may become broader than the user requested. Distinguish invalid input from omitted input and return an intentional error when the contract requires it.
 
-### Tình huống 5: Đã whitelist filter nhưng sort theo trường nội bộ vẫn chạy
+### Scenario 5: Filters are allowlisted, yet sorting by an internal field still works
 
-Endpoint dùng `Pageable` do resolver khác tạo.
+The endpoint uses a `Pageable` built by another resolver.
 
-**Phân tích:** binding predicate và binding sort là hai đường xử lý. Cần chính sách sort riêng thay vì kỳ vọng whitelist filter áp dụng cho mọi tham số web.
+**Analysis:** Predicate binding and sort binding are two separate processing paths. A dedicated sort policy is needed instead of expecting the filter allowlist to cover all web parameters.
 
-### Tình huống 6: Thêm trường mới vào Customer rồi nó xuất hiện trong bộ lọc ngoài ý muốn
+### Scenario 6: A new field is added to Customer and unexpectedly appears as a filter
 
-Repository chỉ blacklist một vài trường cũ.
+The repository only denylisted a few legacy fields.
 
-**Phân tích:** blacklist không tự kiểm soát mọi thuộc tính tương lai. Nếu cần hợp đồng công khai ổn định, dùng whitelist và chủ động quyết định mỗi lần mở thêm path.
+**Analysis:** A denylist does not control future properties. If a stable public contract is needed, use an allowlist and explicitly decide whenever opening a new path.
 
-`QuerydslBinderCustomizer` hữu ích khi biến quy tắc lọc thành một hợp đồng có kiểu và có phạm vi rõ ràng. Hãy kiểm soát tập path công khai, ý nghĩa của giá trị đơn/lặp và cách kết hợp điều kiện; đồng thời giữ tenant, quyền truy cập, sort và giới hạn truy vấn trong các chính sách riêng phù hợp với module lưu trữ.
+`QuerydslBinderCustomizer` is valuable when turning filter rules into a typed, well-scoped contract. Control the exposed path set, single/repeated value semantics, and condition combination—while keeping tenant isolation, access permissions, sorting, and query limits in dedicated policies tailored to your storage module.

@@ -1,30 +1,30 @@
-# OPTIONAL MATCH, dữ liệu thiếu và cách xử lý null
+# OPTIONAL MATCH, Missing Data, and Handling null
 
-Trong Neo4j, một truy vấn `MATCH` chỉ giữ lại những dòng mà pattern đồ thị tìm được. Tuy nhiên, nhiều nghiệp vụ cần hiển thị một đối tượng ngay cả khi nó chưa có dữ liệu liên quan: danh sách người dùng chưa có hồ sơ, dự án chưa có thành viên hoặc đơn hàng chưa được gán người giao. Cypher cung cấp `OPTIONAL MATCH` để xử lý tình huống này.
+In Neo4j, a `MATCH` query only keeps rows where the graph pattern is found. However, many business requirements need to display an entity even when it has no related data yet: a list of users without a profile, projects without members, or orders without an assigned courier. Cypher provides `OPTIONAL MATCH` to handle this situation.
 
-`OPTIONAL MATCH` hoạt động gần giống phép nối ngoài trái (left outer join) trong SQL: nếu pattern tùy chọn không khớp, dòng đầu vào vẫn được giữ và các biến mới trong pattern nhận giá trị `null`. Muốn dùng đúng, cần hiểu cách `OPTIONAL MATCH` tương tác với `WHERE`, cách Cypher xử lý `null`, và ảnh hưởng của nhiều quan hệ tùy chọn đến số dòng kết quả.
+`OPTIONAL MATCH` works much like a left outer join in SQL: if the optional pattern does not match, the input row is still preserved and newly introduced variables in the pattern receive `null`. To use it properly, you need to understand how `OPTIONAL MATCH` interacts with `WHERE`, how Cypher handles `null`, and how multiple optional relationships affect the number of result rows.
 
-## 1. Khác biệt giữa MATCH và OPTIONAL MATCH
+## 1. Difference Between MATCH and OPTIONAL MATCH
 
-Giả sử đồ thị có các node `Person` và `Profile`. Một người có thể có hồ sơ, nhưng hồ sơ chưa bắt buộc phải tồn tại.
+Suppose the graph has `Person` and `Profile` nodes. A person may have a profile, but a profile is not required to exist yet.
 
 ```mermaid
 flowchart LR
-    A["Person: An"] -->|HAS_PROFILE| B["Profile: hồ sơ An"]
+    A["Person: An"] -->|HAS_PROFILE| B["Profile: An's profile"]
     C["Person: Bình"]
-    D["Person: Chi"] -->|HAS_PROFILE| E["Profile: hồ sơ Chi"]
+    D["Person: Chi"] -->|HAS_PROFILE| E["Profile: Chi's profile"]
 ```
 
-Truy vấn sau chỉ trả về những người có hồ sơ:
+The following query only returns people who have a profile:
 
 ```cypher
 MATCH (p:Person)-[:HAS_PROFILE]->(profile:Profile)
 RETURN p.name AS person, profile.bio AS bio
 ```
 
-Nếu `Bình` chưa có relationship `HAS_PROFILE`, người này không xuất hiện trong kết quả. `MATCH` yêu cầu toàn bộ pattern phải khớp.
+If `Bình` does not yet have a `HAS_PROFILE` relationship, that person does not appear in the results. `MATCH` requires the entire pattern to match.
 
-Thay bằng `OPTIONAL MATCH`:
+Replace with `OPTIONAL MATCH`:
 
 ```cypher
 MATCH (p:Person)
@@ -33,35 +33,35 @@ RETURN p.name AS person, profile.bio AS bio
 ORDER BY person
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 | person | bio |
 |---|---|
-| An | Thích đọc sách |
+| An | Loves reading |
 | Bình | `null` |
-| Chi | Thích chạy bộ |
+| Chi | Loves jogging |
 
-Dòng của `Bình` vẫn được giữ. Vì không tìm thấy node `Profile` phù hợp, biến `profile` có giá trị `null`; biểu thức `profile.bio` cũng trả về `null`.
+The row for `Bình` is kept. Because no matching `Profile` node was found, the `profile` variable holds `null`; the expression `profile.bio` also evaluates to `null`.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- `MATCH` loại dòng đầu vào nếu pattern không khớp.
-- `OPTIONAL MATCH` giữ dòng đầu vào nếu pattern tùy chọn không khớp.
-- Các biến đã được tạo ở những clause trước vẫn giữ nguyên giá trị.
-- Những biến mới được giới thiệu trong pattern tùy chọn nhận `null` khi không có kết quả phù hợp.
+- `MATCH` drops the input row if the pattern does not match.
+- `OPTIONAL MATCH` preserves the input row if the optional pattern does not match.
+- Variables bound in earlier clauses retain their values.
+- New variables introduced in the optional pattern receive `null` when there is no match.
 
-`OPTIONAL MATCH` không thể khôi phục dòng đã bị loại ở một `MATCH` trước đó. Ví dụ, nếu không có node `Person` nào khớp `MATCH (p:Person {id: $id})`, clause tùy chọn phía sau không tạo ra một người giả để trả về.
+`OPTIONAL MATCH` cannot restore rows already filtered out by an earlier `MATCH`. For example, if no `Person` node matches `MATCH (p:Person {id: $id})`, a subsequent optional clause will not fabricate a placeholder person to return.
 
-## 2. null biểu thị dữ liệu không có hoặc chưa xác định
+## 2. null Represents Missing or Unknown Data
 
-Trong Cypher, `null` biểu thị giá trị không có hoặc chưa xác định. Nó thường xuất hiện khi một pattern tùy chọn không khớp hoặc khi node có tồn tại nhưng không có property được truy cập.
+In Cypher, `null` represents missing or unknown data. It commonly appears when an optional pattern fails to match or when a node exists without the accessed property.
 
-Hai tình huống dưới đây đều có thể làm `profile.bio` trả về `null`:
+Both of the following situations can cause `profile.bio` to return `null`:
 
-1. Không có node `Profile` phù hợp, nên `profile` là `null`.
-2. Có node `Profile`, nhưng node đó không có property `bio`.
+1. No matching `Profile` node exists, so `profile` is `null`.
+2. A `Profile` node exists, but it does not have the `bio` property.
 
-Vì vậy, chỉ kiểm tra `profile.bio IS NULL` thì chưa phân biệt được thiếu cả node với thiếu riêng property. Nếu cần phân biệt, hãy kiểm tra biến node trước:
+Therefore, checking only `profile.bio IS NULL` cannot distinguish between a missing node and a missing property. If you need to distinguish them, check the node variable first:
 
 ```cypher
 MATCH (p:Person)
@@ -71,11 +71,11 @@ RETURN p.name AS person,
        profile.bio IS NULL AS missingBio
 ```
 
-Khi `profile IS NULL` là `true`, không có node hồ sơ khớp. Khi `profile IS NULL` là `false` nhưng `profile.bio IS NULL` là `true`, node hồ sơ có tồn tại nhưng property `bio` đang thiếu hoặc có giá trị `null`.
+When `profile IS NULL` is `true`, no matching profile node exists. When `profile IS NULL` is `false` but `profile.bio IS NULL` is `true`, the profile node exists, but its `bio` property is missing or set to `null`.
 
-### Kiểm tra null đúng cách
+### Checking for null Properly
 
-Dùng `IS NULL` và `IS NOT NULL` để kiểm tra:
+Use `IS NULL` and `IS NOT NULL` to check:
 
 ```cypher
 MATCH (p:Person)
@@ -85,7 +85,7 @@ RETURN p.name AS person,
        profile IS NOT NULL AS hasProfile
 ```
 
-Không dùng `= null` hoặc `<> null` để kiểm tra. Phép so sánh với `null` thường cho kết quả `null`, không phải `true` hay `false`:
+Do not use `= null` or `<> null` to check. Comparisons with `null` generally evaluate to `null`, not `true` or `false`:
 
 ```cypher
 RETURN null = null AS equality,
@@ -93,27 +93,27 @@ RETURN null = null AS equality,
        null IS NULL AS nullCheck
 ```
 
-Hai biểu thức đầu trả về `null`; biểu thức cuối trả về `true`.
+The first two expressions return `null`; the last expression returns `true`.
 
-### Logic ba giá trị
+### Three-Valued Logic
 
-Cypher sử dụng logic ba giá trị: `true`, `false` và `null` (không xác định). Khi một toán hạng cần thiết bị thiếu, các phép so sánh và nhiều biểu thức logic có thể cho ra `null`.
+Cypher uses three-valued logic: `true`, `false`, and `null` (unknown). When a required operand is missing, comparisons and many logical expressions can evaluate to `null`.
 
-| Biểu thức | Kết quả | Giải thích |
+| Expression | Result | Explanation |
 |---|---|---|
-| `5 = 5` | `true` | Hai giá trị bằng nhau |
-| `5 = 7` | `false` | Hai giá trị khác nhau |
-| `null = 5` | `null` | Không thể xác định phép so sánh |
-| `NOT null` | `null` | Đảo một giá trị chưa xác định vẫn chưa xác định |
-| `null IS NULL` | `true` | Đây là phép kiểm tra sự hiện diện |
+| `5 = 5` | `true` | The two values are equal |
+| `5 = 7` | `false` | The two values are different |
+| `null = 5` | `null` | Cannot determine the comparison |
+| `NOT null` | `null` | Negating an unknown value remains unknown |
+| `null IS NULL` | `true` | This is an explicit presence check |
 
-Trong `WHERE`, chỉ dòng có điều kiện là `true` được giữ lại. Điều kiện `false` hoặc `null` đều khiến dòng bị loại. Đây là lý do một điều kiện kiểm tra property có thể vô tình loại các dòng mà `OPTIONAL MATCH` vừa giữ lại.
+In `WHERE`, only rows where the condition evaluates to `true` are kept. Conditions evaluating to `false` or `null` both cause the row to be dropped. This is why a property check can inadvertently filter out rows that `OPTIONAL MATCH` just preserved.
 
-## 3. WHERE gắn với OPTIONAL MATCH
+## 3. WHERE Attached to OPTIONAL MATCH
 
-Vị trí của `WHERE` có ý nghĩa quan trọng. Khi `WHERE` đứng ngay sau một `MATCH` hoặc `OPTIONAL MATCH`, nó là phần điều kiện của pattern đó.
+The placement of `WHERE` matters. When `WHERE` immediately follows a `MATCH` or `OPTIONAL MATCH`, it acts as part of that pattern's filtering condition.
 
-Ví dụ, chỉ ghép hồ sơ có trạng thái `PUBLIC`:
+For example, match only profiles with status `PUBLIC`:
 
 ```cypher
 MATCH (p:Person)
@@ -122,9 +122,9 @@ WHERE profile.status = 'PUBLIC'
 RETURN p.name AS person, profile.bio AS bio
 ```
 
-Điều kiện `WHERE` ở đây giới hạn những hồ sơ được phép khớp. Nếu một người không có hồ sơ công khai, dòng của người đó vẫn được giữ với `profile = null`. Điều này cũng xảy ra khi người đó có hồ sơ nhưng không có hồ sơ nào thỏa mãn trạng thái `PUBLIC`.
+The `WHERE` condition here restricts which profiles are allowed to match. If a person has no public profile, their row is still kept with `profile = null`. This also happens if the person has profiles, none of which have status `PUBLIC`.
 
-Có thể đặt điều kiện ngay trong pattern để làm rõ ý định:
+You can place the condition directly inside the pattern to make the intent even clearer:
 
 ```cypher
 MATCH (p:Person)
@@ -132,7 +132,7 @@ OPTIONAL MATCH (p)-[:HAS_PROFILE]->(profile:Profile {status: 'PUBLIC'})
 RETURN p.name AS person, profile.bio AS bio
 ```
 
-Ngược lại, nếu muốn chỉ giữ người có hồ sơ công khai, hãy lọc sau khi đã chuyển sang phạm vi `WITH`:
+Conversely, if you want to keep only people who have a public profile, filter after moving into a `WITH` scope:
 
 ```cypher
 MATCH (p:Person)
@@ -142,46 +142,46 @@ WHERE profile.status = 'PUBLIC'
 RETURN p.name AS person, profile.bio AS bio
 ```
 
-Ở truy vấn này, `WHERE` sau `WITH` lọc các dòng đã tạo. Với người không có hồ sơ, `profile.status = 'PUBLIC'` là `null`, nên dòng bị loại. Kết quả vì thế chỉ còn người có hồ sơ công khai.
+In this query, `WHERE` after `WITH` filters the generated rows. For a person without a profile, `profile.status = 'PUBLIC'` evaluates to `null`, so the row is dropped. As a result, only people with public profiles remain.
 
-Hãy chọn vị trí điều kiện theo ý nghĩa nghiệp vụ:
+Choose the condition placement based on business meaning:
 
-- Điều kiện thuộc về việc tìm đối tượng liên quan nào: đặt `WHERE` ngay sau `OPTIONAL MATCH` hoặc đưa điều kiện vào pattern.
-- Điều kiện dùng để quyết định có giữ dòng kết quả hay không: đặt `WHERE` sau `WITH` hoặc trong bước lọc tiếp theo.
+- Condition governing which related entity may match: place `WHERE` right after `OPTIONAL MATCH` or put the condition inside the pattern.
+- Condition deciding whether to keep the result row itself: place `WHERE` after `WITH` or in a subsequent filtering step.
 
-## 4. Thay thế giá trị null bằng giá trị mặc định
+## 4. Replacing null with a Default Value
 
-Khi hiển thị dữ liệu, ứng dụng thường cần một giá trị thay thế dễ đọc thay vì `null`. Hàm `coalesce()` trả về biểu thức đầu tiên khác `null`:
+When displaying data, applications often need a human-readable fallback instead of `null`. The `coalesce()` function returns the first non-`null` expression:
 
 ```cypher
 MATCH (p:Person)
 OPTIONAL MATCH (p)-[:HAS_PROFILE]->(profile:Profile)
 RETURN p.name AS person,
-       coalesce(profile.bio, 'Chưa cập nhật tiểu sử') AS bio
+       coalesce(profile.bio, 'Bio not updated yet') AS bio
 ```
 
-Nếu `profile` không tồn tại hoặc `bio` bị thiếu, cột `bio` sẽ nhận chuỗi mặc định. Nếu `bio` có giá trị, giá trị đó được giữ nguyên.
+If `profile` does not exist or `bio` is missing, the `bio` column receives the default string. If `bio` has a value, that value is preserved.
 
-Có thể dùng `CASE` khi cần nhiều nhánh xử lý:
+You can use `CASE` when multiple branches are needed:
 
 ```cypher
 MATCH (p:Person)
 OPTIONAL MATCH (p)-[:HAS_PROFILE]->(profile:Profile)
 RETURN p.name AS person,
        CASE
-           WHEN profile IS NULL THEN 'Chưa có hồ sơ'
-           WHEN profile.bio IS NULL THEN 'Chưa cập nhật tiểu sử'
+           WHEN profile IS NULL THEN 'No profile yet'
+           WHEN profile.bio IS NULL THEN 'Bio not updated yet'
            ELSE profile.bio
        END AS profileDescription
 ```
 
-`coalesce()` phù hợp với trường hợp chỉ cần chọn giá trị dự phòng. `CASE` phù hợp khi kết quả phụ thuộc vào nhiều điều kiện hoặc cần phân biệt các dạng dữ liệu thiếu.
+`coalesce()` fits cases where you just need a fallback value. `CASE` fits cases where the output depends on multiple conditions or needs to distinguish different kinds of missing data.
 
-Không nên thay mọi `null` bằng một giá trị mặc định một cách máy móc. Trong một số nghiệp vụ, `null` thể hiện trạng thái quan trọng như chưa được phân công, chưa xác minh hoặc chưa có dữ liệu. Hãy giữ thông tin đó nếu tầng ứng dụng cần phân biệt với một giá trị thực.
+Do not mechanically replace every `null` with a default value. In some business domains, `null` represents an important state such as unassigned, unverified, or not yet provided. Preserve that information if the application layer needs to distinguish it from a real value.
 
-## 5. Kết hợp nhiều OPTIONAL MATCH
+## 5. Combining Multiple OPTIONAL MATCH Clauses
 
-Một truy vấn có thể cần nhiều nhánh quan hệ tùy chọn. Ví dụ, một người có thể có hồ sơ và có thể thuộc một hoặc nhiều nhóm:
+A query may need multiple optional relationship branches. For example, a person may have a profile and may belong to one or more teams:
 
 ```cypher
 MATCH (p:Person)
@@ -193,13 +193,13 @@ RETURN p.name AS person,
 ORDER BY person, team
 ```
 
-Nếu người đó không có hồ sơ, `profile` là `null`. Nếu người đó không thuộc nhóm nào, `team` là `null`. Các nhánh tùy chọn được đánh giá trên những dòng đã có, nên số dòng có thể tăng theo số tổ hợp kết quả.
+If the person has no profile, `profile` is `null`. If the person belongs to no team, `team` is `null`. Optional branches are evaluated against the existing rows, so the row count can grow according to the combinations of matches.
 
-Ví dụ, một người có hai hồ sơ phù hợp và ba nhóm sẽ tạo ra sáu dòng kết hợp giữa hồ sơ và nhóm. Đây là hệ quả của việc mỗi lần mở rộng pattern tạo thêm các dòng cho từng kết quả khớp. Khi truy vấn nhiều nhánh một-nhiều, hãy kiểm tra cardinality để tránh đếm hoặc tổng hợp dữ liệu bị nhân lên.
+For instance, a person with two matching profiles and three teams will produce six combined profile-and-team rows. This happens because each pattern expansion adds rows for every match. When querying multiple one-to-many branches, check cardinality to avoid inflating counts or aggregations.
 
-### Gom từng nhánh trước khi mở rộng nhánh tiếp theo
+### Aggregating Each Branch Before Expanding the Next
 
-Nếu mục tiêu là lấy danh sách nhóm và danh sách hồ sơ độc lập, có thể tổng hợp nhánh đầu trước khi truy vấn nhánh tiếp theo:
+If the goal is to retrieve independent lists of teams and profiles, aggregate the first branch before querying the next:
 
 ```cypher
 MATCH (p:Person)
@@ -212,13 +212,13 @@ RETURN p.name AS person,
 ORDER BY person
 ```
 
-`WITH` tạo ranh giới giữa hai bước. Các hồ sơ được gom thành danh sách `bios` theo từng người trước khi truy vấn nhóm; nhờ vậy hai tập hợp không nhân chéo với nhau. `DISTINCT` loại giá trị trùng trong danh sách.
+`WITH` creates a boundary between the two steps. Profiles are gathered into the `bios` list per person before querying teams; as a result, the two sets do not cross-multiply. `DISTINCT` removes duplicate values in the lists.
 
-Trong Cypher, `collect()` bỏ qua giá trị `null`. Do đó, nếu không có hồ sơ phù hợp, `collect(profile.bio)` trả về danh sách rỗng thay vì danh sách có một phần tử `null`. Tương tự, `collect(team.name)` trả về `[]` khi không có nhóm phù hợp.
+In Cypher, `collect()` ignores `null` values. Consequently, if there is no matching profile, `collect(profile.bio)` returns an empty list rather than a list containing a `null` element. Similarly, `collect(team.name)` returns `[]` when there are no matching teams.
 
-## 6. Đếm và tổng hợp khi có dữ liệu thiếu
+## 6. Counting and Aggregating with Missing Data
 
-Khi dùng `OPTIONAL MATCH` cùng hàm tổng hợp, cần phân biệt số dòng với số đối tượng thực sự được tìm thấy:
+When using `OPTIONAL MATCH` with aggregate functions, distinguish between the number of rows and the number of entities actually found:
 
 ```cypher
 MATCH (p:Person)
@@ -231,21 +231,21 @@ RETURN p.name AS person,
 ORDER BY person
 ```
 
-Với một người không có hồ sơ, dòng tùy chọn vẫn tồn tại:
+For a person without a profile, the optional row still exists:
 
-| Biểu thức | Giá trị khi không có hồ sơ | Ý nghĩa |
+| Expression | Value when no profile exists | Meaning |
 |---|---:|---|
-| `count(*)` | `1` | Đếm dòng kết quả còn lại |
-| `count(profile)` | `0` | Đếm giá trị `profile` khác `null` |
-| `collect(profile)` | `[]` | Gom các giá trị khác `null` thành danh sách |
+| `count(*)` | `1` | Counts remaining result rows |
+| `count(profile)` | `0` | Counts non-`null` `profile` values |
+| `collect(profile)` | `[]` | Collects non-`null` values into a list |
 
-Nếu cần đếm số hồ sơ, dùng `count(profile)` hoặc đếm biến relationship phù hợp. `count(*)` đếm dòng, nên không thể thay thế cho số đối tượng liên quan khi dùng `OPTIONAL MATCH`.
+If you need to count profiles, use `count(profile)` or count the appropriate relationship variable. `count(*)` counts rows, so it cannot substitute for the count of related entities when using `OPTIONAL MATCH`.
 
-Nếu một người có nhiều relationship dẫn đến cùng một node hồ sơ, hoặc nhiều nhánh truy vấn tạo ra dòng lặp, cân nhắc `count(DISTINCT profile)` và `collect(DISTINCT profile)` để đếm/gom đối tượng duy nhất. Chỉ dùng `DISTINCT` khi loại trùng đúng với yêu cầu nghiệp vụ.
+If a person has multiple relationships leading to the same profile node, or multiple query branches produce duplicate rows, consider `count(DISTINCT profile)` and `collect(DISTINCT profile)` to count or collect unique entities. Use `DISTINCT` only when deduplication matches the business requirement.
 
-## 7. Các lỗi thường gặp
+## 7. Common Mistakes
 
-### Vô tình biến OPTIONAL MATCH thành MATCH
+### Accidentally Turning OPTIONAL MATCH into MATCH
 
 ```cypher
 MATCH (p:Person)
@@ -255,19 +255,19 @@ WHERE profile.status = 'PUBLIC'
 RETURN p, profile
 ```
 
-Điều kiện sau `WITH` loại các dòng có `profile = null`. Nếu mục tiêu là giữ mọi người và chỉ lấy hồ sơ công khai khi có, hãy chuyển điều kiện về ngay sau `OPTIONAL MATCH`.
+The condition after `WITH` drops rows where `profile = null`. If the goal is to keep everyone and only retrieve public profiles when present, move the condition directly after `OPTIONAL MATCH`.
 
-### So sánh trực tiếp với null
+### Comparing Directly with null
 
 ```cypher
-// Không dùng cách này để tìm người chưa có hồ sơ
+// Do not use this to find people without a profile
 MATCH (p:Person)
 OPTIONAL MATCH (p)-[:HAS_PROFILE]->(profile:Profile)
 WHERE profile = null
 RETURN p
 ```
 
-Phép so sánh `profile = null` cho kết quả `null`, nên không chọn được các dòng cần tìm. Dùng:
+The comparison `profile = null` evaluates to `null`, so it fails to select the intended rows. Use:
 
 ```cypher
 MATCH (p:Person)
@@ -276,21 +276,21 @@ WHERE profile IS NULL
 RETURN p
 ```
 
-### Đếm dòng thay vì đếm node
+### Counting Rows Instead of Nodes
 
-`count(*)` vẫn đếm dòng có biến `profile` là `null`. Nếu đang đếm số node hồ sơ, hãy dùng `count(profile)` hoặc `count(DISTINCT profile)` tùy trường hợp.
+`count(*)` still counts rows where the `profile` variable is `null`. If you are counting profile nodes, use `count(profile)` or `count(DISTINCT profile)` as appropriate.
 
-### Không nhận ra hiệu ứng nhân dòng
+### Overlooking Row Multiplication
 
-Khi ghép nhiều nhánh một-nhiều, tổng số dòng có thể là tích số kết quả của các nhánh. Nếu cần các danh sách độc lập, hãy tổng hợp từng nhánh bằng `WITH` trước khi mở rộng nhánh kế tiếp.
+When chaining multiple one-to-many branches, the total row count can equal the product of each branch's matches. If you need independent lists, aggregate each branch with `WITH` before expanding the next one.
 
-### Giả định null chỉ đến từ OPTIONAL MATCH
+### Assuming null Only Comes from OPTIONAL MATCH
 
-Một property không tồn tại cũng được đọc như `null`. Vì vậy, khi nghiệp vụ cần phân biệt node không tồn tại với property không tồn tại, hãy kiểm tra cả node lẫn property thay vì chỉ kiểm tra biểu thức property.
+A non-existent property also reads as `null`. Therefore, when business logic must distinguish a missing node from a missing property, check both the node and the property rather than checking only the property expression.
 
-## 8. Áp dụng trong Spring Data Neo4j
+## 8. Applying in Spring Data Neo4j
 
-Spring Data Neo4j cho phép dùng Cypher với `@Query` trong repository. Ví dụ, một màn hình cần danh sách người cùng thông tin hồ sơ nếu có:
+Spring Data Neo4j lets you use Cypher with `@Query` in repositories. For example, a screen may need a list of people along with their profile information if available:
 
 ```java
 public interface PersonProfileView {
@@ -310,34 +310,34 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Ở ví dụ này, `PersonProfileView` là kiểu projection do ứng dụng định nghĩa để nhận dữ liệu trả về. Projection có thể là interface hoặc DTO phù hợp với cách ánh xạ kết quả của phiên bản Spring Data Neo4j đang dùng. Cần khai báo các thuộc tính/alias tương ứng và kiểm tra việc ánh xạ node, relationship hoặc scalar theo kiểu projection đã chọn.
+In this example, `PersonProfileView` is an application-defined projection type for receiving the returned data. A projection can be an interface or DTO suited to how your version of Spring Data Neo4j maps query results. Declare matching attributes/aliases and verify node, relationship, or scalar mapping according to the chosen projection type.
 
-Nếu repository trả về entity `Person`, câu truy vấn cần trả về cấu trúc đồ thị mà SDN cần để ánh xạ entity đó. `OPTIONAL MATCH` có thể bổ sung node liên quan khi tồn tại; khi không có node, phần dữ liệu liên quan là `null`. Nếu chỉ cần các trường như tên người và tiểu sử, projection thường diễn đạt mục đích rõ hơn việc ánh xạ một entity đầy đủ.
+If a repository returns the `Person` entity, the query must return the graph structure SDN needs to map that entity. `OPTIONAL MATCH` can supply related nodes when they exist; when absent, the related data is `null`. If you only need fields like a person's name and bio, a projection usually communicates intent more clearly than mapping a full entity.
 
-Khi dữ liệu thiếu là trạng thái nghiệp vụ, hãy quyết định rõ tầng nào chịu trách nhiệm chuyển nó thành giá trị hiển thị. Cypher có thể dùng `coalesce()` hoặc `CASE`; service hoặc DTO cũng có thể xử lý giá trị `null`. Chọn một nơi xử lý nhất quán để tránh cùng một trường hợp nhưng API này trả chuỗi rỗng, API khác trả `null`.
+When missing data represents a business state, decide clearly which layer is responsible for turning it into a display value. Cypher can use `coalesce()` or `CASE`; a service or DTO can also handle `null` values. Choose one consistent place to handle this so one API does not return an empty string while another returns `null` for the same case.
 
-## 9. Quy trình chọn cách truy vấn
+## 9. Decision Flow for Querying Optional Data
 
-Khi viết truy vấn có dữ liệu tùy chọn, có thể lần lượt tự hỏi:
+When writing a query with optional data, ask yourself step by step:
 
-1. Đối tượng chính nào phải luôn xuất hiện? Dùng `MATCH` để chọn đối tượng chính.
-2. Quan hệ nào có thể chưa tồn tại? Dùng `OPTIONAL MATCH` cho nhánh đó.
-3. Điều kiện lọc áp dụng cho pattern hay cho toàn bộ dòng kết quả? Đặt `WHERE` đúng vị trí.
-4. Cần phân biệt thiếu node với thiếu property không? Kiểm tra biến node và property riêng biệt.
-5. Kết quả cần `null`, giá trị mặc định hay danh sách rỗng? Chọn `IS NULL`, `coalesce()`, `CASE` hoặc `collect()` phù hợp.
-6. Có nhiều nhánh một-nhiều không? Kiểm tra số dòng và tổng hợp từng nhánh bằng `WITH` khi cần.
-7. Đang đếm dòng hay đếm node/relationship? Chọn `count(*)`, `count(variable)` hoặc `count(DISTINCT variable)` đúng mục tiêu.
+1. Which primary entity must always appear? Use `MATCH` to select the primary entity.
+2. Which relationships might not exist yet? Use `OPTIONAL MATCH` for those branches.
+3. Does the filter condition apply to the pattern or the entire result row? Place `WHERE` in the right spot.
+4. Do you need to distinguish a missing node from a missing property? Check the node variable and property separately.
+5. Should the result return `null`, a default value, or an empty list? Choose `IS NULL`, `coalesce()`, `CASE`, or `collect()` accordingly.
+6. Are there multiple one-to-many branches? Check row cardinality and aggregate per branch with `WITH` when needed.
+7. Are you counting rows or nodes/relationships? Pick `count(*)`, `count(variable)`, or `count(DISTINCT variable)` for the exact target.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercise
 
-Giả sử đồ thị có ba người: An có một hồ sơ công khai; Bình chưa có hồ sơ; Chi có một hồ sơ ở trạng thái `PRIVATE`.
+Suppose the graph has three people: An has one public profile; Bình has no profile; Chi has one profile with status `PRIVATE`.
 
-1. Truy vấn `MATCH (p:Person)-[:HAS_PROFILE]->(profile:Profile) RETURN p` trả về những ai?
-2. Nếu đổi `MATCH` thành `OPTIONAL MATCH`, kết quả có bao nhiêu dòng khi mỗi người có tối đa một hồ sơ?
-3. Với `WHERE profile.status = 'PUBLIC'` đặt ngay sau `OPTIONAL MATCH`, người nào vẫn xuất hiện?
-4. Nếu chuyển điều kiện đó xuống sau `WITH p, profile`, người nào còn xuất hiện?
-5. Vì sao `profile = null` không phải cách đúng để tìm người chưa có hồ sơ?
-6. Khi không có hồ sơ, `count(*)`, `count(profile)` và `collect(profile)` lần lượt trả về gì?
-7. Một người có hai hồ sơ và ba nhóm. Vì sao hai `OPTIONAL MATCH` liên tiếp có thể tạo sáu dòng?
+1. Who does the query `MATCH (p:Person)-[:HAS_PROFILE]->(profile:Profile) RETURN p` return?
+2. If you change `MATCH` to `OPTIONAL MATCH`, how many rows are returned when each person has at most one profile?
+3. With `WHERE profile.status = 'PUBLIC'` placed immediately after `OPTIONAL MATCH`, who still appears?
+4. If you move that condition below `WITH p, profile`, who remains?
+5. Why is `profile = null` not the right way to find people without a profile?
+6. When no profile exists, what do `count(*)`, `count(profile)`, and `collect(profile)` return respectively?
+7. One person has two profiles and three teams. Why can two consecutive `OPTIONAL MATCH` clauses produce six rows?
 
-Khi trả lời được các câu hỏi này, người học có thể chủ động chọn `MATCH` hay `OPTIONAL MATCH`, đặt điều kiện đúng chỗ và xử lý `null` mà không vô tình làm mất đối tượng hoặc đếm sai dữ liệu.
+Once you can answer these questions, you can deliberately choose between `MATCH` and `OPTIONAL MATCH`, place conditions in the right scope, and handle `null` without accidentally losing entities or miscounting data.

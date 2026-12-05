@@ -1,34 +1,34 @@
-# Tệp lịch sử, thư mục làm việc và vị trí cấu hình người dùng
+# History Files, Working Directory, and User Configuration Location
 
-Ứng dụng Spring Shell có thể tạo hoặc đọc nhiều tệp trong lúc chạy: tệp lịch sử lệnh, script, cấu hình riêng của người dùng và dữ liệu do command xuất ra. Nếu không xác định rõ thư mục gốc của các tệp này, cùng một lệnh có thể ghi dữ liệu vào những vị trí khác nhau tùy nơi người dùng khởi chạy ứng dụng. Việc đặt nhầm tệp lịch sử vào thư mục cài đặt cũng có thể khiến ứng dụng không ghi được khi thư mục đó chỉ có quyền đọc.
+A Spring Shell application can create or read several files at runtime: command history files, scripts, user-specific configuration, and command-exported data. Without clearly defining the root directory for these files, the same command can write data to different places depending on where the user launched the application. Placing history files inside a read-only installation directory can also cause writes to fail.
 
-Bài học thuộc chương **Cấu hình và vận hành**. Nội dung giải thích ba khái niệm cần phân biệt: thư mục làm việc hiện tại của tiến trình, thư mục cấu hình người dùng do Spring Shell cung cấp và tệp lịch sử lệnh của JLine. Bạn sẽ biết cách cấu hình vị trí lưu, truy xuất đường dẫn khi chạy, tổ chức tệp theo từng ứng dụng và bảo vệ nội dung lịch sử.
+This lesson belongs to the **Configuration and Operations** chapter. It explains three concepts that must be distinguished: the process's current working directory, the user configuration directory provided by Spring Shell, and JLine's command history file. You will learn how to configure storage locations, resolve paths at runtime, organize files per application, and protect history contents.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt working directory, user home và user configuration directory.
-- Xác định thư mục làm việc bằng `user.dir` hoặc `Path`.
-- Hiểu nơi Spring Shell lưu history mặc định và cách đổi tên tệp.
-- Cấu hình `spring.shell.config.location` và placeholder `{userconfig}`.
-- Sử dụng `spring.shell.config.env` để lấy vị trí từ biến môi trường.
-- Truy xuất hoặc thay thế `UserConfigPathProvider`.
-- Phân biệt cấu hình lưu dữ liệu của Spring Shell với `spring.config.location` của Spring Boot.
-- Quản lý quyền truy cập, nội dung nhạy cảm và vòng đời tệp history.
-- Nhận biết thay đổi tích hợp JLine khi chuyển từ Spring Shell 3.x sang 4.x.
+- Distinguish working directory, user home, and user configuration directory.
+- Determine the working directory using `user.dir` or `Path`.
+- Understand where Spring Shell stores history by default and how to rename the file.
+- Configure `spring.shell.config.location` and the `{userconfig}` placeholder.
+- Use `spring.shell.config.env` to read the location from an environment variable.
+- Retrieve or replace `UserConfigPathProvider`.
+- Distinguish Spring Shell's data storage configuration from Spring Boot's `spring.config.location`.
+- Manage access permissions, sensitive content, and history file lifecycle.
+- Recognize JLine integration changes when migrating from Spring Shell 3.x to 4.x.
 
-## Ba loại vị trí cần phân biệt
+## Three Locations to Distinguish
 
-Một ứng dụng CLI thường làm việc với ít nhất ba loại thư mục. Chúng có mục đích khác nhau và không nên được xem là một đường dẫn duy nhất.
+A CLI application typically interacts with at least three types of directories. They serve different purposes and should not be treated as a single path.
 
-| Khái niệm | Ý nghĩa | Ví dụ sử dụng |
+| Concept | Meaning | Example Usage |
 | --- | --- | --- |
-| Working directory | Thư mục hiện tại của tiến trình khi ứng dụng được khởi chạy. | Đọc `./scripts/setup.shell`, ghi `./exports/report.csv`. |
-| User home | Thư mục cá nhân của tài khoản đang chạy tiến trình, thường được JVM cung cấp qua `user.home`. | Lưu dữ liệu hoặc cấu hình cá nhân theo lựa chọn của ứng dụng. |
-| User configuration directory | Thư mục cấu hình cấp người dùng do `UserConfigPathProvider` cung cấp. | Lưu history hoặc dữ liệu cấu hình riêng của CLI. |
+| Working directory | Current directory of the process when the application starts. | Reading `./scripts/setup.shell`, writing `./exports/report.csv`. |
+| User home | Personal directory of the OS account running the process, usually exposed by the JVM via `user.home`. | Storing personal data or configuration chosen by the application. |
+| User configuration directory | User-level configuration directory provided by `UserConfigPathProvider`. | Storing CLI history or CLI-specific configuration data. |
 
-Working directory phụ thuộc vào nơi gọi lệnh khởi chạy. User home gắn với tài khoản hệ điều hành. User configuration directory là khái niệm mà ứng dụng có thể lấy từ Spring Shell; không nên tự giả định nó luôn bằng working directory hoặc một thư mục cố định dưới user home.
+The working directory depends on where the launch command is invoked. User home is tied to the OS user account. The user configuration directory is a concept your application can retrieve from Spring Shell; never assume it always equals the working directory or a fixed directory under user home.
 
-Ví dụ, cùng một JAR có thể được chạy từ hai nơi:
+For example, the same JAR can be launched from two places:
 
 ```bash
 cd /opt/deploy
@@ -40,11 +40,11 @@ cd /srv/jobs/nightly
 java -jar /opt/deploy/deploy-cli.jar
 ```
 
-Ở lần chạy thứ nhất, working directory là `/opt/deploy`; ở lần chạy thứ hai, working directory là `/srv/jobs/nightly`. Đường dẫn tương đối được phân giải theo thư mục làm việc của tiến trình, không tự động theo thư mục chứa JAR.
+In the first run, the working directory is `/opt/deploy`; in the second run, the working directory is `/srv/jobs/nightly`. Relative paths are resolved against the process's working directory, not automatically against the directory containing the JAR.
 
-## Xác định working directory
+## Determining the Working Directory
 
-Trong Java, `System.getProperty("user.dir")` cho biết working directory của tiến trình. Có thể dùng `Path` để chuẩn hóa và kết hợp đường dẫn:
+In Java, `System.getProperty("user.dir")` reports the process working directory. You can use `Path` to normalize and combine paths:
 
 ```java
 import java.nio.file.Path;
@@ -58,55 +58,55 @@ Path reportPath = workingDirectory
     .normalize();
 ```
 
-`Path.of("")` biểu diễn đường dẫn tương đối rỗng; `toAbsolutePath()` chuyển nó thành đường dẫn tuyệt đối theo working directory hiện tại. `resolve(...)` nối một đường dẫn con và `normalize()` loại bỏ các thành phần `.` hoặc `..` dư thừa về mặt cú pháp.
+`Path.of("")` represents an empty relative path; `toAbsolutePath()` converts it to an absolute path based on the current working directory. `resolve(...)` appends a child path, and `normalize()` removes syntactically redundant `.` or `..` segments.
 
-Có thể dùng `System.getProperty("user.dir")` để chẩn đoán khi một tệp không được tìm thấy:
+You can log or print `System.getProperty("user.dir")` for diagnostics when a file is not found:
 
 ```java
 String userDir = System.getProperty("user.dir");
 System.out.println("Working directory: " + userDir);
 ```
 
-Không nên ghép đường dẫn bằng cách nối chuỗi với dấu `/` hoặc `\\`. `Path.of(...)` và `Path.resolve(...)` xử lý dấu phân cách theo hệ điều hành.
+Do not build paths by concatenating strings with `/` or `\\`. `Path.of(...)` and `Path.resolve(...)` handle OS-specific path separators.
 
-### Đường dẫn tương đối và tuyệt đối
+### Relative and Absolute Paths
 
-Đường dẫn tương đối phụ thuộc working directory:
+Relative paths depend on the working directory:
 
 ```java
 Path script = Path.of("scripts", "bootstrap.shell");
 Path resolvedScript = script.toAbsolutePath().normalize();
 ```
 
-Đường dẫn tuyệt đối không phụ thuộc thư mục mà người dùng gọi lệnh:
+Absolute paths do not depend on the directory from which the user invoked the command:
 
 ```java
 Path configFile = Path.of("/etc/deploy-cli/application.yml");
 ```
 
-Trong ứng dụng đa nền tảng, không nên ghi cứng đường dẫn Unix như ví dụ trên. Hãy nhận đường dẫn từ cấu hình, biến môi trường hoặc `Path` được xây dựng theo quy tắc của hệ điều hành.
+In cross-platform applications, avoid hardcoding Unix paths as in the example above. Obtain paths from configuration, environment variables, or `Path` constructed according to OS conventions.
 
-Nếu command nhận đường dẫn từ người dùng, nên hiển thị đường dẫn đã phân giải khi cần chẩn đoán và kiểm tra quyền đọc/ghi trước khi thao tác. Đừng giả định file tồn tại chỉ vì `Path` đã được tạo thành công.
+If a command accepts a path from the user, display the resolved path when needed for diagnostics and check read/write permissions before operating. Never assume a file exists merely because a `Path` object was created.
 
-## Tệp lịch sử của Spring Shell
+## Spring Shell's History File
 
-Trong Spring Shell 3.3.x sử dụng JLine, lịch sử các lệnh đã nhập được lưu trong một log file và được bật mặc định. Lệnh tích hợp `history` cho phép xem những lệnh đã chạy; nó cũng có thể ghi lịch sử ra tệp để dùng với command `script`.
+In Spring Shell 3.3.x with JLine, entered command history is saved to a log file and is enabled by default. The built-in `history` command lets you view previously run commands; it can also write history to a file for use with the `script` command.
 
-Spring Shell cung cấp các thuộc tính chính:
+Spring Shell provides these main properties:
 
-| Property | Mục đích | Hành vi mặc định theo tài liệu 3.3.x |
+| Property | Purpose | Default Behavior per 3.3.x Docs |
 | --- | --- | --- |
-| `spring.shell.history.enabled` | Bật/tắt việc lưu lịch sử vào log file. | `true`. |
-| `spring.shell.history.name` | Đặt tên tệp lịch sử. | Tên được suy ra từ `spring.application.name`; nếu không có thì dùng `spring-shell.log`. |
-| `spring.shell.config.location` | Đặt thư mục cơ sở cho dữ liệu cấu hình runtime của shell, bao gồm vị trí history. | Working directory hiện tại. |
-| `spring.shell.config.env` | Chỉ định tên biến môi trường dùng để cung cấp vị trí cấu hình người dùng. | Không bắt buộc. |
-| `spring.shell.command.history.enabled` | Bật/tắt command `history` trong command registry. | `true` nếu không cấu hình. |
+| `spring.shell.history.enabled` | Enables/disables saving history to a log file. | `true`. |
+| `spring.shell.history.name` | Sets the history filename. | Name derived from `spring.application.name`; otherwise `spring-shell.log`. |
+| `spring.shell.config.location` | Sets the base directory for shell runtime config data, including the history location. | Current working directory. |
+| `spring.shell.config.env` | Specifies the environment variable name supplying the user config location. | Optional. |
+| `spring.shell.command.history.enabled` | Enables/disables the `history` command in the command registry. | `true` if unconfigured. |
 
-Hai thuộc tính có chữ `history` đầu tiên có mục đích khác nhau: `spring.shell.history.enabled` điều khiển lưu history; `spring.shell.command.history.enabled` điều khiển command `history` có xuất hiện và được gọi hay không. Tắt command không đồng nghĩa đã tắt lưu tệp, và ngược lại.
+The two properties starting with `history` have different purposes: `spring.shell.history.enabled` controls saving history; `spring.shell.command.history.enabled` controls whether the `history` command appears and can be invoked. Disabling the command does not disable file persistence, and vice versa.
 
-### Cấu hình tệp history
+### Configuring the History File
 
-Ví dụ sau đặt tên ứng dụng, bật lưu lịch sử và đặt tên tệp rõ ràng:
+The following example sets the application name, enables history persistence, and sets an explicit filename:
 
 ```yaml
 spring:
@@ -118,9 +118,9 @@ spring:
       name: deploy-cli-history.log
 ```
 
-Nếu không cấu hình `spring.shell.config.location`, tài liệu Spring Shell 3.3.x mô tả log file được tạo trong working directory. Vì vậy, nếu ứng dụng được khởi chạy từ thư mục khác, vị trí history mặc định cũng có thể thay đổi theo.
+If `spring.shell.config.location` is not set, Spring Shell 3.3.x documentation states the log file is created in the working directory. Thus, if the application is launched from different directories, the default history location can change as well.
 
-Có thể tắt lưu history:
+You can disable saving history:
 
 ```yaml
 spring:
@@ -129,7 +129,7 @@ spring:
       enabled: false
 ```
 
-Có thể ẩn command `history` khỏi command registry:
+You can hide the `history` command from the command registry:
 
 ```yaml
 spring:
@@ -139,13 +139,13 @@ spring:
         enabled: false
 ```
 
-Chỉ tắt command nếu yêu cầu là người dùng không được gọi `history`. Nếu yêu cầu là không ghi lệnh xuống đĩa, hãy cấu hình `spring.shell.history.enabled=false`.
+Disable the command only if the requirement is preventing users from calling `history`. If the requirement is preventing commands from being written to disk, configure `spring.shell.history.enabled=false`.
 
-## Đặt thư mục bằng spring.shell.config.location
+## Setting the Directory with spring.shell.config.location
 
-`spring.shell.config.location` điều khiển thư mục cơ sở mà Spring Shell dùng cho dữ liệu cấu hình runtime như history. Thuộc tính này có thể nhận đường dẫn tương đối, đường dẫn tuyệt đối hoặc placeholder `{userconfig}`.
+`spring.shell.config.location` controls the base directory Spring Shell uses for runtime configuration data such as history. This property accepts a relative path, an absolute path, or the `{userconfig}` placeholder.
 
-### Lưu history trong working directory con
+### Storing History in a Working Directory Subfolder
 
 ```yaml
 spring:
@@ -156,13 +156,13 @@ spring:
       name: history.log
 ```
 
-Với cấu hình này, thư mục `.deploy-cli` được tính từ working directory của tiến trình. Cách lưu này phù hợp khi mỗi workspace cần history riêng, ví dụ một môi trường CI chạy trong workspace độc lập.
+With this configuration, `.deploy-cli` is resolved relative to the process's working directory. This works well when each workspace needs its own history, such as a CI environment running in isolated workspaces.
 
-Đảm bảo thư mục tồn tại và tiến trình có quyền ghi. Nếu chạy từ thư mục cài đặt chỉ đọc hoặc từ thư mục không ổn định, việc lưu history có thể thất bại hoặc tạo tệp ở nơi người vận hành không mong đợi.
+Ensure the directory exists and the process has write permissions. If launched from a read-only installation directory or an unstable directory, saving history can fail or create files in unexpected places.
 
-### Lưu trong thư mục cấu hình người dùng
+### Storing in the User Configuration Directory
 
-Spring Shell hỗ trợ placeholder `{userconfig}`. Placeholder này được thay bằng đường dẫn mà `UserConfigPathProvider` cung cấp:
+Spring Shell supports the `{userconfig}` placeholder. This placeholder is replaced by the path provided by `UserConfigPathProvider`:
 
 ```yaml
 spring:
@@ -175,13 +175,13 @@ spring:
       name: history.log
 ```
 
-Cách này giúp history không phụ thuộc thư mục mà người dùng khởi chạy JAR. Người dùng có thể mở CLI từ terminal bất kỳ mà vẫn dùng cùng một thư mục cấu hình cấp người dùng.
+This keeps history independent of whichever directory the user launches the JAR from. Users can open the CLI from any terminal and still use the same user-level configuration directory.
 
-Không nên tự ghi cứng một đường dẫn mặc định cho Linux, macOS hoặc Windows khi chưa kiểm tra provider đang dùng. Hãy lấy đường dẫn từ `UserConfigPathProvider` hoặc cấu hình tường minh nếu sản phẩm cần một vị trí cố định.
+Do not hardcode a default path for Linux, macOS, or Windows without checking the active provider. Retrieve the path from `UserConfigPathProvider` or configure it explicitly if the product requires a fixed location.
 
-### Lấy vị trí từ biến môi trường
+### Getting the Location from an Environment Variable
 
-`spring.shell.config.env` cho phép chỉ định tên biến môi trường cung cấp thư mục cấu hình. Ví dụ:
+`spring.shell.config.env` lets you specify the name of an environment variable supplying the configuration directory. For example:
 
 ```yaml
 spring:
@@ -190,7 +190,7 @@ spring:
       env: DEPLOY_CLI_CONFIG_DIR
 ```
 
-Trước khi khởi chạy, thiết lập biến môi trường đó theo môi trường triển khai.
+Before launching, set that environment variable for the deployment environment.
 
 PowerShell:
 
@@ -206,13 +206,13 @@ export DEPLOY_CLI_CONFIG_DIR="$HOME/.config/deploy-cli"
 java -jar deploy-cli.jar
 ```
 
-`DEPLOY_CLI_CONFIG_DIR` là tên biến môi trường mà cấu hình chỉ định; giá trị của biến là thư mục cần dùng. Cách này hữu ích khi triển khai cùng một artifact ở nhiều máy nhưng mỗi máy có chính sách lưu dữ liệu khác nhau.
+`DEPLOY_CLI_CONFIG_DIR` is the environment variable name specified in configuration; the variable's value is the directory to use. This is useful when deploying the same artifact across multiple machines that have different data storage policies.
 
 ## UserConfigPathProvider
 
-`UserConfigPathProvider` là functional interface cung cấp một `Path` đến vị trí cấu hình runtime cấp người dùng. Spring Shell có auto-configuration đăng ký implementation mặc định nếu ứng dụng chưa cung cấp bean khác.
+`UserConfigPathProvider` is a functional interface providing a `Path` to the user-level runtime configuration location. Spring Shell's auto-configuration registers a default implementation if the application does not provide another bean.
 
-Trong Spring Shell 3.3.x, interface nằm trong package `org.springframework.shell.config`:
+In Spring Shell 3.3.x, the interface resides in package `org.springframework.shell.config`:
 
 ```java
 import java.nio.file.Path;
@@ -235,9 +235,9 @@ public class ShellPathCommands {
 }
 ```
 
-`provide()` trả về đường dẫn cấu hình người dùng. Có thể dùng giá trị này để hiển thị chẩn đoán, đặt thư mục mặc định cho tệp riêng của ứng dụng hoặc kiểm tra quyền ghi.
+`provide()` returns the user configuration path. You can use this value for diagnostic output, setting a default directory for application-specific files, or checking write permissions.
 
-Ví dụ command hoàn chỉnh hiển thị hai vị trí:
+Complete example command displaying both locations:
 
 ```java
 import java.nio.file.Path;
@@ -255,7 +255,7 @@ public class LocationCommands {
         this.userConfigPathProvider = userConfigPathProvider;
     }
 
-    @ShellMethod(key = "paths show", value = "Hiển thị các thư mục của shell")
+    @ShellMethod(key = "paths show", value = "Display shell directories")
     public String showPaths() {
         Path workingDirectory = Path.of("")
             .toAbsolutePath()
@@ -269,11 +269,11 @@ public class LocationCommands {
 }
 ```
 
-Khi chạy `paths show`, người vận hành có thể thấy working directory và user config directory mà ứng dụng đang nhận được. Đây là cách hữu ích để xử lý lỗi ghi tệp mà không cần đoán vị trí theo hệ điều hành.
+When running `paths show`, operators can see the exact working directory and user config directory the application receives. This helps troubleshoot file write errors without guessing OS-specific paths.
 
-### Thay thế provider mặc định
+### Replacing the Default Provider
 
-Nếu sản phẩm có quy ước riêng, có thể đăng ký một bean `UserConfigPathProvider`. Ví dụ sau chủ động chọn một thư mục con của user home:
+If the product has its own conventions, you can register a `UserConfigPathProvider` bean. The following example intentionally selects a subdirectory under user home:
 
 ```java
 import java.nio.file.Path;
@@ -292,45 +292,45 @@ public class UserConfigLocationConfiguration {
 }
 ```
 
-Đây là lựa chọn do ứng dụng đặt ra, không phải khẳng định rằng `.deploy-cli` là thư mục chuẩn trên mọi hệ điều hành. Khi thay thế provider, hãy thống nhất quy tắc này với tài liệu cài đặt, backup, quyền truy cập và gỡ cài đặt.
+This is an application-specific choice, not a claim that `.deploy-cli` is standard across every OS. When replacing the provider, align this convention with installation docs, backups, permissions, and uninstallation.
 
-Không tạo thư mục hoặc tệp chỉ bằng cách gọi `provide()`. Provider trả về một đường dẫn; code ghi dữ liệu cần chủ động tạo thư mục nếu cần, kiểm tra quyền và xử lý `IOException`.
+Do not assume calling `provide()` creates directories or files. The provider returns a path; file-writing code must create directories if needed, verify permissions, and handle `IOException`.
 
-## Phân biệt cấu hình Spring Shell với cấu hình Spring Boot
+## Distinguishing Spring Shell Config from Spring Boot Config
 
-Hai thuộc tính sau có tên gần giống nhau nhưng giải quyết hai việc khác nhau:
+The following two properties look similar in name but solve two different problems:
 
-| Property | Thành phần sở hữu | Mục đích |
+| Property | Owner | Purpose |
 | --- | --- | --- |
-| `spring.shell.config.location` | Spring Shell | Chọn thư mục cơ sở cho dữ liệu cấu hình runtime của shell, trong đó có history. |
-| `spring.config.location` | Spring Boot | Chọn vị trí các file cấu hình ứng dụng như `application.yml` hoặc `application.properties`. |
+| `spring.shell.config.location` | Spring Shell | Selects the base directory for shell runtime configuration data, including history. |
+| `spring.config.location` | Spring Boot | Selects the locations of application config files such as `application.yml` or `application.properties`. |
 
-Ví dụ, nếu muốn Spring Boot đọc file cấu hình ứng dụng bên ngoài:
+For example, if you want Spring Boot to load an external application config file:
 
 ```bash
 java -jar deploy-cli.jar --spring.config.location=file:./config/application.yml
 ```
 
-Nếu muốn đổi nơi lưu history của Spring Shell, dùng `spring.shell.config.location` trong YAML, system property hoặc nguồn cấu hình phù hợp. Đặt `spring.config.location` không tự động chuyển tệp history; ngược lại, đặt `spring.shell.config.location` cũng không đổi nơi Spring Boot tìm `application.yml`.
+If you want to change where Spring Shell stores history, use `spring.shell.config.location` in YAML, a system property, or an appropriate configuration source. Setting `spring.config.location` does not automatically move the history file; conversely, setting `spring.shell.config.location` does not change where Spring Boot looks for `application.yml`.
 
-Spring Boot xử lý `spring.config.location` rất sớm trong quá trình khởi động. Nếu cấu hình thuộc tính này bằng biến môi trường, system property hoặc command-line argument, hãy dùng đúng cơ chế externalized configuration của Spring Boot. Không nhầm các thuộc tính cấu hình của shell với property source loader của Boot.
+Spring Boot processes `spring.config.location` very early in startup. If configuring this property via environment variables, system properties, or command-line arguments, use Spring Boot's externalized configuration mechanism. Do not confuse shell configuration properties with Boot's property source loader.
 
-## Working directory trong script và khi xuất dữ liệu
+## Working Directory in Scripts and When Exporting Data
 
-Đường dẫn tương đối trong command, script hoặc code Java phụ thuộc working directory của tiến trình. Vì vậy, nên quyết định rõ đường dẫn nào là:
+Relative paths in commands, scripts, or Java code depend on the process working directory. Therefore, clearly decide which paths are:
 
-- Đầu vào do người dùng cung cấp.
-- Tương đối với workspace hiện tại.
-- Thuộc thư mục cấu hình người dùng.
-- Thuộc thư mục dữ liệu hoặc output do ứng dụng quản lý.
+- Provided by user input.
+- Relative to the current workspace.
+- Inside the user configuration directory.
+- Inside a data or output directory managed by the application.
 
-Ví dụ command xuất báo cáo nên nhận đường dẫn đầu ra tường minh:
+For instance, a report export command should accept an explicit output path:
 
 ```text
 report export --output ./exports/daily.csv
 ```
 
-Nếu muốn có thư mục mặc định theo user config, có thể dùng provider để lấy base directory rồi kết hợp tên file:
+If you want a default directory based on user config, use the provider to get the base directory and combine it with the filename:
 
 ```java
 Path outputDirectory = userConfigPathProvider.provide()
@@ -340,34 +340,34 @@ Path outputDirectory = userConfigPathProvider.provide()
 Path outputFile = outputDirectory.resolve("daily.csv");
 ```
 
-Trước khi ghi, tạo thư mục nếu cần:
+Before writing, create directories if needed:
 
 ```java
 Files.createDirectories(outputFile.getParent());
 Files.writeString(outputFile, csvContent);
 ```
 
-Trong ứng dụng thực tế, hãy kiểm tra `outputFile.getParent()` không null trước khi tạo thư mục nếu đường dẫn có thể chỉ là tên file. Đồng thời kiểm tra quyền ghi và xử lý lỗi khi đĩa đầy hoặc thư mục không khả dụng.
+In a real application, check that `outputFile.getParent()` is non-null before creating directories in case the path is just a filename. Also check write permissions and handle errors when the disk is full or the directory is unavailable.
 
-Đối với script, nên dùng đường dẫn rõ ràng hoặc quy ước workspace nhất quán trong tài liệu vận hành. Một script gọi `script ./scripts/setup.shell` sẽ phụ thuộc working directory nếu truyền đường dẫn tương đối.
+For scripts, use explicit paths or a consistent workspace convention in operational docs. A script calling `script ./scripts/setup.shell` depends on the working directory if given a relative path.
 
-## Bảo vệ và quản lý tệp history
+## Protecting and Managing the History File
 
-History hữu ích để xem lại thao tác, nhưng nó là dữ liệu cục bộ do ứng dụng ghi ra. Không nên xem tệp này là audit log có tính toàn vẹn hoặc nguồn sự thật cho hoạt động nghiệp vụ.
+History is convenient for reviewing past commands, but it is local application-written data. Do not treat this file as an integrity-protected audit log or system of record for business operations.
 
-Một số command có thể chứa token, password, mã truy cập, thông tin cá nhân hoặc dữ liệu nội bộ ngay trong argument. Nếu history ghi nguyên dòng lệnh, những giá trị đó có thể tồn tại trên đĩa và được người khác đọc nếu quyền tệp quá rộng.
+Some commands may contain tokens, passwords, access codes, personal data, or internal data directly in arguments. If history records the raw command line, those values may persist on disk and be read by others if file permissions are too permissive.
 
-Thực hành nên áp dụng:
+Practices to follow:
 
-- Không truyền password, access token hoặc secret qua command argument nếu có thể dùng prompt bảo mật hoặc secret manager.
-- Tắt lưu history bằng `spring.shell.history.enabled=false` trong môi trường xử lý dữ liệu nhạy cảm nếu không cần chức năng này.
-- Giới hạn quyền đọc/ghi thư mục user config và tệp history cho đúng tài khoản chạy CLI.
-- Không đặt history trong thư mục dùng chung mà mọi người dùng hệ thống đều có quyền đọc.
-- Đặt chính sách retention và dọn lịch sử theo yêu cầu vận hành.
-- Khi export history ra script, rà soát nội dung trước khi lưu trữ hoặc chia sẻ.
-- Chỉ chạy script được tin cậy; tệp history export có thể chứa các command thực thi được.
+- Do not pass passwords, access tokens, or secrets via command arguments when secure prompts or a secret manager can be used.
+- Disable history recording with `spring.shell.history.enabled=false` in environments handling sensitive data if history is not needed.
+- Restrict read/write permissions on the user config directory and history file to the account running the CLI.
+- Never place history in a shared directory readable by all system users.
+- Define a retention and cleanup policy per operational requirements.
+- When exporting history to a script, review the contents before archiving or sharing.
+- Only execute trusted scripts; an exported history file may contain executable commands.
 
-Ví dụ cấu hình cho môi trường không lưu history:
+Example configuration for an environment that does not persist history:
 
 ```yaml
 spring:
@@ -376,68 +376,68 @@ spring:
       enabled: false
 ```
 
-Nếu chỉ muốn ẩn command `history` nhưng vẫn duy trì ghi history cho mục đích nội bộ, cấu hình riêng `spring.shell.command.history.enabled=false`. Hãy xác định rõ yêu cầu bảo mật trước khi chọn một trong hai thuộc tính.
+If you only want to hide the `history` command while still recording history for internal purposes, configure `spring.shell.command.history.enabled=false` separately. Clarify security requirements before choosing between the two properties.
 
-## Khác biệt cần chú ý khi chuyển sang Spring Shell 4.x
+## Differences to Watch When Moving to Spring Shell 4.x
 
-Spring Shell 4.x thay đổi cách chia module. `spring-shell-core` không còn phụ thuộc trực tiếp vào JLine; console mặc định có thể dùng `java.io.Console`. Nếu muốn dùng JLine, cần thêm tích hợp `spring-shell-jline` hoặc starter phù hợp.
+Spring Shell 4.x changes how modules are split. `spring-shell-core` no longer depends directly on JLine; the default console can use `java.io.Console`. If you want JLine, add the `spring-shell-jline` integration or an appropriate starter.
 
-Điều này ảnh hưởng tới history: `History` dựa trên JLine là chức năng của tích hợp JLine. Khi chuyển từ 3.x sang 4.x, không nên giả định rằng chỉ có `spring-shell-core` là đủ để có tệp history giống ứng dụng 3.3.x.
+This affects history: JLine-based `History` is a feature of the JLine integration. When upgrading from 3.x to 4.x, do not assume `spring-shell-core` alone provides the same history file behavior as a 3.3.x application.
 
-Một số package API cũng được chuyển:
+Several API packages also moved:
 
 | API | Spring Shell 3.3.x | Spring Shell 4.x |
 | --- | --- | --- |
 | `UserConfigPathProvider` | `org.springframework.shell.config.UserConfigPathProvider` | `org.springframework.shell.core.config.UserConfigPathProvider` |
 | `SpringShellProperties` | `org.springframework.shell.boot.SpringShellProperties` | `org.springframework.shell.core.autoconfigure.SpringShellProperties` |
-| JLine history command | `org.springframework.shell.standard.commands.History` | `org.springframework.shell.jline.command.History` trong tích hợp JLine. |
+| JLine history command | `org.springframework.shell.standard.commands.History` | `org.springframework.shell.jline.command.History` in the JLine integration. |
 
-Trước khi chuyển phiên bản, kiểm tra dependency tree để biết JLine có được đưa vào hay không, sau đó kiểm tra lại vị trí history và quyền truy cập trên máy đích. Không dựa vào import 3.3.x khi viết code cho 4.x.
+Before upgrading versions, inspect the dependency tree to see whether JLine is included, then re-verify the history location and permissions on the target machine. Do not rely on 3.3.x imports when writing code for 4.x.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| History xuất hiện ở thư mục khác nhau sau mỗi lần chạy | Mặc định location phụ thuộc working directory. | Đặt `spring.shell.config.location` hoặc dùng `{userconfig}`. |
-| Không ghi được history khi chạy từ thư mục cài đặt | Thư mục hiện tại không có quyền ghi. | Chuyển sang user config directory hoặc một thư mục writable. |
-| Tưởng `spring.config.location` đổi vị trí history | Nhầm property của Spring Boot với property của Spring Shell. | Dùng `spring.shell.config.location` cho dữ liệu shell. |
-| Tệp history có tên không mong muốn | Tên mặc định được suy ra từ `spring.application.name` hoặc fallback. | Đặt rõ `spring.shell.history.name`. |
-| Không thấy command `history` | `spring.shell.command.history.enabled=false` hoặc command đã bị thay thế. | Kiểm tra command registry và cấu hình command. |
-| Vẫn có tệp history dù đã ẩn command | Chỉ tắt `spring.shell.command.history.enabled`. | Tắt persistence bằng `spring.shell.history.enabled=false`. |
-| Placeholder `{userconfig}` không được thay bằng đường dẫn mong muốn | Provider mặc định hoặc cấu hình location không đúng. | Kiểm tra `UserConfigPathProvider.provide()` và `spring.shell.config.location`. |
-| Biến môi trường không được sử dụng | `spring.shell.config.env` không trỏ tới đúng tên biến hoặc biến chưa được thiết lập trước khi khởi chạy. | Kiểm tra tên biến và giá trị trong process environment. |
-| Script không tìm thấy file | Đường dẫn tương đối được phân giải theo working directory khác dự kiến. | Hiển thị `user.dir`, dùng đường dẫn tuyệt đối hoặc chuẩn hóa workspace. |
-| Không inject được `UserConfigPathProvider` | Auto-configuration không được kích hoạt hoặc ứng dụng đã loại trừ cấu hình đó. | Kiểm tra starter/auto-configuration hoặc đăng ký bean provider tường minh. |
-| Spring Shell 4.x không có history như bản 3.x | Chỉ có core console, chưa thêm JLine integration. | Thêm `spring-shell-jline` phù hợp nếu cần history của JLine. |
+| History appears in different directories after each run | Default location depends on working directory. | Set `spring.shell.config.location` or use `{userconfig}`. |
+| Cannot write history when launched from installation folder | Current directory lacks write permissions. | Switch to the user config directory or a writable directory. |
+| Expecting `spring.config.location` to move history | Confusing Spring Boot's property with Spring Shell's property. | Use `spring.shell.config.location` for shell data. |
+| History file has an unexpected name | Default name is derived from `spring.application.name` or fallback. | Explicitly set `spring.shell.history.name`. |
+| `history` command is missing | `spring.shell.command.history.enabled=false` or command was replaced. | Check command registry and command configuration. |
+| History file still exists after hiding the command | Only `spring.shell.command.history.enabled` was disabled. | Disable persistence with `spring.shell.history.enabled=false`. |
+| `{userconfig}` placeholder does not resolve to expected path | Default provider or location configuration is wrong. | Check `UserConfigPathProvider.provide()` and `spring.shell.config.location`. |
+| Environment variable is ignored | `spring.shell.config.env` does not point to the right variable name or variable was not set before launch. | Check variable name and value in the process environment. |
+| Script cannot find file | Relative path resolved against an unexpected working directory. | Print `user.dir`, use absolute paths, or normalize the workspace. |
+| Cannot inject `UserConfigPathProvider` | Auto-configuration not active or excluded by the application. | Check starter/auto-configuration or register a provider bean explicitly. |
+| Spring Shell 4.x lacks 3.x-style history | Only core console present, JLine integration not added. | Add appropriate `spring-shell-jline` if JLine history is needed. |
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Đã xác định working directory khi ứng dụng được khởi chạy.
-- [ ] Đã phân biệt working directory, user home và user config directory.
-- [ ] Đã chọn vị trí history không phụ thuộc thư mục cài đặt chỉ đọc.
-- [ ] Đã cấu hình `spring.shell.history.name` nếu cần tên ổn định.
-- [ ] Đã quyết định có lưu history hay không.
-- [ ] Đã phân biệt `spring.shell.history.enabled` với `spring.shell.command.history.enabled`.
-- [ ] Đã kiểm tra `{userconfig}` và `UserConfigPathProvider`.
-- [ ] Đã xác nhận biến môi trường nếu dùng `spring.shell.config.env`.
-- [ ] Đã phân biệt `spring.shell.config.location` với `spring.config.location`.
-- [ ] Đã kiểm tra quyền đọc/ghi và chính sách retention cho history.
-- [ ] Không để password hoặc token trong command line history.
-- [ ] Đã rà soát tệp history trước khi export hoặc chạy lại bằng `script`.
-- [ ] Khi dùng Spring Shell 4.x, đã kiểm tra JLine integration và package API mới.
+- [ ] Determined the working directory when the application is launched.
+- [ ] Distinguished working directory, user home, and user config directory.
+- [ ] Selected a history location independent of read-only installation directories.
+- [ ] Configured `spring.shell.history.name` if a stable filename is needed.
+- [ ] Decided whether history should be persisted.
+- [ ] Distinguished `spring.shell.history.enabled` from `spring.shell.command.history.enabled`.
+- [ ] Verified `{userconfig}` and `UserConfigPathProvider`.
+- [ ] Verified the environment variable if using `spring.shell.config.env`.
+- [ ] Distinguished `spring.shell.config.location` from `spring.config.location`.
+- [ ] Verified read/write permissions and retention policy for history.
+- [ ] Ensured passwords or tokens are never written to command-line history.
+- [ ] Reviewed history files before exporting or replaying with `script`.
+- [ ] When using Spring Shell 4.x, verified JLine integration and new API packages.
 
-## Ghi nhớ
+## Key Takeaways
 
-Working directory là thư mục của tiến trình lúc khởi chạy và quyết định cách phân giải đường dẫn tương đối. Spring Shell 3.3.x lưu history mặc định trong working directory; tên tệp được suy ra từ `spring.application.name` hoặc dùng `spring-shell.log`, có thể đổi bằng `spring.shell.history.name`. Dùng `spring.shell.config.location` để chọn thư mục lưu và `{userconfig}` để dựa vào `UserConfigPathProvider`. `spring.shell.history.enabled` điều khiển lưu tệp; `spring.shell.command.history.enabled` điều khiển command hiển thị. Tệp history có thể chứa lệnh nhạy cảm và có thể được xuất thành script, vì vậy cần bảo vệ quyền truy cập và không truyền secret qua argument. Khi chuyển sang Spring Shell 4.x, kiểm tra JLine integration vì core không còn phụ thuộc JLine mặc định.
+The working directory is the process's directory at launch and determines how relative paths are resolved. Spring Shell 3.3.x stores history by default in the working directory; the filename is derived from `spring.application.name` or defaults to `spring-shell.log`, which can be changed via `spring.shell.history.name`. Use `spring.shell.config.location` to choose the storage directory and `{userconfig}` to rely on `UserConfigPathProvider`. `spring.shell.history.enabled` controls file persistence; `spring.shell.command.history.enabled` controls displaying the command. History files can contain sensitive commands and can be exported as scripts, so protect file permissions and avoid passing secrets via arguments. When upgrading to Spring Shell 4.x, check JLine integration because core no longer depends on JLine by default.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3.4 — History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): cấu hình bật/tắt history, tên log file, working directory và placeholder `{userconfig}`.
-- [Spring Shell 3.3.0 API — `UserConfigPathProvider`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/config/UserConfigPathProvider.html): interface cung cấp user configuration path.
-- [Spring Shell 3.3.0 API — `SpringShellProperties.Config`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.Config.html): thuộc tính `env` và `location`.
-- [Spring Shell 3.3.0 API — `SpringShellProperties.History`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.History.html): thuộc tính bật/tắt và tên history.
-- [Spring Shell 3.3.0 API — `History`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html): xem hoặc ghi lịch sử đã chạy ra tệp.
-- [Spring Shell 3.3.0 API — `History.Command`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html): cách tắt command history khỏi command registry.
-- [Spring Boot 3.3 — Externalized Configuration](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html): vị trí file cấu hình ứng dụng và ý nghĩa của `spring.config.location`.
-- [Spring Shell — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): thay đổi module JLine, console mặc định và package API khi nâng cấp.
-- [Spring Shell 4.0.4 API — `UserConfigPathProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/config/UserConfigPathProvider.html): package và interface provider ở dòng 4.x.
+- [Spring Shell 3.3.4 — History](https://docs.spring.io/spring-shell/reference/3.3/commands/builtin/history.html): configuring history enable/disable, log filename, working directory, and `{userconfig}` placeholder.
+- [Spring Shell 3.3.0 API — `UserConfigPathProvider`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/config/UserConfigPathProvider.html): interface providing user configuration path.
+- [Spring Shell 3.3.0 API — `SpringShellProperties.Config`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.Config.html): `env` and `location` properties.
+- [Spring Shell 3.3.0 API — `SpringShellProperties.History`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellProperties.History.html): history enable/disable and name properties.
+- [Spring Shell 3.3.0 API — `History`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.html): viewing or writing executed history to a file.
+- [Spring Shell 3.3.0 API — `History.Command`](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/standard/commands/History.Command.html): how to disable the history command from the command registry.
+- [Spring Boot 3.3 — Externalized Configuration](https://docs.spring.io/spring-boot/3.3/reference/features/external-config.html): application config file locations and the meaning of `spring.config.location`.
+- [Spring Shell — v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide): JLine module changes, default console, and API package moves when upgrading.
+- [Spring Shell 4.0.4 API — `UserConfigPathProvider`](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/config/UserConfigPathProvider.html): provider package and interface in the 4.x line.

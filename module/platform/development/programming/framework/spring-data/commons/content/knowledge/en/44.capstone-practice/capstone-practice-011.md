@@ -1,62 +1,62 @@
-# Kiểm thử hợp đồng, dữ liệu biên, reactive và hiệu năng
+# Testing Contracts, Boundary Data, Reactive Flows, and Performance
 
-## 1. Mục tiêu và phạm vi bài thực hành
+## 1. Practice Objectives and Scope
 
-Một repository trả về đúng một bản ghi trong tình huống đơn giản chưa đủ chứng minh ứng dụng truy cập dữ liệu đúng. Lỗi thường xuất hiện khi không có kết quả, nhiều bản ghi cùng khóa sắp xếp, dữ liệu nằm sát ranh giới trang, hai lần cập nhật dùng cùng version hoặc subscriber hủy một luồng reactive.
+A repository returning a single record in a simple scenario is not enough to prove an application accesses data properly. Bugs typically surface when there are no results, multiple records share sort keys, data sits right at page boundaries, two updates use the same version, or a subscriber cancels a reactive stream.
 
-Bài thực hành của module **SPRING_DATA_COMMONS** kết hợp Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing thành một chiến lược kiểm thử. Kết quả cần đạt gồm ba nhóm bằng chứng:
+This practice in the **SPRING_DATA_COMMONS** module combines Repository, CRUD, derived queries, pagination, sorting, projections, and auditing into a unified testing strategy. The target outcomes consist of three groups of evidence:
 
-- Hành vi truy cập dữ liệu đáp ứng hợp đồng đã công bố.
-- Luồng reactive phát đúng giá trị, lỗi và tín hiệu kết thúc trong điều kiện subscription cụ thể.
-- Chi phí thực thi được đo trên workload có ý nghĩa, với môi trường và giới hạn đo rõ ràng.
+- Data access behavior satisfies the published contract.
+- Reactive streams emit accurate values, errors, and completion signals under specific subscription conditions.
+- Execution cost is measured on a meaningful workload, with explicit environment details and measurement boundaries.
 
-Spring Data Commons cung cấp abstraction dùng chung; mapping, câu truy vấn, driver, transaction và khả năng reactive do module store quyết định. Bài chọn **Spring Data MongoDB reactive** làm đường minh họa tích hợp, dùng Java record, JUnit Jupiter và `reactor-test`. Khi áp dụng cho JPA, JDBC hoặc R2DBC, giữ lại yêu cầu nghiệp vụ nhưng điều chỉnh model, fixture và kỳ vọng theo store. JPA repository thông thường không trở thành reactive chỉ vì được bọc trong `Mono`.
+Spring Data Commons provides shared abstractions; mappings, queries, drivers, transactions, and reactive support are determined by the store module. This lesson picks **Spring Data MongoDB reactive** as the integration path, using Java records, JUnit Jupiter, and `reactor-test`. When applying this to JPA, JDBC, or R2DBC, keep the business requirements while adjusting models, fixtures, and expectations to match the store. A standard JPA repository does not become reactive merely by wrapping it in `Mono`.
 
-Các ví dụ là mã để người học tích hợp vào dự án có bộ dependency tương thích và MongoDB dành riêng cho test. Không mặc định mọi đoạn mã bên dưới tạo thành một ứng dụng có thể chạy độc lập.
+The examples are code for learners to integrate into a project with compatible dependencies and a dedicated test MongoDB instance. Do not assume the snippets below form a standalone runnable application on their own.
 
-## 2. Viết hợp đồng trước khi viết assertion
+## 2. Writing the Contract Before Writing Assertions
 
-Giả sử ứng dụng quản lý thẻ học tập theo tenant. Mỗi thẻ có ID, tiêu đề, trạng thái và version. Người dùng được xem các thẻ đã xuất bản của tenant hiện tại, theo thứ tự tiêu đề rồi ID.
+Suppose an application manages tenant-scoped learning cards. Each card has an ID, title, state, and version. Users can view published cards for the current tenant, ordered by title and then ID.
 
-Một hợp đồng đủ cụ thể có thể được mô tả như sau:
+A sufficiently concrete contract can be described as follows:
 
-| Thao tác | Điều kiện | Kết quả quan sát được |
+| Operation | Condition | Observable outcome |
 | --- | --- | --- |
-| Tạo thẻ | Model hợp lệ, version chưa được cấp | Lưu được dữ liệu và dùng snapshot trả về cho bước tiếp theo. |
-| Đọc theo ID | Không có ID tương ứng | Publisher hoàn tất mà không phát entity. |
-| Tìm thẻ đã xuất bản | Có dữ liệu nhiều tenant và nhiều trạng thái | Chỉ trả dữ liệu phù hợp cả tenant lẫn trạng thái. |
-| Sắp xếp | Nhiều thẻ có cùng tiêu đề | Thứ tự được quyết định tiếp bằng ID. |
-| Phân trang | Dataset ổn định, kích thước trang dương | Mỗi trang chứa đúng phần tử theo offset và sort. |
-| Cập nhật | Snapshot có version cũ | Báo lỗi optimistic locking trên đường ghi có hỗ trợ. |
-| Reactive | Subscriber yêu cầu hoặc hủy | Hành vi tín hiệu đáp ứng kịch bản đã kiểm thử. |
-| Projection | Dùng một view đã khai báo | Các thuộc tính view có giá trị đúng và không trộn dữ liệu tenant. |
-| Auditing | Có hoặc thiếu auditor theo chính sách | Metadata phản ánh đúng chính sách và thời điểm của thao tác. |
+| Create card | Valid model, no version assigned yet | Data is saved and the returned snapshot is used for subsequent steps. |
+| Read by ID | No matching ID exists | Publisher completes without emitting an entity. |
+| Find published cards | Multi-tenant, multi-state data exists | Returns only records matching both tenant and state. |
+| Sorting | Multiple cards share the same title | Relative order is resolved next by ID. |
+| Pagination | Stable dataset, positive page size | Each page holds exact items matching offset and sort. |
+| Update | Snapshot holds stale version | Fails with optimistic locking error on supported write paths. |
+| Reactive | Subscriber requests or cancels | Signal behavior matches the tested scenario. |
+| Projection | Uses a declared view | View properties hold accurate values without mixing tenant data. |
+| Auditing | Auditor present or absent per policy | Metadata accurately reflects policy and operation timing. |
 
-Đây là **hợp đồng của bài thực hành**, gồm cả quy tắc ứng dụng và kỳ vọng hạ tầng. Không phải mọi dòng đều là bảo đảm chung của mọi repository Spring Data. Ví dụ, có `tenantId` trong entity không tự khiến `findById(id)` lọc theo tenant. Luồng ứng dụng cần truy vấn có điều kiện tenant hoặc bước kiểm tra quyền phù hợp.
+This is the **practice contract**, combining application rules and infrastructure expectations. Not every row is a universal guarantee of every Spring Data repository. For example, having `tenantId` on an entity does not make `findById(id)` filter by tenant automatically. Application flows require tenant-scoped queries or appropriate authorization checks.
 
-Hợp đồng CRUD reactive phân biệt tìm không thấy, entity có version và các thao tác xóa theo ID; hãy đối chiếu [ReactiveCrudRepository](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html) trước khi gán cùng kỳ vọng cho mọi overload.
+Reactive CRUD contracts distinguish missing records, versioned entities, and delete-by-ID operations; check [ReactiveCrudRepository](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/reactive/ReactiveCrudRepository.html) before assigning identical expectations to every overload.
 
-## 3. Phân chia trách nhiệm kiểm thử
+## 3. Dividing Testing Responsibilities
 
-Không một loại test nào cung cấp đủ bằng chứng cho tất cả yêu cầu.
+No single test category provides sufficient evidence for all requirements.
 
-| Lớp kiểm thử | Đối tượng thực | Điều có thể khẳng định |
+| Test layer | Real subject | What it can verify |
 | --- | --- | --- |
-| Unit test miền | Constructor, value object, lệnh đổi trạng thái | Quy tắc dữ liệu và bất biến của model. |
-| Unit test service | Service với repository được thay bằng test double | Nhánh xử lý thiếu dữ liệu, ánh xạ lỗi, phối hợp các thao tác. |
-| Repository integration test | Repository proxy, mapping, converter, driver, store | Tên query, binding, materialization và semantics ghi thực tế. |
-| Kiểm thử luồng ứng dụng | API hoặc use case cùng hạ tầng liên quan | Quyền truy cập, tenant, auditing và response theo hợp đồng. |
-| Kiểm thử hiệu năng | Workload cùng môi trường được kiểm soát | Chi phí và khả năng đáp ứng của workload đó. |
+| Domain unit tests | Constructors, value objects, state-change commands | Data rules and model invariants. |
+| Service unit tests | Service with repository replaced by test double | Missing-data branches, error mapping, operation orchestration. |
+| Repository integration tests | Repository proxy, mapping, converters, driver, store | Query names, binding, materialization, and actual write semantics. |
+| Application flow tests | API or use cases with related infrastructure | Access control, tenancy, auditing, and contracted responses. |
+| Performance tests | Workload under a controlled environment | Cost and throughput/latency of that workload. |
 
-Mock trả `Flux.just(...)` rất hữu ích khi kiểm tra service. Nó không chứng minh derived query được parse đúng, index tồn tại hay converter được đăng ký. Tương tự, test dùng store thật nhưng chỉ gọi `count()` không chứng minh đường đọc entity, projection hay auditing hoạt động.
+A mock returning `Flux.just(...)` is useful when testing a service. It does not prove derived queries parse correctly, indexes exist, or converters are registered. Similarly, a test hitting a real store that only calls `count()` does not prove entity reading, projections, or auditing work.
 
-Có thể tổ chức một lớp hợp đồng dùng chung rồi chạy qua adapter của từng store. Chỉ tái sử dụng các kỳ vọng thật sự chung. Những hành vi về collation, null, enum, transaction hoặc version cần các test bổ sung theo store.
+You can structure a shared contract class and run it through per-store adapters. Reuse only genuinely shared expectations. Behaviors around collation, nulls, enums, transactions, or versioning require additional store-specific tests.
 
-## 4. Model và repository minh họa
+## 4. Illustrative Model and Repository
 
-### 4.1. Model nhỏ nhưng có đủ ranh giới
+### 4.1. A Small Model with Clear Boundaries
 
-Các kiểu Java trong bài nằm trong package được ứng dụng scan; mỗi kiểu public tương ứng với một tệp Java khi người học triển khai.
+Java types in this lesson reside in packages scanned by the application; place each public type in its corresponding Java file when implementing.
 
 ```java
 public enum CardState {
@@ -82,15 +82,15 @@ public record Card(
 
     public Card {
         if (id == null || id.isBlank()) {
-            throw new IllegalArgumentException("Thiếu ID");
+            throw new IllegalArgumentException("Missing ID");
         }
         if (tenantId == null || tenantId.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tenant");
+            throw new IllegalArgumentException("Missing tenant");
         }
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tiêu đề");
+            throw new IllegalArgumentException("Missing title");
         }
-        Objects.requireNonNull(state, "Thiếu trạng thái");
+        Objects.requireNonNull(state, "Missing state");
         title = title.strip();
     }
 
@@ -100,11 +100,11 @@ public record Card(
 }
 ```
 
-ID do fixture hoặc ứng dụng cung cấp. Version dùng `Long` nullable và để `null` khi tạo mới. Với đường mapping MongoDB được chọn, version hỗ trợ phân biệt entity mới và xử lý optimistic locking. Không tự gán version mới trong `rename`.
+IDs are supplied by fixtures or the application. `version` uses nullable `Long` and starts as `null` on creation. On the chosen MongoDB mapping path, `version` supports new-entity detection and optimistic locking. Do not manually assign a new version inside `rename`.
 
-Tiêu đề được loại khoảng trắng ở hai đầu theo chính sách riêng của model. Constructor không tự bảo đảm độ dài tối đa, chuẩn hóa Unicode hoặc tính duy nhất. Nếu nghiệp vụ cần các yêu cầu đó, phải thêm quy tắc rồi thêm test tương ứng.
+Titles have leading and trailing whitespace trimmed per the model's own policy. The constructor does not automatically enforce max length, Unicode normalization, or uniqueness. If business rules require those, add the validation rules and matching tests.
 
-### 4.2. Repository có phạm vi truy vấn rõ
+### 4.2. Repository with Clear Query Scope
 
 ```java
 import org.springframework.data.domain.Pageable;
@@ -122,23 +122,23 @@ public interface CardRepository extends ReactiveCrudRepository<Card, String> {
 }
 ```
 
-Repository sử dụng `Pageable` để chuyển offset, giới hạn và sort xuống query. Kết quả là `Flux<Card>`, không có metadata tổng số trang. Spring Data MongoDB reactive không hỗ trợ trả `Mono<Page<...>>` như một cách lấy `Page` tự động; xem [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
+The repository uses `Pageable` to push offset, limit, and sorting down to the query. The return type is `Flux<Card>`, without total-page metadata. Spring Data MongoDB reactive does not support returning `Mono<Page<...>>` as an automatic `Page` lookup; see [MongoDB-specific Query Methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html).
 
-Không dùng `collectList()` rồi mới `subList(...)` để giả lập việc store đã phân trang. Test như vậy có thể kiểm tra đúng danh sách đầu ra nhưng che việc toàn bộ dataset đã được tải về ứng dụng.
+Do not call `collectList()` followed by `subList(...)` to simulate store-side pagination. Such a test might pass output list checks while hiding that the entire dataset was loaded into application memory.
 
-## 5. Fixture và lớp hợp đồng tích hợp
+## 5. Fixtures and Integration Contract Class
 
-### 5.1. Cô lập dữ liệu theo từng test
+### 5.1. Isolating Data per Test
 
-Mỗi test có hai tenant riêng. Tenant thứ hai cung cấp dữ liệu gây nhiễu để phát hiện query quên điều kiện tenant. Fixture dùng ID có tiền tố riêng, tránh phụ thuộc ID ngẫu nhiên khi so sánh thứ tự.
+Each test allocates two distinct tenants. The second tenant supplies distractor data to catch queries missing the tenant predicate. Fixtures use prefixed IDs to avoid depending on random IDs when comparing ordering.
 
-Test cần database dành riêng cho kiểm thử, dependency MongoDB reactive, JUnit Jupiter, `reactor-test` và một application context tạo được repository. Khi dùng container, chờ store sẵn sàng trước khi chạy và bảo đảm cấu hình kết nối trỏ đúng instance test.
+Tests require a dedicated test database, reactive MongoDB dependencies, JUnit Jupiter, `reactor-test`, and an application context capable of instantiating repositories. When using containers, wait for store readiness before running and verify connection settings point to the test instance.
 
-Không dựa vào giả định `@Transactional` sẽ tự rollback mọi reactive test. Transaction manager, Reactor Context, điểm subscribe và deployment store phải phù hợp. Với ví dụ này, dữ liệu được dọn theo tenant sau test, không gọi xóa toàn collection dùng chung.
+Do not rely on assuming `@Transactional` automatically rolls back every reactive test. The transaction manager, Reactor Context, subscription point, and store deployment must align. In this example, data is cleaned up per tenant after tests rather than dropping the entire shared collection.
 
-### 5.2. Lớp hợp đồng cơ sở
+### 5.2. Base Contract Class
 
-Lớp dưới chứa các kiểm tra trực tiếp trên repository thật. Không có mock trong lớp này.
+The class below contains tests run directly against a real repository. There are no mocks in this class.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -278,7 +278,7 @@ abstract class ReactiveCardRepositoryContract {
 }
 ```
 
-Một adapter trong ứng dụng Spring Boot có thể cung cấp repository cho lớp hợp đồng:
+An adapter in a Spring Boot application can supply the repository to the contract class:
 
 ```java
 import org.springframework.beans.factory.annotation.Autowired;
@@ -297,70 +297,70 @@ class MongoCardRepositoryTest extends ReactiveCardRepositoryContract {
 }
 ```
 
-Adapter giả định dự án đã có cấu hình ứng dụng, repository scanning và kết nối store test. Có thể thay full application context bằng data test slice phù hợp phiên bản để giảm chi phí khởi động, miễn slice vẫn có mapping, converter và auditing mà hợp đồng cần kiểm tra.
+The adapter assumes the project already has application configuration, repository scanning, and a test store connection. You can replace the full application context with a version-appropriate data test slice to reduce startup cost, provided the slice includes the mappings, converters, and auditing the contract tests.
 
-### 5.3. Điều các test đã chứng minh
+### 5.3. What These Tests Prove
 
-Test round trip so sánh snapshot trả về sau lưu với snapshot đọc lại. Nó không dựa vào đồng nhất tham chiếu hoặc số version ban đầu cụ thể. Test query chèn dữ liệu cố ý lệch thứ tự, có tiêu đề trùng và có dữ liệu ngoài phạm vi; assertion không thể vô tình vượt qua chỉ vì insertion order thuận lợi.
+The round-trip test compares the post-save snapshot with the re-read snapshot. It does not rely on reference identity or a specific initial version number. The query test deliberately inserts data out of order, with duplicate titles and out-of-scope records; assertions cannot pass accidentally due to favorable insertion order.
 
-Test version tạo hai bản cập nhật từ cùng snapshot rồi ghi tuần tự. Nó tái hiện stale update một cách xác định, không cần hai thread chạy đua ngẫu nhiên. Với MongoDB, khả năng phát hiện lỗi này cần mức xác nhận ghi phù hợp; xem phần optimistic locking trong [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
+The version test creates two updates from the same snapshot and writes them sequentially. It reproduces stale updates deterministically without two racing threads. With MongoDB, detecting this error reliably requires an appropriate write concern; see the optimistic locking section in [Saving, Updating, and Removing Documents](https://docs.spring.io/spring-data/mongodb/reference/mongodb/template-crud-operations.html).
 
-Bộ test trên mới kiểm tra hai trang trên một dataset nhỏ. Nó chưa chứng minh mọi kích thước trang, mọi dữ liệu biên hoặc hành vi khi dataset thay đổi giữa hai query.
+The suite above tests only two pages on a small dataset. It does not yet prove all page sizes, all boundary data, or behavior when the dataset mutates between two queries.
 
-## 6. Thiết kế dữ liệu biên có hệ thống
+## 6. Designing Boundary Data Systematically
 
-### 6.1. Biên phân trang
+### 6.1. Pagination Boundaries
 
-Với kích thước trang `k`, hãy kiểm tra các tổng số phần tử khớp query sau:
+For page size `k`, test the following total matching item counts:
 
-| Số phần tử | Điều cần kiểm chứng |
+| Item count | What to verify |
 | --- | --- |
-| `0` | Trang đầu không có phần tử và publisher hoàn tất. |
-| `1` | Chỉ một phần tử, không bị nhân đôi bởi mapping hoặc phép ghép. |
-| `k - 1` | Trang đầu thiếu một phần tử so với giới hạn. |
-| `k` | Trang đầu đầy, trang kế tiếp rỗng. |
-| `k + 1` | Trang kế tiếp có đúng một phần tử. |
-| `2k` | Hai trang đầy, trang thứ ba rỗng. |
+| `0` | First page emits no items and the publisher completes. |
+| `1` | Exactly one item, not duplicated by mapping or joins. |
+| `k - 1` | First page is one item short of the limit. |
+| `k` | First page is full; next page is empty. |
+| `k + 1` | Next page has exactly one item. |
+| `2k` | Two full pages; third page is empty. |
 
-Có thể dùng parameterized test với một `k` nhỏ, chẳng hạn `3`, để fixture dễ đọc. Tạo danh sách ID kỳ vọng độc lập từ dữ liệu đầu vào, rồi so sánh từng trang bằng lát cắt của danh sách đó. Không dùng chính kết quả query đang kiểm thử để xây dựng expected result.
+You can use parameterized tests with a small `k`, such as `3`, so fixtures stay readable. Construct the expected ID list independently from input data, then compare each page against slices of that list. Never use the query under test to build expected results.
 
-Kiểm tra cả số phần tử từng trang và thứ tự toàn bộ phần tử. Chỉ ghép các trang rồi kiểm tra tổng số có thể bỏ sót tình huống trang đầu trả quá nhiều, trang sau trả quá ít. Để bắt lỗi offset, cần biết chính xác ID nào thuộc từng trang.
+Check both per-page counts and overall element ordering. Merely flattening pages and checking total size can miss cases where the first page returns too many items and the next page too few. To catch offset bugs, know precisely which IDs belong on each page.
 
-Sort theo `title` rồi `id` giúp thứ tự xác định trên dataset cố định. Nó không tạo snapshot nhất quán giữa hai query nếu có insert hoặc delete đồng thời. Nếu API hứa không bỏ sót dữ liệu khi người khác ghi xen kẽ, phải chọn semantics phù hợp, chẳng hạn cơ chế cursor/snapshot được store hỗ trợ, rồi kiểm thử riêng lời hứa đó.
+Sorting by `title` then `id` makes ordering deterministic on a static dataset. It does not create a consistent snapshot across two queries if concurrent inserts or deletes occur. If an API promises zero skipped items under interleaved writes, select appropriate semantics—such as a store-supported cursor/snapshot mechanism—and test that promise separately.
 
-### 6.2. Biên đầu vào và model
+### 6.2. Input and Model Boundaries
 
-| Nhóm dữ liệu | Trường hợp cần chọn | Nơi khẳng định kết quả |
+| Data category | Cases to select | Where to assert outcome |
 | --- | --- | --- |
-| Chuỗi bắt buộc | `null`, rỗng, toàn khoảng trắng | Unit test constructor hoặc validation ở biên API. |
-| Độ dài | Ngắn nhất, giới hạn tối đa, vượt giới hạn | Quy tắc nghiệp vụ và kiểu lưu trữ nếu có giới hạn. |
-| Unicode | Tiếng Việt có dấu, emoji, biểu diễn Unicode khác nhau | Chính sách chuẩn hóa, sort và collation đã chọn. |
-| Ký tự đặc biệt | Dấu nháy, `%`, `_`, ký tự regex | Ý nghĩa query cụ thể, không áp cùng quy tắc cho mọi store. |
-| Enum | Mọi giá trị hợp lệ, giá trị lịch sử không còn hợp lệ | Converter và mapping trên dữ liệu thực. |
-| Giá trị tùy chọn | Thiếu field, `null`, giá trị mặc định | Hợp đồng model và chính sách đọc dữ liệu cũ. |
-| Tập tham số | Tập rỗng, phần tử trùng, tập lớn | Semantics của query và giới hạn thực tế của driver/store. |
-| ID | Không tồn tại, khác tenant, định dạng sai | Phân biệt lỗi validation, không tìm thấy và không có quyền. |
+| Required strings | `null`, empty, whitespace-only | Constructor unit tests or API-boundary validation. |
+| Length | Shortest, max bound, over bound | Business rules and storage type limits if applicable. |
+| Unicode | Vietnamese diacritics, emoji, different Unicode normalizations | Chosen normalization, sort, and collation policies. |
+| Special characters | Quotes, `%`, `_`, regex characters | Specific query semantics; do not apply one rule across all stores. |
+| Enums | All valid values, retired historical values | Converters and mapping against real data. |
+| Optional values | Missing field, `null`, default value | Model contract and legacy-data read policy. |
+| Parameter collections | Empty set, duplicate elements, large set | Query semantics and actual driver/store limits. |
+| IDs | Non-existent, wrong tenant, invalid format | Distinguish validation errors, not-found, and unauthorized. |
 
-Nếu giới hạn tiêu đề tính bằng ký tự người dùng nhìn thấy, `String.length()` chưa chắc là phép đo đúng vì đó là số đơn vị UTF-16. Test phải phản ánh cách nghiệp vụ định nghĩa độ dài. Tương tự, không khẳng định sort chữ có dấu theo thứ tự tiếng Việt nếu chưa cấu hình và kiểm tra collation.
+If title length limits count user-perceived characters, `String.length()` may not be the right measure because it counts UTF-16 code units. Tests must reflect how the business defines length. Likewise, do not assert Vietnamese diacritic sort order unless collation is configured and tested.
 
-Không đưa `null` vào mọi API như một cách biểu diễn “không giới hạn”. Các abstraction có giá trị thể hiện ý nghĩa đó như `Pageable.unpaged()` và `Sort.unsorted()`. Cách dùng tham số đặc biệt được mô tả trong [Defining Query Methods](https://docs.spring.io/spring-data/mongodb/reference/repositories/query-methods-details.html).
+Do not pass `null` into every API to represent "unbounded". Abstractions have explicit values for that intent such as `Pageable.unpaged()` and `Sort.unsorted()`. Special parameter usage is described in [Defining Query Methods](https://docs.spring.io/spring-data/mongodb/reference/repositories/query-methods-details.html).
 
-### 6.3. Không gộp mọi lỗi vào một kỳ vọng
+### 6.3. Do Not Collapse All Errors into One Expectation
 
-Phân biệt các trường hợp sau:
+Distinguish these failure points:
 
-- Constructor từ chối dữ liệu ngay khi tạo object.
-- Repository từ chối đối số không hợp lệ khi phương thức được gọi.
-- Publisher phát lỗi sau khi subscribe.
-- Store từ chối ghi vì ràng buộc hoặc version.
+- Constructor rejects invalid data immediately upon instantiation.
+- Repository rejects invalid arguments synchronously when the method is called.
+- Publisher emits an error signal after subscription.
+- Store rejects a write due to constraints or version mismatch.
 
-Không mặc định mọi lỗi reactive đều phải xuất hiện qua `onError`; một lời gọi Java với đối số sai có thể bị từ chối ngay trước khi trả publisher. Nếu service chủ động công bố hợp đồng lỗi qua publisher, có thể dùng `Mono.defer(...)` để đưa phần tạo dữ liệu và thực thi vào thời điểm subscription, rồi kiểm thử đúng ranh giới đó.
+Do not assume every reactive error must arrive via `onError`; a Java invocation with invalid arguments can fail immediately before returning a publisher. If a service explicitly promises errors via the publisher, wrap creation and execution in `Mono.defer(...)` to move them to subscription time and test that exact boundary.
 
-## 7. Projection, converter và auditing trong cùng bộ hợp đồng
+## 7. Projections, Converters, and Auditing in the Same Contract Suite
 
-### 7.1. Kiểm thử view và chi phí tải dữ liệu riêng
+### 7.1. Testing Views and Data-Transfer Cost Separately
 
-Có thể thêm closed projection:
+You can add a closed projection:
 
 ```java
 public interface CardSummary {
@@ -369,53 +369,53 @@ public interface CardSummary {
 }
 ```
 
-Và thêm vào `CardRepository` một query method trả view:
+And add a view-returning query method to `CardRepository`:
 
 ```java
 Flux<CardSummary> findSummaryByTenantIdAndState(
         String tenantId, CardState state, Pageable pageable);
 ```
 
-Test chức năng cần gọi các accessor và kiểm tra ID, tiêu đề, thứ tự, tenant cùng trường hợp không có dữ liệu. Chỉ kiểm tra object khác `null` chưa đủ để phát hiện property name sai hoặc mapping view sai.
+Functional tests must invoke accessors and verify ID, title, order, tenant, and empty-result cases. Checking only that the object is non-`null` is insufficient to catch misspelled property names or broken view mappings.
 
-Closed projection cho phép hạ tầng biết các thuộc tính cần dùng, nhưng mức tối ưu còn phụ thuộc store và query. Vì vậy, kết quả view đúng chưa chứng minh chỉ các field đó được tải từ database. Muốn khẳng định giảm dữ liệu truyền, phải quan sát query và response ở tầng store. Đối chiếu [Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html) khi chọn dạng projection.
+Closed projections inform the infrastructure which properties are needed, though optimization still depends on store and query. Thus, accurate view results do not prove only those fields were fetched from the database. To claim reduced payload transfer, inspect store-level queries and responses. Consult [Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html) when choosing projection types.
 
-### 7.2. Converter cần test trực tiếp và test qua mapping
+### 7.2. Converters Need Both Direct Tests and Mapping Tests
 
-Nếu mở rộng `title` hoặc một field khác thành value object, hãy kiểm tra converter trực tiếp cho dữ liệu hợp lệ, dữ liệu biên và dữ liệu cũ. Sau đó lưu–đọc qua repository thật và kiểm tra biểu diễn raw document trong fixture test.
+If expanding `title` or another field into a value object, test converters directly for valid, boundary, and legacy values. Then save and read back through the real repository and inspect the raw document representation in fixture tests.
 
-Hai loại test tìm những lỗi khác nhau: converter chạy đúng khi gọi trực tiếp nhưng chưa được đăng ký vẫn làm integration sai; repository đọc được một object không chứng minh dạng lưu trữ đúng hợp đồng nếu mapping mặc định đã vô tình tạo document lồng thay cho chuỗi scalar.
+Both test types catch different bugs: a converter that works when invoked directly yet is unregistered still breaks integration; a repository reading an object back does not prove the stored shape matches the contract if default mapping accidentally wrote a nested document instead of a scalar string.
 
-Cần kiểm tra cả tham số query sử dụng value object khi query đó thuộc phạm vi ứng dụng. Đường chuyển đổi lúc ghi field và lúc bind query có thể bộc lộ các cấu hình thiếu khác nhau.
+Also test query parameters using the value object when those queries are in scope. Field-writing conversion and query-parameter binding conversion can expose distinct missing configurations.
 
-### 7.3. Auditing cần thời gian và danh tính xác định
+### 7.3. Auditing Requires Deterministic Time and Identity
 
-Model `Card` tối giản chưa chứa field audit. Khi mở rộng model và bật auditing theo module, thêm các kịch bản:
+The minimal `Card` model does not include audit fields yet. When extending the model and enabling module-specific auditing, add these scenarios:
 
-| Kịch bản | Điều kiểm tra |
+| Scenario | What to verify |
 | --- | --- |
-| Tạo entity | Created metadata được điền theo cấu hình. |
-| Cập nhật entity | Created metadata được giữ; modified metadata phản ánh lần cập nhật. |
-| Lưu thất bại | Không nhận nhầm metadata trong object thành bằng chứng ghi đã commit. |
-| Thiếu auditor | Áp dụng đúng chính sách: cho phép trống, tài khoản hệ thống hoặc lỗi. |
-| Hai yêu cầu có auditor khác nhau | Không lẫn danh tính giữa các subscription. |
-| Khác múi giờ hoặc độ chính xác lưu trữ | So sánh theo kiểu và độ chính xác được thống nhất. |
+| Create entity | Created metadata is populated per configuration. |
+| Update entity | Created metadata is preserved; modified metadata reflects the update. |
+| Save failure | Do not mistake in-memory object metadata for committed write proof. |
+| Missing auditor | Enforces policy: allow blank, system account, or error. |
+| Two requests with different auditors | Identities never bleed across subscriptions. |
+| Timezone or storage precision differences | Compare using the agreed type and precision. |
 
-Dùng nguồn thời gian điều khiển được, chẳng hạn `DateTimeProvider` phù hợp cấu hình, thay vì ngủ một khoảng rồi hy vọng timestamp thay đổi. Hành vi modified metadata ngay trong lần tạo mới cũng cần theo cấu hình được chọn. Auditing phải được bật qua hạ tầng của store; chỉ thêm annotation vào entity chưa hoàn tất cấu hình. Xem [Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
+Use a controllable time source, such as an appropriately configured `DateTimeProvider`, instead of sleeping and hoping timestamps advance. Populating modified metadata on initial creation should also match your chosen configuration. Auditing must be enabled via store infrastructure; adding annotations to the entity alone does not complete setup. See [Auditing](https://docs.spring.io/spring-data/commons/reference/auditing.html).
 
-## 8. Kiểm thử reactive bằng tín hiệu
+## 8. Testing Reactive Streams by Signals
 
-### 8.1. Subscription là một phần của kịch bản
+### 8.1. Subscription Is Part of the Scenario
 
-Việc tạo publisher chưa phải bằng chứng thao tác đã hoàn tất. `StepVerifier` cho phép khai báo giá trị và terminal signal, rồi bắt đầu xác minh khi gọi `verify(...)`.
+Creating a publisher is not proof an operation finished. `StepVerifier` lets you declare expected values and terminal signals, then initiates verification when calling `verify(...)`.
 
-Trong test tích hợp, nên có giới hạn chờ để lỗi kết nối hoặc luồng không kết thúc không làm suite treo vô hạn. `VERIFY_LIMIT` trong ví dụ là giới hạn kỹ thuật của test; nó không phải yêu cầu độ trễ của sản phẩm. Cách dựng kịch bản và timeout được mô tả tại [StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html).
+In integration tests, supply a timeout bound so connection failures or non-terminating streams do not hang the suite indefinitely. `VERIFY_LIMIT` in the example is a technical test guard; it is not a product latency requirement. Scenario construction and timeouts are documented in [StepVerifier Javadoc](https://projectreactor.io/docs/test/release/api/reactor/test/StepVerifier.html).
 
-Không gọi `subscribe()` thủ công rồi kiểm tra ngay một biến được callback thay đổi. Test có thể kết thúc trước callback hoặc bỏ mất lỗi. Cũng không gọi `block()` bên trong chuỗi repository reactive để làm thứ tự có vẻ dễ đọc hơn; hãy ghép các bước bằng operator và xác minh publisher cuối.
+Never call `subscribe()` manually and immediately assert on a variable mutated by a callback. The test may finish before the callback runs or swallow errors. Nor should you call `block()` inside a reactive repository chain to make sequencing look simpler; compose steps with operators and verify the final publisher.
 
-### 8.2. Demand và cancellation
+### 8.2. Demand and Cancellation
 
-Phương thức dưới có thể bổ sung vào lớp hợp đồng cơ sở. Setup được chờ hoàn tất trước khi bắt đầu kiểm tra demand của query.
+The method below can be added to the base contract class. Setup is awaited to completion before testing query demand.
 
 ```java
 @Test
@@ -442,28 +442,28 @@ void querySupportsIncrementalDemandAndCancellation() {
 }
 ```
 
-Test này xác minh một kịch bản demand tăng dần rồi hủy ở biên publisher được quan sát. Nó không chứng minh database chỉ đọc đúng hai document, không có prefetch hoặc cursor đã đóng tức thì. Driver có batch và buffering riêng; cần quan sát thêm tài nguyên, command hoặc kết nối để kết luận về hạ tầng bên dưới.
+This test verifies incremental demand and cancellation at the observed publisher boundary. It does not prove the database read strictly two documents, skipped prefetching, or closed the cursor instantaneously. Drivers apply their own batching and buffering; inspect resources, commands, or connections separately to draw conclusions about underlying infrastructure.
 
-Nếu service dùng `flatMap`, không mặc định thứ tự đầu ra còn giống đầu vào. Chỉ dùng assertion thứ tự khi hợp đồng bảo đảm thứ tự. Với tập kết quả không có sort, so sánh theo tập hoặc multiset phù hợp, đồng thời vẫn kiểm tra số lượng để không che bản ghi trùng.
+If a service uses `flatMap`, do not assume output order still matches input order. Assert order only when the contract guarantees order. For unordered result sets, compare as sets or multisets while still checking item counts so duplicates are not masked.
 
-### 8.3. Empty, error và fallback
+### 8.3. Empty, Error, and Fallback Paths
 
-Tại lớp service, thêm test cho các nhánh độc lập:
+At the service layer, add tests for independent branches:
 
-- Query không có entity và service chuyển sang kết quả “không tìm thấy”.
-- Query phát lỗi store và service giữ hoặc ánh xạ lỗi theo hợp đồng.
-- Fallback chỉ được subscribe khi nhánh chính rỗng.
-- Subscriber hủy trước khi nhánh tiếp theo hoàn tất.
+- Query yields no entity and the service translates it into a "not found" result.
+- Query emits a store error and the service preserves or maps the error per contract.
+- Fallback publisher is subscribed to only when the primary branch is empty.
+- Subscriber cancels before the next branch completes.
 
-`PublisherProbe` có thể giúp xác minh một publisher thay thế có được subscribe hay không; `TestPublisher` giúp điều khiển tín hiệu của nguồn giả. Đây là công cụ cho logic phối hợp publisher, không phải sự thay thế cho integration với store. Các công cụ được giới thiệu trong [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
+`PublisherProbe` helps verify whether an alternative publisher was subscribed to; `TestPublisher` controls signals from a fake source. These are tools for publisher-orchestration logic, not substitutes for real store integration tests. These utilities are introduced in [Reactor Testing](https://projectreactor.io/docs/core/release/reference/testing.html).
 
-Đừng dùng `onErrorResume(error -> Mono.empty())` chỉ để test xanh. Nó có thể biến sự cố store thành kết quả “không tồn tại” và làm sai hợp đồng nghiệp vụ.
+Never add `onErrorResume(error -> Mono.empty())` just to make tests pass. It can turn store outages into "not found" results and silently violate business contracts.
 
-## 9. Reactor Context và auditor
+## 9. Reactor Context and Auditor
 
-Context gắn với subscriber và được đọc theo vị trí operator trong chuỗi. Nó phù hợp để truyền dữ liệu ngữ cảnh qua reactive pipeline; một field singleton chứa “người dùng hiện tại” không cung cấp sự cô lập đó. Cơ chế `contextWrite` và `deferContextual` được giải thích trong [Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
+Context attaches to the subscriber and is read according to operator position in the chain. It suits propagating contextual data through reactive pipelines; a singleton field holding "current user" cannot provide that isolation. `contextWrite` and `deferContextual` mechanics are explained in [Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
 
-Ví dụ sau kiểm tra riêng adapter đọc auditor. Nó chưa kiểm chứng callback auditing của MongoDB:
+The following example tests only the auditor-reading adapter. It does not yet verify MongoDB's auditing callbacks:
 
 ```java
 import java.time.Duration;
@@ -500,13 +500,13 @@ class AuditorContextTest {
 }
 ```
 
-Trong integration mở rộng, đăng ký auditor provider vào cấu hình auditing thực tế, lưu entity dưới các context khác nhau rồi đọc lại metadata. Nếu luồng ứng dụng đổi scheduler hoặc có nhiều yêu cầu đồng thời, kiểm thử cả các đường đó. Test adapter ở trên cho thấy cách đọc context và chính sách empty của adapter, chưa tự chứng minh toàn bộ ứng dụng không rò rỉ context.
+In extended integration tests, register the auditor provider in the real auditing configuration, save entities under different contexts, and read metadata back. If the application switches schedulers or runs concurrent requests, test those paths as well. The adapter test above demonstrates context reading and empty-context policy for the adapter; it does not prove the entire application never leaks context.
 
-## 10. Thời gian ảo dành cho operator thời gian
+## 10. Virtual Time for Time-Based Operators
 
-Với logic retry, timeout hoặc delay ở lớp phối hợp, thời gian ảo giúp kiểm thử mà không chờ đủ thời gian thực. Publisher và operator thời gian cần được tạo bên trong supplier của `withVirtualTime` để dùng scheduler ảo phù hợp.
+For retry, timeout, or delay logic at the orchestration layer, virtual time allows testing without waiting in real time. Publishers and time operators must be constructed inside the `withVirtualTime` supplier so they use the virtual scheduler.
 
-Ví dụ này mô phỏng một thao tác đọc thất bại tạm thời hai lần rồi thành công. Nó không thực hiện I/O database:
+This example simulates a read operation failing transiently twice before succeeding. It performs no database I/O:
 
 ```java
 import java.io.IOException;
@@ -543,56 +543,56 @@ class ReadRetryTest {
 }
 ```
 
-Hai lần retry cộng với lần gọi đầu tạo tối đa ba attempt. Trong ứng dụng, còn cần test lỗi không được retry, hết số lần retry và việc cancel làm dừng kịch bản. Không áp retry ghi một cách máy móc: sau lỗi mạng, kết quả ghi trước đó có thể chưa rõ; cần thiết kế idempotency và phân loại lỗi tương ứng.
+Two retries plus the initial call produce up to three attempts. In an application, also test non-retryable errors, retry exhaustion, and cancellation stopping the sequence. Never apply write retries mechanically: after a network error, the outcome of a previous write may be ambiguous; design idempotency and error classification accordingly.
 
-Thời gian ảo không tăng tốc MongoDB, mạng hoặc driver chạy theo tài nguyên ngoài scheduler được thay thế. Cách dùng supplier và các giới hạn của virtual time nằm trong [Reactor Testing: Manipulating Time](https://projectreactor.io/docs/core/release/reference/testing.html#_manipulating_time).
+Virtual time does not accelerate MongoDB, the network, or drivers running on resources outside the substituted scheduler. Supplier usage and virtual-time limits are covered in [Reactor Testing: Manipulating Time](https://projectreactor.io/docs/core/release/reference/testing.html#_manipulating_time).
 
-## 11. Đo hiệu năng với workload cụ thể
+## 11. Measuring Performance on a Concrete Workload
 
-### 11.1. Đặt câu hỏi đo
+### 11.1. Framing the Measurement Question
 
-Không dùng một test tích hợp mất 300 ms để kết luận repository “nhanh” hay “chậm”. Cần biết khoảng đo chứa khởi động context, mở kết nối, tạo index, query, mapping hay toàn bộ response.
+Do not take a 300 ms integration test and conclude a repository is "fast" or "slow". Know whether the measured interval covers context startup, connection opening, index creation, query execution, mapping, or the full response.
 
-Một kế hoạch đo cho danh sách thẻ có thể gồm:
+A measurement plan for the card list might include:
 
-| Chiều workload | Giá trị cần mô tả |
+| Workload dimension | Values to specify |
 | --- | --- |
-| Quy mô | Số tenant, số thẻ mỗi tenant và phân bố tenant lớn/nhỏ. |
-| Độ chọn lọc | Tỷ lệ thẻ PUBLISHED và tỷ lệ query không có kết quả. |
-| Dạng dữ liệu | Độ dài tiêu đề, field lớn và quan hệ/value object nếu có. |
-| Đường đọc | Entity đầy đủ, projection, trang đầu và trang sâu. |
-| Tải đồng thời | Số yêu cầu đang xử lý, tốc độ phát yêu cầu và pool kết nối. |
-| Môi trường | Phiên bản ứng dụng, driver, store, index, CPU, RAM và vị trí mạng. |
-| Khoảng đo | Từ subscription đến tín hiệu kết thúc hoặc từ yêu cầu API đến response đầy đủ. |
+| Scale | Number of tenants, cards per tenant, and large/small tenant distribution. |
+| Selectivity | Share of `PUBLISHED` cards and share of empty-result queries. |
+| Data shape | Title length, large fields, and relations/value objects if any. |
+| Read path | Full entity, projection, first page, and deep pages. |
+| Concurrency | Active requests, arrival rate, and connection pool size. |
+| Environment | App version, driver, store, indexes, CPU, RAM, and network topology. |
+| Measurement span | From subscription to terminal signal, or from API request to full response. |
 
-Các giá trị trên là đầu vào của thí nghiệm, không phải số đo đã có. Chọn workload gần nhu cầu vận hành rồi giữ nó ổn định khi so sánh thay đổi.
+These parameters are experiment inputs, not existing measurements. Pick a workload close to operational needs and keep it constant when comparing changes.
 
-### 11.2. Chờ thực thi xong trước khi ghi nhận thời gian
+### 11.2. Await Execution Completion Before Recording Time
 
-Đối với luồng reactive, đo thời gian tạo `Flux` thường chỉ đo assembly. Muốn đo đường query, phải subscribe và quan sát đủ số phần tử cùng terminal signal theo kịch bản.
+For reactive streams, timing `Flux` creation typically measures only assembly. To measure query execution, subscribe and observe the expected items and terminal signal for the scenario.
 
-Nếu chỉ quan sát phần tử đầu tiên, hãy gọi metric đó là thời gian đến phần tử đầu tiên. Nếu hủy sau hai phần tử, kết quả không phải thời gian đọc xong toàn bộ tập dữ liệu. Ghi riêng số lần thành công, lỗi, timeout và cancel; bỏ các lỗi khỏi thống kê độ trễ sẽ làm bức tranh quá lạc quan.
+If you observe only the first element, label that metric time-to-first-item. If you cancel after two elements, the result is not total read time for the dataset. Record counts of successes, errors, timeouts, and cancellations separately; excluding failures from latency statistics creates overly optimistic numbers.
 
-Không thu tất cả dữ liệu vào một danh sách chỉ để đo nếu use case thực tế là streaming. Việc đó đổi áp lực bộ nhớ và hành vi backpressure của workload.
+Do not collect all items into a list solely for timing if the real use case is streaming. Doing so alters memory pressure and backpressure behavior of the workload.
 
-### 11.3. Bộ chỉ số nên đọc cùng nhau
+### 11.3. Metrics to Read Together
 
-- Độ trễ trung vị và các phân vị như p95, p99, kèm số mẫu và thời gian chạy.
-- Throughput thành công trong điều kiện tải đã mô tả.
-- Tỷ lệ lỗi, timeout và request bị hủy.
-- Thời gian chờ pool, số kết nối, bộ nhớ, CPU và tài nguyên store.
-- Số query/command, dữ liệu truyền và chi phí mapping khi cần giải thích nút thắt.
+- Median latency and percentiles such as p95 and p99, alongside sample size and run duration.
+- Successful throughput under the described load conditions.
+- Rates of errors, timeouts, and cancelled requests.
+- Pool wait times, active connections, memory, CPU, and store resources.
+- Query/command counts, transferred payload, and mapping overhead when explaining bottlenecks.
 
-Một vài lần chạy không cho ước lượng p99 ổn định. Tách warm-up khỏi khoảng đo, chạy đủ mẫu và lặp thí nghiệm trong điều kiện tương đương. Nếu dùng tải đóng với số request đồng thời cố định, báo rõ mô hình đó; khi hệ thống chậm, nguồn phát tải cũng có thể tự chậm theo.
+A handful of runs will not yield stable p99 estimates. Separate warm-up from the measurement window, collect enough samples, and repeat experiments under equivalent conditions. If using closed-loop load with fixed concurrency, document that model explicitly; when the system slows down, the load generator slows down as well.
 
-Ngưỡng `verify(Duration...)` dùng để chặn test treo không thay cho SLO của sản phẩm. Performance regression cần ngưỡng có căn cứ từ baseline, mức nhiễu môi trường và mục tiêu vận hành.
+A `verify(Duration...)` guard used to prevent hung tests is not a substitute for a production SLO. Performance regression checks need thresholds grounded in baselines, environment noise, and operational goals.
 
-## 12. Quan sát query plan và index
+## 12. Inspecting Query Plans and Indexes
 
-Với truy vấn tenant + state rồi sort theo title + ID, một index ứng viên trong ví dụ MongoDB là:
+For a query filtering on tenant + state and sorting by title + ID, a candidate index in the MongoDB example is:
 
 ```javascript
-// Chỉ áp dụng trong môi trường thực hành do người học chuẩn bị.
+// Apply only in the practice environment prepared by the learner.
 db.capstone_cards.createIndex({
     tenantId: 1,
     state: 1,
@@ -601,9 +601,9 @@ db.capstone_cards.createIndex({
 });
 ```
 
-Trong raw document MongoDB, property ID được ánh xạ thành `_id`; do đó query raw và index dùng tên lưu trữ. Index trên là ứng viên để thử nghiệm, không phải kết luận tối ưu cho mọi collation, phân bố dữ liệu hoặc dạng query.
+In raw MongoDB documents, the ID property maps to `_id`; hence raw queries and indexes use the storage field name. The index above is a candidate to experiment with, not a guarantee of optimality across all collations, data distributions, or query shapes.
 
-Có thể xem kế hoạch cho một query tương ứng:
+You can inspect the execution plan for a corresponding query:
 
 ```javascript
 db.capstone_cards
@@ -614,46 +614,46 @@ db.capstone_cards
     .explain("executionStats");
 ```
 
-Khi triển khai thực hành, xác nhận raw field và biểu diễn enum đúng với mapping thực tế. Đối chiếu số kết quả trả về, số document/key được xem xét, cách dùng index và sort. Cấu trúc explain có thể thay đổi giữa các phiên bản; ý nghĩa quan sát cơ bản được trình bày tại [MongoDB: Interpret Explain Plan Results](https://www.mongodb.com/docs/manual/tutorial/analyze-query-plan/).
+When running the practice, confirm raw field names and enum representations match actual mappings. Compare returned document count, examined keys/documents, index usage, and in-memory sorting. Explain output structures can vary across versions; baseline interpretation is covered in [MongoDB: Interpret Explain Plan Results](https://www.mongodb.com/docs/manual/tutorial/analyze-query-plan/).
 
-Không đặt assertion mọi query phải có đúng một tên stage ở một vị trí JSON cố định nếu mục tiêu thực sự là kiểm soát chi phí. Planner và cấu trúc kế hoạch có thể thay đổi dù hành vi vẫn đúng. Thay vào đó, giữ workload, đọc kế hoạch và dùng chỉ số có quan hệ rõ với yêu cầu hiệu năng.
+Do not assert that every query must have an exact stage name at a fixed JSON path if the real goal is controlling cost. Planners and plan shapes can evolve even while behavior remains sound. Instead, keep the workload fixed, inspect plans, and track metrics tied directly to performance requirements.
 
-Trang offset sâu có thể đòi hỏi nhiều công việc hơn trang đầu; có index không loại bỏ mọi chi phí offset. Nếu use case thường duyệt rất sâu, cân nhắc query theo khóa/cursor được store hỗ trợ và kiểm tra các trường sort, giá trị trùng cùng hành vi khi dữ liệu thay đổi.
+Deep offset pages can require substantially more work than the first page; having an index does not eliminate all offset cost. If a use case frequently traverses very deep pages, evaluate store-supported key/cursor queries and test sort fields, duplicates, and mutating-data behavior.
 
-Nếu API tự ghép `content` từ một query và `total` từ query đếm khác, đo cả hai. Hai query riêng không tự tạo snapshot nhất quán khi có ghi xen kẽ. Khi không cần tổng số, một hợp đồng chỉ cung cấp nội dung và thông tin còn trang sau có thể phù hợp hơn, nhưng phải được thiết kế và kiểm thử riêng.
+If an API combines `content` from one query and `total` from a separate count query, measure both. Two separate queries do not automatically create a consistent snapshot under interleaved writes. When totals are unnecessary, a contract returning only content and whether a next page exists may fit better, though it must be designed and tested separately.
 
-## 13. Giữ bộ test đáng tin cậy
+## 13. Keeping the Test Suite Reliable
 
-Các dấu hiệu sau thường làm suite xanh nhưng bằng chứng yếu:
+The following patterns often produce green suites with weak evidence:
 
-| Cách kiểm tra | Vấn đề | Cách cải thiện |
+| Practice | Problem | Improvement |
 | --- | --- | --- |
-| Chỉ `expectNextCount(3)` | Không biết đó là ba ID nào | Kiểm tra nội dung và phạm vi dữ liệu. |
-| Expected lấy từ query đang test | Lỗi bị lặp lại ở cả actual và expected | Xây expected độc lập từ fixture. |
-| Dataset chỉ có một tenant | Query bỏ điều kiện tenant vẫn qua | Thêm dữ liệu đối chứng khác tenant. |
-| Tên tiêu đề đều khác nhau | Không phát hiện sort thiếu khóa phụ | Thêm tiêu đề trùng, chèn lệch thứ tự. |
-| Ngủ để chờ callback | Phụ thuộc tốc độ máy và lịch chạy | Dùng tín hiệu hoàn tất hoặc thời gian ảo phù hợp. |
-| `subscribe()` không chờ | Assertion chạy trước I/O và mất lỗi | Xác minh publisher cuối với giới hạn chờ. |
-| Dọn dữ liệu chưa subscribe | Fixture cũ vẫn còn trong store | Chờ cleanup hoàn tất như một publisher. |
-| Rollback được giả định | Transaction không bao phủ subscription | Xác nhận scope thực tế hoặc cô lập fixture. |
-| Chỉ đo assembly publisher | Không đo query thực thi | Đo đường subscription theo terminal signal. |
-| Chỉ dùng mock repository | Bỏ qua parser, converter và store | Bổ sung integration cho các hợp đồng cần store. |
+| Only `expectNextCount(3)` | Does not verify which three IDs arrived | Assert exact content and data scope. |
+| Expected built from query under test | Bugs replicate identically in actual and expected | Build expected values independently from fixtures. |
+| Single-tenant dataset | Queries dropping the tenant predicate still pass | Add distractor records for another tenant. |
+| All titles are distinct | Misses missing tie-breaker sort keys | Add duplicate titles and insert out of order. |
+| Sleeping to await callbacks | Depends on machine speed and scheduling | Use completion signals or virtual time appropriately. |
+| `subscribe()` without waiting | Assertions finish before I/O and miss errors | Verify the final publisher with a timeout bound. |
+| Cleanup publisher not subscribed | Stale fixtures linger in the store | Await cleanup completion as a publisher. |
+| Assumed rollback | Transaction does not cover reactive subscription | Confirm real scope or isolate fixtures. |
+| Measuring only publisher assembly | Never measures query execution | Measure subscription path to terminal signal. |
+| Only mocking repositories | Skips query parser, converters, and store | Add integration tests for store-backed contracts. |
 
-Nếu bật chạy song song, không chia sẻ các field fixture mutable giữa nhiều test method bằng một test instance dùng chung mà chưa có biện pháp cô lập. Prefix ngẫu nhiên giúp tách dữ liệu, nhưng không sửa được race do chính test ghi đè `tenant` của nhau.
+If parallel test execution is enabled, never share mutable fixture fields across multiple test methods on a shared test instance without isolation. Random prefixes isolate stored records, but cannot fix races where tests overwrite each other's `tenant` field.
 
-Khi test thất bại, phân loại theo giai đoạn: tạo context, seed dữ liệu, subscribe, query, mapping, assertion hay cleanup. Lưu thông tin fixture và lỗi đủ để tái hiện, tránh chỉ tăng timeout cho đến khi test qua.
+When a test fails, classify by phase: context creation, seeding, subscription, query, mapping, assertion, or cleanup. Preserve enough fixture and error details to reproduce failures rather than blindly raising timeouts until the test passes.
 
-## 14. Tiêu chí hoàn thành bài thực hành
+## 14. Practice Completion Criteria
 
-Bài thực hành hoàn thành khi có thể đưa ra bằng chứng cho các yêu cầu sau:
+This practice is complete when you can present evidence for the following requirements:
 
-1. Model và biên API có test cho dữ liệu hợp lệ, thiếu, rỗng và những giới hạn nghiệp vụ đã công bố.
-2. Repository integration kiểm tra lưu–đọc, không tìm thấy, lọc đúng phạm vi và các cập nhật cần version.
-3. Phân trang được thử ở nhiều ranh giới kích thước; thứ tự có khóa phụ và expected result độc lập.
-4. Projection và converter được kiểm tra qua mapping thật nếu ứng dụng sử dụng chúng.
-5. Auditing có nguồn thời gian/danh tính kiểm soát được và có test chính sách thiếu context.
-6. Reactive test kiểm tra giá trị, terminal signal, lỗi, demand và cancellation theo đường gọi liên quan.
-7. Fixture được cô lập và cleanup được chờ hoàn tất; kết quả không phụ thuộc thứ tự chạy test.
-8. Báo cáo hiệu năng nêu workload, môi trường, cách đo, lỗi và giới hạn kết luận; query plan được dùng khi cần giải thích chi phí.
+1. Model and API boundaries have tests for valid, missing, blank, and published business constraints.
+2. Repository integration tests verify save–read round trips, not-found behavior, scope filtering, and versioned updates.
+3. Pagination is tested across size boundaries with secondary tie-breaker sorting and independent expected results.
+4. Projections and converters are verified through real mappings whenever used by the application.
+5. Auditing uses a controllable time/identity source and tests missing-context policies.
+6. Reactive tests verify emitted values, terminal signals, errors, demand, and cancellation along relevant call paths.
+7. Fixtures are isolated and cleanup is awaited to completion; outcomes do not depend on test execution order.
+8. Performance reports document workload, environment, measurement method, error counts, and scope limitations; query plans are used where needed to explain cost.
 
-Một bộ kiểm thử tốt làm rõ lời hứa nào đã được kiểm chứng và lời hứa nào còn cần bằng chứng ở tầng khác. Trong Spring Data Commons, cùng một abstraction có thể được nhiều store hiện thực; vì vậy hợp đồng nghiệp vụ, semantics của module và dữ liệu đo thực tế cần được đối chiếu cùng nhau.
+A strong test suite clarifies which promises have been verified and which still require evidence at another layer. In Spring Data Commons, the same abstraction can be implemented by multiple stores; hence business contracts, module semantics, and actual measurements must all be evaluated together.

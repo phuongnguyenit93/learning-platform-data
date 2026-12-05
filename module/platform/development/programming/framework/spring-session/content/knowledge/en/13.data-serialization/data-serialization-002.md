@@ -1,12 +1,12 @@
-# Java Serialization, JSON và các đánh đổi về kích thước, tương thích
+# Java Serialization, JSON, and Trade-offs in Size and Compatibility
 
-Spring Session lưu các attribute của `HttpSession` vào kho dữ liệu để request ở instance khác có thể đọc lại. Trước khi ghi, các giá trị này phải được tuần tự hóa thành dạng dữ liệu mà Redis hoặc kho lưu trữ có thể giữ; khi đọc, chúng phải được giải tuần tự hóa thành kiểu mà ứng dụng hiểu được. Lựa chọn Java Serialization hay JSON ảnh hưởng đến kích thước session, tốc độ đọc/ghi, khả năng tương thích khi triển khai phiên bản mới và rủi ro bảo mật.
+Spring Session stores `HttpSession` attributes in a data store so requests handled by other instances can read them back. Before writing, these values must be serialized into a format that Redis or the storage backend can persist; when reading, they must be deserialized into types the application understands. Choosing between Java Serialization and JSON affects session size, read/write speed, compatibility when deploying new versions, and security risks.
 
-Trong ứng dụng Spring Session Redis, cấu hình mặc định thường dùng Java/JDK serialization cho đối tượng session. Có thể thay serializer mặc định bằng JSON thông qua bean `springSessionDefaultRedisSerializer`. Quyết định này cần được đưa ra cùng thiết kế kiểu attribute, cách quản lý phiên bản dữ liệu và chiến lược triển khai nhiều instance. Serializer không chỉ là chi tiết kỹ thuật của Redis: một instance mới phải đọc được session do instance cũ đã ghi, ít nhất trong khoảng thời gian hai phiên bản cùng hoạt động.
+In a Spring Session Redis application, the default configuration typically uses Java/JDK serialization for session objects. You can replace the default serializer with JSON through the `springSessionDefaultRedisSerializer` bean. This decision should be made alongside designing attribute types, managing data versions, and planning multi-instance deployments. The serializer is not just a Redis implementation detail: a new instance must be able to read sessions written by an old instance, at least during the window when both versions are active.
 
-## 1. Vì sao session cần tuần tự hóa?
+## 1. Why Does a Session Need Serialization?
 
-Trong một request, ứng dụng làm việc với đối tượng Java như `HttpSession`, DTO hoặc collection. Redis không lưu trực tiếp đối tượng Java đang nằm trong heap của JVM. Spring Session chuyển các attribute thành byte hoặc cấu trúc dữ liệu phù hợp, lưu vào Redis, rồi tạo lại giá trị khi request sau đọc session.
+During a request, the application works with Java objects such as `HttpSession`, DTOs, or collections. Redis does not directly store live Java objects residing on the JVM heap. Spring Session converts attributes into bytes or an appropriate data structure, stores them in Redis, and reconstructs the values when a subsequent request reads the session.
 
 ```mermaid
 flowchart LR
@@ -15,24 +15,24 @@ flowchart LR
     C --> D[Serializer]
     D --> E[(Redis)]
     E --> F[Deserializer]
-    F --> G[Session attributes trong request sau]
+    F --> G[Session attributes in next request]
 ```
 
-Ví dụ, controller lưu một `CheckoutContext` vào session. Ở request tiếp theo, một instance khác có thể tải session từ Redis và khôi phục `CheckoutContext`. Điều này chỉ thành công nếu instance ghi và instance đọc dùng định dạng tương thích, cùng hiểu kiểu dữ liệu và các trường cần thiết.
+For example, a controller stores a `CheckoutContext` in the session. On the next request, another instance may load the session from Redis and restore `CheckoutContext`. This succeeds only if the writing instance and reading instance use compatible formats and agree on the data types and required fields.
 
-Có ba khái niệm cần phân biệt:
+Three concepts should be distinguished:
 
-- **Serialization:** chuyển đối tượng hoặc giá trị trong bộ nhớ thành byte/biểu diễn lưu trữ.
-- **Deserialization:** đọc biểu diễn lưu trữ và tái tạo giá trị/đối tượng.
-- **Schema hoặc cấu trúc dữ liệu:** quy ước về tên trường, kiểu, phiên bản và ý nghĩa của dữ liệu đã lưu.
+- **Serialization:** converting in-memory objects or values into bytes or a storage representation.
+- **Deserialization:** reading a stored representation and reconstructing values or objects.
+- **Schema or data structure:** conventions for field names, types, versions, and the meaning of stored data.
 
-Serializer không làm cho dữ liệu trở thành dữ liệu nghiệp vụ bền vững. Session vẫn có thể hết hạn, bị xóa khi logout hoặc bị loại bỏ theo chính sách Redis. Dữ liệu cần tồn tại lâu dài phải được lưu trong cơ sở dữ liệu nghiệp vụ.
+A serializer does not turn session data into durable business data. Sessions can still expire, be deleted on logout, or be evicted according to Redis policy. Data that must persist long-term belongs in a business database.
 
-## 2. Java Serialization hoạt động như thế nào?
+## 2. How Does Java Serialization Work?
 
-Java Serialization là cơ chế chuẩn của Java để chuyển đối tượng thuộc lớp triển khai `java.io.Serializable` thành luồng byte. Khi dùng `JdkSerializationRedisSerializer`, dữ liệu được mã hóa theo định dạng serialization của Java và có thể được tái tạo thành đối tượng tương ứng ở JVM khác.
+Java Serialization is Java's standard mechanism for converting an object of a class implementing `java.io.Serializable` into a byte stream. When using `JdkSerializationRedisSerializer`, data is encoded in Java's serialization format and can be reconstructed into matching objects in another JVM.
 
-Một lớp đơn giản có thể được lưu trong session như sau:
+A simple class can be stored in a session as follows:
 
 ```java
 import java.io.Serial;
@@ -71,46 +71,46 @@ public class CheckoutContext implements Serializable {
 }
 ```
 
-Lưu đối tượng vào session:
+Saving the object into the session:
 
 ```java
 CheckoutContext context = new CheckoutContext("cart-1024", "standard", 2);
 session.setAttribute("checkout.context", context);
 ```
 
-Với Java Serialization, các đối tượng nằm trong object graph cần tuần tự hóa phải tương thích với cơ chế serialization. Nếu một thuộc tính tham chiếu đến đối tượng không thể tuần tự hóa, thao tác lưu có thể thất bại với `NotSerializableException`. Vì vậy, không nên đưa entity JPA, proxy lazy, stream, socket, connection hoặc đối tượng gắn với tài nguyên runtime vào session.
+With Java Serialization, every object in the serialized object graph must be compatible with the serialization mechanism. If an attribute references a non-serializable object, the save operation can fail with `NotSerializableException`. Therefore, do not put JPA entities, lazy proxies, streams, sockets, connections, or objects tied to runtime resources into the session.
 
-### Vai trò của `serialVersionUID`
+### Role of `serialVersionUID`
 
-`serialVersionUID` định danh phiên bản serialization của một lớp. Khi giải tuần tự hóa, JVM so sánh UID trong dữ liệu đã lưu với UID của lớp hiện tại. Nếu không tương thích, có thể phát sinh `InvalidClassException`.
+`serialVersionUID` identifies the serialization version of a class. During deserialization, the JVM compares the UID in the stored data with the UID of the current class. If they are incompatible, an `InvalidClassException` may be thrown.
 
-Nên khai báo UID tường minh thay vì để JVM tự tính từ cấu trúc lớp. Nếu không khai báo, một thay đổi tưởng như nhỏ trong khai báo lớp có thể làm UID được tính tự động thay đổi và khiến session cũ không đọc được.
+You should explicitly declare the UID instead of letting the JVM compute it from the class structure. Without an explicit declaration, a seemingly minor change to the class definition can alter the auto-computed UID and make old sessions unreadable.
 
 ```java
 @Serial
 private static final long serialVersionUID = 1L;
 ```
 
-Giữ nguyên UID không đảm bảo mọi thay đổi cấu trúc đều tương thích. Ví dụ, đổi kiểu một trường, thay đổi quan hệ lớp hoặc thay đổi ý nghĩa dữ liệu vẫn có thể gây lỗi hoặc tạo giá trị sai. UID chỉ là một phần của cơ chế kiểm tra tương thích, không thay thế kiểm thử dữ liệu cũ.
+Keeping the UID unchanged does not guarantee that every structural change is compatible. For instance, changing a field's type, altering class relationships, or changing the meaning of data can still cause errors or produce incorrect values. The UID is only part of the compatibility check, not a substitute for testing with legacy data.
 
-### Thay đổi lớp và dữ liệu cũ
+### Class Changes and Legacy Data
 
-Java Serialization có một số quy tắc tương thích cho thay đổi lớp, nhưng cần đánh giá từng trường hợp:
+Java Serialization has compatibility rules for class evolution, though each case must be evaluated carefully:
 
-- Thêm trường mới thường cho phép lớp mới đọc dữ liệu cũ; trường mới nhận giá trị mặc định nếu dữ liệu cũ không có trường đó.
-- Xóa trường có thể được lớp mới bỏ qua khi đọc dữ liệu cũ.
-- Đổi tên lớp hoặc package thường làm dữ liệu cũ không còn tìm thấy lớp tương ứng.
-- Đổi kiểu trường hoặc thay đổi cấu trúc kế thừa có thể làm deserialization thất bại.
-- Thay đổi `serialVersionUID` có thể gây `InvalidClassException`.
-- Thay đổi ý nghĩa của trường mà vẫn giữ cùng kiểu có thể đọc thành công nhưng dữ liệu mang nghĩa cũ.
+- Adding a new field generally allows the new class to read old data; the new field receives its default value when missing from old data.
+- Removing a field can be ignored by the new class when reading old data.
+- Renaming a class or package usually causes old data to fail to locate the corresponding class.
+- Changing a field's type or modifying the inheritance hierarchy can cause deserialization to fail.
+- Changing `serialVersionUID` can trigger `InvalidClassException`.
+- Changing the semantic meaning of a field while keeping the same type may succeed syntactically, yet the data still carries the old meaning.
 
-Ví dụ, phiên cũ chứa `currentStep = 2` nhưng phiên bản mới diễn giải số 2 thành một bước nghiệp vụ khác. JVM có thể đọc thành công, nhưng ứng dụng vẫn xử lý sai. Tương thích cú pháp không đồng nghĩa tương thích ngữ nghĩa.
+For example, an old session contains `currentStep = 2`, while the new version interprets `2` as a different business step. The JVM may read it without error, yet the application processes it wrongly. Syntactic compatibility does not equal semantic compatibility.
 
-## 3. JSON serialization
+## 3. JSON Serialization
 
-JSON biểu diễn dữ liệu bằng object, array, string, number, boolean và `null`. Nó dễ quan sát hơn byte stream của Java Serialization và có thể được đọc bằng nhiều ngôn ngữ. JSON thường phù hợp khi session attribute có cấu trúc rõ ràng, dùng DTO nhỏ và cần hỗ trợ triển khai nhiều phiên bản ứng dụng.
+JSON represents data using objects, arrays, strings, numbers, booleans, and `null`. It is easier to inspect than Java Serialization byte streams and can be read across multiple languages. JSON is typically well suited when session attributes have a clear structure, use small DTOs, and need to support multi-version deployments.
 
-Ví dụ JSON cho `CheckoutContext`:
+JSON example for `CheckoutContext`:
 
 ```json
 {
@@ -120,11 +120,11 @@ Ví dụ JSON cho `CheckoutContext`:
 }
 ```
 
-JSON không tự lưu thông tin đầy đủ về lớp Java cần khôi phục. Khi dùng một serializer cho nhiều kiểu attribute khác nhau, cần quy ước type metadata hoặc dùng cấu trúc dữ liệu có kiểu được xác định trước. Nếu serializer ghi tên lớp Java vào JSON, đổi package hoặc đổi tên lớp cũng có thể ảnh hưởng đến việc đọc dữ liệu cũ.
+JSON does not inherently preserve full information about which Java class to restore. When using one serializer for multiple attribute types, you need conventions for type metadata or data structures with predetermined types. If the serializer writes Java class names into JSON, renaming packages or classes can also break reading old data.
 
-### JSON với DTO có cấu trúc ổn định
+### JSON with Structurally Stable DTOs
 
-Nên dùng các DTO nhỏ, chỉ chứa dữ liệu cần cho request tiếp theo:
+Use small DTOs containing only the data required for the next request:
 
 ```java
 public record CheckoutContextJson(
@@ -135,13 +135,13 @@ public record CheckoutContextJson(
 }
 ```
 
-Trường `schemaVersion` giúp ứng dụng nhận biết định dạng dữ liệu đã lưu. Khi cấu trúc thay đổi, có thể viết logic chuyển đổi từ phiên bản cũ sang phiên bản mới hoặc khôi phục một giá trị mặc định an toàn.
+A `schemaVersion` field helps the application recognize the format of stored data. When the structure evolves, you can write conversion logic from older versions to the new version or fall back to a safe default.
 
-Jackson có thể chuyển DTO thành JSON và đọc JSON thành kiểu được chỉ định. Với kiểu cố định, serializer có thể biết chính xác lớp đích. Tuy nhiên, Spring Session thường lưu nhiều attribute có kiểu khác nhau trong cùng session, nên cấu hình serializer tổng quát cần xử lý thông tin kiểu một cách an toàn.
+Jackson can convert DTOs to JSON and read JSON into a specified type. With a fixed target type, the serializer knows the exact destination class. However, Spring Session commonly stores attributes of varying types in the same session, so a general-purpose serializer configuration must handle type information safely.
 
-## 4. Cấu hình JSON serializer cho Spring Session Redis
+## 4. Configuring a JSON Serializer for Spring Session Redis
 
-Trong Spring Session Redis, có thể cung cấp bean `RedisSerializer<Object>` với tên `springSessionDefaultRedisSerializer` để thay serializer mặc định dùng cho attribute. Ví dụ cơ bản:
+In Spring Session Redis, you can provide a `RedisSerializer<Object>` bean named `springSessionDefaultRedisSerializer` to replace the default attribute serializer. Basic example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -159,15 +159,15 @@ class SessionSerializationConfiguration {
 }
 ```
 
-Bean có tên chính xác `springSessionDefaultRedisSerializer` được Spring Session Redis nhận diện trong cấu hình tương ứng. `GenericJackson2JsonRedisSerializer` được thiết kế cho các giá trị có kiểu khác nhau và sử dụng thông tin kiểu để tái tạo đối tượng. Cách cấu hình chi tiết và API serializer có thể thay đổi theo phiên bản Spring Data Redis/Spring Session; cần dùng phiên bản đồng bộ với Spring Boot của ứng dụng.
+A bean with the exact name `springSessionDefaultRedisSerializer` is recognized by Spring Session Redis in the corresponding configuration. `GenericJackson2JsonRedisSerializer` is designed for values of mixed types and uses type information to reconstruct objects. Detailed configuration options and serializer APIs may vary across Spring Data Redis/Spring Session versions; align with your application's Spring Boot version.
 
-Nếu dùng JSON serializer tổng quát, hãy hiểu rõ cách type metadata được tạo và đọc. Deserialization đa hình có thể trở thành rủi ro nếu dữ liệu Redis có thể bị người không đáng tin cậy ghi vào. Khi tự cấu hình `ObjectMapper` và polymorphic typing, hãy giới hạn kiểu được phép bằng validator/allowlist cho các DTO cần thiết; không bật default typing không giới hạn cho mọi lớp trên classpath.
+If using a general JSON serializer, make sure you understand how type metadata is generated and read. Polymorphic deserialization can pose security risks if untrusted parties can write to Redis. When configuring `ObjectMapper` and polymorphic typing manually, restrict allowed types with a validator/allowlist for the required DTOs; do not enable unrestricted default typing for all classes on the classpath.
 
-Ví dụ trên dùng constructor mặc định để minh họa điểm mở rộng của Spring Session, không phải khuyến nghị bỏ qua chính sách bảo mật kiểu dữ liệu. Với hệ thống có yêu cầu kiểm soát chặt, nên xây dựng serializer có allowlist rõ ràng, chỉ hỗ trợ các kiểu attribute đã định nghĩa và kiểm thử các payload không được phép.
+The example above uses the default constructor to illustrate the Spring Session extension point, not as a recommendation to bypass type security policies. In systems with strict security controls, build a serializer with an explicit allowlist supporting only defined attribute types and test against disallowed payloads.
 
-### Cấu hình serializer với Spring Boot
+### Configuring the Serializer with Spring Boot
 
-Trong Spring Boot, có thể khai báo cùng bean trong một lớp `@Configuration`; auto-configuration Spring Session Redis sẽ dùng bean có tên quy ước nếu phiên bản đang dùng hỗ trợ điểm mở rộng đó:
+In Spring Boot, you can declare the same bean in a `@Configuration` class; Spring Session Redis auto-configuration picks up the conventionally named bean if the version in use supports that extension point:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -185,100 +185,100 @@ class SessionJsonConfiguration {
 }
 ```
 
-Không cần khai báo `@EnableRedisHttpSession` chỉ để thay serializer trong ứng dụng Boot đã dùng auto-configuration. Nếu cấu hình session thủ công, đặt bean serializer trong application context mà Redis session repository sử dụng. Không tạo nhiều bean cùng tên hoặc nhiều repository với serializer khác nhau một cách vô tình.
+You do not need `@EnableRedisHttpSession` solely to override the serializer in a Spring Boot app that already uses auto-configuration. If configuring sessions manually, place the serializer bean in the application context used by the Redis session repository. Avoid inadvertently creating multiple beans with the same name or multiple repositories with different serializers.
 
-## 5. So sánh Java Serialization và JSON
+## 5. Comparing Java Serialization and JSON
 
-Không có định dạng nào tốt nhất cho mọi ứng dụng. Lựa chọn cần dựa trên kiểu attribute, quy mô session, thời gian tồn tại của dữ liệu và cách triển khai phiên bản.
+No format is optimal for every application. Your choice should be based on attribute types, session scale, data lifetime, and version deployment strategy.
 
-| Tiêu chí | Java/JDK Serialization | JSON |
+| Criterion | Java/JDK Serialization | JSON |
 |---|---|---|
-| Dạng lưu | Byte stream nhị phân | Văn bản có cấu trúc |
-| Khả năng quan sát | Khó đọc trực tiếp | Dễ đọc và kiểm tra hơn |
-| Phụ thuộc Java class | Cao; cần lớp tương thích khi đọc | Có thể giảm phụ thuộc nếu dùng schema DTO ổn định |
-| Metadata kiểu | Gắn với cơ chế Java Serialization | Cần kiểu đích hoặc type metadata khi có nhiều kiểu |
-| Tương thích thay đổi lớp | Phụ thuộc UID và quy tắc serialization | Phụ thuộc tên trường, kiểu dữ liệu và chính sách schema |
-| Kích thước | Nhị phân nhưng có overhead object graph/class descriptor | Có thể lớn do tên trường và ký tự; có thể nén |
-| Đa ngôn ngữ | Không thuận tiện | Dễ tích hợp với hệ thống khác |
-| Rủi ro chính | Deserialization gadget và phụ thuộc lớp | Polymorphic deserialization và schema/type mismatch |
-| Phù hợp | Ứng dụng Java đồng nhất, lớp ổn định, thời gian lưu ngắn | DTO có cấu trúc, cần quan sát và kiểm soát schema |
+| Storage format | Binary byte stream | Structured text |
+| Observability | Hard to read directly | Easier to read and inspect |
+| Java class coupling | High; requires compatible classes when reading | Coupling can be reduced using stable DTO schemas |
+| Type metadata | Built into the Java Serialization mechanism | Needs target types or type metadata when supporting multiple types |
+| Class evolution compatibility | Depends on UID and serialization rules | Depends on field names, data types, and schema policy |
+| Size | Binary, but has object graph/class descriptor overhead | Can be larger due to field names and punctuation; compressible |
+| Cross-language | Not convenient | Easy to integrate with other systems |
+| Primary risks | Deserialization gadgets and class coupling | Polymorphic deserialization and schema/type mismatches |
+| Best suited for | Homogeneous Java apps, stable classes, short retention | Structured DTOs, observability needs, controlled schemas |
 
-JSON không mặc nhiên nhỏ hơn hoặc nhanh hơn Java Serialization. Tên trường lặp lại có thể làm JSON lớn hơn; Java Serialization cũng có metadata và tham chiếu object graph. Hiệu năng phụ thuộc kích thước object, số lượng attribute, serializer, CPU, network và Redis. Hãy đo trên dữ liệu thật thay vì chọn theo cảm giác.
+JSON is not automatically smaller or faster than Java Serialization. Repeated field names can make JSON larger; Java Serialization also carries metadata and object graph references. Performance depends on object size, attribute count, serializer implementation, CPU, network, and Redis. Measure with realistic data rather than guessing.
 
-## 6. Kích thước session và chi phí Redis
+## 6. Session Size and Redis Overhead
 
-Mỗi session được lưu có chi phí bộ nhớ, network và thao tác serialize/deserialize. Một session lớn làm tăng:
+Every stored session incurs memory, network, and serialize/deserialize costs. A large session increases:
 
-- Dung lượng Redis cần cấp phát.
-- Byte truyền giữa application instance và Redis.
-- CPU để serialize và deserialize.
-- Thời gian đọc/ghi ở request.
-- Thời gian replication, backup và phục hồi dữ liệu.
-- Nguy cơ vượt giới hạn kích thước request/response hoặc làm tăng latency đột biến.
+- Redis memory capacity required.
+- Bytes transferred between application instances and Redis.
+- CPU spent serializing and deserializing.
+- Request read/write latency.
+- Replication, backup, and recovery duration.
+- Risk of hitting request/response limits or causing latency spikes.
 
-Ví dụ, lưu toàn bộ giỏ hàng với hàng trăm dòng, entity sản phẩm và ảnh nhúng trong session sẽ tốn kém hơn nhiều so với lưu một `cartId`. Session nên giữ ngữ cảnh cần thiết cho request kế tiếp, còn dữ liệu nghiệp vụ có cấu trúc lớn nên nằm trong database hoặc object storage.
+For example, storing an entire shopping cart with hundreds of line items, product entities, and embedded images in the session is far costlier than storing a single `cartId`. Sessions should hold only the context needed for subsequent requests, while large structured business data should stay in a database or object storage.
 
-### Nên đo gì?
+### What Should Be Measured?
 
-Khi so sánh serializer, đo ít nhất:
+When comparing serializers, measure at least:
 
-1. Kích thước byte sau serialization của một session điển hình và session lớn.
-2. Thời gian serialize/deserialize ở mức percentile phù hợp.
-3. CPU của application instance khi tải tăng.
-4. Redis memory usage và lượng dữ liệu truyền qua mạng.
-5. Tác động khi có nhiều session được đọc/ghi đồng thời.
-6. Tác động của việc thêm trường hoặc thay đổi cấu trúc DTO.
+1. Serialized byte size for typical and large sessions.
+2. Serialization/deserialization latency at relevant percentiles.
+3. Application instance CPU under increasing load.
+4. Redis memory usage and network bandwidth consumed.
+5. Impact under concurrent reads/writes of many sessions.
+6. Impact of adding fields or modifying DTO structures.
 
-Compression có thể giảm byte truyền và dung lượng, nhưng làm tăng CPU và có thể tăng latency. Chỉ bật khi số liệu đo cho thấy lợi ích rõ ràng. Tránh nén các payload rất nhỏ vì overhead có thể lớn hơn phần tiết kiệm.
+Compression can reduce transferred bytes and memory footprint, but increases CPU usage and may increase latency. Enable it only when metrics demonstrate clear benefits. Avoid compressing tiny payloads where overhead exceeds savings.
 
-## 7. Tương thích khi triển khai nhiều phiên bản
+## 7. Multi-Version Deployment Compatibility
 
-Trong rolling deployment, instance cũ và instance mới có thể chạy đồng thời. Cả hai cùng đọc/ghi session trong Redis. Một session do phiên bản mới ghi có thể được request chuyển đến instance cũ đọc ngay sau đó. Nếu hai phiên bản không hiểu cùng định dạng, người dùng có thể gặp lỗi ngẫu nhiên tùy load balancer chuyển request đến instance nào.
+During rolling deployments, old and new instances may run concurrently. Both read and write sessions in Redis. A session written by the new version can immediately be read by an old instance on the next request. If the two versions do not understand the same format, users may experience intermittent errors depending on which instance the load balancer routes the request to.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart TD
-    O[Instance phiên bản cũ] --> R[(Redis session store)]
-    N[Instance phiên bản mới] --> R
-    O -->|Ghi định dạng V1| R
-    N -->|Đọc V1 và V2| R
-    N -->|Ghi định dạng V2| R
-    O -->|Phải đọc được V2 trong giai đoạn rolling| R
+    O[Old version instance] --> R[(Redis session store)]
+    N[New version instance] --> R
+    O -->|Writes V1 format| R
+    N -->|Reads V1 and V2| R
+    N -->|Writes V2 format| R
+    O -->|Must read V2 during rolling window| R
 ```
 
-Trước khi rollout, xác định phiên bản nào có thể ghi và phiên bản nào có thể đọc từng schema. Một chiến lược an toàn thường gồm:
+Before rolling out, determine which version can write and which version can read each schema. A safe strategy typically involves:
 
-1. **Mở rộng khả năng đọc trước:** triển khai phiên bản có thể đọc cả dữ liệu cũ và mới, nhưng vẫn ghi định dạng cũ.
-2. **Chuyển đổi ghi:** sau khi tất cả instance cũ không còn phục vụ request, cho phiên bản mới ghi định dạng mới.
-3. **Thu hẹp hỗ trợ cũ:** chỉ bỏ logic đọc định dạng cũ sau khi session cũ đã hết hạn hoặc được chuyển đổi.
+1. **Expand reading capability first:** deploy a version that can read both old and new data, while still writing the old format.
+2. **Switch writing:** once all old instances stop serving traffic, enable the new version to write the new format.
+3. **Contract legacy support:** remove old-format reading logic only after old sessions have expired or been migrated.
 
-Đây là cách triển khai expand/contract. Với session có TTL ngắn, có thể chọn để session cũ tự hết hạn nếu trải nghiệm cho phép. Với session dài hạn, cần migration hoặc logic đọc nhiều phiên bản lâu hơn.
+This is the expand/contract deployment pattern. For sessions with short TTLs, you may let old sessions expire naturally if user experience allows. For long-lived sessions, migration or longer multi-version reader support is needed.
 
-### Không đổi serializer giữa các instance đang chạy
+### Never Swap Serializers Across Running Instances
 
-Nếu instance A dùng JDK serialization còn instance B dùng JSON serializer, hai bên không thể mặc định đọc cùng byte payload. Không nên chuyển serializer ngay trong một rolling deployment mà không có chiến lược tương thích. Các lựa chọn gồm:
+If instance A uses JDK serialization while instance B uses a JSON serializer, neither can read the other's byte payloads by default. Do not switch serializers mid-rolling-deployment without a compatibility plan. Options include:
 
-- Dùng một giai đoạn chuyển tiếp có khả năng đọc cả định dạng cũ và mới.
-- Dùng namespace Redis mới cho serializer mới, sau đó chuyển client theo kế hoạch.
-- Buộc người dùng đăng nhập lại và xóa session cũ nếu chấp nhận được.
-- Để session cũ hết TTL trước khi đổi serializer, nếu thời hạn và yêu cầu sản phẩm cho phép.
+- Using a transition phase capable of reading both old and new formats.
+- Using a new Redis namespace for the new serializer and migrating clients on a schedule.
+- Forcing users to re-authenticate and clearing old sessions if acceptable.
+- Waiting for old sessions' TTL to expire before switching serializers, if lifetime and product requirements permit.
 
-Không chỉ đổi serializer bean rồi giả định dữ liệu cũ sẽ tự chuyển đổi. Redis không biết byte cũ được tạo bằng serializer nào nếu ứng dụng không có metadata hoặc cơ chế phân biệt.
+Never simply swap the serializer bean and assume old data converts automatically. Redis does not know which serializer produced old bytes unless the application tracks metadata or a distinguishing mechanism.
 
-## 8. Thiết kế attribute để dễ tương thích
+## 8. Designing Attributes for Compatibility
 
-Để session dễ được đọc qua nhiều phiên bản, nên lưu DTO nhỏ, có cấu trúc ổn định và ít phụ thuộc vào lớp nội bộ:
+To make sessions easy to read across versions, store small DTOs with stable structures and minimal dependency on internal classes:
 
-- Chỉ lưu trường cần cho bước tiếp theo; tránh lưu toàn bộ entity hoặc object graph.
-- Ưu tiên kiểu dữ liệu cơ bản, enum có giá trị ổn định, chuỗi, số và DTO riêng.
-- Tránh đổi tên package/lớp của kiểu Java được serialize trong thời gian session còn tồn tại.
-- Với JSON, dùng tên trường ổn định và quy định rõ cách xử lý trường mới, trường bị thiếu và trường không còn dùng.
-- Thêm `schemaVersion` khi có nhiều định dạng cần hỗ trợ.
-- Không lưu trực tiếp proxy Hibernate, lazy collection, đối tượng request/response hoặc bean Spring.
-- Không lưu thông tin bí mật không cần thiết; serializer không phải biện pháp mã hóa.
+- Store only fields required for the next step; avoid storing full entities or object graphs.
+- Prefer primitive/basic types, enums with stable values, strings, numbers, and dedicated DTOs.
+- Avoid renaming packages or classes of serialized Java types while sessions remain active.
+- With JSON, use stable field names and clearly define how new, missing, and deprecated fields are handled.
+- Include a `schemaVersion` when multiple formats must be supported.
+- Never directly store Hibernate proxies, lazy collections, request/response objects, or Spring beans.
+- Avoid storing unnecessary secrets; serialization is not encryption.
 
-Ví dụ DTO có version:
+Example of a versioned DTO:
 
 ```java
 public record CheckoutSessionData(
@@ -289,67 +289,67 @@ public record CheckoutSessionData(
 }
 ```
 
-Khi đọc dữ liệu, ứng dụng có thể xử lý `step == null` như giá trị mặc định của schema cũ. Nếu schema version không được hỗ trợ, nên kết thúc luồng checkout và yêu cầu khôi phục từ database thay vì đoán nội dung.
+When reading data, the application can treat `step == null` as the default from an older schema. If a schema version is unsupported, terminate the checkout flow and recover state from the database rather than guessing.
 
-## 9. Các kiểu dữ liệu thường gây lỗi
+## 9. Common Problematic Data Types
 
-| Giá trị trong session | Rủi ro | Hướng xử lý |
+| Session Value | Risk | Mitigation |
 |---|---|---|
-| Entity JPA | Proxy lazy, quan hệ vòng, trạng thái stale | Lưu ID và đọc lại entity từ database |
-| `HibernateProxy`/lazy collection | Phụ thuộc session persistence và không serialize ổn định | Chuyển sang DTO trước khi lưu |
-| Đối tượng không `Serializable` với JDK serializer | `NotSerializableException` | Dùng DTO phù hợp hoặc serializer hỗ trợ kiểu đó |
-| Đối tượng có class/package thường xuyên đổi | Dữ liệu cũ không tìm thấy kiểu | Dùng DTO ổn định hoặc quản lý migration |
-| Collection mutable lớn | Kích thước và chi phí ghi tăng; khó nhận biết thay đổi sâu | Giữ mã tham chiếu, cập nhật attribute rõ ràng |
-| `LocalDateTime`, `Instant`, enum | Cần định dạng/serializer nhất quán | Đăng ký module ngày giờ và quy ước enum ổn định |
-| Class từ thư viện bên ngoài | Nâng cấp thư viện có thể đổi cấu trúc | Chuyển thành DTO của ứng dụng |
+| JPA entities | Lazy proxies, circular references, stale state | Store the ID and reload the entity from the database |
+| `HibernateProxy`/lazy collections | Tied to persistence session and serializes unreliably | Map to a DTO before storing |
+| Non-`Serializable` objects with JDK serializer | `NotSerializableException` | Use a suitable DTO or a serializer supporting that type |
+| Objects with frequently renamed classes/packages | Old data cannot resolve the type | Use stable DTOs or manage migrations |
+| Large mutable collections | Higher size and write cost; deep mutations hard to detect | Keep a reference ID and update attributes explicitly |
+| `LocalDateTime`, `Instant`, enums | Require consistent formatting/serializer rules | Register Java Time modules and keep enum conventions stable |
+| Third-party library classes | Library upgrades may alter structure | Map into application-owned DTOs |
 
-Đối với ngày giờ, nên chọn kiểu biểu diễn có timezone rõ ràng như `Instant` cho timestamp tuyệt đối. Với JSON, cấu hình module Jackson phù hợp để serialize/deserialize Java Time. Không dựa vào định dạng ngày giờ mặc định có thể khác giữa cấu hình ObjectMapper.
+For date/time values, choose types with explicit timezone semantics such as `Instant` for absolute timestamps. With JSON, configure the appropriate Jackson module to serialize/deserialize Java Time. Do not rely on default date formats that may differ across `ObjectMapper` configurations.
 
-## 10. Bảo mật khi deserialization
+## 10. Deserialization Security
 
-Deserialization biến dữ liệu đã lưu thành đối tượng có thể được ứng dụng thực thi hoặc sử dụng. Nếu kẻ tấn công có thể ghi payload vào Redis hoặc làm giả dữ liệu đầu vào mà serializer chấp nhận, một số cơ chế deserialization đa hình có thể tạo rủi ro nghiêm trọng.
+Deserialization turns stored data into objects that the application may execute or consume. If an attacker can write payloads to Redis or forge inputs accepted by the serializer, certain polymorphic deserialization mechanisms can create severe security vulnerabilities.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Bảo vệ Redis bằng mạng riêng, xác thực, ACL và TLS khi phù hợp.
-- Không cho client ghi trực tiếp dữ liệu session vào Redis.
-- Không dùng Java native deserialization cho dữ liệu đến từ nguồn không tin cậy.
-- Với JSON đa hình, giới hạn subtype bằng allowlist; tránh bật default typing không giới hạn.
-- Chỉ serialize các kiểu DTO đã biết, không cho phép tùy ý tạo đối tượng từ class name do payload cung cấp.
-- Cập nhật Spring, Spring Data Redis, Jackson và các thư viện liên quan khi có bản vá bảo mật.
-- Không coi việc dữ liệu được lưu trong Redis là bằng chứng rằng nó luôn đáng tin cậy; Redis có thể bị truy cập trái phép hoặc dữ liệu có thể bị hỏng.
+- Protect Redis using private networking, authentication, ACLs, and TLS where appropriate.
+- Never allow clients to write session data directly into Redis.
+- Do not use Java native deserialization on data from untrusted sources.
+- With polymorphic JSON, constrain subtypes with an allowlist; avoid enabling unrestricted default typing.
+- Only serialize known DTO types; never allow arbitrary object instantiation from payload-supplied class names.
+- Keep Spring, Spring Data Redis, Jackson, and related libraries updated with security patches.
+- Never treat data residing in Redis as proof of trustworthiness; Redis can be compromised or data corrupted.
 
-Java Serialization có lịch sử các lỗ hổng gadget chain trong hệ sinh thái Java. JSON cũng không tự động an toàn nếu dùng polymorphic type metadata để khởi tạo các kiểu tùy ý. Chọn JSON không loại bỏ nhu cầu kiểm soát kiểu được deserialize.
+Java Serialization has a history of gadget-chain vulnerabilities in the Java ecosystem. JSON is not automatically safe either if polymorphic type metadata allows instantiating arbitrary types. Choosing JSON does not eliminate the need to control deserializable types.
 
-## 11. Lỗi serialization và hành vi request
+## 11. Serialization Errors and Request Behavior
 
-Lỗi serialize có thể xuất hiện khi session được lưu ở cuối request hoặc ngay lúc attribute thay đổi tùy `FlushMode`. Lỗi deserialize có thể xảy ra khi request đọc session chứa payload không tương thích. Các biểu hiện thường gặp gồm:
+Serialization errors can surface when the session is saved at the end of a request or immediately upon attribute mutation depending on `FlushMode`. Deserialization errors can occur when a request reads a session containing an incompatible payload. Common symptoms include:
 
-- `NotSerializableException`: object graph chứa kiểu không hỗ trợ Java Serialization.
-- `InvalidClassException`: lớp hiện tại không tương thích với dữ liệu JDK Serialization đã lưu, thường liên quan `serialVersionUID` hoặc cấu trúc lớp.
-- Jackson mapping/type error: JSON không khớp kiểu đích, thiếu module hoặc type metadata không hợp lệ.
-- `ClassNotFoundException`: JVM không có lớp được ghi trong payload cũ.
-- Lỗi serializer khi thay đổi dependency hoặc cấu hình giữa các instance.
+- `NotSerializableException`: the object graph contains a type unsupported by Java Serialization.
+- `InvalidClassException`: the current class is incompatible with stored JDK Serialization data, typically due to `serialVersionUID` or class structure differences.
+- Jackson mapping/type error: JSON does not match the target type, lacks a required module, or has invalid type metadata.
+- `ClassNotFoundException`: the JVM lacks the class referenced in an old payload.
+- Serializer failures when dependencies or configurations diverge across instances.
 
-Không nên bắt mọi exception rồi âm thầm tạo session rỗng vì có thể che giấu lỗi dữ liệu và tạo trạng thái đăng nhập khó dự đoán. Hãy ghi log an toàn, gắn correlation ID, phân biệt lỗi Redis với lỗi payload và quyết định có yêu cầu người dùng đăng nhập lại hay khôi phục dữ liệu từ nguồn chuẩn.
+Do not catch all exceptions and silently create an empty session, as that hides data corruption and creates unpredictable login states. Log safely with correlation IDs, distinguish Redis connectivity failures from payload errors, and decide whether to prompt re-authentication or restore data from the authoritative source.
 
-## 12. Kiểm thử serializer và dữ liệu qua phiên bản
+## 12. Testing Serializers and Cross-Version Data
 
-Một bộ kiểm thử tốt không chỉ xác nhận serializer đọc được đối tượng vừa ghi trong cùng JVM. Cần kiểm tra khả năng tương thích giữa dữ liệu được tạo ở phiên bản trước và đọc ở phiên bản hiện tại.
+A solid test suite does more than verify that a serializer can read back an object just written within the same JVM. You need to verify compatibility between data created by an earlier version and read by the current version.
 
-Các kiểm thử nên có:
+Recommended tests include:
 
-1. Round-trip: serialize rồi deserialize các kiểu attribute thực tế.
-2. Kích thước: đo byte của session điển hình và session lớn.
-3. Dữ liệu cũ: dùng fixture được tạo từ phiên bản ứng dụng trước để đọc bằng phiên bản mới.
-4. Dữ liệu mới: xác nhận phiên bản cũ có thể đọc payload mới trong giai đoạn rolling nếu thiết kế yêu cầu.
-5. Trường thiếu/thừa: kiểm tra JSON khi thêm hoặc bỏ trường.
-6. Kiểu không hợp lệ: xác nhận serializer từ chối payload hoặc subtype không nằm trong allowlist.
-7. Kiểu khó: kiểm tra ngày giờ, enum, collection, null và object graph lồng nhau.
-8. Redis integration: ghi session ở instance A và đọc ở instance B với cùng serializer/namespace.
-9. Rollback: xác nhận phiên bản cũ có thể đọc dữ liệu đã được ghi trong giai đoạn chuyển tiếp, hoặc có kế hoạch xóa session rõ ràng.
+1. Round-trip: serialize and deserialize realistic attribute types.
+2. Size: measure bytes of typical and large sessions.
+3. Legacy data: read fixtures generated by the previous application version using the new version.
+4. Forward compatibility: confirm the old version can read new payloads during a rolling window if required by design.
+5. Missing/extra fields: test JSON behavior when fields are added or removed.
+6. Invalid types: confirm the serializer rejects payloads or subtypes outside the allowlist.
+7. Tricky types: test dates/times, enums, collections, nulls, and nested object graphs.
+8. Redis integration: write a session from instance A and read it from instance B with matching serializer/namespace.
+9. Rollback: confirm the old version can read data written during transition, or ensure a clear session-invalidation plan exists.
 
-Ví dụ kiểm thử round-trip với `RedisSerializer`:
+Example round-trip test with `RedisSerializer`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -377,48 +377,48 @@ class SessionSerializerTest {
 }
 ```
 
-Đây là ví dụ minh họa cho serializer và DTO tương thích với cấu hình Jackson đang dùng. Cần bổ sung module và allowlist type metadata theo chính sách bảo mật của ứng dụng. Test này chỉ chứng minh round-trip trong cùng cấu hình; nó không chứng minh tương thích giữa hai phiên bản. Để kiểm tra rolling deployment, cần lưu fixture từ bản cũ và đọc bằng serializer của bản mới.
+This illustrates a serializer and DTO compatible with the active Jackson setup. You must add modules and a type-metadata allowlist according to your application's security policy. This test only proves round-trip compatibility within the same configuration; it does not prove compatibility between two versions. To test rolling deployments, capture fixtures from the old version and read them with the new version's serializer.
 
-## 13. Lựa chọn theo tình huống
+## 13. Choosing by Scenario
 
-| Tình huống | Hướng lựa chọn |
+| Scenario | Recommended Approach |
 |---|---|
-| Ứng dụng Java đồng nhất, session ngắn, DTO ít thay đổi | Java Serialization có thể đáp ứng nếu lớp tương thích và kiểm soát deserialization tốt |
-| Cần quan sát payload và quản lý schema rõ | JSON với DTO ổn định, type handling có allowlist |
-| Có nhiều ngôn ngữ cùng đọc dữ liệu | JSON hoặc định dạng schema độc lập ngôn ngữ |
-| Rolling deployment nhiều phiên bản | Định dạng có chiến lược versioning và khả năng đọc chéo phiên bản |
-| Session lớn hoặc latency cao | Giảm attribute, đo payload và tối ưu serializer dựa trên số liệu |
-| Chỉ cần tham chiếu dữ liệu nghiệp vụ | Lưu ID trong session, dữ liệu chính ở database |
+| Homogeneous Java app, short sessions, rarely changing DTOs | Java Serialization can suffice if classes stay compatible and deserialization is well-controlled |
+| Need payload observability and explicit schema management | JSON with stable DTOs and allowlisted type handling |
+| Multiple languages reading session data | JSON or a language-independent schema format |
+| Multi-version rolling deployments | A format with a versioning strategy and cross-version readability |
+| Large sessions or high latency | Trim attributes, measure payloads, and optimize the serializer based on metrics |
+| Only referencing business data | Store IDs in the session and keep primary data in the database |
 
-Không chuyển serializer chỉ vì JSON dễ đọc hơn. Hãy xác định vấn đề cần giải quyết: khả năng tương thích, quan sát, kích thước, hiệu năng hay tích hợp đa ngôn ngữ. Sau đó tạo bộ fixture, đo dữ liệu thật và lên kế hoạch chuyển đổi session cũ.
+Do not switch serializers merely because JSON is human-readable. Identify the problem you are solving: compatibility, observability, size, performance, or polyglot integration. Then create fixtures, measure real data, and plan the transition for existing sessions.
 
-## 14. Quy trình triển khai thay đổi serializer
+## 14. Process for Rolling Out a Serializer Change
 
-Khi thay đổi từ JDK Serialization sang JSON hoặc thay cấu trúc attribute, có thể thực hiện theo quy trình:
+When migrating from JDK Serialization to JSON or changing attribute structures, follow this process:
 
-1. Liệt kê tất cả attribute hiện được lưu trong session và kiểu Java thực tế của chúng.
-2. Xác định attribute nào cần giữ, attribute nào có thể thay bằng ID tham chiếu.
-3. Thiết kế DTO và schema version cho định dạng mới.
-4. Viết kiểm thử đọc fixture cũ và round-trip định dạng mới.
-5. Xác định các phiên bản ứng dụng cùng tồn tại trong rolling deployment và khả năng đọc chéo của chúng.
-6. Chọn namespace mới, migration hoặc thời gian chờ TTL nếu không thể đọc hai định dạng trong cùng namespace.
-7. Triển khai theo hướng reader tương thích trước, writer chuyển đổi sau.
-8. Theo dõi lỗi deserialize, kích thước session, Redis memory và latency sau rollout.
-9. Chỉ bỏ hỗ trợ định dạng cũ khi session cũ đã hết hạn hoặc được chuyển đổi an toàn.
+1. Inventory all attributes currently stored in sessions and their actual Java types.
+2. Decide which attributes to retain and which can be replaced with reference IDs.
+3. Design DTOs and schema versions for the new format.
+4. Write tests that read old fixtures and round-trip the new format.
+5. Identify which application versions coexist during rolling deployment and verify their cross-readability.
+6. Choose a new namespace, a migration strategy, or a TTL wait period if two formats cannot coexist in the same namespace.
+7. Deploy compatible readers first, then switch writers.
+8. Monitor deserialization errors, session sizes, Redis memory, and latency after rollout.
+9. Remove legacy format support only after old sessions expire or are safely migrated.
 
-Nếu không thể bảo đảm tương thích, có thể chủ động hết hạn session cũ và yêu cầu người dùng đăng nhập lại. Đây là lựa chọn sản phẩm cần cân nhắc, nhưng thường an toàn hơn việc để một số request thất bại ngẫu nhiên vì serializer không đọc được payload.
+If compatibility cannot be guaranteed, you may proactively expire old sessions and require users to log in again. This is a product trade-off to weigh carefully, though it is generally safer than letting random requests fail because a serializer cannot read existing payloads.
 
-## 15. Nguyên tắc thiết kế
+## 15. Design Principles
 
-- Giữ session nhỏ và chỉ lưu dữ liệu cần cho các request tiếp theo.
-- Dùng DTO ổn định thay vì entity JPA, proxy hoặc object graph lớn.
-- Với Java Serialization, khai báo `serialVersionUID` tường minh và kiểm thử class evolution.
-- Với JSON, quản lý tên trường, kiểu dữ liệu, schema version và type metadata.
-- Không bật polymorphic deserialization không giới hạn; dùng allowlist kiểu tin cậy.
-- Đo kích thước và thời gian serialize/deserialize trên payload thực tế.
-- Đảm bảo mọi instance trong giai đoạn rolling có thể đọc dữ liệu do phiên bản còn lại ghi.
-- Không đổi serializer mà không có kế hoạch xử lý session cũ.
-- Bảo vệ Redis và không ghi session ID, cookie hoặc attribute nhạy cảm vào log.
-- Kiểm thử round-trip, fixture phiên bản cũ, rollback và lỗi dữ liệu không hợp lệ.
+- Keep sessions small and store only data required for subsequent requests.
+- Use stable DTOs instead of JPA entities, proxies, or large object graphs.
+- With Java Serialization, declare `serialVersionUID` explicitly and test class evolution.
+- With JSON, manage field names, data types, schema versions, and type metadata.
+- Never enable unrestricted polymorphic deserialization; use an allowlist of trusted types.
+- Measure serialized size and serialize/deserialize latency on realistic payloads.
+- Ensure every instance during a rolling window can read data written by the other version.
+- Never change serializers without a plan for existing sessions.
+- Secure Redis and never log session IDs, cookies, or sensitive attributes.
+- Test round-trips, legacy-version fixtures, rollbacks, and invalid payloads.
 
-Trong Spring Session, Java Serialization và JSON đều có thể dùng để lưu attribute vào Redis, nhưng mỗi định dạng có cách biểu diễn, rủi ro và quy tắc tương thích riêng. Java Serialization gắn chặt với lớp Java và `serialVersionUID`; JSON dễ quan sát và quản lý schema hơn nhưng cần xử lý kiểu đa hình an toàn. Thiết kế DTO nhỏ, kiểm soát kích thước và bảo đảm tương thích giữa các phiên bản mới là yếu tố quyết định để session hoạt động ổn định khi ứng dụng chạy nhiều instance.
+In Spring Session, both Java Serialization and JSON can persist attributes in Redis, yet each format carries distinct representations, risks, and compatibility rules. Java Serialization is tightly coupled to Java classes and `serialVersionUID`; JSON improves observability and schema governance but requires safe polymorphic type handling. Designing compact DTOs, controlling size, and ensuring cross-version compatibility are decisive factors for keeping sessions reliable across multi-instance deployments.

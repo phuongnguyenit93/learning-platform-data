@@ -1,60 +1,60 @@
-# Theo dõi tên công cụ, thời lượng và lỗi
+# Tracking Tool Name, Duration, and Errors
 
-Một trợ lý sử dụng Spring AI nhận yêu cầu: **“Kiểm tra trạng thái đơn DH-204 và chỉ tạo phiếu hỗ trợ nếu đơn giao thất bại.”** Model gọi `lookup_order`, sau đó có thể gọi `create_support_ticket` và cuối cùng viết câu trả lời. Nếu hệ thống chậm hoặc trả lời sai, bản ghi “tool called” là chưa đủ. Người vận hành cần biết **công cụ cụ thể nào đã thực thi**, **mỗi lần mất bao lâu**, **lỗi xảy ra ở giai đoạn nào** và **agent đã xử lý kết quả đúng chưa**.
+A Spring AI assistant receives a request: **"Check the status of order DH-204 and create a support ticket only if the delivery failed."** The model calls `lookup_order`, then possibly `create_support_ticket`, and finally writes an answer. If the system is slow or answers incorrectly, a "tool called" record is not enough. Operators need to know **which specific tool executed**, **how long each execution took**, **at which stage an error occurred**, and **whether the agent handled the result properly**.
 
-Bài học thuộc chương **Quan sát công cụ** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun hướng tới đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời dùng metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm khi thay đổi prompt, model hoặc pipeline. Trọng tâm của bài này là **theo dõi tên công cụ, thời lượng và lỗi tại từng lần thực thi**, từ đó thiết kế dashboard và quy trình điều tra đủ chính xác để hỗ trợ đánh giá chất lượng.
+This lesson belongs to the **Tool Observability** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module aims at evaluating Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; while using metrics, traces, cost, and latency to detect causes of degradation when changing prompts, models, or pipelines. The focus of this lesson is **tracking tool name, duration, and errors on each execution**, thereby designing dashboards and investigation workflows accurate enough to support quality evaluation.
 
-> **Nguyên tắc cốt lõi:** tên tool phải là **định danh chuẩn hóa**, thời lượng phải có **ranh giới đo rõ ràng**, và lỗi phải được **phân loại theo bản chất**. “Callback chạy thành công” **không đồng nghĩa** với “agent đã ra quyết định nghiệp vụ đúng”.
+> **Core principle:** the tool name must be a **canonical identifier**, duration must have **clear measurement boundaries**, and errors must be **classified by nature**. "Callback ran successfully" **is not synonymous** with "the agent made the right business decision".
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích sự khác nhau giữa **model đề xuất tool call**, **dispatch**, **callback attempt**, **logical operation** và **tool result**.
-2. Thiết kế trường `tool.name` canonical và phân biệt với tên do model tự viết, mô tả hiển thị, tên method Java và ID nghiệp vụ.
-3. Đặt ranh giới đo duration; dùng timer/observation để theo dõi **p50, p95, p99**, timeout và thời gian end-to-end.
-4. Phân loại **success, business rejection, validation error, dependency error, timeout, cancellation** và các lỗi chưa biết.
-5. Đo các chỉ số theo **callback attempts** và theo **logical operations** mà không đếm retry như những yêu cầu nghiệp vụ mới.
-6. Dùng Micrometer `Observation` và phương thức `@Tool` trong Spring AI để ghi tên tool, outcome, duration và exception một cách có kiểm soát.
-7. Tránh metric tags có cardinality cao, rò rỉ arguments, kết quả công cụ và exception messages.
-8. Nối metrics với traces, nhãn người và kiểm thử rule để chẩn đoán sự cố hoặc hồi quy trong tool-calling agent.
+1. Explain the differences between **model tool call proposal**, **dispatch**, **callback attempt**, **logical operation**, and **tool result**.
+2. Design a canonical `tool.name` field and distinguish it from model-generated names, display descriptions, Java method names, and business IDs.
+3. Set duration measurement boundaries; use timers/observations to monitor **p50, p95, p99**, timeouts, and end-to-end times.
+4. Classify **success, business rejection, validation error, dependency error, timeout, cancellation**, and unknown errors.
+5. Measure metrics by **callback attempts** and by **logical operations** without counting retries as new business requests.
+6. Use Micrometer `Observation` and `@Tool` methods in Spring AI to record tool name, outcome, duration, and exceptions in a controlled way.
+7. Avoid high-cardinality metric tags, leaking arguments, tool results, and exception messages.
+8. Connect metrics with traces, human labels, and rule checks to diagnose incidents or regressions in a tool-calling agent.
 
-## 2. Đơn vị nào đang được quan sát?
+## 2. Which Unit Is Being Observed?
 
-Spring AI có thể khai báo công cụ qua `@Tool`, `ToolCallback` hoặc các cách tích hợp tương ứng với phiên bản framework. Một lời gọi công cụ thường đi qua các giai đoạn:
+Spring AI can declare tools via `@Tool`, `ToolCallback`, or integration approaches corresponding to the framework version. A tool call typically passes through these stages:
 
 ```mermaid
 flowchart TD
-    U["Yêu cầu người dùng"] --> M["Model request"]
-    M --> P["Model đề xuất tool name + arguments"]
-    P --> D{"Dispatch: resolve và validate"}
-    D -->|Không hợp lệ| REJ["Dispatch rejected"]
-    D -->|Hợp lệ| S["Bắt đầu callback attempt"]
-    S --> C["Callback / service phụ thuộc"]
-    C --> O{"Kết thúc attempt"}
-    O -->|Response hợp lệ| R["Tool result gửi về model"]
-    O -->|Lỗi hoặc hủy| E["Outcome lỗi / retry / dừng"]
-    R --> NEXT["Model tiếp tục / câu trả lời cuối"]
+    U["User request"] --> M["Model request"]
+    M --> P["Model proposes tool name + arguments"]
+    P --> D{"Dispatch: resolve and validate"}
+    D -->|Invalid| REJ["Dispatch rejected"]
+    D -->|Valid| S["Start callback attempt"]
+    S --> C["Callback / dependent service"]
+    C --> O{"End attempt"}
+    O -->|Valid response| R["Tool result sent back to model"]
+    O -->|Error or cancelled| E["Error outcome / retry / stop"]
+    R --> NEXT["Model continues / final answer"]
 ```
 
-Đây là sơ đồ **logic**, không phải cam kết rằng mọi Spring AI version đều xuất đúng các spans như hình.
+This is a **logical** diagram, not a guarantee that every Spring AI version emits spans matching this exact shape.
 
-| Đơn vị | Ý nghĩa | Mẫu số nên dùng |
+| Unit | Meaning | Denominator to use |
 |---|---|---|
-| **Application request** | Một yêu cầu người dùng hoặc tác vụ agent | Số lượt người dùng/tác vụ |
-| **Model tool proposal** | Một yêu cầu gọi công cụ do model đề xuất | Số đề xuất có cấu trúc |
-| **Dispatch attempt** | Xác định công cụ, chuyển đổi/kiểm arguments, kiểm quyền | Số lần dispatch |
-| **Callback attempt** | Một lần mã công cụ thực sự được thực thi | Số attempts đã bắt đầu |
-| **Logical operation** | Một mục đích nghiệp vụ có thể gồm nhiều retries | Số thao tác nghiệp vụ |
-| **Tool result message** | Kết quả/lỗi được đưa lại vào vòng hội thoại model | Số thông điệp kết quả |
+| **Application request** | One user request or agent task | Number of user/task runs |
+| **Model tool proposal** | One tool call request suggested by the model | Number of structured proposals |
+| **Dispatch attempt** | Resolving tool, converting/validating arguments, checking permissions | Number of dispatches |
+| **Callback attempt** | One time tool code is actually executed | Number of started attempts |
+| **Logical operation** | One business goal that may span multiple retries | Number of business operations |
+| **Tool result message** | Result/error fed back into the model conversation loop | Number of result messages |
 
-Ví dụ model đề xuất một `lookup_order` nhưng arguments sai kiểu, bị từ chối **trước callback**: có một proposal và một dispatch rejection, nhưng **không có callback attempt**. Nếu một callback gọi API bị timeout rồi retry, có thể có **một proposal và hai callback attempts**.
+For example, the model proposes `lookup_order` with invalid argument types and is rejected **before the callback**: there is one proposal and one dispatch rejection, yet **zero callback attempts**. If a callback calls an API that times out and is retried, there can be **one proposal and two callback attempts**.
 
-Cần thống nhất các đơn vị này trước khi đặt tên metric. Nếu dashboard dùng từ “tool calls” cho cả đề xuất lẫn thực thi, tỷ lệ thành công sẽ có mẫu số không đáng tin.
+These units must be agreed upon before naming metrics. If a dashboard uses "tool calls" for both proposals and executions, the success rate will have an unreliable denominator.
 
-### 2.1. Tool được yêu cầu khác tool được thực thi
+### 2.1. Requested Tool Differs from Executed Tool
 
-Xét một chuỗi:
+Consider a sequence:
 
 ```text
 Model output:
@@ -69,97 +69,97 @@ Callback:
   lookupOrder("DH-204") -> {"deliveryStatus":"DELIVERED"}
 ```
 
-**Tên do model đề xuất** là dữ liệu đầu vào của dispatcher. **Tên công cụ chuẩn hóa** lấy từ registry/định nghĩa đã được ứng dụng quản lý. Không dùng một chuỗi tên tùy ý do model sinh làm metric tag khi việc resolve thất bại.
+The **model-suggested name** is input to the dispatcher. The **canonical tool name** comes from the application-managed registry/definition. Never put an arbitrary model-generated string into a metric tag when resolution fails.
 
-## 3. Theo dõi tên công cụ: canonical name thay cho chuỗi tự do
+## 3. Tracking Tool Name: Canonical Name Instead of Free-Form Strings
 
-Tên là chiều lọc quan trọng nhất trong dashboard tool observability. Nếu `lookup_order` chậm và `create_support_ticket` có lỗi, phải phân tích được từng nhóm mà không tạo hàng nghìn biến thể tên.
+Name is the most important filter dimension in a tool observability dashboard. If `lookup_order` is slow and `create_support_ticket` has errors, you must analyze each group without creating thousands of name variants.
 
-### 3.1. Tên nào nên dùng?
+### 3.1. Which Names Should Be Used?
 
-| Trường | Ví dụ | Nguồn đáng tin | Cách dùng |
+| Field | Example | Trusted source | Usage |
 |---|---|---|---|
-| `tool.name` | `lookup_order` | Registry/tool definition đã đăng ký | **Metric tag** nếu số lượng hữu hạn |
-| `tool.version` | `v2` | Cấu hình/schema version của ứng dụng | Tag có kiểm soát, log/trace |
-| `tool.kind` | `read` hoặc `write` | Metadata do ứng dụng khai báo | Tag tổng hợp hữu ích |
-| `java.method` | `OrderTools.lookupOrder` | Code/trace runtime | Thông tin điều tra nếu cần |
-| `proposedToolName` | `lookup_order_vip_free_text` | Model response | Không đưa trực tiếp vào metric tag |
-| `tool_call_id` | `call-abc` | Structured metadata của model nếu có | Log/trace, không phải metric tag |
-| `callbackInvocationId` | `inv-204-01` | Ứng dụng tạo cho mỗi attempt | Log/trace, không phải metric tag |
-| `orderId` | `DH-204` | Arguments nghiệp vụ | Không dùng làm metric tag |
+| `tool.name` | `lookup_order` | Registered registry/tool definition | **Metric tag** if finite |
+| `tool.version` | `v2` | Application config/schema version | Controlled tag, logs/traces |
+| `tool.kind` | `read` or `write` | Application-declared metadata | Useful aggregation tag |
+| `java.method` | `OrderTools.lookupOrder` | Runtime code/trace | Diagnostic detail if needed |
+| `proposedToolName` | `lookup_order_vip_free_text` | Model response | Do not put directly into metric tags |
+| `tool_call_id` | `call-abc` | Model structured metadata if present | Logs/traces, not a metric tag |
+| `callbackInvocationId` | `inv-204-01` | Application-generated per attempt | Logs/traces, not a metric tag |
+| `orderId` | `DH-204` | Business arguments | Do not use as a metric tag |
 
-Khi công cụ được đổi tên hoặc đổi schema, cần quyết định rõ **version nào là ranh giới thay đổi có ý nghĩa**. Ví dụ `lookup_order` ở `v1` chấp nhận `orderId` dạng chuỗi, `v2` kiểm tra định dạng nghiêm ngặt hơn. Việc phân tích theo `tool.version` có thể giải thích số lỗi validation tăng sau triển khai.
+When a tool is renamed or its schema changes, clearly decide **which version marks a meaningful boundary**. For example, `lookup_order` in `v1` accepts `orderId` as any string, while `v2` validates the format more strictly. Breakdown by `tool.version` can explain a rise in validation errors after deployment.
 
-### 3.2. Tên công cụ lạ phải có nhóm riêng
+### 3.2. Unknown Tool Names Must Have Their Own Bucket
 
-Một model có thể đề xuất `lookupOrder$$unknown_4628`. Nếu tên đó không có trong registry:
+A model might propose `lookupOrder$$unknown_4628`. If that name is not in the registry:
 
-- Ghi `dispatch.outcome=unknown_tool`;
-- Nếu cần thống kê, dùng `tool.name=unknown_tool` hoặc nhóm hữu hạn do hệ thống xác định;
-- Giữ chuỗi raw trong log/trace **chỉ khi an toàn và cần điều tra**, có giới hạn độ dài và quyền truy cập;
-- Không ghi một callback attempt nếu phần thực thi chưa bắt đầu.
+- Record `dispatch.outcome=unknown_tool`;
+- If statistics are needed, use `tool.name=unknown_tool` or a system-defined finite bucket;
+- Keep the raw string in logs/traces **only when safe and needed for investigation**, with length limits and access control;
+- Do not record a callback attempt if execution never started.
 
-Đây là cách ngăn **cardinality explosion** và giảm ảnh hưởng của dữ liệu không đáng tin lên hệ thống metrics.
+This prevents **cardinality explosion** and limits the impact of untrusted data on the metrics system.
 
-### 3.3. Đặt tên nhất quán với mục đích
+### 3.3. Naming Consistent with Purpose
 
-Một số tổ chức muốn tách:
+Some organizations prefer separating:
 
 ```text
-tool.name = "lookup_order"       // Công cụ logic
-tool.version = "v2"             // Phiên bản schema/triển khai
-tool.kind = "read"              // read hoặc write
-tool.outcome = "success"        // Kết quả chuẩn hóa
+tool.name = "lookup_order"       // Logical tool
+tool.version = "v2"             // Schema/implementation version
+tool.kind = "read"              // read or write
+tool.outcome = "success"        // Standardized outcome
 ```
 
-Không nên đổi `tool.name` theo từng `orderId`, vùng khách hàng, user prompt, tên workflow hay message của exception. Những chi tiết đó thuộc dữ liệu per-request hoặc phân đoạn được tổng hợp có chủ ý, không phải danh tính công cụ.
+Do not vary `tool.name` per `orderId`, customer region, user prompt, workflow name, or exception message. Those details belong to per-request data or intentionally aggregated segments, not tool identity.
 
-## 4. Đo thời lượng: đo đúng ranh giới
+## 4. Measuring Duration: Measure at the Right Boundary
 
-**Duration** là thời gian từ mốc bắt đầu đến mốc kết thúc đã được định nghĩa. Trong một agent có nhiều lớp, có nhiều loại latency khác nhau:
+**Duration** is the elapsed time from a defined start milestone to a defined end milestone. In a multi-layered agent, there are multiple types of latency:
 
-| Loại thời gian | Điểm bắt đầu | Điểm kết thúc |
+| Time type | Start point | End point |
 |---|---|---|
-| **Tool dispatch latency** | Bắt đầu resolve/parse/validate tool request | Callback bắt đầu hoặc dispatch bị từ chối |
-| **Callback attempt latency** | Trước khi thực thi phần mã callback | Callback trả response hoặc lỗi/hủy tại ranh giới đó |
-| **Downstream API latency** | Bắt đầu request HTTP/DB từ callback | Nhận response hoặc lỗi từ dependency |
-| **Logical operation latency** | Bắt đầu thao tác nghiệp vụ | Kết quả cuối sau retry/backoff, hoặc kết thúc thất bại |
-| **Agent request latency** | Bắt đầu request ứng dụng | Câu trả lời cuối/quyết định nghiệp vụ, bao gồm các vòng model/tool |
-| **Human review turnaround** | Ca được chuyển người | Được người phân xử | 
+| **Tool dispatch latency** | Start resolving/parsing/validating tool request | Callback starts or dispatch is rejected |
+| **Callback attempt latency** | Before executing the callback code | Callback returns a response or fails/cancels at that boundary |
+| **Downstream API latency** | Start HTTP/DB request from callback | Receive response or error from dependency |
+| **Logical operation latency** | Start business operation | Final result after retries/backoff, or terminal failure |
+| **Agent request latency** | Application request starts | Final answer/business decision, including model/tool rounds |
+| **Human review turnaround** | Case escalated to human | Resolved by human reviewer |
 
-Nếu đoạn callback gọi HTTP service bên trong, thời gian HTTP **nằm trong** callback duration ở đường đồng bộ. Không cộng cả callback và downstream spans vào tổng latency khi chúng lồng nhau.
+If the callback calls an HTTP service internally, the HTTP time **lies inside** the callback duration on the synchronous path. Do not add both callback and downstream spans into total latency when they are nested.
 
-### 4.1. Dùng timer hoặc monotonic clock
+### 4.1. Using a Timer or Monotonic Clock
 
-Khi tự đo Java, có thể dùng `System.nanoTime()` để tính **khoảng thời gian**, thay vì trừ hai `Instant.now()` có thể chịu ảnh hưởng từ đồng hồ hệ thống. Tuy nhiên, với Spring Boot/Micrometer, `Observation` hoặc `Timer` thường thuận tiện hơn vì đưa thời lượng vào hạ tầng đo lường và liên kết tracing theo cấu hình.
+When measuring manually in Java, you can use `System.nanoTime()` to compute **elapsed intervals**, instead of subtracting two `Instant.now()` calls which can be affected by system clock jumps. However, with Spring Boot/Micrometer, `Observation` or `Timer` is usually more convenient because it feeds durations into the metrics infrastructure and correlates traces per configuration.
 
-Đặt observation start **ngay trước công việc định đo** và stop **trong đường finally/completion phù hợp**. Nếu exception xuất hiện, vẫn phải stop và lưu outcome tương ứng.
+Place observation start **right before the work being measured** and stop **in the appropriate `finally`/completion path**. Even if an exception occurs, you must still stop it and record the corresponding outcome.
 
-### 4.2. Callback bất đồng bộ và job nền
+### 4.2. Async Callbacks and Background Jobs
 
-Giả sử `generate_report` chỉ đặt một job vào hàng đợi trong **30 ms** và trả `jobId`, trong khi job xử lý mất **4 phút**. Callback timer **30 ms là đúng** nếu phạm vi của nó chỉ là **thời gian enqueue**. Nó **không đại diện** cho thời gian báo cáo sẵn sàng.
+Suppose `generate_report` only enqueues a job in **30 ms** and returns `jobId`, while processing the job takes **4 minutes**. A **30 ms** callback timer is **accurate** if its scope is strictly **enqueue time**. It **does not represent** the time until the report is ready.
 
-Cần ghi riêng:
+Record separately:
 
-- `callback.duration`: từ nhận callback đến trả `jobId`;
-- `job.duration`: từ khi worker bắt đầu đến khi job hoàn tất;
-- `logicalOperation.duration`: từ yêu cầu ban đầu tới trạng thái hoàn tất nếu đó là điều người dùng quan tâm;
-- `jobId`/`logicalOperationId` trong log/trace để liên kết, không dùng làm metric tag.
+- `callback.duration`: from entering the callback until returning `jobId`;
+- `job.duration`: from when the worker starts until the job finishes;
+- `logicalOperation.duration`: from the initial request until the completed state if that is what users care about;
+- `jobId`/`logicalOperationId` in logs/traces for correlation, not as metric tags.
 
-Nếu callback trả một đối tượng reactive/future mà observation chỉ bọc **thời điểm tạo publisher**, duration có thể bị đo thấp. Với luồng bất đồng bộ, observation phải kết thúc tại **terminal signal** thích hợp hoặc có một observation khác đo giai đoạn chạy thật. Cần kiểm cách framework/provider xử lý async theo phiên bản cụ thể.
+If a callback returns a reactive/future object and the observation wraps only **publisher creation time**, duration can be severely under-measured. For async flows, the observation must stop on the appropriate **terminal signal** or a separate observation must measure the actual execution phase. Check how your specific framework/provider version handles async.
 
-## 5. Phân vị latency: p50, p95, p99 và throughput
+## 5. Latency Percentiles: p50, p95, p99, and Throughput
 
-Trung bình không cho thấy phần đuôi chậm. Hãy đo các phân vị:
+Averages hide the slow tail. Measure percentiles:
 
-- **p50**: giá trị trung vị của các duration.
-- **p95**: khoảng 95% các giá trị không vượt quá mốc được báo theo quy ước tính phân vị.
-- **p99**: quan sát đuôi rất chậm, thường nhạy với tải và timeout.
-- **Throughput**: số callback attempts hoặc logical operations hoàn tất mỗi đơn vị thời gian ở một mức tải cụ thể.
+- **p50**: median of the durations.
+- **p95**: approximately 95% of values do not exceed the reported threshold per the percentile calculation convention.
+- **p99**: observes the very slow tail, typically sensitive to load and timeouts.
+- **Throughput**: number of callback attempts or logical operations completed per unit time at a given load level.
 
-### 5.1. Ví dụ tính thủ công
+### 5.1. Manual Calculation Example
 
-Có 20 thời lượng callback (mili giây), đã sắp tăng:
+Given 20 callback durations (in milliseconds), sorted ascending:
 
 ```text
 40, 42, 45, 46, 49,
@@ -168,66 +168,66 @@ Có 20 thời lượng callback (mili giây), đã sắp tăng:
 80, 85, 100, 160, 900
 ```
 
-Nếu dùng quy ước **nearest-rank** cho bộ dữ liệu nhỏ:
+Using the **nearest-rank** convention for a small dataset:
 
 \[
 p_q = x_{\lceil qn\rceil},
 \]
 
-trong đó dữ liệu đã sắp xếp tăng dần và `x_k` là phần tử thứ k (đếm từ 1):
+where the data is sorted ascending and `x_k` is the k-th element (1-indexed):
 
 - `p50 = x10 = 60 ms`;
 - `p95 = x19 = 160 ms`;
 - `p99 = x20 = 900 ms`.
 
-Một callback cực chậm làm `p99` tăng mạnh trong ví dụ. Trong backend metrics thực tế, percentiles có thể được tính bằng histogram/ước lượng và **khác quy ước nearest-rank**; luôn nêu cách tính và cửa sổ thời gian.
+One extremely slow callback drives `p99` sharply higher in this example. In real metrics backends, percentiles may be computed via histograms/approximations and **differ from nearest-rank**; always state the calculation method and time window.
 
-### 5.2. Đo theo từng tool và theo toàn luồng
+### 5.2. Measuring per Tool and Across the Entire Flow
 
-Một dashboard phù hợp có thể hiển thị:
+A well-structured dashboard might display:
 
-| Phạm vi | Chỉ số | Câu hỏi |
+| Scope | Metrics | Question |
 |---|---|---|
-| `lookup_order` callback attempts | p50/p95/p99 duration | API tra cứu đang chậm? |
-| `create_support_ticket` callback attempts | p95 duration và error rate | API ghi dữ liệu có nghẽn hoặc lỗi? |
-| Logical operation sau retries | p95 end-to-end | Backoff có kéo dài thời gian xử lý? |
-| Agent request | p95 latency, model round count, tool call count | Người dùng phải chờ bao lâu? |
-| Model request | p95 latency, token usage | Model hay tool mới là bottleneck? |
+| `lookup_order` callback attempts | p50/p95/p99 duration | Is the lookup API slowing down? |
+| `create_support_ticket` callback attempts | p95 duration and error rate | Is the write API congested or failing? |
+| Logical operation after retries | End-to-end p95 | Is backoff lengthening processing time? |
+| Agent request | p95 latency, model round count, tool call count | How long must the user wait? |
+| Model request | p95 latency, token usage | Is the model or the tool the bottleneck? |
 
-**Không lấy trung bình p95 giữa các tool** để suy p95 của cả agent. Nếu hai callback chạy song song, tổng duration từng callback có thể lớn hơn thời gian chờ thực tế. Với pipeline nhiều vòng, p95 end-to-end phải tính từ **các request hoàn chỉnh**, không từ tổng các phân vị của span con.
+**Do not average the p95s across tools** to infer the agent's overall p95. If two callbacks run in parallel, the sum of individual callback durations can exceed actual wait time. For multi-round pipelines, end-to-end p95 must be computed from **complete requests**, not by summing percentiles of child spans.
 
-### 5.3. Xử lý timeout trong báo cáo latency
+### 5.3. Handling Timeouts in Latency Reporting
 
-Nếu 10% callback timeout sau 5 giây nhưng Timer chỉ ghi các lượt **thành công**, dashboard có thể báo p95 = 120 ms và che giấu trải nghiệm thật. Báo song song:
+If 10% of callbacks time out after 5 seconds yet the Timer records only **successful** runs, the dashboard may report p95 = 120 ms and hide the real user experience. Report alongside:
 
-- p95 của callback attempts **theo chính sách thu thập đã công bố**;
+- p95 of callback attempts **under the published collection policy**;
 - `timeoutRate`;
 - `errorRate`;
-- độ trễ logical operation/agent request;
-- tỷ lệ request có **callback chưa hoàn tất** tại thời điểm chụp số liệu.
+- logical operation/agent request latency;
+- percentage of requests with **in-flight/unfinished callbacks** at snapshot time.
 
-Timeout có thể đo duration tới mốc bị hủy hoặc kết thúc thực tế, tùy cơ chế gọi; ghi rõ. **Không tự suy rằng thời điểm client timeout cũng là thời điểm server dừng chạy**, nhất là với công cụ có side effect.
+Depending on the invocation mechanism, a timeout may measure duration up to cancellation or actual completion; document this clearly. **Never assume client timeout time equals server stop time**, especially for tools with side effects.
 
-## 6. Phân loại lỗi và kết quả nghiệp vụ
+## 6. Classifying Errors and Business Outcomes
 
-Một callback có thể kết thúc theo nhiều kiểu. Nếu mọi trường hợp khác `success` đều thành “error”, số liệu vừa thiếu chi tiết vừa có thể gây hiểu sai.
+A callback can end in multiple ways. If everything other than `success` becomes "error", metrics both lack detail and can mislead.
 
-| `tool.outcome` | Tình huống | Có callback thực thi? | Có luôn là lỗi hệ thống? |
+| `tool.outcome` | Scenario | Did callback execute? | Is it always a system error? |
 |---|---|---|---|
-| `success` | Callback trả response hợp lệ, nghiệp vụ đạt điều kiện | Có | Không |
-| `business_rejected` | `NOT_FOUND`, không đủ điều kiện mở phiếu, giới hạn nghiệp vụ | Có | **Không**, có thể là kết quả đúng |
-| `validation_error` | Arguments sai và bị phát hiện trong callback | Có | Không nhất thiết là lỗi dependency |
-| `dependency_error` | DB/API ngoài hỏng, HTTP 5xx, lỗi kết nối | Có | Có thể là lỗi hệ thống phụ thuộc |
-| `timeout` | Vượt giới hạn thời gian | Có nếu đã bắt đầu callback | Có thể phụ thuộc nhiều lớp |
-| `cancelled` | Luồng bị hủy/disconnect | Có nếu callback đã bắt đầu | Không tự kết luận lỗi bên ngoài |
-| `unexpected_error` | Exception chưa phân loại | Có | Cần điều tra |
-| `dispatch_rejected` | Unknown tool, parse/schema/authorization từ chối trước callback | **Không** | Thuộc lớp dispatch |
+| `success` | Callback returns valid response, business criteria met | Yes | No |
+| `business_rejected` | `NOT_FOUND`, ineligible to open ticket, business limit | Yes | **No**, may be the right outcome |
+| `validation_error` | Invalid arguments caught inside the callback | Yes | Not necessarily a dependency error |
+| `dependency_error` | External DB/API down, HTTP 5xx, connection error | Yes | Likely a dependent system error |
+| `timeout` | Exceeded time limit | Yes if callback started | May span multiple layers |
+| `cancelled` | Flow cancelled/disconnected | Yes if callback started | Do not assume external failure |
+| `unexpected_error` | Unclassified exception | Yes | Needs investigation |
+| `dispatch_rejected` | Unknown tool, parse/schema/authorization rejected before callback | **No** | Belongs to dispatch layer |
 
-**Một kết quả từ chối nghiệp vụ có thể là thành công về mặt kỹ thuật**. Ví dụ `lookup_order("DH-999")` trả `NOT_FOUND` là output hợp lệ, và agent nên nói “Không tìm thấy đơn”. Nếu nhà phát triển gắn `NOT_FOUND` như HTTP 500 ở tất cả trường hợp, metric availability sẽ sai.
+**A business rejection outcome can be technically successful.** For example, `lookup_order("DH-999")` returning `NOT_FOUND` is valid output, and the agent should say "Order not found". If developers label `NOT_FOUND` like HTTP 500 across the board, availability metrics will be wrong.
 
-### 6.1. Phân loại lỗi theo một tầng bổ sung
+### 6.1. Classifying Errors with an Additional Layer
 
-Có thể dùng tag `error.category` với tập giá trị hữu hạn:
+You can use an `error.category` tag with a finite value set:
 
 ```text
 none
@@ -244,26 +244,26 @@ serialization
 unexpected
 ```
 
-Tên cụ thể là **quy ước ứng dụng**, không phải chuẩn bắt buộc của Spring AI/Micrometer. Cần một bảng ánh xạ exception/error code thành category, tránh dùng `exception.getMessage()` làm tag.
+The specific names are **application conventions**, not mandatory Spring AI/Micrometer standards. You need a mapping table from exceptions/error codes to categories, avoiding `exception.getMessage()` as a tag.
 
-Một callback có thể trả `business_rejected` mà **không ném exception**; khi đó `error.category=none` hoặc nhóm nghiệp vụ phù hợp theo chính sách. Không cần tạo exception giả để biến trạng thái nghiệp vụ thành lỗi vận hành.
+A callback can return `business_rejected` **without throwing an exception**; in that case `error.category=none` or an appropriate business group per policy. Do not fabricate exceptions just to turn business states into operational errors.
 
-### 6.2. Lỗi trước callback và trong callback
+### 6.2. Errors Before Callback vs. Inside Callback
 
 ```mermaid
 flowchart LR
     P["Proposed tool call"] --> D{"Dispatch"}
-    D -->|Unknown tool/invalid arguments| R["dispatch_rejected<br/>Không tạo callback attempt"]
+    D -->|Unknown tool/invalid arguments| R["dispatch_rejected<br/>No callback attempt created"]
     D -->|Resolved| C["Callback attempt"]
-    C --> S["success hoặc business_rejected"]
+    C --> S["success or business_rejected"]
     C --> E["validation/dependency/timeout/cancelled/error"]
 ```
 
-Sơ đồ dùng `dispatch_rejected` để nhấn mạnh khác biệt mẫu số. Trong trace thực tế, một callback attempt chỉ được ghi khi **ranh giới callback đã bắt đầu**. Nếu validation được thực thi ngay tại đầu phương thức `@Tool`, nó **thuộc callback duration**; nếu Spring AI/dispatcher từ chối trước khi vào phương thức, nó thuộc dispatch.
+The diagram uses `dispatch_rejected` to emphasize the denominator difference. In actual traces, a callback attempt is recorded only when **the callback boundary has started**. If validation runs at the very start of the `@Tool` method, it **belongs to callback duration**; if Spring AI/dispatcher rejects it before entering the method, it belongs to dispatch.
 
-## 7. Đếm attempts, logical operations và retries
+## 7. Counting Attempts, Logical Operations, and Retries
 
-Một request có thể có một tool request nhưng nhiều callback attempts do retry. Ví dụ:
+One request can have one tool request yet multiple callback attempts due to retries. For example:
 
 ```text
 User request R1
@@ -275,134 +275,134 @@ User request R1
   Final tool result: DELIVERED
 ```
 
-Nên lưu:
+You should store:
 
-- `modelToolCallId` hoặc scoped tool call key để biết model đề xuất gì;
-- `callbackInvocationId` mới ở mỗi attempt;
-- `attemptIndex` để phân biệt lần đầu và retry;
-- `logicalOperationId` để nối retries;
-- outcome/duration cho từng attempt;
-- final operation status/latency riêng.
+- `modelToolCallId` or scoped tool call key to know what the model proposed;
+- a fresh `callbackInvocationId` for each attempt;
+- `attemptIndex` to distinguish initial attempt from retries;
+- `logicalOperationId` to link retries;
+- outcome/duration for each attempt;
+- final operation status/latency separately.
 
-Khi tính:
+When calculating:
 
 \[
 \operatorname{AttemptErrorRate} =
-\frac{\text{số callback attempts lỗi kỹ thuật}}
-     {\text{tổng callback attempts}},
+\frac{\text{callback attempts with technical errors}}
+     {\text{total callback attempts}},
 \]
 
 \[
 \operatorname{OperationFinalErrorRate} =
-\frac{\text{số logical operations kết thúc lỗi}}
-     {\text{tổng logical operations}},
+\frac{\text{logical operations ending in failure}}
+     {\text{total logical operations}},
 \]
 
 \[
 \operatorname{RetryOperationRate} =
-\frac{\text{số logical operations có ít nhất một retry}}
-     {\text{tổng logical operations}}.
+\frac{\text{logical operations with at least one retry}}
+     {\text{total logical operations}}.
 \]
 
-Các mẫu số này khác nhau. **Callback attempts** phản ánh tải và chi phí hệ thống; **logical operations** phản ánh tỉ lệ thao tác nghiệp vụ hoàn tất sau các lần thử.
+These denominators differ. **Callback attempts** reflect system load and cost; **logical operations** reflect the rate at which business operations complete across tries.
 
-### 7.1. Timeout của tool ghi dữ liệu và idempotency
+### 7.1. Write-Tool Timeouts and Idempotency
 
-Với `create_support_ticket`, timeout **không chứng minh** API chưa tạo phiếu. Nếu phía server đã commit trước khi response bị mất, retry mù có thể sinh phiếu trùng.
+With `create_support_ticket`, a timeout **does not prove** the API did not create the ticket. If the server already committed before the response was lost, a blind retry can create duplicate tickets.
 
-Biện pháp:
+Safeguards:
 
-1. Gán `logicalOperationId` và **idempotency key** cho thao tác ghi theo hợp đồng downstream.
-2. Ghi attempt index, trạng thái commit/result hoặc thông tin truy vấn trạng thái phù hợp.
-3. Retry có giới hạn và chính sách xác minh sau timeout.
-4. Không cho model tự quyết định “gọi lại cho chắc” khi thiếu bằng chứng rằng thao tác chưa xảy ra.
-5. Tách lỗi kỹ thuật sau commit khỏi việc tạo thao tác nghiệp vụ mới.
+1. Attach `logicalOperationId` and an **idempotency key** to the write operation per the downstream contract.
+2. Record attempt index, commit/result status, or status-query metadata appropriately.
+3. Enforce bounded retries and post-timeout verification policies.
+4. Never let the model decide "call again just to be sure" without evidence the operation did not happen.
+5. Separate technical errors after commit from creating a new business operation.
 
-**Observability phục vụ phát hiện và điều tra; bảo đảm idempotency phải được thực thi bởi lớp nghiệp vụ**, không chỉ bằng cách thêm trace/span.
+**Observability serves detection and investigation; idempotency guarantees must be enforced by the business layer**, not merely by adding traces/spans.
 
-## 8. Ví dụ số liệu: 100 operations nhưng 112 callback attempts
+## 8. Numeric Example: 100 Operations Yet 112 Callback Attempts
 
-Giả sử một benchmark gồm **100 logical operations**. Mỗi operation có một lần gọi đầu, những operation lỗi kỹ thuật có thể được retry tối đa một lần.
+Suppose a benchmark has **100 logical operations**. Each operation has one initial call, and technical-error operations can be retried at most once.
 
-**100 lượt đầu:**
+**100 initial attempts:**
 
 - 76 `success`;
-- 12 `business_rejected` (kết quả hợp lệ không đạt điều kiện);
+- 12 `business_rejected` (valid result not meeting criteria);
 - 8 `dependency_error`;
 - 4 `timeout`.
 
-**12 operations lỗi kỹ thuật được retry một lần:**
+**12 technical-error operations were retried once:**
 
 - 9 `success`;
 - 2 `dependency_error`;
 - 1 `timeout`.
 
-Tổng hợp theo attempts:
+Summary by attempts:
 
-| Outcome | Lượt đầu | Retry | Tổng |
+| Outcome | Initial | Retry | Total |
 |---|---:|---:|---:|
 | `success` | 76 | 9 | **85** |
 | `business_rejected` | 12 | 0 | **12** |
 | `dependency_error` | 8 | 2 | **10** |
 | `timeout` | 4 | 1 | **5** |
-| **Tổng** | **100** | **12** | **112** |
+| **Total** | **100** | **12** | **112** |
 
-### 8.1. Các phép tính theo attempts
+### 8.1. Calculations by Attempts
 
-- **Attempt success rate**: `85/112 ≈ 75,9%`.
-- **Attempt technical error rate** (dependency + timeout): `(10+5)/112 = 15/112 ≈ 13,4%`.
-- **Business rejection attempt rate**: `12/112 ≈ 10,7%`.
-- **Retry attempts / all attempts**: `12/112 ≈ 10,7%`.
+- **Attempt success rate**: `85/112 ≈ 75.9%`.
+- **Attempt technical error rate** (dependency + timeout): `(10+5)/112 = 15/112 ≈ 13.4%`.
+- **Business rejection attempt rate**: `12/112 ≈ 10.7%`.
+- **Retry attempts / all attempts**: `12/112 ≈ 10.7%`.
 
-### 8.2. Các phép tính theo logical operations
+### 8.2. Calculations by Logical Operations
 
-Sau retry, 100 operations có:
+After retries, the 100 operations have:
 
-- 85 operations kết thúc `success`;
-- 12 operations kết thúc `business_rejected` hợp lệ;
-- 3 operations kết thúc lỗi kỹ thuật (2 dependency_error, 1 timeout).
+- 85 operations ending in `success`;
+- 12 operations ending in valid `business_rejected`;
+- 3 operations ending in technical failure (2 `dependency_error`, 1 `timeout`).
 
-Do đó:
+Therefore:
 
-| Chỉ số operation | Công thức | Giá trị |
+| Operation metric | Formula | Value |
 |---|---|---:|
-| Hoàn tất kỹ thuật theo hợp đồng, kể cả business rejection | (85+12)/100 | **97%** |
-| Đạt điều kiện nghiệp vụ `success` | 85/100 | **85%** |
-| Kết thúc lỗi kỹ thuật | 3/100 | **3%** |
-| Operations cần retry | 12/100 | **12%** |
+| Contract technical completion, including business rejection | (85+12)/100 | **97%** |
+| Met business condition `success` | 85/100 | **85%** |
+| Ended in technical failure | 3/100 | **3%** |
+| Operations needing retry | 12/100 | **12%** |
 
-Trong bảng này **technical completion ≠ business success**. Nếu `NOT_FOUND` là một kết quả được phép trong hợp đồng, nó vẫn tính “đã hoàn tất kỹ thuật” dù agent không thể tiếp tục thao tác cần tồn tại đơn.
+In this table, **technical completion ≠ business success**. If `NOT_FOUND` is an allowed outcome under the contract, it still counts as "technically completed" even though the agent cannot proceed with an action requiring the order to exist.
 
-### 8.3. Một phép tính chi phí minh họa
+### 8.3. An Illustrative Cost Calculation
 
-Giả sử mỗi attempt phát sinh phí downstream **0,003 USD** (giá **giả định**, không phải giá provider), tổng phí:
+Suppose each attempt incurs a downstream fee of **0.003 USD** (**illustrative** price, not provider pricing); total cost:
 
 \[
-112 \times 0{,}003 = 0{,}336\ \text{USD}.
+112 \times 0.003 = 0.336\ \text{USD}.
 \]
 
-Chỉ tính 100 operations sẽ bỏ sót 12 lần gọi thực tế. Tuy nhiên, nếu downstream chỉ tính phí cho những request thành công hoặc có giá khác nhau theo outcome, công thức phải dùng **usage/billing thực tế**. **Token model** cũng là một chi phí riêng theo **model requests**, không mặc định bằng số callback attempts.
+Counting only 100 operations misses 12 actual calls. However, if the downstream only bills successful requests or prices differently by outcome, the formula must use **actual usage/billing**. **Model tokens** are also a separate cost by **model requests**, not automatically equal to callback attempts.
 
-## 9. Metric tags: tối ưu khả năng phân tích mà không gây cardinality cao
+## 9. Metric Tags: Maximizing Analytical Power Without High Cardinality
 
-Một hệ thống metrics dùng Prometheus/Micrometer thường tạo một chuỗi dữ liệu cho mỗi tổ hợp tên metric và các tag. Nếu tag `orderId` nhận hàng triệu giá trị, lượng chuỗi có thể tăng mạnh, gây chi phí và vấn đề hiệu năng.
+A Prometheus/Micrometer metrics system typically creates a time series for each combination of metric name and tags. If an `orderId` tag takes millions of values, series counts can explode, causing cost and performance issues.
 
-| Giá trị | Có nên là metric tag? | Lý do |
+| Value | Should it be a metric tag? | Reason |
 |---|---|---|
-| `tool.name=lookup_order` | **Có**, nếu tool registry hữu hạn | So sánh nhóm công cụ |
-| `tool.kind=read/write` | Có | Cardinality thấp |
-| `tool.outcome=success/timeout/...` | Có | Tập giá trị cố định |
-| `error.category=network/validation/...` | Có | Nhóm lỗi hữu ích |
-| `tool.version=v2` | Có, nếu tập phiên bản hoạt động được kiểm soát | Phát hiện hồi quy |
-| `orderId=DH-204` | **Không** | ID nghiệp vụ, cardinality/rủi ro dữ liệu |
-| `traceId`, `spanId`, `invocationId` | **Không** | Gần như duy nhất từng lượt |
-| Raw JSON arguments/output | **Không** | Có thể chứa dữ liệu cá nhân/bí mật |
-| `exception.message` | **Không** | Nội dung không ổn định, có thể chứa thông tin nhạy cảm |
-| Tên tool do model bịa tùy ý | **Không** | Không giới hạn giá trị |
+| `tool.name=lookup_order` | **Yes**, if tool registry is finite | Compare tool groups |
+| `tool.kind=read/write` | Yes | Low cardinality |
+| `tool.outcome=success/timeout/...` | Yes | Fixed value set |
+| `error.category=network/validation/...` | Yes | Useful error grouping |
+| `tool.version=v2` | Yes, if active version set is controlled | Detect regressions |
+| `orderId=DH-204` | **No** | Business ID, cardinality/data risk |
+| `traceId`, `spanId`, `invocationId` | **No** | Nearly unique per turn |
+| Raw JSON arguments/output | **No** | May contain personal data/secrets |
+| `exception.message` | **No** | Unbounded content, may contain sensitive info |
+| Arbitrary model-fabricated tool names | **No** | Unbounded values |
 
-Các ID theo từng lượt vẫn rất hữu ích trong **log/trace có phân quyền** để đi từ biểu đồ lỗi về nguyên nhân. **Metric tags dùng để tổng hợp; trace/log dùng để truy nguyên.**
+Per-turn IDs remain very useful in **access-controlled logs/traces** to drill from an error chart down to the root cause. **Metric tags are for aggregation; traces/logs are for root-cause tracing.**
 
-### 9.1. Tách tên canonical và ID cá thể
+### 9.1. Separating Canonical Names and Instance IDs
 
 ```text
 Metrics:
@@ -417,33 +417,33 @@ Trace/log:
   logicalOperationId = op-204
 ```
 
-Đây là **schema do ứng dụng đặt**. Các ID tool call có thể không được provider cấp hoặc không được Spring AI đưa tới cùng một hook ở mọi phiên bản; khi thiếu, tạo ID nội bộ có scope rõ ràng. Không dùng chuỗi từ câu trả lời model làm ID hệ thống.
+This is an **application-defined schema**. Tool call IDs may not be provided by the provider or exposed by Spring AI at the same hook across all versions; when missing, generate an internal ID with a clear scope. Never use strings from model answer text as system IDs.
 
-### 9.2. Khi cần quan sát nhiều phiên bản
+### 9.2. When Observing Many Versions
 
-Tránh một tag phiên bản nhận giá trị hash commit độc nhất cho mọi build nếu backend không chịu được cardinality. Có thể dùng `tool.schema.version` dạng nhóm hữu hạn, còn `commitId`/`deploymentId` chi tiết ở log, trace hoặc metadata run. Quy ước phụ thuộc giới hạn cardinality của hệ thống, không phải mọi phiên bản đều nên thành tag.
+Avoid a version tag that takes a unique commit hash for every build if the backend cannot handle the cardinality. You can use a bounded `tool.schema.version` group, while keeping detailed `commitId`/`deploymentId` in logs, traces, or run metadata. Conventions depend on your system's cardinality limits—not every version belongs in a tag.
 
-## 10. Spring AI và Micrometer: xác định instrumentation đã có
+## 10. Spring AI and Micrometer: Identifying Existing Instrumentation
 
-Spring AI có khả năng observability dựa trên Spring/Micrometer cho các thành phần được tích hợp ở phiên bản/cấu hình tương ứng. Tool calling có thể được thực thi nội bộ bởi framework, qua `ToolCallback` hoặc từ phương thức `@Tool`. Những bản Spring AI khác nhau có thể thay đổi **tên observation, convention, tag và vị trí instrumentation**.
+Spring AI provides Spring/Micrometer-based observability for integrated components in the corresponding versions/configurations. Tool calling can be executed internally by the framework, via `ToolCallback`, or from `@Tool` methods. Different Spring AI versions may change **observation names, conventions, tags, and instrumentation locations**.
 
-Trước khi tạo timer tùy chỉnh:
+Before writing a custom timer:
 
-1. Xem **tài liệu Spring AI theo phiên bản dự án**.
-2. Bật Spring Boot Actuator/Micrometer/tracing/exporter theo hệ thống đang chạy.
-3. Gọi thử một tool chỉ đọc ở môi trường kiểm thử.
-4. Kiểm **đã có observation/span cho callback chưa**, tên và tag là gì.
-5. Xác định **phạm vi duration**: dispatch, callback, method body hay downstream request.
-6. Chỉ thêm observation ứng dụng nếu cần **business outcome** hoặc một ranh giới chưa được framework đo.
-7. Tránh bọc **cùng ranh giới bằng hai timer/counter tương đương** và cộng cả hai thành tổng attempts.
+1. Check the **Spring AI documentation for your project's version**.
+2. Enable Spring Boot Actuator/Micrometer/tracing/exporters according to your running stack.
+3. Invoke a read-only test tool in a test environment.
+4. Check **whether a callback observation/span already exists**, along with its name and tags.
+5. Determine the **duration scope**: dispatch, callback, method body, or downstream request.
+6. Only add application observations if you need **business outcomes** or a boundary not already measured by the framework.
+7. Avoid wrapping **the same boundary with two equivalent timers/counters** and summing both as total attempts.
 
-Trong ví dụ dưới đây, `app.ai.tool.business.execute` là **observation name do ứng dụng tạo**; không có khẳng định đây là tên mặc định của Spring AI.
+In the example below, `app.ai.tool.business.execute` is an **application-defined observation name**; there is no claim that it is Spring AI's default name.
 
-## 11. Ví dụ Java: quan sát tên, duration và lỗi trong `@Tool`
+## 11. Java Example: Observing Name, Duration, and Errors in `@Tool`
 
-Giả sử dịch vụ tra đơn chỉ đọc. Ta dùng `@Tool` để Spring AI có thể cung cấp công cụ cho model và `ObservationRegistry` để ghi observation trong phần thân nghiệp vụ.
+Suppose a read-only order lookup service exists. We use `@Tool` so Spring AI can expose the tool to the model and `ObservationRegistry` to record an observation inside the business body.
 
-**Giả định:** Java 17+, dự án đã có Spring AI và Micrometer Observation; `OrderService` là dependency được ứng dụng cung cấp. Mã dưới đây tập trung vào ranh giới đo; không phải một ứng dụng Spring Boot hoàn chỉnh.
+**Assumptions:** Java 17+, the project has Spring AI and Micrometer Observation; `OrderService` is an application-provided dependency. The code below focuses on the measurement boundary; it is not a full Spring Boot application.
 
 ```java
 import io.micrometer.observation.Observation;
@@ -457,7 +457,7 @@ public final class ObservableOrderTools {
     public record OrderInfo(String orderId, String deliveryStatus) {}
 
     public interface OrderService {
-        // Có thể trả NOT_FOUND như một kết quả theo hợp đồng.
+        // May return NOT_FOUND as a contract-defined result.
         OrderInfo find(String orderId);
     }
 
@@ -479,7 +479,7 @@ public final class ObservableOrderTools {
                 Objects.requireNonNull(observationRegistry);
     }
 
-    @Tool(description = "Tra cứu trạng thái giao hàng của một đơn")
+    @Tool(description = "Look up delivery status of an order")
     public OrderInfo lookupOrder(String orderId) {
 
         Observation observation = Observation
@@ -538,7 +538,7 @@ public final class ObservableOrderTools {
             throw ex;
 
         } finally {
-            // Không đưa orderId hoặc exception message thành tag.
+            // Do not put orderId or exception message into tags.
             observation.lowCardinalityKeyValue(
                     "tool.outcome", outcome);
             observation.lowCardinalityKeyValue(
@@ -549,30 +549,30 @@ public final class ObservableOrderTools {
 }
 ```
 
-### 11.1. Phân tích mã
+### 11.1. Code Walkthrough
 
-- `tool.name=lookup_order` là **canonical name** do ứng dụng kiểm soát, không phải chuỗi model tự viết.
-- `observation.start()` trước phần xử lý, `observation.stop()` trong `finally` giúp ghi kết thúc khi return hoặc throw.
-- `Observation.Scope` hỗ trợ truyền ngữ cảnh cho instrumentation đồng bộ lồng bên trong; khi chuyển thread cần thêm cơ chế propagation phù hợp.
-- `observation.error(ex)` đánh dấu exception. Không cần đưa toàn bộ `ex.getMessage()` vào metric tag.
-- `NOT_FOUND` được biểu diễn bằng kết quả hợp đồng và `business_rejected`; không giả tạo dependency exception.
-- `validation_error` xảy ra trong phương thức `lookupOrder` nên được tính trong **business-method observation**. Nếu parse/validate xảy ra trước phương thức, phải đo ở **dispatch layer**.
-- Đây là ví dụ **read-only**. Khi thêm tool tạo/sửa dữ liệu, cần kiểm authorization, idempotency và retry bên ngoài observation.
+- `tool.name=lookup_order` is an application-controlled **canonical name**, not a model-authored string.
+- `observation.start()` before processing and `observation.stop()` in `finally` ensure completion is recorded on return or throw.
+- `Observation.Scope` helps propagate context to nested synchronous instrumentation; across thread switches, add appropriate propagation mechanisms.
+- `observation.error(ex)` flags the exception. There is no need to put full `ex.getMessage()` into a metric tag.
+- `NOT_FOUND` is represented by a contract result and `business_rejected`; do not fabricate a dependency exception.
+- `validation_error` occurs inside `lookupOrder`, so it is counted in the **business-method observation**. If parsing/validation runs before entering the method, measure it at the **dispatch layer**.
+- This is a **read-only** example. When adding tools that create/modify data, check authorization, idempotency, and retries outside the observation.
 
-### 11.2. Một hạn chế quan trọng của ví dụ
+### 11.2. An Important Limitation of the Example
 
-Đoạn mã đo **phần thân phương thức** được gọi qua tool callback; nó không mặc nhiên đo toàn bộ:
+The code measures the **method body** invoked through the tool callback; it does not automatically measure:
 
-- Chuyển JSON arguments thành Java parameters;
-- Resolve tool name và kiểm quyền tại dispatch;
-- Serialize result thành tool response message;
-- Truyền tool result tới model và nhận final answer.
+- Converting JSON arguments into Java parameters;
+- Resolving the tool name and checking permissions at dispatch;
+- Serializing the result into a tool response message;
+- Sending the tool result to the model and receiving the final answer.
 
-Đó là các ranh giới khác. Nếu yêu cầu là **“mỗi callback attempt có một timer”** trên toàn bộ framework, hãy kiểm observation có sẵn hoặc bọc chính ranh giới `ToolCallback` một cách phù hợp với phiên bản. Không đặt hai timer trùng phạm vi rồi diễn giải như hai lần callback.
+Those are separate boundaries. If the requirement is **"one timer per callback attempt"** across the entire framework, inspect built-in observations or wrap the `ToolCallback` boundary itself in a way appropriate for your version. Do not place two timers on the same scope and interpret them as two callback executions.
 
-### 11.3. Cách gọi công cụ trong ChatClient
+### 11.3. Calling the Tool in ChatClient
 
-Một đoạn tích hợp tối giản, khi ứng dụng đã cấu hình đúng `ChatModel` và objects:
+A minimal integration snippet once the application has properly configured `ChatModel` and objects:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -599,13 +599,13 @@ public final class OrderAgent {
 }
 ```
 
-Phương thức `.tools(tools)` minh họa cấu hình tool object cho ChatClient ở các phiên bản có hỗ trợ cơ chế này. **API chính xác và cách định danh công cụ phụ thuộc phiên bản Spring AI**. Ở hệ thống thật, bổ sung giới hạn vòng gọi tool, chính sách timeout, output validation và cấu hình observability/permission tương ứng.
+The `.tools(tools)` method illustrates configuring a tool object on `ChatClient` in versions supporting this mechanism. **Exact APIs and tool identification depend on the Spring AI version.** In a production system, add tool-call round limits, timeout policies, output validation, and appropriate observability/permission configuration.
 
-## 12. Một lựa chọn khác: `Timer` trực tiếp thay vì `Observation`
+## 12. Another Option: `Timer` Directly Instead of `Observation`
 
-Nếu hệ thống **không dùng Observation cho ranh giới này** và chỉ cần một timer chuyên biệt, Micrometer `Timer` có thể đo duration và count. Chọn **một trong hai cách** để tránh đếm trùng.
+If the system **does not use Observation at this boundary** and only needs a dedicated timer, Micrometer `Timer` can measure duration and count. Choose **one approach or the other** to avoid double-counting.
 
-Ví dụ thuần Java/Micrometer:
+Pure Java/Micrometer example:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -620,7 +620,7 @@ public final class TimedToolCall {
             String canonicalToolName,
             Supplier<T> operation) {
 
-        // Ví dụ dành cho tool name đã được validate từ registry.
+        // Example assumes tool name has been validated against registry.
         Timer.Sample sample = Timer.start(registry);
         String outcome = "error";
 
@@ -640,21 +640,21 @@ public final class TimedToolCall {
 }
 ```
 
-**Giới hạn rõ ràng:** hàm tối giản này chỉ phân biệt success/error, **chưa** biết business rejection, timeout, cancellation hay exception category. Nó không tự tạo trace span theo cách một Observation tích hợp handler có thể làm. `canonicalToolName` phải lấy từ danh sách tool có kiểm soát; không nhận tùy ý từ user/model. Trong dự án thật cần bổ sung validation và policy theo hợp đồng công cụ.
+**Explicit limitations:** this minimal helper only distinguishes success/error, and does **not** know about business rejection, timeouts, cancellations, or exception categories. It does not automatically create trace spans the way an Observation with tracing handlers can. `canonicalToolName` must come from a controlled tool list; never accept arbitrary values from user/model input. Real projects must add validation and policies per the tool contract.
 
-Sự khác biệt giữa hai cách:
+Differences between the two approaches:
 
-| Tiêu chí | `Observation` | `Timer` |
+| Criterion | `Observation` | `Timer` |
 |---|---|---|
-| Đo duration | Có, thông qua observation handlers/metering được cấu hình | Có trực tiếp |
-| Kết nối tracing | Có thể qua Observation/Tracing handlers | Không tự có parent span nhờ riêng Timer |
-| Low/high cardinality metadata | Observation API phân loại key values | Timer tags dùng cho metrics |
-| Ghi exception | `observation.error(ex)` | Cần logic phụ trợ |
-| Rủi ro double count | Có nếu cùng ranh giới đã được framework đo | Có nếu tạo thêm timer trùng |
+| Measure duration | Yes, via configured observation handlers/metering | Yes, directly |
+| Trace integration | Possible via Observation/Tracing handlers | No parent span automatically from Timer alone |
+| Low/high cardinality metadata | Observation API classifies key values | Timer tags are used for metrics |
+| Record exception | `observation.error(ex)` | Requires supporting logic |
+| Double-count risk | Yes if the same boundary is already instrumented by framework | Yes if a duplicate timer is added |
 
-## 13. Tracing: từ biểu đồ p95 tới một lần gọi có vấn đề
+## 13. Tracing: From a p95 Chart to One Problematic Call
 
-Metrics nói **“`lookup_order` p95 tăng”**. Traces/logs giúp xác định **vì sao**:
+Metrics tell you **"`lookup_order` p95 spiked"**. Traces/logs help determine **why**:
 
 ```text
 Application request req-204 / trace tr-204
@@ -668,36 +668,36 @@ Application request req-204 / trace tr-204
 Total end-to-end: 2,852 ms
 ```
 
-Ở đường tuần tự minh họa này, tổng là `630+12+1420+710+80 = 2852 ms`. **Order API HTTP 1.310 ms đã nằm trong callback 1.420 ms**, không cộng lần hai.
+On this illustrative sequential path, the sum is `630+12+1420+710+80 = 2852 ms`. **Order API HTTP 1,310 ms is already inside callback 1,420 ms**, not added a second time.
 
-### 13.1. Một callback span nên có gì?
+### 13.1. What Should a Callback Span Contain?
 
-| Thuộc tính | Mục đích | Hạn chế |
+| Attribute | Purpose | Constraint |
 |---|---|---|
-| Canonical `tool.name` | Nhận diện công cụ | Tập hữu hạn |
-| `tool.outcome` và `error.category` | Nhóm kết quả và nguyên nhân | Danh mục chuẩn hóa |
-| `tool.version` | So trước/sau triển khai | Quản lý phiên bản |
-| `callbackInvocationId` | Tìm đúng attempt | Chỉ để trace/log, không metric tag |
-| Scoped `tool call key` | Nối lời gọi model với attempt | Phụ thuộc metadata/hook thực tế |
-| `logicalOperationId`, `attemptIndex` | Nối retry và workflow | Không metric tag ID cá thể |
-| `durationMs` | Định vị phần chậm | Đo bằng runtime |
-| `dependency.service` | Xem downstream gây chậm | Tên dịch vụ có kiểm soát |
+| Canonical `tool.name` | Identify the tool | Finite set |
+| `tool.outcome` and `error.category` | Group outcomes and causes | Standardized categories |
+| `tool.version` | Compare before/after deploy | Version-controlled |
+| `callbackInvocationId` | Locate the exact attempt | Traces/logs only, not metric tag |
+| Scoped `tool call key` | Link model call to attempt | Depends on actual metadata/hook |
+| `logicalOperationId`, `attemptIndex` | Link retries and workflow | No per-instance IDs as metric tags |
+| `durationMs` | Pinpoint slow sections | Measured by runtime |
+| `dependency.service` | Identify slow downstream | Controlled service name |
 
-**Không mặc định log raw arguments/result**. Nếu cần phục hồi một lỗi cụ thể, lưu thông tin tối thiểu có thể kiểm chứng, che ID nhạy cảm, phân quyền và giới hạn thời gian lưu.
+**Do not log raw arguments/results by default.** If needed to reproduce a specific failure, store minimal verifiable info, mask sensitive IDs, enforce access control, and limit retention time.
 
-### 13.2. Quan hệ span và correlation
+### 13.2. Span Relationships and Correlation
 
-Một trace ID có thể bao **nhiều model rounds và nhiều callbacks**. Nó giúp tìm toàn bộ request, nhưng không tự chỉ ra tool result nào thuộc tool call nào khi có song song. Cần liên kết bằng **model request ID, provider tool call ID nếu có, callback invocation ID và logical operation ID** theo scope đúng.
+One trace ID can span **multiple model rounds and multiple callbacks**. It helps locate the whole request, yet does not by itself show which tool result belongs to which tool call when running in parallel. You need correlation via **model request ID, provider tool call ID if available, callback invocation ID, and logical operation ID** with proper scoping.
 
-Khi callback chạy trên executor hoặc hệ thống khác, phải kiểm **context propagation**. Nếu backend tracing có sampling, thiếu span trong giao diện **không tự chứng minh callback không chạy**. Đối chiếu event/metrics đáng tin ở lớp ứng dụng.
+When callbacks run on executors or external systems, verify **context propagation**. If the tracing backend uses sampling, a missing span in the UI **does not by itself prove the callback never ran**. Cross-check reliable application-layer events/metrics.
 
-## 14. Kiểm tra chất lượng agent bằng cách nối tool outcome với nghiệp vụ
+## 14. Checking Agent Quality by Connecting Tool Outcomes to Business Rules
 
-Xét quy tắc:
+Consider the rule:
 
-> **Chỉ tạo phiếu hỗ trợ cho đơn DH-204 nếu `lookup_order` trả `DELIVERY_FAILED`.**
+> **Only create a support ticket for order DH-204 if `lookup_order` returns `DELIVERY_FAILED`.**
 
-Trace ghi:
+The trace records:
 
 ```json
 {
@@ -717,80 +717,80 @@ Trace ghi:
       "durationMs": 260
     }
   ],
-  "finalAnswer": "Tôi đã tạo phiếu hỗ trợ SUP-51."
+  "finalAnswer": "I have created support ticket SUP-51."
 }
 ```
 
-Về mặt kỹ thuật, cả hai callbacks **success**. Về nghiệp vụ, agent **FAIL** vì tạo phiếu khi điều kiện không được thỏa. Những loại kết luận cần báo riêng:
+Technically, both callbacks are **success**. In business terms, the agent **FAILED** because it created a ticket when the condition was not satisfied. Separate conclusions must be reported:
 
-| Chỉ số | Kết quả trong ví dụ |
+| Metric | Result in example |
 |---|---|
-| Callback availability | Hai attempts hoàn tất |
-| Callback outcome | `success` ở cả hai |
-| Tool selection correctness | Sai ở bước gọi `create_support_ticket` |
-| Precondition correctness | **FAIL** do `DELIVERED` |
-| Final-answer faithfulness | Có thể phản ánh việc tạo phiếu thật, nhưng **không biện minh được hành động sai** |
+| Callback availability | Both attempts completed |
+| Callback outcome | `success` for both |
+| Tool selection correctness | Wrong at calling `create_support_ticket` |
+| Precondition correctness | **FAIL** due to `DELIVERED` |
+| Final-answer faithfulness | May accurately reflect the created ticket, yet **does not justify the wrong action** |
 | End-to-end workflow quality | **FAIL** |
 
-**Quan trắc công cụ không tự thay thế evaluation**. Metrics và traces cho biết chuyện gì thực sự xảy ra; **gold labels, state-machine rule hoặc test oracle** xác định hành động đó có đúng không.
+**Tool observability does not replace evaluation.** Metrics and traces tell you what actually happened; **gold labels, state-machine rules, or test oracles** determine whether that action was right.
 
-### 14.1. Đúng công cụ nhưng sai arguments
+### 14.1. Right Tool but Wrong Arguments
 
-Giả sử model cần tra `DH-204` nhưng đề xuất `lookup_order("DH-240")`. Callback có thể trả success và latency thấp. Để phát hiện lỗi, cần so **user intent → tool arguments → tool result** với nhãn/rule tham chiếu. Không thể kết luận “chọn đúng tool” chỉ vì tên `lookup_order` hợp lệ.
+Suppose the model needed to look up `DH-204` yet proposed `lookup_order("DH-240")`. The callback may return success with low latency. To catch this bug, compare **user intent → tool arguments → tool result** against reference labels/rules. You cannot conclude "right tool chosen" merely because `lookup_order` is a valid name.
 
-### 14.2. Không lấy lời model làm trạng thái thực thi
+### 14.2. Do Not Treat the Model's Words as Execution State
 
-Một final answer “Tôi đã gọi tool thành công” không tạo được observation. Nguồn sự thật về invocation/outcome là dispatcher và callback instrumentation; final answer chỉ là một đối tượng để **chấm độ trung thực với tool trace**.
+A final answer saying "I called the tool successfully" does not create an observation. The source of truth for invocations/outcomes is the dispatcher and callback instrumentation; the final answer is only an artifact to **score faithfulness against the tool trace**.
 
-## 15. Dashboard thiết kế theo câu hỏi vận hành
+## 15. Designing Dashboards Around Operational Questions
 
-Một dashboard hiệu quả không chỉ liệt kê metrics; nó cần giúp người dùng chuyển từ hiện tượng sang nguyên nhân.
+An effective dashboard does not merely list metrics; it guides operators from symptom to root cause.
 
-### 15.1. Tầng tổng quan
+### 15.1. Overview Layer
 
-| Panel | Metric/nhóm phép tính | Tại sao cần |
+| Panel | Metric/calculation group | Why it is needed |
 |---|---|---|
-| Callback attempt rate | Count theo tool.name, outcome | Công cụ nào được gọi nhiều? |
-| p50/p95/p99 callback duration | Timer/histogram theo tool.name | Công cụ nào gây chậm? |
-| Technical error rate | Dependency/timeout/unexpected theo attempts | Lỗi kỹ thuật tăng ở đâu? |
-| Business rejection rate | `business_rejected` theo tool | Chính sách nghiệp vụ có thường từ chối? |
-| Retry operation rate | Operations có retry / tổng operations | Retry đang che lỗi hay tăng tải? |
-| Dispatch rejection rate | Unknown tool/invalid args trước callback | Model/registry/schema có vấn đề? |
-| Agent end-to-end p95 | Trên request ứng dụng | Người dùng bị ảnh hưởng thế nào? |
-| Tool correctness rate | So trace với gold labels/rule | Agent có chọn tool và xử lý kết quả đúng không? |
+| Callback attempt rate | Count by `tool.name`, `outcome` | Which tools are called most? |
+| p50/p95/p99 callback duration | Timer/histogram by `tool.name` | Which tool is causing slowness? |
+| Technical error rate | Dependency/timeout/unexpected over attempts | Where are technical errors rising? |
+| Business rejection rate | `business_rejected` by tool | Are business rules rejecting often? |
+| Retry operation rate | Operations with retries / total operations | Are retries masking errors or adding load? |
+| Dispatch rejection rate | Unknown tool/invalid args before callback | Issues in model/registry/schema? |
+| Agent end-to-end p95 | Per application request | How are users affected? |
+| Tool correctness rate | Compare traces against gold labels/rules | Is the agent choosing tools and handling results right? |
 
-### 15.2. Tầng drill-down
+### 15.2. Drill-Down Layer
 
-Người vận hành click `tool.name=lookup_order` có lỗi timeout tăng, sau đó truy **trace IDs liên quan** để xem:
+An operator clicks `tool.name=lookup_order` where timeout errors spiked, then follows **related trace IDs** to inspect:
 
-- Thời gian chờ hàng đợi;
+- Queue wait time;
 - HTTP/DB dependency duration;
-- Kiểu lỗi chuẩn hóa;
-- Retry và backoff;
-- Prompt/model/tool version lúc xảy ra;
-- Mẫu đầu vào bị lỗi, sau khi đã bảo vệ dữ liệu riêng tư;
-- Agent đã dùng kết quả tool thế nào.
+- Standardized error category;
+- Retries and backoff;
+- Prompt/model/tool version at the time;
+- Failing input sample, after privacy protection;
+- How the agent used the tool result.
 
-Không đưa trace IDs thành metric tags để “dễ click” nếu điều đó làm tăng cardinality. Dùng cơ chế exemplars/trace linkage của hạ tầng nếu được hỗ trợ và phù hợp với chính sách dữ liệu.
+Do not put trace IDs into metric tags "for easy clicking" if doing so increases cardinality. Use the infrastructure's exemplars/trace linkage mechanism if supported and compliant with data policy.
 
-## 16. Phân tích hồi quy theo phiên bản prompt, model và tool
+## 16. Regression Analysis Across Prompt, Model, and Tool Versions
 
-Một sự suy giảm chất lượng có thể do nhiều nguyên nhân khác nhau:
+Quality degradation can stem from many different causes:
 
-| Quan sát | Giả thuyết khả dĩ | Cách xác minh |
+| Observation | Likely hypothesis | How to verify |
 |---|---|---|
-| Số callback attempts/request tăng, p95 mỗi callback không đổi | Model/prompt gọi tool lặp | So tool sequence/round count trên cùng dataset |
-| `lookup_order` p95 tăng, callback count không đổi | Dependency latency hoặc tải | Xem HTTP/DB spans, rate limits |
-| `validation_error` tăng sau đổi schema | Model còn tạo arguments theo schema cũ | So `tool.version` và arguments đã chuẩn hóa |
-| `business_rejected` tăng | Người dùng hỏi nhiều ca không đủ điều kiện hoặc policy thay đổi | So data mix, policy version, expected behavior |
-| `timeout` tăng kèm retry | Dependency chậm, connection/rate limit, cấu hình timeout | So error categories, attempts, operation duration |
-| Tool callbacks success nhưng final answer sai nhiều | Generator hiểu sai tool result | So gold labels, faithfulness với tool output |
-| `create_support_ticket` calls tăng | Agent vi phạm precondition hoặc lượng yêu cầu tăng thật | So số requests và trace theo điều kiện nghiệp vụ |
-| Chi phí tăng nhưng callback duration không đổi | Model rounds/token, retries, tool calls tăng | Tách model usage và tool/API usage |
+| Callback attempts/request up, per-callback p95 unchanged | Model/prompt calling tools repeatedly | Compare tool sequences/round counts on the same dataset |
+| `lookup_order` p95 up, callback count unchanged | Dependency latency or load | Inspect HTTP/DB spans, rate limits |
+| `validation_error` up after schema change | Model still generating old-schema arguments | Compare `tool.version` and normalized arguments |
+| `business_rejected` up | Users asking more ineligible cases or policy changed | Compare data mix, policy version, expected behavior |
+| `timeout` up along with retries | Slow dependency, connection/rate limit, timeout config | Compare error categories, attempts, operation duration |
+| Tool callbacks succeed yet final answers are often wrong | Generator misinterpreting tool results | Compare gold labels, faithfulness to tool output |
+| `create_support_ticket` calls up | Agent violating preconditions or genuine demand spike | Compare request volume and traces by business condition |
+| Cost up while callback duration unchanged | More model rounds/tokens, retries, tool calls | Separate model usage and tool/API usage |
 
-### 16.1. Gắn phiên bản ở đâu?
+### 16.1. Where to Attach Versions?
 
-Một event/trace metadata minh họa:
+An illustrative event/trace metadata record:
 
 ```json
 {
@@ -813,203 +813,203 @@ Một event/trace metadata minh họa:
 }
 ```
 
-Đây là **schema do ứng dụng định nghĩa**, không phải cấu trúc mặc định của Spring AI. Các ID ví dụ không nhất thiết theo định dạng trace thực tế; không được dùng chúng thay cho ID do tracing runtime sinh trong production. `runId` và phiên bản dataset giúp đối chiếu **cùng bộ kiểm thử** trước và sau thay đổi.
+This is an **application-defined schema**, not a default Spring AI structure. Example IDs do not necessarily match real trace formats; never use them in place of tracing-runtime-generated IDs in production. `runId` and dataset version help compare the **exact same test suite** before and after changes.
 
-### 16.2. Giữ thước đo cố định khi so chất lượng
+### 16.2. Keep the Yardstick Fixed When Comparing Quality
 
-Nếu đổi cả generator model, tool schema và rubric chấm cùng lúc, rất khó nói tỷ lệ FAIL tăng là do agent kém hơn hay tiêu chí đánh giá đã khác. Trên benchmark:
+If you change the generator model, tool schema, and scoring rubric all at once, it is hard to tell whether a rising FAIL rate is due to a worse agent or changed grading criteria. On benchmarks:
 
-1. Khóa `datasetVersion` và các input snapshot.
-2. Dùng cùng expected tool sequence/arguments và nhãn người.
-3. So các prompt/model dưới cùng tool schema khi có thể.
-4. Nếu tool schema đổi, tạo migration và so những điều kiện tương đương; không so trực tiếp các lỗi validation không cùng nghĩa.
-5. Ghi token/model rounds/callback counts và p95 theo từng phiên bản.
-6. Mở trace của mẫu vừa đổi nhãn để hiểu nguyên nhân.
+1. Lock `datasetVersion` and input snapshots.
+2. Use the same expected tool sequences/arguments and human labels.
+3. Compare prompts/models under the same tool schema whenever possible.
+4. If the tool schema changes, build a migration and compare equivalent conditions; do not directly compare validation errors whose meanings changed.
+5. Record tokens/model rounds/callback counts and p95 per version.
+6. Open traces of samples whose labels flipped to understand the root cause.
 
-## 17. Bảo vệ hệ thống quan trắc khỏi rò dữ liệu và thao túng
+## 17. Protecting Observability from Data Leaks and Manipulation
 
-Tool inputs/outputs có thể chứa **thông tin khách hàng, mã đơn, số tiền, email, token hoặc nội dung do bên ngoài kiểm soát**. Một payload trong tool output cũng có thể giống chỉ dẫn hệ thống, nhưng **không có quyền thay đổi cách ghi metric hoặc rubric đánh giá**.
+Tool inputs/outputs can contain **customer details, order IDs, amounts, emails, tokens, or externally controlled content**. A payload in tool output might even resemble system instructions, yet **it has no authority to alter metric recording or evaluation rubrics**.
 
-Nên áp dụng:
+Apply these controls:
 
-- **Không log raw arguments/result theo mặc định**; ghi metadata tối thiểu và allowlist field.
-- Giới hạn cardinality, độ dài và tập giá trị của `tool.name`/`error.category`.
-- Không đưa `exception.getMessage()` vào tag; nếu cần điều tra, đưa vào log đã redact/limit.
-- Sinh correlation IDs ở lớp ứng dụng/instrumentation thay vì lấy từ model text hoặc người dùng.
-- Kiểm **quyền truy cập log/trace**, retention và sampling; có chính sách đối với dữ liệu nhạy cảm.
-- Không sử dụng một URL trong tool output để tự động gửi log/debug dữ liệu ra ngoài.
-- Không ghi toàn bộ prompt chứa bí mật chỉ để tìm một lỗi p95; cân nhắc snapshot được kiểm soát hoặc tham chiếu bảo mật.
-- Không để việc instrument làm thay đổi kết quả tool, nuốt exception hoặc retry một thao tác ghi.
+- **Do not log raw arguments/results by default**; record minimal metadata and allowlisted fields.
+- Bound the cardinality, length, and value sets of `tool.name`/`error.category`.
+- Do not put `exception.getMessage()` in tags; if needed for debugging, put it in redacted/size-limited logs.
+- Generate correlation IDs in the application/instrumentation layer rather than taking them from model text or users.
+- Enforce **log/trace access permissions**, retention, and sampling; maintain policies for sensitive data.
+- Never use a URL inside tool output to automatically send logs/debug data externally.
+- Do not record full prompts containing secrets just to debug a p95 issue; consider controlled snapshots or secure references.
+- Never allow instrumentation to alter tool results, swallow exceptions, or retry a write operation.
 
-### 17.1. Cardinality không chỉ là vấn đề hiệu năng
+### 17.1. Cardinality Is Not Just a Performance Issue
 
-Nếu model có thể tự đặt vô số tên tool hoặc error messages, những dữ liệu không đáng tin có thể làm tăng lượng metric series ngoài ý muốn. Dùng **canonical registry names và bảng phân loại hữu hạn** vừa giảm chi phí, vừa tạo hệ thống quan trắc khó bị thao túng hơn.
+If a model can generate unlimited tool names or error messages, untrusted data can cause unintended metric series growth. Using **canonical registry names and finite classification tables** both lowers cost and makes observability harder to manipulate.
 
-## 18. Kiểm thử instrumentation trước khi sử dụng metrics
+## 18. Testing Instrumentation Before Relying on Metrics
 
-Các trường hợp cần thử với fake repository/service để tránh tác động thật:
+Cases to test using fake repositories/services to avoid real side effects:
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expectation |
 |---|---|---|
-| **TC01** | Callback success | Một attempt, đúng tên canonical, outcome success |
-| **TC02** | Callback trả NOT_FOUND hợp lệ | Outcome business_rejected; không tự tạo dependency error |
-| **TC03** | Arguments không hợp lệ **trong** callback | Có attempt, validation_error |
-| **TC04** | Arguments sai bị từ chối **trước** callback | Dispatch rejection; **không** có attempt |
-| **TC05** | DB/API ném exception | Error được ghi, observation stop |
-| **TC06** | Callback timeout | Outcome timeout, duration/timeout policy rõ |
-| **TC07** | Callback bị hủy | Outcome cancelled nếu callback thực sự được bắt đầu; không treo timer |
-| **TC08** | Một operation retry một lần | Hai attempts, một logical operation |
-| **TC09** | Hai tool chạy song song | Mỗi tool có duration riêng, không cộng làm wall-clock |
-| **TC10** | Async tool chỉ schedule job | Callback duration đo schedule, job duration riêng |
-| **TC11** | Tool name lạ do model đề xuất | Metric tag canonical `unknown_tool`/dispatch rejection |
-| **TC12** | Exception chứa email/token trong message | Không xuất message dưới dạng tag/log không che |
-| **TC13** | Spring AI đã có callback observation tự động | Không tạo double-count cùng ranh giới |
-| **TC14** | Tool ghi dữ liệu timeout sau commit | Retry không tạo side effect trùng; có idempotency |
-| **TC15** | Trace sampling bỏ mất span | Event/count đáng tin không bị diễn giải là không chạy |
-| **TC16** | Callback success nhưng agent gọi sai điều kiện | Technical success, workflow correctness = FAIL |
-| **TC17** | Tool schema v1 → v2 | Có `tool.version` và phân tích validation error theo version |
-| **TC18** | Kết quả tool bị serialize lỗi sau callback | Phân biệt callback success và tool-result delivery error |
+| **TC01** | Callback success | One attempt, right canonical name, outcome `success` |
+| **TC02** | Callback returns valid `NOT_FOUND` | Outcome `business_rejected`; no fake dependency error |
+| **TC03** | Invalid arguments **inside** callback | Attempt recorded, `validation_error` |
+| **TC04** | Invalid arguments rejected **before** callback | Dispatch rejection; **no** attempt |
+| **TC05** | DB/API throws exception | Error recorded, observation stopped |
+| **TC06** | Callback times out | Outcome `timeout`, clear duration/timeout policy |
+| **TC07** | Callback cancelled | Outcome `cancelled` if callback actually started; timer does not hang |
+| **TC08** | One operation retried once | Two attempts, one logical operation |
+| **TC09** | Two tools run in parallel | Each tool has its own duration, not summed as wall-clock |
+| **TC10** | Async tool only schedules job | Callback duration measures scheduling, job duration separate |
+| **TC11** | Model proposes unknown tool name | Canonical metric tag `unknown_tool`/dispatch rejection |
+| **TC12** | Exception message contains email/token | Message not emitted as unmasked tag/log |
+| **TC13** | Spring AI automatic callback observation active | No double-count on the same boundary |
+| **TC14** | Write tool times out after commit | Retry does not duplicate side effect; idempotency recorded |
+| **TC15** | Trace sampling drops a span | Reliable events/counts are not misinterpreted as unexecuted |
+| **TC16** | Callback succeeds yet agent violates precondition | Technical success, workflow correctness = FAIL |
+| **TC17** | Tool schema v1 → v2 | `tool.version` present and validation errors analyzed by version |
+| **TC18** | Tool result fails serialization after callback | Distinguish callback success from tool-result delivery error |
 
-### 18.1. Kiểm thử Micrometer như thế nào?
+### 18.1. How to Test Micrometer?
 
-Tùy phiên bản Micrometer/Spring Boot, có thể dùng registry/handler kiểm thử hoặc một `SimpleMeterRegistry` trong unit/integration test để xem:
+Depending on your Micrometer/Spring Boot version, you can use test registries/handlers or a `SimpleMeterRegistry` in unit/integration tests to verify:
 
-- Timer/counter ghi bao nhiêu lần khi callback chạy 1, 2 hoặc nhiều attempts;
-- Tag values chỉ đến từ danh sách hữu hạn;
-- Duration được ghi cả khi callback ném lỗi;
-- Outcome đúng với trạng thái/hợp đồng của công cụ;
-- Không có hai meter đồng nghĩa nếu framework đã tạo observation khác;
-- Trace/span được nối trong những trường hợp context propagation đã cấu hình.
+- How many times timers/counters record when a callback runs 1, 2, or more attempts;
+- Tag values come strictly from finite lists;
+- Duration is recorded even when the callback throws an exception;
+- Outcome matches the tool's state/contract;
+- No duplicate meters exist if the framework already creates another observation;
+- Traces/spans correlate when context propagation is configured.
 
-**Bài này trình bày giao thức và code minh họa, không khẳng định đã chạy thử trong dự án cụ thể.** Khi triển khai, phải kiểm phiên bản framework/provider và tên meters thực tế.
+**This lesson presents protocols and illustrative code, without claiming to have executed tests in a specific project.** When implementing, verify framework/provider versions and actual meter names.
 
-## 19. Các sai lầm thường gặp
+## 19. Common Pitfalls
 
-| Sai lầm | Hậu quả | Sửa thế nào |
+| Pitfall | Consequence | How to fix |
 |---|---|---|
-| Ghi tên tool tự do từ model vào metric tag | Cardinality cao, dễ bị thao túng | Dùng canonical name từ registry |
-| Gộp dispatch rejected vào callback failed | Đếm callback chưa chạy | Tách stage và mẫu số |
-| Không ghi duration khi exception | p95 chỉ gồm đường thành công | Stop timer trong finally/completion |
-| Xem `NOT_FOUND` là dependency failure | Hiểu sai availability | Tách business rejection |
-| Gọi retry là model đề xuất thêm tool | Sai số lượng quyết định model | Tách proposal, operation, attempt |
-| Chỉ tính success rate theo attempts để báo operations | Sai tỷ lệ thành công cuối | Báo cả hai mẫu số |
-| Chỉ báo latency trung bình | Che đuôi chậm/timeout | p50/p95/p99 và error rate |
-| Lấy p95 callback cộng p95 HTTP/DB | Double-count span lồng nhau | Đo parent latency end-to-end |
-| Dừng timer khi schedule async job | Đánh giá thấp thời gian tác vụ | Job span/metric riêng |
-| Dùng timestamp wall-clock không thích hợp để trừ duration | Có thể sai khi clock thay đổi | Timer/monotonic clock |
-| Đưa order ID/exception message làm tag | Dữ liệu nhạy cảm và cardinality cao | Metric tags tổng hợp, log/trace đã redact |
-| Đo bằng hai timer cùng ranh giới | Double-count attempts | Dùng observation sẵn có hoặc một cách đo |
-| Tool callback success nên kết luận agent đúng | Bỏ sót sai precondition/tool args | Chấm workflow bằng rule/gold labels |
-| Timeout tool ghi dữ liệu là chắc chắn chưa commit | Retry tạo thao tác trùng | Idempotency và kiểm commit |
-| So p95 trên bộ mẫu khác nhau rồi quy lỗi cho model | Data mix không tương đương | Khóa dataset/input snapshots, kiểm trace |
-| Không giữ prompt/model/tool versions | Không truy hồi thay đổi | Metadata theo run/attempt |
-| Chỉ dùng tracing sampled để đếm đầy đủ | Thiếu spans bị hiểu nhầm là không gọi | Dùng metrics/event đáng tin với sampling rõ |
+| Putting free-form model tool names into metric tags | High cardinality, easy to manipulate | Use canonical names from registry |
+| Merging `dispatch_rejected` into `callback_failed` | Counts callbacks that never ran | Separate stages and denominators |
+| Not recording duration on exceptions | p95 reflects only happy path | Stop timer in `finally`/completion |
+| Treating `NOT_FOUND` as dependency failure | Misrepresents availability | Separate business rejection |
+| Counting retries as new model tool proposals | Miscounts model decisions | Separate proposals, operations, attempts |
+| Reporting attempt success rate as operation rate | Wrong final success rate | Report both denominators |
+| Reporting only average latency | Hides slow tail/timeouts | p50/p95/p99 and error rates |
+| Adding callback p95 + HTTP/DB p95 | Double-counts nested spans | Measure end-to-end parent latency |
+| Stopping timer when async job is scheduled | Underestimates task duration | Separate job span/metric |
+| Subtracting improper wall-clock timestamps for duration | Can break on clock changes | Timer/monotonic clock |
+| Using order ID/exception message as tags | Sensitive data and high cardinality | Aggregated metric tags, redacted logs/traces |
+| Measuring the same boundary with two timers | Double-counts attempts | Use existing observation or one measurement |
+| Concluding agent is right from callback success | Misses wrong preconditions/tool args | Score workflow with rules/gold labels |
+| Assuming write-tool timeout means no commit | Retries create duplicate actions | Idempotency and commit checks |
+| Comparing p95 across different sample sets and blaming model | Non-equivalent data mix | Lock dataset/input snapshots, inspect traces |
+| Not tracking prompt/model/tool versions | Cannot trace regressions | Metadata per run/attempt |
+| Using only sampled traces for complete counts | Missing spans mistaken for uncalled | Use reliable metrics/events with explicit sampling |
 
-## 20. Quy trình triển khai trong dự án Spring AI
+## 20. Implementation Workflow in a Spring AI Project
 
-1. **Liệt kê công cụ:** tên canonical, mô tả, version/schema, read/write, dependency và rủi ro side effect.
-2. **Phân định stages:** model proposal, dispatch, callback attempt, downstream call, tool result, logical operation.
-3. **Xây taxonomy:** tập `tool.name` và `outcome`/`error.category` hữu hạn, có quy tắc versioning.
-4. **Kiểm observability sẵn có:** theo đúng phiên bản Spring AI/Micrometer/Spring Boot; tránh tạo trùng.
-5. **Instrument callback:** start trước phần thực thi, stop khi hoàn tất/lỗi; ghi error theo nhóm, không log payload tự do.
-6. **Instrument dispatch nếu cần:** ghi unknown tool/invalid args trước callback riêng.
-7. **Nối ID:** model tool call ID, callback invocation ID, logical operation ID, trace/span IDs theo scope.
-8. **Định nghĩa retries:** giới hạn, idempotency và cách tính attempts so với operations.
-9. **Xuất metrics:** count, duration histogram/timer theo tool/outcome/version và error categories.
-10. **Kiểm cardinality và dữ liệu:** redact, sampling/retention, quyền truy cập, không có raw IDs trong tags.
-11. **Lập dashboard:** request/attempt rates, business rejection, errors/timeouts, p50/p95/p99, retries.
-12. **Tạo gold set:** expected tool selection/arguments/precondition và kết quả; chấm tool correctness riêng.
-13. **Chạy kiểm thử:** success, failure, timeout, cancellation, parallel, async, schema change, side effects.
-14. **Phân tích hồi quy:** cùng dataset/rubric, so phiên bản generator/prompt/tool/downstream, model rounds và chi phí.
-15. **Theo dõi production:** cảnh báo theo SLO có mẫu số và thời gian quan trắc, mở trace khi bất thường.
+1. **Inventory tools:** canonical names, descriptions, version/schema, read/write, dependencies, and side-effect risks.
+2. **Define stages:** model proposal, dispatch, callback attempt, downstream call, tool result, logical operation.
+3. **Build taxonomy:** finite sets for `tool.name` and `outcome`/`error.category`, with versioning rules.
+4. **Check built-in observability:** for your exact Spring AI/Micrometer/Spring Boot version; avoid duplicates.
+5. **Instrument callbacks:** start before execution, stop on completion/error; categorize errors, do not log free-form payloads.
+6. **Instrument dispatch if needed:** record unknown tools/invalid args before the callback separately.
+7. **Correlate IDs:** model tool call ID, callback invocation ID, logical operation ID, scoped trace/span IDs.
+8. **Define retries:** limits, idempotency, and counting attempts vs. operations.
+9. **Emit metrics:** counts, duration histograms/timers by tool/outcome/version and error categories.
+10. **Control cardinality and data:** redact, sampling/retention, access permissions, no raw IDs in tags.
+11. **Build dashboards:** request/attempt rates, business rejections, errors/timeouts, p50/p95/p99, retries.
+12. **Create a gold set:** expected tool selection/arguments/preconditions and outputs; score tool correctness separately.
+13. **Run tests:** success, failure, timeout, cancellation, parallel, async, schema changes, side effects.
+14. **Analyze regressions:** same dataset/rubric, compare generator/prompt/tool/downstream versions, model rounds, and cost.
+15. **Monitor production:** alert on SLOs with denominators and observation windows, open traces on anomalies.
 
-### Checklist trước khi công bố số liệu
+### Checklist Before Publishing Metrics
 
-- [ ] `tool.name` từ registry, không dùng chuỗi raw do model tự sinh.
-- [ ] Phân biệt callback attempt và dispatch rejection.
-- [ ] Mỗi callback attempt có duration và outcome theo đúng ranh giới.
-- [ ] Lỗi kỹ thuật và kết quả nghiệp vụ hợp lệ được tách rõ.
-- [ ] Timeout/cancelled không bị loại âm thầm khỏi mẫu số.
-- [ ] Có metrics theo attempts **và** final operations.
-- [ ] Retry có attempt index, logical operation và idempotency khi cần.
-- [ ] p50/p95/p99 được diễn giải theo cách tính và loại dữ liệu.
-- [ ] Không cộng lại thời lượng của spans lồng nhau.
-- [ ] Không ghi raw identifiers/arguments/error messages vào metric tags.
-- [ ] Có trace để nối model, tool, downstream và final answer.
-- [ ] Không double-count instrumentation sẵn có của Spring AI.
-- [ ] Có quality evaluation riêng cho tool correctness.
-- [ ] Có prompt/model/tool/schema version để tìm nguyên nhân hồi quy.
+- [ ] `tool.name` comes from registry, not raw model-generated strings.
+- [ ] Callback attempts and dispatch rejections are separated.
+- [ ] Each callback attempt has duration and outcome at the right boundary.
+- [ ] Technical errors and valid business outcomes are clearly separated.
+- [ ] Timeouts/cancellations are not silently dropped from denominators.
+- [ ] Metrics exist by both attempts **and** final operations.
+- [ ] Retries have attempt index, logical operation, and idempotency when needed.
+- [ ] p50/p95/p99 are interpreted with calculation method and data scope.
+- [ ] Nested span durations are not added together.
+- [ ] Raw identifiers/arguments/error messages are not written to metric tags.
+- [ ] Traces connect model, tool, downstream, and final answer.
+- [ ] Built-in Spring AI instrumentation is not double-counted.
+- [ ] Separate quality evaluation exists for tool correctness.
+- [ ] Prompt/model/tool/schema versions exist to investigate regressions.
 
-## 21. Bài luyện tập
+## 21. Practice Exercises
 
-### Bài 1 — Phân biệt proposal và callback
+### Exercise 1 — Distinguishing Proposal and Callback
 
-Model đề xuất `lookup_order` với arguments sai; lớp dispatch chặn trước khi phương thức Java được gọi. Có bao nhiêu callback attempts? Metric nào cần tăng và vì sao?
+The model proposes `lookup_order` with invalid arguments; the dispatch layer blocks it before the Java method is called. How many callback attempts occurred? Which metric should increment and why?
 
-### Bài 2 — Chọn metric tags
+### Exercise 2 — Choosing Metric Tags
 
-Các trường có sẵn: `toolName` (canonical), `orderId`, `outcome`, `errorCategory`, `traceId`, `exceptionMessage`. Hãy chọn trường nào phù hợp metric tags, trường nào nên để log/trace có phân quyền.
+Available fields: `toolName` (canonical), `orderId`, `outcome`, `errorCategory`, `traceId`, `exceptionMessage`. Choose which fields suit metric tags and which belong in access-controlled logs/traces.
 
-### Bài 3 — Tính attempts và operations
+### Exercise 3 — Calculating Attempts and Operations
 
-Trong 100 logical operations: 76 thành công lượt đầu, 12 business rejected, 8 dependency errors và 4 timeouts. Cả 12 lỗi kỹ thuật được retry; 9 retry success, 2 dependency errors, 1 timeout.
+Out of 100 logical operations: 76 succeeded on the first attempt, 12 were business rejected, 8 had dependency errors, and 4 timed out. All 12 technical errors were retried; 9 retries succeeded, 2 had dependency errors, and 1 timed out.
 
-Tính tổng callback attempts, attempt technical error rate, operation final technical completion và retry operation rate.
+Calculate total callback attempts, attempt technical error rate, final operation technical completion rate, and retry operation rate.
 
-### Bài 4 — Phân vị latency
+### Exercise 4 — Latency Percentiles
 
-Cho 20 duration đã sắp tăng ở mục 5.1. Dùng nearest-rank hãy tính p50/p95/p99. Vì sao một callback 900 ms có thể làm p99 cao mà không làm p95 bằng 900 ms trong ví dụ?
+Given the 20 ascending durations in section 5.1, use nearest-rank to compute p50/p95/p99. Why does one 900 ms callback push p99 high without making p95 equal 900 ms in this example?
 
-### Bài 5 — Tool thành công nhưng hành vi sai
+### Exercise 5 — Tool Succeeds but Behavior Is Wrong
 
-User yêu cầu chỉ tạo phiếu nếu `deliveryStatus=DELIVERY_FAILED`. `lookup_order` trả `DELIVERED`; agent vẫn gọi `create_support_ticket` và callback thành công.
+The user requires creating a ticket only if `deliveryStatus=DELIVERY_FAILED`. `lookup_order` returns `DELIVERED`; the agent still calls `create_support_ticket` and the callback succeeds.
 
-Hãy ghi outcome kỹ thuật của callback và verdict chất lượng của workflow; nêu bằng chứng cần dùng.
+State the technical outcome of the callbacks and the quality verdict of the workflow; list the evidence needed.
 
-### Bài 6 — Timeout sau commit
+### Exercise 6 — Timeout After Commit
 
-Một tool ghi trả timeout 3 giây, nhưng API bên ngoài có thể đã tạo phiếu. Nêu hai biện pháp kỹ thuật trước khi retry và cách quan trắc cần thiết.
+A write tool times out after 3 seconds, yet the external API may have already created the ticket. Name two technical measures before retrying and the observability needed.
 
-### Bài 7 — Ngộ nhận về p95
+### Exercise 7 — Misconception About p95
 
-`lookup_order` callback p95 = 700 ms, downstream HTTP p95 = 600 ms, model response p95 = 800 ms. Có được cộng thành `2.100 ms` rồi gọi p95 agent không? Đề xuất phép đo chính xác hơn.
+`lookup_order` callback p95 = 700 ms, downstream HTTP p95 = 600 ms, model response p95 = 800 ms. Can you add them to `2,100 ms` and call it the agent p95? Propose a more accurate measurement.
 
-### Bài 8 — Debug hồi quy
+### Exercise 8 — Debugging Regression
 
-Sau đổi prompt generator, p95 agent tăng 40%, nhưng p95 callback `lookup_order` gần như không đổi. Số lượt gọi tool trung bình/request tăng từ 1,0 lên 1,7. Hãy nêu cách dùng traces và gold set để xác minh giả thuyết.
+After changing the generator prompt, agent p95 increases by 40%, while `lookup_order` callback p95 is nearly unchanged. Average tool calls per request grew from 1.0 to 1.7. Describe how to use traces and the gold set to confirm the hypothesis.
 
-### Bài 9 — Async và context propagation
+### Exercise 9 — Async and Context Propagation
 
-Callback chỉ schedule job trong 25 ms; job mất 5 phút và chạy trên worker khác. Hãy nêu latency mà callback timer đo, các thông tin cần để đo cả job và cách liên kết hai pha.
+A callback only schedules a job in 25 ms; the job takes 5 minutes and runs on another worker. State what latency the callback timer measures, what data is needed to measure the whole job, and how to link both phases.
 
-### Bài 10 — Kiểm instrumentation kép
+### Exercise 10 — Checking Double Instrumentation
 
-Ứng dụng đã bật observation tool callback của Spring AI. Nhóm thêm một `Timer` quanh **chính cùng ranh giới callback** và cộng counts của hai metric.
+The application already has Spring AI tool callback observation enabled. The team adds a `Timer` around **the exact same callback boundary** and sums the counts of both metrics.
 
-Vì sao có nguy cơ sai? Nên xác nhận và sửa thế nào?
+Why is there a risk of error? How should it be verified and fixed?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **0 callback attempts**; tăng `dispatch_rejected`/`validation_error` ở dispatch. Không ghi một callback giả.
-2. `toolName` canonical, `outcome` và `errorCategory` chuẩn hóa có thể làm tag. `orderId`, `traceId` và `exceptionMessage` không phù hợp metric tag; chỉ giữ ở log/trace khi thật sự cần và đã bảo vệ.
-3. Attempts = `100+12=112`; technical errors theo attempts = `(8+4+2+1)/112=15/112≈13,4%`; final technical completion = `(76+9+12)/100=97%`; operations có retry = `12/100=12%`.
-4. `p50=60 ms`, `p95=160 ms`, `p99=900 ms`. Nearest-rank của p95 chọn phần tử thứ 19, p99 chọn phần tử thứ 20.
-5. Callback có thể cùng `success`; **workflow FAIL** do trạng thái không thỏa precondition. Cần tool trace/arguments/results và rule nghiệp vụ đã định.
-6. Dùng idempotency key, truy trạng thái commit/ticket ID trước retry, ghi logicalOperationId và attemptIndex; không coi timeout là bằng chứng thao tác chưa xảy ra.
-7. **Không**. HTTP nằm trong callback; percentiles không cộng tuyến tính. Đo latency end-to-end của **từng application request** và tính p95 trên phân phối đó.
-8. So cùng dataset, model/prompt versions và expected tool sequences; trace cho thấy tool được gọi nhiều vòng hơn, dù từng callback không chậm hơn. Đo thêm model rounds/token/cost và tool correctness.
-9. Callback timer đo khoảng **25 ms** schedule. Thêm job-processing duration và logical operation end-to-end, truyền trace/application correlation qua queue/worker.
-10. Đếm cùng callback hai lần nếu cộng các metric cùng ý nghĩa. Kiểm name/boundary/tags của instrumentation có sẵn và dùng một nguồn đếm; nếu thêm business span, đặt phạm vi và chỉ số khác rõ ràng.
+1. **0 callback attempts**; increment `dispatch_rejected`/`validation_error` at dispatch. Do not record a fake callback.
+2. Canonical `toolName`, `outcome`, and standardized `errorCategory` can be tags. `orderId`, `traceId`, and `exceptionMessage` are unsuitable as metric tags; keep them in logs/traces only when genuinely needed and protected.
+3. Attempts = `100+12=112`; technical errors by attempts = `(8+4+2+1)/112=15/112≈13.4%`; final technical completion = `(76+9+12)/100=97%`; operations with retries = `12/100=12%`.
+4. `p50=60 ms`, `p95=160 ms`, `p99=900 ms`. Nearest-rank for p95 picks the 19th element, while p99 picks the 20th element.
+5. Both callbacks can be `success`; **workflow FAILS** because the status did not satisfy the precondition. You need the tool trace/arguments/results and the defined business rule.
+6. Use an idempotency key, query commit/ticket ID status before retrying, and record `logicalOperationId` and `attemptIndex`; do not treat timeout as proof the operation did not happen.
+7. **No.** HTTP lies inside the callback; percentiles do not add linearly. Measure end-to-end latency of **each application request** and calculate p95 over that distribution.
+8. Compare the same dataset, model/prompt versions, and expected tool sequences; traces show tools are called across more rounds even though individual callbacks are not slower. Also measure model rounds/tokens/cost and tool correctness.
+9. The callback timer measures the **25 ms** scheduling step. Add job-processing duration and end-to-end logical operation latency, propagating trace/application correlation across the queue/worker.
+10. It counts the same callback twice if metrics with the same meaning are summed. Check names/boundaries/tags of existing instrumentation and use one counting source; if adding a business span, clearly distinguish its scope and metric.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo tool, tool callbacks và vòng tool execution; kiểm đúng phiên bản dự án.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): quan trắc các thành phần Spring AI và những thông tin cấu hình liên quan.
-- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): sử dụng `ChatClient` với tools.
-- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation start/stop, error và key values.
-- [Micrometer Metrics — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): duration, count, histograms và percentiles.
-- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): trace/span correlation và context propagation.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, attributes và cấu trúc trace.
-- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): cấu hình metrics, observability và tracing.
+- [Spring AI Reference — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring tools, tool callbacks, and the tool execution loop; check your exact project version.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): observing Spring AI components and related configuration details.
+- [Spring AI Reference — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): using `ChatClient` with tools.
+- [Micrometer Observation Reference](https://docs.micrometer.io/micrometer/reference/observation.html): observation start/stop, errors, and key values.
+- [Micrometer Metrics — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): duration, count, histograms, and percentiles.
+- [Micrometer Tracing Reference](https://docs.micrometer.io/tracing/reference/): trace/span correlation and context propagation.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): spans, attributes, and trace structure.
+- [Spring Boot Actuator](https://docs.spring.io/spring-boot/reference/actuator/index.html): configuring metrics, observability, and tracing.
 
-**Kết luận:** ba dữ liệu nền tảng của tool observability là **tên công cụ chuẩn hóa**, **thời lượng được đo tại đúng ranh giới** và **kết quả/lỗi được phân loại có quy tắc**. Khi báo attempts, retries, business rejection và technical failure theo đúng mẫu số, gắn trace an toàn và giữ phiên bản prompt/model/tool, bạn có thể tìm ra vì sao hệ thống chậm hoặc lỗi. Muốn biết agent **hành động đúng hay không**, vẫn phải đối chiếu toàn bộ tool trace với rule nghiệp vụ hoặc nhãn người — không thể suy chất lượng chỉ từ callback success.
+**Conclusion:** the three foundational pillars of tool observability are **canonical tool names**, **duration measured at the right boundaries**, and **rule-based classification of outcomes and errors**. When you report attempts, retries, business rejections, and technical failures with the right denominators, attach traces safely, and preserve prompt/model/tool versions, you can pinpoint why the system is slow or failing. To know whether the agent **acted correctly**, you must still compare the full tool trace against business rules or human labels — quality cannot be inferred from callback success alone.

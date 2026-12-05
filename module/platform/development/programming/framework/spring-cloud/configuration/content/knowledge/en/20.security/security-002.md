@@ -1,27 +1,27 @@
-# Xác thực truy cập Config Server bằng Spring Security
+# Authenticating Access to Config Server with Spring Security
 
-Spring Cloud Config Server có thể trả về cấu hình cho nhiều ứng dụng Spring Boot. Các response này đôi khi chứa URL nội bộ, thông tin kết nối, feature flag và dữ liệu nhạy cảm. Vì vậy, không nên để mọi client trên mạng đều có thể gọi endpoint cấu hình. Cần xác thực danh tính của bên gọi và phân quyền theo loại thao tác, chẳng hạn đọc cấu hình, mã hóa/giải mã giá trị hoặc truy cập Actuator.
+Spring Cloud Config Server can return configuration for multiple Spring Boot applications. These responses sometimes contain internal URLs, connection details, feature flags, and sensitive data. Therefore, you should not allow every client on the network to call configuration endpoints. You must authenticate the caller's identity and authorize by operation type, such as reading configuration, encrypting/decrypting values, or accessing Actuator.
 
-**Authentication (xác thực)** trả lời câu hỏi “bên gọi là ai?”. **Authorization (phân quyền)** trả lời “danh tính đó được phép làm gì?”. Spring Security cung cấp cơ chế để bảo vệ HTTP endpoint của Config Server bằng hai lớp này. Việc bảo vệ endpoint phải đi cùng TLS, quản lý credential và giới hạn mạng; chỉ bật Basic Auth mà không kiểm soát các lớp còn lại là chưa đủ.
+**Authentication** answers the question "who is the caller?". **Authorization** answers "what is that identity allowed to do?". Spring Security provides mechanisms to protect Config Server's HTTP endpoints with these two layers. Endpoint protection must be paired with TLS, credential management, and network restrictions; merely enabling Basic Auth without controlling the remaining layers is insufficient.
 
-## 1. Các đường truy cập cần bảo vệ
+## 1. Access Paths That Need Protection
 
-Config Server thường có nhiều nhóm endpoint:
+Config Server typically exposes several groups of endpoints:
 
-| Nhóm endpoint | Ví dụ | Quyền nên xem xét |
+| Endpoint Group | Example | Permissions to Consider |
 | --- | --- | --- |
-| Đọc cấu hình | `GET /billing-api/prod/main` | Client của ứng dụng được phép đọc cấu hình tương ứng |
-| Đọc cấu hình dạng YAML/properties | `GET /billing-api-prod.yml` | Quyền đọc cấu hình tương đương endpoint JSON |
-| Mã hóa/giải mã | `POST /encrypt`, `POST /decrypt` | Quyền quản trị mật mã riêng; đặc biệt hạn chế `/decrypt` |
-| Health | `GET /actuator/health` | Có thể cho phép probe nội bộ đọc trạng thái tối thiểu |
-| Chẩn đoán | `/actuator/env`, `/actuator/configprops`, `/actuator/conditions` | Quyền vận hành hạn chế; có thể tiết lộ thông tin cấu hình |
-| Refresh | `POST /actuator/refresh`, `/actuator/busrefresh` | Chỉ pipeline/operator được phép kích hoạt |
+| Read configuration | `GET /billing-api/prod/main` | Client of the application allowed to read the corresponding configuration |
+| Read YAML/properties configuration | `GET /billing-api-prod.yml` | Configuration read permission equivalent to the JSON endpoint |
+| Encryption/decryption | `POST /encrypt`, `POST /decrypt` | Dedicated cryptographic admin permission; especially restrict `/decrypt` |
+| Health | `GET /actuator/health` | May allow internal probes to read minimal status |
+| Diagnostics | `/actuator/env`, `/actuator/configprops`, `/actuator/conditions` | Restricted operational permission; may expose configuration details |
+| Refresh | `POST /actuator/refresh`, `/actuator/busrefresh` | Only authorized pipelines/operators may trigger |
 
-Một client chỉ cần đọc cấu hình không nên mặc nhiên có quyền gọi `/decrypt`, xem toàn bộ Actuator hoặc phát refresh event. Phân quyền theo mục đích giúp giảm tác động nếu một credential của client bị lộ.
+A client that only needs to read configuration should not implicitly have permission to call `/decrypt`, inspect all Actuator endpoints, or emit refresh events. Purpose-based authorization reduces impact if a client credential is exposed.
 
-## 2. Thêm Spring Security vào Config Server
+## 2. Adding Spring Security to Config Server
 
-Ứng dụng Config Server cần dependency `spring-boot-starter-security`. Quản lý phiên bản thông qua Spring Boot dependency management/BOM của dự án; không tự chọn một phiên bản Spring Security riêng không tương thích.
+The Config Server application requires the `spring-boot-starter-security` dependency. Manage versions through the project's Spring Boot dependency management/BOM; do not pick an incompatible Spring Security version independently.
 
 Maven:
 
@@ -40,15 +40,15 @@ dependencies {
 }
 ```
 
-Khi thêm starter, Spring Boot auto-configure bảo vệ các HTTP endpoint theo cấu hình mặc định. Nếu không khai báo cơ chế người dùng riêng, ứng dụng thường tạo user mặc định và in password được sinh ra trong log khởi động. Đây chỉ là hành vi tiện lợi khi phát triển; không dùng password sinh tự động đó làm danh tính production lâu dài.
+When the starter is added, Spring Boot auto-configures protection for HTTP endpoints using default settings. If no custom user mechanism is declared, the application typically creates a default user and prints a generated password in the startup log. This is only a development convenience; never use that auto-generated password as a long-term production identity.
 
-Trong production, cần khai báo rõ user store hoặc tích hợp identity provider, chọn phương thức xác thực, thiết lập quyền cho từng endpoint và kiểm tra cấu hình sau khi khởi động.
+In production, explicitly declare a user store or integrate an identity provider, choose an authentication method, set permissions per endpoint, and verify the configuration after startup.
 
-## 3. Cấu hình HTTP Basic cho môi trường nội bộ
+## 3. Configuring HTTP Basic for Internal Environments
 
-HTTP Basic là lựa chọn đơn giản cho các service-to-service client trong mạng nội bộ. Client gửi username/password trong HTTP Authorization header. Vì credential chỉ được mã hóa theo Base64 ở tầng HTTP, **chỉ sử dụng Basic Auth qua HTTPS/TLS**.
+HTTP Basic is a straightforward option for service-to-service clients on an internal network. Clients send a username/password in the HTTP `Authorization` header. Because credentials are only Base64-encoded at the HTTP layer, **only use Basic Auth over HTTPS/TLS**.
 
-Ví dụ dưới đây tạo hai danh tính minh họa: một client chỉ đọc cấu hình và một operator có thêm quyền dùng endpoint mã hóa/giải mã. Password được lấy từ biến môi trường, không hard-code trong mã nguồn:
+The example below creates two illustrative identities: a read-only configuration client and an operator with additional permission to use the encryption/decryption endpoints. Passwords are read from environment variables, not hard-coded in source code:
 
 ```java
 @Configuration
@@ -95,17 +95,17 @@ public class ConfigServerSecurity {
 }
 ```
 
-Các import Java cần thiết gồm `Configuration`, `Bean`, `Value`, `HttpMethod`, `PasswordEncoder`, `BCryptPasswordEncoder`, `User`, `UserDetails`, `UserDetailsService`, `InMemoryUserDetailsManager`, `SecurityFilterChain`, `HttpSecurity` và `Customizer`.
+Required Java imports include `Configuration`, `Bean`, `Value`, `HttpMethod`, `PasswordEncoder`, `BCryptPasswordEncoder`, `User`, `UserDetails`, `UserDetailsService`, `InMemoryUserDetailsManager`, `SecurityFilterChain`, `HttpSecurity`, and `Customizer`.
 
-Ví dụ dùng `InMemoryUserDetailsManager` để minh họa luồng phân quyền, không phải kho danh tính production cho hệ thống nhiều instance. Trong môi trường thật, lấy user/service account từ LDAP, identity provider hoặc cơ chế quản lý danh tính tập trung; lưu password trong secret manager và xoay vòng định kỳ.
+The example uses `InMemoryUserDetailsManager` to illustrate the authorization flow, not as a production identity store for multi-instance systems. In real environments, source users/service accounts from LDAP, an identity provider, or a centralized identity management mechanism; store passwords in a secret manager and rotate them periodically.
 
-Trong ví dụ, các GET endpoint yêu cầu role `CONFIG_READER`; `/encrypt` và `/decrypt` yêu cầu role `CONFIG_CRYPTO_ADMIN`; endpoint khác bị từ chối mặc định. `anyRequest().denyAll()` giúp endpoint mới được thêm vào không tự động trở thành public. Khi bật thêm Actuator hoặc endpoint quản trị, hãy khai báo quyền tường minh.
+In the example, GET endpoints require the `CONFIG_READER` role; `/encrypt` and `/decrypt` require `CONFIG_CRYPTO_ADMIN`; other endpoints are denied by default. `anyRequest().denyAll()` ensures newly added endpoints do not automatically become public. When enabling additional Actuator or administrative endpoints, declare their permissions explicitly.
 
-Spring Security mặc định bật CSRF protection. Ví dụ trên giữ nguyên CSRF; các GET request đọc cấu hình không cần CSRF token. Các POST như `/encrypt` hoặc `/decrypt` sẽ cần token theo chính sách CSRF hiện tại. Nếu xây dựng API chỉ dành cho machine-to-machine dùng bearer token trong Authorization header, có thể thiết kế CSRF policy riêng cho đúng endpoint không dùng cookie/session; không tắt CSRF toàn cục chỉ để làm cho một lệnh curl hoạt động.
+Spring Security enables CSRF protection by default. The example above keeps CSRF intact; GET requests reading configuration do not require a CSRF token. POST requests such as `/encrypt` or `/decrypt` will require a token under the active CSRF policy. If building an API strictly for machine-to-machine clients using bearer tokens in the `Authorization` header, you can design a scoped CSRF policy for the specific endpoints that do not use cookies/sessions; do not disable CSRF globally just to make a curl command work.
 
-## 4. Cấu hình Config Client gửi credential
+## 4. Configuring Config Client to Send Credentials
 
-Config Client có thể khai báo username/password trong cấu hình bên ngoài:
+Config Client can declare username/password in externalized configuration:
 
 ```yaml
 spring:
@@ -119,43 +119,43 @@ spring:
       password: ${CONFIG_SERVER_PASSWORD}
 ```
 
-Khi khởi động, Config Client dùng credential để xác thực với Config Server. Các biến `CONFIG_SERVER_USERNAME` và `CONFIG_SERVER_PASSWORD` phải được cấp qua secret manager, Kubernetes Secret hoặc cơ chế an toàn tương đương.
+At startup, Config Client uses the credentials to authenticate with Config Server. The `CONFIG_SERVER_USERNAME` and `CONFIG_SERVER_PASSWORD` variables must be provisioned through a secret manager, Kubernetes Secret, or equivalent secure mechanism.
 
-Không nhúng credential vào URL dạng `https://user:password@host`, vì URL có thể xuất hiện trong log, process metadata, trace hoặc công cụ chẩn đoán. Cũng không commit password thật trong `application.yml` hoặc Git repository cấu hình.
+Do not embed credentials in a URL such as `https://user:password@host`, because URLs can appear in logs, process metadata, traces, or diagnostic tools. Also do not commit real passwords in `application.yml` or the configuration Git repository.
 
-Nếu dùng nhiều ứng dụng, cấp service account riêng cho từng client hoặc nhóm client. Không dùng chung một username/password cho toàn bộ microservice; nếu một service bị xâm nhập, credential dùng chung có thể cho phép đọc cấu hình của tất cả service khác.
+If serving multiple applications, issue separate service accounts per client or client group. Do not share a single username/password across all microservices; if one service is compromised, the shared credential could allow reading the configuration of all other services.
 
-## 5. Authentication khác authorization như thế nào?
+## 5. How Does Authentication Differ from Authorization?
 
-Một client có thể xác thực thành công nhưng vẫn không được phép đọc một endpoint. Ví dụ:
+A client can authenticate successfully yet still not be allowed to read an endpoint. For example:
 
-| Danh tính | Đã xác thực? | Quyền | Kết quả mong đợi |
+| Identity | Authenticated? | Permissions | Expected Result |
 | --- | --- | --- | --- |
-| `billing-client` | Có | `CONFIG_READER` | Đọc endpoint cấu hình được bảo vệ |
-| `billing-client` | Có | Không có `CONFIG_CRYPTO_ADMIN` | Bị từ chối `/decrypt` |
-| `config-operator` | Có | `CONFIG_READER`, `CONFIG_CRYPTO_ADMIN` | Đọc cấu hình và thao tác crypto theo chính sách |
-| Client không có credential | Không | Không có | HTTP 401 hoặc bị chặn tại lớp gateway |
-| User hợp lệ nhưng thiếu role | Có | Không đủ quyền | HTTP 403 |
+| `billing-client` | Yes | `CONFIG_READER` | Reads protected configuration endpoints |
+| `billing-client` | Yes | Lacks `CONFIG_CRYPTO_ADMIN` | Denied `/decrypt` |
+| `config-operator` | Yes | `CONFIG_READER`, `CONFIG_CRYPTO_ADMIN` | Reads configuration and performs crypto operations per policy |
+| Client without credentials | No | None | HTTP 401 or blocked at gateway layer |
+| Valid user lacking role | Yes | Insufficient permissions | HTTP 403 |
 
-Thông thường:
+Typically:
 
-- **401 Unauthorized**: request chưa cung cấp danh tính hợp lệ hoặc credential không hợp lệ.
-- **403 Forbidden**: danh tính đã được xác thực nhưng không có quyền thực hiện thao tác.
+- **401 Unauthorized**: the request did not provide a valid identity or the credentials are invalid.
+- **403 Forbidden**: the identity is authenticated but lacks permission to perform the operation.
 
-Phân biệt 401 và 403 giúp vận hành biết lỗi nằm ở credential hay policy phân quyền.
+Distinguishing 401 from 403 helps operations tell whether the failure lies in credentials or authorization policies.
 
-## 6. Giới hạn quyền đọc theo application
+## 6. Restricting Read Access by Application
 
-Trong hệ thống nhiều ứng dụng, yêu cầu bảo mật tốt hơn là client `billing-api` chỉ đọc được cấu hình của `billing-api`, còn `inventory-api` chỉ đọc được cấu hình của chính nó.
+In multi-application systems, a stronger security requirement is that the `billing-api` client can only read `billing-api`'s configuration, while `inventory-api` can only read its own.
 
-Có thể thiết kế authorization dựa trên application path, chẳng hạn các route dạng:
+Authorization can be designed around application paths, such as routes of the form:
 
 ```text
 /billing-api/{profile}/{label}
 /inventory-api/{profile}/{label}
 ```
 
-Với Spring Security, có thể dùng request matcher riêng cho từng nhóm route:
+With Spring Security, you can use separate request matchers for each route group:
 
 ```java
 .authorizeHttpRequests(authorize -> authorize
@@ -168,13 +168,13 @@ Với Spring Security, có thể dùng request matcher riêng cho từng nhóm r
     .anyRequest().denyAll())
 ```
 
-Đây là ví dụ minh họa cho endpoint JSON dạng application/profile/label. Config Server còn có các route biểu diễn khác như YAML/properties, route có profile trong tên hoặc endpoint bổ sung. Nếu triển khai phân quyền theo application, phải bao phủ **tất cả cách biểu diễn cùng một dữ liệu**, tránh trường hợp một client bị chặn ở JSON endpoint nhưng có thể đọc qua endpoint `.yml` tương đương.
+This example illustrates JSON endpoints in application/profile/label format. Config Server also exposes alternative representations such as YAML/properties, routes with the profile in the filename, or additional endpoints. If implementing per-application authorization, you must cover **all representations of the same data**, avoiding cases where a client is blocked on the JSON endpoint but can read via the equivalent `.yml` endpoint.
 
-Với policy phức tạp, nên dùng custom `RequestMatcher` hoặc `AuthorizationManager` để phân tích application name theo đúng route của phiên bản Config Server. Kiểm thử cả đường dẫn hợp lệ, đường dẫn biến thể, profile nhiều giá trị và label có dấu `/`. Không xem URL path matcher đơn giản là ranh giới bảo mật hoàn chỉnh nếu chưa kiểm chứng.
+For complex policies, use a custom `RequestMatcher` or `AuthorizationManager` to parse the application name according to your Config Server version's exact routes. Test valid paths, variant paths, multi-value profiles, and labels containing `/`. Do not treat simple URL path matchers as a complete security boundary without thorough verification.
 
-## 7. Dùng OAuth2/JWT cho hệ thống nhiều service
+## 7. Using OAuth2/JWT for Multi-Service Systems
 
-Với hệ thống có identity provider, OAuth2 Resource Server giúp Config Server xác thực access token JWT. Token có thể mang scope hoặc authority để phân biệt quyền đọc cấu hình và quyền quản trị.
+In systems with an identity provider, OAuth2 Resource Server enables Config Server to validate JWT access tokens. Tokens can carry scopes or authorities to separate configuration read access from administrative permissions.
 
 Dependency:
 
@@ -185,7 +185,7 @@ Dependency:
 </dependency>
 ```
 
-Cấu hình issuer:
+Issuer configuration:
 
 ```yaml
 spring:
@@ -196,7 +196,7 @@ spring:
           issuer-uri: https://identity.example.com/realms/platform
 ```
 
-Security chain có thể kiểm tra scope:
+The security chain can check scopes:
 
 ```java
 @Bean
@@ -214,25 +214,25 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Đoạn code này là một lựa chọn thay thế cho Basic Auth chain ở trên, không đăng ký đồng thời hai chain cùng match toàn bộ request. JWT scope thường được ánh xạ thành authority có tiền tố `SCOPE_`. Identity provider cần cấp đúng scope cho từng service account; Config Server phải kiểm tra issuer, audience và các claim cần thiết theo policy của tổ chức.
+This code snippet is an alternative to the Basic Auth chain above; do not register both chains matching all requests simultaneously. JWT scopes are typically mapped to authorities prefixed with `SCOPE_`. The identity provider must issue the proper scopes per service account; Config Server must validate issuer, audience, and required claims according to organizational policy.
 
-Nếu dùng bearer token và không dùng cookie/session authentication cho các endpoint API này, có thể cấu hình CSRF theo phạm vi hẹp phù hợp với mô hình machine-to-machine. Hãy đánh giá nguy cơ CSRF và các cơ chế browser trước khi bỏ qua bảo vệ; không tắt CSRF toàn cục một cách máy móc.
+If using bearer tokens without cookie/session authentication for these API endpoints, you can configure CSRF within a narrow scope suited to the machine-to-machine model. Evaluate CSRF risks and browser mechanisms before bypassing protection; do not disable CSRF globally by reflex.
 
-Config Client cần lấy access token từ identity provider theo client credentials flow hoặc cơ chế service identity phù hợp. Việc lấy token, cache, refresh và xử lý token hết hạn nên do thư viện OAuth2 client hoặc nền tảng triển khai đảm nhiệm, không tự viết logic lưu token plaintext.
+Config Client must acquire an access token from the identity provider via the client credentials flow or an appropriate service identity mechanism. Token acquisition, caching, refresh, and expiration handling should be delegated to an OAuth2 client library or deployment platform—do not write custom plaintext token-storage logic.
 
-## 8. mTLS và xác thực ở lớp mạng
+## 8. mTLS and Network-Layer Authentication
 
-Mutual TLS yêu cầu cả client và server xác thực certificate của nhau. mTLS hữu ích trong service mesh hoặc môi trường có PKI nội bộ, giúp xác định workload ở lớp kết nối.
+Mutual TLS requires both client and server to authenticate each other's certificates. mTLS is useful in a service mesh or environments with an internal PKI, establishing workload identity at the connection layer.
 
-Tuy nhiên, mTLS không tự động thay thế authorization ở tầng ứng dụng. Nếu mọi certificate hợp lệ đều được phép gọi mọi endpoint, một service có certificate vẫn có thể đọc dữ liệu không thuộc phạm vi của nó. Có thể kết hợp mTLS với Spring Security để ánh xạ identity/certificate sang quyền đọc cụ thể.
+However, mTLS does not automatically replace application-layer authorization. If every valid certificate is allowed to call every endpoint, a service holding a certificate can still read data outside its scope. You can combine mTLS with Spring Security to map the certificate/identity to specific read permissions.
 
-Tương tự, API gateway có thể xác thực token và áp dụng policy trước khi request tới Config Server, nhưng Config Server vẫn nên có lớp bảo vệ phù hợp để tránh truy cập vòng qua gateway. Không để endpoint cấu hình lộ trực tiếp ra mạng công cộng nếu kiến trúc yêu cầu chỉ truy cập nội bộ.
+Similarly, an API gateway can validate tokens and enforce policies before requests reach Config Server, yet Config Server should still enforce appropriate protection to prevent bypassing the gateway. Do not expose configuration endpoints directly to public networks if the architecture requires internal-only access.
 
-## 9. Bảo vệ Actuator và endpoint quản trị
+## 9. Protecting Actuator and Administrative Endpoints
 
-Actuator thường được bật để health check, refresh hoặc chẩn đoán. Không nên phơi bày tất cả endpoint chỉ vì cần một endpoint health.
+Actuator is commonly enabled for health checks, refresh, or diagnostics. Do not expose all endpoints just because you need a health endpoint.
 
-Ví dụ chỉ expose các endpoint cần thiết:
+Example exposing only required endpoints:
 
 ```yaml
 management:
@@ -242,20 +242,20 @@ management:
         include: health,info
 ```
 
-Nếu cần `refresh`, `busrefresh`, `env` hoặc `configprops`, hãy thêm có chủ đích và tạo policy riêng. `env` và `configprops` có thể tiết lộ cấu trúc hoặc giá trị cấu hình; `refresh` và `busrefresh` có thể làm thay đổi hành vi nhiều ứng dụng. Chỉ cho operator hoặc pipeline có quyền tương ứng sử dụng.
+If `refresh`, `busrefresh`, `env`, or `configprops` are needed, add them deliberately and define dedicated policies. `env` and `configprops` can disclose configuration structure or values; `refresh` and `busrefresh` can alter the behavior of multiple applications. Grant access only to authorized operators or pipelines.
 
-Có thể tách management port/interface khỏi cổng API chính, giới hạn bind address vào mạng quản trị và áp dụng firewall/network policy. `management.server.port` và `management.server.address` là các thuộc tính có thể dùng tùy phiên bản Spring Boot; xác nhận cấu hình triển khai thực tế.
+You can separate the management port/interface from the main API port, restrict the bind address to the management network, and apply firewalls/network policies. `management.server.port` and `management.server.address` are properties available depending on the Spring Boot version; verify your actual deployment configuration.
 
-## 10. Phân biệt credential Config Client với credential Config Server tới Git
+## 10. Distinguishing Config Client Credentials from Config Server Credentials to Git
 
-Có hai kết nối độc lập:
+There are two independent connections:
 
-1. **Client → Config Server:** client xác thực để đọc cấu hình qua HTTP(S), dùng Basic Auth, OAuth2/JWT, mTLS hoặc cơ chế được tổ chức hỗ trợ.
-2. **Config Server → Git/Vault:** server dùng credential riêng để đọc repository hoặc secret store.
+1. **Client → Config Server:** the client authenticates to read configuration over HTTP(S), using Basic Auth, OAuth2/JWT, mTLS, or an organization-supported mechanism.
+2. **Config Server → Git/Vault:** the server uses its own credentials to read the repository or secret store.
 
-Credential của client không phải credential truy cập Git. Không chia sẻ Git deploy key cho tất cả microservice chỉ để chúng có thể gọi Config Server. Server giữ quyền đọc backend; client chỉ nhận các property source mà authorization của server cho phép.
+Client credentials are not Git access credentials. Do not distribute a Git deploy key to every microservice just so they can call Config Server. The server holds backend read permissions; clients receive only the property sources permitted by server authorization.
 
-Ví dụ Git credential phía Config Server:
+Example Git credentials on the Config Server side:
 
 ```yaml
 spring:
@@ -268,24 +268,24 @@ spring:
           password: ${CONFIG_GIT_TOKEN}
 ```
 
-Git token cần quyền đọc tối thiểu. Không dùng token này làm password HTTP Basic cho Config Client.
+The Git token needs minimal read permissions. Do not reuse this token as an HTTP Basic password for Config Clients.
 
-## 11. Kiểm thử xác thực và phân quyền
+## 11. Testing Authentication and Authorization
 
-Trước khi triển khai, kiểm tra các trường hợp:
+Before deployment, verify these scenarios:
 
-| Ca kiểm thử | Request | Kết quả mong đợi |
+| Test Case | Request | Expected Result |
 | --- | --- | --- |
-| Không có credential | GET Config API | 401 hoặc bị gateway từ chối |
-| Password sai | GET Config API | 401 |
-| Credential hợp lệ, role đọc | GET Config API | 200 và `Environment` đúng phạm vi |
-| Credential chỉ đọc | POST `/decrypt` | 403 |
-| Credential operator | POST `/decrypt` | Được phép nếu CSRF và policy crypto hợp lệ |
-| User không có role refresh | POST `/actuator/refresh` | 403 |
-| Client billing truy cập inventory | GET inventory route | 403 nếu policy cách ly theo application được bật |
-| Certificate không tin cậy | HTTPS/mTLS request | TLS handshake bị từ chối |
+| Missing credentials | GET Config API | 401 or rejected by gateway |
+| Wrong password | GET Config API | 401 |
+| Valid credential, read role | GET Config API | 200 and scoped `Environment` |
+| Read-only credential | POST `/decrypt` | 403 |
+| Operator credential | POST `/decrypt` | Allowed if CSRF and crypto policies pass |
+| User without refresh role | POST `/actuator/refresh` | 403 |
+| Billing client accesses inventory | GET inventory route | 403 if per-application isolation policy is enabled |
+| Untrusted certificate | HTTPS/mTLS request | TLS handshake rejected |
 
-Có thể thử endpoint đọc cấu hình bằng curl:
+You can test the configuration read endpoint with curl:
 
 ```bash
 curl -i \
@@ -293,52 +293,52 @@ curl -i \
   "https://config-server.internal:8443/billing-api/prod/main"
 ```
 
-Không bật `--insecure` trong production để bỏ kiểm tra certificate. Không đặt password trực tiếp trong command line nếu terminal history hoặc process listing có thể ghi nhận nó; ví dụ trên chỉ minh họa cú pháp, thực tế nên dùng secret injection an toàn hoặc token flow.
+Do not enable `--insecure` in production to skip certificate verification. Do not pass passwords directly on the command line if terminal history or process listings might capture them; the example above only illustrates syntax—in practice use secure secret injection or a token flow.
 
-Kiểm tra cả endpoint JSON và các endpoint YAML/properties, Actuator, encrypt/decrypt, các profile nhiều giá trị và label. Đảm bảo policy không vô tình mở endpoint do matcher quá rộng hoặc do một chain khác có thứ tự ưu tiên cao hơn.
+Test both JSON and YAML/properties endpoints, Actuator, encrypt/decrypt, multi-value profiles, and labels. Ensure policies do not inadvertently expose endpoints due to overly broad matchers or a higher-priority filter chain.
 
-## 12. Theo dõi, audit và rotation credential
+## 12. Monitoring, Auditing, and Credential Rotation
 
-Một hệ thống xác thực cần được vận hành liên tục:
+An authentication system requires continuous operations:
 
-- Audit danh tính gọi endpoint, thời điểm, application/profile/label và kết quả HTTP.
-- Không ghi Authorization header, password, access token hoặc response chứa secret vào log.
-- Theo dõi 401/403 tăng bất thường, token hết hạn, lỗi TLS và request tới endpoint nhạy cảm.
-- Dùng service account riêng, quyền tối thiểu và thời hạn credential phù hợp.
-- Rotation password, client secret, certificate và token signing key theo chính sách identity provider.
-- Thu hồi ngay credential của service bị xâm nhập; không chỉ tạo password mới mà vẫn giữ credential cũ hoạt động.
-- Kiểm tra quyền định kỳ và xóa service account không còn sử dụng.
+- Audit the identity calling endpoints, timestamp, application/profile/label, and HTTP outcome.
+- Never log Authorization headers, passwords, access tokens, or responses containing secrets.
+- Monitor unusual spikes in 401/403 responses, expired tokens, TLS errors, and requests to sensitive endpoints.
+- Use dedicated service accounts, least privilege, and appropriate credential lifetimes.
+- Rotate passwords, client secrets, certificates, and token signing keys per identity provider policy.
+- Immediately revoke credentials of any compromised service; never merely create a new password while leaving the old credential active.
+- Periodically review permissions and remove unused service accounts.
 
-Nếu dùng OAuth2/JWT, cần kiểm tra quy trình JWKS/key rotation, issuer/audience và thời gian hiệu lực token. Nếu dùng Basic Auth, dùng password hash an toàn ở nơi lưu trữ user và truyền secret qua kênh bảo mật. Với mTLS, quản lý cấp phát, gia hạn, thu hồi certificate và truststore.
+If using OAuth2/JWT, verify JWKS/key rotation procedures, issuer/audience checks, and token lifetimes. If using Basic Auth, store strong password hashes in the user store and transmit secrets over encrypted channels. With mTLS, manage certificate issuance, renewal, revocation, and truststores.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to Check |
 | --- | --- |
-| Client nhận 401 | Thiếu username/password, token sai/hết hạn, sai issuer hoặc credential chưa được cấp |
-| Client nhận 403 | Đã xác thực nhưng thiếu role/scope hoặc route matcher không cho phép |
-| GET hoạt động nhưng POST encrypt/decrypt lỗi | CSRF token hoặc policy POST chưa được cấu hình phù hợp |
-| Basic Auth gửi đúng nhưng vẫn bị từ chối | User store, password encoder, role prefix `ROLE_` hoặc SecurityFilterChain matcher |
-| Actuator health hoạt động nhưng refresh bị chặn | Policy đã permit health nhưng chưa cấp quyền refresh |
-| Client đọc được cấu hình ứng dụng khác | Policy path quá rộng, endpoint format khác chưa được bảo vệ hoặc credential dùng chung |
-| TLS handshake thất bại | Truststore, certificate chain, hostname/SAN hoặc thời hạn certificate |
+| Client receives 401 | Missing username/password, invalid/expired token, wrong issuer, or unprovisioned credential |
+| Client receives 403 | Authenticated but missing role/scope, or route matcher denies access |
+| GET works but POST encrypt/decrypt fails | CSRF token or POST policy not properly configured |
+| Valid Basic Auth sent but still rejected | User store, password encoder, `ROLE_` prefix, or `SecurityFilterChain` matcher |
+| Actuator health works but refresh is blocked | Policy permits health but has not granted refresh permissions |
+| Client reads another application's config | Overly broad path policy, alternative endpoint formats unprotected, or shared credentials |
+| TLS handshake fails | Truststore, certificate chain, hostname/SAN, or certificate expiration |
 
-Khi debug, xác định request thất bại ở lớp TLS, authentication hay authorization. Không bật log chi tiết có thể in credential hoặc token ở môi trường production. Sử dụng correlation ID, principal name và status code để truy vết mà không ghi bí mật.
+When debugging, determine whether the request fails at the TLS, authentication, or authorization layer. Do not enable verbose logging that could print credentials or tokens in production. Use correlation IDs, principal names, and status codes for tracing without logging secrets.
 
-## 14. Checklist triển khai production
+## 14. Production Deployment Checklist
 
-- [ ] Thêm `spring-boot-starter-security` và cấu hình SecurityFilterChain tường minh.
-- [ ] Không dùng generated default password hoặc user dùng chung cho production.
-- [ ] Chọn Basic Auth qua TLS, OAuth2/JWT hoặc mTLS phù hợp với hệ thống identity.
-- [ ] Tách quyền đọc cấu hình, quyền crypto và quyền Actuator/refresh.
-- [ ] Cấp service account riêng và quyền tối thiểu cho từng client.
-- [ ] Nếu phân quyền theo application, bảo vệ mọi dạng endpoint trả về cùng dữ liệu.
-- [ ] Không đặt credential trong URL, Git, image hoặc log.
-- [ ] Bảo vệ `/encrypt`, `/decrypt`, `env`, `configprops`, `refresh` và `busrefresh`.
-- [ ] Giữ CSRF protection hoặc chỉ điều chỉnh theo đúng mô hình API machine-to-machine đã đánh giá.
-- [ ] Dùng TLS/mTLS và xác minh certificate; không bỏ qua hostname verification.
-- [ ] Tách credential Client→Server khỏi credential Server→Git/Vault.
-- [ ] Kiểm thử 401, 403, truy cập chéo application, Actuator và endpoint crypto.
-- [ ] Có audit, alert, credential rotation và quy trình thu hồi quyền.
+- [ ] Add `spring-boot-starter-security` and configure an explicit `SecurityFilterChain`.
+- [ ] Do not use auto-generated default passwords or shared users in production.
+- [ ] Choose Basic Auth over TLS, OAuth2/JWT, or mTLS matching your identity system.
+- [ ] Separate configuration read permissions, crypto permissions, and Actuator/refresh permissions.
+- [ ] Provision dedicated service accounts with least privilege for each client.
+- [ ] If authorizing by application, protect every endpoint representation returning the same data.
+- [ ] Do not place credentials in URLs, Git, images, or logs.
+- [ ] Protect `/encrypt`, `/decrypt`, `env`, `configprops`, `refresh`, and `busrefresh`.
+- [ ] Keep CSRF protection or adjust it strictly for an evaluated machine-to-machine API model.
+- [ ] Use TLS/mTLS and verify certificates; never disable hostname verification.
+- [ ] Separate Client→Server credentials from Server→Git/Vault credentials.
+- [ ] Test 401, 403, cross-application access, Actuator, and crypto endpoints.
+- [ ] Have auditing, alerting, credential rotation, and access revocation procedures in place.
 
-Spring Security giúp Config Server xác thực client và giới hạn quyền theo endpoint. Khi kết hợp danh tính riêng cho từng service, TLS, authorization theo ứng dụng, bảo vệ Actuator và quản lý credential có vòng đời, hệ thống có thể phân phối cấu hình tập trung mà không mở rộng quyền đọc vượt quá nhu cầu của từng thành phần.
+Spring Security helps Config Server authenticate clients and restrict permissions per endpoint. When combining per-service identities, TLS, per-application authorization, Actuator protection, and lifecycle-managed credentials, the system can distribute configuration centrally without expanding read access beyond each component's needs.

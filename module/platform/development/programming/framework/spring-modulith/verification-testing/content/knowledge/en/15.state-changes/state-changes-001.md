@@ -1,83 +1,83 @@
-# `andWaitForStateChange`: theo dõi thay đổi trạng thái trong Spring Modulith
+# `andWaitForStateChange`: Tracking State Changes in Spring Modulith
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong ứng dụng Spring Modulith, các module thường phối hợp qua **application event**. Một module phát sự kiện; module khác xử lý, cập nhật cơ sở dữ liệu hoặc thay đổi trạng thái nghiệp vụ. Nếu listener chạy bất đồng bộ hay xử lý sau khi transaction được commit, phép kiểm tra ngay sau khi phát sự kiện có thể nhìn thấy trạng thái cũ. Dùng `Thread.sleep(...)` để chờ chỉ khiến bài kiểm thử chậm, không ổn định và phụ thuộc tốc độ của máy chạy CI.
+In a Spring Modulith application, modules typically coordinate via **application events**. One module publishes an event; another module handles it, updates the database, or changes business state. If the listener runs asynchronously or executes after the transaction commits, an assertion immediately after publishing the event may see stale state. Using `Thread.sleep(...)` to wait only makes tests slow, flaky, and dependent on CI runner speed.
 
-Phương thức `andWaitForStateChange(...)` trên `Scenario.When` giải quyết vấn đề này bằng cách **đọc lại trạng thái quan sát được cho đến khi điều kiện hoàn tất được thỏa mãn hoặc hết thời gian chờ**. Nó thuộc API `org.springframework.modulith.test.Scenario`, thường được dùng trong kiểm thử tích hợp với `@ApplicationModuleTest`.
+The `andWaitForStateChange(...)` method on `Scenario.When` solves this problem by **repeatedly reading the observed state until the completion condition is satisfied or the timeout expires**. It belongs to the `org.springframework.modulith.test.Scenario` API and is commonly used in integration tests with `@ApplicationModuleTest`.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt việc *đã phát sự kiện* với việc *trạng thái nghiệp vụ đã thực sự đổi*.
-- Viết `Scenario` kích hoạt hành vi rồi đợi một trạng thái cụ thể, kể cả khi xử lý bất đồng bộ.
-- Hiểu giá trị nào được coi là thành công mặc định và khi nào phải cung cấp `Predicate` riêng.
-- Điều chỉnh timeout, kiểm chứng kết quả sau khi chờ và chẩn đoán bài test không ổn định.
-- Đặt phép kiểm thử trạng thái vào quality gate cùng với kiểm chứng ranh giới module bằng `ApplicationModules`.
+- Distinguish between *having published an event* and *the business state having actually changed*.
+- Write a `Scenario` that triggers behavior and then waits for a specific state, even with asynchronous processing.
+- Understand which values are treated as success by default and when you must provide a custom `Predicate`.
+- Tune timeouts, verify results after waiting, and diagnose flaky tests.
+- Place state-change tests into a quality gate alongside module boundary verification with `ApplicationModules`.
 
-> Phạm vi: bài này tập trung vào **thay đổi trạng thái có thể quan sát từ module**. Nó thuộc phần kiểm thử của `SPRING_MODULITH_VERIFICATION_TESTING`: vừa kiểm tra hành vi qua `@ApplicationModuleTest`, sự kiện và cơ sở dữ liệu, vừa kết hợp các phép kiểm tra kiến trúc để ngăn phụ thuộc sai và hồi quy trong CI.
+> Scope: this lesson focuses on **state changes observable from a module**. It belongs to the testing side of `SPRING_MODULITH_VERIFICATION_TESTING`: verifying behavior through `@ApplicationModuleTest`, events, and the database, while combining architectural checks to prevent invalid dependencies and regressions in CI.
 
-## 2. Một tình huống điển hình
+## 2. A Typical Scenario
 
-Giả sử module `payment` phát sự kiện `PaymentCaptured(orderId)` sau khi thu tiền. Module `order` nhận sự kiện rồi đổi trạng thái đơn hàng từ `AWAITING_PAYMENT` thành `PAID`.
+Suppose the `payment` module publishes a `PaymentCaptured(orderId)` event after capturing payment. The `order` module receives the event and updates the order status from `AWAITING_PAYMENT` to `PAID`.
 
 ```mermaid
 flowchart LR
-    A["Test: đơn hàng đang AWAITING_PAYMENT"] --> B["Scenario.publish(PaymentCaptured)"]
-    B --> C["Listener xử lý sự kiện"]
-    C --> D["Lưu trạng thái PAID"]
-    B --> E["andWaitForStateChange: đọc trạng thái qua API"]
+    A["Test: order is AWAITING_PAYMENT"] --> B["Scenario.publish(PaymentCaptured)"]
+    B --> C["Listener handles event"]
+    C --> D["Persists PAID status"]
+    B --> E["andWaitForStateChange: reads status via API"]
     D --> E
-    E -->|"Predicate = true"| F["andVerify: xác nhận PAID"]
-    E -->|"Hết timeout"| G["Test thất bại"]
+    E -->|"Predicate = true"| F["andVerify: asserts PAID"]
+    E -->|"Timeout expires"| G["Test fails"]
 ```
 
-Mấu chốt là test quan sát trạng thái qua một **API truy vấn của module** (ví dụ `OrderQueryService.statusOf(orderId)`). Nó không cần gọi thẳng listener hay đọc bảng của module khác. Cách tiếp cận này đồng thời tôn trọng ranh giới kiến trúc và phản ánh hành vi mà bên ngoài module có thể sử dụng.
+The key is that the test observes state through a **module query API** (for example, `OrderQueryService.statusOf(orderId)`). It does not need to call the listener directly or read another module's table. This approach both respects architectural boundaries and reflects behavior that external consumers of the module can actually use.
 
-Một lệnh `publish(...)` thành công chỉ cho biết thao tác kích hoạt đã chạy; nó **chưa chứng minh** việc xử lý sự kiện, commit và cập nhật trạng thái đã hoàn tất. `andWaitForStateChange(...)` gắn kết quá trình kích hoạt với điều kiện kết thúc có ý nghĩa nghiệp vụ.
+A successful `publish(...)` call only indicates that the trigger action ran; it **does not prove** that event handling, commit, and state update have completed. `andWaitForStateChange(...)` ties the trigger process to a business-meaningful completion condition.
 
-## 3. Cấu trúc và ý nghĩa của API
+## 3. API Structure and Semantics
 
-Một kịch bản có ba phần:
+A scenario has three parts:
 
 ```java
-scenario.publish(new SomeDomainEvent(...))          // 1. Kích hoạt hành vi
-        .andWaitForStateChange(                      // 2. Đọc lại trạng thái
+scenario.publish(new SomeDomainEvent(...))          // 1. Trigger behavior
+        .andWaitForStateChange(                      // 2. Re-read state
                 () -> queryService.findState(...),
-                state -> /* điều kiện đã đạt */)
-        .andVerify(state -> /* assertion */);       // 3. Kiểm tra kết quả
+                state -> /* condition is met */)
+        .andVerify(state -> /* assertion */);       // 3. Verify result
 ```
 
-`Scenario` nhận vào test thông qua tham số của phương thức `@Test` trong ngữ cảnh `@ApplicationModuleTest`. Bạn cũng có thể bắt đầu bằng `scenario.stimulate(...)` khi muốn gọi một phương thức nghiệp vụ thay vì phát sự kiện trực tiếp.
+`Scenario` is injected into the test as a `@Test` method parameter within an `@ApplicationModuleTest` context. You can also start with `scenario.stimulate(...)` when you want to invoke a business method instead of publishing an event directly.
 
-| Thành phần | Vai trò | Lưu ý |
+| Component | Role | Notes |
 | --- | --- | --- |
-| `publish(event)` | Phát event làm đầu vào của scenario. | Phù hợp kiểm thử phản ứng với event của module. |
-| `stimulate(supplier)` | Gọi một hành vi của ứng dụng làm đầu vào. | Hữu ích khi muốn test theo API nghiệp vụ. |
-| `andWaitForStateChange(Supplier<S>)` | Lặp lại phép đọc trạng thái và sử dụng tiêu chí thành công mặc định. | `Supplier` phải **chỉ quan sát**, không gây thay đổi trạng thái. |
-| `andWaitForStateChange(Supplier<S>, Predicate<? super S>)` | Chờ đến khi kết quả đọc thỏa điều kiện tự định nghĩa. | Dùng khi cần phân biệt trạng thái trung gian và đích. |
-| `andVerify(Consumer<S>)` | Chạy assertion với kết quả trạng thái đã được chấp nhận. | Assertion này chỉ chạy **sau** khi điều kiện chờ thành công. |
-| `andWaitAtMost(Duration)` hoặc `customize(...)` | Đặt giới hạn chờ cho kịch bản. | Chọn ngưỡng phù hợp với xử lý thực tế và môi trường CI. |
+| `publish(event)` | Publishes an event as the scenario input. | Suitable for testing a module's reaction to an event. |
+| `stimulate(supplier)` | Invokes an application behavior as the input. | Useful when you want to test via a business API. |
+| `andWaitForStateChange(Supplier<S>)` | Repeats the state read and uses the default success criteria. | `Supplier` must **only observe**, without causing state changes. |
+| `andWaitForStateChange(Supplier<S>, Predicate<? super S>)` | Waits until the read result satisfies a custom condition. | Use when you need to distinguish intermediate states from the target state. |
+| `andVerify(Consumer<S>)` | Runs assertions on the accepted state result. | This assertion only runs **after** the wait condition succeeds. |
+| `andWaitAtMost(Duration)` or `customize(...)` | Sets the wait limit for the scenario. | Choose a threshold appropriate for actual processing and the CI environment. |
 
-### 3.1. Điều kiện hoàn tất mặc định
+### 3.1. Default Completion Condition
 
-Với overload chỉ nhận `Supplier`, Spring Modulith coi những giá trị sau là tín hiệu hoàn tất:
+With the overload that only takes a `Supplier`, Spring Modulith treats the following values as completion signals:
 
-| Kết quả của `Supplier` | Mặc định đã đạt? | Giải thích |
+| Result of `Supplier` | Met by default? | Explanation |
 | --- | --- | --- |
-| `null` | Không | Chưa quan sát được kết quả. |
-| `Optional.empty()` | Không | Chưa có giá trị. |
-| `Optional.of(value)` | Có | Chỉ kiểm tra **có giá trị**, chưa kiểm tra nội dung. |
-| `Boolean.FALSE` / `false` | Không | Trạng thái điều kiện còn sai. |
-| `Boolean.TRUE` / `true` | Có | Điều kiện đã đúng. |
-| `0`, chuỗi rỗng, danh sách rỗng hoặc một object không `null` | Có | Giá trị không `null` được chấp nhận; độ lớn, kích thước hay thuộc tính chưa được xét. |
+| `null` | No | No result observed yet. |
+| `Optional.empty()` | No | No value present yet. |
+| `Optional.of(value)` | Yes | Only checks **presence of a value**, not its content. |
+| `Boolean.FALSE` / `false` | No | Condition state is still false. |
+| `Boolean.TRUE` / `true` | Yes | Condition is true. |
+| `0`, empty string, empty list, or a non-`null` object | Yes | Non-`null` values are accepted; magnitude, size, or properties are not inspected. |
 
-**Bẫy thường gặp:** `orderQueries.statusOf(id)` trả về `Optional.of(AWAITING_PAYMENT)` ngay từ đầu. Nếu dùng overload mặc định, phép chờ sẽ kết thúc ngay vì `Optional` đã có giá trị, rồi `andVerify` phát hiện chưa phải `PAID`. Nó không tiếp tục đợi sau khi assertion thất bại.
+**Common pitfall:** `orderQueries.statusOf(id)` returns `Optional.of(AWAITING_PAYMENT)` from the start. If you use the default overload, waiting terminates immediately because the `Optional` already holds a value, and then `andVerify` discovers it is not yet `PAID`. It does not keep waiting after the assertion fails.
 
-Do đó, khi trạng thái đích là nội dung của một object, một `Optional`, một số đếm hoặc một collection, hãy dùng overload có `Predicate` để mô tả **chính xác** trạng thái cần đạt.
+Therefore, when the target state is the content of an object, an `Optional`, a count, or a collection, use the overload with a `Predicate` to describe **precisely** the state to reach.
 
-## 4. Ví dụ tích hợp: chờ đơn hàng chuyển sang `PAID`
+## 4. Integration Example: Waiting for an Order to Transition to `PAID`
 
-Đây là ví dụ Java theo mô hình gần với dự án thực. Giả định module `order` đã cung cấp `OrderQueryService.statusOf(UUID)` trả về `Optional<OrderStatus>`, có enum `OrderStatus` với `AWAITING_PAYMENT` và `PAID`, và listener nhận `PaymentCaptured`. `OrderTestData` là fixture của dự án dùng để tạo một đơn hàng ban đầu rồi **commit** dữ liệu trước khi bắt đầu scenario. Bạn cần thay các kiểu nghiệp vụ/fixture minh họa bằng thành phần hiện có trong ứng dụng.
+Here is a Java example modeled closely after a real project. Assume the `order` module already provides `OrderQueryService.statusOf(UUID)` returning `Optional<OrderStatus>`, has an `OrderStatus` enum with `AWAITING_PAYMENT` and `PAID`, and has a listener handling `PaymentCaptured`. `OrderTestData` is a project fixture used to create an initial order and **commit** the data before starting the scenario. Replace these illustrative domain/fixture types with the components present in your application.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -99,7 +99,7 @@ class OrderPaymentStateTest {
     void paymentCapturedChangesOrderStateToPaid(Scenario scenario) {
         UUID orderId = testData.createAwaitingPaymentAndCommit();
 
-        // Xác nhận trạng thái xuất phát của fixture.
+        // Confirm the fixture's starting state.
         assertThat(orderQueries.statusOf(orderId))
                 .contains(OrderStatus.AWAITING_PAYMENT);
 
@@ -113,18 +113,18 @@ class OrderPaymentStateTest {
 }
 ```
 
-**Diễn tiến thực tế:**
+**Actual execution flow:**
 
-1. Fixture tạo bản ghi đơn hàng ở trạng thái `AWAITING_PAYMENT` và commit; assertion đầu bài xác nhận điểm xuất phát.
-2. `scenario.publish(new PaymentCaptured(orderId))` đưa sự kiện vào ngữ cảnh ứng dụng của test. Listener có thể xử lý đồng bộ hoặc bất đồng bộ tùy cấu hình.
-3. `Supplier` đọc `statusOf(orderId)` nhiều lần khi cần. `Optional.of(AWAITING_PAYMENT)` **chưa** thỏa predicate; `Optional.of(PAID)` mới thỏa.
-4. `andVerify(...)` nhận chính kết quả của lần đọc đã đáp ứng điều kiện để kiểm tra lần cuối. Nếu không đạt điều kiện trong thời gian cho phép, scenario thất bại bởi timeout.
+1. The fixture creates an order record in the `AWAITING_PAYMENT` state and commits; the initial assertion confirms the starting point.
+2. `scenario.publish(new PaymentCaptured(orderId))` dispatches the event into the test's application context. The listener may handle it synchronously or asynchronously depending on configuration.
+3. The `Supplier` reads `statusOf(orderId)` repeatedly as needed. `Optional.of(AWAITING_PAYMENT)` **does not** satisfy the predicate; only `Optional.of(PAID)` does.
+4. `andVerify(...)` receives the exact result of the read that satisfied the condition for final verification. If the condition is not met within the allowed time, the scenario fails due to timeout.
 
-Phần quan trọng nhất là `Predicate`: phép chờ hướng đến một **trạng thái nghiệp vụ cụ thể**, không dừng ngay khi tìm thấy đơn hàng.
+The most important part is the `Predicate`: the wait targets a **specific business state**, rather than stopping as soon as the order is found.
 
-### 4.1. Khi có thể dùng overload mặc định?
+### 4.1. When Can the Default Overload Be Used?
 
-Nếu phương thức truy vấn chỉ trả về `true` khi thực sự hoàn tất, có thể viết ngắn hơn:
+If the query method only returns `true` when actually complete, it can be written more concisely:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId))
@@ -132,11 +132,11 @@ scenario.publish(new PaymentCaptured(orderId))
         .andVerify(isPaid -> assertThat(isPaid).isTrue());
 ```
 
-Ở đây `isPaid` có kiểu `boolean` hoặc `Boolean`, trả `false` khi chưa thanh toán và `true` khi đã thanh toán. Nếu phương thức trả về `int`, `List` hay một object không `null` ở cả hai trạng thái, **không** dùng overload mặc định để biểu diễn điều kiện hoàn tất.
+Here `isPaid` has type `boolean` or `Boolean`, returning `false` when unpaid and `true` when paid. If the method returns an `int`, `List`, or a non-`null` object in both states, **do not** use the default overload to express the completion condition.
 
-### 4.2. Đặt timeout có chủ đích
+### 4.2. Setting Timeouts Intentionally
 
-Với môi trường tích hợp thường cần giới hạn thời gian chờ rõ ràng. Có thể cấu hình trước phép đọc:
+Integration environments typically require an explicit wait time limit. You can configure it before the read operation:
 
 ```java
 import java.time.Duration;
@@ -149,11 +149,11 @@ scenario.publish(new PaymentCaptured(orderId))
         .andVerify(status -> assertThat(status).contains(OrderStatus.PAID));
 ```
 
-Sau `andWaitAtMost(...)`, API `forStateChange(...)` diễn đạt cùng kỳ vọng như `andWaitForStateChange(...)`. Cũng có thể dùng `customize(conditionFactory -> conditionFactory.atMost(Duration.ofSeconds(5)))` khi cần cấu hình Awaitility linh hoạt hơn. Không chọn một con số timeout tùy tiện quá thấp: hãy cân nhắc thời gian xử lý sự kiện, database, môi trường CI và độ tin cậy mong muốn của test.
+After `andWaitAtMost(...)`, the `forStateChange(...)` API expresses the same expectation as `andWaitForStateChange(...)`. You can also use `customize(conditionFactory -> conditionFactory.atMost(Duration.ofSeconds(5)))` when more flexible Awaitility configuration is needed. Do not pick an arbitrarily low timeout: consider event processing time, the database, the CI environment, and the desired reliability of the test.
 
-### 4.3. Trạng thái số đếm hoặc object tổng hợp
+### 4.3. Counts or Aggregate Object States
 
-Với số đếm, `0` vốn không phải `null`, nên overload mặc định sẽ kết thúc quá sớm:
+For counts, `0` is non-`null`, so the default overload would finish too early:
 
 ```java
 scenario.publish(new ItemsImported(batchId))
@@ -163,7 +163,7 @@ scenario.publish(new ItemsImported(batchId))
         .andVerify(completed -> assertThat(completed).isGreaterThanOrEqualTo(expectedCount));
 ```
 
-Với object như `OrderSummary`, cũng phải kiểm tra thuộc tính mang ý nghĩa kết thúc:
+For an object like `OrderSummary`, you must also check the property representing completion:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId))
@@ -173,19 +173,19 @@ scenario.publish(new PaymentCaptured(orderId))
         .andVerify(summary -> assertThat(summary.status()).isEqualTo(OrderStatus.PAID));
 ```
 
-Các ví dụ trên minh họa cách chọn `Predicate`; tên event, API truy vấn và kiểu dữ liệu là hợp đồng nghiệp vụ giả định.
+The examples above illustrate how to choose a `Predicate`; event names, query APIs, and data types are hypothetical domain contracts.
 
-## 5. Thiết kế quan sát trạng thái đúng với ranh giới module
+## 5. Designing State Observation Aligned with Module Boundaries
 
-`andWaitForStateChange` là phép chờ ở cấp **kiểm thử hành vi**. Trong Spring Modulith, phép chờ tốt còn phải giúp phát hiện lỗi đúng ở ranh giới module:
+`andWaitForStateChange` is a wait mechanism at the **behavioral testing** level. In Spring Modulith, a well-designed wait should also help catch defects right at module boundaries:
 
-- **Đọc qua API công khai của module cần kiểm chứng**: dùng query service, application service hoặc named interface được phép truy cập. Tránh để test vượt qua nhiều tầng và phụ thuộc trực tiếp vào entity/repository nội bộ của module khác.
-- **Chuẩn bị trạng thái ban đầu đã được lưu và commit**: đặc biệt khi listener dùng `@TransactionalEventListener(phase = AFTER_COMMIT)`. Nếu transaction không commit hoặc fixture còn nằm trong transaction chưa kết thúc, listener có thể chưa được kích hoạt như mong đợi.
-- **Đảm bảo truy vấn nhìn thấy dữ liệu mới**: tránh giữ entity cũ trong persistence context của test. Sử dụng một cách đọc phù hợp với transaction và cơ chế persistence thực tế của module.
-- **Tách kích hoạt khỏi quan sát**: `Supplier` phải an toàn để gọi lại nhiều lần. Không đặt `save(...)`, `publish(...)`, gửi HTTP command hay các thao tác gây side effect trong supplier.
-- **Khoanh vùng kịch bản tích hợp**: `@ApplicationModuleTest` bootstrap module và các phụ thuộc được cấu hình. Đảm bảo những bean, event listener, database/test infrastructure cần thiết cho kịch bản thực sự có mặt trong test context.
+- **Read through the public API of the module under test**: use query services, application services, or permitted named interfaces. Avoid having tests bypass multiple layers and depend directly on another module's internal entities or repositories.
+- **Prepare initial state that is persisted and committed**: especially when the listener uses `@TransactionalEventListener(phase = AFTER_COMMIT)`. If the transaction does not commit or the fixture remains inside an unfinished transaction, the listener may not be triggered as expected.
+- **Ensure the query sees fresh data**: avoid holding stale entities in the test's persistence context. Use a read approach aligned with the module's actual transaction and persistence mechanism.
+- **Separate triggering from observation**: the `Supplier` must be safe to invoke repeatedly. Do not put `save(...)`, `publish(...)`, HTTP command calls, or side-effecting operations inside the supplier.
+- **Scope the integration scenario**: `@ApplicationModuleTest` bootstraps the module and its configured dependencies. Ensure the beans, event listeners, and database/test infrastructure required for the scenario are actually present in the test context.
 
-Một test thấy trạng thái `PAID` chưa chứng minh tất cả module tuân thủ quy tắc phụ thuộc. Phần đó cần phép xác minh kiến trúc riêng:
+A test observing the `PAID` state does not prove that all modules obey dependency rules. That requires dedicated architectural verification:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -200,64 +200,64 @@ class ArchitectureVerificationTest {
 }
 ```
 
-Kết hợp `ApplicationModules.verify()` với các quy tắc như `@ApplicationModule(allowedDependencies = ...)` và `@NamedInterface` (khi dự án sử dụng) giúp phát hiện phụ thuộc sai ở cấp cấu trúc; `@ApplicationModuleTest` cộng `andWaitForStateChange` giúp phát hiện hồi quy ở cấp hành vi và dữ liệu. Hai lớp bảo vệ giải quyết những loại lỗi khác nhau.
+Combining `ApplicationModules.verify()` with rules such as `@ApplicationModule(allowedDependencies = ...)` and `@NamedInterface` (when used by the project) helps catch invalid dependencies at the structural level; `@ApplicationModuleTest` plus `andWaitForStateChange` helps catch regressions at the behavioral and data level. These two layers of protection address different classes of defects.
 
-## 6. So sánh với cách chờ event và các cách kiểm thử khác
+## 6. Comparison with Event Waiting and Other Testing Approaches
 
-| Cách kiểm thử | Nên dùng khi | Giới hạn cần lưu ý |
+| Testing approach | When to use | Limitations to note |
 | --- | --- | --- |
-| `andWaitForStateChange(...)` | Kết quả mong đợi là trạng thái lưu trữ hoặc giá trị truy vấn. | Cần `Predicate` đúng, khả năng quan sát dữ liệu và transaction nhất quán. |
-| `andWaitForEventOfType(...).matching(...).toArriveAndVerify(...)` | Chính **sự kiện được phát ra** là kết quả cần kiểm chứng. | Sự kiện xuất hiện chưa chắc đồng nghĩa thay đổi database đã hoàn tất. |
-| Assertion ngay sau `publish(...)` | Luồng xử lý bảo đảm đồng bộ và trạng thái đã cập nhật trước khi phương thức trả về. | Dễ sai với listener bất đồng bộ và xử lý sau commit. |
-| `Thread.sleep(...)` rồi assertion | Hầu như không nên dùng cho điều kiện chờ có thể quan sát. | Chậm khi trạng thái sớm đạt; flaky khi máy CI chậm. |
+| `andWaitForStateChange(...)` | The expected outcome is persisted state or a queried value. | Requires the right `Predicate`, data observability, and consistent transactions. |
+| `andWaitForEventOfType(...).matching(...).toArriveAndVerify(...)` | The **published event itself** is the outcome to verify. | Event arrival does not necessarily mean database updates have finished. |
+| Assertion immediately after `publish(...)` | The processing flow is guaranteed synchronous and state is updated before the method returns. | Error-prone with asynchronous listeners and post-commit processing. |
+| `Thread.sleep(...)` then assertion | Almost never recommended for observable wait conditions. | Slow when state is reached early; flaky when CI runners are slow. |
 
-Nếu yêu cầu nghiệp vụ là "đã phát `OrderPaid`", kiểm chứng event là phù hợp. Nếu yêu cầu là "API của module trả về đơn hàng ở trạng thái `PAID`", kiểm chứng state change diễn tả mục tiêu chính xác hơn. Với luồng tích hợp quan trọng, có thể kiểm tra cả event và state trong các trường hợp phù hợp mà không ghép lẫn hai tín hiệu hoàn tất.
+If the business requirement is "published `OrderPaid`", verifying the event is appropriate. If the requirement is "the module's API returns the order in `PAID` status", verifying the state change expresses the goal more accurately. For critical integration flows, you can verify both events and state in appropriate cases without conflating the two completion signals.
 
-## 7. Chẩn đoán các lỗi hay gặp
+## 7. Diagnosing Common Failures
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `andVerify` thấy trạng thái cũ ngay lập tức. | `Supplier` trả object/`Optional` có giá trị từ trước, làm điều kiện mặc định thành công quá sớm. | Dùng overload `(Supplier, Predicate)` với trạng thái đích cụ thể. |
-| Hết timeout dù đã thấy log listener chạy. | Listener lỗi, transaction rollback, dữ liệu chưa commit, sai `orderId`, hoặc truy vấn không nhìn thấy bản ghi mới. | Kiểm tra log, transaction, ID tương quan, và đường đọc dữ liệu. |
-| Test chạy được trên máy nhưng fail ở CI. | Timeout quá thấp; phụ thuộc timing hay hạ tầng ngoài; fixture không cô lập. | Đặt timeout hợp lý, cô lập dữ liệu, loại bỏ `Thread.sleep`, dùng test infrastructure ổn định. |
-| Test pass dù trạng thái chưa đạt. | Trả về `int`, collection, chuỗi hoặc object không `null`; điều kiện mặc định quá rộng. | Viết predicate kiểm tra giá trị/thuộc tính thực sự cần đạt. |
-| Event `AFTER_COMMIT` không dẫn đến thay đổi. | Transaction chưa commit hoặc test bọc trong `@Transactional` không kết thúc như luồng production. | Chuẩn bị fixture đã commit; kiểm tra cách `Scenario` kích hoạt và ranh giới transaction của listener. |
-| Test ảnh hưởng lẫn nhau khi chạy song song. | Dùng cùng ID hoặc cùng dữ liệu tồn tại lâu; supplier đọc bản ghi của lần chạy khác. | ID riêng cho từng test, fixture độc lập và cleanup phù hợp. |
+| `andVerify` sees the old state immediately. | `Supplier` returns a pre-existing object/`Optional`, causing the default condition to succeed prematurely. | Use the `(Supplier, Predicate)` overload targeting the specific final state. |
+| Timeout expires even though listener logs show execution. | Listener failed, transaction rolled back, data not committed, wrong `orderId`, or query cannot see the new record. | Check logs, transactions, correlation IDs, and the data read path. |
+| Test passes locally but fails in CI. | Timeout too low; timing or external infrastructure dependency; unisolated fixtures. | Set a reasonable timeout, isolate data, remove `Thread.sleep`, and use stable test infrastructure. |
+| Test passes even though the target state was not reached. | Returns `int`, collection, string, or non-`null` object; default condition is too broad. | Write a predicate checking the actual target value or property. |
+| `AFTER_COMMIT` event causes no change. | Transaction did not commit, or test wrapped in `@Transactional` does not end like the production flow. | Prepare committed fixtures; inspect how `Scenario` triggers work and the listener's transaction boundaries. |
+| Tests interfere with each other when run in parallel. | Reusing the same ID or long-lived data; supplier reads records from another run. | Unique IDs per test, independent fixtures, and proper cleanup. |
 
-Khi timeout xảy ra, ưu tiên đọc **trạng thái cuối cùng quan sát được**, log listener và transaction để xác định lỗi thực sự. Tăng timeout chỉ có ích nếu hệ thống đúng nhưng cần thêm thời gian; nó không sửa được lỗi thiếu commit hoặc predicate sai.
+When a timeout occurs, prioritize inspecting the **last observed state**, listener logs, and transactions to identify the real fault. Increasing the timeout only helps if the system is correct but needs more time; it will not fix missing commits or wrong predicates.
 
-## 8. Đưa vào quality gate trong CI
+## 8. Integrating into the CI Quality Gate
 
-Một pipeline kiểm chứng Spring Modulith nên chạy cả phép test kiến trúc và test tích hợp trên mọi pull request. Ví dụ với một dự án Gradle có task `test` bao gồm các JUnit test trên:
+A Spring Modulith verification pipeline should run both architectural tests and integration tests on every pull request. For example, with a Gradle project whose `test` task includes the JUnit tests above:
 
 ```bash
 ./gradlew test
 ```
 
-Với Maven, lệnh tương đương thường là `./mvnw test`. Cần chuẩn bị database và các dịch vụ phụ trợ của môi trường kiểm thử theo cách dự án đang dùng (ví dụ test container hoặc database test độc lập). Build phải trả mã lỗi khi phép xác minh ranh giới module, assertion hoặc scenario timeout thất bại; CI sử dụng mã lỗi đó để chặn hồi quy.
+With Maven, the equivalent command is typically `./mvnw test`. The database and supporting services for the test environment must be provisioned according to the project's setup (such as Testcontainers or an isolated test database). The build must return a non-zero exit code when module boundary verification, assertions, or scenario timeouts fail; CI uses that exit code to block regressions.
 
-Để bài test thực sự có giá trị như quality gate:
+For the tests to provide real value as a quality gate:
 
-1. Nêu rõ trạng thái ban đầu và trạng thái đích; dùng dữ liệu kiểm thử mới cho mỗi lần chạy.
-2. Kích hoạt qua public API hoặc event đúng với cách các module giao tiếp.
-3. Dùng `Predicate` có ý nghĩa nghiệp vụ; không coi "có object" là bằng chứng "đã hoàn tất".
-4. Đọc trạng thái qua giao diện của module; kiểm tra timeout và log khi thất bại.
-5. Chạy cả `ApplicationModules.verify()` lẫn `@ApplicationModuleTest` trong CI, đồng thời kiểm tra các quy tắc `allowedDependencies` nếu có.
+1. Clearly define the initial state and target state; use fresh test data for each run.
+2. Trigger via public APIs or events matching how modules actually communicate.
+3. Use a business-meaningful `Predicate`; do not treat "object exists" as proof of "completed".
+4. Read state through the module's interface; inspect timeouts and logs on failure.
+5. Run both `ApplicationModules.verify()` and `@ApplicationModuleTest` in CI, and verify `allowedDependencies` rules if configured.
 
-## 9. Bài thực hành tự kiểm chứng
+## 9. Self-Verification Exercises
 
-**Bài A – trạng thái đơn hàng:** tạo test cho sự kiện `PaymentCaptured`, fixture ở trạng thái `AWAITING_PAYMENT`, rồi chờ `PAID`. Thử bỏ `Predicate` riêng trong lúc `statusOf(id)` đã có giá trị từ đầu; quan sát vì sao test thất bại sớm. Khôi phục predicate và xác nhận test qua được.
+**Exercise A – Order state:** write a test for the `PaymentCaptured` event, with a fixture in `AWAITING_PAYMENT`, then wait for `PAID`. Try removing the custom `Predicate` while `statusOf(id)` already returns a value from the start; observe why the test fails early. Restore the predicate and confirm the test passes.
 
-**Bài B – kiểm chứng một quá trình xử lý nền:** giả lập event yêu cầu nhập một batch gồm nhiều item. Cho API trả về số item đã hoàn tất và dùng predicate `completed == expectedCount`. Thử đặt ngưỡng chờ quá ngắn để đọc thông báo timeout; sau đó điều chỉnh phù hợp với thời gian thực tế.
+**Exercise B – Verifying a background process:** simulate an event requesting the import of a batch containing multiple items. Have an API return the number of completed items and use the predicate `completed == expectedCount`. Try setting an overly short wait threshold to inspect the timeout message; then adjust it to match realistic processing time.
 
-**Bài C – bảo vệ kiến trúc:** đặt một bài test `ApplicationModules.of(...).verify()` bên cạnh hai test trên. Tạo thử một phụ thuộc vào package nội bộ của module khác trên nhánh thử nghiệm và xác minh quality gate báo lỗi cấu trúc; hoàn nguyên thay đổi này sau khi kiểm tra.
+**Exercise C – Architecture protection:** place an `ApplicationModules.of(...).verify()` test alongside the two tests above. Experimentally introduce a dependency on an internal package of another module on a test branch and verify that the quality gate reports a structural error; revert this change after testing.
 
-**Tiêu chí hoàn thành:** test diễn đạt đúng trạng thái cần đạt, ổn định khi chạy lặp lại, không dùng `Thread.sleep(...)`, và CI phát hiện được cả lỗi hành vi lẫn vi phạm ranh giới kiến trúc.
+**Completion criteria:** tests express the exact target state, remain stable across repeated runs, avoid `Thread.sleep(...)`, and CI catches both behavioral bugs and architectural boundary violations.
 
-## 10. Ghi nhớ và tài liệu tham khảo
+## 10. Takeaways and References
 
-`andWaitForStateChange` giúp kiểm thử **kết quả có thể quan sát**, không chỉ sự kiện đã được gửi. Đầu vào là một hành vi kích hoạt; điều kiện chờ là một phép đọc lặp lại; `andVerify` xác nhận kết quả đã đạt. Khi trạng thái nằm trong `Optional`, object hoặc một số đếm, **chủ động định nghĩa `Predicate` cho trạng thái cuối cùng** là yếu tố quyết định chất lượng bài kiểm thử.
+`andWaitForStateChange` enables testing **observable outcomes**, not just that an event was sent. The input is a triggering action; the wait condition is a repeated read; `andVerify` confirms the achieved result. When state lives inside an `Optional`, an object, or a count, **actively defining a `Predicate` for the final state** is what determines test quality.
 
-- [Spring Modulith Reference – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): cách dùng `Scenario`, state change và cấu hình thời gian chờ.
-- [Javadoc `Scenario.When`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): overload `andWaitForStateChange`, tiêu chí chấp nhận mặc định, `forStateChange`.
-- [Javadoc `Scenario.When.StateChangeResult`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): callback `andVerify(...)` và các lựa chọn kiểm chứng tiếp theo.
+- [Spring Modulith Reference – Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): how to use `Scenario`, state changes, and timeout configuration.
+- [Javadoc `Scenario.When`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.html): `andWaitForStateChange` overloads, default acceptance criteria, `forStateChange`.
+- [Javadoc `Scenario.When.StateChangeResult`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.When.StateChangeResult.html): `andVerify(...)` callback and follow-up verification options.

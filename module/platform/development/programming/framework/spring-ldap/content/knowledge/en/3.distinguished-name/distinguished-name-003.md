@@ -1,98 +1,98 @@
-# Phân biệt dấu phẩy phân cách RDN với ký tự trong giá trị
+# Distinguishing RDN-Separating Commas from Commas Inside Values
 
-Trong LDAP, một dấu phẩy (",") có thể mang **hai ý nghĩa hoàn toàn khác nhau**: ngăn cách hai thành phần của Distinguished Name (DN), hoặc là ký tự thực sự nằm trong giá trị của một thuộc tính đặt tên. Phân biệt đúng hai trường hợp này là điều kiện cần để Spring LDAP tìm đúng entry, dựng DN an toàn và tránh lỗi khi dữ liệu có tên người, tên nhóm hoặc tên tổ chức chứa dấu phẩy.
+In LDAP, a comma (",") can carry **two completely different meanings**: separating two components of a Distinguished Name (DN), or being an actual character inside a naming attribute's value. Distinguishing these two cases accurately is essential for Spring LDAP to locate the right entry, build DNs safely, and avoid errors when data contains personal, group, or organization names with commas.
 
-Bài học thuộc chương **DN và Name** của **SPRING_LDAP**. Các ví dụ dùng thư mục giả định có gốc `dc=example,dc=org`, minh họa bằng cú pháp DN chuẩn, LDIF, Java JNDI và `LdapNameBuilder`/`LdapTemplate` của Spring LDAP.
+This lesson belongs to the **DN and Name** chapter of **SPRING_LDAP**. The examples use a hypothetical directory rooted at `dc=example,dc=org`, illustrated with standard DN syntax, LDIF, Java JNDI, and Spring LDAP's `LdapNameBuilder`/`LdapTemplate`.
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-- Nhận ra dấu phẩy nào là ký tự **phân cách RDN**, dấu phẩy nào thuộc **giá trị RDN**.
-- Đọc đúng DN chứa ký tự đặc biệt, kể cả RDN có nhiều cặp thuộc tính–giá trị.
-- Phân tích và tạo DN bằng thư viện thay vì tách/ghép chuỗi thủ công.
-- Phân biệt cú pháp escape của **DN** với cú pháp escape của **LDAP search filter**.
+- Recognize which commas are **RDN delimiters** and which commas belong to an **RDN value**.
+- Read DNs containing special characters accurately, including RDNs with multiple attribute–value pairs.
+- Parse and build DNs using library APIs rather than manual string splitting or concatenation.
+- Distinguish **DN** escaping syntax from **LDAP search filter** escaping syntax.
 
-## 1. Vì sao một dấu phẩy có thể làm sai toàn bộ DN?
+## 1. Why Can One Comma Break an Entire DN?
 
-Xét DN của entry người dùng:
+Consider a user entry's DN:
 
 ```text
 cn=Nguyen\, Lan,ou=people,dc=example,dc=org
 ```
 
-Có **bốn RDN**, theo thứ tự hiển thị từ entry lên gốc:
+There are **four RDNs**, ordered as displayed from the entry toward the root:
 
 ```text
 cn=Nguyen\, Lan   ,   ou=people   ,   dc=example   ,   dc=org
 └──── RDN 1 ────┘     └─ RDN 2 ─┘     └─ RDN 3 ─┘     └ RDN 4 ┘
 ```
 
-- Dấu phẩy trong `Nguyen\, Lan` được **escape** bằng dấu gạch chéo ngược (`\`), nên nó là **một phần của giá trị `cn`**: `Nguyen, Lan`.
-- Ba dấu phẩy còn lại **không được escape**, nên chúng **phân cách bốn RDN** của DN.
+- The comma in `Nguyen\, Lan` is **escaped** with a backslash (`\`), so it is **part of the `cn` value**: `Nguyen, Lan`.
+- The remaining three commas are **unescaped**, so they **separate the four RDNs** of the DN.
 
-Nếu bỏ dấu `\`:
+If you omit the `\`:
 
 ```text
 cn=Nguyen, Lan,ou=people,dc=example,dc=org
 ```
 
-dấu phẩy sau `Nguyen` trở thành dấu phân cách. Phần `Lan` lúc đó bị xem như một RDN độc lập nhưng thiếu `attributeType=...`, khiến DN không hợp lệ theo cú pháp chuẩn. Đó không còn là DN của entry có `cn` bằng `Nguyen, Lan`.
+the comma after `Nguyen` becomes a delimiter. The `Lan` part is then treated as an independent RDN lacking `attributeType=...`, making the DN syntactically invalid under the standard rules. It is no longer the DN of an entry with `cn` equal to `Nguyen, Lan`.
 
-**Nguyên tắc cốt lõi:** một dấu phẩy là ký tự phân cách RDN khi nó đứng ở vị trí phân cách **theo cú pháp DN**; dấu phẩy thuộc giá trị phải được **escape**. Không thể xác định đúng chỉ bằng cách đếm ký tự dấu phẩy trong chuỗi.
+**Core principle:** a comma acts as an RDN separator when it stands in a separator position **under DN syntax**; a comma belonging to a value must be **escaped**. You cannot determine this accurately simply by counting comma characters in a string.
 
-## 2. DN, RDN và giá trị thuộc tính liên hệ với nhau thế nào?
+## 2. How Do DN, RDN, and Attribute Values Relate?
 
-**DN (Distinguished Name)** định danh vị trí của một entry trong cây LDAP. Trong chuỗi biểu diễn DN theo [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514), các RDN được viết theo thứ tự từ **entry đến phía gốc**.
+A **DN (Distinguished Name)** identifies the position of an entry in the LDAP tree. In the DN string representation defined by [RFC 4514](https://www.rfc-editor.org/rfc/rfc4514), RDNs are written in order from **the entry toward the root**.
 
-**RDN (Relative Distinguished Name)** đặt tên entry trong phạm vi các entry cùng cha. Với RDN đơn trị, cú pháp thường gặp là `attributeType=value`; ví dụ `cn=Nguyen\, Lan`.
+An **RDN (Relative Distinguished Name)** names an entry among entries sharing the same parent. For a single-valued RDN, the usual syntax is `attributeType=value`; for example, `cn=Nguyen\, Lan`.
 
-**Giá trị thuộc tính** là dữ liệu thực tế, chẳng hạn tên `Nguyen, Lan`. Escape chỉ thuộc **cách biểu diễn tên bằng chuỗi**; khi LDAP trả về giá trị `cn`, giá trị vẫn là `Nguyen, Lan`, không có dấu `\`.
+An **Attribute value** is the actual data, such as the name `Nguyen, Lan`. Escaping belongs only to **the string representation of the name**; when LDAP returns the `cn` value, the value is still `Nguyen, Lan`, with no `\`.
 
-| Nội dung | Ví dụ | Cách hiểu |
+| Item | Example | Interpretation |
 | --- | --- | --- |
-| Giá trị `cn` | `Nguyen, Lan` | Dữ liệu chứa một dấu phẩy. |
-| RDN | `cn=Nguyen\, Lan` | Dấu phẩy nằm trong giá trị `cn`. |
-| DN đầy đủ | `cn=Nguyen\, Lan,ou=people,dc=example,dc=org` | RDN đầu tiên là `cn=Nguyen\, Lan`; các RDN sau xác định nhánh cha. |
-| DN cha | `ou=people,dc=example,dc=org` | Lấy đi toàn bộ RDN đầu tiên. |
+| `cn` value | `Nguyen, Lan` | Data containing a comma. |
+| RDN | `cn=Nguyen\, Lan` | The comma is inside the `cn` value. |
+| Full DN | `cn=Nguyen\, Lan,ou=people,dc=example,dc=org` | The first RDN is `cn=Nguyen\, Lan`; subsequent RDNs identify ancestor branches. |
+| Parent DN | `ou=people,dc=example,dc=org` | Drop the entire first RDN. |
 
-Cấu trúc cây tương ứng:
+Corresponding tree structure:
 
 ```text
 dc=example,dc=org
 └── ou=people
-    └── cn=Nguyen, Lan   ← Tên giá trị được hiển thị cho người đọc
+    └── cn=Nguyen, Lan   ← Value displayed to readers
 ```
 
-Trong cây, tên hiển thị có dấu phẩy bình thường. Chỉ khi chuyển tên đó sang **chuỗi DN**, dấu phẩy trong giá trị mới phải được escape.
+In the tree, the display name has a normal comma. Only when converting that name into a **DN string** must the comma inside the value be escaped.
 
-## 3. Quy tắc escape dấu phẩy trong DN
+## 3. Comma Escaping Rules in DNs
 
-RFC 4514 cho phép hai cách biểu diễn dấu phẩy thuộc một giá trị RDN:
+RFC 4514 allows two ways to represent a comma inside an RDN value:
 
-| Chuỗi DN | Giá trị `cn` sau khi giải mã | Ý nghĩa |
+| DN string | Decoded `cn` value | Meaning |
 | --- | --- | --- |
-| `cn=Nguyen\, Lan,ou=people` | `Nguyen, Lan` | `\,` biểu diễn dấu phẩy thuộc giá trị. |
-| `cn=Nguyen\2C Lan,ou=people` | `Nguyen, Lan` | `\2C` biểu diễn octet có mã hex `2C`, tương ứng dấu phẩy ASCII. |
-| `cn=Nguyen,ou=people` | `Nguyen` | Dấu phẩy phân cách hai RDN. |
-| `cn=Nguyen, Lan,ou=people` | Không phân tích hợp lệ theo RFC 4514 | `Lan` bị hiểu thành RDN riêng không có dấu `=`. |
+| `cn=Nguyen\, Lan,ou=people` | `Nguyen, Lan` | `\,` represents a comma belonging to the value. |
+| `cn=Nguyen\2C Lan,ou=people` | `Nguyen, Lan` | `\2C` represents the octet with hex code `2C`, corresponding to an ASCII comma. |
+| `cn=Nguyen,ou=people` | `Nguyen` | The comma separates two RDNs. |
+| `cn=Nguyen, Lan,ou=people` | Invalid per RFC 4514 parsing | `Lan` is interpreted as a separate RDN without an `=` sign. |
 
-Hai cách `\,` và `\2C` cùng biểu diễn dấu phẩy trong **giá trị**, dù chuỗi ký tự đầu vào không giống nhau. Trong thực tế, `\,` thường dễ đọc hơn khi nhập tay. Cú pháp `\HH` sử dụng hai chữ số hex để mô tả **một octet**, nên ký tự Unicode nhiều byte có thể cần nhiều cặp `\HH` nếu muốn mã hóa toàn bộ bằng hex.
+Both `\,` and `\2C` represent a comma in the **value**, even though the input character sequences differ. In practice, `\,` is usually easier to read when typed manually. The `\HH` syntax uses two hex digits to describe **one octet**, so multi-byte Unicode characters can require multiple `\HH` pairs if encoded entirely in hex.
 
-### Dấu gạch chéo ngược cũng có thể là dữ liệu
+### Backslashes Can Also Be Data
 
-Không phải cứ thấy dấu `\` trước một dấu phẩy là đủ kết luận dấu phẩy đã được escape. Dấu `\` có thể tự được escape bằng `\\`.
+Seeing a `\` before a comma is not enough to conclude that the comma is escaped. The `\` itself can be escaped as `\\`.
 
 ```text
 cn=Lab\,Ops,ou=teams,dc=example,dc=org
 cn=Lab\\,ou=teams,dc=example,dc=org
 ```
 
-Ở dòng thứ nhất, giá trị `cn` là `Lab,Ops`, có dấu phẩy nội bộ. Ở dòng thứ hai, giá trị `cn` là `Lab\` (kết thúc bằng một dấu gạch chéo ngược), còn dấu phẩy sau `\\` **phân cách RDN**. Vì thế, các biểu thức đơn giản như `split(",")` hoặc quy tắc “dấu phẩy ngay sau backslash luôn thuộc giá trị” đều dễ sai.
+On the first line, the `cn` value is `Lab,Ops`, containing an internal comma. On the second line, the `cn` value is `Lab\` (ending with a single backslash), and the comma after `\\` **separates the RDNs**. Therefore, naive expressions like `split(",")` or a rule saying "a comma right after a backslash always belongs to the value" are error-prone.
 
-### Những ký tự đặc biệt khác cần lưu ý
+### Other Special Characters to Watch
 
-Dấu phẩy không phải ký tự duy nhất cần escape khi tạo chuỗi DN. Theo RFC 4514, các ký tự như dấu cộng (`+`), dấu nháy kép (`"`), gạch chéo ngược (`\`), dấu chấm phẩy (`;`), dấu bé/lớn (`<`/`>`), dấu bằng (`=`) và ký tự NUL có quy tắc escape. Khoảng trắng **ở đầu hoặc cuối** giá trị, và dấu `#` **ở đầu** giá trị, cũng cần được biểu diễn đúng.
+A comma is not the only character that requires escaping when building a DN string. Under RFC 4514, characters such as the plus sign (`+`), double quote (`"`), backslash (`\`), semicolon (`;`), less-than/greater-than (`<`/`>`), equals sign (`=`), and NUL have escaping rules. Whitespace **at the start or end** of a value, and a `#` **at the start** of a value, must also be represented properly.
 
-Ví dụ:
+Examples:
 
 ```text
 cn=Team\+Platform,ou=groups,dc=example,dc=org
@@ -101,29 +101,29 @@ cn=Lan\ ,ou=people,dc=example,dc=org
 cn=\#support,ou=groups,dc=example,dc=org
 ```
 
-Lần lượt, `cn` nhận các giá trị `Team+Platform`, ` Lan` (có khoảng trắng đầu), `Lan ` (có khoảng trắng cuối) và `#support`. Thay vì nhớ và thay thế thủ công mọi trường hợp, ứng dụng nên nhờ bộ dựng DN thực hiện escape.
+Respectively, `cn` receives the values `Team+Platform`, ` Lan` (with a leading space), `Lan ` (with a trailing space), and `#support`. Rather than memorizing and manually replacing every case, the application should rely on a DN builder to perform escaping.
 
-## 4. Đừng nhầm dấu phẩy với dấu cộng trong RDN đa trị
+## 4. Do Not Confuse Commas with Plus Signs in Multi-Valued RDNs
 
-Một RDN có thể gồm **nhiều** cặp thuộc tính–giá trị (Attribute Value Assertion, AVA). Trong chuỗi DN, dấu cộng `+` nối các AVA thuộc **cùng một RDN**; dấu phẩy không được escape mới tách **hai RDN khác nhau**.
+An RDN can consist of **multiple** attribute–value pairs (Attribute Value Assertion, AVA). In a DN string, `+` joins AVAs belonging to **the same RDN**; an unescaped comma separates **two different RDNs**.
 
 ```text
 cn=Nguyen\, Lan+uid=nlan,ou=people,dc=example,dc=org
-└───────── một RDN ─────────┘└─ RDN ─┘└─ RDN ───┘└ RDN ┘
+└───────── one RDN ─────────┘└─ RDN ─┘└─ RDN ───┘└ RDN ┘
 ```
 
-RDN đầu tiên gồm hai AVA:
+The first RDN consists of two AVAs:
 
-- `cn=Nguyen\, Lan` → `cn` có giá trị `Nguyen, Lan`.
-- `uid=nlan` → `uid` có giá trị `nlan`.
+- `cn=Nguyen\, Lan` → `cn` has value `Nguyen, Lan`.
+- `uid=nlan` → `uid` has value `nlan`.
 
-Dấu `+` giữa hai AVA là **toán tử cú pháp**; dấu phẩy sau `Lan` là **dữ liệu**; dấu phẩy sau `nlan` là **dấu phân cách RDN**. Nếu giá trị `cn` thật sự chứa dấu cộng, phải biểu diễn thành `cn=Team\+Platform`.
+The `+` between the two AVAs is a **syntax operator**; the comma after `Lan` is **data**; the comma after `nlan` is an **RDN delimiter**. If a `cn` value genuinely contains a plus sign, it must be represented as `cn=Team\+Platform`.
 
-RDN đa trị không phổ biến bằng RDN một AVA, nhưng nó cho thấy lý do nên dùng parser DN chuẩn: parser phân biệt được tầng DN, RDN và AVA.
+Multi-valued RDNs are less common than single-AVA RDNs, yet they illustrate why you should use a standard DN parser: the parser distinguishes the DN, RDN, and AVA levels.
 
-## 5. Đối chiếu cách viết trong LDIF với giá trị thuộc tính
+## 5. Comparing LDIF Representation with Attribute Values
 
-Cho entry người dùng với tên có dấu phẩy:
+Given a user entry whose name contains a comma:
 
 ```ldif
 dn: cn=Nguyen\, Lan,ou=people,dc=example,dc=org
@@ -133,18 +133,18 @@ cn: Nguyen, Lan
 sn: Nguyen
 ```
 
-Hai dòng có cách viết khác nhau là **đúng chủ ý**:
+The two lines intentionally look different:
 
-- `dn: cn=Nguyen\, Lan,...` chứa **chuỗi DN**; dấu phẩy trong `cn` phải được escape để không bị hiểu thành dấu phân cách RDN.
-- `cn: Nguyen, Lan` là **giá trị thuộc tính trong LDIF**; dấu phẩy không phải dấu phân cách RDN ở đây, nên không cần viết `\,`.
+- `dn: cn=Nguyen\, Lan,...` holds a **DN string**; the comma in `cn` must be escaped so it is not treated as an RDN delimiter.
+- `cn: Nguyen, Lan` is an **attribute value in LDIF**; the comma is not an RDN delimiter here, so `\,` is not needed.
 
-Nếu nhập nhầm `cn: Nguyen\, Lan`, một trình nhập LDIF có thể hiểu đó là **giá trị chứa cả ký tự backslash** thay vì tên `Nguyen, Lan`. Đừng áp dụng quy tắc escape của chuỗi DN trực tiếp lên tất cả các dòng thuộc tính.
+If you mistakenly write `cn: Nguyen\, Lan`, an LDIF importer may interpret that as a **value containing the backslash character itself** rather than `Nguyen, Lan`. Do not apply DN string escaping rules directly to all attribute lines.
 
-Ví dụ giả định `ou=people,dc=example,dc=org` và các entry cha đã tồn tại. Máy chủ LDAP vẫn sẽ kiểm tra schema, quyền truy cập và các quy tắc đặt tên khi thêm entry.
+The example assumes `ou=people,dc=example,dc=org` and ancestor entries already exist. The LDAP server will still enforce schema, access permissions, and naming rules when adding entries.
 
-## 6. Phân tích DN đúng bằng Java JNDI
+## 6. Parsing DNs Properly with Java JNDI
 
-Java có sẵn `javax.naming.ldap.LdapName` và `javax.naming.ldap.Rdn` để xử lý DN. Chúng giúp nhận diện ký tự phân cách theo cú pháp, thay vì tự tách chuỗi.
+Java provides `javax.naming.ldap.LdapName` and `javax.naming.ldap.Rdn` to handle DNs. They identify syntactic delimiters rather than splitting strings manually.
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -157,7 +157,7 @@ public class DnCommaExample {
 
         LdapName dn = new LdapName(dnText);
 
-        // JNDI đánh chỉ số RDN từ phía gốc đến entry.
+        // JNDI indexes RDNs from the root toward the entry.
         Rdn entryRdn = dn.getRdn(dn.size() - 1);
 
         System.out.println(dn.size());          // 4
@@ -167,40 +167,40 @@ public class DnCommaExample {
 }
 ```
 
-Cần phân biệt **ba lớp biểu diễn**:
+Distinguish **three representation layers**:
 
-| Lớp | Nội dung |
+| Layer | Content |
 | --- | --- |
-| Giá trị dữ liệu | `Nguyen, Lan` |
-| Chuỗi DN theo RFC 4514 | `cn=Nguyen\, Lan,ou=people,dc=example,dc=org` |
-| Java string literal chứa chuỗi DN | `"cn=Nguyen\\, Lan,ou=people,dc=example,dc=org"` |
+| Data value | `Nguyen, Lan` |
+| DN string per RFC 4514 | `cn=Nguyen\, Lan,ou=people,dc=example,dc=org` |
+| Java string literal holding the DN string | `"cn=Nguyen\\, Lan,ou=people,dc=example,dc=org"` |
 
-Trong **source Java**, dấu `\` lại là ký tự mở đầu escape sequence của Java, nên phải viết `\\` để tạo ra **một dấu `\` thực sự** trong chuỗi DN tại runtime. Đoạn Java ở trên vì thế có hai dấu backslash liền nhau trước dấu phẩy trong source code.
+In **Java source code**, `\` is also the start of a Java escape sequence, so you must write `\\` to produce **a single actual `\`** in the DN string at runtime. The Java snippet above therefore has two consecutive backslashes before the comma in source code.
 
-Thử phân tích chuỗi nhập sai:
+Trying to parse a malformed input string:
 
 ```java
-// Chuỗi DN không escape dấu phẩy trong giá trị.
+// DN string without escaping the comma inside the value.
 String broken = "cn=Nguyen, Lan,ou=people,dc=example,dc=org";
 
-// Phần "Lan" không có dạng attribute=value.
-// Theo cú pháp chuẩn, không thể phân tích thành DN mong muốn.
+// The "Lan" part is not in attribute=value form.
+// Under standard syntax, it cannot be parsed into the intended DN.
 LdapName parsed = new LdapName(broken);
 ```
 
-Khi nhận dữ liệu từ hệ thống khác, hãy xử lý `InvalidNameException` để phát hiện DN không hợp lệ. Không nên cố sửa bằng cách thay mọi dấu phẩy thành `\,`, vì làm vậy sẽ escape luôn những dấu phẩy **thực sự phân cách RDN**.
+When receiving data from other systems, handle `InvalidNameException` to detect invalid DNs. Do not try to fix it by replacing every comma with `\,`, because doing so also escapes the commas that **actually separate RDNs**.
 
-## 7. Dựng DN an toàn với Spring LDAP
+## 7. Building DNs Safely with Spring LDAP
 
-Khi tên người hoặc nhóm đến từ biểu mẫu/API, bạn nên truyền **giá trị thô** cho bộ dựng DN. Spring LDAP cung cấp `LdapNameBuilder` để tạo đối tượng `Name` đúng cú pháp.
+When a person or group name comes from a form or API, pass the **raw value** to a DN builder. Spring LDAP provides `LdapNameBuilder` to construct a syntactically valid `Name` object.
 
 ```java
 import javax.naming.Name;
 import org.springframework.ldap.support.LdapNameBuilder;
 
-String commonName = "Nguyen, Lan";  // Giá trị thực, chưa escape
+String commonName = "Nguyen, Lan";  // Actual, unescaped value
 
-// Tên tương đối so với ContextSource base dc=example,dc=org.
+// Name relative to ContextSource base dc=example,dc=org.
 Name relativeDn = LdapNameBuilder.newInstance()
     .add("ou", "people")
     .add("cn", commonName)
@@ -210,9 +210,9 @@ System.out.println(relativeDn);
 // cn=Nguyen\, Lan,ou=people
 ```
 
-Trong trường hợp `ContextSource` được cấu hình với base `dc=example,dc=org`, tên tương đối `cn=Nguyen\, Lan,ou=people` tương ứng với DN đầy đủ `cn=Nguyen\, Lan,ou=people,dc=example,dc=org`.
+When `ContextSource` is configured with base `dc=example,dc=org`, the relative name `cn=Nguyen\, Lan,ou=people` corresponds to the full DN `cn=Nguyen\, Lan,ou=people,dc=example,dc=org`.
 
-Ví dụ truy cập entry bằng `LdapTemplate` (giả sử `ldapTemplate` đã được inject và kết nối hợp lệ):
+Example accessing an entry with `LdapTemplate` (assuming `ldapTemplate` is injected and validly connected):
 
 ```java
 import javax.naming.Name;
@@ -236,23 +236,23 @@ String cn = ldapTemplate.lookup(
 System.out.println(cn); // Nguyen, Lan
 ```
 
-Ở đây `lookup` nhận **DN**, không nhận riêng giá trị `cn`. Spring LDAP xử lý DN tương đối theo `ContextSource`. Nếu đã cấu hình base, truyền lặp hậu tố base vào tên tương đối có thể tạo địa chỉ sai.
+Here `lookup` accepts a **DN**, not the `cn` value by itself. Spring LDAP resolves relative DNs against `ContextSource`. If a base is already configured, passing the base suffix again inside the relative name can produce the wrong address.
 
-Nếu đầu vào là `"Lan,ou=admins"`, nối chuỗi tùy ý theo cách `"cn=" + input + ",ou=people"` có thể thay đổi số RDN và ý nghĩa của DN. Với bộ dựng DN, toàn bộ dữ liệu vẫn là **một giá trị `cn`**:
+If the input is `"Lan,ou=admins"`, naive string concatenation like `"cn=" + input + ",ou=people"` can alter the number of RDNs and the meaning of the DN. With a DN builder, all of the data remains **one `cn` value**:
 
 ```text
-Giá trị đầu vào:  Lan,ou=admins
-RDN tạo đúng:   cn=Lan\,ou\=admins
-DN tương đối:   cn=Lan\,ou\=admins,ou=people
+Input value:    Lan,ou=admins
+Built RDN:      cn=Lan\,ou\=admins
+Relative DN:    cn=Lan\,ou\=admins,ou=people
 ```
 
-Các ký tự mang ý nghĩa cú pháp trong giá trị được escape, nên chúng không trở thành cấp thư mục hoặc AVA bổ sung. Đây là một lớp bảo vệ khi xây dựng tên; ứng dụng vẫn cần kiểm tra quyền truy cập và phạm vi nhánh LDAP mà tài khoản được phép thao tác.
+Characters carrying syntactic meaning inside the value are escaped, so they do not become extra directory levels or AVAs. This is one layer of protection when constructing names; the application still needs to enforce access permissions and the LDAP branch scope the account is allowed to operate on.
 
-## 8. Dấu phẩy trong DN không giống dấu phẩy trong search filter
+## 8. Commas in DNs Are Not Like Commas in Search Filters
 
-Khi **đã biết DN**, `LdapTemplate.lookup` định vị một entry cụ thể. Khi chỉ biết tên `Nguyen, Lan` và chưa biết DN, bạn thường cần **tìm kiếm theo thuộc tính**.
+When the **DN is already known**, `LdapTemplate.lookup` locates a specific entry. When you only know the name `Nguyen, Lan` and do not yet know the DN, you usually need to **search by attribute**.
 
-Ví dụ với `LdapQueryBuilder`:
+Example with `LdapQueryBuilder`:
 
 ```java
 import java.util.List;
@@ -273,76 +273,76 @@ List<String> matchingNames = ldapTemplate.search(
 );
 ```
 
-Chuỗi filter theo LDAP có cú pháp khác DN. Trong **filter**, dấu phẩy ở giá trị `cn` không phải ký tự phân cách RDN, nên một filter đơn giản có thể có dạng:
+LDAP filter strings use a different syntax from DNs. In a **filter**, the comma in the `cn` value is not an RDN delimiter, so a simple filter can look like:
 
 ```text
 (cn=Nguyen, Lan)
 ```
 
-Điều này **không** có nghĩa mọi ký tự đều được đưa thẳng vào filter: theo RFC 4515, các ký tự như `*`, `(`, `)`, `\` và NUL có quy tắc escape riêng. Dùng `LdapQueryBuilder` để dựng **filter** và `LdapNameBuilder` để dựng **DN**; không tái sử dụng chung một hàm escape cho hai cú pháp.
+This does **not** mean every character goes unescaped into a filter: under RFC 4515, characters like `*`, `(`, `)`, `\`, and NUL have their own escaping rules. Use `LdapQueryBuilder` to build **filters** and `LdapNameBuilder` to build **DNs**; do not reuse a single escaping function for both syntaxes.
 
-| Tình huống | Biểu diễn phù hợp |
+| Situation | Appropriate representation |
 | --- | --- |
-| Tên `Nguyen, Lan` đặt trong DN | `cn=Nguyen\, Lan,ou=people,...` |
-| Tên `Nguyen, Lan` trong giá trị LDIF | `cn: Nguyen, Lan` |
-| Tìm theo thuộc tính `cn` | Filter `(cn=Nguyen, Lan)` hoặc query builder tương đương. |
-| Dữ liệu nhập từ người dùng | Truyền giá trị `Nguyen, Lan` cho API builder, để API escape đúng. |
+| Name `Nguyen, Lan` placed in a DN | `cn=Nguyen\, Lan,ou=people,...` |
+| Name `Nguyen, Lan` as an LDIF value | `cn: Nguyen, Lan` |
+| Searching by attribute `cn` | Filter `(cn=Nguyen, Lan)` or the equivalent query builder. |
+| User-supplied input | Pass value `Nguyen, Lan` to the builder API and let the API escape it properly. |
 
-## 9. Cách đọc và xử lý DN chứa dấu phẩy khi gỡ lỗi
+## 9. How to Read and Debug DNs Containing Commas
 
-Khi gặp lỗi `InvalidNameException`, `NameNotFoundException` hoặc `lookup` trả về entry không như dự kiến, hãy kiểm tra từng lớp sau:
+When encountering `InvalidNameException`, `NameNotFoundException`, or `lookup` returning an unexpected entry, inspect each layer:
 
-1. **Giá trị gốc:** người dùng hoặc nguồn dữ liệu cung cấp `Nguyen, Lan` hay đã chủ động đưa vào chuỗi `Nguyen\, Lan`? Nếu API nhận **giá trị thô**, đừng escape trước lần nữa.
-2. **Tên DN đã dựng:** in hoặc ghi log DN **sau khi dựng**, tại môi trường được phép ghi log; xác nhận các dấu phẩy trong giá trị đã được escape và các dấu phẩy giữa RDN không bị escape.
-3. **Số và nội dung RDN:** dùng `LdapName`/`Rdn` xem parser có nhận đúng từng thành phần hay không. Không dùng `String.split(",")`.
-4. **Base DN của Spring:** xác định API đang dùng tên tương đối hay đầy đủ; tránh thêm lặp `dc=example,dc=org`.
-5. **Kiểm tra tồn tại và quyền:** DN hợp lệ về cú pháp vẫn có thể không tồn tại hoặc không được phép truy cập.
+1. **Raw value:** did the user or data source supply `Nguyen, Lan` or intentionally pass an already-escaped string `Nguyen\, Lan`? If the API expects a **raw value**, do not pre-escape it again.
+2. **Constructed DN:** print or log the DN **after building it**, in an environment permitted to log it; confirm that commas inside values are escaped and commas between RDNs are unescaped.
+3. **RDN count and contents:** use `LdapName`/`Rdn` to check whether the parser recognizes each component properly. Do not use `String.split(",")`.
+4. **Spring's Base DN:** verify whether the API uses relative or full names; avoid appending `dc=example,dc=org` twice.
+5. **Check existence and permissions:** a syntactically valid DN can still not exist or not be accessible.
 
-Một số nhầm lẫn cụ thể:
+Some specific pitfalls:
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| `"cn=" + name + ",ou=people"` với `name` chứa dấu phẩy | Dữ liệu có thể làm hỏng hoặc thay đổi cấu trúc DN. | Dùng `LdapNameBuilder.add("cn", name)`. |
-| `dn.split(",")` | Tách cả dấu phẩy thuộc giá trị. | Phân tích bằng `LdapName`. |
-| Chuyển mọi dấu `,` thành `\,` | Làm mất dấu phân cách giữa các RDN. | Escape từng **giá trị** trước khi dựng tên. |
-| Truyền `"Nguyen\, Lan"` như giá trị thô vào builder | Có nguy cơ escape dấu `\` lần nữa, tạo giá trị khác. | Truyền `"Nguyen, Lan"`. |
-| Dùng DN escaping cho LDAP filter | Hai cú pháp khác nhau nên kết quả có thể sai. | Dùng `LdapQueryBuilder` cho filter. |
+| `"cn=" + name + ",ou=people"` when `name` contains a comma | Data can break or alter the DN structure. | Use `LdapNameBuilder.add("cn", name)`. |
+| `dn.split(",")` | Splits on commas inside values too. | Parse with `LdapName`. |
+| Replacing all `,` with `\,` | Destroys delimiters between RDNs. | Escape each **value** before building the name. |
+| Passing `"Nguyen\, Lan"` as a raw value into a builder | Risks escaping `\` again, producing a different value. | Pass `"Nguyen, Lan"`. |
+| Using DN escaping for an LDAP filter | The two syntaxes differ, so results can be wrong. | Use `LdapQueryBuilder` for filters. |
 
-## 10. Bài tập kiểm tra
+## 10. Practice Exercises
 
-**Bài 1.** Xét DN:
+**Exercise 1.** Consider the DN:
 
 ```text
 cn=Sales\, APAC,ou=teams,dc=example,dc=org
 ```
 
-Hỏi: DN có bao nhiêu RDN? Giá trị thực của `cn` là gì?
+Question: How many RDNs does the DN have? What is the actual value of `cn`?
 
-**Đáp án:** Có **4 RDN**. RDN đầu là `cn=Sales\, APAC`, giá trị `cn` là `Sales, APAC`. Dấu phẩy sau `APAC` mới phân cách RDN kế tiếp.
+**Answer:** There are **4 RDNs**. The first RDN is `cn=Sales\, APAC`, and the `cn` value is `Sales, APAC`. The comma after `APAC` is what separates the next RDN.
 
-**Bài 2.** Một ứng dụng muốn đặt `cn` bằng `Platform, Security`, dưới nhánh `ou=groups,dc=example,dc=org`. Hãy viết DN đúng và lý giải vì sao chuỗi không có escape là sai.
+**Exercise 2.** An application wants to set `cn` to `Platform, Security`, under `ou=groups,dc=example,dc=org`. Write the correct DN and explain why the unescaped string is wrong.
 
-**Đáp án:**
+**Answer:**
 
 ```text
 cn=Platform\, Security,ou=groups,dc=example,dc=org
 ```
 
-Phải escape dấu phẩy giữa `Platform` và `Security` vì nó nằm trong **một giá trị `cn`**. Nếu viết `cn=Platform, Security,ou=groups,...`, phần `Security` bị đọc như một RDN độc lập không hợp lệ.
+You must escape the comma between `Platform` and `Security` because it is inside **a single `cn` value**. If you write `cn=Platform, Security,ou=groups,...`, `Security` is parsed as an invalid standalone RDN.
 
-**Bài 3.** Đoán giá trị `cn` trong hai RDN:
+**Exercise 3.** Determine the `cn` value in these two RDNs:
 
 ```text
 A. cn=Lab\,Ops
 B. cn=Lab\\
 ```
 
-**Đáp án:** A có `cn` bằng `Lab,Ops`; B có `cn` bằng `Lab\`. Hai dấu backslash liên tiếp trong **chuỗi DN** biểu diễn một ký tự backslash trong dữ liệu, còn `\,` biểu diễn một dấu phẩy trong dữ liệu.
+**Answer:** A has `cn` equal to `Lab,Ops`; B has `cn` equal to `Lab\`. Two consecutive backslashes in a **DN string** represent one backslash character in the data, whereas `\,` represents one comma in the data.
 
-**Bài 4.** Với base của Spring LDAP là `dc=example,dc=org`, người dùng nhập tên `Ha, Noi`. Hãy cho biết giá trị cần truyền vào `LdapNameBuilder.add("cn", ...)` và DN tương đối khi đặt entry dưới `ou=people`.
+**Exercise 4.** With Spring LDAP's base set to `dc=example,dc=org`, a user enters the name `Ha, Noi`. State the value to pass to `LdapNameBuilder.add("cn", ...)` and the resulting relative DN when placing the entry under `ou=people`.
 
-**Đáp án:** Truyền **giá trị thô** `"Ha, Noi"`. Kết quả tên tương đối là `cn=Ha\, Noi,ou=people`; không tự chèn `\` vào giá trị trước khi gọi builder.
+**Answer:** Pass the **raw value** `"Ha, Noi"`. The resulting relative name is `cn=Ha\, Noi,ou=people`; do not manually insert `\` into the value before calling the builder.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Trong cú pháp DN, **dấu phẩy không được escape phân cách hai RDN**; **dấu phẩy được escape (`\,` hoặc `\2C`) thuộc về giá trị của một RDN**. Dấu `+` còn có vai trò riêng là phân cách AVA trong cùng một RDN đa trị. Luôn phân biệt giá trị thuộc tính, chuỗi DN và Java string literal: chúng có quy tắc biểu diễn khác nhau dù nói về cùng một tên. Khi làm việc với Spring LDAP, dùng `LdapNameBuilder` để dựng DN, `LdapName` để phân tích DN và `LdapQueryBuilder` để dựng filter; nhờ đó các tên chứa dấu phẩy vẫn được xử lý đúng và an toàn.
+In DN syntax, **unescaped commas separate two RDNs**; **escaped commas (`\,` or `\2C`) belong to an RDN's value**. The `+` sign also has its own role of separating AVAs within the same multi-valued RDN. Always distinguish attribute values, DN strings, and Java string literals: they follow different representation rules even when referring to the same name. When working with Spring LDAP, use `LdapNameBuilder` to construct DNs, `LdapName` to parse DNs, and `LdapQueryBuilder` to construct filters; that way names containing commas are handled accurately and safely.

@@ -1,128 +1,128 @@
-# Thiết lập TLS, reverse proxy và đường dẫn công khai
+# Configuring TLS, Reverse Proxies, and Public Paths
 
-Spring Cloud Service Broker thường được triển khai sau một ingress controller, load balancer hoặc reverse proxy. Platform như Cloud Foundry cần một URL HTTPS ổn định để gọi các endpoint Open Service Broker API (OSB API), ví dụ `GET /v2/catalog`, `PUT /v2/service_instances/{instance_id}` và `GET .../last_operation`. Cấu hình public endpoint phải bảo đảm certificate hợp lệ, request được chuyển đúng đến ứng dụng Spring, các header và query parameter được giữ nguyên, đồng thời thông tin xác thực không bị lộ.
+Spring Cloud Service Broker is typically deployed behind an ingress controller, load balancer, or reverse proxy. Platforms such as Cloud Foundry require a stable HTTPS URL to call Open Service Broker API (OSB API) endpoints, such as `GET /v2/catalog`, `PUT /v2/service_instances/{instance_id}`, and `GET .../last_operation`. Public endpoint configuration must ensure valid certificates, accurate request routing to the Spring application, preservation of headers and query parameters, and protection of authentication credentials from exposure.
 
-TLS bảo vệ kết nối từ platform đến endpoint công khai. Reverse proxy định tuyến request đến broker, có thể kết thúc TLS hoặc mã hóa lại kết nối đến backend. Spring Boot cần nhận biết đúng scheme, host và port bên ngoài khi tạo URL hoặc xử lý redirect. Nếu proxy viết lại path hoặc loại bỏ header không đúng, request OSB có thể thất bại dù ứng dụng broker vẫn chạy bình thường.
+TLS protects the connection from the platform to the public endpoint. The reverse proxy routes requests to the broker and may terminate TLS or re-encrypt the connection to the backend. Spring Boot needs to know the true external scheme, host, and port when generating URLs or handling redirects. If the proxy rewrites paths or strips headers improperly, OSB requests can fail even while the broker application is running normally.
 
-## 1. Kiến trúc triển khai
+## 1. Deployment Architecture
 
-Một triển khai phổ biến đặt broker phía sau reverse proxy:
+A common deployment places the broker behind a reverse proxy:
 
 ```mermaid
 flowchart LR
     P[Cloud Foundry / Kubernetes platform] -->|HTTPS :443| LB[Load balancer / Ingress]
-    LB -->|HTTP hoặc HTTPS nội bộ| RP[Reverse proxy]
-    RP -->|HTTP hoặc HTTPS nội bộ| APP[Spring Cloud Service Broker]
+    LB -->|Internal HTTP or HTTPS| RP[Reverse proxy]
+    RP -->|Internal HTTP or HTTPS| APP[Spring Cloud Service Broker]
     APP --> DB[(Broker database)]
     APP --> PR[Provider API]
 ```
 
-Các thành phần có trách nhiệm:
+Component responsibilities:
 
-- **Public DNS:** ánh xạ hostname broker đến địa chỉ ingress/load balancer.
-- **TLS endpoint:** trình certificate cho platform và mã hóa kết nối.
-- **Reverse proxy:** định tuyến path, chuyển tiếp HTTP method, headers, query string và body.
-- **Spring Boot:** xử lý xác thực OSB, catalog, lifecycle request và operation.
-- **Provider adapter:** gọi database service, Kubernetes API hoặc provider cloud.
+- **Public DNS:** maps the broker hostname to the ingress/load balancer address.
+- **TLS endpoint:** presents the certificate to the platform and encrypts the connection.
+- **Reverse proxy:** routes paths and forwards the HTTP method, headers, query string, and body.
+- **Spring Boot:** handles OSB authentication, catalog, lifecycle requests, and operations.
+- **Provider adapter:** calls database services, the Kubernetes API, or cloud providers.
 
-Có thể gộp load balancer và reverse proxy trong cùng một ingress controller. Điều quan trọng là xác định rõ nơi kết thúc TLS, nơi kiểm tra certificate và các hop nào tiếp tục được mã hóa.
+The load balancer and reverse proxy can be combined in a single ingress controller. What matters is defining clearly where TLS is terminated, where certificates are validated, and which hops remain encrypted.
 
-## 2. Chọn public URL cho broker
+## 2. Choosing a Public URL for the Broker
 
-Public URL là địa chỉ platform lưu khi đăng ký service broker. Ví dụ:
+The public URL is the address the platform stores when registering the service broker. For example:
 
     https://broker.example.com
 
-Platform sẽ gọi các đường dẫn OSB tương đối với base URL này:
+The platform calls OSB paths relative to this base URL:
 
     GET    https://broker.example.com/v2/catalog
     PUT    https://broker.example.com/v2/service_instances/{instance_id}
     PATCH  https://broker.example.com/v2/service_instances/{instance_id}
     DELETE https://broker.example.com/v2/service_instances/{instance_id}
 
-Base URL cần ổn định trong suốt vòng đời broker registration. Khi đổi hostname, path prefix hoặc certificate authority, cần cập nhật cấu hình platform theo quy trình đăng ký broker của nền tảng.
+The base URL must remain stable throughout the broker registration lifecycle. When changing the hostname, path prefix, or certificate authority, update the platform configuration according to the platform's broker registration workflow.
 
-Một public URL tốt cần:
+A good public URL should:
 
-- Dùng HTTPS và hostname có thể phân giải từ mạng của platform.
-- Có certificate hợp lệ với hostname đó.
-- Định tuyến đến đúng broker environment.
-- Không phụ thuộc vào địa chỉ Pod, container hoặc máy ảo có thể thay đổi.
-- Không chứa username, password, token hoặc secret trong URL.
-- Có path prefix nhất quán nếu triển khai broker dưới một đường dẫn con.
+- Use HTTPS and a hostname resolvable from the platform's network.
+- Have a valid certificate for that hostname.
+- Route to the right broker environment.
+- Not depend on mutable Pod, container, or virtual machine addresses.
+- Not contain usernames, passwords, tokens, or secrets in the URL.
+- Have a consistent path prefix if the broker is deployed under a subpath.
 
-Không dùng localhost, địa chỉ IP nội bộ hoặc Kubernetes service DNS làm URL broker nếu platform gọi từ ngoài network tương ứng. Đối với broker nội bộ trong cluster, chỉ dùng internal URL khi platform controller thực sự chạy trong cluster và DNS/network policy cho phép.
+Do not use localhost, internal IP addresses, or Kubernetes service DNS as the broker URL if the platform calls from outside that network. For an in-cluster internal broker, use an internal URL only when the platform controller actually runs in-cluster and DNS/network policies allow it.
 
-## 3. TLS certificate, hostname và SNI
+## 3. TLS Certificates, Hostnames, and SNI
 
-Khi platform kết nối đến HTTPS broker, TLS client kiểm tra certificate server. Certificate cần có Subject Alternative Name (SAN) chứa hostname mà platform sử dụng. Common Name đơn lẻ không nên được coi là cách thay thế SAN trong cấu hình hiện đại.
+When the platform connects to an HTTPS broker, the TLS client validates the server certificate. The certificate must include a Subject Alternative Name (SAN) containing the hostname the platform uses. A Common Name alone should not be treated as a substitute for SAN in modern configurations.
 
-Các kiểm tra cần thực hiện:
+Checks to perform:
 
-1. Certificate còn hiệu lực tại thời điểm kết nối.
-2. SAN khớp với public hostname.
-3. Certificate chain dẫn đến CA mà platform tin cậy.
-4. Certificate có mục đích sử dụng phù hợp cho TLS server.
-5. TLS protocol và cipher suite đáp ứng baseline bảo mật.
-6. DNS trỏ đến đúng ingress/load balancer và SNI chọn đúng certificate khi có nhiều hostname.
+1. The certificate is valid at connection time.
+2. The SAN matches the public hostname.
+3. The certificate chain leads to a CA trusted by the platform.
+4. The certificate has appropriate extended key usage for a TLS server.
+5. The TLS protocol and cipher suites meet security baselines.
+6. DNS points to the right ingress/load balancer and SNI selects the right certificate when hosting multiple hostnames.
 
-Ví dụ kiểm tra certificate từ máy có thể truy cập public endpoint:
+Example certificate inspection from a machine that can reach the public endpoint:
 
 ```bash
 openssl s_client -connect broker.example.com:443 -servername broker.example.com -showcerts
 ```
 
-Tham số -servername gửi SNI để server chọn certificate phù hợp với hostname. Sau khi kết nối, cần kiểm tra chain, thời hạn và SAN; việc lệnh mở được TCP connection không chứng minh certificate đã hợp lệ.
+The -servername flag sends SNI so the server picks the certificate matching the hostname. After connecting, inspect the chain, expiration, and SAN; simply opening a TCP connection does not prove the certificate is valid.
 
-Nên dùng TLS 1.2 trở lên và ưu tiên TLS 1.3 khi các thành phần hỗ trợ. Tắt SSL cũ và các TLS version yếu theo policy của môi trường. Không tắt certificate verification ở platform hoặc trong HTTP client của controller để né lỗi CA/hostname; hãy sửa certificate chain hoặc trust store.
+Use TLS 1.2 or higher and prefer TLS 1.3 where supported by all components. Disable legacy SSL and weak TLS versions per environment policy. Never disable certificate verification on the platform or in the controller's HTTP client to work around CA/hostname errors; fix the certificate chain or trust store instead.
 
-## 4. Hai mô hình TLS giữa proxy và broker
+## 4. Two TLS Models Between Proxy and Broker
 
-### 4.1. TLS termination tại ingress
+### 4.1. TLS Termination at Ingress
 
-Ingress nhận HTTPS từ platform, kiểm tra certificate server và giải mã request. Sau đó ingress chuyển HTTP đến Spring Boot trên mạng nội bộ:
+The ingress receives HTTPS from the platform, validates/presents the server certificate, and decrypts the request. It then forwards HTTP to Spring Boot over an internal network:
 
     Platform -- HTTPS --> Ingress -- HTTP private network --> Spring Boot
 
-Ưu điểm là quản lý certificate tập trung ở ingress và giảm cấu hình TLS trong ứng dụng. Rủi ro là traffic sau ingress không được mã hóa. Chỉ dùng mô hình này khi backend hop nằm trong network được kiểm soát, có network policy/firewall chặn truy cập trực tiếp và không đi qua mạng không tin cậy.
+The advantage is centralized certificate management at the ingress and simpler TLS configuration in the application. The risk is unencrypted traffic after the ingress. Use this model only when the backend hop is on a controlled network with network policies/firewalls blocking direct access and does not traverse untrusted networks.
 
-Không được để port HTTP backend có thể truy cập từ Internet hoặc từ workload không liên quan. Nếu broker xử lý credentials hoặc binding secrets, cần cân nhắc mã hóa cả internal hop.
+Never expose the backend HTTP port to the Internet or unrelated workloads. If the broker handles credentials or binding secrets, consider encrypting the internal hop as well.
 
-### 4.2. TLS re-encryption
+### 4.2. TLS Re-encryption
 
-Ingress kết thúc TLS từ platform rồi mở một kết nối TLS mới đến Spring Boot:
+The ingress terminates TLS from the platform and then opens a new TLS connection to Spring Boot:
 
     Platform -- HTTPS --> Ingress -- HTTPS --> Spring Boot
 
-Mô hình này mã hóa cả hai chặng. Có thể dùng certificate nội bộ riêng cho backend. Nếu yêu cầu xác thực hai chiều, dùng mTLS giữa ingress và broker; khi đó broker hoặc service mesh xác minh client certificate của proxy.
+This model encrypts both hops. A separate internal certificate can be used for the backend. If mutual authentication is required, use mTLS between the ingress and the broker; the broker or service mesh then verifies the proxy's client certificate.
 
-TLS re-encryption không tự động bảo đảm ingress là proxy được tin cậy. Cần kiểm tra certificate backend, giới hạn network access và không nhận forwarded headers từ nguồn không xác thực.
+TLS re-encryption does not automatically guarantee that the ingress is a trusted proxy. Verify backend certificates, restrict network access, and reject forwarded headers from untrusted sources.
 
-### 4.3. Chọn mô hình
+### 4.3. Choosing a Model
 
-| Tiêu chí | TLS termination | TLS re-encryption |
+| Criterion | TLS termination | TLS re-encryption |
 |---|---|---|
-| TLS client của platform xác thực | Ingress certificate | Ingress certificate |
-| Mã hóa ingress đến broker | Không, nếu dùng HTTP | Có |
-| Quản lý certificate backend | Không cần TLS cert ở app | Cần certificate/trust config |
-| Cấu hình vận hành | Đơn giản hơn | Phức tạp hơn |
-| Phù hợp | Backend network riêng được bảo vệ | Mạng nhiều zone hoặc yêu cầu mã hóa end-to-end theo từng hop |
+| Platform TLS client validates | Ingress certificate | Ingress certificate |
+| Ingress-to-broker encryption | No, if using HTTP | Yes |
+| Backend certificate management | No TLS cert needed on app | Requires certificate/trust config |
+| Operational configuration | Simpler | More complex |
+| Best suited for | Protected private backend networks | Multi-zone networks or hop-by-hop encryption requirements |
 
-Chọn mô hình dựa trên ranh giới mạng, chính sách dữ liệu và khả năng quản lý certificate. Dù chọn mô hình nào, platform vẫn phải kết nối đến public endpoint bằng HTTPS.
+Choose the model based on network boundaries, data policies, and certificate management capabilities. Regardless of the model chosen, the platform must still connect to the public endpoint over HTTPS.
 
-## 5. Reverse proxy phải giữ nguyên hợp đồng OSB
+## 5. Reverse Proxy Must Preserve the OSB Contract
 
-Reverse proxy không nên thay đổi ý nghĩa của request OSB. Với mỗi request, proxy cần chuyển tiếp đúng:
+A reverse proxy must not alter the semantics of OSB requests. For every request, the proxy must accurately forward:
 
-- HTTP method: GET, PUT, PATCH hoặc DELETE.
-- Path OSB, ví dụ /v2/catalog và /v2/service_instances/{id}.
-- Query parameters, đặc biệt accepts_incomplete và operation.
-- Authorization header dùng cho Basic Authentication.
-- X-Broker-API-Version nếu platform gửi.
-- Content-Type, Accept và body JSON.
-- Request correlation header nếu có.
+- HTTP method: GET, PUT, PATCH, or DELETE.
+- OSB path, such as /v2/catalog and /v2/service_instances/{id}.
+- Query parameters, especially accepts_incomplete and operation.
+- The Authorization header used for Basic Authentication.
+- X-Broker-API-Version if sent by the platform.
+- Content-Type, Accept, and the JSON body.
+- Request correlation headers if present.
 
-Ví dụ request update:
+Example update request:
 
 ```http
 PATCH /v2/service_instances/db-123?accepts_incomplete=true HTTP/1.1
@@ -134,13 +134,13 @@ Content-Type: application/json
 {"service_id":"postgresql-v1","plan_id":"standard-v2","parameters":{"storage_gb":200}}
 ```
 
-Proxy phải chuyển nguyên method PATCH, query accepts_incomplete=true và JSON body. Nếu proxy chỉ cho phép GET/POST hoặc bỏ query string, lifecycle operation sẽ lỗi hoặc bị chuyển sang xử lý đồng bộ ngoài ý muốn.
+The proxy must forward the PATCH method, the accepts_incomplete=true query parameter, and the JSON body intact. If the proxy only allows GET/POST or strips query strings, lifecycle operations will fail or unexpectedly fall back to synchronous processing.
 
-Không cache response của endpoint OSB một cách mặc định. Catalog có thể có chính sách cache riêng nếu broker và platform cho phép, nhưng response binding, credentials, last_operation và các response phụ thuộc trạng thái phải được chuyển tiếp theo request hiện tại. Đặc biệt, không cache response chứa credentials, token hoặc connection details.
+Do not cache OSB endpoint responses by default. The catalog may have its own caching policy if permitted by the broker and platform, but binding responses, credentials, last_operation, and state-dependent responses must be forwarded per live request. In particular, never cache responses containing credentials, tokens, or connection details.
 
-## 6. Cấu hình Nginx làm reverse proxy
+## 6. Configuring Nginx as a Reverse Proxy
 
-Ví dụ sau minh họa Nginx terminate TLS và chuyển tiếp đến Spring Boot đang lắng nghe trên mạng nội bộ. Đường dẫn public được giữ nguyên:
+The following example shows Nginx terminating TLS and forwarding to Spring Boot listening on an internal network. The public path is preserved:
 
 ```nginx
 upstream service_broker {
@@ -177,31 +177,31 @@ server {
 }
 ```
 
-Đây là cấu hình minh họa; cần điều chỉnh địa chỉ upstream, certificate path, timeout và log policy theo môi trường. Nginx mặc định chuyển tiếp phần lớn request headers, nhưng ví dụ thể hiện rõ các header quan trọng của OSB. Không ghi Authorization header vào access log.
+This is an illustrative configuration; adjust upstream addresses, certificate paths, timeouts, and logging policies for your environment. Nginx forwards most request headers by default, but this example makes key OSB headers explicit. Do not write the Authorization header to access logs.
 
-Nếu broker xử lý một request đồng bộ lâu hơn proxy_read_timeout, proxy có thể đóng kết nối dù provider vẫn đang làm việc. Nên thiết kế provision/update/deprovision dài theo OSB asynchronous flow: broker lưu operation, trả 202 nhanh và platform polling last_operation. Timeout của proxy vẫn phải đủ cho catalog, binding và các request đồng bộ hợp lệ.
+If the broker handles a synchronous request that takes longer than proxy_read_timeout, the proxy may close the connection even while the provider is still working. Long-running provision/update/deprovision flows should use the OSB asynchronous flow: the broker persists the operation, returns 202 quickly, and the platform polls last_operation. Proxy timeouts must still be sufficient for catalog, binding, and valid synchronous requests.
 
-Không cấu hình proxy tự retry mutation PUT/PATCH/DELETE khi upstream timeout trừ khi đã chứng minh retry an toàn theo idempotency contract. Proxy có thể không biết broker đã thực hiện side effect trước khi kết nối bị đứt. Retry mù có thể tạo tài nguyên trùng hoặc chạy deprovision hai lần.
+Do not configure the proxy to automatically retry PUT/PATCH/DELETE mutations on upstream timeout unless retry safety has been proven under an idempotency contract. The proxy cannot know whether the broker already executed side effects before the connection dropped. Blind retries can create duplicate resources or execute deprovisioning twice.
 
-## 7. Triển khai broker dưới path prefix
+## 7. Deploying the Broker Under a Path Prefix
 
-Một số tổ chức muốn public broker dưới URL:
+Some organizations want to expose the broker under a URL such as:
 
     https://api.example.com/service-broker
 
-Khi đó platform gọi:
+The platform then calls:
 
     https://api.example.com/service-broker/v2/catalog
 
-Cần chọn một cách xử lý path nhất quán:
+Choose one consistent path-handling strategy:
 
-**Cách A: Spring Boot nhận path prefix.** Ứng dụng được cấu hình context path /service-broker, proxy chuyển tiếp nguyên path đến backend. Spring controller vẫn khai báo route OSB tương đối như /v2/catalog.
+**Option A: Spring Boot receives the path prefix.** The application is configured with context path /service-broker, and the proxy forwards the full path to the backend. Spring controllers still declare relative OSB routes like /v2/catalog.
 
-**Cách B: Proxy loại bỏ prefix.** Public path /service-broker/v2/catalog được rewrite thành /v2/catalog trước khi chuyển đến ứng dụng. Khi đó broker cần được cấu hình để không tạo URL hoặc redirect chứa path prefix sai.
+**Option B: The proxy strips the prefix.** The public path /service-broker/v2/catalog is rewritten to /v2/catalog before reaching the application. In that case, the broker must be configured so it does not generate URLs or redirects with an incorrect path prefix.
 
-Không vừa cấu hình context path ở Spring vừa strip prefix tại proxy nếu không có chủ đích; điều này dễ dẫn đến path bị lặp hoặc 404.
+Do not both configure a context path in Spring and strip the prefix at the proxy unintentionally; this easily results in duplicated paths or 404s.
 
-Ví dụ Nginx strip prefix có chủ đích:
+Example of Nginx intentionally stripping a prefix:
 
 ```nginx
 location /service-broker/ {
@@ -214,102 +214,102 @@ location /service-broker/ {
 }
 ```
 
-Trong Nginx, dấu slash ở URI của proxy_pass ảnh hưởng cách ghép và thay thế URI. Hãy kiểm thử chính xác mapping path; không chỉ dựa vào việc trang root trả 200. Kiểm tra cả /v2/catalog, provision, update, binding và last_operation qua public URL.
+In Nginx, a trailing slash on the proxy_pass URI affects how URIs are joined and replaced. Test exact path mappings carefully; do not rely solely on a root page returning 200. Test /v2/catalog, provision, update, binding, and last_operation through the public URL.
 
-Public base URL và path prefix phải được đăng ký nhất quán ở Cloud Foundry hoặc platform client. Không đổi prefix trong proxy mà quên cập nhật broker URL đã đăng ký.
+The public base URL and path prefix must be registered consistently in Cloud Foundry or the platform client. Do not change the prefix in the proxy while forgetting to update the registered broker URL.
 
-## 8. Forwarded headers và cấu hình Spring Boot
+## 8. Forwarded Headers and Spring Boot Configuration
 
-Khi proxy kết thúc TLS, backend có thể nhận request HTTP dù platform ban đầu dùng HTTPS. Spring Boot cần biết thông tin public scheme/host nếu ứng dụng tạo absolute URL, xử lý redirect hoặc ghi nhận request origin.
+When a proxy terminates TLS, the backend may receive HTTP requests even though the platform originally used HTTPS. Spring Boot needs the public scheme/host information if the application builds absolute URLs, handles redirects, or records request origins.
 
-Proxy thường truyền:
+Proxies typically pass:
 
-- Forwarded hoặc X-Forwarded-Proto: scheme ban đầu.
+- Forwarded or X-Forwarded-Proto: original scheme.
 - X-Forwarded-Host: public hostname.
 - X-Forwarded-Port: public port.
-- X-Forwarded-For: địa chỉ client qua các proxy.
-- X-Forwarded-Prefix: public path prefix nếu có.
+- X-Forwarded-For: client address across proxies.
+- X-Forwarded-Prefix: public path prefix if any.
 
-Spring Boot có thể cấu hình:
+Spring Boot can be configured with:
 
 ```yaml
 server:
   forward-headers-strategy: framework
 ```
 
-Tên thuộc tính và hành vi cụ thể phụ thuộc phiên bản Spring Boot và servlet container. Chỉ bật forwarded-header handling khi ứng dụng nhận traffic từ proxy được tin cậy. Nếu backend cũng nhận kết nối trực tiếp từ mạng khác, forwarded headers có thể bị client giả mạo.
+Exact property names and behavior depend on the Spring Boot version and servlet container. Enable forwarded-header handling only when the application receives traffic from trusted proxies. If the backend also accepts direct connections from other networks, forwarded headers can be spoofed by clients.
 
-Ở ingress/proxy, phải loại bỏ header forwarded do client gửi và ghi đè bằng giá trị proxy tự xác định. Hạn chế network để chỉ proxy được phép gọi backend. Không tin X-Forwarded-Proto: https chỉ vì header có mặt.
+At the ingress/proxy, strip client-supplied forwarded headers and overwrite them with proxy-determined values. Restrict the network so only the proxy can reach the backend. Never trust X-Forwarded-Proto: https solely because the header is present.
 
-Không phải mọi endpoint OSB đều cần Spring tạo absolute URL; phần lớn OSB request/response dùng path và operation ID. Tuy nhiên, cấu hình forwarded headers đúng giúp log, audit, redirect và thành phần web khác không nhầm request HTTPS thành HTTP.
+Not every OSB endpoint needs Spring to generate absolute URLs; most OSB requests/responses use paths and operation IDs. Still, proper forwarded header configuration prevents logs, audits, redirects, and other web components from mistaking HTTPS requests for HTTP.
 
-## 9. Spring Security và Authorization header
+## 9. Spring Security and the Authorization Header
 
-Nếu broker dùng HTTP Basic theo hợp đồng OSB, reverse proxy phải chuyển tiếp Authorization đến Spring Security. Một số gateway có thể được cấu hình để xóa header hoặc dùng nó cho cơ chế xác thực riêng; cần tránh xung đột hai lớp.
+If the broker uses HTTP Basic per the OSB contract, the reverse proxy must forward Authorization to Spring Security. Some gateways can be configured to strip this header or use it for their own authentication mechanism; avoid conflict between the two layers.
 
-Kiến trúc nên xác định một nơi kiểm tra OSB credentials:
+The architecture should establish a single place to validate OSB credentials:
 
-- Proxy có thể thực hiện network allowlist, mTLS hoặc kiểm soát truy cập ở edge.
-- Spring Security xác thực Basic credentials và ánh xạ platform principal.
-- Broker kiểm tra quyền theo platform scope trước khi đọc hoặc thay đổi service instance.
+- The proxy can enforce network allowlists, mTLS, or edge access control.
+- Spring Security validates Basic credentials and maps the platform principal.
+- The broker checks authorization by platform scope before reading or modifying a service instance.
 
-Không để proxy xác thực xong rồi bỏ Authorization trong khi ứng dụng vẫn yêu cầu Basic, dẫn đến mọi request nhận 401. Ngược lại, không tin một header X-Authenticated-User do client bên ngoài gửi; nếu dùng identity header do proxy chèn, proxy phải xóa header đầu vào cùng tên và backend chỉ nhận traffic từ proxy tin cậy.
+Do not let the proxy authenticate and strip Authorization while the application still requires Basic auth, causing every request to receive 401. Conversely, never trust an X-Authenticated-User header sent by an external client; if using a proxy-injected identity header, the proxy must strip any incoming header of the same name and the backend must accept traffic only from trusted proxies.
 
-Không log Authorization ở Nginx, ingress, Spring Security debug log, tracing agent hoặc APM. Dùng principal ID và request ID để truy vết thay cho credential.
+Do not log Authorization in Nginx, ingress, Spring Security debug logs, tracing agents, or APM. Use principal IDs and request IDs for tracing instead of credentials.
 
-## 10. Timeout, body size và kết nối
+## 10. Timeouts, Body Size, and Connections
 
-Reverse proxy cần giới hạn tài nguyên nhưng không được cắt request hợp lệ của OSB:
+A reverse proxy must bound resources without cutting off valid OSB requests:
 
-| Cấu hình | Mục đích | Cách chọn |
+| Setting | Purpose | How to Size |
 |---|---|---|
-| Connect timeout | Giới hạn thời gian mở kết nối backend | Ngắn, phản ánh network nội bộ |
-| Read timeout | Giới hạn chờ response backend | Đủ cho request đồng bộ hợp lệ; async operation nên trả 202 nhanh |
-| Send timeout | Giới hạn thời gian gửi request đến backend | Phù hợp body size và network |
-| Max body size | Chặn request body quá lớn | Đặt theo giới hạn parameters broker hỗ trợ |
-| Keep-alive | Tái sử dụng kết nối | Phối hợp với connection pool và idle timeout |
-| Concurrent connection limit | Bảo vệ backend | Dựa trên capacity broker và provider |
+| Connect timeout | Limits time to open backend connection | Short, reflecting internal network latency |
+| Read timeout | Limits wait for backend response | Sufficient for valid synchronous requests; async operations should return 202 quickly |
+| Send timeout | Limits time to send request to backend | Sized for body size and network |
+| Max body size | Rejects oversized request bodies | Set according to supported broker parameters limits |
+| Keep-alive | Reuses connections | Coordinate with connection pools and idle timeouts |
+| Concurrent connection limit | Protects the backend | Based on broker and provider capacity |
 
-Parameters OSB có thể chứa cấu hình JSON nhưng không nên cho phép payload không giới hạn. Broker cần validate kích thước và schema; proxy có thể đặt giới hạn tổng thể lớn hơn một chút để chặn payload bất thường trước khi đến ứng dụng.
+OSB parameters can carry JSON configuration, but unbounded payloads should not be allowed. The broker must validate size and schema; the proxy can set a slightly larger global cap to block abnormal payloads before they reach the application.
 
-Không dùng timeout cực lớn như cách thay thế asynchronous operation. Với provision hoặc deprovision mất vài phút, broker nên lưu operation bền vững và trả 202 nếu platform chấp nhận incomplete operation. Platform sau đó polling last_operation.
+Do not use huge timeouts as a substitute for asynchronous operations. For provisioning or deprovisioning that takes several minutes, the broker should persist the operation durably and return 202 if the platform accepts incomplete operations. The platform then polls last_operation.
 
-## 11. Caching, compression và response headers
+## 11. Caching, Compression, and Response Headers
 
-OSB API có các response với tính chất khác nhau:
+OSB API responses have different characteristics:
 
-- Catalog thường ít thay đổi hơn lifecycle data, nhưng chỉ cache nếu có policy rõ về freshness và invalidation.
-- Provision/update/delete response phụ thuộc trạng thái hiện tại, không nên cache.
-- Last operation phải phản ánh trạng thái mới nhất; cache lâu có thể khiến platform polling thấy kết quả cũ.
-- Binding response có thể chứa credentials; không cache ở shared proxy/cache.
+- The catalog typically changes less often than lifecycle data, but should only be cached with an explicit freshness and invalidation policy.
+- Provision/update/delete responses depend on current state and should not be cached.
+- Last operation must reflect the latest state; stale caching can cause platform polling to see outdated results.
+- Binding responses may contain credentials; never cache them in shared proxies/caches.
 
-Với response nhạy cảm, broker có thể đặt:
+For sensitive responses, the broker can set:
 
     Cache-Control: no-store
 
-Proxy cần tôn trọng chỉ thị cache và không tự bật cache cho OSB API. Compression có thể hữu ích cho catalog lớn, nhưng không được làm hỏng body hoặc bỏ header; với response chứa secret, cân nhắc chính sách compression theo threat model và cấu hình TLS.
+The proxy must honor cache directives and must not enable caching by default for the OSB API. Compression can help for large catalogs, but must not corrupt bodies or strip headers; for responses containing secrets, evaluate compression policies against your threat model and TLS setup.
 
-Nếu proxy thay đổi response headers, phải giữ Content-Type và status code. Đặc biệt, 201, 202, 204, 4xx và 5xx có ý nghĩa khác nhau đối với OSB client. Không rewrite mọi upstream status thành 200.
+If the proxy modifies response headers, it must preserve Content-Type and status codes. In particular, 201, 202, 204, 4xx, and 5xx carry distinct meanings for OSB clients. Never rewrite all upstream statuses to 200.
 
-## 12. Health check và public exposure
+## 12. Health Checks and Public Exposure
 
-Health endpoint giúp nền tảng triển khai biết broker có sẵn sàng nhận traffic không. Spring Boot Actuator có thể cung cấp liveness/readiness endpoint, nhưng chúng không phải OSB endpoint.
+Health endpoints tell the deployment platform whether the broker is ready to accept traffic. Spring Boot Actuator can provide liveness/readiness endpoints, though they are not OSB endpoints.
 
-Phân biệt:
+Distinguish between:
 
-- **Liveness:** process có còn hoạt động; không nên phụ thuộc trực tiếp vào provider bên ngoài nếu provider outage không đồng nghĩa process cần restart.
-- **Readiness:** instance broker có thể nhận request; có thể xét database connection, migration state và dependency bắt buộc.
-- **Startup:** ứng dụng đã hoàn tất khởi động và có thể tham gia service.
+- **Liveness:** whether the process is still alive; should not directly depend on external providers if a provider outage does not mean the process needs a restart.
+- **Readiness:** whether the broker instance can accept requests; may consider database connectivity, migration state, and required dependencies.
+- **Startup:** whether the application has finished booting and can join the service.
 
-Không công khai toàn bộ Actuator endpoints trên public hostname. Chỉ expose health path cần thiết và giới hạn bằng network policy, authentication hoặc ingress rule. Không expose environment, configprops, heapdump, logfile hoặc mappings cho người gọi bên ngoài.
+Do not expose all Actuator endpoints on the public hostname. Expose only the necessary health paths and restrict them via network policies, authentication, or ingress rules. Never expose env, configprops, heapdump, logfile, or mappings to external callers.
 
-Health check không nên gọi provider tạo/xóa tài nguyên. Có thể dùng lightweight connectivity check với timeout ngắn hoặc health state được cập nhật nền. Nếu provider tạm thời lỗi nhưng broker vẫn có thể trả catalog hoặc theo dõi operation, readiness policy cần phản ánh khả năng thực tế thay vì làm toàn bộ broker bị loại khỏi load balancer.
+Health checks should not invoke resource creation/deletion on providers. Use lightweight connectivity checks with short timeouts or background-updated health state. If a provider is temporarily failing while the broker can still serve the catalog or track operations, readiness policy should reflect actual capabilities instead of ejecting the entire broker from the load balancer.
 
-## 13. Triển khai trên Kubernetes Ingress hoặc Gateway
+## 13. Deploying on Kubernetes Ingress or Gateway
 
-Trong Kubernetes, public endpoint thường được tạo qua Ingress hoặc Gateway API tùy controller được cài đặt. Các manifest sau chỉ mô tả ý tưởng, vì field TLS, annotation và routing khác nhau giữa Nginx Ingress, cloud load balancer và Gateway implementation.
+In Kubernetes, public endpoints are typically exposed via Ingress or the Gateway API depending on the installed controller. The following manifest only illustrates the concept, since TLS fields, annotations, and routing vary across Nginx Ingress, cloud load balancers, and Gateway implementations.
 
-Ví dụ Ingress tổng quát:
+Generic Ingress example:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -336,82 +336,82 @@ spec:
                   number: 8080
 ```
 
-Ingress TLS Secret thường chứa certificate và private key theo format controller yêu cầu. RBAC cần giới hạn quyền đọc Secret này. Service broker backend chỉ nên được expose nội bộ qua ClusterIP; không đồng thời tạo NodePort/LoadBalancer public nếu không có nhu cầu và chính sách riêng.
+The Ingress TLS Secret typically contains the certificate and private key in the format required by the controller. RBAC must restrict read access to this Secret. The backend broker Service should be exposed internally via ClusterIP only; do not simultaneously create a public NodePort/LoadBalancer unless there is a specific need and policy.
 
-Với Gateway API, có thể dùng Gateway listener HTTPS và HTTPRoute trỏ đến Service broker. Cần xác minh GatewayClass/controller đang dùng hỗ trợ TLS termination, hostname matching, route prefix và header policy ra sao.
+With the Gateway API, you can use an HTTPS Gateway listener and an HTTPRoute pointing to the broker Service. Verify how the active GatewayClass/controller handles TLS termination, hostname matching, route prefixes, and header policies.
 
-NetworkPolicy nên giới hạn pod broker chỉ nhận traffic từ ingress namespace hoặc workload được tin cậy. Nếu dùng TLS re-encryption, backend Service và certificate/trust bundle phải được cấu hình tương ứng.
+A NetworkPolicy should restrict broker pods to accept traffic only from the ingress namespace or trusted workloads. If using TLS re-encryption, configure the backend Service and certificates/trust bundles accordingly.
 
-## 14. Triển khai trên Cloud Foundry hoặc nền tảng có load balancer
+## 14. Deploying on Cloud Foundry or Platforms with a Load Balancer
 
-Khi broker chạy trên Cloud Foundry hoặc nền tảng PaaS, route/router có thể đã đảm nhiệm TLS termination và load balancing. Cần xác minh:
+When a broker runs on Cloud Foundry or a PaaS, the route/router may already handle TLS termination and load balancing. Verify:
 
-- Public route có HTTPS và certificate đúng hostname.
-- Platform gọi broker qua route công khai đã đăng ký.
-- Backend app nhận được forwarded scheme/host theo contract của platform.
-- Health check path và port đúng với application.
-- Request timeout của router không cắt request đồng bộ hợp lệ.
-- Broker không phụ thuộc vào IP hoặc instance cụ thể vì app có thể scale/restart.
+- The public route uses HTTPS and a certificate matching the hostname.
+- The platform calls the broker over the registered public route.
+- The backend app receives the forwarded scheme/host per the platform's contract.
+- The health check path and port match the application.
+- Router request timeouts do not cut off valid synchronous requests.
+- The broker does not rely on specific IPs or instances, as apps can scale or restart.
 
-Nếu dùng route nội bộ hoặc private networking, URL đăng ký broker phải có thể truy cập từ Cloud Controller/platform component thực hiện lời gọi OSB, không chỉ từ laptop developer.
+If using an internal route or private networking, the registered broker URL must be reachable from the Cloud Controller/platform component making OSB calls, not just from a developer laptop.
 
-## 15. Certificate rotation và thay đổi endpoint
+## 15. Certificate Rotation and Endpoint Changes
 
-Certificate có thời hạn. Cần tự động hóa gia hạn và kiểm tra trước khi hết hạn:
+Certificates expire. Automate renewals and verify them before expiration:
 
-1. Cấp certificate mới có SAN đúng public hostname.
-2. Cập nhật Secret hoặc certificate store tại ingress.
-3. Xác nhận ingress đã nạp certificate mới trên mọi replica.
-4. Kiểm tra TLS handshake từ network của platform.
-5. Giữ certificate cũ trong trust chain nếu có client phụ thuộc CA cũ trong giai đoạn chuyển đổi.
-6. Thu hồi hoặc loại bỏ certificate cũ theo chính sách sau khi xác nhận.
+1. Issue a new certificate with a SAN matching the public hostname.
+2. Update the Secret or certificate store at the ingress.
+3. Confirm the ingress has loaded the new certificate across all replicas.
+4. Test the TLS handshake from the platform network.
+5. Keep the old certificate in the trust chain if clients depend on the previous CA during transition.
+6. Revoke or remove the old certificate per policy after verification.
 
-Khi đổi public hostname hoặc path prefix, cập nhật platform broker registration và kiểm thử endpoint mới trước khi ngừng endpoint cũ. Với credential Basic, không để redirect từ URL cũ sang host mới trở thành cơ chế duy nhất; client có thể không chuyển tiếp Authorization header qua hostname khác vì lý do bảo mật.
+When changing the public hostname or path prefix, update the platform broker registration and test the new endpoint before retiring the old one. With Basic credentials, do not rely on a redirect from the old URL to a new host as the sole mechanism; clients may not forward the Authorization header across different hostnames for security reasons.
 
-## 16. Logging và bảo mật tại proxy
+## 16. Logging and Security at the Proxy
 
-Proxy thường có access log chi tiết. Cần cấu hình log sao cho không ghi:
+Proxies often keep detailed access logs. Configure logging so that it never records:
 
-- Authorization header.
-- Password, token hoặc binding credentials trong request/response body.
-- Query string nếu query có thể chứa dữ liệu nhạy cảm.
-- Raw response body từ binding hoặc retrieve endpoint.
+- The Authorization header.
+- Passwords, tokens, or binding credentials in request/response bodies.
+- Query strings if queries could contain sensitive data.
+- Raw response bodies from binding or retrieve endpoints.
 
-Các trường log an toàn hơn:
+Safer log fields include:
 
-- Timestamp, request ID và upstream request ID.
-- Method, path đã loại bỏ identifier nhạy cảm nếu cần.
-- Response status và request duration.
-- Upstream status, upstream latency.
-- Client network identity theo chính sách.
-- TLS protocol/cipher và hostname đã chọn nếu phục vụ điều tra.
+- Timestamp, request ID, and upstream request ID.
+- Method and path with sensitive identifiers stripped if needed.
+- Response status and request duration.
+- Upstream status and upstream latency.
+- Client network identity per policy.
+- TLS protocol/cipher and selected hostname when needed for investigation.
 
-Đặt security header phù hợp với public endpoint nếu cần, nhưng không thêm header tùy tiện làm thay đổi behavior của API machine-to-machine. HSTS có thể bật cho hostname HTTPS sau khi xác minh toàn bộ endpoint và subdomain liên quan đều hỗ trợ HTTPS. Không bật includeSubDomains nếu có subdomain chưa sẵn sàng HTTPS.
+Set appropriate security headers for the public endpoint if needed, without arbitrarily adding headers that alter machine-to-machine API behavior. HSTS can be enabled for the HTTPS hostname after confirming all related endpoints and subdomains support HTTPS. Do not enable includeSubDomains if any subdomain is not ready for HTTPS.
 
-## 17. Kiểm thử public endpoint từ đầu đến cuối
+## 17. End-to-End Testing of the Public Endpoint
 
-Không chỉ kiểm tra trang root hoặc health endpoint. Hãy kiểm tra đúng OSB path qua public hostname:
+Do not test only the root page or health endpoint. Test actual OSB paths through the public hostname:
 
-1. DNS public hostname phân giải đến load balancer/ingress mong muốn.
-2. TLS certificate có SAN đúng và chain được platform tin cậy.
-3. TLS handshake dùng version được phép.
-4. GET /v2/catalog trả đúng status, Content-Type và catalog JSON.
-5. Authorization header đến được Spring Security và credential sai nhận 401.
-6. X-Broker-API-Version được giữ nguyên đến broker.
-7. Query accepts_incomplete=true không bị proxy loại bỏ.
-8. PUT provision giữ method, body và path.
-9. PATCH update giữ method và JSON body.
-10. DELETE deprovision được chuyển đúng, không bị proxy chặn hoặc đổi method.
-11. GET last_operation nhận đúng operation query và không bị cache response cũ.
-12. Binding response không bị shared cache lưu lại.
-13. Path prefix được xử lý đúng nếu public URL có prefix.
-14. Request body lớn hơn giới hạn bị từ chối có chủ đích; request hợp lệ vẫn đi qua.
-15. Timeout proxy không tạo retry side effect ngoài ý muốn.
-16. Health endpoint chỉ được expose trong phạm vi cần thiết.
-17. Access log và trace không chứa Authorization hoặc credentials.
-18. Certificate rotation không làm gián đoạn kết nối của platform.
+1. Public DNS hostname resolves to the intended load balancer/ingress.
+2. The TLS certificate has the right SAN and a chain trusted by the platform.
+3. The TLS handshake negotiates an allowed version.
+4. GET /v2/catalog returns the expected status, Content-Type, and catalog JSON.
+5. The Authorization header reaches Spring Security and invalid credentials receive 401.
+6. X-Broker-API-Version is preserved all the way to the broker.
+7. Query accepts_incomplete=true is not stripped by the proxy.
+8. PUT provision preserves method, body, and path.
+9. PATCH update preserves method and JSON body.
+10. DELETE deprovision is forwarded properly without being blocked or having its method altered by the proxy.
+11. GET last_operation receives the operation query and is not served from stale cache.
+12. Binding responses are not stored by shared caches.
+13. Path prefixes are handled properly if the public URL has a prefix.
+14. Request bodies exceeding the limit are intentionally rejected; valid requests pass through.
+15. Proxy timeouts do not trigger unintended retry side effects.
+16. Health endpoints are exposed only within the necessary scope.
+17. Access logs and traces contain no Authorization headers or credentials.
+18. Certificate rotation does not disrupt platform connectivity.
 
-Ví dụ kiểm tra catalog:
+Example catalog check:
 
 ```bash
 curl --fail --show-error --cacert broker-ca.pem \
@@ -420,43 +420,43 @@ curl --fail --show-error --cacert broker-ca.pem \
   https://broker.example.com/v2/catalog
 ```
 
-Để tránh lưu password trong shell history, không truyền password trực tiếp cùng --user username:password; curl có thể hỏi password tương tác nếu chỉ cung cấp username. Không dùng tùy chọn bỏ qua xác minh certificate trong môi trường production.
+To avoid saving passwords in shell history, do not pass the password directly with --user username:password; curl will prompt interactively for the password when only the username is supplied. Never use certificate-verification bypass flags in production environments.
 
-## 18. Lỗi thường gặp và cách khắc phục
+## 18. Common Issues and Fixes
 
-| Lỗi | Nguyên nhân | Cách khắc phục |
+| Issue | Cause | Fix |
 |---|---|---|
-| TLS hostname mismatch | SAN không chứa public hostname | Cấp certificate đúng SAN và kiểm tra SNI |
-| Unknown CA | Platform không tin CA phát hành | Cấu hình certificate chain hoặc trust store hợp lệ |
-| 404 tại /v2/catalog | Proxy rewrite path hoặc context path sai | Kiểm tra public path và upstream mapping |
-| 401 dù credentials đúng | Proxy xóa Authorization header | Giữ header đến Spring Security |
-| 400/415 | Proxy hoặc app làm thay đổi Content-Type/body | Giữ nguyên JSON body và Content-Type |
-| Provision không chạy async | Query accepts_incomplete bị loại bỏ | Giữ nguyên query string |
-| Platform nhận response cũ | Proxy cache lifecycle endpoint | Tắt cache cho OSB lifecycle và binding response |
-| Operation bị timeout ở ingress | Read timeout quá ngắn hoặc broker xử lý đồng bộ lâu | Dùng async operation và điều chỉnh timeout hợp lý |
-| URL sinh ra dùng HTTP | Spring không nhận forwarded scheme | Cấu hình trusted forwarded headers |
-| Host sai trong log/redirect | Proxy không truyền public host | Thiết lập X-Forwarded-Host/Host chính xác |
-| Credentials lộ trong log | Access log ghi Authorization hoặc body | Mask header và không log binding payload |
-| 502/504 khi scale broker | Upstream pool, readiness hoặc network sai | Kiểm tra endpoint, capacity, health và timeout |
-| Delete bị gửi lặp | Proxy retry mutation khi upstream timeout | Tắt retry tự động cho mutation và dùng idempotency tại broker |
+| TLS hostname mismatch | SAN does not include public hostname | Issue certificate with proper SAN and verify SNI |
+| Unknown CA | Platform does not trust issuing CA | Configure valid certificate chain or trust store |
+| 404 on /v2/catalog | Incorrect proxy path rewrite or context path | Verify public path and upstream mapping |
+| 401 despite valid credentials | Proxy strips Authorization header | Forward header to Spring Security |
+| 400/415 | Proxy or app alters Content-Type/body | Preserve JSON body and Content-Type |
+| Provision does not run async | Query accepts_incomplete was stripped | Preserve query string |
+| Platform receives stale responses | Proxy caches lifecycle endpoints | Disable caching for OSB lifecycle and binding responses |
+| Operation times out at ingress | Read timeout too short or slow synchronous broker handling | Use async operations and tune timeouts appropriately |
+| Generated URLs use HTTP | Spring misses forwarded scheme | Configure trusted forwarded headers |
+| Wrong host in logs/redirects | Proxy does not forward public host | Set X-Forwarded-Host/Host accurately |
+| Credentials leaked in logs | Access log records Authorization or body | Mask headers and do not log binding payloads |
+| 502/504 when scaling broker | Incorrect upstream pool, readiness, or network | Check endpoints, capacity, health, and timeouts |
+| Duplicate delete requests | Proxy retries mutations on upstream timeout | Disable auto-retries for mutations and enforce idempotency in broker |
 
-## 19. Quy trình triển khai
+## 19. Deployment Workflow
 
-Một quy trình triển khai an toàn có thể thực hiện theo thứ tự:
+A safe deployment workflow can follow this order:
 
-1. Chọn public hostname và xác nhận DNS từ mạng platform.
-2. Cấp certificate có SAN phù hợp và CA được platform tin cậy.
-3. Chọn TLS termination hoặc re-encryption dựa trên ranh giới mạng.
-4. Cấu hình reverse proxy route đến broker backend.
-5. Giữ nguyên method, path, query, Authorization, OSB version header và body.
-6. Cấu hình Spring Boot forwarded headers chỉ cho proxy tin cậy.
-7. Giới hạn backend network và các endpoint quản trị.
-8. Tắt cache cho lifecycle, last_operation và binding responses.
-9. Đặt timeout, body size và connection limits theo workload.
-10. Đăng ký đúng HTTPS base URL với platform.
-11. Kiểm thử catalog, provision, update, binding, last_operation và deprovision qua public endpoint.
-12. Theo dõi certificate expiry, proxy errors, upstream latency và broker readiness.
+1. Select the public hostname and verify DNS from the platform network.
+2. Provision a certificate with the right SAN and a CA trusted by the platform.
+3. Choose TLS termination or re-encryption based on network boundaries.
+4. Configure the reverse proxy route to the broker backend.
+5. Preserve method, path, query, Authorization, OSB version header, and body.
+6. Configure Spring Boot forwarded headers for trusted proxies only.
+7. Restrict the backend network and administrative endpoints.
+8. Disable caching for lifecycle, last_operation, and binding responses.
+9. Set timeouts, body size, and connection limits according to workload.
+10. Register the exact HTTPS base URL with the platform.
+11. Test catalog, provision, update, binding, last_operation, and deprovision through the public endpoint.
+12. Monitor certificate expiry, proxy errors, upstream latency, and broker readiness.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Public endpoint của Spring Cloud Service Broker cần cung cấp một URL HTTPS ổn định, certificate khớp hostname và reverse proxy chuyển tiếp chính xác hợp đồng OSB. Proxy phải giữ nguyên method, path, query parameters, Authorization, API version header và body; không cache response lifecycle hoặc binding chứa dữ liệu nhạy cảm, cũng không tự retry mutation khi chưa bảo đảm idempotency. Spring Boot chỉ nên tin forwarded headers do proxy được kiểm soát tạo ra. Khi kết hợp TLS termination hoặc re-encryption, path mapping rõ ràng, timeout phù hợp với asynchronous operation, health check giới hạn và quy trình certificate rotation, broker có thể được platform truy cập ổn định qua Cloud Foundry, Kubernetes hoặc load balancer của tổ chức.
+A Spring Cloud Service Broker public endpoint must provide a stable HTTPS URL, a hostname-matching certificate, and a reverse proxy that faithfully forwards the OSB contract. The proxy must preserve HTTP methods, paths, query parameters, Authorization, the API version header, and bodies; it must never cache lifecycle or sensitive binding responses, nor automatically retry mutations without guaranteed idempotency. Spring Boot should trust forwarded headers only when produced by controlled proxies. By combining TLS termination or re-encryption, explicit path mapping, timeouts aligned with asynchronous operations, restricted health checks, and a certificate rotation process, the broker can be reliably accessed by the platform through Cloud Foundry, Kubernetes, or an organizational load balancer.

@@ -1,111 +1,111 @@
-# Bộ nhớ đệm kết quả truy xuất gắn với bộ lọc, quyền truy cập và phiên bản dữ liệu
+# Caching Retrieval Results Bound to Filters, Access Permissions, and Data Versions
 
-Trong ứng dụng Spring AI, một yêu cầu truy xuất thường đi qua nhiều bước: chuẩn hóa câu hỏi, tạo embedding, áp dụng bộ lọc metadata, tìm kiếm trong VectorStore, xếp hạng kết quả và có thể chạy thêm reranker. Bộ nhớ đệm kết quả truy xuất giúp giảm thời gian phản hồi và tải lên embedding model hoặc kho vector khi các yêu cầu tương đương xuất hiện nhiều lần.
+In a Spring AI application, a retrieval request typically passes through several steps: normalizing the question, generating an embedding, applying metadata filters, searching in VectorStore, ranking results, and optionally running a reranker. A retrieval result cache reduces response latency and load on the embedding model or vector store when equivalent requests occur repeatedly.
 
-Tuy nhiên, kết quả truy xuất phụ thuộc vào nhiều yếu tố hơn câu hỏi. Hai người dùng gửi cùng một câu hỏi có thể được phép đọc những tài liệu khác nhau. Cùng một người dùng nhưng thay bộ lọc, tenant, nhóm quyền, phiên bản index hoặc cấu hình tìm kiếm cũng có thể nhận tập kết quả khác. Nếu cache key chỉ dựa trên văn bản truy vấn, cache có thể trả dữ liệu sai phạm vi hoặc làm lộ nội dung giữa người dùng.
+However, retrieval results depend on more than just the question. Two users submitting the exact same question may be authorized to read different documents. Even the same user changing a filter, tenant, permission group, index version, or search configuration can receive a different result set. If the cache key relies solely on query text, the cache can return out-of-scope data or leak content across users.
 
-Bài học này thuộc module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**. Module tập trung vào việc tạo embedding, lưu vector và tìm kiếm theo mức tương đồng ngữ nghĩa bằng EmbeddingModel và VectorStore; đồng thời xử lý tài liệu, chunking, metadata/filter, tích hợp PGvector, đánh giá chất lượng truy xuất và tối ưu chi phí tìm kiếm. Trong bối cảnh đó, cache phải phản ánh đầy đủ ngữ cảnh truy xuất và vòng đời dữ liệu để vừa tăng hiệu năng vừa giữ đúng kết quả theo bộ lọc và quyền truy cập.
+This lesson belongs to the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module. The module focuses on generating embeddings, storing vectors, and searching by semantic similarity using EmbeddingModel and VectorStore; alongside handling documents, chunking, metadata/filters, PGvector integration, retrieval quality evaluation, and search cost optimization. In this context, caching must accurately reflect the entire retrieval context and data lifecycle to improve performance while preserving correctness for filters and access control.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt cache embedding với cache kết quả truy xuất.
-- Xác định các thành phần bắt buộc của cache key cho một yêu cầu tìm kiếm vector.
-- Gắn cache key với tenant, bộ lọc hiệu lực, phạm vi quyền, phiên bản dữ liệu và cấu hình retrieval.
-- Thiết kế cơ chế kiểm tra quyền lại khi đọc cache và xử lý thu hồi quyền.
-- Vô hiệu hóa cache khi tài liệu, metadata, ACL hoặc index thay đổi.
-- Kiểm soát thời hạn lưu, cache stampede, dữ liệu nhạy cảm và khả năng quan sát.
-- Viết unit test và integration test để phát hiện cache key thiếu ngữ cảnh hoặc trả kết quả cũ.
+- Distinguish an embedding cache from a retrieval result cache.
+- Identify the required components of a cache key for a vector search request.
+- Bind cache keys to tenant, effective filters, authorization scope, data versions, and retrieval configuration.
+- Design a re-authorization check on cache reads and handle permission revocation.
+- Invalidate caches when documents, metadata, ACLs, or indexes change.
+- Control TTL, cache stampedes, sensitive data, and observability.
+- Write unit tests and integration tests to catch under-scoped cache keys or stale results.
 
-## Phân biệt cache embedding và cache kết quả truy xuất
+## Distinguishing Embedding Cache and Retrieval Result Cache
 
-Hai loại cache này nằm ở hai vị trí khác nhau trong pipeline và có điều kiện hợp lệ khác nhau.
+These two caches sit at different points in the pipeline and have different validity conditions.
 
-| Loại cache | Dữ liệu lưu | Khóa thường cần phản ánh | Điều cần bảo vệ |
+| Cache Type | Stored Data | What the Key Must Reflect | What to Protect |
 |---|---|---|---|
-| Embedding cache | Vector của một đoạn văn hoặc câu truy vấn | Văn bản chuẩn hóa, model/profile, phiên bản model, cấu hình tiền xử lý | Không dùng nhầm vector của model khác; hạn chế lưu văn bản nhạy cảm |
-| Retrieval result cache | Danh sách chunk/tài liệu tìm được, điểm số và metadata cần thiết | Query, tenant, filter, quyền hiệu lực, data/index version, cấu hình tìm kiếm | Không trả kết quả sai tenant, sai quyền, sai filter hoặc cũ |
-| Reranking cache | Thứ tự hoặc điểm rerank của tập ứng viên | Query, danh sách ứng viên có phiên bản, reranker và cấu hình | Không tái sử dụng thứ hạng cho tập ứng viên hoặc model khác |
+| Embedding cache | Vector of a passage or query | Normalized text, model/profile, model version, preprocessing config | Avoid mixing vectors from another model; limit storing sensitive text |
+| Retrieval result cache | Retrieved chunks/documents, scores, and required metadata | Query, tenant, filters, effective permissions, data/index version, search config | Never return cross-tenant, unauthorized, misfiltered, or stale results |
+| Reranking cache | Order or rerank scores of a candidate set | Query, versioned candidate list, reranker, and config | Never reuse rankings for a different candidate set or model |
 
-Embedding cache có thể tái sử dụng vector khi nội dung và cấu hình embedding giống nhau. Retrieval result cache phụ thuộc cả trạng thái của kho dữ liệu và ngữ cảnh truy cập tại thời điểm truy xuất. Vì vậy, cache một vector không đồng nghĩa với cache một kết quả tìm kiếm.
+An embedding cache can reuse vectors whenever content and embedding configuration match. A retrieval result cache depends on both the state of the data store and the access context at retrieval time. Therefore, caching a vector is not equivalent to caching a search result.
 
-Ví dụ, câu hỏi “quy trình hoàn tiền là gì?” có thể tạo ra cùng một query embedding cho hai người dùng. Nhưng một người chỉ được đọc chính sách nội bộ của đơn vị A, còn người kia được đọc tài liệu đơn vị B. Vector truy vấn giống nhau không làm cho danh sách kết quả giống nhau.
+For example, the question "what is the refund process?" may yield the exact same query embedding for two users. Yet one user is only permitted to read internal policies of unit A, while the other is permitted to read documents of unit B. Identical query vectors do not imply identical result lists.
 
-## Một cache key phải đại diện cho toàn bộ ngữ cảnh truy xuất
+## A Cache Key Must Represent the Entire Retrieval Context
 
-Cache key là định danh cho một phép tính có kết quả có thể tái sử dụng. Nếu hai request có cùng key nhưng khác bất kỳ yếu tố nào có thể làm thay đổi kết quả, cache có nguy cơ trả dữ liệu sai. Hãy thiết kế key từ một Retrieval Context đã được xác thực và chuẩn hóa.
+A cache key identifies a computation whose output can be safely reused. If two requests share a key while differing on any factor capable of changing the outcome, the cache risks returning incorrect data. Design the key from an authenticated and normalized Retrieval Context.
 
-Một key cho cache kết quả truy xuất thường bao gồm các nhóm thông tin sau:
+A retrieval result cache key typically includes the following groups of information:
 
-| Thành phần | Ví dụ | Lý do cần có |
+| Component | Example | Why It Is Needed |
 |---|---|---|
-| Tenant hoặc workspace | tenant-42 | Cô lập dữ liệu giữa khách hàng hoặc không gian làm việc |
-| Phạm vi chủ thể/quyền | user scope fingerprint, entitlement version | Phản ánh tài liệu mà principal hiện tại được phép đọc |
-| Bộ lọc hiệu lực | loại tài liệu, trạng thái, thời gian, nhãn | Cùng query nhưng filter khác có thể trả kết quả khác |
-| Query fingerprint | hash của câu hỏi đã chuẩn hóa | Phân biệt nội dung truy vấn |
-| Corpus/index generation | generation-2026-11-29 | Tránh dùng kết quả từ tập dữ liệu hoặc index cũ |
-| Embedding profile | model, version, dimensions, preprocessing | Vector query và không gian vector phải tương thích |
-| Search profile | topK, threshold, metric, hybrid weights | Thay đổi thuật toán hoặc tham số có thể đổi kết quả |
-| Reranker profile | model/version, prompt/configuration | Thứ hạng cuối phụ thuộc reranker |
-| Cache schema/key version | retrieval-v3 | Cho phép đổi cấu trúc key và dữ liệu cache có kiểm soát |
+| Tenant or workspace | tenant-42 | Isolate data across customers or workspaces |
+| Principal/permission scope | user scope fingerprint, entitlement version | Reflect documents the current principal is permitted to read |
+| Effective filter | document type, status, time range, labels | Same query with different filters returns different results |
+| Query fingerprint | hash of normalized question | Distinguish query content |
+| Corpus/index generation | generation-2026-11-29 | Avoid serving results from an outdated dataset or index |
+| Embedding profile | model, version, dimensions, preprocessing | Query vector and vector space must be compatible |
+| Search profile | topK, threshold, metric, hybrid weights | Changing algorithms or parameters alters results |
+| Reranker profile | model/version, prompt/configuration | Final ranking depends on the reranker |
+| Cache schema/key version | retrieval-v3 | Enable controlled key structure and cache payload changes |
 
-Không phải ứng dụng nào cũng cần mọi trường. Hãy đưa vào key tất cả thông số thực sự có thể ảnh hưởng đến kết quả, và bỏ những trường không liên quan để tránh làm cache phân mảnh quá mức.
+Not every application needs every field. Include every parameter that can actually affect results, and omit irrelevant fields to avoid excessive cache fragmentation.
 
-### Tenant và phạm vi quyền truy cập
+### Tenant and Access Permission Scope
 
-Tenant ID là ranh giới tối thiểu khi dữ liệu được phân vùng theo khách hàng. Không được lấy tenant từ một trường request tùy ý rồi dùng trực tiếp làm phạm vi bảo mật. Tenant phải được xác thực từ danh tính hoặc context đáng tin cậy phía máy chủ.
+Tenant ID is the minimum isolation boundary when data is partitioned by customer. Never take a tenant from an arbitrary request field and trust it directly as a security boundary. The tenant must be resolved from an authenticated identity or trusted server-side context.
 
-Quyền truy cập có thể phụ thuộc vào user ID, nhóm, vai trò, dự án, ACL trên từng tài liệu, thời hạn chia sẻ hoặc quan hệ sở hữu. Chỉ đưa tên role như ADMIN hoặc MEMBER vào key thường không đủ. Hai người có cùng role vẫn có thể có quyền đọc hai tập tài liệu khác nhau.
+Access permissions may depend on user ID, groups, roles, projects, per-document ACLs, sharing expirations, or ownership relationships. Putting only a role name like `ADMIN` or `MEMBER` into the key is rarely sufficient. Two users with the same role can still be authorized to read two distinct sets of documents.
 
-Có hai cách phổ biến để mô tả phạm vi quyền:
+Two common approaches describe permission scope:
 
-- **Key theo principal:** đưa định danh người dùng đã xác thực và phiên bản quyền vào key. Cách này dễ hiểu, an toàn hơn khi quyền phụ thuộc mạnh vào từng cá nhân, nhưng có thể giảm tỷ lệ cache hit.
-- **Key theo authorization scope fingerprint:** máy chủ tính fingerprint từ tập quyền hiệu lực đã chuẩn hóa, tenant và phiên bản chính sách. Những người có cùng phạm vi quyền có thể dùng chung cache nếu hệ thống chứng minh phạm vi đó tương đương.
+- **Per-principal key:** include the authenticated user identifier and entitlement version in the key. This is easy to reason about and safer when permissions vary heavily per individual, though it can reduce cache hit rates.
+- **Authorization scope fingerprint key:** the server computes a fingerprint from the normalized effective permission set, tenant, and policy version. Users sharing the exact same permission scope can share cache entries if the system proves those scopes are equivalent.
 
-Fingerprint phải được tạo từ dữ liệu quyền có thẩm quyền. Không nhận một chuỗi scope do client tự gửi. Nếu hệ thống có quyền ở cấp tài liệu, membership động hoặc quyền chia sẻ có thời hạn, fingerprint cần phản ánh các thay đổi đó hoặc phải có bước kiểm tra quyền hiện tại trên từng tài liệu trước khi trả kết quả.
+Fingerprints must be derived from authoritative entitlement data. Never accept a client-supplied scope string. If the system uses document-level permissions, dynamic memberships, or expiring shares, the fingerprint must reflect those changes or a per-document live authorization check must run before returning results.
 
-Một thiết kế thận trọng là kết hợp tenant, principal hoặc scope fingerprint, và authorization epoch. Khi quyền của principal hoặc chính sách tenant thay đổi, epoch được tăng để các cache key mới không trỏ vào kết quả được tạo dưới quyền cũ.
+A conservative design combines tenant, principal or scope fingerprint, and an authorization epoch. When a principal's permissions or tenant policies change, the epoch increments so new cache keys no longer resolve to results produced under old permissions.
 
-### Bộ lọc phải là bộ lọc hiệu lực ở phía máy chủ
+### Filters Must Be Server-Side Effective Filters
 
-Trong Spring AI, VectorStore có thể nhận filter expression để giới hạn tìm kiếm theo metadata. Ví dụ, ứng dụng lọc theo tenant, loại tài liệu, trạng thái xuất bản hoặc khoảng thời gian. Bộ lọc có thể được tạo từ nhiều nguồn:
+In Spring AI, VectorStore can accept filter expressions to constrain searches by metadata. For instance, applications filter by tenant, document type, publication status, or date range. Filters may originate from multiple sources:
 
-- Ràng buộc bảo mật do máy chủ bắt buộc, như tenant ID và ACL.
-- Bộ lọc nghiệp vụ do API cho phép, như loại tài liệu hoặc ngày phát hành.
-- Điều kiện bổ sung do người dùng chọn, trong giới hạn quyền được phép.
+- Mandatory server-enforced security constraints, such as tenant ID and ACLs.
+- API-permitted business filters, such as document type or publish date.
+- Optional user-selected conditions, within authorized limits.
 
-Hãy tạo một effective filter sau khi xác thực và kết hợp các nguồn này. Cache key phải chứa fingerprint của effective filter, không chỉ filter do client gửi. Nếu client không gửi filter, server vẫn có thể thêm tenant và ACL; hai request có phần filter người dùng giống nhau vẫn không được chia sẻ cache khi effective scope khác nhau.
+Construct an effective filter after authenticating and combining these sources. The cache key must contain the fingerprint of the effective filter, not merely the client-submitted filter. Even if the client sends no filter, the server may inject tenant and ACL clauses; two requests with identical user-supplied filters must still not share cache entries when their effective scopes differ.
 
-Không nên chuẩn hóa filter bằng cách xóa khoảng trắng hoặc sắp xếp chuỗi tùy tiện. Cách làm đó có thể tạo ra cùng fingerprint cho hai biểu thức khác nghĩa. Hãy chuẩn hóa cấu trúc biểu thức hoặc một object filter có kiểu dữ liệu: sắp xếp key của map, chuẩn hóa kiểu và biểu diễn giá trị, giữ nguyên nhóm AND/OR và toán tử. Chỉ sắp xếp các nhánh khi phép toán thực sự giao hoán theo ngữ nghĩa của filter.
+Do not normalize filters by stripping whitespace or sorting strings arbitrarily. That can produce identical fingerprints for two expressions with different meanings. Normalize the expression AST or a typed filter object: sort map keys, normalize types and value representations, and preserve AND/OR grouping and operators. Reorder branches only when the operation is genuinely commutative under the filter's semantics.
 
-Nếu sử dụng chuỗi filter expression, không nối trực tiếp giá trị do người dùng nhập vào biểu thức. Dùng builder hoặc cơ chế bind/escape phù hợp với adapter. Cache key không thay thế việc xây filter an toàn.
+When using filter expression strings, never concatenate raw user input directly into expressions. Use a builder or adapter-appropriate binding/escaping mechanism. Cache keys do not replace safe filter construction.
 
-### Phiên bản dữ liệu và index
+### Data and Index Versioning
 
-Kết quả tìm kiếm thay đổi khi tài liệu được thêm, sửa, xóa, chia chunk lại, cập nhật metadata, thay đổi ACL hoặc tái tạo index. Nếu cache key không phản ánh thay đổi đó, cache có thể tiếp tục trả về tài liệu đã xóa hoặc bỏ sót tài liệu mới.
+Search results change when documents are added, edited, deleted, re-chunked, metadata-updated, ACL-updated, or when indexes are rebuilt. If the cache key does not reflect those changes, the cache may keep returning deleted documents or miss newly ingested ones.
 
-Một cách dễ vận hành là gắn mỗi tenant hoặc collection với một generation/version. Cache key chứa generation hiện hành. Khi một thay đổi làm ảnh hưởng đến kết quả truy xuất, hệ thống tăng generation; các request tiếp theo tự động sử dụng namespace cache mới.
+An operationally straightforward pattern assigns each tenant or collection a generation/version. Cache keys embed the active generation. Whenever a change affects retrieval results, the system increments the generation; subsequent requests automatically route to the new cache namespace.
 
-Generation nên được quản lý ở nơi có tính nhất quán và được cập nhật cùng với quy trình thay đổi dữ liệu. Với pipeline ingestion bất đồng bộ, có thể dùng transactional outbox hoặc một sự kiện bền vững để phát tín hiệu tăng version sau khi thay đổi được ghi nhận. Không tăng version trước khi dữ liệu mới thực sự có thể truy xuất, nếu không request có thể dùng key mới nhưng đọc index cũ.
+Generations should be managed in a consistent store and updated alongside the data mutation workflow. In asynchronous ingestion pipelines, use a transactional outbox or durable event to signal a version increment once changes are persisted. Do not increment the version before new data is actually queryable, or requests may compute new keys while reading an old index.
 
-Khi triển khai index generation mới, nên có bước xây dựng, kiểm tra và chuyển alias hoặc route truy vấn sang generation mới. Chỉ công bố generation mới sau khi index sẵn sàng. Cache key dùng generation đã công bố giúp tránh trộn kết quả từ hai index trong cùng một cache namespace.
+When deploying a new index generation, build, validate, and then switch an alias or query route to the new generation. Publish the new generation only after the index is ready. Cache keys pinned to the published generation prevent mixing results from two indexes inside one cache namespace.
 
-Nếu chỉ tăng một version toàn tenant mỗi lần cập nhật, tính đúng đắn khá đơn giản nhưng có thể làm cache miss nhiều. Hệ thống lớn có thể chia version theo collection, corpus, loại tài liệu hoặc partition. Cần bảo đảm mọi yếu tố ảnh hưởng đến truy xuất đều nằm trong phạm vi version được cập nhật.
+Incrementing a single tenant-wide version on every update keeps correctness simple but can cause high cache miss rates. Larger systems can scope versions per collection, corpus, document type, or partition. Ensure every factor affecting retrieval falls within the scope of the updated version.
 
-### Cấu hình retrieval và reranker
+### Retrieval and Reranker Configuration
 
-Cùng query, filter và dữ liệu nhưng thay đổi topK, similarity threshold, metric, hybrid search weight, search mode hoặc reranker có thể làm danh sách và thứ tự kết quả thay đổi. Các tham số đó cần được đưa vào search profile fingerprint.
+With the same query, filter, and data, changing `topK`, similarity threshold, distance metric, hybrid search weights, search mode, or reranker can change the result list and ranking. Those parameters belong in the search profile fingerprint.
 
-Ví dụ, cache của topK=5 không thể dùng để trả cho topK=20 nếu chỉ lưu năm kết quả. Có thể thiết kế cache lưu tập ứng viên lớn hơn rồi cắt theo topK, nhưng chỉ khi quy tắc lọc, xếp hạng, ngưỡng và reranking cho phép tái sử dụng một cách chính xác. Đây là tối ưu riêng cần được đo lường, không phải giả định mặc định.
+For example, a cache entry for `topK=5` cannot satisfy `topK=20` if only five results were stored. You can design a cache storing a larger candidate set and slicing to `topK`, but only when filtering, ranking, thresholds, and reranking semantics permit exact reuse. That is a specialized optimization requiring measurement, not a default assumption.
 
-Khi thay model embedding, tokenizer, preprocessing, dimension hoặc model rerank, hãy đổi profile version. Hai model cùng tên thương mại nhưng khác phiên bản hoặc cấu hình vẫn có thể tạo ra vector và thứ hạng khác nhau.
+Whenever changing embedding models, tokenizers, preprocessing, dimensions, or reranking models, bump the profile version. Two models sharing a commercial name but differing in revision or configuration can still produce different vectors and rankings.
 
-## Tạo cache key ổn định và không để lộ dữ liệu truy vấn
+## Generating Stable Cache Keys Without Exposing Query Data
 
-Không nên đưa nguyên văn câu hỏi, filter chứa dữ liệu nhạy cảm hoặc danh sách tài liệu vào tên key của Redis hay hệ thống cache. Key thường xuất hiện trong công cụ quản trị, log, metric và trace. Thay vào đó, tạo một biểu diễn canonical của Retrieval Context rồi băm hoặc HMAC biểu diễn đó.
+Do not place raw questions, filters containing sensitive data, or document lists into Redis or cache key names. Keys often appear in admin tools, logs, metrics, and traces. Instead, build a canonical representation of the Retrieval Context and hash or HMAC it.
 
-Một key có thể có cấu trúc logic như sau:
+A key can follow this logical layout:
 
 ~~~text
 retrieval:v3:
@@ -119,9 +119,9 @@ retrieval:v3:
   rerankerProfile
 ~~~
 
-Đây chỉ là cách mô tả thành phần. Trong triển khai, nên tạo một canonical payload có thứ tự field và encoding xác định, sau đó tính SHA-256 hoặc HMAC-SHA-256. HMAC phù hợp hơn khi muốn hạn chế khả năng đoán query từ hash trong trường hợp input có entropy thấp. Secret dùng cho HMAC phải được quản lý và luân chuyển; key version cần được thể hiện trong namespace.
+This illustrates the components only. In implementation, build a canonical payload with deterministic field order and encoding, then compute SHA-256 or HMAC-SHA-256. HMAC is preferable when you want to deter guessing queries from hashes for low-entropy inputs. HMAC secrets must be managed and rotated; key versions should appear in the namespace.
 
-Ví dụ Java dưới đây minh họa một model dữ liệu cho cache key. Canonical serializer được tách riêng để bảo đảm thứ tự field, chuẩn hóa filter và biểu diễn số nhất quán.
+The Java example below illustrates a data model for a cache key. Canonical serialization is separated out to enforce consistent field ordering, filter normalization, and numeric formatting.
 
 ~~~java
 public record RetrievalCacheContext(
@@ -138,7 +138,7 @@ public record RetrievalCacheContext(
 }
 ~~~
 
-Factory có thể chuyển context thành key bằng HMAC. Phần canonical serialization và HMAC secret provider là dependency riêng, tránh tự nối chuỗi tùy tiện trong nhiều service.
+A factory converts the context into a key via HMAC. Canonical serialization and the HMAC secret provider are separate dependencies, avoiding ad-hoc string concatenation across services.
 
 ~~~java
 public final class RetrievalCacheKeyFactory {
@@ -161,53 +161,53 @@ public final class RetrievalCacheKeyFactory {
 }
 ~~~
 
-Trong triển khai thực tế, canonical serializer phải bảo đảm:
+In production implementations, the canonical serializer must guarantee:
 
-- Field luôn được ghi theo thứ tự xác định.
-- Giá trị null, chuỗi rỗng và field vắng mặt có biểu diễn khác nhau nếu ngữ nghĩa khác nhau.
-- Số nguyên, số thực, ngày giờ và Unicode được chuẩn hóa nhất quán.
-- Danh sách được sắp xếp chỉ khi thứ tự không ảnh hưởng kết quả.
-- Effective filter đã được xây dựng và xác thực ở server.
-- Không đưa secret, access token hoặc dữ liệu nhạy cảm trực tiếp vào key.
+- Fields are always written in a deterministic order.
+- `null`, empty strings, and absent fields have distinct representations when their semantics differ.
+- Integers, floating-point numbers, timestamps, and Unicode are normalized consistently.
+- Lists are sorted only when order does not affect results.
+- The effective filter has been built and validated server-side.
+- No secrets, access tokens, or sensitive data are embedded directly in the key.
 
-Không dùng Java object hashCode() làm cache key bền vững. hashCode không phải định dạng serialization ổn định giữa phiên bản ứng dụng hoặc process. Cũng không dùng hash của một map mà thứ tự phần tử phụ thuộc implementation.
+Never use Java object `hashCode()` as a persistent cache key. `hashCode` is not a stable serialization format across application versions or processes. Likewise, do not hash maps whose iteration order depends on implementation details.
 
-## Luồng cache-aside an toàn cho truy xuất
+## Safe Cache-Aside Flow for Retrieval
 
-Một luồng cache-aside điển hình có thể thực hiện theo các bước:
+A typical cache-aside flow executes these steps:
 
-1. Xác thực principal và xác định tenant từ security context.
-2. Tính phạm vi quyền hiệu lực hoặc authorization fingerprint.
-3. Xây effective filter từ ràng buộc bảo mật phía máy chủ và filter nghiệp vụ hợp lệ.
-4. Đọc corpus generation và các profile version đang hoạt động.
-5. Chuẩn hóa query và tạo RetrievalCacheContext.
-6. Tạo cache key từ canonical context.
-7. Đọc cache. Nếu có dữ liệu, kiểm tra quyền hiện tại trên các tài liệu trước khi trả kết quả.
-8. Nếu cache miss, gọi VectorStore bằng SearchRequest có filter hiệu lực, chuyển kết quả thành DTO cần thiết, xác minh quyền và ghi cache.
-9. Trả danh sách kết quả đã được kiểm tra quyền và giới hạn theo topK.
+1. Authenticate the principal and resolve the tenant from the security context.
+2. Compute the effective permission scope or authorization fingerprint.
+3. Build the effective filter from server-side security constraints and valid business filters.
+4. Read the active corpus generation and profile versions.
+5. Normalize the query and construct `RetrievalCacheContext`.
+6. Generate the cache key from the canonical context.
+7. Read the cache. On hit, check current permissions on the documents before returning results.
+8. On miss, query VectorStore using a `SearchRequest` with the effective filter, map results to the required DTO, verify permissions, and populate the cache.
+9. Return the permission-checked result list truncated to `topK`.
 
-Sơ đồ luồng:
+Flow diagram:
 
 ~~~mermaid
 flowchart TD
-    A[Request truy xuất] --> B[Xác thực principal và tenant]
-    B --> C[Tính scope và effective filter]
-    C --> D[Đọc corpus generation và search profile]
-    D --> E[Tạo canonical context và cache key]
+    A[Retrieval request] --> B[Authenticate principal and tenant]
+    B --> C[Compute scope and effective filter]
+    C --> D[Read corpus generation and search profile]
+    D --> E[Build canonical context and cache key]
     E --> F{Cache hit?}
-    F -- Có --> G[Kiểm tra quyền hiện tại trên từng tài liệu]
-    F -- Không --> H[VectorStore search với filter hiệu lực]
-    H --> I[Chuyển thành retrieval DTO]
-    I --> J[Kiểm tra quyền và lưu cache]
+    F -- Yes --> G[Verify current permissions per document]
+    F -- No --> H[VectorStore search with effective filter]
+    H --> I[Map to retrieval DTO]
+    I --> J[Verify permissions and store in cache]
     J --> G
-    G --> K[Giới hạn topK và trả kết quả]
+    G --> K[Limit to topK and return results]
 ~~~
 
-Điểm quan trọng là cache hit vẫn phải đi qua bước kiểm tra quyền. Cache key có scope fingerprint làm giảm khả năng trộn kết quả giữa các scope; việc kiểm tra lại bảo vệ trước thu hồi quyền, thay đổi ACL hoặc lỗi đồng bộ version. Với dữ liệu ít nhạy cảm và hệ thống có cơ chế version hóa ACL mạnh, có thể chọn mức kiểm tra phù hợp, nhưng phải chứng minh được độ trễ đồng bộ và hành vi khi sự kiện bị mất.
+Crucially, even cache hits pass through permission verification. Including a scope fingerprint in the cache key prevents cross-scope mixing; re-checking permissions protects against revocations, ACL edits, or version sync lags. For low-sensitivity data in systems with strong ACL versioning, you can choose an appropriate verification level, provided you can prove synchronization latency and missing-event behavior.
 
-### Ví dụ service theo hướng cache-aside
+### Cache-Aside Service Example
 
-Đoạn mã sau thể hiện cấu trúc xử lý. Các interface như AuthorizationService, RetrievalContextFactory và RetrievalResultCache là abstraction của ứng dụng; chúng cần được triển khai theo mô hình bảo mật và cache backend thực tế.
+The snippet below shows the processing structure. Interfaces such as `AuthorizationService`, `RetrievalContextFactory`, and `RetrievalResultCache` are application abstractions; implement them according to your actual security model and cache backend.
 
 ~~~java
 public final class CachedRetrievalService {
@@ -249,7 +249,7 @@ public final class CachedRetrievalService {
                 return authorized;
             });
 
-        // Quyền có thể đã thay đổi kể từ lúc dữ liệu được cache.
+        // Permissions may have changed since the data was cached.
         return candidates.stream()
             .filter(chunk -> authorizationService.canRead(
                 principal, scope, chunk.documentId()))
@@ -259,13 +259,13 @@ public final class CachedRetrievalService {
 }
 ~~~
 
-Đây là ví dụ kiến trúc, không phải một lớp có thể copy nguyên trạng vào mọi ứng dụng. Trong một số hệ thống, việc lọc quyền sau cache có thể làm danh sách còn ít hơn topK. Khi đó, service có thể truy vấn bổ sung theo cursor hoặc tăng candidateK có giới hạn, nhưng phải giữ nguyên effective filter và kiểm tra quyền cho từng kết quả. Không được bỏ qua kiểm tra quyền để lấp đủ topK.
+This is an architectural illustration, not a class to copy verbatim into every application. In some systems, post-cache authorization filtering can shrink the list below `topK`. In that situation, the service may perform cursor-based follow-up queries or use a bounded larger `candidateK`, while preserving the effective filter and checking permissions on every result. Never skip permission checks just to fill `topK`.
 
-Nếu cache lưu danh sách đã lọc theo một scope cụ thể, key phải phản ánh scope và filter đó. Nếu cache lưu candidate set rộng hơn để tái sử dụng giữa nhiều người dùng, candidate set không được trả trực tiếp ra ngoài; mỗi request phải áp dụng lại toàn bộ tenant, ACL và filter hiện tại. Cách thứ hai phức tạp hơn và dễ tạo lỗ hổng, vì vậy chỉ nên dùng khi có mô hình kiểm soát rõ ràng.
+If the cache stores a list already filtered for a specific scope, the key must reflect that scope and filter. If the cache stores a broader candidate set for reuse across multiple users, that candidate set must never be returned directly; each request must reapply current tenant, ACL, and filter checks. The second pattern is more complex and error-prone, so use it only with a clearly verified control model.
 
-### Gắn filter với VectorStore
+### Applying Filters to VectorStore
 
-Ở tầng truy xuất, ứng dụng chuyển effective filter thành filter expression mà adapter hỗ trợ. Ví dụ minh họa dưới đây giả định ứng dụng đã xây filter an toàn từ tenant và điều kiện nghiệp vụ đã xác thực.
+At the retrieval layer, the application translates the effective filter into a filter expression supported by the adapter. The illustrative example below assumes the application has already built a safe filter from authenticated tenant and business conditions.
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -278,139 +278,139 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-Tên API và khả năng filter có thể khác giữa các phiên bản Spring AI và từng VectorStore adapter. Hãy kiểm tra adapter đang sử dụng để xác nhận cách truyền Filter.Expression, hỗ trợ metadata, giới hạn topK và thứ tự similarity. Không giả định mọi backend thực thi cùng một tập toán tử hoặc cùng một ngữ nghĩa null.
+API names and filter capabilities vary across Spring AI versions and individual VectorStore adapters. Inspect your adapter to confirm how `Filter.Expression` is passed, metadata support, `topK` limits, and similarity ordering. Do not assume every backend supports the exact same operator set or null semantics.
 
-Filter bảo mật cần được áp dụng ở tầng truy vấn của backend nếu adapter hỗ trợ và đồng thời được xác minh tại service trước khi trả nội dung. Nếu backend không thể thực thi điều kiện ACL cần thiết, ứng dụng phải có chiến lược lấy candidate, lọc quyền và truy vấn bù an toàn. Chỉ lọc sau khi lấy một số ít kết quả có thể khiến người dùng không nhận đủ kết quả hợp lệ; chỉ lọc ở backend mà không kiểm tra ranh giới ứng dụng có thể dựa quá nhiều vào metadata không đáng tin cậy.
+Security filters should be pushed down to backend query execution whenever the adapter supports it, and simultaneously verified in the service before returning content. If the backend cannot enforce required ACL predicates, the application must implement safe candidate fetching, authorization filtering, and backfill querying. Filtering only after fetching a tiny batch can starve users of valid results; filtering only in the backend without application-boundary checks relies too heavily on untrusted metadata.
 
-## Quản lý cache khi dữ liệu hoặc quyền thay đổi
+## Managing the Cache When Data or Permissions Change
 
-Cache result là một bản sao có thời hạn của kết quả tìm kiếm. Hệ thống cần quy định sự kiện nào làm bản sao đó mất hiệu lực.
+Cached results are a time-bounded copy of search results. The system must define which events invalidate that copy.
 
-| Sự kiện | Thành phần có thể đổi | Hành động đề xuất |
+| Event | What Can Change | Recommended Action |
 |---|---|---|
-| Thêm tài liệu/chunk | Candidate set, ranking | Tăng corpus generation hoặc invalidation theo partition |
-| Sửa nội dung | Embedding, chunk, điểm và thứ hạng | Cập nhật data version; xóa cache liên quan |
-| Xóa tài liệu | Nội dung và kết quả | Tombstone/xóa bản ghi, tăng version và loại khỏi cache |
-| Sửa metadata/filter field | Tập kết quả | Tăng version hoặc invalidation theo document/partition |
-| Thu hồi quyền | Tập tài liệu được phép | Tăng authorization epoch, phát invalidation và recheck khi hit |
-| Thêm quyền | Tập kết quả có thể mở rộng | Tăng authorization epoch để không giữ cache thiếu tài liệu |
-| Đổi embedding model/index | Không gian vector và kết quả | Đổi embedding profile hoặc corpus generation |
-| Đổi topK/threshold/reranker | Danh sách hoặc thứ hạng | Đổi search/reranker profile trong key |
+| Document/chunk added | Candidate set, ranking | Increment corpus generation or invalidate by partition |
+| Content edited | Embedding, chunks, scores, and ranking | Update data version; purge related cache entries |
+| Document deleted | Content and results | Tombstone/delete record, increment version, and evict from cache |
+| Metadata/filter field edited | Result set | Increment version or invalidate by document/partition |
+| Permission revoked | Authorized document set | Increment authorization epoch, emit invalidation, and recheck on hit |
+| Permission granted | Result set may expand | Increment authorization epoch to avoid serving incomplete cached results |
+| Embedding model/index changed | Vector space and results | Update embedding profile or corpus generation |
+| `topK`/threshold/reranker changed | Result list or ranking | Update search/reranker profile in key |
 
-### Version hóa thường dễ kiểm soát hơn xóa từng key
+### Versioning Is Often Easier to Control Than Per-Key Deletion
 
-Xóa từng cache key có thể khó vì một tài liệu xuất hiện trong nhiều truy vấn khác nhau, nhiều filter và nhiều scope. Hệ thống có thể không biết hết các key phụ thuộc vào tài liệu đó. Version hóa tạo namespace mới và làm các key cũ không còn được sử dụng.
+Deleting individual cache keys is difficult because a single document can appear across many different queries, filters, and scopes. The system may not know every key that depends on that document. Versioning creates a new namespace and renders old keys unused.
 
-Ví dụ, một cache key có namespace theo tenant và generation:
+For example, a cache key namespaced by tenant and generation:
 
 ~~~text
 retrieval:v3:tenant-42:generation-108:<digest>
 ~~~
 
-Khi ingestion hoàn tất và generation tăng từ 108 lên 109, request mới chỉ đọc namespace generation 109. Các key cũ hết hiệu lực về mặt logic và được xóa vật lý theo TTL hoặc chính sách eviction.
+When ingestion finishes and generation increments from 108 to 109, new requests read only from the generation 109 namespace. Old keys become logically obsolete and are reclaimed physically via TTL or eviction policies.
 
-Version hóa cần tránh race condition. Nếu generation được tăng trước khi vector và metadata mới có thể truy vấn, cache miss sẽ gọi VectorStore nhưng vẫn nhận dữ liệu cũ rồi lưu dưới generation mới. Hãy xác định rõ thời điểm commit dữ liệu, thời điểm index sẵn sàng và thời điểm công bố generation. Với quy trình index blue/green, công bố generation cùng alias hoặc routing target sau khi kiểm tra hoàn tất.
+Versioning must avoid race conditions. If the generation increments before new vectors and metadata are queryable, cache misses will query VectorStore, receive old data, and cache it under the new generation. Clearly define commit timing, index readiness timing, and generation publication timing. With blue/green indexing workflows, publish the generation alongside the alias or routing target only after verification succeeds.
 
-### Thu hồi quyền cần ưu tiên tính đúng đắn
+### Permission Revocation Must Prioritize Correctness
 
-Khi ACL bị thu hồi, việc chờ TTL hết hạn có thể khiến người dùng tiếp tục thấy nội dung họ không còn quyền truy cập. Với dữ liệu nhạy cảm, TTL ngắn không phải biện pháp duy nhất.
+When an ACL is revoked, waiting for TTL expiration can let users keep seeing content they are no longer allowed to access. For sensitive data, short TTLs alone are not a sufficient control.
 
-Một quy trình thu hồi nên:
+A revocation workflow should:
 
-1. Ghi thay đổi ACL vào nguồn dữ liệu có thẩm quyền.
-2. Tăng authorization epoch hoặc version phù hợp.
-3. Phát sự kiện invalidation bền vững để xóa các entry liên quan khi có thể.
-4. Trên cache hit, kiểm tra quyền hiện tại trước khi trả nội dung.
-5. Theo dõi độ trễ từ lúc ACL commit đến lúc mọi thành phần dùng version mới.
+1. Write the ACL change to the authoritative data source.
+2. Increment the appropriate authorization epoch or version.
+3. Emit a durable invalidation event to delete affected entries where feasible.
+4. On cache hits, verify current permissions before returning content.
+5. Track propagation lag from ACL commit until all components observe the new version.
 
-Nếu sự kiện invalidation bị trễ hoặc mất, việc kiểm tra quyền hiện tại vẫn ngăn nội dung bị trả cho principal đã mất quyền. Khi quyền mới được cấp, version mới cũng tránh giữ kết quả cũ vốn thiếu các tài liệu mới được phép xem.
+If invalidation events are delayed or lost, live permission checks still prevent serving content to a revoked principal. When new permissions are granted, bumping the version prevents serving stale caches that lack newly accessible documents.
 
-### TTL là lớp bảo vệ bổ sung
+### TTL as a Defense-in-Depth Layer
 
-TTL giúp giới hạn thời gian tồn tại của cache entry và thu hồi dung lượng. Tuy nhiên, TTL không thể thay thế versioning và authorization checks. Một entry có TTL 30 giây vẫn có thể gây lộ dữ liệu trong 29 giây sau khi quyền bị thu hồi nếu hệ thống không kiểm tra quyền khi đọc.
+TTL caps cache entry lifetimes and reclaims memory. However, TTL cannot replace versioning and authorization checks. An entry with a 30-second TTL can still leak data for 29 seconds after permission revocation if the system skips authorization checks on read.
 
-Có thể đặt TTL khác nhau theo loại dữ liệu:
+Configure distinct TTLs based on data characteristics:
 
-- Query phổ biến trên corpus ổn định có thể có TTL dài hơn.
-- Kết quả phụ thuộc metadata thay đổi thường xuyên nên có TTL ngắn.
-- Nội dung nhạy cảm hoặc quyền thay đổi nhanh có thể không được cache, hoặc chỉ cache trong phạm vi principal với kiểm tra quyền mỗi lần đọc.
-- Kết quả rỗng có thể cache trong thời gian ngắn nếu key đã bao gồm đầy đủ filter, scope và generation.
+- Popular queries over a stable corpus can use longer TTLs.
+- Results depending on frequently changing metadata should use short TTLs.
+- Sensitive content or rapidly changing permissions may bypass caching altogether, or cache strictly per principal with permission checks on every read.
+- Empty results can be cached briefly provided the key covers all filters, scopes, and generations.
 
-Thêm jitter ngẫu nhiên nhỏ vào TTL để tránh nhiều key hết hạn cùng lúc. Jitter không thay đổi yêu cầu versioning; nó chỉ phân tán tải khi cache refresh.
+Add a small random jitter to TTLs to prevent many keys from expiring simultaneously. Jitter does not eliminate versioning requirements; it simply smooths load during cache refreshes.
 
-## Tránh cache stampede và bảo vệ VectorStore
+## Preventing Cache Stampedes and Protecting VectorStore
 
-Khi một key phổ biến hết hạn, nhiều request có thể đồng thời gọi embedding model và VectorStore. Hiện tượng này làm mất lợi ích cache và có thể gây quá tải.
+When a popular key expires, many concurrent requests can hit the embedding model and VectorStore simultaneously. This erases caching benefits and can cause overload.
 
-Các kỹ thuật thường dùng:
+Common techniques:
 
-- **Single-flight theo key:** chỉ một request thực hiện truy xuất; các request còn lại chờ kết quả hoặc đọc cache sau khi được điền.
-- **Distributed lock có lease:** dùng khi nhiều instance cần phối hợp; lock phải có thời hạn, token sở hữu và cơ chế xử lý instance chết.
-- **TTL jitter:** phân tán thời điểm hết hạn.
-- **Refresh ahead:** làm mới trước khi hết hạn đối với key phổ biến, nhưng phải dùng context/version hiện hành.
-- **Giới hạn tải:** semaphore, bulkhead hoặc rate limit cho luồng cache miss.
-- **Negative caching có giới hạn:** cache kết quả rỗng ngắn hạn để tránh lặp truy vấn vô ích, nhưng không cache lỗi kỹ thuật như timeout hoặc lỗi kết nối như thể đó là kết quả rỗng.
+- **Per-key single-flight:** only one request executes retrieval; concurrent requests wait for the result or read the cache once populated.
+- **Leased distributed locks:** used when multiple instances coordinate; locks must include expiration, ownership tokens, and crash recovery.
+- **TTL jitter:** spread out expiration timestamps.
+- **Refresh ahead:** proactively refresh popular keys before expiry, strictly using the active context/version.
+- **Load shedding/caps:** semaphores, bulkheads, or rate limits on the cache miss path.
+- **Bounded negative caching:** cache empty results briefly to avoid wasteful repeated queries, but never cache technical errors such as timeouts or connection failures as empty results.
 
-Stale-while-revalidate có thể hữu ích cho dữ liệu ít thay đổi, nhưng phải đánh giá riêng rủi ro bảo mật. Không phục vụ stale result sau khi authorization epoch hoặc corpus generation đã đổi. Nếu không thể xác nhận version hiện hành, hãy coi entry là miss.
+Stale-while-revalidate can help for slowly changing data, but assess security risks separately. Never serve stale results after the authorization epoch or corpus generation has changed. If the active version cannot be confirmed, treat the lookup as a miss.
 
-Lock key cũng phải có cùng phạm vi cô lập tenant và request context cần thiết. Một distributed lock chỉ dựa vào query có thể khiến các request của tenant khác chờ nhau; nghiêm trọng hơn, nếu kết quả chia sẻ sai scope, lock không sửa được lỗi bảo mật của cache key.
+Lock keys must also enforce the same tenant isolation and request context boundaries. A distributed lock keyed only by query can force different tenants' requests to wait on one another; worse, if results leak across scopes, locking does not fix a flawed cache key.
 
-## Bảo vệ nội dung và metadata trong cache
+## Protecting Cached Content and Metadata
 
-Retrieval result có thể chứa nguyên văn chunk, tên tài liệu, đường dẫn, owner, nhãn phân loại hoặc thông tin cá nhân. Vì vậy, cache backend là một nơi lưu trữ dữ liệu ứng dụng và cần được bảo vệ tương đương với VectorStore.
+Retrieval results may include raw chunk text, document titles, paths, owners, classification labels, or personal data. Therefore, the cache backend stores application data and requires security controls comparable to VectorStore.
 
-Một số nguyên tắc:
+Key practices:
 
-- Chỉ lưu các trường cần cho bước tiếp theo; không serialize toàn bộ object hoặc credential.
-- Không ghi query, nội dung chunk, filter nhạy cảm hoặc cache key đầy đủ vào log.
-- Dùng TLS cho kết nối đến Redis hoặc cache service, xác thực riêng cho ứng dụng và quyền truy cập tối thiểu.
-- Giới hạn network access, namespace và key prefix theo môi trường/tenant nếu kiến trúc yêu cầu.
-- Đặt TTL và chính sách eviction; theo dõi memory usage và kích thước entry.
-- Không dùng Java native serialization cho object không tin cậy. Ưu tiên DTO và serializer có schema rõ ràng.
-- Mã hóa dữ liệu khi lưu nếu yêu cầu bảo vệ dữ liệu của hệ thống đòi hỏi; quản lý khóa và rotation riêng.
-- Có quy trình xóa cache khi người dùng yêu cầu xóa dữ liệu hoặc khi retention policy hết hạn.
+- Store only fields required by downstream steps; do not serialize whole domain objects or credentials.
+- Never log queries, chunk text, sensitive filters, or full cache keys.
+- Use TLS for connections to Redis or cache services, dedicated application authentication, and least-privilege access.
+- Restrict network access, namespaces, and key prefixes per environment/tenant where required by architecture.
+- Set TTLs and eviction policies; monitor memory usage and entry sizes.
+- Never use Java native serialization for untrusted objects. Prefer DTOs and schema-explicit serializers.
+- Encrypt data at rest if mandated by data protection policies; manage keys and rotation separately.
+- Implement cache deletion workflows for user data erasure requests or retention expiration.
 
-Không lưu access token, API key hoặc đối tượng security context vào cache retrieval. Lưu principal ID hoặc fingerprint đã được thiết kế cho mục đích định danh cache, và chỉ khi cần thiết.
+Never store access tokens, API keys, or security context objects inside the retrieval cache. Store principal IDs or fingerprints designed solely for cache identification, and only when needed.
 
-Nếu dùng cache dùng chung cho nhiều tenant, phân vùng bằng key namespace và kiểm soát quyền trên cache backend. Prefix không phải ranh giới bảo mật duy nhất: service vẫn phải tạo key từ tenant đã xác thực và không cho client chọn namespace tùy ý.
+When sharing a cache across multiple tenants, partition via key namespaces and enforce access controls on the cache backend. Prefixes are not a sole security boundary: the service must still construct keys from authenticated tenants and never let clients choose namespaces arbitrarily.
 
-## Chọn chiến lược lưu kết quả
+## Choosing a Result Storage Strategy
 
-Cache có thể lưu toàn bộ danh sách kết quả hoặc chỉ lưu tham chiếu đến tài liệu.
+Caches can store full result lists or only document references.
 
-| Kiểu lưu | Ưu điểm | Hạn chế |
+| Storage Style | Advantages | Drawbacks |
 |---|---|---|
-| Lưu toàn bộ chunk và metadata cần dùng | Cache hit nhanh, ít đọc lại VectorStore | Dữ liệu nhạy cảm tồn tại thêm một bản sao; cần invalidation chặt |
-| Lưu document/chunk ID và version | Payload nhỏ hơn; có thể đọc nội dung mới từ nguồn chính | Cache hit vẫn cần đọc backend và xác minh version |
-| Lưu candidate IDs cùng score | Giữ thứ hạng ứng viên; có thể áp dụng quyền hiện tại | Cần hydrate nội dung và xử lý khi document đã xóa |
-| Lưu kết quả rerank cuối | Tiết kiệm chi phí reranker | Phải gắn chặt với query, candidate set, model và config |
+| Store full chunks and needed metadata | Fast cache hits, fewer VectorStore reads | Sensitive data exists in an extra copy; requires tight invalidation |
+| Store document/chunk IDs and versions | Smaller payload; can read fresh content from source of truth | Cache hits still require backend reads and version verification |
+| Store candidate IDs with scores | Preserves candidate ranking; allows applying live permissions | Requires content hydration and handling deleted documents |
+| Store final reranked results | Saves reranker cost | Tightly coupled to query, candidate set, model, and config |
 
-Với tài liệu nhạy cảm, lưu ID và version thường giúp giảm số bản sao nội dung. Tuy nhiên, nếu hydrate theo ID mà không kiểm tra quyền và version, hệ thống vẫn có thể trả dữ liệu cũ hoặc sai quyền. Cache toàn bộ chunk chỉ phù hợp khi có kiểm soát retention, invalidation và authorization rõ ràng.
+For sensitive documents, storing IDs and versions often reduces copies of raw content. However, hydrating by ID without checking permissions and versions can still expose stale or unauthorized data. Caching full chunks is suitable only when retention, invalidation, and authorization controls are well defined.
 
-Đừng lưu một danh sách topK rồi dùng nó cho request có topK lớn hơn. Nếu muốn lưu candidate set rộng hơn, phải xác định candidateK tối đa, metric, filter và reranker. Sau đó kiểm thử rằng việc cắt danh sách cho từng topK cho kết quả tương đương với truy vấn trực tiếp trong giới hạn đã cam kết.
+Do not cache a `topK` list and serve it to a request asking for a larger `topK`. If caching a broader candidate set, explicitly fix maximum `candidateK`, metric, filters, and reranker. Then test that slicing the list for any smaller `topK` matches direct querying within accepted bounds.
 
-## Kiểm thử cache key và hành vi bảo mật
+## Testing Cache Keys and Security Behavior
 
-Các test quan trọng cần chứng minh rằng hai request chỉ dùng chung cache khi ngữ cảnh thực sự tương đương.
+Critical tests must prove that two requests share cache entries only when their contexts are genuinely equivalent.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected Behavior |
 |---|---|
-| Cùng tenant, principal/scope, query, filter, generation và profile | Có thể cache hit |
-| Khác tenant | Cache miss, không trả kết quả tenant khác |
-| Cùng role nhưng khác user có ACL riêng | Không dùng chung nếu effective scope khác |
-| Khác effective filter | Cache miss |
-| Client gửi filter giống nhau nhưng server thêm ACL khác | Cache key khác |
-| Authorization epoch thay đổi | Cache key khác và quyền được kiểm tra lại |
-| Corpus generation thay đổi | Cache key khác |
-| Embedding profile hoặc reranker version thay đổi | Cache key khác |
-| topK hoặc threshold thay đổi | Cache key khác nếu ảnh hưởng kết quả |
-| Một tài liệu bị xóa hoặc thu hồi quyền | Không còn được trả từ cache |
-| Cache backend timeout | Có fallback hoặc lỗi theo chính sách; không coi là kết quả rỗng |
-| Hai request đồng thời cache miss | Chỉ số lần gọi backend nằm trong giới hạn thiết kế |
+| Same tenant, principal/scope, query, filter, generation, and profiles | Allowed to cache hit |
+| Different tenant | Cache miss; never return another tenant's results |
+| Same role but different user with distinct ACLs | Not shared if effective scope differs |
+| Different effective filter | Cache miss |
+| Identical client filter but server adds different ACL | Different cache key |
+| Authorization epoch changes | Different cache key and permissions re-verified |
+| Corpus generation changes | Different cache key |
+| Embedding profile or reranker version changes | Different cache key |
+| `topK` or threshold changes | Different cache key if results are affected |
+| Document deleted or permission revoked | No longer returned from cache |
+| Cache backend timeout | Follows fallback or error policy; not treated as empty result |
+| Two concurrent cache misses | Backend calls stay within designed concurrency limit |
 
-### Ví dụ unit test cho key isolation
+### Unit Test Example for Key Isolation
 
-Ví dụ sau tập trung vào nguyên tắc: mỗi trường có khả năng làm thay đổi kết quả phải ảnh hưởng đến digest. Canonical serializer và HMAC service được giả lập để test factory; trong integration test cần kiểm tra thêm serializer thực.
+The following example focuses on the principle: every field capable of changing output must affect the digest. Canonical serializer and HMAC service are mocked to test the factory; integration tests should also test the real serializer.
 
 ~~~java
 class RetrievalCacheKeyFactoryTest {
@@ -451,97 +451,96 @@ class RetrievalCacheKeyFactoryTest {
 }
 ~~~
 
-Đây là đoạn test minh họa; helper context và keyFactory được khởi tạo trong fixture của test. Nên bổ sung test tương tự cho tenant, filter, query, embedding profile, search profile, reranker profile và key version.
+This is an illustrative test snippet; the `context` helper and `keyFactory` are initialized in the test fixture. Add similar tests for tenant, filter, query, embedding profile, search profile, reranker profile, and key version.
 
-### Integration test cho thu hồi quyền
+### Integration Test for Permission Revocation
 
-Một kịch bản integration test hữu ích:
+A useful integration test scenario:
 
-1. Tạo tenant A và hai principal A1, A2.
-2. Tạo tài liệu D1 thuộc tenant A và cấp quyền đọc cho A1.
-3. Gửi query bằng A1, xác minh VectorStore được gọi và kết quả được cache.
-4. Thu hồi quyền đọc D1 của A1, cập nhật ACL/authorization epoch.
-5. Gửi lại cùng query bằng A1.
-6. Xác minh cache key mới hoặc bước reauthorization loại D1 khỏi kết quả.
-7. Gửi query bằng principal thuộc tenant B và xác minh không thể đọc D1.
-8. Kiểm tra log/trace không chứa nội dung D1 hoặc query nhạy cảm.
+1. Create tenant A and two principals A1, A2.
+2. Create document D1 in tenant A and grant read permission to A1.
+3. Send a query as A1; verify VectorStore is called and the result is cached.
+4. Revoke A1's read permission on D1 and update the ACL/authorization epoch.
+5. Resend the same query as A1.
+6. Verify the new cache key or re-authorization step excludes D1 from the results.
+7. Send a query as a principal in tenant B and verify D1 cannot be read.
+8. Inspect logs/traces to confirm neither D1 content nor sensitive queries appear.
 
-Test này cần kiểm tra cả cache hit path và cache miss path. Chỉ test miss path sẽ bỏ sót lỗi thường gặp nhất: dữ liệu được trả trực tiếp từ cache mà không kiểm tra quyền hiện tại.
+This test must cover both the cache hit path and the cache miss path. Testing only the miss path misses the most common bug: data served directly from cache without checking current permissions.
 
-## Quan sát hiệu quả và lỗi cache
+## Observing Cache Effectiveness and Failures
 
-Một cache có tỷ lệ hit cao chưa chắc đang hoạt động đúng. Cần quan sát cả hiệu năng, tính mới của dữ liệu và ranh giới bảo mật.
+A high cache hit rate does not guarantee the cache is working correctly. Monitor performance, data freshness, and security boundaries together.
 
-Các metric có ích:
+Useful metrics:
 
-- Cache hit, miss, bypass và eviction theo cache namespace hoặc loại truy vấn.
-- Latency p50/p95/p99 của cache read, VectorStore search và toàn bộ retrieval.
-- Số lần gọi EmbeddingModel và VectorStore tránh được nhờ cache.
-- Số lần cache entry bị loại vì generation hoặc authorization epoch không khớp.
-- Số kết quả bị loại sau khi kiểm tra quyền trên cache hit.
-- Cache stampede, lock wait, lock timeout và số lần refresh đồng thời.
-- Kích thước entry, memory usage, eviction pressure và lỗi backend.
-- Độ trễ từ lúc tài liệu/ACL thay đổi đến khi version mới được dùng.
+- Cache hits, misses, bypasses, and evictions by cache namespace or query type.
+- p50/p95/p99 latency for cache reads, VectorStore searches, and total retrieval.
+- `EmbeddingModel` and VectorStore calls avoided via cache hits.
+- Cache entries rejected due to generation or authorization epoch mismatch.
+- Results filtered out after authorization checks on cache hits.
+- Cache stampedes, lock waits, lock timeouts, and concurrent refreshes.
+- Entry sizes, memory usage, eviction pressure, and backend errors.
+- Propagation lag from document/ACL mutation until the new version takes effect.
 
-Tránh gắn tenant ID, user ID, query hoặc document ID làm label metric có cardinality cao. Dùng nhãn giới hạn như cache name, result status, adapter type hoặc search profile. ID chi tiết có thể được ghi vào audit log đã kiểm soát nếu cần điều tra, nhưng phải tránh lưu nội dung truy vấn và chunk.
+Avoid attaching tenant ID, user ID, query, or document ID as high-cardinality metric labels. Use bounded labels such as cache name, result status, adapter type, or search profile. Detailed IDs can be written to controlled audit logs when needed for investigation, while still avoiding logging query text and chunks.
 
-Log nên ghi correlation ID, cache hit/miss, version/profile đã dùng và thời gian xử lý. Không log raw key nếu digest có thể liên kết tới dữ liệu nhạy cảm; cũng không log secret HMAC. Khi cần debug, log fingerprint rút gọn có chính sách retention và quyền đọc rõ ràng.
+Logs should capture correlation ID, cache hit/miss, active version/profile, and processing duration. Do not log raw keys if digests can be correlated back to sensitive data; never log HMAC secrets. When debugging is required, log truncated fingerprints under explicit retention and access controls.
 
-## Quy trình triển khai trong ứng dụng Spring AI
+## Implementation Workflow in a Spring AI Application
 
-Có thể áp dụng theo các bước sau:
+You can roll this out in the following steps:
 
-1. Xác định cache đang nằm trước hay sau VectorStore, và liệu reranker có nằm trong pipeline.
-2. Liệt kê các tham số làm thay đổi kết quả: tenant, ACL, effective filter, query, generation, embedding profile, search profile và reranker.
-3. Tạo context truy xuất từ dữ liệu đã xác thực ở server.
-4. Chuẩn hóa filter thành cấu trúc có kiểu; tạo fingerprint ổn định.
-5. Tạo cache key từ canonical payload bằng hash/HMAC; version hóa schema key.
-6. Xây cache-aside service và bảo đảm cache hit vẫn kiểm tra quyền hiện tại.
-7. Xác định TTL, invalidation, generation publication và xử lý sự kiện lỗi.
-8. Giới hạn cache miss đồng thời để bảo vệ EmbeddingModel và VectorStore.
-9. Viết unit test cho key isolation và integration test cho ACL, data update, deletion, index switch.
-10. Theo dõi hit rate cùng latency, invalidation lag, stale result và các kết quả bị loại vì quyền.
+1. Decide whether the cache sits before or after VectorStore, and whether a reranker is in the pipeline.
+2. List all parameters that alter results: tenant, ACLs, effective filter, query, generation, embedding profile, search profile, and reranker.
+3. Build the retrieval context strictly from server-verified data.
+4. Normalize filters into typed structures and generate stable fingerprints.
+5. Generate cache keys from canonical payloads via hash/HMAC; version the key schema.
+6. Implement the cache-aside service and ensure cache hits still verify current permissions.
+7. Define TTL, invalidation, generation publication, and failure handling.
+8. Limit concurrent cache misses to protect `EmbeddingModel` and VectorStore.
+9. Write unit tests for key isolation and integration tests for ACL changes, data updates, deletions, and index switches.
+10. Track hit rates alongside latency, invalidation lag, stale results, and authorization-filtered results.
 
-Không nên bật cache result cho toàn bộ endpoint ngay khi mới thêm Redis hoặc Spring Cache. Trước tiên hãy chọn một luồng có filter và quyền rõ ràng, xác định chính xác ngữ cảnh cache, rồi kiểm tra các kịch bản thay đổi dữ liệu và ACL. Sau khi có số đo, mở rộng theo từng loại truy vấn.
+Do not enable result caching across every endpoint immediately upon adding Redis or Spring Cache. Start with one flow that has clear filters and permissions, define its exact cache context, and verify data-mutation and ACL-change scenarios. Once metrics are validated, expand incrementally per query type.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Pitfalls
 
-**Chỉ dùng query làm key.** Cùng câu hỏi có thể thuộc tenant, user, filter hoặc data generation khác. Đây là lỗi có thể dẫn đến trả sai kết quả và lộ dữ liệu.
+**Using only the query as the key.** The same question can belong to different tenants, users, filters, or data generations. This bug can serve wrong results and leak data.
 
-**Dùng role name thay cho quyền hiệu lực.** Role không phản ánh đầy đủ membership, ownership, document ACL và quyền chia sẻ. Hãy dùng principal hoặc scope fingerprint có version.
+**Using role names instead of effective permissions.** Roles fail to capture memberships, ownership, document ACLs, and sharing grants. Use versioned principal or scope fingerprints.
 
-**Tin filter do client gửi.** Client có thể bỏ filter tenant hoặc tự thêm điều kiện nhằm đọc dữ liệu khác. Server phải xây effective filter từ context tin cậy và đưa fingerprint của filter đó vào key.
+**Trusting client-supplied filters.** Clients could drop tenant filters or inject conditions to read unauthorized data. The server must build the effective filter from trusted context and include that filter's fingerprint in the key.
 
-**Chỉ dựa vào TTL để thu hồi quyền.** TTL giới hạn thời gian tồn tại nhưng không bảo đảm quyền bị thu hồi có hiệu lực ngay. Tăng authorization epoch và recheck quyền trước khi trả cache.
+**Relying solely on TTL for permission revocation.** TTL limits lifetime but does not make revocations effective immediately. Increment the authorization epoch and recheck permissions before serving cached results.
 
-**Quên corpus generation.** Cache có thể trả chunk đã xóa hoặc thứ hạng cũ sau ingestion/reindex. Version dữ liệu phải gắn với key và được công bố đúng thời điểm.
+**Forgetting corpus generation.** Caches can return deleted chunks or outdated rankings after ingestion or re-indexing. Data versions must be embedded in keys and published at the right point.
 
-**Không đưa topK hoặc reranker vào search profile.** Cache của cấu hình cũ có thể trả số lượng hoặc thứ tự kết quả sai. Fingerprint cấu hình phải đại diện cho toàn bộ pipeline có ảnh hưởng.
+**Omitting `topK` or reranker from the search profile.** Caches from an old configuration can return the wrong result count or ordering. Configuration fingerprints must represent every pipeline stage that affects output.
 
-**Cache lỗi như kết quả rỗng.** Timeout, circuit breaker hoặc lỗi kết nối không có nghĩa là không tìm thấy tài liệu. Chỉ cache kết quả nghiệp vụ hợp lệ; phân biệt empty result với retrieval failure.
+**Caching errors as empty results.** Timeouts, circuit breakers, or connection failures do not mean zero documents matched. Cache only valid business outcomes; distinguish empty results from retrieval failures.
 
-**Lọc quyền sau khi đã trả một phần kết quả.** Không stream hoặc gửi nội dung trước khi kiểm tra quyền cho toàn bộ phần dữ liệu sắp trả. Với dữ liệu nhạy cảm, kiểm tra quyền phải hoàn tất trước khi serialize response.
+**Checking permissions after streaming partial results.** Never stream or emit content before verifying permissions on the entire payload to be returned. For sensitive data, authorization checks must finish before response serialization.
 
-**Dùng cache chung nhưng bỏ qua tenant namespace.** HMAC query không tự tạo ranh giới tenant. Tenant và scope vẫn phải là thành phần của context.
+**Sharing a cache without tenant namespacing.** Hashing queries with HMAC does not create tenant isolation on its own. Tenant and scope must remain explicit components of the context.
 
-**Không kiểm tra serializer ổn định.** Nếu thứ tự map hoặc cách biểu diễn số thay đổi giữa các phiên bản, key có thể thay đổi ngoài dự kiến hoặc hai context khác nhau bị trùng. Canonical serialization cần có test riêng và key schema version.
+**Failing to test serializer stability.** If map ordering or numeric formatting changes across releases, keys can shift unexpectedly or distinct contexts can collide. Canonical serialization needs dedicated tests and a key schema version.
 
-## Checklist trước khi đưa cache truy xuất vào production
+## Pre-Production Checklist for Retrieval Caching
 
-- [ ] Tenant được lấy từ danh tính đã xác thực.
-- [ ] Effective filter bao gồm ràng buộc bảo mật do server áp dụng.
-- [ ] Cache key có principal hoặc authorization scope fingerprint và version.
-- [ ] Query, filter, corpus generation, embedding/search/reranker profile đều được phản ánh khi chúng ảnh hưởng kết quả.
-- [ ] Canonical serialization ổn định; key dùng hash/HMAC thay cho raw query.
-- [ ] Cache hit vẫn xác minh quyền hiện tại trước khi trả nội dung.
-- [ ] ACL revoke, document update/delete và index switch có cơ chế version/invalidation.
-- [ ] TTL và eviction được chọn theo độ nhạy dữ liệu và mức thay đổi.
-- [ ] Cache miss đồng thời được giới hạn; lỗi cache được xử lý khác với kết quả rỗng.
-- [ ] Cache DTO chỉ chứa trường cần thiết và được bảo vệ khi truyền/lưu.
-- [ ] Unit test chứng minh key isolation; integration test chứng minh không rò dữ liệu qua cache hit.
-- [ ] Metrics theo dõi latency, hit/miss, invalidation lag và kết quả bị loại vì quyền mà không tạo cardinality cao.
+- [ ] Tenant is resolved from an authenticated identity.
+- [ ] Effective filter includes server-enforced security constraints.
+- [ ] Cache keys include principal or authorization scope fingerprint and version.
+- [ ] Query, filter, corpus generation, and embedding/search/reranker profiles are reflected whenever they affect output.
+- [ ] Canonical serialization is deterministic; keys use hash/HMAC instead of raw queries.
+- [ ] Cache hits verify current permissions before returning content.
+- [ ] ACL revocations, document updates/deletes, and index switches have versioning/invalidation mechanisms.
+- [ ] TTL and eviction policies match data sensitivity and churn rate.
+- [ ] Concurrent cache misses are bounded; cache errors are handled differently from empty results.
+- [ ] Cache DTOs contain only needed fields and are protected in transit and at rest.
+- [ ] Unit tests prove key isolation; integration tests prove no data leaks on cache hits.
+- [ ] Metrics track latency, hit/miss, invalidation lag, and permission-filtered results without high cardinality.
 
-## Kết luận
+## Conclusion
 
-Cache kết quả truy xuất chỉ an toàn khi cache key đại diện cho đầy đủ ngữ cảnh làm thay đổi kết quả. Tenant, quyền hiệu lực, effective filter, query, phiên bản corpus/index và cấu hình retrieval cần được chuẩn hóa thành một context có thể kiểm tra và version hóa. Cache hit vẫn phải tôn trọng quyền hiện tại; thay đổi ACL, tài liệu và index phải làm cache cũ mất hiệu lực theo cơ chế có thể quan sát. Khi thiết kế đúng các ranh giới này, cache giúp giảm độ trễ và tải cho EmbeddingModel, VectorStore mà vẫn giữ kết quả phù hợp với dữ liệu và người đang truy cập.
-
+Retrieval result caching is only safe when the cache key represents the full context capable of changing results. Tenant, effective permissions, effective filter, query, corpus/index version, and retrieval configuration must be normalized into an auditable, versioned context. Cache hits must still respect live permissions; ACL, document, and index changes must invalidate stale caches through observable mechanisms. When these boundaries are properly designed, caching lowers latency and reduces load on `EmbeddingModel` and VectorStore while keeping results accurate for both the data and the caller.

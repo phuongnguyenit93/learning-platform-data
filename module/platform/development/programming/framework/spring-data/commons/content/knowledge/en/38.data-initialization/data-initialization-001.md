@@ -1,94 +1,94 @@
-# Repository populator và mục đích nạp dữ liệu mẫu
+# Repository populator and the purpose of loading sample data
 
-## 1. Vì sao ứng dụng cần dữ liệu mẫu?
+## 1. Why does an application need sample data?
 
-Trong chương **Khởi tạo dữ liệu** của module **SPRING_DATA_COMMONS**, repository populator là một cơ chế nạp các object vào repository từ tài nguyên đã chuẩn bị, thường là JSON hoặc XML.
+In the **Data Initialization** chapter of the **SPRING_DATA_COMMONS** module, a repository populator is a mechanism that loads objects into repositories from prepared resources, typically JSON or XML.
 
-Một ứng dụng vừa có schema và repository chưa chắc đã có dữ liệu để quan sát hành vi. Một tập mẫu nhỏ giúp:
+An application that only has a schema and repositories does not necessarily have data to observe behavior. A small sample dataset helps to:
 
-- Mở màn hình danh sách mà không phải nhập thủ công mọi bản ghi.
-- Minh họa CRUD và các derived query.
-- Thử bộ lọc, phân trang, sắp xếp hoặc projection trên dữ liệu biết trước.
-- Tạo một trạng thái ban đầu dễ tái tạo cho demo và một số kiểm thử tích hợp.
-- Chia sẻ cùng một tình huống học tập trong nhóm.
+- Open list screens without manually entering every record.
+- Demonstrate CRUD operations and derived queries.
+- Test filters, pagination, sorting, or projections against known data.
+- Establish a reproducible initial state for demos and certain integration tests.
+- Share the same learning scenario across a team.
 
-Ví dụ, danh mục có hai sản phẩm với SKU ổn định và mức giá khác nhau giúp kiểm tra một query theo khoảng giá. Giá trị mẫu được lựa chọn để phân biệt kết quả đúng và sai, thay vì chỉ làm database “có vài dòng”.
+For example, a catalog with two products having stable SKUs and different prices helps test a price-range query. Sample values are chosen to distinguish correct and incorrect results, rather than merely putting "a few rows" into the database.
 
-Mục tiêu của populator là nạp dữ liệu qua abstraction repository. Nó không tự tạo schema, không tự giải quyết mọi quan hệ và không thay thế quy trình quản lý dữ liệu vận hành.
+The goal of a populator is to load data through the repository abstraction. It does not create schemas on its own, automatically resolve every relationship, or replace operational data management workflows.
 
-## 2. Populator nằm ở tầng repository
+## 2. Populator lives at the repository layer
 
-Luồng khái quát:
+High-level flow:
 
 ~~~mermaid
 flowchart LR
-    A["Resource JSON hoặc XML"] --> B["ResourceReader / Unmarshaller"]
-    B --> C["Object theo kiểu domain"]
-    C --> D["Repository phù hợp"]
-    D --> E["save theo module dữ liệu"]
+    A["JSON or XML resource"] --> B["ResourceReader / Unmarshaller"]
+    B --> C["Domain-typed object"]
+    C --> D["Matching repository"]
+    D --> E["save via data module"]
     E --> F["Store"]
 ~~~
 
-Spring Data Commons cung cấp abstraction để nạp ở tầng repository thay vì bắt buộc mô tả dữ liệu bằng SQL. Tài liệu giới thiệu JSON qua Jackson và XML qua Spring OXM. [Repository populators của Spring Data](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.repository-populators)
+Spring Data Commons provides an abstraction for loading at the repository layer instead of requiring data to be described in SQL. The documentation introduces JSON via Jackson and XML via Spring OXM. [Spring Data Repository Populators](https://docs.spring.io/spring-data/commons/reference/repositories/core-extensions.html#core.repository-populators)
 
-Tính dùng chung nằm ở tầng giao tiếp với repository, không phải lời hứa rằng mọi fixture sẽ chạy nguyên vẹn trên mọi store.
+Reusability lies at the repository interface layer, not in a promise that every fixture will run unchanged on every store.
 
-Những khác biệt vẫn có thể ảnh hưởng:
+Differences that can still affect behavior include:
 
-- Mapping của domain type.
-- Chiến lược cấp ID và xác định entity mới.
-- Converter và kiểu dữ liệu.
-- Cách lưu aggregate hoặc quan hệ.
-- Transaction, constraint và index.
-- Callback hoặc auditing mà module thực sự áp dụng.
+- Domain type mapping.
+- ID generation strategy and new-entity detection.
+- Converters and data types.
+- How aggregates or relationships are saved.
+- Transactions, constraints, and indexes.
+- Callbacks or auditing actually applied by the module.
 
-### 2.1. Các thành phần chính
+### 2.1. Core components
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| RepositoryPopulator | Hợp đồng nạp object vào tập repository |
-| ResourceReader | Đọc resource thành object hoặc tập object |
-| ResourceReaderRepositoryPopulator | Kết hợp reader với repository để thực hiện nạp |
-| FactoryBean tương ứng | Cấu hình reader, resources và tích hợp lifecycle |
-| Repository của domain type | Thực hiện thao tác lưu theo module đang dùng |
+| RepositoryPopulator | Contract for loading objects into a set of repositories |
+| ResourceReader | Reads a resource into an object or collection of objects |
+| ResourceReaderRepositoryPopulator | Combines a reader with repositories to perform loading |
+| Corresponding FactoryBean | Configures the reader, resources, and lifecycle integration |
+| Domain type repository | Executes the save operation according to the active module |
 
-RepositoryPopulator nhận abstraction Repositories để tìm các repository có trong context. Khi một object được đọc, hạ tầng chọn repository xử lý kiểu object đó. [API RepositoryPopulator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/RepositoryPopulator.html)
+RepositoryPopulator receives the Repositories abstraction to look up repositories available in the context. Once an object is read, the infrastructure selects the repository handling that object's type. [RepositoryPopulator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/init/RepositoryPopulator.html)
 
-Không nên hình dung populator là một SQL script runner được đổi tên. Nó đi qua mô hình object và đường lưu repository.
+Do not think of a populator as a renamed SQL script runner. It goes through the object model and the repository save path.
 
-## 3. Phân biệt với các cơ chế khởi tạo khác
+## 3. Distinguishing from other initialization mechanisms
 
-| Nhu cầu | Cơ chế cần đánh giá |
+| Need | Mechanism to evaluate |
 | --- | --- |
-| Tạo bảng, cột, constraint, index theo phiên bản | Schema migration hoặc cơ chế schema của stack |
-| Chèn dữ liệu bằng SQL theo database | SQL data initialization hoặc migration phù hợp |
-| Nạp object mẫu qua repository | Repository populator |
-| Dữ liệu cần đi qua use case và invariant nghiệp vụ | Initializer gọi service/domain có chủ đích |
-| Fixture riêng của từng test | Setup/fixture của test đó |
-| Import lượng dữ liệu lớn có theo dõi tiến độ | Một luồng import có thiết kế riêng |
+| Create tables, columns, constraints, indexes by version | Schema migration or the stack's schema mechanism |
+| Insert data via database-specific SQL | Appropriate SQL data initialization or migration |
+| Load sample objects through repositories | Repository populator |
+| Data that must go through business use cases and invariants | Initializer purposefully calling services/domain |
+| Per-test fixtures | Setup/fixtures for that specific test |
+| Large data imports with progress tracking | A dedicated import pipeline |
 
-Một repository populator không phải công cụ migration có lịch sử phiên bản và chính sách chạy một lần đã được cung cấp sẵn.
+A repository populator is not a migration tool with built-in version history and a run-once policy.
 
-Tương tự, dữ liệu danh mục bắt buộc cho mọi môi trường không nên bị xem là “demo data” chỉ vì được viết dưới dạng JSON. Cần phân loại mục đích trước khi chọn cách nạp.
+Similarly, mandatory reference data for every environment should not be treated as "demo data" just because it is written in JSON. Classify the purpose before choosing a loading mechanism.
 
-Nếu ứng dụng dùng SQL, schema phải được tạo và sẵn sàng trước thao tác save. Spring Boot có các cơ chế khởi tạo database và tích hợp migration riêng; chúng cần được phối hợp theo thứ tự phù hợp. [Database initialization trong Spring Boot](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html)
+If the application uses SQL, the schema must be created and ready before the save operation. Spring Boot has its own database initialization mechanisms and migration integrations; they need to be coordinated in the appropriate order. [Database initialization in Spring Boot](https://docs.spring.io/spring-boot/3.5/how-to/data-initialization.html)
 
-## 4. Ví dụ có phạm vi rõ ràng
+## 4. A clearly scoped example
 
-Ví dụ chọn:
+The example chooses:
 
-- Java 17 trở lên.
-- Spring Data Commons 3.5.1 và Jackson 2.
-- Spring Boot 3.5 để minh họa cấu hình ứng dụng.
-- Spring Data JDBC cho phần mapping cụ thể.
-- Database demo/test trống với schema đã sẵn sàng.
-- Profile sample-data được bật có chủ đích.
+- Java 17 or higher.
+- Spring Data Commons 3.5.1 and Jackson 2.
+- Spring Boot 3.5 to illustrate application configuration.
+- Spring Data JDBC for concrete mapping.
+- An empty demo/test database with the schema already ready.
+- The sample-data profile explicitly enabled.
 
-Đây là baseline minh họa, không phải suy luận về môi trường của một dự án cụ thể.
+This is an illustrative baseline, not an assumption about a specific project's environment.
 
-Nếu chuyển sang một dòng dùng Jackson 3, phải chọn API/factory và cấu hình mapper tương thích với dòng Spring Data đó. Không truyền mapper của một major khác vào factory Jackson 2 trong ví dụ.
+If moving to a line using Jackson 3, you must choose an API/factory and mapper configuration compatible with that Spring Data version. Do not pass a mapper from a different major version into the Jackson 2 factory in the example.
 
-### 4.1. Domain type đơn giản
+### 4.1. Simple domain type
 
 ~~~java
 package com.example.seed;
@@ -145,9 +145,9 @@ public class Product {
 }
 ~~~
 
-Table ở đây thuộc relational mapping, còn Id thuộc Spring Data. Nếu dùng JPA hoặc document store, cần mapping tương ứng; không trộn annotation giữa các stack.
+Table here belongs to relational mapping, while Id belongs to Spring Data. If using JPA or a document store, use the corresponding mapping; do not mix annotations across stacks.
 
-Ví dụ chọn class có constructor rỗng và accessor để phần đọc JSON dễ quan sát. Đó không phải yêu cầu mọi domain type bắt buộc phải là Java bean; việc dùng constructor, record hoặc converter khác phải được kiểm chứng với mapper và module thực tế.
+The example chooses a class with a no-arg constructor and accessors to make JSON reading easy to observe. That is not a requirement that every domain type must be a Java bean; using other constructors, records, or converters must be verified against the actual mapper and module.
 
 ### 4.2. Repository
 
@@ -169,11 +169,11 @@ public interface ProductRepository
 }
 ~~~
 
-Các method tìm theo SKU và giá giúp kiểm tra dữ liệu mẫu sau khi nạp, thay vì chỉ nhìn log startup.
+The methods querying by SKU and price help verify sample data after loading, rather than just looking at startup logs.
 
-### 4.3. Schema minh họa
+### 4.3. Illustrative schema
 
-Với một SQL dialect hỗ trợ cú pháp tương ứng:
+With a SQL dialect supporting the corresponding syntax:
 
 ~~~sql
 CREATE TABLE catalog_product (
@@ -185,57 +185,57 @@ CREATE TABLE catalog_product (
 );
 ~~~
 
-DDL cần được điều chỉnh cho database được chọn và thực thi bởi cơ chế schema của ứng dụng. Populator không tự tạo bảng từ nội dung JSON.
+The DDL must be adjusted for the chosen database and executed by the application's schema mechanism. The populator does not automatically create tables from JSON content.
 
-## 5. Fixture JSON và ý nghĩa của _class
+## 5. JSON fixture and the meaning of _class
 
-Giả sử resource nằm tại sample-data/products.json trên classpath:
+Assume the resource is located at sample-data/products.json on the classpath:
 
 ~~~json
 [
   {
     "_class": "com.example.seed.Product",
     "sku": "SAMPLE_BOOK_01",
-    "name": "Sổ tay Spring Data",
+    "name": "Spring Data Handbook",
     "price": 125000.00
   },
   {
     "_class": "com.example.seed.Product",
     "sku": "SAMPLE_BOOK_02",
-    "name": "Thực hành Repository",
+    "name": "Repository Practice",
     "price": 200000.00
   }
 ]
 ~~~
 
-Trong reader Jackson 2 của phiên bản minh họa:
+In the Jackson 2 reader of the illustrative version:
 
-- _class là type key mặc định dùng để xác định class cần tạo.
-- Giá trị là tên class mà class loader có thể resolve.
-- Một JSON array được đọc thành tập object.
-- Sau khi có object, populator chuyển nó tới repository phù hợp.
+- _class is the default type key used to determine the class to instantiate.
+- The value is a class name that the class loader can resolve.
+- A JSON array is read into a collection of objects.
+- Once objects are created, the populator passes them to the matching repository.
 
-_class ở fixture này không phải tên repository hoặc tên bảng. Nó cũng không phải lời yêu cầu tạo schema. [Reader JSON của Spring Data Commons 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/Jackson2ResourceReader.java)
+_class in this fixture is not a repository name or a table name. Nor is it a request to create a schema. [Spring Data Commons 3.5.1 JSON Reader](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/Jackson2ResourceReader.java)
 
-Không suy rằng alias được một store sử dụng khi lưu dữ liệu sẽ tự là tên type hợp lệ cho reader fixture. Cần kiểm tra hợp đồng của reader đang dùng.
+Do not assume that an alias used by a store when persisting data will automatically be a valid type name for the fixture reader. Check the contract of the reader in use.
 
-### 5.1. Vì sao fixture không đặt ID?
+### 5.1. Why doesn't the fixture set an ID?
 
-Ví dụ dùng ID do backend cấp khi lưu entity mới. Bỏ ID giúp thể hiện ý định tạo mới theo cấu hình mapping đã chọn.
+The example uses backend-assigned IDs when saving new entities. Omitting the ID expresses the intent to create new records under the chosen mapping configuration.
 
-Tuy nhiên, điều đó cũng có nghĩa nạp lại không tự tìm sản phẩm cũ theo SKU. Populator không suy rằng SKU là khóa để thực hiện merge.
+However, this also means reloading does not automatically look up the existing product by SKU. The populator does not infer that SKU is a key for performing a merge.
 
-SKU ổn định giúp test và demo tìm đúng đối tượng mà không hard-code ID được sinh. Unique constraint bảo vệ tính duy nhất theo schema, nhưng không làm loader tự bỏ qua bản ghi trùng.
+Stable SKUs help tests and demos find the right object without hard-coding generated IDs. A unique constraint protects uniqueness at the schema level, but does not make the loader automatically skip duplicate records.
 
-### 5.2. Type metadata gắn fixture với mô hình Java
+### 5.2. Type metadata couples the fixture to the Java model
 
-Nếu đổi package hoặc đổi tên Product, fixture chứa tên class cũ cũng phải được xem xét.
+If you change the package or rename Product, fixtures containing the old class name must also be updated.
 
-Đây là một lý do fixture nội bộ không nên được mặc định là một định dạng trao đổi công khai lâu dài. Với luồng import cần hợp đồng độc lập khỏi domain class, DTO và mapping theo use case có thể phù hợp hơn.
+This is one reason internal fixtures should not be assumed to be a long-term public exchange format. For import flows needing a contract independent of domain classes, use-case-specific DTOs and mappings may be more appropriate.
 
-## 6. Đăng ký populator có kiểm soát
+## 6. Controlled populator registration
 
-Cấu hình sau sử dụng mapper Jackson 2 do ứng dụng cung cấp, tạo bản sao riêng cho fixture và chỉ bỏ qua field metadata _class của Product:
+The following configuration uses the application-provided Jackson 2 mapper, creates a separate copy for fixtures, and ignores only the _class metadata field on Product:
 
 ~~~java
 package com.example.seed;
@@ -284,159 +284,159 @@ public class SampleDataConfiguration {
 }
 ~~~
 
-Mỗi public type của ví dụ được hiểu là một type riêng trong cùng package.
+Each public type in the example is understood to be a separate type in the same package.
 
-Điểm đáng chú ý:
+Key points to note:
 
-1. Profile sample-data làm cho việc nạp được bật có chủ đích.
-2. Resource được chỉ rõ, giúp quan sát tập dữ liệu sẽ được nạp.
-3. Mapper dùng cho fixture không bị cấu hình bằng cách sửa trực tiếp mapper dùng chung.
-4. _class được reader sử dụng làm metadata, còn mixin cho phép bỏ qua nó khi bind Product.
-5. Các field lạ khác, chẳng hạn prcie thay cho price, được chọn chính sách từ chối.
-6. Schema initialization là một điều kiện được xét riêng trong ví dụ SQL/Boot.
+1. The sample-data profile ensures loading is enabled deliberately.
+2. Resources are explicitly specified, making it clear which dataset will be loaded.
+3. The mapper used for fixtures is not configured by directly mutating the shared mapper.
+4. _class is used by the reader as metadata, while the mixin allows ignoring it when binding Product.
+5. Other unknown fields, such as prcie instead of price, are rejected according to the chosen policy.
+6. Schema initialization is a condition handled separately in the SQL/Boot example.
 
-Factory có setter cho ObjectMapper và tạo Jackson2ResourceReader từ mapper đó. Reader mặc định của phiên bản minh họa bỏ qua unknown properties; việc tự cung cấp mapper có thể thay đổi hành vi này. Vì vậy cần cấu hình và kiểm thử có chủ đích. [Factory Jackson 2](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.java)
+The factory has a setter for ObjectMapper and creates a Jackson2ResourceReader from that mapper. The default reader in the illustrative version ignores unknown properties; supplying your own mapper can change this behavior. Therefore, configure and test deliberately. [Jackson 2 Factory](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/Jackson2RepositoryPopulatorFactoryBean.java)
 
-DependsOnDatabaseInitialization thể hiện phụ thuộc khởi tạo database trong tích hợp Boot. Nó không tạo schema và không thay thế việc quản lý thứ tự với các hệ thống khởi tạo riêng ngoài cơ chế Boot nhận biết. [API DependsOnDatabaseInitialization](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/sql/init/dependency/DependsOnDatabaseInitialization.html)
+DependsOnDatabaseInitialization expresses a dependency on database initialization within Boot integration. It does not create schemas and does not replace ordering management with custom initialization systems outside Boot's awareness. [DependsOnDatabaseInitialization API](https://docs.spring.io/spring-boot/3.5/api/java/org/springframework/boot/sql/init/dependency/DependsOnDatabaseInitialization.html)
 
-Không cần thêm EnableSpringDataWebSupport chỉ để nạp fixture này. Chức năng populator được cấu hình ở tầng repository; các ví dụ web khác trong Spring Data không có nghĩa đây là một thao tác HTTP.
+There is no need to add EnableSpringDataWebSupport just to load this fixture. The populator feature is configured at the repository layer; other web examples in Spring Data do not mean this is an HTTP operation.
 
-## 7. Thời điểm chạy trong lifecycle
+## 7. Execution timing in the lifecycle
 
-Với factory của bản 3.5.1, việc populate được gọi khi factory nhận ContextRefreshedEvent của ApplicationContext mà nó thuộc về.
+With the 3.5.1 factory, population is invoked when the factory receives the ContextRefreshedEvent of the ApplicationContext it belongs to.
 
-Đường tích hợp này không chỉ là “gọi save ngay lúc Java chạy method Bean”. Factory tạo populator và tham gia xử lý sự kiện context. [Lifecycle của factory](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java)
+This integration path is not merely "calling save right when Java executes the Bean method." The factory creates the populator and participates in context event handling. [Factory lifecycle](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/AbstractRepositoryPopulatorFactoryBean.java)
 
-Hệ quả cần tính:
+Consequences to account for:
 
-- Repository phải sẵn sàng khi nạp.
-- Store và schema/index cần thiết phải dùng được.
-- Một service hoặc endpoint được sử dụng sau khởi tạo cần biết dữ liệu mẫu đã nạp thành công hay chưa.
-- Context mới hoặc việc refresh thuộc vòng đời tương ứng có thể dẫn tới lần nạp tiếp theo.
+- Repositories must be ready when loading runs.
+- The store and required schemas/indexes must be usable.
+- A service or endpoint used after initialization needs to know whether sample data has been loaded successfully.
+- A new context or a lifecycle refresh can trigger another loading pass.
 
-Không coi ContextRefreshedEvent là một lịch sử bền vững chứng minh fixture đã chạy đúng một lần trên database này.
+Do not treat ContextRefreshedEvent as a persistent history proving the fixture ran exactly once against this database.
 
-Trong kiểm thử, dữ liệu nạp ở startup thuộc vòng đời context. Một transaction bắt đầu riêng cho test method không tự biến phần nạp trước đó thành dữ liệu sẽ được rollback cùng test.
+In tests, data loaded at startup belongs to the context lifecycle. A transaction started separately for a test method does not automatically make previously loaded data roll back with the test.
 
-## 8. Nạp qua repository không đồng nghĩa chạy đầy đủ use case
+## 8. Loading via repository does not mean running full use cases
 
-ResourceReaderRepositoryPopulator đọc resource, lấy từng object rồi gọi thao tác save thông qua repository invoker phù hợp.
+ResourceReaderRepositoryPopulator reads the resource, retrieves each object, and then invokes the save operation through the appropriate repository invoker.
 
-Nó không mặc nhiên gọi ProductService.create, không gửi HTTP request và không áp dụng Valid của một controller. [Luồng đọc và lưu object](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java)
+It does not implicitly call ProductService.create, does not send an HTTP request, and does not apply Valid from a controller. [Object reading and saving flow](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/ResourceReaderRepositoryPopulator.java)
 
-Cần phân biệt:
+It is important to distinguish:
 
-| Thành phần | Có tự được populator bảo đảm không? |
+| Component | Automatically guaranteed by the populator? |
 | --- | --- |
-| Deserialize thành object | Có, qua reader đã cấu hình |
-| Chọn repository cho domain type | Có, theo hạ tầng repository |
-| Luật nghiệp vụ đặt trong service | Không tự đi qua service đó |
-| Validation đặt tại controller | Không có request controller để kích hoạt |
-| Mapping/converter của repository | Phụ thuộc đường lưu và module thực tế |
-| Callback/auditing của module | Cần cấu hình và kiểm chứng đúng module |
-| Tạo tài khoản, gửi email, phát workflow | Không phải mục đích tự động của populator |
+| Deserialize into object | Yes, via the configured reader |
+| Select repository for domain type | Yes, via repository infrastructure |
+| Business rules placed in service | Does not automatically pass through that service |
+| Validation placed at controller | No controller request exists to trigger it |
+| Repository mapping/converters | Depends on the actual save path and module |
+| Module callbacks/auditing | Must be configured and verified for the specific module |
+| Creating accounts, sending emails, triggering workflows | Not an automatic purpose of a populator |
 
-Nếu một aggregate chỉ hợp lệ sau một chuỗi use case, nạp trực tiếp một object có thể bỏ qua invariant hoặc tác động nghiệp vụ quan trọng.
+If an aggregate is only valid after a sequence of use cases, loading an object directly may bypass important invariants or business side effects.
 
-Trong trường hợp đó, hãy chọn initializer gọi domain/service thích hợp hoặc một fixture có hợp đồng riêng. Không đưa mọi rule vào setter chỉ để JSON trông như một lệnh tạo đầy đủ.
+In that case, choose an initializer calling the appropriate domain/service or a fixture with its own contract. Do not put every rule into setters just so JSON looks like a complete creation command.
 
-### 8.1. Validation cần được kiểm chứng riêng
+### 8.1. Validation must be verified separately
 
-Mapper có thể từ chối field lạ nhưng không vì thế mà tự kiểm tra mọi constraint nghiệp vụ.
+A mapper can reject unknown fields, but that does not automatically check all business constraints.
 
-Ví dụ price bằng số âm có thể được deserialize thành BigDecimal hợp lệ về mặt kiểu. Nếu schema chỉ khai báo NOT NULL và domain không kiểm tra giá, thao tác nạp vẫn có thể lưu một giá trị không mong muốn.
+For example, a negative price can be deserialized into a type-valid BigDecimal. If the schema only declares NOT NULL and the domain does not validate price, loading can still persist an unwanted value.
 
-Ngược lại, một store/provider có thể kích hoạt validation ở vòng đời lưu theo cấu hình riêng. Không khái quát hành vi của một provider thành cam kết của Commons.
+Conversely, a store/provider may trigger validation in the save lifecycle according to its own configuration. Do not generalize one provider's behavior into a Commons guarantee.
 
-Một fixture tốt phải được kiểm tra bằng các điều kiện chấp nhận có ý nghĩa, không chỉ bằng việc JSON parse được.
+A good fixture must be verified by meaningful acceptance conditions, not just by whether the JSON parses.
 
-## 9. Chạy lại và idempotency là bài toán riêng
+## 9. Re-running and idempotency are separate problems
 
-Idempotency trong bối cảnh này có nghĩa lần nạp tiếp theo đạt trạng thái mục tiêu đã định, không vô tình tạo thêm hoặc phá dữ liệu.
+Idempotency in this context means subsequent runs reach the intended target state without accidentally creating duplicates or corrupting data.
 
-Populator chuẩn không tự cung cấp một chính sách nghiệp vụ chung như:
+A standard populator does not automatically provide a universal business policy such as:
 
 ~~~text
-Nếu SKU chưa tồn tại thì tạo,
-nếu đã tồn tại thì giữ nguyên,
-nếu khác giá thì báo lỗi.
+If SKU does not exist, create it,
+if it already exists, keep it as is,
+if the price differs, report an error.
 ~~~
 
-Với fixture của ví dụ, ID không được gửi và store cấp ID mới. Lần nạp tiếp theo trên database còn dữ liệu có thể cố tạo thêm hai sản phẩm. Unique constraint trên SKU có thể khiến lần nạp đó thất bại.
+With the example's fixture, no ID is sent and the store assigns a new ID. A subsequent load on a non-empty database may attempt to create two more products. The unique constraint on SKU can cause that run to fail.
 
-Không nên suy rằng:
+Do not assume that:
 
-- Tên file giống nhau sẽ được framework nhớ là đã nạp.
-- Một profile chỉ chạy được đúng một lần.
-- Có ID cố định thì mọi module đều tự upsert an toàn.
-- Thêm version vào fixture luôn làm mọi lần save trở nên tương thích.
-- count bằng 0 là một cơ chế kiểm soát đầy đủ cho nạp lại.
+- Identical filenames will be remembered by the framework as already loaded.
+- A profile can only run once.
+- Having fixed IDs makes every module upsert safely by default.
+- Adding a version field to the fixture always makes all saves compatible.
+- count equal to 0 is a complete control mechanism for reloading.
 
-### 9.1. ID cố định không phải lời giải dùng chung
+### 9.1. Fixed IDs are not a universal solution
 
-Hành vi save còn phụ thuộc cách nhận diện entity mới và khả năng của store. ID, version, Persistable hoặc chiến lược tùy biến có thể làm thay đổi nhánh thực thi.
+Save behavior also depends on new-entity detection and store capabilities. ID, version, Persistable, or custom strategies can alter the execution branch.
 
-Một fixture mang ID đã gán có thể cần cách xử lý khác với fixture để ID null. Không sử dụng một kết quả quan sát từ một backend để tuyên bố đây là cơ chế merge chung của Spring Data.
+A fixture carrying assigned IDs may require different handling than a fixture leaving IDs null. Do not take a result observed on one backend and declare it a universal Spring Data merge mechanism.
 
-### 9.2. Chọn chính sách theo môi trường
+### 9.2. Choosing a policy by environment
 
-| Môi trường/nhu cầu | Chính sách có thể chọn |
+| Environment/need | Policy options |
 | --- | --- |
-| Demo trên database dùng riêng, tạo mới mỗi lần | Nạp fixture vào trạng thái trống đã biết |
-| Test cần dữ liệu khác nhau từng case | Chuẩn bị fixture tại phạm vi test phù hợp |
-| Local cần giữ dữ liệu giữa các lần chạy | Initializer có chính sách theo khóa nghiệp vụ |
-| Dữ liệu tham chiếu bắt buộc theo phiên bản | Migration hoặc cơ chế quản lý thay đổi dữ liệu |
-| Import có thể chạy lại sau lỗi | Luồng import có kiểm soát tiến độ và retry |
+| Demo on an isolated database recreated each time | Load fixture into a known empty state |
+| Tests needing different data per case | Prepare fixtures at the appropriate test scope |
+| Local environment needing data preserved across runs | Initializer with a business-key policy |
+| Mandatory versioned reference data | Migration or data change management mechanism |
+| Imports that can resume after failure | Import flow with progress tracking and retry |
 
-Một initializer theo khóa nghiệp vụ vẫn phải xử lý cạnh tranh đồng thời và ràng buộc store. exists rồi save không tự ngăn hai tiến trình cùng tạo.
+An initializer keyed by business key still has to handle concurrency and store constraints. Checking exists then save does not prevent two processes from creating concurrently.
 
-Không đặt thao tác xóa toàn bộ dữ liệu vào một đường startup chỉ để “chống trùng” nếu đó không phải chính sách đã xác định cho database cô lập dùng riêng.
+Do not put a full data wipe into a startup path just to "prevent duplicates" unless that is the explicitly defined policy for an isolated dedicated database.
 
-## 10. Transaction và trạng thái nạp dở
+## 10. Transactions and partial load states
 
-Mặc định không nên coi toàn bộ tập resource là một transaction nguyên tử.
+By default, do not treat the entire set of resources as a single atomic transaction.
 
-Cách gọi save và transaction thực tế phụ thuộc repository/module và các transaction bao quanh. Cơ chế nạp qua từng object không tự tạo một transaction chung cho mọi resource, mọi repository hoặc nhiều store.
+How save calls and transactions actually behave depends on the repository/module and surrounding transactions. The object-by-object loading mechanism does not automatically create a single shared transaction across all resources, all repositories, or multiple stores.
 
-Ví dụ có ba object hợp lệ về cú pháp JSON:
+For example, given three syntactically valid JSON objects:
 
-1. Sản phẩm thứ nhất lưu thành công.
-2. Sản phẩm thứ hai lưu thành công.
-3. Sản phẩm thứ ba vi phạm constraint khi ghi.
+1. The first product saves successfully.
+2. The second product saves successfully.
+3. The third product violates a constraint on write.
 
-Nếu không có transaction bao quanh phù hợp, hai bản ghi trước có thể vẫn còn dù quá trình startup báo lỗi.
+Without an appropriate surrounding transaction, the first two records may remain even though startup reports an error.
 
-Một lỗi đọc JSON ở resource tiếp theo cũng có thể xảy ra sau khi resource trước đã được lưu. Ngược lại, reader có thể đọc/deserialise toàn bộ một resource trước khi bắt đầu lưu các object của chính resource đó. Cần phân biệt lỗi ở bước đọc với lỗi ở bước ghi, không suy thứ tự ghi chỉ từ vị trí một dòng JSON.
+A JSON read error in a subsequent resource can also occur after the previous resource has already been saved. Conversely, a reader may read/deserialize an entire resource before starting to save objects from that resource. Distinguish read-step failures from write-step failures; do not infer write order solely from a line's position in JSON.
 
-### 10.1. Kết quả sau lỗi cần có chính sách
+### 10.1. Post-failure outcomes need a policy
 
-Trước khi dùng populator cho một tình huống cụ thể, cần trả lời:
+Before using a populator for a specific scenario, answer:
 
-- Lỗi có làm context khởi tạo thất bại không?
-- Dữ liệu đã ghi trước lỗi được giữ hay rollback?
-- Lần thử lại xử lý trạng thái dở thế nào?
-- Có thể xác nhận độc lập trạng thái mục tiêu không?
-- Những repository nào tham gia và chúng có chung tài nguyên transaction không?
+- Should an error fail context initialization?
+- Is data written before the error kept or rolled back?
+- How does a retry handle a partial state?
+- Can the target state be verified independently?
+- Which repositories participate and do they share a transaction resource?
 
-Không chỉ catch mọi exception rồi tiếp tục chạy ứng dụng như thể dữ liệu mẫu đã đầy đủ. Một demo thiếu một nửa fixture có thể tạo kết luận sai về query hoặc màn hình cần kiểm thử.
+Do not simply catch all exceptions and continue running the application as if sample data were complete. A demo missing half its fixtures can lead to false conclusions about queries or screens under test.
 
-Nếu yêu cầu atomicity vượt quá khả năng của đường nạp đang dùng, cần một cơ chế điều phối transaction/import phù hợp thay vì gán kỳ vọng đó cho tên RepositoryPopulator.
+If atomicity requirements exceed what the current loading path provides, use an appropriate transaction/import coordinator instead of attributing that expectation to the name RepositoryPopulator.
 
-## 11. Quan hệ và thứ tự resource
+## 11. Relationships and resource ordering
 
-Ví dụ Product được chọn độc lập để tránh phải giải quyết quan hệ giữa nhiều aggregate ngay trong bài đầu.
+The Product example was kept standalone to avoid resolving relationships across multiple aggregates in the first lesson.
 
-Với dữ liệu có tham chiếu:
+For data with references:
 
-- Entity con có thể cần khóa của entity cha.
-- ID được store sinh có thể chưa biết trong file fixture.
-- Cách lưu object lồng nhau khác nhau theo module và mapping.
-- Constraint ở database có thể yêu cầu thứ tự ghi.
-- Callback có thể thay đổi state hoặc metadata trong quá trình save.
+- A child entity may need the parent entity's key.
+- Store-generated IDs may not be known in the fixture file.
+- How nested objects are saved varies by module and mapping.
+- Database constraints may require a specific write order.
+- Callbacks may alter state or metadata during save.
 
-Không mặc định loader sẽ tự giải một đồ thị dependency tùy ý hoặc gán lại mọi tham chiếu theo khóa nghiệp vụ.
+Do not assume the loader will automatically resolve an arbitrary dependency graph or reassign every reference by business key.
 
-Nếu dùng nhiều resource và thứ tự có ý nghĩa, có thể liệt kê chúng tường minh:
+If using multiple resources where order matters, list them explicitly:
 
 ~~~java
 factory.setResources(new Resource[] {
@@ -445,15 +445,15 @@ factory.setResources(new Resource[] {
 });
 ~~~
 
-Các type và quan hệ thực tế vẫn phải được thiết kế phù hợp. Thứ tự resource không tự giải quyết một tham chiếu tới ID vừa được sinh nhưng fixture không biết.
+Actual types and relationships still must be designed properly. Resource ordering does not automatically resolve a reference to a newly generated ID unknown to the fixture.
 
-Cũng không dựa vào việc đặt tên file 01, 02 để suy rằng mọi cơ chế tìm resource bằng wildcard luôn cung cấp thứ tự nghiệp vụ cần thiết.
+Nor should you rely on naming files 01, 02 to assume every wildcard resource resolver always provides the required business order.
 
-Đối với aggregate có quan hệ phức tạp, một initializer dùng service/domain có thể diễn đạt ý định và nhận ID kết quả rõ hơn.
+For aggregates with complex relationships, an initializer using services/domain can express intent and capture resulting IDs more clearly.
 
-## 12. Kiểm thử dữ liệu mẫu bằng hành vi đọc thật
+## 12. Testing sample data through real read behavior
 
-Ví dụ integration test trong một ứng dụng Boot có repository JDBC, schema test đã sẵn sàng và database cô lập, trống trước khi context được tạo:
+Example integration test in a Boot application with a JDBC repository, test schema ready, and an isolated, empty database before the context is created:
 
 ~~~java
 package com.example.seed;
@@ -484,7 +484,7 @@ class ProductSampleDataTest {
                 .orElseThrow();
 
         assertNotNull(first.getId());
-        assertEquals("Sổ tay Spring Data", first.getName());
+        assertEquals("Spring Data Handbook", first.getName());
         assertEquals(0,
                 new BigDecimal("125000.00")
                         .compareTo(first.getPrice()));
@@ -501,118 +501,118 @@ class ProductSampleDataTest {
 }
 ~~~
 
-Assertion count bằng 2 chỉ có ý nghĩa với điều kiện database test chứa đúng fixture này và không có thao tác khác thêm dữ liệu. Không dùng nó trên một database dùng chung không kiểm soát.
+Asserting count equal to 2 is only meaningful provided the test database contains solely this fixture and no other operation adds data. Do not use it on an uncontrolled shared database.
 
-Test tìm theo SKU giúp tránh phụ thuộc vào ID sinh tự động. Assertion giá dùng so sánh giá trị BigDecimal thay vì buộc scale sau một vòng đọc/ghi phải giống nguyên văn JSON.
+Testing by SKU avoids depending on auto-generated IDs. Price assertion uses BigDecimal value comparison instead of forcing exact JSON scale after a read/write round-trip.
 
-Các đoạn code trong bài minh họa cách thiết kế kiểm thử; chúng không xác nhận đã chạy trong một môi trường cụ thể.
+The code snippets in this lesson illustrate test design; they do not confirm execution in any specific environment.
 
-### 12.1. Ma trận kiểm thử nên có
+### 12.1. Recommended test matrix
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Profile sample-data bật | Resource được nạp và dữ liệu đọc lại đúng |
-| Profile không bật | Không nạp fixture chỉ vì file có trên classpath |
-| Resource không tồn tại | Lỗi phù hợp với chính sách khởi tạo |
-| _class thiếu hoặc sai | Reader không diễn giải nhầm type |
-| Property viết sai | Bị phát hiện theo cấu hình mapper đã chọn |
-| Giá trị vi phạm constraint | Kết quả lỗi và state sau lỗi được hiểu rõ |
-| Nạp lại trên dữ liệu có sẵn | Hành vi đúng với chính sách restart |
-| Hai tiến trình khởi tạo đồng thời | Constraint/chính sách cạnh tranh hoạt động |
-| Quan hệ giữa object | Reference và thứ tự ghi đúng |
-| Auditing/version được sử dụng | Metadata đúng với module và ngữ cảnh khởi tạo |
-| Dữ liệu mẫu dùng cho phân trang/sort | Các giá trị được chọn đủ để phân biệt kết quả |
+| sample-data profile enabled | Resource is loaded and data reads back accurately |
+| Profile not enabled | Fixture is not loaded merely because the file is on the classpath |
+| Resource does not exist | Failure matches initialization policy |
+| _class missing or wrong | Reader does not misinterpret the type |
+| Misspelled property | Detected per the configured mapper policy |
+| Constraint-violating value | Failure outcome and post-error state are understood |
+| Reload on existing data | Behavior matches restart policy |
+| Two processes initializing concurrently | Constraints/concurrency policy take effect |
+| Object relationships | References and write order are correct |
+| Auditing/version in use | Metadata matches the module and initialization context |
+| Sample data for pagination/sorting | Values chosen suffice to distinguish results |
 
-Một mock repository chỉ ghi nhận save được gọi chưa chứng minh mapping, converter hoặc constraint store hoạt động. Test tích hợp đọc lại là bằng chứng cần thiết cho đường nạp mẫu.
+A mock repository merely recording that save was called does not prove mapping, converters, or store constraints work. Read-back integration tests are necessary evidence for the sample loading path.
 
-Ngược lại, một context test thành công không có nghĩa mọi use case nghiệp vụ đã được chạy: populator vẫn có thể đi thẳng qua repository.
+Conversely, a passing context test does not mean all business use cases were executed: the populator can still bypass them straight through the repository.
 
-## 13. JSON, XML và cấu hình reader
+## 13. JSON, XML, and reader configuration
 
-JSON thường dễ đọc cho fixture nhỏ. XML có thể phù hợp khi ứng dụng đã có mô hình và cấu hình OXM tương ứng.
+JSON is usually easy to read for small fixtures. XML can be suitable when the application already has a corresponding OXM model and configuration.
 
-Trong bản 3.5.1:
+In version 3.5.1:
 
-| Lựa chọn | Thành phần điển hình |
+| Option | Typical components |
 | --- | --- |
-| JSON với Jackson 2 | Jackson2RepositoryPopulatorFactoryBean và Jackson2ResourceReader |
-| XML qua Spring OXM | UnmarshallerRepositoryPopulatorFactoryBean và Unmarshaller |
+| JSON with Jackson 2 | Jackson2RepositoryPopulatorFactoryBean and Jackson2ResourceReader |
+| XML via Spring OXM | UnmarshallerRepositoryPopulatorFactoryBean and Unmarshaller |
 
-Factory cho unmarshaller yêu cầu một Unmarshaller được cấu hình. Nó không tự suy ra toàn bộ JAXB/OXM setup từ một file XML bất kỳ. [Unmarshaller repository populator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/UnmarshallerRepositoryPopulatorFactoryBean.java)
+The unmarshaller factory requires a configured Unmarshaller. It does not automatically infer the full JAXB/OXM setup from an arbitrary XML file. [Unmarshaller repository populator](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/repository/init/UnmarshallerRepositoryPopulatorFactoryBean.java)
 
-Không chuyển nguyên quy tắc _class của ví dụ JSON thành một giả định bắt buộc cho mọi định dạng XML. Reader và cơ chế mapping quyết định object được tạo như thế nào.
+Do not turn the _class rule from the JSON example into a mandatory assumption for every XML format. The reader and mapping mechanism determine how objects are created.
 
-### 13.1. Chọn mapper phù hợp với fixture
+### 13.1. Choosing the right mapper for fixtures
 
-Nếu fixture có Instant, UUID, enum hoặc value object đặc thù, phải xác nhận mapper có khả năng đọc đúng representation đã chọn.
+If fixtures contain Instant, UUID, enums, or custom value objects, verify the mapper can read the chosen representation.
 
-Tạo một ObjectMapper mặc định không tự có mọi module của ứng dụng. Ngược lại, dùng mapper của ứng dụng mà không kiểm tra policy unknown property cũng có thể làm hành vi fixture đổi theo một tùy biến web.
+Creating a default ObjectMapper does not automatically include all application modules. Conversely, using the application mapper without checking its unknown-property policy can cause fixture behavior to shift with web customizations.
 
-Với reader đi qua cây JSON, số thập phân lớn cũng cần được kiểm thử về độ chính xác của cả bước đọc cây lẫn bind sang domain type. Đừng chỉ nhìn kiểu field cuối cùng là BigDecimal rồi bỏ qua pipeline trước đó.
+For readers traversing a JSON tree, large decimals must also be tested for precision through both tree reading and binding to the domain type. Do not look only at the final BigDecimal field type and ignore the pipeline before it.
 
-Fixture chỉ nên chứa dữ liệu từ nguồn được kiểm soát. Type metadata cho phép reader xác định class cần tạo, nên không coi ví dụ populator này là một endpoint import JSON không tin cậy.
+Fixtures should only contain data from controlled sources. Type metadata lets the reader determine which class to instantiate, so do not treat this populator example as an untrusted JSON import endpoint.
 
-Nếu cần nhận dữ liệu từ người dùng, nên có hợp đồng input, giới hạn type, validation và mapping phù hợp cho luồng import đó.
+If you need to accept user-supplied data, use an input contract, type restrictions, validation, and mapping suited to that import flow.
 
-## 14. Thiết kế một tập dữ liệu mẫu có giá trị
+## 14. Designing a valuable sample dataset
 
-Một fixture hữu ích không cần lớn, nhưng mỗi nhóm dữ liệu nên có lý do tồn tại.
+A useful fixture does not need to be large, but each group of records should have a reason to exist.
 
-Ví dụ để học repository:
+Examples for learning repositories:
 
-| Mục tiêu | Dữ liệu có thể chuẩn bị |
+| Goal | Data to prepare |
 | --- | --- |
-| Derived query theo giá | Hai hoặc nhiều giá trị ở hai phía của ngưỡng |
-| Sort có khóa phụ | Các bản ghi cùng giá hoặc cùng thời gian chính |
-| Phân trang | Đủ item cho nhiều trang và trang cuối không đầy |
-| Projection | Field cần công bố và field không thuộc response |
-| Nullable field | Giá trị có mặt và null nếu miền dữ liệu cho phép |
-| Unicode | Chuỗi tiếng Việt xác định |
-| Auditing | Actor/thời gian phù hợp với cấu hình kiểm thử |
+| Derived query by price | Two or more values on either side of a threshold |
+| Sorting with secondary key | Records sharing the same primary price or timestamp |
+| Pagination | Enough items for multiple pages with a partial last page |
+| Projection | Fields to expose and fields excluded from the response |
+| Nullable field | Present and null values where the domain permits |
+| Unicode | Deterministic Vietnamese strings |
+| Auditing | Actor/timestamps matching the test configuration |
 
-Không tự thêm các field minh họa vào entity thật chỉ để có nhiều tình huống. Dataset phải phản ánh mô hình và mục tiêu bài học.
+Do not add illustrative fields to real entities just to create more scenarios. The dataset should reflect the model and lesson objectives.
 
-Một số thực hành giúp fixture dễ duy trì:
+Practices that keep fixtures maintainable:
 
-- Dùng khóa nghiệp vụ rõ và ổn định để test tìm dữ liệu.
-- Dùng dữ liệu tổng hợp thay cho thông tin người dùng thật.
-- Giữ thời gian và giá trị có thể xác định lại khi chúng tham gia assertion.
-- Ghi nhận giả định về database trống, schema và profile.
-- Cập nhật fixture cùng thay đổi domain/mapping.
-- Kiểm tra giá trị quan trọng sau khi nạp, không chỉ số bản ghi.
+- Use clear, stable business keys so tests can look up data.
+- Use synthetic data instead of real user information.
+- Keep timestamps and values deterministic when they participate in assertions.
+- Document assumptions about an empty database, schema, and profile.
+- Update fixtures alongside domain/mapping changes.
+- Check key values after loading, not just record counts.
 
-Nếu fixture bắt đầu cần xử lý hàng nghìn quan hệ, nhiều bước nghiệp vụ, retry và kiểm soát lỗi chi tiết, hãy đánh giá lại liệu một populator đơn giản còn là abstraction phù hợp không.
+If a fixture starts needing thousands of relationships, multiple business steps, retries, and granular error control, re-evaluate whether a simple populator is still the right abstraction.
 
-## 15. Chẩn đoán lỗi thường gặp
+## 15. Diagnosing common issues
 
-| Biểu hiện | Khả năng cần xem xét |
+| Symptom | Likely causes to check |
 | --- | --- |
-| Context không khởi động vì không tìm được type | _class sai tên, class không có hoặc class loader không phù hợp |
-| Không tìm được repository để lưu | Domain type chưa được quản lý hoặc repository chưa được phát hiện |
-| Lỗi bảng/column không tồn tại | Schema chưa có hoặc mapping không khớp |
-| Resource đọc được nhưng field bị null | Property sai tên, creator/accessor hoặc mapper không phù hợp |
-| Lần đầu chạy được, lần sau lỗi trùng | Chưa có chính sách idempotency cho database còn dữ liệu |
-| Dữ liệu chỉ nạp một phần | Lỗi ghi giữa chừng và transaction không bao toàn bộ |
-| Fixture không xuất hiện trong test | Profile/configuration không được nạp hoặc test slice khác context dự định |
-| Test riêng qua, chạy chung sai | Database, context hoặc dữ liệu khởi tạo bị dùng chung |
-| Auditing không có actor | Chưa định nghĩa actor cho đường startup hoặc auditing chưa được cấu hình |
-| JSON hợp lệ nhưng dữ liệu nghiệp vụ sai | Populator không đi qua rule của service/domain như kỳ vọng |
+| Context fails to start because type is not found | Misspelled _class, missing class, or incompatible class loader |
+| No repository found to save | Domain type is unmanaged or repository was not discovered |
+| Table/column does not exist error | Schema is missing or mapping does not match |
+| Resource reads but fields are null | Misspelled property, creator/accessor mismatch, or unsuitable mapper |
+| First run succeeds, next run fails with duplicate error | No idempotency policy for a non-empty database |
+| Data is only partially loaded | Write error mid-way and transaction does not span everything |
+| Fixture does not appear in tests | Profile/configuration not loaded or test slice uses a different context |
+| Tests pass individually, fail together | Shared database, context, or initialization data |
+| Auditing has no actor | No actor defined for the startup path or auditing not configured |
+| Valid JSON yet wrong business data | Populator bypassed expected service/domain rules |
 
-Log “đọc resource” chỉ chứng minh một bước đã bắt đầu. Cần phân biệt đọc, deserialize, gọi save và xác nhận dữ liệu sau lưu.
+A "reading resource" log only proves one step started. Distinguish reading, deserialization, calling save, and verifying data after saving.
 
-Hạ tầng có thể phát sự kiện RepositoriesPopulatedEvent sau khi hoàn tất vòng populate. Sự kiện đó không thay thế các assertion nghiệp vụ hoặc tự chứng minh atomicity của mọi tài nguyên tham gia.
+The infrastructure may publish a RepositoriesPopulatedEvent after completing the population pass. That event does not replace business assertions or automatically prove atomicity across all participating resources.
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Repository populator hoạt động ở tầng nào và khác SQL script runner ở đâu?
-2. Vì sao _class là tên domain type, không phải tên bảng hoặc repository?
-3. Một fixture không có ID có thể gặp vấn đề gì khi nạp lại?
-4. Vì sao ID cố định không tự bảo đảm idempotency trên mọi store?
-5. Populator có tự gọi validation ở controller hoặc use case tạo sản phẩm không?
-6. Khi object thứ ba lỗi lúc ghi, có thể kết luận hai object đầu đã rollback không?
-7. Vì sao cần kiểm thử lại bằng repository thay vì chỉ nhìn log?
-8. Transaction của test method có tự rollback dữ liệu đã nạp trước đó lúc startup không?
-9. Khi nào nên dùng initializer gọi service hoặc một cơ chế migration/import khác?
-10. Cần chuẩn bị dữ liệu như thế nào để kiểm tra sort và phân trang có ý nghĩa?
+1. At which layer does a repository populator operate, and how does it differ from a SQL script runner?
+2. Why is _class a domain type name rather than a table or repository name?
+3. What issue can a fixture without IDs run into when reloaded?
+4. Why do fixed IDs not automatically guarantee idempotency across all stores?
+5. Does a populator automatically invoke controller validation or the product creation use case?
+6. When the third object fails on write, can you conclude the first two objects were rolled back?
+7. Why should you verify by querying the repository instead of only checking logs?
+8. Does a test method's transaction automatically roll back data loaded earlier at startup?
+9. When should you choose an initializer calling services or another migration/import mechanism?
+10. How should data be prepared to test sorting and pagination meaningfully?
 
-Repository populator cung cấp một cách thuận tiện để đưa dữ liệu mẫu có kiểm soát vào repository. Giá trị của nó nằm ở khả năng tái tạo một trạng thái học tập, demo hoặc kiểm thử rõ ràng, đi cùng các giả định được xác định về schema, môi trường, vòng đời lưu trữ và hành vi khi nạp lại.
+A repository populator provides a convenient way to get controlled sample data into repositories. Its value lies in reproducing a clear learning, demo, or test state, backed by explicit assumptions about schema, environment, storage lifecycle, and reload behavior.

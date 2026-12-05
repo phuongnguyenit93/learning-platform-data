@@ -1,8 +1,8 @@
-# Thay đổi @TypeAlias, thông tin kiểu và tên lớp Java trong Spring Data Couchbase
+# Changing `@TypeAlias`, Type Information, and Java Class Names in Spring Data Couchbase
 
-## 1. Vì sao đổi tên class Java có thể làm hỏng dữ liệu đã lưu?
+## 1. Why Can Renaming a Java Class Break Stored Data?
 
-Một ứng dụng Spring Data Couchbase ban đầu sử dụng entity:
+A Spring Data Couchbase application initially uses an entity:
 
 ```java
 package com.acme.learning.domain;
@@ -13,7 +13,7 @@ public class LearnerDocument {
 }
 ```
 
-Sau refactor, class chuyển sang package mới:
+After refactoring, the class moves to a new package:
 
 ```java
 package com.acme.learning.persistence.document;
@@ -24,7 +24,7 @@ public class LearnerProfileDocument {
 }
 ```
 
-Source code có thể đã compile, nhưng **document trong Couchbase không được đổi chỉ vì tên class/package đổi**. Nếu converter lưu thông tin type theo tên Java đầy đủ, document cũ có thể chứa:
+The source code may compile cleanly, yet **documents in Couchbase do not change just because a class or package name changed**. If the converter stores type metadata using the fully qualified Java class name, older documents may contain:
 
 ```json
 {
@@ -36,7 +36,7 @@ Source code có thể đã compile, nhưng **document trong Couchbase không đ�
 }
 ```
 
-Khi app mới khai báo `@TypeAlias("learner")`, document mới có thể mang:
+When the new app declares `@TypeAlias("learner")`, newly written documents may carry:
 
 ```json
 {
@@ -48,26 +48,26 @@ Khi app mới khai báo `@TypeAlias("learner")`, document mới có thể mang:
 }
 ```
 
-Tên `_class` là **minh họa cho type discriminator trong một cấu hình Spring Data Couchbase thường gặp**; type key có thể được thay đổi qua cấu hình mapping. Cần xác minh JSON/type mapper thực tế trước khi viết migration.
+The name `_class` is **illustrative of the type discriminator in a typical Spring Data Couchbase configuration**; the type key can be customized via mapping configuration. Always verify the actual JSON/type mapper configuration before writing a migration.
 
-Rủi ro:
+Risks:
 
-1. Converter không resolve được metadata trỏ đến Java class cũ đã bị xóa.
-2. Repository query có type filter theo alias mới **không chọn document còn mang tên FQCN cũ**.
-3. Nested polymorphic value vẫn chứa FQCN legacy dù root đã đổi.
-4. SDK raw JSON writer có thể ghi đè hoặc bỏ type metadata do không hiểu Spring Data.
-5. Binary cũ/mới cùng ghi làm stored type value thay đổi qua lại.
-6. Job migration không dùng CAS có thể làm mất business update xảy ra đồng thời.
+1. Converters fail to resolve metadata pointing to a deleted old Java class.
+2. Repository queries filtering by the new type alias **fail to select documents still carrying the old FQCN**.
+3. Nested polymorphic values still hold legacy FQCNs even after the root changes.
+4. SDK raw JSON writers may overwrite or drop type metadata because they do not know Spring Data conventions.
+5. Old and new binaries writing concurrently flip the stored type value back and forth.
+6. A migration job not using CAS can overwrite concurrent business updates.
 
-**Đổi `@TypeAlias`, đổi tên class hoặc package là thay đổi hợp đồng lưu trữ, không chỉ là refactor Java.**
+**Changing `@TypeAlias`, a class name, or a package is a storage-contract change, not merely a Java refactor.**
 
-Bài thuộc chương **Tiến hóa và di trú** của module `SPRING_DATA_COUCHBASE`: xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, Repository, `CouchbaseTemplate`, SQL++, bucket/scope/collection, chỉ mục, TTL, CAS, transaction và Reactive API.
+This lesson belongs to the **Evolution and Migration** chapter of the `SPRING_DATA_COUCHBASE` module: building Couchbase access layers with Spring Data document mapping, Repositories, `CouchbaseTemplate`, SQL++, buckets/scopes/collections, indexes, TTL, CAS, transactions, and Reactive APIs.
 
-### 1.1. Mục tiêu
+### 1.1. Objectives
 
-Sau bài này, người học có thể phân biệt type metadata với schemaVersion/CAS/document ID, giải thích `@TypeAlias` và mapping context, đánh giá tác động lên Repository query và nested type, thiết kế alias bền vững, rollout nhiều binary, viết migration CAS an toàn và kiểm thử các đường SDK/Template/reactive.
+After this lesson, learners can distinguish type metadata from `schemaVersion`/CAS/document IDs, explain `@TypeAlias` and mapping contexts, assess impacts on Repository queries and nested types, design durable aliases, coordinate multi-binary rollouts, write CAS-safe migrations, and test SDK/Template/reactive paths.
 
-## 2. Các định danh không được trộn lẫn
+## 2. Identifiers That Must Never Be Mixed Up
 
 ```text
 Bucket/scope/collection : learning.training.learners
@@ -75,29 +75,29 @@ Document ID             : learner::acme::learner-17
 Business documentType   : learner
 Stored type metadata    : _class = "learner"
 Schema version          : schemaVersion = 2
-CAS                     : opaque token do Couchbase quản lý
+CAS                     : opaque token managed by Couchbase
 Java class              : com.acme.learning.persistence.LearnerDocument
 ```
 
-| Giá trị | Vai trò | Có tự đổi khi rename Java class? |
+| Value | Role | Auto-updates on Java class rename? |
 | --- | --- | --- |
-| Bucket/scope/collection | Chỉ vị trí vật lý document | Không |
-| `@Id` / document key | Định danh document trong collection | Không |
-| `documentType` | Loại đối tượng nghiệp vụ | Không |
-| Stored type metadata, ví dụ `_class` | Giúp converter xác định Java type | Document cũ không tự đổi |
-| `schemaVersion` | Phiên bản cấu trúc JSON nghiệp vụ | Không |
-| CAS/`@Version` | Bảo vệ mutation khỏi stale write | Chỉ thay theo mutation |
-| Java FQCN | Định danh class trong JVM | Có khi refactor |
+| Bucket/scope/collection | Physical document location | No |
+| `@Id` / document key | Document identifier within collection | No |
+| `documentType` | Business object kind | No |
+| Stored type metadata, e.g. `_class` | Helps converter resolve Java type | Existing docs do not change |
+| `schemaVersion` | Business JSON structural version | No |
+| CAS/`@Version` | Protects mutations from stale writes | Changes only on mutation |
+| Java FQCN | Class identity in the JVM | Yes when refactored |
 
-**Alias không phải schemaVersion.** Một learner có thể giữ `_class="learner"` qua schemaVersion 1 → 2 → 3. Ngược lại, đổi FQCN thành alias có thể không thay schemaVersion nếu các field nghiệp vụ không đổi.
+**An alias is not `schemaVersion`.** A learner can keep `_class="learner"` across `schemaVersion` 1 → 2 → 3. Conversely, converting an FQCN into an alias may leave `schemaVersion` unchanged when business fields stay the same.
 
-**Alias không phải CAS.** CAS do Couchbase quản lý, dùng làm điều kiện ghi; không phải timestamp, phiên bản schema hoặc bộ đếm. Spring Data ánh xạ CAS bằng `@Version` khi đi qua đường mapping hỗ trợ.
+**An alias is not CAS.** CAS is managed by Couchbase for conditional writes; it is not a timestamp, schema version, or counter. Spring Data maps CAS via `@Version` when routed through supporting mapping paths.
 
-**Alias không phải authorization.** Query lọc type đúng vẫn phải xác thực tenant/caller và kiểm tra quyền đọc/ghi.
+**An alias is not authorization.** A query filtering the right type still must authenticate tenant/caller and verify read/write permissions.
 
-## 3. `@TypeAlias` và cách tách stored type khỏi tên Java
+## 3. `@TypeAlias` and Decoupling Stored Types From Java Names
 
-Spring Data Commons cung cấp:
+Spring Data Commons provides:
 
 ```java
 import org.springframework.data.annotation.TypeAlias;
@@ -107,9 +107,9 @@ public class LearnerDocument {
 }
 ```
 
-Với converter/type mapper hỗ trợ, alias `"learner"` có thể được lưu thay cho FQCN như `"com.acme.learning.persistence.document.LearnerDocument"`.
+With a supporting converter/type mapper, the alias `"learner"` can be stored instead of an FQCN like `"com.acme.learning.persistence.document.LearnerDocument"`.
 
-Entity minh họa:
+Illustrative entity:
 
 ```java
 package com.acme.learning.persistence.document;
@@ -139,7 +139,7 @@ public class LearnerDocument {
     private Instant updatedAt;
 
     protected LearnerDocument() {
-        // Cho Spring Data mapping.
+        // For Spring Data mapping.
     }
 
     public LearnerDocument(
@@ -147,7 +147,7 @@ public class LearnerDocument {
             String displayName) {
         if (id == null || id.isBlank() ||
             displayName == null || displayName.isBlank()) {
-            throw new IllegalArgumentException("ID hoặc tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid ID or name");
         }
 
         this.id = id;
@@ -168,7 +168,7 @@ public class LearnerDocument {
 
     public void rename(String nextName) {
         if (nextName == null || nextName.isBlank()) {
-            throw new IllegalArgumentException("Tên không hợp lệ");
+            throw new IllegalArgumentException("Invalid name");
         }
         displayName = nextName;
         updatedAt = Instant.now();
@@ -176,17 +176,17 @@ public class LearnerDocument {
 }
 ```
 
-Các annotation tách trách nhiệm:
+The annotations separate responsibilities:
 
 - `@Document`: Spring Data Couchbase entity.
-- `@TypeAlias("learner")`: stored type identity khi type mapper hỗ trợ.
-- `@Version`: CAS metadata, phục vụ optimistic locking.
-- `@Id`: document key, độc lập với alias.
-- `schemaVersion`: field JSON nghiệp vụ, không được dùng làm `@Version`.
+- `@TypeAlias("learner")`: stored type identity when supported by the type mapper.
+- `@Version`: CAS metadata for optimistic locking.
+- `@Id`: document key, independent of the alias.
+- `schemaVersion`: business JSON field; must never be used as `@Version`.
 
-### 3.1. Refactor class nhưng giữ alias
+### 3.1. Refactoring a Class While Keeping Its Alias
 
-Phiên bản cũ:
+Old version:
 
 ```java
 package com.acme.learning.domain;
@@ -197,7 +197,7 @@ public class LearnerEntity {
 }
 ```
 
-Phiên bản mới:
+New version:
 
 ```java
 package com.acme.learning.persistence;
@@ -208,25 +208,25 @@ public class LearnerDocument {
 }
 ```
 
-Vì stored identity vẫn có thể là `"learner"`, việc đổi class/package có thể không đòi rewrite toàn bộ JSON. Nhưng phải xác nhận mapping context **đã đăng ký class mới** và đọc được những document có alias hiện hành.
+Because the stored identity remains `"learner"`, changing the class or package may not require rewriting every JSON document. However, verify that the mapping context **registers the new class** and reads documents carrying the existing alias.
 
-Một annotation trên class không được scan hoặc không có trong mapping context không tự bảo đảm converter resolve được alias.
+Putting an annotation on an unscanned class absent from the mapping context does not guarantee the converter will resolve the alias.
 
-### 3.2. Chọn alias ổn định
+### 3.2. Choosing Stable Aliases
 
-Nên dùng alias có ý nghĩa lâu dài, ví dụ `learner`, `enrollment`, `course-capacity`. Tránh:
+Use aliases with durable domain meaning, such as `learner`, `enrollment`, `course-capacity`. Avoid:
 
-- Trùng alias giữa các mapped types không tương đương.
-- Alias gắn với Java package, năm phát hành hoặc tenant.
-- Dùng lại alias cũ cho type có semantics hoàn toàn mới.
-- Thay giá trị alias khi chỉ rename Java class.
-- Cho SDK/client tùy ý gửi tên class để tự materialize type.
+- Sharing the same alias across non-equivalent mapped types.
+- Embedding Java packages, release years, or tenant names in aliases.
+- Reusing an old alias for a type with completely different semantics.
+- Changing an alias value merely because a Java class was renamed.
+- Letting SDKs/clients pass arbitrary class names to instantiate types dynamically.
 
-Một alias cần được quản lý như **hợp đồng dữ liệu**, có registry/kiểm thử tương thích giữa các ứng dụng sử dụng cùng collection.
+An alias must be managed as a **data contract**, with a registry and compatibility tests across applications sharing the collection.
 
-## 4. Stored type key: `_class` chỉ là một trường hợp cấu hình
+## 4. Stored Type Key: `_class` Is Only One Configuration
 
-Trong ví dụ:
+In the example:
 
 ```json
 {
@@ -237,58 +237,58 @@ Trong ví dụ:
 }
 ```
 
-- `_class` là field JSON có ý nghĩa với mapping framework khi được cấu hình như vậy.
-- CAS là metadata bên ngoài JSON body, không phải `_class`.
-- `META(d).id` trong SQL++ là document ID, không phải stored type.
-- `schemaVersion` cho biết layout JSON; alias cho biết Java type identity.
-- `documentType` do business quản lý, có thể trùng chuỗi alias nhưng vai trò khác nhau.
+- `_class` is a JSON field recognized by the mapping framework when configured that way.
+- CAS is external metadata outside the JSON body, not `_class`.
+- `META(d).id` in SQL++ is the document ID, not the stored type.
+- `schemaVersion` describes the JSON layout; the alias identifies the Java type.
+- `documentType` is business-managed; it may match the alias string, yet serves a different role.
 
-Nếu dự án đổi type key từ `_class` thành `kind` thông qua custom mapper, query/migration hard-code `_class` có thể sai. **Đổi tên type key và đổi giá trị alias là hai migration khác nhau**; tránh gộp nếu không cần.
+If a project renames the type key from `_class` to `kind` via a custom mapper, queries/migrations hardcoding `_class` will break. **Renaming the type key and changing alias values are two separate migrations**; avoid combining them unnecessarily.
 
-### 4.1. Thêm annotation không rewrite document legacy
+### 4.1. Adding an Annotation Does Not Rewrite Legacy Documents
 
 ```java
 @TypeAlias("learner")
 ```
 
-không thực hiện một mutation tới Couchbase. Document đã lưu FQCN vẫn giữ giá trị ấy cho tới khi writer/migration có chủ đích ghi lại.
+executes no mutation against Couchbase. Documents already storing an FQCN keep that value until a writer or migration deliberately rewrites them.
 
-## 5. Mapping context và khả năng resolve type
+## 5. Mapping Context and Type Resolution
 
-Khi đọc alias, converter phải biết alias thuộc Java type nào. Entity cần được mapping context nhận diện qua cấu hình quét entity, initial entity set, repository domain types hoặc cơ chế phù hợp với dependency.
+When reading an alias, the converter must know which Java type corresponds to it. Entities must be discovered by the mapping context via entity scanning configuration, initial entity sets, repository domain types, or whatever mechanism matches your dependency version.
 
-Giả sử:
+Suppose:
 
 ```text
 learning-service:
-  @TypeAlias("learner") LearnerDocument đã đăng ký.
+  @TypeAlias("learner") LearnerDocument is registered.
 
 analytics-service:
-  Chỉ dùng LearnerSummary DTO.
-  Không đăng ký subtype LearnerDocument trong context.
+  Uses only LearnerSummary DTO.
+  Does not register the LearnerDocument subtype in its context.
 ```
 
-Không thể suy luận analytics-service sẽ deserialize một nested object có alias `"learner"` đúng như learning-service chỉ vì chúng cùng dùng Spring Data.
+You cannot assume `analytics-service` will deserialize a nested object with alias `"learner"` the same way `learning-service` does simply because both use Spring Data.
 
-### 5.1. Reflection không thay integration test
+### 5.1. Reflection Does Not Replace Integration Tests
 
 ```java
 TypeAlias typeAlias =
     LearnerDocument.class.getAnnotation(TypeAlias.class);
 ```
 
-chỉ chứng minh annotation có mặt. Cần integration test:
+only proves the annotation is present on the class. You need integration tests that:
 
-1. Khởi động đúng Spring Data Couchbase context.
-2. Save entity.
-3. Dùng SDK GET raw body để kiểm tra stored key/value.
-4. Đọc lại qua Repository và Template.
-5. Query theo business field để kiểm tra type filter.
-6. Đọc nested subtype khi có polymorphic field.
+1. Boot the actual Spring Data Couchbase context.
+2. Save the entity.
+3. Call SDK GET on the raw body to inspect stored keys/values.
+4. Read it back via Repository and Template.
+5. Query by business fields to verify type filtering.
+6. Read nested subtypes when polymorphic fields exist.
 
-## 6. Repository query và bộ lọc type
+## 6. Repository Queries and Type Filters
 
-Spring Data Couchbase có cơ chế entity-selection và type filter trong các phiên bản tương ứng, thường được dùng như:
+Spring Data Couchbase provides entity-selection and type-filtering mechanisms in supporting versions, commonly written as:
 
 ```java
 import java.util.List;
@@ -305,9 +305,9 @@ public interface LearnerRepository
 }
 ```
 
-Đoạn trên minh họa ý định dùng SpEL entity selection/type filtering do framework hỗ trợ; cần kiểm tra syntax/SQL++ thực tế với dependency đang chạy.
+This snippet illustrates the intent of using framework-supported SpEL entity selection/type filtering; verify exact syntax and generated SQL++ against your deployed dependency.
 
-Nếu query cuối cùng tương đương:
+If the resulting query is equivalent to:
 
 ```sql
 SELECT META(d).id AS documentId,
@@ -317,44 +317,44 @@ WHERE d._class = "learner"
   AND d.tenantId = $tenantId;
 ```
 
-thì document mang giá trị `_class="com.acme.learning.domain.LearnerDocument"` **không khớp filter**, dù document vẫn tồn tại.
+then a document carrying `_class="com.acme.learning.domain.LearnerDocument"` **does not match the filter**, even though the document exists.
 
-Câu SQL++ trên là **minh họa hiện tượng**, không phải SQL++ mà framework được hứa sinh chính xác. Phần SELECT alias metadata, type filter và tên keyspace trong thực tế phụ thuộc mapping/version.
+The SQL++ above **illustrates the phenomenon**, not exact SQL++ promised by the framework. Actual metadata SELECT aliases, type filters, and keyspace names depend on your mapping configuration and version.
 
-### 6.1. Hai lỗi khác nhau: materialize và query selection
+### 6.1. Two Distinct Failures: Materialization vs. Query Selection
 
-- **Mapping failure:** reader tìm thấy K nhưng converter không resolve được stored type.
-- **Query filtering failure:** SQL++ query không chọn K vì filter theo type alias mới.
+- **Mapping failure:** the reader finds K, but the converter cannot resolve the stored type.
+- **Query filtering failure:** the SQL++ query omits K because it filters by the new type alias.
 
-Do đó phải test cả `findById` lẫn derived/custom query. KV GET trực tiếp có thể thấy body dù repository query không trả row; ngược lại raw SQL++ có thể trả row nhưng converter Java không materialize được.
+Therefore, test both `findById` and derived/custom queries. Direct KV GET may see a body while a repository query returns zero rows; conversely, raw SQL++ may return a row that the Java converter fails to materialize.
 
-### 6.2. Index cũng có thể phụ thuộc discriminator
+### 6.2. Indexes Can Also Depend on the Discriminator
 
 ```sql
 CREATE INDEX idx_learner_type_tenant
 ON `learning`.`training`.`learners`(_class, tenantId);
 ```
 
-Index hoặc partial index cũ có thể chỉ phù hợp FQCN legacy. Trong rollout, đo `EXPLAIN`/latency với cả alias cũ và mới; không xóa index legacy khi vẫn còn reader/job phụ thuộc.
+Existing indexes or partial indexes may only target the legacy FQCN. During rollout, inspect `EXPLAIN` plans and latency for both old and new aliases; never drop legacy indexes while readers or jobs still depend on them.
 
-## 7. Ma trận rủi ro khi refactor
+## 7. Refactoring Risk Matrix
 
-| Thay đổi | Stored metadata | Rủi ro | Hướng xử lý |
+| Change | Stored metadata | Risk | Mitigation |
 | --- | --- | --- | --- |
-| Đổi package/class, giữ alias ổn định | `learner` | Mapping context/type registration | Test read/write; không nhất thiết rewrite |
-| Đổi class khi chưa có alias | FQCN cũ | Không resolve được old class | Reader bridge + migration |
-| Thêm `@TypeAlias` sau nhiều năm | FQCN và alias cùng tồn tại | Mixed stored identity | Expand–migrate–contract |
-| Đổi giá trị alias | Alias cũ còn trong database | Query/mapping không nhận | Migration metadata |
-| Đổi type key | Hai key metadata qua thời kỳ | Converter nhìn sai nơi | Custom mapper/reader |
-| Đổi class nested subtype | Type metadata nested cũ | Root đọc được, child lỗi | Inventory nested và test |
-| Gộp/tách entity type | Nhiều alias/collection | Ambiguous hoặc mất thông tin | Transform + transaction/workflow |
-| Đổi scope/collection | Khác keyspace | Truy cập sai document | Copy/cutover riêng |
+| Rename package/class, keep stable alias | `learner` | Mapping context/type registration | Test read/write; rewrite not required |
+| Rename class when no alias existed | Old FQCN | Cannot resolve old class | Bridge reader + migration |
+| Add `@TypeAlias` after years | FQCN and alias coexist | Mixed stored identities | Expand–migrate–contract |
+| Change alias value | Old alias remains in database | Queries/mapping miss or fail | Metadata migration |
+| Change type key | Two metadata keys across eras | Converter inspects wrong key | Custom mapper/reader |
+| Rename nested subtype class | Old nested type metadata | Root reads ok, child fails | Inventory nested paths and test |
+| Merge/split entity types | Multiple aliases/collections | Ambiguity or data loss | Transform + transaction/workflow |
+| Change scope/collection | Different keyspace | Accessing wrong document | Separate copy/cutover |
 
-Đừng đổi alias, schemaVersion, document ID và collection trong cùng một phát hành nếu không có kế hoạch migration/rollback đầy đủ.
+Do not change alias, `schemaVersion`, document ID, and collection in the same release without a complete migration and rollback plan.
 
-## 8. Polymorphism: root type đúng nhưng nested type vẫn có thể sai
+## 8. Polymorphism: A Valid Root Type Can Still Fail on Nested Types
 
-Một document enrollment có thể chứa property khai báo theo interface hoặc abstract class:
+An enrollment document may contain a property declared via an interface or abstract class:
 
 ```java
 public interface NotificationChannel {
@@ -371,9 +371,9 @@ public record SmsChannel(String phone)
 }
 ```
 
-Đây là ví dụ cấu trúc Java; yêu cầu của converter về đăng ký mapped type, nested polymorphism và constructor phụ thuộc entity model cùng Spring Data version. Không phải mọi nested object đều bắt buộc mang discriminator nếu declared type đã đủ rõ.
+This illustrates the Java structure; converter requirements for registering mapped types, nested polymorphism, and constructors depend on your entity model and Spring Data version. Not every nested object requires a discriminator when the declared type is unambiguous.
 
-Trong một object graph có thể tồn tại:
+Inside an object graph, you might encounter:
 
 ```json
 {
@@ -386,38 +386,38 @@ Trong một object graph có thể tồn tại:
 }
 ```
 
-Nếu chỉ đổi root alias `"enrollment"` nhưng refactor `EmailChannel`, converter vẫn có thể lỗi tại nested property. Do đó phải kiểm kê và kiểm thử type information ở những path lồng nhau cần metadata, bao gồm list/map, abstract/interface properties và subclass.
+If you only convert the root alias to `"enrollment"` while refactoring `EmailChannel`, the converter can still fail on the nested property. Inventory and test type metadata at every nested path that carries discriminators, including lists/maps, abstract/interface properties, and subclasses.
 
-**Không** chạy search-and-replace mọi chuỗi giống FQCN trong JSON: có những field chứa tên class vì mục đích logging/config, không phải type discriminator của converter.
+**Never** blindly search-and-replace every FQCN-like string in JSON: some fields store class names for logging or configuration rather than converter type discriminators.
 
-### 8.1. Không materialize class tùy ý từ dữ liệu
+### 8.1. Never Instantiate Arbitrary Classes From Data
 
-Tránh dùng `Class.forName(rawTypeFromJson)` với chuỗi type không đáng tin cậy rồi tự khởi tạo object. Hãy dùng các type được mapper đăng ký và allowlist của ứng dụng. Unknown alias phải được nhận diện/quarantine có chủ đích.
+Avoid passing untrusted type strings from JSON to `Class.forName(rawTypeFromJson)` to instantiate objects dynamically. Restrict resolution to mapper-registered types and an application allowlist. Unknown aliases must be flagged/quarantined intentionally.
 
-## 9. Khi nào thật sự cần đổi alias?
+## 9. When Do You Actually Need to Change an Alias?
 
-Nếu class đã có alias ổn định, thường **giữ nguyên alias** khi rename Java class là lựa chọn ít rủi ro hơn.
+If a class already has a stable alias, **keeping the existing alias** when renaming the Java class is usually the lowest-risk choice.
 
-Chỉ cân nhắc đổi alias khi có lý do dữ liệu rõ, ví dụ:
+Consider changing an alias only for clear data-driven reasons, such as:
 
-- Alias cũ trùng giữa nhiều mapped types.
-- Alias mang ý nghĩa sai hoặc bị sử dụng cho hai loại document khác nhau.
-- Cần chuẩn hóa registry giữa các service đang dùng chung dữ liệu.
-- Mô hình business type thực sự đổi và có migration tương ứng.
+- The old alias collides across multiple mapped types.
+- The alias is misleading or was overloaded for two distinct document types.
+- Standardizing an alias registry across services sharing data.
+- The business domain type genuinely changed with a corresponding migration.
 
-| Tình huống | Hướng ưu tiên |
+| Scenario | Preferred direction |
 | --- | --- |
-| Rename class, alias cũ ổn định | Giữ alias, test mapping context mới |
-| Rename class khi đang lưu FQCN | Reader bridge + backfill metadata |
-| Thêm alias lần đầu cho dữ liệu nhiều năm | Giữ khả năng đọc FQCN cho đến khi migrate |
-| Đổi alias chỉ vì sở thích đặt tên | Cân nhắc không đổi |
-| Đổi type key của mapper | Migration riêng, không nhập nhằng với đổi value |
-| Tách một type thành nhiều entity | Converter/data transform + transaction khi cần |
-| Chuyển collection | Copy/cutover, không chỉ sửa type key |
+| Rename class, old alias is stable | Keep alias; test new mapping context |
+| Rename class while storing FQCN | Bridge reader + metadata backfill |
+| Add alias for the first time on multi-year data | Retain FQCN read support until migrated |
+| Change alias purely for naming taste | Consider keeping it unchanged |
+| Change mapper type key | Separate migration; do not conflate with changing alias value |
+| Split one type into multiple entities | Converter/data transform + transactions if needed |
+| Move collections | Copy/cutover, not just editing the type key |
 
-## 10. Case study: từ FQCN legacy sang alias ổn định
+## 10. Case Study: From Legacy FQCN to a Stable Alias
 
-Document legacy:
+Legacy document:
 
 ```json
 {
@@ -430,7 +430,7 @@ Document legacy:
 }
 ```
 
-Document đích:
+Target document:
 
 ```json
 {
@@ -443,105 +443,105 @@ Document đích:
 }
 ```
 
-**schemaVersion giữ nguyên 1**, bởi ví dụ này chỉ đổi stored type metadata. Nếu đồng thời đổi business layout (ví dụ tên phẳng thành nested profile), cần một phép migration schema khác có validation/test riêng.
+**`schemaVersion` stays 1**, because this example only updates stored type metadata. If business layout also changes (e.g., flat name to nested profile), run a separate schema migration with its own validation and tests.
 
-Quy ước:
+Convention:
 
 ```text
 LEGACY  : _class = "com.acme.learning.domain.LearnerEntity"
 CURRENT : _class = "learner"
-UNKNOWN : _class MISSING, NULL hoặc không thuộc allowlist
+UNKNOWN : _class MISSING, NULL, or not in allowlist
 ```
 
-Mục tiêu rollout:
+Rollout goals:
 
-1. Reader bridge hiểu LEGACY và CURRENT.
-2. Writer mới chỉ ghi CURRENT sau khi toàn bộ reader cần thiết đã tương thích.
-3. Backfill LEGACY → CURRENT bằng CAS.
-4. UNKNOWN đưa vào quarantine/điều tra, không suy đoán.
-5. Contract chỉ sau khi hết legacy và có rollback target an toàn.
+1. Bridge readers understand both LEGACY and CURRENT.
+2. New writers emit only CURRENT after all required readers are compatible.
+3. Backfill LEGACY → CURRENT with CAS.
+4. Quarantine/investigate UNKNOWN values without guessing.
+5. Contract only after zero legacy remains and a safe rollback target exists.
 
-### 10.1. Một annotation không tạo multi-alias mapping mặc định
+### 10.1. One Annotation Does Not Automatically Create Multi-Alias Mapping
 
-Không nên giả định `@TypeAlias("learner")` sẽ tự hiểu **nhiều FQCN/alias lịch sử** cùng map vào một Java class. Tùy phiên bản và yêu cầu, có thể:
+Do not assume `@TypeAlias("learner")` automatically maps **multiple historical FQCNs/aliases** onto one Java class. Depending on version and requirements, you can:
 
-- Giữ tạm class/mapping legacy.
-- Viết custom type mapper hoặc reading converter.
-- Dùng SDK raw JSON adapter với allowlist type.
-- Dùng SQL++ projection để inventory và đọc read-only.
-- Copy sang collection mới khi thay đổi cấu trúc lớn.
+- Temporarily retain legacy classes/mappings.
+- Implement a custom type mapper or reading converter.
+- Use an SDK raw JSON adapter with a type allowlist.
+- Use SQL++ projections for inventory and read-only views.
+- Copy to a new collection when structural changes are large.
 
-Custom converter phải được test với ID/CAS, subtype, discriminator, dữ liệu sai kiểu và writer path. Một read-only DTO không phải persistence entity đủ dữ liệu để save.
+Custom converters must be tested with ID/CAS, subtypes, discriminators, mistyped fields, and write paths. A read-only DTO is not a complete persistence entity ready for save.
 
-## 11. Expand–migrate–contract cho stored type metadata
+## 11. Expand–Migrate–Contract for Stored Type Metadata
 
 ```mermaid
 flowchart TD
-    A["Inventory stored alias/FQCN và consumers"] --> B["Expand: reader hiểu legacy + current"]
-    B --> C["Test Repository query, mapping, subtype"]
-    C --> D["Đổi writer sang canonical alias"]
-    D --> E["Backfill type metadata có CAS"]
-    E --> F{"Còn legacy docs hoặc writer cũ?"}
-    F -->|Có| G["Scan/reconcile, tiếp tục batch"]
+    A["Inventory stored aliases/FQCNs and consumers"] --> B["Expand: reader understands legacy + current"]
+    B --> C["Test Repository queries, mapping, subtypes"]
+    C --> D["Switch writers to canonical alias"]
+    D --> E["Backfill type metadata with CAS"]
+    E --> F{"Remaining legacy docs or old writers?"}
+    F -->|Yes| G["Scan/reconcile, continue batches"]
     G --> E
-    F -->|Không| H["Contract: bỏ legacy mapping/query/index"]
-    H --> I["Giữ rollback target đọc được alias mới"]
+    F -->|No| H["Contract: drop legacy mappings/queries/indexes"]
+    H --> I["Keep rollback target able to read new alias"]
 ```
 
-### 11.1. Expand: kiểm kê và triển khai reader trước
+### 11.1. Expand: Inventory and Deploy Readers First
 
-Trước khi ghi type metadata mới:
+Before writing new type metadata:
 
-1. Xác định type key thực tế trong JSON, kể cả custom mapper.
-2. Đếm FQCN/alias ở root và các nested paths có polymorphism.
-3. Liệt kê Repository, Template, SDK, SQL++, reactive readers/writers.
-4. Liệt kê query có `#{#n1ql.filter}`, hard-coded alias hoặc partial index.
-5. Chặn SDK writer tự do upsert document body cũ.
-6. Kiểm tra job nền, consumer, client offline và rollback binary.
-7. Triển khai reader bridge trên các service có thể đọc document mới.
-8. Chạy integration tests trên dữ liệu legacy/current/unknown type.
+1. Confirm the actual type key in JSON, including custom mappers.
+2. Count FQCNs/aliases at root and across nested polymorphic paths.
+3. Inventory Repository, Template, SDK, SQL++, and reactive readers/writers.
+4. Inventory queries with `#{#n1ql.filter}`, hardcoded aliases, or partial indexes.
+5. Stop SDK writers from freely upserting old document bodies.
+6. Audit background jobs, consumers, offline clients, and rollback binaries.
+7. Deploy bridge readers to every service that may read new documents.
+8. Run integration tests over legacy, current, and unknown type data.
 
-Chỉ khi mọi reader còn chạy đã hiểu CURRENT (hoặc có cutover window được kiểm soát) mới bật writer canonical alias.
+Only when all running readers understand CURRENT (or within a controlled cutover window) should you turn on canonical-alias writes.
 
-### 11.2. Migrate: bảo vệ dữ liệu khi cập nhật metadata
+### 11.2. Migrate: Protect Data When Updating Metadata
 
 ```text
-SQL++ query tìm ID legacy
+SQL++ query finds legacy IDs
         |
         v
-KV GET raw JSON và CAS mới nhất
+KV GET latest raw JSON and CAS
         |
         v
-Kiểm tra old type, documentType, tenant, keyspace
+Verify old type, documentType, tenant, keyspace
         |
         v
-Chỉ sửa stored type metadata trên JSON đầy đủ
+Update only stored type metadata on full JSON
         |
         v
-KV REPLACE với CAS và policy giữ TTL
+KV REPLACE with CAS and TTL preservation policy
         |
         +-- success: checkpoint
-        +-- CAS mismatch: GET mới, revalidate và retry có giới hạn
+        +-- CAS mismatch: fresh GET, revalidate, bounded retry
         +-- timeout: reconcile
         +-- not found: lifecycle policy
 ```
 
-Nếu cả app writer và migration đều tuân CAS, job không thể im lặng ghi đè body mới hơn từ snapshot cũ. Nhưng nếu còn worker SDK upsert không điều kiện, dữ liệu vẫn có thể bị hạ cấp sau migration.
+If both application writers and migration honor CAS, the job cannot silently overwrite newer bodies from stale snapshots. However, if an unguarded SDK writer still performs unconditional upserts, it can downgrade the alias after migration.
 
-### 11.3. Contract: bằng chứng cần có
+### 11.3. Contract: Required Evidence
 
-- Không còn document legacy sau scan và đối soát theo index/plan đã xác minh.
-- Không còn writer tạo lại giá trị legacy.
-- Nested subtype metadata đã kiểm kê.
-- Query/index mới đúng và không còn consumer phụ thuộc type cũ.
-- Các binary được phép rollback vẫn hiểu canonical alias.
-- Có runbook cho unknown metadata phát sinh sau cutover.
+- Zero legacy documents remain after verified index/plan scans and reconciliation.
+- No writers remain that recreate legacy values.
+- Nested subtype metadata has been inventoried.
+- New queries/indexes work and no consumers depend on the old type.
+- Permitted rollback binaries still understand the canonical alias.
+- A runbook exists for any unknown metadata appearing after cutover.
 
-Không suy ra COUNT=0 là đủ nếu query dùng index bỏ qua MISSING hoặc một writer cũ có thể sinh legacy document sau đó.
+Never conclude `COUNT=0` is enough if the query uses an index that skips MISSING values or if an old writer can still recreate legacy documents afterward.
 
-## 12. SQL++ dùng để inventory thay vì che dữ liệu legacy
+## 12. Using SQL++ for Inventory Rather Than Masking Legacy Data
 
-Query thống kê stored value:
+Query to summarize stored values:
 
 ```sql
 SELECT d._class AS storedType,
@@ -551,9 +551,9 @@ WHERE d.documentType = "learner"
 GROUP BY d._class;
 ```
 
-Cần nhìn cả type key MISSING/NULL và document type khác nếu cùng collection. Query trên chỉ đúng khi `_class` là type key thực tế và bộ lọc `documentType` bao phủ legacy data.
+Inspect MISSING/NULL type keys and other document types if sharing the collection. The query above is accurate only when `_class` is the real type key and the `documentType` filter covers all legacy data.
 
-Query tìm ID ứng viên:
+Query to find candidate IDs:
 
 ```sql
 SELECT RAW META(d).id
@@ -562,26 +562,26 @@ WHERE d._class = $legacyType
   AND d.documentType = "learner";
 ```
 
-Bind `$legacyType` thành FQCN legacy được xác nhận; không nối giá trị người dùng vào statement. Tên bucket/scope/collection cần cố định theo cấu hình/allowlist.
+Bind `$legacyType` to the verified legacy FQCN; never concatenate user input into the statement. Keep bucket/scope/collection names fixed via configuration/allowlists.
 
-**Query trả ID ứng viên chứ không khóa document.** Trước mutation, GET lại body + CAS và kiểm tra stored type.
+**Queries return candidate IDs without locking documents.** Before mutating, re-fetch body + CAS via KV GET and verify the stored type.
 
-### 12.1. MISSING và NULL có thể bị bỏ sót
+### 12.1. MISSING and NULL Can Be Missed
 
-Một query `WHERE d._class = "learner"` chỉ tìm CURRENT, không cho biết bao nhiêu document có:
+A query `WHERE d._class = "learner"` finds only CURRENT; it does not tell you how many documents have:
 
-- Legacy FQCN khác nhau.
+- Different legacy FQCNs.
 - `_class IS MISSING`.
 - `_class IS NULL`.
-- Type metadata sai kiểu.
-- Nested subtype FQCN.
-- Document khác type cùng collection.
+- Mistyped type metadata.
+- Legacy nested subtype FQCNs.
+- Other document types in the same collection.
 
-Định nghĩa index có thể khiến document thiếu field không được bao phủ như mong đợi. Kiểm tra `EXPLAIN`, index và dữ liệu mẫu thực tế.
+Index definitions can omit documents missing the indexed field. Inspect `EXPLAIN`, index definitions, and real sample documents.
 
-### 12.2. Cẩn thận với OFFSET
+### 12.2. Be Careful With OFFSET
 
-Backfill đang làm tập legacy nhỏ đi:
+Backfills shrink the legacy set as they run:
 
 ```sql
 SELECT RAW META(d).id
@@ -590,9 +590,9 @@ WHERE d._class = $legacyType
 LIMIT 100 OFFSET 100;
 ```
 
-Sau khi page đầu được đổi sang CURRENT, OFFSET trên tập legacy thu hẹp có thể **bỏ qua document**. Hãy cân nhắc keyset pagination/partition ID có checkpoint hoặc scan lặp đến khi writer legacy đã dừng.
+Once the first page flips to CURRENT, applying OFFSET on the shrinking legacy set can **skip documents**. Prefer keyset pagination / ID partitioning with checkpoints, or repeat scans until legacy writers stop.
 
-Ví dụ keyset minh họa (cần index và plan phù hợp):
+Illustrative keyset example (requires a matching index and query plan):
 
 ```sql
 SELECT RAW META(d).id
@@ -603,15 +603,15 @@ ORDER BY META(d).id
 LIMIT $batchSize;
 ```
 
-Nếu có writer cũ tạo ID legacy nhỏ hơn cursor, pass đó vẫn có thể bỏ sót; cần pass đối soát cuối.
+If an older writer creates a legacy document with an ID smaller than the cursor, that pass may miss it; schedule a final reconciliation sweep.
 
-### 12.3. Query consistency không phải CAS
+### 12.3. Query Consistency Is Not CAS
 
-Scan consistency giúp chọn mức visibility của index theo contract API, nhưng một writer vẫn có thể thay document sau SELECT. Chỉ mutation có CAS cuối mới bảo vệ job khỏi ghi đè một snapshot stale.
+Scan consistency controls index visibility per API contract, yet another writer can modify a document immediately after SELECT. Only a final CAS-guarded mutation protects the job from overwriting a stale snapshot.
 
-## 13. SDK migration một document có CAS
+## 13. Single-Document SDK Migration With CAS
 
-Ví dụ Java SDK với type key đã xác nhận là `_class`:
+Java SDK example assuming the confirmed type key is `_class`:
 
 ```java
 import com.couchbase.client.java.Collection;
@@ -643,18 +643,18 @@ public final class LearnerAliasMigration {
         }
         if (!LEGACY.equals(storedType)) {
             throw new IllegalArgumentException(
-                "Stored type không thuộc allowlist");
+                "Stored type is not in allowlist");
         }
 
         if (!"learner".equals(body.getString("documentType"))) {
-            throw new IllegalArgumentException("Không phải learner");
+            throw new IllegalArgumentException("Not a learner");
         }
         if (!documentId.startsWith("learner::")) {
             throw new IllegalArgumentException(
-                "ID nằm ngoài namespace migration");
+                "ID is outside migration namespace");
         }
 
-        // Giữ field nghiệp vụ và schemaVersion; chỉ đổi type.
+        // Preserve business fields and schemaVersion; update only type.
         body.put("_class", CURRENT);
 
         learners.replace(
@@ -669,17 +669,17 @@ public final class LearnerAliasMigration {
 }
 ```
 
-Chính sách:
+Policies:
 
-- Keyspace đến từ cấu hình tin cậy; prefix ID không phải kiểm tra authorization đầy đủ.
-- Chỉ đổi LEGACY sang CURRENT, không suy đoán unknown alias.
-- Giữ full body và field chưa biết thay vì dựng JSON partial.
-- Không tự gán `schemaVersion=2` nếu cấu trúc nghiệp vụ không đổi.
-- CAS lấy từ chính GET đã đọc body.
-- Preserve expiry khi nghiệp vụ yêu cầu và SDK/version hỗ trợ; phải test TTL.
-- Nếu CAS mismatch, đọc lại chứ không lấy CAS mới rồi dùng body cũ.
+- Keyspaces come from trusted configuration; an ID prefix alone is not complete authorization.
+- Convert only LEGACY to CURRENT; never guess unknown aliases.
+- Preserve the full body and unknown fields instead of building partial JSON.
+- Do not bump `schemaVersion=2` if the business layout did not change.
+- Take CAS from the exact GET that read the body.
+- Preserve expiry when required by business rules and supported by the SDK/version; always test TTL.
+- On CAS mismatch, re-read rather than fetching a new CAS for the old body.
 
-### 13.1. Retry có giới hạn và revalidate
+### 13.1. Bounded Retries and Revalidation
 
 ```java
 import com.couchbase.client.core.error.CasMismatchException;
@@ -694,40 +694,40 @@ public boolean migrateWithRetry(String id) {
             if (attempt == maxAttempts) {
                 throw conflict;
             }
-            // Production: backoff, jitter, tổng deadline.
+            // Production: backoff, jitter, overall deadline.
         }
     }
 
-    throw new IllegalStateException("Không thể tới nhánh này");
+    throw new IllegalStateException("Unreachable branch");
 }
 ```
 
-Method minh họa thuộc cùng class với `migrateOnce`. Mỗi lượt lại GET, kiểm tra type/ID/tenant rồi replace có CAS. Timeout không rõ commit hoặc document đã xóa phải được xử lý khác CAS conflict.
+This example method belongs to the same class as `migrateOnce`. Each attempt re-fetches via GET, re-checks type/ID/tenant, and replaces with CAS. Commit-ambiguous timeouts or deleted documents must be handled differently from CAS conflicts.
 
-### 13.2. Timeline khi app writer chen giữa
+### 13.2. Timeline When an App Writer Interleaves
 
 ```mermaid
 sequenceDiagram
     participant M as Migration
     participant A as Application Writer
     participant C as Couchbase
-    M->>C: GET K, type legacy
+    M->>C: GET K, legacy type
     C-->>M: body v0, CAS c0
     A->>C: SAVE K, CAS c0
     C-->>A: OK, CAS c1
     M->>C: REPLACE type=current, body v0, CAS c0
     C-->>M: CasMismatchException
-    M->>C: GET mới
+    M->>C: Fresh GET
     C-->>M: body v1, CAS c1
 ```
 
-Vì không có CAS khớp, migration không làm mất update của A. Nếu SDK writer khác dùng upsert không điều kiện sau migration, vẫn có thể hạ cấp alias; cần chính sách cho **mọi writer**.
+Because CAS does not match, migration never overwrites A's update. However, if another SDK writer runs an unconditional upsert after migration, it can still downgrade the alias; enforce the concurrency contract across **all writers**.
 
-## 14. Sub-document mutation: chỉ sửa metadata path, nhưng đừng bỏ CAS
+## 14. Sub-Document Mutations: Patch Only the Metadata Path, Keep CAS
 
-Nếu mục tiêu chỉ là đổi một type field trong JSON, có thể dùng sub-document API thay vì ghi lại toàn body. Tuy nhiên, nếu migration đã GET để kiểm tra documentType, schema và stored type thì mutation cuối vẫn phải bảo vệ **cùng snapshot**.
+When the goal is purely changing one type field in JSON, sub-document operations can avoid rewriting the whole body. Still, if migration ran GET to verify `documentType`, schema, and stored type, the final mutation must protect **that same snapshot**.
 
-Ví dụ SDK (giả định nằm trong class có `learners`, `LEGACY`, `CURRENT`):
+SDK example (assumes a class holding `learners`, `LEGACY`, `CURRENT`):
 
 ```java
 import java.util.List;
@@ -739,10 +739,10 @@ var observed = learners.get(documentId);
 var body = observed.contentAsObject();
 
 if (!LEGACY.equals(body.getString("_class"))) {
-    throw new IllegalStateException("Không phải legacy type");
+    throw new IllegalStateException("Not legacy type");
 }
 if (!"learner".equals(body.getString("documentType"))) {
-    throw new IllegalStateException("Không phải learner");
+    throw new IllegalStateException("Not a learner");
 }
 
 learners.mutateIn(
@@ -751,9 +751,9 @@ learners.mutateIn(
     mutateInOptions().cas(observed.cas()));
 ```
 
-Đoạn trên không là file Java độc lập: biến `learners`, `documentId` và constants phải có sẵn. Cần xác minh tùy chọn preserve expiry/durability phù hợp khi dùng `mutateIn`.
+The snippet above is not a standalone Java file: `learners`, `documentId`, and constants must exist in scope. Verify appropriate expiry-preservation and durability options when using `mutateIn`.
 
-Không có CAS:
+Without CAS:
 
 ```java
 learners.mutateIn(
@@ -761,21 +761,21 @@ learners.mutateIn(
     List.of(MutateInSpec.upsert("_class", CURRENT)));
 ```
 
-là một contract **khác**: có thể thay type sau khi reader đã quan sát một version cũ, hoặc ghi vào document đã được ứng dụng khác đổi sang loại không còn thuộc migration. Không chọn chỉ vì payload nhỏ.
+represents a **different** contract: it can flip the type after a reader observed an older version, or mutate a document that another app already changed to an unrelated kind. Do not drop CAS merely for a smaller payload.
 
-### 14.1. Multi-spec trên một document
+### 14.1. Multi-Spec on a Single Document
 
-Nếu type metadata xuất hiện ở hai path được xác nhận thuộc cùng document, một `mutateIn` multi-spec có thể thay các path ấy nguyên tử ở cấp document. Nhưng nếu path thiếu/sai type hoặc thuộc tính nested không phải metadata Spring Data, mutation cần được xử lý theo schema/mapper cụ thể.
+If type metadata appears at two verified paths inside the same document, a multi-spec `mutateIn` can update those paths atomically at the document level. However, if a path is missing/mistyped or belongs to a nested property unrelated to Spring Data metadata, handle mutations according to your exact schema/mapper rules.
 
-**Sub-document không tạo transaction trên hai document khác nhau**, và không tự xử lý lệnh di trú đã được gửi lại sau timeout.
+**Sub-document operations do not form a transaction across two different documents**, nor do they resolve retried migration commands after timeouts.
 
-### 14.2. Có cần migrate cả nested type không?
+### 14.2. Do Nested Types Also Need Migration?
 
-Chỉ khi nested metadata thực tế chứa legacy value được converter dùng. Việc update root `_class` và nested `notificationChannel._class` có thể cần quy tắc riêng cho từng loại object; không chạy một script cập nhật mọi thuộc tính có tên `_class` mà không xác định ý nghĩa.
+Only when nested metadata actually holds a legacy value used by converters. Updating root `_class` and nested `notificationChannel._class` may need distinct rules per object type; never run a blind script rewriting every property named `_class` without verifying meaning.
 
-## 15. Nhiều writer cùng document: Repository, Template và SDK
+## 15. Multiple Writers on One Document: Repository, Template, and SDK
 
-Khi Repository dùng entity có `@Version`, một lần save có thể tạo CAS mới. SDK migration cũng tạo CAS mới dù chỉ đổi type metadata.
+When a Repository saves an entity with `@Version`, each save updates CAS. An SDK migration also updates CAS even if it only touches type metadata.
 
 ```mermaid
 sequenceDiagram
@@ -785,50 +785,50 @@ sequenceDiagram
     R->>C: GET learner K
     C-->>R: body v0, CAS c0
     M->>C: GET learner K
-    C-->>M: type legacy, CAS c0
+    C-->>M: legacy type, CAS c0
     M->>C: REPLACE type=learner, CAS c0
     C-->>M: OK, CAS c1
-    R->>C: SAVE entity đã đọc, @Version c0
+    R->>C: SAVE loaded entity, @Version c0
     C-->>R: Optimistic conflict
-    Note over R,C: Repository stale không ghi đè type metadata mới
+    Note over R,C: Stale Repository does not overwrite new type metadata
 ```
 
-Một Repository đang giữ entity từ trước migration có thể bị optimistic conflict sau khi job đổi `_class`. Đó là cơ chế bảo vệ hợp lý. Nếu dùng retry cho command, phải đọc lại toàn bộ entity và chạy lại business validation; **không reset `@Version` hoặc đổi sang upsert để ép save**.
+A Repository holding an entity loaded before migration may hit an optimistic locking conflict after the job updates `_class`. That protection is intentional. When retrying the command, reload the entire entity and rerun business validation; **never clear `@Version` or switch to upsert to force a save**.
 
-### 15.1. SDK upsert không CAS có thể phá migration
+### 15.1. Unconditional SDK Upserts Can Break Migration
 
-Lịch trình khác:
+Another interleaving:
 
 ```text
-T0 SDK writer cũ GET K, type=FQCN, CAS c0
+T0 Old SDK writer GET K, type=FQCN, CAS c0
 T1 Migration REPLACE type=learner, CAS c0 -> c1
-T2 SDK writer cũ UPSERT body cũ không CAS -> c2, type lại là FQCN
+T2 Old SDK writer UPSERT old body without CAS -> c2, type reverts to FQCN
 ```
 
-Migration báo thành công nhưng type bị hạ cấp sau đó. Không thể giải quyết triệt để chỉ bằng tăng retry job; phải chuyển/đình chỉ writer cũ, hoặc bảo đảm mọi writer hiểu và tuân storage contract.
+Migration reports success, yet the alias is downgraded moments later. Increasing migration retries cannot fix this; retire or update old writers so every writer honors the storage contract.
 
-### 15.2. Template entity save không bao trùm mọi API khác
+### 15.2. Template Entity Save Does Not Cover Every API
 
-`CouchbaseTemplate.save(entity)` có thể đi qua Spring Data mapping và optimistic locking của entity versioned, nhưng custom/fluent update, SDK access hoặc SQL++ UPDATE do ứng dụng viết có thể có semantics khác.
+`CouchbaseTemplate.save(entity)` can use Spring Data mapping and optimistic locking on versioned entities, whereas custom/fluent updates, direct SDK calls, or application-written SQL++ UPDATEs can have different semantics.
 
-Từng đường ghi phải trả lời:
+Every write path must answer:
 
-| Câu hỏi | Tại sao? |
+| Question | Why? |
 | --- | --- |
-| Có dùng đúng bucket/scope/collection và key? | Cùng ID khác collection là document khác |
-| Đường đọc có materialize alias cũ/mới? | Tránh lỗi type mapper |
-| Entity có CAS trong `@Version`? | Tránh stale update |
-| Mutation cuối có gửi CAS? | Tránh time-of-check/time-of-use |
-| Có reserialize toàn body không? | Tránh mất unknown fields/type metadata |
-| Writer có tự hạ cấp alias? | Tránh hồi quy sau backfill |
-| Có giữ TTL, durability? | Tránh thay đổi lifecycle ngoài ý muốn |
-| Query có filter alias? | Tránh dữ liệu “biến mất” khi search |
+| Does it target the exact bucket/scope/collection and key? | Same ID in another collection is a different document |
+| Does the read path materialize both old and new aliases? | Prevents type-mapper failures |
+| Does the entity hold CAS in `@Version`? | Prevents stale updates |
+| Does the final mutation pass CAS? | Prevents time-of-check/time-of-use races |
+| Does it serialize the full body? | Prevents dropping unknown fields/type metadata |
+| Can the writer downgrade the alias? | Prevents regressions after backfill |
+| Does it honor TTL and durability? | Prevents unintended lifecycle changes |
+| Do queries filter by alias? | Prevents documents from “disappearing” in search |
 
-Không suy luận “đã dùng Spring Data” có nghĩa mọi native SQL++ hay SDK mutation tự dùng `@Version`.
+Never assume “we use Spring Data” implies native SQL++ statements or SDK mutations automatically enforce `@Version`.
 
-## 16. Reader bridge: chỉ nhận stored type trong allowlist
+## 16. Bridge Reader: Accept Only Stored Types in an Allowlist
 
-Một compatibility reader có thể đọc raw JSON bằng SDK khi Spring Data converter không còn resolve FQCN cũ. Nó kiểm tra type metadata trước khi tạo một **read model** chuẩn.
+A compatibility reader can inspect raw JSON via the SDK when Spring Data converters can no longer resolve old FQCNs. It checks type metadata before building a canonical **read model**.
 
 ```java
 import com.couchbase.client.java.json.JsonObject;
@@ -855,11 +855,11 @@ public final class LearnerTypeCompatibilityReader {
 
         if (!legacy && !current) {
             throw new IllegalArgumentException(
-                "Stored type không được hỗ trợ");
+                "Unsupported stored type");
         }
 
         if (!"learner".equals(body.getString("documentType"))) {
-            throw new IllegalArgumentException("Không phải learner");
+            throw new IllegalArgumentException("Not a learner");
         }
 
         String tenant = body.getString("tenantId");
@@ -870,7 +870,7 @@ public final class LearnerTypeCompatibilityReader {
             id == null || id.isBlank() ||
             name == null || name.isBlank()) {
             throw new IllegalArgumentException(
-                "Thiếu field bắt buộc của learner");
+                "Missing required learner field");
         }
 
         return new LearnerView(tenant, id, name, legacy);
@@ -878,39 +878,39 @@ public final class LearnerTypeCompatibilityReader {
 }
 ```
 
-Ví dụ này xử lý **type identity**, chưa phải converter đầy đủ cho schemaVersion v1/v2. Nếu business schema thay đổi cùng lúc, cần thêm bước normalize theo `schemaVersion` có validation riêng. Reader không được tự giả định class cũ có layout giống class mới nếu dữ liệu thực tế khác.
+This example handles **type identity**, not full `schemaVersion` v1/v2 conversion. If the business schema changed at the same time, add `schemaVersion`-aware normalization with explicit validation. Readers must never assume an old class shares the exact same field layout as the new class if real data differs.
 
-### 16.1. Đừng save `LearnerView` như entity
+### 16.1. Never Save `LearnerView` as an Entity
 
 ```text
-SDK GET -> LearnerView chỉ để hiển thị
+SDK GET -> LearnerView for display only
                 |
                 v
-         dựng entity partial rồi save   [SAI]
+         build partial entity and save   [WRONG]
 ```
 
-View không mang đủ field, CAS, type metadata, expiry. Nếu service cần cập nhật, phải đọc full body/metadata và dùng write adapter có CAS, hoặc dùng Spring Data entity mapping đã được kiểm chứng.
+The view lacks full fields, CAS, type metadata, and expiry. If the service needs to mutate the document, read the full body/metadata and write via a CAS-safe adapter or verified Spring Data entity mapping.
 
-### 16.2. Compatibility layer cần bảo vệ tenant
+### 16.2. Compatibility Layers Must Enforce Tenant Isolation
 
 ```java
 LearnerView view =
     LearnerTypeCompatibilityReader.from(rawBody);
 
 if (!trustedTenantId.equals(view.tenantId())) {
-    throw new SecurityException("Sai tenant");
+    throw new SecurityException("Wrong tenant");
 }
 ```
 
-Việc document có type `"learner"` không cấp quyền cho caller. Khi chọn key từ request, kiểm soát cả tenant trong key và body/canonical ID policy.
+Having type `"learner"` grants no caller privileges. When keys derive from requests, enforce tenant checks on both key construction and document body/canonical ID policy.
 
-### 16.3. Unknown type không nên bị downcast
+### 16.3. Unknown Types Must Never Be Downcast
 
-Nếu reader gặp `_class="learner-v3"` hoặc một FQCN bất ngờ, không được tự coi đó là `learner` rồi serialize lại body. Đây có thể là version tương lai hoặc document khác; cách xử lý nên là unsupported/quarantine/read-only theo contract.
+If a reader encounters `_class="learner-v3"` or an unexpected FQCN, never treat it as `learner` and re-serialize the body. It may be a future version or an unrelated document; treat it as unsupported, quarantined, or read-only per contract.
 
-## 17. Reactive SDK: cập nhật metadata có CAS mà không block
+## 17. Reactive SDK: Non-Blocking Metadata Updates With CAS
 
-Reactive migration giữ nguyên các nguyên tắc đọc–kiểm tra–ghi. Ví dụ với Java SDK Reactive Collection:
+Reactive migrations follow the same read–validate–write discipline. Reactive Couchbase Java SDK example:
 
 ```java
 import java.time.Duration;
@@ -950,7 +950,7 @@ public final class ReactiveLearnerAliasMigration {
                                 body.getString("documentType"))) {
                             return Mono.error(
                                 new IllegalArgumentException(
-                                    "Stored type không hỗ trợ"));
+                                    "Unsupported stored type"));
                         }
 
                         body.put("_class", CURRENT);
@@ -971,117 +971,117 @@ public final class ReactiveLearnerAliasMigration {
 }
 ```
 
-Đây là pipeline có **tối đa hai retry sau lần đầu**, chưa có kiểm soát concurrency batch/deadline toàn request. Nó cố tình retry chỉ CAS mismatch và làm lại toàn bộ GET→validate→replace.
+This pipeline executes **at most two retries after the initial attempt** and does not yet include batch concurrency bounds or an overall request deadline. It intentionally retries only `CasMismatchException` and re-runs the full GET → validate → replace cycle.
 
-Nếu dùng `Flux.flatMap` hàng nghìn ID, phải giới hạn concurrency/batch size. Không chạy migration Reactive vô hạn với một document hot key; không đặt email, payment hoặc side effect ngoài database trong nhánh có thể resubscribe.
+When processing thousands of IDs with `Flux.flatMap`, bound concurrency and batch sizes. Never run unbounded Reactive retries against a hot key, and never place email, payment, or non-database side effects inside a block that can resubscribe.
 
-### 17.1. Không bắt mọi lỗi thành alias legacy
+### 17.1. Never Swallow Errors as Legacy Aliases
 
-Sai:
+Wrong:
 
 ```java
 return migration.migrate(id)
     .onErrorReturn(true);
 ```
 
-Đoạn này biến lỗi permission, malformed JSON, wrong type, not-found hay timeout thành một kết quả trông như migration thành công. Cần phân loại lỗi và lưu metric/queue xử lý.
+This turns authorization failures, malformed JSON, wrong types, not-found errors, and timeouts into fake migration successes. Classify errors properly and emit metrics or route to a dead-letter/review queue.
 
-## 18. TTL, durability và document hết hạn
+## 18. TTL, Durability, and Expired Documents
 
-Một lần replace type metadata cũng là mutation. Nếu SDK/options có thể thay đổi expiry, document có TTL có thể bị kéo dài hoặc rút ngắn vòng đời ngoài ý muốn.
+Replacing type metadata is still a mutation. If SDK calls or options alter expiry, documents with TTLs can have their lifetimes unintentionally extended or shortened.
 
-Vì vậy cần:
+Therefore:
 
-- Kiểm tra tài liệu/phiên bản SDK của `preserveExpiry(true)` cho `replace` hoặc option phù hợp với `mutateIn`.
-- Test document có TTL ngắn, dài và không có TTL.
-- Không “hồi sinh” document đã hết hạn bằng cách fallback sang upsert.
-- Đánh giá bucket/scope/collection max-TTL policy và retention rule.
-- Không để migration vi phạm yêu cầu xóa dữ liệu hoặc tombstone lifecycle.
+- Verify SDK documentation and version behavior for `preserveExpiry(true)` on `replace` or equivalent options on `mutateIn`.
+- Test documents with short TTLs, long TTLs, and no TTL.
+- Never “resurrect” an expired document by falling back to upsert.
+- Evaluate bucket/scope/collection max-TTL policies and retention rules.
+- Ensure migration never violates deletion requests or tombstone lifecycles.
 
 ```text
-T0 Migration GET K -> body cũ, CAS c0
-T1 K hết TTL / bị xóa
-T2 REPLACE K với CAS c0 -> not-found hoặc lỗi theo API
+T0 Migration GET K -> old body, CAS c0
+T1 K expires via TTL / is deleted
+T2 REPLACE K with CAS c0 -> not-found or API error
 ```
 
-Đây không nhất thiết là CAS mismatch. Không reset `@Version` thành null để tạo document mới nếu công việc là update-only.
+This is not necessarily a CAS mismatch. Never clear `@Version` to null to recreate a document when the operation is update-only.
 
-### 18.1. CAS không thay durability
+### 18.1. CAS Does Not Replace Durability
 
-CAS bảo vệ stale write; durability quy định mức xác nhận lưu/nhân bản theo SLA và API. Việc chuyển type metadata thành công theo CAS không tự nói rằng mọi replica đã có trạng thái đó ở mức durability mong muốn.
+CAS prevents stale writes; durability specifies persistence/replication guarantees per SLA and API. A successful CAS metadata update does not by itself mean every replica holds that state at your required durability level.
 
-## 19. Xử lý lỗi và outcome không rõ
+## 19. Error Handling and Ambiguous Outcomes
 
-| Lỗi | Ngữ nghĩa | Cách xử lý |
+| Error | Semantics | Handling |
 | --- | --- | --- |
-| `CasMismatchException` | Phiên bản đã đọc thay đổi | GET mới, đánh giá lại, retry có giới hạn |
-| Spring `OptimisticLockingFailureException` | Entity stale theo mapping | Không save body cũ; đọc lại/merge hoặc báo conflict |
-| `DocumentNotFoundException` | Document biến mất, TTL/xóa/sai keyspace | Policy lifecycle, không tự insert |
-| Unknown alias / type key sai | Không nhận diện stored type | Quarantine/compatibility rule |
-| Nested subtype mapping error | Child type metadata không giải mã được | Kiểm tra object graph/converter |
-| SQL++ query không thấy row | Type filter/index/visibility có thể sai | Kiểm tra raw KV và SQL++ predicate |
-| Permission/authorization | Caller không được phép | Không retry như CAS |
-| Timeout/ambiguous outcome | Có thể mutation đã commit | Reconcile thay vì suy đoán fail |
-| Validation sai schema | Data contract không đúng | Repair/quarantine có giám sát |
+| `CasMismatchException` | Read version changed | Fresh GET, revalidate, bounded retry |
+| Spring `OptimisticLockingFailureException` | Entity stale per mapping | Never save stale body; reload/merge or report conflict |
+| `DocumentNotFoundException` | Document vanished, TTL/deleted/wrong keyspace | Follow lifecycle policy; do not auto-insert |
+| Unknown alias / wrong type key | Stored type unrecognized | Quarantine / compatibility rule |
+| Nested subtype mapping error | Child type metadata cannot decode | Inspect object graph/converters |
+| SQL++ query misses row | Type filter/index/visibility issue | Compare raw KV against SQL++ predicates |
+| Permission/authorization | Caller not allowed | Never retry like CAS |
+| Timeout/ambiguous outcome | Mutation may have committed | Reconcile instead of assuming failure |
+| Schema validation error | Data contract mismatch | Supervised repair/quarantine |
 
-### 19.1. Ambiguous timeout không xử lý như CAS mismatch
+### 19.1. Do Not Treat Ambiguous Timeouts Like CAS Mismatches
 
-Giả sử migration replace đã thành công nhưng network mất phản hồi:
+Suppose a migration replace succeeded on the server, yet the response was lost on the network:
 
 ```text
 T0 GET K legacy CAS c0
 T1 REPLACE K type=current CAS c0
-T2 Server có thể đã commit, CAS c1
+T2 Server may have committed, CAS c1
 T3 Client timeout
 ```
 
-Khi đó có thể đọc lại:
+Re-read the document:
 
-1. Nếu type hiện hành đã là CURRENT và body hợp lệ → mục tiêu metadata migration đạt.
-2. Nếu vẫn là LEGACY → cân nhắc thử lại sau validation.
-3. Nếu UNKNOWN/đã bị xóa → điều tra theo policy.
-4. Nếu còn writer cũ có thể hạ cấp type, chưa được tuyên bố hoàn thành chỉ từ một lần check.
+1. If the stored type is now CURRENT and the body is valid → metadata migration goal achieved.
+2. If still LEGACY → consider retrying after validation.
+3. If UNKNOWN or deleted → investigate per policy.
+4. If old writers can still downgrade the type, do not declare completion from a single check.
 
-**Idempotent target state** giúp job chạy lại, nhưng không thay nhu cầu reconciliation sau timeout khi nhiều writer hoạt động.
+An **idempotent target state** makes jobs re-runnable, yet does not eliminate the need for post-timeout reconciliation while multiple writers are active.
 
-## 20. Rolling deployment và ma trận binary–metadata
+## 20. Rolling Deployment and Binary–Metadata Matrix
 
-| Binary | Đọc FQCN legacy | Đọc alias mới | Ghi FQCN | Ghi alias |
+| Binary | Read legacy FQCN | Read new alias | Write FQCN | Write alias |
 | --- | --- | --- | --- | --- |
-| A1 legacy | Có | Không bảo đảm | Có | Không |
-| A2 bridge | Có | Có | Chỉ khi contract chuyển tiếp cho phép | Có |
-| A3 alias-only | Không bảo đảm | Có | Không | Có |
+| A1 legacy | Yes | Not guaranteed | Yes | No |
+| A2 bridge | Yes | Yes | Only if transition contract allows | Yes |
+| A3 alias-only | Not guaranteed | Yes | No | Yes |
 
-Thứ tự nên là:
+Recommended sequence:
 
-1. Deploy A2 reader bridge đến mọi nơi cần đọc.
-2. Xác nhận A1 writer không còn hoạt động hoặc đã được chặn hạ cấp.
-3. Chuyển writer sang alias đích.
-4. Backfill document legacy có CAS, giám sát unknown values.
-5. Khi mọi doc/writer đã current, cân nhắc A3.
-6. Chỉ bỏ compatibility khi rollback target còn đọc được alias mới.
+1. Deploy A2 bridge readers everywhere reads happen.
+2. Confirm A1 writers have stopped or are blocked from downgrading.
+3. Switch writers to the target alias.
+4. Backfill legacy documents with CAS while monitoring unknown values.
+5. Once all docs and writers are current, consider deploying A3.
+6. Remove compatibility code only when rollback targets can still read the new alias.
 
-**Đọc tương thích không đồng nghĩa ghi tương thích.** Một A2 có thể read cả hai nhưng một writer A1 vẫn upsert body FQCN cũ lên document đã migrate.
+**Compatible reads do not equal compatible writes.** An A2 instance can read both shapes while an A1 writer still upserts old FQCN bodies onto migrated documents.
 
-### 20.1. Rollback code khác rollback data
+### 20.1. Code Rollback Differs From Data Rollback
 
-Sau khi đã ghi `_class="learner"`, rollback về binary A1 chỉ hiểu FQCN có thể làm ứng dụng không đọc được dữ liệu. Rollback an toàn cần:
+Once `_class="learner"` has been written, rolling back to A1 (which only knows the FQCN) can render data unreadable. Safe rollback requires:
 
-- Một target binary vẫn hỗ trợ alias mới; hoặc
-- Kế hoạch down-migration đã được chứng minh, có điều kiện CAS và không mất dữ liệu; hoặc
-- Cutover/routing tạm thời để tránh reader không tương thích.
+- A rollback binary that still supports the new alias; or
+- A proven, CAS-guarded, lossless down-migration plan; or
+- Temporary traffic routing to avoid incompatible readers.
 
-Không được mặc định đổi alias ngược là vô hại khi Java class/business schema đã thay đổi. Có thể không tồn tại phép đảo ngược chính xác nếu một entity đã được tách/ghép.
+Never assume flipping the alias back is harmless when Java classes or business schemas have also changed. Exact inverse conversions may not exist if entities were split or merged.
 
-### 20.2. Kế hoạch dự phòng sau deploy
+### 20.2. Post-Deploy Contingency Plan
 
-Cần feature flag tắt write-new-alias và dừng backfill, dashboard số document theo type value, script kiểm kê read-only, runbook xử lý unknown alias, snapshot/backup và phương án khôi phục được kiểm chứng.
+Maintain feature flags to disable write-new-alias and pause backfill, dashboards tracking document counts by type value, read-only inventory scripts, runbooks for unknown aliases, and tested backups/snapshots with recovery procedures.
 
-Không cố “sửa nóng” bằng cách xóa `_class` khỏi JSON để Repository đọc lại nếu mapping contract chưa được thử nghiệm.
+Never attempt a “hotfix” by deleting `_class` from JSON so Repositories can read again unless that mapping contract has been thoroughly tested.
 
-## 21. Migration có nhiều document hoặc thay đổi collection
+## 21. Multi-Document Migrations or Collection Moves
 
-Nếu chỉ sửa type metadata trong một document, CAS hoặc subdocument mutation có CAS có thể đủ. Nhưng khi refactor còn tách learner thành profile/preferences:
+When only updating type metadata in a single document, CAS or CAS-guarded sub-document mutations suffice. Yet when refactoring splits a learner into profile and preferences:
 
 ```text
 learner::acme::learner-17
@@ -1090,51 +1090,51 @@ learner-profile::acme::learner-17
 learner-preferences::acme::learner-17
 ```
 
-CAS trên document gốc không đảm bảo hai insert ở collection mới cùng commit. Cần phân biệt:
+CAS on the original document does not ensure both inserts in the new collections commit together. Distinguish:
 
-- **Một document:** CAS/mutateIn theo business guard.
-- **Nhiều document trong một transaction boundary:** Couchbase distributed ACID transactions khi được hỗ trợ.
-- **Nhiều hệ thống ngoài Couchbase:** saga, outbox, reconciliation và downstream idempotency.
+- **Single document:** CAS / `mutateIn` with business guards.
+- **Multiple documents within one transaction boundary:** Couchbase distributed ACID transactions where supported.
+- **Multiple systems beyond Couchbase:** sagas, outbox, reconciliation, and downstream idempotency.
 
-Không assume một SDK KV call ngoài transaction context tự tham gia transaction chỉ vì cùng Java method; phải dùng API transaction-aware được hỗ trợ.
+Never assume a raw SDK KV call outside the transaction context joins the transaction just because it lives in the same Java method; use supported transaction-aware APIs.
 
-### 21.1. Transaction callback có thể được chạy lại
+### 21.1. Transaction Callbacks Can Re-Run
 
-Không gửi email, gọi payment gateway hoặc tạo operation ID mới trong callback có thể retry. Giữ ID ổn định cho logical migration/operation, ghi outbox trong transaction nếu cần phát event sau commit.
+Never send emails, invoke payment gateways, or generate new operation IDs inside a retryable callback. Keep a stable ID for the logical migration/operation, and write to an outbox within the transaction when events must fire after commit.
 
-## 22. Tác động đến API và cache
+## 22. Impact on APIs and Caches
 
-Một API public không nên trả raw `_class` hoặc FQCN Java cho client chỉ để hỗ trợ front-end, trừ khi đó là một contract đã được thiết kế cẩn thận. Exposing type metadata trói chặt public API vào nội bộ persistence, gây thêm gánh nặng khi refactor.
+A public API should not expose raw `_class` or Java FQCNs to clients merely for front-end convenience unless it is a deliberately designed contract. Exposing persistence type metadata couples public APIs to internal classes and complicates future refactoring.
 
-Cache/read model có thể chứa dữ liệu được serialize từ entity cũ. Sau rename:
+Caches and read models may hold data serialized from old entity types. After renaming:
 
-- Cache codec có thể vẫn phụ thuộc Java class name.
-- Message/event serializer có thể chứa type discriminator riêng.
-- Client offline có thể gửi payload cũ.
-- Search index/ETL cũng có thể lưu FQCN.
+- Cache codecs may still depend on the Java class name.
+- Message/event serializers may embed separate type discriminators.
+- Offline clients may send older payloads.
+- Search indexes or ETL pipelines may also store FQCNs.
 
-Đây là các **hợp đồng khác** với Couchbase type mapper. Không tự đồng nhất chúng; hãy kiểm kê đầy đủ và migrate theo từng boundary.
+These are **distinct contracts** from the Couchbase type mapper. Never conflate them; inventory every boundary and migrate each systematically.
 
-## 23. Bảo mật và giới hạn của type metadata
+## 23. Security and Boundaries of Type Metadata
 
-Type metadata không thay kiểm tra authorization, schema validation hoặc data retention:
+Type metadata never replaces authorization checks, schema validation, or data retention:
 
-- Không nhận arbitrary Java class name từ client làm alias được chấp nhận.
-- Không dùng class name để suy quyền tenant.
-- Không log raw JSON có PII khi converter thất bại.
-- Không cho migration chạy sang collection khác vì một document chứa field type lạ.
-- Không tự động tạo lại document bị xóa/hết TTL.
-- Không dùng alias như khóa idempotency; mỗi logical operation vẫn cần ID phù hợp.
+- Never accept arbitrary Java class names from clients as valid aliases.
+- Never infer tenant permissions from class names.
+- Never log raw JSON containing PII when converters fail.
+- Never allow migrations to cross into wrong collections just because a document carries an unfamiliar type field.
+- Never automatically recreate deleted or TTL-expired documents.
+- Never use an alias as an idempotency key; every logical operation still needs a proper operation ID.
 
-Một adapter an toàn phải kết hợp allowlist type, xác minh business identity, kiểm tra tenant và CAS cho mutation cập nhật.
+A safe adapter combines a type allowlist, business identity checks, tenant verification, and CAS on updating mutations.
 
-## 24. Integration test: chứng minh Spring Data lưu và đọc alias đúng
+## 24. Integration Tests: Proving Spring Data Writes and Reads the Right Alias
 
-Unit test chỉ nhìn annotation không thể đảm bảo stored type, converter hay repository query đúng. Hãy dùng Couchbase thật trong môi trường test, với cùng dependency/cấu hình type mapper như ứng dụng.
+Unit tests inspecting annotations alone cannot prove stored types, converters, or repository queries work properly. Test against a real Couchbase instance with the exact dependencies and type-mapper configuration used by the application.
 
-### 24.1. Test A — ghi entity mới có canonical alias
+### 24.1. Test A — Writing a New Entity With the Canonical Alias
 
-Khung JUnit 5 minh họa:
+Illustrative JUnit 5 skeleton:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1143,8 +1143,8 @@ import org.junit.jupiter.api.Test;
 
 class LearnerAliasIntegrationTest {
 
-    // Fixture test thật cần inject repository và SDK Collection
-    // trỏ cùng bucket/scope/collection, cleanup dữ liệu sau test.
+    // Real test fixtures must inject the repository and SDK Collection
+    // pointing to the same bucket/scope/collection, with test cleanup.
     private LearnerRepository repository;
     private com.couchbase.client.java.Collection sdkCollection;
 
@@ -1159,7 +1159,7 @@ class LearnerAliasIntegrationTest {
         var observed = sdkCollection.get(id);
         var raw = observed.contentAsObject();
 
-        // Assertion dưới đây áp dụng cho cấu hình type key "_class".
+        // Assertion below applies when the type key is configured as "_class".
         assertEquals("learner", raw.getString("_class"));
 
         var loaded = repository.findById(id).orElseThrow();
@@ -1169,49 +1169,49 @@ class LearnerAliasIntegrationTest {
 }
 ```
 
-Đây là **khung tích hợp**, chưa có Spring bootstrapping/index/cleanup. Assertion về `_class` cần sửa nếu project cấu hình type key khác. Kiểm tra không chỉ annotation mà **giá trị JSON thực tế sau save**.
+This is an **integration skeleton** without Spring bootstrapping, index setup, or cleanup. Adjust the `_class` assertion if your project configures a different type key. Verify not just annotations, but the **actual stored JSON after saving**.
 
-### 24.2. Test B — document legacy có thể đọc như thế nào?
+### 24.2. Test B — How Can Legacy Documents Be Read?
 
-Bước setup:
+Setup steps:
 
-1. Dùng SDK insert raw JSON learner có stored type = FQCN cũ.
-2. Chạy Repository `findById`.
-3. Chạy derived/custom Repository query theo `tenantId`.
-4. Chạy raw SQL++/SDK GET kiểm tra document thực sự tồn tại.
-5. Ghi nhận rõ **mapping failure** hay **query-filter failure**.
-6. Sau khi triển khai reader bridge, lặp lại và assert theo hợp đồng.
+1. Use the SDK to insert raw learner JSON with stored type = old FQCN.
+2. Run Repository `findById`.
+3. Run derived/custom Repository queries by `tenantId`.
+4. Run raw SQL++ / SDK GET to verify the document truly exists.
+5. Classify clearly whether failures are **mapping failures** or **query-filter failures**.
+6. After adding the bridge reader, repeat and assert against the contract.
 
-Không mặc định `findById` và query có kết quả giống nhau; chúng có đường đọc khác nhau.
+Never assume `findById` and queries behave identically; they follow different read paths.
 
-Nếu Repository query chưa hỗ trợ FQCN, test có thể **cố tình chứng minh row legacy không được chọn** trước migration, rồi test lại sau khi thêm compatibility hoặc backfill. Một test chỉ assert query trả `0` không đủ để nói document đã xóa.
+If Repository queries do not yet support the FQCN, tests can **intentionally prove legacy rows are skipped** prior to migration, then re-test after adding compatibility or backfilling. A test asserting only `0` rows returned is never proof that the document was deleted.
 
-### 24.3. Test C — rename Java class không đổi alias
+### 24.3. Test C — Renaming a Java Class Without Changing the Alias
 
-Nếu có thể giữ một fixture document có `_class="learner"` tạo bởi binary trước:
+When you can retain a fixture document with `_class="learner"` produced by the previous binary:
 
-1. Load fixture bằng binary/class mới.
-2. Assert data fields đúng.
-3. Assert `@Version`/CAS đã nạp.
-4. Save một thay đổi hợp lệ bằng Repository.
-5. SDK GET lại, kiểm tra vẫn giữ canonical alias và unknown fields theo contract.
-6. Lặp lại với query filter/type discriminator trong collection thực.
+1. Load the fixture with the new binary/class.
+2. Assert business data fields match.
+3. Assert `@Version`/CAS was populated.
+4. Save a valid edit via the Repository.
+5. Call SDK GET again and verify the canonical alias and unknown fields remain intact per contract.
+6. Repeat using filtered/type-discriminated queries on a live collection.
 
-Đặc biệt nên chạy test này trong CI sau các pull request thay package/class hoặc nâng dependency Spring Data Couchbase.
+Run this test in CI especially on pull requests that move packages/classes or upgrade Spring Data Couchbase versions.
 
-## 25. Integration test migration: CAS không được làm mất cập nhật
+## 25. Migration Integration Tests: CAS Must Not Drop Concurrent Updates
 
-Một bài test mang tính xác định:
+A deterministic test flow:
 
-1. SDK insert learner raw JSON legacy.
-2. Migration GET snapshot c0 nhưng chưa ghi.
-3. Writer khác GET/replace document với CAS c0, sửa displayName, tạo c1.
-4. Migration cố REPLACE body cũ đã đổi alias với CAS c0.
-5. Kỳ vọng `CasMismatchException`.
-6. Migration đọc mới c1 và thử lại.
-7. GET cuối: alias canonical, **displayName từ writer mới còn nguyên**, schemaVersion không tự thay đổi.
+1. SDK inserts raw legacy learner JSON.
+2. Migration GETs snapshot c0 without writing yet.
+3. Another writer GET/replaces the document with CAS c0, updates `displayName`, producing c1.
+4. Migration attempts REPLACE of the old body with the updated alias using CAS c0.
+5. Expect `CasMismatchException`.
+6. Migration re-reads c1 and retries.
+7. Final GET: canonical alias, **the new writer's `displayName` is intact**, and `schemaVersion` did not change unintentionally.
 
-Mã minh họa kiểm tra stale mutation:
+Illustrative code testing the stale mutation guard:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1271,83 +1271,83 @@ class AliasCasRaceIntegrationTest {
 }
 ```
 
-Test này kiểm tra **attempt stale bị chặn**; bước retry chuyển alias sang canonical là một case riêng. Fixture cần tạo key sạch, cleanup và giới hạn chạy trong môi trường thử nghiệm. Không dùng `upsert` không CAS cho mutation cuối của test race vì nó sẽ thay đổi điều đang kiểm tra.
+This test verifies **the stale attempt is blocked**; the subsequent retry migrating the alias to canonical is a separate test case. Fixtures must generate isolated keys, clean up afterward, and run only in test environments. Never use CAS-less `upsert` in the final mutation of a race test, as that defeats what is being tested.
 
-### 25.1. Test D — type metadata nested
+### 25.1. Test D — Nested Type Metadata
 
-Tạo document `enrollment` có nested channel legacy. Test ít nhất:
+Create an `enrollment` document with a legacy nested channel. Test at least:
 
-- Root alias đã canonical nhưng nested class name cũ.
-- Reader bridge hoặc custom converter đọc đúng subtype nếu được hỗ trợ.
-- Khi nested migration hoàn tất, converter mới materialize đúng `EmailChannel`/`SmsChannel`.
-- Unknown nested subtype được từ chối/ghi metric, không tự chọn một class khác.
-- Một list có nhiều subtype không bị mất phần tử khi ghi.
-- Test converter không chỉ assert root `_class`.
+- Canonical root alias paired with an old nested class name.
+- Bridge reader or custom converter reading the subtype properly where supported.
+- Once nested migration completes, new converters materialize `EmailChannel`/`SmsChannel` cleanly.
+- Unknown nested subtypes are rejected/metered rather than mapped to a random class.
+- Lists containing multiple subtypes lose no elements on write.
+- Converter tests check more than just root `_class`.
 
-### 25.2. Test E — alias collision
+### 25.2. Test E — Alias Collision
 
-Trong test mapping context, cố tình tạo hai mapped types dùng cùng alias để nhận biết kết quả mapping không được tin cậy. Không cần dựng một môi trường production sai alias. Mục tiêu là đưa quy tắc **alias unique** thành kiểm tra cấu hình/review chứ không dựa vào trí nhớ của lập trình viên.
+In mapping-context tests, intentionally declare two mapped types sharing the same alias to verify the ambiguous mapping fails or is caught. Never test this against production. The goal is enforcing **alias uniqueness** via configuration checks and code review rather than developer memory.
 
-### 25.3. Test F — cùng ID nhưng khác collection
+### 25.3. Test F — Same ID in a Different Collection
 
-Tạo một learner có ID K trong collection A và một document khác cũng có ID K trong collection B. Xác minh migration job cấu hình vào A chỉ sửa A. Một kết quả thành công trên sai collection là lỗi nghiêm trọng hơn một CAS mismatch bình thường.
+Create a learner with ID K in collection A and another document with ID K in collection B. Verify a migration job targeting A modifies only A. A “successful” update on the wrong collection is far worse than an ordinary CAS mismatch.
 
 ### 25.4. Test G — TTL
 
-Tạo document legacy với expiry:
+Create a legacy document with an expiry:
 
-- Chạy migration có CAS/preserve expiry.
-- Kiểm tra thời gian hết hạn không thay đổi ngoài biên độ test.
-- Cho document hết hạn giữa GET và REPLACE, xác minh update-only không hồi sinh.
-- Không coi việc `schemaVersion`/alias đã đúng là lý do kéo dài retention.
+- Run CAS migration with preserve-expiry enabled.
+- Verify expiration remains within test tolerance.
+- Let the document expire between GET and REPLACE, confirming update-only logic does not resurrect it.
+- Never treat correcting `schemaVersion`/alias as justification to extend retention.
 
-### 25.5. Ma trận regression
+### 25.5. Regression Matrix
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to verify |
 | --- | --- |
-| Save entity có `@TypeAlias` | Raw type value đúng |
-| Read canonical alias | Materialize đúng class |
-| Read FQCN legacy | Bridge xử lý hoặc lỗi có policy rõ |
-| Derived query với old/new type | Không bỏ sót document trong giai đoạn hỗ trợ |
-| Custom `@Query` có `#{#n1ql.filter}` | Type filter và index phù hợp |
-| FQCN class đổi package | Stored alias ổn định vẫn đọc được |
-| Đổi alias từ `learner` sang alias khác | Có plan migration, không đổi source đơn thuần |
-| Unknown root type | Không downcast mù |
-| Nested legacy subtype | Mapping/convert được xác nhận |
-| Two classes same alias | Phát hiện collision |
-| SDK JSON thiếu type metadata | Không ghi đè bằng entity sai |
-| SDK raw writer upsert stale body | Test đối chứng lost update/downgrade |
-| CAS conflict trong migration | Không mất business update |
-| Timeout không rõ outcome | Reconcile bằng GET/new state |
-| TTL hết hạn | Không tự insert lại |
-| Sai tenant hoặc collection | Không mutate document ngoài phạm vi |
-| Reader bridge rollback | Đọc canonical alias khi quay lại binary bridge |
-| Reactive pipeline retry | GET mới, không lặp side effect |
-| Move/split document | Atomicity/workflow được kiểm chứng |
-| Index query chỉ thấy một alias | Xác định filter/plan thay vì báo data loss |
+| Save entity with `@TypeAlias` | Exact raw stored type value |
+| Read canonical alias | Materializes expected class |
+| Read legacy FQCN | Bridge handles or errors per explicit policy |
+| Derived queries with old/new types | No documents skipped during support window |
+| Custom `@Query` with `#{#n1ql.filter}` | Matching type filter and index |
+| FQCN class moves packages | Stable stored alias still loads cleanly |
+| Change alias from `learner` to another alias | Full migration plan, not just source edits |
+| Unknown root type | Never blindly downcast |
+| Legacy nested subtype | Mapping/conversion verified |
+| Two classes with same alias | Collision detected |
+| SDK JSON missing type metadata | Not overwritten by wrong entity |
+| Raw SDK writer upserts stale body | Control test for lost updates/downgrades |
+| CAS conflict during migration | Business updates preserved |
+| Commit-ambiguous timeout | Reconciled via GET / current state |
+| Expired TTL | Never re-inserted automatically |
+| Wrong tenant or collection | Out-of-scope docs never mutated |
+| Bridge reader rollback | Reads canonical alias when reverted to bridge binary |
+| Reactive pipeline retry | Fresh GET, no duplicated side effects |
+| Move/split document | Atomicity/workflow verified |
+| Index query sees only one alias | Diagnose filter/plan rather than assuming data loss |
 
-**Đừng chỉ kiểm tra exception.** Cần đọc body cuối và xác minh các field chưa sửa vẫn đúng.
+**Do not assert exceptions alone.** Inspect the final stored body and confirm untouched fields remain intact.
 
-## 26. Vận hành, telemetry và tiêu chí kết thúc migration
+## 26. Operations, Telemetry, and Migration Completion Criteria
 
-Dashboard nên bao gồm:
+Dashboards should track:
 
-- Số document theo stored type value, documentType và collection.
-- Tỷ lệ FQCN legacy so với canonical alias.
-- Số MISSING/NULL/unknown type metadata.
-- Số nested subtype legacy phát hiện qua inventory.
-- Tỷ lệ lỗi mapper/class resolution và lỗi custom converter.
-- Repository query result mismatch so với raw KV/inventory.
-- CAS conflict và bounded retry của job.
-- Số timeout, ambiguous outcome và reconciliation.
-- Tốc độ backfill, checkpoint/cursor, batch success/failure.
-- Tác động đến traffic: KV latency, SQL++ latency, index lag.
-- TTL/lifecycle anomalies và document not-found.
-- Số legacy writers còn hoạt động sau cutover.
-- Số lần alias bị downgrade sau migration.
-- Số request trên rollback binary cần compatibility branch.
+- Document counts by stored type value, `documentType`, and collection.
+- Ratio of legacy FQCNs to canonical aliases.
+- Counts of MISSING/NULL/unknown type metadata.
+- Legacy nested subtypes discovered during inventory.
+- Mapper/class resolution error rates and custom converter failures.
+- Repository query count mismatches against raw KV/inventory scans.
+- Job CAS conflicts and bounded retries.
+- Timeouts, ambiguous outcomes, and reconciliations.
+- Backfill throughput, checkpoint/cursor progress, batch successes/failures.
+- Traffic impact: KV latency, SQL++ latency, index lag.
+- TTL/lifecycle anomalies and document not-found rates.
+- Legacy writers still active after cutover.
+- Alias downgrade occurrences after migration.
+- Requests on rollback binaries hitting compatibility branches.
 
-Ví dụ log:
+Log example:
 
 ```text
 event=type_alias_migration
@@ -1359,117 +1359,117 @@ attempt=2
 requestId=<correlation-id>
 ```
 
-Không cần log raw FQCN nếu tên lớp tiết lộ kiến trúc nhạy cảm, và không log JSON/PII như tên, điện thoại hoặc email. Dùng correlation ID và category đã được phê duyệt.
+Avoid logging raw FQCNs if class names reveal sensitive architecture details, and never log JSON/PII such as names, phone numbers, or emails. Use correlation IDs and approved categories.
 
-### 26.1. Khi nào phải dừng backfill?
+### 26.1. When Must Backfill Be Stopped?
 
-- Lỗi converter tăng trên service đọc.
-- Legacy writer vẫn sinh FQCN sau thời điểm cutover.
-- Query có type filter không trả đủ row mà không có workaround an toàn.
-- CAS conflict gây tăng latency request quan trọng.
-- TTL bị thay đổi ngoài policy.
-- Nested mapping xuất hiện class name chưa khảo sát.
-- Có dấu hiệu làm mất unknown fields hoặc hạ cấp schemaVersion.
-- Timeout/quarantine vượt ngưỡng có thể đối soát.
+- Converter error rates climb in reading services.
+- Legacy writers keep emitting FQCNs after cutover.
+- Type-filtered queries return incomplete results without a safe workaround.
+- CAS conflicts degrade latency on critical user requests.
+- TTLs are altered outside policy.
+- Nested mappings reveal uninventoried class names.
+- Signs of dropped unknown fields or `schemaVersion` downgrades appear.
+- Timeouts/quarantines exceed reconcilable thresholds.
 
-Job migration cần **pause/resume**, retry budget và runbook phục hồi, không chỉ một script chạy đến hết mà không thể dừng.
+Migration jobs must support **pause/resume**, retry budgets, and a recovery runbook—never an unstoppable script that runs blindly to completion.
 
-### 26.2. Rollback sau khi đã ghi alias mới
+### 26.2. Rollback After Writing the New Alias
 
-Rollback về source code cũ nhưng chỉ hiểu FQCN có thể khiến dữ liệu unreadable. Cần giữ một **bridge version** làm rollback target, hoặc kế hoạch down-migration an toàn được kiểm chứng. Nếu đã gộp/tách entity và thay schema, down-migration có thể không còn lossless.
+Rolling back to older source code that understands only FQCNs can render data unreadable. Retain a **bridge version** as the rollback target, or maintain a verified safe down-migration plan. If entities were also merged/split and schemas changed, down-migration may no longer be lossless.
 
-Không tuyên bố code rollback là data rollback; hai quy trình khác nhau.
+Never claim a code rollback equals a data rollback; they are separate procedures.
 
-## 27. Bài tập tình huống: đổi tên learner trong hệ thống đang chạy
+## 27. Case Study: Renaming Learner in a Live System
 
-Một dự án lưu 2 triệu learner document. Vài trăm nghìn document còn:
+A project stores 2 million learner documents. Several hundred thousand still have:
 
 ```text
 _class="com.acme.learning.domain.LearnerEntity"
 ```
 
-Phần mới ghi:
+Newer documents write:
 
 ```text
 _class="learner"
 ```
 
-Có ba service:
+Three services are running:
 
-- A1 cũ sử dụng Repository, chỉ hiểu FQCN.
-- A2 mới sử dụng `@TypeAlias("learner")`.
-- Worker SDK đang dùng `upsert` từ body JSON đọc cách đây vài giây.
+- Old A1 uses Repository and understands only the FQCN.
+- New A2 uses `@TypeAlias("learner")`.
+- An SDK worker calls `upsert` using JSON bodies read several seconds earlier.
 
-Ngoài ra, một số enrollment lưu nested channel type tên Java đầy đủ.
+Additionally, some enrollments store legacy full Java class names for nested channel types.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tại sao chỉ đổi tên class trong Java chưa đủ?
-2. `@TypeAlias` khác `schemaVersion` và `@Version` thế nào?
-3. Tại sao `findById` có thể cho kết quả khác query theo tenant?
-4. Nếu query có `#{#n1ql.filter}`, type filter có thể làm gì với FQCN legacy?
-5. Vì sao phải kiểm tra mapping context và class registration?
-6. Có nên đổi `"learner"` thành `"learner-profile"` chỉ vì class mới tên LearnerProfileDocument không?
-7. Nếu SDK upsert stale body sau migration thành công, metadata có thể bị hạ cấp thế nào?
-8. Vì sao migration cần GET lại body/CAS trước mutation?
-9. Có nên tăng `schemaVersion` khi chỉ đổi type alias không?
-10. Vì sao root alias hợp lệ chưa chứng minh nested subtype đọc được?
-11. Khi quét legacy IDs, OFFSET có thể bỏ sót gì?
-12. Tại sao không nên xóa type field trên mọi document rồi để converter tự đoán?
-13. Làm thế nào để chọn rollback binary sau khi đã ghi canonical alias?
-14. Kể tên các integration tests bắt buộc trước khi bật write-new-alias.
+1. Why is renaming the Java class alone insufficient?
+2. How does `@TypeAlias` differ from `schemaVersion` and `@Version`?
+3. Why can `findById` behave differently from a query filtered by tenant?
+4. If a query includes `#{#n1ql.filter}`, what can the type filter do to legacy FQCN documents?
+5. Why must you verify the mapping context and class registration?
+6. Should you change `"learner"` to `"learner-profile"` merely because the new class is named `LearnerProfileDocument`?
+7. If the SDK upserts a stale body after migration succeeds, how can metadata get downgraded?
+8. Why must migration re-GET the body and CAS before mutating?
+9. Should you increment `schemaVersion` when only updating the type alias?
+10. Why does a valid root alias not prove nested subtypes can be read?
+11. When scanning legacy IDs, what can OFFSET skip?
+12. Why shouldn't you delete the type field from every document and let converters guess?
+13. How do you choose a rollback binary once canonical aliases have been written?
+14. Name the mandatory integration tests before enabling write-new-alias.
 
-**Gợi ý:** giữ alias ổn định qua refactor, inventory stored values, triển khai reader bridge trước, chuyển tất cả writers sang concurrency contract có CAS, migrate từng document và test cả query/mapping/nested types. Không lấy schemaVersion hoặc CAS làm alias. Không dùng rollback binary chỉ hiểu FQCN sau khi dữ liệu mới đã tồn tại.
+**Hints:** keep aliases stable across refactors, inventory stored values, deploy bridge readers before new writers, transition all writers to a CAS concurrency contract, migrate document by document, and test queries, mappings, and nested types. Never substitute `schemaVersion` or CAS for an alias. Never roll back to an FQCN-only binary once new data exists.
 
-## 28. Checklist production
+## 28. Production Checklist
 
-1. Đã xác định đúng `menuLevel2` là thay đổi stored type/Java class identity, không chỉ sửa business field?
-2. Đã kiểm tra type key thực tế thay vì mặc định mọi cluster đều dùng `_class`?
-3. Đã thống kê mọi stored FQCN/alias và document types trong collection?
-4. Đã phân biệt alias, schemaVersion, CAS, key và tenant?
-5. Alias đích có ổn định khi đổi class/package không?
-6. Có class khác trong mapping context dùng trùng alias không?
-7. Mọi reader cần thiết đã đăng ký mapping cho canonical alias chưa?
-8. Repository `findById` và query theo field đã được test riêng?
-9. Custom `@Query` có type filter được kiểm tra trên dữ liệu old/new chưa?
-10. SQL++ query/index có bao phủ document MISSING/NULL/legacy chưa?
-11. Nested polymorphic object graph đã được inventory và test chưa?
-12. Reader bridge có allowlist và xử lý unknown type an toàn?
-13. Không cho dữ liệu không tin cậy tự chọn Java class qua reflection?
-14. Không dùng type metadata như authorization hoặc business schemaVersion?
-15. Writer mới chỉ ghi canonical alias khi readers đã tương thích?
-16. Old writer dùng upsert stale body đã được xử lý/chặn downgrade?
-17. Migration job dùng đúng bucket/scope/collection và ID?
-18. Migration chỉ sửa type field/paths cần thiết, giữ unknown fields?
-19. Job dùng CAS của chính body vừa GET tại mutation cuối?
-20. CAS mismatch có fresh GET/revalidation và retry budget?
-21. Timeout không rõ commit có reconciliation, không tự báo success/failure mù?
-22. TTL và durability có policy/test phù hợp API/version?
-23. Document hết hạn/xóa không bị migration tự tạo lại?
-24. Dữ liệu nhiều document có transaction/workflow khi cần atomicity?
-25. Reactive retry không lặp side effect ngoài Couchbase?
-26. Pagination/checkpoint không bỏ sót khi tập legacy đang thu hẹp?
-27. Có test wrong tenant, wrong collection, nested legacy subtype và alias collision?
-28. Có integration test JSON raw sau Spring Data save?
-29. Có integration test stale CAS không ghi đè thay đổi mới?
-30. Có dashboard type distribution, mapping failures, query mismatch và downgrade count?
-31. Có feature flag và khả năng pause/resume batch?
-32. Có rollback target vẫn đọc được alias đã ghi?
-33. Có runbook quarantine unknown types và kiểm tra data retention?
-34. Chỉ xóa compatibility/index legacy sau khi có bằng chứng không còn dependency?
+1. Have you confirmed that `menuLevel2` changes stored type/Java class identity rather than merely editing a business field?
+2. Did you verify the actual type key rather than assuming every cluster uses `_class`?
+3. Have all stored FQCNs/aliases and document types in the collection been inventoried?
+4. Are alias, schemaVersion, CAS, key, and tenant kept distinct?
+5. Will the target alias stay stable across future class/package renames?
+6. Does any other class in the mapping context reuse the same alias?
+7. Have all necessary readers registered mappings for the canonical alias?
+8. Were Repository `findById` and field-based queries tested separately?
+9. Were custom `@Query` methods with type filters tested against both old and new data?
+10. Do SQL++ queries and indexes cover MISSING/NULL/legacy documents?
+11. Have nested polymorphic object graphs been inventoried and tested?
+12. Does the bridge reader enforce an allowlist and handle unknown types safely?
+13. Is untrusted data blocked from instantiating arbitrary Java classes via reflection?
+14. Is type metadata prevented from serving as authorization or business schemaVersion?
+15. Do new writers emit the canonical alias only after readers are compatible?
+16. Have old writers upserting stale bodies been fixed or blocked from downgrading?
+17. Does the migration job target the right bucket/scope/collection and IDs?
+18. Does migration update only the necessary type fields/paths while preserving unknown fields?
+19. Does the job pass the CAS from the exact GET body on the final mutation?
+20. Do CAS mismatches trigger a fresh GET, revalidation, and a retry budget?
+21. Do commit-ambiguous timeouts reconcile rather than blindly declaring success or failure?
+22. Are TTL and durability policies/tests aligned with your API and SDK version?
+23. Are expired/deleted documents prevented from being resurrected by migration?
+24. Do multi-document changes use transactions or consistent workflows when atomicity is needed?
+25. Do reactive retries avoid duplicating external side effects outside Couchbase?
+26. Does pagination/checkpointing avoid skipping items as the legacy set shrinks?
+27. Do tests cover wrong tenant, wrong collection, legacy nested subtypes, and alias collisions?
+28. Are there integration tests inspecting raw JSON after Spring Data saves?
+29. Are there integration tests proving stale CAS cannot overwrite newer updates?
+30. Are dashboards tracking type distribution, mapping failures, query mismatches, and downgrades?
+31. Are feature flags and safe batch pause/resume controls implemented?
+32. Can the rollback target still read the newly written alias?
+33. Are runbooks ready for quarantining unknown types and verifying data retention?
+34. Are legacy compatibility paths and indexes removed only after proving zero remaining dependencies?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, type metadata, Repository, Template, optimistic locking và Reactive API.
-- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): cơ chế mapping từ document sang Java object.
-- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): custom query và biểu thức entity/type selection.
-- [Spring Data Commons — TypeAlias](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): type alias và entity mapping context.
-- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GET, CAS, replace, expiry và lỗi KV.
-- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): update path và điều kiện CAS.
-- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): metadata, WHERE/GROUP BY và index/query semantics.
-- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): transaction đa document khi đổi collection/model.
-- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): publisher, error signals và retry.
+- [Spring Data Couchbase Reference](https://docs.spring.io/spring-data/couchbase/reference/): entity mapping, type metadata, Repositories, Templates, optimistic locking, and Reactive APIs.
+- [Spring Data Couchbase — Object Mapping](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity-mapping.html): mapping mechanisms from documents to Java objects.
+- [Spring Data Couchbase — Repository Queries](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository-queries.html): custom queries and entity/type selection expressions.
+- [Spring Data Commons — TypeAlias](https://docs.spring.io/spring-data/commons/reference/object-mapping.html): type aliases and entity mapping contexts.
+- [Couchbase Java SDK — Key-Value Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): GET, CAS, replace, expiry, and KV errors.
+- [Couchbase Java SDK — Sub-Document Operations](https://docs.couchbase.com/java-sdk/current/howtos/subdocument-operations.html): path updates and CAS conditions.
+- [Couchbase SQL++ Reference](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/index.html): metadata, WHERE/GROUP BY, and index/query semantics.
+- [Couchbase Java SDK — Distributed Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): multi-document transactions when changing collections or models.
+- [Project Reactor Reference](https://projectreactor.io/docs/core/release/reference/): publishers, error signals, and retries.
 
-## Kết luận
+## Conclusion
 
-**`@TypeAlias` giúp ổn định thông tin kiểu của Spring Data Couchbase khi tên class hoặc package Java thay đổi, nhưng nó không tự sửa dữ liệu đã lưu.** Một document legacy chứa FQCN vẫn có thể không được query mới chọn hoặc không materialize được sau khi refactor; những lỗi này cần được kiểm thử **riêng**. Khi thay alias/type key hoặc đổi Java model, hãy phân biệt stored type metadata với `schemaVersion` và CAS, bảo đảm mapped type được đăng ký, kiểm tra cả root lẫn nested polymorphism, triển khai reader bridge trước writer mới và di trú theo batch có CAS/TTL policy. Không để SDK upsert stale body hạ cấp metadata, không dùng query/index như khóa ghi và không rollback về binary không đọc được alias mới. **Một thay đổi type metadata an toàn là thay đổi mà mọi đường Repository, Template, SDK, SQL++ và Reactive đều tiếp tục đọc, tìm, cập nhật đúng document mà không làm mất dữ liệu.**
+**`@TypeAlias` stabilizes Spring Data Couchbase type information when Java class or package names change, yet it does not automatically repair stored data.** Legacy documents containing FQCNs may still be missed by new queries or fail to materialize after refactoring; those failures must be tested **separately**. When changing aliases, type keys, or Java models, distinguish stored type metadata from `schemaVersion` and CAS, ensure mapped types are registered, verify both root and nested polymorphism, deploy bridge readers before new writers, and migrate in batches with CAS and TTL policies. Never let stale SDK upserts downgrade metadata, never use queries or indexes as write locks, and never roll back to a binary unable to read the new alias. **A safe type-metadata change is one where every Repository, Template, SDK, SQL++, and Reactive path continues reading, finding, and updating the right documents without data loss.**

@@ -1,14 +1,14 @@
-# Link đến tài nguyên liên quan
+# Links to Related Resources
 
-Trong REST API dùng Spring HATEOAS, một tài nguyên thường có quan hệ với nhiều tài nguyên khác. Đơn hàng thuộc về một khách hàng, chứa nhiều dòng hàng và có thể liên quan tới thanh toán hoặc giao hàng. Thay vì nhúng toàn bộ đối tượng liên quan vào mọi response, API có thể công bố các link hypermedia để client khám phá và truy cập từng tài nguyên theo nhu cầu.
+In a REST API using Spring HATEOAS, a resource often relates to many other resources. An order belongs to a customer, contains multiple order items, and may be associated with payments or shipments. Instead of embedding every related object in every response, the API can expose hypermedia links so clients discover and access each resource on demand.
 
-Link liên quan mô tả mối quan hệ giữa tài nguyên hiện tại và tài nguyên đích. Ví dụ, representation của đơn hàng có thể có `customer`, `items` và `payments`. Client đọc relation (`rel`) để hiểu ý nghĩa, sau đó theo `href` do server cung cấp. Spring HATEOAS hỗ trợ tạo các link này từ mapping controller bằng `WebMvcLinkBuilder`, rồi gắn chúng vào `EntityModel`, `CollectionModel` hoặc lớp kế thừa `RepresentationModel`.
+A related link describes the relationship between the current resource and the target resource. For example, an order representation can include `customer`, `items`, and `payments`. The client reads the relation (`rel`) to understand its meaning, then follows the `href` provided by the server. Spring HATEOAS supports building these links from controller mappings with `WebMvcLinkBuilder`, then attaching them to `EntityModel`, `CollectionModel`, or a subclass of `RepresentationModel`.
 
-## Association trong API có hypermedia
+## Associations in a Hypermedia API
 
-Association là mối liên hệ nghiệp vụ giữa các tài nguyên. Trong mô hình dữ liệu, quan hệ có thể là một-một, một-nhiều hoặc nhiều-nhiều. Trong API hypermedia, quan hệ đó có thể được thể hiện bằng link để client điều hướng từ tài nguyên này sang tài nguyên khác.
+An association is a business relationship between resources. In the data model, a relationship may be one-to-one, one-to-many, or many-to-many. In a hypermedia API, that relationship can be expressed with links so clients navigate from one resource to another.
 
-Ví dụ miền bán hàng:
+Sales domain example:
 
 ```mermaid
 flowchart TD
@@ -19,9 +19,9 @@ flowchart TD
     I -->|product| PR[Product]
 ```
 
-Mỗi mũi tên biểu diễn một hướng điều hướng được API công bố. Quan hệ trong domain không bắt buộc phải được công bố theo cả hai chiều. API chỉ nên tạo link theo những hướng client thực sự cần sử dụng.
+Each arrow represents a navigation direction exposed by the API. A domain relationship does not have to be exposed in both directions. The API should only create links for the directions clients actually need to use.
 
-Ví dụ, response của một đơn hàng:
+For example, an order response:
 
 ```json
 {
@@ -45,28 +45,28 @@ Ví dụ, response của một đơn hàng:
 }
 ```
 
-Client không cần biết trước cấu trúc URL của khách hàng hay dòng hàng. Nó tìm relation `customer` hoặc `items`, rồi gọi `href` tương ứng. Nếu server thay đổi đường dẫn nhưng giữ nguyên ý nghĩa relation, client tiếp tục điều hướng theo link mới được cung cấp.
+The client does not need to know the URL structure for customers or line items ahead of time. It looks up the `customer` or `items` relation and calls the corresponding `href`. If the server changes the path while preserving the relation's meaning, the client continues navigating using the newly provided link.
 
-## Chọn relation cho tài nguyên liên quan
+## Choosing Relations for Related Resources
 
-Tên relation nên mô tả rõ quan hệ từ tài nguyên hiện tại tới đích. Một số relation thường gặp trong API bán hàng:
+A relation name should clearly describe the relationship from the current resource to the target. Common relations in a sales API:
 
-| Tài nguyên nguồn | Relation | Tài nguyên đích | Ý nghĩa |
+| Source resource | Relation | Target resource | Meaning |
 |---|---|---|---|
-| `Order` | `customer` | `Customer` | Khách hàng đặt đơn |
-| `Customer` | `orders` | Collection `Order` | Các đơn hàng của khách hàng |
-| `Order` | `items` | Collection `OrderItem` | Các dòng hàng trong đơn |
-| `OrderItem` | `product` | `Product` | Sản phẩm được đặt |
-| `Order` | `payments` | Collection `Payment` | Các khoản thanh toán liên quan |
-| `Order` | `shipment` | `Shipment` | Thông tin giao hàng |
+| `Order` | `customer` | `Customer` | Customer who placed the order |
+| `Customer` | `orders` | `Order` collection | The customer's orders |
+| `Order` | `items` | `OrderItem` collection | The line items in the order |
+| `OrderItem` | `product` | `Product` | The ordered product |
+| `Order` | `payments` | `Payment` collection | Related payments |
+| `Order` | `shipment` | `Shipment` | Shipping details |
 
-Ưu tiên relation chuẩn của IANA khi ý nghĩa phù hợp. Với relation nghiệp vụ riêng như `customer`, `items` hoặc `payments`, cần thống nhất tên trong hợp đồng API và giữ ngữ nghĩa ổn định. API công khai có thể dùng URI relation mở rộng nếu cần định danh toàn cục; HAL cũng hỗ trợ CURIE để rút gọn URI relation dài.
+Prefer standard IANA relations when the semantics match. For domain-specific relations such as `customer`, `items`, or `payments`, keep names consistent across the API contract and keep their semantics stable. Public APIs can use extension URI relations when global identifiers are needed; HAL also supports CURIEs to shorten long relation URIs.
 
-Không dùng một relation cho nhiều ý nghĩa khác nhau. Ví dụ, nếu `items` luôn là các dòng hàng của đơn hàng, không đổi nó thành danh sách sản phẩm được khách hàng yêu thích ở một endpoint khác. Client sử dụng relation để hiểu ngữ nghĩa, không nên phải đoán theo URL.
+Do not reuse one relation for multiple different meanings. For example, if `items` always means an order's line items, do not repurpose it as a list of a customer's favorite products on another endpoint. Clients rely on relations to understand semantics rather than guessing from URLs.
 
-## Tạo link tới tài nguyên liên quan bằng WebMvcLinkBuilder
+## Creating Links to Related Resources with WebMvcLinkBuilder
 
-Spring HATEOAS cung cấp `linkTo(...)` và `methodOn(...)` để tạo URI từ mapping controller. Giả sử controller có endpoint đọc khách hàng và danh sách đơn hàng của khách hàng:
+Spring HATEOAS provides `linkTo(...)` and `methodOn(...)` to generate URIs from controller mappings. Suppose a controller has endpoints to read a customer and the customer's list of orders:
 
 ```java
 import java.util.UUID;
@@ -84,19 +84,19 @@ public class CustomerController {
 
     @GetMapping("/{id}")
     public EntityModel<CustomerResponse> one(@PathVariable UUID id) {
-        // Lấy khách hàng và tạo representation.
+        // Fetch the customer and build the representation.
     }
 
     @GetMapping("/{id}/orders")
     public CollectionModel<EntityModel<OrderResponse>> orders(
             @PathVariable UUID id
     ) {
-        // Trả các đơn hàng của khách hàng.
+        // Return the customer's orders.
     }
 }
 ```
 
-Từ `OrderController`, có thể tạo link tới khách hàng:
+From `OrderController`, you can create a link to the customer:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -109,7 +109,7 @@ Link customerLink = linkTo(
 ).withRel("customer");
 ```
 
-Tạo link tới collection đơn hàng của một khách hàng:
+Create a link to a customer's order collection:
 
 ```java
 Link customerOrdersLink = linkTo(
@@ -117,11 +117,11 @@ Link customerOrdersLink = linkTo(
 ).withRel("orders");
 ```
 
-`methodOn(...)` cung cấp tham chiếu tới phương thức controller cùng tham số; `linkTo(...)` sử dụng mapping để tạo URI. Cách này tránh nối chuỗi URL thủ công và giúp link cập nhật theo mapping khi route thay đổi.
+`methodOn(...)` provides a reference to the controller method along with its arguments; `linkTo(...)` uses the mapping to construct the URI. This avoids manual URL string concatenation and keeps links aligned with mappings when routes change.
 
-## Gắn link liên quan vào EntityModel
+## Attaching Related Links to EntityModel
 
-Với một tài nguyên đơn, `EntityModel<T>` bọc content và các link. Assembler là nơi thích hợp để tập trung cách biểu diễn và điều hướng của một loại tài nguyên.
+For a single resource, `EntityModel<T>` wraps the content and links. An assembler is the right place to centralize how a resource type is represented and navigated.
 
 ```java
 import java.util.UUID;
@@ -168,13 +168,13 @@ public class OrderModelAssembler
 }
 ```
 
-Assembler luôn tạo `self`, thêm `customer` khi đơn hàng có khách hàng, và tạo `items` để client truy cập các dòng hàng. Link `payments` chỉ xuất hiện khi đơn hàng có dữ liệu thanh toán. Các phương thức `one(...)`, `items(...)` và `payments(...)` là endpoint minh họa cần được khai báo trong controller tương ứng.
+The assembler always creates `self`, adds `customer` when the order has a customer, and creates `items` so clients can access line items. The `payments` link only appears when the order has payment data. The `one(...)`, `items(...)`, and `payments(...)` methods are illustrative endpoints that must be declared in the corresponding controllers.
 
-Điều kiện tạo link nên phản ánh ngữ nghĩa nghiệp vụ. Nếu collection thanh toán có thể rỗng nhưng endpoint vẫn hợp lệ và client cần khám phá collection đó, link `payments` có thể luôn xuất hiện. Nếu link chỉ có ý nghĩa khi khoản thanh toán đã được khởi tạo, có thể thêm nó theo trạng thái. Quyết định phụ thuộc hợp đồng API, không chỉ phụ thuộc việc database hiện có bản ghi hay chưa.
+Conditions for creating links should reflect business semantics. If the payments collection can be empty yet the endpoint is still valid and clients need to discover that collection, the `payments` link can always be present. If the link only makes sense once a payment has been initiated, you can add it conditionally based on state. The decision depends on the API contract, not just whether a database record currently exists.
 
-## Biểu diễn association một-nhiều
+## Representing One-to-Many Associations
 
-Với quan hệ một-nhiều, chẳng hạn một khách hàng có nhiều đơn hàng, API có thể công bố link từ khách hàng tới collection đơn hàng:
+For a one-to-many relationship, such as a customer having many orders, the API can expose a link from the customer to the orders collection:
 
 ```java
 import java.util.UUID;
@@ -204,29 +204,29 @@ public class CustomerModelAssembler
 }
 ```
 
-Client tải khách hàng trước, sau đó theo relation `orders` để lấy danh sách đơn hàng. Cách này cho phép server quyết định cách phân trang, lọc hoặc tổ chức collection. Client không phải tự ghép `/customers/{id}/orders`.
+The client loads the customer first, then follows the `orders` relation to fetch the list of orders. This lets the server decide how to paginate, filter, or organize the collection. The client does not have to build `/customers/{id}/orders` itself.
 
-Ở chiều ngược lại, mỗi đơn hàng có thể có link `customer`. Hai link này tạo thành đường điều hướng hai chiều, nhưng không bắt buộc mọi API phải công bố cả hai. Hãy cung cấp chiều điều hướng phù hợp với tác vụ của client.
+In the reverse direction, each order can have a `customer` link. These two links form bidirectional navigation, though not every API needs to expose both. Provide the navigation directions that match client workflows.
 
-## Biểu diễn association nhiều-nhiều
+## Representing Many-to-Many Associations
 
-Quan hệ nhiều-nhiều thường xuất hiện giữa `Student` và `Course`, `Product` và `Tag`, hoặc `User` và `Role`. API có thể tạo link tới collection liên quan ở cả hai phía.
+Many-to-many relationships often appear between `Student` and `Course`, `Product` and `Tag`, or `User` and `Role`. The API can provide links to the related collection on both sides.
 
-Ví dụ, từ sản phẩm tới các tag:
+For example, from a product to its tags:
 
 ```java
 model.add(linkTo(methodOn(ProductController.class)
         .tags(productId)).withRel("tags"));
 ```
 
-Từ tag tới các sản phẩm:
+From a tag to its products:
 
 ```java
 model.add(linkTo(methodOn(TagController.class)
         .products(tagId)).withRel("products"));
 ```
 
-Nếu bản thân quan hệ có dữ liệu và vòng đời riêng, nên xem quan hệ đó như một tài nguyên độc lập. Ví dụ, một đăng ký khóa học có ngày đăng ký, trạng thái, điểm số và ngày hoàn thành. Khi đó, `Enrollment` là tài nguyên liên kết giữa `Student` và `Course`, có URI và representation riêng.
+If the relationship itself has its own data and lifecycle, treat that relationship as an independent resource. For example, a course enrollment has an enrollment date, status, grade, and completion date. In that case, `Enrollment` is the association resource between `Student` and `Course`, with its own URI and representation.
 
 ```mermaid
 flowchart LR
@@ -236,19 +236,19 @@ flowchart LR
     C -->|enrollments| E
 ```
 
-Biểu diễn `Enrollment` giúp client thao tác với chính mối quan hệ, chẳng hạn xem trạng thái đăng ký hoặc hủy đăng ký, thay vì chỉ nhận một link trực tiếp giữa hai tài nguyên.
+Representing `Enrollment` enables clients to act on the relationship itself, such as viewing enrollment status or canceling an enrollment, rather than only receiving a direct link between two resources.
 
-## Link association hay nhúng tài nguyên liên quan?
+## Association Link or Embedded Related Resource?
 
-HAL hỗ trợ cả liên kết và embedded resource. Link nằm trong `_links`; tài nguyên được nhúng nằm trong `_embedded`. Hai cách có mục đích khác nhau:
+HAL supports both links and embedded resources. Links live under `_links`; embedded resources live under `_embedded`. The two serve different purposes:
 
-| Cách biểu diễn | Đặc điểm | Khi phù hợp |
+| Representation style | Characteristics | When appropriate |
 |---|---|---|
-| Link tới tài nguyên liên quan | Response nguồn chứa relation và `href`; client tải tài nguyên đích khi cần | Tài nguyên liên quan lớn, được dùng độc lập, có phân quyền hoặc cache riêng |
-| Embedded resource | Response nguồn chứa representation của tài nguyên liên quan trong `_embedded` | Client thường cần dữ liệu liên quan ngay cùng response và payload có kích thước kiểm soát được |
-| Kết hợp link và embedded | Có snapshot dữ liệu liên quan cùng link để truy cập bản đầy đủ | Client cần hiển thị nhanh nhưng vẫn cần điều hướng tới tài nguyên gốc |
+| Link to related resource | Source response contains relation and `href`; client fetches target resource when needed | Related resource is large, used independently, or has separate authorization or caching |
+| Embedded resource | Source response contains the related resource's representation inside `_embedded` | Clients usually need related data immediately with the response and payload size is controllable |
+| Combined link and embedded | Provides a snapshot of related data alongside a link to access the full version | Clients need fast display while still needing navigation to the primary resource |
 
-Ví dụ chỉ dùng link:
+Example using links only:
 
 ```json
 {
@@ -260,7 +260,7 @@ Ví dụ chỉ dùng link:
 }
 ```
 
-Ví dụ nhúng một phần dữ liệu khách hàng và vẫn cung cấp link:
+Example embedding partial customer data while still providing the link:
 
 ```json
 {
@@ -281,13 +281,13 @@ Ví dụ nhúng một phần dữ liệu khách hàng và vẫn cung cấp link:
 }
 ```
 
-Không nên nhúng toàn bộ đồ thị quan hệ của domain object vào một response. Việc đó có thể tạo payload lớn, vòng tham chiếu, dữ liệu lặp và phụ thuộc chặt giữa các representation. Hãy chọn dữ liệu embedded theo nhu cầu đọc cụ thể và giới hạn độ sâu của representation.
+Do not embed the entire relationship graph of domain objects into one response. Doing so can create large payloads, circular references, duplicate data, and tight coupling between representations. Choose embedded data based on concrete read needs and bound representation depth.
 
-## Tránh phụ thuộc trực tiếp vào quan hệ JPA
+## Avoiding Direct Coupling to JPA Relationships
 
-Một entity JPA có thể có association hai chiều như `Order.customer` và `Customer.orders`. Tuần tự hóa trực tiếp entity có thể dẫn tới vòng tham chiếu, lazy-loading ngoài ý muốn hoặc truy vấn N+1 khi tạo response collection.
+A JPA entity may have bidirectional associations such as `Order.customer` and `Customer.orders`. Serializing the entity directly can cause circular references, unintended lazy loading, or N+1 queries when building collection responses.
 
-Nên lấy dữ liệu cần thiết qua service hoặc projection, rồi tạo DTO và link:
+Fetch the required data through a service or projection, then build the DTO and links:
 
 ```java
 public record OrderSummary(
@@ -297,15 +297,15 @@ public record OrderSummary(
 ) {}
 ```
 
-Assembler dùng `customerId` để tạo link `customer`; nó không cần gọi `customer.getOrders()` hoặc duyệt toàn bộ đồ thị entity. Service có thể tối ưu truy vấn, tải dữ liệu liên quan theo lô hoặc chỉ lấy các ID cần thiết.
+The assembler uses `customerId` to create the `customer` link; it does not need to call `customer.getOrders()` or traverse the entire entity graph. The service can optimize queries, batch-load related data, or retrieve only the needed IDs.
 
-Khi trả collection lớn, tránh để assembler truy cập lazy association riêng cho từng item. Hãy kiểm soát query bằng fetch strategy, projection hoặc batch query ở tầng service/repository. Link builder chỉ cần ID và mapping endpoint để tạo URI.
+When returning large collections, avoid letting the assembler trigger per-item lazy associations. Control queries via fetch strategies, projections, or batch queries at the service/repository layer. The link builder only needs IDs and endpoint mappings to construct URIs.
 
-## Quyền truy cập và link liên quan
+## Access Control and Related Links
 
-Không phải người dùng nào cũng được phép truy cập mọi tài nguyên liên quan. Server có thể không công bố link `payments` cho người dùng không có quyền xem thanh toán, hoặc không công bố link `customer` nếu thông tin khách hàng bị giới hạn theo vai trò.
+Not every user is allowed to access every related resource. The server can omit the `payments` link for users without permission to view payments, or omit the `customer` link if customer information is restricted by role.
 
-Có thể đưa capability đã được tính toán vào representation:
+You can pass computed capabilities into the representation:
 
 ```java
 if (capabilities.canViewPayments(order)) {
@@ -314,11 +314,11 @@ if (capabilities.canViewPayments(order)) {
 }
 ```
 
-`capabilities` là thành phần của ứng dụng xác định quyền/capability theo người dùng hiện tại. Không nên lặp lại toàn bộ quy tắc authorization trong assembler. Quan trọng hơn, việc link không xuất hiện không thay thế kiểm tra bảo mật ở endpoint đích. Client có thể gọi URI trực tiếp hoặc quyền có thể thay đổi sau khi response được tạo; server vẫn phải xác thực và phân quyền cho từng request.
+`capabilities` is an application component that determines permissions/capabilities for the current user. Do not duplicate all authorization rules inside the assembler. More importantly, omitting a link does not replace security checks on the target endpoint. Clients may call URIs directly or permissions may change after the response was created; the server must still authenticate and authorize every request.
 
-## Kiểm thử link đến tài nguyên liên quan
+## Testing Links to Related Resources
 
-Kiểm thử response nên xác nhận relation liên quan tồn tại và URI trỏ đúng endpoint. Với MockMvc:
+Response tests should verify that related relations exist and that URIs point to the right endpoints. With MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -338,9 +338,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
             .value(endsWith("/api/orders/" + orderId + "/items")));
 ```
 
-Matcher `endsWith(...)` giúp test không phụ thuộc scheme, host hoặc port của môi trường. Có thể bổ sung kiểm thử theo link: lấy `href` của `customer`, gọi URI đó trong test và xác nhận tài nguyên khách hàng trả về thành công.
+The `endsWith(...)` matcher keeps tests independent of environment scheme, host, or port. You can add link-following tests: extract the `href` of `customer`, call that URI in the test, and assert that the customer resource returns successfully.
 
-Với association tùy chọn, kiểm tra cả hai trường hợp:
+For optional associations, test both cases:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderWithoutCustomerId)
@@ -349,33 +349,33 @@ mockMvc.perform(get("/api/orders/{id}", orderWithoutCustomerId)
     .andExpect(jsonPath("$._links.customer").doesNotExist());
 ```
 
-Nếu hợp đồng yêu cầu link collection `items` luôn có mặt ngay cả khi chưa có dòng hàng, hãy kiểm thử rằng link vẫn tồn tại với collection rỗng. Điều này giúp client phân biệt một collection hợp lệ đang rỗng với trường hợp API không công bố quan hệ.
+If the contract requires the `items` collection link to always be present even when there are no line items yet, test that the link still exists for an empty collection. This helps clients distinguish a valid empty collection from a case where the API does not expose the relationship.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Nhúng toàn bộ entity liên quan | Payload lớn, vòng tham chiếu hoặc lộ trường nội bộ | Dùng DTO và link tới tài nguyên liên quan |
-| Nối chuỗi URL bằng ID | Link dễ sai khi mapping thay đổi | Dùng `linkTo(methodOn(...))` |
-| Đặt relation không nhất quán | Client khó khám phá cùng một loại quan hệ | Dùng vocabulary relation thống nhất |
-| Công bố mọi quan hệ hai chiều | API có nhiều link không cần thiết | Chỉ công bố hướng điều hướng phục vụ client |
-| Dùng link vắng mặt làm cơ chế bảo mật | Endpoint có thể bị gọi trực tiếp | Kiểm tra quyền tại endpoint đích |
-| Để assembler duyệt lazy association | N+1 query khi trả collection | Lấy ID/projection qua service và kiểm soát truy vấn |
-| Không phân biệt link với embedded | Client hiểu sai dữ liệu đầy đủ hay tham chiếu | Dùng `_links` cho điều hướng, `_embedded` cho representation nhúng |
-| Bỏ qua tài nguyên association có dữ liệu riêng | Khó quản lý trạng thái của mối quan hệ | Tạo resource riêng như `Enrollment` khi cần |
+| Embedding entire related entities | Large payloads, circular references, or leaking internal fields | Use DTOs and links to related resources |
+| Concatenating URL strings with IDs | Links break easily when mappings change | Use `linkTo(methodOn(...))` |
+| Inconsistent relation naming | Clients struggle to discover the same kind of relationship | Use a consistent relation vocabulary |
+| Exposing every bidirectional relationship | API carries unnecessary links | Only expose navigation directions that serve clients |
+| Relying on missing links for security | Endpoints can still be called directly | Enforce authorization checks at target endpoints |
+| Letting assemblers traverse lazy associations | N+1 queries when returning collections | Fetch IDs/projections via services and control queries |
+| Confusing links with embedded resources | Clients misunderstand whether data is full or a reference | Use `_links` for navigation and `_embedded` for embedded representations |
+| Skipping association resources that carry own data | Hard to manage relationship state | Create a dedicated resource like `Enrollment` when needed |
 
-## Quy trình thiết kế link liên quan
+## Design Workflow for Related Links
 
-1. Xác định các tài nguyên và quan hệ nghiệp vụ mà client cần điều hướng.
-2. Chọn relation có ngữ nghĩa rõ ràng và ổn định cho từng hướng điều hướng.
-3. Quyết định dùng link, embedded resource hay kết hợp dựa trên nhu cầu đọc và kích thước response.
-4. Tạo endpoint cho tài nguyên đích hoặc collection liên quan.
-5. Dùng `WebMvcLinkBuilder` để tạo URI từ mapping controller.
-6. Gắn link vào `EntityModel` hoặc `CollectionModel` trong assembler.
-7. Công bố link theo trạng thái và capability phù hợp, đồng thời giữ kiểm tra quyền ở endpoint.
-8. Kiểm soát truy vấn dữ liệu để tránh lazy-loading và N+1 khi tạo collection.
-9. Kiểm thử relation, `href`, association tùy chọn và khả năng theo link tới tài nguyên đích.
+1. Identify the resources and business relationships clients need to navigate.
+2. Choose clear, stable relation names for each navigation direction.
+3. Decide between links, embedded resources, or a combination based on read needs and response size.
+4. Create endpoints for target resources or related collections.
+5. Use `WebMvcLinkBuilder` to generate URIs from controller mappings.
+6. Attach links to `EntityModel` or `CollectionModel` in the assembler.
+7. Expose links based on state and capabilities while keeping authorization checks on endpoints.
+8. Control data queries to avoid lazy loading and N+1 queries when building collections.
+9. Test relations, `href` values, optional associations, and link traversal to target resources.
 
-## Kết luận
+## Conclusion
 
-Link đến tài nguyên liên quan biến association trong domain thành các hướng điều hướng mà client có thể khám phá qua hypermedia. Spring HATEOAS giúp tạo link theo mapping controller và gắn chúng vào representation bằng `EntityModel`, `CollectionModel` hoặc assembler. Khi relation được đặt tên ổn định, link chỉ công bố theo capability phù hợp, dữ liệu nhúng được giới hạn và các endpoint đích vẫn kiểm tra quyền, API có thể biểu diễn quan hệ một-nhiều và nhiều-nhiều mà không buộc client phụ thuộc vào cấu trúc dữ liệu nội bộ.
+Links to related resources turn domain associations into navigation paths that clients can discover via hypermedia. Spring HATEOAS helps build links from controller mappings and attach them to representations using `EntityModel`, `CollectionModel`, or assemblers. When relations are named stably, links are exposed according to capabilities, embedded data is bounded, and target endpoints still enforce permissions, the API can represent one-to-many and many-to-many relationships without forcing clients to depend on internal data structures.

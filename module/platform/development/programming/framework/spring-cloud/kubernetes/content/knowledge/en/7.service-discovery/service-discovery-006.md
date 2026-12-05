@@ -1,84 +1,84 @@
-# Chỉ chọn các endpoint sẵn sàng và tác động của readiness
+# Selecting Only Ready Endpoints and the Impact of Readiness
 
-> Chương: Khám phá dịch vụ  
+> Chapter: Service Discovery  
 > Module: SPRING_CLOUD_KUBERNETES
 
-Một ứng dụng có thể đã chạy, đã được cấp địa chỉ IP và đã khớp selector của Service nhưng vẫn chưa đủ điều kiện nhận yêu cầu. Với hệ thống Spring chạy trên Kubernetes, khám phá được địa chỉ chỉ là bước đầu; bên gọi còn cần một danh sách ứng viên phù hợp để chuyển lưu lượng nghiệp vụ.
+An application may already be running, have an IP address assigned, and match a Service selector, yet still not be eligible to receive requests. For a Spring system running on Kubernetes, discovering an address is only the first step; the caller also needs a suitable candidate list for routing business traffic.
 
-Bài này tập trung vào quan hệ giữa readiness của Pod, dữ liệu endpoint của Kubernetes và các `ServiceInstance` mà Spring Cloud Kubernetes cung cấp. Các ví dụ dùng dịch vụ `orders` gọi `catalog`; cả hai nằm trong namespace `readiness-lab`. Nội dung nằm trong phạm vi tích hợp Spring với Kubernetes qua DiscoveryClient, theo dõi sức khỏe Pod, phân quyền RBAC và lựa chọn cách cân bằng tải thực sự cần thiết.
+This lesson focuses on the relationship between Pod readiness, Kubernetes endpoint data, and the `ServiceInstance` objects provided by Spring Cloud Kubernetes. The examples use an `orders` service calling `catalog`; both reside in the `readiness-lab` namespace. The content falls within integrating Spring with Kubernetes via DiscoveryClient, monitoring Pod health, configuring RBAC permissions, and choosing only the load-balancing approach actually needed.
 
-## 1. Mục tiêu và điều kiện thực hành
+## 1. Objectives and lab prerequisites
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao `Running`, cổng TCP mở và `Ready` là những tín hiệu khác nhau.
-- Theo dõi một thay đổi readiness từ ứng dụng đến EndpointSlice và DiscoveryClient.
-- Giữ các địa chỉ chưa sẵn sàng ngoài danh sách dùng cho lưu lượng nghiệp vụ.
-- Nhận diện ảnh hưởng của `publishNotReadyAddresses`, bộ nhớ đệm và kết nối đã tồn tại.
-- Thiết kế hành vi khi không còn endpoint sẵn sàng.
+- Explain why `Running`, an open TCP port, and `Ready` are distinct signals.
+- Trace a readiness transition from the application to EndpointSlice and DiscoveryClient.
+- Keep unready addresses out of the list used for business traffic.
+- Identify the effects of `publishNotReadyAddresses`, caching, and existing connections.
+- Design behavior when no ready endpoints remain.
 
-Ví dụ Java giả định Java 17 trở lên, một bộ Spring Boot/Spring Cloud tương thích do BOM của dự án quản lý, Spring Boot Actuator và một Kubernetes cluster có EndpointSlice API `discovery.k8s.io/v1`. Không trộn các starter của Fabric8 và Kubernetes Java Client trong cùng ví dụ. Các tên thuộc tính cần được đối chiếu với tài liệu của đúng phiên bản mà ứng dụng sử dụng.
+The Java examples assume Java 17 or later, a compatible Spring Boot/Spring Cloud set managed by your project's BOM, Spring Boot Actuator, and a Kubernetes cluster with the `discovery.k8s.io/v1` EndpointSlice API. Do not mix Fabric8 and Kubernetes Java Client starters in the same example. Property names should be verified against the documentation for the exact version your application uses.
 
-Các đoạn mã và lệnh dưới đây là tài liệu để người học triển khai trong môi trường thử nghiệm. Chúng không phải kết quả của một lần chạy cluster được ghi nhận trong bài.
+The code snippets and commands below are reference material for learners to deploy in a test environment. They are not live output from a cluster run recorded in this lesson.
 
-## 2. Readiness là điều kiện tiếp nhận lưu lượng
+## 2. Readiness is the condition for accepting traffic
 
-### 2.1. Ba câu hỏi khác nhau
+### 2.1. Three distinct questions
 
-| Tín hiệu | Câu hỏi được trả lời | Điều chưa thể kết luận |
+| Signal | Question answered | What cannot yet be concluded |
 | --- | --- | --- |
-| Pod có phase `Running` | Pod đã được gán node và có container đang chạy hoặc đang khởi động lại? | Chưa chứng minh ứng dụng xử lý được yêu cầu |
-| Liveness probe thành công | Container có còn hoạt động theo phép kiểm tra đã định nghĩa? | Chưa chứng minh nên tiếp nhận lưu lượng nghiệp vụ |
-| Readiness probe thành công | Container có vượt qua phép kiểm tra sẵn sàng? | Chưa bảo đảm mọi đường mạng từ caller đều thông |
-| Pod condition `Ready=True` | Toàn Pod đã đủ điều kiện readiness? | Chưa bảo đảm mọi bản sao dữ liệu discovery đã cập nhật |
+| Pod has phase `Running` | Has the Pod been scheduled to a node and does it have a running or restarting container? | Does not prove the application can process requests |
+| Liveness probe succeeds | Is the container still alive according to the defined check? | Does not prove it should accept business traffic |
+| Readiness probe succeeds | Has the container passed the readiness check? | Does not guarantee every network path from callers is open |
+| Pod condition `Ready=True` | Does the entire Pod meet readiness criteria? | Does not guarantee every copy of discovery data has updated |
 
-Pod có thể `Running` trong lúc đang nạp dữ liệu. Pod cũng có thể sống bình thường nhưng cần tạm rời nhóm nhận lưu lượng.
+A Pod can be `Running` while still loading data. A Pod can also be healthy overall yet need to temporarily step out of the traffic-receiving pool.
 
-Nếu khai báo `readinessGates`, readiness của container chưa đủ: các condition được gate tham chiếu cũng phải đạt. Vì vậy, khi tìm nguyên nhân một Pod chưa sẵn sàng, cần đọc `status.conditions` thay vì chỉ nhìn phase hoặc một HTTP endpoint. Xem [vòng đời và readiness của Pod](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
+If `readinessGates` are declared, container readiness alone is not enough: the conditions referenced by the gates must also pass. Therefore, when investigating why a Pod is not ready, inspect `status.conditions` instead of looking only at phase or a single HTTP endpoint. See [Pod lifecycle and readiness](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/).
 
-### 2.2. Phân biệt ba loại probe
+### 2.2. Distinguishing the three probe types
 
-| Probe | Vai trò | Khi thất bại đến ngưỡng |
+| Probe | Role | When failures reach the threshold |
 | --- | --- | --- |
-| `startupProbe` | Cho ứng dụng thời gian hoàn thành khởi động | Container có thể bị khởi động lại theo restart policy |
-| `livenessProbe` | Phát hiện tình trạng cần phục hồi bằng cách khởi động lại | Container có thể bị khởi động lại |
-| `readinessProbe` | Tạm cho phép hoặc tạm loại container khỏi nhóm sẵn sàng | Container tiếp tục chạy; trạng thái sẵn sàng thay đổi |
+| `startupProbe` | Gives the application time to finish starting up | Container may be restarted according to the restart policy |
+| `livenessProbe` | Detects states requiring recovery via restart | Container may be restarted |
+| `readinessProbe` | Temporarily admits or removes a container from the ready pool | Container keeps running; readiness status changes |
 
-Khi có startup probe, kubelet chờ probe này thành công trước khi thực hiện liveness và readiness. Readiness thất bại tự nó không yêu cầu khởi động lại container. Tham khảo [cấu hình các loại probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+When a startup probe is present, kubelet waits for it to succeed before running liveness and readiness probes. A failing readiness probe by itself does not trigger a container restart. Refer to [configuring Kubernetes probe types](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Trong ví dụ `catalog`, một cache riêng của từng Pod đang được dựng lại có thể là lý do tạm ngừng nhận lưu lượng. Nếu cả ba Pod cùng phụ thuộc một dịch vụ dùng chung đang lỗi, việc rút cả ba khỏi nhóm cần được cân nhắc cùng khả năng trả dữ liệu dự phòng, giới hạn tải và hành vi mà `orders` mong đợi.
+In the `catalog` example, a per-Pod cache being rebuilt could be a valid reason to pause incoming traffic. If all three Pods depend on a shared service that is failing, pulling all three out of the pool must be weighed alongside fallback responses, load shedding, and the behavior `orders` expects.
 
-## 3. Readiness đi vào danh sách endpoint như thế nào?
+## 3. How does readiness reach the endpoint list?
 
-`Service` khai báo selector và cổng phục vụ. Với Service có selector thông thường, controller quản lý danh sách backend trong EndpointSlice. Selector quyết định Pod thuộc tập đối tượng nào; readiness góp phần quyết định endpoint đó có nên nhận lưu lượng.
+`Service` declares a selector and serving ports. For a typical Service with a selector, the controller manages the backend list in EndpointSlices. The selector decides which Pods belong to the target set; readiness helps decide whether an endpoint should receive traffic.
 
-Có thể hình dung đường truyền tín hiệu như sau:
+You can visualize the signal path as follows:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng catalog công bố trạng thái"] --> B["Kubelet chạy readiness probe"]
-    B --> C["Pod condition Ready thay đổi"]
-    C --> D["Controller cập nhật EndpointSlice"]
-    D --> E["Hạ tầng Service cập nhật backend"]
-    D --> F["Spring Cloud Kubernetes cập nhật dữ liệu discovery"]
-    F --> G["DiscoveryClient trả danh sách ứng viên"]
-    G --> H["Spring Cloud LoadBalancer chọn instance"]
+    A["catalog application publishes status"] --> B["Kubelet runs readiness probe"]
+    B --> C["Pod Ready condition changes"]
+    C --> D["Controller updates EndpointSlice"]
+    D --> E["Service infrastructure updates backends"]
+    D --> F["Spring Cloud Kubernetes updates discovery data"]
+    F --> G["DiscoveryClient returns candidate list"]
+    G --> H["Spring Cloud LoadBalancer selects instance"]
 ```
 
-Mỗi mũi tên là một bước truyền hoặc xử lý dữ liệu, không phải một giao dịch nguyên tử. Khi quan sát sự cố, nên ghi thời điểm của từng bước.
+Each arrow is a data propagation or processing step, not an atomic transaction. When investigating an incident, record the timestamp of each step.
 
-### 3.1. Endpoints và EndpointSlice
+### 3.1. Endpoints and EndpointSlices
 
-| Dữ liệu | Địa chỉ phục vụ thông thường | Địa chỉ chưa sẵn sàng |
+| Data | Normal serving addresses | Unready addresses |
 | --- | --- | --- |
-| API `Endpoints` cũ | `subsets[].addresses` | `subsets[].notReadyAddresses` |
-| API `EndpointSlice` | `endpoints[].conditions.ready` mô tả readiness | Endpoint có thể vẫn tồn tại với `ready: false` |
+| Legacy `Endpoints` API | `subsets[].addresses` | `subsets[].notReadyAddresses` |
+| `EndpointSlice` API | `endpoints[].conditions.ready` describes readiness | Endpoint may still exist with `ready: false` |
 
-Vì vậy, nhìn thấy IP trong một EndpointSlice không đồng nghĩa IP đó đang là ứng viên nhận lưu lượng. Cần đọc cả condition của endpoint. API Endpoints đã bị đánh dấu deprecated từ Kubernetes 1.33; các triển khai mới nên đánh giá khả năng dùng EndpointSlice của thư viện đang chạy. Xem [Service và các API endpoint](https://kubernetes.io/docs/concepts/services-networking/service/) và [cấu trúc Endpoints](https://kubernetes.io/docs/reference/kubernetes-api/core/endpoints-v1/).
+Therefore, seeing an IP in an EndpointSlice does not mean that IP is currently a candidate for traffic. You must also read the endpoint's conditions. The Endpoints API has been marked deprecated since Kubernetes 1.33; new deployments should evaluate EndpointSlice support in the library being used. See [Service and endpoint APIs](https://kubernetes.io/docs/concepts/services-networking/service/) and [Endpoints structure](https://kubernetes.io/docs/reference/kubernetes-api/core/endpoints-v1/).
 
-### 3.2. Đọc các condition của EndpointSlice
+### 3.2. Reading EndpointSlice conditions
 
-Ví dụ dữ liệu minh họa, không phải manifest để tự áp vào tài nguyên do controller quản lý:
+Illustrative data example, not a manifest to apply manually to controller-managed resources:
 
 ```yaml
 endpoints:
@@ -100,15 +100,15 @@ endpoints:
       name: catalog-b
 ```
 
-`ready` biểu thị khả năng nhận lưu lượng theo bên quản lý endpoint. `serving` phản ánh khả năng phục vụ, còn `terminating` cho biết endpoint đang kết thúc vòng đời. Với Service thông thường, một Pod đang kết thúc có thể còn `serving: true` nhưng `ready: false`.
+`ready` indicates ability to receive traffic according to the endpoint manager. `serving` reflects serving capability, while `terminating` indicates the endpoint is ending its lifecycle. For a normal Service, a terminating Pod may still have `serving: true` while `ready: false`.
 
-Không đồng nhất trường bị thiếu với `false`: hợp đồng API quy định `ready` và `serving` không có giá trị được diễn giải là true, còn `terminating` không có giá trị được diễn giải là false. Nếu tự viết bộ đọc EndpointSlice, phải tuân thủ hợp đồng này và ghép đủ các slice của cùng Service. Xem [API EndpointSlice](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/).
+Do not equate a missing field with `false`: the API contract specifies that omitted `ready` and `serving` values are interpreted as true, while an omitted `terminating` value is interpreted as false. If writing a custom EndpointSlice reader, obey this contract and aggregate all slices for the same Service. See the [EndpointSlice API](https://kubernetes.io/docs/reference/kubernetes-api/discovery/endpoint-slice-v1/).
 
-## 4. Chính sách của Spring Cloud Kubernetes
+## 4. Spring Cloud Kubernetes policy
 
-### 4.1. Loại các địa chỉ chưa sẵn sàng
+### 4.1. Excluding unready addresses
 
-Cấu hình trọng tâm của bài là:
+The core configuration of this lesson is:
 
 ```yaml
 spring:
@@ -124,47 +124,47 @@ spring:
         primary-port-name: http
 ```
 
-`include-not-ready-addresses` mặc định là `false` theo tài liệu Spring Cloud Kubernetes. Đặt tường minh giúp người đọc nhận ra chính sách của caller. `use-endpoint-slices: true` chọn nguồn dữ liệu EndpointSlice khi phiên bản thư viện và cluster hỗ trợ; nó không thay thế readiness probe.
+`include-not-ready-addresses` defaults to `false` according to Spring Cloud Kubernetes documentation. Setting it explicitly makes the caller's policy clear to readers. `use-endpoint-slices: true` selects EndpointSlices as the data source when supported by the library version and cluster; it does not replace a readiness probe.
 
-Không bật `include-not-ready-addresses: true` chỉ để danh sách có thêm địa chỉ. Tùy chọn đó hữu ích cho công cụ quan sát cần nhìn thấy instance chưa sẵn sàng, nhưng danh sách quan sát không nên được dùng nguyên trạng cho yêu cầu nghiệp vụ. Tham khảo [DiscoveryClient của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Do not set `include-not-ready-addresses: true` just to make the list contain more addresses. That option is useful for observation tools that need to see unready instances, but an observation list should not be used as-is for business requests. Refer to [Spring Cloud Kubernetes DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Điểm cần xác định trước khi xử lý lỗi là discovery chạy ở đâu. Ví dụ bài này dùng Fabric8 DiscoveryClient ngay trong `orders`. Với kiến trúc sử dụng DiscoveryServer và HTTP DiscoveryClient, phải kiểm tra cả cấu hình và dữ liệu tại phía server cung cấp kết quả discovery.
+The first thing to determine when troubleshooting is where discovery runs. This lesson's example runs Fabric8 DiscoveryClient directly inside `orders`. In architectures using DiscoveryServer and an HTTP DiscoveryClient, inspect both configuration and data on the server side supplying discovery results.
 
-### 4.2. Không có một phép kiểm tra HTTP cho mỗi lần getInstances
+### 4.2. There is no HTTP check per getInstances call
 
-Lời gọi:
+The call:
 
 ```java
 List<ServiceInstance> instances = discoveryClient.getInstances("catalog");
 ```
 
-đọc danh sách do cơ chế discovery cung cấp. Không nên diễn giải lời gọi này là việc caller vừa gửi HTTP readiness probe đến từng địa chỉ. Một instance xuất hiện trong danh sách vẫn có thể thất bại khi kết nối hoặc khi xử lý nghiệp vụ.
+reads the list provided by the discovery mechanism. Do not interpret this call as meaning the caller just sent an HTTP readiness probe to every address. An instance appearing in the list can still fail on connection or during business processing.
 
-Đây là lý do cần đồng thời có thời hạn kết nối, thời hạn đọc phản hồi và chính sách xử lý lỗi. Khi cân nhắc retry, phải xét tính an toàn của thao tác: việc gửi lại một yêu cầu tạo đơn có thể tạo tác động lặp nếu chưa có cơ chế idempotency.
+This is why connection timeouts, response read timeouts, and an error-handling policy are all needed together. When considering retries, evaluate operation safety: retrying an order-creation request can cause duplicate side effects without idempotency.
 
-## 5. Hai đường chuyển lưu lượng cần phân biệt
+## 5. Two traffic paths to distinguish
 
-### 5.1. Gọi qua Service
+### 5.1. Calling through a Service
 
-Ví dụ `orders` gọi:
+Example `orders` calling:
 
 ```text
 http://catalog.readiness-lab.svc.cluster.local:8080/whoami
 ```
 
-Đây là tên DNS của một Service ClusterIP trong ví dụ. Hạ tầng mạng Service quyết định backend cho kết nối. DNS phân giải được tên chưa chứng minh còn backend sẵn sàng; IP của Service vẫn có thể tồn tại khi không còn Pod đủ điều kiện. Với headless Service, bản ghi DNS biểu diễn các địa chỉ backend nên còn phải xét readiness và bộ nhớ đệm DNS. Xem [DNS cho Service và Pod](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+This is the DNS name of a ClusterIP Service in the example. Service networking infrastructure picks the backend for the connection. Successful DNS resolution does not prove ready backends remain; the Service IP can still exist when no eligible Pods remain. For a headless Service, DNS records represent backend addresses, so readiness and DNS caching must also be considered. See [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-### 5.2. Gọi trực tiếp endpoint từ DiscoveryClient
+### 5.2. Calling endpoints directly from DiscoveryClient
 
-Khi Spring Cloud LoadBalancer lấy `ServiceInstance` từ DiscoveryClient, caller có thể kết nối thẳng tới IP và cổng Pod. Quyết định chọn endpoint nằm trong ứng dụng. Một danh sách cũ tại caller có thể tiếp tục chứa địa chỉ vừa chuyển sang chưa sẵn sàng.
+When Spring Cloud LoadBalancer fetches `ServiceInstance` objects from DiscoveryClient, the caller can connect directly to a Pod IP and port. Endpoint selection happens inside the application. A stale list at the caller can continue holding an address that just turned unready.
 
-Starter LoadBalancer riêng của Spring Cloud Kubernetes có hai mode `POD` và `SERVICE`. Mode `POD` dùng discovery để chọn endpoint; mode `SERVICE` sử dụng địa chỉ Service. Nếu dùng starter này, cần biết mode đang chạy trước khi quy nguyên nhân cho một lớp lọc endpoint. Xem [LoadBalancer của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes' dedicated LoadBalancer starter has two modes: `POD` and `SERVICE`. `POD` mode uses discovery to select endpoints; `SERVICE` mode uses the Service address. If using that starter, know which mode is active before blaming an endpoint-filtering layer. See [Spring Cloud Kubernetes LoadBalancer](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Trong bài thực hành bên dưới, caller dùng `spring-cloud-starter-loadbalancer` thông thường cùng Fabric8 DiscoveryClient. Không cần đặt thuộc tính mode của starter LoadBalancer riêng cho cấu hình đó.
+In the lab below, the caller uses the standard `spring-cloud-starter-loadbalancer` alongside Fabric8 DiscoveryClient. No dedicated LoadBalancer starter mode property is needed for that configuration.
 
-## 6. Trường hợp publishNotReadyAddresses
+## 6. The publishNotReadyAddresses case
 
-Service phục vụ nghiệp vụ trong bài sử dụng:
+The business Service in this lesson uses:
 
 ```yaml
 apiVersion: v1
@@ -182,26 +182,26 @@ spec:
       targetPort: http
 ```
 
-`publishNotReadyAddresses` mặc định là false. Khi đặt true, Kubernetes có thể công bố endpoint theo cách bỏ qua trạng thái chưa sẵn sàng; EndpointSlice của Service này có `ready` được đặt true ngay cả khi Pod chưa Ready. Một ứng dụng chỉ nhìn `ready` không còn suy ra được readiness thông thường của Pod.
+`publishNotReadyAddresses` defaults to false. When set to true, Kubernetes can publish endpoints regardless of unready state; the Service's EndpointSlices have `ready` set to true even when the Pod is not Ready. An application looking only at `ready` can no longer infer normal Pod readiness.
 
-Một nhu cầu điển hình là khám phá peer trong hệ thống phân tán lúc bootstrap. Nếu cần cơ chế này, có thể tách Service dành cho peer và Service dành cho lưu lượng nghiệp vụ, rồi kiểm tra caller đang dùng đúng tên. Xem [điều kiện readiness của EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+A typical use case is peer discovery during bootstrap in distributed systems. When needed, separate the Service for peer discovery from the Service for business traffic, and verify callers use the right name. See [EndpointSlice readiness conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Hai thuộc tính sau nằm ở hai lớp khác nhau:
+These two properties live at different layers:
 
-| Thuộc tính | Nơi cấu hình | Ý nghĩa đối với việc lọc |
+| Property | Configured on | Effect on filtering |
 | --- | --- | --- |
-| `spec.publishNotReadyAddresses` | Kubernetes Service | Ảnh hưởng dữ liệu endpoint được công bố |
-| `spring.cloud.kubernetes.discovery.include-not-ready-addresses` | Ứng dụng Spring | Ảnh hưởng việc đưa địa chỉ chưa ready vào kết quả discovery |
+| `spec.publishNotReadyAddresses` | Kubernetes Service | Affects published endpoint data |
+| `spring.cloud.kubernetes.discovery.include-not-ready-addresses` | Spring application | Affects whether unready addresses enter discovery results |
 
-Đặt thuộc tính Spring thành false không khôi phục thông tin readiness đã bị chính sách công bố của Service thay đổi. Trong một cuộc điều tra, phải kiểm tra cả hai.
+Setting the Spring property to false does not restore readiness semantics overridden by the Service's publication policy. During an investigation, check both.
 
-## 7. Xây dựng backend catalog cho thí nghiệm
+## 7. Building the catalog backend for the experiment
 
-### 7.1. Các thành phần của ứng dụng
+### 7.1. Application components
 
-`catalog` cần `spring-boot-starter-web` và `spring-boot-starter-actuator`. Các lớp dưới đây đặt dưới package gốc của một ứng dụng `@SpringBootApplication`. Bật profile `readiness-lab` khi chạy ví dụ.
+`catalog` requires `spring-boot-starter-web` and `spring-boot-starter-actuator`. Place the classes below under the root package of a `@SpringBootApplication`. Enable the `readiness-lab` profile when running the example.
 
-HealthIndicator sau cung cấp một cổng tiếp nhận lưu lượng trong bộ nhớ của từng Pod:
+The following HealthIndicator provides an in-memory traffic admission switch per Pod:
 
 ```java
 package example.catalog;
@@ -232,7 +232,7 @@ public class TrafficAdmissionHealthIndicator implements HealthIndicator {
 }
 ```
 
-Controller của thí nghiệm:
+Experiment controller:
 
 ```java
 package example.catalog;
@@ -270,13 +270,13 @@ public class CatalogLabController {
 }
 ```
 
-Công tắc này chỉ điều khiển health indicator. Nó không tự đóng HTTP server hay từ chối `/whoami`. Chính đặc điểm này giúp quan sát sự khác nhau giữa một Pod còn truy cập trực tiếp được và một Pod không còn được chọn qua discovery.
+This switch only controls the health indicator. It does not shut down the HTTP server or reject `/whoami`. That behavior makes it possible to observe the difference between a Pod that is still directly reachable and a Pod that is no longer selected through discovery.
 
-Endpoint điều khiển thuộc profile thử nghiệm; không đưa nó vào luồng quản trị production. Nếu ứng dụng có Spring Security, cần cấu hình quyền truy cập phù hợp cho probe và cho đường điều khiển trong môi trường lab.
+The control endpoint belongs to the test profile; do not expose it in production management paths. If the application uses Spring Security, configure appropriate access permissions for the probes and for the lab control path.
 
-### 7.2. Cấu hình health group
+### 7.2. Health group configuration
 
-Nội dung minh họa cho profile `readiness-lab` của `catalog`:
+Illustrative settings for `catalog`'s `readiness-lab` profile:
 
 ```yaml
 server:
@@ -303,15 +303,15 @@ spring:
 server.shutdown: graceful
 ```
 
-Để cấu hình dễ theo dõi, cũng có thể gộp `shutdown: graceful` vào cùng mapping `server` thay cho khóa dạng dấu chấm; không khai báo hai lần cùng một thuộc tính.
+To keep configuration tidy, you can also nest `shutdown: graceful` under the same `server` mapping instead of using a dotted key; do not declare the same property twice.
 
-Các đường probe trên cổng chính là `/livez` và `/readyz`. Readiness group ghép trạng thái readiness của Spring Boot với `trafficAdmission`; liveness không phụ thuộc công tắc này. Spring Boot không tự đưa mọi health indicator vào readiness group. Xem [health group và Kubernetes probes của Spring Boot](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+The probe paths on the main port are `/livez` and `/readyz`. The readiness group combines Spring Boot's readiness state with `trafficAdmission`; liveness does not depend on this switch. Spring Boot does not automatically include every health indicator in the readiness group. See [Spring Boot health groups and Kubernetes probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
 
-Nếu quản trị chạy trên cổng riêng, chỉ kiểm tra cổng quản trị có thể bỏ sót lỗi tại cổng phục vụ nghiệp vụ. Việc cung cấp probe trên cổng chính làm phép thử gần hơn với đường tiếp nhận yêu cầu của ứng dụng.
+If management runs on a separate port, checking only the management port can miss failures on the business serving port. Exposing probes on the main port tests closer to the application's actual request-handling path.
 
-### 7.3. Deployment minh họa
+### 7.3. Illustrative Deployment
 
-Thay `CATALOG_IMAGE` bằng image thực tế đã chứa ứng dụng trên. Namespace `readiness-lab` phải có sẵn.
+Replace `CATALOG_IMAGE` with an actual image containing the application above. The `readiness-lab` namespace must already exist.
 
 ```yaml
 apiVersion: apps/v1
@@ -368,17 +368,17 @@ spec:
             failureThreshold: 3
 ```
 
-Các giá trị trên phục vụ quan sát: readiness cần hai lần thất bại liên tiếp, còn startup có ngân sách danh nghĩa khoảng `60 × 2 = 120` giây. Không coi đó là cam kết thời gian chính xác cho mọi node. Thời gian thật còn chịu tác động của lịch probe, timeout và tải hệ thống.
+The values above are chosen for observation: readiness requires two consecutive failures, while startup has a nominal budget of roughly `60 × 2 = 120` seconds. Do not treat that as an exact timing guarantee across all nodes. Actual timing also depends on probe scheduling, timeouts, and system load.
 
-Việc đặt `maxUnavailable: 0` biểu đạt mục tiêu giữ số Pod khả dụng trong rolling update; nó không tự bảo đảm mọi yêu cầu đều thành công khi mạng hoặc ứng dụng có lỗi.
+Setting `maxUnavailable: 0` expresses the goal of keeping available Pods during a rolling update; it does not by itself guarantee every request succeeds when the network or application has errors.
 
-## 8. Caller orders: quan sát discovery và gọi dịch vụ
+## 8. Caller orders: observing discovery and calling the service
 
-### 8.1. Dependency và quyền đọc API
+### 8.1. Dependencies and API read permissions
 
-`orders` cần starter web, `spring-cloud-starter-kubernetes-fabric8` và `spring-cloud-starter-loadbalancer`, với phiên bản theo bộ BOM tương thích. Cấu hình discovery dùng đoạn YAML ở mục 4.1.
+`orders` needs the web starter, `spring-cloud-starter-kubernetes-fabric8`, and `spring-cloud-starter-loadbalancer`, using compatible BOM versions. Discovery configuration uses the YAML snippet in section 4.1.
 
-Đây là quyền đọc trong một namespace cho ví dụ Fabric8 dùng EndpointSlice:
+Here are the single-namespace read permissions for the Fabric8 example using EndpointSlices:
 
 ```yaml
 apiVersion: v1
@@ -415,11 +415,11 @@ roleRef:
   name: orders-discovery-reader
 ```
 
-Deployment của `orders` phải có `spec.template.spec.serviceAccountName: orders-discovery` và chạy trong namespace trên. Quyền `pods` phục vụ các truy vấn Pod của triển khai discovery; hãy đối chiếu nhu cầu cụ thể của client và các tùy chọn metadata được bật. Ví dụ này không cấp quyền đọc Secret hay ConfigMap vì chúng không cần thiết cho mục tiêu readiness.
+The `orders` Deployment must specify `spec.template.spec.serviceAccountName: orders-discovery` and run in the namespace above. The `pods` permission supports Pod queries made by the discovery implementation; check the exact requirements of your client and enabled metadata options. This example does not grant read access to Secrets or ConfigMaps because they are unnecessary for the readiness goal.
 
-Nếu chuyển về API Endpoints cũ, phải điều chỉnh quyền đối với `endpoints` trong API group rỗng. Không giải quyết lỗi 403 bằng cách mở quyền toàn cluster khi bài toán chỉ cần một namespace.
+If falling back to the legacy Endpoints API, adjust permissions for `endpoints` in the core empty API group. Do not resolve a 403 error by opening cluster-wide permissions when the task only needs one namespace.
 
-### 8.2. Cấu hình HTTP client có giới hạn thời gian
+### 8.2. Configuring an HTTP client with timeouts
 
 ```java
 package example.orders;
@@ -445,9 +445,9 @@ public class CatalogClientConfiguration {
 }
 ```
 
-Hai timeout trên giới hạn từng giai đoạn kết nối và đọc; chúng không thay thế một ngân sách thời gian tổng thể nếu sau này thêm retry.
+These two timeouts bound the connect and read phases individually; they do not replace an overall time budget if retries are added later.
 
-### 8.3. Endpoint quan sát và endpoint nghiệp vụ mô phỏng
+### 8.3. Observation endpoint and simulated business endpoint
 
 ```java
 package example.orders;
@@ -494,7 +494,7 @@ public class OrdersLabController {
         } catch (RestClientException | IllegalStateException exception) {
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
-                    "Catalog hiện chưa phục vụ được yêu cầu",
+                    "Catalog is currently unable to serve requests",
                     exception);
         }
     }
@@ -504,11 +504,11 @@ public class OrdersLabController {
 }
 ```
 
-Bật `readiness-lab` cho `orders`. Cổng HTTP trong ví dụ là 8080. Cả ứng dụng phải nằm trong cluster và có đường mạng tới IP Pod của `catalog`.
+Enable `readiness-lab` for `orders`. The HTTP port in the example is 8080. Both applications must run inside the cluster with network reachability to `catalog` Pod IPs.
 
-`/internal/lab/instances` cho thấy dữ liệu mà DiscoveryClient đang cung cấp. `/call` đi qua LoadBalancer. Việc endpoint quan sát đã đổi nhưng lời gọi vẫn trúng Pod cũ là dấu hiệu cần kiểm tra thêm chuỗi supplier, bộ nhớ đệm hoặc kết nối của đường gọi thực tế.
+`/internal/lab/instances` shows the data DiscoveryClient is currently supplying. `/call` goes through LoadBalancer. Seeing the observation endpoint change while calls still hit the old Pod is a sign to inspect the supplier chain, caching, or connections along the actual call path.
 
-Có thể tắt riêng lớp cache của Spring Cloud LoadBalancer trong lab để dễ quan sát:
+You can disable Spring Cloud LoadBalancer's own cache layer in the lab for easier observation:
 
 ```yaml
 spring:
@@ -518,13 +518,13 @@ spring:
         enabled: false
 ```
 
-Gộp phần cấu hình này vào mapping `spring` hiện có. Tắt cache tại LoadBalancer không xóa các lớp lưu trạng thái khác, chẳng hạn informer hoặc bộ nhớ đệm discovery. Khi triển khai thật, lựa chọn cache cần dựa vào độ trễ chấp nhận được và số lần truy cập nguồn dữ liệu. Xem [cơ chế cache của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+Merge this snippet into the existing `spring` mapping. Disabling the LoadBalancer cache does not remove other state-holding layers, such as informers or the discovery cache. In real deployments, cache choices must balance acceptable staleness against data-source query frequency. See [Spring Cloud LoadBalancer caching](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-## 9. Thí nghiệm thay đổi readiness của đúng một Pod
+## 9. Experiment: toggling readiness on a single Pod
 
-Các lệnh dưới đây dùng PowerShell. Chạy từng cửa sổ quan sát song song; không yêu cầu image của `catalog` phải có shell hoặc `curl`.
+The commands below use PowerShell. Run each observation window in parallel; the `catalog` image does not need to include a shell or `curl`.
 
-### 9.1. Chụp trạng thái ban đầu
+### 9.1. Capture initial state
 
 ```powershell
 kubectl get pods -n readiness-lab -l app=catalog -o wide
@@ -532,31 +532,31 @@ kubectl get service catalog -n readiness-lab -o yaml
 kubectl get endpointslices -n readiness-lab -l kubernetes.io/service-name=catalog -o yaml
 ```
 
-Chờ ba Pod có readiness phù hợp. Ghi lại Pod name và IP; không dựa vào địa chỉ minh họa trong bài.
+Wait until all three Pods have expected readiness. Record the Pod names and IPs; do not rely on the illustrative addresses in this lesson.
 
-Quan sát thay đổi Pod:
+Watch Pod changes:
 
 ```powershell
 kubectl get pods -n readiness-lab -l app=catalog -w
 ```
 
-Ở một cửa sổ khác, quan sát EndpointSlice:
+In another window, watch EndpointSlices:
 
 ```powershell
 kubectl get endpointslices -n readiness-lab -l kubernetes.io/service-name=catalog -w -o yaml
 ```
 
-Mỗi Service có thể có nhiều EndpointSlice. Luôn lấy toàn bộ tài nguyên khớp nhãn của Service khi đối chiếu.
+Each Service may have multiple EndpointSlices. Always fetch all resources matching the Service label when cross-checking.
 
-### 9.2. Mở đường quan sát caller
+### 9.2. Open the caller observation path
 
-Với Deployment `orders` đã chạy, mở port-forward ở cửa sổ riêng:
+With the `orders` Deployment running, open a port-forward in a separate window:
 
 ```powershell
 kubectl port-forward -n readiness-lab deployment/orders 18081:8080
 ```
 
-Cửa sổ gửi yêu cầu:
+Request-sending window:
 
 ```powershell
 curl.exe -s http://127.0.0.1:18081/internal/lab/instances
@@ -566,18 +566,18 @@ curl.exe -s http://127.0.0.1:18081/internal/lab/instances
 }
 ```
 
-Header `Connection: close` tại đây áp dụng cho kết nối máy thử tới `orders`; không phải cam kết về mọi kết nối phía `orders` tới `catalog`. Đếm theo danh tính Pod trong kết quả, không yêu cầu từng chuỗi 12 yêu cầu phải có phân bố chính xác bằng nhau.
+The `Connection: close` header here applies to the connection from the test machine to `orders`; it makes no guarantee about connections from `orders` to `catalog`. Count by Pod identity in the responses rather than expecting each batch of 12 requests to have an exact equal distribution.
 
-### 9.3. Chọn một Pod và làm readiness thất bại
+### 9.3. Pick one Pod and fail its readiness
 
-Ở một cửa sổ riêng:
+In a separate window:
 
 ```powershell
 $catalogPod = kubectl get pods -n readiness-lab -l app=catalog -o jsonpath='{.items[0].metadata.name}'
 kubectl port-forward -n readiness-lab "pod/$catalogPod" 18080:8080
 ```
 
-Giữ port-forward hoạt động. Ở cửa sổ gửi yêu cầu:
+Keep the port-forward open. In the request-sending window:
 
 ```powershell
 curl.exe -i -X POST "http://127.0.0.1:18080/internal/lab/readiness?accepting=false"
@@ -586,85 +586,85 @@ curl.exe -i http://127.0.0.1:18080/livez
 curl.exe -i http://127.0.0.1:18080/whoami
 ```
 
-Kỳ vọng của ứng dụng mẫu:
+Expected behavior of the sample application:
 
-- `/readyz` báo không sẵn sàng, thông thường HTTP 503 theo ánh xạ health mặc định.
-- `/livez` vẫn thành công nếu không có vấn đề liveness khác.
-- `/whoami` qua port-forward vẫn phản hồi vì controller không chặn yêu cầu trực tiếp.
-- Sau ngưỡng probe và thời gian truyền trạng thái, Pod chuyển sang chưa Ready; restart count không tăng chỉ vì công tắc readiness.
+- `/readyz` reports not ready, typically HTTP 503 under the default health status mapping.
+- `/livez` still succeeds if there is no other liveness issue.
+- `/whoami` over port-forward still responds because the controller does not block direct requests.
+- After the probe failure threshold and propagation delay, the Pod transitions to Not Ready; restart count does not increase solely because of the readiness toggle.
 
-Tiếp tục gọi endpoint quan sát và `/call` của `orders`. Khi dữ liệu đã hội tụ, IP của Pod được chọn không còn trong tập instance dùng cho đường gọi này, còn hai Pod khác tiếp tục phục vụ.
+Continue calling `orders`'s observation endpoint and `/call`. Once data has converged, the selected Pod's IP is no longer in the instance set used for this call path, while the other two Pods keep serving.
 
-Không dùng việc `/whoami` qua port-forward còn trả 200 để kết luận readiness không hoạt động. Port-forward tới một Pod cụ thể đang đi vòng qua việc lựa chọn backend của Service và DiscoveryClient.
+Do not use the fact that `/whoami` over port-forward still returns 200 to conclude readiness is broken. Port-forwarding to a specific Pod bypasses Service and DiscoveryClient backend selection.
 
-### 9.4. Cho Pod nhận lưu lượng trở lại
+### 9.4. Return the Pod to serving traffic
 
 ```powershell
 curl.exe -i -X POST "http://127.0.0.1:18080/internal/lab/readiness?accepting=true"
 curl.exe -i http://127.0.0.1:18080/readyz
 ```
 
-Theo dõi Pod, EndpointSlice và danh sách tại `orders`. Pod cần vượt qua điều kiện thành công của probe, sau đó thay đổi mới truyền tới các thành phần còn lại.
+Watch the Pod, EndpointSlice, and the list at `orders`. The Pod must pass the probe's success threshold before the change propagates to the remaining components.
 
-### 9.5. Bảng ghi nhận kết quả
+### 9.5. Recording results table
 
-| Mốc | Readiness tại ứng dụng | Pod Ready | EndpointSlice | DiscoveryClient sau hội tụ | Kỳ vọng với yêu cầu mới |
+| Milestone | Application readiness | Pod Ready | EndpointSlice | DiscoveryClient after convergence | Expectation for new requests |
 | --- | --- | --- | --- | --- | --- |
-| Ban đầu | Thành công | True | Ba endpoint ready | Có ba địa chỉ | Các Pod đều có thể được chọn |
-| Vừa bật công tắc từ chối | Thất bại | Có thể chưa đổi | Có thể chưa đổi | Có thể còn địa chỉ cũ | Vẫn có cửa sổ trúng Pod đó |
-| Thay đổi đã hội tụ | Thất bại | False | Endpoint tương ứng không ready | Còn hai địa chỉ | Chọn trong hai Pod còn lại |
-| Sau phục hồi và hội tụ | Thành công | True | Endpoint ready trở lại | Có ba địa chỉ | Pod phục hồi có thể được chọn |
+| Initial | Passing | True | Three ready endpoints | Three addresses | Any Pod may be chosen |
+| Right after enabling reject switch | Failing | May not have changed yet | May not have changed yet | May still hold old address | Window remains where that Pod can be hit |
+| Change converged | Failing | False | Corresponding endpoint not ready | Two addresses remain | Selection among remaining two Pods |
+| After recovery and convergence | Passing | True | Endpoint ready again | Three addresses | Recovered Pod can be chosen |
 
-Đây là bảng kỳ vọng cho cấu hình lab, không phải số liệu đo được. Nếu kết quả khác, đối chiếu từng lớp trước khi thay đổi thuộc tính.
+This is an expected-behavior table for the lab configuration, not measured telemetry. If actual results differ, inspect each layer before changing properties.
 
-## 10. Độ trễ hội tụ và việc thoát khỏi nhóm nhận lưu lượng
+## 10. Convergence latency and draining from the traffic pool
 
-Một ước lượng phục vụ phân tích:
+An estimation for analysis:
 
 ```text
-Thời gian loại địa chỉ quan sát được
-≈ thời gian phát hiện bằng probe
-+ thời gian cập nhật Pod và EndpointSlice
-+ thời gian truyền tới discovery hoặc hạ tầng mạng
-+ độ trễ do các lớp cache trên đường gọi
+Observed time to remove an address
+≈ probe detection time
++ Pod and EndpointSlice update time
++ propagation time to discovery or network infrastructure
++ latency from caching layers on the call path
 ```
 
-Đây là mô hình để tìm điểm chậm, không phải công thức tính SLA. Ví dụ readiness probe chạy mỗi ba giây và cần hai lần thất bại thì không thể giả định endpoint bị loại ngay lúc health indicator đổi trạng thái.
+This is a model for locating delays, not an SLA formula. For instance, if a readiness probe runs every three seconds and requires two failures, you cannot assume the endpoint is removed the instant the health indicator changes state.
 
-Readiness cũng không thu hồi yêu cầu đã xử lý, không tự đóng WebSocket và không tự chấm dứt mọi kết nối keep-alive tới Pod. Vì vậy, khi chuẩn bị dừng ứng dụng, hãy dành thời gian cho việc rút khỏi nhóm nhận lưu lượng và hoàn tất các yêu cầu đang chạy.
+Readiness also does not cancel requests already being processed, automatically close WebSockets, or terminate every keep-alive connection to the Pod. Therefore, when preparing to stop an application, allow time to step out of the traffic pool and finish in-flight requests.
 
-Đối với endpoint đang kết thúc, `serving` và `terminating` giúp các thành phần có hỗ trợ thực hiện drain. Một số đường mạng Service có thể xử lý endpoint terminating theo quy tắc riêng, chẳng hạn tiếp tục dùng endpoint còn serving khi không có lựa chọn khác. Không suy diễn hành vi của kube-proxy thành hành vi mặc định của mọi client Spring. Xem [điều kiện EndpointSlice và endpoint đang kết thúc](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+For terminating endpoints, `serving` and `terminating` allow supporting components to perform draining. Some Service dataplanes handle terminating endpoints with specific rules, such as continuing to use a still-serving endpoint when no other choice exists. Do not extrapolate kube-proxy's behavior as the default behavior of every Spring client. See [EndpointSlice conditions and terminating endpoints](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Trong ví dụ, ứng dụng có ngân sách shutdown 20 giây và Pod có grace period 30 giây. Nếu bổ sung `preStop` thì thời gian hook cũng tiêu tốn trong ngân sách kết thúc Pod; phải tính lại tổng thời gian thay vì thêm một khoảng ngủ tùy ý.
+In the example, the application has a 20-second shutdown budget and the Pod has a 30-second grace period. If a `preStop` hook is added, hook execution also consumes the Pod termination budget; recalculate the total budget instead of adding an arbitrary sleep duration.
 
-## 11. Khi toàn bộ endpoint đều chưa sẵn sàng
+## 11. When all endpoints are unready
 
-Kịch bản này cần một hành vi rõ ràng ở caller:
+This scenario needs explicit caller behavior:
 
-1. Đường gọi không có ứng viên phải thất bại trong giới hạn thời gian.
-2. Caller trả phản hồi mà client phía trên hiểu được; ví dụ mẫu ánh xạ lỗi gọi `catalog` thành HTTP 503.
-3. Dữ liệu cần theo dõi gồm số instance thấy được, lỗi chọn instance, timeout và trạng thái probe.
-4. Nếu có retry, số lần và ngân sách thời gian phải hữu hạn; các thao tác có tác động cần cơ chế chống lặp.
+1. A call path with no candidates must fail within a bounded time.
+2. The caller returns a response understood by upstream clients; the sample maps `catalog` call errors to HTTP 503.
+3. Signals to monitor include visible instance count, instance selection errors, timeouts, and probe status.
+4. If retries are enabled, retry count and time budget must be finite; mutating operations require duplicate-prevention mechanisms.
 
-Một Service không có backend sẵn sàng không tự tạo ra phản hồi HTTP 503 cho mọi đường mạng. Lỗi có thể là kết nối bị từ chối, timeout hoặc phản hồi của ingress/proxy. Trong lab, HTTP 503 tại `/call` là quyết định của controller `orders`.
+A Service with no ready backends does not automatically produce an HTTP 503 across every network path. Errors may surface as connection refused, timeouts, or ingress/proxy responses. In the lab, HTTP 503 on `/call` is an explicit decision by the `orders` controller.
 
-Để thử trường hợp toàn bộ Pod chưa sẵn sàng, có thể lặp lại thao tác điều khiển qua port-forward đối với từng Pod trong môi trường lab. Cần giữ đường phục hồi trực tiếp và khôi phục các công tắc sau thí nghiệm.
+To test the all-Pods-unready case, repeat the port-forward control action on each Pod in the lab environment. Keep a direct recovery path open and reset the switches after the experiment.
 
-Không mở `include-not-ready-addresses` để che một sự cố hết ứng viên. Cần xác định vì sao ứng dụng chưa sẵn sàng và liệu điều kiện readiness có diễn đạt đúng khả năng phục vụ mong muốn hay không.
+Do not turn on `include-not-ready-addresses` to mask an outage with zero candidates. Determine why the application is unready and whether the readiness condition accurately expresses desired serving capacity.
 
-## 12. Chẩn đoán theo từng lớp
+## 12. Layer-by-layer diagnostics
 
-| Hiện tượng | Lớp cần kiểm tra | Việc đối chiếu tiếp theo |
+| Symptom | Layer to check | Next cross-check |
 | --- | --- | --- |
-| Pod Running nhưng không xuất hiện trong discovery | Readiness của Pod | Đọc probe, events và readiness gates |
-| Pod Ready nhưng discovery không có địa chỉ | Phạm vi và quyền truy cập | Kiểm tra namespace, selector, port và RBAC |
-| EndpointSlice đã đổi nhưng DiscoveryClient còn địa chỉ cũ | Cơ chế theo dõi tài nguyên | Kiểm tra watch, informer, cache và lỗi API |
-| DiscoveryClient đã loại IP nhưng đường gọi còn trúng IP đó | Đường gọi thực tế | Kiểm tra supplier, cache, kết nối hoặc mesh |
-| Readiness thất bại nhưng endpoint vẫn ready | Chính sách công bố | Đọc `publishNotReadyAddresses` và bên quản lý slice |
-| HTTP probe báo 401/403 hoặc timeout | Đường probe | Kiểm tra security, path, port và thời hạn |
-| Không còn ứng viên và caller chờ lâu | Chính sách lỗi | Kiểm tra timeout, retry và ngân sách tổng |
+| Pod Running but absent from discovery | Pod readiness | Read probes, events, and readiness gates |
+| Pod Ready but discovery has no addresses | Scope and access permissions | Check namespace, selector, port, and RBAC |
+| EndpointSlice updated but DiscoveryClient holds old IP | Resource-watching mechanism | Check watch, informer, cache, and API errors |
+| DiscoveryClient removed IP but calls still hit it | Actual call path | Check supplier, cache, connections, or mesh |
+| Readiness fails yet endpoint stays ready | Publication policy | Check `publishNotReadyAddresses` and slice manager |
+| HTTP probe reports 401/403 or timeout | Probe path | Check security, path, port, and timeouts |
+| No candidates remain and caller hangs | Failure policy | Check timeouts, retries, and total budget |
 
-Một số lệnh phục vụ đối chiếu, thay `POD_NAME` bằng tên thực:
+Some cross-check commands (replace `POD_NAME` with the actual name):
 
 ```powershell
 kubectl describe pod POD_NAME -n readiness-lab
@@ -676,34 +676,34 @@ kubectl auth can-i list services --as=system:serviceaccount:readiness-lab:orders
 kubectl auth can-i watch endpointslices.discovery.k8s.io --as=system:serviceaccount:readiness-lab:orders-discovery -n readiness-lab
 ```
 
-Các lệnh `auth can-i --as` yêu cầu tài khoản đang dùng có quyền impersonation tương ứng. Nếu bị từ chối ở chính bước impersonation, kết quả đó chưa chứng minh ServiceAccount của `orders` thiếu quyền đọc tài nguyên.
+The `auth can-i --as` commands require the running account to have matching impersonation permissions. If rejected at the impersonation step itself, that result does not prove the `orders` ServiceAccount lacks resource read permissions.
 
-Lỗi quyền truy cập Kubernetes API và việc không có endpoint sẵn sàng là hai nguyên nhân khác nhau. Tùy triển khai, lỗi discovery có thể làm ứng dụng không khởi động được hoặc khiến dữ liệu không cập nhật; đừng đánh đồng tất cả với một danh sách rỗng hợp lệ.
+Kubernetes API permission errors and having no ready endpoints are two different causes. Depending on deployment, discovery errors may prevent startup or stall updates; never treat them all as equivalent to a valid empty list.
 
-## 13. Các quyết định nên ghi rõ khi triển khai
+## 13. Decisions to document before deployment
 
-Trước khi đưa cơ chế lựa chọn endpoint vào hệ thống, nhóm phát triển nên trả lời:
+Before introducing endpoint selection into a system, the development team should answer:
 
-- Lưu lượng đi qua Service hay caller kết nối trực tiếp tới Pod?
-- Nguồn discovery là Endpoints hay EndpointSlice, thuộc namespace nào và do thành phần nào theo dõi?
-- Readiness cần phản ánh điều kiện cục bộ nào để ứng dụng nhận yêu cầu an toàn?
-- Nếu một dependency dùng chung lỗi, ứng dụng nên rút khỏi nhóm hay vẫn cung cấp một phần chức năng?
-- Mất bao lâu để một thay đổi readiness đi tới đường gọi thực tế?
-- Caller xử lý thế nào khi không còn ứng viên?
-- Những yêu cầu đang chạy được hoàn tất ra sao khi Pod kết thúc?
+- Does traffic go through the Service or does the caller connect directly to Pods?
+- Is the discovery source Endpoints or EndpointSlices, in which namespace, and watched by which component?
+- Which local conditions must readiness reflect so the application safely accepts requests?
+- If a shared dependency fails, should the application withdraw from the pool or keep serving partial functionality?
+- How long does it take for a readiness change to reach the live call path?
+- How does the caller behave when no candidates remain?
+- How are in-flight requests completed when a Pod terminates?
 
-Không cần thêm DiscoveryClient chỉ để có DNS nội bộ nếu cách gọi qua Service đã đáp ứng yêu cầu. Khi cần chọn instance hoặc metadata tại phía ứng dụng, Spring Cloud Kubernetes có thể cung cấp dữ liệu đó; đổi lại, hệ thống phải quản lý quyền đọc API, độ mới của danh sách và hành vi lỗi.
+There is no need to add DiscoveryClient solely for internal DNS if calling through a Service already meets requirements. When application-side instance selection or metadata is required, Spring Cloud Kubernetes can supply that data; in exchange, the system must manage API read permissions, list freshness, and failure behavior.
 
-ConfigMap, Secret và Configuration Watcher có thể tham gia cấu hình ứng dụng, nhưng chúng không thay thế readiness probe hay bộ lọc endpoint. Nếu một thay đổi cấu hình khiến Pod cần dựng lại trạng thái, ứng dụng phải chủ động phản ánh giai đoạn chưa phục vụ được bằng điều kiện readiness phù hợp.
+ConfigMaps, Secrets, and Configuration Watcher can participate in configuring applications, but they do not replace readiness probes or endpoint filtering. If a configuration change requires a Pod to rebuild state, the application should actively reflect the unservable period through an appropriate readiness condition.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge check
 
-1. Vì sao một Pod Running và trả 200 qua port-forward vẫn có thể vắng mặt trong kết quả discovery?
-2. Nếu `include-not-ready-addresses: false` nhưng Service đặt `publishNotReadyAddresses: true`, lớp lọc Spring có bảo đảm loại Pod chưa Ready không?
-3. Khi EndpointSlice đã cập nhật mà caller vẫn trúng IP cũ, bạn sẽ kiểm tra thành phần nào?
-4. Vì sao đổi readiness không đủ để hoàn tất một quy trình graceful shutdown?
-5. Khi cả ba Pod không sẵn sàng, lỗi HTTP 503 trong ví dụ được tạo ở đâu?
+1. Why can a Pod that is Running and returning 200 via port-forward still be absent from discovery results?
+2. If `include-not-ready-addresses: false` is set while the Service sets `publishNotReadyAddresses: true`, does Spring's filtering layer guarantee excluding unready Pods?
+3. When EndpointSlice has updated yet the caller still hits an old IP, which components would you inspect?
+4. Why is changing readiness alone insufficient to complete a graceful shutdown workflow?
+5. When all three Pods are unready, where is the HTTP 503 error in the example generated?
 
-Hướng trả lời: port-forward đi thẳng tới Pod; chính sách công bố của Service có thể làm mất ý nghĩa readiness thông thường của endpoint; discovery và đường gọi có thể giữ các bản sao dữ liệu khác nhau; kết nối và yêu cầu đã tồn tại cần được drain; HTTP 503 tại `/call` do controller `orders` ánh xạ từ lỗi gọi backend.
+Answer guide: port-forward goes directly to the Pod; the Service's publication policy can override normal endpoint readiness semantics; discovery and the call path may hold separate copies of the data; existing connections and requests must be drained; HTTP 503 at `/call` is mapped by the `orders` controller from backend call failures.
 
-Khi hiểu rõ các ranh giới đó, bạn có thể dùng readiness để điều khiển tập endpoint nhận lưu lượng và vẫn đánh giá đúng những cửa sổ lỗi còn lại trong hệ thống phân tán.
+Once these boundaries are clear, you can use readiness to govern the traffic-receiving endpoint set while accurately assessing the remaining failure windows in a distributed system.

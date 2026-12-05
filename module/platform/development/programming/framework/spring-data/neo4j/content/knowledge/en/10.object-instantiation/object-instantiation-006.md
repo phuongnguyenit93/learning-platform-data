@@ -1,14 +1,14 @@
-# Nullability và dữ liệu không đủ để gọi constructor
+# Nullability and Insufficient Data for Constructor Invocation
 
-Khi Spring Data Neo4j (SDN) đọc một node và chuyển nó thành entity Java, framework phải tạo được đối tượng với các giá trị lấy từ dữ liệu đồ thị. Nếu entity được khởi tạo qua constructor, SDN cần xác định constructor phù hợp và cung cấp giá trị cho các tham số của constructor đó.
+When Spring Data Neo4j (SDN) reads a node and converts it into a Java entity, the framework must instantiate the object using values extracted from graph data. If the entity is instantiated through a constructor, SDN needs to identify the appropriate constructor and supply values for its parameters.
 
-Vấn đề xuất hiện khi một property không tồn tại trên node, có giá trị `null` trong kết quả ánh xạ, hoặc truy vấn chỉ trả về một phần dữ liệu trong khi constructor yêu cầu nhiều tham số. Một constructor có tham số bắt buộc nhưng dữ liệu không đáp ứng được các yêu cầu đó có thể khiến quá trình materialization thất bại. Thiết kế entity và truy vấn cần thống nhất về thuộc tính bắt buộc, thuộc tính tùy chọn và hình dạng kết quả.
+Problems arise when a property does not exist on the node, evaluates to `null` in the mapped result, or a query returns only partial data while the constructor requires more parameters. A constructor with required parameters whose demands cannot be met by the data can cause materialization to fail. Entity design and queries must agree on required properties, optional properties, and result shapes.
 
-## 1. Vì sao constructor cần đủ dữ liệu?
+## 1. Why Does a Constructor Need Sufficient Data?
 
-SDN sử dụng metadata của entity để tạo đối tượng từ node. Với constructor-based materialization, tên tham số constructor được đối chiếu với tên thuộc tính persistent trong mô hình Java. Sau khi có đối tượng, các thuộc tính còn lại có thể được gán qua cơ chế property access nếu mô hình cho phép.
+SDN uses entity metadata to instantiate objects from nodes. With constructor-based materialization, constructor parameter names are matched against persistent property names in the Java model. Once the object exists, remaining properties can be assigned via property access mechanisms if the model permits.
 
-Ví dụ, entity có constructor yêu cầu `id`, `name` và `email`:
+For example, an entity has a constructor requiring `id`, `name`, and `email`:
 
 ```java
 @Node("Person")
@@ -27,20 +27,20 @@ public class Person {
 }
 ```
 
-Constructor này thể hiện rằng cả ba giá trị đều cần có để tạo một `Person`. Nếu node cũ chưa có `email`, hoặc một truy vấn chỉ trả về `id` và `name`, dữ liệu đầu vào không còn đáp ứng đầy đủ hợp đồng mà constructor mô tả.
+This constructor expresses that all three values are needed to create a `Person`. If an older node does not have `email`, or a query returns only `id` and `name`, the input data no longer fulfills the contract described by the constructor.
 
-Điều đó không có nghĩa mọi property trong Neo4j đều phải tồn tại. Nó có nghĩa entity phải xác định rõ property nào có thể vắng mặt và constructor phải chấp nhận trạng thái đó, hoặc dữ liệu được truy vấn phải cung cấp đủ các giá trị bắt buộc.
+That does not mean every property must exist in Neo4j. It means the entity must clearly define which properties may be absent and the constructor must accept that state, or queries must provide all required values.
 
-## 2. SDN chọn constructor như thế nào?
+## 2. How Does SDN Select a Constructor?
 
-Spring Data có quy tắc chọn constructor hoặc factory method để tạo persistent object. Các trường hợp phổ biến gồm:
+Spring Data follows rules to select a constructor or factory method for instantiating persistent objects. Common cases include:
 
-- Nếu chỉ có một constructor, Spring Data sử dụng constructor đó.
-- Nếu có nhiều constructor, có thể đánh dấu constructor dùng cho persistence bằng `@PersistenceCreator`.
-- Nếu lớp có constructor không tham số và không có lựa chọn constructor khác được chỉ định, Spring Data có thể dùng constructor không tham số rồi gán các property sau đó.
-- Với Java record, constructor canonical của record là điểm khởi tạo đối tượng.
+- If there is only one constructor, Spring Data uses that constructor.
+- If there are multiple constructors, the constructor intended for persistence can be annotated with `@PersistenceCreator`.
+- If the class has a no-arg constructor and no other constructor choice is specified, Spring Data can use the no-arg constructor and populate properties afterward.
+- For Java records, the record's canonical constructor is the instantiation point.
 
-`@PersistenceCreator` thuộc package `org.springframework.data.annotation`. Annotation này giúp chỉ rõ constructor dành cho quá trình ánh xạ khi lớp có nhiều constructor.
+`@PersistenceCreator` belongs to the `org.springframework.data.annotation` package. This annotation explicitly indicates the constructor reserved for mapping when a class has multiple constructors.
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
@@ -68,15 +68,15 @@ public class Person {
 }
 ```
 
-Constructor có `@PersistenceCreator` là constructor SDN dùng để dựng entity từ dữ liệu đã đọc. Constructor ngắn hơn có thể phục vụ việc tạo đối tượng trong nghiệp vụ ứng dụng. Cần bảo đảm tham số constructor persistence khớp với các thuộc tính persistent và kiểu dữ liệu tương ứng.
+The constructor marked with `@PersistenceCreator` is the one SDN uses to build the entity from retrieved data. Shorter constructors can serve object creation in application business logic. Ensure the persistence constructor parameters match persistent properties and their corresponding data types.
 
-Để Spring Data đọc được tên tham số constructor Java, hãy bật lưu metadata tên tham số khi biên dịch, thường bằng tùy chọn `-parameters`. Nếu tên tham số không được lưu, framework có thể không xác định được tham số tương ứng với property. `@PersistenceCreator` chọn constructor; nó không tự sửa tên tham số hoặc bổ sung dữ liệu bị thiếu.
+For Spring Data to read Java constructor parameter names, enable retaining parameter name metadata during compilation, typically via the `-parameters` option. If parameter names are not preserved, the framework may fail to determine which parameter corresponds to which property. `@PersistenceCreator` selects the constructor; it does not fix parameter names or supply missing data on its own.
 
-## 3. Phân biệt property bắt buộc và property tùy chọn
+## 3. Distinguishing Required and Optional Properties
 
-Neo4j không lưu property có giá trị `null` như một giá trị thông thường; property không tồn tại trên node thường được nhìn thấy như giá trị vắng mặt khi ánh xạ. Vì vậy, entity cần biểu diễn được những thuộc tính có thể chưa có dữ liệu.
+Neo4j does not store properties with a `null` value as ordinary values; a property absent from a node is normally seen as a missing value during mapping. Therefore, entities must represent attributes that may not yet have data.
 
-Trong Java, kiểu tham chiếu như `String`, `Integer` và `Boolean` có thể nhận `null`. Kiểu nguyên thủy như `int` và `boolean` không thể biểu diễn trạng thái vắng mặt. Nếu dữ liệu có thể thiếu, dùng wrapper type để giữ được sự khác biệt giữa chưa có giá trị và giá trị mặc định.
+In Java, reference types such as `String`, `Integer`, and `Boolean` can hold `null`. Primitive types such as `int` and `boolean` cannot represent an absent state. When data may be missing, use wrapper types to preserve the distinction between an unset value and a default value.
 
 ```java
 @Node("Person")
@@ -91,17 +91,17 @@ public class Person {
 }
 ```
 
-Với mô hình này:
+With this model:
 
-- `name` có thể được coi là bắt buộc theo quy tắc nghiệp vụ.
-- `age == null` biểu thị chưa biết tuổi hoặc node chưa có property `age`.
-- `verified == null` khác với `verified == false`: trạng thái chưa xác định khác với trạng thái đã xác nhận là false.
+- `name` can be treated as required by business rules.
+- `age == null` indicates the age is unknown or the node has no `age` property yet.
+- `verified == null` differs from `verified == false`: an unknown status is distinct from a status confirmed as false.
 
-Nếu dùng `int age`, ứng dụng không thể phân biệt tuổi chưa được cung cấp với tuổi bằng `0` chỉ dựa trên giá trị field. Dùng wrapper type khi cần bảo toàn ý nghĩa của dữ liệu không đầy đủ.
+If `int age` is used, the application cannot distinguish an unprovided age from an age of `0` based on the field value alone. Use wrapper types when you need to preserve the semantics of incomplete data.
 
-## 4. Bảo vệ invariant trong constructor
+## 4. Protecting Invariants in Constructors
 
-Nếu một thuộc tính thực sự bắt buộc, hãy kiểm tra nó ở nơi tạo entity. Điều này giúp phát hiện dữ liệu không hợp lệ ngay khi ánh xạ thay vì để lỗi lan sang các bước xử lý nghiệp vụ.
+If a property is genuinely required, validate it where the entity is instantiated. This surfaces invalid data immediately during mapping rather than letting errors propagate into business logic.
 
 ```java
 import java.util.Objects;
@@ -127,31 +127,31 @@ public class Person {
 }
 ```
 
-Trong ví dụ, `id` và `name` là bắt buộc, còn `age` có thể vắng mặt. Nếu một node không có `name`, constructor từ chối tạo entity. Đây là cách bảo vệ invariant của mô hình miền, nhưng cũng đồng nghĩa dữ liệu cũ phải được bổ sung hoặc truy vấn phải được thiết kế để trả về đủ property bắt buộc trước khi ánh xạ thành `Person`.
+In this example, `id` and `name` are required, whereas `age` may be absent. If a node lacks `name`, the constructor refuses to create the entity. This protects the domain model's invariants, though it also means legacy data must be backfilled or queries must be designed to return all required properties before mapping to `Person`.
 
-Không nên biến mọi property thành bắt buộc chỉ vì constructor có thể nhận chúng. Hãy chọn yêu cầu dựa trên quy tắc nghiệp vụ. Một profile chưa có ngày sinh vẫn có thể là một người hợp lệ; một bản ghi không có mã định danh có thể không đủ điều kiện để được xem là entity.
+Do not make every property required simply because a constructor can accept it. Base requirements on business rules. A profile without a birth date may still represent a valid person; a record without an identifier may not qualify as an entity.
 
-## 5. Dữ liệu không đầy đủ do truy vấn Cypher
+## 5. Incomplete Data Caused by Cypher Queries
 
-Một node có thể chứa đủ property, nhưng câu truy vấn tùy chỉnh chỉ trả về một phần dữ liệu. Đây là nguồn lỗi thường gặp khi dùng `@Query` hoặc `Neo4jClient`.
+A node may contain all properties, yet a custom query only returns part of the data. This is a frequent source of bugs when using `@Query` or `Neo4jClient`.
 
-Truy vấn trả về node:
+Query returning a node:
 
 ```cypher
 MATCH (p:Person {id: $id})
 RETURN p
 ```
 
-Trả về `p` giúp SDN nhận được node cùng các property của nó để ánh xạ entity. Trong khi đó, truy vấn sau chỉ trả về hai giá trị:
+Returning `p` gives SDN the node along with its properties to map the entity. In contrast, the following query returns only two values:
 
 ```cypher
 MATCH (p:Person {id: $id})
 RETURN p.id AS id, p.name AS name
 ```
 
-Kết quả thứ hai là một record gồm `id` và `name`, không phải node `Person` đầy đủ. Nếu cố ánh xạ record này thành entity có constructor yêu cầu thêm `email`, `age` hoặc các property khác, dữ liệu không đủ để đáp ứng hợp đồng constructor.
+The second result is a record consisting of `id` and `name`, not a full `Person` node. Attempting to map this record to an entity whose constructor also requires `email`, `age`, or other properties fails to satisfy the constructor contract.
 
-Khi chỉ cần một phần dữ liệu, hãy khai báo projection hoặc DTO đúng với kết quả truy vấn. Ví dụ interface projection:
+When only partial data is needed, declare a projection or DTO matching the query result. For example, an interface projection:
 
 ```java
 public interface PersonSummary {
@@ -169,20 +169,20 @@ public interface PersonSummary {
 List<PersonSummary> findActiveSummaries();
 ```
 
-Projection mô tả chính xác dữ liệu use case cần. Nó tránh việc tạo một entity đầy đủ từ một kết quả chỉ có vài cột. Nếu nghiệp vụ cần entity, hãy trả về node và để SDN ánh xạ theo metadata entity.
+A projection describes the exact data the use case needs. It avoids constructing a full entity from a result containing only a few columns. If business logic requires the entity, return the node and let SDN map it using entity metadata.
 
-## 6. Tên tham số constructor phải khớp tên property Java
+## 6. Constructor Parameter Names Must Match Java Property Names
 
-Khi ánh xạ constructor, Spring Data đối chiếu tên tham số với thuộc tính persistent của entity. Tên tham số là tên trong mô hình Java, không phải lúc nào cũng giống property key trong Neo4j.
+During constructor mapping, Spring Data matches parameter names to persistent properties of the entity. Parameter names belong to the Java model and are not always identical to property keys in Neo4j.
 
-Ví dụ, entity có khai báo:
+For example, suppose an entity declares:
 
 ```java
 @Property("display_name")
 private final String name;
 ```
 
-Constructor nên nhận tham số `name` tương ứng với thuộc tính Java:
+The constructor should accept a `name` parameter matching the Java property:
 
 ```java
 @PersistenceCreator
@@ -192,23 +192,23 @@ public Person(String id, String name) {
 }
 ```
 
-SDN sử dụng metadata `@Property("display_name")` để đọc hoặc ghi key `display_name` trong Neo4j. Không đổi tên tham số constructor thành `display_name` chỉ vì đó là key lưu trữ. Giữ tên tham số theo property Java để mapping có thể liên kết đúng.
+SDN uses the `@Property("display_name")` metadata to read or write the `display_name` key in Neo4j. Do not rename the constructor parameter to `display_name` just because that is the storage key. Keep parameter names aligned with Java properties so mapping can bind them properly.
 
-## 7. Xử lý dữ liệu cũ và property vắng mặt
+## 7. Handling Legacy Data and Missing Properties
 
-Trong quá trình phát triển, entity thường được mở rộng bằng thuộc tính mới. Các node đã tồn tại từ trước có thể chưa có property đó. Nếu thuộc tính mới là tùy chọn, dùng kiểu tham chiếu và cho phép `null` là một cách giữ tương thích.
+As applications evolve, entities are often extended with new properties. Pre-existing nodes may not yet have those properties. If a new property is optional, using a reference type and allowing `null` maintains compatibility.
 
-Ví dụ, ứng dụng thêm `nickname` vào `Person`:
+For example, the application adds `nickname` to `Person`:
 
 ```java
 private String nickname;
 ```
 
-Các node cũ không có `nickname` vẫn có thể được ánh xạ nếu entity và constructor cho phép giá trị này vắng mặt. Nếu `nickname` được thêm vào constructor với yêu cầu không null, cần có bước migration bổ sung giá trị hoặc một chiến lược mặc định rõ ràng.
+Older nodes without `nickname` can still be mapped if the entity and constructor permit this value to be absent. If `nickname` is added to the constructor as non-null, a migration step to backfill values or an explicit default strategy is needed.
 
-Không nên tự động gán giá trị mặc định cho mọi property bị thiếu. `0`, `false` hoặc chuỗi rỗng có thể mang ý nghĩa nghiệp vụ khác với “chưa biết”. Chỉ dùng `coalesce` trong Cypher hoặc giá trị mặc định trong constructor khi đó là quy tắc được xác định rõ.
+Do not automatically assign default values to every missing property. `0`, `false`, or an empty string may carry a different business meaning from "unknown." Only use `coalesce` in Cypher or defaults in constructors when that reflects a clearly defined rule.
 
-Ví dụ, nếu nghiệp vụ xác định người dùng mới luôn ở trạng thái chưa xác minh, bạn có thể dùng `coalesce` trong một truy vấn cụ thể:
+For example, if business rules define new users as always starting unverified, you can use `coalesce` in a specific query:
 
 ```cypher
 MATCH (p:Person)
@@ -217,13 +217,13 @@ RETURN p.id AS id,
        coalesce(p.verified, false) AS verified
 ```
 
-Kết quả này phù hợp với một projection có trường `verified`. Nếu dùng để ánh xạ entity, hãy chắc chắn việc mặc định `false` đúng với toàn bộ dữ liệu cũ và không che giấu trạng thái chưa biết.
+This result fits a projection with a `verified` field. If used to map an entity, be certain defaulting to `false` holds true for all legacy data and does not mask an unknown state.
 
-## 8. Nullability trong Java, Kotlin và validation
+## 8. Nullability in Java, Kotlin, and Validation
 
-Java không biểu diễn nullability trong hệ thống kiểu ở mức ngôn ngữ. Một tham số kiểu `String` về mặt Java vẫn có thể nhận `null`, trừ khi có cơ chế kiểm tra bổ sung. Hãy thể hiện quy tắc bắt buộc bằng constructor guard, validation hoặc annotation nullability được dự án sử dụng nhất quán.
+Java does not express nullability in its language-level type system. A `String` parameter can still receive `null` in Java unless extra checks exist. Express required-field rules through constructor guards, validation, or nullability annotations used consistently by the project.
 
-Kotlin có kiểu nullable và non-nullable ở cấp ngôn ngữ:
+Kotlin has nullable and non-nullable types at the language level:
 
 ```kotlin
 @Node("Person")
@@ -234,49 +234,49 @@ data class Person(
 )
 ```
 
-Trong ví dụ, `id` và `name` là non-null, còn `nickname` có thể null và có giá trị mặc định. Spring Data hỗ trợ Kotlin constructor và các tham số có giá trị mặc định theo metadata Kotlin. Tuy nhiên, nếu dữ liệu không cung cấp một tham số non-null bắt buộc, quá trình tạo đối tượng vẫn không thể thỏa mãn hợp đồng kiểu. Giá trị mặc định của Kotlin chỉ áp dụng khi tham số có thể được bỏ qua theo cơ chế khởi tạo được hỗ trợ; không nên giả định nó thay thế cho việc thiết kế dữ liệu đúng.
+In this example, `id` and `name` are non-null, while `nickname` is nullable and has a default value. Spring Data supports Kotlin constructors and parameters with default values via Kotlin metadata. However, if the data fails to supply a required non-null parameter, object instantiation still cannot satisfy the type contract. Kotlin default values apply only when a parameter can be omitted through supported instantiation mechanisms; do not assume they replace proper data design.
 
-Nếu dùng Bean Validation, có thể kết hợp `@NotNull` hoặc `@NotBlank` để xác thực dữ liệu ở ranh giới ứng dụng. Validation không tự bổ sung property thiếu trong Neo4j; nó chỉ phát hiện dữ liệu vi phạm quy tắc khi validation được thực thi.
+If using Bean Validation, you can combine `@NotNull` or `@NotBlank` to validate data at application boundaries. Validation does not backfill missing properties in Neo4j; it only catches rule violations when validation runs.
 
-## 9. Cách chẩn đoán lỗi khởi tạo entity
+## 9. How to Diagnose Entity Instantiation Failures
 
-Khi SDN không thể tạo entity từ node hoặc kết quả Cypher, hãy kiểm tra theo thứ tự:
+When SDN fails to instantiate an entity from a node or Cypher result, inspect in order:
 
-1. **Constructor được chọn:** lớp có bao nhiêu constructor? Có cần đánh dấu constructor persistence bằng `@PersistenceCreator` không?
-2. **Tên tham số:** tên tham số có được lưu khi biên dịch Java không? Chúng có khớp với tên property Java không?
-3. **Dữ liệu node:** các property bắt buộc có thực sự tồn tại trên node không? Kiểm tra bằng Cypher `RETURN properties(p)`.
-4. **Hình dạng kết quả:** truy vấn trả về node (`RETURN p`) hay chỉ trả về một số cột? Entity có đang được dựng từ một projection thiếu dữ liệu không?
-5. **Nullability:** constructor có nhận `null` ở các property tùy chọn không? Có dùng primitive cho dữ liệu có thể thiếu không?
-6. **Kiểu dữ liệu:** giá trị Neo4j có chuyển đổi được sang kiểu tham số constructor không?
-7. **Dữ liệu cũ:** property mới có được migration hoặc có chiến lược mặc định tương thích không?
+1. **Selected constructor:** How many constructors does the class have? Does the persistence constructor need `@PersistenceCreator`?
+2. **Parameter names:** Are parameter names preserved when compiling Java? Do they match Java property names?
+3. **Node data:** Do required properties actually exist on the node? Check using Cypher `RETURN properties(p)`.
+4. **Result shape:** Does the query return the node (`RETURN p`) or only a subset of columns? Is an entity being constructed from a partial projection?
+5. **Nullability:** Does the constructor accept `null` for optional properties? Are primitives used for data that may be missing?
+6. **Data types:** Can Neo4j values be converted to the constructor parameter types?
+7. **Legacy data:** Have new properties been migrated or given a compatible default strategy?
 
-Một truy vấn kiểm tra nhanh các property đang lưu:
+A quick query to inspect stored properties:
 
 ```cypher
 MATCH (p:Person {id: $id})
 RETURN properties(p) AS storedProperties
 ```
 
-Nếu dữ liệu đầy đủ nhưng vẫn lỗi, kiểm tra constructor được chọn và tên tham số trước khi thay đổi schema. Nếu dữ liệu thiếu thật, quyết định rõ property đó là tùy chọn hay cần migration.
+If the data is complete yet mapping still fails, check the selected constructor and parameter names before changing the schema. If data is genuinely missing, decide explicitly whether the property is optional or requires migration.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Tình huống | Nguyên nhân | Cách xử lý |
+| Scenario | Cause | Resolution |
 |---|---|---|
-| Mapping lỗi khi thêm constructor thứ hai | Spring Data không xác định được constructor persistence mong muốn | Đánh dấu constructor phù hợp bằng `@PersistenceCreator` |
-| Constructor nhận `null` ngoài dự kiến | Node cũ không có property hoặc query trả về thiếu field | Xác định property bắt buộc/tùy chọn và kiểm tra kết quả truy vấn |
-| Entity dùng primitive cho property tùy chọn | Primitive không biểu diễn được trạng thái vắng mặt | Dùng wrapper như `Integer` hoặc `Boolean` |
-| Constructor parameter không được map | Tên tham số không khớp property hoặc thiếu metadata tham số | Biên dịch với `-parameters` và dùng đúng tên property Java |
-| Dùng entity cho kết quả aggregate | Query trả về scalar hoặc một phần cột thay vì node đầy đủ | Dùng interface projection hoặc DTO |
-| Giá trị mặc định che giấu dữ liệu chưa biết | `0`, `false` hoặc chuỗi rỗng bị coi là dữ liệu thật | Chỉ đặt default khi có quy tắc nghiệp vụ rõ ràng |
+| Mapping breaks when adding a second constructor | Spring Data cannot determine the desired persistence constructor | Mark the intended constructor with `@PersistenceCreator` |
+| Constructor unexpectedly receives `null` | Legacy nodes lack the property or query returns missing fields | Clarify required/optional properties and inspect query results |
+| Entity uses primitives for optional properties | Primitives cannot represent an absent state | Use wrappers such as `Integer` or `Boolean` |
+| Constructor parameter is not mapped | Parameter name mismatches property or parameter metadata is missing | Compile with `-parameters` and use exact Java property names |
+| Using an entity for aggregate results | Query returns scalars or partial columns instead of a full node | Use an interface projection or DTO |
+| Default values hide unknown data | `0`, `false`, or empty strings are treated as real data | Only set defaults when backed by a clear business rule |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Khi nào cần dùng `@PersistenceCreator` cho entity?
-2. Vì sao constructor parameter cần khớp tên property Java?
-3. Điều gì khác nhau giữa property không tồn tại và property có giá trị mặc định `false`?
-4. Vì sao kiểu `Integer` phù hợp hơn `int` khi tuổi có thể chưa được cung cấp?
-5. Khi Cypher chỉ trả về `id` và `name`, vì sao nên dùng projection thay vì ánh xạ sang entity đầy đủ?
-6. Nếu một property mới là bắt buộc nhưng node cũ chưa có, cần giải quyết bằng cách nào?
+1. When does an entity need `@PersistenceCreator`?
+2. Why must constructor parameters match Java property names?
+3. What is the difference between a nonexistent property and a property with a default value of `false`?
+4. Why is `Integer` better suited than `int` when age may not yet be provided?
+5. When Cypher returns only `id` and `name`, why should you use a projection instead of mapping to a full entity?
+6. If a new property is required but legacy nodes lack it, how should it be resolved?
 
-Thiết kế nullability và constructor cùng nhau giúp SDN tạo entity từ đồ thị một cách dự đoán được. Hãy để constructor phản ánh các invariant thật sự của mô hình, dùng kiểu nullable cho dữ liệu tùy chọn và chọn projection khi truy vấn chỉ cung cấp một phần thông tin.
+Designing nullability and constructors together helps SDN instantiate entities from the graph predictably. Let constructors reflect true model invariants, use nullable types for optional data, and choose projections when queries provide only partial information.

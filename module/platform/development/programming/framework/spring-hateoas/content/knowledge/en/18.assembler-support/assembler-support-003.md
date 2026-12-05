@@ -1,14 +1,14 @@
-# Khai báo model class cho RepresentationModelAssemblerSupport
+# Declaring the model class for RepresentationModelAssemblerSupport
 
-Khi xây dựng API bằng Spring HATEOAS, một assembler chuyển domain object thành representation model mà client có thể đọc và điều hướng. Nếu muốn tự định nghĩa class biểu diễn tài nguyên, bạn cần khai báo class đó kế thừa `RepresentationModel` và chọn kiểu generic phù hợp. Với Spring MVC, `RepresentationModelAssemblerSupport<T, D>` có thể giảm phần mã lặp khi khởi tạo model và thêm self link dựa trên controller cùng mã định danh của tài nguyên.
+When building an API with Spring HATEOAS, an assembler converts a domain object into a representation model that clients can read and navigate. If you want to define your own class to represent a resource, you need to declare that class extending `RepresentationModel` and choose the appropriate generic type. With Spring MVC, `RepresentationModelAssemblerSupport<T, D>` can reduce boilerplate when instantiating the model and adding a self link based on the controller and resource identifier.
 
-Bài học này tập trung vào cách khai báo model class, cách truyền kiểu model vào assembler support, yêu cầu constructor, cách ghi đè `instantiateModel(...)` và cách dùng `createModelWithId(...)`. Ví dụ xuyên suốt là API đơn hàng. Mục tiêu là phân biệt domain entity với representation class và tạo một model có cấu trúc rõ ràng, self link chính xác.
+This lesson focuses on how to declare a model class, how to pass the model type to assembler support, constructor requirements, how to override `instantiateModel(...)`, and how to use `createModelWithId(...)`. The running example is an order API. The goal is to distinguish a domain entity from a representation class and build a model with a clear structure and an accurate self link.
 
-## 1. Model class trong Spring HATEOAS là gì?
+## 1. What is a model class in Spring HATEOAS?
 
-Model class là kiểu Java mô tả dữ liệu mà API muốn công bố cho client. Nó có thể chứa một phần dữ liệu từ domain object, dữ liệu tổng hợp từ nhiều nguồn hoặc các trường được thiết kế riêng cho hợp đồng API. Model class có thể mang các liên kết hypermedia thông qua `RepresentationModel`.
+A model class is a Java type that describes the data an API exposes to clients. It may contain a subset of fields from a domain object, aggregated data from multiple sources, or fields designed specifically for the API contract. A model class can carry hypermedia links via `RepresentationModel`.
 
-Ví dụ, domain object `Order` có thể chứa thông tin thanh toán, ghi chú nội bộ và quan hệ tới nhiều entity khác. Client chỉ cần mã đơn hàng, trạng thái và tổng tiền. Ta có thể khai báo một model riêng:
+For example, the domain object `Order` may contain payment details, internal notes, and relationships to many other entities. Clients only need the order ID, status, and total amount. You can declare a dedicated model:
 
 ```java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -46,13 +46,13 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-`OrderModel` kế thừa `RepresentationModel<OrderModel>`, vì vậy model có thể nhận `Link` và các phương thức quản lý liên kết của Spring HATEOAS. Các getter giúp Jackson đọc thuộc tính để serialize response. Đây là representation class, không phải entity JPA và không cần chứa toàn bộ cấu trúc domain.
+`OrderModel` extends `RepresentationModel<OrderModel>`, so the model can hold `Link` instances and use Spring HATEOAS link management methods. The getters allow Jackson to read properties for response serialization. This is a representation class, not a JPA entity, and does not need to contain the entire domain structure.
 
-## 2. Vì sao generic phải trỏ tới chính model class?
+## 2. Why must the generic parameter point to the model class itself?
 
-Khai báo `RepresentationModel<OrderModel>` sử dụng generic self type. Tham số kiểu cho Spring HATEOAS biết kiểu model cụ thể đang kế thừa lớp cơ sở. Điều này giúp các thao tác fluent như `add(...)` trả về kiểu `OrderModel` thay vì một kiểu cha chung.
+Declaring `RepresentationModel<OrderModel>` uses a generic self type. The type parameter tells Spring HATEOAS the concrete model type extending the base class. This allows fluent operations such as `add(...)` to return `OrderModel` rather than a generic supertype.
 
-Ví dụ:
+For example:
 
 ```java
 OrderModel model = new OrderModel();
@@ -60,38 +60,38 @@ OrderModel model = new OrderModel();
 OrderModel result = model.add(Link.of("/orders/42").withSelfRel());
 ```
 
-Nếu khai báo model khác, hãy truyền kiểu của model đó:
+If you declare another model, pass that model's type:
 
 ```java
 public class CustomerModel extends RepresentationModel<CustomerModel> {
-    // Các thuộc tính representation của khách hàng.
+    // Customer representation properties.
 }
 ```
 
-Không dùng `RepresentationModel<OrderModel>` cho `CustomerModel`. Self type cần phản ánh class con thực tế để hệ thống kiểu giữ được quan hệ đúng.
+Do not use `RepresentationModel<OrderModel>` for `CustomerModel`. The self type should reflect the actual subclass so the type system preserves the proper relationship.
 
-## 3. Phân biệt model class, DTO và domain entity
+## 3. Distinguishing model class, DTO, and domain entity
 
-Ba kiểu này có thể có một số trường giống nhau nhưng phục vụ những mục đích khác nhau:
+These three types may share some fields, but they serve different purposes:
 
-| Kiểu | Trách nhiệm | Có nên chứa hypermedia link? |
+| Type | Responsibility | Should it hold hypermedia links? |
 | --- | --- | --- |
-| Domain entity (`Order`) | Mô hình nghiệp vụ, trạng thái và quy tắc của ứng dụng. | Thông thường không. |
-| DTO (`OrderView`) | Chuyển dữ liệu giữa các lớp hoặc xác định payload API. | Có thể được bọc trong `EntityModel`. |
-| Model class (`OrderModel`) | Mô tả representation công khai và có thể mang link. | Có, thông qua `RepresentationModel`. |
+| Domain entity (`Order`) | Business model, state, and application rules. | Typically no. |
+| DTO (`OrderView`) | Transfers data between layers or defines API payloads. | Can be wrapped in `EntityModel`. |
+| Model class (`OrderModel`) | Describes the public representation and can carry links. | Yes, via `RepresentationModel`. |
 
-Không nên trả trực tiếp entity JPA chỉ vì nó đã có các trường cần thiết. Làm vậy có thể khiến cấu trúc API phụ thuộc vào schema lưu trữ, làm lộ trường nội bộ hoặc kéo theo quan hệ lazy. Model class cho phép chọn trường cần công bố và kiểm soát liên kết độc lập với domain.
+Do not return a JPA entity directly just because it already has the needed fields. Doing so can couple the API contract to the storage schema, leak internal fields, or trigger lazy relationships. A model class lets you choose which fields to expose and manage links independently of the domain.
 
-Nếu một DTO đã đáp ứng hoàn toàn hợp đồng và chỉ cần thêm link, `EntityModel<OrderView>` có thể đơn giản hơn. Model class riêng phù hợp khi cần kiểu representation chuyên biệt, thuộc tính tùy biến hoặc muốn dùng `RepresentationModelAssemblerSupport` với resource type cụ thể.
+If a DTO already satisfies the contract completely and only needs links added, `EntityModel<OrderView>` may be simpler. A dedicated model class is suitable when you need a specialized representation type, custom properties, or want to use `RepresentationModelAssemblerSupport` with a specific resource type.
 
-## 4. Khai báo kiểu generic của RepresentationModelAssemblerSupport
+## 4. Declaring generic types of RepresentationModelAssemblerSupport
 
-`RepresentationModelAssemblerSupport<T, D>` là lớp cơ sở dành cho assembler trong Spring MVC. Hai tham số generic có ý nghĩa:
+`RepresentationModelAssemblerSupport<T, D>` is the base class for assemblers in Spring MVC. The two generic parameters mean:
 
-- `T`: kiểu domain object đầu vào, ví dụ `Order`.
-- `D`: kiểu model đầu ra, phải kế thừa `RepresentationModel<?>`, ví dụ `OrderModel`.
+- `T`: the input domain object type, e.g. `Order`.
+- `D`: the output model type, which must extend `RepresentationModel<?>`, e.g. `OrderModel`.
 
-Một khai báo assembler cơ bản:
+A basic assembler declaration:
 
 ```java
 import org.springframework.hateoas.server.mvc.RepresentationModelAssemblerSupport;
@@ -116,18 +116,18 @@ public class OrderModelAssembler
 }
 ```
 
-Constructor của lớp cơ sở nhận hai class:
+The base class constructor takes two classes:
 
-- `OrderController.class` cho biết controller có mapping dùng để tạo URI self.
-- `OrderModel.class` cho biết resource type cần được khởi tạo.
+- `OrderController.class` indicates the controller whose mapping is used to build the self URI.
+- `OrderModel.class` indicates the resource type to instantiate.
 
-`createModelWithId(...)` tạo model và thêm self link dựa trên controller cùng ID. Sau đó assembler điền các trường dữ liệu công khai và trả về model.
+`createModelWithId(...)` instantiates the model and adds the self link based on the controller and ID. Then the assembler populates the exposed data fields and returns the model.
 
-## 5. Vai trò của constructor model class
+## 5. Role of the model class constructor
 
-Mặc định, `RepresentationModelAssemblerSupport` khởi tạo resource type bằng reflection và giả định model có no-argument constructor. Vì vậy, model class dùng cách khởi tạo mặc định cần có constructor không tham số có thể truy cập được theo cách reflection sử dụng.
+By default, `RepresentationModelAssemblerSupport` instantiates the resource type using reflection and assumes the model has a no-argument constructor. Therefore, a model class using the default instantiation mechanism needs an accessible no-arg constructor as required by reflection.
 
-Ví dụ:
+For example:
 
 ```java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -138,19 +138,19 @@ public class OrderModel extends RepresentationModel<OrderModel> {
     public OrderModel() {
     }
 
-    // Getter và setter.
+    // Getters and setters.
 }
 ```
 
-Nếu model chỉ khai báo constructor có tham số, Java không tự tạo constructor không tham số. Khi đó, cơ chế reflection mặc định có thể không khởi tạo được model. Bạn có hai lựa chọn: bổ sung no-arg constructor hoặc ghi đè `instantiateModel(...)` để tự tạo instance bằng constructor mong muốn.
+If the model only declares a parameterized constructor, Java does not generate a no-arg constructor automatically. In that case, the default reflection mechanism may fail to instantiate the model. You have two options: add a no-arg constructor or override `instantiateModel(...)` to create the instance yourself using the desired constructor.
 
-Yêu cầu no-arg constructor ở đây liên quan tới cách assembler support khởi tạo model. Nó không có nghĩa mọi representation class trong mọi cách dùng Spring HATEOAS đều bắt buộc phải có constructor không tham số.
+The no-arg constructor requirement here relates to how assembler support instantiates the model. It does not mean every representation class in every Spring HATEOAS usage must have a no-arg constructor.
 
-## 6. Ghi đè instantiateModel để dùng constructor riêng
+## 6. Overriding instantiateModel to use a custom constructor
 
-Nếu muốn model bất biến với các trường `final`, có thể khai báo constructor đầy đủ và ghi đè `instantiateModel(T entity)`. Phương thức này nhận domain object và trả về instance của model class.
+If you want an immutable model with `final` fields, you can declare a full constructor and override `instantiateModel(T entity)`. This method receives the domain object and returns an instance of the model class.
 
-Model bất biến:
+Immutable model:
 
 ```java
 public class OrderModel extends RepresentationModel<OrderModel> {
@@ -179,7 +179,7 @@ public class OrderModel extends RepresentationModel<OrderModel> {
 }
 ```
 
-Assembler khởi tạo model qua constructor:
+Assembler instantiating the model via its constructor:
 
 ```java
 @Component
@@ -206,15 +206,15 @@ public class OrderModelAssembler
 }
 ```
 
-Trong trường hợp này, `createModelWithId(...)` gọi cơ chế khởi tạo model đã được ghi đè, sau đó thêm self link. `instantiateModel(...)` chỉ nên tạo và điền dữ liệu của model; không tự thêm self link ở đây vì `createModelWithId(...)` đã đảm nhiệm việc đó.
+In this case, `createModelWithId(...)` calls the overridden model instantiation logic and then adds the self link. `instantiateModel(...)` should only create and populate the model's data; do not add the self link there because `createModelWithId(...)` handles it.
 
-Ghi đè `instantiateModel` cũng giúp tránh việc tạo instance bằng reflection khi dự án muốn dùng constructor chuyên biệt. Chọn cách khởi tạo dựa trên cấu trúc model và nhu cầu kiểm soát dữ liệu.
+Overriding `instantiateModel` also avoids reflective instantiation when a project prefers a dedicated constructor. Choose the instantiation approach based on your model structure and data control needs.
 
-## 7. Sử dụng createModelWithId để thêm self link
+## 7. Using createModelWithId to add the self link
 
-`createModelWithId(Object id, T entity)` là phương thức protected của `RepresentationModelAssemblerSupport`. Nó tạo model thông qua cơ chế `instantiateModel(...)` và thêm một link có relation `self` tới tài nguyên được định danh bởi ID.
+`createModelWithId(Object id, T entity)` is a protected method on `RepresentationModelAssemblerSupport`. It creates the model through `instantiateModel(...)` and adds a link with the `self` relation to the resource identified by the ID.
 
-Ví dụ:
+For example:
 
 ```java
 @Override
@@ -225,20 +225,20 @@ public OrderModel toModel(Order order) {
 }
 ```
 
-Self link được tạo bởi `createModelWithId`; assembler chỉ bổ sung link `customer` tới tài nguyên liên quan. Trong ứng dụng thực tế, nên tạo link `customer` từ mapping controller tương ứng thay vì nối chuỗi URI thủ công.
+The self link is created by `createModelWithId`; the assembler only adds the `customer` link to the related resource. In real applications, build the `customer` link from the corresponding controller mapping instead of concatenating URI strings manually.
 
-Lớp cơ sở cũng có overload `createModelWithId(Object id, T entity, Object... parameters)` để truyền thêm tham số cho việc dựng link khi route cần chúng. Hãy kiểm tra URI được tạo trong test nếu controller có mapping phức tạp hoặc nhiều tham số. Với route không khớp mô hình controller mapping cộng ID đơn giản, có thể tạo link bằng `WebMvcLinkBuilder` trực tiếp trong assembler.
+The base class also provides the `createModelWithId(Object id, T entity, Object... parameters)` overload to pass additional parameters for link construction when the route needs them. Verify the generated URI in tests if the controller has complex mappings or multiple parameters. For routes that do not match the simple controller-mapping-plus-ID pattern, you can build links directly using `WebMvcLinkBuilder` inside the assembler.
 
-Không gọi `createModelWithId(...)` rồi lại thêm một link `self` thủ công cho cùng item. Làm vậy có thể tạo nhiều link cùng relation và khiến client khó xác định URI chính.
+Do not call `createModelWithId(...)` and then manually add another `self` link for the same item. Doing so can produce duplicate links with the same relation and make it harder for clients to determine the primary URI.
 
-## 8. Mối quan hệ giữa controller class và model class
+## 8. Relationship between controller class and model class
 
-Constructor của `RepresentationModelAssemblerSupport` nhận class controller và class resource type. Hai class phục vụ hai nhiệm vụ riêng:
+The `RepresentationModelAssemblerSupport` constructor takes the controller class and the resource type class. The two classes serve two distinct roles:
 
-- Controller class cung cấp ngữ cảnh mapping để xây dựng self link.
-- Model class xác định kiểu object được khởi tạo và trả về từ assembler.
+- The controller class provides the mapping context to construct the self link.
+- The model class specifies the object type instantiated and returned by the assembler.
 
-Ví dụ controller:
+Controller example:
 
 ```java
 @RestController
@@ -247,12 +247,12 @@ class OrderController {
 
     @GetMapping("/{id}")
     OrderModel one(@PathVariable UUID id) {
-        // Tải đơn hàng và trả representation.
+        // Load the order and return the representation.
     }
 }
 ```
 
-Assembler khai báo:
+Assembler declaration:
 
 ```java
 public OrderModelAssembler() {
@@ -260,11 +260,11 @@ public OrderModelAssembler() {
 }
 ```
 
-Khi `createModelWithId(order.getId(), order)` được gọi, lớp cơ sở dùng controller class và ID để tạo self link. Cấu trúc thông dụng là controller có mapping cấp lớp `/orders` và endpoint chi tiết nhận ID. Nếu controller có nhiều route phức tạp, mapping lồng nhau hoặc route chi tiết không theo cấu trúc dự kiến, hãy xác minh `href` thực tế và cân nhắc dùng `linkTo(methodOn(...))` để chỉ rõ method đích.
+When `createModelWithId(order.getId(), order)` is called, the base class uses the controller class and ID to build the self link. The common pattern is a controller with a class-level `/orders` mapping and a detail endpoint accepting an ID. If the controller has multiple complex routes, nested mappings, or detail routes that do not match the expected structure, verify the actual `href` and consider using `linkTo(methodOn(...))` to point to the exact target method.
 
-## 9. Thêm các relation khác sau khi khởi tạo model
+## 9. Adding other relations after instantiating the model
 
-`RepresentationModelAssemblerSupport` giúp tạo instance và self link; nó không quyết định các relation nghiệp vụ khác. Sau khi tạo model, assembler có thể thêm các link cần thiết:
+`RepresentationModelAssemblerSupport` helps create the instance and the self link; it does not determine other business relations. After creating the model, the assembler can add the necessary links:
 
 ```java
 @Override
@@ -283,13 +283,13 @@ public OrderModel toModel(Order order) {
 }
 ```
 
-Ví dụ này giả định controller có các method mapping tương ứng. `cancel` chỉ được công bố khi domain object cho biết đơn hàng có thể hủy. Tuy nhiên endpoint hủy vẫn phải kiểm tra quyền và trạng thái khi request thực sự đến; sự hiện diện của link không phải cơ chế phân quyền.
+This example assumes the controllers have corresponding mapped methods. `cancel` is only advertised when the domain object indicates the order can be cancelled. However, the cancel endpoint must still check permissions and state when a request arrives; the presence of a link is not an authorization mechanism.
 
-Tách việc tạo self link khỏi relation nghiệp vụ giúp model class giữ vai trò mô tả representation, còn assembler điều phối cách dữ liệu và link được công bố.
+Separating self-link creation from business relations keeps the model class focused on describing the representation while the assembler coordinates how data and links are exposed.
 
-## 10. toCollectionModel được kế thừa như thế nào?
+## 10. How is toCollectionModel inherited?
 
-`RepresentationModelAssemblerSupport` triển khai `RepresentationModelAssembler`, vì vậy assembler có thể dùng `toCollectionModel(...)` mà không cần tự viết vòng lặp chuyển đổi collection.
+`RepresentationModelAssemblerSupport` implements `RepresentationModelAssembler`, so the assembler can use `toCollectionModel(...)` without writing a manual collection conversion loop.
 
 ```java
 @GetMapping
@@ -302,29 +302,29 @@ CollectionModel<OrderModel> all() {
 }
 ```
 
-Phương thức `toCollectionModel` dùng `toModel(...)` cho từng `Order`, vì vậy mỗi `OrderModel` nhận self link qua `createModelWithId(...)`. Controller thêm self link riêng cho collection. Không lặp qua từng item để thêm lại `self` nếu assembler đã tạo.
+`toCollectionModel` applies `toModel(...)` to each `Order`, so every `OrderModel` receives a self link via `createModelWithId(...)`. The controller adds a separate self link for the collection itself. Do not iterate over each item to add `self` again if the assembler already created it.
 
-`toCollectionModel` không tự tạo metadata phân trang hoặc các link `prev` và `next`. Nếu dữ liệu đầu vào là `Page<Order>` và API cần metadata trang, hãy dùng `PagedResourcesAssembler` để tạo `PagedModel`.
+`toCollectionModel` does not automatically generate pagination metadata or `prev` and `next` links. If the input data is a `Page<Order>` and the API needs page metadata, use `PagedResourcesAssembler` to produce a `PagedModel`.
 
-## 11. Khi nào nên dùng RepresentationModelAssemblerSupport?
+## 11. When should you use RepresentationModelAssemblerSupport?
 
-Lớp hỗ trợ này phù hợp khi:
+This support class is suitable when:
 
-- Ứng dụng dùng Spring MVC.
-- Model class là một kiểu cụ thể kế thừa `RepresentationModel`.
-- Controller mapping và ID của tài nguyên đủ để tạo self link theo quy ước.
-- Muốn tái sử dụng cơ chế khởi tạo model và tạo self link.
-- Muốn tùy chỉnh constructor bằng cách ghi đè `instantiateModel(...)`.
+- The application uses Spring MVC.
+- The model class is a concrete type extending `RepresentationModel`.
+- The controller mapping and resource ID are sufficient to generate the self link by convention.
+- You want to reuse the model instantiation and self-link generation mechanism.
+- You want to customize the constructor by overriding `instantiateModel(...)`.
 
-Nếu chỉ cần bọc một DTO, `EntityModel.of(dto, links...)` và một assembler triển khai `RepresentationModelAssembler` trực tiếp có thể đơn giản hơn. Nếu route cần tạo URI tùy chỉnh hoặc phụ thuộc nhiều tham số, `WebMvcLinkBuilder` với `linkTo(methodOn(...))` có thể diễn đạt chính xác hơn.
+If you only need to wrap a DTO, `EntityModel.of(dto, links...)` and an assembler directly implementing `RepresentationModelAssembler` may be simpler. If a route needs custom URI generation or depends on many parameters, `WebMvcLinkBuilder` with `linkTo(methodOn(...))` can express it more accurately.
 
-`RepresentationModelAssemblerSupport` nằm trong package `org.springframework.hateoas.server.mvc`, vì vậy đây là tiện ích cho Spring MVC. Với Spring WebFlux, dùng `ReactiveRepresentationModelAssembler` và `WebFluxLinkBuilder` thay vì đưa lớp hỗ trợ MVC vào controller reactive.
+`RepresentationModelAssemblerSupport` is in the `org.springframework.hateoas.server.mvc` package, so it is a Spring MVC utility. For Spring WebFlux, use `ReactiveRepresentationModelAssembler` and `WebFluxLinkBuilder` instead of putting the MVC support class into a reactive controller.
 
-## 12. Kiểm thử model class và assembler support
+## 12. Testing the model class and assembler support
 
-Kiểm thử nên xác nhận model được khởi tạo đúng, dữ liệu công khai đúng và self link được tạo đúng một lần.
+Tests should verify that the model is instantiated properly, the exposed data is accurate, and the self link is created exactly once.
 
-Ví dụ kiểm thử assembler:
+Assembler test example:
 
 ```java
 @Test
@@ -341,9 +341,9 @@ void createsOrderModelWithSelfLink() {
 }
 ```
 
-`anOrderWithId` đại diện cho fixture hoặc factory của dự án. Nếu assembler dùng mapping MVC để tạo URI, hãy thiết lập request context phù hợp trong unit test hoặc kiểm tra URI đầy đủ bằng kiểm thử web.
+`anOrderWithId` represents a project fixture or factory. If the assembler uses MVC mappings to construct URIs, set up an appropriate request context in unit tests or verify full URIs with web tests.
 
-Kiểm thử collection:
+Collection test:
 
 ```java
 @Test
@@ -358,7 +358,7 @@ void createsACollectionOfOrderModels() {
 }
 ```
 
-Kiểm thử HTTP bằng MockMvc để xác nhận serialization HAL:
+HTTP test using MockMvc to verify HAL serialization:
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId)
@@ -370,44 +370,44 @@ mockMvc.perform(get("/orders/{id}", orderId)
             .value(endsWith("/orders/" + orderId)));
 ```
 
-Ngoài ra, nên kiểm tra collection rỗng, item có ID khác nhau, URI không bị trùng và response qua reverse proxy nếu ứng dụng tạo URI tuyệt đối.
+In addition, test empty collections, items with distinct IDs, non-duplicate URIs, and responses behind a reverse proxy if the application produces absolute URIs.
 
-## 13. Các lỗi thường gặp khi khai báo model class
+## 13. Common mistakes when declaring a model class
 
-**Truyền sai kiểu generic.** Tham số `D` của assembler phải là model class thực tế. Nếu model là `OrderModel`, khai báo `RepresentationModelAssemblerSupport<Order, OrderModel>`.
+**Passing the wrong generic type.** The assembler's `D` parameter must be the actual model class. If the model is `OrderModel`, declare `RepresentationModelAssemblerSupport<Order, OrderModel>`.
 
-**Quên generic self type.** Dùng `RepresentationModel<OrderModel>` để các thao tác fluent giữ kiểu cụ thể.
+**Forgetting the generic self type.** Use `RepresentationModel<OrderModel>` so fluent operations preserve the concrete type.
 
-**Không có no-arg constructor khi dùng reflection mặc định.** `RepresentationModelAssemblerSupport` mặc định giả định constructor không tham số. Nếu model dùng constructor khác, hãy ghi đè `instantiateModel(...)`.
+**Missing a no-arg constructor when using default reflection.** `RepresentationModelAssemblerSupport` assumes a no-arg constructor by default. If the model uses a different constructor, override `instantiateModel(...)`.
 
-**Thêm self link hai lần.** `createModelWithId(...)` đã thêm relation `self`; không thêm cùng relation thủ công lần nữa.
+**Adding the self link twice.** `createModelWithId(...)` already adds the `self` relation; do not add the same relation manually again.
 
-**Thêm link trong instantiateModel.** Phương thức này nên tạo model và điền dữ liệu. Để `createModelWithId(...)` đảm nhiệm self link.
+**Adding links inside instantiateModel.** This method should create the model and populate data. Let `createModelWithId(...)` handle the self link.
 
-**Nhầm controller class với model class.** Controller class dùng để dựng URI; resource type dùng để khởi tạo representation.
+**Confusing the controller class with the model class.** The controller class is used to build URIs; the resource type is used to instantiate the representation.
 
-**Dùng assembler MVC trong WebFlux.** Lớp hỗ trợ này thuộc package MVC. Dùng reactive assembler cho WebFlux.
+**Using the MVC assembler in WebFlux.** This support class belongs to the MVC package. Use a reactive assembler for WebFlux.
 
-**Đưa entity JPA trực tiếp vào representation.** Hãy chọn trường API cần công bố và chuyển đổi sang model class để tránh ràng buộc hợp đồng với cấu trúc lưu trữ.
+**Exposing a JPA entity directly as the representation.** Select the API fields to expose and convert them into a model class to avoid coupling the contract to the storage structure.
 
-## 14. Bài tập thực hành và tiêu chí hoàn thành
+## 14. Practice exercise and completion criteria
 
-Hãy tạo model và assembler cho API đơn hàng:
+Create a model and assembler for an order API:
 
-1. Khai báo `OrderModel extends RepresentationModel<OrderModel>` với các trường `id`, `status`, `total`.
-2. Tạo `OrderModelAssembler extends RepresentationModelAssemblerSupport<Order, OrderModel>`.
-3. Gọi `super(OrderController.class, OrderModel.class)` trong constructor.
-4. Triển khai `toModel` bằng `createModelWithId(order.getId(), order)`.
-5. Thử model có no-arg constructor và model bất biến dùng constructor tham số.
-6. Ghi đè `instantiateModel` cho phiên bản model bất biến.
-7. Bổ sung link nghiệp vụ như `customer` hoặc `cancel` sau khi tạo self link.
-8. Dùng `toCollectionModel` để chuyển danh sách và thêm self link riêng cho collection.
-9. Viết test xác nhận trường dữ liệu, self link và response HAL.
-10. Thử đổi mapping controller và kiểm tra URI được tạo từ mapping mới.
+1. Declare `OrderModel extends RepresentationModel<OrderModel>` with `id`, `status`, and `total` fields.
+2. Create `OrderModelAssembler extends RepresentationModelAssemblerSupport<Order, OrderModel>`.
+3. Call `super(OrderController.class, OrderModel.class)` in the constructor.
+4. Implement `toModel` using `createModelWithId(order.getId(), order)`.
+5. Try both a model with a no-arg constructor and an immutable model using a parameterized constructor.
+6. Override `instantiateModel` for the immutable model version.
+7. Add business links such as `customer` or `cancel` after creating the self link.
+8. Use `toCollectionModel` to convert a list and add a dedicated self link for the collection.
+9. Write tests verifying the data fields, self link, and HAL response.
+10. Try changing the controller mapping and check the URI generated from the new mapping.
 
-Bạn đã nắm được cách khai báo model class khi có thể chọn đúng kiểu generic, tách representation khỏi domain entity, hiểu yêu cầu constructor của assembler support, ghi đè `instantiateModel(...)` khi cần và dùng `createModelWithId(...)` để tạo self link nhất quán. Đây là nền tảng để xây dựng assembler Spring HATEOAS rõ ràng và dễ bảo trì.
+You have mastered declaring a model class when you can choose the right generic types, separate the representation from the domain entity, understand the assembler support constructor requirements, override `instantiateModel(...)` when needed, and use `createModelWithId(...)` to generate consistent self links. This forms the foundation for building clean and maintainable Spring HATEOAS assemblers.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring HATEOAS Reference Documentation – Representation model assembler](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#server.representation-model-assembler)
 - [RepresentationModelAssemblerSupport API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/RepresentationModelAssemblerSupport.html)

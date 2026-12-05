@@ -1,41 +1,41 @@
-# Vì sao cần Step Scope khi partition trong Spring Batch?
+# Why is Step Scope Needed When Partitioning in Spring Batch?
 
-## 1. Bối cảnh: nhiều partition cùng chạy một định nghĩa Step
+## 1. Context: Multiple Partitions Running the Same Step Definition
 
-Khi một job phải xử lý hàng triệu bản ghi, một cách mở rộng phổ biến là chia dữ liệu thành các **partition** độc lập và cho nhiều worker xử lý đồng thời. Ví dụ, bảng `orders` có 10.000 đơn hàng; thay vì một reader duyệt toàn bộ, ta chia thành bốn khoảng ID:
+When a job has to process millions of records, a common scaling approach is to split the data into independent **partitions** and have multiple workers process them concurrently. For example, an `orders` table has 10,000 orders; instead of a single reader scanning the entire table, we split it into four ID ranges:
 
-| Partition | `minId` | `maxId` | Công việc |
+| Partition | `minId` | `maxId` | Work |
 |---|---:|---:|---|
-| `range0` | 1 | 2.500 | Đọc và xử lý ID từ 1 đến 2.500 |
-| `range1` | 2.501 | 5.000 | Đọc và xử lý ID từ 2.501 đến 5.000 |
-| `range2` | 5.001 | 7.500 | Đọc và xử lý ID từ 5.001 đến 7.500 |
-| `range3` | 7.501 | 10.000 | Đọc và xử lý ID từ 7.501 đến 10.000 |
+| `range0` | 1 | 2,500 | Read and process IDs from 1 to 2,500 |
+| `range1` | 2,501 | 5,000 | Read and process IDs from 2,501 to 5,000 |
+| `range2` | 5,001 | 7,500 | Read and process IDs from 5,001 to 7,500 |
+| `range3` | 7,501 | 10,000 | Read and process IDs from 7,501 to 10,000 |
 
-Các khoảng ở đây chỉ để minh họa. Trong thực tế, khoảng ID cần phản ánh dữ liệu và phải được thiết kế sao cho không trùng lặp, không bỏ sót.
+The ranges here are for illustration only. In practice, ID ranges must reflect the actual data and be designed so that there are no overlaps and no gaps.
 
-Spring Batch tạo một **`StepExecution` riêng cho mỗi partition**; mỗi execution có `ExecutionContext` của chính nó. Các execution có thể dùng chung **định nghĩa worker Step** trong cấu hình ứng dụng. Đây là hai khái niệm khác nhau:
+Spring Batch creates a **separate `StepExecution` for each partition**; each execution has its own `ExecutionContext`. These executions can share the same **worker Step definition** in the application configuration. These are two different concepts:
 
-- **Định nghĩa Step** mô tả cách đọc, xử lý, ghi, cấu hình chunk và transaction.
-- **StepExecution của partition** là một lần thực thi cụ thể, mang tên partition, trạng thái, bộ đếm, checkpoint và dữ liệu ngữ cảnh riêng.
+- **Step definition** describes how to read, process, write, and configure chunks and transactions.
+- **Partition `StepExecution`** is a specific execution instance carrying its own partition name, status, counters, checkpoints, and context data.
 
-Một cấu hình worker Step được tái sử dụng **không có nghĩa** các worker nên chia sẻ cùng một instance reader có trạng thái. Chẳng hạn, nếu cả bốn partition dùng một `JdbcCursorItemReader` duy nhất, chúng có nguy cơ dùng chung con trỏ hoặc trạng thái đọc. Mỗi partition cũng cần gắn đúng `minId` và `maxId` của mình tại thời điểm thực thi.
+Reusing a worker Step configuration **does not mean** workers should share the same stateful reader instance. For instance, if all four partitions use a single `JdbcCursorItemReader`, they risk sharing the same cursor or read state. Each partition also needs its exact `minId` and `maxId` bound at execution time.
 
-Đó chính là lý do `@StepScope` xuất hiện trong bài toán partitioning.
+That is precisely why `@StepScope` comes into play in partitioning.
 
-## 2. Step Scope giải quyết điều gì?
+## 2. What Does Step Scope Solve?
 
-`@StepScope` của Spring Batch tạo ra bean theo **phạm vi một `StepExecution`**. Spring cung cấp một scoped proxy cho nơi sử dụng bean; đối tượng đích thực sự được tạo khi execution tương ứng đang hoạt động.
+Spring Batch's `@StepScope` creates beans scoped to **a single `StepExecution`**. Spring provides a scoped proxy to the consumer of the bean; the actual target object is created when the corresponding execution is active.
 
-Đối với partitioning, cơ chế đó mang lại hai lợi ích thiết yếu:
+For partitioning, that mechanism provides two essential benefits:
 
-1. **Late binding:** bean lấy cấu hình từ `stepExecutionContext` của partition hiện tại, ví dụ `minId`, `maxId` hoặc đường dẫn input, thay vì cố xác định các giá trị ấy khi ứng dụng khởi động.
-2. **Cô lập trạng thái:** mỗi `StepExecution` có instance bean step-scoped riêng. Reader có cursor, bộ đếm, tài nguyên hoặc trạng thái checkpoint của partition A không bị dùng chung với partition B thông qua cùng một bean đích.
+1. **Late binding:** the bean retrieves configuration from the current partition's `stepExecutionContext`, such as `minId`, `maxId`, or an input path, instead of trying to resolve those values at application startup.
+2. **State isolation:** each `StepExecution` gets its own step-scoped target bean instance. A reader's cursor, counter, resources, or checkpoint state for partition A is not shared with partition B via the same target bean.
 
-Sơ đồ sau thể hiện mối quan hệ:
+The following diagram illustrates this relationship:
 
 ```mermaid
 flowchart TD
-    M["Manager Step"] --> P["Partitioner tạo ExecutionContext"]
+    M["Manager Step"] --> P["Partitioner creates ExecutionContext"]
     P --> A["StepExecution range0<br/>minId=1, maxId=2500"]
     P --> B["StepExecution range1<br/>minId=2501, maxId=5000"]
     P --> C["StepExecution range2<br/>minId=5001, maxId=7500"]
@@ -46,22 +46,22 @@ flowchart TD
     D --> RD["@StepScope Reader D"]
 ```
 
-Bên trong manager, một `Partitioner` thiết lập các đầu vào khác nhau cho từng partition. Khi một worker thực thi, scoped proxy tìm đúng đối tượng của `StepExecution` hiện tại. Vì vậy một phương thức khai báo bean có thể được cấu hình một lần nhưng sinh ra nhiều reader độc lập theo từng partition.
+Inside the manager, a `Partitioner` sets up distinct inputs for each partition. When a worker executes, the scoped proxy resolves to the target object belonging to the current `StepExecution`. Therefore, a single bean declaration method can be configured once while producing multiple independent readers per partition.
 
-**Phân biệt quan trọng:** `@StepScope` chỉ bảo đảm phạm vi bean theo `StepExecution`; nó **không tự động biến mọi thành phần thành thread-safe**, cũng không bảo đảm transaction, retry, restart hoặc ghi dữ liệu không trùng lặp. Những thuộc tính này cần được thiết kế và kiểm thử riêng.
+**Important distinction:** `@StepScope` only guarantees bean scoping per `StepExecution`; it **does not automatically make every component thread-safe**, nor does it guarantee transactions, retries, restarts, or duplicate-free writes. Those properties must be designed and tested separately.
 
-## 3. Các scope và context dễ nhầm lẫn
+## 3. Commonly Confused Scopes and Contexts
 
-| Khái niệm | Phạm vi | Cách dùng khi partition |
+| Concept | Scope | Usage in Partitioning |
 |---|---|---|
-| Singleton Spring bean (mặc định) | Một instance trong application context | Phù hợp cho thành phần **stateless** hoặc an toàn khi dùng chung; không phù hợp với reader giữ cursor rồi bị các partition chia sẻ |
-| `@StepScope` | Một đối tượng đích theo `StepExecution` | Phù hợp nhất cho reader, tasklet, processor hoặc writer cần tham số hay trạng thái riêng của partition |
-| `@JobScope` | Một đối tượng theo `JobExecution` | Có thể đọc giá trị cấp job, nhưng **không cô lập từng partition**; cũng cần thận trọng với cấu hình job-scoped bean trong xử lý đa luồng |
-| `jobParameters` | Bộ tham số đầu vào của `JobExecution` | Các partition thường nhìn thấy cùng một giá trị, ví dụ ngày nghiệp vụ |
-| `jobExecutionContext` | Ngữ cảnh chung của một `JobExecution` | Dùng cho dữ liệu cấp job, không dùng thay nơi chứa tham số riêng từng partition |
-| `stepExecutionContext` | Ngữ cảnh của **một** `StepExecution` | Chứa các khóa `minId`/`maxId`, tên file hoặc shard tương ứng partition |
+| Singleton Spring bean (default) | One instance in the application context | Suitable for **stateless** components or components safe to share; unsuitable for stateful cursor readers shared across partitions |
+| `@StepScope` | One target object per `StepExecution` | Best suited for readers, tasklets, processors, or writers that need partition-specific parameters or state |
+| `@JobScope` | One object per `JobExecution` | Can read job-level values, but **does not isolate individual partitions**; care is also needed when configuring job-scoped beans in multi-threaded processing |
+| `jobParameters` | Input parameter set of the `JobExecution` | Partitions typically see the same values, such as the business date |
+| `jobExecutionContext` | Shared context of a `JobExecution` | Used for job-level data, not as a place to store per-partition parameters |
+| `stepExecutionContext` | Context of **a single** `StepExecution` | Holds `minId`/`maxId` keys, file names, or shards corresponding to the partition |
 
-Ví dụ cú pháp SpEL khi khai báo một bean `@StepScope`:
+Examples of SpEL syntax when declaring a `@StepScope` bean:
 
 ```java
 @Value("#{stepExecutionContext['minId']}") Long minId
@@ -70,15 +70,15 @@ Ví dụ cú pháp SpEL khi khai báo một bean `@StepScope`:
 @Value("#{jobExecutionContext['tenant']}") String tenant
 ```
 
-`businessDate` và `tenant` có thể giống nhau giữa các partition; `minId` và `maxId` được lấy từ `StepExecution` hiện tại nên có thể khác nhau.
+`businessDate` and `tenant` may be identical across partitions; `minId` and `maxId` are retrieved from the current `StepExecution` and can therefore differ.
 
-Một lỗi phổ biến là dùng `@JobScope` cho reader của nhiều partition vì nghĩ rằng mỗi worker là một job khác nhau. Trên thực tế, chúng là nhiều `StepExecution` thuộc cùng một `JobExecution`. Do đó `@JobScope` không thay thế được `@StepScope`.
+A common mistake is using `@JobScope` for a reader across multiple partitions under the assumption that each worker is a separate job. In reality, they are multiple `StepExecution` instances belonging to the same `JobExecution`. Consequently, `@JobScope` cannot replace `@StepScope`.
 
-## 4. Ví dụ hoàn chỉnh: partition theo dải ID
+## 4. Complete Example: Partitioning by ID Range
 
-Ví dụ dưới đây minh họa **local partitioning**, sử dụng API Spring Batch 5.x và Java 17. Một manager chia khoảng ID; bốn worker có thể chạy trên các thread khác nhau. Mỗi reader dùng cursor JDBC riêng, giới hạn bởi `minId` và `maxId` mà partition nhận được.
+The example below illustrates **local partitioning**, using the Spring Batch 5.x API and Java 17. A manager splits the ID range; four workers can run on different threads. Each reader uses its own JDBC cursor, bounded by the `minId` and `maxId` received by its partition.
 
-Giả sử bảng dữ liệu có dạng:
+Assume the data table has the following schema:
 
 ```sql
 CREATE TABLE orders (
@@ -87,9 +87,9 @@ CREATE TABLE orders (
 );
 ```
 
-Trong ví dụ, ta cập nhật cờ `processed` theo ID. Đây là một hiệu ứng ghi **lặp lại an toàn**: cập nhật một ID thành `true` nhiều lần vẫn cho cùng trạng thái cuối. Cách ghi này phù hợp cho việc trình bày restart và retry; các nghiệp vụ phát tiền, gửi email hay gọi API phải có cơ chế chống trùng bổ sung.
+In this example, we update the `processed` flag by ID. This is an **idempotent (safely repeatable)** write effect: updating an ID to `true` multiple times still yields the same final state. This write pattern is suitable for demonstrating restarts and retries; operations such as disbursing funds, sending emails, or calling APIs must have additional deduplication mechanisms.
 
-### 4.1. Partitioner tạo dữ liệu cho mỗi StepExecution
+### 4.1. Partitioner Creating Data for Each StepExecution
 
 ```java
 import java.util.LinkedHashMap;
@@ -108,8 +108,8 @@ class OrderPartitionConfiguration {
     @Bean
     Partitioner orderPartitioner() {
         return gridSize -> {
-            // Cố định để dễ hiểu. Production cần xác định dải ID
-            // từ một tập dữ liệu ổn định cho lần chạy/restart.
+            // Hardcoded for clarity. Production needs to determine the ID range
+            // from a stable dataset across runs and restarts.
             long firstId = 1L;
             long lastId = 10_000L;
 
@@ -136,17 +136,17 @@ class OrderPartitionConfiguration {
 }
 ```
 
-Mỗi entry của `Map<String, ExecutionContext>` cung cấp **tên partition** và **ngữ cảnh riêng**. Với `gridSize = 4`, ví dụ sinh bốn khoảng như bảng đầu bài. Ở đây `gridSize` là gợi ý về số partition do manager yêu cầu; số partition thực tế còn phụ thuộc logic `Partitioner`.
+Each entry in `Map<String, ExecutionContext>` provides a **partition name** and an **isolated context**. With `gridSize = 4`, the example generates four ranges as shown in the table at the beginning. Here `gridSize` is a hint for the number of partitions requested by the manager; the actual number of partitions still depends on the `Partitioner` logic.
 
-Điểm cần lưu ý về phạm vi:
+Points to note regarding scope:
 
-- `Partitioner` có thể là singleton nếu không giữ trạng thái thay đổi giữa các lần gọi.
-- Không cất `minId`/`maxId` vào field mutable của `Partitioner` hoặc bean singleton để worker đọc chung.
-- Chỉ để giá trị nhỏ, có thể tuần tự hóa và cần thiết trong `ExecutionContext`; không đặt connection, cursor, stream hoặc object lớn vào đó.
+- `Partitioner` can be a singleton if it holds no mutable state across invocations.
+- Do not store `minId`/`maxId` in a mutable field of the `Partitioner` or a singleton bean for workers to read concurrently.
+- Only put small, serializable, and necessary values into `ExecutionContext`; do not place connections, cursors, streams, or large objects inside it.
 
-### 4.2. Reader lấy đúng khoảng ID bằng @StepScope
+### 4.2. Reader Fetching the Exact ID Range Using @StepScope
 
-Thêm hai bean sau vào **cùng class cấu hình** ở trên:
+Add the following bean to the **same configuration class** above:
 
 ```java
 import javax.sql.DataSource;
@@ -157,7 +157,7 @@ import org.springframework.batch.item.database.builder.JdbcCursorItemReaderBuild
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 
-// Đặt trong OrderPartitionConfiguration
+// Placed in OrderPartitionConfiguration
 @Bean
 @StepScope
 JdbcCursorItemReader<Order> orderReader(
@@ -184,15 +184,15 @@ JdbcCursorItemReader<Order> orderReader(
 }
 ```
 
-Khi ứng dụng dựng định nghĩa worker Step, Spring có thể inject **proxy** của `orderReader` mà chưa khởi tạo cursor thực sự. Khi partition `range2` chạy, nó cung cấp `minId = 5001` và `maxId = 7500`; chỉ lúc đó reader đích của partition này mới được tạo với hai tham số phù hợp.
+When the application builds the worker Step definition, Spring can inject a **proxy** of `orderReader` without initializing the actual cursor yet. When partition `range2` runs, it supplies `minId = 5001` and `maxId = 7500`; only then is the target reader for that partition created with the two matching parameters.
 
-Trả về kiểu cụ thể `JdbcCursorItemReader<Order>` trong phương thức `@Bean` giúp Spring Batch nhìn thấy các giao diện cần thiết của reader, bao gồm vòng đời `ItemStream` để mở, cập nhật checkpoint và đóng tài nguyên. Reader có trạng thái nên cần một instance đích riêng cho mỗi `StepExecution`.
+Returning the concrete type `JdbcCursorItemReader<Order>` from the `@Bean` method helps Spring Batch see the required reader interfaces, including the `ItemStream` lifecycle for opening, updating checkpoints, and closing resources. A stateful reader needs a dedicated target instance per `StepExecution`.
 
-Nếu bỏ `@StepScope` mà vẫn inject `stepExecutionContext` tại lúc tạo singleton, ứng dụng thường không có step context đang hoạt động để giải quyết biểu thức, hoặc reader bị thiết kế theo kiểu dùng chung dữ liệu sai partition.
+If you omit `@StepScope` while still injecting `stepExecutionContext` when creating a singleton, the application typically lacks an active step context to evaluate the expression, or the reader ends up designed to share data across the wrong partitions.
 
-### 4.3. Writer và worker Step
+### 4.3. Writer and Worker Step
 
-Writer ví dụ là stateless, cập nhật trạng thái theo khóa chính. Ta có thể dùng singleton writer nếu toàn bộ cơ chế của nó an toàn để tái sử dụng giữa các worker; driver, nguồn kết nối và transaction manager phải được cấu hình đúng.
+The example writer is stateless and updates status by primary key. A singleton writer can be used if its entire mechanism is safe for reuse across workers; the driver, connection pool, and transaction manager must be properly configured.
 
 ```java
 import javax.sql.DataSource;
@@ -206,7 +206,7 @@ import org.springframework.batch.item.database.builder.JdbcBatchItemWriterBuilde
 import org.springframework.context.annotation.Bean;
 import org.springframework.transaction.PlatformTransactionManager;
 
-// Đặt trong OrderPartitionConfiguration
+// Placed in OrderPartitionConfiguration
 @Bean
 JdbcBatchItemWriter<Order> orderWriter(DataSource dataSource) {
     return new JdbcBatchItemWriterBuilder<Order>()
@@ -233,11 +233,11 @@ Step workerStep(
 }
 ```
 
-Phương thức `workerStep` nhận proxy của reader. Worker step có thể được sử dụng bởi nhiều `StepExecution`, nhưng khi mỗi partition cần đọc, proxy định tuyến tới reader đích thuộc step context của chính partition đó.
+The `workerStep` method receives the reader proxy. The worker step can be used by multiple `StepExecution` instances, and whenever each partition needs to read, the proxy routes to the target reader belonging to that specific partition's step context.
 
-Chú ý: `saveState(true)` cho phép reader ghi trạng thái vào `ExecutionContext` ở các checkpoint. Để restart có nghĩa, truy vấn đầu vào phải có thứ tự ổn định và không bị thay đổi theo cách làm dịch chuyển vị trí cursor. Trong ví dụ, truy vấn đọc **theo dải ID, không lọc `processed = false`**; nếu lọc theo cờ vừa được writer thay đổi, kết hợp với checkpoint theo số lượng đã đọc có thể khiến lần restart bỏ qua bản ghi.
+Note: `saveState(true)` allows the reader to write its state to `ExecutionContext` at checkpoints. For a restart to be meaningful, the input query must have a deterministic order and must not change in a way that shifts the cursor position. In the example, the query reads **by ID range without filtering `processed = false`**; if it filtered by a flag modified by the writer, combining that with a read-count checkpoint could cause records to be skipped upon restart.
 
-### 4.4. Manager Step phân phối các partition
+### 4.4. Manager Step Distributing Partitions
 
 ```java
 import org.springframework.batch.core.Step;
@@ -248,7 +248,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
-// Đặt trong OrderPartitionConfiguration
+// Placed in OrderPartitionConfiguration
 @Bean
 TaskExecutor partitionExecutor() {
     ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
@@ -276,110 +276,110 @@ Step managerStep(
 }
 ```
 
-Sau đó một `Job` thông thường sẽ chạy `managerStep`. Các snippet được tách theo trách nhiệm để dễ đọc; khi ghép vào một ứng dụng phải để các phương thức `@Bean` trong class cấu hình, bổ sung import tương ứng và cấu hình `DataSource`, `JobRepository`, `PlatformTransactionManager`, bảng metadata Spring Batch.
+Then a standard `Job` runs `managerStep`. The snippets are split by responsibility for readability; when assembling them into an application, place the `@Bean` methods inside the configuration class, add the corresponding imports, and configure `DataSource`, `JobRepository`, `PlatformTransactionManager`, and Spring Batch metadata tables.
 
-Trong ứng dụng Spring Boot, nên sử dụng cơ chế tự cấu hình Spring Batch phù hợp với phiên bản đang dùng. Không cần thêm `@EnableBatchProcessing` chỉ để sử dụng `@StepScope` trong cấu hình Boot đã tự đăng ký các scope.
+In a Spring Boot application, use the Spring Batch auto-configuration mechanism appropriate for the version in use. There is no need to add `@EnableBatchProcessing` solely to use `@StepScope` in a Boot configuration that already registers the scopes automatically.
 
-**Điểm mấu chốt của ví dụ:** bốn partition cùng tham chiếu định nghĩa `workerStep`, trong khi `@StepScope` bảo đảm mỗi partition có một `JdbcCursorItemReader` độc lập và mỗi reader nhận đúng khoảng ID.
+**Key takeaway from the example:** all four partitions reference the `workerStep` definition, while `@StepScope` ensures each partition gets an independent `JdbcCursorItemReader` and each reader receives the exact ID range.
 
-## 5. Những gì xảy ra theo vòng đời thực thi
+## 5. What Happens Along the Execution Lifecycle
 
-Luồng thực thi được hiểu theo thứ tự sau:
+The execution flow can be understood in the following order:
 
-1. **Khởi tạo ứng dụng:** Spring đăng ký định nghĩa manager Step, worker Step và scoped proxy cho reader. Chưa có `minId`/`maxId` của partition cụ thể.
-2. **Job bắt đầu:** manager gọi `Partitioner`, nhận các cặp tên partition và `ExecutionContext`, rồi tạo/chuẩn bị `StepExecution` cho từng partition.
-3. **Worker được kích hoạt:** `StepExecution` hiện tại được gắn với môi trường thực thi của worker; Spring Batch cung cấp step context để các scope biểu thức có thể truy cập.
-4. **Đối tượng đích được tạo:** lần đầu worker dùng reader proxy, `@StepScope` tạo reader đích của partition đó và resolve `stepExecutionContext['minId']`/`['maxId']`.
-5. **Đọc và checkpoint:** mỗi worker xử lý chunk trong transaction của nó; thông tin `ItemStream` và trạng thái `StepExecution` được ghi qua `JobRepository` theo chính sách của step.
-6. **Kết thúc:** mỗi partition có trạng thái hoàn thành hoặc thất bại; manager tổng hợp kết quả, và các tài nguyên step-scoped được dọn theo vòng đời step.
+1. **Application startup:** Spring registers the manager Step definition, worker Step definition, and the scoped proxy for the reader. No partition-specific `minId`/`maxId` exists yet.
+2. **Job starts:** the manager invokes `Partitioner`, receives pairs of partition names and `ExecutionContext`, and creates/prepares a `StepExecution` for each partition.
+3. **Worker is triggered:** the current `StepExecution` is bound to the worker's execution environment; Spring Batch exposes the step context so scope expressions can access it.
+4. **Target object is created:** the first time the worker uses the reader proxy, `@StepScope` instantiates the target reader for that partition and resolves `stepExecutionContext['minId']`/`['maxId']`.
+5. **Reading and checkpointing:** each worker processes chunks within its own transaction; `ItemStream` information and `StepExecution` state are persisted through `JobRepository` according to the step policy.
+6. **Completion:** each partition ends with a completed or failed status; the manager aggregates the results, and step-scoped resources are cleaned up according to the step lifecycle.
 
-Vì đây là các `StepExecution` khác nhau, việc một partition thất bại không có nghĩa mọi partition đã hoàn thành đều phải làm lại khi restart. Tuy nhiên hành vi restart chính xác còn phụ thuộc cấu hình job, partition handler, trạng thái metadata và tính ổn định của dữ liệu được phân vùng.
+Because these are distinct `StepExecution` instances, one partition failing does not mean already completed partitions must be re-executed on restart. However, exact restart behavior also depends on job configuration, partition handler, metadata state, and the stability of the partitioned data.
 
-## 6. @StepScope có đồng nghĩa với thread safety không?
+## 6. Does @StepScope Equal Thread Safety?
 
-**Không.** Phải phân biệt hai cách tăng song song rất dễ bị nhầm:
+**No.** You must distinguish between two concurrency models that are frequently confused:
 
-| Mô hình | Các thread / worker dùng `StepExecution` nào? | Vai trò của `@StepScope` |
+| Model | Which `StepExecution` do threads / workers use? | Role of `@StepScope` |
 |---|---|---|
-| **Partitioned Step** (local hoặc remote) | Mỗi partition có `StepExecution` riêng | Reader step-scoped có instance riêng cho từng partition; phù hợp để cô lập cursor, tài nguyên và tham số phân vùng |
-| **Multi-threaded Step** (một Step gắn `TaskExecutor` để xử lý nhiều chunk) | Nhiều thread cùng thực thi **một `StepExecution`** | Các thread vẫn thuộc **cùng một scope step**, nên có thể chia sẻ cùng reader step-scoped; `@StepScope` **không** làm reader trở thành thread-safe |
-| **Parallel Steps** qua split flow | Mỗi Step trong flow có `StepExecution` của mình | Bean theo step được cô lập giữa các execution cần state, nhưng vẫn phải kiểm tra các tài nguyên bên ngoài được chia sẻ |
+| **Partitioned Step** (local or remote) | Each partition has its own `StepExecution` | A step-scoped reader gets a separate instance per partition; suitable for isolating cursors, resources, and partition parameters |
+| **Multi-threaded Step** (a single Step configured with a `TaskExecutor` to process chunks) | Multiple threads execute **a single `StepExecution`** | Threads still belong to **the same step scope**, so they can share the same step-scoped reader; `@StepScope` **does not** make a reader thread-safe |
+| **Parallel Steps** via a split flow | Each Step in the flow has its own `StepExecution` | Step-scoped beans are isolated between executions that require state, though shared external resources must still be checked |
 
-Trong local partitioning, các worker có thể nằm trên các thread khác nhau, nhưng `StepScope` cô lập theo **`StepExecution`**, không phải theo thread một cách tùy ý. Đây là điểm phân biệt giúp lựa chọn đúng kiến trúc.
+In local partitioning, workers may run on different threads, but `StepScope` isolates by **`StepExecution`**, not arbitrarily by thread. This distinction helps in selecting the right architecture.
 
-Các điểm cần đánh giá ngoài scope gồm:
+Aspects to evaluate beyond scope include:
 
-- **Reader/processor/writer:** thành phần có bộ đệm, con trỏ, file handle, bộ tích lũy, bộ đếm hoặc cache mutable nên được tạo riêng nếu trạng thái mang ý nghĩa của một partition. Với writer stateless, dùng chung có thể hợp lý.
-- **Tài nguyên ngoài ứng dụng:** hai reader riêng vẫn có thể cạnh tranh cùng bảng, khóa dòng, file output hoặc dịch vụ bên ngoài. Bảo đảm phạm vi dữ liệu không chồng lấn và tránh ghi đồng thời vào cùng một đích không hỗ trợ.
-- **Kết nối và transaction:** số worker hiệu dụng phải được cân đối với connection pool, lưu lượng I/O, CPU, khả năng khóa của database và giới hạn dịch vụ đích. Tăng `gridSize` không bảo đảm throughput tăng tương ứng.
-- **Side effect:** gọi API thanh toán, gửi email hoặc ghi thông điệp có thể lặp khi retry/restart. Cần khóa idempotency, outbox, unique constraint hoặc thiết kế đầu ra có thể tái chạy.
+- **Reader/processor/writer:** components with buffers, cursors, file handles, accumulators, counters, or mutable caches should be instantiated separately if their state pertains to a single partition. For stateless writers, sharing can be appropriate.
+- **External resources:** two separate readers can still contend on the same table, row locks, output file, or external service. Ensure data ranges do not overlap and avoid concurrent writes to the same unsupported destination.
+- **Connections and transactions:** the effective worker count must be balanced against the connection pool, I/O bandwidth, CPU, database locking behavior, and target service limits. Increasing `gridSize` does not guarantee a proportional increase in throughput.
+- **Side effects:** calling payment APIs, sending emails, or publishing messages can repeat during retries/restarts. You need idempotency keys, outboxes, unique constraints, or a re-runnable output design.
 
-## 7. Retry, restart và thiết kế partition ổn định
+## 7. Retries, Restarts, and Stable Partition Design
 
-`@StepScope` giúp mỗi partition nhận lại tham số của mình khi thực thi, nhưng để xử lý dữ liệu lớn tin cậy cần đáp ứng thêm các điều kiện sau.
+`@StepScope` helps each partition receive its own parameters at runtime, but reliable large-scale data processing requires meeting the following additional conditions.
 
-### Ranh giới dữ liệu không chồng lấn
+### Non-overlapping Data Boundaries
 
-Nếu chia theo ID, hãy dùng các khoảng loại trừ lẫn nhau và bao phủ đầy đủ dữ liệu cần xử lý. Dùng `BETWEEN minId AND maxId` cho mỗi khoảng đóng; khoảng kế tiếp phải bắt đầu ở `maxId + 1`. Với dữ liệu phân bố thưa, khoảng ID bằng nhau có thể tạo workload mất cân bằng; cân nhắc chia theo số lượng bản ghi, hash bucket, ngày hoặc shard phù hợp.
+If splitting by ID, use mutually exclusive ranges that fully cover the target dataset. Use `BETWEEN minId AND maxId` for each closed range; the next range must start at `maxId + 1`. For sparsely distributed data, equal-width ID ranges can cause skewed workloads; consider splitting by row count, hash buckets, dates, or appropriate shards.
 
-Nếu chia theo file, đưa **tên file riêng** vào từng `ExecutionContext` và dùng reader `@StepScope` lấy tài nguyên từ khóa đó. Không để nhiều partition cùng di chuyển một file pointer.
+If splitting by file, place a **distinct file name** into each `ExecutionContext` and use a `@StepScope` reader that resolves its resource from that key. Never let multiple partitions move the same file pointer.
 
-### Tính ổn định khi restart
+### Stability on Restart
 
-`Partitioner` nên sinh tên và phạm vi partition ổn định cho cùng một job instance, hoặc sử dụng cơ chế lưu lại snapshot/phạm vi đầu vào. Việc tùy ý tính lại partition từ `MAX(id)` hay lượng dữ liệu hiện tại có thể tạo vùng mới, tên mới hoặc giao nhau sau một lần chạy lỗi. Một partition đã hoàn thành cần được nhận diện nhất quán bằng metadata `StepExecution`; cấu hình restart phải xem xét cả partition đã chạy và partition đang lỗi.
+The `Partitioner` should produce stable partition names and ranges for the same job instance, or use a mechanism to persist a snapshot/input boundaries. Arbitrarily recomputing partitions from `MAX(id)` or current row counts can create new ranges, new names, or overlaps after a failed run. A completed partition needs to be consistently identified via `StepExecution` metadata; restart configuration must account for both completed and failed partitions.
 
-Checkpoint `ItemStream` dựa trên trạng thái reader. Vì thế, không nên thay đổi tập kết quả hoặc thứ tự duyệt theo tiến độ ghi nếu reader sẽ tiếp tục từ vị trí cũ. Cần xác định rõ logic cập nhật dữ liệu, thứ tự đọc, transaction, isolation và dữ liệu mới phát sinh trong khi job chạy.
+`ItemStream` checkpoints rely on reader state. Therefore, do not alter the result set or traversal order based on write progress if the reader will resume from its previous position. Clearly define data update logic, read ordering, transactions, isolation levels, and new data arriving while the job runs.
 
-### Retry và idempotency
+### Retries and Idempotency
 
-Giả sử writer đã gọi hệ thống bên ngoài nhưng chunk bị rollback trong database. Khi retry, side effect bên ngoài có thể xảy ra lần thứ hai. `@StepScope` không ngăn việc đó. Thiết kế tốt thường dùng một hoặc nhiều cơ chế:
+Suppose the writer has called an external system, but the chunk rolls back in the database. On retry, the external side effect may occur a second time. `@StepScope` does not prevent this. Sound designs typically employ one or more mechanisms:
 
-- Unique key cho từng thao tác nghiệp vụ, upsert hoặc ghi theo khóa xác định.
-- Idempotency key khi gọi dịch vụ ngoài.
-- Transactional outbox để tách việc ghi dữ liệu và phát sự kiện.
-- Retry/skip policy rõ ràng cho lỗi tạm thời và lỗi dữ liệu; log partition ID để truy vết.
+- Unique keys per business operation, upserts, or deterministic key-based writes.
+- Idempotency keys when invoking external services.
+- Transactional outbox to decouple data writes from event emission.
+- Explicit retry/skip policies for transient errors and data errors; log the partition ID for traceability.
 
-Không tùy tiện tắt `saveState` chỉ để tránh lỗi restart; cần xác định việc lưu checkpoint có phù hợp loại reader và tính ổn định của nguồn dữ liệu hay không.
+Do not arbitrarily disable `saveState` just to avoid restart errors; determine whether saving checkpoints suits the reader type and the stability of the data source.
 
-## 8. Khi nào cần đánh dấu @StepScope?
+## 8. When Should @StepScope Be Used?
 
-| Thành phần | Có nên dùng `@StepScope`? | Lý do |
+| Component | Should `@StepScope` be used? | Reason |
 |---|---|---|
-| `FlatFileItemReader` lấy tên file từ `stepExecutionContext` | **Có** | Mỗi partition mở file riêng, giữ vị trí đọc riêng |
-| `JdbcCursorItemReader` lấy ranh giới ID từ context | **Có** | Cần late binding và cursor riêng |
-| `ItemProcessor` giữ trạng thái theo partition | **Có, hoặc thiết kế lại thành stateless** | Tránh trạng thái mutable bị chia sẻ |
-| `ItemWriter` giữ buffer hay tài nguyên output theo partition | **Thường có** | Cần tài nguyên và checkpoint riêng |
-| `ItemWriter` stateless, thread-safe, dùng pool kết nối chuẩn | **Không bắt buộc** | Có thể dùng singleton nếu an toàn |
-| `Partitioner` tính các khoảng và trả về `Map` | **Thường không** | Chạy tại manager; có thể stateless |
-| `Tasklet` nhận tham số riêng của partition từ context | **Có** | Dùng late binding đúng execution |
-| Utility thuần hàm hoặc mapper immutable | **Không bắt buộc** | Không có trạng thái phụ thuộc partition |
+| `FlatFileItemReader` reading file name from `stepExecutionContext` | **Yes** | Each partition opens its own file and maintains its own read position |
+| `JdbcCursorItemReader` reading ID bounds from context | **Yes** | Requires late binding and an isolated cursor |
+| `ItemProcessor` holding partition-specific state | **Yes, or redesign as stateless** | Avoids shared mutable state |
+| `ItemWriter` holding per-partition buffers or output resources | **Usually yes** | Needs dedicated resources and checkpoints |
+| Stateless, thread-safe `ItemWriter` using a standard connection pool | **Not required** | Can be a singleton if safe |
+| `Partitioner` computing ranges and returning a `Map` | **Usually no** | Runs on the manager; can be stateless |
+| `Tasklet` receiving partition-specific parameters from context | **Yes** | Uses late binding for the proper execution |
+| Pure function utilities or immutable mappers | **Not required** | No partition-dependent state |
 
-Một cách thay thế hợp lệ là để thành phần nhận `StepExecution` qua listener hoặc truy cập context trong quá trình thực thi; cách này có thể cần thiết cho một số thuật toán. `@StepScope` thường ngắn gọn và dễ bảo trì hơn khi mục tiêu chính là **truyền tham số cho bean** và cô lập tài nguyên.
+A valid alternative is to let a component receive `StepExecution` via a listener or access the context during execution; this approach may be needed for certain algorithms. `@StepScope` is usually more concise and maintainable when the main goal is **passing parameters to beans** and isolating resources.
 
-## 9. Những lỗi dễ gặp và cách tìm nguyên nhân
+## 9. Common Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| Không resolve được `stepExecutionContext` lúc khởi động | Bean được tạo như singleton, hoặc scope chưa được đăng ký | Dùng `@StepScope` và cấu hình Batch đúng phiên bản |
-| Mọi partition đọc cùng một vùng ID | Đọc nhầm `jobParameters`/field shared; không truyền `minId`/`maxId` riêng | Kiểm tra `ExecutionContext` do `Partitioner` tạo và biểu thức SpEL của reader |
-| `Scope 'step' is not active` | Truy cập target scoped bean ngoài lúc có `StepExecution` | Truy cập qua worker step khi job chạy; trong test dùng môi trường step scope phù hợp |
-| Dữ liệu bị đọc lặp hoặc cursor hỏng | Reader có state được chia sẻ, partition chồng lấn, hoặc nguồn đọc không ổn định | Cô lập reader bằng `@StepScope`, kiểm tra khoảng dữ liệu và thứ tự truy vấn |
-| Restart bỏ sót bản ghi | Dataset/query thay đổi sau checkpoint, partition được tính lại khác trước | Ổn định input và tên partition; đánh giá lại checkpoint, transaction, idempotency |
-| Worker bị chờ, throughput không tăng | Quá nhiều partition cho DB pool, khóa bảng, I/O hoặc API đích | Đo read/write/commit time, DB pool, lock wait; giảm concurrency hoặc điều chỉnh chia partition |
-| Bean có `@StepScope` vẫn race khi multi-threaded step | Nhiều thread thuộc chung một `StepExecution` | Sử dụng reader thread-safe, đồng bộ phù hợp hoặc cân nhắc partitioning |
+| Cannot resolve `stepExecutionContext` at startup | Bean created as singleton, or scope not registered | Use `@StepScope` and configure Batch according to your version |
+| All partitions read the same ID range | Accidentally reading `jobParameters`/shared field; not passing separate `minId`/`maxId` | Check the `ExecutionContext` created by `Partitioner` and the reader's SpEL expressions |
+| `Scope 'step' is not active` | Accessing a step-scoped target bean outside an active `StepExecution` | Access through the worker step when the job runs; in tests, use an appropriate step-scope test environment |
+| Duplicate reads or corrupted cursor | Stateful reader is shared, partitions overlap, or read source is unstable | Isolate the reader with `@StepScope`, verify data ranges and query ordering |
+| Restart skips records | Dataset/query changed after checkpoint, or partitions were recomputed differently | Stabilize input and partition names; re-evaluate checkpoints, transactions, and idempotency |
+| Workers stall, throughput does not scale | Too many partitions for the DB pool, table locks, I/O, or target API | Measure read/write/commit times, DB pool, lock waits; reduce concurrency or tune partitioning |
+| `@StepScope` bean still hits race conditions in a multi-threaded step | Multiple threads belong to the same `StepExecution` | Use a thread-safe reader, appropriate synchronization, or consider partitioning |
 
-Trong quá trình vận hành, nên quan sát `readCount`, `writeCount`, `commitCount`, `rollbackCount`, thời gian mỗi partition và trạng thái lỗi của từng `StepExecution` trong metadata Spring Batch. Gắn tên partition vào log giúp phát hiện partition quá nặng hoặc dữ liệu bị chia không đều.
+During operations, monitor `readCount`, `writeCount`, `commitCount`, `rollbackCount`, per-partition duration, and the error status of each `StepExecution` in Spring Batch metadata. Including the partition name in logs helps detect overloaded partitions or skewed data splits.
 
-## 10. Checklist kiểm chứng một thiết kế partition
+## 10. Checklist for Validating a Partition Design
 
-Trước khi tăng `gridSize` hoặc chuyển sang xử lý phân tán, hãy tự kiểm tra:
+Before increasing `gridSize` or moving to distributed processing, verify the following:
 
-1. Mỗi partition có tên ổn định và `ExecutionContext` chứa đúng nguồn dữ liệu/phạm vi độc lập chưa?
-2. Reader hoặc writer có trạng thái đã được cô lập theo `StepExecution` chưa? Các singleton còn lại có thực sự an toàn khi chạy song song không?
-3. Các giá trị ở `stepExecutionContext` chỉ được resolve **khi step chạy** qua `@StepScope` hoặc cơ chế tương đương chưa?
-4. Có bảo đảm input, thứ tự duyệt và checkpoint nhất quán khi restart không?
-5. Kết quả ghi và side effect có thể retry hoặc chạy lại mà không tạo lỗi nghiệp vụ không?
-6. Số worker đã phù hợp với connection pool, giới hạn I/O, lock contention và tài nguyên thực tế chưa?
-7. Đã thử các tình huống chạy đủ partition, cố ý làm lỗi một partition rồi restart, và so sánh kết quả với xử lý tuần tự chưa?
+1. Does every partition have a stable name and an `ExecutionContext` containing its own independent data source/range?
+2. Are stateful readers or writers isolated per `StepExecution`? Are the remaining singletons genuinely safe under concurrent execution?
+3. Are values in `stepExecutionContext` resolved **only when the step runs** via `@StepScope` or an equivalent mechanism?
+4. Are input, traversal order, and checkpoints guaranteed to be consistent on restart?
+5. Can writes and side effects be retried or re-run without causing business errors?
+6. Is the worker count well-matched to the connection pool, I/O limits, lock contention, and actual resources?
+7. Have you tested running all partitions, intentionally failing one partition and restarting, and comparing results against sequential execution?
 
-**Ghi nhớ:** Trong partitioning, `StepExecution` mới là đơn vị cô lập dữ liệu và vòng đời. `@StepScope` nối các giá trị của `ExecutionContext` với **instance bean dành riêng cho execution đó**. Nhờ vậy một định nghĩa worker Step có thể xử lý nhiều partition đồng thời mà không bắt các reader có trạng thái chia sẻ cùng cursor hoặc cùng tham số. Để hệ thống mở rộng an toàn, phải kết hợp thêm phân vùng đúng, kiểm soát tài nguyên, checkpoint ổn định, retry/restart và idempotency.
+**Remember:** In partitioning, `StepExecution` is the unit of data and lifecycle isolation. `@StepScope` binds `ExecutionContext` values to the **bean instance dedicated to that execution**. This allows a single worker Step definition to process multiple partitions concurrently without forcing stateful readers to share the same cursor or parameters. To scale a system safely, you must combine this with proper partitioning, resource control, stable checkpoints, retry/restart handling, and idempotency.

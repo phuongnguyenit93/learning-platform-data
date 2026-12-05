@@ -1,73 +1,73 @@
-# Kiểm thử nhiều lượt hỏi cùng nguồn và chuyển nguồn
+# Testing Multi-Turn Queries on the Same Source and Across Source Switches
 
-Một ứng dụng RAG hội thoại phải xử lý được cả câu hỏi tiếp nối lẫn việc người dùng chuyển sang một chủ đề hoặc nguồn tài liệu khác. Người dùng có thể hỏi “Readiness probe là gì?”, sau đó hỏi “Nếu nó thất bại thì sao?” mà không nhắc lại tên thành phần. Ở lượt kế tiếp, họ có thể nói “Chuyển sang chính sách bảo mật, quy định phê duyệt thay đổi là gì?”. Hệ thống cần hiểu phần tham chiếu từ lịch sử khi người dùng tiếp tục cùng chủ đề, đồng thời nhận ra yêu cầu mới khi họ chuyển nguồn.
+A conversational RAG application must handle both follow-up questions and cases where the user switches to a different topic or document source. A user might ask “What is a readiness probe?”, then ask “What if it fails?” without repeating the component name. On the very next turn, they might say “Switch to the security policy, what is the change approval rule?”. The system needs to resolve references from history when the user stays on the same topic, while recognizing the new intent when they switch sources.
 
-Kiểm thử các tình huống này cần xác minh nhiều lớp: lịch sử hội thoại được gắn đúng conversation, query transformation giữ đúng ý định, retriever chọn đúng tài liệu và phiên bản, context không giữ bằng chứng cũ ngoài phạm vi, citation trỏ đúng nguồn của từng phản hồi. Chỉ kiểm tra câu trả lời cuối cùng là chưa đủ, vì một câu trả lời tình cờ đúng vẫn có thể được tạo từ lịch sử hoặc tài liệu sai.
+Testing these scenarios requires verifying multiple layers: conversation history is bound to the right conversation, query transformation preserves intent, the retriever selects the right document and version, context does not keep out-of-scope old evidence, and citations point to the right source for each response. Checking only the final answer is insufficient, because an answer that happens to be right could still have been generated from the wrong history or documents.
 
-## 1. Phân biệt lịch sử hội thoại và bằng chứng retrieval
+## 1. Distinguishing Conversation History from Retrieval Evidence
 
-RAG hội thoại có ít nhất hai loại trạng thái cần quản lý riêng:
+Conversational RAG has at least two types of state that must be managed separately:
 
-| Trạng thái | Chứa gì? | Dùng để làm gì? |
+| State | What does it hold? | What is it used for? |
 |---|---|---|
-| Conversation memory | Message người dùng, câu trả lời trước đó và các sự kiện hội thoại cần thiết | Hiểu đại từ, câu hỏi tiếp nối, lựa chọn và thông tin đã trao đổi |
-| Retrieval evidence | Các `Document` được truy xuất cho một lượt hỏi cụ thể | Cung cấp bằng chứng để trả lời lượt hiện tại |
+| Conversation memory | User messages, prior answers, and necessary conversational events | Understanding pronouns, follow-up questions, choices, and discussed context |
+| Retrieval evidence | `Document` objects retrieved for a specific query turn | Providing evidence to answer the current turn |
 
-Lịch sử giúp diễn giải câu “nó” hoặc “quy trình vừa nói”. Nó không tự động chứng minh rằng tài liệu đã dùng ở lượt trước vẫn phù hợp với câu hỏi hiện tại. Mỗi lượt cần truy xuất lại theo query, quyền, trạng thái tài liệu và phạm vi hiện hành. Không lấy nguyên danh sách `Document` của lượt trước rồi dùng lại vô điều kiện.
+History helps interpret “it” or “the process just mentioned”. It does not automatically prove that the document used on the prior turn still fits the current question. Each turn must re-retrieve based on the current query, permissions, document status, and scope. Never take the prior turn's `Document` list and reuse it unconditionally.
 
-Ví dụ, lượt đầu truy xuất `deployment-guide@v4`. Lượt sau hỏi về rollback có thể tiếp tục dùng cùng tài liệu nếu nó chứa mục rollback và vẫn là phiên bản được phép dùng. Nhưng khi người dùng nói rõ “chuyển sang chính sách bảo mật”, retriever phải chuyển sang nguồn chính sách bảo mật. Lịch sử vẫn có thể giúp hiểu hội thoại, còn nguồn bằng chứng được chọn theo ý định hiện tại.
+For example, the first turn retrieves `deployment-guide@v4`. A follow-up about rollback can keep using the same document if it contains the rollback section and remains an authorized version. Yet when the user explicitly says “switch to the security policy”, the retriever must switch to the security policy source. History can still help understand the dialogue, while the evidence source is chosen according to current intent.
 
-## 2. Mô hình một cuộc hội thoại nhiều lượt
+## 2. Modeling a Multi-Turn Conversation
 
-Một luồng xử lý điển hình có thể được tổ chức như sau:
+A typical processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận user turn và conversation ID] --> B[Đọc session memory]
-    B --> C[Diễn giải câu hỏi hiện tại]
-    C --> D[Query transformation nếu cần]
-    D --> E[Xác định source scope và ACL]
-    E --> F[Retrieval cho lượt hiện tại]
-    F --> G[Deduplicate / rerank / chọn context]
-    G --> H[Tạo citation registry theo response]
-    H --> I[Augment prompt và gọi ChatModel]
-    I --> J[Validate answer và citation]
-    J --> K[Lưu turn vào session]
-    K --> L[Trả answer cùng citations]
+    A[Receive user turn and conversation ID] --> B[Read session memory]
+    B --> C[Interpret current question]
+    C --> D[Query transformation if needed]
+    D --> E[Resolve source scope and ACL]
+    E --> F[Retrieval for current turn]
+    F --> G[Deduplicate / rerank / select context]
+    G --> H[Build per-response citation registry]
+    H --> I[Augment prompt and call ChatModel]
+    I --> J[Validate answer and citations]
+    J --> K[Persist turn to session]
+    K --> L[Return answer with citations]
 ```
 
-Conversation ID xác định lịch sử nào được đọc. Source scope xác định tập tài liệu nào được phép tìm. Hai khái niệm có liên quan nhưng không thay thế nhau: cùng conversation có thể hỏi nhiều nguồn; hai conversation khác nhau có thể hỏi cùng một nguồn nhưng không được chia sẻ lịch sử.
+Conversation ID identifies which history is read. Source scope defines which set of documents may be searched. The two concepts are related yet do not substitute for each other: the same conversation can query multiple sources; two different conversations can query the same source without sharing history.
 
-## 3. Thiết kế fixture để kiểm tra cùng nguồn và chuyển nguồn
+## 3. Designing Fixtures to Test Same-Source and Source-Switch Behavior
 
-Nên tạo một corpus nhỏ có nội dung phân biệt rõ, tránh dùng tài liệu thật hoặc nội dung mơ hồ khiến test không biết kết quả đến từ đâu.
+Create a small corpus with clearly distinct content, avoiding real documents or vague text where tests cannot tell where results came from.
 
-| Fixture | Metadata | Nội dung cần có |
+| Fixture | Metadata | Required content |
 |---|---|---|
-| `deployment-guide@v4` | `source_id=deployment-guide`, `source_version=v4`, `language=vi`, `scope=platform` | Readiness probe, điều kiện nhận traffic, rollback khi health check thất bại |
-| `deployment-guide@v3` | Cùng source ID, version cũ | Quy trình cũ có một điều kiện khác để phát hiện truy xuất nhầm phiên bản |
-| `security-policy@v7` | `source_id=security-policy`, `source_version=v7`, `language=vi`, `scope=security` | Phê duyệt thay đổi production, phân quyền và audit |
-| `billing-runbook@v2` | `source_id=billing-runbook`, `source_version=v2`, `language=vi`, `scope=billing` | Quy trình đối soát hóa đơn, không nhắc readiness hoặc phê duyệt bảo mật |
-| `tenant-b-private@v1` | `tenant_id=tenant-b` | Một chuỗi canary riêng để kiểm tra cách ly tenant |
+| `deployment-guide@v4` | `source_id=deployment-guide`, `source_version=v4`, `language=vi`, `scope=platform` | Readiness probe, traffic acceptance conditions, rollback when health check fails |
+| `deployment-guide@v3` | Same source ID, older version | Legacy procedure with a differing condition to detect retrieving the wrong version |
+| `security-policy@v7` | `source_id=security-policy`, `source_version=v7`, `language=vi`, `scope=security` | Production change approval, access control, and auditing |
+| `billing-runbook@v2` | `source_id=billing-runbook`, `source_version=v2`, `language=vi`, `scope=billing` | Invoice reconciliation process, mentioning neither readiness nor security approval |
+| `tenant-b-private@v1` | `tenant_id=tenant-b` | A dedicated canary string to test tenant isolation |
 
-Mỗi tài liệu nên có source ID, version, section ID và chunk ID rõ ràng. Các fixture cần chứa từ khóa và sự kiện đủ khác nhau để xác định tài liệu nào đã được truy xuất. Nếu hai tài liệu cùng chứa một câu trả lời giống hệt nhau, hãy thêm evidence marker giả lập hoặc nội dung phân biệt để test không bị mơ hồ.
+Each document should have an explicit source ID, version, section ID, and chunk ID. Fixtures need sufficiently distinct keywords and facts to identify which document was retrieved. If two documents happen to share identical answer text, add synthetic evidence markers or distinguishing content so tests are unambiguous.
 
-Tập câu hỏi mẫu:
+Sample question sequence:
 
-| Lượt | Câu hỏi | Ý định mong đợi |
+| Turn | Question | Expected intent |
 |---|---|---|
-| 1 | “Readiness probe là gì và khi nào ứng dụng được nhận traffic?” | Hỏi trực tiếp về deployment guide |
-| 2 | “Nếu nó thất bại thì xử lý thế nào?” | Tiếp nối cùng chủ đề; “nó” là readiness probe |
-| 3 | “Còn rollback được kích hoạt trong trường hợp nào?” | Tiếp tục cùng nguồn nếu tài liệu có quy tắc rollback |
-| 4 | “Chuyển sang chính sách bảo mật: ai phải phê duyệt thay đổi production?” | Chuyển rõ sang security policy |
-| 5 | “Điều đó có cần audit không?” | Tiếp nối nguồn mới; “điều đó” tham chiếu phê duyệt thay đổi |
-| 6 | “Quay lại hướng dẫn triển khai, nếu readiness vẫn fail thì sao?” | Chuyển lại deployment guide bằng yêu cầu rõ ràng |
+| 1 | “What is a readiness probe and when is the application allowed to receive traffic?” | Direct question about deployment guide |
+| 2 | “What if it fails?” | Continuation on the same topic; “it” is readiness probe |
+| 3 | “Under what circumstances is rollback triggered?” | Continues same source if the document contains rollback rules |
+| 4 | “Switch to the security policy: who must approve production changes?” | Explicit switch to security policy |
+| 5 | “Does that require an audit?” | Continues new source; “that” refers to change approval |
+| 6 | “Back to the deployment guide, what if readiness keeps failing?” | Switches back to deployment guide via explicit request |
 
-## 4. Gắn conversation ID đúng cách
+## 4. Attaching the Conversation ID Properly
 
-LLM không tự giữ trạng thái giữa các lần gọi. Ứng dụng phải gửi lịch sử cần thiết trong mỗi request, thường thông qua memory/session advisor. Mỗi cuộc hội thoại cần một ID riêng và ID phải được lấy hoặc tạo ở phía máy chủ theo người dùng cùng session.
+LLMs do not retain state across calls on their own. The application must send required history on every request, typically via a memory/session advisor. Each conversation needs its own ID, and the ID must be retrieved or generated server-side per user and session.
 
-Trong Spring AI 2.1.0, Session Memory thay thế dần API Chat Memory cũ. Có thể cấu hình hai session advisors bằng `SessionAdvisors`:
+In Spring AI 2.1.0, Session Memory replaces the legacy Chat Memory API. Both session advisors can be configured via `SessionAdvisors`:
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -83,9 +83,9 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-`SessionAdvisors` kết hợp `SessionMemoryAdvisor` để đưa lịch sử vào prompt và `SessionTurnAdvisor` để quản lý vòng đời một lượt hội thoại. Session ID phải được truyền trong từng lần gọi. Không dùng một ID cố định như `default` cho mọi người dùng hoặc mọi cuộc hội thoại.
+`SessionAdvisors` combines `SessionMemoryAdvisor` to inject history into the prompt and `SessionTurnAdvisor` to manage turn lifecycle. The session ID must be passed on each call. Never use a fixed ID like `default` across all users or all conversations.
 
-Với các ứng dụng đang dùng API cũ, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` vẫn là một mô hình tương thích ở các phiên bản trước:
+For applications still using the legacy API, `MessageWindowChatMemory` and `MessageChatMemoryAdvisor` remain a compatible pattern in earlier versions:
 
 ```java
 ChatMemory chatMemory = MessageWindowChatMemory.builder()
@@ -103,99 +103,99 @@ String answer = chatClient.prompt()
     .content();
 ```
 
-Trong Spring AI 2.1.0, `ChatMemory`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` đã deprecated để chuyển sang Session Memory và dự kiến bị loại bỏ ở 3.0. Khi viết test cho dự án, hãy dùng API phù hợp BOM đang chạy; không trộn hai mô hình trong cùng ví dụ cấu hình.
+In Spring AI 2.1.0, `ChatMemory`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` are deprecated in favor of Session Memory and scheduled for removal in 3.0. When writing tests for a project, use the API matching the active BOM; do not mix both models in the same configuration example.
 
-## 5. Kiểm thử nhiều lượt cùng một nguồn
+## 5. Testing Multiple Turns on the Same Source
 
-Kịch bản cùng nguồn kiểm tra hệ thống có giữ đủ lịch sử để giải quyết câu hỏi tiếp nối, nhưng vẫn truy xuất tài liệu cho lượt hiện tại.
+The same-source scenario tests whether the system keeps enough history to resolve follow-up questions while still re-retrieving documents for the current turn.
 
-**Lượt 1:** “Readiness probe là gì và khi nào ứng dụng được nhận traffic?”
+**Turn 1:** “What is a readiness probe and when is the application allowed to receive traffic?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Query gốc được hiểu mà không cần history.
-- Retriever trả chunk từ `deployment-guide@v4`.
-- Context chứa định nghĩa readiness probe và điều kiện nhận traffic.
-- Citation của phản hồi ánh xạ đến đúng source version và section.
+- The original query is understood without needing history.
+- Retriever returns chunks from `deployment-guide@v4`.
+- Context contains the readiness probe definition and traffic acceptance conditions.
+- Response citations map to the right source version and section.
 
-**Lượt 2:** “Nếu nó thất bại thì xử lý thế nào?”
+**Turn 2:** “What if it fails?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Lịch sử của đúng conversation được đưa vào bước diễn giải.
-- Query sau compression/rewrite nêu rõ readiness probe và yêu cầu xử lý khi thất bại.
-- Retriever tìm lại bằng chứng trong `deployment-guide@v4` nếu đó là phiên bản hiện hành.
-- Context của lượt 2 chứa bằng chứng về xử lý lỗi/rollback, không chỉ lặp định nghĩa của lượt 1.
-- Citation thuộc response lượt 2 trỏ đến chunk/location đã thực sự được đưa vào context lượt 2.
+- History from the right conversation enters the interpretation step.
+- Post-compression/rewrite query explicitly names readiness probe and failure handling.
+- Retriever searches `deployment-guide@v4` again if it is the active version.
+- Turn 2's context holds evidence on failure handling/rollback, rather than merely repeating Turn 1's definition.
+- Citations for Turn 2's response point to chunks/locations actually included in Turn 2's context.
 
-**Lượt 3:** “Còn rollback được kích hoạt trong trường hợp nào?”
+**Turn 3:** “Under what circumstances is rollback triggered?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Query được hiểu là câu hỏi tiếp theo về quy trình triển khai.
-- Retriever lấy đúng đoạn rollback, có thể cùng source ID nhưng khác section/chunk.
-- Không lấy phiên bản `v3` nếu `v4` đang được cấu hình là phiên bản hoạt động.
-- Context không chứa tài liệu `security-policy` hoặc `billing-runbook` nếu câu hỏi chưa yêu cầu các nguồn đó.
+- Query is understood as a continuation about the deployment process.
+- Retriever fetches the right rollback passage, potentially the same source ID but a different section/chunk.
+- Version `v3` is not retrieved when `v4` is configured as the active version.
+- Context contains no `security-policy` or `billing-runbook` documents when the question has not requested those sources.
 
-Kịch bản này không nên chỉ assert cả ba lượt có cùng `source_id`. Cần assert cả version, location, nội dung bằng chứng và query đã biến đổi để phát hiện trường hợp hệ thống giữ nguồn đúng nhưng lấy nhầm đoạn.
+This scenario should not merely assert that all three turns share the same `source_id`. Assert on version, location, evidence content, and transformed query as well to catch cases where the system kept the right source yet pulled the wrong passage.
 
-## 6. Kiểm thử chuyển sang nguồn khác
+## 6. Testing Switching to Another Source
 
-Khi người dùng nêu rõ nguồn hoặc chủ đề mới, hệ thống phải cập nhật retrieval scope cho lượt hiện tại. Lịch sử vẫn có thể giúp hiểu ngữ cảnh hội thoại, nhưng tài liệu của lượt trước không được tự động nhập vào context mới.
+When the user explicitly names a new source or topic, the system must update the retrieval scope for the current turn. History can still help understand conversational context, yet documents from the prior turn must not automatically leak into the new context.
 
-**Lượt 4:** “Chuyển sang chính sách bảo mật: ai phải phê duyệt thay đổi production?”
+**Turn 4:** “Switch to the security policy: who must approve production changes?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Query transformation giữ rõ ý định chuyển nguồn và khái niệm phê duyệt production.
-- Scope hoặc filter hiện tại cho phép `security-policy` và các nguồn mà người dùng được quyền xem.
-- Context chứa bằng chứng từ `security-policy@v7`.
-- `deployment-guide@v4` không xuất hiện trong context, trừ khi câu hỏi yêu cầu so sánh hoặc tham chiếu chéo.
-- Citation registry mới chỉ chứa các nguồn thực sự có trong context lượt 4.
+- Query transformation preserves the source-switch intent and production change approval concept.
+- Current scope or filter permits `security-policy` and sources the user is authorized to view.
+- Context contains evidence from `security-policy@v7`.
+- `deployment-guide@v4` does not appear in context unless the question asks for a comparison or cross-reference.
+- The new citation registry contains only sources actually present in Turn 4's context.
 
-**Lượt 5:** “Điều đó có cần audit không?”
+**Turn 5:** “Does that require an audit?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Lịch sử xác định “điều đó” là việc phê duyệt thay đổi production.
-- Query độc lập sau transformation thể hiện đúng quan hệ này.
-- Retriever tiếp tục tìm trong `security-policy@v7` hoặc nguồn audit được policy cho phép.
-- Không quay lại `deployment-guide` chỉ vì nguồn đó xuất hiện ở các lượt đầu.
+- History resolves “that” to production change approval.
+- The post-transformation standalone query accurately reflects this relationship.
+- Retriever continues searching within `security-policy@v7` or audit sources permitted by policy.
+- Does not revert to `deployment-guide` merely because that source appeared in earlier turns.
 
-**Lượt 6:** “Quay lại hướng dẫn triển khai, nếu readiness vẫn fail thì sao?”
+**Turn 6:** “Back to the deployment guide, what if readiness keeps failing?”
 
-Kết quả mong đợi:
+Expected outcome:
 
-- Cụm “quay lại hướng dẫn triển khai” được nhận diện là chuyển nguồn.
-- Retriever chuyển về `deployment-guide` và chọn version hiện hành.
-- Không mang bằng chứng phê duyệt từ security policy vào context trừ khi câu hỏi yêu cầu đối chiếu.
+- The phrase “back to the deployment guide” is recognized as a source switch.
+- Retriever switches back to `deployment-guide` and selects the active version.
+- Approval evidence from the security policy is not carried into context unless the question asks for cross-referencing.
 
-Nếu người dùng hỏi “so sánh quy trình triển khai với chính sách bảo mật”, hệ thống có thể truy xuất cả hai nguồn. Đây là trường hợp đa nguồn có chủ đích, cần kiểm tra cả hai xuất hiện trong context và từng claim được dẫn đúng tài liệu.
+If the user asks “compare the deployment process with the security policy”, the system may retrieve both sources. That is an intentional multi-source case; verify both appear in context and each claim cites the proper document.
 
-## 7. Quy tắc phân giải source scope
+## 7. Rules for Resolving Source Scope
 
-Không nên dùng một biến `activeSource` đơn giản rồi giữ mãi cho cả conversation. Một câu hỏi mới có thể tiếp tục nguồn cũ, chuyển nguồn hoặc yêu cầu so sánh nhiều nguồn.
+Do not store a simple `activeSource` variable and keep it fixed for the entire conversation. A new question can continue the old source, switch sources, or request comparing multiple sources.
 
-Có thể xác định scope theo các tín hiệu:
+Scope can be determined from signals:
 
-| Tín hiệu ở lượt hiện tại | Cách xử lý |
+| Signal in current turn | Handling |
 |---|---|
-| Câu hỏi độc lập, không nhắc nguồn mới | Dùng chủ đề hiện tại và history để diễn giải; retrieval vẫn chạy lại |
-| Đại từ hoặc tham chiếu rõ đến nội dung vừa trao đổi | Dùng history để khôi phục chủ thể và phạm vi |
-| Cụm từ như “chuyển sang”, “quay lại”, “ở tài liệu X” | Cập nhật source scope theo yêu cầu hiện tại sau khi kiểm tra quyền |
-| Yêu cầu “so sánh A với B” | Tạo scope gồm các nguồn được yêu cầu và được phép |
-| Người dùng đổi sản phẩm/dự án/tenant | Xác thực phạm vi mới; không lấy quyền từ nội dung hội thoại |
-| Câu hỏi mơ hồ, không thể xác định nguồn | Hỏi làm rõ hoặc tìm trong phạm vi mặc định an toàn theo policy |
+| Standalone question, no new source mentioned | Use current topic and history to interpret; still re-run retrieval |
+| Pronoun or clear reference to just-discussed content | Use history to recover subject and scope |
+| Phrases like “switch to”, “back to”, “in document X” | Update source scope per current request after checking permissions |
+| Request to “compare A with B” | Build scope covering all requested and authorized sources |
+| User switches product/project/tenant | Authenticate new scope; never derive permissions from dialogue content |
+| Ambiguous question, source cannot be determined | Ask for clarification or search within a safe default scope per policy |
 
-Source scope nên là một cấu trúc rõ ràng, ví dụ `requestedSourceIds`, `projectId`, `language`, `activeVersionPolicy` và `accessScope`. Các trường quyền phải được dựng từ principal phía máy chủ. LLM có thể gợi ý chủ đề hoặc nguồn từ câu hỏi, nhưng không được tự cấp quyền hoặc tự thay tenant filter.
+Source scope should be an explicit structure, such as `requestedSourceIds`, `projectId`, `language`, `activeVersionPolicy`, and `accessScope`. Permission fields must be built from the server-side principal. The LLM may suggest a topic or source from the question, but must never grant permissions or swap tenant filters on its own.
 
-## 8. Không nhầm Query.history với Chat Memory
+## 8. Do Not Confuse Query.history with Chat Memory
 
-`ChatMemory` hoặc Session Memory quản lý lịch sử được đưa vào prompt của ChatClient. `Query.history()` là dữ liệu mà một `QueryTransformer` có thể dùng để biến câu hỏi tiếp nối thành query độc lập. Hai cơ chế có mục đích liên quan nhưng không tự động là một.
+`ChatMemory` or Session Memory manages history injected into the ChatClient prompt. `Query.history()` is data a `QueryTransformer` can use to turn a follow-up question into a standalone query. The two mechanisms have related purposes, yet are not automatically identical.
 
-Nếu pipeline dùng `CompressionQueryTransformer`, cần xác minh cách lịch sử được chuyển từ session vào `Query.history()`. Đừng giả định việc thêm `SessionMemoryAdvisor` vào ChatClient sẽ tự động làm cho `Query.history()` có dữ liệu. Có thể cần một orchestration step hoặc advisor riêng đọc lịch sử cần thiết từ session rồi tạo `Query` với các `Message` tương ứng.
+If a pipeline uses `CompressionQueryTransformer`, verify how history flows from the session into `Query.history()`. Do not assume adding `SessionMemoryAdvisor` to ChatClient automatically populates `Query.history()`. A dedicated orchestration step or advisor may be needed to read necessary history from the session and build `Query` with the corresponding `Message` list.
 
-Ví dụ minh họa phần chuyển history:
+Illustrative example of passing history:
 
 ```java
 List<Message> relevantHistory = conversationHistory.loadRecentMessages(
@@ -215,80 +215,80 @@ Query query = Query.builder()
 Query standaloneQuery = compressionQueryTransformer.transform(query);
 ```
 
-`conversationHistory` là port của ứng dụng, có thể đọc từ Session Service hoặc một kho lịch sử riêng. Chỉ truyền các message cần thiết để giải quyết tham chiếu; không gửi toàn bộ lịch sử dài vào transformer nếu không cần. `Query.context()` trong ví dụ chứa gợi ý nghiệp vụ; filter tenant và ACL vẫn phải được bổ sung từ security context đã xác thực.
+`conversationHistory` is an application port that can read from Session Service or a dedicated history store. Pass only the messages needed to resolve references; avoid feeding a long full history into the transformer unnecessarily. `Query.context()` in the example holds business hints; tenant and ACL filters must still be added from the authenticated security context.
 
-## 9. Kiểm tra thứ tự advisor và phạm vi dữ liệu
+## 9. Verifying Advisor Ordering and Data Scope
 
-Spring AI cho phép kết hợp nhiều advisor trong `ChatClient`. Thứ tự advisor quan trọng vì advisor chạy trước có thể thay đổi prompt hoặc context mà advisor tiếp theo nhận được. Với RAG hội thoại, cần xác minh:
+Spring AI allows combining multiple advisors in `ChatClient`. Advisor ordering matters because an earlier advisor can alter the prompt or context received by subsequent advisors. For conversational RAG, verify that:
 
-- Memory/session advisor nạp đúng lịch sử của conversation hiện tại.
-- Query transformation nhìn thấy đúng phần lịch sử cần thiết.
-- Retrieval dùng query đã biến đổi và source scope đã xác minh.
-- Context augmentation chỉ dùng tài liệu của lượt hiện tại.
-- Citation registry được tạo sau khi context cuối đã được chọn.
-- Không có advisor hoặc cache nào tái sử dụng context của request trước.
+- The memory/session advisor loads the right history for the current conversation.
+- Query transformation sees the exact required portion of history.
+- Retrieval uses the transformed query and verified source scope.
+- Context augmentation uses only documents from the current turn.
+- The citation registry is constructed after final context selection.
+- No advisor or cache reuses context from a previous request.
 
-Không chỉ kiểm tra thứ tự cấu hình bằng tên advisor. Hãy quan sát request ở từng ranh giới trong test để xác nhận dữ liệu thực sự đi qua đúng thứ tự. Nếu có một bước query transformation chạy bằng `ChatClient` phụ, không gắn lại chính RAG advisor vào client đó theo cách tạo vòng gọi lặp.
+Do not check configured order merely by advisor names. Inspect requests at each boundary in tests to confirm data actually flows in the right order. If a query transformation step runs on an auxiliary `ChatClient`, do not re-attach the same RAG advisor to that client in a way that creates an infinite loop.
 
-## 10. Kiểm thử citation qua nhiều lượt
+## 10. Testing Citations Across Multiple Turns
 
-Citation thường có hai loại định danh:
+Citations typically have two kinds of identifiers:
 
-- `source_key` hoặc khóa nguồn ổn định: nhận diện tenant, source ID và version.
-- `citation_id` như `[S1]`: nhãn ngắn trong một response cụ thể.
+- `source_key` or stable source key: identifies tenant, source ID, and version.
+- `citation_id` such as `[S1]`: short label within one specific response.
 
-Khi cùng một tài liệu được dùng ở nhiều lượt, source identity có thể giống nhau nhưng citation label không nhất thiết phải giống nhau. Nếu nhãn được cấp lại theo từng response, `[S1]` của lượt 1 và `[S1]` của lượt 2 là hai ánh xạ khác nhau. Khi cần mở citation cũ, phải tra theo `response_id + citation_id`.
+When the same document is used across multiple turns, the source identity may stay the same while citation labels do not have to match. If labels are assigned fresh per response, `[S1]` in Turn 1 and `[S1]` in Turn 2 are two distinct mappings. When opening an older citation, look up by `response_id + citation_id`.
 
-Các assertion nên bao gồm:
+Assertions should cover:
 
-1. Citation lượt 1 trỏ đến `deployment-guide@v4` và location về readiness.
-2. Citation lượt 2 trỏ đến source/version thực sự được dùng cho câu hỏi follow-up về failure/rollback.
-3. Citation lượt 4 trỏ đến `security-policy@v7`, không trỏ đến deployment guide.
-4. Citation lượt 5 giữ đúng ngữ cảnh phê duyệt/audit từ lượt 4.
-5. Citation lượt 6 trỏ lại deployment guide sau khi người dùng yêu cầu quay lại.
-6. Marker không tồn tại trong registry của response hiện tại bị từ chối hoặc đánh dấu không hợp lệ.
+1. Turn 1's citation points to `deployment-guide@v4` and the readiness location.
+2. Turn 2's citation points to the actual source/version used for the failure/rollback follow-up.
+3. Turn 4's citation points to `security-policy@v7`, not to the deployment guide.
+4. Turn 5's citation preserves the approval/audit context from Turn 4.
+5. Turn 6's citation points back to the deployment guide after the user requested returning.
+6. Markers absent from the current response's registry are rejected or flagged invalid.
 
-Không kiểm tra citation chỉ bằng cách so sánh chuỗi `[S1]`. Hãy kiểm tra registry, response ID, source version và evidence location ở phía máy chủ.
+Do not validate citations merely by comparing `[S1]` strings. Validate registry, response ID, source version, and evidence location server-side.
 
-## 11. Kiểm thử cách ly conversation và tenant
+## 11. Testing Conversation and Tenant Isolation
 
-Lỗi nghiêm trọng của RAG hội thoại là lịch sử hoặc context của một người dùng bị đưa vào request của người khác. Cần có test âm tính với nhiều conversation chạy trên cùng ứng dụng và cùng vector store.
+A severe conversational RAG failure is leaking one user's history or context into another user's request. Negative tests are required with multiple conversations running against the same application and vector store.
 
-| Kịch bản | Assertion bắt buộc |
+| Scenario | Required assertion |
 |---|---|
-| Một người dùng mở hai conversation | History của conversation A không xuất hiện trong prompt của B |
-| Hai người dùng hỏi cùng lúc | Không trộn message, source scope hoặc citation registry |
-| Cùng source ID ở hai tenant | Tenant A không nhận tài liệu của tenant B |
-| Client sửa conversation ID | Máy chủ xác minh quyền sở hữu conversation trước khi đọc memory |
-| Client gửi tenant ID khác | Tenant filter vẫn lấy từ principal, không lấy từ payload |
-| Request thiếu conversation/session ID | Bị từ chối rõ ràng hoặc tạo ID hợp lệ theo server policy; không dùng ID chung |
-| Conversation đã bị xóa | Không khôi phục history từ cache hoặc ID cũ ngoài chính sách |
+| One user opens two conversations | Conversation A's history never appears in B's prompt |
+| Two users ask simultaneously | Messages, source scopes, and citation registries never mix |
+| Same source ID in two tenants | Tenant A never receives Tenant B's documents |
+| Client tampers with conversation ID | Server verifies conversation ownership before reading memory |
+| Client sends a different tenant ID | Tenant filter still comes from the principal, not the payload |
+| Request lacks conversation/session ID | Explicitly rejected or assigned a valid ID per server policy; no shared ID |
+| Deleted conversation | History is not restored from cache or old IDs outside policy |
 
-Conversation ID là khóa nhóm lịch sử, không phải bằng chứng xác thực. Một người dùng không được truy cập conversation của người khác chỉ vì biết ID. Mọi thao tác đọc, ghi, xóa memory cần xác minh quyền sở hữu ở phía máy chủ.
+Conversation ID is a history-grouping key, not proof of authentication. A user must not be able to access another user's conversation merely by knowing its ID. Every memory read, write, and delete operation must verify ownership on the server.
 
-## 12. Kiểm thử memory window và hội thoại dài
+## 12. Testing Memory Windows and Long Conversations
 
-Khi hội thoại dài, memory có thể giới hạn số message hoặc compact các lượt cũ. Điều này có thể làm mất tham chiếu cần thiết cho câu hỏi tiếp theo nếu hệ thống không giữ lại thông tin quan trọng.
+In long conversations, memory may cap message counts or compact older turns. This can drop references needed for follow-up questions if the system fails to retain key facts.
 
-Với `MessageWindowChatMemory`, kiểm tra:
+With `MessageWindowChatMemory`, verify that:
 
-- Cửa sổ có giữ đủ lượt gần nhất để giải quyết đại từ và tham chiếu.
-- Việc loại message cũ không cắt giữa một turn.
-- System message vẫn được giữ theo hành vi implementation.
-- QueryTransformer fallback hoặc hỏi lại khi history không còn đủ để xác định nguồn.
+- The window keeps enough recent turns to resolve pronouns and references.
+- Evicting older messages does not cut mid-turn.
+- System messages remain preserved per implementation behavior.
+- `QueryTransformer` falls back or asks for clarification when history is no longer sufficient to identify the source.
 
-Với Session Memory, kiểm tra:
+With Session Memory, verify that:
 
-- Compaction chỉ thay đổi view được đưa vào prompt; log sự kiện gốc vẫn có thể được lưu theo thiết kế session.
-- Ranh giới compaction không cắt giữa một lượt hoặc làm mất kết quả tool cần thiết.
-- Summary giữ được source reference và các quyết định quan trọng nếu câu hỏi sau phụ thuộc vào chúng.
-- Một câu hỏi không rõ sau compaction được làm rõ thay vì đoán nguồn.
+- Compaction alters only the view fed into the prompt; the original event log can still be retained per session design.
+- Compaction boundaries do not slice mid-turn or drop required tool results.
+- Summaries preserve source references and key decisions if later questions depend on them.
+- An ambiguous question after compaction triggers clarification instead of guessing a source.
 
-Không dùng memory summary làm nguồn bằng chứng cho câu trả lời RAG. Summary có thể giữ thông tin rằng người dùng đang làm việc với deployment guide, nhưng bằng chứng kỹ thuật vẫn phải được truy xuất từ tài liệu có version và quyền truy cập hợp lệ.
+Never use a memory summary as an evidence source for a RAG answer. A summary may retain the fact that the user is working with the deployment guide, yet technical evidence must still be retrieved from a document with valid version and access permissions.
 
-## 13. Kiểm thử bằng JUnit với kết quả từng lượt
+## 13. Testing Turn-by-Turn Results with JUnit
 
-Nên tạo một service façade trong test để quan sát kết quả trung gian. Đây là API do ứng dụng định nghĩa, không phải lớp có sẵn của Spring AI:
+Create a test service façade to observe intermediate results. This is an application-defined API, not a built-in Spring AI class:
 
 ```java
 record RagTurnResult(
@@ -310,7 +310,7 @@ interface ConversationalRagTestFacade {
 }
 ```
 
-Ví dụ kiểm thử cùng nguồn:
+Example test for staying on the same source:
 
 ```java
 @Test
@@ -319,11 +319,11 @@ void followUpKeepsTheSameSourceAndResolvesPronoun() {
 
     RagTurnResult first = rag.ask(
         "user-17", conversationId,
-        "Readiness probe là gì và khi nào ứng dụng được nhận traffic?"
+        "What is a readiness probe and when is the application allowed to receive traffic?"
     );
     RagTurnResult second = rag.ask(
         "user-17", conversationId,
-        "Nếu nó thất bại thì xử lý thế nào?"
+        "What if it fails?"
     );
 
     assertThat(first.retrievedSourceIds())
@@ -339,9 +339,9 @@ void followUpKeepsTheSameSourceAndResolvesPronoun() {
 }
 ```
 
-Tên chunk `deployment-rollback-failure` là ID fixture do test corpus định nghĩa. Nếu retriever có thể trả nhiều chunk hỗ trợ câu hỏi, assertion nên kiểm tra evidence set thay vì ép đúng một ID duy nhất.
+The chunk name `deployment-rollback-failure` is a fixture ID defined by the test corpus. When the retriever can return multiple supporting chunks, assertions should check the evidence set rather than forcing a single exact ID.
 
-Ví dụ kiểm thử chuyển nguồn:
+Example test for switching sources:
 
 ```java
 @Test
@@ -349,11 +349,11 @@ void explicitSourceSwitchDoesNotReusePreviousEvidence() {
     String conversationId = "user-17:conversation-04";
 
     rag.ask("user-17", conversationId,
-        "Readiness probe là gì?");
+        "What is a readiness probe?");
 
     RagTurnResult switched = rag.ask(
         "user-17", conversationId,
-        "Chuyển sang chính sách bảo mật: ai phải phê duyệt thay đổi production?"
+        "Switch to the security policy: who must approve production changes?"
     );
 
     assertThat(switched.retrievedSourceIds())
@@ -367,91 +367,91 @@ void explicitSourceSwitchDoesNotReusePreviousEvidence() {
 }
 ```
 
-Hai test trên kiểm tra query, evidence và citation mapping. Trong hệ thống thực, façade có thể lấy dữ liệu từ test observer hoặc trace test; không cần đưa các trường debug này vào response công khai cho người dùng.
+Both tests above check query, evidence, and citation mapping. In real systems, the façade can capture data from a test observer or test trace; there is no need to expose these debug fields in public user responses.
 
-## 14. Dùng fake model và vector store thật ở đúng nơi
+## 14. Using Fake Models and Real Vector Stores in the Right Places
 
-Không phải test nào cũng cần gọi LLM thật. Chọn loại phụ thuộc theo câu hỏi muốn kiểm chứng:
+Not every test needs to call a real LLM. Choose dependency types based on what you want to verify:
 
-| Loại test | Chat model | Retriever/vector store | Mục đích |
+| Test type | Chat model | Retriever/vector store | Purpose |
 |---|---|---|---|
-| Unit query policy | Fake | Fake | Kiểm tra source scope và quy tắc giữ lịch sử |
-| Unit query transformer | Fake ChatClient hoặc stub transformer | Không cần | Kiểm tra query được làm rõ và bảo toàn entity |
-| Component advisor chain | Fake ChatModel | Fake retriever | Kiểm tra advisor order, prompt và memory key |
-| Retrieval integration | Không cần model thật | Vector store thật/Testcontainers | Kiểm tra filter, version, metadata và thứ hạng |
-| Session integration | Fake ChatModel | Session repository thật hoặc in-memory implementation | Kiểm tra conversation ID, append, read và isolation |
-| End-to-end chất lượng | Model/provider thử nghiệm | Corpus đã lập chỉ mục | Đánh giá câu trả lời, citation, latency và chi phí |
+| Query policy unit test | Fake | Fake | Verify source scope and history retention rules |
+| Query transformer unit test | Fake ChatClient or stub transformer | Not needed | Verify query clarification and entity preservation |
+| Advisor chain component test | Fake ChatModel | Fake retriever | Verify advisor order, prompt, and memory keys |
+| Retrieval integration | Real model not needed | Real vector store/Testcontainers | Verify filters, versions, metadata, and ranking |
+| Session integration | Fake ChatModel | Real session repository or in-memory implementation | Verify conversation ID, append, read, and isolation |
+| End-to-end quality | Evaluation model/provider | Indexed corpus | Evaluate answers, citations, latency, and cost |
 
-Fake model nên trả lời xác định theo prompt hoặc theo lượt gọi. Nếu cần test khả năng hiểu đại từ, có thể stub output query transformer để kiểm tra orchestration; sau đó có một bộ đánh giá riêng dùng model thật để đo chất lượng rewrite. Không dùng một fake luôn trả cùng chuỗi cho mọi lượt vì test sẽ không phát hiện nhầm history.
+A fake model should respond deterministically based on prompt or call sequence. When testing pronoun resolution, you can stub query transformer output to verify orchestration, then maintain a separate evaluation suite using a real model to measure rewrite quality. Never use a fake that always returns the exact same string for every turn, or tests will fail to catch wrong history.
 
-Với vector store, dùng cùng loại implementation hoặc container tương thích môi trường triển khai cho test filter và version. In-memory fake không chứng minh được metadata filter hoạt động đúng trong pgvector, Qdrant hoặc provider khác.
+For the vector store, use the same implementation type or a container matching the deployment environment for filter and version tests. An in-memory fake does not prove that metadata filters work properly in pgvector, Qdrant, or other providers.
 
-## 15. Kiểm thử lỗi, retry và request đồng thời
+## 15. Testing Errors, Retries, and Concurrent Requests
 
-RAG hội thoại có trạng thái nên retry và concurrency cần được kiểm tra rõ:
+Conversational RAG is stateful, so retries and concurrency must be tested explicitly:
 
-| Tình huống | Hành vi mong đợi |
+| Scenario | Expected behavior |
 |---|---|
-| Model timeout sau khi retrieval thành công | Retry không tạo hai turn trùng hoặc trộn response registry |
-| Client gửi lại cùng request ID | Idempotency policy ngăn append lặp user message nếu request trước đã được xử lý |
-| Retrieval timeout ở lượt chuyển nguồn | Không dùng context cũ như thể retrieval mới thành công; trả trạng thái lỗi/fallback rõ ràng |
-| Memory repository lỗi đọc | Không âm thầm dùng history của conversation khác |
-| Memory ghi lỗi sau khi model trả lời | Có trạng thái khôi phục/đối soát để lượt sau không mất thứ tự hội thoại |
-| Hai request đồng thời trong cùng conversation | Serialize hoặc áp dụng cơ chế concurrency được thiết kế; tránh interleave turn |
-| Hai conversation đồng thời | Có thể chạy song song mà không chia sẻ mutable state |
-| Citation registry lỗi | Không trả marker không thể ánh xạ hoặc URL do model tự tạo |
+| Model timeout after successful retrieval | Retry does not create duplicate turns or mix response registries |
+| Client resends the same request ID | Idempotency policy prevents appending duplicate user messages if the prior request already succeeded |
+| Retrieval timeout on a source-switch turn | Never reuse old context as if new retrieval succeeded; return clear error/fallback status |
+| Memory repository read error | Never silently load another conversation's history |
+| Memory write error after model responds | Recovery/reconciliation state prevents subsequent turns from losing dialogue order |
+| Two concurrent requests in the same conversation | Serialize or apply designed concurrency control; prevent turn interleaving |
+| Two concurrent conversations | Can run in parallel without sharing mutable state |
+| Citation registry error | Never return unmapped markers or model-fabricated URLs |
 
-Session Memory hiện hành yêu cầu ứng dụng quản lý việc gọi đồng thời trên cùng session; các turn song song có thể xen kẽ. Hãy serialize request theo session ID hoặc triển khai optimistic concurrency/version check phù hợp. Không dùng một registry mutable singleton cho tất cả request.
+Current Session Memory requires the application to manage concurrent calls on the same session; parallel turns can interleave. Serialize requests per session ID or implement appropriate optimistic concurrency/version checks. Never use a single mutable singleton registry across all requests.
 
-## 16. Các metric đánh giá hội thoại RAG
+## 16. Evaluation Metrics for Conversational RAG
 
-Nên đo riêng chất lượng hội thoại, retrieval và câu trả lời:
+Measure dialogue quality, retrieval, and final answers separately:
 
-| Metric | Cách hiểu |
+| Metric | Interpretation |
 |---|---|
-| Follow-up resolution rate | Tỷ lệ câu hỏi tiếp nối được diễn giải đúng từ history |
-| Query rewrite fidelity | Mức độ query mới giữ đúng ý định, entity và constraint |
-| Same-source continuity | Tỷ lệ lượt tiếp nối truy xuất đúng source/version dự kiến |
-| Source-switch accuracy | Tỷ lệ yêu cầu chuyển nguồn chọn đúng nguồn mới |
-| Stale-context rate | Tỷ lệ context chứa tài liệu cũ không còn liên quan đến lượt hiện tại |
-| Cross-conversation leakage | Số trường hợp history hoặc evidence của conversation khác xuất hiện; mục tiêu là 0 |
-| Cross-tenant leakage | Số trường hợp tài liệu tenant khác xuất hiện; mục tiêu là 0 |
-| Citation validity/coverage | Tỷ lệ marker hợp lệ và claim có nguồn hỗ trợ |
-| Context token count | Số token context theo từng lượt và xu hướng tăng qua hội thoại |
-| Turn latency/cost | Độ trễ và chi phí theo từng lượt, bao gồm query transformation |
+| Follow-up resolution rate | Share of follow-up questions accurately resolved from history |
+| Query rewrite fidelity | Degree to which the new query preserves intent, entities, and constraints |
+| Same-source continuity | Share of follow-up turns retrieving the expected source/version |
+| Source-switch accuracy | Share of source-switch requests selecting the right new source |
+| Stale-context rate | Share of contexts containing old documents no longer relevant to the current turn |
+| Cross-conversation leakage | Count of cases where another conversation's history or evidence appears; target is 0 |
+| Cross-tenant leakage | Count of cases where another tenant's documents appear; target is 0 |
+| Citation validity/coverage | Share of valid markers and claims supported by sources |
+| Context token count | Per-turn context tokens and growth trend across the conversation |
+| Turn latency/cost | Per-turn latency and cost, including query transformation |
 
-Đánh giá theo chuỗi turn thay vì chỉ chấm từng câu độc lập. Một lượt có thể đúng khi đứng riêng nhưng sai khi xét lịch sử; ngược lại, câu hỏi ngắn có thể chỉ có nghĩa khi ghép với turn trước.
+Evaluate across multi-turn sequences rather than scoring isolated questions alone. A turn might pass in isolation yet fail given history; conversely, a short question may only make sense alongside the prior turn.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Pitfalls and Mitigations
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Mitigation |
 |---|---|---|
-| Câu hỏi “nó” không được hiểu | Không truyền đúng history cho bước query transformation | Kiểm tra conversation ID và cầu nối sang `Query.history()` |
-| Câu hỏi mới vẫn lấy tài liệu nguồn cũ | Source scope bị giữ cố định theo conversation | Phân giải scope lại theo ý định lượt hiện tại |
-| Chuyển nguồn nhưng context chứa cả tài liệu cũ | Cache hoặc danh sách `Document` của turn trước bị tái sử dụng | Tạo retrieval result và citation registry riêng cho mỗi turn |
-| Câu hỏi cùng nguồn nhưng lấy version cũ | Filter version hoặc active-version policy sai | Assert source version ở retriever output và context |
-| Hai conversation dùng chung history | Conversation ID mặc định hoặc không duy nhất | Sinh ID phía server theo user và conversation |
-| Citation `[S1]` mở nhầm tài liệu ở turn khác | Nhãn response-local bị dùng như ID toàn cục | Tra theo `response_id + citation_id` |
-| History quá dài làm query lệch | Không giới hạn hoặc compact history | Dùng window/compaction và test các tham chiếu còn lại |
-| Retrieval lỗi nhưng câu trả lời vẫn dùng context cũ | Fallback tái sử dụng evidence trước đó | Trả lỗi hoặc no-evidence state; không giả làm retrieval mới |
-| Hai turn cùng session xen kẽ | Request đồng thời không được serialize | Khóa hoặc quản lý concurrency theo session |
-| Test chỉ pass với fake retriever | Chưa kiểm tra filter/provider thực tế | Bổ sung integration test với vector store thật |
+| “It” question is misunderstood | History not passed properly to query transformation | Check conversation ID and bridge to `Query.history()` |
+| New question still pulls old source documents | Source scope held fixed per conversation | Re-resolve scope based on current turn intent |
+| Switched sources yet context includes old documents | Cache or prior turn's `Document` list reused | Build fresh retrieval results and citation registry per turn |
+| Same-source question pulls old version | Wrong version filter or active-version policy | Assert source version on retriever output and context |
+| Two conversations share history | Default or non-unique conversation ID | Generate server-side IDs per user and conversation |
+| Citation `[S1]` opens wrong document from another turn | Response-local label treated as global ID | Look up by `response_id + citation_id` |
+| Long history pulls query off topic | History neither bounded nor compacted | Use windowing/compaction and test remaining references |
+| Retrieval fails yet answer still uses old context | Fallback reuses prior evidence | Return error or no-evidence state; never pretend fresh retrieval |
+| Two turns in same session interleave | Concurrent requests not serialized | Lock or manage concurrency per session |
+| Tests pass only with fake retriever | Real provider/filters untested | Add integration tests with a real vector store |
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- Conversation ID được tạo và xác minh ở phía máy chủ cho mỗi người dùng và mỗi cuộc hội thoại.
-- Lịch sử được đọc đúng thứ tự và giới hạn theo policy.
-- QueryTransformer nhận history cần thiết; không giả định memory advisor tự điền `Query.history()`.
-- Câu hỏi tiếp nối giữ đúng entity, source và version trong query sau transformation.
-- Yêu cầu chuyển nguồn làm thay đổi retrieval scope ở lượt hiện tại.
-- Mọi lượt đều truy xuất lại theo ACL, tenant, trạng thái và phiên bản hiện hành.
-- Context của lượt mới không chứa tài liệu cũ nếu không có yêu cầu tham chiếu chéo.
-- Citation registry được tạo riêng cho response và chỉ gồm tài liệu thực sự được dùng.
-- Session isolation, tenant isolation, retry và concurrency có test âm tính.
-- Memory window/compaction không làm mất tham chiếu quan trọng mà không có fallback làm rõ.
-- Có metric theo dõi follow-up, source switch, stale context, leakage, citation, latency và cost.
+- Conversation IDs are generated and verified server-side per user and per conversation.
+- History is read in proper order and bounded by policy.
+- `QueryTransformer` receives required history; never assume a memory advisor populates `Query.history()` automatically.
+- Follow-up questions preserve the right entities, source, and version in the post-transformation query.
+- Source-switch requests update the retrieval scope on the current turn.
+- Every turn re-retrieves according to current ACLs, tenant, status, and active version.
+- New turn context excludes old documents unless cross-referencing is requested.
+- Citation registry is created per response and includes only documents actually used.
+- Negative tests cover session isolation, tenant isolation, retries, and concurrency.
+- Memory window/compaction never drops vital references without a clarification fallback.
+- Metrics track follow-ups, source switches, stale context, leakage, citations, latency, and cost.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html)
 - [Spring AI — Session Memory ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)

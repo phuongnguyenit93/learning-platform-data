@@ -1,41 +1,41 @@
-# Đọc PDF theo trang hoặc đoạn bằng các PDF DocumentReader
+# Reading PDFs by Page or Paragraph with PDF DocumentReaders
 
-Trong pipeline Spring AI, PDF thường là nguồn tri thức đầu vào cho tìm kiếm ngữ nghĩa và RAG. Trước khi tạo embedding, ứng dụng cần trích xuất nội dung PDF thành các `Document` để có thể làm sạch, chia chunk, bổ sung metadata và đưa vào `VectorStore`.
+In a Spring AI pipeline, PDFs are often an input knowledge source for semantic search and RAG. Before generating embeddings, the application must extract PDF content into `Document` objects so it can be cleaned, chunked, enriched with metadata, and loaded into a `VectorStore`.
 
-Spring AI cung cấp các PDF reader với cách phân chia nội dung khác nhau. `PagePdfDocumentReader` phù hợp khi cần giữ ranh giới theo trang; `ParagraphPdfDocumentReader` phù hợp khi muốn tổ chức nội dung theo mục hoặc đoạn dựa trên cấu trúc mục lục được cung cấp. Chọn reader ảnh hưởng trực tiếp đến ngữ cảnh của mỗi `Document`, khả năng trích dẫn nguồn và chất lượng truy xuất sau này.
+Spring AI provides PDF readers with different content-splitting strategies. `PagePdfDocumentReader` fits when you need to preserve page boundaries; `ParagraphPdfDocumentReader` fits when you want to organize content by sections or paragraphs based on provided table-of-contents information. Reader selection directly impacts each `Document`'s context, source citation capability, and downstream retrieval quality.
 
-## 1. Vị trí của PDF DocumentReader trong pipeline
+## 1. Position of PDF DocumentReader in the Pipeline
 
-Một PDF reader chuyển tài nguyên PDF thành danh sách `Document`. Mỗi document đầu ra là một đơn vị nội dung mà các bước tiếp theo có thể xử lý độc lập.
+A PDF reader converts a PDF resource into a list of `Document` objects. Each output document is a unit of content that subsequent steps can process independently.
 
 ```mermaid
 flowchart LR
-    A[PDF nguồn] --> B[PDF DocumentReader]
-    B --> C[List Document]
-    C --> D[Làm sạch và bổ sung metadata]
-    D --> E[Chunking nếu cần]
+    A[Source PDF] --> B[PDF DocumentReader]
+    B --> C[List of Documents]
+    C --> D[Clean and enrich metadata]
+    D --> E[Chunking if needed]
     E --> F[EmbeddingModel]
     F --> G[VectorStore]
     G --> H[Semantic Search]
-    H --> I[RAG context và trích dẫn]
+    H --> I[RAG context and citations]
 ```
 
-Vai trò của các thành phần:
+Component roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `PagePdfDocumentReader` | Trích xuất PDF và nhóm nội dung theo trang hoặc số trang được cấu hình |
-| `ParagraphPdfDocumentReader` | Chia nội dung theo các mục/đoạn dựa trên thông tin mục lục của PDF |
-| `Document` | Mang nội dung text và metadata của từng đơn vị đã đọc |
-| `DocumentTransformer` | Chuẩn hóa, lọc hoặc chia nhỏ document sau khi đọc |
-| `EmbeddingModel` | Chuyển nội dung document thành vector |
-| `VectorStore` | Lưu vector, nội dung và metadata để tìm kiếm |
+| `PagePdfDocumentReader` | Extracts PDF and groups content by page or configured page count |
+| `ParagraphPdfDocumentReader` | Splits content into sections/paragraphs based on PDF table-of-contents info |
+| `Document` | Carries text content and metadata for each extracted unit |
+| `DocumentTransformer` | Normalizes, filters, or splits documents after reading |
+| `EmbeddingModel` | Converts document content into vectors |
+| `VectorStore` | Stores vectors, content, and metadata for search |
 
-PDF reader chịu trách nhiệm trích xuất và tổ chức nội dung. Nó không tự bảo đảm văn bản được trích xuất đã sạch, cấu trúc bảng chính xác hoặc nội dung đã sẵn sàng để embedding.
+The PDF reader is responsible for extracting and structuring content. It does not automatically guarantee that extracted text is clean, table structure is intact, or content is ready for embedding.
 
-## 2. Chuẩn bị dependency
+## 2. Preparing Dependencies
 
-PDF reader nằm trong module tích hợp riêng của Spring AI. Khi dùng Spring AI BOM để quản lý phiên bản, có thể khai báo dependency mà không cần đặt version riêng cho từng artifact:
+PDF readers reside in a separate Spring AI integration module. When using the Spring AI BOM to manage versions, you can declare the dependency without specifying individual artifact versions:
 
 ```xml
 <dependency>
@@ -44,7 +44,7 @@ PDF reader nằm trong module tích hợp riêng của Spring AI. Khi dùng Spri
 </dependency>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -52,24 +52,24 @@ dependencies {
 }
 ```
 
-Đảm bảo dependency version tương thích với Spring AI BOM đang dùng. PDF reader dựa trên thư viện xử lý PDF ở tầng dưới; thông thường không cần tự gọi PDFBox khi chỉ dùng abstraction của reader. Nếu dự án có cấu hình dependency hoặc phiên bản PDFBox riêng, hãy kiểm tra xung đột dependency trước khi triển khai.
+Ensure the dependency version aligns with your active Spring AI BOM. The PDF reader builds upon underlying PDF processing libraries; ordinarily you do not need to call PDFBox directly when using the reader abstraction. If your project declares separate PDFBox dependencies or versions, check for dependency conflicts before deploying.
 
-## 3. Đọc PDF theo trang với PagePdfDocumentReader
+## 3. Reading PDFs by Page with PagePdfDocumentReader
 
-### 3.1. Khi nào nên dùng page reader?
+### 3.1. When Should You Use the Page Reader?
 
-`PagePdfDocumentReader` đọc nội dung PDF và tạo document theo trang hoặc nhóm trang. Đây là lựa chọn phù hợp khi:
+`PagePdfDocumentReader` reads PDF content and generates documents per page or page group. It is a good fit when:
 
-- Cần trích dẫn chính xác số trang nguồn.
-- Tài liệu có bố cục theo trang rõ ràng như hướng dẫn sử dụng, báo cáo hoặc tài liệu kỹ thuật.
-- Muốn giữ trang làm đơn vị xử lý trước khi quyết định chunk nhỏ hơn.
-- Cần kiểm tra chất lượng trích xuất bằng cách đối chiếu từng trang với PDF gốc.
+- Accurate source page number citation is required.
+- The document has a clear page-oriented layout such as manuals, reports, or technical docs.
+- You want to keep pages as the initial processing unit before deciding on smaller chunks.
+- You need to verify extraction quality by comparing each page against the original PDF.
 
-Nếu cấu hình một trang cho mỗi document, một trang PDF thường tương ứng một `Document`. Nếu cấu hình nhiều trang cho mỗi document, reader gom nội dung của số trang đó thành một đơn vị lớn hơn. Cách gom trang ảnh hưởng đến kích thước nội dung và khả năng truy xuất đoạn chi tiết.
+If configured for one page per document, one PDF page typically corresponds to one `Document`. If configured for multiple pages per document, the reader combines the content of those pages into a larger unit. Page grouping affects content size and granular passage retrieval.
 
-### 3.2. Ví dụ đọc PDF theo từng trang
+### 3.2. Example Reading a PDF Page by Page
 
-Ví dụ sau dùng `ClassPathResource` để đọc file nằm trong classpath:
+The following example uses `ClassPathResource` to read a file on the classpath:
 
 ```java
 import java.util.List;
@@ -99,62 +99,62 @@ public class PdfPageReaderExample {
 }
 ```
 
-`DocumentReader` cung cấp danh sách document thông qua `get()`. Với cấu hình trên, reader không cắt bỏ phần lề trên/dưới và đặt một trang cho mỗi document. Tên file và package có thể thay đổi giữa các nhánh phiên bản; hãy dùng API tương ứng với Spring AI BOM của dự án.
+`DocumentReader` provides the document list via `get()`. With the configuration above, the reader does not trim top/bottom margins and produces one page per document. File names and packages may vary across version branches; use the API matching your project's Spring AI BOM.
 
-### 3.3. Ý nghĩa các tùy chọn cấu hình
+### 3.3. Meaning of Configuration Options
 
-| Tùy chọn | Ý nghĩa | Khi điều chỉnh |
+| Option | Meaning | When to Adjust |
 |---|---|---|
-| `withPageTopMargin(...)` | Số vùng phía trên trang cần bỏ qua khi trích xuất | Dùng khi header lặp lại gây nhiễu |
-| `withPageBottomMargin(...)` | Số vùng phía dưới trang cần bỏ qua khi trích xuất | Dùng khi footer, số trang hoặc dòng bản quyền lặp lại gây nhiễu |
-| `withPagesPerDocument(...)` | Số trang được gom vào một document | Tăng khi nội dung cần ngữ cảnh liên tục qua nhiều trang |
+| `withPageTopMargin(...)` | Top page area to skip during extraction | Use when repeated headers introduce noise |
+| `withPageBottomMargin(...)` | Bottom page area to skip during extraction | Use when repeated footers, page numbers, or copyright lines introduce noise |
+| `withPagesPerDocument(...)` | Number of pages grouped into one document | Increase when content requires continuous multi-page context |
 
-Giá trị margin là tham số bố cục của reader, không phải phần trăm nội dung cần xóa. Hãy kiểm tra đầu ra trước khi tăng margin: header có thể chứa tên chương, mã tài liệu hoặc thông tin phiên bản quan trọng. Nếu cắt quá nhiều, nội dung đầu/cuối trang có thể bị mất.
+Margin values are layout parameters of the reader, not a percentage of content to delete. Inspect outputs before increasing margins: headers may contain chapter titles, document IDs, or critical version info. Excessive trimming can drop content at the top or bottom of pages.
 
-### 3.4. Một trang hay nhiều trang cho mỗi Document?
+### 3.4. One Page or Multiple Pages per Document?
 
-Giả sử PDF có 90 trang:
+Suppose a PDF has 90 pages:
 
-| Cấu hình | Số document gần đúng | Ưu điểm | Hạn chế |
+| Configuration | Approximate Documents | Pros | Cons |
 |---|---:|---|---|
-| 1 trang/document | 90 | Dễ trích dẫn trang và kiểm tra lỗi | Trang có thể quá ngắn hoặc thiếu ngữ cảnh |
-| 3 trang/document | 30 | Giữ ngữ cảnh giữa các trang liền nhau | Kết quả truy xuất có thể chứa phần không liên quan |
-| 5 trang/document | 18 | Giảm số document cần lập chỉ mục | Khó xác định đoạn chính xác và có thể vượt giới hạn token |
+| 1 page/document | 90 | Easy page citation and error inspection | Pages can be too short or lack context |
+| 3 pages/document | 30 | Preserves context across adjacent pages | Retrieval results may include unrelated parts |
+| 5 pages/document | 18 | Reduces number of documents to index | Harder to pinpoint exact passages and may exceed token limits |
 
-Số lượng trên chỉ minh họa cho phép chia đều, không tính trang trống hoặc trang bị reader loại bỏ. Không có một cấu hình tốt cho mọi PDF. Hãy xem độ dài văn bản thực tế, mật độ thông tin và cách người dùng đặt câu hỏi để chọn số trang phù hợp.
+The counts above illustrate uniform division only, excluding blank pages or pages skipped by the reader. No single configuration fits every PDF. Evaluate actual text length, information density, and how users phrase queries to select the right page count.
 
-## 4. Đọc PDF theo mục hoặc đoạn với ParagraphPdfDocumentReader
+## 4. Reading PDFs by Section or Paragraph with ParagraphPdfDocumentReader
 
-### 4.1. Khi nào nên dùng paragraph reader?
+### 4.1. When Should You Use the Paragraph Reader?
 
-Một số tài liệu được tổ chức theo chương, mục và tiểu mục. Nếu chỉ chia theo trang, một mục có thể bị tách giữa hai trang, trong khi một trang lại chứa nhiều mục không liên quan. `ParagraphPdfDocumentReader` hỗ trợ cách tổ chức nội dung theo các đoạn hoặc mục dựa trên thông tin mục lục (table of contents, TOC) được cung cấp cho reader.
+Some documents are structured into chapters, sections, and subsections. Splitting purely by page can split a section across two pages, while a single page can hold multiple unrelated sections. `ParagraphPdfDocumentReader` supports organizing content into paragraphs or sections using table-of-contents (TOC) information supplied to the reader.
 
-Kiểu reader này phù hợp khi:
+This reader style fits when:
 
-- PDF có mục lục hoặc cấu trúc mục đủ tin cậy.
-- Người dùng thường hỏi theo tên chương, mục hoặc chủ đề.
-- Cần giữ nội dung trong một mục cùng nhau để embedding có đủ ngữ cảnh.
-- Muốn kết quả retrieval tương ứng với đơn vị nội dung có ý nghĩa thay vì chỉ là một trang vật lý.
+- The PDF has a reliable table of contents or section structure.
+- Users commonly query by chapter title, section, or topic.
+- Content within a section must stay together so embeddings have full context.
+- You want retrieval results to match meaningful content units rather than arbitrary physical pages.
 
-Paragraph reader phụ thuộc chất lượng TOC và cách TOC ánh xạ tới trang trong PDF. Nếu mục lục sai số trang, thiếu mục hoặc không khớp với phiên bản tài liệu, ranh giới document đầu ra có thể không chính xác.
+The paragraph reader depends on TOC quality and how the TOC maps to PDF pages. If the TOC has wrong page numbers, missing sections, or mismatches the document version, output document boundaries can be inaccurate.
 
-### 4.2. Chuẩn bị mục lục
+### 4.2. Preparing the Table of Contents
 
-Với PDF có cấu trúc, cần xác định tiêu đề mục và trang bắt đầu tương ứng. Tùy cách triển khai và phiên bản reader, TOC có thể được cung cấp dưới dạng tài nguyên riêng theo định dạng mà reader hỗ trợ.
+For structured PDFs, identify section headings and their corresponding starting pages. Depending on the implementation and reader version, the TOC can be supplied as a separate resource in a format supported by the reader.
 
-Trước khi dùng TOC, cần kiểm tra:
+Before using a TOC, verify:
 
-1. Tiêu đề trong TOC khớp với tiêu đề hiển thị trong PDF.
-2. Số trang bắt đầu dùng cùng quy ước với reader (ví dụ trang PDF vật lý hay số trang in trên tài liệu).
-3. Mục con được sắp xếp đúng thứ tự.
-4. Các mục không bị chồng lấn hoặc bỏ sót trang.
-5. TOC thuộc đúng phiên bản PDF đang ingest.
+1. Headings in the TOC match headings displayed in the PDF.
+2. Starting page numbers follow the same convention as the reader (e.g., physical PDF pages vs. printed document page numbers).
+3. Subsections are ordered properly.
+4. Sections do not overlap or skip pages.
+5. The TOC matches the exact PDF version being ingested.
 
-Không nên tự tạo TOC bằng cách đoán số trang từ tên chương. Nếu PDF không có cấu trúc rõ ràng, có thể bắt đầu với page reader rồi thực hiện chunking dựa trên nội dung đã trích xuất.
+Do not fabricate a TOC by guessing page numbers from chapter names. If a PDF lacks clear structure, start with the page reader and perform chunking based on extracted text.
 
-### 4.3. Khởi tạo ParagraphPdfDocumentReader
+### 4.3. Initializing ParagraphPdfDocumentReader
 
-Reader paragraph sử dụng PDF cùng thông tin TOC theo hợp đồng của phiên bản Spring AI đang dùng. Mẫu khởi tạo thường có dạng:
+The paragraph reader uses the PDF along with TOC information per the contract of your Spring AI version. The initialization pattern typically looks like:
 
 ```java
 import java.util.List;
@@ -162,7 +162,7 @@ import java.util.List;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.reader.pdf.ParagraphPdfDocumentReader;
 
-// pdfLocation và tocLocation là các resource location của ứng dụng.
+// pdfLocation and tocLocation are application resource locations.
 ParagraphPdfDocumentReader reader = new ParagraphPdfDocumentReader(
         pdfLocation,
         tocLocation
@@ -171,26 +171,26 @@ ParagraphPdfDocumentReader reader = new ParagraphPdfDocumentReader(
 List<Document> sections = reader.get();
 ```
 
-`pdfLocation` trỏ đến PDF; `tocLocation` trỏ đến tài nguyên mục lục có định dạng được reader hỗ trợ. Đoạn mã minh họa ranh giới khởi tạo, không định nghĩa cấu trúc JSON TOC dùng chung cho mọi phiên bản. Hãy kiểm tra constructor và schema TOC của đúng artifact Spring AI đã khai báo.
+`pdfLocation` points to the PDF; `tocLocation` points to the table-of-contents resource in the format supported by the reader. This snippet illustrates the initialization boundary rather than a universal TOC JSON schema across all versions. Check the constructors and TOC schema of your declared Spring AI artifact.
 
-Nếu reader tạo một document cho mỗi mục, document có thể chứa nhiều trang. Do đó, metadata trang đầu/cuối hoặc tên mục cần được giữ lại để trích dẫn. Hãy đọc `getMetadata()` của kết quả thực tế để xác định metadata do reader cung cấp và bổ sung trường chuẩn hóa của ứng dụng nếu cần.
+If the reader creates one document per section, a document may span multiple pages. Therefore, start/end page metadata or section titles must be retained for citations. Inspect `getMetadata()` on actual outputs to see what metadata the reader supplies and add standardized application fields if needed.
 
-## 5. So sánh PagePdfDocumentReader và ParagraphPdfDocumentReader
+## 5. Comparing PagePdfDocumentReader and ParagraphPdfDocumentReader
 
-| Tiêu chí | PagePdfDocumentReader | ParagraphPdfDocumentReader |
+| Criterion | PagePdfDocumentReader | ParagraphPdfDocumentReader |
 |---|---|---|
-| Đơn vị phân chia | Trang hoặc nhóm trang | Mục/đoạn theo TOC |
-| Đầu vào bổ sung | Cấu hình trang và margin | Thông tin mục lục phù hợp |
-| Phụ thuộc cấu trúc PDF | Thấp hơn; chủ yếu cần trích xuất được text | Cao hơn; TOC phải khớp PDF |
-| Khả năng trích dẫn | Thuận tiện theo số trang | Thuận tiện theo mục; cần giữ phạm vi trang |
-| Tình huống phù hợp | Báo cáo, tài liệu ngắn, PDF không có TOC tin cậy | Sách, handbook, quy trình có chương/mục rõ |
-| Rủi ro chính | Một trang có thể cắt ngang ý hoặc chứa nhiều chủ đề | TOC sai có thể tạo ranh giới mục sai |
+| Splitting unit | Page or page group | Section/paragraph per TOC |
+| Additional input | Page and margin configuration | Suitable table-of-contents info |
+| PDF structure dependency | Lower; mainly requires extractable text | Higher; TOC must match PDF |
+| Citation capability | Convenient by page number | Convenient by section; must retain page range |
+| Best-fit scenarios | Reports, short docs, PDFs without reliable TOC | Books, handbooks, procedures with clear chapters/sections |
+| Primary risk | A page may cut across ideas or contain multiple topics | Inaccurate TOC can create wrong section boundaries |
 
-Không nhất thiết phải chọn duy nhất một cách chia. Một pipeline có thể đọc PDF theo trang, sau đó dùng bước phân đoạn dựa trên heading để tạo chunk theo mục. Cách này hữu ích khi PDF không có TOC chuẩn nhưng vẫn có tiêu đề được trích xuất tương đối tốt.
+You do not have to choose exclusively one splitting approach. A pipeline can read a PDF by page, then apply a heading-based segmentation step to build section chunks. This is helpful when a PDF lacks a formal TOC yet has cleanly extractable headings.
 
-## 6. Đọc và kiểm tra kết quả Document
+## 6. Inspecting Output Documents
 
-Sau khi gọi `get()`, nên kiểm tra số lượng document, nội dung và metadata trước khi chuyển sang bước embedding.
+After calling `get()`, check the document count, content, and metadata before moving to embedding.
 
 ```java
 List<Document> pages = reader.get();
@@ -205,70 +205,70 @@ for (int i = 0; i < pages.size(); i++) {
 }
 ```
 
-Không nên mặc định key metadata trang có cùng tên giữa mọi reader hoặc phiên bản. Hãy inspect metadata đầu ra, rồi ánh xạ thông tin nguồn sang một schema thống nhất trong ứng dụng, ví dụ:
+Do not assume page metadata keys share the same names across all readers or versions. Inspect the output metadata, then map source information to a unified application schema, for example:
 
-| Trường chuẩn hóa | Ví dụ | Mục đích |
+| Standardized Field | Example | Purpose |
 |---|---|---|
-| `source` | `operations-manual.pdf` | Tên nguồn |
-| `documentId` | `operations-manual-v4` | Định danh tài liệu gốc |
-| `pageStart` | `12` | Trang bắt đầu |
-| `pageEnd` | `14` | Trang kết thúc |
-| `section` | `4.2 Restart procedure` | Mục nguồn nếu xác định được |
-| `version` | `4.0` | Phiên bản tài liệu |
-| `ingestedAt` | thời điểm ingest | Theo dõi lần xử lý |
+| `source` | `operations-manual.pdf` | Source name |
+| `documentId` | `operations-manual-v4` | Original document identifier |
+| `pageStart` | `12` | Starting page |
+| `pageEnd` | `14` | Ending page |
+| `section` | `4.2 Restart procedure` | Source section if identifiable |
+| `version` | `4.0` | Document version |
+| `ingestedAt` | ingestion timestamp | Processing run tracking |
 
-Nếu reader chỉ trả về trang bắt đầu, đừng tự suy ra `pageEnd` khi document có thể đã gom nhiều trang. Lưu phạm vi trang từ cấu hình hoặc từ TOC đáng tin cậy.
+If the reader only returns a starting page, do not infer `pageEnd` when a document might span multiple pages. Record the page range from configuration or a reliable TOC.
 
-## 7. Xử lý PDF scan và PDF có bố cục phức tạp
+## 7. Handling Scanned PDFs and Complex Layouts
 
-### 7.1. PDF có text layer và PDF scan
+### 7.1. Text-Layer PDFs vs. Scanned PDFs
 
-PDF có thể chứa văn bản có thể chọn/copy, hoặc chỉ chứa hình ảnh của từng trang.
+PDFs can contain selectable/copyable text, or purely images of each page.
 
-- **PDF có text layer:** PDF reader có thể trích xuất ký tự trực tiếp.
-- **PDF scan:** mỗi trang chủ yếu là ảnh; reader trích xuất text thông thường có thể trả về nội dung rỗng hoặc rất ít.
+- **Text-layer PDF:** PDF readers can extract characters directly.
+- **Scanned PDF:** each page is primarily an image; standard text-extraction readers may return empty or minimal text.
 
-Với PDF scan, cần OCR trước hoặc dùng một pipeline OCR phù hợp. Sau OCR, tạo text cùng metadata trang và nguồn rồi mới đưa vào các bước chunking, embedding và lưu vector. OCR có thể nhầm ký tự, dấu tiếng Việt, số liệu hoặc bảng; nội dung quan trọng phải được kiểm tra bằng đối chiếu với ảnh gốc.
+For scanned PDFs, run OCR beforehand or use an appropriate OCR pipeline. After OCR, assemble text along with page and source metadata before feeding into chunking, embedding, and vector storage. OCR can misread characters, Vietnamese diacritics, numbers, or tables; critical content must be verified against the original page images.
 
-### 7.2. Bảng, nhiều cột, header và footer
+### 7.2. Tables, Multi-Column Layouts, Headers, and Footers
 
-PDF được thiết kế để hiển thị, không nhất thiết lưu cấu trúc đọc tuyến tính. Các vấn đề thường gặp:
+PDFs are designed for visual presentation, not necessarily linear reading order. Common issues include:
 
-- Văn bản hai cột bị nối sai thứ tự.
-- Bảng mất quan hệ giữa tiêu đề cột và giá trị.
-- Header/footer lặp lại xuất hiện trong mọi document.
-- Chú thích cuối trang bị chèn vào giữa đoạn.
-- Tiêu đề chương nằm cuối trang nhưng nội dung bắt đầu ở trang sau.
-- Ký tự đặc biệt, dấu gạch nối cuối dòng hoặc dấu tiếng Việt bị trích xuất sai.
+- Two-column text concatenated in the wrong reading order.
+- Tables losing relationships between column headers and cell values.
+- Repeated headers/footers appearing inside every document.
+- Footnotes injected mid-paragraph.
+- Chapter headings sitting at the bottom of a page while body text starts on the next page.
+- Special characters, end-of-line hyphens, or Vietnamese diacritics extracted incorrectly.
 
-Hãy lấy mẫu ở các trang đại diện: trang thường, trang có bảng, trang có hình, trang hai cột và trang mở đầu chương. Nếu reader không giữ được cấu trúc cần thiết, cân nhắc tiền xử lý riêng cho loại trang đó thay vì áp dụng một quy tắc làm sạch chung cho toàn bộ PDF.
+Sample representative pages: normal pages, table pages, figure pages, two-column pages, and chapter-opening pages. If the reader fails to preserve needed structure, consider specialized preprocessing for those page types instead of applying one uniform cleanup rule across the entire PDF.
 
-### 7.3. Không loại bỏ nội dung chỉ vì trông giống nhiễu
+### 7.3. Do Not Strip Content Merely Because It Looks Like Noise
 
-Header/footer có thể là nhiễu nếu chỉ lặp tên đơn vị phát hành, nhưng cũng có thể chứa phân loại bảo mật, mã tài liệu hoặc phiên bản. Trước khi cắt margin hay xóa chuỗi lặp, hãy xác định ý nghĩa nghiệp vụ của chúng.
+Headers/footers can be noise if they merely repeat the publisher name, but they can also contain security classifications, document codes, or version numbers. Before cropping margins or removing repeated strings, determine their business significance.
 
-Với tài liệu có bảng, cần giữ đơn vị và tiêu đề cột. Ví dụ `95` không có ngữ nghĩa đầy đủ nếu mất nhãn `p95 latency (ms)`. Với quy trình bảo mật, không loại các từ phủ định, điều kiện hoặc ngoại lệ vì chúng có thể thay đổi hoàn toàn nội dung chính sách.
+For documents with tables, preserve units and column headers. For instance, `95` lacks full semantics without the label `p95 latency (ms)`. For security procedures, never strip negations, conditions, or exceptions because they can completely reverse policy meaning.
 
-## 8. Làm sạch và chia chunk sau khi đọc PDF
+## 8. Cleaning and Chunking After Reading PDFs
 
-Một page document chưa chắc là chunk tối ưu cho embedding. Trang có thể chứa nhiều chủ đề hoặc dài hơn giới hạn token của model. Ngược lại, trang chỉ có vài dòng có thể cần ghép với trang kế tiếp để đủ ngữ cảnh.
+A page document is not always an optimal chunk for embedding. A page may cover multiple topics or exceed the model's token limit. Conversely, a page with only a few lines may need merging with the next page for sufficient context.
 
-Quy trình xử lý thường gồm:
+A typical processing workflow includes:
 
-1. Chuẩn hóa khoảng trắng và ký tự xuống dòng do PDF extraction tạo ra.
-2. Loại bỏ header/footer lặp lại đã xác định là không cần thiết.
-3. Khôi phục tiêu đề, mục, bảng và danh sách theo cấu trúc hợp lý.
-4. Chia theo heading, đoạn hoặc token tùy loại nội dung.
-5. Giữ overlap vừa đủ khi đoạn bị cắt ở ranh giới nội dung.
-6. Bổ sung ID cha, số trang và tên mục vào metadata.
-7. Kiểm tra kích thước chunk so với giới hạn embedding model.
+1. Normalizing whitespace and line breaks introduced by PDF extraction.
+2. Removing repeated headers/footers confirmed to be unnecessary.
+3. Restoring headings, sections, tables, and lists into logical structures.
+4. Splitting by heading, paragraph, or tokens depending on content type.
+5. Retaining sufficient overlap when passages are split across content boundaries.
+6. Adding parent ID, page numbers, and section titles to metadata.
+7. Checking chunk sizes against embedding model limits.
 
-Ví dụ metadata cho chunk được tạo từ trang PDF:
+Example metadata for a chunk derived from PDF pages:
 
 ```java
 Document chunk = Document.builder()
         .id("operations-manual-v4:section-4-2:chunk-001")
-        .text("Trước khi restart dịch vụ, cần kiểm tra trạng thái health check...")
+        .text("Before restarting the service, verify the health check status...")
         .metadata("source", "operations-manual.pdf")
         .metadata("documentId", "operations-manual-v4")
         .metadata("section", "4.2 Restart procedure")
@@ -277,11 +277,11 @@ Document chunk = Document.builder()
         .build();
 ```
 
-Đây là document sau bước biến đổi, không phải output nguyên trạng bắt buộc của PDF reader. ID chunk nên ổn định theo tài liệu, phiên bản và vị trí logic để hỗ trợ cập nhật hoặc re-index.
+This represents a document after transformation, not necessarily the raw output of the PDF reader. Chunk IDs should be deterministic based on document, version, and logical position to support updates or re-indexing.
 
-## 9. Đưa PDF Document vào VectorStore
+## 9. Loading PDF Documents into VectorStore
 
-Sau khi đọc, làm sạch và bổ sung metadata, ứng dụng có thể thêm document vào `VectorStore`. Vector store thường gọi `EmbeddingModel` đã cấu hình để tạo vector và lưu cùng nội dung/metadata.
+After reading, cleaning, and enriching metadata, the application can add documents to `VectorStore`. The vector store typically invokes the configured `EmbeddingModel` to generate vectors and persist them with text and metadata.
 
 ```java
 import java.util.List;
@@ -311,65 +311,65 @@ public class PdfIngestionService {
 }
 ```
 
-Ví dụ này minh họa bước chuyển document đã đọc vào vector store. Trong ứng dụng thực tế, nên bổ sung bước chuẩn hóa, metadata nguồn, chunking, kiểm tra chất lượng và xử lý phiên bản trước khi gọi `add`. Nếu reader được tạo bên trong service, có thể inject `Resource` hoặc một factory để quản lý đường dẫn PDF rõ ràng.
+This example illustrates transferring extracted documents into the vector store. In production applications, add normalization, source metadata, chunking, quality checks, and version handling before calling `add`. If the reader is instantiated inside the service, inject a `Resource` or factory to manage PDF paths cleanly.
 
-Không nên gọi `vectorStore.add()` trực tiếp trên kết quả thô nếu PDF có text rỗng, nội dung lặp hoặc metadata thiếu nguồn. Khi tài liệu thay đổi, cần xóa hoặc cập nhật các chunk cũ theo ID và version để retrieval không trộn hai phiên bản.
+Avoid calling `vectorStore.add()` directly on raw outputs if the PDF contains empty text, duplicate content, or missing source metadata. When a document changes, delete or update old chunks by ID and version so retrieval never mixes two versions.
 
-## 10. Truy xuất và trích dẫn về trang PDF
+## 10. Retrieval and Citing PDF Pages
 
-Khi retrieval trả về một chunk, metadata nguồn giúp ứng dụng hiển thị tài liệu và trang liên quan. Ví dụ, câu trả lời có thể dẫn “Operations Manual, trang 12–13, mục 4.2”.
+When retrieval returns a chunk, source metadata enables the application to display the relevant document and page. For example, an answer can cite “Operations Manual, pages 12–13, section 4.2”.
 
-Để trích dẫn đáng tin cậy:
+For reliable citations:
 
-- Giữ tên file hoặc URL nguồn.
-- Lưu số trang vật lý hoặc phạm vi trang rõ ràng.
-- Nếu dùng paragraph reader, giữ tên mục và phạm vi trang tương ứng.
-- Giữ version hoặc thời điểm hiệu lực của PDF.
-- Không suy ra số trang từ thứ tự document nếu reader đã gom hoặc loại trang.
-- Khi chunk được ghép từ nhiều trang, lưu toàn bộ phạm vi nguồn cần thiết.
+- Retain the filename or source URL.
+- Store physical page numbers or explicit page ranges.
+- When using the paragraph reader, retain the section title and corresponding page range.
+- Retain the PDF version or effective date.
+- Do not infer page numbers from document index if the reader grouped or skipped pages.
+- When a chunk spans multiple pages, store the full required source range.
 
-Metadata phục vụ trích dẫn cần được kiểm tra cùng nội dung gốc. Một chunk có thể chứa text trích xuất từ nhiều vùng trang; nếu cần audit, nên giữ thêm định danh tài liệu và khả năng mở lại PDF gốc.
+Citation metadata must be verified against the original content. A chunk may contain text extracted across multiple page regions; for auditability, retain the document identifier and ability to reopen the original PDF.
 
-## 11. Các lỗi thường gặp khi đọc PDF
+## 11. Common Errors When Reading PDFs
 
-| Lỗi | Nguyên nhân thường gặp | Cách xử lý |
+| Error | Common Cause | Remediation |
 |---|---|---|
-| Document có text rỗng | PDF scan hoặc font encoding không chuẩn | OCR hoặc dùng extractor phù hợp; kiểm tra trang gốc |
-| Header/footer lặp trong mọi chunk | Margin chưa cấu hình hoặc chưa làm sạch | Kiểm tra nội dung lặp và điều chỉnh có chọn lọc |
-| Mất dòng đầu/cuối trang | Margin cắt quá lớn | Giảm margin và kiểm tra trang mẫu |
-| Bảng bị đảo cột | PDF không lưu cấu trúc bảng rõ ràng | Dùng bộ trích xuất bảng hoặc tiền xử lý chuyên biệt |
-| Đoạn bị chia giữa hai trang | Page reader tạo document theo trang | Ghép trang hoặc chunk lại theo heading/paragraph |
-| Mục lục trỏ sai nội dung | TOC không khớp phiên bản hoặc quy ước số trang | Đồng bộ TOC và PDF, kiểm tra mapping trang |
-| Kết quả retrieval thiếu nguồn | Không giữ metadata nguồn/trang | Bổ sung metadata trước khi index |
-| Trộn nội dung phiên bản cũ và mới | Không cập nhật/xóa chunk cũ | Dùng ID ổn định, version và quy trình re-index |
-| Chunk quá dài | Gom quá nhiều trang hoặc mục | Chia nhỏ theo heading/token trước embedding |
-| Chunk quá ngắn | Một trang ít nội dung hoặc mục lục quá chi tiết | Ghép đoạn liên quan và giữ metadata phạm vi |
+| Document has empty text | Scanned PDF or non-standard font encoding | Run OCR or use a suitable extractor; inspect original pages |
+| Repeated headers/footers in every chunk | Margins unconfigured or uncleaned | Inspect repeated content and trim selectively |
+| Missing top/bottom lines on pages | Margins cropped too aggressively | Reduce margins and inspect sample pages |
+| Columns scrambled in tables | PDF lacks explicit table structure | Use a table extractor or specialized preprocessing |
+| Paragraphs split across two pages | Page reader creates documents by page | Merge pages or re-chunk by heading/paragraph |
+| TOC points to wrong content | TOC mismatches version or page-numbering convention | Sync TOC and PDF, verify page mappings |
+| Retrieval results lack source attribution | Source/page metadata not preserved | Enrich metadata before indexing |
+| Mixing old and new version content | Old chunks not updated/deleted | Use stable IDs, versions, and a re-indexing workflow |
+| Chunks too long | Too many pages or sections grouped together | Split smaller by heading/token before embedding |
+| Chunks too short | Sparse pages or overly granular TOC | Merge related passages and keep range metadata |
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-Trước khi ingest PDF vào hệ thống Spring AI, hãy kiểm tra:
+Before ingesting PDFs into a Spring AI system, verify:
 
-- [ ] Đã khai báo PDF reader dependency tương thích với Spring AI BOM.
-- [ ] Đã xác định PDF có text layer hay cần OCR.
-- [ ] Đã chọn page reader hoặc paragraph reader theo cấu trúc tài liệu.
-- [ ] Nếu dùng paragraph reader, TOC khớp đúng PDF và số trang.
-- [ ] Đã kiểm tra trang có bảng, nhiều cột, hình, header/footer và dấu tiếng Việt.
-- [ ] Margin và số trang mỗi document không làm mất nội dung quan trọng.
-- [ ] Document đầu ra có text hợp lệ và metadata nguồn.
-- [ ] Chunk giữ tiêu đề, điều kiện, đơn vị và ngữ cảnh cần thiết.
-- [ ] ID chunk ổn định theo tài liệu và phiên bản.
-- [ ] Metadata có trang bắt đầu/kết thúc hoặc tên mục để trích dẫn.
-- [ ] Đã kiểm tra kích thước chunk so với giới hạn model embedding.
-- [ ] Có chiến lược cập nhật và xóa chunk khi PDF thay đổi.
+- [ ] PDF reader dependency declared matching the Spring AI BOM.
+- [ ] Confirmed whether the PDF has a text layer or requires OCR.
+- [ ] Selected page reader or paragraph reader according to document structure.
+- [ ] If using paragraph reader, TOC accurately matches the PDF and page numbers.
+- [ ] Inspected pages containing tables, multi-column text, figures, headers/footers, and Vietnamese diacritics.
+- [ ] Margin settings and pages per document do not strip vital content.
+- [ ] Output Documents contain valid text and source metadata.
+- [ ] Chunks preserve headings, conditions, units, and required context.
+- [ ] Chunk IDs are stable per document and version.
+- [ ] Metadata includes start/end pages or section titles for citations.
+- [ ] Chunk sizes checked against embedding model limits.
+- [ ] Strategy defined for updating and deleting chunks when PDFs change.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- PDF reader chuyển nội dung PDF thành danh sách `Document` để pipeline Spring AI xử lý.
-- `PagePdfDocumentReader` phù hợp khi cần giữ nội dung theo trang hoặc nhóm trang.
-- `ParagraphPdfDocumentReader` phù hợp khi PDF có TOC đáng tin cậy và cần phân chia theo mục/đoạn.
-- Page reader đơn giản hơn khi PDF không có cấu trúc mục lục; có thể chunk lại sau khi đọc.
-- PDF scan cần OCR trước khi tạo embedding từ text; OCR và trích xuất bảng cần được kiểm tra.
-- Metadata nguồn, trang, mục và phiên bản là điều kiện quan trọng để truy vết và trích dẫn.
-- Chất lượng embedding phụ thuộc chất lượng text extraction, chunking và metadata ngay từ bước đọc dữ liệu.
+- PDF readers convert PDF content into a list of `Document` objects for the Spring AI pipeline.
+- `PagePdfDocumentReader` fits when preserving content by page or page groups.
+- `ParagraphPdfDocumentReader` fits when PDFs have a reliable TOC and need section/paragraph splitting.
+- The page reader is simpler when PDFs lack a table-of-contents structure; re-chunking can happen after reading.
+- Scanned PDFs require OCR before generating text embeddings; OCR and table extraction must be verified.
+- Metadata for source, page, section, and version is essential for traceability and citations.
+- Embedding quality depends on text extraction quality, chunking, and metadata right from the data-reading step.
 
-Khi chọn đúng cách đọc PDF và giữ được nguồn của từng đoạn, ứng dụng Spring AI có thể tạo embedding từ nội dung có cấu trúc hơn, truy xuất chính xác hơn và trích dẫn được về trang hoặc mục trong tài liệu gốc.
+By choosing the right PDF reading strategy and preserving source provenance for each passage, a Spring AI application can generate embeddings from better-structured content, retrieve more accurately, and cite exact pages or sections in the original document.

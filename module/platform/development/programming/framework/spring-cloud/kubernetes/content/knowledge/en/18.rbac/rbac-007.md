@@ -1,88 +1,88 @@
-# Cấp quyền đọc Secret theo phạm vi cần thiết
+# Granting Secret Read Permissions Within the Necessary Scope
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, quyền đọc Secret cần được thiết kế từ nhu cầu thực tế của ứng dụng. Một ứng dụng Spring cần mật khẩu cơ sở dữ liệu không đồng nghĩa với việc ServiceAccount của nó phải được đọc mọi Secret trong namespace.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, Secret read permissions must be designed from the application's actual requirements. A Spring application needing a database password does not mean its ServiceAccount must be allowed to read every Secret in the namespace.
 
-Mục tiêu của bài học là xác định đúng danh tính, đường nhận dữ liệu, thao tác API và phạm vi tài nguyên; sau đó kiểm tra cả trường hợp được phép lẫn trường hợp phải bị từ chối. Cấu hình Spring chọn một nguồn Secret và chính sách Kubernetes cho phép đọc Secret là hai lớp riêng biệt.
+The goal of this lesson is to identify the right identity, data delivery path, API operations, and resource scope; then test both allowed cases and cases that must be denied. Spring configuration selecting a Secret source and Kubernetes policy allowing Secret reads are two separate layers.
 
-## 1. Tình huống và kết quả cần đạt
+## 1. Scenario and Target Outcomes
 
-Giả sử namespace `payments` có các Secret:
+Suppose the `payments` namespace has the following Secrets:
 
-| Secret | Mục đích | Ứng dụng `orders-service` có cần không? |
+| Secret | Purpose | Does `orders-service` Need It? |
 | --- | --- | --- |
-| `orders-db-auth` | Tài khoản cơ sở dữ liệu của ứng dụng đặt hàng | Có |
-| `orders-migration-auth` | Tài khoản chạy migration với quyền cao hơn | Không |
-| `payroll-db-auth` | Tài khoản của dịch vụ khác | Không |
+| `orders-db-auth` | Database account for the orders application | Yes |
+| `orders-migration-auth` | Migration account with higher privileges | No |
+| `payroll-db-auth` | Account belonging to another service | No |
 
-Các Secret đã được cấp qua quy trình quản lý bí mật của môi trường thực hành. Không cần hiển thị hoặc sao chép giá trị của chúng để học RBAC.
+These Secrets are provisioned through the lab environment's secret management workflow. There is no need to display or copy their values to learn RBAC.
 
-Có hai kết quả triển khai hợp lý:
+There are two reasonable deployment outcomes:
 
-- **Dùng file được mount:** container nhận đúng các khóa cần thiết; ServiceAccount của ứng dụng không có quyền đọc Secret qua Kubernetes API.
-- **Ứng dụng gọi API:** danh tính của ứng dụng chỉ được thực hiện thao tác cần thiết trong phạm vi đã chọn. Nếu client thực hiện GET theo tên, có thể giới hạn bằng `get` và `resourceNames`.
+- **Using mounted files:** the container receives only the required keys; the application's ServiceAccount has no permission to read Secrets via the Kubernetes API.
+- **Application calling the API:** the application's identity can perform only the needed operations within the chosen scope. If the client performs named GETs, it can be restricted with `get` and `resourceNames`.
 
-Không coi “ứng dụng khởi động được” là tiêu chí duy nhất. Bài thực hành còn phải chứng minh ứng dụng không thể đọc Secret của migration, Secret của dịch vụ khác hoặc Secret cùng tên trong namespace khác.
+Do not treat "the application starts up" as the sole criterion. The practice must also prove the application cannot read the migration Secret, another service's Secret, or a Secret of the same name in another namespace.
 
-## 2. Viết nhu cầu thành một hợp đồng truy cập
+## 2. Write Requirements as an Access Contract
 
-Trước khi tạo Role, điền bảng sau cho từng thành phần:
+Before creating a Role, fill in the following table for each component:
 
-| Câu hỏi | Ví dụ câu trả lời |
+| Question | Example Answer |
 | --- | --- |
-| Ai đọc? | ServiceAccount `orders-api` trong namespace `payments` |
-| Đọc bằng cách nào? | Client gọi GET trực tiếp một đối tượng Secret |
-| Đọc tài nguyên nào? | `secrets` thuộc core API group |
-| Ở đâu? | Namespace `payments` |
-| Tên nào? | `orders-db-auth` |
-| Cần những thao tác gì? | Chỉ `get` ở thời điểm nạp cấu hình |
-| Có cần theo dõi thay đổi không? | Chưa cần `list` hoặc `watch` |
-| Bằng chứng nào xác nhận? | Kiểm tra quyền và request API thực tế của client |
+| Who reads? | ServiceAccount `orders-api` in the `payments` namespace |
+| How does it read? | Client sends a direct GET for a single Secret object |
+| Which resource does it read? | `secrets` in the core API group |
+| Where? | `payments` namespace |
+| Which name? | `orders-db-auth` |
+| Which operations are needed? | Only `get` at configuration load time |
+| Does it need to watch changes? | Not yet; no `list` or `watch` needed |
+| What evidence confirms it? | Permission checks and the client's actual API requests |
 
-Bảng này cũng giúp phân biệt ứng dụng nghiệp vụ, Configuration Watcher và pipeline triển khai. Chúng không nhất thiết cần cùng quyền, dù đều tham gia vào một luồng cập nhật cấu hình.
+This table also helps distinguish the business application, Configuration Watcher, and deployment pipeline. They do not necessarily need the same permissions, even though all participate in a configuration update flow.
 
-ServiceAccount được xác định bởi cả namespace lẫn tên. Danh tính của ví dụ API là:
+A ServiceAccount is identified by both its namespace and its name. The identity in the API example is:
 
 ```text
 system:serviceaccount:payments:orders-api
 ```
 
-`orders-api` trong namespace khác là một danh tính khác. Cấu hình `spring.application.name=orders-service` cũng không tự chọn ServiceAccount cho Pod. Xem [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+`orders-api` in another namespace is a different identity. Setting `spring.application.name=orders-service` does not automatically select a ServiceAccount for the Pod either. See [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-## 3. Hiểu đúng các quyền đọc Secret
+## 3. Understand Secret Read Permissions Correctly
 
-| Verb | Loại yêu cầu điển hình | Phạm vi dữ liệu cần cân nhắc |
+| Verb | Typical Request Type | Data Scope to Consider |
 | --- | --- | --- |
-| `get` | Đọc một Secret theo tên | Có thể nhận toàn bộ nội dung đối tượng đó |
-| `list` | Liệt kê tập Secret | Phản hồi có thể chứa dữ liệu của các Secret, không chỉ tên |
-| `watch` | Theo dõi các sự kiện của tập Secret | Sự kiện có thể mang nội dung đối tượng thay đổi |
+| `get` | Read one Secret by name | Can receive the entire contents of that object |
+| `list` | List a set of Secrets | Response can contain Secret data, not just names |
+| `watch` | Watch events for a set of Secrets | Events can carry full changed object contents |
 
-`list` không phải một quyền nhẹ chỉ để biết Secret nào tồn tại. Kubernetes khuyến nghị hạn chế mạnh quyền đọc Secret, đặc biệt `list` và `watch`; xem [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+`list` is not a lightweight permission just to see which Secrets exist. Kubernetes recommends strictly limiting Secret read permissions, especially `list` and `watch`; see [Good practices for Kubernetes Secrets](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Ở mức HTTP, hai yêu cầu sau đều dùng phương thức GET nhưng có verb phân quyền khác nhau:
+At the HTTP level, the following two requests both use the GET method yet carry different authorization verbs:
 
 ```text
 GET /api/v1/namespaces/payments/secrets/orders-db-auth
-    -> verb RBAC: get
+    -> RBAC verb: get
 
 GET /api/v1/namespaces/payments/secrets
-    -> verb RBAC: list
+    -> RBAC verb: list
 ```
 
-Đừng suy quyền RBAC chỉ từ HTTP method. Một thư viện có thể dùng GET của collection để tìm Secret theo tên ở phía client; khi đó quyền `get` trên đối tượng riêng lẻ không đủ.
+Do not infer RBAC verbs solely from the HTTP method. A library might use a collection GET to look up a Secret by name on the client side; in that case, `get` on the individual object is not enough.
 
-### Phạm vi đối tượng không phải phạm vi từng khóa
+### Object Scope Is Not Key-Level Scope
 
-Một rule cho phép đọc `orders-db-auth` không chỉ cho phép `data.password`. RBAC tiêu chuẩn không cung cấp cơ chế đọc một khóa của Secret và che các khóa còn lại trong cùng đối tượng.
+A rule allowing reads of `orders-db-auth` does not allow only `data.password`. Standard RBAC provides no mechanism to read one key of a Secret while hiding the remaining keys in the same object.
 
-Nếu cùng một Secret chứa cả tài khoản ứng dụng và tài khoản quản trị cơ sở dữ liệu, việc thêm `resourceNames` vẫn để ứng dụng đọc cả hai. Thiết kế dữ liệu cần tách các nhóm bí mật theo chủ thể tiêu thụ và quyền của chúng.
+If the same Secret holds both an application account and a database admin account, adding `resourceNames` still lets the application read both. Data design must separate secret groups by consuming subject and their privileges.
 
-Việc chỉ hiển thị `metadata.name` ở CLI cũng không tạo phân quyền theo trường. `kubectl get secret ... -o name` chỉ giảm dữ liệu in ra terminal; không thay đổi ý nghĩa của quyền API đã cấp.
+Displaying only `metadata.name` in the CLI does not create field-level authorization either. `kubectl get secret ... -o name` only reduces terminal output; it does not alter the meaning of granted API permissions.
 
-## 4. Role tối thiểu cho client thực sự GET theo tên
+## 4. Minimal Role for a Client Actually Doing Named GETs
 
-Ví dụ dưới đây dành cho client đã được xác nhận gọi GET trực tiếp `orders-db-auth`. Đây là chính sách RBAC có phạm vi hẹp; nó không cam kết mọi phiên bản Secrets PropertySource của Spring Cloud Kubernetes đều dùng được với cùng tập verb.
+The example below is for a client confirmed to call GET directly on `orders-db-auth`. This is a narrowly scoped RBAC policy; it does not promise that every version of Spring Cloud Kubernetes Secrets PropertySource works with the same set of verbs.
 
-Điều kiện thực hành: namespace `payments` đã tồn tại, người triển khai được phép quản lý ServiceAccount, Role và RoleBinding tương ứng. Secret được cấp riêng, không xuất hiện giá trị trong manifest RBAC.
+Practice prerequisites: the `payments` namespace exists, and the deployer is allowed to manage the corresponding ServiceAccount, Role, and RoleBinding. Secrets are provisioned separately and no secret values appear in the RBAC manifests.
 
 ```yaml
 apiVersion: v1
@@ -117,7 +117,7 @@ roleRef:
   name: orders-db-secret-get
 ```
 
-Trong Pod template của Deployment, chọn đúng danh tính:
+In the Deployment's Pod template, select the right identity:
 
 ```yaml
 spec:
@@ -126,35 +126,35 @@ spec:
       serviceAccountName: orders-api
 ```
 
-Client dùng API cần cơ chế xác thực in-cluster phù hợp, thường là token được cấp cho ServiceAccount cùng CA của cluster. Không đưa token của người quản trị hoặc kubeconfig cá nhân vào image để làm ứng dụng vượt qua lỗi quyền.
+An API-calling client needs an appropriate in-cluster authentication mechanism, typically the token issued to the ServiceAccount along with the cluster CA. Do not put an administrator token or personal kubeconfig inside the image to make the application bypass permission errors.
 
-Ý nghĩa các phần chính:
+Meaning of key parts:
 
-| Thành phần | Vai trò trong ví dụ |
+| Component | Role in Example |
 | --- | --- |
-| `apiGroups: [""]` | Secret thuộc core API group |
-| `resources: ["secrets"]` | Tên tài nguyên dạng số nhiều mà API sử dụng |
-| `resourceNames` | Danh sách tên đối tượng được phép đọc |
-| `verbs: ["get"]` | Không tự thêm quyền liệt kê, theo dõi hoặc sửa |
-| `Role.metadata.namespace` | Nơi chứa tài nguyên mà rule có hiệu lực |
-| `RoleBinding.subjects` | Danh tính nhận quyền |
-| `Pod.spec.serviceAccountName` | Danh tính mà workload thực sự sử dụng |
+| `apiGroups: [""]` | Secrets belong to the core API group |
+| `resources: ["secrets"]` | Plural resource name used by the API |
+| `resourceNames` | List of object names permitted to be read |
+| `verbs: ["get"]` | Does not implicitly add list, watch, or modify permissions |
+| `Role.metadata.namespace` | Where the resource resides and the rule takes effect |
+| `RoleBinding.subjects` | Identity receiving the permissions |
+| `Pod.spec.serviceAccountName` | Identity the workload actually uses |
 
-`resourceNames` là danh sách tên cụ thể, không phải biểu thức tiền tố. Không dùng `orders-*` để kỳ vọng khớp các Secret bắt đầu bằng `orders-`. Bỏ `resourceNames` hoặc dùng danh sách rỗng sẽ không còn giới hạn theo tên. Cơ chế Role, binding và giới hạn tên được mô tả trong [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`resourceNames` is a list of exact names, not a prefix expression. Do not write `orders-*` expecting it to match Secrets starting with `orders-`. Omitting `resourceNames` or supplying an empty list removes name restrictions. Roles, bindings, and name restrictions are described in [Using RBAC Authorization](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### Một Role hẹp không thu hồi được quyền rộng đã có
+### A Narrow Role Does Not Revoke Existing Broad Permissions
 
-Quyền RBAC được cộng từ các binding có hiệu lực; không có rule `deny` để ghi đè một rule `allow` khác. Nếu `orders-api` đã được cấp quyền đọc mọi Secret từ trước, thêm Role trên không thu hẹp quyền tổng hợp.
+RBAC permissions are summed from active bindings; there is no `deny` rule to override another `allow` rule. If `orders-api` was already granted permission to read all Secrets earlier, adding the Role above does not shrink its aggregate permissions.
 
-Vì vậy, một kết quả ngoài dự kiến trong bài kiểm tra từ chối cần dẫn tới việc tìm binding cũ, binding cho nhóm ServiceAccount hoặc ClusterRoleBinding liên quan. Chỉ nhìn manifest Role mới nhất không đủ để kết luận phạm vi hiệu lực.
+Therefore, an unexpected result in a denial check should prompt a search for old bindings, ServiceAccount group bindings, or related ClusterRoleBindings. Looking solely at the newest Role manifest is not enough to conclude the effective scope.
 
-## 5. Đối chiếu với cách Spring Cloud Kubernetes thực sự đọc Secret
+## 5. Compare with How Spring Cloud Kubernetes Actually Reads Secrets
 
-Spring Cloud Kubernetes có thể đưa Secret vào Spring Environment qua Secrets PropertySource. Việc đọc Secret qua API mặc định không được bật; khi cần bật, vẫn phải giới hạn quyền ở Kubernetes. Tài liệu cũng trình bày lựa chọn chia sẻ bí mật qua volume mount. Xem [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
+Spring Cloud Kubernetes can inject Secrets into the Spring Environment via Secrets PropertySource. Reading Secrets via API is disabled by default; when enabled, permissions in Kubernetes must still be restricted. The documentation also presents the option of sharing secrets via volume mounts. See [Secrets PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/secrets-propertysource.html).
 
-### 5.1. Chọn tên nguồn không đồng nghĩa với GET một đối tượng
+### 5.1. Selecting a Source Name Is Not Equivalent to a Single-Object GET
 
-Một cấu hình chọn nguồn API có thể có dạng sau, minh họa theo các thuộc tính của nhánh 3.3:
+A configuration selecting an API source can look like this, illustrated with properties from the 3.3 branch:
 
 ```yaml
 spring:
@@ -177,36 +177,36 @@ spring:
         fail-fast: true
 ```
 
-Đây là **cấu hình chọn dữ liệu**, không phải bằng chứng rằng ứng dụng chỉ có khả năng đọc đúng một Secret. Nó cũng không phải cấu hình hoàn chỉnh để ghép ngay với Role `get` ở phần 4.
+This is **data selection configuration**, not proof that the application can read only a single Secret. Nor is it a complete configuration ready to pair immediately with the `get` Role from section 4.
 
-Ở tag **Spring Cloud Kubernetes 3.3.3**, `KubernetesClientConfigUtils.secretsDataByName` lấy dữ liệu qua cache theo namespace rồi mới xử lý danh sách tên. Cache gọi `listNamespacedSecret` không có bộ lọc tên trong lời gọi đó. Vì vậy, với đường thực thi này, quyền GET theo tên không đáp ứng yêu cầu LIST. Có thể kiểm tra trực tiếp [KubernetesClientConfigUtils](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientConfigUtils.java) và [KubernetesClientSecretsCache](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSecretsCache.java).
+At tag **Spring Cloud Kubernetes 3.3.3**, `KubernetesClientConfigUtils.secretsDataByName` retrieves data via a namespace-scoped cache before processing the name list. The cache calls `listNamespacedSecret` without a name filter in that call. Thus, on this execution path, a named GET permission does not satisfy the LIST request. You can inspect [KubernetesClientConfigUtils](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientConfigUtils.java) and [KubernetesClientSecretsCache](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-client-config/src/main/java/org/springframework/cloud/kubernetes/client/config/KubernetesClientSecretsCache.java) directly.
 
-Biến thể Fabric8 tại cùng tag cũng có cache gọi `client.secrets().inNamespace(namespace).list()`. Đổi starter từ client này sang client khác không tự chứng minh phạm vi quyền đã hẹp hơn; xem [Fabric8SecretsCache 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8SecretsCache.java).
+The Fabric8 variant at the same tag also has a cache calling `client.secrets().inNamespace(namespace).list()`. Switching starters from one client to another does not automatically prove a narrower permission scope; see [Fabric8SecretsCache 3.3.3](https://raw.githubusercontent.com/spring-cloud/spring-cloud-kubernetes/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/Fabric8SecretsCache.java).
 
-Đây là nhận xét có phạm vi phiên bản cụ thể. Với release khác, cần đối chiếu đúng phiên bản thư viện, đường khởi tạo, cơ chế cache và request thực tế; không suy rằng mọi release đều có cùng cách đọc.
+This observation is specific to that version. With another release, check the exact library version, initialization path, caching mechanism, and actual requests; do not assume every release reads the same way.
 
-### 5.2. Không mở rộng quyền chỉ để hết lỗi khởi động
+### 5.2. Do Not Widen Permissions Just to Clear Startup Errors
 
-Nếu yêu cầu bảo mật là “ứng dụng chỉ được đọc một Secret”, nhưng implementation yêu cầu liệt kê toàn namespace, có các lựa chọn thiết kế:
+If the security requirement is "the application may read only one Secret," yet the implementation requires listing the whole namespace, the design options are:
 
-| Lựa chọn | Điều cần chứng minh |
+| Option | What Must Be Proven |
 | --- | --- |
-| Chuyển sang volume mount và `configtree:` | Ứng dụng đọc đúng file, không cần Secret API |
-| Dùng client/adapter thực hiện GET theo tên | Không có LIST nền, kể cả lúc refresh và khởi động lại |
-| Chọn cơ chế LIST/WATCH có field selector tương thích | Mọi request liên quan đều giữ giới hạn tên |
-| Chấp nhận quyền đọc phạm vi namespace riêng cho ứng dụng | Namespace chỉ chứa nhóm bí mật được chấp thuận; Secret tạo mới trong đó cũng thuộc phạm vi cấp quyền |
+| Switch to volume mount and `configtree:` | Application reads the right files without needing the Secret API |
+| Use a client/adapter performing named GETs | No background LIST, including during refresh and restarts |
+| Choose a LIST/WATCH mechanism with a compatible field selector | All related requests preserve the name restriction |
+| Accept namespace-scoped read permission dedicated to the app | Namespace contains only approved secrets; newly created Secrets there are also within the granted scope |
 
-Lựa chọn cuối là thay đổi mô hình phạm vi, cần được ghi rõ. Không mô tả nó thành “chỉ đọc một Secret” nếu tài khoản vẫn có khả năng liệt kê các Secret khác trong namespace.
+The last option changes the scope model and must be explicitly documented. Do not describe it as "reads only one Secret" if the account can still list other Secrets in the namespace.
 
-`include-profile-specific-sources: false` giúp tránh lựa chọn thêm nguồn theo profile trong ví dụ; nó không chuyển một implementation LIST thành GET. `fail-fast: true` cũng không cấp quyền, mà yêu cầu xử lý nghiêm lỗi nạp nguồn theo cơ chế của release. Các thuộc tính được liệt kê trong [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
+`include-profile-specific-sources: false` avoids selecting additional profile-based sources in the example; it does not turn a LIST implementation into GET. `fail-fast: true` does not grant permissions either—it enforces strict handling of source-loading errors per the release's behavior. Properties are listed in [Common application properties 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/appendix.html).
 
-Nếu credential bắt buộc không được nạp, ứng dụng không nên tiếp tục phục vụ bằng giá trị mặc định tùy tiện. Kết hợp kiểm tra cấu hình và readiness phù hợp với ứng dụng; đừng biến việc thiếu bí mật thành một lỗi âm thầm chỉ xuất hiện ở giao dịch đầu tiên.
+If required credentials fail to load, the application should not keep serving with arbitrary defaults. Combine configuration checks and readiness appropriate for the application; do not turn missing secrets into a silent error that only surfaces on the first transaction.
 
-## 6. Khi cần LIST hoặc WATCH có giới hạn tên
+## 6. When Name-Restricted LIST or WATCH Is Needed
 
-Chỉ thêm các verb này khi nhu cầu đã được xác định. Trong RBAC tiêu chuẩn, `resourceNames` có thể giới hạn LIST/WATCH nếu request gửi field selector `metadata.name` tương ứng. RBAC không tự lấy toàn bộ collection rồi lọc kết quả theo danh sách tên cho client.
+Add these verbs only when the requirement is established. In standard RBAC, `resourceNames` can restrict LIST/WATCH if the request sends a matching `metadata.name` field selector. RBAC does not fetch the whole collection and filter results by name list for the client.
 
-Ví dụ rule thay thế để một client tương thích quan sát đúng một Secret:
+Example alternative rule for a compatible client to observe exactly one Secret:
 
 ```yaml
 rules:
@@ -216,7 +216,7 @@ rules:
     verbs: ["get", "list", "watch"]
 ```
 
-Với rule này, request cần có dạng phù hợp, ví dụ:
+With this rule, requests must have a matching form, for example:
 
 ```text
 GET /api/v1/namespaces/payments/secrets?fieldSelector=metadata.name%3Dorders-db-auth
@@ -224,29 +224,29 @@ GET /api/v1/namespaces/payments/secrets?fieldSelector=metadata.name%3Dorders-db-
 GET /api/v1/namespaces/payments/secrets?watch=true&fieldSelector=metadata.name%3Dorders-db-auth
 ```
 
-Đây là điều kiện của request, không chỉ là cấu hình tên bên trong ứng dụng. Nếu thư viện tạo informer bằng LIST toàn namespace, sau đó mới lọc theo tên hoặc label trong bộ nhớ, nó vẫn không tương thích với rule trên.
+This is a requirement on the request, not just a name setting inside the application. If the library creates an informer by LISTing the entire namespace and then filtering by name or label in memory, it remains incompatible with the rule above.
 
-Khi thử với CLI, sau khi có chính sách tương ứng và quyền kiểm tra danh tính, có thể quan sát bằng:
+When testing via CLI, once the corresponding policy and identity-testing permissions are in place, you can observe with:
 
 ```powershell
 kubectl -n payments get secrets --field-selector=metadata.name=orders-db-auth --watch -o name @identityArgs
 ```
 
-Biến `identityArgs` được định nghĩa trong phần kiểm tra bên dưới. Dừng watch bằng Ctrl+C sau khi xác nhận. Lệnh này là minh họa một client có gửi selector, không chứng minh rằng client Spring của bạn gửi cùng request.
+The `identityArgs` variable is defined in the verification section below. Stop the watch with Ctrl+C after confirming. This command illustrates a client sending the selector; it does not prove your Spring client sends the same request.
 
-Nếu chỉ cần GET một lần khi startup, giữ rule `get` đơn giản thay vì thêm WATCH để dự phòng. Nếu có nhiều tên được phép, client có thể cần nhiều request theo tên; một LIST không giới hạn không tự được cho phép chỉ vì tất cả tên mong muốn đã xuất hiện trong `resourceNames`.
+If only a one-time GET at startup is needed, keep a simple `get` rule rather than adding WATCH "just in case." If multiple names are allowed, the client may need multiple per-name requests; an unrestricted LIST is not automatically permitted merely because every desired name appears in `resourceNames`.
 
-### Label và annotation không phải biên giới phân quyền Secret
+### Labels and Annotations Are Not Secret Authorization Boundaries
 
-Ví dụ `labels: {app: orders-service}` có thể giúp thư viện hoặc watcher tìm đúng nguồn. Tuy nhiên, RBAC thông thường không cho phép viết rule “chỉ đọc Secret mang label này”. Một tài khoản có LIST không giới hạn vẫn có thể chủ động gửi request không kèm label selector.
+For example, `labels: {app: orders-service}` can help a library or watcher locate the right source. However, standard RBAC does not let you write a rule meaning "only read Secrets carrying this label." An account with unrestricted LIST can still send a request without a label selector.
 
-Không nhầm label selector dùng cho xử lý dữ liệu với ràng buộc tên được API server kiểm tra khi cấp quyền. Bộ lọc mà client tự chọn bỏ được không phải cam kết rằng client không có khả năng đọc dữ liệu khác.
+Do not confuse label selectors used for data processing with name constraints enforced by the API server during authorization. A filter the client can choose to omit is not a guarantee that the client cannot read other data.
 
-## 7. Phương án không cấp Secret API cho ứng dụng: mount đúng dữ liệu
+## 7. Option Without Secret API for the App: Mount the Exact Data
 
-Khi ứng dụng chỉ cần credential ở thời điểm khởi động, dùng volume có thể đáp ứng yêu cầu mà không cấp `get`, `list`, `watch` Secret cho ServiceAccount của nó.
+When an application only needs credentials at startup, using volumes can satisfy the requirement without granting `get`, `list`, or `watch` on Secrets to its ServiceAccount.
 
-Ví dụ này là **phương án riêng** với ServiceAccount `orders-mounted`; không bind Role đọc Secret cho tài khoản này. Secret `orders-db-auth` trong namespace `payments` có các khóa `username` và `password` đã được cấp qua kênh quản lý bí mật.
+This example is a **separate option** using ServiceAccount `orders-mounted`; do not bind any Secret-reading Role to this account. Secret `orders-db-auth` in the `payments` namespace has `username` and `password` keys already provisioned through the secret management channel.
 
 ```yaml
 apiVersion: v1
@@ -291,7 +291,7 @@ spec:
                 path: spring.datasource.password
 ```
 
-Thay image minh họa bằng image ứng dụng của môi trường thực hành. Cấu hình đóng gói trong biến thể này:
+Replace the illustrative image with your lab environment's application image. Packaged configuration in this variant:
 
 ```yaml
 spring:
@@ -310,21 +310,21 @@ spring:
         enable-api: false
 ```
 
-Ở đây Spring Boot nạp configuration tree trực tiếp. Hai tên file trở thành thuộc tính `spring.datasource.username` và `spring.datasource.password`; không cần bật Secrets PropertySource để đọc cùng dữ liệu lần thứ hai. Cấu hình kết nối cơ sở dữ liệu còn lại và driver thuộc cấu hình riêng của ứng dụng. Xem [Externalized Configuration — configuration trees](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Here Spring Boot loads the configuration tree directly. The two filenames become properties `spring.datasource.username` and `spring.datasource.password`; there is no need to enable Secrets PropertySource to read the same data a second time. Remaining database connection configuration and driver belong to the application's own configuration. See [Externalized Configuration — configuration trees](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Kubelet cấp volume Secret cho Pod theo cơ chế của nền tảng; ServiceAccount của tiến trình ứng dụng không cần quyền GET Secret chỉ để đọc file đã mount. Ngược lại, `automountServiceAccountToken: false` chỉ tắt tự động mount credential API của ServiceAccount, không thu hồi các RoleBinding đã cấp và không ngăn mount volume Secret được khai báo. Xem [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+Kubelet provisions the Secret volume to the Pod via the platform mechanism; the application process's ServiceAccount needs no Secret GET permission just to read mounted files. Conversely, `automountServiceAccountToken: false` only disables automatic mounting of ServiceAccount API credentials—it does not revoke existing RoleBindings and does not block mounting declared Secret volumes. See [Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-Trong Pod có nhiều container, chỉ mount volume ở container cần dùng. `items` hạn chế khóa xuất hiện ở volume này; nó không phải phân quyền API theo khóa. Bảo vệ thêm quyền filesystem theo UID/GID của image, quyền sửa workload và quyền truy cập container.
+In a multi-container Pod, mount the volume only in the container that needs it. `items` limits which keys appear in that volume; it is not key-level API authorization. Additionally protect filesystem permissions via image UID/GID, workload modification rights, and container access rights.
 
-Biến thể trên tắt discovery vì không dùng Kubernetes API trong ứng dụng. Nếu thực tế vẫn cần DiscoveryClient qua API, hãy cấu hình danh tính và quyền discovery phù hợp; việc đó vẫn không bắt buộc phải cấp quyền đọc Secret. Spring Cloud LoadBalancer cũng không tự tạo nhu cầu đọc credential của dịch vụ khác.
+The variant above disables discovery because the application does not use the Kubernetes API. If DiscoveryClient via API is still actually needed, configure the appropriate identity and discovery permissions; that still does not require granting Secret read permissions. Spring Cloud LoadBalancer does not create a need to read another service's credentials either.
 
-File Secret được đồng bộ không đồng nghĩa với việc connection pool hoặc bean Spring đã áp dụng credential mới. Trong ví dụ đọc lúc startup, chọn quy trình rollout khi rotation nếu chưa thiết kế cơ chế nạp lại an toàn.
+Synchronized Secret files do not mean connection pools or Spring beans have picked up new credentials. In the startup-read example, use a rollout workflow on rotation if a safe reload mechanism has not been designed.
 
-## 8. Giới hạn namespace và truy cập chéo namespace
+## 8. Namespace Restrictions and Cross-Namespace Access
 
-RoleBinding cấp quyền đối với tài nguyên namespaced tại namespace chứa binding. Nếu cần đọc một Secret ở namespace khác, đặt Role và RoleBinding tại **namespace chứa Secret**, rồi tham chiếu đúng ServiceAccount ở namespace nguồn.
+A RoleBinding grants permissions for namespaced resources in the namespace containing the binding. If you need to read a Secret in another namespace, place the Role and RoleBinding in the **namespace containing the Secret**, and reference the right ServiceAccount from the source namespace.
 
-Ví dụ tùy chọn: `orders-api` ở `payments` cần GET `partner-api-auth` ở `shared-config`. Hai namespace đã tồn tại và quyền này đã được xác định là cần thiết:
+Optional example: `orders-api` in `payments` needs to GET `partner-api-auth` in `shared-config`. Both namespaces exist and this permission has been verified as necessary:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -353,21 +353,21 @@ roleRef:
   name: partner-secret-get
 ```
 
-Hai namespace trong ví dụ có ý nghĩa khác nhau: `metadata.namespace: shared-config` xác định nơi cấp quyền lên tài nguyên; `subjects[].namespace: payments` xác định danh tính nhận quyền. Client cũng phải chủ động gửi request đến namespace `shared-config`.
+The two namespaces in the example have different meanings: `metadata.namespace: shared-config` defines where permissions are granted on resources; `subjects[].namespace: payments` identifies the recipient identity. The client must also actively send requests to the `shared-config` namespace.
 
-Một RoleBinding ở `payments` không khiến Role cùng tên tại `shared-config` tự được tham chiếu. Với `roleRef.kind: Role`, role được tham chiếu nằm cùng namespace với RoleBinding.
+A RoleBinding in `payments` does not cause a similarly named Role in `shared-config` to be referenced automatically. With `roleRef.kind: Role`, the referenced Role resides in the same namespace as the RoleBinding.
 
-Có thể định nghĩa một ClusterRole để tái sử dụng rule rồi bind bằng RoleBinding ở từng namespace được chọn. Ngược lại, ClusterRoleBinding có thể mở rộng quyền namespaced ra toàn cluster. Ngay cả khi có `resourceNames`, tên Secret giống nhau trong nhiều namespace vẫn là nhiều đối tượng khác nhau; đừng dùng ClusterRoleBinding để tiết kiệm vài manifest mà vô tình cấp quyền mọi nơi.
+You can define a ClusterRole to reuse rules and then bind it with RoleBindings in selected namespaces. Conversely, a ClusterRoleBinding expands namespaced permissions across the entire cluster. Even with `resourceNames`, identical Secret names in multiple namespaces are different objects; do not use a ClusterRoleBinding to save a few manifests and accidentally grant permissions everywhere.
 
-Quyền API chéo namespace không làm cho `volumes[].secret.secretName` mount trực tiếp Secret ở namespace khác. Với cách mount, Secret được tham chiếu phải nằm cùng namespace với Pod. Nếu nền tảng đồng bộ bí mật sang namespace ứng dụng, controller đồng bộ phải có danh tính và phạm vi quyền riêng.
+Cross-namespace API permissions do not allow `volumes[].secret.secretName` to directly mount a Secret from another namespace. With volume mounts, the referenced Secret must reside in the same namespace as the Pod. If the platform synchronizes secrets into the application's namespace, the sync controller must have its own identity and permission scope.
 
-## 9. Kiểm tra cả quyền được cấp và quyền phải bị từ chối
+## 9. Verify Both Granted Permissions and Required Denials
 
-Các lệnh dưới đây là hướng dẫn chạy trong cluster thực hành, không phải bằng chứng rằng một cluster cụ thể đã được kiểm tra. Người thực hiện cần được phép impersonate danh tính và nhóm được dùng. Nếu cluster hạn chế việc này, nhờ người vận hành kiểm tra bằng danh tính workload qua cơ chế được chấp thuận; không chuyển token quản trị cho ứng dụng.
+The commands below are instructions for running in a lab cluster, not proof that a specific cluster has already been tested. The runner needs permission to impersonate the identity and groups used. If the cluster restricts this, ask an operator to test with the workload identity via an approved mechanism; do not hand an admin token to the application.
 
-### 9.1. Tạo tham số kiểm tra danh tính bằng PowerShell
+### 9.1. Create Identity Check Parameters in PowerShell
 
-Ví dụ cho tài khoản API của phần 4:
+Example for the API account from section 4:
 
 ```powershell
 $principal = 'system:serviceaccount:payments:orders-api'
@@ -379,24 +379,24 @@ $identityArgs = @(
 )
 ```
 
-Các nhóm được đưa vào để phát hiện cả quyền được cấp qua binding cho nhóm ServiceAccount. Việc impersonate nhóm cũng cần được cấp phép. Nếu bước impersonation hoặc truy vấn kiểm tra quyền bị từ chối, đó chưa phải kết luận về quyền đọc Secret của ứng dụng.
+Groups are included to catch permissions granted via ServiceAccount group bindings. Group impersonation also requires permission. If the impersonation step or authorization query is denied, that is not yet a conclusion about the application's Secret read permissions.
 
-### 9.2. Kiểm tra ma trận của phương án GET theo tên
+### 9.2. Verify the Matrix for the Named-GET Option
 
-Với chỉ chính sách ở phần 4 và không có binding mở rộng, kết quả mong đợi là:
+With only the policy in section 4 and no widening bindings, the expected results are:
 
-| Yêu cầu | Kết quả mong đợi |
+| Request | Expected Result |
 | --- | --- |
 | GET `payments/orders-db-auth` | `yes` |
 | GET `payments/orders-migration-auth` | `no` |
 | GET `payments/payroll-db-auth` | `no` |
-| LIST Secret trong `payments` | `no` |
-| WATCH Secret trong `payments` | `no` |
+| LIST Secrets in `payments` | `no` |
+| WATCH Secrets in `payments` | `no` |
 | PATCH `payments/orders-db-auth` | `no` |
 | GET `analytics/orders-db-auth` | `no` |
-| CREATE Pod trong `payments` | `no` với tài khoản chỉ cần đọc nguồn này |
+| CREATE Pod in `payments` | `no` for an account that only reads this source |
 
-Lệnh tương ứng:
+Corresponding commands:
 
 ```powershell
 kubectl auth can-i get secrets/orders-db-auth -n payments @identityArgs
@@ -409,106 +409,106 @@ kubectl auth can-i get secrets/orders-db-auth -n analytics @identityArgs
 kubectl auth can-i create pods -n payments @identityArgs
 ```
 
-Nếu bạn đã chủ động thêm quyền LIST/WATCH giới hạn tên ở phần 6 hoặc quyền chéo namespace ở phần 8, lập ma trận riêng cho các thay đổi đó. LIST không kèm tên/selector vẫn không nên được cho phép chỉ vì có LIST có điều kiện theo tên.
+If you intentionally added name-restricted LIST/WATCH in section 6 or cross-namespace permissions in section 8, build a separate matrix for those changes. Unrestricted LIST should still not be allowed merely because conditional name-restricted LIST exists.
 
-`kubectl auth can-i` đánh giá khả năng được cấp quyền cho yêu cầu mô tả; không xác nhận Secret đã tồn tại, dữ liệu đúng hay đường mạng từ Pod hoạt động. Xem [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` evaluates whether the described request would be authorized; it does not confirm the Secret exists, its data is right, or Pod networking works. See [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-### 9.3. Xác nhận request thực tế mà không in giá trị Secret
+### 9.3. Confirm Real Requests Without Printing Secret Values
 
-Sau kiểm tra quyền, thử GET đối tượng được phép, chỉ in tên:
+After permission checks, try GETting the permitted object, printing only the name:
 
 ```powershell
 kubectl -n payments get secret orders-db-auth -o name @identityArgs
 ```
 
-Kết quả mong đợi khi đối tượng tồn tại:
+Expected output when the object exists:
 
 ```text
 secret/orders-db-auth
 ```
 
-Thử đối tượng không được phép:
+Try an unpermitted object:
 
 ```powershell
 kubectl -n payments get secret orders-migration-auth -o name @identityArgs
 ```
 
-Kết quả mong đợi là `Forbidden`. Không cần dùng `-o yaml`, `-o json` hoặc decode `data` để xác minh RBAC. Nếu GET được cấp quyền nhưng nhận `NotFound`, cần kiểm tra tên/namespace và quy trình cấp Secret, thay vì mở rộng Role.
+Expected outcome is `Forbidden`. There is no need to use `-o yaml`, `-o json`, or decode `data` to verify RBAC. If GET is authorized yet returns `NotFound`, check the name/namespace and Secret provisioning workflow rather than widening the Role.
 
-Sau đó chạy chính ứng dụng dưới danh tính của Pod và kiểm tra log lỗi đã loại bỏ dữ liệu nhạy cảm hoặc audit metadata. CLI có thể GET được trong khi Spring thất bại ở LIST; chính sự khác biệt đó cho thấy cần kiểm tra đường gọi API của thư viện.
+Next, run the actual application under the Pod's identity and inspect sanitized error logs or audit metadata. The CLI may succeed with GET while Spring fails on LIST; that exact difference shows you need to check the library's API call path.
 
-Kiểm tra ServiceAccount của template và của Pod thực tế, thay `TEN_POD` bằng tên phù hợp:
+Check the ServiceAccount on both the template and the actual Pod, replacing `POD_NAME` with the appropriate name:
 
 ```powershell
 kubectl -n payments get deployment orders-service -o jsonpath='{.spec.template.spec.serviceAccountName}'
-kubectl -n payments get pod TEN_POD -o jsonpath='{.spec.serviceAccountName}'
+kubectl -n payments get pod POD_NAME -o jsonpath='{.spec.serviceAccountName}'
 ```
 
-Sửa template không làm Pod cũ đổi ServiceAccount tại chỗ; cần Pod mới từ lần triển khai tương ứng. Đừng chỉ kiểm tra tên tài khoản trong manifest dự định áp dụng rồi bỏ qua workload đang chạy.
+Editing the template does not change an old Pod's ServiceAccount in place; new Pods from the corresponding rollout are needed. Do not just check the account name in the intended manifest and ignore the running workload.
 
-### 9.4. Điều tra quyền rộng ngoài dự kiến
+### 9.4. Investigate Unexpectedly Broad Permissions
 
-Nếu kiểm tra âm tính trả `yes`, người có quyền quản trị phạm vi liên quan cần xem:
+If a negative check returns `yes`, someone with administrative rights over the relevant scope must inspect:
 
-- RoleBinding cấp trực tiếp cho ServiceAccount.
-- Binding cho nhóm `system:serviceaccounts:payments`, nhóm mọi ServiceAccount hoặc nhóm rộng khác.
-- ClusterRoleBinding và các ClusterRole liên quan.
-- Quyền gián tiếp qua khả năng tạo/sửa workload hoặc truy cập container.
+- RoleBindings granted directly to the ServiceAccount.
+- Bindings to the `system:serviceaccounts:payments` group, all-ServiceAccounts group, or broader groups.
+- ClusterRoleBindings and associated ClusterRoles.
+- Indirect permissions via the ability to create/modify workloads or access containers.
 
-Không cấp `edit`, `admin` hoặc `cluster-admin` chỉ để sửa một lỗi đọc Secret. Một Role “read-only” tự đặt tên vẫn có thể đọc toàn bộ bí mật nếu rule cho phép LIST Secret không giới hạn.
+Do not grant `edit`, `admin`, or `cluster-admin` just to fix a Secret read error. A self-styled "read-only" Role can still read all secrets if its rule permits unrestricted LIST on Secrets.
 
-## 10. Tách quyền của ứng dụng và Configuration Watcher
+## 10. Separate Permissions of the Application and Configuration Watcher
 
-Cập nhật cấu hình có thể có nhiều chủ thể khác nhau:
+Configuration updates can involve multiple distinct subjects:
 
 ```mermaid
 flowchart LR
-    P["Pipeline hoặc hệ thống cấp bí mật"] --> S["Secret được cập nhật"]
-    S --> K["Kubelet đồng bộ volume"]
-    K --> A["Ứng dụng đọc file"]
-    S --> W["Configuration Watcher quan sát API"]
-    W --> R["Thông báo refresh tới ứng dụng"]
+    P["Pipeline or secret provisioning system"] --> S["Secret is updated"]
+    S --> K["Kubelet syncs volume"]
+    K --> A["Application reads file"]
+    S --> W["Configuration Watcher observes API"]
+    W --> R["Refresh notification to application"]
 ```
 
-Trong kiến trúc này, ứng dụng đọc file có thể không cần Secret API, còn Watcher lại cần quyền quan sát nguồn. Chúng phải có ServiceAccount riêng và đánh giá quyền riêng.
+In this architecture, a file-reading application may need no Secret API access, whereas the Watcher needs source observation permissions. They must have separate ServiceAccounts and separate permission reviews.
 
-| Thành phần | Phạm vi cần xem xét |
+| Component | Scope to Review |
 | --- | --- |
-| Ứng dụng đọc volume | File/khóa được mount, container nhận volume, quyền filesystem |
-| Ứng dụng chủ động GET Secret | Tên Secret, namespace, khả năng đọc lại khi cần |
-| Configuration Watcher | Namespace quan sát, LIST/WATCH thực tế, discovery tài nguyên đích |
-| Hệ thống cấp hoặc rotate Secret | Quyền ghi nguồn bí mật và quy trình bàn giao credential |
-| Pipeline triển khai | Quyền sửa workload; không mặc nhiên chia sẻ cho ứng dụng |
+| Volume-reading application | Mounted files/keys, container receiving volume, filesystem permissions |
+| Application actively GETting Secret | Secret name, namespace, re-read capability when needed |
+| Configuration Watcher | Watched namespaces, actual LIST/WATCH, discovery of target resources |
+| Secret provisioning or rotation system | Secret source write permissions and credential handoff workflow |
+| Deployment pipeline | Workload modification rights; do not share with the application by default |
 
-Configuration Watcher có thể thông báo qua HTTP hoặc Spring Cloud Bus; cấu hình label và nguồn quan sát phụ thuộc release. Không suy rằng chỉ Secret được gắn label mới nằm trong khả năng đọc của tài khoản Watcher. Cần đối chiếu request của watcher và RBAC hiệu lực. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher can notify via HTTP or Spring Cloud Bus; label and watched-source configuration depend on the release. Do not assume only labeled Secrets fall within the Watcher account's readability. Cross-check watcher requests against effective RBAC. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Với informer, xem cả request nạp danh sách ban đầu lẫn quá trình watch, reconnect và resync. Một phép thử GET thủ công thành công không xác nhận toàn bộ vòng đời watcher sẽ chạy.
+For informers, inspect both initial list requests and watch, reconnect, and resync behavior. A manual GET test succeeding does not guarantee the entire watcher lifecycle will work.
 
-Quyền HTTP gọi `/actuator/refresh` còn phụ thuộc cơ chế bảo vệ endpoint và kết nối mạng. RoleBinding cho Secret không cấp quyền HTTP đó. Tương tự, DiscoveryClient cần quyền đọc tài nguyên discovery tương ứng, không mặc nhiên cần quyền đọc Secret; Spring Cloud LoadBalancer không phải lý do để gộp Secret vào một Role đọc chung.
+HTTP permission to call `/actuator/refresh` also depends on endpoint security mechanisms and network connectivity. A RoleBinding for Secrets does not grant that HTTP permission. Similarly, DiscoveryClient needs read permissions for the corresponding discovery resources, not Secret read permissions by default; Spring Cloud LoadBalancer is not a reason to merge Secrets into a general read Role.
 
-## 11. Giới hạn các đường truy cập gián tiếp và bảo vệ dữ liệu sau khi đọc
+## 11. Limit Indirect Access Paths and Protect Data After Reading
 
-### 11.1. Quyền sửa workload có thể vượt qua kiểm tra GET trực tiếp
+### 11.1. Workload Modification Rights Can Bypass Direct GET Checks
 
-Một danh tính không được GET Secret nhưng được tạo Pod dùng Secret có thể tiếp cận dữ liệu qua workload đó. Quyền sửa Deployment để thêm volume, thay image, chạy container phụ hoặc chọn ServiceAccount mạnh hơn cũng cần được kiểm soát theo chính sách nền tảng.
+An identity barred from GETting Secrets yet permitted to create Pods referencing a Secret can access that data through the workload. Permissions to modify Deployments to add volumes, swap images, run sidecars, or pick a more privileged ServiceAccount must also be controlled per platform policy.
 
-Vì vậy, ma trận Secret là cần thiết nhưng không đại diện cho toàn bộ biên giới bảo mật. Đánh giá thêm quyền tạo/sửa workload, `pods/exec`, container debug và quyền của tài khoản pipeline. Kubernetes trình bày các nguy cơ này trong [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Therefore, the Secret matrix is necessary but does not represent the entire security boundary. Also evaluate workload create/modify rights, `pods/exec`, debug containers, and pipeline account permissions. Kubernetes outlines these risks in [RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Không gộp tài khoản migration, tài khoản ứng dụng và tài khoản watcher chỉ để giảm số ServiceAccount. Chúng có nhu cầu dữ liệu và vòng đời khác nhau; tách danh tính làm cho phạm vi cấp quyền và việc thu hồi rõ hơn.
+Do not merge the migration account, application account, and watcher account just to reduce the number of ServiceAccounts. They have different data needs and lifecycles; separating identities makes permission scope and revocation clearer.
 
-### 11.2. Thu hồi quyền không xóa dữ liệu đã được đọc
+### 11.2. Revoking Permissions Does Not Erase Already-Read Data
 
-Bỏ RoleBinding có thể chặn các yêu cầu API tiếp theo theo chính sách còn hiệu lực, nhưng không xóa mật khẩu khỏi bộ nhớ ứng dụng, không tự unmount volume và không tự đóng kết nối cơ sở dữ liệu đã được xác thực.
+Removing a RoleBinding can block subsequent API requests under remaining policies, yet it does not clear passwords from application memory, unmount volumes automatically, or close already-authenticated database connections.
 
-Khi cần thu hồi khả năng sử dụng credential, phải phối hợp với hệ thống đích để rotate hoặc vô hiệu credential, xử lý các Pod/client còn giữ dữ liệu cũ và kiểm tra mọi binding liên quan. Không dùng kết quả `can-i no` như bằng chứng rằng credential đã hết hiệu lực ở cơ sở dữ liệu.
+When credential usage must be revoked, coordinate with the target system to rotate or invalidate the credential, handle Pods/clients still holding old data, and check all related bindings. Do not treat `can-i no` as proof that the credential has expired at the database.
 
-Nếu Secret có tên theo phiên bản, chẳng hạn `orders-db-auth-r2`, cập nhật cả tham chiếu dữ liệu và allowlist tên theo quy trình triển khai. Trong cửa sổ chuyển tiếp có thể cần cho phép cả tên cũ/mới; sau khi hội tụ thì gỡ tên cũ. Đừng bỏ hẳn `resourceNames` chỉ để tránh phải quản lý rotation.
+If Secrets are version-named, such as `orders-db-auth-r2`, update both data references and the name allowlist per your deployment workflow. During a transition window you may need to allow both old and new names; after convergence, remove the old name. Never drop `resourceNames` completely just to avoid managing rotation.
 
-### 11.3. Audit bằng metadata, không sao chép payload bí mật
+### 11.3. Audit Using Metadata Without Copying Secret Payloads
 
-Để kiểm tra phạm vi, thông tin thường cần là danh tính gọi, verb, namespace, tên tài nguyên, URI/selector và mã phản hồi. Chính sách audit cần tránh ghi request/response body chứa Secret.
+To verify scope, the details usually needed are calling identity, verb, namespace, resource name, URI/selector, and response code. Audit policies should avoid logging request/response bodies containing Secrets.
 
-Ví dụ rule để người quản trị tích hợp vào audit policy hiện có, đặt trước các rule rộng có thể khớp cùng request:
+Example rule for administrators to integrate into an existing audit policy, placed before broader rules that could match the same request:
 
 ```yaml
 rules:
@@ -518,32 +518,32 @@ rules:
         resources: ["secrets"]
 ```
 
-Đây là một rule minh họa, không phải toàn bộ audit policy cho cluster. Thứ tự và mức audit cần được xem trong chính sách tổng thể; xem [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
+This is an illustrative rule, not a complete cluster audit policy. Rule ordering and audit levels must be reviewed in the overall policy; see [Kubernetes Auditing](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/).
 
-Ở phía ứng dụng, không log token ServiceAccount, dữ liệu Secret đã decode hoặc giá trị credential khi bind thuộc tính. Việc sanitize endpoint Spring và hạn chế exposure vẫn cần được cấu hình; base64 trong trường `data` không phải mã hóa bảo mật. Quyền đọc có phạm vi hẹp không ngăn được ứng dụng tự làm lộ bí mật mà nó đã nhận.
+On the application side, do not log the ServiceAccount token, decoded Secret data, or credential values during property binding. Spring endpoint sanitization and exposure limits still need to be configured; base64 in `data` fields is not security encryption. Narrowly scoped read permissions cannot prevent an application from leaking secrets it has already received.
 
-## 12. Chẩn đoán theo loại lỗi
+## 12. Diagnose by Error Type
 
-| Hiện tượng | Nguyên nhân cần xác minh | Hướng xử lý |
+| Symptom | Cause to Verify | Remediation |
 | --- | --- | --- |
-| `Unauthorized` khi gọi API | Token, audience, thời hạn hoặc cơ chế xác thực | Sửa xác thực; không thêm verb để chữa lỗi token |
-| `Forbidden` với verb `get` | Sai danh tính, namespace, tên Secret hoặc thiếu binding | Đối chiếu hợp đồng truy cập và Pod thực tế |
-| GET CLI được nhưng Spring báo `cannot list secrets` | Client dùng đường LIST | Kiểm tra release/implementation, chọn cơ chế cấp dữ liệu phù hợp |
-| LIST/WATCH có tên vẫn bị từ chối | Request không mang field selector đúng hoặc còn LIST nền không giới hạn | Kiểm tra request thực tế, không bỏ allowlist theo phản xạ |
-| `can-i yes` nhưng GET `NotFound` | Tên/namespace sai hoặc Secret chưa được cấp | Sửa nguồn cấp và tham chiếu |
-| Pod mount thất bại nhưng API Role đúng | Secret/khóa được mount không tồn tại, sai namespace hoặc lỗi nền tảng | Xem event mount; quyền API của app không giải quyết mọi lỗi volume |
-| Ứng dụng đọc được Secret ngoài danh sách | Binding khác đang cấp thêm quyền | Điều tra quyền tổng hợp rồi thu hẹp đúng binding |
-| Volume đổi nhưng kết nối vẫn dùng credential cũ | Client/pool giữ giá trị lúc khởi tạo | Thực hiện cơ chế cập nhật hoặc rollout đã được thiết kế |
+| `Unauthorized` when calling API | Token, audience, expiration, or authentication mechanism | Fix authentication; do not add verbs to fix token errors |
+| `Forbidden` on `get` verb | Wrong identity, namespace, Secret name, or missing binding | Cross-check access contract and actual Pod |
+| CLI GET works yet Spring reports `cannot list secrets` | Client uses LIST path | Check release/implementation; choose appropriate data delivery mechanism |
+| Named LIST/WATCH still denied | Request lacks right field selector or unrestricted background LIST remains | Inspect actual requests; do not drop allowlist reflexively |
+| `can-i yes` yet GET returns `NotFound` | Wrong name/namespace or Secret not provisioned yet | Fix provisioning source and reference |
+| Pod mount fails yet API Role is right | Mounted Secret/key missing, wrong namespace, or platform error | Check mount events; app API permissions do not fix volume errors |
+| App reads Secret outside list | Another binding grants extra permissions | Audit aggregate permissions then narrow the right binding |
+| Volume updates yet connections still use old credential | Client/pool retains startup value | Execute designed update or rollout mechanism |
 
-## 13. Bằng chứng hoàn thành của một chính sách đọc Secret
+## 13. Completion Evidence for a Secret Read Policy
 
-Một cấu hình có thể bàn giao khi có đủ các bằng chứng sau:
+A configuration is ready for handoff when it has all of the following evidence:
 
-1. Xác định ServiceAccount trên Pod đang chạy, không chỉ trên template dự kiến.
-2. Ghi rõ đường cấp dữ liệu: API theo tên, LIST/WATCH có điều kiện hoặc volume/configtree.
-3. Có kiểm tra dương tính cho đúng nguồn cần dùng và kiểm tra âm tính với tên, namespace, verb ngoài phạm vi.
-4. Đối chiếu hành vi client ở đúng release, bao gồm startup và các lần nạp lại nếu sử dụng.
-5. Kiểm soát quyền workload và các binding khác có thể mở rộng khả năng truy cập.
-6. Có quy trình rotation/thu hồi và quan sát lỗi mà không xuất nội dung bí mật.
+1. ServiceAccount verified on running Pods, not only on the planned template.
+2. Data delivery path documented: named API, conditional LIST/WATCH, or volume/configtree.
+3. Positive checks for the required source and negative checks for out-of-scope names, namespaces, and verbs.
+4. Client behavior verified on the exact release, including startup and reloads if used.
+5. Workload rights and other bindings that could widen access are controlled.
+6. Rotation/revocation workflow and error observation without printing secret contents are in place.
 
-Với tình huống trong bài, nếu `orders-service` chỉ cần credential khi startup thì mount đúng khóa vào đúng container là một lựa chọn trực tiếp để tránh Secret API cho ứng dụng. Khi có nhu cầu API thực sự, quyền phải khớp request mà client gửi; mục tiêu là khả năng truy cập thực tế có phạm vi rõ ràng, được kiểm chứng bằng cả kết quả cho phép và từ chối.
+In this lesson's scenario, if `orders-service` only needs credentials at startup, mounting the exact keys into the right container is a direct option to avoid Secret API access for the application. When API access is genuinely needed, permissions must match the requests the client sends; the goal is clearly scoped effective access verified by both allowed and denied results.

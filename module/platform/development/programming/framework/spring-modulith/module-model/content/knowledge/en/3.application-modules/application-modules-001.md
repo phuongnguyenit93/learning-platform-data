@@ -1,43 +1,43 @@
-# ApplicationModules là mô hình tổng của các module
+# ApplicationModules Is the Overall Model of Modules
 
-Trong một ứng dụng Spring Boot được tổ chức theo modular monolith, ta cần nhìn toàn bộ các module như một hệ thống có cấu trúc: module nào tồn tại, mỗi module sở hữu package nào, phần API nào được công khai và các module đang liên hệ với nhau ra sao. Spring Modulith cung cấp lớp **ApplicationModules** để biểu diễn tổng thể đó trong bộ nhớ.
+In a Spring Boot application organized as a modular monolith, you need to view all modules as a structured system: which modules exist, which packages each module owns, which parts of the API are exposed, and how the modules relate to one another. Spring Modulith provides the **ApplicationModules** class to represent that overall view in memory.
 
-Có thể xem ApplicationModules là mô hình ở cấp ứng dụng. Nó được tạo bằng cách phân tích cấu trúc mã nguồn và cấu hình module, sau đó chứa các đối tượng **ApplicationModule** đại diện cho từng module được nhận diện. Nhờ mô hình tổng này, ta có thể liệt kê, tra cứu và kiểm chứng các module bằng API thống nhất.
+You can think of ApplicationModules as an application-level model. It is created by analyzing the source code structure and module configuration, and it then holds **ApplicationModule** objects representing each recognized module. Thanks to this overall model, you can list, look up, and verify modules through a unified API.
 
-Đây là điểm cốt lõi của chủ đề: ApplicationModules mô tả toàn bộ cách ứng dụng được chia thành module; ApplicationModule mô tả một module cụ thể trong cách chia đó.
+This is the core point of this topic: ApplicationModules describes the entire way the application is divided into modules; ApplicationModule describes a specific module within that division.
 
-## 1. Phân biệt ApplicationModules và ApplicationModule
+## 1. Distinguishing ApplicationModules and ApplicationModule
 
-Hai tên gọi gần giống nhau nhưng đại diện cho hai cấp độ khác nhau:
+The two names look similar, but they represent two different levels:
 
-| Kiểu | Vai trò | Phạm vi |
+| Type | Role | Scope |
 |---|---|---|
-| ApplicationModules | Mô hình tổng hợp các module của ứng dụng | Toàn bộ ứng dụng |
-| ApplicationModule | Mô hình của một module cụ thể | Một module |
-| @ApplicationModule | Annotation khai báo metadata hoặc quy tắc cho package module | Cấu hình một module |
+| ApplicationModules | Aggregate model of the application's modules | Entire application |
+| ApplicationModule | Model of a specific module | Single module |
+| @ApplicationModule | Annotation declaring metadata or rules for a module package | Configuration of one module |
 
-ApplicationModules không chỉ là một danh sách tên package. Nó là điểm truy cập trung tâm để làm việc với mô hình module: tạo mô hình, duyệt các module, tìm module theo tên hoặc kiểu Java, và chạy kiểm chứng kiến trúc.
+ApplicationModules is not merely a list of package names. It is the central entry point for working with the module model: creating the model, iterating over modules, finding modules by name or Java type, and running architectural verification.
 
-Mỗi ApplicationModule mô tả một đơn vị chức năng được nhận diện trong ứng dụng. Tùy cấu trúc và cấu hình, thông tin của nó có thể bao gồm package gốc, định danh module, các named interface được công khai, các kiểu nội bộ, Spring bean, sự kiện được phát hoặc lắng nghe và các phụ thuộc trực tiếp hay gián tiếp.
+Each ApplicationModule describes a recognized functional unit in the application. Depending on structure and configuration, its information can include the base package, module identifier, exposed named interfaces, internal types, Spring beans, published or listened events, and direct or transitive dependencies.
 
-Sơ đồ dưới đây thể hiện quan hệ giữa hai cấp độ:
+The diagram below illustrates the relationship between the two levels:
 
 ~~~mermaid
 flowchart TD
-    A["Lớp ứng dụng ShopApplication"] --> B["ApplicationModules"]
+    A["Application class ShopApplication"] --> B["ApplicationModules"]
     B --> C["ApplicationModule: catalog"]
     B --> D["ApplicationModule: orders"]
     B --> E["ApplicationModule: customers"]
-    C --> F["Package, API, bean và phụ thuộc của catalog"]
-    D --> G["Package, API, bean và phụ thuộc của orders"]
-    E --> H["Package, API, bean và phụ thuộc của customers"]
+    C --> F["Packages, API, beans, and dependencies of catalog"]
+    D --> G["Packages, API, beans, and dependencies of orders"]
+    E --> H["Packages, API, beans, and dependencies of customers"]
 ~~~
 
-Khi đọc mã hoặc API của Spring Modulith, hãy giữ rõ sự phân biệt này. ApplicationModules quản lý góc nhìn toàn ứng dụng; ApplicationModule là phần tử mô tả từng module trong góc nhìn đó.
+When reading Spring Modulith code or APIs, keep this distinction clear. ApplicationModules manages the application-wide view; ApplicationModule is the element describing each individual module within that view.
 
-## 2. Tạo mô hình tổng từ lớp ứng dụng
+## 2. Creating the Overall Model from the Application Class
 
-Điểm bắt đầu phổ biến là gọi phương thức tĩnh of() với lớp khởi động Spring Boot:
+The common starting point is calling the static method of() with the Spring Boot bootstrap class:
 
 ~~~java
 package com.acme.shop;
@@ -54,7 +54,7 @@ public class ShopApplication {
 }
 ~~~
 
-Ta tạo mô hình module từ lớp này:
+You create the module model from this class:
 
 ~~~java
 import org.springframework.modulith.core.ApplicationModules;
@@ -62,9 +62,9 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ~~~
 
-ApplicationModules.of() nhận lớp làm mốc để xác định phạm vi ứng dụng cần phân tích. Theo cấu trúc mặc định, package chứa lớp ứng dụng là package gốc; các package con trực tiếp của nó được xem là các package module.
+ApplicationModules.of() takes the class as a reference point to determine the application scope to analyze. By default structure, the package containing the application class is the base package; its direct sub-packages are treated as module packages.
 
-Ví dụ:
+Example:
 
 ~~~text
 com.acme.shop
@@ -83,54 +83,54 @@ com.acme.shop
         └── CustomerRepository.java
 ~~~
 
-Với cách sắp xếp này, Spring Modulith có thể nhận diện các module catalog, orders và customers. Các package con và quy tắc công khai của từng module tiếp tục được phân tích để xác định phần API và phần nội bộ.
+With this layout, Spring Modulith can recognize the catalog, orders, and customers modules. Each module's sub-packages and exposure rules are further analyzed to determine the API part and the internal part.
 
-Ta cũng có thể tạo mô hình từ tên package:
+You can also create the model from a package name:
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of("com.acme.shop");
 ~~~
 
-Cách dùng lớp ứng dụng thường dễ bảo trì hơn vì điểm bắt đầu gắn với lớp khởi động thực tế. Cách dùng tên package hữu ích trong trường hợp muốn chỉ định trực tiếp package gốc.
+Using the application class is usually easier to maintain because the starting point is tied to the actual bootstrap class. Using a package name is useful when you want to specify the base package directly.
 
-Việc phát hiện module dựa trên package và metadata kiến trúc, không dựa vào việc framework tự suy luận ý nghĩa nghiệp vụ từ tên gọi. Nếu ứng dụng có cách tổ chức khác quy ước mặc định, Spring Modulith cung cấp các cơ chế tùy chỉnh cách phát hiện module và package gốc. Nhóm phát triển cần cấu hình rõ ràng để mô hình phản ánh đúng ranh giới đã chọn.
+Module detection is based on packages and architectural metadata, not on the framework inferring business meaning from names. If an application is organized differently from the default conventions, Spring Modulith provides mechanisms to customize module detection and the base package. The development team needs to configure them explicitly so the model accurately reflects the chosen boundaries.
 
-## 3. Mô hình được tạo ra chứa những thông tin nào?
+## 3. What Information Does the Created Model Contain?
 
-Sau khi gọi of(), ta có một đối tượng ApplicationModules trong bộ nhớ. Đối tượng này tập hợp các ApplicationModule được phát hiện từ codebase và cấu hình tương ứng.
+After calling of(), you have an ApplicationModules object in memory. This object gathers the ApplicationModule instances detected from the codebase and their corresponding configuration.
 
-Có thể nhóm thông tin trong mô hình thành bốn khía cạnh:
+The information in the model can be grouped into four aspects:
 
-| Khía cạnh | Nội dung được mô tả | Ý nghĩa khi thiết kế |
+| Aspect | Described Content | Design Significance |
 |---|---|---|
-| Danh tính và vị trí | Tên hoặc định danh module, package gốc | Xác định module thuộc khu vực mã nào |
-| Thành phần | Kiểu Java, Spring bean và các thành phần liên quan | Hiểu module đang bao gồm những gì |
-| Bề mặt giao tiếp | Package API mặc định, named interface và phần nội bộ | Xác định module khác có thể sử dụng phần nào |
-| Quan hệ | Phụ thuộc giữa module, sự kiện công bố hoặc lắng nghe | Hiểu các module kết nối với nhau ra sao |
+| Identity and location | Module name or identifier, base package | Identifies which code area the module belongs to |
+| Components | Java types, Spring beans, and related components | Understands what the module consists of |
+| Interface surface | Default API package, named interfaces, and internal parts | Determines what other modules are allowed to use |
+| Relationships | Inter-module dependencies, published or listened events | Understands how modules connect to one another |
 
-Ví dụ, module orders có thể có package gốc com.acme.shop.orders, cung cấp OrderManagement làm API nghiệp vụ, chứa OrderRepository trong package internal và phụ thuộc vào API của catalog.
+For example, the orders module may have the base package com.acme.shop.orders, expose OrderManagement as its business API, contain OrderRepository in the internal package, and depend on the catalog API.
 
-ApplicationModules giữ góc nhìn tổng thể để những thông tin ở cấp module có thể được truy vấn và kiểm tra trong cùng một mô hình. Nó không thay thế mã nguồn hay lưu một bản sao triển khai độc lập của các module. Đây là kết quả phân tích kiến trúc được tạo trong bộ nhớ.
+ApplicationModules maintains the overall view so that module-level information can be queried and verified within the same model. It does not replace the source code or store an independent deployment copy of the modules. It is an architectural analysis result built in memory.
 
-## 4. Duyệt và quan sát toàn bộ module
+## 4. Iterating Over and Inspecting All Modules
 
-ApplicationModules triển khai giao diện Iterable<ApplicationModule>, đồng thời cung cấp phương thức stream(). Vì vậy, ta có thể duyệt các module theo nhiều cách quen thuộc của Java.
+ApplicationModules implements the Iterable<ApplicationModule> interface and also provides a stream() method. Therefore, you can iterate through modules in several familiar Java ways.
 
 ~~~java
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 
-// Duyệt từng module
+// Iterate over each module
 modules.forEach(System.out::println);
 
-// Hoặc dùng Stream API
+// Or use the Stream API
 long moduleCount = modules.stream().count();
 
-System.out.println("Số module: " + moduleCount);
+System.out.println("Module count: " + moduleCount);
 ~~~
 
-Khi in từng ApplicationModule, biểu diễn văn bản của module giúp quan sát tên logic, package gốc, các Spring bean và thông tin hiển thị về khả năng truy cập. Đây là cách nhanh để kiểm tra Spring Modulith đang nhận diện ứng dụng như thế nào.
+When printing each ApplicationModule, the module's text representation lets you inspect its logical name, base package, Spring beans, and accessibility information. This is a quick way to check how Spring Modulith is recognizing the application.
 
-Có thể hình dung luồng quan sát như sau:
+You can visualize the inspection flow as follows:
 
 ~~~mermaid
 flowchart LR
@@ -138,54 +138,54 @@ flowchart LR
     A --> C["stream()"]
     B --> D["ApplicationModule"]
     C --> D
-    D --> E["Quan sát từng module"]
+    D --> E["Inspect each module"]
 ~~~
 
-Việc duyệt mô hình hữu ích trong những tình huống như:
+Iterating over the model is useful in situations such as:
 
-- Kiểm tra ứng dụng đã được nhận diện thành bao nhiêu module.
-- Xem package gốc của mỗi module.
-- Đối chiếu cấu trúc thực tế với sơ đồ kiến trúc đã thống nhất.
-- Phát hiện module chưa được nhận diện do package đặt sai vị trí hoặc cấu hình phát hiện chưa phù hợp.
+- Checking how many modules the application has been recognized as.
+- Viewing the base package of each module.
+- Comparing the actual structure against the agreed architecture diagram.
+- Detecting modules that were not recognized due to misplaced packages or an unsuitable detection configuration.
 
-Nếu kết quả in ra không giống kiến trúc mong đợi, hãy kiểm tra lớp hoặc package được truyền vào of(), package gốc của ứng dụng và chiến lược phát hiện module.
+If the printed output does not match the expected architecture, check the class or package passed to of(), the application's base package, and the module detection strategy.
 
-## 5. Tra cứu module từ mô hình tổng
+## 5. Looking Up Modules from the Overall Model
 
-Ngoài duyệt toàn bộ, ApplicationModules còn cho phép tìm một ApplicationModule cụ thể.
+Besides iterating over all modules, ApplicationModules also allows finding a specific ApplicationModule.
 
-**Tìm theo tên module**
+**Find by module name**
 
 ~~~java
 modules.getModuleByName("orders")
     .ifPresent(System.out::println);
 ~~~
 
-Phương thức getModuleByName() trả về Optional<ApplicationModule>. Vì module có thể không tồn tại trong mô hình, mã gọi nên xử lý trường hợp Optional rỗng thay vì giả định luôn tìm thấy kết quả.
+The getModuleByName() method returns an Optional<ApplicationModule>. Because the module may not exist in the model, calling code should handle the empty Optional case rather than assuming a result will always be found.
 
-**Tìm theo kiểu Java**
+**Find by Java type**
 
 ~~~java
 modules.getModuleByType(OrderManagement.class)
     .ifPresent(System.out::println);
 ~~~
 
-Cách này phù hợp khi ta biết một lớp cụ thể và muốn xác định nó thuộc module nào. Ví dụ, từ OrderManagement.class, mô hình có thể tìm module chứa lớp đó.
+This approach is suitable when you know a specific class and want to determine which module it belongs to. For example, given OrderManagement.class, the model can find the module containing that class.
 
-**Tìm theo package**
+**Find by package**
 
 ~~~java
 modules.getModuleForPackage("com.acme.shop.orders")
     .ifPresent(System.out::println);
 ~~~
 
-Cách này hữu ích khi đầu vào là tên package thay vì một lớp hoặc tên module.
+This approach is useful when the input is a package name rather than a class or module name.
 
-Các phương thức tra cứu có thể được dùng trong công cụ hỗ trợ phát triển, kiểm thử kiến trúc hoặc mã cần phân tích một phần của mô hình. Hãy chọn khóa tra cứu dựa trên dữ liệu đang có: tên logic khi đã biết tên module, kiểu Java khi đang xử lý một lớp, và package khi đang làm việc với cấu trúc package.
+Lookup methods can be used in developer tooling, architectural tests, or code that needs to analyze part of the model. Choose the lookup key based on the data you have: the logical name when the module name is known, the Java type when working with a class, and the package when working with package structure.
 
-## 6. Kiểm chứng toàn bộ mô hình bằng verify()
+## 6. Verifying the Entire Model with verify()
 
-Một trong những giá trị lớn nhất của ApplicationModules là khả năng kiểm chứng kiến trúc ở cấp ứng dụng. Sau khi tạo mô hình, ta có thể gọi verify():
+One of the greatest values of ApplicationModules is the ability to verify architecture at the application level. After creating the model, you can call verify():
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -200,60 +200,60 @@ class ModularityTests {
 }
 ~~~
 
-Lệnh này yêu cầu Spring Modulith kiểm tra các quy tắc cấu trúc module áp dụng cho toàn bộ mô hình. Những kiểm tra quan trọng gồm:
+This call instructs Spring Modulith to check the module structure rules applied across the entire model. Key checks include:
 
-1. **Không có chu trình phụ thuộc giữa các module.** Quan hệ phụ thuộc cấp module phải tạo thành đồ thị có hướng không chu trình.
-2. **Chỉ truy cập API được công khai của module khác.** Tham chiếu từ module này vào kiểu nằm trong package nội bộ của module khác sẽ bị phát hiện là vi phạm theo quy tắc tương ứng.
-3. **Tuân thủ danh sách phụ thuộc được phép nếu đã khai báo.** Khi module cấu hình allowedDependencies, các phụ thuộc thực tế phải phù hợp với chính sách đó.
+1. **No dependency cycles between modules.** Module-level dependencies must form a directed acyclic graph.
+2. **Access only exposed APIs of other modules.** References from one module to types located in another module's internal package are detected as violations according to the corresponding rules.
+3. **Adhere to the declared list of allowed dependencies.** When a module configures allowedDependencies, actual dependencies must comply with that policy.
 
-Nếu phát hiện vi phạm, verify() ném ngoại lệ để bài kiểm thử thất bại. Nhóm có thể đưa bài kiểm thử này vào CI để mỗi thay đổi đều được kiểm tra với các ranh giới module đã xác định.
+If violations are detected, verify() throws an exception so the test fails. The team can include this test in CI so every change is checked against the defined module boundaries.
 
-Nếu cần xử lý danh sách vi phạm theo cách linh hoạt hơn, ApplicationModules còn cung cấp detectViolations(). Phương thức này trả về đối tượng Violations để nhóm có thể xem xét, lọc hoặc yêu cầu ném lỗi khi còn vi phạm. Khác với verify(), detectViolations() luôn thực hiện kiểm tra khi được gọi.
+If you need to handle the list of violations more flexibly, ApplicationModules also provides detectViolations(). This method returns a Violations object so the team can inspect, filter, or throw errors when violations remain. Unlike verify(), detectViolations() always performs the check when called.
 
-Hãy nhớ rằng verify() kiểm tra kiến trúc được mô hình hóa từ mã và cấu hình. Nó không chứng minh nghiệp vụ đúng, không kiểm thử mọi luồng chạy và không thay thế kiểm thử đơn vị hay tích hợp. Nó bổ sung một lớp kiểm tra riêng dành cho cấu trúc module.
+Keep in mind that verify() checks the architecture modeled from code and configuration. It does not prove business logic correctness, does not test every runtime flow, and does not replace unit or integration tests. It adds a dedicated verification layer for module structure.
 
-## 7. Mô hình tổng trong một quy trình làm việc
+## 7. The Overall Model in a Workflow
 
-Giả sử nhóm đang phát triển ứng dụng bán hàng. Nhóm thống nhất ba module chính: catalog, orders và customers. Module orders cần sử dụng API của catalog và customers; các module còn lại không được phụ thuộc ngược lại vào orders.
+Suppose the team is developing a sales application. The team agrees on three main modules: catalog, orders, and customers. The orders module needs to use the APIs of catalog and customers; the remaining modules must not depend back on orders.
 
-Có thể áp dụng ApplicationModules theo quy trình:
+ApplicationModules can be applied following this workflow:
 
 ~~~mermaid
 flowchart TD
-    A["Chọn lớp ShopApplication"] --> B["ApplicationModules.of(...)"]
-    B --> C["Phân tích package và metadata"]
-    C --> D["Tạo mô hình ApplicationModules"]
-    D --> E["Duyệt và tra cứu ApplicationModule"]
-    E --> F["Đối chiếu ranh giới và phụ thuộc"]
+    A["Select ShopApplication class"] --> B["ApplicationModules.of(...)"]
+    B --> C["Analyze packages and metadata"]
+    C --> D["Create ApplicationModules model"]
+    D --> E["Iterate and look up ApplicationModule"]
+    E --> F["Compare boundaries and dependencies"]
     F --> G["verify()"]
-    G --> H["Kiến trúc hợp lệ"]
-    G --> I["Báo lỗi để nhóm xử lý"]
+    G --> H["Valid architecture"]
+    G --> I["Report errors for team to resolve"]
 ~~~
 
-Trong quy trình này:
+In this workflow:
 
-- of() xác định điểm bắt đầu và tạo mô hình tổng.
-- Mỗi ApplicationModule cung cấp góc nhìn chi tiết về một module.
-- forEach() hoặc stream() giúp quan sát toàn bộ các module.
-- Các phương thức getModuleByName(), getModuleByType() và getModuleForPackage() giúp tìm module theo thông tin đầu vào.
-- verify() kiểm tra các quy tắc kiến trúc trên mô hình tổng.
+- of() sets the starting point and creates the overall model.
+- Each ApplicationModule provides a detailed view of one module.
+- forEach() or stream() helps inspect all modules.
+- The getModuleByName(), getModuleByType(), and getModuleForPackage() methods help locate modules based on available input.
+- verify() checks architectural rules across the overall model.
 
-Nhóm nên tạo mô hình từ lớp ứng dụng phù hợp với codebase và dùng cùng một điểm bắt đầu trong các bài kiểm thử kiến trúc. Nhờ đó, kết quả kiểm tra nhất quán với phạm vi ứng dụng mà nhóm định nghĩa.
+The team should build the model from the application class that matches the codebase and use the same starting point in architectural tests. That way, verification results stay consistent with the application scope the team defined.
 
-## 8. Những giới hạn cần hiểu đúng
+## 8. Limitations to Understand Correctly
 
-**ApplicationModules không phải Spring ApplicationContext.** ApplicationContext quản lý bean đã được khởi tạo trong vòng đời ứng dụng. ApplicationModules mô tả cấu trúc module được suy ra từ codebase và metadata kiến trúc. Hai đối tượng có mục đích khác nhau.
+**ApplicationModules is not a Spring ApplicationContext.** ApplicationContext manages beans initialized during the application lifecycle. ApplicationModules describes the module structure inferred from the codebase and architectural metadata. The two objects serve different purposes.
 
-**ApplicationModules không phải bộ nạp module.** Nó không tạo classloader riêng, không tách module thành tiến trình và không tự cô lập bộ nhớ hoặc giao dịch giữa các module. Các module vẫn thuộc một ứng dụng Spring Boot thống nhất.
+**ApplicationModules is not a module loader.** It does not create separate classloaders, does not split modules into processes, and does not automatically isolate memory or transactions between modules. Modules still belong to a single unified Spring Boot application.
 
-**Mô hình không tự thay đổi khi mã nguồn thay đổi.** Đối tượng được tạo từ kết quả phân tích tại thời điểm gọi of(). Khi cần phản ánh thay đổi trong codebase, hãy tạo lại mô hình trong lần kiểm tra tiếp theo.
+**The model does not update automatically when source code changes.** The object is created from the analysis result at the time of() is called. When you need to reflect changes in the codebase, recreate the model in the next check.
 
-**Phát hiện module phụ thuộc vào cấu trúc và cấu hình.** Package đặt sai vị trí hoặc chiến lược phát hiện không phù hợp có thể khiến mô hình khác với ý định của nhóm. Spring Modulith cung cấp cơ chế tùy chỉnh, nhưng nhóm phải khai báo rõ cách tổ chức mong muốn.
+**Module detection depends on structure and configuration.** Misplaced packages or an unsuitable detection strategy can cause the model to differ from the team's intent. Spring Modulith provides customization mechanisms, but the team must explicitly declare the desired organization.
 
-**ApplicationModule và annotation @ApplicationModule khác nhau.** ApplicationModule là đối tượng mô hình trong API của Spring Modulith; annotation @ApplicationModule là một cách khai báo metadata trên package hoặc kiểu phù hợp. Không nên nhầm đối tượng được phân tích với annotation dùng để cấu hình.
+**ApplicationModule and the @ApplicationModule annotation are different.** ApplicationModule is a model object in the Spring Modulith API; the @ApplicationModule annotation is a way to declare metadata on an appropriate package or type. Do not confuse the analyzed object with the annotation used for configuration.
 
-## Kết luận
+## Conclusion
 
-ApplicationModules là mô hình tổng hợp trong bộ nhớ mô tả cách một ứng dụng Spring Boot được chia thành các application module. Nó được tạo từ lớp ứng dụng hoặc package gốc, chứa các ApplicationModule và cung cấp API để duyệt, tra cứu, quan sát cũng như kiểm chứng toàn bộ cấu trúc.
+ApplicationModules is the in-memory aggregate model describing how a Spring Boot application is divided into application modules. It is created from an application class or base package, contains ApplicationModule instances, and provides an API to iterate, look up, inspect, and verify the entire structure.
 
-Khi sử dụng ApplicationModules, nhóm có một điểm truy cập thống nhất để đọc kiến trúc từ codebase và biến các quy tắc modular monolith thành kiểm tra có thể tự động hóa. ApplicationModule cho biết từng module là gì; ApplicationModules cho biết toàn bộ các module kết hợp thành kiến trúc ứng dụng như thế nào.
+By using ApplicationModules, the team has a unified entry point to read the architecture from the codebase and turn modular monolith rules into automatable checks. ApplicationModule tells you what each module is; ApplicationModules tells you how all the modules combine into the application architecture.

@@ -1,120 +1,120 @@
-# Quy trình tái hiện tối thiểu và đọc stack trace qua các lớp hạ tầng
+# Minimal reproduction workflow and reading stack traces across infrastructure layers
 
-Một lỗi repository thường xuất hiện bên ngoài dưới dạng lỗi tạo bean, lỗi thực thi request hoặc lỗi transaction. Phần gây lỗi trực tiếp có thể nằm sâu hơn: kiểu generic chưa xác định, property trong derived query không tồn tại, fragment chưa được ghép, dữ liệu vi phạm ràng buộc hoặc driver không thực hiện được thao tác.
+A repository error often surfaces externally as a bean creation error, a request execution failure, or a transaction error. The direct fault may lie deeper: unresolved generic types, a nonexistent property in a derived query, an uncomposed fragment, data violating a constraint, or a driver unable to execute an operation.
 
-Trong chương **Lỗi và chẩn đoán** của module **SPRING_DATA_COMMONS**, bài học này xây dựng quy trình đi từ lỗi quan sát được tới một ca tái hiện nhỏ, đọc được và có thể kiểm chứng. Repository, CRUD, truy vấn, phân trang, projection và auditing đều đi qua nhiều lớp hạ tầng; mục tiêu không phải bỏ qua các lớp đó, mà là xác định lớp nào đang phát hiện lỗi và điều kiện nào đã đưa hệ thống tới đó.
+In the **Errors and diagnostics** chapter of the **SPRING_DATA_COMMONS** module, this lesson builds a workflow going from an observed error to a small, readable, and verifiable reproduction. Repositories, CRUD, queries, pagination, projections, and auditing all traverse multiple infrastructure layers; the goal is not to bypass those layers, but to identify which layer detected the failure and which conditions brought the system there.
 
-## 1. Ghi nhận đúng hiện tượng trước khi rút gọn
+## 1. Record the exact symptom before minimizing
 
-Trước khi thay code, cần mô tả lỗi bằng một thao tác có thể lặp lại.
+Before editing code, describe the error with a repeatable action.
 
-Một mô tả như “Spring Data không chạy” chưa cho biết đủ điều kiện. Một mô tả tốt hơn:
+A description like "Spring Data doesn't work" does not supply enough conditions. A better description:
 
 ```text
-Khi khởi tạo CustomerRepository của module JPA,
-query method findByEmali(String) không được tạo.
-Ứng dụng báo lỗi tạo bean customerService,
-nhưng trong chuỗi nguyên nhân có lỗi property emali của Customer.
+When initializing CustomerRepository of the JPA module,
+query method findByEmali(String) fails to build.
+The application reports a customerService bean creation error,
+yet the cause chain contains an error on property emali of Customer.
 ```
 
-Cần giữ ít nhất:
+Record at least:
 
-- Thao tác hoặc bước khởi tạo gây lỗi.
-- Repository, method và domain type liên quan.
-- Thời điểm: bootstrap, lời gọi đầu tiên, truy vấn, mapping, flush hay commit.
-- Loại exception bên ngoài cùng nguyên nhân liên quan bên trong.
-- Phiên bản runtime, Spring Data, store module, driver và hệ lưu trữ.
-- Dữ liệu, cấu hình hoặc thứ tự thao tác cần thiết để lỗi xuất hiện.
+- The failing operation or initialization step.
+- The repository, method, and domain type involved.
+- Timing: bootstrap, first call, query, mapping, flush, or commit.
+- The outer exception type and relevant inner cause.
+- Runtime, Spring Data, store module, driver, and datastore versions.
+- Data, configuration, or operation sequence needed to trigger the error.
 
-Đừng lập tức đổi dependency, xóa dữ liệu và đổi query cùng một lượt. Khi nhiều biến thay đổi đồng thời, rất khó biết điều gì đã làm lỗi biến mất hoặc chỉ bị che đi.
+Do not immediately change dependencies, wipe data, and rewrite queries in the same pass. When multiple variables change at once, it becomes hard to tell what fixed the error versus what merely hid it.
 
-### 1.1. Giữ dấu hiệu nhận diện lỗi, không khóa vào mọi ký tự
+### 1.1. Preserve the error signature, do not lock onto every character
 
-Khi rút gọn, thông báo có thể đổi tên bean hoặc số dòng. Điều cần giữ là hiện tượng có ý nghĩa: cùng method, cùng loại điều kiện sai và cùng giai đoạn phát hiện.
+When minimizing, messages may change bean names or line numbers. What must stay constant is the meaningful symptom: the same method, the same kind of invalid condition, and the same detection stage.
 
-Một lỗi kết nối mới xuất hiện thay cho lỗi parse query không phải bằng chứng rằng đã tái hiện được lỗi cũ trong một cấu hình nhỏ hơn.
+A new connection error appearing in place of a query parsing error is not proof that you reproduced the old error in a smaller configuration.
 
-## 2. Vẽ đường đi qua hạ tầng
+## 2. Sketch the path through the infrastructure
 
-Một đường thực thi imperative điển hình có thể gồm:
+A typical imperative execution path may include:
 
 ```text
-Controller hoặc adapter
+Controller or adapter
         |
         v
-Service và transaction proxy
+Service and transaction proxy
         |
         v
 Repository proxy
         |
         +-- Query method
         +-- Custom fragment
-        +-- CRUD nền hoặc repository aspect
+        +-- Base CRUD or repository aspect
         |
         v
-Store module và mapping
+Store module and mapping
         |
         v
-Provider hoặc template truy cập dữ liệu
+Data access provider or template
         |
         v
-Driver -> hệ lưu trữ
+Driver -> datastore
 ```
 
-Lỗi khởi tạo có thể xuất hiện trước khi có request hoặc dữ liệu nghiệp vụ. Lỗi reactive lại có thể chỉ xuất hiện khi publisher được subscribe. Vì vậy, sơ đồ trên là công cụ suy luận, không phải lời hứa rằng mọi lỗi đều đi qua đầy đủ các ô theo cùng một stack.
+Initialization errors can occur before any request or business data arrives. Reactive errors may surface only when the publisher is subscribed to. Therefore, the diagram above is a reasoning aid, not a promise that every error traverses all boxes along the same stack.
 
-### 2.1. Lớp phát hiện lỗi không luôn là nơi cần sửa
+### 2.1. The layer detecting an error is not always the layer to fix
 
-Parser của Spring Data phát hiện property không tồn tại, nhưng nơi cần sửa có thể là tên method trong repository. Database phát hiện unique violation, nhưng nguyên nhân nghiệp vụ có thể là thao tác lặp hoặc thiếu ràng buộc trong thiết kế xử lý yêu cầu.
+Spring Data's parser detects a nonexistent property, yet the place to fix may be the method name on the repository. The database detects a unique constraint violation, yet the business root cause may be a duplicate request or missing constraint in request-handling design.
 
-Ngược lại, không phải mọi lỗi bên trong thư viện đều do code ứng dụng. Muốn phân biệt, cần một ca tái hiện giữ đúng hợp đồng và bộ phiên bản, thay vì kết luận chỉ dựa vào package của frame đầu tiên.
+Conversely, not every failure inside a library is caused by application code. To distinguish them, you need a reproduction preserving the right contract and version set rather than judging solely from the top frame's package.
 
-## 3. Đọc cấu trúc stack trace
+## 3. Read stack trace structure
 
-Một exception Java có thể chứa message, các frame, cause và những exception suppressed. Chúng có vai trò khác nhau, được mô tả trong [Throwable API của Java](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Throwable.html).
+A Java exception can contain a message, stack frames, a cause, and suppressed exceptions. They serve distinct roles, documented in [Java's Throwable API](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Throwable.html).
 
-| Thành phần | Ý nghĩa khi chẩn đoán |
+| Component | Diagnostic meaning |
 | --- | --- |
-| Exception ngoài cùng | Điều mà tầng gọi cuối cùng quan sát được |
-| Message | Tên bean, method, property, mã lỗi hoặc ngữ cảnh khác |
-| Các dòng `at` | Vị trí thực thi tại thời điểm ghi nhận stack của throwable |
-| `Caused by` | Quan hệ nguyên nhân được lớp bọc giữ lại |
-| `Suppressed` | Exception hoặc thông tin bổ sung không được đưa lên làm lỗi chính |
-| `... N more` | Phần frame chung được rút gọn, không phải N lỗi bị giấu |
+| Outermost exception | What the final calling layer observed |
+| Message | Bean name, method, property, error code, or other context |
+| `at` lines | Execution location when the throwable's stack was captured |
+| `Caused by` | Causal link preserved by the wrapper layer |
+| `Suppressed` | Additional exceptions or info not promoted as the primary failure |
+| `... N more` | Shared frames elided for brevity, not N hidden errors |
 
-### 3.1. Đọc theo hai lượt
+### 3.1. Read in two passes
 
-**Lượt một: từ ngoài vào trong.** Xác định tác động ở tầng ngoài, lần theo cause và ghi những tên liên quan. Không dừng ở `BeanCreationException` hoặc một wrapper tương tự nếu còn nguyên nhân cụ thể hơn.
+**Pass one: outside in.** Identify the impact at the outer layer, follow `Caused by` links, and note relevant names. Do not stop at `BeanCreationException` or a similar wrapper if a more specific cause sits beneath it.
 
-**Lượt hai: từ nguyên nhân liên quan quay ra thao tác ứng dụng.** Tìm khai báo hoặc lời gọi đã đưa dữ liệu và cấu hình vào đường lỗi đó. Xác định một thay đổi có thể kiểm chứng.
+**Pass two: from the relevant cause back out to application code.** Locate the declaration or call that fed the data and configuration onto that failing path. Identify one verifiable change.
 
-Frame ứng dụng gần thư viện giúp tìm điểm vào, nhưng không tự chứng minh dòng đó sai. Nó có thể chỉ là nơi gọi một API đúng để hạ tầng phát hiện lỗi dữ liệu ở dưới.
+An application frame close to the library helps pinpoint the entry point, yet does not by itself prove that line is buggy. It may simply be calling a valid API where infrastructure detected bad data underneath.
 
-### 3.2. Không chỉ lấy dòng cuối của log
+### 3.2. Do not grab only the last line of the log
 
-Throwable tạo thành một cấu trúc có nhánh suppressed và cause, không phải lúc nào cũng là một cột duy nhất. Dòng cuối văn bản có thể là thông tin đóng tài nguyên, một frame chung hoặc một nhánh bổ sung.
+Throwables form a tree with `Suppressed` and `Caused by` branches, not always a single linear column. The last line of text might be resource cleanup info, a shared frame, or a secondary branch.
 
-Nguyên nhân sâu nhất cũng có thể chỉ cho biết hiện tượng kỹ thuật, chưa giải thích đầy đủ quyết định nghiệp vụ dẫn tới nó. Cần đọc message và ngữ cảnh của cả chuỗi có liên quan.
+The deepest cause might also reveal only the technical symptom without explaining the business decision that led to it. Read the messages and context across the entire relevant chain.
 
-## 4. Ví dụ: lỗi tạo service che lỗi derived query
+## 4. Example: service creation error masking a derived query error
 
-Đây là chuỗi **minh họa rút gọn**, không phải stack trace thu được từ một lần chạy trong bài:
+This is a **condensed illustrative** chain, not a stack trace captured from a live run in this lesson:
 
 ```text
-UnsatisfiedDependencyException: không tạo được customerService
-  Caused by: BeanCreationException: không tạo được customerRepository
-    Caused by: QueryCreationException: không tạo được query cho findByEmali
-      Caused by: PropertyReferenceException: property emali của Customer không hợp lệ
+UnsatisfiedDependencyException: could not create customerService
+  Caused by: BeanCreationException: could not create customerRepository
+    Caused by: QueryCreationException: could not create query for findByEmali
+      Caused by: PropertyReferenceException: invalid property emali of Customer
 ```
 
-Có thể đọc thành:
+It can be read as:
 
-1. Service không được tạo vì dependency repository thất bại.
-2. Repository thất bại khi hạ tầng tạo query method.
-3. Parser không tìm được property được diễn đạt trong method.
-4. Cần đối chiếu `findByEmali` với domain type thật, không chỉ sửa service injection.
+1. The service could not be created because its repository dependency failed.
+2. The repository failed while the infrastructure created a query method.
+3. The parser could not find the property expressed in the method.
+4. Cross-check `findByEmali` against the real domain type rather than only editing service injection.
 
-Giả sử domain có thuộc tính email:
+Suppose the domain has property `email`:
 
 ```java
 public class Customer {
@@ -127,90 +127,90 @@ public class Customer {
 }
 ```
 
-Khai báo có lỗi:
+Faulty declaration:
 
 ```java
 Optional<Customer> findByEmali(String email);
 ```
 
-Ý định đúng:
+Correct intent:
 
 ```java
 Optional<Customer> findByEmail(String email);
 ```
 
-Derived query phân tích các property của domain theo cơ chế query lookup và store tương ứng. Cách xác định tên và đường dẫn property được mô tả trong [định nghĩa query methods của Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
+Derived queries parse domain properties according to the query lookup mechanism and corresponding store. Property naming and path rules are described in [Spring Data Commons defining query methods](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html).
 
-### 4.1. Đối chiếu property Java với tên cột lưu trữ
+### 4.1. Cross-check Java properties against storage column names
 
-Nếu JPA mapping dùng:
+If JPA mapping uses:
 
 ```java
 @Column(name = "email_address")
 private String email;
 ```
 
-property domain vẫn là email. Không đổi method thành một tên dựa hoàn toàn vào cột SQL rồi mặc định parser hiểu cùng một điều. Cần xác định đang viết derived method theo property hay native query theo schema.
+the domain property is still `email`. Do not rename the method based purely on the SQL column and assume the parser understands the same thing. Clarify whether you are writing a property-based derived method or a schema-based native query.
 
-### 4.2. Cùng một loại lỗi có thể dẫn tới hướng điều tra khác
+### 4.2. The same exception type can point to a different investigation path
 
-Nếu method là `searchByCriteria(CustomerCriteria)` và ý định ban đầu là dùng custom fragment, property criteria không tồn tại có thể là dấu hiệu fragment chưa được ghép, khiến method đi vào query lookup ngoài ý định.
+If the method is `searchByCriteria(CustomerCriteria)` and the original intent was to use a custom fragment, a missing `criteria` property can signal that the fragment was not composed, causing the method to enter query lookup unexpectedly.
 
-Trước khi đổi tên method hoặc thêm field, hãy xác định method đó vốn là derived query, query khai báo hay custom fragment. Không sửa cùng một loại exception bằng một công thức duy nhất.
+Before renaming a method or adding fields, establish whether the method was meant to be a derived query, a declared query, or a custom fragment. Do not apply a single recipe to every occurrence of the same exception class.
 
-## 5. Xây dựng ca tái hiện tối thiểu nhưng vẫn đúng lỗi
+## 5. Build a minimal reproduction that still triggers the right error
 
-**Tối thiểu** nghĩa là bỏ phần không cần để tái hiện hiện tượng, không phải bỏ hết hạ tầng có liên quan rồi tạo một lỗi khác nhỏ hơn.
+**Minimal** means stripping away parts unnecessary to reproduce the symptom, not stripping away relevant infrastructure and producing a different, smaller error.
 
-Một chu trình rút gọn:
+A minimization loop:
 
 ```text
-Có ca lỗi lặp lại được
+Have a repeatable failing case
         |
         v
-Đưa ra giả thuyết một yếu tố không cần thiết
+Hypothesize one unnecessary factor
         |
         v
-Bỏ hoặc thay đúng yếu tố đó
+Remove or simplify only that factor
         |
         v
-Chạy lại cùng bước kích hoạt
+Re-run the same trigger step
         |
-        +-- Còn đúng lỗi -> giữ bản rút gọn
+        +-- Same error persists -> keep the reduced version
         |
-        +-- Mất lỗi hoặc đổi lỗi -> khôi phục và xét yếu tố khác
+        +-- Error disappears or changes -> restore and test another factor
 ```
 
-### 5.1. Giữ những gì theo loại lỗi
+### 5.1. What to keep by error category
 
-| Loại lỗi | Thành phần thường cần giữ |
+| Error category | Components usually required |
 | --- | --- |
-| Parse tên query | Method, domain property, kiểu tham số và parser hoặc store cần thiết |
-| Generic repository | Chuỗi kế thừa interface và metadata của repository cuối |
-| Fragment discovery | Interface, implementation, package, postfix và cấu hình đăng ký |
-| Mapping entity hoặc DTO | Các thuộc tính, constructor và query shape liên quan |
-| Transaction hoặc commit | Proxy, manager, propagation và thời điểm kết thúc transaction |
-| Driver hoặc database | Store thật hoặc môi trường tái hiện tương thích, schema và kiểu dữ liệu |
-| Cạnh tranh | Ít nhất các đơn vị công việc và thứ tự đồng bộ cần thiết |
-| Reactive | Pipeline, subscription, context và các operator ảnh hưởng lỗi |
+| Query name parsing | Method, domain properties, parameter types, and required parser or store |
+| Generic repository | Interface inheritance chain and metadata of the final repository |
+| Fragment discovery | Interface, implementation, package, postfix, and registration configuration |
+| Entity or DTO mapping | Relevant attributes, constructors, and query shape |
+| Transaction or commit | Proxy, manager, propagation, and transaction completion timing |
+| Driver or database | Real store or compatible reproduction environment, schema, and data types |
+| Concurrency | At least the work units and synchronization order required |
+| Reactive | Pipeline, subscription, context, and operators affecting failure |
 
-Một controller thường có thể bỏ khỏi ca lỗi parse repository, nhưng không được bỏ service proxy nếu lỗi đang điều tra là self-invocation khiến transaction không mở.
+A controller can usually be dropped from a repository-parsing reproduction, yet you must not drop the service proxy if investigating self-invocation preventing a transaction from opening.
 
-Một database thay thế có thể làm bản thử nghiệm dễ dựng hơn, nhưng không phù hợp nếu lỗi phụ thuộc kiểu UUID, collation, isolation hoặc cú pháp riêng của database ban đầu.
+A substitute database may make a test harness easier to stand up, yet is unsuitable if the bug depends on `UUID` types, collation, isolation, or dialect-specific syntax from the original database.
 
-### 5.2. Fixture nhỏ nhất đủ chứng minh điều kiện
+### 5.2. Smallest fixture sufficient to prove the condition
 
-- Lỗi property khi khởi tạo query có thể không cần bản ghi nghiệp vụ nào.
-- Lỗi kết quả đơn nhưng có nhiều bản ghi cần ít nhất hai kết quả khớp.
-- Lỗi unique cần dữ liệu hoặc thao tác tạo xung đột thực sự.
-- Lỗi phân trang có thể cần các giá trị sort bằng nhau để lộ sự thiếu khóa phụ.
-- Lỗi tenant cần ít nhất dữ liệu đúng phạm vi và một đối chứng ngoài phạm vi.
+- A property error during query creation may need zero business records.
+- A single-result error with multiple rows needs at least two matching records.
+- A uniqueness error needs data or operations that cause an actual conflict.
+- A pagination error may need equal sort values to expose a missing tie-breaker key.
+- A tenant isolation error needs at least one in-scope record and one out-of-scope control record.
 
-Không nạp cả một bộ dữ liệu lớn nếu chỉ hai bản ghi đã biểu hiện được điều kiện. Đồng thời, không giảm tới một bản ghi rồi làm mất chính lỗi cardinality cần điều tra.
+Do not load an entire large dataset when two records already express the condition. At the same time, do not reduce to one record and erase the very cardinality bug under investigation.
 
-## 6. Thu hẹp giả thuyết bằng một phép thử parser
+## 6. Narrow the hypothesis with a parser test
 
-Với ví dụ typo emali, có thể kiểm tra riêng cơ chế phân tích property mà chưa khởi động JPA hoặc database:
+For the `emali` typo example, you can test property parsing in isolation without starting JPA or a database:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -243,62 +243,62 @@ class CustomerQueryParsingTest {
 }
 ```
 
-Phép thử này hỗ trợ giả thuyết lỗi ở property parsing trong ví dụ. Nó không chứng minh repository thật đã dùng đúng domain, fragment đã được ghép hay một database cụ thể hỗ trợ toàn bộ query.
+This test supports the property-parsing error hypothesis in the example. It does not prove the real repository used the right domain, that a fragment was composed, or that a specific database supports the full query.
 
-Sau khi kiểm tra phần hẹp, phải quay lại đường khởi tạo hoặc gọi repository thật để xác nhận lỗi gốc được giải quyết. Nếu repository production đang dùng một Customer khác package, test với lớp Customer đơn giản trên không tự phát hiện import sai đó.
+After verifying the narrow check, return to the real repository initialization or invocation path to confirm the original bug is resolved. If the production repository uses a `Customer` from a different package, testing with the simple inner `Customer` class above will not catch that wrong import.
 
-### 6.1. Từ phép thử hẹp tới bản tái hiện tích hợp
+### 6.1. From a narrow check to an integration reproduction
 
-Bản tái hiện tích hợp có thể chỉ giữ:
+An integration reproduction might keep only:
 
 ```text
-Một cấu hình test cho store đang dùng
-Một domain type với các thuộc tính liên quan
-Một repository chứa method gây lỗi
-Một bước khởi tạo context hoặc gọi method kích hoạt lỗi
-Dữ liệu tối thiểu nếu lỗi cần dữ liệu
+One test configuration for the active store
+One domain type with relevant attributes
+One repository containing the failing method
+One context startup or method call triggering the error
+Minimal data if the error depends on data
 ```
 
-Với lỗi tạo repository, sự kiện cần quan sát có thể là khởi tạo thất bại; không nhất thiết có một phương thức test chạy được tới thân bài. Với bootstrap lazy, cần lời gọi sử dụng để đi tới bước khởi tạo thực sự.
+For a repository creation error, the observed event may be startup failure; there does not have to be a test method whose body runs to completion. For lazy bootstrap, include the usage call to reach actual initialization.
 
-Không coi việc mock repository rồi trả kết quả mong muốn là tái hiện lỗi tạo query của repository thật.
+Do not treat mocking a repository to return expected values as reproducing a real repository query-creation failure.
 
-## 7. Xác định chính xác thời điểm lỗi persistence xuất hiện
+## 7. Pinpoint exactly when a persistence error surfaces
 
-Một thao tác ghi có thể có các mốc khác nhau:
+A write operation can have distinct milestones:
 
 ```text
 save
-    -> thực hiện hoặc lên lịch thao tác persistence
+    -> perform or schedule persistence operation
 flush
-    -> đồng bộ thay đổi theo cơ chế provider
+    -> synchronize changes via provider mechanism
 commit
-    -> hoàn tất transaction và kiểm tra các điều kiện còn lại
+    -> complete transaction and check remaining constraints
 ```
 
-Đây là mô hình cần đối chiếu theo store; không phải mọi module đều có một API flush giống JPA.
+This model must be cross-checked per store; not every module has an explicit flush API like JPA.
 
-### 7.1. Vì sao catch quanh save có thể không bắt được lỗi commit?
+### 7.1. Why a `catch` around `save` can miss a commit error?
 
-Nếu transaction proxy quản lý ranh giới quanh service method, phần commit có thể xảy ra sau khi thân method đã trả về bình thường. Khi đó, một try/catch chỉ ở trong thân method quanh `save` không bao trọn bước commit bên ngoài.
+If a transaction proxy manages the boundary around a service method, commit can happen after the method body has returned normally. In that case, a `try/catch` inside the method body around `save` does not enclose the outer commit step.
 
-Khi tái hiện lỗi chỉ phát sinh lúc commit, thao tác kết thúc transaction phải nằm trong phạm vi quan sát của ca test. Một test mặc định rollback có thể không đi qua đúng giai đoạn gây lỗi.
+When reproducing an error that occurs only at commit, transaction completion must fall inside the test's observation scope. A test that rolls back by default may never pass through the failing stage.
 
-### 7.2. Flush giúp thấy một số lỗi, nhưng không thay commit
+### 7.2. Flush exposes some errors, but does not replace commit
 
-Với JPA, thêm một lần flush có chủ đích có thể giúp xác định lỗi ràng buộc xuất hiện khi đồng bộ dữ liệu. Tuy nhiên, flush thành công không chứng minh commit sẽ thành công, và dữ liệu vẫn có thể rollback sau flush.
+In JPA, adding an intentional `flush` can help confirm constraint errors occurring during synchronization. However, a successful flush does not prove commit will succeed, and data can still roll back after flushing.
 
-Không thêm flush vào mọi repository như một cách chữa lỗi chung. Hãy dùng nó để kiểm tra một giả thuyết có liên quan tới thời điểm thực thi, rồi chọn ranh giới nghiệp vụ phù hợp.
+Do not add `flush` to every repository as a general fix. Use it to test a hypothesis about execution timing, then choose the appropriate business boundary.
 
-### 7.3. Lỗi được báo sau commit cần kiểm tra trạng thái cuối
+### 7.3. Errors reported after commit require checking the final state
 
-Callback hoặc tác vụ sau commit có thể lỗi trong khi transaction ghi đã hoàn tất. Bên gọi nhận exception không luôn đồng nghĩa mọi thay đổi đã rollback.
+Post-commit callbacks or tasks can fail even after the write transaction has completed. The caller receiving an exception does not always mean all changes rolled back.
 
-Nếu cần biết trạng thái cuối, đọc lại bằng một đơn vị quan sát phù hợp sau khi transaction trước kết thúc, và xác định có transaction độc lập hay tài nguyên ngoài nào tham gia không.
+If you need to know the final state, re-read using an appropriate observation unit after the prior transaction ends, and determine whether any independent transaction or external resource participated.
 
-## 8. Giữ nguyên cause và thông tin có thể đối chiếu
+## 8. Preserve causes and cross-referenceable details
 
-Một lớp bọc exception đúng cách nên giữ throwable gốc:
+A properly written wrapper exception should preserve the original throwable:
 
 ```java
 public class CustomerLookupException extends RuntimeException {
@@ -309,145 +309,145 @@ public class CustomerLookupException extends RuntimeException {
 }
 ```
 
-Khi chuyển ngữ nghĩa lỗi ở ranh giới ứng dụng, có thể dùng constructor đó thay vì tạo exception mới chỉ từ `ex.getMessage()`.
+When translating error semantics at an application boundary, use that constructor rather than building a new exception solely from `ex.getMessage()`.
 
-### 8.1. Ghi log với throwable thật
+### 8.1. Log with the real throwable
 
-Ví dụ dùng API logging theo phong cách SLF4J:
+Example using an SLF4J-style logging API:
 
 ```java
 log.error("Customer lookup failed; requestId={} method={}",
         requestId, "findByEmail", exception);
 ```
 
-Throwable ở đối số cuối giữ được stack trace và cause theo cơ chế logging tương ứng. Chỉ ghi `exception.getMessage()` thường mất phần thông tin cần lần qua các lớp hạ tầng.
+Passing the throwable as the last argument preserves the stack trace and cause under the logging framework. Logging only `exception.getMessage()` usually loses the details needed to trace across infrastructure layers.
 
-Nên giữ context đủ để nối sự kiện: request ID, repository hoặc method, giai đoạn và hình dạng đầu vào cần thiết. Khi dữ liệu cụ thể không cần cho việc tái hiện, có thể dùng fixture thay thế nhưng giữ nguyên kiểu, trạng thái null, độ dài hoặc tính trùng lặp có liên quan.
+Keep enough context to correlate events: request ID, repository or method, stage, and relevant input shape. When exact production data is unnecessary for reproduction, use substitute fixtures while keeping the relevant types, null states, lengths, or duplicates.
 
-### 8.2. Tránh log cùng lỗi ở mọi tầng
+### 8.2. Avoid logging the same error at every layer
 
-Nếu mỗi lớp đều log rồi ném lại cùng exception, một lần thất bại có thể tạo nhiều bản trace trông như nhiều sự cố. Chọn ranh giới ghi nhận phù hợp, giữ cause khi chuyển exception và nối các sự kiện bằng context.
+If every layer logs and rethrows the same exception, a single failure can produce multiple stack traces looking like separate incidents. Pick an appropriate logging boundary, preserve `cause` when wrapping exceptions, and correlate events with context.
 
-Không biến mọi lỗi thành một chuỗi “không tìm thấy dữ liệu”. Kết quả vắng mặt, lỗi mapping và lỗi kết nối là những hiện tượng khác nhau, cần hợp đồng xử lý khác nhau.
+Do not turn every failure into a "data not found" string. Absent results, mapping errors, and connection errors are distinct phenomena requiring distinct handling contracts.
 
-### 8.3. Cause không thay thế mọi nguồn thông tin
+### 8.3. `cause` does not replace all other sources of information
 
-Ngoài chuỗi exception, có thể cần query, kiểu tham số, mã lỗi driver hoặc tên ràng buộc. Những thông tin này giúp phân biệt lỗi dữ liệu, mapping và hạ tầng.
+Beyond the exception chain, you may need the query, parameter types, driver error codes, or constraint names. These details help separate data errors, mapping errors, and infrastructure failures.
 
-Một helper chỉ trả về cause sâu nhất không thay cho việc lưu đầy đủ throwable. Nó có thể bỏ ngữ cảnh bean hoặc method được các wrapper giữ lại, cùng các nhánh suppressed quan trọng.
+A helper returning only the deepest root cause does not replace keeping the full throwable. It can discard bean or method context held by outer wrappers, as well as important `Suppressed` branches.
 
-## 9. Đọc lỗi reactive theo assembly và execution
+## 9. Read reactive errors by assembly and execution
 
-Trong reactive, nơi tạo pipeline và nơi thực thi có thể khác nhau. Stack tại thời điểm subscribe thường chứa nhiều operator hoặc frame driver mà chưa chỉ ra đoạn ứng dụng đã lắp ghép đường gây lỗi.
+In reactive code, where a pipeline is built and where it runs can differ. The stack at subscription time often contains many operator or driver frames without pointing to the application code that assembled the failing path.
 
-Có thể bổ sung checkpoint có ý nghĩa:
+You can add meaningful checkpoints:
 
 ```java
 Mono<Customer> result = reactiveRepository.findByEmail(email)
         .checkpoint("customer lookup: findByEmail");
 ```
 
-Đoạn này giả định repository reactive trả `Mono<Customer>` và store hỗ trợ method tương ứng. Checkpoint là dấu mốc quan sát, không tự sửa query, mở transaction hoặc kích hoạt subscription.
+This snippet assumes the reactive repository returns `Mono<Customer>` and the store supports the method. A checkpoint is an observation marker; it does not fix queries, open transactions, or trigger subscription by itself.
 
-Tài liệu [Debugging Reactor](https://projectreactor.io/docs/core/release/reference/debugging.html) giải thích assembly traceback, thông tin suppressed và checkpoint. Các chế độ ghi lại stack toàn cục có chi phí riêng; nên chọn cách thu thập thông tin theo mục tiêu chẩn đoán thay vì bật mọi cơ chế mặc định.
+[Debugging Reactor](https://projectreactor.io/docs/core/release/reference/debugging.html) explains assembly tracebacks, suppressed info, and checkpoints. Global stack-capture modes carry their own overhead; choose instrumentation matching your diagnostic goal rather than turning on every heavy mode by default.
 
-### 9.1. Không tái hiện lỗi lazy bằng cách chỉ tạo publisher
+### 9.1. Do not reproduce lazy errors merely by creating a publisher
 
-Một ca test reactive phải subscribe và quan sát tín hiệu kết thúc hoặc lỗi, chẳng hạn bằng công cụ test reactive thích hợp. Chỉ assertion publisher khác null chưa làm công việc dữ liệu thực thi.
+A reactive test must subscribe and observe terminal or error signals, such as with an appropriate reactive test utility. Asserting only that the publisher is non-null does not execute the data work.
 
-Đừng gọi `.subscribe()` rồi assertion ngay ở dòng sau, vì lỗi có thể xuất hiện sau khi test đã đi qua assertion. Cần để công cụ test chờ và kiểm tra đúng tín hiệu.
+Do not call `.subscribe()` and assert immediately on the next line, because the error may emit after the test has already passed the assertion. Let the test tool await and verify the exact signal.
 
-### 9.2. Không quy lỗi theo tên luồng
+### 9.2. Do not blame thread names
 
-Lỗi chạy trên một luồng driver khác không tự chứng minh transaction hoặc context bị mất. Với transaction reactive, phải xét pipeline, Reactor Context và thành phần truy cập dữ liệu thực sự tham gia.
+An error executing on another driver thread does not by itself prove transactions or context were lost. For reactive transactions, inspect the pipeline, Reactor `Context`, and the actual data-access components involved.
 
-Khi rút gọn, giữ lại operator có thể thay đổi hình dạng lỗi hoặc vòng đời như retry, timeout, take, single và các nhánh subscription riêng, nếu chúng liên quan hiện tượng.
+When minimizing, preserve operators that can alter error shapes or lifecycles such as `retry`, `timeout`, `take`, `single`, and separate subscription branches if relevant to the symptom.
 
-### 9.3. Suppressed có thể chứa thông tin lắp ghép hữu ích
+### 9.3. `Suppressed` can hold useful assembly clues
 
-Trong traceback của Reactor, suppressed có thể chứa dấu vết nơi lắp ghép hoặc nơi lỗi được quan sát, không chỉ một lỗi đóng tài nguyên. Đọc tên và nội dung nhánh trước khi quyết định bỏ nó khỏi bản chẩn đoán.
+In Reactor tracebacks, `Suppressed` can contain the assembly trace or observation site, not merely a resource-closing error. Read the branch names and contents before deciding to omit them from diagnostics.
 
-## 10. Phân loại theo giai đoạn để tránh sửa sai tầng
+## 10. Classify by stage to avoid fixing the wrong layer
 
-| Giai đoạn hoặc dấu hiệu | Hướng điều tra thường phù hợp |
+| Stage or symptom | Usually appropriate investigation direction |
 | --- | --- |
-| Tạo repository metadata | Domain, ID generic, base interface và NoRepositoryBean |
-| Gắn repository với store | Module factory, phạm vi discovery và annotation mapping |
-| Tạo query | Tên property, lookup strategy, query khai báo và custom fragment |
-| Bind tham số hoặc gọi method | Kiểu ID, kiểu tham số, null và overload thực sự được gọi |
-| Mapping kết quả | DTO constructor, alias, kiểu cột, null và projection |
-| Thực thi driver | Query thật, schema, connection và lỗi hệ lưu trữ |
-| Flush hoặc commit | Ràng buộc, version, transaction manager và trạng thái transaction |
-| Kết quả đơn nhưng dữ liệu nhiều | Cardinality của query và dữ liệu fixture |
-| Reactive chỉ lỗi khi subscribe | Pipeline, terminal signal, context và assembly site |
-| Sau commit hoặc bất đồng bộ | Callback, outbox, tác vụ nền và trạng thái đã lưu |
+| Building repository metadata | Domain, ID generics, base interfaces, and `NoRepositoryBean` |
+| Binding repository to store | Module factory, discovery scope, and mapping annotations |
+| Query creation | Property names, lookup strategy, declared queries, and custom fragments |
+| Parameter binding or method call | ID type, parameter types, nulls, and actual overload invoked |
+| Result mapping | DTO constructor, aliases, column types, nulls, and projections |
+| Driver execution | Actual query, schema, connection, and datastore errors |
+| Flush or commit | Constraints, versions, transaction manager, and transaction state |
+| Single result expected, multiple rows returned | Query cardinality and fixture data |
+| Reactive fails only on subscribe | Pipeline, terminal signal, context, and assembly site |
+| Post-commit or asynchronous | Callbacks, outbox, background tasks, and persisted state |
 
-Bảng này tạo hướng kiểm tra, không dùng tên exception để suy đoán chắc chắn mọi nguyên nhân. Ví dụ lỗi mapping có thể bị bọc trong một lỗi tạo bean hoặc lỗi thực thi tùy thời điểm framework phát hiện.
+This table guides investigation rather than mapping exception names one-to-one to root causes. For example, a mapping error can be wrapped in a bean creation error or execution error depending on when the framework detects it.
 
-## 11. Kiểm chứng giả thuyết bằng một thay đổi có mục tiêu
+## 11. Verify hypotheses with one targeted change
 
-Mỗi lần sửa nên gắn với một dự đoán:
-
-```text
-Giả thuyết:
-    Method dùng property emali không tồn tại.
-
-Thay đổi:
-    Đổi sang email, giữ nguyên phần còn lại liên quan.
-
-Dự đoán:
-    Lỗi PropertyReferenceException tại bước tạo query không còn.
-    Repository thật khởi tạo được và query tìm đúng fixture.
-```
-
-Nếu lỗi chuyển thành sai cardinality vì dữ liệu có hai email giống nhau, đó là bước tiếp theo cần giải thích. Không coi một loại lỗi mới là cùng nguyên nhân đã được chứng minh.
-
-### 11.1. Sau sửa, kiểm tra cả hành vi thành công
-
-Một ca chỉ xác nhận không còn exception có thể bỏ sót việc query bị bỏ qua hoặc một bean bị loại khỏi discovery. Cần thêm quan sát theo hợp đồng: đúng bản ghi, đúng trạng thái sau commit hoặc đúng fragment được gọi.
-
-Ví dụ loại bỏ repository khỏi scan làm ứng dụng không còn lỗi parse ở startup nhưng cũng không còn bean cần dùng; đó không phải kết quả thành công cho cùng yêu cầu.
-
-### 11.2. Giữ ca hồi quy ở phạm vi phù hợp
-
-Nếu lỗi là cấu trúc generic, một kiểm tra metadata nhỏ có thể giữ bài học ở đúng tầng. Nếu lỗi phụ thuộc database hoặc commit, cần ca tích hợp giữ các điều kiện đó.
-
-Không đưa toàn bộ ứng dụng trở lại vào mọi test chỉ để bảo đảm “đủ thật”, và cũng không dùng một unit test thuần Java để tuyên bố đã kiểm chứng một tính năng riêng của store.
-
-## 12. Một báo cáo tái hiện người khác có thể dùng
-
-Một báo cáo ngắn nhưng đủ context có thể gồm:
+Every edit should tie to a prediction:
 
 ```text
-Mục tiêu:
-    Repository cần tìm khách hàng theo email.
+Hypothesis:
+    The method uses nonexistent property emali.
 
-Kỳ vọng:
-    Context khởi tạo, method truy vấn theo property email.
+Change:
+    Change to email while keeping everything else relevant unchanged.
 
-Thực tế:
-    Tạo repository thất bại; cause liên quan là lỗi property emali.
-
-Bước kích hoạt:
-    Khởi tạo cấu hình store chứa đúng repository đó.
-
-Thành phần tối thiểu:
-    Domain Customer có email, repository có findByEmali,
-    cấu hình store và bộ phiên bản đang tái hiện.
-
-Dữ liệu cần thiết:
-    Không cần bản ghi nghiệp vụ để biểu hiện lỗi parse này.
-
-Đã loại trừ:
-    Controller và tác vụ nền không ảnh hưởng hiện tượng trong bản rút gọn.
-
-Bằng chứng:
-    Chuỗi cause đầy đủ liên quan, repository method và domain thật.
-
-Thay đổi đã thử:
-    Đổi emali thành email; kiểm tra lại khởi tạo và kết quả query.
+Prediction:
+    PropertyReferenceException during query creation disappears.
+    The real repository initializes and the query finds the right fixture.
 ```
 
-Với lỗi khác, thay thông tin theo đúng hiện tượng thay vì dùng nguyên mẫu rồi bỏ qua transaction, dữ liệu hoặc operator cần thiết.
+If the error shifts to wrong cardinality because data contains two identical emails, that is the next step to explain. Do not treat a new error class as the same already-proven cause.
 
-Một quy trình chẩn đoán hiệu quả giữ được ba mối liên hệ: thao tác nào gây lỗi, hạ tầng nào phát hiện lỗi và cấu hình hoặc dữ liệu nào tạo ra điều kiện đó. Stack trace giúp lần qua các lớp; ca tái hiện tối thiểu giúp kiểm chứng suy luận. Khi hai phần hỗ trợ nhau, việc sửa repository trở nên có bằng chứng và ít phụ thuộc vào phỏng đoán hơn.
+### 11.1. After fixing, verify successful behavior too
+
+A check verifying only that no exception occurred can miss a query being skipped or a bean dropped from discovery. Add contract observations: right records, right post-commit state, or right fragment invoked.
+
+For example, excluding a repository from scanning stops the startup parse error yet leaves the application without the needed bean; that is not a successful fix for the same requirement.
+
+### 11.2. Keep regression tests in the right scope
+
+If the bug is generic structure, a small metadata check keeps the lesson at the right layer. If the bug depends on the database or commit, keep an integration test preserving those conditions.
+
+Do not pull the entire application into every test just to feel "real enough," and do not use a pure Java unit test to claim you verified a store-specific feature.
+
+## 12. A reproduction report others can use
+
+A concise report with full context might include:
+
+```text
+Goal:
+    Repository needs to find customers by email.
+
+Expected:
+    Context initializes; method queries by email property.
+
+Actual:
+    Repository creation fails; relevant cause is property error on emali.
+
+Trigger step:
+    Initialize store configuration containing that exact repository.
+
+Minimal components:
+    Customer domain with email, repository with findByEmali,
+    store configuration, and reproducing version set.
+
+Required data:
+    No business records needed to surface this parse error.
+
+Excluded:
+    Controllers and background tasks do not affect the symptom in the reduced case.
+
+Evidence:
+    Full relevant cause chain, repository method, and real domain.
+
+Attempted change:
+    Rename emali to email; re-verify initialization and query results.
+```
+
+For another error, fill in details matching that symptom rather than reusing a template and omitting essential transactions, data, or operators.
+
+An effective diagnostic workflow maintains three links: which operation triggered the failure, which infrastructure layer detected it, and which configuration or data produced that condition. Stack traces help traverse the layers; minimal reproductions verify reasoning. When both reinforce each other, repository fixes become evidence-driven and far less reliant on guesswork.

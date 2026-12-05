@@ -1,149 +1,149 @@
-# Quản lý thay đổi ConfigMap và Secret qua quy trình GitOps
+# Managing ConfigMap and Secret Changes via GitOps Workflows
 
-Trong chương **Vận hành cấu hình** của module **SPRING_CLOUD_KUBERNETES**, bài học này xây dựng một quy trình đưa thay đổi cấu hình từ Git đến trạng thái đang phục vụ của ứng dụng Spring. Quy trình phải trả lời được bốn câu hỏi: ai đã thay đổi, hệ thống đã áp dụng bản nào, ứng dụng thực sự dùng giá trị nào và có thể quay lại trạng thái an toàn bằng cách nào.
+In the **Configuration Operations** chapter of the **SPRING_CLOUD_KUBERNETES** module, this lesson builds a workflow to take configuration changes from Git to the live serving state of a Spring application. The workflow must answer four questions: who made the change, which version the system applied, what values the application is actually using, and how to return to a safe state.
 
-Spring Cloud Kubernetes hỗ trợ đọc cấu hình và nhận thông báo thay đổi; GitOps cung cấp cơ chế quản lý trạng thái mong muốn và đồng bộ tài nguyên. Cần nối hai cơ chế bằng một chính sách vận hành rõ ràng, thay vì giả định rằng merge một pull request đồng nghĩa mọi Pod đã nạp cấu hình mới.
+Spring Cloud Kubernetes supports reading configuration and receiving change notifications; GitOps provides the mechanism for managing desired state and synchronizing resources. These two mechanisms must be connected through an explicit operational policy, rather than assuming that merging a pull request means every Pod has loaded the new configuration.
 
-## 1. Tình huống và kết quả cần đạt
+## 1. Scenario and Target Outcomes
 
-Giả sử dịch vụ `orders` chạy ba replica trong namespace `payments`. Bản hiện tại dùng ConfigMap `orders-config-r41`, Secret `orders-db-cred-r11` và image ứng dụng đã được kiểm chứng.
+Suppose the `orders` service runs three replicas in the `payments` namespace. The current release uses ConfigMap `orders-config-r41`, Secret `orders-db-cred-r11`, and a verified application image.
 
-Đội vận hành muốn:
+The operations team wants to:
 
-- Đổi timeout gọi `inventory` từ hai giây xuống 1.500 mili giây.
-- Giữ giới hạn kích thước trang ở mức 100 phần tử.
-- Chuyển sang credential cơ sở dữ liệu phiên bản `cred-r12`.
-- Thử ở staging trước khi đưa sang production.
-- Có bằng chứng từng replica đã chuyển đổi và giữ được đường rollback trong thời gian đã định.
+- Change the `inventory` call timeout from two seconds down to 1,500 milliseconds.
+- Keep the page size limit at 100 items.
+- Switch to database credential version `cred-r12`.
+- Test in staging before promoting to production.
+- Have evidence that each replica has transitioned and preserve a rollback path for a defined period.
 
-Thay đổi sẽ tạo ConfigMap `orders-config-r42` và Secret `orders-db-cred-r12`, sau đó chuyển tham chiếu của Deployment. Credential thật không xuất hiện trong nội dung bài học hoặc các manifest minh họa dạng rõ.
+The change will create ConfigMap `orders-config-r42` and Secret `orders-db-cred-r12`, then switch the Deployment references. Real credentials do not appear in the lesson text or plaintext example manifests.
 
-Sau bài học, bạn có thể thiết kế pull request cấu hình, bảo vệ Secret trong Git, lựa chọn rollout hoặc refresh, theo dõi các giai đoạn hội tụ và xử lý rollback mà không để controller ghi đè ngược lại thao tác sửa nóng.
+After this lesson, you will be able to design a configuration pull request, protect Secrets in Git, choose between rollout or refresh, track convergence stages, and handle rollbacks without letting the controller overwrite emergency hotfixes.
 
-## 2. GitOps quản lý trạng thái nào?
+## 2. Which State Does GitOps Manage?
 
-OpenGitOps mô tả các nguyên tắc: trạng thái mong muốn được khai báo, có phiên bản và lịch sử, được agent tự động lấy về, rồi liên tục đối chiếu với trạng thái thực tế. [OpenGitOps: GitOps Principles](https://opengitops.dev/).
+OpenGitOps describes the principles: desired state is declarative, versioned and immutable, pulled automatically by agents, and continuously reconciled against actual state. [OpenGitOps: GitOps Principles](https://opengitops.dev/).
 
-Một luồng triển khai cấu hình điển hình:
+A typical configuration delivery flow:
 
 ```mermaid
 flowchart LR
-    A[Pull request] --> B[Kiểm tra và review]
-    B --> C[Revision Git được chấp nhận]
+    A[Pull request] --> B[Checks and review]
+    B --> C[Approved Git revision]
     C --> D[GitOps controller]
     D --> E[ConfigMap, Secret, Deployment]
-    E --> F[Rollout hoặc refresh]
-    F --> G[Cấu hình đang có hiệu lực]
-    G --> H[Quan sát và xác nhận]
+    E --> F[Rollout or refresh]
+    F --> G[Effective configuration]
+    G --> H[Observation and verification]
 ```
 
-Có ít nhất ba lớp trạng thái cần theo dõi riêng:
+There are at least three state layers that must be tracked separately:
 
-| Lớp | Ví dụ trong tình huống | Bằng chứng cần có |
+| Layer | Example in scenario | Required evidence |
 | --- | --- | --- |
-| Trạng thái khai báo | Revision Git chứa cấu hình `cfg-r42` | Commit, review và artifact render được chọn |
-| Trạng thái tài nguyên | ConfigMap/Secret tồn tại; Deployment tham chiếu bản mới | Trạng thái reconcile, object và Pod template |
-| Trạng thái ứng dụng | Tiến trình dùng timeout 1.500 ms và credential mới | Quan sát cấu hình không nhạy cảm, kiểm tra chức năng và kết nối mới |
+| Declarative state | Git revision containing `cfg-r42` configuration | Commit, review, and selected rendered artifacts |
+| Resource state | ConfigMap/Secret exist; Deployment references the new version | Reconcile status, objects, and Pod template |
+| Application state | Process uses 1,500 ms timeout and new credentials | Non-sensitive configuration observation, functional checks, and new connections |
 
-Controller đồng bộ thành công không tự chứng minh một connection pool đã thay credential hoặc mọi bean đã được tạo lại. Ngược lại, một Pod báo Ready cũng không tự chứng minh nó dùng đúng nguồn cấu hình nếu một biến môi trường cũ vẫn ghi đè giá trị mong muốn.
+A controller reporting a successful sync does not by itself prove that a connection pool has swapped credentials or that all beans have been recreated. Conversely, a Pod reporting Ready does not by itself prove it is using the intended configuration source if an old environment variable still overrides the desired value.
 
-### Trách nhiệm của các chủ thể
+### Responsibilities of Each Actor
 
-| Chủ thể | Trách nhiệm trong quy trình |
+| Actor | Responsibility in the workflow |
 | --- | --- |
-| Người sửa cấu hình | Nêu mục đích, phạm vi ảnh hưởng, cách xác minh và đường rollback |
-| Reviewer | Kiểm tra hợp đồng cấu hình, tính tương thích, quyền và kế hoạch áp dụng |
-| CI | Kiểm tra cú pháp, render, chính sách, rò rỉ bí mật và các điều kiện có thể tự động hóa |
-| GitOps controller | Lấy revision được phép, giải mã hoặc điều phối nguồn bí mật theo thiết kế, áp dụng và đối chiếu tài nguyên |
-| Ứng dụng/controller refresh | Nạp cấu hình, kiểm tra hợp lệ và chuyển sang trạng thái sử dụng được |
-| Người vận hành | Quan sát hội tụ, dừng phát hành khi không đạt và thực hiện quy trình phục hồi |
+| Configuration author | State the purpose, blast radius, verification method, and rollback path |
+| Reviewer | Verify the configuration contract, compatibility, permissions, and rollout plan |
+| CI | Validate syntax, rendering, policies, secret leaks, and automatable conditions |
+| GitOps controller | Fetch the authorized revision, decrypt or orchestrate secret sources per design, apply and reconcile resources |
+| Application/refresh controller | Load configuration, validate it, and transition to a usable state |
+| Operator | Monitor convergence, halt release when criteria fail, and execute recovery procedures |
 
-Không để pipeline CI, GitOps controller và một công cụ quản lý khác cùng ghi các trường cấu hình của một object mà không có hợp đồng sở hữu. Một tài nguyên cần có chủ thể quản lý rõ ràng; controller tạo Secret từ kho ngoài cũng là một chủ thể trong chuỗi này.
+Do not let a CI pipeline, a GitOps controller, and another management tool write to the same configuration fields of an object without a clear ownership contract. Every resource needs a clear managing actor; a controller creating Secrets from an external store is also an actor in this chain.
 
-## 3. Phân loại ConfigMap, Secret và dữ liệu được lưu trong Git
+## 3. Classifying ConfigMaps, Secrets, and Data Stored in Git
 
-ConfigMap phù hợp cho dữ liệu cấu hình không bí mật. Secret dành cho dữ liệu nhạy cảm nhưng base64 trong trường `data` chỉ là cách biểu diễn, không phải mã hóa bảo mật. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/), [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+ConfigMaps are suited for non-secret configuration data. Secrets are intended for sensitive data, though base64 in the `data` field is only an encoding representation, not cryptographic encryption. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/), [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Ví dụ phân loại cho `orders`:
+Classification example for `orders`:
 
-| Thông tin | Nơi khai báo trong thiết kế |
+| Information | Where declared in design |
 | --- | --- |
-| Timeout, giới hạn trang, phiên bản schema | ConfigMap được review trong Git |
-| Username/password cơ sở dữ liệu | Secret đã mã hóa hoặc tham chiếu tới kho bí mật |
-| Tham chiếu ConfigMap/Secret của Pod | Deployment trong Git |
-| Khóa riêng để giải mã Secret | Cơ chế cấp phát/bootstrap an toàn ngoài nội dung Git dạng rõ |
-| Phiên bản credential và quyết định thu hồi | Metadata vận hành và lịch sử ở hệ thống có thẩm quyền |
-| Giá trị cấu hình có hiệu lực trên từng replica | Dữ liệu quan sát phù hợp; không công khai credential |
+| Timeout, page limit, schema version | Reviewed ConfigMap in Git |
+| Database username/password | Encrypted Secret or reference to a secret store |
+| Pod's ConfigMap/Secret references | Deployment in Git |
+| Private key for decrypting Secrets | Secure provisioning/bootstrap mechanism outside plaintext Git |
+| Credential version and revocation decision | Operational metadata and history in an authoritative system |
+| Effective configuration values per replica | Appropriate observability data; do not expose credentials |
 
-Không đặt credential bên trong URL datasource, annotation mô tả thay đổi hoặc nội dung pull request. Cũng cần kiểm tra log CI, artifact render, file tạm và cache của công cụ, vì các kênh này có thể lộ dữ liệu dù file cuối cùng trong Git đã mã hóa.
+Do not place credentials inside datasource URLs, change-description annotations, or pull request content. Also inspect CI logs, rendered artifacts, temporary files, and tool caches, as these channels can leak data even when the final file in Git is encrypted.
 
-### Hai lựa chọn chính cho Secret
+### Two Main Options for Secrets
 
-| Lựa chọn | Git chứa gì? | Thành phần cần được bảo vệ |
+| Option | What does Git contain? | Components that must be protected |
 | --- | --- | --- |
-| Secret mã hóa bằng SOPS | Manifest với các trường nhạy cảm đã mã hóa và metadata SOPS | Khóa/KMS, quyền giải mã, controller và đường xử lý bản rõ |
-| Secret lấy từ kho ngoài | Khai báo nguồn, phiên bản và đích đồng bộ | Danh tính provider/controller, quyền nguồn ngoài và vòng đời Secret đích |
+| SOPS-encrypted Secret | Manifest with encrypted sensitive fields and SOPS metadata | Keys/KMS, decryption permissions, controller, and plaintext handling paths |
+| Secret fetched from external store | Source declaration, version, and sync target | Provider/controller identity, external store permissions, and target Secret lifecycle |
 
-Flux hỗ trợ giải mã manifest SOPS trong quá trình reconcile. Khóa giải mã cần được cấp cho môi trường triển khai theo cơ chế phù hợp; không commit khóa riêng cạnh ciphertext. [Flux: Manage Kubernetes secrets with SOPS](https://fluxcd.io/flux/guides/mozilla-sops/).
+Flux supports decrypting SOPS manifests during reconciliation. The decryption key must be provisioned to the deployment environment via an appropriate mechanism; never commit the private key alongside the ciphertext. [Flux: Manage Kubernetes secrets with SOPS](https://fluxcd.io/flux/guides/mozilla-sops/).
 
-Với External Secrets Operator, khai báo `ExternalSecret` mô tả việc lấy dữ liệu ở provider và tạo Secret đích. Chính sách refresh và tham chiếu phiên bản ảnh hưởng đến thời điểm dữ liệu thay đổi. [External Secrets Operator: ExternalSecret](https://external-secrets.io/latest/api/externalsecret/).
+With External Secrets Operator, an `ExternalSecret` declaration describes fetching data from a provider and creating the target Secret. Refresh policies and version references affect when the data changes. [External Secrets Operator: ExternalSecret](https://external-secrets.io/latest/api/externalsecret/).
 
-Nếu nguồn ngoài trỏ tới một giá trị “mới nhất” có thể thay đổi, cùng một commit Git chưa chắc tái tạo cùng credential sau một thời gian. Muốn truy vết đầy đủ, cần ghi nhận phiên bản nguồn thực tế và dùng tham chiếu phiên bản cố định khi provider và yêu cầu nghiệp vụ cho phép.
+If an external source points to a mutable "latest" value, the same Git commit may not reproduce the same credentials over time. For full traceability, record the actual source version and use pinned version references when the provider and business requirements allow.
 
-Không vừa để GitOps quản lý trực tiếp trường `data` của Secret đích, vừa để một operator khác ghi đè các trường đó. Khi chọn nguồn ngoài, GitOps thường quản lý khai báo nguồn; operator chịu trách nhiệm tạo/cập nhật Secret đích theo hợp đồng đã chọn.
+Do not let GitOps directly manage the `data` field of a target Secret while another operator overwrites those same fields. When using an external store, GitOps typically manages the source declaration; the operator is responsible for creating/updating the target Secret according to the chosen contract.
 
-## 4. Chọn cách áp dụng trước khi mở pull request
+## 4. Choosing the Application Strategy Before Opening a Pull Request
 
-Có hai mô hình thường dùng:
+Two patterns are commonly used:
 
-| Mô hình | Cách áp dụng | Đổi lại điều gì? |
+| Pattern | How it is applied | Trade-offs |
 | --- | --- | --- |
-| Tài nguyên có phiên bản, nạp lúc khởi động | Tạo tên mới và đổi Pod template để rollout | Dễ xác định bộ cấu hình theo Pod; cần quản lý thời gian rollout và lưu bản cũ |
-| Tài nguyên tên ổn định, cập nhật động | Sửa dữ liệu rồi kích hoạt cơ chế refresh đã kiểm chứng | Có thể cập nhật nhanh; phải quản lý độ trễ, bean được nạp lại và trạng thái không đồng nhất |
+| Versioned resources, loaded at startup | Create a new name and update the Pod template to roll out | Easy to identify configuration set per Pod; requires managing rollout time and retaining old versions |
+| Stable-name resources, dynamic updates | Modify data then trigger a verified refresh mechanism | Can update quickly; requires managing latency, reloaded beans, and heterogeneous state |
 
-Bài thực hành chính chọn mô hình thứ nhất. Không bật thêm refresh chỉ vì trong classpath có Spring Cloud Kubernetes.
+The primary lab chooses the first pattern. Do not enable refresh simply because Spring Cloud Kubernetes is on the classpath.
 
-Kubernetes chỉ khởi tạo rollout của Deployment khi Pod template thay đổi. Sửa dữ liệu của một ConfigMap được tham chiếu bằng tên cũ không tự làm Pod template đổi. Đổi `configMap.name`, `secret.secretName` hoặc annotation nằm dưới `spec.template.metadata` là các cách tạo thay đổi ở template. [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
+Kubernetes only initiates a Deployment rollout when the Pod template changes. Modifying the data of a ConfigMap referenced by its existing name does not automatically change the Pod template. Changing `configMap.name`, `secret.secretName`, or an annotation under `spec.template.metadata` are ways to mutate the template. [Kubernetes: Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/).
 
-Một annotation ở `metadata.annotations` của Deployment, nằm ngoài `spec.template`, không có tác dụng tương đương. Với checksum, giá trị checksum phải được công cụ tính từ nội dung có liên quan và đặt trong Pod template; Kubernetes không tự hiểu một annotation bất kỳ là yêu cầu theo dõi ConfigMap.
+An annotation in the Deployment's `metadata.annotations`, outside `spec.template`, does not have the same effect. For checksums, the checksum value must be computed by tooling from the relevant content and placed in the Pod template; Kubernetes does not automatically interpret an arbitrary annotation as a request to watch a ConfigMap.
 
-Nếu checksum tính từ Secret, xem lại nguy cơ lộ thông tin qua digest của dữ liệu có không gian đoán nhỏ và qua log render. Trong ví dụ, dùng tên/nhãn phiên bản credential không chứa giá trị bí mật.
+If computing a checksum from a Secret, review the risk of information leakage through digests of low-entropy data and through render logs. In this example, use a credential version name/label that contains no secret values.
 
-## 5. Thiết kế một bộ cấu hình có thể quay lại
+## 5. Designing a Rollback-Capable Configuration Set
 
-Không chỉ gán một số phiên bản cho ứng dụng. Cần nhận diện bộ thay đổi đang phát hành:
+Do not assign only a single version number for the application. Identify the full release bundle:
 
 ```text
-image:             orders 1.4.2 đã được kiểm chứng
-config revision:   cfg-r42
-ConfigMap:         payments/orders-config-r42
+image:               verified orders 1.4.2
+config revision:     cfg-r42
+ConfigMap:           payments/orders-config-r42
 credential revision: cred-r12
-Secret:            payments/orders-db-cred-r12
-Git revision:      commit được controller quan sát
-schema cấu hình:   phiên bản 1
+Secret:              payments/orders-db-cred-r12
+Git revision:        commit observed by the controller
+config schema:       version 1
 ```
 
-`cfg-r42` và `cred-r12` là các nhãn phiên bản do đội ứng dụng quy định, không phải giá trị Kubernetes tự sinh. `resourceVersion` của Kubernetes cũng không thay thế phiên bản phát hành hoặc commit Git.
+`cfg-r42` and `cred-r12` are version labels defined by the application team, not values auto-generated by Kubernetes. Kubernetes `resourceVersion` also does not replace a release version or Git commit.
 
-Giữ riêng phiên bản cấu hình và credential để có thể đánh giá rollback độc lập. Khi chỉ timeout có vấn đề, có thể đưa cấu hình trở lại bản trước nhưng vẫn giữ credential mới đã được xoay vòng thành công.
+Keep configuration and credential versions separate so rollback can be evaluated independently. When only the timeout has an issue, you can revert the configuration to the previous version while keeping the newly rotated credentials that succeeded.
 
-### Giữ bản cũ là một phần của desired state
+### Keeping Old Versions as Part of Desired State
 
-Nếu bật prune, việc bỏ manifest cũ khỏi tập tài nguyên render có thể khiến controller xóa tài nguyên đó. Giữ lịch sử trong Git không đồng nghĩa bản cũ vẫn tồn tại để Pod rollback sử dụng. [Flux: Kustomization, prune](https://fluxcd.io/flux/components/kustomize/kustomizations/#prune).
+If pruning is enabled, removing an old manifest from the rendered resource set can cause the controller to delete that resource. Keeping history in Git does not mean the old resource still exists in the cluster for a rollback Pod to use. [Flux: Kustomization, prune](https://fluxcd.io/flux/components/kustomize/kustomizations/#prune).
 
-Quy trình chuyển đổi được chia thành ba giai đoạn:
+The transition workflow is divided into three phases:
 
-1. **Chuẩn bị:** thêm ConfigMap/Secret mới và giữ bản cũ trong tập desired state; xác nhận tài nguyên mới sẵn sàng.
-2. **Chuyển tham chiếu:** đổi Deployment sang bộ được chọn; quan sát rollout và chức năng.
-3. **Thu dọn:** chỉ bỏ bản cũ sau khi hết cửa sổ rollback, không còn người dùng liên quan và chính sách credential cho phép.
+1. **Prepare:** add the new ConfigMap/Secret and keep the old versions in desired state; confirm the new resources are ready.
+2. **Switch references:** update the Deployment to the selected set; monitor the rollout and functionality.
+3. **Clean up:** remove old versions only after the rollback window has closed, no relevant consumers remain, and the credential policy permits it.
 
-Ba giai đoạn có thể được biểu diễn bằng các pull request/đợt đồng bộ riêng. Nếu dùng một đợt phát hành tự động, cần có các bước chờ và kiểm tra tương đương. Một commit chứa nhiều object không tạo ra một giao dịch nguyên tử trên toàn cluster.
+These three phases can be represented as separate pull requests/sync batches. If using a single automated release pipeline, equivalent wait steps and checks must exist. A single commit containing multiple objects does not create an atomic transaction across the cluster.
 
-## 6. Ví dụ rollout với ConfigMap và Secret có phiên bản
+## 6. Rollout Example with Versioned ConfigMap and Secret
 
-Ví dụ dùng Spring Boot Config Data và Secret volume. Ứng dụng gọi các dịch vụ qua DNS Service; các tính năng truy cập Kubernetes API không cần thiết được tắt trong mẫu nền. Image đã có Actuator, datasource phù hợp và hỗ trợ chạy bằng UID/GID được chọn. Thay image minh họa bằng bản đã kiểm chứng; trong quy trình phát hành thật, ưu tiên tham chiếu image theo digest được quản lý.
+The example uses Spring Boot Config Data and a Secret volume. The application calls services via Service DNS; unnecessary Kubernetes API access features are disabled in the baseline template. The image already includes Actuator, an appropriate datasource, and supports running with the selected UID/GID. Replace the illustrative image with a verified build; in real release pipelines, prefer referencing images by managed digest.
 
-### 6.1. ConfigMap mới
+### 6.1. New ConfigMap
 
 ```yaml
 apiVersion: v1
@@ -176,15 +176,15 @@ data:
             enabled: false
 ```
 
-`immutable: true` không cho sửa nội dung dữ liệu của object này sau khi tạo; muốn đổi cấu hình, tạo tên phiên bản mới rồi đổi tham chiếu. Không bật chế độ thay thế cưỡng bức chỉ để ghi dữ liệu mới lên một tên được tuyên bố bất biến. [Kubernetes: Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
+`immutable: true` prevents modifying this object's data content after creation; to change configuration, create a new versioned name and update the reference. Do not enable forced replacement just to overwrite data on a name declared immutable. [Kubernetes: Immutable ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/#immutable-configmaps).
 
-Các thuộc tính `orders.*` là hợp đồng do ứng dụng của bài học định nghĩa. Chúng không phải thuộc tính tích hợp sẵn của Spring Cloud Kubernetes.
+The `orders.*` properties are a contract defined by this lesson's application. They are not built-in properties of Spring Cloud Kubernetes.
 
-### 6.2. Secret mới và tham chiếu trong Deployment
+### 6.2. New Secret and Deployment References
 
-Tệp Secret mã hóa được tạo bằng công cụ của đội vận hành. Trước bước mã hóa, cấu trúc mục tiêu là Secret `orders-db-cred-r12` trong `payments`, loại `Opaque`, có `immutable: true` và hai key `username`, `password` trong `data`. Không đưa bản rõ hoặc bản base64 chưa mã hóa vào Git.
+The encrypted Secret file is generated using the operations team's tooling. Before the encryption step, the target structure is Secret `orders-db-cred-r12` in `payments`, type `Opaque`, with `immutable: true` and two keys `username`, `password` in `data`. Never commit plaintext or unencrypted base64 to Git.
 
-ServiceAccount và Deployment minh họa:
+Illustrative ServiceAccount and Deployment:
 
 ```yaml
 apiVersion: v1
@@ -270,19 +270,19 @@ spec:
                 path: spring.datasource.password
 ```
 
-Secret được chiếu thành hai file có tên trùng với thuộc tính datasource. `configtree:` ánh xạ file thành thuộc tính; import file YAML và import cây thư mục là hai cơ chế khác nhau của Spring Boot. Không dùng `optional:` ở đây vì cấu hình và credential là đầu vào bắt buộc. [Spring Boot: Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+The Secret is projected into two files named after the datasource properties. `configtree:` maps files to properties; importing a YAML file and importing a directory tree are two distinct Spring Boot mechanisms. Do not use `optional:` here because configuration and credentials are required inputs. [Spring Boot: Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Quyền nhóm của volume và khả năng chạy bằng UID/GID trong image phải được kiểm chứng. `0440` là số octal trong YAML. Mẫu không dùng `subPath`, và không cần quyền GET Secret của ServiceAccount chỉ để tiến trình đọc file đã mount.
+Volume group permissions and the ability to run with the UID/GID inside the image must be verified. `0440` is an octal number in YAML. The template does not use `subPath`, and the ServiceAccount does not need GET Secret permission merely for the process to read mounted files.
 
-`maxUnavailable: 0` không phải lời bảo đảm không gián đoạn trong mọi tình huống. Rollout còn cần tài nguyên cho Pod tăng thêm, readiness đáng tin cậy, khả năng tương thích và cơ chế kết thúc request phù hợp của ứng dụng. `revisionHistoryLimit` giữ lịch sử ReplicaSet; nó không giữ hộ các ConfigMap/Secret đã bị prune.
+`maxUnavailable: 0` is not a guarantee of zero downtime in every scenario. A rollout also requires cluster resources for surge Pods, reliable readiness probes, backward compatibility, and proper graceful request termination in the application. `revisionHistoryLimit` retains ReplicaSet history; it does not preserve ConfigMaps/Secrets that have been pruned.
 
-Nếu ứng dụng đang dùng DiscoveryClient hoặc Spring Cloud LoadBalancer có supplier cần Kubernetes API, giữ những tính năng cần thiết và cấp token/RBAC tương ứng. Nhận cấu hình qua volume không buộc phải tắt discovery; mẫu tắt vì tình huống nền không cần tính năng đó.
+If the application uses DiscoveryClient or Spring Cloud LoadBalancer with a supplier requiring the Kubernetes API, keep the needed features enabled and grant the corresponding token/RBAC. Receiving configuration via volumes does not force disabling discovery; the template disables it because the baseline scenario does not need that feature.
 
-## 7. Đưa Secret mã hóa vào chuỗi reconcile
+## 7. Integrating Encrypted Secrets into the Reconcile Chain
 
-Ví dụ chọn Flux với SOPS. Các cơ chế khác cần được cấu hình theo controller đã chọn; không đưa hai GitOps controller cùng quản lý các tài nguyên minh họa.
+The example uses Flux with SOPS. Other mechanisms must be configured according to the chosen controller; do not let two GitOps controllers simultaneously manage the illustrative resources.
 
-### 7.1. Cấu trúc repository minh họa
+### 7.1. Illustrative Repository Structure
 
 ```text
 .sops.yaml
@@ -298,9 +298,9 @@ clusters/
       orders-db-cred-r12.secret.yaml
 ```
 
-Các tệp `r41` và `cred-r11` là manifest còn được giữ từ bản phát hành trước. Hai Secret trong cây này đều là tệp đã mã hóa. Production có thư mục/overlay và chính sách khóa phù hợp với môi trường, không sao chép credential staging sang production chỉ để giữ diff giống nhau.
+The `r41` and `cred-r11` files are manifests retained from the previous release. Both Secrets in this tree are encrypted files. Production has its own directory/overlay and key policy appropriate for the environment; do not copy staging credentials to production just to keep diffs similar.
 
-Tệp Kustomize của ứng dụng:
+The application's Kustomize file:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -314,28 +314,28 @@ resources:
   - deployment.yaml
 ```
 
-Đây là cấu hình render của Kustomize, khác với custom resource `Kustomization` của Flux ở phần sau. Giữ hai tên API này tách bạch khi đọc lỗi và khi kiểm tra CI.
+This is a Kustomize rendering configuration, distinct from the Flux `Kustomization` custom resource shown later. Keep these two API names distinct when reading errors and during CI checks.
 
-### 7.2. Chính sách mã hóa
+### 7.2. Encryption Policy
 
-Một `.sops.yaml` minh họa:
+An illustrative `.sops.yaml`:
 
 ```yaml
 creation_rules:
   - path_regex: '.*\.secret\.yaml$'
     encrypted_regex: '^(data|stringData)$'
-    age: '<AGE_PUBLIC_RECIPIENT_CUA_MOI_TRUONG>'
+    age: '<ENVIRONMENT_AGE_PUBLIC_RECIPIENT>'
 ```
 
-Thay placeholder bằng public recipient thật của môi trường trước khi sử dụng. Khóa riêng không thuộc file này. Metadata và tên key có thể vẫn hiện rõ; tránh đặt thông tin nhạy cảm vào tên, annotation hoặc trường không được chính sách mã hóa bảo vệ.
+Replace the placeholder with the actual public recipient of the environment before use. Private keys do not belong in this file. Metadata and key names may remain visible; avoid placing sensitive information in names, annotations, or fields not protected by the encryption policy.
 
-Quy trình tạo Secret phải mã hóa dữ liệu trước khi đưa vào phần thay đổi được commit, đồng thời kiểm tra có metadata SOPS và các trường nhạy cảm đã ở dạng mã hóa. Không giả lập một chuỗi `ENC[...]` bằng cách gõ tay. Manifest được mã hóa là đầu vào của luồng giải mã, không phải manifest Secret có thể áp dụng trực tiếp bằng `kubectl apply`. [Flux: SOPS workflow](https://fluxcd.io/flux/guides/mozilla-sops/).
+The Secret creation workflow must encrypt data before committing changes, and verify that SOPS metadata is present and sensitive fields are encrypted. Never fabricate an `ENC[...]` string by hand. An encrypted manifest is input to the decryption pipeline, not a Secret manifest that can be applied directly via `kubectl apply`. [Flux: SOPS workflow](https://fluxcd.io/flux/guides/mozilla-sops/).
 
-Không để một pipeline render/giải mã ghi manifest bản rõ ra log hoặc artifact được chia sẻ. Việc chỉ che output ở bước cuối không sửa được dữ liệu đã bị công cụ phía trước in ra.
+Do not let a rendering/decryption pipeline print plaintext manifests to logs or shared artifacts. Masking output only at the final step does not fix data already printed by an earlier tool.
 
 ### 7.3. Flux Kustomization
 
-Giả định Flux đã được bootstrap, có `GitRepository` tên `platform-config` và khóa age được cấp an toàn qua Secret `sops-age` trong `flux-system`. Namespace `payments` và phạm vi quyền của controller đã được quản trị chuẩn bị.
+Assume Flux is bootstrapped, a `GitRepository` named `platform-config` exists, and the age key is securely provisioned via Secret `sops-age` in `flux-system`. The `payments` namespace and controller permission scope have been prepared by administrators.
 
 ```yaml
 apiVersion: kustomize.toolkit.fluxcd.io/v1
@@ -359,25 +359,25 @@ spec:
       name: sops-age
 ```
 
-Khai báo Flux này thuộc lớp quản lý của nền tảng, không nằm trong danh sách tài nguyên tự quản lý của thư mục ứng dụng phía trên. Khóa trong `sops-age` cần được quản lý và khôi phục qua quy trình bootstrap độc lập; không để việc khôi phục khóa phụ thuộc vào chính manifest chỉ có thể đọc bằng khóa đó.
+This Flux declaration belongs to the platform management layer, not in the self-managed resource list of the application directory above. The key in `sops-age` must be managed and recovered through an independent bootstrap procedure; do not make key recovery depend on the very manifest that can only be read with that key.
 
-Flux có thể chờ health của tài nguyên được reconcile; `wait` và `timeout` không thay thế kiểm tra nghiệp vụ. Nếu tách thành nhiều Kustomization, cần thiết kế dependencies và cách kiểm tra phiên bản của phụ thuộc; chỉ thấy một phụ thuộc Ready từ lần reconcile trước chưa đủ chứng minh nó đã ở phiên bản đang phát hành. [Flux: Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/).
+Flux can wait for the health of reconciled resources; `wait` and `timeout` do not replace business-level verification. When splitting into multiple Kustomizations, design dependencies and version checks for those dependencies; seeing a dependency Ready from a previous reconciliation does not prove it is already at the version being released. [Flux: Kustomization](https://fluxcd.io/flux/components/kustomize/kustomizations/).
 
-Trong Argo CD, sync phases/waves là cơ chế riêng để sắp thứ tự đồng bộ. Annotation `argocd.argoproj.io/sync-wave` không tạo tác dụng tương đương trên Flux. Thứ tự apply cũng không tự chứng minh một operator đã tạo xong Secret hoặc credential ở hệ thống ngoài đã sử dụng được. [Argo CD: Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
+In Argo CD, sync phases/waves are a separate mechanism for ordering synchronization. The `argocd.argoproj.io/sync-wave` annotation has no equivalent effect in Flux. Apply order also does not by itself prove an operator has finished creating a Secret or that credentials in an external system are usable. [Argo CD: Sync Phases and Waves](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-waves/).
 
-## 8. Kiểm tra hợp đồng cấu hình trước khi cấp lưu lượng
+## 8. Validating the Configuration Contract Before Serving Traffic
 
-Một hợp đồng nhỏ cho ví dụ:
+A small contract for the example:
 
-| Thuộc tính | Điều kiện chấp nhận do ứng dụng quy định |
+| Property | Acceptance condition defined by the application |
 | --- | --- |
-| `orders.schema-version` | Bằng 1 đối với image đang phát hành |
-| `orders.config-revision` | Có giá trị để truy vết |
-| `orders.max-page-size` | Từ 1 đến 200 |
-| `orders.inventory-timeout` | Từ 100 ms đến 5 giây |
-| Credential datasource | Có đủ và dùng được cho quyền runtime yêu cầu |
+| `orders.schema-version` | Equals 1 for the image being released |
+| `orders.config-revision` | Non-blank value for traceability |
+| `orders.max-page-size` | Between 1 and 200 |
+| `orders.inventory-timeout` | Between 100 ms and 5 seconds |
+| Datasource credentials | Present and valid for required runtime permissions |
 
-Ví dụ binding/validation cho nhóm thuộc tính không nhạy cảm, dùng Jakarta Validation và record:
+Binding/validation example for non-sensitive properties using Jakarta Validation and a record:
 
 ```java
 import java.time.Duration;
@@ -399,7 +399,7 @@ public record OrdersSettings(
         @Min(1) @Max(200) int maxPageSize,
         @NotNull Duration inventoryTimeout) {
 
-    @AssertTrue(message = "orders.inventory-timeout nằm ngoài chính sách")
+    @AssertTrue(message = "orders.inventory-timeout is outside policy")
     public boolean isTimeoutWithinPolicy() {
         return inventoryTimeout != null
                 && inventoryTimeout.compareTo(Duration.ofMillis(100)) >= 0
@@ -408,92 +408,92 @@ public record OrdersSettings(
 }
 ```
 
-Đăng ký kiểu này bằng `@EnableConfigurationProperties(OrdersSettings.class)` trên một cấu hình được ứng dụng quét, hoặc dùng cơ chế scan configuration properties của dự án. Cần dependency validation và JDK phù hợp với BOM đã chọn.
+Register this type using `@EnableConfigurationProperties(OrdersSettings.class)` on a scanned configuration class, or use the project's configuration properties scan mechanism. Ensure the validation dependency and JDK match the chosen BOM.
 
-Đây là kiểm tra ở lúc nạp cấu hình của ví dụ rollout, không phải cơ chế tự cập nhật record khi có refresh. Không để lộ credential trong thông báo validation. Một record cấu hình chứa mật khẩu còn có thể làm lộ giá trị qua `toString()` nếu được log không phù hợp.
+This is a load-time check for the rollout example, not a mechanism for auto-updating a record upon refresh. Never expose credentials in validation error messages. A configuration record containing a password could also leak values via `toString()` if logged improperly.
 
-Hợp đồng cần xét cả quan hệ giữa thuộc tính: timeout gọi dependency và ngân sách request tổng, kích thước pool và giới hạn kết nối, hoặc schema cấu hình và khả năng của image. Một YAML hợp lệ về cú pháp có thể vẫn tạo một cấu hình không dùng được.
+The contract must also consider relationships between properties: dependency call timeouts versus total request budgets, pool sizes versus connection limits, or configuration schema versus image capabilities. Syntactically valid YAML can still produce an unusable configuration.
 
-## 9. Pull request, CI và promotion giữa môi trường
+## 9. Pull Requests, CI, and Promotion Across Environments
 
-### 9.1. Nội dung một pull request cấu hình
+### 9.1. Contents of a Configuration Pull Request
 
-Một pull request cho `cfg-r42` nên mô tả:
+A pull request for `cfg-r42` should describe:
 
-- **Mục đích:** giảm timeout của lời gọi inventory theo ngân sách request đã phân tích.
-- **Phạm vi:** `orders` ở staging; phiên bản image và schema tương thích.
-- **Giá trị thay đổi:** chỉ nêu giá trị không nhạy cảm; đối với Secret, nêu phiên bản và mục đích xoay vòng.
-- **Cách áp dụng:** tạo tài nguyên mới, chờ sẵn sàng rồi đổi tham chiếu để rollout.
-- **Điều kiện đạt:** mọi replica dùng bản mong muốn, chức năng hợp lệ và độ trễ/lỗi trong ngưỡng đã chọn.
-- **Rollback:** có thể trở về `cfg-r41` nhưng giữ `cred-r12` nếu credential mới đã được chấp nhận hoặc credential cũ đã thu hồi.
-- **Thu dọn:** thời điểm bỏ tài nguyên cũ và người chịu trách nhiệm xác nhận.
+- **Purpose:** reduce the inventory call timeout per the analyzed request budget.
+- **Scope:** `orders` in staging; compatible image and schema versions.
+- **Changed values:** state only non-sensitive values; for Secrets, state the version and rotation purpose.
+- **Application method:** create new resources, wait until ready, then switch references to roll out.
+- **Acceptance criteria:** all replicas use the desired version, functionality passes, and latency/errors are within chosen thresholds.
+- **Rollback:** can revert to `cfg-r41` while keeping `cred-r12` if the new credential is already accepted or the old credential has been revoked.
+- **Cleanup:** when old resources will be removed and who is responsible for confirming.
 
-Không để người review phải suy ra kế hoạch phục hồi từ tên file. Với Secret mã hóa, diff ciphertext không tự cho biết thay đổi ngữ nghĩa; cần có bằng chứng về nguồn, phiên bản và phạm vi quyền mà không đưa giá trị vào phần review công khai.
+Do not force reviewers to infer the recovery plan from filenames. For encrypted Secrets, ciphertext diffs do not reveal semantic changes; provide evidence regarding source, version, and permission scope without putting values into public review comments.
 
-### 9.2. Các lớp kiểm tra phù hợp trong CI
+### 9.2. Appropriate CI Verification Layers
 
-| Lớp kiểm tra | Điều cần phát hiện |
+| Verification layer | What it should detect |
 | --- | --- |
-| Cú pháp và schema Kubernetes | YAML sai, cấu trúc resource không hợp lệ, namespace hoặc tên bị thiếu |
-| Render Helm/Kustomize | Overlay ra đúng tài nguyên, đúng môi trường, đúng tham chiếu và không xóa ngoài dự kiến |
-| Chính sách cấu hình | Giá trị ngoài khoảng, thuộc tính bắt buộc thiếu, schema không tương thích |
-| Chính sách Secret | Dữ liệu rõ/base64 chưa mã hóa, khóa riêng, key không cần thiết hoặc nguồn ngoài ngoài phạm vi |
-| Hành vi ứng dụng | Binding/validation và đường sử dụng cấu hình đạt yêu cầu |
-| Kế hoạch thay đổi | Rollout/refresh có chủ đích, giữ tài nguyên rollback và không mở thêm quyền ngoài nhu cầu |
+| Kubernetes syntax and schema | Invalid YAML, malformed resource structure, missing namespace or name |
+| Helm/Kustomize rendering | Overlays produce expected resources, target environment, references, and no unintended deletions |
+| Configuration policy | Out-of-range values, missing required properties, incompatible schema |
+| Secret policy | Plaintext/unencrypted base64 data, private keys, unnecessary keys, or out-of-scope external sources |
+| Application behavior | Binding/validation and configuration consumption paths meet requirements |
+| Change plan | Intentional rollout/refresh, preserved rollback resources, and no unnecessary permission expansion |
 
-Đối với YAML nằm bên trong `ConfigMap.data.application.yaml`, kiểm tra schema Kubernetes của ConfigMap chưa kiểm tra được toàn bộ hợp đồng Spring bên trong chuỗi đó. Cần phân tích và kiểm tra lớp cấu hình ứng dụng riêng.
+For YAML embedded inside `ConfigMap.data.application.yaml`, Kubernetes schema checks on the ConfigMap do not validate the Spring contract inside that string. Parse and validate the application configuration layer separately.
 
-Chạy render với phiên bản công cụ/dependency được quản lý. Tránh để cùng một commit cho đầu ra khác nhau chỉ vì chart, image tag hoặc tham chiếu bên ngoài đã trôi sang bản mới.
+Run rendering with pinned/managed tool and dependency versions. Avoid letting the same commit produce different outputs simply because a chart, image tag, or external reference drifted to a newer version.
 
-Nếu phần render còn chứa dữ liệu SOPS mã hóa, không gửi thẳng nó tới API server như Secret đã giải mã để kiểm tra. Kiểm tra cấu trúc mã hóa ở lớp phù hợp; những bước cần bản rõ phải chạy trong môi trường được phép và không phát tán bản rõ ra output hoặc artifact. CI không nhất thiết phải giữ khóa giải mã production chỉ để kiểm tra thay đổi ConfigMap không nhạy cảm.
+If the rendered output still contains SOPS-encrypted data, do not send it straight to the API server as a decrypted Secret for validation. Validate encryption structure at the appropriate layer; steps requiring plaintext must run in an authorized environment without leaking plaintext to outputs or artifacts. CI does not necessarily need production decryption keys just to validate non-sensitive ConfigMap changes.
 
-### 9.3. Promotion là chuyển một thay đổi đã kiểm chứng
+### 9.3. Promotion Means Moving a Verified Change
 
-Sau khi staging đạt điều kiện, mở thay đổi cho production theo đúng cấu trúc repository và chính sách phát hành của tổ chức. Ghi rõ revision/artifact nào đã được kiểm chứng và phần nào khác giữa môi trường.
+After staging meets criteria, open a change for production following the repository structure and organizational release policy. Clearly record which revision/artifact was verified and what differs between environments.
 
-Không đồng nhất promotion với sao chép cả bộ manifest staging. Endpoint, namespace, quyền, khóa giải mã, nguồn credential và ngưỡng tài nguyên có thể khác. Những khác biệt này cần được thể hiện có chủ đích trong overlay hoặc tham số được review.
+Do not equate promotion with copying the entire set of staging manifests. Endpoints, namespaces, permissions, decryption keys, credential sources, and resource limits may differ. These differences must be expressed intentionally in overlays or reviewed parameters.
 
-Không dùng alias Secret có thể đổi ngầm mà không ghi nhận phiên bản nguồn. Nếu nghiệp vụ chọn rotation tự động độc lập với Git, coi đó là một luồng thay đổi có quan sát và trách nhiệm riêng, thay vì giả định mọi thay đổi runtime đều xuất phát từ commit mới.
+Do not use Secret aliases that can change silently without recording the source version. If operations chooses automated rotation independent of Git, treat it as a separate change stream with its own observability and ownership, rather than assuming every runtime change originates from a new commit.
 
-## 10. Khi chọn cập nhật động với Spring Cloud Kubernetes
+## 10. When Choosing Dynamic Updates with Spring Cloud Kubernetes
 
-Mô hình tên ổn định có thể phù hợp cho một số cấu hình được thiết kế để đổi khi ứng dụng đang chạy. Cần giải quyết đầy đủ chuỗi sau:
+The stable-name pattern can fit configurations designed to change while the application is running. The following entire chain must be addressed:
 
 ```text
-Dữ liệu mới được controller apply
-  → thành phần phát hiện thay đổi nhận đúng sự kiện
-  → nguồn cấu hình có thể đọc được bản mới
-  → binding/bean liên quan được cập nhật theo khả năng hỗ trợ
-  → hành vi ứng dụng chuyển đổi an toàn
-  → mọi replica được xác nhận đã hội tụ
+New data is applied by the controller
+  → change detection component receives the right event
+  → configuration source can read the new version
+  → related bindings/beans are updated according to supported capabilities
+  → application behavior transitions safely
+  → all replicas are confirmed to have converged
 ```
 
-Spring Cloud Kubernetes có thể nạp property source bằng `spring.config.import: "kubernetes:"`. Cơ chế này cần được chọn rõ thay vì vô tình trộn với file mount và biến môi trường cũ. Khi nhiều nguồn cùng đặt một thuộc tính, phải kiểm tra thứ tự ưu tiên thực tế. [Spring Cloud Kubernetes: PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Spring Cloud Kubernetes can load property sources via `spring.config.import: "kubernetes:"`. This mechanism should be chosen explicitly rather than accidentally mixed with mounted files and old environment variables. When multiple sources set the same property, verify the actual precedence order. [Spring Cloud Kubernetes: PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-Configuration Watcher theo dõi thay đổi rồi điều phối refresh qua HTTP hoặc Spring Cloud Bus; file trên volume được Kubernetes cập nhật không tự bảo đảm Spring đã nạp lại cấu hình. Với nguồn mount, còn phải tính khoảng thời gian từ thay đổi API đến khi nội dung file tới Pod và hành vi nạp lại của đường cấu hình đã chọn. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher monitors changes and coordinates refreshes over HTTP or Spring Cloud Bus; files on a volume updated by Kubernetes do not automatically ensure Spring has reloaded configuration. With mounted sources, also account for propagation delay from API change to Pod file update and the reload behavior of the chosen configuration path. [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Những điều cần kiểm chứng trước khi dùng refresh trong production:
+Checks required before using refresh in production:
 
-| Câu hỏi | Ý nghĩa vận hành |
+| Question | Operational significance |
 | --- | --- |
-| Bean nào thực sự nhận giá trị mới? | Giá trị trong Environment đổi chưa đủ chứng minh đối tượng đang dùng đã đổi |
-| Có giá trị nào chỉ đọc khi khởi tạo không? | Cần tái tạo thành phần hoặc chọn rollout |
-| Đổi nhiều trường có tạo trạng thái trung gian không? | Cần snapshot hợp lệ, tương thích và cách chuyển đổi an toàn |
-| Nếu binding/khởi tạo lỗi thì giữ bản nào? | Không mặc định refresh là một giao dịch có tự rollback |
-| Các replica hội tụ trong bao lâu? | Phải đo độ mới dữ liệu và xử lý việc tạm dùng nhiều phiên bản |
-| Refresh có bị phát dồn khi GitOps sửa nhiều object không? | Cần giới hạn tải và tránh nhiều cơ chế cùng kích hoạt |
+| Which beans actually receive the new value? | A changed value in Environment does not prove the live object using it has changed |
+| Are any values read only at initialization? | Requires recreating components or choosing a rollout |
+| Does changing multiple fields create intermediate states? | Requires valid snapshots, compatibility, and safe transition handling |
+| If binding/initialization fails, which version is kept? | Do not assume refresh is transactional with automatic rollback |
+| How fast do replicas converge? | Must measure data freshness and handle temporary mixed versions |
+| Can refreshes burst when GitOps modifies multiple objects? | Requires load throttling and avoiding multiple triggers firing together |
 
-Spring Cloud có quy tắc riêng cho `@RefreshScope` và các bean không hỗ trợ refresh; tài liệu nêu `HikariDataSource` thuộc nhóm không được refresh theo cơ chế đó. Không hứa rằng POST refresh sẽ thay mọi connection pool hoặc credential của connection đang mở. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
+Spring Cloud has specific rules for `@RefreshScope` and beans that do not support refresh; the documentation notes that `HikariDataSource` belongs to the group not refreshed by that mechanism. Do not promise that a POST refresh will swap every connection pool or credentials of open connections. [Spring Cloud Context: Refresh Scope](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#refresh-scope).
 
-Đối với volume mutable, cập nhật file có độ trễ; ConfigMap đưa vào biến môi trường cần khởi động lại để nhận thay đổi, và mount `subPath` không nhận cập nhật ConfigMap theo cơ chế volume thông thường. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
+For mutable volumes, file updates have propagation delay; ConfigMaps injected as environment variables require a restart to pick up changes, and `subPath` mounts do not receive ConfigMap updates via standard volume synchronization. [Kubernetes: ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-Trong ví dụ rollout của bài, không triển khai thêm watcher cho cùng bộ cấu hình. Nếu có nhu cầu refresh riêng, phân loại rõ nhóm thuộc tính, nguồn dữ liệu, quyền watcher và đường kiểm chứng; bảo vệ endpoint quản trị, broker và dữ liệu Secret theo đúng phạm vi.
+In this lesson's rollout example, no additional watcher is deployed for the same configuration set. If there is a separate need for refresh, explicitly classify property groups, data sources, watcher permissions, and verification paths; secure management endpoints, brokers, and Secret data within their proper scope.
 
-## 11. Xác minh từ revision Git tới cấu hình hiệu lực
+## 11. Verification from Git Revision to Effective Configuration
 
-### 11.1. Quan sát controller và tài nguyên
+### 11.1. Observing Controllers and Resources
 
-Các lệnh chỉ đọc minh họa cho môi trường dùng Flux:
+Illustrative read-only commands for a Flux-managed environment:
 
 ```powershell
 flux get sources git -n flux-system
@@ -507,13 +507,13 @@ kubectl rollout status deployment/orders -n payments --timeout=5m
 kubectl get pods -n payments -l app=orders
 ```
 
-Người chạy cần quyền quan sát phù hợp. Lệnh xem Secret ở dạng bảng trên không yêu cầu in nội dung ra màn hình, nhưng quyền GET Secret vẫn là quyền có thể đọc giá trị; không cấp quyền đó đại trà cho mọi người chỉ để theo dõi rollout.
+The operator running these needs appropriate observation permissions. The tabular Secret listing command above does not request printing Secret contents to the screen, but GET Secret permission still allows reading values; do not grant that permission broadly to everyone just to monitor rollouts.
 
-Kiểm tra revision controller đã áp dụng, trạng thái lỗi và các tham chiếu thật trong Pod template. Không kết luận từ việc webhook đã được gửi hoặc pipeline đã chạy xong rằng controller chắc chắn đã reconcile revision mới.
+Verify the revision applied by the controller, error states, and actual references in the Pod template. Do not conclude merely from a webhook being sent or a pipeline finishing that the controller has definitely reconciled the new revision.
 
-### 11.2. Bằng chứng ở lớp ứng dụng
+### 11.2. Evidence at the Application Layer
 
-Ứng dụng có thể phát một sự kiện cấu hình không nhạy cảm như:
+The application can emit a non-sensitive configuration event such as:
 
 ```text
 config_effective pod=orders-example-abc
@@ -522,87 +522,87 @@ inventory_timeout_ms=1500 max_page_size=100
 credential_revision=cred-r12
 ```
 
-Sự kiện này là giao diện quan sát do ứng dụng thiết kế, không phải log mặc định mà Spring Cloud Kubernetes cam kết cung cấp. Giá trị không nhạy cảm cần được lấy từ đối tượng thực sự được sử dụng, không chỉ chép từ annotation dự định triển khai.
+This event is an observability interface designed by the application, not a default log guaranteed by Spring Cloud Kubernetes. Non-sensitive values must be read from the object actually in use, not merely copied from intended deployment annotations.
 
-`credential_revision=cred-r12` là nhãn truy vết, không phải bằng chứng duy nhất rằng mọi connection đang dùng mật khẩu mới. Cần kiểm chứng kết nối mới và trạng thái chuyển đổi tại cơ sở dữ liệu bằng dữ liệu quan sát được phép, không ghi mật khẩu hoặc hash của mật khẩu vào log.
+`credential_revision=cred-r12` is a traceability label, not the sole proof that every connection is using the new password. Verify new connections and transition status at the database using permitted observability data, without logging passwords or password hashes.
 
-Tránh công khai `/actuator/env`, `/configprops` hoặc một endpoint tùy biến trả toàn bộ cấu hình chỉ để hỗ trợ kiểm tra phiên bản. Dùng tập thông tin không nhạy cảm, giới hạn người xem và không đưa Secret vào metric label.
+Avoid exposing `/actuator/env`, `/configprops`, or a custom endpoint returning the entire configuration just to check versions. Use a non-sensitive subset, restrict viewers, and never put Secrets into metric labels.
 
-### 11.3. Điều kiện chấp nhận sau rollout
+### 11.3. Post-Rollout Acceptance Criteria
 
-Một bộ điều kiện chấp nhận cho ví dụ:
+A set of acceptance criteria for the example:
 
-1. Controller đã quan sát và áp dụng revision Git đúng.
-2. Deployment/Pod tham chiếu ConfigMap và Secret đúng phiên bản; bản cũ vẫn còn trong thời gian cần rollback.
-3. Ba replica mới đạt readiness và báo cấu hình hiệu lực `cfg-r42`.
-4. Request chức năng đạt yêu cầu với timeout và giới hạn trang mới.
-5. Connection mới dùng credential `cred-r12` đúng quyền runtime.
-6. Tỷ lệ lỗi, độ trễ, số lần restart và tải cơ sở dữ liệu nằm trong ngưỡng đã chấp nhận.
-7. Không có replica ngoài phạm vi dự kiến tiếp tục phục vụ bằng cấu hình cũ khi đợt chuyển đổi được tuyên bố hoàn tất.
+1. The controller observed and applied the correct Git revision.
+2. The Deployment/Pods reference the correct ConfigMap and Secret versions; old versions remain present during the rollback window.
+3. All three new replicas reach readiness and report effective configuration `cfg-r42`.
+4. Functional requests pass with the new timeout and page limit.
+5. New connections use credential `cred-r12` with proper runtime permissions.
+6. Error rates, latency, restart counts, and database load are within accepted thresholds.
+7. No unexpected replicas continue serving with old configuration when the transition is declared complete.
 
-Trong lúc rolling update, nhiều bộ cấu hình có thể cùng tồn tại. Thay đổi phải tương thích trong giai đoạn này hoặc cần một chiến lược triển khai khác. Readiness phải phản ánh khả năng phục vụ an toàn, không chỉ việc tiến trình đã mở cổng HTTP.
+During a rolling update, multiple configuration sets may coexist. Changes must be compatible during this window or require a different deployment strategy. Readiness must reflect the ability to serve safely, not merely that the process has opened an HTTP port.
 
-## 12. Rollback và xử lý thay đổi ngoài Git
+## 12. Rollback and Handling Out-of-Band Changes
 
-### 12.1. Rollback theo thành phần bị lỗi
+### 12.1. Rollback by Failed Component
 
-| Sự cố | Hướng phục hồi cần đánh giá |
+| Incident | Recovery direction to evaluate |
 | --- | --- |
-| Timeout mới quá thấp | Tạo thay đổi Git đưa tham chiếu về `orders-config-r41`, có thể giữ `cred-r12` |
-| Schema cấu hình không tương thích image | Khôi phục một cặp image/cấu hình tương thích đã kiểm chứng |
-| Credential mới không được hệ thống đích chấp nhận | Xử lý nguồn credential và phiên bản hợp lệ; chỉ dùng bản cũ nếu còn được phép |
-| Mất quyền giải mã | Khôi phục quyền/khóa qua quy trình bootstrap; không commit bản rõ để vượt lỗi |
-| Tài nguyên cũ đã bị prune | Khôi phục tài nguyên cần thiết từ nguồn được phép trước khi chuyển Pod tham chiếu |
-| Refresh chỉ thành công trên một số replica | Ngừng tuyên bố hoàn tất; khôi phục hoặc rollout tới bộ nhất quán đã chọn |
+| New timeout is too low | Create a Git change reverting the reference to `orders-config-r41`, potentially keeping `cred-r12` |
+| Configuration schema incompatible with image | Restore a verified compatible image/configuration pair |
+| New credential rejected by target system | Fix credential source and valid version; only use old version if still permitted |
+| Decryption permission lost | Restore permissions/keys via bootstrap workflow; never commit plaintext to bypass the error |
+| Old resource already pruned | Restore the required resource from an authorized source before switching Pod references |
+| Refresh succeeded on only some replicas | Do not declare completion; recover or roll out to a chosen consistent set |
 
-Đưa trạng thái mong muốn cần khôi phục vào Git bằng pull request theo quy trình phát hành. Có thể dùng thao tác revert hoặc một thay đổi mới, nhưng phải xem lại toàn bộ diff, đặc biệt khi một commit chứa cả xoay vòng Secret và đổi cấu hình.
+Bring the desired recovery state into Git via a pull request following the release process. You can use a revert operation or a new change, but inspect the full diff, especially when a commit combines Secret rotation and configuration edits.
 
-`kubectl rollout undo` chỉ quay lại phần Pod template trong lịch sử Deployment; nó không tự khôi phục dữ liệu ConfigMap/Secret đã sửa hoặc bị xóa. Nếu desired state trong Git vẫn giữ tham chiếu mới, lần reconcile tiếp theo còn có thể đưa workload trở lại bộ mới. Không dùng riêng một lệnh rollback Deployment để tuyên bố đã hoàn tất rollback cấu hình.
+`kubectl rollout undo` only reverts the Pod template in Deployment history; it does not automatically restore modified or deleted ConfigMap/Secret data. If the desired state in Git still holds the new references, the next reconcile can revert the workload back to the new set. Do not rely on a standalone Deployment rollback command to declare a configuration rollback complete.
 
-### 12.2. Credential đã thu hồi không phải phương án rollback hợp lệ
+### 12.2. Revoked Credentials Are Not a Valid Rollback Option
 
-Giữ ciphertext cũ và khóa giải mã không làm một mật khẩu đã bị thu hồi ở cơ sở dữ liệu sử dụng được trở lại. Khi có sự cố, có thể cần giữ credential mới và chỉ lùi cấu hình nghiệp vụ, hoặc cấp một credential mới khác có quyền đúng phạm vi.
+Keeping old ciphertext and the decryption key does not make a password revoked at the database usable again. During an incident, you may need to keep the new credentials and only roll back business configuration, or issue another new credential with the proper permission scope.
 
-Khi quyết định thời gian cùng tồn tại hai credential, cân bằng yêu cầu phục hồi với thời gian chấp nhận rủi ro ở hệ thống đích. Việc xóa Secret Kubernetes cũng không tự thu hồi credential tại cơ sở dữ liệu.
+When deciding the overlap window for two credentials, balance recovery requirements against risk exposure at the target system. Deleting a Kubernetes Secret also does not automatically revoke credentials in the database.
 
-Nếu khóa giải mã bị lộ, mã hóa lại file hiện tại không làm các bản ciphertext trong lịch sử Git biến mất. Cần xử lý credential bị ảnh hưởng và vòng đời khóa theo kế hoạch sự cố, thay vì coi một commit mã hóa lại là đã thu hồi mọi dữ liệu cũ.
+If a decryption key is compromised, re-encrypting the current file does not remove historical ciphertexts from Git history. Handle compromised credentials and key lifecycles per the incident response plan, rather than treating a re-encryption commit as having revoked all old data.
 
-### 12.3. Sửa nóng phải được đưa lại vào luồng quản lý
+### 12.3. Hotfixes Must Be Brought Back Under Management
 
-Thay đổi trực tiếp bằng `kubectl edit`, patch hoặc console có thể bị lần sync sau ghi đè, tùy controller và cấu hình reconcile/self-heal. Với Argo CD, automated sync, self-heal và prune là các lựa chọn cần được hiểu riêng. [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+Direct changes via `kubectl edit`, patch, or console may be overwritten on the next sync, depending on the controller and reconcile/self-heal configuration. With Argo CD, automated sync, self-heal, and prune are options that must be understood separately. [Argo CD: Automated Sync Policy](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 
-Khi playbook sự cố cho phép can thiệp ngoài Git, xác định đúng application/phạm vi controller, phối hợp việc tạm dừng hoặc hạn chế reconcile phù hợp, ghi nhận thay đổi và đưa trạng thái cần giữ trở lại Git trước khi khôi phục quản lý bình thường. Không tắt toàn bộ GitOps của cluster chỉ để sửa một thuộc tính của một ứng dụng.
+When an incident playbook permits out-of-band intervention, identify the exact application/controller scope, coordinate pausing or restricting reconciliation appropriately, record the change, and bring the retained state back into Git before restoring normal management. Never disable GitOps across the entire cluster just to fix one property of one application.
 
-## 13. Thực hành có kiểm soát và chẩn đoán lỗi
+## 13. Controlled Practice and Troubleshooting
 
-Thực hành trên staging/lab với credential giả hoặc tài khoản thử nghiệm đã giới hạn. Những manifest và lệnh trong bài là hướng dẫn học tập; không áp dụng vào production khi chưa chuẩn bị image, nguồn Git, khóa, quyền và chính sách môi trường tương ứng.
+Practice in staging/lab using dummy credentials or restricted test accounts. Manifests and commands in this lesson are for educational guidance; do not apply them to production without preparing the corresponding images, Git sources, keys, permissions, and environment policies.
 
-### 13.1. Chuỗi thực hành
+### 13.1. Practice Sequence
 
-1. Triển khai bản nền `cfg-r41` và `cred-r11`, ghi lại bằng chứng chức năng cùng cấu hình hiệu lực.
-2. Mở pull request chuẩn bị `orders-config-r42` và Secret `cred-r12` đã mã hóa; giữ các bản cũ trong desired state.
-3. Kiểm tra CI, review và chờ controller tạo tài nguyên mới; kiểm chứng nguồn credential mới tại hệ thống đích.
-4. Mở thay đổi chuyển Deployment sang tham chiếu mới, quan sát rollout và cấu hình ở từng replica.
-5. Kiểm tra request nghiệp vụ, kết nối mới, độ trễ và lỗi; ghi nhận thời điểm tất cả replica hội tụ.
-6. Tạo một thay đổi cấu hình ngoài hợp đồng, chẳng hạn `max-page-size: 0`, để kiểm chứng CI/validation chặn hoặc Pod mới không được nhận lưu lượng.
-7. Tạo thay đổi Git khôi phục cấu hình hợp lệ; kiểm chứng cả controller, Pod template và giá trị hiệu lực.
-8. Thực hành rollback chỉ cấu hình trong khi giữ credential mới, rồi xác minh credential cũ đã thu hồi không được dùng lại.
-9. Sau cửa sổ rollback đã chọn, mở thay đổi thu dọn bản cũ và kiểm tra prune chỉ xóa đúng tài nguyên dự kiến.
+1. Deploy the baseline `cfg-r41` and `cred-r11`, recording functional evidence alongside effective configuration.
+2. Open a pull request preparing `orders-config-r42` and encrypted Secret `cred-r12`; keep the old versions in desired state.
+3. Check CI, review, and wait for the controller to create new resources; verify the new credential source at the target system.
+4. Open a change switching the Deployment to the new references, monitoring rollout and configuration on each replica.
+5. Test business requests, new connections, latency, and errors; record the timestamp when all replicas converge.
+6. Create an out-of-contract configuration change, such as `max-page-size: 0`, to verify that CI/validation blocks it or new Pods do not receive traffic.
+7. Create a Git change restoring valid configuration; verify the controller, Pod template, and effective values.
+8. Practice rolling back configuration only while keeping the new credentials, then verify revoked old credentials cannot be reused.
+9. After the chosen rollback window, open a cleanup change for old versions and verify prune deletes only the intended resources.
 
-Không cố sửa `data` của ConfigMap immutable để mô phỏng một phiên bản mới. Tạo object phiên bản mới và thay tham chiếu đúng như quy trình đang học.
+Do not attempt to edit the `data` of an immutable ConfigMap to simulate a new version. Create a new versioned object and change the reference exactly as taught in the workflow.
 
-### 13.2. Chẩn đoán theo điểm đứt của chuỗi
+### 13.2. Troubleshooting by Chain Breakpoint
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | First check | Resolution |
 | --- | --- | --- |
-| Merge xong nhưng revision áp dụng chưa đổi | Source, nhánh/path, trạng thái reconcile và quyền đọc Git | Sửa đường lấy desired state hoặc lỗi controller |
-| Secret không tạo được | Khóa/recipient, quyền KMS, cú pháp SOPS và quyền apply | Khôi phục đúng đường giải mã/cấp phát |
-| Apply báo không thể sửa dữ liệu immutable | Có đang dùng lại tên cũ cho nội dung mới không? | Tạo tên phiên bản mới và đổi tham chiếu |
-| ConfigMap mới tồn tại nhưng Pod không đổi | Pod template có thay đổi không? | Sửa tham chiếu hoặc cơ chế rollout đã chọn |
-| Pod mới chờ mount | Tên, namespace, key và trạng thái tạo Secret | Sửa phụ thuộc/tham chiếu; không thêm quyền Secret API nếu chỉ dùng volume |
-| Pod Ready nhưng giá trị cũ vẫn được dùng | Thứ tự ưu tiên nguồn và đối tượng thực sự giữ cấu hình | Loại bỏ override ngoài dự kiến hoặc sửa đường nạp |
-| Refresh được gọi nhưng pool chưa đổi credential | Khả năng refresh của bean và connection đang mở | Chọn cơ chế chuyển đổi/rollout phù hợp |
-| Rollback trỏ tới object đã mất | Desired state hiện tại, inventory và chính sách prune | Khôi phục tài nguyên hợp lệ trước khi chuyển tham chiếu |
-| Sửa nóng bị ghi đè | Desired state và chính sách reconcile của application | Đưa quyết định cần giữ về Git và hoàn tất playbook sự cố |
+| Merge completed but applied revision did not change | Source, branch/path, reconcile status, and Git read permissions | Fix desired state fetching path or controller error |
+| Secret failed to be created | Key/recipient, KMS permissions, SOPS syntax, and apply permissions | Restore the proper decryption/provisioning path |
+| Apply reports immutable data cannot be modified | Is an old name being reused for new content? | Create a new versioned name and update references |
+| New ConfigMap exists but Pods do not change | Did the Pod template change? | Update references or chosen rollout mechanism |
+| New Pods stuck waiting on mount | Name, namespace, keys, and Secret creation status | Fix dependencies/references; do not add Secret API permissions if only using volumes |
+| Pod Ready but old values are still used | Source precedence order and the object actually holding configuration | Remove unexpected overrides or fix loading path |
+| Refresh invoked but pool did not change credentials | Bean refresh capability and open connections | Choose an appropriate transition/rollout mechanism |
+| Rollback points to a missing object | Current desired state, inventory, and prune policy | Restore valid resources before switching references |
+| Hotfix got overwritten | Desired state and application reconcile policy | Bring retained decisions back to Git and complete the incident playbook |
 
-Một thay đổi cấu hình chỉ được xem là đã vận hành xong khi desired state, tài nguyên và hành vi ứng dụng khớp với bộ phiên bản đã chọn; chức năng đạt yêu cầu; Secret vẫn được bảo vệ; và kế hoạch giữ/thu hồi bản cũ đã được thực hiện đúng thời điểm.
+A configuration change is only considered operationally complete when desired state, cluster resources, and application behavior match the selected version set; functionality meets requirements; Secrets remain protected; and the retention/revocation plan for old versions has been executed on schedule.

@@ -1,52 +1,52 @@
-# Đọc từ replica, sửa khác biệt và ảnh hưởng của repair
+# Reading from Replicas, Repairing Discrepancies, and the Impact of Repair
 
-> **Chương:** Tính nhất quán  
-> **Công nghệ:** Apache Cassandra, CQL, Spring Data Cassandra, `CassandraRepository`, `CassandraTemplate` và Java driver.  
-> **Trọng tâm:** cơ chế coordinator đọc dữ liệu từ replica, phát hiện digest mismatch, reconciliation và read repair; phân biệt read repair với anti-entropy repair, đồng thời đánh giá consistency, chi phí, tombstone, TTL và tác động vận hành.
+> **Chapter:** Consistency  
+> **Technologies:** Apache Cassandra, CQL, Spring Data Cassandra, `CassandraRepository`, `CassandraTemplate`, and the Java driver.  
+> **Focus:** how the coordinator reads data from replicas, detects digest mismatches, performs reconciliation and read repair; distinguishing read repair from anti-entropy repair, while evaluating consistency, cost, tombstones, TTL, and operational impact.
 
-## 1. Tình huống: cùng một thiết bị nhưng hai lần đọc ra hai giá trị
+## 1. Scenario: same device, yet two reads return two values
 
-Một nền tảng IoT lưu thông tin trạng thái thiết bị trên ba bản sao trong cùng datacenter:
+An IoT platform stores device state across three replicas in the same datacenter:
 
 ~~~text
 Replication factor (RF) = 3
 
 Replica A: battery_percent = 68
 Replica B: battery_percent = 68
-Replica C: battery_percent = 72  (chưa nhận write mới)
+Replica C: battery_percent = 72  (has not received the new write)
 ~~~
 
-Ứng dụng vừa ghi giá trị pin `68`, nhưng một số request GET sau đó vẫn trả `72`. Nguyên nhân có thể nằm ở replica được chọn, consistency level, replica chưa nhận mutation, write đã timeout sau khi ghi một phần, hoặc một sự cố đồng bộ.
+The application just wrote battery value `68`, yet some subsequent GET requests still return `72`. The cause may lie in which replica was chosen, consistency level, a replica missing the mutation, a write that timed out after a partial write, or a synchronization issue.
 
-Những câu hỏi cần giải đáp:
+Questions to answer:
 
-1. Coordinator có thể hỏi bao nhiêu replica cho mỗi read?
-2. Nếu kết quả từ các replica không giống nhau, Cassandra chọn dữ liệu nào?
-3. **Read repair** có sửa mọi replica không, có làm GET chậm hơn không?
-4. **Anti-entropy repair** sử dụng Merkle trees khác read repair ra sao?
-5. Nếu dữ liệu đã xóa bằng TTL/tombstone, sửa khác biệt không đúng lúc có thể làm dữ liệu cũ xuất hiện lại không?
+1. How many replicas can the coordinator query per read?
+2. If results from replicas differ, which data does Cassandra choose?
+3. Does **read repair** fix every replica, and does it slow down GETs?
+4. How does **anti-entropy repair** using Merkle trees differ from read repair?
+5. When data was deleted via TTL/tombstone, can mistimed discrepancy repair cause old data to reappear?
 
-Trong Spring Data Cassandra, repository, template và driver chỉ cung cấp API thực thi truy vấn. Chính **server Cassandra, replication strategy và consistency policy** quyết định bản sao nào được đọc và sửa.
+In Spring Data Cassandra, repositories, templates, and the driver only provide APIs to execute queries. It is the **Cassandra server, replication strategy, and consistency policy** that decide which replicas are read and repaired.
 
-## 2. Mục tiêu sau bài học
+## 2. Learning objectives
 
-Sau khi đọc bài, bạn có thể:
+After reading this lesson, you will be able to:
 
-- Phân biệt **replica**, **coordinator**, **partition key**, **RF**, **CL**, **full read** và **digest read**.
-- Giải thích vì sao `LOCAL_ONE` có thể thấy giá trị cũ hơn so với `LOCAL_QUORUM`.
-- Mô tả digest mismatch, hòa giải theo mutation timestamp/tombstone và read repair.
-- So sánh `read_repair = 'BLOCKING'` và `'NONE'` từ Cassandra 4.0 cùng đánh đổi monotonic quorum reads với partition-level write atomicity.
-- Phân biệt **read repair**, **hinted handoff** và **anti-entropy repair**.
-- Giải thích cách incremental/full repair so sánh token ranges qua Merkle trees và đồng bộ dữ liệu bằng streaming.
-- Hiểu quan hệ giữa repair interval, `gc_grace_seconds`, TTL và zombie data.
-- Đặt CL phù hợp trong Spring Data repository/Java driver và xây test trên cluster nhiều replica.
-- Đề xuất cách giám sát repair mà không làm quá tải cluster.
+- Distinguish **replica**, **coordinator**, **partition key**, **RF**, **CL**, **full read**, and **digest read**.
+- Explain why `LOCAL_ONE` can observe older values than `LOCAL_QUORUM`.
+- Describe digest mismatch, reconciliation by mutation timestamp/tombstone, and read repair.
+- Compare `read_repair = 'BLOCKING'` and `'NONE'` since Cassandra 4.0 along with the trade-off between monotonic quorum reads and partition-level write atomicity.
+- Distinguish **read repair**, **hinted handoff**, and **anti-entropy repair**.
+- Explain how incremental/full repair compares token ranges via Merkle trees and synchronizes data via streaming.
+- Understand the relationship among repair interval, `gc_grace_seconds`, TTL, and zombie data.
+- Set appropriate CL in Spring Data repositories/Java driver and build tests on a multi-replica cluster.
+- Propose ways to monitor repair without overloading the cluster.
 
-**Điểm mấu chốt:** một read thành công không chứng minh toàn bộ cluster đã đồng bộ, và một job repair được lên lịch không chứng minh nó đã hoàn thành mọi token range.
+**Key takeaway:** a successful read does not prove the entire cluster is synchronized, and a scheduled repair job does not prove it completed across every token range.
 
-## 3. Schema ví dụ và nơi dữ liệu được nhân bản
+## 3. Example schema and where data is replicated
 
-Giả sử có ba node trong datacenter `dc1`. Keyspace dưới đây chỉ là mẫu; chỉ chạy nếu cluster có topology phù hợp:
+Suppose there are three nodes in datacenter `dc1`. The keyspace below is only a sample; run it only if your cluster has a matching topology:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -65,17 +65,17 @@ CREATE TABLE IF NOT EXISTS telemetry.device_state_by_id (
 );
 ~~~
 
-Tên datacenter phải lấy từ server thực tế. `NetworkTopologyStrategy` phân phối replica theo datacenter được cấu hình; `RF=3` nghĩa là dữ liệu liên quan được nhân bản trên ba replica của datacenter trong ví dụ.
+Datacenter names must match the real server. `NetworkTopologyStrategy` distributes replicas across configured datacenters; `RF=3` means the relevant data is replicated across three replicas in that datacenter in this example.
 
-Với bảng trên:
+For the table above:
 
-- `tenant_id` là partition key.
-- `device_id` là clustering column, giúp định vị row trong partition của tenant.
-- Các cột `battery_percent`, `firmware` và `updated_at` là dữ liệu của row.
+- `tenant_id` is the partition key.
+- `device_id` is the clustering column, locating a row within the tenant's partition.
+- Columns `battery_percent`, `firmware`, and `updated_at` hold row data.
 
-Đây là mô hình **đơn giản để giải thích replication**. Với tenant có hàng triệu thiết bị, partition chỉ theo `tenant_id` có thể rất lớn. Production phải thiết kế partition key theo access pattern và kích thước partition thực tế, không copy schema demo vô điều kiện.
+This is a **simple model to explain replication**. For a tenant with millions of devices, partitioning solely by `tenant_id` can grow huge. Production must design partition keys around access patterns and realistic partition sizes rather than copying demo schemas unconditionally.
 
-Query đọc một row:
+Query reading one row:
 
 ~~~sql
 SELECT battery_percent, firmware, updated_at
@@ -84,39 +84,39 @@ WHERE tenant_id = 11111111-1111-4111-8111-111111111111
   AND device_id = 22222222-2222-4222-8222-222222222222;
 ~~~
 
-Dù API dùng `findById`, `@Query` hay `CqlSession`, Cassandra vẫn định tuyến query theo partition key và thực thi read ở CL được cấu hình.
+Whether the API uses `findById`, `@Query`, or `CqlSession`, Cassandra routes the query by partition key and executes the read at the configured CL.
 
-## 4. Replica không nhất thiết đồng nhất tại mọi thời điểm
+## 4. Replicas are not necessarily identical at every moment
 
-Trong một write thông thường, coordinator gửi mutation tới replica liên quan. Nhưng hệ thống phân tán có những tình huống:
+During a normal write, the coordinator sends the mutation to the relevant replicas. However, distributed systems encounter situations such as:
 
-- Một node tạm offline hoặc mất kết nối.
-- Một replica nhận mutation nhưng replica còn lại chưa kịp nhận.
-- Write request timeout trong khi một phần replica đã ghi.
-- Hints không còn được giữ hoặc chưa được phát lại.
-- Node vừa phục hồi sau downtime dài.
-- Có update/delete/TTL khiến một số replica có cell/tombstone mới hơn.
-- Dữ liệu bị mất hoặc hỏng trên một node, cần đồng bộ lại.
-- Các writer đồng thời ghi các cell với mutation timestamps khác nhau.
+- A node goes temporarily offline or loses connectivity.
+- One replica receives a mutation while another has not received it yet.
+- A write request times out after a subset of replicas wrote.
+- Hints are no longer retained or have not yet been replayed.
+- A node recovers after prolonged downtime.
+- Updates/deletes/TTLs leave some replicas with newer cells/tombstones.
+- Data is lost or corrupted on one node and needs resynchronization.
+- Concurrent writers write cells with different mutation timestamps.
 
-Cassandra dùng nhiều cơ chế giúp replica hội tụ: read repair khi đọc, hinted handoff cho những write bị lỡ và anti-entropy repair theo token ranges.
+Cassandra uses multiple mechanisms to help replicas converge: read repair on reads, hinted handoff for missed writes, and anti-entropy repair across token ranges.
 
-Điều quan trọng không phải “có khi nào replica lệch?” mà là **người dùng cần độ mới dữ liệu đến mức nào, và hệ thống có cơ chế/giám sát để sửa sai lệch kéo dài hay không**.
+The key question is not "do replicas ever diverge?" but **how fresh the user needs data to be, and whether the system has mechanisms and monitoring to fix prolonged divergence**.
 
-## 5. Consistency level: một, quorum và tất cả replica
+## 5. Consistency level: one, quorum, and all replicas
 
-Với RF=3 trong cùng datacenter:
+With RF=3 in the same datacenter:
 
-| CL | Số phản hồi cần thiết trong ví dụ | Ý nghĩa vận hành |
+| CL | Responses required in example | Operational meaning |
 | --- | --- | --- |
-| `ONE` | 1 replica | Ít replica tham gia, có nguy cơ stale read |
-| `LOCAL_ONE` | 1 replica local | Đọc tại datacenter gần ứng dụng |
-| `TWO` | 2 replica | Số lượng đặt tường minh |
-| `QUORUM` | 2 replica | Đa số trên tập replica theo phạm vi QUORUM |
-| `LOCAL_QUORUM` | 2/3 replica local | Đa số trong datacenter local |
-| `ALL` | Cả 3 | Khó đáp ứng khi một replica bị lỗi/chậm |
+| `ONE` | 1 replica | Fewer replicas involved; risk of stale reads |
+| `LOCAL_ONE` | 1 local replica | Reads in the datacenter near the application |
+| `TWO` | 2 replicas | Explicit count |
+| `QUORUM` | 2 replicas | Majority of the replica set under QUORUM scope |
+| `LOCAL_QUORUM` | 2/3 local replicas | Majority within the local datacenter |
+| `ALL` | All 3 | Difficult to satisfy when one replica fails or slows down |
 
-Quorum của RF=3:
+Quorum for RF=3:
 
 ~~~text
 quorum = floor(RF / 2) + 1
@@ -124,7 +124,7 @@ quorum = floor(RF / 2) + 1
        = 2
 ~~~
 
-Với write `LOCAL_QUORUM` và read `LOCAL_QUORUM`, cả hai thao tác đều yêu cầu hai replica local xác nhận. Trong điều kiện RF ổn định, không có write đồng thời xung đột và các timestamp được quản lý đúng:
+With `LOCAL_QUORUM` write and `LOCAL_QUORUM` read, both operations require two local replicas to acknowledge. Under stable RF, without conflicting concurrent writes, and with properly managed timestamps:
 
 ~~~text
 W + R > RF
@@ -133,40 +133,40 @@ W=2, R=2, RF=3
 2 + 2 = 4 > 3
 ~~~
 
-Tập replica đọc và tập đã xác nhận write có ít nhất một replica giao nhau. Điều này hỗ trợ tính chất đọc thấy một write đã hoàn tất ở quorum.
+The read replica set and the write-acknowledging replica set share at least one overlapping replica. This supports reading a write that completed at quorum.
 
-**Cảnh báo:** công thức giao nhau không biến Cassandra thành transaction SQL. Với nhiều datacenter, `QUORUM` và `LOCAL_QUORUM` có phạm vi khác; write timeout có thể đã ghi một phần; timestamp/tombstone và write đồng thời vẫn phải được phân tích.
+**Warning:** the overlap formula does not turn Cassandra into a SQL transaction. With multiple datacenters, `QUORUM` and `LOCAL_QUORUM` have different scopes; a timed-out write may have applied partially; timestamps/tombstones and concurrent writes must still be analyzed.
 
-## 6. Coordinator, full-data read và digest read
+## 6. Coordinator, full-data read, and digest read
 
-Một request GET ở CL cần nhiều replica thường có luồng đơn giản hóa:
+A GET request at a CL requiring multiple replicas typically follows this simplified flow:
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant Coord as Coordinator
     participant A as Replica A
     participant B as Replica B
     App->>Coord: SELECT, CL=LOCAL_QUORUM
     Coord->>A: Full-data read
     Coord->>B: Digest read
-    A-->>Coord: Dữ liệu row
+    A-->>Coord: Row data
     B-->>Coord: Digest/hash
-    Note over Coord: So sánh hash
-    Coord-->>App: Trả dữ liệu nếu khớp và đạt CL
+    Note over Coord: Compare hashes
+    Coord-->>App: Return data if matched and CL satisfied
 ~~~
 
-Trong đường đọc thông thường, coordinator nhận **full data** từ một replica và digest từ replica khác để so sánh mà không cần truyền toàn bộ dữ liệu nhiều lần. Nó tính digest của full data và đối chiếu với các digest.
+In a normal read path, the coordinator requests **full data** from one replica and digests from the other replicas to compare without transmitting full data multiple times. It computes the digest of the full data and compares it with the returned digests.
 
-Nếu digest khớp, coordinator có thể trả kết quả sau khi đủ CL. Nếu digest khác, nó yêu cầu thêm full data, hòa giải và có thể tiến hành read repair.
+If digests match, the coordinator can return the result once CL is met. If digests differ, it fetches additional full data, reconciles, and may perform read repair.
 
-Tùy Cassandra version, dynamic snitch, speculative retry và topology, coordinator có thể liên hệ những replica khác nhau. Sơ đồ mô tả cơ chế căn bản, không phải cam kết thứ tự RPC trong mọi cluster.
+Depending on Cassandra version, dynamic snitch, speculative retry, and topology, the coordinator may contact different replicas. The diagram depicts the core mechanism, not a guaranteed RPC sequence across all clusters.
 
-Ở `ONE`/`LOCAL_ONE`, một replica trả full data có thể đã đủ CL; thông thường không cần thêm digest để so sánh, nên một lần đọc `ONE` không tự phát hiện khác biệt giữa tất cả replica.
+At `ONE`/`LOCAL_ONE`, a single replica returning full data satisfies CL; ordinarily no extra digests are fetched for comparison, so a `ONE` read does not automatically detect divergence across all replicas.
 
-## 7. Digest mismatch và reconciliation
+## 7. Digest mismatch and reconciliation
 
-Giả sử hai replica trả trạng thái khác nhau:
+Suppose two replicas return differing states:
 
 ~~~text
 Replica A:
@@ -180,22 +180,22 @@ Replica B:
 t3 > t2 > t1
 ~~~
 
-Coordinator không đơn giản lấy nguyên row của “node mới nhất”. Cassandra hòa giải dữ liệu theo cơ chế mutation/cell timestamps, tombstones, TTL và quy tắc xử lý xung đột.
+The coordinator does not simply pick the entire row from "the newest node." Cassandra reconciles data by mutation/cell timestamps, tombstones, TTLs, and conflict-resolution rules.
 
-Kết quả hợp nhất trong ví dụ:
+Merged result in this example:
 
 ~~~text
-battery_percent = 68   (t2 thắng t1)
-firmware        = 1.2.4 (t3 thắng t1)
+battery_percent = 68   (t2 beats t1)
+firmware        = 1.2.4 (t3 beats t1)
 ~~~
 
-Một tombstone có timestamp phù hợp có thể thắng giá trị cũ. Không thể kết luận “node nào có nhiều cột hơn thì đúng hơn” hoặc “replica trả lời sau cùng thì giá trị mới nhất”.
+A tombstone with an appropriate timestamp can beat an older value. You cannot conclude "the node with more columns is right" or "the last replica to answer has the latest value."
 
-**Cần phân biệt `updated_at` của domain và Cassandra writetime:** cột thời gian do ứng dụng lưu không tự quyết định xung đột của cell. Nếu client tự đặt write timestamp, sai lệch đồng hồ hoặc chính sách timestamp không thống nhất có thể làm các giá trị hội tụ không như người dùng mong đợi.
+**Distinguish domain `updated_at` from Cassandra writetime:** an application-stored timestamp column does not resolve cell conflicts. If clients set custom write timestamps, clock skew or inconsistent timestamp policies can cause values to converge differently than users expect.
 
-## 8. Read repair: sửa replica trong lúc đọc
+## 8. Read repair: fixing replicas during reads
 
-Nếu digest mismatch, coordinator có thể yêu cầu full data từ replica khác, so sánh phiên bản, rồi gửi mutation để sửa bản sao lạc hậu trong phạm vi truy vấn.
+When digests mismatch, the coordinator can request full data from the other replica, compare versions, and send mutations to repair lagging copies within the scope of the query.
 
 ~~~mermaid
 sequenceDiagram
@@ -207,57 +207,57 @@ sequenceDiagram
     Coord->>A: Full-data read
     Coord->>B: Digest read
     A-->>Coord: battery=68
-    B-->>Coord: Digest khác
+    B-->>Coord: Different digest
     Coord->>B: Full-data read
     B-->>Coord: battery=72
-    Note over Coord: Reconcile theo timestamp
+    Note over Coord: Reconcile by timestamp
     Coord->>B: Repair mutation battery=68
     B-->>Coord: Ack
     Coord-->>App: battery=68
 ~~~
 
-Ở chế độ `BLOCKING` của Cassandra 4.0+, read repair được thực hiện trong foreground và read chờ đủ xác nhận repair theo CL trước khi trả kết quả.
+In `BLOCKING` mode in Cassandra 4.0+, read repair executes in the foreground and the read waits for sufficient repair acknowledgments per CL before returning the result.
 
-Nhưng repair qua một lần đọc **có phạm vi hạn chế**:
+However, repairing through a single read has **limited scope**:
 
-- Chỉ những replica được đọc/liên hệ phù hợp với yêu cầu và cơ chế repair mới có cơ hội được sửa.
-- Chỉ phạm vi row/cell mà query liên quan được xem xét.
-- Replica C không tham gia read quorum vẫn có thể lưu bản cũ.
-- Những partition chưa từng đọc không tự được sửa.
+- Only replicas queried/contacted per the request and repair mechanism have a chance to be repaired.
+- Only the rows/cells touched by that query are examined.
+- Replica C, which did not participate in the read quorum, may still hold an older copy.
+- Partitions that are never read are never repaired this way.
 
-Read repair giúp cải thiện hội tụ cho **dữ liệu nóng được truy cập**, nhưng không thay thế anti-entropy repair của toàn cluster.
+Read repair improves convergence for **hot, actively read data**, but does not replace cluster-wide anti-entropy repair.
 
-## 9. Vì sao LOCAL_ONE có thể trả dữ liệu cũ?
+## 9. Why can LOCAL_ONE return stale data?
 
-Giả sử:
+Suppose:
 
 ~~~text
 Replica A: 68
 Replica B: 68
 Replica C: 72
 
-GET #1 tại LOCAL_ONE chọn A -> 68
-GET #2 tại LOCAL_ONE chọn C -> 72
+GET #1 at LOCAL_ONE picks A -> 68
+GET #2 at LOCAL_ONE picks C -> 72
 ~~~
 
-Hai lần GET có thể trông như dữ liệu “quay về” giá trị cũ, vì chỉ một replica đủ trả lời và không có bước so digests với replica khác trong read thông thường.
+Two GETs can look as if data "reverted" to an older value, because only one replica is needed to answer and there is no digest comparison across replicas in a normal read.
 
-Điều này **không** có nghĩa LOCAL_ONE luôn stale. Cluster ổn định có thể khiến mọi replica đã đồng bộ và trả cùng kết quả. Vấn đề là consistency level không yêu cầu kiểm chứng nhiều replica cho một read, nên API không được hứa độ mới mà nó không bảo đảm.
+This does **not** mean `LOCAL_ONE` is always stale. A healthy cluster may have all replicas synchronized and returning identical results. The issue is that the consistency level does not require verifying multiple replicas on a read, so the API must not promise freshness it does not guarantee.
 
-Dữ liệu ít nhạy với độ mới có thể dùng `LOCAL_ONE` để giảm chi phí/latency. Với workflow cần xác nhận write vừa hoàn tất trước khi bước tiếp, nên chọn CL đọc/ghi phù hợp với yêu cầu và kiểm thử latency/availability.
+Freshness-tolerant data can use `LOCAL_ONE` to cut cost/latency. For workflows needing confirmation of a just-completed write before proceeding, choose read/write CLs matching requirements and test latency/availability.
 
-## 10. Table option read_repair: BLOCKING và NONE
+## 10. Table option read_repair: BLOCKING and NONE
 
-Từ **Apache Cassandra 4.0**, tùy chọn bảng `read_repair` có hai giá trị quan trọng:
+Starting in **Apache Cassandra 4.0**, the `read_repair` table option has two key values:
 
-| Mode | Cơ chế | Tính chất cung cấp | Đánh đổi |
+| Mode | Mechanism | Property provided | Trade-off |
 | --- | --- | --- | --- |
-| `BLOCKING` | Khi read repair bắt đầu, coordinator chờ repair writes đạt CL trước khi trả | **Monotonic quorum reads** | Read có thể chậm khi replica lệch hoặc chậm; không giữ tính chất partition-level write atomicity theo trường hợp mô tả |
-| `NONE` | Coordinator hòa giải phiên bản để trả kết quả nhưng không phát repair mutations do read đó | **Partition-level write atomicity** theo tài liệu | Không cung cấp monotonic quorum reads theo cùng nghĩa |
+| `BLOCKING` | When read repair triggers, the coordinator waits for repair writes to reach CL before returning | **Monotonic quorum reads** | Reads can slow down when replicas diverge or lag; does not preserve partition-level write atomicity in the documented scenario |
+| `NONE` | Coordinator reconciles versions to return the result without issuing repair mutations for that read | **Partition-level write atomicity** per documentation | Does not provide monotonic quorum reads in the same sense |
 
-Theo tài liệu Cassandra 4.x/5.x, `BLOCKING` là mặc định. Cassandra 3.x có hành vi/cấu hình read repair cũ, **không** áp hai table options của 4.x cho 3.x mà không xác minh phiên bản.
+Per Cassandra 4.x/5.x documentation, `BLOCKING` is the default. Cassandra 3.x had older read-repair behavior and configuration—**do not** apply 4.x table options to 3.x without checking version compatibility.
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.read_repair_demo (
@@ -266,46 +266,46 @@ CREATE TABLE IF NOT EXISTS telemetry.read_repair_demo (
 ) WITH read_repair = 'BLOCKING';
 ~~~
 
-Ví dụ thay policy sau khi đã đánh giá (chỉ trên môi trường cho phép):
+Example changing policy after evaluation (only in authorized environments):
 
 ~~~sql
 ALTER TABLE telemetry.read_repair_demo
 WITH read_repair = 'NONE';
 ~~~
 
-Không tự đổi hàng loạt table sang `NONE` để làm p99 đẹp hơn. Đó là sự thay đổi tính chất consistency mà application có thể đang dựa vào.
+Do not bulk-switch tables to `NONE` just to make p99 look nicer. That changes consistency properties the application may rely on.
 
-## 11. Monotonic quorum reads: hai lần đọc không “lùi” trong kịch bản được bảo vệ
+## 11. Monotonic quorum reads: two reads do not go "backward" in the protected scenario
 
-Ví dụ:
+Example:
 
 ~~~text
-RF=3. A, B, C ban đầu đều giữ v1.
+RF=3. A, B, C initially all hold v1.
 
-Write v2 bị timeout:
-  A đã nhận v2
-  B và C vẫn giữ v1
+Write v2 times out:
+  A received v2
+  B and C still hold v1
 
-Read quorum #1 chọn A và B:
+Read quorum #1 picks A and B:
   Digest mismatch.
-  Reconcile ra v2.
-  Với BLOCKING, read repair đưa v2 sang B để đạt quorum.
-  Client nhìn thấy v2.
+  Reconciles to v2.
+  With BLOCKING, read repair pushes v2 to B to meet quorum.
+  Client observes v2.
 
-Read quorum #2 chọn B và C:
-  B đã có v2.
-  Trong kịch bản này, client không quay về v1.
+Read quorum #2 picks B and C:
+  B already has v2.
+  In this scenario, the client does not revert to v1.
 ~~~
 
-Đây là ý nghĩa của monotonic quorum reads được mô tả trong tài liệu. Nếu `read_repair='NONE'`, coordinator có thể trả v2 ở Read #1 nhưng không sửa B; lần đọc tiếp theo gặp B+C có thể trả v1 trong một số tình huống.
+This is the meaning of monotonic quorum reads described in the documentation. With `read_repair='NONE'`, the coordinator could return v2 on Read #1 without repairing B; the next read hitting B+C could return v1 in some situations.
 
-Monotonic quorum reads **không đồng nghĩa linearizability đầy đủ**. Một write đồng thời mới, timestamp client bất thường hoặc nhiều partition vẫn cần cơ chế giải quyết riêng.
+Monotonic quorum reads **do not equal full linearizability**. New concurrent writes, unusual client timestamps, or multiple partitions still require separate handling.
 
-## 12. Tính nguyên khối khi ghi nhiều row trong một partition
+## 12. Atomicity when writing multiple rows in one partition
 
-Cassandra cố gắng cung cấp tính chất write atomicity trên phạm vi partition cho một số kiểu mutation/batch. Nhưng read repair chỉ tác động tới dữ liệu **được SELECT**.
+Cassandra aims to provide partition-level write atomicity for certain mutation/batch types. However, read repair only acts on the data **being SELECTed**.
 
-Giả sử một mutation/batch tác động đến hai clustering rows cùng partition:
+Suppose a mutation/batch modifies two clustering rows in the same partition:
 
 ~~~sql
 BEGIN UNLOGGED BATCH
@@ -328,163 +328,163 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ~~~
 
-Nếu write bị phân tán không hoàn toàn giữa replicas và read chỉ truy vấn một clustering row, blocking read repair có thể sửa row đã đọc nhưng chưa sửa row còn lại. Theo tài liệu Cassandra, điều đó tạo đánh đổi giữa monotonic quorum reads và partition-level write atomicity.
+If the write propagated incompletely across replicas and a read queries only one clustering row, blocking read repair can repair the read row without repairing the other row. Per Cassandra documentation, that creates a trade-off between monotonic quorum reads and partition-level write atomicity.
 
-`NONE` được dùng khi ứng dụng cần bảo tồn tính chất write atomicity trong bối cảnh này. Nó **không phải công cụ tạo transaction đa partition/đa bảng**; batch Cassandra không tương đương SQL transaction.
+`NONE` is used when the application must preserve write atomicity in this context. It **is not a tool for multi-partition/multi-table transactions**; a Cassandra batch is not equivalent to a SQL transaction.
 
-## 13. Read repair khác anti-entropy repair ở đâu?
+## 13. How does read repair differ from anti-entropy repair?
 
-| Tiêu chí | Read repair | Anti-entropy repair |
+| Criterion | Read repair | Anti-entropy repair |
 | --- | --- | --- |
-| Trigger | Một query đọc gặp replica khác nhau | Lịch vận hành/auto-repair hoặc thao tác operator |
-| Phạm vi | Replica và row/cell trong đường đọc | Token ranges, nhiều partition |
-| Cách so sánh | Digest/full data của read | Merkle trees trên dữ liệu được repair |
-| Cách sửa | Mutation cho replica tham gia cần sửa | Streaming/hòa giải dữ liệu khác biệt giữa replicas |
-| Chi phí | Tăng latency của read khi blocking | CPU, disk I/O, network, compaction trong lúc repair |
-| Có phủ cold data? | Không nếu không được đọc | Có khi repair range tương ứng |
-| Có thay thế nhau không? | Không | Không |
+| Trigger | A read query encounters differing replicas | Scheduled/auto-repair or operator invocation |
+| Scope | Replicas and rows/cells along the read path | Token ranges, across many partitions |
+| Comparison method | Read digests/full data | Merkle trees over the repaired data |
+| Repair method | Mutation sent to participating replicas needing repair | Streaming/reconciling differing data between replicas |
+| Cost | Adds read latency when blocking | CPU, disk I/O, network, compaction during repair |
+| Covers cold data? | No, unless read | Yes, when the corresponding range is repaired |
+| Replace each other? | No | No |
 
-Một dashboard đọc hot partition mỗi phút có thể giúp repair những phần dữ liệu được chạm tới, nhưng không chạm đến hàng triệu cold partitions khác. Vì vậy **thành công của các read gần đây không đồng nghĩa toàn bộ replica đã nhất quán**.
+A dashboard reading a hot partition every minute helps repair touched portions of data, yet never touches millions of cold partitions. Thus, **recent successful reads do not mean all replicas are consistent**.
 
-## 14. Anti-entropy repair: Merkle trees và streaming
+## 14. Anti-entropy repair: Merkle trees and streaming
 
-Anti-entropy repair là quy trình đối chiếu dữ liệu của các replica cùng sở hữu token ranges:
+Anti-entropy repair is the process of comparing data across replicas owning the same token ranges:
 
 ~~~mermaid
 flowchart TD
-    A["Lập lịch repair cho node/keyspace/token ranges"] --> B["Replica xây Merkle trees"]
-    B --> C{"So sánh hash có khác biệt?"}
-    C -->|Không| D["Vùng đó không cần đồng bộ thêm"]
-    C -->|Có| E["Xác định các vùng dữ liệu lệch"]
-    E --> F["Streaming dữ liệu cần đồng bộ"]
-    F --> G["Cập nhật replicas trong phạm vi repair"]
-    D --> H["Ghi kết quả/metrics"]
+    A["Schedule repair for node/keyspace/token ranges"] --> B["Replicas build Merkle trees"]
+    B --> C{"Hashes show mismatch?"}
+    C -->|No| D["Range needs no further sync"]
+    C -->|Yes| E["Identify diverged data ranges"]
+    E --> F["Stream data needing sync"]
+    F --> G["Update replicas in repair scope"]
+    D --> H["Record results/metrics"]
     G --> H
 ~~~
 
-**Merkle tree** là cấu trúc hash phân cấp giúp nhận diện vùng dữ liệu khác nhau mà không truyền toàn bộ dữ liệu từng row chỉ để so sánh. Cassandra sau đó thực hiện streaming những khác biệt cần thiết.
+A **Merkle tree** is a hierarchical hash structure used to pinpoint differing data ranges without transferring every row just to compare. Cassandra then streams only the needed differences.
 
-Repair tốn tài nguyên vì phải đọc dữ liệu/SSTables, tính hash, truyền dữ liệu, ghi dữ liệu và có thể kéo theo compaction. Dù có thể chạy khi cluster hoạt động, nên lên kế hoạch không làm quá tải node hoặc tranh I/O với API online.
+Repair consumes resources because it reads data/SSTables, hashes, transfers data, writes data, and can trigger compaction. Although it runs online, schedule it so nodes are not overloaded or starved of I/O for live API traffic.
 
-**Repair một token range thành công không bảo đảm mọi token range và mọi datacenter đã được kiểm tra.** Cần orchestration và theo dõi phạm vi đã hoàn tất.
+**A successful repair of one token range does not guarantee all token ranges and all datacenters were checked.** Orchestration and tracking of completed coverage are required.
 
-## 15. Hinted handoff là best-effort, không thay repair
+## 15. Hinted handoff is best-effort, not a replacement for repair
 
-Khi replica C offline trong lúc ghi:
+When replica C is offline during a write:
 
 ~~~text
 Client -> Coordinator
-            |-> A: ghi thành công
-            |-> B: ghi thành công
-            |-> C: không liên lạc được
+            |-> A: write succeeded
+            |-> B: write succeeded
+            |-> C: unreachable
 ~~~
 
-Nếu RF=3, write CL `LOCAL_QUORUM`, A+B có thể đủ xác nhận. Cassandra có cơ chế **hinted handoff**: một node có thể giữ thông tin mutation mà C bỏ lỡ để thử phát lại khi C trở lại.
+With RF=3 and write CL `LOCAL_QUORUM`, A+B satisfy acknowledgment. Cassandra has **hinted handoff**: a node can retain hint data for mutations C missed and attempt replay when C returns.
 
-Nhưng hints có giới hạn thời gian và dung lượng, có thể không được ghi/phát lại đầy đủ và không quét toàn bộ dữ liệu để tìm khác biệt lâu ngày.
+However, hints have time and capacity limits, may not be recorded or replayed completely, and never scan all data to fix long-standing divergence.
 
-Vì vậy:
+Therefore:
 
-- Hints giúp giảm khoảng cách nhất quán sau các sự cố ngắn.
-- Read repair xử lý những khác biệt phát hiện trên đường đọc.
-- Anti-entropy repair đồng bộ dữ liệu trong các token ranges, kể cả partition ít hoặc chưa được đọc.
+- Hints help close consistency gaps after brief outages.
+- Read repair fixes discrepancies encountered along read paths.
+- Anti-entropy repair synchronizes data across token ranges, including rarely or never read partitions.
 
-**Không viết runbook “đã bật hints nên không cần repair”.** Cần đo quá trình phát lại hints và vẫn bảo đảm lịch repair phù hợp.
+**Never write a runbook saying "hints are enabled so repair is unnecessary."** Monitor hint delivery and still maintain an appropriate repair schedule.
 
-## 16. Incremental repair và full repair
+## 16. Incremental repair and full repair
 
-Apache Cassandra có hai dạng repair quan trọng:
+Apache Cassandra has two main repair modes:
 
-| Loại repair | Tập dữ liệu được so sánh | Ưu điểm | Giới hạn |
+| Repair type | Data compared | Advantage | Limitation |
 | --- | --- | --- | --- |
-| **Incremental** | Dữ liệu chưa được đánh dấu repaired từ lần incremental trước | Giảm khối lượng nếu chạy đều đặn | Không tự rà lại toàn bộ dữ liệu đã được đánh dấu repaired |
-| **Full** | Toàn bộ dữ liệu thuộc token ranges được chọn | Phát hiện chênh lệch ở cả dữ liệu cũ | CPU/I/O/network và thời gian thường lớn hơn |
+| **Incremental** | Data not yet marked repaired since the last incremental repair | Cuts workload when run regularly | Does not re-verify all data already marked repaired |
+| **Full** | All data in the selected token ranges | Detects discrepancies even in older data | Typically higher CPU/I/O/network and duration |
 
-Ví dụ lệnh chỉ dành cho môi trường được phép:
+Example commands for authorized environments only:
 
 ~~~bash
-# Incremental repair theo mặc định của những phiên bản hiện đại:
+# Incremental repair (default in modern versions):
 nodetool repair telemetry
 
 # Full repair:
 nodetool repair --full telemetry
 ~~~
 
-Một incremental repair có thể hoàn thành nhanh vì xử lý dữ liệu mới hơn, nhưng không phải bằng chứng không có hỏng/mất dữ liệu trong SSTable đã được repaired từ lâu. Vì thế full repair định kỳ vẫn có vai trò tùy workload và chính sách.
+An incremental repair can finish quickly because it handles newer data, yet that does not prove old already-repaired SSTables have no corruption or loss. Periodic full repairs still matter depending on workload and policy.
 
-**Không chạy lệnh thực tế trên production chỉ từ ví dụ bài học.** Operator phải kiểm tra phiên bản, topology, storage, concurrency và khung giờ thích hợp.
+**Do not run commands in production solely from lesson examples.** Operators must verify version, topology, storage, concurrency, and maintenance windows.
 
-## 17. nodetool repair trên một node không phải repair toàn cluster
+## 17. nodetool repair on one node is not cluster-wide repair
 
-Lệnh repair được gọi trên một node sẽ xử lý những token ranges thuộc phạm vi mà node đó nhân bản/sở hữu theo tùy chọn. Nó **không tự sửa toàn bộ token ranges trên mọi datacenter**.
+Running repair on one node processes token ranges owned/replicated by that node per the flags used. It **does not automatically repair all token ranges across all datacenters**.
 
-Ví dụ `-pr`/`--partitioner-range`:
+Example with `-pr`/`--partitioner-range`:
 
 ~~~bash
-# Chỉ primary ranges của node được gọi:
+# Only primary ranges of the target node:
 nodetool repair -pr telemetry
 
-# Full repair trên primary ranges của node:
+# Full repair on the node's primary ranges:
 nodetool repair --full -pr telemetry
 ~~~
 
-Một kế hoạch repair toàn cluster có thể điều phối chạy `-pr` trên từng node/từng DC cần thiết, để tránh lặp công việc và bảo đảm phủ mọi ranges. Cần đối chiếu hướng dẫn chính thức cho phiên bản đang dùng, đặc biệt với các tính năng incremental, transient replication hay auto-repair.
+A cluster-wide repair plan coordinates `-pr` across each required node/DC to avoid duplicate work while covering all ranges. Consult official docs for your exact version, especially regarding incremental repair, transient replication, or auto-repair features.
 
-Không nên chỉ kiểm tra “có cron chạy repair mỗi tuần” mà phải biết **node nào, token range nào, keyspace/table nào và đã hoàn thành thành công hay chưa**.
+Never just check "does a weekly repair cron run?"—verify **which nodes, token ranges, keyspaces/tables, and whether runs actually succeeded**.
 
-## 18. Preview, validate và metrics trong repair
+## 18. Preview, validate, and metrics in repair
 
-Tùy phiên bản Cassandra, `nodetool repair` có các tùy chọn:
+Depending on the Cassandra version, `nodetool repair` provides options such as:
 
 ~~~bash
-# Xây/so Merkle trees để ước lượng streaming,
-# không thực hiện streaming dữ liệu thật:
+# Build/compare Merkle trees to estimate streaming
+# without actually streaming data:
 nodetool repair --preview telemetry
 
-# Xác thực tính nhất quán của dữ liệu đã repaired
-# trong phạm vi tính năng hỗ trợ:
+# Validate consistency of already-repaired data
+# within supported feature scope:
 nodetool repair --validate telemetry
 ~~~
 
-Không coi preview là phép đo chính xác tuyệt đối thời gian chạy hoặc bytes thực sẽ truyền. Validate có phạm vi kiểm tra riêng, không thay full repair khi cần chữa chênh lệch dữ liệu cũ.
+Do not treat preview as an exact measurement of runtime or actual bytes streamed. Validation has its own check scope and does not replace full repair when resolving older data divergence.
 
-Các nhóm metrics quan trọng:
+Important metric groups:
 
-- Repair sessions và token ranges: hoàn thành, chưa chạy, lỗi, retry.
-- Merkle tree generation time, streaming bytes và network throughput.
-- CPU, disk IOPS, read/write latency và disk space dự phòng.
-- Pending compactions và SSTables/partition.
-- p50/p95/p99 của traffic online trong khung giờ repair.
-- Node unavailable, dropped requests và timeout.
-- Thời điểm **repair thành công gần nhất** trên các phạm vi cần thiết.
+- Repair sessions and token ranges: completed, pending, failed, retried.
+- Merkle tree generation time, streaming bytes, and network throughput.
+- CPU, disk IOPS, read/write latency, and disk headroom.
+- Pending compactions and SSTables per partition.
+- p50/p95/p99 of online traffic during repair windows.
+- Node unavailable events, dropped requests, and timeouts.
+- Timestamp of the **most recent successful repair** across required scopes.
 
-Nếu repair kéo dài hoặc thất bại, cần có runbook dừng/thử lại theo phạm vi phù hợp, không chỉ tiếp tục mở thêm nhiều phiên repair song song.
+If repairs stall or fail, have a runbook to stop/retry within proper scope rather than spawning even more concurrent repair sessions.
 
-## 19. Tombstone và nguy cơ dữ liệu đã xóa xuất hiện lại
+## 19. Tombstones and the risk of deleted data reappearing
 
-Cassandra không xóa ngay dữ liệu trên mọi replica khi có `DELETE`. Nó ghi **tombstone** để các replica chưa thấy lệnh xóa vẫn có thể được hòa giải về sau.
+Cassandra does not immediately erase data on all replicas upon `DELETE`. It writes a **tombstone** so replicas that missed the delete can still reconcile later.
 
-Giả sử:
+Suppose:
 
 ~~~text
-Ban đầu:
+Initially:
   A: firmware=1.2.3
   B: firmware=1.2.3
   C: firmware=1.2.3
 
-C offline, client xóa firmware:
-  A: tombstone DELETE ở t2
-  B: tombstone DELETE ở t2
-  C: giá trị cũ ở t1
+C goes offline, client deletes firmware:
+  A: DELETE tombstone at t2
+  B: DELETE tombstone at t2
+  C: old value at t1
 ~~~
 
-Khi C quay lại đủ sớm, hints/repair có thể chuyển thông tin tombstone đến C. Nhưng nếu A và B đã **purge tombstone** trong khi C còn giữ giá trị cũ, một repair sau đó có nguy cơ mang giá trị cũ quay trở lại: **zombie data / tombstone resurrection**.
+If C returns soon enough, hints/repair propagate the tombstone to C. Yet if A and B have already **purged the tombstone** while C still holds the old value, a later repair risks bringing the old value back: **zombie data / tombstone resurrection**.
 
-Đó là lý do `gc_grace_seconds` và lịch anti-entropy repair phải được đánh giá **cùng nhau**. Không nên giảm thời gian giữ tombstone để giảm dung lượng đĩa rồi bỏ qua các node offline lâu.
+That is why `gc_grace_seconds` and anti-entropy repair schedules must be evaluated **together**. Do not lower tombstone retention just to save disk space while ignoring long-offline nodes.
 
-## 20. gc_grace_seconds và điều kiện dọn tombstone
+## 20. gc_grace_seconds and tombstone cleanup conditions
 
-Cassandra có table option `gc_grace_seconds`. Tài liệu nêu giá trị mặc định thường là **864.000 giây (10 ngày)**.
+Cassandra has the `gc_grace_seconds` table option. Documentation commonly notes a default of **864,000 seconds (10 days)**.
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.retention_demo (
@@ -493,25 +493,25 @@ CREATE TABLE IF NOT EXISTS telemetry.retention_demo (
 ) WITH gc_grace_seconds = 864000;
 ~~~
 
-Grace period giúp bảo vệ thông tin xóa trong khoảng thời gian replica có thể đang vắng mặt. Khi grace kết thúc, tombstone **có thể** được dọn nếu đáp ứng điều kiện compaction và an toàn; không phải đúng đến giây thứ 864.001 là mọi dấu xóa biến mất.
+The grace period protects deletion records during windows when a replica might be absent. Once grace expires, tombstones **become eligible** for cleanup if compaction and safety conditions are met; deletion markers do not vanish at second 864,001 on the dot.
 
-Ví dụ timeline rủi ro:
+Risk timeline example:
 
 ~~~text
-Ngày 0: C offline
-Ngày 1: DELETE được A/B ghi nhận, C giữ dữ liệu cũ
-Ngày 2-9: Không repair đầy đủ cho token range
-Ngày 11+: Tombstone A/B có thể đủ điều kiện purge
-Ngày 12: C trở lại, dữ liệu cũ có nguy cơ xuất hiện lại
+Day 0: C goes offline
+Day 1: DELETE recorded on A/B, C keeps old data
+Days 2-9: Token range not fully repaired
+Day 11+: Tombstones on A/B become eligible for purge
+Day 12: C comes back; old data risks reappearing
 ~~~
 
-Tài liệu repair khuyến nghị tối thiểu phải repair đủ thường xuyên để **grace period không hết hạn trên dữ liệu chưa được đồng bộ**. Lịch cụ thể cần xét RF, downtime tối đa, kiểu compaction, khả năng vận hành và các ngoại lệ quản trị.
+Repair guidance recommends repairing at least often enough so **the grace period never expires on unsynchronized data**. Exact schedules depend on RF, maximum downtime, compaction strategy, operational capacity, and admin exceptions.
 
-Không áp dụng lời khuyên “đặt `gc_grace_seconds=0` để giảm tombstones” trên production khi chưa có phân tích đầy đủ. Một số workload đặc biệt có thể có chính sách khác, nhưng đó là quyết định vận hành chuyên sâu.
+Do not apply advice like "set `gc_grace_seconds=0` to cut tombstones" in production without thorough analysis. Special workloads may use different policies, but that is an advanced operational decision.
 
-## 21. TTL không đồng nghĩa dữ liệu biến mất ngay khỏi SSTable
+## 21. TTL does not mean data vanishes immediately from SSTables
 
-Ví dụ event tự hết hạn sau bảy ngày:
+Example event expiring after seven days:
 
 ~~~sql
 INSERT INTO telemetry.events_by_device_day (
@@ -527,41 +527,41 @@ INSERT INTO telemetry.events_by_device_day (
 ) USING TTL 604800;
 ~~~
 
-TTL hết hạn khiến dữ liệu được xem là không còn sống; Cassandra phải xử lý expired data/tombstones trong lưu trữ và compaction. Không nên kỳ vọng sau đúng 7 ngày mọi byte đã bị xóa vật lý.
+Once TTL expires, data is considered no longer live; Cassandra must process expired data/tombstones in storage and compaction. Do not expect every byte to be physically erased at exactly 7 days.
 
-Cần tách rõ:
+Separate clearly:
 
-| Khái niệm | Mục đích |
+| Concept | Purpose |
 | --- | --- |
-| **TTL** | Xác định thời gian sống của dữ liệu được ghi |
-| **Tombstone** | Đánh dấu dữ liệu đã bị xóa/hết hạn theo semantics Cassandra |
-| **gc_grace_seconds** | Giữ khả năng đồng bộ xóa qua một khoảng grace |
-| **Compaction** | Hợp nhất SSTables và có thể dọn dữ liệu hết hạn đủ điều kiện |
-| **Repair** | Đồng bộ replica theo phạm vi token ranges |
+| **TTL** | Defines the time-to-live of written data |
+| **Tombstone** | Marks deleted/expired data per Cassandra semantics |
+| **gc_grace_seconds** | Preserves delete synchronization across a grace window |
+| **Compaction** | Merges SSTables and can purge eligible expired data |
+| **Repair** | Synchronizes replicas across token ranges |
 
-Với dữ liệu time-series và TTL thường xuyên, có thể đánh giá `TimeWindowCompactionStrategy` theo workload, nhưng nó không thay cho repair hay policy bảo vệ tombstones.
+For time-series data with frequent TTLs, `TimeWindowCompactionStrategy` can be evaluated per workload, though it does not replace repair or tombstone-protection policies.
 
-## 22. Vì sao read repair và repair job làm tăng latency?
+## 22. Why do read repair and repair jobs raise latency?
 
-Cả hai loại repair đều sử dụng tài nguyên:
+Both kinds of repair consume resources:
 
-| Công việc | Chi phí chính | Biểu hiện |
+| Activity | Primary cost | Symptom |
 | --- | --- | --- |
-| Full-data read | SSTable reads, network payload | Tăng latency khi replica chậm |
-| Digest read | Hash/CPU và network | Thêm tải nhẹ để so sánh phiên bản |
-| Digest mismatch | Fetch thêm full data, reconciliation | Đôi lúc request chậm bất thường |
-| Blocking read repair | Repair mutation + chờ acks | p99 tăng khi replica không ổn định |
-| Merkle tree build | Đọc dữ liệu, hash/CPU | Tranh tài nguyên với online reads |
-| Streaming dữ liệu repair | Network, disk I/O | Tăng load và compaction backlog |
-| Nhiều repair sessions cùng lúc | CPU, disk, network, threads | Timeout/retry và thời gian hoàn thành kéo dài |
+| Full-data read | SSTable reads, network payload | Higher latency when a replica lags |
+| Digest read | Hashing/CPU and network | Minor overhead to compare versions |
+| Digest mismatch | Extra full-data fetch, reconciliation | Occasional unusually slow requests |
+| Blocking read repair | Repair mutation + waiting for ACKs | Higher p99 when replicas are unstable |
+| Merkle tree build | Reading data, hashing/CPU | Competes with online reads for resources |
+| Repair data streaming | Network, disk I/O | Higher load and compaction backlog |
+| Multiple concurrent repair sessions | CPU, disk, network, threads | Timeouts/retries and stretched completion times |
 
-Khi p99 tăng, đừng kết luận ngay “do repair”: một truy vấn thiếu partition key, tombstone scan lớn, network mất gói hoặc hot partition cũng có thể gây hiện tượng tương tự. Cần đối chiếu query ID, read CL, read repair events/tracing, streaming metrics và thời điểm compaction.
+When p99 spikes, do not immediately blame "repair": a query missing its partition key, heavy tombstone scans, packet loss, or a hot partition can look identical. Cross-check query IDs, read CL, read-repair events/tracing, streaming metrics, and compaction timing.
 
-Không tắt anti-entropy repair vô thời hạn chỉ để giảm tải. Hãy điều phối lịch, concurrency, phạm vi và ngân sách I/O theo runbook có quan sát.
+Do not disable anti-entropy repair indefinitely just to lower load. Tune schedules, concurrency, scope, and I/O budgets via observable runbooks.
 
-## 23. Cấu hình consistency trong Spring Data Cassandra
+## 23. Configuring consistency in Spring Data Cassandra
 
-Với repository:
+With a repository:
 
 ~~~java
 import org.springframework.data.cassandra.repository.CassandraRepository;
@@ -571,9 +571,9 @@ public interface DeviceStateRepository
 }
 ~~~
 
-`DeviceState` và `DeviceStateKey` phải được định nghĩa theo `@Table`, `@PrimaryKeyClass` và `@PrimaryKeyColumn` khớp schema của mục 3.
+`DeviceState` and `DeviceStateKey` must be defined with `@Table`, `@PrimaryKeyClass`, and `@PrimaryKeyColumn` matching the schema in section 3.
 
-Để chỉ định consistency cho một query method:
+To specify consistency on a query method:
 
 ~~~java
 import java.util.UUID;
@@ -592,13 +592,13 @@ public interface DeviceStateRepository
 }
 ~~~
 
-Annotation này áp dụng cho **method cụ thể**. Không suy từ nó rằng `save` hoặc `findById` kế thừa cũng tự động dùng `LOCAL_QUORUM`. Nếu cần consistency đồng nhất cho read/write, phải kiểm tra cấu hình driver, repository, template và policy của từng loại thao tác.
+This annotation applies to **that specific method**. Do not infer from it that inherited `save` or `findById` also automatically use `LOCAL_QUORUM`. If uniform consistency is needed across reads and writes, inspect driver, repository, template, and per-operation policies.
 
-Tương tự, thay `@Query` bằng `CassandraTemplate` không làm server tự repair thêm; chỉ thay cách client xây/gửi statement.
+Similarly, replacing `@Query` with `CassandraTemplate` does not make the server perform extra repairs; it only changes how the client builds and sends the statement.
 
-## 24. Java driver: consistency theo statement
+## 24. Java driver: statement-level consistency
 
-Nếu ứng dụng cần điều khiển CL của một statement:
+When the application needs explicit CL control on a statement:
 
 ~~~java
 import java.util.UUID;
@@ -635,23 +635,23 @@ public final class DeviceBatteryLookup {
 }
 ~~~
 
-`setConsistencyLevel` chọn yêu cầu số replica cho lần đọc. Nó không thay đổi replication factor, bảng, hoặc lịch repair.
+`setConsistencyLevel` selects the replica response requirement for that read. It does not change replication factor, tables, or repair schedules.
 
-Đoạn ví dụ trả null cho cả row không tồn tại và cột battery null. Trong API production, nếu hai trạng thái đó khác về nghiệp vụ, cần kiểu trả về rõ ràng như `Optional<DeviceState>`/DTO thay vì gộp vô tình.
+The example returns `null` both when no row exists and when `battery_percent` is null. In production APIs, if those two states differ in business meaning, use an explicit return type such as `Optional<DeviceState>` or a DTO instead of conflating them accidentally.
 
-## 25. Phân biệt kết quả rỗng, stale value và lỗi hạ tầng
+## 25. Distinguishing empty results, stale values, and infrastructure errors
 
-Một read Cassandra có thể:
+A Cassandra read can:
 
-1. Trả giá trị đúng mới nhất trong phạm vi consistency đã cấu hình.
-2. Trả giá trị cũ vì replica chưa hội tụ ở CL yếu hơn.
-3. Trả empty vì row thật sự chưa tồn tại, đã bị xóa hoặc TTL hết hạn.
-4. Ném lỗi timeout/unavailable/network/schema.
+1. Return the latest correct value within the configured consistency scope.
+2. Return a stale value because replicas have not converged at a weaker CL.
+3. Return empty because the row truly does not exist, was deleted, or expired via TTL.
+4. Throw a timeout/unavailable/network/schema error.
 
-**Không bắt mọi exception rồi trả `Optional.empty()`:**
+**Do not catch all exceptions and return `Optional.empty()`:**
 
 ~~~java
-// Anti-pattern: che lỗi Cassandra thành dữ liệu không tồn tại.
+// Anti-pattern: hiding Cassandra failures as nonexistent data.
 try {
     return repository.findById(key);
 } catch (RuntimeException ignored) {
@@ -659,147 +659,147 @@ try {
 }
 ~~~
 
-Nếu một read ở LOCAL_QUORUM không đủ phản hồi, đó là vấn đề availability/timeout, không phải bằng chứng row không tồn tại. Tầng API phải phân loại lỗi, log theo correlation ID, quan sát metrics và retry có kiểm soát.
+If a read at `LOCAL_QUORUM` lacks enough responses, that is an availability/timeout issue, not evidence the row does not exist. The API layer must classify errors, log with correlation IDs, observe metrics, and retry safely.
 
-CL không sửa được access pattern sai: một `SELECT ... WHERE event_type = ? ALLOW FILTERING` trên bảng theo device/day vẫn có thể quét rất rộng dù chọn LOCAL_QUORUM.
+CL cannot fix a broken access pattern: `SELECT ... WHERE event_type = ? ALLOW FILTERING` on a device/day table can still perform a huge scan even at `LOCAL_QUORUM`.
 
-## 26. Kiểm thử read repair khác kiểm thử repository thông thường
+## 26. Testing read repair differs from ordinary repository tests
 
-### Kiểm thử mapping và CQL
+### Testing mapping and CQL
 
-Một Cassandra Testcontainers một node thường đủ để xác minh:
+A single-node Cassandra Testcontainer usually suffices to verify:
 
-- Entity/primary key mapping và câu `@Query`.
-- Read/write theo partition key, UTC/day bucket, timestamp precision.
-- `Optional.empty()` khi row chưa có.
-- Hành vi TTL cơ bản, phân trang và projection.
-- Cấu trúc schema do migration tạo.
+- Entity/primary key mapping and `@Query` syntax.
+- Partition-key reads/writes, UTC/day bucketing, and timestamp precision.
+- `Optional.empty()` when a row does not exist.
+- Basic TTL behavior, pagination, and projections.
+- Migration-created schema structure.
 
-Nhưng **một node RF=1 không chứng minh read repair giữa ba replica**.
+However, **a single-node RF=1 setup cannot prove read repair across three replicas**.
 
-### Kiểm thử hội tụ trên cluster test nhiều replica
+### Testing convergence on a multi-replica test cluster
 
-Một integration/chaos test có kiểm soát nên:
+A controlled integration/chaos test should:
 
-1. Tạo cluster RF=3 trong một datacenter thử nghiệm.
-2. Ghi giá trị ban đầu và xác minh replica khỏe.
-3. Mô phỏng một replica không liên lạc được bằng công cụ test phù hợp.
-4. Gửi một write với CL đã định, ghi nhận thành công/timeout và timestamp.
-5. Đọc với LOCAL_ONE và LOCAL_QUORUM, theo dõi giá trị, latency và tracing.
-6. Kiểm tra read repair khi có mismatch, đối chiếu `BLOCKING` và `NONE`.
-7. Chạy anti-entropy repair ở cluster test và xác minh dữ liệu hội tụ.
-8. Thử tình huống DELETE/TTL, node offline và grace period bằng cách an toàn.
+1. Provision an RF=3 cluster in a test datacenter.
+2. Write an initial value and verify replicas are healthy.
+3. Simulate one unreachable replica using an appropriate test tool.
+4. Send a write at the configured CL, recording success/timeout and timestamps.
+5. Read at `LOCAL_ONE` and `LOCAL_QUORUM`, tracking values, latency, and tracing.
+6. Verify read repair on mismatch, comparing `BLOCKING` and `NONE`.
+7. Run anti-entropy repair in the test cluster and verify data convergence.
+8. Safely test `DELETE`/TTL, offline-node, and grace-period scenarios.
 
-Không cố ép một test luôn thấy dữ liệu stale từ một node cụ thể: coordinator selection và trạng thái timing có thể làm kết quả khác nhau. Test nên quan sát **tính chất được bảo đảm** và metrics, không dựa vào lịch request cố định thiếu kiểm soát.
+Do not force a test to always observe stale data from one specific node: coordinator selection and timing can vary outcomes. Tests should verify **guaranteed properties** and metrics rather than relying on brittle timing assumptions.
 
-**Không chạy các thao tác node down/network partition/repair cưỡng bức trên production** để chứng minh một bài học.
+**Never run node-down, network-partition, or forced-repair drills in production** just to demonstrate a lesson.
 
-## 27. Checklist vận hành repair theo token ranges
+## 27. Checklist for operating token-range repairs
 
-Một quy trình bền vững nên có:
+A sustainable process should include:
 
-1. Ghi lại version, node/DC, RF, keyspace/table và token ranges cần repair.
-2. Kiểm tra downtime cho phép, retention, TTL, tombstones và `gc_grace_seconds`.
-3. Quyết định incremental repair thường xuyên và full repair định kỳ theo chính sách/version.
-4. Lập lịch bao phủ toàn bộ node/datacenter phù hợp; cân nhắc `-pr`.
-5. Có giới hạn CPU/I/O/network/concurrency và disk headroom.
-6. Giám sát Merkle tree build, streaming bytes, pending tasks và compaction.
-7. Xác minh **repair hoàn thành thành công**, không chỉ job đã bắt đầu.
-8. Xử lý riêng node trở lại sau downtime dài bằng runbook repair/rebuild.
-9. Đối soát các bảng có xóa/TTL nhiều hoặc dữ liệu nghiệp vụ quan trọng.
-10. Đánh giá tác động đến p95/p99 của API và điều chỉnh lịch nếu cần.
+1. Record versions, nodes/DCs, RF, keyspaces/tables, and token ranges to repair.
+2. Check tolerable downtime, retention, TTL, tombstones, and `gc_grace_seconds`.
+3. Decide on frequent incremental repairs and periodic full repairs per policy and server version.
+4. Schedule coverage across all required nodes/datacenters; consider `-pr`.
+5. Enforce CPU/I/O/network/concurrency limits and disk headroom.
+6. Monitor Merkle tree builds, streaming bytes, pending tasks, and compaction.
+7. Verify **repairs actually succeeded**, not merely that jobs started.
+8. Handle nodes returning after long downtime via dedicated repair/rebuild runbooks.
+9. Audit tables with heavy deletes/TTLs or critical business data.
+10. Evaluate API p95/p99 impact and adjust schedules if needed.
 
-Một số phiên bản mới có cơ chế auto-repair hoặc công cụ orchestration. Cần xem rõ đã bật hay chưa và phạm vi có phủ đủ token ranges không; không chạy chồng các repair thủ công gây tăng tải khi công cụ hiện tại đã làm việc đó.
+Some newer versions include auto-repair or orchestration tools. Verify whether they are enabled and cover all token ranges; do not run overlapping manual repairs that add load when orchestration already handles them.
 
-## 28. Lỗi thường gặp và cách khắc phục
+## 28. Common mistakes and fixes
 
-| Hiện tượng | Hiểu lầm | Hướng xử lý |
+| Symptom | Misconception | Remediation |
 | --- | --- | --- |
-| Hai read LOCAL_ONE ra hai giá trị | “Spring Data cache sai” | Kiểm tra RF, CL, replica state, timestamp |
-| Read LOCAL_QUORUM trả bản mới | “Tất cả replica đã cập nhật” | Có thể còn replica chưa tham gia read |
-| `read_repair='NONE'` trả bản mới | “Replica được repair rồi” | NONE chỉ reconcile read, không gửi mutation sửa |
-| BLOCKING làm p99 tăng | “Tắt repair là giải pháp” | Đo mismatch/replica latency và đánh đổi consistency |
-| Có hinted handoff | “Không cần anti-entropy repair” | Hints best-effort, vẫn cần lịch repair |
-| Chạy repair trên một node | “Đã repair toàn cluster” | Kiểm tra phạm vi ranges/node/DC |
-| Incremental repair chạy đều | “Full repair không bao giờ cần” | Full có giá trị phát hiện lệch dữ liệu cũ |
-| Giảm `gc_grace_seconds` | “Tombstone không còn quan trọng” | Rủi ro zombie data khi replica lỡ DELETE |
-| TTL đến hạn | “Đĩa được giải phóng ngay” | Còn tombstone/compaction |
-| SELECT thiếu partition key chậm | “Tăng consistency sẽ nhanh hơn” | Thiết kế bảng theo truy vấn |
-| Catch timeout và trả empty | “Không có dữ liệu” | Phản ánh đúng lỗi hạ tầng |
-| RF=1 test xanh | “Read repair RF=3 đã được kiểm thử” | Cần môi trường đa replica cô lập |
+| Two `LOCAL_ONE` reads return two values | "Spring Data cache is broken" | Check RF, CL, replica state, timestamps |
+| `LOCAL_QUORUM` read returns the new version | "All replicas are updated" | Another replica may not have joined the read |
+| `read_repair='NONE'` returns the new version | "Replicas were repaired" | `NONE` only reconciles the read; sends no repair mutations |
+| `BLOCKING` raises p99 | "Turning off repair is the fix" | Measure mismatches/replica lag and consistency trade-offs |
+| Hinted handoff is enabled | "No need for anti-entropy repair" | Hints are best-effort; repair schedules are still needed |
+| Ran repair on one node | "Repaired the entire cluster" | Verify covered ranges/nodes/DCs |
+| Incremental repair runs regularly | "Full repair is never needed" | Full repair catches discrepancies in older data |
+| Lowered `gc_grace_seconds` | "Tombstones no longer matter" | Risk of zombie data when a replica misses a `DELETE` |
+| TTL expired | "Disk space is freed right away" | Tombstones and compaction still apply |
+| `SELECT` missing partition key is slow | "Higher consistency makes it faster" | Design tables for queries |
+| Caught timeout and returned empty | "No data exists" | Surface infrastructure errors properly |
+| RF=1 test is green | "RF=3 read repair is tested" | Needs an isolated multi-replica environment |
 
-## 29. Bài tập thực hành
+## 29. Practice exercises
 
-### Bài A — Tính quorum
+### Exercise A — Calculating quorum
 
-Datacenter có RF=3. Write thành công ở LOCAL_QUORUM, read sau đó ở LOCAL_QUORUM. Tính W, R, kiểm tra `W+R>RF`; nêu các điều kiện cần để diễn giải độ mới.
+A datacenter has RF=3. A write succeeds at `LOCAL_QUORUM`, followed by a read at `LOCAL_QUORUM`. Compute W and R, verify `W+R>RF`, and list the conditions required to reason about freshness.
 
-**Gợi ý:** 2+2>3 nên hai tập replica giao nhau; không suy thành transaction ACID đa partition.
+**Hint:** `2+2>3` ensures the two replica sets intersect; do not extrapolate this to a multi-partition ACID transaction.
 
-### Bài B — Digest mismatch
+### Exercise B — Digest mismatch
 
-Replica A giữ `battery=68` tại t2, B giữ `battery=72` tại t1, t2>t1. Vẽ full read/digest read, bước lấy thêm dữ liệu và repair ở BLOCKING.
+Replica A holds `battery=68` at t2, and B holds `battery=72` at t1, with `t2 > t1`. Diagram the full read / digest read, extra full-data fetch, and repair under `BLOCKING`.
 
-### Bài C — Monotonic quorum reads
+### Exercise C — Monotonic quorum reads
 
-Một write v2 chỉ đến A rồi timeout. Read quorum #1 A+B thấy v2; Read quorum #2 B+C có thể thấy gì trong hai chế độ BLOCKING/NONE? Giải thích vai trò repair tới quorum.
+A write v2 reaches only A and then times out. Read quorum #1 (A+B) sees v2; what can Read quorum #2 (B+C) see under `BLOCKING` vs. `NONE`? Explain read repair's role across quorums.
 
-### Bài D — Partition-level write atomicity
+### Exercise D — Partition-level write atomicity
 
-Một batch cập nhật hai clustering rows trong cùng partition. Vì sao read repair chỉ nhắm một row có thể tạo đánh đổi với write atomicity? Trong trường hợp nào cân nhắc read_repair NONE?
+A batch updates two clustering rows in the same partition. Why can a read repair targeting only one row trade off write atomicity? When would you consider `read_repair = 'NONE'`?
 
-### Bài E — Hints không thay repair
+### Exercise E — Hints do not replace repair
 
-Replica C offline 12 giờ. Hints được bật. Hãy giải thích tại sao vẫn cần kiểm tra repair thành công, đồng thời liệt kê metrics cần thu trước khi cho C phục vụ đọc bình thường.
+Replica C is offline for 12 hours while hints are enabled. Explain why verifying repair completion is still necessary, and list metrics to check before letting C serve normal reads.
 
-### Bài F — Tombstone resurrection
+### Exercise F — Tombstone resurrection
 
-Một node offline 12 ngày và bỏ lỡ DELETE, còn `gc_grace_seconds=864000`. Vẽ timeline và giải thích tại sao dữ liệu đã xóa có thể xuất hiện lại sau compaction và repair.
+A node stays offline for 12 days and misses a `DELETE`, while `gc_grace_seconds = 864000`. Sketch the timeline and explain why deleted data can reappear after compaction and repair.
 
-### Bài G — Incremental/full
+### Exercise G — Incremental vs. full
 
-So sánh incremental và full repair, một ví dụ mất SSTable đã repaired và vì sao lịch full repair định kỳ vẫn có ý nghĩa.
+Compare incremental and full repair, give an example of losing an already-repaired SSTable, and explain why periodic full repairs remain valuable.
 
-### Bài H — Spring Data CL
+### Exercise H — Spring Data CL
 
-Viết một repository method `@Consistency(DefaultConsistencyLevel.LOCAL_QUORUM)` và một prepared statement `setConsistencyLevel` tương đương. Vì sao không được suy rằng `save` kế thừa cũng dùng LOCAL_QUORUM?
+Write a repository method with `@Consistency(DefaultConsistencyLevel.LOCAL_QUORUM)` and an equivalent prepared statement using `setConsistencyLevel`. Why must you not assume inherited `save` also uses `LOCAL_QUORUM`?
 
-### Bài I — Repair và hiệu năng
+### Exercise I — Repair and performance
 
-Trong khung giờ repair, read p99 tăng từ 40ms lên 250ms. Nêu ít nhất 8 metrics cần đối chiếu để xác định mismatch/read repair, streaming, compaction, hot partition hay query filtering.
+During a repair window, read p99 jumps from 40ms to 250ms. Name at least 8 metrics to compare to tell apart mismatch/read repair, streaming, compaction, hot partitions, and query filtering.
 
-### Bài J — Test RF=3
+### Exercise J — RF=3 testing
 
-Thiết kế một test nhiều replica: tạo sai khác có kiểm soát, so LOCAL_ONE/LOCAL_QUORUM, BLOCKING/NONE, rồi chạy anti-entropy repair. Nêu vì sao Cassandra một node RF=1 không thể kiểm chứng cơ chế này.
+Design a multi-replica test: introduce controlled divergence, compare `LOCAL_ONE` vs. `LOCAL_QUORUM` and `BLOCKING` vs. `NONE`, then run anti-entropy repair. Explain why single-node RF=1 Cassandra cannot verify these mechanisms.
 
-**Tiêu chí đạt:** người học giải thích được full/digest read, reconciliation, read repair và phạm vi sửa, phân biệt anti-entropy/hints, hiểu BLOCKING/NONE, đặt CL phù hợp và nêu được lịch repair bảo vệ tombstones/TTL.
+**Passing criteria:** the learner can explain full/digest reads, reconciliation, read repair and its repair scope, distinguish anti-entropy/hints, understand `BLOCKING`/`NONE`, set appropriate CL, and outline a repair schedule protecting tombstones/TTL.
 
-## 30. Checklist trước khi chốt chính sách consistency và repair
+## 30. Checklist before finalizing consistency and repair policies
 
-- [ ] RF và replication strategy đúng với topology các datacenter?
-- [ ] Các đường đọc/ghi qua Spring Data/driver có CL được chốt và ghi nhận?
-- [ ] Hiểu LOCAL_ONE không bắt buộc so digests giữa nhiều replica?
-- [ ] Phân biệt digest mismatch, hòa giải cell và sửa replica theo read repair?
-- [ ] Bảng Cassandra 4.0+ dùng BLOCKING hay NONE theo invariant nghiệp vụ?
-- [ ] Có hiểu monotonic quorum reads và đánh đổi partition-level write atomicity?
-- [ ] Anti-entropy repair được lập lịch phủ đầy đủ node/DC/token ranges?
-- [ ] Incremental và full repair có kế hoạch phù hợp server version?
-- [ ] Hints chỉ được xem là best-effort, không thay repair?
-- [ ] `gc_grace_seconds`, TTL và repair interval đã được đánh giá cùng nhau?
-- [ ] Có xác nhận repair thành công thay vì chỉ có lịch chạy?
-- [ ] Có metrics p95/p99, mismatches, streaming, compaction, timeout?
-- [ ] Lỗi unavailable/timeout không bị chuyển thành kết quả rỗng?
-- [ ] Có test multi-replica cô lập thay vì chỉ dựa vào RF=1?
-- [ ] Mọi `nodetool repair` và thay đổi table options được operator xem xét?
+- [ ] RF and replication strategy match datacenter topology?
+- [ ] Read/write paths via Spring Data/driver have finalized and documented CLs?
+- [ ] Understood that `LOCAL_ONE` does not necessarily compare digests across multiple replicas?
+- [ ] Distinguished digest mismatch, cell reconciliation, and replica repair via read repair?
+- [ ] Chosen `BLOCKING` or `NONE` on Cassandra 4.0+ tables per business invariants?
+- [ ] Understood monotonic quorum reads and the partition-level write atomicity trade-off?
+- [ ] Scheduled anti-entropy repair covering all nodes/DCs/token ranges?
+- [ ] Planned incremental and full repairs suited to the server version?
+- [ ] Treated hints as best-effort only, never a replacement for repair?
+- [ ] Evaluated `gc_grace_seconds`, TTL, and repair intervals together?
+- [ ] Verified successful repair completions rather than merely scheduled runs?
+- [ ] Tracked p95/p99, mismatches, streaming, compaction, and timeout metrics?
+- [ ] Ensured unavailable/timeout errors are not turned into empty results?
+- [ ] Used isolated multi-replica tests rather than relying solely on RF=1?
+- [ ] Reviewed all `nodetool repair` and table option changes with operators?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — Read Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/read_repair.html): full/digest reads, mismatch, BLOCKING/NONE, monotonic quorum reads và write atomicity.
-- [Apache Cassandra 4.1 — Read Repair](https://cassandra.apache.org/doc/4.1/cassandra/operating/read_repair.html): phạm vi hành vi được mô tả cho nhánh 4.1.
-- [Apache Cassandra — Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/repair.html): incremental/full repair, Merkle trees và nodetool.
-- [Apache Cassandra — Tombstones](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/tombstones.html): gc_grace_seconds, compaction và zombie data.
-- [Apache Cassandra — Dynamo Architecture](https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html): hinted handoff, read repair và anti-entropy.
-- [Apache Cassandra — Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): table options, replication và read_repair.
-- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): @Query, consistency và repository.
+- [Apache Cassandra — Read Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/read_repair.html): full/digest reads, mismatches, `BLOCKING`/`NONE`, monotonic quorum reads, and write atomicity.
+- [Apache Cassandra 4.1 — Read Repair](https://cassandra.apache.org/doc/4.1/cassandra/operating/read_repair.html): behavior scope documented for the 4.1 branch.
+- [Apache Cassandra — Repair](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/repair.html): incremental/full repair, Merkle trees, and `nodetool`.
+- [Apache Cassandra — Tombstones](https://cassandra.apache.org/doc/stable/cassandra/managing/operating/compaction/tombstones.html): `gc_grace_seconds`, compaction, and zombie data.
+- [Apache Cassandra — Dynamo Architecture](https://cassandra.apache.org/doc/stable/cassandra/architecture/dynamo.html): hinted handoff, read repair, and anti-entropy.
+- [Apache Cassandra — Data Definition](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): table options, replication, and `read_repair`.
+- [Spring Data Cassandra — Repository Query Methods](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/query-methods.html): `@Query`, consistency, and repositories.
 - [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): mapping/query operations.
-- [Java Driver 4 — Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): prepared/bound statements và consistency level.
+- [Java Driver 4 — Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): prepared/bound statements and consistency levels.

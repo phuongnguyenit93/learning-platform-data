@@ -1,54 +1,54 @@
-# Kiểm tra hành vi khi ghi trùng, sai số chiều và bộ lọc không được hỗ trợ
+# Testing Behavior on Duplicate Writes, Dimension Mismatches, and Unsupported Filters
 
-Một vector store có thể xử lý tốt luồng ghi và tìm kiếm thông thường nhưng vẫn gặp lỗi ở những tình huống biên: cùng một ID được ghi nhiều lần, vector có số chiều không khớp index hoặc filter dùng toán tử backend không hỗ trợ. Các lỗi này có thể làm dữ liệu bị nhân bản, ghi đè ngoài dự kiến, ingestion thất bại giữa batch hoặc truy vấn trả dữ liệu vượt phạm vi được phép.
+A vector store may handle normal write and search flows well while still failing on edge conditions: the same ID written multiple times, a vector whose dimensionality does not match the index, or a filter using an operator unsupported by the backend. These bugs can duplicate records, overwrite data unexpectedly, fail mid-batch during ingestion, or return records outside the allowed scope.
 
-Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, Spring AI cung cấp abstraction VectorStore cho các thao tác thêm, xóa và tìm kiếm document. Tuy nhiên, các vector database không nhất thiết có cùng semantics cho mọi thao tác. Kiểm thử cần xác định contract của backend đang dùng, kiểm tra dữ liệu trước và sau thao tác, đồng thời bảo đảm filter không bị bỏ qua âm thầm.
+In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, Spring AI provides the `VectorStore` abstraction for adding, deleting, and searching documents. However, vector databases do not necessarily share identical semantics for every operation. Testing needs to establish the contract of the active backend, inspect state before and after operations, and ensure filters are never silently ignored.
 
-## 1. Mục tiêu kiểm thử
+## 1. Test Objectives
 
-| Tình huống | Rủi ro | Điều cần xác nhận |
+| Scenario | Risk | What to Verify |
 |---|---|---|
-| Ghi trùng ID | Sinh bản ghi trùng, ghi đè nhầm hoặc retry tạo dữ liệu khác | Hành vi của add, semantics replace-by-ID của upsert và tính idempotent |
-| Sai số chiều vector | Lỗi ghi từ database, vector không thể so sánh hoặc dữ liệu không nhất quán | Vector có đúng dimension của collection/index trước khi ghi và truy vấn |
-| Filter không được hỗ trợ | Backend bỏ qua điều kiện hoặc truy vấn lỗi không rõ nguyên nhân | Unsupported filter phải được từ chối rõ ràng; điều kiện được hỗ trợ phải lọc đúng dữ liệu |
+| Duplicate ID write | Duplicate records, accidental overwrites, or retries creating distinct records | `add` behavior, `upsert` replace-by-ID semantics, and idempotency |
+| Vector dimension mismatch | Database write errors, incomparable vectors, or inconsistent data | Vectors match collection/index dimensionality before writing and querying |
+| Unsupported filter | Backend drops predicates or queries fail with unclear causes | Unsupported filters must be rejected explicitly; supported predicates filter data accurately |
 
-Không chỉ kiểm tra method có ném exception hay không. Sau mỗi thao tác cần kiểm tra trạng thái vector store: ID nào tồn tại, nội dung nào được lưu, metadata nào còn lại, số lượng bản ghi có thay đổi không và kết quả tìm kiếm có tuân thủ filter không.
+Do not merely check whether a method throws an exception. After each operation, verify the vector store state: which IDs exist, what content is stored, what metadata remains, whether the record count changed, and whether search results obey the filter.
 
-## 2. Chọn đúng tầng kiểm thử
+## 2. Choosing the Right Test Layer
 
-Nên kết hợp unit test, contract test và integration test:
+Combine unit tests, contract tests, and integration tests:
 
-| Tầng | Thành phần | Mục tiêu |
+| Layer | Component | Goal |
 |---|---|---|
-| Unit test | Service điều phối VectorStore, validator dimension và filter policy | Kiểm tra logic ứng dụng, exception mapping và không gọi backend khi input sai |
-| Contract test | Một bộ test dùng chung chạy trên từng VectorStore implementation | Xác nhận hành vi add/upsert/delete/search mà ứng dụng dựa vào |
-| Integration test | Backend thật qua Testcontainers hoặc môi trường kiểm thử cô lập | Xác nhận SQL/schema, dimension constraint, payload/filter và semantics thực tế |
-| End-to-end test | Ingestion đến retrieval | Kiểm tra ID, metadata, filter và kết quả cuối trong một luồng thực tế |
+| Unit test | Service orchestrating `VectorStore`, dimension validator, and filter policy | Verify application logic, exception mapping, and skipping backend calls on invalid input |
+| Contract test | A shared suite run against each `VectorStore` implementation | Verify `add`/`upsert`/`delete`/`search` behaviors the application relies on |
+| Integration test | Real backend via Testcontainers or isolated test environment | Verify SQL/schema, dimension constraints, payload/filters, and actual semantics |
+| End-to-end test | Ingestion through retrieval | Verify IDs, metadata, filters, and final results in a live flow |
 
-Mock hữu ích để kiểm tra service có gửi đúng ID, filter hoặc số lần gọi hay không. Nhưng mock không chứng minh database thực sự từ chối vector sai dimension hoặc backend thực thi filter như mong đợi. Những hành vi đó cần integration test với đúng vector store.
+Mocks are useful to check whether a service passes the right IDs, filters, or call counts. However, mocks cannot prove the database actually rejects wrong-dimension vectors or that the backend executes filters as expected. Those behaviors require integration tests against the actual vector store.
 
-## 3. Kiểm thử ID trùng: phân biệt add và upsert
+## 3. Testing Duplicate IDs: Distinguishing add and upsert
 
-Trong Spring AI 2.1, VectorStore.add(List<Document>) thêm document và có thể tạo embedding thông qua EmbeddingModel. Hành vi khi ID đã tồn tại phụ thuộc implementation bên dưới. API cho biết backend có thể kiểm tra duplicate ID và ném exception; không được giả định mọi store đều tự thay thế bản ghi cũ.
+In Spring AI 2.1, `VectorStore.add(List<Document>)` adds documents and may generate embeddings via `EmbeddingModel`. Behavior when an ID already exists depends on the underlying implementation. The API notes that backends may check for duplicate IDs and throw an exception; do not assume every store automatically replaces existing records.
 
-VectorStore.upsert(List<EmbeddedDocument>) có semantics khác: caller cung cấp sẵn embedding; nếu ID đã tồn tại thì bản ghi cũ được thay thế, nếu chưa tồn tại thì tạo mới. Upsert là opt-in theo từng implementation; method mặc định ném UnsupportedOperationException. Do đó cần xác minh backend được chọn có hỗ trợ upsert trước khi dựa vào semantics này.
+`VectorStore.upsert(List<EmbeddedDocument>)` has different semantics: the caller supplies precomputed embeddings; if the ID already exists the old record is replaced, and if it does not exist a new record is created. Upsert is opt-in per implementation; the default method throws `UnsupportedOperationException`. Therefore, verify that the chosen backend supports upsert before relying on those semantics.
 
-| Thao tác | Hành vi cần kiểm tra |
+| Operation | Behavior to Test |
 |---|---|
-| add với ID mới | Tạo document và vector |
-| add lặp cùng ID | Đúng contract của backend: reject, ignore hoặc replace nếu backend công bố như vậy |
-| upsert với ID mới | Tạo một document |
-| upsert lặp cùng ID, text thay đổi | Thay nội dung, metadata và vector của ID đó |
-| Retry cùng batch upsert | Không tạo thêm bản ghi trùng |
-| Hai ID khác nhau nhưng text giống nhau | Hai document vẫn độc lập nếu ID khác nhau |
+| `add` with a new ID | Creates the document and vector |
+| Repeated `add` with the same ID | Matches backend contract: reject, ignore, or replace if the backend documents it |
+| `upsert` with a new ID | Creates one document |
+| Repeated `upsert` with same ID, changed text | Replaces content, metadata, and vector for that ID |
+| Retrying the same `upsert` batch | Creates no duplicate records |
+| Two different IDs with identical text | Both documents remain independent when IDs differ |
 
-Không dùng kết quả của add để suy ra semantics của upsert, và không viết một test chung mong mọi backend xử lý duplicate ID theo cùng một cách.
+Do not infer `upsert` semantics from `add` results, and do not write a generic test expecting every backend to handle duplicate IDs identically.
 
-## 4. Test replace-by-ID với EmbeddedDocument
+## 4. Testing Replace-by-ID with EmbeddedDocument
 
-EmbeddedDocument ghép một Document với vector đã tính trước. Đây là đầu vào của upsert, cho phép kiểm tra thao tác ghi mà không phụ thuộc dịch vụ embedding bên ngoài.
+`EmbeddedDocument` pairs a `Document` with a precomputed vector. It serves as the input to `upsert`, letting you test write operations without depending on an external embedding service.
 
-Ví dụ kiểm tra một ID được thay thế khi upsert lần thứ hai:
+Example verifying an ID is replaced on a second `upsert`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -80,7 +80,7 @@ class VectorStoreUpsertTest {
 
         Document first = new Document(
             "policy-001",
-            "Chính sách nghỉ phép phiên bản cũ",
+            "Leave policy old version",
             Map.of("testRun", testRun, "version", 1)
         );
         vectorStore.upsert(List.of(
@@ -89,7 +89,7 @@ class VectorStoreUpsertTest {
 
         Document replacement = new Document(
             "policy-001",
-            "Chính sách nghỉ phép phiên bản mới",
+            "Leave policy new version",
             Map.of("testRun", testRun, "version", 2)
         );
         vectorStore.upsert(List.of(
@@ -98,7 +98,7 @@ class VectorStoreUpsertTest {
 
         List<Document> stored = vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("chính sách nghỉ phép")
+                .query("leave policy")
                 .topK(20)
                 .similarityThresholdAll()
                 .filterExpression("testRun == 'duplicate-id-contract'")
@@ -110,18 +110,18 @@ class VectorStoreUpsertTest {
             .singleElement()
             .satisfies(document -> {
                 assertThat(document.getText())
-                    .isEqualTo("Chính sách nghỉ phép phiên bản mới");
+                    .isEqualTo("Leave policy new version");
                 assertThat(document.getMetadata().get("version")).isEqualTo(2);
             });
     }
 }
 ```
 
-Đây là contract test cho store đã hỗ trợ upsert. similarityThresholdAll() giúp đọc lại mọi bản ghi trong phạm vi test mà không phụ thuộc thứ hạng vector. Filter testRun cô lập dữ liệu của test; với backend không hỗ trợ filter này, dùng collection/table riêng hoặc dọn dữ liệu sau mỗi test.
+This is a contract test for stores supporting upsert. `similarityThresholdAll()` reads back every record within the test scope regardless of vector ranking. The `testRun` filter isolates test data; for backends that do not support this filter, use a dedicated collection/table or clean up data after each test.
 
-## 5. Kiểm tra hành vi add khi trùng ID
+## 5. Testing add Behavior on Duplicate IDs
 
-Đối với add, test phải khớp contract của implementation. Nếu backend được cấu hình để từ chối duplicate ID, có thể viết:
+For `add`, tests must match the implementation's contract. If the backend is configured to reject duplicate IDs, you can write:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -149,12 +149,12 @@ class VectorStoreAddDuplicateTest {
     void addRejectsDuplicateIdWhenBackendContractRequiresIt() {
         Document first = new Document(
             "doc-duplicate",
-            "Nội dung đầu tiên",
+            "First content",
             Map.of("testRun", "add-duplicate")
         );
         Document second = new Document(
             "doc-duplicate",
-            "Nội dung thứ hai",
+            "Second content",
             Map.of("testRun", "add-duplicate")
         );
 
@@ -166,52 +166,52 @@ class VectorStoreAddDuplicateTest {
 }
 ```
 
-IllegalStateException ở trên chỉ là ví dụ nếu adapter/backend đã định nghĩa và chuẩn hóa duplicate thành loại exception đó. Nếu backend ném DuplicateKeyException, lỗi HTTP cụ thể hoặc có semantics ignore/replace được tài liệu hóa, hãy kiểm tra đúng contract thực tế. Không ép mọi vector store phải ném cùng một exception.
+`IllegalStateException` above is only an example if the adapter/backend defines and normalizes duplicates into that exception type. If the backend throws `DuplicateKeyException`, a specific HTTP error, or documents ignore/replace semantics, test the actual contract. Do not force every vector store to throw the exact same exception class.
 
-Sau thao tác duplicate, cần đọc lại dữ liệu để xác minh nội dung cũ còn nguyên nếu backend reject/ignore, hoặc nội dung mới thay thế nếu backend quy định replace. Chỉ assert exception mà không kiểm tra trạng thái sau lỗi có thể bỏ sót trường hợp batch đã ghi một phần.
+After a duplicate operation, read back the data to verify that old content remains intact if the backend rejects/ignores, or that new content replaced it if the backend specifies replace. Merely asserting an exception without checking post-failure state can miss cases where a batch partially succeeded.
 
-## 6. Retry idempotent và batch ghi một phần
+## 6. Idempotent Retries and Partial Batch Writes
 
-Một batch có thể thất bại sau khi backend đã ghi một số point. Khi retry, nếu ID mới được sinh ngẫu nhiên cho mỗi lần chạy, hệ thống có thể tạo bản sao. Nếu dùng ID ổn định và upsert replace-by-ID, chạy lại cùng batch có thể an toàn hơn.
+A batch can fail after the backend has already written some points. On retry, if new random IDs are generated per run, the system may create duplicates. Using deterministic IDs and replace-by-ID `upsert` makes re-running the same batch safer.
 
-Các ca cần kiểm tra:
+Cases to test:
 
-1. Upsert một batch một lần rồi upsert lại cùng batch.
-2. Upsert cùng ID nhưng payload/text không đổi.
-3. Upsert cùng ID với nội dung mới.
-4. Giả lập lỗi sau một phần batch, sau đó retry toàn batch.
-5. Xác minh số ID duy nhất và nội dung cuối sau retry.
+1. `upsert` a batch once, then `upsert` the exact same batch again.
+2. `upsert` the same ID with unchanged payload/text.
+3. `upsert` the same ID with updated content.
+4. Simulate a failure after part of a batch, then retry the full batch.
+5. Verify the count of unique IDs and final content after retry.
 
-Spring AI 2.1 có AbstractVectorStoreUpsertTests, bộ contract test dùng chung cho implementation hỗ trợ upsert. Bộ này kiểm tra replaceById, ghi qua nhiều batch, retryIdempotent, wrongDimensionRejectedBeforeWrite và round-trip content reference. Với custom vector store, có thể triển khai contract tương tự thay vì chỉ kiểm tra happy path.
+Spring AI 2.1 includes `AbstractVectorStoreUpsertTests`, a shared contract test suite for implementations supporting upsert. It tests `replaceById`, writing across multiple batches, `retryIdempotent`, `wrongDimensionRejectedBeforeWrite`, and content reference round-trips. For custom vector stores, implement a similar contract suite rather than testing only the happy path.
 
-## 7. Dimension của vector là một contract của collection
+## 7. Vector Dimensions as a Collection Contract
 
-Embedding là một mảng số thực có số phần tử cố định. Nếu collection được tạo với dimensions = 1536, mỗi vector ghi vào và vector truy vấn phải có đúng 1536 phần tử. Vector 1535 hoặc 1537 chiều không thể so sánh trực tiếp trong cùng không gian vector.
+An embedding is a floating-point array with a fixed element count. If a collection is created with `dimensions = 1536`, every vector written and every query vector must have exactly 1,536 elements. Vectors of 1,535 or 1,537 dimensions cannot be compared directly in the same vector space.
 
-Các nguồn dimension cần đối chiếu:
+Dimension sources to reconcile:
 
-- EmbeddingModel.dimensions() — số chiều model công bố tạo ra.
-- Cấu hình dimensions của vector store.
-- Dimension trong schema/index/collection hiện có.
-- Độ dài thực tế của từng float[] trả về từ embedding call.
-- Dimension của vector query nếu ứng dụng tự tính vector truy vấn.
+- `EmbeddingModel.dimensions()` — the dimension count the model declares it produces.
+- Vector store `dimensions` configuration.
+- Dimensions in the existing schema/index/collection.
+- Actual length of each `float[]` returned by an embedding call.
+- Query vector dimensions if the application computes query vectors itself.
 
-Không chỉ kiểm tra một lần lúc khởi động. Model endpoint có thể được cấu hình khác, dữ liệu batch có thể đến từ pipeline khác hoặc một model mới có dimension khác. Khi dùng embedding do caller cung cấp, phải kiểm tra từng vector trước khi upsert.
+Do not check only once at startup. Model endpoints can be reconfigured, batch inputs can originate from another pipeline, or a new model can have different dimensions. When accepting caller-supplied embeddings, validate every vector prior to upsert.
 
-## 8. Kiểm tra vector rỗng, sai chiều và giá trị không hữu hạn
+## 8. Checking Empty Vectors, Wrong Dimensions, and Non-Finite Values
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 |---|---|
-| null hoặc vector rỗng | Từ chối trước khi ghi |
-| Số chiều nhỏ hơn collection | Từ chối, không tạo bản ghi |
-| Số chiều lớn hơn collection | Từ chối, không tạo bản ghi |
-| Có NaN | Từ chối |
-| Có Infinity hoặc -Infinity | Từ chối |
-| Dimension đúng, mọi phần tử hữu hạn | Cho phép tiếp tục |
+| `null` or empty vector | Reject before writing |
+| Fewer dimensions than collection | Reject, create no record |
+| More dimensions than collection | Reject, create no record |
+| Contains `NaN` | Reject |
+| Contains `Infinity` or `-Infinity` | Reject |
+| Exact dimensions, all finite elements | Allow to proceed |
 
-EmbeddedDocument trong Spring AI 2.1 kiểm tra vector không rỗng và không chứa NaN hoặc vô cực khi được tạo. Store có hỗ trợ upsert và tìm kiếm bằng query embedding còn kiểm tra width của vector theo dimension cấu hình hoặc index hiện có trước khi gửi đến backend. Dù vậy, test integration vẫn cần xác nhận không có dữ liệu được ghi một phần khi dimension sai.
+`EmbeddedDocument` in Spring AI 2.1 validates upon creation that the vector is non-empty and contains no `NaN` or infinite values. Stores supporting `upsert` and query-embedding search also validate vector width against the configured dimension or existing index before sending to the backend. Even so, integration tests should still verify no partial records are written when dimensions are wrong.
 
-Ví dụ validator ở tầng ứng dụng:
+Example application-layer validator:
 
 ```java
 public final class EmbeddingDimensionValidator {
@@ -243,11 +243,11 @@ public final class EmbeddingDimensionValidator {
 }
 ```
 
-Validator này không thay thế kiểm tra của vector store. Nó giúp trả lỗi rõ ràng ở boundary của ứng dụng và ngăn dữ liệu sai đi sâu vào pipeline.
+This validator does not replace the vector store's checks. It surfaces clear errors at the application boundary and stops bad data from traveling deeper into the pipeline.
 
-## 9. Test dimension trước khi ghi
+## 9. Testing Dimensions Before Writing
 
-Có thể viết unit test cho validator:
+You can write unit tests for the validator:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -286,38 +286,38 @@ class EmbeddingDimensionValidatorTest {
 }
 ```
 
-Với integration test, gửi một EmbeddedDocument có vector sai chiều vào store đã cấu hình dimension cụ thể, xác nhận thao tác bị từ chối và đọc lại để chứng minh ID đó không tồn tại. Nếu test trên PGvector, cột vector(n) của PostgreSQL cũng là một lớp bảo vệ cuối cùng; tuy nhiên lỗi từ database có thể ít thân thiện hơn kiểm tra sớm ở application/store layer.
+For integration tests, send an `EmbeddedDocument` with a wrong-dimension vector to a store configured with a specific dimension, verify the operation is rejected, and read back to prove that ID does not exist. When testing on PGvector, PostgreSQL's `vector(n)` column acts as a final line of defense; however, database errors can be less friendly than early validation at the application/store layer.
 
-## 10. Thay đổi embedding model và dimension
+## 10. Changing Embedding Models and Dimensions
 
-Hai model có cùng số chiều chưa chắc tạo vector trong cùng semantic space. Đổi model có thể khiến vector cũ và vector mới không còn tương thích dù width giống nhau. Ngược lại, đổi dimension chắc chắn cần một index/schema có width tương ứng.
+Two models with identical dimensionality do not necessarily produce vectors in the same semantic space. Switching models can render old and new vectors incompatible even when widths match. Conversely, changing dimensionality definitely requires an index/schema of matching width.
 
-Test migration cần xác nhận:
+Migration tests should verify:
 
-- Collection/table cũ không nhận vector mới sai dimension.
-- Index mới được tạo với dimension mới.
-- Không trộn vector của hai model/profile trong cùng không gian nếu chúng không tương thích.
-- Query embedding dùng cùng model/profile với dữ liệu được tìm.
-- Cutover sang index mới chỉ sau khi backfill và kiểm tra xong.
+- The old collection/table rejects new vectors with mismatched dimensions.
+- The new index is created with the new dimensionality.
+- Vectors from two incompatible models/profiles are never mixed in the same space.
+- Query embeddings use the same model/profile as the searched data.
+- Cutover to the new index happens only after backfill and verification complete.
 
-Không sửa dimension của một collection đang có dữ liệu rồi giả định vector cũ tự chuyển đổi. Quy trình an toàn thường tạo generation/index mới, tạo lại embedding, kiểm tra retrieval rồi mới chuyển traffic.
+Never alter the dimensionality of an existing populated collection and assume old vectors convert automatically. A safe workflow typically creates a new generation/index, re-embeds content, verifies retrieval, and only then switches traffic.
 
-## 11. Filter expression có tính portable nhưng không bao phủ mọi backend
+## 11. Filter Expressions Are Portable but Do Not Cover Every Backend
 
-Spring AI cung cấp FilterExpressionBuilder và filter string để tạo điều kiện metadata độc lập với một phần cú pháp native của vector store. Các toán tử phổ biến gồm:
+Spring AI provides `FilterExpressionBuilder` and filter strings to express metadata predicates partially independent of vector store native syntax. Common operators include:
 
-- So sánh ==, !=, >, >=, <, <=.
-- IN, NOT IN.
-- Kết hợp AND, OR, NOT.
-- Một số biểu thức null check.
+- Comparisons `==`, `!=`, `>`, `>=`, `<`, `<=`.
+- `IN`, `NOT IN`.
+- Logical combinations `AND`, `OR`, `NOT`.
+- Certain null-check expressions.
 
-Tuy nhiên, không phải vector store nào cũng triển khai đầy đủ mọi toán tử. Tài liệu Spring AI lưu ý IS NULL và IS NOT NULL chưa được hỗ trợ trong tất cả implementation. Các backend cũng có thể có tính năng native riêng như full-text, nested filter, geo filter hoặc toán tử payload đặc thù.
+However, not every vector store implements every operator. Spring AI documentation notes that `IS NULL` and `IS NOT NULL` are not yet supported across all implementations. Backends may also have native capabilities such as full-text, nested filters, geo filters, or specialized payload operators.
 
-Vì vậy, filter chạy được trên PgVectorStore không chứng minh nó chạy được trên Qdrant, Milvus, Redis hay mọi adapter khác. Cần có capability matrix cho từng backend mà ứng dụng hỗ trợ.
+Consequently, a filter that runs on `PgVectorStore` does not prove it runs on Qdrant, Milvus, Redis, or every other adapter. Maintain a capability matrix for each backend supported by your application.
 
-## 12. Kiểm thử filter được hỗ trợ
+## 12. Testing Supported Filters
 
-Tạo fixture với các document khác tenant và khác trạng thái:
+Create fixtures with documents across different tenants and statuses:
 
 | ID | tenantId | status | category |
 |---|---|---|---|
@@ -326,7 +326,7 @@ Tạo fixture với các document khác tenant và khác trạng thái:
 | b-1 | globex | PUBLISHED | policy |
 | a-3 | acme | PUBLISHED | guide |
 
-Ví dụ filter được hỗ trợ:
+Example of a supported filter:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -362,7 +362,7 @@ class VectorStoreFilterIntegrationTest {
 
         List<Document> results = vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("quy định nhân sự")
+                .query("HR regulations")
                 .topK(20)
                 .similarityThresholdAll()
                 .filterExpression(filter)
@@ -378,11 +378,11 @@ class VectorStoreFilterIntegrationTest {
 }
 ```
 
-Test trên kiểm tra mọi kết quả đều thỏa filter. Trong bộ test thực tế cần nạp fixture trước khi chạy và xác nhận a-1, a-3 là các ID được phép xuất hiện; a-2 và b-1 tuyệt đối không được trả về. Dùng similarityThresholdAll() để tránh ngưỡng similarity làm thay đổi tập kết quả đang kiểm tra.
+The test above verifies every returned result satisfies the filter. In a real test suite, ingest fixtures before running and assert `a-1` and `a-3` are the allowed IDs while `a-2` and `b-1` are strictly excluded. Use `similarityThresholdAll()` so similarity thresholds do not alter the candidate set under test.
 
-## 13. Kiểm thử filter không được hỗ trợ
+## 13. Testing Unsupported Filters
 
-Ví dụ IS NULL:
+Example with `IS NULL`:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -412,7 +412,7 @@ class UnsupportedFilterIntegrationTest {
 
         assertThatThrownBy(() -> vectorStore.similaritySearch(
             SearchRequest.builder()
-                .query("tài liệu hướng dẫn")
+                .query("user guide document")
                 .filterExpression(unsupported)
                 .build()
         )).isInstanceOf(UnsupportedOperationException.class);
@@ -420,49 +420,49 @@ class UnsupportedFilterIntegrationTest {
 }
 ```
 
-UnsupportedOperationException ở trên chỉ là contract của adapter test minh họa. Backend thực tế có thể ném exception converter hoặc exception riêng. Hãy assert loại lỗi đã chuẩn hóa trong adapter của dự án hoặc loại exception đã xác nhận cho phiên bản backend đang dùng. Điều quan trọng là filter không được âm thầm biến mất và truy vấn không được trả kết quả ngoài điều kiện mong muốn.
+`UnsupportedOperationException` above is just an illustrative adapter contract test. Real backends may throw a converter exception or backend-specific exception. Assert the exception type standardized in your project's adapter or verified for your backend version. What matters is that the filter never vanishes silently and the query never returns records outside the intended conditions.
 
-Với các filter quan trọng về tenant/ACL, nếu backend không hỗ trợ một biểu thức, ứng dụng phải từ chối truy vấn hoặc chuyển sang một chiến lược được kiểm chứng. Không được tự bỏ điều kiện rồi tiếp tục tìm kiếm.
+For security-critical tenant/ACL filters, if a backend does not support an expression, the application must reject the query or fall back to a verified alternative strategy. Never strip the predicate and proceed with the search.
 
-## 14. Capability matrix cho từng VectorStore
+## 14. Capability Matrix per VectorStore
 
-Nên ghi lại khả năng filter theo backend và phiên bản:
+Document filter capabilities by backend and version:
 
-| Capability | PgVector | Qdrant | Milvus | Backend khác |
+| Capability | PgVector | Qdrant | Milvus | Other Backends |
 |---|---|---|---|---|
-| Equality | Kiểm thử | Kiểm thử | Kiểm thử | Kiểm thử |
-| Range | Kiểm thử | Kiểm thử | Kiểm thử | Kiểm thử |
-| IN / NOT IN | Kiểm thử | Kiểm thử | Kiểm thử | Kiểm thử |
-| AND / OR | Kiểm thử | Kiểm thử | Kiểm thử | Kiểm thử |
-| IS NULL | Theo adapter/version | Theo adapter/version | Theo adapter/version | Theo adapter/version |
+| Equality | Test | Test | Test | Test |
+| Range | Test | Test | Test | Test |
+| IN / NOT IN | Test | Test | Test | Test |
+| AND / OR | Test | Test | Test | Test |
+| IS NULL | Per adapter/version | Per adapter/version | Per adapter/version | Per adapter/version |
 | Nested/array filter | Native/adapter-specific | Native/adapter-specific | Native/adapter-specific | Native/adapter-specific |
 | Full-text/geo filter | Native/adapter-specific | Native/adapter-specific | Native/adapter-specific | Native/adapter-specific |
 
-Bảng này là mẫu quản lý test, không phải tuyên bố mọi backend đã hỗ trợ toàn bộ tính năng. Điền kết quả sau khi chạy contract test với đúng phiên bản thư viện và server.
+This table is a test-tracking template, not a claim that every backend supports every feature. Fill in verified results after running contract tests against your exact library and server versions.
 
-## 15. Không để filter bị bỏ qua âm thầm
+## 15. Never Let Filters Be Silently Ignored
 
-Một lỗi nghiêm trọng là adapter không hiểu toán tử nhưng vẫn gửi query thiếu một phần điều kiện. Ví dụ ứng dụng yêu cầu:
+A severe bug occurs when an adapter does not understand an operator yet still sends a query missing part of the predicate. For example, the application requests:
 
 ```text
 tenantId == 'acme' AND optionalField IS NULL
 ```
 
-Nếu backend chỉ thực thi tenantId == 'acme' và bỏ IS NULL, kết quả vẫn có vẻ hợp lệ nhưng có thể chứa tài liệu không được phép. Kiểm thử phải phát hiện trường hợp này.
+If the backend executes only `tenantId == 'acme'` and drops `IS NULL`, results may still look valid while containing unauthorized documents. Tests must catch this scenario.
 
-Một số nguyên tắc:
+Key principles:
 
-1. Validate filter capability trước khi gọi backend nếu ứng dụng biết backend không hỗ trợ toán tử.
-2. Nếu backend trả lỗi chuyển đổi/unsupported, chuyển thành lỗi ứng dụng rõ ràng và không retry như lỗi transient.
-3. Không fallback sang truy vấn không filter khi filter thất bại.
-4. Với filter bảo mật, kiểm tra cả trường hợp dữ liệu đối chứng thuộc tenant khác.
-5. Ghi metric về filter rejection và log operator/backend/version, không log dữ liệu nhạy cảm.
+1. Validate filter capabilities before calling the backend if the application knows the backend lacks support for an operator.
+2. If the backend returns a conversion/unsupported error, translate it into a clear application error and do not retry it as a transient fault.
+3. Never fall back to an unfiltered query when filtering fails.
+4. For security filters, include negative-control records belonging to other tenants.
+5. Emit metrics on filter rejections and log the operator, backend, and version without logging sensitive data.
 
-## 16. Dùng Testcontainers để kiểm thử backend thật
+## 16. Using Testcontainers to Test Real Backends
 
-Testcontainers giúp chạy PostgreSQL có pgvector trong vòng đời integration test, không cần kết nối tới database dùng chung. Testcontainers hỗ trợ image pgvector/pgvector và JDBC URL dạng jdbc:tc:pgvector:pg16:///databaseName.
+Testcontainers lets you run PostgreSQL with pgvector within the integration test lifecycle, without connecting to a shared database. Testcontainers supports the `pgvector/pgvector` image and JDBC URLs formatted as `jdbc:tc:pgvector:pg16:///databaseName`.
 
-Các dependency test điển hình khi dùng Maven và Spring AI 2.1 BOM:
+Typical test dependencies using Maven and the Spring AI 2.1 BOM:
 
 ```xml
 <dependency>
@@ -482,7 +482,7 @@ Các dependency test điển hình khi dùng Maven và Spring AI 2.1 BOM:
 </dependency>
 ```
 
-Ví dụ cấu hình một store dimension 3 trong test:
+Example configuring a 3-dimensional store in tests:
 
 ```java
 import org.springframework.ai.test.vectorstore.FixedDimensionEmbeddingModel;
@@ -501,9 +501,9 @@ PgVectorStore createTestStore(JdbcTemplate jdbcTemplate) {
 }
 ```
 
-FixedDimensionEmbeddingModel tạo vector xác định và không gọi dịch vụ embedding hosted, giúp test lặp lại và không phát sinh chi phí API. Test dimension phải dùng vector fixture đúng/sai chiều có chủ đích; không dùng model thật rồi phụ thuộc response bên ngoài.
+`FixedDimensionEmbeddingModel` produces deterministic vectors without calling a hosted embedding service, keeping tests reproducible and free of API costs. Dimension tests must deliberately pass matching and mismatched vector fixtures; avoid relying on a live model and external responses.
 
-Ví dụ khởi tạo container:
+Example container initialization:
 
 ```java
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -522,18 +522,18 @@ class PgVectorContainerSupport {
 }
 ```
 
-Khi tự tạo DataSource, dùng JDBC URL, username và password từ container; chạy CREATE EXTENSION IF NOT EXISTS vector nếu setup của image/schema yêu cầu. Dùng table riêng cho test, dọn dữ liệu giữa các ca và không kết nối nhầm vào database development hoặc production.
+When creating a `DataSource` manually, obtain the JDBC URL, username, and password from the container; run `CREATE EXTENSION IF NOT EXISTS vector` if required by the image/schema setup. Use a dedicated table for tests, clean up between cases, and never accidentally connect to development or production databases.
 
-## 17. Tận dụng contract test của Spring AI
+## 17. Leveraging Spring AI's Contract Tests
 
-Spring AI 2.1 cung cấp hai abstract test suite hữu ích:
+Spring AI 2.1 provides two helpful abstract test suites:
 
-- BaseVectorStoreTests: các test chung cho delete theo ID, delete bằng filter và delete với filter string.
-- AbstractVectorStoreUpsertTests: test replace-by-ID, ghi qua nhiều batch, retry idempotent, từ chối dimension sai trước khi ghi và content reference round-trip.
+- `BaseVectorStoreTests`: shared tests for delete by ID, delete by filter, and delete with filter strings.
+- `AbstractVectorStoreUpsertTests`: tests for replace-by-ID, writing across multiple batches, idempotent retries, rejecting wrong dimensions before write, and content reference round-trips.
 
-Một implementation có thể kế thừa suite phù hợp, cung cấp một VectorStore đã cấu hình trong executeTest(...) và dimension mà store yêu cầu qua embeddingDimensions(). Nhờ vậy, cùng một bộ contract có thể chạy trên nhiều backend và giúp phát hiện khác biệt khi nâng version.
+An implementation can extend the appropriate suite, supply a configured `VectorStore` inside `executeTest(...)`, and specify the required dimensions via `embeddingDimensions()`. This allows the same contract suite to run across multiple backends and catches behavioral differences when upgrading versions.
 
-Ví dụ khung test upsert:
+Example upsert test skeleton:
 
 ```java
 import java.util.function.Consumer;
@@ -555,85 +555,85 @@ class PgVectorStoreUpsertContractTest extends AbstractVectorStoreUpsertTests {
     }
 
     private VectorStore createIsolatedPgVectorStore() {
-        // Tạo store dùng Testcontainers, table riêng và dimension = 3.
-        // Trả về PgVectorStore đã khởi tạo schema.
+        // Create a store using Testcontainers, a dedicated table, and dimension = 3.
+        // Return a PgVectorStore with initialized schema.
         throw new UnsupportedOperationException("Provide test fixture");
     }
 }
 ```
 
-Đây là khung tích hợp; createIsolatedPgVectorStore() cần được nối với fixture Testcontainers của dự án. Không dùng chung table với test chạy song song nếu các test có thể xóa hoặc thay đổi cùng ID.
+This is an integration skeleton; `createIsolatedPgVectorStore()` must be wired to your project's Testcontainers fixture. Never share tables across parallel tests if tests may delete or modify the same IDs.
 
-## 18. Cô lập dữ liệu test và tránh flaky test
+## 18. Isolating Test Data and Avoiding Flaky Tests
 
-Vector search có thứ hạng dựa trên vector, vì vậy test không nên phụ thuộc vào một kết quả đứng đầu nếu mục tiêu là kiểm tra persistence hoặc filter. Hãy:
+Vector search ranks results by vector similarity, so tests should not depend on a single item ranking first when the goal is to verify persistence or filtering. Best practices:
 
-- Dùng ID có namespace riêng cho từng test hoặc test run.
-- Dùng metadata testRunId để lọc dữ liệu test nếu backend hỗ trợ.
-- Dùng similarityThresholdAll() khi kiểm tra tập dữ liệu tồn tại, không kiểm tra ranking.
-- Dùng embedding xác định và vector fixture có chủ đích.
-- Chờ thao tác ghi hoàn tất nếu backend thực thi bất đồng bộ.
-- Xác minh trạng thái sau khi ghi thay vì chỉ dựa vào response của lệnh write.
-- Dọn đúng ID do test tạo; tránh delete filter rộng có thể xóa dữ liệu test khác.
-- Tạo collection/table riêng khi chạy song song hoặc kiểm tra schema khác nhau.
+- Use namespaced IDs per test or test run.
+- Use `testRunId` metadata to filter test records when the backend supports it.
+- Use `similarityThresholdAll()` when checking record existence rather than ranking.
+- Use deterministic embeddings and intentional vector fixtures.
+- Wait for write completion if the backend executes asynchronously.
+- Verify post-write state instead of relying solely on the write command response.
+- Clean up only the IDs created by the test; avoid broad filter deletes that could wipe other tests' data.
+- Create separate collections/tables when running in parallel or testing different schemas.
 
-Không dùng vector ngẫu nhiên trong test nếu không cố định seed. Không dùng embedding model từ xa trong unit test vì latency, quota, network và model revision có thể làm kết quả thay đổi.
+Never use random vectors in tests without a fixed seed. Never use a remote embedding model in unit tests, as latency, quotas, network errors, and model revisions can make outcomes fluctuate.
 
-## 19. Ma trận kiểm thử đề xuất
+## 19. Recommended Test Matrix
 
-| Nhóm | Ca kiểm thử | Kết quả mong đợi |
+| Group | Test Case | Expected Outcome |
 |---|---|---|
-| Add | ID mới | Có đúng một document |
-| Add duplicate | Cùng ID, cùng nội dung | Theo đúng contract backend |
-| Add duplicate | Cùng ID, nội dung khác | Không ghi đè ngoài contract |
-| Upsert | ID mới | Tạo document |
-| Upsert | ID cũ, nội dung mới | Replace-by-ID |
-| Retry | Gửi lại cùng batch upsert | Không nhân bản ID |
-| Batch | Lỗi sau một phần batch rồi retry | Trạng thái cuối nhất quán |
-| Dimension | Vector ngắn hơn index | Bị từ chối trước khi ghi |
-| Dimension | Vector dài hơn index | Bị từ chối trước khi ghi |
-| Dimension | Có NaN/Infinity | Bị từ chối |
-| Query vector | Sai chiều so với collection | Bị từ chối, không truy vấn backend sai |
-| Filter | Equality/range được hỗ trợ | Chỉ trả document thỏa điều kiện |
-| Filter | Toán tử không được hỗ trợ | Lỗi rõ ràng hoặc reject ở application boundary |
-| Filter | Filter tenant | Không trả document tenant khác |
-| Filter | Unsupported filter trong truy vấn bảo mật | Không fallback sang truy vấn không filter |
-| Version | Nâng Spring AI/backend | Contract suite vẫn pass |
+| Add | New ID | Exactly one document exists |
+| Add duplicate | Same ID, same content | Follows backend contract |
+| Add duplicate | Same ID, different content | Does not overwrite outside contract |
+| Upsert | New ID | Creates document |
+| Upsert | Existing ID, new content | Replace-by-ID |
+| Retry | Resend same upsert batch | No duplicate IDs |
+| Batch | Partial batch failure followed by retry | Consistent final state |
+| Dimension | Vector shorter than index | Rejected before write |
+| Dimension | Vector longer than index | Rejected before write |
+| Dimension | Contains `NaN`/`Infinity` | Rejected |
+| Query vector | Dimension mismatch with collection | Rejected without querying backend improperly |
+| Filter | Supported equality/range | Returns only matching documents |
+| Filter | Unsupported operator | Clear error or rejected at application boundary |
+| Filter | Tenant filter | Never returns another tenant's documents |
+| Filter | Unsupported filter in security query | Never falls back to unfiltered query |
+| Version | Spring AI/backend upgrade | Contract suite still passes |
 
-## 20. Phân tích lỗi thường gặp
+## 20. Troubleshooting Common Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| Ghi lại cùng ID tạo thêm row | ID không ổn định hoặc backend không upsert | Đọc số ID duy nhất và kiểm tra API write đang gọi |
-| add ném duplicate exception | Backend enforce unique ID | Kiểm tra trạng thái sau lỗi và dùng upsert nếu phù hợp |
-| upsert báo UnsupportedOperationException | Implementation chưa opt-in | Kiểm tra danh sách backend hỗ trợ và capability của version |
-| Ghi vector sai chiều thất bại ở DB | Dimension chưa được validate ở tầng store/app | Test guard trước write và kiểm tra schema |
-| Query không có kết quả sau đổi model | Vector cũ và query mới khác semantic space | Xác minh model profile và dimension |
-| Filter không được áp dụng | Operator/field chưa được backend hỗ trợ hoặc converter sai | Test với fixture đối chứng nhiều tenant |
-| Filter trả kết quả của tenant khác | Điều kiện bị bỏ qua hoặc metadata không được ghi | Kiểm tra payload metadata và fail-closed behavior |
-| Test lúc pass lúc fail | Ranking không xác định, dữ liệu dùng chung hoặc embedding không deterministic | Dùng ID cô lập, threshold all và fixed embedding |
+| Rewriting the same ID creates an extra row | Unstable ID or backend does not upsert | Count unique IDs and check which write API is called |
+| `add` throws duplicate exception | Backend enforces unique IDs | Inspect post-error state and use `upsert` if appropriate |
+| `upsert` throws `UnsupportedOperationException` | Implementation has not opted in | Check supported backends list and version capabilities |
+| Wrong-dimension write fails in DB | Dimensions not validated at store/app layer | Test pre-write guards and inspect schema |
+| Query returns no results after model change | Old vectors and new queries are in different semantic spaces | Verify model profile and dimensions |
+| Filter is not applied | Operator/field unsupported by backend or converter bug | Test with multi-tenant negative-control fixtures |
+| Filter returns another tenant's results | Predicate dropped or metadata not written | Inspect metadata payload and fail-closed behavior |
+| Flaky pass/fail tests | Non-deterministic ranking, shared data, or non-deterministic embeddings | Use isolated IDs, threshold-all, and fixed embeddings |
 
-## 21. Checklist trước khi phát hành adapter/vector store
+## 21. Checklist Before Releasing an Adapter / Vector Store
 
-- [ ] Đã xác định contract duplicate ID cho add.
-- [ ] Đã xác minh backend có hỗ trợ upsert hay không.
-- [ ] Upsert cùng ID thay thế đúng content, metadata và embedding.
-- [ ] Retry batch không tạo bản ghi trùng.
-- [ ] Vector rỗng, sai dimension, NaN và Infinity bị từ chối.
-- [ ] Sai dimension không để lại bản ghi một phần.
-- [ ] Query embedding có cùng width với collection.
-- [ ] Filter operator được kiểm kê theo backend và version.
-- [ ] Filter không được hỗ trợ bị reject rõ ràng, không âm thầm bỏ điều kiện.
-- [ ] Test tenant/ACL chứng minh không rò rỉ kết quả.
-- [ ] Integration test chạy trên backend thật bằng Testcontainers hoặc môi trường cô lập.
-- [ ] Contract suite của Spring AI được chạy cho các thao tác backend hỗ trợ.
-- [ ] Test data được cô lập và cleanup theo ID/namespace.
+- [ ] Duplicate ID contract for `add` is documented and verified.
+- [ ] Whether the backend supports `upsert` has been verified.
+- [ ] `upsert` with the same ID properly replaces content, metadata, and embedding.
+- [ ] Batch retries do not create duplicate records.
+- [ ] Empty vectors, wrong dimensions, `NaN`, and `Infinity` are rejected.
+- [ ] Dimension mismatches leave no partial records behind.
+- [ ] Query embeddings match the collection's width.
+- [ ] Filter operators are inventoried per backend and version.
+- [ ] Unsupported filters are explicitly rejected without silently dropping predicates.
+- [ ] Tenant/ACL tests prove zero cross-tenant leakage.
+- [ ] Integration tests run against a real backend via Testcontainers or an isolated environment.
+- [ ] Spring AI's contract suite runs for operations supported by the backend.
+- [ ] Test data is isolated and cleaned up by ID/namespace.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Kiểm thử vector store cần xác nhận contract của từng backend. add không có semantics duplicate thống nhất; upsert trong Spring AI 2.1 có replace-by-ID nhưng chỉ hoạt động trên implementation đã hỗ trợ. Dimension phải khớp với index/collection và cần được kiểm tra trước khi ghi hoặc truy vấn. Filter DSL giúp dùng chung một phần biểu thức metadata, nhưng không phải backend nào cũng hỗ trợ mọi toán tử; filter không hỗ trợ phải bị từ chối rõ ràng, đặc biệt khi dùng cho tenant hoặc ACL. Kết hợp unit test, contract test, Testcontainers và kiểm tra trạng thái sau thao tác giúp phát hiện sớm bản ghi trùng, vector sai chiều và truy vấn mất điều kiện lọc.
+Vector store testing must verify each backend's specific contract. `add` has no uniform duplicate semantics; `upsert` in Spring AI 2.1 provides replace-by-ID semantics but works only on implementations that support it. Dimensions must match the index/collection and be validated prior to writes or queries. The Filter DSL lets you share portions of metadata expressions, yet not every backend supports every operator; unsupported filters must be rejected explicitly, especially when enforcing tenant or ACL boundaries. Combining unit tests, contract tests, Testcontainers, and post-operation state verification helps catch duplicate records, wrong-dimension vectors, and dropped filter predicates early.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI VectorStore API — add, upsert, delete](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/VectorStore.html)
 - [Spring AI EmbeddedDocument API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/vectorstore/EmbeddedDocument.html)

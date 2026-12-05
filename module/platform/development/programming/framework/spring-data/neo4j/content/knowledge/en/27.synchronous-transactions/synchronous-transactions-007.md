@@ -1,28 +1,28 @@
-# Rollback, rollbackFor và xử lý exception
+# Rollback, rollbackFor, and Exception Handling
 
-Trong Spring Data Neo4j (SDN), các thao tác repository, Neo4jTemplate và Neo4jClient đồng bộ có thể tham gia một transaction do Spring quản lý. Khi lỗi xảy ra giữa chừng, transaction cần quyết định commit hay rollback để graph không được lưu ở trạng thái nghiệp vụ dở dang.
+In Spring Data Neo4j (SDN), synchronous repository, Neo4jTemplate, and Neo4jClient operations can join a Spring-managed transaction. When an error occurs mid-way, the transaction must decide whether to commit or roll back so the graph is not saved in an incomplete business state.
 
-Spring quyết định rollback dựa trên loại exception thoát khỏi ranh giới transactional và các rollback rule được khai báo. Mặc định, RuntimeException và Error làm transaction rollback; checked exception không tự động làm rollback. Annotation @Transactional cho phép thay đổi quy tắc này bằng rollbackFor và noRollbackFor.
+Spring decides rollback based on the type of exception escaping the transactional boundary and the declared rollback rules. By default, RuntimeException and Error trigger a transaction rollback; checked exceptions do not roll back automatically. The @Transactional annotation lets you customize this behavior using rollbackFor and noRollbackFor.
 
-Bài học tập trung vào transaction đồng bộ trong ứng dụng Spring Data Neo4j: cách chọn rollback rule, ảnh hưởng của try/catch, rollback-only, exception lồng nhau và các giới hạn cần hiểu khi xử lý lỗi.
+This lesson focuses on synchronous transactions in Spring Data Neo4j applications: choosing rollback rules, the impact of try/catch, rollback-only, nested exceptions, and the limits to keep in mind when handling errors.
 
-## 1. Transaction đồng bộ trong Spring Data Neo4j
+## 1. Synchronous Transactions in Spring Data Neo4j
 
-Một service thường điều phối nhiều thao tác graph trong cùng một nghiệp vụ. Ví dụ, khi tạo đơn hàng, ứng dụng tạo node Order, liên kết với Customer và ghi một node audit. Nếu một thao tác thất bại, các thay đổi thuộc cùng transaction cần được rollback.
+A service typically coordinates multiple graph operations within a single business workflow. For example, when creating an order, the application creates an Order node, links it to a Customer, and writes an audit node. If one operation fails, changes belonging to the same transaction should be rolled back.
 
 ~~~mermaid
 flowchart TD
-    A["Service method có @Transactional"] --> B["Ghi Order"]
-    B --> C["Tạo relationship tới Customer"]
-    C --> D["Ghi Audit"]
-    D --> E{"Có exception cần rollback?"}
-    E -->|Không| F["Commit transaction"]
-    E -->|Có| G["Rollback transaction"]
+    A["Service method with @Transactional"] --> B["Write Order"]
+    B --> C["Create relationship to Customer"]
+    C --> D["Write Audit"]
+    D --> E{"Rollback-triggering exception?"}
+    E -->|No| F["Commit transaction"]
+    E -->|Yes| G["Rollback transaction"]
 ~~~
 
-Trong ứng dụng imperative, Spring thường dùng Neo4jTransactionManager cùng Neo4j Java Driver để quản lý transaction. Spring Boot có thể tự cấu hình transaction manager khi dùng starter SDN. Repository, Neo4jTemplate và Neo4jClient cần dùng cùng cấu hình Driver/transaction manager để tham gia cùng transaction.
+In an imperative application, Spring typically uses Neo4jTransactionManager together with the Neo4j Java Driver to manage transactions. Spring Boot can auto-configure the transaction manager when using the SDN starter. Repositories, Neo4jTemplate, and Neo4jClient must use the same Driver/transaction manager configuration to join the same transaction.
 
-Ví dụ service:
+Service example:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -59,21 +59,21 @@ public class OrderService {
 }
 ~~~
 
-Nếu exception phù hợp với rollback rule thoát khỏi phương thức transactional, các thao tác graph tham gia transaction sẽ không được commit. Rollback chỉ áp dụng cho thao tác database tham gia transaction đó; nó không tự hoàn tác email đã gửi, HTTP request tới dịch vụ khác hoặc ghi file bên ngoài.
+If an exception matching a rollback rule escapes the transactional method, the graph operations participating in the transaction will not be committed. Rollback applies only to database operations participating in that transaction; it does not automatically undo sent emails, HTTP requests to other services, or external file writes.
 
-## 2. Quy tắc rollback mặc định
+## 2. Default Rollback Rules
 
-Mặc định của Spring transaction declarative:
+Defaults for Spring declarative transactions:
 
-| Loại exception thoát khỏi phương thức | Hành vi mặc định |
+| Exception Type Escaping the Method | Default Behavior |
 | --- | --- |
 | RuntimeException | Rollback |
-| Lớp con của RuntimeException | Rollback |
+| Subclass of RuntimeException | Rollback |
 | Error | Rollback |
-| Checked exception, ví dụ IOException | Không tự động rollback |
-| Exception được catch và không ném ra ngoài | Không kích hoạt rollback rule của interceptor bên ngoài |
+| Checked exception, e.g., IOException | Does not roll back automatically |
+| Exception caught and not rethrown | Does not trigger the outer interceptor's rollback rule |
 
-Ví dụ unchecked exception:
+Unchecked exception example:
 
 ~~~java
 @Transactional
@@ -81,18 +81,18 @@ public void transferMembership(String teamId, String personId) {
     teamRepository.addMember(teamId, personId);
 
     if (!personRepository.existsById(personId)) {
-        throw new IllegalStateException("Person không tồn tại");
+        throw new IllegalStateException("Person does not exist");
     }
 }
 ~~~
 
-IllegalStateException là RuntimeException. Nếu nó thoát khỏi phương thức transactional, Spring đánh dấu transaction để rollback. Thao tác addMember sẽ không được commit.
+IllegalStateException is a RuntimeException. If it escapes the transactional method, Spring marks the transaction for rollback. The addMember operation will not be committed.
 
-Quy tắc này dựa trên loại exception thực tế được ném ra, không dựa vào tên method hoặc việc method có khai báo throws hay không. Một checked exception có thể được khai báo trong chữ ký method nhưng vẫn không rollback theo mặc định nếu không có rollback rule bổ sung.
+This rule is based on the actual exception type thrown at runtime, not on the method name or whether the method declares throws. A checked exception can be declared in the method signature and still not roll back by default unless an additional rollback rule is specified.
 
-## 3. Checked exception và rollbackFor
+## 3. Checked Exceptions and rollbackFor
 
-Checked exception thường biểu thị lỗi mà Java yêu cầu caller xử lý hoặc khai báo. Spring không tự rollback với checked exception theo quy tắc mặc định. Nếu checked exception thể hiện một thất bại khiến mọi thay đổi database phải bị hủy, hãy khai báo rollbackFor.
+Checked exceptions typically represent errors that Java requires the caller to handle or declare. Spring does not roll back checked exceptions under the default rules. If a checked exception represents a failure requiring all database changes to be undone, declare rollbackFor.
 
 ~~~java
 public class InventoryUnavailableException extends Exception {
@@ -116,7 +116,7 @@ public Order placeOrder(String customerId, Order order)
     Order saved = orderRepository.save(order);
 
     if (!inventoryService.reserve(order)) {
-        throw new InventoryUnavailableException("Không đủ hàng");
+        throw new InventoryUnavailableException("Insufficient inventory");
     }
 
     saved.assignCustomer(customer);
@@ -124,9 +124,9 @@ public Order placeOrder(String customerId, Order order)
 }
 ~~~
 
-Khi InventoryUnavailableException thoát khỏi phương thức, Spring rollback transaction dù exception là checked. Các thay đổi đã thực hiện trong transaction Neo4j chưa được commit.
+When InventoryUnavailableException escapes the method, Spring rolls back the transaction even though the exception is checked. Changes made in the Neo4j transaction are not committed.
 
-Có thể khai báo nhiều loại exception:
+Multiple exception types can be declared:
 
 ~~~java
 @Transactional(rollbackFor = {
@@ -134,17 +134,17 @@ Có thể khai báo nhiều loại exception:
     IOException.class
 })
 public void processOrder() throws InventoryUnavailableException, IOException {
-    // Các thao tác persistence.
+    // Persistence operations.
 }
 ~~~
 
-Nếu mọi exception thuộc một nhánh type cụ thể đều cần rollback, có thể dùng lớp cha phù hợp, ví dụ rollbackFor = Exception.class. Hãy chọn phạm vi hẹp nhất đáp ứng nghiệp vụ để tránh rollback ngoài dự kiến.
+If all exceptions under a specific type hierarchy should trigger rollback, an appropriate parent class such as rollbackFor = Exception.class can be used. Choose the narrowest scope that satisfies the business logic to avoid unexpected rollbacks.
 
-## 4. noRollbackFor: Exception vẫn được ném nhưng transaction được commit
+## 4. noRollbackFor: Exception Is Thrown but Transaction Commits
 
-Đôi khi một exception biểu thị kết quả nghiệp vụ mà ứng dụng muốn thông báo cho caller, nhưng các thay đổi đã ghi vẫn cần được giữ lại. Khi đó có thể dùng noRollbackFor.
+Sometimes an exception represents a business outcome that the application wants to report to the caller, while changes already written still need to be persisted. In that case, noRollbackFor can be used.
 
-Ví dụ hệ thống lưu lại một lần từ chối đăng ký rồi ném exception để tầng API trả thông báo phù hợp:
+For example, the system records a rejected enrollment attempt and then throws an exception so the API layer returns an appropriate message:
 
 ~~~java
 public class EnrollmentRejectedException extends RuntimeException {
@@ -164,28 +164,28 @@ public void enroll(String studentId, String courseId) {
         "COURSE_CLOSED"
     );
 
-    throw new EnrollmentRejectedException("Khóa học đã đóng đăng ký");
+    throw new EnrollmentRejectedException("Course enrollment is closed");
 }
 ~~~
 
-Trong ví dụ này, nếu EnrollmentRejectedException là exception duy nhất thoát khỏi transaction và transaction chưa bị đánh dấu rollback-only ở nơi khác, Spring commit bản ghi audit rồi truyền exception cho caller.
+In this example, if EnrollmentRejectedException is the only exception escaping the transaction and the transaction has not been marked rollback-only elsewhere, Spring commits the audit record and propagates the exception to the caller.
 
-noRollbackFor không có nghĩa là Spring bỏ qua mọi lỗi. Những exception khác vẫn áp dụng rollback rule tương ứng. Hãy dùng ngoại lệ này có chủ đích vì caller nhận lỗi trong khi dữ liệu transaction vẫn được commit.
+noRollbackFor does not mean Spring ignores all errors. Other exceptions still follow their respective rollback rules. Use this exception rule deliberately, because the caller receives an error while the transaction's data is still committed.
 
-Không dùng noRollbackFor cho exception thể hiện dữ liệu graph đã ở trạng thái không nhất quán. Nếu nghiệp vụ yêu cầu hủy toàn bộ thay đổi khi gặp lỗi, hãy để rollback xảy ra.
+Do not use noRollbackFor for exceptions indicating that graph data is in an inconsistent state. If the business logic requires undoing all changes on error, let the rollback occur.
 
-## 5. Chọn rollback rule theo kiểu exception
+## 5. Choosing Rollback Rules by Exception Type
 
-@Transactional hỗ trợ các thuộc tính chính:
+@Transactional supports the following key attributes:
 
-| Thuộc tính | Mục đích |
+| Attribute | Purpose |
 | --- | --- |
-| rollbackFor | Chỉ định exception type làm rollback |
-| rollbackForClassName | Chỉ định pattern tên lớp exception làm rollback |
-| noRollbackFor | Chỉ định exception type không làm rollback |
-| noRollbackForClassName | Chỉ định pattern tên lớp exception không làm rollback |
+| rollbackFor | Specifies exception types that trigger rollback |
+| rollbackForClassName | Specifies exception class name patterns that trigger rollback |
+| noRollbackFor | Specifies exception types that do not trigger rollback |
+| noRollbackForClassName | Specifies exception class name patterns that do not trigger rollback |
 
-Ưu tiên rollbackFor và noRollbackFor dùng class literal vì an toàn kiểu và dễ refactor:
+Prefer rollbackFor and noRollbackFor using class literals for type safety and easier refactoring:
 
 ~~~java
 @Transactional(
@@ -193,19 +193,19 @@ Không dùng noRollbackFor cho exception thể hiện dữ liệu graph đã ở
     noRollbackFor = AuditRecordedException.class
 )
 public void processPayment() throws PaymentDeclinedException {
-    // Thực hiện nghiệp vụ.
+    // Execute business logic.
 }
 ~~~
 
-Các thuộc tính dạng ClassName dùng pattern tên lớp, không phải biểu thức regex. Pattern có thể khớp theo chuỗi con trong tên đầy đủ của exception; điều này có thể vô tình khớp một lớp khác có tên tương tự. Chỉ dùng pattern khi không thể tham chiếu trực tiếp class, và chọn tên đủ cụ thể.
+The ClassName attributes use class name patterns, not regular expressions. Patterns match substrings within the exception's fully qualified name; this can accidentally match another class with a similar name. Only use patterns when the class cannot be referenced directly, and choose sufficiently specific names.
 
-Nếu một exception khớp nhiều rollback rule, Spring áp dụng rule cụ thể nhất theo độ gần của kiểu exception. Vì vậy, tránh khai báo các rule chồng chéo khó hiểu. Hãy viết một bộ rule nhỏ, có thể giải thích bằng ngôn ngữ nghiệp vụ và được kiểm thử.
+If an exception matches multiple rollback rules, Spring applies the most specific rule based on type hierarchy proximity. Therefore, avoid declaring confusing overlapping rules. Write a small set of rules that can be explained in business terms and covered by tests.
 
-## 6. Điều gì xảy ra khi exception bị catch?
+## 6. What Happens When an Exception Is Caught?
 
-Rollback rule được transaction interceptor áp dụng khi exception thoát khỏi phương thức transactional. Nếu code bắt exception rồi trả về bình thường, interceptor không nhìn thấy exception đó và có thể commit transaction.
+Rollback rules are applied by the transaction interceptor when an exception escapes the transactional method. If code catches the exception and returns normally, the interceptor does not see that exception and may commit the transaction.
 
-Ví dụ dưới đây không tự rollback chỉ vì save ném exception đã được catch:
+The example below does not automatically roll back just because save threw an exception that was caught:
 
 ~~~java
 @Transactional
@@ -214,12 +214,12 @@ public OperationResult updatePerson(String personId, String newName) {
         personRepository.updateName(personId, newName);
         return OperationResult.success();
     } catch (DataAccessException exception) {
-        return OperationResult.failure("Không thể cập nhật");
+        return OperationResult.failure("Unable to update");
     }
 }
 ~~~
 
-Nếu muốn rollback và vẫn trả về một kết quả thay vì ném exception, có thể đánh dấu transaction hiện tại rollback-only:
+If you want to roll back and still return a result instead of throwing an exception, you can mark the current transaction as rollback-only:
 
 ~~~java
 import org.springframework.transaction.interceptor.TransactionAspectSupport;
@@ -231,14 +231,14 @@ public OperationResult updatePerson(String personId, String newName) {
         return OperationResult.success();
     } catch (DataAccessException exception) {
         TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
-        return OperationResult.failure("Không thể cập nhật");
+        return OperationResult.failure("Unable to update");
     }
 }
 ~~~
 
-setRollbackOnly() yêu cầu transaction rollback khi kết thúc, dù phương thức trả về bình thường. Chỉ gọi nó bên trong transaction được quản lý bởi Spring. Cách này hữu ích khi cần chuyển lỗi thành kết quả nghiệp vụ nhưng vẫn muốn hủy mọi thay đổi database.
+setRollbackOnly() requests the transaction to roll back when it completes, even if the method returns normally. Call it only inside a Spring-managed transaction. This approach is useful when an error must be converted into a business result while still undoing all database changes.
 
-Một cách khác là ghi log rồi ném lại exception hoặc chuyển thành unchecked exception:
+Another approach is logging and rethrowing the exception or wrapping it into an unchecked exception:
 
 ~~~java
 @Transactional
@@ -246,19 +246,19 @@ public void updatePerson(String personId, String newName) {
     try {
         personRepository.updateName(personId, newName);
     } catch (DataAccessException exception) {
-        log.error("Cập nhật Person thất bại", exception);
-        throw new PersonUpdateException("Không thể cập nhật hồ sơ", exception);
+        log.error("Failed to update Person", exception);
+        throw new PersonUpdateException("Unable to update profile", exception);
     }
 }
 ~~~
 
-Vì PersonUpdateException là unchecked exception, nó làm rollback theo mặc định. Luôn giữ exception gốc làm cause để không mất thông tin chẩn đoán.
+Because PersonUpdateException is an unchecked exception, it triggers rollback by default. Always keep the original exception as the cause so diagnostic information is not lost.
 
-## 7. Rollback-only và UnexpectedRollbackException
+## 7. Rollback-Only and UnexpectedRollbackException
 
-Một tình huống dễ gây bất ngờ xuất hiện khi nhiều phương thức transactional tham gia cùng một transaction bằng propagation mặc định REQUIRED.
+A surprising situation arises when multiple transactional methods participate in the same transaction using the default REQUIRED propagation.
 
-Giả sử phương thức ngoài gọi phương thức trong qua Spring proxy. Phương thức trong ném unchecked exception; interceptor của phương thức trong đánh dấu transaction dùng chung là rollback-only. Phương thức ngoài bắt exception và tiếp tục, nhưng transaction không thể commit nữa.
+Suppose an outer method calls an inner method through a Spring proxy. The inner method throws an unchecked exception; the inner method's interceptor marks the shared transaction as rollback-only. The outer method catches the exception and continues, yet the transaction can no longer commit.
 
 ~~~java
 @Service
@@ -267,7 +267,7 @@ public class InnerService {
     @Transactional
     public void writeThenFail() {
         auditRepository.recordAttempt();
-        throw new IllegalStateException("Lỗi trong thao tác con");
+        throw new IllegalStateException("Error in child operation");
     }
 }
 ~~~
@@ -287,83 +287,83 @@ public class OuterService {
         try {
             innerService.writeThenFail();
         } catch (IllegalStateException exception) {
-            // Đã xử lý lỗi để tiếp tục logic khác.
+            // Error handled to continue other logic.
         }
 
-        // Transaction dùng chung vẫn có thể đã bị đánh dấu rollback-only.
+        // The shared transaction may still have been marked rollback-only.
     }
 }
 ~~~
 
-Khi runWorkflow() kết thúc, Spring thử commit nhưng phát hiện transaction đã rollback-only. Kết quả có thể là UnexpectedRollbackException ở ranh giới commit của phương thức ngoài. Bản ghi audit không được commit.
+When runWorkflow() completes, Spring attempts to commit but discovers the transaction is already rollback-only. The result can be an UnexpectedRollbackException at the outer method's commit boundary. The audit record is not committed.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- Nếu exception chỉ được ném và catch bên trong cùng một phương thức, không có interceptor transactional lồng nhau nhìn thấy exception, transaction không tự rollback chỉ vì exception từng được ném.
-- Nếu một lời gọi transactional qua proxy đã đánh dấu transaction dùng chung rollback-only, việc catch exception ở bên ngoài không xóa trạng thái rollback-only.
-- Nếu phương thức trong dùng transaction độc lập như REQUIRES_NEW, kết quả commit/rollback của nó có vòng đời riêng; chỉ dùng khi nghiệp vụ thực sự cần đơn vị transaction độc lập.
+- If an exception is thrown and caught within the same method with no nested transactional interceptor seeing the exception, the transaction does not roll back merely because an exception was once thrown.
+- If a proxied transactional call has already marked the shared transaction rollback-only, catching the exception outside does not clear the rollback-only state.
+- If the inner method uses an independent transaction such as REQUIRES_NEW, its commit/rollback outcome has its own lifecycle; only use this when the business logic truly requires an independent transaction unit.
 
-Không nên catch exception rồi giả định transaction có thể tiếp tục commit. Khi transaction đã rollback-only, hãy kết thúc luồng nghiệp vụ và để rollback diễn ra.
+Do not catch an exception and assume the transaction can still commit. Once a transaction is rollback-only, end the business flow and let the rollback occur.
 
-## 8. Ranh giới proxy và self-invocation
+## 8. Proxy Boundaries and Self-Invocation
 
-Trong chế độ proxy mặc định của Spring, @Transactional được áp dụng khi lời gọi đi qua Spring proxy. Gọi một phương thức transactional khác từ chính object bằng this không đi qua proxy, nên annotation ở phương thức được gọi nội bộ có thể không được áp dụng như mong đợi.
+In Spring's default proxy mode, @Transactional is applied when calls go through the Spring proxy. Calling another transactional method on the same object using this bypasses the proxy, so the annotation on the internally called method may not apply as expected.
 
 ~~~java
 @Service
 public class PersonService {
 
     public void update() {
-        this.updateInTransaction(); // Self-invocation: không đi qua proxy.
+        this.updateInTransaction(); // Self-invocation: does not go through proxy.
     }
 
     @Transactional
     public void updateInTransaction() {
-        // Không nên giả định lời gọi nội bộ này mở transaction.
+        // Do not assume this internal call opens a transaction.
     }
 }
 ~~~
 
-Cách rõ ràng hơn là đặt ranh giới transaction ở phương thức public được gọi từ bean khác, hoặc tách phần transactional sang một service riêng và inject qua constructor. Điều này giúp transaction interceptor quan sát exception và áp dụng rollback rule đúng thời điểm.
+A cleaner approach is placing the transaction boundary on a public method invoked from another bean, or extracting the transactional part into a separate service injected via constructor. This allows the transaction interceptor to observe exceptions and apply rollback rules at the right time.
 
-Ngoài ra, không đưa thao tác đồng bộ sang một thread mới rồi mong transaction context tự truyền sang thread đó. Transaction đồng bộ của Spring thường gắn với thread hiện tại. Nếu cần xử lý bất đồng bộ, hãy thiết kế transaction riêng ở phía worker hoặc dùng cơ chế phù hợp với mô hình thực thi.
+In addition, do not dispatch synchronous work to a new thread expecting the transaction context to propagate automatically to that thread. Spring's synchronous transactions are typically bound to the current thread. If asynchronous processing is needed, design a separate transaction on the worker side or use a mechanism suited to the execution model.
 
-## 9. Exception từ Spring Data Neo4j
+## 9. Exceptions from Spring Data Neo4j
 
-Các lỗi persistence thường được Spring dịch sang hệ exception DataAccessException, là unchecked exception. Khi exception này thoát khỏi phương thức @Transactional, rollback xảy ra theo mặc định.
+Persistence errors are typically translated by Spring into the DataAccessException hierarchy, which consists of unchecked exceptions. When such an exception escapes a @Transactional method, rollback occurs by default.
 
-Một số nhóm lỗi có thể gặp:
+Common error categories include:
 
-| Nhóm lỗi | Ví dụ | Hướng xử lý |
+| Error Category | Example | Handling Approach |
 | --- | --- | --- |
-| Không tìm thấy dữ liệu | Không có node theo ID | Dùng Optional, kiểm tra nghiệp vụ trước khi ghi |
-| Vi phạm constraint | Trùng giá trị duy nhất | Kiểm tra dữ liệu đầu vào và xử lý xung đột |
-| Lỗi truy vấn | Cypher sai cú pháp hoặc tham số | Kiểm tra query, alias và bind parameter |
-| Lỗi kết nối | Server không sẵn sàng hoặc kết nối bị ngắt | Xử lý lỗi hạ tầng, retry có giới hạn nếu thao tác an toàn |
-| Optimistic locking | Version không còn khớp | Tải lại dữ liệu và xử lý xung đột theo nghiệp vụ |
+| Data not found | No node found for ID | Use Optional, validate business rules before writing |
+| Constraint violation | Duplicate unique value | Validate input data and handle conflicts |
+| Query error | Invalid Cypher syntax or parameters | Check query, aliases, and bound parameters |
+| Connection error | Server unavailable or connection dropped | Handle infrastructure error, bounded retries if the operation is safe |
+| Optimistic locking | Version no longer matches | Reload data and resolve conflict per business logic |
 
-Không nên catch tất cả DataAccessException rồi bỏ qua. Một lỗi constraint hoặc lỗi query thường có nghĩa thao tác nghiệp vụ không hoàn tất. Nếu chuyển exception thành response, hãy quyết định rõ transaction phải rollback hay commit.
+Do not catch every DataAccessException and ignore it. A constraint violation or query error usually means the business operation did not complete. When translating an exception into a response, decide explicitly whether the transaction must roll back or commit.
 
-## 10. Phạm vi rollback và tác động bên ngoài Neo4j
+## 10. Rollback Scope and Side Effects Outside Neo4j
 
-Rollback chỉ hoàn tác thay đổi thuộc transaction Neo4j. Ví dụ, nếu service ghi node rồi gửi email, sau đó transaction rollback, email đã gửi không tự biến mất.
+Rollback only undoes changes belonging to the Neo4j transaction. For example, if a service writes a node, sends an email, and then the transaction rolls back, the sent email does not automatically disappear.
 
 ~~~java
 @Transactional
 public void createAccount(Account account) {
     accountRepository.save(account);
     emailGateway.sendWelcomeEmail(account.getEmail());
-    throw new IllegalStateException("Lỗi sau khi gửi email");
+    throw new IllegalStateException("Error after sending email");
 }
 ~~~
 
-Database có thể rollback nhưng email đã gửi ra ngoài. Với tác vụ cần đồng bộ trạng thái database và side effect bên ngoài, cân nhắc Transactional Outbox: ghi một event/outbox record trong cùng transaction Neo4j, sau khi commit một worker riêng đọc record và gửi thông điệp/email. Worker cần cơ chế retry và idempotency phù hợp.
+The database can roll back, yet the email has already been sent externally. For tasks requiring synchronization between database state and external side effects, consider the Transactional Outbox pattern: write an event/outbox record in the same Neo4j transaction, and after commit have a separate worker read the record and send the message/email. The worker needs proper retry and idempotency mechanisms.
 
-Không dùng rollback database như một cơ chế hoàn tác các hành động trên hệ thống khác.
+Do not use database rollback as a mechanism for undoing actions on external systems.
 
-## 11. Kiểm thử rollback rule
+## 11. Testing Rollback Rules
 
-Nên có integration test xác minh trạng thái graph sau khi phương thức transactional hoàn tất hoặc ném exception. Ví dụ kiểm tra checked exception có rollback:
+There should be integration tests verifying graph state after a transactional method completes or throws an exception. Example testing rollback on a checked exception:
 
 ~~~java
 @Test
@@ -376,7 +376,7 @@ void rollsBackWhenCheckedExceptionMatchesRule() {
 }
 ~~~
 
-Và kiểm tra noRollbackFor giữ lại audit record:
+And testing that noRollbackFor retains the audit record:
 
 ~~~java
 @Test
@@ -391,49 +391,48 @@ void commitsAuditWhenRejectionIsConfiguredAsNoRollback() {
 }
 ~~~
 
-Các ví dụ giả định fixture và test service tạo đúng ID tương ứng. Khi viết integration test, cần gọi service thông qua Spring bean được inject để transaction proxy thực sự tham gia. Gọi trực tiếp new Service(...) không kiểm tra được annotation transaction.
+These examples assume the fixtures and test service create the corresponding IDs. When writing integration tests, call the service through the injected Spring bean so the transaction proxy actually participates. Calling new Service(...) directly does not test transaction annotations.
 
-Các trường hợp nên kiểm thử:
+Scenarios that should be tested:
 
-1. RuntimeException làm rollback theo mặc định.
-2. Checked exception không rollback nếu không có rule bổ sung.
-3. Checked exception rollback khi khớp rollbackFor.
-4. Exception được khai báo noRollbackFor vẫn được ném nhưng transaction commit.
-5. Exception bị catch không đánh dấu rollback-only thì transaction có thể commit.
-6. Exception bị catch sau khi transaction đã được đánh dấu rollback-only dẫn đến rollback và có thể phát sinh UnexpectedRollbackException.
-7. Thao tác graph và repository cùng transaction được rollback đồng bộ.
+1. RuntimeException rolls back by default.
+2. Checked exceptions do not roll back without an additional rule.
+3. Checked exceptions roll back when matching rollbackFor.
+4. Exceptions declared in noRollbackFor are still thrown while the transaction commits.
+5. Caught exceptions without marking rollback-only allow the transaction to commit.
+6. Catching an exception after the transaction was already marked rollback-only results in rollback and may raise UnexpectedRollbackException.
+7. Graph and repository operations in the same transaction roll back together.
 
-## 12. Quy trình chọn cách xử lý exception
+## 12. Process for Choosing Exception Handling
 
-Khi thiết kế một transactional service, hãy lần lượt xác định:
+When designing a transactional service, determine step by step:
 
-1. Exception nào có thể xuất hiện trong use case?
-2. Exception nào có nghĩa là toàn bộ thay đổi graph phải bị hủy?
-3. Exception nào chỉ là tín hiệu nghiệp vụ nhưng dữ liệu audit vẫn cần commit?
-4. Exception có bị catch trong cùng phương thức hay thoát qua transaction proxy?
-5. Có lời gọi transactional lồng nhau nào đã đánh dấu transaction rollback-only không?
-6. Có side effect ngoài Neo4j cần outbox hoặc cơ chế bù trừ không?
-7. Integration test đã xác minh trạng thái graph sau commit và rollback chưa?
+1. Which exceptions can occur in the use case?
+2. Which exceptions mean all graph changes must be undone?
+3. Which exceptions are purely business signals where audit data still needs to commit?
+4. Is the exception caught within the same method or allowed to escape through the transaction proxy?
+5. Has any nested transactional call already marked the transaction rollback-only?
+6. Are there external side effects outside Neo4j requiring an outbox or compensating mechanism?
+7. Have integration tests verified the graph state after both commit and rollback?
 
-Hãy ưu tiên để exception phản ánh đúng ý nghĩa nghiệp vụ, khai báo rollback rule cụ thể và xử lý exception ở tầng phù hợp. Tránh dùng rollbackFor = Exception.class hoặc noRollbackFor = RuntimeException.class một cách máy móc nếu chưa đánh giá ảnh hưởng tới toàn bộ lỗi có thể phát sinh.
+Prefer letting exceptions reflect genuine business semantics, declaring specific rollback rules, and handling exceptions at the appropriate layer. Avoid mechanically using rollbackFor = Exception.class or noRollbackFor = RuntimeException.class without evaluating the impact across all possible errors.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-1. Spring mặc định rollback với RuntimeException và Error như thế nào?
-2. Vì sao checked exception không tự rollback theo mặc định?
-3. Khi nào cần dùng rollbackFor?
-4. noRollbackFor có ý nghĩa gì nếu exception vẫn thoát khỏi phương thức?
-5. Vì sao catch exception rồi trả kết quả bình thường có thể khiến transaction commit?
-6. setRollbackOnly() thay đổi kết quả transaction như thế nào?
-7. Vì sao outer method có thể gặp UnexpectedRollbackException sau khi đã catch exception từ inner method?
-8. Self-invocation ảnh hưởng ra sao đến @Transactional trong proxy mode?
-9. Rollback Neo4j có hoàn tác email đã gửi hoặc HTTP request đã thực hiện không?
+1. How does Spring roll back RuntimeException and Error by default?
+2. Why do checked exceptions not roll back automatically by default?
+3. When should rollbackFor be used?
+4. What does noRollbackFor mean if the exception still escapes the method?
+5. Why can catching an exception and returning a normal result cause the transaction to commit?
+6. How does setRollbackOnly() change the outcome of a transaction?
+7. Why might an outer method encounter UnexpectedRollbackException after catching an exception from an inner method?
+8. How does self-invocation affect @Transactional in proxy mode?
+9. Does a Neo4j rollback undo already sent emails or completed HTTP requests?
 
-Khi hoàn thành bài học, bạn cần dự đoán được transaction sẽ commit hay rollback theo loại exception, biết cấu hình rollbackFor/noRollbackFor, xử lý đúng exception bị catch và hiểu trạng thái rollback-only. Những quy tắc này giúp các thao tác node, relationship và repository trong Spring Data Neo4j giữ tính nhất quán khi nghiệp vụ gặp lỗi.
+Upon completing this lesson, you should be able to predict whether a transaction will commit or roll back based on exception type, configure rollbackFor/noRollbackFor, handle caught exceptions properly, and understand the rollback-only state. These rules help node, relationship, and repository operations in Spring Data Neo4j stay consistent when business errors occur.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Framework – Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html)
 - [Spring Framework – Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html)
 - [Spring Data Neo4j – Transactions](https://docs.spring.io/spring-data/neo4j/reference/transactions.html)
-

@@ -1,42 +1,42 @@
-# Đối chiếu tối ưu bằng số đo và kiểm tra tính đúng đắn
+# Verifying Optimizations with Measurements and Correctness Checks
 
-Một thay đổi trong **Spring Data Cassandra** có thể làm truy vấn nhanh hơn nhưng âm thầm đổi kết quả nghiệp vụ. Ví dụ, chuyển bảng đơn hàng từ một partition theo khách hàng sang nhiều partition theo tháng có thể giảm kích thước partition, nhưng làm thiếu đơn khi kết quả cần đi qua ranh giới tháng. Thu hẹp danh sách cột trong `SELECT` có thể giảm dữ liệu truyền về, nhưng khiến mapper thiếu thuộc tính mà API đang sử dụng. Tăng page size có thể giảm số round-trip khi đọc nhiều dữ liệu, nhưng lại làm tăng latency trang đầu và bộ nhớ cần dùng.
+A change in **Spring Data Cassandra** can make a query faster while silently altering business results. For example, splitting an orders table from one partition per customer into monthly partitions shrinks partition size, yet risks dropping orders when results must cross a month boundary. Narrowing the column list in `SELECT` cuts transferred bytes, yet can leave a mapper missing properties the API relies on. Raising page size reduces round-trips for large reads, yet increases first-page latency and memory usage.
 
-Vì vậy, **một tối ưu chỉ thành công khi vừa có số đo cải thiện đáng tin cậy, vừa chứng minh được tính đúng đắn của hành vi cần giữ**. Không lấy cảm giác “nhanh hơn” hoặc một lần đo trên máy phát triển làm bằng chứng.
+Therefore, **an optimization only succeeds when backed by both reliable measured improvements and proof that required behavior stays correct**. Never treat a gut feeling of "faster" or a single run on a developer laptop as evidence.
 
-Bài thuộc chương **Hiệu năng** của module **SPRING_DATA_CASSANDRA**: truy cập Apache Cassandra bằng entity mapping, repository, `CassandraTemplate` và truy vấn CQL; thiết kế bảng theo truy vấn, partition key, consistency level, paging và kiểm soát hiệu năng trong mô hình dữ liệu phân tán. Nội dung tập trung vào phương pháp thiết lập baseline, so sánh trước/sau, đo hiệu năng thực và đối chiếu kết quả trên cùng tập dữ liệu.
+This lesson belongs to the **Performance** chapter of the **SPRING_DATA_CASSANDRA** module: accessing Apache Cassandra via entity mapping, repositories, `CassandraTemplate`, and CQL queries; query-driven table design, partition keys, consistency levels, paging, and performance control in a distributed data model. It focuses on establishing baselines, before/after comparisons, real performance measurement, and verifying results on identical datasets.
 
-## 1. Hai mặt phải chứng minh khi tối ưu
+## 1. Two Sides That Must Be Proven for Every Optimization
 
-Mỗi phương án tối ưu phải trả lời hai câu hỏi độc lập:
+Every optimization candidate must answer two independent questions:
 
-1. **Nhanh hơn bao nhiêu, trong điều kiện nào?** Đo latency, throughput, mức tiêu thụ tài nguyên, lỗi và độ ổn định theo workload đại diện.
-2. **Có trả về kết quả nghiệp vụ đúng như trước không?** Xác minh tập dữ liệu, thứ tự, bộ lọc, pagination, tính nhất quán và các tác dụng phụ ghi/xóa.
+1. **How much faster, and under what conditions?** Measure latency, throughput, resource usage, errors, and stability on a representative workload.
+2. **Does it still return the exact same business results as before?** Verify row sets, ordering, filters, pagination, consistency semantics, and write/delete side effects.
 
-Giả sử API lấy 20 đơn mới nhất của một khách hàng, cần giữ những điều kiện:
+Suppose an API fetches a customer's 20 newest orders and must preserve these guarantees:
 
-- Chỉ trả đơn thuộc đúng `customer_id`.
-- Sắp xếp `created_at DESC`; nếu trùng thời điểm thì `order_id ASC`.
-- Không bỏ sót hay trả trùng đơn hợp lệ khi dữ liệu cố định.
-- Trả đủ `order_id`, `created_at`, `status` và `total_amount` với đúng giá trị.
-- Phân trang tiếp tục đúng qua mọi vùng dữ liệu và kết thúc đúng khi hết đơn.
-- Tôn trọng hợp đồng nhất quán, độ trễ cập nhật và hành vi khi timeout.
+- Return only orders belonging to the target `customer_id`.
+- Order by `created_at DESC`; break timestamp ties by `order_id ASC`.
+- Never drop or duplicate valid orders on a static dataset.
+- Return `order_id`, `created_at`, `status`, and `total_amount` with exact values.
+- Paginate cleanly across all data ranges and terminate cleanly when orders are exhausted.
+- Honor consistency contracts, update lag bounds, and timeout behavior.
 
-Đó là **hợp đồng tính đúng đắn**. Nếu thay đổi cố ý làm một trong các đặc tính khác đi, cần mô tả và chấp nhận sự thay đổi trước khi đo, chứ không gọi là tối ưu giữ nguyên hành vi.
+That is the **correctness contract**. If a change intentionally alters one of these properties, document and approve the behavioral change before measuring rather than calling it a behavior-preserving optimization.
 
-| Bằng chứng | Câu hỏi cần trả lời | Ví dụ |
+| Evidence | Question to Answer | Examples |
 |---|---|---|
-| Số đo hiệu năng | Chạy nhanh hơn và có chịu tải tốt hơn không? | p50/p95/p99, RPS thành công, CPU |
-| Kiểm thử chức năng | Dữ liệu và thứ tự còn đúng không? | Đúng đơn, đúng trang, không trùng |
-| Kiểm tra vận hành | Có bền vững dưới dữ liệu/tải thực tế không? | Partition size, tombstone, compaction, retry |
+| Performance metrics | Is it faster and does it handle load better? | `p50/p95/p99`, successful RPS, CPU |
+| Functional verification | Are data and ordering still right? | Exact orders, exact pages, no duplicates |
+| Operational checks | Is it sustainable under real data/load? | Partition size, tombstones, compaction, retries |
 
-Một biểu đồ p95 đẹp không thể thay cho kiểm tra dữ liệu đúng. Ngược lại, test chức năng pass không chứng minh latency đáp ứng SLO.
+A pretty `p95` chart cannot replace data-correctness checks. Conversely, passing functional tests does not prove latency meets SLOs.
 
-## 2. Ví dụ xuyên suốt: tối ưu bảng đơn hàng theo khách hàng
+## 2. Running Example: Optimizing a Customer Orders Table
 
-### 2.1. Phương án ban đầu
+### 2.1. Initial Design
 
-Bảng `orders_by_customer_v1` phục vụ truy vấn danh sách đơn theo khách hàng:
+Table `orders_by_customer_v1` serves customer order list queries:
 
 ~~~sql
 CREATE TABLE orders_by_customer_v1 (
@@ -58,11 +58,11 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Bảng phù hợp đường đọc: một partition theo khách hàng và thứ tự clustering có sẵn. Nhưng một khách hàng có thể tích lũy hàng triệu đơn theo thời gian. Partition lớn hoặc nóng gây chi phí xử lý tăng, đặc biệt với tải tập trung vào ít khách hàng lớn.
+This fits the read path: one partition per customer with built-in clustering order. Yet a customer can accumulate millions of orders over time. Large or hot partitions drive up processing cost, especially when traffic concentrates on a few heavy customers.
 
-### 2.2. Giả thuyết tối ưu
+### 2.2. Optimization Hypothesis
 
-Chia các đơn của mỗi khách hàng thành bucket theo tháng UTC:
+Split each customer's orders into UTC monthly buckets:
 
 ~~~sql
 CREATE TABLE orders_by_customer_v2 (
@@ -76,7 +76,7 @@ CREATE TABLE orders_by_customer_v2 (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ~~~
 
-`order_month` là chuỗi dạng `YYYY-MM` theo UTC, ví dụ `2026-11`. Có thể dùng kiểu biểu diễn khác trong production, nhưng mọi writer/reader phải cùng quy tắc tính bucket.
+`order_month` is a UTC `YYYY-MM` string, such as `2026-11`. Production can use another representation, provided all writers and readers apply the exact same bucketing rule.
 
 ~~~sql
 SELECT order_id, created_at, status, total_amount
@@ -85,35 +85,35 @@ WHERE customer_id = ? AND order_month = ?
 LIMIT 20;
 ~~~
 
-**Mặt trái:** truy vấn mới chỉ lấy đơn trong một tháng. API muốn 20 đơn mới nhất toàn lịch sử phải đọc lần lượt tháng hiện tại rồi những tháng trước, cho tới khi đủ 20 hoặc đến giới hạn thời gian lưu trữ. Nếu tháng hiện tại chỉ có 3 đơn mà service trả 3 đơn rồi dừng, CQL vẫn hợp lệ nhưng **API sai**.
+**Downside:** the new query reads only one month. An API needing the 20 newest orders across full history must read the current month followed by prior months until 20 items are collected or the retention boundary is reached. If the current month has only 3 orders and the service returns 3 orders and stops, the CQL is valid yet **the API is wrong**.
 
-Bảng mới có thể giảm kích thước một partition, nhưng tăng số CQL trên mỗi request. Nếu một khách hàng vẫn tạo quá nhiều đơn trong một tháng, bucket vẫn có thể quá lớn và cần thiết kế khác. Đây là giả thuyết cần đo, chưa phải kết luận.
+The new table may shrink per-partition size while increasing CQL calls per request. If a customer still generates massive monthly order volume, a monthly bucket can still grow too large and require another design. This is a hypothesis to measure, not a foregone conclusion.
 
-### 2.3. Bất biến khi chuyển từ v1 sang v2
+### 2.3. Invariants When Moving from v1 to v2
 
-- Một đơn phải thuộc đúng bucket tính từ `created_at`, không phụ thuộc múi giờ máy chạy.
-- Danh sách sau khi ghép nhiều tháng phải tương đương `created_at DESC, order_id ASC` của v1.
-- Không bỏ sót đơn ở ranh giới tháng, kể cả `23:59:59.999Z` và `00:00:00.000Z`.
-- Không trùng khi di chuyển qua bucket hoặc qua trang.
-- Pagination token phải chứa vị trí hợp lệ cho truy vấn tiếp theo; paging state native của một câu CQL theo tháng không phải token tổng hợp cho mọi tháng.
-- Trạng thái đơn, số tiền và chính sách đồng bộ projection không bị đổi ngoài ý muốn.
-- Nếu dữ liệu mới được cập nhật bất đồng bộ, phải có giới hạn lag và đối soát như hợp đồng đã xác định.
+- Every order belongs strictly to the bucket computed from `created_at`, independent of host timezone.
+- Combining months produces the exact same sequence as `created_at DESC, order_id ASC` in v1.
+- No orders are lost at month boundaries, including `23:59:59.999Z` and `00:00:00.000Z`.
+- No duplicates appear when stepping across buckets or pages.
+- Pagination tokens encode a valid resume position for the next query; native paging state from one monthly CQL query is not a combined token across all months.
+- Order status, monetary amounts, and projection sync semantics do not shift unexpectedly.
+- If new data arrives asynchronously, enforce bounded lag and reconciliation per the published contract.
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu 20 đơn mới nhất"] --> B["Tháng gần nhất"]
-    B --> C{"Đủ 20 đơn?"}
-    C -->|Chưa| D["Tháng trước đó"]
+    A["Request 20 newest orders"] --> B["Most recent month"]
+    B --> C{"Collected 20 orders?"}
+    C -->|No| D["Previous month"]
     D --> C
-    C -->|Đủ hoặc hết phạm vi| E["Ghép đúng thứ tự"]
-    E --> F["Kiểm tra kết quả và token trang"]
+    C -->|Yes or range exhausted| E["Merge in exact order"]
+    E --> F["Verify results and page token"]
 ~~~
 
-Với bucket theo **tháng của chính `created_at`**, các bucket tháng khác nhau không chồng lấn theo thời gian, nên có thể đọc tháng mới đến cũ. Nếu thay bucket bằng `hash(order_id)`, các shard có thời gian chồng lấn và phải merge top-N giữa nhiều shard; không được nối tuần tự.
+When bucketing by **the month of `created_at` itself**, distinct monthly buckets have non-overlapping timestamps, so you can traverse newest-to-oldest month. If you instead shard by `hash(order_id)`, shards overlap in time and require a top-N merge across shards—never sequential concatenation.
 
-## 3. Baseline phải mô tả hệ thống hiện tại
+## 3. A Baseline Must Describe the Current System
 
-**Baseline** là số đo có thể tái lập trước khi tối ưu. Nó cần xác định chậm tại đâu: HTTP, mapping Java, Java Driver, coordinator Cassandra, replica, tombstone, GC hay đĩa.
+A **baseline** is a reproducible measurement taken before optimizing. It should pinpoint where slowness lives: HTTP, Java mapping, Java Driver, Cassandra coordinator, replicas, tombstones, GC, or disk.
 
 ~~~mermaid
 flowchart LR
@@ -124,29 +124,29 @@ flowchart LR
     E --> F["Replica / Storage"]
 ~~~
 
-| Tầng | Nên quan sát | Lý do |
+| Layer | What to Observe | Why |
 |---|---|---|
-| Client/API | Total latency, RPS, error/timeout, response bytes | Thời gian người dùng thực nhận |
-| Spring Service | Xử lý nghiệp vụ, số CQL/request, mapping/allocations | Bắt lỗi fan-out và tải dữ liệu thừa |
-| Java Driver | Request latency, retry, timeout, in-flight, pool | Đánh giá đường đi tới cluster |
-| Cassandra | Read/write latency, CPU, GC, disk I/O, tombstone, compaction | Xác định tài nguyên và điểm nghẽn |
+| Client / API | Total latency, RPS, errors/timeouts, response bytes | What callers actually experience |
+| Spring Service | Business logic, CQL calls/request, mapping/allocations | Catches fan-out and excess data loading |
+| Java Driver | Request latency, retries, timeouts, in-flight, pools | Evaluates the path to the cluster |
+| Cassandra | Read/write latency, CPU, GC, disk I/O, tombstones, compaction | Identifies resources and bottlenecks |
 
-Đặt timer ở cả **đường API** và **đường CQL**. Nếu v2 phải thực hiện bốn truy vấn và merge dữ liệu, latency một câu CQL có thể giảm trong khi latency API lại tăng. Các timer lồng nhau không được cộng lại vì timer bên ngoài đã bao gồm phần bên trong.
+Place timers on both the **API path** and the **CQL path**. If v2 issues four queries and merges results, individual CQL latency may drop while API latency rises. Never sum nested timers because outer timers already encompass inner ones.
 
-### 3.1. Chỉ số cần đo
+### 3.1. Metrics to Measure
 
-- **p50, p95, p99 latency** cho từng endpoint và mẫu truy vấn.
-- **Offered RPS** (đã phát), **successful RPS** (đáp ứng thành công), throughput dữ liệu.
-- **Error và timeout rate** tính trên toàn bộ request được gửi, kể cả lỗi.
-- **CPU, heap, GC, network, disk, compaction** ở ứng dụng và Cassandra.
-- **Số query/request**, số partition được đọc, số row materialize, bytes phản hồi.
-- **Hot partition, partition size distribution, tombstone scanned**, tốc độ đọc/ghi thực.
-- Nếu có projection bất đồng bộ: **projection lag, backlog, retry, mismatch**.
-- Nếu có nhiều replica: consistency level đọc/ghi, topology, retry/speculative execution.
+- **`p50`, `p95`, `p99` latency** per endpoint and query shape.
+- **Offered RPS** (sent), **successful RPS** (completed cleanly), and data throughput.
+- **Error and timeout rates** over all sent requests, including failures.
+- **CPU, heap, GC, network, disk, compaction** on both the application and Cassandra.
+- **Queries/request**, partitions read, rows materialized, and response bytes.
+- **Hot partitions, partition size distribution, tombstones scanned**, actual read/write rates.
+- If using async projections: **projection lag, backlog, retries, mismatches**.
+- With multiple replicas: read/write consistency levels, topology, retries/speculative executions.
 
-Đo p99 đòi hỏi đủ số mẫu. Không suy ra tail latency từ vài chục request. Không lấy trung bình của các p95 riêng lẻ làm p95 tổng; muốn percentile tổng phải gộp phân bố/histogram phù hợp.
+Measuring `p99` requires adequate sample size. Never infer tail latency from a few dozen requests. Never average separate `p95` numbers to compute an overall `p95`; aggregate compatible distributions or histograms instead.
 
-### 3.2. Mẫu hồ sơ baseline
+### 3.2. Baseline Profile Template
 
 ~~~yaml
 experiment_id: customer-orders-bucketing
@@ -154,91 +154,91 @@ scope: customer-orders-list
 variant: v1
 query_shape: latest-orders-by-customer
 dataset:
-  customer_count: "<số lượng thực>"
-  history_months: "<phạm vi thực>"
-  skew: "<phân bố khách hàng nhỏ/lớn>"
+  customer_count: "<actual count>"
+  history_months: "<actual range>"
+  skew: "<small/large customer distribution>"
 environment:
-  cassandra_version: "<phiên bản thực>"
-  replication_factor: "<số replica thực>"
-  local_datacenter: "<DC thực>"
-  consistency: "<ví dụ LOCAL_QUORUM, nếu phù hợp>"
-  app_replicas: "<số instance thực>"
+  cassandra_version: "<actual version>"
+  replication_factor: "<actual replica count>"
+  local_datacenter: "<actual DC>"
+  consistency: "<e.g. LOCAL_QUORUM, if applicable>"
+  app_replicas: "<actual instance count>"
 traffic:
-  offered_rps: "<các mức tải>"
-  request_mix: "<tỷ lệ trang đầu/trang sau>"
+  offered_rps: "<load levels>"
+  request_mix: "<first-page vs. next-page ratio>"
 measurement:
-  warmup: "<thời lượng>"
-  steady_state: "<thời lượng>"
-  sample_count: "<số mẫu>"
+  warmup: "<duration>"
+  steady_state: "<duration>"
+  sample_count: "<sample count>"
 acceptance:
-  correctness: "toàn bộ ca bắt buộc pass"
-  p95: "<SLO đã thống nhất>"
-  p99: "<SLO đã thống nhất>"
+  correctness: "all mandatory cases pass"
+  p95: "<agreed SLO>"
+  p99: "<agreed SLO>"
   errors: "<error budget>"
 ~~~
 
-Đây là **mẫu mô tả thí nghiệm**, không phải kết quả hoặc khuyến nghị điền giá trị cố định cho mọi hệ thống.
+This is an **experiment documentation template**, not benchmark results or fixed settings to copy across systems.
 
-## 4. Kiểm soát biến trong phép so sánh
+## 4. Controlling Variables in Comparisons
 
-Hai biến thể chỉ so sánh trực tiếp được khi workload và những yếu tố khác tương đương.
+Two variants are directly comparable only when workload and all other factors match.
 
-### 4.1. Cố định hoặc ghi nhận đầy đủ
+### 4.1. Hold Constant or Document Thoroughly
 
-- Phiên bản Cassandra, Spring Data Cassandra, Java Driver và JVM.
-- Số node, replication factor, topology, consistency level và timeout.
-- CPU, bộ nhớ, disk, network và app instances.
-- Tỉ lệ đọc/ghi, request mix, page size, bộ lọc và payload response.
-- Số lượng khách hàng, phân bố số đơn, partition size, tombstone, TTL.
-- Tải nền, repair, compaction, backup, cache state và warmup.
-- Thời lượng thử nghiệm, số mẫu và thuật toán phát tải.
+- Cassandra, Spring Data Cassandra, Java Driver, and JVM versions.
+- Node count, replication factor, topology, consistency level, and timeouts.
+- CPU, memory, disk, network, and application instances.
+- Read/write ratio, request mix, page size, filters, and response payloads.
+- Customer count, order-count distribution, partition sizes, tombstones, and TTLs.
+- Background load, repairs, compaction, backups, cache state, and warmup.
+- Test duration, sample size, and load-generation algorithm.
 
-Không thay consistency level và schema cùng lúc nếu mục tiêu là kiểm chứng lợi ích riêng của schema mới. `LOCAL_ONE` trên v2 với `LOCAL_QUORUM` trên v1 là phép so hai cấu hình có semantics khác nhau.
+Never change consistency level and schema simultaneously when isolating the benefit of a new schema. `LOCAL_ONE` on v2 versus `LOCAL_QUORUM` on v1 compares two configurations with different semantics.
 
-### 4.2. Dữ liệu phải có phân bố thực tế
+### 4.2. Datasets Must Have Realistic Distributions
 
-| Nhóm dữ liệu | Vì sao cần |
+| Data Cohort | Why Needed |
 |---|---|
-| Khách hàng 0–10 đơn | Đường đọc nhẹ, phần lớn workload |
-| Khách hàng hàng chục nghìn đơn | Partition lớn, nhiều page |
-| Khách hàng cực nhiều đơn trong cùng tháng | Kiểm tra bucket còn nóng không |
-| Có tháng rỗng liên tiếp | Bắt lỗi dừng đọc bucket quá sớm |
-| Đơn ở biên tháng | Kiểm tra tính bucket UTC |
-| Hai đơn cùng timestamp | Bắt sai thứ tự tie-break |
-| Đơn sửa trạng thái hoặc bị xóa | Kiểm tra projection, tombstone |
-| Dữ liệu cũ có TTL | Đo trạng thái giống production hơn |
-| Trang sâu và trang đầu | Phân biệt hiệu năng cursor |
+| Customers with 0–10 orders | Lightweight read path, bulk of typical workload |
+| Customers with tens of thousands of orders | Large partitions, multi-page traversal |
+| Customers with huge order volume in one month | Tests whether a monthly bucket still runs hot |
+| Consecutive empty months | Catches premature stop bugs across empty buckets |
+| Orders on month boundaries | Verifies UTC bucket computation |
+| Two orders with identical timestamps | Catches broken tie-break ordering |
+| Updated or deleted orders | Tests projections and tombstones |
+| Older data with TTL | Mirrors production aging state |
+| Deep pages and first pages | Separates cursor performance |
 
-Một dataset 1 triệu row rải đều trên mọi khách hàng không đại diện hệ có hot key. Cassandra nhạy với phân bố khóa partition và kích thước partition. Nên seed dữ liệu trước, ghi nhận compaction/cache state rồi mới chạy steady-state.
+A 1-million-row dataset spread uniformly across customers does not represent systems with hot keys. Cassandra is sensitive to partition key distribution and partition size. Seed data ahead of time, note compaction/cache state, and then run steady-state tests.
 
-### 4.3. Một container không đại diện cluster production
+### 4.3. A Single Container Does Not Represent a Production Cluster
 
-Cassandra chạy một node bằng Testcontainers phù hợp test schema, mapping, CQL và paging. Nhưng nó chưa chứng minh hiệu năng của hệ có replica, network hop, consistency level, repair, GC và compaction phân tán. Muốn kết luận production, cần kiểm thử trên môi trường có topology và phân bố tải đủ gần.
+Single-node Cassandra via Testcontainers is great for testing schemas, mapping, CQL, and paging. Yet it cannot prove performance under multi-replica quorums, network hops, consistency levels, repairs, GC, and distributed compaction. To draw production conclusions, test on an environment with representative topology and load distribution.
 
-## 5. Thiết kế workload để không đo nhầm
+## 5. Designing Workloads to Avoid Measurement Errors
 
-### 5.1. Closed-loop và open-loop
+### 5.1. Closed-Loop vs. Open-Loop
 
-**Closed-loop**: client gửi request tiếp theo sau khi request trước hoàn tất. Khi ứng dụng chậm, tốc độ gửi tự giảm. Nếu chỉ báo successful latency, phép đo dễ che tình trạng quá tải.
+**Closed-loop:** each client sends the next request only after the previous one finishes. When the app slows down, send rate drops automatically. Reporting only successful latency easily masks overload.
 
-**Open-loop/arrival-rate**: phát request theo tốc độ đầu vào định trước, theo dõi tất cả request đã đến, kể cả backlog, timeout hoặc drop. Cần load generator đủ năng lực để không trở thành điểm nghẽn. Tránh *coordinated omission* khiến tail latency trông thấp giả.
+**Open-loop / arrival-rate:** generates requests at a predetermined schedule and tracks every arriving request, including backlogs, timeouts, and drops. Requires sufficient load-generator capacity so the generator itself never bottlenecks. Avoids *coordinated omission*, which makes tail latency look artificially low.
 
-**Concurrency** (số request đang chạy đồng thời) không đồng nghĩa RPS. Khi tăng concurrency, throughput có thể tăng rồi bão hòa trong khi p99 và lỗi tăng mạnh.
+**Concurrency** (simultaneous in-flight requests) is not synonymous with RPS. Raising concurrency can push throughput up to saturation, after which `p99` and errors spike sharply.
 
-### 5.2. Các pha của một lần thử
+### 5.2. Phases of a Benchmark Run
 
-1. **Warmup**: đưa JVM/JIT, session, prepared statement, pool và cache vào trạng thái đo đã định.
-2. **Steady state**: thu latency, lỗi, RPS và tài nguyên khi lưu lượng giữ ổn định.
-3. **Step-load**: tăng offered RPS theo từng mức để thấy điểm bão hòa, backlog và tail latency.
-4. **Recovery**: giảm tải, theo dõi hệ thống có phục hồi, queue/compaction có về bình thường không.
+1. **Warmup:** bring JVM/JIT, sessions, prepared statements, pools, and caches into the target measurement state.
+2. **Steady state:** capture latency, errors, RPS, and resources under constant traffic.
+3. **Step-load:** step offered RPS upward to expose saturation knees, backlogs, and tail latency.
+4. **Recovery:** drop load back down and verify recovery of queues and compaction.
 
-Không đưa mẫu warmup vào kết quả steady-state. Nên chạy nhiều lần và dùng thứ tự A–B–A–B hoặc canary có chia tải được kiểm soát để giảm nhiễu do thời gian, compaction hoặc cache. Nếu v1/v2 chạy chung tài nguyên, phải ghi nhận chúng có thể tranh CPU/disk/cache.
+Exclude warmup samples from steady-state results. Run multiple trials using A–B–A–B ordering or controlled canary splits to reduce drift from time, compaction, or caches. If v1 and v2 share hardware, note that they can contend for CPU, disk, and cache.
 
-## 6. Đo đúng phạm vi request ở Spring Data Cassandra
+## 6. Measuring the Right Request Scope in Spring Data Cassandra
 
-Một endpoint có thể xác thực, chọn bucket, gọi nhiều CQL, map row thành DTO, tạo token rồi serialize JSON. Đo mỗi `session.execute` có thể bỏ sót chi phí materialization hoặc các truy vấn bổ sung.
+An endpoint may authenticate, pick buckets, execute multiple CQL queries, map rows to DTOs, mint a token, and serialize JSON. Timing only `session.execute` misses materialization overhead and follow-up queries.
 
-Ví dụ instrumentation cho một truy vấn v1 bằng Java Driver và Micrometer:
+Instrumentation example for a v1 query using Java Driver and Micrometer:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -288,60 +288,60 @@ public final class RecentOrderReader {
 }
 ~~~
 
-Đây là **ví dụ instrumentation**, chỉ trả ID để minh họa; API production phải trả đủ trường đã cam kết. Timer dừng sau khi đã đọc hết các row của câu truy vấn. Với async hoặc reactive stream, timer phải dừng khi tác vụ/stream hoàn thành; dừng ngay khi tạo future hoặc publisher sẽ cho số đo giả.
+This is an **instrumentation example** returning only IDs for brevity; a production API must return all committed fields. The timer stops after all rows from the query are read. For async or reactive streams, stop the timer when the task/stream completes; stopping right after creating a future or publisher yields fake numbers.
 
-Không thêm `customer_id`, `order_id` làm metric tags vì cardinality không giới hạn. Dùng tag hữu hạn như variant, query class, outcome và phân nhóm kích thước.
+Never add `customer_id` or `order_id` as metric tags due to unbounded cardinality. Use bounded tags like variant, query class, outcome, and size buckets.
 
-### 6.1. Page size không phải giới hạn tổng số row
+### 6.1. Page Size Is Not Total Row Limit
 
-`LIMIT 20` giới hạn tổng dòng CQL; `setPageSize(20)` chỉ định kích thước page mục tiêu. Java Driver có thể fetch page tiếp theo khi duyệt iterator hoặc gọi `ResultSet.all()`. Phải đo số page thực fetch, số row đọc và số row trả API.
+`LIMIT 20` caps total CQL rows; `setPageSize(20)` hints target page size. The Java Driver may fetch subsequent pages when iterating or calling `ResultSet.all()`. Measure actual pages fetched, rows read, and rows returned by the API.
 
-Ở Spring Data Cassandra, lựa chọn repository, `CassandraTemplate` hay `CqlSession` ảnh hưởng cách query, mapping và pagination được thực thi. Không mặc định `Page` có tổng số bản ghi miễn phí như ở cơ sở dữ liệu quan hệ; nếu API không cần tổng đếm, nghiên cứu `Slice` hoặc continuation token phù hợp với phiên bản đang dùng.
+In Spring Data Cassandra, choosing repositories, `CassandraTemplate`, or `CqlSession` shapes how queries, mapping, and pagination run. Never assume `Page` provides a free total count as in relational databases; if the API needs no total count, evaluate `Slice` or continuation tokens supported by your version.
 
-### 6.2. Giải thích số đo bằng tracing và storage metrics
+### 6.2. Explaining Metrics with Tracing and Storage Telemetry
 
-Nếu p99 cao nhưng CPU app thấp, xem driver timeout, coordinator, network, disk và Cassandra metrics. Nếu p99 API cao trong khi driver latency thấp, kiểm tra mapping, merge bucket, JSON, allocation và GC. Nếu tombstone scanned cao, xem TTL, delete, compaction và cách query truy cập dữ liệu.
+If `p99` is high while app CPU is low, inspect driver timeouts, coordinators, network, disk, and Cassandra metrics. If API `p99` is high while driver latency is low, inspect mapping, bucket merging, JSON serialization, allocations, and GC. If tombstones scanned are high, check TTLs, deletes, compaction, and query patterns.
 
-Có thể dùng tracing CQL để điều tra một số query đại diện, nhưng tracing có overhead: chỉ bật có kiểm soát, không bật trên mọi request production để benchmark. Các metric cụ thể phụ thuộc phiên bản Cassandra và cơ chế export đang dùng, cần xác minh trong môi trường thực.
+Use CQL tracing selectively to diagnose representative queries, noting tracing adds overhead—never enable it on all production traffic for benchmarking. Exact metric names depend on Cassandra version and exporter setup; verify them in your real environment.
 
-## 7. Xây dựng oracle để kiểm tra tính đúng đắn
+## 7. Building an Oracle to Verify Correctness
 
-Một **oracle** là nguồn cho biết kết quả kỳ vọng. Khi tối ưu database, oracle phải độc lập với điều đang thay đổi càng nhiều càng tốt.
+An **oracle** provides the expected output. When optimizing databases, keep the oracle as independent as possible from whatever is changing.
 
-Có ba lựa chọn bổ sung cho nhau:
+Three complementary options:
 
-1. **Triển khai v1 đã được xác minh:** đọc v1 và v2 trên một tập dữ liệu cố định, chuẩn hóa về cùng DTO và so từng field theo đúng thứ tự.
-2. **Nguồn dữ liệu chuẩn (canonical):** so từng đơn với nguồn nghiệp vụ có thẩm quyền, tránh trường hợp v1 đã sai mà v2 chỉ sao chép lỗi.
-3. **Bất biến độc lập:** kiểm tra mọi dòng có đúng khách hàng, đúng bucket UTC, không trùng order ID, đúng thứ tự, đủ số dòng ở mỗi page.
+1. **Verified v1 implementation:** read both v1 and v2 over a static dataset, normalize into identical DTOs, and compare field-by-field in exact order.
+2. **Canonical data source:** compare each order against the authoritative business source, avoiding cases where v1 was already buggy and v2 merely copies the bug.
+3. **Independent invariants:** check every row belongs to the right customer and UTC bucket, has no duplicate order IDs, preserves exact ordering, and fills pages accurately.
 
-Nếu vừa đổi query vừa đổi converter, hai đường đọc Java có thể cùng sai theo một cách. Hãy bổ sung **CQL readback trực tiếp** hoặc fixture do test tự tạo, không phụ thuộc đường ghi đang được kiểm chứng.
+If you change both the query and the converter at once, two Java read paths can fail identically. Add **direct CQL readbacks** or test-owned fixtures independent of the write path under verification.
 
-### 7.1. Định nghĩa rõ “cùng kết quả”
+### 7.1. Define "Identical Results" Explicitly
 
-| Thuộc tính | Hợp đồng | Assertion cần có |
+| Property | Contract | Required Assertion |
 |---|---|---|
-| Phạm vi | Đúng `customer_id` và filter | Không lẫn khách hàng |
-| Tập dòng | Không thiếu/thừa với dữ liệu cố định | So full primary key |
-| Thứ tự | `created_at DESC, order_id ASC` | So danh sách theo đúng vị trí |
-| Dữ liệu | Trường hiển thị chính xác | So field-by-field |
-| Phân trang | Nối các page bằng kết quả đầy đủ | Không trùng, không skip |
-| Null và kiểu | Đúng hợp đồng mapper | Timestamp, decimal, null |
-| Cập nhật | Không trả giá trị cũ quá SLA | So version/trạng thái chuẩn |
-| Lỗi | Không ngầm đổi lỗi thành danh sách rỗng | Assert status/error semantics |
+| Scope | Exact `customer_id` and filters | No cross-customer leakage |
+| Row set | No missing/extra rows on static data | Compare full primary keys |
+| Ordering | `created_at DESC, order_id ASC` | Compare lists position-by-position |
+| Fields | Displayed fields match exactly | Compare field-by-field |
+| Pagination | Concatenating all pages equals full result | No duplicates, no skips |
+| Nulls and types | Matches mapper contract | Timestamps, decimals, nulls |
+| Updates | No stale reads beyond SLA | Compare against canonical version/status |
+| Errors | Never silently convert errors into empty lists | Assert status/error semantics |
 
-Không dùng `Set` khi kết quả cần thứ tự, vì set che lỗi sắp xếp và có thể loại trùng trước khi test phát hiện. Không chỉ so số lượng; hai tập có thể cùng size nhưng thiếu hai đơn khác nhau.
+Never use `Set` when order matters, as sets hide ordering bugs and quietly deduplicate before assertions notice. Never compare counts alone; two lists can share the same size while missing two different orders.
 
-### 7.2. Chọn trạng thái dữ liệu phù hợp phép thử
+### 7.2. Choose Data State Appropriate to the Test
 
-Phép so với v1/v2 có thể sai lệch nếu ứng dụng đang ghi trong lúc đọc hai bảng. Muốn kiểm tra logic bucket và paging, dùng **fixture bất biến** hoặc một mốc dữ liệu đã đối soát. Nếu hệ thống cho phép eventual consistency, thêm bài test riêng với SLA lag; không trộn sai lệch do đồng bộ với lỗi thuật toán truy vấn.
+v1/v2 comparisons can diverge if writes happen concurrently while reading both tables. To verify bucketing and paging logic, use an **immutable fixture** or a reconciled snapshot. If the system allows eventual consistency, write dedicated tests for lag SLAs—never mix sync lag with query-algorithm bugs.
 
-Với dữ liệu chứa TTL, timestamp và cập nhật liên tục, cần ghi mốc đo và quy tắc hết hạn. Không so một row trước khi TTL hết hạn với row sau khi TTL hết hạn rồi kết luận tối ưu làm mất dữ liệu.
+For datasets with TTLs, timestamps, and continuous updates, record the test timestamp and expiration rules. Never compare a row before TTL expiration against a row after TTL expiration and conclude the optimization lost data.
 
-## 8. Ví dụ đối chiếu danh sách vượt ranh giới tháng
+## 8. Example: Verifying a List Crossing Month Boundaries
 
-Giả sử có các đơn sau của cùng một khách hàng:
+Suppose one customer has the following orders:
 
-| Đơn | Thời điểm UTC | Bucket | Thứ tự |
+| Order | UTC Timestamp | Bucket | Position |
 |---|---|---|---:|
 | O6 | 2026-12-01 09:00:00.000 | 2026-12 | 1 |
 | O5 | 2026-11-30 21:00:00.000 | 2026-11 | 2 |
@@ -350,11 +350,11 @@ Giả sử có các đơn sau của cùng một khách hàng:
 | O2 | 2026-10-31 23:00:00.000 | 2026-10 | 5 |
 | O1 | 2026-10-01 11:00:00.000 | 2026-10 | 6 |
 
-Với `size=4`, kết quả đúng là O6, O5, O4, O3. Nếu chỉ đọc tháng 12, v2 trả thiếu. Với `size=5`, v2 phải tiếp tục đọc tháng 10. Một khách hàng không có đơn tháng 11 vẫn có thể có đơn tháng 10: logic reader phải phân biệt **bucket rỗng** với **hết lịch sử**.
+With `size=4`, the right result is O6, O5, O4, O3. Reading only December leaves v2 short. With `size=5`, v2 must keep reading into October. A customer with zero orders in November may still have orders in October: reader logic must distinguish an **empty bucket** from **end of history**.
 
-### 8.1. Mã comparator và assertion trong Java
+### 8.1. Java Comparator and Assertions
 
-Sau khi chuẩn hóa row từ hai đường đọc thành DTO:
+After normalizing rows from both read paths into DTOs:
 
 ~~~java
 import java.math.BigDecimal;
@@ -388,462 +388,462 @@ assertThat(bucketed.stream()
     .isEqualTo(bucketed.size());
 ~~~
 
-Đoạn code nằm trong một test có `legacy` và `bucketed` là `List<OrderView>` đã seed/đọc, `assertThat` đến từ AssertJ, Java hỗ trợ record. Phép `containsExactlyElementsOf` kiểm tra cả giá trị và thứ tự.
+This snippet sits inside a test where `legacy` and `bucketed` are populated `List<OrderView>`, `assertThat` comes from AssertJ, and Java supports records. `containsExactlyElementsOf` checks both values and exact ordering.
 
-Cần thêm assertion tất cả `orderId` thuộc customer hiện tại, dữ liệu `status` và `totalAmount` theo nguồn chuẩn. Với CQL `timestamp`, chú ý Cassandra lưu độ chính xác mili giây; không đem `Instant` có nanos tùy ý so trực tiếp mà chưa quy định cách làm tròn/cắt. Với `BigDecimal`, quy định scale/so sánh số tiền theo nghiệp vụ, không đổi sang `double` để bỏ qua sai lệch.
+Also assert that every `orderId` belongs to the target customer and `status`/`totalAmount` match the canonical source. For CQL `timestamp`, note Cassandra stores millisecond precision; avoid comparing arbitrary-nanosecond `Instant` values without defining truncation/rounding. For `BigDecimal`, define business scale/comparison rules rather than converting to `double` and hiding precision drift.
 
-### 8.2. Bucket đúng nhưng thuật toán page sai
+### 8.2. Right Buckets, Wrong Paging Algorithm
 
-Không thể lấy 20 row gần nhất mỗi tháng rồi ghép tùy ý, đặc biệt khi cần 20 row **toàn bộ lịch sử** và có filter. Nếu filter loại nhiều row, reader phải tiếp tục truy vấn các tháng trước đến khi đủ dữ liệu hợp lệ theo contract.
+You cannot naively take the 20 newest rows per month and merge casually, especially when returning 20 rows across **all history** with filters. If filters discard many rows, the reader must continue fetching earlier months until enough valid records satisfy the contract.
 
-Với bucket theo tháng tạo đơn, có thể nối các kết quả đã sắp xếp theo tháng giảm dần vì thời gian tháng sau lớn hơn tháng trước. Nếu chuyển thành sharding bằng hash order ID, các shard chồng lấn về thời gian; khi đó phải **merge k-way** theo comparator thay vì nối từng shard.
+With monthly buckets by order creation time, sorted monthly slices can be concatenated newest-to-oldest because later months strictly precede earlier months in descending order. If you switch to sharding by hashed order ID, shards overlap in time; you must then run a **k-way merge** using the comparator instead of concatenating shards sequentially.
 
-### 8.3. Kiểm thử ranh giới thời gian và duplicate key
+### 8.3. Testing Time Boundaries and Duplicate Keys
 
-Đặc biệt kiểm tra:
+Specifically test:
 
-- `2026-10-31T23:59:59.999Z` thuộc tháng 10.
-- `2026-11-01T00:00:00.000Z` thuộc tháng 11.
-- Hai đơn cùng `created_at` vẫn có thứ tự nhờ `order_id ASC`.
-- Một `order_id` không xuất hiện ở hai bucket trừ khi có lỗi đồng bộ.
-- Khi đổi khóa thuộc primary key của bảng projection, thao tác “move” cần xóa khóa cũ và tạo khóa mới, không chỉ update một cột primary key.
+- `2026-10-31T23:59:59.999Z` falls into October.
+- `2026-11-01T00:00:00.000Z` falls into November.
+- Two orders sharing `created_at` still sort deterministically by `order_id ASC`.
+- One `order_id` never appears in two buckets unless a sync bug occurred.
+- Changing a primary-key column in a projection table requires deleting the old key and inserting the new key—not updating a primary key column in place.
 
-Nếu ứng dụng tính tháng theo timezone người dùng thay vì UTC, có thể chuyển đơn sang bucket khác tùy hệ thống chạy ở đâu. Bắt buộc có một chính sách timezone thống nhất và test cụ thể.
+If the app computes months in the user's timezone rather than UTC, orders can shift buckets depending on where code runs. Enforce one consistent timezone policy and test it explicitly.
 
-## 9. Kiểm tra paging: trang đầu đúng chưa đủ
+## 9. Verifying Paging: Page One Correctness Is Not Enough
 
-### 9.1. Token tổng hợp cho nhiều bucket
+### 9.1. Composite Token Across Multiple Buckets
 
-Cassandra paging state thuộc truy vấn và bộ tham số tương ứng. Ở v1 một request có thể đọc một partition; ở v2 nhiều tháng nghĩa là **nhiều truy vấn**.
+Cassandra paging state belongs to a single query and parameter set. In v1, one request may read one partition; in v2, spanning months means **multiple queries**.
 
-Token API có thể phải mang:
+The API token may need to encode:
 
-- Bucket hiện tại.
-- Paging state của truy vấn tại bucket đó (nếu còn).
-- Vị trí khóa cuối đã trả và trạng thái chuyển tháng.
-- Query version, filter và page size hoặc thông tin cần để kiểm tra token không bị dùng sai.
-- Dữ liệu cần để tránh lặp lại row khi phát lại token theo hợp đồng đã định.
+- Current bucket.
+- Paging state for the query on that bucket (if any remains).
+- Last returned key position and month-transition state.
+- Query version, filters, and page size (or metadata to reject mismatched token reuse).
+- Data needed to prevent duplicate rows upon token replay per contract.
 
-Không dùng paging state của `order_month = '2026-12'` để gọi `order_month = '2026-11'`. Nếu mã hóa token cho client, cần đảm bảo token hợp lệ, không bị sửa tùy tiện và không tạo lộ thông tin không cần thiết.
+Never pass `order_month = '2026-12'`'s paging state to a query for `order_month = '2026-11'`. When encoding client-facing tokens, protect integrity against tampering and avoid leaking unnecessary internals.
 
-### 9.2. Thử qua ít nhất ba trang
+### 9.2. Test Through at Least Three Pages
 
-Với sáu đơn O6…O1 và `page size=2`:
+Given six orders O6…O1 with `page size=2`:
 
-| Trang | Kỳ vọng | Lỗi có thể phát hiện |
+| Page | Expected | Bugs Caught |
 |---|---|---|
-| 1 | O6, O5 | Băng qua tháng 12 sang tháng 11 |
-| 2 | O4, O3 | Tiếp tục đúng vị trí trong tháng 11 |
-| 3 | O2, O1 | Chuyển sang tháng 10 |
-| 4 | Rỗng | Hết dữ liệu, token không tạo vòng lặp |
+| 1 | O6, O5 | Crosses from December into November |
+| 2 | O4, O3 | Resumes at exact position within November |
+| 3 | O2, O1 | Advances into October |
+| 4 | Empty | End of data; token does not loop |
 
-Nối mọi page thành một danh sách và so với oracle đã sort. Kiểm tra không trùng `order_id`, không thiếu và token trang sau không trùng token trang trước một cách khiến client lặp vô hạn. Bổ sung các ca trang vừa đủ kết thúc bucket, bucket rỗng liên tiếp, dữ liệu rỗng và size lớn/nhỏ.
+Concatenate all pages into one list and compare against the sorted oracle. Assert zero duplicate `order_id`s, zero missing items, and that next-page tokens never repeat an earlier token into an infinite loop. Add edge cases where a page ends exactly on a bucket boundary, consecutive empty buckets, empty customers, and tiny/large page sizes.
 
-### 9.3. Khi có ghi đồng thời
+### 9.3. Under Concurrent Writes
 
-Cassandra không cung cấp snapshot isolation trên cả loạt truy vấn paging xuyên nhiều partition. Nếu đơn mới được insert hoặc có delete giữa trang 1 và 2, kết quả có thể khác với fixture bất biến.
+Cassandra does not provide snapshot isolation across a sequence of multi-partition paging queries. If new orders are inserted or deleted between page 1 and page 2, results may differ from a static fixture.
 
-Do đó cần tách hai hợp đồng:
+Separate two contracts:
 
-- **Fixture ổn định:** nối tất cả page phải cho đúng toàn bộ kết quả và đúng thứ tự.
-- **Concurrent writes:** dùng chiến lược cursor theo khóa, snapshot/version hoặc semantics được công bố; không khẳng định mọi page tạo thành cùng một ảnh chụp nguyên tử trừ khi đã có cơ chế thật sự cung cấp điều đó.
+- **Static fixture:** concatenating all pages yields exact full results and ordering.
+- **Concurrent writes:** use keyset cursors, snapshots/versioning, or explicitly documented semantics; never claim all pages form a single atomic snapshot unless a real mechanism provides it.
 
-Với cursor dựa trên khóa `(created_at, order_id)`, phải triển khai điều kiện CQL phù hợp clustering key và giới hạn partition, xử lý bucket chuyển tiếp, update/delete và idempotency của token. Đừng suy ra một điều kiện CQL keyset xuyên nhiều tháng hoạt động giống một khóa toàn cục.
+With keyset cursors on `(created_at, order_id)`, implement CQL predicates matching clustering keys and partition bounds, handling bucket rollovers, updates/deletes, and token idempotency. Never assume a multi-month keyset predicate acts like a single global key.
 
-## 10. Đối chiếu khi có ghi và đồng bộ nhiều bảng
+## 10. Reconciliation When Writing and Syncing Multiple Tables
 
-Nếu v2 được tạo dưới dạng projection song song với v1 hoặc bảng chuẩn, cần kiểm tra **quá trình đưa dữ liệu sang bảng mới**. Một query v2 đúng logic vẫn trả sai nếu backfill thiếu dòng hoặc consumer chưa xử lý sự kiện.
+If v2 is built as a parallel projection alongside v1 or a canonical table, test the **data synchronization pipeline**. A logically sound v2 query still returns wrong data if backfill misses rows or consumers lag behind events.
 
-| Sai lệch | Hướng điều tra |
+| Discrepancy | Where to Investigate |
 |---|---|
-| Thiếu đơn mới | Backfill gap, event lag, bucket sai |
-| Đơn đã xóa vẫn tồn tại | Delete projection chưa chạy, TTL khác |
-| Trạng thái cũ | Event cũ, out-of-order, missing update |
-| Logical order trùng | Khóa `created_at` không ổn định hoặc ghi hai bucket |
-| Query thiếu đơn ở tháng trước | Reader dừng sai khi bucket đầu thiếu |
-| Trang sâu chậm hơn | Fan-out nhiều bucket, số CQL/request tăng |
+| Missing new orders | Backfill gaps, event lag, wrong bucket |
+| Deleted orders still visible | Delete missed projection, mismatched TTLs |
+| Stale status | Stale events, out-of-order delivery, dropped updates |
+| Duplicate logical orders | Unstable `created_at` key or written to two buckets |
+| Missing orders from prior month | Reader stops early when first bucket is empty |
+| Deep pages slower | Multi-bucket fan-out, more CQL calls/request |
 
-### 10.1. Backfill phải không có khoảng trống dữ liệu
+### 10.1. Backfills Must Have Zero Data Gaps
 
-Một lộ trình thường gặp:
+Typical rollout flow:
 
 ~~~mermaid
 flowchart TD
-    A["Tạo schema v2"] --> B["Thiết lập thu thay đổi bền vững"]
-    B --> C["Backfill theo checkpoint"]
-    C --> D["Replay các thay đổi trong thời gian backfill"]
-    D --> E["Reconcile với dữ liệu chuẩn"]
-    E -->|Còn sai lệch| F["Sửa và kiểm tra lại"]
+    A["Create v2 schema"] --> B["Start durable change capture"]
+    B --> C["Checkpoint-based backfill"]
+    C --> D["Replay changes during backfill window"]
+    D --> E["Reconcile against canonical data"]
+    E -->|Discrepancies remain| F["Fix and re-verify"]
     F --> E
-    E -->|Đạt điều kiện| G["Shadow read / canary v2"]
-    G --> H["Đo correctness + latency"]
+    E -->|Checks pass| G["Shadow read / v2 canary"]
+    G --> H["Measure correctness + latency"]
 ~~~
 
-Cơ chế nhận thay đổi phải bao phủ thời gian từ snapshot dùng backfill đến khi replay hoàn tất; nếu không có thể mất cập nhật nằm giữa. **Dual write** qua hai repository không tự có giao dịch ACID xuyên bảng/partition. Cần retry bền vững, idempotent và đối soát.
+Change capture must cover everything from the backfill snapshot timestamp until replay finishes; otherwise in-flight updates get lost. **Dual writes** across two repositories do not provide cross-table/cross-partition ACID transactions. Build durable, idempotent retries and reconciliation.
 
-### 10.2. Phiên bản và thứ tự sự kiện
+### 10.2. Versioning and Event Ordering
 
-Lưu `version` trong bản chuẩn/projection có ích cho chẩn đoán, nhưng chỉ thêm cột version không khiến Cassandra tự từ chối ghi cũ. Phải thực thi guard/kiểm soát thứ tự theo order ID hoặc có reconciler hội tụ về nguồn chuẩn.
+Storing a `version` column in canonical/projection rows aids diagnostics, yet adding a version column alone does not stop Cassandra from overwriting newer data with older events. Enforce per-order-ID ordering guards or run a reconciler converging toward the canonical source.
 
-Test ít nhất: cùng sự kiện giao hai lần; v8 đến trước v7; worker chết giữa hai mutation; timeout mà ghi đã thành công; delete cũ chưa xử lý; canonical lên v9 trong lúc reconcile v8.
+Test at least: duplicate delivery of the same event; v8 arriving before v7; worker crash between two mutations; timeout where the write actually succeeded; pending old deletes; canonical advancing to v9 while reconciling v8.
 
-### 10.3. Độ trễ projection được phép
+### 10.3. Bounded Projection Lag
 
-Nếu hợp đồng là eventual consistency trong một giới hạn đã công bố, test nên xác nhận:
+If the contract specifies eventual consistency within a published bound, tests should verify:
 
-1. Bảng chuẩn đã ghi thành công.
-2. Projection có thể tạm thời cũ.
-3. Trong deadline được quy định theo SLA, projection phải hội tụ.
-4. Khi timeout, lỗi được ghi nhận/retry và đưa vào đối soát.
-5. Không chấp nhận một mismatch tồn tại mãi chỉ vì test không chờ nữa.
+1. Canonical table write succeeded.
+2. Projection may lag temporarily.
+3. Within the SLA deadline, the projection converges.
+4. On timeout, errors are logged/retried and routed to reconciliation.
+5. Persistent mismatches never slip past merely because the test stopped waiting.
 
-Sử dụng polling có deadline và giới hạn concurrency thay vì ngủ cố định một khoảng rồi giả định thành công.
+Use deadline-bounded polling with concurrency caps instead of fixed `sleep` calls that assume success.
 
-## 11. Consistency level không tự sửa sai lệch giữa các bảng
+## 11. Consistency Level Does Not Automatically Fix Cross-Table Divergence
 
-Consistency level (CL) quy định mức replica xác nhận cho **mỗi thao tác**. Nó không đồng bộ hai projection có khóa hoặc bảng khác nhau.
+Consistency level (CL) governs replica acknowledgments for **each individual operation**. It does not synchronize two projections with different keys or tables.
 
-- Khi so v1/v2, dùng cùng CL để cô lập hiệu ứng schema/query.
-- Nếu đổi CL là mục tiêu thí nghiệm, đo riêng cả latency và các thay đổi về khả năng sẵn sàng/semantics.
-- Với RF=3 trong một local DC, `LOCAL_QUORUM` thường đòi đa số replica của DC đó; ở RF=1 hành vi và chi phí khác.
-- Đọc nhiều partition không phải snapshot nguyên tử.
-- `LOGGED BATCH` không cung cấp read isolation hoặc rollback nghiệp vụ xuyên partition.
-- Timeout ở client có kết quả chưa xác định, không chứng minh write thất bại. Khi retry phải giữ idempotency key, kiểm tra trạng thái hiện có và tránh nhân đôi logical row.
+- When comparing v1 and v2, keep CL identical to isolate schema/query effects.
+- When changing CL is the experiment itself, measure both latency and availability/semantic changes separately.
+- With `RF=3` in a local DC, `LOCAL_QUORUM` normally requires a majority of replicas in that DC; at `RF=1`, behavior and cost differ completely.
+- Multi-partition reads are not atomic snapshots.
+- `LOGGED BATCH` does not provide cross-partition read isolation or business rollback.
+- Client timeouts leave unknown outcomes rather than proving write failure. Retries must preserve idempotency keys, inspect existing state, and avoid duplicating logical rows.
 
-Khi báo p95/p99, nếu bỏ request timeout khỏi tập latency thành công, luôn trình bày error/timeout rate **đi kèm** để tránh kết luận tốt giả do đã loại bỏ request chậm nhất.
+When reporting `p95/p99`, if timed-out requests are excluded from successful latencies, always show error/timeout rates **right beside them** so dropping the slowest failures never creates fake improvements.
 
-## 12. Ma trận kiểm thử regression cần có
+## 12. Essential Regression Test Matrix
 
-| ID | Dữ liệu hoặc kích thích | Assertion |
+| ID | Dataset or Stimulus | Assertion |
 |---|---|---|
-| C01 | Chỉ có đơn tháng hiện tại | V1/v2 trả cùng danh sách |
-| C02 | Tháng hiện tại ít hơn page size | Đọc tháng trước đến đủ |
-| C03 | Có tháng rỗng | Không dừng quá sớm |
-| C04 | Đơn ở giây cuối/đầu tháng | Bucket UTC chính xác |
-| C05 | Hai đơn cùng timestamp | Tie-break `order_id ASC` |
-| C06 | Hai khách hàng cùng có đơn | Không đọc lẫn partition |
-| C07 | Page kết thúc đúng cuối bucket | Token chuyển bucket đúng |
-| C08 | Page vượt qua nhiều bucket | Không thiếu/trùng |
-| C09 | Khách hàng không có đơn | Kết quả rỗng, không loop vô hạn |
-| C10 | Update `status` | Trạng thái hội tụ với nguồn chuẩn |
-| C11 | Delete/TTL | Không trả dữ liệu đã hết hiệu lực |
-| C12 | Replay event v7 sau v8 | Không hạ state xuống v7 |
-| C13 | Dữ liệu cố định | Nối tất cả page bằng oracle |
-| C14 | Ghi concurrent | Tuân thủ hợp đồng paging đã công bố |
-| C15 | Null, decimal, timestamp | Mapper không làm sai dữ liệu |
-| C16 | Timeout/retry | Ghi lỗi đúng và không nhân đôi đơn |
-| C17 | Partition rất lớn/nóng | Đo thêm tail latency và fan-out |
-| C18 | Trang sâu qua nhiều tháng | Duy trì cursor đúng |
-| C19 | Backfill chạy lại | Không sinh duplicate |
-| C20 | CQL thiếu partition key | Không thêm `ALLOW FILTERING` để che schema sai |
+| C01 | Orders only in current month | v1 and v2 return identical list |
+| C02 | Current month has fewer rows than page size | Reads prior months until full |
+| C03 | Empty months present | Does not stop prematurely |
+| C04 | Orders at last/first second of month | Exact UTC bucketing |
+| C05 | Two orders with identical timestamp | Deterministic `order_id ASC` tie-break |
+| C06 | Orders across two customers | No cross-partition bleed |
+| C07 | Page ends exactly at bucket boundary | Token advances cleanly to next bucket |
+| C08 | Page spans multiple buckets | No missing or duplicate orders |
+| C09 | Customer with zero orders | Empty result, no infinite loop |
+| C10 | `status` update | Converges with canonical source |
+| C11 | Delete / TTL expiration | Expired/deleted rows never returned |
+| C12 | Replay event v7 after v8 | Never regresses state to v7 |
+| C13 | Static dataset | Concatenating all pages matches oracle |
+| C14 | Concurrent writes | Honors published paging contract |
+| C15 | Nulls, decimals, timestamps | Mapper preserves exact values |
+| C16 | Timeouts / retries | Logs errors properly without duplicate orders |
+| C17 | Very large / hot partition | Also measure tail latency and fan-out |
+| C18 | Deep page across many months | Maintains valid cursor |
+| C19 | Re-running backfill | Produces zero duplicates |
+| C20 | CQL missing partition key | Never masks bad schema with `ALLOW FILTERING` |
 
-### 12.1. Các tầng test phù hợp
+### 12.1. Appropriate Test Layers
 
-**Unit test:** tính bucket UTC, comparator, merge kết quả, encode/decode token, xác định tháng kế tiếp.
+**Unit tests:** UTC bucket calculation, comparators, result merging, token encoding/decoding, next-month calculation.
 
-**Integration test trên Cassandra thật:** repository/`CassandraTemplate`, composite key, CQL, paging, static/UDT/TTL khi liên quan, backfill, readback từ driver. Testcontainers Cassandra phù hợp để xác minh hành vi này.
+**Integration tests against real Cassandra:** repositories/`CassandraTemplate`, composite keys, CQL, paging, static/UDT/TTL features where relevant, backfills, and driver readbacks. Testcontainers Cassandra fits these checks well.
 
-**Load/soak test trên topology đại diện:** đo tail latency, throughput, GC, storage, compaction, hot partition, concurrency và recovery. Không dùng latency container CI làm chứng cứ thay cho cluster production.
+**Load/soak tests on representative topology:** measure tail latency, throughput, GC, storage, compaction, hot partitions, concurrency, and recovery. Never substitute CI container latency for production cluster evidence.
 
-### 12.2. Property-based testing
+### 12.2. Property-Based Testing
 
-Ngoài các fixture cố định, sinh nhiều tập đơn nhỏ với các tháng ngẫu nhiên, timestamps trùng và bucket rỗng; kiểm tra:
+Beyond static fixtures, generate many small order sets with random months, duplicate timestamps, and empty buckets; assert:
 
-- Nối toàn bộ các page v2 tương đương sorted oracle.
-- Thay page size không thay thứ tự danh sách đầy đủ.
-- Chèn đơn mới có timestamp lớn hơn mọi đơn cũ phải đặt đơn mới ở đầu.
-- Replay backfill hai lần không làm tăng số logical row.
-- Đổi tháng của tất cả đơn nhưng giữ quan hệ thời gian phải giữ thứ tự tương đối.
+- Concatenating all v2 pages matches the sorted oracle.
+- Changing page size never changes the full ordered list.
+- Inserting a new order newer than all existing orders places it first.
+- Re-running backfill twice does not increase logical row count.
+- Shifting every order's month while keeping relative timestamps preserves relative order.
 
-Property-based test giúp tìm ca biên không lường trước, nhưng cần CQL integration test vì bộ giả lập Java không tái hiện hoàn toàn semantics của Cassandra.
+Property-based tests catch unexpected edge cases, yet CQL integration tests remain mandatory because Java simulators do not fully replicate Cassandra semantics.
 
-## 13. Cách đọc kết quả benchmark và ra quyết định
+## 13. Reading Benchmark Results and Making Decisions
 
-Giả sử có bảng số liệu **minh họa giả định**, không phải kết quả đã đo, khi cả hai phương án nhận cùng 1.000 offered requests mỗi giây:
+Suppose a **synthetic illustrative table** (not measured Cassandra numbers) compares both designs at 1,000 offered requests per second:
 
-| Chỉ số | v1 | v2 | Ý nghĩa |
+| Metric | v1 | v2 | Meaning |
 |---|---:|---:|---|
-| p50 HTTP | 62 ms | 48 ms | V2 nhanh hơn ở median |
-| p95 HTTP | 210 ms | 145 ms | V2 giảm khoảng 31% |
-| p99 HTTP | 480 ms | 670 ms | **Tail latency v2 tệ hơn** |
-| Error + timeout | 0,2% | 1,1% | V2 có nhiều request lỗi hơn |
-| CQL/request (trung bình) | 1,0 | 2,9 | Fan-out qua nhiều bucket |
-| Successful RPS | 998 | 989 | Throughput hữu ích giảm |
-| Test sai trang | 0 | 4 | V2 chưa đạt correctness gate |
+| HTTP `p50` | 62 ms | 48 ms | v2 is faster at median |
+| HTTP `p95` | 210 ms | 145 ms | v2 drops by ~31% |
+| HTTP `p99` | 480 ms | 670 ms | **v2 tail latency regressed** |
+| Errors + timeouts | 0.2% | 1.1% | v2 fails more requests |
+| Avg CQL / request | 1.0 | 2.9 | Multi-bucket fan-out |
+| Successful RPS | 998 | 989 | Useful throughput dropped |
+| Page correctness failures | 0 | 4 | v2 fails correctness gate |
 
-Không thể nói “v2 tốt hơn” chỉ vì p95 giảm. Theo bảng này, v2 **chưa đạt điều kiện đưa vào production**: p99 xấu, error rate tăng và kết quả một số trang sai.
+You cannot say "v2 is better" merely because `p95` dropped. By this table, v2 **is not ready for production**: `p99` worsened, error rate climbed, and several paging tests failed.
 
-### 13.1. Tính phần trăm cải thiện
+### 13.1. Calculating Percentage Improvement
 
-Với latency, phần trăm giảm được tính:
-
-\[
-\text{Mức giảm latency} = \frac{L_{\mathrm{before}} - L_{\mathrm{after}}}{L_{\mathrm{before}}} \times 100\%
-\]
-
-Ví dụ p95 giảm từ 210 xuống 145 ms:
+For latency, percentage reduction is computed as:
 
 \[
-\frac{210 - 145}{210} \times 100\% \approx 30{,}95\%
+\text{Latency reduction} = \frac{L_{\mathrm{before}} - L_{\mathrm{after}}}{L_{\mathrm{before}}} \times 100\%
 \]
 
-Con số này chỉ có ý nghĩa khi đo cùng tải, cùng cách lấy mẫu và cùng hợp đồng truy vấn. Một thay đổi 3% trong môi trường biến động 10% có thể chưa đủ tin cậy để quyết định.
+For example, `p95` dropping from 210 ms to 145 ms:
 
-### 13.2. Những điều phải ghi bên cạnh percentile
+\[
+\frac{210 - 145}{210} \times 100\% \approx 30.95\%
+\]
 
-- **Số mẫu và số lần chạy:** không khẳng định p99 ổn định từ một tập mẫu rất nhỏ.
-- **Khoảng dao động giữa các run:** median của các lần, phương sai/độ trải hoặc khoảng tin cậy theo phương pháp phù hợp.
-- **Tỷ lệ lỗi:** successful latency riêng, timeout và error rate riêng, không che lỗi bằng cách chỉ thống kê những request kịp hoàn tất.
-- **Mức tải:** p95 ở 100 RPS không đủ chứng minh hệ chịu 1.000 RPS.
-- **Phân nhóm khách hàng:** nhóm có hàng triệu đơn có thể regress dù p50 chung cải thiện.
-- **Tổng công việc:** số query/partition/page/request và chi phí cập nhật projection.
-- **Giới hạn phép thử:** sự khác biệt topology, cache, compaction, traffic nền hoặc dataset chưa đại diện.
+This number is meaningful only under identical load, sampling, and query contracts. A 3% shift amid 10% run-to-run variance is insufficient evidence for a decision.
 
-Không lấy trung bình số học của p95 các nhóm để gọi là p95 tổng. Nếu cần percentile tổng, phải hợp nhất dữ liệu phân bố hoặc histogram tương thích.
+### 13.2. Context That Must Accompany Percentiles
 
-### 13.3. So sánh hiệu năng theo nhiều mức tải
+- **Sample count and trial count:** never claim `p99` stability from tiny samples.
+- **Cross-run variance:** median across runs, spread/variance, or appropriate confidence intervals.
+- **Error rates:** report successful latency separately alongside timeout and error rates—never hide failures by counting only requests that finished in time.
+- **Load level:** `p95` at 100 RPS proves nothing about handling 1,000 RPS.
+- **Customer cohorts:** multi-million-order customers can regress even while overall `p50` improves.
+- **Total work:** queries/partitions/pages per request and projection update overhead.
+- **Test limitations:** topology differences, caches, compaction, background load, or unrepresentative datasets.
 
-Một ứng viên tốt ở tải thấp có thể gây bão hòa sớm vì số CQL/request tăng. Có thể tạo bảng với từng mức offered RPS, ví dụ 100, 300, 600, 1.000, sau đó so:
+Never average group `p95` values arithmetically to claim a global `p95`. Aggregate compatible distributions or histograms when an overall percentile is needed.
 
-- Tail latency tại mỗi mức.
-- Successful throughput và request đang đợi.
-- Tốc độ tăng timeout khi tiến gần điểm bão hòa.
-- Thời gian hệ thống phục hồi sau một giai đoạn tải cao.
-- Sự thay đổi partition size, tombstone, CPU, GC, disk và compaction.
+### 13.3. Comparing Performance Across Multiple Load Levels
 
-Các mức là ví dụ, không phải chuẩn. Chọn theo tải dự kiến và năng lực load generator thực tế.
+A candidate that looks great at low load may saturate early because CQL calls/request increased. Tabulate results across offered RPS steps—for instance 100, 300, 600, 1,000—and compare:
 
-## 14. Đặt tiêu chí chấp nhận trước khi chạy benchmark
+- Tail latency at each step.
+- Successful throughput and queued/waiting requests.
+- Rate at which timeouts climb near saturation.
+- Recovery time after a high-load interval.
+- Changes in partition size, tombstones, CPU, GC, disk, and compaction.
 
-Nếu chờ đến khi thấy số đo đẹp mới chọn ngưỡng, nhóm dễ điều chỉnh tiêu chí để hợp thức hóa kết quả. Nên chốt các **guardrail** trước.
+These steps are examples, not standards; pick levels matching expected load and load-generator capacity.
 
-Ví dụ bộ tiêu chí minh họa:
+## 14. Set Acceptance Criteria Before Running Benchmarks
+
+Waiting until pretty numbers appear before picking thresholds tempts teams into moving the goalposts. Lock in **guardrails** beforehand.
+
+Illustrative example criteria:
 
 ~~~text
 Correctness:
-  - 100% ca regression bắt buộc pass trên fixture ổn định
-  - Không sai khóa, thứ tự, field, filter hoặc kết quả page
-  - Mọi mismatch backfill/projection được giải quyết trong SLA
-  - Event trùng/sai thứ tự không ghi lùi trạng thái
-  - Không có logical duplicate sau retry/backfill
+  - 100% of mandatory regression tests pass on static fixtures
+  - Zero key, ordering, field, filter, or paging errors
+  - All backfill/projection mismatches resolved within SLA
+  - Duplicate/out-of-order events never regress state
+  - Zero logical duplicates after retries/backfills
 
-Performance, tại cùng offered load:
-  - p95 HTTP giảm ít nhất 15%
-  - p99 HTTP không tăng quá 5%
-  - Successful RPS không giảm
-  - Error/timeout rate không vượt ngân sách
-  - CPU, heap, disk, compaction trong giới hạn được chấp nhận
+Performance, at identical offered load:
+  - HTTP p95 reduced by at least 15%
+  - HTTP p99 increases by no more than 5%
+  - Successful RPS does not drop
+  - Error/timeout rate stays within budget
+  - CPU, heap, disk, and compaction stay within acceptable limits
 
 Operations:
-  - Dashboard và cảnh báo đã sẵn sàng
-  - Có đường rollback đọc về v1
-  - Có cơ chế sửa projection bị trễ/lệch
-  - Có owner và playbook xử lý sự cố
+  - Dashboards and alerts ready
+  - Read rollback path to v1 ready
+  - Repair mechanism ready for lagged/divergent projections
+  - Incident owner and playbook assigned
 ~~~
 
-Các ngưỡng 15% và 5% chỉ để **minh họa cách viết tiêu chí**, không áp dụng máy móc cho mọi hệ thống. Bài toán thanh toán, báo cáo tài chính hoặc dữ liệu người dùng quan trọng có thể yêu cầu tính đúng đắn nghiêm ngặt hơn.
+The 15% and 5% numbers only **illustrate how to write criteria**—never apply them mechanically to every system. Payments, financial reporting, or critical user records may demand stricter correctness gates.
 
-### 14.1. Hard gate và trade-off
+### 14.1. Hard Gates vs. Evaluable Trade-Offs
 
-**Hard gate:** sai dữ liệu khách hàng, thiếu đơn, duplicate, lỗi phân trang, mất cập nhật, sai số tiền, lỗi vượt SLO bắt buộc. Khi các lỗi này xuất hiện, không lấy cải thiện latency để bù trừ.
+**Hard gates:** wrong customer data, missing orders, duplicates, broken pagination, lost updates, wrong amounts, or errors breaching mandatory SLAs. Never trade latency gains against these failures.
 
-**Trade-off có thể đánh giá:** thêm dung lượng hoặc số mutation để giảm read latency; tăng một chút CPU để giảm p99; nhiều bucket đọc hơn để tránh partition quá lớn. Mọi trade-off phải có số đo và ngân sách vận hành.
+**Evaluable trade-offs:** extra disk or mutation count to cut read latency; slightly higher CPU to lower `p99`; reading more buckets to avoid oversized partitions. Every trade-off needs measurements and an operational budget.
 
-**Ví dụ:** tối ưu bằng bảng projection mới làm write amplification tăng hai lần nhưng p95 read giảm đáng kể. Điều này có thể hữu ích cho ứng dụng rất nặng đọc; nhưng vẫn phải đo tốc độ ghi, compaction, storage và chi phí đồng bộ projection trước khi quyết định.
+**Example:** adding a new projection table doubles write amplification while cutting read `p95` substantially. That may pay off for heavily read-skewed apps, provided you measure write rate, compaction, storage, and projection sync cost before committing.
 
-## 15. Tối ưu nhỏ hơn: giảm dữ liệu đọc và kiểm soát mapper
+## 15. Smaller Optimizations: Shrinking Read Data and Controlling Mappers
 
-Không phải lúc nào cũng cần thay schema. Trước khi tạo bảng mới, có thể kiểm chứng một tối ưu hẹp hơn.
+Schema changes are not always necessary. Before introducing a new table, test a narrower optimization.
 
-### 15.1. `SELECT *` so với chỉ chọn cột cần thiết
+### 15.1. `SELECT *` vs. Selecting Strictly Needed Columns
 
 ~~~sql
--- Phương án A: trả mọi cột
+-- Option A: return all columns
 SELECT *
 FROM orders_by_customer_v1
 WHERE customer_id = ?
 LIMIT 20;
 
--- Phương án B: chỉ trả cột cần cho danh sách
+-- Option B: return only columns needed by the list view
 SELECT order_id, created_at, status, total_amount
 FROM orders_by_customer_v1
 WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Giả thuyết: B giảm bytes truyền và chi phí chuyển đổi nếu bảng có payload lớn nhưng màn hình danh sách không cần.
+Hypothesis: Option B cuts transferred bytes and mapping cost when the table carries heavy payloads unused by the list screen.
 
-Cần đo **response bytes, CPU mapping, allocation và latency API**, đồng thời kiểm tra API vẫn trả đúng bốn trường cần thiết. Đừng lấy một entity chỉ load một phần cột rồi vô điều kiện `repository.save(entity)`: tùy đường ghi và xử lý null/unset, dữ liệu không được load có thể bị ảnh hưởng. DTO đọc riêng hoặc query projection phù hợp thường dễ bảo toàn hợp đồng hơn.
+Measure **response bytes, mapping CPU, allocations, and API latency**, while verifying the API still returns all four required fields. Never load a partial-column entity and pass it blindly to `repository.save(entity)`: depending on write path and null/unset handling, unloaded columns can be overwritten. Dedicated read DTOs or query projections protect contracts much more cleanly.
 
-### 15.2. Repository, CassandraTemplate và CqlSession
+### 15.2. Repositories, `CassandraTemplate`, and `CqlSession`
 
-Ba đường truy cập có thể tạo câu CQL/mapping khác nhau:
+These three access paths can emit different CQL and mapping behavior:
 
-- `CassandraRepository` phù hợp truy cập theo primary key và query method đã định.
-- `CassandraTemplate` tiện khi cần query/insert/update có kiểm soát.
-- `CqlSession` và prepared statement cho phép chủ động CQL, page size, CL và chuyển đổi dữ liệu.
+- `CassandraRepository` fits primary-key lookups and well-defined query methods.
+- `CassandraTemplate` works well for controlled queries, inserts, and updates.
+- `CqlSession` with prepared statements offers direct control over CQL, page size, CL, and data conversion.
 
-Nếu thử thay repository bằng driver trực tiếp, giữ nguyên query shape, dataset, field trả về và concurrency để cô lập chi phí mapping. Nếu đồng thời đổi schema, CL, DTO và số thread, sẽ khó biết yếu tố nào tạo ra cải thiện hoặc lỗi.
+When prototyping replacing a repository with direct driver calls, hold query shape, dataset, returned fields, and concurrency constant to isolate mapping cost. Changing schema, CL, DTOs, and thread counts together obscures which change helped or broke things.
 
-Với Cassandra, một repository method có tên hợp lý vẫn cần được kiểm tra câu CQL thực tế. Thiết kế truy vấn sai partition key không nên được “sửa” bằng `ALLOW FILTERING` trên tập dữ liệu lớn. Hãy xác định truy vấn nghiệp vụ trước rồi chọn bảng/khóa phục vụ nó.
+With Cassandra, even a cleanly named repository method must have its emitted CQL inspected. Never "fix" a bad partition-key query with `ALLOW FILTERING` on large datasets. Define the business query first, then design tables and keys to serve it.
 
-## 16. Shadow read và canary khi tối ưu thay schema
+## 16. Shadow Reads and Canaries for Schema-Changing Optimizations
 
-Một tối ưu tác động đến dữ liệu nên được triển khai từng bước để kiểm soát rủi ro.
+Roll out data-affecting optimizations incrementally to contain risk.
 
-### 16.1. Shadow read
+### 16.1. Shadow Reads
 
-Ở một tỷ lệ nhỏ request, ứng dụng tiếp tục trả response v1, đồng thời đọc v2 để **so sánh ngoài đường quyết định response**.
+On a small percentage of traffic, keep serving the v1 response while reading v2 asynchronously to **compare outside the critical response path**.
 
-Chỉ số cần ghi:
+Metrics to record:
 
-- `shadow_mismatch_total` phân loại missing, extra, value, order, paging và stale.
-- `shadow_compare_duration` và query count cho riêng shadow.
-- Phân bố mismatch theo nhóm khách hàng, bucket và query class.
-- Lag giữa nguồn chuẩn và projection, nếu cập nhật bất đồng bộ.
+- `shadow_mismatch_total` broken down by missing, extra, value, order, paging, and stale.
+- `shadow_compare_duration` and query counts dedicated to shadow traffic.
+- Mismatch distribution across customer cohorts, buckets, and query classes.
+- Lag between canonical source and projection for async updates.
 
-Shadow read cũng tạo tải và hiệu ứng cache nên cần giới hạn concurrency và chú thích khi so performance. Không shadow toàn bộ production traffic khi chưa có ngân sách CPU/disk.
+Shadow reads consume extra load and warm caches, so cap concurrency and annotate performance comparisons accordingly. Never shadow 100% of production traffic without explicit CPU/disk headroom.
 
-Một mismatch trong khi dữ liệu đang thay đổi cần được phân loại theo thời điểm/version; không tự động coi v2 sai nếu hai truy vấn nhìn hai thời điểm khác nhau. Đồng thời cũng không dùng eventual consistency để bỏ qua mọi mismatch vô thời hạn.
+Mismatches observed while data is actively changing must be classified by timestamp/version; do not automatically blame v2 if two reads saw different moments in time. Equally, never invoke eventual consistency as an excuse to ignore persistent mismatches indefinitely.
 
-### 16.2. Các bước canary
+### 16.2. Canary Steps
 
-1. Tạo schema, chuẩn bị writer/change capture và backfill.
-2. Đối soát dữ liệu, bảo đảm không có khoảng trống giữa snapshot và stream cập nhật.
-3. Chạy regression suite trên Cassandra thật, bao gồm ranh giới tháng và trang sâu.
-4. Bật shadow read có kiểm soát, ghi mismatch.
-5. Mở v2 cho một tỷ lệ nhỏ traffic, theo dõi p95/p99, error, RPS, số CQL/request, compaction và lag.
-6. Tăng traffic khi correctness và guardrail cùng pass trên đủ số mẫu.
-7. Nếu có regression, chuyển đường đọc về v1, phân tích lỗi và sửa dữ liệu/logic trước khi thử lại.
-8. Chỉ gỡ bảng/đường đọc cũ sau giai đoạn quan sát và khi kế hoạch phục hồi đã rõ.
+1. Deploy schema, durable writer/change capture, and backfill.
+2. Reconcile data to ensure zero gaps between snapshot and live update stream.
+3. Run the regression suite on real Cassandra, including month boundaries and deep pages.
+4. Enable controlled shadow reads and log mismatches.
+5. Route a small percentage of live reads to v2; watch `p95/p99`, errors, RPS, CQL/request, compaction, and lag.
+6. Ramp traffic once correctness and guardrails pass across sufficient samples.
+7. If regressions appear, flip reads back to v1, diagnose root cause, and fix data/logic before retrying.
+8. Retire legacy tables/read paths only after an observation period and clear recovery plan.
 
-Feature flag rollback chỉ điều khiển **đường đọc**. Nó không tự sửa dữ liệu đã ghi sai ở v2 hay nguồn chuẩn, nên cần playbook xử lý projection và checkpoint.
+A feature-flag rollback only switches the **read path**. It does not repair corrupt writes in v2 or the canonical table, so maintain playbooks for projection and checkpoint recovery.
 
-### 16.3. Bảng ra quyết định canary
+### 16.3. Canary Decision Table
 
-| Trạng thái | Hành động |
+| State | Action |
 |---|---|
-| Có lỗi correctness | Dừng mở rộng; sửa và kiểm tra lại |
-| Correctness pass, cả p95/p99 tăng | Rollback hoặc điều tra thêm |
-| p95 giảm nhưng p99 gần ngưỡng | Giữ canary nhỏ, thu thêm mẫu |
-| Mismatch tăng theo projection lag | Xem backfill, consumer, replay, ordering |
-| Lỗi chỉ ở hot customers | Phân tích bucket size, fan-out, pagination |
-| Mọi guardrail pass qua nhiều lần chạy | Có thể tăng canary theo kế hoạch |
+| Any correctness failure | Halt rollout; fix and re-verify |
+| Correctness passes, both `p95`/`p99` rise | Roll back or investigate further |
+| `p95` drops yet `p99` nears threshold | Hold canary small; collect more samples |
+| Mismatches rise alongside projection lag | Check backfill, consumer, replay, and ordering |
+| Failures affect only hot customers | Inspect bucket sizes, fan-out, and pagination |
+| All guardrails pass across repeated runs | Advance canary per rollout plan |
 
-## 17. Những lỗi suy luận thường gặp
+## 17. Common Reasoning Traps
 
-### “Nhanh hơn một lần là đủ”
+### "Faster Once Is Enough"
 
-Kết quả có thể do cache, JIT, repair/compaction đã kết thúc hoặc tải nền thay đổi. Cần đo lặp và ghi điều kiện.
+A single fast run can reflect caches, JIT, finished repairs/compaction, or shifted background load. Run repeated trials and document conditions.
 
-### “p50 hoặc trung bình giảm là tối ưu tốt”
+### "Lower `p50` or Average Means a Good Optimization"
 
-Khách hàng thường chịu ảnh hưởng rõ ở p95/p99 và timeout. Tail latency có thể xấu đi trong khi trung bình giảm.
+Users feel `p95/p99` and timeouts acutely. Tail latency can worsen even while average latency falls.
 
-### “COUNT giống nhau tức hai bảng giống nhau”
+### "Same `COUNT` Means Two Tables Match"
 
-Hai bảng cùng 1.000 row vẫn có thể chứa những ID khác nhau. Kiểm tra theo khóa, trường, thứ tự và paging; checksum chỉ là hỗ trợ.
+Two tables with 1,000 rows each can hold completely different IDs. Verify keys, fields, ordering, and paging; checksums are only supporting checks.
 
-### “CQL query đúng nghĩa là API đúng”
+### "Valid CQL Means a Correct API"
 
-Service có thể ghép bucket sai, chuyển DTO sai, cache sai hoặc tạo token trang tiếp theo sai. Kiểm thử cần đến tận response hợp đồng.
+The service can still merge buckets wrongly, map DTOs wrongly, cache wrongly, or mint broken continuation tokens. Test up to the full API response contract.
 
-### “Page size lớn chắc chắn nhanh hơn”
+### "Larger Page Size Is Always Faster"
 
-Page lớn có thể giảm round-trip khi tải nhiều dữ liệu nhưng làm trang đầu chậm, tiêu thụ bộ nhớ và mạng hơn. Đo đúng hành vi người dùng cần.
+Larger pages cut round-trips for bulk reads yet slow down first pages and consume more memory and bandwidth. Measure what users actually need.
 
-### “Batch lớn giúp bulk write nhanh”
+### "Large Batches Speed Up Bulk Writes"
 
-CQL batch có các bảo đảm cụ thể về áp dụng mutation, không phải công cụ mặc định tăng throughput ghi xuyên partition. Batch lớn có thể tăng tải coordinator và batch log.
+CQL batches carry specific mutation-application guarantees rather than serving as a cross-partition bulk-write accelerator. Large batches overload coordinators and the batchlog.
 
-### “CL cao làm hai bảng không bao giờ lệch”
+### "High CL Prevents Two Tables from Diverging"
 
-Consistency level áp dụng cho từng lệnh đọc/ghi tới replica, không thay thế đồng bộ projection hay atomic transaction nhiều bảng.
+Consistency level governs individual reads/writes per replica—it does not synchronize separate projections or create multi-table atomic transactions.
 
-### “Version column tự bảo vệ khỏi sự kiện cũ”
+### "A Version Column Automatically Blocks Stale Events"
 
-Cột `version` giúp kiểm tra nhưng không tự chặn last-write-wins. Cần cơ chế thực thi guard hoặc xử lý sự kiện theo thứ tự và đối soát.
+A `version` column aids inspection but does not stop last-write-wins overwrites on its own. Enforce ordering guards or deterministic reconciliation.
 
-### “Container một node chứng minh hiệu năng production”
+### "A Single-Node Container Proves Production Performance"
 
-Container phù hợp integration test schema/mapping. Đo tail latency production cần topology, tải và dữ liệu đại diện.
+Containers validate schema and mapping integration tests. Measuring production tail latency requires representative topology, load, and data.
 
-### “Bỏ các request timeout giúp p99 chính xác hơn”
+### "Dropping Timed-Out Requests Makes `p99` More Accurate"
 
-Làm vậy có thể giấu phần đuôi xấu nhất. Phải nêu rõ latency thành công, timeout/error rate, offered và successful throughput.
+Doing so hides the worst tail failures. Always report successful latency, timeout/error rates, offered throughput, and achieved throughput together.
 
-## 18. Mẫu báo cáo để người khác có thể tái lập
+## 18. Reproducible Report Template
 
 ~~~text
-Tên thử nghiệm: customer-orders-bucketing
+Experiment name: customer-orders-bucketing
 
-Hành vi cần giữ:
-  - 20 đơn mới nhất theo created_at DESC, order_id ASC
-  - Không thiếu/trùng và đúng các trường đã cam kết
-  - Pagination đi hết lịch sử dữ liệu ổn định
+Behavior to preserve:
+  - 20 newest orders sorted by created_at DESC, order_id ASC
+  - No missing/duplicate items and exact committed fields
+  - Pagination traverses full stable history cleanly
 
 Baseline:
-  - Schema v1 và câu CQL cụ thể
-  - Bản ghi môi trường, CL, RF, driver, dataset, traffic mix
-  - p50/p95/p99 API + CQL, error, RPS, CPU, disk, bytes
+  - v1 schema and exact CQL
+  - Environment record: CL, RF, driver, dataset, traffic mix
+  - API + CQL p50/p95/p99, errors, RPS, CPU, disk, bytes
 
 Candidate:
-  - Schema v2, thuật toán bucket và token
-  - Backfill/change capture/reconcile
-  - Cùng phương pháp phát tải và đo
+  - v2 schema, bucketing algorithm, and token design
+  - Backfill / change capture / reconciliation
+  - Identical load generation and measurement method
 
 Correctness:
-  - Mỗi test pass/fail, oracle, fixture, mismatch
-  - Xử lý TTL, delete, concurrency, event replay
-  - Tình huống nào chấp nhận eventual consistency
+  - Pass/fail per test, oracle, fixtures, mismatches
+  - TTL, delete, concurrency, and event-replay handling
+  - Cases where eventual consistency applies
 
 Performance:
-  - Bảng before/after theo nhiều mức tải
-  - Số query/request, partition size, tombstone, compaction
-  - Thống kê nhiều lần chạy và giới hạn tin cậy
+  - Before/after table across load levels
+  - Queries/request, partition sizes, tombstones, compaction
+  - Multi-run statistics and confidence bounds
 
 Decision:
-  - Go / No-Go / Cần đo thêm
-  - Ngưỡng nào đạt, ngưỡng nào fail
-  - Kế hoạch canary, giám sát, rollback, owner
+  - Go / No-Go / Needs further measurement
+  - Which thresholds passed, which failed
+  - Canary plan, monitoring, rollback, and owner
 ~~~
 
-Nên lưu script phát tải, dữ liệu fixture/seed, dashboard và kết quả raw histogram để người khác tái lập thí nghiệm. Báo cáo chính cần diễn giải quyết định và giới hạn, không chỉ đính kèm đồ thị.
+Archive load-generator scripts, seed fixtures, dashboards, and raw histograms so others can reproduce the experiment. The main report should interpret decisions and limits rather than merely pasting charts.
 
-## 19. Bài tập vận dụng
+## 19. Applied Exercise
 
-Một nhóm phát triển báo cáo p95 của endpoint danh sách đơn giảm từ **220 ms xuống 140 ms** khi đổi partition từ khách hàng sang khách hàng + tháng. Họ thử trên RF=1 với 100 khách hàng, mỗi khách hàng có 50 đơn trong tháng hiện tại. Không có đơn tháng trước, không kiểm tra trang thứ hai, chỉ so count trang đầu. Đồng thời họ đổi consistency level từ `LOCAL_QUORUM` sang `LOCAL_ONE`.
+A team reports that `p95` on the order-list endpoint dropped from **220 ms to 140 ms** after changing partitioning from customer to customer + month. They tested at `RF=1` with 100 customers, each having 50 orders in the current month, zero orders in prior months, no second-page checks, and verified only first-page counts. At the same time, they changed consistency level from `LOCAL_QUORUM` to `LOCAL_ONE`.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Nêu bốn yếu tố khiến kết luận “tối ưu tốt hơn” chưa đủ cơ sở.
-2. Thiết kế dữ liệu kiểm tra tháng rỗng, cuối/đầu tháng và hai đơn cùng timestamp.
-3. Nêu cách xác nhận nối tất cả page v2 bằng thứ tự đầy đủ của oracle.
-4. Chọn metric để phát hiện fan-out, tail latency, timeout, tombstone và chi phí ghi.
-5. Giải thích tại sao kết quả RF=1 không đại diện trực tiếp cho RF=3.
-6. Nếu p95 giảm 25% nhưng p99 tăng 40%, lỗi tăng và có một trường hợp thiếu đơn, bạn quyết định thế nào?
+1. Identify four flaws that leave the "better optimization" conclusion unsupported.
+2. Design test data covering empty months, month boundaries, and two orders sharing a timestamp.
+3. Explain how to verify that concatenating all v2 pages matches the oracle's full ordering.
+4. Pick metrics to catch fan-out, tail latency, timeouts, tombstones, and write cost.
+5. Explain why `RF=1` results do not represent `RF=3` directly.
+6. If `p95` drops 25% while `p99` climbs 40%, errors increase, and one case drops an order, what is your decision?
 
-**Gợi ý tự kiểm tra:** Workload không đại diện vì không đòi hỏi đi qua bucket cũ; CL bị đổi cùng lúc; RF=1 không phản ánh đủ replication; thiếu test pagination và đối chiếu dữ liệu. Cần dữ liệu đóng băng có đơn qua nhiều tháng, so cả khóa, thứ tự và field từng trang. Nếu còn thiếu đơn hoặc vượt guardrail, **chưa mở rộng canary**, dù p95 đẹp hơn.
+**Self-check hints:** The workload is unrepresentative because it never crosses older buckets; CL was changed simultaneously; `RF=1` skips replication/quorum behavior; pagination and full data reconciliation were omitted. Use frozen multi-month fixtures checking keys, ordering, and fields across every page. If orders go missing or guardrails fail, **do not expand the canary**, no matter how good `p95` looks.
 
-## 20. Checklist trước khi kết luận một tối ưu
+## 20. Checklist Before Concluding an Optimization
 
-- [ ] Xác định query pattern, partition/clustering key, mapping và điểm nghẽn đã đo.
-- [ ] Baseline lưu rõ môi trường, workload, dataset, consistency level, warmup và cách đo.
-- [ ] Có p50/p95/p99, offered/successful RPS, error/timeout và tài nguyên.
-- [ ] Có nhiều lần chạy hoặc cách giảm nhiễu; không dùng một phép thử nhỏ làm kết luận.
-- [ ] Có oracle, fixture, assertion field-by-field, thứ tự, duplicate và tất cả page.
-- [ ] Test ranh giới bucket, hot partition, trang sâu, TTL/delete, retry và sự kiện sai thứ tự.
-- [ ] Tách ảnh hưởng của schema, CL, DTO/mapper và concurrency.
-- [ ] Nếu thêm bảng, đã kiểm tra backfill, lag, reconcile và write amplification.
-- [ ] Có guardrail, canary, dashboard, rollback và người phụ trách.
-- [ ] Quyết định cuối dựa trên **cả phép đo lẫn tính đúng đắn**.
+- [ ] Query pattern, partition/clustering keys, mapping, and measured bottlenecks are identified.
+- [ ] Baseline records environment, workload, dataset, consistency level, warmup, and measurement method.
+- [ ] `p50/p95/p99`, offered/successful RPS, errors/timeouts, and resource metrics are captured.
+- [ ] Multiple runs or variance-reduction controls are used; never conclude from one small run.
+- [ ] Oracles, fixtures, field-by-field assertions, ordering, duplicate checks, and all pages are verified.
+- [ ] Bucket boundaries, hot partitions, deep pages, TTL/deletes, retries, and out-of-order events are tested.
+- [ ] Effects of schema, CL, DTO/mapping, and concurrency are isolated cleanly.
+- [ ] If adding tables, backfill, lag, reconciliation, and write amplification have been verified.
+- [ ] Guardrails, canary steps, dashboards, rollback path, and owners are in place.
+- [ ] Final decision rests on **both measurements and correctness**.
 
 ---
 
-## Tổng kết
+## Summary
 
-Tối ưu Spring Data Cassandra không dừng ở việc viết một câu CQL ngắn hơn. Thiết kế bảng theo truy vấn, partition key, clustering order, paging và consistency level quyết định cả tốc độ lẫn ý nghĩa dữ liệu. Repository, `CassandraTemplate` và Java Driver cung cấp cách truy cập; việc chứng minh một thay đổi tốt hơn vẫn thuộc trách nhiệm của nhóm phát triển.
+Optimizing Spring Data Cassandra goes beyond writing a shorter CQL string. Query-driven table design, partition keys, clustering order, paging, and consistency levels govern both speed and data semantics. Repositories, `CassandraTemplate`, and the Java Driver provide access mechanisms; proving a change is genuinely better remains the engineering team's responsibility.
 
-Một quy trình đáng tin cậy là **định nghĩa hợp đồng → dựng baseline → cô lập một thay đổi → đo trên workload đại diện → đối chiếu dữ liệu và phân trang → đánh giá tail latency/error → canary có rollback**. Nếu hai mặt của phép thử đều đạt, tối ưu mới tạo ra giá trị thực.
+A trustworthy workflow is **define the contract → build a baseline → isolate one change → measure on a representative workload → reconcile data and pagination → evaluate tail latency and errors → canary with rollback**. Only when both sides of verification pass does an optimization deliver real value.
 
-**Tài liệu tham khảo để đối chiếu khi triển khai:** Apache Cassandra Documentation về data modeling, partition/clustering key, consistency level, tombstones, compaction và query tracing; Spring Data for Apache Cassandra Reference về entity mapping, repository, CassandraTemplate và paging; DataStax Java Driver Documentation về prepared statements, paging, execution và metrics; Micrometer Documentation về Timer, percentile/histogram; Testcontainers Cassandra module. Kiểm tra API/cấu hình theo phiên bản thực tế của dự án.
+**Reference material for implementation verification:** Apache Cassandra Documentation on data modeling, partition/clustering keys, consistency levels, tombstones, compaction, and query tracing; Spring Data for Apache Cassandra Reference on entity mapping, repositories, `CassandraTemplate`, and paging; DataStax Java Driver Documentation on prepared statements, paging, execution, and metrics; Micrometer Documentation on `Timer` and percentiles/histograms; Testcontainers Cassandra module. Verify APIs and configuration against your project's actual dependency versions.

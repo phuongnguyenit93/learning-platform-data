@@ -1,50 +1,50 @@
-# Kiểm thử hồi quy khi nâng cấp hoặc thay adapter lưu trữ
+# Regression Testing When Upgrading or Swapping Storage Adapters
 
-Spring Data KeyValue tách API thao tác dữ liệu khỏi cách adapter lưu trữ key và value. Nhờ abstraction này, ứng dụng có thể tiếp tục dùng `KeyValueTemplate` hoặc repository khi nâng cấp phiên bản Spring Data hoặc chuyển sang một adapter khác. Tuy nhiên, cùng một lời gọi API không bảo đảm mọi adapter có cùng hành vi về mapping, query, sort, vòng đời tài nguyên, đồng thời hay độ bền dữ liệu.
+Spring Data KeyValue decouples data manipulation APIs from how an adapter stores keys and values. Thanks to this abstraction, an application can continue using `KeyValueTemplate` or repositories when upgrading Spring Data versions or switching to another adapter. However, the same API call does not guarantee every adapter shares identical behavior for mapping, querying, sorting, resource lifecycles, concurrency, or data durability.
 
-Kiểm thử hồi quy cần xác định hợp đồng mà ứng dụng thực sự phụ thuộc, chạy cùng bộ kiểm thử trên adapter hiện tại và adapter đích, sau đó kiểm tra thêm các khác biệt có chủ đích của backend mới. Khi nâng cấp framework, cần kiểm tra cả tương thích dependency, cấu hình, mapping và API đã thay đổi. Khi thay adapter, cần kiểm tra thêm dữ liệu hiện có, serialization, semantics truy vấn và kế hoạch chuyển đổi dữ liệu.
+Regression testing must define the contract the application actually depends on, run the same test suite against both the current adapter and the target adapter, and then additionally test intentional differences of the new backend. When upgrading the framework, test dependency alignment, configuration, mapping, and changed APIs. When swapping adapters, additionally test existing data, serialization, query semantics, and the data migration plan.
 
-## 1. Xác định phạm vi thay đổi trước khi nâng cấp
+## 1. Scoping Changes Before Upgrading
 
-Hai loại thay đổi thường gặp:
+Two common types of changes:
 
-| Thay đổi | Ví dụ | Rủi ro cần kiểm tra |
+| Change | Example | Risks to Verify |
 |---|---|---|
-| Nâng cấp Spring Data KeyValue | Nâng version theo Spring Boot BOM | API, dependency alignment, mapping, query engine, cấu hình bean |
-| Thay adapter | Chuyển Map adapter sang adapter backend khác | Keyspace, ID, conversion, query semantics, durability, concurrency |
-| Nâng cấp cả framework và adapter | Nâng Spring Boot, Spring Data và client backend cùng lúc | Khó xác định nguyên nhân khi regression xuất hiện |
+| Upgrade Spring Data KeyValue | Bump version via Spring Boot BOM | APIs, dependency alignment, mapping, query engine, bean configuration |
+| Swap adapter | Move from Map adapter to another backend adapter | Keyspace, IDs, conversion, query semantics, durability, concurrency |
+| Upgrade both framework and adapter | Upgrade Spring Boot, Spring Data, and backend client together | Hard to isolate root cause when regressions appear |
 
-Nếu có thể, tách nâng cấp framework và thay adapter thành các thay đổi riêng. Khi buộc phải làm đồng thời, ghi rõ từng thành phần được thay đổi và chuẩn bị test có thể khoanh vùng lỗi theo tầng.
+If possible, separate framework upgrades and adapter swaps into distinct changes. When both must happen together, document every changed component and prepare tests capable of isolating failures by layer.
 
-Trước khi sửa code, ghi lại baseline của ứng dụng:
+Before modifying code, record the application baseline:
 
-- Spring Boot và Spring Data version đang dùng.
-- Adapter implementation và phiên bản client backend.
-- Các cấu hình keyspace, converter, type metadata và repository scanning.
-- Những query method và thao tác template mà use case đang gọi.
-- Hành vi về sort, range, null, duplicate ID, concurrency và lifecycle mà ứng dụng đang dựa vào.
-- Quy mô dữ liệu, cách khởi động lại, backup và yêu cầu durability.
+- Active Spring Boot and Spring Data versions.
+- Adapter implementation and backend client version.
+- Keyspace, converter, type metadata, and repository scanning configurations.
+- Query methods and template operations invoked by use cases.
+- Sorting, range, null, duplicate ID, concurrency, and lifecycle behaviors the application relies on.
+- Data scale, restart handling, backups, and durability requirements.
 
-Baseline giúp phân biệt thay đổi hành vi do nâng cấp với thay đổi do ứng dụng hoặc dữ liệu test.
+The baseline helps distinguish behavioral changes caused by the upgrade from changes caused by the application or test data.
 
-## 2. Xác định hợp đồng lưu trữ mà ứng dụng cần
+## 2. Defining the Storage Contract Your Application Needs
 
-Không nên viết regression test chỉ dựa trên danh sách method của `KeyValueAdapter`. Trước tiên, hãy mô tả hành vi mà ứng dụng cần từ store:
+Do not write regression tests based solely on the method list of `KeyValueAdapter`. First describe the behavior the application requires from the store:
 
-1. Mỗi entity được định vị bằng keyspace và ID.
-2. Insert, đọc, update và delete có kết quả đúng.
-3. Mapping giữ nguyên ID, property kế thừa và property lồng nhau cần thiết.
-4. Criteria query trả đúng tập entity theo các toán tử ứng dụng sử dụng.
-5. `count`, `exists`, sort và range có semantics phù hợp với use case.
-6. Iterator hoặc Stream được đóng đúng cách nếu adapter cấp tài nguyên duyệt.
-7. Xung đột cập nhật được xử lý theo chính sách đồng thời đã chọn.
-8. Vòng đời adapter và dữ liệu sau restart phù hợp với yêu cầu vận hành.
+1. Each entity is located by keyspace and ID.
+2. Insert, read, update, and delete produce accurate results.
+3. Mapping preserves IDs, inherited properties, and required nested properties.
+4. Criteria queries return the right entity set under the operators used by the application.
+5. `count`, `exists`, sorting, and ranges have semantics suitable for the use case.
+6. Iterators or Streams are closed properly if the adapter allocates iteration resources.
+7. Update conflicts are handled under the chosen concurrency policy.
+8. Adapter lifecycle and post-restart data match operational requirements.
 
-Hợp đồng này là phần chung để chạy trên adapter cũ và adapter mới. Những tính năng chỉ backend mới hỗ trợ, ví dụ transaction, index hoặc TTL, cần có test riêng thay vì ép mọi adapter phải có cùng tính năng.
+This contract forms the shared baseline to run on both the old and new adapters. Features supported only by the new backend—such as transactions, indexes, or TTL—need separate tests rather than forcing every adapter to share identical features.
 
-## 3. Dùng một entity ổn định cho contract test
+## 3. Using a Stable Entity for Contract Tests
 
-Tạo fixture đại diện cho các mapping mà ứng dụng sử dụng:
+Create a fixture representing the mappings your application uses:
 
 ```java
 import java.time.Instant;
@@ -83,13 +83,13 @@ public class Person {
 }
 ```
 
-Nếu ứng dụng dùng entity kế thừa, collection, enum, custom converter hoặc kiểu ngày giờ, hãy đưa các trường hợp đại diện vào fixture. Không cần đưa mọi domain object vào một contract test; chọn những kiểu dữ liệu và mapping mà ứng dụng thực sự phụ thuộc.
+If the application uses entity inheritance, collections, enums, custom converters, or temporal types, include representative cases in the fixture. You do not need to put every domain object into one contract test; choose the data types and mappings your application actually relies on.
 
-## 4. Tổ chức contract test dùng chung
+## 4. Organizing Shared Contract Tests
 
-Một cách hiệu quả là viết bộ test theo hợp đồng và chạy bộ đó với từng cấu hình adapter. Phần test chung chỉ phụ thuộc `KeyValueTemplate`; cấu hình test riêng chịu trách nhiệm cung cấp template đã gắn với adapter cần kiểm tra.
+An effective approach is writing a contract test suite and running it under each adapter configuration. The shared tests depend only on `KeyValueTemplate`; each dedicated test configuration supplies a template wired to the adapter under test.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ```text
 src/test/java
@@ -99,9 +99,9 @@ src/test/java
     └── TargetAdapterContractTest.java
 ```
 
-Contract test nên tập trung vào hành vi dùng chung, không truy cập trực tiếp cấu trúc nội bộ của một adapter. Với các khác biệt backend-specific, tạo test bổ sung ở lớp test riêng.
+Contract tests should focus on shared behavior without directly accessing internal structures of a specific adapter. For backend-specific differences, add supplementary tests in separate test classes.
 
-Ví dụ phần contract cho CRUD:
+Example CRUD contract section:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -157,11 +157,11 @@ abstract class KeyValueAdapterContract {
 }
 ```
 
-Đây là lớp test cơ sở minh họa. Mỗi concrete test cần nạp Spring context với đúng adapter và cung cấp `KeyValueTemplate`. Cách cấu hình có thể dùng profile, test configuration hoặc Testcontainers tùy backend. Nếu API của phiên bản đang dùng trả `Optional` hoặc kiểu kết quả khác cho một thao tác, điều chỉnh assertion theo đúng chữ ký thực tế.
+This is an illustrative base test class. Each concrete test must load a Spring context with the appropriate adapter and supply a `KeyValueTemplate`. Configuration may use profiles, test configurations, or Testcontainers depending on the backend. If the API in your version returns `Optional` or another result type for an operation, adjust assertions to match the actual signature.
 
-## 5. Chạy cùng contract trên adapter cũ và adapter mới
+## 5. Running the Same Contract on Old and New Adapters
 
-Hai concrete test có thể kế thừa contract:
+Two concrete test classes can extend the contract:
 
 ```java
 import org.springframework.boot.test.context.SpringBootTest;
@@ -183,41 +183,41 @@ class TargetAdapterContractTest extends KeyValueAdapterContract {
 }
 ```
 
-Profile test cần cấu hình một adapter tương ứng và một `KeyValueTemplate` duy nhất trong context. Nếu hai adapter có thể được bật trong cùng một JVM, hãy dùng context hoặc cấu hình tách biệt để tránh bean ambiguity và tránh hai adapter cùng đăng ký cho một repository.
+Each test profile should configure one corresponding adapter and a single `KeyValueTemplate` in the context. If both adapters can be active in the same JVM, use separate contexts or configurations to avoid bean ambiguity and prevent two adapters from registering for the same repository.
 
-Khi chuyển adapter, chạy contract trên adapter cũ trước để xác nhận baseline. Sau đó chạy đúng contract trên adapter mới. So sánh kết quả theo hợp đồng ứng dụng, không so sánh các chi tiết nội bộ như thứ tự Map iteration hoặc object identity nếu ứng dụng không cam kết những đặc tính đó.
+When migrating adapters, run the contract against the old adapter first to confirm the baseline. Then run the exact same contract against the new adapter. Compare results by the application contract, not by internal details such as Map iteration order or object identity if the application does not guarantee those properties.
 
-## 6. Ma trận kiểm thử CRUD và keyspace
+## 6. CRUD and Keyspace Test Matrix
 
-Ít nhất cần xác minh:
+Verify at minimum:
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Group | Case | Expected Outcome |
 |---|---|---|
-| Insert | ID mới trong keyspace | Entity có thể được đọc lại |
-| Duplicate ID | Ghi lại ID đã tồn tại | Hành vi đúng theo hợp đồng insert của ứng dụng/adapter |
-| Read | ID tồn tại | Đúng entity và property |
-| Read missing | ID không tồn tại | Kết quả vắng mặt đúng kiểu API |
-| Update | Thay đổi property | Giá trị mới được đọc lại |
-| Delete | Xóa ID tồn tại | Entity không còn trong keyspace |
-| Delete missing | Xóa ID không tồn tại | Hành vi ổn định, không ảnh hưởng entity khác |
-| Keyspace isolation | Hai entity cùng ID ở hai keyspace | Không ghi đè hoặc xóa chéo |
-| Bulk operation | Nhiều entity | Số lượng và tập kết quả đúng |
+| Insert | New ID in keyspace | Entity can be read back |
+| Duplicate ID | Write an already-existing ID | Behavior matches application/adapter insert contract |
+| Read | Existing ID | Correct entity and properties |
+| Read missing | Nonexistent ID | Absent result matching API return type |
+| Update | Modify property | Updated value is read back |
+| Delete | Delete existing ID | Entity is no longer in keyspace |
+| Delete missing | Delete nonexistent ID | Stable behavior without affecting other entities |
+| Keyspace isolation | Two entities with same ID in two keyspaces | No cross-overwrite or cross-deletion |
+| Bulk operation | Multiple entities | Accurate counts and result sets |
 
-Đặc biệt, không giả định insert và update có cùng semantics giữa các backend. Có adapter coi duplicate key là lỗi, adapter khác có thể thay thế entry tùy API được gọi. Ứng dụng cần chọn hợp đồng rõ ràng rồi kiểm thử hành vi đó.
+In particular, do not assume `insert` and `update` share identical semantics across backends. Some adapters treat duplicate keys as an error, while others may replace entries depending on the API invoked. The application must choose an explicit contract and test that behavior.
 
-## 7. Kiểm thử mapping và conversion
+## 7. Testing Mapping and Conversion
 
-Adapter mới có thể dùng serializer hoặc converter khác adapter cũ. Hãy kiểm tra round-trip của:
+A new adapter may use a different serializer or converter than the old adapter. Test round-trips for:
 
-- `@Id` và keyspace `@KeySpace`.
-- Property kế thừa từ lớp cha.
-- Enum, ngày giờ và kiểu số.
-- Collection, Map lồng nhau và object con.
-- Null hoặc property bị thiếu.
-- Custom converter và type metadata.
-- Property có tên hoặc kiểu thay đổi giữa các phiên bản ứng dụng.
+- `@Id` and `@KeySpace` keyspaces.
+- Properties inherited from a parent class.
+- Enums, temporal types, and numeric types.
+- Collections, nested Maps, and child objects.
+- Nulls or missing properties.
+- Custom converters and type metadata.
+- Properties whose name or type changed across application versions.
 
-Ví dụ kiểm tra round-trip:
+Round-trip test example:
 
 ```java
 @Test
@@ -236,11 +236,11 @@ void preservesMappedPropertiesAcrossRoundTrip() {
 }
 ```
 
-Không dùng `isSameAs(person)` làm assertion mặc định cho round-trip. Adapter có thể serialize value rồi tạo instance mới khi đọc. Thông thường điều cần bảo vệ là value và mapping, không phải Java object identity.
+Do not use `isSameAs(person)` as a default round-trip assertion. An adapter may serialize values and construct a new instance on read. Usually what needs to be preserved is values and mapping, not Java object identity.
 
-## 8. Kiểm thử query semantics
+## 8. Testing Query Semantics
 
-Các query method và `KeyValueTemplate` query có thể phụ thuộc query engine, Criteria accessor và khả năng adapter. Tạo bộ test cho đúng toán tử mà ứng dụng đang dùng:
+Query methods and `KeyValueTemplate` queries can depend on the query engine, criteria accessor, and adapter capabilities. Build a test suite for the exact operators your application uses:
 
 ```java
 import java.util.ArrayList;
@@ -268,21 +268,21 @@ void filtersByCriteriaAndCountsTheSameResultSet() {
 }
 ```
 
-Các trường hợp nên có:
+Cases to include:
 
-1. Criteria bằng một giá trị.
-2. Kết hợp `and`/`or` nếu ứng dụng dùng.
-3. Toán tử lớn hơn/nhỏ hơn, `in` hoặc ignore-case nếu được hỗ trợ.
-4. Query không khớp trả tập rỗng, count bằng 0 và exists false.
-5. Query trên property kế thừa hoặc property lồng nhau.
-6. Giá trị chứa ký tự đặc biệt được xử lý như value.
-7. Query không vượt keyspace của entity type.
+1. Single-value equality criteria.
+2. `and`/`or` combinations if used by the application.
+3. Greater-than/less-than, `in`, or ignore-case operators if supported.
+4. Non-matching queries return empty collections, count of 0, and `exists` false.
+5. Queries on inherited or nested properties.
+6. Values containing special characters handled safely as values.
+7. Queries stay scoped to the entity type's keyspace.
 
-Không ép adapter mới hỗ trợ mọi toán tử mà ứng dụng không sử dụng. Nhưng bất kỳ query nào đã trở thành hợp đồng của use case đều phải có test hồi quy.
+Do not force a new adapter to support operators the application does not use. However, every query that has become part of a use case's contract must have a regression test.
 
-## 9. Kiểm thử sort, range và thứ tự kết quả
+## 9. Testing Sort, Range, and Result Ordering
 
-Nếu ứng dụng dùng `findInRange`, kiểm tra offset và rows với tập dữ liệu có kích thước xác định:
+If the application uses `findInRange`, verify `offset` and `rows` with a deterministically sized dataset:
 
 ```java
 @Test
@@ -303,90 +303,90 @@ void returnsRequestedRange() {
 }
 ```
 
-Test này chỉ kiểm tra số lượng của khoảng. Nếu ứng dụng phụ thuộc thứ tự cụ thể, phải cấu hình sort được adapter hỗ trợ và assert theo ID. Không dùng thứ tự iteration tình cờ của Map làm hợp đồng.
+This test verifies only the size of the slice. If the application relies on a specific order, configure an adapter-supported sort and assert by ID. Never rely on incidental Map iteration order as a contract.
 
-Kiểm tra thêm offset bằng 0, offset vượt cuối, rows nhỏ hơn số phần tử còn lại, query rỗng và sort có giá trị trùng. Nếu sort không được hỗ trợ hoặc có semantics khác ở adapter mới, cần quyết định đó là khác biệt chấp nhận được hay blocker.
+Also test offset equal to 0, offset past the end, `rows` smaller than remaining items, empty queries, and sorting with duplicate values. If sorting is unsupported or has different semantics on the new adapter, decide whether that is an acceptable difference or a blocker.
 
-## 10. Kiểm thử lifecycle và tài nguyên
+## 10. Testing Lifecycle and Resources
 
-Nếu adapter trả `CloseableIterator` khi duyệt entries, regression test cần xác minh:
+If an adapter returns a `CloseableIterator` when iterating entries, regression tests must verify:
 
-- Đọc hết rồi đóng giải phóng cursor.
-- Dừng sớm vẫn đóng cursor.
-- Exception khi xử lý entry vẫn đóng cursor.
-- Stream tạo từ iterator được đóng đúng cách.
-- Nhiều iterator không dùng chung cursor ngoài ý muốn.
-- `KeyValueAdapter.destroy()` giải phóng tài nguyên cấp adapter theo vòng đời bean.
+- Reading to completion and closing releases the cursor.
+- Stopping early still closes the cursor.
+- Exceptions during entry processing still close the cursor.
+- Streams created from iterators are closed properly.
+- Multiple iterators do not unintentionally share a cursor.
+- `KeyValueAdapter.destroy()` releases adapter-level resources according to the bean lifecycle.
 
-Một adapter chuyển từ Map sang backend có cursor/network connection có thể cần cleanup rõ ràng hơn. Test chỉ chạy hết iterator nhưng không kiểm tra `close()` có thể bỏ sót resource leak.
+Moving from a Map adapter to a backend with cursors or network connections can require stricter cleanup. Tests that only exhaust the iterator without checking `close()` can miss resource leaks.
 
-## 11. Kiểm thử concurrency và durability theo hợp đồng
+## 11. Testing Concurrency and Durability by Contract
 
-Không giả định mọi adapter có cùng semantics đồng thời. Xác định ứng dụng cần gì:
+Do not assume every adapter has identical concurrency semantics. Define what the application needs:
 
-- Cập nhật một key có nguyên tử không?
-- Có optimistic locking hoặc version check không?
-- Hai request đọc–sửa–ghi cùng entity có thể gây lost update không?
-- Nhiều instance có nhìn thấy cùng dữ liệu không?
-- Dữ liệu có tồn tại sau khi restart không?
-- Adapter có hỗ trợ transaction hoặc chỉ atomic operation ở một key?
+- Are single-key updates atomic?
+- Is there optimistic locking or version checking?
+- Can two concurrent read-modify-write requests on the same entity cause a lost update?
+- Do multiple instances see the same data?
+- Does data survive restarts?
+- Does the adapter support transactions or only single-key atomic operations?
 
-Map adapter thường phù hợp với dữ liệu tạm trong một JVM và không cung cấp durability sau restart. Backend mới có thể lưu bền vững nhưng lại có consistency, transaction và retry semantics riêng. Hãy test các yêu cầu này theo hợp đồng ứng dụng và ghi nhận khác biệt có chủ đích.
+The Map adapter is typically suited for transient data in a single JVM and does not provide durability across restarts. A new backend may persist durably yet introduce its own consistency, transaction, and retry semantics. Test these requirements against the application contract and document intentional differences.
 
-## 12. Nâng cấp phiên bản Spring Data an toàn
+## 12. Upgrading Spring Data Versions Safely
 
-Khi nâng cấp Spring Boot hoặc Spring Data:
+When upgrading Spring Boot or Spring Data:
 
-1. Kiểm tra dependency tree để xác nhận các module Spring Data được quản lý cùng một release train phù hợp.
-2. Ưu tiên dùng dependency management/BOM của Spring Boot thay vì override rời rạc từng artifact.
-3. Kiểm tra API đã deprecated, package thay đổi và chữ ký method mà custom adapter implement.
-4. Kiểm tra cấu hình repository scanning, bean name và constructor injection.
-5. Chạy unit test, adapter contract test và integration test.
-6. Kiểm tra log startup để phát hiện repository assignment hoặc mapping warning.
-7. Chạy smoke test trên môi trường gần production trước khi triển khai.
+1. Check the dependency tree to verify Spring Data modules are managed together under a compatible release train.
+2. Prefer Spring Boot's dependency management/BOM over overriding individual artifacts piecemeal.
+3. Inspect deprecated APIs, package moves, and method signatures implemented by custom adapters.
+4. Check repository scanning configuration, bean names, and constructor injection.
+5. Run unit tests, adapter contract tests, and integration tests.
+6. Inspect startup logs for repository assignment or mapping warnings.
+7. Run smoke tests in a production-like environment before deploying.
 
-Không nên nâng riêng một artifact Spring Data lên version khác release train nếu các module liên quan chưa tương thích. Dependency tree và dependency management là nguồn xác nhận version thực tế đang được build.
+Do not upgrade a single Spring Data artifact to a version from a different release train while related modules are incompatible. The dependency tree and dependency management are the authoritative check for the versions actually built.
 
-## 13. Thay adapter và kiểm soát chuyển đổi dữ liệu
+## 13. Swapping Adapters and Controlling Data Migration
 
-Khi thay adapter, test trên dữ liệu rỗng là chưa đủ. Cần chuẩn bị fixture đại diện cho dữ liệu đang tồn tại:
+When swapping adapters, testing on empty data is not enough. Prepare fixtures representative of existing production data:
 
-- Keyspace và ID thực tế.
-- Value được ghi bởi phiên bản ứng dụng trước.
-- Các kiểu entity và custom converter đang dùng.
-- Null, field thiếu, enum hoặc kiểu ngày giờ cũ.
-- Dữ liệu có version/schema cũ.
-- Số lượng entry và kích thước value gần với dữ liệu vận hành.
+- Real keyspaces and IDs.
+- Values written by previous application versions.
+- Active entity types and custom converters.
+- Nulls, missing fields, enums, and legacy temporal types.
+- Data carrying older versions/schemas.
+- Entry counts and value sizes close to operational data.
 
-Nếu format serialization thay đổi, hãy có migration hoặc compatibility reader. Không giả định adapter mới đọc được dữ liệu cũ chỉ vì cùng entity class có thể compile.
+If the serialization format changes, provide a migration or compatibility reader. Do not assume the new adapter can read legacy data merely because the same entity classes compile.
 
-Một quy trình chuyển đổi có thể gồm:
+A cutover workflow can include:
 
-1. Chụp backup hoặc export dữ liệu từ adapter cũ.
-2. Chạy migration trên bản sao dữ liệu.
-3. Đọc lại bằng adapter mới và xác minh số lượng, ID, keyspace cùng checksum/value quan trọng.
-4. Chạy contract và use case integration test trên dữ liệu đã chuyển.
-5. Thực hiện rehearsal rollback hoặc giữ đường quay về adapter cũ.
-6. Chỉ chuyển traffic khi dữ liệu và hành vi đã được xác nhận.
+1. Taking a backup or exporting data from the old adapter.
+2. Running migration against a copy of the data.
+3. Reading back with the new adapter and verifying counts, IDs, keyspaces, and critical checksums/values.
+4. Running contract and use-case integration tests on the migrated data.
+5. Rehearsing rollback or keeping a path back to the old adapter.
+6. Shifting traffic only once data and behavior have been verified.
 
-Nếu dùng dual-write trong giai đoạn chuyển tiếp, cần idempotency, đối soát sai lệch và chính sách xử lý khi một store ghi thành công còn store kia thất bại. Không dùng dual-write mà không có cách phát hiện và sửa divergence.
+If using dual-write during a transition period, ensure idempotency, discrepancy reconciliation, and a policy for handling cases where one store succeeds and the other fails. Do not use dual-write without a mechanism to detect and repair divergence.
 
-## 14. Phân biệt contract chung và capability riêng
+## 14. Distinguishing Shared Contract from Backend-Specific Capabilities
 
-Không phải mọi khác biệt giữa adapter đều là regression. Hãy chia test thành hai nhóm:
+Not every difference between adapters is a regression. Split tests into two categories:
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Group | Example | How to Handle |
 |---|---|---|
-| Contract chung của ứng dụng | CRUD, keyspace isolation, mapping, query đang sử dụng | Phải pass trên mọi adapter được chấp nhận |
-| Capability riêng của backend | TTL, transaction, native index, scan cursor, atomic increment | Test riêng và ghi rõ điều kiện triển khai |
-| Khác biệt không được ứng dụng phụ thuộc | Iteration order, object identity, internal exception type | Tránh đưa thành assertion chung |
-| Khác biệt làm sai use case | Mất property, query sai, delete chéo keyspace | Regression cần được sửa hoặc adapter không phù hợp |
+| Shared application contract | CRUD, keyspace isolation, mapping, active queries | Must pass on every accepted adapter |
+| Backend-specific capability | TTL, transactions, native indexes, scan cursors, atomic increments | Test separately and document deployment preconditions |
+| Differences the application does not depend on | Iteration order, object identity, internal exception types | Avoid turning into shared assertions |
+| Differences breaking use cases | Lost properties, wrong queries, cross-keyspace deletes | Regressions to fix, or the adapter is unsuitable |
 
-Phân loại này ngăn test suite vừa quá yếu vừa quá ràng buộc vào implementation. Hợp đồng chung bảo vệ hành vi ứng dụng; capability test bảo vệ các tính năng riêng mà ứng dụng chủ động sử dụng.
+This classification keeps the test suite from being either too weak or overly tied to implementation details. Shared contracts protect application behavior; capability tests protect specialized features the application intentionally uses.
 
-## 15. CI gate cho thay đổi adapter hoặc dependency
+## 15. CI Gate for Adapter or Dependency Changes
 
-Một pipeline phù hợp có thể chạy theo thứ tự:
+A suitable pipeline can run in order:
 
 ```text
 Compile
@@ -398,41 +398,41 @@ Compile
   -> Package and startup smoke test
 ```
 
-Chỉ promote artifact khi các test bắt buộc pass. Nếu backend integration cần service ngoài, dùng Testcontainers hoặc môi trường CI được quản lý; không thay test integration bằng mock rồi kết luận backend tương thích.
+Promote artifacts only when mandatory tests pass. If backend integration requires an external service, use Testcontainers or a managed CI environment; do not replace integration tests with mocks and conclude the backend is compatible.
 
-Lưu kết quả test theo adapter profile và version dependency để khi regression xuất hiện có thể xác định thay đổi nào gây ra. Với test migration, giữ fixture dữ liệu cũ trong repository test để các lần nâng cấp sau có thể chạy lại.
+Archive test results by adapter profile and dependency version so when a regression appears, you can pinpoint which change caused it. For migration tests, keep legacy data fixtures in the test repository so future upgrades can re-run them.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-**Chỉ kiểm thử adapter mới.** Không có baseline nên khó phát hiện hành vi cũ mà ứng dụng đang phụ thuộc.
+**Testing only the new adapter.** Without a baseline, it is hard to detect legacy behaviors the application depended on.
 
-**Chỉ test CRUD.** Mapping, Criteria, sort, range, lifecycle và concurrency có thể thay đổi độc lập.
+**Testing only CRUD.** Mapping, Criteria, sorting, ranges, lifecycles, and concurrency can change independently.
 
-**So sánh object identity giữa các adapter.** Adapter có thể serialize và tạo instance mới; thường cần so sánh value.
+**Comparing object identity across adapters.** Adapters may serialize and instantiate new objects; usually compare values instead.
 
-**Giả định mọi adapter hỗ trợ cùng toán tử query.** Chỉ test contract mà ứng dụng sử dụng và capability được cam kết.
+**Assuming every adapter supports identical query operators.** Test only the contract the application uses and guaranteed capabilities.
 
-**Dùng Map test để đại diện backend production.** Map không chứng minh durability, transaction, network failure hoặc distributed concurrency.
+**Using Map tests to represent a production backend.** Maps do not prove durability, transactions, network failures, or distributed concurrency.
 
-**Bỏ qua dữ liệu cũ khi thay adapter.** Serialization và type metadata có thể khiến dữ liệu cũ không đọc được.
+**Ignoring existing data when swapping adapters.** Serialization and type metadata can render old data unreadable.
 
-**Nâng nhiều dependency cùng lúc mà không có baseline.** Khi test hỏng, khó xác định thay đổi gây lỗi.
+**Upgrading multiple dependencies simultaneously without a baseline.** When tests fail, it is difficult to tell which change broke them.
 
-**Dùng `@Transactional` để cleanup mọi adapter.** Adapter không tham gia transaction manager sẽ không được rollback như mong đợi.
+**Using `@Transactional` to clean up all adapters.** Adapters that do not participate in a transaction manager will not roll back as expected.
 
-## 17. Checklist trước khi chấp nhận nâng cấp
+## 17. Checklist Before Accepting an Upgrade
 
-- Đã ghi lại version Spring Boot, Spring Data và adapter hiện tại.
-- Đã xác định hợp đồng KeyValue mà use case phụ thuộc.
-- Cùng contract test chạy được trên adapter cũ và mới.
-- CRUD, duplicate ID và keyspace isolation được kiểm tra.
-- Mapping, converter và dữ liệu kế thừa được kiểm tra round-trip.
-- Criteria, count, exists, sort và range được kiểm tra theo query ứng dụng sử dụng.
-- Iterator, Stream và adapter lifecycle được kiểm tra nếu có resource.
-- Concurrency, transaction và durability được đánh giá theo yêu cầu thực tế.
-- Dependency versions được quản lý nhất quán.
-- Fixture dữ liệu cũ và migration/rollback đã được rehearsal khi thay adapter.
-- Integration test chạy trên backend thật hoặc Testcontainers.
-- CI có gate và lưu kết quả theo adapter/version.
+- Recorded current Spring Boot, Spring Data, and adapter versions.
+- Defined the KeyValue contract that use cases depend on.
+- Ran the same contract tests on both old and new adapters.
+- Verified CRUD, duplicate IDs, and keyspace isolation.
+- Verified round-trip mapping, converters, and inherited data.
+- Verified Criteria, `count`, `exists`, sorting, and ranges for queries used by the application.
+- Verified Iterator, Stream, and adapter lifecycles where resources exist.
+- Evaluated concurrency, transactions, and durability against real requirements.
+- Managed dependency versions consistently.
+- Rehearsed legacy data fixtures and migration/rollback when swapping adapters.
+- Executed integration tests against the real backend or Testcontainers.
+- Configured CI gates and stored results by adapter/version.
 
-Kiểm thử hồi quy khi nâng cấp hoặc thay adapter cần bảo vệ hợp đồng mà ứng dụng thực sự sử dụng, đồng thời nhận diện các capability phụ thuộc backend. Chạy cùng contract test trên adapter cũ và mới, kiểm tra mapping/query/lifecycle, và thử migration trên dữ liệu đại diện sẽ giúp phát hiện thay đổi hành vi trước khi triển khai.
+Regression testing during upgrades or adapter swaps must protect the contract the application actually uses while recognizing backend-dependent capabilities. Running the same contract tests on old and new adapters, testing mapping/querying/lifecycle, and testing migration on representative data catches behavioral changes before deployment.

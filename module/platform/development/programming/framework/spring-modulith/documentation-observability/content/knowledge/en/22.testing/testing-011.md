@@ -1,55 +1,55 @@
-# Kiểm thử bằng test registry hoặc exporter giả
+# Testing with Test Registries or Fake Exporters
 
-## 1. Vì sao nên kiểm thử telemetry ở cấp ứng dụng?
+## 1. Why Test Telemetry at the Application Level?
 
-Trong ứng dụng Spring Boot dùng **Spring Modulith**, telemetry giúp xác nhận module được gọi, event được công bố, listener được thực thi và các bước xử lý có thể được truy vết. Khi cấu hình observability thay đổi, ứng dụng vẫn có thể khởi động và xử lý nghiệp vụ bình thường nhưng metric không được đăng ký, span thiếu thuộc tính, hoặc exporter không gửi dữ liệu như mong đợi.
+In a Spring Boot application using **Spring Modulith**, telemetry helps verify that modules are invoked, events are published, listeners execute, and processing steps can be traced. When observability configuration changes, the application can still start and handle business logic normally while metrics go unregistered, spans lack attributes, or exporters fail to send data as expected.
 
-Nếu chỉ kiểm tra bằng dashboard production, lỗi schema hoặc exporter thường được phát hiện muộn. Kiểm thử tự động có thể xác nhận instrumentation ngay trong CI bằng các thành phần chạy trong bộ nhớ:
+If you rely only on production dashboards, schema or exporter bugs are often discovered late. Automated tests can verify instrumentation right in CI using in-memory components:
 
-- **Test registry** ghi nhận meter/observation trong tiến trình test để kiểm tra tên, type, unit và tags.
-- **Fake exporter hoặc in-memory exporter** thu các span đã hoàn tất để kiểm tra span name, attributes, status và quan hệ trace.
-- **Mock endpoint hoặc collector test** kiểm tra request export qua giao thức thực tế khi cần xác minh transport.
+- **Test registries** record meters/observations inside the test process to verify names, types, units, and tags.
+- **Fake exporters or in-memory exporters** collect finished spans to verify span names, attributes, statuses, and trace relationships.
+- **Mock endpoints or test collectors** verify export requests over real protocols when transport verification is required.
 
-Các cách này giúp kiểm tra contract telemetry mà không cần gửi dữ liệu test lên Prometheus, Tempo hoặc hệ thống logging thật.
+These techniques test telemetry contracts without sending test data to production Prometheus, Tempo, or logging systems.
 
-Tuy nhiên, một test registry thành công không chứng minh Prometheus scrape được endpoint; in-memory span exporter thành công không chứng minh OTLP network exporter gửi được tới collector. Hãy chọn mức test phù hợp với câu hỏi cần trả lời.
+However, a passing test registry check does not prove Prometheus can scrape the endpoint; a passing in-memory span exporter check does not prove the OTLP network exporter can reach the collector. Choose the test level matching the question you need to answer.
 
-Bài học thuộc chương **Kiểm thử** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot, gồm module graph, Actuator, event metrics, tracing và context propagation.
+This lesson belongs to the **Testing** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module guides using Spring Modulith to document application module boundaries and observe interactions across parts of a Spring Boot application, including the module graph, Actuator, event metrics, tracing, and context propagation.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt unit test instrumentation, integration test trong Spring context và test đường export.
-2. Dùng `SimpleMeterRegistry` để kiểm tra metric name, type, value và tags.
-3. Dùng `TestObservationRegistry` để xác nhận observation được tạo và có convention đúng.
-4. Dùng `InMemorySpanExporter` hoặc fake exporter để kiểm tra spans.
-5. Kiểm thử event metrics và module-entry observations của Spring Modulith.
-6. Xác minh output của Actuator Prometheus endpoint.
-7. Kiểm tra context propagation cho async listener.
-8. Tránh test phụ thuộc vào backend thật hoặc dữ liệu thời gian không ổn định.
+1. Distinguish unit tests of instrumentation, integration tests in a Spring context, and export path tests.
+2. Use `SimpleMeterRegistry` to verify metric names, types, values, and tags.
+3. Use `TestObservationRegistry` to verify that observations are created and follow the right convention.
+4. Use `InMemorySpanExporter` or a fake exporter to inspect spans.
+5. Test Spring Modulith event metrics and module-entry observations.
+6. Verify output from the Actuator Prometheus endpoint.
+7. Test context propagation for async listeners.
+8. Avoid tests that depend on real backends or unstable timing data.
 
-## 2. Chọn đúng mức kiểm thử
+## 2. Choosing the Right Test Level
 
-Không có một loại test duy nhất bao phủ toàn bộ telemetry pipeline. Hãy tách các câu hỏi:
+No single test type covers the entire telemetry pipeline. Separate the questions:
 
-| Mức test | Thành phần | Có thể xác nhận | Không tự xác nhận |
+| Test level | Components | Can verify | Does not verify by itself |
 | --- | --- | --- | --- |
-| Unit test | `SimpleMeterRegistry`, `TestObservationRegistry`, fake exporter. | Code instrumentation tạo đúng meter/observation/span và metadata. | Spring auto-configuration, network export, backend ingestion. |
-| Spring integration test | `@SpringBootTest`, registry thật trong context, test exporter. | Bean wiring, Spring Modulith instrumentation, listener và meter registration. | Hạ tầng collector/backend production. |
-| Endpoint test | MockMvc/WebTestClient gọi Actuator. | Metric exposition và endpoint exposure/authorization. | Prometheus scrape định kỳ ngoài môi trường test. |
-| Exporter transport test | Fake OTLP receiver hoặc collector test. | Payload được gửi qua giao thức, endpoint và headers dự kiến. | Độ bền và capacity của backend production. |
-| End-to-end test | Test environment với collector/backend riêng. | Telemetry đi hết pipeline và truy vấn được. | Hành vi ở mọi tải và mọi failure mode production. |
+| Unit test | `SimpleMeterRegistry`, `TestObservationRegistry`, fake exporter. | Instrumentation code produces the right meters/observations/spans and metadata. | Spring auto-configuration, network export, backend ingestion. |
+| Spring integration test | `@SpringBootTest`, real context registry, test exporter. | Bean wiring, Spring Modulith instrumentation, listeners, and meter registration. | Production collector/backend infrastructure. |
+| Endpoint test | MockMvc/WebTestClient calling Actuator. | Metric exposition and endpoint exposure/authorization. | Periodic Prometheus scraping outside the test environment. |
+| Exporter transport test | Fake OTLP receiver or test collector. | Payloads are sent over the expected protocol, endpoint, and headers. | Durability and capacity of production backends. |
+| End-to-end test | Test environment with dedicated collector/backend. | Telemetry flows through the full pipeline and is queryable. | Behavior under all production loads and failure modes. |
 
-Nên có nhiều test nhỏ, mỗi test kiểm tra một contract. Chỉ dùng end-to-end test cho những đường đi quan trọng vì nó tốn thời gian và dễ phụ thuộc môi trường.
+Keep many small tests, each verifying a single contract. Reserve end-to-end tests for critical paths because they are slower and more environment-dependent.
 
-## 3. Kiểm thử metrics bằng SimpleMeterRegistry
+## 3. Testing Metrics with SimpleMeterRegistry
 
-`SimpleMeterRegistry` là registry trong bộ nhớ của Micrometer. Nó phù hợp cho unit test vì không cần Prometheus server hoặc exporter.
+`SimpleMeterRegistry` is Micrometer's in-memory registry. It suits unit tests because it requires no Prometheus server or exporter.
 
-### 3.1. Tạo component ghi nhận metric
+### 3.1. Creating a Metric-Recording Component
 
-Ví dụ một component ghi số lần vào module:
+Example component recording module entry counts:
 
 ~~~java
 package com.example.shop.observability;
@@ -76,9 +76,9 @@ public class ModuleInvocationMetrics {
 }
 ~~~
 
-Tên metric và tags ở đây là contract do ứng dụng tự định nghĩa. Giá trị của `module` và `outcome` nên đến từ tập giá trị có giới hạn, không phải ID duy nhất của từng request.
+The metric name and tags here form an application-defined contract. Values for `module` and `outcome` should come from a bounded set, not unique per-request IDs.
 
-### 3.2. Viết unit test
+### 3.2. Writing the Unit Test
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -109,19 +109,19 @@ class ModuleInvocationMetricsTest {
 }
 ~~~
 
-Test xác nhận ba điều: meter đã được đăng ký, tag values đúng và counter tăng đúng số lần. Nếu đổi tag key hoặc metric name, test sẽ phát hiện contract thay đổi.
+This test verifies three things: the meter was registered, tag values are right, and the counter incremented the expected number of times. If a tag key or metric name changes, the test catches the contract drift.
 
-### 3.3. Kiểm tra type, unit và cardinality
+### 3.3. Checking Type, Unit, and Cardinality
 
-Không chỉ assert value. Có thể kiểm tra:
+Do not assert only values. You can verify:
 
-- Meter type là Counter, Timer, Gauge hay DistributionSummary theo mục đích.
-- Unit và description đã được khai báo đúng.
-- Tag keys đúng allowlist.
-- Không có tag như `traceId`, `orderId` hoặc `customerId`.
-- Tag values thuộc danh mục hữu hạn.
+- Meter type is Counter, Timer, Gauge, or DistributionSummary as intended.
+- Unit and description are declared properly.
+- Tag keys match an allowlist.
+- No tags like `traceId`, `orderId`, or `customerId` are present.
+- Tag values belong to bounded categories.
 
-Với Timer, ghi một duration xác định:
+For Timers, record a fixed duration:
 
 ~~~java
 Timer timer = registry.timer(
@@ -135,17 +135,17 @@ assertThat(timer.count()).isEqualTo(1);
 assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isEqualTo(25.0);
 ~~~
 
-Không assert thời gian thực thi bằng một ngưỡng quá chặt trong unit test. Hãy ghi duration cố định như ví dụ để test semantics; hiệu năng thật cần benchmark hoặc performance test riêng.
+Do not assert execution times with overly tight thresholds in unit tests. Record a deterministic duration as shown to test semantics; real performance needs dedicated benchmarks or performance tests.
 
-## 4. Kiểm thử Observation bằng TestObservationRegistry
+## 4. Testing Observations with TestObservationRegistry
 
-Micrometer Observation cung cấp một abstraction chung cho instrumentation. Một observation có thể được xử lý bởi handlers để tạo metrics, spans hoặc log correlation.
+Micrometer Observation provides a unified abstraction for instrumentation. A single observation can be handled by handlers to produce metrics, spans, or log correlation.
 
-`TestObservationRegistry` thuộc module test của Micrometer Observation, phù hợp xác nhận observation name và key-values mà instrumentation phát ra.
+`TestObservationRegistry` belongs to Micrometer Observation's test module and is suited for verifying the observation names and key-values emitted by instrumentation.
 
-### 4.1. Dependency test
+### 4.1. Test Dependency
 
-Với Gradle:
+With Gradle:
 
 ~~~kotlin
 dependencies {
@@ -153,9 +153,9 @@ dependencies {
 }
 ~~~
 
-Hãy dùng version được quản lý bởi Spring Boot/Micrometer BOM của dự án để tránh lệch phiên bản giữa `micrometer-observation` và test module.
+Use the version managed by your project's Spring Boot/Micrometer BOM to avoid version mismatches between `micrometer-observation` and the test module.
 
-### 4.2. Test một observation
+### 4.2. Testing an Observation
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -174,7 +174,7 @@ class ModuleObservationTest {
             .lowCardinalityKeyValue("module.identifier", "payment")
             .lowCardinalityKeyValue("module.invocation-type", "BEAN")
             .observe(() -> {
-                // Thực hiện operation được instrument.
+                // Execute the instrumented operation.
             });
 
         TestObservationRegistryAssert.assertThat(registry)
@@ -186,19 +186,19 @@ class ModuleObservationTest {
 }
 ~~~
 
-Đây là ví dụ kiểm tra một observation do ứng dụng tạo. Tên observation và convention trong ứng dụng thực tế cần khớp với instrumentation đang dùng. Với Spring Modulith, không tự giả định tên observation nếu chưa xác nhận phiên bản và output thực tế.
+This example tests an application-created observation. Observation names and conventions in a real application must match the active instrumentation. With Spring Modulith, do not assume observation names without verifying the version and actual output.
 
-### 4.3. Phân biệt low-cardinality và high-cardinality values
+### 4.3. Distinguishing Low-Cardinality and High-Cardinality Values
 
-Low-cardinality key-value có thể được dùng làm dimension cho metrics. High-cardinality key-value phù hợp hơn cho trace/span, chẳng hạn ID của một request hoặc entity. Không chuyển high-cardinality field thành metric tag chỉ vì nó xuất hiện trong observation context.
+Low-cardinality key-values can serve as metric dimensions. High-cardinality key-values are better suited for traces/spans, such as a request or entity ID. Never turn a high-cardinality field into a metric tag simply because it appears in the observation context.
 
-Nếu convention thay đổi, test nên assert các key quan trọng mà dashboard/alert phụ thuộc, thay vì snapshot mọi key nội bộ của framework. Cách này giữ test có giá trị mà không khóa ứng dụng vào implementation detail.
+If conventions evolve, tests should assert the critical keys relied upon by dashboards/alerts rather than snapshotting every internal framework key. This keeps tests valuable without locking the application to implementation details.
 
-## 5. Kiểm thử span bằng InMemorySpanExporter
+## 5. Testing Spans with InMemorySpanExporter
 
-Đối với tracing, một exporter trong bộ nhớ có thể thu thập các span đã kết thúc để test kiểm tra nội dung mà không cần collector.
+For tracing, an in-memory exporter can collect finished spans so tests inspect their contents without needing a collector.
 
-### 5.1. Dependency test
+### 5.1. Test Dependencies
 
 ~~~kotlin
 dependencies {
@@ -207,9 +207,9 @@ dependencies {
 }
 ~~~
 
-Dùng version OpenTelemetry được quản lý thống nhất với bridge/exporter của ứng dụng. Tránh kéo một phiên bản SDK khác vào test classpath.
+Use the OpenTelemetry version managed consistently with your application's bridge/exporter. Avoid pulling a mismatched SDK version onto the test classpath.
 
-### 5.2. Tạo tracer provider với exporter trong bộ nhớ
+### 5.2. Creating a Tracer Provider with an In-Memory Exporter
 
 ~~~java
 import io.opentelemetry.api.common.AttributeKey;
@@ -271,11 +271,11 @@ class ModuleSpanExportTest {
 }
 ~~~
 
-Test này chứng minh SDK gọi exporter và span có metadata mong đợi. Nó tạo span trực tiếp bằng OpenTelemetry API, nên chưa chứng minh Spring Modulith tự động tạo đúng module-entry span. Để kiểm tra auto-instrumentation, cần chạy lời gọi module qua Spring application context và thu span từ chính tracer provider mà Micrometer Tracing đang sử dụng.
+This test proves that the SDK invokes the exporter and the span carries the expected metadata. Because it creates the span directly via the OpenTelemetry API, it does not yet prove Spring Modulith automatically creates the right module-entry span. To test auto-instrumentation, execute module calls through the Spring application context and collect spans from the actual tracer provider used by Micrometer Tracing.
 
-### 5.3. Fake exporter tự ghi nhận SpanData
+### 5.3. Fake Exporter Recording SpanData
 
-Nếu muốn kiểm soát assertions hoặc mô phỏng exporter nhận span, có thể viết exporter giả triển khai `SpanExporter`:
+If you want custom control over assertions or to simulate an exporter receiving spans, you can write a fake exporter implementing `SpanExporter`:
 
 ~~~java
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -311,27 +311,27 @@ final class RecordingSpanExporter implements SpanExporter {
 }
 ~~~
 
-Đây là implementation tối thiểu của exporter giả theo API OpenTelemetry SDK; cần dùng đúng phiên bản SDK trong dự án. `RecordingSpanExporter` chỉ ghi nhận dữ liệu trong process, không gửi OTLP qua mạng.
+This is a minimal fake exporter implementation per the OpenTelemetry SDK API; match the SDK version used in your project. `RecordingSpanExporter` only records data in-process and does not send OTLP over the network.
 
-### 5.4. Những điều nên assert trên SpanData
+### 5.4. What to Assert on SpanData
 
-- Span name và kind có đúng convention cần hỗ trợ không?
-- Resource có `service.name` và `service.version` như mong đợi không?
-- Module identifier và invocation type có mặt không?
-- Status ERROR có được đặt khi operation thất bại không?
-- Exception event có được ghi nếu chính sách instrumentation yêu cầu không?
-- Trace ID và parent span có được giữ qua async boundary không?
-- Không có payload, secret hoặc ID nhạy cảm không được phép.
+- Do span name and kind match the supported convention?
+- Does the resource contain `service.name` and `service.version` as expected?
+- Are module identifier and invocation type present?
+- Is ERROR status set when an operation fails?
+- Is an exception event recorded if instrumentation policy requires it?
+- Are trace ID and parent span preserved across async boundaries?
+- Are unauthorized payloads, secrets, or sensitive IDs absent?
 
-Không assert mọi attribute do SDK tự thêm. Chỉ khóa những field thuộc telemetry contract mà consumer phụ thuộc.
+Do not assert every attribute added automatically by the SDK. Lock down only the fields belonging to the telemetry contract relied upon by consumers.
 
-## 6. Kiểm thử Spring Modulith event metrics
+## 6. Testing Spring Modulith Event Metrics
 
-Spring Modulith Insight/observability integration có thể đăng ký meter cho event publication. Trong integration test, nên kiểm tra meter được tạo khi event được publish và kiểm tra riêng listener outcome.
+Spring Modulith Insight/observability integration can register meters for event publications. In integration tests, verify that meters are created when events are published and test listener outcomes separately.
 
-### 6.1. Kiểm tra meter trong Spring context
+### 6.1. Checking Meters in the Spring Context
 
-Ví dụ kiểm tra sự tồn tại của meter tổng hợp sau khi publish event:
+Example checking for the existence of the aggregate meter after publishing an event:
 
 ~~~java
 @SpringBootTest
@@ -357,11 +357,11 @@ class ModulithEventMetricsIntegrationTest {
 }
 ~~~
 
-Ví dụ giả định ứng dụng có event `OrderPlaced` và Insight Starter tương thích đã được cấu hình. Metric name và tags cần được xác nhận từ Actuator `/metrics` hoặc registry của phiên bản đang dùng. Nếu meter được tạo theo event type hoặc chỉ sau một điều kiện cụ thể, điều chỉnh test theo semantics thực tế.
+This example assumes the application has an `OrderPlaced` event and a compatible Insight starter configured. Metric names and tags must be verified against Actuator `/metrics` or the registry of your active version. If meters are created per event type or only under specific conditions, adjust the test to match real semantics.
 
-### 6.2. Kiểm tra tags mà không khóa vào tag order
+### 6.2. Checking Tags Without Locking Into Tag Order
 
-Không nên assert thứ tự tags. Hãy kiểm tra key/value theo `Meter.Id`:
+Do not assert tag ordering. Inspect keys/values on `Meter.Id`:
 
 ~~~java
 List<Meter.Id> ids = registry.getMeters().stream()
@@ -376,28 +376,28 @@ assertThat(ids).anySatisfy(id -> {
 });
 ~~~
 
-Tên tag `module` trong ví dụ phải được xác nhận ở version Spring Modulith/registry thực tế. Nếu convention upstream đổi, cập nhật test và consumer theo migration có kiểm soát.
+The `module` tag name in this example must be confirmed against your actual Spring Modulith/registry version. If upstream conventions change, update tests and consumers via controlled migration.
 
-### 6.3. Publication metric không thay listener test
+### 6.3. Publication Metrics Do Not Replace Listener Tests
 
-Counter event publication chỉ cho biết event được publish theo instrumentation. Nó không chứng minh listener hoàn tất. Hãy kiểm tra listener bằng một fake collaborator:
+The event publication counter only indicates that an event was published per instrumentation. It does not prove a listener completed. Test the listener using a fake collaborator:
 
 ~~~java
 @Test
 void listenerInvokesNotificationPort() {
-    // Publish OrderPlaced qua ApplicationEventPublisher trong test context.
-    // Chờ listener async hoàn tất theo cơ chế đồng bộ hóa của test.
-    // Assert fakeNotificationSender đã nhận đúng order ID.
+    // Publish OrderPlaced via ApplicationEventPublisher in the test context.
+    // Wait for async listener completion using the test's synchronization mechanism.
+    // Assert fakeNotificationSender received the expected order ID.
 }
 ~~~
 
-Đây là skeleton vì cách chờ phụ thuộc executor và transaction configuration. Tránh dùng `Thread.sleep()` cố định; dùng latch, Awaitility hoặc test hook có timeout để đồng bộ hóa. Nếu listener dùng `@ApplicationModuleListener`, kiểm tra cả transaction boundary và publication registry khi test recovery.
+This is a skeleton because how you wait depends on executor and transaction configuration. Avoid fixed `Thread.sleep()` calls; use a latch, Awaitility, or a test hook with a timeout to synchronize. If the listener uses `@ApplicationModuleListener`, test transaction boundaries and the publication registry as well when testing recovery.
 
-## 7. Kiểm thử module-entry observations trong Spring context
+## 7. Testing Module-Entry Observations in the Spring Context
 
-Unit test với `TestObservationRegistry` xác nhận convention do component tạo. Để xác nhận Spring Modulith thực sự instrument module boundary, cần một integration test gọi bean public qua Spring context.
+Unit tests with `TestObservationRegistry` verify the convention produced by a component. To confirm Spring Modulith actually instruments module boundaries, write an integration test invoking a public bean through the Spring context.
 
-### 7.1. Cấu trúc integration test
+### 7.1. Integration Test Structure
 
 ~~~java
 @SpringBootTest
@@ -410,30 +410,30 @@ class ModuleEntryObservationIntegrationTest {
     void invokesPublicModuleApi() {
         orders.placeOrder(new PlaceOrderCommand(/* test data */));
 
-        // Thu observation/span từ registry hoặc test exporter
-        // được cấu hình trong Spring context.
-        // Assert module identifier và invocation type của span.
+        // Collect observations/spans from the registry or test exporter
+        // configured in the Spring context.
+        // Assert the span's module identifier and invocation type.
     }
 }
 ~~~
 
-Đây là skeleton: `OrderApplicationService`, command và test exporter là thành phần của ứng dụng. Test cần gọi qua Spring-managed bean/proxy; gọi trực tiếp constructor hoặc self-invocation có thể bỏ qua instrumentation ở module boundary.
+This is a skeleton: `OrderApplicationService`, the command, and the test exporter belong to your application. The test must invoke through a Spring-managed bean/proxy; direct constructor calls or self-invocation can bypass module boundary instrumentation.
 
-### 7.2. Đừng giả định mọi method đều tạo module span
+### 7.2. Do Not Assume Every Method Creates a Module Span
 
-Spring Modulith quan sát điểm vào phù hợp của module. Một helper method private hoặc lời gọi nội bộ trong cùng bean không nhất thiết tạo một module-entry span mới. Hãy thiết kế test theo public module API và invocation type mà framework hỗ trợ.
+Spring Modulith observes appropriate module entry points. A private helper method or an internal call within the same bean does not necessarily create a new module-entry span. Design tests around public module APIs and invocation types supported by the framework.
 
-### 7.3. Test với ObservationRegistry trong ứng dụng
+### 7.3. Testing with ObservationRegistry in the Application
 
-Nếu cần thu observations thay vì spans, cấu hình test context dùng `TestObservationRegistry` hoặc một custom `ObservationHandler` ghi lại observations. Cần bảo đảm chính `ObservationRegistry` đó được dùng bởi auto-configuration Spring Modulith trong test; tạo một registry độc lập rồi assert nó sẽ không thấy observation phát từ application context.
+If you need to collect observations instead of spans, configure the test context to use `TestObservationRegistry` or a custom `ObservationHandler` that records observations. Ensure that exact `ObservationRegistry` is the one used by Spring Modulith auto-configuration in tests; creating a separate registry and asserting against it will miss observations emitted from the application context.
 
-Với Spring Boot, observability có thể bị giảm/tắt trong một số test slice hoặc cấu hình test. Kiểm tra behavior của phiên bản Boot đang dùng và bật observability test auto-configuration phù hợp trước khi kết luận instrumentation bị lỗi.
+With Spring Boot, observability may be reduced/disabled in certain test slices or test configurations. Check your Boot version's behavior and enable the appropriate observability test auto-configuration before concluding instrumentation is broken.
 
-## 8. Kiểm thử Actuator metrics endpoint
+## 8. Testing Actuator Metrics Endpoints
 
-Registry test xác nhận meter tồn tại trong process. Dashboard và Prometheus lại đọc dữ liệu qua exposition endpoint. Vì vậy, nên có một integration test xác nhận metric được export với tên và labels đúng.
+Registry tests confirm meters exist in-process. Dashboards and Prometheus, however, read data through exposition endpoints. Therefore, include an integration test confirming metrics are exported with the right names and labels.
 
-### 8.1. Test endpoint bằng MockMvc
+### 8.1. Testing the Endpoint with MockMvc
 
 ~~~java
 @SpringBootTest
@@ -454,49 +454,49 @@ class PrometheusEndpointTest {
 }
 ~~~
 
-Test này giả định endpoint Prometheus được expose và custom meter đã được đăng ký. Có thể kích hoạt operation trước khi gọi endpoint để bảo đảm meter được tạo. Tên trong exposition thường được registry chuẩn hóa, vì vậy hãy xác nhận output thực tế thay vì chỉ đoán cách đổi dấu chấm.
+This test assumes the Prometheus endpoint is exposed and the custom meter has already been registered. You can trigger the operation before calling the endpoint to ensure the meter is created. Exposition names are usually normalized by the registry, so verify real output rather than guessing dot conversions.
 
-Nếu ứng dụng dùng management port riêng, MockMvc có thể không đại diện đầy đủ cho network path của management server. Khi đó dùng test HTTP client phù hợp với cấu hình ứng dụng.
+If the application uses a separate management port, MockMvc may not fully represent the management server's network path. In that case, use an HTTP test client matching your application configuration.
 
-### 8.2. Kiểm tra endpoint health và modulith
+### 8.2. Checking Health and Modulith Endpoints
 
-Không cần test mọi Actuator endpoint trong mọi module. Chọn các endpoint là contract vận hành:
+You do not need to test every Actuator endpoint in every module. Choose endpoints that serve as operational contracts:
 
-- `/actuator/health`: health status được expose theo chính sách.
-- `/actuator/prometheus`: metrics cần thiết xuất hiện.
-- `/actuator/modulith`: module information có thể truy cập trong môi trường được phép.
+- `/actuator/health`: health status is exposed according to policy.
+- `/actuator/prometheus`: required metrics appear.
+- `/actuator/modulith`: module information is accessible in authorized environments.
 
-Test cả trường hợp unauthorized/forbidden nếu endpoint được bảo vệ. Một endpoint trả 401 vì security policy có thể là hành vi đúng; không coi nó là lỗi exporter.
+Test unauthorized/forbidden cases too if endpoints are secured. An endpoint returning 401 due to security policy may be correct behavior; do not treat it as an exporter bug.
 
-### 8.3. Kiểm tra schema, không snapshot toàn bộ output
+### 8.3. Checking Schema Instead of Snapshotting Entire Output
 
-Prometheus exposition có thể thêm meter hoặc đổi thứ tự dòng. Thay vì so sánh toàn bộ response như snapshot cứng, hãy kiểm tra:
+Prometheus exposition can add meters or reorder lines. Instead of comparing the entire response as a rigid snapshot, verify:
 
-- Metric name quan trọng tồn tại.
-- Type/comment nếu contract yêu cầu.
-- Label keys/values cần thiết.
-- Giá trị tăng sau thao tác test.
-- Không có label cardinality cao hoặc dữ liệu nhạy cảm.
+- Important metric names exist.
+- Types/comments if required by contract.
+- Required label keys/values.
+- Values increment after test actions.
+- Absence of high-cardinality labels or sensitive data.
 
-Điều này giảm false positive khi framework thêm meter nội bộ.
+This reduces false positives when the framework adds internal meters.
 
-## 9. Kiểm thử transport với fake OTLP receiver
+## 9. Testing Transport with a Fake OTLP Receiver
 
-In-memory exporter kiểm tra span trước network. Nếu cần xác nhận OTLP exporter thực sự gửi request tới endpoint, dựng một receiver giả hoặc collector test trong môi trường integration.
+In-memory exporters verify spans before hitting the network. If you need to confirm the OTLP exporter actually sends requests to an endpoint, spin up a fake receiver or test collector in an integration environment.
 
-### 9.1. Khi nào cần fake receiver?
+### 9.1. When Do You Need a Fake Receiver?
 
-Fake receiver hữu ích khi cần kiểm tra:
+A fake receiver is helpful when you need to test:
 
-- Endpoint URL và protocol đúng (OTLP/gRPC hoặc OTLP/HTTP).
-- Request được gửi tới đúng path/port.
-- TLS, headers hoặc authentication metadata được cấu hình.
-- Batch export xảy ra sau flush/shutdown.
-- Exporter phản ứng đúng với HTTP error hoặc receiver unavailable.
+- Correct endpoint URL and protocol (OTLP/gRPC or OTLP/HTTP).
+- Requests go to the right path/port.
+- TLS, headers, or authentication metadata are configured.
+- Batch exports occur after flush/shutdown.
+- Exporter reacts appropriately to HTTP errors or unavailable receivers.
 
-Không cần fake receiver cho mọi unit test. Dùng nó cho cấu hình export quan trọng và các thay đổi có thể làm hỏng transport.
+You do not need a fake receiver for every unit test. Use it for critical export configurations and changes that could break transport.
 
-### 9.2. Mô hình test
+### 9.2. Test Model
 
 ~~~mermaid
 sequenceDiagram
@@ -513,30 +513,30 @@ sequenceDiagram
     F-->>T: request and decoded spans
 ~~~
 
-Có thể dùng MockWebServer/WireMock hoặc OpenTelemetry Collector chạy trong test container. Với OTLP/HTTP, receiver phải hiểu đúng content type và protobuf/JSON encoding mà exporter gửi. Với OTLP/gRPC, dùng server gRPC giả hoặc collector thật trong container test.
+You can use MockWebServer/WireMock or an OpenTelemetry Collector running in a test container. With OTLP/HTTP, the receiver must handle the content type and protobuf/JSON encoding sent by the exporter. With OTLP/gRPC, use a fake gRPC server or a real collector inside a test container.
 
-### 9.3. Những điều cần assert
+### 9.3. What to Assert
 
-- Request tới đúng endpoint/path.
-- Payload chứa span dự kiến, trace ID và attributes cần thiết.
-- Resource attributes có service identity.
-- Exporter flush hoàn tất trước khi test kết thúc.
-- Receiver trả response thành công.
-- Khi receiver lỗi, ứng dụng/exporter ghi nhận failure theo behavior đã cấu hình.
+- Request hits the right endpoint/path.
+- Payload contains expected spans, trace IDs, and required attributes.
+- Resource attributes carry service identity.
+- Exporter flush completes before the test ends.
+- Receiver returns a success response.
+- When the receiver returns errors, the application/exporter handles failures per configured behavior.
 
-Không chỉ assert HTTP request được gửi. Một request có thể tới receiver nhưng payload rỗng, thiếu span hoặc không decode được.
+Do not assert only that an HTTP request was sent. A request can reach the receiver with an empty payload, missing spans, or undecodable data.
 
-### 9.4. Giới hạn của fake receiver
+### 9.4. Limitations of Fake Receivers
 
-Fake receiver không mô phỏng đầy đủ batching, backpressure, tail sampling, queue persistence hoặc khả năng chịu tải của production collector. Những đặc tính đó cần test riêng với collector/backend tương thích, thường trong staging hoặc performance environment.
+Fake receivers do not fully simulate batching, backpressure, tail sampling, queue persistence, or load resilience of a production collector. Those characteristics require dedicated testing against a compatible collector/backend, typically in staging or performance environments.
 
-## 10. Kiểm thử context propagation cho async listener
+## 10. Testing Context Propagation for Async Listeners
 
-Spring Modulith có thể xử lý event qua listener bất đồng bộ. Khi task chuyển sang executor thread khác, thread-local context như observation scope, trace context hoặc MDC có thể bị mất nếu executor không truyền context.
+Spring Modulith can process events through asynchronous listeners. When a task moves to another executor thread, thread-local context such as observation scope, trace context, or MDC can be lost if the executor does not propagate context.
 
-### 10.1. Cấu hình executor có context propagation
+### 10.1. Configuring an Executor with Context Propagation
 
-Trong Spring Framework, có thể dùng `ContextPropagatingTaskDecorator` cho executor phù hợp:
+In Spring Framework, you can use `ContextPropagatingTaskDecorator` on the appropriate executor:
 
 ~~~java
 @Bean
@@ -552,42 +552,42 @@ ThreadPoolTaskExecutor applicationTaskExecutor() {
 }
 ~~~
 
-Đây là cấu hình minh họa. Cần xác nhận listener thực sự dùng executor này; việc khai báo bean không tự bảo đảm mọi asynchronous listener dùng nó. Một số phiên bản hoặc cấu hình Spring Modulith có cơ chế executor riêng.
+This is an illustrative configuration. Confirm that listeners actually use this executor; declaring the bean does not automatically guarantee every asynchronous listener uses it. Some Spring Modulith versions or configurations have dedicated executor mechanisms.
 
-### 10.2. Kiểm tra parent-child relationship
+### 10.2. Checking Parent-Child Relationships
 
-Test nên tạo một operation có parent span, thực hiện công việc async qua executor và thu spans bằng exporter giả. Sau đó kiểm tra:
+Tests should start an operation with a parent span, run async work via the executor, and collect spans with a fake exporter. Then verify:
 
-- Listener span có được export không?
-- Span có trace ID giống parent không?
-- Parent span ID của listener có trỏ tới span dự kiến không, hoặc có link phù hợp theo semantics của message processing?
-- Module attributes và invocation type vẫn tồn tại?
-- Scope được đóng sau khi task kết thúc, tránh rò context sang task tiếp theo?
+- Was the listener span exported?
+- Does the span share the parent's trace ID?
+- Does the listener's parent span ID point to the expected span, or is there an appropriate link per message-processing semantics?
+- Are module attributes and invocation type still present?
+- Is the scope closed after the task finishes, preventing context leaks to the next task?
 
-Với message broker hoặc process boundary, không kỳ vọng thread-local context tự truyền qua mạng. Cần inject trace context vào message headers ở producer và extract ở consumer; test phải xác nhận header propagation riêng.
+Across message brokers or process boundaries, do not expect thread-local context to travel over the network automatically. Trace context must be injected into message headers on the producer and extracted on the consumer; tests must verify header propagation explicitly.
 
-### 10.3. Tránh test chỉ dựa trên log text
+### 10.3. Avoid Tests Based Solely on Log Text
 
-Log MDC là một cách quan sát correlation, nhưng test span parent/child trực tiếp đáng tin cậy hơn để xác nhận trace continuity. Có thể thêm test log để kiểm tra traceId/spanId xuất hiện trong structured log, nhưng không dùng regex log làm bằng chứng duy nhất về quan hệ trace.
+Log MDC is one way to observe correlation, but asserting span parent/child relationships directly is more reliable for confirming trace continuity. You can add log tests verifying traceId/spanId appear in structured logs, but never use log regexes as the sole proof of trace relationships.
 
-## 11. Test failure và exporter behavior
+## 11. Testing Failures and Exporter Behavior
 
-Một fake exporter có thể mô phỏng nhiều kết quả để kiểm tra cách instrumentation ứng xử.
+A fake exporter can simulate various outcomes to check how instrumentation behaves.
 
-| Kịch bản | Cách mô phỏng | Điều cần xác nhận |
+| Scenario | How to simulate | What to verify |
 | --- | --- | --- |
-| Export thành công | In-memory/recording exporter trả success. | Span được thu thập đúng một lần. |
-| Export lỗi | Fake exporter trả failure result. | Lỗi được ghi nhận theo SDK/bridge; test không nhầm với span không được tạo. |
-| Exporter shutdown | Đóng provider sau khi kết thúc span. | Flush/shutdown được gọi và test không bỏ mất span do kết thúc quá sớm. |
-| Collector unavailable | Fake receiver trả lỗi hoặc không lắng nghe. | Retry/timeout và logging theo cấu hình thực tế. |
-| Payload không hợp lệ | Receiver test từ chối request. | Lỗi protocol/schema được quan sát, không bị coi là success. |
-| Sampling loại trace | Dùng sampler có tỷ lệ loại rõ ràng. | Test phân biệt intentional drop với export failure. |
+| Export succeeds | In-memory/recording exporter returns success. | Span is collected exactly once. |
+| Export fails | Fake exporter returns a failure result. | Error is recorded per SDK/bridge; test does not confuse with an uncreated span. |
+| Exporter shutdown | Close provider after finishing spans. | Flush/shutdown is called and test does not drop spans by exiting too early. |
+| Collector unavailable | Fake receiver returns error or does not listen. | Retry/timeout and logging match real configuration. |
+| Invalid payload | Test receiver rejects the request. | Protocol/schema errors are observed rather than treated as success. |
+| Sampling drops trace | Use a sampler with an explicit drop rate. | Test distinguishes intentional drops from export failures. |
 
-Không giả định OpenTelemetry SDK retry mọi lỗi theo cùng cách. Behavior phụ thuộc span processor, exporter, retry layer và bridge. Nếu cần test retry, đặt retry ở lớp có contract cụ thể và kiểm tra chính sách của lớp đó.
+Do not assume the OpenTelemetry SDK retries all errors the same way. Behavior depends on span processors, exporters, retry layers, and bridges. If retry needs testing, place retries in a layer with an explicit contract and test that layer's policy.
 
-### 11.1. Fake exporter trả failure
+### 11.1. Fake Exporter Returning Failure
 
-Một exporter giả có thể trả failure result để kiểm tra nhánh lỗi:
+A fake exporter can return a failure result to test the error branch:
 
 ~~~java
 import io.opentelemetry.sdk.common.CompletableResultCode;
@@ -614,178 +614,178 @@ final class FailingSpanExporter implements SpanExporter {
 }
 ~~~
 
-Test với exporter này nên xác nhận lỗi được ghi nhận ở đúng tầng (SDK/exporter/bridge) và không khẳng định span đã tới backend. Không viết test giả định retry nếu processor đang dùng không retry.
+Tests with this exporter should confirm that errors are handled at the proper layer (SDK/exporter/bridge) without claiming spans reached a backend. Do not write tests assuming retries if the active processor does not retry.
 
-### 11.2. Sampling và exporter là hai điểm quyết định khác nhau
+### 11.2. Sampling and Exporting Are Two Separate Decision Points
 
-Nếu sampler trả DROP, exporter có thể không nhận span nào. Nếu sampler trả RECORD_AND_SAMPLE nhưng exporter thất bại, span được tạo nhưng không gửi thành công. Test cần quan sát cả sampling decision và exporter invocation để phân biệt hai trường hợp.
+If the sampler returns DROP, the exporter may receive zero spans. If the sampler returns RECORD_AND_SAMPLE while the exporter fails, the span is created but fails to ship. Tests must observe both the sampling decision and exporter invocations to distinguish the two cases.
 
-## 12. Cô lập test và tránh flaky tests
+## 12. Isolating Tests and Avoiding Flaky Tests
 
-Telemetry thường dùng registry, executor và context có vòng đời dài. Nếu test dùng chung state, kết quả có thể phụ thuộc thứ tự chạy.
+Telemetry often involves long-lived registries, executors, and contexts. If tests share mutable state, outcomes can depend on execution order.
 
-### 12.1. Tạo registry mới cho mỗi test
+### 12.1. Creating a Fresh Registry per Test
 
-- Dùng registry riêng cho mỗi unit test.
-- Đóng registry sau khi test kết thúc.
-- Không giữ static MeterRegistry hoặc exporter có state dùng chung giữa test.
-- Reset exporter và fake receiver khi tái sử dụng fixture.
-- Không assert counter value nếu test khác có thể ghi cùng registry.
+- Use a dedicated registry for each unit test.
+- Close the registry after the test completes.
+- Never hold static MeterRegistries or stateful exporters shared across tests.
+- Reset exporters and fake receivers when reusing fixtures.
+- Do not assert absolute counter values if another test can write to the same registry.
 
-### 12.2. Đóng tracer provider và exporter
+### 12.2. Closing Tracer Providers and Exporters
 
-Provider cần được flush/close khi test kết thúc để span được chuyển tới exporter trước khi assertions chạy. Với batch processor, có thể cần gọi force flush hoặc chờ completion có timeout; với simple processor, export thường đồng bộ hơn nhưng vẫn nên quản lý lifecycle.
+Providers must be flushed/closed when tests end so spans reach exporters before assertions run. With batch processors, you may need to call force flush or wait for completion with a timeout; with simple processors, export is more synchronous but lifecycle should still be managed.
 
-Không để thread hoặc exporter tồn tại qua nhiều test class. Điều này có thể làm test suite treo hoặc tạo span thừa.
+Do not leave threads or exporters alive across multiple test classes. That can hang the test suite or produce stray spans.
 
-### 12.3. Không dùng Thread.sleep cố định
+### 12.3. Avoid Fixed Thread.sleep Calls
 
-Async listener, batch exporter và collector có độ trễ biến động. Dùng:
+Async listeners, batch exporters, and collectors have variable latency. Use:
 
-- CountDownLatch hoặc CompletableFuture với timeout.
-- Awaitility để chờ điều kiện cụ thể.
-- Test hook để biết listener đã hoàn tất.
-- Flush API khi cần đồng bộ exporter.
+- CountDownLatch or CompletableFuture with a timeout.
+- Awaitility to wait for specific conditions.
+- Test hooks indicating listener completion.
+- Flush APIs when synchronizing exporters.
 
-Nếu điều kiện không đạt trước timeout, test nên fail với thông tin hữu ích thay vì tăng sleep đến một giá trị tùy ý.
+If a condition is not met before timeout, the test should fail with helpful diagnostics instead of bumping sleep durations to arbitrary values.
 
-### 12.4. Dùng Clock cố định cho timestamp
+### 12.4. Using a Fixed Clock for Timestamps
 
-Khi test event metadata hoặc log timestamp, inject Clock và dùng `Clock.fixed` để không phụ thuộc thời gian máy chạy CI. Với duration, ghi một Duration cố định vào Timer; không so sánh elapsed time thực của test bằng ngưỡng quá nhỏ.
+When testing event metadata or log timestamps, inject Clock and use `Clock.fixed` so tests do not depend on CI machine wall-clock time. For durations, record a fixed Duration into Timers; do not compare real elapsed test time against overly tight thresholds.
 
-## 13. Ma trận kiểm thử đề xuất
+## 13. Recommended Testing Matrix
 
 | Contract | Unit test | Spring integration | Export/transport |
 | --- | --- | --- | --- |
-| Metric name/type/tags | `SimpleMeterRegistry` | Kiểm tra MeterRegistry trong context | Kiểm tra exposition `/actuator/prometheus` |
-| Observation name/convention | `TestObservationRegistry` | Thu observation từ app registry | Không cần network nếu chỉ kiểm tra convention |
-| Module-entry span | Test span convention riêng | Gọi public module API qua Spring context | In-memory exporter hoặc fake OTLP receiver |
-| Event publication metric | Kiểm tra custom meter | Publish event và kiểm tra Modulith meter | Kiểm tra Prometheus exposition |
-| Listener outcome | Test listener/collaborator | Publish event, chờ listener và kiểm tra side effect | Không cần exporter trừ khi test trace |
-| Trace propagation | Test context API | Async listener với executor thật trong test context | Thu parent/child spans từ exporter |
-| OTLP transport | Không phù hợp | App context với exporter test | Fake receiver/collector test |
-| Log correlation | Test formatter/encoder | Ghi log qua app context | Log appender/agent/backend test khi cần |
+| Metric name/type/tags | `SimpleMeterRegistry` | Check MeterRegistry in context | Check `/actuator/prometheus` exposition |
+| Observation name/convention | `TestObservationRegistry` | Collect observations from app registry | No network needed if checking convention only |
+| Module-entry span | Test span convention separately | Call public module API via Spring context | In-memory exporter or fake OTLP receiver |
+| Event publication metric | Check custom meter | Publish event and check Modulith meter | Check Prometheus exposition |
+| Listener outcome | Test listener/collaborator | Publish event, wait for listener, and check side effects | No exporter needed unless testing traces |
+| Trace propagation | Test context API | Async listener with real executor in test context | Collect parent/child spans from exporter |
+| OTLP transport | Not suitable | App context with test exporter | Fake receiver/test collector |
+| Log correlation | Test formatter/encoder | Write logs through app context | Log appender/agent/backend test when needed |
 
-Không cần thực hiện mọi ô trong mọi pull request. Chọn test theo phần schema hoặc pipeline bị thay đổi; giữ ít nhất một integration test cho những điểm auto-configuration quan trọng.
+You do not need to run every cell on every pull request. Pick tests matching the altered schema or pipeline segment; keep at least one integration test for critical auto-configuration points.
 
-## 14. Những lỗi thường gặp khi test telemetry
+## 14. Common Mistakes When Testing Telemetry
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Counter luôn bằng 0 | Test query sai tag, dùng registry khác với component hoặc code chưa gọi instrumentation. | Dùng cùng registry instance; kiểm tra meter IDs và gọi operation trước assertion. |
-| Meter không xuất hiện trong Spring test | Auto-configuration không bật, registry không được tạo hoặc test slice loại dependency. | Kiểm tra application context và dependency; dùng integration test đầy đủ khi cần. |
-| TestObservationRegistry không thấy observation | Component đang dùng ObservationRegistry khác. | Inject cùng registry vào component và test; không tạo registry độc lập. |
-| Không có span trong InMemorySpanExporter | Span chưa end, sampler drop, provider khác đang được dùng hoặc processor chưa flush. | Kiểm tra sampling, tracer provider, span lifecycle và flush. |
-| Test thấy span nhưng thiếu module attributes | Test tạo span thủ công thay vì đi qua module instrumentation. | Gọi public module API qua Spring context và kiểm tra auto-instrumentation. |
-| Span parent ID bị mất ở listener async | Executor không propagate context hoặc message headers không được inject/extract. | Kiểm tra task decorator và propagation tại boundary. |
-| Prometheus endpoint trả 404 | Endpoint chưa expose hoặc thiếu registry dependency. | Kiểm tra Actuator, registry và management exposure config. |
-| Metric test qua nhưng endpoint không có metric | Registry có meter nhưng exporter filter/endpoint không xuất nó. | Kiểm tra naming convention, filters và exposition output. |
-| Test chạy đơn lẻ pass, chạy cả suite fail | Registry/exporter static hoặc executor dùng chung state. | Tạo fixture riêng, reset và đóng resource sau mỗi test. |
-| Async test lúc pass lúc fail | Dùng sleep cố định hoặc không chờ listener/exporter hoàn tất. | Dùng latch/Awaitility/flush với timeout. |
-| OTLP fake receiver không nhận request | Exporter chưa flush, sai protocol/path/port hoặc sampler không phát span. | Kiểm tra exporter config, sampling, endpoint và shutdown lifecycle. |
-| Export failure test vẫn pass | Test chỉ kiểm tra span được tạo, không quan sát exporter result/error. | Assert failure ở đúng lớp exporter/SDK và không suy ra backend đã nhận. |
+| Counter stays at 0 | Test queries wrong tags, uses a different registry from component, or code never called instrumentation. | Use the same registry instance; check meter IDs and invoke the operation before asserting. |
+| Meter missing in Spring test | Auto-configuration disabled, registry not created, or test slice excluded dependency. | Check application context and dependencies; use a full integration test when needed. |
+| TestObservationRegistry sees no observations | Component uses a different ObservationRegistry. | Inject the same registry into components and tests; do not create a separate registry. |
+| No spans in InMemorySpanExporter | Span not ended, sampler dropped it, different provider used, or processor not flushed. | Check sampling, tracer provider, span lifecycle, and flush. |
+| Test sees spans without module attributes | Test created spans manually instead of going through module instrumentation. | Call public module API via Spring context and verify auto-instrumentation. |
+| Span parent ID lost in async listener | Executor does not propagate context or message headers not injected/extracted. | Check task decorator and boundary propagation. |
+| Prometheus endpoint returns 404 | Endpoint not exposed or registry dependency missing. | Check Actuator, registry, and management exposure config. |
+| Metric test passes but endpoint lacks metric | Registry has meter but exporter filter/endpoint suppresses it. | Check naming conventions, filters, and exposition output. |
+| Test passes alone, fails in full suite | Static registry/exporter or executor shares mutable state. | Create isolated fixtures, reset, and close resources after each test. |
+| Async test passes intermittently | Uses fixed sleep or does not wait for listener/exporter completion. | Use latch/Awaitility/flush with timeout. |
+| Fake OTLP receiver receives no requests | Exporter not flushed, wrong protocol/path/port, or sampler dropped spans. | Check exporter config, sampling, endpoint, and shutdown lifecycle. |
+| Export failure test passes falsely | Test only checks span creation, not exporter result/error. | Assert failures at the right exporter/SDK layer and do not assume backend delivery. |
 
-### 14.1. Đừng mock toàn bộ Micrometer
+### 14.1. Do Not Mock All of Micrometer
 
-Mock MeterRegistry hoặc ObservationRegistry có thể hữu ích cho một unit test rất hẹp, nhưng mock thường không giữ semantics thật của registry, meter identity, tag matching hoặc handler lifecycle. Với contract metric/observation, registry test thật trong bộ nhớ thường mang lại bằng chứng tốt hơn.
+Mocking MeterRegistry or ObservationRegistry may help in a very narrow unit test, yet mocks usually fail to preserve real registry semantics, meter identity, tag matching, or handler lifecycles. For metric/observation contracts, real in-memory test registries provide stronger evidence.
 
-### 14.2. Đừng biến test thành bản sao implementation
+### 14.2. Do Not Turn Tests into Copies of Implementation
 
-Nếu production code đổi cách tạo Counter nhưng metric contract vẫn giữ nguyên, test chỉ nên quan tâm name/type/tags/value. Tránh assert thứ tự gọi method nội bộ hoặc toàn bộ object graph nếu consumer không phụ thuộc.
+If production code changes how a Counter is created while preserving the metric contract, tests should care only about name/type/tags/value. Avoid asserting internal method call order or entire object graphs when consumers do not depend on them.
 
-### 14.3. Không kiểm tra network bằng in-memory exporter
+### 14.3. Do Not Test Networking with an In-Memory Exporter
 
-In-memory exporter chứng minh SDK gọi exporter trong process. Nó không kiểm tra DNS, TLS, OTLP protocol, authentication, collector pipeline hoặc backend ingestion. Khi transport là mục tiêu, dùng fake receiver/collector test.
+An in-memory exporter proves the SDK invokes the exporter in-process. It does not test DNS, TLS, the OTLP protocol, authentication, collector pipelines, or backend ingestion. When transport is the target, use a fake receiver/test collector.
 
-## 15. Checklist trước khi merge
+## 15. Pre-Merge Checklist
 
-1. **Chọn đúng mức test:** unit, Spring integration, endpoint hay transport.
-2. **Metric contract:** name, type, unit, description và tags được kiểm tra.
-3. **Observation contract:** observation name và low-cardinality keys quan trọng được xác nhận.
-4. **Trace contract:** span name, attributes, status, resource và parent/link được kiểm tra.
-5. **Spring Modulith:** module-entry observation được tạo khi gọi public module API.
-6. **Event metrics:** publication meter được đăng ký; listener outcome được test riêng.
-7. **Actuator:** endpoint cần thiết trả dữ liệu đúng và security behavior được kiểm tra.
-8. **Exporter:** in-memory/fake exporter được dùng cho assertions phù hợp.
-9. **Transport:** fake OTLP receiver hoặc collector test được dùng khi thay đổi protocol/config.
-10. **Async context:** trace context được truyền đúng qua executor hoặc message boundary.
-11. **Isolation:** registry, exporter, executor và fake server có lifecycle rõ.
-12. **Determinism:** dùng Clock.fixed, duration cố định và synchronization có timeout.
-13. **Cardinality/privacy:** không phát ID duy nhất hoặc dữ liệu nhạy cảm vào metric labels.
-14. **Consumer:** dashboard/alert queries quan trọng vẫn match schema.
-15. **CI:** test không cần credentials hoặc backend production.
+1. **Choose the right test level:** unit, Spring integration, endpoint, or transport.
+2. **Metric contract:** name, type, unit, description, and tags are verified.
+3. **Observation contract:** observation name and key low-cardinality keys are confirmed.
+4. **Trace contract:** span name, attributes, status, resource, and parent/link are verified.
+5. **Spring Modulith:** module-entry observations are created when invoking public module APIs.
+6. **Event metrics:** publication meters are registered; listener outcomes are tested separately.
+7. **Actuator:** required endpoints return expected data and security behavior is verified.
+8. **Exporter:** in-memory/fake exporters are used for appropriate assertions.
+9. **Transport:** fake OTLP receivers or test collectors are used when protocol/config changes.
+10. **Async context:** trace context propagates properly across executors or message boundaries.
+11. **Isolation:** registries, exporters, executors, and fake servers have explicit lifecycles.
+12. **Determinism:** use Clock.fixed, fixed durations, and synchronization with timeouts.
+13. **Cardinality/privacy:** never emit unique IDs or sensitive data into metric labels.
+14. **Consumers:** critical dashboard/alert queries still match the schema.
+15. **CI:** tests require no production credentials or backends.
 
-## 16. Bài tập thực hành
+## 16. Hands-On Exercises
 
-### Bài 1 — Unit test metric
+### Exercise 1 — Metric Unit Test
 
-Viết component ghi counter số lần gọi module theo module và outcome. Dùng SimpleMeterRegistry để xác nhận metric name, counter value và tags. Thêm một test đảm bảo ID duy nhất không được dùng làm tag.
+Write a component recording a counter of module invocations by module and outcome. Use SimpleMeterRegistry to confirm metric name, counter value, and tags. Add a test ensuring unique IDs are not used as tags.
 
-### Bài 2 — Test Observation convention
+### Exercise 2 — Testing Observation Conventions
 
-Tạo observation cho một operation của module payment. Dùng TestObservationRegistry để kiểm tra observation name, module identifier và invocation type. Thử đổi một key rồi quan sát test phát hiện schema drift.
+Create an observation for an operation in the payment module. Use TestObservationRegistry to verify observation name, module identifier, and invocation type. Temporarily alter a key and observe the test catching schema drift.
 
-### Bài 3 — Test span bằng exporter giả
+### Exercise 3 — Testing Spans with a Fake Exporter
 
-Dùng InMemorySpanExporter để thu span. Assert span name, module identifier, service resource và status ERROR. Sau đó thay sampler để drop span và giải thích vì sao exporter không nhận dữ liệu.
+Use InMemorySpanExporter to capture spans. Assert span name, module identifier, service resource, and ERROR status. Then change the sampler to drop spans and explain why the exporter receives no data.
 
-### Bài 4 — Kiểm thử Spring Modulith event metrics
+### Exercise 4 — Testing Spring Modulith Event Metrics
 
-Publish OrderPlaced trong SpringBootTest. Kiểm tra event publication meter được đăng ký. Làm listener thất bại trong môi trường test và xác nhận publication metric không thể đại diện cho listener completion.
+Publish OrderPlaced in a SpringBootTest. Verify that the event publication meter is registered. Force the listener to fail in the test environment and confirm that publication metrics cannot represent listener completion.
 
-### Bài 5 — Kiểm thử module-entry span
+### Exercise 5 — Testing Module-Entry Spans
 
-Gọi public API của một module qua Spring-managed bean. Thu observations/spans từ registry/exporter của application context. Xác nhận module identifier và invocation type. So sánh với lời gọi trực tiếp constructor để hiểu vì sao proxy boundary quan trọng.
+Call a module's public API through a Spring-managed bean. Collect observations/spans from the application context's registry/exporter. Confirm module identifier and invocation type. Compare with calling a constructor directly to understand why the proxy boundary matters.
 
-### Bài 6 — Test OTLP transport
+### Exercise 6 — Testing OTLP Transport
 
-Khởi động fake OTLP/HTTP receiver hoặc collector test. Gửi một span từ application context, flush exporter và kiểm tra payload được receiver giải mã. Cho receiver trả lỗi để kiểm tra error path.
+Start a fake OTLP/HTTP receiver or test collector. Emit a span from the application context, flush the exporter, and inspect the payload decoded by the receiver. Make the receiver return an error to test the error path.
 
-### Bài 7 — Async context propagation
+### Exercise 7 — Async Context Propagation
 
-Tạo parent span, publish event qua listener async và thu span listener. Kiểm tra trace ID, parent span ID hoặc link theo semantics. Tắt context propagation trong test để quan sát khác biệt.
+Create a parent span, publish an event through an async listener, and capture the listener span. Check trace ID, parent span ID, or link per semantics. Disable context propagation in the test to observe the difference.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Khi nào nên dùng SimpleMeterRegistry?
+**Question 1.** When should you use SimpleMeterRegistry?
 
-**Đáp án:** Khi cần kiểm tra metric trong bộ nhớ như name, type, tags và value mà không cần Prometheus hoặc network exporter.
+**Answer:** When you need to test metrics in memory—such as name, type, tags, and value—without requiring Prometheus or a network exporter.
 
-**Câu 2.** TestObservationRegistry kiểm tra điều gì?
+**Question 2.** What does TestObservationRegistry verify?
 
-**Đáp án:** Nó giúp xác nhận observation được tạo với tên và key-values mong đợi; registry phải là instance thực sự được component sử dụng.
+**Answer:** It verifies that observations are created with the expected names and key-values; the registry must be the actual instance used by the components.
 
-**Câu 3.** InMemorySpanExporter có chứng minh OTLP export hoạt động không?
+**Question 3.** Does InMemorySpanExporter prove OTLP export works?
 
-**Đáp án:** Không. Nó thu span trong process; cần fake OTLP receiver hoặc collector test để kiểm tra transport.
+**Answer:** No. It captures spans in-process; a fake OTLP receiver or test collector is needed to verify transport.
 
-**Câu 4.** Vì sao test module-entry span phải gọi public API qua Spring context?
+**Question 4.** Why must module-entry span tests invoke public APIs through the Spring context?
 
-**Đáp án:** Vì instrumentation của Spring Modulith gắn với module boundary và Spring-managed invocation; gọi trực tiếp object có thể bỏ qua proxy/observation.
+**Answer:** Because Spring Modulith instrumentation is tied to module boundaries and Spring-managed invocations; calling an object directly can bypass proxies and observations.
 
-**Câu 5.** Event publication counter có chứng minh listener thành công không?
+**Question 5.** Does an event publication counter prove a listener succeeded?
 
-**Đáp án:** Không. Cần kiểm tra side effect/outcome của listener và publication state riêng.
+**Answer:** No. You must inspect listener side effects/outcomes and publication state separately.
 
-**Câu 6.** Vì sao không dùng Thread.sleep trong async test?
+**Question 6.** Why avoid Thread.sleep in async tests?
 
-**Đáp án:** Thời gian thực thi biến động; sleep không chứng minh điều kiện đã hoàn tất và tạo flaky test. Dùng latch, Awaitility hoặc flush với timeout.
+**Answer:** Execution times fluctuate; sleeping does not prove completion and produces flaky tests. Use latches, Awaitility, or flush with timeouts.
 
-**Câu 7.** Khi nào cần fake OTLP receiver?
+**Question 7.** When is a fake OTLP receiver needed?
 
-**Đáp án:** Khi cần kiểm tra endpoint, protocol, headers, payload và error behavior của exporter qua network boundary.
+**Answer:** When you need to verify exporter endpoints, protocols, headers, payloads, and error behavior across a network boundary.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-- [Micrometer — Testing](https://docs.micrometer.io/micrometer/reference/observation/testing.html): kiểm thử Observation với test registry.
-- [Micrometer — SimpleMeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): registry trong bộ nhớ và meter lifecycle.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation API, handlers và conventions.
-- [OpenTelemetry Java — In-memory exporter](https://github.com/open-telemetry/opentelemetry-java/tree/main/sdk/testing): test exporter và utilities cho SDK.
-- [OpenTelemetry Java — Trace SDK](https://opentelemetry.io/docs/languages/java/sdk/): tracer provider, span processor và exporter.
-- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): test application context và auto-configuration.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metrics endpoint và Prometheus exposition.
-- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): context propagation và observability integration.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations và event metrics.
-- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry và listener behavior.
+- [Micrometer — Testing](https://docs.micrometer.io/micrometer/reference/observation/testing.html): testing Observations with test registries.
+- [Micrometer — SimpleMeterRegistry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): in-memory registry and meter lifecycle.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): Observation API, handlers, and conventions.
+- [OpenTelemetry Java — In-memory exporter](https://github.com/open-telemetry/opentelemetry-java/tree/main/sdk/testing): test exporters and SDK testing utilities.
+- [OpenTelemetry Java — Trace SDK](https://opentelemetry.io/docs/languages/java/sdk/): tracer providers, span processors, and exporters.
+- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): testing application contexts and auto-configuration.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): metrics endpoints and Prometheus exposition.
+- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): context propagation and observability integration.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module-entry observations and event metrics.
+- [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html): event publication registry and listener behavior.
 
-**Ghi nhớ:** dùng test registry để kiểm tra meter và observation contract; dùng in-memory/fake exporter để kiểm tra span data; dùng fake receiver hoặc collector test khi cần xác minh transport. Với Spring Modulith, hãy gọi public module API qua Spring context để xác nhận auto-instrumentation, và kiểm tra event publication tách biệt với listener outcome. Test cần cô lập registry, quản lý lifecycle exporter và đồng bộ async bằng điều kiện có timeout.
+**Takeaway:** use test registries to verify meter and observation contracts; use in-memory/fake exporters to verify span data; use fake receivers or test collectors when verifying transport. With Spring Modulith, invoke public module APIs through the Spring context to verify auto-instrumentation, and test event publication separately from listener outcomes. Tests must isolate registries, manage exporter lifecycles, and synchronize async work with timeout-bounded conditions.

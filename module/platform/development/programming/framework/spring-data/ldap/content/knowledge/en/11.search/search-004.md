@@ -1,14 +1,14 @@
-# Chỉ lấy các thuộc tính cần thiết
+# Fetching Only Required Attributes
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập dịch vụ thư mục LDAP bằng Spring Data LDAP repository và `LdapTemplate`. Entry LDAP được định danh bằng DN (*Distinguished Name*), có các `objectClass` và thuộc tính tuân theo schema; ứng dụng dùng base DN, search scope và LDAP filter để tìm entry. Tuy nhiên, **tìm đúng entry chưa đủ**: mỗi truy vấn còn phải quyết định **cần nhận lại những thuộc tính nào**.
+In **SPRING_DATA_LDAP**, Java applications access an LDAP directory service using Spring Data LDAP repositories and `LdapTemplate`. An LDAP entry is identified by a DN (*Distinguished Name*) and has `objectClass` values and attributes governed by a schema; the application uses a base DN, search scope, and LDAP filter to locate entries. However, **finding the right entries is not enough**: every query must also decide **which attributes need to be returned**.
 
-Ví dụ, một màn hình gợi ý người dùng chỉ cần `uid`, `cn` và `mail`, nhưng entry thực tế có thể còn `telephoneNumber`, `description`, `memberOf`, nhiều giá trị `objectClass` và các thuộc tính khác. Yêu cầu tất cả thuộc tính khi chỉ dùng ba trường sẽ truyền dữ liệu không cần thiết, tăng công việc ánh xạ và có thể mở rộng phạm vi dữ liệu nhạy cảm mà code tiếp xúc.
+For example, a user autocomplete screen only needs `uid`, `cn`, and `mail`, yet the actual entry may also contain `telephoneNumber`, `description`, `memberOf`, multiple `objectClass` values, and other attributes. Requesting all attributes when only three fields are used transfers unnecessary data, increases mapping work, and can widen the surface of sensitive data that code touches.
 
-Bài học tập trung vào **LDAP attribute selection** (hay *projection thuộc tính ở tầng LDAP*): dùng `LdapQueryBuilder.attributes(...)`, `SearchControls` và mapper để chỉ yêu cầu dữ liệu tối thiểu; phân biệt thuộc tính yêu cầu trả về với filter, DN và schema; xử lý thuộc tính tùy chọn/đa trị; đo hiệu quả và kiểm thử tính đúng đắn.
+This lesson focuses on **LDAP attribute selection** (or *LDAP-layer attribute projection*): using `LdapQueryBuilder.attributes(...)`, `SearchControls`, and mappers to request only minimal data; distinguishing returning attributes from filters, DNs, and schemas; handling optional/multi-valued attributes; measuring impact; and testing correctness.
 
-## 1. Tách điều kiện tìm kiếm khỏi danh sách thuộc tính cần trả về
+## 1. Separating Search Conditions from the Returning Attribute List
 
-Giả sử directory có người dùng:
+Suppose the directory contains a user:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -24,7 +24,7 @@ telephoneNumber: +84 28 1234 5678
 description: Platform engineer
 ```
 
-Màn hình danh bạ chỉ hiển thị tên và email. Truy vấn nên có các thành phần độc lập:
+A directory listing screen displays only name and email. The query should have independent components:
 
 ```text
 LDAP endpoint : ldaps://ldap.example.org:636
@@ -35,10 +35,10 @@ Filter        : (&(objectClass=inetOrgPerson)(uid=lan))
 Attributes    : uid, cn, mail
 ```
 
-Hình dung luồng xử lý:
+Visualizing the processing flow:
 
 ```text
-Ứng dụng
+Application
   |
   | SearchRequest:
   |   base    = ou=people,dc=example,dc=org
@@ -46,80 +46,80 @@ Hình dung luồng xử lý:
   |   filter  = (&(objectClass=inetOrgPerson)(uid=lan))
   |   attrs   = [uid, cn, mail]
   v
-LDAP server -- tìm entry khớp base/scope/filter
+LDAP server -- finds entries matching base/scope/filter
   |
   | SearchResultEntry:
   |   objectName = uid=lan,ou=people,dc=example,dc=org
   |   attributes = {uid=lan, cn=Lan Nguyen, mail=lan@example.org}
   v
-AttributesMapper / ContextMapper --> DTO cho màn hình
+AttributesMapper / ContextMapper --> DTO for UI
 ```
 
-Ba khái niệm cần tách:
+Three concepts to separate:
 
-| Thành phần | Điều khiển điều gì? | Ví dụ |
+| Component | What does it control? | Example |
 |---|---|---|
-| **Base DN + scope** | Vùng cây LDAP sẽ được tìm | `ou=people`, `ONELEVEL` |
-| **LDAP filter** | Entry nào đáp ứng điều kiện | `(uid=lan)` |
-| **Returning attributes** | Thuộc tính nào được server gửi lại cho các entry khớp | `uid`, `cn`, `mail` |
+| **Base DN + scope** | Region of the LDAP tree to search | `ou=people`, `ONELEVEL` |
+| **LDAP filter** | Which entries satisfy the condition | `(uid=lan)` |
+| **Returning attributes** | Which attributes the server sends back for matching entries | `uid`, `cn`, `mail` |
 
-**Chỉ định thuộc tính trả về không làm đổi điều kiện tìm kiếm.** Dù `objectClass` xuất hiện trong filter, bạn không bắt buộc yêu cầu server trả `objectClass` nếu DTO không dùng nó. Ngược lại, việc thêm `mail` vào danh sách returning attributes **không** khiến server chỉ tìm entry có `mail`; muốn kiểm tra sự tồn tại của thuộc tính này phải đưa điều kiện `(mail=*)` vào filter.
+**Specifying returning attributes does not change the search condition.** Even when `objectClass` appears in the filter, you are not forced to request `objectClass` from the server if the DTO does not use it. Conversely, adding `mail` to the returning attributes list does **not** make the server find only entries that have `mail`; to check for the existence of that attribute, include `(mail=*)` in the filter.
 
-Trong LDAPv3, `SearchResultEntry` còn chứa tên entry ở trường `objectName`; DN này **không phải** một thuộc tính LDAP mang tên `dn` nằm trong `Attributes`. Vì vậy, muốn trả DN trong DTO thường phải dùng API có ngữ cảnh tên, không chỉ thêm `"dn"` vào danh sách thuộc tính.
+In LDAPv3, `SearchResultEntry` also carries the entry's name in the `objectName` field; this DN is **not** an LDAP attribute named `dn` inside `Attributes`. Therefore, returning the DN in a DTO usually requires an API that exposes the naming context, rather than merely adding `"dn"` to the attribute list.
 
-## 2. Vì sao nên lấy ít thuộc tính?
+## 2. Why Fetch Fewer Attributes?
 
-Việc chỉ lấy đúng trường cần dùng có nhiều lợi ích:
+Fetching only the fields you actually need provides several benefits:
 
-1. **Giảm dữ liệu trên mạng.** Nếu mỗi entry có thuộc tính lớn hoặc đa trị (ví dụ ảnh, chứng chỉ hay danh sách thành viên nhóm), bỏ qua các trường này có thể giảm đáng kể payload khi trả hàng trăm entry.
-2. **Giảm chi phí xử lý phía client.** JNDI/Spring LDAP không phải tạo và chuyển đổi các giá trị mà ứng dụng không dùng.
-3. **Giảm bề mặt lộ dữ liệu.** Một chức năng danh bạ không cần đọc giá trị nội bộ hoặc nhạy cảm; giảm lượng dữ liệu đi qua logs, cache, heap và các tầng downstream là nguyên tắc *data minimization*.
-4. **Làm rõ hợp đồng API.** Mapper và DTO chỉ phụ thuộc những thuộc tính thực sự cần hiển thị hoặc xử lý nghiệp vụ.
-5. **Dễ nhận diện thay đổi schema.** Tập thuộc tính được khai báo rõ khiến việc kiểm thử và đánh giá ACL cụ thể hơn.
+1. **Reduces network traffic.** When each entry has large or multi-valued attributes (such as photos, certificates, or group membership lists), omitting them can significantly shrink payloads when returning hundreds of entries.
+2. **Reduces client-side processing overhead.** JNDI/Spring LDAP does not have to instantiate and convert values the application never uses.
+3. **Reduces data exposure surface.** A directory lookup feature does not need to read internal or sensitive values; minimizing data flowing through logs, caches, heap, and downstream layers follows the *data minimization* principle.
+4. **Clarifies API contracts.** Mappers and DTOs depend only on attributes actually needed for display or business logic.
+5. **Makes schema changes easier to spot.** Explicitly declared attribute sets make testing and ACL reviews concrete.
 
-Tuy nhiên, projection **không chắc làm LDAP server tìm entry nhanh hơn**. Server vẫn phải đánh giá filter, quyền đọc, index và phạm vi tìm kiếm. Nếu filter không được index hoặc search scope quá rộng, giảm returning attributes chỉ tối ưu một phần chi phí. Cũng không được xem projection là cơ chế bảo mật thay cho **ACL của directory**.
+However, projection **does not necessarily make the LDAP server find entries faster**. The server still has to evaluate the filter, read permissions, indexes, and search scope. If the filter is unindexed or the search scope is too broad, trimming returning attributes optimizes only part of the cost. Nor should projection be treated as a security mechanism in place of **directory ACLs**.
 
-Ví dụ:
+Example:
 
 ```text
-Truy vấn A: filter=(uid=lan); trả tất cả thuộc tính
-Truy vấn B: filter=(uid=lan); trả uid,cn,mail
+Query A: filter=(uid=lan); return all attributes
+Query B: filter=(uid=lan); return uid,cn,mail
 
-Tập entry khớp: về nguyên tắc giống nhau.
-Dữ liệu của mỗi entry: truy vấn B trả ít hơn.
-Chi phí đánh giá filter: vẫn phụ thuộc LDAP server/index/search scope.
+Matching entry set: in principle identical.
+Data per entry: Query B returns less.
+Filter evaluation cost: still depends on LDAP server/indexes/search scope.
 ```
 
-## 3. Thuộc tính user, operational và selector đặc biệt
+## 3. User Attributes, Operational Attributes, and Special Selectors
 
-LDAP phân biệt **user attributes** và **operational attributes**. Không nên hiểu “all attributes” là mọi dữ liệu mà server có thể cung cấp.
+LDAP distinguishes **user attributes** from **operational attributes**. "All attributes" should not be assumed to mean every piece of data the server can provide.
 
-| Selector trong yêu cầu LDAP | Ý nghĩa thường gặp | Lưu ý |
+| Selector in LDAP request | Common meaning | Notes |
 |---|---|---|
-| `uid`, `cn`, `mail` | Chỉ định rõ các thuộc tính user cần trả | Hữu ích cho DTO nhẹ |
-| `*` | Yêu cầu **tất cả user attributes** | Không mặc nhiên gồm operational attributes |
-| `+` | Yêu cầu **tất cả operational attributes** nếu server hỗ trợ RFC 3673 | Quyền đọc và hỗ trợ tùy server |
-| `1.1` | Yêu cầu **không trả thuộc tính nào** | Hữu ích khi chỉ cần tên entry; không kết hợp tùy tiện với selector khác |
-| Danh sách rỗng theo API LDAP/JNDI | Có thể có ý nghĩa **không thuộc tính nào** ở JNDI, nhưng mặc định builder/API khác có thể là trả tất cả | Không suy luận giống nhau giữa các API |
+| `uid`, `cn`, `mail` | Explicitly specify user attributes to return | Useful for lightweight DTOs |
+| `*` | Request **all user attributes** | Does not automatically include operational attributes |
+| `+` | Request **all operational attributes** if the server supports RFC 3673 | Read access and support depend on the server |
+| `1.1` | Request **no attributes** | Useful when only entry names are needed; do not combine arbitrarily with other selectors |
+| Empty list in LDAP/JNDI API | May mean **no attributes** in JNDI, while another builder/API default may return all | Do not assume identical semantics across APIs |
 
-Ví dụ:
+Example:
 
 ```text
-attributes: uid cn mail  -> lấy ba thuộc tính được yêu cầu, nếu có/quyền cho phép
-attributes: *            -> lấy tất cả user attributes
-attributes: +            -> lấy operational attributes nếu được server hỗ trợ
-attributes: 1.1          -> chỉ lấy tên entry, không lấy Attributes của entry
+attributes: uid cn mail  -> fetch the three requested attributes, if present/permitted
+attributes: *            -> fetch all user attributes
+attributes: +            -> fetch operational attributes if supported by the server
+attributes: 1.1          -> fetch only entry names, without entry Attributes
 ```
 
-`createTimestamp`, `modifyTimestamp` hoặc `entryUUID` là ví dụ thường gặp của operational attributes, nhưng **không phải server nào cũng có cùng tên và cùng khả năng truy cập**. Ví dụ Microsoft Active Directory còn có các thuộc tính/metadata đặc thù. Muốn dùng thuộc tính operational, hãy xác minh schema, ACL và hành vi của backend; đừng mặc định `attributes("*")` lấy đủ mọi thứ.
+`createTimestamp`, `modifyTimestamp`, or `entryUUID` are common examples of operational attributes, but **not every server uses the same names or grants the same access**. For instance, Microsoft Active Directory has its own specific attributes and metadata. To use operational attributes, verify the schema, ACLs, and backend behavior; do not assume `attributes("*")` fetches everything.
 
-Tùy chọn `1.1` được quy định ở cấp giao thức LDAP; muốn *chỉ kiểm tra DN/tồn tại* có thể dùng nó trong yêu cầu thích hợp, nhưng trong các API ánh xạ entity, thiếu thuộc tính có thể khiến mapper không tạo được đối tượng. Với mục tiêu chỉ kiểm tra một DN cụ thể, API `lookup` hoặc `exists` chuyên dụng đôi khi diễn đạt ý định tốt hơn.
+The `1.1` option is defined at the LDAP protocol level; to *check only DN/existence*, it can be used in an appropriate request, but in entity-mapping APIs, missing attributes can prevent mappers from constructing objects. When the goal is simply checking a specific DN, dedicated `lookup` or `exists` APIs often express the intent better.
 
-**Lưu ý về cách đặt tên thuộc tính:** LDAP cho phép attribute description kèm options, chẳng hạn `cn;lang-en`, và các server có thể dùng cú pháp trả về đặc thù như `member;range=0-1499`. Đừng giả định `Attributes.get("member")` luôn lấy được toàn bộ membership trên mọi backend; hãy kiểm tra contract của directory.
+**Note on attribute naming:** LDAP allows attribute descriptions with options, such as `cn;lang-en`, and servers may use specialized return syntax like `member;range=0-1499`. Do not assume `Attributes.get("member")` always retrieves the full membership on every backend; verify the directory's contract.
 
-## 4. Sử dụng `LdapQueryBuilder.attributes(...)` trong Spring LDAP
+## 4. Using `LdapQueryBuilder.attributes(...)` in Spring LDAP
 
-Trong Spring LDAP, cách tiện lợi nhất để chọn thuộc tính khi tìm kiếm là khai báo `.attributes(...)` **trước** phần điều kiện `.where(...)`:
+In Spring LDAP, the most convenient way to select attributes during a search is to declare `.attributes(...)` **before** the `.where(...)` criteria:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -136,20 +136,20 @@ LdapQuery ldapQuery = query()
         .and("uid").is("lan");
 ```
 
-Đoạn code giả định `LdapContextSource.base` là `dc=example,dc=org`, nên `base("ou=people")` là **tên tương đối** dưới base đã cấu hình. Server tìm trong nhánh thực tế `ou=people,dc=example,dc=org`. Các tùy chọn:
+The snippet assumes `LdapContextSource.base` is `dc=example,dc=org`, so `base("ou=people")` is a **relative name** under the configured base. The server searches inside `ou=people,dc=example,dc=org`. Options:
 
-- `.base("ou=people")`: nơi bắt đầu tìm kiếm.
-- `.searchScope(SearchScope.ONELEVEL)`: chỉ tìm các entry con trực tiếp của `ou=people`; không gồm entry `ou=people`.
-- `.attributes("uid", "cn", "mail")`: yêu cầu trả ba thuộc tính.
-- `.countLimit(100)`: giới hạn kết quả ở phía client/search controls; không thay thế paging hoặc server limit.
-- `.timeLimit(3000)`: giới hạn thời gian theo search controls/provider; không đồng nghĩa timeout kết nối TCP.
-- `.where(...).is(...)`: xây filter và escape giá trị an toàn.
+- `.base("ou=people")`: where the search begins.
+- `.searchScope(SearchScope.ONELEVEL)`: searches only direct child entries of `ou=people`; excludes the `ou=people` entry itself.
+- `.attributes("uid", "cn", "mail")`: requests returning these three attributes.
+- `.countLimit(100)`: limits results at the client/search-controls side; does not replace paging or server limits.
+- `.timeLimit(3000)`: time limit per search controls/provider; not the same as a TCP connection timeout.
+- `.where(...).is(...)`: builds the filter and safely escapes values.
 
-**Không có điều kiện `mail` trong filter**; vì thế entry không có `mail` vẫn có thể khớp và được trả về với `mail` vắng mặt. Mapper cần xử lý khả năng đó.
+**There is no `mail` condition in the filter**; therefore, an entry without `mail` can still match and be returned with `mail` absent. The mapper needs to handle that possibility.
 
-## 5. Ánh xạ vào DTO chỉ có trường cần dùng
+## 5. Mapping into a DTO Containing Only Needed Fields
 
-Một cách hiệu quả để giảm ràng buộc vào schema là chọn thuộc tính tại LDAP server, sau đó ánh xạ trực tiếp sang DTO nhỏ bằng `AttributesMapper<T>`. Ví dụ:
+An effective way to reduce coupling to the schema is to select attributes on the LDAP server and then map directly to a small DTO using `AttributesMapper<T>`. Example:
 
 **`PersonSummary.java`**
 
@@ -193,7 +193,7 @@ public class PersonSearchReader {
 
     public List<PersonSummary> findByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         LdapQuery ldapQuery = query()
@@ -219,12 +219,12 @@ public class PersonSearchReader {
         Attribute attr = attrs.get(name);
         if (attr == null || attr.size() == 0) {
             throw new IllegalStateException(
-                    "Thiếu thuộc tính bắt buộc để ánh xạ: " + name);
+                    "Missing required attribute for mapping: " + name);
         }
         Object value = attr.get();
         if (!(value instanceof String text)) {
             throw new IllegalStateException(
-                    "Sai kiểu giá trị của thuộc tính: " + name);
+                    "Invalid value type for attribute: " + name);
         }
         return text;
     }
@@ -241,21 +241,21 @@ public class PersonSearchReader {
 }
 ```
 
-Code sử dụng Java 17 trở lên vì có `record` và pattern matching cho `instanceof`. Trong dự án dùng Java cũ hơn, chuyển `PersonSummary` thành một POJO và dùng kiểu ép truyền thống.
+The code uses Java 17+ because of `record` and pattern matching for `instanceof`. In older Java projects, convert `PersonSummary` into a POJO and use traditional casting.
 
-Những điều quan trọng:
+Important points:
 
-1. `LdapTemplate.search(ldapQuery, mapper)` **trả một danh sách DTO**, không đòi ánh xạ toàn bộ entry sang entity ODM.
-2. `AttributesMapper` chỉ được cấp `Attributes` của entry và thường thích hợp khi DTO **không cần DN**.
-3. `uid`, `cn` là những trường DTO bắt buộc theo **hợp đồng của ứng dụng** trong ví dụ; dù schema LDAP có `cn`, tài khoản đọc thiếu quyền hay cấu hình projection sai vẫn có thể khiến chúng không xuất hiện ở kết quả.
-4. `mail` là trường tùy chọn. Thiếu `mail` không phải là chứng cứ người dùng không có email: cũng có thể do ACL hoặc truy vấn không yêu cầu nó.
-5. Dùng `.is(uid)` để builder escape ký tự filter; tuyệt đối không nối chuỗi `"(uid=" + uid + ")"` từ đầu vào không tin cậy.
+1. `LdapTemplate.search(ldapQuery, mapper)` **returns a list of DTOs** without requiring full entry mapping to an ODM entity.
+2. `AttributesMapper` receives only the entry's `Attributes` and is typically suitable when the DTO **does not need the DN**.
+3. `uid` and `cn` are required DTO fields under the **application contract** in this example; even if the LDAP schema includes `cn`, insufficient read permissions or misconfigured projection can still leave them out of results.
+4. `mail` is an optional field. A missing `mail` does not prove the user has no email: it can also be caused by ACLs or the query not requesting it.
+5. Use `.is(uid)` so the builder escapes filter characters; never concatenate `"(uid=" + uid + ")"` from untrusted input.
 
-Nếu thuộc tính có nhiều giá trị, `attr.get()` chỉ lấy **một giá trị**, không được hiểu là toàn bộ tập hợp. Phần sau sẽ có ví dụ đọc đa trị.
+If an attribute has multiple values, `attr.get()` retrieves only **one value** and must not be mistaken for the entire set. A later section shows an example of reading multi-valued attributes.
 
-## 6. Nếu DTO cần DN, dùng mapper có ngữ cảnh
+## 6. If the DTO Needs the DN, Use a Context-Aware Mapper
 
-`AttributesMapper` không cung cấp trực tiếp DN của entry. Nếu UI cần liên kết đến một người dùng cụ thể hoặc nghiệp vụ phải phân biệt hai entry có cùng `uid` ở hai nhánh, hãy dùng `ContextMapper<T>`:
+`AttributesMapper` does not directly provide the entry's DN. If the UI needs a link to a specific user or business logic must distinguish two entries sharing the same `uid` in different branches, use `ContextMapper<T>`:
 
 ```java
 import java.util.List;
@@ -278,13 +278,13 @@ ContextMapper<PersonHit> mapper = ctx -> new PersonHit(
 List<PersonHit> hits = ldapTemplate.search(ldapQuery, mapper);
 ```
 
-Ở đây `ctx.getDn()` là DN theo **quy ước ngữ cảnh của Spring LDAP**, không nên tự coi chuỗi được trả về là DN đầy đủ trên toàn directory. Khi chuyển thông tin sang service khác, phải quy định nó tương đối với base nào và thuộc LDAP endpoint/naming context nào; cách trích xuất DN đầy đủ có thể phụ thuộc API/provider.
+Here `ctx.getDn()` is a DN following **Spring LDAP's context convention** and should not automatically be treated as a full directory-wide DN. When passing it to another service, specify which base it is relative to and which LDAP endpoint/naming context it belongs to; extracting a full DN can depend on the API/provider.
 
-Một entry LDAP có thể hợp lệ ngay cả khi nó không có các thuộc tính UI mong đợi. Khi đó phải quyết định trả lỗi, bỏ qua entry hay trả giá trị `null` theo hợp đồng sản phẩm, thay vì im lặng tự suy ra giá trị từ RDN.
+An LDAP entry can be valid even when it lacks attributes the UI expects. In that case, decide whether to return an error, skip the entry, or return `null` according to the product contract, rather than silently inferring values from the RDN.
 
-## 7. Khi dùng `SearchControls` trực tiếp
+## 7. When Using `SearchControls` Directly
 
-Nếu cần thao tác ở tầng thấp hơn `LdapQueryBuilder`, API JNDI `javax.naming.directory.SearchControls` có `setReturningAttributes(String[])`:
+If you need to operate below `LdapQueryBuilder`, the JNDI API `javax.naming.directory.SearchControls` provides `setReturningAttributes(String[])`:
 
 ```java
 import javax.naming.directory.SearchControls;
@@ -296,32 +296,32 @@ controls.setCountLimit(100);
 controls.setTimeLimit(3000);
 ```
 
-Trong các lời gọi JNDI hoặc overload `LdapTemplate.search(...)` sử dụng `SearchControls`, mảng `getReturningAttributes()` xác định những trường người gọi yêu cầu. Phân biệt:
+In JNDI calls or `LdapTemplate.search(...)` overloads accepting `SearchControls`, the `getReturningAttributes()` array determines which fields the caller requests. Distinguish:
 
-- `setReturningAttributes(null)` theo hợp đồng JNDI nghĩa là **trả toàn bộ các thuộc tính áp dụng mặc định** (thông thường là user attributes, không mặc định có operational attributes).
-- `setReturningAttributes(new String[0])` theo hợp đồng JNDI nghĩa là **không trả thuộc tính nào**.
-- `setReturningAttributes(new String[]{"uid", "cn"})` yêu cầu chỉ trả `uid` và `cn`.
+- `setReturningAttributes(null)` under the JNDI contract means **return all default applicable attributes** (normally user attributes, without operational attributes by default).
+- `setReturningAttributes(new String[0])` under the JNDI contract means **return no attributes**.
+- `setReturningAttributes(new String[]{"uid", "cn"})` requests only `uid` and `cn`.
 
-Vì vậy **không** áp dụng cùng một suy luận về mảng rỗng cho mọi builder/helper. Trước khi dùng danh sách thuộc tính được tạo động, hãy kiểm tra hành vi của API và kiểm thử trường hợp mảng rỗng để tránh vô tình trả dữ liệu rộng hơn hoặc hẹp hơn dự kiến.
+Therefore, **do not** apply the same assumption about empty arrays across every builder/helper. Before using dynamically constructed attribute lists, verify the API's behavior and test the empty-array case to avoid inadvertently returning broader or narrower data than intended.
 
-`SearchControls` còn có các lựa chọn như scope, giới hạn count/time và returning object flag. Những giá trị đó ảnh hưởng phép tìm kiếm nhưng không biến danh sách thuộc tính thành điều kiện lọc. Nếu filter có dữ liệu người dùng, hãy dùng filter builder hoặc cơ chế binding/escape phù hợp; `SearchControls` không tự chống filter injection khi bạn tự nối filter.
+`SearchControls` also holds options such as scope, count/time limits, and the returning object flag. Those settings affect the search execution but do not turn the attribute list into a filter condition. If the filter includes user input, use a filter builder or proper binding/escaping; `SearchControls` does not protect against filter injection when you manually concatenate filter strings.
 
-## 8. Đọc thuộc tính tùy chọn và đa trị
+## 8. Reading Optional and Multi-Valued Attributes
 
-### 8.1. Một thuộc tính không xuất hiện có nhiều nguyên nhân
+### 8.1. A missing attribute can have multiple causes
 
-`attrs.get("mail") == null` có thể do:
+`attrs.get("mail") == null` may happen because:
 
-- Entry thực sự không có `mail`.
-- Truy vấn không yêu cầu `mail`.
-- Người dùng bind không có quyền đọc `mail` hoặc server áp dụng chính sách che thuộc tính.
-- Backend không hỗ trợ tên/cú pháp thuộc tính như giả định.
+- The entry genuinely has no `mail`.
+- The query did not request `mail`.
+- The bind user lacks read permission for `mail` or the server applies an attribute-hiding policy.
+- The backend does not support the attribute name/syntax as assumed.
 
-Để hiển thị email tùy chọn, trả `null` hoặc `Optional` theo hợp đồng DTO là hợp lý; **không** mặc định đi tìm lại với `attributes("*")` khi chỉ muốn xác định nguyên nhân, vì điều đó có thể mở rộng quyền và payload. Hãy dùng tài khoản/test fixture phù hợp để phân biệt lỗi mapping với hạn chế ACL.
+To display an optional email, returning `null` or `Optional` per the DTO contract is reasonable; **do not** automatically re-query with `attributes("*")` just to diagnose why it is missing, as that can broaden permissions and payload. Use an appropriate test account and fixture to separate mapping bugs from ACL restrictions.
 
-### 8.2. Với thuộc tính đa trị, đọc tất cả giá trị
+### 8.2. For multi-valued attributes, read all values
 
-Ví dụ `member` của một `groupOfNames` có thể chứa nhiều DN:
+For example, `member` on a `groupOfNames` entry can hold multiple DNs:
 
 ```ldif
 dn: cn=developers,ou=groups,dc=example,dc=org
@@ -332,7 +332,7 @@ member: uid=lan,ou=people,dc=example,dc=org
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-Nếu nghiệp vụ cần danh sách DN thành viên, nên yêu cầu `member` thay vì mọi thuộc tính của group, nhưng cần duyệt **toàn bộ** giá trị:
+If business logic needs the list of member DNs, request `member` instead of all group attributes, and iterate over **all** values:
 
 ```java
 import java.util.ArrayList;
@@ -365,13 +365,13 @@ static List<String> getAllStrings(Attributes attrs, String name)
 }
 ```
 
-**Cẩn trọng với `member` trên Active Directory:** server có thể trả thuộc tính theo **range retrieval** khi danh sách nhiều phần tử, chẳng hạn `member;range=0-1499`, thay vì trả một `member` duy nhất chứa toàn bộ giá trị. Đây là hành vi đặc thù AD; muốn thực sự lấy đầy đủ membership phải xử lý cơ chế range theo tài liệu server. `getAllStrings(attrs, "member")` ở trên phù hợp khi response chứa một thuộc tính `member` bình thường và **không** tự giải quyết AD ranged attributes.
+**Watch out for `member` on Active Directory:** the server may return the attribute via **range retrieval** when the list has many items, such as `member;range=0-1499`, instead of a single `member` containing all values. This is AD-specific behavior; to retrieve full membership reliably, handle the range mechanism according to server documentation. `getAllStrings(attrs, "member")` above works when the response contains a standard `member` attribute and does **not** automatically resolve AD ranged attributes.
 
-Nếu ứng dụng chỉ cần kiểm tra người dùng có thuộc nhóm hay không, lấy mọi `member` của một nhóm cực lớn có thể tốn kém. Tùy schema, truy vấn nhóm theo điều kiện `(member=<DN>)` sẽ thích hợp hơn là tải toàn bộ membership rồi lọc bằng Java. Lúc này phải dựng DN và filter an toàn, đồng thời lưu ý nested membership theo chính sách backend.
+If the application only needs to check whether a user belongs to a group, fetching every `member` of a huge group can be expensive. Depending on the schema, querying groups with the condition `(member=<DN>)` is more suitable than downloading the entire membership and filtering in Java. In that case, build the DN and filter safely, and account for nested membership according to backend policy.
 
-## 9. Repository ODM và nguy cơ cập nhật đối tượng thiếu thuộc tính
+## 9. ODM Repositories and the Risk of Saving Partially Loaded Entities
 
-Spring Data LDAP repository dùng các annotation ODM như `@Entry`, `@Id` và `@Attribute` để ánh xạ entry thành entity Java. Ví dụ lớp:
+Spring Data LDAP repositories use ODM annotations such as `@Entry`, `@Id`, and `@Attribute` to map entries into Java entities. Example class:
 
 ```java
 import javax.naming.Name;
@@ -402,29 +402,29 @@ public class PersonEntry {
     private String email;
 
     public PersonEntry() {}
-    // Getter/setter cho các trường.
+    // Getters/setters for the fields.
 }
 ```
 
-Nếu cần một **entity đầy đủ để chỉnh sửa**, bạn phải hiểu nó được tải với các thuộc tính nào. Với truy vấn chọn lọc hoặc ánh xạ projection, những trường không có trong response có thể thành `null` hoặc không được nạp. **Không gọi `repository.save(...)` trên một object thiếu thuộc tính** nếu chưa kiểm chứng kỹ semantics update của ODM/phiên bản Spring Data LDAP và schema server: thao tác ghi có thể làm mất hoặc thay đổi giá trị ngoài phạm vi mong muốn.
+If you need a **complete entity for editing**, you must understand which attributes it was loaded with. With selective queries or projection mapping, fields omitted from the response can become `null` or remain unpopulated. **Do not call `repository.save(...)` on an object missing attributes** without carefully verifying the ODM update semantics of your Spring Data LDAP version and server schema: the write operation can drop or alter values beyond what you intended.
 
-Quy ước an toàn:
+Safe conventions:
 
-| Use case | Cách đọc/ánh xạ được khuyên |
+| Use case | Recommended read/mapping approach |
 |---|---|
-| UI danh bạ, danh sách tìm kiếm | `LdapTemplate.search` + `attributes(...)` + DTO chuyên biệt |
-| Báo cáo chỉ cần `uid`, `cn` | Projection DTO với đúng hai trường |
-| Xác định entry theo DN | `lookup` hoặc repository `findById`, đọc đủ thông tin cần dùng |
-| Cập nhật `mail` của một DN đã xác minh | Xem xét `LdapTemplate.modifyAttributes` với thay đổi riêng thuộc tính `mail` |
-| Thao tác ghi toàn entity ODM | Nạp và validate entity theo chiến lược ODM; kiểm tra schema và ACL trước khi `save` |
+| Directory UI, search lists | `LdapTemplate.search` + `attributes(...)` + dedicated DTO |
+| Reports needing only `uid`, `cn` | Projection DTO with exactly those two fields |
+| Resolving an entry by DN | `lookup` or repository `findById`, loading all needed info |
+| Updating `mail` for a verified DN | Consider `LdapTemplate.modifyAttributes` targeting only the `mail` attribute |
+| Full ODM entity writes | Load and validate the entity per ODM strategy; verify schema and ACLs before `save` |
 
-Việc **read projection** và việc **write entity** là hai hợp đồng khác nhau. Nếu các API dùng chung một kiểu Java rồi người gọi nhầm DTO với entity, có thể phát sinh lỗi khó phát hiện. Tách `PersonSummary`, `PersonDetail` và `PersonEntry` giúp ngăn nhầm lẫn.
+**Read projections** and **write entities** are two distinct contracts. If APIs share a single Java type and callers mistake a DTO for an entity, subtle bugs can arise. Separating `PersonSummary`, `PersonDetail`, and `PersonEntry` helps prevent mix-ups.
 
-## 10. Quy định tập thuộc tính theo nghiệp vụ và quyền
+## 10. Defining Attribute Sets by Business Purpose and Permissions
 
-Không cho frontend hoặc client tùy ý gửi danh sách thuộc tính LDAP rồi đưa thẳng vào `.attributes(userFields)`. Dù chỉ là danh sách trả về, đầu vào đó có thể khiến ứng dụng đọc dữ liệu ngoài nhu cầu nghiệp vụ nếu tài khoản bind có quyền lớn.
+Do not allow frontends or clients to send arbitrary lists of LDAP attributes and pass them directly to `.attributes(userFields)`. Even as a returning-attribute list, such input can cause the application to read data beyond business needs if the bind account has broad permissions.
 
-Một cách tổ chức tốt là dùng **projection cố định hoặc allowlist**:
+A good way to organize this is using **fixed projections or an allowlist**:
 
 ```java
 enum PersonView {
@@ -439,55 +439,55 @@ static String[] attributesFor(PersonView view) {
 }
 ```
 
-Nếu hệ thống có nhiều API, mỗi API nên xác định **hợp đồng dữ liệu riêng**. Ví dụ:
+If a system exposes multiple APIs, each API should define **its own data contract**. For example:
 
-- Tìm kiếm nhanh: `uid` và `cn`.
-- Danh bạ nội bộ được cấp quyền: `uid`, `cn`, `mail`.
-- Kiểm tra tồn tại theo DN: không cần trả danh sách thuộc tính đầy đủ.
-- Quản trị directory: chỉ các trường được phép đối với vai trò quản trị, và vẫn cần kiểm soát ACL ở server.
+- Quick search: `uid` and `cn`.
+- Authorized internal directory: `uid`, `cn`, `mail`.
+- Existence check by DN: no need to return a full attribute list.
+- Directory administration: only fields permitted for the admin role, still backed by server-side ACL enforcement.
 
-Một thuộc tính có thể chứa dữ liệu nhạy cảm ngay cả khi tên nghe vô hại; điều này phụ thuộc directory/schema thực tế. `returning attributes` chỉ giảm dữ liệu ứng dụng **yêu cầu**. **LDAP ACL vẫn là hàng rào bảo mật chính**, không được coi việc ẩn trường trên UI hay dùng `attributes(...)` là thay thế cho phân quyền.
+An attribute can hold sensitive data even when its name sounds harmless; this depends on the actual directory and schema. `returning attributes` only reduces the data the application **requests**. **LDAP ACLs remain the primary security boundary**; do not treat hiding fields in the UI or calling `attributes(...)` as a substitute for authorization.
 
-Không đưa giá trị `mail`, `uid`, tên nhóm, DN đầy đủ hoặc filter chứa thông tin người dùng vào metric tags hay logs không được bảo vệ. Để quan sát hiệu quả projection, nên log/đo **tên loại truy vấn**, số entry, số thuộc tính yêu cầu, kích thước response (nếu đo được) và latency, chứ không cần ghi nội dung giá trị.
+Do not place `mail`, `uid`, group names, full DNs, or filters containing user details into metric tags or unprotected logs. To observe projection impact, log/measure the **query type name**, entry count, requested attribute count, response size (if measurable), and latency, without logging field contents.
 
-## 11. Đánh giá hiệu năng cho projection thuộc tính
+## 11. Evaluating Performance of Attribute Projection
 
-Chọn ít trường hơn **thường** giảm kích thước response và chi phí ánh xạ, nhưng cần đo trên workload cụ thể:
+Selecting fewer fields **usually** reduces response size and mapping cost, but you should measure on your specific workload:
 
 ```text
-Kịch bản A — trả mặc định nhiều user attributes:
+Scenario A — return many user attributes by default:
     search base = ou=people
     filter      = (objectClass=inetOrgPerson)
     attributes  = *
 
-Kịch bản B — chỉ trả trường cần cho danh bạ:
+Scenario B — return only fields needed for the directory listing:
     search base = ou=people
     filter      = (objectClass=inetOrgPerson)
     attributes  = uid, cn, mail
 
-Giữ nguyên server, base, scope, filter và limit để so sánh.
+Keep server, base, scope, filter, and limit unchanged for comparison.
 ```
 
-Các chỉ số hữu ích:
+Useful metrics:
 
-| Chỉ số | Điều cần quan sát |
+| Metric | What to observe |
 |---|---|
-| Kích thước dữ liệu trả về | Response B có thực sự nhỏ hơn A không? |
-| Số entry trả về | A và B có cùng tập DN trong điều kiện kiểm thử không? |
-| p50/p95/p99 latency | Tác động ở network và mapping có đáng kể không? |
-| Heap/GC của ứng dụng | DTO/projection có giảm giữ dữ liệu lớn không? |
-| Server CPU/search time | Tối ưu filter/index có vẫn là nút thắt chính không? |
-| ACL và trường thiếu | Một số trường không trả vì thiếu quyền hay không tồn tại? |
+| Returned payload size | Is Response B actually smaller than A? |
+| Number of returned entries | Do A and B yield the same DN set under test conditions? |
+| p50/p95/p99 latency | Is the network and mapping impact noticeable? |
+| Application heap/GC | Do DTOs/projections reduce retention of large data? |
+| Server CPU/search time | Is filter/index optimization still the main bottleneck? |
+| ACLs and missing fields | Are some fields omitted due to lack of permissions or absence? |
 
-Để so sánh công bằng, kiểm thử cùng search base/filter/scope/size limit, dữ liệu đầu vào, phiên bản directory và mức tải tương tự. Nếu cần tất cả kết quả, không dùng danh sách đầu tiên trong một phép tìm kiếm lớn làm bằng chứng bởi server size limit, referral hoặc paging có thể khiến kết quả không đầy đủ.
+For a fair comparison, test with identical search base/filter/scope/size limit, input data, directory version, and comparable load. If you need all results, do not take the first list from a large search as proof, because server size limits, referrals, or paging can make results incomplete.
 
-**Không tự động mở rộng danh sách thuộc tính sau khi query bị lỗi.** Nếu thiếu trường cần thiết, ghi nhận lỗi projection hoặc quyền; cần điều tra với một tài khoản test có đủ ACL và truy vấn kiểm chứng có kiểm soát.
+**Do not automatically expand the attribute list after a query fails.** If a required field is missing, record a projection or permission error; investigate using a test account with sufficient ACLs and a controlled verification query.
 
-## 12. Kiểm thử các trường hợp quan trọng
+## 12. Testing Important Scenarios
 
-### 12.1. Kiểm thử tích hợp projection với directory mẫu
+### 12.1. Integration testing projection with a sample directory
 
-Để kiểm tra server thực sự chỉ trả những trường yêu cầu, hãy tạo LDAP test directory có `dc=example,dc=org`, `ou=people` và entry Lan với `uid`, `cn`, `sn`, `mail`, `telephoneNumber`. Trong test, dùng tài khoản bind đủ quyền đọc những thuộc tính đó:
+To verify that the server returns only the requested fields, set up an LDAP test directory containing `dc=example,dc=org`, `ou=people`, and a Lan entry with `uid`, `cn`, `sn`, `mail`, and `telephoneNumber`. In the test, use a bind account permitted to read those attributes:
 
 **`PersonProjectionIT.java`**
 
@@ -536,64 +536,64 @@ class PersonProjectionIT {
 }
 ```
 
-**Điều kiện tiên quyết:** entry test thực sự có `sn` và `telephoneNumber`, tài khoản bind có thể đọc chúng, query chỉ khớp một entry và `LdapContextSource.base` là `dc=example,dc=org`. Nếu không biết fixture thực tế, một assert `attrs.get("telephoneNumber") == null` chưa chứng minh projection đã hoạt động: thuộc tính có thể vốn không tồn tại hoặc bị ACL che.
+**Prerequisites:** the test entry genuinely has `sn` and `telephoneNumber`, the bind account can read them, the query matches only one entry, and `LdapContextSource.base` is `dc=example,dc=org`. Without knowing the real fixture, asserting `attrs.get("telephoneNumber") == null` alone does not prove projection worked: the attribute might not exist or might be hidden by an ACL.
 
-Sau test trên, chạy một truy vấn test đối chứng có chủ đích yêu cầu `sn`/`telephoneNumber` và xác nhận server trả về các giá trị đó cho tài khoản test; nhờ vậy mới phân biệt được *server không trả theo projection* với *server không có/không cho đọc thuộc tính*.
+After the test above, run a control test query that explicitly requests `sn`/`telephoneNumber` and verify that the server returns those values to the test account; this distinguishes *the server omitted them per projection* from *the server lacks/denies access to the attributes*.
 
-### 12.2. Các trường hợp cần kiểm chứng
+### 12.2. Scenarios to verify
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Yêu cầu `uid`, `cn`, `mail` | DTO có các trường đó; không nhận field khác chỉ vì entry có |
-| Filter sử dụng `objectClass` nhưng không yêu cầu trả `objectClass` | Filter vẫn chọn đúng entry |
-| Entry không có `mail` | DTO có `email == null` theo hợp đồng |
-| Input `uid` có dấu `*` hoặc `(` | Filter builder giữ đúng giá trị literal, không mở rộng kết quả ngoài ý muốn |
-| Scope `ONELEVEL` so với `SUBTREE` | Thay đổi vùng entry được tìm, không thay đổi tên attribute selector |
-| Cần DN nhưng dùng `AttributesMapper` | Không có DN trực tiếp; chuyển sang `ContextMapper` nếu cần |
-| Thuộc tính đa trị | Đọc bằng `Attribute.getAll()`, không chỉ `get()` |
-| `1.1` | Không trả user attributes thông thường; mapper phải phù hợp |
-| `*` và `+` | Phân biệt user attributes với operational attributes theo backend |
-| Attribute bị hạn chế ACL | Không cho rằng thiếu attribute nghĩa là dữ liệu không tồn tại |
-| Tạo DTO rồi vô tình `save` như entity | Thiết kế API/ngăn ghi để không xóa nhầm dữ liệu ngoài projection |
-| Directory có referral hoặc server size limit | Không báo kết quả đầy đủ khi các vùng chưa được tìm hết |
+| Request `uid`, `cn`, `mail` | DTO receives those fields; does not receive other fields merely because the entry has them |
+| Filter uses `objectClass` without requesting `objectClass` | Filter still selects the right entries |
+| Entry lacks `mail` | DTO has `email == null` per contract |
+| `uid` input contains `*` or `(` | Filter builder preserves the literal value without unexpectedly broadening matches |
+| `ONELEVEL` vs `SUBTREE` scope | Changes which entries are searched, not attribute selector names |
+| Need DN while using `AttributesMapper` | DN is not directly available; switch to `ContextMapper` if needed |
+| Multi-valued attribute | Read with `Attribute.getAll()`, not just `get()` |
+| `1.1` | Returns no normal user attributes; mapper must match |
+| `*` and `+` | Distinguish user attributes from operational attributes per backend |
+| ACL-restricted attribute | Do not treat a missing attribute as proof that the data does not exist |
+| Build a DTO then accidentally `save` as an entity | Design API/block writes to avoid accidentally wiping data outside the projection |
+| Directory with referrals or server size limit | Do not report complete results when regions were not fully searched |
 
-Không chạy bài test ghi trên directory production chỉ để xác minh projection. Việc lựa chọn thuộc tính là thao tác **đọc**; có thể đánh giá bằng test fixture và tài khoản chỉ đọc, sau đó đo hiệu năng trên môi trường có tải tương đương.
+Never run write tests on a production directory solely to verify projection. Attribute selection is a **read** operation; evaluate it with a test fixture and read-only account, then benchmark on an environment with comparable load.
 
-## 13. Các lỗi phổ biến và hướng xử lý
+## 13. Common Mistakes and Fixes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Search trả đủ entry nhưng DTO có nhiều `null` | Projection thiếu field cần ánh xạ, thiếu ACL hoặc thuộc tính không tồn tại | Kiểm tra `attributes(...)`, schema và quyền đọc |
-| Dùng `attributes("cn")` nhưng mapper đọc `mail` | Yêu cầu không khớp nhu cầu mapper | Thêm `mail` nếu được phép, hoặc đổi DTO |
-| Search chậm dù chỉ lấy hai thuộc tính | Filter không được index, base/scope quá rộng, mạng/server nghẽn | Tối ưu search, kiểm tra index và server latency |
-| `Attributes.get("dn")` trả `null` | DN không mặc nhiên là LDAP attribute | Dùng mapper/API có thông tin tên |
-| Nhận mỗi một member của nhóm | Chỉ gọi `Attribute.get()` trên thuộc tính đa trị | Duyệt `getAll()` và kiểm tra AD range retrieval nếu có |
-| Lấy `*` nhưng không thấy `modifyTimestamp` | Operational attributes thường không nằm trong selector `*` | Kiểm tra ACL/server, chọn thuộc tính operational rõ ràng hoặc `+` nếu hỗ trợ |
-| Kết quả ít hơn mong đợi | Limit, scope, referral, ACL hoặc filter, không nhất thiết do projection | Kiểm tra riêng từng phần của query |
-| Vô tình mở rộng quyền truy xuất | Client chọn danh sách thuộc tính tùy ý với bind account mạnh | Thiết kế allowlist/projection cố định, hạn chế ACL |
-| Dùng entity tải thiếu trường để `save` | Ghi nhầm trạng thái không đầy đủ | Dùng DTO cho read-only hoặc thay đổi từng thuộc tính |
+| Search returns all entries but DTO has many `null`s | Projection omits mapped fields, missing ACLs, or attributes do not exist | Check `attributes(...)`, schema, and read permissions |
+| Using `attributes("cn")` while mapper reads `mail` | Request does not match mapper expectations | Add `mail` if permitted, or update the DTO |
+| Search is slow despite fetching only two attributes | Unindexed filter, overly broad base/scope, network/server bottleneck | Optimize search, check indexes and server latency |
+| `Attributes.get("dn")` returns `null` | DN is not implicitly an LDAP attribute | Use a mapper/API that exposes entry name info |
+| Receiving only one group member | Calling `Attribute.get()` on a multi-valued attribute | Iterate `getAll()` and check for AD range retrieval if applicable |
+| Fetching `*` misses `modifyTimestamp` | Operational attributes are typically excluded from `*` | Check ACLs/server, explicitly select operational attributes or `+` if supported |
+| Fewer results than expected | Limits, scope, referrals, ACLs, or filter — not necessarily projection | Inspect each query part individually |
+| Accidentally widening data access | Client passes arbitrary attribute list with a privileged bind account | Enforce allowlist/fixed projections, tighten ACLs |
+| Calling `save` on a partially loaded entity | Accidentally writing incomplete state | Use DTOs for read-only views or targeted per-attribute modifications |
 
-Đừng xử lý lỗi projection bằng `catch (Exception) { return List.of(); }`. Điều này khiến lỗi schema, thiếu quyền, lỗi kết nối hoặc mapper thiếu thuộc tính bị hiểu nhầm thành “không có người dùng nào khớp”.
+Never handle projection failures with `catch (Exception) { return List.of(); }`. Doing so disguises schema errors, missing permissions, connection failures, or mapper bugs as "no matching users."
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Trong LDAP search, ba vai trò **base/scope**, **filter** và **returning attributes** khác nhau ra sao?
-2. Vì sao lọc bằng `objectClass=inetOrgPerson` không đòi hỏi phải trả `objectClass` trong kết quả?
-3. Khi muốn trả `uid`, `cn` và `mail`, cần khai báo `LdapQueryBuilder.attributes(...)` như thế nào?
-4. `*`, `+` và `1.1` có ý nghĩa gì? Chúng có được hỗ trợ/được trả như nhau trên mọi server không?
-5. Vì sao không thể lấy DN đầy đủ bằng cách mặc định gọi `attrs.get("dn")`?
-6. Khi `mail` không xuất hiện trong response, có thể kết luận user không có email không? Vì sao?
-7. Với thuộc tính `member` đa trị, vì sao `attr.get()` chưa đủ?
-8. Vì sao tách DTO chỉ đọc khỏi entity ODM có thể ngăn lỗi mất dữ liệu khi cập nhật?
-9. Cần đo những chỉ số nào để chứng minh chọn ít thuộc tính hơn thực sự có lợi?
+1. In an LDAP search, how do the three roles **base/scope**, **filter**, and **returning attributes** differ?
+2. Why does filtering by `objectClass=inetOrgPerson` not require returning `objectClass` in the results?
+3. When you want to return `uid`, `cn`, and `mail`, how should you declare `LdapQueryBuilder.attributes(...)`?
+4. What do `*`, `+`, and `1.1` mean? Are they supported and returned identically on every server?
+5. Why can't you reliably obtain the full DN by calling `attrs.get("dn")`?
+6. When `mail` is absent from the response, can you conclude the user has no email? Why or why not?
+7. For the multi-valued `member` attribute, why is `attr.get()` insufficient?
+8. Why does separating read-only DTOs from ODM entities prevent data-loss bugs during updates?
+9. Which metrics should you measure to prove that selecting fewer attributes actually helps?
 
-**Ghi nhớ:** trong Spring Data LDAP/Spring LDAP, hãy **tìm đúng entry** bằng base/scope/filter và **chỉ trả đúng thuộc tính** mà use case cần bằng `.attributes(...)` hoặc `SearchControls.setReturningAttributes(...)`. Dùng `AttributesMapper` cho DTO nhỏ; dùng `ContextMapper` khi cần DN; xử lý thuộc tính tùy chọn/đa trị và kiểm soát ACL. Projection giúp giảm dữ liệu không cần thiết nhưng **không thay thế** tối ưu filter/index hoặc chính sách bảo mật của directory.
+**Takeaway:** in Spring Data LDAP/Spring LDAP, **locate the right entries** using base/scope/filter and **return only the attributes** the use case requires via `.attributes(...)` or `SearchControls.setReturningAttributes(...)`. Use `AttributesMapper` for small DTOs; use `ContextMapper` when you need the DN; handle optional/multi-valued attributes and enforce ACLs. Projection reduces unnecessary data transfer but **does not replace** filter/index optimization or directory security policies.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchRequest`, `attributes`, `SearchResultEntry`, selector `*` và `1.1`.
-- IETF [RFC 3673 — LDAP: All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): selector `+` cho operational attributes.
-- IETF [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): cú pháp/escape LDAP filter.
-- Spring LDAP API: [`LdapQueryBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html) và [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html).
+- IETF [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchRequest`, `attributes`, `SearchResultEntry`, `*` and `1.1` selectors.
+- IETF [RFC 3673 — LDAP: All Operational Attributes](https://www.rfc-editor.org/rfc/rfc3673): `+` selector for operational attributes.
+- IETF [RFC 4515 — String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): LDAP filter syntax and escaping.
+- Spring LDAP API: [`LdapQueryBuilder`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/query/LdapQueryBuilder.html) and [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html).
 - Spring LDAP API: [`AttributesMapper`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/AttributesMapper.html), [`ContextMapper`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/ContextMapper.html).
 - Oracle Java SE: [`SearchControls`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/SearchControls.html), [`Attribute`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/Attribute.html).

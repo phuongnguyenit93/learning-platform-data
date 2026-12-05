@@ -1,57 +1,57 @@
-# Triển khai hai dịch vụ với nhiều Pod trong namespace riêng
+# Deploying Two Services with Multiple Pods in a Dedicated Namespace
 
-Bài **Thực hành tổng hợp** của **SPRING_CLOUD_KUBERNETES** xây dựng hai dịch vụ Spring Boot trong namespace `sck-lab`: `order-api` có hai Pod và `catalog-api` có ba Pod. Người học sẽ tạo image, triển khai Deployment và Service, phân quyền RBAC, nạp ConfigMap/Secret, kiểm tra sức khỏe và chứng minh request đi đến nhiều backend.
+This **Comprehensive Hands-On Project** for **SPRING_CLOUD_KUBERNETES** builds two Spring Boot services in the `sck-lab` namespace: `order-api` with two Pods and `catalog-api` with three Pods. You will build container images, deploy Deployments and Services, configure RBAC permissions, load ConfigMaps/Secrets, check health probes, and prove that requests reach multiple backends.
 
-Toàn bộ mã, manifest và lệnh bên dưới là hướng dẫn để người học tạo trong một thư mục lab riêng. Kết quả JSON và tên Pod minh họa không phải bằng chứng đã chạy trên một cluster thực tế.
+All code, manifests, and commands below are instructions for you to create in a dedicated lab directory. The sample JSON responses and Pod names are illustrative and do not represent evidence of execution on an actual cluster.
 
-## 1. Kiến trúc và tiêu chí đầu ra
+## 1. Architecture and Exit Criteria
 
 ```mermaid
 flowchart LR
-    U[Máy người học] -->|port-forward| O[Service order-api]
+    U[Learner machine] -->|port-forward| O[Service order-api]
     subgraph NS[Namespace sck-lab]
         O --> O1[order-api Pod 1]
         O --> O2[order-api Pod 2]
-        O1 --> LB[DiscoveryClient và LoadBalancer mode POD]
+        O1 --> LB[DiscoveryClient and LoadBalancer POD mode]
         O2 --> LB
         LB --> C1[catalog-api Pod 1]
         LB --> C2[catalog-api Pod 2]
         LB --> C3[catalog-api Pod 3]
-        CS[Service catalog-api] -. selector và endpoint .-> C1
-        CS -. selector và endpoint .-> C2
-        CS -. selector và endpoint .-> C3
-        CM[ConfigMap và Secret] -. cấu hình .-> O1
-        CM -. cấu hình .-> C1
+        CS[Service catalog-api] -. selector and endpoints .-> C1
+        CS -. selector and endpoints .-> C2
+        CS -. selector and endpoints .-> C3
+        CM[ConfigMap and Secret] -. configuration .-> O1
+        CM -. configuration .-> C1
     end
-    O1 -. quyền đọc trong namespace .-> API[Kubernetes API]
-    O2 -. quyền đọc trong namespace .-> API
+    O1 -. read permissions in namespace .-> API[Kubernetes API]
+    O2 -. read permissions in namespace .-> API
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `order-api` | Nhận yêu cầu xem trước đơn hàng, gọi catalog qua Spring Cloud LoadBalancer |
-| `catalog-api` | Trả sản phẩm mẫu, tên Pod phục vụ và revision cấu hình |
-| Hai ClusterIP Service | Tên dịch vụ ổn định và selector gắn với đúng nhóm Pod |
-| Hai ConfigMap | Cấu hình không nhạy cảm của từng ứng dụng |
-| Một Secret dùng chung | Token giả cho header nội bộ trong lab |
-| Hai ServiceAccount | Tách danh tính; chỉ `order-api` cần đọc Kubernetes API |
-| Role và RoleBinding | Giới hạn quyền đọc của `order-api` trong `sck-lab` |
+| `order-api` | Receives order preview requests and calls catalog through Spring Cloud LoadBalancer |
+| `catalog-api` | Returns sample product details, the serving Pod name, and configuration revision |
+| Two ClusterIP Services | Stable service names and selectors bound to each respective Pod group |
+| Two ConfigMaps | Non-sensitive configuration for each application |
+| One shared Secret | Dummy token for the internal lab header |
+| Two ServiceAccounts | Separate identities; only `order-api` needs to read the Kubernetes API |
+| Role and RoleBinding | Restrict `order-api` read permissions within `sck-lab` |
 
-`order-api` dùng Fabric8 cho discovery, ConfigMap PropertySource và load balancing. `catalog-api` không cần SDK Kubernetes: nó đọc tệp ConfigMap mount và Secret qua env. Chỉ chọn tính năng cần cho từng ứng dụng; không thêm gói `-all` vào cả hai. Các họ starter Fabric8 và Kubernetes Java Client không được trộn trong một ứng dụng theo [tài liệu Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
+`order-api` uses Fabric8 for discovery, ConfigMap PropertySource, and load balancing. `catalog-api` does not need the Kubernetes SDK: it reads a mounted ConfigMap file and Secret via environment variables. Choose only the features needed for each application; do not add `-all` starters to both. The Fabric8 and Kubernetes Java Client starter families must not be mixed in the same application per the [Spring Cloud Kubernetes documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/getting-started.html).
 
-Namespace tổ chức và giới hạn phạm vi nhiều resource. Nó không tự chặn lưu lượng giữa các namespace; cách ly mạng cần NetworkPolicy cùng CNI hỗ trợ. [Tài liệu Kubernetes về namespace](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
+Namespaces organize and scope many resources. They do not automatically block traffic between namespaces; network isolation requires NetworkPolicy along with a supporting CNI. [Kubernetes documentation on namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/).
 
-Hoàn thành lab khi có đủ hai Deployment với tổng năm Pod `Ready`, hai Service có endpoint đúng, `order-api` tìm thấy các instance catalog và phản hồi nghiệp vụ cho thấy nhiều tên Pod catalog khác nhau.
+The lab is complete when both Deployments are running with a total of five `Ready` Pods, both Services have accurate endpoints, `order-api` discovers the catalog instances, and business responses show multiple distinct catalog Pod names.
 
-## 2. Chuẩn bị môi trường và dự án
+## 2. Preparing the Environment and Project
 
-### 2.1. Công cụ và bộ phiên bản
+### 2.1. Tools and Version Matrix
 
-Cần JDK 21, Maven, Docker chạy Linux container, `kubectl` và `kind`. Máy phải đủ tài nguyên cho cluster và năm ứng dụng; manifest đặt request bộ nhớ tổng khoảng 960 MiB, chưa tính hệ thống Kubernetes, container runtime và bộ nhớ vượt request.
+You need JDK 21, Maven, Docker running Linux containers, `kubectl`, and `kind`. Your machine must have enough resources for the cluster and five applications; the manifests request approximately 960 MiB of total memory, excluding Kubernetes system components, the container runtime, and memory usage above requests.
 
-Bài cố định Spring Boot `3.5.16`, Spring Cloud BOM `2025.0.3`, Java 21; BOM này quản lý Spring Cloud Kubernetes `3.3.3`. Đây là bộ phiên bản để tái lập ví dụ theo dòng tài liệu 3.3. Khi chuyển sang một thế hệ mới, cập nhật cả bộ theo bảng tương thích thay vì nâng riêng starter. [Spring Boot 3.5.16](https://github.com/spring-projects/spring-boot/releases/tag/v3.5.16), [BOM 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml), [bảng tương thích Spring Cloud](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions).
+This lab pins Spring Boot `3.5.16`, Spring Cloud BOM `2025.0.3`, and Java 21; this BOM manages Spring Cloud Kubernetes `3.3.3`. This is the version set for reproducing the examples along the 3.3 documentation line. When upgrading to a new generation, update the entire stack according to the compatibility table instead of upgrading individual starters. [Spring Boot 3.5.16](https://github.com/spring-projects/spring-boot/releases/tag/v3.5.16), [BOM 2025.0.3](https://github.com/spring-cloud/spring-cloud-release/blob/v2025.0.3/spring-cloud-dependencies/pom.xml), [Spring Cloud compatibility table](https://github.com/spring-cloud/spring-cloud-release/wiki/Supported-Versions).
 
-Các lệnh dùng PowerShell:
+Commands use PowerShell:
 
 ```powershell
 java -version
@@ -61,7 +61,7 @@ kubectl version --client
 kind version
 ```
 
-Tạo cluster lab khi chưa có cluster cùng tên:
+Create the lab cluster if no cluster with the same name exists:
 
 ```powershell
 kind create cluster --name sck-lab
@@ -70,9 +70,9 @@ kubectl --context kind-sck-lab get nodes
 kubectl --context kind-sck-lab api-resources --api-group=discovery.k8s.io
 ```
 
-Kiểm tra có `EndpointSlice` API. Các lệnh tác động cluster trong bài ghi rõ context để hạn chế nhầm cluster. Nếu đã có `sck-lab`, kiểm tra nó thay vì xóa để tạo lại. [Hướng dẫn kind](https://kind.sigs.k8s.io/docs/user/quick-start/).
+Verify that the `EndpointSlice` API is available. Cluster-mutating commands in this guide specify the context explicitly to avoid targeting the wrong cluster. If `sck-lab` already exists, inspect it rather than deleting and recreating it. [kind quick start guide](https://kind.sigs.k8s.io/docs/user/quick-start/).
 
-### 2.2. Cấu trúc thư mục người học tạo
+### 2.2. Directory Structure to Create
 
 ```text
 spring-k8s-lab/
@@ -97,11 +97,11 @@ spring-k8s-lab/
     31-order.yaml
 ```
 
-Các lệnh build và apply phía sau chạy từ thư mục `spring-k8s-lab`. Các đoạn mã tiếp theo là nội dung đầy đủ của những tệp tương ứng, trừ nơi có chỉ dẫn dùng cùng nội dung cho hai tệp.
+Subsequent build and apply commands run from the `spring-k8s-lab` directory. The code snippets that follow represent the complete contents of the corresponding files, except where instructed to reuse the same contents for two files.
 
-### 2.3. Maven parent
+### 2.3. Maven Parent
 
-Nội dung `pom.xml` ở gốc lab:
+Contents of `pom.xml` at the lab root:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -141,13 +141,13 @@ Nội dung `pom.xml` ở gốc lab:
 </project>
 ```
 
-BOM quản lý version; nó không tự thêm mọi dependency vào runtime của module con.
+The BOM manages versions; it does not automatically add every dependency to the runtime of child modules.
 
-## 3. Viết dịch vụ catalog
+## 3. Writing the Catalog Service
 
-### 3.1. Dependency
+### 3.1. Dependencies
 
-Nội dung `catalog-api/pom.xml`:
+Contents of `catalog-api/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -181,9 +181,9 @@ Nội dung `catalog-api/pom.xml`:
 </project>
 ```
 
-### 3.2. API sản phẩm có thông tin Pod
+### 3.2. Product API with Pod Information
 
-Nội dung `CatalogApplication.java`:
+Contents of `CatalogApplication.java`:
 
 ```java
 package vn.example.catalog;
@@ -240,11 +240,11 @@ public class CatalogApplication {
 }
 ```
 
-Đây là catalog dữ liệu mẫu: mọi SKU trả cùng một sản phẩm minh họa. Header token chỉ giúp thực hành Secret và phát hiện cấu hình sai giữa hai ứng dụng; không thay cho cơ chế xác thực dịch vụ và TLS của hệ thống thực tế.
+This is a sample-data catalog: every SKU returns the same illustrative product. The token header simply provides hands-on practice with Secrets and helps detect misconfigurations between the two applications; it does not replace real service authentication and TLS mechanisms in production systems.
 
-### 3.3. Cấu hình catalog
+### 3.3. Catalog Configuration
 
-Nội dung `catalog-api/src/main/resources/application.yaml`:
+Contents of `catalog-api/src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -268,13 +268,13 @@ management:
         enabled: true
 ```
 
-Tệp import được mount từ ConfigMap trong manifest. Token đến từ env `LAB_SHARED_TOKEN`, ánh xạ tới property chuẩn `lab.shared-token`. Không đặt token trong ConfigMap, response hoặc log.
+The imported file is mounted from a ConfigMap in the manifest. The token comes from the `LAB_SHARED_TOKEN` environment variable, which maps to the canonical property `lab.shared-token`. Do not place the token in a ConfigMap, response, or log.
 
-## 4. Viết dịch vụ order
+## 4. Writing the Order Service
 
-### 4.1. Dependency
+### 4.1. Dependencies
 
-Nội dung `order-api/pom.xml`:
+Contents of `order-api/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -320,9 +320,9 @@ Nội dung `order-api/pom.xml`:
 </project>
 ```
 
-### 4.2. RestTemplate có LoadBalancer
+### 4.2. RestTemplate with LoadBalancer
 
-Nội dung `OrderApplication.java`:
+Contents of `OrderApplication.java`:
 
 ```java
 package vn.example.orders;
@@ -351,11 +351,11 @@ public class OrderApplication {
 }
 ```
 
-`@LoadBalanced` áp dụng cơ chế chọn instance vào `RestTemplate` do Spring quản lý. Code dùng service ID `catalog-api`; không ghi IP Pod trong Java. [Tài liệu Spring Cloud Commons về HTTP client cân bằng tải](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html).
+`@LoadBalanced` applies instance selection to the Spring-managed `RestTemplate`. The code uses the service ID `catalog-api`; do not hardcode Pod IPs in Java. [Spring Cloud Commons documentation on load-balanced HTTP clients](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/common-abstractions.html).
 
-### 4.3. Endpoint nghiệp vụ và endpoint quan sát discovery
+### 4.3. Business Endpoint and Discovery Observation Endpoint
 
-Nội dung `OrderController.java`:
+Contents of `OrderController.java`:
 
 ```java
 package vn.example.orders;
@@ -411,12 +411,12 @@ public class OrderController {
                     Product.class,
                     sku).getBody();
             if (product == null) {
-                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Catalog trả body rỗng");
+                throw new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Catalog returned empty body");
             }
             return new Preview(podName, banner, revision, product);
         } catch (RestClientException | IllegalStateException exception) {
             throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE, "Chưa gọi được catalog-api", exception);
+                    HttpStatus.SERVICE_UNAVAILABLE, "Unable to call catalog-api", exception);
         }
     }
 
@@ -441,11 +441,11 @@ public class OrderController {
 }
 ```
 
-Endpoint `/internal/catalog-instances` công bố địa chỉ nội bộ để chẩn đoán trong lab. Khi triển khai ứng dụng thật, hạn chế hoặc loại bỏ endpoint này theo nhu cầu vận hành.
+The `/internal/catalog-instances` endpoint exposes internal addresses for lab diagnostics. In real deployments, restrict or remove this endpoint according to operational requirements.
 
-### 4.4. Cấu hình order
+### 4.4. Order Configuration
 
-Nội dung `order-api/src/main/resources/application.yaml`:
+Contents of `order-api/src/main/resources/application.yaml`:
 
 ```yaml
 spring:
@@ -491,17 +491,17 @@ management:
         enabled: true
 ```
 
-Ở đây `kubernetes:` nạp PropertySource qua Spring Cloud Kubernetes; không bật bootstrap cũ đồng thời. [Tài liệu Kubernetes PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Here `kubernetes:` loads the PropertySource through Spring Cloud Kubernetes; legacy bootstrap is not enabled simultaneously. [Kubernetes PropertySource documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Phạm vi discovery là namespace nhận qua Downward API. Bài chọn EndpointSlice nên cần quyền trên group `discovery.k8s.io`; kiểm tra theo [tài liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
+The discovery scope is the namespace received via the Downward API. This lab selects EndpointSlice, so permissions on the `discovery.k8s.io` API group are required; verify against the [DiscoveryClient documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/discovery-client.html).
 
-Mode `POD` chọn instance qua DiscoveryClient. Mode `SERVICE` dùng đường gọi Service và là bài thử khác. [Tài liệu LoadBalancer cho Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
+`POD` mode selects instances through DiscoveryClient. `SERVICE` mode uses the Service path and is a separate experiment. [LoadBalancer for Kubernetes documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/load-balancer.html).
 
-Tắt cache của Spring Cloud LoadBalancer giúp giảm một lớp cache trong phép thử thêm/bớt Pod; discovery vẫn cần thời gian hội tụ. `secrets.enabled: false` tắt nguồn Secret của Spring Cloud Kubernetes, không ngăn Kubernetes đưa key Secret vào env của container.
+Disabling the Spring Cloud LoadBalancer cache removes one caching layer during Pod scale-up/scale-down tests; discovery still requires convergence time. `secrets.enabled: false` disables Spring Cloud Kubernetes's Secret PropertySource, which does not prevent Kubernetes from injecting Secret keys into the container's environment variables.
 
-## 5. Build hai image
+## 5. Building the Two Images
 
-Tạo `Dockerfile` với cùng nội dung trong cả `catalog-api` và `order-api`:
+Create a `Dockerfile` with the same contents in both `catalog-api` and `order-api`:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -512,7 +512,7 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Từ gốc lab:
+From the lab root:
 
 ```powershell
 mvn -B package
@@ -521,13 +521,13 @@ docker build -t order-api:lab-001 ./order-api
 kind load docker-image catalog-api:lab-001 order-api:lab-001 --name sck-lab
 ```
 
-Hai module phải tạo được executable JAR trước khi build image. Nạp image vào kind giúp node dùng image local; tag không phải `latest` và manifest sẽ dùng `IfNotPresent`. Với cluster từ xa, cần push image vào registry mà node truy cập được và sửa image reference tương ứng.
+Both modules must produce executable JARs before building images. Loading images into kind allows nodes to use local images; the tag is not `latest` and the manifests will use `IfNotPresent`. For remote clusters, push images to a registry accessible by the nodes and update the image references accordingly.
 
-## 6. Khai báo namespace, danh tính và cấu hình
+## 6. Declaring Namespace, Identities, and Configuration
 
-### 6.1. Namespace riêng
+### 6.1. Dedicated Namespace
 
-Nội dung `k8s/00-namespace.yaml`:
+Contents of `k8s/00-namespace.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -538,11 +538,11 @@ metadata:
     app.kubernetes.io/part-of: sck-lab
 ```
 
-Tất cả resource thuộc namespace trong các tệp tiếp theo ghi rõ `namespace: sck-lab`. Việc dùng namespace riêng giúp quan sát, cấp quyền và dọn lab mà không phải tìm từng resource trong `default`.
+All namespaced resources in the subsequent files explicitly specify `namespace: sck-lab`. Using a dedicated namespace makes observation, permission scoping, and lab cleanup easier without hunting for individual resources in `default`.
 
-### 6.2. RBAC cho đúng ứng dụng cần API
+### 6.2. RBAC for Only the Application That Needs the API
 
-Nội dung `k8s/10-rbac.yaml`:
+Contents of `k8s/10-rbac.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -589,13 +589,13 @@ roleRef:
   name: order-api-reader
 ```
 
-Role này cho discovery theo EndpointSlice và đọc ConfigMap lúc nạp cấu hình; không cấp quyền ghi, không cấp quyền đọc Secret. Nếu đổi sang discovery bằng Endpoints, phải đánh giá quyền trên resource `endpoints` của core API thay vì coi hai resource là một.
+This Role grants permissions for EndpointSlice-based discovery and reading ConfigMaps during configuration loading; it grants no write permissions and no Secret read permissions. If switching to Endpoints-based discovery, evaluate permissions on the `endpoints` resource in the core API instead of treating the two resources as the same.
 
-`catalog-api` không có RoleBinding và không mount token ServiceAccount. ConfigMap volume và Secret env của nó do Kubernetes cung cấp cho container; ứng dụng không cần tự gọi API lấy các giá trị đó. Kiểm tra quyền theo danh tính, resource, verb và namespace thay vì cấp quyền rộng để thử. [Tài liệu RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+`catalog-api` has no RoleBinding and does not mount a ServiceAccount token. Its ConfigMap volume and Secret environment variable are provided to the container by Kubernetes; the application does not need to call the API itself to retrieve those values. Verify permissions by identity, resource, verb, and namespace rather than granting broad permissions for testing. [RBAC documentation](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 6.3. Hai ConfigMap
+### 6.3. Two ConfigMaps
 
-Nội dung `k8s/20-configmaps.yaml`:
+Contents of `k8s/20-configmaps.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -608,7 +608,7 @@ data:
     demo:
       revision: "catalog-v1"
     catalog:
-      product-title: "Sổ tay thực hành Spring"
+      product-title: "Spring Hands-On Handbook"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -620,14 +620,14 @@ data:
     demo:
       revision: "order-v1"
     order:
-      banner: "Xem trước đơn hàng trong lab"
+      banner: "Lab order preview"
 ```
 
-Cùng một loại resource được dùng qua hai đường: mount file ở catalog và Spring Cloud Kubernetes API ở order. Không nhầm dữ liệu của ConfigMap đã đổi với bean trong tiến trình đã đổi. [Tài liệu ConfigMap](https://kubernetes.io/docs/concepts/configuration/configmap/).
+The same resource type is consumed through two paths: a file mount in catalog and the Spring Cloud Kubernetes API in order. Do not confuse updated ConfigMap data with updated beans inside a running process. [ConfigMap documentation](https://kubernetes.io/docs/concepts/configuration/configmap/).
 
-### 6.4. Secret giả cho lab
+### 6.4. Dummy Secret for the Lab
 
-Nội dung `k8s/21-secret.yaml`:
+Contents of `k8s/21-secret.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -640,13 +640,13 @@ stringData:
   token: "lab-only-change-me"
 ```
 
-Giá trị trên công khai và chỉ là dữ liệu giả để thực hành. Với dữ liệu thật, đưa Secret vào bằng quy trình quản lý bí mật của môi trường, không lưu credential thực trong source. Secret không đồng nghĩa dữ liệu tự được mã hóa an toàn chỉ vì có dạng base64. [Tài liệu Kubernetes Secret](https://kubernetes.io/docs/concepts/configuration/secret/).
+The value above is public and serves solely as dummy data for practice. For real data, inject Secrets through your environment's secret management workflow and never store real credentials in source code. Using a Secret does not mean data is automatically securely encrypted just because it is base64-encoded. [Kubernetes Secret documentation](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-## 7. Khai báo Deployment và Service
+## 7. Declaring Deployments and Services
 
-### 7.1. Catalog: ba replica, cấu hình qua volume
+### 7.1. Catalog: Three Replicas, Configuration via Volume
 
-Nội dung `k8s/30-catalog.yaml`:
+Contents of `k8s/30-catalog.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -744,11 +744,11 @@ spec:
       targetPort: http
 ```
 
-Mount cả thư mục để có tệp `/etc/app-config/application.yaml`. Bài không dùng `subPath`, không thêm cơ chế refresh nóng vào catalog.
+The entire directory is mounted to provide `/etc/app-config/application.yaml`. This lab does not use `subPath` and does not add a hot-refresh mechanism to catalog.
 
-### 7.2. Order: hai replica, API token và namespace tường minh
+### 7.2. Order: Two Replicas, API Token, and Explicit Namespace
 
-Nội dung `k8s/31-order.yaml`:
+Contents of `k8s/31-order.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -842,23 +842,23 @@ spec:
       targetPort: http
 ```
 
-`Deployment.spec.selector`, label trong Pod template và Service selector phải thống nhất cho từng ứng dụng. Đừng dùng một selector chung cho cả order và catalog. Service có địa chỉ ổn định, còn IP Pod có thể đổi khi được thay thế. [Tài liệu Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+`Deployment.spec.selector`, the labels in the Pod template, and the Service selector must align for each application. Do not share a common selector across both order and catalog. A Service provides a stable address, whereas Pod IPs can change when Pods are replaced. [Kubernetes Service documentation](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-### 7.3. Ý nghĩa các probe
+### 7.3. Probe Semantics
 
-| Probe | Mục đích trong lab |
+| Probe | Purpose in Lab |
 | --- | --- |
-| Startup | Cho ứng dụng thời gian khởi động trước khi liveness/readiness bắt đầu kiểm tra |
-| Readiness | Xác định Pod sẵn sàng theo nhóm sức khỏe readiness |
-| Liveness | Phát hiện tình trạng cần khởi động lại container theo nhóm liveness |
+| Startup | Gives the application time to start before liveness/readiness checks begin |
+| Readiness | Determines whether the Pod is ready based on the readiness health group |
+| Liveness | Detects conditions requiring a container restart based on the liveness health group |
 
-Các nhóm `/actuator/health/liveness` và `/actuator/health/readiness` do Spring Boot Actuator cung cấp khi bật probes. [Tài liệu Actuator](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html). Kubernetes dùng probe để quyết định sẵn sàng hoặc khởi động lại theo loại probe. [Tài liệu startup, readiness và liveness](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The `/actuator/health/liveness` and `/actuator/health/readiness` groups are provided by Spring Boot Actuator when probes are enabled. [Actuator documentation](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html). Kubernetes uses probes to determine readiness or trigger container restarts depending on probe type. [Startup, readiness, and liveness probes documentation](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Không đưa khả năng gọi catalog vào liveness của order. Một backend tạm thời không sẵn sàng không nên làm mọi order container liên tục bị restart. Với cấu hình trong bài, `Ready` chưa chứng minh nghiệp vụ gọi catalog thành công; phải gọi endpoint nghiệp vụ để kiểm tra thêm.
+Do not include catalog reachability in order's liveness probe. A temporarily unavailable backend should not cause all order containers to continuously restart. With the configuration in this lab, `Ready` does not yet prove that business calls to catalog succeed; you must call the business endpoint to verify further.
 
-## 8. Triển khai theo thứ tự và đọc trạng thái
+## 8. Deploying in Order and Reading Status
 
-Từ thư mục gốc lab:
+From the lab root directory:
 
 ```powershell
 kubectl --context kind-sck-lab apply -f k8s/00-namespace.yaml
@@ -871,9 +871,9 @@ kubectl --context kind-sck-lab -n sck-lab apply -f k8s/31-order.yaml
 kubectl --context kind-sck-lab -n sck-lab rollout status deployment/order-api --timeout=240s
 ```
 
-Chờ catalog trước giúp lần kiểm tra nghiệp vụ đầu tiên dễ diễn giải. Khi manifest đã được tạo và kiểm tra, những lần apply sau có thể điều phối theo pipeline tương ứng.
+Waiting for catalog first makes the initial business verification easier to interpret. Once manifests are created and verified, subsequent applies can be orchestrated by your corresponding pipeline.
 
-Quan sát:
+Inspect status:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab get deployments
@@ -882,7 +882,7 @@ kubectl --context kind-sck-lab -n sck-lab get services
 kubectl --context kind-sck-lab -n sck-lab get endpointslices -l kubernetes.io/service-name=catalog-api -o yaml
 ```
 
-Kết quả ổn định mong đợi:
+Expected steady-state output:
 
 ```text
 DEPLOYMENT    READY   UP-TO-DATE   AVAILABLE
@@ -890,21 +890,21 @@ catalog-api   3/3     3            3
 order-api     2/2     2            2
 ```
 
-Với EndpointSlice, đối chiếu tổng endpoint và điều kiện ready với Pod thực tế; một Service có thể có nhiều slice. Chỉ nhìn thấy tên Service chưa chứng minh Service đã có backend.
+For EndpointSlices, cross-check total endpoints and ready conditions against the actual Pods; a single Service can have multiple slices. Seeing a Service name alone does not prove the Service has backends.
 
-Có nhiều Pod trên một node giúp thực hành thay Pod và cân bằng tải. Nó không chứng minh chịu được lỗi node; cluster kind mặc định có thể chỉ có một node.
+Having multiple Pods on one node helps practice Pod replacement and load balancing. It does not prove node failure tolerance; a default kind cluster may only have a single node.
 
-## 9. Chứng minh discovery và nhiều Pod thực sự phục vụ
+## 9. Proving Discovery and Multi-Pod Serving
 
-### 9.1. Truy cập order qua port-forward
+### 9.1. Accessing Order via port-forward
 
-Mở một terminal từ máy người học và giữ lệnh chạy:
+Open a terminal on your machine and keep the command running:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab port-forward service/order-api 18080:8080
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 curl.exe --fail-with-body -sS http://127.0.0.1:18080/actuator/health/readiness
@@ -912,16 +912,16 @@ curl.exe --fail-with-body -sS http://127.0.0.1:18080/internal/catalog-instances
 curl.exe --fail-with-body -sS http://127.0.0.1:18080/api/orders/preview/book-001
 ```
 
-Response nghiệp vụ minh họa:
+Sample business response:
 
 ```json
 {
   "orderPod": "order-api-6c7d8c9b6b-alpha",
-  "banner": "Xem trước đơn hàng trong lab",
+  "banner": "Lab order preview",
   "orderConfigRevision": "order-v1",
   "product": {
     "sku": "book-001",
-    "title": "Sổ tay thực hành Spring",
+    "title": "Spring Hands-On Handbook",
     "priceVnd": 129000,
     "servedBy": "catalog-api-7f8c6d5d9b-bravo",
     "configRevision": "catalog-v1"
@@ -929,11 +929,11 @@ Response nghiệp vụ minh họa:
 }
 ```
 
-Endpoint discovery phải trả các host/port catalog dự kiến, thường là ba địa chỉ ở trạng thái ổn định của lab. Đối chiếu chúng với IP Pod và EndpointSlice; đừng chỉ đếm phần tử khi có Pod đang chuyển trạng thái.
+The discovery endpoint should return the expected catalog host/port entries, typically three addresses in the steady state of this lab. Cross-check them with Pod IPs and EndpointSlices; do not merely count elements while Pods are transitioning states.
 
-### 9.2. Gửi nhiều request và nhóm theo backend
+### 9.2. Sending Multiple Requests and Grouping by Backend
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $rows = 1..24 | ForEach-Object {
@@ -949,31 +949,31 @@ $rows | Format-Table
 $rows | Group-Object CatalogPod | Select-Object Name,Count
 ```
 
-Trong trạng thái ổn định, mong đợi thấy nhiều tên catalog Pod. Không bắt buộc tỉ lệ chia đều tuyệt đối trong một mẫu nhỏ hoặc một thứ tự cố định. Nếu luôn có một backend, kiểm tra discovery, số endpoint ready và `RestTemplate` được inject có phải bean `@LoadBalanced` không.
+In steady state, expect to see multiple catalog Pod names. Exact even distribution in a small sample or a fixed order is not guaranteed. If only one backend ever responds, check discovery, the count of ready endpoints, and whether the injected `RestTemplate` is the `@LoadBalanced` bean.
 
-**Port-forward đến Service chọn một Pod để chuyển tiếp**, không tạo phép đo cân bằng tải cho cả hai order Pod. Vì vậy, việc `orderPod` không đổi trong vòng lặp là bình thường. Biến thiên `product.servedBy` chứng minh tầng gọi catalog qua LoadBalancer của order.
+**Port-forwarding to a Service selects a single Pod to forward to**, and does not measure load balancing across both order Pods. Therefore, seeing `orderPod` remain unchanged in the loop is normal. Variation in `product.servedBy` proves order's LoadBalancer call layer to catalog.
 
-### 9.3. Kiểm tra order Pod còn lại
+### 9.3. Checking the Remaining Order Pod
 
-Liệt kê hai order Pod, xác định Pod khác với `orderPod` đã thấy. Ở terminal mới, thay placeholder bằng tên thật:
+List the two order Pods and identify the one different from the `orderPod` already seen. In a new terminal, replace the placeholder with the real Pod name:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab get pods -l app=order-api -o wide
-kubectl --context kind-sck-lab -n sck-lab port-forward 'pod/<order-Pod-con-lai>' 18081:8080
+kubectl --context kind-sck-lab -n sck-lab port-forward 'pod/<remaining-order-Pod>' 18081:8080
 ```
 
-Gọi trên cổng mới:
+Call on the new port:
 
 ```powershell
 curl.exe --fail-with-body -sS http://127.0.0.1:18081/internal/catalog-instances
 curl.exe --fail-with-body -sS http://127.0.0.1:18081/api/orders/preview/book-001
 ```
 
-Phải thấy tên order Pod tương ứng và nghiệp vụ thành công. Chỉ một Pod chạy tốt chưa chứng minh replica còn lại đã được cấu hình đúng.
+You should see the corresponding order Pod name and a successful business response. One healthy Pod alone does not prove the remaining replica is configured properly.
 
-## 10. Kiểm tra ranh giới RBAC và Secret
+## 10. Verifying RBAC and Secret Boundaries
 
-Với người dùng có quyền impersonate trong cluster lab:
+For a user with impersonation permissions in the lab cluster:
 
 ```powershell
 kubectl --context kind-sck-lab auth can-i list services --as=system:serviceaccount:sck-lab:order-api -n sck-lab
@@ -984,27 +984,27 @@ kubectl --context kind-sck-lab auth can-i list services --as=system:serviceaccou
 kubectl --context kind-sck-lab auth can-i list services --as=system:serviceaccount:sck-lab:order-api -n default
 ```
 
-Với đúng các quyền đã khai báo và không có binding bổ sung, ba lệnh đầu trả `yes`, ba lệnh sau trả `no`. Nếu người chạy thiếu quyền impersonate, xử lý thông báo đó trước; đừng diễn giải lỗi impersonation thành kết quả quyền của ServiceAccount đích.
+With the declared permissions and no extra bindings, the first three commands return `yes`, and the last three return `no`. If the caller lacks impersonation permissions, resolve that message first; do not interpret an impersonation error as a permission result for the target ServiceAccount.
 
-Order vẫn gửi được header token dù không có quyền GET Secret qua Kubernetes API. Token được đưa vào env bằng `secretKeyRef` khi container được tạo; đây là đường phân phối khác với Spring Cloud Kubernetes đọc Secret API.
+Order can still send the token header despite having no GET Secret permission through the Kubernetes API. The token is injected into an environment variable via `secretKeyRef` when the container is created; this is a different distribution path from Spring Cloud Kubernetes reading the Secret API.
 
-Có thể kiểm chứng catalog từ chối request không có token bằng port-forward một catalog Pod tới cổng riêng:
+You can verify that catalog rejects requests without the token by port-forwarding a catalog Pod or Service to a separate port:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab port-forward service/catalog-api 18082:8080
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 curl.exe -i http://127.0.0.1:18082/api/products/book-001
 ```
 
-Mong đợi HTTP `401`. Luồng qua order vẫn thành công vì order gửi token. Không in token ra log hoặc endpoint chỉ để chứng minh nó đã được inject.
+Expect HTTP `401`. The flow through order still succeeds because order sends the token. Do not print the token to logs or endpoints just to prove it was injected.
 
-## 11. Thay đổi số Pod và quan sát khả năng phục hồi
+## 11. Scaling Pod Counts and Observing Recovery
 
-### 11.1. Scale catalog lên bốn replica
+### 11.1. Scale Catalog to Four Replicas
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab scale deployment/catalog-api --replicas=4
@@ -1012,20 +1012,20 @@ kubectl --context kind-sck-lab -n sck-lab rollout status deployment/catalog-api 
 kubectl --context kind-sck-lab -n sck-lab get pods -l app=catalog-api -o wide
 ```
 
-Gọi lại `/internal/catalog-instances` ở **cả hai** order Pod sau thời gian hội tụ. Kiểm tra endpoint mới xuất hiện và thêm request nghiệp vụ cho đến khi quan sát được backend mới. Ghi thời gian chuyển từ Pod `Ready` đến lúc ứng dụng thấy endpoint; không giả định bằng không.
+Call `/internal/catalog-instances` on **both** order Pods after convergence time. Verify the new endpoint appears and send more business requests until the new backend is observed. Record the transition time from when the Pod becomes `Ready` until the application sees the endpoint; do not assume it is zero.
 
-Đưa lab về ba replica:
+Return the lab to three replicas:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab scale deployment/catalog-api --replicas=3
 kubectl --context kind-sck-lab -n sck-lab rollout status deployment/catalog-api --timeout=240s
 ```
 
-Lệnh scale thay đổi trạng thái trên cluster. Tệp `30-catalog.yaml` vẫn ghi `replicas: 3`; lần apply tệp đó có thể đưa số replica về giá trị trong tệp. Khi vận hành thật, giữ trạng thái khai báo và cách điều khiển replica nhất quán.
+The scale command alters cluster state. `30-catalog.yaml` still specifies `replicas: 3`; a subsequent apply of that file may reset the replica count to the value in the file. In real operations, keep declarative state and replica management consistent.
 
-### 11.2. Xóa một catalog Pod để Deployment thay thế
+### 11.2. Deleting a Catalog Pod for Deployment Replacement
 
-Trong lab:
+In the lab:
 
 ```powershell
 $victim = kubectl --context kind-sck-lab -n sck-lab get pods -l app=catalog-api -o jsonpath='{.items[0].metadata.name}'
@@ -1035,28 +1035,28 @@ kubectl --context kind-sck-lab -n sck-lab rollout status deployment/catalog-api 
 kubectl --context kind-sck-lab -n sck-lab get pods -l app=catalog-api -o wide
 ```
 
-Chỉ thực hiện khi đã xác nhận biến chứa đúng một catalog Pod của lab. Deployment tạo Pod thay thế để duy trì số replica mong muốn. [Tài liệu Deployment cho ứng dụng stateless](https://kubernetes.io/docs/tasks/run-application/run-stateless-application-deployment/).
+Only execute this after confirming the variable holds a single lab catalog Pod. The Deployment creates a replacement Pod to maintain the desired replica count. [Deployment documentation for stateless applications](https://kubernetes.io/docs/tasks/run-application/run-stateless-application-deployment/).
 
-Đối chiếu tên/IP cũ và mới trong discovery rồi gửi request lại. Trong cửa sổ thay đổi có thể có lỗi request do kết nối đang dùng hoặc dữ liệu endpoint chưa hội tụ; bài không thiết lập retry/circuit breaker để bảo đảm mọi request đều thành công.
+Compare old and new names/IPs in discovery and send requests again. During the transition window, request errors can occur due to active connections or unconverged endpoint data; this lab does not configure retries or circuit breakers to guarantee every request succeeds.
 
-Nếu một phiên port-forward mất kết nối vì Pod gắn với nó bị thay, mở lại port-forward. Không nhầm lỗi của đường chẩn đoán này với toàn bộ Service đã ngừng hoạt động.
+If a port-forward session disconnects because its bound Pod was replaced, reopen the port-forward. Do not mistake a failure on this diagnostic path for the entire Service being down.
 
-### 11.3. Phân biệt sức khỏe Pod với sức khỏe nghiệp vụ
+### 11.3. Distinguishing Pod Health from Business Health
 
-Bài thử tùy chọn trong lab: scale catalog về `0`, quan sát hai order Pod và gọi endpoint nghiệp vụ. Order có thể vẫn `Ready` theo probe của nó nhưng request gọi catalog thất bại. Sau khi ghi nhận, scale catalog về `3`, chờ rollout và kiểm tra lại.
+Optional lab test: scale catalog to `0`, observe both order Pods, and call the business endpoint. Order may still show `Ready` according to its probes while calls to catalog fail. After recording observations, scale catalog back to `3`, wait for rollout, and re-verify.
 
-Không lấy `Ready` làm bằng chứng duy nhất cho toàn bộ chuỗi dịch vụ. Đồng thời, không gắn mọi phụ thuộc từ xa vào liveness để che khoảng trống quan sát nghiệp vụ.
+Do not treat `Ready` as sole proof for the entire service chain. At the same time, do not wire every remote dependency into liveness to mask gaps in business observability.
 
-## 12. Cập nhật cấu hình theo cơ chế đã chọn
+## 12. Updating Configuration via the Chosen Mechanism
 
-Lab này dùng cấu hình tại thời điểm khởi tạo bean và cập nhật bằng rollout. Chưa triển khai Configuration Watcher, chưa expose `/actuator/refresh`, chưa thêm refresh scope.
+This lab uses startup-time bean configuration and updates via rollout. It does not deploy Configuration Watcher, expose `/actuator/refresh`, or add refresh scope.
 
-Sửa **tệp nguồn** `k8s/20-configmaps.yaml`:
+Edit the **source file** `k8s/20-configmaps.yaml`:
 
-- `catalog-v1` thành `catalog-v2`, đổi tên sản phẩm nếu muốn quan sát rõ.
-- `order-v1` thành `order-v2`, đổi banner.
+- Change `catalog-v1` to `catalog-v2`, and change the product title if you want clearer observation.
+- Change `order-v1` to `order-v2`, and change the banner.
 
-Apply rồi thay Pod có kiểm soát:
+Apply and perform controlled Pod replacement:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab apply -f k8s/20-configmaps.yaml
@@ -1066,61 +1066,61 @@ kubectl --context kind-sck-lab -n sck-lab rollout restart deployment/order-api
 kubectl --context kind-sck-lab -n sck-lab rollout status deployment/order-api --timeout=240s
 ```
 
-Mở lại port-forward nếu phiên cũ gắn với Pod đã bị thay. Xác nhận cả hai order Pod trả `order-v2`, các catalog Pod được gọi trả `catalog-v2` và giá trị nghiệp vụ mới. Trong lúc rolling update, có thể quan sát đồng thời hai revision; chỉ kết luận hoàn tất sau khi các replica mong muốn đã cập nhật.
+Reopen port-forward if old sessions were bound to replaced Pods. Confirm both order Pods return `order-v2`, and called catalog Pods return `catalog-v2` along with the new business values. During a rolling update, both revisions may be observed simultaneously; conclude completion only after all desired replicas have updated.
 
-ConfigMap được cập nhật trên API hoặc trong volume chưa tự gán lại field `@Value` của singleton. Secret qua env cũng cần container mới để nhận giá trị mới. Nếu đổi token dùng chung, phải thiết kế khoảng chuyển tương thích giữa bên gửi và bên nhận; đổi từng bên tùy tiện có thể tạo lỗi `401` tạm thời.
+Updating a ConfigMap on the API or inside a volume does not automatically rebind `@Value` fields on singletons. Secrets injected via environment variables also require new containers to pick up updated values. If rotating a shared token, design an overlapping compatibility window between sender and receiver; rotating one side arbitrarily can cause temporary `401` errors.
 
-Sau khi đường triển khai cơ bản đạt, có thể mở rộng bằng Configuration Watcher và `@RefreshScope`/`@ConfigurationProperties`. Khi đó phải thêm quyền, bảo vệ endpoint refresh và kiểm chứng từng replica. Không cần broker hoặc Watcher chỉ để đạt mục tiêu triển khai hai dịch vụ của bài này.
+Once the baseline deployment path succeeds, you can extend it with Configuration Watcher and `@RefreshScope`/`@ConfigurationProperties`. That requires adding permissions, securing refresh endpoints, and verifying each replica. You do not need a broker or Watcher merely to achieve this lab's goal of deploying two services.
 
-## 13. Chẩn đoán theo lớp gặp lỗi
+## 13. Troubleshooting by Failure Layer
 
-| Triệu chứng | Kiểm tra tiếp theo |
+| Symptom | Next Check |
 | --- | --- |
-| `ImagePullBackOff` | Image đã load vào đúng kind cluster chưa, đúng tag và pull policy không? |
-| Pod `Pending` | Events, tài nguyên node, request CPU/bộ nhớ và điều kiện scheduling |
-| `CreateContainerConfigError` | Secret/ConfigMap đã tồn tại đúng namespace, đúng key chưa? |
-| `CrashLoopBackOff` ở catalog | Import file, volume mount, property bắt buộc, log khởi động |
-| `CrashLoopBackOff` ở order | Config Data, namespace env, RBAC và kết nối Kubernetes API |
-| Probe thất bại | Đúng cổng/path, Actuator probes, lỗi startup và thời gian khởi động |
-| Service không có endpoint | Selector, label Pod, readiness và EndpointSlice |
-| Discovery không thấy catalog | Namespace, quyền list/watch, EndpointSlice API và log discovery |
-| Gọi catalog trả `401` trực tiếp | Header token thiếu/sai; probe health không yêu cầu header đó |
-| Order trả `503` | Không có instance hoặc lỗi gọi downstream; xem log và discovery trước khi sửa quyền |
-| Chỉ thấy một catalog Pod phục vụ | Số endpoint ready, bean `@LoadBalanced`, mode và số request quan sát |
-| ConfigMap mới nhưng response cũ | Bean chưa tái tạo, rollout chưa xong, đang gọi Pod cũ hoặc nguồn cấu hình khác |
+| `ImagePullBackOff` | Was the image loaded into the right kind cluster, with the right tag and pull policy? |
+| Pod `Pending` | Events, node resources, CPU/memory requests, and scheduling conditions |
+| `CreateContainerConfigError` | Do the Secret/ConfigMap exist in the right namespace with the expected keys? |
+| `CrashLoopBackOff` in catalog | File import path, volume mount, required properties, startup logs |
+| `CrashLoopBackOff` in order | Config Data, namespace env var, RBAC, and Kubernetes API connectivity |
+| Probe failure | Correct port/path, Actuator probes, startup errors, and startup duration |
+| Service has no endpoints | Selector, Pod labels, readiness, and EndpointSlices |
+| Discovery misses catalog | Namespace, list/watch permissions, EndpointSlice API, and discovery logs |
+| Direct call to catalog returns `401` | Missing/incorrect token header; health probes do not require that header |
+| Order returns `503` | No instances available or downstream call error; check logs and discovery before altering RBAC |
+| Only one catalog Pod responds | Ready endpoint count, `@LoadBalanced` bean, mode, and number of observed requests |
+| ConfigMap updated but stale response | Beans not recreated, rollout incomplete, hitting old Pod, or another config source taking precedence |
 
-Lệnh quan sát mẫu:
+Sample inspection commands:
 
 ```powershell
 kubectl --context kind-sck-lab -n sck-lab get events --sort-by=.metadata.creationTimestamp
-kubectl --context kind-sck-lab -n sck-lab describe pod '<ten-Pod-can-kiem-tra>'
-kubectl --context kind-sck-lab -n sck-lab logs '<ten-Pod-can-kiem-tra>' --tail=100
-kubectl --context kind-sck-lab -n sck-lab logs '<ten-Pod-can-kiem-tra>' --previous --tail=100
+kubectl --context kind-sck-lab -n sck-lab describe pod '<pod-name-to-inspect>'
+kubectl --context kind-sck-lab -n sck-lab logs '<pod-name-to-inspect>' --tail=100
+kubectl --context kind-sck-lab -n sck-lab logs '<pod-name-to-inspect>' --previous --tail=100
 ```
 
-Thay placeholder bằng tên thật. `--previous` chỉ có ích khi có container instance trước đó. Ghi resource, namespace, verb và mã lỗi; không bật log toàn bộ header có token.
+Replace the placeholder with a real Pod name. `--previous` is only useful when a previous container instance exists. Record the resource, namespace, verb, and status code; do not enable full header logging containing tokens.
 
-Kubernetes RBAC kiểm soát gọi API server. Nó không sửa được lỗi Service selector, cổng HTTP hoặc token nghiệp vụ. Duy trì các lớp chẩn đoán riêng để tránh thay nhiều cấu hình cùng lúc.
+Kubernetes RBAC controls API server calls. It cannot fix Service selectors, HTTP ports, or business tokens. Keep diagnostic layers separate to avoid changing multiple configurations at once.
 
-## 14. Nghiệm thu và dọn môi trường
+## 14. Acceptance and Environment Cleanup
 
-Ghi lại bằng chứng trước khi dọn:
+Record evidence before cleaning up:
 
-| Tiêu chí | Bằng chứng cần lưu |
+| Criterion | Evidence to Save |
 | --- | --- |
-| Namespace riêng | Tài nguyên ứng dụng đều ở `sck-lab` |
-| Đủ replica | Catalog `3/3`, order `2/2` ở trạng thái ổn định |
-| Service đúng backend | Selector, IP Pod và endpoint ready khớp nhau |
-| Discovery giới hạn phạm vi | Hai order Pod tìm đúng catalog trong namespace lab |
-| Nhiều backend thực sự phục vụ | Nhóm response theo `product.servedBy` có nhiều tên Pod |
-| Hai frontend đều hoạt động | Response trực tiếp từ từng order Pod có tên tương ứng |
-| Quyền đúng nhu cầu | Order đọc resource cần thiết, không có quyền GET Secret theo Role lab |
-| Phục hồi sau thay Pod | Pod mới xuất hiện, discovery hội tụ, nghiệp vụ hoạt động lại |
-| Cập nhật cấu hình đúng cơ chế | Revision mới được quan sát ở từng replica sau rollout |
+| Dedicated namespace | All application resources reside in `sck-lab` |
+| Sufficient replicas | Catalog `3/3`, order `2/2` in steady state |
+| Service targets correct backends | Selectors, Pod IPs, and ready endpoints match |
+| Scoped discovery | Both order Pods find only catalog in the lab namespace |
+| Multiple backends actually serve | Grouping responses by `product.servedBy` shows multiple Pod names |
+| Both frontends operate | Direct responses from each order Pod show their respective names |
+| Least-privilege permissions | Order reads required resources and has no GET Secret permission per the lab Role |
+| Recovery after Pod replacement | New Pod appears, discovery converges, business requests succeed again |
+| Mechanism-matched config update | New revision observed across every replica after rollout |
 
-Lưu cả image tag, số replica, revision và giới hạn phép đo. Năm Pod trên một node chưa chứng minh chịu lỗi node; các request lab thành công chưa thay cho thử tải hoặc chính sách bảo mật triển khai thật.
+Save the image tags, replica counts, revisions, and measurement limitations. Five Pods on one node do not prove node fault tolerance; successful lab requests do not substitute for load testing or production security policies.
 
-Khi đã kết thúc, dừng các phiên port-forward bằng `Ctrl+C`. Kiểm tra đúng namespace lab trước khi xóa:
+When finished, stop port-forward sessions with `Ctrl+C`. Verify the right lab namespace before deleting:
 
 ```powershell
 kubectl --context kind-sck-lab get namespace sck-lab
@@ -1128,4 +1128,4 @@ kubectl --context kind-sck-lab -n sck-lab get deployments,services,configmaps,se
 kubectl --context kind-sck-lab delete namespace sck-lab
 ```
 
-Lệnh cuối xóa toàn bộ resource thuộc namespace lab. Chỉ dùng khi đó là môi trường riêng của bài và không còn dữ liệu cần giữ. Nếu muốn giữ kết quả để thực hành tiếp, dừng ở bước lưu bằng chứng và giữ namespace.
+The final command deletes all resources in the lab namespace. Use it only when this is a dedicated lab environment and no data needs to be preserved. If you want to keep the state for further practice, stop after saving evidence and leave the namespace intact.

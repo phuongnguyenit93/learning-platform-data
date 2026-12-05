@@ -1,40 +1,40 @@
-# NOT_BOUNDED và REQUEST_PLUS trong truy vấn SQL++ của Spring Data Couchbase
+# NOT_BOUNDED and REQUEST_PLUS in Spring Data Couchbase SQL++ Queries
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong một ứng dụng **Spring Data Couchbase**, sau khi ghi thành công một document, hai lời gọi đọc có thể cho trải nghiệm khác nhau:
+In a **Spring Data Couchbase** application, after successfully writing a document, two read calls can deliver different experiences:
 
 ~~~java
-// Đọc theo document ID đã biết.
+// Read by known document ID.
 orders.findById("order::o-1001");
 
-// Tìm các order theo một field trong JSON.
+// Find orders by a field in JSON.
 orders.findByCustomerId("customer-42");
 ~~~
 
-Lời gọi thứ nhất thường sử dụng **Key–Value (KV)** theo ID. Lời gọi thứ hai thường tạo truy vấn **SQL++** và sử dụng secondary index. Vì index được cập nhật từ các mutation của dữ liệu, nó có thể chậm hơn nội dung document nguồn. Vậy ứng dụng phải quyết định: **có chấp nhận truy vấn theo index chưa theo kịp những thay đổi mới không, hay phải đợi index cập nhật?**
+The first call typically uses **Key–Value (KV)** by ID. The second call typically generates a **SQL++** query and uses a secondary index. Because the index is updated from data mutations, it can lag behind the source document content. Thus the application must decide: **is it acceptable to query an index that has not yet caught up with recent changes, or must it wait for the index to update?**
 
-Hai mức scan consistency quan trọng giải quyết lựa chọn này:
+Two key scan consistency levels address this choice:
 
-- **`NOT_BOUNDED`:** không buộc query đợi index cập nhật tới mốc mutation mới nhất trước khi scan.
-- **`REQUEST_PLUS`:** buộc query đợi các index liên quan bắt kịp một mốc của các mutation đã xảy ra trước lúc query bắt đầu theo semantics của Couchbase, rồi mới scan.
+- **`NOT_BOUNDED`:** does not force the query to wait for the index to update to the latest mutation watermark before scanning.
+- **`REQUEST_PLUS`:** forces the query to wait for relevant indexes to catch up to a watermark of mutations that occurred before the query started per Couchbase semantics, and then scan.
 
-Bài học thuộc chương **Tính nhất quán** trong module **SPRING_DATA_COUCHBASE**. Trọng tâm là hiểu đúng **cơ chế, đánh đổi và cách chọn hai mức này** khi dùng SQL++, Repository, CouchbaseTemplate hoặc Java SDK.
+This lesson belongs to the **Consistency** chapter in the **SPRING_DATA_COUCHBASE** module. The focus is on properly understanding **the mechanics, trade-offs, and how to choose between these two levels** when using SQL++, Repository, CouchbaseTemplate, or the Java SDK.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you can:
 
-1. Diễn tả được vì sao một query `NOT_BOUNDED` có thể tạm thời không thấy document vừa ghi.
-2. Nêu chính xác `REQUEST_PLUS` bảo đảm về **độ mới của index**, và điều nó **không** bảo đảm.
-3. Viết query SQL++ có tham số và gọi Couchbase Java SDK với `QueryScanConsistency.NOT_BOUNDED` hoặc `REQUEST_PLUS`.
-4. Lựa chọn consistency cho màn hình xác nhận, lịch sử đơn, báo cáo và các thao tác kiểm tra trạng thái nhạy cảm.
-5. Thiết kế integration test không flaky và đo được chi phí chờ index.
-6. Phân biệt scan consistency với CAS, TTL, durability, transaction và reactive API.
+1. Explain why a `NOT_BOUNDED` query can temporarily miss a newly written document.
+2. State accurately what `REQUEST_PLUS` guarantees regarding **index freshness**, and what it **does not** guarantee.
+3. Write parameterized SQL++ queries and call the Couchbase Java SDK with `QueryScanConsistency.NOT_BOUNDED` or `REQUEST_PLUS`.
+4. Choose consistency for confirmation screens, order history, reports, and sensitive state-check operations.
+5. Design non-flaky integration tests and measure index wait cost.
+6. Distinguish scan consistency from CAS, TTL, durability, transactions, and reactive APIs.
 
-## 2. Tình huống xuyên suốt: đơn hàng biến mất khỏi danh sách ngay sau khi tạo
+## 2. Running Scenario: An Order Disappears from the List Right After Creation
 
-Giả sử chúng ta lưu Order trong:
+Suppose we store Orders in:
 
 ~~~text
 Bucket:      shop
@@ -43,7 +43,7 @@ Collection:  orders
 Document ID: order::o-1001
 ~~~
 
-Body JSON:
+JSON body:
 
 ~~~json
 {
@@ -54,15 +54,15 @@ Body JSON:
 }
 ~~~
 
-Ứng dụng thực hiện:
+The application performs:
 
-1. `OrderRepository.save(order)` trả về thành công.
-2. Controller điều hướng người dùng đến trang **Lịch sử đơn hàng**.
-3. Trang gọi `findByCustomerId("customer-42")`.
-4. Trong một khoảng thời gian ngắn, danh sách có thể chưa chứa `order::o-1001`.
-5. Vài thời điểm sau, query cùng điều kiện lại nhìn thấy Order.
+1. `OrderRepository.save(order)` returns success.
+2. The controller redirects the user to the **Order History** page.
+3. The page calls `findByCustomerId("customer-42")`.
+4. For a short time, the list may not yet contain `order::o-1001`.
+5. Moments later, a query with the same condition sees the Order.
 
-Đây có thể là **độ trễ cập nhật secondary index**, không nhất thiết là thao tác `save` bị mất. Điều cần kiểm tra là **đường đọc** và **scan consistency** của query.
+This can be **secondary index update lag**, not necessarily that the `save` operation was lost. What needs checking is the **read path** and the query's **scan consistency**.
 
 ~~~mermaid
 sequenceDiagram
@@ -70,80 +70,80 @@ sequenceDiagram
     participant D as Data Service
     participant I as Index Service
     participant Q as Query Service
-    A->>D: Lưu order::o-1001
-    D-->>A: Ghi thành công
+    A->>D: Save order::o-1001
+    D-->>A: Write succeeded
     A->>D: KV get(order::o-1001)
-    D-->>A: Order đã tồn tại
-    Note over D,I: Index có thể đang bắt kịp mutation
+    D-->>A: Order already exists
+    Note over D,I: Index may be catching up with the mutation
     A->>Q: SQL++ WHERE customerId = ...
-    Q->>I: Quét secondary index
-    I-->>Q: Kết quả theo index tại lúc scan
-    Q-->>A: Có thể thiếu Order vừa tạo
-    D-->>I: Mutation được phản ánh vào index
+    Q->>I: Scan secondary index
+    I-->>Q: Index result at scan time
+    Q-->>A: May miss newly created Order
+    D-->>I: Mutation is reflected in the index
 ~~~
 
-Sơ đồ trên thể hiện một **khả năng**. Trên cluster nhàn, index có thể cập nhật đủ nhanh để query mặc định cũng thấy Order ngay; không có quy tắc rằng query `NOT_BOUNDED` *phải* trả kết quả cũ.
+The diagram above shows a **possibility**. On an idle cluster, the index may update fast enough that the default query also sees the Order right away; there is no rule saying a `NOT_BOUNDED` query *must* return stale results.
 
-## 3. Hiểu ba lớp dữ liệu trước khi chọn consistency
+## 3. Understanding Three Data Layers Before Choosing Consistency
 
-### 3.1. Document nguồn
+### 3.1. Source document
 
-Document được nhận diện bằng **bucket + scope + collection + metadata ID**. KV `get` đọc theo key xác định, không cần secondary index để tìm đúng document ấy.
+A document is identified by **bucket + scope + collection + metadata ID**. A KV `get` reads by a specific key without needing a secondary index to locate that exact document.
 
 ### 3.2. Secondary index
 
-SQL++ có thể lọc `customerId`, `status` hoặc `createdAt` dù không biết document ID trước. Một secondary index giúp Query Service tìm các key/document phù hợp mà không phải quét rộng không cần thiết. Index có trạng thái cập nhật riêng so với thao tác ghi document nguồn.
+SQL++ can filter `customerId`, `status`, or `createdAt` even without knowing document IDs beforehand. A secondary index helps the Query Service locate matching keys/documents without unnecessary broad scans. An index maintains its own update state separate from writes to the source document.
 
 ### 3.3. Query Service
 
-Query Service lập kế hoạch và thực thi SQL++. Khi có yêu cầu scan consistency, nó cần xem xét mức tiến của index liên quan trước khi scan. Không phải bản thân Java Repository quyết định document mới đã nằm trong index hay chưa.
+The Query Service plans and executes SQL++. When scan consistency is requested, it must check the progress of the relevant indexes before scanning. It is not the Java Repository itself that decides whether a new document is already in the index.
 
-| Đường truy cập | Biết gì từ đầu? | Cần secondary index? | Câu hỏi consistency chính |
+| Access path | What is known upfront? | Secondary index needed? | Primary consistency question |
 | --- | --- | --- | --- |
-| KV `get(id)` | Document ID chính xác | Không | Đang đọc bản dữ liệu từ đường KV nào? |
-| SQL++ `WHERE customerId = ...` | Giá trị field JSON | Thông thường có index phù hợp | Index đã phản ánh các mutation tới mốc nào? |
-| SQL++ `WHERE status = ...` | Trạng thái nghiệp vụ | Thường cần secondary index | Filter có bị ảnh hưởng bởi trạng thái index cũ không? |
-| Search/FTS | Từ khóa và query tìm kiếm | Search index riêng | Search index có cơ chế consistency riêng |
+| KV `get(id)` | Exact document ID | No | Which KV data path is being read? |
+| SQL++ `WHERE customerId = ...` | JSON field value | Usually has a suitable index | Up to what point has the index reflected mutations? |
+| SQL++ `WHERE status = ...` | Business status | Usually needs a secondary index | Could the filter be affected by stale index state? |
+| Search/FTS | Keywords and search query | Separate Search index | Search indexes have their own consistency mechanisms |
 
-**Phạm vi bài này là SQL++ sử dụng index**, không phải mọi kiểu đọc trên Couchbase. Một số kế hoạch SQL++ có thể dùng cơ chế truy cập khác; hãy xem `EXPLAIN` để biết đường thực thi thật.
+**The scope of this lesson is SQL++ using an index**, not every type of read in Couchbase. Some SQL++ plans may use other access mechanisms; inspect `EXPLAIN` to see the actual execution path.
 
-## 4. NOT_BOUNDED: query không đợi chỉ mục bắt kịp các ghi mới nhất
+## 4. NOT_BOUNDED: Query Does Not Wait for the Index to Catch Up with Latest Writes
 
-`NOT_BOUNDED` là một chế độ scan consistency thường gặp của SQL++ khi không đặt yêu cầu chờ index mới hơn. Cách hiểu đúng:
+`NOT_BOUNDED` is a common SQL++ scan consistency mode when no requirement is set to wait for a fresher index. Accurate understanding:
 
-> Query có thể sử dụng trạng thái index hiện có mà không cần đợi index xử lý hết các mutation mới xảy ra trước lúc query bắt đầu.
+> The query can use the current state of the index without waiting for the index to finish processing recent mutations that occurred before the query started.
 
-Nó **không phải**:
+It is **not**:
 
-- Yêu cầu “chỉ trả dữ liệu cũ”.
-- Cam kết “kết quả sẽ luôn stale”.
-- Lệnh vô hiệu hóa mọi bảo đảm nhất quán khác trong Couchbase.
-- Cách buộc database bỏ qua những thay đổi đã nằm trong index.
+- A request to "only return stale data".
+- A guarantee that "results will always be stale".
+- A command disabling all other consistency guarantees in Couchbase.
+- A way to force the database to ignore changes already present in the index.
 
-### 4.1. Ưu điểm
+### 4.1. Advantages
 
-- Tránh phần thời gian chờ index phải theo kịp mốc mới tại đầu query.
-- Phù hợp với workload chấp nhận một mức trễ quan sát được.
-- Có thể giảm độ trễ đầu-cuối khi Index Service đang bận xử lý mutation.
+- Avoids the time spent waiting for the index to catch up to a new bound at the start of the query.
+- Suits workloads that tolerate an observable amount of delay.
+- Can reduce end-to-end latency when the Index Service is busy processing mutations.
 
-### 4.2. Giới hạn
+### 4.2. Limitations
 
-- Một Order vừa insert có thể **chưa xuất hiện** trong query theo `customerId`.
-- Một Order vừa đổi `status` có thể vẫn bị xem theo điều kiện index cũ hoặc chưa khớp điều kiện mới.
-- Một document đã xóa có thể vẫn để lại dấu vết trong index trong một khoảng thời gian; kết quả cuối cùng còn phụ thuộc engine có phải fetch document nguồn hay không.
+- A newly inserted Order may **not yet appear** in queries by `customerId`.
+- An Order whose `status` was just changed may still match the old index condition or not yet match the new condition.
+- A deleted document may leave traces in the index for a period of time; final results also depend on whether the engine must fetch the source document.
 
-Nếu query sử dụng covering index hay fetch document hiện hành, biểu hiện cụ thể có thể khác. Vì vậy không nên tuyên bố mọi `NOT_BOUNDED` sẽ trả nguyên body JSON cũ; điều đáng chú ý là **tập ID/row và điều kiện lọc phụ thuộc độ mới của index**.
+Whether a query uses a covering index or fetches the current document can produce different specific manifestations. Therefore, do not claim that every `NOT_BOUNDED` query will return the full old JSON body; what matters is that **the set of IDs/rows and filter conditions depend on index freshness**.
 
-### 4.3. Ví dụ phù hợp
+### 4.3. Suitable examples
 
-- Báo cáo hoặc dashboard không cần phản ánh mutation vừa xảy ra từng mili giây.
-- Danh sách gợi ý hoặc thống kê được làm mới định kỳ.
-- Trang lịch sử đơn chấp nhận refresh, trong khi trang xác nhận hiển thị Order đã lưu bằng ID.
-- Query phục vụ trải nghiệm khám phá, không dùng kết quả làm cơ sở duy nhất cho quyết định ghi có tính cạnh tranh.
+- Reports or dashboards that do not need to reflect mutations occurring every millisecond.
+- Suggestion lists or statistics refreshed periodically.
+- Order history pages that tolerate refreshing, while the confirmation page displays the saved Order by ID.
+- Queries serving exploratory experiences whose results are not used as the sole basis for competitive write decisions.
 
-## 5. REQUEST_PLUS: đợi chỉ mục đạt mốc dữ liệu phù hợp trước khi scan
+## 5. REQUEST_PLUS: Waiting for the Index to Reach a Suitable Data Bound Before Scanning
 
-`REQUEST_PLUS` yêu cầu Query Service đợi index liên quan bắt kịp các mutation tới mốc xác định khi query bắt đầu, rồi mới quét. Nhờ đó query có thể nhìn thấy những mutation **đã được ghi nhận trước mốc consistency của request** trong phạm vi mà Couchbase bảo đảm.
+`REQUEST_PLUS` instructs the Query Service to wait for relevant indexes to catch up with mutations up to a bound determined when the query starts, and only then scan. As a result, the query can see mutations **acknowledged before the request's consistency bound** within the scope guaranteed by Couchbase.
 
 ~~~mermaid
 sequenceDiagram
@@ -151,71 +151,71 @@ sequenceDiagram
     participant D as Data Service
     participant I as Index Service
     participant Q as Query Service
-    A->>D: Ghi Order mới
-    D-->>A: Mutation được xác nhận
-    A->>Q: SQL++ với REQUEST_PLUS
-    Q->>I: Chờ index bắt kịp mốc request
-    Note over Q,I: Có thể phải chờ nếu index lag
-    D-->>I: Cập nhật từ mutation
-    I-->>Q: Đã đạt mốc cần thiết
+    A->>D: Write new Order
+    D-->>A: Mutation acknowledged
+    A->>Q: SQL++ with REQUEST_PLUS
+    Q->>I: Wait for index to catch up to request bound
+    Note over Q,I: May have to wait if index lags
+    D-->>I: Update from mutation
+    I-->>Q: Required bound reached
     Q-->>A: SQL++ query result
 ~~~
 
-### 5.1. Ưu điểm
+### 5.1. Advantages
 
-- Đơn giản để yêu cầu query có độ mới cao hơn mặc định, ngay cả khi ứng dụng không giữ mutation token.
-- Hữu ích cho các luồng “vừa ghi xong phải tìm theo field” nếu yêu cầu sản phẩm không thể chấp nhận kết quả tạm thiếu.
-- Áp dụng ngay tại query có yêu cầu cụ thể, không nhất thiết phải thay toàn bộ hệ thống sang một policy chung.
+- Simple way to request higher query freshness than default, even when the application does not hold mutation tokens.
+- Useful for "write then immediately find by field" flows if product requirements cannot accept temporarily missing results.
+- Applied directly on queries with specific needs, without having to switch the entire system to one global policy.
 
-### 5.2. Đánh đổi
+### 5.2. Trade-offs
 
-- Query có thể **chờ Index Service**, tăng thời gian phản hồi.
-- Nếu index đang tải cao, đang catch up, bị lỗi hoặc chưa sẵn sàng, query có thể chậm hoặc **timeout**.
-- Bật cho mọi request có thể tạo thêm áp lực chờ index không cần thiết.
-- Không thay thế query plan tốt, secondary index phù hợp và capacity planning.
+- The query may **wait on the Index Service**, increasing response time.
+- If the index is under heavy load, catching up, errored, or not ready, the query can become slow or **time out**.
+- Enabling it for every request can add unnecessary index-waiting pressure.
+- Does not substitute for a good query plan, suitable secondary indexes, and capacity planning.
 
-### 5.3. Điều REQUEST_PLUS không hứa hẹn
+### 5.3. What REQUEST_PLUS does not promise
 
-- Không khóa database hay ngăn mutation khác xảy ra đồng thời.
-- Không tạo snapshot bất biến tại chính thời điểm ghi Order.
-- Không làm một chuỗi `save` thành **transaction đa document**.
-- Không bảo vệ khỏi **lost update** khi hai request đọc cùng một trạng thái rồi ghi đè — đó là bài toán CAS/conditional write.
-- Không tự tạo index bị thiếu.
-- Không biến query SQL++ thành truy vấn Search/FTS với consistency giống hệt.
-- Không bảo đảm người dùng có quyền xem document; authorization vẫn phải do hệ thống kiểm soát.
+- Does not lock the database or prevent other mutations from happening concurrently.
+- Does not create an immutable snapshot at the exact time the Order was written.
+- Does not turn a series of `save` calls into a **multi-document transaction**.
+- Does not protect against **lost updates** when two requests read the same state and overwrite — that is a CAS/conditional-write problem.
+- Does not automatically create missing indexes.
+- Does not turn a SQL++ query into a Search/FTS query with identical consistency.
+- Does not guarantee the user is authorized to view the document; authorization must still be enforced by the system.
 
-## 6. Bảng so sánh trực tiếp
+## 6. Direct Comparison Table
 
-| Câu hỏi | NOT_BOUNDED | REQUEST_PLUS |
+| Question | NOT_BOUNDED | REQUEST_PLUS |
 | --- | --- | --- |
-| Có chủ động đợi index theo kịp mutation mới trước scan? | Không | Có, đến mốc request phù hợp |
-| Có thể bỏ sót insert vừa được xác nhận? | Có thể | Với mutation thuộc mốc bảo đảm và query hợp lệ, index phải bắt kịp trước khi scan |
-| Có thể trả trạng thái của mutation **sau** thời điểm query bắt đầu? | Có thể | Cũng có thể; không tạo snapshot đúng một thời điểm duy nhất |
-| Có giảm khả năng gặp index lag trong kết quả? | Không phải mục tiêu | Có, bằng cách đợi index |
-| Phần chi phí chờ index | Thường ít hơn | Có thể tăng đáng kể |
-| Khi index backlog lớn | Có thể trả nhanh hơn nhưng kết quả chưa đủ mới | Có thể chờ lâu hoặc timeout |
-| Thích hợp báo cáo chấp nhận trễ | Thường có | Chỉ cần khi SLA độ mới cao |
-| Thích hợp query danh sách ngay sau ghi bắt buộc thấy ghi đó | Có rủi ro | Thường là một lựa chọn phù hợp |
-| Giải quyết lỗi ghi đè đồng thời? | Không | Không |
-| Thay thế transaction/durability? | Không | Không |
+| Actively waits for index to catch up with new mutations before scanning? | No | Yes, up to the appropriate request bound |
+| Can miss a newly acknowledged insert? | Possibly | For mutations within the guaranteed bound and a valid query, the index must catch up before scanning |
+| Can return state from a mutation **after** the query started? | Possibly | Also possible; does not create a single-point-in-time snapshot |
+| Reduces likelihood of encountering index lag in results? | Not its goal | Yes, by waiting for the index |
+| Index waiting overhead | Usually lower | Can increase significantly |
+| When index backlog is large | May return faster, with less fresh results | May wait a long time or time out |
+| Suitable for delay-tolerant reports | Usually yes | Only needed when freshness SLA is high |
+| Suitable for list query right after write that must see that write | Risky | Usually a suitable choice |
+| Resolves concurrent overwrite bugs? | No | No |
+| Replaces transactions/durability? | No | No |
 
-### 6.1. Một timeline minh họa hai lựa chọn
+### 6.1. A timeline illustrating both choices
 
 ~~~text
-T0  Order mới được ghi thành công qua KV
-T1  Active KV đã có Order
-T2  Secondary index vẫn chưa có mục cho Order
-T3  Query A: NOT_BOUNDED -> có thể trả danh sách thiếu Order
-T4  Query B: REQUEST_PLUS -> đợi index đủ mới
-T5  Index xử lý mutation Order
-T6  Query B scan -> có thể trả Order trong danh sách phù hợp
+T0  New Order written successfully via KV
+T1  Active KV already has the Order
+T2  Secondary index still lacks an entry for the Order
+T3  Query A: NOT_BOUNDED -> may return a list missing the Order
+T4  Query B: REQUEST_PLUS -> waits for index to be fresh enough
+T5  Index processes the Order mutation
+T6  Query B scans -> can return the Order in the matching list
 ~~~
 
-T3/T4/T5/T6 là **minh họa thứ tự**, không phải giới hạn độ trễ thực tế. Nếu mutation tiếp theo đổi `customerId` hoặc xóa Order, query sau khi index bắt kịp có thể phản ánh trạng thái mới hơn thay vì một snapshot lịch sử ở T0.
+T3/T4/T5/T6 **illustrate ordering**, not real-world latency bounds. If a subsequent mutation changes `customerId` or deletes the Order, a query after the index catches up may reflect the newer state rather than a historical snapshot at T0.
 
-## 7. Cấu trúc dữ liệu và secondary index cho ví dụ
+## 7. Data Structure and Secondary Index for Examples
 
-Giả sử ta lưu nhiều Order ở collection `shop.sales.orders`; mỗi body có:
+Suppose we store multiple Orders in collection `shop.sales.orders`; each body has:
 
 ~~~json
 {
@@ -226,7 +226,7 @@ Giả sử ta lưu nhiều Order ở collection `shop.sales.orders`; mỗi body 
 }
 ~~~
 
-Một truy vấn danh sách gần nhất:
+A recent-list query:
 
 ~~~sql
 SELECT META(o).id AS documentId,
@@ -237,24 +237,24 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Một secondary index khởi đầu:
+A starter secondary index:
 
 ~~~sql
 CREATE INDEX ix_orders_customer_created
 ON `shop`.`sales`.`orders`(customerId, createdAt DESC);
 ~~~
 
-Truy vấn dùng **named parameter** `$customerId` để tránh nối trực tiếp input vào câu SQL++.
+The query uses a **named parameter** `$customerId` to avoid concatenating inputs directly into the SQL++ string.
 
-**Lưu ý quan trọng:**
+**Important notes:**
 
-1. Cần có collection, quyền Query/Index và index thật sự sẵn sàng trước khi kiểm thử.
-2. Index trong ví dụ là một lựa chọn ban đầu; generated SQL++ từ Spring Data có thể bổ sung type/discriminator và projection khác.
-3. Hãy dùng `EXPLAIN` để xem query plan. Không suy rằng index sẽ được sử dụng chỉ vì nó tồn tại.
-4. `createdAt` trong ví dụ là field do ứng dụng ghi theo chuẩn thống nhất (chẳng hạn UTC ISO 8601), không tự có trong mọi JSON.
-5. `REQUEST_PLUS` chỉ xử lý mốc cập nhật index; nó không sửa query sai logic hoặc thiết kế index không hiệu quả.
+1. The collection, Query/Index permissions, and an actually ready index must exist before testing.
+2. The index in the example is a starting option; SQL++ generated by Spring Data may add type/discriminator conditions and different projections.
+3. Use `EXPLAIN` to inspect the query plan. Do not assume an index will be used merely because it exists.
+4. `createdAt` in the example is a field written by the application in a consistent format (such as UTC ISO 8601); it is not automatically present in every JSON document.
+5. `REQUEST_PLUS` only addresses the index update bound; it does not fix logically wrong queries or inefficient index designs.
 
-### 7.1. Kiểm tra kế hoạch
+### 7.1. Checking the plan
 
 ~~~sql
 EXPLAIN
@@ -266,13 +266,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ~~~
 
-Khi phân tích, xem index scan có đúng đường dự kiến, có fetch dữ liệu không cần thiết, có sort nặng hay không, và có thao tác quét rộng. Consistency mode không thay thế tối ưu `WHERE`/`ORDER BY`.
+When analyzing, check whether the index scan follows the expected path, whether there are unnecessary data fetches, heavy sorts, or wide scans. Consistency mode does not replace optimizing `WHERE`/`ORDER BY`.
 
-## 8. Cách đặt scan consistency bằng Couchbase Java SDK
+## 8. Setting Scan Consistency with the Couchbase Java SDK
 
-Trong Java SDK 3.x, có thể cấu hình cho từng query bằng `QueryOptions.scanConsistency(...)` với `QueryScanConsistency`.
+In Java SDK 3.x, you can configure per-query consistency using `QueryOptions.scanConsistency(...)` with `QueryScanConsistency`.
 
-Ví dụ sau giả định `Cluster` đã được cấu hình và quản lý vòng đời trong Spring Boot; không tạo một `Cluster.connect(...)` cho từng request.
+The following example assumes `Cluster` is already configured and lifecycle-managed in Spring Boot; do not create a `Cluster.connect(...)` per request.
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -319,17 +319,17 @@ public class OrderQueryGateway {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- Hai phương thức thực hiện **cùng câu SQL++**, chỉ khác scan consistency.
-- `NOT_BOUNDED` có thể dùng để diễn đạt lựa chọn mặc định rõ ràng; trong nhiều trường hợp, không cấu hình scan consistency cũng tương ứng mức mặc định này.
-- `REQUEST_PLUS` chỉ thay yêu cầu độ mới của index; không thay đổi `WHERE`, `LIMIT`, quyền truy cập hay transaction.
-- SDK trả `QueryResult` và có thể đọc rows qua `rowsAsObject()`. Nó không tự áp dụng toàn bộ Spring Data entity converter.
-- Java text block yêu cầu JDK có hỗ trợ. Hãy kiểm tra tính tương thích phiên bản Spring Boot, Spring Data, Java SDK và Couchbase Server khi áp dụng mã.
+- Both methods execute **the same SQL++ statement**, differing only in scan consistency.
+- `NOT_BOUNDED` can be used to state the default choice explicitly; in many cases, omitting scan consistency corresponds to this same default level.
+- `REQUEST_PLUS` only changes the index freshness requirement; it does not change `WHERE`, `LIMIT`, access permissions, or transactions.
+- The SDK returns `QueryResult` and rows can be read via `rowsAsObject()`. It does not automatically apply all Spring Data entity converters.
+- Java text blocks require a supporting JDK. Verify version compatibility across Spring Boot, Spring Data, Java SDK, and Couchbase Server when applying this code.
 
-### 8.1. Thay đổi chính sách theo use case
+### 8.1. Varying policy by use case
 
-Không nên có một setting toàn cục “mọi query đều REQUEST_PLUS” nếu chưa hiểu workload. Lớp persistence có thể nêu rõ ý định qua tên phương thức hoặc tham số policy nội bộ:
+You should not apply a global setting "every query is REQUEST_PLUS" without understanding the workload. The persistence layer can express intent via method names or an internal policy parameter:
 
 ~~~java
 public enum OrderListFreshness {
@@ -338,7 +338,7 @@ public enum OrderListFreshness {
 }
 ~~~
 
-Một service có thể chọn policy từ **yêu cầu nghiệp vụ**, không từ input tùy ý của người dùng:
+A service can select the policy from **business requirements**, not from arbitrary user input:
 
 ~~~java
 public QueryResult listOrders(
@@ -351,11 +351,11 @@ public QueryResult listOrders(
 }
 ~~~
 
-Mã trên minh họa logic service; giả định `gateway` đã được inject và luôn kiểm soát phân quyền trước khi trả dữ liệu. Không cho client bất kỳ tự bật chính sách tốn tài nguyên mà không qua kiểm soát tải.
+The code above illustrates service logic; it assumes `gateway` is injected and authorization checks are always enforced before returning data. Do not allow arbitrary clients to toggle resource-intensive policies without load controls.
 
-## 9. Spring Data Repository và CouchbaseTemplate có liên quan gì?
+## 9. How Do Spring Data Repository and CouchbaseTemplate Relate?
 
-Ở mức Spring Data Couchbase, một Repository có thể định nghĩa:
+At the Spring Data Couchbase level, a Repository may define:
 
 ~~~java
 import java.util.List;
@@ -368,187 +368,187 @@ public interface OrderRepository
 }
 ~~~
 
-- `findById("order::o-1001")` thường đi KV.
-- `findByCustomerId("customer-42")` thường sinh SQL++ theo field và cần index.
-- `save(order)` thực hiện mutation dựa trên mapping/entity state và các tùy chọn được hỗ trợ.
+- `findById("order::o-1001")` usually goes via KV.
+- `findByCustomerId("customer-42")` usually generates SQL++ by field and requires an index.
+- `save(order)` performs a mutation based on mapping/entity state and supported options.
 
-**Cùng một Repository không có nghĩa mọi phương thức có cùng tính nhất quán.** Đường KV và query theo index khác nhau ngay ở tầng Couchbase.
+**Being in the same Repository does not mean every method has the same consistency.** The KV path and index queries differ right at the Couchbase layer.
 
-`CouchbaseTemplate` hỗ trợ thao tác entity/query linh hoạt nhưng vẫn dựa trên Couchbase SDK và Query Service khi cần SQL++. API cấu hình scan consistency ở tầng Spring Data **có thể khác theo phiên bản**; cần kiểm tra đúng tài liệu thay vì giả định có một annotation hoặc tên method giống SDK.
+`CouchbaseTemplate` supports flexible entity/query operations but still relies on the Couchbase SDK and Query Service when SQL++ is needed. APIs for configuring scan consistency at the Spring Data layer **can vary by version**; consult the exact documentation instead of assuming an annotation or method name matches the SDK.
 
-Một lựa chọn triển khai rõ ràng khi cần `REQUEST_PLUS` cho đúng một chức năng là:
+A clear implementation option when `REQUEST_PLUS` is needed for one specific feature is:
 
-1. Dùng Repository cho CRUD và các derived query thông dụng.
-2. Thêm một **query gateway** dùng SDK như ví dụ ở mục 8, phục vụ use case bắt buộc index mới hơn.
-3. Dùng DTO/projection phù hợp; nếu cần entity đầy đủ, áp dụng mapping nhất quán với Spring Data hoặc đọc theo ID.
-4. Viết integration test cùng Couchbase thực để xác nhận query trả dữ liệu và mapping đúng.
+1. Use Repository for CRUD and common derived queries.
+2. Add a **query gateway** using the SDK as shown in section 8 to serve use cases requiring a fresher index.
+3. Use appropriate DTOs/projections; if full entities are needed, apply mapping consistent with Spring Data or read by ID.
+4. Write integration tests against a real Couchbase instance to confirm queries return the right data and mapping.
 
-Nếu stack đang dùng cho phép đặt query scan consistency trong Template hoặc Repository configuration, có thể dùng trực tiếp, nhưng phải **xác minh phiên bản và phạm vi áp dụng**. Đừng tuyên bố một option SDK chắc chắn tồn tại nguyên tên trong mọi API Spring Data.
+If your stack allows setting query scan consistency in Template or Repository configuration, you can use it directly, but you must **verify the version and scope of application**. Do not claim an SDK option exists verbatim by the same name in every Spring Data API.
 
-## 10. Độ mới của index không giống read-after-write qua KV
+## 10. Index Freshness Is Not the Same as Read-After-Write via KV
 
-Một luồng đơn giản:
+A simple flow:
 
 ~~~java
 OrderDocument saved = orders.save(newOrder);
 
-// Cần hiện thông tin đúng một đơn: đã có document ID.
+// Need to show details of one exact order: already have the document ID.
 OrderDocument confirmed = orders.findById(saved.getId())
         .orElseThrow();
 
-// Cần lịch sử của nhiều đơn theo customerId:
+// Need history of multiple orders by customerId:
 List<OrderDocument> history =
         orders.findByCustomerId(saved.getCustomerId());
 ~~~
 
-Trường hợp thứ nhất có thể dùng **entity đã lưu** hoặc KV đọc theo ID; không cần chuyển qua query theo secondary index để “xác nhận” sự tồn tại của một document cụ thể.
+The first case can use the **saved entity** or KV read by ID; there is no need to route through a secondary index query to "confirm" the existence of a specific document.
 
-Trường hợp thứ hai cần query theo field và phải đặt câu hỏi: “Danh sách có bắt buộc chứa mọi mutation vừa được xác nhận không?” Nếu có, cân nhắc `REQUEST_PLUS` hoặc cơ chế mutation-based consistency tương thích; nếu không, `NOT_BOUNDED` có thể hợp lý.
+The second case requires a field query and must ask: "Must the list include every mutation that was just acknowledged?" If yes, consider `REQUEST_PLUS` or a compatible mutation-based consistency mechanism; if no, `NOT_BOUNDED` may be reasonable.
 
-### 10.1. Một thiết kế UX tránh chờ index không cần thiết
+### 10.1. A UX design that avoids unnecessary index waits
 
 ~~~mermaid
 flowchart TD
-    A["POST /orders"] --> B["Save Order qua KV"]
-    B --> C["Trả order ID + saved representation"]
-    C --> D["Trang xác nhận hiển thị ngay Order"]
-    D --> E["Lịch sử đơn load riêng qua SQL++"]
-    E --> F{"Lịch sử phải đồng bộ tức thời?"}
-    F -->|Có| G["REQUEST_PLUS / policy phù hợp"]
-    F -->|Không| H["NOT_BOUNDED + refresh/UX rõ ràng"]
+    A["POST /orders"] --> B["Save Order via KV"]
+    B --> C["Return order ID + saved representation"]
+    C --> D["Confirmation page immediately shows Order"]
+    D --> E["Order history loads separately via SQL++"]
+    E --> F{"Must history sync instantaneously?"}
+    F -->|Yes| G["REQUEST_PLUS / appropriate policy"]
+    F -->|No| H["NOT_BOUNDED + clear refresh/UX"]
 ~~~
 
-Chỉ dùng index consistency cao khi nó thực sự bảo đảm một điều kiện sản phẩm. Việc trả ngay saved representation còn tránh round trip đọc lại một document mà service vừa ghi, nếu dữ liệu được trả đã đủ và có thẩm quyền.
+Only use high index consistency when it genuinely guarantees a product requirement. Returning the saved representation immediately also avoids a round trip re-reading a document the service just wrote, if the returned data is already sufficient and authoritative.
 
-## 11. Chi phí hiệu năng của REQUEST_PLUS đến từ đâu?
+## 11. Where Does REQUEST_PLUS Performance Cost Come From?
 
-Thời gian phản hồi SQL++ có thể xem như tổng của nhiều thành phần:
+SQL++ response time can be viewed as the sum of several components:
 
 ~~~text
-Thời gian query
-   = thời gian kết nối và truyền request
-   + thời gian chờ index đạt consistency yêu cầu
-   + thời gian scan/fetch/sort/project kết quả
-   + thời gian truyền kết quả về client
+Query time
+   = connection and request transmission time
+   + wait for index to reach required consistency
+   + scan/fetch/sort/project results time
+   + result transfer time back to client
 ~~~
 
-**`REQUEST_PLUS` có thể tăng phần chờ index**. Nếu mutation rate cao, Index Service đang xây dựng/recover index hoặc máy thiếu CPU/RAM, phần chờ này có thể dài và chạm timeout. Một query với `NOT_BOUNDED` có thể hoàn tất trước nhưng phải chấp nhận rủi ro dữ liệu chưa đủ mới.
+**`REQUEST_PLUS` can increase the index-waiting portion**. If mutation rates are high, the Index Service is building/recovering indexes, or the machine lacks CPU/RAM, this wait can grow long and hit timeouts. A `NOT_BOUNDED` query can complete sooner, at the risk of less fresh data.
 
-### 11.1. Những yếu tố làm tăng độ trễ
+### 11.1. Factors that increase latency
 
-| Yếu tố | Tác động có thể xảy ra | Cách quan sát |
+| Factor | Possible impact | How to observe |
 | --- | --- | --- |
-| Mutation rate lớn | Index có backlog | Theo dõi index mutation backlog/lag |
-| Nhiều index trên cùng collection | Chi phí cập nhật index tăng | Rà soát index thừa, tài nguyên Index Service |
-| Query plan không tốt | Scan/sort/fetch nhiều dù consistency đã đạt | `EXPLAIN`, query metrics |
-| Document lớn, projection rộng | Truyền và giải mã dữ liệu tăng | Row size, network, ứng dụng |
-| Index chưa ready hoặc gặp lỗi | Query đợi/lỗi/timeout | Index state và logs |
-| Timeout/query budget thấp | REQUEST_PLUS dễ thất bại khi phải chờ | P95/P99, timeout/error rate |
-| Dồn mọi request vào REQUEST_PLUS | Hệ thống phải trả chi phí consistency không cần thiết | Phân loại traffic theo endpoint |
+| High mutation rate | Index develops a backlog | Monitor index mutation backlog/lag |
+| Many indexes on the same collection | Index update cost rises | Audit redundant indexes, Index Service resources |
+| Poor query plan | Heavy scan/sort/fetch even after consistency is met | `EXPLAIN`, query metrics |
+| Large documents, wide projections | Increased data transfer and decoding | Row size, network, application |
+| Index not ready or errored | Query waits/errors/times out | Index state and logs |
+| Low timeout/query budget | REQUEST_PLUS fails easily when waiting | P95/P99, timeout/error rate |
+| Funneling all requests to REQUEST_PLUS | System pays unnecessary consistency overhead | Categorize traffic by endpoint |
 
-Đừng chỉ so sánh một lần gọi dev. Cần đo **p50/p95/p99**, throughput và error rate khi có background writes đại diện.
+Do not compare only a single dev call. Measure **p50/p95/p99**, throughput, and error rates under representative background writes.
 
-### 11.2. REQUEST_PLUS không phải cách tối ưu một query chậm do thiếu index
+### 11.2. REQUEST_PLUS is not a way to optimize a query slow from a missing index
 
-Nếu `WHERE customerId = ...` không có index hợp lý, hoặc query phải sort hàng triệu row, bật `REQUEST_PLUS` không giải quyết nút thắt. Thứ tự tối ưu hợp lý:
+If `WHERE customerId = ...` lacks a reasonable index, or the query has to sort millions of rows, turning on `REQUEST_PLUS` does not solve the bottleneck. A sensible optimization order:
 
-1. Xác minh keyspace/query/result đúng nghiệp vụ.
-2. Kiểm tra index, `EXPLAIN` và projection/pagination.
-3. Đo latency không có/ít contention.
-4. Chọn consistency theo SLA độ mới.
-5. Đo lại dưới tải có mutation và đánh giá timeout.
+1. Verify keyspace/query/result business correctness.
+2. Check indexes, `EXPLAIN`, and projection/pagination.
+3. Measure latency with zero/low contention.
+4. Choose consistency according to the freshness SLA.
+5. Re-measure under write load and evaluate timeouts.
 
-## 12. Chi tiết ranh giới thời gian: REQUEST_PLUS không khóa các ghi sau đó
+## 12. Time-Boundary Details: REQUEST_PLUS Does Not Lock Subsequent Writes
 
-Giả sử các thay đổi xảy ra:
-
-~~~text
-T0: Ghi Order A (status = CREATED) thành công
-T1: Query Q bắt đầu với REQUEST_PLUS
-T2: Một request khác sửa Order A thành CONFIRMED
-T3: Query Q hoàn tất
-~~~
-
-`REQUEST_PLUS` yêu cầu index đủ mới tới **mốc của request Q** theo semantics Couchbase. Nó không chặn thao tác ở T2 và không bắt buộc query phải trả trạng thái đúng bằng T0 hoặc T1. Kết quả có thể phản ánh những mutation mới hơn, tùy thời điểm index scan và query plan.
-
-Đừng nhầm ba khái niệm:
-
-- **Index freshness:** index đã theo kịp mốc nào?
-- **Snapshot/transaction isolation:** một nhóm thao tác đọc nhìn thấy tập trạng thái nào trong một giao dịch?
-- **Optimistic concurrency:** thao tác ghi của tôi có bị thay đổi đồng thời làm xung đột không?
-
-`REQUEST_PLUS` giải quyết vấn đề thứ nhất; không tự giải quyết hai vấn đề còn lại.
-
-## 13. REQUEST_PLUS vẫn có thể không trả row mà bạn mong muốn
-
-Một query có `REQUEST_PLUS` không đồng nghĩa “row mà business mong muốn chắc chắn xuất hiện”. Kiểm tra các nguyên nhân sau:
-
-1. **Điều kiện `WHERE` sai:** Order thực tế đã đổi `customerId` hoặc `status` nên không còn match.
-2. **Sai keyspace:** repository trỏ `shop.sales.orders` nhưng SQL++ query tới `shop._default._default`.
-3. **Sai định dạng field:** dữ liệu lưu `createdAt` khác kiểu/cú pháp so sánh.
-4. **`LIMIT`/`ORDER BY`:** document đúng tồn tại nhưng nằm ngoài 20 row mới nhất.
-5. **Type discriminator:** query qua Spring Data có điều kiện phân biệt kiểu entity mà document SDK thô không có.
-6. **Authorization/tenant filter:** request không được xem document hoặc filter chủ ý loại nó.
-7. **Index không sẵn sàng/timeout:** query chưa thực thi thành công; không thể diễn giải lỗi thành danh sách rỗng.
-8. **Mutation sau mốc query:** document đã bị xóa hoặc đổi trạng thái trước khi query trả kết quả.
-9. **Kết quả từ cache ở tầng ứng dụng:** cache trả dữ liệu cũ dù query thực có consistency khác.
-
-Một thao tác debug đúng không dừng ở “thử REQUEST_PLUS rồi vẫn thiếu”. Hãy log correlation ID, document key (nếu chính sách cho phép), keyspace, query plan, consistency mode, row count và lỗi để xác định nguyên nhân.
-
-## 14. NOT_BOUNDED không giải quyết được uniqueness dưới cạnh tranh
-
-Một ví dụ nguy hiểm:
+Suppose changes happen as follows:
 
 ~~~text
-Request A: SQL++ WHERE email = "user@example.com" -> không có row
-Request B: SQL++ WHERE email = "user@example.com" -> không có row
-Request A: insert Customer với ID customer::A
-Request B: insert Customer với ID customer::B
+T0: Write Order A (status = CREATED) succeeds
+T1: Query Q starts with REQUEST_PLUS
+T2: Another request updates Order A to CONFIRMED
+T3: Query Q completes
 ~~~
 
-Nếu email phải duy nhất, ngay cả khi hai query được thực hiện với `REQUEST_PLUS` và rất mới tại thời điểm mỗi query, **hai request vẫn có thể cạnh tranh giữa bước check và bước insert**. Scan consistency không biến “kiểm tra rồi ghi” thành một thao tác nguyên tử.
+`REQUEST_PLUS` requires the index to be fresh up to **the bound of request Q** per Couchbase semantics. It does not block the operation at T2 and does not force the query to return the exact state at T0 or T1. Results can reflect newer mutations depending on index scan timing and query plan.
 
-Giải pháp cần thiết kế ở **đường ghi**:
+Do not confuse three concepts:
 
-- Dùng một key định danh/ánh xạ email chuẩn hóa có tính duy nhất và thao tác insert có điều kiện.
-- Hoặc transaction/logic ghi có ranh giới phù hợp nếu cần thay đổi nhiều document.
-- Đặt policy idempotency và xử lý conflict rõ ràng.
-- Không dùng query index lag làm nguồn duy nhất quyết định “chưa có bản ghi”.
+- **Index freshness:** up to what point has the index caught up?
+- **Snapshot/transaction isolation:** what set of states does a group of reads see inside a transaction?
+- **Optimistic concurrency:** was my write conflicted by a concurrent modification?
 
-**Cùng lý do, không dùng `REQUEST_PLUS` thay CAS** khi cập nhật trạng thái Order hay trừ tồn kho.
+`REQUEST_PLUS` addresses the first issue; it does not automatically solve the other two.
 
-## 15. Mối liên hệ với CAS, durability, TTL và transaction
+## 13. REQUEST_PLUS Can Still Not Return the Row You Expect
 
-| Cơ chế | Câu hỏi nó giải quyết | Quan hệ với NOT_BOUNDED / REQUEST_PLUS |
+A query with `REQUEST_PLUS` does not mean "the row business expects is guaranteed to appear". Check these causes:
+
+1. **Wrong `WHERE` condition:** the Order actually changed `customerId` or `status` so it no longer matches.
+2. **Wrong keyspace:** the repository points to `shop.sales.orders` while SQL++ queries `shop._default._default`.
+3. **Wrong field format:** stored `createdAt` has a different type/syntax for comparison.
+4. **`LIMIT`/`ORDER BY`:** the matching document exists but falls outside the 20 newest rows.
+5. **Type discriminator:** a Spring Data query adds an entity type condition that raw SDK documents lack.
+6. **Authorization/tenant filter:** the request is not allowed to view the document or the filter intentionally excludes it.
+7. **Index not ready/timeout:** the query did not execute successfully; errors must not be interpreted as an empty list.
+8. **Mutation after query bound:** the document was deleted or changed status before the query returned results.
+9. **Results from application-layer cache:** the cache returned stale data even though the underlying query has different consistency.
+
+Proper debugging does not stop at "tried REQUEST_PLUS and still missing". Log correlation ID, document key (if policy permits), keyspace, query plan, consistency mode, row count, and errors to pinpoint the cause.
+
+## 14. NOT_BOUNDED Does Not Solve Uniqueness Under Contention
+
+A dangerous example:
+
+~~~text
+Request A: SQL++ WHERE email = "user@example.com" -> no rows
+Request B: SQL++ WHERE email = "user@example.com" -> no rows
+Request A: insert Customer with ID customer::A
+Request B: insert Customer with ID customer::B
+~~~
+
+If email must be unique, even if both queries execute with `REQUEST_PLUS` and are completely fresh at each query's time, **the two requests can still race between the check step and the insert step**. Scan consistency does not turn "check then write" into an atomic operation.
+
+The solution must be designed on the **write path**:
+
+- Use a unique normalized email identifier/mapping key and a conditional insert operation.
+- Or a transaction/write logic with suitable boundaries if multiple documents must change.
+- Define clear idempotency and conflict-handling policies.
+- Do not use a lagging index query as the sole authority deciding "no record exists yet".
+
+**For the same reason, do not use `REQUEST_PLUS` in place of CAS** when updating Order status or deducting inventory.
+
+## 15. Relationship to CAS, Durability, TTL, and Transactions
+
+| Mechanism | Question it solves | Relationship to NOT_BOUNDED / REQUEST_PLUS |
 | --- | --- | --- |
-| **CAS / `@Version`** | Có ai sửa document từ lúc tôi đọc không? | Độc lập với độ mới secondary index |
-| **Durability** | Mutation được xác nhận bền ở mức nào? | Ghi bền không tự buộc query mặc định thấy ngay |
-| **TTL / expiry** | Document được coi hết hạn theo vòng đời nào? | Query index có độ trễ phản ánh expiry; xác thực session nên dựa vào nguồn chính |
-| **Transaction** | Nhiều thao tác dữ liệu commit/rollback theo ranh giới nào? | Commit không mặc định biến mọi query/index thành đồng bộ tức thời |
-| **Replica reads** | Đọc từ bản sao nào và bản sao mới tới đâu? | Khác với scan consistency của SQL++ index |
-| **Search/FTS** | Search index trả hits theo độ mới nào? | Có API/semantics consistency riêng; không áp dụng nguyên xi REQUEST_PLUS của SQL++ |
+| **CAS / `@Version`** | Has anyone modified the document since I read it? | Independent of secondary index freshness |
+| **Durability** | At what level is the mutation durably acknowledged? | Durable writes do not force default queries to see them immediately |
+| **TTL / expiry** | Under what lifecycle is the document considered expired? | Query indexes lag in reflecting expiry; session validation should rely on the primary source |
+| **Transaction** | Within what boundaries do multiple data operations commit/rollback? | Commit does not by default make all queries/indexes instantaneously synchronized |
+| **Replica reads** | Which replica is read and how fresh is it? | Different from SQL++ index scan consistency |
+| **Search/FTS** | With what freshness does the Search index return hits? | Has its own consistency API/semantics; do not apply SQL++'s REQUEST_PLUS verbatim |
 
-### 15.1. CAS không cải thiện index freshness
+### 15.1. CAS does not improve index freshness
 
-Nếu hai request cùng đọc Order ở CAS `C1`, một request ghi thành công đổi CAS thành `C2`, request còn lại có thể bị từ chối khi ghi với CAS `C1`. Cơ chế đó bảo vệ không mất cập nhật; **không** thay thế việc index theo `status` bắt kịp mutation đã ghi.
+If two requests read an Order at CAS `C1`, one writes successfully changing CAS to `C2`, and the other may be rejected when writing with CAS `C1`. That mechanism protects against lost updates; it **does not** substitute for the `status` index catching up with the written mutation.
 
-### 15.2. Durability không thay scan consistency
+### 15.2. Durability does not replace scan consistency
 
-Tăng durability có thể yêu cầu xác nhận ghi bền hoặc replication theo chính sách. Nó **không** có nghĩa secondary index đã quét được mutation ở chính thời điểm mutation được ACK. Nếu business cần query ngay sau ghi, vẫn phải xét read pattern và consistency.
+Increasing durability may require durable persistence or replication confirmation per policy. It **does not** mean the secondary index has already scanned the mutation at the exact moment the mutation is ACKed. If business logic requires querying right after writing, you still need to consider the read pattern and consistency.
 
-### 15.3. TTL và session
+### 15.3. TTL and sessions
 
-Một session document có expiry metadata. Đến khi hết hạn, KV read theo key phải tuân thủ semantics expiry; không xác thực session chỉ bằng SQL++ query theo field khi index có thể trễ. Field JSON `expiresAt` do ứng dụng tự thêm **không tự kích hoạt** Couchbase TTL.
+A session document has expiry metadata. Once expired, KV reads by key must obey expiry semantics; do not validate sessions solely with field-based SQL++ queries when indexes may lag. A JSON field `expiresAt` added by the application **does not automatically activate** Couchbase TTL.
 
-### 15.4. Transaction nhiều document
+### 15.4. Multi-document transactions
 
-Giả sử tạo Order và trừ Inventory cần cùng thành công. Việc bật `REQUEST_PLUS` cho query danh sách không biến hai thao tác ghi thành một transaction. Cần transaction Couchbase phù hợp với stack hoặc workflow bù trừ được thiết kế riêng. Cần hiểu transaction boundary, retry và hành vi khi kết quả commit không rõ.
+Suppose creating an Order and deducting Inventory must succeed together. Enabling `REQUEST_PLUS` for list queries does not turn two write operations into a transaction. You need Couchbase transactions compatible with your stack or a custom compensating workflow. Understand transaction boundaries, retries, and behavior when commit outcomes are ambiguous.
 
-## 16. Khi nào cân nhắc consistency theo mutation token?
+## 16. When to Consider Mutation-Token Consistency?
 
-Bên cạnh `NOT_BOUNDED` và `REQUEST_PLUS`, SDK có thể hỗ trợ yêu cầu query đợi **các mutation cụ thể** được biểu đạt qua token/state, thường tương ứng cơ chế `at_plus`.
+Alongside `NOT_BOUNDED` and `REQUEST_PLUS`, the SDK may support instructing a query to wait for **specific mutations** expressed via a token/state, typically corresponding to the `at_plus` mechanism.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~text
 KV upsert(Order A) -> token A
@@ -561,47 +561,47 @@ KV upsert(Order B) -> token B
 SQL++ query consistentWith(state)
            |
            v
-Đợi index tới ít nhất các mutation đã biết
+Wait for index up to at least the known mutations
 ~~~
 
-Khác biệt tư duy:
+Mental distinction:
 
-- **`REQUEST_PLUS`:** đợi index bắt kịp mốc chung của request (không nhất thiết phải giữ token trong application).
-- **Mutation-based consistency:** yêu cầu index đã bao gồm **những mutation cụ thể** mà ứng dụng biết.
+- **`REQUEST_PLUS`:** wait for the index to catch up to a general request bound (no need to retain tokens in the application).
+- **Mutation-based consistency:** require the index to already include **specific mutations** known to the application.
 
-Nếu viết bằng Java SDK, cần đối chiếu cách tạo `MutationState`, lấy token từ mutation result và gọi `consistentWith(...)` ở đúng phiên bản. Khi chỉ sử dụng `repository.save(...)`, abstraction có thể không trả trực tiếp token cần thiết cho use case này. Không nên bịa API ở tầng Spring Data nếu chưa kiểm tra.
+When writing with the Java SDK, check how to create `MutationState`, obtain tokens from mutation results, and call `consistentWith(...)` in your exact version. When only using `repository.save(...)`, the abstraction might not directly return the token needed for this use case. Do not invent Spring Data APIs without verifying.
 
-Bài này tập trung hai lựa chọn `NOT_BOUNDED` và `REQUEST_PLUS`; mutation-based consistency là một phương án liên quan khi yêu cầu chỉ cần thấy các ghi đã biết mà không muốn đợi mọi mutation khác.
+This lesson focuses on the two choices `NOT_BOUNDED` and `REQUEST_PLUS`; mutation-based consistency is a related option when requirements only need to see known writes without waiting on all other mutations.
 
-## 17. Kiểm thử tích hợp hai consistency mode
+## 17. Integration Testing Both Consistency Modes
 
-Một test có giá trị phải chạy qua **Couchbase thực hoặc môi trường tương đương** với secondary index sẵn sàng. Mock Repository không kiểm chứng được độ mới của index.
+A valuable test must run against **a real Couchbase instance or equivalent environment** with ready secondary indexes. Mocking the Repository cannot verify index freshness.
 
-### 17.1. Thiết kế test không flaky
+### 17.1. Designing a non-flaky test
 
-Các bước:
+Steps:
 
-1. Tạo một document Order mới bằng KV với customerId ngẫu nhiên.
-2. Đọc lại theo ID bằng KV, xác nhận mutation đã ghi thành công.
-3. Query theo customerId với `NOT_BOUNDED`; **ghi nhận kết quả**, nhưng không assert nó bắt buộc thiếu Order.
-4. Query cùng điều kiện với `REQUEST_PLUS`; xác nhận Order vừa tạo xuất hiện khi query thành công và không có mutation khác loại bỏ nó.
-5. Đo thời gian hai query, lặp trên nhiều lần chạy và dưới tải ghi có kiểm soát.
-6. Dọn dữ liệu test trong `finally` hoặc teardown.
-7. Xác nhận index/query plan đã chuẩn bị đúng.
+1. Create a new Order document via KV with a random customerId.
+2. Read it back by ID via KV, confirming the mutation succeeded.
+3. Query by customerId with `NOT_BOUNDED`; **record the result**, but do not assert it must lack the Order.
+4. Query the same condition with `REQUEST_PLUS`; verify the newly created Order appears when the query succeeds and no other mutation removes it.
+5. Measure the timing of both queries across multiple runs and under controlled write load.
+6. Clean up test data in `finally` or teardown.
+7. Verify indexes/query plans are properly prepared.
 
-Vì Index Service có thể xử lý mutation rất nhanh, test dưới đây là **sai tư duy**:
+Because the Index Service can process mutations very quickly, the test below has a **flawed mindset**:
 
 ~~~text
-Ghi Order
+Write Order
 Query NOT_BOUNDED
-assert Order KHÔNG xuất hiện  // Flaky: index có thể đã kịp
+assert Order DOES NOT appear  // Flaky: the index may have caught up in time
 ~~~
 
-`NOT_BOUNDED` **cho phép** index chưa mới; nó không **bắt buộc** kết quả stale.
+`NOT_BOUNDED` **allows** an unrefreshed index; it does not **require** stale results.
 
-### 17.2. Ví dụ integration test với Spring Boot và SDK
+### 17.2. Integration test example with Spring Boot and the SDK
 
-Giả sử Spring Test đã cấu hình bean `Cluster`, collection `shop.sales.orders` và secondary index đáp ứng điều kiện customerId:
+Assume Spring Test has configured a `Cluster` bean, the `shop.sales.orders` collection, and a secondary index satisfying the customerId predicate:
 
 ~~~java
 import static com.couchbase.client.java.query.QueryOptions.queryOptions;
@@ -644,10 +644,10 @@ class OrderConsistencyIT {
                     .put("status", "CREATED"));
             inserted = true;
 
-            // Đường KV: không cần chờ secondary index.
+            // KV path: no need to wait for secondary index.
             orders.get(id);
 
-            // Đường SQL++: yêu cầu index bắt kịp mốc của query.
+            // SQL++ path: require index to catch up to query's bound.
             QueryResult result = cluster.query(
                     sql,
                     queryOptions()
@@ -669,107 +669,107 @@ class OrderConsistencyIT {
 }
 ~~~
 
-Đây là **mẫu cấu trúc** để mở rộng thành test hoàn chỉnh; trước khi copy chạy, cần chuẩn bị fixtures, index, quyền Query, xử lý cả trường hợp kết quả insert/xóa không rõ do timeout và dependency JUnit/Spring Test. Đoạn `finally` chỉ xóa khi ứng dụng đã nhận xác nhận insert; một test suite thực nên có cơ chế dọn fixture độc lập để xử lý những tài liệu có thể đã ghi nhưng client không nhận được ACK. Với production, test phải chạy trên môi trường tách biệt.
+This is a **structural template** to expand into a complete test; before copying and running, prepare fixtures, indexes, Query permissions, handling of uncertain insert/delete outcomes on timeout, and JUnit/Spring Test dependencies. The `finally` block deletes only when the application received insert acknowledgment; a real test suite should have an independent fixture cleanup mechanism to handle documents that may have been written when the client did not receive an ACK. For production, tests must run in an isolated environment.
 
-### 17.3. Đo độ trễ đúng
+### 17.3. Measuring latency properly
 
-Có thể đo thời gian ngay quanh mỗi `cluster.query(...)` trên SDK, kèm:
+You can measure timing directly around each `cluster.query(...)` on the SDK, along with:
 
 - Consistency mode.
-- Query ID/correlation ID theo tracing.
-- Query plan/index được sử dụng.
-- Thời gian tổng, query metrics khi có, và trạng thái Index Service.
-- Mutation rate trong thời gian đo.
-- Số lần timeout, retry và row count.
+- Query ID/correlation ID via tracing.
+- Query plan/index used.
+- Total duration, query metrics when available, and Index Service status.
+- Mutation rate during measurement.
+- Number of timeouts, retries, and row count.
 
-Chỉ từ một lần đo ngắn không thể suy ra “REQUEST_PLUS luôn chậm hơn X mili giây”; index lag phụ thuộc tải và hoàn cảnh.
+From a single short measurement alone, you cannot conclude "REQUEST_PLUS is always slower by X milliseconds"; index lag depends on load and conditions.
 
-## 18. Troubleshooting: đọc theo ID thấy, SQL++ chưa thấy
+## 18. Troubleshooting: Seen by ID Read, Not Yet Seen by SQL++
 
-| Hiện tượng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Check first | Direction to resolve |
 | --- | --- | --- |
-| `findById` thấy Order mới, `findByCustomerId` chưa thấy | Query mode, keyspace, index freshness | Chọn REQUEST_PLUS khi cần, hoặc hiển thị saved Order |
-| REQUEST_PLUS chậm | Mutation backlog, Index Service, timeout | Đo wait time, tăng capacity/điều chỉnh policy |
-| REQUEST_PLUS trả lỗi thiếu index | Query plan, index build/state, quyền | Tạo/kiểm tra index đúng collection |
-| REQUEST_PLUS thành công nhưng thiếu Order | `WHERE`, `LIMIT`, `ORDER BY`, discriminator, concurrent mutation | Kiểm tra body/ID, query logic và trạng thái nguồn |
-| Xóa Order rồi query còn trả hit | Index chưa phản ánh xóa, query plan | Không dùng query index cũ cho quyết định ghi/ủy quyền |
-| Session đã logout nhưng tìm theo field còn thấy | Đường truy cập session không phù hợp | Xác thực theo key/expiry và revoke state |
-| Tạo trùng Order sau retry | Timeout ambiguous, thiếu idempotency | Tạo idempotency key, kiểm tra theo key trước khi xử lý lại |
-| SQL++ chậm cả khi NOT_BOUNDED | Thiếu index, sort lớn, network | `EXPLAIN`, projection/pagination, capacity |
-| WebFlux dùng REQUEST_PLUS bị block thread | Dùng API sync hoặc gọi `block()` trên event loop | Dùng API reactive hoặc cô lập blocking có kiểm soát |
+| `findById` sees new Order, `findByCustomerId` does not | Query mode, keyspace, index freshness | Choose REQUEST_PLUS when needed, or display saved Order |
+| REQUEST_PLUS is slow | Mutation backlog, Index Service, timeout | Measure wait time, add capacity/adjust policy |
+| REQUEST_PLUS errors with missing index | Query plan, index build/state, permissions | Create/verify index on the right collection |
+| REQUEST_PLUS succeeds yet misses Order | `WHERE`, `LIMIT`, `ORDER BY`, discriminator, concurrent mutation | Check body/ID, query logic, and source state |
+| Deleted Order still returns a hit on query | Index has not reflected deletion, query plan | Do not use stale index query for write/authorization decisions |
+| Logged-out session still found by field search | Improper session access path | Validate by key/expiry and revoke state |
+| Duplicate Order created after retry | Ambiguous timeout, missing idempotency | Generate idempotency key, check by key before reprocessing |
+| SQL++ slow even with NOT_BOUNDED | Missing index, large sort, network | `EXPLAIN`, projection/pagination, capacity |
+| WebFlux using REQUEST_PLUS blocks threads | Using sync API or calling `block()` on event loop | Use reactive API or isolate blocking in a controlled manner |
 
-**Không biến mọi lỗi query thành danh sách rỗng.** Trả empty cho timeout hoặc thiếu index sẽ khiến nghiệp vụ nhầm lỗi hệ thống thành “không tồn tại dữ liệu”, đặc biệt nguy hiểm nếu dùng để quyết định tạo một resource duy nhất.
+**Do not turn every query error into an empty list.** Returning empty on timeouts or missing indexes causes business logic to mistake system errors for "data does not exist", which is especially dangerous if used to decide whether to create a unique resource.
 
-## 19. Bài tập và câu hỏi tự kiểm tra
+## 19. Exercises and Self-Check Questions
 
-### Bài tập A — Xác nhận đơn ngay sau POST
+### Exercise A — Order confirmation immediately after POST
 
-Sau khi `POST /orders` thành công, response đã có Order ID. Trang tiếp theo chỉ cần hiển thị trạng thái và tổng tiền của **đúng Order đó**.
+After `POST /orders` succeeds, the response already includes the Order ID. The next page only needs to show the status and total amount of **that exact Order**.
 
-**Hỏi:** Nên query SQL++ với `REQUEST_PLUS` hay đọc KV theo ID?
+**Question:** Should you query SQL++ with `REQUEST_PLUS` or read KV by ID?
 
-**Gợi ý:** Dùng saved representation hoặc KV theo ID. Không cần secondary index để xác nhận một document có key đã biết.
+**Hint:** Use the saved representation or KV by ID. A secondary index is not needed to confirm a document whose key is already known.
 
-### Bài tập B — Lịch sử cần thấy đơn mới ngay
+### Exercise B — History needs to see the new order immediately
 
-Trang `GET /customers/{id}/orders` phải hiển thị đơn vừa tạo trong kết quả SQL++ nếu nó thuộc 20 đơn gần nhất theo thứ tự chính xác.
+The `GET /customers/{id}/orders` page must display the newly created order in SQL++ results if it belongs in the 20 most recent orders in exact order.
 
-**Hỏi:** `NOT_BOUNDED` hay `REQUEST_PLUS` phù hợp hơn?
+**Question:** Is `NOT_BOUNDED` or `REQUEST_PLUS` more suitable?
 
-**Gợi ý:** `REQUEST_PLUS` là lựa chọn phù hợp hơn nếu bắt buộc index bắt kịp mutation tại mốc query, nhưng vẫn phải xem `WHERE`, `ORDER BY`, `LIMIT` và các mutation xảy ra đồng thời. Một phương án UX khác là ghép Order vừa tạo vào màn hình xác nhận và tải lịch sử riêng.
+**Hint:** `REQUEST_PLUS` is more suitable if the index must catch up to mutations at the query bound, though you still must inspect `WHERE`, `ORDER BY`, `LIMIT`, and concurrent mutations. Another UX approach is merging the newly created Order on the confirmation screen and loading history separately.
 
-### Bài tập C — Báo cáo tổng hợp
+### Exercise C — Summary report
 
-Báo cáo cuối ngày được refresh mỗi 30 giây, không yêu cầu ghi vừa xảy ra phải xuất hiện trong lần refresh đầu tiên.
+An end-of-day report refreshes every 30 seconds and does not require a write that just happened to appear in the first refresh.
 
-**Hỏi:** Có nhất thiết bật `REQUEST_PLUS` cho tất cả truy vấn không?
+**Question:** Is it necessary to turn on `REQUEST_PLUS` for all queries?
 
-**Gợi ý:** Không. `NOT_BOUNDED` có thể phù hợp với SLA chấp nhận độ trễ; vẫn cần đo freshness thực tế.
+**Hint:** No. `NOT_BOUNDED` can fit an SLA that tolerates delay; you still need to measure actual freshness.
 
-### Bài tập D — Trùng email
+### Exercise D — Duplicate email
 
-Hai request đồng thời query xem email chưa tồn tại, rồi cùng insert hai Customer có hai ID khác nhau.
+Two concurrent requests query to see that an email does not yet exist, and then both insert two Customers with two different IDs.
 
-**Hỏi:** Đổi cả hai query sang `REQUEST_PLUS` có đủ bảo đảm email duy nhất không?
+**Question:** Is switching both queries to `REQUEST_PLUS` sufficient to guarantee email uniqueness?
 
-**Gợi ý:** Không. Đó là race condition của “check rồi insert”; cần một ràng buộc ở đường ghi như key/record ánh xạ tạo có điều kiện hoặc transaction.
+**Hint:** No. That is a "check then insert" race condition; you need a write-path constraint such as a conditionally created mapping key/record or a transaction.
 
-### Bài tập E — Phân biệt CAS và scan consistency
+### Exercise E — Distinguishing CAS and scan consistency
 
-Hai nhân viên cùng cập nhật trạng thái một đơn. Người thứ hai bật `REQUEST_PLUS` cho query theo status.
+Two staff members update an order's status simultaneously. The second enables `REQUEST_PLUS` for queries by status.
 
-**Hỏi:** Có chặn được lost update không?
+**Question:** Does that prevent lost updates?
 
-**Gợi ý:** Không. Sử dụng `@Version`/CAS hoặc thao tác ghi có điều kiện, rồi xử lý conflict.
+**Hint:** No. Use `@Version`/CAS or conditional writes, and handle conflicts.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-1. **NOT_BOUNDED có luôn trả dữ liệu cũ?** Không; chỉ không yêu cầu đợi index mới hơn.
-2. **REQUEST_PLUS cần index có sẵn không?** Có, truy vấn phải có kế hoạch truy cập hợp lệ; consistency không tự tạo index.
-3. **REQUEST_PLUS có thể timeout không?** Có, nếu chờ index/hoàn tất query vượt timeout.
-4. **Có bắt buộc dùng REQUEST_PLUS khi chỉ có Order ID?** Không; KV theo key thường thích hợp hơn.
-5. **REQUEST_PLUS có bảo đảm snapshot đúng lúc insert không?** Không; mutation mới hơn vẫn có thể được phản ánh.
-6. **NOT_BOUNDED có liên quan durability của mutation không?** Không phải cùng một vấn đề.
-7. **Khi query mặc định thấy Order ngay, test có sai không?** Không; index có thể cập nhật kịp.
-8. **Reactive Repository có tự thay đổi scan consistency thành REQUEST_PLUS?** Không nên giả định; phải cấu hình theo API và phiên bản.
+1. **Does NOT_BOUNDED always return stale data?** No; it merely does not require waiting for a fresher index.
+2. **Does REQUEST_PLUS require an existing index?** Yes, the query must have a valid access plan; consistency does not create indexes automatically.
+3. **Can REQUEST_PLUS time out?** Yes, if waiting for the index/completing the query exceeds the timeout.
+4. **Is REQUEST_PLUS mandatory when you only have an Order ID?** No; KV by key is usually more suitable.
+5. **Does REQUEST_PLUS guarantee a snapshot at the exact moment of insert?** No; newer mutations can still be reflected.
+6. **Is NOT_BOUNDED related to mutation durability?** Not the same issue.
+7. **When the default query sees the Order immediately, is the test wrong?** No; the index may have updated in time.
+8. **Does Reactive Repository automatically change scan consistency to REQUEST_PLUS?** You should not assume so; configure it per API and version.
 
-## 20. Checklist chọn consistency cho production
+## 20. Checklist for Choosing Consistency in Production
 
-- [ ] Đã xác định API cần **một document theo ID** hay **danh sách theo field**?
-- [ ] Query SQL++ có index phù hợp và query plan đã được kiểm tra bằng `EXPLAIN`?
-- [ ] Với mỗi endpoint, đã xác định SLA về **độ mới** (chấp nhận trễ hay phải thấy mutation đã ghi)?
-- [ ] Đã phân biệt rõ `NOT_BOUNDED` và `REQUEST_PLUS` trong code/configuration?
-- [ ] REQUEST_PLUS được bật có chọn lọc, không phải mặc định vì “an toàn hơn”?
-- [ ] Timeout đã tính chi phí đợi index; có chỉ số latency p95/p99 và query timeout?
-- [ ] Không dùng query có thể trễ để làm ràng buộc duy nhất email, ID hay trạng thái giao dịch?
-- [ ] Đã xác định cách xử lý CAS conflict, idempotency, transaction và durability độc lập với scan consistency?
-- [ ] Những route WebFlux có dùng API non-blocking hoặc cô lập blocking đúng cách?
-- [ ] Test có xác nhận REQUEST_PLUS thấy mutation trước mốc query, mà không assert NOT_BOUNDED bắt buộc stale?
-- [ ] Đã xử lý đúng lỗi query thiếu index, timeout, quyền và trạng thái index thay vì trả empty?
-- [ ] Có giám sát Index Service, mutation backlog, Query Service latency và retry load?
+- [ ] Identified whether the API needs **one document by ID** or **a list by field**?
+- [ ] Do SQL++ queries have appropriate indexes and have query plans been checked with `EXPLAIN`?
+- [ ] For each endpoint, defined the **freshness SLA** (delay-tolerant vs. must see written mutations)?
+- [ ] Clearly distinguished `NOT_BOUNDED` and `REQUEST_PLUS` in code/configuration?
+- [ ] Enabled REQUEST_PLUS selectively, rather than by default because it sounds "safer"?
+- [ ] Do timeouts account for index wait cost; are p95/p99 latency and query timeouts tracked?
+- [ ] Avoided using potentially lagging queries as uniqueness constraints for emails, IDs, or transaction states?
+- [ ] Defined handling for CAS conflicts, idempotency, transactions, and durability independently of scan consistency?
+- [ ] Do WebFlux routes use non-blocking APIs or isolate blocking properly?
+- [ ] Do tests verify REQUEST_PLUS sees mutations prior to the query bound, without asserting NOT_BOUNDED must be stale?
+- [ ] Properly handled errors for missing indexes, timeouts, permissions, and index states instead of returning empty?
+- [ ] Monitored Index Service, mutation backlog, Query Service latency, and retry load?
 
-## 21. Kết luận
+## 21. Conclusion
 
-**`NOT_BOUNDED` và `REQUEST_PLUS` là hai lựa chọn về *độ mới của secondary index* khi thực thi SQL++.** `NOT_BOUNDED` tránh chờ index bắt kịp các mutation mới trước khi scan, phù hợp những workload chấp nhận độ trễ dữ liệu. `REQUEST_PLUS` đợi index tiến tới mốc của request, phù hợp khi query theo field bắt buộc phải nhìn thấy các mutation đã được xác nhận trước mốc ấy, đổi lại có thể tăng latency và rủi ro timeout.
+**`NOT_BOUNDED` and `REQUEST_PLUS` are two choices regarding *secondary index freshness* when executing SQL++.** `NOT_BOUNDED` avoids waiting for the index to catch up with recent mutations before scanning, suiting workloads that tolerate data lag. `REQUEST_PLUS` waits for the index to advance to the request's bound, suiting field queries that must see mutations acknowledged prior to that bound, at the potential cost of higher latency and timeout risk.
 
-Trong **Spring Data Couchbase**, hãy luôn phân biệt **KV theo document ID** với **SQL++ qua index**. Với một document vừa ghi và đã có ID, thường nên trả saved entity hoặc đọc KV. Với danh sách lọc theo field, chọn scan consistency theo SLA độ mới, dùng index/query plan hiệu quả và đo dưới tải thực tế. Đừng trộn scan consistency với **CAS, TTL, durability, transaction, replica reads hay Search freshness**: mỗi khái niệm giải quyết một phần riêng của tính đúng đắn và khả năng vận hành.
+In **Spring Data Couchbase**, always distinguish **KV by document ID** from **SQL++ via index**. For a document just written whose ID is already known, usually return the saved entity or read via KV. For field-filtered lists, select scan consistency by freshness SLA, use effective indexes/query plans, and measure under realistic load. Never conflate scan consistency with **CAS, TTL, durability, transactions, replica reads, or Search freshness**: each concept solves a distinct aspect of correctness and operability.

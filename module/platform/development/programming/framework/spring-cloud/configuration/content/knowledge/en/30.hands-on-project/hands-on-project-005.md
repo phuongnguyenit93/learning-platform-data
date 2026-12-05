@@ -1,21 +1,21 @@
-# Lan truyền thay đổi bằng Bus tới một dịch vụ hoặc một instance
+# Propagating Changes with Bus to a Service or an Instance
 
-Spring Cloud Bus cho phép phát một sự kiện refresh qua broker và giới hạn sự kiện tới đúng một instance hoặc một nhóm instance. Bài thực hành này dựng một Config Server và hai bản chạy của cùng ứng dụng order-service. Sau khi đổi cấu hình trong Git, ta sẽ refresh đúng instance A để chứng minh instance B chưa đổi; sau đó phát một sự kiện nhắm toàn bộ order-service để cả hai instance cùng nhận phiên bản mới.
+Spring Cloud Bus allows broadcasting a refresh event through a message broker and scoping that event to an exact instance or a group of instances. This lab sets up one Config Server and two running instances of the same `order-service` application. After modifying configuration in Git, we will refresh only instance A to prove instance B has not changed; then we will publish an event targeting all of `order-service` so both instances pick up the new version.
 
-Điểm cần quan sát là **destination của Bus**. Một lệnh refresh không có destination sẽ phát rộng tới các ứng dụng tham gia Bus. Destination chính xác có thể nhắm một Bus ID; destination dạng pattern có thể nhắm mọi instance của một service. Các instance vẫn xử lý sự kiện độc lập và bất đồng bộ.
+The key mechanism to observe is the **Bus destination**. A refresh command without a destination broadcasts to all applications participating in the Bus. An exact destination can target a single Bus ID; a pattern destination can target every instance of a service. Instances still process the event independently and asynchronously.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau bài lab, người học có thể:
+After completing this lab, learners will be able to:
 
-- Kết nối Config Server và nhiều Config Client vào cùng một Spring Cloud Bus.
-- Dùng RabbitMQ làm broker cho bài thực hành.
-- Chạy hai instance có cùng application name nhưng Bus ID khác nhau.
-- Thay đổi một property trong Git và xác minh Config Server đã nhìn thấy commit mới.
-- Gọi endpoint Bus refresh với destination chính xác để cập nhật một instance.
-- Gọi endpoint Bus refresh với wildcard để cập nhật mọi instance của một dịch vụ.
-- Phân biệt refresh cục bộ, refresh có destination và broadcast toàn Bus.
-- Xác minh instance nào đã áp dụng release mới và chẩn đoán lỗi định tuyến.
+- Connect Config Server and multiple Config Clients to the same Spring Cloud Bus.
+- Use RabbitMQ as the broker for the lab.
+- Run two instances sharing the same application name but with distinct Bus IDs.
+- Modify a property in Git and verify Config Server sees the new commit.
+- Call the Bus refresh endpoint with an exact destination to update a single instance.
+- Call the Bus refresh endpoint with a wildcard to update all instances of a service.
+- Distinguish local refresh, targeted Bus refresh, and Bus-wide broadcast.
+- Verify which instances applied the new release and diagnose routing issues.
 
 ~~~mermaid
 flowchart TD
@@ -28,13 +28,13 @@ flowchart TD
     S -->|busrefresh destination| B
 ~~~
 
-Trong bài lab, Config Server là nơi phát sự kiện. Cả hai client có cùng application name là order-service, nhưng mỗi tiến trình có một Bus ID riêng.
+In this lab, Config Server acts as the event publisher. Both clients share the application name `order-service`, but each process has its own Bus ID.
 
-## 2. Chuẩn bị phiên bản và dependency
+## 2. Prepare Versions and Dependencies
 
-Chọn một cặp Spring Boot và Spring Cloud release train tương thích theo bảng tương thích chính thức. Dùng Spring Cloud BOM để quản lý version của Config và Bus; không tự ghép các phiên bản starter khác release train.
+Choose a compatible pair of Spring Boot and Spring Cloud release trains from the official compatibility matrix. Use the Spring Cloud BOM to manage Config and Bus versions; do not mix starter versions from different release trains.
 
-Config Server cần các dependency:
+Config Server requires these dependencies:
 
 ~~~xml
 <dependencies>
@@ -53,7 +53,7 @@ Config Server cần các dependency:
 </dependencies>
 ~~~
 
-Mỗi Config Client cần:
+Each Config Client requires:
 
 ~~~xml
 <dependencies>
@@ -76,7 +76,7 @@ Mỗi Config Client cần:
 </dependencies>
 ~~~
 
-Import Spring Cloud BOM trong phần dependency management của cả hai project:
+Import the Spring Cloud BOM in the dependency management section of both projects:
 
 ~~~xml
 <dependencyManagement>
@@ -92,11 +92,11 @@ Import Spring Cloud BOM trong phần dependency management của cả hai projec
 </dependencyManagement>
 ~~~
 
-Giá trị spring-cloud.version phải thuộc release train tương thích với Spring Boot đang dùng. Bài lab không yêu cầu một version cố định; giữ cùng BOM ở Config Server và Config Client để tránh lệch protocol hoặc dependency.
+The `spring-cloud.version` value must belong to a release train compatible with the Spring Boot version in use. The lab does not mandate a fixed version; keep the same BOM across Config Server and Config Clients to prevent protocol or dependency mismatches.
 
-## 3. Khởi chạy RabbitMQ
+## 3. Start RabbitMQ
 
-Tạo file docker-compose.yml trong thư mục lab:
+Create a `docker-compose.yml` file in the lab directory:
 
 ~~~yaml
 services:
@@ -116,18 +116,18 @@ services:
       retries: 12
 ~~~
 
-Khởi chạy:
+Start it:
 
 ~~~bash
 docker compose up -d
 docker compose ps
 ~~~
 
-RabbitMQ management UI của lab có thể truy cập tại http://localhost:15672. Tài khoản trong ví dụ chỉ dùng cho máy local; không dùng mật khẩu này ở staging hoặc production. Nếu không dùng Docker, có thể trỏ các ứng dụng tới một RabbitMQ broker đã được cấp riêng cho môi trường thử nghiệm.
+The lab's RabbitMQ management UI can be accessed at http://localhost:15672. The credentials in the example are for local machine use only; never use this password in staging or production. If not using Docker, you can point the applications to a RabbitMQ broker provisioned for your test environment.
 
-## 4. Dựng Git repository cấu hình
+## 4. Set Up the Git Configuration Repository
 
-Tạo working repository và bare repository riêng. Config Server sẽ clone/fetch từ bare repository; ta cập nhật working tree rồi push commit mới lên remote.
+Create separate working and bare repositories. Config Server will clone/fetch from the bare repository; we update the working tree and push new commits to the remote.
 
 ~~~bash
 mkdir -p /tmp/spring-cloud-bus-lab/config-work
@@ -137,7 +137,7 @@ git config user.name "Config Bus Lab"
 git config user.email "config-bus-lab@example.invalid"
 ~~~
 
-Tạo file order-service.yml:
+Create `order-service.yml`:
 
 ~~~yaml
 demo:
@@ -145,7 +145,7 @@ demo:
   release: "v1"
 ~~~
 
-Commit lần đầu và tạo bare remote:
+Make the initial commit and create the bare remote:
 
 ~~~bash
 git add order-service.yml
@@ -155,18 +155,18 @@ git remote add origin ../config-repo.git
 git push -u origin main
 ~~~
 
-Kiểm tra branch và remote:
+Check the branch and remote:
 
 ~~~bash
 git log --oneline --decorate
 git --git-dir=../config-repo.git show-ref
 ~~~
 
-Trong bài lab, repository chỉ chứa dữ liệu không nhạy cảm. Không commit API key, password hoặc secret thật.
+In this lab, the repository contains only non-sensitive data. Never commit real API keys, passwords, or secrets.
 
-## 5. Cấu hình Config Server
+## 5. Configure Config Server
 
-Class khởi động Config Server:
+Config Server startup class:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -183,7 +183,7 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Ví dụ application.yml:
+Example `application.yml`:
 
 ~~~yaml
 server:
@@ -215,33 +215,33 @@ management:
         include: health,info,busrefresh
 ~~~
 
-Trên Windows, đổi Git URI thành dạng file:///C:/spring-cloud-bus-lab/config-repo.git. URI dùng dấu gạch chéo xuôi. Thay đường dẫn theo nơi đặt repository lab thực tế.
+On Windows, change the Git URI to the form `file:///C:/spring-cloud-bus-lab/config-repo.git`. URIs use forward slashes. Adjust the path to match where your lab repository is located.
 
-Các thiết lập quan trọng:
+Important settings:
 
-- **git.uri**: bare repository mà Config Server đọc.
-- **default-label**: branch mặc định của bài lab là main.
-- **clone-on-start**: clone repository khi server khởi động để phát hiện lỗi sớm.
-- **refresh-rate: 0**: cho phép Git backend fetch theo từng request; phù hợp lab để quan sát commit mới ngay.
-- **spring.cloud.bus.id**: định danh riêng cho Config Server; nó không trùng với ID của hai client.
-- **busrefresh exposure**: mở write endpoint để Config Server phát sự kiện refresh có destination.
+- **git.uri**: the bare repository Config Server reads.
+- **default-label**: the default branch for the lab is `main`.
+- **clone-on-start**: clones the repository when the server starts to catch errors early.
+- **refresh-rate: 0**: lets the Git backend fetch on every request; suitable for labs to observe new commits immediately.
+- **spring.cloud.bus.id**: unique identifier for Config Server; it does not collide with either client's ID.
+- **busrefresh exposure**: exposes the write endpoint so Config Server can publish targeted refresh events.
 
-Sự kiện refresh từ Config Server chỉ được truyền qua Bus khi Spring Cloud Bus được kích hoạt ở cả Config Server và các client. Tất cả tiến trình trong bài lab phải kết nối cùng RabbitMQ broker và virtual host. Endpoint busrefresh là write operation có thể làm thay đổi runtime của nhiều ứng dụng; chỉ expose nó trên mạng quản trị và bảo vệ bằng authorization trong môi trường dùng chung.
+Refresh events from Config Server are only propagated over the Bus when Spring Cloud Bus is enabled on both Config Server and the clients. All processes in the lab must connect to the same RabbitMQ broker and virtual host. The `busrefresh` endpoint is a write operation capable of altering the runtime state of many applications; expose it only on the management network and protect it with authorization in shared environments.
 
-Khởi động Config Server và kiểm tra:
+Start Config Server and verify:
 
 ~~~bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/default/main
 ~~~
 
-Response Environment cần có property source chứa demo.message và demo.release với giá trị v1. Nếu request không thành công, sửa Git URI hoặc branch trước khi khởi động các client.
+The Environment response must include a property source containing `demo.message` and `demo.release` with value `v1`. If the request fails, fix the Git URI or branch before starting the clients.
 
-## 6. Cấu hình hai instance của cùng một Config Client
+## 6. Configure Two Instances of the Same Config Client
 
-Hai tiến trình sẽ cùng dùng application name order-service. Điểm khác nhau là port và INSTANCE_ID. Đặt Bus ID tường minh giúp ta biết chính xác destination cần gọi.
+Both processes will use the application name `order-service`. They differ in port and `INSTANCE_ID`. Setting an explicit Bus ID lets us know the exact destination to call.
 
-Ví dụ application.yml của order-service:
+Example `application.yml` for `order-service`:
 
 ~~~yaml
 server:
@@ -270,13 +270,13 @@ management:
         include: health,info
 ~~~
 
-Config Data import ở trên là bắt buộc. Nếu Config Server không sẵn sàng khi client khởi động, client sẽ không khởi động thành công. Đây là lựa chọn phù hợp cho lab vì Config Server là nguồn cấu hình bắt buộc.
+The Config Data import above is mandatory. If Config Server is unavailable when a client starts, the client will fail to boot. This is appropriate for the lab since Config Server is a required configuration source.
 
-Không đặt demo.message hoặc demo.release trong application.yml cục bộ của client. Các key này phải đến từ Git Config Server để có thể quan sát việc refresh.
+Do not put `demo.message` or `demo.release` in the client's local `application.yml`. These keys must come from Git Config Server so refresh behavior can be observed.
 
-### 6.1. Đăng ký configuration properties
+### 6.1. Register Configuration Properties
 
-Tạo class ứng dụng:
+Create the application class:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -293,7 +293,7 @@ public class OrderServiceApplication {
 }
 ~~~
 
-Tạo bean mutable để Spring Cloud Context có thể rebind sau refresh:
+Create a mutable bean so Spring Cloud Context can rebind it after refresh:
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -322,7 +322,7 @@ public class DemoProperties {
 }
 ~~~
 
-Tạo endpoint đọc một số giá trị không nhạy cảm:
+Create an endpoint returning some non-sensitive values:
 
 ~~~java
 import java.util.Map;
@@ -358,11 +358,11 @@ public class DemoConfigController {
 }
 ~~~
 
-Endpoint này chỉ trả release marker và thông điệp giả của lab. Không tạo endpoint trả toàn bộ Environment hoặc secret để debug refresh.
+This endpoint returns only the release marker and dummy lab message. Never create an endpoint returning the full Environment or secrets to debug refresh.
 
-## 7. Chạy hai instance với Bus ID khác nhau
+## 7. Run Two Instances with Different Bus IDs
 
-Mở hai terminal tại project order-service. Chạy mỗi instance với port và instance ID riêng.
+Open two terminals in the `order-service` project. Run each instance with its own port and instance ID.
 
 Terminal A:
 
@@ -376,7 +376,7 @@ Terminal B:
 INSTANCE_ID=node-b SERVER_PORT=8082 ./mvnw spring-boot:run
 ~~~
 
-Trên Windows PowerShell, đặt biến môi trường trong từng cửa sổ riêng:
+On Windows PowerShell, set environment variables in each separate window:
 
 ~~~powershell
 $env:INSTANCE_ID = "node-a"
@@ -384,11 +384,11 @@ $env:SERVER_PORT = "8081"
 .\mvnw.cmd spring-boot:run
 ~~~
 
-Ở cửa sổ PowerShell thứ hai, dùng node-b và 8082. Nếu dùng IDE, cấu hình hai Run Configuration với environment variables khác nhau.
+In the second PowerShell window, use `node-b` and `8082`. If using an IDE, configure two Run Configurations with different environment variables.
 
-Hai instance phải có:
+The two instances must have:
 
-| Thuộc tính | Instance A | Instance B |
+| Property | Instance A | Instance B |
 |---|---|---|
 | spring.application.name | order-service | order-service |
 | server.port | 8081 | 8082 |
@@ -396,29 +396,29 @@ Hai instance phải có:
 | spring.cloud.bus.id | order-service:8081:node-a | order-service:8082:node-b |
 | Git label | main | main |
 
-Bus ID là định danh định tuyến của một instance. Mỗi instance phải có ID duy nhất. Nếu hai tiến trình dùng cùng Bus ID, cơ chế loại sự kiện do chính instance phát có thể khiến sự kiện bị bỏ qua hoặc định tuyến sai.
+The Bus ID is an instance's routing identifier. Every instance must have a unique ID. If two processes share the same Bus ID, self-event filtering may cause events to be ignored or misrouted.
 
-## 8. Xác minh trạng thái ban đầu
+## 8. Verify Initial State
 
-Gọi endpoint đọc cấu hình của cả hai instance:
+Query the config-viewing endpoint on both instances:
 
 ~~~bash
 curl --fail --silent --show-error http://localhost:8081/demo/config
 curl --fail --silent --show-error http://localhost:8082/demo/config
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 | Instance | Bus ID | demo.release | demo.message |
 |---|---|---|---|
 | A | order-service:8081:node-a | v1 | Hello from configuration release v1 |
 | B | order-service:8082:node-b | v1 | Hello from configuration release v1 |
 
-Nếu một instance không khởi động hoặc không có các key demo, kiểm tra Config Data import và Config Server trước. Chưa gửi Bus event khi trạng thái ban đầu chưa nhất quán.
+If either instance fails to start or lacks the demo keys, check Config Data import and Config Server first. Do not send Bus events while the initial state is inconsistent.
 
-## 9. Thay đổi cấu hình trong Git
+## 9. Modify Configuration in Git
 
-Trong working tree config-work, đổi order-service.yml sang release v2:
+In the `config-work` working tree, update `order-service.yml` to release `v2`:
 
 ~~~yaml
 demo:
@@ -426,7 +426,7 @@ demo:
   release: "v2"
 ~~~
 
-Commit và push:
+Commit and push:
 
 ~~~bash
 git add order-service.yml
@@ -434,70 +434,70 @@ git commit -m "Publish order service configuration v2"
 git push origin main
 ~~~
 
-Kiểm tra Config Server đã nhìn thấy release mới:
+Verify Config Server sees the new release:
 
 ~~~bash
 curl --fail --silent --show-error \
   http://localhost:8888/order-service/default/main
 ~~~
 
-Trong Environment response, xác nhận property source chứa demo.release là v2 và demo.message tương ứng. Chỉ tiếp tục khi Config Server đã phục vụ đúng snapshot.
+In the Environment response, confirm the property source has `demo.release` set to `v2` and the matching `demo.message`. Proceed only once Config Server serves the updated snapshot.
 
-Lúc này, hai client vẫn có thể đang hiển thị v1 vì chưa có refresh event. Gọi lại:
+At this point, both clients will still display `v1` because no refresh event has been sent yet. Call again:
 
 ~~~bash
 curl --fail --silent --show-error http://localhost:8081/demo/config
 curl --fail --silent --show-error http://localhost:8082/demo/config
 ~~~
 
-Kết quả trước refresh phải vẫn là v1 ở cả A và B. Điều này giúp tách rõ thay đổi ở Git/Config Server khỏi thay đổi runtime tại client.
+The pre-refresh output must still be `v1` on both A and B. This cleanly separates changes in Git/Config Server from runtime updates on the clients.
 
-## 10. Refresh đúng một instance
+## 10. Refresh Exactly One Instance
 
-Config Server đã có Bus starter và endpoint busrefresh được expose. Gửi POST với destination là Bus ID đầy đủ của instance A:
+Config Server has the Bus starter and exposes the `busrefresh` endpoint. Send a POST request with the destination set to instance A's full Bus ID:
 
 ~~~bash
 curl --include --request POST \
   http://localhost:8888/actuator/busrefresh/order-service:8081:node-a
 ~~~
 
-Destination là một **path segment**, không phải query parameter. Endpoint có dạng:
+The destination is a **path segment**, not a query parameter. The endpoint form is:
 
 ~~~text
 POST /actuator/busrefresh/{destination}
 ~~~
 
-Với ID đã cấu hình, chỉ instance có Bus ID khớp order-service:8081:node-a xử lý refresh event. Các instance khác nhận thông điệp Bus nhưng không xử lý event dành cho node A.
+With the configured ID, only the instance whose Bus ID matches `order-service:8081:node-a` processes the refresh event. Other instances receive the Bus message but ignore an event addressed to node A.
 
-Chờ event được broker phân phối rồi gọi lại hai endpoint:
+Wait for the broker to deliver the event, then call both endpoints again:
 
 ~~~bash
 curl --fail --silent --show-error http://localhost:8081/demo/config
 curl --fail --silent --show-error http://localhost:8082/demo/config
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
-| Instance | Release trước | Release sau | Kết quả |
+| Instance | Release Before | Release After | Result |
 |---|---|---|---|
-| A: node-a | v1 | v2 | Đã refresh |
-| B: node-b | v1 | v1 | Không nhận refresh dành cho A |
+| A: node-a | v1 | v2 | Refreshed |
+| B: node-b | v1 | v1 | Did not process refresh meant for A |
 
-Muốn chỉ instance B refresh, đổi destination thành Bus ID của B:
+To refresh only instance B, change the destination to B's Bus ID:
 
 ~~~bash
 curl --include --request POST --url 'http://localhost:8888/actuator/busrefresh/order-service:8082:node-b'
 ~~~
 
-Sau khi event được xử lý, B chuyển từ v1 sang v2; A vẫn ở v2 vì đã được refresh ở bước trước.
+After the event is processed, B moves from `v1` to `v2`; A stays on `v2` since it was refreshed in the previous step.
 
-Đây là nhánh kiểm thử tùy chọn để xác nhận có thể nhắm B. Nếu muốn theo đúng luồng chính của phần tiếp theo, bỏ qua lệnh này để B tiếp tục ở v1.
+This is an optional test branch to confirm B can be targeted individually. To follow the main flow of the next section cleanly, skip this command so B remains on `v1`.
 
-Đây là phép thử chính của bài lab. Nếu cả hai cùng lên v2, hãy kiểm tra destination có bị bỏ trống hoặc dùng wildcard không. Nếu không instance nào đổi, kiểm tra Bus broker, Bus ID và log nhận event.
+This is the core experiment of the lab. If both move to `v2`, check whether the destination was omitted or used a wildcard. If neither instance changes, inspect the Bus broker, Bus IDs, and event-reception logs.
 
-## 11. Refresh tất cả instance của một dịch vụ
+## 11. Refresh All Instances of a Service
 
-Tiếp theo, đổi Git sang release v3:
+Next, update Git to release `v3`:
 
 ~~~yaml
 demo:
@@ -505,133 +505,133 @@ demo:
   release: "v3"
 ~~~
 
-Commit và push:
+Commit and push:
 
 git add order-service.yml
 git commit -m "Publish order service configuration v3"
 git push origin main
 ~~~
 
-Xác minh Config Server trả v3 trước khi phát sự kiện. Sau đó gửi Bus refresh tới pattern khớp mọi instance có ID bắt đầu bằng order-service:
+Verify Config Server returns `v3` before publishing the event. Then send a Bus refresh to a pattern matching every instance whose ID starts with `order-service`:
 
 ~~~bash
 curl --include --request POST \
   'http://localhost:8888/actuator/busrefresh/order-service:**'
 ~~~
 
-Spring Cloud Bus dùng PathMatcher với dấu phân cách là dấu hai chấm. Pattern order-service:** nhắm mọi instance của service order-service, bất kể phần ID cụ thể phía sau.
+Spring Cloud Bus uses a `PathMatcher` with colon delimiters. The pattern `order-service:**` targets every instance of `order-service`, regardless of the trailing ID segments.
 
-Kết quả mong đợi sau khi event được xử lý:
+Expected output after the event is processed:
 
-| Instance | Release trước | Release sau |
+| Instance | Release Before | Release After |
 |---|---|---|
 | A: node-a | v2 | v3 |
-| B: node-b | v1 (hoặc v2 nếu đã chạy phép thử riêng cho B) | v3 |
+| B: node-b | v1 (or v2 if you ran the individual test for B) | v3 |
 
-Có thể so sánh với broadcast không có destination:
+Compare this with broadcasting without a destination:
 
 ~~~bash
 curl --include --request POST \
   http://localhost:8888/actuator/busrefresh
 ~~~
 
-Lệnh không có destination phát refresh tới các ứng dụng tham gia Bus, bao gồm các service khác và Config Server nếu chúng có tham gia Bus. Trong production, ưu tiên destination hẹp nhất đáp ứng mục tiêu để giảm refresh không cần thiết.
+A command without a destination broadcasts refresh to all applications participating in the Bus, including other services and Config Server itself if they participate in the Bus. In production, prefer the narrowest destination that satisfies the goal to minimize unnecessary refreshes.
 
-## 12. Phân biệt ba kiểu refresh
+## 12. Distinguish Three Types of Refresh
 
-| Cách gọi | Phạm vi | Khi sử dụng |
+| Invocation | Scope | When to Use |
 |---|---|---|
-| POST /actuator/refresh | Chỉ tiến trình nhận HTTP request | Thử refresh cục bộ hoặc vận hành một instance trực tiếp |
-| POST /actuator/busrefresh/{destination} | Instance hoặc nhóm instance khớp destination | Cập nhật có chọn lọc |
-| POST /actuator/busrefresh | Tất cả ứng dụng tham gia Bus | Thay đổi cấu hình dùng chung hoặc refresh toàn fleet có chủ đích |
+| POST /actuator/refresh | Only the process receiving the HTTP request | Local refresh testing or operating a single instance directly |
+| POST /actuator/busrefresh/{destination} | Instance or group of instances matching the destination | Selective updates |
+| POST /actuator/busrefresh | All applications participating in the Bus | Shared configuration changes or intentional fleet-wide refreshes |
 
-Endpoint busrefresh thực hiện cơ chế refresh ở các node nhận sự kiện: làm mới cache RefreshScope và rebind các bean ConfigurationProperties. Bus không gửi một bản Environment snapshot cố định để mọi node áp dụng cùng lúc; từng client gọi Config Server để lấy cấu hình của mình.
+The `busrefresh` endpoint triggers the refresh mechanism on nodes receiving the event: invalidating the `RefreshScope` cache and rebinding `@ConfigurationProperties` beans. Bus does not send a fixed Environment snapshot for all nodes to apply simultaneously; each client calls Config Server to fetch its own configuration.
 
-## 13. Cách xác định Bus ID khi không đặt tường minh
+## 13. How Bus ID Is Determined When Not Explicitly Set
 
-Nếu không cấu hình spring.cloud.bus.id, Bus tạo ID từ môi trường. ID mặc định có dạng app:index:id:
+If `spring.cloud.bus.id` is not configured, Bus derives an ID from the environment. The default ID has the form `app:index:id`:
 
-- app là vcap.application.name nếu có, nếu không là spring.application.name.
-- index lần lượt được lấy từ vcap.application.instance_index, spring.application.index, local.server.port, server.port hoặc 0.
-- id được lấy từ vcap.application.instance_id nếu có; nếu không, Bus tạo một giá trị ngẫu nhiên.
+- `app` is `vcap.application.name` if present, otherwise `spring.application.name`.
+- `index` is resolved in order from `vcap.application.instance_index`, `spring.application.index`, `local.server.port`, `server.port`, or `0`.
+- `id` is taken from `vcap.application.instance_id` if present; otherwise Bus generates a random value.
 
-Vì phần cuối có thể thay đổi giữa các lần chạy, không nên đoán ID từ application name và port rồi gửi destination thiếu phần còn lại nếu cần nhắm một tiến trình chính xác. Hãy đọc log startup hoặc cấu hình một spring.cloud.bus.id tường minh cho mỗi instance.
+Because the trailing segment can change across runs, do not guess an ID from application name and port and send an incomplete destination when targeting a specific process. Read the startup logs or configure an explicit `spring.cloud.bus.id` for every instance.
 
-Trong môi trường container/orchestrator, có thể dùng pod name hoặc instance UID làm phần cuối của ID. Đảm bảo giá trị duy nhất trong phạm vi Bus.
+In container/orchestrator environments, you can use the pod name or instance UID as the trailing segment of the ID. Ensure uniqueness across the Bus scope.
 
-## 14. Theo dõi sự kiện và xác nhận hoàn tất
+## 14. Track Events and Confirm Completion
 
-Bus truyền sự kiện bất đồng bộ. HTTP response của endpoint busrefresh chỉ xác nhận request phát sự kiện đã được tiếp nhận ở phía gửi; nó không phải acknowledgement rằng mọi client đích đã refresh thành công.
+Bus delivers events asynchronously. The HTTP response from the `busrefresh` endpoint only confirms that the publish request was accepted on the sender side; it is not an acknowledgement that every target client refreshed successfully.
 
-Trong bài lab, dùng release marker để kiểm chứng:
+In this lab, use the release marker to verify:
 
-1. Config Server Environment response đã là release mới.
-2. Instance đích trả release mới ở endpoint demo/config.
-3. Instance không thuộc destination vẫn giữ release cũ trong bài test targeted.
-4. Với service-wide target, tất cả instance order-service đều trả release mới.
-5. Log client thể hiện nhận và xử lý refresh event.
+1. Config Server's Environment response reflects the new release.
+2. Target instances return the new release at `/demo/config`.
+3. Non-target instances retain the old release in the targeted test.
+4. For a service-wide target, all `order-service` instances return the new release.
+5. Client logs show reception and processing of the refresh event.
 
-Trong hệ thống thật, có thể xuất metric hoặc health detail chỉ chứa config release ID, label/commit metadata và thời điểm refresh gần nhất. Không expose toàn bộ Environment hoặc secret để phục vụ quan sát.
+In real systems, you can export metrics or health details containing only the config release ID, label/commit metadata, and timestamp of the latest refresh. Do not expose the full Environment or secrets for observability.
 
-## 15. Lỗi thường gặp
+## 15. Common Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Endpoint busrefresh trả 404 | Chưa thêm Bus starter, actuator hoặc chưa expose endpoint | Kiểm tra dependency và management exposure trên Config Server |
-| Endpoint trả 401/403 | Security policy chặn write operation | Cấp quyền vận hành đúng phạm vi; không mở endpoint công khai |
-| Cả A và B cùng refresh khi nhắm A | Destination bị bỏ trống, pattern quá rộng hoặc ID bị trùng | Kiểm tra path destination và Bus ID thực tế của từng node |
-| Không node nào refresh | Config Server hoặc client chưa tham gia cùng broker | Kiểm tra bus starter, RabbitMQ connection và queue binding |
-| A không refresh nhưng B refresh | Destination nhầm ID hoặc hai instance cấu hình ID sai | So sánh ID trong log và endpoint demo/config |
-| Cả hai nhận event nhưng giá trị vẫn v1 | Config Server chưa fetch commit mới hoặc client dùng label khác | Kiểm tra Environment endpoint, Git ref và spring.cloud.config.label |
-| Chỉ một phần service-wide instances lên v3 | Instance offline, broker lỗi hoặc event chưa xử lý | Kiểm tra từng node, broker và retry/restart có kiểm soát |
-| Refresh thành công nhưng bean không đổi | Bean không được rebind hoặc đang giữ state đã khởi tạo | Dùng ConfigurationProperties mutable, RefreshScope khi phù hợp hoặc restart bean/tài nguyên |
-| Event bị bỏ qua dù destination đúng | Bus ID trùng với ID của sender hoặc ID không duy nhất | Dùng ID riêng cho từng instance và sender |
-| Local refresh hoạt động nhưng Bus refresh không hoạt động | Actuator refresh có nhưng Bus không kết nối broker | Kiểm tra Bus starter và broker ở cả server/client |
+| `busrefresh` endpoint returns 404 | Missing Bus starter, Actuator, or endpoint exposure | Check dependencies and management exposure on Config Server |
+| Endpoint returns 401/403 | Security policy blocks write operations | Grant appropriately scoped operational permissions; never expose publicly |
+| Both A and B refresh when targeting A | Destination omitted, overly broad pattern, or duplicate IDs | Check the destination path and actual Bus ID of each node |
+| Neither node refreshes | Config Server or clients are not connected to the same broker | Check Bus starter, RabbitMQ connection, and queue bindings |
+| A does not refresh while B does | Wrong destination ID or misconfigured IDs on the two instances | Compare IDs in logs and the `/demo/config` endpoint |
+| Both receive the event but values stay at v1 | Config Server has not fetched the new commit or clients use another label | Check Environment endpoint, Git refs, and `spring.cloud.config.label` |
+| Only part of service-wide instances reach v3 | Instance offline, broker error, or event not yet processed | Check individual nodes, broker, and perform controlled retries/restarts |
+| Refresh succeeds but bean stays unchanged | Bean is not rebound or holds initialized state | Use mutable `@ConfigurationProperties`, `@RefreshScope` where appropriate, or restart the bean/resource |
+| Event ignored despite right destination | Bus ID matches the sender's ID or ID is not unique | Assign distinct IDs to every instance and sender |
+| Local refresh works but Bus refresh does not | Actuator refresh works, but Bus is not connected to the broker | Check Bus starter and broker settings on both server and clients |
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Spring Boot và Spring Cloud BOM tương thích.
-- [ ] RabbitMQ đã sẵn sàng và Config Server kết nối được.
-- [ ] Git bare repository có branch main và file order-service.yml.
-- [ ] Config Server đọc đúng Git repository và label main.
-- [ ] Config Server có Bus starter và expose busrefresh.
-- [ ] Hai Config Client cùng application name order-service.
-- [ ] Hai instance có Bus ID khác nhau, xác định được.
-- [ ] Cả hai instance ban đầu trả release v1.
-- [ ] Git commit v2 đã được Config Server nhìn thấy.
-- [ ] Refresh targeted cập nhật A lên v2, B vẫn v1.
-- [ ] Git commit v3 đã được Config Server nhìn thấy.
-- [ ] Destination order-service:** cập nhật cả A và B lên v3.
-- [ ] Đã phân biệt targeted refresh với broadcast không destination.
-- [ ] Đã xác minh log và release marker thay vì chỉ dựa vào HTTP response.
-- [ ] Đã dừng các tiến trình và RabbitMQ sau bài lab.
+- [ ] Compatible Spring Boot and Spring Cloud BOM versions.
+- [ ] RabbitMQ is ready and Config Server can connect.
+- [ ] Git bare repository has branch `main` and `order-service.yml`.
+- [ ] Config Server reads the expected Git repository and `main` label.
+- [ ] Config Server includes the Bus starter and exposes `busrefresh`.
+- [ ] Both Config Clients share the application name `order-service`.
+- [ ] Both instances have distinct, identifiable Bus IDs.
+- [ ] Both instances initially return release `v1`.
+- [ ] Git commit `v2` is visible on Config Server.
+- [ ] Targeted refresh updates A to `v2` while B remains at `v1`.
+- [ ] Git commit `v3` is visible on Config Server.
+- [ ] Destination `order-service:**` updates both A and B to `v3`.
+- [ ] Distinguished targeted refresh from destination-less broadcast.
+- [ ] Verified logs and release markers rather than relying solely on the HTTP response.
+- [ ] Stopped all processes and RabbitMQ after the lab.
 
-## 17. Dọn dẹp môi trường
+## 17. Clean Up the Environment
 
-Dừng hai Config Client và Config Server. Sau đó dừng RabbitMQ:
+Stop both Config Clients and Config Server. Then stop RabbitMQ:
 
 ~~~bash
 docker compose down
 ~~~
 
-Chỉ xóa thư mục spring-cloud-bus-lab nếu chắc chắn đó là thư mục tạo riêng cho bài thực hành. Không chạy lệnh xóa trên repository cấu hình dùng chung hoặc thư mục làm việc khác.
+Delete the `spring-cloud-bus-lab` directory only if you are sure it was created specifically for this lab. Do not run delete commands on shared configuration repositories or other working directories.
 
-## 18. Mục tiêu cần đạt sau bài học
+## 18. Post-Lesson Objectives
 
-Sau bài này, người học cần có khả năng:
+After this lesson, learners should be able to:
 
-- Dựng Config Server và nhiều Config Client cùng tham gia Spring Cloud Bus.
-- Cấu hình broker RabbitMQ và định danh Bus ID riêng cho từng instance.
-- Dùng POST /actuator/busrefresh/{destination} để nhắm một instance.
-- Dùng wildcard destination để nhắm mọi instance của một service.
-- Giải thích khác biệt giữa local refresh, targeted Bus refresh và broadcast refresh.
-- Xác minh Config Server đã có cấu hình mới trước khi gửi sự kiện.
-- Kiểm tra kết quả từng node bằng release marker và log.
-- Chẩn đoán lỗi destination, Bus ID trùng, broker, security và stale configuration.
+- Set up a Config Server and multiple Config Clients participating in Spring Cloud Bus.
+- Configure a RabbitMQ broker and assign unique Bus IDs per instance.
+- Use `POST /actuator/busrefresh/{destination}` to target a single instance.
+- Use a wildcard destination to target every instance of a service.
+- Explain the differences among local refresh, targeted Bus refresh, and broadcast refresh.
+- Verify Config Server has the new configuration before sending events.
+- Check per-node results using release markers and logs.
+- Diagnose issues with destinations, duplicate Bus IDs, brokers, security, and stale configuration.
 
-**Tự kiểm tra:** Hai instance order-service có Bus ID order-service:8081:node-a và order-service:8082:node-b. Sau khi Git chuyển từ v1 sang v2, hãy viết lệnh POST để chỉ node-b refresh và mô tả giá trị dự kiến của A/B. Tiếp theo, hãy viết destination để cả hai instance refresh nhưng không tác động service inventory-service. Giải thích vì sao HTTP response thành công từ Config Server chưa chứng minh cả hai node đã áp dụng release mới.
+**Self-check:** Two `order-service` instances have Bus IDs `order-service:8081:node-a` and `order-service:8082:node-b`. After Git moves from `v1` to `v2`, write the POST command to refresh only `node-b` and describe the expected values on A and B. Next, write the destination to refresh both instances without affecting `inventory-service`. Explain why an HTTP success response from Config Server does not prove both nodes have applied the new release.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Cloud Bus — Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html)
 - [Spring Cloud Bus — Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html)

@@ -1,14 +1,14 @@
-# Giới hạn của @Transactional với adapter Map không có giao dịch
+# Limitations of @Transactional with Non-Transactional Map Adapters
 
-`@Transactional` không tự biến mọi thao tác trong một phương thức Java thành giao dịch. Annotation này đánh dấu ranh giới giao dịch để Spring transaction infrastructure phối hợp với một `PlatformTransactionManager`. Chỉ những tài nguyên mà transaction manager quản lý hoặc có thể enlist vào giao dịch mới được hưởng các bảo đảm tương ứng.
+`@Transactional` does not automatically turn every operation in a Java method into a transaction. This annotation marks transaction boundaries so the Spring transaction infrastructure coordinates with a `PlatformTransactionManager`. Only resources managed by or enlisted into that transaction manager receive the corresponding guarantees.
 
-`MapKeyValueAdapter` là adapter lưu dữ liệu trong cấu trúc Map ở bộ nhớ của tiến trình. Nó không tự cung cấp transaction manager, không enlist các thay đổi Map vào giao dịch JDBC/JPA và không có cơ chế undo để khôi phục entry khi phương thức bị rollback. Vì vậy, thêm `@Transactional` lên service đang dùng Map repository không làm cho thao tác Map trở nên transactional.
+`MapKeyValueAdapter` stores data in an in-memory Map structure within the process. It does not provide a transaction manager of its own, does not enlist Map mutations into JDBC/JPA transactions, and has no undo mechanism to restore entries when a method rolls back. Therefore, adding `@Transactional` to a service using a Map repository does not make Map operations transactional.
 
-## 1. @Transactional thực sự làm gì?
+## 1. What Does @Transactional Actually Do?
 
-Trong cấu hình transaction theo proxy mặc định, Spring tạo proxy quanh bean có phương thức được đánh dấu `@Transactional`. Khi một lời gọi đi qua proxy, transaction interceptor đọc metadata của annotation, tìm transaction manager phù hợp và yêu cầu manager bắt đầu hoặc tham gia giao dịch.
+Under Spring's default proxy-based transaction configuration, Spring creates a proxy around beans having `@Transactional` methods. When a call passes through the proxy, the transaction interceptor reads the annotation's metadata, looks up the appropriate transaction manager, and asks the manager to start or join a transaction.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ```mermaid
 sequenceDiagram
@@ -17,27 +17,27 @@ sequenceDiagram
     participant I as Transaction interceptor
     participant TM as PlatformTransactionManager
     participant S as Service method
-    C->>P: gọi method @Transactional
-    P->>I: đọc transaction metadata
-    I->>TM: begin hoặc join transaction
+    C->>P: call @Transactional method
+    P->>I: read transaction metadata
+    I->>TM: begin or join transaction
     TM-->>I: transaction status
-    I->>S: thực thi method
-    alt method thành công
+    I->>S: execute method
+    alt method succeeds
         S-->>I: return
         I->>TM: commit
-    else method ném lỗi rollback rule
+    else method throws rollback-triggering error
         S-->>I: exception
         I->>TM: rollback
     end
-    I-->>P: kết quả hoặc exception
-    P-->>C: trả kết quả
+    I-->>P: result or exception
+    P-->>C: return result
 ```
 
-`@Transactional` mô tả ranh giới và chính sách giao dịch. `PlatformTransactionManager` mới là thành phần điều khiển giao dịch cho một loại tài nguyên cụ thể, ví dụ JDBC hoặc JPA. Annotation không tự cung cấp transaction manager và không tự biến một object hoặc collection bất kỳ thành tài nguyên có rollback.
+`@Transactional` describes transaction boundaries and policies. `PlatformTransactionManager` is the component that actually drives transactions for a specific resource type, such as JDBC or JPA. The annotation does not provide a transaction manager by itself and does not turn an arbitrary object or collection into a rollback-capable resource.
 
-## 2. MapKeyValueAdapter không tham gia transaction
+## 2. MapKeyValueAdapter Does Not Participate in Transactions
 
-Trong cấu hình học tập, Map repository thường được bật bằng `@EnableMapRepositories` và sử dụng `MapKeyValueAdapter`:
+In learning setups, Map repositories are often enabled with `@EnableMapRepositories` and backed by `MapKeyValueAdapter`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -49,21 +49,21 @@ class KeyValueConfiguration {
 }
 ```
 
-Adapter Map thực hiện các thao tác đọc/ghi trên dữ liệu trong bộ nhớ. Nó không phải `PlatformTransactionManager`, không cung cấp transaction resource cho `DataSourceTransactionManager` hoặc `JpaTransactionManager`, và không tự ghi lại trạng thái cũ để hoàn tác.
+The Map adapter executes read/write operations on in-memory data. It is not a `PlatformTransactionManager`, does not provide a transaction resource to `DataSourceTransactionManager` or `JpaTransactionManager`, and does not record previous states to undo changes.
 
-Vì thế, nếu service gọi repository Map rồi ném exception, việc phương thức kết thúc bằng lỗi không đồng nghĩa entry Map được khôi phục. Thay đổi đã được adapter thực hiện vẫn có thể còn trong Map.
+Consequently, if a service calls a Map repository and then throws an exception, ending the method with an error does not mean the Map entry is restored. Changes already executed by the adapter can remain in the Map.
 
-## 3. Hai tình huống cấu hình cần phân biệt
+## 3. Two Configuration Scenarios to Distinguish
 
-### 3.1. Chỉ có Map adapter, không có transaction manager
+### 3.1. Map Adapter Only, No Transaction Manager
 
-Nếu ứng dụng chỉ thêm Spring Data KeyValue/Map adapter mà không cấu hình transaction manager, `@Transactional` không có manager để điều khiển giao dịch.
+If the application only adds Spring Data KeyValue/Map adapter without configuring a transaction manager, `@Transactional` has no manager to control transactions.
 
-- Nếu transaction annotation processing không được bật, annotation không tạo giao dịch.
-- Nếu transaction management đã được bật và lời gọi đi qua proxy, Spring cần tìm một `PlatformTransactionManager`. Khi không có bean phù hợp, lời gọi có thể thất bại với lỗi không tìm thấy transaction manager.
-- `@EnableTransactionManagement` chỉ bật cơ chế xử lý annotation; nó không tự tạo transaction manager cho Map.
+- If transaction annotation processing is not enabled, the annotation creates no transaction.
+- If transaction management is enabled and the call passes through a proxy, Spring must look up a `PlatformTransactionManager`. When no suitable bean exists, the call may fail because no transaction manager is found.
+- `@EnableTransactionManagement` only enables annotation processing; it does not create a transaction manager for the Map.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -87,13 +87,13 @@ class ProductService {
 }
 ```
 
-Đoạn mã trên chỉ đánh dấu ranh giới transaction. Nó không khiến `ProductRepository` dùng Map có rollback. Nếu không có transaction manager và transaction interceptor thực sự hoạt động, ứng dụng có thể lỗi ngay khi gọi phương thức thay vì thực hiện một giao dịch Map.
+The snippet above only marks transaction boundaries. It does not give a Map-backed `ProductRepository` rollback capability. Without an active transaction manager and transaction interceptor, the application may fail upon invoking the method instead of running a Map transaction.
 
-### 3.2. Có transaction manager cho một backend khác
+### 3.2. A Transaction Manager Exists for Another Backend
 
-Một ứng dụng có thể vừa dùng Map repository vừa dùng JPA/JDBC repository. Khi đó Spring có thể có `JpaTransactionManager` hoặc `DataSourceTransactionManager`. Phương thức `@Transactional` có thể điều khiển giao dịch của JPA/JDBC, nhưng thao tác Map vẫn nằm ngoài giao dịch đó.
+An application may use both Map repositories and JPA/JDBC repositories. In that case, Spring may have a `JpaTransactionManager` or `DataSourceTransactionManager`. A `@Transactional` method can control the JPA/JDBC transaction, yet Map operations still happen outside that transaction.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -112,75 +112,75 @@ class OrderService {
 
     @Transactional
     public void placeOrder(Order order, Product changedProduct) {
-        products.save(changedProduct); // Ghi vào Map ngay trong bộ nhớ.
-        orders.save(order);             // Tham gia JPA transaction.
+        products.save(changedProduct); // Writes directly to the in-memory Map.
+        orders.save(order);             // Participates in the JPA transaction.
 
         throw new IllegalStateException("Simulated failure");
     }
 }
 ```
 
-Nếu `@Transactional` đang dùng JPA transaction manager và exception kích hoạt rollback:
+If `@Transactional` uses the JPA transaction manager and the exception triggers rollback:
 
-- Thay đổi JPA có thể được rollback theo transaction manager.
-- Thay đổi đã ghi qua Map adapter không được JPA transaction manager hoàn tác.
-- Sau khi exception thoát khỏi phương thức, Map có thể vẫn chứa `changedProduct` trong khi order không được lưu.
+- JPA changes can be rolled back by the transaction manager.
+- Changes written through the Map adapter are not undone by the JPA transaction manager.
+- After the exception leaves the method, the Map may still contain `changedProduct` while the order is not saved.
 
-Đây là tình huống dễ tạo trạng thái không nhất quán giữa hai kho. Có transaction manager trong ứng dụng không có nghĩa mọi repository bean đều tự động tham gia cùng một giao dịch.
+This scenario easily creates inconsistent state across the two stores. Having a transaction manager in the application does not mean every repository bean automatically participates in the same transaction.
 
-## 4. Rollback rule không thể hoàn tác tài nguyên ngoài giao dịch
+## 4. Rollback Rules Cannot Undo Non-Transactional Resources
 
-Theo mặc định, Spring rollback giao dịch cho `RuntimeException` và `Error`; checked exception không mặc định kích hoạt rollback trừ khi cấu hình `rollbackFor` phù hợp. Có thể khai báo:
+By default, Spring rolls back transactions on `RuntimeException` and `Error`; checked exceptions do not trigger rollback by default unless configured with an appropriate `rollbackFor`. You can declare:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public void process() throws Exception {
-    // Các thao tác nghiệp vụ.
+    // Business operations.
 }
 ```
 
-`rollbackFor` chỉ thay đổi quyết định rollback của transaction interceptor/manager. Nó không bổ sung undo log cho Map và không khiến adapter Map bắt đầu tham gia giao dịch.
+`rollbackFor` only alters the rollback decision of the transaction interceptor/manager. It does not add an undo log for the Map and does not cause the Map adapter to start participating in transactions.
 
-Ví dụ, nếu Map đã được cập nhật trước khi một checked exception xảy ra, cấu hình `rollbackFor = Exception.class` vẫn không tự khôi phục giá trị Map. Nó chỉ yêu cầu rollback các tài nguyên thuộc giao dịch do manager kiểm soát.
+For example, if the Map is updated before a checked exception occurs, configuring `rollbackFor = Exception.class` still does not restore the Map value. It only instructs the manager to roll back resources under its transactional control.
 
-## 5. Đối chiếu với các thuộc tính ACID
+## 5. Comparison Against ACID Properties
 
-| Thuộc tính | Ý nghĩa trong giao dịch | Map adapter mặc định cung cấp? |
+| Property | Meaning in transactions | Provided by default Map adapter? |
 |---|---|---|
-| Atomicity | Nhóm nhiều thao tác thành một đơn vị: tất cả thành công hoặc tất cả bị hoàn tác | Không cung cấp transaction rollback cho nhóm thao tác Map. |
-| Consistency | Duy trì invariant và constraint của dữ liệu qua giao dịch | Ứng dụng phải tự bảo vệ invariant; Map adapter không tự áp dụng transaction constraint. |
-| Isolation | Giao dịch đồng thời không quan sát trạng thái trung gian theo mức isolation đã chọn | Không có isolation level transaction do Map adapter cung cấp. |
-| Durability | Dữ liệu đã commit tồn tại qua sự cố/khởi động lại theo cam kết backend | Map trong bộ nhớ không bảo đảm durability sau khi tiến trình kết thúc. |
+| Atomicity | Groups multiple operations into one unit: all succeed or all are undone | Does not provide transaction rollback for groups of Map operations. |
+| Consistency | Preserves data invariants and constraints across transactions | The application must protect invariants itself; the Map adapter does not enforce transactional constraints. |
+| Isolation | Concurrent transactions do not observe intermediate state per the chosen isolation level | No transaction isolation levels are provided by the Map adapter. |
+| Durability | Committed data survives crashes/restarts per backend guarantees | In-memory Maps do not guarantee durability after process termination. |
 
-Không nên đồng nhất khả năng thực hiện `put`, `get` hoặc `remove` với ACID transaction. Một cấu trúc Map có thể thực hiện một thao tác đơn lẻ theo semantics của implementation, nhưng điều đó không tạo transaction cho chuỗi thao tác đọc-sửa-ghi hoặc nhiều entry.
+Do not equate the ability to execute `put`, `get`, or `remove` with an ACID transaction. A Map structure can execute a single operation per its implementation semantics, but that does not create transactions for read-modify-write sequences or multi-entry updates.
 
-## 6. @Transactional không tự cung cấp isolation hoặc khóa cho Map
+## 6. @Transactional Does Not Automatically Provide Isolation or Locking for Maps
 
-Các thuộc tính như `isolation`, `timeout`, `readOnly` và `propagation` được diễn giải bởi transaction manager. Chúng không tự biến thao tác Map thành thao tác được khóa hoặc cô lập.
+Attributes like `isolation`, `timeout`, `readOnly`, and `propagation` are interpreted by the transaction manager. They do not automatically turn Map operations into locked or isolated operations.
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(isolation = Isolation.SERIALIZABLE)
 public void transferStock(String sourceId, String targetId, int amount) {
-    // Đọc hai sản phẩm, giảm tồn kho ở nguồn, tăng tồn kho ở đích.
+    // Read two products, decrease stock at source, increase stock at target.
 }
 ```
 
-Nếu phương thức chỉ thao tác với Map adapter, `Isolation.SERIALIZABLE` không tự bảo đảm hai lần chuyển kho đồng thời được tuần tự hóa. Không có transaction resource của Map để transaction manager áp dụng isolation level đó.
+If the method only interacts with a Map adapter, `Isolation.SERIALIZABLE` does not automatically guarantee two concurrent stock transfers are serialized. There is no transactional Map resource for the transaction manager to apply that isolation level to.
 
-Tương tự, `readOnly = true` không tự ngăn code gọi `save` lên Map repository. `timeout` không tự hủy một phép tính Java hoặc Map operation khi hết thời gian. Hãy xem những thuộc tính này là chỉ dẫn cho transaction manager và backend có hỗ trợ.
+Similarly, `readOnly = true` does not stop code from calling `save` on a Map repository. `timeout` does not automatically abort a Java computation or Map operation when time expires. Treat these attributes as directives for transaction managers and supporting backends.
 
-## 7. Thread safety khác với transaction
+## 7. Thread Safety Differs from Transactions
 
-Thread safety của cấu trúc Map và transaction là hai khái niệm khác nhau.
+Map structure thread safety and transactions are two distinct concepts.
 
-- Thread-safe Map có thể bảo vệ một số thao tác đơn lẻ trên cấu trúc key/value theo hợp đồng của implementation.
-- Transaction cung cấp ranh giới nguyên tử, rollback, isolation và phối hợp tài nguyên theo hợp đồng của transaction manager.
-- Một thao tác `get`, sau đó tính toán, rồi `put` là nhiều bước. Dù từng thao tác Map riêng lẻ an toàn luồng, cả chuỗi vẫn có thể bị xen kẽ bởi thread khác.
-- Nếu value là object mutable, hai thread có thể cùng sửa object được tham chiếu; thread safety của Map không tự bảo vệ các field bên trong object.
+- A thread-safe Map can protect individual operations on the key/value structure per its implementation contract.
+- Transactions provide atomic boundaries, rollback, isolation, and resource coordination per the transaction manager's contract.
+- A `get`, followed by computation, then `put` involves multiple steps. Even if each Map operation is individually thread-safe, the overall sequence can still interleave with another thread.
+- If the value is a mutable object, two threads can modify the referenced object simultaneously; Map thread safety does not protect fields inside objects.
 
-Ví dụ race condition khi tăng số lượng:
+Example of a race condition when incrementing quantity:
 
 ```java
 Product product = products.findById(id).orElseThrow();
@@ -189,11 +189,11 @@ product.setQuantity(current + 1);
 products.save(product);
 ```
 
-Hai thread có thể cùng đọc `current = 5`, rồi cả hai ghi `6`. Kết quả cuối là `6` thay vì `7`. `@Transactional` không khắc phục vấn đề này nếu Map không tham gia transaction.
+Two threads may both read `current = 5`, and then both write `6`. The final result is `6` instead of `7`. `@Transactional` does not fix this problem if the Map does not participate in transactions.
 
-## 8. Ví dụ kiểm thử để thấy Map không rollback
+## 8. Test Example Demonstrating That Maps Do Not Roll Back
 
-Một integration test có thể cố ý ném exception sau khi ghi Map:
+An integration test can deliberately throw an exception after writing to the Map:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -225,7 +225,7 @@ class MapRollbackLimitationTest {
 }
 ```
 
-Service được test có thể dùng một transaction manager cho backend khác, ví dụ JPA manager tên `transactionManager`:
+The service under test can use a transaction manager for another backend, such as a JPA manager named `transactionManager`:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -250,68 +250,68 @@ class MapWriteService {
 }
 ```
 
-Trong ví dụ này, `transactionManager` phải là bean transaction manager thật được cấu hình cho một tài nguyên khác, chẳng hạn JPA. JPA transaction sẽ rollback theo exception, nhưng Map adapter không được enlist vào giao dịch đó nên thay đổi Map vẫn còn. Nếu ứng dụng chỉ có Map và không có transaction manager, hãy kiểm tra riêng trường hợp no-manager ở mục 3.1; không thể dùng ví dụ này để kết luận Map đã có transaction.
+In this example, `transactionManager` must be a real transaction manager bean configured for another resource, such as JPA. The JPA transaction will roll back on the exception, whereas the Map adapter is not enlisted in that transaction so the Map change persists. If the application has only a Map and no transaction manager, test the no-manager scenario from Section 3.1 separately; this example cannot be used to conclude that Maps have transactions.
 
-Nếu Map adapter giữ object reference, việc sửa object lấy từ `findById` còn có thể làm Map thay đổi trước cả lời gọi `save`. Vì thế, khi kiểm tra ranh giới ghi, nên tạo object mới hoặc snapshot để tránh nhầm lẫn giữa mutation trực tiếp và thao tác adapter.
+If the Map adapter holds object references, mutating the object returned from `findById` can even change the Map before `save` is called. Thus, when testing write boundaries, create a new object or snapshot to avoid confusing direct mutation with adapter operations.
 
-## 9. Những lựa chọn thay thế tùy yêu cầu
+## 9. Alternatives Based on Requirements
 
-### 9.1. Chỉ cần học API hoặc cache tạm thời
+### 9.1. Only Learning the API or Temporary Caching
 
-Map adapter phù hợp cho ví dụ, prototype, test hoặc dữ liệu tạm thời có thể tạo lại. Hãy thiết kế service chấp nhận rằng thay đổi không có rollback và dữ liệu mất khi tiến trình dừng. Không dùng nó cho invariant tài chính hoặc dữ liệu quan trọng cần khôi phục.
+The Map adapter fits examples, prototypes, tests, or temporary recreatable data. Design services accepting that changes have no rollback and data is lost when the process stops. Do not use it for financial invariants or critical data requiring recovery.
 
-### 9.2. Cần ACID transaction
+### 9.2. Requiring ACID Transactions
 
-Chọn backend có transaction support và Spring Data module/transaction manager tương ứng. Đảm bảo thao tác repository thực sự dùng tài nguyên do manager quản lý. Ví dụ, JPA/JDBC transaction manager điều khiển tài nguyên JPA/JDBC được cấu hình, chứ không tự quản lý Map adapter.
+Choose a backend with transaction support and the corresponding Spring Data module/transaction manager. Ensure repository operations actually use the resource managed by that manager. For instance, a JPA/JDBC transaction manager controls configured JPA/JDBC resources, not Map adapters.
 
-### 9.3. Cần phối hợp Map với một backend transaction
+### 9.3. Coordinating a Map with a Transactional Backend
 
-Nếu vẫn cần Map như cache bên cạnh database:
+If a Map is still needed as a cache alongside a database:
 
-- Xem database là nguồn dữ liệu chính.
-- Cập nhật cache sau khi database transaction thành công, bằng cơ chế after-commit phù hợp.
-- Có chiến lược invalidate/rebuild cache nếu cập nhật cache thất bại.
-- Cân nhắc transactional outbox khi cần phát sự kiện bền vững sau commit.
+- Treat the database as the primary source of truth.
+- Update the cache after the database transaction succeeds, using an appropriate after-commit hook.
+- Have a strategy to invalidate/rebuild the cache if cache updates fail.
+- Consider a transactional outbox when durable post-commit event publishing is required.
 
-Đây là mô hình đồng bộ cache, không phải giao dịch nguyên tử giữa Map và database. Cần chấp nhận và xử lý khả năng cache tạm thời lệch so với nguồn dữ liệu chính.
+This is a cache synchronization pattern, not an atomic transaction between the Map and the database. Accept and handle the possibility that the cache temporarily diverges from the primary data source.
 
-### 9.4. Cần rollback cho thao tác nhiều bước nhưng vẫn giữ Map
+### 9.4. Requiring Rollback for Multi-Step Operations While Keeping a Map
 
-Ứng dụng có thể tự triển khai undo/compensation hoặc snapshot/restore, nhưng phải quản lý trạng thái cũ, thứ tự thao tác, lỗi trong lúc hoàn tác và truy cập đồng thời. Đây là logic ứng dụng, không phải tính năng tự có của `@Transactional`.
+The application can implement its own undo/compensation or snapshot/restore logic, but must manage old state, operation ordering, errors during undo, and concurrent access. This is application logic, not a built-in feature of `@Transactional`.
 
-Một lock cục bộ hoặc `synchronized` có thể giúp tuần tự hóa một vùng code trong một JVM, nhưng không cung cấp rollback, durability hoặc phối hợp giữa nhiều instance. Nếu yêu cầu nghiệp vụ cần các bảo đảm đó, nên dùng backend transactional.
+A local lock or `synchronized` can serialize a code region within one JVM, but does not provide rollback, durability, or multi-instance coordination. If business requirements demand those guarantees, use a transactional backend.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Thực tế | Cách xử lý |
+| Misconception | Reality | How to handle |
 |---|---|---|
-| Thêm `@Transactional` là Map tự rollback | Map adapter không enlist vào transaction manager | Dùng backend có transaction hoặc tự thiết kế compensation. |
-| Có JPA transaction manager thì Map cũng rollback | Manager chỉ điều khiển tài nguyên JPA mà nó quản lý | Xem Map là tài nguyên ngoài giao dịch. |
-| `rollbackFor` làm mọi thao tác được hoàn tác | Rollback rule chỉ tác động transaction do manager kiểm soát | Không dựa vào rollback rule cho Map. |
-| `Isolation.SERIALIZABLE` khóa Map | Isolation do manager/backend thực thi | Dùng cơ chế concurrency phù hợp hoặc backend transactional. |
-| Map thread-safe nghĩa là read-modify-write nguyên tử | Chuỗi nhiều thao tác có thể bị xen kẽ | Dùng atomic operation/lock thích hợp hoặc transaction backend. |
-| `@EnableTransactionManagement` tạo transaction manager | Annotation này bật xử lý transaction metadata | Khai báo manager cho tài nguyên thực sự hỗ trợ transaction. |
-| `After...Event` đồng nghĩa commit | Lifecycle event sau thao tác template không phải commit callback | Dùng transaction synchronization khi có transaction thật. |
+| Adding `@Transactional` makes Maps roll back automatically | Map adapter does not enlist in transaction managers | Use a transactional backend or design custom compensation. |
+| Having a JPA transaction manager makes Maps roll back too | The manager only controls JPA resources it manages | Treat the Map as a non-transactional resource. |
+| `rollbackFor` undoes all operations | Rollback rules only affect transactions controlled by the manager | Do not rely on rollback rules for Maps. |
+| `Isolation.SERIALIZABLE` locks the Map | Isolation is enforced by the manager/backend | Use appropriate concurrency mechanisms or a transactional backend. |
+| Thread-safe Map means read-modify-write is atomic | Multi-step sequences can interleave | Use proper atomic ops/locks or a transactional backend. |
+| `@EnableTransactionManagement` creates a transaction manager | This annotation enables processing transaction metadata | Declare a manager for a resource that actually supports transactions. |
+| `After...Event` means commit | Lifecycle events after template operations are not commit callbacks | Use transaction synchronization when a real transaction exists. |
 
-## 11. Bài tập thực hành và checklist
+## 11. Practice Exercises and Checklist
 
-**Bài 1 — Map-only:** tạo service dùng `ProductRepository` với Map adapter, đánh dấu phương thức bằng `@Transactional`. Kiểm tra cấu hình nào bật transaction interception và điều gì xảy ra khi không có `PlatformTransactionManager`.
+**Exercise 1 — Map-only:** Create a service using `ProductRepository` with the Map adapter and annotate a method with `@Transactional`. Check which configuration enables transaction interception and what happens when no `PlatformTransactionManager` exists.
 
-**Bài 2 — Rollback giả định:** cập nhật một Product trong Map rồi ném `RuntimeException`. Đọc lại dữ liệu và giải thích vì sao thay đổi còn tồn tại.
+**Exercise 2 — Assumed rollback:** Update a `Product` in the Map and then throw `RuntimeException`. Read the data back and explain why the change remains.
 
-**Bài 3 — Hai backend:** dùng Map repository cùng JPA repository trong một service có JPA transaction manager. Ghi cả hai, sau đó ném exception. Xác minh JPA rollback trong khi Map vẫn giữ thay đổi.
+**Exercise 3 — Two backends:** Use a Map repository alongside a JPA repository in one service with a JPA transaction manager. Write to both, then throw an exception. Verify that JPA rolls back while the Map retains the change.
 
-**Bài 4 — Read-modify-write:** chạy hai thread cùng tăng quantity. Quan sát lost update và giải thích vì sao thread safety của Map không đồng nghĩa transaction isolation.
+**Exercise 4 — Read-modify-write:** Run two threads concurrently incrementing quantity. Observe lost updates and explain why Map thread safety does not equal transaction isolation.
 
-**Bài 5 — Chọn kiến trúc:** với yêu cầu đặt hàng cần cập nhật tồn kho và lưu đơn hàng nguyên tử, đề xuất backend và transaction manager phù hợp. Nếu dùng Map làm cache, mô tả chiến lược cập nhật sau commit và phục hồi cache.
+**Exercise 5 — Architecture choice:** For an order placement requirement needing atomic stock deduction and order saving, propose an appropriate backend and transaction manager. If using a Map as a cache, describe the post-commit update and cache recovery strategy.
 
-- [ ] Tôi giải thích được vai trò của `@Transactional`, proxy và `PlatformTransactionManager`.
-- [ ] Tôi biết MapKeyValueAdapter không cung cấp transaction resource hoặc rollback.
-- [ ] Tôi phân biệt trường hợp không có transaction manager với manager quản lý backend khác.
-- [ ] Tôi hiểu `rollbackFor` không hoàn tác thay đổi Map.
-- [ ] Tôi phân biệt ACID transaction với thread safety của Map.
-- [ ] Tôi hiểu isolation/timeout/readOnly không tự áp dụng lên Map.
-- [ ] Tôi kiểm thử được trạng thái Map sau exception.
-- [ ] Tôi biết khi nào cần backend transactional, cache hoặc compensation logic.
+- [ ] I can explain the roles of `@Transactional`, proxies, and `PlatformTransactionManager`.
+- [ ] I know `MapKeyValueAdapter` does not provide transaction resources or rollback.
+- [ ] I can distinguish the no-transaction-manager case from having a manager for another backend.
+- [ ] I understand `rollbackFor` does not undo Map changes.
+- [ ] I can distinguish ACID transactions from Map thread safety.
+- [ ] I understand isolation/timeout/readOnly do not automatically apply to Maps.
+- [ ] I can test Map state after an exception.
+- [ ] I know when a transactional backend, cache, or compensation logic is needed.
 
-Với adapter Map, hãy xem `@Transactional` là metadata không đủ để tạo transaction cho dữ liệu trong Map. Muốn có rollback và isolation, thao tác phải đi qua tài nguyên được transaction manager quản lý. Map phù hợp cho học tập và dữ liệu tạm; nếu nghiệp vụ yêu cầu nhiều thay đổi phải thành công hoặc thất bại cùng nhau, hãy dùng backend có transaction support hoặc thiết kế một cơ chế phối hợp riêng với các giới hạn được hiểu rõ.
+With the Map adapter, treat `@Transactional` as metadata that is insufficient to make Map data transactional. To get rollback and isolation, operations must pass through a resource managed by a transaction manager. Maps are suitable for learning and temporary data; if business logic requires multiple changes to succeed or fail together, use a backend with transaction support or design a custom coordination mechanism with well-understood limitations.

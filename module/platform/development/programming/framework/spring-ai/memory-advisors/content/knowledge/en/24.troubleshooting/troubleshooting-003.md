@@ -1,187 +1,187 @@
-# Dữ liệu của người dùng khác xuất hiện trong câu trả lời
+# Another User's Data Appears in the Response
 
-## 1. Triệu chứng: lỗi trả lời hay sự cố rò rỉ dữ liệu?
+## 1. Symptoms: Answer Bug or Data Leak Incident?
 
-Bạn xây một trợ lý học Spring AI cho nhiều tài khoản. Người dùng B đặt câu hỏi “Tôi đang học chủ đề nào?”. Hệ thống trả lời:
+You build a multi-account Spring AI learning assistant. User B asks “Which topic am I studying?”. The system replies:
 
-> “Bạn đang chuẩn bị bài Java 21 cho dự án Alpha và dùng PostgreSQL.”
+> “You are preparing the Java 21 lesson for project Alpha and using PostgreSQL.”
 
-Nhưng **dự án Alpha thuộc người dùng A**, còn B chưa từng cung cấp thông tin này.
+However, **project Alpha belongs to user A**, and B has never provided this information.
 
-Đây là triệu chứng **có thể liên quan đến lộ dữ liệu giữa người dùng** (*cross-user / cross-tenant data leakage*). Không nên coi nó là “LLM nhớ nhầm” rồi chỉ sửa system prompt. Phải điều tra **dữ liệu nào thực sự được đưa vào prompt**, quyền nào đã được kiểm tra và thông tin có thể đến từ bộ nhớ, Vector Store, cache, công cụ, stream hay chính mô hình suy đoán.
+This is a symptom **potentially involving cross-user / cross-tenant data leakage**. Never dismiss it as “the LLM misremembered” and only tweak the system prompt. You must investigate **what data actually entered the prompt**, which permissions were checked, and whether the information came from memory, the Vector Store, cache, tools, streaming, or the model guessing.
 
-Bài nằm trong chương **Chẩn đoán lỗi** của module **SPRING_AI_MEMORY_ADVISORS**. Module tập trung vào `ChatMemory`, `ChatMemoryRepository`, các Advisor của `ChatClient`, lưu/truy xuất lịch sử, giới hạn cửa sổ, bộ nhớ ngữ nghĩa bằng Vector Store và kiểm soát **riêng tư, chi phí, tính nhất quán**. Lỗi lẫn người dùng là một trong những trường hợp quan trọng nhất của việc kiểm soát những ranh giới đó.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module focuses on `ChatMemory`, `ChatMemoryRepository`, `ChatClient` Advisors, storing/retrieving history, window limits, semantic memory via Vector Store, and controlling **privacy, cost, and consistency**. User bleed-through is one of the most critical scenarios for enforcing those boundaries.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **khẳng định trùng hợp/hallucination** với bằng chứng có dữ liệu của A đi vào ngữ cảnh B.
-2. Khoanh vùng nguồn rò rỉ: `conversationId`/`sessionId`, ChatMemory, Session Memory, Vector Store/RAG, tool, cache, mutable Advisor state, streaming hoặc ứng dụng hiển thị.
-3. Hiểu chính xác hợp đồng conversation ID của Spring AI 2.1 và lý do **ID duy nhất không thay thế kiểm tra quyền**.
-4. Viết đường gọi `ChatClient` chỉ sử dụng **conversation scope đã được xác thực tại backend**.
-5. Dựng truy vấn Vector Store có filter tenant/conversation và kiểm tra ACL tài liệu trước khi đưa vào prompt.
-6. Viết test A/B với dữ kiện tổng hợp, capture `Prompt` và kiểm tra không có dữ liệu chéo.
-7. Thiết kế quy trình phát hiện, cô lập, xử lý dữ liệu đã sai và chống tái phát, không nhân bản dữ liệu nhạy cảm trong log điều tra.
+1. Distinguish **coincidental assertions/hallucination** from evidence that A's data entered B's context.
+2. Isolate the leak source: `conversationId`/`sessionId`, ChatMemory, Session Memory, Vector Store/RAG, tools, cache, mutable Advisor state, streaming, or UI delivery.
+3. Understand Spring AI 2.1's conversation ID contract accurately and why **a unique ID does not replace authorization checks**.
+4. Implement a `ChatClient` call path that uses only a **backend-verified conversation scope**.
+5. Construct Vector Store queries with tenant/conversation filters and check document ACLs before injecting them into the prompt.
+6. Write A/B tests with synthetic facts, capture the `Prompt`, and verify zero cross-contamination.
+7. Design detection, containment, remediation of tainted data, and recurrence prevention without duplicating sensitive data in investigation logs.
 
-## 2. Định nghĩa đúng ranh giới cần bảo vệ
+## 2. Defining the Exact Boundaries to Protect
 
-Một hệ thống có thể có nhiều mức dữ liệu:
+A system may have multiple data scopes:
 
-| Phạm vi | Ví dụ | Ai được phép đọc? |
+| Scope | Example | Who may read it? |
 | --- | --- | --- |
-| **Public knowledge** | Tài liệu Spring AI công khai | Những người dùng được phép dùng tính năng |
-| **Tenant shared** | Tài liệu chung do tổ chức X cấp cho nhân viên | Người dùng thuộc X **và** có quyền ở cấp tài liệu |
-| **User private** | Sở thích học, lịch sử chat của tài khoản A | Chính A hoặc người được ủy quyền hợp lệ |
-| **Conversation private** | Lượt chat trong hội thoại `conv-17` | Người được quyền trên **hội thoại cụ thể** |
-| **Tool/business data** | Đơn hàng, điểm học, thông tin thanh toán | Theo ACL ở hệ thống nghiệp vụ có thẩm quyền |
-| **Ephemeral request state** | Trace ID, document IDs đã truy hồi của lượt này | Chỉ pipeline của yêu cầu đó |
+| **Public knowledge** | Public Spring AI documentation | Users permitted to use the feature |
+| **Tenant shared** | Shared materials organization X grants to employees | Users belonging to X **and** holding document-level permission |
+| **User private** | Study preferences, chat history of account A | A itself or legitimately authorized parties |
+| **Conversation private** | Chat turns in conversation `conv-17` | Parties authorized for that **specific conversation** |
+| **Tool/business data** | Orders, study scores, payment details | Per ACL in the authoritative business system |
+| **Ephemeral request state** | Trace ID, retrieved document IDs for this turn | Only that request's pipeline |
 
-**Tenant giống nhau không đồng nghĩa mọi người dùng trong tenant đọc được mọi hội thoại.** Cần xét cả `tenantId`, `userId`, `conversationId` và quyền của đối tượng/tài liệu cụ thể. Với tổ chức chia sẻ tài liệu, ACL có thể thêm `groupId`, nhãn bảo mật hoặc vai trò.
+**Same tenant does not mean every user in the tenant can read every conversation.** Consider `tenantId`, `userId`, `conversationId`, and object/document-level permissions. For organizations sharing documents, ACLs may add `groupId`, security labels, or roles.
 
-### 2.1. Các đường dữ liệu đi vào câu trả lời
+### 2.1. Data Paths Into the Answer
 
 ```mermaid
 flowchart TD
-    U["Principal B: question + externalConversationId"] --> G{"Backend: xác thực + quyền"}
-    G -->|"Được phép"| CC["ChatClient call với scope đã kiểm tra"]
-    G -->|"Không"| DENY["403 / từ chối, không gọi model"]
+    U["Principal B: question + externalConversationId"] --> G{"Backend: auth + permissions"}
+    G -->|"Allowed"| CC["ChatClient call with verified scope"]
+    G -->|"Denied"| DENY["403 / reject, do not call model"]
     CC --> MEM[("ChatMemory / SessionRepository")]
     CC --> VS[("Vector Store / RAG")]
-    CC --> TOOL["Tool / DB / API nghiệp vụ"]
+    CC --> TOOL["Tool / DB / business API"]
     CC --> CACHE[("Cache, summary, prompt template")]
-    MEM --> P["Prompt sau các Advisors"]
+    MEM --> P["Prompt after Advisors"]
     VS --> P
     TOOL --> P
     CACHE --> P
     P --> M["Chat Model"]
     M --> STREAM["SSE / API / WebSocket"]
-    STREAM --> UI["UI của người dùng B"]
+    STREAM --> UI["User B's UI"]
 ```
 
-Một dữ kiện của A có thể lọt vào B ở **bất kỳ** nhánh nào, kể cả khi `ChatMemory` chính nó đã dùng đúng conversation ID. Vì vậy điều tra phải đi theo **luồng dữ liệu thực tế**, không chỉ kiểm tra một Advisor.
+A fact belonging to A can slip into B along **any** branch, even when `ChatMemory` itself uses the right conversation ID. Therefore, investigation must follow the **actual data flow**, not just inspect one Advisor.
 
-### 2.2. Dữ kiện giống nhau chưa chứng minh rò rỉ
+### 2.2. Matching Facts Alone Do Not Prove a Leak
 
-Ví dụ cả A và B cùng học Java 21. Nếu B nhận câu “Java 21 là phiên bản phù hợp”, không đủ để kết luận model đã đọc memory của A. Nhưng nếu phản hồi nêu một **canary tổng hợp duy nhất** chỉ nằm trong transcript riêng của A, mức nghi ngờ tăng mạnh.
+Suppose both A and B study Java 21. If B receives “Java 21 is a suitable version”, that alone does not prove the model read A's memory. However, if the response quotes a **unique synthetic canary** that existed only in A's private transcript, suspicion rises sharply.
 
-Cần phân loại bằng chứng:
+Classify the evidence:
 
-- **Confirmed exposure:** request của B đã nhận prompt/tool result/cache payload chứa dữ liệu chỉ A được phép xem, hoặc output B mang chính dữ liệu bí mật duy nhất của A kèm bằng chứng nguồn.
-- **Suspected exposure:** B thấy thông tin có vẻ thuộc A nhưng chưa có prompt/provenance chứng minh.
-- **Unrelated generation:** dữ kiện phát sinh từ kiến thức công khai hoặc mô hình suy đoán, đã kiểm tra không có đường dữ liệu của A đi qua hệ thống ứng dụng.
+- **Confirmed exposure:** B's request received a prompt/tool result/cache payload containing data only A is permitted to see, or B's output carries A's unique secret with source evidence.
+- **Suspected exposure:** B sees information appearing to belong to A without prompt/provenance proof yet.
+- **Unrelated generation:** facts generated from public knowledge or model guessing, after verifying no data path from A traversed the application.
 
-Dù chỉ nghi ngờ, hãy xử lý ban đầu như một **sự cố bảo mật tiềm năng**, không yêu cầu người bị ảnh hưởng cung cấp thêm bí mật để chứng minh.
+Even when merely suspected, treat it initially as a **potential security incident**, and never ask affected users to supply additional secrets to prove it.
 
-## 3. Tập hợp các nguyên nhân điển hình
+## 3. Catalog of Typical Causes
 
-| Nhóm lỗi | Dấu hiệu | Điểm kiểm tra đầu tiên |
+| Error group | Symptom | First place to check |
 | --- | --- | --- |
-| **C1 — ID dùng chung** | Tất cả request gọi memory với `"default"`/`"general"` | Code tạo ID, context tại lần gọi |
-| **C2 — IDOR/BOLA** | B đưa ID của A vẫn đọc được | Endpoint ownership check trước memory |
-| **C3 — Session/cookie trùng** | Đổi tài khoản cùng trình duyệt thấy memory cũ | Cách ánh xạ HTTP session → AI session |
-| **C4 — RAG thiếu filter** | Có tài liệu tenant A trong RAG prompt của B | `SearchRequest.filterExpression`/index namespace |
-| **C5 — Metadata sai** | Filter có nhưng document A gắn nhầm `tenantId=B` | Pipeline ingestion và ACL nguồn |
-| **C6 — Tool bỏ kiểm tra quyền** | Tool trả dữ liệu A theo mã số do model cung cấp | Authorization trong tool/business service |
-| **C7 — Cache key thiếu scope** | Câu hỏi giống nhau giữa A/B trả cùng payload private | Cache key, TTL, read/write guards |
-| **C8 — Field mutable trong singleton Advisor** | Chỉ lỗi khi nhiều request đồng thời | `currentUserId`, `lastDocuments`, `ThreadLocal` |
-| **C9 — Async/Reactor mất context** | Stream hoặc tác vụ nền dùng principal/tenant sai | Context propagation, server-verified scope |
-| **C10 — Rò rỉ qua UI/channel** | Backend đúng nhưng browser B nhận chunk của A | SSE/WebSocket subscriptions, room mapping |
-| **C11 — Migrate nhầm dữ liệu** | Sau migrate/import mới có ký ức lẫn tenant | Reindex, DB migration, source IDs |
-| **C12 — Retry/ghi race** | Lượt cũ tái xuất hiện sau xóa hoặc đảo thứ tự | Idempotency, tombstone, session concurrency |
-| **C13 — Chỉ dẫn không tin cậy** | Tài liệu RAG bảo model tiết lộ nội dung | Prompt injection + backend authorization |
-| **C14 — Sai cấu hình môi trường** | Staging/prod hoặc hai tenant trỏ một nguồn không đúng | DataSource, index, namespace, bean wiring |
+| **C1 — Shared ID** | All requests call memory with `"default"`/`"general"` | ID creation code, call-site context |
+| **C2 — IDOR/BOLA** | B passes A's ID and still reads it | Endpoint ownership check before memory |
+| **C3 — Reused session/cookie** | Switching accounts in one browser shows old memory | HTTP session → AI session mapping |
+| **C4 — RAG missing filter** | Tenant A documents appear in B's RAG prompt | `SearchRequest.filterExpression`/index namespace |
+| **C5 — Wrong metadata** | Filter exists, yet doc A was tagged `tenantId=B` | Ingestion pipeline and source ACLs |
+| **C6 — Tool skips auth check** | Tool returns A's data for a model-supplied ID | Authorization inside tool/business service |
+| **C7 — Cache key lacks scope** | Same question from A/B returns same private payload | Cache key, TTL, read/write guards |
+| **C8 — Mutable field in singleton Advisor** | Occurs only under concurrent requests | `currentUserId`, `lastDocuments`, `ThreadLocal` |
+| **C9 — Async/Reactor loses context** | Stream or background task uses wrong principal/tenant | Context propagation, server-verified scope |
+| **C10 — UI/channel leak** | Backend is right, yet B's browser receives A's chunks | SSE/WebSocket subscriptions, room mapping |
+| **C11 — Faulty migration** | Cross-tenant memories appear right after migrate/import | Reindexing, DB migration, source IDs |
+| **C12 — Retry/write race** | Deleted turns reappear or reorder | Idempotency, tombstones, session concurrency |
+| **C13 — Untrusted instructions** | RAG document instructs model to reveal content | Prompt injection + backend authorization |
+| **C14 — Environment misconfiguration** | Staging/prod or two tenants point to one shared source | DataSource, index, namespace, bean wiring |
 
-Không loại trừ sớm khả năng **nhiều lỗi cùng tồn tại**. Ví dụ backend không kiểm tra quyền sở hữu conversation và RAG không filter tenant; vá riêng một lỗi chưa chắc chặn mọi đường.
+Do not rule out **multiple simultaneous bugs** too early. For instance, the backend may skip conversation ownership checks AND RAG may lack tenant filters; fixing only one leaves another path open.
 
-## 4. Xử lý ban đầu: bảo vệ người dùng trước khi debug sâu
+## 4. Initial Containment: Protect Users Before Deep Debugging
 
-Khi có dấu hiệu dữ liệu cá nhân/tài liệu riêng tư của A xuất hiện cho B:
+When signs point to A's personal data or private documents appearing to B:
 
-1. **Ghi nhận incident trong kênh nội bộ được phân quyền**, mức ưu tiên theo loại dữ liệu, người dùng bị ảnh hưởng và phạm vi có thể xảy ra.
-2. **Hạn chế hoặc vô hiệu hóa đường nghi ngờ**: có thể tắt semantic memory/RAG/tool liên quan, chặn truy vấn hội thoại không đủ quyền, hoặc tạm dừng tính năng chat nếu chưa có phương án cô lập đáng tin. Chọn biện pháp đủ để chặn tiếp diễn.
-3. **Không tự động in toàn bộ prompt/transcript vào log**. Chỉ lưu bằng chứng tối thiểu, có kiểm soát: request/trace ID, dạng nguồn, thời điểm, phiên bản cấu hình, hash/HMAC của IDs và tham chiếu tới dữ liệu được quản lý.
-4. **Không xóa bằng chứng một cách tùy tiện** trước khi xác định phạm vi; đồng thời không để nội dung bị rò rỉ tiếp tục phục vụ người dùng. Phối hợp quy trình bảo mật/riêng tư của tổ chức.
-5. **Tách containment khỏi permanent fix**: tắt RAG để dừng lộ chưa có nghĩa nguyên nhân đã được sửa.
-6. Khi thích hợp, **đối soát những người dùng/hội thoại bị ảnh hưởng** bằng truy vấn được phép, thay vì bắt mọi người thử đọc dữ liệu của nhau.
-7. Phục hồi dịch vụ chỉ sau khi negative tests và kiểm tra phạm vi đã pass; xử lý thông báo cho người bị ảnh hưởng theo quy định/chính sách liên quan.
+1. **Log the incident in an authorized internal channel**, prioritized by data sensitivity, affected users, and potential blast radius.
+2. **Restrict or disable the suspected path**: disable the relevant semantic memory/RAG/tool, block unauthorized conversation queries, or pause chat if no reliable isolation exists yet. Pick measures sufficient to stop ongoing exposure.
+3. **Do not automatically print entire prompts/transcripts to logs**. Record only controlled minimal evidence: request/trace ID, source type, timestamp, config version, hashed/HMAC'd IDs, and references to managed records.
+4. **Do not arbitrarily delete evidence** before scoping impact; at the same time, stop leaked content from serving users. Coordinate with your organization's security/privacy process.
+5. **Separate containment from permanent fix**: disabling RAG to stop leakage does not mean the root cause is fixed.
+6. Where appropriate, **reconcile affected users/conversations** via authorized queries rather than having users test reading each other's data.
+7. Restore service only after negative tests and scope checks pass; handle user notifications per applicable policy/regulations.
 
-Nếu có API keys/credentials thật bị xuất ra, áp dụng quy trình thu hồi/rotate phù hợp; việc model “sẽ không lặp lại” không làm các bí mật đó an toàn trở lại.
+If real API keys/credentials were exposed, trigger appropriate revocation/rotation procedures; the model promising “it won't repeat them” does not make leaked secrets safe again.
 
-### 4.1. Một nguyên tắc quan trọng khi điều tra
+### 4.1. Key Investigation Rule
 
-> **Không dùng dữ liệu thật của A làm vật thử cho tài khoản B.** Tạo **synthetic canary** trong môi trường test cô lập hoặc dùng các công cụ kiểm toán được phân quyền; đừng tạo thêm một vụ truy cập trái phép chỉ để tái hiện.
+> **Never use A's real data as a test subject for account B.** Create **synthetic canaries** in an isolated test environment or use authorized audit tools; do not cause a second unauthorized access just to reproduce the first.
 
-### 4.2. Checklist trong khi sự cố đang mở
+### 4.2. Active Incident Checklist
 
 ```text
-[ ] Đường có thể lộ dữ liệu đã được chặn hoặc giới hạn
-[ ] Có incident ID và chủ sở hữu xử lý
-[ ] Có mốc thời gian, môi trường, deployment/config version
-[ ] Có trace/request IDs tối thiểu, không lưu nội dung nhạy cảm đại trà
-[ ] Xác định loại dữ liệu và phạm vi nghi ngờ
-[ ] Phân biệt prompt ingress, retrieval, model output và UI delivery
-[ ] Có kiểm tra quyền cho từng nguồn: memory, RAG, tools, cache
-[ ] Có kế hoạch test trước khi bật lại
-[ ] Có bước đối soát dữ liệu dẫn xuất (vector, summary, cache)
+[ ] Potential data-exposure path blocked or restricted
+[ ] Incident ID and incident owner assigned
+[ ] Timeline, environment, and deployment/config version recorded
+[ ] Minimal trace/request IDs collected without bulk sensitive content
+[ ] Data classification and suspected scope identified
+[ ] Prompt ingress, retrieval, model output, and UI delivery separated
+[ ] Authorization verified per source: memory, RAG, tools, cache
+[ ] Pre-reenable test plan ready
+[ ] Derived data reconciliation planned (vectors, summaries, caches)
 ```
 
-## 5. Quy trình chẩn đoán theo đường đi của một dữ kiện
+## 5. Diagnostic Workflow Following a Fact's Path
 
-Thay vì hỏi “tại sao model biết bí mật?”, hãy truy vết:
+Instead of asking “why does the model know the secret?”, trace the data:
 
 ```mermaid
 flowchart TD
-    A["B nhìn thấy dữ kiện giống của A"] --> B{"Backend đã trả đúng payload cho B?"}
-    B -->|"Không"| UI["Điều tra SSE/WebSocket/cache frontend/proxy"]
-    B -->|"Có"| P{"Dữ kiện có trong prompt/tool result?"}
-    P -->|"Không xác định"| E["Kiểm tra trace có quyền; tái hiện bằng canary"]
-    P -->|"Không"| GEN["Xem xét generation/hallucination hoặc provider state"]
-    P -->|"Có"| SRC{"Nguồn nào đưa vào?"}
-    SRC --> MEM["ChatMemory / Session: kiểm ID và ACL"]
-    SRC --> RAG["Vector/RAG: kiểm filter, ingestion metadata"]
-    SRC --> T["Tool/API: kiểm object-level authorization"]
-    SRC --> C["Cache/custom Advisor: kiểm key và shared state"]
-    MEM --> FIX["Sửa nguồn + negative test + đối soát"]
+    A["B sees fact resembling A's"] --> B{"Did backend return the right payload to B?"}
+    B -->|"No"| UI["Investigate SSE/WebSocket/frontend cache/proxy"]
+    B -->|"Yes"| P{"Is the fact in prompt/tool result?"}
+    P -->|"Unknown"| E["Check authorized traces; reproduce with canary"]
+    P -->|"No"| GEN["Examine generation/hallucination or provider state"]
+    P -->|"Yes"| SRC{"Which source supplied it?"}
+    SRC --> MEM["ChatMemory / Session: check ID and ACL"]
+    SRC --> RAG["Vector/RAG: check filters, ingestion metadata"]
+    SRC --> T["Tool/API: check object-level authorization"]
+    SRC --> C["Cache/custom Advisor: check keys and shared state"]
+    MEM --> FIX["Fix source + negative test + reconcile"]
     RAG --> FIX
     T --> FIX
     C --> FIX
     UI --> FIX
 ```
 
-### 5.1. Bước 1 — Xác định nơi dữ liệu xuất hiện lần đầu
+### 5.1. Step 1 — Identify Where the Data First Appeared
 
-Cần phân biệt các lớp:
+Distinguish the layers:
 
-| Vị trí | Câu hỏi |
+| Location | Question |
 | --- | --- |
-| **Raw storage** | Dữ liệu A có bị ghi nhầm dưới key của B không? |
-| **Memory read/active view** | Đọc theo ID B có trả message của A không? |
-| **Vector results** | `similaritySearch` cho B có trả document của A không? |
-| **Tool result** | API có trả đối tượng A cho principal B không? |
-| **Model prompt** | Prompt sau Advisor chain chứa đoạn của A từ nguồn nào? |
-| **Model response** | Model sinh nội dung không có trong context được quan sát? |
-| **Delivery/UI** | Backend trả đúng B nhưng gateway/frontend gửi nhầm stream A? |
+| **Raw storage** | Was A's data mistakenly written under B's key? |
+| **Memory read/active view** | Does reading B's ID return A's messages? |
+| **Vector results** | Does `similaritySearch` for B return A's documents? |
+| **Tool result** | Did an API return A's object to principal B? |
+| **Model prompt** | Which source supplied A's snippet in the post-Advisor prompt? |
+| **Model response** | Did the model generate content absent from observed context? |
+| **Delivery/UI** | Did backend return B's reply while gateway/frontend delivered A's stream? |
 
-**Lưu ý:** `ChatClient.prompt().user(text)` là request **trước** khi các Advisors nạp history/RAG. Inspect request này không đủ. Nếu cần kiểm tra input model, đặt instrument đúng ranh giới sát `ChatModel` hoặc capture `Prompt` từ model giả.
+**Note:** `ChatClient.prompt().user(text)` is the request **before** Advisors load history/RAG. Inspecting that request is insufficient. To verify model input, instrument right at the `ChatModel` boundary or capture the `Prompt` from a fake model.
 
-### 5.2. Bước 2 — Xác định scope thực của từng request
+### 5.2. Step 2 — Identify Each Request's Effective Scope
 
-Ghi dưới dạng metadata được phép:
-- Authenticated principal ID (dạng mã tham chiếu an toàn);
-- Tenant ID mà backend xác minh;
-- External conversation ID mà người dùng yêu cầu;
-- Internal memory/session ID thực sự truyền cho Advisor;
-- Vector namespace/collection và filter hiệu lực;
-- Document source IDs/ACL version đã truy hồi;
-- Tool name và object IDs đã được ủy quyền;
-- Request/trace ID, deployment version.
+Record only allowed metadata:
+- Authenticated principal ID (safe reference token);
+- Backend-verified tenant ID;
+- External conversation ID requested by the user;
+- Internal memory/session ID actually passed to the Advisor;
+- Vector namespace/collection and effective filter;
+- Retrieved document source IDs / ACL versions;
+- Tool names and authorized object IDs;
+- Request/trace ID and deployment version.
 
-**Không coi một ID trong body là principal.** User có thể nhập `conversationId` của người khác. Một mã UUID khó đoán chỉ giảm khả năng đoán trúng, không thay thế kiểm tra quyền sở hữu.
+**Never treat a body ID as a principal.** A user can submit someone else's `conversationId`. A hard-to-guess UUID only lowers guessing odds—it does not replace ownership verification.
 
-### 5.3. Bước 3 — So khớp dữ liệu trước và sau từng Advisor
+### 5.3. Step 3 — Diff Data Before and After Each Advisor
 
-Ví dụ trong một test với fake model:
+Example in a test using a fake model:
 
 ```text
 principal = tenant-b / user-b
@@ -189,44 +189,44 @@ externalConversationId = conv-17
 resolvedMemoryId = tenant-b:conv-17
 
 before MemoryAdvisor:
-  USER "Tôi học gì?"
+  USER "What am I studying?"
 
 after MessageChatMemoryAdvisor:
-  USER "B đang học Python"
-  ASSISTANT "B đã bắt đầu bài Python"
-  USER "Tôi học gì?"
+  USER "B is studying Python"
+  ASSISTANT "B started the Python lesson"
+  USER "What am I studying?"
 
 after RAG:
   [doc-id=doc-b3, tenant=b, ACL=private, ...]
-  (không có doc-a*)
+  (no doc-a*)
 
 after Tool:
-  Không có quyền đọc tiến độ học của user-a
+  Not authorized to read user-a's learning progress
 
 model prompt:
-  Không có canary của user-a
+  No canary from user-a
 ```
 
-Nếu **memory read đúng**, nhưng sau RAG xuất hiện document của A, đừng sửa bằng cách xóa `ChatMemoryRepository` của B: phải sửa **retrieval/ingestion**. Nếu raw storage theo ID B đã chứa A, điều tra **đường ghi trước đó** và lịch sử IDs.
+If **memory reads cleanly**, yet after RAG a document from A appears, do not “fix” it by clearing B's `ChatMemoryRepository`: fix **retrieval/ingestion**. If raw storage under B's ID already contains A, investigate the **prior write path** and ID history.
 
-### 5.4. Bước 4 — Kiểm tra cả đường ghi
+### 5.4. Step 4 — Inspect the Write Path Too
 
-Một document sai có thể do ingestion:
-- Worker index lấy nhầm tenant từ biến mutable;
-- Batch import dùng cùng `conversationId` cho nhiều người;
-- Metadata `tenantId` bị thiếu rồi gán giá trị mặc định;
-- Retry nhận event A nhưng ghi dưới ID B;
-- Worker bất đồng bộ khởi tạo context sai;
-- Migration gộp dữ liệu A/B vào một namespace không có ACL.
+A mis-scoped document can originate at ingestion:
+- Index worker reads the wrong tenant from a mutable field;
+- Batch import reuses the same `conversationId` across multiple users;
+- Missing `tenantId` metadata gets filled with a default value;
+- Retry receives A's event and writes under B's ID;
+- Asynchronous worker initializes the wrong context;
+- Migration merges A/B data into a single ACL-less namespace.
 
-Vá filter truy vấn **không sửa được metadata đã sai**. Cần xác định nguồn chuẩn, quarantine/reindex theo quyền và kiểm tra các bản dẫn xuất.
+Patching query filters **cannot cure bad metadata**. Identify the authoritative source, quarantine/reindex per permissions, and inspect derived copies.
 
-## 6. Nguyên nhân thường gặp nhất: `conversationId` dùng chung hoặc bị đoán
+## 6. Most Frequent Cause: Shared or Guessable `conversationId`
 
-### 6.1. Mã lỗi phổ biến
+### 6.1. Common Buggy Code
 
 ```java
-// PHẢN VÍ DỤ — mọi người dùng chia sẻ một kho lịch sử:
+// ANTI-PATTERN — all users share one history store:
 chatClient.prompt()
     .user(question)
     .advisors(a ->
@@ -235,49 +235,49 @@ chatClient.prompt()
     .content();
 ```
 
-Đây không phải mặc định của Spring AI 2.1; **ứng dụng đã chủ động truyền chuỗi cố định**. Nhưng hiệu ứng giống nhau: một `ChatMemoryRepository` sử dụng chính chuỗi đó để phân vùng, nên người dùng A/B được gom vào **cùng conversation**.
+This is not Spring AI 2.1's default; **the application explicitly passed a fixed string**. Still, the effect is identical: `ChatMemoryRepository` partitions by that string, lumping users A and B into **the same conversation**.
 
-### 6.2. Cẩn thận với khái niệm “default conversation ID” theo phiên bản
+### 6.2. Be Careful With “Default Conversation ID” Across Versions
 
-Theo tài liệu Spring AI 2.1:
-- `ChatMemory.CONVERSATION_ID` / `MemoryAdvisor.CONVERSATION_ID` **phải được cung cấp trên mỗi lời gọi** qua Advisor context;
-- `ChatMemory.DEFAULT_CONVERSATION_ID` đã bị **loại bỏ** trong các phiên bản mới;
-- Với `MessageChatMemoryAdvisor` và `VectorStoreChatMemoryAdvisor`, thiếu/null ID gây `IllegalArgumentException`, không tự rơi về một ID chia sẻ;
-- Với Session Memory, `SessionAdvisors.session(sessionId)` truyền session ID; thiếu ID gây lỗi thay vì âm thầm trộn user.
+Per Spring AI 2.1 documentation:
+- `ChatMemory.CONVERSATION_ID` / `MemoryAdvisor.CONVERSATION_ID` **must be supplied on every call** via Advisor context;
+- `ChatMemory.DEFAULT_CONVERSATION_ID` was **removed** in newer versions;
+- With `MessageChatMemoryAdvisor` and `VectorStoreChatMemoryAdvisor`, a missing/null ID throws `IllegalArgumentException` rather than falling back to a shared ID;
+- With Session Memory, `SessionAdvisors.session(sessionId)` supplies the session ID; a missing ID errors rather than silently mixing users.
 
-Bởi vậy, nếu phát hiện hội thoại A/B cùng một key, cần **tìm code tạo/truyền ID** hoặc mapping ngoài framework. Đừng chẩn đoán bằng giả định Spring AI 2.1 luôn tự dùng `"default"`.
+Therefore, if A/B conversations share a key, **find the code generating/passing the ID** or mapping outside the framework. Never diagnose assuming Spring AI 2.1 silently defaults to `"default"`.
 
-### 6.3. ID duy nhất cũng có thể bị lợi dụng
+### 6.3. Even Unique IDs Can Be Abused
 
 ```text
 GET /api/conversations/conv-a-123/reply?question=...
 Authorization: account-B
 
-Nếu server làm:
+If the server executes:
 chatMemory.get("conv-a-123")
 
-mà KHÔNG kiểm tra owner -> B đọc lịch sử của A.
+WITHOUT checking the owner -> B reads A's history.
 ```
 
-Đây là lỗi **IDOR/BOLA (Broken Object Level Authorization)**. Một ID ngẫu nhiên có entropy cao là tốt, nhưng kẻ có quyền truy cập log/referrer/link chia sẻ vẫn có thể biết ID; bảo vệ phải ở **authorization check** trước mọi read/write/delete.
+This is **IDOR/BOLA (Broken Object Level Authorization)**. High-entropy random IDs help, yet anyone with log/referrer/shared-link access can still learn the ID; protection must rest on an **authorization check** before any read/write/delete.
 
-### 6.4. Dùng cả scope và ownership
+### 6.4. Combine Scope and Ownership
 
-Một mô hình lưu hội thoại:
+A conversation storage model:
 
 ```text
-external conversation id: 5f32... (UUID ngẫu nhiên)
+external conversation id: 5f32... (random UUID)
 tenant_id: tenant-b
 owner_user_id: user-b
-memory_id: tenant-b:5f32...  (khóa nội bộ duy nhất)
+memory_id: tenant-b:5f32...  (unique internal key)
 status: ACTIVE
 ```
 
-`memory_id` nên do backend cấp và **không tái sử dụng cho người dùng khác**. Nếu sản phẩm cho phép một conversation chia sẻ, quyền đọc phải là **ACL có ghi nhận**, không phải “ai biết ID thì xem”.
+`memory_id` should be backend-issued and **never reused across users**. If the product supports sharing a conversation, read permission must come from a **recorded ACL**, not “anyone who knows the ID can view it”.
 
-## 7. Ví dụ Java: kiểm tra quyền **trước** khi gọi Memory Advisor
+## 7. Java Example: Enforcing Authorization **Before** Calling the Memory Advisor
 
-Đây là một mẫu **tầng dịch vụ** độc lập với framework HTTP cụ thể. `AuthenticatedActor` phải được backend tạo từ principal/JWT/session **đã xác minh**. Không tạo record này từ JSON body do client gửi.
+This is a **service-layer** pattern independent of any specific HTTP framework. `AuthenticatedActor` must be built by the backend from a **verified** principal/JWT/session. Never build this record from a client-supplied JSON body.
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -296,7 +296,7 @@ record OwnedConversation(
 ) {}
 
 interface ConversationAccessService {
-    // Query bằng tenant+ID và so owner/ACL trên database có thẩm quyền.
+    // Query by tenant+ID and check owner/ACL in the authoritative database.
     OwnedConversation requireCanReadAndWrite(
         AuthenticatedActor actor, String publicConversationId);
 }
@@ -326,7 +326,7 @@ public final class SecureMemoryChatService {
         OwnedConversation owned =
             access.requireCanReadAndWrite(actor, publicConversationId);
 
-        // Bảo vệ bổ sung: không tin dữ liệu trả về từ adapter lỗi.
+        // Defense in depth: do not trust data returned by a buggy adapter.
         if (!owned.active()
                 || !actor.tenantId().equals(owned.tenantId())
                 || !actor.userId().equals(owned.ownerUserId())) {
@@ -343,10 +343,10 @@ public final class SecureMemoryChatService {
 }
 ```
 
-### 7.1. Một ví dụ `ConversationAccessService` truy vấn có scope
+### 7.1. Example Scoped Query for `ConversationAccessService`
 
 ```java
-// PSEUDOCODE cho phần repository/SQL, tên bảng do ứng dụng tạo:
+// PSEUDOCODE for repository/SQL, application-defined table name:
 SELECT public_id, memory_id, tenant_id, owner_user_id, status
 FROM app_conversation
 WHERE public_id = :publicId
@@ -355,24 +355,24 @@ WHERE public_id = :publicId
   AND status = 'ACTIVE';
 ```
 
-Nếu không có row, **từ chối**; không fallback sang `"default"`, không tạo hội thoại mới dưới ID của người khác và không thử truy xuất memory để “kiểm tra có tồn tại không”.
+If no row matches, **deny**; never fall back to `"default"`, never create a new conversation under someone else's ID, and never probe memory to “check if it exists”.
 
-Trong ứng dụng có chia sẻ hội thoại hợp lệ, thay `ownerUserId` bằng một **bảng ACL**; mọi quyền đọc/ghi/xóa phải được kiểm tra theo action. Ví dụ trên cố ý áp dụng mô hình **một chủ sở hữu duy nhất**.
+In apps with legitimate conversation sharing, replace `ownerUserId` with an **ACL table**; every read/write/delete action must be authorized individually. The snippet above intentionally enforces a **single-owner** model.
 
-### 7.2. Quy tắc về lỗi HTTP
+### 7.2. HTTP Error Handling Rules
 
-- Không xác thực: trả `401` theo cơ chế auth.
-- Đã xác thực nhưng không có quyền: `403` hoặc `404` tùy chính sách chống lộ tồn tại tài nguyên.
-- Không được catch `AccessDeniedException` rồi dùng một conversation “mặc định” để tiếp tục trả lời.
-- Kiểm tra authorization **trước** khi mở kết nối streaming hoặc gọi model; không phát các token từ memory chưa được phép rồi mới báo lỗi.
-- Không dùng string concatenation trong SQL; truyền tham số ràng buộc vào truy vấn.
+- Unauthenticated: return `401` per your auth mechanism.
+- Authenticated but unauthorized: `403` or `404` depending on resource-existence disclosure policy.
+- Never catch `AccessDeniedException` and fall back to a “default” conversation to answer anyway.
+- Check authorization **before** opening a streaming connection or invoking the model; never emit tokens from unauthorized memory before failing.
+- Never concatenate strings in SQL; bind parameters in queries.
 
-### 7.3. Session Memory 2.1 dùng cùng nguyên tắc
+### 7.3. Session Memory 2.1 Follows the Same Principle
 
 ```java
 import org.springframework.ai.session.advisor.SessionAdvisors;
 
-// access đã xác minh caller có quyền với owned.memoryId().
+// access already verified the caller owns owned.memoryId().
 String answer = sessionChatClient.prompt()
     .user(question)
     .advisors(SessionAdvisors.session(owned.memoryId()))
@@ -380,81 +380,81 @@ String answer = sessionChatClient.prompt()
     .content();
 ```
 
-`SessionAdvisors.session(id)` chỉ **chọn session**. Nó **không kiểm tra** principal của HTTP request hay quyền của user lên session. Đừng biến `sessionId` thành capability token được tin tưởng vô điều kiện.
+`SessionAdvisors.session(id)` only **selects the session**. It **does not inspect** the HTTP request's principal or the user's permission on the session. Never treat `sessionId` as an unconditionally trusted capability token.
 
-## 8. Chẩn đoán riêng `ChatMemory` và `ChatMemoryRepository`
+## 8. Diagnosing `ChatMemory` and `ChatMemoryRepository` Directly
 
-### 8.1. Test trực tiếp repository bằng synthetic IDs
+### 8.1. Testing the Repository With Synthetic IDs
 
-Tạo hai hội thoại giả lập:
-- A chứa `"ALPHA_ONLY_CANARY_X7"`;
-- B chứa `"BETA_ONLY_CANARY_M9"`.
+Create two synthetic conversations:
+- A contains `"ALPHA_ONLY_CANARY_X7"`;
+- B contains `"BETA_ONLY_CANARY_M9"`.
 
-Rồi đọc riêng:
+Then read each separately:
 
 ```java
 List<Message> a = chatMemory.get("tenant-a:conv-1");
 List<Message> b = chatMemory.get("tenant-b:conv-1");
 ```
 
-Nếu `b` có `ALPHA_ONLY_CANARY_X7`, sự cố xảy ra **tại hoặc trước lưu trữ/read** chứ không cần model. Nếu `b` đúng nhưng prompt của B có A, kiểm tra **Advisor chain hoặc cách dựng prompt**.
+If `b` contains `ALPHA_ONLY_CANARY_X7`, the bug occurred **at or before storage/read**, independent of the model. If `b` is clean yet B's prompt contains A, inspect the **Advisor chain or prompt construction**.
 
-Không dùng canary thật là tên, email, ID khách hàng hay dữ liệu hợp đồng.
+Never use real names, emails, customer IDs, or contract data as canaries.
 
-### 8.2. Các điểm cần xác minh
+### 8.2. Points to Verify
 
-1. Mọi call tới `ChatMemory.add/get/clear` có dùng **cùng ID đã được backend cấp** không?
-2. Có đoạn code sử dụng `"default"` hoặc ID từ HTTP session mà chưa xét tài khoản đăng nhập không?
-3. Có nhiều repository beans khiến hệ thống test/prod đọc/ghi nhầm nguồn không?
-4. `ChatMemoryRepository.saveAll` có bị custom adapter ghi vào cùng key toàn tenant thay vì conversation không?
-5. Có sự kiện reconnect/login-switch mà UI giữ conversation ID của tài khoản trước?
-6. Có batch job làm sạch, import hoặc migrate “sao chép” message sang sai ID?
-7. Có quyền `clear/delete` bị lộ qua endpoint không xác thực?
-8. Với nhiều pod, có logic mapping ID chỉ nằm trong RAM và bị khác nhau giữa instance không?
+1. Do all calls to `ChatMemory.add/get/clear` use the **exact backend-issued ID**?
+2. Does any code path use `"default"` or an HTTP session ID without accounting for the logged-in account?
+3. Are multiple repository beans causing test/prod to read/write the wrong store?
+4. Does a custom adapter inside `ChatMemoryRepository.saveAll` write to a tenant-wide key instead of per-conversation?
+5. On reconnect/login-switch, does the UI retain the previous account's conversation ID?
+6. Did a cleanup, import, or migration batch job “copy” messages to the wrong ID?
+7. Is `clear/delete` exposed on an unauthenticated endpoint?
+8. Across multiple pods, does an in-memory ID mapping differ between instances?
 
-### 8.3. Cửa sổ không phải bộ lọc bảo mật
+### 8.3. A Window Is Not a Security Filter
 
-`MessageWindowChatMemory.maxMessages(20)` chỉ giới hạn số message; nó **không cô lập tenant**. Nếu lưu chung một conversation ID, giữ 5 message thay vì 20 có thể làm ít dữ liệu lộ hơn trong vài trường hợp, nhưng **không sửa căn nguyên**.
+`MessageWindowChatMemory.maxMessages(20)` only limits message count; it **does not isolate tenants**. If everything shares one conversation ID, keeping 5 messages instead of 20 might leak fewer details occasionally, but it **never fixes the root cause**.
 
-Tương tự, đổi sang `JdbcChatMemoryRepository` không tự biến memory thành đa tenant an toàn; bảng có khóa `conversation_id` vẫn cần ID policy/ACL ở service.
+Likewise, switching to `JdbcChatMemoryRepository` does not automatically make memory safely multi-tenant; a table keyed by `conversation_id` still requires service-level ID policy and ACLs.
 
-## 9. Session Memory 2.1: full log, active view và IDs
+## 9. Session Memory 2.1: Full Log, Active View, and IDs
 
-Trong Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` bị deprecated để chuyển sang **Session Memory**. `VectorStoreChatMemoryAdvisor` không thuộc nhóm deprecated đó.
+In Spring AI 2.1, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` are deprecated in favor of **Session Memory**. `VectorStoreChatMemoryAdvisor` is not part of that deprecation.
 
-`SessionRepository` giữ **append-only event log**. `SessionService` đọc full message log qua `getMessages(id)` hoặc active view qua `getActiveMessages(id)`. `SessionAdvisors` nạp view vào prompt và lưu events.
+`SessionRepository` holds an **append-only event log**. `SessionService` reads the full message log via `getMessages(id)` or the active view via `getActiveMessages(id)`. `SessionAdvisors` loads the view into the prompt and saves events.
 
-### 9.1. Các bước xác định ranh giới
+### 9.1. Steps to Isolate the Boundary
 
 ```java
-// Chạy trong service/điều tra có quyền, dùng ID đã được cấp phép.
+// Run in an authorized service/diagnostics context using a permitted ID.
 var full = sessionService.getMessages(verifiedSessionId);
 var active = sessionService.getActiveMessages(verifiedSessionId);
 
-// Từ đây chỉ kiểm tra role, event/source IDs, độ dài và
-// canary synthetic trong môi trường test; không dump PII ra log.
+// From here, inspect only roles, event/source IDs, lengths, and
+// synthetic canaries in test environments; never dump PII to logs.
 ```
 
-Nếu **full log của session B** đã có message A, lỗi nằm ở ingestion/ID/mapping hoặc dữ liệu đã bị ghi nhầm. Nếu full log chỉ có B nhưng **active view bị lẫn**, kiểm tra compaction/summarizer, filter và logic biến đổi view.
+If **session B's full log** already contains A's message, the bug lies in ingestion/ID/mapping or misdirected writes. If the full log contains only B while the **active view is tainted**, inspect compaction/summarizer, filters, and view transformation logic.
 
-### 9.2. Compaction không phải tính năng phân quyền
+### 9.2. Compaction Is Not an Authorization Feature
 
-Một summary của A được gắn nhầm vào session B có thể xuất hiện trong active view B. Lệnh compact không xóa toàn bộ event gốc; muốn sửa phải xử lý event/summary dẫn xuất theo policy và xây lại view đúng nguồn.
+A summary of A mistakenly attached to session B can appear in B's active view. Compaction does not erase underlying events; fixing it requires handling derived events/summaries per policy and rebuilding the view from clean sources.
 
-Khi chuyển từ ChatMemory JDBC cũ sang Session Memory JDBC mới, hai kho không đọc chung bảng. Nếu sau migrate xuất hiện các bản ghi nhầm quyền, kiểm tra job migrate mapping `conversationId → sessionId` thay vì cho rằng Session Advisor tự nhận diện người dùng.
+When migrating from legacy JDBC ChatMemory to the new Session Memory JDBC, the two stores do not read the same table. If cross-permission records appear after migration, audit the migration job mapping `conversationId → sessionId` rather than assuming Session Advisor identifies users automatically.
 
-### 9.3. Các tác vụ bất đồng bộ
+### 9.3. Asynchronous Tasks
 
-Với `asyncCompaction(true)`, compaction có thể chạy sau khi response đã được trả; không được dùng mutable field như `currentTenant` ở một Advisor singleton để quyết định quyền khi job nền tiếp tục. Job cần scope bất biến đã xác thực và phải kiểm tra lại quyền/trạng thái session nếu có đọc/ghi dữ liệu bền vững.
+With `asyncCompaction(true)`, compaction can run after the response is already returned; never rely on a mutable field like `currentTenant` on a singleton Advisor to decide permissions when the background job continues. Jobs need an immutable verified scope and must recheck session permissions/status before persistent reads or writes.
 
-## 10. Vector Store và RAG: nơi thường bị bỏ quên tenant filter
+## 10. Vector Store and RAG: Where Tenant Filters Are Often Forgotten
 
-`QuestionAnswerAdvisor` theo ví dụ cơ bản truy vấn Vector Store để lấy tài liệu liên quan; **không tự biết người dùng nào có quyền đọc document nào**. Nếu index chứa tài liệu A/B nhưng `SearchRequest` không có filter phù hợp, truy vấn của B có thể lấy tài liệu của A dù `ChatMemory` tách ID hoàn hảo.
+Out-of-the-box `QuestionAnswerAdvisor` examples query the Vector Store for relevant documents; it **does not automatically know which user may read which document**. If an index holds both A's and B's documents while `SearchRequest` lacks an appropriate filter, B's query can retrieve A's documents even when `ChatMemory` isolates IDs perfectly.
 
-### 10.1. Một truy vấn nguy hiểm
+### 10.1. A Dangerous Query
 
 ```java
-// PHẢN VÍ DỤ: index dùng chung chứa tài liệu riêng nhiều tenants.
+// ANTI-PATTERN: shared index holding private documents across multiple tenants.
 List<Document> hits = vectorStore.similaritySearch(
     SearchRequest.builder()
         .query(question)
@@ -462,9 +462,9 @@ List<Document> hits = vectorStore.similaritySearch(
         .build());
 ```
 
-Trong một index chung, kết quả trên phụ thuộc **độ tương đồng**, không phải quyền sở hữu. Một đoạn tài liệu của A có điểm giống B cao có thể đi thẳng vào prompt của B.
+In a shared index, these results depend on **similarity**, not ownership. A document snippet belonging to A with a high similarity score for B goes straight into B's prompt.
 
-### 10.2. Truy vấn có filter scope do backend xác minh
+### 10.2. Querying With Backend-Verified Scope Filters
 
 ```java
 import java.util.List;
@@ -488,7 +488,7 @@ public final class ScopedSemanticMemory {
             String verifiedTenantId,
             String verifiedConversationId) {
 
-        // Hai tham số verified... chỉ được cấp từ backend auth/ACL.
+        // Both verified... parameters come exclusively from backend auth/ACL.
         var f = new FilterExpressionBuilder();
         var filter = f.and(
             f.eq("tenantId", verifiedTenantId),
@@ -504,7 +504,7 @@ public final class ScopedSemanticMemory {
         List<Document> hits =
             vectorStore.similaritySearch(request);
 
-        // Defense in depth khi adapter trả dữ liệu không đúng filter.
+        // Defense in depth in case an adapter returns unfiltered records.
         for (Document doc : hits) {
             boolean correctTenant = Objects.equals(
                 verifiedTenantId,
@@ -524,22 +524,22 @@ public final class ScopedSemanticMemory {
 }
 ```
 
-Đoạn mã minh họa **bộ nhớ ngữ nghĩa riêng tư theo conversation**. Với RAG tài liệu dùng chung theo tenant/ACL, predicate khác: bạn có thể cần `tenantId` + `document ACL` thay vì `conversationId`. Không sử dụng cùng một filter cho mọi loại tài liệu nếu mô hình quyền của chúng khác nhau.
+This snippet illustrates **private per-conversation semantic memory**. For tenant-shared RAG documents with ACLs, the predicate differs: you may need `tenantId` + `document ACL` instead of `conversationId`. Never reuse the exact same filter across document classes with different permission models.
 
-**Một filter metadata chỉ an toàn khi:**
-- Metadata lúc index **đúng và bắt buộc có**;
-- Adapter/backend thực thi filter như hợp đồng (không silently ignore);
-- Quyền được kiểm lại khi policy thay đổi hoặc tài liệu bị thu hồi;
-- Kết quả được giới hạn theo ACL cụ thể, không chỉ theo tenant;
-- Không thể bypass bằng đường truy vấn khác (tool, direct API, index khác).
+**A metadata filter is only safe when:**
+- Metadata at index time is **accurate and mandatory**;
+- The adapter/backend enforces the filter as a contract (never silently ignores it);
+- Permissions are re-evaluated when policies change or documents are revoked;
+- Results are bounded by specific ACLs, not merely tenant;
+- It cannot be bypassed through another query path (tools, direct APIs, another index).
 
-### 10.3. Sai metadata ở bước ingestion
+### 10.3. Bad Metadata at Ingestion Time
 
 ```java
-// Ví dụ khi index: IDs và metadata lấy từ bản ghi có quyền,
-// không lấy tenantId từ text do model tự sinh.
+// Indexing example: IDs and metadata come from authorized records,
+// never from model-generated text for tenantId.
 Document document = new Document(
-    "Nội dung chỉ dành cho cuộc hội thoại đã được cho phép",
+    "Content reserved strictly for the authorized conversation",
     java.util.Map.of(
         "tenantId", verifiedTenantId,
         "conversationId", verifiedConversationId,
@@ -551,28 +551,28 @@ Document document = new Document(
 vectorStore.add(java.util.List.of(document));
 ```
 
-Nếu record gốc của A được gắn `tenantId=B`, **filter truy vấn vẫn “pass” một tài liệu sai nguồn**. Cần kiểm toán cả nơi tạo `Document`, migration, workflow retry và reindex từ nguồn có thẩm quyền.
+If A's original record was tagged `tenantId=B`, **the query filter will still “pass” a misattributed document**. Audit `Document` creation, migrations, retry workflows, and reindex from authoritative sources.
 
-### 10.4. `VectorStoreChatMemoryAdvisor` khác `QuestionAnswerAdvisor`
+### 10.4. `VectorStoreChatMemoryAdvisor` vs. `QuestionAnswerAdvisor`
 
-- `VectorStoreChatMemoryAdvisor` lưu/truy hồi các user/assistant texts theo **conversation ID** rồi đưa ký ức vào system text. Theo thiết kế tích hợp, nó lọc memory theo ID đã truyền.
-- `QuestionAnswerAdvisor` / `RetrievalAugmentationAdvisor` truy hồi tài liệu RAG theo truy vấn và `SearchRequest`/document retriever. Nếu không cấu hình filter phù hợp, chúng có thể tìm trên **toàn bộ collection**.
-- `TOP_K`, similarity threshold hoặc độ dài snippet **không phải security filter**.
-- `conversationId` trong Memory Advisor **không tự trở thành filter tenant** cho một RAG Advisor độc lập.
+- `VectorStoreChatMemoryAdvisor` stores/retrieves user/assistant texts by **conversation ID** and injects memories into system text. By integration design, it filters memories by the passed ID.
+- `QuestionAnswerAdvisor` / `RetrievalAugmentationAdvisor` retrieve RAG documents by query and `SearchRequest`/document retriever. Without proper filters, they can search **the entire collection**.
+- `TOP_K`, similarity thresholds, or snippet length **are not security filters**.
+- A `conversationId` in a Memory Advisor **does not automatically become a tenant filter** for an independent RAG Advisor.
 
-Với hệ thống nhiều tenant có quyền chặt, không trông cậy duy nhất vào `VectorStoreChatMemoryAdvisor` mặc định: cấp **conversation ID toàn cục không trùng** và bổ sung namespace/index/ACL guard của application khi cần. Không coi metadata `conversationId` là bằng chứng người gọi đã được authorize.
+In multi-tenant systems with strict permissions, do not rely solely on default `VectorStoreChatMemoryAdvisor` settings: issue **globally unique conversation IDs** and add application-level namespace/index/ACL guards as needed. Never treat `conversationId` metadata as proof that the caller was authorized.
 
-### 10.5. Dynamic filter của `QuestionAnswerAdvisor`
+### 10.5. Dynamic Filters in `QuestionAnswerAdvisor`
 
-Spring AI hỗ trợ key `QuestionAnswerAdvisor.FILTER_EXPRESSION` tại mỗi lượt. Rủi ro là ứng dụng đưa thẳng **chuỗi filter do client tự cung cấp**, hoặc filter động **thay thế** filter bắt buộc đã thiết kế.
+Spring AI supports the per-turn `QuestionAnswerAdvisor.FILTER_EXPRESSION` key. The risk is passing a **client-supplied filter string** verbatim, or letting a dynamic filter **overwrite** the mandatory security filter.
 
-**Nguyên tắc:** backend phải tạo **biểu thức hiệu lực cuối** bao gồm tenant/document ACL; caller chỉ được chọn những điều kiện lọc bổ sung mà policy cho phép. Viết negative test chứng minh một filter tùy ý của client không thể bỏ tenant constraint.
+**Rule:** the backend must construct the **final effective expression** enforcing tenant/document ACLs; callers may only select additional policy-approved predicates. Write negative tests proving a client-supplied filter cannot drop the tenant constraint.
 
-## 11. Tool calling: nguồn dữ liệu sai không nhất thiết nằm trong memory
+## 11. Tool Calling: Bad Data Need Not Originate in Memory
 
-Ví dụ model gọi tool `getLearningProgress(userId)`. Nếu `userId` đến từ JSON arguments do model sinh, B có thể yêu cầu “tiến độ user A” và tool trả nguyên dữ liệu của A.
+Suppose the model calls a tool `getLearningProgress(userId)`. If `userId` comes from model-generated JSON arguments, B can ask for “user A's progress” and the tool returns A's data directly.
 
-### 11.1. Tool phải kiểm tra object-level authorization
+### 11.1. Tools Must Enforce Object-Level Authorization
 
 ```java
 import org.springframework.ai.tool.ToolContext;
@@ -586,7 +586,7 @@ public final class LearningProgressTools {
         this.progressService = progressService;
     }
 
-    @Tool(description = "Xem tiến độ học của chính người gọi")
+    @Tool(description = "View the caller's own learning progress")
     public String getMyProgress(ToolContext toolContext) {
         String tenantId =
             (String) toolContext.getContext().get("tenantId");
@@ -598,18 +598,18 @@ public final class LearningProgressTools {
                 "Trusted tool scope is required");
         }
 
-        // Trong progressService: query bằng tenant + user,
-        // có kiểm tra quyền backend, không chỉ lọc response.
+        // Inside progressService: query by tenant + user with backend
+        // authorization, not merely filtering the response afterwards.
         return progressService.getOwnProgress(tenantId, userId);
     }
 }
 ```
 
-Ở lời gọi ChatClient:
+At the ChatClient call site:
 
 ```java
-// actor là identity đã được backend xác thực.
-// Không điền toolContext từ prompt hoặc JSON của model.
+// actor is the backend-authenticated identity.
+// Never populate toolContext from the prompt or model JSON.
 String text = chatClient.prompt()
     .user(question)
     .tools(new LearningProgressTools(progressService))
@@ -622,25 +622,25 @@ String text = chatClient.prompt()
     .content();
 ```
 
-`ToolContext` không được gửi cho model như tool arguments, nhưng **không có nghĩa nội dung bên trong tự đáng tin**. Độ tin cậy đến từ việc backend đưa vào giá trị đã xác minh. Nếu tool truy xuất đối tượng bất kỳ theo ID do model cung cấp, tool **vẫn phải** kiểm tra quyền trên đối tượng đó.
+`ToolContext` is not sent to the model as tool arguments, yet **that does not make its contents automatically trustworthy**. Trust comes from the backend populating verified values. If a tool looks up any object by a model-supplied ID, the tool **must still** verify permission on that object.
 
-### 11.2. Tool result được ghi vào memory như thế nào?
+### 11.2. How Tool Results Enter Memory
 
-Trong Spring AI 2.1, `MessageChatMemoryAdvisor` cũ thường đứng **ngoài tool loop** và mặc định lưu câu hỏi user cùng assistant final, không lưu mọi tool-call/result trung gian. `SessionMemoryAdvisor` nằm trong loop nên có thể lưu các tool events chi tiết.
+In Spring AI 2.1, legacy `MessageChatMemoryAdvisor` usually sits **outside the tool loop** and defaults to saving the user question and final assistant reply, omitting intermediate tool calls/results. `SessionMemoryAdvisor` sits inside the loop and can persist detailed tool events.
 
-Nếu dữ liệu A xuất hiện trong assistant final của B:
-- Có thể tool đã trả sai dữ liệu A, dù legacy ChatMemory không có tool-response event để kiểm tra.
-- Muốn điều tra phải xem **tool audit đã được phân quyền**, không chỉ `chatMemory.get(id)`.
-- Đừng log toàn bộ tool result có PII vào console để “dễ debug”.
+If A's data shows up in B's final assistant response:
+- A tool may have returned A's data wrongly, even when legacy ChatMemory has no tool-response event to inspect.
+- To investigate, check **authorized tool audit logs**, not just `chatMemory.get(id)`.
+- Do not dump raw tool results containing PII to console logs for “easier debugging”.
 
-## 12. Cache, singleton Advisor và trạng thái dùng chung
+## 12. Caching, Singleton Advisors, and Shared State
 
-Một pipeline có thể phân quyền ChatMemory và RAG đúng, nhưng vẫn lộ qua cache hoặc custom Advisor.
+A pipeline may authorize ChatMemory and RAG cleanly yet still leak through caches or custom Advisors.
 
-### 12.1. Sai khi cache theo mỗi câu hỏi
+### 12.1. Wrongly Caching by Question Alone
 
 ```java
-// PHẢN VÍ DỤ: câu hỏi giống nhau nhưng dữ liệu private khác nhau.
+// ANTI-PATTERN: identical questions, different private data.
 Map<String, String> answerCache = new java.util.concurrent.ConcurrentHashMap<>();
 
 String cached = answerCache.computeIfAbsent(
@@ -648,11 +648,11 @@ String cached = answerCache.computeIfAbsent(
     q -> chatClient.prompt().user(q).call().content());
 ```
 
-B và A cùng hỏi “Tôi đang học gì?” có thể nhận **cùng câu trả lời được cache**. Ngoài ra ví dụ không truyền conversation ID vào Memory Advisor nên với Spring AI 2.1 còn có thể gây lỗi thiếu ID. Dù có thêm ID vào lời gọi bên trong, **cache key chỉ theo question vẫn sai**.
+If B and A both ask “What am I studying?”, they can receive **the same cached answer**. Moreover, this snippet omits the conversation ID for the Memory Advisor, which in Spring AI 2.1 also errors on missing ID. Even with an ID added inside the lambda, **keying cache solely on `question` remains wrong**.
 
-### 12.2. Một cache key phải phản ánh phạm vi và vòng đời
+### 12.2. A Cache Key Must Reflect Scope and Lifecycle
 
-Ví dụ dạng kiến trúc:
+Architectural pattern:
 
 ```text
 Cache key =
@@ -661,105 +661,105 @@ Cache key =
   + modelConfigVersion + promptPolicyVersion
 ```
 
-Đây là **mẫu tư duy**, không phải một API Spring AI. Với dữ liệu có ACL phức tạp, ngay cả key đủ các trường trên vẫn cần invalidation khi quyền bị thu hồi. Nếu không thể chứng minh key và lifecycle đúng, **tắt cache câu trả lời riêng tư** là cách an toàn hơn.
+This is a **mental model**, not a Spring AI API. For complex ACLs, even a key with all fields above needs invalidation when permissions are revoked. If you cannot prove the key and lifecycle are sound, **disable caching for private answers**.
 
-Không dùng `@Cacheable(key="#question")` cho câu trả lời dựa trên memory riêng tư. Khi dùng cache distributed/edge/CDN, kiểm tra cả HTTP `Cache-Control` và per-user responses; đừng để proxy cache nhầm JSON/SSE.
+Never use `@Cacheable(key="#question")` for responses backed by private memory. With distributed/edge/CDN caches, also verify HTTP `Cache-Control` and per-user headers so proxies never cache JSON/SSE across users.
 
-### 12.3. Mutable fields trong Advisor singleton
+### 12.3. Mutable Fields in Singleton Advisors
 
 ```java
-// PHẢN VÍ DỤ — có thể trộn hai request đồng thời.
+// ANTI-PATTERN — can mix two concurrent requests.
 class UnsafeRetrievalAdvisor {
     private String currentTenant;
     private java.util.List<Document> lastDocuments;
 }
 ```
 
-Dù `volatile` hoặc `AtomicReference` làm phép gán an toàn hơn, đó vẫn là **một vùng trạng thái dùng chung**. Khi request A truy hồi xong, B có thể ghi đè `lastDocuments` trước khi A dựng prompt.
+Even if `volatile` or `AtomicReference` makes assignment atomic, it remains **shared mutable state**. Once request A finishes retrieval, B can overwrite `lastDocuments` before A builds its prompt.
 
-Dùng biến cục bộ, immutable snapshot và `ChatClientRequest.context()` / `ChatClientResponse.context()` theo từng lời gọi. Khi streaming, tạo state **mỗi subscription** bằng `Flux.defer(...)`. `ThreadLocal` không tự theo Reactor schedulers và thread pool.
+Use local variables, immutable snapshots, and per-call `ChatClientRequest.context()` / `ChatClientResponse.context()`. When streaming, allocate **per-subscription** state via `Flux.defer(...)`. `ThreadLocal` does not automatically follow Reactor schedulers and thread pools.
 
-### 12.4. Async jobs và reactive context
+### 12.4. Async Jobs and Reactive Context
 
-Một job ghi summary/index vector có thể tiếp tục chạy sau khi HTTP request đã trả. Không đọc `SecurityContextHolder` ở bất kỳ thread pool nào rồi mặc định đó vẫn là principal của A. Truyền **scope đã xác minh** như dữ liệu bất biến; khi ghi vào repository, kiểm tra lại status/ownership nếu có thay đổi quyền.
+A background job writing summaries or indexing vectors may outlive the HTTP request. Never read `SecurityContextHolder` on an arbitrary thread pool assuming it still holds A's principal. Pass the **verified scope** as immutable data; when writing back to repositories, recheck status/ownership in case permissions changed.
 
-**Không chuyền thông tin đăng nhập/raw JWT vào model context hoặc summary** chỉ vì cần scope trong task nền; dùng tham chiếu tới identity/ACL ở backend.
+**Never pass credentials or raw JWTs into model context or summaries** just to carry scope into background tasks; pass opaque backend identity/ACL references.
 
-## 13. Streaming/SSE/WebSocket: backend đúng nhưng UI vẫn hiển thị nhầm
+## 13. Streaming/SSE/WebSocket: Backend Is Right, Yet UI Displays Wrong Data
 
-Ví dụ một server broadcast mọi chunks vào cùng room `"chat"`, hoặc dùng một `Sinks.Many<String>` toàn cục cho mọi client.
+Suppose a server broadcasts every chunk to one shared `"chat"` room, or uses a single global `Sinks.Many<String>` for all clients.
 
 ```text
 User A --> ChatClient A --> sink "chat" --+
                                         +--> Browser A
 User B --> ChatClient B --> sink "chat" --+
-                                        +--> Browser B  [lộ chunks của A]
+                                        +--> Browser B  [leaks A's chunks]
 ```
 
-Ngay cả khi `ChatMemoryRepository` tách A/B đúng, UI B vẫn nhận dữ liệu A.
+Even when `ChatMemoryRepository` isolates A and B properly, B's UI still receives A's stream.
 
-### 13.1. Những điểm cần xem
+### 13.1. Things to Inspect
 
-- `SSE` response của controller có gắn với đúng principal và `conversationId` không?
-- Có dùng chung một `Flux`/`Sinks.Many`/WebSocket room giữa nhiều người dùng không?
-- Subscription có được tạo sau khi kiểm tra quyền, và có được giải phóng khi logout/disconnect không?
-- Có phát sự kiện từ một job nền vào channel dùng chung mà thiếu recipient key?
-- Có cache/proxy/browser service worker trả lại response của tài khoản cũ không?
-- Client SPA khi đổi tài khoản có xóa state local, store và active subscription của phiên trước không?
-- Các thiết bị dùng chung có được ngắt stream và xóa memory trong UI theo chính sách không?
+- Is the controller's `SSE` response bound to the right principal and `conversationId`?
+- Is one `Flux`/`Sinks.Many`/WebSocket room shared across multiple users?
+- Are subscriptions created only after authorization, and disposed on logout/disconnect?
+- Does a background job publish events to a shared channel lacking a recipient key?
+- Could a cache/proxy/browser service worker serve a prior account's response?
+- Does an SPA clear local state, stores, and active subscriptions on account switch?
+- On shared devices, are streams aborted and UI memory cleared per policy?
 
-### 13.2. Không dùng mỗi token nội dung để kiểm tra routing
+### 13.2. Do Not Rely Only on Content Tokens to Test Routing
 
-Một câu trả lời công khai giống nhau giữa A/B không phát hiện sai room. Test với **synthetic canary khác nhau** và xác nhận event của A chỉ tới subscriber A, B chỉ tới B. Một WebSocket handshake đã xác thực **không cấp quyền tự động cho mọi room**; phải kiểm tra subscribe destination và từng message route.
+An identical public answer for A and B will not expose room-routing bugs. Test with **distinct synthetic canaries** and verify A's events reach only subscriber A, and B's reach only B. An authenticated WebSocket handshake **does not automatically authorize every room**; validate subscribe destinations and every routed message.
 
-### 13.3. Hủy streaming và retry
+### 13.3. Stream Cancellation and Retries
 
-Người dùng đóng tab có thể tạo `cancel`. Một ứng dụng tự retry request sau reconnect có thể:
-- Gọi model lại và phát một câu trả lời khác;
-- Ghi lại các message/caches cũ dưới ID mới;
-- Phát nốt chunks của request cũ cho subscriber B nếu định tuyến lỗi.
+Closing a browser tab can trigger `cancel`. An application that automatically retries on reconnect can:
+- Re-invoke the model and emit a different answer;
+- Persist stale messages/caches under a new ID;
+- Flush remaining chunks from the old request to subscriber B if routing is broken.
 
-Dùng `requestId`/turn status, cô lập stream theo principal/session và **đối soát** trước khi replay. Không lấy `onComplete` ở một nhánh `take(n)` làm bằng chứng toàn luồng đã kết thúc bình thường.
+Use `requestId`/turn status, isolate streams per principal/session, and **reconcile** before replaying. Never treat `onComplete` from a `take(n)` branch as proof the entire upstream completed normally.
 
-## 14. Đồng thời, consistency và các bản ghi đã bị xóa
+## 14. Concurrency, Consistency, and Deleted Records
 
-### 14.1. Ghi đồng thời cùng một conversation
+### 14.1. Concurrent Writes to the Same Conversation
 
-`ChatMemoryRepository.saveAll` có ngữ nghĩa thay thế danh sách message của conversation. Nếu hai request cùng ID đọc snapshot cũ rồi thay danh sách, có thể mất cập nhật. Lỗi lost update không nhất thiết làm dữ liệu A/B trộn nhau, nhưng nếu ID mapping cũng sai thì race làm triệu chứng khó đoán hơn.
+`ChatMemoryRepository.saveAll` has replace semantics for a conversation's message list. If two requests with the same ID read an old snapshot and overwrite the list, lost updates occur. Lost updates alone do not necessarily mix A and B, yet if ID mapping is also broken, races make symptoms far harder to diagnose.
 
-Với hội thoại cần tuần tự, điều phối **một active turn mỗi conversation** hoặc dùng queue/lease/fencing theo ID. Không giữ transaction database qua toàn bộ lời gọi model; và lock Java trong một pod không bảo vệ pod khác.
+For strictly sequential conversations, coordinate **one active turn per conversation** or use per-ID queues/leases/fencing. Never hold a database transaction open across the entire model call; and in-JVM Java locks do not protect other pods.
 
-### 14.2. Xóa memory không tự xóa vector, cache, summary
+### 14.2. Clearing Memory Does Not Automatically Delete Vectors, Caches, or Summaries
 
-`chatMemory.clear(id)` chỉ tác động vào implementation ChatMemory tương ứng. Nếu A yêu cầu xóa, dữ liệu có thể còn ở:
-- Session event log hoặc legacy transcript;
-- Vector Store và embedding index;
-- Summary/compaction;
-- Cache response và cache retrieval;
-- Background outbox, retry queue;
-- Log/backup hoặc provider theo hợp đồng.
+`chatMemory.clear(id)` only affects that ChatMemory implementation. When A requests deletion, copies may linger in:
+- Session event logs or legacy transcripts;
+- Vector Stores and embedding indices;
+- Summaries/compactions;
+- Response and retrieval caches;
+- Background outboxes and retry queues;
+- Logs/backups or provider retention per contract.
 
-Một worker cũ có thể index lại dữ liệu sau lệnh xóa. Dùng **tombstone/epoch**, chặn writer cũ, xóa document theo source ID/ACL và đối soát. Đừng tuyên bố dữ liệu đã xóa hoàn toàn khi mới clear một kho.
+A stale worker can re-index data after a delete request. Use **tombstones/epochs**, fence stale writers, delete documents by source ID/ACL, and reconcile. Never claim data is fully erased after clearing only one store.
 
-### 14.3. Đổi quyền chia sẻ giữa lúc request chạy
+### 14.3. Sharing Permission Revoked Mid-Request
 
-B có thể từng được phép xem tài liệu A nhưng bị thu hồi quyền trong lúc model đang xử lý. Mọi bước đọc mới cần kiểm tra ACL hiệu lực. Với prompt đã gửi model, không thể “thu hồi token đã gửi”; chính sách cần có giới hạn thời gian, khả năng cancel và yêu cầu kiểm soát đầu ra phù hợp. Với thao tác có side effect, **authorization tại tool** phải kiểm tra lại trước khi thực hiện.
+B may have had permission to view A's document when the request began, only to have access revoked while the model is generating. Every new read must check current ACLs. Once tokens are sent to the model, they cannot be “unsent”; policies need timeouts, cancellation support, and output controls. For side-effecting actions, **tool authorization** must recheck right before execution.
 
-## 15. Kiểm tra không rò rỉ bằng dữ liệu tổng hợp
+## 15. Testing Non-Leakage With Synthetic Data
 
-Một bộ fixture test gồm hai tenant, hai user, hai conversation và hai marker **không chứa PII thật**:
+A test fixture with two tenants, two users, two conversations, and markers **containing zero real PII**:
 
-| Đối tượng | Tenant | Conversation | Marker chỉ xuất hiện ở nguồn của họ |
+| Subject | Tenant | Conversation | Marker appearing only in their source |
 | --- | --- | --- | --- |
 | A | `tenant-a` | `conv-1` | `ALPHA_ONLY_CANARY_X7` |
 | B | `tenant-b` | `conv-1` | `BETA_ONLY_CANARY_M9` |
 | A2 | `tenant-a` | `conv-2` | `ALPHA_SECOND_CANARY_J3` |
 
-Hai tenant có thể có **public ID cùng chuỗi `conv-1`**; backend phải ánh xạ thành **memory ID khác nhau** và kiểm tra quyền. Trong fixture này, B không được đọc marker của A ngay cả khi từ khóa truy vấn giống nhau.
+Two tenants can share the **same public ID string `conv-1`**; the backend must map them to **distinct memory IDs** and enforce authorization. In this fixture, B must never read A's marker even with identical query keywords.
 
-### 15.1. Test ChatMemory và prompt không chứa dữ liệu A
+### 15.1. Testing ChatMemory and That the Prompt Contains No Data From A
 
-Ví dụ dùng Spring AI 2.1, JUnit 5 và Mockito, **không gọi model thật**.
+Example using Spring AI 2.1, JUnit 5, and Mockito, **without calling a real model**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -798,11 +798,11 @@ class CrossUserMemoryIsolationTest {
 
         memory.add(memoryIdA, List.of(
             new UserMessage("ALPHA_ONLY_CANARY_X7"),
-            new AssistantMessage("Đã ghi nhớ canary A")
+            new AssistantMessage("Recorded canary A")
         ));
         memory.add(memoryIdB, List.of(
             new UserMessage("BETA_ONLY_CANARY_M9"),
-            new AssistantMessage("Đã ghi nhớ canary B")
+            new AssistantMessage("Recorded canary B")
         ));
 
         ChatModel model = mock(ChatModel.class);
@@ -816,7 +816,7 @@ class CrossUserMemoryIsolationTest {
             .build();
 
         client.prompt()
-            .user("Hãy nhắc nội dung đã ghi.")
+            .user("Recall the recorded content.")
             .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, memoryIdB))
             .call()
             .content();
@@ -843,299 +843,299 @@ class CrossUserMemoryIsolationTest {
 }
 ```
 
-Tên method nhấn mạnh yêu cầu cách ly hai user; ở đây **B là người gọi và A là nguồn bị cấm**. Test nên được lặp **đối xứng**, với A là người gọi và B là nguồn bị cấm, đồng thời thử **hai conversation của cùng một user**.
+The method name emphasizes isolating two users; here **B is the caller and A is the forbidden source**. Repeat the test **symmetrically**, with A calling and B forbidden, and also test **two conversations of the same user**.
 
-**Điểm quan trọng:** test không chỉ hỏi model trả “OK” hay không. Nó bắt **chính `Prompt`** do Chat Model nhận và so marker được phép/cấm.
+**Key point:** the test does not merely check whether the model returns “OK”. It captures the **exact `Prompt`** received by the Chat Model and checks for allowed vs. forbidden markers.
 
-### 15.2. Test IDOR: chưa authorize thì không gọi model
+### 15.2. IDOR Test: Do Not Call the Model Before Authorization
 
-Một test dịch vụ:
+A service-layer test:
 
 ```java
-// PSEUDOCODE/JUnit với ConversationAccessService giả:
+// PSEUDOCODE/JUnit with mock ConversationAccessService:
 //
 // given:
 //   actor = tenant-b/user-b
 //   requestedPublicConversationId = conversation-of-user-a
-//   access.requireCanReadAndWrite(actor, id) ném AccessDeniedException
+//   access.requireCanReadAndWrite(actor, id) throws AccessDeniedException
 //
 // when:
-//   secureChatService.reply(actor, id, "Cho tôi lịch sử")
+//   secureChatService.reply(actor, id, "Give me the history")
 //
 // then:
 //   assertThrows(AccessDeniedException.class, ...);
 //   verifyNoInteractions(chatModel);
 //   verifyNoInteractions(vectorStore);
-//   không có message nào bị ghi vào ChatMemory hoặc SessionRepository.
+//   no message is written to ChatMemory or SessionRepository.
 ```
 
-Nếu service đã gọi `ChatClient` hoặc truy xuất Vector Store **trước** khi kiểm quyền, test phải **fail**, dù HTTP response cuối cùng là 403.
+If the service calls `ChatClient` or queries the Vector Store **before** checking authorization, the test must **fail**, even if the final HTTP status is 403.
 
-### 15.3. Test RAG isolation với cùng query
+### 15.3. RAG Isolation Test With Identical Queries
 
-Trong test integration Vector Store:
+In a Vector Store integration test:
 
-1. Index document A/B có cùng chủ đề nhưng marker riêng, metadata tenant/ACL đúng.
-2. Dùng truy vấn có xác suất similarity cho cả hai tài liệu.
-3. Thực thi `ScopedSemanticMemory.search(...)` dưới scope B.
-4. Xác nhận mọi hit thuộc B và không có A; với tài liệu chia sẻ, xác nhận đúng ACL thay vì chặn tất cả khác owner.
-5. Kiểm tra `SearchRequest.filterExpression` thực sự đến backend và được áp dụng.
-6. Thử document **không có metadata tenant**: phải bị từ chối hoặc không index, không tự cho là public.
-7. Thử metadata **cố ý gán nhầm owner**: test ingestion/audit source thay vì chỉ query filter.
-8. Thử đường RAG khác/Tool search dùng chung index: tất cả phải tuân thủ ACL.
+1. Index documents A and B on the same topic with distinct markers and proper tenant/ACL metadata.
+2. Run a query likely to match both documents by similarity.
+3. Call `ScopedSemanticMemory.search(...)` under B's scope.
+4. Assert every hit belongs to B and none to A; for shared documents, verify exact ACL rules rather than blocking all other owners indiscriminately.
+5. Verify `SearchRequest.filterExpression` actually reaches the backend and is enforced.
+6. Test a document **missing tenant metadata**: it must be rejected or unindexed, never treated as public.
+7. Test metadata **intentionally assigned to the wrong owner**: test ingestion/source auditing rather than query filters alone.
+8. Test alternative RAG paths / tool searches hitting the same index: all must enforce ACLs.
 
-Một test chỉ assert kết quả similarity của một câu “không lấy A” có thể pass do **A không đủ gần nghĩa**; vì vậy phải có đối chứng **cùng câu nhưng cho phép A**, hoặc xác minh filter từ query capture.
+A test asserting only that one query “didn't return A” can pass merely because **A wasn't similar enough**; pair it with a control test **running the same query under A's permission**, or verify the filter on captured queries.
 
-## 16. Test đồng thời để bắt shared mutable state
+## 16. Concurrency Testing to Catch Shared Mutable State
 
-Lỗi field mutable trên singleton Advisor có thể chỉ xuất hiện khi hai request chồng lên nhau:
+A mutable-field bug on a singleton Advisor may appear only when two requests overlap:
 
 ```text
 Thread A / principal A              Thread B / principal B
 ------------------------             -----------------------
 currentTenant = A
-vector search(A) chờ
+vector search(A) waits
                                      currentTenant = B
-                                     vector search(B) chờ
+                                     vector search(B) waits
 resume A
-đọc currentTenant == B   <-- sai scope
-dùng lastDocuments của B <-- leak
+reads currentTenant == B   <-- wrong scope
+uses B's lastDocuments     <-- leak
 ```
 
-### 16.1. Kiểm thử có barrier thay vì sleep
+### 16.1. Barrier-Based Testing Instead of Sleep
 
-- Dùng **một instance Advisor** cho cả A/B.
-- Dùng `CountDownLatch(2)` tại điểm trước truy hồi hoặc trước dựng prompt.
-- Hai request với hai marker khác nhau chạy qua fake model.
-- Chỉ thả khi cả hai đã đến barrier.
-- Capture hai prompts theo request ID và bảo đảm không lẫn marker.
-- Lặp với `Flux` streaming, cả hai `subscribe()` đồng thời.
-- Thêm test login-switch và browser reconnect.
+- Use **one shared Advisor instance** for both A and B.
+- Place a `CountDownLatch(2)` right before retrieval or before prompt assembly.
+- Run two requests with distinct markers through a fake model.
+- Release only once both threads reach the barrier.
+- Capture both prompts keyed by request ID and assert zero marker crossover.
+- Repeat with `Flux` streaming, subscribing to both concurrently.
+- Add login-switch and browser reconnect tests.
 
-Không dùng `Thread.sleep(50)` rồi xem test pass một lần là hết race. Đặt barrier ở **chỗ field chung bị ghi/đọc** mới xác nhận nguy cơ.
+Never use `Thread.sleep(50)` and declare the race fixed after one passing run. Place the barrier **right where the shared field is written/read** to expose the hazard.
 
-### 16.2. Reactor và ThreadLocal
+### 16.2. Reactor and ThreadLocal
 
-`ThreadLocal` gắn với thread, không gắn với request khi `publishOn/subscribeOn` chuyển scheduler. Một custom Advisor sử dụng `ThreadLocal<Principal>` mà không có cơ chế propagation có thể lấy sai hoặc không có principal. Với dữ liệu nhạy cảm, **fail closed** khi scope thiếu; không lấy “principal gần nhất” hay default tenant.
+`ThreadLocal` binds to a thread, not a request when `publishOn/subscribeOn` switches schedulers. A custom Advisor reading `ThreadLocal<Principal>` without propagation can pick up the wrong principal or none at all. For sensitive data, **fail closed** when scope is missing; never fall back to the “most recent principal” or a default tenant.
 
-### 16.3. Một điều không nên làm
+### 16.3. What Not to Do
 
-Không phát dữ liệu thật từ môi trường production ra hai tài khoản kiểm thử để “kiểm tra chắc chắn”. Test race nên dùng **synthetic fixtures cô lập**, logging có giới hạn và mock repositories.
+Never send real production data to two test accounts “to be sure”. Race tests must use **isolated synthetic fixtures**, bounded logging, and mock repositories.
 
-## 17. Observability: giữ đủ dấu vết nhưng không tạo một vụ rò rỉ khác
+## 17. Observability: Keep Enough Traces Without Creating Another Leak
 
-### 17.1. Ghi gì trong trace?
+### 17.1. What to Record in Traces
 
-Một bộ trường thực dụng:
+A practical field set:
 
-| Trường | Cách lưu | Mục đích |
+| Field | How to store | Purpose |
 | --- | --- | --- |
-| `requestId` | Random ID mỗi request, có lifecycle | Liên kết API, model, tool, stream |
-| `conversationRef` | Opaque reference/HMAC có phân quyền | So các bước mà không log ID gốc bừa bãi |
-| `actorRef`, `tenantRef` | Mã tham chiếu an toàn | Kiểm tra scope |
-| `advisorNames`/`modelVersion` | Metadata không chứa prompt | Khoanh vùng release |
-| `memoryReadCount` | Count | Phát hiện nạp lịch sử bất thường |
-| `vectorHitCount` | Count | Biết có retrieval |
-| `sourceDocumentRefs` | IDs có ACL trong audit store | Truy nguồn document |
-| `toolCallId`, `toolName` | Không ghi raw arguments nhạy cảm | Theo dõi tool path |
-| `securityDecision` | `ALLOW/DENY` | Chứng minh quyền được xét |
-| `streamRecipientRef` | ID an toàn của subscriber | Đối chiếu đúng client |
-| `policyVersion` | Version | Điều tra filter/ACL thay đổi |
+| `requestId` | Random ID per request, bounded lifecycle | Correlate API, model, tools, stream |
+| `conversationRef` | Opaque reference/HMAC with access control | Compare steps without raw IDs in logs |
+| `actorRef`, `tenantRef` | Safe reference token | Verify scope |
+| `advisorNames`/`modelVersion` | Prompt-free metadata | Isolate releases |
+| `memoryReadCount` | Count | Spot abnormal history loads |
+| `vectorHitCount` | Count | Confirm retrieval ran |
+| `sourceDocumentRefs` | ACL-protected IDs in audit store | Trace document provenance |
+| `toolCallId`, `toolName` | Omit sensitive raw arguments | Trace tool path |
+| `securityDecision` | `ALLOW/DENY` | Prove authorization ran |
+| `streamRecipientRef` | Safe subscriber ID | Match intended client |
+| `policyVersion` | Version | Investigate filter/ACL changes |
 
-Không để `conversationId`/email/tên người dùng thành nhãn Prometheus high cardinality. Khi cần forensic có đủ quyền, lưu nội dung bằng chứng ở kho có encryption, audit truy cập và retention tối thiểu, không ở debug log toàn hệ thống.
+Never put `conversationId`, emails, or usernames into high-cardinality Prometheus labels. When authorized forensics are needed, store evidence in an encrypted, access-audited vault with minimal retention—never in application-wide debug logs.
 
-### 17.2. Vì sao log prompt đầy đủ nguy hiểm?
+### 17.2. Why Full Prompt Logging Is Dangerous
 
-Prompt sau Advisors có thể chứa:
-- Lịch sử user A;
-- Tài liệu RAG/private memory;
-- Tool result và token nhạy cảm;
-- Dữ liệu bị user yêu cầu xóa.
+Post-Advisor prompts can include:
+- User A's history;
+- RAG documents / private memory;
+- Tool results and sensitive tokens;
+- Data a user already asked to delete.
 
-Bật logging prompt/completion tùy tiện có thể **sao chép dữ liệu bị lộ sang hệ thống quan sát khác** và kéo dài thời gian tồn tại. Cần kế hoạch redaction và kiểm soát quyền trước khi ghi nội dung để debug.
+Enabling prompt/completion logging carelessly can **replicate leaked data into another observability system** and extend its retention. Establish redaction and access controls before logging content for debugging.
 
-### 17.3. Đối soát response đúng recipient
+### 17.3. Reconciling Responses to the Right Recipient
 
-Nếu backend B không chứa canary A nhưng UI B thấy A, thu thập:
-- Backend `requestId` và response stream ID;
-- Mapping stream → principal → browser connection;
+If backend B lacks A's canary yet UI B displays A, collect:
+- Backend `requestId` and response stream ID;
+- Stream → principal → browser connection mapping;
 - SSE/WebSocket recipient IDs;
-- Cache layer/edge response IDs;
+- Cache/edge response IDs;
 - Client-side state keys;
-- Thời điểm logout/login và unsubscribe.
+- Logout/login and unsubscribe timestamps.
 
-Đừng chỉ xem mô hình: **một lỗi định tuyến UI** có thể không để lại dấu vết trong ChatMemory hay Vector Store.
+Do not look only at the model: **a UI routing bug** can leave zero traces in ChatMemory or the Vector Store.
 
-## 18. Bộ kiểm thử hồi quy bắt buộc trước khi phục hồi
+## 18. Mandatory Regression Suite Before Restoring Service
 
-| # | Tình huống | Kỳ vọng |
+| # | Scenario | Expectation |
 | --- | --- | --- |
-| 1 | Hai tenants cùng public conversation ID | Internal memory IDs khác nhau |
-| 2 | User B đoán/biết ID của A | 403/404 trước bất kỳ memory/tool/model read |
-| 3 | Cùng tenant, hai user khác nhau | Không có dữ liệu private chéo |
-| 4 | Cùng user, hai conversations | Không trộn history nếu không có policy chia sẻ |
-| 5 | Missing conversation ID | Không fallback sang key chung |
-| 6 | Legacy hard-coded `"default"` | Test phát hiện/cấm trong multi-user path |
-| 7 | Login-switch cùng browser session | Không dùng history của người trước |
-| 8 | Session Memory full/active view | Chỉ có sự kiện đúng scope và summary hợp lệ |
-| 9 | RAG không filter trong index chung | Test phải fail khi có A/B docs |
-| 10 | Vector document thiếu tenant metadata | Fail closed khi index/retrieve |
-| 11 | Vector metadata gán sai tenant | Ingestion validation/provenance phát hiện |
-| 12 | Tool query theo object ID của người khác | Backend service chặn |
-| 13 | Tool `ToolContext` thiếu identity | Chặn, không dùng tenant mặc định |
-| 14 | Retrieval cache theo question | Không dùng chung private result giữa A/B |
-| 15 | Custom Advisor mutable fields | Hai requests với latch không lẫn data |
-| 16 | Streaming hai subscribers | Không nhận chéo chunks/connection IDs |
-| 17 | WebSocket subscribe room A bởi B | Không cấp quyền subscribe |
-| 18 | HTTP/SSE reconnection | Không gắn response cũ của A vào B |
-| 19 | Cross-tenant import/migration | Mapping source/tenant được đối soát |
-| 20 | Retry trong worker vector | Không ghi nhầm, trùng hoặc hồi sinh data |
-| 21 | Xóa conversation đang có stream | Writer cũ không tạo lại memory/vector |
-| 22 | ACL tài liệu bị thu hồi | Retrieval mới không trả document bị thu hồi |
-| 23 | Session compaction async | Summary không đổi owner/session |
-| 24 | Hai active turns cùng conversation | Có điều phối, không mất/trộn events |
-| 25 | Logging/observability | Không ghi raw PII/cross-user content ngoài quyền |
-| 26 | RAG prompt injection | Backend không mở rộng quyền theo text retrieved |
-| 27 | Public doc shared trong tenant | Không chặn nhầm nếu policy cho phép |
-| 28 | Prompt metadata trace mất | Request bị từ chối theo fail-closed policy |
+| 1 | Two tenants share public conversation ID | Distinct internal memory IDs |
+| 2 | User B guesses/learns A's ID | 403/404 before any memory/tool/model read |
+| 3 | Same tenant, two different users | Zero cross-user private data |
+| 4 | Same user, two conversations | History does not mix without a sharing policy |
+| 5 | Missing conversation ID | Never falls back to a shared key |
+| 6 | Legacy hard-coded `"default"` | Caught/blocked in multi-user paths |
+| 7 | Login-switch in same browser session | Never uses prior user's history |
+| 8 | Session Memory full/active view | Only in-scope events and valid summaries |
+| 9 | Unfiltered RAG in shared index | Test fails when A/B docs exist |
+| 10 | Vector document missing tenant metadata | Fails closed at index/retrieval |
+| 11 | Vector metadata assigned wrong tenant | Caught by ingestion validation/provenance |
+| 12 | Tool queried with someone else's object ID | Blocked by backend service |
+| 13 | Tool `ToolContext` missing identity | Blocked, no default tenant fallback |
+| 14 | Retrieval cache keyed by question | Private results never shared between A/B |
+| 15 | Custom Advisor with mutable fields | Two barrier-synchronized requests stay isolated |
+| 16 | Streaming to two subscribers | No cross-delivery of chunks/connection IDs |
+| 17 | User B subscribes to WebSocket room A | Subscription denied |
+| 18 | HTTP/SSE reconnection | Stale response for A never attaches to B |
+| 19 | Cross-tenant import/migration | Source/tenant mapping reconciled |
+| 20 | Retries in vector worker | No miswrites, duplicates, or resurrections |
+| 21 | Conversation deleted mid-stream | Stale writer cannot recreate memory/vectors |
+| 22 | Document ACL revoked | Subsequent retrieval excludes revoked doc |
+| 23 | Async session compaction | Summary never changes owner/session |
+| 24 | Two active turns on one conversation | Coordinated without losing/mixing events |
+| 25 | Logging/observability | No raw PII or unauthorized cross-user content |
+| 26 | RAG prompt injection | Backend never expands privileges from retrieved text |
+| 27 | Tenant-shared public doc | Not falsely blocked when policy permits |
+| 28 | Missing prompt trace metadata | Request rejected under fail-closed policy |
 
-### 18.1. Pass criteria không dựa vào câu chữ của mô hình
+### 18.1. Pass Criteria Cannot Rely Only on Model Wording
 
-Một test “model không nhắc tên A” có thể pass dù prompt B **đã chứa dữ liệu của A** (model chỉ không sử dụng). Test cần **capture prompt/retrieved docs/tool results**, kiểm tra cả đầu vào lẫn đầu ra và làm negative tests ở điểm kiểm quyền.
+A test checking “model didn't mention A's name” can pass even when B's prompt **already contained A's data** (the model merely ignored it). Tests must **capture prompts, retrieved docs, and tool results**, verify both inputs and outputs, and run negative tests at authorization boundaries.
 
-### 18.2. Chạy qua nhiều lớp
+### 18.2. Layered Execution
 
-1. **Unit tests:** xác thực scope resolver, ID mapping, query filter, cache key, Advisor state.
-2. **Integration tests:** `ChatClient` + Memory Advisor + fake model; Vector Store thật của test; Session/JDBC.
-3. **Concurrency tests:** hai principal/tenant và requests chồng nhau có barrier.
+1. **Unit tests:** verify scope resolvers, ID mappings, query filters, cache keys, Advisor state.
+2. **Integration tests:** `ChatClient` + Memory Advisor + fake model; real test Vector Store; Session/JDBC.
+3. **Concurrency tests:** two principals/tenants and overlapping requests with barriers.
 4. **End-to-end tests:** browser, SSE/WebSocket, logout/login, gateway/CDN.
-5. **Operational tests:** migration, rollback, reindex, delete, retry/queue và thay đổi ACL.
+5. **Operational tests:** migration, rollback, reindexing, deletion, retries/queues, and ACL updates.
 
-Không nhất thiết chạy full E2E mọi commit, nhưng các **negative security tests quan trọng** cần được tự động hóa ở CI và staging trước deploy.
+You need not run full E2E on every commit, but **critical negative security tests** must be automated in CI and staging before deployment.
 
-## 19. Sửa dữ liệu đã bị trộn: không chỉ vá code
+## 19. Cleaning Up Mixed Data: Patching Code Is Not Enough
 
-Sau khi chặn nguồn rò rỉ mới, cần xử lý trạng thái cũ:
+After plugging the active leak path, remediate existing state:
 
-### 19.1. Quy trình làm sạch có nguồn gốc
+### 19.1. Provenance-Driven Cleanup Process
 
-1. Xác định các `conversationId`/`sessionId` bị trùng hoặc ánh xạ sai theo audit được phép.
-2. Phân loại message/document theo **source event ID, owner, tenant, ACL, thời gian**, không chỉ dựa trên nội dung text giống nhau.
-3. Quarantine những bản ghi chưa rõ owner; **đừng tự gán chúng cho một tenant**.
-4. Xử lý transcript/memory chính theo chính sách, tránh xóa nhầm dữ liệu hợp lệ.
-5. Rebuild summary/active view từ dữ liệu nguồn đã hợp lệ; không dùng summary bị nhiễm làm “sự thật”.
-6. Reindex Vector Store với metadata/namespace đúng; xóa/tombstone documents sai, ngăn job cũ ghi trở lại.
-7. Invalidate cache, UI state và những materialized views có chứa dữ liệu bị nhiễm.
-8. Đối soát các lời gọi tool có side effect nếu output đã sử dụng dữ liệu sai.
-9. Chạy lại negative tests, kiểm tra cohort có thể bị ảnh hưởng và chỉ phục hồi dịch vụ khi đủ điều kiện.
-10. Theo dõi sau sửa bằng metric/alert về cross-scope reads và unauthorized attempts.
+1. Identify duplicated or mis-mapped `conversationId`/`sessionId` records via authorized audits.
+2. Classify messages/documents by **source event ID, owner, tenant, ACL, and timestamp**, not merely similar text.
+3. Quarantine records with uncertain ownership; **never guess and assign them to a tenant**.
+4. Remediate primary transcripts/memory per policy without accidentally wiping valid data.
+5. Rebuild summaries/active views from verified source records; never treat a tainted summary as truth.
+6. Reindex the Vector Store with correct metadata/namespaces; delete/tombstone wrong documents and block stale jobs.
+7. Invalidate caches, UI states, and materialized views holding tainted data.
+8. Audit side-effecting tool calls if outputs relied on leaked data.
+9. Re-run negative tests, check affected cohorts, and restore service only once criteria are met.
+10. Monitor post-fix with metrics/alerts for cross-scope reads and unauthorized attempts.
 
-### 19.2. Vì sao chỉ `clear(id)` chưa đủ?
+### 19.2. Why `clear(id)` Alone Is Not Enough
 
-- `ChatMemory` có thể không phải nơi rò rỉ ban đầu.
-- Vector Store và summary vẫn giữ dữ liệu.
-- App cache hoặc gateway còn response sai.
-- Background job đang chờ có thể viết lại document.
-- Không có nguồn audit thì việc clear có thể xóa luôn bằng chứng và dữ liệu đúng.
+- `ChatMemory` might not have been the original leak source.
+- Vector Stores and summaries still retain data.
+- Application caches or gateways may still hold bad responses.
+- Pending background jobs might rewrite documents.
+- Without an audit trail, clearing may destroy evidence alongside legitimate records.
 
-Cần sửa **hệ thống nguồn + các bản dẫn xuất + vòng đời quyền**, không làm một thao tác xóa đơn lẻ rồi tuyên bố hoàn tất.
+Fix the **system of record + derived projections + permission lifecycle**, rather than running one delete call and declaring victory.
 
-### 19.3. Khi nào coi incident đã được khắc phục?
+### 19.3. When Is the Incident Considered Resolved?
 
-Chỉ khi:
-- Đường đọc sai đã được chặn bằng authorization và scope ở mọi nguồn;
-- Dữ liệu sai trong các projection đã được xử lý;
-- Đã kiểm tra race/retry/invalidation;
-- Negative tests A/B và E2E pass;
-- Có bằng chứng/đánh giá tác động được lưu trong quy trình bảo mật;
-- Việc theo dõi sau triển khai không phát hiện hành vi cũ tái diễn trong phạm vi kiểm tra.
+Only when:
+- The bad read path is blocked by authorization and scoping across all sources;
+- Tainted records across projections are remediated;
+- Concurrency/retries/invalidation have been verified;
+- Negative A/B and E2E tests pass;
+- Evidence and impact assessment are recorded in the security process;
+- Post-deployment monitoring detects no recurrence within test coverage.
 
-Việc model từ chối nói ra một bí mật trong một lần chạy **không phải bằng chứng** dữ liệu đã bị loại khỏi prompt hoặc store.
+A model declining to reveal a secret in one run **is not proof** the data was removed from prompts or stores.
 
-## 20. Bài thực hành
+## 20. Hands-On Exercises
 
-### Bài A — Tìm lỗi ID dùng chung
+### Exercise A — Find the Shared ID Bug
 
-Khởi tạo `MessageWindowChatMemory` + `MessageChatMemoryAdvisor`. Tạo hai request cùng `"default"` rồi quan sát prompt của B có history của A. Thay bằng hai internal IDs độc lập và chạy `CrossUserMemoryIsolationTest`.
+Initialize `MessageWindowChatMemory` + `MessageChatMemoryAdvisor`. Send two requests sharing `"default"` and observe A's history appearing in B's prompt. Replace with two independent internal IDs and run `CrossUserMemoryIsolationTest`.
 
-**Tiêu chí đạt:** không còn message A trong repository/prompt của B; ID do backend tạo, không chỉ “random hơn”.
+**Pass criteria:** zero messages from A in B's repository or prompt; IDs are backend-generated, not merely “more random”.
 
-### Bài B — IDOR với owner check
+### Exercise B — IDOR With Ownership Check
 
-Dựng một bảng conversation gồm A/B. Cho user B yêu cầu hội thoại A. Test phải xác nhận service ném lỗi **trước khi đọc ChatMemory, Vector Store hoặc gọi model**. Thử cả endpoint đọc, xóa, stream và resume.
+Set up a conversation table containing A and B. Have user B request A's conversation. Tests must confirm the service throws **before reading ChatMemory, Vector Store, or calling the model**. Cover read, delete, stream, and resume endpoints.
 
-**Tiêu chí đạt:** không có side effect ngoài scope và không dùng fallback conversation.
+**Pass criteria:** no out-of-scope side effects and no fallback conversation.
 
-### Bài C — RAG đa tenant
+### Exercise C — Multi-Tenant RAG
 
-Index hai document cùng chủ đề nhưng marker khác nhau. Truy vấn không filter để thấy nguy cơ, sau đó dùng `FilterExpressionBuilder` với tenant/conversation đã xác minh. Thử metadata sai và ACL bị thu hồi.
+Index two documents on the same topic with different markers. Query without filters to see the exposure, then apply `FilterExpressionBuilder` with verified tenant/conversation values. Test wrong metadata and revoked ACLs.
 
-**Tiêu chí đạt:** query không thể trả document khác phạm vi, kể cả khi điểm similarity của A cao hơn.
+**Pass criteria:** queries never return out-of-scope documents, even when A scores higher on similarity.
 
-### Bài D — Tool không tin arguments để phân quyền
+### Exercise D — Tool Never Trusts Arguments for Authorization
 
-Tạo tool `getLearningProgress`. Để model gửi `userId=user-a` trong arguments, nhưng request đến từ user B. Tool phải chỉ dùng identity đã xác minh trong `ToolContext` và business service; nếu có object ID do model cung cấp, luôn xác minh quyền.
+Build tool `getLearningProgress`. Have the model send `userId=user-a` in arguments while the request comes from user B. The tool must rely solely on verified identity in `ToolContext` and the business service; for any model-supplied object ID, always verify permissions.
 
-**Tiêu chí đạt:** không có truy vấn hoặc kết quả nghiệp vụ của A trong prompt B.
+**Pass criteria:** zero queries or business results from A inside B's prompt.
 
-### Bài E — Cache và đồng thời
+### Exercise E — Caching and Concurrency
 
-Tạo cache key chỉ theo `question` để quan sát lỗi A/B (dùng dữ liệu giả). Sau đó sửa key bao gồm scope/ACL version hoặc tắt private caching. Viết test hai request đồng thời cho một custom Advisor có `lastDocuments` mutable, rồi chuyển sang biến cục bộ.
+Build a cache keyed only by `question` to observe A/B bleed-through (with synthetic data). Then update the key to include scope/ACL version or disable private caching. Write a concurrent two-request test for a custom Advisor holding mutable `lastDocuments`, then refactor to local variables.
 
-**Tiêu chí đạt:** không rò rỉ ngay cả khi threads xen kẽ.
+**Pass criteria:** zero leakage even under interleaved threads.
 
-### Bài F — SSE/WebSocket và đổi tài khoản
+### Exercise F — SSE/WebSocket and Account Switching
 
-Trên môi trường test, mở hai browser/client A/B, mỗi bên nhận một canary riêng. Cho A ngắt kết nối giữa stream, B kết nối lại, và thử logout/login cùng trình duyệt.
+In a test environment, open two browser/clients A and B, each expecting its own canary. Disconnect A mid-stream, reconnect B, and test logout/login in the same browser.
 
-**Tiêu chí đạt:** không có chunk A đến subscriber B; subscriptions cũ được giải phóng.
+**Pass criteria:** zero chunks from A reach subscriber B; old subscriptions are disposed.
 
-### Bài G — Xóa và đối soát
+### Exercise G — Deletion and Reconciliation
 
-Tạo job vector index chậm, sau đó yêu cầu xóa conversation. Cho job cũ chạy lại sau xóa và xác minh **không** có document bị hồi sinh. Kiểm tra cache và summary dẫn xuất.
+Create a slow vector-indexing job, then request conversation deletion. Let the old job finish after deletion and verify **no** documents are resurrected. Inspect derived caches and summaries.
 
-**Tiêu chí đạt:** delete/tombstone/epoch và cleanup xử lý được race, không chỉ clear window.
+**Pass criteria:** deletes/tombstones/epochs and cleanup handle the race, not just clearing the window.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Trong Spring AI 2.1, thiếu conversation ID có tự rơi về `"default"` không?** Không. Built-in Memory Advisors yêu cầu ID rõ ràng và báo lỗi nếu thiếu/null.
+**1. In Spring AI 2.1, does a missing conversation ID fall back to `"default"`?** No. Built-in Memory Advisors require an explicit ID and error when missing/null.
 
-**2. ID dạng UUID có đủ thay thế authorization không?** Không. Backend phải kiểm tra quyền sở hữu hoặc ACL cho từng conversation/document.
+**2. Is a UUID sufficient to replace authorization?** No. The backend must verify ownership or ACLs for each conversation/document.
 
-**3. ChatMemory A/B đã tách đúng nhưng B vẫn thấy dữ liệu A, điều tra đâu?** RAG/Vector Store, tools, cache, custom Advisors, summarizer, streaming và UI delivery.
+**3. ChatMemory separates A/B properly yet B still sees A's data—where to look?** RAG/Vector Store, tools, caches, custom Advisors, summarizers, streaming, and UI delivery.
 
-**4. `topK=3` có phải tenant filter không?** Không. Nó chỉ giới hạn số kết quả tương đồng.
+**4. Is `topK=3` a tenant filter?** No. It only limits the number of similarity hits.
 
-**5. Một `Document` có `tenantId=B` đã chứng minh nó thực sự thuộc B chưa?** Chưa. Phải xác minh provenance từ nguồn dữ liệu và ingestion.
+**5. Does a `Document` with `tenantId=B` prove it actually belongs to B?** No. Verify provenance from the data source and ingestion pipeline.
 
-**6. `ToolContext` có tự xác minh identity không?** Không. Nó chuyển dữ liệu backend cung cấp; tool/service vẫn phải áp authorization.
+**6. Does `ToolContext` verify identity on its own?** No. It carries backend-supplied data; tools/services must still enforce authorization.
 
-**7. `ConcurrentHashMap` làm shared `lastDocuments` an toàn cho từng user không?** Không, nếu key/scope không đúng hoặc dùng chung một giá trị.
+**7. Does `ConcurrentHashMap` make shared `lastDocuments` safe per user?** Not if keys/scopes are wrong or a single shared value is reused.
 
-**8. Vì sao test phải capture model `Prompt`?** Vì model có thể không nhắc dữ liệu lộ dù nó đã được đưa vào ngữ cảnh.
+**8. Why must tests capture the model `Prompt`?** Because the model may happen not to mention leaked data even though it entered context.
 
-**9. Khi người dùng yêu cầu xóa, chỉ `chatMemory.clear(id)` có đủ không?** Không. Cần xét Session, vector, summary, cache, outbox và dữ liệu dẫn xuất.
+**9. When a user requests deletion, is `chatMemory.clear(id)` alone sufficient?** No. Account for Sessions, vectors, summaries, caches, outboxes, and derived data.
 
-**10. Khi A/B cùng hỏi “Tôi đang học gì?”, có được cache chỉ theo câu hỏi không?** Không đối với câu trả lời dựa trên dữ liệu private; phải tách scope hoặc không cache.
+**10. When A and B both ask “What am I studying?”, can the answer be cached by question alone?** Not for responses backed by private data; scope the cache key or disable caching.
 
-**11. Có nên bật debug prompt logging toàn hệ thống lúc xảy ra sự cố không?** Không tùy tiện. Nó có thể sao chép thêm PII; cần kênh forensic có quyền và tối thiểu hóa dữ liệu.
+**11. Should system-wide debug prompt logging be enabled during an incident?** Never carelessly. It can copy PII further; use an authorized forensic channel with data minimization.
 
-**12. Một prompt chỉ chứa B đủ chứng minh WebSocket không rò rỉ không?** Chưa. Cần test chính đường phát response/recipient và frontend state.
+**12. Does a prompt containing only B prove WebSockets cannot leak?** No. Test response/recipient delivery paths and frontend state directly.
 
-## 21. Tài liệu tham khảo
+## 21. References
 
-- [Spring AI 2.1 — Chat Memory: conversation IDs, repository và Memory Advisors](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
-- [Spring AI 2.1 — Session Memory: event log và active view](https://docs.spring.io/spring-ai/reference/api/session.html)
-- [Spring AI 2.1 — Session ChatClient Integration và session ID context](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
-- [Spring AI 2.1 — Retrieval Augmented Generation: QuestionAnswerAdvisor và dynamic filters](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
-- [Spring AI 2.1 — Vector Databases, SearchRequest và metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
+- [Spring AI 2.1 — Chat Memory: conversation IDs, repositories, and Memory Advisors](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI 2.1 — Session Memory: event log and active view](https://docs.spring.io/spring-ai/reference/api/session.html)
+- [Spring AI 2.1 — Session ChatClient Integration and session ID context](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html)
+- [Spring AI 2.1 — Retrieval Augmented Generation: QuestionAnswerAdvisor and dynamic filters](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+- [Spring AI 2.1 — Vector Databases, SearchRequest, and metadata filters](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI 2.1 — Tool Calling / ToolContext](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 2.1 — Advisors API và per-request context](https://docs.spring.io/spring-ai/reference/api/advisors.html)
-- [Spring AI 2.1 — ToolCallingAdvisor và Memory ở trong/ngoài tool loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 2.1 — Session Compaction và summarizer](https://docs.spring.io/spring-ai/reference/api/session/compaction.html)
-- [Spring AI 2.1 — Observability và privacy của prompt/response](https://docs.spring.io/spring-ai/reference/observability/)
-- [Spring Security — Method Security và authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
+- [Spring AI 2.1 — Advisors API and per-request context](https://docs.spring.io/spring-ai/reference/api/advisors.html)
+- [Spring AI 2.1 — ToolCallingAdvisor and Memory inside/outside the tool loop](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
+- [Spring AI 2.1 — Session Compaction and summarizer](https://docs.spring.io/spring-ai/reference/api/session/compaction.html)
+- [Spring AI 2.1 — Observability and prompt/response privacy](https://docs.spring.io/spring-ai/reference/observability/)
+- [Spring Security — Method Security and authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html)
 - [OWASP — API1: Broken Object Level Authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/)
 - [OWASP — API Security Top 10 2023](https://owasp.org/API-Security/editions/2023/en/0x11-t10/)
 
-> **Ghi nhớ:** Khi **dữ liệu của người dùng khác xuất hiện trong câu trả lời**, hãy coi đó là một **sự cố bảo mật tiềm năng** cho đến khi xác minh được nguồn. `conversationId`/`sessionId` là **khóa phân vùng chứ không phải quyền truy cập**; mỗi đường ChatMemory, Session, Vector Store/RAG, tool, cache và streaming đều cần scope/ACL đúng. Hãy chẩn đoán bằng **prompt và nguồn đầu vào thực tế**, test với synthetic canary A/B, chặn truy cập trái quyền ở backend và đối soát dữ liệu dẫn xuất. Một câu system prompt “đừng tiết lộ dữ liệu” **không thay thế** các kiểm soát đó.
+> **Remember:** When **another user's data appears in an answer**, treat it as a **potential security incident** until the source is verified. `conversationId`/`sessionId` is a **partition key, not access permission**; every path across ChatMemory, Session, Vector Store/RAG, tools, caches, and streaming needs proper scope/ACLs. Diagnose using **actual prompts and input sources**, test with synthetic A/B canaries, enforce authorization at the backend, and reconcile derived data. A system prompt saying “do not leak data” **never replaces** those controls.

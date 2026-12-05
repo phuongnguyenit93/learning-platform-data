@@ -1,19 +1,19 @@
-# Mô tả tham số bằng @ToolParam
+# Describing Parameters with @ToolParam
 
-`@ToolParam` giúp mô tả ý nghĩa và tính bắt buộc của từng tham số trong một phương thức công cụ của Spring AI. Khi ứng dụng công bố phương thức được đánh dấu `@Tool`, Spring AI tạo định nghĩa công cụ cùng JSON Schema đầu vào để gửi cho mô hình. Mô hình dựa vào tên, kiểu dữ liệu và mô tả tham số để quyết định có gọi công cụ hay không và tạo dữ liệu đầu vào phù hợp.
+`@ToolParam` helps describe the meaning and requiredness of each parameter in a Spring AI tool method. When the application exposes a method annotated with `@Tool`, Spring AI generates the tool definition along with an input JSON Schema to send to the model. The model relies on the parameter names, data types, and descriptions to decide whether to call the tool and to generate appropriate input data.
 
-Mô tả tốt giúp mô hình hiểu tham số cần giá trị gì, theo định dạng nào và có thể bỏ qua trong trường hợp nào. Tuy nhiên, `@ToolParam` chỉ mô tả hợp đồng đầu vào cho quá trình tool calling. Ứng dụng vẫn phải kiểm tra dữ liệu, xác thực quyền và áp dụng quy tắc nghiệp vụ trước khi thực hiện thao tác.
+Good descriptions help the model understand what value a parameter expects, in what format, and under what conditions it can be omitted. However, `@ToolParam` only describes the input contract for tool calling. The application must still validate data, verify permissions, and apply business rules before executing the operation.
 
-## `@ToolParam` nằm ở đâu trong định nghĩa công cụ?
+## Where Does `@ToolParam` Fit in a Tool Definition?
 
-Spring AI dùng `@Tool` để đánh dấu một phương thức có thể được mô hình yêu cầu thực thi. `@ToolParam` được đặt trên từng tham số của phương thức đó. Hai annotation có vai trò khác nhau:
+Spring AI uses `@Tool` to mark a method that the model can request to execute. `@ToolParam` is placed on each parameter of that method. The two annotations have distinct roles:
 
-| Annotation | Phạm vi | Vai trò |
+| Annotation | Scope | Role |
 | --- | --- | --- |
-| `@Tool` | Phương thức | Đánh dấu phương thức là công cụ và mô tả mục đích tổng thể của công cụ. |
-| `@ToolParam` | Tham số phương thức | Mô tả ý nghĩa của một đầu vào và xác định đầu vào đó có bắt buộc hay không. |
+| `@Tool` | Method | Marks the method as a tool and describes the overall purpose of the tool. |
+| `@ToolParam` | Method parameter | Describes the meaning of an input and specifies whether that input is required. |
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -21,134 +21,134 @@ import org.springframework.ai.tool.annotation.ToolParam;
 
 public class ProductTools {
 
-    @Tool(description = "Tra cứu sản phẩm theo mã SKU")
+    @Tool(description = "Look up a product by SKU code")
     public String findProduct(
-            @ToolParam(description = "Mã SKU chính xác của sản phẩm cần tra cứu")
+            @ToolParam(description = "Exact SKU code of the product to look up")
             String sku) {
-        return "Thông tin sản phẩm: " + sku;
+        return "Product info: " + sku;
     }
 }
 ```
 
-Trong ví dụ, mô tả ở `@Tool` trả lời câu hỏi “công cụ này làm gì?”, còn mô tả ở `@ToolParam` trả lời câu hỏi “tham số `sku` phải chứa giá trị nào?”. Nếu chỉ mô tả công cụ là “tra cứu sản phẩm” mà không giải thích `sku`, mô hình có thể nhầm mã SKU với tên sản phẩm, tên danh mục hoặc từ khóa tìm kiếm.
+In this example, the description on `@Tool` answers "what does this tool do?", while the description on `@ToolParam` answers "what value must the `sku` parameter contain?". If the tool were only described as "look up a product" without explaining `sku`, the model might confuse the SKU code with a product name, category name, or search keyword.
 
-## Các thuộc tính của `@ToolParam`
+## Attributes of `@ToolParam`
 
-`@ToolParam` cung cấp hai thông tin chính:
+`@ToolParam` provides two primary pieces of information:
 
-- `description`: mô tả ý nghĩa của tham số để mô hình hiểu cách tạo giá trị đầu vào.
-- `required`: cho biết tham số có bắt buộc trong schema đầu vào hay không. Mặc định là `true`.
+- `description`: describes the parameter's meaning so the model understands how to generate the input value.
+- `required`: indicates whether the parameter is required in the input schema. The default is `true`.
 
-Ví dụ một tham số bắt buộc và một tham số tùy chọn:
+Example with one required parameter and one optional parameter:
 
 ```java
-@Tool(description = "Tìm kiếm sản phẩm trong danh mục")
+@Tool(description = "Search for products in the catalog")
 public String searchProducts(
-        @ToolParam(description = "Từ khóa tên hoặc mã sản phẩm cần tìm")
+        @ToolParam(description = "Product name or product code keyword to search for")
         String query,
         @ToolParam(
-                description = "Số kết quả tối đa cần trả về, từ 1 đến 20; mặc định 10 nếu bỏ qua",
+                description = "Maximum number of results to return, from 1 to 20; defaults to 10 if omitted",
                 required = false)
         Integer limit) {
 
     int effectiveLimit = limit == null ? 10 : limit;
     if (effectiveLimit < 1 || effectiveLimit > 20) {
-        throw new IllegalArgumentException("limit phải nằm trong khoảng 1 đến 20");
+        throw new IllegalArgumentException("limit must be between 1 and 20");
     }
 
-    return "Tìm kiếm với từ khóa " + query + ", giới hạn " + effectiveLimit;
+    return "Searching with keyword " + query + ", limit " + effectiveLimit;
 }
 ```
 
-`query` là bắt buộc vì `required` mặc định là `true`. `limit` là tùy chọn vì được khai báo `required = false`. Trong ví dụ, `Integer` được dùng thay cho `int` để biểu diễn trường hợp tham số không được cung cấp bằng giá trị `null`.
+`query` is required because `required` defaults to `true`. `limit` is optional because it is declared with `required = false`. In the example, `Integer` is used instead of `int` to represent an omitted parameter as `null`.
 
-### Tham số bắt buộc
+### Required Parameters
 
-Khi một tham số phải có mặt trong yêu cầu gọi công cụ, hãy giữ `required = true` hoặc bỏ thuộc tính này vì đó là giá trị mặc định:
+When a parameter must be present in a tool call request, keep `required = true` or omit this attribute since that is the default:
 
 ```java
-@ToolParam(description = "Mã đơn hàng cần tra cứu") String orderId
+@ToolParam(description = "Order ID to look up") String orderId
 ```
 
-Mô tả nên nói rõ định dạng hoặc phạm vi giá trị nếu có nhiều loại mã định danh. Ví dụ, “mã đơn hàng do hệ thống bán hàng cấp, có dạng ORD-...” hữu ích hơn “mã đơn hàng”.
+The description should clarify the format or value range if multiple identifier types exist. For example, "order ID issued by the sales system, formatted as ORD-..." is more helpful than "order ID".
 
-### Tham số tùy chọn
+### Optional Parameters
 
-Khi mô hình có thể bỏ qua một tham số, khai báo `required = false`:
+When the model can omit a parameter, declare `required = false`:
 
 ```java
 @ToolParam(
-    description = "Mã kho cần tra cứu; nếu bỏ qua, hệ thống dùng kho mặc định của người dùng",
+    description = "Warehouse code to query; if omitted, the system uses the user's default warehouse",
     required = false)
 String warehouseCode
 ```
 
-Tính tùy chọn trong schema không tự tạo giá trị mặc định cho Java. Phương thức phải quyết định cách xử lý khi giá trị không được cung cấp. Với kiểu tham chiếu như `String`, `Integer` hoặc `LocalDate`, ứng dụng có thể nhận `null`; với kiểu nguyên thủy như `int` hoặc `boolean`, không thể biểu diễn `null`, vì vậy nên dùng kiểu wrapper nếu cần phân biệt “không được cung cấp” với giá trị `0` hoặc `false`.
+Optionality in the schema does not automatically assign a Java default value. The method must decide how to handle an absent value. With reference types like `String`, `Integer`, or `LocalDate`, the application can receive `null`; with primitive types like `int` or `boolean`, `null` cannot be represented, so wrapper types should be used if you need to distinguish "not provided" from `0` or `false`.
 
-`required = false` cũng không có nghĩa tham số được phép chứa mọi giá trị. Nếu người dùng hoặc mô hình cung cấp một giá trị, ứng dụng vẫn phải kiểm tra giá trị đó theo quy tắc nghiệp vụ.
+`required = false` also does not mean the parameter can contain arbitrary values. If the user or model supplies a value, the application must still validate that value against business rules.
 
-## Viết mô tả tham số rõ ràng
+## Writing Clear Parameter Descriptions
 
-Mô hình chỉ nhìn thấy thông tin được đưa vào định nghĩa công cụ và ngữ cảnh hội thoại. Một mô tả tốt cần đủ cụ thể để phân biệt tham số với các khái niệm gần giống nhau.
+The model only sees information included in the tool definition and conversation context. A good description must be specific enough to distinguish the parameter from similar concepts.
 
-Nên làm rõ các khía cạnh sau khi chúng có ý nghĩa với nghiệp vụ:
+Clarify the following aspects whenever they are meaningful to the domain:
 
-1. **Ý nghĩa:** tham số đại diện cho mã định danh, tên, từ khóa, số lượng hay một mốc thời gian?
-2. **Định dạng:** chuỗi có tiền tố nào, ngày theo định dạng nào, số tiền dùng đơn vị gì?
-3. **Phạm vi:** giá trị hợp lệ có giới hạn, tập lựa chọn hoặc quy tắc nào?
-4. **Ngữ cảnh:** giá trị áp dụng cho người dùng, kho, tenant, múi giờ hoặc loại tài nguyên nào?
-5. **Tính tùy chọn:** nếu bỏ qua, hệ thống dùng mặc định nào hoặc áp dụng hành vi nào?
+1. **Meaning:** does the parameter represent an identifier, name, keyword, quantity, or point in time?
+2. **Format:** does the string have a prefix, what date format is expected, and what currency unit is used for amounts?
+3. **Range:** are there bounds, a discrete set of choices, or specific rules for valid values?
+4. **Context:** which user, warehouse, tenant, time zone, or resource type does the value apply to?
+5. **Optionality:** if omitted, what default does the system use or what behavior applies?
 
-Ví dụ so sánh:
+Comparison examples:
 
-| Mô tả yếu | Mô tả rõ hơn |
+| Weak Description | Clearer Description |
 | --- | --- |
-| `Mã` | `Mã SKU chính xác của sản phẩm, ví dụ SKU-100; không phải tên sản phẩm.` |
-| `Ngày bắt đầu` | `Ngày bắt đầu lọc dữ liệu, theo định dạng YYYY-MM-DD và tính theo múi giờ của cửa hàng.` |
-| `Số lượng` | `Số sản phẩm cần lấy, là số nguyên từ 1 đến 50.` |
-| `Trạng thái` | `Trạng thái đơn hàng cần lọc: PENDING, CONFIRMED hoặc CANCELLED.` |
-| `Từ khóa` | `Cụm từ dùng để tìm trong tên sản phẩm hoặc mô tả; không nhập mã SKU ở tham số này.` |
+| `Code` | `Exact product SKU code, e.g., SKU-100; not the product name.` |
+| `Start date` | `Start date for filtering data, in YYYY-MM-DD format and interpreted in the store's time zone.` |
+| `Quantity` | `Number of products to retrieve, an integer from 1 to 50.` |
+| `Status` | `Order status to filter by: PENDING, CONFIRMED, or CANCELLED.` |
+| `Keyword` | `Phrase used to search in product names or descriptions; do not enter a SKU code in this parameter.` |
 
-Mô tả nên ngắn, trực tiếp và tập trung vào một tham số. Không nên chép toàn bộ quy trình nghiệp vụ, chính sách bảo mật hoặc hướng dẫn hội thoại vào mọi `description`. Phần mô tả công cụ nên giải thích mục đích chung; mô tả tham số nên giải thích dữ liệu cụ thể.
+Descriptions should be brief, direct, and focused on a single parameter. Do not copy entire business workflows, security policies, or conversational instructions into every `description`. The tool description should explain the general purpose; parameter descriptions should explain specific inputs.
 
-### Nêu định dạng, đơn vị và múi giờ
+### Specifying Formats, Units, and Time Zones
 
-Các giá trị như ngày, thời gian, tiền tệ và khoảng đo rất dễ bị hiểu sai nếu thiếu ngữ cảnh. Hãy nêu rõ định dạng và đơn vị:
+Values such as dates, times, currencies, and measurements are easily misinterpreted without context. State formats and units explicitly:
 
 ```java
-@Tool(description = "Tìm các lịch hẹn trong một khoảng thời gian")
+@Tool(description = "Find appointments within a date range")
 public String findAppointments(
-        @ToolParam(description = "Ngày bắt đầu, định dạng ISO YYYY-MM-DD")
+        @ToolParam(description = "Start date, ISO format YYYY-MM-DD")
         LocalDate fromDate,
-        @ToolParam(description = "Ngày kết thúc, định dạng ISO YYYY-MM-DD; phải bằng hoặc sau ngày bắt đầu")
+        @ToolParam(description = "End date, ISO format YYYY-MM-DD; must be on or after the start date")
         LocalDate toDate,
-        @ToolParam(description = "Múi giờ IANA dùng để diễn giải ngày, ví dụ Asia/Ho_Chi_Minh")
+        @ToolParam(description = "IANA time zone used to interpret dates, e.g., Asia/Ho_Chi_Minh")
         String timeZone) {
 
     if (toDate.isBefore(fromDate)) {
-        throw new IllegalArgumentException("Ngày kết thúc phải bằng hoặc sau ngày bắt đầu");
+        throw new IllegalArgumentException("End date must be on or after start date");
     }
-    return "Tra cứu lịch hẹn";
+    return "Look up appointments";
 }
 ```
 
-Kiểu Java và schema được tạo cần tương thích với khả năng chuyển đổi của phiên bản Spring AI và provider đang dùng. Với dữ liệu thời gian, hãy kiểm tra cả định dạng mà mô hình gửi và cách ứng dụng chuyển đổi trước khi gọi service.
+The Java types and generated schema must be compatible with the conversion capabilities of the Spring AI version and provider in use. For temporal data, verify both the format the model sends and how the application converts it before calling the service.
 
-### Mô tả giới hạn và tập giá trị
+### Describing Limits and Allowed Value Sets
 
-Nếu tham số chỉ nhận một số lựa chọn, mô tả rõ tập giá trị và ý nghĩa của từng giá trị. Ví dụ:
+If a parameter only accepts a fixed set of choices, clearly describe the allowed values and what each means. For example:
 
 ```java
 @ToolParam(
-    description = "Thứ tự sắp xếp kết quả: PRICE_ASC (giá tăng dần), PRICE_DESC (giá giảm dần), NAME_ASC (tên A-Z)")
+    description = "Result sort order: PRICE_ASC (price ascending), PRICE_DESC (price descending), NAME_ASC (name A-Z)")
 String sortBy
 ```
 
-Nếu dùng `enum` trong Java, kiểu dữ liệu này có thể giúp thể hiện tập lựa chọn hữu hạn trong schema được sinh ra. Dù dùng `enum` hay `String`, ứng dụng vẫn cần xử lý trường hợp dữ liệu không thể chuyển đổi hoặc giá trị không được chấp nhận. Không nên chỉ dựa vào mô tả ngôn ngữ tự nhiên để giới hạn dữ liệu.
+Using a Java `enum` can help represent a finite set of choices in the generated schema. Whether using an `enum` or a `String`, the application still needs to handle unconvertible data or disallowed values. Do not rely solely on natural-language descriptions to constrain data.
 
-## Schema đầu vào được hình thành như thế nào?
+## How Is the Input Schema Formed?
 
-Spring AI sử dụng chữ ký phương thức, kiểu Java và metadata annotation để tạo schema đầu vào cho công cụ. Schema mô tả cấu trúc dữ liệu mà mô hình cần gửi khi gọi công cụ. Với ví dụ tìm kiếm ở trên, schema có thể được hình dung đơn giản như sau:
+Spring AI uses the method signature, Java types, and annotation metadata to generate the input schema for the tool. The schema describes the data structure the model must send when calling the tool. For the search example above, the schema can be visualized conceptually as follows:
 
 ```json
 {
@@ -156,26 +156,26 @@ Spring AI sử dụng chữ ký phương thức, kiểu Java và metadata annota
   "properties": {
     "query": {
       "type": "string",
-      "description": "Từ khóa tên hoặc mã sản phẩm cần tìm"
+      "description": "Product name or product code keyword to search for"
     },
     "limit": {
       "type": "integer",
-      "description": "Số kết quả tối đa cần trả về, từ 1 đến 20; mặc định 10 nếu bỏ qua"
+      "description": "Maximum number of results to return, from 1 to 20; defaults to 10 if omitted"
     }
   },
   "required": ["query"]
 }
 ```
 
-Đây là minh họa khái niệm về cấu trúc schema, không phải cam kết rằng mọi provider sẽ nhận đúng chuỗi schema giống hệt. Integration có thể chuẩn hóa hoặc chuyển đổi schema theo API của nhà cung cấp. Điểm quan trọng là `query` được đánh dấu bắt buộc, `limit` có thể vắng mặt, và mô tả từng thuộc tính đi cùng định nghĩa công cụ.
+This is a conceptual illustration of the schema structure, not a guarantee that every provider receives the exact same schema string. Integrations may normalize or transform the schema according to the provider's API. The key points are that `query` is marked required, `limit` may be omitted, and each property's description travels with the tool definition.
 
-Mô hình dùng schema để tạo tool call. Sau đó Spring AI chuyển dữ liệu đầu vào sang kiểu tham số của phương thức và gọi callback. Schema hỗ trợ mô hình tạo dữ liệu đúng hình dạng; nó không thay thế xác thực ở runtime. Ví dụ, mô tả `limit` từ 1 đến 20 không đảm bảo mọi phản hồi đều nằm trong khoảng đó.
+The model uses the schema to generate a tool call. Spring AI then converts the input data to the method's parameter types and invokes the callback. The schema helps the model produce well-shaped data; it does not replace runtime validation. For example, describing `limit` as 1 to 20 does not guarantee every response stays within that range.
 
-## Tên tham số và metadata biên dịch Java
+## Parameter Names and Java Compilation Metadata
 
-Tên tham số trong chữ ký phương thức cũng góp phần làm rõ schema. Hãy đặt tên có nghĩa như `orderId`, `fromDate`, `warehouseCode` thay vì `a`, `value` hoặc `param1`.
+Parameter names in the method signature also help clarify the schema. Use meaningful names like `orderId`, `fromDate`, and `warehouseCode` instead of `a`, `value`, or `param1`.
 
-Để framework có thể đọc tên tham số từ reflection một cách đáng tin cậy, dự án Java nên giữ metadata tên tham số khi biên dịch bằng tùy chọn `-parameters`. Với Maven Compiler Plugin, có thể cấu hình:
+For the framework to reliably read parameter names via reflection, the Java project should retain parameter name metadata during compilation using the `-parameters` flag. With Maven Compiler Plugin, you can configure:
 
 ```xml
 <plugin>
@@ -187,7 +187,7 @@ Tên tham số trong chữ ký phương thức cũng góp phần làm rõ schema
 </plugin>
 ```
 
-Với Gradle:
+With Gradle:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -195,119 +195,119 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Sau khi thay đổi cấu hình biên dịch, cần build lại lớp chứa phương thức công cụ. Hãy kiểm tra schema thực tế hoặc kiểm thử callback để xác nhận tên thuộc tính được tạo đúng như mong muốn.
+After changing the compiler configuration, rebuild the class containing the tool method. Inspect the actual generated schema or test the callback to confirm property names are generated as expected.
 
-## Thiết kế chữ ký phương thức dễ gọi
+## Designing Easy-to-Call Method Signatures
 
-Một công cụ tốt thường có số lượng tham số vừa đủ, kiểu dữ liệu rõ ràng và trách nhiệm tập trung. Nếu một phương thức nhận quá nhiều chuỗi không phân biệt được, mô hình dễ truyền nhầm giá trị.
+A good tool typically has a moderate number of parameters, clear data types, and a focused responsibility. If a method takes too many indistinguishable strings, the model can easily pass values in the wrong positions.
 
-Ví dụ một phương thức có nhiều tham số nhưng mô tả mơ hồ:
+Example of a method with multiple parameters but vague descriptions:
 
 ```java
-@Tool(description = "Tìm kiếm dữ liệu")
+@Tool(description = "Search data")
 public String search(String value, String type, String code, String option) {
-    // Logic tìm kiếm
+    // Search logic
     return "...";
 }
 ```
 
-Có thể làm rõ mục đích và đầu vào:
+Its purpose and inputs can be clarified:
 
 ```java
-@Tool(description = "Tra cứu đơn hàng theo mã đơn và bộ lọc trạng thái tùy chọn")
+@Tool(description = "Look up orders by order ID and optional status filter")
 public String findOrders(
-        @ToolParam(description = "Mã đơn hàng chính xác, ví dụ ORD-2026-001")
+        @ToolParam(description = "Exact order ID, e.g., ORD-2026-001")
         String orderId,
-        @ToolParam(description = "Trạng thái cần lọc: PENDING, CONFIRMED hoặc CANCELLED; bỏ qua để lấy mọi trạng thái", required = false)
+        @ToolParam(description = "Status to filter by: PENDING, CONFIRMED, or CANCELLED; omit to include all statuses", required = false)
         String status) {
-    // Kiểm tra dữ liệu rồi gọi service nghiệp vụ
+    // Validate inputs then call the business service
     return "...";
 }
 ```
 
-Nếu đầu vào là một nhóm dữ liệu có cấu trúc và có quan hệ với nhau, có thể cân nhắc một kiểu DTO riêng thay vì tạo danh sách dài các tham số rời rạc. Khi dùng DTO hoặc kiểu lồng nhau, cần kiểm tra schema mà phiên bản Spring AI thực tế sinh ra, đặc biệt với trường tùy chọn, collection, enum và kiểu ngày giờ.
+If the input is a structured group of related fields, consider a dedicated DTO type instead of creating a long list of discrete parameters. When using DTOs or nested types, inspect the actual schema generated by your Spring AI version, especially for optional fields, collections, enums, and date/time types.
 
-## Kết hợp `@ToolParam` với `ToolContext`
+## Combining `@ToolParam` with `ToolContext`
 
-Không phải dữ liệu mà phương thức công cụ nhận được đều nên do mô hình tạo ra. `ToolContext` dành cho ngữ cảnh do ứng dụng cung cấp, chẳng hạn principal đã xác thực, tenant hiện tại hoặc trace ID. Đây là dữ liệu tin cậy từ luồng ứng dụng và không phải tham số người dùng cần điền trong JSON tool call.
+Not all data received by a tool method should be generated by the model. `ToolContext` is meant for application-supplied context, such as the authenticated principal, current tenant, or trace ID. This is trusted data from the application flow and not a parameter the user or model should fill in within the JSON tool call.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
-@Tool(description = "Tra cứu các đơn hàng của người dùng hiện tại")
+@Tool(description = "Look up orders belonging to the current user")
 public String findMyOrders(
-        @ToolParam(description = "Trạng thái đơn hàng cần lọc; bỏ qua để lấy mọi trạng thái", required = false)
+        @ToolParam(description = "Order status to filter by; omit to include all statuses", required = false)
         String status,
         ToolContext toolContext) {
 
     String userId = (String) toolContext.getContext().get("userId");
-    // Xác minh ngữ cảnh và gọi service theo userId đã được ứng dụng xác thực
-    return "Các đơn hàng của người dùng hiện tại";
+    // Verify context and call the service using the application-authenticated userId
+    return "Current user's orders";
 }
 ```
 
-`ToolContext` là tham số đặc biệt được Spring AI cung cấp cho callback và không nên mô tả như đầu vào do mô hình lựa chọn. Trong khi đó, `status` là dữ liệu mô hình có thể đề xuất nên dùng `@ToolParam`. Service vẫn cần xác thực ngữ cảnh và kiểm tra quyền truy cập; không coi sự hiện diện của `userId` trong context là bằng chứng tự thân nếu ứng dụng chưa xác thực nguồn gốc của nó.
+`ToolContext` is a special parameter supplied by Spring AI to the callback and should not be described as a model-selected input. Meanwhile, `status` is data the model can propose, so it uses `@ToolParam`. The service still needs to validate the context and check access permissions; do not treat the mere presence of `userId` in the context as self-proving if the application has not verified its origin.
 
-## Xác thực dữ liệu sau khi nhận tool call
+## Validating Data After Receiving a Tool Call
 
-Mô hình có thể tạo JSON hợp lệ về cú pháp nhưng sai về nghiệp vụ. Vì vậy, phương thức công cụ hoặc service phía sau phải kiểm tra đầu vào trước khi thực hiện hành động.
+The model can produce syntactically valid JSON that is invalid in business terms. Therefore, the tool method or backing service must validate inputs before performing an action.
 
-- Kiểm tra chuỗi rỗng, khoảng trắng, độ dài tối đa và định dạng mã định danh.
-- Kiểm tra số nằm trong giới hạn, ngày hợp lệ và ngày bắt đầu không sau ngày kết thúc.
-- Kiểm tra enum hoặc tập giá trị được phép trước khi chuyển thành truy vấn hay lệnh nghiệp vụ.
-- Kiểm tra tài nguyên có tồn tại và thuộc phạm vi người dùng/tenant được phép truy cập.
-- Với thao tác ghi, kiểm tra trạng thái hiện tại, quyền, xác nhận và tính idempotent theo yêu cầu nghiệp vụ.
+- Check for empty strings, whitespace, maximum length, and identifier format.
+- Check that numbers fall within bounds, dates are valid, and the start date is not after the end date.
+- Check enums or allowed value sets before translating into a query or business command.
+- Check that the resource exists and falls within the scope accessible to the user or tenant.
+- For write operations, check current state, permissions, confirmation, and idempotency as required by business rules.
 
-Ví dụ kiểm tra thủ công:
+Manual validation example:
 
 ```java
 private void validateSku(String sku) {
     if (sku == null || sku.isBlank()) {
-        throw new IllegalArgumentException("SKU không được để trống");
+        throw new IllegalArgumentException("SKU must not be blank");
     }
     if (!sku.matches("SKU-[A-Z0-9-]{3,30}")) {
-        throw new IllegalArgumentException("SKU không đúng định dạng");
+        throw new IllegalArgumentException("SKU format is invalid");
     }
 }
 ```
 
-Có thể dùng Bean Validation hoặc cơ chế kiểm tra miền hiện có của dự án. Dù chọn cách nào, việc kiểm tra phải diễn ra ở phía ứng dụng và service. Không nên tin rằng mô hình sẽ luôn tuân thủ mô tả hoặc schema.
+You can use Bean Validation or the project's existing domain validation mechanisms. Whichever approach you choose, validation must occur on the application and service side. Never assume the model will always obey descriptions or schemas.
 
-## Những lỗi thường gặp khi mô tả tham số
+## Common Mistakes When Describing Parameters
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách cải thiện |
+| Symptom | Common Cause | How to Improve |
 | --- | --- | --- |
-| Mô hình truyền tên sản phẩm vào tham số mã SKU | Mô tả không phân biệt mã định danh và tên hiển thị | Nêu rõ ý nghĩa, ví dụ và dữ liệu không thuộc tham số. |
-| Mô hình bỏ qua tham số cần thiết | Tham số bị đánh dấu `required = false` hoặc mô tả không giải thích vì sao cần | Đặt `required = true` và mô tả mục đích cụ thể. |
-| Tham số tùy chọn gây lỗi null | Mã xử lý giả định tham số luôn có giá trị | Dùng kiểu tham chiếu, xử lý `null` và xác định giá trị mặc định ở ứng dụng. |
-| Ngày bị hiểu sai | Không nêu định dạng hoặc múi giờ | Ghi định dạng ngày/giờ và quy tắc múi giờ trong mô tả. |
-| Giá trị vượt giới hạn | Chỉ ghi giới hạn trong description mà không kiểm tra runtime | Kiểm tra phạm vi trong callback hoặc service. |
-| Schema có tên thuộc tính khó hiểu | Tên biến chung chung hoặc thiếu metadata tên tham số | Đặt tên rõ nghĩa và bật tùy chọn biên dịch `-parameters`. |
-| Mô hình chọn nhầm công cụ | Mô tả công cụ và mô tả tham số trùng lặp hoặc quá chung | Phân biệt mục đích từng công cụ và trách nhiệm của từng tham số. |
+| Model passes a product name into a SKU code parameter | Description fails to distinguish identifier from display name | Clearly state meaning, an example, and what does not belong in the parameter. |
+| Model omits a needed parameter | Parameter is marked `required = false` or description fails to explain why it is needed | Set `required = true` and describe its specific purpose. |
+| Optional parameter causes a null error | Code assumes the parameter always has a value | Use reference types, handle `null`, and define default values in the application. |
+| Dates are misinterpreted | Format or time zone is not specified | State date/time format and time zone rules in the description. |
+| Out-of-bounds values | Limits are only written in the description without runtime checks | Validate ranges in the callback or service. |
+| Schema has unclear property names | Generic variable names or missing parameter name metadata | Use meaningful names and enable the `-parameters` compiler flag. |
+| Model selects the wrong tool | Tool and parameter descriptions overlap or are overly generic | Differentiate each tool's purpose and each parameter's responsibility. |
 
-Khi điều tra lỗi, nên xem xét cả ba lớp: mô tả và schema được gửi cho mô hình, JSON mà mô hình trả về, và bước chuyển đổi/kiểm tra dữ liệu trong ứng dụng. Cách này giúp xác định lỗi nằm ở lựa chọn công cụ, cách tạo tham số hay logic thực thi.
+When investigating issues, inspect all three layers: the description and schema sent to the model, the JSON returned by the model, and the conversion/validation step in the application. This helps pinpoint whether the bug lies in tool selection, argument generation, or execution logic.
 
-## Kiểm thử định nghĩa tham số và callback
+## Testing Parameter Definitions and Callbacks
 
-Kiểm thử nên xác nhận cả metadata lẫn hành vi thực thi:
+Tests should verify both metadata and execution behavior:
 
-1. **Kiểm tra metadata:** xác nhận tên tham số, kiểu dữ liệu, description và danh sách trường bắt buộc trong schema được tạo ra.
-2. **Kiểm tra tham số bắt buộc:** thử thiếu tham số bắt buộc hoặc truyền giá trị rỗng; xác nhận yêu cầu bị từ chối phù hợp.
-3. **Kiểm tra tham số tùy chọn:** thử bỏ qua tham số, truyền `null` nếu luồng chuyển đổi cho phép, và truyền giá trị hợp lệ; xác nhận mặc định do ứng dụng áp dụng đúng.
-4. **Kiểm tra biên:** thử số âm, số vượt giới hạn, chuỗi quá dài, ngày không hợp lệ và enum không được hỗ trợ.
-5. **Kiểm tra quyền:** thử mã tài nguyên của người dùng khác hoặc tenant khác; xác nhận service từ chối truy cập.
-6. **Kiểm tra tích hợp:** dùng model giả hoặc phản hồi tool call kiểm soát được để xác nhận JSON đầu vào được ánh xạ đúng đến tham số phương thức.
+1. **Metadata checks:** verify parameter names, data types, descriptions, and required field lists in the generated schema.
+2. **Required parameter checks:** test missing required parameters or passing blank values; confirm the request is appropriately rejected.
+3. **Optional parameter checks:** test omitting the parameter, passing `null` if the conversion pipeline allows it, and passing valid values; confirm application defaults are applied properly.
+4. **Boundary checks:** test negative numbers, out-of-range numbers, overly long strings, invalid dates, and unsupported enum values.
+5. **Permission checks:** test resource IDs belonging to another user or tenant; confirm the service denies access.
+6. **Integration checks:** use a mock model or controlled tool call responses to verify input JSON maps properly to method parameters.
 
-Không nên chỉ dựa vào một lần gọi mô hình thật để kết luận annotation hoạt động đúng. Kiểm thử schema và callback trực tiếp giúp kết quả ổn định, ít phụ thuộc vào cách diễn đạt ngẫu nhiên của mô hình. Sau đó có thể chạy thêm kiểm thử tích hợp với model thật để đánh giá chất lượng mô tả.
+Do not rely solely on a single real-model call to conclude annotations work properly. Testing schemas and callbacks directly yields stable results that do not depend on a model's stochastic phrasing. You can then run additional integration tests against a real model to evaluate description quality.
 
-## Nguyên tắc ghi nhớ
+## Principles to Remember
 
-- Dùng `@Tool` để mô tả mục đích tổng thể của phương thức công cụ.
-- Dùng `@ToolParam(description = ...)` để giải thích chính xác từng đầu vào.
-- Giữ `required = true` cho dữ liệu bắt buộc; dùng `required = false` cho dữ liệu có thể bỏ qua.
-- Với tham số tùy chọn, xử lý trường hợp không có giá trị trong mã ứng dụng; annotation không tự đặt giá trị mặc định.
-- Đặt tên biến rõ nghĩa, nêu định dạng/đơn vị/phạm vi khi cần và kiểm tra schema được sinh ra.
-- Dùng `ToolContext` cho ngữ cảnh do ứng dụng cung cấp, không biến danh tính và quyền truy cập thành tham số do mô hình tự chọn.
-- Luôn xác thực đầu vào và quyền ở phía ứng dụng trước khi gọi service hoặc thực hiện tác động phụ.
+- Use `@Tool` to describe the overall purpose of the tool method.
+- Use `@ToolParam(description = ...)` to explain each input precisely.
+- Keep `required = true` for mandatory data; use `required = false` for skippable data.
+- For optional parameters, handle missing values in application code; the annotation does not automatically set default values.
+- Choose meaningful variable names, state format/unit/range when necessary, and inspect the generated schema.
+- Use `ToolContext` for application-supplied context rather than turning identity and permissions into model-chosen parameters.
+- Always validate inputs and permissions on the application side before calling services or triggering side effects.
 
-`@ToolParam` làm cho hợp đồng đầu vào dễ hiểu hơn đối với mô hình và người phát triển. Khi mô tả rõ ràng, schema phù hợp và kiểm tra runtime đầy đủ, công cụ sẽ dễ được gọi đúng, dễ kiểm thử và an toàn hơn khi kết nối với dịch vụ nghiệp vụ.
+`@ToolParam` makes the input contract easier to understand for both the model and developers. With clear descriptions, an accurate schema, and thorough runtime checks, tools become easier to call reliably, easier to test, and safer when connected to business services.

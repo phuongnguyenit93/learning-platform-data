@@ -1,44 +1,44 @@
-# Xác minh ack hoặc transaction của message trong Spring Modulith
+# Verifying Message Acknowledgments or Transactions in Spring Modulith
 
-## 1. Vì sao một message được nhận chưa có nghĩa đã xử lý thành công?
+## 1. Why Does Receiving a Message Not Mean Processing Succeeded?
 
-Trong ứng dụng Spring Modulith, module `ordering` xác nhận đơn và phát `OrderPlaced`. Một adapter đưa sự kiện ra Kafka, listener của module `payment` nhận message và ghi `PaymentRequest`. Bài test chỉ thấy listener được gọi vẫn có thể bỏ sót một lỗi nghiêm trọng: **tiến độ tiêu thụ đã được ghi nhận nhưng tác động nghiệp vụ chưa commit**.
+In a Spring Modulith application, the `ordering` module confirms an order and emits `OrderPlaced`. An adapter publishes the event to Kafka, and the `payment` module's listener receives the message and writes `PaymentRequest`. A test that merely sees the listener invoked can still miss a critical bug: **consumption progress was acknowledged while the business effect never committed**.
 
-Xét hai trường hợp:
+Consider two scenarios:
 
-- Consumer xác nhận tiến độ trước, database thất bại sau: message có thể **không được xử lý lại** dù chưa tạo yêu cầu thanh toán.
-- Database commit trước, tiến độ tiêu thụ chưa kịp xác nhận thì process crash: message có thể **được giao lại**, nên consumer phải an toàn khi xử lý trùng.
+- The consumer acknowledges progress first, and the database fails afterward: the message may **never be reprocessed** even though no payment request was created.
+- The database commits first, and the process crashes before consumption progress is acknowledged: the message may **be redelivered**, so the consumer must handle duplicates safely.
 
-Vì thế, chủ đề **“Xác minh ack hoặc transaction của message”** không chỉ là gọi một phương thức `acknowledge()`. Cần xác định **ack của ai**, **transaction nào**, **mốc hoàn tất nào được quan sát**, và **điều gì sẽ xảy ra nếu crash giữa hai mốc**.
+Therefore, **“verifying message acknowledgments or transactions”** is not merely calling an `acknowledge()` method. You must specify **whose ack**, **which transaction**, **which completion milestone is observed**, and **what happens on a crash between two milestones**.
 
-Bài thuộc chương **Messaging testing** của học phần `SPRING_MODULITH_VERIFICATION_TESTING`. Phạm vi học phần là kiểm chứng ranh giới kiến trúc bằng `ApplicationModules.verify()` và quy tắc phụ thuộc, thực hành `@ApplicationModuleTest`, kiểm thử event, database và tích hợp, kết hợp quality gate trong CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Messaging testing** chapter of the `SPRING_MODULITH_VERIFICATION_TESTING` course. The course scope covers verifying architectural boundaries via `ApplicationModules.verify()` and dependency rules, practicing `@ApplicationModuleTest`, testing events, databases, and integrations, combined with CI quality gates to prevent invalid dependencies and regressions.
 
-Kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân biệt **producer acknowledgment**, **consumer offset commit/ack**, **business transaction** và **Kafka transaction**.
-2. Đọc cấu hình ack mode của Spring Kafka mà không nhầm `MANUAL_IMMEDIATE` với bảo đảm exactly-once.
-3. Kiểm tra consumer chỉ xác nhận sau khi một use case có transaction hoàn tất.
-4. Thử ca rollback, retry, redelivery, crash window và idempotency.
-5. Quan sát producer result, database state và committed consumer-group offset trong integration test.
-6. So sánh Kafka offset commit với RabbitMQ `basicAck`, `basicNack` và `basicReject`.
-7. Kết hợp kiểm thử runtime với ranh giới Spring Modulith và CI.
+1. Distinguish **producer acknowledgments**, **consumer offset commits/acks**, **business transactions**, and **Kafka transactions**.
+2. Read Spring Kafka ack mode configurations without mistaking `MANUAL_IMMEDIATE` for an exactly-once guarantee.
+3. Verify consumers acknowledge only after a transactional use case completes.
+4. Test rollbacks, retries, redeliveries, crash windows, and idempotency.
+5. Observe producer results, database state, and committed consumer-group offsets in integration tests.
+6. Compare Kafka offset commits with RabbitMQ `basicAck`, `basicNack`, and `basicReject`.
+7. Combine runtime tests with Spring Modulith boundaries and CI.
 
-## 2. Bốn mốc thường bị gọi chung là “ack”
+## 2. Four Milestones Often Lumped Together as “Ack”
 
-Cùng một từ *acknowledgment* có thể chỉ những cơ chế rất khác nhau.
+The single word *acknowledgment* can refer to very different mechanisms.
 
-| Mốc | Ai xác nhận? | Ý nghĩa | **Không** chứng minh |
+| Milestone | Who Acknowledges? | Meaning | What It Does **Not** Prove |
 | --- | --- | --- | --- |
-| **Kafka producer ack** | Broker đáp ứng yêu cầu produce theo cấu hình `acks` | Producer nhận kết quả rằng record đã được chấp nhận theo điều kiện được cấu hình | Consumer đã xử lý, database đã commit |
-| **Kafka consumer offset commit** | Consumer group cập nhật tiến độ vào Kafka | Group ghi nhận vị trí tiếp theo cần đọc cho topic-partition | Business effect đã commit, không bao giờ redeliver |
-| **Database transaction commit** | Database transaction manager/RDBMS | Những thay đổi dữ liệu thuộc transaction đã commit | Kafka offset đã commit, message mới đã được externalize |
-| **Kafka transaction commit** | Transactional Kafka producer/coordinator | Những thao tác Kafka được đưa vào cùng transaction đạt trạng thái commit theo cơ chế Kafka | Một transaction RDBMS hoặc API ngoài Kafka đã commit atomically |
+| **Kafka producer ack** | Broker responds to produce request per `acks` config | Producer receives confirmation that the record was accepted under configured conditions | Consumer processed it, database committed |
+| **Kafka consumer offset commit** | Consumer group records progress in Kafka | Group records the next position to read for a topic-partition | Business effect committed, no redelivery can ever occur |
+| **Database transaction commit** | Database transaction manager / RDBMS | Data changes within the transaction have committed | Kafka offset committed, new outbound messages externalized |
+| **Kafka transaction commit** | Transactional Kafka producer/coordinator | Kafka operations inside the transaction reached committed state per Kafka mechanics | An RDBMS transaction or non-Kafka external API committed atomically |
 
-RabbitMQ có **consumer delivery acknowledgment** riêng, ví dụ `basicAck`: broker được báo có thể coi delivery đó đã được xử lý ở cấp queue và không cần gửi lại vì delivery ấy nữa. Nó không phải Kafka offset commit và không mặc nhiên gắn với transaction database.
+RabbitMQ has its own **consumer delivery acknowledgment**, such as `basicAck`: the broker is told it may treat that delivery as handled at the queue level and need not redeliver it. It is neither a Kafka offset commit nor automatically bound to a database transaction.
 
-**Quy tắc đọc test:** mỗi assertion phải nói rõ nó xác minh **mốc nào**. Ví dụ, `kafka.send(...).get(...)` chỉ xác minh đường producer tới broker theo cấu hình send; nó không chờ consumer hoàn thành.
+**Test-reading rule:** every assertion must state clearly **which milestone** it verifies. For instance, `kafka.send(...).get(...)` only verifies the producer-to-broker path per send configuration; it does not wait for the consumer to finish.
 
-## 3. Timeline: vì sao thứ tự DB commit và ack quan trọng?
+## 3. Timeline: Why the Order of DB Commit and Ack Matters
 
 ```mermaid
 sequenceDiagram
@@ -46,45 +46,45 @@ sequenceDiagram
     participant C as Payment consumer
     participant DB as Database
     K->>C: OrderPlaced(eventId=A)
-    C->>DB: BEGIN; ghi PaymentRequest; COMMIT
-    DB-->>C: Commit thành công
+    C->>DB: BEGIN; insert PaymentRequest; COMMIT
+    DB-->>C: Commit succeeded
     C->>K: Acknowledge / commit offset
-    Note over C,K: Nếu crash trước ack, Kafka có thể redeliver
-    K->>C: Có thể giao lại eventId=A
-    C->>DB: Kiểm tra eventId đã xử lý
-    DB-->>C: Duplicate: không tạo side effect mới
-    C->>K: Ack theo chính sách
+    Note over C,K: If crash occurs before ack, Kafka may redeliver
+    K->>C: May redeliver eventId=A
+    C->>DB: Check if eventId was processed
+    DB-->>C: Duplicate: create no new side effect
+    C->>K: Ack per policy
 ```
 
-Đây là **trình tự mong muốn** cho một consumer ghi database rồi xác nhận tiến độ. Ngay cả khi tuân thủ thứ tự này, vẫn có một **cửa sổ crash giữa DB commit và Kafka offset commit**. Vì Kafka và database thường không cùng một giao dịch XA, không thể biến hai thao tác thành atomic chỉ bằng cách đặt chúng cạnh nhau trong code.
+This is the **desired sequence** for a consumer that persists to a database and then acknowledges progress. Even when following this order, a **crash window remains between DB commit and Kafka offset commit**. Because Kafka and databases typically do not share an XA transaction, placing two calls next to each other in code does not make them atomic.
 
-Hai cách sắp xếp đối lập:
+Contrasting orderings:
 
-| Trình tự | Lỗi xảy ra ở đâu | Hệ quả có thể có |
+| Ordering | Where Failure Happens | Possible Consequence |
 | --- | --- | --- |
-| **Ack → DB commit** | Process/DB lỗi sau ack | Tiến độ đã tăng nhưng business effect chưa có: nguy cơ mất xử lý |
-| **DB commit → Ack** | Process lỗi trước ack | Business effect đã có, record có thể giao lại: cần idempotency |
-| **DB rollback → Không ack** | Xử lý thất bại | Error handler quyết định retry, seek, recover hay DLT |
-| **DB commit → Ack thành công** | Không lỗi trong đường đi | Kết quả cuối kỳ vọng; vẫn cần cân nhắc các tình huống failover/recovery |
+| **Ack → DB commit** | Process/DB fails after ack | Progress advanced without business effect: risk of lost processing |
+| **DB commit → Ack** | Process fails before ack | Business effect exists, record may redeliver: requires idempotency |
+| **DB rollback → No ack** | Processing fails | Error handler decides retry, seek, recover, or DLT |
+| **DB commit → Ack succeeds** | No error along path | Expected final outcome; still account for failover/recovery cases |
 
-**Lưu ý:** “không ack” trong method listener **không đủ để khẳng định offset sẽ không được commit**. Spring Kafka error handler có thể xử lý exception, recover record sang DLT hoặc thay đổi tiến độ tùy ack mode và chính sách được cấu hình. Test phải quan sát hành vi container thật.
+**Note:** “not acking” inside a listener method **is not enough to claim offsets will never commit**. Spring Kafka error handlers may handle exceptions, recover records to a DLT, or advance progress depending on ack mode and policy. Tests must observe real container behavior.
 
-## 4. Delivery semantics: at-most-once, at-least-once và phạm vi exactly-once
+## 4. Delivery Semantics: At-Most-Once, At-Least-Once, and Exactly-Once Scope
 
-| Kiểu bảo đảm | Ý nghĩa thực tế | Vấn đề phải kiểm tra |
+| Guarantee Type | Practical Meaning | What Must Be Tested |
 | --- | --- | --- |
-| **At-most-once** | Có thể mất xử lý, ưu tiên tránh xử lý lại | Offset/ack quá sớm có bỏ record khi lỗi không? |
-| **At-least-once** | Có thể giao lại, hướng tới không bỏ mất khi lỗi | Duplicate có gây tác động nghiệp vụ lặp không? |
-| **Exactly-once trong phạm vi Kafka** | Kafka có cơ chế transaction/producer idempotence cho các thao tác được hỗ trợ | Transaction có commit/abort đúng, consumer dùng isolation phù hợp? |
-| **Exactly-once business effect** | Một ý định nghiệp vụ chỉ tạo tác động hữu hiệu một lần | Database constraint, idempotency key, transaction, external API |
+| **At-most-once** | Processing may be lost; prioritizes avoiding reprocessing | Does early offset/ack drop records on failure? |
+| **At-least-once** | Redelivery may occur; aims not to drop on failure | Do duplicates cause repeated business effects? |
+| **Kafka-scoped exactly-once** | Kafka offers transactions/producer idempotence for supported operations | Do transactions commit/abort properly, and do consumers use matching isolation? |
+| **Exactly-once business effect** | One business intent takes effective action only once | Database constraints, idempotency keys, transactions, external APIs |
 
-Không nên tuyên bố “Kafka đã bảo đảm exactly-once” nếu consumer còn gọi một API thanh toán hoặc cập nhật RDBMS **ngoài Kafka transaction**. Những tác động này cần hợp đồng idempotency hoặc cơ chế nhất quán riêng.
+Never claim “Kafka guarantees exactly-once” if the consumer also calls a payment API or updates an RDBMS **outside a Kafka transaction**. Those effects require their own idempotency contracts or consistency mechanisms.
 
-Đối với nghiệp vụ quan trọng, **at-least-once delivery + idempotent consumer + business invariants bền vững** thường là mô hình dễ giải thích và kiểm thử hơn việc giả định không bao giờ có duplicate.
+For critical business flows, **at-least-once delivery + idempotent consumer + durable business invariants** is usually far easier to reason about and test than assuming duplicates can never happen.
 
-## 5. Ví dụ ba module và hợp đồng message
+## 5. Three-Module Example and Message Contract
 
-Cấu trúc dự kiến:
+Expected structure:
 
 ```text
 com.example.shop
@@ -100,7 +100,7 @@ com.example.shop
         └── PaymentKafkaConfiguration.java
 ```
 
-`ordering` là chủ sở hữu domain event, `messaging` sở hữu transport contract, `payment` chứa listener và use case xử lý. Theo nhận diện mặc định, các package cấp một dưới `com.example.shop` là application module.
+`ordering` owns the domain event, `messaging` owns the transport contract, and `payment` contains the listener and processing use case. Under default detection, top-level packages under `com.example.shop` are application modules.
 
 Transport contract:
 
@@ -119,13 +119,13 @@ public record OrderPlacedMessage(
 }
 ```
 
-Ở đây:
+Here:
 
-- `eventId`: định danh của **một sự kiện duy nhất**, giữ nguyên khi retry/redelivery cùng event.
-- `orderId`: business key, có thể dùng làm Kafka record key để nhóm theo đơn.
-- `amount`: số tiền dùng `BigDecimal`, không qua `double` khi tính toán.
+- `eventId`: identifier of **one unique event**, preserved across retries/redeliveries of the same event.
+- `orderId`: business key, usable as the Kafka record key to group by order.
+- `amount`: monetary value using `BigDecimal`, never converting through `double` in calculations.
 
-Hợp đồng này chỉ là ví dụ giáo dục. Production cần thêm validation, currency, schema version, retention và dữ liệu tối thiểu. Không dùng object JPA hoặc class `ordering.internal` làm wire contract chỉ để test thuận tiện.
+This contract is purely an educational example. Production requires validation, currency, schema versions, retention, and minimal data. Never use JPA objects or `ordering.internal` classes as wire contracts merely for test convenience.
 
 ```mermaid
 flowchart LR
@@ -134,14 +134,14 @@ flowchart LR
     K --> L["payment.internal.OrderPlacedConsumer"]
     L --> S["payment.internal.PaymentService"]
     S --> DB[("PostgreSQL")]
-    L -.->|"Ack offset sau xử lý"| K
+    L -.->|"Ack offset after processing"| K
 ```
 
-Đường message qua Kafka là ranh giới runtime; cạnh Java `payment → messaging` mới là quan hệ phụ thuộc kiểu mà `ApplicationModules.verify()` thấy được.
+The message path through Kafka is a runtime boundary; the Java edge `payment → messaging` is the type dependency visible to `ApplicationModules.verify()`.
 
-## 6. Consumer với manual acknowledgment
+## 6. Consumer with Manual Acknowledgment
 
-Ví dụ listener nhận `Acknowledgment` do Spring Kafka cung cấp, gọi service trước rồi mới xác nhận:
+Example listener receiving `Acknowledgment` supplied by Spring Kafka, calling the service first and acknowledging afterward:
 
 ```java
 // src/main/java/com/example/shop/payment/internal/OrderPlacedConsumer.java
@@ -168,21 +168,21 @@ class OrderPlacedConsumer {
         containerFactory = "manualAckKafkaListenerFactory"
     )
     public void on(OrderPlacedMessage message, Acknowledgment ack) {
-        payments.handle(message);  // Trả về sau transaction service.
-        ack.acknowledge();          // Yêu cầu xác nhận tiến độ.
+        payments.handle(message);  // Returns after service transaction.
+        ack.acknowledge();          // Requests progress acknowledgment.
     }
 }
 ```
 
-**Điều kiện của ví dụ:** `payments.handle(...)` phải thực sự hoàn tất transaction nghiệp vụ hoặc trả ngoại lệ; listener không được tự gọi ack trước khi transaction phía dưới commit. Nếu `handle` chỉ đặt một task async vào queue rồi trả về, ack ở đây **quá sớm**.
+**Prerequisite for the example:** `payments.handle(...)` must genuinely complete the business transaction or throw an exception; the listener must never acknowledge before the underlying transaction commits. If `handle` merely enqueues an async task and returns, acking here is **too early**.
 
-`Acknowledgment.acknowledge()` là API của Spring Kafka, không có trong Spring application event thuần. Để method này nhận đối tượng `Acknowledgment` phù hợp, listener container phải dùng **manual ack mode**; không chỉ thêm tham số vào method mà bỏ qua cấu hình.
+`Acknowledgment.acknowledge()` is a Spring Kafka API, absent from plain Spring application events. For this method to receive the proper `Acknowledgment` object, the listener container must use **manual ack mode**; never just add the parameter to the method while skipping configuration.
 
-Trong các ví dụ tiếp theo, giả định `PaymentService.handle(...)` là phương thức đồng bộ trên một **Spring bean khác** với listener, được Spring quản lý transaction. Đây là ranh giới quan trọng đối với timing commit.
+In subsequent examples, assume `PaymentService.handle(...)` is a synchronous method on a **different Spring bean** from the listener, transaction-managed by Spring. This is a critical boundary for commit timing.
 
-## 7. Cấu hình ack mode và commit behavior của Spring Kafka
+## 7. Spring Kafka Ack Mode Configuration and Commit Behavior
 
-Ví dụ khai báo listener container factory:
+Example listener container factory declaration:
 
 ```java
 // src/main/java/com/example/shop/payment/internal/
@@ -219,7 +219,7 @@ class PaymentKafkaConfiguration {
 }
 ```
 
-Và consumer configuration (ví dụ JSON với Spring Kafka):
+And consumer configuration (JSON example with Spring Kafka):
 
 ```yaml
 spring:
@@ -244,37 +244,37 @@ app:
     payment-group: shop-payment
 ```
 
-Trong ví dụ:
+In this example:
 
-- `enable-auto-commit=false` tránh để Kafka client tự commit offset theo lịch độc lập với listener.
-- `MANUAL_IMMEDIATE` cho phép manual ack được xử lý ngay theo semantics Spring Kafka **khi gọi từ thread consumer phù hợp**; không nên mặc định nó đồng nghĩa mỗi lời gọi đều đã commit thành công trong mọi lỗi/rebalance.
-- `setSyncCommits(true)` yêu cầu đường commit đồng bộ theo cấu hình container; vẫn có thể gặp commit failure.
-- `ConsumerFactory` phải dùng đúng deserializer và những thuộc tính trên.
-- Nếu hệ thống có nhiều factory, `@KafkaListener(containerFactory=...)` phải tham chiếu đúng factory đã cấu hình.
+- `enable-auto-commit=false` stops the Kafka client from auto-committing offsets on a timer independent of the listener.
+- `MANUAL_IMMEDIATE` processes manual acks immediately under Spring Kafka semantics **when called from the appropriate consumer thread**; do not assume every call guarantees committed success across all failures or rebalances.
+- `setSyncCommits(true)` requests synchronous commits per container configuration; commit failures can still happen.
+- `ConsumerFactory` must use the right deserializer and properties above.
+- If the system has multiple factories, `@KafkaListener(containerFactory=...)` must reference the exact configured factory.
 
-**Không dùng `enable-auto-commit=true` cùng với kỳ vọng manual ack bảo đảm tiến độ**; hai chủ thể commit có thể làm giả định của test mất ý nghĩa.
+**Never combine `enable-auto-commit=true` with expecting manual acks to guard progress**; having two committers breaks test assumptions.
 
-### Một lưu ý về transaction container
+### A Note on Transactional Containers
 
-Khi cấu hình **Kafka transaction manager** cho listener container, cách container gửi offset vào transaction và mối quan hệ với ack mode có thể khác. Không lấy ví dụ manual ack thuần ở trên làm công thức ghép tùy ý với mọi cấu hình Kafka transaction. Phải test đúng mode/container factory đang dùng.
+When configuring a **Kafka transaction manager** on a listener container, how the container sends offsets into the transaction and interacts with ack modes can differ. Do not treat the pure manual ack example above as a drop-in recipe for every Kafka transaction setup. Test the exact mode and container factory in use.
 
-## 8. Các ack mode chính và giới hạn của assertion
+## 8. Major Ack Modes and Limits of Assertions
 
-| Ack mode | Khái niệm | Điểm cần kiểm tra |
+| Ack Mode | Concept | What to Check |
 | --- | --- | --- |
-| `RECORD` | Container xác nhận tiến độ sau từng record được listener xử lý theo điều kiện mode | Listener return bình thường, error handler và commit behavior |
-| `BATCH` | Container xác nhận theo batch record đã được xử lý | Failure giữa batch, số record và khả năng replay |
-| `MANUAL` | Listener gọi `acknowledge()`; việc commit thường được gom theo semantics batch/container | Đừng suy ra ack tức thì |
-| `MANUAL_IMMEDIATE` | Manual ack được xử lý ngay khi thỏa điều kiện thread/container | Commit đồng bộ/bất đồng bộ, exceptions và error policy |
-| Auto commit của Kafka client | Client tự commit theo lịch | Không phù hợp khi cần xác nhận chính xác sau business transaction |
+| `RECORD` | Container acknowledges progress after each record processed by listener per mode rules | Normal listener return, error handler, and commit behavior |
+| `BATCH` | Container acknowledges per batch of processed records | Mid-batch failures, record counts, and replay impact |
+| `MANUAL` | Listener calls `acknowledge()`; commits are typically batched per container semantics | Do not assume immediate commit |
+| `MANUAL_IMMEDIATE` | Manual ack processed immediately when thread/container conditions hold | Sync/async commits, exceptions, and error policy |
+| Kafka client auto commit | Client commits on a background schedule | Unsuitable when strict post-business-transaction ack is needed |
 
-Bảng mô tả ở mức khái niệm; thời điểm commit thực tế còn phụ thuộc Spring Kafka version, container props, poll cycle, transaction manager, error handler và cách listener sử dụng ack.
+This table is conceptual; exact commit timing depends on Spring Kafka version, container properties, poll cycles, transaction managers, error handlers, and how listeners call ack.
 
-Một số bài test **không cần manual ack**. Nếu dùng `AckMode.RECORD` và listener đồng bộ gọi service có `@Transactional` rồi return sau khi service commit, container có thể xác nhận tiến độ sau return theo cấu hình. Manual ack hữu ích khi ứng dụng cần điều khiển quyết định xác nhận, nhưng **không phải điều kiện bắt buộc để có at-least-once**.
+Some tests **do not need manual ack**. With `AckMode.RECORD`, if a synchronous listener calls a `@Transactional` service and returns only after the service commits, the container can acknowledge progress after return per configuration. Manual ack is useful when the app needs explicit control over acknowledgment decisions, yet **is not mandatory for at-least-once delivery**.
 
-## 9. Unit test đường thành công: handle trước, ack sau
+## 9. Happy-Path Unit Test: Handle First, Ack Second
 
-Unit test thuần Java giúp xác nhận **thứ tự lời gọi** mà không khởi động broker:
+A plain Java unit test verifies **invocation order** without starting a broker:
 
 ```java
 // src/test/java/com/example/shop/payment/internal/
@@ -313,15 +313,15 @@ class OrderPlacedConsumerTests {
 }
 ```
 
-**Test đã chứng minh:** với một lời gọi thành công, method listener gọi `payments.handle` trước `ack.acknowledge`.
+**What the test proves:** on a successful call, the listener method invokes `payments.handle` before `ack.acknowledge`.
 
-**Test chưa chứng minh:** phương thức `handle` đã chạy trong transaction, DB đã commit, Kafka group offset đã commit hoặc consumer group có subscription đúng. Mockito chỉ xác nhận **thứ tự gọi Java**, không phải trạng thái broker/database.
+**What the test does not prove:** that `handle` ran inside a transaction, the DB committed, the Kafka group offset committed, or the consumer group subscribed properly. Mockito only verifies **Java call order**, not broker or database state.
 
-Bài test unit nên đặt ở cùng package `payment.internal` để truy cập các class không công khai. Không cần mở class implementation thành public API của module chỉ để test.
+Unit tests should sit in the same `payment.internal` package to access non-public classes. There is no need to expose implementation classes as public module APIs just for testing.
 
-## 10. Unit test đường lỗi: business failure không được ack sớm
+## 10. Failure-Path Unit Test: Business Failures Must Not Ack Early
 
-Khi service ném lỗi, listener ở mục 6 phải **không gọi ack**:
+When the service throws an exception, the listener in section 6 must **never call ack**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -351,15 +351,15 @@ void doesNotAcknowledgeWhenBusinessServiceFails() {
 }
 ```
 
-**Test đã chứng minh:** đường code của listener không ack nếu collaborator ném exception trước khi trả về.
+**What the test proves:** the listener's code path does not ack when the collaborator throws an exception before returning.
 
-**Chưa chứng minh:** Kafka sẽ redeliver record, offset không tăng, hay DLT không nhận record. Spring Kafka error handler có thể xử lý lỗi bằng retry/recoverer rồi đánh dấu tiến độ theo chính sách. Những câu hỏi này chỉ được trả lời bằng integration test với **container và error handler thực**.
+**What it does not prove:** that Kafka will redeliver the record, offsets stay unchanged, or the DLT skips the record. Spring Kafka's error handler may handle errors via retries/recoverers and advance progress per policy. Those questions can only be answered by integration tests using a **real container and error handler**.
 
-Một bài test phản chứng có ích: di chuyển `ack.acknowledge()` lên đầu method. Unit test `InOrder` phải đỏ. Tuy nhiên, đó vẫn chỉ là **một tầng** kiểm tra.
+A helpful sanity check: move `ack.acknowledge()` to the top of the method. The `InOrder` unit test must turn red. Still, that covers only **one layer** of verification.
 
-## 11. Vì sao `@Transactional` đặt sai vị trí có thể làm ack quá sớm?
+## 11. Why Misplaced `@Transactional` Can Cause Premature Acks
 
-Xét thiết kế dễ gây nhầm:
+Consider a misleading design:
 
 ```java
 @Transactional
@@ -367,33 +367,33 @@ Xét thiết kế dễ gây nhầm:
 void on(OrderPlacedMessage message, Acknowledgment ack) {
     jdbc.update("INSERT INTO payment_request (...) VALUES (...)");
     ack.acknowledge();
-} // Transaction interceptor có thể commit sau khi method body trả về.
+} // Transaction interceptor may commit after the method body returns.
 ```
 
-Đây là **pseudocode minh họa rủi ro**, không phải đoạn listener đầy đủ. Nếu transaction bao quanh toàn bộ method listener, `ack.acknowledge()` được gọi **bên trong method body**, tức có thể **trước lúc transaction interceptor thực hiện commit**. Nếu DB commit sau đó thất bại, thứ tự “ack rồi commit” là nguy hiểm.
+This is **risk-illustrating pseudocode**, not a complete listener. If a transaction wraps the entire listener method, `ack.acknowledge()` is called **inside the method body**, meaning potentially **before the transaction interceptor performs the commit**. If the DB commit subsequently fails, the “ack then commit” order is dangerous.
 
-Một hướng đơn giản, rõ ràng hơn:
+A cleaner, clearer structure:
 
 ```text
-Kafka listener (không bọc DB transaction ở chính body)
+Kafka listener (no DB transaction wrapping its own body)
     |
     +---> PaymentService.handle(message)  [@Transactional]
               | INSERT / UPDATE
-              | DB COMMIT do Spring transaction interceptor
-              +---> trả về thành công
+              | DB COMMIT by Spring transaction interceptor
+              +---> returns successfully
     |
     +---> acknowledgment.acknowledge()
 ```
 
-Khi `PaymentService` là **Spring bean khác** và phương thức được gọi qua proxy transaction, việc trả về thành công có thể biểu thị giao dịch service đã hoàn tất. Nếu dùng self-invocation, gọi method không qua Spring proxy hoặc service dispatch async, giả định này **có thể sai**.
+When `PaymentService` is a **separate Spring bean** invoked through a transaction proxy, returning cleanly indicates the service transaction finished. If using self-invocation, bypassing the Spring proxy, or dispatching async inside the service, this assumption **breaks**.
 
-Ngoài ra, không được mặc định exception của một loại cụ thể luôn rollback; Spring transaction có rollback rules và application có thể cấu hình riêng. Test cần xác nhận commit/rollback thật với database.
+Furthermore, never assume every exception type rolls back by default; Spring transactions have rollback rules and applications can customize them. Tests must verify real commits/rollbacks against a database.
 
-## 12. Triển khai use case idempotent trong một DB transaction
+## 12. Implementing an Idempotent Use Case in One DB Transaction
 
-Một ví dụ dùng **PostgreSQL + Spring JDBC** để biểu diễn invariant bền vững.
+An example using **PostgreSQL + Spring JDBC** to express a durable invariant.
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE processed_event (
@@ -439,7 +439,7 @@ class PaymentService {
         );
 
         if (inserted == 0) {
-            return;  // EventId đã áp dụng: redelivery an toàn.
+            return;  // EventId already applied: safe redelivery.
         }
 
         jdbc.update(
@@ -454,17 +454,17 @@ class PaymentService {
 }
 ```
 
-Đoạn code **minh họa cho PostgreSQL**, không phải implementation thanh toán production. `ON CONFLICT` và `NUMERIC(19,2)` là lựa chọn cụ thể của RDBMS; trong hệ thống thật còn cần validation, currency, business idempotency key, kiểm soát concurrency và quản lý trạng thái thanh toán.
+This snippet is **illustrative for PostgreSQL**, not a production payment implementation. `ON CONFLICT` and `NUMERIC(19,2)` are RDBMS-specific choices; real systems also need validation, currency, business idempotency keys, concurrency control, and payment state management.
 
-Hai thao tác SQL nằm trong **cùng transaction do `@Transactional` quản lý**. Nếu thao tác thứ hai thất bại và transaction rollback, marker `processed_event` cũng phải rollback. Nếu listener được giao lại cùng `eventId` sau commit, `INSERT ... ON CONFLICT DO NOTHING` giúp không tạo thêm tác động hữu hiệu.
+Both SQL operations run inside the **same transaction managed by `@Transactional`**. If the second operation fails and rolls back, the `processed_event` marker also rolls back. If the listener receives the same `eventId` again after commit, `INSERT ... ON CONFLICT DO NOTHING` prevents creating another effective change.
 
-**Đây là nền tảng của kiểm thử ack:** sau khi `payments.handle` trả về thành công, database phải chứa kết quả đã commit; sau đó consumer mới gửi ack theo chính sách. Bài test đơn thuần đếm `verify(service, times(1))` không kiểm chứng được invariant này.
+**This is the foundation of ack testing:** after `payments.handle` returns cleanly, the database must hold the committed result; only then does the consumer acknowledge per policy. A test merely asserting `verify(service, times(1))` cannot verify this invariant.
 
-## 13. Integration test: dùng broker thật và database thật
+## 13. Integration Testing: Using a Real Broker and Real Database
 
-Bài test broker + DB cần quan sát cả **business effect đã commit** lẫn **committed group offset**. Có thể sử dụng Kafka và PostgreSQL Testcontainers.
+A broker + DB test must observe both the **committed business effect** and the **committed group offset**. Kafka and PostgreSQL Testcontainers can be used.
 
-Ví dụ khung `@SpringBootTest` sau dùng một topic và group riêng theo lớp:
+Example `@SpringBootTest` skeleton using a per-class topic and group:
 
 ```java
 // src/test/java/com/example/shop/payment/internal/
@@ -535,19 +535,19 @@ class PaymentAckKafkaIT {
     @Autowired
     JdbcTemplate jdbc;
 
-    // Phương thức @Test ở mục kế tiếp.
+    // @Test method in the next section.
 }
 ```
 
-**Đây là khung minh họa, chưa phải project hoàn chỉnh.** Cần dependencies Spring Kafka/JDBC/PostgreSQL driver, Spring Boot Test, Testcontainers JUnit/Kafka/PostgreSQL, Awaitility và các cấu hình JSON serde ở mục 7. Bài test phải khởi tạo schema SQL (ví dụ Flyway/Liquibase hoặc setup fixture) trước khi chạy, và application context phải được cấu hình để listener sử dụng đúng topic/group/factory.
+**This is an illustrative skeleton, not a complete project.** It needs Spring Kafka/JDBC/PostgreSQL driver dependencies, Spring Boot Test, Testcontainers JUnit/Kafka/PostgreSQL, Awaitility, and the JSON serde settings from section 7. The test must initialize SQL schemas (e.g., Flyway/Liquibase or fixture setup) before running, and the application context must be configured so the listener uses the exact topic/group/factory.
 
-Không dùng `@MockitoBean PaymentService` cho bài này: muốn kiểm chứng commit phải chạy **service thật** với DB thật. Các bài test listener-only có thể dùng mock, nhưng không thay được DB integration.
+Do not use `@MockitoBean PaymentService` here: verifying commits requires running the **real service** against a real DB. Listener-only tests may use mocks, yet cannot replace DB integration.
 
-## 14. Kiểm tra offset đã commit cùng với trạng thái database
+## 14. Verifying Committed Offsets Alongside Database State
 
-Kafka lưu **committed offset** của consumer group. Với một record ở offset `N`, tiến độ tiếp theo thường là `N + 1` sau khi record được xác nhận và commit theo chính sách.
+Kafka stores a consumer group's **committed offset**. For a record at offset `N`, the next offset is typically `N + 1` once the record is acknowledged and committed per policy.
 
-Phác thảo method test trong class `PaymentAckKafkaIT` ở mục 13 (imports được giải thích bên dưới):
+Test method outline inside `PaymentAckKafkaIT` from section 13 (imports explained below):
 
 ```java
 @Test
@@ -593,7 +593,7 @@ void commitsBusinessEffectAndConsumerOffset() throws Exception {
 }
 ```
 
-Các import bổ sung gồm:
+Additional imports include:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -608,84 +608,84 @@ import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Test;
 ```
 
-### Test đã chứng minh gì?
+### What Has the Test Proven?
 
-Khi chạy thật, nó có thể chứng minh:
+When run for real, it proves:
 
-- Producer gửi record tới topic của test và nhận metadata từ broker.
-- Consumer group của ứng dụng đã tiến **qua offset** của record vừa gửi.
-- `PaymentRequest` tương ứng `orderId` tồn tại trong database đã commit, theo truy vấn test.
-- Listener, serializer, transaction và offset commit được cấu hình đủ để tạo được **kết quả cuối mong muốn**.
+- The producer sent the record to the test topic and received broker metadata.
+- The application's consumer group advanced **past the offset** of the sent record.
+- The `PaymentRequest` matching `orderId` exists in the committed database per the test query.
+- The listener, serializer, transaction, and offset commit are configured enough to yield the **expected final outcome**.
 
-### Test **chưa** chứng minh gì?
+### What Has the Test **Not** Proven?
 
-Một lần thành công **không thể chứng minh không bao giờ có tình huống ack trước DB commit** dưới lỗi hiếm. Nó cũng không chứng minh atomic commit giữa RDBMS và Kafka. Cần thêm fault injection, kiểm tra unit order và các ca crash/restart.
+One passing run **cannot prove an ack before DB commit can never happen** under rare faults. Nor does it prove an atomic commit between RDBMS and Kafka. Fault injection, unit order checks, and crash/restart cases are still needed.
 
-Giá trị `offset >= N+1` phù hợp khi consumer đã xử lý ít nhất record đó trong **partition được quan sát**, nhưng nếu còn consumer hoặc record khác trong cùng group/partition thì offset có thể tiến xa hơn. Vì vậy test cần **topic và group cô lập**, không dựa vào một group chung đã có tiến độ cũ.
+`offset >= N+1` holds once the consumer processed at least that record in the **observed partition**, though if another consumer or record shares that group/partition the offset may advance further. Hence tests need **isolated topics and groups**, never relying on a shared group with old progress.
 
-Cũng cần xác nhận `AdminClient`/client dependency có API phù hợp với phiên bản Kafka đang dùng và test được chạy thật trong CI.
+Also verify `AdminClient`/client dependencies match the Kafka version in use and that the test actually executes in CI.
 
-## 15. Tại sao phải quan sát offset thật thay vì chỉ gọi mock ack?
+## 15. Why Observe Real Offsets Instead of Only Calling a Mock Ack?
 
-Xét hai bài:
+Compare two tests:
 
-**Bài A — Mockito:**
+**Test A — Mockito:**
 
 ```java
 verify(acknowledgment).acknowledge();
 ```
 
-**Bài B — Broker integration:**
+**Test B — Broker integration:**
 
 ```text
-1. Publish record có eventId riêng vào topic test.
-2. Đợi business state đã commit.
-3. Đọc committed offset của đúng consumer group/topic/partition.
-4. Xác minh tiến độ đã đi qua record gửi vào.
+1. Publish a record with a unique eventId to the test topic.
+2. Wait for committed business state.
+3. Read committed offset for the exact consumer group/topic/partition.
+4. Verify progress moved past the sent record.
 ```
 
-Bài A bảo vệ **logic điều khiển trong method listener**. Bài B quan sát **hành vi thực tại Kafka**. Cả hai đều có giá trị nhưng trả lời hai câu hỏi khác nhau.
+Test A protects **control logic inside the listener method**. Test B observes **actual behavior in Kafka**. Both are valuable, yet answer different questions.
 
-Nếu Spring listener container chưa dùng đúng `MANUAL_IMMEDIATE` factory, unit test vẫn xanh nhưng integration test có thể không chạy hoặc có semantics khác. Nếu broker commit bị lỗi/rebalance, mock cũng không phát hiện.
+If the Spring listener container is not wired to the `MANUAL_IMMEDIATE` factory, the unit test stays green while the integration test fails or behaves differently. If broker commits fail or rebalance, mocks never catch it.
 
-Một test vững phải kiểm tra cả **cấu hình**, **method behavior** và **observable state** tương ứng với yêu cầu.
+A solid test suite verifies **configuration**, **method behavior**, and **observable state** matching requirements.
 
-## 16. Failure matrix: kiểm chứng các “crash window”
+## 16. Failure Matrix: Verifying “Crash Windows”
 
-| Tình huống | DB state kỳ vọng | Kafka offset kỳ vọng | Thiết kế test |
+| Scenario | Expected DB State | Expected Kafka Offset | Test Design |
 | --- | --- | --- | --- |
-| Happy path | Payment request được commit | Group tiến qua record | Broker + DB integration |
-| Service ném lỗi trước DB commit | Không có payment request | Không ack trong listener; offset phụ thuộc error handler | Mockito + DB rollback + error-handler integration |
-| DB commit xong, process chết trước ack | Đã có payment request | Có thể chưa tiến qua record | Restart/redelivery + idempotency integration |
-| Ack/offset commit thành công trước DB commit | Có nguy cơ thiếu payment request | Có thể đã tiến | Test phát hiện thứ tự sai, cấm ack sớm |
-| Duplicate sau restart | Một tác động hữu hiệu | Offset sau redelivery cuối cùng có thể tiến | Gửi/replay cùng eventId, DB invariant |
-| Error handler recover tới DLT | Có thể không có payment request | Offset có thể tiến sau recovery thành công | DLT + offset + payload/header test |
-| Kafka transaction abort | Không có record committed nhìn thấy bằng `read_committed` | Không áp dụng trực tiếp cho DB | Transactional producer + broker observer |
+| Happy path | Payment request committed | Group advances past record | Broker + DB integration |
+| Service throws before DB commit | No payment request | No ack in listener; offset depends on error handler | Mockito + DB rollback + error-handler integration |
+| DB commits, process dies before ack | Payment request exists | May not have advanced past record | Restart/redelivery + idempotency integration |
+| Ack/offset commits before DB commit | Risk of missing payment request | May already have advanced | Test detecting wrong order, forbidding early ack |
+| Duplicate after restart | One effective change | Offset eventually advances after redelivery | Resend/replay same `eventId`, DB invariant |
+| Error handler recovers to DLT | May have no payment request | Offset may advance after successful recovery | DLT + offset + payload/header test |
+| Kafka transaction aborts | No committed record visible under `read_committed` | Not directly applicable to DB | Transactional producer + broker observer |
 
-**Không áp dụng một assertion “offset không tăng” cho mọi lỗi listener**. Trong một hệ thống có `DefaultErrorHandler` và DLT recoverer, framework có thể coi record **đã recover** sau khi đưa sang DLT và có thể commit tiến độ theo policy. Test phải nêu rõ loại lỗi và nơi record dự kiến đi tới.
+**Never apply one blanket “offset does not increase” assertion to every listener error.** In a system with `DefaultErrorHandler` and a DLT recoverer, the framework may treat a record as **recovered** after routing to the DLT and commit progress per policy. Tests must state the exact error type and where the record should go.
 
-Một bài fault test có giá trị là **làm DB commit thất bại** hoặc **làm process crash giữa commit và ack**, rồi quan sát state/offset sau restart. Đừng cố tạo bài crash chỉ bằng `Thread.sleep(...)` trong test.
+A valuable fault test is **forcing DB commit failure** or **crashing the process between commit and ack**, then inspecting state/offsets after restart. Do not try to stage crashes using `Thread.sleep(...)` alone.
 
-## 17. Cách kiểm tra DB rollback và thứ tự ack khi có lỗi
+## 17. How to Verify DB Rollbacks and Ack Ordering on Failures
 
-Để kiểm tra đường rollback, dùng một failure seam có kiểm soát hoặc dữ liệu buộc vi phạm constraint.
+To test the rollback path, use a controlled failure seam or data that violates a constraint.
 
-Quy trình:
+Workflow:
 
-1. Chuẩn bị record `OrderPlaced(eventId=A)`.
-2. Cấu hình `PaymentService` hoặc DB khiến transaction **fail trước commit**.
-3. Quan sát không tồn tại `processed_event(A)` và `payment_request(orderId)` sau rollback.
-4. Xác nhận method listener không gọi manual ack trước khi xử lý xong (unit test).
-5. Ở tầng integration, xác nhận **error policy thực tế**: retry, pause, DLT hoặc seek/commit theo cấu hình.
-6. Nếu khắc phục lỗi và replay record, business effect cuối cùng phải đúng và không tạo bản ghi trùng.
+1. Prepare record `OrderPlaced(eventId=A)`.
+2. Configure `PaymentService` or DB so the transaction **fails before commit**.
+3. Observe neither `processed_event(A)` nor `payment_request(orderId)` exists after rollback.
+4. Verify the listener method never called manual ack before completion (unit test).
+5. At the integration layer, verify the **real error policy**: retry, pause, DLT, or seek/commit per config.
+6. After fixing the error and replaying the record, the final business effect must be right with no duplicates.
 
-Chỉ kiểm tra `@Transactional` có mặt trong source code không đủ: cần thấy transaction thật rollback. Với service JPA, lưu ý flush/commit có thể ném exception **sau khi method body kết thúc** nhưng trước khi proxy trả về; đó là lý do ack phải được gọi **sau khi service proxy đã trả về thành công**.
+Simply checking that `@Transactional` appears in source code is not enough: observe a real transaction rollback. With JPA services, note that flush/commit can throw exceptions **after the method body finishes** yet before the proxy returns; that is why ack must happen **after the service proxy returns cleanly**.
 
-Nếu muốn test trường hợp “DB đã commit nhưng ack chưa xảy ra”, có thể tạo một **test seam** chặn trước lời gọi ack hoặc chủ động dừng consumer ngay sau commit, sau đó khởi động consumer mới với group tương ứng. Nhưng một bài test không thể xác định chính xác điểm crash chỉ bằng scheduling ngẫu nhiên; nên dùng failpoint/latch được thiết kế riêng cho môi trường integration.
+To test “DB committed but ack did not happen”, create a **test seam** blocking right before the ack call or stop the consumer immediately after commit, then start a new consumer in that group. Never try to hit a crash window purely via random scheduling; use failpoints/latches designed for integration tests.
 
-## 18. Producer ack: `acks=all` bảo đảm điều gì?
+## 18. Producer Ack: What Does `acks=all` Guarantee?
 
-Ở phía producer, Kafka có cấu hình `acks`. Một cấu hình thường được chọn cho độ bền là:
+On the producer side, Kafka provides the `acks` setting. A common durability setup:
 
 ```yaml
 spring:
@@ -696,13 +696,13 @@ spring:
         enable.idempotence: true
 ```
 
-Mục tiêu:
+Goals:
 
-- `acks=all` yêu cầu broker đáp ứng theo các bản sao in-sync trong điều kiện cấu hình topic/cluster.
-- `enable.idempotence=true` giúp Kafka producer hạn chế duplicate append từ một số retry theo cơ chế producer protocol.
-- Producer có thể đợi kết quả send future để biết lời gửi thành công hoặc thất bại theo điều kiện producer/broker.
+- `acks=all` requires the broker to acknowledge per in-sync replicas under topic/cluster settings.
+- `enable.idempotence=true` helps the Kafka producer curb duplicate appends from certain retries per producer protocol mechanics.
+- Producers can await the send future to know whether sending succeeded or failed per producer/broker rules.
 
-Ví dụ kiểm tra send result:
+Example checking the send result:
 
 ```java
 var result = kafka.send(
@@ -715,33 +715,33 @@ assertThat(result.getRecordMetadata().topic())
         .isEqualTo("orders.placed.v1");
 ```
 
-**Điều test này chưa chứng minh:** consumer đã nhận, processing đã commit hoặc payment request đã được tạo.
+**What this test does not prove:** that the consumer received it, processing committed, or a payment request was created.
 
-### `acks=all` không phải một SLA độc lập
+### `acks=all` Is Not a Standalone SLA
 
-Ý nghĩa độ bền phụ thuộc **replication factor**, `min.insync.replicas`, trạng thái ISR, producer retries/timeouts, broker version và cluster behavior. Kafka Testcontainers một broker với replication factor 1 **không thể mô phỏng đầy đủ mất node hay failover của một cluster nhiều replica**.
+Durability depends on **replication factor**, `min.insync.replicas`, ISR state, producer retries/timeouts, broker version, and cluster behavior. A single-broker Kafka Testcontainer with replication factor 1 **cannot fully simulate node loss or failover of a multi-replica cluster**.
 
-Muốn kiểm tra resilience dưới lỗi broker, cần môi trường/fault test phù hợp, không chỉ một unit test trả success.
+To test resilience under broker faults, use suitable environments/fault tests rather than a single success-returning unit test.
 
-## 19. Kafka producer transaction: commit/abort phải được kiểm tra riêng
+## 19. Kafka Producer Transactions: Commit/Abort Must Be Tested Separately
 
-Kafka cho phép transactional producer khi `ProducerFactory` được cấu hình transaction ID prefix và các thành phần tương thích.
+Kafka supports transactional producers when `ProducerFactory` configures a transaction ID prefix and compatible settings.
 
-Ý tưởng code:
+Code idea:
 
 ```java
-// KafkaTemplate đã được cấu hình transactional ProducerFactory.
+// KafkaTemplate configured with a transactional ProducerFactory.
 kafkaTemplate.executeInTransaction(operations -> {
     operations.send("orders.placed.v1",
             orderId.toString(), message);
     return null;
 });
-// Callback thành công => Kafka transaction được commit theo API.
+// Callback succeeds => Kafka transaction commits per API.
 ```
 
-Nếu code trong callback ném exception, transaction có thể bị abort và các record chưa commit sẽ không được một consumer dùng `isolation.level=read_committed` nhìn thấy như record committed.
+If code inside the callback throws an exception, the transaction may abort and uncommitted records will not be visible as committed to a consumer configured with `isolation.level=read_committed`.
 
-Cấu hình consumer observer:
+Observer consumer config:
 
 ```yaml
 spring:
@@ -751,31 +751,31 @@ spring:
         isolation.level: read_committed
 ```
 
-**Quan trọng:**
+**Important:**
 
-- Transactional producer cần `transaction-id-prefix`/producer factory phù hợp; không thể dùng `executeInTransaction` với một `KafkaTemplate` không hỗ trợ transactions.
-- `send(...)` hoàn tất trong một transaction **chưa đồng nghĩa transaction đã commit**.
-- `read_committed` quy định visibility đối với Kafka transactional records, **không** đọc trạng thái DB đã commit.
-- Một Kafka transaction không atomically commit RDBMS hoặc payment gateway.
+- Transactional producers need `transaction-id-prefix` / a matching producer factory; `executeInTransaction` cannot be used with a non-transactional `KafkaTemplate`.
+- `send(...)` completing inside a transaction **does not mean the transaction committed**.
+- `read_committed` governs visibility of Kafka transactional records, **not** committed DB state.
+- A Kafka transaction never atomically commits an RDBMS or payment gateway.
 
-### Test transaction abort đúng cách
+### Testing Transaction Aborts Properly
 
-Một broker test có thể:
+A broker test can:
 
-1. Dùng producer transactional gửi một record đánh dấu `eventId=A` rồi cố ý **abort**.
-2. Dùng một consumer group mới với `read_committed`.
-3. Gửi một record **committed marker** sau đó qua một transaction thành công để có mốc quan sát.
-4. Đọc đến marker và xác nhận **không có eventId=A** trong các record committed quan sát trước marker.
-5. Kiểm tra thêm transaction commit của một record bình thường được consumer nhìn thấy.
+1. Use the transactional producer to send a record tagged `eventId=A` and intentionally **abort**.
+2. Use a fresh consumer group with `read_committed`.
+3. Send a subsequent **committed marker** record via a succeeding transaction as an observation boundary.
+4. Read up to the marker and verify **no `eventId=A`** appeared among committed records before the marker.
+5. Also verify a normal record's transaction commit is visible to the consumer.
 
-Không nên chỉ đợi 100 ms rồi kết luận “abort thành công vì chưa thấy record”: **absence trong khoảng thời gian ngắn không chứng minh record không bao giờ xuất hiện**.
+Do not simply wait 100 ms and conclude “abort worked because nothing appeared”: **absence over a short window does not prove the record will never appear**.
 
-## 20. Kafka consume–process–produce trong một transaction: giới hạn cần hiểu
+## 20. Kafka Consume–Process–Produce in One Transaction: Limits to Understand
 
-Một số luồng tiêu thụ Kafka rồi tạo record Kafka mới có thể sử dụng transaction để bao gồm:
+Flows that consume from Kafka and produce new Kafka records can use a transaction encompassing:
 
 - Output Kafka records.
-- Tiến độ consumer offset được gửi vào Kafka transaction bằng cơ chế container/transaction manager phù hợp.
+- Consumer offset progress sent into the Kafka transaction by a matching container/transaction manager.
 
 ```mermaid
 flowchart LR
@@ -784,68 +784,68 @@ flowchart LR
     TX --> OUT[("Kafka output topic")]
     TX --> OFFSET["Input offsets in transaction"]
     TX --> COMMIT{"Commit / abort"}
-    COMMIT -->|"Commit"| VISIBLE["read_committed consumer thấy output"]
-    COMMIT -->|"Abort"| HIDDEN["Output chưa commit không được đọc như committed"]
+    COMMIT -->|"Commit"| VISIBLE["read_committed consumer sees output"]
+    COMMIT -->|"Abort"| HIDDEN["Uncommitted output not read as committed"]
 ```
 
-Với cấu hình đúng, mô hình này giúp kiểm soát tính nhất quán **trong phạm vi Kafka**. Tuy nhiên, khi processor đồng thời ghi:
+When properly configured, this pattern manages consistency **within Kafka's boundary**. However, when the processor also writes:
 
 ```text
 Kafka input → PostgreSQL payment_request → Kafka output
 ```
 
-thì transaction của Kafka và transaction PostgreSQL **không tự trở thành một giao dịch phân tán atomic**. Nếu một bên commit còn bên kia thất bại, phải có idempotency, outbox, compensation hoặc recovery theo yêu cầu.
+the Kafka transaction and PostgreSQL transaction **do not automatically merge into one atomic distributed transaction**. If one commits while the other fails, you need idempotency, outbox, compensation, or recovery per requirements.
 
-**Không tự trộn** `@Transactional` với Kafka/JPA transaction managers mà cho rằng thứ tự commit hai hệ thống luôn đúng. Các manager có thể được lồng hoặc phối hợp theo cấu hình cụ thể; đồng bộ transaction không đồng nghĩa XA và các failure window vẫn tồn tại.
+**Never blindly combine** `@Transactional` with Kafka/JPA transaction managers assuming both systems always commit in lockstep. Managers can nest or synchronize per specific configuration; transaction synchronization is not XA, and failure windows still exist.
 
-Bài test phù hợp gồm cả Kafka-to-Kafka commit/abort và DB failure injection. Cần nêu rõ **phạm vi exactly-once** mà bài test được thiết kế để bảo vệ.
+Suitable tests cover both Kafka-to-Kafka commit/abort and DB failure injection. Explicitly state the **exactly-once scope** the test is designed to protect.
 
-## 21. Spring Modulith event publication và transaction
+## 21. Spring Modulith Event Publication and Transactions
 
-Không phải mọi message trong Spring Modulith đều bắt đầu bằng Kafka. Một module có thể phát **Spring application event**:
+Not every message in Spring Modulith begins with Kafka. A module may publish a **Spring application event**:
 
 ```java
 events.publishEvent(new OrderPlaced(eventId, orderId, amount));
 ```
 
-Khi listener xử lý trong cùng process, **không có Kafka offset để ack**. Những mốc liên quan là:
+When listeners execute inside the same process, **there is no Kafka offset to ack**. The relevant milestones are:
 
-- Sự kiện được publish vào Spring context.
-- Listener đồng bộ hoặc bất đồng bộ xử lý.
-- Transaction nghiệp vụ commit/rollback.
-- Nếu dùng **event publication registry/externalization** của Spring Modulith, trạng thái publication/recovery theo cơ chế và cấu hình được chọn.
-- Nếu event được externalize tới Kafka, có thêm producer acknowledgment và consumer offset/ack ở bên nhận.
+- Event is published into the Spring context.
+- Synchronous or asynchronous listeners execute.
+- Business transaction commits/rolls back.
+- If using Spring Modulith's **event publication registry/externalization**, publication/recovery state per chosen mechanism and configuration.
+- If the event is externalized to Kafka, producer acknowledgments and consumer offsets/acks apply on the receiving side.
 
-`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` có thể trì hoãn listener tới sau commit liên quan:
+`@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)` can defer a listener until after the associated commit:
 
 ```java
 @TransactionalEventListener(
         phase = TransactionPhase.AFTER_COMMIT
 )
 void on(OrderPlaced event) {
-    // Kích hoạt xử lý sau khi transaction publish event commit.
+    // Trigger processing after the event-publishing transaction commits.
 }
 ```
 
-Nhưng **AFTER_COMMIT không làm DB và broker commit atomically**. Process có thể crash sau DB commit trước khi externalization hoàn tất. Một chiến lược như transactional outbox hoặc event publication registry/recovery (khi cấu hình phù hợp) giúp đóng khoảng trống theo cơ chế đã chọn; vẫn cần kiểm tra trường hợp gửi lại và idempotency consumer.
+However, **AFTER_COMMIT does not make DB and broker commit atomically**. The process can crash after DB commit before externalization completes. Strategies like a transactional outbox or event publication registry/recovery (when properly configured) help close the gap per chosen mechanism; you still must test resends and consumer idempotency.
 
-**Test nên phân tầng:**
+**Layer your tests:**
 
-1. `@ApplicationModuleTest`/`Scenario`: xác nhận hành vi event trong Spring context.
-2. Transaction test: commit có dẫn tới publication đúng, rollback không externalize trái policy.
-3. Broker integration: record có được publish/deserialize thật không?
-4. Consumer ack/DB test: tác động nghiệp vụ và consumer progress đúng không?
-5. Recovery/fault test: crash/retry có gây mất hoặc nhân đôi side effect không?
+1. `@ApplicationModuleTest`/`Scenario`: verify event behavior inside the Spring context.
+2. Transaction tests: commits yield publications; rollbacks do not externalize against policy.
+3. Broker integration: records are actually published/deserialized?
+4. Consumer ack/DB tests: are business effects and consumer progress right?
+5. Recovery/fault tests: do crashes/retries lose or duplicate side effects?
 
-## 22. RabbitMQ consumer acknowledgment: khác Kafka offset commit
+## 22. RabbitMQ Consumer Acknowledgments: Different from Kafka Offset Commits
 
-RabbitMQ có **ack/nack trên delivery**. Với manual ack, listener có thể điều khiển:
+RabbitMQ provides **per-delivery ack/nack**. With manual acks, a listener can control:
 
-- `basicAck(deliveryTag, false)`: xác nhận delivery sau xử lý.
-- `basicNack(deliveryTag, false, true)`: từ chối và yêu cầu requeue, nếu policy cho phép.
-- `basicReject(deliveryTag, false)`: từ chối không requeue; có thể đưa tới DLX/DLQ **nếu queue được cấu hình phù hợp**.
+- `basicAck(deliveryTag, false)`: acknowledges the delivery after processing.
+- `basicNack(deliveryTag, false, true)`: rejects and requests requeue, if policy allows.
+- `basicReject(deliveryTag, false)`: rejects without requeue; can route to DLX/DLQ **if the queue is configured accordingly**.
 
-Ví dụ với Spring AMQP:
+Example with Spring AMQP:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -864,128 +864,128 @@ public void on(
         @Header(AmqpHeaders.DELIVERY_TAG) long tag
 ) throws IOException {
     try {
-        payments.handle(message); // Kết thúc DB transaction trước ack.
+        payments.handle(message); // Finish DB transaction before ack.
         channel.basicAck(tag, false);
     } catch (PermanentMessageException ex) {
-        channel.basicReject(tag, false); // Không requeue; DLX tùy config.
+        channel.basicReject(tag, false); // No requeue; DLX per config.
     } catch (RuntimeException ex) {
-        channel.basicNack(tag, false, true); // Requeue: cần giới hạn.
+        channel.basicNack(tag, false, true); // Requeue: needs limits.
     }
 }
 ```
 
-**Đây là ví dụ phương thức minh họa**, giả định `payments` và `PermanentMessageException` có trong ứng dụng, queue/JSON converter/ack mode đã được cấu hình tương thích.
+**This is an illustrative method example**, assuming `payments` and `PermanentMessageException` exist in the application and queue/JSON converter/ack mode are compatibly configured.
 
-Cẩn thận:
+Watch out:
 
-- `multiple=false` chỉ xác nhận một delivery, không xác nhận hàng loạt delivery tag.
-- `requeue=true` có thể gây **vòng redelivery nóng** nếu lỗi không bao giờ hết; cần retry/backoff/DLQ policy có giới hạn.
-- `basicAck` là delivery acknowledgment, không phải PostgreSQL transaction commit.
-- Nếu message đã được xử lý nhưng connection mất trước ack, RabbitMQ có thể redeliver khi channel/consumer bị đóng.
-- Đừng vừa `basicNack` rồi ném exception mà không hiểu container/error handler, vì có thể phát sinh cơ chế xử lý lỗi chồng lấn.
-- Exception của chính lệnh `basicAck`/`basicNack` phải được đưa vào chính sách hạ tầng và không được lặng lẽ nuốt mất.
+- `multiple=false` acknowledges only one delivery, not multiple delivery tags in bulk.
+- `requeue=true` can cause a **hot redelivery loop** if the error never resolves; enforce bounded retries/backoff/DLQ policies.
+- `basicAck` is a delivery acknowledgment, not a PostgreSQL transaction commit.
+- If a message is processed yet the connection drops before ack, RabbitMQ can redeliver once the channel/consumer closes.
+- Never both call `basicNack` and rethrow an exception without understanding the container/error handler, as overlapping error handling can occur.
+- Exceptions from `basicAck`/`basicNack` themselves must be governed by infrastructure policy, never silently swallowed.
 
-Kafka và RabbitMQ đều cần **chứng minh business effect bền vững và xử lý redelivery an toàn**, nhưng các API ack và tiến độ giao message hoàn toàn khác nhau.
+Both Kafka and RabbitMQ must **prove durable business effects and safe redelivery handling**, though their ack APIs and progress semantics are completely different.
 
-## 23. RabbitMQ test: xác minh delivery ack và redelivery
+## 23. RabbitMQ Testing: Verifying Delivery Acks and Redelivery
 
-Một kế hoạch integration test với `RabbitMQContainer`:
+An integration test plan with `RabbitMQContainer`:
 
-1. Tạo broker test, exchange, queue và DLX/DLQ riêng theo lớp.
-2. Bật manual ack cho listener nhận message.
-3. Gửi một message có `eventId=A` và chờ DB commit.
-4. Kiểm tra queue/consumer outcome sau khi ack, không chỉ mock `Channel.basicAck`.
-5. Cố tình làm business service lỗi trước commit; xác định policy requeue hoặc DLQ thực tế.
-6. Khắc phục lỗi và xác nhận redelivery không làm tăng business effect nhiều hơn một lần.
-7. Với lỗi permanent, kiểm tra message thật trong DLQ và metadata theo chính sách.
+1. Create a per-class test broker, exchange, queue, and DLX/DLQ.
+2. Enable manual ack for the receiving listener.
+3. Send a message with `eventId=A` and await DB commit.
+4. Verify queue/consumer outcome after ack, not merely mocking `Channel.basicAck`.
+5. Intentionally fail the business service before commit; verify actual requeue or DLQ policy.
+6. Fix the fault and verify redelivery does not increment business effects more than once.
+7. For permanent failures, verify the real message in the DLQ and metadata per policy.
 
-Một unit test có thể dùng Mockito `InOrder` để xác nhận `payments.handle` trước `channel.basicAck`. Nhưng đó chỉ xác nhận **method call order**. Test RabbitMQ thật phải quan sát queue/redelivery/DLQ và DB, không thể suy ra trạng thái broker từ mock Channel.
+A unit test can use Mockito `InOrder` to verify `payments.handle` before `channel.basicAck`. Yet that only checks **method call order**. Real RabbitMQ tests must observe queues/redeliveries/DLQs and DBs; broker state cannot be inferred from a mocked `Channel`.
 
-Không áp dụng nguyên xi Kafka `AckMode.MANUAL_IMMEDIATE` cho RabbitMQ: Spring AMQP dùng listener container và acknowledgement semantics của RabbitMQ.
+Do not blindly apply Kafka's `AckMode.MANUAL_IMMEDIATE` to RabbitMQ: Spring AMQP uses RabbitMQ's own listener container and acknowledgment semantics.
 
-## 24. Error handler, retry và DLT ảnh hưởng đến ack như thế nào?
+## 24. How Do Error Handlers, Retries, and DLTs Affect Acks?
 
-Giả sử listener Kafka ném exception vì dữ liệu sai. Có hai lựa chọn policy thường gặp:
+Suppose a Kafka listener throws an exception due to bad data. Two common policy choices:
 
-**A. Retry trước khi thành công:** cùng record được xử lý lại; khi service thành công mới coi business effect hoàn tất.
+**A. Retry until success:** the same record is reprocessed; only once the service succeeds is the business effect complete.
 
-**B. Recover sang dead-letter topic:** sau số lần retry hoặc khi exception không được retry, `DeadLetterPublishingRecoverer` gửi record lỗi sang DLT. Nếu recovery thành công, error handler/container **có thể cập nhật offset** để tránh kẹt mãi trên record lỗi theo cấu hình.
+**B. Recover to a dead-letter topic:** after retry exhaustion or on non-retryable exceptions, `DeadLetterPublishingRecoverer` sends the failing record to the DLT. If recovery succeeds, the error handler/container **may commit offsets** to avoid getting stuck forever on the poison record per configuration.
 
 ```mermaid
 flowchart TD
-    K[("Input Kafka topic")] --> L["Listener xử lý"]
-    L --> OK{"Thành công?"}
-    OK -->|"Có"| DB["Commit DB"]
+    K[("Input Kafka topic")] --> L["Listener processes"]
+    L --> OK{"Succeeded?"}
+    OK -->|"Yes"| DB["Commit DB"]
     DB --> ACK["Ack/commit consumer progress"]
-    OK -->|"Không"| POLICY{"Error handler policy"}
-    POLICY -->|"Retryable"| RETRY["Retry có backoff và giới hạn"]
+    OK -->|"No"| POLICY{"Error handler policy"}
+    POLICY -->|"Retryable"| RETRY["Retry with backoff and limit"]
     RETRY --> L
     POLICY -->|"Recovered"| DLT[("DLT")]
-    DLT --> OFFSET["Có thể commit offset sau recovery tùy config"]
+    DLT --> OFFSET["May commit offset after recovery per config"]
 ```
 
-Điểm cần kiểm tra:
+Points to check:
 
-- Exception có tới error handler, hay listener đã bắt lỗi rồi return như thành công?
-- Error handler dùng `DefaultErrorHandler`, retry topics hay chiến lược khác?
-- Khi recoverer gửi DLT thất bại, record có bị coi là đã recover sai không?
-- `ackAfterHandle`, `commitRecovered` và ack mode có tương thích với policy đang sử dụng không?
-- Raw bytes lỗi deserialization có được recoverer/serializer xử lý đúng không?
-- Sau recovery, committed offset được kỳ vọng ở đâu và record có còn cần replay không?
+- Did the exception reach the error handler, or did the listener catch it and return as if succeeded?
+- Does the error handler use `DefaultErrorHandler`, retry topics, or another strategy?
+- When the recoverer fails to write to the DLT, is the record falsely treated as recovered?
+- Are `ackAfterHandle`, `commitRecovered`, and ack mode aligned with the active policy?
+- Are raw bytes from deserialization errors handled properly by the recoverer/serializer?
+- After recovery, where should committed offsets sit, and does the record still need replay?
 
-**Đừng dùng test “listener không gọi ack” để kết luận Kafka offset mãi không tăng.** Error handler có thể là **chủ thể quyết định tiến độ** khi method listener không hoàn tất bình thường.
+**Do not use a “listener never called ack” test to conclude Kafka offsets never advance.** The error handler can be the **component advancing progress** when the listener method does not exit normally.
 
-## 25. Test âm tính: tránh kết luận từ “chưa nhìn thấy record”
+## 25. Negative Tests: Avoid Concluding from “No Record Seen Yet”
 
-Các assertion này không đủ để chứng minh transaction/ack đúng:
+These assertions are insufficient to prove transaction/ack correctness:
 
 ```java
-// Không đủ: consumer có thể chưa được chạy.
+// Insufficient: consumer may not have run yet.
 Thread.sleep(200);
 assertThat(paymentQuery.existsByOrderId(orderId)).isFalse();
 ```
 
-Hoặc:
+Or:
 
 ```java
-// Không đủ: có thể vừa có commit offset chưa quan sát kịp.
+// Insufficient: offset commit might just not have been observed yet.
 assertThat(consumerOffset == oldOffset).isTrue();
 ```
 
-Nếu muốn kiểm tra **không ack khi DB rollback**, hãy kết hợp:
+To verify **no ack on DB rollback**, combine:
 
-1. Unit test nhánh lỗi, `verify(ack, never()).acknowledge()`.
-2. DB test chứng minh transaction rollback, không để marker xử lý trùng.
-3. Integration test với error handler được **cấu hình để không recover/commit** trong kịch bản được chọn, hoặc quan sát hành vi DLT nếu đó mới là policy.
-4. Tín hiệu hoàn tất/failure có kiểm soát để biết hệ thống đã đi qua **điểm cần kiểm tra**.
-5. Sau restart/rebalance có điều khiển, xác nhận redelivery theo tiến độ thực.
+1. Failure-branch unit test: `verify(ack, never()).acknowledge()`.
+2. DB test proving transaction rollback leaves no deduplication marker behind.
+3. Integration test with an error handler **configured not to recover/commit** in the chosen scenario, or observing DLT behavior if that is policy.
+4. Controlled completion/failure signals proving the system crossed the **checkpoint under test**.
+5. After controlled restart/rebalance, verify redelivery matches real progress.
 
-**Không thấy một kết quả trong 200 ms chỉ là một quan sát hữu hạn**, không phải chứng minh rằng kết quả không bao giờ xuất hiện. Khi cần fault injection, sử dụng failpoint/latch hoặc công cụ test concurrency, không tăng `Thread.sleep` không giới hạn.
+**Observing no outcome over 200 ms is only a finite observation**, not proof an outcome will never happen. For fault injection, use failpoints/latches or concurrency test tools, never open-ended `Thread.sleep`.
 
-## 26. Isolation cho test ack/transaction
+## 26. Isolation for Ack/Transaction Tests
 
-Bài kiểm tra offset phụ thuộc rất mạnh vào tính cô lập.
+Offset tests depend heavily on isolation.
 
-| Tài nguyên | Cách cô lập | Vì sao cần |
+| Resource | How to Isolate | Why Needed |
 | --- | --- | --- |
-| Kafka topic | Topic riêng theo class/run | Không có record test khác làm offset tiến vượt kỳ vọng |
-| Consumer group | Group riêng | Committed offsets không lẫn với suite khác |
-| Topic partition | Theo dõi partition thật của record | Offset chỉ có nghĩa trong một partition |
-| Database | Container/schema riêng hoặc ID riêng | Trạng thái đã tồn tại không tạo xanh giả |
-| Event identity | UUID `eventId`, `orderId` riêng | Quan sát đúng business effect |
-| Error/DLT | Destination riêng | Không nhầm record lỗi từ test khác |
-| Listener context | Kiểm soát bean/properties được bootstrap | Không có consumer khác dùng chung group |
-| CI worker | Broker/namespace riêng | Các job song song không reset offset của nhau |
+| Kafka topic | Dedicated topic per class/run | No foreign test records push offsets ahead unexpectedly |
+| Consumer group | Dedicated group | Committed offsets never collide across suites |
+| Topic partition | Track record's actual partition | Offsets only have meaning within one partition |
+| Database | Dedicated container/schema or unique IDs | Preexisting state does not cause false greens |
+| Event identity | Unique `eventId`, `orderId` UUIDs | Observe exact business effects |
+| Error/DLT | Dedicated destination | Never confuse error records from other tests |
+| Listener context | Control bootstrapped beans/properties | No extra consumers sharing the group |
+| CI workers | Dedicated broker/namespace | Parallel jobs do not reset each other's offsets |
 
-Chỉ dùng `@DirtiesContext` không làm Kafka topic hoặc consumer-group offsets biến mất; chỉ rollback transaction của thread JUnit cũng không rollback DB transaction đã commit trong thread listener.
+`@DirtiesContext` alone does not erase Kafka topics or consumer-group offsets; rolling back the JUnit thread's transaction does not roll back DB transactions committed on the listener thread.
 
-Trong integration test, đợi topic và consumer assignment bằng điều kiện (ví dụ `ContainerTestUtils.waitForAssignment(...)` khi phù hợp) trước các bài test yêu cầu subscription sẵn sàng. Không dùng `Thread.sleep` như bằng chứng readiness.
+In integration tests, wait conditionally for topic and consumer assignment (e.g., `ContainerTestUtils.waitForAssignment(...)` where applicable) before tests needing ready subscriptions. Never use `Thread.sleep` as readiness proof.
 
-## 27. Kiểm chứng kiến trúc module vẫn là một gate khác
+## 27. Module Architecture Verification Remains a Separate Gate
 
-Trong ví dụ, `payment.internal.OrderPlacedConsumer` tham chiếu `messaging.OrderPlacedMessage`: đây là cạnh Java **`payment → messaging`**, với kiểu message nằm tại public API của module `messaging`.
+In the example, `payment.internal.OrderPlacedConsumer` references `messaging.OrderPlacedMessage`: this is the Java edge **`payment → messaging`**, with the message type in `messaging`'s public API.
 
-Bài kiểm tra kiến trúc:
+Architecture test:
 
 ```java
 // src/test/java/com/example/shop/ModuleArchitectureTests.java
@@ -1003,162 +1003,162 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ApplicationModules.verify()` có thể phát hiện chu kỳ module, truy cập implementation detail bên ngoài và phụ thuộc trái `allowedDependencies` theo mô hình nhận diện đã cấu hình.
+`ApplicationModules.verify()` detects module cycles, external access to implementation details, and dependencies violating `allowedDependencies` under the configured detection model.
 
-Nhưng `verify()` **không chạy Kafka**, không biết consumer đã ack trước DB commit hoặc database có xử lý duplicate hai lần. Ngược lại, một broker integration test thành công không chứng minh các module không tham chiếu package nội bộ trái kiến trúc.
+However, `verify()` **does not run Kafka**, cannot tell whether consumers ack before DB commit, or whether databases apply duplicates twice. Conversely, a passing broker integration test does not prove modules avoid illegal internal package references.
 
-`@ApplicationModuleTest` và `Scenario` giúp kiểm tra hành vi event **trong Spring context của module**. Một test `Scenario.publish(new OrderPlaced(...))` không có `Acknowledgment` Kafka nên **không thể thay** integration test consumer-offset commit.
+`@ApplicationModuleTest` and `Scenario` test event behavior **inside the module's Spring context**. A `Scenario.publish(new OrderPlaced(...))` test has no Kafka `Acknowledgment`, so it **cannot replace** consumer-offset commit integration tests.
 
-## 28. Đưa ack/transaction tests vào CI quality gate
+## 28. Putting Ack/Transaction Tests into CI Quality Gates
 
 ```mermaid
 flowchart TD
     PR["Pull request"] --> ARCH["ApplicationModules.verify()"]
-    ARCH -->|"Fail"| BLOCK["Required check đỏ"]
-    ARCH -->|"Pass"| UNIT["Unit: ack call ordering và failure"]
+    ARCH -->|"Fail"| BLOCK["Required check red"]
+    ARCH -->|"Pass"| UNIT["Unit: ack call order and failures"]
     UNIT -->|"Fail"| BLOCK
-    UNIT -->|"Pass"| TX["DB transaction + idempotency"]
+    UNIT -->|"Pass"| TX["DB transactions + idempotency"]
     TX -->|"Fail"| BLOCK
     TX -->|"Pass"| BROKER["Kafka/RabbitMQ broker integration"]
     BROKER -->|"Fail"| BLOCK
     BROKER -->|"Pass"| FAULT["Retry, DLT, redelivery, crash tests"]
     FAULT -->|"Fail"| BLOCK
-    FAULT -->|"Pass"| READY["Các required checks đạt"]
+    FAULT -->|"Pass"| READY["Required checks passed"]
 ```
 
-Ví dụ command thường dùng:
+Common commands:
 
 ```bash
 # Maven unit/module/architecture tests
 ./mvnw test
 
-# Maven verification, có thể gồm Failsafe nếu đã cấu hình
+# Maven verification, potentially including Failsafe if configured
 ./mvnw verify
 
-# Gradle với các verification task đã khai báo
+# Gradle with declared verification tasks
 ./gradlew test
 ./gradlew check
 ```
 
-Để test ack/transaction có giá trị:
+For ack/transaction tests to hold value:
 
-- Bảo đảm Kafka/PostgreSQL/RabbitMQ Testcontainers **thực sự chạy** trên runner có Docker phù hợp.
-- Nếu bài test tên `*IT`, kiểm tra Maven Failsafe hoặc Gradle integrationTest task đã được khai báo và chạy trong CI.
-- Dùng topic, group, schema và ID riêng, tránh dùng production environment.
-- Không đặt `@Disabled` hoặc skip test quan trọng vì flaky; sửa isolation/readiness/fault setup.
-- Không dùng `continue-on-error: true` hoặc nuốt exception để biến job fail thành pass.
-- Thu thập log listener, consumer group, offset, transaction, broker và DLT khi lỗi.
-- Cấu hình các job bắt buộc thành **required checks**, thực sự chặn merge khi failure/timeout.
+- Ensure Kafka/PostgreSQL/RabbitMQ Testcontainers **genuinely run** on runners with suitable Docker.
+- If tests use `*IT`, verify Maven Failsafe or Gradle `integrationTest` tasks are declared and run in CI.
+- Use isolated topics, groups, schemas, and IDs, never touching production environments.
+- Never `@Disabled` or skip critical tests due to flakiness; fix isolation/readiness/fault setups.
+- Never use `continue-on-error: true` or swallow exceptions to turn failing jobs green.
+- Collect listener, consumer group, offset, transaction, broker, and DLT logs on failure.
+- Configure mandatory jobs as **required checks**, genuinely blocking merges on failure/timeout.
 
-**Một bước build xanh mà không có báo cáo broker/DB test** không chứng minh ack và transaction đã được xác minh.
+**A green build step without broker/DB test reports** does not prove acks and transactions were verified.
 
-## 29. Chẩn đoán khi record mất hoặc bị xử lý hai lần
+## 29. Diagnosing Lost Records or Double Processing
 
-Khi business state thiếu hoặc duplicate, điều tra lần lượt:
+When business state is missing or duplicated, investigate sequentially:
 
 ```mermaid
 flowchart TD
-    ISSUE["Message mất / double business effect"] --> PRODUCER{"Producer send/transaction đã commit?"}
-    PRODUCER -->|"Không"| P["Kiểm tra acks, send future, Kafka transaction/outbox"]
-    PRODUCER -->|"Có"| LISTENER{"Consumer nhận đúng record?"}
-    LISTENER -->|"Không"| G["Topic, group, offset, serde, assignment"]
-    LISTENER -->|"Có"| DB{"DB business transaction commit?"}
-    DB -->|"Không"| E["Rollback, exception, error handler/DLT"]
-    DB -->|"Có"| ACK{"Offset/ack sau commit?"}
-    ACK -->|"Không"| REDO["Redelivery, kiểm tra idempotency/eventId"]
-    ACK -->|"Có"| INV["Kiểm tra business uniqueness và side effects ngoài DB"]
+    ISSUE["Lost message / double business effect"] --> PRODUCER{"Did producer send/transaction commit?"}
+    PRODUCER -->|"No"| P["Check acks, send future, Kafka transaction/outbox"]
+    PRODUCER -->|"Yes"| LISTENER{"Did consumer receive right record?"}
+    LISTENER -->|"No"| G["Topic, group, offset, serde, assignment"]
+    LISTENER -->|"Yes"| DB{"Did DB business transaction commit?"}
+    DB -->|"No"| E["Rollback, exception, error handler/DLT"]
+    DB -->|"Yes"| ACK{"Offset/ack after commit?"}
+    ACK -->|"No"| REDO["Redelivery, check idempotency/eventId"]
+    ACK -->|"Yes"| INV["Check business uniqueness and non-DB side effects"]
 ```
 
-Checklist chi tiết:
+Detailed checklist:
 
-1. Message có đúng `eventId`, `orderId`, amount và schema không?
-2. Producer trả send result hay chỉ gọi `send` rồi không kiểm tra future?
-3. Kafka producer có transaction chưa commit/abort không?
-4. Consumer group đang đọc topic/partition nào, offset đã commit là bao nhiêu?
-5. Listener dùng đúng container factory và ack mode đã cấu hình chưa?
-6. `payments.handle` có được gọi qua Spring transaction proxy và **commit trước khi trả về** không?
-7. Exception có được error handler xử lý, retry, recover sang DLT hoặc nuốt sai không?
-8. Database có marker `processed_event` và payment record commit cùng transaction không?
-9. Có external side effect nào xảy ra giữa hai lần retry không?
-10. Test có dùng group/topic, ID và DB state riêng, có đợi đủ thời gian theo điều kiện không?
-11. Sau restart/rebalance, một duplicate có làm thay đổi business effect thêm lần nữa không?
-12. CI có chạy test thực và làm check đỏ khi logic ack bị đảo thứ tự không?
+1. Does the message carry the right `eventId`, `orderId`, amount, and schema?
+2. Did the producer await send results or fire-and-forget `send` without checking futures?
+3. Does the Kafka producer have uncommitted/aborted transactions?
+4. Which topic/partition is the consumer group reading, and what is the committed offset?
+5. Does the listener use the exact configured container factory and ack mode?
+6. Is `payments.handle` called through a Spring transaction proxy and **committed before returning**?
+7. Are exceptions handled, retried, recovered to DLT, or wrongly swallowed by the error handler?
+8. Do the database `processed_event` marker and payment record commit in the same transaction?
+9. Do any external side effects execute between retries?
+10. Do tests isolate groups/topics, IDs, and DB state, and wait conditionally long enough?
+11. After restart/rebalance, can a duplicate mutate business effects a second time?
+12. Does CI run real tests and turn checks red if ack ordering is inverted?
 
-Tăng timeout không sửa lỗi **ack trước commit** hay thiếu unique constraint. Cần sửa ranh giới transaction và chính sách recovery đúng tầng.
+Increasing timeouts does not fix **ack-before-commit** bugs or missing unique constraints. Fix transaction boundaries and recovery policies at the right layer.
 
-## 30. Bài tập và đáp án
+## 30. Exercises and Answers
 
-**Câu 1.** `KafkaTemplate.send(...).get(...)` trả thành công. Có chứng minh consumer đã commit payment chưa?
+**Question 1.** `KafkaTemplate.send(...).get(...)` returns success. Does it prove the consumer committed the payment?
 
-**Đáp án:** Không. Đây là producer send result, không phải consumer offset commit hoặc DB transaction commit.
+**Answer:** No. That is the producer send result, not consumer offset commit or DB transaction commit.
 
-**Câu 2.** Listener gọi `ack.acknowledge()` trước `payments.handle(...)`. Có rủi ro gì?
+**Question 2.** A listener calls `ack.acknowledge()` before `payments.handle(...)`. What is the risk?
 
-**Đáp án:** Nếu offset được commit rồi DB thất bại, record có thể không được xử lý lại: nguy cơ mất business effect. Cần hoàn tất use case/commit trước ack.
+**Answer:** If the offset commits and the DB fails afterward, the record may never be reprocessed: risk of lost business effect. Finish the use case/commit before acking.
 
-**Câu 3.** Service có `@Transactional` nhưng listener gọi service rồi ack. Vì sao còn cần database integration test?
+**Question 3.** The service has `@Transactional` and the listener calls the service then acks. Why are database integration tests still needed?
 
-**Đáp án:** Annotation không tự chứng minh transaction proxy được áp dụng, rollback rules đúng và dữ liệu đã commit. Cần kiểm tra trạng thái DB thực dưới success/failure.
+**Answer:** Annotations do not prove the transaction proxy applied, rollback rules are right, or data committed. Inspect real DB state under success and failure.
 
-**Câu 4.** DB commit thành công, process crash trước Kafka offset commit. Điều gì có thể xảy ra?
+**Question 4.** DB commit succeeds, and the process crashes before Kafka offset commit. What can happen?
 
-**Đáp án:** Kafka có thể redeliver record. Consumer cần idempotency bền vững theo event/business key, không nhân đôi tác động.
+**Answer:** Kafka may redeliver the record. Consumers need durable idempotency keyed by event/business key to avoid duplicating effects.
 
-**Câu 5.** Unit test xác nhận `ack.acknowledge()` không được gọi khi service ném lỗi. Offset có chắc không tăng không?
+**Question 5.** A unit test confirms `ack.acknowledge()` is never called when the service throws. Are offsets guaranteed not to advance?
 
-**Đáp án:** Chưa. Error handler có thể recover sang DLT và commit theo policy. Cần broker integration test với container/error handler thật.
+**Answer:** No. The error handler may recover to a DLT and commit per policy. A broker integration test with the real container/error handler is needed.
 
-**Câu 6.** Với `MANUAL_IMMEDIATE`, có thể kết luận gọi `acknowledge()` luôn tương đương DB commit thành công không?
+**Question 6.** With `MANUAL_IMMEDIATE`, can you conclude calling `acknowledge()` always equals a successful DB commit?
 
-**Đáp án:** Không. Ack mode chỉ điều khiển cách Spring Kafka commit consumer progress; DB là một transaction độc lập.
+**Answer:** No. Ack modes only control how Spring Kafka commits consumer progress; the DB is an independent transaction.
 
-**Câu 7.** `enable-auto-commit=true` có thích hợp khi muốn chắc chắn DB commit trước offset commit không?
+**Question 7.** Is `enable-auto-commit=true` suitable when you must ensure DB commits happen before offset commits?
 
-**Đáp án:** Thường không. Auto commit của Kafka client có thể cập nhật tiến độ theo lịch không gắn với business completion. Hãy cấu hình container-managed commit phù hợp.
+**Answer:** Usually not. Kafka client auto-commit updates progress on a timer uncoupled from business completion. Configure appropriate container-managed commits.
 
-**Câu 8.** Test đọc committed offset của topic nhưng không lọc partition. Tại sao assertion có thể sai?
+**Question 8.** A test reads committed offsets for a topic without filtering by partition. Why can the assertion fail?
 
-**Đáp án:** Offset được định nghĩa theo **topic-partition**, không có một offset toàn cục cho cả topic. Phải đọc partition mà record của test thực sự được gửi tới.
+**Answer:** Offsets are defined per **topic-partition**; there is no single global offset for an entire topic. Read the exact partition to which the test record was sent.
 
-**Câu 9.** Kafka transactional producer gửi record trong callback, nhưng transaction abort. Một consumer `read_committed` có nên coi record đó đã committed không?
+**Question 9.** A Kafka transactional producer sends a record inside its callback, then the transaction aborts. Should a `read_committed` consumer see that record as committed?
 
-**Đáp án:** Không. Test nên kiểm tra bằng một mốc committed marker và bảo đảm aborted record không được quan sát như committed.
+**Answer:** No. Tests should use a committed marker boundary and confirm the aborted record was never observed as committed.
 
-**Câu 10.** Kafka transaction có atomically commit payment gateway hoặc PostgreSQL không?
+**Question 10.** Does a Kafka transaction atomically commit a payment gateway or PostgreSQL?
 
-**Đáp án:** Không tự động. Cần idempotency/outbox/recovery hoặc cơ chế phân tán được thiết kế rõ; không suy ra exactly-once business effect chỉ từ Kafka transaction.
+**Answer:** Not automatically. You need idempotency/outbox/recovery or an explicitly designed distributed pattern; never infer exactly-once business effects from Kafka transactions alone.
 
-**Câu 11.** RabbitMQ consumer gọi `basicNack(tag, false, true)` cho một message sai vĩnh viễn. Rủi ro?
+**Question 11.** A RabbitMQ consumer calls `basicNack(tag, false, true)` on a permanently invalid message. What is the risk?
 
-**Đáp án:** Message có thể requeue vô hạn và tạo vòng lỗi nóng. Cần phân loại lỗi, retry giới hạn và DLX/DLQ khi phù hợp.
+**Answer:** The message can requeue forever and create a hot failure loop. Classify errors, bound retries, and use DLX/DLQ when appropriate.
 
-**Câu 12.** Vì sao không dùng `@ApplicationModuleTest` một mình để xác minh Kafka offset commit?
+**Question 12.** Why not use `@ApplicationModuleTest` alone to verify Kafka offset commits?
 
-**Đáp án:** Module test với `Scenario` kiểm tra application event/runtime logic trong Spring context, không tự tạo Kafka group offset hoặc ack. Cần broker integration.
+**Answer:** Module tests with `Scenario` test application events/runtime logic inside the Spring context, without creating Kafka group offsets or acks. Broker integration is required.
 
-**Câu 13.** Sau khi gửi duplicate, test thấy payment count bằng 1 và kết thúc ngay. Đã chứng minh idempotency chưa?
+**Question 13.** After sending a duplicate, a test sees payment count equal to 1 and exits immediately. Has idempotency been proven?
 
-**Đáp án:** Chưa chắc; có thể consumer chưa xử lý bản duplicate. Cần completion/replay signal hoặc kiểm chứng invariant bền vững sau khi cả hai delivery đã được xử lý.
+**Answer:** Not necessarily; the consumer may not have processed the duplicate yet. Require a completion/replay signal or verify durable invariants after both deliveries are processed.
 
-**Câu 14.** Một test tên `PaymentAckKafkaIT` không xuất hiện trong báo cáo `mvn test`. Có thể coi quality gate đạt không?
+**Question 14.** A test named `PaymentAckKafkaIT` is absent from `mvn test` reports. Can the quality gate count as passed?
 
-**Đáp án:** Không. Kiểm tra test discovery/Failsafe và job CI; một test không chạy không chứng minh gì.
+**Answer:** No. Check test discovery/Failsafe and CI jobs; an unexecuted test proves nothing.
 
-## 31. Checklist trước khi merge
+## 31. Pre-Merge Checklist
 
-- **Loại ack rõ ràng:** producer ack, consumer offset commit, RabbitMQ delivery ack hay Kafka transaction.
-- **Business transaction:** use case đồng bộ hoàn tất commit trước khi listener xác nhận tiến độ, hoặc có chính sách khác được kiểm chứng rõ.
-- **Kafka config:** `enable-auto-commit=false` khi dùng container-managed/manual ack; factory/ack mode đúng.
-- **Ack unit test:** có ca thành công và lỗi, xác minh order và không ack quá sớm.
-- **Database:** commit/rollback/unique constraint/idempotency được test với DB thật.
-- **Offset:** broker integration quan sát committed group offset theo đúng topic-partition.
-- **Retry/DLT:** biết error handler có thể quyết định tiến độ sau recovery; không suy ra mọi failure đều giữ nguyên offset.
-- **Crash/restart:** redelivery sau DB commit không tạo side effect lặp.
-- **Producer:** `acks`, send result và transactional producer được kiểm tra đúng phạm vi.
-- **Kafka transaction:** commit/abort và `read_committed` có test, không nhầm với DB transaction.
-- **RabbitMQ:** manual ack/nack, DLX và requeue policy được kiểm chứng khi sử dụng.
-- **Spring Modulith:** `@ApplicationModuleTest`/`Scenario` cho internal event, `ApplicationModules.verify()` cho module dependency.
-- **Isolation:** topic, group, database, DLT và eventId riêng giữa các test.
-- **CI:** test thực sự chạy, failure/timeout làm required checks đỏ; không skip hoặc nuốt lỗi.
+- **Clear ack type:** producer ack, consumer offset commit, RabbitMQ delivery ack, or Kafka transaction.
+- **Business transaction:** synchronous use case finishes committing before the listener acknowledges progress, or an alternative policy is explicitly verified.
+- **Kafka config:** `enable-auto-commit=false` when using container-managed/manual acks; right factory and ack mode.
+- **Ack unit tests:** cover success and failure cases, verifying order and no early acks.
+- **Database:** commits/rollbacks/unique constraints/idempotency tested against a real DB.
+- **Offsets:** broker integration observes committed group offsets on the exact topic-partition.
+- **Retries/DLT:** understand error handlers can advance progress after recovery; never assume every error leaves offsets frozen.
+- **Crash/restart:** redelivery after DB commit causes no repeated side effects.
+- **Producer:** `acks`, send results, and transactional producers tested in the right scope.
+- **Kafka transactions:** commit/abort and `read_committed` tested without confusing them with DB transactions.
+- **RabbitMQ:** manual ack/nack, DLX, and requeue policies verified when used.
+- **Spring Modulith:** `@ApplicationModuleTest`/`Scenario` for internal events, `ApplicationModules.verify()` for module dependencies.
+- **Isolation:** separate topics, groups, databases, DLTs, and `eventId`s across tests.
+- **CI:** tests genuinely execute, failures/timeouts turn required checks red; never skipped or swallowed.
 
-**Ghi nhớ:** Ack là **xác nhận tiến độ của một tầng**, không phải bằng chứng mọi tầng đã commit. Trong Spring Modulith, hãy phân biệt producer acknowledgment, Kafka consumer offset, transaction của database, Kafka transaction và RabbitMQ delivery acknowledgment. Kiểm chứng thứ tự **business commit → consumer ack** bằng unit test; kiểm chứng trạng thái DB và offset thật bằng integration test; bổ sung fault/restart và idempotency để xử lý cửa sổ crash. Giữ `ApplicationModules.verify()`, `@ApplicationModuleTest` và các quality gate CI để bảo vệ cả kiến trúc lẫn hành vi messaging khi có lỗi.
+**Key takeaway:** An ack is **progress confirmation for one layer**, not proof every layer committed. In Spring Modulith, distinguish producer acknowledgments, Kafka consumer offsets, database transactions, Kafka transactions, and RabbitMQ delivery acknowledgments. Verify the **business commit → consumer ack** sequence with unit tests; verify real DB state and offsets with integration tests; add fault/restart and idempotency tests to cover crash windows. Maintain `ApplicationModules.verify()`, `@ApplicationModuleTest`, and CI quality gates to protect both architecture and messaging behavior under failure.

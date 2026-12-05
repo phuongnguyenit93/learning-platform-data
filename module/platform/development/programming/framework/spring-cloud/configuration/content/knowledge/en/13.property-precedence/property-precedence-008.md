@@ -1,42 +1,42 @@
-# Trùng khóa giữa nhiều kho và nhiều hệ thống cấu hình
+# Key Collisions Across Multiple Repositories and Configuration Systems
 
-## 1. Vì sao cùng một khóa có nhiều giá trị?
+## 1. Why Can the Same Key Have Multiple Values?
 
-Trong hệ thống dùng Spring Cloud Config, một thuộc tính có thể được khai báo ở nhiều nơi: file cấu hình chung, file riêng của ứng dụng, file theo profile, nhiều Git repository, Vault hoặc backend khác, file local của Spring Boot, biến môi trường và tham số dòng lệnh.
+In a system using Spring Cloud Config, a single property can be declared in many places: a shared configuration file, an application-specific file, a profile-specific file, multiple Git repositories, Vault or another backend, local Spring Boot files, environment variables, and command-line arguments.
 
-Ví dụ, khóa `payment.timeout` có thể xuất hiện trong:
+For example, the key `payment.timeout` might appear in:
 
-- `application.yml` của repository dùng chung.
-- `payment-service-prod.yml` của repository nhóm Payments.
-- Một Git repository khác được ghép bằng composite.
-- Vault chứa cấu hình vận hành nhạy cảm.
-- `application-prod.yml` đóng gói trong ứng dụng.
-- Biến môi trường `PAYMENT_TIMEOUT` do nền tảng triển khai cấp.
+- `application.yml` in a shared repository.
+- `payment-service-prod.yml` in the Payments team's repository.
+- Another Git repository combined via composite configuration.
+- Vault storing sensitive operational configuration.
+- `application-prod.yml` packaged inside the application.
+- The `PAYMENT_TIMEOUT` environment variable provided by the deployment platform.
 
-Spring không hợp nhất các giá trị trùng khóa thành nhiều giá trị cùng lúc. Khi tạo `Environment`, các property source được sắp xếp theo độ ưu tiên. Nguồn có ưu tiên cao hơn sẽ cung cấp giá trị được dùng khi ứng dụng đọc khóa đó.
+Spring does not merge duplicate-key values into multiple simultaneous values. When constructing the `Environment`, property sources are ordered by precedence. The higher-precedence source supplies the value used when the application reads that key.
 
-Vấn đề quan trọng là có nhiều tầng ưu tiên độc lập. Thứ tự file bên trong một Git repository, thứ tự repository trong composite Config Server, thứ tự các Config Data import và thứ tự property source của Spring Boot là những quy tắc khác nhau. Cần tìm đúng tầng đang có xung đột trước khi sửa.
+The critical point is that there are multiple independent precedence layers. File ordering inside a single Git repository, repository ordering inside a composite Config Server, Config Data import ordering, and Spring Boot's property source ordering are distinct rules. Locate the exact layer where the conflict occurs before applying a fix.
 
-## 2. Bản đồ các tầng ưu tiên
+## 2. Map of Precedence Layers
 
-Khi một client nhận cấu hình từ nhiều nguồn, có thể phân tích theo các tầng sau:
+When a client receives configuration from multiple sources, you can analyze it across the following layers:
 
-| Tầng | Câu hỏi cần trả lời | Quy tắc cần kiểm tra |
+| Layer | Question to Answer | Rule to Check |
 |---|---|---|
-| File trong một repository | File chung hay file ứng dụng/profile có giá trị cao hơn? | Quy tắc tìm file và profile của EnvironmentRepository. |
-| Nhiều repository ở Config Server | Nguồn Git/Vault/SVN nào được ưu tiên? | Thứ tự composite hoặc thuộc tính `order`. |
-| Nhiều tên cấu hình | Các bộ cấu hình được yêu cầu theo `spring.cloud.config.name` theo thứ tự nào? | Tên xuất hiện sau có thể ghi đè tên trước. |
-| Nhiều Config Data import ở client | Import nào có ưu tiên cao hơn? | Các location được xử lý theo thứ tự khai báo; import sau có ưu tiên cao hơn. |
-| Spring Boot Environment | Remote, file local, biến môi trường và CLI cạnh tranh thế nào? | Thứ tự property source của Spring Boot và cơ chế tích hợp Config Client. |
-| Override policy của bootstrap legacy | Client có được phép ghi đè remote property không? | `allow-override`, `override-none`, `override-system-properties` đặt trong remote source. |
+| Files within one repository | Does the shared file or the application/profile file take precedence? | File and profile lookup rules of `EnvironmentRepository`. |
+| Multiple repositories on Config Server | Which Git/Vault/SVN source takes precedence? | Composite order or the `order` property. |
+| Multiple configuration names | In what order are configuration sets requested via `spring.cloud.config.name`? | Names appearing later can override earlier names. |
+| Multiple Config Data imports on client | Which import has higher precedence? | Locations are processed in declaration order; later imports have higher precedence. |
+| Spring Boot Environment | How do remote, local files, environment variables, and CLI compete? | Spring Boot property source order and the Config Client integration mode. |
+| Legacy bootstrap override policy | Is the client allowed to override remote properties? | `allow-override`, `override-none`, and `override-system-properties` set in the remote source. |
 
-Không có một quy tắc duy nhất kiểu “Git luôn thắng” hoặc “biến môi trường luôn thắng” áp dụng giống nhau cho mọi kiến trúc. Trước tiên cần xác định ứng dụng dùng Config Data import hiện đại hay bootstrap context legacy, Config Server dùng composite hay backend đơn, và có bật chính sách override nào.
+There is no universal rule such as "Git always wins" or "environment variables always win" that applies identically to every architecture. First determine whether the application uses modern Config Data import or the legacy bootstrap context, whether Config Server uses a composite or single backend, and whether any override policies are enabled.
 
-## 3. Trùng khóa giữa các file trong cùng repository
+## 3. Key Collisions Among Files Within the Same Repository
 
-Với Git, native hoặc SVN EnvironmentRepository, Config Server đọc các file dùng chung và file theo tên application. File theo application có thể ghi đè file dùng chung; file theo profile có ưu tiên cao hơn file mặc định.
+With Git, native, or SVN `EnvironmentRepository`, Config Server reads shared files and application-named files. Application-specific files can override shared files; profile-specific files have higher precedence than default files.
 
-Ví dụ client yêu cầu:
+For example, the client requests:
 
 ```yaml
 spring:
@@ -46,26 +46,26 @@ spring:
     active: dev,mysql
 ```
 
-Trong một search location, thứ tự file từ ưu tiên cao đến thấp theo quy tắc EnvironmentRepository là:
+Within a single search location, the file order from highest to lowest precedence under `EnvironmentRepository` rules is:
 
-| Ưu tiên | File | Phạm vi |
+| Priority | File | Scope |
 |---:|---|---|
-| 1 | `order-service-mysql.yml` | Riêng order-service, profile `mysql`. |
-| 2 | `application-mysql.yml` | Dùng chung, profile `mysql`. |
-| 3 | `order-service-dev.yml` | Riêng order-service, profile `dev`. |
-| 4 | `application-dev.yml` | Dùng chung, profile `dev`. |
-| 5 | `order-service.yml` | Mặc định riêng order-service. |
-| 6 | `application.yml` | Mặc định dùng chung. |
+| 1 | `order-service-mysql.yml` | Specific to order-service, `mysql` profile. |
+| 2 | `application-mysql.yml` | Shared, `mysql` profile. |
+| 3 | `order-service-dev.yml` | Specific to order-service, `dev` profile. |
+| 4 | `application-dev.yml` | Shared, `dev` profile. |
+| 5 | `order-service.yml` | Default specific to order-service. |
+| 6 | `application.yml` | Shared default. |
 
-Nếu `payment.timeout` xuất hiện trong `application.yml` với giá trị `5s`, trong `order-service.yml` với giá trị `8s`, và trong `order-service-dev.yml` với giá trị `12s`, thì order service ở profile `dev` nhận `12s` từ property source có ưu tiên cao hơn.
+If `payment.timeout` appears in `application.yml` with value `5s`, in `order-service.yml` with value `8s`, and in `order-service-dev.yml` with value `12s`, then `order-service` with profile `dev` receives `12s` from the higher-precedence property source.
 
-Khi kích hoạt nhiều profile, profile được liệt kê sau có thể ghi đè profile đứng trước. Trong ví dụ `dev,mysql`, cấu hình `mysql` có ưu tiên cao hơn `dev` đối với cùng khóa. Hãy xác nhận danh sách profile thực tế mà client gửi; profile có thể được kích hoạt thêm từ cấu hình hoặc từ môi trường triển khai.
+When multiple profiles are active, a profile listed later can override a profile listed earlier. In the `dev,mysql` example, `mysql` configuration has higher precedence than `dev` for the same key. Confirm the actual profile list sent by the client; additional profiles may be activated from configuration or the deployment environment.
 
-## 4. Trùng khóa giữa nhiều repository trong composite
+## 4. Key Collisions Among Multiple Repositories in a Composite
 
-Composite environment repository cho phép Config Server ghép nhiều backend thành một `Environment`. Thứ tự các phần tử trong `spring.cloud.config.server.composite` quyết định ưu tiên: repository được khai báo trước có ưu tiên cao hơn repository khai báo sau.
+A composite environment repository lets Config Server merge multiple backends into a single `Environment`. The order of entries in `spring.cloud.config.server.composite` determines precedence: a repository declared earlier has higher precedence than one declared later.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -86,9 +86,9 @@ spring:
             backend: secret
 ```
 
-Với danh sách trên, repository Orders được xét ưu tiên trước Platform, rồi đến Vault. Nếu cùng một khóa có trong nhiều nguồn, nguồn đứng trước có giá trị ưu tiên cao hơn.
+With the list above, the Orders repository is prioritized ahead of Platform, followed by Vault. If the same key exists in multiple sources, the earlier source supplies the higher-precedence value.
 
-Giả sử:
+Suppose:
 
 | Repository | `orders.payment-timeout` |
 |---|---:|
@@ -96,17 +96,17 @@ Giả sử:
 | Platform Git | `10s` |
 | Vault | `15s` |
 
-Kết quả composite ưu tiên `7s` từ Orders Git. Nếu muốn giá trị nền tảng có quyền ưu tiên cao hơn, phải thay đổi thứ tự danh sách một cách có chủ đích.
+The composite result prioritizes `7s` from Orders Git. If platform values should take higher precedence, you must deliberately change the list order.
 
-Với các backend được kích hoạt bằng profile riêng thay vì profile `composite`, có thể dùng thuộc tính `order`. Giá trị số nhỏ hơn có ưu tiên cao hơn. Ví dụ `vault.order: 1` và `git.order: 2` làm Vault có ưu tiên cao hơn Git.
+For backends activated by separate profiles instead of the `composite` profile, you can use the `order` property. Smaller numeric values have higher precedence. For example, `vault.order: 1` and `git.order: 2` give Vault higher precedence than Git.
 
-Composite không phải cơ chế chọn một repository theo application. Nó truy vấn nhiều nguồn cho cùng yêu cầu. Nếu mỗi ứng dụng chỉ cần một repository riêng, Git `repos` theo pattern thường phù hợp hơn composite.
+Composite is not a mechanism for picking one repository per application. It queries multiple sources for the same request. If each application only needs its own dedicated repository, pattern-based Git `repos` is usually more appropriate than composite.
 
-## 5. Trùng khóa giữa các tên cấu hình dùng chung
+## 5. Key Collisions Among Shared Configuration Names
 
-Config Client có thể yêu cầu nhiều bộ cấu hình bằng `spring.cloud.config.name`, là danh sách tên phân tách bằng dấu phẩy. Điều này hữu ích khi một số dịch vụ cần chia sẻ cấu hình cho một thành phần như Cassandra, Redis hoặc JPA.
+A Config Client can request multiple configuration sets using `spring.cloud.config.name`, which is a comma-separated list of names. This is useful when several services share configuration for a component such as Cassandra, Redis, or JPA.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -117,9 +117,9 @@ spring:
       name: ${spring.application.name},database,platform
 ```
 
-Nếu client yêu cầu `order-service,database,platform`, Config Server có thể trả về các file theo từng tên và profile. Tên xuất hiện sau có thể ghi đè giá trị cùng khóa từ tên xuất hiện trước.
+If the client requests `order-service,database,platform`, Config Server can return files for each name and profile. A name appearing later can override same-key values from a name appearing earlier.
 
-Ví dụ thứ tự property source có thể là:
+An example property source order could be:
 
 1. `application.properties`
 2. `application-prod.properties`
@@ -130,13 +130,13 @@ Ví dụ thứ tự property source có thể là:
 7. `platform.properties`
 8. `platform-prod.properties`
 
-Vì `platform` đứng sau, nó có thể ghi đè khóa đã được khai báo trong `order-service` hoặc `database`. Chỉ thêm một tên cấu hình khi ứng dụng thực sự cần dùng bộ giá trị đó; danh sách dài làm tăng nguy cơ xung đột và khó truy vết.
+Because `platform` appears later, it can override keys declared in `order-service` or `database`. Only add a configuration name when the application genuinely needs that value set; long lists increase conflict risk and make tracing harder.
 
-## 6. Trùng khóa giữa nhiều Config Data import ở client
+## 6. Key Collisions Among Multiple Client Config Data Imports
 
-Với Spring Boot hiện đại, Config Client dùng `spring.config.import`. Có thể khai báo nhiều location, ví dụ một Config Server chính và một nguồn cấu hình bổ sung được hỗ trợ.
+In modern Spring Boot, Config Client uses `spring.config.import`. You can declare multiple locations, such as a primary Config Server and a supported supplementary configuration source.
 
-Ví dụ minh họa hai Config Server import:
+Example illustrating two Config Server imports:
 
 ```yaml
 spring:
@@ -146,43 +146,43 @@ spring:
       - "configserver:https://config-team.internal"
 ```
 
-Các location được xử lý theo thứ tự khai báo; import sau có ưu tiên cao hơn import trước khi cùng cung cấp một khóa. Với ví dụ trên, giá trị từ `config-team.internal` có thể ghi đè giá trị trùng khóa từ `config-base.internal`.
+Locations are processed in declaration order; a later import has higher precedence than an earlier import when both supply the same key. In the example above, values from `config-team.internal` can override matching keys from `config-base.internal`.
 
-Một import được xử lý như dữ liệu cấu hình bổ sung và có thể có ưu tiên cao hơn tài liệu đã khai báo import. Các tài liệu profile-specific và các location khác cũng tham gia vào quy tắc Config Data của Spring Boot. Vì vậy, không chỉ nhìn vào thứ tự các dòng YAML; hãy kiểm tra toàn bộ `Environment` sau khi ứng dụng khởi động.
+An import is processed as supplementary configuration data and can take higher precedence than the document that declared the import. Profile-specific documents and other locations also participate under Spring Boot's Config Data rules. Therefore, do not rely only on YAML line order; inspect the complete `Environment` after the application starts.
 
-Phân biệt nhiều import với nhiều URL dự phòng trong `spring.cloud.config.uri`:
+Distinguish multiple imports from multiple fallback URLs in `spring.cloud.config.uri`:
 
-| Cách khai báo | Mục đích | Hành vi |
+| Declaration | Purpose | Behavior |
 |---|---|---|
-| Nhiều location trong `spring.config.import` | Nạp nhiều nguồn cấu hình | Các import được xử lý theo thứ tự; import sau có thể ghi đè import trước. |
-| Danh sách URL trong `spring.cloud.config.uri` | Tăng khả năng sẵn sàng của Config Server | Client thử các URL theo chiến lược failover; không phải cơ chế ghép mọi server thành một bộ cấu hình. |
+| Multiple locations in `spring.config.import` | Load multiple configuration sources | Imports are processed in order; later imports can override earlier ones. |
+| List of URLs in `spring.cloud.config.uri` | Increase Config Server availability | Client tries URLs using a failover strategy; not a mechanism for merging all servers into one config set. |
 
-Nếu mục tiêu là HA, hãy cấu hình nhiều địa chỉ server theo cơ chế failover. Nếu mục tiêu là hợp nhất nhiều bộ property source, hãy thiết kế composite ở server hoặc nhiều Config Data import với thứ tự rõ ràng.
+If the goal is high availability, configure multiple server addresses for failover. If the goal is merging multiple property source sets, design a server-side composite or multiple Config Data imports with an explicit order.
 
-## 7. Thứ tự property source trong Spring Boot
+## 7. Property Source Order in Spring Boot
 
-Sau khi Config Client nạp dữ liệu từ xa, giá trị cuối còn phụ thuộc các property source khác của Spring Boot. Với Spring Boot hiện đại, các nguồn có độ ưu tiên cao hơn có thể ghi đè nguồn cấu hình có độ ưu tiên thấp hơn.
+After Config Client loads remote data, the final value still depends on other Spring Boot property sources. In modern Spring Boot, higher-precedence sources can override lower-precedence configuration sources.
 
-Một số nguồn thường gặp, từ thấp lên cao trong thứ tự phổ biến:
+Common sources, from lowest to highest in the standard order:
 
-| Nguồn | Ví dụ | Ghi chú |
+| Source | Example | Notes |
 |---|---|---|
-| Default properties | `SpringApplication.setDefaultProperties` | Giá trị dự phòng thấp. |
-| `@PropertySource` | Annotation trên cấu hình Java | Được thêm khi context refresh; một số thuộc tính khởi động được đọc trước đó. |
-| Config Data | `application.yml`, profile-specific files và các import | Bao gồm cấu hình được nạp qua Config Data. |
-| OS environment variables | `PAYMENT_TIMEOUT=20s` | Có thể ghi đè Config Data theo thứ tự Spring Boot. |
-| Java system properties | `-Dpayment.timeout=25s` | Có độ ưu tiên cao hơn biến môi trường trong thứ tự chuẩn. |
-| `SPRING_APPLICATION_JSON` | JSON truyền qua env/system property | Cung cấp nhiều khóa trong một nguồn. |
-| Command-line arguments | `--payment.timeout=30s` | Thường có ưu tiên rất cao. |
-| Test property sources | `@TestPropertySource`, `@DynamicPropertySource` | Có thể ghi đè khi chạy test. |
+| Default properties | `SpringApplication.setDefaultProperties` | Low-precedence fallback values. |
+| `@PropertySource` | Annotation on Java configuration | Added on context refresh; some startup properties are read earlier. |
+| Config Data | `application.yml`, profile-specific files, and imports | Includes configuration loaded via Config Data. |
+| OS environment variables | `PAYMENT_TIMEOUT=20s` | Can override Config Data under Spring Boot's order. |
+| Java system properties | `-Dpayment.timeout=25s` | Higher precedence than environment variables in standard order. |
+| `SPRING_APPLICATION_JSON` | JSON passed via env/system property | Provides multiple keys in a single source. |
+| Command-line arguments | `--payment.timeout=30s` | Typically very high precedence. |
+| Test property sources | `@TestPropertySource`, `@DynamicPropertySource` | Can override during test execution. |
 
-Bảng này mô tả thứ tự property source tiêu chuẩn của Spring Boot; các tích hợp Spring Cloud, bootstrap legacy và cấu hình import có thể thay đổi vị trí hoặc cách remote source tham gia. Cần xác định đúng phiên bản và cơ chế nạp cấu hình đang dùng trước khi kết luận một nguồn sẽ thắng.
+This table describes Spring Boot's standard property source order; Spring Cloud integrations, legacy bootstrap, and import configurations can alter where or how remote sources participate. Identify the exact version and configuration loading mode in use before concluding which source will win.
 
-## 8. Quyền ghi đè remote properties trong bootstrap legacy
+## 8. Remote Property Override Permissions in Legacy Bootstrap
 
-Với Config Client dùng bootstrap context legacy, remote property source mặc định có ưu tiên cao hơn local property source và không thể bị ghi đè cục bộ. Nếu muốn client được phép ghi đè một phần cấu hình remote, remote property source phải cấp quyền.
+For a Config Client using the legacy bootstrap context, remote property sources have higher precedence than local property sources by default and cannot be overridden locally. If the client should be allowed to override a portion of remote configuration, the remote property source must grant permission.
 
-Đặt trong repository hoặc remote source mà Config Server phân phối:
+Place in the repository or remote source distributed by Config Server:
 
 ```yaml
 spring:
@@ -193,25 +193,25 @@ spring:
       override-system-properties: false
 ```
 
-Ba thuộc tính có ý nghĩa:
+Meaning of the three properties:
 
-- `spring.cloud.config.allow-override`: remote source cho phép client áp dụng chính sách ghi đè.
-- `spring.cloud.config.override-none`: khi `true`, remote source được đặt ở ưu tiên thấp nhất; mọi local source có thể ghi đè.
-- `spring.cloud.config.override-system-properties`: khi `false`, system properties, environment variables và command-line arguments được phép ghi đè remote, còn local config files thì không.
+- `spring.cloud.config.allow-override`: the remote source permits the client to apply override policies.
+- `spring.cloud.config.override-none`: when `true`, the remote source is placed at lowest precedence; all local sources can override.
+- `spring.cloud.config.override-system-properties`: when `false`, system properties, environment variables, and command-line arguments are allowed to override remote, while local config files are not.
 
-Bảng hành vi khi `allow-override=true`:
+Behavior table when `allow-override=true`:
 
-| `override-none` | `override-system-properties` | Kết quả |
+| `override-none` | `override-system-properties` | Result |
 |---|---|---|
-| `true` | Bất kỳ | Tất cả local property sources có thể ghi đè remote, gồm file local, env, system và CLI. |
-| `false` | `true` | Remote cao hơn local config files; env, system properties và CLI có thể ghi đè remote. |
-| `false` | `false` | Env, system properties và CLI có thể ghi đè remote; local config files không thể. |
+| `true` | Any | All local property sources can override remote, including local files, env, system properties, and CLI. |
+| `false` | `true` | Remote ranks above local config files; env, system properties, and CLI can override remote. |
+| `false` | `false` | Env, system properties, and CLI can override remote; local config files cannot. |
 
-Các thuộc tính này phải được đặt trong remote property source. Đặt `spring.cloud.config.allow-override=true` trong file local của client không tự cấp quyền ghi đè remote. Cơ chế này thuộc mô hình bootstrap legacy; không nên mặc định áp dụng cùng cách giải thích cho Config Data import hiện đại.
+These properties must be placed in the remote property source. Putting `spring.cloud.config.allow-override=true` in a client's local file does not grant permission to override remote. This mechanism belongs to the legacy bootstrap model; do not assume the same interpretation applies automatically to modern Config Data imports.
 
-## 9. Config Server overrides là một nguồn riêng
+## 9. Config Server overrides Is a Separate Source
 
-Config Server cho phép người vận hành khai báo các giá trị chung bằng `spring.cloud.config.server.overrides`:
+Config Server lets operators declare shared values via `spring.cloud.config.server.overrides`:
 
 ```yaml
 spring:
@@ -223,57 +223,57 @@ spring:
           platform.region-default: ap-southeast-1
 ```
 
-Các giá trị này được đưa vào cấu hình mà Config Server cung cấp cho các client. Chúng hữu ích cho giá trị mặc định hoặc thông tin nền tảng mà mọi ứng dụng cần.
+These values are injected into the configuration Config Server delivers to clients. They are useful for defaults or platform metadata needed by every application.
 
-Tuy nhiên, đây không phải cơ chế cưỡng chế bảo mật. Một hệ thống cấu hình không thể buộc ứng dụng phải sử dụng một giá trị theo mọi cách; ứng dụng vẫn có thể có nguồn cấu hình hoặc logic riêng làm thay đổi hành vi. Không dùng `server.overrides` để thay thế authorization, policy bảo mật hoặc validation ở ứng dụng.
+However, this is not a security enforcement mechanism. A configuration system cannot force an application to use a value in every possible way; an application can still have its own configuration sources or code logic that alter behavior. Do not use `server.overrides` to replace authorization, security policies, or application-level validation.
 
-Nếu cùng khóa xuất hiện trong `server.overrides` và repository, cần kiểm tra vị trí property source thực tế do phiên bản Config Server trả về. Không giả định tên `overrides` đồng nghĩa luôn đứng cao nhất trong mọi kiểu client và mọi cơ chế bootstrap.
+If the same key appears in `server.overrides` and a repository, verify the actual property source position returned by your Config Server version. Do not assume the name `overrides` guarantees top precedence across every client type and bootstrap mode.
 
-## 10. Ví dụ truy vết một khóa bị ghi đè
+## 10. Example Tracing an Overridden Key
 
-Giả sử `order-service` chạy với profile `prod` và khóa `payment.timeout` có các giá trị:
+Suppose `order-service` runs with profile `prod` and key `payment.timeout` has these values:
 
-| Nguồn | Giá trị | Tầng |
+| Source | Value | Layer |
 |---|---:|---|
-| `application.yml` trong shared Git | `5s` | File chung trong repository. |
-| `order-service-prod.yml` trong orders Git | `8s` | File riêng application/profile. |
-| Repository thứ hai trong composite | `10s` | Repository ưu tiên thấp hơn trong composite. |
-| `application-prod.yml` local | `12s` | Config Data local. |
+| `application.yml` in shared Git | `5s` | Shared file in repository. |
+| `order-service-prod.yml` in orders Git | `8s` | Application/profile-specific file. |
+| Second repository in composite | `10s` | Lower-precedence repository in composite. |
+| Local `application-prod.yml` | `12s` | Local Config Data. |
 | Environment variable `PAYMENT_TIMEOUT` | `15s` | OS environment. |
 | CLI `--payment.timeout=20s` | `20s` | Command line. |
 
-Không nên cộng các giá trị hoặc chọn giá trị “hợp lý nhất” theo cảm tính. Hãy truy vết:
+Do not average values or guess whichever looks "most reasonable." Trace systematically:
 
-1. Config Server nhận application/profile/label nào?
-2. Các file nào được đọc trong từng repository?
-3. Repository nào có ưu tiên cao hơn trong composite?
-4. Các Config Data import được xử lý theo thứ tự nào?
-5. Ứng dụng dùng Config Data import hay bootstrap legacy?
-6. Remote source có cho phép local override không nếu là bootstrap legacy?
-7. Có biến môi trường, system property, JSON property hoặc tham số CLI nào đang ghi đè không?
-8. Giá trị cuối mà bean bind nhận được là bao nhiêu?
+1. Which application/profile/label did Config Server receive?
+2. Which files were read in each repository?
+3. Which repository has higher precedence in the composite?
+4. In what order were Config Data imports processed?
+5. Does the application use Config Data import or legacy bootstrap?
+6. Does the remote source allow local overrides if using legacy bootstrap?
+7. Are environment variables, system properties, JSON properties, or CLI arguments overriding it?
+8. What final value did the bound bean receive?
 
-Sau khi kiểm tra, hãy loại bỏ bản khai báo trùng không cần thiết hoặc đặt rõ quy tắc sở hữu. Không giải quyết xung đột bằng cách thêm một bản khai báo thứ sáu ở một nơi khác.
+After inspecting, remove unnecessary duplicate declarations or establish explicit ownership rules. Do not resolve conflicts by adding a sixth declaration somewhere else.
 
-## 11. Công cụ và quy trình chẩn đoán
+## 11. Diagnostic Tools and Workflow
 
-### Kiểm tra phản hồi Config Server
+### Checking the Config Server Response
 
-Gọi endpoint theo application/profile/label:
+Call the endpoint by application/profile/label:
 
 ```text
 GET /order-service/prod/release-2026-11
 ```
 
-Kiểm tra danh sách property source và thứ tự của chúng. Endpoint này giúp xác định xung đột đã xảy ra ngay ở tầng server hay chưa.
+Inspect the property source list and their order. This endpoint shows whether the conflict already occurs at the server layer.
 
-### Kiểm tra Environment của client
+### Checking the Client Environment
 
-Trong môi trường phát triển được bảo vệ, có thể dùng Actuator `env` hoặc `configprops` để xem property source và giá trị đã bind. Chỉ expose các endpoint này với xác thực, phân quyền và lọc dữ liệu nhạy cảm. Không đưa token, mật khẩu hoặc giá trị secret vào log/ticket.
+In a secured development environment, you can use Actuator `env` or `configprops` to inspect property sources and bound values. Only expose these endpoints with authentication, authorization, and sensitive-data filtering. Never place tokens, passwords, or secret values into logs or tickets.
 
-### Dùng placeholder để tìm nguồn
+### Using Placeholders to Trace Source Relationships
 
-Đối với khóa có thể đặt mặc định, có thể dùng placeholder để biểu diễn quan hệ:
+For keys with defaults, you can use placeholders to express relationships:
 
 ```yaml
 payment:
@@ -281,90 +281,90 @@ payment:
   response-timeout: ${payment.connect-timeout}
 ```
 
-Placeholder chỉ tham chiếu giá trị cuối được resolver tìm thấy theo Environment; nó không giải quyết xung đột về quyền sở hữu. Tránh tạo vòng tham chiếu giữa các khóa hoặc giữa các hệ thống cấu hình.
+A placeholder simply references the final value found by the resolver in `Environment`; it does not resolve ownership conflicts. Avoid creating circular references between keys or across configuration systems.
 
-### Quy trình điều tra
+### Investigation Workflow
 
-1. Ghi lại khóa, giá trị mong đợi, giá trị thực tế và môi trường đang chạy.
-2. Xác định application, profile, label và revision cấu hình của client.
-3. Kiểm tra từng property source trong phản hồi Config Server.
-4. Kiểm tra thứ tự composite hoặc `order` của backend.
-5. Kiểm tra danh sách `spring.cloud.config.name` và các file/profile tương ứng.
-6. Kiểm tra `spring.config.import`, các location và thứ tự import.
-7. Kiểm tra env, JVM properties, `SPRING_APPLICATION_JSON` và CLI.
-8. Với bootstrap legacy, kiểm tra ba thuộc tính override trong remote source.
-9. Kiểm tra giá trị cuối được bind vào bean và thêm test cho quy tắc mong muốn.
+1. Record the key, expected value, actual value, and running environment.
+2. Identify the client's application, profile, label, and configuration revision.
+3. Inspect each property source in the Config Server response.
+4. Check composite ordering or backend `order`.
+5. Check the `spring.cloud.config.name` list and matching files/profiles.
+6. Check `spring.config.import`, locations, and import order.
+7. Check env, JVM properties, `SPRING_APPLICATION_JSON`, and CLI.
+8. For legacy bootstrap, verify the three override properties in the remote source.
+9. Verify the final value bound into the bean and add tests for the intended rule.
 
-## 12. Nguyên tắc thiết kế để tránh xung đột
+## 12. Design Principles to Prevent Collisions
 
-- Mỗi khóa nên có một nguồn sở hữu chính được ghi lại, ví dụ `payment.timeout` do nhóm Payments quản lý.
-- Dùng repository chung cho giá trị thực sự dùng chung; không đặt cấu hình nghiệp vụ riêng vào nguồn global.
-- Dùng composite khi cần ghép nguồn; dùng routing theo application khi mỗi client chỉ nên đọc một kho riêng.
-- Đặt thứ tự ưu tiên có chủ đích và ghi lại trong tài liệu vận hành.
-- Hạn chế khai báo lại cùng khóa ở nhiều nơi nếu không có lý do override rõ ràng.
-- Tách secret khỏi file Git thông thường và giới hạn phạm vi backend secret theo danh tính client.
-- Dùng label cố định hoặc commit SHA cho release cần tái lập.
-- Kiểm tra thay đổi cấu hình bằng pull request, schema validation và test cho các khóa quan trọng.
-- Ghi log application/profile/label/revision, nhưng không ghi giá trị bí mật.
-- Có test khởi động hoặc integration test xác nhận giá trị cuối của những khóa ảnh hưởng đến bảo mật, thanh toán, kết nối và giới hạn tài nguyên.
+- Every key should have one documented primary owner, such as `payment.timeout` owned by the Payments team.
+- Use shared repositories for genuinely shared values; keep business-specific settings out of global sources.
+- Use composite when merging sources is needed; use application-based routing when each client should read only a dedicated repository.
+- Define precedence intentionally and document it in operational runbooks.
+- Avoid re-declaring the same key in multiple places without a clear override reason.
+- Separate secrets from regular Git files and scope secret backend access by client identity.
+- Use fixed labels or commit SHAs for reproducible releases.
+- Validate configuration changes via pull requests, schema validation, and tests for critical keys.
+- Log application/profile/label/revision, never secret values.
+- Maintain startup or integration tests asserting final values for keys affecting security, payments, connectivity, and resource limits.
 
-## 13. Bài thực hành
+## 13. Hands-On Lab
 
-### Bước 1: Tạo xung đột trong một repository
+### Step 1: Create a collision within a single repository
 
-Đặt `payment.timeout` trong `application.yml`, `order-service.yml` và `order-service-prod.yml`. Gọi endpoint với application `order-service`, profile `prod`.
+Set `payment.timeout` in `application.yml`, `order-service.yml`, and `order-service-prod.yml`. Call the endpoint with application `order-service` and profile `prod`.
 
-**Kết quả cần đạt:** xác định file nào có ưu tiên cao nhất trong cùng repository.
+**Expected outcome:** identify which file has the highest precedence within the same repository.
 
-### Bước 2: Tạo xung đột giữa hai repository composite
+### Step 2: Create a collision between two composite repositories
 
-Đặt cùng khóa trong hai Git repository, khai báo chúng theo thứ tự composite và gọi endpoint. Đảo thứ tự hai phần tử rồi so sánh phản hồi.
+Put the same key in two Git repositories, declare them in composite order, and call the endpoint. Swap the order of the two entries and compare responses.
 
-**Kết quả cần đạt:** chứng minh repository khai báo trước có ưu tiên cao hơn.
+**Expected outcome:** demonstrate that the repository declared earlier has higher precedence.
 
-### Bước 3: Tạo xung đột giữa các Config Data import
+### Step 3: Create a collision across Config Data imports
 
-Khai báo hai import trong `spring.config.import`, mỗi nguồn định nghĩa cùng một khóa với giá trị khác nhau. Đổi thứ tự import và quan sát giá trị cuối.
+Declare two imports in `spring.config.import`, each defining the same key with a different value. Reverse the import order and observe the final value.
 
-**Kết quả cần đạt:** hiểu import sau có ưu tiên cao hơn import trước.
+**Expected outcome:** understand that a later import has higher precedence than an earlier import.
 
-### Bước 4: Thử biến môi trường và command line
+### Step 4: Test environment variables and command line
 
-Giữ nguyên cấu hình remote, đặt `PAYMENT_TIMEOUT` rồi chạy ứng dụng với `--payment.timeout=20s`. Kiểm tra giá trị cuối và property source tạo ra nó.
+Keep remote configuration unchanged, set `PAYMENT_TIMEOUT`, and run the application with `--payment.timeout=20s`. Check the final value and the property source producing it.
 
-**Kết quả cần đạt:** hiểu tác động của các nguồn ngoài Config Data theo thứ tự Spring Boot.
+**Expected outcome:** understand the impact of sources outside Config Data under Spring Boot's ordering.
 
-### Bước 5: Thử bootstrap override policy
+### Step 5: Test bootstrap override policy
 
-Nếu dự án có bootstrap legacy, đặt `allow-override=true` trong remote source và thử từng tổ hợp `override-none`/`override-system-properties`. Không áp dụng bài thử này cho Config Data import nếu chưa xác minh đúng phiên bản và cơ chế.
+If the project uses legacy bootstrap, set `allow-override=true` in the remote source and test each combination of `override-none`/`override-system-properties`. Do not apply this test to Config Data import without verifying the exact version and mechanism.
 
-**Kết quả cần đạt:** giải thích được vì sao quyền ghi đè phải được remote source cấp.
+**Expected outcome:** explain why override permissions must be granted by the remote source.
 
-### Bước 6: Viết quy tắc sở hữu khóa
+### Step 6: Write key ownership rules
 
-Chọn ba khóa quan trọng, xác định owner, nguồn chính, nguồn override được phép và cách kiểm tra. Thêm test xác nhận giá trị cuối.
+Choose three critical keys, define the owner, primary source, allowed override sources, and verification method. Add a test asserting the final value.
 
-**Kết quả cần đạt:** có thể ngăn xung đột cấu hình lặp lại trong quy trình phát hành.
+**Expected outcome:** prevent recurring configuration conflicts during the release process.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao một khóa có thể xuất hiện ở nhiều repository và nhiều property source?
-2. Trong một Git repository, file application/profile được ưu tiên thế nào?
-3. Trong composite, repository khai báo trước hay sau có ưu tiên cao hơn?
-4. Khi dùng nhiều backend profile riêng, thuộc tính `order` được hiểu ra sao?
-5. Các tên trong `spring.cloud.config.name` có ảnh hưởng thế nào đến trùng khóa?
-6. Nhiều Config Data import khác gì với nhiều URL Config Server dự phòng?
-7. Những nguồn nào trong Spring Boot có thể ghi đè Config Data?
-8. Vì sao `spring.cloud.config.allow-override` phải được đặt ở remote source trong bootstrap legacy?
-9. `override-none` và `override-system-properties` khác nhau như thế nào?
-10. Vì sao `server.overrides` không thể thay thế cơ chế bảo mật?
-11. Làm thế nào truy ra property source đã tạo ra giá trị cuối của một khóa?
+1. Why can a single key appear across multiple repositories and property sources?
+2. Within one Git repository, how are application/profile files prioritized?
+3. In a composite, does the repository declared earlier or later have higher precedence?
+4. When using multiple separate backend profiles, how is the `order` property interpreted?
+5. How do names in `spring.cloud.config.name` affect key collisions?
+6. How do multiple Config Data imports differ from multiple fallback Config Server URLs?
+7. Which sources in Spring Boot can override Config Data?
+8. Why must `spring.cloud.config.allow-override` be placed in the remote source under legacy bootstrap?
+9. How do `override-none` and `override-system-properties` differ?
+10. Why cannot `server.overrides` replace security mechanisms?
+11. How do you trace which property source produced a key's final value?
 
-Khi hoàn thành bài thực hành, người học có thể truy vết xung đột từ file cấu hình đến repository, Config Server, Config Data import và Spring Environment; xác định đúng nguồn thắng; và thiết kế quy tắc sở hữu/ghi đè có thể kiểm chứng.
+Upon completing the lab, learners can trace conflicts from configuration files through repositories, Config Server, Config Data imports, and the Spring `Environment`; identify the exact winning source; and design verifiable ownership/override rules.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): nhiều tên cấu hình, Config Data import, nhiều URL và thứ tự property source.
-- [Spring Cloud Config – Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html): thứ tự repository và thuộc tính `order`.
-- [Spring Cloud Context – Overriding Remote Properties](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#overriding-the-values-of-remote-properties): `allow-override`, `override-none` và `override-system-properties` trong bootstrap.
-- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): thứ tự property source, profile-specific files và Config Data import.
+- [Spring Cloud Config Client](https://docs.spring.io/spring-cloud-config/reference/client.html): multiple configuration names, Config Data imports, multiple URLs, and property source ordering.
+- [Spring Cloud Config – Composite Environment Repositories](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/composite-repositories.html): repository order and the `order` property.
+- [Spring Cloud Context – Overriding Remote Properties](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html#overriding-the-values-of-remote-properties): `allow-override`, `override-none`, and `override-system-properties` in bootstrap.
+- [Spring Boot – Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property source ordering, profile-specific files, and Config Data imports.

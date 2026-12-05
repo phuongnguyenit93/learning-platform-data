@@ -1,129 +1,129 @@
-# Thời gian khởi động và chi phí làm nóng ứng dụng
+# Startup time and application warm-up cost
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Trong chương **Đóng gói ứng dụng** của **SPRING_CLOUD_KUBERNETES**, thời gian khởi động quyết định Pod mới có thể bổ sung năng lực phục vụ nhanh đến đâu. Chi phí làm nóng quyết định mỗi lần triển khai, tự phục hồi hoặc mở rộng cần thêm bao nhiêu CPU, bộ nhớ và tài nguyên của hệ thống phụ thuộc.
+In the **Application Packaging** chapter of **SPRING_CLOUD_KUBERNETES**, startup time determines how quickly a new Pod can add serving capacity. Warm-up cost determines how much extra CPU, memory, and dependent-system resources are needed during each deployment, self-healing, or scale-out event.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt thời gian tạo Pod, khởi động tiến trình, khởi tạo Spring, trở thành Ready và đạt hiệu năng ổn định.
-- Đo các giai đoạn này với cùng image và điều kiện tài nguyên.
-- Nhận diện chi phí đọc ConfigMap/Secret, khởi tạo DiscoveryClient và Spring Cloud LoadBalancer.
-- Cấu hình startup, readiness và liveness probe đúng mục đích.
-- Chọn warm-up, lazy initialization hoặc tối ưu đóng gói dựa trên số liệu và đánh đổi vận hành.
+- Distinguish Pod creation time, process startup, Spring initialization, becoming Ready, and reaching steady-state performance.
+- Measure these stages with the same image and resource conditions.
+- Identify the cost of reading ConfigMaps/Secrets, initializing DiscoveryClient, and Spring Cloud LoadBalancer.
+- Configure startup, readiness, and liveness probes for their exact purposes.
+- Choose warm-up, lazy initialization, or packaging optimizations based on data and operational trade-offs.
 
-Ví dụ mã sử dụng Java 21, Spring Boot 3.5, Web starter và Actuator. Khi ghép Spring Cloud Kubernetes vào ứng dụng, chọn release train và phiên bản tương thích với Spring Boot đang dùng. Các lệnh shell trong bài dùng cú pháp Bash; tên image, tên Pod và số liệu đều là ví dụ, không phải kết quả benchmark đã đo cho hệ thống của bạn.
+Code examples use Java 21, Spring Boot 3.5, Web starter, and Actuator. When adding Spring Cloud Kubernetes to the application, choose a release train and version compatible with the Spring Boot version in use. Shell commands in this lesson use Bash syntax; image names, Pod names, and numbers are all examples, not benchmark results measured for your system.
 
-## 1. “Ứng dụng đã khởi động” có nhiều nghĩa
+## 1. "The application has started" has multiple meanings
 
-Một dòng log `Started CatalogApplication` không mô tả toàn bộ thời gian người dùng phải chờ. Có thể image còn được kéo về node trước khi tiến trình tồn tại, hoặc request đầu tiên vẫn phải tạo serializer, mở kết nối và nạp cache.
+A log line `Started CatalogApplication` does not describe the entire time a user must wait. The image might still have to be pulled to the node before the process exists, or the first request may still have to build serializers, open connections, and populate caches.
 
-### 1.1. Các mốc cần ghi riêng
+### 1.1. Milestones to record separately
 
-| Mốc | Ý nghĩa | Nguồn quan sát |
+| Milestone | Meaning | Observation source |
 | --- | --- | --- |
-| T0 | Pod được tạo | `metadata.creationTimestamp` |
-| T1 | Pod được gán node | Condition `PodScheduled`, sự kiện scheduler |
-| T2 | Container ứng dụng bắt đầu chạy | `containerStatuses[].state.running.startedAt` |
-| T3 | Spring hoàn thành một phần khởi tạo context và phát log `Started` | Log ứng dụng, startup instrumentation |
-| T4 | Runner bắt buộc hoàn tất, ứng dụng chấp nhận traffic | Availability của Spring, readiness probe |
-| T5 | Kubernetes ghi nhận Pod Ready | Condition `Ready` |
-| T6 | Đường đi nghiệp vụ đạt mục tiêu độ trễ và throughput | Load test và metric theo từng Pod |
+| T0 | Pod is created | `metadata.creationTimestamp` |
+| T1 | Pod is scheduled to a node | `PodScheduled` condition, scheduler events |
+| T2 | Application container starts running | `containerStatuses[].state.running.startedAt` |
+| T3 | Spring completes part of context initialization and logs `Started` | Application logs, startup instrumentation |
+| T4 | Required runners finish, app accepts traffic | Spring availability, readiness probe |
+| T5 | Kubernetes records Pod Ready | `Ready` condition |
+| T6 | Business path meets latency and throughput targets | Load test and per-Pod metrics |
 
-T2 gần với thời điểm tiến trình container bắt đầu, nhưng không phải đồng hồ bên trong JVM. T4 và T5 cũng không trùng tuyệt đối: kubelet còn phải chạy probe và cập nhật trạng thái.
+T2 is close to when the container process starts, though it is not an internal JVM clock. T4 and T5 also do not match exactly: kubelet still has to run the probe and update status.
 
-Một timeline minh họa:
+An illustrative timeline:
 
 ```text
-Pod tạo ── chờ node/kéo image ── container chạy ── context ── runner ── Ready ── hiệu năng ổn định
-  T0                               T2             T3         T4       T5           T6
+Pod created ── wait for node/pull image ── container runs ── context ── runners ── Ready ── steady-state performance
+  T0                                       T2                T3         T4         T5           T6
 ```
 
-Những giai đoạn bên trong có thể chạy song song. Không cộng tổng thời gian tất cả startup step nếu chúng lồng nhau hoặc chồng lấp.
+Internal stages may run in parallel. Do not sum the durations of all startup steps if they are nested or overlapping.
 
-### 1.2. Chọn thước đo theo câu hỏi vận hành
+### 1.2. Choose metrics based on the operational question
 
 ```text
-Thời gian cung cấp Pod = T5 - T0
-Thời gian tiến trình tới Ready ≈ T5 - T2
-Khoảng làm nóng sau Ready = T6 - T5
+Pod provisioning time = T5 - T0
+Process time to Ready ≈ T5 - T2
+Post-Ready warm-up window = T6 - T5
 ```
 
-Ví dụ giả định:
+Hypothetical example:
 
-- Tạo Pod đến container chạy: 12 giây.
-- Container chạy đến Ready: 20 giây.
-- Sau Ready cần thêm 15 giây mới đạt latency mục tiêu.
+- Pod creation to container running: 12 seconds.
+- Container running to Ready: 20 seconds.
+- After Ready, another 15 seconds needed to hit target latency.
 
-Kết quả là 32 giây tới Ready và khoảng 47 giây tới trạng thái hiệu năng mong muốn. Chỉ báo cáo “Spring chạy trong 18 giây” có thể bỏ qua phần chờ ảnh hưởng trực tiếp đến scale-out.
+The result is 32 seconds to Ready and about 47 seconds to the desired performance state. Reporting only "Spring starts in 18 seconds" can hide wait time that directly affects scale-out.
 
-Nếu đưa warm-up bắt buộc vào trước readiness, một phần chi phí sẽ chuyển từ `T6 - T5` sang `T5 - T2`. Phải đo cả hai thay vì chỉ cố làm một cột nhỏ đi.
+If mandatory warm-up is moved before readiness, part of the cost shifts from `T6 - T5` to `T5 - T2`. Measure both instead of just trying to shrink one column.
 
-## 2. Ứng dụng Spring tốn thời gian ở đâu?
+## 2. Where does a Spring application spend time?
 
-| Giai đoạn | Công việc thường gặp | Dấu hiệu cần điều tra |
+| Stage | Common work | Signs to investigate |
 | --- | --- | --- |
-| Chuẩn bị Pod | Scheduling, kéo image, init container, mount volume | Chưa có log ứng dụng |
-| Nạp cấu hình | Đọc tệp, ConfigMap/Secret qua API, kiểm tra thuộc tính | Timeout hoặc retry trước khi web server chạy |
-| JVM | Nạp class, kiểm tra bytecode, cấp phát, JIT | CPU cao, class loading hoặc GC nổi bật |
-| Spring context | Quét component, auto-configuration, tạo proxy và bean | Một nhóm startup step chiếm thời gian lớn |
-| Hạ tầng ứng dụng | DB pool, migration, HTTP client, DNS/TLS | Chờ I/O hoặc khóa dùng chung |
-| Khám phá dịch vụ | Tạo client Kubernetes, đồng bộ dữ liệu dịch vụ | API latency, lỗi RBAC, phạm vi namespace rộng |
-| Request đầu | Khởi tạo lazy bean, serializer, cache, kết nối | Ready nhanh nhưng request đầu chậm |
-| Vận hành ổn định | JIT tiếp tục tối ưu, cache dần có dữ liệu | Throughput tăng dần sau một thời gian có tải |
+| Pod preparation | Scheduling, image pull, init containers, volume mounts | No application logs yet |
+| Config loading | Reading files, ConfigMap/Secret via API, property validation | Timeouts or retries before web server runs |
+| JVM | Class loading, bytecode verification, allocation, JIT | High CPU, prominent class loading or GC |
+| Spring context | Component scanning, auto-configuration, proxy and bean creation | One startup step group dominates duration |
+| App infrastructure | DB pools, migrations, HTTP clients, DNS/TLS | Waiting on I/O or shared locks |
+| Service discovery | Creating Kubernetes client, syncing service data | API latency, RBAC errors, broad namespace scope |
+| First request | Initializing lazy beans, serializers, caches, connections | Fast Ready but slow first request |
+| Steady operation | JIT keeps optimizing, caches warm up | Throughput climbs after load runs for a while |
 
-Không phải ứng dụng nào cũng thực hiện đầy đủ các bước trên. Một dịch vụ chỉ gọi Service bằng DNS có thể không cần DiscoveryClient; một ứng dụng chỉ đọc cấu hình từ volume có thể không cần gọi Kubernetes API khi khởi động.
+Not every application performs all of the steps above. A service that only calls Services via DNS may not need DiscoveryClient; an application that only reads config from volumes may not need to call the Kubernetes API at startup.
 
-Đóng gói ít dependency hơn có thể giảm công việc khởi tạo, nhưng chỉ loại bỏ thư viện khi xác định nó không cần cho hành vi ứng dụng. Loại một dependency để số giây đẹp hơn rồi làm mất chức năng không phải tối ưu.
+Packaging fewer dependencies can reduce initialization work, but remove a library only after confirming it is unnecessary for application behavior. Dropping a dependency just to make seconds look prettier while breaking functionality is not optimization.
 
-## 3. Chi phí riêng của Spring Cloud Kubernetes
+## 3. Spring Cloud Kubernetes-specific costs
 
-### 3.1. ConfigMap và Secret: đường đọc quyết định nơi phải chờ
+### 3.1. ConfigMap and Secret: the read path determines where you wait
 
-Hai cách cấp cùng một giá trị có chi phí khác nhau:
+Two ways of delivering the same value carry different costs:
 
 ```text
 Volume:
-Kubernetes chuẩn bị dữ liệu → mount tệp → Spring đọc tệp
+Kubernetes prepares data → mounts file → Spring reads file
 
 API:
-Spring khởi tạo client → xác thực/RBAC → gọi API → chuyển dữ liệu thành PropertySource
+Spring initializes client → auth/RBAC → calls API → turns data into PropertySource
 ```
 
-Dùng volume chuyển một phần công việc sang giai đoạn chuẩn bị Pod; không làm chi phí đó biến mất. Dùng API thêm phụ thuộc mạng và quyền truy cập vào đường khởi động của ứng dụng.
+Using a volume shifts part of the work to Pod preparation; it does not make that cost vanish. Using the API adds network and authorization dependencies to the application's startup path.
 
-Khi dùng ConfigMap PropertySource qua API, kiểm tra tên nguồn, namespace, timeout và retry. Spring Cloud Kubernetes có cấu hình fail-fast và retry; yêu cầu dependency cũng như hành vi cụ thể phụ thuộc phiên bản. Xem [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
+When using ConfigMap PropertySource via API, check source names, namespace, timeouts, and retries. Spring Cloud Kubernetes provides fail-fast and retry settings; dependency requirements and specific behavior depend on version. See [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html).
 
-Không tăng số lần retry để che lỗi `403 Forbidden`, sai tên Secret hoặc giá trị không hợp lệ. Hãy sửa nguyên nhân. Retry hữu ích với lỗi tạm thời, nhưng phải có thời hạn tổng.
+Do not raise retry counts to mask `403 Forbidden`, wrong Secret names, or invalid values. Fix the root cause. Retries help with transient errors, but must have a total time cap.
 
-Ví dụ tính ngân sách retry tự thiết kế, không phải giá trị mặc định của thư viện:
+Example of a self-designed retry budget, not a library default:
 
 ```text
-4 lần thử × tối đa 2 giây mỗi lần + các lần chờ 1, 2, 4 giây
-= tối đa khoảng 15 giây cho một chuỗi gọi
+4 attempts × max 2s each + backoffs of 1, 2, 4s
+= up to ~15 seconds for one call sequence
 ```
 
-Nếu có nhiều nguồn được đọc tuần tự, thời gian cộng dồn có thể lớn hơn. Khi có lời gọi song song, đánh giá đường thực thi chậm nhất và mức tải đồng thời. Không suy ra ngân sách từ một timeout riêng lẻ.
+If multiple sources are read sequentially, cumulative time can be higher. With parallel calls, evaluate the slowest execution path and concurrent load. Do not extrapolate the budget from a single timeout.
 
-### 3.2. DiscoveryClient: giới hạn phạm vi cần thiết
+### 3.2. DiscoveryClient: limit to the necessary scope
 
-Khởi tạo discovery có thể liên quan đến đọc hoặc theo dõi danh mục dịch vụ. Phạm vi nhiều namespace và nhiều tài nguyên có thể làm tăng dữ liệu phải xử lý, bộ nhớ cache và tải API.
+Initializing discovery can involve reading or watching service catalogs. Scoping across many namespaces and many resources can increase processed data, cache memory, and API load.
 
-Chỉ khám phá những namespace và dịch vụ cần dùng. Tài liệu [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) mô tả lựa chọn namespace và bộ lọc. Không dùng tùy chọn khám phá toàn cluster chỉ để tránh khai báo phạm vi.
+Discover only the namespaces and services needed. The [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html) documentation describes namespace selection and filters. Do not enable cluster-wide discovery just to avoid declaring scope.
 
-Phân biệt:
+Distinguish:
 
-- Web server của ứng dụng đã mở cổng.
-- DiscoveryClient đã có dữ liệu phục vụ lựa chọn instance.
-- Một lời gọi nghiệp vụ thật đã tìm được instance và kết nối thành công.
+- The application's web server has opened its port.
+- DiscoveryClient has data for instance selection.
+- A real business call successfully found an instance and connected.
 
-Ba điều này cần quan sát riêng. Cũng không đưa lỗi tạm thời của Kubernetes API vào liveness khiến mọi Pod bị restart đồng loạt.
+These three must be observed separately. Also do not feed transient Kubernetes API errors into liveness, causing all Pods to restart together.
 
-### 3.3. Spring Cloud LoadBalancer: khởi tạo sớm hay trả giá ở request đầu?
+### 3.3. Spring Cloud LoadBalancer: eager init or pay on the first request?
 
-Spring Cloud LoadBalancer tạo context theo service ID và mặc định có thể khởi tạo chúng khi lần đầu cần cân bằng tải. Có thể chọn eager loading cho những service ID quan trọng. Xem [eager loading của Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html#eager-loading-of-loadbalancer-contexts).
+Spring Cloud LoadBalancer creates a context per service ID and by default may initialize them the first time load balancing is needed. Eager loading can be chosen for critical service IDs. See [Spring Cloud LoadBalancer eager loading](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/loadbalancer.html#eager-loading-of-loadbalancer-contexts).
 
-Ví dụ ứng dụng đã có tích hợp LoadBalancer:
+Example for an application that already integrates LoadBalancer:
 
 ```yaml
 spring:
@@ -135,30 +135,30 @@ spring:
           - pricing-service
 ```
 
-Đổi lại, khởi động có thể làm thêm công việc và dùng thêm bộ nhớ. Tạo context sớm cũng không đảm bảo DNS, TLS, pool kết nối, cache discovery hoặc đường nghiệp vụ đã nóng. Đo lần gọi thực tế đến từng service quan trọng.
+In return, startup may do extra work and use extra memory. Early context creation also does not guarantee DNS, TLS, connection pools, discovery caches, or business paths are warm. Measure the actual first call to each critical service.
 
-Không khai báo mọi service ID trong tổ chức vào danh sách eager loading. Một dịch vụ ít được gọi có thể phù hợp với khởi tạo theo nhu cầu hơn.
+Do not list every service ID in the organization under eager loading. A rarely called service may suit on-demand initialization better.
 
-## 4. Đo trước khi đổi cấu hình
+## 4. Measure before changing configuration
 
-### 4.1. Ghi rõ điều kiện thí nghiệm
+### 4.1. Document experimental conditions explicitly
 
-Mỗi kết quả cần đi kèm:
+Every result must record:
 
-- Image digest, phiên bản JDK, Spring Boot, Spring Cloud và cấu hình.
-- CPU request/limit, memory limit, loại node và mức tranh chấp tài nguyên.
-- Image đã có trên node hay chưa.
-- Trạng thái dependency, pool, cache và dữ liệu thử.
-- Số Pod khởi động đồng thời, số lần lặp, số lần thất bại hoặc restart.
-- Endpoint và hình dạng tải dùng để xác định hiệu năng ổn định.
+- Image digest, JDK, Spring Boot, Spring Cloud versions, and configuration.
+- CPU request/limit, memory limit, node type, and resource contention level.
+- Whether the image was already cached on the node.
+- State of dependencies, pools, caches, and test data.
+- Number of Pods starting simultaneously, repetition count, and failures or restarts.
+- Endpoint and load shape used to determine steady-state performance.
 
-Một container mới vẫn là JVM mới dù image và filesystem cache của node đang nóng. “Cold start” cần được định nghĩa: lạnh image, lạnh JVM, lạnh cache ứng dụng hay lạnh cả hệ thống phụ thuộc?
+A new container is still a new JVM even if the node's image and filesystem caches are warm. "Cold start" needs defining: cold image, cold JVM, cold app cache, or cold downstream systems?
 
-Để so sánh hai lựa chọn cho Spring, giữ điều kiện image cache giống nhau. Sau đó đo riêng tình huống node chưa có image nếu đây là rủi ro vận hành thực tế.
+To compare two options for Spring, hold image cache conditions constant. Then separately measure the cold-node scenario if that is a real operational risk.
 
-### 4.2. Thu thập timeline Kubernetes
+### 4.2. Collecting the Kubernetes timeline
 
-Sau khi có Pod lab, chọn đúng tên:
+Once the lab Pod exists, pick the exact name:
 
 ```bash
 kubectl -n startup-lab get pods -l app=catalog-service
@@ -175,13 +175,13 @@ kubectl -n startup-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-`lastTransitionTime` chỉ mô tả lần chuyển trạng thái gần nhất, không lưu cả lịch sử readiness flapping. Events có thể được gộp hoặc hết thời gian lưu. Khi cần phân tích dài hạn, thu thập chuỗi thời gian và sự kiện bằng hệ thống quan sát của nền tảng.
+`lastTransitionTime` only describes the most recent state transition, not the full history of readiness flapping. Events may be aggregated or expire after retention. For long-term analysis, collect time series and events via the platform's observability system.
 
-Đối chiếu đồng hồ giữa nguồn log và control plane. Không dùng chênh lệch timestamp từ các máy lệch giờ để kết luận một bước chỉ kéo dài vài mili giây.
+Compare clocks between log sources and the control plane. Do not use timestamp differences across skewed clocks to conclude a step took only a few milliseconds.
 
-### 4.3. Quan sát startup step trong Spring
+### 4.3. Observing startup steps in Spring
 
-Thay cách gọi `SpringApplication.run` bằng cấu hình thu thập có giới hạn:
+Replace the `SpringApplication.run` call with bounded startup capture:
 
 ```java
 package com.example.catalog;
@@ -203,7 +203,7 @@ public class CatalogApplication {
 }
 ```
 
-Trong profile đo đạc nội bộ, expose `startup` cùng `health`:
+In an internal measurement profile, expose `startup` alongside `health`:
 
 ```yaml
 management:
@@ -213,27 +213,27 @@ management:
         include: health,startup
 ```
 
-Sau khởi động, dùng port-forward tới đúng Pod:
+After startup, port-forward to the exact Pod:
 
 ```bash
 kubectl -n startup-lab port-forward pod/"$POD" 8080:8080
 ```
 
-Trong terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://localhost:8080/actuator/startup
 ```
 
-Endpoint cần `BufferingApplicationStartup`; tài liệu [Actuator endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) mô tả điều kiện sử dụng. Chỉ cho phép truy cập chẩn đoán trong phạm vi được quản lý; cấu hình thông thường của bài chỉ expose `health`.
+The endpoint requires `BufferingApplicationStartup`; the [Actuator endpoints](https://docs.spring.io/spring-boot/3.5/reference/actuator/endpoints.html) documentation describes usage conditions. Allow diagnostic access only within a managed scope; the lesson's normal config exposes only `health`.
 
-Buffer có giới hạn và instrumentation cũng có chi phí. Dữ liệu này không bao gồm thời gian chờ scheduler, kéo image hoặc toàn bộ CPU của JVM. Dùng nó để tìm nhóm công việc, không xem là bản đo toàn bộ vòng đời Pod.
+The buffer is bounded and instrumentation also carries overhead. This data excludes scheduler wait, image pull, and overall JVM CPU. Use it to find work buckets, not as a measurement of the entire Pod lifecycle.
 
-Nếu cần liên hệ startup với nạp class, GC hoặc cấp phát, có thể dùng Java Flight Recorder và `FlightRecorderApplicationStartup` thay cho buffer. Đo thêm overhead của công cụ và tránh lưu recording chứa dữ liệu nhạy cảm vào nơi công khai.
+If you need to correlate startup with class loading, GC, or allocation, you can use Java Flight Recorder and `FlightRecorderApplicationStartup` instead of the buffer. Measure the tool's overhead and avoid storing recordings containing sensitive data in public locations.
 
-### 4.4. Đo request đầu và trạng thái ổn định
+### 4.4. Measuring the first request and steady state
 
-Sau khi Pod mới Ready, gửi request đầu đến đúng Pod chưa được thử đường nghiệp vụ:
+After the new Pod is Ready, send the first request to that exact Pod before its business path has been exercised:
 
 ```bash
 curl -fsS -o /dev/null \
@@ -241,28 +241,28 @@ curl -fsS -o /dev/null \
   http://localhost:8080/api/catalog/SKU-001
 ```
 
-Sau đó dùng tải đại diện để đo p50, p95, throughput và tỷ lệ lỗi. Một vòng `curl` tạo kết nối mới liên tục có thể đo thêm chi phí kết nối; nó không thay thế benchmark có chính sách kết nối giống client thật.
+Then apply representative load to measure p50, p95, throughput, and error rate. A `curl` loop opening fresh connections repeatedly can add connection setup cost; it does not replace a benchmark matching real client connection policies.
 
-Đo qua Pod giúp cô lập phiên bản vừa khởi động, còn đo qua Service/Ingress phản ánh đường đi người dùng. Không so sánh trực tiếp hai đường đi rồi quy chênh lệch hoàn toàn cho Spring.
+Measuring directly at the Pod isolates the newly started instance, while measuring via Service/Ingress reflects the user path. Do not compare the two paths directly and attribute the entire difference to Spring.
 
-## 5. Warm-up cần có phạm vi, điểm kết thúc và ngân sách
+## 5. Warm-up needs scope, an end point, and a budget
 
-### 5.1. Chọn công việc làm nóng có ích
+### 5.1. Choosing useful warm-up work
 
-| Công việc | Có thể làm trước readiness? | Cần kiểm soát |
+| Task | Can run before readiness? | What to control |
 | --- | --- | --- |
-| Chuẩn bị serializer cho DTO quan trọng | Có, với dữ liệu tổng hợp | Dùng cùng mapper/kiểu dữ liệu như endpoint |
-| Nạp tập quy tắc cục bộ cần thiết | Có | Kích thước, thời hạn và lỗi dữ liệu |
-| Mở một số kết nối cần thiết | Có, nếu phụ thuộc bắt buộc | Timeout, tổng số kết nối toàn rollout |
-| Nạp toàn bộ bảng dữ liệu vào cache | Chỉ khi thật sự cần | Bộ nhớ, tải DB, thay đổi dữ liệu |
-| Gọi API tạo đơn hoặc trừ tiền | Không dùng làm warm-up | Tác dụng phụ nghiệp vụ |
-| Chạy vòng lặp tùy ý để “ép JIT” | Không có đảm bảo lợi ích | CPU, profile không đại diện và nhiễu đo |
+| Prepare serializers for critical DTOs | Yes, with synthetic data | Use the same mapper/types as the endpoint |
+| Load required local rule sets | Yes | Size, timeouts, and data errors |
+| Open a few required connections | Yes, if dependency is mandatory | Timeouts, total connections across rollout |
+| Load an entire database table into cache | Only when truly needed | Memory, DB load, data staleness |
+| Call order-creation or debit APIs | Do not use for warm-up | Business side effects |
+| Run arbitrary loops to "force JIT" | No guaranteed benefit | CPU, unrepresentative profile, measurement noise |
 
-Warm-up không cần mô phỏng toàn bộ production traffic. Nó nên xử lý phần lạnh đã được chứng minh gây ảnh hưởng và có kết quả kiểm tra được.
+Warm-up does not need to simulate full production traffic. It should address cold parts proven to matter and have verifiable results.
 
-### 5.2. Ví dụ warm-up cục bộ trước khi ứng dụng nhận traffic
+### 5.2. Local warm-up example before the app receives traffic
 
-Ví dụ dưới đây dùng DTO giá sản phẩm và một controller chỉ trả dữ liệu giả cho lab. Mỗi lớp nằm trong tệp Java tương ứng dưới package `com.example.catalog`.
+The example below uses a product price DTO and a controller returning dummy data for the lab. Each class lives in its corresponding Java file under package `com.example.catalog`.
 
 ```java
 package com.example.catalog;
@@ -295,7 +295,7 @@ public class CatalogController {
 }
 ```
 
-Một runner dùng chính controller và mapper của ứng dụng:
+A runner using the application's own controller and mapper:
 
 ```java
 package com.example.catalog;
@@ -350,32 +350,32 @@ public class WarmupConfiguration {
 }
 ```
 
-Đoạn mã dành cho Spring Boot 3.5 với Jackson 2. Không chép nguyên import Jackson sang một thế hệ framework khác mà chưa kiểm tra thư viện đang dùng.
+This snippet is for Spring Boot 3.5 with Jackson 2. Do not copy Jackson imports verbatim to a different framework generation without checking the library in use.
 
-Runner chỉ xử lý hai mẫu tổng hợp, không gọi dịch vụ ngoài, không in payload và không có vòng retry. Nếu một warm-up bắt buộc ném exception, khởi động không hoàn thành.
+The runner processes only two synthetic samples, calls no external services, prints no payloads, and has no retry loop. If a mandatory warm-up throws an exception, startup does not complete.
 
-Theo vòng đời Spring Boot, `ApplicationReadyEvent` và trạng thái chấp nhận traffic đến sau các runner. Xem [thứ tự sự kiện của SpringApplication](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-events-and-listeners).
+Per the Spring Boot lifecycle, `ApplicationReadyEvent` and the traffic-accepting state come after runners. See [SpringApplication event order](https://docs.spring.io/spring-boot/3.5/reference/features/spring-application.html#features.spring-application.application-events-and-listeners).
 
-Điều runner này **không chứng minh** là DNS/TLS, servlet filter, security filter, connection pool hoặc toàn bộ endpoint đã được làm nóng. Gọi trực tiếp phương thức controller bỏ qua pipeline HTTP. Khi áp dụng cho nghiệp vụ thật, chuyển công việc thuần cần dùng chung vào service và warm đúng đường đi đó.
+What this runner **does not prove** is that DNS/TLS, servlet filters, security filters, connection pools, or all endpoints are warmed. Calling a controller method directly bypasses the HTTP pipeline. When applying to real business logic, move pure shared work into a service and warm that exact path.
 
-Đây là cơ chế đặt công việc trước readiness, không phải cam kết hai lần serialize sẽ tạo cải thiện đáng kể. Chỉ giữ warm-up khi phép đo cho thấy lợi ích.
+This is a mechanism to place work before readiness, not a guarantee that two serializations will yield major gains. Keep warm-up only when measurements show a benefit.
 
-### 5.3. Khi warm-up cần I/O
+### 5.3. When warm-up requires I/O
 
-Với truy cập DB hoặc HTTP, đặt timeout ở client, giới hạn số phần tử và deadline tổng. Tác vụ “đợi đến khi thành công” không có giới hạn có thể giữ Pod ở trạng thái chưa Ready mãi.
+For DB or HTTP access, set client timeouts, cap item counts, and enforce an overall deadline. A "wait until it succeeds" task without bounds can keep the Pod unready forever.
 
-Phân biệt dữ liệu bắt buộc với cache tùy chọn:
+Distinguish mandatory data from optional caches:
 
-- Bắt buộc: không hoàn thành thì ứng dụng chưa thể phục vụ đúng; giữ readiness chưa đạt và có chính sách thất bại rõ ràng.
-- Tùy chọn: có thể nạp nền sau khi Ready nếu đường xử lý lạnh vẫn đúng và đáp ứng yêu cầu tối thiểu.
+- Mandatory: without completion the app cannot serve correctly; keep readiness false and define a clear failure policy.
+- Optional: can load in the background after Ready if the cold path remains correct and meets minimum requirements.
 
-Nếu chạy bất đồng bộ, việc runner trả về không có nghĩa warm-up đã xong. Cần health indicator/readiness gate phù hợp nếu tác vụ nền vẫn là điều kiện bắt buộc. Không tự công bố Ready sớm để số startup nhỏ đi.
+If running asynchronously, the runner returning does not mean warm-up is finished. An appropriate health indicator/readiness gate is needed if the background task remains mandatory. Do not declare Ready early just to make startup numbers look smaller.
 
-## 6. Probe bảo vệ vòng đời, không tối ưu công việc khởi tạo
+## 6. Probes protect the lifecycle, not optimize initialization work
 
-### 6.1. Cấu hình ứng dụng
+### 6.1. Application configuration
 
-Cấu hình thông thường của lab chỉ mở health endpoint:
+The lab's normal configuration exposes only the health endpoint:
 
 ```yaml
 spring:
@@ -398,13 +398,13 @@ management:
       show-details: never
 ```
 
-Dùng cùng cổng 8080 với HTTP nghiệp vụ. Nếu dùng Spring Security, cấp quyền cho kubelet truy cập đúng các đường health probe. Không mở toàn bộ management API ra ngoài để giải quyết lỗi probe.
+Use the same port 8080 as business HTTP. If using Spring Security, grant kubelet access to the exact health probe paths. Do not expose the entire management API externally to fix probe errors.
 
-### 6.2. Deployment tối thiểu để đo
+### 6.2. Minimal Deployment for measurement
 
-Ứng dụng lab không cần Kubernetes API: không có starter đọc cấu hình qua API hoặc DiscoveryClient trong ví dụ tối thiểu. Khi đưa manifest vào ứng dụng có tích hợp API, cấu hình ServiceAccount/RBAC tương ứng thay vì giữ nguyên lựa chọn không mount token.
+The lab app needs no Kubernetes API: there is no API-based config starter or DiscoveryClient in the minimal example. When adapting the manifest to an API-integrated app, configure ServiceAccount/RBAC accordingly instead of keeping token mounting disabled.
 
-Lưu manifest minh họa thành `startup-lab.yml` và thay image placeholder bằng digest có thật trước khi áp dụng:
+Save the illustrative manifest as `startup-lab.yml` and replace the image placeholder with a real digest before applying:
 
 ```yaml
 apiVersion: v1
@@ -484,71 +484,71 @@ spec:
       targetPort: http
 ```
 
-Các mức tài nguyên chỉ phục vụ thí nghiệm, chưa phải sizing production. Image trong registry riêng còn cần cơ chế xác thực kéo image của môi trường.
+Resource levels are for experimentation only, not production sizing. Images in private registries also require your environment's image pull authentication mechanism.
 
 ```bash
 kubectl apply -f startup-lab.yml
 kubectl -n startup-lab rollout status deployment/catalog-service --timeout=300s
 ```
 
-Cách đọc các probe:
+How to read the probes:
 
-- Startup probe cho phép khoảng `60 × 2 = 120` giây để endpoint liveness khởi động thành công, với sai số do lịch thực thi và timeout.
-- Readiness kiểm soát khả năng nhận traffic thông thường qua Service; hai lần thành công liên tiếp làm thời điểm Ready trễ hơn lần đầu endpoint trả thành công.
-- Liveness phát hiện tình trạng ứng dụng không còn sống khỏe sau giai đoạn startup.
+- The startup probe allows roughly `60 × 2 = 120` seconds for the liveness endpoint to start succeeding, subject to scheduling and timeout tolerances.
+- Readiness controls eligibility to receive normal traffic via the Service; two consecutive successes delay Ready past the first successful endpoint response.
+- Liveness detects when the application is no longer healthy after the startup phase.
 
-Khi startup probe chưa thành công, Kubernetes chưa chạy liveness/readiness probe của container đó. Xem [hướng dẫn cấu hình probe của Kubernetes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+While the startup probe has not yet succeeded, Kubernetes does not run liveness/readiness probes for that container. See [Kubernetes probe configuration guide](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Liveness của Spring có thể đạt trước khi runner kết thúc. Vì thế startup probe dùng đường liveness không phải đồng hồ bao trọn warm-up. Readiness vẫn chịu trách nhiệm chờ phần bắt buộc. Một runner treo sau khi liveness đã đạt cần deadline của chính nó và cơ chế phát hiện rollout không tiến triển.
+Spring's liveness can pass before runners finish. Therefore, a startup probe using the liveness path is not a timer covering the whole warm-up. Readiness remains responsible for waiting on mandatory work. A runner hanging after liveness already passes needs its own deadline and rollout progress detection.
 
-`minReadySeconds: 10` yêu cầu Pod giữ Ready trước khi Deployment coi nó là available. Nó không chặn traffic trong 10 giây sau Ready và không làm nóng ứng dụng. `progressDeadlineSeconds` báo rollout không tiến triển, không tự rollback. Xem [các thuộc tính Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#min-ready-seconds).
+`minReadySeconds: 10` requires the Pod to stay Ready before the Deployment considers it available. It does not block traffic for 10 seconds after Ready and does not warm the application. `progressDeadlineSeconds` reports a stalled rollout; it does not auto-rollback. See [Deployment attributes](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#min-ready-seconds).
 
-Không thêm DB hoặc API đối tác vào liveness một cách máy móc. Khi một dependency chung lỗi, restart hàng loạt sẽ tạo thêm cold start và có thể gây tải khôi phục lớn hơn.
+Do not mechanically add a DB or partner API into liveness. When a shared dependency fails, mass restarts create extra cold starts and can generate heavier recovery load.
 
-## 7. CPU, bộ nhớ và chi phí warm-up
+## 7. CPU, memory, and warm-up cost
 
-### 7.1. CPU limit thấp có thể kéo dài startup
+### 7.1. A low CPU limit can prolong startup
 
-Khởi động thường có đợt CPU cao cho nạp class, tạo bean và JIT. CPU limit áp đặt trần sử dụng; request tham gia scheduling và phân chia tài nguyên khi tranh chấp. Request không phải trần và cũng không đảm bảo startup luôn có lượng CPU mong muốn trong mọi tình huống. Xem [quản lý tài nguyên container](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
+Startup often has a high CPU burst for class loading, bean creation, and JIT. A CPU limit enforces a usage ceiling; requests participate in scheduling and CPU sharing under contention. Requests are neither a cap nor a guarantee that startup always gets the desired CPU in every situation. See [Managing container resources](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/).
 
-Có thể thử thay limit từ `250m` lên `1` trong cùng điều kiện node. Nếu thời gian giảm và số liệu throttling giảm tương ứng, đây là bằng chứng đáng xem xét. Nếu đang chờ API 15 giây, tăng CPU có thể hầu như không cải thiện.
+You can try raising the limit from `250m` to `1` under identical node conditions. If duration drops and throttling metrics drop correspondingly, that is noteworthy evidence. If waiting 15 seconds on an API, adding CPU may barely help.
 
-Tăng request quá cao cũng có thể khiến Pod chờ node lâu hơn. Phải kiểm tra cả `T5 - T0`, không chỉ giai đoạn JVM chạy.
+Setting requests too high can also make the Pod wait longer for a node. Always check `T5 - T0`, not just the JVM execution phase.
 
-### 7.2. Đo tổng công việc, không chỉ thời gian trên đồng hồ
-
-```text
-CPU dùng cho khởi động = tích phân mức sử dụng CPU theo thời gian
-Đơn vị: CPU-second
-
-Bộ nhớ sử dụng tích lũy = tích phân bộ nhớ theo thời gian
-Đơn vị: GiB-second hoặc GiB-hour
-```
-
-Ví dụ lý tưởng hóa:
+### 7.2. Measure total work, not just wall-clock time
 
 ```text
-0,5 CPU trung bình × 40 giây = 20 CPU-second
-1,0 CPU trung bình × 20 giây = 20 CPU-second
+CPU used for startup = integral of CPU usage over time
+Unit: CPU-second
+
+Cumulative memory usage = integral of memory over time
+Unit: GiB-second or GiB-hour
 ```
 
-Cách thứ hai nhanh hơn nhưng chưa chứng minh tốn gấp đôi CPU. Ngược lại, warm-up nạp thêm dữ liệu hoặc tạo thêm đối tượng có thể tăng tổng công việc dù readiness đạt nhanh.
+Idealized example:
 
-Đây là thước đo kỹ thuật, không tự quy đổi thành hóa đơn. Chi phí thực tế còn phụ thuộc request đã đặt, dung lượng node, khả năng chia sẻ, giá dịch vụ và cách tính phí của nền tảng.
+```text
+0.5 avg CPU × 40 seconds = 20 CPU-seconds
+1.0 avg CPU × 20 seconds = 20 CPU-seconds
+```
 
-Đừng dùng một lần `kubectl top` để kết luận peak CPU hoặc peak memory. Cần chuỗi mẫu đủ dày hoặc bộ đếm CPU tích lũy, đồng thời tách riêng container ứng dụng khỏi sidecar.
+The second option is faster without necessarily costing twice the CPU. Conversely, warm-up loading extra data or allocating more objects can raise total work even if readiness completes faster.
 
-### 7.3. Không cấp toàn bộ memory limit cho heap
+These are technical metrics, not direct billing conversions. Actual cost also depends on configured requests, node capacity, sharing, service pricing, and platform billing rules.
 
-Ngoài heap, tiến trình còn dùng metaspace, code cache, thread stack, direct buffer và bộ nhớ native. Warm-up có thể đẩy peak RSS cao hơn trạng thái chạy ổn định.
+Do not use a single `kubectl top` snapshot to conclude peak CPU or peak memory. Use dense sampling or cumulative CPU counters, while separating the application container from sidecars.
 
-Nếu limit là `768Mi`, đặt `-Xmx768m` thường để lại quá ít chỗ cho các thành phần khác. Sizing cần dựa trên phép đo của đúng JDK và ứng dụng, đồng thời theo dõi GC, OOMKilled và restart.
+### 7.3. Do not give the entire memory limit to heap
 
-Không giảm heap chỉ vì endpoint health hoạt động ở thời điểm đầu. Hãy chạy cả workload sau warm-up và đường request hiếm nhưng tốn bộ nhớ.
+Beyond heap, the process uses metaspace, code cache, thread stacks, direct buffers, and native memory. Warm-up can push peak RSS higher than steady-state operation.
 
-## 8. Lazy initialization: chuyển thời điểm trả chi phí
+With a `768Mi` limit, setting `-Xmx768m` usually leaves too little room for other regions. Sizing must rely on measurements of the exact JDK and application, while monitoring GC, OOMKilled, and restarts.
 
-Có thể thử:
+Do not shrink heap just because the health endpoint works early on. Run both post-warm-up workload and rare but memory-heavy request paths.
+
+## 8. Lazy initialization: shifting when you pay the cost
+
+You can test:
 
 ```yaml
 spring:
@@ -556,31 +556,31 @@ spring:
     lazy-initialization: true
 ```
 
-Spring Boot sẽ trì hoãn nhiều bean đến lúc cần dùng. Điều này có thể giảm startup, nhưng cũng đẩy độ trễ và lỗi khởi tạo sang request đầu. Xem [Lazy Initialization](https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.lazy-initialization).
+Spring Boot defers many beans until needed. This can shorten startup, yet pushes latency and initialization errors to the first request. See [Lazy Initialization](https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.lazy-initialization).
 
-Đánh giá đủ ba yếu tố:
+Evaluate all three factors:
 
-1. Thời gian tới Ready có giảm không?
-2. Request đầu và request đầu của từng đường nghiệp vụ còn trong ngân sách không?
-3. Lỗi cấu hình quan trọng có bị phát hiện quá muộn không?
+1. Does time to Ready decrease?
+2. Do the first request and the first request of each business path stay within budget?
+3. Are critical configuration errors detected too late?
 
-Một lần gọi health không tạo mọi controller, repository hoặc client lazy. Ứng dụng vẫn phải có đủ bộ nhớ khi các bean cuối cùng được tạo.
+A single health call does not instantiate every lazy controller, repository, or client. The application still needs enough memory once those beans are eventually created.
 
-Có thể giữ các bean thiết yếu khởi tạo sớm và trì hoãn phần ít dùng. Không kết luận từ một endpoint đại diện duy nhất rằng toàn bộ ứng dụng đã được làm nóng.
+You can keep essential beans eagerly initialized and defer rarely used ones. Do not conclude from a single representative endpoint that the entire application is warmed.
 
-## 9. Tối ưu đóng gói: chọn đúng lớp vấn đề
+## 9. Packaging optimization: pick the right problem layer
 
-### 9.1. Image và dependency
+### 9.1. Image and dependencies
 
-Nếu `T2 - T0` lớn vì kéo image, kiểm tra kích thước image, registry gần node, cache layer và điều kiện mạng. Layering hợp lý giúp tái sử dụng phần thư viện không đổi giữa các bản phát hành.
+If `T2 - T0` is large due to image pulling, inspect image size, registry proximity to nodes, layer caching, and network conditions. Proper layering helps reuse unchanged library portions across releases.
 
-Nếu `T5 - T2` lớn do context, giảm image vài megabyte chưa chắc giải quyết được. Hãy tìm auto-configuration, bean hoặc I/O đang nằm trên đường khởi động.
+If `T5 - T2` is large due to context startup, shaving a few megabytes off the image may not solve it. Look for auto-configurations, beans, or I/O sitting on the startup path.
 
-Giữ cùng image digest giữa các lần thử cấu hình runtime. Nếu đổi cả image, CPU limit và warm-up cùng lúc, không thể xác định lựa chọn nào tạo ra khác biệt.
+Keep the same image digest across runtime configuration experiments. If you change image, CPU limit, and warm-up all at once, you cannot tell which choice caused the difference.
 
-### 9.2. CDS trên JVM
+### 9.2. CDS on the JVM
 
-Với Java 21 và Spring Boot 3.5, có thể thử Class Data Sharing để giảm một phần chi phí nạp class. Quy trình minh họa dùng executable JAR đã đóng gói:
+With Java 21 and Spring Boot 3.5, you can test Class Data Sharing to reduce part of class-loading overhead. The illustrative workflow uses the packaged executable JAR:
 
 ```bash
 java -Djarmode=tools -jar target/catalog-service.jar \
@@ -596,105 +596,105 @@ java -XX:SharedArchiveFile=application.jsa \
   -jar catalog-service.jar
 ```
 
-Training và chạy dùng dạng đã extract, không quay lại JAR đóng gói ban đầu. Archive phải phù hợp ứng dụng, classpath và JVM; tạo lại khi đầu vào liên quan thay đổi. Tham khảo [CDS của Spring Boot 3.5](https://docs.spring.io/spring-boot/3.5/reference/packaging/class-data-sharing.html).
+Both training and running use the extracted layout, not the original packaged JAR. The archive must match the application, classpath, and JVM; regenerate it whenever relevant inputs change. Refer to [Spring Boot 3.5 CDS](https://docs.spring.io/spring-boot/3.5/reference/packaging/class-data-sharing.html).
 
-`spring.context.exit=onRefresh` kết thúc trước runner làm nóng của ví dụ. Vì vậy, training CDS không thay thế warm-up nghiệp vụ. Kiểm soát cả những bean có thể kết nối DB/API trong lúc refresh context: training build không nên cần Secret production hay quyền truy cập Kubernetes của runtime.
+`spring.context.exit=onRefresh` exits before the example's warm-up runner. Thus, CDS training does not replace business warm-up. Also control beans that might connect to DBs/APIs during context refresh: a training build should not require production Secrets or runtime Kubernetes access.
 
-CDS không rút ngắn mọi timeout mạng. Tối ưu này cần một thí nghiệm riêng thay vì được xem là cách chữa chung cho startup chậm.
+CDS does not shorten network timeouts. This optimization requires its own experiment rather than being treated as a blanket cure for slow startup.
 
-### 9.3. AOT và native image
+### 9.3. AOT and native image
 
-Phân biệt ba hướng:
+Distinguish three approaches:
 
-| Hướng | Cơ chế chính | Điều cần đánh giá |
+| Approach | Primary mechanism | What to evaluate |
 | --- | --- | --- |
-| CDS hoặc JVM AOT cache | Tái sử dụng phần chuẩn bị của JVM theo khả năng JDK | Tính tương thích archive/cache và hiệu quả đo được |
-| Spring AOT | Chuẩn bị một phần mô hình ứng dụng ở build time | Những lựa chọn cấu hình được cố định và thư viện hỗ trợ |
-| GraalVM native image | Tạo executable theo nền tảng | Build, reflection/resources/proxy, startup và throughput |
+| CDS or JVM AOT cache | Reuses JVM preparation per JDK capabilities | Archive/cache compatibility and measured gain |
+| Spring AOT | Prepares part of the application model at build time | Fixed configuration choices and library support |
+| GraalVM native image | Builds a platform-specific executable | Build, reflection/resources/proxies, startup, and throughput |
 
-Native image có thể cải thiện startup và footprint, nhưng có yêu cầu tương thích khác JVM. Xem [GraalVM native images trong Spring Boot](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html).
+Native images can improve startup and footprint, but have different compatibility requirements than the JVM. See [GraalVM native images in Spring Boot](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html).
 
-Với hệ thống dùng DiscoveryClient, HTTP client, LoadBalancer và refresh cấu hình, kiểm tra đường đi thực tế trên lựa chọn đóng gói đó. Không suy ra rằng chạy được health endpoint nghĩa là mọi tích hợp đã tương thích.
+For systems using DiscoveryClient, HTTP clients, LoadBalancer, and config refresh, test the real paths on that packaging option. Do not infer from a working health endpoint that every integration is compatible.
 
-JDK mới hơn có khả năng JVM AOT cache khác Java 21. Chọn hướng dẫn theo đúng JDK/Boot, không đưa cờ AOT cache của phiên bản khác vào image Java 21. Xem [AOT cache theo phiên bản Spring Boot](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html).
+Newer JDKs have JVM AOT cache capabilities different from Java 21. Follow guidance matching the exact JDK/Boot version; do not put another version's AOT cache flags into a Java 21 image. See [AOT cache per Spring Boot version](https://docs.spring.io/spring-boot/reference/packaging/aot-cache.html).
 
-## 10. Warm-up ảnh hưởng rollout và scale-out
+## 10. Warm-up affects rollouts and scale-out
 
-### 10.1. Số Pod đồng thời nhân chi phí dependency
+### 10.1. Concurrent Pod count multiplies dependency cost
 
-Giả sử mỗi Pod làm nóng bằng 20 truy vấn:
+Suppose each Pod warms up with 20 queries:
 
 ```text
-5 Pod cùng khởi động  → 100 truy vấn warm-up
-20 Pod cùng khởi động → 400 truy vấn warm-up
+5 Pods starting together  → 100 warm-up queries
+20 Pods starting together → 400 warm-up queries
 ```
 
-Tương tự, mỗi Pod mở sẵn 10 kết nối thì 20 Pod mới có thể yêu cầu 200 kết nối, chưa kể Pod cũ và các ứng dụng khác.
+Similarly, if each Pod pre-opens 10 connections, 20 new Pods can demand 200 connections, not counting existing Pods and other apps.
 
-Với rolling update, đánh giá `maxSurge`, số replica và năng lực còn trống của node/DB/API. Thêm jitter và giới hạn concurrency khi có các lời gọi warm-up ngoài tiến trình; không để mọi Pod retry cùng nhịp.
+For rolling updates, evaluate `maxSurge`, replica counts, and remaining node/DB/API headroom. Add jitter and bound concurrency when warm-up makes out-of-process calls; do not let all Pods retry in lockstep.
 
-### 10.2. Scale-out chỉ có ích sau khi năng lực thật sự sẵn sàng
+### 10.2. Scale-out only helps once capacity is truly ready
 
-Thời gian phản ứng gồm phát hiện tải, quyết định mở rộng, có chỗ chạy, khởi động và làm nóng. Nếu Pod Ready nhưng còn chậm, metric số replica có thể làm nhóm đánh giá quá cao năng lực mới.
+Reaction time includes load detection, scaling decision, scheduling space, startup, and warm-up. If Pods are Ready while still slow, replica count metrics can make teams overestimate newly added capacity.
 
-Hãy cân nhắc năng lực dự phòng và số replica tối thiểu dựa trên biến động tải. Tối ưu startup không thay thế kế hoạch đáp ứng các đợt tăng tải nhanh hơn thời gian cung cấp Pod.
+Consider standby headroom and minimum replica counts based on traffic bursts. Optimizing startup does not replace planning for traffic spikes faster than Pod provisioning time.
 
-Trong lab không tải, startup có thể nhanh. Cần đo thêm khi node đang bận và nhiều Pod cùng lên; đây thường là điều kiện cần xử lý khi phục hồi sự cố.
+In an unloaded lab, startup can be fast. Measure again when nodes are busy and multiple Pods start concurrently; those are typically the conditions during incident recovery.
 
-### 10.3. Configuration Watcher có loại bỏ nhu cầu khởi động lại?
+### 10.3. Does Configuration Watcher eliminate restarts?
 
-Watcher có thể hỗ trợ refresh cấu hình thay cho một số lần rollout. Tuy nhiên, refresh có thể tạo lại bean, thay client hoặc làm lạnh cache, tùy loại cấu hình và cách ứng dụng dùng nó. Xem [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Watcher can assist config refreshes in place of some rollouts. However, a refresh may recreate beans, swap clients, or chill caches, depending on config types and how the app uses them. See [Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Đo riêng thời gian refresh và ảnh hưởng tới traffic. Cấu hình không refresh an toàn vẫn cần rollout; controller còn cần quyền theo dõi tài nguyên thích hợp. Không bật Watcher chỉ để tránh nhìn thấy chi phí startup trong dashboard.
+Measure refresh duration and traffic impact separately. Configurations that cannot refresh safely still need rollouts; the controller also needs appropriate permissions to watch resources. Do not enable Watcher just to hide startup costs from dashboards.
 
-## 11. Đọc kết quả và tránh tối ưu sai mục tiêu
+## 11. Reading results and avoiding optimizing the wrong target
 
-Bảng sau là **số liệu giả định để luyện phân tích**, không phải benchmark của đoạn mã trong bài. Giả sử mỗi lựa chọn có 30 lần khởi động cùng điều kiện node và image cache; p95 request đầu được tính từ request đầu của từng Pod.
+The table below contains **hypothetical numbers for analytical practice**, not benchmarks of the lesson's code. Assume each option has 30 startups under identical node and image cache conditions; first-request p95 is computed from each Pod's first request.
 
-| Lựa chọn | p95 container tới Ready | p95 request đầu | CPU-second trung bình tới Ready |
+| Option | p95 container to Ready | p95 first request | Avg CPU-seconds to Ready |
 | --- | --- | --- | --- |
-| A: CPU limit thấp, chưa warm-up | 48 giây | 680 ms | 8,9 |
-| B: tăng CPU limit, giữ phần còn lại | 23 giây | 520 ms | 8,7 |
-| C: như B, thêm warm-up có mục tiêu | 25 giây | 140 ms | 9,2 |
-| D: như C, thêm lazy initialization rộng | 18 giây | 390 ms | 8,8 |
+| A: low CPU limit, no warm-up | 48 s | 680 ms | 8.9 |
+| B: higher CPU limit, rest unchanged | 23 s | 520 ms | 8.7 |
+| C: like B, add targeted warm-up | 25 s | 140 ms | 9.2 |
+| D: like C, add broad lazy initialization | 18 s | 390 ms | 8.8 |
 
-Nếu mục tiêu là Ready dưới 30 giây và request đầu dưới 200 ms, C là lựa chọn thỏa cả hai trong ví dụ. D có readiness nhanh hơn nhưng vượt ngân sách độ trễ request đầu.
+If the target is Ready under 30 seconds and first request under 200 ms, C satisfies both in this example. D achieves faster readiness yet exceeds the first-request latency budget.
 
-Trước khi chọn C cho production, vẫn cần biết:
+Before choosing C for production, you still need to know:
 
-- Startup thất bại bao nhiêu lần và có bị loại khỏi bảng không?
-- CPU/memory peak và latency ổn định có nằm trong ngân sách không?
-- Kết quả còn đúng với node lạnh image và nhiều Pod đồng thời không?
-- Warm-up có gây thêm tải lên DB/Kubernetes API hay không?
-- Cải thiện có lặp lại qua đủ mẫu và điều kiện tải đại diện không?
+- How many startups failed and were excluded from the table?
+- Are peak CPU/memory and steady-state latency within budget?
+- Do results still hold on cold-image nodes and with many concurrent Pods?
+- Does warm-up add load to the DB/Kubernetes API?
+- Are gains repeatable across sufficient samples and representative load conditions?
 
-30 mẫu là điểm bắt đầu cho lab, không đảm bảo ước lượng đuôi phân phối đủ chắc chắn. Không báo p99 có vẻ chính xác từ một tập rất ít lần đo.
+30 samples is a starting point for a lab, not enough to guarantee tight tail estimates. Do not report seemingly precise p99 values from a tiny set of runs.
 
-## 12. Chẩn đoán nhanh và bài thực hành
+## 12. Quick diagnosis and hands-on exercise
 
-### 12.1. Từ triệu chứng đến phép kiểm tra
+### 12.1. From symptom to check
 
-| Triệu chứng | Kiểm tra trước | Điều chỉnh có căn cứ |
+| Symptom | Check first | Evidence-based adjustment |
 | --- | --- | --- |
-| Pod chưa có log | Scheduling, image pull, mount, init container | Xử lý tầng Pod trước khi chỉnh Spring |
-| CPU cao, startup kéo dài | Throttling, class loading, startup step | Thử tài nguyên phù hợp, giảm khởi tạo thừa |
-| CPU thấp nhưng chờ lâu | Timeout API/DB, DNS, retry, migration lock | Giới hạn chờ và sửa phụ thuộc lỗi |
-| Ready nhanh, request đầu chậm | Lazy bean, mapper, LoadBalancer, DNS/TLS | Eager/warm-up đúng phần được đo |
-| Pod restart trong startup | Probe events, exit code, OOMKilled | Phân biệt probe quá gắt với thiếu bộ nhớ |
-| Runner treo nhưng liveness xanh | Deadline warm-up, readiness, rollout progress | Giới hạn công việc bắt buộc và báo lỗi rõ |
-| Nhiều Pod lên làm DB/API quá tải | Số kết nối/truy vấn, concurrency, retry | Giảm fan-out, thêm giới hạn và điều tiết rollout |
-| Đổi ConfigMap gây latency tăng | Bean/client/cache bị tạo lại khi refresh | Đo refresh và lựa chọn rollout nếu cần |
+| Pod has no logs yet | Scheduling, image pull, mounts, init containers | Fix Pod layer before tuning Spring |
+| High CPU, prolonged startup | Throttling, class loading, startup steps | Try appropriate resources, trim redundant init |
+| Low CPU yet long wait | API/DB timeouts, DNS, retries, migration locks | Bound wait times and fix failing dependencies |
+| Fast Ready, slow first request | Lazy beans, mappers, LoadBalancer, DNS/TLS | Eager-load or warm the exact measured parts |
+| Pod restarts during startup | Probe events, exit code, OOMKilled | Distinguish overly tight probes from memory exhaustion |
+| Runner hangs while liveness stays green | Warm-up deadline, readiness, rollout progress | Bound mandatory work and fail clearly |
+| Multiple Pods starting overload DB/API | Connection/query counts, concurrency, retries | Reduce fan-out, add limits, and pace rollouts |
+| ConfigMap change raises latency | Beans/clients/caches recreated on refresh | Measure refresh and choose rollout if needed |
 
-### 12.2. Thực hành có kiểm soát
+### 12.2. Controlled practice
 
-1. Chạy ứng dụng lab với cùng image digest, ghi các mốc T0, T2 và T5.
-2. Đo request đầu tới `/api/catalog/SKU-001` và lưu điều kiện kết nối.
-3. Dùng `app.warmup.enabled=false` rồi `true` trong hai lượt độc lập, so sánh cả Ready lẫn request đầu.
-4. Thu startup step trong profile nội bộ; tìm công việc lớn thay vì cộng mọi duration.
-5. Chỉ đổi CPU limit trong một lượt khác, giữ nguyên memory và code; kiểm tra cả thời gian chờ node.
-6. Nếu ứng dụng thật dùng LoadBalancer, thử eager loading riêng cho một service ID quan trọng và đo lần gọi đầu.
-7. Thử một cấu hình API sai quyền trong môi trường được phép; xác định lỗi RBAC, không kéo dài probe để che lỗi.
-8. Thử số Pod khởi động đồng thời phù hợp giới hạn lab, quan sát tổng CPU, kết nối và số lần gọi dependency.
-9. Ghi lựa chọn cuối cùng cùng lý do, các số liệu thất bại và kế hoạch quay lại cấu hình trước.
+1. Run the lab app with the same image digest and record T0, T2, and T5.
+2. Measure the first request to `/api/catalog/SKU-001` and record connection conditions.
+3. Run with `app.warmup.enabled=false` then `true` across two independent runs, comparing both Ready and first request.
+4. Capture startup steps in an internal profile; locate major work items instead of summing all durations.
+5. Change only the CPU limit in another run while holding memory and code constant; check node wait time as well.
+6. If a real app uses LoadBalancer, test eager loading for one key service ID and measure the first call.
+7. Test an API config with missing permissions in a permitted environment; identify the RBAC error rather than stretching probes to hide it.
+8. Test launching multiple Pods concurrently within lab limits, observing total CPU, connections, and dependency call counts.
+9. Record the final choice along with rationale, failure metrics, and a rollback plan to the prior config.
 
-Bài làm đạt yêu cầu khi bạn giải thích được mỗi khoảng chờ thuộc tầng nào, biết warm-up đã chuyển chi phí đi đâu, và lựa chọn cấu hình đáp ứng cả readiness, request đầu lẫn ngân sách tài nguyên.
+The exercise is complete when you can explain which layer owns each wait interval, where warm-up shifted the cost, and why your chosen configuration satisfies readiness, first request, and resource budgets together.

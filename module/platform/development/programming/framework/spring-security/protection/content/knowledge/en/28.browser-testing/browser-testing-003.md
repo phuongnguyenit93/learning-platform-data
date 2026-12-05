@@ -1,130 +1,130 @@
-# Kiểm tra gửi form liên trang trong môi trường kiểm thử riêng
+# Testing Cross-Site Form Submission in an Isolated Test Environment
 
-Một form HTML nằm trên trang khác origin vẫn có thể yêu cầu trình duyệt gửi `POST` tới ứng dụng Spring Security của bạn. **Same-Origin Policy (SOP) không ngăn form navigation chỉ vì khác origin**, và **CORS không phải cơ chế chống CSRF**: một form HTML thông thường không cần gọi `fetch`, không cần đọc response bằng JavaScript và thường không phát CORS preflight. Đây là lý do những ứng dụng dùng cookie phiên phải kiểm chứng hàng rào CSRF ngay cả khi đã hạn chế CORS.
+An HTML form on a cross-origin page can still instruct the browser to send a `POST` to your Spring Security application. **The Same-Origin Policy (SOP) does not block form navigation merely because the origin differs**, and **CORS is not a CSRF defense**: a plain HTML form does not call `fetch`, does not need JavaScript to read the response, and normally sends no CORS preflight. This is why applications relying on session cookies must verify their CSRF defenses even after restricting CORS.
 
-Bài thuộc chương **Kiểm thử trình duyệt** của module **SPRING_SECURITY_HTTP_PROTECTION**. Module tập trung vào phòng vệ HTTP và trình duyệt trong Spring Security — từ CSRF, CORS, security headers, CSP, HSTS tới HTTP firewall và bảo vệ session — cho cả Servlet và Reactive, kết hợp kiểm thử kịch bản tấn công web và chẩn đoán xung đột lúc triển khai. Trong bài này ta dựng một **phòng thí nghiệm hoàn toàn cục bộ, không dùng tài khoản hoặc dịch vụ thật**, với backend **Spring Security Servlet 6.x**, trang form hợp lệ, trang gửi form liên trang và các bước kiểm chứng bằng DevTools, MockMvc, Playwright.
+This lesson belongs to the **Browser Testing** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module. The module focuses on HTTP and browser defenses in Spring Security—from CSRF, CORS, security headers, CSP, and HSTS to the HTTP firewall and session protection—across both Servlet and Reactive stacks, combining web attack scenario testing with deployment conflict diagnostics. Here we build a **fully local lab using no real accounts or external services**, with a **Spring Security Servlet 6.x** backend, a legitimate form page, a cross-origin form page, and verification steps using DevTools, MockMvc, and Playwright.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-- Giải thích vì sao form cross-origin có thể gửi request mà không cần CORS.
-- Phân biệt **same-origin**, **cross-origin nhưng same-site** và **cross-site**, đặc biệt khi cookie dùng `SameSite=Lax`.
-- Dựng trang thử riêng để xác minh `CsrfFilter` ngăn thay đổi trạng thái trước controller.
-- Quan sát actual `POST`, request `Cookie`, `Origin`, `Sec-Fetch-Site`, form body, response `403` và dữ liệu sau request.
-- So sánh form có token với form không có/sai token; xác minh không có side effect khi bị từ chối.
-- Phân biệt lỗi của CSRF, SameSite, CORS, CSP, session và authorization mà không bỏ bớt các lớp bảo vệ.
+- Explain why cross-origin forms can send requests without CORS.
+- Distinguish **same-origin**, **cross-origin yet same-site**, and **cross-site**, especially when cookies use `SameSite=Lax`.
+- Build an isolated test page to verify `CsrfFilter` blocks state changes before the controller runs.
+- Inspect the actual `POST`, request `Cookie`, `Origin`, `Sec-Fetch-Site`, form body, `403` response, and post-request state.
+- Compare a form carrying a token against forms missing or carrying an invalid token, and confirm zero side effects on rejection.
+- Separate CSRF, SameSite, CORS, CSP, session, and authorization failures without disabling defense layers.
 
-## 1. Nguy cơ cần thử: website khác gửi form vào ứng dụng đang có phiên
+## 1. The threat to test: another site submitting a form to an authenticated app
 
-Giả sử browser đã truy cập một ứng dụng web và đang giữ cookie phiên đăng nhập:
+Suppose the browser has visited a web application and holds a login session cookie:
 
 ```http
-Cookie: JSESSIONID=<session-bi-an>
+Cookie: JSESSIONID=<secret-session>
 ```
 
-Ứng dụng có form thay đổi địa chỉ email qua `POST /account/email`. Nếu không kiểm tra CSRF, trang khác có thể tạo một form với `action` trỏ tới endpoint này:
+The application provides an email-change form at `POST /account/email`. Without CSRF checks, another page could craft a form whose `action` points to that endpoint:
 
 ```html
 <form action="https://app.example.test/account/email"
       method="post">
   <input type="hidden" name="email" value="changed@example.test">
-  <button type="submit">Gửi yêu cầu</button>
+  <button type="submit">Submit request</button>
 </form>
 ```
 
-Khi người dùng kích hoạt form, browser có thể gửi **request tới origin của ứng dụng**. Nếu cookie xác thực được phép gửi theo chính sách cookie và server không có phòng vệ phù hợp, hành động có thể diễn ra dưới danh tính của người dùng. Trang nguồn không cần đọc response để gây một side effect.
+When a user triggers the form, the browser can send the **request to the application's origin**. If the authentication cookie is sent under cookie policy and the server lacks appropriate protection, the action can execute under the user's identity. The source page never needs to read the response to cause a side effect.
 
-Với Spring Security được cấu hình đúng, `CsrfFilter` yêu cầu thêm **token hợp lệ do client chủ động gửi**, thường là hidden field `_csrf` hoặc HTTP header. Form đến từ trang không có token phù hợp bị từ chối, thông thường **HTTP `403 Forbidden`**, trước khi method controller thực thi.
+With Spring Security configured properly, `CsrfFilter` also requires a **valid token explicitly submitted by the client**, typically as a hidden `_csrf` field or an HTTP header. A form arriving from a page without the matching token is rejected—normally with **HTTP `403 Forbidden`**—before the controller method runs.
 
-**Phạm vi đạo đức thực hành:** chỉ chạy các ví dụ bên dưới trên máy hoặc môi trường test do bạn kiểm soát. Không gắn form thử nghiệm vào website bên thứ ba, không dùng cookie/tài khoản người thật và không thu thập session ID hay CSRF token ngoài hệ thống lab.
+**Ethical testing boundary:** run the examples below only on machines or test environments you control. Never point test forms at third-party websites, never use real users' cookies or accounts, and never harvest session IDs or CSRF tokens outside the lab.
 
-## 2. Form liên trang khác `fetch` cross-origin như thế nào?
+## 2. How cross-origin forms differ from cross-origin `fetch`
 
-Một thao tác từ trang `http://localhost:8081` tới API `http://localhost:8080` có thể được khởi tạo bằng nhiều cách:
+An action from `http://localhost:8081` toward `http://localhost:8080` can be initiated in multiple ways:
 
-| Cơ chế | Browser thường làm gì? | JavaScript ở trang nguồn đọc response? |
+| Mechanism | What does the browser normally do? | Can source-page JavaScript read the response? |
 | --- | --- | --- |
-| `<form method="post" action="...">` với `application/x-www-form-urlencoded` | **Gửi form navigation**; không cần preflight CORS thông thường | Không có `Response` object của Fetch; script nguồn không được đọc DOM của trang đích cross-origin |
-| `<form method="post" enctype="multipart/form-data">` | Gửi form navigation có multipart body | Vẫn bị SOP hạn chế đọc trang đích |
-| `<form method="post" enctype="text/plain">` | Gửi form navigation với text body | Không đồng nghĩa server chấp nhận kiểu body |
-| `fetch(..., {method:"POST", headers:{"Content-Type":"application/json"}})` | Cross-origin request thường cần **CORS preflight** | Chỉ đọc được khi CORS cho phép |
-| `fetch(..., {method:"POST", body: new URLSearchParams(...)})` | Có thể là CORS simple request **không preflight** nếu không thêm header không safelisted | Browser vẫn kiểm soát việc script đọc response |
-| `<a href="...">` hoặc form `GET` | Top-level navigation, không cần CORS để mở trang | GET phải không làm thay đổi trạng thái |
+| `<form method="post" action="...">` with `application/x-www-form-urlencoded` | **Sends a form navigation**; no standard CORS preflight required | No Fetch `Response` object; source script cannot read the cross-origin target DOM |
+| `<form method="post" enctype="multipart/form-data">` | Sends a form navigation with multipart body | Still restricted by SOP from reading the target page |
+| `<form method="post" enctype="text/plain">` | Sends a form navigation with text body | Does not imply the server accepts that body type |
+| `fetch(..., {method:"POST", headers:{"Content-Type":"application/json"}})` | Cross-origin requests typically require **CORS preflight** | Readable only if CORS allows |
+| `fetch(..., {method:"POST", body: new URLSearchParams(...)})` | Can be a **preflightless** CORS simple request if no non-safelisted headers are added | Browser still controls whether script may read the response |
+| `<a href="...">` or `GET` form | Top-level navigation; no CORS required to open the page | GET must not mutate state |
 
-**Không có preflight không có nghĩa không có chính sách bảo mật.** Browser vẫn áp dụng CSP `form-action`, cookie `SameSite`, mixed-content/TLS, navigation restrictions và các chính sách khác. Server vẫn có thể kiểm tra `Origin`/Fetch Metadata hoặc từ chối request. Tuy nhiên không thể thiết kế CSRF protection chỉ dựa trên giả định “CORS sẽ chặn form”.
+**No preflight does not mean no security policies.** Browsers still enforce CSP `form-action`, cookie `SameSite`, mixed-content/TLS rules, navigation restrictions, and other checks. Servers can also inspect `Origin`/Fetch Metadata or reject requests. However, you cannot design CSRF protection on the assumption that "CORS will block forms."
 
-### Form có thể mở trang response nhưng script nguồn vẫn không đọc được
+### A form can open the response page without letting source script read it
 
-Khi form dùng `target="_blank"`, browser có thể mở một tab mới hiển thị response của ứng dụng đích. Đây là **navigation**, không phải cấp quyền cho JavaScript trang nguồn đọc toàn bộ DOM của tab cross-origin. Người dùng có thể nhìn thấy trang đích; script ở origin nguồn không tự có quyền đọc nội dung đó. **Hành động ở backend có thể đã xảy ra dù script không đọc được kết quả.**
+When a form uses `target="_blank"`, the browser can open a new tab displaying the target application's response. That is **navigation**, not permission for JavaScript on the source page to read the cross-origin tab's DOM. The user may see the target page; scripts on the source origin still cannot read its contents. **Backend side effects may already have occurred even when script cannot read the outcome.**
 
-## 3. Origin và site: phân biệt trước khi diễn giải cookie
+## 3. Origin and site: distinguish them before interpreting cookies
 
-**Origin = scheme + hostname + port.** Site, theo mô hình schemeful same-site, thường xét scheme và registrable domain; port không làm site khác đi.
+**Origin = scheme + hostname + port.** Site, under schemeful same-site, generally evaluates scheme and registrable domain; ports do not change the site.
 
-| Trang chứa form | Endpoint form đích | Quan hệ | Điều cần xem |
+| Form-hosting page | Target form endpoint | Relationship | What to watch |
 | --- | --- | --- | --- |
-| `http://localhost:8080` | `http://localhost:8080` | Same-origin | Form hợp lệ có thể render token |
-| `http://localhost:8081` | `http://localhost:8080` | **Cross-origin nhưng thường same-site** | Cookie `SameSite=Lax` có thể được gửi |
-| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin, thường **cross-site** | Cookie Lax thường bị chặn ở cross-site POST |
-| `https://sub.example.test` | `https://api.example.test` | Cross-origin nhưng cùng site `https://example.test` | Không mặc định tin mọi subdomain |
-| `https://other.test` | `https://api.example.test` | Cross-site | Cookie policies và CSRF đều cần đánh giá |
+| `http://localhost:8080` | `http://localhost:8080` | Same-origin | Legitimate form can render the token |
+| `http://localhost:8081` | `http://localhost:8080` | **Cross-origin yet usually same-site** | `SameSite=Lax` cookies may still be sent |
+| `http://127.0.0.1:8081` | `http://localhost:8080` | Cross-origin, usually **cross-site** | Lax cookies are typically blocked on cross-site POST |
+| `https://sub.example.test` | `https://api.example.test` | Cross-origin yet same site `https://example.test` | Do not trust every subdomain by default |
+| `https://other.test` | `https://api.example.test` | Cross-site | Both cookie policies and CSRF need evaluation |
 
-Trong lab local, `localhost` và `127.0.0.1` có thể tới cùng máy, nhưng browser **không coi hostname giống nhau**. Một cookie host-only cho `localhost` không tự trở thành cookie của `127.0.0.1`. Đồng thời, cookie thường **không phân biệt theo port**: cookie cho `localhost` có thể được gửi tới cả port 8080 và 8081 nếu cookie policy cho phép.
+In a local lab, `localhost` and `127.0.0.1` reach the same machine, yet browsers **do not treat them as the same hostname**. A host-only cookie for `localhost` does not become a cookie for `127.0.0.1`. At the same time, cookies **are not partitioned by port**: a `localhost` cookie can be sent to both ports 8080 and 8081 if cookie policies permit.
 
-Đối với một **cross-site top-level POST**, cookie có `SameSite=Lax` được đặt tường minh thường **không** được gửi. Nhưng đối với form từ **same-site khác origin** (`localhost:8081` → `localhost:8080`), cookie Lax có thể được gửi. Đây là lý do kiểm tra ở hai port có ích để chứng minh **CSRF vẫn cần thiết dù cookie SameSite được bật**.
+For a **cross-site top-level POST**, an explicitly set `SameSite=Lax` cookie is normally **not** sent. Yet for a form from **same-site cross-origin** (`localhost:8081` → `localhost:8080`), a Lax cookie may be sent. That is why testing across two ports is useful to prove **CSRF protection remains necessary even with `SameSite` cookies enabled**.
 
-**Không dùng kết quả HTTP localhost làm bằng chứng cuối cùng cho HTTPS production**: browser có các xử lý đặc biệt với loopback, `Secure`, cookie third-party, HSTS và TLS. Phần mở rộng sẽ trình bày test bằng HTTPS và các hostname test khi cần.
+**Do not treat HTTP localhost results as final proof for HTTPS production**: browsers apply special loopback handling, `Secure`, third-party cookie controls, HSTS, and TLS rules. Later sections show how to test with HTTPS and dedicated test hostnames when needed.
 
-## 4. Kiến trúc lab: trang hợp lệ, trang gửi form, server kiểm tra trạng thái
+## 4. Lab architecture: legitimate page, form-sender page, and state-checking server
 
-Ta tạo **hai server**, ba URL trang:
+We build **two servers** and three page URLs:
 
-| Vai trò | URL | Nội dung |
+| Role | URL | Purpose |
 | --- | --- | --- |
-| Ứng dụng test (đích) | `http://localhost:8080/lab/account` | Form hợp lệ chứa CSRF token do Spring Security cấp |
-| API đọc trạng thái test | `http://localhost:8080/lab/state` | Đọc email giả trong phiên test |
-| API thay đổi trạng thái | `http://localhost:8080/lab/email` | Chỉ `POST`, yêu cầu CSRF hợp lệ |
-| Trang gửi form khác origin, cùng site | `http://localhost:8081/attack.html` | Form POST không token tới port 8080 |
-| Trang gửi form khác origin, khác site theo host | `http://127.0.0.1:8081/attack.html` | Cùng form POST nhưng cookie Lax có thể bị chặn |
+| Test app (target) | `http://localhost:8080/lab/account` | Legitimate form carrying a Spring Security-issued CSRF token |
+| Test state read API | `http://localhost:8080/lab/state` | Reads the dummy email in the test session |
+| State mutation API | `http://localhost:8080/lab/email` | `POST`-only, requires valid CSRF |
+| Cross-origin, same-site form page | `http://localhost:8081/attack.html` | Tokenless form POST targeting port 8080 |
+| Cross-origin, cross-site-by-host form page | `http://127.0.0.1:8081/attack.html` | Same form POST, where Lax cookies may be blocked |
 
 ```mermaid
 flowchart TD
-    V["Browser: localhost:8080/lab/account"] -->|"POST hợp lệ + masked _csrf + session"| S["Spring Boot localhost:8080"]
-    A["Browser: localhost:8081/attack.html"] -->|"POST form không token; same-site"| S
-    X["Browser: 127.0.0.1:8081/attack.html"] -->|"POST form không token; cross-site"| S
+    V["Browser: localhost:8080/lab/account"] -->|"Valid POST + masked _csrf + session"| S["Spring Boot localhost:8080"]
+    A["Browser: localhost:8081/attack.html"] -->|"Tokenless form POST; same-site"| S
+    X["Browser: 127.0.0.1:8081/attack.html"] -->|"Tokenless form POST; cross-site"| S
     S --> C["CsrfFilter"]
-    C -->|"Token đúng"| U["Controller cập nhật email GIẢ trong session"]
-    C -->|"Thiếu/sai token"| D["403; controller không chạy"]
-    U --> R["GET /lab/state để kiểm chứng side effect"]
+    C -->|"Valid token"| U["Controller updates DUMMY email in session"]
+    C -->|"Missing/wrong token"| D["403; controller does not run"]
+    U --> R["GET /lab/state to verify side effect"]
     D --> R
 ```
 
-Ta dùng email giả trong session như `initial@lab.test` và `safe@lab.test`, không gửi email thực và không tạo tài khoản. Trong ứng dụng production, endpoint thay đổi email phải yêu cầu authentication, authorization, validation và có thể cần re-authentication. Trong lab, endpoint được `permitAll()` **có chủ đích để cô lập CSRF**, nhưng vẫn bị `CsrfFilter` kiểm tra khi `POST`.
+We store a dummy email in the session such as `initial@lab.test` and `safe@lab.test`, sending no real emails and creating no real accounts. In a production application, an email-change endpoint must enforce authentication, authorization, validation, and often re-authentication. In the lab, the endpoints intentionally use `permitAll()` **to isolate CSRF**, while `CsrfFilter` still inspects every `POST`.
 
-### Vì sao không dùng bộ đếm toàn cục?
+### Why not use a global counter?
 
-Đối với form liên trang, cần phân biệt trạng thái của **browser đã có session** với browser không gửi cookie. Bởi vậy lab lưu email giả trong **`HttpSession`**. Nếu một POST cross-site không gửi cookie, việc tạo session mới hoặc bị từ chối không làm thay đổi email ở phiên browser đích. Kiểm tra lại chính session của trang hợp lệ sẽ cho bằng chứng side effect rõ ràng.
+For cross-origin forms, you need to distinguish a **browser holding an active session** from one that fails to send cookies. Therefore the lab stores the dummy email in **`HttpSession`**. If a cross-site POST omits cookies, creating a brand-new session or getting rejected leaves the target browser session's email untouched. Inspecting the legitimate page's own session yields unambiguous side-effect evidence.
 
-### Các biên giới an toàn
+### Safety boundaries
 
-- Chỉ dùng loopback `127.0.0.1`/`localhost`, không public cổng lên internet.
-- Dùng form test không token để kiểm tra phòng vệ, **không** mô phỏng lấy cắp cookie/token.
-- Không thay đổi cấu hình CSRF ở hệ thống thật để tạo tình huống dễ khai thác.
-- Không lưu HAR chứa session ID; nếu phải chia sẻ ảnh DevTools, che toàn bộ cookie/token.
-- Chạy một browser profile/test context sạch, không dùng profile chứa đăng nhập thật.
+- Use only loopback `127.0.0.1`/`localhost`; never expose ports to the internet.
+- Use tokenless test forms to verify defenses—**never** simulate stealing cookies or tokens.
+- Never alter CSRF settings on real systems just to create an exploitable scenario.
+- Never store HAR files containing session IDs; redact all cookies/tokens before sharing DevTools screenshots.
+- Run in a clean browser profile/test context, never a profile holding real logins.
 
-## 5. Spring Boot Servlet: giữ CSRF, cô lập authorization cho lab
+## 5. Spring Boot Servlet: keep CSRF enabled, isolate authorization for the lab
 
-Sử dụng Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, các dependency:
+Use Spring Boot 3.x, Spring Security Servlet 6.x, Java 17+, and these dependencies:
 
 ```text
 spring-boot-starter-web
 spring-boot-starter-security
 spring-boot-starter-thymeleaf
-spring-boot-starter-test          (phạm vi test)
-spring-security-test             (phạm vi test)
+spring-boot-starter-test          (test scope)
+spring-security-test             (test scope)
 ```
 
-Tạo class `LabSecurityConfiguration.java`:
+Create `LabSecurityConfiguration.java`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -141,7 +141,7 @@ public class LabSecurityConfiguration {
     SecurityFilterChain labChain(HttpSecurity http) throws Exception {
         http
             .authorizeHttpRequests(auth -> auth
-                // CHỈ TRONG LAB: không cần đăng nhập để cô lập CSRF.
+                // LAB ONLY: skip login to isolate CSRF behavior.
                 .anyRequest().permitAll())
             .csrf(csrf -> csrf
                 .csrfTokenRepository(
@@ -149,21 +149,21 @@ public class LabSecurityConfiguration {
                 .csrfTokenRequestHandler(
                     new XorCsrfTokenRequestAttributeHandler()));
 
-        // Cố ý KHÔNG thêm cors() ở lab cơ bản.
-        // Mục đích: quan sát form navigation độc lập
-        // với CORS, không dùng CORS như CSRF protection.
+        // Intentionally omit cors() in the basic lab.
+        // Goal: observe form navigation independently of
+        // CORS, without relying on CORS as CSRF protection.
         return http.build();
     }
 }
 ```
 
-`HttpSessionCsrfTokenRepository` giữ **raw token kỳ vọng** trong session. `XorCsrfTokenRequestAttributeHandler` công bố masked token cho form hợp lệ và giải quyết token client gửi trước khi `CsrfFilter` so sánh, giúp hạn chế nguy cơ BREACH khi token phản chiếu vào HTML nén.
+`HttpSessionCsrfTokenRepository` stores the **expected raw token** in the session. `XorCsrfTokenRequestAttributeHandler` exposes masked tokens to legitimate forms and resolves client-submitted tokens before `CsrfFilter` compares them, helping mitigate BREACH risks when tokens appear in compressed HTML.
 
-Đừng nhầm `permitAll()` với vô hiệu hóa CSRF. Theo matcher mặc định, `POST /lab/email` vẫn yêu cầu token. Với các method an toàn như `GET`, `HEAD`, `OPTIONS`, `TRACE`, `CsrfFilter` thường không yêu cầu token; vì vậy lab **không dùng GET để cập nhật dữ liệu**.
+Do not confuse `permitAll()` with disabling CSRF. Under the default matcher, `POST /lab/email` still requires a token. For safe methods like `GET`, `HEAD`, `OPTIONS`, and `TRACE`, `CsrfFilter` normally does not require a token; hence the lab **never uses GET to update data**.
 
-Trong lab cơ bản, không cấu hình CORS để dễ tách hai ý: **form navigation có thể gửi cross-origin** và **browser không cấp quyền script đọc response cross-origin**. Nếu môi trường bật `CorsFilter` hoặc origin checks ở server, form có thể bị server từ chối ở lớp khác; đó là phòng vệ **phía server**, không chứng minh rằng SOP tự ngăn việc gửi form.
+In the basic lab, omitting CORS cleanly separates two concepts: **form navigations can be sent cross-origin** and **browsers do not grant scripts read access to cross-origin responses**. If an environment enables `CorsFilter` or server-side origin checks, forms may be rejected at a different layer; that is a **server-side** defense, not proof that SOP blocks form submission on its own.
 
-`application.properties` cho backend HTTP local:
+`application.properties` for the local HTTP backend:
 
 ```properties
 server.port=8080
@@ -171,11 +171,11 @@ server.servlet.session.cookie.http-only=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-Đây là cấu hình lab local. Production nên dùng HTTPS và cookie `Secure`, `HttpOnly`, SameSite được chọn theo threat model, cùng chính sách session fixation và logout phù hợp. Không tắt `HttpOnly` của `JSESSIONID` để JavaScript đọc session cookie.
+This is a local lab configuration. Production should use HTTPS and `Secure`, `HttpOnly`, and `SameSite` settings chosen per threat model, alongside proper session fixation and logout handling. Never disable `HttpOnly` on `JSESSIONID` to let JavaScript read the session cookie.
 
-## 6. Controller: chỉ POST hợp lệ mới thay đổi email giả trong phiên
+## 6. Controller: only a valid POST updates the dummy session email
 
-Tạo `LabAccountController.java`:
+Create `LabAccountController.java`:
 
 ```java
 import jakarta.servlet.http.HttpSession;
@@ -216,10 +216,10 @@ public class LabAccountController {
     String updateEmail(
             @RequestParam("email") String email,
             HttpSession session) {
-        // Chỉ phục vụ lab cục bộ, không gửi mail hay cập nhật user thật.
+        // Local lab only; never send mail or update real users.
         if (email.length() > 100 || !email.endsWith("@lab.test")) {
             throw new IllegalArgumentException(
-                "Chỉ dùng địa chỉ giả thuộc @lab.test");
+                "Only use dummy addresses under @lab.test");
         }
 
         session.setAttribute(EMAIL_KEY, email);
@@ -228,89 +228,89 @@ public class LabAccountController {
 }
 ```
 
-Controller chỉ có `POST /lab/email` để ghi. Request `GET /lab/email?email=...` không được dùng làm cập nhật, nên không có mapping GET cho cùng action. `GET /lab/state` **chỉ đọc** trạng thái, phục vụ việc chứng minh request giả mạo không tạo side effect.
+The controller exposes only `POST /lab/email` for writes. `GET /lab/email?email=...` is not mapped for updates, so no GET handler exists for that action. `GET /lab/state` is **read-only**, used to prove forged requests leave no side effect.
 
-**Đây không phải controller production:** nó cố ý không có authentication/authorization để cô lập CSRF, xác thực email chỉ mang tính minh họa và lưu state trong `HttpSession`. Ứng dụng thật phải có validation, kiểm tra quyền sở hữu tài khoản, xử lý lỗi phù hợp, CSRF protection và có thể yêu cầu người dùng xác thực lại trước khi đổi email.
+**This is not a production controller:** it intentionally omits authentication/authorization to isolate CSRF, uses trivial demo email validation, and stores state in `HttpSession`. Real apps require validation, account ownership checks, proper error handling, CSRF protection, and often re-authentication before changing an email address.
 
-### Tại sao side effect nằm trong controller?
+### Why keep the side effect inside the controller?
 
-Với Spring Security Servlet, request đi qua filter chain trước khi gọi controller. Nếu `CsrfFilter` từ chối `POST` không có token hợp lệ, `updateEmail()` **không chạy** và session attribute không đổi. Đây là bằng chứng trực tiếp hơn so với chỉ quan sát `403`: nếu bộ lọc hoặc security chain được cấu hình sai, một request có thể bất ngờ tới controller.
+In Spring Security Servlet, requests pass through the filter chain before reaching the controller. If `CsrfFilter` rejects a `POST` lacking a valid token, `updateEmail()` **does not execute** and the session attribute stays unchanged. That is stronger evidence than checking `403` alone: if a filter or security chain is misconfigured, a request might unexpectedly reach the controller.
 
-### Vì sao dùng `HttpSession` thay vì một biến static?
+### Why use `HttpSession` instead of a static field?
 
-Một người dùng thử nghiệm có session riêng. Nếu browser không gửi `JSESSIONID` ở cross-site POST, server không nên lấy đó làm cùng state phiên đã được xem trên trang hợp lệ. Trong lab, controller chỉ sửa email của **session gắn với request tới controller**, và `CsrfFilter` phải chặn trước khi có bất kỳ cập nhật nào.
+Each test user has an independent session. If the browser omits `JSESSIONID` on a cross-site POST, the server must not treat it as the same session state shown on the legitimate page. Here the controller mutates only the email of **the session bound to the incoming request**, and `CsrfFilter` must block execution before any mutation happens.
 
-## 7. Trang form hợp lệ cùng origin: Thymeleaf nhận CSRF token
+## 7. Same-origin legitimate form page: Thymeleaf receives the CSRF token
 
-Tạo template `src/main/resources/templates/lab-account.html`:
+Create `src/main/resources/templates/lab-account.html`:
 
 ```html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="utf-8">
-  <title>Lab — form cùng origin, có CSRF</title>
+  <title>Lab — same-origin form with CSRF</title>
 </head>
 <body>
-  <h1>Trang tài khoản GIẢ</h1>
-  <p>Giá trị hiện tại:
+  <h1>DUMMY Account Page</h1>
+  <p>Current value:
     <strong data-testid="current-email"
             th:text="${currentEmail}">initial@lab.test</strong>
   </p>
 
-  <!-- Dùng action cố định ở context path gốc cho lab. -->
+  <!-- Use a fixed root-context action for the lab. -->
   <form action="/lab/email" method="post">
-    <label for="email">Email giả mới</label>
+    <label for="email">New dummy email</label>
     <input id="email" name="email" type="email"
            value="safe@lab.test" required>
 
-    <!-- Request attribute _csrf chứa CsrfToken. -->
+    <!-- Request attribute _csrf holds CsrfToken. -->
     <input type="hidden"
            th:name="${_csrf.parameterName}"
            th:value="${_csrf.token}">
 
-    <button type="submit">Lưu email giả</button>
+    <button type="submit">Save fake email</button>
   </form>
 
-  <p><a href="/lab/state">Đọc state JSON của phiên này</a></p>
+  <p><a href="/lab/state">Read JSON state of this session</a></p>
 </body>
 </html>
 ```
 
-Khi browser mở `http://localhost:8080/lab/account`, template truy cập `_csrf.token`. Với `HttpSessionCsrfTokenRepository`, Spring Security có thể tạo và lưu raw token kỳ vọng vào session. Với `XorCsrfTokenRequestAttributeHandler`, hidden field nhận **masked token**:
+When the browser opens `http://localhost:8080/lab/account`, the template reads `_csrf.token`. With `HttpSessionCsrfTokenRepository`, Spring Security can generate and store the expected raw token in the session. With `XorCsrfTokenRequestAttributeHandler`, the hidden field receives the **masked token**:
 
 ```html
-<!-- HTML được render: ví dụ hình dạng, không phải token thật -->
+<!-- Rendered HTML: shape example, not a real token -->
 <input type="hidden" name="_csrf" value="<masked-token>">
 ```
 
-Form `POST /lab/email` sẽ gửi field `_csrf` cùng `email`. Request handler giải quyết masked token về raw token để `CsrfFilter` so sánh với token kỳ vọng lưu trong session. Browser cũng gửi `JSESSIONID` nếu cookie policy cho phép.
+`POST /lab/email` submits `_csrf` alongside `email`. The request handler unmasks the token back to the raw token so `CsrfFilter` can compare it against the expected token in the session. The browser also sends `JSESSIONID` if cookie policy allows.
 
-**Kỳ vọng:** Submit form hợp lệ làm email giả đổi thành `safe@lab.test` (hoặc giá trị bạn nhập), controller redirect lại `/lab/account`, và trang hiển thị giá trị mới.
+**Expected result:** submitting the legitimate form updates the dummy email to `safe@lab.test` (or whatever you entered), the controller redirects back to `/lab/account`, and the page displays the new value.
 
-### Vì sao dùng `action` chứ không dùng `th:action` ở ví dụ?
+### Why use `action` instead of `th:action` in this example?
 
-Một số tích hợp Thymeleaf/Spring MVC có thể **tự thêm CSRF hidden field** khi dùng `th:action` thông qua `RequestDataValueProcessor`. Lab đã viết rõ hidden field nên dùng `action` thông thường để tránh vô tình tạo hai field token trùng tên. Trong dự án thật có context path khác `/`, dùng URI sinh bởi framework cho đúng đường dẫn và chọn **một** cơ chế thêm CSRF field nhất quán; đừng dựa vào URL hard-code của lab.
+Some Thymeleaf/Spring MVC integrations **automatically insert a CSRF hidden field** when using `th:action` via `RequestDataValueProcessor`. Because the lab renders the hidden field explicitly, it uses plain `action` to avoid accidentally emitting two duplicate token fields. In real projects with a non-root context path, use framework-generated URIs for proper path resolution and choose **one** consistent mechanism to emit the CSRF field; never rely on hard-coded lab URLs.
 
-### Token bị che không phải raw token mới cho mỗi lần tải
+### The masked token is not a fresh raw token on every page load
 
-Hai lần tải `/lab/account` có thể hiển thị hai chuỗi masked khác nhau nhưng cùng giải quyết về một raw token gốc trong session. Không dùng so sánh chuỗi HTML để suy rằng server đã rotate CSRF token. Muốn kiểm tra vòng đời token qua login/logout, cần kiểm tra repository và session state riêng.
+Two loads of `/lab/account` can display two different masked strings that both resolve back to the same underlying raw token in the session. Never compare HTML strings to conclude the server rotated the CSRF token. To test token lifecycle across login/logout, inspect the repository and session state separately.
 
-## 8. Trang gửi form khác origin: không có CSRF token
+## 8. Cross-origin form-sender page: no CSRF token
 
-Tạo `attack.html` cho **máy chủ static local ở port 8081**, không đặt file này trong backend port 8080. Trang thử cố ý chỉ có field dữ liệu giả, **không** có `_csrf` và không cố truy xuất token của ứng dụng đích.
+Create `attack.html` for the **local static server on port 8081**—do not place this file inside the port 8080 backend. The test page intentionally contains only dummy data fields, **no** `_csrf`, and makes no attempt to access the target app's token.
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Lab — gửi form liên trang</title>
+  <title>Lab — cross-origin form submission</title>
 </head>
 <body>
-  <h1>Trang nguồn khác origin — chỉ dùng trong lab</h1>
-  <p>Origin hiện tại: <output id="origin"></output></p>
-  <p>Đích: <code>http://localhost:8080/lab/email</code></p>
+  <h1>Cross-origin source page — lab use only</h1>
+  <p>Current origin: <output id="origin"></output></p>
+  <p>Target: <code>http://localhost:8080/lab/email</code></p>
 
   <form id="cross-post"
         method="post"
@@ -318,8 +318,8 @@ Tạo `attack.html` cho **máy chủ static local ở port 8081**, không đặt
         target="_blank"
         enctype="application/x-www-form-urlencoded">
     <input type="hidden" name="email" value="changed@lab.test">
-    <!-- Cố ý KHÔNG có input _csrf. -->
-    <button type="submit">Gửi POST liên origin (không token)</button>
+    <!-- Intentionally omit _csrf input. -->
+    <button type="submit">Submit cross-origin POST (no token)</button>
   </form>
 
   <form id="cross-plain"
@@ -328,13 +328,13 @@ Tạo `attack.html` cho **máy chủ static local ở port 8081**, không đặt
         target="_blank"
         enctype="text/plain">
     <input type="hidden" name="email" value="changed@lab.test">
-    <button type="submit">Gửi text/plain POST (không token)</button>
+    <button type="submit">Submit text/plain POST (no token)</button>
   </form>
 
   <p>
     <a href="http://localhost:8080/lab/email?email=changed@lab.test"
        target="_blank" rel="noopener">
-      Thử GET tới action POST-only
+      Try GET against POST-only action
     </a>
   </p>
 
@@ -345,21 +345,21 @@ Tạo `attack.html` cho **máy chủ static local ở port 8081**, không đặt
 </html>
 ```
 
-**Điểm kiểm thử:** form `method="post"` có thể làm browser tạo một actual POST tới origin khác mà **không cần một đoạn `fetch` hoặc preflight OPTIONS**. Vì thiếu CSRF token, Spring Security phải từ chối và controller không được đổi email của phiên test.
+**Test objective:** a `<form method="post">` causes the browser to send an actual POST to another origin **without any `fetch` call or OPTIONS preflight**. Because the CSRF token is missing, Spring Security must reject it and the controller must not modify the test session's email.
 
-`target="_blank"` giúp trang nguồn vẫn mở để bạn tiếp tục thử; tab đích có thể hiển thị trang lỗi `403` do server tạo. Trang nguồn không tự có quyền đọc nội dung trang đích bằng JavaScript khi hai origin khác nhau. Không suy “đã mở tab response” nghĩa là SOP đã cấp quyền đọc cross-origin.
+`target="_blank"` keeps the source page open so you can continue testing; the target tab may show the server's `403` error page. The source page gains no JavaScript read access to the target page across origins. Never equate "opened a response tab" with SOP granting cross-origin read permission.
 
-`text/plain` cũng có thể được một form HTML gửi đi mà không cần preflight CORS. Tuy vậy, **server có thể không parse `@RequestParam` từ text/plain**. Kết quả từ form này có thể bị cả CSRF và quy tắc xử lý content type của endpoint từ chối; đây là một bài thử bổ sung, không phải cách “vượt qua CSRF” hoặc bằng chứng form text/plain sẽ được API chấp nhận.
+`text/plain` can also be sent by an HTML form without a CORS preflight. However, **the server may not bind `@RequestParam` from `text/plain`**. Submissions from that form may be rejected by both CSRF and endpoint content-type handling; it is a supplementary check, not a way to "bypass CSRF" or proof that an API accepts `text/plain` forms.
 
-### Test thủ công cần duy trì cùng browser context
+### Manual testing must stay in the same browser context
 
-Để tái hiện người dùng đã có session, hãy mở trang hợp lệ và trang nguồn thử trong **cùng browser profile/context**, nhưng khác origin. Nếu mở trang gửi form trong một cửa sổ ẩn danh khác hoàn toàn, cookie session của trang hợp lệ sẽ không được chia sẻ; đó là một bài test **khác** về thiếu cookie, không còn mô phỏng chính xác browser có phiên đang hoạt động.
+To simulate a user with an active session, open both the legitimate page and the test source page in the **same browser profile/context**, on different origins. Opening the form page in a completely separate Incognito window prevents sharing the legitimate page's session cookie; that tests a **different** scenario (missing cookie) and no longer models a browser with an active session.
 
-## 9. Phục vụ trang gửi form ở port 8081
+## 9. Serving the form-sender page on port 8081
 
-Không mở `attack.html` bằng `file://`, vì một số browser xử lý file local với opaque origin hoặc `Origin: null`, dễ làm nhiễu kết luận. Dùng một HTTP server nhỏ trên loopback.
+Do not open `attack.html` via `file://`, because browsers may treat local files as an opaque origin or send `Origin: null`, muddying your results. Use a small HTTP server on loopback.
 
-Trong thư mục lab độc lập:
+In a separate lab folder:
 
 ```text
 cross-site-form-lab/
@@ -367,7 +367,7 @@ cross-site-form-lab/
   attack.html
 ```
 
-`attacker-server.mjs` dùng Node.js có sẵn:
+`attacker-server.mjs` using built-in Node.js:
 
 ```javascript
 import http from "node:http";
@@ -396,13 +396,13 @@ http.createServer((request, response) => {
 });
 ```
 
-Chạy trong thư mục chứa hai file:
+Run in the folder containing both files:
 
 ```bash
 node attacker-server.mjs
 ```
 
-Mở các URL sau trong cùng browser context:
+Open these URLs in the same browser context:
 
 ```text
 http://localhost:8080/lab/account
@@ -410,186 +410,186 @@ http://localhost:8081/attack.html
 http://127.0.0.1:8081/attack.html
 ```
 
-**Lưu ý IPv4/IPv6:** Node server này chỉ bind `127.0.0.1`. Một số môi trường ưu tiên địa chỉ IPv6 `::1` khi phân giải `localhost`; nếu `http://localhost:8081` không tải được, cần điều chỉnh listener/host mapping trong lab. Đừng bind server thử nghiệm ra toàn mạng LAN hoặc internet chỉ để khắc phục lỗi hostname.
+**IPv4/IPv6 note:** this Node server binds only to `127.0.0.1`. Some environments prefer IPv6 `::1` when resolving `localhost`; if `http://localhost:8081` fails to load, adjust your lab listener/host mapping. Never bind a test server to all LAN or internet interfaces just to work around a hostname resolution issue.
 
-### Vì sao cùng một trang nhưng mở hai hostname?
+### Why open the same page under two hostnames?
 
-`localhost:8081` và `127.0.0.1:8081` cho phép bạn thay đổi **site context** của trang gửi form mà giữ nguyên body, method và endpoint đích. Nếu browser coi trang `127.0.0.1` khác site với API `localhost`, `SameSite=Lax` có thể làm browser **không gửi cookie phiên ở cross-site POST**. Đây là kết quả cần phân tích riêng với việc `CsrfFilter` từ chối token thiếu.
+`localhost:8081` and `127.0.0.1:8081` let you vary the **site context** of the form page while keeping body, method, and target endpoint identical. If the browser treats `127.0.0.1` as cross-site relative to the `localhost` API, `SameSite=Lax` can prevent the browser from **sending the session cookie on the cross-site POST**. That outcome must be analyzed separately from `CsrfFilter` rejecting a missing token.
 
-## 10. Trình tự chạy lab thủ công từ một phiên sạch
+## 10. Manual walkthrough from a clean session
 
-Nên dùng một **browser profile test riêng**, mở DevTools → Network, bật **Preserve log** và chọn **All** để nhìn thấy cả form navigation chứ không chỉ Fetch/XHR. Với thao tác thử riêng lẻ, quan sát lần lượt request/response rồi mới làm bước tiếp theo.
+Use a **dedicated test browser profile**, open DevTools → Network, enable **Preserve log**, and select **All** so form navigations are visible alongside Fetch/XHR. Inspect each request/response before moving to the next step.
 
-### Bước 1 — mở form hợp lệ để tạo session và token
+### Step 1 — open the legitimate form to create a session and token
 
-Mở:
+Open:
 
 ```text
 http://localhost:8080/lab/account
 ```
 
-Kiểm tra:
+Verify:
 
-- Browser nhận trang `200` chứa hidden input `_csrf` (giá trị thực cần được che khi chụp màn hình).
-- Response có thể phát `Set-Cookie: JSESSIONID=...`; trong DevTools Application/Storage cookie jar có cookie phiên.
-- `JSESSIONID` nên được đánh dấu `HttpOnly` theo cấu hình lab.
-- Cookie `SameSite=Lax` được đặt tường minh; DevTools có thể hiển thị thuộc tính trong cookie jar.
+- The browser receives a `200` page containing the hidden `_csrf` input (redact actual values in screenshots).
+- The response may emit `Set-Cookie: JSESSIONID=...`; Application/Storage cookie jar shows the session cookie.
+- `JSESSIONID` is flagged `HttpOnly` per lab config.
+- `SameSite=Lax` is set explicitly; DevTools displays the attribute in the cookie jar.
 
-Chỉ truy cập `_csrf.token` lúc render có thể materialize token trong session. Đừng giả định cookie đã được gửi ở **request GET đầu tiên**; nó có thể vừa được server tạo và chỉ xuất hiện ở **request tiếp theo**.
+Simply accessing `_csrf.token` during template rendering can materialize the token in the session. Do not assume the cookie was already sent on the **first GET request**; the server may have just created it, so it appears on the **next request**.
 
-### Bước 2 — submit form hợp lệ
+### Step 2 — submit the legitimate form
 
-Nhập `safe@lab.test` và nhấn “Lưu email giả”. Form POST có:
+Enter `safe@lab.test` and click "Save fake email". The form POST sends:
 
 ```http
 POST /lab/email HTTP/1.1
 Host: localhost:8080
-Cookie: JSESSIONID=<session-da-che>
+Cookie: JSESSIONID=<redacted-session>
 Content-Type: application/x-www-form-urlencoded
 
-email=safe%40lab.test&_csrf=<masked-token-da-che>
+email=safe%40lab.test&_csrf=<redacted-masked-token>
 ```
 
-Server kiểm tra token rồi chạy controller, thường trả redirect `302` tới `/lab/account`; browser GET lại trang và nhìn thấy `safe@lab.test`.
+The server validates the token, runs the controller, and typically returns a `302` redirect to `/lab/account`; the browser follows with GET and displays `safe@lab.test`.
 
-**Bằng chứng:** route `GET /lab/state` trong cùng browser hiện:
+**Evidence:** `GET /lab/state` in the same browser returns:
 
 ```json
 {"email":"safe@lab.test"}
 ```
 
-Lưu ý ví dụ HTTP trên là **minh họa nội dung**; browser có thể thêm `Origin`, `Referer`, `Sec-Fetch-*`, `Accept` và các header khác. Không chụp hay chia sẻ nguyên token/cookie.
+Note that the HTTP example above **illustrates the payload**; browsers may also include `Origin`, `Referer`, `Sec-Fetch-*`, `Accept`, and other headers. Never screenshot or share raw tokens/cookies.
 
-### Bước 3 — từ trang khác origin nhưng cùng site, gửi POST thiếu token
+### Step 3 — from a cross-origin, same-site page, send a tokenless POST
 
-Mở một tab mới:
+Open a new tab:
 
 ```text
 http://localhost:8081/attack.html
 ```
 
-Nhấn **“Gửi POST liên origin (không token)”**. Browser có thể mở tab đích với response lỗi. Trong Network, tìm actual request:
+Click **"Submit cross-origin POST (no token)"**. The browser may open the target tab showing an error response. In Network, locate the actual request:
 
 ```http
 POST /lab/email HTTP/1.1
 Host: localhost:8080
 Origin: http://localhost:8081
-Cookie: JSESSIONID=<session-da-che>
+Cookie: JSESSIONID=<redacted-session>
 Content-Type: application/x-www-form-urlencoded
 Sec-Fetch-Site: same-site
 
 email=changed%40lab.test
 ```
 
-Header có mặt chính xác có thể thay đổi theo browser; đặc biệt `Origin`/`Sec-Fetch-Site` là ví dụ điển hình, không phải chuỗi bắt buộc cho mọi client. Điểm cần thấy là:
+Exact headers present vary by browser; `Origin`/`Sec-Fetch-Site` are typical examples rather than guaranteed on every client. The key observations are:
 
-1. Actual POST **có thể được gửi** dù trang nguồn khác origin.
-2. Với `SameSite=Lax` và hai URL dùng cùng hostname/scheme, cookie session **có thể đi kèm** POST.
-3. Không có form parameter `_csrf` hợp lệ.
-4. `CsrfFilter` từ chối, thường trả **HTTP `403`**.
-5. Reload trang `http://localhost:8080/lab/account` từ tab hợp lệ vẫn thấy **`safe@lab.test`**, không bị đổi thành `changed@lab.test`.
+1. The actual POST **can still be sent** even though the source page is cross-origin.
+2. With `SameSite=Lax` and matching hostname/scheme, the session cookie **can accompany** the POST.
+3. No valid `_csrf` form parameter is present.
+4. `CsrfFilter` rejects it, normally returning **HTTP `403`**.
+5. Reloading `http://localhost:8080/lab/account` in the legitimate tab still shows **`safe@lab.test`**, unchanged from `changed@lab.test`.
 
-Đây là phép thử quan trọng nhất: **request có thể tới server với cookie phiên, nhưng server vẫn không thực hiện thay đổi vì thiếu CSRF token**.
+This is the most important test: **a request can reach the server carrying the session cookie, yet the server refuses to make the change because the CSRF token is missing**.
 
-### Bước 4 — từ trang khác hostname/site, gửi cùng form
+### Step 4 — from a cross-hostname/cross-site page, submit the same form
 
-Mở thêm tab:
+Open another tab:
 
 ```text
 http://127.0.0.1:8081/attack.html
 ```
 
-Nhấn cùng nút POST. Vì nguồn là `127.0.0.1` còn đích là `localhost`, browser thường coi đây là **cross-site**, và cookie `SameSite=Lax` đặt tường minh thường **không được gửi** trên cross-site top-level POST. Bởi vậy request có thể tới server nhưng không mang `JSESSIONID` của phiên đích.
+Click the same POST button. Because the source is `127.0.0.1` and the target is `localhost`, browsers generally treat this as **cross-site**, and an explicitly set `SameSite=Lax` cookie is normally **not sent** on a cross-site top-level POST. Thus the request may reach the server without the target session's `JSESSIONID`.
 
-Nếu cookie không được gửi, server không tìm thấy session/token kỳ vọng của browser trước đó; `CsrfFilter` vẫn từ chối và dữ liệu của phiên hợp lệ không đổi. Phép thử này chứng minh **cả cookie policy và CSRF đều góp phần phòng vệ**, không chứng minh một cơ chế thay thế hoàn toàn cơ chế kia.
+Without the cookie, the server cannot locate the prior browser session or expected token; `CsrfFilter` still rejects it and the legitimate session's data stays unchanged. This proves **both cookie policy and CSRF contribute to defense**, not that either one alone completely replaces the other.
 
-Quan sát `Cookie` ở **actual POST**, không quan sát request GET tải trang nguồn. Nên ghi nhận `Sec-Fetch-Site` khi browser hỗ trợ, nhưng không dựa duy nhất vào header đó nếu dùng browser đặc thù.
+Inspect `Cookie` on the **actual POST**, not on the GET that loaded the source page. Record `Sec-Fetch-Site` when supported, without relying solely on it if testing an atypical browser.
 
-### Bước 5 — thử đường GET
+### Step 5 — try the GET path
 
-Trên trang nguồn, nhấn link `GET /lab/email?email=...`. Endpoint chỉ có `@PostMapping`, nên Spring MVC thông thường trả **`405 Method Not Allowed`** (status/body cụ thể có thể chịu ảnh hưởng của cấu hình lỗi). Dữ liệu test không được đổi.
+On the source page, click the `GET /lab/email?email=...` link. Because the endpoint only defines `@PostMapping`, Spring MVC typically returns **`405 Method Not Allowed`** (exact status/body may depend on error configuration). Test data remains untouched.
 
-Điều này nhấn mạnh quy tắc: **không dùng GET để thay đổi trạng thái**. CSRF matcher mặc định thường bỏ qua GET, vì đây là method phải an toàn; nếu API vô tình thực hiện thay đổi qua GET, chính thiết kế endpoint đã tạo đường rủi ro ngoài cách bảo vệ POST thông thường.
+This reinforces the rule: **never use GET to mutate state**. The default CSRF matcher skips GET because GET is supposed to be safe; if an API accidentally performs updates on GET, the endpoint design itself creates an exposure outside standard POST protections.
 
-## 11. Ma trận kỳ vọng: cookie, CSRF, controller và trạng thái
+## 11. Expected matrix: cookies, CSRF, controller, and state
 
-| Nguồn thao tác | Token gửi | Cookie `JSESSIONID` | Kết quả thường gặp | State của phiên hợp lệ |
+| Action source | Token sent | `JSESSIONID` cookie | Typical outcome | Legitimate session state |
 | --- | --- | --- | --- | --- |
-| Form `/lab/account` cùng origin | Masked token hợp lệ | Có | Qua `CsrfFilter`, redirect thành công | **Đổi** theo input |
-| Form trang `localhost:8081`, POST khác origin cùng site | **Không có** | Có thể có với Lax | `403` do CSRF | **Giữ nguyên** |
-| Form trang `127.0.0.1:8081`, POST khác site | **Không có** | Thường không có với Lax | `403` do CSRF | **Giữ nguyên** |
-| Form cùng origin nhưng xóa field `_csrf` | **Không có** | Có | `403` do CSRF | **Giữ nguyên** |
-| Form cùng origin với `_csrf` tùy ý sai | Sai | Có | `403` do CSRF | **Giữ nguyên** |
-| Form cùng origin với token cũ sau session timeout | Token không còn phù hợp | Session cũ hết hạn hoặc mới | `403` | **Không được tự ghi đè** |
-| Link `GET /lab/email?email=...` | Không cần CSRF theo matcher GET | Có thể có | Thường `405`; endpoint không tồn tại cho GET | **Giữ nguyên** |
-| Form cross-origin `text/plain` không token | Không có | Tùy context | Thường bị CSRF chặn trước controller | **Giữ nguyên** |
+| Same-origin `/lab/account` form | Valid masked token | Present | Passes `CsrfFilter`, redirects cleanly | **Changes** to input |
+| `localhost:8081` form, cross-origin same-site POST | **None** | May be present with Lax | `403` from CSRF | **Unchanged** |
+| `127.0.0.1:8081` form, cross-site POST | **None** | Usually absent with Lax | `403` from CSRF | **Unchanged** |
+| Same-origin form with `_csrf` field deleted | **None** | Present | `403` from CSRF | **Unchanged** |
+| Same-origin form with arbitrary wrong `_csrf` | Invalid | Present | `403` from CSRF | **Unchanged** |
+| Same-origin form with stale token after session timeout | Token no longer valid | Old session expired or replaced | `403` | **Must not overwrite** |
+| `GET /lab/email?email=...` link | No CSRF needed by GET matcher | May be present | Typically `405`; no GET endpoint | **Unchanged** |
+| Tokenless cross-origin `text/plain` form | None | Context-dependent | Typically blocked by CSRF before controller | **Unchanged** |
 
-Kết quả cụ thể có thể khác do browser version, cookie policies, reverse proxy, custom filters hoặc CORS/Origin policy **ở phía server**. Nếu request thiếu CSRF token lại làm thay đổi state, **đó là dấu hiệu cần điều tra nghiêm túc** về security chain/matcher/endpoint; không bỏ qua chỉ vì status cuối cùng là lỗi.
+Exact outcomes may vary with browser version, cookie policies, reverse proxies, custom filters, or **server-side** CORS/Origin rules. If a tokenless request ever mutates state, **that warrants immediate investigation** of your security chain, matchers, and endpoints; never dismiss it just because the final status was an error.
 
-### `403` không nhất thiết là `MissingCsrfTokenException`
+### `403` is not always `MissingCsrfTokenException`
 
-Nếu repository chưa có expected token và deferred token phải sinh mới, `CsrfFilter` có thể phân loại thành `MissingCsrfTokenException`. Nếu repository **đã có expected token** nhưng request thiếu `_csrf` hoặc gửi sai token, filter có thể tạo `InvalidCsrfTokenException`. Cả hai thường trả `403`. Để biết loại thực tế, cần nhìn **trạng thái token kỳ vọng**, không suy chỉ từ việc form có/không có hidden input.
+If the repository has no expected token yet and a deferred token must be generated, `CsrfFilter` may classify it as `MissingCsrfTokenException`. If the repository **already holds an expected token** and the request omits `_csrf` or supplies a wrong token, the filter may raise `InvalidCsrfTokenException`. Both normally return `403`, and the class name does not depend solely on whether the form had a hidden input. To know which occurred, inspect the **expected token state**, not only the submitted form fields.
 
-### Không dùng `SameSite=Lax` như lời bảo đảm cho mọi cross-site request
+### Never treat `SameSite=Lax` as a guarantee for all cross-site requests
 
-Lax thường không gửi cookie trong cross-site POST, nhưng có thể gửi trong **top-level navigation với method an toàn như GET**. Browser còn có những biến thể/ngoại lệ khi cookie **không khai báo SameSite**; lab cố ý đặt `Lax` tường minh để tránh phụ thuộc hành vi mặc định. Hơn nữa, same-site khác origin vẫn có thể gửi cookie.
+Lax generally blocks cookies on cross-site POSTs, yet sends them on **safe top-level navigations such as GET**. Browsers also have quirks/exceptions when cookies **omit `SameSite` altogether**; the lab sets `Lax` explicitly to avoid relying on default heuristics. Moreover, same-site cross-origin requests can still transmit cookies.
 
-## 12. Vì sao CORS không được xem là lớp chống form CSRF?
+## 12. Why CORS cannot be treated as a form-CSRF defense
 
-CORS kiểm soát việc một trang web gọi tài nguyên cross-origin bằng API web và **được đọc response** theo chính sách browser. Với request không-safelisted, browser thường thực hiện **preflight OPTIONS**. Nhưng một HTML form navigation thông thường sử dụng `application/x-www-form-urlencoded`, `multipart/form-data` hoặc `text/plain` có thể gửi POST **không cần CORS preflight**.
+CORS governs whether web pages can invoke cross-origin web APIs and **read responses** under browser policy. For non-safelisted requests, browsers typically perform an **OPTIONS preflight**. However, a plain HTML form navigation using `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain` can submit a POST **without any CORS preflight**.
 
 ```mermaid
 flowchart LR
-    A["Trang nguồn khác origin"] --> B{"Cách gửi"}
-    B -->|"HTML form POST"| C["Browser điều hướng/gửi POST"]
-    B -->|"fetch JSON + custom header"| D["Có thể cần OPTIONS preflight"]
-    C --> E["CsrfFilter xác minh token ở backend"]
-    D --> F{"Preflight CORS được phép?"}
-    F -- "Không" --> G["Không gửi actual POST"]
-    F -- "Có" --> E
-    E --> H{"Token khớp expected?"}
-    H -- "Không" --> I["403; không đổi state"]
-    H -- "Có" --> J["Controller xử lý theo auth/authorization"]
+    A["Cross-origin source page"] --> B{"Submission mechanism"}
+    B -->|"HTML form POST"| C["Browser navigates/sends POST"]
+    B -->|"fetch JSON + custom header"| D["Usually requires OPTIONS preflight"]
+    C --> E["CsrfFilter verifies token on backend"]
+    D --> F{"CORS preflight allowed?"}
+    F -- "No" --> G["Actual POST not sent"]
+    F -- "Yes" --> E
+    E --> H{"Token matches expected?"}
+    H -- "No" --> I["403; state unchanged"]
+    H -- "Yes" --> J["Controller executes per auth/authorization"]
 ```
 
-Điểm tinh tế: **server hoàn toàn có thể chọn từ chối form cross-origin vì `Origin` hoặc vì một `CorsFilter` được cấu hình chặt**. Đó là một cơ chế server-side riêng, không phải bằng chứng “HTML form không thể gửi nếu thiếu ACAO”. Ngay cả khi một lớp chặn thêm tồn tại, CSRF token vẫn là một phòng vệ độc lập cần kiểm tra theo threat model.
+Subtle point: **a server can certainly choose to reject cross-origin forms based on `Origin` or a strict `CorsFilter`**. That is a separate server-side check, not proof that "HTML forms cannot be sent without ACAO." Even when such an extra layer exists, CSRF tokens remain an independent defense to verify against your threat model.
 
-### Không thể khắc phục bằng `mode: "no-cors"`
+### Cannot be worked around with `mode: "no-cors"`
 
-`fetch(..., {mode:"no-cors"})` không biến một request thành form HTML không có giới hạn. Nó hạn chế các header/method có thể gửi và thường trả **opaque response** mà script không đọc được body/status thật. Nó **không** làm một POST thiếu token trở nên hợp lệ với `CsrfFilter`, cũng không chứng minh server chưa nhận request.
+`fetch(..., {mode:"no-cors"})` does not turn a request into an unrestricted HTML form. It limits allowed headers/methods and normally yields an **opaque response** whose body and true status scripts cannot read. It **does not** make a tokenless POST pass `CsrfFilter`, nor does it prove the server never received the request.
 
-### Cross-origin form khác đọc cross-origin response
+### Submitting a cross-origin form vs. reading a cross-origin response
 
-Form có thể điều hướng sang response đích, nhưng trang nguồn không tự đọc được DOM của tài liệu cross-origin. Nếu kẻ xấu chỉ muốn **thực hiện** một thay đổi, không cần đọc phản hồi. SOP bảo vệ bí mật response giữa origin, **không thay thế xác thực hành động có side effect** bằng CSRF token.
+A form can navigate to the target response, yet the source page cannot read the cross-origin document's DOM. If an attacker only wants to **trigger** a change, reading the response is unnecessary. SOP protects response confidentiality across origins—it **does not replace authorizing state-changing actions** with CSRF tokens.
 
-## 13. HTML form không thể tự gắn HTTP CSRF header tùy ý
+## 13. HTML forms cannot attach arbitrary HTTP CSRF headers
 
-Một form HTML chuẩn gửi dữ liệu dưới dạng các field, không có API để đặt header tùy ý như:
+A standard HTML form submits data as fields and has no API to set custom headers such as:
 
 ```http
 X-CSRF-TOKEN: <masked-token>
 ```
 
-Nếu ứng dụng chấp nhận CSRF token qua **hidden field** `_csrf`, form hợp lệ có thể mang token trong body. Trang nguồn khác origin không được đọc biểu mẫu của ứng dụng đích qua SOP, nên thông thường **không biết token đúng** để tự gắn field.
+If an application accepts CSRF tokens via a **hidden `_csrf` field**, legitimate forms can carry the token in the body. A cross-origin page cannot read the target app's form under SOP, so it normally **cannot learn the valid token** to embed in the field.
 
-Một trang có JavaScript có thể dùng `fetch` để đặt header ứng dụng, nhưng request cross-origin có custom header thường cần CORS preflight. Điều này là một yếu tố phòng vệ bổ sung có ích, **không phải lý do tắt `CsrfFilter` hoặc mặc định tin mọi request JSON**.
+JavaScript pages can use `fetch` to attach application headers, yet cross-origin requests with custom headers usually require a CORS preflight. That is a useful additional defensive layer, **not a reason to disable `CsrfFilter` or blindly trust all JSON requests**.
 
-### Content type của form và endpoint JSON
+### Form content types and JSON endpoints
 
-| Encoding | Body thường gặp | Server xử lý |
+| Encoding | Typical body | Server handling |
 | --- | --- | --- |
-| `application/x-www-form-urlencoded` | `email=changed%40lab.test` | Thường được MVC bind thành `@RequestParam` |
-| `multipart/form-data` | Nhiều part, kèm boundary | Cần parser multipart phù hợp |
-| `text/plain` | Văn bản theo quy tắc form | Có thể **không** bind được vào `@RequestParam` của endpoint |
-| `application/json` | `{"email":"changed@lab.test"}` | Không phải `enctype` chuẩn của form HTML thông thường; JavaScript thường dùng `fetch` |
+| `application/x-www-form-urlencoded` | `email=changed%40lab.test` | Usually bound by MVC to `@RequestParam` |
+| `multipart/form-data` | Multiple parts with boundaries | Requires an appropriate multipart parser |
+| `text/plain` | Form-formatted plain text | Usually **does not** bind to `@RequestParam` |
+| `application/json` | `{"email":"changed@lab.test"}` | Not a standard plain HTML form `enctype`; typically sent via JavaScript `fetch` |
 
-Không dựa hoàn toàn vào `Content-Type: application/json` để kết luận CSRF không còn phù hợp. Một số ứng dụng hoặc framework xử lý body không chặt, hỗ trợ nhiều kiểu content type, hoặc có những endpoint unsafe khác có thể bị form gửi tới. Mọi endpoint dùng credentials tự động của browser cần đánh giá threat model và cơ chế CSRF nhất quán.
+Never rely solely on `Content-Type: application/json` to conclude CSRF is irrelevant. Some apps or frameworks parse bodies loosely, accept multiple content types, or expose other unsafe endpoints reachable by HTML forms. Every endpoint relying on ambient browser credentials requires threat-model evaluation and consistent CSRF coverage.
 
-**Không khuyến nghị tự thêm logic “nếu có `X-Requested-With` thì bỏ qua CSRF”** mà không đánh giá kỹ origin, CORS và các client được tin cậy. Một header tùy chỉnh có thể hữu ích trong thiết kế cụ thể nhưng không tự đại diện cho quyền thực hiện thao tác.
+**It is not recommended to bypass CSRF whenever `X-Requested-With` is present** without carefully evaluating origins, CORS, and trusted clients. A custom header can help in a well-defined design, yet by itself it does not prove authorization to perform an action.
 
-## 14. Đọc `Origin`, `Referer` và Fetch Metadata trong actual POST
+## 14. Reading `Origin`, `Referer`, and Fetch Metadata on the actual POST
 
-Đối với form cross-origin, Network → Headers trên **actual POST** có thể hiển thị:
+For cross-origin forms, Network → Headers on the **actual POST** may display:
 
 ```http
 POST /lab/email HTTP/1.1
@@ -600,127 +600,127 @@ Sec-Fetch-Site: same-site
 Sec-Fetch-Mode: navigate
 Sec-Fetch-Dest: document
 Content-Type: application/x-www-form-urlencoded
-Cookie: JSESSIONID=<an>
+Cookie: JSESSIONID=<hidden>
 
 email=changed%40lab.test
 ```
 
-Giá trị chính xác thay đổi theo browser, URL thực tế, `Referrer-Policy` và cách navigation được tạo. Ví dụ `Referer` có thể chỉ chứa origin hoặc không xuất hiện; **không** giả định URL chi tiết luôn được gửi. Một request `POST` từ tab `127.0.0.1` có thể mang `Sec-Fetch-Site: cross-site` và **không có cookie session** nếu SameSite Lax chặn.
+Exact values vary by browser, URL, `Referrer-Policy`, and how navigation was initiated. For instance, `Referer` may be origin-only or omitted; **never** assume the full URL is always present. A `POST` from `127.0.0.1` may carry `Sec-Fetch-Site: cross-site` and **no session cookie** if SameSite Lax blocks it.
 
-| Header | Ý nghĩa trong lab | Giới hạn |
+| Header | Meaning in the lab | Limitations |
 | --- | --- | --- |
-| `Origin` | Origin chứa form gửi request | Có thể không có trong một số bối cảnh; có thể là `null`; không phải authentication |
-| `Referer` | URL/origin trang nguồn tùy chính sách referrer | Có thể bị cắt bớt hoặc loại bỏ |
-| `Sec-Fetch-Site` | `same-origin`, `same-site`, `cross-site`, `none` tùy ngữ cảnh | Browser không bắt buộc mọi HTTP client gửi; không là bằng chứng định danh |
-| `Sec-Fetch-Mode` | Form navigation thường là `navigate`; fetch có thể là `cors` | Không tự biểu thị token hợp lệ |
-| `Sec-Fetch-Dest` | Navigation trang có thể là `document` | Iframe, form và tài nguyên khác có giá trị khác |
-| `Cookie` | Cookie browser **thực sự gửi** | Không cho biết vì sao cookie khác đã bị chặn nếu không xem cookie jar/policy |
+| `Origin` | Origin hosting the form that sent the request | May be absent in some contexts or `null`; not authentication |
+| `Referer` | Source URL/origin subject to referrer policy | May be truncated or stripped |
+| `Sec-Fetch-Site` | `same-origin`, `same-site`, `cross-site`, `none` by context | Not sent by every HTTP client; not proof of identity |
+| `Sec-Fetch-Mode` | Form navigations are typically `navigate`; fetch may be `cors` | Does not itself indicate a valid token |
+| `Sec-Fetch-Dest` | Page navigation is typically `document` | Iframes, forms, and other resources differ |
+| `Cookie` | Cookies **actually sent** by the browser | Does not reveal why other cookies were blocked without checking jar/policy |
 
-**Các header này hữu ích để phát hiện bối cảnh cross-origin/cross-site, không thay cho token CSRF.** Origin check và Fetch Metadata policy là lớp bổ sung có giá trị khi thiết kế chặt chẽ, nhưng phải đánh giá các ngoại lệ như điều hướng hợp lệ, embedded clients, redirects, callback của bên thứ ba và request thiếu header.
+**These headers help detect cross-origin/cross-site context, not replace CSRF tokens.** Strict origin checks and Fetch Metadata policies are valuable defense-in-depth layers when carefully designed, though you must account for exceptions such as legitimate navigations, embedded clients, redirects, third-party callbacks, and requests omitting headers.
 
-### `Origin`/Fetch Metadata kiểm tra thêm thế nào?
+### How can `Origin`/Fetch Metadata add extra checks?
 
-Một ứng dụng có thể chủ động từ chối unsafe request đến từ origin/site không đáng tin trước khi xét logic nghiệp vụ. Ví dụ policy khái niệm:
-
-```text
-Nếu request là POST/PUT/PATCH/DELETE:
-    Nếu có Origin:
-        Yêu cầu Origin thuộc allow-list nghiêm ngặt
-    Nếu có Sec-Fetch-Site:
-        Cân nhắc chặn cross-site theo endpoint policy
-    Vẫn xác minh CSRF token khi endpoint dùng cookie credentials
-```
-
-Đây là **nguyên tắc phòng vệ chiều sâu**, không phải một bộ filter Java copy-paste. Không hard-code chính sách “chặn mọi cross-site” cho OAuth/OIDC callbacks, webhook hoặc tích hợp cần cross-site mà chưa xác định hợp đồng thực tế. Với những request được miễn CSRF bởi thiết kế, hãy kiểm chứng phương thức xác thực/phân quyền riêng và phạm vi miễn trừ thật hẹp.
-
-## 15. Cookie không phân chia theo port: cảnh báo riêng cho lab cùng hostname
-
-Đây là một chi tiết thường bị bỏ qua. Browser không dùng port để chia cookie. Nếu backend port 8080 đặt cookie host-only cho `localhost` với `Path=/`, browser **có thể gửi cùng cookie đó** khi tải trang `http://localhost:8081/attack.html`.
+An application can proactively reject unsafe requests from untrusted origins/sites before executing business logic. Conceptual policy example:
 
 ```text
-Cookie JSESSIONID cho host localhost, Path=/
-    ├─ Request tới localhost:8080/lab/account  -> có thể gửi cookie
-    └─ Request tới localhost:8081/attack.html   -> cũng có thể gửi cookie
+If request is POST/PUT/PATCH/DELETE:
+    If Origin is present:
+        Require Origin to be in a strict allow-list
+    If Sec-Fetch-Site is present:
+        Consider rejecting cross-site per endpoint policy
+    Still verify the CSRF token when the endpoint uses cookie credentials
 ```
 
-`HttpOnly` **ngăn JavaScript đọc `document.cookie`**, nhưng **không ngăn server ở cùng hostname khác port nhận header Cookie**. Trong lab, Node server là **máy chủ do chính bạn kiểm soát**, không log cookie, không chuyển tiếp thông tin nhạy cảm. Không xem port 8081 là ranh giới cô lập bảo mật đủ mạnh khi triển khai hệ thống thật.
+This is a **defense-in-depth principle**, not a copy-paste Java filter. Never hard-code a blanket "block all cross-site" rule on OAuth/OIDC callbacks, webhooks, or intended cross-site integrations without verifying their contracts. For endpoints intentionally exempted from CSRF, verify their alternative authentication/authorization and keep exemptions narrow.
 
-**Khuyến nghị triển khai:** không cho dịch vụ hoặc người thuê không đáng tin chạy cùng hostname chỉ vì chúng dùng port khác. Dùng hostname tách biệt và cookie host-only/chính sách phiên phù hợp. Trong lab nâng cao, nên dùng các hostname test riêng và HTTPS để mô phỏng ranh giới tin cậy chính xác hơn.
+## 15. Cookies are not isolated by port: a warning for shared-hostname labs
 
-### Vậy tại sao lab vẫn dùng hai port?
+This is an easily overlooked detail. Browsers do not partition cookies by port. If the port 8080 backend sets a host-only cookie for `localhost` with `Path=/`, the browser **can send that same cookie** when loading `http://localhost:8081/attack.html`.
 
-Vì chúng dễ kiểm soát và cho phép kiểm chứng chính xác **cross-origin nhưng same-site** với `SameSite=Lax`. Bài dùng dữ liệu giả, server nguồn do bạn sở hữu và không có cookie thật. Kết luận về **CORS, CSRF và cookie site** vẫn hữu ích, nhưng không được hiểu thành khuyến nghị đặt website không tin cậy cùng host khác port trong production.
+```text
+JSESSIONID cookie for host localhost, Path=/
+    ├─ Request to localhost:8080/lab/account  -> may send cookie
+    └─ Request to localhost:8081/attack.html  -> may also send cookie
+```
 
-## 16. Mở rộng cookie `SameSite=Strict`, `Lax`, `None; Secure`
+`HttpOnly` **prevents JavaScript from reading `document.cookie`**, yet **does not stop a server on the same hostname and different port from receiving the `Cookie` header**. In the lab, the Node server is **under your own control**, logs no cookies, and forwards no secrets. Never treat port 8081 as a strong security isolation boundary in real deployments.
 
-Một bảng diễn giải sơ bộ với browser hiện đại:
+**Deployment recommendation:** never host untrusted services or tenants on the same hostname merely on different ports. Use separate hostnames and proper host-only cookies/session isolation. In advanced labs, use separate test hostnames and HTTPS to model trust boundaries accurately.
 
-| Cookie policy | Cross-site top-level `GET` | Cross-site top-level `POST` | Cross-origin nhưng same-site `POST` |
+### Then why does the lab still use two ports?
+
+Because they are simple to run and cleanly demonstrate **cross-origin yet same-site** under `SameSite=Lax`. The lesson uses dummy data, an author-owned static server, and zero real cookies. Its findings on **CORS, CSRF, and cookie sites** remain valid, but must never be taken as permission to colocate untrusted apps on the same host across different ports in production.
+
+## 16. Extending cookies across `SameSite=Strict`, `Lax`, and `None; Secure`
+
+A quick interpretation table for modern browsers:
+
+| Cookie policy | Cross-site top-level `GET` | Cross-site top-level `POST` | Cross-origin yet same-site `POST` |
 | --- | --- | --- | --- |
-| `SameSite=Strict` | Thường không gửi | Thường không gửi | Có thể gửi nếu các điều kiện khác phù hợp |
-| `SameSite=Lax` | Thường gửi nếu là điều hướng top-level an toàn | Thường **không gửi** | Có thể gửi |
-| `SameSite=None; Secure` | Có thể gửi, theo browser policy | Có thể gửi, theo browser policy | Có thể gửi |
+| `SameSite=Strict` | Usually not sent | Usually not sent | May be sent if other conditions match |
+| `SameSite=Lax` | Usually sent on safe top-level navigation | Usually **not sent** | May be sent |
+| `SameSite=None; Secure` | May be sent, per browser policy | May be sent, per browser policy | May be sent |
 
-`SameSite=None` yêu cầu `Secure` ở browser hiện đại. Trên HTTP localhost, một số trình duyệt có ngoại lệ loopback nhưng không thể dựa vào đó để đánh giá production. Ngoài ra, các chính sách third-party cookie blocking/partitioned cookies có thể chặn cookie ngay cả khi thuộc tính là `None; Secure`.
+`SameSite=None` requires `Secure` in modern browsers. Over HTTP localhost, some browsers apply loopback exceptions that cannot be relied upon to evaluate production. Additionally, third-party cookie blocking and partitioned cookies may still withhold cookies even with `None; Secure`.
 
-### Mô hình HTTPS test chặt chẽ hơn
+### A stricter HTTPS test model
 
-Khi cần kiểm tra một **cross-site POST mang cookie** trong môi trường phù hợp, dựng hai hostname riêng với chứng chỉ HTTPS đáng tin cậy, chẳng hạn:
+When you need to test a **cross-site POST carrying cookies** properly, set up two distinct hostnames with trusted HTTPS certificates, such as:
 
 ```text
-Đích/victim test:  https://app.example.test
-Nguồn test:        https://attacker.other.test
+Target/victim test: https://app.example.test
+Source test:        https://attacker.other.test
 ```
 
-Tên `.test` là tên dùng cho thử nghiệm; cần tự cấu hình DNS/hosts và chứng chỉ thích hợp. Trong **môi trường cô lập với dữ liệu giả**, có thể thử policy cookie theo từng ca (`Lax`, `Strict`, `None; Secure`) rồi quan sát actual POST. Không sửa cookie session production sang `SameSite=None` chỉ để một bài lab thành công, và không vô hiệu xác thực TLS để lách lỗi chứng chỉ.
+`.test` names are reserved for testing; configure local DNS/hosts and proper certificates yourself. In an **isolated environment with dummy data**, you can test each cookie policy (`Lax`, `Strict`, `None; Secure`) and observe the actual POST. Never switch production session cookies to `SameSite=None` just to pass a lab, and never disable TLS verification to bypass certificate errors.
 
-### Tại sao vẫn phải giữ CSRF nếu SameSite đã chặn cookie cross-site?
+### Why keep CSRF if SameSite already blocks cross-site cookies?
 
-- Same-site không đồng nghĩa same-origin: một subdomain hoặc dịch vụ khác có thể cùng site.
-- Cookie có thể phải dùng `SameSite=None` cho một số trường hợp tương thích được thiết kế.
-- Browser và client có những tình huống đặc biệt về điều hướng, legacy behavior và third-party policies.
-- Một số endpoint có side effect trên GET là sai thiết kế và nằm ngoài sự bảo vệ của CSRF matcher mặc định.
-- Token CSRF giúp phân biệt request thực sự phát sinh từ giao diện mà ứng dụng có quyền cấp token, thay vì chỉ dựa trên việc cookie được gửi hay không.
+- Same-site is not same-origin: another subdomain or service may share the site.
+- Some cookies must use `SameSite=None` for intentional cross-site compatibility.
+- Browsers and clients have edge cases around navigation, legacy behavior, and third-party policies.
+- Any endpoint mutating state via GET is misdesigned and falls outside default CSRF matcher coverage.
+- CSRF tokens verify that requests actually originated from a UI authorized to obtain a token, rather than relying solely on whether a cookie was attached.
 
-SameSite là **phòng vệ chiều sâu**, không nên được xem là lý do để bỏ `CsrfFilter` cho các endpoint sử dụng credentials được browser tự gửi.
+SameSite is **defense in depth**, never a reason to drop `CsrfFilter` on endpoints authenticated by browser-attached cookies.
 
-## 17. CSP, iframe, navigation và form submission
+## 17. CSP, iframes, navigation, and form submission
 
-Các security headers có thể làm thay đổi đường đi của form:
+Security headers can alter form submission flows:
 
-| Cơ chế | Áp dụng ở đâu? | Điều có thể xảy ra |
+| Mechanism | Where applied? | Possible effect |
 | --- | --- | --- |
-| CSP `form-action` | **Tài liệu chứa form** | Browser có thể chặn form submit tới origin đích không được cho phép |
-| CSP `frame-ancestors` | **Response trang đích** | Có thể chặn trang đích được nhúng trong iframe |
-| `X-Frame-Options` | Response trang đích | Có thể chặn hiển thị trong frame; không phải cơ chế chống top-level POST |
-| CSP `connect-src` | **Trang nguồn** gọi `fetch`/WebSocket | Có thể chặn JS kết nối tới API; không trực tiếp điều khiển form navigation |
-| HTTPS/HSTS | Nguồn và đích, browser | Có thể nâng HTTP lên HTTPS, từ chối mixed content, ảnh hưởng cookie |
-| Cookie `SameSite` | Cookie jar và bối cảnh request | Browser quyết định có gửi cookie trong POST/navigation |
-| `CsrfFilter` | **Backend Spring Security** | Xác minh actual token với expected token trước controller |
+| CSP `form-action` | **Document hosting the form** | Browser can block form submission to disallowed target origins |
+| CSP `frame-ancestors` | **Target page response** | Can block embedding the target page in an iframe |
+| `X-Frame-Options` | Target page response | Can block iframe rendering; not a defense against top-level POST |
+| CSP `connect-src` | **Source page** calling `fetch`/WebSocket | Can block JS connections to an API; does not directly control form navigation |
+| HTTPS/HSTS | Source and target, browser | Upgrades HTTP to HTTPS, blocks mixed content, affects cookies |
+| Cookie `SameSite` | Cookie jar and request context | Browser decides whether to attach cookies on POST/navigation |
+| `CsrfFilter` | **Spring Security backend** | Verifies actual token against expected token before controller |
 
-Ví dụ một trang nguồn có:
+For example, if a source page sets:
 
 ```http
 Content-Security-Policy: default-src 'self'; form-action 'self'
 ```
 
-thì form trên trang đó có thể bị browser chặn khi submit tới origin khác. **Đây là CSP của trang nguồn, không phải CORS của server đích.** Trong lab cơ bản, static server không thêm `form-action` để form được gửi và backend CSRF được kiểm tra. Ở một ứng dụng tin cậy, `form-action 'self'` có thể là phòng vệ hữu ích chống thao tác submit không mong muốn, nhưng trang của kẻ tấn công do họ kiểm soát thì họ không có lý do đặt policy tự hạn chế.
+then forms on that page can be blocked by the browser when submitting to another origin. **That is the source page's CSP, not the target server's CORS.** In the basic lab, the static server omits `form-action` so the form actually submits and backend CSRF is exercised. On a trusted application, `form-action 'self'` can be a helpful safeguard against unintended form targets, whereas an attacker-controlled page has no reason to restrict itself.
 
-**Không dùng iframe để thay `target="_blank"` nếu chưa kiểm tra `frame-ancestors`/`X-Frame-Options`.** Một response bị chặn hiển thị trong iframe không chứng minh actual POST đã bị từ chối trước khi controller chạy. Để kiểm chứng side effect, luôn xem trạng thái server sau request.
+**Never use an iframe instead of `target="_blank"` without accounting for `frame-ancestors`/`X-Frame-Options`.** A response blocked from rendering in an iframe does not prove the actual POST was rejected before the controller ran. Always inspect server state after the request to verify side effects.
 
-### Form ở trang nguồn có script nhưng không cần script
+### The source page has script, yet forms need none
 
-Trang `attack.html` có một dòng script chỉ để hiển thị `location.origin`. **Ngay cả khi JavaScript bị tắt**, HTML form vẫn có thể gửi khi người dùng submit. Vì vậy việc chặn `fetch` bằng CSP `connect-src` hoặc tắt JavaScript không tự ngăn một form navigation.
+`attack.html` includes one line of script solely to display `location.origin`. **Even with JavaScript disabled**, an HTML form can still submit when triggered. Therefore blocking `fetch` with CSP `connect-src` or disabling JavaScript does not prevent form navigations.
 
-### HTTP firewall khác CSRF
+### HTTP firewall vs. CSRF
 
-HTTP firewall có thể từ chối path, method, encoding hoặc header bất thường. Nếu request chưa tới `CsrfFilter`, một `400`/`403` do firewall không chứng minh logic token đã hoạt động. Trong lab, URL, method và encoding đều thông thường để có thể tách bạch trường hợp thiếu CSRF token.
+The HTTP firewall rejects abnormal paths, methods, encodings, or headers. If a request is stopped before reaching `CsrfFilter`, a `400`/`403` from the firewall does not prove token validation ran. The lab keeps URLs, methods, and encodings standard so missing-token cases are isolated cleanly.
 
-## 18. MockMvc: test form hợp lệ và form không token trong cùng session
+## 18. MockMvc: testing valid and tokenless forms in the same session
 
-`MockMvc` phù hợp để kiểm tra controller **không được gọi** khi CSRF token thiếu hoặc sai. Nó không tái hiện browser SameSite/CORS, nên ta kiểm tra riêng phần browser ở mục tiếp theo.
+`MockMvc` is well suited to verifying the controller **is not invoked** when the CSRF token is missing or wrong. It does not simulate browser SameSite/CORS, so browser checks follow in Section 19.
 
-Giả sử các class Spring Boot, Security configuration và template ở mục 5–7 đang có trong dự án. Test dùng `spring-boot-starter-test`, `spring-security-test` và ứng dụng Servlet:
+Assuming the Spring Boot app, security configuration, and template from Sections 5–7 are in the project, the test uses `spring-boot-starter-test`, `spring-security-test`, and the Servlet app:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -746,7 +746,7 @@ class CrossOriginFormCsrfMvcTest {
     @Test
     void legitimateFormChangesStateButMissingAndWrongTokensDoNot()
             throws Exception {
-        // 1. GET form thật -> view materialize CSRF token.
+        // 1. GET real form -> view materializes CSRF token.
         MvcResult form = mvc.perform(get("/lab/account"))
             .andExpect(status().isOk())
             .andReturn();
@@ -761,7 +761,7 @@ class CrossOriginFormCsrfMvcTest {
         String maskedToken = exposed.getToken();
         assertFalse(maskedToken.isBlank());
 
-        // 2. Submit token đúng: controller ghi email giả.
+        // 2. Submit valid token: controller writes dummy email.
         mvc.perform(post("/lab/email")
                 .session(session)
                 .param("email", "safe@lab.test")
@@ -772,8 +772,8 @@ class CrossOriginFormCsrfMvcTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.email").value("safe@lab.test"));
 
-        // 3. Form khác origin: giả lập actual POST có Origin
-        //    nhưng KHÔNG gửi hidden field CSRF.
+        // 3. Cross-origin form: simulate actual POST with Origin
+        //    yet WITHOUT submitting the CSRF hidden field.
         mvc.perform(post("/lab/email")
                 .session(session)
                 .header("Origin", "http://localhost:8081")
@@ -783,7 +783,7 @@ class CrossOriginFormCsrfMvcTest {
         mvc.perform(get("/lab/state").session(session))
             .andExpect(jsonPath("$.email").value("safe@lab.test"));
 
-        // 4. Field CSRF sai cũng không làm thay đổi state.
+        // 4. Wrong CSRF field also leaves state unchanged.
         mvc.perform(post("/lab/email")
                 .session(session)
                 .param("email", "changed@lab.test")
@@ -803,39 +803,39 @@ class CrossOriginFormCsrfMvcTest {
 }
 ```
 
-**Điểm cần hiểu:** `MockMvc` trong test **tự đặt header `Origin`** và cookie/session theo test code; nó **không chứng minh browser đã gửi đúng các header đó**, cũng không xác minh `SameSite` hay SOP. Test chỉ chứng minh **một POST thiếu/sai token bị `CsrfFilter` chặn dù có session**, và state của session vẫn như cũ.
+**Key point:** `MockMvc` in the test **manually sets the `Origin` header** and attaches the cookie/session directly; it **does not prove a browser would send those headers**, nor does it enforce `SameSite` or SOP. It proves only that **a POST missing or carrying a wrong token is blocked by `CsrfFilter` even with an active session**, leaving session state intact.
 
-### Vì sao lấy token từ GET form thay vì hard-code?
+### Why read the token from the GET form rather than hard-coding it?
 
-Request handler XOR thường công bố **masked token** theo từng request. Dùng `exposed.getToken()` từ request `GET /lab/account` giúp test mô phỏng form đã render thực tế và gửi đúng biểu diễn token. Nếu tự lấy raw token từ session rồi gửi vào XOR resolver, test có thể nhận `403` vì **định dạng token không phù hợp**, không phải vì controller/CSRF bị hỏng.
+The XOR request handler typically emits a per-request **masked token**. Reading `exposed.getToken()` from `GET /lab/account` simulates an actually rendered form and sends the expected token format. Pulling the raw token straight from the session and feeding it to an XOR resolver can fail with `403` due to **token encoding mismatch**, not because the controller or CSRF is broken.
 
-### Không coi `403` là thành công của test nếu state vẫn bị thay đổi
+### Do not count `403` as a pass if state still changed
 
-Test kiểm tra **hai điều cùng lúc**: POST trả `403`, và `GET /lab/state` sau đó vẫn là `safe@lab.test`. Nếu một ứng dụng ghi dữ liệu trong filter trước `CsrfFilter` hoặc bỏ qua security chain cho một route, việc chỉ assert status có thể bỏ sót side effect đã xảy ra.
+The test asserts **both conditions together**: the POST returns `403`, and `GET /lab/state` afterward still returns `safe@lab.test`. If an application mutates state in a filter ahead of `CsrfFilter` or bypasses the security chain for a route, checking status alone misses the side effect.
 
-### Phân biệt cookie/session của MockMvc với browser thật
+### Distinguishing MockMvc session binding from a real browser
 
-Trong unit/integration test server, `.session(session)` gắn session trực tiếp vào request. **Browser thật không có API `fetch` để tự gắn một `HttpSession` Java**; nó chỉ gửi cookie và server tìm session. Vì vậy test browser ở mục 19 là bắt buộc nếu mục tiêu là kiểm chứng hành vi form liên trang.
+In server integration tests, `.session(session)` binds the session directly to the request. **A real browser has no `fetch` API to attach a Java `HttpSession`**; it only sends cookies so the server can look up the session. That is why the browser test in Section 19 is essential when validating cross-origin form behavior.
 
-## 19. Playwright: xác minh actual POST từ trang khác origin bị từ chối
+## 19. Playwright: verifying actual cross-origin form POSTs are rejected
 
-Với browser automation, ta dùng **hai tab trong cùng `BrowserContext`** để chúng chia sẻ cookie jar và cùng mô phỏng một browser đang có phiên.
+With browser automation, we use **two tabs in the same `BrowserContext`** so they share a cookie jar and model a single browser with an active session.
 
-Giả định:
+Assumptions:
 
 ```text
 Spring Boot: http://localhost:8080
-Node static: http://localhost:8081 và http://127.0.0.1:8081
+Node static: http://localhost:8081 and http://127.0.0.1:8081
 ```
 
-Trong dự án test Playwright riêng, cài công cụ khi có môi trường Node.js:
+In a dedicated Playwright test project, install the tooling when Node.js is available:
 
 ```bash
 npm install --save-dev @playwright/test
 npx playwright install chromium
 ```
 
-Tạo file `tests/cross-origin-form.spec.ts`:
+Create `tests/cross-origin-form.spec.ts`:
 
 ```typescript
 import { test, expect } from "@playwright/test";
@@ -844,28 +844,28 @@ const VICTIM = "http://localhost:8080/lab/account";
 const ATTACK_SAME_SITE = "http://localhost:8081/attack.html";
 const ATTACK_CROSS_SITE = "http://127.0.0.1:8081/attack.html";
 
-test("form cùng origin đổi state qua token hợp lệ", async ({ page }) => {
+test("same-origin form updates state via valid token", async ({ page }) => {
   await page.goto(VICTIM);
   await page.locator("#email").fill("safe@lab.test");
-  await page.getByRole("button", { name: "Lưu email giả" }).click();
+  await page.getByRole("button", { name: "Save fake email" }).click();
 
   await expect(page.locator('[data-testid="current-email"]'))
     .toHaveText("safe@lab.test");
 });
 
-test("form khác origin cùng site không token bị CSRF chặn",
+test("cross-origin same-site tokenless form is blocked by CSRF",
   async ({ context, page: victim }) => {
     await victim.goto(VICTIM);
     await victim.locator("#email").fill("safe@lab.test");
-    await victim.getByRole("button", { name: "Lưu email giả" }).click();
+    await victim.getByRole("button", { name: "Save fake email" }).click();
     await expect(victim.locator('[data-testid="current-email"]'))
       .toHaveText("safe@lab.test");
 
-    // Tab nguồn cùng browser context, khác origin với victim.
+    // Source tab in the same browser context, cross-origin from victim.
     const attacker = await context.newPage();
     await attacker.goto(ATTACK_SAME_SITE);
 
-    // Theo dõi actual POST thay vì chỉ quan sát tab mới.
+    // Watch the actual POST rather than just observing the new tab.
     const denied = context.waitForEvent("response", {
       predicate: response =>
         response.url().startsWith("http://localhost:8080/lab/email") &&
@@ -881,18 +881,18 @@ test("form khác origin cùng site không token bị CSRF chặn",
     expect(postResponse.status()).toBe(403);
     await popup.close();
 
-    // Quan trọng hơn status: email của session victim KHÔNG đổi.
+    // More important than status: victim's session email is UNCHANGED.
     await victim.reload();
     await expect(victim.locator('[data-testid="current-email"]'))
       .toHaveText("safe@lab.test");
   }
 );
 
-test("form khác site thiếu token không đổi phiên hợp lệ",
+test("cross-site tokenless form does not alter legitimate session",
   async ({ context, page: victim }) => {
     await victim.goto(VICTIM);
     await victim.locator("#email").fill("safe@lab.test");
-    await victim.getByRole("button", { name: "Lưu email giả" }).click();
+    await victim.getByRole("button", { name: "Save fake email" }).click();
     await expect(victim.locator('[data-testid="current-email"]'))
       .toHaveText("safe@lab.test");
 
@@ -920,37 +920,37 @@ test("form khác site thiếu token không đổi phiên hợp lệ",
 );
 ```
 
-Chạy (sau khi **hai server đã chạy**):
+Run (after **both servers are running**):
 
 ```bash
 npx playwright test tests/cross-origin-form.spec.ts
 ```
 
-**Lưu ý về scope:** `BrowserContext` có cookie jar dùng chung, còn mỗi test Playwright thường nhận context mới. Nhờ đó session test không vô tình dùng chung dữ liệu giữa các ca. Backend lab không có email toàn cục nên cũng tránh tranh chấp khi nhiều test chạy.
+**Scoping note:** a `BrowserContext` shares a cookie jar, and each Playwright test normally receives a fresh context. Thus test sessions never leak across cases. The lab backend also avoids global email state, preventing contention when multiple tests run.
 
-### Vì sao Playwright đọc được response mà script nguồn không đọc được?
+### Why can Playwright observe a response that source script cannot read?
 
-`context.waitForEvent("response")` là **instrumentation cấp browser automation**, không phải quyền của JavaScript chạy trong `attack.html`. Automation có thể quan sát HTTP status của request trong tab popup, nhưng script ở trang khác origin vẫn không tự có quyền đọc tài liệu đích. Không lấy khả năng của công cụ test làm bằng chứng SOP cho phép truy cập cross-origin.
+`context.waitForEvent("response")` is **browser-automation instrumentation**, not a capability exposed to JavaScript running in `attack.html`. Automation can observe the popup tab's HTTP status, while cross-origin page scripts remain barred from reading the target document. Never cite test-tool visibility as proof that SOP permits cross-origin access.
 
-### Không dựa vào thông điệp lỗi HTML để kiểm tra CSRF
+### Do not rely on HTML error text to verify CSRF
 
-Spring Security có thể trả trang lỗi container khác nhau theo cấu hình. Test chỉ yêu cầu `403` và **state của session không đổi**. Nếu trong môi trường riêng ứng dụng trả JSON lỗi, có thể bổ sung kiểm tra mã lỗi, nhưng **không** cần hard-code một HTML error page mặc định.
+Spring Security can emit different container error pages depending on configuration. The test only requires `403` and **unchanged session state**. If your own app returns structured error JSON, you may assert an error code, without hard-coding a default HTML error page.
 
-### Khi test bị flaky
+### When tests become flaky
 
-- Đảm bảo Node server dùng đúng listener/hostname để cả `localhost:8081` và `127.0.0.1:8081` truy cập được.
-- Không dùng `file://` cho trang thử; dùng HTTP origin thật.
-- Không bật CSP `form-action` ở trang nguồn trong ca đang kiểm tra CSRF, vì nó có thể ngăn actual POST.
-- Kiểm tra browser có chặn popup do hành động không bắt nguồn từ user gesture hay không; ở test trên, click trực tiếp vào button.
-- Dùng browser context sạch, tránh service worker, extension và cache xen vào kết quả.
-- Không chạy song song các kịch bản nếu đã thay backend thành một biến state toàn cục.
+- Ensure the Node server binds/resolves so both `localhost:8081` and `127.0.0.1:8081` are reachable.
+- Never load test pages via `file://`; use real HTTP origins.
+- Do not enable CSP `form-action` on the source page during CSRF tests, as it may block the actual POST.
+- Verify popups are not blocked for lacking a user gesture; in the test above, click directly on the button.
+- Use a fresh browser context so service workers, extensions, and caches cannot interfere.
+- Avoid parallel runs if you modified the backend to share a single global variable.
 
-## 20. Kiểm chứng browser thực sự đã gửi cookie hay chưa
+## 20. Verifying whether the browser actually sent the cookie
 
-Playwright có thể quan sát metadata request ở cấp automation, nhưng **không nên in nguyên header `Cookie` hoặc token**. Nếu cần chỉ xác minh **sự hiện diện** của session cookie trong form POST:
+Playwright can inspect request metadata at the automation level, yet **never print the raw `Cookie` header or token**. If you only need to verify the **presence** of the session cookie on the form POST:
 
 ```typescript
-// Minh họa trong test đã có postResponse từ mục 19.
+// Illustration inside the test holding postResponse from Section 19.
 const cookieHeader = await postResponse.request().headerValue("cookie");
 const hasSessionCookie = cookieHeader?.includes("JSESSIONID=") ?? false;
 
@@ -960,14 +960,14 @@ console.log({
 });
 ```
 
-Đây là **đoạn bổ sung trong test**, không phải script đặt vào trang nguồn. Với case `localhost:8081` → `localhost:8080`, browser có thể gửi cookie SameSite Lax; với case `127.0.0.1:8081` → `localhost:8080`, cookie Lax có thể không được gửi do cross-site POST. Ghi **boolean** thay vì giá trị. Không ép assertion cookie phải giống nhau trên mọi browser nếu mục tiêu chính của test là chứng minh CSRF chặn side effect.
+This is a **test-side helper**, never script embedded in the source page. For `localhost:8081` → `localhost:8080`, the browser may send the `SameSite=Lax` cookie; for `127.0.0.1:8081` → `localhost:8080`, the Lax cookie may be withheld on the cross-site POST. Log a **boolean** instead of the value. Do not force identical cookie assertions across every browser if the primary goal is proving CSRF blocks side effects.
 
-### Không thấy OPTIONS là bình thường đối với form
+### Not seeing OPTIONS is normal for forms
 
-Có thể ghi **chỉ method và URL path** của những request đến endpoint lab:
+You can log **only the method and URL path** of requests reaching the lab endpoint:
 
 ```typescript
-// Đăng ký trước khi bấm submit, trong test có BrowserContext.
+// Register before clicking submit, inside a test with BrowserContext.
 context.on("request", request => {
   const url = new URL(request.url());
   if (url.hostname === "localhost" && url.port === "8080" &&
@@ -977,162 +977,162 @@ context.on("request", request => {
 });
 ```
 
-Một HTML form POST thông thường **không phải tạo CORS preflight** chỉ vì khác origin. Nếu Network cho thấy OPTIONS, hãy xác định request đó có đến từ `fetch` của script khác, service worker hoặc chính sách hạ tầng, thay vì mặc định đó là preflight của HTML navigation. Một số browser/test runners có thể cache hoặc lọc sự kiện; Network DevTools và server-side logs an toàn là điểm đối chiếu.
+A standard HTML form POST **does not trigger a CORS preflight** merely for being cross-origin. If Network shows an OPTIONS request, verify whether it came from another script's `fetch`, a service worker, or infrastructure policy rather than assuming it is an HTML navigation preflight. Some browsers/runners may cache or filter events; DevTools Network and safe server logs serve as cross-checks.
 
-### Không tự động xem mọi `403` là lỗi CSRF
+### Do not assume every `403` is CSRF
 
-Automation có thể trả `403` do authorization, CORS filter phía server, HTTP firewall hoặc CSP/redirect chain. Vì vậy:
+Automation can see `403` due to authorization, a server-side CORS filter, the HTTP firewall, or CSP/redirect chains. Therefore:
 
-1. Giữ backend lab **không yêu cầu authentication**, nhưng vẫn bật CSRF.
-2. Gửi form cùng origin với token hợp lệ và bảo đảm **thành công**.
-3. Gửi form khác origin với cùng session nhưng **không token**, bảo đảm bị từ chối.
-4. Kiểm tra controller không ghi dữ liệu và log/filter cho thấy đường lỗi CSRF.
+1. Keep the lab backend **free of authentication requirements**, while keeping CSRF enabled.
+2. Submit the same-origin form with a valid token and verify it **succeeds**.
+3. Submit the cross-origin form in the same session **without a token** and verify it is rejected.
+4. Verify the controller wrote nothing and logs/filters point to the CSRF path.
 
-Chỉ khi có **cả test dương và test âm** mới có bằng chứng thuyết phục rằng lab đo đúng cơ chế mong muốn.
+Only with **both positive and negative controls** do you have convincing evidence that the lab measures the intended mechanism.
 
-## 21. Khi bài thử thất bại: phân loại theo request thật, không theo cảm giác
+## 21. When a test fails: classify by actual requests, not guesswork
 
-| Hiện tượng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible cause | How to verify |
 | --- | --- | --- |
-| Không mở được `localhost:8081/attack.html` | Node chỉ bind IPv4, browser ưu tiên IPv6; server chưa chạy | Kiểm tra listener, DNS loopback, Network |
-| Nhấn form nhưng không thấy POST | CSP `form-action`, popup/navigation bị chặn, script/HTML lỗi, mixed content | Console và Network của tab nguồn |
-| Không có OPTIONS trước POST | Đây là **form navigation** thông thường | Không phải lỗi; xem actual POST |
-| Có actual POST từ `localhost:8081`, nhưng không có cookie | Browser context khác, cookie path/scope sai, third-party policy hoặc credentials/cookie context khác kỳ vọng | Application Cookies và actual Request Headers |
-| Có cookie nhưng POST thiếu token trả `403` | `CsrfFilter` từ chối theo thiết kế | Test dương với form thật và kiểm tra state |
-| Có POST từ `127.0.0.1`, không có cookie | Cookie host `localhost`/SameSite Lax không áp dụng theo cách cũ | Phân biệt hostname của request và site nguồn |
-| Form không token trả `302` sang login | Authorization/authentication xử lý trước/ngoài đường CSRF dự kiến | Kiểm tra chain, URL, method, custom filters |
-| POST thiếu token trả `200` và state đổi | Có thể CSRF bị tắt/ignore, chain khác hoặc side effect trước filter | Kiểm tra `FilterChainProxy`, matchers, controller |
-| POST thiếu token trả `200` nhưng state không đổi | Endpoint không xử lý body, request tới route khác hoặc validation chặn | Xem actual URL, content type, controller logs |
-| Form hợp lệ của `/lab/account` cũng trả `403` | Session cookie thiếu, hidden `_csrf` thiếu/sai, XOR resolver không tương thích | Render HTML, Request Headers/Form Data, session |
-| Token form thay đổi giữa các GET | XOR masking tạo biểu diễn khác | Không đồng nghĩa raw token rotate |
-| POST với `text/plain` trả `400`/`415` | Endpoint không hỗ trợ body tương ứng | Xác nhận CSRF được kiểm tra trước khi kết luận |
-| Response tab mới bị `X-Frame-Options` chặn khi dùng iframe | Chính sách frame của trang đích | Dùng top-level navigation hoặc `_blank`; kiểm tra state riêng |
-| CORS Console error sau `fetch` | Script không được phép đọc response hoặc preflight chặn | Không quy lỗi cho form HTML nếu request khác |
-| GET có token nhưng POST sau login/logout trả `403` | CSRF token cũ bị xóa hoặc session thay | Tải form/GET token mới và kiểm tra vòng đời |
-| Chỉ lỗi sau deploy với nhiều node | Session store/affinity/proxy không nhất quán | Session management, load balancer, cookie scope |
+| Cannot open `localhost:8081/attack.html` | Node bound IPv4 only while browser prefers IPv6; server not running | Check listener, loopback DNS, Network |
+| Clicked form, yet no POST appears | CSP `form-action`, blocked popup/navigation, HTML/script error, mixed content | Console and Network on the source tab |
+| No OPTIONS before POST | This is normal **form navigation** | Not an error; inspect the actual POST |
+| Actual POST from `localhost:8081`, yet no cookie | Different browser context, wrong cookie path/scope, third-party policy, or unexpected credentials context | Application Cookies and actual Request Headers |
+| Cookie present, yet tokenless POST returns `403` | `CsrfFilter` rejected it as designed | Positive test with real form and inspect state |
+| POST from `127.0.0.1`, no cookie | `localhost` host cookie / SameSite Lax does not apply | Distinguish request hostname from source site |
+| Tokenless form returns `302` to login | Authorization/authentication ran before/outside expected CSRF path | Check chain, URL, method, custom filters |
+| Tokenless POST returns `200` and state changes | CSRF disabled/ignored, wrong chain, or side effect before filter | Inspect `FilterChainProxy`, matchers, controller |
+| Tokenless POST returns `200` yet state stays unchanged | Endpoint did not bind body, hit another route, or validation rejected | Check actual URL, content type, controller logs |
+| Legitimate `/lab/account` form also returns `403` | Missing session cookie, missing/wrong hidden `_csrf`, XOR resolver mismatch | Rendered HTML, Request Headers/Form Data, session |
+| Form token changes across GETs | XOR masking generates new masked representations | Does not mean the raw token rotated |
+| `text/plain` POST returns `400`/`415` | Endpoint does not accept that body type | Confirm CSRF was checked first before concluding |
+| New tab response blocked by `X-Frame-Options` when using iframe | Target page framing policy | Use top-level navigation or `_blank`; inspect state separately |
+| CORS Console error after `fetch` | Script barred from reading response or preflight blocked | Do not blame HTML forms if it was a different request |
+| GET yields token, yet POST after login/logout returns `403` | Old CSRF token cleared or session changed | Reload form/fetch fresh token and verify lifecycle |
+| Fails only after multi-node deployment | Inconsistent session store/affinity/proxy | Session management, load balancer, cookie scope |
 
-### Thử nghiệm âm tính có thể cho kết quả “đúng” vì lý do sai
+### A negative test can "pass" for the wrong reason
 
-Nếu `POST` từ trang khác site không mang cookie do `SameSite=Lax`, việc state không đổi **chưa riêng biệt chứng minh `CsrfFilter` hoạt động**. Cùng request đó có thể thất bại vì server không nhận diện được phiên hiện hành, hoặc một filter khác chặn trước.
+If a cross-site `POST` omits cookies due to `SameSite=Lax`, unchanged state **does not by itself prove `CsrfFilter` worked**. The request might have failed because the server did not recognize the existing session or another filter rejected it earlier.
 
-Vì thế lab bắt buộc có **hai đối chứng**:
+That is why the lab requires **two controls**:
 
-1. **Form hợp lệ same-origin, có token:** đã chứng minh endpoint có thể thực sự thay đổi state.
-2. **Form khác origin nhưng same-site, browser có cookie mà không có token:** đã chứng minh `CsrfFilter` vẫn chặn thao tác trong trường hợp browser có thể gửi credentials.
+1. **Same-origin legitimate form with token:** proves the endpoint actually mutates state.
+2. **Cross-origin yet same-site form, browser carrying the cookie without a token:** proves `CsrfFilter` still blocks the mutation when the browser attaches credentials.
 
-Ca cross-site Lax là **phòng vệ bổ sung**, không phải bằng chứng duy nhất về CSRF.
+The cross-site Lax case is **additional defense**, not sole proof of CSRF protection.
 
-### Phân biệt `MissingCsrfTokenException` và `InvalidCsrfTokenException`
+### Distinguishing `MissingCsrfTokenException` from `InvalidCsrfTokenException`
 
-Trong Servlet 6.x, nếu repository chưa tìm thấy expected token và phải sinh mới khi kiểm tra, lỗi có thể là `MissingCsrfTokenException`. Nếu đã có expected token nhưng actual token thiếu/sai, có thể là `InvalidCsrfTokenException`. Cả hai thường trả `403`, và tên class không chỉ phụ thuộc form có hidden field hay không.
+In Servlet 6.x, if the repository finds no expected token and must generate one during validation, the error can be `MissingCsrfTokenException`. If an expected token exists yet the actual token is missing or wrong, it can raise `InvalidCsrfTokenException`. Both usually return `403`, and the class name does not hinge solely on whether the form contained a hidden field.
 
-Lúc debug, hãy kiểm tra:
+When debugging, check:
 
 ```text
-Session/cookie hiện tại có expected CSRF token không?
-Form có gửi parameter đúng tên không?
-Handler đang mong raw hay XOR-masked token?
-Request tới đúng SecurityFilterChain không?
-Controller có chạy không?
+Does the current session/cookie hold an expected CSRF token?
+Did the form send the parameter with the exact expected name?
+Does the handler expect a raw or XOR-masked token?
+Did the request match the right SecurityFilterChain?
+Did the controller run?
 ```
 
-Không log token thật hoặc nguyên exception message nếu có thể chứa token. Với lab, chỉ cần biết session/token **có tồn tại hay không** và bộ đếm/state **có bị thay đổi hay không**.
+Never log live tokens or full exception messages if they might include tokens. In the lab, you only need to know whether the session/token **was present** and whether the counter/state **changed**.
 
-## 22. Phạm vi form, đăng nhập, logout và request đồng thời
+## 22. Form scope, login, logout, and concurrent requests
 
-Các kịch bản `POST /login`, `POST /logout`, form đổi mật khẩu hoặc đổi email thường phụ thuộc phiên và vòng đời token. Trong Spring Security Servlet thông dụng:
+`POST /login`, `POST /logout`, password-change, and email-change flows depend heavily on sessions and token lifecycles. In typical Spring Security Servlet setups:
 
-- `POST /login` có thể cần CSRF token **trước** khi xác thực username/password.
-- `CsrfAuthenticationStrategy` có thể xóa token CSRF cũ **sau khi xác thực thành công** trong đường xác thực được tích hợp.
-- `CsrfLogoutHandler` có thể xóa token khi logout.
-- Token mới có thể chưa được materialize ngay do `DeferredCsrfToken`; view hoặc endpoint bootstrap ở request sau có thể cấp token mới.
-- Tab khác vẫn giữ hidden field từ form cũ có thể nhận `403`, dù người dùng đang ở cùng browser.
+- `POST /login` may require a CSRF token **before** authenticating username/password.
+- `CsrfAuthenticationStrategy` may clear the old CSRF token **after successful authentication** in integrated auth flows.
+- `CsrfLogoutHandler` may remove the token on logout.
+- A new token may not be materialized immediately due to `DeferredCsrfToken`; a view or bootstrap endpoint on a subsequent request issues the new one.
+- Another tab holding a hidden field from an older form may receive `403`, even in the same browser.
 
-Vì vậy khi kiểm thử form cross-origin, **đừng thay state đăng nhập giữa ca đối chứng dương và âm** trừ khi chủ đích đang kiểm tra login/logout. Một session hết hạn hoặc bị thay giữa hai bước có thể khiến request thiếu cookie và dẫn tới kết luận sai.
+Therefore, when testing cross-origin forms, **do not alter login state between positive and negative controls** unless login/logout is specifically under test. An expired or rotated session between steps can drop cookies and lead to wrong conclusions.
 
-### Mở rộng lab với authentication
+### Extending the lab with authentication
 
-Khi đã kiểm chứng CSRF cơ bản, có thể thêm cơ chế đăng nhập thử nghiệm vào backend và yêu cầu user giả trên `/lab/email`. Lúc này cần kiểm tra thêm:
+Once basic CSRF is verified, you can add test login to the backend and require a dummy user on `/lab/email`. Then verify additionally:
 
-| Thời điểm | Điều cần xác minh |
+| Stage | What to verify |
 | --- | --- |
-| Trước login | Form login có CSRF token phù hợp với phiên |
-| Login thành công | Phiên/cookie và CSRF token được xử lý đúng chiến lược |
-| GET form sau login | Form nhận token hiện hành, không dùng token cũ |
-| Cross-origin form sau login | Cookie xác thực có thể được gửi, nhưng **không có CSRF token** thì controller không cập nhật |
-| Logout | Unsafe logout có CSRF và xóa trạng thái đúng |
-| Sau logout | Form/browser cần token mới theo thiết kế trước request tiếp theo |
+| Before login | Login form includes a session-matching CSRF token |
+| Login succeeds | Session/cookie and CSRF token follow the configured strategy |
+| GET form after login | Form receives the current token, not the pre-login token |
+| Cross-origin form after login | Auth cookie may be sent, yet **without a CSRF token** the controller does not update |
+| Logout | Unsafe logout requires CSRF and clears state cleanly |
+| After logout | Form/browser needs a fresh token per design before the next request |
 
-Không dùng tài khoản thật và không tự động lặp lại các hành động nhạy cảm khi gặp `403`. Việc mở tab mới và tải lại form có thể làm mất dữ liệu nhập; một UI production nên có hướng dẫn khôi phục phù hợp.
+Never use real accounts, and never auto-retry sensitive mutations on `403`. Opening a new tab or reloading a form can lose user input; production UIs should provide safe recovery guidance.
 
-### Nhiều form cùng một phiên
+### Multiple forms in the same session
 
-Hai form có masked token khác nhau vẫn có thể cùng giải quyết về một raw token kỳ vọng khi session chưa thay. Nhưng sau logout hoặc xác thực lại, raw token cũ có thể bị xóa. Đừng so sánh chuỗi masked của hai trang để kết luận ngay có sự cố; xác minh repository và session state trong test server.
+Two forms with different masked tokens can still resolve to the same expected raw token while the session remains unchanged. After logout or re-authentication, however, the old raw token may be cleared. Never compare masked strings across two pages to jump to conclusions; inspect repository and session state in server tests.
 
-## 23. Phân lớp bảo vệ: không cơ chế nào thay hoàn toàn cơ chế khác
+## 23. Defense in depth: no single layer completely replaces another
 
-| Lớp | Mục tiêu | Tại sao không đủ để thay CSRF token? |
+| Layer | Purpose | Why insufficient to replace CSRF tokens? |
 | --- | --- | --- |
-| **CSRF token + `CsrfFilter`** | Xác minh unsafe request mang token hợp lệ cho ngữ cảnh của ứng dụng | Đây là lớp chính của bài test |
-| **Cookie `SameSite`** | Hạn chế gửi cookie theo ngữ cảnh site | Cross-origin nhưng same-site vẫn có thể gửi cookie; còn ngoại lệ và yêu cầu tích hợp |
-| **`HttpOnly`** | Không cho script đọc cookie | Browser vẫn tự gửi cookie, nên CSRF vẫn có thể xảy ra |
-| **`Secure` và HTTPS** | Hạn chế cookie trên kênh không an toàn, bảo vệ đường truyền | Không xác minh ý định của người dùng khi browser tự gửi cookie |
-| **CORS** | Kiểm soát quyền truy cập cross-origin của script và preflight | HTML form navigation không cần CORS preflight thông thường |
-| **Origin/Referer checks** | Có thể phát hiện một số request từ nguồn không mong đợi | Cần fallback/ngoại lệ, không phải authentication tuyệt đối |
-| **Fetch Metadata (`Sec-Fetch-*`)** | Ngữ cảnh cross-site/same-site/navigate | Không được gửi bởi mọi client và không thay per-request CSRF token |
-| **CSP `form-action`** | Giới hạn form submit từ một tài liệu theo policy của nó | Trang nguồn độc hại có thể tự không áp dụng policy đó |
-| **CSP chống XSS** | Hạn chế script không tin cậy chạy cùng origin | XSS có thể đọc/dùng token mà trang hợp lệ truy cập |
-| **`X-Frame-Options` / `frame-ancestors`** | Hạn chế embedding/clickjacking | Không ngăn top-level form submit |
-| **Authentication/authorization** | Xác định ai và ai được làm gì | CSRF có thể lợi dụng chính phiên đã xác thực của user |
-| **HTTP firewall** | Chặn request bất thường về path/header | Một form x-www-form-urlencoded hợp lệ vẫn có thể gây CSRF |
+| **CSRF token + `CsrfFilter`** | Verifies unsafe requests carry a valid app-issued token | This is the primary layer under test |
+| **Cookie `SameSite`** | Restricts cookie sending by site context | Cross-origin yet same-site can still send cookies; exceptions and integration needs exist |
+| **`HttpOnly`** | Prevents scripts from reading cookies | Browser still attaches cookies automatically, so CSRF still applies |
+| **`Secure` and HTTPS** | Restricts cookies to secure channels and protects transport | Does not verify user intent when the browser automatically attaches cookies |
+| **CORS** | Controls cross-origin script read access and preflights | Plain HTML form navigations need no standard CORS preflight |
+| **Origin/Referer checks** | Can spot requests from unexpected sources | Requires fallbacks/exceptions; not absolute authentication |
+| **Fetch Metadata (`Sec-Fetch-*`)** | Signals cross-site/same-site/navigate context | Not sent by all clients; does not replace per-request CSRF tokens |
+| **CSP `form-action`** | Restricts form targets from a document per its own policy | A malicious source page chooses not to enforce that policy on itself |
+| **CSP against XSS** | Limits untrusted scripts running on the same origin | XSS can read/use tokens accessible to legitimate pages |
+| **`X-Frame-Options` / `frame-ancestors`** | Restricts framing/clickjacking | Does not stop top-level form submissions |
+| **Authentication/authorization** | Identifies who the user is and what they may do | CSRF specifically abuses the user's already-authenticated session |
+| **HTTP firewall** | Blocks malformed paths/headers | A normal `x-www-form-urlencoded` form can still carry a CSRF attack |
 
-### Lưu ý đặc biệt về cookie `XSRF-TOKEN` cho SPA
+### Special note on the `XSRF-TOKEN` cookie for SPAs
 
-Một số SPA dùng `CookieCsrfTokenRepository` để đọc raw token từ cookie không `HttpOnly` và gửi lại qua header `X-XSRF-TOKEN`. Cookie **không phân biệt port**, vì vậy đặt một origin không tin cậy trên **cùng hostname khác port** có thể tạo rủi ro nghiêm trọng: script ở origin đó có thể đọc cookie không `HttpOnly` trong phạm vi host/path của nó, hoặc server cùng host có thể nhận cookie request.
+Some SPAs use `CookieCsrfTokenRepository` to read a raw token from a non-`HttpOnly` cookie and return it in `X-XSRF-TOKEN`. Because cookies **are not partitioned by port**, hosting an untrusted origin on the **same hostname and a different port** creates serious risk: scripts on that origin can read non-`HttpOnly` cookies within host/path scope, or another server on the same host can receive the cookie on requests.
 
-Trong lab này dùng `HttpSessionCsrfTokenRepository` và `JSESSIONID` có `HttpOnly` để giảm việc lộ raw token trong trang test. Ở hệ thống thật, cần chọn **hostname/domain scope và mô hình tin cậy** phù hợp, không mặc định mọi origin khác port trên cùng host là vùng an toàn cách ly.
+This lab uses `HttpSessionCsrfTokenRepository` and an `HttpOnly` `JSESSIONID` to avoid exposing raw tokens in test pages. In real systems, design **hostname/domain scope and trust boundaries** carefully—never assume different ports on one host form isolated security zones.
 
-### API hoàn toàn stateless có cần CSRF không?
+### Does a completely stateless API need CSRF?
 
-Không suy từ chữ “REST”, “JSON” hoặc “stateless” rằng CSRF không liên quan. Nếu browser tự gửi credentials như session cookie hoặc JWT trong cookie, cần đánh giá CSRF. Nếu API chỉ nhận bearer token do client chủ động đặt trong `Authorization` header và không có ambient browser credentials, threat model có thể khác. Hãy thiết kế theo **cách browser gửi credentials**, không chỉ tên kiến trúc.
+Never infer from words like "REST", "JSON", or "stateless" that CSRF does not apply. If the browser automatically attaches credentials such as a session cookie or cookie-borne JWT, evaluate CSRF. If an API accepts only client-supplied bearer tokens in the `Authorization` header with zero ambient browser credentials, the threat model differs. Design around **how the browser transmits credentials**, not buzzwords.
 
-## 24. Ghi bằng chứng có thể chia sẻ mà không rò rỉ dữ liệu
+## 24. Recording shareable evidence without leaking data
 
-Trong DevTools, thao tác **Copy as cURL** hoặc export HAR có thể chứa `JSESSIONID`, CSRF token, `Authorization` và dữ liệu form. Không chia sẻ nguyên file HAR hoặc ảnh chụp chưa che trong issue tracker/kênh chat. Sử dụng data giả của lab; che mọi giá trị cookie/token trước khi lưu tài liệu học tập.
+In DevTools, **Copy as cURL** or exporting a HAR file can expose `JSESSIONID`, CSRF tokens, `Authorization`, and form payloads. Never post raw HAR files or unredacted screenshots to issue trackers or chat channels. Use dummy lab data and redact all cookie/token values before archiving study notes.
 
-### Mẫu biên bản cho một test form cross-origin
+### Template for a cross-origin form test report
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Case ID | `FORM-CSRF-SAMESITE-01` |
-| Trang chứa form | `http://localhost:8081/attack.html` |
-| Endpoint đích | `http://localhost:8080/lab/email` |
-| Quan hệ | Cross-origin, same-site |
-| Browser | Chromium/Firefox/WebKit, ghi phiên bản thực |
+| Form-hosting page | `http://localhost:8081/attack.html` |
+| Target endpoint | `http://localhost:8080/lab/email` |
+| Relationship | Cross-origin, same-site |
+| Browser | Chromium/Firefox/WebKit, exact version |
 | Method/encoding | POST, `application/x-www-form-urlencoded` |
-| Có OPTIONS preflight? | Không, theo Network |
-| Có actual POST? | Có |
-| Có request Cookie? | Có/không, **không ghi value** |
-| Có `_csrf` form parameter? | Không |
-| `Sec-Fetch-Site` | `same-site` nếu browser có |
+| OPTIONS preflight present? | No, per Network |
+| Actual POST present? | Yes |
+| Request Cookie present? | Yes/no, **never record value** |
+| `_csrf` form parameter present? | No |
+| `Sec-Fetch-Site` | `same-site` if supported by browser |
 | HTTP status | `403` |
-| Cùng session sau thử | Email vẫn là `safe@lab.test` |
-| Kết luận | Unsafe form không token bị chặn trước controller |
+| Same session after test | Email remains `safe@lab.test` |
+| Conclusion | Unsafe tokenless form blocked before controller |
 
-Một báo cáo chỉ ghi **“có 403”** chưa đủ để giải thích vì sao yêu cầu thất bại. Nên kèm theo bằng chứng actual POST đã được gửi, cookie/session context có hợp lệ không và state có thay đổi hay không.
+A report saying only **"got 403"** does not explain why the request failed. Include evidence of whether the actual POST was sent, whether the cookie/session context applied, and whether state changed.
 
-### Log an toàn ở backend
+### Safe backend logging
 
-Khi cần kiểm tra, có thể bật log tạm thời ở môi trường phát triển:
+During development checks, you may temporarily enable:
 
 ```properties
 logging.level.org.springframework.security.web.FilterChainProxy=DEBUG
 logging.level.org.springframework.security.web.csrf=TRACE
 ```
 
-Không sao chép nguyên log có token, session cookie, username/password hoặc body form vào tài liệu. Telemetry nên chỉ ghi method, route chuẩn hóa, chain, trạng thái có/không có cookie/token, loại exception và correlation ID không nhạy cảm.
+Never copy raw logs containing tokens, session cookies, credentials, or form bodies into documentation. Telemetry should record only method, normalized route, chain, cookie/token presence flags, exception class, and a non-sensitive correlation ID.
 
-Ví dụ **schema log giả**:
+Example **dummy log schema**:
 
 ```text
 event=csrf_form_rejected
@@ -1146,63 +1146,63 @@ side_effect=false
 correlation_id=<random-non-secret-id>
 ```
 
-Tên exception trong ví dụ chỉ hợp lý nếu repository đã có expected token; với session chưa có expected token có thể là `MissingCsrfTokenException`. **Không dùng ví dụ log để suy rằng mọi form thiếu token đều có cùng loại exception.**
+That exception name applies only if the repository already held an expected token; for a session with no expected token yet, it may be `MissingCsrfTokenException`. **Do not infer from this sample log that every tokenless form produces the exact same exception type.**
 
-## 25. Sơ đồ chẩn đoán một form liên trang bị từ chối
+## 25. Diagnostic flowchart for a rejected cross-origin form
 
-Khi thấy một tab mới hiển thị lỗi hoặc email không đổi, làm theo trình tự:
+When a new tab displays an error or the email stays unchanged, follow this sequence:
 
 ```mermaid
 flowchart TD
-    A["Bấm submit form ở trang nguồn"] --> B{"Có actual POST trong Network?"}
-    B -- "Không" --> C["Kiểm tra form-action CSP, URL, navigation/popup, TLS"]
-    B -- "Có" --> D{"Cookie phiên được gửi?"}
-    D -- "Không" --> E["Kiểm tra SameSite, host/path, session, browser policy"]
-    D -- "Có" --> F{"CSRF parameter hợp lệ được gửi?"}
-    F -- "Không" --> G["CsrfFilter phải chặn POST"]
-    F -- "Có" --> H{"Request handler resolve đúng token?"}
-    H -- "Không" --> I["Kiểm tra XOR masking, token cũ, tên parameter"]
-    H -- "Có" --> J["Kiểm tra authentication, authorization, validator"]
-    G --> K{"HTTP 403 và state không đổi?"}
-    K -- "Có" --> L["Ca âm PASS"]
-    K -- "Không" --> M["Kiểm tra filter chain, matcher và side effect"]
+    A["Click form submit on source page"] --> B{"Actual POST in Network?"}
+    B -- "No" --> C["Check CSP form-action, URL, navigation/popup blocking, TLS"]
+    B -- "Yes" --> D{"Session cookie sent?"}
+    D -- "No" --> E["Check SameSite, host/path, session, browser policy"]
+    D -- "Yes" --> F{"Valid CSRF parameter sent?"}
+    F -- "No" --> G["CsrfFilter must block POST"]
+    F -- "Yes" --> H{"Request handler resolves token?"}
+    H -- "No" --> I["Check XOR masking, stale token, parameter name"]
+    H -- "Yes" --> J["Check authentication, authorization, validator"]
+    G --> K{"HTTP 403 and state unchanged?"}
+    K -- "Yes" --> L["Negative test PASS"]
+    K -- "No" --> M["Check filter chain, matchers, and side effect"]
 ```
 
-**Điểm then chốt:** nếu cookie không được gửi trên cross-site POST, bạn đang thấy **ít nhất một lớp cookie defense**. Để đo CSRF rõ ràng, chạy thêm case **same-site cross-origin** nơi cookie phiên vẫn được gửi, sau đó xác minh `CsrfFilter` từ chối vì thiếu actual token.
+**Key takeaway:** if the cookie is withheld on a cross-site POST, you are seeing **at least one cookie defense layer**. To measure CSRF cleanly, also run the **same-site cross-origin** case where the session cookie is still sent, then confirm `CsrfFilter` rejects it for lacking the actual token.
 
-### Cách tránh kết luận thiếu cơ sở
+### Avoiding unsupported conclusions
 
-- “Không có OPTIONS → CORS đã tắt”: sai, form navigation không cần preflight thông thường.
-- “Có cookie trong Application → chắc chắn có cookie trong POST”: sai, cookie policy áp dụng theo từng request.
-- “Có HTTP 403 → chắc chắn CSRF đã chặn”: sai, cần xác định filter/exception.
-- “Không đọc được response cross-origin → request chưa tới server”: sai, form có thể tạo side effect mà không cần script đọc response.
-- “SameSite=Lax → không bao giờ gửi cookie cross-origin”: sai, cross-origin có thể vẫn cùng site.
-- “Form hợp lệ có masked token khác mỗi GET → token đã bị rotate”: sai, XOR masking có thể đổi biểu diễn nhưng raw token giữ nguyên.
-- “`HttpOnly` ngăn CSRF”: sai, browser vẫn có thể tự gửi cookie phiên.
+- "No OPTIONS → CORS is disabled": wrong; form navigations need no standard preflight.
+- "Cookie in Application → definitely sent on POST": wrong; cookie policy is evaluated per request.
+- "HTTP 403 → definitely blocked by CSRF": wrong; identify the exact filter/exception.
+- "Cannot read cross-origin response → request never reached server": wrong; forms can trigger side effects without script reading responses.
+- "SameSite=Lax → cookies are never sent cross-origin": wrong; cross-origin can still be same-site.
+- "Valid form shows a different masked token on every GET → token rotated": wrong; XOR masking changes the representation while keeping the raw token intact.
+- "`HttpOnly` prevents CSRF": wrong; the browser still automatically sends the session cookie.
 
-### Kiểm tra trạng thái thay đổi là bước cuối bắt buộc
+### Checking state mutation is the mandatory final step
 
-Sau mỗi thao tác, quay lại tab hợp lệ, reload `/lab/account` hoặc gọi `/lab/state` **trong đúng session**. Trường hợp bảo vệ thành công phải có:
+After each action, return to the legitimate tab and reload `/lab/account` or call `/lab/state` **within the same session**. Successful protection must show:
 
 ```text
-Trước POST từ trang khác origin: email = safe@lab.test
-Actual POST không có CSRF:         HTTP 403
-Sau POST, cùng session:           email = safe@lab.test
+Before cross-origin POST:          email = safe@lab.test
+Actual POST without CSRF:          HTTP 403
+After POST, same session:          email = safe@lab.test
 ```
 
-Ngược lại, form hợp lệ có token:
+Conversely, a legitimate form with a token:
 
 ```text
-Trước POST cùng origin:           email = initial@lab.test
-POST có _csrf đúng:               redirect thành công
-Sau POST, cùng session:           email = safe@lab.test
+Before same-origin POST:           email = initial@lab.test
+POST with valid _csrf:             redirect succeeds
+After POST, same session:          email = safe@lab.test
 ```
 
-Không chỉ nhìn body HTML của trang lỗi: nhiều application và proxy có thể thay body nhưng vẫn giữ/ngược lại thay status. Một side effect không mong muốn mới là dấu hiệu quan trọng để đánh giá hàng rào security chain.
+Never look only at the error page's HTML body: apps and proxies can rewrite bodies while keeping or altering status codes. An unintended state mutation is the definitive warning sign of a gap in the security chain.
 
-## 26. Chuyển cùng mô hình test sang Spring Security WebFlux
+## 26. Porting the same test model to Spring Security WebFlux
 
-Phần **HTML form**, Browser Network, Same-Origin Policy, SameSite, CORS preflight, CSP, cookie jar và kiểm chứng side effect đều **không thay đổi về nguyên tắc** khi API chuyển từ Servlet sang Reactive. Nhưng **server APIs và test framework khác**:
+The **HTML form**, Browser Network, Same-Origin Policy, SameSite, CORS preflight, CSP, cookie jar, and side-effect checks remain **unchanged in principle** when the API moves from Servlet to Reactive. Only the **server APIs and test framework differ**:
 
 | Spring Security Servlet | Spring Security Reactive/WebFlux |
 | --- | --- |
@@ -1216,119 +1216,119 @@ Phần **HTML form**, Browser Network, Same-Origin Policy, SameSite, CORS prefli
 | `HttpSession` | `WebSession` |
 | `MockMvc` | `WebTestClient` |
 
-Một `SecurityWebFilterChain` Reactive cần cấu hình qua `ServerHttpSecurity` và một `ServerCsrfTokenRepository` tương ứng. Không sao chép nguyên code Servlet `HttpSession`, `HttpSecurity`, `@RequestAttribute("_csrf") CsrfToken` vào một reactive controller mà không điều chỉnh kiểu dữ liệu và deferred token handling.
+A Reactive `SecurityWebFilterChain` is configured via `ServerHttpSecurity` and a matching `ServerCsrfTokenRepository`. Do not copy Servlet's `HttpSession`, `HttpSecurity`, or `@RequestAttribute("_csrf") CsrfToken` verbatim into a reactive controller without adapting the types and deferred token handling.
 
-**Tiêu chí bảo mật giữ nguyên:** có request same-origin hợp lệ với token làm thay đổi state; form cross-origin/same-site không token có thể gửi actual POST nhưng bị từ chối; form cross-site có thể thiếu cookie vì SameSite; và **không có side effect** trong bất cứ ca bị chặn nào.
+**Security acceptance criteria stay identical:** a valid same-origin form with a token mutates state; a cross-origin/same-site tokenless form can send an actual POST yet gets rejected; a cross-site form may omit cookies due to SameSite; and **zero side effects** occur in any blocked case.
 
-### Không quên phản hồi CSRF với Reactive
+### Do not overlook Reactive CSRF responses
 
-Thành phần xử lý lỗi và nội dung `403` của WebFlux là reactive, không dùng trực tiếp Servlet `AccessDeniedHandler`. Khi kiểm tra bằng browser, hãy phân biệt status/body được thấy ở DevTools, trạng thái cookie và actual POST, thay vì giả định React/WebFlux đồng nghĩa CORS tự xử lý mọi form.
+WebFlux error handling and `403` responses are reactive rather than using Servlet's `AccessDeniedHandler`. In browser tests, verify the status/body seen in DevTools, cookie behavior, and the actual POST, rather than assuming Reactive/WebFlux means CORS automatically handles forms.
 
-## 27. Bài tập thực hành và kết quả mong đợi
+## 27. Hands-on exercises and expected outcomes
 
-### Bài A — Phân biệt CORS với form navigation
+### Exercise A — Distinguish CORS from form navigation
 
-Mở `localhost:8081/attack.html`, submit form không token, rồi thử một `fetch` cross-origin JSON trong trang test phụ do bạn kiểm soát. Quan sát method, có/không có OPTIONS và việc JS đọc được response.
+Open `localhost:8081/attack.html`, submit the tokenless form, then trigger a cross-origin JSON `fetch` from a secondary test page you control. Observe methods, presence/absence of OPTIONS, and JS readability.
 
-**Kỳ vọng:** form thông thường có actual POST mà không cần CORS preflight, nhưng CSRF chặn trước controller. `fetch` JSON/có header riêng có thể cần preflight và bị CORS chặn. Không dùng `no-cors` để tuyên bố đọc được response.
+**Expected:** the plain form sends an actual POST without CORS preflight, yet CSRF stops it before the controller. JSON/custom-header `fetch` may require preflight and be blocked by CORS. Never use `no-cors` to claim a response can be read.
 
-### Bài B — Xác nhận cookie vẫn được gửi ở same-site khác origin
+### Exercise B — Confirm cookies are still sent on same-site cross-origin
 
-Đăng nhập vào session giả bằng GET form (lab không dùng xác thực thật), submit form hợp lệ để tạo `safe@lab.test`. Mở `localhost:8081/attack.html` cùng browser context và xem request POST.
+Initialize the dummy session via GET form (the lab uses no real login), and submit a valid form to set `safe@lab.test`. Open `localhost:8081/attack.html` in the same browser context and inspect the POST request.
 
-**Kỳ vọng:** với `SameSite=Lax` và cùng hostname/scheme, cookie có thể đi tới API khác port. Tuy vậy thiếu `_csrf` nên `CsrfFilter` chặn và email không thay đổi.
+**Expected:** with `SameSite=Lax` and matching hostname/scheme, the cookie can travel to the other port's API. Because `_csrf` is missing, `CsrfFilter` blocks it and the email stays unchanged.
 
-### Bài C — So sánh với cross-site POST
+### Exercise C — Compare against a cross-site POST
 
-Thay trang nguồn bằng `127.0.0.1:8081`, giữ đích `localhost:8080`. Quan sát actual POST và cookie header.
+Switch the source page to `127.0.0.1:8081`, keeping target `localhost:8080`. Inspect the actual POST and `Cookie` header.
 
-**Kỳ vọng:** browser có thể không gửi session cookie do hostname/site và `SameSite=Lax`. Request vẫn thiếu CSRF; việc state không đổi đến từ các hàng rào phù hợp. Phải nêu rõ có/không có cookie trước khi kết luận.
+**Expected:** the browser may omit the session cookie due to hostname/site and `SameSite=Lax`. The request also lacks CSRF; unchanged state reflects these defenses working together. Explicitly document cookie presence/absence before concluding.
 
-### Bài D — Thử GET để hiểu giới hạn CSRF matcher
+### Exercise D — Try GET to understand CSRF matcher boundaries
 
-Kích link GET tới `/lab/email?email=changed@lab.test` trên trang nguồn. Kiểm tra status và state.
+Click the GET link to `/lab/email?email=changed@lab.test` on the source page. Check status and state.
 
-**Kỳ vọng:** route chỉ chấp nhận POST, GET không làm thay đổi state. Giải thích vì sao một thiết kế dùng GET để cập nhật dữ liệu có thể mở đường CSRF dù CSRF matcher không kiểm tra GET theo mặc định.
+**Expected:** the route accepts POST only, so GET leaves state unchanged. Explain why designing an endpoint that updates data on GET opens a CSRF path even though default CSRF matchers exempt GET.
 
-### Bài E — Đổi `SameSite` trong môi trường HTTPS riêng
+### Exercise E — Vary `SameSite` in an isolated HTTPS environment
 
-Nếu có lab HTTPS với hostname/test certificate phù hợp, so sánh Strict, Lax và None; Secure với cross-site top-level GET/POST.
+If you have an HTTPS lab with proper test hostnames/certificates, compare Strict, Lax, and None; Secure across cross-site top-level GET/POST.
 
-**Kỳ vọng:** cookie được gửi khác nhau theo context; third-party-cookie controls có thể tác động. **Không** đổi cookie production hoặc bỏ qua TLS verification để thực hành.
+**Expected:** cookies are attached differently by context; third-party cookie controls may also apply. **Never** modify production cookies or disable TLS verification to practice.
 
-### Bài F — Trang nguồn bị CSP `form-action` chặn
+### Exercise F — Source page blocked by CSP `form-action`
 
-Trong một bản sao `attack.html` riêng, cấu hình response CSP `form-action 'self'`, rồi thử submit tới API khác origin. So sánh Network với test gốc.
+In a separate copy of `attack.html`, configure a response header CSP `form-action 'self'`, then try submitting to the cross-origin API. Compare Network against the baseline test.
 
-**Kỳ vọng:** có thể không có actual POST do browser chặn form theo CSP của trang nguồn. Đây **không** phải bằng chứng server `CsrfFilter` đã được chạy.
+**Expected:** there may be no actual POST because the browser blocked the form under the source page's CSP. That is **not** proof that the server's `CsrfFilter` ran.
 
-### Bài G — Session timeout và token cũ
+### Exercise G — Session timeout and stale tokens
 
-Mở form hợp lệ, giữ trang ở tab A, làm session hết hạn trong lab, rồi submit lại. Sau đó tải form mới và thử lại.
+Open the legitimate form, keep the page in tab A, let the lab session expire, then submit. Next load a fresh form and retry.
 
-**Kỳ vọng:** token form cũ có thể không khớp expected token của phiên hiện tại, dẫn đến `403`; form mới cần nhận token của phiên mới. Không đánh đồng lỗi này với form khác origin không biết token.
+**Expected:** the stale form token no longer matches the current session's expected token, producing `403`; a freshly loaded form must receive the new session's token. Do not confuse this with a cross-origin page that never possessed a token.
 
-### Bài H — Authentication/authorization riêng
+### Exercise H — Separate authentication/authorization
 
-Mở rộng backend thử nghiệm bằng login giả và quyền `ROLE_USER`. So sánh ba request: (1) thiếu CSRF, (2) có token đúng nhưng thiếu quyền, (3) token đúng và đủ quyền.
+Extend the test backend with a dummy login and `ROLE_USER` requirement. Compare three requests: (1) missing CSRF, (2) valid token yet insufficient authority, (3) valid token and sufficient authority.
 
-**Kỳ vọng:** thiếu token bị CSRF chặn; token đúng nhưng thiếu quyền vẫn có thể bị `403` bởi authorization; chỉ trường hợp đủ cả hai mới được thay đổi state. Frontend không nên tự lấy token mới để “sửa” lỗi thiếu quyền.
+**Expected:** missing token is blocked by CSRF; valid token without authority can still receive `403` from authorization; only the third mutates state. The frontend must not fetch a new CSRF token to "fix" missing permissions.
 
-### Bài I — Report tái lập
+### Exercise I — Reproducible report
 
-Viết báo cáo cho bốn ca chính với method, origin, site relation, request cookie có/không, CSRF field có/không, status, side effect và filter tạo lỗi. Dùng screenshot/metadata đã che token, session ID và các header chứa credentials.
+Write a report covering the four main cases with method, origin, site relation, cookie presence, CSRF field presence, status, side effects, and failing filter. Use screenshots/metadata with all tokens, session IDs, and credential headers redacted.
 
-**Kỳ vọng:** một người khác có thể tái hiện được kết quả mà không cần bạn chia sẻ HAR hay cookie thật.
+**Expected:** another engineer can reproduce your results without needing your HAR file or real cookies.
 
-## 28. Câu hỏi tự kiểm tra
+## 28. Self-check questions
 
-1. Vì sao một form POST cross-origin thông thường không cần CORS preflight?
-2. Form navigation và `fetch` cross-origin khác nhau ở quyền đọc response của JavaScript thế nào?
-3. Một request POST từ `localhost:8081` tới `localhost:8080` là cross-origin hay cross-site? Vì sao?
-4. Tại sao cookie `SameSite=Lax` có thể được gửi trong trường hợp khác port nhưng không được gửi trong một cross-site POST?
-5. Tại sao xem `Cookie` ở request GET tải trang nguồn không đủ để biết actual POST gửi cookie gì?
-6. Vì sao `HttpOnly` không ngăn browser gửi cookie phiên khi submit form?
-7. Vì sao hai dịch vụ chạy cùng hostname khác port không được xem là hai vùng cách ly cookie?
-8. Form có hidden `_csrf` được render từ Spring Security khác form tự tạo không token ở điểm nào?
-9. `XorCsrfTokenRequestAttributeHandler` giải quyết masked token trước khi `CsrfFilter` so sánh với expected raw token ra sao?
-10. Tại sao thiếu `_csrf` trong form có thể dẫn tới `InvalidCsrfTokenException` chứ không nhất thiết `MissingCsrfTokenException`?
-11. Nếu form liên trang trả `403` nhưng state đã thay đổi, bạn kiểm tra tầng nào trước?
-12. Tại sao test dương bằng form cùng origin cần chạy trước khi kết luận test âm có ý nghĩa?
-13. Browser có thể thực hiện form navigation nhưng JavaScript trang nguồn không đọc được response như thế nào?
-14. Header `Origin`, `Referer` và `Sec-Fetch-Site` dùng để phân loại nguồn request khác nhau ra sao?
-15. Vì sao CSP `form-action` của trang nguồn không phải lớp chống CSRF mà server đích có thể dựa vào?
-16. `X-Frame-Options: DENY` có ngăn một POST từ form `target="_blank"` hay không?
-17. Tại sao việc endpoint chỉ nhận JSON không tự chứng minh an toàn khỏi mọi CSRF trong hệ thống?
-18. Vì sao không được tắt CSRF chỉ để một Playwright cross-origin form test đổi được state?
-19. Playwright có quyền thấy HTTP status của tab khác origin thì script bình thường cũng thấy được hay không?
-20. Khi chuyển ví dụ sang WebFlux, những class/filter nào phải thay và điều kiện nghiệm thu nào được giữ?
+1. Why does a plain cross-origin form POST require no CORS preflight?
+2. How do form navigation and cross-origin `fetch` differ in JavaScript's ability to read the response?
+3. Is a POST from `localhost:8081` to `localhost:8080` cross-origin or cross-site? Why?
+4. Why can a `SameSite=Lax` cookie be sent across ports on the same host yet withheld on a cross-site POST?
+5. Why is inspecting `Cookie` on the GET that loaded the source page insufficient to know what the actual POST sent?
+6. Why doesn't `HttpOnly` prevent the browser from sending the session cookie on form submission?
+7. Why can't two services on the same hostname and different ports be considered isolated cookie zones?
+8. How does a Spring Security-rendered form with hidden `_csrf` differ from a hand-crafted tokenless form?
+9. How does `XorCsrfTokenRequestAttributeHandler` resolve a masked token before `CsrfFilter` compares it with the expected raw token?
+10. Why can a missing `_csrf` field in a form produce `InvalidCsrfTokenException` rather than always `MissingCsrfTokenException`?
+11. If a cross-origin form returns `403` yet state still changed, which layer do you inspect first?
+12. Why must the positive same-origin form test run before concluding a negative test is meaningful?
+13. How can a browser execute a form navigation while source-page JavaScript cannot read the response?
+14. How do `Origin`, `Referer`, and `Sec-Fetch-Site` differ in classifying request provenance?
+15. Why isn't source-page CSP `form-action` a CSRF control that the target server can rely on?
+16. Does `X-Frame-Options: DENY` stop a POST from a `target="_blank"` form?
+17. Why doesn't an endpoint accepting only JSON prove the whole system is immune to CSRF?
+18. Why must you never disable CSRF just to make a Playwright cross-origin form test mutate state?
+19. If Playwright can observe the HTTP status of a cross-origin tab, can normal page scripts observe it too?
+20. When porting this example to WebFlux, which classes/filters change and which acceptance criteria stay the same?
 
-## 29. Checklist nghiệm thu trước khi kết luận phòng vệ form liên trang đạt
+## 29. Acceptance checklist before signing off cross-origin form defenses
 
-| Hạng mục | Điều kiện PASS |
+| Item | PASS criterion |
 | --- | --- |
-| Phạm vi test | Chỉ dùng server local/HTTPS test do mình kiểm soát, dữ liệu giả |
-| Origin của trang | Đã ghi scheme, hostname và port nguồn/đích |
-| Site context | Phân biệt same-origin, cross-origin same-site, cross-site |
-| Browser profile | Dùng đúng **cùng context** khi mô phỏng phiên nạn nhân |
-| Backend | `CsrfFilter` có mặt trong chain của `POST /lab/email` |
-| CSRF matcher | Unsafe POST không bị loại khỏi bảo vệ ngoài ý muốn |
-| Form hợp lệ | Có field `_csrf` do Spring Security cấp; submit đổi state thành công |
-| Form nguồn khác origin | Không có token, actual POST vẫn có thể được gửi |
-| Cookie same-site | Đã kiểm tra cookie có mặt trên actual POST khi phù hợp |
-| Cookie cross-site | Đã kiểm tra SameSite/hostname và lý do cookie bị chặn |
-| Kết quả âm | POST thiếu/sai token bị từ chối, HTTP status phù hợp |
-| Side effect | Email phiên hợp lệ **không đổi** sau request giả mạo |
-| CORS | Không coi absence của OPTIONS là lỗi hoặc bằng chứng chống CSRF |
-| Request headers | Kiểm tra `Origin`, `Cookie`, `Sec-Fetch-*`, form body của actual POST |
-| Content type | Biết các form encoding và giới hạn binding của server |
-| CSP | Biết liệu `form-action`/navigation policy có chặn request trước server hay không |
-| GET route | Không dùng GET để thực hiện thay đổi trạng thái |
-| Session lifecycle | Không thay đổi login/logout/session timeout giữa đối chứng khi không chủ đích |
-| Cookie isolation | Không đưa ứng dụng không tin cậy vào cùng hostname khác port |
-| Test MockMvc | Có kiểm tra token đúng thành công, token thiếu/sai bị chặn |
-| Test browser | Có kiểm tra actual POST, 403 và dữ liệu không đổi sau form liên trang |
-| Production security | Authentication, authorization, HTTPS, SameSite, CSP, HSTS và CSRF được đánh giá độc lập |
-| Báo cáo | Không phát tán CSRF token, `JSESSIONID`, credentials hoặc HAR chưa che |
+| Test scope | Local/HTTPS test servers under your control only; dummy data |
+| Page origins | Source and target scheme, hostname, and port recorded |
+| Site context | Same-origin, cross-origin same-site, and cross-site distinguished |
+| Browser profile | Same **context** used when modeling victim session |
+| Backend | `CsrfFilter` present in the chain for `POST /lab/email` |
+| CSRF matcher | Unsafe POST not unintentionally exempted from protection |
+| Legitimate form | Has Spring Security-issued `_csrf` field; submit mutates state |
+| Cross-origin form | Tokenless; actual POST can still be dispatched |
+| Same-site cookie | Cookie presence verified on actual POST where applicable |
+| Cross-site cookie | SameSite/hostname and cookie blocking reasons checked |
+| Negative outcome | POST missing/wrong token rejected with appropriate HTTP status |
+| Side effect | Legitimate session email **unchanged** after forged request |
+| CORS | Absence of OPTIONS not treated as an error or CSRF proof |
+| Request headers | `Origin`, `Cookie`, `Sec-Fetch-*`, and form body checked on actual POST |
+| Content types | Form encodings and server binding boundaries understood |
+| CSP | Checked whether `form-action`/navigation policies blocked before server |
+| GET routes | GET never used to perform state changes |
+| Session lifecycle | Login/logout/session timeout not altered unintentionally between controls |
+| Cookie isolation | Untrusted apps not colocated on same hostname with different ports |
+| MockMvc tests | Valid token succeeds; missing/wrong token rejected |
+| Browser tests | Actual POST, 403, and unchanged data verified after cross-origin form |
+| Production security | Authentication, authorization, HTTPS, SameSite, CSP, HSTS, and CSRF evaluated independently |
+| Reporting | No CSRF tokens, `JSESSIONID`, credentials, or unredacted HARs leaked |
 
-**Ghi nhớ:** **HTML form có thể gửi POST liên origin mà không cần CORS preflight; khả năng đọc response bị SOP hạn chế không làm một request có side effect trở nên vô hại.** Khi cookie phiên có thể được browser tự gửi, `CsrfFilter` cần xác minh token hợp lệ trước controller. Hãy thử **form thật cùng origin có token → form khác origin cùng site không token → form khác site không token**, rồi đối chiếu **actual POST, request cookie, token field, status và trạng thái phiên sau thao tác**. Chỉ kết luận bảo vệ CSRF hoạt động khi request giả mạo bị từ chối **và không làm thay đổi dữ liệu**.
+**Remember:** **HTML forms can send cross-origin POSTs without CORS preflight; SOP blocking response reads does not render a state-changing request harmless.** Whenever a browser can automatically attach a session cookie, `CsrfFilter` must verify a valid token before the controller runs. Test **legitimate same-origin form with token → cross-origin same-site tokenless form → cross-site tokenless form**, then verify **actual POST, request cookie, token field, status, and post-action session state**. Conclude CSRF defense works only when the forged request is rejected **and leaves data unchanged**.

@@ -1,44 +1,44 @@
-# Relation dạng profile
+# Profile Relations
 
-Một custom relation cho client biết link dẫn tới loại tài nguyên hoặc thao tác nào. Nhưng đôi khi tên relation và media type chưa đủ để giải thích vocabulary, quy ước dữ liệu hoặc semantics nghiệp vụ của representation. Khi đó, API có thể công bố một profile để mô tả phần ngữ nghĩa bổ sung mà representation tuân theo.
+A custom relation tells a client what type of resource or operation a link leads to. Sometimes, however, the relation name and media type are not enough to explain the vocabulary, data conventions, or business semantics of a representation. In such cases, the API can publish a profile to describe the additional semantics that the representation conforms to.
 
-Web Linking định nghĩa relation chuẩn `profile` để biểu diễn mối quan hệ giữa representation hiện tại và profile của nó. Spring HATEOAS cung cấp `IanaLinkRelations.PROFILE` để tạo link này. Một profile có thể được mô tả bằng ALPS (Application-Level Profile Semantics), một media type dành cho metadata ngữ nghĩa của tài nguyên. Spring HATEOAS cung cấp các value object `Alps`, `Descriptor`, `Doc` và `Ext` để xây dựng tài liệu ALPS trực tiếp trong controller.
+Web Linking defines the standard `profile` relation to express the relationship between the current representation and its profile. Spring HATEOAS provides `IanaLinkRelations.PROFILE` to create this link. A profile can be described using ALPS (Application-Level Profile Semantics), a media type for semantic metadata about resources. Spring HATEOAS provides the value objects `Alps`, `Descriptor`, `Doc`, and `Ext` to build ALPS documents directly in a controller.
 
-Bài học này tập trung vào cách công bố profile link trong representation, xây dựng ALPS document và phân biệt profile với custom relation URI/CURIE.
+This lesson focuses on publishing profile links in representations, building ALPS documents, and distinguishing profiles from custom relation URIs/CURIEs.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa của IANA link relation `profile` theo RFC 6906.
-- Phân biệt profile URI, profile link và custom link relation.
-- Dùng `IanaLinkRelations.PROFILE` để công bố profile từ một representation.
-- Tạo ALPS document bằng API của Spring HATEOAS.
-- Mô tả thuộc tính dữ liệu và semantics thao tác bằng ALPS descriptor.
-- Trả ALPS với media type `application/alps+json`.
-- Kiểm thử profile link và ALPS document trong HTTP response.
-- Thiết kế profile URI ổn định để hỗ trợ client và khả năng tiến hóa API.
+- Explain the meaning of the IANA `profile` link relation under RFC 6906.
+- Distinguish a profile URI, a profile link, and a custom link relation.
+- Use `IanaLinkRelations.PROFILE` to publish a profile from a representation.
+- Build an ALPS document using the Spring HATEOAS API.
+- Describe data properties and operation semantics with ALPS descriptors.
+- Serve ALPS with the `application/alps+json` media type.
+- Test profile links and ALPS documents in HTTP responses.
+- Design stable profile URIs to support clients and API evolution.
 
-## Profile là gì?
+## What Is a Profile?
 
-Profile mô tả thêm semantics của một representation, chẳng hạn:
+A profile describes additional semantics of a representation, such as:
 
-- Các quy ước và ràng buộc của những trường dữ liệu.
-- Ý nghĩa nghiệp vụ của một thuộc tính.
-- Vocabulary mà client có thể sử dụng để diễn giải dữ liệu.
-- Các thao tác hoặc trạng thái có ý nghĩa trong miền nghiệp vụ.
+- Conventions and constraints on data fields.
+- The business meaning of a property.
+- The vocabulary clients can use to interpret the data.
+- Meaningful operations or states within the business domain.
 
-Theo RFC 6906, profile bổ sung ngữ nghĩa mà media type cơ sở chưa mô tả. Profile không được thay đổi semantics cơ bản của representation khi client không biết profile đó. Nhờ vậy, client chỉ hiểu media type vẫn có thể xử lý representation theo quy tắc cơ bản; client hiểu profile có thể áp dụng thêm các quy tắc chuyên biệt.
+According to RFC 6906, a profile supplements semantics that the base media type does not describe. A profile must not alter the basic semantics of the representation for clients that do not recognize that profile. As a result, clients that only understand the media type can still process the representation according to its baseline rules, while profile-aware clients can apply specialized rules.
 
-Ví dụ, hai API đều trả JSON hoặc HAL và có trường `status`. Media type cho biết cách đọc cấu trúc dữ liệu, nhưng không giải thích đầy đủ `PENDING_REVIEW`, `READY_TO_SHIP` hay `CANCELLED` có ý nghĩa nghiệp vụ gì. Profile có thể định nghĩa vocabulary và quy ước trạng thái đó.
+For example, two APIs may both return JSON or HAL and include a `status` field. The media type explains how to parse the data structure, but it does not fully explain what `PENDING_REVIEW`, `READY_TO_SHIP`, or `CANCELLED` mean in business terms. A profile can define that vocabulary and those state conventions.
 
-Profile được nhận diện bằng URI. URI này chủ yếu đóng vai trò định danh; nó không bắt buộc phải truy xuất được như một trang web. Tuy nhiên, nếu API có thể cung cấp tài liệu máy đọc hoặc tài liệu cho nhà phát triển tại URI đó, client sẽ dễ khám phá semantics hơn.
+A profile is identified by a URI. This URI primarily serves as an identifier; it is not required to be dereferenceable like a web page. However, if the API can serve machine-readable or developer-readable documentation at that URI, clients can discover semantics more easily.
 
-## IANA link relation profile
+## The IANA profile Link Relation
 
-RFC 6906 đăng ký relation `profile`. Relation này cho biết representation của resource tuân theo một profile nhất định, mà không làm thay đổi semantics cơ bản của representation.
+RFC 6906 registers the `profile` relation. This relation indicates that a resource representation conforms to a specific profile without changing the representation's baseline semantics.
 
-Trong Spring HATEOAS, dùng hằng `IanaLinkRelations.PROFILE`:
+In Spring HATEOAS, use the `IanaLinkRelations.PROFILE` constant:
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -50,7 +50,7 @@ Link profileLink = Link.of(
 );
 ```
 
-Khi serialize theo HAL, link có thể xuất hiện như sau:
+When serialized as HAL, the link may appear as follows:
 
 ```json
 {
@@ -62,11 +62,11 @@ Khi serialize theo HAL, link có thể xuất hiện như sau:
 }
 ```
 
-Client nhìn thấy relation `profile` và biết URI đích định danh profile mà representation tuân theo. Đây là một relation chuẩn của IANA, không phải custom relation do API tự đặt.
+The client sees the `profile` relation and knows the target URI identifies the profile to which the representation conforms. This is a standard IANA relation, not a custom relation invented by the API.
 
-### Gắn profile link vào representation
+### Attaching a Profile Link to a Representation
 
-Một representation có thể chứa link `self`, link nghiệp vụ và link `profile`. Ví dụ:
+A representation can contain a `self` link, business links, and a `profile` link. Example:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -79,11 +79,11 @@ EntityModel<OrderView> model = EntityModel.of(
     Link.of("/orders/42").withSelfRel(),
     Link.of("/profiles/orders", IanaLinkRelations.PROFILE)
         .withType(MediaTypes.ALPS_JSON_VALUE)
-        .withTitle("Ngữ nghĩa của tài nguyên đơn hàng")
+        .withTitle("Semantics of the order resource")
 );
 ```
 
-`withType(MediaTypes.ALPS_JSON_VALUE)` cho biết media type mà client có thể mong đợi ở tài nguyên profile. `withTitle()` bổ sung nhãn dễ đọc. Khi trả model bằng HAL, response có thể có cấu trúc:
+`withType(MediaTypes.ALPS_JSON_VALUE)` indicates the media type the client can expect at the profile resource. `withTitle()` adds a human-readable label. When returning the model as HAL, the response may have this structure:
 
 ```json
 {
@@ -97,13 +97,13 @@ EntityModel<OrderView> model = EntityModel.of(
     "profile": {
       "href": "/profiles/orders",
       "type": "application/alps+json",
-      "title": "Ngữ nghĩa của tài nguyên đơn hàng"
+      "title": "Semantics of the order resource"
     }
   }
 }
 ```
 
-Trong ứng dụng thực tế, nên dùng `WebMvcLinkBuilder` hoặc `WebFluxLinkBuilder` để tạo URI từ mapping controller thay vì tự ghép đường dẫn. Ví dụ:
+In a real application, use `WebMvcLinkBuilder` or `WebFluxLinkBuilder` to build URIs from controller mappings instead of manually concatenating paths. Example:
 
 ```java
 Link profileLink = linkTo(ProfileController.class)
@@ -112,31 +112,31 @@ Link profileLink = linkTo(ProfileController.class)
     .withType(MediaTypes.ALPS_JSON_VALUE);
 ```
 
-Đoạn code giả định `ProfileController` có mapping cấp lớp là `/profiles` và method profile được ánh xạ tới `/orders`.
+This snippet assumes `ProfileController` has a class-level mapping of `/profiles` and the profile method is mapped to `/orders`.
 
-## Profile relation khác custom relation như thế nào?
+## How Does a Profile Relation Differ from a Custom Relation?
 
-Profile link và custom relation URI giải quyết hai câu hỏi khác nhau:
+A profile link and a custom relation URI answer two different questions:
 
-| Cơ chế | Câu hỏi mà client được trả lời | Ví dụ |
+| Mechanism | Question Answered for the Client | Example |
 |---|---|---|
-| Custom relation | Link này dẫn tới loại tài nguyên hoặc thao tác nào? | `ex:cancel`, `ex:payments` |
-| Profile relation | Representation hiện tại tuân theo vocabulary hoặc semantics bổ sung nào? | `profile` trỏ tới `/profiles/orders` |
-| Profile URI | Profile được định danh bằng URI nào? | `https://api.example.test/profiles/orders` |
-| ALPS descriptor | Thuật ngữ hoặc thao tác trong profile có nghĩa gì? | `status`, `cancelOrder`, `createOrder` |
+| Custom relation | What resource type or operation does this link lead to? | `ex:cancel`, `ex:payments` |
+| Profile relation | What vocabulary or additional semantics does the current representation follow? | `profile` pointing to `/profiles/orders` |
+| Profile URI | By what URI is the profile identified? | `https://api.example.test/profiles/orders` |
+| ALPS descriptor | What does a term or operation in the profile mean? | `status`, `cancelOrder`, `createOrder` |
 
-Ví dụ, relation `ex:cancel` có thể chỉ tới endpoint hủy đơn hàng. Profile của representation giải thích `cancel` có nghĩa gì trong miền đơn hàng, điều kiện trạng thái nào cho phép hủy và các thuật ngữ liên quan.
+For example, the `ex:cancel` relation might point to the order cancellation endpoint. The representation's profile explains what `cancel` means in the order domain, which state conditions allow cancellation, and related terms.
 
-Một link relation tùy chỉnh nên được định danh bằng URI duy nhất, hoặc được rút gọn bằng CURIE trong HAL. Profile không thay thế relation của link hành động. Nếu client cần khám phá thao tác hủy, API vẫn cần công bố link có relation tương ứng; profile chỉ bổ sung tài liệu semantics cho vocabulary của API.
+A custom link relation should be identified by a unique URI, or shortened with a CURIE in HAL. A profile does not replace the relation of an action link. If clients need to discover a cancel operation, the API must still publish a link with the corresponding relation; the profile only supplements semantic documentation for the API's vocabulary.
 
-### Phân biệt rel profile với Link.withProfile
+### Distinguishing rel=profile from Link.withProfile
 
-Spring HATEOAS có hai API dễ bị nhầm:
+Spring HATEOAS has two APIs that are easy to confuse:
 
-- `withRel(IanaLinkRelations.PROFILE)` đặt relation của link thành `profile`. Đây là cách công bố một link tới profile của representation hiện tại.
-- `withProfile(uri)` đặt thuộc tính `profile` trên chính link object. Thuộc tính này mô tả profile liên quan tới target của link trong các representation hỗ trợ thuộc tính đó.
+- `withRel(IanaLinkRelations.PROFILE)` sets the link's relation to `profile`. This is how you publish a link to the current representation's profile.
+- `withProfile(uri)` sets the `profile` attribute on the link object itself. This attribute describes the profile associated with the link's target in representations that support that attribute.
 
-Ví dụ:
+Example:
 
 ```java
 Link profileRelation = Link.of(
@@ -148,11 +148,11 @@ Link customerLink = Link.of("/customers/7", "customer")
     .withProfile("https://api.example.test/profiles/customer");
 ```
 
-Hai link có ý nghĩa khác nhau. Link đầu có relation `profile`, nên nó công bố profile của representation hiện tại. Link thứ hai vẫn có relation `customer`; thuộc tính `profile` bổ sung thông tin về profile của tài nguyên đích mà link trỏ tới.
+These two links have different meanings. The first has the `profile` relation, so it advertises the profile of the current representation. The second still has the `customer` relation; its `profile` attribute provides metadata about the profile of the target resource the link points to.
 
-Nếu mục tiêu là cho client biết representation hiện tại tuân theo profile nào, hãy công bố link có relation `profile`. Không dùng `withProfile()` như thể nó tự tạo ra một relation `profile`.
+If the goal is to tell clients which profile the current representation conforms to, publish a link with the `profile` relation. Do not use `withProfile()` as if it automatically creates a `profile` relation.
 
-Với HAL, thuộc tính `profile` trên link object có thể được serialize riêng:
+In HAL, the `profile` attribute on a link object can be serialized as its own property:
 
 ```json
 {
@@ -165,65 +165,65 @@ Với HAL, thuộc tính `profile` trên link object có thể được serializ
 }
 ```
 
-Ở đây relation vẫn là `customer`. Thuộc tính `profile` chỉ mô tả profile liên quan tới tài nguyên đích của link.
+Here the relation is still `customer`. The `profile` property only describes the profile associated with the link's target resource.
 
 
-## ALPS là gì?
+## What Is ALPS?
 
-ALPS (Application-Level Profile Semantics) là media type dùng để cung cấp metadata dựa trên profile cho một resource khác. Một ALPS document mô tả semantics ứng dụng theo cách độc lập với media type biểu diễn resource. Vì vậy, cùng một profile có thể giải thích representation HAL, Collection+JSON, Siren hoặc một định dạng ứng dụng khác.
+ALPS (Application-Level Profile Semantics) is a media type used to provide profile-based metadata for another resource. An ALPS document describes application semantics independently of the media type representing the resource. Thus, the same profile can explain HAL, Collection+JSON, Siren, or another application-specific format.
 
-Spring HATEOAS hỗ trợ ALPS qua package:
+Spring HATEOAS supports ALPS through the package:
 
 ```java
 org.springframework.hateoas.mediatype.alps
 ```
 
-Các kiểu chính:
+Key types:
 
-| Kiểu | Vai trò |
+| Type | Role |
 |---|---|
-| `Alps` | Tài liệu ALPS gốc, chứa version, doc và descriptors |
-| `Descriptor` | Mô tả một thuật ngữ, thuộc tính hoặc semantics thao tác |
-| `Doc` | Phần mô tả bằng văn bản hoặc liên kết tài liệu |
-| `Ext` | Tham chiếu tới phần mở rộng metadata bên ngoài |
-| `Type` | Phân loại descriptor như `SEMANTIC`, `SAFE`, `IDEMPOTENT`, `UNSAFE` |
-| `Format` | Định dạng nội dung của phần `Doc`, ví dụ `TEXT`, `HTML`, `MARKDOWN`, `ASCIIDOC` |
+| `Alps` | Root ALPS document containing version, doc, and descriptors |
+| `Descriptor` | Describes a term, property, or operation semantics |
+| `Doc` | Textual description section or documentation link |
+| `Ext` | Reference to external metadata extensions |
+| `Type` | Classifies descriptors such as `SEMANTIC`, `SAFE`, `IDEMPOTENT`, `UNSAFE` |
+| `Format` | Content format of the `Doc` section, e.g., `TEXT`, `HTML`, `MARKDOWN`, `ASCIIDOC` |
 
-Media type của ALPS JSON là `application/alps+json`, được Spring HATEOAS cung cấp qua `MediaTypes.ALPS_JSON` và `MediaTypes.ALPS_JSON_VALUE`.
+The ALPS JSON media type is `application/alps+json`, provided by Spring HATEOAS via `MediaTypes.ALPS_JSON` and `MediaTypes.ALPS_JSON_VALUE`.
 
-ALPS không phải một media type thay thế HAL. HAL mô tả cách serialize representation có link; ALPS mô tả semantics của vocabulary mà representation sử dụng.
+ALPS is not a media type that replaces HAL. HAL describes how to serialize representations containing links; ALPS describes the semantics of the vocabulary used by the representation.
 
-## Descriptor trong ALPS
+## Descriptors in ALPS
 
-Một descriptor có thể mô tả một thuộc tính hoặc một thao tác:
+A descriptor can describe either a property or an operation:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `id` | Định danh duy nhất của descriptor trong profile |
-| `name` | Tên thuật ngữ hoặc thao tác mà client có thể nhận diện |
-| `type` | Loại semantics của descriptor |
-| `doc` | Nội dung giải thích descriptor |
-| `href` | URI tham chiếu liên quan nếu cần |
-| `descriptor` | Các descriptor con để mô tả cấu trúc lồng nhau |
-| `ext` | Metadata mở rộng được tham chiếu từ bên ngoài |
-| `rt` | Resource type liên quan tới descriptor |
+| `id` | Unique identifier of the descriptor within the profile |
+| `name` | Name of the term or operation that clients can recognize |
+| `type` | Semantic type of the descriptor |
+| `doc` | Content explaining the descriptor |
+| `href` | Related reference URI if needed |
+| `descriptor` | Child descriptors to describe nested structures |
+| `ext` | Externally referenced extension metadata |
+| `rt` | Resource type associated with the descriptor |
 
-Các giá trị `Type` quan trọng:
+Important `Type` values:
 
-| Type | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `SEMANTIC` | Thuật ngữ hoặc dữ liệu có ý nghĩa trong miền ứng dụng |
-| `SAFE` | Thao tác không làm thay đổi trạng thái resource |
-| `IDEMPOTENT` | Thao tác có cùng hiệu ứng khi được thực hiện lặp lại |
-| `UNSAFE` | Thao tác có thể làm thay đổi trạng thái resource |
+| `SEMANTIC` | Meaningful term or data element in the application domain |
+| `SAFE` | Operation that does not alter resource state |
+| `IDEMPOTENT` | Operation that produces the same effect when executed repeatedly |
+| `UNSAFE` | Operation that may alter resource state |
 
-Ví dụ, `status` là descriptor kiểu `SEMANTIC`; thao tác truy vấn có thể là `SAFE`; thao tác thay thế dữ liệu thường là `IDEMPOTENT`; thao tác hủy đơn hàng có thể là `UNSAFE`.
+For example, `status` is a `SEMANTIC` descriptor; a query operation can be `SAFE`; a data replacement operation is typically `IDEMPOTENT`; an order cancellation operation can be `UNSAFE`.
 
-ALPS mô tả vocabulary và semantics ở mức ứng dụng. Nó không tự tạo endpoint, không cấp quyền thực hiện thao tác và không thay thế validation hoặc affordance metadata của một media type khác.
+ALPS describes application-level vocabulary and semantics. It does not automatically create endpoints, grant permission to execute operations, or replace validation or affordance metadata from another media type.
 
-## Xây dựng ALPS document bằng Spring HATEOAS
+## Building an ALPS Document with Spring HATEOAS
 
-Spring HATEOAS không yêu cầu bật một cấu hình riêng để tạo ALPS. Bạn tạo đối tượng `Alps` và trả về từ controller MVC hoặc WebFlux. Ví dụ sau mô tả một đơn hàng:
+Spring HATEOAS does not require enabling a separate configuration to generate ALPS. You create an `Alps` object and return it from an MVC or WebFlux controller. The following example describes an order:
 
 ```java
 import java.util.List;
@@ -250,7 +250,7 @@ class ProfileController {
             .version("1.0")
             .doc(Alps.doc()
                 .href("https://api.example.test/docs/order-profile")
-                .value("Vocabulary và semantics của tài nguyên đơn hàng.")
+                .value("Vocabulary and semantics of the order resource.")
                 .format(Format.TEXT)
                 .build())
             .descriptor(List.of(
@@ -287,16 +287,16 @@ class ProfileController {
 }
 ```
 
-Đoạn code dùng `Alps.alps()` để tạo document builder, `Alps.doc()` để tạo phần mô tả và `Descriptor.builder()` để khai báo vocabulary. `Type.UNSAFE` cho biết descriptor `cancel` đại diện một thao tác có thể thay đổi trạng thái.
+The code uses `Alps.alps()` to create the document builder, `Alps.doc()` to create the documentation section, and `Descriptor.builder()` to declare the vocabulary. `Type.UNSAFE` indicates that the `cancel` descriptor represents an operation that may modify state.
 
-Controller công bố endpoint profile với `produces = MediaTypes.ALPS_JSON_VALUE`. Khi client yêu cầu:
+The controller exposes the profile endpoint with `produces = MediaTypes.ALPS_JSON_VALUE`. When a client requests:
 
 ```http
 GET /profiles/orders HTTP/1.1
 Accept: application/alps+json
 ```
 
-Spring HATEOAS serialize đối tượng `Alps` thành ALPS JSON. Hình thức response rút gọn có thể như sau:
+Spring HATEOAS serializes the `Alps` object to ALPS JSON. A condensed response may look like this:
 
 ```json
 {
@@ -304,7 +304,7 @@ Spring HATEOAS serialize đối tượng `Alps` thành ALPS JSON. Hình thức r
   "doc": {
     "format": "TEXT",
     "href": "https://api.example.test/docs/order-profile",
-    "value": "Vocabulary và semantics của tài nguyên đơn hàng."
+    "value": "Vocabulary and semantics of the order resource."
   },
   "descriptor": [
     {
@@ -322,11 +322,11 @@ Spring HATEOAS serialize đối tượng `Alps` thành ALPS JSON. Hình thức r
 }
 ```
 
-Đây là metadata profile, không phải payload của đơn hàng. Các descriptor con định nghĩa vocabulary mà client có thể dùng khi diễn giải representation hoặc các thao tác liên quan.
+This is profile metadata, not the order payload itself. Child descriptors define the vocabulary clients can use when interpreting the representation or related operations.
 
-## Công bố profile link cùng HAL representation
+## Publishing a Profile Link Alongside a HAL Representation
 
-Khi đã có profile endpoint, resource đơn hàng có thể công bố link tới profile:
+Once a profile endpoint exists, an order resource can publish a link to the profile:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -369,33 +369,33 @@ class OrderController {
             .slash("orders")
             .withRel(IanaLinkRelations.PROFILE)
             .withType(MediaTypes.ALPS_JSON_VALUE)
-            .withTitle("Vocabulary và semantics của tài nguyên đơn hàng");
+            .withTitle("Vocabulary and semantics of the order resource");
 
         return EntityModel.of(order, self, profile);
     }
 }
 ```
 
-Ở đây `ProfileController` có mapping cấp lớp `/profiles`, nên `linkTo(ProfileController.class).slash("orders")` tạo link tới endpoint profile `/profiles/orders`. `withRel(IanaLinkRelations.PROFILE)` đặt relation chuẩn; `withType()` thông báo media type ALPS của target.
+Here `ProfileController` has a class-level mapping `/profiles`, so `linkTo(ProfileController.class).slash("orders")` creates a link to the `/profiles/orders` profile endpoint. `withRel(IanaLinkRelations.PROFILE)` sets the standard relation; `withType()` advertises the ALPS media type of the target.
 
-Client có thể điều hướng theo hai bước:
+A client can navigate in two steps:
 
 ```mermaid
 flowchart TD
-    A["GET /orders/42<br/>Accept: application/hal+json"] --> B["Representation đơn hàng"]
+    A["GET /orders/42<br/>Accept: application/hal+json"] --> B["Order representation"]
     B -->|"rel=profile"| C["GET /profiles/orders"]
-    C -->|"application/alps+json"| D["ALPS vocabulary và semantics"]
-    B --> E["Client diễn giải dữ liệu và thao tác"]
+    C -->|"application/alps+json"| D["ALPS vocabulary and semantics"]
+    B --> E["Client interprets data and operations"]
     D --> E
 ```
 
-Không phải client nào cũng cần tải profile. Client không biết profile vẫn có thể xử lý HAL theo semantics cơ bản; client có hỗ trợ profile có thể lấy ALPS document để hiểu thêm vocabulary.
+Not every client needs to fetch the profile. A client unaware of profiles can still process HAL using baseline semantics; a profile-aware client can retrieve the ALPS document to understand additional vocabulary.
 
-## Profile link và custom relation URI/CURIE
+## Profile Links and Custom Relation URIs/CURIEs
 
-Trong HAL, relation chuẩn được định danh bằng tên đã đăng ký với IANA. Relation mở rộng do API tự định nghĩa phải dùng URI để tránh trùng tên hoặc xung đột semantics. Spring HATEOAS hỗ trợ `CurieProvider` để rút gọn các URI relation đó thành CURIE.
+In HAL, standard relations are identified by IANA-registered names. API-defined extension relations must use URIs to avoid name collisions or semantic conflicts. Spring HATEOAS supports `CurieProvider` to shorten those relation URIs into CURIEs.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -416,44 +416,44 @@ Ví dụ:
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `ex:cancel` là custom relation, có thể mở rộng thành URI `https://api.example.test/rels/cancel`.
-- `profile` là IANA relation chuẩn.
-- ALPS document tại `/profiles/orders` có thể mô tả semantics của `cancel` và các thuật ngữ khác.
+- `ex:cancel` is a custom relation that expands to the URI `https://api.example.test/rels/cancel`.
+- `profile` is a standard IANA relation.
+- The ALPS document at `/profiles/orders` can describe the semantics of `cancel` and other terms.
 
-CURIE rút gọn tên relation URI; profile giải thích semantics bổ sung của representation. Hai cơ chế có thể được dùng cùng nhau.
+CURIEs shorten relation URI names; profiles explain the additional semantics of the representation. Both mechanisms can be used together.
 
-## Khi nào nên dùng profile?
+## When Should Profiles Be Used?
 
-Profile hữu ích khi nhiều resource hoặc nhiều media type cùng chia sẻ một vocabulary:
+Profiles are useful when multiple resources or multiple media types share a common vocabulary:
 
-- Nhiều endpoint dùng chung khái niệm trạng thái đơn hàng.
-- HAL và JSON khác nhau nhưng cần dùng cùng bộ thuật ngữ nghiệp vụ.
-- Client cần biết semantics của thuộc tính mà schema JSON không thể giải thích đầy đủ.
-- API muốn công bố một vocabulary dùng chung cho nhiều resource type.
-- Nhà cung cấp muốn mô tả semantics của các custom relation và thao tác ở một nơi.
+- Multiple endpoints share the concept of order statuses.
+- Different HAL and JSON formats need to use the same business glossary.
+- Clients need property semantics that JSON Schema alone cannot fully explain.
+- The API wants to advertise a shared vocabulary across multiple resource types.
+- The provider wants to describe the semantics of custom relations and operations in one place.
 
-Profile không nên trở thành một bản sao dài của tài liệu hướng dẫn API. Hãy tập trung vào vocabulary, semantics và các quy ước máy có thể nhận diện. Các hướng dẫn quy trình, ví dụ phức tạp và nội dung dành cho người dùng có thể được liên kết qua phần `Doc` hoặc tài liệu riêng.
+A profile should not become a lengthy copy of an API user guide. Focus on vocabulary, semantics, and machine-identifiable conventions. Workflow guides, complex examples, and user-facing prose can be linked via `Doc` or separate documentation.
 
-## Thiết kế và quản lý profile URI
+## Designing and Managing Profile URIs
 
-Profile URI là một phần hợp đồng mà client có thể lưu lại và nhận diện. Vì vậy:
+A profile URI is part of the contract that clients can store and recognize. Therefore:
 
-1. Dùng URI ổn định, có namespace thuộc quyền quản lý của tổ chức.
-2. Đặt tên profile theo resource hoặc vocabulary mà nó mô tả.
-3. Nếu URI có thể truy xuất, trả về tài liệu profile phù hợp, chẳng hạn ALPS JSON.
-4. Duy trì semantics của profile hiện có; nếu thay đổi không tương thích, phát hành profile URI mới.
-5. Có thể công bố nhiều profile nếu một representation tuân theo nhiều bộ semantics bổ sung.
-6. Không giả định client sẽ tự động tải profile; client có thể chỉ dùng URI như một định danh.
+1. Use a stable URI with a namespace controlled by your organization.
+2. Name the profile after the resource or vocabulary it describes.
+3. If the URI is dereferenceable, return an appropriate profile document, such as ALPS JSON.
+4. Preserve the semantics of an existing profile; if making incompatible changes, publish a new profile URI.
+5. Multiple profiles can be published if a representation conforms to multiple supplementary semantic sets.
+6. Do not assume clients will automatically fetch the profile; clients may simply treat the URI as an identifier.
 
-Profile URI không phải endpoint thao tác. Việc client truy xuất profile không cấp quyền thực hiện các thao tác mà profile mô tả. Server vẫn phải kiểm tra xác thực, phân quyền và trạng thái nghiệp vụ ở endpoint thật.
+A profile URI is not an operational endpoint. Fetching a profile does not grant permission to execute the operations described by the profile. The server must still enforce authentication, authorization, and business state checks at the real endpoint.
 
-## Kiểm thử profile link và ALPS document
+## Testing Profile Links and ALPS Documents
 
-Kiểm thử nên xác nhận representation có link với relation `profile`, link chỉ đúng URI và target trả đúng media type ALPS.
+Tests should confirm that the representation includes a link with the `profile` relation, that the link points to the expected URI, and that the target returns the ALPS media type.
 
-Ví dụ kiểm thử tích hợp:
+Integration test example:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -505,34 +505,34 @@ class OrderProfileLinkTest {
 }
 ```
 
-Ví dụ giả định `OrderController`, `ProfileController` và `OrderService` nằm trong cùng application context. Nếu dùng test slice thay vì `@SpringBootTest`, hãy import controller profile, mock service và cấu hình hypermedia tương ứng.
+This example assumes `OrderController`, `ProfileController`, and `OrderService` are in the same application context. If using a test slice instead of `@SpringBootTest`, import the profile controller, mock services, and hypermedia configuration accordingly.
 
-Ngoài ra, nên kiểm thử:
+In addition, consider testing that:
 
-- Link `profile` vẫn được công bố khi representation có thêm custom relation.
-- Profile endpoint trả đúng `application/alps+json`.
-- ALPS document có descriptor ổn định cho các field và thao tác công khai.
-- Client không hiểu profile vẫn có thể đọc representation theo media type cơ bản.
-- Profile URI cũ vẫn giữ semantics đã công bố hoặc được thay bằng URI mới có chủ đích.
+- The `profile` link is still published when the representation includes additional custom relations.
+- The profile endpoint returns `application/alps+json`.
+- The ALPS document contains stable descriptors for public fields and operations.
+- Clients that do not understand the profile can still read the representation under its base media type.
+- Old profile URIs retain their published semantics or are intentionally replaced with new URIs.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Dùng custom relation `profile` tự đặt | Có thể nhầm với relation chuẩn IANA | Dùng `IanaLinkRelations.PROFILE` |
-| Nhầm profile relation với `Link.withProfile()` | Profile của representation hiện tại không được công bố như mong đợi | Thêm link có relation `profile`; chỉ dùng `withProfile()` cho thuộc tính profile của link target |
-| Dùng ALPS thay cho HAL | Client mất cấu trúc representation và link điều hướng | Trả HAL cho resource và ALPS riêng cho profile |
-| Nghĩ ALPS tự tạo endpoint hoặc affordance | Client thấy vocabulary nhưng không có link thao tác thực tế | Công bố link/affordance riêng cho thao tác |
-| Dùng profile URI không ổn định | Client khó nhận diện semantics qua các phiên bản | Dùng URI ổn định và phát hành URI mới khi thay đổi không tương thích |
-| Nhồi toàn bộ tài liệu hướng dẫn vào descriptor | Profile khó đọc và khó tái sử dụng | Mô tả vocabulary ngắn gọn; liên kết tài liệu chi tiết qua `Doc` |
-| Coi profile URI luôn phải tải được | Client có thể xử lý sai khi URI chỉ là định danh | Chỉ dereference nếu profile được thiết kế để cung cấp tài liệu tại URI đó |
-| Cho rằng profile thay thế bảo mật | Client có thể cố gọi thao tác không được phép | Kiểm tra quyền và điều kiện nghiệp vụ tại endpoint |
+| Defining a custom `profile` relation manually | Can be confused with the standard IANA relation | Use `IanaLinkRelations.PROFILE` |
+| Confusing the `profile` relation with `Link.withProfile()` | The current representation's profile is not published as expected | Add a link with the `profile` relation; use `withProfile()` only for the profile attribute of a link target |
+| Using ALPS instead of HAL | Clients lose representation structure and navigation links | Return HAL for resources and ALPS separately for profiles |
+| Assuming ALPS generates endpoints or affordances | Clients see vocabulary but lack actual action links | Publish links/affordances separately for operations |
+| Using unstable profile URIs | Clients struggle to recognize semantics across versions | Use stable URIs and issue a new URI for incompatible changes |
+| Stuffing full tutorial docs into descriptors | Profiles become hard to read and reuse | Describe vocabulary concisely; link detailed docs via `Doc` |
+| Assuming profile URIs must always be downloadable | Clients may fail when a URI is used purely as an identifier | Dereference only if the profile is designed to serve docs at that URI |
+| Treating profiles as a substitute for security | Clients may attempt unauthorized operations | Enforce permissions and business rules at the endpoint |
 
-## Ghi nhớ
+## Key Takeaways
 
-Relation `profile` theo RFC 6906 cho biết representation tuân theo một bộ semantics bổ sung mà không thay đổi semantics cơ bản của media type. Spring HATEOAS cung cấp `IanaLinkRelations.PROFILE` để công bố link tới profile. ALPS (`application/alps+json`) có thể mô tả vocabulary, thuộc tính và semantics thao tác bằng các descriptor; Spring HATEOAS hỗ trợ tạo tài liệu này qua `Alps`, `Descriptor`, `Doc` và `Type`. Profile bổ sung ý nghĩa cho custom relation URI/CURIE nhưng không thay thế link điều hướng hoặc affordance thực tế. Giữ profile URI ổn định, công bố media type của profile và kiểm thử cả profile link lẫn ALPS document.
+The `profile` relation under RFC 6906 indicates that a representation adheres to an additional set of semantics without changing the base semantics of the media type. Spring HATEOAS provides `IanaLinkRelations.PROFILE` to publish a link to a profile. ALPS (`application/alps+json`) can describe vocabulary, properties, and operation semantics via descriptors; Spring HATEOAS supports creating this document via `Alps`, `Descriptor`, `Doc`, and `Type`. A profile supplements the meaning of custom relation URIs/CURIEs, but does not replace actual navigation links or affordances. Keep profile URIs stable, advertise the profile's media type, and test both the profile link and the ALPS document.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 6906 – The 'profile' Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906.html)
 - [ALPS – Application-Level Profile Semantics](https://alps.io/spec/)

@@ -1,40 +1,40 @@
-# Vòng đời ApplicationContext, Template và adapter
+# Lifecycle of ApplicationContext, Template, and Adapter
 
-Trong Spring Data KeyValue, `ApplicationContext`, `KeyValueTemplate` và `KeyValueAdapter` có vòng đời liên quan chặt chẽ với nhau. `ApplicationContext` tạo và quản lý các bean; template cung cấp API thao tác dữ liệu cho ứng dụng; adapter thực hiện các thao tác đó trên cơ chế lưu trữ cụ thể. Hiểu mối quan hệ này giúp bạn cấu hình đúng một adapter dùng chung, tránh tạo nhiều kho Map ngoài ý muốn và giải phóng tài nguyên backend khi ứng dụng dừng.
+In Spring Data KeyValue, `ApplicationContext`, `KeyValueTemplate`, and `KeyValueAdapter` have closely coupled lifecycles. `ApplicationContext` creates and manages beans; the template provides the data operations API for the application; the adapter executes those operations on a concrete storage mechanism. Understanding this relationship helps you properly configure a shared adapter, avoid accidentally creating multiple Map stores, and release backend resources when the application stops.
 
-Trong module **SPRING_DATA_KEY_VALUE**, phần này tập trung vào vòng đời từ lúc Spring khởi động, tạo các thành phần KeyValue, xử lý yêu cầu lưu trữ cho đến lúc đóng context. Các ví dụ dùng `MapKeyValueAdapter` để minh họa; cùng nguyên tắc quản lý bean có thể áp dụng khi tích hợp adapter khác, nhưng cách khởi tạo và giải phóng tài nguyên phụ thuộc backend.
+In the **SPRING_DATA_KEY_VALUE** module, this section focuses on the lifecycle from when Spring starts, creates the KeyValue components, and handles storage requests through to closing the context. The examples use `MapKeyValueAdapter` for illustration; the same bean management principles apply when integrating other adapters, though resource initialization and release depend on the backend.
 
-## 1. Vai trò của từng thành phần
+## 1. Role of Each Component
 
 ### 1.1. ApplicationContext
 
-`ApplicationContext` là container IoC của Spring. Nó đọc cấu hình, đăng ký bean definition, tạo đối tượng, kết nối dependency, áp dụng các cơ chế hậu xử lý và quản lý vòng đời của các bean do nó sở hữu.
+`ApplicationContext` is Spring's IoC container. It reads configuration, registers bean definitions, instantiates objects, wires dependencies, applies post-processing mechanisms, and manages the lifecycle of the beans it owns.
 
-Trong một ứng dụng Spring Boot, framework khởi tạo context khi ứng dụng bắt đầu và đóng context trong quá trình shutdown có trật tự. Trong ứng dụng Spring độc lập hoặc test, bạn có thể tạo và đóng context trực tiếp. Các thành phần KeyValue được đăng ký trong context sẽ được quản lý theo vòng đời đó.
+In a Spring Boot application, the framework initializes the context at startup and closes it during an orderly shutdown. In standalone Spring applications or tests, you can create and close the context directly. KeyValue components registered in the context are managed according to that lifecycle.
 
 ### 1.2. KeyValueAdapter
 
-`KeyValueAdapter` là ranh giới giữa API KeyValue và nơi lưu trữ thực tế. Nó thực hiện các thao tác nền tảng như ghi, đọc, xóa và tìm kiếm dữ liệu theo khả năng của backend. Với ví dụ Map, `MapKeyValueAdapter` giữ các entry trong cấu trúc dữ liệu nằm trong bộ nhớ của tiến trình.
+`KeyValueAdapter` is the boundary between the KeyValue API and the actual store. It performs foundational operations such as writing, reading, deleting, and searching data according to the backend's capabilities. In the Map example, `MapKeyValueAdapter` holds entries in a data structure inside process memory.
 
-Adapter có thể chỉ quản lý cấu trúc dữ liệu trong bộ nhớ hoặc có thể giữ tham chiếu tới tài nguyên bên ngoài như client, connection factory hay pool. Vòng đời cần quản lý vì vậy khác nhau:
+An adapter may manage only an in-memory data structure, or it may hold references to external resources such as a client, connection factory, or pool. The lifecycle that needs to be managed therefore differs:
 
-- Adapter Map đơn giản không cần đóng kết nối tới máy chủ.
-- Adapter dùng backend từ xa cần dùng lại client/connection factory phù hợp và giải phóng tài nguyên nếu adapter là thành phần sở hữu chúng.
-- Nếu client được một bean khác quản lý, adapter không nên tự ý đóng client dùng chung đó.
+- A simple Map adapter does not need to close a server connection.
+- An adapter backed by a remote store must reuse an appropriate client/connection factory and release resources if the adapter owns them.
+- If the client is managed by another bean, the adapter should not unilaterally close that shared client.
 
 ### 1.3. KeyValueTemplate
 
-`KeyValueTemplate` triển khai API `KeyValueOperations` để ứng dụng thao tác với dữ liệu qua adapter. Template nhận adapter và metadata mapping cần thiết, sau đó điều phối thao tác ở mức đối tượng miền.
+`KeyValueTemplate` implements the `KeyValueOperations` API so the application can operate on data through the adapter. The template takes the adapter and necessary mapping metadata, then coordinates operations at the domain object level.
 
-Template là lớp truy cập dữ liệu, không phải kho lưu trữ độc lập và cũng không phải máy chủ. Nếu template được tạo với adapter Map A, thao tác qua template đó đi tới Map A. Một template khác được tạo với adapter Map B có thể nhìn thấy một tập dữ liệu khác dù cả hai cùng dùng kiểu entity và cùng API.
+The template is a data access layer, not an independent data store and not a server. If a template is created with Map adapter A, operations through that template go to Map A. Another template created with Map adapter B can see a different dataset even if both use the same entity type and the same API.
 
 ### 1.4. Repository
 
-Repository cung cấp API gần với miền nghiệp vụ, ví dụ `save`, `findById` và `deleteById`. Spring Data tạo implementation/proxy repository dựa trên cấu hình KeyValue và template được tham chiếu. Repository và template cần dùng cùng hạ tầng lưu trữ nếu bạn mong đợi dữ liệu được ghi qua một API có thể đọc lại qua API còn lại.
+Repositories provide an API close to the business domain, such as `save`, `findById`, and `deleteById`. Spring Data creates the repository implementation/proxy based on the KeyValue configuration and the referenced template. Repositories and the template must use the same storage infrastructure if you expect data written via one API to be readable via the other.
 
-## 2. Quan hệ phụ thuộc giữa các bean
+## 2. Dependency Relationships Between Beans
 
-Một cấu trúc ứng dụng thường có thể hình dung như sau:
+A typical application structure can be visualized as follows:
 
 ```mermaid
 flowchart TD
@@ -45,44 +45,44 @@ flowchart TD
     B --> D
     D --> E[Repository proxy]
     E --> F[Service]
-    F --> G[Controller hoặc application code]
+    F --> G[Controller or application code]
 ```
 
-Sơ đồ thể hiện quan hệ khái niệm: context quản lý các bean; template cần adapter và mapping metadata; repository sử dụng template; service gọi repository hoặc template. Chi tiết bean nào được tạo tự động và bean nào do ứng dụng khai báo phụ thuộc cấu hình, module Spring Data và phiên bản thư viện.
+The diagram shows the conceptual relationships: the context manages the beans; the template needs the adapter and mapping metadata; repositories use the template; services call repositories or the template. Which beans are auto-created and which are declared by the application depend on your configuration, Spring Data modules, and library version.
 
-Điều quan trọng là biểu đạt dependency bằng constructor hoặc tham số của phương thức `@Bean`. Khi Spring thấy một bean cần adapter, nó sẽ tạo và inject adapter phù hợp trước khi hoàn tất bean phụ thuộc. Nhờ vậy, thứ tự khởi tạo xuất phát từ đồ thị dependency thay vì dựa vào thứ tự dòng trong file cấu hình.
+The important rule is to express dependencies via constructor parameters or `@Bean` method parameters. When Spring sees that a bean needs an adapter, it creates and injects the matching adapter before completing the dependent bean. As a result, initialization order follows the dependency graph rather than line order in configuration files.
 
-Không nên tạo adapter hoặc template bằng `new` rải rác trong service hay controller. Những đối tượng đó nằm ngoài sự quản lý của Spring, dễ tạo nhiều instance, không chia sẻ cùng kho dữ liệu và không được container tự động áp dụng callback khởi tạo hoặc hủy.
+Do not instantiate adapters or templates with `new` scattered across services or controllers. Such objects live outside Spring's management, easily produce multiple instances, do not share the same store, and do not automatically receive container initialization or destruction callbacks.
 
-## 3. Vòng đời bean trong ApplicationContext
+## 3. Bean Lifecycle in ApplicationContext
 
-Với các singleton bean thông thường, quá trình diễn ra theo các giai đoạn chính sau:
+For standard singleton beans, the process proceeds through the following main stages:
 
-1. **Nạp cấu hình:** Spring đọc các cấu hình Java, component scan và các khai báo bean; những registrar của Spring Data có thể đăng ký hạ tầng repository.
-2. **Tạo bean:** container tạo các singleton và giải quyết dependency. Adapter được tạo trước template nếu template cần adapter đó.
-3. **Inject dependency và hậu xử lý:** Spring gán các dependency, gọi các callback nhận biết container phù hợp và cho phép `BeanPostProcessor` xử lý bean. Hạ tầng repository có thể tạo proxy ở giai đoạn này.
-4. **Khởi tạo:** các callback như `@PostConstruct`, `InitializingBean.afterPropertiesSet()` hoặc `initMethod` được thực hiện theo quy trình khởi tạo của Spring.
-5. **Sử dụng:** sau khi context refresh hoàn tất, ứng dụng lấy repository hoặc template từ context để thực hiện thao tác dữ liệu.
-6. **Đóng context:** Spring dừng các bean có hỗ trợ lifecycle và gọi callback hủy của các singleton do context quản lý. Các tài nguyên mà bean sở hữu cần được giải phóng tại đây.
+1. **Configuration loading:** Spring reads Java configurations, component scans, and bean declarations; Spring Data registrars may register repository infrastructure.
+2. **Bean instantiation:** the container creates singletons and resolves dependencies. The adapter is created before the template if the template depends on that adapter.
+3. **Dependency injection and post-processing:** Spring injects dependencies, invokes container-aware callbacks, and lets `BeanPostProcessor` instances process beans. Repository infrastructure may create proxies at this stage.
+4. **Initialization:** callbacks such as `@PostConstruct`, `InitializingBean.afterPropertiesSet()`, or `initMethod` execute according to Spring's initialization workflow.
+5. **Usage:** once context refresh finishes, the application obtains repositories or templates from the context to execute data operations.
+6. **Context shutdown:** Spring stops lifecycle-aware beans and invokes destruction callbacks for singletons managed by the context. Resources owned by beans should be released here.
 
-Các callback có thứ tự cụ thể trong lifecycle của Spring; không nên dựa vào một thứ tự tự suy đoán giữa nhiều callback khác nhau. Nếu một thành phần cần adapter hoặc client sẵn sàng, hãy khai báo dependency trực tiếp để container bảo đảm bean phụ thuộc được khởi tạo sau dependency của nó.
+Callbacks have a specific order within Spring's lifecycle; do not rely on an assumed ordering across different callback mechanisms. If a component requires an adapter or client to be ready, declare a direct dependency so the container guarantees the dependent bean initializes after its dependency.
 
-### 3.1. Singleton là phạm vi mặc định
+### 3.1. Singleton Is the Default Scope
 
-Bean khai báo bằng `@Bean` có scope singleton theo mặc định. Singleton ở đây nghĩa là một instance cho mỗi bean definition trong một container, không phải một instance toàn JVM hay một instance dùng chung giữa mọi `ApplicationContext`.
+Beans declared with `@Bean` have singleton scope by default. Singleton here means one instance per bean definition within a single container—not one instance across the entire JVM or one instance shared across all `ApplicationContext` instances.
 
-Vì vậy:
+Therefore:
 
-- Một template singleton được inject vào nhiều service sẽ dùng cùng instance template.
-- Nếu template và repository cùng tham chiếu một adapter bean, chúng có thể thao tác trên cùng store.
-- Hai context độc lập có hai adapter Map riêng nếu mỗi context tự tạo adapter của mình.
-- Nếu cố tình chia sẻ một đối tượng Map hoặc client bên ngoài giữa các context, phạm vi dữ liệu phụ thuộc vào đối tượng được chia sẻ đó, không phải do scope singleton tự mở rộng.
+- A singleton template injected into multiple services shares the same template instance.
+- If a template and repositories reference the same adapter bean, they can operate on the same store.
+- Two independent contexts have two separate Map adapters if each context creates its own adapter.
+- If a Map object or external client is intentionally shared across contexts, the data scope depends on that shared object, not on singleton scope extending on its own.
 
-Singleton cũng không tự bảo đảm thread safety. Khi nhiều request đồng thời sử dụng cùng adapter, cần xem xét bảo đảm đồng thời của chính adapter và backend. Đừng suy ra Map, adapter tùy chỉnh hay các thao tác đọc-sửa-ghi đều an toàn chỉ vì bean là singleton.
+Singleton scope also does not automatically guarantee thread safety. When multiple concurrent requests use the same adapter, verify the concurrency guarantees of the adapter and backend themselves. Do not infer that a Map, custom adapter, or read-modify-write sequences are safe merely because the bean is a singleton.
 
-## 4. Cấu hình một adapter và template dùng chung
+## 4. Configuring a Shared Adapter and Template
 
-Ví dụ dưới đây cấu hình Map adapter thành bean, tạo một template từ adapter đó và yêu cầu repository sử dụng đúng template có tên `keyValueTemplate`:
+The example below configures a Map adapter as a bean, creates a template from that adapter, and instructs repositories to use the exact template named `keyValueTemplate`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -110,15 +110,15 @@ class KeyValueConfiguration {
 }
 ```
 
-Package chứa repository cần được thay theo ứng dụng. Ví dụ minh họa việc đăng ký một adapter và template tường minh; tên annotation, constructor và cách cấu hình repository cần được đối chiếu với phiên bản Spring Data đang dùng.
+Replace the repository package according to your application. The example illustrates explicitly registering an adapter and template; check annotation names, constructors, and repository configuration options against the Spring Data version in use.
 
-Điểm cần quan sát là phương thức `keyValueTemplate` nhận adapter qua tham số. Spring inject bean `keyValueAdapter` đã đăng ký, vì vậy template và repository được cấu hình tham chiếu đến template đó cùng sử dụng một hạ tầng Map. Nếu bạn tạo thêm một `new MapKeyValueAdapter()` bên trong mỗi template, mỗi adapter có thể giữ store riêng và dữ liệu ghi ở nơi này sẽ không tự xuất hiện ở nơi kia.
+Notice that the `keyValueTemplate` method receives the adapter as a parameter. Spring injects the registered `keyValueAdapter` bean, so the template and the repositories configured to reference it share the same Map infrastructure. If you create another `new MapKeyValueAdapter()` inside each template, each adapter can hold its own store and data written through one will not appear in the other.
 
-Trong cấu hình dựa trên auto-configuration hoặc repository registrar khác, hãy kiểm tra bean template mà repository thực sự tham chiếu. Đừng chỉ nhìn thấy một bean `KeyValueTemplate` trong context rồi kết luận mọi repository đều dùng bean đó.
+In setups using auto-configuration or another repository registrar, verify which template bean repositories actually reference. Do not simply see a `KeyValueTemplate` bean in the context and assume all repositories use it.
 
-## 5. Inject và sử dụng template trong service
+## 5. Injecting and Using the Template in a Service
 
-Sau khi template được đăng ký, service có thể nhận dependency qua constructor:
+Once the template is registered, a service can receive the dependency through its constructor:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -139,44 +139,44 @@ class ProductService {
 }
 ```
 
-Trong ứng dụng có nhiều template hoặc nhiều backend, hãy dùng qualifier hoặc tên bean để xác định rõ template cần inject. Nếu chỉ có một bean phù hợp, Spring có thể tự giải quyết theo kiểu; khi có nhiều bean cùng kiểu, injection sẽ mơ hồ nếu không có thêm chỉ dẫn.
+In applications with multiple templates or multiple backends, use a qualifier or bean name to clearly specify which template to inject. If only one matching bean exists, Spring can resolve it by type; when multiple beans share the same type, injection is ambiguous without further qualification.
 
-Constructor injection giúp dependency hiện rõ ngay khi tạo service. Nó cũng giúp kiểm thử dễ hơn vì có thể cung cấp một implementation hoặc template phù hợp trong test mà không cần thay đổi logic nghiệp vụ.
+Constructor injection makes dependencies explicit as soon as the service is created. It also simplifies testing because an appropriate implementation or template can be supplied in tests without changing business logic.
 
-## 6. Khởi tạo và hủy tài nguyên của adapter
+## 6. Initializing and Releasing Adapter Resources
 
-Adapter Map thường không giữ socket hay pool kết nối cần đóng. Với adapter tùy chỉnh hoặc adapter kết nối backend từ xa, bạn cần xác định rõ bean nào sở hữu client và bean nào chỉ sử dụng client đó.
+The Map adapter typically does not hold sockets or connection pools that need closing. With custom adapters or adapters connecting to remote backends, clearly identify which bean owns the client and which beans merely use that client.
 
-Nếu adapter tự tạo và sở hữu một client có phương thức `close()`, có thể khai báo callback hủy cho bean:
+If an adapter creates and owns a client that exposes a `close()` method, you can declare a destroy callback on the bean:
 
 ```java
 @Bean(destroyMethod = "close")
 CustomKeyValueAdapter keyValueAdapter() {
-    return new CustomKeyValueAdapter(/* cấu hình backend */);
+    return new CustomKeyValueAdapter(/* backend configuration */);
 }
 ```
 
-`CustomKeyValueAdapter` ở đây là tên minh họa cho adapter của ứng dụng; lớp thực tế phải có phương thức `close()` và cần được triển khai theo hợp đồng backend. Khi context đóng, Spring gọi destroy method của bean. Spring cũng hỗ trợ các cơ chế lifecycle như `@PreDestroy` và `DisposableBean`; hãy chọn một cơ chế phù hợp và tránh đóng cùng một tài nguyên nhiều lần.
+`CustomKeyValueAdapter` here is an illustrative name for an application adapter; the actual class must provide a `close()` method and be implemented according to the backend contract. When the context closes, Spring invokes the bean's destroy method. Spring also supports lifecycle mechanisms such as `@PreDestroy` and `DisposableBean`; pick one appropriate mechanism and avoid closing the same resource multiple times.
 
-Nếu client do một bean connection factory hoặc một thư viện bên ngoài quản lý, hãy inject client đó vào adapter và để bean sở hữu client chịu trách nhiệm đóng. Đóng một client dùng chung từ adapter có thể làm hỏng các thành phần khác vẫn đang sử dụng nó.
+If the client is managed by a connection factory bean or an external library, inject that client into the adapter and let the owning bean handle closing it. Closing a shared client from inside an adapter can break other components still using it.
 
-Với các tài nguyên cần khởi động và dừng theo lifecycle, có thể cân nhắc `SmartLifecycle` hoặc cơ chế lifecycle phù hợp của Spring. Chỉ sử dụng khi thành phần thực sự có giai đoạn start/stop; một adapter Map đơn giản không cần thêm lifecycle phức tạp.
+For resources that require starting and stopping with the lifecycle, consider `SmartLifecycle` or an appropriate Spring lifecycle mechanism. Use it only when the component genuinely has start/stop phases; a simple Map adapter does not need extra lifecycle complexity.
 
-## 7. Điều gì xảy ra khi ApplicationContext đóng?
+## 7. What Happens When ApplicationContext Closes?
 
-Khi context đóng bình thường, Spring gọi các callback hủy của singleton bean và giải phóng những tài nguyên do chúng sở hữu. Với template và adapter Map, các tham chiếu do context giữ sẽ được giải phóng khi các bean không còn được sử dụng; bộ nhớ được thu hồi theo cơ chế quản lý bộ nhớ của JVM.
+During a normal context shutdown, Spring invokes destruction callbacks on singleton beans and releases resources they own. For the template and Map adapter, references held by the context are released when the beans are no longer in use; memory is reclaimed by JVM garbage collection.
 
-Điều này **không có nghĩa dữ liệu Map được ghi xuống đĩa**. Đóng `ApplicationContext` không tự tạo persistence, không tự xuất dữ liệu ra file và không bảo đảm có thể khôi phục dữ liệu sau khi tiến trình khởi động lại. Nếu adapter giữ tham chiếu tới một Map do thành phần khác sở hữu, đối tượng Map có thể vẫn còn sống, nhưng dữ liệu vẫn chỉ tồn tại trong bộ nhớ và không có bảo đảm bền vững khi JVM kết thúc.
+This **does not mean Map data is written to disk**. Closing `ApplicationContext` does not create persistence, does not export data to files, and does not guarantee data recovery after the process restarts. If an adapter holds a reference to a Map owned by another component, that Map object may remain alive, yet the data still exists only in memory and has no durability guarantee when the JVM terminates.
 
-Với backend bên ngoài, đóng context thường giải phóng client hoặc connection pool theo cấu hình sở hữu tài nguyên. Dữ liệu có thể vẫn còn trên backend sau khi ứng dụng dừng, nhưng điều đó là đặc tính của backend và chính sách lưu trữ, không phải kết quả của `KeyValueTemplate` tự ghi dữ liệu khi shutdown.
+With external backends, closing the context typically releases clients or connection pools according to resource ownership configuration. Data may remain in the backend after the application stops, but that is a property of the backend and its storage policy—not the result of `KeyValueTemplate` automatically flushing data on shutdown.
 
-Không dùng `ContextClosedEvent` như cơ chế duy nhất để bảo vệ dữ liệu quan trọng. Nếu cần backup, flush, snapshot hoặc ghi dữ liệu, hãy sử dụng cơ chế được backend hỗ trợ và thiết kế quy trình vận hành riêng. Shutdown hook chỉ chạy khi tiến trình có cơ hội kết thúc có trật tự; lỗi máy, kill cưỡng bức hoặc mất điện có thể bỏ qua các callback đó.
+Do not rely on `ContextClosedEvent` as the sole mechanism to protect critical data. If you need backups, flushing, snapshots, or durable writes, use mechanisms supported by the backend and design dedicated operational procedures. Shutdown hooks only run when the process has a chance to terminate cleanly; machine failures, forced kills, or power loss can bypass those callbacks.
 
-## 8. Quản lý nhiều ApplicationContext và nhiều adapter
+## 8. Managing Multiple ApplicationContexts and Multiple Adapters
 
-Một số ứng dụng tạo context riêng cho từng khu vực hoặc test. Mỗi context có thể chứa template và adapter riêng. Điều này hữu ích để cô lập cấu hình, nhưng cũng có thể tạo ra dữ liệu khác nhau ngoài dự kiến.
+Some applications create separate contexts per area or per test. Each context can contain its own template and adapter. This is helpful for isolating configuration, but can also produce unexpected differences in visible data.
 
-Ví dụ, nếu hai context đều khai báo:
+For example, if two contexts both declare:
 
 ```java
 @Bean
@@ -185,23 +185,23 @@ MapKeyValueAdapter keyValueAdapter() {
 }
 ```
 
-thì mỗi lần tạo context sẽ tạo adapter Map mới. Một repository trong context A lưu `product-1` không có nghĩa repository trong context B đọc được entry đó. Nếu mục tiêu là dùng chung dữ liệu, hãy kết nối cả hai context tới cùng backend phù hợp hoặc chia sẻ một đối tượng store theo cách có chủ đích và được kiểm soát.
+each context creation instantiates a new Map adapter. A repository in context A saving `product-1` does not mean a repository in context B can read that entry. If the goal is sharing data, connect both contexts to the same appropriate backend or share a store object in an intentional, controlled way.
 
-Trong test, nên tạo context cô lập để kết quả không phụ thuộc trạng thái của test khác. Đóng context sau khi hoàn tất để giải phóng tài nguyên. Nếu dùng context cache của framework kiểm thử, cần hiểu thời điểm context được tái sử dụng hoặc loại bỏ để tránh nhầm lẫn về vòng đời dữ liệu trong Map.
+In tests, prefer isolated contexts so results do not depend on state from other tests. Close contexts after completion to release resources. If using a test framework's context cache, understand when contexts are reused or evicted to avoid confusion about data lifecycle in the Map.
 
-## 9. Kiểm tra vòng đời bằng một bài thực hành
+## 9. Verifying Lifecycle with a Hands-On Exercise
 
-Tạo một ứng dụng nhỏ với `Product`, một Map adapter, một `KeyValueTemplate` và repository. Thực hiện các bước sau:
+Create a small application with `Product`, a Map adapter, a `KeyValueTemplate`, and a repository. Perform these steps:
 
-1. Khởi động ứng dụng và xác nhận các bean adapter, template và repository được tạo thành công.
-2. Lưu một sản phẩm thông qua repository.
-3. Đọc sản phẩm đó qua template đang dùng cùng adapter và so sánh kết quả.
-4. Cập nhật sản phẩm qua một API rồi đọc lại qua API còn lại để kiểm tra hai thành phần dùng chung store.
-5. Đóng context một cách có trật tự.
-6. Tạo một context mới với cấu hình Map tương tự và thử đọc lại sản phẩm.
-7. Quan sát rằng adapter Map mới không tự khôi phục entry từ context trước.
+1. Start the application and confirm the adapter, template, and repository beans are created successfully.
+2. Save a product through the repository.
+3. Read that product through the template using the same adapter and compare the result.
+4. Update the product via one API and read it back via the other to verify both components share the store.
+5. Close the context cleanly.
+6. Create a new context with the same Map configuration and try reading the product again.
+7. Observe that the new Map adapter does not automatically restore entries from the previous context.
 
-Bạn cũng có thể viết test kiểm tra việc đóng tài nguyên của một adapter giả lập:
+You can also write a test verifying resource cleanup on a mock adapter:
 
 ```java
 class TrackingAdapter implements AutoCloseable {
@@ -219,29 +219,29 @@ class TrackingAdapter implements AutoCloseable {
 }
 ```
 
-Đăng ký `TrackingAdapter` thành bean có destroy method phù hợp, đóng context rồi kiểm tra `isClosed()`. Test này xác nhận callback hủy được thực hiện khi Spring sở hữu bean. Trong test thực tế, nên lấy adapter từ context trước khi đóng và giữ tham chiếu để kiểm tra sau khi context đã đóng.
+Register `TrackingAdapter` as a bean with an appropriate destroy method, close the context, and assert `isClosed()`. This test confirms the destruction callback runs when Spring owns the bean. In real tests, obtain the adapter from the context before closing it and hold the reference to inspect after the context has closed.
 
-## 10. Những lỗi cấu hình thường gặp
+## 10. Common Configuration Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Ghi qua template nhưng repository không tìm thấy dữ liệu | Hai thành phần đang dùng adapter hoặc template khác nhau | Kiểm tra bean name, qualifier và `keyValueTemplateRef`. |
-| Dữ liệu mất sau khi tạo context mới | Context mới tạo Map adapter mới | Kiểm tra phạm vi sở hữu store và xác định có cần backend bền vững hay không. |
-| Có nhiều bean `KeyValueOperations` gây lỗi inject | Nhiều template cùng kiểu nhưng chưa chỉ định bean | Dùng `@Qualifier` hoặc tên bean rõ ràng. |
-| Client backend không được đóng | Bean sở hữu client không có destroy callback phù hợp | Kiểm tra `close()`, `@PreDestroy`, `destroyMethod` hoặc lifecycle contract. |
-| Một service đóng client khiến service khác lỗi | Adapter đóng tài nguyên dùng chung mà không sở hữu nó | Chuyển trách nhiệm đóng về bean sở hữu client. |
-| Lỗi truy cập đồng thời khi tải cao | Adapter hoặc backend không bảo đảm cách truy cập đang dùng | Đọc hợp đồng thread safety và kiểm thử concurrency. |
-| Mong đợi dữ liệu Map còn sau khi JVM dừng | Nhầm vòng đời bean với độ bền lưu trữ | Chọn backend có persistence nếu cần dữ liệu bền vững. |
+| Written via template but repository cannot find data | The two components use different adapters or templates | Check bean names, qualifiers, and `keyValueTemplateRef`. |
+| Data lost after creating a new context | The new context created a new Map adapter | Check store ownership scope and determine whether a durable backend is needed. |
+| Multiple `KeyValueOperations` beans cause injection error | Multiple templates of the same type without specifying which bean | Use `@Qualifier` or explicit bean names. |
+| Backend client is not closed | The client-owning bean lacks an appropriate destroy callback | Check `close()`, `@PreDestroy`, `destroyMethod`, or the lifecycle contract. |
+| One service closing the client breaks another service | Adapter closes a shared resource it does not own | Move close responsibility back to the bean owning the client. |
+| Concurrency errors under high load | Adapter or backend does not guarantee the access pattern used | Review thread-safety contracts and test concurrency. |
+| Expecting Map data to remain after JVM stops | Confusing bean lifecycle with storage durability | Choose a backend with persistence if durable data is required. |
 
-## 11. Checklist tự đánh giá
+## 11. Self-Assessment Checklist
 
-- [ ] Tôi giải thích được vai trò của `ApplicationContext`, adapter, template và repository.
-- [ ] Tôi hiểu Spring tạo dependency theo đồ thị bean và vì sao nên dùng constructor injection.
-- [ ] Tôi cấu hình template dùng chung đúng adapter với repository.
-- [ ] Tôi hiểu singleton là một instance trong một container và không đồng nghĩa thread-safe.
-- [ ] Tôi biết cách khai báo destroy callback cho adapter sở hữu tài nguyên cần đóng.
-- [ ] Tôi phân biệt việc đóng context với việc lưu dữ liệu bền vững.
-- [ ] Tôi giải thích được vì sao hai context độc lập có thể giữ hai Map store khác nhau.
-- [ ] Tôi kiểm tra được hành vi khởi tạo, sử dụng và shutdown trong một bài test.
+- [ ] I can explain the roles of `ApplicationContext`, adapter, template, and repository.
+- [ ] I understand that Spring resolves dependencies from the bean graph and why constructor injection should be used.
+- [ ] I have configured the template to share the exact same adapter as repositories.
+- [ ] I understand that singleton means one instance per container and does not imply thread safety.
+- [ ] I know how to declare a destroy callback for an adapter that owns closable resources.
+- [ ] I distinguish closing a context from durable data persistence.
+- [ ] I can explain why two independent contexts can hold two different Map stores.
+- [ ] I can verify initialization, usage, and shutdown behavior in a test.
 
-Khi nắm được vòng đời này, bạn có thể lần theo một thao tác dữ liệu từ service qua repository hoặc template, tới adapter và backend; đồng thời biết thành phần nào chịu trách nhiệm khởi tạo, chia sẻ và giải phóng tài nguyên. Đây là nền tảng để cấu hình Spring Data KeyValue ổn định và đánh giá đúng giới hạn của adapter Map trong bộ nhớ.
+Once you understand this lifecycle, you can trace any data operation from a service through a repository or template down to the adapter and backend, while knowing which component is responsible for initializing, sharing, and releasing resources. This provides a solid foundation for configuring Spring Data KeyValue reliably and accurately assessing the limits of an in-memory Map adapter.

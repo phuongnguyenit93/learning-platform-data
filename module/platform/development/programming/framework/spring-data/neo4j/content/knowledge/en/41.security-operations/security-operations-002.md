@@ -1,94 +1,94 @@
-# TLS, xác minh chứng chỉ và cấu hình kết nối an toàn
+# TLS, Certificate Verification, and Secure Connection Configuration
 
-Spring Data Neo4j sử dụng Neo4j Java Driver để trao đổi dữ liệu với DBMS qua giao thức Bolt. Nếu ứng dụng kết nối từ xa bằng một kênh không mã hóa, thông tin đăng nhập, câu lệnh Cypher và dữ liệu trả về có thể bị quan sát hoặc sửa đổi trên đường truyền. TLS bảo vệ kênh truyền, còn xác minh chứng chỉ giúp ứng dụng biết nó đang kết nối đúng máy chủ Neo4j.
+Spring Data Neo4j uses the Neo4j Java Driver to exchange data with the DBMS over the Bolt protocol. If an application connects remotely over an unencrypted channel, credentials, Cypher statements, and returned data can be observed or tampered with in transit. TLS protects the transport channel, while certificate verification ensures the application knows it is connecting to the right Neo4j server.
 
-Một kết nối an toàn cần phối hợp nhiều lớp: máy chủ bật TLS trên Bolt, chứng chỉ máy chủ hợp lệ, ứng dụng tin cậy CA phát hành chứng chỉ, hostname được kiểm tra, và ứng dụng vẫn sử dụng cơ chế xác thực người dùng Neo4j. Spring Boot cung cấp các thuộc tính dưới tiền tố `spring.neo4j.security` để cấu hình phần lớn nhu cầu TLS mà không phải tự tạo Driver.
+A secure connection requires multiple coordinated layers: the server enables TLS on Bolt, the server certificate is valid, the application trusts the issuing CA, the hostname is verified, and the application still uses Neo4j user authentication. Spring Boot provides properties under the `spring.neo4j.security` prefix to configure most TLS requirements without manually creating a Driver.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt mã hóa TLS, xác minh chứng chỉ, xác thực người dùng và mutual TLS.
-- Chọn URI `bolt+s`, `neo4j+s` hoặc cấu hình trust riêng cho CA nội bộ.
-- Giải thích vì sao `+ssc` mã hóa dữ liệu nhưng không xác minh danh tính máy chủ.
-- Cấu hình Spring Boot để dùng CA hệ thống hoặc CA tùy chỉnh.
-- Bật TLS cho Bolt ở phía Neo4j và yêu cầu mọi client dùng kết nối mã hóa.
-- Kiểm tra certificate chain, SAN, thời hạn và private key.
-- Kiểm thử kết nối bằng OpenSSL và Neo4j Java Driver.
-- Lập kế hoạch xoay vòng chứng chỉ và xử lý các lỗi TLS phổ biến.
+- Distinguish between TLS encryption, certificate verification, user authentication, and mutual TLS.
+- Choose `bolt+s`, `neo4j+s`, or a dedicated trust configuration for an internal CA.
+- Explain why `+ssc` encrypts data without verifying server identity.
+- Configure Spring Boot to use the system CA or a custom CA.
+- Enable TLS for Bolt on the Neo4j side and require all clients to use encrypted connections.
+- Inspect the certificate chain, SANs, validity period, and private key.
+- Test connections using OpenSSL and the Neo4j Java Driver.
+- Plan certificate rotation and troubleshoot common TLS errors.
 
-## 1. TLS bảo vệ điều gì?
+## 1. What Does TLS Protect?
 
-TLS (Transport Layer Security) tạo một kênh truyền được mã hóa giữa ứng dụng và Neo4j. Trong quá trình bắt tay TLS, client và server thương lượng phiên mã hóa, đồng thời client kiểm tra chứng chỉ server để xác minh danh tính máy chủ.
+TLS (Transport Layer Security) establishes an encrypted transport channel between the application and Neo4j. During the TLS handshake, the client and server negotiate encryption parameters, and the client inspects the server certificate to verify the server's identity.
 
-Ba khái niệm cần tách biệt:
+Three concepts must be kept distinct:
 
-| Khái niệm | Câu hỏi được trả lời | Cơ chế |
+| Concept | Question Answered | Mechanism |
 |---|---|---|
-| Mã hóa đường truyền | Người khác có đọc được dữ liệu khi truyền qua mạng không? | TLS mã hóa traffic |
-| Xác minh chứng chỉ server | Client có đang nói chuyện với đúng Neo4j server không? | Kiểm tra certificate chain, CA và hostname |
-| Xác thực người dùng | Ai được phép đăng nhập và truy vấn database? | Neo4j authentication token, ví dụ username/password |
+| Transport encryption | Can others read data in transit over the network? | TLS encrypts traffic |
+| Server certificate verification | Is the client talking to the right Neo4j server? | Checking certificate chain, CA, and hostname |
+| User authentication | Who is allowed to log in and query the database? | Neo4j authentication token, e.g., username/password |
 
-TLS không thay thế xác thực và phân quyền của Neo4j. Một kết nối mã hóa vẫn phải dùng tài khoản ứng dụng với quyền tối thiểu cần thiết. TLS cũng chỉ bảo vệ dữ liệu khi truyền; nó không thay thế mã hóa ổ đĩa, bảo vệ backup hoặc kiểm soát quyền truy cập file.
+TLS does not replace Neo4j authentication and authorization. An encrypted connection must still use an application account with the minimum required privileges. TLS also only protects data in transit; it does not replace disk encryption, backup protection, or file access controls.
 
-### TLS một chiều và mutual TLS
+### One-Way TLS and Mutual TLS
 
-Trong cấu hình phổ biến, server gửi chứng chỉ để client xác minh. Client sau đó đăng nhập bằng token Neo4j. Đây là TLS một chiều theo hướng xác thực server.
+In the common configuration, the server sends its certificate for the client to verify. The client then authenticates using a Neo4j token. This is one-way TLS with server authentication.
 
-Mutual TLS (mTLS) bổ sung chứng chỉ client: server cũng xác minh danh tính ứng dụng gọi tới. Với Neo4j, chứng chỉ client có thể được dùng như yếu tố xác thực bổ sung cùng authentication token. mTLS không đồng nghĩa với việc tắt username/password.
+Mutual TLS (mTLS) adds a client certificate: the server also verifies the calling application's identity. With Neo4j, a client certificate can be used as an additional authentication factor alongside an authentication token. mTLS does not mean disabling username/password.
 
-## 2. Chọn đúng Bolt URI scheme
+## 2. Choosing the Right Bolt URI Scheme
 
-Neo4j Java Driver nhận biết chính sách mã hóa và trust thông qua scheme trong URI. Hai nhóm scheme chính là `neo4j` và `bolt`:
+The Neo4j Java Driver determines its encryption and trust policy from the URI scheme. The two main scheme families are `neo4j` and `bolt`:
 
-| URI scheme | Mã hóa TLS | Xác minh chứng chỉ server | Routing |
+| URI Scheme | TLS Encryption | Server Certificate Verification | Routing |
 |---|---|---|---|
-| `bolt://` | Không theo mặc định | Không | Kết nối trực tiếp một máy |
-| `bolt+s://` | Có | Có, theo CA hệ thống | Kết nối trực tiếp một máy |
-| `bolt+ssc://` | Có | Bỏ qua kiểm tra chứng chỉ | Kết nối trực tiếp một máy |
-| `neo4j://` | Không theo mặc định | Không | Có routing |
-| `neo4j+s://` | Có | Có, theo CA hệ thống | Có routing |
-| `neo4j+ssc://` | Có | Bỏ qua kiểm tra chứng chỉ | Có routing |
+| `bolt://` | Not enabled by default | No | Direct connection to a single server |
+| `bolt+s://` | Yes | Yes, against system CA | Direct connection to a single server |
+| `bolt+ssc://` | Yes | Skips certificate checks | Direct connection to a single server |
+| `neo4j://` | Not enabled by default | No | Routing enabled |
+| `neo4j+s://` | Yes | Yes, against system CA | Routing enabled |
+| `neo4j+ssc://` | Yes | Skips certificate checks | Routing enabled |
 
-Chọn scheme theo topology:
+Choose the scheme based on topology:
 
-- Dùng `neo4j+s://` khi ứng dụng kết nối tới cụm hoặc deployment cần routing. Driver nhận routing table và có thể chuyển truy vấn tới các thành viên phù hợp.
-- Dùng `bolt+s://` khi cần kết nối trực tiếp một máy Neo4j cụ thể, chẳng hạn một instance độc lập hoặc một endpoint đã được cố định.
-- Dùng `+ssc` chỉ cho môi trường phát triển được cô lập khi đang thử nghiệm với chứng chỉ tự ký. Scheme này vẫn mã hóa traffic nhưng không xác minh danh tính server; một máy trung gian có thể giả mạo server.
-- Tránh `bolt://` và `neo4j://` cho truy cập từ xa qua mạng không tin cậy.
+- Use `neo4j+s://` when the application connects to a cluster or a deployment requiring routing. The Driver receives a routing table and can route queries to appropriate members.
+- Use `bolt+s://` when you need a direct connection to a specific Neo4j machine, such as a standalone instance or a fixed endpoint.
+- Use `+ssc` only in isolated development environments when testing with self-signed certificates. This scheme still encrypts traffic but does not verify server identity against a CA; an intermediary machine could impersonate the server.
+- Avoid `bolt://` and `neo4j://` for remote access across untrusted networks.
 
-Với Neo4j Aura, scheme thường được cung cấp dưới dạng `neo4j+s://`. Với self-managed Neo4j, quản trị viên cần xác nhận Bolt endpoint đã bật TLS và scheme mà client phải dùng. Driver không thể tự dò ra chính sách bảo mật trước khi kết nối.
+For Neo4j Aura, the scheme is typically provided as `neo4j+s://`. For self-managed Neo4j, administrators must confirm that the Bolt endpoint has TLS enabled and which scheme clients must use. The Driver cannot auto-discover the security policy before connecting.
 
-### `+s` khác `+ssc` ở đâu?
+### How Does `+s` Differ from `+ssc`?
 
-`+s` yêu cầu TLS và kiểm tra certificate chain bằng CA được hệ thống tin cậy. `+ssc` cũng yêu cầu TLS nhưng chấp nhận chứng chỉ mà không kiểm tra danh tính theo CA. Vì vậy, chỉ nhìn thấy traffic đã mã hóa chưa đủ để kết luận kết nối chống được giả mạo server.
+`+s` requires TLS and validates the certificate chain against CAs trusted by the system. `+ssc` also requires TLS, but accepts the certificate without verifying its identity against a CA. Therefore, seeing encrypted traffic alone is not enough to conclude that a connection is protected against server impersonation.
 
-Nếu tổ chức dùng CA nội bộ, không cần hạ xuống `+ssc`. Hãy cung cấp CA đó cho ứng dụng thông qua trust store hoặc cấu hình trust tùy chỉnh của Spring Boot.
+If your organization uses an internal CA, do not downgrade to `+ssc`. Provide that CA to the application through a trust store or Spring Boot's custom trust configuration.
 
-## 3. Chứng chỉ server cần đáp ứng điều gì?
+## 3. What Must a Server Certificate Satisfy?
 
-Chứng chỉ server là chứng thư X.509 chứa public key và thông tin nhận dạng máy chủ. Private key tương ứng được giữ trên Neo4j server. Client nhận chứng chỉ trong TLS handshake và kiểm tra:
+A server certificate is an X.509 certificate containing the server's public key and identity details. The corresponding private key is kept on the Neo4j server. The client receives the certificate during the TLS handshake and verifies:
 
-1. Chứng chỉ còn trong thời hạn hiệu lực.
-2. Chuỗi chứng chỉ dẫn tới CA mà client tin cậy.
-3. Chứng chỉ được phát hành cho mục đích xác thực server.
-4. Hostname mà ứng dụng dùng trong URI khớp với Subject Alternative Name (SAN) của chứng chỉ.
+1. The certificate is within its validity period.
+2. The certificate chain leads to a CA trusted by the client.
+3. The certificate was issued for server authentication.
+4. The hostname the application uses in the URI matches a Subject Alternative Name (SAN) on the certificate.
 
-SAN là phần quan trọng để xác định tên DNS hoặc địa chỉ IP được chứng chỉ bảo vệ. Ví dụ ứng dụng kết nối `graph.internal.example`, chứng chỉ phải có DNS SAN tương ứng. Nếu client dùng IP, chứng chỉ cần có IP SAN phù hợp; DNS SAN không tự khớp với địa chỉ IP.
+SANs are critical for identifying the DNS names or IP addresses covered by the certificate. For example, if the application connects to `graph.internal.example`, the certificate must include the matching DNS SAN. If the client uses an IP address, the certificate needs a matching IP SAN; a DNS SAN does not automatically match an IP address.
 
-Đối với cụm Neo4j, mỗi hostname mà routing table quảng bá và Driver thực sự kết nối tới phải được chứng chỉ tương ứng xác nhận. Một chứng chỉ chỉ chứa hostname của load balancer ban đầu có thể không đủ nếu Driver được chuyển hướng tới tên của các thành viên cụm.
+For a Neo4j cluster, every hostname advertised by the routing table that the Driver actually connects to must be validated by the corresponding certificate. A certificate containing only the initial load balancer's hostname may not be sufficient if the Driver is redirected to cluster member hostnames.
 
-### Certificate chain và CA
+### Certificate Chain and CA
 
-Certificate chain thường gồm chứng chỉ server (leaf) và các intermediate certificate dẫn tới root CA. CA có thể là CA công cộng hoặc CA nội bộ của tổ chức. Client chỉ cần tin cậy CA phù hợp để kiểm tra chữ ký của chuỗi chứng chỉ.
+A certificate chain typically consists of the server (leaf) certificate and intermediate certificates leading up to a root CA. The CA can be a public CA or an organization's internal CA. The client only needs to trust the appropriate CA to verify the chain's signatures.
 
-File chain trên server thường được ghép theo thứ tự chứng chỉ server trước, sau đó tới intermediate certificate và CA gốc. Hãy dùng đúng định dạng PEM và kiểm tra chain từ chính máy ứng dụng.
+The chain file on the server is typically concatenated in order: the server certificate first, followed by intermediate certificates and the root CA. Use the proper PEM format and verify the chain from the application host itself.
 
-Không đặt private key của server trong ứng dụng. Client chỉ cần CA certificate hoặc trust bundle để xác minh server. Private key phải được giữ trên máy chủ Neo4j và giới hạn quyền đọc cho tài khoản dịch vụ Neo4j.
+Never place the server's private key inside the application. The client only needs the CA certificate or trust bundle to verify the server. The private key must remain on the Neo4j server with read permissions restricted to the Neo4j service account.
 
-Neo4j yêu cầu chứng chỉ ở định dạng PEM. Private key nên ở định dạng PKCS #8 PEM. Nếu chứng chỉ được cấp ở định dạng DER, cần chuyển sang PEM trước khi cấu hình.
+Neo4j requires certificates in PEM format. The private key should be in PKCS #8 PEM format. If a certificate was issued in DER format, convert it to PEM before configuring it.
 
-## 4. Cấu hình Spring Boot khi server dùng CA công cộng
+## 4. Configuring Spring Boot When the Server Uses a Public CA
 
-Nếu chứng chỉ Neo4j được ký bởi CA đã có trong trust store hệ điều hành/JVM, có thể dùng URI có hậu tố `+s`:
+If the Neo4j certificate is signed by a CA already present in the OS/JVM trust store, you can use a URI with the `+s` suffix:
 
 ~~~yaml
 spring:
@@ -99,7 +99,7 @@ spring:
       password: ${NEO4J_PASSWORD}
 ~~~
 
-Hoặc nếu ứng dụng kết nối trực tiếp tới một instance:
+Or if the application connects directly to a single instance:
 
 ~~~yaml
 spring:
@@ -110,13 +110,13 @@ spring:
       password: ${NEO4J_PASSWORD}
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `spring.neo4j.uri` chọn endpoint và TLS scheme.
-- `spring.neo4j.authentication.username` và `password` cung cấp thông tin đăng nhập Neo4j.
-- `+s` yêu cầu mã hóa và xác minh chứng chỉ theo CA hệ thống.
+- `spring.neo4j.uri` selects the endpoint and TLS scheme.
+- `spring.neo4j.authentication.username` and `password` supply the Neo4j login credentials.
+- `+s` enforces encryption and certificate verification against the system CA store.
 
-Không commit mật khẩu vào repository. Dùng environment variable hoặc secret manager của môi trường triển khai:
+Do not commit passwords into the repository. Use an environment variable or the deployment environment's secret manager:
 
 ~~~yaml
 spring:
@@ -127,13 +127,13 @@ spring:
       password: ${NEO4J_PASSWORD}
 ~~~
 
-Đặt biến môi trường `NEO4J_PASSWORD` ở secret store, container runtime hoặc nền tảng triển khai. Không ghi giá trị bí mật vào log hoặc thông tin chẩn đoán.
+Set the `NEO4J_PASSWORD` environment variable in your secret store, container runtime, or deployment platform. Do not write secret values into logs or diagnostics.
 
-## 5. Cấu hình Spring Boot với CA nội bộ
+## 5. Configuring Spring Boot with an Internal CA
 
-Nếu server dùng chứng chỉ do CA riêng của công ty phát hành, có thể cấu hình trust strategy và file CA thông qua các thuộc tính Neo4j của Spring Boot. Trong cách này, để scheme URI ở dạng `bolt://` hoặc `neo4j://`; Spring Boot bật TLS và chỉ định CA được tin cậy.
+If the server uses a certificate issued by a company's private CA, you can configure the trust strategy and CA file via Spring Boot's Neo4j properties. In this approach, leave the URI scheme as `bolt://` or `neo4j://`; Spring Boot enables TLS and specifies the trusted CA.
 
-Ví dụ `application.yml` dùng routing:
+Example `application.yml` using routing:
 
 ~~~yaml
 spring:
@@ -149,43 +149,43 @@ spring:
       hostname-verification-enabled: true
 ~~~
 
-Ví dụ kết nối trực tiếp một instance có thể thay URI thành `bolt://graph.internal.example:7687`.
+An example connecting directly to a single instance can change the URI to `bolt://graph.internal.example:7687`.
 
-Ý nghĩa các thuộc tính:
+Property meanings:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `spring.neo4j.security.encrypted` | Yêu cầu Driver dùng traffic mã hóa |
-| `spring.neo4j.security.trust-strategy` | Chọn cách xác minh chứng chỉ server |
-| `spring.neo4j.security.cert-file` | File PEM chứa CA certificate được tin cậy khi dùng custom CA |
-| `spring.neo4j.security.hostname-verification-enabled` | Kiểm tra hostname client dùng có khớp chứng chỉ server không |
+| `spring.neo4j.security.encrypted` | Requires the Driver to use encrypted traffic |
+| `spring.neo4j.security.trust-strategy` | Selects how the server certificate is verified |
+| `spring.neo4j.security.cert-file` | PEM file containing the trusted CA certificate when using a custom CA |
+| `spring.neo4j.security.hostname-verification-enabled` | Checks whether the hostname used by the client matches the server certificate |
 
-Các giá trị trust strategy được Spring Boot hỗ trợ:
+Trust strategy values supported by Spring Boot:
 
-| Giá trị cấu hình | Ý nghĩa |
+| Configuration Value | Meaning |
 |---|---|
-| `trust-system-ca-signed-certificates` | Tin cậy chứng chỉ xác minh được qua trust store hệ thống |
-| `trust-custom-ca-signed-certificates` | Tin cậy chứng chỉ được ký bởi CA trong file cấu hình |
-| `trust-all-certificates` | Chấp nhận mọi chứng chỉ; chỉ dùng trong tình huống thử nghiệm rất hạn chế |
+| `trust-system-ca-signed-certificates` | Trusts certificates verified through the system trust store |
+| `trust-custom-ca-signed-certificates` | Trusts certificates signed by the CA in the configured file |
+| `trust-all-certificates` | Accepts all certificates; use only in very restricted testing scenarios |
 
-Giá trị mặc định của `hostname-verification-enabled` là `true`. Hãy giữ kiểm tra hostname bật. Nếu dùng custom CA, file `cert-file` cần chứa CA certificate hoặc bundle CA phù hợp, và file phải tồn tại bên trong filesystem của tiến trình ứng dụng (bao gồm cả container nếu chạy trong container).
+The default value of `hostname-verification-enabled` is `true`. Keep hostname verification enabled. When using a custom CA, the `cert-file` must contain the CA certificate or an appropriate CA bundle, and the file must exist on the application process's filesystem (including inside the container if containerized).
 
-Các thuộc tính trên thuộc cấu hình Neo4j của Spring Boot hiện đại. Hãy kiểm tra phiên bản Spring Boot và metadata cấu hình của dự án trước khi sao chép cấu hình sang một phiên bản cũ hơn.
+These properties belong to modern Spring Boot Neo4j configuration. Check your Spring Boot version and project configuration metadata before copying this configuration to an older version.
 
-### Không trộn hai cách khai báo TLS
+### Do Not Mix Both TLS Configuration Approaches
 
-Có hai cách thể hiện chính sách TLS:
+There are two ways to express TLS policy:
 
-- Scheme `+s` hoặc `+ssc` trong URI tự chọn encryption và trust policy.
-- Scheme không có hậu tố kết hợp với `spring.neo4j.security.*` để Spring Boot cấu hình encryption và trust strategy.
+- A `+s` or `+ssc` URI scheme implicitly selects the encryption and trust policy.
+- A suffix-free scheme combined with `spring.neo4j.security.*` lets Spring Boot configure encryption and trust strategy.
 
-Hãy chọn một cách nhất quán. Không khai báo các giá trị trái ngược nhau, chẳng hạn URI yêu cầu xác minh CA nhưng cấu hình khác lại yêu cầu trust tất cả chứng chỉ. Khi cần custom CA, dùng URI không có hậu tố và cấu hình `encrypted`, `trust-strategy`, `cert-file` cùng hostname verification như ví dụ.
+Choose one approach consistently. Do not declare conflicting settings, such as a URI requiring CA verification while another setting trusts all certificates. When a custom CA is needed, use a suffix-free URI and configure `encrypted`, `trust-strategy`, `cert-file`, and hostname verification as shown in the example.
 
-## 6. Bật TLS ở phía Neo4j server
+## 6. Enabling TLS on the Neo4j Server
 
-Client không thể tự bật TLS nếu Bolt connector trên server chưa được cấu hình. Với Neo4j self-managed, cần cài đặt chứng chỉ và private key cho SSL policy `bolt`, sau đó yêu cầu connector chỉ nhận kết nối mã hóa.
+The client cannot enable TLS on its own if the server's Bolt connector is not configured. For self-managed Neo4j, install the certificate and private key for the `bolt` SSL policy, then require the connector to accept only encrypted connections.
 
-Một cấu trúc thư mục điển hình:
+A typical directory structure:
 
 ~~~text
 NEO4J_HOME/
@@ -197,9 +197,9 @@ NEO4J_HOME/
       revoked/
 ~~~
 
-`public.crt` chứa chứng chỉ server và chain cần thiết. `private.key` là private key tương ứng. Thư mục `trusted` dùng khi server cần xác minh chứng chỉ client trong mTLS; `revoked` chứa certificate revocation list nếu được sử dụng.
+`public.crt` contains the server certificate and required chain. `private.key` is the corresponding private key. The `trusted` directory is used when the server must verify client certificates in mTLS; `revoked` holds certificate revocation lists if used.
 
-Trong `neo4j.conf`:
+In `neo4j.conf`:
 
 ~~~properties
 dbms.ssl.policy.bolt.enabled=true
@@ -212,60 +212,60 @@ server.bolt.enabled=true
 server.bolt.tls_level=REQUIRED
 ~~~
 
-Các thuộc tính có vai trò:
+Role of each property:
 
-- `dbms.ssl.policy.bolt.enabled=true` bật SSL policy cho Bolt.
-- `private_key` và `public_certificate` chỉ tới cặp key/certificate của server.
-- `client_auth=NONE` chọn TLS một chiều khi server không yêu cầu chứng chỉ client.
-- `server.bolt.tls_level=REQUIRED` chỉ nhận kết nối TLS và từ chối Bolt không mã hóa.
+- `dbms.ssl.policy.bolt.enabled=true` enables the SSL policy for Bolt.
+- `private_key` and `public_certificate` point to the server's key/certificate pair.
+- `client_auth=NONE` selects one-way TLS where the server does not require a client certificate.
+- `server.bolt.tls_level=REQUIRED` accepts only TLS connections and rejects unencrypted Bolt.
 
-Giá trị `OPTIONAL` cho phép cả kết nối mã hóa và không mã hóa. Nó có thể hữu ích trong giai đoạn chuyển đổi có kiểm soát, nhưng không bảo đảm mọi client đều dùng TLS. Với môi trường production, đặt `REQUIRED` sau khi tất cả client đã được chuyển sang URI/configuration an toàn. Mặc định Bolt encryption có thể bị tắt nếu chưa cấu hình SSL policy và TLS level.
+The `OPTIONAL` value allows both encrypted and unencrypted connections. It can be helpful during a controlled migration phase, but it does not guarantee all clients use TLS. For production environments, set `REQUIRED` once all clients have migrated to secure URIs/configurations. By default, Bolt encryption may be disabled if the SSL policy and TLS level are not configured.
 
-### Bảo vệ private key
+### Protecting the Private Key
 
-Private key chỉ cần đọc được bởi tài khoản chạy Neo4j. Ví dụ trên Linux, quyền file có thể giới hạn ở owner như `0400`, còn chứng chỉ public có thể đọc rộng hơn. Không cấp quyền đọc private key cho user không cần thiết, không đưa private key vào Git hoặc image ứng dụng.
+The private key only needs to be readable by the account running Neo4j. For example, on Linux, file permissions can be restricted to the owner such as `0400`, while the public certificate can have broader read permissions. Do not grant private key read access to unnecessary users, and never place the private key in Git or application images.
 
-Nếu private key được mã hóa bằng passphrase, cấu hình passphrase qua cơ chế secret phù hợp. Tránh ghi passphrase trực tiếp trong file cấu hình có quyền đọc rộng.
+If the private key is encrypted with a passphrase, configure the passphrase via an appropriate secret mechanism. Avoid writing passphrases directly into widely readable configuration files.
 
-Neo4j hiện mặc định cho phép TLS 1.2 và TLS 1.3. Chỉ tùy chỉnh phiên bản TLS hoặc cipher suite khi có yêu cầu tương thích rõ ràng; cấu hình quá hẹp có thể làm client và server không tìm được bộ thông số chung để bắt tay.
+Neo4j currently enables TLS 1.2 and TLS 1.3 by default. Only customize TLS versions or cipher suites when there is an explicit compatibility requirement; overly narrow settings can prevent the client and server from negotiating a common handshake suite.
 
-## 7. HTTPS và Bolt là hai kênh khác nhau
+## 7. HTTPS and Bolt Are Two Separate Channels
 
-Spring Data Neo4j sử dụng Bolt qua Neo4j Java Driver. Bật TLS cho Bolt không tự động bật HTTPS cho Neo4j Browser hoặc HTTP API.
+Spring Data Neo4j uses Bolt via the Neo4j Java Driver. Enabling TLS for Bolt does not automatically enable HTTPS for Neo4j Browser or the HTTP API.
 
-| Kênh | Cổng mặc định | Mục đích |
+| Channel | Default Port | Purpose |
 |---|---:|---|
-| Bolt | `7687` | Driver, Cypher Shell và truy cập ứng dụng |
-| HTTP | `7474` | Neo4j Browser/HTTP API không mã hóa |
-| HTTPS | `7473` | Neo4j Browser/HTTP API có mã hóa |
+| Bolt | `7687` | Driver, Cypher Shell, and application access |
+| HTTP | `7474` | Unencrypted Neo4j Browser/HTTP API |
+| HTTPS | `7473` | Encrypted Neo4j Browser/HTTP API |
 
-Nếu tổ chức cho phép Browser hoặc HTTP API truy cập từ xa, cần cấu hình SSL policy riêng cho `https`, bật `server.https.enabled=true` và cân nhắc tắt HTTP connector bằng `server.http.enabled=false`. Chính sách HTTPS độc lập với SSL policy Bolt.
+If your organization allows remote access to Browser or the HTTP API, configure a separate SSL policy for `https`, set `server.https.enabled=true`, and consider disabling the HTTP connector with `server.http.enabled=false`. The HTTPS policy is independent of the Bolt SSL policy.
 
-Trong cluster, mã hóa Bolt client traffic cũng không tự động cấu hình mã hóa intra-cluster hoặc backup traffic. Các kênh này có SSL policy và cấu hình riêng; hãy bật theo kiến trúc triển khai và checklist bảo mật của Neo4j.
+In a cluster, encrypting Bolt client traffic also does not automatically configure encryption for intra-cluster or backup traffic. Those channels have their own SSL policies and settings; enable them according to your deployment architecture and the Neo4j security checklist.
 
-## 8. Kiểm tra chứng chỉ trước khi khởi động ứng dụng
+## 8. Inspecting Certificates Before Starting the Application
 
-Trước khi điều tra Spring Boot, hãy xác minh file certificate và private key.
+Before troubleshooting Spring Boot, verify the certificate and private key files.
 
-Xem subject, issuer, thời hạn và SAN:
+Inspect subject, issuer, validity dates, and SANs:
 
 ~~~bash
 openssl x509 -in public.crt -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Kiểm tra private key:
+Verify the private key:
 
 ~~~bash
 openssl pkey -in private.key -check -noout
 ~~~
 
-Kiểm tra hostname cần có trong SAN. Ví dụ ứng dụng dùng `graph.internal.example`, chứng chỉ phải xác nhận hostname đó. Nếu có load balancer, routing hoặc nhiều server advertised address, xác minh tất cả hostname mà client sẽ kết nối.
+Check that the required hostname appears in the SAN. For example, if the application uses `graph.internal.example`, the certificate must validate that hostname. If there is a load balancer, routing, or multiple server advertised addresses, verify every hostname the client will connect to.
 
-Nếu cần kiểm tra cặp certificate/key có khớp nhau, so sánh public key được trích từ certificate và private key bằng OpenSSL. Không gửi private key tới công cụ kiểm tra trực tuyến hoặc đính kèm nó vào ticket.
+If you need to check whether the certificate and private key match, compare the public key extracted from the certificate and from the private key using OpenSSL. Do not upload private keys to online checker tools or attach them to tickets.
 
-## 9. Kiểm tra TLS handshake từ máy ứng dụng
+## 9. Testing the TLS Handshake from the Application Host
 
-Có thể dùng OpenSSL để xem chứng chỉ server và xác minh chuỗi CA từ máy chạy ứng dụng:
+You can use OpenSSL to inspect the server certificate and verify the CA chain from the host running the application:
 
 ~~~bash
 openssl s_client \
@@ -277,20 +277,20 @@ openssl s_client \
   -showcerts
 ~~~
 
-Các tham số quan trọng:
+Important flags:
 
-- `-connect` chỉ định hostname và cổng Bolt.
-- `-servername` gửi SNI để server chọn chứng chỉ phù hợp.
-- `-CAfile` chỉ định CA bundle mà client tin cậy.
-- `-verify_return_error` yêu cầu OpenSSL báo lỗi nếu xác minh thất bại.
-- `-verify_hostname` kiểm tra tên máy chủ với chứng chỉ.
-- `-showcerts` hiển thị các chứng chỉ server gửi trong handshake.
+- `-connect` specifies the hostname and Bolt port.
+- `-servername` sends SNI so the server selects the appropriate certificate.
+- `-CAfile` specifies the CA bundle trusted by the client.
+- `-verify_return_error` tells OpenSSL to return an error if verification fails.
+- `-verify_hostname` checks the server hostname against the certificate.
+- `-showcerts` displays the certificates sent by the server during the handshake.
 
-Lệnh này kiểm tra TLS handshake và certificate chain; nó không đăng nhập Neo4j hoặc thực thi Cypher. Sau khi TLS thành công, vẫn cần kiểm tra authentication và quyền truy cập database bằng Driver.
+This command tests the TLS handshake and certificate chain; it does not log in to Neo4j or execute Cypher. After TLS succeeds, you still need to test authentication and database access permissions using the Driver.
 
-## 10. Kiểm tra kết nối bằng Neo4j Java Driver
+## 10. Testing Connectivity with the Neo4j Java Driver
 
-Một smoke test độc lập có thể xác minh Driver bắt tay thành công và đang dùng encryption:
+A standalone smoke test can verify that the Driver completes the handshake and is using encryption:
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -320,21 +320,21 @@ public class Neo4jTlsSmokeTest {
 }
 ~~~
 
-Nếu dùng URI `+s`, scheme yêu cầu Driver kiểm tra CA theo trust store hệ thống. Nếu dùng Spring Boot custom CA properties, hãy kiểm tra trong đúng application context đã tạo Driver được cấu hình với `encrypted=true`, custom CA và hostname verification.
+If using a `+s` URI, the scheme instructs the Driver to validate the CA against the system trust store. If using Spring Boot custom CA properties, test within the actual application context that creates the Driver configured with `encrypted=true`, the custom CA, and hostname verification.
 
-Trong ứng dụng Spring Boot, có thể kiểm tra qua health check hoặc một integration test gọi `Driver.verifyConnectivity()` trên bean Driver được inject. Test nên chạy từ cùng network namespace và cùng filesystem chứa CA bundle như ứng dụng production.
+In a Spring Boot application, you can verify this via a health check or an integration test that calls `Driver.verifyConnectivity()` on the injected Driver bean. The test should run from the same network namespace and with the same filesystem containing the CA bundle as the production application.
 
-## 11. Mutual TLS (mTLS) khi cần xác minh cả client
+## 11. Mutual TLS (mTLS) When Client Verification Is Also Required
 
-mTLS phù hợp khi server cần xác minh danh tính ứng dụng bằng chứng chỉ client ngoài username/password. Trình tự khái quát:
+mTLS is appropriate when the server must verify the calling application's identity using a client certificate in addition to username/password. General sequence:
 
-1. Server bật TLS và đặt `dbms.ssl.policy.bolt.client_auth=REQUIRE`.
-2. Public certificate của client được đặt trong thư mục `certificates/bolt/trusted` trên server.
-3. Ứng dụng giữ client certificate và private key tương ứng.
-4. Driver kết nối qua URI có TLS (`+s` hoặc `+ssc`) và gửi client certificate trong handshake.
-5. Ứng dụng vẫn cung cấp authentication token Neo4j, trừ khi server được cấu hình không yêu cầu authentication.
+1. The server enables TLS and sets `dbms.ssl.policy.bolt.client_auth=REQUIRE`.
+2. The client's public certificate is placed in the `certificates/bolt/trusted` directory on the server.
+3. The application holds the client certificate and corresponding private key.
+4. The Driver connects over a TLS URI (`+s` or `+ssc`) and presents the client certificate during the handshake.
+5. The application still supplies a Neo4j authentication token, unless the server is configured not to require authentication.
 
-Neo4j Java Driver cung cấp ClientCertificateManagers để quản lý client certificate, bao gồm khả năng xoay vòng. Ví dụ tạo manager:
+The Neo4j Java Driver provides `ClientCertificateManagers` to manage client certificates, including rotation support. Example of creating a manager:
 
 ~~~java
 import java.io.File;
@@ -361,110 +361,110 @@ try (var driver = GraphDatabase.driver(
 }
 ~~~
 
-Đây là ví dụ dùng Driver trực tiếp. Nếu Spring Boot đang tự cấu hình Driver cho SDN, cần tích hợp `ClientCertificateManager` vào Driver do application context quản lý thay vì tạo thêm một Driver riêng không được SDN sử dụng. mTLS không được hỗ trợ trên Neo4j Aura theo tài liệu Driver hiện tại.
+This is an example of using the Driver directly. If Spring Boot auto-configures the Driver for SDN, integrate `ClientCertificateManager` into the Driver managed by the application context rather than creating a separate Driver not used by SDN. According to current Driver documentation, mTLS is not supported on Neo4j Aura.
 
-Không nhầm `cert-file` trong cấu hình Spring Boot với client certificate. `spring.neo4j.security.cert-file` là file CA được dùng để tin cậy chứng chỉ server; client certificate và private key dùng cho mTLS có vòng đời và mục đích khác.
+Do not confuse `cert-file` in Spring Boot configuration with a client certificate. `spring.neo4j.security.cert-file` is the CA file used to trust the server certificate; the client certificate and private key for mTLS have a different lifecycle and purpose.
 
-## 12. Xoay vòng chứng chỉ
+## 12. Certificate Rotation
 
-Chứng chỉ có thời hạn nên phải có quy trình gia hạn trước ngày hết hạn. Một đợt rotation cần phối hợp server, client trust store và các thành viên cluster:
+Certificates have an expiration date, so a renewal process must exist before they expire. A rotation rollout coordinates the server, client trust stores, and cluster members:
 
-1. Cấp chứng chỉ mới với SAN đúng cho hostname mà ứng dụng sử dụng.
-2. Kiểm tra certificate chain, thời hạn và cặp private key/public certificate.
-3. Cập nhật CA trust bundle phía client nếu CA phát hành thay đổi.
-4. Triển khai chứng chỉ mới tới các Neo4j server/cluster member.
-5. Xác minh TLS handshake bằng hostname và CA bundle mới.
-6. Theo dõi kết nối mới, lỗi handshake và trạng thái cluster trước khi loại bỏ chứng chỉ cũ.
+1. Issue a new certificate with the correct SANs for the hostnames used by the application.
+2. Verify the certificate chain, expiration date, and private key/public certificate pair.
+3. Update the client-side CA trust bundle if the issuing CA changed.
+4. Deploy the new certificate to the Neo4j servers/cluster members.
+5. Verify the TLS handshake using the hostname and new CA bundle.
+6. Monitor new connections, handshake errors, and cluster health before removing the old certificate.
 
-Với Neo4j từ phiên bản 2025.03 hỗ trợ dynamic TLS reload, có thể bật:
+With Neo4j versions from 2025.03 onward supporting dynamic TLS reload, you can enable:
 
 ~~~properties
 dbms.security.tls_reload_enabled=true
 ~~~
 
-Thiết lập này cần được bật trước và có hiệu lực theo yêu cầu phiên bản. Sau khi cập nhật chứng chỉ và SSL policy trên các server, chạy thủ tục reload trên từng thành viên:
+This setting must be enabled beforehand and applies according to version requirements. After updating the certificate and SSL policy on the servers, run the reload procedure on each member:
 
 ~~~cypher
 CALL dbms.security.reloadTLS()
 ~~~
 
-Kết nối đã được thiết lập trước thời điểm reload không bị ngắt ngay; kết nối mới sẽ dùng chứng chỉ mới. Vì vậy, phải kiểm tra các kết nối mới và vẫn theo dõi pool kết nối cũ trong giai đoạn chuyển tiếp. Với phiên bản Neo4j không hỗ trợ dynamic reload, thực hiện quy trình restart phù hợp với topology.
+Connections established before the reload are not immediately severed; new connections will use the new certificate. Therefore, test new connections and continue monitoring the old connection pool during the transition window. For Neo4j versions that do not support dynamic reload, follow a restart procedure appropriate for your topology.
 
-Khi xoay vòng CA, nên có giai đoạn chuyển tiếp mà ứng dụng tin cậy cả CA cũ và CA mới, sau đó mới gỡ CA cũ khi mọi server đã dùng certificate chain mới. Với mTLS, client certificate manager hỗ trợ `.rotate()` để các kết nối mới dùng chứng chỉ client mới.
+When rotating a CA, include a transition period where the application trusts both the old and new CAs, and remove the old CA only after all servers are presenting the new certificate chain. For mTLS, the client certificate manager supports `.rotate()` so new connections use the new client certificate.
 
-## 13. Lỗi TLS thường gặp và cách chẩn đoán
+## 13. Common TLS Errors and How to Diagnose Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | What to Check |
 |---|---|---|
-| `PKIX path building failed` | Client không tìm được CA tin cậy để xây dựng certificate chain | Kiểm tra CA bundle, intermediate certificate và trust strategy |
-| `No subject alternative DNS name matching ...` | Hostname trong URI không khớp SAN của server certificate | Dùng hostname có trong SAN hoặc cấp lại certificate |
-| `CertificateExpiredException` | Chứng chỉ server hoặc CA đã hết hạn | Kiểm tra `notAfter`, gia hạn và triển khai chain mới |
-| `SSLHandshakeException` | TLS level, protocol, certificate hoặc trust policy không tương thích | Kiểm tra server SSL policy, client URI và log handshake |
-| Kết nối bị từ chối trước handshake | Bolt chưa bật, sai cổng hoặc firewall chặn | Kiểm tra `server.bolt.enabled`, listen address và cổng `7687` |
-| Server từ chối client certificate | mTLS yêu cầu chứng chỉ nhưng client không gửi hoặc chứng chỉ không được tin cậy | Kiểm tra `client_auth`, client cert và thư mục `trusted` |
-| Kết nối thành công nhưng đăng nhập thất bại | TLS đúng nhưng credentials hoặc quyền Neo4j sai | Kiểm tra authentication token và quyền user |
+| `PKIX path building failed` | Client cannot find a trusted CA to build the certificate chain | Check CA bundle, intermediate certificates, and trust strategy |
+| `No subject alternative DNS name matching ...` | Hostname in URI does not match the server certificate's SAN | Use a hostname present in the SAN or reissue the certificate |
+| `CertificateExpiredException` | Server or CA certificate has expired | Check `notAfter`, renew, and deploy the new chain |
+| `SSLHandshakeException` | Incompatible TLS level, protocol, certificate, or trust policy | Check server SSL policy, client URI, and handshake logs |
+| Connection refused before handshake | Bolt not enabled, wrong port, or blocked by firewall | Check `server.bolt.enabled`, listen address, and port `7687` |
+| Server rejects client certificate | mTLS requires a certificate but client sends none or it is untrusted | Check `client_auth`, client cert, and `trusted` directory |
+| Connection succeeds but login fails | TLS is fine, but Neo4j credentials or privileges are wrong | Check authentication token and user privileges |
 
-Khi cần log sâu, có thể bật debug TLS tạm thời trên JVM:
+When deep logging is needed, you can temporarily enable TLS debugging on the JVM:
 
 ~~~properties
 server.jvm.additional=-Djavax.net.debug=ssl:handshake
 ~~~
 
-Log TLS rất chi tiết và có thể tăng nhanh theo số lần kết nối. Chỉ bật trong khoảng thời gian chẩn đoán, giới hạn quyền truy cập log và tắt ngay sau khi thu thập đủ thông tin. Không bật mức log có thể lộ credentials hoặc dữ liệu nhạy cảm trong môi trường production kéo dài.
+TLS logs are very verbose and can grow rapidly with connection count. Enable them only during the diagnostic window, restrict log access, and turn them off immediately after collecting the needed information. Do not leave verbose logging that could expose credentials or sensitive data enabled long-term in production.
 
-## 14. Checklist cấu hình kết nối an toàn
+## 14. Secure Connection Configuration Checklist
 
-Trước khi phát hành ứng dụng SDN có kết nối Neo4j từ xa, xác minh:
+Before releasing an SDN application that connects remotely to Neo4j, verify:
 
-- [ ] Bolt connector đã bật SSL policy và `server.bolt.tls_level=REQUIRED`.
-- [ ] Ứng dụng dùng `neo4j+s` hoặc `bolt+s`, hoặc dùng Spring Boot security properties với encryption bật.
-- [ ] CA phát hành server certificate nằm trong trust store hệ thống hoặc custom CA bundle của ứng dụng.
-- [ ] Hostname dùng trong URI khớp SAN của chứng chỉ.
-- [ ] Certificate còn hạn và chain đầy đủ.
-- [ ] Private key chỉ có tài khoản Neo4j được phép đọc.
-- [ ] Mật khẩu Neo4j và passphrase được lưu trong secret manager/environment, không commit.
-- [ ] User ứng dụng có quyền tối thiểu cần thiết.
-- [ ] Không dùng `+ssc`, `trust-all-certificates` hoặc tắt hostname verification trong production.
-- [ ] Nếu dùng cluster, tất cả advertised hostname đều có chứng chỉ hợp lệ.
-- [ ] Có quy trình gia hạn/rotation và giám sát ngày hết hạn.
-- [ ] Nếu dùng mTLS, client certificate được quản lý riêng và server chỉ tin cậy đúng client certificate/CA cần thiết.
+- [ ] The Bolt connector has an SSL policy enabled and `server.bolt.tls_level=REQUIRED`.
+- [ ] The application uses `neo4j+s` or `bolt+s`, or uses Spring Boot security properties with encryption enabled.
+- [ ] The CA that issued the server certificate is in the system trust store or the application's custom CA bundle.
+- [ ] The hostname used in the URI matches the certificate's SAN.
+- [ ] The certificate is valid (not expired) and the full chain is present.
+- [ ] The private key is readable only by the Neo4j service account.
+- [ ] The Neo4j password and passphrase are stored in a secret manager/environment, not committed.
+- [ ] The application user has the minimum required privileges.
+- [ ] `+ssc`, `trust-all-certificates`, or disabled hostname verification are not used in production.
+- [ ] If using a cluster, all advertised hostnames have valid certificates.
+- [ ] A renewal/rotation process and expiration monitoring are in place.
+- [ ] If using mTLS, the client certificate is managed separately and the server trusts only the required client certificates/CAs.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-**Chỉ đổi URI sang `bolt+s` mà server chưa bật TLS.** Client yêu cầu TLS nhưng server chỉ chấp nhận Bolt không mã hóa. Cấu hình SSL policy và TLS level ở server trước.
+**Changing only the URI to `bolt+s` while the server has not enabled TLS.** The client requires TLS, but the server only accepts unencrypted Bolt. Configure the SSL policy and TLS level on the server first.
 
-**Dùng `+ssc` trong production vì chứng chỉ tự ký.** Traffic có mã hóa nhưng client không xác minh danh tính server. Hãy dùng CA nội bộ và cấu hình trust custom CA.
+**Using `+ssc` in production because of self-signed certificates.** Traffic is encrypted, but the client does not verify server identity. Use an internal CA and configure custom CA trust.
 
-**Tắt hostname verification để hết lỗi SAN.** Điều này bỏ một lớp xác minh quan trọng. Cấp chứng chỉ có SAN khớp hostname thật và giữ verification bật.
+**Disabling hostname verification to silence SAN errors.** This removes an important verification layer. Issue a certificate with a SAN matching the real hostname and keep verification enabled.
 
-**Nhầm `cert-file` là server certificate.** File này thuộc cấu hình trust phía client. Server certificate và private key được cài trên Neo4j server.
+**Confusing `cert-file` with the server certificate.** This file belongs to client-side trust configuration. The server certificate and private key are installed on the Neo4j server.
 
-**Dùng CA certificate nhưng thiếu intermediate chain.** Client có thể không xây dựng được chain tới root CA. Cài đầy đủ intermediate và xác minh bằng OpenSSL.
+**Using a CA certificate without the intermediate chain.** The client may fail to build a chain up to the root CA. Install the full intermediate chain and verify with OpenSSL.
 
-**Dùng `bolt+s` với cụm có routing.** Scheme này kết nối trực tiếp một host; với routing cluster, dùng `neo4j+s` và đảm bảo certificate SAN khớp các địa chỉ được quảng bá.
+**Using `bolt+s` with a routing cluster.** This scheme connects directly to a single host; for a routing cluster, use `neo4j+s` and ensure certificate SANs match the advertised addresses.
 
-**Bật TLS ở Bolt nhưng quên HTTPS hoặc cluster channel.** Mỗi channel có SSL policy riêng. Kiểm tra các kênh mà hệ thống thực sự sử dụng.
+**Enabling TLS on Bolt but forgetting HTTPS or cluster channels.** Each channel has its own SSL policy. Verify all channels that the system actually uses.
 
-**Coi mTLS là thay thế hoàn toàn authentication token.** Client certificate là yếu tố bổ sung trong cấu hình thông thường. Tiếp tục dùng token Neo4j và phân quyền user.
+**Treating mTLS as a complete replacement for authentication tokens.** The client certificate is an additional factor in standard configurations. Continue using Neo4j tokens and user authorization.
 
-**Thay chứng chỉ mà không cập nhật trust store hoặc pool kết nối.** Kết nối cũ có thể còn hoạt động trong khi kết nối mới thất bại. Lập kế hoạch rotation có giai đoạn chuyển tiếp và kiểm thử handshake mới.
+**Replacing certificates without updating trust stores or connection pools.** Existing connections may continue working while new connections fail. Plan a rotation with a transition period and test the new handshake.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. TLS mã hóa traffic và xác minh chứng chỉ giải quyết hai vấn đề nào?
-2. `bolt+s` và `neo4j+s` khác nhau ở khả năng routing nào?
-3. Vì sao `+ssc` không phù hợp cho production dù traffic đã mã hóa?
-4. Certificate chain, CA và SAN tham gia vào quá trình xác minh server ra sao?
-5. Spring Boot dùng thuộc tính nào để bật TLS, chọn custom CA và bật hostname verification?
-6. Vì sao `server.bolt.tls_level=REQUIRED` quan trọng ở phía Neo4j?
-7. TLS cho Bolt khác HTTPS và intra-cluster encryption như thế nào?
-8. mTLS khác xác minh server certificate ở điểm nào?
-9. Cần kiểm tra gì khi gặp lỗi `PKIX path building failed`?
-10. Vì sao phải phối hợp cập nhật trust store client và chứng chỉ server khi rotation?
+1. What two distinct problems do TLS traffic encryption and certificate verification solve?
+2. How do `bolt+s` and `neo4j+s` differ in routing capability?
+3. Why is `+ssc` unsuitable for production even though traffic is encrypted?
+4. How do the certificate chain, CA, and SAN participate in server verification?
+5. Which properties does Spring Boot use to enable TLS, select a custom CA, and enable hostname verification?
+6. Why is `server.bolt.tls_level=REQUIRED` important on the Neo4j side?
+7. How does TLS for Bolt differ from HTTPS and intra-cluster encryption?
+8. How does mTLS differ from server certificate verification?
+9. What should you check when encountering `PKIX path building failed`?
+10. Why must client trust store updates and server certificate updates be coordinated during rotation?
 
-**Bài tập thực hành:** Thiết lập một Neo4j self-managed có Bolt TLS với chứng chỉ do CA nội bộ ký. Cấu hình server bằng SSL policy `bolt` và `server.bolt.tls_level=REQUIRED`. Trong ứng dụng Spring Boot, cấu hình `spring.neo4j.security.encrypted=true`, `trust-strategy=trust-custom-ca-signed-certificates`, đường dẫn `cert-file` tới CA bundle và giữ hostname verification bật. Kiểm tra certificate SAN, chain và thời hạn bằng OpenSSL; sau đó gọi `Driver.verifyConnectivity()` và xác nhận `Driver.isEncrypted()`. Thử lần lượt hostname sai, CA không được tin cậy và URI không mã hóa để quan sát lỗi. Cuối cùng, mô phỏng quy trình thay CA/certificate và ghi lại các bước rotation, reload và xác minh kết nối mới.
+**Hands-on exercise:** Set up a self-managed Neo4j instance with Bolt TLS using a certificate signed by an internal CA. Configure the server with the `bolt` SSL policy and `server.bolt.tls_level=REQUIRED`. In a Spring Boot application, configure `spring.neo4j.security.encrypted=true`, `trust-strategy=trust-custom-ca-signed-certificates`, the `cert-file` path to the CA bundle, and keep hostname verification enabled. Inspect the certificate SAN, chain, and validity dates using OpenSSL; then call `Driver.verifyConnectivity()` and confirm `Driver.isEncrypted()`. Try an incorrect hostname, an untrusted CA, and an unencrypted URI one by one to observe the errors. Finally, simulate a CA/certificate replacement workflow and document the steps for rotation, reload, and verifying new connections.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Java Driver Manual — Advanced connection information](https://neo4j.com/docs/java-manual/current/connect-advanced/)
 - [Neo4j Java Driver API — Config.TrustStrategy](https://neo4j.com/docs/api/java-driver/current/org.neo4j.driver/org/neo4j/driver/Config.TrustStrategy.html)

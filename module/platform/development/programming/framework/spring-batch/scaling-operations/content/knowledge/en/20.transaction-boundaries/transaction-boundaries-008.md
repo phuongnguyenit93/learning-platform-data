@@ -1,31 +1,31 @@
-# Rollback và retry cùng partition trong Spring Batch
+# Rollback and Retry Within the Same Partition in Spring Batch
 
-Một hệ thống nhập 18 triệu giao dịch chia thành 24 partition để đáp ứng cửa sổ batch. Mỗi worker đọc phần dữ liệu riêng, xử lý các chunk 200 bản ghi rồi ghi vào PostgreSQL. Tới partition `range-0017`, chunk chứa một record gặp deadlock; Spring Batch retry. Sau vài lần retry, partition này báo `FAILED` trong khi 23 partition khác đã `COMPLETED`.
+A system importing 18 million transactions splits the work into 24 partitions to meet its batch window. Each worker reads its assigned slice, processes chunks of 200 records, and writes to PostgreSQL. On partition `range-0017`, a chunk containing a record hits a deadlock; Spring Batch retries. After several retries, this partition reports `FAILED` while the other 23 partitions have `COMPLETED`.
 
-Ba câu hỏi vận hành xuất hiện ngay: **Rollback đã xóa toàn bộ dữ liệu của `range-0017` hay chỉ chunk đang lỗi? Retry có chạy lại những item đã commit không? Khi restart JobInstance, những partition đã hoàn tất có bị chạy lại?** Nếu trả lời sai, đội vận hành có thể xóa dữ liệu hợp lệ, chạy lại cả job hoặc tạo duplicate business effects.
+Three operational questions immediately arise: **Did the rollback delete all data for `range-0017` or only the failing chunk? Does retry re-run already-committed items? When restarting the `JobInstance`, will completed partitions run again?** Answering these incorrectly can lead operators to delete valid data, re-run the entire job, or create duplicate business effects.
 
-Bài **“Rollback và retry cùng partition”** thuộc chương **Transaction boundary** của module **SPRING_BATCH_SCALING_OPERATIONS**. Mục tiêu của module là mở rộng Spring Batch cho workload lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán; đo nút thắt, bảo đảm thread safety, retry/restart và vận hành theo tài nguyên thực. Trọng tâm bài là **ranh giới rollback của một chunk trong một partition, sự khác nhau giữa retry ngay và restart từ checkpoint, cùng cách bảo toàn kết quả khi nhiều worker chạy đồng thời**.
+This lesson **“Rollback and Retry Within the Same Partition”** belongs to the **Transaction boundary** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module. The module aims to scale Spring Batch for large workloads via multi-threaded steps, parallel steps, partitioning, and distributed models while measuring bottlenecks, ensuring thread safety, handling retries/restarts, and operating within real resource limits. This lesson focuses on **the rollback boundary of a chunk inside a partition, the difference between immediate retry and checkpoint restart, and how to preserve results when multiple workers run concurrently**.
 
-Các ví dụ nhắm tới Spring Batch 5.2.x, Spring Framework 6.x và Java 17+, với PostgreSQL ở phần SQL minh họa. Các snippet có thể cần bổ sung bean infrastructure và cấu hình Spring Boot của dự án; nơi dùng pseudocode sẽ ghi rõ. Không có quy tắc rằng Spring Batch mặc nhiên đem lại exactly-once đối với mọi resource.
+Examples target Spring Batch 5.2.x, Spring Framework 6.x, and Java 17+, with PostgreSQL for illustrative SQL. Snippets may require project infrastructure beans and Spring Boot configuration; where pseudocode is used, it is marked explicitly. There is no rule that Spring Batch automatically provides exactly-once semantics across every resource.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **item**, **chunk**, **transaction**, **partition**, **worker StepExecution**, **JobExecution** và **JobInstance**.
-2. Giải thích rollback thường chỉ hoàn tác những cập nhật **chưa commit trong transaction chunk hiện tại**, không xóa các chunk trước đã commit.
-3. Hiểu retry một lỗi transient **trong StepExecution đang chạy** khác restart một partition **ở JobExecution sau**.
-4. Thiết kế `FaultTolerantStepBuilder` với `retry`, `retryLimit`, `skip`, `skipLimit` và backoff có giới hạn.
-5. Phân loại lỗi nên retry, nên skip và nên fail thay vì retry vô hạn.
-6. Giữ `Partitioner`, `ExecutionContext` và reader checkpoint ổn định để phục hồi partition lỗi mà không xử lý lại các partition đã `COMPLETED` theo mặc định.
-7. Thiết kế JDBC writer idempotent trước replay do crash/rollback và nhận diện side effects ngoài transaction.
-8. Phân tích remote partitioning, message redelivery và tình huống worker cũ còn chạy.
-9. Thực hiện fault-injection tests tại các điểm trước commit, sau commit, mất response và mất JobRepository metadata.
-10. Đo retry/rollback, committed throughput, DB locks và SLA để chọn giới hạn tài nguyên phù hợp.
+1. Distinguish **item**, **chunk**, **transaction**, **partition**, **worker `StepExecution`**, **`JobExecution`**, and **`JobInstance`**.
+2. Explain why rollback typically undoes only **uncommitted updates in the current chunk transaction** rather than deleting previously committed chunks.
+3. Understand how retrying a transient error **within an active `StepExecution`** differs from restarting a partition **in a subsequent `JobExecution`**.
+4. Configure `FaultTolerantStepBuilder` with `retry`, `retryLimit`, `skip`, `skipLimit`, and bounded backoff.
+5. Classify which errors should be retried, skipped, or failed rather than retried infinitely.
+6. Keep `Partitioner`, `ExecutionContext`, and reader checkpoints stable so failed partitions recover without re-running `COMPLETED` partitions by default.
+7. Design JDBC writers that are idempotent under crash/rollback replay and identify external out-of-transaction side effects.
+8. Analyze remote partitioning, message redelivery, and stale-worker scenarios.
+9. Perform fault-injection tests before commit, after commit, on lost responses, and on lost `JobRepository` metadata.
+10. Measure retries/rollbacks, committed throughput, DB locks, and SLAs to choose appropriate resource limits.
 
-## 2. Bản đồ ranh giới: rollback là của transaction, không phải của partition
+## 2. Boundary Map: Rollback Belongs to the Transaction, Not the Partition
 
-Một partitioned step tạo một **manager StepExecution** và nhiều **worker StepExecution**. Mỗi worker thông thường xử lý một loạt chunk và mỗi chunk có transaction riêng.
+A partitioned step creates one **manager `StepExecution`** and multiple **worker `StepExecution`s**. Each worker typically processes a sequence of chunks, and each chunk has its own transaction.
 
 ~~~mermaid
 flowchart TD
@@ -36,35 +36,35 @@ flowchart TD
     P1 --> C1["Chunk #1 → COMMIT"]
     P1 --> C2["Chunk #2 → COMMIT"]
     P1 --> C3["Chunk #3 → ROLLBACK"]
-    C3 --> RT["Retry theo fault tolerance policy"]
-    RT --> OK{"Retry thành công?"}
-    OK -->|Có| C4["Commit chunk và tiếp tục"]
-    OK -->|Không| F["Worker StepExecution FAILED"]
+    C3 --> RT["Retry per fault tolerance policy"]
+    RT --> OK{"Retry succeeded?"}
+    OK -->|Yes| C4["Commit chunk and continue"]
+    OK -->|No| F["Worker StepExecution FAILED"]
 ~~~
 
-**Không có một transaction JDBC bao trùm toàn bộ partition** trong cấu hình chunk-oriented step tiêu chuẩn. Nếu partition đã commit 50 chunk, rồi chunk thứ 51 rollback thì 50 chunk đầu **vẫn tồn tại trong database**. Framework không rollback 50 chunk đã commit chỉ vì status cuối của partition là `FAILED`.
+**There is no single JDBC transaction spanning an entire partition** in a standard chunk-oriented step configuration. If a partition committed 50 chunks and the 51st chunk rolls back, the first 50 chunks **remain in the database**. The framework does not roll back 50 already-committed chunks simply because the partition's final status is `FAILED`.
 
-### 2.1. Năm tầng trạng thái không được lẫn
+### 2.1. Five State Layers You Must Not Confuse
 
-| Tầng | Ví dụ | Điều cần hiểu |
+| Layer | Example | What to understand |
 | --- | --- | --- |
-| Item | `event_id=10057` | Có thể được xử lý lại khi chunk rollback hoặc restart |
-| Chunk | 200 items/lần xử lý | Thường có một transaction/commit boundary; fault tolerance có thể replay nhiều lượt |
-| Worker partition | `worker:range-0017` | Một `StepExecution` với context, counters, checkpoint và status riêng |
-| Manager step | `importManager` | Điều phối split, handler và tổng hợp worker results |
-| Job | `importJob(snapshot=v42)` | Một JobInstance có thể có nhiều JobExecutions khi restart |
+| Item | `event_id=10057` | Can be reprocessed on chunk rollback or restart |
+| Chunk | 200 items/processing cycle | Typically one transaction/commit boundary; fault tolerance can replay multiple times |
+| Worker partition | `worker:range-0017` | One `StepExecution` with its own context, counters, checkpoint, and status |
+| Manager step | `importManager` | Coordinates splitting, handlers, and aggregating worker results |
+| Job | `importJob(snapshot=v42)` | One `JobInstance` can have multiple `JobExecution`s across restarts |
 
-**Rollback** thuộc phạm vi resource transaction. **Retry** là quyết định thử lại một operation hoặc item/chunk sau lỗi có thể hồi phục. **Restart** là khởi động JobExecution mới trên **cùng JobInstance**, sử dụng lịch sử trong JobRepository và checkpoint.
+**Rollback** belongs to the resource transaction scope. **Retry** is the decision to re-attempt an operation or item/chunk after a recoverable failure. **Restart** starts a new `JobExecution` on **the same `JobInstance`**, using history in `JobRepository` and checkpoints.
 
-### 2.2. Một câu ngắn để tránh nhầm
+### 2.2. A Short Sentence to Prevent Confusion
 
-> *“Rollback không có nghĩa undo mọi chunk đã commit; retry không có nghĩa tạo JobExecution mới; restart không có nghĩa tạo JobInstance mới.”*
+> *“Rollback does not mean undoing all committed chunks; retry does not mean creating a new `JobExecution`; restart does not mean creating a new `JobInstance`.”*
 
-Đây là ba hành động ở ba ranh giới khác nhau. Chúng có thể xảy ra liên tiếp trong một sự cố, nhưng không thay thế nhau.
+These are three actions at three distinct boundaries. They can occur sequentially during an incident, yet they do not substitute for one another.
 
-## 3. Chu kỳ xử lý chunk và vị trí của transaction
+## 3. The Chunk Processing Cycle and Where the Transaction Sits
 
-Ví dụ worker step:
+Example worker step:
 
 ~~~java
 @Bean
@@ -84,7 +84,7 @@ public Step eventWorkerStep(
 }
 ~~~
 
-Trong chunk-oriented step tiêu chuẩn, một vòng chunk được xử lý dưới transaction do `PlatformTransactionManager` của Step điều phối. Framework phối hợp `ItemStream`, `ExecutionContext` và metadata trước commit theo cơ chế của `TaskletStep`.
+In a standard chunk-oriented step, each chunk cycle executes under a transaction coordinated by the Step's `PlatformTransactionManager`. The framework coordinates `ItemStream`, `ExecutionContext`, and metadata before commit according to `TaskletStep` mechanics.
 
 ~~~mermaid
 sequenceDiagram
@@ -95,58 +95,58 @@ sequenceDiagram
     participant D as Business Database
     participant J as JobRepository
     S->>T: BEGIN chunk transaction
-    loop Đọc và xử lý tới chunk size
+    loop Read and process up to chunk size
         S->>R: read() / process()
     end
     S->>W: write(Chunk)
     W->>D: INSERT / UPDATE
     S->>J: Update ExecutionContext / StepExecution
     S->>T: COMMIT
-    Note over S,D: Nếu write/commit lỗi, rollback phần chưa commit
+    Note over S,D: If write/commit fails, roll back uncommitted work
 ~~~
 
-Sơ đồ thể hiện **luồng logic phổ biến**, không cam kết thứ tự chính xác mọi callback hoặc khả năng atomic giữa hai datasource. Nếu JobRepository và business DB dùng **hai local transaction managers khác nhau**, checkpoint và business write không tự commit như một giao dịch.
+This diagram shows the **common logical flow**; it does not promise exact ordering of every callback or atomicity across two datasources. If `JobRepository` and the business DB use **two different local transaction managers**, checkpoints and business writes do not automatically commit as one transaction.
 
-### 3.1. Giải thích với 1.250 records
+### 3.1. Illustration with 1,250 Records
 
-Giả định một partition đọc 1.250 records theo ID tăng dần, `chunk(100)` và writer trên một JDBC datasource transactional.
+Assume a partition reads 1,250 records in ascending ID order, `chunk(100)`, and writes to one transactional JDBC datasource.
 
-| Chunk | ID dự kiến | Lượt đầu | Hậu quả |
+| Chunk | Expected IDs | First pass | Outcome |
 | --- | --- | --- | --- |
-| 1–10 | 1–1.000 | `COMMIT` | 1.000 bản ghi đã được ghi bền |
-| 11 | 1.001–1.100 | `ROLLBACK` vì deadlock | Chưa commit thay đổi của chunk 11 |
-| 11 retry | Cùng công việc chưa hoàn tất | `COMMIT` nếu retry thành công | Ghi chunk, tiếp tục |
-| 12–13 | 1.101–1.250 | `COMMIT` nếu không lỗi | Kết thúc partition |
+| 1–10 | 1–1,000 | `COMMIT` | 1,000 records durably persisted |
+| 11 | 1,001–1,100 | `ROLLBACK` due to deadlock | Chunk 11 changes uncommitted |
+| 11 retry | Same unfinished work | `COMMIT` if retry succeeds | Writes chunk, continues |
+| 12–13 | 1,101–1,250 | `COMMIT` if error-free | Partition finishes |
 
-Nếu retry chunk 11 cuối cùng thất bại, partition có thể `FAILED` dù dữ liệu 1–1.000 **đã commit**. Trong một lần restart an toàn, reader sử dụng checkpoint của các chunk đã commit và tiếp tục phần còn lại. ID chính xác được đọc lại còn tùy reader implementation, snapshot, checkpoint, transaction boundary và replay; không suy từ `readCount` một cách máy móc.
+If chunk 11 retries ultimately fail, the partition may end `FAILED` even though records 1–1,000 **already committed**. On a safe restart, the reader uses checkpoints from committed chunks and resumes the remainder. Exactly which IDs are re-read depends on reader implementation, snapshot, checkpoint, transaction boundary, and replay—never infer it mechanically from `readCount`.
 
-### 3.2. Phải phân biệt transaction manager với datasource
+### 3.2. Distinguish the Transaction Manager from the DataSource
 
-Rollback chỉ bảo vệ các SQL/side effects thực sự tham gia transaction của `transactionManager` đã truyền vào worker Step. Nếu writer dùng datasource B nhưng chunk manager là của datasource A, dữ liệu ở B có thể auto-commit hoặc nằm trong transaction khác. Lúc đó “Spring Batch đã rollback chunk” **không đồng nghĩa output B đã rollback**.
+Rollback protects only SQL/side effects that actually participate in the transaction of the `transactionManager` passed to the worker Step. If the writer uses datasource B while the chunk manager governs datasource A, writes on B may auto-commit or run in another transaction. In that case, “Spring Batch rolled back the chunk” **does not mean B's output rolled back**.
 
-Với JDBC, bảo đảm reader/writer/`JdbcTemplate` và manager dùng resource factory đúng. Với JPA, chọn `JpaTransactionManager` của đúng `EntityManagerFactory`. Nếu JobRepository tách datasource, phải thử failure window giữa checkpoint và business commit.
+For JDBC, ensure reader/writer/`JdbcTemplate` and manager use the right resource factory. For JPA, pick `JpaTransactionManager` for the matching `EntityManagerFactory`. If `JobRepository` uses a separate datasource, test the failure window between checkpoint and business commit.
 
-## 4. Retry **cùng partition đang chạy** khác restart partition sau lỗi
+## 4. Retry **Within the Running Partition** vs. Restarting a Partition After Failure
 
-Spring Batch cung cấp hai tầng phục hồi.
+Spring Batch provides two recovery layers.
 
-### 4.1. Retry trong một StepExecution
+### 4.1. Retry Inside a `StepExecution`
 
-Một worker partition đang chạy và gặp exception được phân loại retryable. Fault-tolerant chunk step có thể thử lại operation/item theo policy mà **không tạo JobExecution mới**. Retry state, số lần thử và chi tiết reprocessing phụ thuộc giai đoạn lỗi (read/process/write), retry policy và rollback behavior.
+A running worker partition encounters an exception classified as retryable. A fault-tolerant chunk step can re-attempt the operation/item per policy **without creating a new `JobExecution`**. Retry state, attempt count, and reprocessing details depend on the failing phase (read/process/write), retry policy, and rollback behavior.
 
 ~~~text
 JobExecution #510
   worker:range-0017
     chunk X -> attempt 1 -> transient DB error -> rollback
-            -> attempt tiếp theo -> success -> COMMIT
-    worker vẫn RUNNING/hoàn tất bình thường
+            -> next attempt -> success -> COMMIT
+    worker remains RUNNING / finishes normally
 ~~~
 
-Lợi ích: lỗi ngắn như deadlock, lock timeout hoặc network glitch thoáng qua có thể được giải quyết trong cùng execution.
+Benefit: short-lived errors like deadlocks, lock timeouts, or brief network glitches can be resolved within the same execution.
 
-### 4.2. Restart StepExecution của partition ở JobExecution mới
+### 4.2. Restarting the Partition's `StepExecution` in a New `JobExecution`
 
-Khi retry đã hết giới hạn hoặc lỗi không retryable, worker `FAILED`. Manager có thể báo fail và JobExecution cũng không hoàn tất. Sau khi vận hành xác nhận nguồn/tác dụng phụ, có thể **restart cùng JobInstance** để framework kiểm tra metadata các partition.
+When retries hit the limit or an exception is non-retryable, the worker ends `FAILED`. The manager may fail and the `JobExecution` does not complete. After operations verifies sources/side effects, you can **restart the same `JobInstance`** so the framework inspects partition metadata.
 
 ~~~text
 JobInstance: import(snapshot=v42)
@@ -159,56 +159,56 @@ JobExecution #510
     manager            FAILED
     job                FAILED
 
-JobExecution #511 (restart cùng JobInstance)
-    worker:range-0017  được phục hồi từ ExecutionContext cũ
-    các partition COMPLETED trước đó không chạy lại theo mặc định
-    manager/job COMPLETED nếu recovery thành công
+JobExecution #511 (restart same JobInstance)
+    worker:range-0017  recovered from prior ExecutionContext
+    previously COMPLETED partitions do not rerun by default
+    manager/job COMPLETED if recovery succeeds
 ~~~
 
-Các StepExecutions sau restart có **identity/ID và lịch sử thực thi mới**, nhưng giữ tên partition logic và context đã lưu để đối chiếu. `SimpleStepExecutionSplitter` quyết định partition cần thực thi theo trạng thái JobRepository và chính sách restart.
+Post-restart `StepExecution`s receive **new identities/IDs and execution history**, while retaining logical partition names and saved contexts for matching. `SimpleStepExecutionSplitter` decides which partitions to execute based on `JobRepository` state and restart configuration.
 
-### 4.3. Retry budget có giữ nguyên giữa hai JobExecutions không?
+### 4.3. Does the Retry Budget Carry Over Across Two `JobExecution`s?
 
-**Không được coi số lần retry in-memory là global durable counter**. Một retry policy trong worker StepExecution thường quản lý attempts của lần thực thi hiện tại; khi tạo StepExecution mới sau restart, retry context có thể được dựng mới. Nếu một record độc hại luôn tạo transient exception, job có thể tiếp tục tốn công qua nhiều lần restart dù mỗi lần có `retryLimit(3)`.
+**Never treat an in-memory retry count as a global durable counter.** A retry policy in a worker `StepExecution` typically tracks attempts for the current execution; when a new `StepExecution` is created on restart, the retry context may start fresh. If a poison record consistently throws a transient exception, the job can keep wasting work across restarts even though each run has `retryLimit(3)`.
 
-Production cần **giới hạn số lần thử bền vững theo business key/partition** nếu nghiệp vụ yêu cầu trần toàn vòng đời, có failure classification và cơ chế quarantine/manual review thay vì restart vô hạn.
+Production requires **a durable attempt limit per business key/partition** if lifecycle-wide caps are required, along with failure classification and quarantine/manual review instead of endless restarts.
 
-### 4.4. Bảng so sánh
+### 4.4. Comparison Table
 
-| Thuộc tính | Retry ngay trong worker | Restart cùng JobInstance |
+| Property | Immediate retry in worker | Restart same `JobInstance` |
 | --- | --- | --- |
-| Trigger | Exception retryable trong read/process/write | JobExecution/StepExecution đã failed/stopped, đủ điều kiện restart |
-| Phạm vi | Operation/item/chunk theo retry policy | Worker partition chưa hoàn tất theo repository |
-| JobExecution mới? | Không | Có |
-| Sử dụng checkpoint | Rollback/retry state nội bộ + ItemStream | Lấy context đã persist từ lần trước |
-| Partition `COMPLETED` khác | Vẫn làm việc độc lập | Không chạy lại theo mặc định |
-| Khi nguồn input thay đổi | Có nguy cơ re-read khác | Nguy cơ nghiêm trọng cho restart/cursor |
-| External side effect | Cần idempotency | Vẫn cần idempotency |
-| Retry budget | Thường cục bộ theo policy/lần chạy | Cần chính sách bền vững nếu giới hạn liên execution |
+| Trigger | Retryable exception in read/process/write | Failed/stopped `JobExecution`/`StepExecution` eligible for restart |
+| Scope | Operation/item/chunk per retry policy | Unfinished worker partitions per repository |
+| New `JobExecution`? | No | Yes |
+| Checkpoints used | Internal rollback/retry state + `ItemStream` | Reads persisted context from prior run |
+| Other `COMPLETED` partitions | Continue working independently | Do not re-run by default |
+| When input source mutates | Risk of reading different data | Severe risk for restarts/cursors |
+| External side effects | Needs idempotency | Still needs idempotency |
+| Retry budget | Usually local per policy/run | Needs durable policy if capping across executions |
 
-## 5. Những loại lỗi nên retry, skip hoặc fail
+## 5. Which Errors to Retry, Skip, or Fail
 
-Không có một classification áp dụng cho mọi job. Chính sách phải dựa trên **khả năng hồi phục và tác động nghiệp vụ**, không chỉ tên exception.
+No single classification fits every job. Policies must be based on **recoverability and business impact**, not exception names alone.
 
-| Lỗi | Chính sách khởi đầu | Lý do |
+| Error | Starting policy | Rationale |
 | --- | --- | --- |
-| Database deadlock / lock contention ngắn | Retry hữu hạn với backoff/jitter | Có thể thành công khi xung đột qua đi |
-| Network timeout khi đọc dữ liệu versioned | Retry hữu hạn nếu call có deadline | Có thể là lỗi transient |
-| HTTP 429/503 | Retry sau Retry-After/backoff nếu quota cho phép | Tránh retry storm |
-| Constraint unique khi replay cùng business key/version | Xử lý idempotent ở writer hoặc phân loại duplicate hợp lệ | Không nên biến retry bình thường thành fail |
-| Thiếu field bắt buộc ở record không thể sửa | Skip/quarantine nếu policy chấp nhận, nếu không fail | Retry không thay đổi record |
-| SQL syntax error/schema mismatch | Fail nhanh | Cần sửa code/migration, retry không giúp |
-| Authentication/authorization sai | Fail và báo vận hành | Thường là vấn đề cấu hình/chính sách |
-| Dữ liệu snapshot bị thay đổi checksum | Fail closed | Restart tiếp có thể sai output |
-| Disk full, DB unavailable kéo dài | Retry hữu hạn rồi fail để hồi phục hạ tầng | Retry vô hạn tăng áp lực |
-| POST tạo charge/email đã thực thi nhưng mất response | Không retry mù; dùng idempotency key/tra trạng thái | Phía ngoài DB transaction có thể đã thành công |
-| Business rule violation nhất quán | Fail hoặc skip có audit | Không coi là lỗi transient |
+| Database deadlock / brief lock contention | Bounded retry with backoff/jitter | Likely succeeds once contention clears |
+| Network timeout reading versioned data | Bounded retry if call has deadline | Likely transient |
+| HTTP 429/503 | Retry after `Retry-After`/backoff if quota allows | Avoids retry storms |
+| Unique constraint on replaying same business key/version | Handle idempotently in writer or classify valid duplicate | Should not turn normal replay into failure |
+| Missing mandatory field on unfixable record | Skip/quarantine if policy allows; otherwise fail | Retrying does not alter the record |
+| SQL syntax error/schema mismatch | Fail fast | Needs code/migration fix; retries do not help |
+| Invalid authentication/authorization | Fail and alert ops | Usually configuration/policy issue |
+| Snapshot data checksum changed | Fail closed | Continuing restart may corrupt outputs |
+| Disk full, prolonged DB outage | Bounded retry then fail to allow infra recovery | Infinite retries add pressure |
+| POST charge/email already executed before lost response | Never retry blindly; use idempotency key/status check | External system outside DB TX may have succeeded |
+| Consistent business rule violation | Fail or audited skip | Not transient |
 
-**Skip không đồng nghĩa “bỏ qua không sao”.** Với dữ liệu tài chính/đối soát, bỏ một record có thể vi phạm invariant và cần fail cả job. Nếu cho phép skip, phải có giới hạn, log/audit và downstream reconciliation rõ ràng.
+**Skip does not mean “ignore harmlessly”.** For financial/reconciliation data, dropping a record can violate invariants and must fail the entire job. If skipping is allowed, enforce limits, audit logging, and clear downstream reconciliation.
 
-## 6. Cấu hình retry/skip bằng FaultTolerantStepBuilder
+## 6. Configuring Retry/Skip with `FaultTolerantStepBuilder`
 
-Ví dụ thiết kế cho lỗi DB tạm thời và một loại record nghiệp vụ có thể đưa vào hàng cách ly:
+Example designed for transient DB errors and one class of business records routable to quarantine:
 
 ~~~java
 import org.springframework.batch.core.Step;
@@ -246,38 +246,38 @@ public Step importWorkerStep(
 }
 ~~~
 
-`ImportEvent` và `RecoverableRecordException` là kiểu ứng dụng tự định nghĩa; phần import `@Bean`, `@Qualifier` và hạ tầng Batch cần bổ sung. Nếu không có chính sách cho phép bỏ record, **bỏ toàn bộ `skip(...)`/`skipLimit(...)`** và fail khi lỗi dữ liệu.
+`ImportEvent` and `RecoverableRecordException` are application-defined types; add `@Bean`, `@Qualifier` imports, and Batch infrastructure. If business policy forbids dropping records, **omit all `skip(...)`/`skipLimit(...)`** and fail on data errors.
 
-### 6.1. Những điều quan trọng về retryLimit
+### 6.1. Critical Details About `retryLimit`
 
-- `retryLimit(3)` cấu hình giới hạn nỗ lực theo retry policy của builder. Không tự tuyên bố đây là đúng ba lần **gọi lại** sau thất bại cho mọi giai đoạn; hãy kiểm tra semantics theo Spring Batch 5.2 và bằng integration test.
-- Retry thuộc Step, không có nghĩa retry tất cả StepExecutions/partitions đã hoàn thành.
-- Độ rộng của exception type quan trọng: `TransientDataAccessException` là một **họ exception**, có thể gồm nhiều tình huống; production nên thu hẹp theo failure modes đã chứng minh an toàn.
-- Backoff tăng dần giảm khả năng các worker retry cùng lúc, nhưng không chữa DB đang quá tải kéo dài.
-- `skipLimit(10)` là chính sách skip của **worker step** trong ví dụ; nếu có 24 partitions, không tự suy ra toàn Job có trần skip bằng 10 khi mỗi worker có StepExecution riêng.
-- Các `RetryListener`/`SkipListener` có thể ghi metric/audit, nhưng phải hiểu thời điểm callback và commit để không nhân đôi tác dụng phụ.
+- `retryLimit(3)` configures the attempt limit per the builder's retry policy. Do not claim this always equals exactly three **re-invocations** after failure across every phase; verify semantics for Spring Batch 5.2 and via integration tests.
+- Retry belongs to the Step; it does not retry completed `StepExecution`s/partitions.
+- Exception breadth matters: `TransientDataAccessException` is an **exception hierarchy** covering many cases; narrow it in production to failure modes proven safe.
+- Exponential backoff reduces simultaneous worker retries, yet cannot cure a persistently overloaded DB.
+- `skipLimit(10)` applies to the **worker step** in the example; with 24 partitions, do not assume a job-wide skip cap of 10 when each worker has its own `StepExecution`.
+- `RetryListener`/`SkipListener` can log metrics/audits, but understand callback timing vs. commits so side effects are never doubled.
 
-### 6.2. Retry ở read/process/write không hoàn toàn giống nhau
+### 6.2. Retries in Read, Process, and Write Are Not Identical
 
-| Giai đoạn lỗi | Hệ quả điển hình | Cần kiểm chứng |
+| Failure phase | Typical consequence | What to verify |
 | --- | --- | --- |
-| `read()` lỗi transient | Reader có thể được gọi lại, tùy retry policy | Reader state/cursor còn hợp lệ? |
-| `process(item)` lỗi retryable | Item có thể được xử lý lại | Processor có stateless/idempotent không? |
-| `write(Chunk)` lỗi | Chunk transaction thường rollback, writer có thể được gọi lại | Có side effect ngoài transaction trước khi lỗi không? |
-| Commit/connection bị mất khi chưa biết kết quả | Không chắc server đã commit hay chưa | Business idempotency key và reconciliation |
-| Skip sau retry exhaustion | Có thể bỏ item theo chính sách và tiếp tục | Audit, skip count, không được làm mất nghĩa vụ nghiệp vụ |
+| Transient `read()` error | Reader may be re-invoked per retry policy | Is reader state/cursor still valid? |
+| Retryable `process(item)` error | Item may be reprocessed | Is the processor stateless/idempotent? |
+| `write(Chunk)` error | Chunk transaction usually rolls back; writer may be re-invoked | Were there out-of-transaction side effects before error? |
+| Commit/connection lost with unknown outcome | Unsure whether server committed | Business idempotency keys and reconciliation |
+| Skip after retry exhaustion | May skip item per policy and continue | Auditing, skip counts, no violated business obligations |
 
-Với lỗi writer, framework có thể **replay chunk và tách xử lý để tìm item lỗi** trong recovery/skip path. Không giả định mỗi item chỉ được gọi `process()` hoặc `write()` một lần. Với reader `ItemStream` stateful, checkpoint và ordering cần test trên dữ liệu thực.
+On writer errors, the framework may **replay the chunk and scan items individually to isolate the failing item** along the recovery/skip path. Never assume `process()` or `write()` runs only once per item. With stateful `ItemStream` readers, test checkpoints and ordering on realistic data.
 
-### 6.3. Cẩn trọng với noRollback()
+### 6.3. Be Careful with `noRollback()`
 
-Spring Batch có cấu hình phân loại lỗi **không yêu cầu rollback** trong một số trường hợp, nhưng lạm dụng `noRollback(...)` cho lỗi writer có thể tạo partial writes và mất nhất quán. Tài liệu Spring Batch nhấn mạnh rollback thường cần thiết khi writer thất bại; chỉ thay đổi chính sách nếu đã chứng minh reader/writer/transaction semantics và có test hồi phục đầy đủ.
+Spring Batch lets you classify exceptions that **do not require rollback** in certain cases, yet abusing `noRollback(...)` for writer failures can cause partial writes and inconsistency. Spring Batch documentation emphasizes that rollback is normally needed when a writer fails; alter this policy only after proving reader/writer/transaction semantics with thorough recovery tests.
 
-**Không cố dùng `noRollback` để che một lỗi deadlock**: database đã abort transaction thì Step phải xử lý lại trong transaction mới, không “giữ commit” của transaction đã lỗi.
+**Never use `noRollback` to mask a deadlock**: once the database has aborted the transaction, the Step must re-run in a new transaction rather than “keeping the commit” of a failed transaction.
 
-## 7. Rollback thực sự làm gì ở worker transaction?
+## 7. What Does Rollback Actually Do in a Worker Transaction?
 
-Một transaction JDBC bao một chunk có thể chứa nhiều SQL statements. Nếu writer làm:
+A JDBC transaction wrapping a chunk can contain multiple SQL statements. If a writer executes:
 
 ~~~sql
 BEGIN;
@@ -288,43 +288,43 @@ VALUES (1001, 1, 20.00);
 INSERT INTO normalized_event(event_id, source_version, amount)
 VALUES (1002, 1, 30.00);
 
--- Sau đó lỗi deadlock/constraint (chưa COMMIT)
+-- Then deadlock/constraint error occurs (before COMMIT)
 
 ROLLBACK;
 ~~~
 
-Nếu cả hai insert **đều thực sự tham gia cùng JDBC transaction**, rollback loại bỏ cả hai cập nhật của chunk. Nhưng:
+If both inserts **actually participate in the same JDBC transaction**, rollback removes both updates in the chunk. However:
 
-- Các chunk đã commit trước đó không bị undo.
-- Một email/HTTP request đã gửi không bị rollback cùng SQL.
-- SQL dùng datasource khác có thể đã commit riêng.
-- File append/object upload đã thành công không tự quay ngược.
-- Kafka/Rabbit publish/ACK có transaction/confirm riêng.
-- Các update metadata `JobRepository` dùng DB khác có thể có timeline commit độc lập.
+- Previously committed chunks are not undone.
+- An already-sent email/HTTP request does not roll back with the SQL.
+- SQL on a different datasource may have committed independently.
+- Successful file appends/object uploads do not automatically revert.
+- Kafka/Rabbit publishes/ACKs have their own transactions/confirms.
+- `JobRepository` metadata updates using another DB can have an independent commit timeline.
 
-### 7.1. Transaction và business effect là hai phạm vi
+### 7.1. Transactions and Business Effects Are Two Different Scopes
 
 ~~~mermaid
 flowchart LR
-    B["Chunk TX trong worker"] --> D[("Business JDBC DB")]
+    B["Chunk TX in worker"] --> D[("Business JDBC DB")]
     B --> J["JobRepository metadata"]
     B --> API["HTTP / Broker / File"]
-    D --> R["Rollback được nếu cùng DB TX"]
-    J --> Q["Chỉ atomic nếu cấu hình cùng transaction"]
-    API --> N["Không tự rollback theo JDBC"]
+    D --> R["Rolls back if in same DB TX"]
+    J --> Q["Atomic only if configured in same transaction"]
+    API --> N["Does not automatically roll back with JDBC"]
 ~~~
 
-Trong mọi ví dụ, **transaction manager của Step phải khớp resource writer**. Một `PlatformTransactionManager` không thể rollback “mọi thứ mà code Java chạm vào”.
+In every example, **the Step's transaction manager must match the writer's resource**. One `PlatformTransactionManager` cannot roll back “everything Java code touches”.
 
-### 7.2. Đừng giữ transaction qua network call
+### 7.2. Never Hold a Transaction Across a Network Call
 
-Giả sử một chunk xử lý 200 items, mỗi item gọi API mất 100 ms, và các calls tuần tự. Chỉ thời gian chờ đã khoảng 20 giây/chunk. Với 16 workers, transaction có thể giữ connection/locks lâu, gây Hikari pending và DB deadlock tăng, từ đó làm phát sinh **nhiều retry hơn**.
+Suppose a chunk processes 200 items, each calling an API taking 100 ms sequentially. Waiting alone takes roughly 20 seconds per chunk. With 16 workers, transactions hold connections/locks long enough to spike `Hikari pending` and DB deadlocks, thereby causing **even more retries**.
 
-Tách network enrichment thành bước không giữ outer DB transaction (durable claim → API call → persist response) rồi cho Batch xử lý immutable snapshot bằng chunk transaction ngắn. Với API tạo side effect, cần stable idempotency key và outbox/inbox.
+Split network enrichment into a step outside any outer DB transaction (durable claim → API call → persist response), then let Spring Batch process the immutable snapshot in short chunk transactions. For side-effecting APIs, use stable idempotency keys and outbox/inbox.
 
-## 8. Tại sao lỗi cùng một partition không rollback các partition khác?
+## 8. Why Doesn't Failure in One Partition Roll Back Other Partitions?
 
-Trong partitioned step chuẩn, mỗi worker có `StepExecution` riêng. Worker A rollback chunk không trực tiếp rollback transaction mà worker B đã commit.
+In a standard partitioned step, each worker has its own `StepExecution`. Worker A rolling back a chunk does not directly roll back transactions already committed by worker B.
 
 ~~~text
 Manager Step: importManager
@@ -332,13 +332,13 @@ Manager Step: importManager
   Worker P1: chunk #1 COMMITTED, chunk #2 FAILED    → FAILED
   Worker P2: chunk #1 COMMITTED, chunk #2 COMMITTED → COMPLETED
 
-=> Không có global transaction gộp cả P0+P1+P2.
-=> P0/P2 output vẫn tồn tại khi manager/job thất bại.
+=> No global transaction combining P0+P1+P2.
+=> P0/P2 outputs still remain when manager/job fails.
 ~~~
 
-Manager có thể báo `FAILED` khi một worker `FAILED`, nhưng trạng thái aggregate **không tạo hiệu ứng JDBC rollback ngược thời gian** cho các partition đã hoàn tất.
+The manager can report `FAILED` when one worker is `FAILED`, yet aggregate status **creates no backward-in-time JDBC rollback** for completed partitions.
 
-### 8.1. Partition key và ExecutionContext
+### 8.1. Partition Keys and `ExecutionContext`
 
 ~~~text
 worker:range-0000
@@ -352,17 +352,17 @@ worker:range-0001
   maxExclusive = 200001
 ~~~
 
-Framework lưu các contexts trong JobRepository và dùng tên partition để đối chiếu khi restart. Phạm vi logic phải **không chồng lấn và bất biến**. Một lỗi retry ở P1 không cho phép sửa P1 thành range rộng hơn rồi chạy lại trên cùng JobInstance.
+The framework persists these contexts in `JobRepository` and matches partition names on restart. Logical ranges must be **non-overlapping and immutable**. A retry failure on P1 must not expand P1 into a wider range and re-run on the same `JobInstance`.
 
-### 8.2. PartitionNameProvider khi restart
+### 8.2. `PartitionNameProvider` on Restart
 
-Nếu `Partitioner` triển khai `PartitionNameProvider`, `getPartitionNames(gridSize)` cho phép splitter lấy **tên các partition của plan cũ** mà không tính lại map context đầy đủ. Interface không chọn riêng partition FAILED; splitter dùng trạng thái repository để làm việc đó.
+If a `Partitioner` implements `PartitionNameProvider`, `getPartitionNames(gridSize)` lets the splitter obtain **the partition names from the prior plan** without recomputing the full context map. The interface does not filter for only `FAILED` partitions; the splitter uses repository status to do that.
 
-**Tập tên phải khớp tên của lần phân hoạch ban đầu.** Không tạo UUID mới, không thay số partitions theo số pod khi restart, và không sử dụng danh sách file “latest” thay cho snapshot ban đầu.
+**The name set must match the original partitioning run.** Never generate fresh UUIDs, alter partition counts based on pod count at restart, or use a “latest” file list instead of the original snapshot.
 
-## 9. Nền tảng cho ví dụ: immutable snapshot và output idempotent
+## 9. Foundation for the Example: Immutable Snapshot and Idempotent Output
 
-Ví dụ một snapshot nguồn bất biến và bảng kết quả PostgreSQL:
+Example immutable source snapshot and PostgreSQL output table:
 
 ~~~sql
 CREATE TABLE event_snapshot (
@@ -380,21 +380,21 @@ CREATE TABLE normalized_event (
 );
 ~~~
 
-Hợp đồng:
+Contract:
 
-- Mọi worker đọc **cùng `snapshot_id`** đã được chốt, không đọc bảng nguồn sống thay đổi trong lúc retry/restart.
-- `event_id` là định danh nghiệp vụ duy nhất trong ví dụ; nếu multi-tenant, key phải chứa `tenant_id`.
-- `source_version` tăng đơn điệu theo business semantics đã xác nhận.
-- Partition theo ID range nửa mở `[minInclusive,maxExclusive)`.
-- Writer không tạo duplicate cho cùng `event_id/source_version`; version cũ không được ghi đè version mới.
+- Every worker reads **the same locked `snapshot_id`**, never reading a live source table mutating during retries/restarts.
+- `event_id` is the unique business identifier in this example; if multi-tenant, the key must include `tenant_id`.
+- `source_version` increases monotonically per confirmed business semantics.
+- Partition by half-open ID range `[minInclusive,maxExclusive)`.
+- Writer creates no duplicates for the same `event_id/source_version`; older versions never overwrite newer ones.
 
-### 9.1. Vì sao snapshot bất biến quan trọng?
+### 9.1. Why Does an Immutable Snapshot Matter?
 
-Một reader cursor có thể checkpoint theo số item đã đọc. Nếu source rows bị insert/delete giữa hai JobExecutions, cùng vị trí checkpoint có thể trỏ vào record khác. Hai ranges vẫn không chồng lấn số học, nhưng restart có thể **bỏ sót hoặc đọc lại** item.
+A cursor reader may checkpoint by item count read. If source rows are inserted/deleted between two `JobExecution`s, the same checkpoint offset can point to different records. Ranges remain numerically disjoint, yet restarts can **skip or re-read** items.
 
-Một snapshot vật lý, versioned file manifest hoặc database CDC/cutoff có semantics rõ ràng là tiền đề. Chỉ thêm `WHERE updated_at <= cutoff` chưa đủ nếu rows có thể thay đổi/hồi tố sau cutoff.
+A physical snapshot, versioned file manifest, or database CDC/cutoff with explicit semantics is a prerequisite. Simply adding `WHERE updated_at <= cutoff` is insufficient if rows can be altered/backdated past the cutoff.
 
-### 9.2. SQL writer chống replay
+### 9.2. Replay-Safe SQL Writer
 
 ~~~sql
 INSERT INTO normalized_event(event_id, source_version, amount)
@@ -406,11 +406,11 @@ DO UPDATE SET
 WHERE normalized_event.source_version < EXCLUDED.source_version;
 ~~~
 
-Nếu cùng ID/version được replay, command có thể affect **0 rows**; đó là hành vi hợp lệ khi dữ liệu đã có. Nếu cùng version nhưng payload khác, cần **phát hiện conflict** và fail/quarantine, không coi `ON CONFLICT` đã xác nhận dữ liệu giống nhau.
+If the same ID/version is replayed, the statement may affect **0 rows**; that is valid behavior when data already exists. If payloads differ at the same version, **detect the conflict** and fail/quarantine rather than assuming `ON CONFLICT` verifies identical data.
 
-## 10. Ví dụ reader theo partition và checkpoint
+## 10. Example Partition Reader and Checkpoint
 
-Worker có thể dùng `JdbcCursorItemReader` dưới `@StepScope` để đọc phạm vi cố định của từng partition:
+Workers can use a `@StepScope` `JdbcCursorItemReader` to read each partition's fixed range:
 
 ~~~java
 import javax.sql.DataSource;
@@ -458,26 +458,26 @@ public JdbcCursorItemReader<ImportEvent> eventReader(
 }
 ~~~
 
-`ImportEvent` là record minh họa, dùng Java 17; block chứa declaration record và bean method nhằm giải thích cách cấu hình, không phải một file Java tự biên dịch độc lập. Bean reader được tạo theo **worker StepExecution** nhờ `@StepScope`.
+`ImportEvent` is an illustrative Java 17 record; the block combines record declaration and bean method to explain configuration, not as a standalone compilable Java file. The reader bean is instantiated per **worker `StepExecution`** via `@StepScope`.
 
-Đặc biệt:
+Specifically:
 
-- `minInclusive` và `maxExclusive` bảo đảm một partition không đọc sang vùng khác.
-- `ORDER BY event_id` và khóa nguồn duy nhất bảo đảm thứ tự xác định cho restart của reader.
-- `saveState(true)` cho phép `ItemStream` lưu state, với điều kiện lifecycle được Spring Batch quản lý đúng.
-- `snapshotId` phải là identifying context của JobInstance và snapshot thực sự bất biến.
-- `JdbcCursorItemReader` có tài nguyên cursor/connection của riêng reader; tránh chia sẻ cùng reader giữa nhiều chunk threads trong **multi-threaded step**.
-- Với local partitioning, worker StepExecution riêng thường giúp tách state; singleton processor/writer mutable vẫn cần thread safety.
+- `minInclusive` and `maxExclusive` ensure one partition never reads into another slice.
+- `ORDER BY event_id` and a unique source key guarantee deterministic ordering for reader restarts.
+- `saveState(true)` lets `ItemStream` persist state, provided Spring Batch manages its lifecycle properly.
+- `snapshotId` must be an identifying context of the `JobInstance`, and the snapshot must be genuinely immutable.
+- `JdbcCursorItemReader` owns its own cursor/connection resource; avoid sharing the same reader across multiple chunk threads in a **multi-threaded step**.
+- With local partitioning, separate worker `StepExecution`s help isolate state; mutable singleton processors/writers still require thread safety.
 
-### 10.1. Reader rollback behavior không nhất thiết giống queue reader
+### 10.1. Reader Rollback Behavior Differs from Queue Readers
 
-JDBC cursor, file reader và transactional queue reader có semantics khác nhau khi transaction rollback. Một queue reader có thể trả message về broker/session để redeliver; một file reader thường phải dùng checkpoint/điều khiển state nội bộ; một JDBC cursor reader có thể có connection/cursor riêng.
+JDBC cursors, file readers, and transactional queue readers have different semantics on transaction rollback. A queue reader may return messages to the broker/session for redelivery; a file reader typically relies on checkpoints/internal state control; a JDBC cursor reader may use its own connection/cursor.
 
-Không tự kết luận rollback SQL luôn **rewind** mọi reader giống nhau. Phải chạy test fail giữa chunk, rollback, retry và restart với **reader implementation thật**, đúng nguồn và driver.
+Never assume SQL rollback always **rewinds** every reader identically. Test mid-chunk failures, rollbacks, retries, and restarts with the **real reader implementation**, source, and driver.
 
-## 11. Writer dùng cùng business transaction và giữ replay idempotent
+## 11. Writer Using the Same Business Transaction and Keeping Replays Idempotent
 
-Ví dụ `JdbcBatchItemWriter` để thực thi upsert trong chunk transaction:
+Example `JdbcBatchItemWriter` executing upserts inside the chunk transaction:
 
 ~~~java
 import javax.sql.DataSource;
@@ -513,20 +513,20 @@ public JdbcBatchItemWriter<ImportEvent> eventWriter(
 }
 ~~~
 
-**Vì sao `assertUpdates(false)`?** Một upsert idempotent có điều kiện có thể update 0 rows khi record same/older version đã được ghi. Nếu writer mặc định đòi mỗi item affect ít nhất một row, một replay hợp lệ có thể bị báo lỗi không cần thiết.
+**Why `assertUpdates(false)`?** A conditional idempotent upsert can update 0 rows when the same or older version is already stored. If the writer defaults to requiring every item to affect at least one row, a valid replay can fail unnecessarily.
 
-Điều quan trọng hơn:
+More importantly:
 
-- Writer dùng **đúng `DataSource`** do `businessTxManager` của Step quản lý.
-- Nếu worker crash sau DB commit nhưng trước khi metadata được xác nhận, replay cùng business key/version không làm tăng số rows hoặc ghi đè bản mới hơn.
-- Nếu writer gọi thêm external API/queue ngoài JDBC transaction, upsert không bảo vệ external side effect.
-- Nếu business yêu cầu “cộng tiền” hoặc “trừ tồn kho”, không chỉ upsert kết quả rồi coi tác dụng cộng/trừ là idempotent. Cần ledger/event ID duy nhất hoặc phép cập nhật có điều kiện được thiết kế riêng.
-- Nếu writer cạnh tranh với online traffic, kiểm tra lock ordering, isolation và version conflict.
+- The writer uses **the exact `DataSource`** managed by the Step's `businessTxManager`.
+- If a worker crashes after DB commit yet before metadata is confirmed, replaying the same business key/version neither increases row counts nor overwrites newer data.
+- If the writer also calls external APIs/queues outside the JDBC transaction, upserts do not protect external side effects.
+- If business logic requires “crediting funds” or “deducting inventory”, never merely upsert a result and assume additions/subtractions are idempotent. You need a ledger/unique event ID or purposefully designed conditional updates.
+- If the writer contends with online traffic, check lock ordering, isolation, and version conflicts.
 
 
-## 12. Manager Step và partition plan phải ổn định
+## 12. Manager Step and Partition Plan Must Stay Stable
 
-Để retry/restart đúng **cùng partition**, cần giữ identity và phạm vi mỗi partition qua các lần chạy. Một `Partitioner` có thể đọc danh sách khoảng đã chốt từ manifest, không tính lại theo giá trị `MAX(id)` hiện tại.
+To retry/restart **the same partition** accurately, preserve each partition's identity and bounds across runs. A `Partitioner` can read the locked range list from a manifest instead of recomputing from current `MAX(id)`.
 
 ~~~java
 import java.util.Collection;
@@ -542,7 +542,7 @@ record RangeSpec(
         String key, long minInclusive, long maxExclusive) {}
 
 interface RangePlanStore {
-    // Đọc immutable manifest ứng với JobInstance snapshot này.
+    // Reads the immutable manifest for this JobInstance snapshot.
     List<RangeSpec> rangesFor(String snapshotId);
     List<String> partitionNamesFor(String snapshotId);
 }
@@ -593,9 +593,9 @@ public final class SnapshotRangePartitioner
 }
 ~~~
 
-Đây là ví dụ triển khai interface Spring Batch 5.2. Production phải kiểm tra **coverage/disjointness** của toàn bộ ranges, key nonblank/unique, và sự bằng nhau giữa `partition(...).keySet()` với `getPartitionNames(...)`. Hai phương thức phải dựa trên **cùng một manifest bất biến**, không phải query trên nguồn đang thay đổi.
+This example implements Spring Batch 5.2 interfaces. Production code must validate **coverage/disjointness** of all ranges, non-blank/unique keys, and equality between `partition(...).keySet()` and `getPartitionNames(...)`. Both methods must rely on **the same immutable manifest**, never querying a mutating source.
 
-### 12.1. Bean scope để lấy snapshot đúng
+### 12.1. Bean Scope to Resolve the Right Snapshot
 
 ~~~java
 @Bean
@@ -607,9 +607,9 @@ public SnapshotRangePartitioner snapshotRangePartitioner(
 }
 ~~~
 
-`@StepScope` giúp lấy `snapshotId` từ JobParameters tại thời điểm manager step thực thi. Không lưu một biến singleton mutable `currentSnapshotId` để nhiều JobExecutions chạy đồng thời ghi đè lên nhau.
+`@StepScope` binds `snapshotId` from `JobParameters` when the manager step executes. Never store a mutable singleton `currentSnapshotId` that concurrent `JobExecution`s could overwrite.
 
-### 12.2. Local partitioning manager
+### 12.2. Local Partitioning Manager
 
 ~~~java
 @Bean
@@ -628,21 +628,21 @@ public Step importManagerStep(
 }
 ~~~
 
-Các imports `StepBuilder`, `Step`, `JobRepository`, `TaskExecutor` và annotations được lược bỏ ở block này; `importWorker` phải là **tên Step** khớp cấu hình worker. Ví dụ tạo local partitioning, không phải remote message handler. Số partition từ manifest có thể khác 24; `gridSize` chỉ là hint cho partitioner và không đồng nghĩa có 24 threads.
+Imports for `StepBuilder`, `Step`, `JobRepository`, `TaskExecutor`, and annotations are omitted in this snippet; `importWorker` must match the worker **Step name**. This example configures local partitioning, not a remote message handler. The manifest's partition count may differ from 24; `gridSize` is merely a hint to the partitioner and does not guarantee 24 threads.
 
-**Khi restart:** giữ key `importWorker:range-0017` và context chứa phạm vi cũ. Tăng số worker threads/pods có thể thay đổi **năng lực thực thi**, nhưng không được tự chia lại snapshot theo concurrency mới.
+**On restart:** preserve key `importWorker:range-0017` and its context holding the original bounds. Scaling worker threads/pods can change **execution capacity**, but must never re-split the snapshot according to the new concurrency.
 
-## 13. Trạng thái và dấu hiệu hoàn tất ở cấp partition
+## 13. Status and Completion Signals at the Partition Level
 
-Một partition có thể có nhiều lần chạy lịch sử trong cùng JobInstance. Những thông tin quan trọng:
+A partition can have multiple historical executions within the same `JobInstance`. Key fields:
 
 - `BatchStatus`: `STARTING`, `STARTED`, `COMPLETED`, `FAILED`, `STOPPING`, `STOPPED`, `UNKNOWN`.
-- `ExitStatus`: kết quả nghiệp vụ/điều kiện flow, có thể khác `BatchStatus`.
-- `StepExecution`: ID, tên, read/write/commit/rollback counters, timestamps và exceptions.
-- `ExecutionContext`: checkpoint và thông tin partition ban đầu.
-- `JobExecution`: lần chạy cụ thể, không phải JobInstance.
+- `ExitStatus`: business/flow outcome, which can differ from `BatchStatus`.
+- `StepExecution`: ID, name, read/write/commit/rollback counters, timestamps, and exceptions.
+- `ExecutionContext`: checkpoints and original partition info.
+- `JobExecution`: a specific run, not the `JobInstance`.
 
-### 13.1. FAILED không có nghĩa “đầu vào chưa từng được xử lý”
+### 13.1. `FAILED` Does Not Mean “No Input Was Processed”
 
 ~~~text
 JobExecution #900
@@ -654,39 +654,39 @@ JobExecution #900
     Job                FAILED
 ~~~
 
-Dữ liệu của 50 chunk đầu **vẫn có thể tồn tại** trong bảng output. Nếu xóa toàn bộ output của partition rồi restart dựa trên checkpoint đã tiến qua chunk 50, có nguy cơ **mất dữ liệu** vì reader không đọc lại phần đã hoàn tất.
+Data from the first 50 chunks **may still exist** in the output table. If you delete all output for the partition and then restart using a checkpoint that already advanced past chunk 50, you risk **data loss** because the reader will not re-read completed items.
 
-Ngược lại, nếu tạo JobInstance mới để xử lý lại toàn bộ mà writer không idempotent, các chunk 1–50 có thể ghi trùng. Vì thế runbook không được đơn giản “DELETE rồi restart”.
+Conversely, creating a new `JobInstance` to reprocess everything with a non-idempotent writer can double-write chunks 1–50. Thus runbooks must never simply say “DELETE then restart”.
 
-### 13.2. COMPLETED không nên chạy lại tùy tiện
+### 13.2. `COMPLETED` Partitions Should Not Re-run Arbitrarily
 
-Spring Batch mặc định tránh chạy lại partition đã `COMPLETED` khi restart theo metadata. Tuy nhiên, thay đổi chính sách như `allowStartIfComplete(true)`, đổi step names, đổi identifying JobParameters hoặc tự viết splitter có thể làm work được thực thi lại.
+Spring Batch skips `COMPLETED` partitions by default on restart based on metadata. However, changing policies such as `allowStartIfComplete(true)`, renaming steps, altering identifying `JobParameters`, or writing a custom splitter can re-execute completed work.
 
-Một JobInstance mới không có lịch sử đã hoàn tất của instance trước để bỏ qua các partitions cũ.
+A brand-new `JobInstance` lacks the prior instance's completion history to skip old partitions.
 
-### 13.3. STOPPED/UNKNOWN cần điều tra liveness
+### 13.3. `STOPPED`/`UNKNOWN` Requires Liveness Investigation
 
-Khi stop được điều phối bình thường, metadata có thể cho biết `STOPPED`. Khi JVM mất điện hoặc remote worker còn chạy, có thể còn `STARTED` không phản ánh đúng thực tế hoặc `UNKNOWN`. **Không ép metadata sang FAILED/COMPLETED bằng SQL** nếu chưa xác định worker có còn đang ghi hay không.
+During an orderly stop, metadata may show `STOPPED`. When a JVM loses power or a remote worker is still running, status can stay `STARTED` inaccurately or turn `UNKNOWN`. **Never force metadata to `FAILED`/`COMPLETED` via SQL** before verifying whether the worker is still writing.
 
-Một worker cũ đang chạy và một worker mới cùng viết một range có thể gây duplicate/concurrent updates dù partition plan ban đầu không chồng lấn.
+An old still-running worker and a new worker writing the same range can cause duplicates/concurrent updates even if the original partition plan was disjoint.
 
-## 14. Local, remote và retry request cùng partition
+## 14. Local, Remote, and Retrying Requests for the Same Partition
 
-### 14.1. Local partitioning
+### 14.1. Local Partitioning
 
-Trong local partitioning, manager dùng `TaskExecutorPartitionHandler` để chạy nhiều worker StepExecutions trong cùng JVM. Retry trong một worker ảnh hưởng transaction của worker đó; không rollback chunk đã commit ở worker khác.
+In local partitioning, the manager uses `TaskExecutorPartitionHandler` to run multiple worker `StepExecution`s in the same JVM. Retries inside one worker affect that worker's transaction; they do not roll back chunks already committed by other workers.
 
-Các rủi ro chính:
+Primary risks:
 
-- Reader/processor/writer singleton mutable gây data race.
-- Connection pool bão hòa khi quá nhiều worker đồng thời.
-- Một partition lỗi liên tục chiếm worker thread, backlog tăng.
-- Manager kết thúc lỗi nhưng các partition khác có dữ liệu đã commit.
-- Thay partition keys giữa hai lần chạy phá mapping checkpoint.
+- Mutable singleton reader/processor/writer causing data races.
+- Connection pool saturation when too many workers run concurrently.
+- A persistently failing partition tying up a worker thread, growing backlogs.
+- Manager finishing failed while other partitions have committed data.
+- Changing partition keys between runs breaking checkpoint mapping.
 
-### 14.2. Remote partitioning
+### 14.2. Remote Partitioning
 
-Trong remote partitioning, manager gửi yêu cầu thực thi partition tới worker JVM qua middleware. Worker thường đọc/ghi shard của mình và dùng `JobRepository` tương thích/chia sẻ theo kiến trúc.
+In remote partitioning, the manager dispatches partition execution requests to worker JVMs over middleware. Workers typically read/write their own shards and use a compatible/shared `JobRepository` per architecture.
 
 ~~~mermaid
 sequenceDiagram
@@ -701,66 +701,66 @@ sequenceDiagram
     W->>D: Chunk transactions / retry
     D-->>W: COMMIT chunk
     W->>R: Update execution status/context
-    Note over Q,W: Crash hoặc mất reply sau DB commit
-    W--xM: Reply bị mất / worker unreachable
-    Note over M,Q: Không biết kết quả chỉ từ message timeout
+    Note over Q,W: Crash or lost reply after DB commit
+    W--xM: Reply lost / worker unreachable
+    Note over M,Q: Outcome unknown from message timeout alone
 ~~~
 
-Nếu manager không nhận được reply, **không được mặc định worker chưa xử lý**. Worker có thể đã commit DB nhưng chưa kịp gửi reply; request có thể bị broker redeliver. Cần định danh StepExecution, kiểm tra repository, worker liveness và business output trước khi re-dispatch.
+If the manager receives no reply, **never assume the worker has not processed the partition**. The worker may have committed to the DB before failing to send the reply; the broker may also redeliver the request. Identify the `StepExecution`, check the repository, verify worker liveness, and inspect business outputs before re-dispatching.
 
-### 14.3. Message acknowledgement không thay thế JDBC commit
+### 14.3. Message Acknowledgements Do Not Replace JDBC Commits
 
-- ACK message có thể đến **sau** DB commit.
-- Worker crash giữa DB commit và ACK có thể khiến message redeliver.
-- Message đã ACK trước khi business write bền vững có thể gây mất công việc nếu ack policy sai.
-- Correlation của reply và worker StepExecution phải chính xác, không dựa chỉ vào số thứ tự request.
-- Broker retry/DLQ không tự thay thế Batch retry/skip policy.
+- Message ACK can occur **after** DB commit.
+- A worker crash between DB commit and ACK can trigger message redelivery.
+- Acking a message before business writes are durable can lose work if the ack policy is wrong.
+- Reply correlation and worker `StepExecution` matching must be accurate, not based solely on request sequence numbers.
+- Broker retries/DLQs do not replace Batch retry/skip policies.
 
-Đây là lý do **business idempotency** cần tồn tại ngay cả khi partition tên ổn định và checkpoint đúng.
+This is why **business idempotency** must exist even when partition names are stable and checkpoints are accurate.
 
-### 14.4. Remote chunking là mô hình khác
+### 14.4. Remote Chunking Is a Different Model
 
-Trong remote chunking, manager đọc item và gửi **ChunkRequest** cho worker xử lý/ghi; trong remote partitioning, worker tự đọc input shard. Hai mô hình đều có thể replay work khi mất ACK/reply, nhưng ranh giới checkpoint và nơi reader chạy khác nhau.
+In remote chunking, the manager reads items and sends **`ChunkRequest`** payloads for workers to process/write; in remote partitioning, workers read their own input shards. Both models can replay work on lost ACKs/replies, yet checkpoint boundaries and reader ownership differ.
 
-Không sao chép nguyên logic retry handler giữa remote chunking và remote partitioning khi chưa kiểm tra ownership, metadata và transaction boundaries của chúng.
+Never copy retry-handler logic verbatim between remote chunking and remote partitioning without checking their ownership, metadata, and transaction boundaries.
 
-### 14.5. Worker ownership và fencing
+### 14.5. Worker Ownership and Fencing
 
-Giả sử worker A xử lý `range-0017` nhưng bị timeout lâu. Manager cho rằng A đã chết và khởi động worker B. Nếu A thực ra chưa dừng, **hai worker có thể viết cùng shard**.
+Suppose worker A is processing `range-0017` and experiences a long stall. The manager assumes A is dead and launches worker B. If A has not actually stopped, **two workers can write to the same shard**.
 
-1. Xác nhận worker A đã ngừng hoặc không còn giữ StepExecution trước restart.
-2. Dùng generation/lease/fencing token ở orchestration nếu cần loại bỏ stale writes.
-3. Writer idempotent, unique business key/version và database constraints.
-4. Không sửa repository status để cưỡng ép re-execute khi chưa đối soát.
-5. Đặt timeouts, heartbeats và grace period thống nhất với thời gian chunk dài nhất.
+1. Confirm worker A has stopped or no longer holds the `StepExecution` before restarting.
+2. Use orchestration generation/lease/fencing tokens if needed to reject stale writes.
+3. Enforce idempotent writers, unique business keys/versions, and database constraints.
+4. Never edit repository status to force re-execution without reconciling first.
+5. Align timeouts, heartbeats, and grace periods with the longest chunk duration.
 
-`JobRepository` là metadata/restart coordination quan trọng, nhưng không tự hoạt động như một global lock trên mọi external side effects.
+`JobRepository` is crucial for metadata/restart coordination, yet it does not automatically act as a global lock across all external side effects.
 
-## 15. Retry ở resource ngoài transaction: outbox và durable state
+## 15. Retries on Out-of-Transaction Resources: Outbox and Durable State
 
-Một chunk writer gọi `paymentGateway.charge(...)` rồi ghi database có thể gặp tình huống:
+A chunk writer calling `paymentGateway.charge(...)` and then writing to the database can hit:
 
 ~~~text
-1. Charge thành công ở đối tác.
-2. DB transaction rollback vì deadlock.
-3. FaultTolerantStep retry cùng item.
-4. Charge được gọi lần nữa.
-5. Hai charge tồn tại dù chỉ một source item.
+1. Charge succeeds at partner.
+2. DB transaction rolls back due to deadlock.
+3. FaultTolerantStep retries the same item.
+4. Charge is called again.
+5. Two charges exist for a single source item.
 ~~~
 
-SQL rollback không thể hoàn tác payment ở hệ thống ngoài. Nếu nghiệp vụ cần tác dụng phụ đáng tin cậy:
+SQL rollback cannot undo a payment in an external system. When business rules require reliable side effects:
 
-- Ghi **business record + outbox event** trong cùng local JDBC chunk transaction.
-- Dispatcher riêng claim outbox event bằng DB transaction ngắn.
-- Dispatcher gọi API/publish broker **ngoài DB transaction** với stable idempotency key.
-- Xác nhận thành công rồi mark SENT bằng transaction ngắn.
-- Consumer/API đích dedupe hoặc tra trạng thái theo operation ID.
-- Nếu crash giữa publish và mark SENT, retry cùng event ID không tạo hiệu ứng mới.
+- Write **business record + outbox event** inside the same local JDBC chunk transaction.
+- A separate dispatcher claims outbox events in a short DB transaction.
+- The dispatcher calls APIs/publishes to brokers **outside DB transactions** with a stable idempotency key.
+- Upon confirmed success, mark `SENT` in a short transaction.
+- Target consumers/APIs deduplicate or query status by operation ID.
+- If a crash occurs between publish and marking `SENT`, retrying the same event ID creates no new effect.
 
 ~~~mermaid
 flowchart LR
     C["Chunk Writer"] --> DB[("Business DB<br/>Result + Outbox")]
-    DB --> X["Dispatcher claim và COMMIT"]
+    DB --> X["Dispatcher claims and COMMITs"]
     X --> E["External API / Broker"]
     E --> A["ACK / response"]
     A --> S["Mark SENT"]
@@ -769,107 +769,107 @@ flowchart LR
     I --> E
 ~~~
 
-**Outbox không bảo đảm delivery exactly-once.** Nó bảo đảm ý định publish được ghi cùng dữ liệu nghiệp vụ nếu cùng DB transaction; redelivery vẫn xảy ra sau crash, nên idempotency/inbox ở đích là phần còn lại của hợp đồng.
+**An outbox does not guarantee exactly-once delivery.** It guarantees the intent to publish is recorded alongside business data when sharing a DB transaction; redelivery still occurs after crashes, so target-side idempotency/inbox completes the contract.
 
-### 15.1. Nếu chỉ dùng GET API trong processor?
+### 15.1. What About Read-Only GET APIs in Processors?
 
-Một GET thuần đọc có thể an toàn hơn POST có side effect, nhưng nếu trả **giá hiện tại** hoặc trạng thái mutable, retry có thể trả dữ liệu khác với lần đầu. Cần API version/ETag/snapshot cutoff hoặc stage response để JobInstance dùng kết quả xác định qua restart.
+A pure read-only GET is safer than a side-effecting POST, yet if it returns **live prices** or mutable state, retries may return different data than the first attempt. Use API versioning/ETags/snapshot cutoffs or stage responses so the `JobInstance` consumes deterministic results across restarts.
 
-Nếu latency mạng làm chunk transaction giữ DB connection/lock lâu, tách enrichment sang phase bên ngoài transaction, stage immutable response và cho worker Batch xử lý dữ liệu đã sẵn sàng.
+If network latency keeps chunk transactions holding DB connections/locks too long, split enrichment into an out-of-transaction phase, stage immutable responses, and let Batch workers process ready data.
 
-### 15.2. Idempotency key phải sống qua retry/restart
+### 15.2. Idempotency Keys Must Survive Retries and Restarts
 
-Không tạo UUID mới **mỗi lần retry một request logic** rồi gọi đó là idempotency. Dùng stable key theo business operation/version, ví dụ:
+Never generate a fresh UUID **on every retry of one logical request** and call that idempotency. Use a stable key tied to the business operation/version, for example:
 
 ~~~text
 operationKey = "invoice-charge:" + invoiceId + ":" + operationVersion
 ~~~
 
-Cùng key phải được hệ thống đích chấp nhận và xử lý idempotently. Nếu đích không hỗ trợ, cần query transaction status/reconciliation hoặc compensation; không tự tuyên bố exactly-once.
+The target system must accept and handle that same key idempotently. If the target lacks support, use transaction-status queries/reconciliation or compensation; never claim exactly-once via Spring Retry alone.
 
-## 16. Retry count, skip count và budget ở nhiều partition
+## 16. Retry Counts, Skip Counts, and Budgets Across Multiple Partitions
 
-Với `P=24` partitions, mỗi worker có `retryLimit(3)` và `skipLimit(10)`, điều đó **không có nghĩa** toàn job chỉ retry tối đa ba lần hay skip tối đa mười records.
+With `P=24` partitions, each worker configured with `retryLimit(3)` and `skipLimit(10)` **does not mean** the whole job retries at most three times or skips at most ten records.
 
-Giới hạn fault-tolerant step thường theo scope của **worker StepExecution**:
+Fault-tolerant step limits are normally scoped to **each worker `StepExecution`**:
 
-- Mỗi partition có thể gặp lỗi và retry độc lập.
-- Tổng retry calls trên job có thể lớn hơn giới hạn của một worker.
-- `skipLimit` ở worker có thể khiến số records skipped toàn job lớn hơn limit đơn.
-- Restart có thể tạo worker StepExecution mới với retry budget mới.
-- External effects cần budget bền vững nếu cùng business item xuất hiện qua nhiều executions.
+- Every partition can fail and retry independently.
+- Total retry calls across the job can far exceed a single worker's limit.
+- Worker-level `skipLimit` can allow total skipped records across the job to exceed a single limit.
+- Restarts can create new worker `StepExecution`s with fresh retry budgets.
+- External effects need durable budgets if the same business item spans multiple executions.
 
-### 16.1. Ví dụ retry storm
+### 16.1. Retry Storm Example
 
-24 workers cùng gọi một database đang bị lock contention. Mỗi worker retry 3 lần không backoff, đồng thời nhiều jobs backfill. Tổng workload retry có thể khuếch đại tải, làm DB hồi phục chậm hơn.
+24 workers simultaneously hit a database experiencing lock contention. Each worker retries 3 times without backoff while backfill jobs run concurrently. Total retry workload can amplify load, slowing DB recovery.
 
-Các biện pháp:
+Mitigations:
 
-1. Bounded concurrency, executor queue và request admission.
-2. Retryable classification hẹp, retryLimit hữu hạn.
-3. Backoff + jitter và giới hạn toàn cluster khi cần.
-4. Không retry duplicate HTTP side effect nếu thiếu idempotency key.
-5. Giảm worker concurrency khi DB locks tăng.
-6. Circuit breaker cho downstream nếu phù hợp.
-7. Alert khi retry rate, p99 transaction duration và Hikari pending tăng.
+1. Bounded concurrency, executor queues, and request admission control.
+2. Narrow retryable classification and finite `retryLimit`.
+3. Backoff + jitter and cluster-wide caps where needed.
+4. Never retry duplicate HTTP side effects lacking idempotency keys.
+5. Lower worker concurrency when DB locks climb.
+6. Circuit breakers for downstream where appropriate.
+7. Alert when retry rates, p99 transaction duration, and `Hikari pending` rise.
 
-### 16.2. Retry không phải giải pháp cho poisoned item
+### 16.2. Retry Cannot Fix a Poisoned Item
 
-Nếu record có schema sai hoặc vi phạm quy tắc bất biến, retry 100 lần không sửa được. Cần fail và sửa dữ liệu nguồn có kiểm soát, hoặc quarantine nếu business policy cho phép skip. Phải log source ID, snapshot, partition key và lý do, rồi đối soát trước publish.
+If a record has an invalid schema or violates an invariant, retrying 100 times will not fix it. Fail and repair source data in a controlled manner, or quarantine if business policy allows skipping. Log source ID, snapshot, partition key, and reason, then reconcile before publishing.
 
-Một worker báo `COMPLETED` sau khi skip không có nghĩa Batch đã xử lý **toàn bộ** các bản ghi bắt buộc.
+A worker reporting `COMPLETED` after skips does not mean Batch processed **100%** of mandatory records.
 
-## 17. Ảnh hưởng tới throughput, memory và resource pools
+## 17. Impact on Throughput, Memory, and Resource Pools
 
-Khi một chunk rollback, CPU/DB work trước lỗi có thể phải thực hiện lại. Nếu retry backoff chờ trong worker thread, concurrency hữu ích giảm dù executor vẫn có active threads.
+When a chunk rolls back, CPU/DB work prior to the error may have to be re-executed. If retry backoff sleeps on the worker thread, effective concurrency drops even while executor threads remain active.
 
-Giả sử 8 workers, mỗi worker bình thường đạt 300 committed items/s, 20% thời gian worker dành cho rollback/retry/backoff và contention khác không đổi:
+Suppose 8 workers normally achieve 300 committed items/s each, 20% of worker time goes to rollbacks/retries/backoff, and other contention remains constant:
 
 \[
 R_{\mathrm{committed}}
-\approx 8 \times 300 \times (1-0{,}2)
-=1.920\ \text{items/s}.
+\approx 8 \times 300 \times (1-0.2)
+=1,920\ \text{items/s}.
 \]
 
-Đây là **ước lượng giả định**. Retry có thể đồng thời tăng DB contention nên throughput thực còn thấp hơn. Khi hết retries và partition fail, số workers có tiến độ giảm, còn partition bị skew có thể quyết định thời gian hoàn tất.
+This is a **hypothetical estimate**. Retries can simultaneously increase DB contention, pushing real throughput even lower. Once retries are exhausted and a partition fails, active worker count drops, while a skewed partition may dictate total completion time.
 
-### 17.1. Những resource cần quan sát
+### 17.1. Resources to Monitor
 
-| Resource | Khi rollback/retry tăng | Metric cần xem |
+| Resource | When rollbacks/retries rise | Metrics to inspect |
 | --- | --- | --- |
-| JDBC pool | Workers chờ connection/lock lâu hơn | Active/idle/pending, acquire/hold latency |
-| Database | Deadlocks, WAL/redo và rollback work | Deadlocks/s, lock wait, transaction duration |
-| CPU | Xử lý lại processor/serialization | CPU quota, GC, allocation |
-| Executor | Threads busy nhưng throughput commit thấp | Active threads, queue age, rejection |
-| Middleware | Reply lag, redelivery, duplicate request | Unacked, redelivery rate, correlation lag |
-| JobRepository | Metadata updates chậm hoặc stale | Update latency, status age |
+| JDBC pool | Workers hold/wait for connections/locks longer | Active/idle/pending, acquire/hold latency |
+| Database | Deadlocks, WAL/redo, and rollback work | Deadlocks/s, lock waits, transaction duration |
+| CPU | Reprocessing processor/serialization | CPU quota, GC, allocations |
+| Executor | Threads busy yet committed throughput low | Active threads, queue age, rejections |
+| Middleware | Reply lag, redeliveries, duplicate requests | Unacked, redelivery rate, correlation lag |
+| `JobRepository` | Metadata updates slow or stale | Update latency, status age |
 | Memory | Retry buffers, chunk allocations | Heap/RSS, GC pauses |
-| External API | Duplicate request, 429/503, tail latency | Retry rate, quota, p95/p99, dedupe hits |
+| External API | Duplicate requests, 429/503s, tail latency | Retry rate, quota, p95/p99, dedupe hits |
 
-### 17.2. Chunk size thay đổi rollback scope
+### 17.2. Chunk Size Alters Rollback Scope
 
-Với `chunk(100)`, lỗi writer trước commit có thể phải làm lại 100 items; với `chunk(10.000)`, cùng lỗi có thể khiến rollback 10.000 updates chưa commit, giữ DB locks lâu hơn và tăng memory.
+With `chunk(100)`, a pre-commit writer error may reprocess 100 items; with `chunk(10,000)`, the same error may roll back 10,000 uncommitted updates, holding DB locks longer and increasing memory usage.
 
-Chunk quá nhỏ cũng tốn commit/metadata overhead. Hãy benchmark với **failure injection**, không chỉ clean-run throughput. Partition count ảnh hưởng skew và restart granularity; chunk size ảnh hưởng transaction duration/rollback scope — hai biến cần tune riêng.
+Overly small chunks also incur high commit/metadata overhead. Benchmark with **fault injection**, not just clean-run throughput. Partition count affects skew and restart granularity; chunk size affects transaction duration and rollback scope—tune these two variables separately.
 
-### 17.3. Connection budget toàn cluster
+### 17.3. Cluster-Wide Connection Budget
 
-Giả sử tám worker pods, mỗi pod Hikari pool tối đa 10 connections, manager pool tối đa 6:
+Suppose eight worker pods each have a Hikari pool max of 10 connections, and the manager pool max is 6:
 
 \[
 C_{\mathrm{configured}}=8\times10+6=86.
 \]
 
-Đây là trần pool cấu hình của nhóm minh họa, **không phải số connections đang dùng**, chưa tính online traffic. Nếu retry giữ transaction lâu do network/lock, tăng workers có thể làm hệ thống chậm hơn dù nhiều pods hơn.
+This is the configured pool ceiling for the illustrative group, **not active connections in use**, and excludes online traffic. If retries hold transactions open across network/lock waits, adding workers can slow the system down even with more pods.
 
 
-## 18. Quan sát và truy vấn lịch sử theo partition
+## 18. Observing and Querying Partition History
 
-Để phân biệt retry trong một execution với restart ở execution khác, cần nhìn theo **JobInstance** và **partition key**, không chỉ JobExecution mới nhất.
+To distinguish an in-execution retry from a cross-execution restart, inspect by **`JobInstance`** and **partition key**, not just the latest `JobExecution`.
 
-### 18.1. Metadata SQL chỉ đọc
+### 18.1. Read-Only Metadata SQL
 
-Ví dụ truy vấn schema mặc định Spring Batch:
+Example query against the default Spring Batch schema:
 
 ~~~sql
 SELECT
@@ -895,30 +895,30 @@ WHERE je.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY se.STEP_NAME, se.JOB_EXECUTION_ID;
 ~~~
 
-Mục tiêu là xem **mọi lần chạy worker cùng tên** qua các JobExecutions. Nếu một partition `COMPLETED` ở #900 và không xuất hiện như worker chạy lại ở #901, đó có thể là hành vi restart đúng.
+The goal is viewing **every run of similarly named workers** across `JobExecution`s. If a partition finished `COMPLETED` in #900 and does not appear as a re-run worker in #901, that likely indicates proper restart behavior.
 
-Không cộng tất cả `READ_COUNT` từ cả hai executions rồi suy rằng tất cả items đều khác nhau; một business key có thể được đọc nhiều lần do retry/restart.
+Do not sum `READ_COUNT` across both executions and assume all items are distinct; one business key can be read multiple times across retries/restarts.
 
-### 18.2. Bộ metric đề xuất
+### 18.2. Recommended Metric Set
 
-| Metric | Câu hỏi |
+| Metric | Question |
 | --- | --- |
-| `retry_attempts_total{step,exceptionClass}` | Retry tập trung vào lỗi nào? |
-| `rollback_count{partition}` | Partition nào thường rollback? |
-| `committed_items_per_second` | Output có tăng thực sau retry không? |
-| `chunk_transaction_duration_p99` | Tail/lock đang kéo dài transaction? |
-| `partition_duration_max/p95` | Có straggler vì retry/skew? |
-| `job_repository_update_latency` | Checkpoint có chậm hoặc timeout? |
-| `writer_idempotency_conflicts` | Replay có nhiều, payload conflict xảy ra? |
-| `remote_request_redelivery_count` | Transport có giao lại request? |
-| `hikari_pending_connections` | Retry làm nghẽn pool? |
-| `sla_remaining_time_seconds` | Recovery còn đủ deadline? |
+| `retry_attempts_total{step,exceptionClass}` | Which errors are driving retries? |
+| `rollback_count{partition}` | Which partitions roll back most often? |
+| `committed_items_per_second` | Is real output advancing despite retries? |
+| `chunk_transaction_duration_p99` | Are tails/locks stretching transactions? |
+| `partition_duration_max/p95` | Are there stragglers from retries/skew? |
+| `job_repository_update_latency` | Are checkpoints slow or timing out? |
+| `writer_idempotency_conflicts` | Are replays frequent, or are payload conflicts occurring? |
+| `remote_request_redelivery_count` | Is transport redelivering requests? |
+| `hikari_pending_connections` | Are retries saturating the pool? |
+| `sla_remaining_time_seconds` | Is there headroom for recovery before deadline? |
 
-Tên metric là **đề xuất**, không phải toàn bộ tự tồn tại trong Micrometer/Spring Batch. Tránh đưa `event_id` với hàng triệu giá trị vào metric labels; dùng log/traces cho high-cardinality IDs, metric theo step/error category.
+Metric names are **suggestions**, not all built into Micrometer/Spring Batch automatically. Avoid putting high-cardinality `event_id` values with millions of entries into metric labels; use logs/traces for high-cardinality IDs and metrics per step/error category.
 
-### 18.3. Log phục vụ đối soát replay
+### 18.3. Logs for Replay Reconciliation
 
-Một log có cấu trúc nên liên kết:
+A structured log should correlate:
 
 ~~~text
 jobInstanceId
@@ -926,41 +926,41 @@ jobExecutionId
 stepExecutionId
 partitionKey
 snapshotId
-businessKey (nếu chính sách log cho phép)
+businessKey (if logging policy permits)
 retryAttempt / chunkCorrelation
 exceptionClass
 transactionOutcome
 externalOperationId / idempotencyKey
 ~~~
 
-Không log payload nhạy cảm; dùng correlation ID và audit store bảo vệ dữ liệu. Nếu StepExecution ID thay đổi khi restart, **partition key + snapshot + business key** vẫn giúp đối chiếu qua hai lần thực thi.
+Never log sensitive payloads; use correlation IDs and protected audit stores. Even if `StepExecution` IDs change on restart, **partition key + snapshot + business key** tie records together across executions.
 
-## 19. Kiểm thử lỗi ở các ranh giới trước/sau commit
+## 19. Testing Failures Across Pre-Commit and Post-Commit Boundaries
 
-Test nghiệp vụ quan trọng nhất không phải “job báo COMPLETED trên happy path” mà là **output sau failure/restart đúng như clean run**.
+The most important business test is not “job reports `COMPLETED` on the happy path” but **output after failure/restart matches a clean run**.
 
-| Tình huống | Cách mô phỏng | Kết quả đúng |
+| Scenario | How to simulate | Expected result |
 | --- | --- | --- |
-| Writer transient fail trước commit | Throw exception retryable ở chunk thứ 5 | Rollback chunk chưa commit, retry hữu hạn |
-| Writer fail vượt retryLimit | Luôn throw cho một partition | Worker FAILED; chunk trước đã commit còn |
-| Processor invalid record | Throw business validation | Fail hoặc skip theo chính sách và audit |
-| JDBC commit không chắc trạng thái | Cắt connection sát commit | Idempotent writer + reconcile DB |
-| Reader cursor fail | Ngắt JDBC read giữa chunk | Reader restore state đúng |
-| Manager crash khi vài partitions COMPLETED | Kill manager trước tổng hợp | Repository giữ lịch sử; điều tra worker liveness |
-| Remote worker crash sau DB commit | Kill trước gửi reply | Không double effect khi redelivery |
-| Duplicate StepExecutionRequest | Deliver lại cùng request ID | Ownership/idempotency xử lý an toàn |
-| Snapshot drift | Chỉnh file/checksum/rows giữa runs | Fail closed, không resume sai |
-| Partition plan drift | Đổi key/range giữa restarts | Phát hiện, không silently repartition |
-| Transaction manager sai | Writer dùng datasource B, tx A | Integration test phát hiện rollback sai |
-| Worker cũ vẫn STARTED | Giữ worker A treo, kích hoạt recovery | Không đồng thời ghi cùng partition |
-| Concurrent workers | Tăng C=1/4/8 | Output bằng reference, đo contention |
-| Retry storm | DB timeout trên nhiều partitions | Backoff + bounded retries và quotas |
-| Outbox dispatcher crash | Kill sau publish trước SENT | Consumer dedupe đúng |
-| Restart đúng JobInstance | Fail một partition rồi restart | Completed partitions không chạy lại mặc định |
+| Transient writer failure before commit | Throw retryable exception on 5th chunk | Uncommitted chunk rolls back; bounded retries |
+| Writer fails past `retryLimit` | Always throw for one partition | Worker `FAILED`; previously committed chunks remain |
+| Processor invalid record | Throw business validation error | Fail or skip per policy with audit |
+| Uncertain JDBC commit | Drop connection right near commit | Idempotent writer + DB reconciliation |
+| Reader cursor failure | Interrupt JDBC read mid-chunk | Reader restores state properly |
+| Manager crash with some partitions `COMPLETED` | Kill manager before aggregation | Repository retains history; investigate worker liveness |
+| Remote worker crash after DB commit | Kill before sending reply | No double effect on redelivery |
+| Duplicate `StepExecutionRequest` | Redeliver same request ID | Ownership/idempotency handles safely |
+| Snapshot drift | Modify file/checksum/rows between runs | Fail closed; do not resume wrongly |
+| Partition plan drift | Change keys/ranges between restarts | Detect; never silently repartition |
+| Wrong transaction manager | Writer uses datasource B, tx uses A | Integration test catches broken rollback |
+| Stale worker still `STARTED` | Hang worker A, trigger recovery | No concurrent writes to same partition |
+| Concurrent workers | Scale C=1/4/8 | Output matches reference; measure contention |
+| Retry storm | DB timeout across multiple partitions | Backoff + bounded retries and quotas |
+| Outbox dispatcher crash | Kill after publish before `SENT` | Consumer deduplicates properly |
+| Restart right `JobInstance` | Fail one partition then restart | Completed partitions do not rerun by default |
 
-### 19.1. Test hợp đồng tên partition
+### 19.1. Partition Naming Contract Test
 
-Một test đơn vị quan trọng:
+An essential unit test:
 
 ~~~java
 @Test
@@ -976,182 +976,182 @@ void partitionNamesMatchExactlyOnRestart() {
 }
 ~~~
 
-`store` là test fixture đọc immutable manifest; bổ sung imports JUnit/collections. Production còn phải kiểm tra ranges coverage/disjointness, name key uniqueness, snapshot ID đúng và context không thay đổi. Test này **không thay thế** integration test splitter và JobRepository khi restart.
+`store` is a test fixture reading an immutable manifest; add JUnit/collection imports. Production tests must also verify range coverage/disjointness, key uniqueness, matching snapshot ID, and unchanged contexts. This unit test **does not replace** integration tests of the splitter and `JobRepository` on restart.
 
-### 19.2. Test rollback JDBC thực
+### 19.2. Real JDBC Rollback Test
 
-Chạy test trên database thật trong môi trường integration:
+Run in an integration environment against a real database:
 
 ~~~text
 Given:
-  snapshot v42 gồm 500 events, output rỗng;
-  worker partition range-0001 chứa ít nhất 300 events;
+  snapshot v42 has 500 events, output table is empty;
+  worker partition range-0001 holds at least 300 events;
   chunk size = 100.
 
 When:
-  writer cố tình ném exception trước COMMIT chunk #3;
-  retryLimit đủ thấp để worker cuối cùng FAILED.
+  writer deliberately throws an exception before COMMIT of chunk #3;
+  retryLimit is low enough that the worker ends FAILED.
 
 Then:
-  output chứa đúng hai chunk đã COMMIT trước đó
-  (với giả định chúng cùng transactional datasource).
-  Không có dữ liệu chưa commit của chunk #3.
-  StepExecution có rollback/failure state đúng.
+  output contains exactly the two previously COMMITTED chunks
+  (assuming both share the same transactional datasource).
+  Zero uncommitted data from chunk #3 remains.
+  StepExecution records accurate rollback/failure state.
 ~~~
 
-Sửa lỗi hoặc phục hồi hạ tầng rồi **restart cùng JobInstance**:
+Fix the fault or restore infrastructure and **restart the same `JobInstance`**:
 
 ~~~text
 When:
   JobOperator.restart(failedJobExecutionId)
-  hoặc recovery mechanism phù hợp.
+  or appropriate recovery mechanism.
 
 Then:
-  partition FAILED được thực thi lại.
-  partition COMPLETED trước không chạy lại mặc định.
-  output cuối theo business key/source version
-      == clean run trên cùng snapshot.
-  không có duplicate external side effects.
+  the FAILED partition re-executes.
+  previously COMPLETED partitions do not rerun by default.
+  final output by business key/source version
+      == clean run on the same snapshot.
+  zero duplicate external side effects.
 ~~~
 
-### 19.3. Test retry không kéo dài vô hạn
+### 19.3. Testing Bounded Retries
 
-Dùng fake repository/API luôn ném lỗi retryable và đếm invocations trong một worker StepExecution. Khi đạt giới hạn retry, worker phải fail hoặc xử lý theo skip policy đã định, không giữ thread retry vô hạn.
+Use a fake repository/API that always throws a retryable error and count invocations inside a worker `StepExecution`. Once the retry limit is reached, the worker must fail or follow the defined skip policy rather than keeping the thread retrying forever.
 
-**Đo tổng số attempts thực tế** thay vì suy từ literal `retryLimit(3)`. Với restart qua nhiều JobExecutions, bổ sung một durable attempt budget nếu không được phép lặp vô hạn cùng business key.
+**Measure actual total attempts** rather than assuming from literal `retryLimit(3)`. Across multi-`JobExecution` restarts, add a durable attempt budget if infinite retries for a single business key are disallowed.
 
-### 19.4. Test khác biệt giữa rollback và retry
+### 19.4. Testing the Difference Between Rollback and Retry
 
-Một case giúp học sâu:
+A deep-learning test case:
 
 ~~~text
-1. Tạo 1.000 records thuộc một partition; chunk size = 100.
-2. Ghi thành công 4 chunk đầu và kiểm tra DB có 400 kết quả.
-3. Inject lỗi transient đúng tại writer chunk #5.
-4. Xác nhận transaction chunk #5 rollback, không ghi partial.
-5. Cho retry tiếp theo thành công và kiểm tra chunk #5 commit một lần logic.
-6. Inject lỗi permanent ở chunk #6, để worker FAILED.
-7. Restart JobInstance, không xóa 500 records đã commit.
-8. Đối soát tập business IDs: đủ 1.000, không trùng, version chính xác.
+1. Seed 1,000 records in one partition; chunk size = 100.
+2. Successfully write the first 4 chunks and verify DB has 400 rows.
+3. Inject a transient error right in writer chunk #5.
+4. Verify chunk #5's transaction rolled back with zero partial writes.
+5. Let the next retry succeed and verify chunk #5 commits once logically.
+6. Inject a permanent error on chunk #6 so the worker ends FAILED.
+7. Restart the JobInstance without deleting the 500 committed records.
+8. Reconcile business IDs: all 1,000 present, zero duplicates, accurate versions.
 ~~~
 
-Trình tự là **kế hoạch integration test**, không yêu cầu mã nguồn thực hiện ở đây. Mục tiêu là xác minh cả transaction rollback, retry trong execution hiện tại và restart execution kế tiếp.
+This sequence is an **integration test plan**, not requiring implementation source code here. Its goal is verifying transaction rollback, intra-execution retry, and cross-execution restart together.
 
-## 20. Runbook khi một partition FAILED giữa chừng
+## 20. Runbook When a Partition Fails Mid-Run (`FAILED`)
 
-Khi partition liên tục rollback/retry trong production, xử lý theo trình tự:
+When a partition keeps rolling back/retrying in production, handle in order:
 
-1. **Khoanh vùng:** ghi JobInstance, JobExecution, tên partition, StepExecutionId, snapshot và thời điểm lỗi.
-2. **Giữ output chưa publish:** không công bố kết quả trước reconciliation.
-3. **Kiểm tra worker liveness:** remote worker còn sống hoặc đang ghi dữ liệu không; tránh hai thế hệ cùng xử lý.
-4. **Xác định phạm vi rollback:** chunk hiện tại có rollback thật không, trước đó đã commit bao nhiêu.
-5. **Tìm lỗi gốc:** transient deadlock/timeout, data validation, schema mismatch hay API failure.
-6. **Kiểm tra retry policy:** classification, retryLimit, backoff, skipLimit, retry storm.
-7. **Kiểm tra metadata:** lịch sử partition, ExecutionContext, checkpoint và repository status.
-8. **Kiểm tra resource pools:** Hikari active/pending, DB locks, queue age, HTTP p99 và retry rate.
-9. **Xác minh input bất biến:** source checksum/version, min/max ranges, partition keys.
-10. **Chọn phương án phục hồi:** sửa hạ tầng và restart đúng JobInstance; poisoned data cần repair/quarantine có phê duyệt; side effect không chắc kết quả cần reconciliation trước retry.
-11. **Không xóa output chunk đã commit** nếu chưa có thiết kế rewind checkpoint đồng bộ.
-12. **Không sửa `BATCH_STEP_EXECUTION.STATUS` bằng SQL** để ép job chạy tiếp hoặc đánh dấu completed.
-13. **Chạy đối soát:** IDs, source versions, totals, checksums và external operation logs.
-14. **Cập nhật runbook:** bổ sung fault tests, cảnh báo sớm và cải thiện backpressure/limits.
+1. **Isolate:** record `JobInstance`, `JobExecution`, partition name, `StepExecutionId`, snapshot, and failure time.
+2. **Hold output unpublished:** never publish results prior to reconciliation.
+3. **Check worker liveness:** verify whether a remote worker is still alive or writing; prevent two generations writing concurrently.
+4. **Determine rollback scope:** verify the current chunk actually rolled back and how much committed earlier.
+5. **Find root cause:** transient deadlock/timeout, data validation, schema mismatch, or API outage.
+6. **Inspect retry policy:** classification, `retryLimit`, backoff, `skipLimit`, retry storm.
+7. **Inspect metadata:** partition history, `ExecutionContext`, checkpoints, and repository state.
+8. **Inspect resource pools:** Hikari active/pending, DB locks, queue age, HTTP p99, and retry rate.
+9. **Verify immutable inputs:** source checksum/version, min/max ranges, partition keys.
+10. **Pick recovery path:** fix infra and restart the right `JobInstance`; poisoned data requires approved repair/quarantine; uncertain external effects need reconciliation before retrying.
+11. **Never delete committed chunk outputs** without a synchronized checkpoint-rewind design.
+12. **Never edit `BATCH_STEP_EXECUTION.STATUS` via SQL** to force continuation or mark completed.
+13. **Run reconciliation:** IDs, source versions, totals, checksums, and external operation logs.
+14. **Update runbook:** add fault tests, early alerts, and improved backpressure/limits.
 
-### 20.1. Kịch bản chống duplicate với thanh toán
+### 20.1. Duplicate Prevention Scenario with Payments
 
-Partition xử lý hóa đơn có `invoice_id=123` và gửi charge tới payment API. API timeout **sau khi đã trừ tiền**. Nếu chỉ bật retry trong ItemProcessor và tạo request ID mới, có nguy cơ trừ tiền lần nữa.
+A partition processes invoice `invoice_id=123` and submits a charge to a payment API. The API times out **after charging the card**. Merely enabling retry in `ItemProcessor` and generating a new request ID risks double-charging.
 
 ~~~text
 businessOperationKey = "charge:invoice-123:v2"
 
-1. Tra operation status từ hệ thống thanh toán nếu hỗ trợ.
-2. Retry cùng businessOperationKey nếu gateway bảo đảm idempotency.
-3. Ghi durable charge state và reconcile với ledger.
-4. Không dùng DB rollback để kết luận gateway chưa charge.
+1. Query operation status from the payment system if supported.
+2. Retry with the same businessOperationKey if the gateway guarantees idempotency.
+3. Persist durable charge state and reconcile with the ledger.
+4. Never use DB rollback to assume the gateway did not charge.
 ~~~
 
-Nếu payment gateway không hỗ trợ idempotency/status query, cần workflow reconciliation/exception handling đặc biệt, không hứa exactly-once nhờ Spring Retry.
+If the payment gateway lacks idempotency/status-query support, you need dedicated reconciliation/exception workflows rather than promising exactly-once via Spring Retry.
 
-## 21. Những hiểu nhầm cần tránh
+## 21. Misconceptions to Avoid
 
-| Nhận định | Điều cần chỉnh |
+| Claim | Correction |
 | --- | --- |
-| “Một partition FAILED thì mọi chunk trước bị rollback.” | Chỉ transaction chưa commit rollback; chunk đã commit còn. |
-| “Retry và restart là một.” | Retry trong execution hiện tại; restart mở JobExecution mới cùng JobInstance. |
-| “Retry cùng partition luôn xử lý từ đầu.” | Restart có thể resume từ checkpoint; tùy reader/source. |
-| “Rollback tự rewind mọi reader.” | File, JDBC cursor và queue reader có semantics khác nhau. |
-| “StepExecution FAILED nghĩa output chưa có.” | Nhiều chunk có thể đã commit. |
-| “Các partition COMPLETED phải chạy lại nếu manager FAILED.” | Splitter chuẩn thường bỏ qua completed partitions khi restart. |
-| “Đổi gridSize sẽ tự cân bằng lại partition cũ.” | Plan phải ổn định khi restart cùng JobInstance. |
-| “`retryLimit(3)` là giới hạn toàn đời record.” | Retry budget có thể reset qua JobExecutions. |
-| “Tăng retryLimit luôn tốt.” | Tăng lock contention, API throttling và có thể trễ SLA. |
-| “Skip được miễn job COMPLETED.” | Business phải chấp nhận skip có audit/reconciliation. |
-| “Writer JDBC rollback thì email cũng rollback.” | External effects không tự theo JDBC transaction. |
-| “Broker reply timeout chứng minh worker chưa commit.” | Worker có thể commit rồi mất reply/ACK. |
-| “`@StepScope` làm reader riêng từng chunk thread.” | Scope theo StepExecution, không theo thread. |
-| “JobRepository luôn atomic với writer.” | Chỉ khi cùng transaction resource/config phù hợp. |
-| “ON CONFLICT DO NOTHING bảo đảm exactly-once.” | Không phát hiện cùng key nhưng payload mâu thuẫn. |
-| “Cứ tăng pool khi retry nhiều.” | Retry có thể do DB/HTTP đã bão hòa. |
-| “Job COMPLETED nghĩa output không trùng.” | Cần so business keys, versions, totals và side-effect logs. |
+| “If a partition is `FAILED`, all prior chunks roll back.” | Only uncommitted transactions roll back; committed chunks remain. |
+| “Retry and restart are the same thing.” | Retry stays within the current execution; restart opens a new `JobExecution` on the same `JobInstance`. |
+| “Retrying a partition always restarts from the beginning.” | Restarts can resume from checkpoints, depending on reader/source. |
+| “Rollback automatically rewinds every reader.” | File, JDBC cursor, and queue readers have different semantics. |
+| “`StepExecution` `FAILED` means zero output exists.” | Many prior chunks may already have committed. |
+| “`COMPLETED` partitions must re-run if the manager `FAILED`.” | Standard splitters skip completed partitions on restart. |
+| “Changing `gridSize` automatically rebalances old partitions.” | Plans must stay fixed when restarting the same `JobInstance`. |
+| “`retryLimit(3)` is a lifetime cap per record.” | Retry budgets can reset across `JobExecution`s. |
+| “Increasing `retryLimit` is always better.” | Increases lock contention, API throttling, and SLA risk. |
+| “Skipping is fine as long as the job ends `COMPLETED`.” | Business rules must approve skips with audits/reconciliation. |
+| “If JDBC writer rolls back, emails roll back too.” | External effects do not follow JDBC transactions automatically. |
+| “Broker reply timeout proves the worker did not commit.” | Worker may have committed and lost reply/ACK. |
+| “`@StepScope` creates a separate reader per chunk thread.” | Scoped per `StepExecution`, not per thread. |
+| “`JobRepository` is always atomic with the writer.” | Only when sharing transaction resources and properly configured. |
+| “`ON CONFLICT DO NOTHING` guarantees exactly-once.” | Fails to catch conflicting payloads for the same key. |
+| “Just raise the pool when retries spike.” | Retries may stem from already-saturated DB/HTTP tiers. |
+| “Job `COMPLETED` means zero duplicates.” | Reconcile business keys, versions, totals, and side-effect logs. |
 
-## 22. Checklist trước production
+## 22. Pre-Production Checklist
 
-- [ ] Phân biệt rõ item/chunk/transaction/partition/StepExecution/JobExecution/JobInstance.
-- [ ] Reader mỗi worker gắn với **snapshot và partition range bất biến**.
-- [ ] Partition key và context không thay đổi giữa các lần restart.
-- [ ] Reader/processor/writer/transaction manager khớp resource thực.
-- [ ] Fault-tolerant retry chỉ cho lỗi transient.
-- [ ] Có retryLimit, bounded backoff, rate limit và runbook khi hết attempts.
-- [ ] Skip policy được nghiệp vụ chấp thuận, có audit/quarantine và error budget.
-- [ ] Có integration test rollback thật khi writer DB lỗi.
-- [ ] Checkpoint ItemStream và JobRepository bền vững, không dựa vào counters đơn lẻ.
-- [ ] Writer idempotent cho replay do rollback, crash và redelivery.
-- [ ] External API/message effects có idempotency key hoặc outbox/inbox/reconciliation.
-- [ ] Không giữ JDBC transaction mở trong thời gian chờ network không kiểm soát.
-- [ ] Resource pools, HTTP quotas và concurrency tính trên toàn worker cluster.
-- [ ] Completed partitions không bị ép chạy lại ngoài chính sách.
-- [ ] Remote worker cũ không tiếp tục ghi khi worker mới xử lý cùng partition.
-- [ ] Đã test trước commit, sau commit, mất ACK/reply và crash worker/manager.
-- [ ] Đã test restart cùng JobInstance, so output với clean run.
-- [ ] Có dashboard rollback/retry/p99, committed throughput, worker status và ETA.
-- [ ] Có quy trình repair poisoned data, không retry vô hạn.
-- [ ] Không publish output khi reconciliation chưa đạt.
+- [ ] Clearly separated item/chunk/transaction/partition/`StepExecution`/`JobExecution`/`JobInstance`.
+- [ ] Every worker reader binds to an **immutable snapshot and partition range**.
+- [ ] Partition keys and contexts do not mutate across restarts.
+- [ ] Reader/processor/writer/transaction manager match real resources.
+- [ ] Fault-tolerant retries cover transient errors only.
+- [ ] `retryLimit`, bounded backoff, rate limits, and exhaustion runbooks are in place.
+- [ ] Skip policy is business-approved with audit/quarantine and an error budget.
+- [ ] Integration tests verify real rollback on writer DB errors.
+- [ ] `ItemStream` and `JobRepository` checkpoints are durable rather than relying on bare counters.
+- [ ] Writers are idempotent across rollbacks, crashes, and redeliveries.
+- [ ] External APIs/messages use idempotency keys or outbox/inbox/reconciliation.
+- [ ] Never hold JDBC transactions open over uncontrolled network waits.
+- [ ] Resource pools, HTTP quotas, and concurrency are budgeted cluster-wide.
+- [ ] Completed partitions are not forced to re-run against policy.
+- [ ] Old remote workers cannot keep writing while a new worker handles the same partition.
+- [ ] Tested pre-commit, post-commit, lost ACK/reply, and worker/manager crashes.
+- [ ] Tested restarting the same `JobInstance` and comparing output to a clean run.
+- [ ] Dashboards monitor rollbacks/retries/p99, committed throughput, worker status, and ETA.
+- [ ] Poisoned-data repair procedures exist instead of infinite retries.
+- [ ] Outputs stay unpublished until reconciliation passes.
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-1. Vì sao worker partition `FAILED` vẫn có thể đã ghi hàng nghìn rows hợp lệ?
-2. Rollback chunk thứ 51 có hoàn tác 50 chunk trước đã commit không?
-3. Retry trong `FaultTolerantStepBuilder` khác `JobOperator.restart(...)` thế nào?
-4. Với 24 partitions và `retryLimit(3)` mỗi worker, có phải job chỉ retry tổng cộng ba lần không?
-5. Nếu có `skip(...)` phù hợp, điều gì có thể xảy ra sau retry exhaustion?
-6. Vì sao writer có thể được gọi nhiều lần cho cùng item trong writer failure recovery?
-7. Tại sao GET “latest” có thể trả dữ liệu khác khi restart?
-8. Khi `JdbcCursorItemReader.saveState(true)`, điều gì phải giữ cố định để resume?
-9. Nếu business DB và JobRepository dùng hai managers khác nhau, crash có nguy cơ gì?
-10. Khi một partition FAILED, các partitions COMPLETED có chạy lại mặc định không?
-11. `PartitionNameProvider#getPartitionNames` trả chỉ tên partition lỗi hay tất cả tên plan?
-12. Vì sao đổi gridSize, ID ranges hoặc worker step name giữa restarts nguy hiểm?
-13. HTTP POST charge timeout: có nên retry request ID mới không?
-14. Vì sao mất broker ACK/reply không chứng minh worker chưa commit?
-15. Tại sao tăng workers có thể làm retry rate/rollback count tăng?
-16. Lý do dùng `assertUpdates(false)` trong JDBC upsert idempotent?
-17. `ON CONFLICT` có đủ bảo vệ payload conflict khi cùng source version không?
-18. Vì sao `readCount` của JobExecution mới nhất chưa đủ để biết số unique items đã xử lý?
-19. Metric nào phân biệt deadlock/retry storm với partition skew?
-20. Integration test quan trọng nhất để nghiệm thu restart partition là gì?
+1. Why can a `FAILED` worker partition still have written thousands of valid rows?
+2. Does rolling back the 51st chunk undo the 50 previously committed chunks?
+3. How does retry inside `FaultTolerantStepBuilder` differ from `JobOperator.restart(...)`?
+4. With 24 partitions and `retryLimit(3)` per worker, does the job retry at most three times in total?
+5. With a valid `skip(...)` configured, what can happen after retries are exhausted?
+6. Why can a writer be called multiple times for the same item during writer-failure recovery?
+7. Why can a GET “latest” call return different data upon restart?
+8. With `JdbcCursorItemReader.saveState(true)`, what must remain fixed to resume cleanly?
+9. If the business DB and `JobRepository` use two different managers, what crash risk exists?
+10. When one partition ends `FAILED`, do `COMPLETED` partitions re-run by default?
+11. Does `PartitionNameProvider#getPartitionNames` return only failed partition names or all plan names?
+12. Why is changing `gridSize`, ID ranges, or worker step names between restarts dangerous?
+13. An HTTP POST charge times out: should you retry with a new request ID?
+14. Why does a lost broker ACK/reply not prove the worker failed to commit?
+15. Why can adding workers increase retry rates and rollback counts?
+16. Why use `assertUpdates(false)` in an idempotent JDBC upsert?
+17. Is `ON CONFLICT` enough to guard against payload conflicts at the same source version?
+18. Why is `readCount` of the latest `JobExecution` insufficient to know how many unique items were processed?
+19. Which metrics distinguish a deadlock/retry storm from partition skew?
+20. What is the single most important integration test for accepting partition restarts?
 
-**Gợi ý:** (1) Chunk trước đã commit, partition fail ở chunk sau. (2) Không. (3) Retry trong StepExecution, restart mở JobExecution mới cùng JobInstance. (4) Không, retry theo từng worker context. (5) Skip có audit/limit hoặc fail theo policy. (6) Fault-tolerant recovery có thể replay chunk. (7) Nguồn mutable. (8) Immutable snapshot, deterministic ordering, checkpoint hợp lệ. (9) Replay/duplicate hoặc missing nếu metadata và data lệch. (10) Không, theo splitter chuẩn. (11) Toàn bộ tên plan gốc. (12) Checkpoint/identity không khớp. (13) Không, stable idempotency key hoặc tra trạng thái. (14) Reply có thể mất sau commit. (15) Contention/quota bão hòa. (16) Upsert no-op hợp lệ update count 0. (17) Không, cần compare payload conflict. (18) Retry/restart có thể lặp business ID. (19) Rollback/lock waits/Hikari + per-partition duration. (20) Inject failure, restart đúng instance, so output với clean run và xác minh completed partitions không chạy lại.
+**Hints:** (1) Earlier chunks committed before a later chunk failed. (2) No. (3) Retry stays within a `StepExecution`; restart starts a new `JobExecution` on the same `JobInstance`. (4) No; retry limits apply per worker context. (5) Audited/bounded skip or fail per policy. (6) Fault-tolerant recovery can replay chunks. (7) Mutable source. (8) Immutable snapshot, deterministic ordering, valid checkpoint. (9) Replay/duplicates or missing items if metadata and data diverge. (10) No, under standard splitters. (11) All names from the original plan. (12) Checkpoints and identities stop matching. (13) No; use a stable idempotency key or query status. (14) Reply can be lost after commit. (15) Contention/quota saturation. (16) Valid no-op upserts return update count 0. (17) No; explicitly compare for payload conflicts. (18) Retries/restarts can re-read business IDs. (19) Rollbacks/lock waits/Hikari + per-partition duration. (20) Inject a failure, restart the same instance, compare output to a clean run, and verify completed partitions did not re-run.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partition manager/worker và restart semantics.
-- [Spring Batch Reference 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ExecutionContext`, `ItemStream` và checkpoint.
-- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): fault-tolerant step và retryable exceptions.
+- [Spring Batch Reference 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): partition manager/worker and restart semantics.
+- [Spring Batch Reference 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `ExecutionContext`, `ItemStream`, and checkpoints.
+- [Spring Batch Reference — Retry Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/retry-logic.html): fault-tolerant steps and retryable exceptions.
 - [Spring Batch Reference — Configuring Skip Logic](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/configuring-skip.html): skip policy.
-- [Spring Batch Reference — Controlling Rollback](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/controlling-rollback.html): rollback defaults và `noRollback`.
-- [Spring Batch 5.2 — Transaction Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/transaction-attributes.html): transaction boundary.
+- [Spring Batch Reference — Controlling Rollback](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing/controlling-rollback.html): rollback defaults and `noRollback`.
+- [Spring Batch 5.2 — Transaction Attributes](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/transaction-attributes.html): transaction boundaries.
 - [Spring Batch — Configuring a JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata persistence.
 - [Spring Batch API 5.2 — FaultTolerantStepBuilder](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/step/builder/FaultTolerantStepBuilder.html): retry, skip, rollback.
 - [Spring Retry — Backoff and Policies](https://docs.spring.io/spring-retry/docs/current/reference/html/): retry policies, bounded backoff.
-- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): JDBC resource transactions và exception rollback.
+- [Spring Framework — Declarative Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative.html): JDBC resource transactions and exception rollback.
 
-**Điểm cốt lõi:** **Rollback thuộc transaction của chunk hiện tại, retry thuộc chính sách xử lý lỗi trong worker StepExecution, còn restart thuộc lịch sử JobInstance.** Trong partitioned Spring Batch job, một partition lỗi không hoàn tác các chunk đã commit hoặc dữ liệu do partition khác ghi. Để retry/restart cùng partition an toàn, cần **immutable snapshot + tên partition ổn định + JobRepository checkpoint + writer idempotent + retry hữu hạn + đối soát dữ liệu**. Với remote workers và API/broker, work có thể được phát lại: phải thiết kế ownership, ACK/reply, outbox/inbox và business idempotency phù hợp.
+**Key takeaway:** **Rollback belongs to the current chunk transaction, retry belongs to error handling inside the worker `StepExecution`, and restart belongs to the `JobInstance` history.** In a partitioned Spring Batch job, one failing partition does not undo already-committed chunks or data written by other partitions. To retry/restart within the same partition safely, you need **immutable snapshots + stable partition names + `JobRepository` checkpoints + idempotent writers + bounded retries + data reconciliation**. With remote workers and APIs/brokers, work can be replayed: design ownership, ACK/reply handling, outbox/inbox, and business idempotency accordingly.

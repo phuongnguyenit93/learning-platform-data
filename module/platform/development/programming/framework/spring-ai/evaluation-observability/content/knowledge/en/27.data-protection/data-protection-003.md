@@ -1,55 +1,55 @@
-# Che hoặc loại bỏ dữ liệu cá nhân trước khi xuất telemetry
+# Masking or Redacting Personal Data Before Exporting Telemetry
 
-Một câu hỏi gửi tới ứng dụng Spring AI có thể chứa tên, email, số điện thoại, địa chỉ, mã khách hàng hoặc thông tin riêng tư khác. Nội dung đó có thể đi qua API ingress, prompt assembly, RAG retriever, ChatModel, tool callback và evaluator. Nếu instrumentation ghi nguyên câu hỏi vào span, hoặc application logger ghi exception kèm request body, dữ liệu cá nhân sẽ được sao chép sang tracing backend, log platform, collector, dashboard và bản sao lưu.
+A question sent to a Spring AI application can contain a name, email, phone number, address, customer ID, or other private information. That content can pass through API ingress, prompt assembly, the RAG retriever, ChatModel, tool callbacks, and the evaluator. If instrumentation records the raw question in a span, or an application logger records an exception with the request body, personal data will be copied to the tracing backend, log platform, collector, dashboards, and backups.
 
-**Cần quyết định dữ liệu nào được phép đi vào telemetry trước khi export.** Hãy ưu tiên không thu thập nội dung cá nhân khi không cần thiết; nếu có mục đích hợp lệ và được phê duyệt, chỉ giữ dạng đã giảm thiểu hoặc biến đổi phù hợp. Redaction ở collector là lớp bảo vệ bổ sung, không thể thay việc ngăn dữ liệu nhạy cảm bị ghi ở nguồn.
+**You must decide what data is allowed to enter telemetry before exporting.** Prioritize not collecting personal content when unnecessary; if there is a valid, approved purpose, keep only a minimized or appropriately transformed form. Redaction at the collector is an additional layer of protection, not a substitute for preventing sensitive data from being recorded at the source.
 
-Bài này thuộc chương **Bảo vệ dữ liệu** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module học đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm giữa các phiên bản prompt, model và pipeline. Bài tập trung vào che, loại bỏ hoặc thay thế dữ liệu cá nhân trong logs, metrics, traces và evaluation telemetry.
+This lesson belongs to the **Data Protection** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module teaches how to evaluate Spring AI application quality using datasets, relevance, fact checking, and RAG/tool calling testing; while also measuring metrics, traces, cost, and latency to detect causes of regressions across prompt, model, and pipeline versions. This lesson focuses on masking, removing, or replacing personal data in logs, metrics, traces, and evaluation telemetry.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện dữ liệu cá nhân có thể xuất hiện trong prompt, response, RAG documents, tool arguments và exception.
-2. Phân biệt dữ liệu định danh trực tiếp, định danh gián tiếp và dữ liệu nhạy cảm theo bối cảnh.
-3. Thiết kế data minimization và allowlist trước khi tạo telemetry.
-4. Phân biệt redaction, masking, tokenization, pseudonymization và anonymization.
-5. Chọn nơi xử lý phù hợp: application source, instrumentation, collector processor hay backend.
-6. Tránh làm lộ PII qua HTTP URL/headers, span attributes, events, logs, MDC, baggage và metric labels.
-7. Thiết kế redaction cho nội dung tự do có false positives/false negatives và giới hạn của regex.
-8. Kiểm tra telemetry sau export bằng synthetic markers và test fixtures.
-9. Giữ khả năng điều tra latency, retrieval và quality mà không lưu raw conversation hoặc document content.
+1. Identify personal data that can appear in prompts, responses, RAG documents, tool arguments, and exceptions.
+2. Distinguish direct identifiers, indirect identifiers, and contextually sensitive data.
+3. Design data minimization and allowlists before generating telemetry.
+4. Distinguish between redaction, masking, tokenization, pseudonymization, and anonymization.
+5. Choose the appropriate processing point: application source, instrumentation, collector processor, or backend.
+6. Avoid exposing PII through HTTP URLs/headers, span attributes, events, logs, MDC, baggage, and metric labels.
+7. Design redaction for free-form content accounting for false positives/false negatives and regex limitations.
+8. Verify post-export telemetry using synthetic markers and test fixtures.
+9. Preserve investigation capabilities for latency, retrieval, and quality without storing raw conversations or document content.
 
-## 2. Dữ liệu cá nhân có thể xuất hiện ở đâu?
+## 2. Where Can Personal Data Appear?
 
-Trong ứng dụng AI, dữ liệu cá nhân không chỉ nằm ở request body. Nó có thể được sao chép vào prompt, tool arguments, model response, exception message hoặc metadata của tài liệu.
+In an AI application, personal data does not reside only in the request body. It can be copied into prompts, tool arguments, model responses, exception messages, or document metadata.
 
-| Thành phần | Ví dụ | Rủi ro trong telemetry |
+| Component | Examples | Risk in telemetry |
 |---|---|---|
-| **HTTP ingress** | Tên, email, phone, địa chỉ, IP, session identifier. | URL, request body, access log hoặc HTTP span lưu nguyên dữ liệu. |
-| **Conversation history** | Nội dung trao đổi nhiều lượt, thông tin gia đình/sức khỏe/tài chính. | Prompt capture hoặc debug logging lưu toàn bộ lịch sử. |
-| **Prompt assembly** | System/user prompt, context và template variables. | Span attributes hoặc SDK wire logs ghi prompt. |
-| **RAG retrieval** | Document chunks, source URI, customer-specific records. | Retrieval spans lưu text hoặc document IDs có thể tra cứu. |
-| **ChatModel response** | Model lặp lại email, tên hoặc mã giao dịch. | Output capture đưa PII vào trace. |
-| **Tool arguments** | Customer ID, order ID, phone, email, address. | Tool span/event ghi nguyên arguments. |
-| **Tool result** | Trạng thái giao dịch, thông tin liên hệ hoặc dữ liệu hồ sơ. | Response body và exception chứa business data. |
-| **Evaluator** | Gold answer, claim evidence, reference documents. | Evaluation traces/logs mang dữ liệu thật sang hệ thống khác. |
-| **Application logs** | Request object, stack trace, validation error. | Logger serialize nội dung cá nhân không dự kiến. |
-| **Metrics labels** | User ID, tenant ID, case ID, raw query. | Cardinality cao và tạo chỉ mục tra cứu dữ liệu cá nhân. |
+| **HTTP ingress** | Name, email, phone, address, IP, session identifier. | URL, request body, access log, or HTTP span stores raw data. |
+| **Conversation history** | Multi-turn conversation content, family/health/financial information. | Prompt capture or debug logging saves the entire history. |
+| **Prompt assembly** | System/user prompt, context, and template variables. | Span attributes or SDK wire logs record prompts. |
+| **RAG retrieval** | Document chunks, source URI, customer-specific records. | Retrieval spans store text or lookable document IDs. |
+| **ChatModel response** | Model repeats an email, name, or transaction ID. | Output capture puts PII into traces. |
+| **Tool arguments** | Customer ID, order ID, phone, email, address. | Tool spans/events record raw arguments. |
+| **Tool result** | Transaction status, contact info, or profile data. | Response bodies and exceptions contain business data. |
+| **Evaluator** | Gold answer, claim evidence, reference documents. | Evaluation traces/logs carry real data to other systems. |
+| **Application logs** | Request object, stack trace, validation error. | Logger serializes unintended personal content. |
+| **Metrics labels** | User ID, tenant ID, case ID, raw query. | High cardinality and creates an index to look up personal data. |
 
-### 2.1. Định danh trực tiếp và gián tiếp
+### 2.1. Direct and Indirect Identifiers
 
-- **Định danh trực tiếp:** email, số điện thoại, số định danh, tên đầy đủ khi gắn với ngữ cảnh nhận diện.
-- **Định danh gián tiếp:** mã đơn hàng, mã khách hàng, địa chỉ IP, source document ID, vị trí, timestamp chi tiết hoặc tổ hợp thuộc tính có thể liên kết tới một người.
-- **Dữ liệu nhạy cảm theo bối cảnh:** nội dung sức khỏe, tài chính, quan hệ cá nhân, thông tin tài khoản, vị trí chính xác hoặc nội dung hội thoại riêng tư.
+- **Direct identifiers:** email, phone number, government/national ID, full name when attached to an identifying context.
+- **Indirect identifiers:** order ID, customer ID, IP address, source document ID, location, precise timestamps, or combinations of attributes that can link to an individual.
+- **Contextually sensitive data:** health, financial, personal relationship, account information, precise location, or private conversation content.
 
-Một trường không phải tên người vẫn có thể nhận diện cá nhân khi kết hợp với dữ liệu khác. Vì vậy, không thể quyết định chỉ dựa vào tên cột.
+A field that is not a person's name can still identify an individual when combined with other data. Therefore, decisions cannot be made based solely on column names.
 
-### 2.2. Nội dung tự do khó phân loại hơn field có cấu trúc
+### 2.2. Free-Form Content Is Harder to Classify Than Structured Fields
 
-Field customerEmail có thể được đánh dấu nhạy cảm ngay trong schema. Nhưng prompt như “Tôi tên Lan, số của tôi là..., tôi đang ở...” có thể chứa nhiều loại PII mà ứng dụng không biết trước. Redaction cho nội dung tự do cần kết hợp data minimization, detector phù hợp và kiểm tra đầu ra; không có một regex đơn lẻ bảo đảm phát hiện mọi trường hợp.
+A `customerEmail` field can be marked sensitive right in the schema. However, a prompt like "My name is Lan, my number is..., I am at..." can contain multiple types of PII that the application does not know in advance. Redacting free-form content requires combining data minimization, appropriate detectors, and output verification; no single regex guarantees detecting every case.
 
-## 3. Vẽ luồng dữ liệu trước khi thiết kế redaction
+## 3. Map the Data Flow Before Designing Redaction
 
 ```mermaid
 flowchart TD
@@ -73,39 +73,39 @@ flowchart TD
     EXP --> STORE["Telemetry backends"]
 ```
 
-Sơ đồ cần được đối chiếu với cấu hình thực tế. Một agent có thể tạo HTTP spans trước khi custom Observation của ứng dụng chạy; logger có thể ghi request ở ingress; SDK có thể log body khi debug. Nếu chỉ thêm redaction ở một custom span, các đường khác vẫn có thể xuất PII.
+The diagram must be verified against the actual configuration. An agent might create HTTP spans before the application's custom Observation runs; a logger might log requests at ingress; an SDK might log bodies in debug mode. If you only add redaction to one custom span, other paths can still emit PII.
 
-### 3.1. Lập inventory từng tín hiệu
+### 3.1. Inventory Each Signal
 
-| Tín hiệu | Cần kiểm tra |
+| Signal | What to inspect |
 |---|---|
-| **Metrics** | Tên metric, label keys/values, exemplars, exemplars-to-trace links. |
+| **Metrics** | Metric names, label keys/values, exemplars, exemplar-to-trace links. |
 | **Traces** | Span names, attributes, events, exception events, resource attributes, baggage. |
-| **Logs** | Message, structured fields, MDC, stack trace, serialized objects. |
-| **Evaluation records** | Case reference, prompt/response, gold data, evidence và source IDs. |
-| **HTTP instrumentation** | URL/query, headers, body capture và exception details. |
-| **Collector/exporter** | Processor order, routing, retry queue, debug exporter và secondary destinations. |
+| **Logs** | Messages, structured fields, MDC, stack traces, serialized objects. |
+| **Evaluation records** | Case references, prompts/responses, gold data, evidence, and source IDs. |
+| **HTTP instrumentation** | URL/query, headers, body capture, and exception details. |
+| **Collector/exporter** | Processor order, routing, retry queues, debug exporters, and secondary destinations. |
 
-### 3.2. Xác định trust boundary
+### 3.2. Identify Trust Boundaries
 
-Mỗi lần telemetry rời khỏi process, container, account hoặc tổ chức có thể tạo thêm một ranh giới tin cậy. Cần biết dữ liệu có đi qua gateway, collector dùng chung, SaaS vendor, region khác, archive hay backup không. Chỉ kiểm tra span trong IDE là chưa đủ để xác nhận dữ liệu đã an toàn.
+Every time telemetry leaves a process, container, account, or organization, an additional trust boundary may be created. You need to know whether data passes through gateways, shared collectors, SaaS vendors, other regions, archives, or backups. Simply inspecting a span in the IDE is not enough to confirm the data is safe.
 
-## 4. Bắt đầu bằng data minimization
+## 4. Start with Data Minimization
 
-Redaction tốt nhất là không đưa dữ liệu cá nhân vào telemetry nếu câu hỏi vận hành không cần nó. Trước khi thêm một attribute, hãy hỏi: **metric/trace này cần trả lời câu hỏi nào? Giá trị raw có thật sự cần không?**
+The best redaction is not putting personal data into telemetry if the operational question does not need it. Before adding an attribute, ask: **what question does this metric/trace need to answer? Is the raw value genuinely needed?**
 
-| Nhu cầu quan sát | Tránh ghi | Thay bằng |
+| Observability need | Avoid recording | Replace with |
 |---|---|---|
-| Đo độ trễ endpoint | Full URL có query chứa email/session. | HTTP route template và duration. |
-| Theo dõi generation | Raw prompt/response. | Prompt version, model family, finish reason, output length bucket. |
-| Theo dõi retrieval | Chunk text và source URI. | Top-k, result count, retrieval outcome, corpus version. |
-| Theo dõi tool | Arguments chứa customer/order data. | Tool name, schema version, technical/business outcome. |
-| Điều tra lỗi | Full exception message có request content. | Error category, exception class đã duyệt, status code. |
-| Đánh giá chất lượng | Gold answer và conversation thật trong span. | Verdict, criterion, rubric version và evaluation run reference. |
+| Measuring endpoint latency | Full URL with query containing email/session. | HTTP route template and duration. |
+| Tracking generation | Raw prompt/response. | Prompt version, model family, finish reason, output length bucket. |
+| Tracking retrieval | Chunk text and source URI. | Top-k, result count, retrieval outcome, corpus version. |
+| Tracking tools | Arguments containing customer/order data. | Tool name, schema version, technical/business outcome. |
+| Investigating errors | Full exception message with request content. | Error category, approved exception class, status code. |
+| Evaluating quality | Gold answers and real conversations in spans. | Verdict, criterion, rubric version, and evaluation run reference. |
 
-### 4.1. Không dùng raw text làm metric label
+### 4.1. Do Not Use Raw Text as Metric Labels
 
-Không đặt các giá trị sau làm metric labels:
+Do not set the following values as metric labels:
 
 ```text
 user.email
@@ -120,65 +120,65 @@ exception.message
 provider.request.id
 ```
 
-Các giá trị này có thể tạo time series riêng cho từng người/request, tăng cardinality và mở đường tra cứu dữ liệu cá nhân. Dùng tập giá trị hữu hạn như feature, operation, outcome, criterion, model.family đã được quản lý.
+These values can create separate time series per person/request, increase cardinality, and open paths to look up personal data. Use finite value sets such as managed `feature`, `operation`, `outcome`, `criterion`, and `model.family`.
 
-### 4.2. Hash không làm giảm cardinality
+### 4.2. Hashing Does Not Reduce Cardinality
 
-Hash email hoặc customer ID thành một chuỗi khác không làm số lượng giá trị phân biệt giảm đi. Nó có thể vẫn liên kết hoạt động của cùng một người và có thể bị dò nếu input dễ đoán. Hash không phải phương pháp anonymization mặc định.
+Hashing an email or customer ID into another string does not reduce the number of distinct values. It can still link activities of the same person and can be brute-forced if inputs are predictable. Hashing is not a default anonymization method.
 
-## 5. Phân biệt redaction, masking và các kỹ thuật liên quan
+## 5. Distinguishing Redaction, Masking, and Related Techniques
 
-| Kỹ thuật | Cách hoạt động | Ví dụ với email | Khả năng phục hồi/liên kết |
+| Technique | How it works | Example with email | Reversibility/linkability |
 |---|---|---|---|
-| **Redaction** | Xóa hoàn toàn giá trị hoặc đoạn nhạy cảm. | [REDACTED_EMAIL] hoặc bỏ field. | Không phục hồi từ bản đã redacted. |
-| **Masking** | Che một phần giá trị. | l***@example.test. | Vẫn lộ một phần, có thể nhận diện trong tập nhỏ. |
-| **Tokenization** | Thay bằng token, mapping nằm trong vault/service riêng. | person_ref_7F2. | Có thể tra ngược qua hệ thống mapping được bảo vệ. |
-| **Pseudonymization** | Thay định danh bằng mã thay thế có thể liên kết bằng khóa/bảng riêng. | HMAC của canonical email. | Vẫn là dữ liệu có thể liên kết; cần bảo vệ. |
-| **Anonymization** | Giảm/loại liên kết để cá nhân không còn nhận diện được trong bối cảnh. | Tổng hợp theo nhóm đủ lớn, loại bỏ thuộc tính hiếm. | Không nên tuyên bố nếu chưa đánh giá tái nhận diện. |
+| **Redaction** | Completely removes sensitive values or segments. | `[REDACTED_EMAIL]` or drop field. | Cannot be recovered from the redacted copy. |
+| **Masking** | Partially obscures a value. | `l***@example.test`. | Still partially exposed; may be identifiable in small sets. |
+| **Tokenization** | Replaces with a token; mapping resides in a separate vault/service. | `person_ref_7F2`. | Can be looked up via a protected mapping system. |
+| **Pseudonymization** | Replaces an identifier with a substitute code linkable via a separate key/table. | HMAC of canonical email. | Still linkable data; requires protection. |
+| **Anonymization** | Reduces/removes linkability so individuals are no longer identifiable in context. | Aggregation into sufficiently large groups, removing rare attributes. | Should not be claimed without a re-identification assessment. |
 
-### 5.1. Khi nào nên xóa hoàn toàn?
+### 5.1. When Should You Remove Completely?
 
-Redaction hoặc bỏ field là lựa chọn phù hợp khi dữ liệu là password/API key/bearer token; nội dung prompt/response không cần cho câu hỏi vận hành; field có khả năng nhận diện cá nhân nhưng không có nhu cầu liên kết; source document content không cần xuất khỏi hệ thống RAG; hoặc exception message chứa request/response snippets.
+Redaction or dropping the field is the right choice when data is a password/API key/bearer token; prompt/response content is unnecessary for operational questions; a field can identify an individual with no need for correlation; source document content does not need to leave the RAG system; or exception messages contain request/response snippets.
 
-### 5.2. Khi nào masking hữu ích?
+### 5.2. When Is Masking Useful?
 
-Masking có thể hỗ trợ giao diện vận hành trong trường hợp người trực cần nhận biết một phần giá trị để đối chiếu, ví dụ bốn ký tự cuối của mã tham chiếu. Tuy nhiên, masking chỉ giảm hiển thị. Phải xét khả năng nhận diện từ phần còn lại và tổ hợp metadata. Không dùng masking làm bằng chứng rằng dữ liệu đã anonymous.
+Masking can assist operational UIs when on-call staff need to recognize part of a value for reconciliation, such as the last four characters of a reference code. However, masking only reduces visibility. You must consider identifiability from the remaining portion and metadata combinations. Do not use masking as proof that data is anonymous.
 
-### 5.3. Tokenization và pseudonymization cần quản lý riêng
+### 5.3. Tokenization and Pseudonymization Require Separate Management
 
-Nếu cần nối một evaluation case với trace mà không đưa email/order ID vào trace, có thể dùng reference ngẫu nhiên hoặc pseudonymous token. Mapping phải được giữ ở một hệ thống riêng có access control, audit, retention và key management. Người đọc telemetry không nên tự động có quyền giải mã token.
+If you need to link an evaluation case to a trace without putting an email/order ID into the trace, you can use a random reference or pseudonymous token. The mapping must be kept in a separate system with access control, auditing, retention, and key management. Telemetry readers should not automatically have permission to resolve tokens.
 
-HMAC có thể hữu ích cho correlation ổn định, nhưng khóa phải nằm trong KMS/secret manager; cần key version và quy trình rotation. HMAC value vẫn có thể là dữ liệu cá nhân theo bối cảnh vì nó liên kết các bản ghi.
+HMAC can be useful for stable correlation, but the key must live in a KMS/secret manager; key versions and rotation procedures are required. An HMAC value can still be personal data in context because it links records together.
 
-## 6. Redaction ở đâu: nguồn, instrumentation, collector hay backend?
+## 6. Where to Redact: Source, Instrumentation, Collector, or Backend?
 
-Không có một lớp duy nhất đủ cho mọi đường rò rỉ. Hãy đặt kiểm soát càng gần nguồn càng tốt và thêm lớp bảo vệ sau đó.
+No single layer covers every leakage path. Place controls as close to the source as possible and add downstream layers of protection.
 
-| Lớp | Vai trò | Ưu điểm | Giới hạn |
+| Layer | Role | Advantages | Limitations |
 |---|---|---|---|
-| **Application source** | Không tạo attribute/log chứa PII; chuẩn hóa dữ liệu trước Observation. | Ngăn dữ liệu đi vào telemetry ngay từ đầu. | Không kiểm soát hoàn toàn auto-instrumentation/SDK logs. |
-| **Instrumentation config** | Tắt body/header capture; cấu hình header allowlist. | Chặn capture tự động ở client/server. | Tên property và khả năng phụ thuộc agent/version. |
-| **Collector processor** | Xóa/đổi attributes, lọc spans trước export. | Một lớp bảo vệ tập trung cho pipeline đã đi qua collector. | Không sửa application logs độc lập; dữ liệu đã vào collector queue. |
-| **Exporter/backend** | Policy, access control, retention, ingestion filters. | Giới hạn người xem và vòng đời bản ghi. | Dữ liệu đã được nhận; không thay source minimization. |
-| **Query/UI** | Mask khi hiển thị hoặc giới hạn field cho dashboard. | Hạn chế lộ trong một view cụ thể. | Raw data vẫn tồn tại và có thể truy vấn/export nơi khác. |
+| **Application source** | Do not create attributes/logs with PII; normalize data before Observation. | Prevents data from entering telemetry at the start. | Does not fully control auto-instrumentation/SDK logs. |
+| **Instrumentation config** | Disable body/header capture; configure header allowlists. | Blocks automatic capture at client/server. | Property names and capabilities depend on agent/version. |
+| **Collector processor** | Delete/transform attributes, filter spans before export. | Centralized protection layer for pipelines passing through the collector. | Does not fix independent application logs; data has already entered the collector queue. |
+| **Exporter/backend** | Policies, access control, retention, ingestion filters. | Restricts viewers and record lifecycles. | Data has already been received; does not replace source minimization. |
+| **Query/UI** | Mask on display or restrict fields for dashboards. | Limits exposure in a specific view. | Raw data still exists and can be queried/exported elsewhere. |
 
-### 6.1. Ưu tiên source-side minimization
+### 6.1. Prioritize Source-Side Minimization
 
-Application nên tạo telemetry bằng enum, số đếm, duration, version và outcome đã chuẩn hóa. Không truyền raw prompt/tool arguments vào Observation rồi trông chờ collector tìm PII. Nếu không tạo field, sẽ không có bản sao field đó trong trace.
+Applications should emit telemetry using standardized enums, counts, durations, versions, and outcomes. Do not pass raw prompts/tool arguments into an Observation expecting the collector to find PII. If a field is never created, there will be no copy of it in the trace.
 
-### 6.2. Instrumentation phải được cấu hình riêng
+### 6.2. Instrumentation Must Be Configured Separately
 
-HTTP agent, SDK debug logging và framework instrumentation có thể hoạt động độc lập với custom code. Cần tắt request/response body capture, chặn headers nhạy cảm và kiểm tra URL query parameters. Cấu hình cụ thể phải lấy từ tài liệu đúng version agent/library đang chạy.
+HTTP agents, SDK debug logging, and framework instrumentation can operate independently of custom code. Disable request/response body capture, block sensitive headers, and inspect URL query parameters. Specific settings must come from the documentation for the exact agent/library version running.
 
-### 6.3. Collector là defense in depth
+### 6.3. The Collector Is Defense in Depth
 
-Collector có thể xóa attributes theo key hoặc biến đổi dữ liệu có cấu trúc trước khi export. Nhưng nếu cùng dữ liệu được ghi vào application log, gửi qua một exporter khác hoặc lưu trong persistent queue, processor cho traces không tự bảo vệ những đường đó. Hãy kiểm tra tất cả pipelines và exporters.
+A collector can delete attributes by key or transform structured data before export. However, if the same data is written to an application log, sent through another exporter, or stored in a persistent queue, a trace processor does not automatically protect those paths. Inspect all pipelines and exporters.
 
-## 7. Redaction cho dữ liệu có cấu trúc
+## 7. Redaction for Structured Data
 
-Field có cấu trúc dễ bảo vệ hơn văn bản tự do. Xây schema allowlist để chỉ xuất những field đã được phê duyệt.
+Structured fields are easier to protect than free-form text. Build a schema allowlist so only approved fields are exported.
 
-### 7.1. Ví dụ schema đầu ra an toàn
+### 7.1. Safe Output Schema Example
 
 ```json
 {
@@ -194,23 +194,23 @@ Field có cấu trúc dễ bảo vệ hơn văn bản tự do. Xây schema allow
 }
 ```
 
-Đây là schema nội bộ minh họa. Nó giữ ngữ cảnh cần cho phân tích nhưng không có email, order ID, prompt text hoặc source document content. Tên key cụ thể cần được đối chiếu convention nội bộ/OTel nếu muốn chuẩn hóa liên hệ.
+This is an illustrative internal schema. It preserves the context needed for analysis without emails, order IDs, prompt text, or source document content. Specific key names should be aligned with internal/OTel conventions if cross-system standardization is desired.
 
-### 7.2. Allowlist trước, denylist sau
+### 7.2. Allowlist First, Denylist Second
 
-Allowlist chỉ cho phép trường đã biết. Denylist chặn thêm các key nhạy cảm phổ biến như authorization, cookie, email, phone, prompt, document.content. Allowlist giảm rủi ro khi thư viện mới thêm attribute; denylist là lớp dự phòng nếu một trường không mong muốn xuất hiện.
+An allowlist permits only known fields. A denylist additionally blocks common sensitive keys such as `authorization`, `cookie`, `email`, `phone`, `prompt`, `document.content`. An allowlist reduces risk when a new library adds attributes; a denylist acts as a fallback if an unexpected field appears.
 
-### 7.3. Kiểm tra cả tên và giá trị
+### 7.3. Inspect Both Names and Values
 
-Một field có tên error.description hoặc url.full vẫn có thể chứa PII. Ngược lại, PII có thể xuất hiện trong field tên chung như message, exception.message, tool.arguments hoặc db.statement. Cần kiểm tra schema và dữ liệu thực tế, không chỉ match tên key.
+A field named `error.description` or `url.full` can still contain PII. Conversely, PII can appear in generic fields like `message`, `exception.message`, `tool.arguments`, or `db.statement`. Inspect both schemas and actual data, not just key name matching.
 
-## 8. Redaction nội dung tự do: giới hạn của regex
+## 8. Redacting Free-Form Content: Limitations of Regex
 
-Email, phone và một số ID có định dạng có thể phát hiện bằng pattern. Nhưng nội dung ngôn ngữ tự nhiên có thể chứa tên, địa chỉ, ngày sinh, thông tin sức khỏe hoặc định danh được viết không chuẩn.
+Emails, phone numbers, and certain formatted IDs can be detected by patterns. However, natural language content can contain names, addresses, dates of birth, health information, or non-standardly formatted identifiers.
 
-### 8.1. Regex chỉ là detector hỗ trợ
+### 8.1. Regex Is Only a Supporting Detector
 
-Ví dụ pattern email:
+Example email pattern:
 
 ```java
 private static final Pattern EMAIL = Pattern.compile(
@@ -218,31 +218,31 @@ private static final Pattern EMAIL = Pattern.compile(
 );
 ```
 
-Đoạn này chỉ minh họa nhận diện email có cấu trúc thông thường. Nó không bao phủ mọi địa chỉ hợp lệ, không xác định chủ sở hữu email, không phát hiện tên/số định danh và có thể nhận diện nhầm chuỗi trong văn bản. Không dùng một pattern như giải pháp DLP hoàn chỉnh.
+This snippet only illustrates detecting commonly structured emails. It does not cover every valid address, does not identify the email owner, does not detect names/national IDs, and can falsely match strings in text. Do not use a single pattern as a complete DLP solution.
 
-### 8.2. False positive và false negative
+### 8.2. False Positives and False Negatives
 
-- **False positive:** chuỗi không phải PII bị che nhầm, làm mất dữ liệu vận hành hữu ích.
-- **False negative:** PII thật không bị phát hiện và vẫn được export.
+- **False positive:** a non-PII string is mistakenly masked, losing useful operational data.
+- **False negative:** real PII goes undetected and is still exported.
 
-Một detector tốt cần được đánh giá trên dữ liệu synthetic đa dạng, các định dạng theo locale, ngôn ngữ, dấu câu, unicode, chuỗi bị chia nhỏ và dữ liệu đã encode. Kết quả detector không nên được coi là tuyệt đối.
+A good detector must be evaluated on diverse synthetic data, locale-specific formats, languages, punctuation, Unicode, split strings, and encoded data. Detector results should not be treated as absolute.
 
-### 8.3. Nhiều lớp xử lý cho nội dung tự do
+### 8.3. Multi-Layer Processing for Free-Form Content
 
-1. Không lưu raw prompt/response nếu không cần.
-2. Nếu cần phân tích, dùng bộ phát hiện PII phù hợp với ngôn ngữ và loại dữ liệu.
-3. Thay bằng placeholder theo loại, ví dụ [EMAIL], [PHONE], [PERSON].
-4. Không ghi bản gốc song song vào exception/log.
-5. Kiểm tra output bằng test corpus có synthetic PII.
-6. Đánh dấu trạng thái redaction và detector version nếu cần đánh giá chất lượng xử lý.
+1. Do not store raw prompts/responses unless necessary.
+2. If analysis is needed, use a PII detector suited to the language and data types.
+3. Replace with typed placeholders, e.g., `[EMAIL]`, `[PHONE]`, `[PERSON]`.
+4. Do not log the original in parallel into exceptions/logs.
+5. Verify output using a test corpus containing synthetic PII.
+6. Tag redaction status and detector version if processing quality evaluation is needed.
 
-### 8.4. Không thay mọi số bằng placeholder một cách mù quáng
+### 8.4. Do Not Blindly Replace Every Number with a Placeholder
 
-Số token, HTTP status, latency, top-k và retry count là tín hiệu vận hành. Nếu xóa tất cả chuỗi số, dashboard mất dữ liệu cần thiết. Hãy phân biệt trường có cấu trúc đã được xác định với đoạn văn bản tự do; chỉ redaction nội dung cần bảo vệ.
+Token counts, HTTP status, latency, top-k, and retry counts are operational signals. Deleting all numeric strings deprives dashboards of essential data. Distinguish well-defined structured fields from free-form text; redact only content that needs protection.
 
-## 9. Ví dụ Java: redaction text có giới hạn
+## 9. Java Example: Scoped Text Redaction
 
-Ví dụ dưới đây minh họa một utility thay email có định dạng phổ biến bằng placeholder. Nó **không phải bộ phát hiện PII đầy đủ** và không nên được dùng thay cho data minimization/allowlist.
+The example below illustrates a utility that replaces commonly formatted emails with a placeholder. It is **not a complete PII detector** and should not be used in place of data minimization/allowlists.
 
 ```java
 import java.util.regex.Pattern;
@@ -264,7 +264,7 @@ public final class BasicTextRedactor {
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 String safeExcerpt =
@@ -275,15 +275,15 @@ observation.lowCardinalityKeyValue(
 );
 ```
 
-Trong thực tế, không nên đưa cả safeExcerpt vào metric label hoặc span chỉ vì email đã được thay thế; nội dung còn lại vẫn có thể chứa tên, địa chỉ hoặc thông tin nhạy cảm khác. Nếu mục tiêu chỉ là theo dõi có phát hiện email hay không, ghi boolean/enum là đủ. Với contains_email, hãy cân nhắc dùng tag có tập giá trị hữu hạn và chỉ ghi nếu có mục đích rõ.
+In practice, do not put `safeExcerpt` itself into a metric label or span just because the email was replaced; the remaining content could still contain names, addresses, or other sensitive information. If the goal is simply tracking whether an email was detected, recording a boolean/enum is enough. For `contains_email`, consider using a tag with a finite value set and record it only if there is a clear purpose.
 
-### 9.1. Tránh sửa dữ liệu nghiệp vụ gốc
+### 9.1. Avoid Mutating Original Business Data
 
-Redaction dành cho bản telemetry nên tạo **bản view riêng**. Không mutate prompt hoặc tool arguments gốc nếu chúng còn cần cho xử lý nghiệp vụ. Không để bản đã redacted vô tình được gửi tới model/tool thay cho dữ liệu đúng; cũng không ghi raw object sau khi tạo bản view.
+Redaction for telemetry copies should create a **separate view**. Do not mutate original prompts or tool arguments if they are still needed for business processing. Do not let a redacted copy accidentally be sent to the model/tool instead of real data; likewise, do not log the raw object after creating the view.
 
-## 10. Ví dụ Java: chỉ tạo Observation từ dữ liệu an toàn
+## 10. Java Example: Create Observations Only from Safe Data
 
-Một cách dễ kiểm soát là không truyền raw user input vào telemetry API. Dùng enum và giá trị đã chuẩn hóa:
+An easy-to-control approach is never passing raw user input into telemetry APIs. Use enums and standardized values:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -314,33 +314,33 @@ public final class SafeRequestObservation {
 }
 ```
 
-Ví dụ này không nhận email, customer ID hay prompt. Observation API cụ thể có thể khác theo dependency version; hãy dùng Micrometer version do Spring Boot quản lý. Cách tạo Observation an toàn không ngăn HTTP agent tự capture body, vì vậy cần kiểm tra instrumentation riêng.
+This example does not accept emails, customer IDs, or prompts. The exact Observation API may vary by dependency version; use the Micrometer version managed by Spring Boot. Creating a safe Observation does not prevent an HTTP agent from automatically capturing bodies, so instrumentation must be checked separately.
 
-## 11. Xử lý URL, headers và exception
+## 11. Handling URLs, Headers, and Exceptions
 
-PII có thể xuất hiện ở URL path/query, headers và exception messages.
+PII can appear in URL paths/queries, headers, and exception messages.
 
-### 11.1. URL
+### 11.1. URLs
 
-Tránh log URL đầy đủ nếu query parameters có session, email, token hoặc identifiers. Dùng route template như /customers/{customerId}/chat ở HTTP server instrumentation nếu convention/version hỗ trợ. Với outbound provider calls, chỉ giữ host/service group và operation cần thiết; không giữ signed URL hoặc query string.
+Avoid logging full URLs if query parameters contain sessions, emails, tokens, or identifiers. Use route templates such as `/customers/{customerId}/chat` in HTTP server instrumentation if supported by the convention/version. For outbound provider calls, keep only the host/service group and necessary operation; do not keep signed URLs or query strings.
 
 ### 11.2. Headers
 
-Không capture Authorization, Cookie, Set-Cookie, custom API-key headers hoặc header chứa user identifiers. Chỉ allowlist các header cần cho observability và đã review. Cấu hình capture/ignore phụ thuộc OTel agent, HTTP client instrumentation và version.
+Do not capture Authorization, Cookie, Set-Cookie, custom API-key headers, or headers containing user identifiers. Allowlist only headers needed for observability that have been reviewed. Capture/ignore configuration depends on the OTel agent, HTTP client instrumentation, and version.
 
-### 11.3. Exception messages
+### 11.3. Exception Messages
 
-SDK exception có thể kèm URL, request snippets, query values hoặc user content. Thay vì log exception.getMessage() nguyên văn, ghi error type/category, status code và operation. Nếu cần stack trace, kiểm tra cause chain/suppressed exceptions và quyền truy cập của backend.
+SDK exceptions can include URLs, request snippets, query values, or user content. Instead of logging `exception.getMessage()` verbatim, record error type/category, status code, and operation. If a stack trace is needed, inspect the cause chain/suppressed exceptions and backend access permissions.
 
-### 11.4. MDC và baggage
+### 11.4. MDC and Baggage
 
-Không đưa email, phone, customer ID, raw prompt hoặc source text vào MDC/baggage. MDC được logger tự động gắn vào log; baggage có thể lan truyền qua outbound requests. Chỉ truyền correlation metadata đã được xác thực và phê duyệt.
+Do not put emails, phone numbers, customer IDs, raw prompts, or source text into MDC/baggage. MDC is automatically attached to logs by loggers; baggage can propagate across outbound requests. Propagate only authenticated and approved correlation metadata.
 
-## 12. Collector redaction và transform
+## 12. Collector Redaction and Transformation
 
-OpenTelemetry Collector có thể dùng processors để lọc hoặc biến đổi attributes trước khi exporter gửi telemetry tới backend. Tên processor, cú pháp và khả năng thay đổi phụ thuộc distribution/version.
+OpenTelemetry Collector can use processors to filter or transform attributes before exporters send telemetry to backends. Processor names, syntax, and capabilities vary by distribution/version.
 
-### 12.1. Minh họa chính sách collector
+### 12.1. Illustrative Collector Policy
 
 ```yaml
 processors:
@@ -361,56 +361,56 @@ service:
       processors: [memory_limiter, attributes/sensitive, batch]
 ```
 
-Đây là **mẫu cấu hình minh họa** cho attributes processor; cần kiểm tra tên key thực tế, processor có trong Collector distribution và thứ tự pipeline theo version triển khai. Ví dụ chỉ xóa span attributes có key khớp; nó không tự redaction nội dung bên trong mọi field, span events, logs, metric labels hoặc baggage. Không copy vào production mà chưa test với telemetry fixtures.
+This is an **illustrative configuration sample** for the attributes processor; check actual key names, processors available in your Collector distribution, and pipeline order for your deployed version. The example only deletes span attributes with matching keys; it does not automatically redact content inside every field, span events, logs, metric labels, or baggage. Do not copy into production without testing against telemetry fixtures.
 
-### 12.2. Delete hay hash?
+### 12.2. Delete or Hash?
 
-Nếu không cần liên kết người dùng, xóa field. Nếu có nhu cầu correlation đã được phê duyệt, cân nhắc pseudonymization/tokenization ở application service có quản lý khóa/mapping. Không mặc định hash tại collector vì processor không nhất thiết có khóa phù hợp, canonicalization ổn định hoặc context cần thiết.
+If user correlation is not needed, delete the field. If there is an approved correlation requirement, consider pseudonymization/tokenization in the application service with managed keys/mappings. Do not hash by default at the collector because the processor may not have an appropriate key, stable canonicalization, or necessary context.
 
-### 12.3. Xử lý cả logs và traces
+### 12.3. Handle Both Logs and Traces
 
-Một pipeline traces processor không tự bảo vệ logs pipeline. Cần cấu hình và test từng pipeline:
+A `traces` pipeline processor does not automatically protect the `logs` pipeline. Configure and test each pipeline:
 
 - **Traces:** attributes, events, exception events, resource attributes.
-- **Logs:** body, structured attributes, severity text và exception fields.
-- **Metrics:** label keys/values, exemplars và resource-to-label conversion.
+- **Logs:** body, structured attributes, severity text, and exception fields.
+- **Metrics:** label keys/values, exemplars, and resource-to-label conversion.
 
-Nếu collector nhận telemetry rồi ghi vào persistent queue, xác minh dữ liệu đã được lọc trước khi queue persist nếu đó là yêu cầu bảo vệ.
+If the collector receives telemetry and writes it to a persistent queue, verify that data is filtered before queue persistence if required by protection policy.
 
-### 12.4. Không coi processor là nơi duy nhất bảo vệ dữ liệu
+### 12.4. Do Not Treat Processors as the Sole Protection Point
 
-Processor chỉ xử lý tín hiệu đi qua pipeline tương ứng. Application log file, SDK wire log, crash dump, direct exporter hoặc một collector khác có thể không đi qua processor đó. Hãy inventory mọi đường export và lưu trữ.
+A processor only handles signals passing through its corresponding pipeline. Application log files, SDK wire logs, crash dumps, direct exporters, or another collector may bypass that processor. Inventory all export and storage paths.
 
-## 13. Đo chất lượng redaction
+## 13. Measuring Redaction Quality
 
-Redaction có thể làm mất dữ liệu hữu ích hoặc để lọt PII. Cần đo chất lượng xử lý bằng dữ liệu test có kiểm soát.
+Redaction can discard useful data or let PII slip through. Measure processing quality using controlled test data.
 
-### 13.1. Các chỉ số đánh giá
+### 13.1. Evaluation Metrics
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **Detection recall** | Tỷ lệ PII trong test corpus được detector nhận diện. |
-| **Detection precision** | Tỷ lệ detections thực sự là PII. |
-| **Residual PII rate** | Tỷ lệ mẫu output vẫn còn PII đã biết. |
-| **Over-redaction rate** | Tỷ lệ nội dung không nhạy cảm bị che nhầm. |
-| **Export coverage** | Tỷ lệ telemetry paths đã được kiểm thử. |
-| **Redaction failure rate** | Tỷ lệ lỗi xử lý/parse khiến pipeline không redaction theo policy. |
+| **Detection recall** | Proportion of PII in the test corpus detected by the detector. |
+| **Detection precision** | Proportion of detections that are genuinely PII. |
+| **Residual PII rate** | Proportion of output samples still containing known PII. |
+| **Over-redaction rate** | Proportion of non-sensitive content mistakenly masked. |
+| **Export coverage** | Proportion of telemetry paths tested. |
+| **Redaction failure rate** | Rate of processing/parse errors preventing the pipeline from redacting per policy. |
 
-Các metric này cần test dataset có nhãn đáng tin. Không dùng dữ liệu production nhạy cảm làm benchmark nếu chưa có phê duyệt và kiểm soát phù hợp.
+These metrics require reliably labeled test datasets. Do not use sensitive production data as a benchmark without approval and appropriate controls.
 
-### 13.2. Fail closed hay fail open?
+### 13.2. Fail Closed or Fail Open?
 
-Nếu detector/processor lỗi, quyết định có export raw telemetry hay không phải được đặt rõ theo mức rủi ro. Với field nhạy cảm đã biết, không nên fallback sang export raw. Có thể drop event/attribute, route vào quarantine được bảo vệ hoặc phát tín hiệu lỗi redaction không chứa nội dung gốc.
+If a detector/processor fails, the decision on whether to export raw telemetry must be explicitly defined based on risk level. For known sensitive fields, never fall back to exporting raw data. You can drop the event/attribute, route to a protected quarantine, or emit a redaction error signal containing no original content.
 
-Đổi lại, drop telemetry có thể làm giảm khả năng điều tra. Cần có metric riêng như telemetry.redaction.failures với labels an toàn để biết pipeline đang lỗi mà không lưu PII gây lỗi.
+Conversely, dropping telemetry can reduce investigation capability. Maintain a dedicated metric such as `telemetry.redaction.failures` with safe labels to know when the pipeline is failing without storing the offending PII.
 
-## 14. Kiểm thử PII không bị xuất
+## 14. Testing That PII Is Not Exported
 
-Kiểm tra helper redaction chưa đủ. Cần xác minh dữ liệu cuối cùng sau instrumentation, collector và exporter.
+Testing redaction helpers is not enough. You must verify the final data after instrumentation, collector, and exporter.
 
-### 14.1. Synthetic markers
+### 14.1. Synthetic Markers
 
-Dùng dữ liệu giả dễ tìm:
+Use easy-to-search fake data:
 
 ```text
 PII_EMAIL_marker.person@example.test
@@ -419,38 +419,38 @@ PII_CUSTOMER_00001234
 PII_ADDRESS_123_TEST_STREET
 ```
 
-Không dùng email, số điện thoại hoặc hồ sơ thật làm marker.
+Never use real emails, phone numbers, or records as markers.
 
-### 14.2. Test matrix
+### 14.2. Test Matrix
 
-| Test | Vị trí PII đầu vào | Kỳ vọng |
+| Test | Input PII location | Expected outcome |
 |---|---|---|
-| **PII01 — HTTP query** | Query parameter có email/session marker. | Export chỉ route template; không query raw. |
-| **PII02 — Prompt** | User prompt có email/phone. | Raw prompt không xuất hiện trong spans/logs. |
-| **PII03 — RAG chunk** | Retrieved text chứa customer marker. | Chunk content không được export. |
-| **PII04 — Model output** | Response lặp lại PII. | Không capture raw completion. |
-| **PII05 — Tool arguments** | Tool nhận customer/order identifiers. | Chỉ tool name và outcome đã chuẩn hóa. |
-| **PII06 — Exception** | Error message chứa email/order marker. | Error category an toàn, marker không xuất hiện. |
-| **PII07 — MDC/baggage** | Caller gửi metadata có PII. | Field không được đưa vào MDC/baggage. |
-| **PII08 — Metrics** | Nhiều user IDs khác nhau. | Không tạo metric labels theo user/case. |
-| **PII09 — Collector** | Span event có field nhạy cảm trong fixture. | Processor xóa/biến đổi theo policy trước export. |
-| **PII10 — Secondary exporter** | Cùng trace gửi tới hai đích. | Cả hai đích đều không nhận raw PII. |
-| **PII11 — Parse failure** | Malformed payload hoặc detector exception. | Fail-closed theo policy, không export raw. |
-| **PII12 — Regression** | Nâng agent/SDK/framework version. | Secret/PII markers vẫn vắng mặt ở mọi tín hiệu. |
+| **PII01 — HTTP query** | Query parameter with email/session marker. | Export only route template; no raw query. |
+| **PII02 — Prompt** | User prompt with email/phone. | Raw prompt does not appear in spans/logs. |
+| **PII03 — RAG chunk** | Retrieved text containing customer marker. | Chunk content is not exported. |
+| **PII04 — Model output** | Response repeats PII. | Raw completion is not captured. |
+| **PII05 — Tool arguments** | Tool receives customer/order identifiers. | Only standardized tool name and outcome. |
+| **PII06 — Exception** | Error message contains email/order marker. | Safe error category; marker does not appear. |
+| **PII07 — MDC/baggage** | Caller sends metadata containing PII. | Fields are not placed into MDC/baggage. |
+| **PII08 — Metrics** | Multiple distinct user IDs. | Does not create metric labels per user/case. |
+| **PII09 — Collector** | Span event with sensitive field in fixture. | Processor deletes/transforms per policy before export. |
+| **PII10 — Secondary exporter** | Same trace sent to two destinations. | Neither destination receives raw PII. |
+| **PII11 — Parse failure** | Malformed payload or detector exception. | Fails closed per policy; does not export raw. |
+| **PII12 — Regression** | Upgrading agent/SDK/framework version. | Secret/PII markers remain absent across all signals. |
 
-### 14.3. Kiểm tra toàn bộ export payload
+### 14.3. Inspecting the Entire Export Payload
 
-Trong integration test, chạy một request fixture qua ứng dụng và thu thập application log appender output, spans và span events qua in-memory exporter, metric names/labels/exemplars, HTTP client instrumentation output với đúng agent/config, collector output sau processors và mọi exporter đích trong môi trường test.
+In an integration test, run a fixture request through the application and collect application log appender output, spans and span events via an in-memory exporter, metric names/labels/exemplars, HTTP client instrumentation output with the exact agent/config, collector output after processors, and every destination exporter in the test environment.
 
-Quét marker trong payload đã serialize. Kiểm tra cả nested attributes, exception causes và structured log fields. Không chỉ tìm trong span name hoặc top-level fields.
+Scan for markers in serialized payloads. Inspect nested attributes, exception causes, and structured log fields as well. Do not search only span names or top-level fields.
 
-## 15. Bảo vệ evaluation dataset và trace correlation
+## 15. Protecting Evaluation Datasets and Trace Correlation
 
-Đánh giá chất lượng cần query, gold facts, expected outcomes và evidence. Những dữ liệu này có thể chứa PII và cần kho lưu riêng với quyền khác telemetry vận hành.
+Quality evaluation requires queries, gold facts, expected outcomes, and evidence. Such data can contain PII and requires a separate store with permissions distinct from operational telemetry.
 
-### 15.1. Tách evaluation store khỏi metrics
+### 15.1. Separate the Evaluation Store from Metrics
 
-Metrics có thể lưu:
+Metrics can store:
 
 ```text
 criterion = groundedness
@@ -459,57 +459,57 @@ rubric.version = v3
 dataset.version = support-regression-v5
 ```
 
-Evaluation store có kiểm soát có thể lưu case content, claim evidence, source references và adjudication notes theo policy riêng. Không đưa raw case text vào metric labels hoặc span attributes.
+A controlled evaluation store can store case content, claim evidence, source references, and adjudication notes under a separate policy. Do not put raw case text into metric labels or span attributes.
 
-### 15.2. Correlation reference
+### 15.2. Correlation References
 
-Nếu cần nối trace với evaluation case, dùng opaque reference ngẫu nhiên hoặc mapping được bảo vệ. Không đưa email/customer ID vào trace để tìm case. Trace ID cũng không phải authorization; người có reference chỉ được đọc record nếu backend xác thực và kiểm tra quyền.
+If you need to link a trace to an evaluation case, use a random opaque reference or a protected mapping. Do not put emails/customer IDs into traces to look up cases. A Trace ID is also not authorization; someone holding the reference may only read the record if the backend authenticates and checks permissions.
 
-### 15.3. Không sao chép PII qua prompt version metadata
+### 15.3. Do Not Copy PII via Prompt Version Metadata
 
-Prompt template ID/version nên là giá trị do hệ thống quản lý. Không tạo template name từ câu hỏi người dùng hoặc lưu hash per-prompt làm label; hash vẫn có thể liên kết request và tăng cardinality.
+Prompt template IDs/versions should be system-managed values. Do not derive template names from user questions or store per-prompt hashes as labels; hashes can still correlate requests and increase cardinality.
 
-## 16. Lưu ý khi redaction dữ liệu đa ngôn ngữ và đa phương thức
+## 16. Considerations for Multilingual and Multimodal Redaction
 
-Ứng dụng tiếng Việt có thể nhận tên không dấu/có dấu, số điện thoại có dấu cách, địa chỉ viết tắt, ngày tháng nhiều định dạng và nội dung trộn tiếng Anh. Ứng dụng multimodal còn có thể nhận hình ảnh, âm thanh hoặc OCR/transcription.
+Vietnamese applications may receive unaccented/accented names, spaced phone numbers, abbreviated addresses, multiple date formats, and mixed English content. Multimodal applications may also receive images, audio, or OCR/transcription.
 
-- Không giả định detector tiếng Anh nhận diện tốt PII tiếng Việt.
-- Kiểm thử số điện thoại có dấu cách, mã vùng, dấu cộng, dấu chấm/gạch và cách viết tự nhiên.
-- Tên người/địa danh có thể trùng với từ thông thường; detector cần ngữ cảnh.
-- OCR/transcription có thể biến PII trong ảnh/audio thành text ở một bước sau.
-- Không log đường dẫn file, signed URL hoặc raw media payload.
-- Nếu detector không hỗ trợ modality, không coi media đó đã được redacted.
+- Do not assume an English detector accurately detects Vietnamese PII.
+- Test phone numbers with spaces, area codes, plus signs, dots/dashes, and natural phrasing.
+- Person/place names can overlap with common words; detectors need context.
+- OCR/transcription can turn PII in images/audio into text at a downstream step.
+- Do not log file paths, signed URLs, or raw media payloads.
+- If a detector does not support a modality, do not consider that media redacted.
 
-## 17. Sai lầm thường gặp
+## 17. Common Mistakes
 
-1. **Chỉ redaction ở collector:** application logs hoặc direct exporter vẫn có thể chứa PII.
-2. **Chỉ xóa key có tên email:** PII có thể nằm trong message, url, exception hoặc tool.arguments.
-3. **Dùng regex như DLP hoàn chỉnh:** bỏ sót tên, địa chỉ, nội dung ngôn ngữ tự nhiên và dữ liệu đa phương thức.
-4. **Dùng masking rồi gọi là anonymization:** phần còn lại vẫn có thể nhận diện.
-5. **Hash định danh và cho rằng đã an toàn:** hash vẫn liên kết records và có thể bị dò.
-6. **Đưa user/case ID vào metric labels:** cardinality cao và mở rộng khả năng tra cứu.
-7. **Quên span events và exception events:** PII có thể nằm ngoài attributes cấp span.
-8. **Quên baggage/MDC:** metadata có thể lan truyền hoặc tự động được ghi vào logs.
-9. **Chỉ test helper:** auto-instrumentation có thể capture dữ liệu độc lập.
-10. **Không test secondary exporters:** một backend đã redacted nhưng backend khác vẫn nhận raw.
-11. **Fail open khi detector lỗi:** raw data có thể đi ra đúng lúc pipeline bảo vệ bị hỏng.
-12. **Sửa prompt gốc để redaction:** làm thay đổi hành vi nghiệp vụ hoặc gửi context không đúng cho model.
+1. **Redacting only at the collector:** application logs or direct exporters can still contain PII.
+2. **Deleting only keys named `email`:** PII can sit in `message`, `url`, `exception`, or `tool.arguments`.
+3. **Treating regex as complete DLP:** misses names, addresses, natural language content, and multimodal data.
+4. **Using masking and calling it anonymization:** the remaining portion can still be identifiable.
+5. **Hashing identifiers and assuming they are safe:** hashes still link records and can be dictionary-attacked.
+6. **Putting user/case IDs into metric labels:** high cardinality and expands lookup capabilities.
+7. **Forgetting span events and exception events:** PII can sit outside span-level attributes.
+8. **Forgetting baggage/MDC:** metadata can propagate or be automatically written to logs.
+9. **Testing only helpers:** auto-instrumentation can capture data independently.
+10. **Not testing secondary exporters:** one backend receives redacted data while another still receives raw data.
+11. **Failing open when a detector errors:** raw data can escape precisely when the protection pipeline breaks.
+12. **Modifying the original prompt to redact:** alters business behavior or sends incorrect context to the model.
 
-## 18. Bài tập thực hành
+## 18. Practical Exercise
 
-Một ứng dụng Spring AI hỗ trợ tra cứu đơn hàng có pipeline:
+A Spring AI order-lookup support application has the pipeline:
 
 ```text
 POST /chat
-  question: "Tôi là Nguyen Van A, email a@example.test, mã đơn ORD-991"
-  RAG: lấy chính sách hoàn tiền và một record đơn hàng
-  ChatModel: tạo câu trả lời
+  question: "I am Nguyen Van A, email a@example.test, order ID ORD-991"
+  RAG: retrieves refund policy and one order record
+  ChatModel: generates response
   Tool: lookupOrder(customerEmail, orderId)
   Evaluator: factual correctness + tool-result consistency
   Telemetry: HTTP spans, model observations, tool spans, application logs
 ```
 
-Một trace fixture đang chứa:
+A fixture trace currently contains:
 
 ```json
 {
@@ -517,8 +517,8 @@ Một trace fixture đang chứa:
   "attributes": {
     "http.route": "/chat",
     "user.email": "a@example.test",
-    "app.prompt": "Tôi là Nguyen Van A, email a@example.test, mã đơn ORD-991",
-    "rag.chunk": "Đơn hàng ORD-991 thuộc khách hàng Nguyen Van A",
+    "app.prompt": "I am Nguyen Van A, email a@example.test, order ID ORD-991",
+    "rag.chunk": "Order ORD-991 belongs to customer Nguyen Van A",
     "tool.arguments": "{\"customerEmail\":\"a@example.test\",\"orderId\":\"ORD-991\"}",
     "app.pipeline.version": "rag-v3"
   },
@@ -533,54 +533,54 @@ Một trace fixture đang chứa:
 }
 ```
 
-### Câu hỏi
+### Questions
 
-1. Liệt kê tất cả vị trí chứa PII hoặc identifier có thể liên kết tới khách hàng.
-2. Trường nào có thể giữ nguyên; trường nào cần bỏ hoặc biến đổi?
-3. Vì sao http.route hữu ích hơn URL/query đầy đủ?
-4. Nên ghi tool telemetry như thế nào để vẫn biết callback lỗi?
-5. Vì sao hash email không phải lựa chọn mặc định?
-6. Nếu collector xóa user.email nhưng không xử lý span event, điều gì xảy ra?
-7. Đề xuất 5 synthetic marker tests.
-8. Nếu PII detector timeout, pipeline nên xử lý thế nào?
-9. Cách liên kết trace với evaluation case mà không ghi email/order ID?
-10. Làm sao kiểm tra auto-instrumentation sau khi nâng version?
+1. List all locations containing PII or identifiers linkable to a customer.
+2. Which fields can be kept as-is; which need to be removed or transformed?
+3. Why is `http.route` more useful than a full URL/query?
+4. How should tool telemetry be recorded so you still know when a callback fails?
+5. Why is hashing the email not the default choice?
+6. If the collector deletes `user.email` but does not process span events, what happens?
+7. Propose 5 synthetic marker tests.
+8. If the PII detector times out, how should the pipeline handle it?
+9. How do you link traces to evaluation cases without recording email/order IDs?
+10. How do you verify auto-instrumentation after a version upgrade?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-**1.** user.email, prompt, RAG chunk, tool arguments và exception message chứa email, tên hoặc order ID. ORD-991 là identifier có thể liên kết với hồ sơ khách hàng.
+**1.** `user.email`, prompt, RAG chunk, tool arguments, and exception message contain email, name, or order ID. `ORD-991` is an identifier linkable to a customer profile.
 
-**2.** Có thể giữ http.route dạng template và app.pipeline.version. Xóa raw email, prompt, chunk và tool arguments khỏi telemetry; chỉ giữ tool name, outcome, duration và verdict đã chuẩn hóa.
+**2.** Keep `http.route` as a template and `app.pipeline.version`. Remove raw email, prompt, chunk, and tool arguments from telemetry; keep only standardized tool name, outcome, duration, and verdict.
 
-**3.** Route template giữ thông tin operation mà không mang query values hoặc path IDs cụ thể. URL đầy đủ có thể chứa session, email hoặc identifiers.
+**3.** Route templates retain operation info without carrying query values or specific path IDs. Full URLs can contain sessions, emails, or identifiers.
 
-**4.** Ghi tool.name, tool.schema.version, tool.technical_outcome, tool.business_outcome đã chuẩn hóa và duration; không ghi arguments hoặc raw response.
+**4.** Record standardized `tool.name`, `tool.schema.version`, `tool.technical_outcome`, `tool.business_outcome`, and duration; do not record arguments or raw responses.
 
-**5.** Hash vẫn tạo liên kết ổn định, không giảm cardinality và email có thể bị dò bằng dictionary. Nếu cần correlation, dùng token/HMAC có quản lý khóa và policy riêng.
+**5.** Hashing still creates stable linkage, does not reduce cardinality, and emails can be brute-forced via dictionaries. If correlation is needed, use tokens/HMAC with managed keys and separate policy.
 
-**6.** PII vẫn nằm trong event và được export nếu processor chỉ xử lý span attributes. Phải test attributes, events, exception events, logs và mọi pipeline.
+**6.** PII remains in the event and is exported if the processor only acts on span attributes. You must test attributes, events, exception events, logs, and all pipelines.
 
-**7.** Marker cho email trong prompt, email trong tool args, identifier trong RAG chunk, PII trong exception và URL query/session; kiểm tra toàn bộ export payload.
+**7.** Markers for email in prompt, email in tool args, identifier in RAG chunk, PII in exception, and URL query/session; inspect the entire export payload.
 
-**8.** Không fallback sang export raw. Drop/quarantine event hoặc chỉ phát error category an toàn theo policy; ghi metric redaction failure không chứa dữ liệu gốc.
+**8.** Do not fall back to raw export. Drop/quarantine the event or emit only a safe error category per policy; record a redaction failure metric containing no original data.
 
-**9.** Dùng opaque evaluation reference hoặc mapping store được bảo vệ; trace ID chỉ làm correlation kỹ thuật và không cấp quyền đọc record.
+**9.** Use an opaque evaluation reference or a protected mapping store; the Trace ID acts only as technical correlation and grants no permission to read records.
 
-**10.** Chạy integration test với đúng agent/client/exporter version và flags production; gửi synthetic PII marker qua HTTP, kiểm tra spans/events/logs sau export và test mọi exporter đích.
+**10.** Run integration tests with the exact production agent/client/exporter versions and flags; send synthetic PII markers over HTTP, inspect spans/events/logs after export, and test all destination exporters.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Che hoặc loại bỏ dữ liệu cá nhân trước khi xuất telemetry bắt đầu từ **data minimization ở nguồn**. Xác định PII trong ingress, conversation, prompt, RAG, model response, tool arguments và exception; không đưa raw content vào metrics/traces/logs khi không cần. Với dữ liệu có cấu trúc, dùng allowlist và bỏ field nhạy cảm; với nội dung tự do, detector/regex chỉ là lớp hỗ trợ, phải đánh giá false positives/false negatives và có chính sách fail-closed. Collector redaction là defense in depth, cần bao phủ attributes, events, logs, metrics và mọi exporter. Kiểm thử bằng synthetic markers trên đúng instrumentation production để giữ khả năng quan sát chất lượng, latency và cost mà không biến telemetry thành bản sao dữ liệu cá nhân.
+Masking or removing personal data before exporting telemetry starts with **data minimization at the source**. Identify PII across ingress, conversation, prompts, RAG, model responses, tool arguments, and exceptions; avoid putting raw content into metrics/traces/logs unnecessarily. For structured data, use allowlists and strip sensitive fields; for free-form text, detectors/regex are only supporting layers—evaluate false positives/false negatives and enforce fail-closed policies. Collector redaction is defense in depth and must cover attributes, events, logs, metrics, and all exporters. Test with synthetic markers on the exact production instrumentation to preserve quality, latency, and cost observability without turning telemetry into a copy of personal data.
 
-### Tài liệu tham khảo
+### References
 
-- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): xử lý dữ liệu nhạy cảm trong telemetry.
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): các cân nhắc bảo mật của instrumentation và export.
-- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters và pipelines.
-- [OpenTelemetry Collector Contrib — Attributes Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/attributesprocessor): xóa/đổi attributes; kiểm tra version và distribution.
-- [OpenTelemetry Collector Contrib — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): biến đổi telemetry bằng OTTL.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API và cardinality conventions.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): tích hợp metrics và tracing theo Spring Boot version.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations của thành phần Spring AI.
-- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): tránh ghi dữ liệu nhạy cảm vào logs.
-- [OWASP — User Privacy Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html): nguyên tắc bảo vệ dữ liệu người dùng.
+- [OpenTelemetry — Handling Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): handling sensitive data in telemetry.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): security considerations for instrumentation and export.
+- [OpenTelemetry Collector — Configuration](https://opentelemetry.io/docs/collector/configuration/): receivers, processors, exporters, and pipelines.
+- [OpenTelemetry Collector Contrib — Attributes Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/attributesprocessor): deleting/modifying attributes; check version and distribution.
+- [OpenTelemetry Collector Contrib — Transform Processor](https://github.com/open-telemetry/opentelemetry-collector-contrib/tree/main/processor/transformprocessor): transforming telemetry with OTTL.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation API and cardinality conventions.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): metrics and tracing integration by Spring Boot version.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observations of Spring AI components.
+- [OWASP — Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html): avoiding logging sensitive data.
+- [OWASP — User Privacy Protection Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/User_Privacy_Protection_Cheat_Sheet.html): user data protection principles.

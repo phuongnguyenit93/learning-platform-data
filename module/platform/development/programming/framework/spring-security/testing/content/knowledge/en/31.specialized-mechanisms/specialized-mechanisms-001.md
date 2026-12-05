@@ -1,51 +1,51 @@
-# Xác thực LDAP với dữ liệu và máy chủ kiểm thử độc lập
+# LDAP Authentication with Isolated Test Data and Server
 
-Một ca kiểm thử dùng `@WithMockUser(username = "alice")` có thể nhận HTTP 200 dù máy chủ LDAP không chạy, DN người dùng cấu hình sai, password không hợp lệ hoặc ánh xạ nhóm LDAP sang authority bị lỗi. Đó không phải lỗi của `@WithMockUser`: công cụ này cố ý **giả lập Authentication** để kiểm thử các tầng phía sau. Nhưng khi mục tiêu là chứng minh **ứng dụng thật sự xác thực qua LDAP**, phải có một directory server có thể nhận LDAP bind/search và một bộ dữ liệu riêng cho kiểm thử.
+A test case using `@WithMockUser(username = "alice")` can receive HTTP 200 even if the LDAP server is not running, the user DN is misconfigured, the password is invalid, or mapping LDAP groups to authorities is broken. That is not a bug in `@WithMockUser`: the tool intentionally **mocks the Authentication** to test downstream layers. However, when the goal is to prove that **the application genuinely authenticates through LDAP**, you need a directory server capable of handling LDAP bind/search and a dedicated dataset for testing.
 
-Bài học thuộc chương **Cơ chế chuyên biệt** của module **SPRING_SECURITY_TESTING**. Module phục vụ mục tiêu kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên ứng dụng Servlet và Reactive, sử dụng MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, JWT/OAuth2/OIDC giả lập, các ca được phép và bị từ chối. Bài này đi sâu vào trường hợp chuyên biệt **LDAP authentication**, nơi yêu cầu thử không chỉ là HTTP 401/403 mà còn là **user search, bind với password, ánh xạ group membership và cô lập directory giữa các lần chạy test**.
+This lesson belongs to the **Specialized Mechanisms** chapter of the **SPRING_SECURITY_TESTING** module. The module serves the goal of verifying real-world authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive applications, using MockMvc, WebTestClient, `@WithMockUser`, SecurityContext, mocked JWT/OAuth2/OIDC, and allowed and denied cases. This lesson dives into the specialized case of **LDAP authentication**, where the test requirements go beyond HTTP 401/403 to include **user search, password bind, group membership mapping, and directory isolation across test runs**.
 
-## 1. Vì sao cần LDAP server riêng cho kiểm thử?
+## 1. Why Do We Need a Dedicated LDAP Server for Testing?
 
-LDAP (Lightweight Directory Access Protocol) cho phép ứng dụng tra cứu và xác thực thông tin trong một directory. Ứng dụng Spring Security có thể dùng LDAP để tìm DN của người dùng rồi thực hiện **bind** dưới danh tính đó; sau khi thành công, nó đọc thông tin nhóm nhằm hình thành `GrantedAuthority`.
+LDAP (Lightweight Directory Access Protocol) allows an application to look up and authenticate information in a directory. A Spring Security application can use LDAP to find a user's DN and then perform a **bind** under that identity; upon success, it reads group information to build `GrantedAuthority` instances.
 
-Nếu chỉ có mock principal, những sai sót này có thể không lộ ra:
+If you only have a mock principal, these defects can go unnoticed:
 
-- URL/port LDAP cấu hình sai; server không sẵn sàng.
-- DN gốc `dc=example,dc=test`, user search base hoặc filter `(uid={0})` sai.
-- Người dùng tồn tại nhưng nhập sai password; bind phải bị từ chối.
-- LDAP user không thuộc nhóm editors, nhưng ứng dụng vô tình cấp `ROLE_EDITORS`.
-- Người dùng được tạo ở test trước không bị xóa, khiến test người dùng không tồn tại vô tình thành công.
-- Hai test chạy song song dùng cùng một server/port/entry và ghi đè trạng thái của nhau.
+- Misconfigured LDAP URL/port; server unavailable.
+- Incorrect root DN `dc=example,dc=test`, user search base, or filter `(uid={0})`.
+- User exists, but an incorrect password is entered; bind must be rejected.
+- The LDAP user does not belong to the editors group, yet the application accidentally grants `ROLE_EDITORS`.
+- A user created in a previous test was not deleted, causing a non-existent user test to pass by accident.
+- Two tests running in parallel share the same server/port/entry and overwrite each other's state.
 
-**Nguyên tắc:** LDAP test server cần nằm trong vòng đời của test suite/context, chỉ dùng dữ liệu giả, không nối tới LDAP công ty, Active Directory thật hay endpoint production.
+**Principle:** The LDAP test server should reside within the lifecycle of the test suite/context, use only fake data, and never connect to a corporate LDAP, real Active Directory, or production endpoint.
 
-| Cấp kiểm thử | Có thực hiện LDAP bind/search? | Phù hợp kiểm tra |
+| Testing level | Performs real LDAP bind/search? | Suitable for testing |
 | --- | --- | --- |
-| `@WithMockUser` / `user(...)` trong MockMvc | **Không** | Controller, URL authorization và logic nghiệp vụ với identity giả lập |
-| Mock `AuthenticationManager` hoặc `LdapAuthenticationProvider` | **Không** có kiểm chứng directory thật | Cách web layer xử lý success/failure mà provider trả về |
-| Gọi `LdapAuthenticationProvider.authenticate(...)` với server test | **Có** | User search, password bind, nhóm và authorities |
-| MockMvc dùng `httpBasic(...)` với LDAP provider thật trong test | **Có** | HTTP filters → AuthenticationManager → LDAP → authorization → controller |
-| MockMvc form login với LDAP provider thật và session | **Có** | Login endpoint, CSRF, session persistence, authorized/denied request |
-| Kiểm thử tích hợp với hạ tầng LDAP tương đương production | **Có** | TLS, referrals, schema chuyên biệt, LDAP HA, hiệu năng, tương thích AD |
+| `@WithMockUser` / `user(...)` in MockMvc | **No** | Controllers, URL authorization, and business logic with a mocked identity |
+| Mocking `AuthenticationManager` or `LdapAuthenticationProvider` | **No** real directory verification | How the web layer handles success/failure returned by the provider |
+| Calling `LdapAuthenticationProvider.authenticate(...)` against a test server | **Yes** | User search, password bind, groups, and authorities |
+| MockMvc using `httpBasic(...)` with a real LDAP provider in test | **Yes** | HTTP filters → AuthenticationManager → LDAP → authorization → controller |
+| MockMvc form login with a real LDAP provider and session | **Yes** | Login endpoint, CSRF, session persistence, authorized/denied requests |
+| Integration testing with LDAP infrastructure equivalent to production | **Yes** | TLS, referrals, custom schemas, LDAP HA, performance, AD compatibility |
 
-**Lựa chọn phù hợp:** bắt đầu với **embedded LDAP server** cho integration test chạy offline, nhanh và có thể tái tạo. Những tính chất đặc thù của Microsoft Active Directory, OpenLDAP production, TLS hoặc nested groups cần các test tương thích riêng với máy chủ thích hợp.
+**Recommended choice:** start with an **embedded LDAP server** for fast, reproducible, offline integration tests. Specific behaviors of Microsoft Active Directory, production OpenLDAP, TLS, or nested groups require dedicated compatibility tests against the appropriate server.
 
-## 2. Luồng xác thực thật cần được nhìn thấy trong test
+## 2. The Real Authentication Flow That Must Be Observed in Tests
 
-Trong bài này, API có hai đường dẫn:
+In this lesson, the API has two routes:
 
-- `GET /api/me`: yêu cầu người dùng đã xác thực, trả về username và trạng thái có quyền editor.
-- `POST /api/documents`: yêu cầu authority `ROLE_EDITORS`, tạo một tài liệu qua `DocumentService`.
+- `GET /api/me`: requires an authenticated user, returns the username and whether the user has editor permissions.
+- `POST /api/documents`: requires the `ROLE_EDITORS` authority, creates a document via `DocumentService`.
 
-Dữ liệu thử:
+Test data:
 
-| LDAP user | DN | Password fixture | Nhóm | Quyền dự kiến |
+| LDAP user | DN | Password fixture | Group | Expected authority |
 | --- | --- | --- | --- | --- |
 | Alice | `uid=alice,ou=people,dc=example,dc=test` | `alice-test-password` | `cn=editors,ou=groups,...` | `ROLE_EDITORS` |
 | Bob | `uid=bob,ou=people,dc=example,dc=test` | `bob-test-password` | `cn=readers,ou=groups,...` | `ROLE_READERS` |
-| Charlie | Không có entry | Bất kỳ | Không | Không xác thực |
+| Charlie | No entry | Any | None | Unauthenticated |
 
-Một request Basic với Alice đi qua:
+A Basic request with Alice flows through:
 
 ```mermaid
 flowchart TD
@@ -53,22 +53,22 @@ flowchart TD
     B --> C[AuthenticationManager]
     C --> D[LdapAuthenticationProvider]
     D --> E[LDAP search uid=alice]
-    E --> F[Bind bằng DN Alice và password gửi lên]
-    F --> G{Bind thành công?}
-    G -->|Không| H[AuthenticationEntryPoint: HTTP 401]
-    G -->|Có| I[Search group membership]
+    E --> F[Bind with Alice DN and submitted password]
+    F --> G{Bind succeeded?}
+    G -->|No| H[AuthenticationEntryPoint: HTTP 401]
+    G -->|Yes| I[Search group membership]
     I --> J[Authorities ROLE_EDITORS]
     J --> K[SecurityFilterChain: hasRole EDITORS]
     K --> L[Controller -> DocumentService]
 ```
 
-Ở nhánh password sai, LDAP bind thất bại: không được phép gọi controller/service. Ở nhánh Bob, LDAP bind **thành công** nhưng thiếu `ROLE_EDITORS`: đó là lỗi **authorization 403**, không phải authentication 401. Kiểm thử phải phân biệt được hai nhánh này.
+In the wrong-password branch, LDAP bind fails: the controller/service must not be called. In Bob's branch, LDAP bind **succeeds**, but `ROLE_EDITORS` is missing: that is a **403 authorization** error, not a 401 authentication error. Tests must distinguish these two branches.
 
-## 3. Công nghệ và phụ thuộc cho bài thực hành
+## 3. Technologies and Dependencies for the Practice Exercise
 
-Ví dụ minh họa dành cho **Spring Security 6.x + Spring Boot 3.x + Java 17+**, Servlet Spring MVC, JUnit 5 và Mockito. Dùng **UnboundID LDAP SDK In-Memory Directory Server** chạy trong JVM test, không mở dịch vụ bên ngoài.
+The illustrative example targets **Spring Security 6.x + Spring Boot 3.x + Java 17+**, Servlet Spring MVC, JUnit 5, and Mockito. It uses **UnboundID LDAP SDK In-Memory Directory Server** running inside the test JVM without opening external services.
 
-Ví dụ Gradle:
+Gradle example:
 
 ```groovy
 dependencies {
@@ -82,21 +82,21 @@ dependencies {
 }
 ```
 
-Nếu dự án sử dụng Spring Boot BOM để quản lý dependency versions, nên để BOM quyết định những phiên bản được quản lý; với thư viện không được BOM quản lý trong phiên bản dự án, cần khai báo version tương thích trong build thực tế.
+If the project uses the Spring Boot BOM to manage dependency versions, let the BOM decide the managed versions; for libraries not managed by the BOM in your project's version, declare compatible versions in the actual build.
 
-**Phân vai:**
+**Roles:**
 
-- `spring-security-ldap` cung cấp các thành phần tích hợp LDAP authentication/authorities cho Spring Security.
-- `unboundid-ldapsdk` cung cấp một directory server nhúng cho fixture test.
-- `spring-security-test` hỗ trợ MockMvc `httpBasic()`, `csrf()`, `@WithMockUser` và các security request builders.
-- `spring-boot-starter-test` cung cấp JUnit/Mockito/MockMvc và test context.
-- Dữ liệu LDAP và password đều **giả**; không cần bất kỳ tài khoản/secret production nào.
+- `spring-security-ldap` provides LDAP authentication/authorities integration components for Spring Security.
+- `unboundid-ldapsdk` provides an embedded directory server for test fixtures.
+- `spring-security-test` supports MockMvc `httpBasic()`, `csrf()`, `@WithMockUser`, and security request builders.
+- `spring-boot-starter-test` provides JUnit/Mockito/MockMvc and the test context.
+- LDAP data and passwords are all **fake**; no production accounts or secrets are needed.
 
-Không chạy server nhúng cho production; không vô tình xuất bản port LDAP ra mọi network interface.
+Never run an embedded server in production; never accidentally expose the LDAP port on all network interfaces.
 
-## 4. Cấu trúc dữ liệu LDAP fixture (LDIF)
+## 4. LDAP Fixture Data Structure (LDIF)
 
-LDAP dùng **Distinguished Name (DN)** để định vị entry. Ví dụ base DN là `dc=example,dc=test`, với hai Organizational Unit: `ou=people` và `ou=groups`.
+LDAP uses a **Distinguished Name (DN)** to locate entries. For example, the base DN is `dc=example,dc=test`, with two Organizational Units: `ou=people` and `ou=groups`.
 
 ```ldif
 dn: dc=example,dc=test
@@ -143,18 +143,18 @@ cn: readers
 uniqueMember: uid=bob,ou=people,dc=example,dc=test
 ```
 
-**Quan hệ chính:**
+**Key relationships:**
 
-- Người dùng được tìm trong `ou=people` bằng filter như `(uid={0})`.
-- Nhóm nằm trong `ou=groups`, objectClass `groupOfUniqueNames` dùng attribute `uniqueMember` trỏ đến **DN đầy đủ** của người dùng.
-- Nếu `DefaultLdapAuthoritiesPopulator` lấy vai trò từ `cn`, viết hoa và thêm prefix `ROLE_`, nhóm `editors` trở thành `ROLE_EDITORS` (không phải `ROLE_EDITOR`).
-- Người dùng Alice có thể **bind thành công** nhưng vẫn không có `ROLE_READERS`, vì chỉ thuộc editors.
+- Users are searched under `ou=people` with a filter such as `(uid={0})`.
+- Groups live under `ou=groups`, where objectClass `groupOfUniqueNames` uses the `uniqueMember` attribute pointing to the user's **full DN**.
+- If `DefaultLdapAuthoritiesPopulator` extracts roles from `cn`, converts to uppercase, and prepends `ROLE_`, the `editors` group becomes `ROLE_EDITORS` (not `ROLE_EDITOR`).
+- User Alice can **bind successfully** and still lack `ROLE_READERS`, because she only belongs to editors.
 
-LDIF này dùng dữ liệu minh họa dễ đọc. Password plaintext chỉ nên xuất hiện trong **fixture test cô lập**; production cần tuân thủ cơ chế lưu trữ/xác minh password và chính sách directory thực.
+This LDIF uses readable illustrative data. Plaintext passwords should only appear in **isolated test fixtures**; production must adhere to real password storage/verification mechanisms and directory policies.
 
-## 5. Khởi tạo UnboundID LDAP server nhúng và cổng ngẫu nhiên
+## 5. Initializing the Embedded UnboundID LDAP Server and Random Port
 
-Để làm bài học tự chứa, có thể tạo các entry trực tiếp bằng Java thay vì phải lưu một tệp `.ldif` thật trong project. Cách này còn giúp fixture được khởi tạo trong mỗi application context test một cách rõ ràng.
+To keep the lesson self-contained, entries can be created directly in Java instead of storing a physical `.ldif` file in the project. This approach also ensures the fixture is clearly initialized inside each test application context.
 
 ```java
 import java.net.InetAddress;
@@ -236,31 +236,31 @@ final class TestLdapDirectory implements AutoCloseable {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `InMemoryDirectoryServerConfig` giới hạn dữ liệu dưới base DN thử nghiệm.
-2. `InetAddress.getByName("127.0.0.1")` giới hạn listener vào IPv4 loopback, đồng nhất với URL từ `ldapUrl()`; port `0` yêu cầu OS cấp **cổng rảnh**. Cách chỉ rõ IPv4 tránh việc một máy tự chọn IPv6 `::1` nhưng URL test lại kết nối `127.0.0.1`.
-3. `addAdditionalBindCredentials` tạo một tài khoản quản trị fixture cho thao tác search. Đây chỉ là credential nội bộ của test, **không phải user Alice/Bob**.
-4. User và nhóm được tạo dưới DN tương ứng; không phụ thuộc database hoặc directory bên ngoài.
-5. `close()` dừng listener để giải phóng tài nguyên sau test context.
+1. `InMemoryDirectoryServerConfig` scopes data under the test base DN.
+2. `InetAddress.getByName("127.0.0.1")` restricts the listener to IPv4 loopback, consistent with the URL from `ldapUrl()`; port `0` asks the OS to assign an **ephemeral port**. Explicitly specifying IPv4 avoids cases where a host picks IPv6 `::1` while the test URL connects to `127.0.0.1`.
+3. `addAdditionalBindCredentials` creates a fixture admin account for search operations. This is only an internal test credential, **not user Alice/Bob**.
+4. Users and groups are created under their corresponding DNs; there is no dependency on an external database or directory.
+5. `close()` stops the listener to release resources after the test context closes.
 
-Các LDAP SDK có quy tắc schema riêng; khi fixture nhập thất bại do vi phạm objectClass/attribute, **nên sửa LDIF/Entry hợp lệ** thay vì luôn tắt kiểm tra schema để test xanh giả.
+LDAP SDKs have their own schema rules; when fixture loading fails due to an objectClass/attribute violation, **fix the LDIF/Entry to be valid** instead of disabling schema checks and getting false-positive green tests.
 
-### Vì sao không dùng cổng LDAP cố định?
+### Why Not Use a Fixed LDAP Port?
 
-Nếu hai tiến trình CI cùng dùng `localhost:8389`, một tiến trình có thể bind thất bại hoặc tệ hơn nối nhầm server do tiến trình kia mở. Với port do OS cấp ngẫu nhiên, test đọc `server.getListenPort()` **sau khi server đã khởi động** rồi cung cấp địa chỉ đó cho Spring Security. Điều này phù hợp hơn khi chạy nhiều test độc lập hoặc song song.
+If two CI processes both use `localhost:8389`, one process might fail to bind or, worse, accidentally connect to the server started by the other process. With a random OS-assigned port, the test reads `server.getListenPort()` **after the server has started** and passes that address to Spring Security. This is far safer when running multiple tests independently or in parallel.
 
-**Cảnh báo:** Cổng ngẫu nhiên không tự tạo isolation về dữ liệu nếu nhiều test cố tình chia sẻ **cùng một server bean**. Khi các test cần thêm/xóa LDAP entry, phải có fixture độc lập, ID riêng và cleanup tương ứng.
+**Warning:** A random port does not automatically provide data isolation if multiple tests intentionally share **the same server bean**. When tests need to add or remove LDAP entries, they must have independent fixtures, unique IDs, and corresponding cleanup.
 
-## 6. Nối Spring Security LDAP tới server kiểm thử
+## 6. Wiring Spring Security LDAP to the Test Server
 
-Chúng ta chọn mô hình **bind authentication**:
+We choose the **bind authentication** model:
 
-- Dùng một LDAP context source có quyền search để tìm người dùng.
-- Dùng `FilterBasedLdapUserSearch` với `(uid={0})` để tìm đúng DN.
-- `BindAuthenticator` thử bind như người dùng với password được cung cấp.
-- `DefaultLdapAuthoritiesPopulator` tìm nhóm có `uniqueMember` bằng DN của user và đưa `cn` thành authority.
-- `LdapAuthenticationProvider` kết hợp các bước, cung cấp `Authentication` đã xác thực.
+- Use an LDAP context source with search permissions to locate the user.
+- Use `FilterBasedLdapUserSearch` with `(uid={0})` to find the exact DN.
+- `BindAuthenticator` attempts to bind as the user with the provided password.
+- `DefaultLdapAuthoritiesPopulator` searches for groups whose `uniqueMember` equals the user's DN and maps `cn` to an authority.
+- `LdapAuthenticationProvider` combines these steps and returns an authenticated `Authentication`.
 
 Test configuration:
 
@@ -316,24 +316,24 @@ class EmbeddedLdapTestConfiguration {
 }
 ```
 
-Cấu hình `FilterBasedLdapUserSearch` có tham số thay thế `{0}` được framework xử lý theo cơ chế tìm LDAP; **không** nên tự nối trực tiếp chuỗi user input thành một LDAP filter vì có nguy cơ LDAP injection.
+In `FilterBasedLdapUserSearch`, the `{0}` substitution parameter is handled by the framework's LDAP search mechanism; **never** concatenate raw user input directly into an LDAP filter string due to LDAP injection risks.
 
-**Phân biệt DN đầy đủ và đường dẫn tương đối:** URL context source đã gắn base DN `dc=example,dc=test`. Vì vậy search base là `ou=people` và `ou=groups`, không cần lặp lại toàn bộ DN. Việc cấu hình base hai lần có thể làm tìm user thất bại dù fixture đúng.
+**Distinguish full DN from relative path:** The context source URL already includes the base DN `dc=example,dc=test`. Therefore the search bases are `ou=people` and `ou=groups`, without repeating the full DN. Specifying the base twice can cause user lookup to fail even when the fixture is correct.
 
-### Bind authentication khác password comparison
+### Bind Authentication vs. Password Comparison
 
-`BindAuthenticator` yêu cầu directory kiểm tra password qua một lần bind dưới DN của user. Nó **không đồng nghĩa** với việc tải `userPassword` từ LDAP rồi gọi `PasswordEncoder.matches` cục bộ. Spring Security còn có cách kiểm tra password qua LDAP password comparison, nhưng cơ chế đó có yêu cầu cấu hình và quyền truy cập khác.
+`BindAuthenticator` asks the directory to verify the password via a bind operation under the user's DN. It is **not the same** as loading `userPassword` from LDAP and calling `PasswordEncoder.matches` locally. Spring Security also supports password verification via LDAP password comparison, but that mechanism has different configuration and access permission requirements.
 
-Khi mục tiêu là xác minh credential thật được chấp nhận bởi LDAP server, test phải để `LdapAuthenticationProvider` gọi server. Không mock provider trả `Authentication` thành công nếu đang kiểm tra hành vi bind.
+When the goal is to verify that real credentials are accepted by the LDAP server, the test must let `LdapAuthenticationProvider` call the server. Do not mock the provider to return a successful `Authentication` if you are testing bind behavior.
 
-## 7. SecurityFilterChain cho HTTP Basic và form login
+## 7. SecurityFilterChain for HTTP Basic and Form Login
 
-Ví dụ cấu hình dưới dùng cùng LDAP provider cho hai lối vào:
+The example configuration below uses the same LDAP provider for two entry points:
 
-1. `Authorization: Basic ...` để thử xác thực mỗi request bằng `httpBasic()`.
-2. `POST /login` với form username/password và session để thử login persistence.
+1. `Authorization: Basic ...` to test per-request authentication with `httpBasic()`.
+2. `POST /login` with form username/password and session to test login persistence.
 
-Để kết quả dễ xác minh, test cấu hình form login success thành `204 No Content`, failure thành `401`; mọi endpoint API chưa xác thực nhận `401`, không redirect. Đây là **contract của cấu hình kiểm thử**, không phải trạng thái mặc định duy nhất của mọi ứng dụng Spring Security.
+To make results easy to verify, the test configures form login success to return `204 No Content` and failure to return `401`; all unauthenticated API endpoints receive `401` instead of redirecting. This is the **contract of the test configuration**, not the sole default behavior of every Spring Security application.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -373,24 +373,24 @@ class LdapHttpSecurity {
             .exceptionHandling(exception -> exception
                 .authenticationEntryPoint(
                     new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
-            // Không tắt CSRF: POST /login và /api/documents
-            // đều phải gửi token CSRF hợp lệ trong ví dụ.
+            // Do not disable CSRF: both POST /login and /api/documents
+            // must send a valid CSRF token in this example.
             .build();
     }
 }
 ```
 
-`hasRole("EDITORS")` tương ứng `ROLE_EDITORS`, đúng với mapping từ nhóm `cn=editors`. Nếu bạn kiểm tra `ROLE_EDITOR` số ít, bài test Alice bị 403 dù LDAP bind và group search đều đúng.
+`hasRole("EDITORS")` corresponds to `ROLE_EDITORS`, matching the mapping from group `cn=editors`. If you check singular `ROLE_EDITOR`, Alice's test will fail with 403 even though LDAP bind and group search both succeeded.
 
-### Phải chú ý lựa chọn AuthenticationProvider
+### Pay Attention to AuthenticationProvider Selection
 
-Nếu application context đăng ký thêm những provider khác (in-memory, JDBC, custom), một test có thể nhận `200` từ **provider khác** thay vì LDAP. Để chứng minh integration với LDAP, test environment nên có configuration xác thực rõ ràng, có dấu hiệu nhận biết kết quả group/entry từ directory, và ca password sai phải thất bại.
+If the application context registers additional providers (in-memory, JDBC, custom), a test might receive `200` from **another provider** instead of LDAP. To prove LDAP integration, the test environment should have an explicit authentication configuration, observable evidence of group/entry results from the directory, and a wrong-password case that fails.
 
-Trong dự án có nhiều `SecurityFilterChain`, kiểm tra đường dẫn `/login`, `/api/me` và `/api/documents` thuộc chain đúng. Nếu một chain khác bắt request trước, kết quả 401/403 sẽ không chứng minh thành phần LDAP đang được dùng.
+In projects with multiple `SecurityFilterChain` beans, verify that `/login`, `/api/me`, and `/api/documents` are matched by the right chain. If another chain intercepts the request first, 401/403 responses will not prove the LDAP component is being used.
 
-## 8. Controller và collaborator cho MockMvc
+## 8. Controller and Collaborator for MockMvc
 
-Không trả password, access token hoặc toàn bộ LDAP attributes cho client. Endpoint demo chỉ trả tên principal và cờ quyền editor:
+Do not return passwords, access tokens, or raw LDAP attributes to the client. The demo endpoint only returns the principal name and an editor permission flag:
 
 ```java
 import java.util.Map;
@@ -437,13 +437,13 @@ class LdapDemoController {
 }
 ```
 
-Với Alice, expected `username=alice` và `editor=true`. Với Bob, `username=bob` và `editor=false`.
+For Alice, expected `username=alice` and `editor=true`. For Bob, `username=bob` and `editor=false`.
 
-**Quan trọng:** controller đang được bảo vệ ở HTTP layer. Nếu request bị chặn tại security filter, `DocumentService` không được gọi. Nếu có thêm `@PreAuthorize` trong service, cần test riêng cho method security, vì controller có thể đã gọi proxy service trước khi interceptor từ chối phần thân.
+**Important:** the controller is protected at the HTTP layer. If a request is blocked at the security filter, `DocumentService` is not invoked. If `@PreAuthorize` is also placed on the service, separate tests for method security are needed, because the controller could invoke the service proxy before the interceptor rejects the method body.
 
-## 9. Kiểm thử LDAP thật qua MockMvc HTTP Basic
+## 9. Testing Real LDAP via MockMvc HTTP Basic
 
-Dưới đây là một lớp integration test mẫu. Để không vô tình nạp cấu hình LDAP production khi test, có thể tạo **Spring Boot configuration tối thiểu** chỉ import security config và controller đã trình bày:
+Below is a sample integration test class. To avoid accidentally loading production LDAP configuration during testing, you can create a **minimal Spring Boot configuration** that only imports the security config and controller shown above:
 
 ```java
 import org.springframework.boot.SpringBootConfiguration;
@@ -457,7 +457,7 @@ class LdapDemoTestApplication {
 }
 ```
 
-`EmbeddedLdapTestConfiguration` được import riêng vào lớp test để cấp server LDAP nhúng và provider. Mẫu dưới dùng `@MockitoBean` của Spring Framework **6.2+** (tương ứng Spring Boot **3.4+**); nếu dự án dùng bản cũ hơn, hãy thay annotation mock-bean theo phiên bản đang sử dụng.
+`EmbeddedLdapTestConfiguration` is imported specifically into the test class to provide the embedded LDAP server and provider. The sample below uses `@MockitoBean` from Spring Framework **6.2+** (corresponding to Spring Boot **3.4+**); if your project uses an older version, replace the mock-bean annotation according to your version.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -541,17 +541,17 @@ class LdapAuthenticationIntegrationTest {
 }
 ```
 
-Các phương thức nằm cùng lớp test để sử dụng lại `mvc` và `documents`. Khi không có interaction nào tới `DocumentService` ở các GET/401 test, `verifyNoInteractions` là một kiểm tra bổ sung; đối với GET `/api/me`, điều quan trọng hơn là **giá trị principal và quyền ánh xạ từ LDAP**.
+These methods reside in the same test class to reuse `mvc` and `documents`. While there should be no interactions with `DocumentService` in the GET/401 tests, `verifyNoInteractions` is an additional check; for GET `/api/me`, what matters most is **the principal value and authorities mapped from LDAP**.
 
-### Vì sao `httpBasic()` phù hợp cho test này?
+### Why Does `httpBasic()` Fit This Test?
 
-`httpBasic("alice", "...")` thêm header HTTP Basic vào request. Nó **không** tạo sẵn `Authentication` như `@WithMockUser`. Với security filter chain và LDAP provider thật, username/password được chuyển đến `AuthenticationManager` và LDAP bind/search để xác thực. Đây là khác biệt trọng yếu so với `.with(user("alice"))`.
+`httpBasic("alice", "...")` adds an HTTP Basic header to the request. It does **not** pre-populate an `Authentication` like `@WithMockUser`. With the real security filter chain and LDAP provider, the username/password are passed to `AuthenticationManager` and LDAP bind/search for authentication. This is the crucial difference compared to `.with(user("alice"))`.
 
-**Giới hạn:** HTTP Basic không kiểm tra hành vi form login/session; nó chỉ chứng minh cơ chế authentication thông qua HTTP Basic đang sử dụng provider được cấu hình.
+**Limitation:** HTTP Basic does not test form login/session behavior; it only proves authentication via HTTP Basic is using the configured provider.
 
-## 10. Kiểm tra đúng 403 và 201: không nhầm xác thực với phân quyền
+## 10. Verifying 403 vs. 201: Do Not Confuse Authentication with Authorization
 
-Thêm các test vào `LdapAuthenticationIntegrationTest` để kiểm tra `POST /api/documents`, với CSRF token hợp lệ để không bị chặn bởi CSRF trước khi xét authority.
+Add tests to `LdapAuthenticationIntegrationTest` to check `POST /api/documents`, including a valid CSRF token so the request is not blocked by CSRF before authorities are evaluated.
 
 ```java
 @Test
@@ -597,17 +597,17 @@ void wrongPasswordMustNeverCallDocumentService() throws Exception {
 }
 ```
 
-Các ca này xác minh hai trục riêng:
+These cases verify two distinct axes:
 
-- **Authentication 401:** wrong password → LDAP bind thất bại, service không được gọi.
-- **Authorization 403:** Bob bind thành công nhưng chỉ có `ROLE_READERS`, thiếu `ROLE_EDITORS` → service không được gọi.
-- **Happy path 201:** Alice bind thành công, LDAP group mapping đúng, service gọi một lần với owner `alice`.
+- **Authentication 401:** wrong password → LDAP bind fails, service is not called.
+- **Authorization 403:** Bob binds successfully but only has `ROLE_READERS` and lacks `ROLE_EDITORS` → service is not called.
+- **Happy path 201:** Alice binds successfully, LDAP group mapping is correct, service is called once with owner `alice`.
 
-**Không bỏ `csrf()` trong test Bob thiếu quyền.** Với CSRF đang bật, POST không có token cũng nhận 403, nhưng đó là **403 do CSRF**, không chứng minh LDAP group mapping hay rule editor.
+**Do not omit `csrf()` in the test where Bob lacks permission.** With CSRF enabled, a POST without a token also gets 403, but that is a **403 due to CSRF**, which does not prove LDAP group mapping or the editor rule.
 
-## 11. Kiểm tra thất bại CSRF như một ca độc lập
+## 11. Testing CSRF Failure as an Independent Case
 
-Một người dùng có password hợp lệ và đủ `ROLE_EDITORS` vẫn có thể bị chặn vì không có CSRF token. Hãy chứng minh bằng test riêng:
+A user with a valid password and `ROLE_EDITORS` can still be blocked for lacking a CSRF token. Prove this with a separate test:
 
 ```java
 @Test
@@ -622,15 +622,15 @@ void validEditorWithoutCsrfGets403() throws Exception {
 }
 ```
 
-Trong ứng dụng có CSRF filter ở trước bước authentication, request này có thể bị chặn **trước cả LDAP bind**. Vì vậy không nên dùng test thiếu CSRF như bằng chứng LDAP password đúng.
+In an application where the CSRF filter runs before authentication, this request may be rejected **even before LDAP bind**. Therefore, you should not use a missing-CSRF test as evidence that the LDAP password is valid.
 
-Muốn kiểm tra **login endpoint** với CSRF bật, luôn gửi `.with(csrf())` trong test success/failure của `POST /login`. Một login thiếu CSRF trả 403 không chứng minh user/password sai.
+When testing the **login endpoint** with CSRF enabled, always send `.with(csrf())` in both success and failure tests of `POST /login`. A login missing CSRF that returns 403 does not prove the username/password is wrong.
 
-## 12. Form login với LDAP và phiên độc lập
+## 12. Form Login with LDAP and Isolated Sessions
 
-HTTP Basic gửi credential trong từng request. Để kiểm tra form login cùng `HttpSession`, hãy gửi request vào `POST /login`, giữ session trả về rồi gửi request khác **không có `httpBasic()` hoặc `user()`**. Như vậy test mới chứng minh authentication được lưu và khôi phục theo cơ chế session.
+HTTP Basic sends credentials on every request. To test form login together with `HttpSession`, send a request to `POST /login`, capture the returned session, and then send subsequent requests **without `httpBasic()` or `user()`**. That way the test proves authentication is stored and restored by the session mechanism.
 
-Ví dụ helper trong lớp `LdapAuthenticationIntegrationTest`:
+Helper example inside `LdapAuthenticationIntegrationTest`:
 
 ```java
 import org.springframework.mock.web.MockHttpSession;
@@ -660,7 +660,7 @@ void aliceFormLoginCanUseSessionOnNextRequest() throws Exception {
     MockHttpSession aliceSession =
         login("alice", "alice-test-password");
 
-    // Không cung cấp lại username/password ở request thứ hai.
+    // Do not provide username/password again in the second request.
     mvc.perform(get("/api/me").session(aliceSession))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.username").value("alice"))
@@ -677,9 +677,9 @@ void wrongPasswordFormLoginGets401() throws Exception {
 }
 ```
 
-Vì `SecurityFilterChain` mẫu cấu hình success handler trả `204` và failure handler trả `401`, các assertions trên có contract rõ. Với form login mặc định của Spring Security, **success thường redirect** và **failure thường redirect**, nên các status sẽ khác.
+Because the sample `SecurityFilterChain` configures the success handler to return `204` and the failure handler to return `401`, the assertions above have a clear contract. With Spring Security's default form login, **success usually redirects** and **failure usually redirects**, so the status codes will differ.
 
-### Kiểm tra Alice/Bob với session riêng
+### Testing Alice/Bob with Separate Sessions
 
 ```java
 @Test
@@ -697,28 +697,28 @@ void twoSessionsHoldDifferentLdapPrincipals() throws Exception {
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.username").value("bob"));
 
-    // Gọi lại Alice sau Bob: không được bị đổi danh tính.
+    // Call Alice again after Bob: identity must not be swapped.
     mvc.perform(get("/api/me").session(aliceSession))
         .andExpect(status().isOk())
         .andExpect(jsonPath("$.username").value("alice"));
 }
 ```
 
-Chỉ dùng chung session **khi chủ đích là kiểm tra session persistence**. Không khai báo static `MockHttpSession` cho toàn bộ suite, vì một lần logout hoặc một request dưới danh tính khác có thể làm test kế tiếp phụ thuộc thứ tự chạy.
+Only share a session **when intentionally testing session persistence**. Do not declare a static `MockHttpSession` across the entire suite, because a logout or a request under another identity can make subsequent tests depend on execution order.
 
-## 13. Server độc lập không đồng nghĩa dữ liệu tự reset giữa mọi test
+## 13. An Isolated Server Does Not Automatically Reset Data Between Every Test
 
-Spring Test thường cache `ApplicationContext` để tăng tốc. Do đó bean `TestLdapDirectory` được tạo **theo application context**, không nhất thiết được khởi tạo lại cho từng `@Test`. Điều này có thể hoàn toàn phù hợp nếu các test chỉ **đọc** bộ fixture cố định Alice/Bob.
+Spring Test commonly caches the `ApplicationContext` for speed. Consequently, the `TestLdapDirectory` bean is created **per application context**, not necessarily re-initialized for each `@Test`. This is completely appropriate if tests only **read** the immutable Alice/Bob fixture.
 
-Nếu test có thao tác tạo/xóa user hoặc sửa group membership, phải áp dụng một trong các chiến lược:
+If tests create/delete users or modify group membership, you must apply one of these strategies:
 
-| Chiến lược | Khi phù hợp | Điều cần xác minh |
+| Strategy | When appropriate | What to verify |
 | --- | --- | --- |
-| Fixture LDIF/Entry bất biến cho cả context | Nhiều ca read/authentication | Không test nào sửa directory |
-| Tạo user với UID duy nhất cho mỗi test | Test bổ sung user, đổi mật khẩu | Xóa đúng DN sau test, không va chạm UID |
-| Reset/snapshot server trước mỗi test | Test cần sửa nhiều entry | Data và index được khôi phục đúng, không chạy song song trên cùng server |
-| Một server/context riêng cho nhóm test | Isolation cao, ít test | Không tái sử dụng fixture mutable ngoài dự kiến |
-| Container OpenLDAP/AD test riêng | Cần features không được embedded server mô phỏng | Tách port, schema, volume, credentials |
+| Immutable LDIF/Entry fixture for the whole context | Many read/authentication cases | No test mutates the directory |
+| Create a user with a unique UID per test | Tests adding users, changing passwords | Delete the exact DN after the test, no UID collisions |
+| Reset/snapshot server before each test | Tests needing to modify many entries | Data and indexes are properly restored; do not run concurrently on the same server |
+| A separate server/context for a test group | High isolation, few tests | Mutable fixtures are not unexpectedly reused |
+| Dedicated OpenLDAP/AD test container | Need features not simulated by the embedded server | Isolate ports, schemas, volumes, credentials |
 
 **Anti-pattern:**
 
@@ -727,33 +727,33 @@ Nếu test có thao tác tạo/xóa user hoặc sửa group membership, phải �
 void testA_createsCharlieInLdap() { /* add uid=charlie */ }
 
 @Test
-void testB_assertsCharlieDoesNotExist() { /* phụ thuộc testA */ }
+void testB_assertsCharlieDoesNotExist() { /* depends on testA */ }
 ```
 
-Một test “user không tồn tại phải bị 401” chỉ đáng tin nếu fixture bảo đảm user đó không có entry **ngay tại thời điểm test bắt đầu**. Nếu dữ liệu có thể thay đổi, hãy tạo identity mới với UID ngẫu nhiên/định danh sở hữu bởi test và cleanup có kiểm soát.
+A test asserting "a non-existent user must receive 401" is only trustworthy if the fixture guarantees that the user has no entry **at the moment the test starts**. If data can change, create a new identity with a random/test-owned UID and perform controlled cleanup.
 
-Không dùng `@DirtiesContext` ở mọi method như cách dọn directory mặc định; việc khởi tạo lại context rất tốn thời gian. Chỉ dùng khi không thể hoàn nguyên trạng thái một cách đáng tin. Dọn chính xác LDAP entry, session và token fixture thường tốt hơn.
+Do not put `@DirtiesContext` on every method as a default directory cleanup; rebuilding the context is very expensive. Use it only when state cannot be reliably reverted. Cleaning up the exact LDAP entry, session, and token fixture is usually better.
 
-## 14. Tránh kết nối nhầm LDAP production hoặc server của test khác
+## 14. Avoiding Accidental Connections to Production LDAP or Another Test's Server
 
-Một bài kiểm thử LDAP có thể **gây tác động tới hệ thống ngoài ý muốn** nếu URL hoặc credentials bị lấy từ cấu hình production.
+An LDAP test can **impact unintended systems** if URLs or credentials are picked up from production configuration.
 
-Các biện pháp quan trọng:
+Key safeguards:
 
-1. Server được bind vào địa chỉ loopback, port do OS cấp, không được expose trên public interface.
-2. `DefaultSpringSecurityContextSource` lấy URL trực tiếp từ **fixture bean test**, không từ biến môi trường production nếu test dự kiến offline.
-3. DN, username và password chỉ dùng namespace giả như `dc=example,dc=test`.
-4. Không tải LDIF do người dùng thật cung cấp; dữ liệu cá nhân hoặc credential production không có chỗ trong bộ fixture.
-5. Thêm test canary: không khởi động fixture (trong nhánh thử nghiệm) thì LDAP authentication phải thất bại, thay vì tự kết nối sang directory khác.
-6. Không ghi giá trị password, bind credentials hoặc thông tin nhạy cảm vào log test.
-7. Khi chạy parallel, mỗi server có cổng riêng và không chia sẻ dữ liệu mutable.
-8. Có timeout kết nối/đọc LDAP trong cấu hình phù hợp để test fail nhanh, tránh treo CI khi server không khởi động.
+1. Bind the server to the loopback address with an OS-assigned port, never exposed on a public interface.
+2. `DefaultSpringSecurityContextSource` gets its URL directly from the **test fixture bean**, not from production environment variables when tests are meant to be offline.
+3. DNs, usernames, and passwords use only fake namespaces such as `dc=example,dc=test`.
+4. Never load LDIFs supplied by real users; personal data or production credentials have no place in test fixtures.
+5. Add a canary test: if the fixture is not started (in an experimental branch), LDAP authentication must fail rather than falling back to another directory.
+6. Never print passwords, bind credentials, or sensitive data to test logs.
+7. When running in parallel, each server has its own port and shares no mutable data.
+8. Configure appropriate LDAP connection/read timeouts so tests fail fast instead of hanging CI if the server fails to start.
 
-Không dùng embedded LDAP server để khẳng định chính sách TLS, certificate validation, failover và Active Directory group membership của production đã đúng. Các đặc tính đó cần môi trường integration chuyên biệt.
+Do not use an embedded LDAP server to claim that production TLS policies, certificate validation, failover, and Active Directory group membership are correct. Those characteristics require a dedicated integration environment.
 
-## 15. MockUser không đủ để chứng minh LDAP bind
+## 15. MockUser Is Not Enough to Prove LDAP Bind
 
-Một ca sau có thể nhận 200 **mà không hề gọi LDAP**:
+The following test can receive 200 **without ever calling LDAP**:
 
 ```java
 import org.springframework.security.test.context.support.WithMockUser;
@@ -768,15 +768,15 @@ void mockUserOnlyTestsControllerAndAuthorization() throws Exception {
 }
 ```
 
-Ca này vẫn hữu ích để kiểm tra controller và Spring Security sau khi đã có một `Authentication`. Nhưng nó **không chứng minh**:
+This test is still useful for checking the controller and Spring Security once an `Authentication` already exists. However, it **does not prove**:
 
-- Alice tồn tại trong LDAP.
-- Alice bind được với `alice-test-password`.
-- Dữ liệu nhóm `cn=editors` được LDAP trả về và ánh xạ đúng.
-- LDAP server đã được khởi động và kết nối đúng URL.
-- Credential sai bị từ chối.
+- Alice exists in LDAP.
+- Alice can bind with `alice-test-password`.
+- The `cn=editors` group data is returned by LDAP and mapped properly.
+- The LDAP server was started and connected at the right URL.
+- Invalid credentials are rejected.
 
-Ngược lại:
+By contrast:
 
 ```java
 mvc.perform(get("/api/me")
@@ -784,11 +784,11 @@ mvc.perform(get("/api/me")
     .andExpect(status().isUnauthorized());
 ```
 
-Khi filter chain dùng LDAP provider thật, ca thứ hai mới đi qua luồng password authentication. Đừng dùng `.with(user("alice"))` để kiểm thử password hoặc group mapping.
+When the filter chain uses the real LDAP provider, this second case goes through the password authentication flow. Do not use `.with(user("alice"))` to test passwords or group mapping.
 
-## 16. Kiểm thử LDAP provider trực tiếp khi cần phân tích lỗi sâu
+## 16. Testing the LDAP Provider Directly for Deep Error Diagnostics
 
-Nếu một test MockMvc trả 401 nhưng khó xác định nguyên nhân, kiểm thử trực tiếp `LdapAuthenticationProvider` giúp cô lập user search và bind khỏi tầng HTTP:
+If a MockMvc test returns 401 and the root cause is hard to pinpoint, testing `LdapAuthenticationProvider` directly isolates user search and bind from the HTTP layer:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -826,47 +826,47 @@ class LdapProviderAssertions {
 }
 ```
 
-Đây là **mẫu các phương thức assertion**; khi chạy trong dự án, đặt chúng vào một Spring Test class có import `EmbeddedLdapTestConfiguration` (ví dụ cùng lớp `LdapAuthenticationIntegrationTest`), để provider được inject từ đúng context. Không tạo một instance provider rời rồi bỏ qua context source đang trỏ đến fixture.
+These are **sample assertion methods**; when running them in a project, place them in a Spring Test class that imports `EmbeddedLdapTestConfiguration` (for example, inside `LdapAuthenticationIntegrationTest`), so the provider is injected from the right context. Do not instantiate a standalone provider manually and bypass the context source pointing to the fixture.
 
-Test provider trực tiếp giúp khoanh vùng: nếu nó thất bại, xem LDAP URL, base DN, userSearch filter, password, group membership. Nếu provider thành công nhưng MockMvc thất bại, kiểm tra authentication filter, security matcher, entry point, CSRF, session và web authorization.
+Testing the provider directly helps narrow down failures: if it fails, inspect the LDAP URL, base DN, userSearch filter, password, and group membership. If the provider succeeds while MockMvc fails, check the authentication filter, security matchers, entry point, CSRF, session, and web authorization.
 
-## 17. Những lỗi LDAP phổ biến và cách chẩn đoán
+## 17. Common LDAP Errors and How to Diagnose Them
 
-| Biểu hiện | Nguyên nhân có thể | Kiểm tra hoặc sửa |
+| Symptom | Possible cause | Check or fix |
 | --- | --- | --- |
-| Cả Alice và Bob đều nhận 401 | Server chưa listening, URL sai, bind/search DN sai | Port fixture, root DN, account search, LDAP connection |
-| Username đúng, password sai vẫn nhận 200 | Test vô tình dùng `@WithMockUser`/`user()` hoặc provider khác | Dùng `httpBasic` và kiểm tra AuthenticationProvider của chain |
-| Alice bind được nhưng `editor=false` | Group search base/filter sai, `uniqueMember` không trùng DN user | Kiểm tra `ou=groups`, `(uniqueMember={0})`, group attribute `cn` |
-| Alice nhận 403 dù thuộc editors | Mapping dùng `ROLE_EDITORS`, rule lại đòi `ROLE_EDITOR` | So khớp chữ hoa/prefix/số ít-số nhiều |
-| Bob nhận 200 ở endpoint editor | Cấp role mặc định quá rộng, filter chain sai | Test Bob với LDAP thật, verify service không được gọi khi 403 |
-| POST bị 403 dù Alice có editor | CSRF token chưa được gửi | Thêm `.with(csrf())` vào ca phân quyền, test CSRF riêng |
-| Form login sai password nhận 302 thay vì 401 | Failure handler mặc định redirect | Assert theo flow thực hoặc cấu hình failure handler minh họa |
-| Test chạy riêng được, chạy suite không được | Directory entries/port/session dùng chung hoặc stale context | Port ngẫu nhiên, fixture bất biến/cleanup, session riêng |
-| CI fail do port collision | Gán LDAP port cố định | Dùng port 0, lấy cổng từ listener đã khởi động |
-| MockMvc trả lỗi không đi qua provider | `@AutoConfigureMockMvc(addFilters=false)`, standalone setup, sai chain | Bật filters, dùng `springSecurity()` khi build thủ công |
-| Lỗi user search khi UID chứa ký tự đặc biệt | LDAP filter tự nối từ input gây escaping sai | Dùng placeholder/framework LDAP filter escaping |
-| Test pass nhưng production AD fail | Khác schema, referrals, nested groups, TLS hoặc account state | Bổ sung integration test với hạ tầng tương đương AD |
+| Both Alice and Bob receive 401 | Server not listening, wrong URL, wrong bind/search DN | Fixture port, root DN, search account, LDAP connection |
+| Valid username, wrong password still gets 200 | Test accidentally uses `@WithMockUser`/`user()` or another provider | Use `httpBasic` and verify the chain's AuthenticationProvider |
+| Alice binds successfully, but `editor=false` | Wrong group search base/filter, `uniqueMember` does not match user DN | Check `ou=groups`, `(uniqueMember={0})`, group attribute `cn` |
+| Alice gets 403 despite belonging to editors | Mapping produces `ROLE_EDITORS`, rule expects `ROLE_EDITOR` | Verify casing, prefix, and singular/plural form |
+| Bob gets 200 on the editor endpoint | Overly broad default role assignment, wrong filter chain | Test Bob with real LDAP, verify service is not called on 403 |
+| POST gets 403 even though Alice is an editor | CSRF token not sent | Add `.with(csrf())` to authorization tests, test CSRF separately |
+| Form login with wrong password gets 302 instead of 401 | Default failure handler redirects | Assert according to the actual flow or configure the illustrative failure handler |
+| Test passes alone, fails in suite | Shared directory entries/port/session or stale context | Random port, immutable/cleaned-up fixture, separate sessions |
+| CI fails due to port collision | Hardcoded LDAP port | Use port 0, read port from the started listener |
+| MockMvc returns an error without hitting the provider | `@AutoConfigureMockMvc(addFilters=false)`, standalone setup, wrong chain | Enable filters, apply `springSecurity()` when building manually |
+| User search fails when UID contains special characters | String concatenation into LDAP filter causes improper escaping | Use placeholders/framework LDAP filter escaping |
+| Tests pass, but production AD fails | Schema differences, referrals, nested groups, TLS, or account state | Add integration tests against AD-equivalent infrastructure |
 
-### Phân biệt `uid` và `DN`
+### Distinguish `uid` from `DN`
 
-LDAP user search nhận `alice` và tìm entry `uid=alice,ou=people,dc=example,dc=test`. BindAuthenticator sử dụng **DN tìm thấy** để kiểm chứng password. Không suy luận username luôn là full DN, hoặc group membership luôn dựa vào giá trị username ngắn. Nếu nhóm dùng `uniqueMember`, giá trị cần so khớp với **DN**.
+The LDAP user search receives `alice` and locates entry `uid=alice,ou=people,dc=example,dc=test`. `BindAuthenticator` uses the **discovered DN** to verify the password. Never assume the username is always the full DN, or that group membership always uses the short username value. If the group uses `uniqueMember`, the value must match the **DN**.
 
-### Lưu ý password và account policy
+### Notes on Password and Account Policies
 
-UnboundID in-memory server có thể không mô phỏng đầy đủ password policy của một LDAP enterprise: khóa tài khoản sau nhiều lần sai, thời hạn password, bắt đổi password, MFA, referrals hoặc nested group. Hãy xem những tính năng đó là **giới hạn mô phỏng**, không phải đã được chứng minh chỉ vì LDAP bind cơ bản hoạt động.
+The UnboundID in-memory server may not fully simulate enterprise LDAP password policies: account lockout after repeated failures, password expiration, forced password changes, MFA, referrals, or nested groups. Treat those features as **simulation limitations**, not as verified simply because basic LDAP bind works.
 
-## 18. Phân biệt test Servlet LDAP với Reactive WebFlux
+## 18. Distinguishing Servlet LDAP Tests from Reactive WebFlux
 
-Ví dụ chính dùng **Servlet** với `MockMvc`, `HttpSecurity` và `LdapAuthenticationProvider`. Trong WebFlux, pipeline HTTP dùng `SecurityWebFilterChain`, `ServerHttpSecurity` và các giao diện xác thực Reactive.
+The primary example uses **Servlet** with `MockMvc`, `HttpSecurity`, and `LdapAuthenticationProvider`. In WebFlux, the HTTP pipeline uses `SecurityWebFilterChain`, `ServerHttpSecurity`, and Reactive authentication interfaces.
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- `WebTestClient.mutateWith(mockUser(...))` đưa authentication giả lập vào mock Reactive context; nó **không** gọi LDAP.
-- Một Reactive authentication manager có thể phải phối hợp tác vụ I/O LDAP vốn là blocking API; không gọi LDAP blocking trên event-loop Reactor tùy tiện.
-- Để kiểm thử flow LDAP thật trên WebFlux, phải có thiết kế authentication manager tích hợp phù hợp (và chuyển blocking work ra scheduler thích hợp khi cần), sau đó gửi HTTP Basic/form credential qua WebTestClient hoặc server thực.
-- Không sao chép `OncePerRequestFilter`, `HttpSecurity` và các test của Servlet vào ứng dụng Reactive rồi mặc định chúng sẽ bảo vệ WebFlux.
+- `WebTestClient.mutateWith(mockUser(...))` injects a mocked authentication into the Reactive context; it **does not** call LDAP.
+- A Reactive authentication manager may have to coordinate LDAP I/O, which is a blocking API; do not perform blocking LDAP calls arbitrarily on the Reactor event loop.
+- To test a real LDAP flow on WebFlux, you must design an appropriate integrated authentication manager (offloading blocking work to a suitable scheduler when needed), then send HTTP Basic/form credentials through WebTestClient or a live server.
+- Do not copy Servlet `OncePerRequestFilter`, `HttpSecurity`, and tests into a Reactive application assuming they will protect WebFlux.
 
-Ví dụ chỉ để kiểm tra **authorization Reactive sau xác thực**, không kiểm tra LDAP:
+Example solely for testing **Reactive authorization after authentication**, not LDAP:
 
 ```java
 WebTestClient editorClient = baseClient.mutateWith(
@@ -877,48 +877,48 @@ editorClient.get().uri("/api/me")
     .expectStatus().isOk();
 ```
 
-Nếu cần chứng minh LDAP bind từ WebFlux, test phải đi qua implementation thực sự phát lệnh bind tới **LDAP test server**. Không đánh đồng test này với mô phỏng MockUser.
+If you need to prove LDAP bind from WebFlux, the test must execute through an implementation that actually issues a bind request to the **LDAP test server**. Do not equate that test with MockUser simulation.
 
-## 19. Ma trận kiểm thử nên đưa vào CI
+## 19. Test Matrix to Include in CI
 
-| Kịch bản | Có LDAP bind/search thật? | HTTP expected | Service ghi dữ liệu |
+| Scenario | Real LDAP bind/search? | Expected HTTP | Write service |
 | --- | --- | --- | --- |
-| Alice Basic đúng password | Có | 200 ở `/api/me`, editor=true | Không áp dụng |
-| Bob Basic đúng password | Có | 200 ở `/api/me`, editor=false | Không áp dụng |
-| Alice sai password | Có, bind thất bại | 401 | Không gọi |
-| Charlie không tồn tại | Có, user search không có entry | 401 | Không gọi |
-| Anonymous | Không có credential | 401 theo entry point | Không gọi |
-| Bob tạo tài liệu, CSRF hợp lệ | Có, bind thành công | 403 do thiếu editors | Không gọi |
-| Alice tạo tài liệu, CSRF hợp lệ | Có, bind thành công | 201 | Gọi một lần |
-| Alice tạo tài liệu, thiếu CSRF | Không nên dùng để suy ra LDAP | 403 do CSRF | Không gọi |
-| Alice form login đúng | Có | 204 theo custom handler | Không áp dụng |
-| Alice form login sai | Có, bind thất bại | 401 theo custom handler | Không áp dụng |
-| Alice và Bob ở session riêng | Có ở lúc login | 200, trả từng username đúng | Không áp dụng |
-| `@WithMockUser("alice")` | **Không** | 200 nếu đã gắn user | Chỉ chứng minh mock security context |
+| Alice Basic with correct password | Yes | 200 on `/api/me`, editor=true | Not applicable |
+| Bob Basic with correct password | Yes | 200 on `/api/me`, editor=false | Not applicable |
+| Alice wrong password | Yes, bind fails | 401 | Not called |
+| Charlie non-existent | Yes, user search finds no entry | 401 | Not called |
+| Anonymous | No credentials | 401 via entry point | Not called |
+| Bob creates document, valid CSRF | Yes, bind succeeds | 403 due to missing editors | Not called |
+| Alice creates document, valid CSRF | Yes, bind succeeds | 201 | Called once |
+| Alice creates document, missing CSRF | Should not be used to infer LDAP | 403 due to CSRF | Not called |
+| Alice form login correct | Yes | 204 via custom handler | Not applicable |
+| Alice form login wrong | Yes, bind fails | 401 via custom handler | Not applicable |
+| Alice and Bob in separate sessions | Yes during login | 200, returns each correct username | Not applicable |
+| `@WithMockUser("alice")` | **No** | 200 if user is attached | Only proves mock security context |
 
-Để tránh suite không ổn định, không sửa LDAP fixture cố định trong các ca Basic/form login; các test cần tạo user hay nhóm mới nên có fixture và cleanup riêng.
+To avoid flaky suites, do not mutate the shared LDAP fixture in Basic/form login cases; tests that need to create new users or groups should have their own fixture and cleanup.
 
-## 20. Bài thực hành và tiêu chí hoàn thành
+## 20. Practice Exercise and Completion Criteria
 
-Hãy mở rộng ví dụ thành API `POST /api/payroll/export` chỉ cho nhóm `cn=payroll-admins`.
+Extend the example into an API `POST /api/payroll/export` restricted to group `cn=payroll-admins`.
 
-1. Tạo một OU và group LDAP giả có tên `payroll-admins`, thêm Alice vào nhóm và không thêm Bob. Giữ toàn bộ dữ liệu trong LDAP test server độc lập.
-2. Cấu hình Spring Security LDAP để `groupOfUniqueNames` + `uniqueMember` tạo ra authority `ROLE_PAYROLL_ADMINS`; dùng `hasRole("PAYROLL_ADMINS")` để bảo vệ endpoint.
-3. Test Alice với password đúng và CSRF hợp lệ: request thành công, `PayrollExportService` gọi đúng một lần.
-4. Test Bob với password đúng và CSRF hợp lệ: response 403, `PayrollExportService` **không gọi**. Đây là ca authorization, không phải password failure.
-5. Test Alice với password sai: response 401, service không gọi.
-6. Test người dùng không tồn tại: response 401, service không gọi.
-7. Test Alice đủ quyền nhưng thiếu CSRF: response 403; giải thích vì sao test này không chứng minh mapping LDAP group.
-8. Kiểm tra form login của Alice, lấy session sau login, gọi endpoint dưới session đó **không thêm lại identity giả lập**.
-9. Tạo session của Bob riêng và gọi xen kẽ Alice → Bob → Alice; assert username/role đúng, không bị lẫn.
-10. Chạy test riêng lẻ, chạy cả suite và chạy lại trong CI với LDAP port ngẫu nhiên. Nếu thêm/xóa entry, có cleanup đúng dữ liệu test sở hữu.
+1. Create a fake LDAP OU and group named `payroll-admins`, add Alice to the group, and do not add Bob. Keep all data inside the isolated LDAP test server.
+2. Configure Spring Security LDAP so `groupOfUniqueNames` + `uniqueMember` produces authority `ROLE_PAYROLL_ADMINS`; use `hasRole("PAYROLL_ADMINS")` to protect the endpoint.
+3. Test Alice with the correct password and valid CSRF: the request succeeds, and `PayrollExportService` is called exactly once.
+4. Test Bob with the correct password and valid CSRF: response 403, `PayrollExportService` is **not called**. This is an authorization case, not a password failure.
+5. Test Alice with an incorrect password: response 401, service is not called.
+6. Test a non-existent user: response 401, service is not called.
+7. Test Alice with valid permissions but missing CSRF: response 403; explain why this test does not prove LDAP group mapping.
+8. Test form login for Alice, capture the session after login, and call the endpoint using that session **without adding a mocked identity**.
+9. Create a separate session for Bob and alternate calls Alice → Bob → Alice; assert the username/role is correct and never mixed up.
+10. Run the tests individually, run the entire suite, and re-run in CI with a random LDAP port. If adding/deleting entries, clean up only test-owned data properly.
 
-**Tiêu chí đạt:** giải thích được khác biệt giữa `@WithMockUser` và LDAP authentication thật; khởi động LDAP test server với dữ liệu giả và cổng độc lập; cấu hình đúng base DN, userSearch, bind authenticator và group mapping; kiểm chứng 200/201/401/403 cùng Mockito interaction; phân biệt CSRF với thiếu quyền; và nhận biết giới hạn của embedded LDAP trước khi kết luận tương thích production.
+**Completion criteria:** ability to explain the difference between `@WithMockUser` and real LDAP authentication; start an LDAP test server with fake data and an isolated port; properly configure base DN, userSearch, bind authenticator, and group mapping; verify 200/201/401/403 alongside Mockito interactions; distinguish CSRF failures from missing permissions; and recognize the limits of embedded LDAP before concluding production compatibility.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): LDAP bind authentication, password compare, nhóm và authorities.
-- [Spring Security — Servlet MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): tích hợp security filters với MockMvc.
-- [Spring Security — MockMvc HTTP Basic and Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html): tạo request với credential hoặc test principal.
-- [UnboundID LDAP SDK — In-Memory Directory Server](https://docs.ldap.com/ldap-sdk/docs/in-memory-directory-server.html): tạo directory server, cấu hình listener, thêm entry và shutdown.
-- [Spring Security — Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chain, AuthenticationManager và xử lý lỗi bảo mật.
+- [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): LDAP bind authentication, password compare, groups, and authorities.
+- [Spring Security — Servlet MockMvc Testing](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/index.html): integrating security filters with MockMvc.
+- [Spring Security — MockMvc HTTP Basic and Form Login](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/request-post-processors.html): building requests with credentials or test principals.
+- [UnboundID LDAP SDK — In-Memory Directory Server](https://docs.ldap.com/ldap-sdk/docs/in-memory-directory-server.html): creating a directory server, configuring listeners, adding entries, and shutting down.
+- [Spring Security — Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): filter chain, AuthenticationManager, and security error handling.

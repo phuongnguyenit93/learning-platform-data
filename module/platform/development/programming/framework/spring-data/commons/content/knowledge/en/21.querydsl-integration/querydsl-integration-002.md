@@ -1,26 +1,26 @@
-# QuerydslPredicateExecutor và mô-đun triển khai tương ứng
+# QuerydslPredicateExecutor and Its Store Implementation
 
-`QuerydslPredicateExecutor<T>` là interface của Spring Data Commons giúp repository thực thi những điều kiện truy vấn được biểu diễn bằng Querydsl `Predicate`. Nó cung cấp hợp đồng tìm kiếm, đếm, kiểm tra tồn tại và phân trang; việc chuyển predicate thành truy vấn thực tế thuộc mô-đun Spring Data tích hợp với kho dữ liệu.
+`QuerydslPredicateExecutor<T>` is a Spring Data Commons interface that enables a repository to execute query conditions expressed as a Querydsl `Predicate`. It provides the contract for searching, counting, checking existence, and pagination; translating the predicate into an actual query belongs to the Spring Data module integrated with the data store.
 
-Vì vậy, thấy interface trong classpath chưa đủ để kết luận một repository có thể thực thi Querydsl. Cần phân biệt ba thành phần: API chung của Commons, thư viện Querydsl dùng để tạo biểu thức và implementation do mô-đun của store cung cấp. Bài học này giải thích mối quan hệ đó, dùng JPA làm ví dụ triển khai cụ thể và đối chiếu với MongoDB ở mức kiến trúc.
+Therefore, seeing the interface on the classpath is not enough to conclude that a repository can execute Querydsl. Three components must be distinguished: the common Commons API, the Querydsl library used to build expressions, and the implementation provided by the store module. This lesson explains that relationship, using JPA as a concrete implementation example and contrasting it with MongoDB at the architectural level.
 
-## 1. Interface chung không phải bộ máy truy vấn
+## 1. The Common Interface Is Not a Query Engine
 
-Interface được khai báo trong package:
+The interface is declared in the package:
 
 ```java
 import org.springframework.data.querydsl.QuerydslPredicateExecutor;
 ```
 
-Predicate mà nó nhận thuộc Querydsl:
+The predicate it accepts belongs to Querydsl:
 
 ```java
 import com.querydsl.core.types.Predicate;
 ```
 
-Đây không phải `java.util.function.Predicate<T>`. Predicate của Java biểu diễn một hàm kiểm tra đối tượng trong bộ nhớ; predicate của Querydsl biểu diễn một cây điều kiện để backend phù hợp có thể chuyển thành truy vấn.
+This is not `java.util.function.Predicate<T>`. Java's predicate represents a function that tests an object in memory; Querydsl's predicate represents a condition tree that a suitable backend can translate into a query.
 
-Ví dụ:
+Example:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -28,23 +28,23 @@ QCustomer customer = QCustomer.customer;
 Predicate predicate = customer.fullName.containsIgnoreCase("Linh");
 ```
 
-Đoạn mã tạo biểu thức tìm tên chứa chuỗi, chưa phải một vòng lặp lọc danh sách Java. Để chạy nó trên kho dữ liệu, cần executor hiểu mô hình và backend đang dùng.
+This snippet creates an expression to search for names containing a substring, not a loop filtering a Java list. To run it against a data store, an executor that understands the model and backend in use is required.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Spring Data Commons | Định nghĩa các abstraction như `Repository`, `Pageable`, `Sort` và `QuerydslPredicateExecutor` |
-| Querydsl core và Q-type | Biểu diễn đường dẫn thuộc tính, kiểu dữ liệu và cây biểu thức truy vấn |
-| Tích hợp Querydsl theo backend | Cung cấp cơ chế dựng hoặc chuyển biểu thức phù hợp với backend |
-| Mô-đun Spring Data của store | Kết nối repository, mapping metadata và công cụ truy cập kho dữ liệu |
-| Driver, persistence provider và database | Thực thi truy vấn theo giao thức và ngữ nghĩa của kho dữ liệu |
+| Spring Data Commons | Defines abstractions such as `Repository`, `Pageable`, `Sort`, and `QuerydslPredicateExecutor` |
+| Querydsl core and Q-types | Represents property paths, data types, and query expression trees |
+| Backend-specific Querydsl integration | Provides mechanisms to construct or translate expressions suitable for the backend |
+| Store-specific Spring Data module | Connects repositories, mapping metadata, and data store access tools |
+| Driver, persistence provider, and database | Executes queries according to the data store's protocol and semantics |
 
-Commons không tự mở connection, tự tạo `EntityManager` hay tự chuyển mọi predicate thành SQL hoặc truy vấn document.
+Commons does not open connections on its own, create an `EntityManager`, or translate every predicate into SQL or document queries by itself.
 
-## 2. Repository được ghép với implementation như thế nào?
+## 2. How Is a Repository Wired with an Implementation?
 
-Với một store hỗ trợ tích hợp này, repository interface khai báo các khả năng cần dùng. Repository factory của mô-đun nhận diện chúng và ghép implementation tương ứng vào repository proxy.
+With a store that supports this integration, the repository interface declares the capabilities it needs. The module's repository factory recognizes them and attaches the corresponding implementation to the repository proxy.
 
-Một mô hình khái niệm cho JPA:
+A conceptual model for JPA:
 
 ```text
 Service
@@ -52,72 +52,72 @@ Service
    v
 CustomerRepository proxy
    |
-   +--> Khả năng CRUD của repository JPA
+   +--> CRUD capabilities of JPA repository
    |       |
    |       v
    |    EntityManager / persistence provider
    |
-   +--> Khả năng QuerydslPredicateExecutor
+   +--> QuerydslPredicateExecutor capability
            |
            v
         QuerydslJpaPredicateExecutor
            |
            v
-        Querydsl JPA + metadata JPA + EntityManager
+        Querydsl JPA + JPA metadata + EntityManager
            |
            v
-        Truy vấn trên database
+        Query on database
 ```
 
-Sơ đồ giúp phân biệt trách nhiệm, không yêu cầu ứng dụng tự khởi tạo các executor đó. Trong cách sử dụng repository thông thường, ứng dụng inject repository interface và để hạ tầng Spring Data xây dựng implementation.
+The diagram helps separate responsibilities; it does not require the application to instantiate those executors manually. In standard repository usage, the application injects the repository interface and lets Spring Data infrastructure build the implementation.
 
-Việc thêm một interface có thể làm repository yêu cầu thêm một fragment triển khai. Nó không phải thao tác sinh backend còn thiếu chỉ từ tên phương thức.
+Adding an interface may cause a repository to require an additional implementation fragment. It does not magically generate a missing backend just from method names.
 
-## 3. Mô-đun triển khai phải phù hợp với store
+## 3. The Implementation Module Must Match the Store
 
-Hai ví dụ về implementation chuyên biệt là:
+Two examples of specialized implementations are:
 
-| Store | Mô-đun Spring Data | Implementation tiêu biểu |
+| Store | Spring Data Module | Typical Implementation |
 | --- | --- | --- |
 | JPA | Spring Data JPA | `org.springframework.data.jpa.repository.support.QuerydslJpaPredicateExecutor` |
 | MongoDB | Spring Data MongoDB | `org.springframework.data.mongodb.repository.support.QuerydslMongoPredicateExecutor` |
 
-Với JPA, executor làm việc cùng metadata entity, Querydsl JPA và `EntityManager`. Với MongoDB, executor gắn với mapping document và hạ tầng truy vấn MongoDB. Hai implementation cùng thực hiện hợp đồng chung nhưng không sử dụng cùng cơ chế lưu trữ hay cùng ngôn ngữ truy vấn phía dưới.
+With JPA, the executor works alongside entity metadata, Querydsl JPA, and `EntityManager`. With MongoDB, the executor binds to document mapping and MongoDB query infrastructure. Both implementations fulfill the common contract, yet they do not share the same underlying storage mechanism or query language.
 
-Không lấy bảng này làm danh sách hỗ trợ cho mọi phiên bản hoặc mọi store. Với một module khác, chẳng hạn khi dự án dùng JDBC hoặc R2DBC, phải xác định rõ module và phiên bản đó có cung cấp implementation tương ứng hay không. Không suy ra hỗ trợ chỉ vì có dependency Spring Data Commons hoặc vì dự án đã dùng Querydsl ở một phần khác.
+Do not treat this table as a universal support matrix for every version or every store. For another module—such as when a project uses JDBC or R2DBC—you must verify explicitly whether that module and version provide a corresponding implementation. Do not assume support just because the Spring Data Commons dependency is present or because the project already uses Querydsl elsewhere.
 
-Cũng không suy ra một executor đồng bộ tự cung cấp API reactive. Mô hình thực thi, kiểu kết quả và khả năng hỗ trợ reactive là những hợp đồng cần xác định riêng.
+Nor should you assume a synchronous executor automatically provides a reactive API. Execution models, result types, and reactive support are contracts that must be verified separately.
 
-### Cùng tên abstraction không bảo đảm cùng ngữ nghĩa backend
+### Same Abstraction Name Does Not Guarantee Same Backend Semantics
 
-Một phép so sánh chuỗi, xử lý null, đường dẫn lồng nhau hoặc cách sắp xếp có thể chịu ảnh hưởng của mapping và store. Predicate hợp lệ về kiểu Java chưa đủ chứng minh mọi backend thực thi được hoặc cho kết quả hoàn toàn giống nhau.
+String comparisons, null handling, nested paths, or sorting can be influenced by mapping and the store. A predicate that is valid in Java's type system is not proof that every backend can execute it or return identical results.
 
-Không tái sử dụng một Q-type sinh từ mô hình JPA cho MongoDB chỉ vì cả hai phía có các thuộc tính trùng tên. Q-type, metadata và quy tắc ánh xạ phải phù hợp với mô hình mà executor đang quản lý.
+Do not reuse a Q-type generated from a JPA model for MongoDB merely because both sides have identically named properties. Q-types, metadata, and mapping rules must match the model managed by the executor.
 
-## 4. Những thành phần cần có trước khi dùng executor
+## 4. Prerequisites Before Using the Executor
 
-Một cấu hình đầy đủ cần giải quyết nhiều lớp khác nhau:
+A complete setup must address multiple layers:
 
-| Lớp cấu hình | Điều cần có |
+| Configuration Layer | What Is Needed |
 | --- | --- |
-| Repository của store | Mô-đun tích hợp với kho dữ liệu, cấu hình kết nối và repository factory phù hợp |
-| Querydsl runtime | Các thư viện Querydsl cần cho backend được chọn |
-| Sinh Q-type | Annotation processor hoặc cơ chế sinh metadata phù hợp với mô hình |
-| Biên dịch | Mã Q-type được sinh ra phải tham gia quá trình biên dịch |
-| Mapping | Domain type được store nhận diện và ánh xạ hợp lệ |
-| Khả năng executor | Module thực sự cung cấp khả năng thực thi `QuerydslPredicateExecutor` |
+| Store repository | Store integration module, connection configuration, and suitable repository factory |
+| Querydsl runtime | Querydsl libraries required for the chosen backend |
+| Q-type generation | Annotation processor or metadata generation mechanism matching the model |
+| Compilation | Generated Q-type source code must participate in compilation |
+| Mapping | Domain types are recognized and validly mapped by the store |
+| Executor capability | The module actually provides the capability to execute `QuerydslPredicateExecutor` |
 
-Dependency cho runtime và dependency cho annotation processing không có cùng nhiệm vụ. Thêm thư viện ở runtime không tự bảo đảm processor đã chạy; IDE hiển thị Q-type cũng chưa bảo đảm một lần build sạch sẽ sinh và biên dịch được nó.
+Runtime dependencies and annotation-processing dependencies do not have the same job. Adding a runtime library does not guarantee the processor has run; seeing Q-types in an IDE does not guarantee a clean build will generate and compile them.
 
-Với JPA, cần giữ sự tương thích giữa hệ Spring Data, persistence API, Querydsl và annotation processor. Đặc biệt, các cấu hình dựa trên namespace `jakarta.persistence` và `javax.persistence` không được trộn tùy ý. Tọa độ dependency và tùy chọn processor phải theo đúng hệ phiên bản của dự án.
+With JPA, compatibility must be maintained across the Spring Data version, persistence API, Querydsl, and the annotation processor. In particular, setups based on the `jakarta.persistence` and `javax.persistence` namespaces must not be mixed arbitrarily. Dependency coordinates and processor options must follow the project's version line.
 
-Bài học không gán sẵn một bộ phiên bản hay đoạn cấu hình build chung cho mọi dự án, vì khả năng tương thích nằm ở tổ hợp thư viện thực tế. Điều cần giữ là đủ cả phần định nghĩa biểu thức, sinh Q-type và triển khai executor cho đúng store.
+This lesson does not prescribe a single fixed set of versions or build snippet for every project, because compatibility lies in the actual combination of libraries. What must be preserved is having expression definitions, Q-type generation, and executor implementation for the right store.
 
-## 5. Ví dụ JPA: mô hình, Q-type và repository
+## 5. JPA Example: Model, Q-type, and Repository
 
-### 5.1. Entity dùng trong ví dụ
+### 5.1. Entity Used in the Example
 
-Đoạn mã sau giả định một hệ JPA dùng namespace Jakarta:
+The following snippet assumes a JPA setup using the Jakarta namespace:
 
 ```java
 import java.math.BigDecimal;
@@ -152,7 +152,7 @@ public class Customer {
 }
 ```
 
-Enum tương ứng:
+Corresponding enum:
 
 ```java
 public enum CustomerStatus {
@@ -161,19 +161,19 @@ public enum CustomerStatus {
 }
 ```
 
-Ví dụ tập trung vào đọc dữ liệu; không mô tả một luồng tạo mới đầy đủ hoặc chiến lược sinh ID. Mapping dùng truy cập trường vì `@Id` đặt trên trường.
+The example focuses on reading data; it does not depict a full creation flow or ID generation strategy. Mapping uses field access because `@Id` is placed on the field.
 
-### 5.2. Q-type do công cụ sinh
+### 5.2. Tool-Generated Q-type
 
-Khi annotation processing được cấu hình đúng cho mô hình trên, Q-type tương ứng thường có tên `QCustomer`, với một root mặc định như:
+When annotation processing is configured properly for the model above, the corresponding Q-type is typically named `QCustomer`, with a default root such as:
 
 ```java
 QCustomer customer = QCustomer.customer;
 ```
 
-Các thuộc tính được biểu diễn bằng path theo kiểu dữ liệu:
+Properties are represented by paths matching their data types:
 
-| Thuộc tính | Dạng path điển hình | Ví dụ điều kiện |
+| Property | Typical Path Type | Condition Example |
 | --- | --- | --- |
 | `id` | `NumberPath<Long>` | `customer.id.eq(42L)` |
 | `tenantId` | `StringPath` | `customer.tenantId.eq("tenant-a")` |
@@ -181,9 +181,9 @@ Các thuộc tính được biểu diễn bằng path theo kiểu dữ liệu:
 | `status` | `EnumPath<CustomerStatus>` | `customer.status.eq(CustomerStatus.ACTIVE)` |
 | `creditLimit` | `NumberPath<BigDecimal>` | `customer.creditLimit.goe(minimum)` |
 
-Không nên viết tay Q-type chỉ để vượt qua lỗi thiếu mã sinh. Q-type phải theo metadata của domain model và được tái sinh khi mô hình thay đổi. Vị trí mã sinh và quy trình sinh phụ thuộc công cụ build của dự án.
+You should not hand-write a Q-type just to bypass a missing generated-code error. Q-types must follow domain model metadata and be regenerated when the model changes. Generated source location and generation workflow depend on your project's build tool.
 
-### 5.3. Repository khai báo cả CRUD và executor
+### 5.3. Repository Declaring Both CRUD and Executor
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -195,13 +195,13 @@ public interface CustomerRepository
 }
 ```
 
-`JpaRepository` xác định đây là repository dùng khả năng JPA. `QuerydslPredicateExecutor` bổ sung hợp đồng thực thi predicate. Trong tổ hợp được hỗ trợ và cấu hình đúng, repository factory của Spring Data JPA cung cấp implementation tương ứng.
+`JpaRepository` identifies this as a repository using JPA capabilities. `QuerydslPredicateExecutor` adds the predicate execution contract. In a supported and properly configured stack, Spring Data JPA's repository factory supplies the corresponding implementation.
 
-Chỉ riêng khai báo trên chưa chứng minh classpath đầy đủ, Q-type tồn tại hoặc entity mapping hợp lệ. Những yêu cầu ở phần trước vẫn cần được đáp ứng.
+The declaration above alone does not prove that the classpath is complete, that Q-types exist, or that entity mapping is valid. The prerequisites from the previous section still need to be met.
 
-## 6. Dựng predicate động mà vẫn kiểm soát điều kiện
+## 6. Building Dynamic Predicates While Keeping Conditions Controlled
 
-Giả sử màn hình tìm khách hàng có ba tiêu chí tùy chọn: tên, trạng thái và hạn mức tối thiểu. Mọi truy vấn phải nằm trong tenant hiện tại lấy từ ngữ cảnh tin cậy.
+Suppose a customer search screen has three optional criteria: name, status, and minimum credit limit. Every query must stay within the current tenant obtained from a trusted context.
 
 ```java
 import java.math.BigDecimal;
@@ -221,12 +221,12 @@ public final class CustomerPredicates {
             BigDecimal minimumCreditLimit) {
 
         if (trustedTenantId == null || trustedTenantId.trim().isEmpty()) {
-            throw new IllegalArgumentException("Thiếu tenant tin cậy");
+            throw new IllegalArgumentException("Missing trusted tenant");
         }
 
         if (minimumCreditLimit != null
                 && minimumCreditLimit.signum() < 0) {
-            throw new IllegalArgumentException("Hạn mức không được âm");
+            throw new IllegalArgumentException("Credit limit must not be negative");
         }
 
         QCustomer customer = QCustomer.customer;
@@ -251,44 +251,44 @@ public final class CustomerPredicates {
 }
 ```
 
-`BooleanBuilder` là bộ dựng điều kiện mutable; ví dụ tạo một instance mới cho mỗi lần gọi. Không giữ nó trong một field dùng chung rồi nối thêm điều kiện từ nhiều request.
+`BooleanBuilder` is a mutable condition builder; the example creates a new instance on every call. Do not store it in a shared field and append conditions from multiple requests.
 
-Các giá trị tùy chọn chỉ được đưa vào predicate khi xuất hiện. Không gọi `eq(null)` để diễn đạt mọi trường hợp vắng mặt. Nếu nghiệp vụ cần tìm giá trị null, dùng biểu thức null tường minh như `isNull()` theo khả năng của path và store; nếu không có tiêu chí, bỏ điều kiện đó.
+Optional values are only added to the predicate when present. Do not call `eq(null)` to express every absent-value case. If business logic needs to search for null values, use an explicit null expression such as `isNull()` according to path and store capabilities; if no criterion is provided, omit that condition.
 
-Tên tham số `trustedTenantId` mô tả hợp đồng, không tự xác thực nguồn dữ liệu. Code gọi phải lấy tenant từ ngữ cảnh được ứng dụng tin cậy, thay vì để người dùng tùy ý chọn phạm vi tìm kiếm.
+The parameter name `trustedTenantId` describes the contract; it does not validate the data source itself. Calling code must obtain the tenant from an application-trusted context rather than letting the user arbitrarily choose the search scope.
 
-Tenant được nối bằng AND với các bộ lọc khác. Nếu sau này thêm một nhóm OR, cần giữ nhóm đó bên trong phạm vi tenant. Một biểu thức “tenant hiện tại HOẶC tên khớp” sẽ có ý nghĩa khác với “tenant hiện tại VÀ tên khớp”.
+The tenant condition is combined via AND with other filters. If an OR group is added later, that group must stay enclosed within the tenant scope. An expression meaning "current tenant OR name matches" has a very different meaning from "current tenant AND name matches."
 
-### `BooleanExpression` và `BooleanBuilder` có cách sử dụng khác nhau
+### `BooleanExpression` and `BooleanBuilder` Have Different Usage Patterns
 
-Với biểu thức bất biến, cần giữ kết quả trả về:
+With immutable expressions, you must retain the return value:
 
 ```java
 BooleanExpression predicate = customer.tenantId.eq(trustedTenantId);
 predicate = predicate.and(customer.status.eq(CustomerStatus.ACTIVE));
 ```
 
-Đoạn mã cần `com.querydsl.core.types.dsl.BooleanExpression` và các biến root, tenant đã có giá trị. Không gọi `predicate.and(...)` rồi bỏ kết quả nếu đang dùng cách dựng biểu thức này. Trong factory phía trên, `BooleanBuilder.and(...)` tích lũy điều kiện trên builder.
+This snippet requires `com.querydsl.core.types.dsl.BooleanExpression` and already-initialized root and tenant variables. Do not call `predicate.and(...)` and discard the result when using this expression style. In the factory above, `BooleanBuilder.and(...)` accumulates conditions inside the builder.
 
-## 7. Các thao tác của `QuerydslPredicateExecutor`
+## 7. Operations of `QuerydslPredicateExecutor`
 
-Nhóm phương thức thường dùng gồm:
+Commonly used methods include:
 
-| Thao tác | Kiểu kết quả chung | Mục đích |
+| Operation | General Return Type | Purpose |
 | --- | --- | --- |
-| `findOne(predicate)` | `Optional<T>` | Kỳ vọng tối đa một kết quả |
-| `findAll(predicate)` | `Iterable<T>` | Lấy các bản ghi khớp |
-| `findAll(predicate, sort)` | `Iterable<T>` | Lấy kết quả với Spring Data Sort |
-| `findAll(predicate, orders...)` | `Iterable<T>` | Lấy kết quả với Querydsl OrderSpecifier |
-| `findAll(predicate, pageable)` | `Page<T>` | Lấy một trang và metadata phân trang |
-| `count(predicate)` | `long` | Đếm bản ghi khớp |
-| `exists(predicate)` | `boolean` | Kiểm tra có ít nhất một bản ghi khớp |
+| `findOne(predicate)` | `Optional<T>` | Expect at most one result |
+| `findAll(predicate)` | `Iterable<T>` | Fetch matching records |
+| `findAll(predicate, sort)` | `Iterable<T>` | Fetch results with Spring Data Sort |
+| `findAll(predicate, orders...)` | `Iterable<T>` | Fetch results with Querydsl OrderSpecifier |
+| `findAll(predicate, pageable)` | `Page<T>` | Fetch a page and pagination metadata |
+| `count(predicate)` | `long` | Count matching records |
+| `exists(predicate)` | `boolean` | Check whether at least one matching record exists |
 
-Ở đây `predicate` là Querydsl Predicate. Không ép một `java.util.function.Predicate<Customer>` hoặc một QBE `Example<Customer>` vào vị trí này.
+Here `predicate` is a Querydsl Predicate. Do not force a `java.util.function.Predicate<Customer>` or a QBE `Example<Customer>` into this parameter.
 
-### 7.1. Tìm và phân trang
+### 7.1. Searching and Pagination
 
-Giả sử service đã có `CustomerRepository repository` và tenant tin cậy:
+Suppose the service already has `CustomerRepository repository` and a trusted tenant:
 
 ```java
 Predicate predicate = CustomerPredicates.forSearch(
@@ -307,15 +307,15 @@ Pageable pageable = PageRequest.of(0, 20, sort);
 Page<Customer> page = repository.findAll(predicate, pageable);
 ```
 
-Các kiểu `Page`, `Pageable`, `PageRequest` và `Sort` thuộc `org.springframework.data.domain`. Chỉ số trang bắt đầu từ 0; kích thước trang phải dương và nên được kiểm soát tại biên API.
+`Page`, `Pageable`, `PageRequest`, and `Sort` belong to `org.springframework.data.domain`. Page indexes start at 0; page size must be positive and should be bounded at the API edge.
 
-ID làm khóa phụ giúp xác định thứ tự khi hạn mức bằng nhau trên tập dữ liệu đang xét. Điều đó không tạo snapshot giữa nhiều lần đọc nếu dữ liệu thay đổi đồng thời.
+Using ID as a tie-breaker key stabilizes ordering when credit limits are equal across the dataset under consideration. That does not create a snapshot across multiple reads if data changes concurrently.
 
-Để cung cấp tổng số phần tử, implementation có thể cần truy vấn count bổ sung hoặc sử dụng tối ưu phù hợp. Không cam kết mọi lần gọi trả Page đều thực thi đúng một số lượng câu truy vấn cố định.
+To provide the total element count, the implementation may need an additional count query or use an appropriate optimization. Never assume every call returning a Page executes an exact fixed number of queries.
 
-### 7.2. Sắp xếp bằng Querydsl path
+### 7.2. Sorting with Querydsl Paths
 
-Có thể dùng overload nhận `OrderSpecifier`:
+You can use the overload accepting `OrderSpecifier`:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -327,13 +327,13 @@ Iterable<Customer> ordered = repository.findAll(
 );
 ```
 
-Cách này tham chiếu thuộc tính qua Q-type. Cách dùng `Sort` lại nhận tên property path của domain model, không phải tên cột SQL tùy ý.
+This approach references properties through the Q-type. The `Sort` approach instead takes domain model property path names, not arbitrary SQL column names.
 
-Cả hai vẫn chịu khả năng sắp xếp, kiểu dữ liệu và thứ tự null của store. Type safety không tự làm mọi biểu thức sắp xếp trở nên hợp lệ trên mọi backend.
+Both are still subject to the store's sorting capabilities, data types, and null ordering. Type safety does not automatically make every sort expression valid on every backend.
 
-### 7.3. Tìm một kết quả
+### 7.3. Finding a Single Result
 
-Với ID và tenant đã được kiểm tra hợp lệ:
+With a validated ID and tenant:
 
 ```java
 QCustomer customer = QCustomer.customer;
@@ -344,24 +344,24 @@ Predicate byIdInTenant = customer.id.eq(customerId)
 Optional<Customer> found = repository.findOne(byIdInTenant);
 ```
 
-Đoạn mã cần `java.util.Optional`. Nếu không có kết quả, nhận Optional rỗng; nếu điều kiện khớp nhiều kết quả, thao tác kỳ vọng duy nhất báo lỗi kích thước kết quả.
+This snippet requires `java.util.Optional`. If no result exists, an empty Optional is returned; if the condition matches multiple results, the single-result expectation throws an incorrect result size error.
 
-Không dùng `findOne` với một bộ lọc rộng rồi mong nó tự lấy bản ghi đầu. Việc sắp xếp cũng không biến hợp đồng tối đa một kết quả thành hợp đồng chọn phần tử đầu.
+Do not use `findOne` with a broad filter expecting it to automatically pick the first record. Adding sorting does not turn an "at most one result" contract into a "pick the first element" contract either.
 
-### 7.4. Chỉ đếm hoặc kiểm tra tồn tại
+### 7.4. Counting or Checking Existence Only
 
 ```java
 long total = repository.count(predicate);
 boolean hasMatch = repository.exists(predicate);
 ```
 
-Không tải toàn bộ kết quả rồi mới đếm hay kiểm tra danh sách rỗng nếu đó là mục tiêu duy nhất. Ngược lại, không coi count hoặc exists là một bước khóa dữ liệu: kết quả đọc không bảo đảm điều kiện vẫn đúng khi ghi sau đó.
+Do not load all results just to count them or check whether a list is empty if that is your only goal. Conversely, do not treat count or exists as a locking step: a read result does not guarantee the condition still holds when a subsequent write occurs.
 
-## 8. Quan hệ với fluent query và projection
+## 8. Relationship with Fluent Queries and Projections
 
-Khi phiên bản API và implementation hỗ trợ `findBy(predicate, queryFunction)`, callback fluent có thể chọn cách lấy kết quả. Predicate vẫn mô tả điều kiện; callback quyết định hình thức trả về.
+When the API version and implementation support `findBy(predicate, queryFunction)`, the fluent callback can choose how results are retrieved. The predicate still describes the condition; the callback decides the return shape.
 
-Ví dụ một interface projection:
+Example of an interface projection:
 
 ```java
 public interface CustomerSummary {
@@ -370,7 +370,7 @@ public interface CustomerSummary {
 }
 ```
 
-Cách dùng trên implementation hỗ trợ tổ hợp này:
+Usage on an implementation that supports this combination:
 
 ```java
 Page<CustomerSummary> summaries = repository.findBy(
@@ -381,75 +381,75 @@ Page<CustomerSummary> summaries = repository.findBy(
 );
 ```
 
-Không trả chính `fluent` ra khỏi callback để dùng sau. Projection phải phù hợp với cơ chế ánh xạ mà store cung cấp; không suy ra `as(...)` tự chuyển đổi sang mọi lớp DTO.
+Do not return `fluent` itself out of the callback for later use. The projection must fit the mapping mechanism provided by the store; do not assume `as(...)` converts automatically to any arbitrary DTO class.
 
-Có fluent projection cũng không đồng nghĩa `QuerydslPredicateExecutor` đã trở thành API tùy ý cho mọi biểu thức SELECT, JOIN hoặc GROUP BY. Phải phân biệt cấu hình lấy kết quả mà executor hỗ trợ với việc tự dựng một Querydsl query hoàn chỉnh.
+Having fluent projection support also does not mean `QuerydslPredicateExecutor` has become an arbitrary API for any SELECT, JOIN, or GROUP BY expression. Distinguish result-fetching configuration supported by the executor from constructing a full Querydsl query yourself.
 
-## 9. Khi nào cần custom repository thay vì executor chung?
+## 9. When Do You Need a Custom Repository Instead of the General Executor?
 
-Querydsl là một hệ biểu thức truy vấn rộng hơn tập phương thức mà `QuerydslPredicateExecutor` công khai. Executor phù hợp với việc tìm entity hoặc kết quả được hỗ trợ theo một predicate, cùng các lựa chọn sort, page và fetch được cung cấp.
+Querydsl is a broader query expression system than the set of methods exposed by `QuerydslPredicateExecutor`. The executor fits finding entities or supported results matching a predicate, along with the provided sort, page, and fetch options.
 
-Những nhu cầu sau có thể cần một repository fragment tùy chỉnh hoặc cơ chế truy vấn khác của store:
+The following needs may call for a custom repository fragment or another store query mechanism:
 
-- Chủ động chỉ định join và fetch join trong JPA.
-- Chọn một tổ hợp biểu thức hay phép tổng hợp không được API executor diễn đạt.
-- Dùng GROUP BY, HAVING hoặc truy vấn báo cáo nhiều nguồn dữ liệu.
-- Kiểm soát riêng câu truy vấn nội dung và count cho phân trang phức tạp.
-- Áp dụng tùy chọn backend mà executor không công khai.
+- Explicitly specifying joins and fetch joins in JPA.
+- Selecting a combination of expressions or aggregations not expressible via the executor API.
+- Using GROUP BY, HAVING, or multi-source reporting queries.
+- Controlling content and count queries separately for complex pagination.
+- Applying backend-specific options not exposed by the executor.
 
-Ví dụ, chỉ vì một predicate tham chiếu đường dẫn quan hệ không có nghĩa nó cấu hình fetch join để giải quyết N+1. Hành vi tải quan hệ còn thuộc mapping và truy vấn của JPA.
+For instance, merely referencing a relationship path in a predicate does not mean it configures a fetch join to solve N+1. Relationship loading behavior still depends on JPA mapping and queries.
 
-Khi cần custom repository JPA, ứng dụng có thể dựng truy vấn bằng công cụ Querydsl JPA phù hợp và giữ ranh giới giao dịch, mapping, phân trang cùng count một cách tường minh. Với MongoDB, lựa chọn phải dựa trên hạ tầng truy vấn của MongoDB, không mang trực tiếp `EntityManager` hay `JPAQueryFactory` sang store đó.
+When a custom JPA repository is needed, the application can construct queries using suitable Querydsl JPA tools while keeping transaction boundaries, mapping, pagination, and counts explicit. With MongoDB, choices must rely on MongoDB's query infrastructure rather than bringing `EntityManager` or `JPAQueryFactory` directly to that store.
 
-Không nên đưa cú pháp SQL tùy ý vào một chuỗi rồi coi đó là cách mở rộng executor chung. Việc dùng biểu thức đặc thù backend phải được thiết kế và kiểm soát ở tầng tích hợp thích hợp.
+Do not embed arbitrary SQL syntax inside a string and treat it as a way to extend the general executor. Backend-specific expressions must be designed and controlled at the appropriate integration layer.
 
-## 10. Không nhầm executor với các tích hợp khác
+## 10. Do Not Confuse the Executor with Other Integrations
 
-| Khả năng | Vai trò | Không tự cung cấp |
+| Capability | Role | Does Not Provide on Its Own |
 | --- | --- | --- |
-| `QuerydslPredicateExecutor` | Thực thi predicate qua repository được hỗ trợ | Sinh Q-type hoặc bind tham số HTTP |
-| Annotation processing | Sinh Q-type từ mô hình phù hợp | Executor truy cập database |
-| Tự dùng Querydsl query API | Dựng truy vấn backend theo API được chọn | Tự ghép fragment vào mọi Spring Data repository |
-| Querydsl web binding | Chuyển dữ liệu request thành điều kiện theo cấu hình | Quyền truy cập dữ liệu hoặc quyền sửa entity |
-| `QueryByExampleExecutor` | Truy vấn qua probe và ExampleMatcher | Hợp đồng nhận Querydsl Predicate |
+| `QuerydslPredicateExecutor` | Executes predicates through supported repositories | Q-type generation or HTTP parameter binding |
+| Annotation processing | Generates Q-types from compatible models | Database access executor |
+| Direct use of Querydsl query API | Builds backend queries with the chosen API | Automatic fragment wiring into every Spring Data repository |
+| Querydsl web binding | Translates request data into conditions per configuration | Data access permissions or entity modification permissions |
+| `QueryByExampleExecutor` | Queries via probes and ExampleMatcher | Contract accepting Querydsl Predicates |
 
-Nếu chỉ dùng executor từ service thì không bắt buộc phải đưa predicate ra ngoài tầng web. Nếu dùng web binding, cấu hình trường được cho phép và các quy tắc nghiệp vụ là một phần riêng; executor không tự biết trường nào người dùng được quyền tìm kiếm.
+If you only use the executor from a service, you do not have to expose predicates outside the web layer. If web binding is used, configuring allowed fields and business rules is a separate responsibility; the executor does not automatically know which fields a user is authorized to search.
 
-Kết quả là entity cũng không tự mang quyền cập nhật. Luồng đọc bằng Querydsl và luồng ghi vẫn cần hợp đồng nghiệp vụ riêng như các cách đọc repository khác.
+Returning an entity also does not automatically grant update permissions. Querydsl read flows and write flows still require separate business contracts just like other repository reads.
 
-## 11. Chẩn đoán theo đúng lớp bị thiếu
+## 11. Diagnosing by the Missing Layer
 
-| Biểu hiện | Nguyên nhân có thể gặp | Hướng xác định |
+| Symptom | Possible Cause | How to Investigate |
 | --- | --- | --- |
-| Không nhận diện `QuerydslPredicateExecutor` | Thiếu dependency Commons phù hợp hoặc import sai | Kiểm tra lớp abstraction của Spring Data |
-| Không nhận diện Querydsl Predicate | Thiếu thư viện Querydsl hoặc import nhầm Predicate của Java | Kiểm tra package và classpath Querydsl |
-| Không có `QCustomer` | Processor chưa chạy, mô hình chưa được nhận diện hoặc mã sinh chưa tham gia biên dịch | Kiểm tra quy trình sinh và biên dịch Q-type |
-| IDE chạy nhưng build sạch không có Q-type | Phụ thuộc vào mã sinh cũ hoặc cấu hình riêng của IDE | Làm rõ cấu hình annotation processing của build |
-| Repository khởi tạo thất bại sau khi thêm interface | Store không cung cấp fragment tương ứng, thiếu thư viện backend hoặc metadata không hợp lệ | Xác định repository factory và implementation mà module hỗ trợ |
-| Lỗi liên quan namespace persistence | Trộn dependency hoặc processor không tương thích với mô hình Jakarta/Javax | Đồng bộ hệ dependency theo stack thực tế |
-| Predicate biên dịch nhưng truy vấn thất bại | Mapping, biểu thức hoặc backend không hỗ trợ tổ hợp đang dùng | Xem lớp chuyển biểu thức và truy vấn trên store đích |
-| Có nhiều kết quả khi gọi findOne | Điều kiện không bảo đảm duy nhất | Sửa bộ lọc hoặc chọn hợp đồng kết quả phù hợp |
-| Truy vấn rộng hơn dự định | Thiếu điều kiện bắt buộc hoặc ghép AND/OR sai | Đối chiếu cây predicate với quy tắc nghiệp vụ |
-| Kết quả đúng nhưng truy vấn chậm | Điều kiện, collation, truy cập quan hệ hoặc chỉ mục chưa phù hợp | Đối chiếu truy vấn thực tế và kế hoạch thực thi của database |
+| `QuerydslPredicateExecutor` not recognized | Missing suitable Commons dependency or wrong import | Check Spring Data abstraction classes |
+| Querydsl Predicate not recognized | Missing Querydsl library or imported Java Predicate by mistake | Check Querydsl packages and classpath |
+| `QCustomer` is missing | Processor did not run, model not recognized, or generated code not in compilation | Check Q-type generation and compilation setup |
+| Works in IDE but clean build lacks Q-type | Relies on stale generated code or IDE-specific settings | Clarify build annotation processing configuration |
+| Repository initialization fails after adding interface | Store lacks the corresponding fragment, missing backend library, or invalid metadata | Verify repository factory and implementation supported by the module |
+| Persistence namespace errors | Mixed dependencies or processor incompatible with Jakarta/Javax model | Align dependency versions with the actual stack |
+| Predicate compiles but query fails | Mapping, expression, or backend does not support the combination used | Inspect expression translation and query on target store |
+| Multiple results returned on `findOne` | Condition does not guarantee uniqueness | Fix the filter or choose an appropriate result contract |
+| Query is broader than intended | Missing mandatory condition or wrong AND/OR grouping | Compare predicate tree against business rules |
+| Results are right but query is slow | Unsuitable condition, collation, relationship access, or index | Inspect actual generated query and database execution plan |
 
-Không dùng việc thêm ngẫu nhiên dependency làm cách xử lý chung cho mọi lỗi. Thiếu Q-type, thiếu executor và lỗi mapping nằm ở các lớp khác nhau, dù có thể cùng xuất hiện khi repository khởi tạo.
+Do not use random dependency additions as a catch-all fix for every error. Missing Q-types, missing executors, and mapping errors live in different layers even though they may surface together when a repository initializes.
 
-Thông báo exception cụ thể có thể khác theo module và phiên bản. Cần hiểu nguyên nhân ở lớp nào thay vì thiết kế dựa trên một chuỗi thông báo duy nhất.
+Specific exception messages vary by module and version. Understand which layer caused the issue rather than designing around a single error message string.
 
-## 12. Thực hành xác nhận ranh giới Commons và store
+## 12. Practice: Verifying the Boundary Between Commons and Store
 
-Trên một dự án đã có cấu hình Querydsl phù hợp, có thể lần lượt đối chiếu các tình huống:
+On a project with a working Querydsl setup, walk through these scenarios one by one:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Repository có cả JPA và executor | Factory của module JPA cung cấp được khả năng thực thi tương ứng |
-| Thay đổi tên thuộc tính trong domain model | Q-type được tái sinh và các tham chiếu cũ bị phát hiện khi biên dịch |
-| Chỉ truyền tenant, không có tiêu chí tùy chọn | Predicate vẫn giới hạn phạm vi tenant |
-| Thêm trạng thái và hạn mức tối thiểu | Các điều kiện được nối đúng bằng AND |
-| Nhiều khách hàng cùng hạn mức | Sort có ID làm khóa phụ hoạt động theo store |
-| Bộ lọc trả nhiều kết quả nhưng gọi findOne | Lỗi kỳ vọng duy nhất được phân biệt với Optional rỗng |
-| Gọi count hoặc exists | Không cần tải toàn bộ entity chỉ để trả lời câu hỏi tương ứng |
-| Cần fetch join hoặc GROUP BY | Nhận ra giới hạn API executor và chuyển sang cơ chế phù hợp |
-| Đổi sang một store khác | Đánh giá lại module, Q-type, mapping và khả năng hỗ trợ; không chỉ đổi dependency |
+| Repository includes both JPA and executor | The JPA module's factory supplies the corresponding execution capability |
+| Rename a property in the domain model | The Q-type is regenerated and stale references are caught at compile time |
+| Pass only tenant, with no optional criteria | The predicate still restricts scope to the tenant |
+| Add status and minimum credit limit | Conditions are combined properly with AND |
+| Multiple customers share the same credit limit | Sort with ID as a tie-breaker works according to store behavior |
+| Filter matches multiple records but `findOne` is called | Uniqueness error is distinguished from an empty Optional |
+| Call `count` or `exists` | Full entities do not need to be loaded solely to answer those questions |
+| Need fetch join or GROUP BY | Recognize executor API limits and switch to an appropriate mechanism |
+| Switch to a different store | Re-evaluate module, Q-types, mapping, and support; do not just swap a dependency |
 
-`QuerydslPredicateExecutor` hữu ích khi repository cần một hợp đồng chung để thực thi điều kiện Querydsl. Muốn dùng đúng, phải nối được cả chuỗi: domain metadata, Q-type, thư viện Querydsl, repository factory và implementation của store. Interface trong Commons là điểm thống nhất của hợp đồng; khả năng truy vấn thực tế vẫn do mô-đun tích hợp và kho dữ liệu quyết định.
+`QuerydslPredicateExecutor` is valuable when repositories need a common contract to execute Querydsl conditions. To use it properly, the entire chain must align: domain metadata, Q-types, Querydsl libraries, repository factory, and store implementation. The Commons interface is the unifying point of the contract; actual query capability is still governed by the integration module and data store.

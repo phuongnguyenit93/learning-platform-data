@@ -1,37 +1,37 @@
-# `maxInactiveInterval`, thời hạn mặc định và tùy chỉnh cho từng phiên
+# `maxInactiveInterval`, Default Expiration, and Per-Session Customization
 
-Spring Session quản lý session theo vòng đời của từng phiên làm việc. Một thuộc tính quan trọng là `maxInactiveInterval`: khoảng thời gian tối đa mà session được phép không có hoạt động trước khi bị xem là hết hạn. Giá trị này quyết định idle timeout của phiên, ảnh hưởng trực tiếp đến thời gian người dùng có thể tiếp tục sử dụng trạng thái đăng nhập hoặc luồng thao tác.
+Spring Session manages sessions based on the lifecycle of each working session. An important property is `maxInactiveInterval`: the maximum duration a session is allowed to remain inactive before being considered expired. This value determines the session's idle timeout, directly affecting how long a user can continue using their login state or workflow.
 
-Ứng dụng Spring có thể đặt thời hạn mặc định cho các session mới, sau đó điều chỉnh riêng từng session theo nhu cầu nghiệp vụ. Ví dụ, phiên đăng nhập thông thường có thể cho phép không hoạt động 30 phút, trong khi một luồng xác nhận thao tác nhạy cảm chỉ tồn tại 5 phút. Bài học này trình bày ý nghĩa của `maxInactiveInterval`, cách cấu hình thời hạn toàn cục và riêng từng phiên, sự khác nhau giữa idle timeout với cookie max-age và absolute lifetime, cũng như cách xác minh TTL trên Redis/JDBC và kiểm thử hết hạn.
+A Spring application can set a default timeout for new sessions and then customize individual sessions according to business needs. For example, a regular login session may allow 30 minutes of inactivity, while a sensitive action confirmation flow may last only 5 minutes. This lesson explains the meaning of `maxInactiveInterval`, how to configure global and per-session timeouts, the difference between idle timeout, cookie max-age, and absolute lifetime, as well as how to verify TTL in Redis/JDBC and test expiration.
 
-## 1. `maxInactiveInterval` biểu diễn điều gì?
+## 1. What Does `maxInactiveInterval` Represent?
 
-HTTP là giao thức không lưu trạng thái giữa các request. Session giúp server nhận ra các request thuộc cùng một phiên thông qua session ID, thường được gửi trong cookie. Mỗi session có thời điểm tạo, thời điểm truy cập gần nhất và khoảng thời gian không hoạt động tối đa.
+HTTP is a stateless protocol between requests. Sessions help the server recognize requests belonging to the same session via a session ID, usually sent in a cookie. Each session has a creation time, a last accessed time, and a maximum inactive interval.
 
-`maxInactiveInterval` là khoảng thời gian tính từ lần truy cập gần nhất. Nếu phiên không được sử dụng vượt quá khoảng thời gian đó, session được xem là hết hạn. Có thể hình dung thời điểm hết hạn dự kiến như sau:
+`maxInactiveInterval` is the duration measured from the last accessed time. If the session goes unused beyond that duration, the session is considered expired. You can visualize the expected expiration time as follows:
 
 \[
 T_{expiry} = T_{lastAccessed} + maxInactiveInterval
 \]
 
-Ví dụ, một session có `lastAccessedTime` lúc 10:00 và `maxInactiveInterval` là 30 phút thì session hết hạn sau khoảng 10:30 nếu không có request nào tiếp tục sử dụng phiên. Khi một request hợp lệ tiếp tục sử dụng session, thời điểm truy cập gần nhất được cập nhật và thời điểm hết hạn được tính lại.
+For example, if a session has a `lastAccessedTime` at 10:00 and a `maxInactiveInterval` of 30 minutes, the session expires after around 10:30 if no request continues using the session. When a valid request continues using the session, the last accessed time is updated and the expiration time is recalculated.
 
 ```mermaid
 flowchart LR
-    A[Request sử dụng session] --> B[Cập nhật lastAccessedTime]
-    B --> C[Tính thời điểm hết hạn mới]
-    C --> D{Có hoạt động trước khi hết hạn?}
-    D -->|Có| A
-    D -->|Không| E[Session hết hạn]
+    A[Request uses session] --> B[Update lastAccessedTime]
+    B --> C[Calculate new expiration time]
+    C --> D{Activity before expiration?}
+    D -->|Yes| A
+    D -->|No| E[Session expired]
 ```
 
-Điều này có nghĩa `maxInactiveInterval` là idle timeout, không phải thời gian sống tuyệt đối kể từ khi đăng nhập. Người dùng hoạt động đều đặn có thể giữ phiên lâu hơn nhiều so với con số timeout, trừ khi ứng dụng đặt thêm giới hạn tuyệt đối.
+This means `maxInactiveInterval` is an idle timeout, not an absolute lifetime since login. Regularly active users can keep a session alive much longer than the timeout value, unless the application imposes an additional absolute limit.
 
-## 2. Giá trị mặc định của session
+## 2. Default Session Value
 
-Spring Session lưu khoảng thời gian không hoạt động trên từng session. Repository cũng có giá trị mặc định để áp dụng khi tạo session mới. Với `MapSessionRepository`, có thể cấu hình giá trị mặc định bằng `setDefaultMaxInactiveInterval`. Các repository khác có cơ chế cấu hình tương ứng hoặc nhận giá trị từ Spring Boot.
+Spring Session stores the inactive interval on each session. The repository also has a default value applied when creating new sessions. With `MapSessionRepository`, you can configure the default value using `setDefaultMaxInactiveInterval`. Other repositories have corresponding configuration mechanisms or receive the value from Spring Boot.
 
-Trong ứng dụng Spring Boot, thuộc tính thường dùng để cấu hình thời hạn session là `spring.session.timeout`:
+In a Spring Boot application, the property commonly used to configure session timeout is `spring.session.timeout`:
 
 ```yaml
 spring:
@@ -39,9 +39,9 @@ spring:
     timeout: 30m
 ```
 
-Giá trị `30m` nghĩa là 30 phút. Spring Boot hỗ trợ biểu diễn thời lượng bằng các hậu tố như `s`, `m`, `h` hoặc `d`; nên ghi rõ đơn vị để tránh nhầm lẫn. Nếu không khai báo, thời hạn có thể lấy theo mặc định của repository hoặc servlet container tùy cách ứng dụng được cấu hình và phiên bản Spring Boot/Spring Session đang sử dụng. Trong ứng dụng production, nên đặt rõ thời hạn mong muốn và xác minh giá trị thực tế trên session thay vì dựa vào giả định về mặc định.
+The value `30m` means 30 minutes. Spring Boot supports expressing durations with suffixes such as `s`, `m`, `h`, or `d`; explicitly specify the unit to avoid confusion. If omitted, the timeout may fall back to the repository's or servlet container's default depending on how the application is configured and the Spring Boot/Spring Session version in use. In production applications, explicitly set the desired timeout and verify the actual value on the session rather than relying on assumptions about defaults.
 
-Ví dụ với Redis:
+Example with Redis:
 
 ```yaml
 spring:
@@ -55,7 +55,7 @@ spring:
       namespace: shop:session
 ```
 
-Với JDBC, cấu hình timeout có thể dùng cùng thuộc tính session:
+With JDBC, timeout configuration can use the same session property:
 
 ```yaml
 spring:
@@ -67,11 +67,11 @@ spring:
     timeout: 30m
 ```
 
-`spring.session.timeout` là giá trị cấu hình ở cấp ứng dụng. `server.servlet.session.timeout` là thuộc tính của servlet container và có thể làm giá trị fallback trong một số cấu hình Spring Boot khi thuộc tính session riêng không được đặt. Khi dùng Spring Session, hãy ưu tiên cấu hình rõ `spring.session.timeout`, kiểm tra cách Boot phiên bản dự án bind giá trị đó vào repository và tránh đặt hai thuộc tính với giá trị mâu thuẫn.
+`spring.session.timeout` is an application-level configuration property. `server.servlet.session.timeout` is a servlet container property and may act as a fallback value in some Spring Boot configurations when the dedicated session property is not set. When using Spring Session, prefer explicitly configuring `spring.session.timeout`, verify how your project's Boot version binds that value to the repository, and avoid setting two conflicting values.
 
-### 2.1. Đặt mặc định trực tiếp trên repository
+### 2.1. Setting the Default Directly on the Repository
 
-Khi tự cấu hình `MapSessionRepository`, có thể đặt thời hạn mặc định cho session được tạo bởi repository:
+When configuring `MapSessionRepository` manually, you can set the default timeout for sessions created by the repository:
 
 ```java
 import java.time.Duration;
@@ -96,15 +96,15 @@ public class SessionConfiguration {
 }
 ```
 
-Ví dụ dùng API Spring Session 3.x, trong đó khoảng thời gian được biểu diễn bằng `java.time.Duration`. Ở các phiên bản cũ hơn, chữ ký API có thể dùng số giây; cần đối chiếu đúng phiên bản thư viện được dự án quản lý. Nếu dùng Spring Boot auto-configuration với Redis hoặc JDBC, thông thường chỉ cần cấu hình property tương ứng và không tự tạo thêm repository bean nếu không có lý do cụ thể.
+This example uses the Spring Session 3.x API, where durations are represented using `java.time.Duration`. In older versions, the API signature may use seconds; verify against the exact library version managed by your project. If using Spring Boot auto-configuration with Redis or JDBC, you normally only need to configure the corresponding property and avoid declaring an extra repository bean without a specific reason.
 
-Giá trị mặc định của repository được dùng khi tạo session mới. Nó không nên được hiểu là lệnh tự động viết lại timeout của tất cả session đã tồn tại. Những phiên cũ có thể tiếp tục giữ khoảng thời gian đã được lưu trước đó cho đến khi hết hạn hoặc được ứng dụng cập nhật. Khi thay đổi chính sách timeout toàn hệ thống, hãy quyết định rõ cách xử lý session đang hoạt động.
+The repository's default value is used when creating a new session. It should not be assumed to automatically rewrite the timeout of all already-existing sessions. Older sessions may retain the previously stored interval until they expire or are updated by the application. When changing the system-wide timeout policy, decide clearly how to handle active sessions.
 
-## 3. Tùy chỉnh thời hạn cho từng session qua Servlet API
+## 3. Customizing Timeout per Session via the Servlet API
 
-Trong controller hoặc service làm việc với Servlet API, ứng dụng có thể tùy chỉnh idle timeout của một session bằng `HttpSession.setMaxInactiveInterval(int seconds)`. Giá trị được truyền vào tính bằng giây.
+In a controller or service working with the Servlet API, the application can customize the idle timeout of an individual session using `HttpSession.setMaxInactiveInterval(int seconds)`. The passed value is in seconds.
 
-Ví dụ đặt timeout 5 phút cho một luồng xác nhận thao tác:
+Example setting a 5-minute timeout for an action confirmation flow:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -119,15 +119,15 @@ public class ConfirmationController {
     public String startConfirmation(HttpServletRequest request) {
         HttpSession session = request.getSession();
         session.setAttribute("confirmationPending", true);
-        session.setMaxInactiveInterval(5 * 60); // 5 phút, đơn vị giây
+        session.setMaxInactiveInterval(5 * 60); // 5 minutes, in seconds
         return "Confirmation started";
     }
 }
 ```
 
-Khi Spring Session filter đã bọc request, thao tác trên `HttpSession` được chuyển đến session do Spring Session quản lý. Timeout tùy chỉnh được lưu cùng trạng thái session và có hiệu lực với phiên đó. Những session khác tiếp tục dùng thời hạn mặc định hoặc thời hạn riêng mà chúng đã được đặt.
+Once the Spring Session filter has wrapped the request, operations on `HttpSession` are delegated to the session managed by Spring Session. The custom timeout is saved with the session state and takes effect for that session. Other sessions continue using the default timeout or their own custom timeout.
 
-Có thể đọc lại giá trị hiện tại bằng `getMaxInactiveInterval()`:
+You can read back the current value using `getMaxInactiveInterval()`:
 
 ```java
 HttpSession session = request.getSession(false);
@@ -137,26 +137,26 @@ if (session != null) {
 }
 ```
 
-Không ghi session ID hoặc cookie vào log để chẩn đoán. Thời hạn không phải dữ liệu bí mật, nhưng vẫn nên tránh log quá nhiều thông tin về phiên người dùng trong môi trường production.
+Do not log session IDs or cookies for diagnostics. The timeout is not secret data, but you should still avoid logging excessive information about user sessions in production.
 
-### 3.1. Tùy chỉnh theo loại người dùng hoặc nghiệp vụ
+### 3.1. Customizing by User Type or Business Flow
 
-Một ứng dụng có thể áp dụng thời hạn khác nhau theo loại phiên:
+An application may apply different timeouts depending on the session type:
 
-| Loại phiên | Ví dụ idle timeout | Lý do |
+| Session Type | Example Idle Timeout | Reason |
 | --- | ---: | --- |
-| Phiên đăng nhập thông thường | 30 phút | Cân bằng trải nghiệm và rủi ro phiên bị bỏ quên |
-| Luồng xác nhận thao tác nhạy cảm | 5 phút | Giảm thời gian trạng thái chờ xác nhận còn hiệu lực |
-| Quy trình nhập liệu nhiều bước | 20 phút | Cho phép người dùng tạm dừng trong thời gian hợp lý |
-| Phiên kiosk hoặc thiết bị dùng chung | 2–5 phút | Hạn chế người tiếp theo tiếp tục phiên bị bỏ quên |
+| Regular login session | 30 minutes | Balance user experience and risk of abandoned sessions |
+| Sensitive action confirmation flow | 5 minutes | Reduce the window during which pending confirmation state remains valid |
+| Multi-step data entry workflow | 20 minutes | Allow users to pause for a reasonable period |
+| Kiosk or shared device session | 2–5 minutes | Limit the next user from continuing an abandoned session |
 
-Các con số chỉ là ví dụ để minh họa cách phân loại. Chính sách thật cần dựa trên mức độ nhạy cảm của thao tác, cách xác thực lại, thời gian hoàn thành công việc và yêu cầu bảo mật của sản phẩm.
+These numbers are only examples to illustrate categorization. Real policies must be based on action sensitivity, re-authentication methods, task completion time, and product security requirements.
 
-Không nên đặt timeout rất dài cho toàn bộ session chỉ vì một vài luồng cần thêm thời gian. Thay vào đó, giữ mặc định phù hợp và chỉ điều chỉnh session hoặc trạng thái con cần thiết. Nếu chỉ một bước xác nhận cần sống 5 phút, có thể lưu thời điểm hết hạn của bước xác nhận riêng trong session và kiểm tra nó khi xử lý request; điều này giúp giới hạn nghiệp vụ rõ ràng ngay cả khi session đăng nhập còn hoạt động.
+Avoid setting a very long timeout for the entire session just because a few flows need extra time. Instead, keep an appropriate default and adjust only the necessary session or sub-state. If only a single confirmation step needs to live for 5 minutes, you can store a separate expiration timestamp for that confirmation step inside the session and check it when handling requests; this enforces a clear business limit even while the login session remains active.
 
-## 4. Tùy chỉnh thời hạn bằng Spring Session `Session` API
+## 4. Customizing Timeout via the Spring Session `Session` API
 
-Spring Session định nghĩa abstraction `Session` với phương thức dùng `Duration`. Cách này hữu ích khi viết adapter, service hoặc test làm việc trực tiếp với `SessionRepository`, thay vì thông qua `HttpSession`.
+Spring Session defines the `Session` abstraction with methods taking `Duration`. This approach is useful when writing adapters, services, or tests that interact directly with `SessionRepository` instead of going through `HttpSession`.
 
 ```java
 import java.time.Duration;
@@ -180,56 +180,56 @@ public class SessionTimeoutExample {
 }
 ```
 
-Trong ví dụ này, `createSession()` tạo một đối tượng session với giá trị mặc định của repository. `setMaxInactiveInterval(Duration)` ghi đè thời hạn cho đối tượng cụ thể. `save(session)` lưu thay đổi vào repository. Trong ứng dụng web, controller thường tiếp tục dùng `HttpSession`; không cần truy cập trực tiếp repository chỉ để đặt timeout của request hiện tại.
+In this example, `createSession()` creates a session object with the repository's default value. `setMaxInactiveInterval(Duration)` overrides the timeout for that specific object. `save(session)` persists the change to the repository. In web applications, controllers usually continue using `HttpSession`; there is no need to access the repository directly just to set the current request's timeout.
 
-Khi dùng `HttpSession`, Servlet API nhận số giây; khi dùng Spring Session `Session`, API nhận `Duration`. Không nhầm hai kiểu tham số. Có thể chuyển đổi rõ ràng:
+When using `HttpSession`, the Servlet API takes seconds; when using Spring Session `Session`, the API takes `Duration`. Do not confuse the two parameter types. You can convert explicitly:
 
 ```java
 Duration idleTimeout = Duration.ofMinutes(5);
 session.setMaxInactiveInterval(Math.toIntExact(idleTimeout.toSeconds()));
 ```
 
-`Math.toIntExact` giúp phát hiện nếu số giây vượt giới hạn kiểu `int` của Servlet API, thay vì âm thầm tràn số.
+`Math.toIntExact` helps catch cases where the number of seconds exceeds the Servlet API's `int` range, instead of silently overflowing.
 
-## 5. Ý nghĩa của giá trị âm, bằng không và thời hạn rất dài
+## 5. Meaning of Negative, Zero, and Very Long Timeouts
 
-Với Servlet API, `HttpSession.setMaxInactiveInterval` nhận số giây. Giá trị âm biểu thị session không tự hết hạn do inactivity. Không dùng `0` để biểu thị “vô hạn”: cách xử lý giá trị bằng không có thể khác nhau giữa Servlet container và repository, và trong một số implementation của Spring Session nó khiến phiên được xem là hết hạn gần như ngay lập tức. Với Spring Session `Duration`, giá trị âm thường được dùng để biểu thị không hết hạn theo idle timeout; hành vi chính xác nên được kiểm tra theo implementation và phiên bản repository.
+With the Servlet API, `HttpSession.setMaxInactiveInterval` takes seconds. A negative value indicates the session does not automatically expire due to inactivity. Do not use `0` to mean "infinite": zero handling can differ between Servlet containers and repositories, and in some Spring Session implementations it causes the session to be considered expired almost immediately. With Spring Session `Duration`, a negative value is typically used to indicate no idle-timeout expiration; the exact behavior should be verified against the repository implementation and version.
 
-Không nên dùng session không hết hạn cho tài khoản người dùng thông thường. Một session tồn tại vô hạn làm tăng tác động nếu cookie bị lộ hoặc thiết bị bị bỏ quên. Nếu sản phẩm cần “ghi nhớ đăng nhập”, hãy thiết kế cơ chế persistent login có token được quản lý, thu hồi và xoay vòng riêng; không đơn giản đặt idle timeout thành vô hạn.
+Do not use non-expiring sessions for normal user accounts. An indefinitely valid session increases impact if a cookie is leaked or a device is left unattended. If the product requires "remember me" functionality, design a dedicated persistent login mechanism with managed, revocable, and rotatable tokens; do not simply set the idle timeout to infinite.
 
-Thời hạn rất dài cũng làm tăng số phiên tồn tại đồng thời và dung lượng kho dữ liệu. Với Redis, điều này ảnh hưởng bộ nhớ và chính sách eviction. Với JDBC, nó làm tăng số bản ghi và chi phí dọn dữ liệu. Với Map repository, nó giữ object trong heap lâu hơn và có thể làm tăng áp lực garbage collection.
+Very long timeouts also increase the number of concurrent live sessions and data store footprint. With Redis, this impacts memory and eviction policies. With JDBC, it increases record counts and cleanup costs. With a Map repository, it keeps objects in the heap longer and can increase garbage collection pressure.
 
-## 6. Phân biệt idle timeout, cookie max-age và absolute lifetime
+## 6. Distinguishing Idle Timeout, Cookie Max-Age, and Absolute Lifetime
 
-Ba khái niệm này thường bị nhầm lẫn nhưng điều khiển những phần khác nhau:
+These three concepts are often confused, yet they control different parts:
 
-| Khái niệm | Áp dụng ở đâu | Ý nghĩa |
+| Concept | Where It Applies | Meaning |
 | --- | --- | --- |
-| Idle timeout (`maxInactiveInterval`) | Server-side session/repository | Thời gian không hoạt động tối đa trước khi session hết hạn |
-| Cookie `Max-Age` hoặc `Expires` | Trình duyệt | Thời gian trình duyệt giữ cookie chứa session ID |
-| Absolute lifetime | Chính sách ứng dụng/xác thực | Tổng thời gian tối đa từ lúc xác thực hoặc tạo phiên, kể cả khi người dùng vẫn hoạt động |
+| Idle timeout (`maxInactiveInterval`) | Server-side session/repository | Maximum inactivity period before the session expires |
+| Cookie `Max-Age` or `Expires` | Browser | How long the browser retains the cookie containing the session ID |
+| Absolute lifetime | Application/authentication policy | Maximum total duration since authentication or session creation, even if the user remains active |
 
-Ví dụ, cookie có thể được giữ trong trình duyệt 7 ngày, nhưng session phía server có idle timeout 30 phút. Sau 30 phút không hoạt động, cookie vẫn có thể được gửi lên, nhưng repository từ chối session đã hết hạn và ứng dụng yêu cầu xác thực lại. Ngược lại, trình duyệt có thể xóa cookie khi đóng cửa sổ dù dữ liệu session phía server vẫn tồn tại cho đến khi TTL kết thúc.
+For example, a cookie may be kept in the browser for 7 days, while the server-side session has a 30-minute idle timeout. After 30 minutes of inactivity, the cookie might still be sent, but the repository rejects the expired session and the application requires re-authentication. Conversely, the browser may delete the cookie upon closing the window even though server-side session data remains until its TTL expires.
 
-Absolute lifetime cần được kiểm tra riêng. Khi xác thực thành công, ứng dụng có thể lưu thời điểm xác thực vào session:
+Absolute lifetime must be checked separately. Upon successful authentication, the application can store the authentication timestamp in the session:
 
 ```java
 session.setAttribute("authenticatedAt", Instant.now());
 ```
 
-Trong mỗi request được bảo vệ, kiểm tra thời điểm này với giới hạn tuyệt đối, ví dụ 8 giờ. Nếu đã vượt quá giới hạn, thực hiện logout/invalidate và yêu cầu xác thực lại. Không chỉ dựa vào `maxInactiveInterval`, vì hoạt động liên tục có thể gia hạn idle timeout.
+On each protected request, check this timestamp against the absolute limit, such as 8 hours. If the limit is exceeded, perform logout/invalidation and require re-authentication. Do not rely solely on `maxInactiveInterval`, because continuous activity can keep extending the idle timeout.
 
-Một chính sách thường gặp là kết hợp idle timeout 30 phút với absolute lifetime 8 giờ. Khi người dùng không hoạt động, phiên hết hạn sớm sau 30 phút. Nếu người dùng liên tục hoạt động, phiên vẫn bị buộc xác thực lại khi đạt 8 giờ. Con số thực tế tùy thuộc vào mức độ rủi ro và yêu cầu sản phẩm.
+A common policy combines a 30-minute idle timeout with an 8-hour absolute lifetime. When a user is inactive, the session expires early after 30 minutes. If the user remains continuously active, the session is still forced to re-authenticate at 8 hours. Exact numbers depend on risk level and product requirements.
 
-## 7. Timeout được áp dụng thế nào ở Redis và JDBC?
+## 7. How Is Timeout Applied in Redis and JDBC?
 
-Spring Session giữ semantics của idle timeout ở lớp `Session`, còn repository chuyển trạng thái đó thành cơ chế lưu trữ phù hợp.
+Spring Session maintains idle timeout semantics at the `Session` layer, while the repository translates that state into an appropriate storage mechanism.
 
 ### 7.1. Redis
 
-Với Redis, session được lưu thành các key và có TTL do repository quản lý. Khi session được truy cập và lưu lại, thời hạn có thể được làm mới dựa trên `maxInactiveInterval`. TTL giúp Redis tự loại bỏ dữ liệu sau khi hết hạn, nhưng việc phát hiện expiration và phát sự kiện hết hạn có thể không xảy ra chính xác tại thời điểm TTL về 0.
+With Redis, sessions are stored as keys with TTLs managed by the repository. When a session is accessed and saved, the expiration can be refreshed based on `maxInactiveInterval`. TTL allows Redis to automatically remove data after expiration, though expiration detection and event emission may not happen at the exact second the TTL hits 0.
 
-Ví dụ:
+Example:
 
 ```yaml
 spring:
@@ -239,13 +239,13 @@ spring:
       namespace: app:session
 ```
 
-Để kiểm tra TTL, tìm key session trong namespace và dùng `PTTL` trên một key cụ thể. Không dùng `KEYS *` trên production. Cấu trúc key nội bộ có thể thay đổi theo phiên bản; hãy dựa trên namespace và tài liệu đúng phiên bản. Cũng cần phân biệt key dữ liệu session với key phụ trợ cho expiration/index nếu repository đang sử dụng.
+To inspect TTL, find a session key in the namespace and use `PTTL` on a specific key. Do not run `KEYS *` in production. Internal key structure may change across versions; rely on the namespace and documentation for your exact version. Also distinguish session data keys from auxiliary keys for expiration/indexing if used by the repository.
 
 ### 7.2. JDBC
 
-Với JDBC, repository lưu thời điểm hết hạn hoặc thông tin thời hạn trong bảng session. Khi truy cập session, thời gian truy cập gần nhất và thời điểm hết hạn được cập nhật theo chính sách repository. Các bản ghi hết hạn có thể được dọn bởi tác vụ cleanup; không giả định row biến mất chính xác ngay giây đầu tiên sau khi hết hạn.
+With JDBC, the repository stores the expiration timestamp or timeout metadata in the session table. When a session is accessed, the last accessed time and expiration timestamp are updated according to repository policy. Expired records may be cleaned up by a cleanup job; do not assume a row disappears the exact first second after expiration.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -255,30 +255,30 @@ spring:
       cleanup-cron: "0 * * * * *"
 ```
 
-Biểu thức cron trên chỉ là ví dụ chạy mỗi phút; property và khả năng cấu hình cleanup cần được xác nhận theo phiên bản Spring Boot/Spring Session đang dùng. Nếu dự án quản lý cleanup bằng scheduler hoặc migration/job riêng, bảo đảm không có nhiều cơ chế xung đột xóa session.
+The cron expression above is just an example running every minute; the property and cleanup configurability must be verified against the Spring Boot/Spring Session version in use. If the project manages cleanup using its own scheduler or migration/job, ensure multiple mechanisms do not conflict when deleting sessions.
 
-### 7.3. Map trong bộ nhớ
+### 7.3. In-Memory Map
 
-`MapSessionRepository` kiểm tra thời hạn khi tìm session và giữ dữ liệu trong heap của JVM. Nó không cung cấp TTL phân tán của một kho dữ liệu chuyên dụng. Session hết hạn về mặt logic có thể không còn được trả về như một phiên hợp lệ, nhưng việc dọn các entry cũ khỏi map và giải phóng heap phụ thuộc vào implementation. Cần theo dõi dung lượng và số lượng session trong môi trường chạy dài ngày.
+`MapSessionRepository` checks expiration during session lookup and keeps data in the JVM heap. It does not provide the distributed TTL of a dedicated data store. Logically expired sessions may no longer be returned as valid, but removing stale entries from the map and freeing heap space depends on the implementation. Monitor memory usage and session counts in long-running environments.
 
-## 8. Điều gì xảy ra khi thay đổi timeout toàn cục?
+## 8. What Happens When Changing the Global Timeout?
 
-Thay đổi `spring.session.timeout` rồi restart ứng dụng sẽ ảnh hưởng đến giá trị mặc định được cấu hình cho session mới theo cách auto-configuration của phiên bản đang dùng. Không nên giả định mọi session đã lưu trong Redis hoặc JDBC được cập nhật lại ngay lập tức.
+Changing `spring.session.timeout` and restarting the application affects the default value configured for new sessions according to the auto-configuration of the version in use. Do not assume every session already stored in Redis or JDBC is immediately updated.
 
-Ví dụ, hôm nay ứng dụng tạo session với timeout 60 phút. Ngày mai cấu hình giảm xuống 20 phút. Những session cũ có thể vẫn mang timeout 60 phút nếu repository đã lưu giá trị này trên từng session. Các session mới được tạo sau khi cấu hình mới có hiệu lực sẽ dùng 20 phút. Hành vi cụ thể còn tùy repository và cách phiên được cập nhật khi request đến.
+For example, today the application creates sessions with a 60-minute timeout. Tomorrow the configuration is reduced to 20 minutes. Older sessions may still retain the 60-minute timeout if the repository stored that value per session. New sessions created after the new configuration takes effect will use 20 minutes. Exact behavior also depends on the repository and how sessions are updated on incoming requests.
 
-Nếu chính sách bảo mật yêu cầu giảm thời hạn cho cả session đang hoạt động, cần một kế hoạch chuyển đổi rõ ràng:
+If a security policy requires shortening the lifetime for active sessions as well, a clear transition plan is needed:
 
-1. Quyết định có chấp nhận đăng xuất toàn bộ người dùng hay không.
-2. Nếu phải giữ phiên, xây dựng công việc cập nhật timeout cho session đang tồn tại bằng API hoặc công cụ quản trị phù hợp với repository.
-3. Kiểm thử với dữ liệu phiên thực tế và xác minh các instance đều áp dụng cùng chính sách.
-4. Theo dõi số phiên bị hết hạn và số lần người dùng phải xác thực lại sau thay đổi.
+1. Decide whether forcing all users to log out is acceptable.
+2. If sessions must be preserved, build a task to update the timeout for existing sessions using an API or administrative tool appropriate for the repository.
+3. Test with realistic session data and verify all instances apply the same policy.
+4. Monitor the number of expired sessions and re-authentication frequency after the change.
 
-Không sửa trực tiếp key Redis hoặc row JDBC theo cách phụ thuộc cấu trúc nội bộ nếu không có kế hoạch tương thích và kiểm thử. Dùng API repository hoặc công cụ được Spring Session hỗ trợ để tránh làm hỏng định dạng lưu trữ.
+Do not directly modify Redis keys or JDBC rows in a way that depends on internal structure without a compatibility plan and testing. Use repository APIs or tools supported by Spring Session to avoid corrupting the storage format.
 
-## 9. Kiểm thử timeout và thời hạn riêng từng session
+## 9. Testing Default and Per-Session Timeouts
 
-Kiểm thử cần xác minh cả giá trị cấu hình và hành vi hết hạn. Một unit test có thể kiểm tra session được tạo với timeout mặc định rồi ghi đè bằng timeout riêng:
+Tests should verify both configured values and expiration behavior. A unit test can check that a session is created with the default timeout and then overridden with a custom timeout:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -314,52 +314,52 @@ class SessionTimeoutTest {
 }
 ```
 
-Test trên kiểm tra giá trị mặc định và override, không phải kiểm thử TTL vật lý của Redis/JDBC. Đối với integration test, hãy dùng repository thật trong Testcontainers hoặc môi trường test riêng:
+The test above verifies the default value and override, not physical TTL in Redis/JDBC. For integration tests, use a real repository in Testcontainers or a dedicated test environment:
 
-1. Tạo session với timeout ngắn, ví dụ 3–5 giây.
-2. Gửi request tạo session và giữ cookie.
-3. Gửi request tiếp theo trước khi hết hạn để xác nhận hoạt động làm mới idle timeout theo thiết kế.
-4. Ngừng gửi request lâu hơn timeout rồi gửi lại cookie; ứng dụng phải xem phiên là hết hạn.
-5. Tạo một session khác với timeout riêng, xác minh phiên đó hết hạn theo thời hạn riêng mà không ảnh hưởng session khác.
-6. Kiểm tra trạng thái key TTL trên Redis hoặc expiry metadata/cleanup trên JDBC.
+1. Create a session with a short timeout, such as 3–5 seconds.
+2. Send a request creating the session and keep the cookie.
+3. Send a follow-up request before expiration to confirm activity refreshes the idle timeout as designed.
+4. Stop sending requests for longer than the timeout, then resend the cookie; the application must treat the session as expired.
+5. Create another session with a custom timeout, verifying it expires on its own schedule without affecting other sessions.
+6. Inspect Redis key TTL or JDBC expiry metadata/cleanup.
 
-Không nên dựa vào `Thread.sleep` dài và thời điểm chính xác tuyệt đối trong unit test vì scheduler, clock và độ trễ hạ tầng có thể làm test chập chờn. Dùng timeout ngắn ở integration test, polling có giới hạn và khoảng dung sai hợp lý. Với kiểm thử chính xác thời gian, thiết kế abstraction clock nếu logic ứng dụng tự quản lý absolute lifetime.
+Avoid relying on long `Thread.sleep` calls and exact wall-clock timing in unit tests because schedulers, clocks, and infrastructure latency can make tests flaky. Use short timeouts in integration tests, bounded polling, and reasonable tolerance windows. For exact time testing, design a clock abstraction if application logic manages absolute lifetime itself.
 
-## 10. Các lỗi thường gặp khi cấu hình timeout
+## 10. Common Pitfalls When Configuring Timeouts
 
-- **Nhầm đơn vị:** `HttpSession.setMaxInactiveInterval` nhận giây, còn Spring Session `Session#setMaxInactiveInterval` nhận `Duration` ở API hiện đại. Truyền `30` với ý định 30 phút sẽ thành 30 giây ở Servlet API.
-- **Chỉ thay timeout mặc định nhưng quên session cũ:** các session đã lưu có thể tiếp tục giữ giá trị cũ. Cần kế hoạch cập nhật hoặc thu hồi.
-- **Dùng idle timeout thay absolute lifetime:** request liên tục có thể kéo dài phiên vô hạn nếu không có giới hạn tuyệt đối.
-- **Nhầm cookie còn hạn với session còn hiệu lực:** cookie chỉ mang ID; repository vẫn có thể từ chối session đã hết hạn.
-- **Đặt timeout âm để tránh người dùng đăng nhập lại:** phiên không tự hết hạn làm tăng rủi ro khi thiết bị bị bỏ quên hoặc cookie bị lộ.
-- **Cho rằng TTL đồng nghĩa sự kiện chạy đúng giây hết hạn:** Redis expiration và JDBC cleanup có thể bất đồng bộ hoặc trễ.
-- **Không kiểm tra timeout riêng từng phiên:** một luồng nghiệp vụ đặt timeout dài có thể vô tình kéo dài cả phiên đăng nhập nếu dùng chung session.
-- **Không kiểm tra giá trị runtime:** cấu hình property có thể bị profile khác hoặc bean tự khai báo ghi đè.
+- **Confusing units:** `HttpSession.setMaxInactiveInterval` takes seconds, whereas Spring Session `Session#setMaxInactiveInterval` takes `Duration` in modern APIs. Passing `30` intending 30 minutes becomes 30 seconds in the Servlet API.
+- **Changing only the default timeout and forgetting existing sessions:** previously stored sessions may keep the old value. A plan to update or revoke them is needed.
+- **Using idle timeout in place of absolute lifetime:** continuous requests can extend a session indefinitely without an absolute cap.
+- **Confusing a valid cookie with a valid session:** the cookie only carries the ID; the repository can still reject an expired session.
+- **Setting a negative timeout to avoid re-login:** non-expiring sessions increase risk if a device is unattended or a cookie is exposed.
+- **Assuming TTL means events fire at the exact expiration second:** Redis expiration and JDBC cleanup can be asynchronous or delayed.
+- **Not checking per-session overrides:** a business flow setting a long timeout can accidentally extend the entire login session if they share a session.
+- **Not verifying runtime values:** property configuration can be overridden by another profile or manually declared beans.
 
-## 11. Checklist thiết kế chính sách thời hạn
+## 11. Expiration Policy Design Checklist
 
-Trước khi phát hành, hãy xác nhận:
+Before releasing, confirm:
 
-- [ ] Đã xác định idle timeout mặc định phù hợp với loại ứng dụng và mức độ nhạy cảm.
-- [ ] Đã đặt rõ `spring.session.timeout` hoặc xác minh fallback được sử dụng.
-- [ ] Đã phân biệt timeout mặc định của repository với timeout riêng của session.
-- [ ] Các API đặt timeout dùng đúng đơn vị: giây với `HttpSession`, `Duration` với Spring Session `Session`.
-- [ ] Session cũ được xử lý khi chính sách timeout thay đổi.
-- [ ] Cookie `Max-Age`/`Expires` không bị nhầm với thời hạn server-side.
-- [ ] Có absolute lifetime nếu yêu cầu bảo mật cần giới hạn tổng thời gian đăng nhập.
-- [ ] Đã kiểm thử timeout trên repository thực tế và nhiều instance nếu triển khai phân tán.
-- [ ] Có giám sát session hết hạn, dung lượng Redis/JDBC và tác động đến trải nghiệm đăng nhập.
+- [ ] Default idle timeout is defined to match the application type and sensitivity level.
+- [ ] `spring.session.timeout` is explicitly set or the active fallback is verified.
+- [ ] Repository default timeout is distinguished from per-session custom timeouts.
+- [ ] Timeout-setting APIs use the right units: seconds for `HttpSession`, `Duration` for Spring Session `Session`.
+- [ ] Existing sessions are handled when the timeout policy changes.
+- [ ] Cookie `Max-Age`/`Expires` is not confused with server-side expiration.
+- [ ] Absolute lifetime is implemented if security requirements cap total login duration.
+- [ ] Timeouts are tested against a real repository and multiple instances if deployed distributedly.
+- [ ] Monitoring is in place for expired sessions, Redis/JDBC capacity, and impact on login experience.
 
-## 12. Tự kiểm tra kiến thức
+## 12. Self-Check
 
-Bạn đã nắm được nội dung nếu có thể giải thích:
+You have mastered this topic if you can explain:
 
-- `maxInactiveInterval` được tính từ thời điểm nào và vì sao nó có thể được làm mới?
-- `spring.session.timeout` khác với `MapSessionRepository#setDefaultMaxInactiveInterval` như thế nào?
-- Làm thế nào đặt timeout 5 phút cho một session qua `HttpSession` và qua Spring Session `Session` API?
-- Vì sao đổi timeout mặc định không nhất thiết cập nhật ngay những session đã tồn tại?
-- Idle timeout khác cookie max-age và absolute lifetime ở điểm nào?
-- Redis, JDBC và Map repository thể hiện thời hạn và cleanup khác nhau ra sao?
-- Cần kiểm thử những tình huống nào để xác nhận timeout mặc định và timeout riêng?
+- From what timestamp is `maxInactiveInterval` measured, and why can it be refreshed?
+- How does `spring.session.timeout` differ from `MapSessionRepository#setDefaultMaxInactiveInterval`?
+- How do you set a 5-minute timeout for a single session via `HttpSession` and via the Spring Session `Session` API?
+- Why does changing the default timeout not necessarily update already-existing sessions immediately?
+- How does idle timeout differ from cookie max-age and absolute lifetime?
+- How do Redis, JDBC, and Map repositories represent expiration and handle cleanup differently?
+- Which scenarios should be tested to verify default and per-session timeouts?
 
-`maxInactiveInterval` giúp kiểm soát thời gian một phiên được phép không hoạt động. Cấu hình mặc định tạo chính sách chung, còn override theo từng session cho phép điều chỉnh theo nhu cầu nghiệp vụ. Để chính sách có hiệu lực đúng, cần phân biệt idle timeout với cookie và absolute lifetime, hiểu cách repository triển khai TTL, đồng thời xác minh bằng request thực tế và dữ liệu của kho đang dùng.
+`maxInactiveInterval` controls how long a session is allowed to remain inactive. Default configuration establishes a global policy, while per-session overrides allow tuning for specific business needs. For the policy to take effect accurately, distinguish idle timeout from cookies and absolute lifetime, understand how the repository implements TTL, and verify with real requests and data in your target store.

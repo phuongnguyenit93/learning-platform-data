@@ -1,31 +1,31 @@
-# Bảo đảm callback dùng chung an toàn với nhiều yêu cầu đồng thời
+# Ensuring Shared Callbacks Are Safe for Concurrent Requests
 
-> **Chương:** Vận hành — **Module:** SPRING_AI_TOOL_CALLING. Bài này xét ứng dụng Spring AI **2.1.0** phục vụ nhiều người dùng đồng thời bằng `ChatClient`, `@Tool`, `ToolCallback`, JSON Schema và `ToolContext`. Mục tiêu là giữ dữ liệu, quyền truy cập và trạng thái của từng lời gọi độc lập dù các yêu cầu cùng dùng một callback Java. Phần điều phối model, xử lý lỗi, giám sát và kiểm thử được đặt trong đúng bối cảnh vận hành tool calling.
+> **Chapter:** Operations — **Module:** SPRING_AI_TOOL_CALLING. This lesson examines a Spring AI **2.1.0** application serving multiple concurrent users with `ChatClient`, `@Tool`, `ToolCallback`, JSON Schema, and `ToolContext`. The goal is to keep data, access permissions, and per-call state independent even when requests share a single Java callback instance. Model orchestration, error handling, monitoring, and testing are placed in the proper context of tool calling operations.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dùng chung đối tượng callback** với **dùng chung dữ liệu của từng request**.
-2. Nhận diện race condition, rò rỉ tenant/user và các nguồn trạng thái ẩn trong `@Tool`, `FunctionToolCallback`, `ToolCallback`, converter hoặc service phụ thuộc.
-3. Thiết kế tool **stateless**, truyền `tenantId`, `userId` và request ID bằng `ToolContext` được tạo cho mỗi request; thực thi kiểm tra quyền trong tầng nghiệp vụ.
-4. Giải thích vì sao cần đồng bộ **theo session** đối với nhiều lượt chat cùng một hội thoại, trong khi các session khác nhau vẫn nên chạy đồng thời.
-5. Kiểm tra an toàn với lời gọi đồng thời có chủ đích, retry, timeout, idempotency, giới hạn và observability.
+1. Distinguish between **sharing callback objects** and **sharing per-request data**.
+2. Identify race conditions, tenant/user leakage, and hidden state sources in `@Tool`, `FunctionToolCallback`, `ToolCallback`, converters, or dependent services.
+3. Design **stateless** tools, passing `tenantId`, `userId`, and request ID via a per-request `ToolContext`; enforce authorization checks in the domain layer.
+4. Explain why **per-session** synchronization is needed for multiple chat turns in the same conversation, while different sessions should still run concurrently.
+5. Verify safety under intentional concurrent calls, retries, timeouts, idempotency, limits, and observability.
 
-## 2. Vấn đề xảy ra như thế nào?
+## 2. How Does the Problem Happen?
 
-Giả sử một `ChatClient` và một bean `OrderTools` được dùng chung để phục vụ hai yêu cầu HTTP:
+Suppose a shared `ChatClient` and a shared `OrderTools` bean serve two HTTP requests:
 
-| Thời điểm | Request A | Request B |
+| Time | Request A | Request B |
 | --- | --- | --- |
-| T1 | Người dùng Alice thuộc tenant `ACME` hỏi đơn `ORD-7` | |
-| T2 | Callback ghi `currentTenant = "ACME"` | |
-| T3 | | Người dùng Bob thuộc tenant `BETA` hỏi đơn `ORD-9` |
-| T4 | | Callback ghi `currentTenant = "BETA"` |
-| T5 | Callback A đọc lại `currentTenant` và truy vấn `ORD-7` bằng tenant `BETA` | |
-| T6 | | Callback B hoàn tất bình thường |
+| T1 | User Alice from tenant `ACME` asks about order `ORD-7` | |
+| T2 | Callback writes `currentTenant = "ACME"` | |
+| T3 | | User Bob from tenant `BETA` asks about order `ORD-9` |
+| T4 | | Callback writes `currentTenant = "BETA"` |
+| T5 | Callback A reads `currentTenant` and queries `ORD-7` using tenant `BETA` | |
+| T6 | | Callback B completes normally |
 
-Dù phương thức `@Tool` nhận đối số JSON chính xác, **biến thành viên chung có thể bị ghi đè giữa hai luồng**. Kết quả tùy cách kiểm tra ở service: A có thể nhận dữ liệu không đúng, gặp lỗi quyền hoặc gây rò rỉ giữa tenant nếu truy vấn không ràng buộc tenant.
+Even though the `@Tool` method receives the exact JSON arguments, **shared instance fields can be overwritten between two threads**. Depending on how the service checks permissions, A may receive incorrect data, encounter an authorization error, or cause cross-tenant data leakage if the query is not tenant-scoped.
 
 ```mermaid
 sequenceDiagram
@@ -35,33 +35,33 @@ sequenceDiagram
     A->>T: set currentTenant = ACME
     B->>T: set currentTenant = BETA
     A->>T: getOrder("ORD-7")
-    Note over T: Đọc currentTenant = BETA
-    T-->>A: Sai ngữ cảnh / truy cập sai tenant
+    Note over T: Reads currentTenant = BETA
+    T-->>A: Wrong context / wrong tenant access
 ```
 
-Một điểm dễ nhầm: Spring AI không biến mọi phương thức `@Tool` thành tác vụ chạy song song. Nhưng khi máy chủ nhận **nhiều request** cùng lúc, cùng một đối tượng tool có thể bị gọi từ nhiều luồng hoặc luồng reactive khác nhau; với mô hình có thể phát ra nhiều tool call và với hệ thống tự chạy callback song song, yêu cầu thread-safe còn quan trọng hơn. **Đừng dựa vào giả định callback chỉ được gọi tuần tự.**
+A common misconception: Spring AI does not turn every `@Tool` method into a parallel task. However, when a server receives **multiple requests** at the same time, the same tool object can be invoked from multiple threads or reactive threads; with models that can emit multiple tool calls and systems that run callbacks in parallel, thread-safety becomes even more critical. **Never rely on the assumption that callbacks are only called sequentially.**
 
-## 3. Có thể chia sẻ gì và phải tách gì?
+## 3. What Can Be Shared and What Must Be Isolated?
 
-| Thành phần | Phạm vi thường phù hợp | Điều kiện |
+| Component | Typically Appropriate Scope | Condition |
 | --- | --- | --- |
-| `ChatClient` đã cấu hình | Có thể tái sử dụng giữa các request | Tạo **prompt/request spec mới** cho mỗi lần `.prompt()`; không cất spec đang xây trong field dùng chung |
-| `@Tool` object, `ToolCallback`, `ToolCallbackProvider` | Có thể tái sử dụng | Callback và mọi dependency dùng chung phải an toàn khi gọi đồng thời; không ghi request data vào instance field |
-| `ToolDefinition`, JSON Schema, cấu hình converter | Dùng chung | Cố định sau khởi tạo; không sửa trong lúc request đang chạy |
-| Repository/service, HTTP client, connection pool | Dùng chung theo thiết kế framework | Tuân theo cam kết thread-safety của implementation; giao dịch và quyền cần gắn đúng request |
-| `ToolContext` chứa `tenantId`, `userId`, correlation ID | **Mỗi request riêng** | Nguồn xác thực phía server; tạo map riêng, tránh giá trị thay đổi sau khi gọi |
-| Biến cục bộ trong phương thức callback | Mỗi lời gọi | Không rò qua static field, cache sai key, closure dùng biến thay đổi |
-| Conversation/session ID | **Mỗi hội thoại riêng** | Gán từ session đã kiểm tra quyền; điều phối tuần tự các turn dùng cùng session |
-| Thông tin ghi lệnh, retry, idempotency | Theo thao tác hoặc yêu cầu, lưu bền vững nếu cần | Không dùng bộ đếm/khóa cục bộ trong callback để bảo vệ nhiều tiến trình |
-| Metric, tracer, logger | Có thể dùng chung | Gắn correlation/trace context theo lời gọi; giới hạn nhãn nhạy cảm và cardinality |
+| Configured `ChatClient` | Reusable across requests | Create a **new prompt/request spec** via `.prompt()` for each call; do not store an in-progress spec in a shared field |
+| `@Tool` object, `ToolCallback`, `ToolCallbackProvider` | Reusable | The callback and all shared dependencies must be thread-safe for concurrent calls; do not write request data into instance fields |
+| `ToolDefinition`, JSON Schema, converter configuration | Shared | Immutable after initialization; do not mutate while requests are running |
+| Repository/service, HTTP client, connection pool | Shared per framework design | Follow the implementation's thread-safety guarantees; transactions and permissions must bind to the right request |
+| `ToolContext` containing `tenantId`, `userId`, correlation ID | **Per-request** | Sourced from server-side authentication; create a separate map, avoid mutating values after calling |
+| Local variables inside callback methods | Per invocation | Do not leak through static fields, mis-keyed caches, or closures over mutable variables |
+| Conversation/session ID | **Per-conversation** | Assigned from an authorized session; serialize turns sharing the same session |
+| Write command info, retry, idempotency | Per operation or request, persisted if needed | Do not use local counters/locks inside callbacks to protect across multiple processes |
+| Metrics, tracer, logger | Shared | Attach correlation/trace context per call; limit sensitive labels and cardinality |
 
-Quy tắc then chốt: **cấu hình và dịch vụ có thể chia sẻ; danh tính, dữ liệu đang xử lý, conversation state và quyền của người gọi phải có phạm vi chính xác**.
+Key rule: **configuration and services can be shared; caller identity, in-flight data, conversation state, and permissions must be properly scoped**.
 
-Trong Spring AI 2.1.0, `ChatClient` đăng ký `ToolCallingAdvisor` để điều phối vòng lặp gọi tool. `ToolCallingManager` tìm và thực thi callback khớp tên, rồi trả kết quả lại mô hình. Việc tái sử dụng callback không khiến framework tự bảo vệ các field mutable do ứng dụng tạo.
+In Spring AI 2.1.0, `ChatClient` registers `ToolCallingAdvisor` to orchestrate the tool calling loop. `ToolCallingManager` resolves and executes the matching callback by name, then returns the result to the model. Reusing a callback does not cause the framework to automatically protect mutable fields created by the application.
 
-## 4. Phản ví dụ: callback giữ trạng thái request trong field
+## 4. Anti-Pattern: Callbacks Holding Request State in Fields
 
-Mã sau **không an toàn** khi nhiều request dùng chung đối tượng:
+The following code is **unsafe** when multiple requests share the object:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -70,7 +70,7 @@ final class UnsafeOrderTools {
 
     private final OrderQueryService orders;
 
-    // SAI: các request cùng ghi/đọc field của một đối tượng.
+    // WRONG: concurrent requests read/write fields on a single object.
     private String currentTenantId;
     private String currentUserId;
 
@@ -83,7 +83,7 @@ final class UnsafeOrderTools {
         this.currentUserId = userId;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng")
+    @Tool(description = "Look up order status")
     public OrderStatus getOrderStatus(String orderId) {
         return orders.findAuthorized(
             currentTenantId, currentUserId, orderId);
@@ -91,24 +91,24 @@ final class UnsafeOrderTools {
 }
 ```
 
-Mẫu `tools.setCaller(...); chatClient.prompt().tools(tools).call()` rất nguy hiểm: giữa `setCaller` và lúc mô hình thực sự yêu cầu chạy tool có thể có **nhiều lượt gọi LLM, độ trễ mạng, retry** và request khác chen vào. `volatile` chỉ giải quyết một số vấn đề hiển thị giữa luồng, **không làm chuỗi thiết lập–đọc trở thành thao tác nguyên tử**, nên vẫn sai.
+The pattern `tools.setCaller(...); chatClient.prompt().tools(tools).call()` is very dangerous: between `setCaller` and when the model actually requests tool execution, there can be **multiple LLM round-trips, network latency, retries**, and other requests interleaving. `volatile` only addresses certain visibility issues across threads; it **does not make a write-then-read sequence atomic**, so it remains broken.
 
-Tương tự, những dạng trạng thái sau cũng thường gây lỗi:
+Similarly, the following forms of state commonly cause bugs:
 
-- `StringBuilder lastResult`, `HashMap<String,Object> currentArgs`, danh sách kết quả hoặc `SimpleDateFormat` dùng chung và bị sửa giữa các lời gọi.
-- Một field `lastToolContext` để “tiện lấy lại tenant”, hoặc biến `static` lưu người dùng đang gọi.
-- `FunctionToolCallback` nhận lambda đóng trên `AtomicReference<Caller> currentCaller`; nguyên tử của một lần `set` không ngăn lời gọi khác thay đổi danh tính.
-- Cache `orderId -> result` mà thiếu tenant, quyền/phiên bản dữ liệu trong khóa; một lookup hợp lệ có thể trả dữ liệu của tenant khác.
-- Một bộ đếm `int calls++` hoặc map thường để hạn chế rate; mất cập nhật, phân phối hạn mức sai khi nhiều worker/instance cùng chạy.
-- Tự giữ `Transaction`, `EntityManager`, `ResultSet` hoặc mutable SDK request builder vào field rồi dùng đồng thời.
+- Shared `StringBuilder lastResult`, `HashMap<String,Object> currentArgs`, result lists, or `SimpleDateFormat` mutated across calls.
+- A `lastToolContext` field for "conveniently retrieving the tenant again", or a `static` variable storing the active user.
+- A `FunctionToolCallback` taking a lambda closing over `AtomicReference<Caller> currentCaller`; atomicity of a single `set` does not stop another call from changing the identity.
+- An `orderId -> result` cache missing tenant, permission, or data version in the cache key; a valid lookup can return another tenant's data.
+- An `int calls++` counter or plain map for rate limiting; updates are lost and quotas are misallocated when multiple workers/instances run concurrently.
+- Storing `Transaction`, `EntityManager`, `ResultSet`, or a mutable SDK request builder in a field and using it concurrently.
 
-## 5. Thiết kế đúng: callback stateless và `ToolContext` theo request
+## 5. Correct Design: Stateless Callbacks and Per-Request `ToolContext`
 
-Spring AI cho phép tham số `ToolContext` trong phương thức `@Tool`. Ứng dụng cung cấp dữ liệu bằng `.toolContext(Map.of(...))`; các giá trị này **không nằm trong JSON Schema mà mô hình nhìn thấy**. Mô hình chọn công cụ và cung cấp đối số nghiệp vụ như `orderId`, còn server cung cấp danh tính đã xác thực.
+Spring AI allows a `ToolContext` parameter in `@Tool` methods. The application supplies data via `.toolContext(Map.of(...))`; these values **are not included in the JSON Schema seen by the model**. The model selects the tool and provides business arguments like `orderId`, while the server provides the authenticated identity.
 
-### 5.1. Ví dụ Java hoàn chỉnh về ranh giới đồng thời
+### 5.1. Complete Java Example of the Concurrency Boundary
 
-Ví dụ sau chỉ minh họa **đường đi đọc đơn hàng**; `OrderQueryService` là giao diện tầng nghiệp vụ cần có implementation kiểm tra quyền trên dữ liệu thực.
+The following example illustrates only the **order read path**; `OrderQueryService` is a domain-layer interface requiring an implementation that enforces permissions against real data.
 
 ```java
 import java.util.Map;
@@ -126,7 +126,7 @@ import org.springframework.stereotype.Service;
 record OrderStatus(String orderId, String state) {}
 
 interface OrderQueryService {
-    // Bắt buộc lọc tenant và kiểm tra user được xem orderId.
+    // Must filter by tenant and verify the user is permitted to view orderId.
     OrderStatus findAuthorized(String tenantId, String userId, String orderId);
 }
 
@@ -148,33 +148,33 @@ final class OrderTools {
 
     @Tool(
         name = "get_order_status_v1",
-        description = "Chỉ tra cứu trạng thái đơn hàng người dùng được xem. " +
-                      "Không thay đổi đơn hàng."
+        description = "Only look up the status of orders the user is permitted to view. " +
+                      "Does not modify orders."
     )
     public OrderStatus getOrderStatus(
-        @ToolParam(description = "Mã đơn, dạng ORD-123")
+        @ToolParam(description = "Order ID, formatted as ORD-123")
         String orderId,
         ToolContext context
     ) {
-        // Biến local cho đúng lần gọi, không dùng field mutable.
+        // Local variables scoped to this exact invocation, no mutable fields.
         String tenantId = requiredContext(context, "tenantId");
         String userId = requiredContext(context, "userId");
 
         if (orderId == null || !orderId.matches("ORD-[0-9]{1,12}")) {
-            throw new IllegalArgumentException("Mã đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order ID");
         }
 
-        // Tầng nghiệp vụ phải xác thực tenant + quyền trên đơn.
+        // The domain layer must validate tenant + per-order permissions.
         return orders.findAuthorized(tenantId, userId, orderId);
     }
 
     private static String requiredContext(ToolContext context, String key) {
         if (context == null) {
-            throw new SecurityException("Thiếu ngữ cảnh tin cậy");
+            throw new SecurityException("Missing trusted context");
         }
         Object value = context.getContext().get(key);
         if (!(value instanceof String text) || text.isBlank()) {
-            throw new SecurityException("Thiếu thông tin xác thực: " + key);
+            throw new SecurityException("Missing authentication info: " + key);
         }
         return text;
     }
@@ -185,7 +185,7 @@ class AiClientConfig {
 
     @Bean
     ChatClient orderChatClient(ChatModel chatModel) {
-        // ChatClient dùng chung, chưa mặc định mở tool cho mọi người.
+        // Shared ChatClient, tools not exposed to everyone by default.
         return ChatClient.builder(chatModel).build();
     }
 }
@@ -202,12 +202,12 @@ final class OrderChatService {
     }
 
     String answer(String question, Caller caller) {
-        // Caller phải đến từ xác thực server, không lấy từ LLM hay user JSON.
+        // Caller must come from server-side auth, not from the LLM or user JSON.
         if (caller == null || !caller.canReadOrders()) {
-            throw new SecurityException("Không có quyền tra cứu đơn hàng");
+            throw new SecurityException("No permission to look up orders");
         }
 
-        // Map bất biến, mỗi request tạo một giá trị mới.
+        // Immutable map, created fresh for each request.
         Map<String, Object> context = Map.of(
             "tenantId", caller.tenantId(),
             "userId", caller.userId(),
@@ -216,27 +216,27 @@ final class OrderChatService {
 
         return client.prompt()
             .user(question)
-            .tools(orderTools)       // Chỉ mở công cụ cho request đã qua gate.
-            .toolContext(context)    // Tenant/user không gửi cho mô hình.
+            .tools(orderTools)       // Only expose the tool to requests passing the gate.
+            .toolContext(context)    // Tenant/user are not sent to the model.
             .call()
             .content();
     }
 }
 ```
 
-Trong sản phẩm thật, ứng dụng phải xây `Caller` từ principal/session/token được backend xác thực và **xác thực sự tồn tại của các giá trị** trước khi lập `Map.of` (không chấp nhận `null`). API HTTP không được tin `tenantId`, `userId` do client tự khai. `OrderQueryService.findAuthorized(...)` phải kiểm tra trên mỗi bản ghi, dùng truy vấn được ràng buộc tenant, vì tên tool, prompt và schema không phải kiểm soát truy cập.
+In production, the application must construct `Caller` from a backend-authenticated principal/session/token and **validate the presence of all values** before building `Map.of` (which rejects `null`). HTTP APIs must never trust client-asserted `tenantId` or `userId`. `OrderQueryService.findAuthorized(...)` must verify access on each record using tenant-scoped queries, because tool names, prompts, and schemas are not access controls.
 
-**Vì sao ví dụ chịu đồng thời tốt hơn?**
+**Why does this example handle concurrency safely?**
 
-- `OrderTools` chỉ giữ tham chiếu `final` đến service đã được thiết kế thread-safe; không giữ `tenantId`, `userId`, `orderId` hay bộ đệm request.
-- Mỗi lần `answer(...)` sinh một `Prompt` riêng từ `client.prompt()`, một map ngữ cảnh riêng và các biến local riêng.
-- Model chỉ sinh `orderId`. `ToolContext` mang danh tính tới callback đúng lời gọi; không lấy danh tính từ model.
-- Callback đọc ngữ cảnh **tại thời điểm thực thi**, không phụ thuộc `ThreadLocal` của luồng HTTP.
-- Service tự thực thi kiểm soát truy cập. Nếu mô hình bịa mã của tenant khác, service từ chối.
+- `OrderTools` only holds a `final` reference to a thread-safe service; it stores no `tenantId`, `userId`, `orderId`, or request buffers.
+- Each call to `answer(...)` creates a distinct `Prompt` from `client.prompt()`, a distinct context map, and distinct local variables.
+- The model only produces `orderId`. `ToolContext` carries the identity to the exact callback invocation; identity is never taken from the model.
+- The callback reads context **at execution time**, without relying on the HTTP thread's `ThreadLocal`.
+- The service enforces access control itself. If the model fabricates another tenant's order ID, the service rejects it.
 
-### 5.2. Có thể dùng `.defaultTools(...)` không?
+### 5.2. Can `.defaultTools(...)` Be Used?
 
-Có, nếu công cụ là **an toàn với mọi request dùng client ấy**, và callback cùng các dependency thread-safe:
+Yes, if the tool is **safe for every request using that client**, and the callback along with its dependencies are thread-safe:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -244,41 +244,41 @@ ChatClient client = ChatClient.builder(chatModel)
     .build();
 ```
 
-Tuy nhiên, tài liệu Spring AI 2.1.0 nêu rõ công cụ mặc định được chia sẻ giữa những request sử dụng client; `.tools(...)` ở call site **bổ sung**, không thay thế `.defaultTools(...)`. Nếu quyền dùng tool khác nhau theo người dùng, nên chọn tool tại từng request và kiểm tra quyền trước khi truy vấn hệ thống. Không thể “ẩn” một công cụ đã đặt mặc định chỉ bằng cách bỏ nó khỏi `.tools(...)`.
+However, Spring AI 2.1.0 documentation states that default tools are shared across requests using that client; `.tools(...)` at the call site **adds to**, rather than replaces, `.defaultTools(...)`. If tool permissions vary by user, select tools per request and verify permissions before querying downstream systems. You cannot "hide" a tool configured as a default simply by omitting it from `.tools(...)`.
 
-### 5.3. Khi nào cần state?
+### 5.3. When Is State Needed?
 
-Không phải mọi trạng thái đều sai. Vấn đề là **đúng phạm vi và đúng cơ chế đồng bộ**:
+Not all state is wrong. What matters is **the right scope and the right synchronization mechanism**:
 
-| Tình huống | Cách lưu phù hợp |
+| Scenario | Appropriate Storage |
 | --- | --- |
-| Kết quả tính toán trong một lời gọi | Biến local hoặc object chỉ thuộc lời gọi |
-| Request metadata, principal | `ToolContext` mới theo từng request; có thể chuyển thành record bất biến |
-| Bộ nhớ của hội thoại | Session memory có session ID độc lập; điều phối turn cùng session |
-| Cache tra cứu dùng chung | Cache thread-safe có khóa gồm tenant và ràng buộc truy cập; TTL và invalidation |
-| Tổng số request, độ trễ, lỗi | Micrometer meter thread-safe, không tạo một meter cho mỗi user ID |
-| Hạn mức toàn cụm | Redis/DB/limiter phân tán hoặc gateway; đồng bộ đúng khóa người dùng/tenant |
-| Lệnh thay đổi dữ liệu | Transaction, optimistic locking và idempotency key do ứng dụng quản lý |
+| Computation result within a single call | Local variables or an object scoped strictly to that invocation |
+| Request metadata, principal | A new `ToolContext` per request; can be mapped into an immutable record |
+| Conversation memory | Session memory with an independent session ID; serialize turns within the same session |
+| Shared lookup cache | Thread-safe cache keyed with tenant and access constraints; TTL and invalidation |
+| Request totals, latency, errors | Thread-safe Micrometer meters; do not create a meter per user ID |
+| Cluster-wide rate limits | Distributed Redis/DB/rate limiter or gateway; synchronize on the right user/tenant key |
+| Data-mutating commands | Application-managed transactions, optimistic locking, and idempotency keys |
 
-## 6. Hai loại đồng thời khác nhau: callback và hội thoại
+## 6. Two Different Kinds of Concurrency: Callbacks vs. Conversations
 
-**Loại A — hai session độc lập:** Alice và Bob có thể gửi yêu cầu đồng thời; callback vẫn dùng chung nếu stateless và service bảo vệ dữ liệu theo principal.
+**Type A — two independent sessions:** Alice and Bob can send requests concurrently; callbacks remain safely shared if stateless and the service protects data by principal.
 
-**Loại B — hai turn trong cùng một session:** hai tin nhắn đến gần như cùng lúc cho một hội thoại. Ngay cả khi callback an toàn, **thứ tự chat history/tool result** có thể bị xáo trộn. Spring AI 2.1.0 có Session API; tài liệu `SessionAdvisors` nói rõ hai call đồng thời trên cùng session có thể đan xen message, và khuyến nghị **serialize các call theo session trong ứng dụng**.
+**Type B — two turns within the same session:** two messages arrive nearly simultaneously for the same conversation. Even when callbacks are thread-safe, **the ordering of chat history and tool results** can become interleaved. Spring AI 2.1.0 includes the Session API; `SessionAdvisors` documentation explicitly notes that two concurrent calls on the same session can interleave messages, and recommends **serializing calls per session in the application**.
 
 ```mermaid
 flowchart TB
-  A["Request A / session-101"] --> Q1["Hàng đợi session-101"]
+  A["Request A / session-101"] --> Q1["Queue session-101"]
   B["Request B / session-101"] --> Q1
-  C["Request C / session-202"] --> Q2["Hàng đợi session-202"]
-  Q1 --> T["Callback stateless dùng chung"]
+  C["Request C / session-202"] --> Q2["Queue session-202"]
+  Q1 --> T["Shared stateless callback"]
   Q2 --> T
-  T --> S["Business service kiểm tra tenant + user"]
+  T --> S["Business service checking tenant + user"]
 ```
 
-Điều phối cần thực hiện theo khóa `sessionId`; **không đặt `synchronized` lên toàn bộ phương thức tool**, vì sẽ khóa cả các tenant/session độc lập và tạo nút thắt cổ chai. Trong hệ thống nhiều replica, `ConcurrentHashMap<sessionId, Lock>` chỉ khóa trong **một JVM**, không đủ để kiểm soát turn giữa các node. Dùng queue, lease hoặc cơ chế phân phối theo session có khả năng xử lý timeout và thất bại nếu cần bảo đảm thứ tự toàn cụm.
+Coordination should be keyed by `sessionId`; **do not put `synchronized` on the entire tool method**, as that blocks independent tenants/sessions and creates a bottleneck. In multi-replica deployments, `ConcurrentHashMap<sessionId, Lock>` only locks within **a single JVM**, which is insufficient to control turn ordering across nodes. Use a queue, lease, or distributed per-session coordination mechanism capable of handling timeouts and failures if cluster-wide ordering must be guaranteed.
 
-Nếu dùng `SessionAdvisors` trong Spring AI 2.1:
+When using `SessionAdvisors` in Spring AI 2.1:
 
 ```java
 ChatClient client = ChatClient.builder(chatModel)
@@ -294,39 +294,39 @@ String answer = client.prompt()
     .content();
 ```
 
-Đây là đoạn **tích hợp session rút gọn**; cần khai báo `SessionService` và artifact `spring-ai-session-advisor` trong ứng dụng thực. `sessionId` phải gắn với hội thoại được backend xác thực quyền; không tự đặt một session ID cố định cho tất cả request. Serializing turn cùng session là trách nhiệm ứng dụng, không phải hệ quả tự động khi truyền đúng ID.
+This is a **condensed session integration** snippet; a real application must configure `SessionService` and the `spring-ai-session-advisor` artifact. `sessionId` must be bound to a conversation authorized by the backend; never hardcode a single fixed session ID for all requests. Serializing turns for the same session is the application's responsibility, not an automatic side effect of passing the right ID.
 
-**Khác biệt phiên bản:** `ChatMemory` và `MessageChatMemoryAdvisor` còn trong Spring AI 2.1 nhưng được đánh dấu **deprecated từ 2.1.0**, hướng chuyển sang Session API. Không lấy một ví dụ memory từ Spring AI 1.x rồi mặc định rằng cơ chế đồng thời/session của 2.1 là như nhau.
+**Version differences:** `ChatMemory` and `MessageChatMemoryAdvisor` still exist in Spring AI 2.1 but are marked **deprecated as of 2.1.0**, moving toward the Session API. Do not take a memory example from Spring AI 1.x and assume 2.1's concurrency/session semantics are identical.
 
-## 7. Rủi ro từ tool phụ thuộc và hệ thống ngoài
+## 7. Risks from Tool Dependencies and External Systems
 
-Một `@Tool` “không có field mutable” vẫn có thể không an toàn nếu dependency của nó giữ state chung:
+A `@Tool` "without mutable fields" can still be unsafe if its dependencies hold shared state:
 
-**Repository/transaction.** Spring data repository thường được thiết kế để dùng chung, nhưng không nên lưu `EntityManager`, transaction hoặc JDBC cursor gắn request trong field tool. Kiểm tra chính sách transaction tại service; lệnh đọc vẫn cần lọc tenant/owner để tránh IDOR.
+**Repositories/transactions.** Spring Data repositories are generally designed to be shared, but you should not store a request-bound `EntityManager`, transaction, or JDBC cursor in a tool field. Verify transaction policies in the service; read queries still need tenant/owner filtering to prevent IDOR.
 
-**HTTP client và header.** Dùng client/pool theo hướng dẫn thư viện; mỗi lời gọi tạo request và header riêng. Đừng sửa một `HttpHeaders` mutable dùng chung thành `Authorization: Bearer token-cua-A` rồi gửi request B.
+**HTTP clients and headers.** Use clients/pools according to library guidance; create separate requests and headers per invocation. Never mutate a shared `HttpHeaders` instance to `Authorization: Bearer A-token` and then send request B.
 
-**Cache.** Nếu hai tenant có cùng mã đơn `ORD-7`, `cache.get("ORD-7")` dễ bị lẫn. Khóa có thể là `(tenantId, orderId)`, nhưng nếu quyền xem của từng user khác nhau thì cache cũng phải giải quyết chính sách quyền, vòng đời và phiên bản ACL; có thể chỉ cache dữ liệu đã kiểm tra ở mức tenant và luôn xác thực quyền mỗi lần đọc.
+**Caches.** If two tenants share the same order ID `ORD-7`, `cache.get("ORD-7")` can easily collide. The key can be `(tenantId, orderId)`, but if individual users have different view permissions, the cache must also handle permission policies, lifecycle, and ACL versions; consider caching only tenant-checked data and always validating permissions on every read.
 
-**MCP.** Trong Spring AI 2.1, kết nối MCP **modern** có `client-scope=PER_REQUEST` theo mặc định, giúp mỗi ChatClient request giải quyết callback dưới danh tính tương ứng. `SHARED` chỉ nên dùng khi server được gọi bằng cùng một identity, ví dụ service account; nếu tool list phụ thuộc user, `SHARED` có thể tái dùng danh sách của người đầu tiên. MCP **legacy** dùng client/session được chia sẻ theo kết nối; session giao thức không phải ranh giới tenant. Dù chọn scope nào vẫn phải kiểm soát xác thực tại MCP server và vòng đời client.
+**MCP.** In Spring AI 2.1, **modern** MCP connections default to `client-scope=PER_REQUEST`, ensuring each `ChatClient` request resolves callbacks under its corresponding identity. `SHARED` should only be used when the server is called with a single identity, such as a service account; if tool lists vary by user, `SHARED` can reuse the first user's list. **Legacy** MCP uses clients/sessions shared per connection; a protocol session is not a tenant boundary. Regardless of scope, authentication at the MCP server and client lifecycle must still be controlled.
 
-**Reactive/streaming.** Một tool có thể thực thi trên luồng khác với luồng tạo yêu cầu. Spring AI ghi rõ đối với MCP streaming, tool callback có thể chạy sau trên Reactor scheduler. Không dựa vào `ThreadLocal<Principal>`, request-scoped proxy, `MDC` hay security context dạng thread-bound nếu chưa thiết kế cơ chế truyền context. `ToolContext` là kênh rõ ràng cho dữ liệu do ứng dụng cấp; việc cần truy cập hệ thống ngoài theo danh tính user phải được ràng buộc vào request/client tương ứng.
+**Reactive/streaming.** A tool may execute on a different thread from the one that created the request. Spring AI explicitly documents that for MCP streaming, tool callbacks may run later on a Reactor scheduler. Do not rely on `ThreadLocal<Principal>`, request-scoped proxies, `MDC`, or thread-bound security contexts without an explicit context propagation mechanism. `ToolContext` is the explicit channel for application-provided data; accessing external systems under a user's identity must be bound to the corresponding request/client.
 
-## 8. Retry, giới hạn và lệnh có tác dụng phụ
+## 8. Retries, Limits, and Side-Effecting Commands
 
-An toàn dữ liệu đồng thời khác với **an toàn khi lặp lại lệnh**. Một tool tạo đơn hoặc chuyển tiền có thể bị gọi lần hai vì timeout, retry của ứng dụng, mô hình sinh lại yêu cầu hay callback chạy trên một node khác. `synchronized` trong một JVM không ngăn thực thi hai lần trên hai node.
+Concurrency data safety is different from **repeat-execution safety**. An order-creation or money-transfer tool can be invoked a second time due to timeouts, application retries, model re-generation, or a callback running on another node. `synchronized` within one JVM does not prevent duplicate execution across two nodes.
 
-Giả sử tool `submit_payment` nhận `paymentRequestId` đã được server xác thực:
+Suppose the `submit_payment` tool accepts a server-validated `paymentRequestId`:
 
-1. Tạo idempotency key ổn định cho **cùng một thao tác**, ví dụ `(tenantId, paymentRequestId)`; không dùng một key mới cho từng retry.
-2. Dùng khóa duy nhất hoặc transaction/constraint trong DB để chỉ một lần ghi thành công; retry nhận lại cùng kết quả hoặc trạng thái của thao tác đang chạy.
-3. Phân biệt “kết quả chưa rõ vì timeout” với “chưa thực thi”: phải truy vấn trạng thái đã ghi trước khi quyết định retry.
-4. Áp đặt hạn mức theo tenant/user/service và giới hạn đồng thời ở hệ thống ngoài; không dùng `int counter` trên instance callback làm rate limiter phân tán.
-5. Đối với thao tác nguy hiểm, dùng bước xác nhận có kiểm soát ở ứng dụng, cùng authorizer kiểm tra lại ngay trước khi ghi.
+1. Generate a stable idempotency key for **the same operation**, such as `(tenantId, paymentRequestId)`; do not generate a new key on each retry.
+2. Use unique keys or DB transactions/constraints so only one write succeeds; retries receive the same result or the in-progress operation's status.
+3. Distinguish "outcome unknown due to timeout" from "not yet executed": always query recorded state before deciding to retry.
+4. Enforce quotas per tenant/user/service and concurrency limits on downstream systems; do not use an `int counter` on a callback instance as a distributed rate limiter.
+5. For dangerous operations, use an application-controlled confirmation step, with an authorizer re-checking right before writing.
 
-Spring AI 2.1.0 có **tool call limits** ở `DefaultToolCallingManager`: mặc định **40 lời gọi mỗi tool/turn** và **150 lời gọi tổng mỗi turn**. Các giới hạn này nhằm ngăn vòng lặp model quá mức; chúng **không** thay thế giới hạn concurrency, tốc độ truy cập DB, API quota hoặc idempotency toàn cụm.
+Spring AI 2.1.0 provides **tool call limits** in `DefaultToolCallingManager`: defaults are **40 calls per tool/turn** and **150 total calls per turn**. These limits exist to prevent runaway model loops; they **do not** replace concurrency limits, database access rate limits, API quotas, or cluster-wide idempotency.
 
-Ví dụ cấu hình giới hạn mặc định qua properties:
+Example of configuring tighter default limits via properties:
 
 ```yaml
 spring:
@@ -337,11 +337,11 @@ spring:
         max-total-tool-calls: 60
 ```
 
-Giá trị `20` và `60` ở trên chỉ minh họa cấu hình siết chặt hơn; điều chỉnh theo nghiệp vụ và số lần tool cần hợp lệ. Có thể đặt limiter riêng tại service/gateway khi cần bảo vệ tài nguyên ngoài.
+The values `20` and `60` above merely illustrate tighter configuration; tune them according to business requirements and valid tool call counts. Separate limiters can be placed at the service/gateway when external resources need protection.
 
-### Lỗi phải được trả đúng ranh giới
+### Errors Must Be Returned at the Right Boundary
 
-Tài liệu Spring AI 2.1 ghi nhận `DefaultToolExecutionExceptionProcessor` có thể chuyển thông báo `RuntimeException` thành kết quả cho mô hình; mặc định `spring.ai.tools.throw-exception-on-error=false`. Nếu thông báo exception chứa token, query DB hoặc tên người dùng, chúng có thể lọt vào model output. Hãy dùng thông điệp lỗi đã khử thông tin nhạy cảm, hoặc cấu hình để lỗi được ném ra cho ứng dụng xử lý và ánh xạ sang phản hồi an toàn:
+Spring AI 2.1 documentation notes that `DefaultToolExecutionExceptionProcessor` can convert a `RuntimeException` message into a result sent back to the model; the default is `spring.ai.tools.throw-exception-on-error=false`. If an exception message contains tokens, DB queries, or usernames, they can leak into model output. Use sanitized error messages, or configure exceptions to be thrown so the application can handle them and map them to safe responses:
 
 ```yaml
 spring:
@@ -350,13 +350,13 @@ spring:
       throw-exception-on-error: true
 ```
 
-Không trả mã bí mật, stack trace, thông tin nội bộ tenant hoặc kết quả nhạy cảm trong văn bản tool trả về mô hình. Hệ thống cần phân biệt từ chối quyền (403), input không hợp lệ (400) và lỗi tạm thời (503) tại biên ứng dụng; cơ chế ánh xạ cụ thể phụ thuộc luồng API của sản phẩm.
+Never return secrets, stack traces, internal tenant details, or sensitive results in tool text returned to the model. The system must distinguish authorization denial (403), invalid input (400), and transient errors (503) at the application boundary; exact mapping depends on the product's API flow.
 
-## 9. Kịch bản kiểm thử đồng thời có chủ đích
+## 9. Intentional Concurrency Testing Scenarios
 
-Chỉ kiểm tra callback với **một** request không phát hiện được lẫn trạng thái. Bộ kiểm thử cần tạo hai lời gọi có quyền khác nhau và buộc chúng trùng thời điểm. Có thể bắt đầu ở **tầng Java** với cùng một `OrderTools`, mock/fake `OrderQueryService`, `CountDownLatch` và `ExecutorService`, không cần LLM thật.
+Testing a callback with **a single** request will not uncover state cross-talk. The test suite must create two calls with different permissions and force them to overlap in time. You can start at the **Java layer** using a single shared `OrderTools`, a mock/fake `OrderQueryService`, `CountDownLatch`, and `ExecutorService`, without needing a real LLM.
 
-Ví dụ ý tưởng về một test JUnit 5:
+Conceptual example of a JUnit 5 test:
 
 ```java
 @Test
@@ -392,55 +392,54 @@ void sharedToolUsesItsOwnContextForConcurrentCalls() throws Exception {
 }
 ```
 
-*Imports cần thêm trong bài test:* `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertEquals`, `java.util.Map`, `java.util.concurrent.*` và `org.springframework.ai.tool.ToolContext`. Đoạn test kiểm tra tính cô lập ngữ cảnh nhưng **không tự chứng minh không có race trong mọi lịch chạy**. Để tái hiện phản ví dụ ở phần 4, dùng hai `CountDownLatch`/`CyclicBarrier` cố ý chặn giữa bước “ghi field” và “đọc field”, tạo interleaving có thể lặp lại; tránh test dựa vào `Thread.sleep(...)` rồi hy vọng race tự xuất hiện.
+*Imports needed in the test:* `org.junit.jupiter.api.Test`, `org.junit.jupiter.api.Assertions.assertEquals`, `java.util.Map`, `java.util.concurrent.*`, and `org.springframework.ai.tool.ToolContext`. This test checks context isolation, but **does not by itself prove the absence of races under all schedules**. To reproduce the anti-pattern from Section 4, use two `CountDownLatch`/`CyclicBarrier` instances to intentionally block between "field write" and "field read", producing a repeatable interleaving; avoid tests relying on `Thread.sleep(...)` hoping a race happens spontaneously.
 
-Sau test cấp callback, kiểm tra thêm:
+After callback-level tests, verify further:
 
-| Trường hợp | Kết quả cần chứng minh |
+| Case | Result to Prove |
 | --- | --- |
-| 50–100 request đọc song song của nhiều tenant | Không có câu trả lời/callback result khác tenant, không thay đổi dữ liệu ngoài ý muốn |
-| Hai user cùng hỏi mã đơn trùng nhau | Mỗi bên chỉ thấy dữ liệu mà mình được quyền xem |
-| Request không có `userId`/`tenantId` | Fail closed; service không được gọi với danh tính mặc định |
-| Model trả `orderId` không hợp lệ | Callback từ chối; không gọi repository |
-| Cùng session nhận hai turn đồng thời | Chạy tuần tự theo session; thứ tự history và tool result đúng |
-| Hai session độc lập cùng chạy | Có thể tiến hành song song, không bị global lock chặn vô lý |
-| Lỗi timeout trong tool ghi | Không tạo giao dịch trùng khi retry; trạng thái cuối xác minh được |
-| Stream/chat đổi luồng | Identity truyền đúng qua ngữ cảnh, không phụ thuộc `ThreadLocal` mất giá trị |
-| Cache hit sau thao tác đổi quyền | Không trả dữ liệu cũ trái phép |
-| Hạn mức service khi tải cao | Từ chối/throttle có kiểm soát; không làm cạn pool/DB |
+| 50–100 parallel read requests across multiple tenants | No cross-tenant answers/callback results, no unintended data mutation |
+| Two users querying the same order ID | Each party only sees data they are authorized to view |
+| Request missing `userId`/`tenantId` | Fail closed; service is never called with a default identity |
+| Model returns invalid `orderId` | Callback rejects; repository is not called |
+| Same session receives two concurrent turns | Serialized per session; history and tool result ordering remain accurate |
+| Two independent sessions running concurrently | Can proceed in parallel without being unreasonably blocked by a global lock |
+| Timeout error in a write tool | No duplicate transactions created on retry; final state is verifiable |
+| Stream/chat switches threads | Identity propagates cleanly via context, without depending on lost `ThreadLocal` values |
+| Cache hit after permission change | Does not return unauthorized stale data |
+| Service quotas under high load | Controlled rejection/throttling; does not exhaust pools/DB |
 
-Đối với tool có tác dụng phụ, chạy test bằng service giả lập hoặc môi trường cô lập để tránh thay đổi dữ liệu nghiệp vụ thật. Khi cần đo race, dùng các mốc đồng bộ tất định; khi cần đo throughput, chạy stress/integration test có quan sát connection pool và số request đang chạy. Hai loại test kiểm tra hai vấn đề khác nhau.
+For side-effecting tools, run tests against a fake service or isolated environment to avoid mutating real business data. When measuring races, use deterministic synchronization points; when measuring throughput, run stress/integration tests while monitoring connection pools and active request counts. Those two test types verify two different problems.
 
-## 10. Quan sát và xử lý sự cố khi chạy nhiều request
+## 10. Observability and Incident Handling Under High Concurrency
 
-Spring AI 2.1 phát ra Micrometer observation cho tool dưới tên `spring.ai.tool`. Nên liên kết một trace với HTTP request, các lần gọi model và callback, đồng thời ghi các trường không nhạy cảm như `toolName`, `requestId`, `sessionId` (ở nơi truy cập được kiểm soát), latency, status và error category.
+Spring AI 2.1 emits a Micrometer observation for tools under the name `spring.ai.tool`. Correlate a trace across the HTTP request, model calls, and callbacks, while recording non-sensitive fields such as `toolName`, `requestId`, `sessionId` (where access is controlled), latency, status, and error category.
 
-- **Không** xuất nguyên `ToolContext`, token, nội dung customer/order, đối số hoặc kết quả nhạy cảm vào log mặc định.
-- Quan sát `in_flight_tools`, số lần gọi theo tên tool, duration percentiles, lỗi timeout, rate-limit, authorization denied và retries/idempotency conflicts.
-- Tách metric tổng theo tool/provider với log chi tiết có request ID. Không gắn user ID, order ID hay request ID vào **metric label** vì cardinality lớn và có thể làm lộ dữ liệu.
-- Nếu cùng một callback bị gọi chậm hơn khi tải tăng, kiểm tra connection pool, lock granularity, cache contention, retry storm và thread pool trước khi kết luận rằng mô hình chậm.
-- Khi thấy tenant mismatch, **dừng truy vấn bị ảnh hưởng**, đối chiếu đường đi principal → `ToolContext` → repository; đặc biệt tìm instance field, map mutable, cache key sai và MCP shared identity.
+- **Do not** output raw `ToolContext`, tokens, customer/order content, or sensitive arguments/results into default logs.
+- Monitor `in_flight_tools`, call counts by tool name, duration percentiles, timeout errors, rate-limit events, authorization denials, and retries/idempotency conflicts.
+- Separate aggregate metrics by tool/provider from detailed logs containing request IDs. Do not attach user IDs, order IDs, or request IDs as **metric labels** due to high cardinality and potential data exposure.
+- If the same callback slows down under increased load, check connection pools, lock granularity, cache contention, retry storms, and thread pools before concluding the model is slow.
+- Upon noticing a tenant mismatch, **halt affected queries**, trace the path principal → `ToolContext` → repository; specifically look for instance fields, mutable maps, wrong cache keys, and MCP shared identity.
 
-## 11. Checklist trước khi triển khai
+## 11. Pre-Deployment Checklist
 
-1. Tất cả field trong tool bean dùng chung đều là dependency cấu hình bất biến hoặc cấu trúc thread-safe có lý do rõ ràng; không lưu người dùng, tenant, input hay kết quả request.
-2. `ChatClient.prompt()` được tạo mới cho mỗi lời gọi; không tái sử dụng request spec đang cấu hình.
-3. `ToolContext` mới được tạo cho từng request với dữ liệu từ backend đã xác thực; không dùng một default context chứa danh tính user.
-4. `ToolDefinition` và tên callback ổn định; permission gate quyết định tool được đưa vào request; service luôn kiểm tra quyền trên từng bản ghi.
-5. Mọi cache, hạn mức, khóa và transaction được đặt đúng phạm vi request/tenant/session và xét đến nhiều tiến trình.
-6. Mỗi hội thoại có session ID riêng; các turn cùng session được điều phối tuần tự, các session độc lập có thể chạy song song.
-7. Callback và dependency làm việc được khi thay đổi luồng thực thi; streaming/MCP không phụ thuộc sai vào `ThreadLocal`.
-8. Tool có tác dụng phụ hỗ trợ idempotency và xử lý timeout ở trạng thái “chưa rõ kết quả”.
-9. Lỗi không chuyển thông tin bí mật cho mô hình; logging/metrics có correlation nhưng được che dữ liệu cần bảo vệ.
-10. Có test concurrency tất định theo tenant, test session ordering, test retry/idempotency, và giám sát tải thực tế.
+1. All fields in shared tool beans are immutable configuration dependencies or justified thread-safe structures; never store users, tenants, request inputs, or results.
+2. `ChatClient.prompt()` is created fresh per call; never reuse a partially configured request spec.
+3. A fresh `ToolContext` is created per request with data from an authenticated backend; never use a default context containing user identity.
+4. `ToolDefinition` and callback names are stable; a permission gate decides which tools are passed to the request; services always check permissions per record.
+5. All caches, quotas, locks, and transactions are scoped properly to request/tenant/session and account for multiple processes.
+6. Each conversation has a separate session ID; turns within the same session are serialized, while independent sessions can run concurrently.
+7. Callbacks and dependencies work across thread switches; streaming/MCP do not wrongly rely on `ThreadLocal`.
+8. Side-effecting tools support idempotency and handle timeouts in an "outcome unknown" state.
+9. Errors do not leak secrets to the model; logging/metrics carry correlation IDs while masking protected data.
+10. Deterministic per-tenant concurrency tests, session ordering tests, retry/idempotency tests, and real-load monitoring are in place.
 
-## 12. Tài liệu đối chiếu
+## 12. References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `ToolCallback`, `.tools()`/`.defaultTools()`, `ToolContext`, error processor, tool call limits và observation.
-- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng lặp gọi công cụ, thứ tự advisor, cấu hình lịch sử trong tool loop.
-- [Spring AI 2.1.0 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID, giới hạn khi có hai turn đồng thời và luồng streaming.
-- [Spring AI 2.1.0 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client scope `PER_REQUEST`/`SHARED`/`CUSTOM`, identity, session của MCP legacy và những lưu ý với streaming.
-- [Spring AI 2.1.0 GA Announcement — 20/11/2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): xác nhận mốc phát hành 2.1.0 và thay đổi Session API/tool call limits.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `ToolCallback`, `.tools()`/`.defaultTools()`, `ToolContext`, error processor, tool call limits, and observation.
+- [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): tool calling loop, advisor ordering, history configuration inside the tool loop.
+- [Spring AI 2.1.0 — Session ChatClient Integration](https://docs.spring.io/spring-ai/reference/api/session/chat-client.html): `SessionAdvisors`, session ID, constraints under concurrent turns, and streaming flows.
+- [Spring AI 2.1.0 — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): client scope `PER_REQUEST`/`SHARED`/`CUSTOM`, identity, legacy MCP sessions, and streaming considerations.
+- [Spring AI 2.1.0 GA Announcement — Nov 20, 2026](https://spring.io/blog/2026/11/20/spring-ai-2-1-0-GA-available-now/): confirms the 2.1.0 release milestone and Session API / tool call limits changes.
 
-> **Ghi chú về ví dụ:** các đoạn Java minh họa cách thiết kế ranh giới đồng thời, không phải một ứng dụng triển khai độc lập; cần cung cấp service thực, dependency tương ứng và cấu hình xác thực. Trong ví dụ kiểm thử, chưa gọi model thật hoặc chạy test; việc tích hợp thực tế cần được kiểm chứng trên cấu hình Spring AI 2.1.0 và môi trường triển khai của dự án.
-
+> **Note on examples:** the Java snippets illustrate how to design concurrency boundaries rather than a standalone deployable application; real services, corresponding dependencies, and authentication configurations must be provided. In the test example, no real model was called or test executed; actual integration must be verified against your project's Spring AI 2.1.0 configuration and deployment environment.

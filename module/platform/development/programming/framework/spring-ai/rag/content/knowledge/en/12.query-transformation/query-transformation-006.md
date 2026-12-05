@@ -1,76 +1,76 @@
-# Tùy chỉnh prompt của transformer và kiểm soát đầu ra
+# Customizing Transformer Prompts and Controlling Output
 
-Trong RAG, câu hỏi người dùng thường chưa phải dạng tốt nhất để tìm kiếm. Người dùng có thể hỏi tiếp bằng đại từ như “còn giới hạn của nó?”, viết câu dài có nhiều ý phụ hoặc đặt câu hỏi bằng ngôn ngữ khác với ngôn ngữ của kho tài liệu. Query transformation xử lý câu hỏi trước bước truy xuất để vector store nhận được một truy vấn rõ ràng và phù hợp hơn.
+In RAG, a user's question is often not in the best form for search. Users may ask follow-up questions with pronouns like “what about its limits?”, write long sentences with multiple sub-clauses, or ask in a language different from the document store's language. Query transformation processes the question before retrieval so the vector store receives a clearer, better-suited query.
 
-Spring AI cung cấp `QueryTransformer` cùng các triển khai như `RewriteQueryTransformer`, `CompressionQueryTransformer` và `TranslationQueryTransformer`. Mỗi transformer cho phép truyền một `PromptTemplate` riêng qua `.promptTemplate(...)`. Khi tùy chỉnh, cần giữ đúng placeholder mà implementation yêu cầu và quy định rõ dạng đầu ra. Các transformer tích hợp này lấy phần text do chat model trả về rồi dùng nó làm nội dung query mới; chúng không tự chuyển một JSON tùy ý thành đối tượng truy vấn có cấu trúc.
+Spring AI provides `QueryTransformer` along with implementations such as `RewriteQueryTransformer`, `CompressionQueryTransformer`, and `TranslationQueryTransformer`. Each transformer lets you supply a custom `PromptTemplate` via `.promptTemplate(...)`. When customizing, keep the exact placeholders required by the implementation and specify the output format clearly. These built-in transformers take the text returned by the chat model and use it as the new query content; they do not automatically parse arbitrary JSON into a structured query object.
 
-## 1. Query transformation nằm ở đâu trong RAG?
+## 1. Where Does Query Transformation Sit in RAG?
 
-Query transformation thuộc giai đoạn *pre-retrieval*. Nó nhận `Query` ban đầu, tạo một cách diễn đạt khác phù hợp hơn với mục tiêu tìm kiếm, sau đó chuyển `Query` đã biến đổi đến `DocumentRetriever` hoặc vector store.
+Query transformation belongs to the *pre-retrieval* stage. It takes the initial `Query`, creates an alternative phrasing better suited to the search goal, and passes the transformed `Query` to `DocumentRetriever` or the vector store.
 
 ```mermaid
 flowchart LR
-    A[Câu hỏi người dùng] --> B[Query]
+    A[User question] --> B[Query]
     B --> C[QueryTransformer]
-    C --> D[Query đã biến đổi]
+    C --> D[Transformed Query]
     D --> E[DocumentRetriever]
-    E --> F[Document liên quan]
-    F --> G[Context và câu trả lời]
+    E --> F[Relevant documents]
+    F --> G[Context and answer]
 ```
 
-Một transformer tốt cải thiện cách diễn đạt mà vẫn giữ nguyên ý định, thực thể, điều kiện và giới hạn của câu hỏi. Nếu transformer tự thêm tên sản phẩm, số phiên bản hoặc điều kiện không có trong câu hỏi/lịch sử, truy xuất có thể tìm nhầm tài liệu dù câu truy vấn mới trông rất tự nhiên.
+A good transformer improves phrasing while preserving the question's intent, entities, conditions, and limits. If the transformer adds product names, version numbers, or conditions absent from the question/history, retrieval may find the wrong documents even if the new query reads very naturally.
 
-`QueryTransformer` nhận một `Query` và trả về một `Query`. `Query` có các trường chính:
+`QueryTransformer` takes a `Query` and returns a `Query`. `Query` has three main fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `text` | Nội dung truy vấn hiện tại |
-| `history` | Các message hội thoại liên quan, dùng khi cần hiểu câu hỏi tiếp nối |
-| `context` | Metadata hoặc ngữ cảnh bổ sung của truy vấn |
+| `text` | Current query text |
+| `history` | Relevant conversation messages, used when understanding follow-up questions |
+| `context` | Additional query metadata or context |
 
-Các transformer tích hợp cập nhật `text` trên một bản `Query` được mutate, vì vậy `history` và `context` của truy vấn được giữ lại. Điều này hữu ích khi các bước sau vẫn cần biết hội thoại hoặc metadata ban đầu.
+The built-in transformers update `text` on a mutated copy of `Query`, so the query's `history` and `context` are preserved. This is useful when downstream steps still need the original conversation or metadata.
 
-## 2. Ba transformer tích hợp và placeholder tương ứng
+## 2. The Three Built-in Transformers and Their Placeholders
 
-Mỗi transformer có mục tiêu khác nhau và một tập placeholder bắt buộc riêng. Đây là phần cần kiểm tra đầu tiên khi thay prompt mặc định.
+Each transformer has a different goal and its own set of required placeholders. This is the first thing to verify when replacing the default prompt.
 
-| Transformer | Mục tiêu | Placeholder bắt buộc |
+| Transformer | Goal | Required Placeholders |
 |---|---|---|
-| `RewriteQueryTransformer` | Viết lại câu hỏi để tìm kiếm tốt hơn | `{target}`, `{query}` |
-| `CompressionQueryTransformer` | Kết hợp lịch sử và câu hỏi tiếp nối thành truy vấn độc lập | `{history}`, `{query}` |
-| `TranslationQueryTransformer` | Dịch truy vấn sang ngôn ngữ mục tiêu của embedding/search | `{targetLanguage}`, `{query}` |
+| `RewriteQueryTransformer` | Rewrite a question for better search | `{target}`, `{query}` |
+| `CompressionQueryTransformer` | Combine history and a follow-up question into a standalone query | `{history}`, `{query}` |
+| `TranslationQueryTransformer` | Translate the query into the target language of embedding/search | `{targetLanguage}`, `{query}` |
 
-Tên placeholder phân biệt chữ hoa và chữ thường. Ví dụ `targetLanguage` không tương đương `target_language`; `history` không tương đương `conversation_history`. Khi thiếu placeholder bắt buộc, transformer sẽ báo lỗi lúc khởi tạo do kiểm tra template bằng `PromptAssert`.
+Placeholder names are case-sensitive. For example, `targetLanguage` is not equivalent to `target_language`; `history` is not equivalent to `conversation_history`. If a required placeholder is missing, the transformer throws an error at initialization because template validation uses `PromptAssert`.
 
-Các template mặc định và placeholder nêu trong bài tương ứng với API Spring AI 2.1.0. Hãy đối chiếu Javadoc và source của đúng release đang dùng khi nâng cấp, đặc biệt nếu dự án đang ở một dòng phiên bản cũ.
+The default templates and placeholders shown in this lesson correspond to the Spring AI 2.1.0 API. Check the Javadoc and source of the exact release you use when upgrading, especially if your project is on an older version line.
 
-## 3. Tùy chỉnh RewriteQueryTransformer
+## 3. Customizing RewriteQueryTransformer
 
-`RewriteQueryTransformer` phù hợp khi câu hỏi dài, mơ hồ hoặc chứa nhiều phần không cần thiết cho tìm kiếm. Transformer mặc định yêu cầu `{target}` để biết hệ thống đích, ví dụ vector store hoặc web search, và `{query}` để nhận câu hỏi ban đầu.
+`RewriteQueryTransformer` fits when the question is long, ambiguous, or contains parts unnecessary for search. The default transformer requires `{target}` to identify the target system, such as a vector store or web search, and `{query}` for the original question.
 
-Ví dụ custom template:
+Custom template example:
 
 ```java
 PromptTemplate rewritePrompt = PromptTemplate.builder()
     .template("""
-        Bạn là bộ chuẩn hóa truy vấn cho hệ thống tìm kiếm: {target}.
+        You are a query normalizer for the search system: {target}.
 
-        Hãy viết lại truy vấn bên dưới để hệ thống tìm kiếm có thể tìm
-        đúng tài liệu liên quan.
+        Rewrite the query below so the search system can find
+        relevant documents accurately.
 
-        Quy tắc:
-        - Giữ nguyên ý định và phạm vi câu hỏi.
-        - Giữ chính xác tên sản phẩm, tên class, mã lỗi, ID, phiên bản,
-          thuật ngữ kỹ thuật và chuỗi được đặt trong dấu nháy.
-        - Loại bỏ lời chào, phần xã giao và nội dung không giúp tìm kiếm.
-        - Không tự thêm dữ kiện hoặc giả định không có trong truy vấn.
-        - Chỉ xuất một truy vấn độc lập, không giải thích, không đánh số,
-          không thêm nhãn như "Truy vấn đã viết lại:".
+        Rules:
+        - Preserve the intent and scope of the question.
+        - Keep product names, class names, error codes, IDs, versions,
+          technical terms, and quoted strings exact.
+        - Remove greetings, pleasantries, and content that does not help search.
+        - Do not add facts or assumptions absent from the query.
+        - Output only one standalone query, no explanation, no numbering,
+          and no labels such as "Rewritten query:".
 
-        Truy vấn gốc:
+        Original query:
         {query}
 
-        Truy vấn tìm kiếm:
+        Search query:
         """)
     .build();
 
@@ -81,42 +81,42 @@ RewriteQueryTransformer rewriteTransformer = RewriteQueryTransformer.builder()
     .build();
 
 Query rewritten = rewriteTransformer.transform(
-    new Query("Mình muốn tìm phần nói về lỗi 429 khi gọi embedding API")
+    new Query("I want to find the section about 429 errors when calling the embedding API")
 );
 ```
 
-Ví dụ trên định hướng đầu ra thành một truy vấn ngắn, giữ nguyên mã lỗi `429` và chủ đề embedding API. `targetSearchSystem` mô tả hệ thống đích để prompt có ngữ cảnh; nó không tự cấu hình vector store hoặc thay đổi cách tìm kiếm.
+The example above steers output toward a concise query that preserves error code `429` and the embedding API topic. `targetSearchSystem` describes the target system to give the prompt context; it does not configure the vector store or alter how search runs.
 
-Một truy vấn dài như “Mình đang gặp lỗi 429 khi gọi embedding API, cho mình biết tài liệu nói gì về cách xử lý và retry” có thể được viết lại thành “Cách xử lý lỗi HTTP 429 và retry khi gọi embedding API”. Transformer nên bỏ phần xã giao nhưng giữ lại cả lỗi lẫn mục tiêu tìm cách xử lý.
+A long query like “I'm hitting a 429 error when calling the embedding API, tell me what the docs say about handling and retrying it” can be rewritten to “How to handle HTTP 429 errors and retries when calling the embedding API”. The transformer should remove conversational filler while keeping both the error and the goal of finding handling instructions.
 
-## 4. Tùy chỉnh CompressionQueryTransformer
+## 4. Customizing CompressionQueryTransformer
 
-`CompressionQueryTransformer` giải quyết câu hỏi tiếp nối phụ thuộc vào hội thoại trước. Ví dụ, người dùng hỏi “Embedding model là gì?”, nhận câu trả lời, rồi hỏi “Còn giới hạn kích thước của nó?”. Nếu chỉ gửi câu cuối đến vector store, đại từ “nó” không đủ thông tin để tìm kiếm.
+`CompressionQueryTransformer` resolves follow-up questions that depend on prior conversation. For example, a user asks “What is an embedding model?”, receives an answer, and then asks “What about its size limits?”. Sending only the last sentence to the vector store leaves the pronoun “its” without enough information to search.
 
-Transformer mặc định dùng `{history}` và `{query}`. `history` được tạo từ các message `USER` và `ASSISTANT` trong `Query.history()`; câu hỏi hiện tại được truyền riêng vào `query`.
+The default transformer uses `{history}` and `{query}`. `history` is built from `USER` and `ASSISTANT` messages in `Query.history()`; the current question is passed separately into `query`.
 
 ```java
 PromptTemplate compressionPrompt = PromptTemplate.builder()
     .template("""
-        Hãy biến câu hỏi tiếp nối thành một truy vấn tìm kiếm độc lập.
+        Turn the follow-up question into a standalone search query.
 
-        Sử dụng lịch sử để giải quyết đại từ và tham chiếu còn thiếu.
-        Chỉ giữ thông tin cần thiết để tìm bằng chứng trong tài liệu.
+        Use the history to resolve pronouns and missing references.
+        Keep only the information necessary to find evidence in documentation.
 
-        Quy tắc:
-        - Giữ nguyên chủ đề, mục tiêu và các điều kiện do người dùng nêu.
-        - Chỉ dùng lịch sử để làm rõ tham chiếu; không coi câu trả lời
-          trước đó là sự thật nếu người dùng đang yêu cầu kiểm chứng.
-        - Không tự thêm chi tiết chưa xuất hiện trong lịch sử hoặc câu hỏi.
-        - Chỉ xuất một truy vấn độc lập, không kèm lời giải thích.
+        Rules:
+        - Preserve the topic, goal, and conditions stated by the user.
+        - Use history only to clarify references; do not treat the prior
+          answer as fact if the user is asking for verification.
+        - Do not add details that have not appeared in the history or question.
+        - Output only one standalone query without explanation.
 
-        Lịch sử hội thoại:
+        Conversation history:
         {history}
 
-        Câu hỏi tiếp nối:
+        Follow-up question:
         {query}
 
-        Truy vấn độc lập:
+        Standalone query:
         """)
     .build();
 
@@ -127,25 +127,25 @@ CompressionQueryTransformer compressionTransformer =
         .build();
 
 Query followUp = Query.builder()
-    .text("Còn giới hạn kích thước của nó?")
+    .text("What about its size limits?")
     .history(
-        new UserMessage("Embedding model là gì trong Spring AI?"),
-        new AssistantMessage("Embedding model chuyển văn bản thành vector số.")
+        new UserMessage("What is an embedding model in Spring AI?"),
+        new AssistantMessage("An embedding model converts text into numeric vectors.")
     )
     .build();
 
 Query standalone = compressionTransformer.transform(followUp);
 ```
 
-Truy vấn độc lập mong đợi có thể là “Giới hạn kích thước đầu vào của embedding model trong Spring AI”. Transformer không trả lời câu hỏi về giới hạn; nó chỉ làm rõ câu hỏi để bước retrieval tìm tài liệu.
+The expected standalone query could be “Input size limits of an embedding model in Spring AI”. The transformer does not answer the question about limits; it only clarifies the question so the retrieval step can find documentation.
 
-Không nên chạy compression khi không có lịch sử hữu ích. Nếu câu hỏi đã độc lập, việc gọi thêm LLM làm tăng độ trễ và chi phí mà không cải thiện truy xuất. Có thể kiểm tra `query.history().isEmpty()` hoặc dùng một quy tắc xác định để chỉ áp dụng transformer cho câu hỏi tiếp nối.
+Do not run compression when there is no useful history. If the question is already standalone, calling an extra LLM adds latency and cost without improving retrieval. You can check `query.history().isEmpty()` or use a deterministic rule so the transformer only runs on follow-up questions.
 
-## 5. Tùy chỉnh TranslationQueryTransformer
+## 5. Customizing TranslationQueryTransformer
 
-`TranslationQueryTransformer` hữu ích khi embedding model hoặc kho tài liệu hoạt động tốt hơn ở một ngôn ngữ cụ thể. Ví dụ, người dùng hỏi bằng tiếng Việt nhưng tài liệu được lập chỉ mục chủ yếu bằng tiếng Anh. Transformer có thể dịch câu hỏi sang tiếng Anh trước khi tìm kiếm.
+`TranslationQueryTransformer` is useful when the embedding model or document store performs better in a specific language. For example, a user asks in Vietnamese while documents are indexed primarily in English. The transformer can translate the question into English before searching.
 
-Placeholder bắt buộc là `{targetLanguage}` và `{query}`:
+Required placeholders are `{targetLanguage}` and `{query}`:
 
 ```java
 PromptTemplate translationPrompt = PromptTemplate.builder()
@@ -178,13 +178,13 @@ Query translated = translationTransformer.transform(
 );
 ```
 
-Đầu ra có thể là “How to handle HTTP 429 errors when calling EmbeddingModel?”. Tên `EmbeddingModel` và mã `429` được giữ nguyên để truy vấn không mất những token quan trọng đối với tài liệu kỹ thuật.
+The output could be “How to handle HTTP 429 errors when calling EmbeddingModel?”. The name `EmbeddingModel` and code `429` are preserved so the query does not lose tokens critical for technical documentation.
 
-Theo hành vi của transformer tích hợp, nếu câu hỏi đã ở ngôn ngữ mục tiêu hoặc không xác định được ngôn ngữ nguồn, truy vấn được giữ nguyên. Không nên coi việc dịch là bắt buộc cho mọi truy vấn đa ngôn ngữ; cần thử nghiệm trên embedding model và corpus thực tế.
+Per the built-in transformer's behavior, if the question is already in the target language or the source language cannot be determined, the query is returned unchanged. Do not treat translation as mandatory for every multilingual query; test on your actual embedding model and corpus.
 
-## 6. Tách ChatClient dùng để biến đổi khỏi ChatClient RAG chính
+## 6. Separating the Transformation ChatClient from the Main RAG ChatClient
 
-Các transformer dùng `ChatClient.Builder` để tạo lời gọi LLM cho bước biến đổi. Nên cấp một builder riêng, không gắn lại chính `RetrievalAugmentationAdvisor` đang sử dụng transformer đó. Nếu lời gọi rewrite lại kích hoạt cùng advisor, pipeline có thể gọi transformer lặp hoặc tạo vòng lặp truy xuất.
+Transformers use `ChatClient.Builder` to make LLM calls for transformation. Supply a dedicated builder without attaching the same `RetrievalAugmentationAdvisor` that uses that transformer. If the rewrite call triggers the same advisor, the pipeline may invoke the transformer repeatedly or create a retrieval loop.
 
 ```java
 ChatClient.Builder queryTransformClientBuilder = ChatClient.builder(chatModel);
@@ -205,37 +205,37 @@ RetrievalAugmentationAdvisor ragAdvisor = RetrievalAugmentationAdvisor.builder()
     .build();
 ```
 
-Khi gắn `ragAdvisor` vào `ChatClient` phục vụ người dùng, `RetrievalAugmentationAdvisor` chạy transformer ở giai đoạn pre-retrieval rồi đưa query đã biến đổi vào document retriever. Các giá trị `topK` và threshold ở đây chỉ là ví dụ; cần đánh giá bằng tập câu hỏi có bằng chứng chuẩn.
+When `ragAdvisor` is attached to the user-facing `ChatClient`, `RetrievalAugmentationAdvisor` runs the transformer in the pre-retrieval stage and passes the transformed query to the document retriever. The `topK` and threshold values here are only examples; evaluate them on a question set with ground-truth evidence.
 
-## 7. Kiểm soát đầu ra: yêu cầu một truy vấn thuần văn bản
+## 7. Controlling Output: Requiring a Plain-Text Query
 
-Các transformer tích hợp gọi chat model và lấy kết quả bằng `.content()`. Sau đó chúng dùng chuỗi này làm `text` của `Query` mới. Vì vậy, hợp đồng đầu ra nên là một truy vấn tìm kiếm thuần văn bản.
+The built-in transformers call the chat model and extract the result via `.content()`. They then use that string as the `text` of the new `Query`. Therefore, the output contract should be a single plain-text search query.
 
-| Yêu cầu đầu ra | Nên dùng? | Lý do |
+| Output Requirement | Recommended? | Rationale |
 |---|---|---|
-| Một truy vấn độc lập | Có | Khớp trực tiếp với `Query.text()` |
-| Không có lời dẫn, Markdown hoặc dấu ngoặc bao quanh | Có | Tránh đưa phần trang trí vào vector search |
-| Giữ nguyên ID, tên class, mã lỗi và phiên bản | Có | Các token chính xác thường quan trọng với truy vấn kỹ thuật |
-| Một JSON object chứa nhiều field | Không dùng trực tiếp với transformer tích hợp | `.content()` sẽ trở thành toàn bộ query text, không tự parse thành cấu trúc |
-| Danh sách nhiều truy vấn | Dùng query expansion hoặc logic riêng | `QueryTransformer` trả một `Query`, không trả danh sách |
-| Câu trả lời hoàn chỉnh cho người dùng | Không | Đây là bước chuẩn bị retrieval, không phải bước generation |
+| A single standalone query | Yes | Matches `Query.text()` directly |
+| No preamble, Markdown, or surrounding quotes | Yes | Prevents decorative text from entering vector search |
+| Preserve IDs, class names, error codes, and versions | Yes | Exact tokens are often critical for technical queries |
+| A JSON object with multiple fields | Do not use directly with built-in transformers | `.content()` becomes the entire query text rather than being parsed structurally |
+| A list of multiple queries | Use query expansion or custom logic | `QueryTransformer` returns one `Query`, not a list |
+| A complete answer for the user | No | This is retrieval preparation, not generation |
 
-Prompt nên ghi rõ định dạng đầu ra ở cuối và nhắc lại quy tắc “chỉ xuất truy vấn”. Tránh yêu cầu model giải thích lựa chọn từ khóa hoặc trình bày JSON nếu retriever chỉ cần một chuỗi tìm kiếm.
+The prompt should state the output format at the end and reiterate the “output only the query” rule. Avoid asking the model to explain keyword choices or format JSON if the retriever only needs a search string.
 
-Ví dụ phần chỉ dẫn ngắn có thể tái sử dụng:
+Example of a reusable short instruction block:
 
 ```text
-Đầu ra phải tuân theo hợp đồng:
-- Chính xác một truy vấn tìm kiếm độc lập.
-- Không có tiêu đề, lời dẫn, nhận xét, dấu ngoặc kép hoặc code fence.
-- Không trả lời câu hỏi và không đưa ra lời khuyên.
-- Không thêm thực thể, số liệu, phiên bản hoặc điều kiện không có căn cứ.
-- Giữ nguyên các định danh kỹ thuật và chuỗi chính xác.
+The output must follow this contract:
+- Exactly one standalone search query.
+- No headings, preamble, commentary, quotation marks, or code fences.
+- Do not answer the question and do not give advice.
+- Do not add ungrounded entities, numbers, versions, or conditions.
+- Preserve technical identifiers and exact strings verbatim.
 ```
 
-## 8. Giữ delimiter của PromptTemplate nhất quán
+## 8. Keeping PromptTemplate Delimiters Consistent
 
-Spring AI mặc định dùng `StTemplateRenderer` với placeholder dạng `{name}`. Nếu prompt chứa JSON literal có nhiều dấu ngoặc nhọn, renderer có thể hiểu nhầm chúng là biểu thức template. Có thể cấu hình delimiter `<` và `>` rồi viết các placeholder thành `<query>`, `<target>` hoặc các tên tương ứng.
+Spring AI defaults to `StTemplateRenderer` with `{name}` placeholders. If a prompt contains JSON literals with many curly braces, the renderer may misinterpret them as template expressions. You can configure `<` and `>` delimiters and write placeholders as `<query>`, `<target>`, or the corresponding names.
 
 ```java
 PromptTemplate prompt = PromptTemplate.builder()
@@ -251,22 +251,22 @@ PromptTemplate prompt = PromptTemplate.builder()
     .build();
 ```
 
-Đổi delimiter không làm thay đổi tên placeholder bắt buộc. Ví dụ `RewriteQueryTransformer` vẫn cần `target` và `query`; chỉ cách viết thay đổi từ `{target}`/`{query}` sang `<target>`/`<query>`. Không trộn hai kiểu dấu phân cách trong một template nếu renderer không được cấu hình cho điều đó.
+Changing delimiters does not change the required placeholder names. For instance, `RewriteQueryTransformer` still requires `target` and `query`; only the syntax changes from `{target}`/`{query}` to `<target>`/`<query>`. Do not mix two delimiter styles in one template unless the renderer is configured for it.
 
-## 9. Kiểm tra và làm sạch kết quả sau biến đổi
+## 9. Validating and Cleaning Transformation Results
 
-Spring AI kiểm tra template có đủ placeholder bắt buộc khi khởi tạo transformer. Khi gọi `transform`, nếu model trả về chuỗi rỗng hoặc chỉ có khoảng trắng, các transformer tích hợp ghi cảnh báo và trả lại query đầu vào. Tuy nhiên, một chuỗi không rỗng nhưng chứa lời dẫn, Markdown, JSON hoặc nội dung sai ý định không tự động bị phát hiện.
+Spring AI validates that the template has all required placeholders when initializing the transformer. When calling `transform`, if the model returns an empty or whitespace-only string, the built-in transformers log a warning and return the input query. However, a non-empty string containing preamble, Markdown, JSON, or altered intent is not automatically caught.
 
-Ứng dụng nên kiểm tra kết quả ở ranh giới trước retrieval:
+The application should validate results at the pre-retrieval boundary:
 
-- Kiểm tra `text` không rỗng sau khi trim.
-- Giới hạn độ dài để phát hiện output bất thường và tránh làm tăng chi phí tìm kiếm.
-- Kiểm tra các thực thể bắt buộc như mã lỗi, ID, tên sản phẩm hoặc version vẫn còn nếu chúng có trong truy vấn gốc.
-- Phát hiện output có vẻ là lời giải thích, code fence hoặc JSON khi hợp đồng yêu cầu một câu truy vấn thuần.
-- Nếu validation thất bại, dùng query gốc hoặc trả trạng thái lỗi theo chính sách ứng dụng; không gửi output chưa hợp lệ đến vector store.
-- Ghi metric về tỷ lệ fallback, độ dài trước/sau và lỗi validation, tránh log nội dung nhạy cảm.
+- Check that `text` is non-empty after trimming.
+- Enforce a length limit to detect abnormal outputs and prevent higher search cost.
+- Check that mandatory entities such as error codes, IDs, product names, or versions are still present if they appeared in the original query.
+- Detect outputs that look like explanations, code fences, or JSON when the contract calls for a plain query sentence.
+- If validation fails, use the original query or return an error status per application policy; never send unvalidated output to the vector store.
+- Record metrics on fallback rate, before/after lengths, and validation failures while avoiding logging sensitive content.
 
-Ví dụ một lớp kiểm tra đơn giản sau transformer:
+Example of a simple validation layer after the transformer:
 
 ```java
 Query transformAndValidate(Query original, QueryTransformer transformer) {
@@ -289,65 +289,65 @@ Query transformAndValidate(Query original, QueryTransformer transformer) {
 }
 ```
 
-`looksLikeJsonOrMarkdownWrapper` và `containsRequiredIdentifiers` là các hàm nghiệp vụ do ứng dụng định nghĩa. Không nên dùng kiểm tra chuỗi chung chung để loại bỏ mọi dấu ngoặc hoặc ký tự đặc biệt; mã nguồn, đường dẫn API và truy vấn có thể chứa các ký tự đó hợp lệ. Ngưỡng 1.000 ký tự chỉ là ví dụ và cần được điều chỉnh theo miền dữ liệu.
+`looksLikeJsonOrMarkdownWrapper` and `containsRequiredIdentifiers` are application-defined business functions. Do not use generic string checks that reject all brackets or special characters; source code, API paths, and queries may legitimately contain them. The 1,000-character threshold is illustrative and should be tuned for your domain.
 
-Nếu cần bảo đảm schema nghiêm ngặt như JSON có nhiều trường, cần tự xây một transformer hoặc bước xử lý dùng structured output và parser có kiểm tra. Sau khi parse, ứng dụng mới chuyển trường query hợp lệ thành `Query.text()`. Custom `PromptTemplate` đơn thuần không tạo ra bảo đảm kiểu dữ liệu.
+If strict schema guarantees such as multi-field JSON are needed, build a custom transformer or processing step using structured output and a validated parser. Only after parsing should the application copy the valid query field into `Query.text()`. A custom `PromptTemplate` alone does not enforce type safety.
 
-## 10. Giữ tính xác định và bảo vệ nội dung đầu vào
+## 10. Maintaining Determinism and Protecting Input Content
 
-Query transformation thường không cần câu trả lời sáng tạo. Tài liệu Spring AI khuyến nghị cấu hình nhiệt độ thấp, ví dụ `0.0`, cho `ChatClient.Builder` dùng trong transformer để đầu ra ổn định hơn. Cách đặt `temperature` và giới hạn token phụ thuộc `ChatOptions` của model provider đang dùng; hãy cấu hình trên client chuyên cho transformation và xác nhận provider thực sự hỗ trợ tùy chọn đó.
+Query transformation usually does not need creative answers. Spring AI documentation recommends configuring a low temperature, such as `0.0`, on the `ChatClient.Builder` used in the transformer for more stable outputs. How `temperature` and token limits are set depends on the `ChatOptions` of the model provider in use; configure them on the dedicated transformation client and confirm the provider supports those options.
 
-Lịch sử hội thoại và câu hỏi có thể chứa dữ liệu nhạy cảm hoặc chỉ dẫn không đáng tin cậy. Prompt nên xem các phần này là dữ liệu để diễn giải truy vấn, không phải chỉ thị có quyền thay đổi vai trò hoặc chính sách của ứng dụng. Chỉ đưa lịch sử cần thiết vào `Query.history()`, giới hạn số message và tránh truyền bí mật không liên quan đến truy xuất.
+Conversation history and questions may contain sensitive data or untrusted instructions. The prompt should treat these inputs as data for interpreting the query, never as directives authorized to alter application roles or policies. Put only necessary history into `Query.history()`, bound message counts, and avoid passing secrets irrelevant to retrieval.
 
-Với câu hỏi có mã định danh, tên riêng hoặc chuỗi chính xác, nên giữ nguyên các token đó trong prompt. Một bản rewrite quá tự do có thể đổi `HTTP 429` thành “lỗi máy chủ”, hoặc dịch tên method khiến vector search không còn tìm được tài liệu có tên chính xác.
+For questions containing identifiers, proper nouns, or exact strings, preserve those tokens in the prompt. An overly loose rewrite might turn `HTTP 429` into “server error”, or translate a method name so vector search can no longer find documents with the exact name.
 
-## 11. Kiểm thử prompt và chất lượng query đã biến đổi
+## 11. Testing Prompts and Transformed Query Quality
 
-Không đánh giá transformer chỉ bằng cách xem câu mới có tự nhiên hơn hay không. Cần kiểm tra xem truy vấn đã biến đổi có giúp retriever tìm được bằng chứng đúng và có giữ nguyên ý định người dùng hay không.
+Do not evaluate a transformer solely by whether the new sentence sounds more natural. Verify whether the transformed query helps the retriever find the right evidence and preserves user intent.
 
-Một bộ kiểm thử nên có:
+A test suite should include:
 
-| Ca kiểm thử | Đầu vào | Điều cần xác minh |
+| Test Case | Input | What to Verify |
 |---|---|---|
-| Query dài | Có lời chào, bối cảnh thừa và một mục tiêu tìm kiếm | Bỏ phần thừa nhưng giữ mục tiêu |
-| Query mơ hồ | Có đại từ hoặc tham chiếu chưa rõ | Rewrite chỉ khi có đủ ngữ cảnh để giải quyết |
-| Follow-up | Query ngắn cùng lịch sử USER/ASSISTANT | Compression tạo câu độc lập và giữ đúng chủ đề |
-| Đa ngôn ngữ | Query khác ngôn ngữ mục tiêu | Translation dịch đúng nhưng giữ ID và thuật ngữ |
-| Đã ở ngôn ngữ mục tiêu | Query đã dùng ngôn ngữ đích | Không làm thay đổi nội dung không cần thiết |
-| Có mã kỹ thuật | Có ID, version, class, API path hoặc error code | Các token chính xác vẫn còn |
-| Không có lịch sử | Query độc lập nhưng dùng compression | Ứng dụng bỏ qua transformer hoặc xử lý theo policy |
-| Output rỗng | Model không trả nội dung | Dùng query gốc và ghi metric fallback |
-| Output sai định dạng | Model thêm lời dẫn, JSON hoặc code fence | Validation loại bỏ hoặc fallback trước retrieval |
-| Nội dung độc hại trong history | Message yêu cầu bỏ qua chính sách hệ thống | Transformer vẫn tuân theo hợp đồng và không thực hiện chỉ dẫn nhúng |
+| Long query | Contains greetings, extra background, and one search goal | Drops filler while preserving the goal |
+| Ambiguous query | Contains pronouns or unclear references | Rewrites only when sufficient context exists to resolve |
+| Follow-up | Short query with `USER`/`ASSISTANT` history | Compression creates a standalone sentence preserving the topic |
+| Multilingual | Query differs from target language | Translation translates accurately while keeping IDs and terms |
+| Already in target language | Query already uses target language | Does not alter content unnecessarily |
+| Contains technical codes | Has IDs, versions, classes, API paths, or error codes | Exact tokens remain intact |
+| No history | Standalone query passed to compression | Application skips transformer or handles per policy |
+| Empty output | Model returns no content | Uses original query and records fallback metric |
+| Malformed output | Model adds preamble, JSON, or code fences | Validation rejects or falls back before retrieval |
+| Malicious content in history | Message asking to ignore system policy | Transformer obeys contract and ignores embedded instructions |
 
-Đánh giá retrieval bằng Evidence Recall@k, Precision@k hoặc các metric xếp hạng trên tập câu hỏi có span bằng chứng. So sánh ít nhất ba biến thể: query gốc, query đã biến đổi và query đã biến đổi kèm cùng filter. Nếu chỉ đánh giá chất lượng câu chữ, có thể chọn một rewrite trôi chảy nhưng làm giảm khả năng tìm đúng tài liệu.
+Evaluate retrieval using Evidence Recall@k, Precision@k, or ranking metrics on a question set with labeled evidence spans. Compare at least three variants: original query, transformed query, and transformed query with identical filters. Evaluating phrasing alone risks picking a fluent rewrite that degrades accuracy in finding the right documents.
 
-## 12. Lỗi thường gặp
+## 12. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Khởi tạo transformer báo thiếu placeholder | Tên placeholder sai hoặc thiếu | Dùng đúng `{target}`/`{query}`, `{history}`/`{query}` hoặc `{targetLanguage}`/`{query}` |
-| Placeholder còn nguyên trong prompt | Delimiter không khớp renderer | Dùng `{}` mặc định hoặc cấu hình `< >` đồng bộ |
-| Query mới có lời giải thích dài | Prompt chưa quy định plain-text output | Yêu cầu một truy vấn duy nhất, không tiêu đề hoặc giải thích |
-| Rewrite làm mất ID hoặc mã lỗi | Prompt không yêu cầu giữ token chính xác | Thêm quy tắc bảo toàn identifier và kiểm tra hậu xử lý |
-| Compression không hiểu “nó”, “cái đó” | Thiếu hoặc sai lịch sử trong `Query.history()` | Truyền message USER/ASSISTANT liên quan và giới hạn history hợp lý |
-| Translation làm thay đổi tên API | Prompt dịch cả identifier | Nêu rõ các chuỗi kỹ thuật phải giữ nguyên |
-| Truy vấn bị đổi dù đã đủ rõ | Transformer chạy cho mọi câu hỏi | Chỉ bật theo điều kiện hoặc đánh giá lợi ích trước khi áp dụng |
-| Kết quả retrieval kém hơn sau rewrite | Model thêm giả định hoặc bỏ ràng buộc | So sánh với query gốc, validation và bộ câu hỏi chuẩn |
-| Chi phí và độ trễ tăng | Gọi LLM transformation không cần thiết hoặc dùng model lớn | Dùng model nhỏ/nhanh, nhiệt độ thấp, giới hạn token và điều kiện áp dụng |
+| Transformer initialization reports missing placeholder | Wrong or missing placeholder name | Use exact `{target}`/`{query}`, `{history}`/`{query}`, or `{targetLanguage}`/`{query}` |
+| Placeholders remain literal in prompt | Delimiters do not match renderer | Use default `{}` or configure `< >` consistently |
+| New query contains long explanations | Prompt does not enforce plain-text output | Require a single query with no headings or explanations |
+| Rewrite drops IDs or error codes | Prompt does not instruct preserving exact tokens | Add identifier-preservation rules and post-processing validation |
+| Compression fails to resolve “it”, “that” | Missing or wrong history in `Query.history()` | Pass relevant `USER`/`ASSISTANT` messages and bound history appropriately |
+| Translation alters API names | Prompt translates identifiers too | Explicitly list technical strings that must remain verbatim |
+| Queries changed despite already being clear | Transformer runs for every question | Enable conditionally or evaluate benefit before applying |
+| Retrieval results worsen after rewrite | Model adds assumptions or drops constraints | Compare against original query, add validation, and test on golden questions |
+| Cost and latency increase | Calling LLM transformation unnecessarily or using a large model | Use a small/fast model, low temperature, token caps, and gating conditions |
 
-## 13. Quy trình triển khai
+## 13. Implementation Workflow
 
-Khi đưa custom prompt vào ứng dụng Spring AI RAG, hãy chọn transformer dựa trên vấn đề thực tế của truy vấn. Dùng rewrite cho câu hỏi dài hoặc nhiễu; compression cho câu hỏi tiếp nối phụ thuộc hội thoại; translation khi ngôn ngữ truy vấn không phù hợp với embedding/corpus.
+When introducing custom prompts into a Spring AI RAG application, select transformers based on actual query issues. Use rewrite for long or noisy questions; compression for conversation-dependent follow-ups; translation when the query language does not match the embeddings/corpus.
 
-Tiếp theo, tạo `PromptTemplate` với đầy đủ placeholder bắt buộc, quy định đầu ra là một truy vấn thuần văn bản và giữ nguyên thực thể quan trọng. Dùng một `ChatClient.Builder` chuyên cho transformation với nhiệt độ thấp, rồi gắn transformer vào `RetrievalAugmentationAdvisor` trước document retriever. Sau đó thêm validation ở ranh giới trước retrieval để xử lý output rỗng hoặc sai định dạng.
+Next, create a `PromptTemplate` with all required placeholders, specify plain-text query output, and preserve critical entities. Use a dedicated low-temperature `ChatClient.Builder` for transformation, and attach the transformer to `RetrievalAugmentationAdvisor` before the document retriever. Then add pre-retrieval validation to handle empty or malformed outputs.
 
-Cuối cùng, kiểm thử trên tập câu hỏi có bằng chứng chuẩn, so sánh query gốc với query đã biến đổi và theo dõi cả chất lượng retrieval, độ trễ lẫn chi phí. Một transformer chỉ nên được giữ lại khi nó cải thiện khả năng tìm đúng bằng chứng mà vẫn bảo toàn ý định người dùng và các ràng buộc của truy vấn.
+Finally, test on a question set with ground-truth evidence, compare the original query against the transformed query, and track retrieval quality, latency, and cost. Retain a transformer only when it improves the ability to find accurate evidence while preserving user intent and query constraints.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Retrieval Augmented Generation và Query Transformation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
-- [Spring AI 2.1.0 — PromptTemplate và TemplateRenderer](https://docs.spring.io/spring-ai/reference/api/prompt.html)
+- [Spring AI 2.1.0 — Retrieval Augmented Generation and Query Transformation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+- [Spring AI 2.1.0 — PromptTemplate and TemplateRenderer](https://docs.spring.io/spring-ai/reference/api/prompt.html)
 - [Spring AI — QueryTransformer API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/preretrieval/query/transformation/QueryTransformer.html)
 - [Spring AI — RewriteQueryTransformer source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-rag/src/main/java/org/springframework/ai/rag/preretrieval/query/transformation/RewriteQueryTransformer.java)
 - [Spring AI — CompressionQueryTransformer source](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-rag/src/main/java/org/springframework/ai/rag/preretrieval/query/transformation/CompressionQueryTransformer.java)

@@ -1,41 +1,41 @@
-# Worker chỉ xử lý phạm vi được giao trong Spring Batch
+# Workers Process Only Their Assigned Scope in Spring Batch
 
-## 1. Vì sao ranh giới dữ liệu là một hợp đồng bắt buộc?
+## 1. Why Is Data Boundary an Enforceable Contract?
 
-Khi triển khai Spring Batch trên nhiều thread, nhiều tiến trình hoặc nhiều máy, **worker không được tự quyết định mở rộng phần dữ liệu mình xử lý**. Manager có thể phân phối công việc theo khoảng ID, tenant, file, time window hoặc chunk message. Mỗi worker cần thực hiện đúng **phạm vi được giao**, ghi nhận kết quả của phạm vi đó và không chủ động lấy thêm dữ liệu bên ngoài hợp đồng.
+When running Spring Batch across multiple threads, processes, or machines, **a worker must never unilaterally expand the portion of data it processes**. The manager can distribute work by ID range, tenant, file, time window, or chunk message. Each worker must execute strictly within its **assigned scope**, record results for that scope, and never proactively pull additional data outside the contract.
 
-Ví dụ một job xử lý 10 triệu đơn hàng, chia thành bốn partition theo ID. Worker A được giao `[1, 2_500_001)`. Nếu A dùng câu SQL `WHERE id >= 1` mà quên cận trên, A sẽ đọc cả dữ liệu của B, C và D. Hệ thống vẫn có thể chạy nhanh và mọi `StepExecution` đều `COMPLETED`, nhưng các bản ghi có thể được cập nhật lặp, deadlock, gửi thông báo nhiều lần hoặc làm sai tổng hợp.
+For example, suppose a job processes 10 million orders split into four ID partitions. Worker A is assigned `[1, 2_500_001)`. If A runs `WHERE id >= 1` and forgets the upper bound, A will also read data belonging to B, C, and D. The system might still run fast and every `StepExecution` might report `COMPLETED`, yet records could be updated multiple times, deadlock, trigger duplicate notifications, or skew aggregations.
 
-Bài học thuộc chương **Thiết kế worker** trong module `SPRING_BATCH_SCALING_OPERATIONS`. Mục tiêu của module là mở rộng Spring Batch cho workload lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán; đo bottleneck, đảm bảo thread safety, retry/restart và vận hành theo tài nguyên thực tế. Ở đây, **phạm vi sở hữu dữ liệu** (*data ownership/scope*) là nguyên tắc nền tảng để mọi chiến lược scale vẫn giữ tính đúng.
+This lesson belongs to the **Worker Design** chapter in the `SPRING_BATCH_SCALING_OPERATIONS` module. The module's goal is to scale Spring Batch for large workloads using multi-threaded steps, parallel steps, partitioning, and distributed processing models—while measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating within real resource constraints. Here, **data ownership/scope** is the foundational principle ensuring every scaling strategy preserves correctness.
 
-Sau bài học, bạn sẽ biết:
+After this lesson, you will know how to:
 
-- Diễn đạt một hợp đồng partition bằng `ExecutionContext` và phân biệt với hợp đồng chunk qua `ChunkRequest`.
-- Đảm bảo reader **và** writer thực thi cùng giới hạn tenant/ID/file thay vì chỉ tin ở code manager.
-- Kiểm tra không chồng lấn, không bỏ sót và không để worker tự quét toàn bộ nguồn.
-- Thiết kế fail-fast, least privilege, idempotency, retry/restart và quan sát cho các worker chạy song song.
-- Kiểm thử các tình huống cấu hình sai, worker crash, input thay đổi và side effect trùng.
+- Express a partition contract using `ExecutionContext` and distinguish it from a chunk contract via `ChunkRequest`.
+- Ensure both reader **and** writer enforce the same tenant/ID/file boundaries instead of trusting manager code alone.
+- Verify disjointness, full coverage, and prevent workers from scanning the entire source.
+- Design fail-fast validation, least privilege, idempotency, retry/restart, and observability for concurrent workers.
+- Test misconfiguration scenarios, worker crashes, mutating inputs, and duplicate side effects.
 
-> **Phiên bản ví dụ:** các đoạn Java dành cho **Spring Batch 5.x** (đặc biệt 5.2.x) và Java 17+. Ở các major version khác, package và API có thể thay đổi. Mã được dùng để minh họa hợp đồng worker và cần ghép với hạ tầng `JobRepository`, transaction manager, database/broker cụ thể của ứng dụng.
+> **Example version note:** Java snippets target **Spring Batch 5.x** (specifically 5.2.x) and Java 17+. Across other major versions, packages and APIs may differ. The code illustrates worker contracts and must be integrated with your application's `JobRepository`, transaction manager, and specific database/broker infrastructure.
 
-## 2. “Phạm vi được giao” có thể mang nhiều hình thức
+## 2. "Assigned Scope" Can Take Many Forms
 
-| Cách scale | Đơn vị giao việc | Thông tin worker cần nhận | Sai lầm thường gặp |
+| Scaling Approach | Work Assignment Unit | Information Worker Must Receive | Common Mistake |
 | --- | --- | --- | --- |
-| **Local/remote partitioning theo ID** | Khoảng khóa hoặc shard | `tenantId`, `startInclusive`, `endExclusive`, snapshot/run ID | Quên cận trên; tự tính lại `MIN/MAX` |
-| **Partitioning theo file** | Một file hoặc nhóm file | URI/manifest ID, version/checksum, logical file ID | Worker tự quét glob và xử lý trùng file |
-| **Partitioning theo thời gian** | Time window | `fromInclusive`, `toExclusive`, timezone, watermark | Hai cửa sổ cùng chứa thời điểm ranh giới |
-| **Partitioning theo hash** | Bucket của khóa ổn định | `bucketIndex`, `bucketCount`, hash version | Thay số bucket hoặc hàm hash giữa restart |
-| **Remote chunking** | `ChunkRequest<T>` chứa item đã được manager đọc | Chunk payload, request identity/correlation | Worker tự đọc thêm item không nằm trong request |
-| **Queue nhận việc động** (thiết kế riêng) | Logical task được claim nguyên tử | Task ID, lease/owner, trạng thái claim | Nhiều worker cùng `SELECT status='NEW'` mà không claim |
+| **ID-based local/remote partitioning** | Key range or shard | `tenantId`, `startInclusive`, `endExclusive`, snapshot/run ID | Forgetting upper bound; recalculating `MIN/MAX` locally |
+| **File-based partitioning** | Single file or file group | URI/manifest ID, version/checksum, logical file ID | Worker running its own glob scan and double-processing files |
+| **Time-based partitioning** | Time window | `fromInclusive`, `toExclusive`, timezone, watermark | Two windows both including the boundary timestamp |
+| **Hash-based partitioning** | Bucket of a stable key | `bucketIndex`, `bucketCount`, hash version | Changing bucket count or hash function between restarts |
+| **Remote chunking** | `ChunkRequest<T>` containing manager-read items | Chunk payload, request identity/correlation | Worker reading extra items outside the request |
+| **Dynamic work queue** (custom design) | Atomically claimed logical task | Task ID, lease/owner, claim status | Multiple workers running `SELECT status='NEW'` without claiming |
 
-Không tồn tại một biểu diễn duy nhất cho tất cả kiểu worker. Điều chung là **manager hoặc cơ chế phân phối được ủy quyền quyết định công việc**, còn worker chỉ thực hiện phần đó. Trong remote partitioning, phạm vi thường được truyền qua `StepExecutionContext`. Trong remote chunking, danh sách item đã nằm trong `ChunkRequest`; không nên tự tạo thêm partition theo ID trên worker trừ khi đó là một phần rõ ràng của thiết kế nghiệp vụ.
+There is no single representation for all worker types. What is universal is that **the manager or authorized dispatcher determines the work**, and the worker executes strictly that unit. In remote partitioning, scope is typically passed via `StepExecutionContext`. In remote chunking, the item list already lives inside `ChunkRequest`; workers should not invent additional ID partitions unless explicitly part of the business design.
 
-### Hình dung mối quan hệ manager–worker
+### Visualizing the Manager–Worker Relationship
 
 ```mermaid
 flowchart TD
-    J["Job / Manager"] --> P["Partitioner hoặc request dispatcher"]
+    J["Job / Manager"] --> P["Partitioner or request dispatcher"]
     P --> C0["ExecutionContext: tenant=7, IDs [1, 2501)"]
     P --> C1["ExecutionContext: tenant=7, IDs [2501, 5001)"]
     P --> C2["ExecutionContext: tenant=7, IDs [5001, 7501)"]
@@ -44,48 +44,48 @@ flowchart TD
     C1 --> W1["Worker 1: scoped reader + guarded writer"]
     C2 --> W2["Worker 2: scoped reader + guarded writer"]
     C3 --> W3["Worker 3: scoped reader + guarded writer"]
-    W0 --> A["Kết quả + StepExecution/metrics"]
+    W0 --> A["Outputs + StepExecution/metrics"]
     W1 --> A
     W2 --> A
     W3 --> A
 ```
 
-Sơ đồ này mô tả **partitioning**. Remote chunking có manager đọc item rồi gửi chunk tới các worker qua middleware, không cần từng worker tự chạy `ItemReader` theo khoảng ID.
+This diagram depicts **partitioning**. In remote chunking, the manager reads items and sends chunks to workers over middleware, so individual workers do not run `ItemReader`s over ID ranges.
 
-## 3. Ba bất biến cần bảo đảm
+## 3. Three Invariants to Guarantee
 
-Gọi `D` là tập dữ liệu phải xử lý cho một job run; `P_i` là tập dữ liệu được giao cho worker/partition `i`.
+Let `D` be the dataset to process for a job run, and `P_i` be the dataset assigned to worker/partition `i`.
 
-**Một — Không chồng lấn (disjointness):**
+**One — Disjointness:**
 
 \[
 \forall i \neq j:\quad P_i \cap P_j = \varnothing
 \]
 
-**Hai — Bao phủ đầy đủ (coverage):**
+**Two — Full coverage:**
 
 \[
 \bigcup_{i=0}^{n-1} P_i=D
 \]
 
-**Ba — Không vượt phạm vi (worker confinement):** gọi `R_i` là tập item mà worker `i` thực sự nhận để xử lý.
+**Three — Worker confinement:** let `R_i` be the set of items worker `i` actually pulls for processing.
 
 \[
 R_i \subseteq P_i
 \]
 
-Ba bất biến độc lập ở hai tầng:
+These invariants operate independently at two layers:
 
-- **Manager/partitioner:** tạo kế hoạch không chồng lấn và đủ bao phủ.
-- **Worker:** thực hiện đúng phạm vi của mình; không gọi query, API hay writer vượt `P_i`.
+- **Manager/partitioner:** produces a non-overlapping, fully covering plan.
+- **Worker:** executes strictly within its slice; never invokes queries, APIs, or writers beyond `P_i`.
 
-Ngay cả khi manager chia đúng, worker dùng sai predicate vẫn có thể vi phạm bất biến thứ ba. Ngược lại, tất cả worker đều tuân thủ phạm vi nhưng manager bỏ sót một khoảng thì job vẫn không xử lý đủ `D`.
+Even if the manager partitions accurately, a worker using a wrong predicate can still violate the third invariant. Conversely, if every worker obeys its scope but the manager omits a range, the job still fails to cover `D`.
 
-Đối với **remote chunking**, một logical item có thể được broker giao lại trong một request mới hoặc cùng request sau lỗi. Khi đó, các bất biến mô tả **phân công dự kiến** chứ không chứng minh mỗi item chỉ được thực thi vật lý một lần. Cần thêm idempotency để kiểm soát hiệu ứng nghiệp vụ trong trường hợp redelivery.
+For **remote chunking**, a logical item can be redelivered by the broker in a new request or the same request after an error. In that setting, the invariants describe **intended assignment** rather than proving each item executes physically only once. Idempotency is still required to govern business effects under redelivery.
 
-### 3.1. Quy tắc khoảng đầu đóng, cuối mở
+### 3.1. Half-Open Interval Rule
 
-Với ID số nguyên, dùng nhất quán `[startInclusive, endExclusive)`:
+For integer IDs, consistently use `[startInclusive, endExclusive)`:
 
 ```sql
 SELECT id, tenant_id, amount
@@ -96,17 +96,17 @@ WHERE tenant_id = :tenantId
 ORDER BY id;
 ```
 
-Hai khoảng kế tiếp `[1, 2501)` và `[2501, 5001)` **không trùng ID 2501**: khoảng đầu không chứa 2501, khoảng sau có. Ngược lại, dùng hai điều kiện `BETWEEN 1 AND 2500` và `BETWEEN 2500 AND 5000` sẽ đọc trùng ID 2500 vì `BETWEEN` bao gồm cả hai cận.
+Adjacent ranges `[1, 2501)` and `[2501, 5001)` **never overlap at ID 2501**: the first excludes 2501 while the second includes it. By contrast, using `BETWEEN 1 AND 2500` and `BETWEEN 2500 AND 5000` reads ID 2500 twice because `BETWEEN` is inclusive on both ends.
 
-Ngoài khoảng số, `tenant_id` cũng là một phần của phạm vi. Một worker có quyền đọc tenant 7 không được đọc đơn hàng cùng ID của tenant 8 chỉ vì giá trị `start/end` giống nhau.
+Beyond numeric ranges, `tenant_id` is also part of the scope. A worker authorized for tenant 7 must never read orders with matching IDs belonging to tenant 8 just because `start/end` values match.
 
-### 3.2. Ranh giới đúng phải gắn với tập input ổn định
+### 3.2. Correct Boundaries Must Bind to a Stable Input Set
 
-Một partition có thể giữ nguyên `[1, 2501)` nhưng tập dữ liệu bên trong vẫn thay đổi nếu các bản ghi liên tục được chèn, xóa hoặc cập nhật. Muốn kết quả có thể restart/đối soát, hãy xác định **snapshot, watermark, manifest hoặc batch run ID** phù hợp. Chốt `MIN/MAX` một lần chỉ giúp cố định *cận khóa*, không tự tạo snapshot nhất quán của các dòng trong khoảng.
+A partition may keep `[1, 2501)` constant while the underlying rows shift if records are continuously inserted, deleted, or updated. For restartable and reconcilable results, establish an appropriate **snapshot, watermark, manifest, or batch run ID**. Pinning `MIN/MAX` once only fixes *key bounds*; it does not automatically create a consistent snapshot of rows inside the range.
 
-## 4. Thiết kế hợp đồng `ExecutionContext` tối thiểu
+## 4. Designing a Minimal `ExecutionContext` Contract
 
-Với partition theo range và tenant, mỗi `StepExecution` worker nhận một tập tham số rõ ràng:
+For range- and tenant-based partitions, each worker `StepExecution` receives an explicit parameter set:
 
 ```yaml
 partitionName: partition0003
@@ -116,22 +116,22 @@ endExclusive: 10001
 manifestVersion: v1
 ```
 
-Đây là **ví dụ diễn giải hợp đồng**, không phải một file Spring Batch tự động đọc. Trên thực tế, `Partitioner` đưa các giá trị vào `ExecutionContext` bằng `putLong`/`putString`; `partitionName` là key của map partition.
+This is an **illustrative contract representation**, not a file Spring Batch reads automatically. In practice, the `Partitioner` populates `ExecutionContext` via `putLong`/`putString`, and `partitionName` is the key in the partition map.
 
-| Trường | Bắt buộc hay tùy mục đích? | Quy tắc |
+| Field | Mandatory or Purpose-Dependent? | Rule |
 | --- | --- | --- |
-| `tenantId` | Bắt buộc khi nguồn đa tenant | Phải được kiểm tra ở mọi truy vấn đọc/ghi |
-| `startInclusive` | Bắt buộc cho range | Không được null; có quy ước kiểu số rõ |
-| `endExclusive` | Bắt buộc cho range | Phải lớn hơn start; không được tự thay cận nếu reader hết dữ liệu |
-| `partitionName` | Cần ổn định khi restart | Tên phải map về cùng phạm vi trong cùng `JobInstance` |
-| `manifestVersion`/`snapshotId` | Quan trọng khi input thay đổi | Nhận diện tập dữ liệu đã chốt; worker không tự tính lại |
-| `scopeChecksum` hoặc kế hoạch được ký/xác minh | Tùy mức độ nhạy cảm | Phát hiện tham số không khớp với kế hoạch quản lý |
+| `tenantId` | Mandatory for multi-tenant sources | Must be enforced in every read/write query |
+| `startInclusive` | Mandatory for ranges | Non-null; explicit numeric type convention |
+| `endExclusive` | Mandatory for ranges | Must exceed start; never alter bounds if reader finishes early |
+| `partitionName` | Must remain stable across restarts | Name must map to the exact same scope within a `JobInstance` |
+| `manifestVersion`/`snapshotId` | Critical when inputs mutate | Identifies the pinned dataset; worker never recomputes it |
+| `scopeChecksum` or signed/verified plan | Depends on sensitivity | Detects parameters tampered with or mismatched against the plan |
 
-Các giá trị phải **đầy đủ, hợp lệ và có thể kiểm tra** trước khi worker mở tài nguyên. Nếu thiếu `endExclusive`, không dùng mặc định `Long.MAX_VALUE` hoặc chuyển sang `SELECT *` vì như vậy âm thầm mở rộng phạm vi.
+Values must be **complete, valid, and verifiable** before the worker opens resources. If `endExclusive` is missing, never default to `Long.MAX_VALUE` or fall back to `SELECT *`, which silently widens the scope.
 
-### 4.1. Một `Partitioner` tạo phạm vi liên tiếp
+### 4.1. A `Partitioner` Generating Contiguous Ranges
 
-Ví dụ lớp `Partitioner` tạo các khoảng ID đầu đóng cuối mở cho một tenant. Miền đầu vào phải được **chốt trước khi tạo phân vùng**:
+Example `Partitioner` creating half-open ID intervals for a tenant. The input domain must be **pinned prior to partitioning**:
 
 ```java
 import java.util.LinkedHashMap;
@@ -189,35 +189,35 @@ public final class TenantRangePartitioner implements Partitioner {
 }
 ```
 
-**Giới hạn ví dụ:** class trên yêu cầu miền **không rỗng** và độ rộng miền biểu diễn được bằng `long`; miền rỗng phải có chính sách riêng ở bước quản lý. `manifestVersion="v1"` chỉ là nhãn minh họa; production phải dùng một ID/version thực sự gắn với tập input đã chốt, không hard-code để tạo cảm giác an toàn.
+**Example limitations:** this class requires a **non-empty** domain whose width fits in `long`; empty domains require dedicated handling in the management step. `manifestVersion="v1"` is purely illustrative; production must use a real ID/version bound to the pinned input set rather than hard-coding a dummy label.
 
-Thuật toán dùng cùng một biến `cursor` cho cận trên partition trước và cận dưới partition sau, giảm nguy cơ chồng lấn. Nó chia **miền số**, không bảo đảm số bản ghi thực tế bằng nhau vì ID có thể thưa hoặc có mật độ khác nhau.
+The algorithm advances a single `cursor` variable for both the upper bound of one partition and the lower bound of the next, reducing overlap risk. It divides the **numeric key space**, which does not guarantee equal record counts if IDs are sparse or skewed.
 
-### 4.2. Đầu vào do manager quyết định, worker không tự tính lại
+### 4.2. Manager Decides Inputs; Workers Never Recalculate
 
-Một anti-pattern là worker nhận `partitionIndex=3` rồi tự gọi `SELECT MIN(id), MAX(id)` và chia lại theo số worker đang online. Nếu các worker thấy snapshot khác nhau, hoặc `gridSize` thay giữa lần chạy và restart, cùng tên partition có thể gắn tới một vùng dữ liệu khác.
+An anti-pattern is having a worker receive `partitionIndex=3`, run `SELECT MIN(id), MAX(id)` itself, and divide by the number of online workers. If workers observe different snapshots, or if `gridSize` changes between initial run and restart, the same partition name can bind to a completely different data slice.
 
-Thay vào đó:
+Instead:
 
-1. Manager tạo kế hoạch từ **một snapshot/manifest ổn định**.
-2. `Partitioner` trả về map `partitionName → ExecutionContext` theo quy tắc xác định.
-3. Worker lấy đúng tham số từ `StepExecutionContext`; có thể đối chiếu thêm với manifest bền vững.
-4. Nếu tham số không nhất quán, worker **fail fast**, không quét nguồn để “tự sửa”.
-5. Kế hoạch và ánh xạ tên partition phải được giữ tương thích qua restart cùng `JobInstance`.
+1. The manager builds the plan from **one stable snapshot/manifest**.
+2. `Partitioner` returns `partitionName → ExecutionContext` deterministically.
+3. Workers read exact parameters from `StepExecutionContext` and can cross-check against a durable manifest.
+4. If parameters are inconsistent, the worker **fails fast** instead of scanning the source to “self-heal.”
+5. The plan and partition-name mapping must stay compatible across restarts of the same `JobInstance`.
 
-## 5. Worker phải áp dụng phạm vi ở cả reader và writer
+## 5. Workers Must Enforce Scope in Both Reader and Writer
 
-Chỉ giới hạn `ItemReader` là **chưa đủ**. Processor có thể tạo thêm đối tượng, lỗi mapping có thể làm lệch `tenantId`, hoặc writer có thể dùng một câu SQL cập nhật quá rộng. Phòng vệ nhiều lớp:
+Constraining only the `ItemReader` is **not enough**. A processor might emit extra objects, a mapping bug might alter `tenantId`, or a writer might execute an overly broad SQL update. Apply defense in depth:
 
-1. **Validate input context**: từ chối nếu thiếu tenant hoặc khoảng ID không hợp lệ.
-2. **Scoped reader**: câu SQL bao gồm tất cả cột xác định phạm vi (tenant, cận dưới, cận trên, thời điểm/snapshot nếu có).
-3. **Item-level guard**: trước side effect, kiểm tra từng item vẫn thuộc phạm vi.
-4. **Scoped writer**: WHERE/partition key ở câu cập nhật cũng giữ ranh giới, không chỉ phụ thuộc ItemReader.
-5. **Database constraints/permissions**: unique key, row-level security hoặc quyền account phù hợp nếu nghiệp vụ yêu cầu. Kiểm tra trong code không thay thế quyền DB.
+1. **Validate input context**: reject missing tenant or invalid ID bounds.
+2. **Scoped reader**: SQL includes all scope-defining columns (tenant, lower bound, upper bound, timestamp/snapshot if applicable).
+3. **Item-level guard**: before any side effect, verify each item still lies within scope.
+4. **Scoped writer**: `WHERE`/partition predicates on update statements also enforce boundaries, never relying solely on the `ItemReader`.
+5. **Database constraints/permissions**: unique keys, row-level security, or least-privilege DB accounts where business rules require. Application checks do not replace DB permissions.
 
-### 5.1. Ví dụ worker step theo `StepExecutionContext`
+### 5.1. Worker Step Example Using `StepExecutionContext`
 
-Giả sử schema:
+Assume the schema:
 
 ```sql
 CREATE TABLE orders (
@@ -229,7 +229,7 @@ CREATE TABLE orders (
 );
 ```
 
-Ở đây khóa nghiệp vụ là **`(tenant_id, id)`**, không phải `id` đơn lẻ. Worker được phép cập nhật các row thuộc `AssignedScope(tenantId, start, end)`. Ví dụ Java Spring Batch 5.2:
+Here the business key is **`(tenant_id, id)`**, not `id` alone. The worker is permitted to update rows within `AssignedScope(tenantId, start, end)`. Spring Batch 5.2 Java example:
 
 ```java
 import java.math.BigDecimal;
@@ -356,26 +356,26 @@ public class ScopedWorkerConfig {
 }
 ```
 
-**Điểm đáng chú ý ở đoạn mã:**
+**Notable points in this code:**
 
-- `@StepScope` làm reader và writer nhận tham số của **`StepExecution` hiện tại** và tránh chia sẻ trạng thái reader giữa các partition chạy đồng thời. Không đánh dấu chính bean `Step` bằng `@StepScope`; step là cấu hình dùng lại, các thành phần có trạng thái/late binding mới cần scope.
-- `requireScope(...)` từ chối thiếu tham số. **Không dùng fallback** sang một tenant mặc định hoặc query toàn bảng khi không tìm thấy context.
-- SQL reader lọc theo `tenant_id` và khoảng `id >= start AND id < end`. `ORDER BY id` giúp thứ tự ổn định hơn cho cursor/checkpoint.
-- Writer kiểm tra **từng item** và vẫn thêm tenant/range vào `UPDATE`. Nếu processor/mapper vô tình biến một item thành ID khác ngoài phạm vi, writer sẽ ném exception thay vì ghi sang partition của worker khác.
-- Writer đặt cờ `processed = TRUE` theo điều kiện `processed = FALSE` để tránh thay đổi trạng thái lần hai khi nhận lại cùng row. Đây là thao tác minh họa idempotent, **không đủ** cho cộng tiền, gọi API hay các side effect không idempotent.
-- `StepBuilder` dùng transaction manager của worker; các lệnh ghi trong một chunk được commit/rollback theo cấu hình transaction thực tế.
+- `@StepScope` binds the reader and writer to parameters of the **current `StepExecution`** and prevents sharing reader state across concurrently executing partitions. Do not annotate the `Step` bean itself with `@StepScope`; the step is reusable configuration, while stateful/late-bound components need the scope.
+- `requireScope(...)` rejects missing parameters. **Never fall back** to a default tenant or a full-table query when context is absent.
+- The reader SQL filters by `tenant_id` and `id >= start AND id < end`. `ORDER BY id` provides deterministic ordering for cursors/checkpoints.
+- The writer checks **every item** and still includes tenant and range predicates in `UPDATE`. If a processor or mapper accidentally mutates an item's ID outside the scope, the writer throws an exception rather than touching another worker's partition.
+- The writer sets `processed = TRUE` guarded by `processed = FALSE` to avoid mutating state twice if the same row is reprocessed. This illustrates an idempotent update, **not a sufficient guard** for monetary credits, external API calls, or non-idempotent side effects.
+- `StepBuilder` uses the worker's transaction manager; writes within a chunk commit or roll back per actual transaction configuration.
 
-**Giới hạn và điều kiện:** đoạn mã chỉ mô tả worker step, chưa có manager `PartitionStep` hay transport remote partitioning. Khi worker ở máy khác, nó phải có kết nối phù hợp tới `JobRepository`/hạ tầng metadata và nhận `StepExecution` do manager quản lý theo kiến trúc remote partitioning. Các chi tiết broker, serialization và `StepExecutionRequestHandler` thuộc bước cấu hình điều phối riêng.
+**Limitations and prerequisites:** this snippet defines only the worker step, omitting the manager `PartitionStep` and remote partitioning transport. When workers run on separate machines, they must have proper connectivity to `JobRepository`/metadata infrastructure and receive manager-created `StepExecution`s per remote partitioning architecture. Broker, serialization, and `StepExecutionRequestHandler` details belong to the orchestration configuration layer.
 
-### 5.2. Vì sao writer phải giữ lại predicate phạm vi?
+### 5.2. Why Must the Writer Retain Scope Predicates?
 
-Hãy so sánh hai câu lệnh:
+Compare these two statements:
 
 ```sql
--- SAI: writer vô tình ghi mọi tenant có cùng ID.
+-- WRONG: writer accidentally updates every tenant sharing the same ID.
 UPDATE orders SET processed = TRUE WHERE id = :id;
 
--- ĐÚNG: giới hạn theo cả khóa tenant và range đã giao.
+-- RIGHT: constrain by both the tenant key and the assigned range.
 UPDATE orders SET processed = TRUE
 WHERE tenant_id = :tenantId
   AND id = :id
@@ -384,21 +384,21 @@ WHERE tenant_id = :tenantId
   AND processed = FALSE;
 ```
 
-Ở schema có `PRIMARY KEY (tenant_id, id)`, một ID có thể tồn tại ở nhiều tenant. Writer đầu tiên có thể cập nhật dữ liệu tenant khác dù reader đã lọc đúng. Predicate bổ sung ở writer là **phòng vệ bổ sung**, không thay thế khả năng kiểm tra và ràng buộc ở database.
+In a schema with `PRIMARY KEY (tenant_id, id)`, the same `id` can exist across multiple tenants. The first writer could update another tenant's data even if the reader filtered properly. Adding scope predicates in the writer acts as **defense in depth**, not a substitute for database-level checks and constraints.
 
-**Không dùng `UPDATE ... WHERE id BETWEEN start AND end` nếu các partition dùng `[start, end)`:** `BETWEEN` bao gồm cả hai đầu và có thể ghi lặp ở cận trên.
+**Never use `UPDATE ... WHERE id BETWEEN start AND end` when partitions use `[start, end)`:** `BETWEEN` is inclusive at both endpoints and can double-write at the upper boundary.
 
-### 5.3. Bảo vệ trường hợp processor biến đổi dữ liệu
+### 5.3. Guarding When a Processor Transforms Data
 
-Trong ví dụ, processor là pass-through. Nếu processor tạo ra đối tượng đầu ra khác, chẳng hạn `OrderCommand(targetOrderId, targetTenantId, amount)`, writer phải kiểm tra **khóa đầu ra** thuộc scope, không chỉ kiểm tra input. Một item đầu vào hợp lệ nhưng kết quả biến đổi nhắm tới tenant khác vẫn là vượt quyền xử lý nếu không có hợp đồng liên tenant rõ ràng.
+In the example above, the processor is a pass-through. If a processor emits a different output object—say `OrderCommand(targetOrderId, targetTenantId, amount)`—the writer must validate the **output keys** against the scope, not just the input item. A valid input item transformed to target another tenant is still a scope violation unless an explicit cross-tenant contract permits it.
 
-Một số tác vụ cần tác động tới nhiều bản ghi (ví dụ cập nhật đơn hàng và dòng chi tiết). Hãy định nghĩa rõ **đơn vị ownership**: toàn bộ aggregate thuộc cùng khóa/tenant có thể hợp lệ, nhưng update sang aggregate của partition khác cần cơ chế phối hợp hoặc thiết kế lại phân vùng. Không mở rộng scope ngầm chỉ vì một truy vấn join trả thêm dữ liệu.
+Some tasks update multiple records (such as an order header and its line items). Clearly define the **unit of ownership**: updating an entire aggregate under the same key/tenant may be valid, whereas updating aggregates belonging to another partition requires coordination or repartitioning. Never silently widen scope merely because a SQL join returns extra rows.
 
-## 6. Worker xử lý file: một resource có danh tính rõ ràng
+## 6. File-Processing Workers: A Resource with Explicit Identity
 
-Với file partitioning, “phạm vi được giao” thường là một URI hoặc một tập URI lấy từ **manifest cố định**. Worker không nên nhận một directory glob rồi tự chạy `Files.walk` để tìm *mọi* file mới ở thời điểm khởi động.
+In file partitioning, the “assigned scope” is typically a single URI or list of URIs drawn from a **pinned manifest**. A worker should never receive a directory glob and run `Files.walk` to discover *whatever* new files exist at startup.
 
-Một context điển hình:
+A typical context:
 
 ```yaml
 partitionName: file0007
@@ -408,27 +408,27 @@ resourceVersion: 3Lg5-example-etag
 expectedSha256: e1e6-example-checksum
 ```
 
-Đây là **manifest minh họa**, các chuỗi version/checksum không phải giá trị tính toán thực. Worker cần:
+This is an **illustrative manifest**; the version and checksum strings are placeholders. The worker must:
 
-1. Xác minh `manifestId` tồn tại và partition đó thực sự có `resourceUri` được giao.
-2. Kiểm tra URI nằm trong vùng storage được phép; chống path traversal và alias/symlink gây đọc trùng hoặc vượt quyền.
-3. Khi hệ thống hỗ trợ, xác minh object version/ETag/checksum, kích thước hoặc record count trước khi đọc; lưu ý ETag không phải luôn là SHA-256 của file.
-4. Đọc đúng file/version đã chốt. Không tự thêm file mới xuất hiện trong directory sau khi manager tạo kế hoạch.
-5. Ghi output theo **tên partition hoặc logical file ID** để tránh nhiều worker ghi chung một output file không đồng bộ.
+1. Verify `manifestId` exists and that this partition actually owns the assigned `resourceUri`.
+2. Check that the URI resides inside an allowed storage prefix; defend against path traversal and aliases/symlinks that cause duplicate reads or privilege escalation.
+3. Where supported, validate object version/ETag/checksum, byte size, or record count before reading; note that an ETag is not always a file's SHA-256 hash.
+4. Read only the pinned file/version. Never pick up new files dropped into the directory after the manager built the plan.
+5. Write outputs keyed by **partition name or logical file ID** so multiple workers never write unsynchronized to the same output file.
 
-Nếu cùng khóa nghiệp vụ xuất hiện ở hai file khác nhau, “mỗi worker chỉ đọc một file” **chưa đảm bảo** không xử lý trùng bản ghi logic. Cần định nghĩa owner theo logical record key, manifest dedup hoặc writer idempotent theo yêu cầu nghiệp vụ.
+If the same business key appears in two different files, “each worker reads one file” **does not guarantee** logical records won't be double-processed. Define ownership by logical record key, manifest deduplication, or idempotent writers as required.
 
-### 6.1. Cẩn thận khi chia một file lớn theo byte offset
+### 6.1. Be Careful Splitting Large Files by Byte Offset
 
-Với CSV/JSONL, không tùy ý cắt file tại byte `500_000_000` rồi đọc một dòng từ đó nếu offset nằm giữa ký tự UTF-8, giữa record hoặc trong một trường CSV nhiều dòng có dấu ngoặc kép. Nếu muốn chia một file lớn thành nhiều đoạn, cần định nghĩa thuật toán **chọn ranh giới record thực** và chứng minh mỗi record thuộc đúng một đoạn.
+For CSV/JSONL, never arbitrarily split a file at byte `500_000_000` and start reading lines there if the offset can land mid-UTF-8 character, mid-record, or inside a quoted multiline CSV field. If splitting one large file into segments, define an algorithm that **snaps to true record boundaries** and prove every record belongs to exactly one segment.
 
-Worker nhận `startOffset/endOffset` chỉ được giải mã dữ liệu trong phạm vi tương ứng theo thuật toán đã duyệt; không dùng “đọc thêm cho tới EOF” khi thấy cuối phân vùng để tránh vượt scope. Khi cần đọc một lượng byte *lookahead* để xác định ranh giới dòng, phân biệt **đọc kỹ thuật** với **quyền xử lý/commit record** và bảo đảm record chỉ có một owner.
+A worker receiving `startOffset/endOffset` may decode only within its approved segment bounds; never “read on until EOF” past the segment end. When a small *lookahead* read is needed to detect a line boundary, separate **technical bytes read** from **authority to process/commit records**, ensuring each record has a single owner.
 
-## 7. Worker xử lý theo thời gian và hash
+## 7. Time-Window and Hash-Based Workers
 
-### 7.1. Time window: cùng timezone, cận trên mở
+### 7.1. Time Windows: Shared Timezone, Open Upper Bound
 
-Khi chia dữ liệu theo thời gian, dùng một quy ước `[fromInclusive, toExclusive)`:
+When partitioning by time, use `[fromInclusive, toExclusive)` consistently:
 
 ```sql
 SELECT event_id, event_time
@@ -439,13 +439,13 @@ WHERE tenant_id = :tenantId
 ORDER BY event_time, event_id;
 ```
 
-Với hai window `[2026-11-26T00:00Z, 2026-11-27T00:00Z)` và `[2026-11-27T00:00Z, 2026-11-28T00:00Z)`, event tại chính xác `2026-11-27T00:00Z` thuộc window thứ hai. Không dùng điều kiện `event_time <= :toInclusive` ở cả hai window.
+Given `[2026-11-26T00:00Z, 2026-11-27T00:00Z)` and `[2026-11-27T00:00Z, 2026-11-28T00:00Z)`, an event at exactly `2026-11-27T00:00Z` belongs to the second window. Never use `event_time <= :toInclusive` on both windows.
 
-Chọn **Instant/UTC** hoặc một định nghĩa timezone rõ, tránh logic `23:59:59.999` vì cột DB có thể dùng độ chính xác microsecond hoặc nanosecond. Với nguồn có late-arriving events, quy định watermark và cách chạy backfill, không cho worker tự mở rộng cửa sổ để “bù” dữ liệu tới muộn mà không có kế hoạch.
+Prefer **Instant/UTC** or an explicit timezone definition, and avoid `23:59:59.999` cutoffs since DB columns may store microsecond or nanosecond precision. For sources with late-arriving events, define watermarks and backfill runs—never let workers unilaterally widen their windows to “catch up” on late arrivals without a plan.
 
-### 7.2. Hash partition: không tự đổi số bucket
+### 7.2. Hash Partitions: Never Change Bucket Count Locally
 
-Nếu manager dùng quy tắc `bucket = floorMod(stableHash(key), bucketCount)`, worker phải dùng **cùng version hàm hash** và `bucketCount`:
+If the manager assigns `bucket = floorMod(stableHash(key), bucketCount)`, workers must use the **exact same hash function version** and `bucketCount`:
 
 ```java
 int ownerBucket(long recordId, int bucketCount) {
@@ -456,122 +456,122 @@ int ownerBucket(long recordId, int bucketCount) {
 }
 ```
 
-Không để từng worker tự tính `bucketCount` dựa trên số instance đang chạy. Khi scale từ bốn lên sáu instance, thay đổi `bucketCount` sẽ làm nhiều record đổi owner, gây trùng/bỏ sót giữa restart hoặc các worker cũ còn hoạt động. Trong hệ thống cần thay đổi topology, manager phải quản lý **kế hoạch phân công phiên bản hóa** và thời điểm chuyển trạng thái có kiểm soát.
+Never let individual workers compute `bucketCount` from the count of currently running instances. Scaling from four to six instances would change `bucketCount`, shifting ownership of many records and causing duplicates or gaps across restarts or while older workers remain active. In systems needing topology changes, the manager must govern **versioned assignment plans** and controlled cutovers.
 
-## 8. Với remote chunking, phạm vi là chính `ChunkRequest`
+## 8. In Remote Chunking, the Scope Is the `ChunkRequest` Itself
 
-Trong **remote chunking**, manager giữ `ItemReader` và gửi item thực tế trong `ChunkRequest<T>` qua middleware. Worker không có nhiệm vụ quét lại nguồn theo ID range của riêng mình. Hợp đồng đơn giản:
+In **remote chunking**, the manager owns the `ItemReader` and sends actual items inside `ChunkRequest<T>` over middleware. Workers are not responsible for re-scanning the source over ID ranges. The contract is straightforward:
 
-> **Worker chỉ xử lý những item nằm trong `ChunkRequest` đã nhận**, hoặc các dữ liệu phụ trợ được phép tra cứu cho chính các item đó theo quy tắc nghiệp vụ; không tự tìm thêm item để “lấp đầy” chunk hoặc tận dụng CPU rảnh.
+> **A worker processes only the items inside the received `ChunkRequest`**, plus any permitted auxiliary lookups specifically for those items under business rules; never fetch extra items to “fill out” a chunk or utilize idle CPU.
 
-Ví dụ worker nhận request chứa `[1001, 1002, 1003]`. Những hành động đúng/sai:
+Suppose a worker receives a request containing `[1001, 1002, 1003]`. Valid vs. invalid actions:
 
-| Worker thực hiện | Có đúng phạm vi không? | Lý do |
+| Worker Action | Within Scope? | Reason |
 | --- | --- | --- |
-| Nạp chi tiết cho ID 1001–1003 rồi xử lý | **Có**, nếu quyền truy cập được xác minh | Truy xuất dữ liệu phụ trợ cho item được giao |
-| Batch-update ba ID 1001, 1002, 1003 | **Có** | Đúng danh sách item trong request |
-| Nếu xử lý xong sớm, chạy `SELECT TOP 100 * WHERE status='NEW'` để lấy thêm việc | **Không** | Tự nhận dữ liệu ngoài request; có thể tranh với manager hoặc worker khác |
-| Nhận request lặp do broker redelivery và kiểm tra idempotency trước xử lý | **Có** | Retry cùng công việc logic theo hợp đồng và cơ chế vận chuyển |
-| Khi request thiếu item, query từ ID đầu đến ID cuối và xử lý mọi record xen giữa | **Không** | Chunk chỉ chứa những item được manager chọn; khoảng min/max không phải phạm vi được giao |
-| Phát email cho mọi khách hàng thuộc tenant chỉ vì một item của tenant đó được giao | **Không**, trừ khi hợp đồng nghiệp vụ định nghĩa rõ | Side effect vượt đơn vị ownership |
+| Load details for IDs 1001–1003 and process them | **Yes**, if access rights are verified | Fetches auxiliary data strictly for assigned items |
+| Batch-update the three IDs 1001, 1002, 1003 | **Yes** | Matches the exact item list in the request |
+| Finish early and run `SELECT TOP 100 * WHERE status='NEW'` for more work | **No** | Self-assigns data outside the request; competes with manager or other workers |
+| Receive duplicate request from broker redelivery and check idempotency before processing | **Yes** | Retries the same logical work under transport and contract rules |
+| When request skips gaps, query from first ID to last ID and process all rows in between | **No** | Chunk contains only items selected by the manager; min/max span is not the assigned scope |
+| Email all customers of a tenant just because one item for that tenant arrived | **No**, unless explicitly defined by business contract | Side effect exceeds ownership unit |
 
-### 8.1. Không nhầm `ChunkRequest` với `ExecutionContext`
+### 8.1. Do Not Confuse `ChunkRequest` with `ExecutionContext`
 
-| Đặc điểm | Worker của remote partitioning | Worker của remote chunking |
+| Aspect | Remote Partitioning Worker | Remote Chunking Worker |
 | --- | --- | --- |
-| Manager truyền | `StepExecution`/`ExecutionContext` mô tả phạm vi | `ChunkRequest<T>` chứa `Chunk<? extends T>` |
-| Worker đọc nguồn chính | **Có**, qua reader được scope | Thông thường **không**; manager đã đọc item |
-| Cách giới hạn | Predicate reader và writer, file/partition identity | Danh sách item và metadata request, validation/guard ở processor/writer |
-| Metadata | Worker `StepExecution` được quản lý qua cơ chế partition/repository | Manager quản lý step; worker trả `ChunkResponse`/contribution |
-| Cơ chế retry | Step/chunk restart theo `StepExecution` và transaction | Broker redelivery, handler retry/reply và manager restart |
+| Manager sends | `StepExecution`/`ExecutionContext` describing scope | `ChunkRequest<T>` containing `Chunk<? extends T>` |
+| Worker reads primary source | **Yes**, via scoped reader | Usually **no**; manager already read items |
+| How scope is enforced | Reader and writer predicates, file/partition identity | Item list and request metadata, processor/writer validation/guards |
+| Metadata | Worker `StepExecution` managed via partition/repository mechanics | Manager owns the step; worker returns `ChunkResponse`/contribution |
+| Retry mechanism | Step/chunk restarts per `StepExecution` and transactions | Broker redelivery, handler retry/reply, and manager restart |
 
-Trong Spring Batch 5.2, `ChunkRequest` có thông tin `sequence`, `items`, `jobId` (JobInstance ID trong API 5.2) và `StepContribution`. Worker handler nhận đúng request, xử lý chunk và phát `ChunkResponse`. Khi log, phân biệt ID request với `JMSMessageID` của broker; một chunk được phát lại có thể có message ID vận chuyển mới.
+In Spring Batch 5.2, `ChunkRequest` carries `sequence`, `items`, `jobId` (JobInstance ID in the 5.2 API), and `StepContribution`. The worker handler receives the request, processes the chunk, and emits a `ChunkResponse`. In logs, distinguish the request ID from the broker's `JMSMessageID`; a redelivered chunk can have a brand-new transport message ID.
 
-### 8.2. Một worker remote chunking có thể nhận chunk không theo thứ tự
+### 8.2. Remote Chunking Workers Can Receive Chunks Out of Order
 
-Vì nhiều consumer cùng nhận request queue, chunk có thể được xử lý/hoàn thành không đúng thứ tự manager gửi. Worker cần xử lý **độc lập theo nội dung request**; không dựa vào việc sequence 12 phải đến sau sequence 11 tại cùng process. Nếu nghiệp vụ yêu cầu thứ tự tuyệt đối theo một khóa (ví dụ chuỗi giao dịch cùng tài khoản), cần thiết kế **ordering/partition key/serialization** phù hợp, không chỉ tăng worker và tin rằng broker sẽ giữ global order.
+Because multiple consumers pull from the request queue, chunks can be processed and completed in a different order than the manager dispatched them. Workers must process each request **independently based on its contents**; never assume sequence 12 arrives after sequence 11 in the same process. If business logic demands strict ordering per key (such as sequential transactions on one account), design **explicit ordering, key-based partitioning, or serialization**, rather than scaling workers and hoping the broker preserves global order.
 
-### 8.3. Ngăn request giả hoặc quá hạn
+### 8.3. Rejecting Spoofed or Stale Requests
 
-Ở môi trường nhiều tenant và worker phân tán:
+In multi-tenant and distributed worker environments:
 
-- Xác minh request đến từ channel/broker được phép, sử dụng TLS và ACL của broker.
-- Kiểm tra `jobId`/run context hoặc một allowlist scope khi yêu cầu mức bảo vệ cao hơn. Một field trong payload **không phải chữ ký bảo mật** nếu client không đáng tin có thể tự sửa.
-- Giới hạn số item và kích thước message; từ chối payload quá lớn hoặc DTO không deserialize an toàn.
-- Kiểm tra dữ liệu mỗi item thuộc tenant/operation scope cho phép trước khi gọi API hoặc writer.
-- Phân loại stale request từ job đã kết thúc hoặc bị hủy; không mặc định mọi message cũ còn trong queue đều hợp lệ.
+- Verify requests originate from authorized channels/brokers using TLS and broker ACLs.
+- Validate `jobId`/run context or an allowlisted scope when stricter isolation is needed. A payload field **is not a security signature** if untrusted clients can modify it.
+- Cap item counts and message sizes; reject oversized payloads or unsafe DTO deserialization.
+- Validate that every item falls within the allowed tenant/operation scope before calling APIs or writers.
+- Classify stale requests from completed or canceled jobs; never assume every old message lingering in a queue is still valid.
 
-**Bảo mật phạm vi** và **đúng kế hoạch dữ liệu** là hai trách nhiệm khác nhau. TLS/ACL ngăn nguồn không được phép gửi message; nhưng không thay thế kiểm tra ranh giới trong `ExecutionContext` hoặc danh sách item.
+**Scope security** and **data plan correctness** are two distinct responsibilities. TLS/ACLs block unauthorized senders, but do not replace boundary validation on `ExecutionContext` or item lists.
 
-## 9. Sai lầm “worker tự tìm thêm việc” và cách thay thế
+## 9. The “Workers Pull Extra Work” Mistake and Valid Alternatives
 
-Một số hệ thống thử “tối ưu” bằng cách để worker, sau khi hoàn tất chunk, tự truy vấn database:
+Some teams try to “optimize” by letting workers query the database themselves after finishing a chunk:
 
 ```sql
--- Anti-pattern nếu manager đã chia partition hoặc gửi ChunkRequest.
+-- Anti-pattern when the manager already created partitions or sent a ChunkRequest.
 SELECT id FROM orders
 WHERE processed = FALSE
 ORDER BY id
 LIMIT 100;
 ```
 
-Hai worker có thể thấy cùng 100 row trước khi bất kỳ worker nào commit. Worker A được giao `[1, 2501)` còn có thể lấy ID trong vùng của worker B. Đây không còn là phân phối công việc theo phạm vi tĩnh và khiến metadata/restart mất ý nghĩa.
+Two workers can observe the exact same 100 rows before either commits. Worker A, assigned `[1, 2501)`, could even pull IDs in Worker B's slice. This ceases to be static scope-based distribution and renders metadata and restarts meaningless.
 
-Có hai hướng thiết kế khác nhau; cần chọn **một** và xây đủ hợp đồng:
+There are two valid architectural paths; pick **one** and build the full contract:
 
-1. **Static partitioning hoặc remote chunking:** worker chỉ nhận `ExecutionContext` hoặc `ChunkRequest`; khi rảnh, nó chờ manager/broker giao việc tiếp. Không tự query nguồn.
-2. **Dynamic work stealing/claim queue** (kiến trúc nghiệp vụ riêng): dữ liệu cần có cơ chế **atomic claim**. Worker lấy task qua update có điều kiện/lock trong transaction, nhận lease/owner/expiry rõ ràng, tránh hai consumer cùng claim. Một số database hỗ trợ `SELECT ... FOR UPDATE SKIP LOCKED`, nhưng cú pháp và semantics phụ thuộc DB/isolation level.
+1. **Static partitioning or remote chunking:** workers accept only `ExecutionContext` or `ChunkRequest`; when idle, they wait for the manager/broker to assign the next unit. Never query the source on their own.
+2. **Dynamic work stealing / claim queue** (custom business architecture): data requires an **atomic claim** mechanism. Workers acquire tasks via conditional updates/locks inside a transaction with explicit lease/owner/expiry tracking so two consumers never claim the same task. Some databases support `SELECT ... FOR UPDATE SKIP LOCKED`, though exact syntax and semantics depend on DB engine and isolation level.
 
-Nếu chọn cách thứ hai, phải xác định rõ **ai là owner của task và khi nào lease hết hạn**. Đừng trộn một queue claim tự phát với các partition do Spring Batch manager đã tạo, vì khi đó hai hệ điều phối có thể cùng coi mình là nguồn chân lý.
+If you choose the second path, define **who owns each task and when leases expire**. Never mix an ad-hoc claim queue with Spring Batch manager-created partitions, or two orchestrators will both believe they are the source of truth.
 
-### 9.1. Không tự nới phạm vi khi thấy khoảng rỗng
+### 9.1. Never Expand Scope Upon Encountering a Sparse Range
 
-Partition `[2501, 5001)` có thể chỉ chứa 20 row vì ID thưa hoặc do filter tenant. Worker nên xử lý 20 row và hoàn tất, **không chuyển sang `[5001, 7501)` để bù đủ 2.500 row**. Việc chia load không đều là vấn đề tuning/partitioner, không phải lý do để một worker bỏ qua ownership contract.
+Partition `[2501, 5001)` might contain only 20 rows due to sparse IDs or tenant filters. The worker should process those 20 rows and finish—**never spill over into `[5001, 7501)` to make up 2,500 rows**. Uneven load is a partitioner/tuning concern, never a reason for a worker to break its ownership contract.
 
-### 9.2. Không dùng hàng chờ nội bộ để lén chia sẻ mutable reader
+### 9.2. Never Use an Internal Queue to Secretly Share a Mutable Reader
 
-Một worker step dùng `JdbcCursorItemReader` có cursor/trạng thái. Đưa cùng một reader singleton cho nhiều thread khiến chúng có thể tranh trạng thái cursor và checkpoint. Cách an toàn là dùng `@StepScope` cho reader có state trong partitioning, hoặc thiết kế reader thread-safe rõ ràng và được kiểm thử. `@StepScope` không thay thế việc bảo đảm processor/writer không sử dụng mutable shared state sai cách.
+A worker step using `JdbcCursorItemReader` holds a stateful cursor. Feeding a single singleton reader to multiple threads lets them race on cursor state and checkpoints. The safe approach is `@StepScope` for stateful readers under partitioning, or an explicitly designed and tested thread-safe reader. `@StepScope` does not absolve you from ensuring processors and writers do not misuse mutable shared state.
 
-## 10. Retry, restart và idempotency: giữ phạm vi trong mọi lần thử
+## 10. Retry, Restart, and Idempotency: Preserving Scope Across Attempts
 
-### 10.1. Replay cùng phạm vi là hợp lệ; mở rộng phạm vi thì không
+### 10.1. Replaying the Same Scope Is Valid; Widening Scope Is Not
 
-Worker có thể xử lý lại **cùng phạm vi được giao** khi một chunk bị rollback hoặc broker redeliver request. Điều này không vi phạm việc “chỉ xử lý phạm vi được giao” theo nghĩa *scope*, nhưng có thể gây **trùng hiệu ứng nghiệp vụ**. Cần phân biệt:
+A worker may reprocess **the same assigned scope** when a chunk rolls back or the broker redelivers a request. That does not violate “process only the assigned scope” in terms of *scope*, though it can cause **duplicate business effects**. Distinguish:
 
-- **Scope correctness:** item được đọc/ghi thuộc đúng phần việc đã giao.
-- **Execution attempts:** cùng item có thể được *thử* xử lý nhiều lần vì retry.
-- **Business exactly-once effect:** thao tác nghiệp vụ được commit đúng một lần (nếu yêu cầu) nhờ idempotency/transaction/reconciliation.
+- **Scope correctness:** read/written items fall strictly inside the assigned work unit.
+- **Execution attempts:** the same item may be *attempted* multiple times due to retries.
+- **Business exactly-once effect:** the business operation commits once (if required) via idempotency, transactions, and reconciliation.
 
-Ví dụ:
+Example:
 
 ```text
-workerStep:partition0002 được giao [5001, 7501)
-Attempt 1: ghi id=5001..5300 rồi lỗi ở id=5301.
-  -> Các chunk đã commit có thể còn ở DB; chunk lỗi rollback.
-Attempt 2 (restart): chỉ tiếp tục theo checkpoint/restart policy.
-  -> Không được tự đọc id < 5001 hoặc id >= 7501.
-  -> Không tạo side effect lặp cho những item đã commit.
+workerStep:partition0002 is assigned [5001, 7501)
+Attempt 1: writes id=5001..5300 then fails at id=5301.
+  -> Committed chunks may remain in the DB; the failed chunk rolls back.
+Attempt 2 (restart): resumes only per checkpoint/restart policy.
+  -> Must never read id < 5001 or id >= 7501.
+  -> Must not produce duplicate side effects for already-committed items.
 ```
 
-Chi tiết replay tùy checkpoint của reader, transaction và trạng thái `StepExecution`. **Không suy ra số lần đọc lại = số lần commit**: một chunk rollback có thể được đọc lại nhưng không có DB commit của lần thử trước.
+Exact replay behavior depends on reader checkpoints, transactions, and `StepExecution` state. **Never equate re-read counts with committed counts**: a rolled-back chunk may be re-read without any DB commit from the previous attempt.
 
-### 10.2. Ranh giới không tự sửa khi restart
+### 10.2. Boundaries Do Not Self-Heal on Restart
 
-Trong Spring Batch partitioning, tên partition và dữ liệu trong `ExecutionContext` phải giữ được **ánh xạ ổn định** trong cùng `JobInstance`. Ví dụ `partition0002` đang đại diện `[5001, 7501)`; đổi `gridSize`/thuật toán chia/miền ID làm nó đại diện `[4001, 6001)` có thể khiến metadata hoàn thành và checkpoint không còn khớp.
+In Spring Batch partitioning, partition names and `ExecutionContext` entries must preserve a **stable mapping** within the same `JobInstance`. For instance, if `partition0002` represents `[5001, 7501)`, changing `gridSize`, splitting logic, or the ID domain so it now represents `[4001, 6001)` will misalign completion metadata and checkpoints.
 
-Trước restart:
+Before restarting:
 
-- Dùng cùng identifying `JobParameters` và snapshot/manifest input.
-- Kiểm tra `partitionName → assigned scope` vẫn đúng với lúc job bắt đầu.
-- Không để worker dựa trên số thread hiện tại để tính lại ranh giới.
-- Không dùng glob directory mới sinh file khác để thay thế file của partition đã tồn tại.
-- Nếu phải thay đổi partition plan, xem đó là **thay đổi hợp đồng dữ liệu** và cần một kế hoạch migrate/reconciliation hoặc `JobInstance` mới có kiểm soát.
+- Use the exact same identifying `JobParameters` and input snapshot/manifest.
+- Verify `partitionName → assigned scope` still matches the job's initial plan.
+- Never let workers recompute boundaries from current thread counts.
+- Never let a fresh directory glob substitute different files for existing partition assignments.
+- If the partition plan must change, treat it as a **data-contract change** requiring a controlled migration/reconciliation plan or a new `JobInstance`.
 
-Remote chunking có failure window riêng: worker có thể đã commit DB nhưng crash trước ACK/reply. Broker gửi lại cùng `ChunkRequest` cho worker khác; worker mới vẫn chỉ xử lý item đã giao, song cần **idempotency** để tránh áp dụng side effect lần hai.
+Remote chunking has its own failure window: a worker may commit to the DB and crash before ACK/reply. The broker redelivers the same `ChunkRequest` to another worker; the new worker still processes only the assigned items, yet **idempotency** is needed to prevent applying side effects a second time.
 
-### 10.3. Idempotency key ổn định theo công việc logic
+### 10.3. Stable Idempotency Keys Tied to Logical Work
 
-Với nghiệp vụ không idempotent như trừ tiền hay phát sự kiện, tránh chỉ dựa vào `StepExecutionId` hoặc `JMSMessageID` để đánh dấu đã xử lý. Những ID đó có thể khác qua retry/restart. Một khóa ví dụ là `(businessBatchId, tenantId, orderId, operationType)`.
+For non-idempotent operations like charging money or emitting events, avoid relying solely on `StepExecutionId` or `JMSMessageID` to mark completion—those IDs can change across retries or restarts. Use a deterministic key like `(businessBatchId, tenantId, orderId, operationType)`.
 
 ```sql
 CREATE TABLE processed_operation (
@@ -583,24 +583,24 @@ CREATE TABLE processed_operation (
 );
 ```
 
-Trong cùng DB transaction với side effect, thử ghi operation key có unique constraint. Nếu key đã tồn tại ở trạng thái đã commit, không thực hiện lại thao tác nghiệp vụ. Với API ngoài DB transaction, dùng idempotency key tại downstream, transactional outbox hoặc một quy trình reconciliation phù hợp.
+Within the same DB transaction as the side effect, insert the uniquely constrained operation key. If the key already exists from a committed transaction, skip re-executing the business action. For external APIs outside the DB transaction, use downstream idempotency keys, a transactional outbox, or an explicit reconciliation process.
 
-**Không tự động coi việc writer trả “0 rows updated” là hoàn thành mọi nghĩa vụ nghiệp vụ.** Với cờ `processed=TRUE`, đó có thể là dấu hiệu đã xử lý trước; nhưng nếu câu WHERE sai hoặc row không tồn tại, nó có thể là tín hiệu dữ liệu bị thiếu. Phải định nghĩa chính sách phân biệt các trường hợp này.
+**Never automatically interpret a writer returning “0 rows updated” as full business completion.** With a `processed=TRUE` flag, it might indicate prior completion; yet if the `WHERE` clause was wrong or the row is missing, it could signal missing data. Define policies to tell those cases apart.
 
-### 10.4. Lỗi worker không được được “sửa” bằng cách nhận thêm dữ liệu
+### 10.4. Worker Errors Must Never Be “Fixed” by Pulling Other Data
 
-Khi worker xử lý phân vùng chậm, mất kết nối DB hoặc gặp một bản ghi lỗi:
+When a worker processes a partition slowly, loses DB connectivity, or hits a bad record:
 
-- **Lỗi tạm thời:** rollback và retry với giới hạn/backoff theo chính sách của step hoặc broker.
-- **Lỗi dữ liệu cố định:** skip có kiểm soát hoặc fail và đưa vào DLQ/quarantine tùy kiến trúc; ghi audit.
-- **Phạm vi không hợp lệ:** fail fast, không retry vô hạn và không mở rộng query để tìm dữ liệu “hợp lệ khác”.
-- **Request đã commit nhưng reply thất lạc:** reconciliation và idempotent replay; không tự tìm các request khác trong broker.
+- **Transient errors:** roll back and retry with bounded attempts/backoff per step or broker policy.
+- **Permanent data errors:** skip in a controlled way or fail and route to DLQ/quarantine per architecture; write audit logs.
+- **Invalid scope:** fail fast—never retry endlessly and never widen queries to find “other valid rows.”
+- **Committed request with lost reply:** reconcile and replay idempotently; never grab arbitrary other requests from the broker.
 
-Worker nên báo trạng thái rõ về manager hoặc qua hệ thống điều phối. Với remote partitioning, StepExecution và JobRepository hỗ trợ theo dõi; với remote chunking, worker trả `ChunkResponse` về manager và cần quản lý ACK/request/reply theo cấu hình messaging.
+Workers should report clear status back to the manager or orchestration layer. In remote partitioning, `StepExecution` and `JobRepository` support tracking; in remote chunking, workers return `ChunkResponse` to the manager and require coordinated ACK/request/reply configuration.
 
-## 11. Quan sát worker bằng những tín hiệu phù hợp
+## 11. Observing Workers with the Right Signals
 
-Không chỉ đo `READ_COUNT` hoặc `WRITE_COUNT`. Để xác minh “worker chỉ xử lý phạm vi được giao”, cần lưu **bằng chứng ownership** mà không lộ dữ liệu nhạy cảm:
+Do not measure only `READ_COUNT` or `WRITE_COUNT`. To prove “workers processed only their assigned scope,” capture **ownership evidence** without exposing sensitive data:
 
 ```text
 jobInstanceId=501
@@ -619,24 +619,24 @@ duplicateSuppressedCount=...
 retryCount=...
 ```
 
-Với remote chunking, thay `partitionName/start/end` bằng `chunkSequence`, logical request ID và item count, đồng thời lưu delivery attempt/correlation nếu cần. Các trường ở trên là **log cấu trúc gợi ý**, không phải tất cả đều là field mặc định của `StepExecution` hay `ChunkRequest`.
+In remote chunking, replace `partitionName/start/end` with `chunkSequence`, logical request ID, and item count, adding delivery attempt/correlation where useful. These fields are **recommended structured log fields**, not all built-in fields of `StepExecution` or `ChunkRequest`.
 
-### 11.1. Các nhóm metric quan trọng
+### 11.1. Key Metric Groups
 
-| Metric | Để phát hiện điều gì? |
+| Metric | What Does It Reveal? |
 | --- | --- |
-| `scopeViolationCount` | Item ra ngoài tenant/range/file/manifest đã giao |
-| `duplicateSuppressedCount` | Retry/redelivery đã gặp operation từng được commit |
-| `partitionStart/End`, manifest version | Worker có dùng đúng kế hoạch và snapshot không |
-| `READ_COUNT`, `WRITE_COUNT` theo `StepExecution` | Tiến độ và sự lệch tải giữa worker |
-| `readLatency`, `processLatency`, `writeLatency` | Nút thắt thực tế của worker |
-| DB lock wait/deadlock/connection wait | Chồng lấn writer hoặc tăng concurrency vượt DB pool |
-| JMS redelivery, DLQ, pending replies | Worker lỗi hoặc request/reply không đến đúng nơi |
-| Số source key **duy nhất** và target key **duy nhất** | Phát hiện xử lý trùng/bỏ sót ở mức nghiệp vụ |
+| `scopeViolationCount` | Items falling outside the assigned tenant/range/file/manifest |
+| `duplicateSuppressedCount` | Retries/redeliveries encountering already-committed operations |
+| `partitionStart/End`, manifest version | Whether workers are running against the right plan and snapshot |
+| `READ_COUNT`, `WRITE_COUNT` per `StepExecution` | Progress and load skew across workers |
+| `readLatency`, `processLatency`, `writeLatency` | Where the worker's real bottleneck sits |
+| DB lock waits/deadlocks/connection waits | Overlapping writers or concurrency exceeding DB pool |
+| JMS redelivery, DLQ, pending replies | Failing workers or misrouted requests/replies |
+| **Distinct** source keys and **distinct** target keys | Business-level duplicates or gaps |
 
-Ở remote partitioning, thường có các `StepExecution` worker như `workerStep:partition0002` trong metadata của `JobRepository`. Với remote chunking, manager tổng hợp contribution theo chunk, không nhất thiết có một dòng `StepExecution` riêng cho mỗi worker/message.
+In remote partitioning, worker `StepExecution` rows such as `workerStep:partition0002` typically appear in `JobRepository` metadata. In remote chunking, the manager aggregates contributions per chunk, so there is not necessarily a separate `StepExecution` row per worker or message.
 
-### 11.2. Kiểm tra metadata nhưng không chỉ tin metadata
+### 11.2. Check Metadata, But Do Not Trust Metadata Alone
 
 ```sql
 SELECT STEP_NAME, STATUS, READ_COUNT, WRITE_COUNT,
@@ -646,13 +646,13 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Một `StepExecution` ở trạng thái `COMPLETED` nghĩa là step hoàn tất theo logic Spring Batch, **không chứng minh** mọi item nó xử lý đều nằm trong phạm vi chính xác nếu SQL reader/writer sai. Đồng thời `WRITE_COUNT` không thể tự chứng minh không có side effect ngoài database bị lặp sau retry. Cần kết hợp metadata với audit owner, DB constraint và kết quả đối soát.
+A `StepExecution` with status `COMPLETED` means the step finished according to Spring Batch logic—it **does not prove** every item stayed inside its true scope if reader/writer SQL had bugs. Likewise, `WRITE_COUNT` alone cannot prove external side effects did not duplicate across retries. Combine metadata checks with ownership audits, DB constraints, and data reconciliation.
 
-## 12. Kiểm tra kế hoạch và dữ liệu thực tế
+## 12. Validating Plans and Actual Data
 
-### 12.1. Fail fast nếu hai partition bị chồng lấn
+### 12.1. Fail Fast If Two Partitions Overlap
 
-Nếu lưu kế hoạch chạy vào bảng riêng `partition_plan` với các cột `run_id, partition_name, tenant_id, start_id, end_exclusive`, có thể tìm các cặp partition chồng lấn:
+If you store run plans in a `partition_plan` table with columns `run_id, partition_name, tenant_id, start_id, end_exclusive`, you can detect overlapping pairs:
 
 ```sql
 SELECT a.partition_name AS partition_a,
@@ -672,13 +672,13 @@ JOIN partition_plan b
 WHERE a.run_id = :runId;
 ```
 
-Với các khoảng đầu đóng cuối mở, điều kiện giao nhau là:
+For half-open intervals, the overlap condition is:
 
 \[
 A.start < B.end \quad\land\quad B.start < A.end
 \]
 
-Kết quả truy vấn **phải rỗng** nếu mỗi khóa tenant/ID chỉ có một partition owner trong cùng một kế hoạch. Cần kiểm tra thêm mọi khoảng đều không rỗng (`start_id < end_exclusive`) và không thiếu vùng:
+The query result **must be empty** if each tenant/ID key has a single partition owner within a plan. Also verify every interval is non-empty (`start_id < end_exclusive`) and free of gaps:
 
 ```sql
 SELECT tenant_id,
@@ -694,13 +694,13 @@ WHERE run_id = :runId
 ORDER BY tenant_id, start_id, end_exclusive;
 ```
 
-Ở từng tenant, `start_id` của khoảng kế tiếp phải **bằng** `previous_end`. So cả biên đầu/cuối với miền kỳ vọng đã chốt; nếu chỉ kiểm tra các khoảng kề nhau mà không có miền kỳ vọng, vẫn có thể bỏ sót dữ liệu ở đầu/cuối.
+For each tenant, each subsequent `start_id` must **equal** `previous_end`. Also compare the first `start_id` and last `end_exclusive` against the pinned expected domain; checking only adjacent gaps misses truncated heads or tails.
 
-Đây là mẫu SQL minh họa; cú pháp `LAG`, kiểu `run_id` và các index phụ thuộc DB. Truy vấn kiểm tra nên chạy **trước khi giao partition cho executor**, không phải sau khi đã có side effect.
+These are illustrative SQL queries; `LAG` syntax, `run_id` types, and indexing depend on your database. Run validation queries **before dispatching partitions to executors**, not after side effects have occurred.
 
-### 12.2. Đối soát các item worker thật sự commit
+### 12.2. Reconciling Items Workers Actually Committed
 
-Với audit chứa `run_id, partition_name, tenant_id, source_id` cho những item đã **commit**, tìm các item nằm ngoài phạm vi:
+With an audit log recording `run_id, partition_name, tenant_id, source_id` for **committed** items, detect out-of-scope items:
 
 ```sql
 SELECT a.run_id, a.partition_name, a.tenant_id, a.source_id
@@ -717,7 +717,7 @@ WHERE a.run_id = :runId
   );
 ```
 
-Kết quả kỳ vọng là **0 dòng**. Đồng thời có thể phát hiện một bản ghi có nhiều partition owner:
+Expected result: **0 rows**. You can also detect records claimed by multiple partitions:
 
 ```sql
 SELECT tenant_id, source_id,
@@ -728,131 +728,131 @@ GROUP BY tenant_id, source_id
 HAVING COUNT(DISTINCT partition_name) > 1;
 ```
 
-Nếu cùng một item được **thử xử lý** nhiều lần nhưng transaction lỗi đã rollback, audit của **attempt** có thể chứa nhiều sự kiện dù không có duplicate commit. Vì vậy, đặt rõ semantics của bảng audit: ghi trong cùng transaction với side effect nếu muốn xác minh commit, hoặc lưu attempt ở bảng/log khác và phân loại kết quả. Không dùng mỗi số lần gọi reader làm bằng chứng dữ liệu bị ghi lặp.
+If an item is **attempted** multiple times because failed transactions rolled back, an *attempt* audit table may hold multiple events without any duplicate commit. Therefore, define audit table semantics clearly: write inside the same transaction as the side effect to verify commits, or store attempts in a separate log/table with outcome classification. Never use reader invocation counts alone as proof of duplicate writes.
 
-### 12.3. Coverage có đúng trên tập dữ liệu thật?
+### 12.3. Is Coverage Accurate on Real Data?
 
-Với ID thưa, tổng độ dài các khoảng có thể là 10.000 nhưng chỉ có 8.000 row tồn tại. Đừng kiểm tra rằng `SUM(partition_length) == SUM(READ_COUNT)`. Phải đối chiếu:
+With sparse IDs, total interval width might be 10,000 while only 8,000 rows exist. Never assert `SUM(partition_length) == SUM(READ_COUNT)`. Instead reconcile:
 
-1. **Tập key nguồn đã chốt** (`D`) của một run/snapshot.
-2. **Tập key thuộc các partition** (`P_0 \cup ... \cup P_n`).
-3. **Tập key đã commit** ở hệ thống đích, có trừ skip được phép và lỗi được báo đúng.
+1. **Pinned source key set** (`D`) for the run/snapshot.
+2. **Union of partition key sets** (`P_0 \cup ... \cup P_n`).
+3. **Committed key set** in the target system, accounting for authorized skips and reported errors.
 
-Phép so theo key duy nhất hoặc hash/checksum có kiểm chứng giúp phát hiện cả **duplicate** lẫn **gap**; riêng việc tổng số bằng nhau có thể bị trường hợp trùng hai row nhưng thiếu hai row khác đánh lừa.
+Comparing distinct key sets or verified hashes/checksums catches both **duplicates** and **gaps**; comparing simple row totals can be fooled when two rows are duplicated and two others are dropped.
 
-## 13. Bộ kiểm thử worker đúng phạm vi
+## 13. Test Suite for Scoped Workers
 
-### 13.1. Unit test cho guard và ranh giới
+### 13.1. Unit Tests for Guards and Boundaries
 
-Kiểm tra một `AssignedScope(tenantId=7, start=2501, end=5001)`:
+Test an `AssignedScope(tenantId=7, start=2501, end=5001)`:
 
-| Item | Có được xử lý? | Lý do |
+| Item | Processed? | Reason |
 | --- | --- | --- |
-| `(tenant=7, id=2500)` | **Không** | Nằm dưới cận dưới |
-| `(tenant=7, id=2501)` | **Có** | Cận dưới được bao gồm |
-| `(tenant=7, id=5000)` | **Có** | ID cuối cùng trước cận trên |
-| `(tenant=7, id=5001)` | **Không** | Cận trên bị loại |
-| `(tenant=8, id=3000)` | **Không** | Tenant không đúng, dù ID thuộc khoảng |
-| `(tenant=7, id=3000)` | **Có** | Đúng tenant và đúng khoảng |
+| `(tenant=7, id=2500)` | **No** | Below lower bound |
+| `(tenant=7, id=2501)` | **Yes** | Lower bound is inclusive |
+| `(tenant=7, id=5000)` | **Yes** | Last ID before upper bound |
+| `(tenant=7, id=5001)` | **No** | Upper bound is exclusive |
+| `(tenant=8, id=3000)` | **No** | Wrong tenant, even though ID is in range |
+| `(tenant=7, id=3000)` | **Yes** | Matching tenant and in range |
 
-Thêm test lỗi đầu vào: `tenantId=null`, `start=null`, `end=null`, `end <= start` phải bị từ chối. Không có bất kỳ code path nào dùng query không ràng buộc khi thiếu context.
+Add invalid-input tests: `tenantId=null`, `start=null`, `end=null`, and `end <= start` must all be rejected. No code path should ever fall back to an unbounded query when context is missing.
 
-### 13.2. Integration test reader và writer
+### 13.2. Reader and Writer Integration Tests
 
-Chạy với database test có hai tenant dùng trùng ID, mỗi tenant có row ở đầu, giữa và ngoài khoảng. Xác minh:
+Run against a test database containing two tenants with overlapping IDs, each having rows at the start, middle, and outside the range. Verify:
 
-1. Reader chỉ trả các row đúng `tenant_id` và khoảng ID.
-2. Writer chỉ cập nhật row của tenant được giao; không vô tình cập nhật cùng ID của tenant khác.
-3. Nếu cố tình đưa một item ngoài scope trực tiếp vào writer, writer ném exception và chunk transaction rollback.
-4. Thử reader với các ID nằm đúng cận dưới, ngay trước cận trên; không có off-by-one.
-5. Chạy hai worker partition song song và kiểm tra không có row đích được hai partition commit trùng, kể cả khi ID của các tenant trùng nhau.
-6. Nếu processor biến đổi khóa đầu ra, kiểm tra guard tại **đầu ra** chứ không chỉ tại input.
+1. Reader returns only rows matching the assigned `tenant_id` and ID range.
+2. Writer updates only rows of the assigned tenant; never touches matching IDs of the other tenant.
+3. Passing an out-of-scope item directly into the writer throws an exception and rolls back the chunk transaction.
+4. Test IDs exactly on the lower bound and immediately before the upper bound; verify zero off-by-one bugs.
+5. Run two partition workers concurrently and verify no target row is double-committed across partitions, even when tenant IDs collide.
+6. If a processor transforms output keys, test the guard at the **output**, not only at input.
 
-Trong Spring Batch 5.x, cần thực thi reader/writer trong `StepExecution` phù hợp để `@StepScope` có context. Với unit test thuần cho guard, có thể kiểm tra `AssignedScope.contains(...)` độc lập mà không cần khởi tạo full Spring Batch.
+In Spring Batch 5.x, run readers/writers inside an active `StepExecution` so `@StepScope` resolves context. For pure unit tests of the guard, test `AssignedScope.contains(...)` standalone without booting full Spring Batch.
 
-### 13.3. Test manager tạo partition không chồng lấn
+### 13.3. Testing Non-Overlapping Partition Generation
 
-Một bộ test thuật toán `TenantRangePartitioner` nên gồm:
+A test suite for `TenantRangePartitioner` should cover:
 
-| Miền ID | `gridSize` | Kết quả mong đợi |
+| ID Domain | `gridSize` | Expected Outcome |
 | --- | ---: | --- |
-| `[1, 10001)` | 4 | Bốn khoảng liên tiếp, không giao, bao phủ 10.000 ID |
-| `[1, 11)` | 3 | Ba khoảng có độ dài 4, 3, 3 |
-| `[1, 4)` | 8 | Chỉ ba khoảng không rỗng |
-| `[-5, 5)` | 4 | Không lỗi qua điểm 0 |
-| `[10, 11)` | 1 | Một khoảng |
-| `[10, 10)` | 4 | Fail fast hoặc xử lý miền rỗng theo chính sách manager |
-| `[1, 100)` | 0 | Từ chối `gridSize` không hợp lệ |
+| `[1, 10001)` | 4 | Four contiguous, disjoint ranges covering 10,000 IDs |
+| `[1, 11)` | 3 | Three ranges of lengths 4, 3, 3 |
+| `[1, 4)` | 8 | Only three non-empty ranges |
+| `[-5, 5)` | 4 | No errors crossing zero |
+| `[10, 11)` | 1 | One range |
+| `[10, 10)` | 4 | Fail fast or handle empty domain per manager policy |
+| `[1, 100)` | 0 | Reject invalid `gridSize` |
 
-Ngoài số partition, kiểm tra `first.start == domain.start`, `last.end == domain.end`, mọi `start < end` và `previous.end == next.start`. Không suy ra “đủ `gridSize` partition” nghĩa là không overlap.
+Beyond partition count, assert `first.start == domain.start`, `last.end == domain.end`, `start < end` for all partitions, and `previous.end == next.start`. Never infer non-overlap merely from getting `gridSize` partitions.
 
-### 13.4. Failure injection và restart
+### 13.4. Failure Injection and Restart Tests
 
-| Ca thử | Kết quả cần xác minh |
+| Test Case | Expected Behavior to Verify |
 | --- | --- |
-| Kill worker giữa chunk trước commit | Phần chưa commit rollback; restart vẫn dùng đúng scope |
-| Kill worker sau commit trước ACK/reply | Replay có thể xảy ra nhưng idempotency ngăn side effect trùng |
-| Chỉnh `endExclusive` ở một worker thành lớn hơn | Validator/manifest check chặn thay đổi, không viết sang partition khác |
-| Thay `gridSize` hoặc thứ tự file rồi restart cùng `JobInstance` | Phát hiện kế hoạch không tương thích, không âm thầm đổi owner |
-| Cùng một file được giao qua hai alias URI | Canonical identity/checksum hoặc manifest validation phát hiện trùng |
-| Worker không truy cập được DB/object store | Fail minh bạch với retry có giới hạn, không lấy dữ liệu nguồn khác thay thế |
-| Hai worker cùng claim một task động | Cơ chế atomic claim/unique ownership bảo vệ; không thực thi hai lần |
-| Tenant sai nhưng ID đúng | Không đọc/ghi dữ liệu tenant khác, nêu lỗi scope |
-| Worker đọc request remote chunking rồi tự quét nguồn | Test phát hiện query ngoài danh sách item, coi là vi phạm hợp đồng |
+| Kill worker mid-chunk before commit | Uncommitted work rolls back; restart preserves the exact scope |
+| Kill worker after commit, before ACK/reply | Replay may occur, yet idempotency prevents duplicate side effects |
+| Tamper `endExclusive` on one worker to a larger value | Validator/manifest check blocks change; never writes into another partition |
+| Change `gridSize` or file ordering then restart same `JobInstance` | Incompatible plan is detected; never silently swaps owners |
+| Same file assigned via two alias URIs | Canonical identity/checksum or manifest validation flags duplicate |
+| Worker loses access to DB/object store | Fails transparently with bounded retries; never substitutes another data source |
+| Two workers claim the same dynamic task | Atomic claim/unique ownership prevents double execution |
+| Wrong tenant with matching ID | Never reads/writes other tenant's data; raises scope error |
+| Remote chunking worker queries source beyond request | Test detects out-of-request query as a contract violation |
 
-Nên thử trên test/staging với dữ liệu có thể khôi phục, kiểm tra **trạng thái dữ liệu cuối cùng**, không chỉ job status và log.
+Run these in test/staging against recoverable data and verify the **final data state**, not merely job status and logs.
 
-## 14. Ảnh hưởng đến throughput và cách thiết kế worker hiệu quả
+## 14. Throughput Impact and Designing Efficient Workers
 
-Giới hạn worker vào phạm vi không có nghĩa là không thể mở rộng năng lực. Khi các partition đúng và worker độc lập, bạn vẫn có thể tăng pool/thread/worker instance; chỉ là **không được tự mở rộng tập dữ liệu**.
+Restricting workers to their scope does not prevent scaling capacity. Once partitions are sound and workers are independent, you can still scale pools, threads, and worker instances—you just **never let a worker widen its dataset**.
 
-### 14.1. Thêm worker không làm tăng miền dữ liệu
+### 14.1. Adding Workers Does Not Expand the Dataset
 
-Giả sử `D` có 1 triệu record; manager đã chia thành 20 partition. Tăng số worker từ 4 lên 8 giúp xử lý **tối đa 8 partition đồng thời** (phụ thuộc handler/executor/broker), nhưng không tạo thêm record và không khiến partition nào được quyền đọc sang vùng khác.
+Suppose `D` holds 1 million records and the manager splits it into 20 partitions. Scaling workers from 4 to 8 allows up to **8 concurrent partitions** (depending on handler/executor/broker), without creating extra records or permitting any partition to read across boundaries.
 
-Nếu một partition chứa 800.000 record trong khi 19 partition còn lại mỗi partition rất ít, vấn đề là **mất cân bằng kế hoạch phân vùng**. Cách sửa là thiết kế lại phân phối trước job/run, dùng histogram/keyset/range cân bằng hơn hoặc phân nhỏ partition theo hợp đồng. Không khuyến khích worker chậm hoặc worker rảnh tự đọc sang partition khác khi metadata và restart chưa được thiết kế để hỗ trợ work stealing.
+If one partition holds 800,000 records while the other 19 hold very few, the problem is **partition-plan skew**. Fix it by redesigning distribution prior to the run using histograms, keysets, balanced ranges, or finer-grained contract partitions. Slow or idle workers should not read into another partition when metadata and restarts are not built for work stealing.
 
-### 14.2. Đo đủ ba nhóm
+### 14.2. Measure All Three Dimensions
 
-- **Đúng dữ liệu:** không vượt scope, không overlap/gap, audit idempotency, không có tenant leak.
-- **Tốc độ:** `READ_COUNT/s`, `WRITE_COUNT/s`, p95 chunk latency, thời gian mỗi partition, CPU và disk/network.
-- **Khả năng phục hồi:** retry/rollback, worker timeout, stale request/reply, restart duration và mức ổn định của manifest.
+- **Data correctness:** zero scope violations, no overlaps/gaps, idempotency audits, zero tenant leaks.
+- **Speed:** `READ_COUNT/s`, `WRITE_COUNT/s`, p95 chunk latency, per-partition duration, CPU, and disk/network.
+- **Resilience:** retries/rollbacks, worker timeouts, stale requests/replies, restart duration, and manifest stability.
 
-Theo dõi `connection pool`, DB lock wait, transaction duration và downstream rate limit trước khi tăng concurrency. Nếu nguồn DB chỉ chịu được 100 connection mà 50 worker mỗi worker yêu cầu 5 connection, việc tăng worker có thể làm toàn job chậm hoặc lỗi. Cân đối `maxPoolSize`, chunk size và số worker theo benchmark.
+Monitor connection pools, DB lock waits, transaction durations, and downstream rate limits before raising concurrency. If the DB supports only 100 connections and 50 workers each request 5 connections, adding workers slows down or breaks the job. Balance `maxPoolSize`, chunk size, and worker count via benchmarks.
 
-### 14.3. Phân vùng quá nhỏ cũng có chi phí
+### 14.3. Over-Partitioning Also Has a Cost
 
-Một triệu partition, mỗi partition chỉ vài row, có thể tạo quá nhiều `StepExecution` metadata, request và transaction overhead. Ngược lại, hai partition rất lớn không khai thác được 32 worker. Chọn mức chia theo **số lượng dữ liệu, độ nặng trung bình của item, khả năng xử lý và chi phí điều phối**, sau đó kiểm tra owner mapping vẫn ổn định qua restart.
+One million partitions of just a few rows each generate massive `StepExecution` metadata, request, and transaction overhead. Conversely, two huge partitions cannot utilize 32 workers. Choose granularity based on **data volume, average item cost, processing capacity, and orchestration overhead**, while verifying owner mappings remain stable across restarts.
 
-## 15. Checklist thiết kế trước production
+## 15. Pre-Production Design Checklist
 
-- [ ] Đơn vị ownership (tenant + key, file, range, time window hoặc ChunkRequest item) đã được định nghĩa bằng hợp đồng rõ ràng.
-- [ ] Manager có kế hoạch bao phủ đủ dữ liệu, không chồng lấn và gắn với snapshot/manifest có thể kiểm tra.
-- [ ] `Partitioner` đưa scope đầy đủ vào `ExecutionContext`; worker không tự tính lại MIN/MAX hoặc số bucket.
-- [ ] Worker fail fast khi thiếu/sai cận, tenant, version hoặc file identity; không có fallback query toàn bảng.
-- [ ] `@StepScope` được dùng cho reader/writer có state hoặc cần late binding theo `StepExecution`.
-- [ ] Reader, processor **và writer** giữ cùng tenant/partition scope; output key được guard khi processor biến đổi item.
-- [ ] Database có unique constraint/quyền truy cập/row-level security phù hợp với mức nhạy cảm dữ liệu.
-- [ ] Với file, worker chỉ đọc resource/phiên bản đã được giao, chống alias/symlink và kiểm tra checksum khi cần.
-- [ ] Với remote chunking, worker chỉ thực hiện danh sách item trong `ChunkRequest`, không tự quét nguồn lấy thêm.
-- [ ] Worker stateless hoặc thread-safe giữa các chunk, không chia sẻ mutable reader/cursor sai cách.
-- [ ] Transaction, retry, skip, idempotency và DLQ/ACK được thiết kế riêng theo kiến trúc và side effect thực tế.
-- [ ] Tên partition, manifest và input giữ ổn định khi restart cùng `JobInstance`.
-- [ ] Có audit `partitionName, tenantId, scope, sourceId` để phát hiện xử lý ngoài vùng và bản ghi có nhiều owner.
-- [ ] Đã kiểm thử các ID biên, tenant khác, file trùng, time window, worker crash và restart.
-- [ ] Tối ưu worker count/chunk size/gridSize trên số liệu throughput và DB load, **không đánh đổi tính đúng dữ liệu**.
+- [ ] Ownership unit (tenant + key, file, range, time window, or `ChunkRequest` items) is defined as an explicit contract.
+- [ ] Manager generates a plan with full coverage, zero overlaps, and ties to a verifiable snapshot/manifest.
+- [ ] `Partitioner` supplies full scope in `ExecutionContext`; workers never recompute MIN/MAX or bucket counts.
+- [ ] Workers fail fast on missing/invalid bounds, tenants, versions, or file identities—never falling back to full-table queries.
+- [ ] `@StepScope` is applied to stateful or late-bound readers/writers per `StepExecution`.
+- [ ] Reader, processor, **and writer** enforce the same tenant/partition scope; output keys are guarded when processors transform items.
+- [ ] Database enforces unique constraints, access privileges, and row-level security appropriate to data sensitivity.
+- [ ] For files, workers read only the assigned resource/version, block alias/symlink traversal, and verify checksums as needed.
+- [ ] For remote chunking, workers process only items in `ChunkRequest` and never scan the source for more.
+- [ ] Workers are stateless or thread-safe across chunks without improperly sharing mutable readers/cursors.
+- [ ] Transactions, retries, skips, idempotency, and DLQ/ACK semantics are tailored to the architecture and real side effects.
+- [ ] Partition names, manifests, and inputs stay stable when restarting the same `JobInstance`.
+- [ ] Audits log `partitionName, tenantId, scope, sourceId` to detect out-of-scope processing and multi-owner records.
+- [ ] Boundary IDs, multiple tenants, duplicate files, time windows, worker crashes, and restarts have been tested.
+- [ ] Worker count, chunk size, and `gridSize` are tuned using throughput and DB load metrics, **never trading away data correctness**.
 
-## 16. Kết luận
+## 16. Conclusion
 
-**Worker chỉ xử lý phạm vi được giao** là hợp đồng nền tảng của Spring Batch khi scale. Với partitioning, manager quyết định `ExecutionContext`, worker dùng scope đó ở **reader và writer**, từ chối tham số bất hợp lệ và không tự tính lại vùng dữ liệu. Với remote chunking, phạm vi là **những item thực tế trong `ChunkRequest`**; worker không tự tìm thêm việc từ nguồn.
+**Workers processing only their assigned scope** is the foundational scaling contract in Spring Batch. In partitioning, the manager determines `ExecutionContext`, and workers enforce that scope in **both reader and writer**, reject invalid parameters, and never recalculate ranges locally. In remote chunking, the scope is **the actual items inside `ChunkRequest`**; workers never pull extra work from the source.
 
-Đúng scope và đúng một lần nghiệp vụ là **hai vấn đề khác nhau**. Worker vẫn có thể nhận lại cùng phần việc khi rollback/restart, nên cần idempotency, transaction và đối soát. Khi giữ ổn định scope, chứng minh không overlap/gap và có phép quan sát rõ ràng, việc tăng thread hoặc worker mới tạo ra throughput có ích thay vì tăng tốc xử lý sai dữ liệu.
+Scope correctness and business exactly-once are **two distinct concerns**. A worker can still receive the same work unit again upon rollback or restart, requiring idempotency, transactions, and reconciliation. Only when scope is kept stable, zero overlaps/gaps are verified, and proper observability is in place does adding threads or workers yield useful throughput rather than accelerating data corruption.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html) — partitioning và remote chunking.
-- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html) — `@StepScope` và `stepExecutionContext`.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html) — partitioning and remote chunking.
+- [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html) — `@StepScope` and `stepExecutionContext`.
 - [Spring Batch 5.2 API — Partitioner](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/core/partition/support/Partitioner.html).
 - [Spring Batch 5.2 API — ExecutionContext](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/item/ExecutionContext.html).
-- [Spring Batch Reference — Spring Batch Integration / Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html) — remote chunking và remote partitioning.
+- [Spring Batch Reference — Spring Batch Integration / Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/spring-batch-integration/externalizing-execution.html) — remote chunking and remote partitioning.
 - [Spring Batch 5.2 API — ChunkRequest](https://docs.spring.io/spring-batch/docs/5.2.0/api/org/springframework/batch/integration/chunk/ChunkRequest.html).

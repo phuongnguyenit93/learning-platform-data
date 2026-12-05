@@ -1,19 +1,19 @@
-# `AbstractRoutingConnectionFactory` và chọn đích kết nối theo ngữ cảnh trong Spring AMQP
+# `AbstractRoutingConnectionFactory` and Context-Based Connection Target Selection in Spring AMQP
 
-## 1. Vấn đề: một ứng dụng làm việc với nhiều RabbitMQ broker
+## 1. The Problem: One Application Working with Multiple RabbitMQ Brokers
 
-Trong module **SPRING_AMQP**, ứng dụng thường dùng `RabbitTemplate` để gửi message, `@RabbitListener` để nhận và exchange, queue, binding để định tuyến. Khi triển khai hệ thống lớn, một ứng dụng có thể cần gửi thông điệp tới nhiều **RabbitMQ broker, cluster hoặc virtual host**:
+In the **SPRING_AMQP** module, applications typically use `RabbitTemplate` to send messages, `@RabbitListener` to receive them, and exchanges, queues, and bindings to route them. At scale, a single application may need to send messages to multiple **RabbitMQ brokers, clusters, or virtual hosts**:
 
-- Tenant ở khu vực **east** cần gửi sự kiện tới RabbitMQ east; tenant ở **west** cần tới RabbitMQ west.
-- Hai hệ thống có cùng tên queue `orders.in` nhưng queue nằm ở **hai broker/vhost độc lập**.
-- Một dịch vụ tổng hợp cần chọn broker dựa trên loại dữ liệu hoặc tenant đã xác thực.
-- Một tác vụ phải ghi nhận đúng broker được lựa chọn và chịu được lỗi mạng, retry hoặc redelivery.
+- Tenants in the **east** region must send events to RabbitMQ east; tenants in **west** must send to RabbitMQ west.
+- Two systems have the same queue name `orders.in`, yet the queues live on **two independent brokers/vhosts**.
+- An aggregator service must pick a broker based on data type or authenticated tenant.
+- A workflow must record the exact selected broker and withstand network failures, retries, or redeliveries.
 
-Nếu mọi nơi tự tạo kết nối hoặc tự lựa chọn `RabbitTemplate` khác nhau, logic định tuyến dễ phân tán và khó kiểm soát. Spring AMQP có **`AbstractRoutingConnectionFactory`**: một connection factory đại diện, chọn **connection factory đích** từ `lookupKey` khi cần tạo/lấy connection.
+If every caller creates connections manually or switches among different `RabbitTemplate` beans everywhere, routing logic scatters and becomes hard to govern. Spring AMQP provides **`AbstractRoutingConnectionFactory`**: a facade connection factory that selects a **target connection factory** from a `lookupKey` whenever a connection is requested.
 
-**Mục tiêu:** hiểu cách `AbstractRoutingConnectionFactory` hoạt động; cấu hình `SimpleRoutingConnectionFactory` cho hai broker; chọn đích qua context hoặc message header; phối hợp với listener, `RabbitAdmin`, retry và publisher confirms; kiểm thử các tình huống sai hoặc thiếu lookup key.
+**Objectives:** understand how `AbstractRoutingConnectionFactory` works; configure `SimpleRoutingConnectionFactory` for two brokers; select targets via context or message headers; coordinate with listeners, `RabbitAdmin`, retries, and publisher confirms; test invalid or missing lookup key scenarios.
 
-### Sơ đồ tổng quan
+### Overview Diagram
 
 ```mermaid
 flowchart TB
@@ -29,66 +29,66 @@ flowchart TB
     WQ --> WL["@RabbitListener west"]
 ```
 
-Hai queue `orders.in` ở hình trên chỉ **trùng tên**. Chúng thuộc hai namespace tách biệt: publish tới east không tự tạo bản sao ở west.
+The two `orders.in` queues above merely **share a name**. They belong to two isolated namespaces: publishing to east does not create a copy in west.
 
-## 2. Routing connection factory khác routing message như thế nào?
+## 2. How Does a Routing Connection Factory Differ from Message Routing?
 
-`AbstractRoutingConnectionFactory` thuộc package `org.springframework.amqp.rabbit.connection`. Nó triển khai interface `ConnectionFactory`, giữ một bản đồ `lookupKey -> target ConnectionFactory` và chọn target khi được yêu cầu cung cấp connection.
+`AbstractRoutingConnectionFactory` lives in the `org.springframework.amqp.rabbit.connection` package. It implements `ConnectionFactory`, maintains a `lookupKey -> target ConnectionFactory` map, and selects a target when asked for a connection.
 
-| Thành phần | Quyết định | Ví dụ |
+| Component | Decision | Example |
 | --- | --- | --- |
-| `AbstractRoutingConnectionFactory` | Chọn broker/vhost nào để kết nối. | `east` → `eastConnectionFactory`. |
-| `CachingConnectionFactory` | Quản lý connection và channel tới một target cụ thể. | `localhost:5672`, vhost `/orders`. |
-| `RabbitTemplate` | Publish tới exchange/routing key **trên broker đã chọn**. | Exchange `orders.events`, routing key `orders.created`. |
-| RabbitMQ exchange + binding | Định tuyến message tới queue **trong cùng broker/vhost**. | Binding đưa message vào `orders.in`. |
-| `@RabbitListener` container | Đăng ký consumer tới queue trên một target connection. | Consumer riêng trên east hoặc west. |
-| `RabbitAdmin` | Declare exchange/queue/binding ở broker được cấu hình. | Chỉ khai báo queue east qua `eastAdmin`. |
+| `AbstractRoutingConnectionFactory` | Chooses which broker/vhost to connect to. | `east` → `eastConnectionFactory`. |
+| `CachingConnectionFactory` | Manages connections and channels to one specific target. | `localhost:5672`, vhost `/orders`. |
+| `RabbitTemplate` | Publishes to an exchange/routing key **on the selected broker**. | Exchange `orders.events`, routing key `orders.created`. |
+| RabbitMQ exchange + binding | Routes messages to queues **within the same broker/vhost**. | Binding routes messages into `orders.in`. |
+| `@RabbitListener` container | Subscribes a consumer to a queue on one target connection. | Separate consumer on east or west. |
+| `RabbitAdmin` | Declares exchanges/queues/bindings on its configured broker. | Only declares the east queue via `eastAdmin`. |
 
-Điều quan trọng: routing connection factory **không tự đồng bộ message giữa các broker** và **không tự chuyển broker khi một target lỗi**. Nếu chỉ cần truy cập nhiều node của **một cluster RabbitMQ**, cấu hình nhiều địa chỉ qua `CachingConnectionFactory.setAddresses(...)` thường đúng mục đích hơn. Routing connection factory phù hợp khi **lựa chọn đích theo nghiệp vụ**.
+Crucially, a routing connection factory **does not automatically synchronize messages between brokers** and **does not automatically fail over to another broker when one target fails**. If you only need to reach multiple nodes of **a single RabbitMQ cluster**, configuring multiple addresses via `CachingConnectionFactory.setAddresses(...)` is usually more appropriate. A routing connection factory fits when **selecting targets by business context**.
 
-### Cơ chế tra cứu
+### Lookup Mechanism
 
 ```mermaid
 flowchart TD
-    S["RabbitTemplate cần Connection"] --> K["Xác định lookupKey"]
-    K --> M{"targetConnectionFactories<br/>có key?"}
-    M -->|"Có"| T["Sử dụng target factory tương ứng"]
-    M -->|"Không"| F{"Default/fallback<br/>có được phép?"}
-    F -->|"Có"| D["Default target factory"]
-    F -->|"Không"| X["Báo lỗi cấu hình/routing"]
-    T --> C["Lấy connection/channel"]
+    S["RabbitTemplate needs a Connection"] --> K["Resolve lookupKey"]
+    K --> M{"Key in<br/>targetConnectionFactories?"}
+    M -->|"Yes"| T["Use matching target factory"]
+    M -->|"No"| F{"Default/fallback<br/>allowed?"}
+    F -->|"Yes"| D["Default target factory"]
+    F -->|"No"| X["Throw config/routing error"]
+    T --> C["Acquire connection/channel"]
     D --> C
 ```
 
-`SimpleRoutingConnectionFactory` là triển khai có sẵn của lớp cơ sở này. Nó dùng `SimpleResourceHolder` để đọc lookup key **gắn với thread hiện tại**. Bạn không phải subclass `AbstractRoutingConnectionFactory` nếu chỉ cần cách chọn theo thread.
+`SimpleRoutingConnectionFactory` is the built-in implementation of this base class. It uses `SimpleResourceHolder` to read a lookup key **bound to the current thread**. You do not need to subclass `AbstractRoutingConnectionFactory` if thread-bound selection fits your needs.
 
-## 3. Chọn lookup key và chính sách fallback
+## 3. Lookup Key Selection and Fallback Policy
 
-Giả sử ứng dụng chỉ cho phép hai key nội bộ: `east` và `west`. Đây là tên logic, **không phải hostname hay thông tin xác thực nhận trực tiếp từ client**.
+Suppose the application only allows two internal keys: `east` and `west`. These are logical names, **not hostnames or credentials accepted directly from clients**.
 
-| Lookup key | Đích | Kết quả mong đợi |
+| Lookup key | Target | Expected outcome |
 | --- | --- | --- |
-| `east` | Factory east | Publish tới east. |
-| `west` | Factory west | Publish tới west. |
-| `north` | Không có | Ném exception, không gửi lạc sang broker khác. |
-| `null` hoặc không đặt context | Không có | Ném exception nếu không khai báo default. |
+| `east` | Factory east | Publishes to east. |
+| `west` | Factory west | Publishes to west. |
+| `north` | None | Throws exception; does not misroute to another broker. |
+| `null` or unset context | None | Throws exception if no default is configured. |
 
-Ba cấu hình cần phân biệt:
+Three configuration methods to distinguish:
 
-- `setTargetConnectionFactories(Map<Object, ConnectionFactory>)` đăng ký target map.
-- `setDefaultTargetConnectionFactory(cf)` tạo đích dự phòng khi có tình huống fallback hợp lệ.
-- `setLenientFallback(boolean)`: mặc định là `true`. Với `false`, key **khác null** mà không tồn tại sẽ gây `IllegalStateException`; key **null** vẫn có thể sử dụng default nếu đã đặt.
+- `setTargetConnectionFactories(Map<Object, ConnectionFactory>)` registers the target map.
+- `setDefaultTargetConnectionFactory(cf)` sets a fallback target for valid fallback scenarios.
+- `setLenientFallback(boolean)`: defaults to `true`. With `false`, a **non-null** key that does not exist throws `IllegalStateException`; a **null** key can still fall back to the default if one is configured.
 
-Với hệ thống nhiều tenant hoặc vùng dữ liệu cần cách ly, nên **fail-closed**: không đặt default và cấu hình `setLenientFallback(false)`. Lỗi gửi nhầm broker thường nguy hiểm hơn việc một lần publish bị từ chối rõ ràng.
+For multi-tenant or data-isolated regions, prefer **fail-closed**: configure no default and set `setLenientFallback(false)`. Writing to the wrong broker is usually far riskier than rejecting a publish explicitly.
 
-## 4. Cấu hình Spring Boot với hai target
+## 4. Spring Boot Configuration with Two Targets
 
-Ví dụ dùng Spring Boot, Java 17+ và dependency `spring-boot-starter-amqp`. Các lớp Spring AMQP trong bài thuộc tầng **AMQP 0-9-1 (`spring-rabbit`)**. Địa chỉ, user, vhost và password phải cấu hình theo môi trường.
+Examples use Spring Boot, Java 17+, and the `spring-boot-starter-amqp` dependency. The Spring AMQP classes in this lesson belong to the **AMQP 0-9-1 (`spring-rabbit`)** layer. Addresses, users, vhosts, and passwords must be configured per environment.
 
-### 4.1. Khai báo thông tin kết nối
+### 4.1. Declaring Connection Properties
 
 ```yaml
-# application.yml — đừng đưa mật khẩu thật vào source control.
+# application.yml — never commit real passwords to source control.
 app:
   rabbit:
     east:
@@ -105,9 +105,9 @@ app:
       virtual-host: /orders
 ```
 
-Hai port chỉ để minh họa hai RabbitMQ instance cục bộ. Trong production nên quản lý password/TLS qua secret manager và cấp quyền tối thiểu trên từng vhost.
+Two ports are used merely to illustrate two local RabbitMQ instances. In production, manage passwords/TLS via a secret manager and grant least-privilege permissions per vhost.
 
-### 4.2. Tạo hai `CachingConnectionFactory`
+### 4.2. Creating Two `CachingConnectionFactory` Beans
 
 ```java
 package example.multibroker;
@@ -155,11 +155,11 @@ public class BrokerTargets {
 }
 ```
 
-Mỗi target có connection/channel cache và vòng đời riêng. Không sửa host/vhost trên cùng factory theo từng message; đặt mục tiêu kết nối cố định và để routing factory lựa chọn giữa chúng.
+Each target maintains its own connection/channel cache and lifecycle. Never mutate host/vhost on the same factory per message; define fixed connection targets and let the routing factory choose between them.
 
-**Lưu ý nhiều bean:** khi có nhiều `ConnectionFactory`, mã inject theo kiểu chung có thể bị ambiguous. Dùng `@Qualifier`, cấu hình template, admin và listener container **tường minh**. Nếu ứng dụng dùng Spring Boot auto-configuration, hãy kiểm tra các bean tự tạo còn phù hợp khi thêm nhiều factory.
+**Multiple-bean note:** when multiple `ConnectionFactory` beans exist, untargeted injections become ambiguous. Use `@Qualifier`, and configure templates, admins, and listener containers **explicitly**. If the application uses Spring Boot auto-configuration, verify that auto-created beans remain appropriate when adding multiple factories.
 
-### 4.3. Tạo `SimpleRoutingConnectionFactory` và `RabbitTemplate`
+### 4.3. Creating `SimpleRoutingConnectionFactory` and `RabbitTemplate`
 
 ```java
 package example.multibroker;
@@ -189,7 +189,7 @@ public class RoutingSetup {
                 new SimpleRoutingConnectionFactory();
         routing.setTargetConnectionFactories(targets);
         routing.setLenientFallback(false);
-        // Không đặt default: thiếu key thì từ chối publish.
+        // No default set: missing key rejects the publish.
         return routing;
     }
 
@@ -211,11 +211,11 @@ public class RoutingSetup {
 }
 ```
 
-Hai target trong ví dụ bật **publisher confirms và returns với cùng chế độ**. Spring AMQP có kiểm tra tính nhất quán các thuộc tính này giữa các target. Từ phiên bản hỗ trợ `setConsistentConfirmsReturns(false)`, ứng dụng có thể chủ động tắt validation nếu thực sự cần cấu hình khác nhau, nhưng phải hiểu và xử lý đúng sự khác biệt trong kết quả publish.
+Both targets in this example enable **publisher confirms and returns in the same mode**. Spring AMQP validates consistency of these properties across targets. Starting from versions supporting `setConsistentConfirmsReturns(false)`, an application can deliberately disable that validation if differing configurations are truly needed, provided differences in publish outcomes are handled properly.
 
-## 5. Cách A: route bằng `ConnectionFactoryContextWrapper`
+## 5. Approach A: Routing with `ConnectionFactoryContextWrapper`
 
-`ConnectionFactoryContextWrapper` là tiện ích Spring AMQP 2.3+ chạy `Runnable` hoặc `Callable` trong scope có gắn lookup key. Nó tự dọn context khi kết thúc kể cả khi code ném lỗi.
+`ConnectionFactoryContextWrapper` is a Spring AMQP 2.3+ utility that executes a `Runnable` or `Callable` within a scope bound to a lookup key. It cleans up the context on exit even if the code throws an exception.
 
 ```java
 package example.multibroker;
@@ -242,7 +242,7 @@ public class OrderPublisher {
     public void publish(String brokerKey, String eventId) {
         if (!ALLOWED.contains(brokerKey)) {
             throw new IllegalArgumentException(
-                    "Broker không hợp lệ: " + brokerKey);
+                    "Invalid broker: " + brokerKey);
         }
         context.run(brokerKey, () ->
                 template.convertAndSend("", "orders.in", eventId));
@@ -250,20 +250,20 @@ public class OrderPublisher {
 }
 ```
 
-Gọi:
+Calling it:
 
 ```java
 publisher.publish("east", "EVENT-1001");
 publisher.publish("west", "EVENT-2001");
 ```
 
-Mỗi lệnh gửi vào **default exchange** `""` trên broker đã chọn, routing key `orders.in`. Trên mỗi broker phải có queue `orders.in` tồn tại. Cách route này không cần tạo hai `RabbitTemplate` khác nhau cho producer.
+Each call sends to the **default exchange** `""` on the selected broker with routing key `orders.in`. Each broker must have an existing `orders.in` queue. This routing approach avoids creating two separate `RabbitTemplate` beans for the producer.
 
-**Giới hạn:** `context.run` chỉ bảo đảm bind/unbind lookup key, không tự bảo đảm message đã được broker persist/route hoặc consumer đã xử lý. Muốn giao nhận đáng tin cậy, vẫn phải dùng confirms/returns, retry có giới hạn và idempotency.
+**Limitation:** `context.run` only guarantees binding/unbinding the lookup key; it does not guarantee the broker persisted/routed the message or that a consumer processed it. For reliable delivery, you still need confirms/returns, bounded retries, and idempotency.
 
-### 5.1. Cách thủ công bằng `SimpleResourceHolder`
+### 5.1. Manual Binding with `SimpleResourceHolder`
 
-Nếu không dùng wrapper, có thể bind trực tiếp:
+If not using the wrapper, you can bind directly:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -278,40 +278,40 @@ try {
 }
 ```
 
-Khóa `bind` là **đối tượng routing connection factory**, còn `"east"` là **giá trị lookup key**. Không đảo ngược hai tham số. `SimpleResourceHolder.bind(...)` không cho phép ghi đè giá trị đang bind cho cùng khóa; khi cần scope lồng nhau có thể dùng `push`/`pop` hoặc wrapper có quản lý scope phù hợp.
+The `bind` key is **the routing connection factory instance**, and `"east"` is **the lookup key value**. Do not swap the two arguments. `SimpleResourceHolder.bind(...)` does not allow overwriting an already bound value for the same key; when nested scopes are needed, use `push`/`pop` or an appropriately scoped wrapper.
 
-**Luôn unbind trong `finally`.** Nếu bỏ quên, một thread trong web server/executor có thể tái sử dụng key của request trước và gửi message của tenant mới sang sai broker.
+**Always unbind in `finally`.** If forgotten, a thread in a web server/executor pool can reuse the previous request's key and route a new tenant's message to the wrong broker.
 
-### 5.2. Ngữ cảnh thread không tự đi qua `@Async` hoặc `CompletableFuture`
+### 5.2. Thread Context Does Not Automatically Cross `@Async` or `CompletableFuture`
 
-`SimpleRoutingConnectionFactory` dùng ThreadLocal. Khi chuyển sang worker thread hoặc Reactor scheduler, context ở thread ban đầu không tự theo sang.
+`SimpleRoutingConnectionFactory` uses `ThreadLocal`. When switching to a worker thread or a Reactor scheduler, the original thread's context does not follow automatically.
 
 ```java
 import java.util.concurrent.CompletableFuture;
 
-// SAI: task có thể chạy sau khi wrapper đã unbind ở thread gốc.
+// WRONG: task may run after the wrapper has unbound on the original thread.
 context.run("east", () ->
         CompletableFuture.runAsync(() ->
                 template.convertAndSend("", "orders.in", "EVENT-X")));
 
-// ĐÚNG: mang brokerKey như dữ liệu, bind trên thread thực sự publish.
+// RIGHT: pass brokerKey as data and bind on the thread that actually publishes.
 CompletableFuture.runAsync(() ->
         context.run("east", () ->
                 template.convertAndSend("", "orders.in", "EVENT-X")));
 ```
 
-Khi dùng Reactor, hãy coi `ThreadLocal` khác với Reactor Context và xác định rõ thread thực thi thao tác RabbitMQ. Không đặt một biến `currentBroker` kiểu static mutable làm ngữ cảnh toàn cục vì request đồng thời có thể đè lên nhau.
+When using Reactor, treat `ThreadLocal` as distinct from Reactor Context and know which thread executes the RabbitMQ operation. Never store a static mutable `currentBroker` field as global context, as concurrent requests will overwrite one another.
 
-## 6. Cách B: chọn broker qua SpEL selector của `RabbitTemplate`
+## 6. Approach B: Selecting a Broker via `RabbitTemplate` SpEL Selectors
 
-`RabbitTemplate` hỗ trợ hai thuộc tính:
+`RabbitTemplate` supports two properties:
 
-- `sendConnectionFactorySelectorExpression`: đánh giá khi **send/sendAndReceive**, root object là `org.springframework.amqp.core.Message` gửi đi.
-- `receiveConnectionFactorySelectorExpression`: đánh giá khi **receive/receiveAndReply**, root object là **queue name**.
+- `sendConnectionFactorySelectorExpression`: evaluated on **send/sendAndReceive**; the root object is the outgoing `org.springframework.amqp.core.Message`.
+- `receiveConnectionFactorySelectorExpression`: evaluated on **receive/receiveAndReply**; the root object is the **queue name**.
 
-Nếu kết quả biểu thức trả `lookupKey`, template có thể dùng nó để chọn target trên `AbstractRoutingConnectionFactory`. Điều này giúp route theo message header mà không cần bind context thủ công.
+If the expression returns a `lookupKey`, the template can use it to select a target on `AbstractRoutingConnectionFactory`. This enables routing by message header without manually binding context.
 
-### 6.1. Cấu hình selector lấy header `brokerKey`
+### 6.1. Configuring a Selector Reading the `brokerKey` Header
 
 ```java
 import org.springframework.amqp.rabbit.connection.SimpleRoutingConnectionFactory;
@@ -337,10 +337,10 @@ public class HeaderRoutingConfig {
 }
 ```
 
-Publish qua bean `headerRoutedRabbitTemplate`:
+Publishing via `headerRoutedRabbitTemplate`:
 
 ```java
-// brokerKey đã được validate bằng allowlist phía server.
+// brokerKey has been validated against a server-side allowlist.
 String brokerKey = "west";
 headerRoutedRabbitTemplate.convertAndSend(
         "", "orders.in", "EVENT-2002", message -> {
@@ -349,13 +349,13 @@ headerRoutedRabbitTemplate.convertAndSend(
         });
 ```
 
-Header được gắn **trước khi template cần chọn connection**. Không chỉ đặt broker key trong DTO rồi giả định Spring tự đọc DTO để route. Nếu SpEL trả `null`, template quay lại cơ chế routing thông thường của factory, ví dụ context ThreadLocal; nếu không có context/default trong ví dụ này thì publish sẽ thất bại.
+The header is attached **before the template needs to pick a connection**. Do not merely put a broker key inside a DTO and assume Spring automatically inspects the DTO for routing. If SpEL returns `null`, the template falls back to the factory's normal routing mechanism, such as ThreadLocal context; without a context or default in this example, the publish fails.
 
-Nếu header đến từ nguồn bên ngoài, không được dùng trực tiếp làm quyền chọn broker. Phải xác thực tenant và ánh xạ sang key nội bộ do server kiểm soát.
+If a header originates externally, never trust it directly to pick a broker. Authenticate the tenant and map it to an internal, server-controlled key.
 
-### 6.2. Selector receive và trường hợp queue trùng tên
+### 6.2. Receive Selectors and Same-Named Queues
 
-Với `receiveConnectionFactorySelectorExpression`, root là queue name. Có thể viết biểu thức lựa chọn theo **tên queue** khi tên đủ để nhận biết đích:
+For `receiveConnectionFactorySelectorExpression`, the root is the queue name. You can write an expression selecting by **queue name** when the name alone identifies the target:
 
 ```java
 template.setReceiveConnectionFactorySelectorExpression(
@@ -363,15 +363,15 @@ template.setReceiveConnectionFactorySelectorExpression(
                 "#root == 'east.orders.in' ? 'east' : 'west'"));
 ```
 
-Đây chỉ là mẫu minh họa logic SpEL. Với **hai broker cùng queue name `orders.in`**, tên queue không đủ thông tin để phân biệt: nên dùng wrapper/context hoặc hai template/factory tường minh. Không dùng biểu thức có nhánh mặc định dẫn vào west khi nhận queue name không hợp lệ trong môi trường cách ly tenant.
+This is only a snippet illustrating SpEL syntax. With **two brokers sharing the same queue name `orders.in`**, the queue name lacks distinguishing information: use a wrapper/context or two explicit templates/factories. Never write an expression with a default branch routing to west on an unrecognized queue name in a tenant-isolated environment.
 
-## 7. `@RabbitListener` và đích kết nối cho consumer
+## 7. `@RabbitListener` and Connection Targets for Consumers
 
-Consumer phải kết nối broker, mở channel và đăng ký `basic.consume` **trước khi** nhận message. Vì vậy `@RabbitListener` **không thể đọc header trong một message chưa đến để quyết định trước đó nó phải kết nối broker nào**.
+A consumer must connect to a broker, open a channel, and register `basic.consume` **before** receiving messages. Therefore, `@RabbitListener` **cannot inspect a header in an as-yet-unreceived message to decide beforehand which broker to connect to**.
 
-Với hai broker có cùng queue name `orders.in`, hướng triển khai dễ bảo trì là tạo **hai listener container factory**, mỗi factory dùng target trực tiếp.
+With two brokers sharing the queue name `orders.in`, the most maintainable approach is creating **two listener container factories**, each directly referencing its target.
 
-### 7.1. Listener container factory riêng
+### 7.1. Dedicated Listener Container Factories
 
 ```java
 package example.multibroker;
@@ -431,11 +431,11 @@ public class RegionListeners {
 }
 ```
 
-Hai listener kết nối hai namespace RabbitMQ khác nhau. Trong `AcknowledgeMode.AUTO`, Spring AMQP ack sau khi listener thành công; khi listener lỗi, nack/requeue/dead-letter phụ thuộc chính sách container và broker. `AUTO` không phải broker auto-ack ngay lúc giao message.
+The two listeners connect to two separate RabbitMQ namespaces. Under `AcknowledgeMode.AUTO`, Spring AMQP ACKs after the listener succeeds; when the listener fails, nack/requeue/dead-letter behavior depends on container and broker policy. `AUTO` is not broker auto-ack upon delivery.
 
-### 7.2. Nếu thật sự dùng routing factory cho listener
+### 7.2. If You Actually Use a Routing Factory for Listeners
 
-Spring AMQP cũng hỗ trợ `RoutingConnectionFactory` trên listener container. Khi đó key được tạo từ **danh sách tên queue** (kể cả dấu ngoặc vuông), ví dụ:
+Spring AMQP also supports `RoutingConnectionFactory` on listener containers. In that case, the lookup key is built from the **list of queue names** (including square brackets), for example:
 
 ```text
 setQueueNames("orders.in")       -> "[orders.in]"
@@ -443,20 +443,20 @@ lookupKeyQualifier = "east"      -> "east[orders.in]"
 lookupKeyQualifier = "west"      -> "west[orders.in]"
 ```
 
-`AbstractMessageListenerContainer.setLookupKeyQualifier(...)` thêm tiền tố để phân biệt hai container nghe **queue trùng tên ở hai broker**. Muốn dùng dạng này, phải đăng ký target keys `east[orders.in]` và `west[orders.in]` (khác key `east`/`west` của producer), sau đó cấu hình qualifier trên container tương ứng.
+`AbstractMessageListenerContainer.setLookupKeyQualifier(...)` prepends a prefix to distinguish two containers listening to **same-named queues on two brokers**. To use this mode, register target keys `east[orders.in]` and `west[orders.in]` (different from the producer's `east`/`west` keys), then configure the qualifier on the corresponding container.
 
-Ở bài thực hành, dùng **target trực tiếp tại container factory** như mục 7.1 để tránh nhầm key và dễ quan sát. Không giả định key ThreadLocal được bind từ HTTP request sẽ điều khiển container listener chạy trong thread độc lập.
+In this lab, we use **direct targets on container factories** as in Section 7.1 to avoid key confusion and improve observability. Never assume a ThreadLocal key bound during an HTTP request will control a listener container running on its own independent thread.
 
-## 8. `RabbitAdmin`: khai báo topology đúng broker
+## 8. `RabbitAdmin`: Declaring Topology on the Right Broker
 
-Routing đúng khi publish chưa đủ nếu exchange/queue/binding lại được declare sai broker. Khi có nhiều `RabbitAdmin` trong một Spring context, mặc định mỗi admin có thể xử lý các bean `Declarable` mà nó nhìn thấy.
+Correct publish routing is not enough if exchanges/queues/bindings are declared on the wrong broker. When multiple `RabbitAdmin` beans exist in one Spring context, by default each admin can process every `Declarable` bean it sees.
 
-Đối với ứng dụng đa broker, dùng:
+For multi-broker applications, use:
 
-- `RabbitAdmin.setExplicitDeclarationsOnly(true)`: admin chỉ declare các resource được gán rõ ràng.
-- `Queue`/`Exchange`/`Binding.setAdminsThatShouldDeclare(admin)`: ràng buộc tài nguyên với admin được phép.
+- `RabbitAdmin.setExplicitDeclarationsOnly(true)`: the admin only declares resources explicitly assigned to it.
+- `Queue`/`Exchange`/`Binding.setAdminsThatShouldDeclare(admin)`: binds resources to permitted admins.
 
-### 8.1. Hai admin và hai queue cùng tên
+### 8.1. Two Admins and Two Same-Named Queues
 
 ```java
 package example.multibroker;
@@ -504,151 +504,151 @@ public class MultiBrokerAdminConfig {
 }
 ```
 
-Mỗi admin sử dụng **target connection factory trực tiếp**, không dùng context routing. Khi cần direct/topic exchange, hãy gán declaring admin **cho cả exchange, queue và binding**. Một binding declare trên broker sai sẽ không được sửa bằng cách route `RabbitTemplate` cho đúng.
+Each admin uses a **direct target connection factory**, not context routing. When using direct/topic exchanges, assign the declaring admin **to the exchange, queue, and binding alike**. A binding declared on the wrong broker will not be fixed by routing `RabbitTemplate` properly.
 
-`@RabbitListener(queues = "orders.in")` giả định queue đã tồn tại; ví dụ trên cung cấp bean `Queue` và `RabbitAdmin` để auto-declare theo kết nối. Các tiện ích **multi-broker support** của Spring AMQP 2.3+ còn hỗ trợ khai báo qua `queuesToDeclare`/`bindings` trong cấu hình multi-rabbit tương ứng. Cơ chế đó khác `queues` chỉ tham chiếu tên queue có sẵn; không nên dùng hai hình thức như thể chúng tự động tương đương.
+`@RabbitListener(queues = "orders.in")` assumes the queue already exists; the example above provides `Queue` beans and `RabbitAdmin` beans to auto-declare per connection. Spring AMQP 2.3+ **multi-broker support** utilities also support declarations via `queuesToDeclare`/`bindings` under the corresponding multi-rabbit setup. That mechanism differs from `queues`, which merely references an existing queue name; do not treat the two forms as automatically equivalent.
 
-## 9. Ngữ cảnh routing và giao dịch: các ranh giới phải rõ
+## 9. Routing Context and Transactions: Keep Boundaries Clear
 
-### 9.1. Lookup key được áp dụng khi lấy connection/channel
+### 9.1. Lookup Keys Apply When Acquiring a Connection/Channel
 
-Routing thường quyết định đích khi framework yêu cầu connection/channel. Nếu transaction đang có tài nguyên RabbitMQ gắn với thread, việc đổi key ngay giữa transaction **không bảo đảm** lệnh tiếp theo sẽ lấy connection mới trên broker khác.
+Routing typically resolves the target when the framework requests a connection/channel. If a transaction already holds a RabbitMQ resource bound to the thread, changing the key mid-transaction **does not guarantee** the next command opens a new connection on a different broker.
 
 ```java
-// Hai thao tác bên dưới là hai lệnh publish riêng biệt,
-// KHÔNG phải một transaction atomic trên hai broker:
+// The two operations below are two separate publishes,
+// NOT an atomic transaction across two brokers:
 context.run("east", () ->
         template.convertAndSend("", "orders.in", "EVENT-E"));
 context.run("west", () ->
         template.convertAndSend("", "orders.in", "EVENT-W"));
 ```
 
-Không dùng `@Transactional` hoặc `channelTransacted=true` rồi kỳ vọng rollback trên east sẽ rollback cả west. Nếu phải phát sự kiện đến nhiều broker đáng tin cậy, hãy dùng một **durable outbox**/workflow có trạng thái, lưu target key cùng event ID, publish mỗi đích với confirm và xử lý duplicate ở consumer.
+Do not use `@Transactional` or `channelTransacted=true` expecting a rollback on east to roll back west. If an event must reliably reach multiple brokers, use a **durable outbox**/stateful workflow storing the target key alongside the event ID, publish to each destination with confirms, and handle duplicates on the consumer side.
 
-### 9.2. Không biến routing thành failover ngẫu nhiên
+### 9.2. Do Not Turn Routing into Ad-Hoc Failover
 
-Nếu east down, `SimpleRoutingConnectionFactory` sẽ **không tự ý chuyển key east sang west**. Việc đổi đích khi lỗi có thể phá vỡ ranh giới tenant, ordering và nguồn dữ liệu. Chỉ failover xuyên broker nếu hệ thống có replication/đồng bộ dữ liệu và quy tắc chuyển vùng đã được thiết kế. Với failover giữa node cùng cluster, cấu hình địa chỉ node trên target CachingConnectionFactory thích hợp hơn.
+If east goes down, `SimpleRoutingConnectionFactory` will **not automatically redirect the `east` key to `west`**. Switching destinations on failure can violate tenant isolation, ordering, and source-of-truth boundaries. Only fail over across brokers if the system has pre-designed replication/data synchronization and cutover rules. For failover between nodes in the same cluster, configuring multiple node addresses on the target `CachingConnectionFactory` is the proper approach.
 
-### 9.3. Validate broker key ở đầu vào đáng tin cậy
+### 9.3. Validate Broker Keys at Trusted Boundaries
 
-Không dùng chuỗi hostname, vhost, username hoặc key tự do do người gửi cung cấp. Thay vào đó, xác thực tenant rồi tra cứu một ánh xạ **tenant → brokerKey** do ứng dụng quản lý; chỉ key trong allowlist mới được dùng. Giữ password trong secret manager và không in ra log/header.
+Never accept raw hostnames, vhosts, usernames, or arbitrary keys supplied by external callers. Instead, authenticate the tenant and look up an application-managed **tenant → brokerKey** mapping; only allowlisted keys may be used. Keep passwords in a secret manager and never print them in logs or headers.
 
-## 10. Publisher confirms, retry và độ tin cậy trên từng broker
+## 10. Publisher Confirms, Retries, and Reliability per Broker
 
-`RabbitTemplate.convertAndSend(...)` không có nghĩa consumer đã hoàn tất nghiệp vụ. Khi mạng hỏng vào thời điểm publish, broker có thể **đã nhận** message dù producer chưa thấy confirm, hoặc message chưa đến broker. Retry thiếu idempotency có thể tạo duplicate.
+`RabbitTemplate.convertAndSend(...)` returning does not mean the consumer completed business processing. When the network fails during publishing, the broker might **have already received** the message even if the producer never saw the confirm, or the message might never have reached the broker. Retrying without idempotency can create duplicates.
 
-Với mỗi broker cần:
+For each broker, establish:
 
-1. **Correlated publisher confirms**: theo dõi broker xác nhận publish; **publisher returns + mandatory** để quan sát trường hợp unroutable.
-2. **Retry có giới hạn/backoff**: giữ nguyên `eventId` và **targetBrokerKey** khi gửi lại; không tự chuyển đích do timeout.
-3. **Transactional Outbox** nếu sự kiện phát sinh từ DB transaction: lưu payload, event ID và broker key trong một transaction DB; publisher đọc outbox và phát qua routing factory.
-4. **Idempotent consumer**: nếu broker đã nhận message trước khi publisher mất confirm, lần gửi lại có thể tạo bản sao; dùng unique event ID/dấu vết xử lý, transaction và ack sau thành công.
-5. **DLX/DLQ và quan sát theo broker**: cấu hình riêng queue, retry, DLQ, permissions, queue depth, messages unacked, publisher confirm timeout và tốc độ redelivery.
+1. **Correlated publisher confirms**: track broker publish acknowledgments; **publisher returns + mandatory** to detect unroutable messages.
+2. **Bounded retries with backoff**: preserve the same `eventId` and **targetBrokerKey** when retrying; never switch destinations because of a timeout.
+3. **Transactional Outbox** when events originate from DB transactions: save payload, event ID, and broker key in one DB transaction; the publisher reads the outbox and sends via the routing factory.
+4. **Idempotent consumer**: if the broker received the message before the producer lost the confirm, retries produce duplicates; use unique event IDs/processing records, transactions, and ACKs after success.
+5. **Per-broker DLX/DLQ and observability**: configure separate queues, retries, DLQs, permissions, queue depth, unacked counts, publisher confirm timeouts, and redelivery rates.
 
-Routing factory không tự mang exchange/queue/binding qua broker khác. Cùng tên routing key ở east và west có thể đến hai topology khác nhau; vì vậy cần kiểm chứng cấu hình từng target.
+A routing factory does not carry exchanges/queues/bindings over to another broker. The same routing key on east and west can hit two different topologies, so validate every target's configuration.
 
-## 11. Thực hành và kiểm thử
+## 11. Practice and Testing
 
-Chuẩn bị hai RabbitMQ instance/vhost trong môi trường thử nghiệm, cấu hình quyền cho user và tạo topology theo mục 8. Dùng Management UI riêng của từng broker để kiểm tra.
+Set up two RabbitMQ instances/vhosts in a test environment, configure user permissions, and create the topology from Section 8. Use each broker's own Management UI to inspect state.
 
-### 11.1. Đúng đích khi publish
+### 11.1. Routing to the Right Target on Publish
 
 ```java
 publisher.publish("east", "EVENT-E-1");
 publisher.publish("west", "EVENT-W-1");
 ```
 
-Kỳ vọng:
+Expected result:
 
-| Broker | Queue | Listener nhận |
+| Broker | Queue | Receiving listener |
 | --- | --- | --- |
-| east | `orders.in` | `onEast` nhận `EVENT-E-1`. |
-| west | `orders.in` | `onWest` nhận `EVENT-W-1`. |
+| east | `orders.in` | `onEast` receives `EVENT-E-1`. |
+| west | `orders.in` | `onWest` receives `EVENT-W-1`. |
 
-Chỉ thấy log “sent” chưa đủ. Quan sát connections, vhost, queue, số consumer, publisher confirm và delivery trên cả hai Management UI.
+Seeing "sent" in logs is not enough. Inspect connections, vhosts, queues, consumer counts, publisher confirms, and deliveries in both Management UIs.
 
-### 11.2. Key sai/thiếu phải thất bại
+### 11.2. Invalid/Missing Keys Must Fail
 
 ```java
 publisher.publish("north", "INVALID-KEY");
 
-// Nếu không có context, và routing factory không có default:
+// Without context, and with no default on the routing factory:
 routedRabbitTemplate.convertAndSend("", "orders.in", "NO-CONTEXT");
 ```
 
-Lệnh đầu bị `OrderPublisher` từ chối bởi allowlist. Lệnh thứ hai không có lookup key/target nên phải báo lỗi; quan sát không broker nào nhận message.
+The first call is rejected by `OrderPublisher`'s allowlist. The second lacks a lookup key/target and must throw an error; verify neither broker receives a message.
 
-### 11.3. Exception không để sót context
+### 11.3. Exceptions Must Not Leak Context
 
 ```java
 try {
     context.run("east", () -> {
-        throw new IllegalStateException("Lỗi giả lập");
+        throw new IllegalStateException("Simulated error");
     });
 } catch (IllegalStateException expected) {
-    // Wrapper đã unbind trong finally.
+    // Wrapper already unbound in finally.
 }
 
 publisher.publish("west", "EVENT-W-AFTER-ERROR");
 ```
 
-`EVENT-W-AFTER-ERROR` phải tới west. Kiểm thử này quan trọng nếu ứng dụng chạy trên executor/thread pool.
+`EVENT-W-AFTER-ERROR` must arrive at west. This test is critical when the application runs on executors/thread pools.
 
-### 11.4. Broker east tạm thời mất kết nối
+### 11.4. Broker East Temporarily Disconnected
 
-1. Dừng broker east trong môi trường thử nghiệm.
-2. Gửi sự kiện tới east; ghi lại exception/confirm timeout hoặc trạng thái không rõ kết quả.
-3. Gửi sự kiện khác tới west; west vẫn hoạt động nếu connection của nó khỏe.
-4. Khôi phục east, quan sát listener và admin khai báo lại topology theo cấu hình.
-5. Retry sự kiện east qua cơ chế bền vững và xác minh duplicate được xử lý idempotent.
+1. Stop broker east in the test environment.
+2. Send an event to east; record the exception/confirm timeout or uncertain outcome state.
+3. Send another event to west; west continues working if its connection is healthy.
+4. Restore east, and observe the listener and admin re-declaring topology as configured.
+5. Retry the east event via durable persistence and verify duplicates are handled idempotently.
 
-Đừng kết luận rằng reconnect tự động gửi lại toàn bộ message publish đã thất bại. Routing connection factory chỉ chọn factory, không làm **buffer/replay** message.
+Do not conclude that reconnecting automatically resends all failed publishes. A routing connection factory only picks a factory—it does not **buffer or replay** messages.
 
-### 11.5. Queue cùng tên trên hai broker
+### 11.5. Same-Named Queue on Both Brokers
 
-Kiểm tra cả hai broker có `orders.in` riêng, cùng tên nhưng không chia sẻ message. Xóa queue thử nghiệm ở west rồi quan sát `westAdmin` khai báo lại khi connection khởi tạo/phục hồi (nếu cấu hình, quyền và auto-declare cho phép); `eastAdmin` không được khai báo tài nguyên west. Nếu xảy ra `PRECONDITION_FAILED` do queue arguments khác, phải sửa cấu hình/migration chứ không tăng số lần reconnect.
+Verify both brokers have their own `orders.in` with the same name but no shared messages. Delete the test queue on west and observe `westAdmin` re-declaring it when the connection initializes/recovers (if config, permissions, and auto-declare allow); `eastAdmin` must never declare resources on west. If `PRECONDITION_FAILED` occurs due to differing queue arguments, fix the config/migration rather than increasing reconnect attempts.
 
-## 12. Lỗi thường gặp và hướng xử lý
+## 12. Common Pitfalls and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Message gửi nhầm broker sau request khác. | Không unbind ThreadLocal, thread pool tái sử dụng key cũ. | Dùng `ConnectionFactoryContextWrapper` hoặc `finally`. |
-| `IllegalStateException`: không tìm thấy target. | Key không được bind, đánh máy sai hoặc map không có entry. | Validate allowlist, kiểm tra `lenientFallback`/default và binding. |
-| Listener dùng routing factory nhưng không tìm ra target. | Container lookup key có dạng `[queue]`/qualifier, khác key producer. | Dùng target trực tiếp hoặc khai báo key tương ứng. |
-| Cả hai `RabbitAdmin` đều tạo mọi queue. | Không đặt `explicitDeclarationsOnly`/declaring admins. | Cấu hình admin scoped cho từng tài nguyên. |
-| Ứng dụng fail lúc khởi tạo routing factory. | Target không nhất quán publisher confirms/returns. | Đồng bộ cấu hình hoặc xử lý có chủ đích bằng API phù hợp. |
-| `@Async` publish không có brokerKey. | ThreadLocal không được truyền sang thread mới. | Truyền brokerKey như tham số, bind trong worker thread. |
-| east down nhưng dữ liệu chuyển sang west. | Có fallback không kiểm soát. | Fail-closed, lưu target trong outbox. |
-| Consumer không thấy message dù producer nhận confirm. | Routing key/binding sai hoặc confirm không phản ánh xử lý nghiệp vụ. | Theo dõi returns, queue depth, consumer ack và DLQ. |
-| Đăng ký hai listener cùng tên queue nhưng một broker không có consumer. | `containerFactory` trỏ nhầm target. | Dùng `@Qualifier`/tên factory rõ ràng; kiểm tra Management UI. |
-| `queues` của `@RabbitListener` không tự khai báo queue. | Dùng tên queue mà chưa tạo topology hợp lệ. | Tạo `Queue`/`RabbitAdmin` hoặc dùng hỗ trợ multi-rabbit auto-declaration đúng kiểu. |
+| Message sent to wrong broker after another request. | Missing ThreadLocal unbind; thread pool reuses old key. | Use `ConnectionFactoryContextWrapper` or `finally`. |
+| `IllegalStateException`: target not found. | Unbound key, typo, or missing map entry. | Validate allowlist, check `lenientFallback`/default and bindings. |
+| Listener uses routing factory but cannot find target. | Container lookup key has `[queue]`/qualifier format, differing from producer key. | Use direct target or register matching key. |
+| Both `RabbitAdmin` beans create every queue. | Missing `explicitDeclarationsOnly`/declaring admins. | Configure scoped admins for each resource. |
+| App fails initializing routing factory. | Targets have inconsistent publisher confirms/returns. | Align config or handle intentionally via appropriate API. |
+| `@Async` publish lacks brokerKey. | ThreadLocal does not propagate to new thread. | Pass brokerKey as a parameter and bind inside worker thread. |
+| East down, data goes to west. | Uncontrolled fallback configured. | Fail-closed; store target in outbox. |
+| Consumer sees no message despite producer confirm. | Wrong routing key/binding, or confirm does not reflect consumer handling. | Track returns, queue depth, consumer ACKs, and DLQs. |
+| Two listeners registered for same queue name, one broker has zero consumers. | `containerFactory` points to wrong target. | Use explicit `@Qualifier`/factory names; verify in Management UI. |
+| `@RabbitListener`'s `queues` does not auto-declare queue. | Queue name referenced without valid topology creation. | Create `Queue`/`RabbitAdmin` beans or use multi-rabbit auto-declaration properly. |
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `AbstractRoutingConnectionFactory` khác `DirectExchange` ở tầng nào?
-2. Trong `SimpleResourceHolder.bind(routing, "east")`, vì sao tham số đầu là **routing factory**?
-3. Khi `lenientFallback=false`, key `north` không khớp sẽ ra sao? Key `null` có thể fallback khi nào?
-4. Tại sao một `@RabbitListener` không thể đọc payload của message để quyết định **trước đó** nó phải mở connection tới broker nào?
-5. Hai listener tiêu thụ queue tên `orders.in` ở hai broker cần cấu hình gì khác nhau?
-6. Tại sao phải gán cả exchange/queue/binding cho từng `RabbitAdmin`?
-7. Vì sao context thread ban đầu không tự có trong một `CompletableFuture.runAsync`?
-8. Nếu east không hoạt động, có nên tự đổi key thành west để gửi cho xong không?
-9. Tại sao một transaction RabbitMQ không bảo đảm hai publish trên hai broker cùng commit?
+1. At what layer does `AbstractRoutingConnectionFactory` differ from `DirectExchange`?
+2. In `SimpleResourceHolder.bind(routing, "east")`, why is the first argument **the routing factory**?
+3. With `lenientFallback=false`, what happens on an unmatched key `north`? When can a `null` key fall back?
+4. Why can't a `@RabbitListener` read a message's payload to decide **in advance** which broker to connect to?
+5. What different settings do two listeners consuming a queue named `orders.in` on two brokers require?
+6. Why must exchanges/queues/bindings all be assigned to their respective `RabbitAdmin`?
+7. Why isn't the original thread's context automatically available inside `CompletableFuture.runAsync`?
+8. If east is down, should you automatically switch the key to west just to finish sending?
+9. Why can't a RabbitMQ transaction guarantee two publishes across two brokers commit atomically?
 
-**Gợi ý đáp án:** (1) factory route chọn broker/vhost, exchange route trong broker/vhost; (2) nó là khóa của resource ThreadLocal, `east` là giá trị lookup; (3) key không có target gây lỗi, key null có thể dùng default nếu được cấu hình; (4) consumer phải kết nối và đăng ký trước khi nhận message; (5) target `ConnectionFactory` và `containerFactory` riêng; (6) tránh declare sai broker; (7) ThreadLocal theo thread; (8) chỉ khi có chính sách failover/replication hợp lệ; (9) không có distributed atomic transaction xuyên hai RabbitMQ broker.
+**Suggested answers:** (1) the routing factory picks the broker/vhost, while the exchange routes within a broker/vhost; (2) it serves as the ThreadLocal resource map key, and `east` is the lookup value; (3) an unmatched non-null key throws an error, while a null key can use the default if configured; (4) the consumer must connect and register before receiving messages; (5) separate target `ConnectionFactory` and `containerFactory`; (6) to prevent declaring on the wrong broker; (7) ThreadLocal is per-thread; (8) only when a valid failover/replication policy exists; (9) there is no distributed atomic transaction spanning two RabbitMQ brokers.
 
-## 14. Tổng kết
+## 14. Summary
 
-`AbstractRoutingConnectionFactory` giúp Spring AMQP chọn kết nối theo **lookup key** mà ứng dụng định nghĩa. `SimpleRoutingConnectionFactory` lấy key từ `SimpleResourceHolder`; `ConnectionFactoryContextWrapper` giúp bind/unbind an toàn, còn SpEL selector trong `RabbitTemplate` cho phép route theo message hoặc queue. Với consumer, thường nên gắn `@RabbitListener` vào **container factory của từng broker**; nếu dùng routing factory tại container phải khai báo key/qualifier đúng format. `RabbitAdmin` cần được giới hạn phạm vi khai báo theo broker.
+`AbstractRoutingConnectionFactory` enables Spring AMQP to select connections by an application-defined **lookup key**. `SimpleRoutingConnectionFactory` reads keys from `SimpleResourceHolder`; `ConnectionFactoryContextWrapper` handles safe bind/unbind scoping, while `RabbitTemplate` SpEL selectors enable routing by message or queue. For consumers, you should generally attach `@RabbitListener` to **each broker's container factory**; if using a routing factory on containers, register keys/qualifiers in the exact expected format. `RabbitAdmin` must have its declaration scope restricted per broker.
 
-Routing connection factory chỉ giải quyết **chọn đích kết nối**. Một hệ thống xử lý bất đồng bộ đáng tin cậy vẫn cần validate broker key, fail-closed, publisher confirms/returns, retry/outbox đúng target, consumer idempotent và quan sát từng RabbitMQ broker/vhost.
+A routing connection factory only solves **connection target selection**. A reliable asynchronous system still requires validating broker keys, failing closed, publisher confirms/returns, target-scoped retries/outbox, idempotent consumers, and observability per RabbitMQ broker/vhost.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Connection and Resource Management: Routing Connection Factory](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): lookup key, `SimpleRoutingConnectionFactory`, `SimpleResourceHolder`, SpEL selector và listener container.
-- [Spring AMQP — Multiple Broker (or Cluster) Support](https://docs.spring.io/spring-amqp/reference/amqp/multi-rabbit.html): nhiều broker, `ConnectionFactoryContextWrapper` và cấu hình listener/admin.
+- [Spring AMQP — Connection and Resource Management: Routing Connection Factory](https://docs.spring.io/spring-amqp/reference/amqp/connections.html): lookup keys, `SimpleRoutingConnectionFactory`, `SimpleResourceHolder`, SpEL selectors, and listener containers.
+- [Spring AMQP — Multiple Broker (or Cluster) Support](https://docs.spring.io/spring-amqp/reference/amqp/multi-rabbit.html): multiple brokers, `ConnectionFactoryContextWrapper`, and listener/admin configuration.
 - [Spring AMQP — Configuring the Broker: Conditional Declaration](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): `RabbitAdmin`, `explicitDeclarationsOnly`, `setAdminsThatShouldDeclare`.
-- [Spring AMQP — `AbstractRoutingConnectionFactory` Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/AbstractRoutingConnectionFactory.html): target map, default, fallback và consistency checks.
+- [Spring AMQP — `AbstractRoutingConnectionFactory` Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/AbstractRoutingConnectionFactory.html): target maps, defaults, fallback, and consistency checks.
 - [Spring AMQP — `SimpleResourceHolder` Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/SimpleResourceHolder.html): `bind`, `unbind`, `push`, `pop`.
-- [Spring AMQP — `ConnectionFactoryContextWrapper` Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/ConnectionFactoryContextWrapper.html): `run`/`call` theo scope.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirm, return, consumer ack và giới hạn về bảo đảm giao nhận.
+- [Spring AMQP — `ConnectionFactoryContextWrapper` Javadoc](https://docs.spring.io/spring-amqp/docs/3.2.x/api/org/springframework/amqp/rabbit/connection/ConnectionFactoryContextWrapper.html): scoped `run`/`call`.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): confirms, returns, consumer acks, and delivery guarantee boundaries.

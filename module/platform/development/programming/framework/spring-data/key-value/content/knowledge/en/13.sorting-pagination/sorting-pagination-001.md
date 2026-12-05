@@ -1,12 +1,12 @@
-# Xây dựng Sort theo một hoặc nhiều thuộc tính
+# Building Sort by One or Multiple Properties
 
-Spring Data KeyValue cho phép mô tả thứ tự kết quả bằng `Sort`. Một `Sort` có thể sắp xếp theo một thuộc tính hoặc kết hợp nhiều `Order` theo thứ tự ưu tiên. Với Map adapter và query engine mặc định, các giá trị thuộc tính được đọc từ đối tượng miền để so sánh trong bộ nhớ. Khi dùng `KeyValueTemplate`, gắn `Sort` vào `KeyValueQuery`; khi dùng repository hỗ trợ paging và sorting, truyền `Sort` trực tiếp vào phương thức đọc tương ứng.
+Spring Data KeyValue allows describing result ordering using `Sort`. A `Sort` can sort by a single property or combine multiple `Order` instances in priority order. With the Map adapter and the default query engine, property values are read from domain objects for in-memory comparison. When using `KeyValueTemplate`, attach `Sort` to `KeyValueQuery`; when using a repository that supports paging and sorting, pass `Sort` directly to the corresponding read method.
 
-Sắp xếp theo nhiều thuộc tính thường được hiểu theo thứ tự từ trái sang phải: thuộc tính đầu tiên quyết định thứ tự chính; thuộc tính tiếp theo chỉ phân định khi giá trị trước đó bằng nhau. Vì vậy, cần chọn thứ tự thuộc tính theo yêu cầu nghiệp vụ và thêm một thuộc tính phân định ổn định, chẳng hạn ID, nếu cần kết quả nhất quán khi nhiều bản ghi có cùng giá trị sắp xếp.
+Sorting by multiple properties is generally evaluated from left to right: the first property determines the primary order; subsequent properties only break ties when earlier values are equal. Therefore, choose the property order according to business requirements and add a stable tie-breaker property, such as ID, if consistent results are needed when multiple records share the same sort values.
 
-## 1. Chuẩn bị mô hình dữ liệu
+## 1. Preparing the Data Model
 
-Giả sử ứng dụng quản lý danh mục sản phẩm. Mỗi sản phẩm có ID, tên, nhóm, giá và thời điểm tạo. Các thuộc tính này đủ để minh họa sắp xếp tăng dần, giảm dần và kết hợp nhiều tiêu chí.
+Suppose the application manages a product catalog. Each product has an ID, name, category, price, and creation timestamp. These properties are sufficient to demonstrate ascending, descending, and multi-criteria sorting.
 
 ```java
 package com.example.keyvalue.product;
@@ -62,9 +62,9 @@ public class Product {
 }
 ```
 
-`@KeySpace("products")` xác định phạm vi lưu trữ, còn `@Id` đánh dấu ID. Các thuộc tính dùng để sắp xếp là JavaBean properties: `name`, `category`, `price` và `createdAt`. Kiểu dữ liệu nên có quy tắc so sánh rõ ràng; ví dụ `String`, `BigDecimal` và `Instant` đều có thứ tự tự nhiên.
+`@KeySpace("products")` defines the storage scope, while `@Id` marks the ID. The properties used for sorting are JavaBean properties: `name`, `category`, `price`, and `createdAt`. Data types should have clear comparison rules; for example, `String`, `BigDecimal`, and `Instant` all have a natural order.
 
-Repository có thể khai báo như sau:
+The repository can be declared as follows:
 
 ```java
 package com.example.keyvalue.product;
@@ -76,9 +76,9 @@ public interface ProductRepository
 }
 ```
 
-## 2. Sort theo một thuộc tính
+## 2. Sorting by a Single Property
 
-Lớp `Sort` thuộc Spring Data Commons. Có thể tạo thứ tự tăng dần bằng `Sort.by(...)`:
+The `Sort` class belongs to Spring Data Commons. You can create an ascending order with `Sort.by(...)`:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -86,7 +86,7 @@ import org.springframework.data.domain.Sort;
 Sort sortByName = Sort.by("name");
 ```
 
-Nếu không chỉ định hướng, `Sort.by("name")` dùng hướng tăng dần (`ASC`). Có thể viết tường minh để người đọc thấy rõ ý định:
+If no direction is specified, `Sort.by("name")` uses the ascending direction (`ASC`). You can write it explicitly so the intent is clear to readers:
 
 ```java
 Sort ascendingByName =
@@ -96,7 +96,7 @@ Sort descendingByPrice =
         Sort.by(Sort.Direction.DESC, "price");
 ```
 
-Một cách khác là tạo `Order` rồi chuyển thành `Sort`:
+Another way is to create an `Order` and convert it into a `Sort`:
 
 ```java
 Sort sort = Sort.by(Sort.Order.asc("name"));
@@ -104,11 +104,11 @@ Sort sort = Sort.by(Sort.Order.asc("name"));
 Sort reverse = Sort.by(Sort.Order.desc("price"));
 ```
 
-`ASC` đặt giá trị nhỏ trước giá trị lớn theo thứ tự so sánh của kiểu dữ liệu. `DESC` đảo ngược thứ tự đó. Với chuỗi, kết quả phụ thuộc quy tắc so sánh chuỗi mà comparator sử dụng; không nên mặc định thứ tự chữ cái giống nhau trong mọi locale hoặc mọi adapter.
+`ASC` places smaller values before larger values according to the data type's comparison order. `DESC` reverses that order. For strings, the result depends on the string comparison rules used by the comparator; you should not assume alphabetical order is identical across all locales or adapters.
 
-## 3. Kết hợp nhiều thuộc tính
+## 3. Combining Multiple Properties
 
-Khi cần nhiều tiêu chí, tạo một `Sort` từ nhiều `Order`:
+When multiple criteria are needed, create a `Sort` from multiple `Order` instances:
 
 ```java
 Sort sort = Sort.by(
@@ -118,13 +118,13 @@ Sort sort = Sort.by(
 );
 ```
 
-Thứ tự được áp dụng theo nguyên tắc ưu tiên từ trái sang phải:
+Ordering is applied using left-to-right priority:
 
-1. Sắp xếp `category` tăng dần.
-2. Nếu hai sản phẩm có cùng `category`, sắp xếp `price` giảm dần.
-3. Nếu cả `category` và `price` đều bằng nhau, sắp xếp `name` tăng dần.
+1. Sort `category` ascending.
+2. If two products have the same `category`, sort `price` descending.
+3. If both `category` and `price` are equal, sort `name` ascending.
 
-Ví dụ dữ liệu:
+Example data:
 
 | ID | Category | Price | Name |
 |---|---|---:|---|
@@ -134,27 +134,27 @@ Ví dụ dữ liệu:
 | P-04 | Display | 3.900.000 | Monitor |
 | P-05 | Display | 3.200.000 | Stand |
 
-Với `category ASC, price DESC, name ASC`, kết quả sẽ có thứ tự:
+With `category ASC, price DESC, name ASC`, the result will have the following order:
 
-| Thứ tự | ID | Lý do |
+| Order | ID | Reason |
 |---:|---|---|
-| 1 | P-03 | Accessory đứng trước Display; giá 450.000; Adapter đứng trước Mouse |
-| 2 | P-02 | Cùng category và giá với P-03, tên Mouse đứng sau Adapter |
-| 3 | P-01 | Cùng category nhưng giá thấp hơn |
-| 4 | P-04 | Display; giá 3.900.000 đứng trước 3.200.000 |
-| 5 | P-05 | Cùng category nhưng giá thấp hơn |
+| 1 | P-03 | Accessory comes before Display; price 450.000; Adapter comes before Mouse |
+| 2 | P-02 | Same category and price as P-03, name Mouse comes after Adapter |
+| 3 | P-01 | Same category but lower price |
+| 4 | P-04 | Display; price 3.900.000 comes before 3.200.000 |
+| 5 | P-05 | Same category but lower price |
 
-Có thể dùng nhiều thuộc tính cùng hướng:
+You can specify multiple properties with the same direction:
 
 ```java
 Sort sort = Sort.by("category", "name");
 ```
 
-Trong dạng này, cả hai thuộc tính mặc định tăng dần. Khi hướng sắp xếp khác nhau, hoặc cần thể hiện rõ thứ tự ưu tiên, nên dùng `Sort.Order` cho từng thuộc tính.
+In this form, both properties default to ascending. When sort directions differ, or when you want to clearly express priority order, use `Sort.Order` for each property.
 
-## 4. Dùng Sort với KeyValueTemplate
+## 4. Using Sort with KeyValueTemplate
 
-`KeyValueTemplate` nhận `KeyValueQuery`, trong đó có thể đặt điều kiện lọc và thứ tự sắp xếp. Ví dụ, chỉ lấy sản phẩm thuộc nhóm Accessory rồi sắp xếp theo giá và tên:
+`KeyValueTemplate` accepts a `KeyValueQuery`, in which you can specify filter criteria and sort order. For example, retrieve only products in the Accessory category, then sort by price and name:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -183,20 +183,20 @@ public class ProductCatalog {
 }
 ```
 
-Điều kiện query và sort path là hai phần độc lập: biểu thức lọc quyết định bản ghi nào được giữ lại; `Sort` quyết định thứ tự các bản ghi phù hợp.
+The query criteria and sort path are two independent parts: the filter expression determines which records are kept; `Sort` determines the order of the matching records.
 
-Nếu chỉ cần sắp xếp toàn bộ sản phẩm mà không có điều kiện lọc, `KeyValueOperations` cung cấp `findAll(Sort, Class<T>)`:
+If you only need to sort all products without filter criteria, `KeyValueOperations` provides `findAll(Sort, Class<T>)`:
 
 ```java
 Sort sort = Sort.by(Sort.Order.desc("price"), Sort.Order.asc("id"));
 Iterable<Product> result = template.findAll(sort, Product.class);
 ```
 
-Không cần tạo một điều kiện giả chỉ để chứa Sort.
+There is no need to create a dummy condition just to hold a Sort.
 
-## 5. Dùng Sort qua repository
+## 5. Using Sort via Repository
 
-Repository Spring Data hỗ trợ sorting có thể nhận một đối tượng `Sort` trực tiếp:
+Spring Data repositories that support sorting can accept a `Sort` object directly:
 
 ```java
 Iterable<Product> productsByPrice =
@@ -205,7 +205,7 @@ Iterable<Product> productsByPrice =
         );
 ```
 
-Sắp xếp theo nhiều tiêu chí cũng dùng cùng cách:
+Sorting by multiple criteria uses the same approach:
 
 ```java
 Sort sort = Sort.by(
@@ -217,13 +217,13 @@ Sort sort = Sort.by(
 Iterable<Product> result = productRepository.findAll(sort);
 ```
 
-`KeyValueRepository` trong cấu hình Spring Data KeyValue cung cấp các thao tác repository tương ứng với paging và sorting. Nếu ứng dụng tự định nghĩa một repository interface chỉ kế thừa `CrudRepository`, hoặc dùng base repository tùy chỉnh, cần xác nhận interface đó có khai báo phương thức nhận `Sort` hay không.
+`KeyValueRepository` in Spring Data KeyValue configuration provides repository operations corresponding to paging and sorting. If the application defines a custom repository interface extending only `CrudRepository`, or uses a custom base repository, confirm whether that interface declares methods accepting `Sort`.
 
-Không cần tạo một phương thức repository riêng cho từng thứ tự cố định nếu API `findAll(Sort)` đã đáp ứng nhu cầu. Khi có quy tắc nghiệp vụ đặc thù, có thể tạo method hoặc service wrapper để đóng gói một `Sort` đã được định nghĩa sẵn.
+There is no need to create a separate repository method for each fixed order if the `findAll(Sort)` API already meets the requirement. When there is a specific business rule, you can create a method or service wrapper to encapsulate a predefined `Sort`.
 
-## 6. Sắp xếp theo nested property
+## 6. Sorting by Nested Properties
 
-Một thuộc tính sắp xếp có thể là đường dẫn lồng nhau nếu query engine và property accessor đang dùng hỗ trợ. Giả sử `Product` có object `manufacturer` với thuộc tính `name`:
+A sort property can be a nested path if the query engine and property accessor in use support it. Suppose `Product` has a `manufacturer` object with a `name` property:
 
 ```text
 Product
@@ -233,7 +233,7 @@ Product
     └── name
 ```
 
-Có thể mô tả đường dẫn bằng dấu chấm:
+You can describe the path using dot notation:
 
 ```java
 Sort sort = Sort.by(
@@ -242,15 +242,15 @@ Sort sort = Sort.by(
 );
 ```
 
-`manufacturer.name` là tiêu chí chính; `name` của sản phẩm là tiêu chí phụ. Đường dẫn phải khớp JavaBean property thực tế. Root object cần có `getManufacturer()` và kiểu `Manufacturer` cần có `getName()`.
+`manufacturer.name` is the primary criterion; the product's `name` is the secondary criterion. The path must match the actual JavaBean properties. The root object needs `getManufacturer()` and the `Manufacturer` type needs `getName()`.
 
-Nếu object trung gian `manufacturer` có thể `null`, comparator có thể không đọc được đường dẫn khi sắp xếp. Hãy quyết định cách mô hình xử lý dữ liệu thiếu, kiểm thử với object null và kiểm tra khả năng xử lý null của comparator. Đường dẫn sai như `manufacturer.companyName` không tự trở nên hợp lệ chỉ vì một số sản phẩm có `manufacturer == null`.
+If the intermediate `manufacturer` object can be `null`, the comparator may fail to read the path when sorting. Decide how the model handles missing data, test with null objects, and verify the comparator's null-handling capability. An invalid path like `manufacturer.companyName` does not automatically become valid just because some products have `manufacturer == null`.
 
-## 7. Thêm tiêu chí phụ để có thứ tự ổn định
+## 7. Adding a Secondary Criterion for Stable Ordering
 
-Nếu chỉ sắp xếp theo `category`, nhiều sản phẩm có cùng category sẽ có giá trị sort bằng nhau. Thứ tự tương đối của các sản phẩm đó có thể phụ thuộc thứ tự đầu vào hoặc cách adapter duyệt dữ liệu.
+If you only sort by `category`, multiple products in the same category will have equal sort values. The relative order of those products may depend on insertion order or how the adapter iterates over the data.
 
-Với Map adapter, không nên dựa vào thứ tự iteration của Map làm thứ tự kết quả nghiệp vụ. Nếu người dùng cần thứ tự ổn định giữa các lần truy vấn, hãy thêm một tiêu chí phụ có tính duy nhất, thường là ID:
+With the Map adapter, you should not rely on Map iteration order as the business result order. If users need a stable order across queries, add a unique secondary criterion, usually the ID:
 
 ```java
 Sort stableSort = Sort.by(
@@ -260,13 +260,13 @@ Sort stableSort = Sort.by(
 );
 ```
 
-ID trở thành tie-breaker cuối cùng. Nếu `category` và `name` bằng nhau, ID quyết định thứ tự. Cách này đặc biệt hữu ích khi phân trang: cùng một thứ tự xác định giúp giảm tình trạng một bản ghi thay đổi vị trí giữa các lần lấy trang khi dữ liệu không đổi.
+The ID becomes the final tie-breaker. If `category` and `name` are equal, the ID determines the order. This is especially useful for pagination: having a deterministic order reduces the chance of a record changing position between page fetches when data is unchanged.
 
-Tie-breaker không thay thế cơ chế đồng bộ dữ liệu. Nếu một sản phẩm được cập nhật hoặc thêm mới giữa hai request phân trang, kết quả các trang vẫn có thể thay đổi. Với yêu cầu snapshot nhất quán, cần cơ chế transaction hoặc snapshot mà adapter thực tế hỗ trợ.
+A tie-breaker does not replace data synchronization mechanisms. If a product is updated or added between two pagination requests, page results can still change. For consistent snapshot requirements, a transaction or snapshot mechanism supported by the actual adapter is required.
 
-## 8. Sắp xếp không phân biệt chữ hoa và chữ thường
+## 8. Case-Insensitive Sorting
 
-Với thuộc tính chuỗi, `Sort.Order` có phương thức `ignoreCase()`:
+For string properties, `Sort.Order` provides the `ignoreCase()` method:
 
 ```java
 Sort sort = Sort.by(
@@ -275,13 +275,13 @@ Sort sort = Sort.by(
 );
 ```
 
-`ignoreCase()` yêu cầu so sánh chuỗi không phân biệt chữ hoa và chữ thường. Chỉ sử dụng với property kiểu chuỗi. Nếu adapter hoặc comparator không hỗ trợ tùy chọn này, cần kiểm tra hành vi thực tế; không nên giả định mọi hệ thống lưu trữ đều áp dụng cùng quy tắc collation.
+`ignoreCase()` requests case-insensitive string comparison. Only use it with string properties. If the adapter or comparator does not support this option, verify actual behavior; do not assume every storage system applies the same collation rules.
 
-Không phân biệt hoa thường cũng không đồng nghĩa chuẩn hóa dấu tiếng Việt hoặc so sánh theo locale. Nếu nghiệp vụ cần thứ tự ngôn ngữ cụ thể, phải chọn comparator/collation phù hợp và kiểm thử với dữ liệu tiếng Việt đại diện.
+Case-insensitive comparison also does not mean Vietnamese diacritic normalization or locale-specific comparison. If business logic requires a specific language order, you must choose an appropriate comparator/collation and test with representative Vietnamese data.
 
-## 9. Xử lý giá trị null trong Order
+## 9. Handling Null Values in Order
 
-Một property dùng để sắp xếp có thể mang giá trị `null`. `Sort.Order` cung cấp các tùy chọn như `nullsFirst()` và `nullsLast()` để diễn đạt mong muốn:
+A property used for sorting may hold a `null` value. `Sort.Order` provides options such as `nullsFirst()` and `nullsLast()` to express the desired behavior:
 
 ```java
 Sort sort = Sort.by(
@@ -290,15 +290,15 @@ Sort sort = Sort.by(
 );
 ```
 
-Trong ví dụ, sản phẩm có `price` null được yêu cầu đứng sau các sản phẩm có giá trị. Tuy nhiên, `NullHandling` là một chỉ dẫn cho tầng thực thi; khả năng tôn trọng chỉ dẫn phụ thuộc query engine và adapter. Cần kiểm thử comparator đang dùng trước khi coi đây là hợp đồng ổn định.
+In the example, products with a null `price` are requested to appear after products with non-null values. However, `NullHandling` is a hint to the execution layer; whether the hint is respected depends on the query engine and adapter. Test the comparator in use before treating this as a strict contract.
 
-Nếu null là trạng thái không hợp lệ của dữ liệu nghiệp vụ, cách tốt hơn có thể là validation để ngăn lưu giá trị null. Nếu null hợp lệ, hãy định nghĩa rõ nó đứng trước hay sau và kiểm tra cả trường hợp nhiều thuộc tính sort.
+If null is an invalid state for business data, a better approach may be validation to prevent storing null values. If null is valid, clearly define whether it comes first or last and test multi-property sorting cases as well.
 
-## 10. Xây dựng Sort từ lựa chọn của người dùng
+## 10. Building Sort from User Selection
 
-API thường nhận tên trường sắp xếp và hướng sắp xếp từ query parameter. Không nên chuyển trực tiếp một chuỗi tùy ý từ request vào `Sort.by(...)`, vì property không hợp lệ có thể làm query thất bại và để lộ quá nhiều chi tiết của mô hình miền.
+APIs often receive sort field names and sort directions from query parameters. You should not pass an arbitrary string from the request directly into `Sort.by(...)`, because an invalid property can cause the query to fail and expose too many details of the domain model.
 
-Thay vào đó, ánh xạ các giá trị API được cho phép sang property path cố định:
+Instead, map allowed API values to fixed property paths:
 
 ```java
 String property = switch (requestedSort) {
@@ -317,13 +317,13 @@ Sort.Direction direction = switch (requestedDirection.toLowerCase()) {
 Sort sort = Sort.by(direction, property).and(Sort.by("id"));
 ```
 
-Trong ví dụ này, `id` là tie-breaker tăng dần. Ứng dụng chỉ cho phép ba trường sort đã định nghĩa; request không thể chọn field nội bộ hoặc đường dẫn tùy ý.
+In this example, `id` is an ascending tie-breaker. The application only allows three defined sort fields; requests cannot pick internal fields or arbitrary paths.
 
-Nếu cho phép nhiều trường sort, hãy xác định rõ thứ tự ưu tiên, số lượng tối đa và hướng hợp lệ cho từng trường. Không nên nhận một chuỗi biểu thức SpEL hoàn chỉnh từ người dùng.
+If multiple sort fields are allowed, clearly define priority order, maximum count, and valid directions for each field. Never accept a complete SpEL expression string from users.
 
-## 11. Kết hợp Sort với phân trang
+## 11. Combining Sort with Pagination
 
-Sort thường được kết hợp với `Pageable` để lấy một phần kết quả theo thứ tự đã chọn. Ví dụ:
+Sort is often combined with `Pageable` to retrieve a portion of results in the selected order. For example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -340,32 +340,32 @@ Pageable pageable = PageRequest.of(0, 20, sort);
 Page<Product> firstPage = productRepository.findAll(pageable);
 ```
 
-`PageRequest.of(0, 20, sort)` yêu cầu trang đầu tiên, tối đa 20 phần tử và thứ tự được mô tả bởi `sort`. Số trang bắt đầu từ 0. API paging cụ thể phụ thuộc repository interface mà ứng dụng đang dùng; với repository không hỗ trợ `Pageable`, có thể áp dụng sort và giới hạn bằng API query/template tương ứng của adapter.
+`PageRequest.of(0, 20, sort)` requests the first page, up to 20 elements, and the order described by `sort`. Page numbers are zero-based. The specific paging API depends on the repository interface used by the application; for repositories that do not support `Pageable`, sorting and limiting can be applied using the adapter's corresponding query/template API.
 
-Với Map adapter, sắp xếp và phân trang thường diễn ra trong bộ nhớ trên tập dữ liệu của keyspace. Việc chỉ lấy 20 kết quả không có nghĩa adapter chỉ cần đọc hoặc sắp xếp 20 entry. Tùy query engine, có thể phải duyệt và sắp xếp tập phù hợp trước khi cắt trang.
+With the Map adapter, sorting and pagination typically happen in memory over the keyspace's dataset. Fetching only 20 results does not mean the adapter only needs to read or sort 20 entries. Depending on the query engine, it may need to scan and sort the entire matching set before slicing the page.
 
-## 12. Chi phí sắp xếp trong Map adapter
+## 12. Sorting Cost in the Map Adapter
 
-Map adapter lưu dữ liệu trong bộ nhớ và không tự tạo index cho mọi thuộc tính. Tra cứu trực tiếp theo ID có thể dùng khóa Map, còn sắp xếp theo `name`, `price` hoặc đường dẫn lồng nhau thường cần đọc các giá trị trên nhiều đối tượng.
+The Map adapter stores data in memory and does not automatically build indexes for every property. Direct lookup by ID can use the Map key, whereas sorting by `name`, `price`, or nested paths typically requires reading values across many objects.
 
-Với `n` đối tượng cần sắp xếp, một thuật toán sort so sánh thông thường có chi phí cỡ `O(n log n)` phép so sánh và cần bộ nhớ phụ tùy implementation. Nếu mỗi phép so sánh phải đi qua nhiều cấp object, chi phí property access cũng tăng theo độ sâu đường dẫn.
+For `n` objects to sort, a standard comparison-based sorting algorithm costs around `O(n log n)` comparisons and requires auxiliary memory depending on the implementation. If each comparison must traverse multiple object levels, property access cost also increases with path depth.
 
-Một số hướng thực hành:
+Some practical guidelines:
 
-- Chỉ sắp xếp tập dữ liệu cần thiết bằng điều kiện lọc phù hợp.
-- Giữ số tiêu chí vừa đủ và chọn kiểu dữ liệu có phép so sánh hiệu quả.
-- Thêm tie-breaker rõ ràng thay vì phụ thuộc thứ tự Map.
-- Tránh getter có tác dụng phụ hoặc thực hiện tính toán tốn kém.
-- Đo hiệu năng với số lượng bản ghi gần với môi trường sử dụng.
-- Chọn adapter có index hoặc khả năng sort phía lưu trữ khi tập dữ liệu lớn.
+- Only sort the necessary dataset using appropriate filter criteria.
+- Keep the number of criteria sufficient and choose data types with efficient comparisons.
+- Add an explicit tie-breaker instead of relying on Map order.
+- Avoid getters with side effects or expensive computations.
+- Measure performance with record counts close to the production environment.
+- Choose an adapter with indexing or storage-side sorting when datasets are large.
 
-Map adapter phù hợp cho thực hành, dữ liệu tạm thời và các tập dữ liệu nhỏ trong bộ nhớ. Không nên xem nó như một database có thể tối ưu tùy ý mọi truy vấn sort.
+The Map adapter is suitable for practice, temporary data, and small in-memory datasets. It should not be treated as a database capable of arbitrarily optimizing every sort query.
 
-## 13. Kiểm thử thứ tự kết quả
+## 13. Testing Result Ordering
 
-Kiểm thử nên xác nhận thứ tự cuối cùng, không chỉ xác nhận query chạy mà không có exception. Dùng dữ liệu có giá trị trùng ở tiêu chí chính để chứng minh các tiêu chí phụ được áp dụng.
+Tests should verify the final order, not just verify that the query runs without throwing an exception. Use data with duplicate values in the primary criterion to prove that secondary criteria are applied.
 
-Ví dụ với repository:
+Example with a repository:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -420,78 +420,78 @@ class ProductSortingTest {
 }
 ```
 
-Hàm `toIds` chuyển kết quả `Iterable<Product>` thành danh sách ID để assertion xác nhận đúng thứ tự. Trong dự án thực tế, chỉ gọi `findAll(sort)` một lần trong mỗi lượt kiểm thử để tránh lặp thao tác đọc và sắp xếp.
+The `toIds` helper converts the `Iterable<Product>` result into a list of IDs so the assertion verifies the exact order. In real projects, call `findAll(sort)` only once per test run to avoid repeating read and sort operations.
 
-Các trường hợp nên kiểm thử thêm:
+Additional cases worth testing:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Một thuộc tính ASC | Giá trị tăng theo thứ tự mong muốn |
-| Một thuộc tính DESC | Thứ tự bị đảo ngược |
-| Nhiều thuộc tính | Tiêu chí sau chỉ phân định khi tiêu chí trước bằng nhau |
-| Tie-breaker ID | Thứ tự ổn định khi các giá trị nghiệp vụ bằng nhau |
-| Nested property | Đường dẫn hợp lệ được đọc đúng |
-| Property null | Hành vi phù hợp null handling của comparator |
-| `ignoreCase()` | Chuỗi được so sánh theo yêu cầu của query engine |
-| Property path không tồn tại | Lỗi được phát hiện và xử lý rõ ràng |
-| Sort kết hợp Pageable | Trang chứa đúng các phần tử theo thứ tự đã chọn |
+| Single property ASC | Values increase in the expected order |
+| Single property DESC | Order is reversed |
+| Multiple properties | Subsequent criteria only break ties when prior criteria are equal |
+| ID tie-breaker | Stable order when business values are equal |
+| Nested property | Valid paths are read correctly |
+| Null property | Behavior matches the comparator's null handling |
+| `ignoreCase()` | Strings are compared according to query engine requirements |
+| Non-existent property path | Errors are detected and handled clearly |
+| Sort combined with Pageable | Page contains the exact elements in the selected order |
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Nhầm thứ tự ưu tiên của nhiều Order
+### Misunderstanding Priority Order of Multiple Orders
 
-`Sort.by(category, price, name)` không có nghĩa ba tiêu chí có trọng số ngang nhau. Thuộc tính đầu tiên là tiêu chí chính; các thuộc tính sau chỉ phân định khi giá trị trước bằng nhau. Hãy đặt đúng thứ tự ưu tiên nghiệp vụ.
+`Sort.by(category, price, name)` does not mean the three criteria have equal weight. The first property is the primary criterion; subsequent properties only break ties when prior values are equal. Set the order according to business priority.
 
-### Quên hướng sắp xếp
+### Forgetting Sort Direction
 
-`Sort.by("price")` mặc định tăng dần. Nếu muốn giá cao đứng trước, dùng `Sort.Order.desc("price")` hoặc `Sort.by("price").descending()`.
+`Sort.by("price")` defaults to ascending. If you want higher prices first, use `Sort.Order.desc("price")` or `Sort.by("price").descending()`.
 
-### Dùng tên không phải JavaBean property
+### Using Non-JavaBean Property Names
 
-`Sort` cần tên thuộc tính mà object accessor có thể đọc, chẳng hạn `createdAt`, không phải tên cột SQL, tên JSON hoặc nhãn giao diện nếu chúng khác với mô hình Java.
+`Sort` requires a property name that the object accessor can read, such as `createdAt`, not SQL column names, JSON field names, or UI labels if they differ from the Java model.
 
-### Không thêm tie-breaker
+### Omitting a Tie-Breaker
 
-Các bản ghi có cùng giá trị sort có thể xuất hiện theo thứ tự đầu vào hoặc thứ tự duyệt của adapter. Thêm ID hoặc một thuộc tính duy nhất ở cuối danh sách `Order` khi cần kết quả ổn định.
+Records with the same sort values may appear in insertion order or the adapter's iteration order. Add an ID or a unique property at the end of the `Order` list when stable results are required.
 
-### Giả định null handling giống nhau trên mọi adapter
+### Assuming Identical Null Handling Across All Adapters
 
-`nullsFirst()` và `nullsLast()` diễn đạt mong muốn, nhưng query engine hoặc adapter có thể không hỗ trợ giống nhau. Kiểm thử với dữ liệu null thực tế.
+`nullsFirst()` and `nullsLast()` express intent, but the query engine or adapter may not support them identically. Test with actual null data.
 
-### Nhận sort path tùy ý từ request
+### Accepting Arbitrary Sort Paths from Requests
 
-Property không hợp lệ làm query thất bại và có thể để lộ cấu trúc nội bộ. Dùng allowlist ánh xạ tên trường API sang property path đã được ứng dụng cho phép.
+Invalid properties cause queries to fail and may expose internal structure. Use an allowlist mapping API field names to property paths permitted by the application.
 
-### Nghĩ phân trang làm giảm toàn bộ chi phí sort
+### Thinking Pagination Eliminates All Sorting Cost
 
-Map adapter có thể phải duyệt và sắp xếp toàn bộ tập phù hợp trước khi lấy một trang. Với dữ liệu lớn, cân nhắc adapter có index và sort phía lưu trữ.
+The Map adapter may have to scan and sort the entire matching set before taking a page. For large datasets, consider an adapter with indexing and storage-side sorting.
 
-## 15. Checklist xây dựng Sort
+## 15. Sort Building Checklist
 
-- [ ] Đã chọn đúng root entity và keyspace.
-- [ ] Mỗi property path tồn tại và có thể được comparator truy cập.
-- [ ] Kiểu dữ liệu của thuộc tính có quy tắc so sánh rõ ràng.
-- [ ] Đã xác định hướng ASC hoặc DESC cho từng tiêu chí.
-- [ ] Thứ tự các `Order` phản ánh đúng ưu tiên nghiệp vụ.
-- [ ] Đã thêm tie-breaker duy nhất nếu cần thứ tự ổn định.
-- [ ] Đã quyết định cách xử lý giá trị null và chữ hoa/thường.
-- [ ] Property path do người dùng chọn được giới hạn bằng allowlist.
-- [ ] Đã kiểm thử thứ tự kết quả, nested path và trường hợp null.
-- [ ] Đã đánh giá chi phí sort khi kết hợp phân trang trên Map adapter.
+- [ ] Selected the right root entity and keyspace.
+- [ ] Every property path exists and can be accessed by the comparator.
+- [ ] Property data types have clear comparison rules.
+- [ ] Determined ASC or DESC direction for each criterion.
+- [ ] Order of `Order` instances reflects exact business priority.
+- [ ] Added a unique tie-breaker if stable ordering is required.
+- [ ] Decided how to handle null values and case sensitivity.
+- [ ] User-selected property paths are restricted by an allowlist.
+- [ ] Tested result order, nested paths, and null cases.
+- [ ] Evaluated sorting cost when combined with pagination on the Map adapter.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-1. `Sort.by("name")` dùng hướng sắp xếp nào nếu không chỉ định?
-2. Với `category ASC`, `price DESC`, `name ASC`, tiêu chí nào quyết định thứ tự trước tiên?
-3. Vì sao nên thêm ID làm tie-breaker khi sắp xếp và phân trang?
-4. `ignoreCase()` có làm so sánh chuỗi theo quy tắc tiếng Việt hoặc locale mong muốn không?
-5. `nullsLast()` có phải bảo đảm giống nhau với mọi query engine và adapter không?
-6. Vì sao không nên truyền trực tiếp sort property từ request vào `Sort.by()`?
-7. Tại sao lấy trang 20 phần tử từ Map adapter không nhất thiết chỉ cần sort 20 đối tượng?
+1. Which sort direction does `Sort.by("name")` use if none is specified?
+2. With `category ASC`, `price DESC`, `name ASC`, which criterion determines the order first?
+3. Why should you add ID as a tie-breaker when sorting and paginating?
+4. Does `ignoreCase()` compare strings according to Vietnamese rules or a desired locale?
+5. Is `nullsLast()` guaranteed to behave identically across all query engines and adapters?
+6. Why should you not pass a sort property directly from a request into `Sort.by()`?
+7. Why does fetching a 20-element page from the Map adapter not necessarily sort only 20 objects?
 
-**Gợi ý:** Tạo một tập dữ liệu có nhiều sản phẩm trùng `category` và `price`, rồi dự đoán thứ tự sau từng tiêu chí. Sau đó thêm ID làm tiêu chí cuối và kiểm tra kết quả có ổn định hay không.
+**Hint:** Create a dataset with multiple products sharing the same `category` and `price`, then predict the order after each criterion. Next, add ID as the final criterion and check whether the result is stable.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons – Sorting](https://docs.spring.io/spring-data/commons/reference/repositories/query-methods-details.html#repositories.sorting)
 - [Spring Data KeyValue – Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)

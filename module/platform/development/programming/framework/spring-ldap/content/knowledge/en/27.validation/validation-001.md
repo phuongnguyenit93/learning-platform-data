@@ -1,12 +1,12 @@
-# Kiểm tra DN và attribute trước khi gọi server
+# Validating DNs and Attributes Before Calling the Server
 
-Khi ứng dụng dùng **Spring LDAP** để tạo, sửa, tìm kiếm hoặc xóa entry, dữ liệu đầu vào thường đi qua nhiều lớp: HTTP request, mã nghiệp vụ, `LdapTemplate`/`LdapClient`, rồi mới tới LDAP server. Nếu ứng dụng gửi thẳng chuỗi DN (Distinguished Name) hay tập attribute chưa kiểm tra, lỗi nhập liệu sẽ trở thành lỗi LDAP khó chẩn đoán; nguy hiểm hơn, cách nối chuỗi sai có thể làm thao tác hướng tới entry ngoài phạm vi dự kiến.
+When an application uses **Spring LDAP** to create, modify, search, or delete entries, input data typically passes through multiple layers: the HTTP request, business logic, `LdapTemplate`/`LdapClient`, and finally the LDAP server. If the application sends an unvalidated DN (Distinguished Name) string or attribute set directly, input errors turn into hard-to-diagnose LDAP errors; even worse, improper string concatenation can direct an operation toward an entry outside the intended scope.
 
-Bài này thuộc chủ đề **Validation** và tập trung vào câu hỏi: **cần kiểm tra những gì ở phía ứng dụng, trước khi có bất kỳ lời gọi nào đến server?** Ví dụ sử dụng Java 17+, Spring LDAP và cây thư mục giả định có base DN `dc=example,dc=org`. Mọi quy tắc về tên, độ dài hoặc attribute được minh họa đều là **chính sách của ứng dụng mẫu**; khi triển khai thực tế phải đối chiếu với schema và chính sách của directory đang sử dụng.
+This article belongs to the **Validation** topic and focuses on the question: **what should be validated on the application side before making any call to the server?** Examples use Java 17+, Spring LDAP, and a hypothetical directory tree with base DN `dc=example,dc=org`. All naming, length, or attribute rules illustrated here are **sample application policies**; in real implementations, verify them against the schema and policies of the directory in use.
 
-## 1. Phân biệt kiểm tra đầu vào với kiểm tra của LDAP server
+## 1. Distinguishing Input Validation from LDAP Server Validation
 
-Giả sử ứng dụng cung cấp API tạo người dùng với dữ liệu:
+Suppose an application exposes an API to create a user with the following payload:
 
 ```json
 {
@@ -16,45 +16,45 @@ Giả sử ứng dụng cung cấp API tạo người dùng với dữ liệu:
 }
 ```
 
-Ứng dụng muốn tạo entry tương ứng với DN đầy đủ `uid=alice,ou=people,dc=example,dc=org`, sử dụng object class `inetOrgPerson`.
+The application intends to create an entry corresponding to the full DN `uid=alice,ou=people,dc=example,dc=org`, using the `inetOrgPerson` object class.
 
-Có ba nhóm vấn đề cần tách biệt:
+There are three groups of concerns to separate:
 
-| Lớp kiểm tra | Câu hỏi cần trả lời | Ví dụ |
+| Validation Layer | Question to Answer | Examples |
 | --- | --- | --- |
-| **Giá trị đầu vào** | Có thiếu trường, vượt giới hạn, chứa ký tự không được chính sách ứng dụng cho phép không? | `uid` rỗng, `cn` quá dài, ký tự điều khiển trong `sn` |
-| **DN và phạm vi thao tác** | DN có cấu trúc hợp lệ, RDN mong đợi và nằm trong nhánh được phép không? | Chỉ tạo người dùng dưới `ou=people`, không cho chọn `ou=admins` |
-| **Attribute và schema dự kiến** | Tên attribute có được phép, giá trị có đúng kiểu/số lượng và có đủ attribute bắt buộc không? | `inetOrgPerson` cần `cn`, `sn`; không chấp nhận client tự gửi `objectClass` |
+| **Input values** | Are fields missing, exceeding limits, or containing characters disallowed by application policy? | Empty `uid`, `cn` too long, control characters in `sn` |
+| **DN and operation scope** | Does the DN have valid syntax, the expected RDN, and reside within an allowed branch? | Only create users under `ou=people`, disallow choosing `ou=admins` |
+| **Attributes and expected schema** | Are attribute names permitted, values of the right type/multiplicity, and required attributes present? | `inetOrgPerson` requires `cn`, `sn`; reject client-supplied `objectClass` |
 
-Phía ứng dụng chỉ **kiểm tra sớm** những ràng buộc đã biết. LDAP server vẫn là nơi quyết định cuối cùng về schema, quyền truy cập (ACL), sự tồn tại của parent entry, tính duy nhất khi có cạnh tranh đồng thời và các quy tắc đặc thù của hệ thống. Vì thế, một đầu vào vượt qua validation cục bộ **không bảo đảm** thao tác LDAP sẽ thành công.
+The application side only **validates early** the constraints it already knows. The LDAP server remains the final authority on schema, access control (ACL), existence of the parent entry, uniqueness under concurrent requests, and directory-specific rules. Therefore, input passing local validation **does not guarantee** the LDAP operation will succeed.
 
-## 2. Kiểm tra DN: cấu trúc, escape và ranh giới nhánh
+## 2. Validating DNs: Structure, Escaping, and Branch Boundaries
 
-### 2.1. DN không phải chuỗi đường dẫn thông thường
+### 2.1. A DN Is Not a Regular Path String
 
-DN được tạo từ các **Relative Distinguished Name (RDN)**, chẳng hạn:
+A DN is composed of **Relative Distinguished Names (RDNs)**, for example:
 
 ```text
 uid=alice,ou=people,dc=example,dc=org
-└─ RDN người dùng ┘ └─ nhánh tổ chức ┘ └─ base DN ┘
+└─ user RDN ──────┘ └─ org unit ─────┘ └─ base DN ─┘
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `uid=alice` là RDN của entry người dùng.
-- `ou=people` là nhánh cha nơi ứng dụng được phép quản lý người dùng.
-- `dc=example,dc=org` là base DN của thư mục.
+- `uid=alice` is the RDN of the user entry.
+- `ou=people` is the parent branch where the application is allowed to manage users.
+- `dc=example,dc=org` is the directory's base DN.
 
-Dấu phẩy, dấu cộng, dấu bằng và một số ký tự khác có ý nghĩa cú pháp trong DN. **Không nối giá trị do người dùng nhập vào DN bằng phép cộng chuỗi.**
+Commas, plus signs, equals signs, and several other characters carry syntactic meaning in a DN. **Do not concatenate user-supplied values into a DN using string concatenation.**
 
 ```java
-// Tránh: giá trị uid đang trở thành một phần của cú pháp DN.
+// Avoid: the uid value becomes part of the DN syntax.
 String dn = "uid=" + uidFromRequest + ",ou=people";
 ```
 
-Ví dụ, nếu `uidFromRequest` là `alice,ou=admins`, phép nối chuỗi làm thay đổi số lượng RDN. Đừng cố giải quyết bằng cách tự `replace(",", "\\,")`: cú pháp escape của DN có nhiều trường hợp, bao gồm dấu cộng, khoảng trắng ở đầu/cuối và các ký tự đặc biệt khác.
+For instance, if `uidFromRequest` is `alice,ou=admins`, string concatenation changes the number of RDNs. Do not try to solve this manually with `replace(",", "\\,")`: DN escaping rules cover many cases, including plus signs, leading/trailing spaces, and other special characters.
 
-Hãy dùng API xây dựng tên của Spring LDAP:
+Use Spring LDAP's name-building API instead:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -66,13 +66,13 @@ LdapName relativeDn = LdapNameBuilder.newInstance()
         .build();
 ```
 
-`LdapNameBuilder` xử lý giá trị của từng RDN theo cú pháp DN; nếu có dấu phẩy trong *giá trị* `uid`, dấu phẩy đó được biểu diễn như dữ liệu của cùng một RDN, không thành ranh giới của RDN mới. **Escape đúng** vẫn khác với **được phép theo nghiệp vụ**: ứng dụng hoàn toàn có thể cấm dấu phẩy trong `uid` bằng quy tắc riêng.
+`LdapNameBuilder` handles each RDN's value according to DN syntax; if there is a comma in the `uid` *value*, that comma is represented as data within the same RDN rather than becoming a boundary for a new RDN. **Proper escaping** is still distinct from **being allowed by business rules**: the application can still forbid commas in `uid` via its own rule.
 
-> **Lưu ý về base DN:** Nếu `ContextSource` đã cấu hình `base=dc=example,dc=org`, DN truyền cho các thao tác thông thường của `LdapTemplate` là DN **tương đối với base** như `uid=alice,ou=people`. Không tự thêm `dc=example,dc=org` lần nữa, vì có thể khiến đường dẫn bị lặp hoặc sai phạm vi.
+> **Note on base DN:** If `ContextSource` is already configured with `base=dc=example,dc=org`, the DN passed to standard `LdapTemplate` operations is a DN **relative to the base**, such as `uid=alice,ou=people`. Do not append `dc=example,dc=org` again, as that can duplicate the path or target the wrong scope.
 
-### 2.2. Khi nhận DN đầy đủ: parse rồi xác minh nhánh
+### 2.2. When Accepting a Full DN: Parse and Then Verify the Branch
 
-Có API cho phép người quản trị cung cấp một DN đầy đủ. Trường hợp này phải kiểm tra cả cú pháp lẫn phạm vi. Ví dụ, ứng dụng chỉ cho phép thao tác trên entry có **một RDN `uid` ngay dưới** `ou=people,dc=example,dc=org`:
+Some APIs allow an administrator to provide a full DN. In this case, both syntax and scope must be checked. For example, the application only permits operations on entries with **a single `uid` RDN directly under** `ou=people,dc=example,dc=org`:
 
 ```java
 import javax.naming.InvalidNameException;
@@ -87,17 +87,17 @@ public final class DnPolicy {
     public static LdapName requirePersonDn(String rawDn)
             throws InvalidNameException {
         if (rawDn == null || rawDn.isBlank()) {
-            throw new IllegalArgumentException("DN không được rỗng");
+            throw new IllegalArgumentException("DN must not be empty");
         }
 
-        LdapName dn = new LdapName(rawDn); // Kiểm tra cú pháp DN.
+        LdapName dn = new LdapName(rawDn); // Validate DN syntax.
         LdapName branch =
                 new LdapName("ou=people,dc=example,dc=org");
 
-        // Với LdapName, startsWith so khớp các RDN ở phía gốc DN.
+        // For LdapName, startsWith matches the RDNs from the root side of the DN.
         if (!dn.startsWith(branch) || dn.size() != branch.size() + 1) {
             throw new IllegalArgumentException(
-                    "DN phải là người dùng nằm trực tiếp dưới ou=people");
+                    "DN must be a user directly under ou=people");
         }
 
         Rdn leaf = dn.getRdn(dn.size() - 1);
@@ -105,7 +105,7 @@ public final class DnPolicy {
                 || !leaf.getType().equalsIgnoreCase("uid")
                 || !(leaf.getValue() instanceof String uid)
                 || !UID.matcher(uid).matches()) {
-            throw new IllegalArgumentException("RDN uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid RDN");
         }
 
         return dn;
@@ -113,21 +113,21 @@ public final class DnPolicy {
 }
 ```
 
-Phép kiểm tra `startsWith(branch)` sử dụng **các thành phần DN đã parse**, không phải `String.startsWith`. Kiểm tra thêm `size()` là cần thiết khi chỉ chấp nhận entry con trực tiếp: DN ở nhánh sâu hơn vẫn nằm trong cùng subtree nhưng không đáp ứng quy tắc này. `leaf.size() == 1` loại trường hợp RDN đa giá trị nếu API không hỗ trợ loại RDN đó.
+The `startsWith(branch)` check uses **parsed DN components**, not `String.startsWith`. Checking `size()` is also necessary when only direct child entries are allowed: a DN in a deeper branch still lies within the same subtree but violates this rule. `leaf.size() == 1` rejects multi-valued RDNs if the API does not support them.
 
-Với DN đến từ client, sau khi xác minh thành công, ứng dụng vẫn phải chọn đúng cách chuyển thành DN tương đối với `ContextSource` trước khi gọi `LdapTemplate`; **không trộn DN tuyệt đối và tương đối**. Trong API tạo người dùng thông thường, cách đơn giản và an toàn hơn là **không nhận DN tùy ý**, chỉ nhận `uid` rồi xây DN từ một nhánh cố định.
+For a client-supplied DN, even after successful verification, the application must still properly convert it to a DN relative to `ContextSource` before calling `LdapTemplate`; **do not mix absolute and relative DNs**. In typical user-creation APIs, a simpler and safer approach is to **not accept arbitrary DNs**, accepting only `uid` and constructing the DN from a fixed branch.
 
-### 2.3. Không lẫn escape DN với escape LDAP filter
+### 2.3. Do Not Confuse DN Escaping with LDAP Filter Escaping
 
-DN và search filter có cú pháp khác nhau:
+DNs and search filters have different syntaxes:
 
-| Ngữ cảnh | Ví dụ | Cách xử lý |
+| Context | Example | How to Handle |
 | --- | --- | --- |
-| DN/RDN | `uid=<giá trị>,ou=people` | Dùng `LdapNameBuilder` hoặc `Rdn` |
-| Search filter | `(uid=<giá trị>)` | Dùng `LdapQueryBuilder` hoặc bộ xây filter có escape giá trị |
-| Tên attribute/filter field | `uid`, `mail` | Chọn từ danh sách cho phép; không nhận tên trường tùy ý |
+| DN/RDN | `uid=<value>,ou=people` | Use `LdapNameBuilder` or `Rdn` |
+| Search filter | `(uid=<value>)` | Use `LdapQueryBuilder` or a filter builder that escapes values |
+| Attribute/filter field name | `uid`, `mail` | Pick from an allowlist; do not accept arbitrary field names |
 
-Ví dụ tìm kiếm bằng Spring LDAP:
+Example of searching with Spring LDAP:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -141,13 +141,13 @@ List<String> names = ldapTemplate.search(
 );
 ```
 
-Ở đây `ou=people` và `uid` là phần cấu trúc do ứng dụng kiểm soát; `uidFromRequest` được đưa vào như **giá trị** cho bộ xây filter. Đừng ghép `"(uid=" + uidFromRequest + ")"` rồi gửi nguyên chuỗi đi. Một giá trị cần escape trong filter **không thể** dùng cách escape của DN để thay thế.
+Here `ou=people` and `uid` are structural parts controlled by the application; `uidFromRequest` is passed as a **value** to the filter builder. Do not concatenate `"(uid=" + uidFromRequest + ")"` and send the raw string. A value requiring filter escaping **cannot** use DN escaping as a substitute.
 
-## 3. Kiểm tra attribute trước khi ghi entry
+## 3. Validating Attributes Before Writing an Entry
 
-### 3.1. Phân biệt attribute do server/schema quyết định với dữ liệu nghiệp vụ
+### 3.1. Distinguishing Server/Schema-Defined Attributes from Business Data
 
-Trong LDAP, entry mang một hoặc nhiều `objectClass`; schema liên kết các object class với những attribute **bắt buộc** (MUST) và **được phép** (MAY). Ví dụ thông dụng với `inetOrgPerson`:
+In LDAP, an entry carries one or more `objectClass` values; the schema associates object classes with **required** (MUST) and **allowed** (MAY) attributes. A common example with `inetOrgPerson`:
 
 ```ldif
 dn: uid=alice,ou=people,dc=example,dc=org
@@ -160,22 +160,22 @@ cn: Alice Nguyen
 sn: Nguyen
 ```
 
-Với chuỗi object class trên, `cn` và `sn` là những attribute bắt buộc được kế thừa từ `person`. `uid` không phải MUST của `inetOrgPerson`, nhưng **ứng dụng mẫu chủ động yêu cầu `uid`** để định danh entry theo RDN. Những directory thực tế có thể bổ sung schema, giới hạn độ dài, các attribute khác hoặc quy tắc kiểm tra riêng.
+With the object class chain above, `cn` and `sn` are required attributes inherited from `person`. `uid` is not a MUST attribute of `inetOrgPerson`, but **the sample application explicitly requires `uid`** to identify the entry via its RDN. Real directories may add schemas, length limits, other attributes, or custom validation rules.
 
-Trước khi tạo entry, nên kiểm tra:
+Before creating an entry, you should check:
 
-1. **Danh sách cho phép:** Chỉ nhận những attribute mà API được thiết kế để sửa (ví dụ `cn`, `sn`, `mail`); không nhận trực tiếp một `Map<String, Object>` rồi biến toàn bộ thành LDAP attributes.
-2. **Thuộc tính bắt buộc:** `cn` và `sn` có giá trị; `uid` hợp lệ với quy tắc đặt tên của hệ thống.
-3. **Định dạng và độ dài:** Chặn `null`, chuỗi rỗng, dữ liệu vượt giới hạn đã định và ký tự điều khiển không phù hợp. Với `mail`, dùng kiểm tra email riêng nếu API yêu cầu.
-4. **Số lượng giá trị:** Tôn trọng thuộc tính đơn giá trị/đa giá trị theo schema cụ thể; không tùy tiện nối nhiều giá trị vào một chuỗi.
-5. **Quan hệ DN–attribute:** Giá trị `uid` dùng để xây RDN phải nhất quán với `uid` lưu trong entry.
-6. **Attribute nhạy cảm hoặc do server quản lý:** Không cho request tự ghi `objectClass`, `userPassword`, `entryUUID`, `createTimestamp`, `memberOf` khi API không có mục đích và quy trình rõ ràng cho chúng.
+1. **Allowlist:** Only accept attributes the API is designed to modify (e.g., `cn`, `sn`, `mail`); do not directly accept a `Map<String, Object>` and turn all keys into LDAP attributes.
+2. **Required attributes:** `cn` and `sn` have values; `uid` satisfies the system's naming policy.
+3. **Format and length:** Reject `null`, blank strings, data exceeding defined limits, and inappropriate control characters. For `mail`, apply dedicated email validation if required by the API.
+4. **Value multiplicity:** Respect single-valued vs. multi-valued attributes per the specific schema; do not arbitrarily concatenate multiple values into one string.
+5. **DN–attribute relationship:** The `uid` value used to construct the RDN must match the `uid` stored in the entry.
+6. **Sensitive or server-managed attributes:** Do not allow requests to directly write `objectClass`, `userPassword`, `entryUUID`, `createTimestamp`, or `memberOf` unless the API has an explicit purpose and workflow for them.
 
-Một số attribute có tên không phân biệt chữ hoa/chữ thường; ngoài ra LDAP hỗ trợ mô tả attribute bằng tên hoặc OID và có thể có option. Vì vậy, regex kiểm tra *cú pháp tên* chưa đủ để phân quyền ghi. Với đầu vào từ client, **allowlist theo ý nghĩa nghiệp vụ** hiệu quả hơn. `BasicAttributes(true)` giúp tra cứu tên attribute không phân biệt chữ hoa/chữ thường ở cấu trúc phía Java, nhưng không thay thế schema validation của LDAP server.
+Some attribute names are case-insensitive; additionally, LDAP supports describing attributes by name or OID and may include options. Therefore, a regex checking *name syntax* is insufficient for write authorization. For client input, a **business-level allowlist** is more effective. `BasicAttributes(true)` enables case-insensitive attribute name lookup in the Java structure, but does not replace the LDAP server's schema validation.
 
-### 3.2. Chuẩn bị DN và Attributes một lần trước lời gọi LDAP
+### 3.2. Preparing the DN and Attributes Once Before the LDAP Call
 
-Ví dụ sau tạo entry người dùng. `NewPerson` là kiểu dữ liệu đầu vào; các field được kiểm tra và chuyển thành **một tập dữ liệu đã chuẩn bị** trước khi thực thi `bind`.
+The following example creates a user entry. `NewPerson` is the input data type; its fields are validated and transformed into **a prepared dataset** before executing `bind`.
 
 ```java
 import java.util.regex.Pattern;
@@ -203,23 +203,23 @@ public final class PersonDirectoryService {
     private record PreparedPerson(LdapName dn, Attributes attributes) {}
 
     public void create(NewPerson input) {
-        PreparedPerson prepared = prepare(input); // Chưa gọi LDAP.
+        PreparedPerson prepared = prepare(input); // No LDAP call yet.
         ldapTemplate.bind(
-                prepared.dn(), null, prepared.attributes()); // Một lời gọi LDAP.
+                prepared.dn(), null, prepared.attributes()); // Single LDAP call.
     }
 
     private static PreparedPerson prepare(NewPerson input) {
         if (input == null) {
-            throw new IllegalArgumentException("Thiếu thông tin người dùng");
+            throw new IllegalArgumentException("Missing user information");
         }
         if (input.uid() == null || !UID.matcher(input.uid()).matches()) {
             throw new IllegalArgumentException(
-                    "uid phải dài 1-64 ký tự và chỉ gồm A-Z, a-z, 0-9, . _ -");
+                    "uid must be 1-64 characters and contain only A-Z, a-z, 0-9, . _ -");
         }
         requireText(input.cn(), "cn", 128);
         requireText(input.sn(), "sn", 128);
 
-        // Nhánh cố định, DN tương đối với base của ContextSource.
+        // Fixed branch, DN relative to the ContextSource base.
         LdapName dn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .add("uid", input.uid())
@@ -241,54 +241,54 @@ public final class PersonDirectoryService {
 
     private static void requireText(String value, String name, int maxLength) {
         if (value == null || value.isBlank() || value.length() > maxLength) {
-            throw new IllegalArgumentException(name + " trống hoặc quá dài");
+            throw new IllegalArgumentException(name + " is blank or too long");
         }
         if (value.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException(
-                    name + " chứa ký tự điều khiển");
+                    name + " contains control characters");
         }
     }
 }
 ```
 
-Những điểm đáng chú ý trong thiết kế:
+Notable points in this design:
 
-- `prepare` không thực hiện I/O; nếu kiểm tra thất bại, `ldapTemplate.bind` **không được gọi**.
-- `uid` chỉ được dùng làm **giá trị** của RDN; `ou=people` là nhánh được định nghĩa trong code. Kiểm tra regex là chính sách tên cho ứng dụng mẫu, không phải yêu cầu chung của LDAP.
-- Các thuộc tính được tạo từ những field có kiểu cụ thể; client không thể đưa thêm tên attribute hay object class ngoài dự kiến.
-- `cn` và `sn` được truyền dưới dạng **giá trị attribute**. Không cần escape chúng theo cú pháp DN hay search filter, vì ở đây không nhúng chúng vào DN/filter.
-- `objectClass` được gán bởi ứng dụng theo kiểu entry đã chọn. Schema server vẫn có thể từ chối entry nếu cấu trúc hoặc nội dung không đáp ứng yêu cầu thực tế.
+- `prepare` performs no I/O; if validation fails, `ldapTemplate.bind` **is not called**.
+- `uid` is used only as the RDN **value**; `ou=people` is a branch defined in code. The regex check is a naming policy for the sample application, not a universal LDAP requirement.
+- Attributes are built from explicitly typed fields; clients cannot inject unexpected attribute names or object classes.
+- `cn` and `sn` are passed as **attribute values**. They do not need to be escaped for DN or search filter syntax, because they are not embedded in a DN/filter here.
+- `objectClass` is assigned by the application according to the chosen entry type. The server schema can still reject the entry if its structure or content fails real directory requirements.
 
-Nếu API dùng **`LdapClient`** thay vì `LdapTemplate`, những bước `prepare` không thay đổi: validation thuộc biên ứng dụng, trước khi đưa DN và attribute vào lời gọi của client. Chỉ adapter thực hiện thao tác LDAP cần thay đổi.
+If the API uses **`LdapClient`** instead of `LdapTemplate`, the `prepare` steps remain unchanged: validation belongs at the application boundary before passing the DN and attributes into the client call. Only the adapter executing the LDAP operation needs to change.
 
-## 4. Quy tắc cần kiểm tra tùy theo thao tác
+## 4. Validation Rules by Operation
 
-| Thao tác | Kiểm tra trước khi gửi LDAP | Phần vẫn phải xác minh bằng server |
+| Operation | Checks Before Sending to LDAP | Parts Still Verified by the Server |
 | --- | --- | --- |
-| **Tạo entry** | DN thuộc nhánh cho phép; RDN đúng loại; trường bắt buộc có giá trị; object class và attribute theo mẫu được phép | Parent entry tồn tại; tên chưa trùng; schema, ACL và ràng buộc của server |
-| **Sửa attribute** | DN đích hợp lệ; chỉ cập nhật attribute trong allowlist; định dạng và số lượng giá trị hợp lệ; không sửa các trường đặc biệt ngoài luồng nghiệp vụ | Entry tồn tại; quyền ghi; schema và kiểm tra đồng thời |
-| **Đổi tên/di chuyển DN** | RDN mới được xây từ các thành phần; kiểm tra nhánh nguồn/đích; kiểm tra chính sách đổi tên, hậu quả với thuộc tính đặt tên | Quyền `modDN`, parent đích, xung đột tên và hành vi `deleteOldRdn` |
-| **Tìm kiếm** | Base tìm kiếm cố định hoặc nằm trong allowlist; filter được xây bằng API escape; giới hạn phạm vi truy vấn, số lượng và thời gian | Quyền đọc, giới hạn truy vấn, kết quả và các alias/referral thực tế |
-| **Xóa entry** | DN đúng subtree và loại entry cho phép; yêu cầu xác nhận nghiệp vụ nếu cần | Quyền xóa, entry tồn tại, ràng buộc xóa trên server |
+| **Create entry** | DN under allowed branch; expected RDN type; required fields populated; object classes and attributes match allowed template | Parent entry exists; name not taken; schema, ACLs, and server constraints |
+| **Modify attributes** | Valid target DN; update only allowlisted attributes; valid format and value multiplicity; no out-of-band modification of special fields | Entry exists; write permission; schema and concurrency checks |
+| **Rename/move DN** | New RDN built from components; validate source/target branches; check rename policy and impact on naming attribute | `modDN` permission, target parent, name collisions, and `deleteOldRdn` behavior |
+| **Search** | Fixed or allowlisted search base; filter built via escaping API; query scope, size, and time limits | Read permission, query limits, actual results, and aliases/referrals |
+| **Delete entry** | DN in allowed subtree and entry type; business confirmation if needed | Delete permission, entry existence, server deletion constraints |
 
-Chú ý: một DN **đúng cú pháp** không có nghĩa là một DN **được phép**. Ví dụ `uid=bob,ou=admins,dc=example,dc=org` có thể hợp lệ với LDAP nhưng phải bị từ chối nếu API chỉ được phép thao tác dưới `ou=people`.
+Note: a **syntactically valid** DN does not mean a **permitted** DN. For example, `uid=bob,ou=admins,dc=example,dc=org` may be valid LDAP syntax but must be rejected if the API is only allowed to operate under `ou=people`.
 
-## 5. Xử lý lỗi và kiểm thử trước kết nối
+## 5. Error Handling and Testing Before Connection
 
-### 5.1. Hai nhóm lỗi cần tách rõ
+### 5.1. Two Error Categories to Separate Clearly
 
-**Lỗi validation cục bộ** có thể trả về thông báo cụ thể ngay tại biên API:
+**Local validation errors** can return specific messages immediately at the API boundary:
 
-- `uid` rỗng hoặc chứa ký tự nằm ngoài chính sách.
-- `cn`/`sn` thiếu, quá dài hoặc chứa ký tự điều khiển.
-- DN đã parse nhưng nằm ngoài subtree ứng dụng được quyền sử dụng.
-- Request yêu cầu ghi attribute không được API hỗ trợ.
+- `uid` is empty or contains characters outside policy.
+- `cn`/`sn` is missing, too long, or contains control characters.
+- DN parses cleanly but lies outside the subtree the application is authorized to use.
+- Request attempts to write an attribute not supported by the API.
 
-**Lỗi phát sinh từ LDAP server** vẫn có thể xảy ra sau bước validation: entry đã tồn tại, schema violation, quyền không đủ, parent DN không tồn tại, kết nối thất bại hoặc một thay đổi đồng thời khác. Không nên biến mọi lỗi server thành thông báo “đầu vào không hợp lệ”. Ở tầng API, phân loại lỗi nghiệp vụ có thể xử lý được, ghi log kèm mã lỗi và correlation ID; tránh log mật khẩu, secret hoặc toàn bộ thông tin cá nhân.
+**Errors originating from the LDAP server** can still occur after validation: entry already exists, schema violation, insufficient privileges, non-existent parent DN, connection failure, or another concurrent modification. Avoid turning every server error into an "invalid input" message. At the API layer, classify handleable business errors, log with error codes and a correlation ID, and avoid logging passwords, secrets, or full personal data.
 
-### 5.2. Unit test phải xác minh không có lời gọi mạng khi input sai
+### 5.2. Unit Tests Must Verify No Network Calls on Invalid Input
 
-Với JUnit 5 và Mockito, có thể kiểm tra tính chất quan trọng nhất: **validation phải dừng trước I/O**.
+With JUnit 5 and Mockito, you can test the most important property: **validation must stop before I/O**.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -333,32 +333,32 @@ class PersonDirectoryServiceTest {
 }
 ```
 
-Bên cạnh unit test, nên có **integration test** trên directory dành riêng cho kiểm thử để xác minh server chấp nhận object classes/attributes thực tế, từ chối vi phạm schema và giới hạn đúng quyền của tài khoản dịch vụ. Dữ liệu kiểm thử phải tách khỏi thư mục production.
+Alongside unit tests, you should have **integration tests** against a dedicated test directory to verify that the server accepts actual object classes/attributes, rejects schema violations, and properly enforces service account permissions. Test data must be isolated from production directories.
 
-### 5.3. Bộ ca kiểm tra tối thiểu
+### 5.3. Minimum Test Case Matrix
 
-| Đầu vào/tình huống | Kỳ vọng |
+| Input / Scenario | Expected Outcome |
 | --- | --- |
-| `uid=alice`, `cn=Alice Nguyen`, `sn=Nguyen` | Tạo đúng DN tương đối `uid=alice,ou=people` và gửi các attribute dự kiến |
-| `uid` rỗng hoặc chứa dấu phẩy | Bị từ chối theo chính sách `uid` của ví dụ, không gọi LDAP |
-| `cn` là chuỗi trống hoặc chứa xuống dòng | Bị từ chối trước khi tạo attributes |
-| DN đầy đủ nằm dưới `ou=admins` | Không vượt qua kiểm tra subtree |
-| DN có thêm cấp `ou=team` dưới `ou=people` | Bị từ chối nếu API chỉ cho entry con trực tiếp |
-| Client yêu cầu chỉnh `objectClass` hoặc `entryUUID` | Bị từ chối bởi allowlist của API |
-| Hai yêu cầu tạo cùng `uid` chạy đồng thời | Local validation đều có thể qua; server quyết định xung đột và ứng dụng xử lý lỗi |
-| Attribute hợp lệ ở phía Java nhưng thiếu schema server yêu cầu | Server từ chối; test tích hợp phát hiện và hỗ trợ hiệu chỉnh chính sách |
+| `uid=alice`, `cn=Alice Nguyen`, `sn=Nguyen` | Builds expected relative DN `uid=alice,ou=people` and sends expected attributes |
+| `uid` empty or contains a comma | Rejected by example `uid` policy, no LDAP call made |
+| `cn` is blank or contains a newline | Rejected before constructing attributes |
+| Full DN located under `ou=admins` | Fails subtree check |
+| DN has extra `ou=team` level under `ou=people` | Rejected if API only allows direct child entries |
+| Client requests modifying `objectClass` or `entryUUID` | Rejected by API allowlist |
+| Two concurrent requests creating the same `uid` | Local validation may pass for both; server resolves conflict and application handles error |
+| Attribute valid in Java but missing server-required schema | Server rejects; integration test catches it and helps refine policy |
 
-## 6. Checklist trước khi gọi `LdapTemplate` hoặc `LdapClient`
+## 6. Pre-Call Checklist for `LdapTemplate` or `LdapClient`
 
-- [ ] Đã xác định thao tác nhận **DN hay chỉ nhận các giá trị RDN**; ưu tiên xây DN từ nhánh cố định.
-- [ ] DN được xây/parse bằng API LDAP chuyên dụng, không nối chuỗi thủ công.
-- [ ] DN nằm trong subtree được phép và đáp ứng độ sâu, loại RDN theo nghiệp vụ.
-- [ ] Đã phân biệt **DN đầy đủ** với **DN tương đối với base của `ContextSource`**.
-- [ ] Đã kiểm tra field bắt buộc, độ dài, loại dữ liệu và các giới hạn của ứng dụng.
-- [ ] Attribute được tạo theo allowlist; request không được tự định nghĩa tên trường, object class hoặc attribute do server quản lý.
-- [ ] Giá trị đặt tên trong DN nhất quán với attribute tương ứng.
-- [ ] Search filter được xây bằng API có escape giá trị; tên trường và search base do ứng dụng kiểm soát.
-- [ ] Lỗi validation được phát hiện **trước** I/O; đã có unit test xác minh.
-- [ ] Đã kiểm thử schema, ACL, trùng DN và lỗi đồng thời với LDAP server thử nghiệm.
+- [ ] Determined whether the operation accepts a **DN or only RDN values**; prefer building DNs from a fixed branch.
+- [ ] DNs are built/parsed using dedicated LDAP APIs, without manual string concatenation.
+- [ ] DN lies within the allowed subtree and meets business depth and RDN type rules.
+- [ ] Distinguished **full DN** from **DN relative to the `ContextSource` base**.
+- [ ] Validated required fields, lengths, data types, and application limits.
+- [ ] Attributes are built via an allowlist; requests cannot define arbitrary field names, object classes, or server-managed attributes.
+- [ ] Naming value in the DN matches the corresponding attribute.
+- [ ] Search filters are constructed with a value-escaping API; field names and search base are controlled by the application.
+- [ ] Validation errors are caught **before** I/O; verified with unit tests.
+- [ ] Schema, ACLs, duplicate DNs, and concurrency errors are tested against a test LDAP server.
 
-**Nguyên tắc cốt lõi:** Ứng dụng chịu trách nhiệm kiểm tra hợp đồng đầu vào và phạm vi thao tác; Spring LDAP hỗ trợ xây DN/filter đúng cú pháp; LDAP server thực thi schema, quyền và trạng thái thực tế của thư mục. Kết hợp cả ba lớp sẽ giúp thao tác entry dễ kiểm soát, dễ kiểm thử và giảm nguy cơ thao tác nhầm đối tượng.
+**Core principle:** The application is responsible for enforcing input contracts and operation scope; Spring LDAP helps construct syntactically valid DNs and filters; the LDAP server enforces schema, permissions, and actual directory state. Combining all three layers makes entry operations easier to control, easier to test, and less prone to targeting the wrong object.

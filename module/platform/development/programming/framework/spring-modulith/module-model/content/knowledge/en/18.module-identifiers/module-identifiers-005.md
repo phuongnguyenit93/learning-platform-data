@@ -1,51 +1,51 @@
-# Identifier trong tài liệu và biểu đồ
+# Identifiers in Documentation and Diagrams
 
-Trong Spring Modulith, một application module có tên logic để các thành phần kiến trúc tham chiếu đến nó và có tên hiển thị để con người đọc tài liệu. Hai giá trị này phục vụ những mục đích khác nhau. `id` là định danh logic của module; `displayName` là nhãn dễ đọc dùng cho hiển thị và tài liệu.
+In Spring Modulith, an application module has a logical name for architectural components to reference it and a display name for human readers in documentation. These two values serve different purposes. `id` is the module's logical identifier; `displayName` is a human-readable label used for display and documentation.
 
-Phân biệt rõ hai giá trị giúp nhóm giữ tham chiếu kiến trúc ổn định khi package thay đổi, đồng thời tạo ra sơ đồ có tên nghiệp vụ dễ hiểu. Bài học này trình bày cách đặt identifier bằng `@ApplicationModule`, cách Spring Modulith tạo tên mặc định, cách sử dụng identifier trong dependency và cách sinh tài liệu, biểu đồ bằng `Documenter`.
+Clearly distinguishing these two values helps the team keep architectural references stable when packages change, while producing diagrams with easy-to-understand business names. This lesson covers how to set identifiers with `@ApplicationModule`, how Spring Modulith generates default names, how to use identifiers in dependencies, and how to generate documentation and diagrams with `Documenter`.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt logical identifier với display name của application module.
-- Giải thích cách Spring Modulith tạo tên module mặc định từ package.
-- Khai báo `id` và `displayName` trong `@ApplicationModule`.
-- Dùng identifier trong `allowedDependencies` và cấu hình module dùng chung.
-- Tránh trùng tên khi một ứng dụng có nhiều package root.
-- Sinh component diagram, sơ đồ PlantUML và module canvas bằng `Documenter`.
-- Duy trì tên module nhất quán giữa mã nguồn, cấu hình và tài liệu kiến trúc.
+- Distinguish the logical identifier from the display name of an application module.
+- Explain how Spring Modulith derives default module names from packages.
+- Declare `id` and `displayName` in `@ApplicationModule`.
+- Use identifiers in `allowedDependencies` and shared module configurations.
+- Avoid name collisions when an application has multiple root packages.
+- Generate component diagrams, PlantUML diagrams, and module canvases using `Documenter`.
+- Maintain consistent module names across source code, configuration, and architectural documentation.
 
-## Ba khái niệm cần phân biệt
+## Three Concepts to Distinguish
 
-Một module có thể được nhận diện qua package, được tham chiếu bằng identifier và được trình bày bằng display name.
+A module can be identified by package, referenced by identifier, and presented by display name.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Base package | Package gốc xác định phạm vi mã nguồn của module | `com.acme.orders` |
-| Module identifier (`id`) | Tên logic dùng để nhận diện và tham chiếu module | `order-management` |
-| Display name | Tên thân thiện cho người đọc trong tài liệu và giao diện hiển thị | `Quản lý đơn hàng` |
+| Base package | Root package defining the module's source code scope | `com.acme.orders` |
+| Module identifier (`id`) | Logical name used to identify and reference the module | `order-management` |
+| Display name | Reader-friendly name in documentation and visual displays | `Order Management` |
 
-Quan hệ giữa ba khái niệm:
+Relationship among the three concepts:
 
 ```mermaid
 flowchart TD
     Package[Base package: com.acme.orders]
     Identifier[Logical identifier: order-management]
-    Display[Display name: Quản lý đơn hàng]
-    Docs[Tài liệu và biểu đồ]
+    Display[Display name: Order Management]
+    Docs[Documentation and diagrams]
     Package --> Identifier
     Identifier --> Display
     Display --> Docs
 ```
 
-Base package xác định module nằm ở đâu trong codebase. Identifier giúp Spring Modulith và cấu hình kiến trúc tham chiếu module một cách logic. Display name giúp người đọc hiểu vai trò của module mà không cần suy luận từ tên package.
+The base package determines where the module resides in the codebase. The identifier helps Spring Modulith and architectural configurations reference the module logically. The display name helps readers understand the module's role without having to infer it from package names.
 
-## Identifier mặc định được tạo như thế nào?
+## How Are Default Identifiers Generated?
 
-Với cấu trúc package mặc định, Spring Modulith phát hiện module từ các package con của package ứng dụng. Identifier mặc định được lấy từ phần tên package nằm dưới package root của Modulith.
+With the default package structure, Spring Modulith discovers modules from sub-packages of the application package. The default identifier is taken from the package name segment beneath Modulith's root package.
 
-Ví dụ, nếu package root là `com.acme`:
+For example, if the root package is `com.acme`:
 
 ```text
 com.acme
@@ -54,37 +54,37 @@ com.acme
 └── customer
 ```
 
-Các identifier mặc định tương ứng là `orders`, `inventory` và `customer`.
+The corresponding default identifiers are `orders`, `inventory`, and `customer`.
 
-Nếu module nằm sâu hơn, phần tên module có thể gồm nhiều segment. Ví dụ, khi quét từ `com.acme`, module ở `com.acme.sales.orders` có tên mặc định `sales.orders`.
+If a module is nested deeper, the module name may consist of multiple segments. For example, when scanning from `com.acme`, a module at `com.acme.sales.orders` has the default name `sales.orders`.
 
-Khi không cần tên logic riêng, dùng tên mặc định giúp giảm metadata phải duy trì. Tuy nhiên, tên mặc định gắn với cấu trúc package. Nếu đổi package hoặc chuyển module sang namespace khác, identifier mặc định có thể thay đổi theo.
+When a separate logical name is not needed, using the default name reduces the metadata you have to maintain. However, the default name is tied to the package structure. If you rename the package or move the module to another namespace, the default identifier may change accordingly.
 
-## Đặt identifier và display name bằng `@ApplicationModule`
+## Setting Identifiers and Display Names with `@ApplicationModule`
 
-Bạn có thể tùy chỉnh metadata ở `package-info.java` của module:
+You can customize metadata in the module's `package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
     id = "order-management",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `id = "order-management"` là tên logic được dùng khi tham chiếu module.
-- `displayName = "Quản lý đơn hàng"` là tên thân thiện cho tài liệu và hiển thị.
-- `com.acme.orders` vẫn là base package của module.
+- `id = "order-management"` is the logical name used when referencing the module.
+- `displayName = "Order Management"` is the friendly name for documentation and display.
+- `com.acme.orders` remains the module's base package.
 
-Đặt `id` tường minh hữu ích khi muốn giữ tên logic ổn định qua một lần đổi package. Việc đổi `com.acme.orders` thành `com.acme.sales.order` không bắt buộc phải đổi `order-management` nếu nhóm giữ nguyên annotation và module vẫn đại diện cho cùng capability.
+Setting an explicit `id` is useful when you want to keep the logical name stable across a package rename. Changing `com.acme.orders` to `com.acme.sales.order` does not force changing `order-management` if the team keeps the annotation and the module still represents the same capability.
 
-`id` không thay thế quy tắc phát hiện module và không đổi package chứa mã nguồn. Nó chỉ định danh module đã được phát hiện. `displayName` cũng không thay đổi dependency rule; nó chỉ thay đổi cách module được mô tả với người đọc.
+`id` does not replace module detection rules and does not change the package containing the source code. It only identifies the already discovered module. `displayName` likewise does not alter dependency rules; it only changes how the module is described to readers.
 
-## Dùng identifier trong cấu hình dependency
+## Using Identifiers in Dependency Configuration
 
-Các module khác có thể dùng logical identifier trong `allowedDependencies`. Ví dụ, module `shipping` cần sử dụng API của `order-management`:
+Other modules can use the logical identifier in `allowedDependencies`. For example, the `shipping` module needs to use the API of `order-management`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -93,7 +93,7 @@ Các module khác có thể dùng logical identifier trong `allowedDependencies`
 package com.acme.shipping;
 ```
 
-Nếu dependency chỉ được phép đi qua một named interface, thêm tên interface sau dấu phân cách `::`:
+If the dependency is only allowed through a named interface, append the interface name after the `::` delimiter:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -102,31 +102,31 @@ Nếu dependency chỉ được phép đi qua một named interface, thêm tên 
 package com.acme.shipping;
 ```
 
-Trong trường hợp này, `order-management` là module identifier; `events` là tên named interface mà module công bố. Dấu `::` phân cách tên module và tên named interface. Vì vậy, giá trị `@ApplicationModule(id = ...)` không được chứa chuỗi `::`.
+In this case, `order-management` is the module identifier; `events` is the named interface name exposed by the module. The `::` delimiter separates the module name and the named interface name. Therefore, the value of `@ApplicationModule(id = ...)` must not contain the `::` sequence.
 
-Identifier cũng được dùng trong cấu hình `sharedModules` của `@Modulithic` hoặc `@Modulith` để khai báo module luôn được đưa vào bootstrap. Khi đổi identifier, hãy tìm và cập nhật các tham chiếu logic tương ứng, chẳng hạn `allowedDependencies` và `sharedModules`.
+The identifier is also used in the `sharedModules` configuration of `@Modulithic` or `@Modulith` to declare modules that are always included during bootstrap. When changing an identifier, find and update the corresponding logical references, such as `allowedDependencies` and `sharedModules`.
 
-Đừng dùng `displayName` trong `allowedDependencies`. Tên hiển thị có thể chứa dấu cách, chữ hoa hoặc được dịch sang ngôn ngữ khác; nó không phải khóa tham chiếu module.
+Do not use `displayName` in `allowedDependencies`. A display name may contain spaces, uppercase letters, or be translated into another language; it is not a module reference key.
 
-## Quy tắc đặt identifier dễ duy trì
+## Rules for Maintainable Identifiers
 
-Identifier nên ngắn, ổn định và có ý nghĩa trong phạm vi kiến trúc. Một số quy tắc thực tế:
+An identifier should be short, stable, and meaningful within the architectural scope. Some practical rules:
 
-- Ưu tiên chữ thường và dấu gạch ngang hoặc quy ước tên nhất quán của dự án, ví dụ `order-management`, `inventory`.
-- Tránh đưa tên nhóm, tên cá nhân, phiên bản hoặc công nghệ triển khai vào identifier nếu chúng không phải một phần của danh tính nghiệp vụ.
-- Không chứa `::`, vì ký hiệu này dành cho cú pháp tham chiếu named interface.
-- Đảm bảo các identifier không xung đột trong cùng mô hình Modulith.
-- Chỉ đổi identifier khi ý nghĩa logic của module thực sự thay đổi hoặc nhóm chủ động thực hiện một lần đổi tên có kiểm soát.
+- Prefer lowercase letters and hyphens or a consistent project naming convention, such as `order-management`, `inventory`.
+- Avoid putting team names, personal names, versions, or implementation technologies into identifiers if they are not part of the business identity.
+- Do not include `::`, as this symbol is reserved for named interface reference syntax.
+- Ensure identifiers do not collide within the same Modulith model.
+- Only change an identifier when the module's logical meaning truly changes or the team deliberately performs a controlled rename.
 
-Ví dụ, `order-management` thường ổn định hơn `order-service-v2` nếu module vẫn chịu trách nhiệm về vòng đời đơn hàng. Tên như `jpa-orders` lại gắn định danh module với một lựa chọn persistence có thể thay đổi.
+For example, `order-management` is usually more stable than `order-service-v2` if the module remains responsible for the order lifecycle. A name like `jpa-orders` ties the module identifier to a persistence choice that may change.
 
-Identifier không nhất thiết phải trùng tên package. Tuy nhiên, nếu tên package và identifier khác nhau quá xa, hãy ghi lại quy ước trong tài liệu để thành viên mới có thể tra cứu dễ dàng.
+The identifier does not have to match the package name. However, if the package name and identifier diverge significantly, document the convention so new team members can look it up easily.
 
-## Khi có nhiều package root
+## When There Are Multiple Root Packages
 
-Một ứng dụng có thể dùng `@Modulithic(additionalPackages = …)` để phát hiện module từ nhiều package root. Khi đó, hai root khác nhau có thể cùng có package con `common`, `api` hoặc `orders`. Tên module mặc định cục bộ có thể bị trùng.
+An application can use `@Modulithic(additionalPackages = …)` to discover modules from multiple root packages. In that case, two different roots might both have sub-packages named `common`, `api`, or `orders`. Default local module names can collide.
 
-Bạn có thể yêu cầu Spring Modulith dùng tên module đầy đủ bằng `useFullyQualifiedModuleNames = true`:
+You can instruct Spring Modulith to use fully qualified module names with `useFullyQualifiedModuleNames = true`:
 
 ```java
 @SpringBootApplication
@@ -137,13 +137,13 @@ Bạn có thể yêu cầu Spring Modulith dùng tên module đầy đủ bằng
 class Application {}
 ```
 
-Với thiết lập này, tên mặc định sử dụng package đầy đủ thay vì chỉ phần tên cục bộ dưới từng root. Cách này hữu ích khi các package root bổ sung có những module trùng tên cục bộ.
+With this setting, default names use the full package instead of only the local name segment beneath each root. This approach is helpful when additional root packages contain modules with colliding local names.
 
-Nếu muốn tên logic ngắn và ổn định, có thể đặt `id` tường minh cho từng module, miễn là identifier không xung đột. Hãy thống nhất một chiến lược cho toàn ứng dụng; tránh để một số module dùng tên package đầy đủ, một số dùng tên cục bộ và một số dùng tên nghiệp vụ mà không có quy ước.
+If you want short, stable logical names, you can set an explicit `id` for each module, provided the identifiers do not collide. Standardize one strategy across the entire application; avoid letting some modules use fully qualified package names, some use local names, and some use business names without a convention.
 
-## Phân biệt `id` và `displayName` trong mã nguồn
+## Distinguishing `id` and `displayName` in Source Code
 
-Spring Modulith cung cấp `ApplicationModule.getIdentifier()` để lấy logical identifier và `ApplicationModule.getDisplayName()` để lấy tên hiển thị. Có thể xem hai giá trị cùng base package khi duyệt mô hình:
+Spring Modulith provides `ApplicationModule.getIdentifier()` to get the logical identifier and `ApplicationModule.getDisplayName()` to get the display name. You can inspect both values alongside the base package when iterating over the model:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -158,17 +158,17 @@ modules.forEach(module -> System.out.printf(
 ));
 ```
 
-`ApplicationModuleIdentifier` là kiểu giá trị biểu diễn identifier logic. API `ApplicationModule.getIdentifier()` có từ Spring Modulith 1.3. Khi tích hợp với phiên bản cũ hơn, hãy kiểm tra API của đúng phiên bản thay vì giả định mọi method hiện hành đều có sẵn.
+`ApplicationModuleIdentifier` is the value type representing a logical identifier. The `ApplicationModule.getIdentifier()` API has existed since Spring Modulith 1.3. When integrating with older versions, check the API of that specific version instead of assuming all current methods are available.
 
-## Sinh tài liệu và biểu đồ bằng `Documenter`
+## Generating Documentation and Diagrams with `Documenter`
 
-Spring Modulith cung cấp `Documenter` để tạo tài liệu từ mô hình `ApplicationModules`. `writeDocumentation()` tạo:
+Spring Modulith provides `Documenter` to generate documentation from the `ApplicationModules` model. `writeDocumentation()` generates:
 
-- Biểu đồ component tổng quan cho toàn bộ application module.
-- Biểu đồ component riêng cho từng module, thể hiện các module liên quan theo cấu hình mặc định.
-- Module Canvas cho từng module.
+- An overview component diagram for all application modules.
+- Individual component diagrams for each module, showing related modules according to the default configuration.
+- A Module Canvas for each module.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -184,23 +184,23 @@ class ModuleDocumentation {
 }
 ```
 
-`Documenter` thuộc artifact `spring-modulith-docs`, thường được khai báo ở test scope vì việc sinh tài liệu là một phần của quy trình build hoặc kiểm tra kiến trúc. Constructor mặc định ghi kết quả vào thư mục `spring-modulith-docs`.
+`Documenter` belongs to the `spring-modulith-docs` artifact, typically declared in test scope since documentation generation is part of the build or architecture check process. The default constructor writes output to the `spring-modulith-docs` directory.
 
-Để sinh riêng biểu đồ PlantUML tổng quan:
+To generate only the overview PlantUML diagram:
 
 ```java
 new Documenter(ApplicationModules.of(Application.class))
     .writeModulesAsPlantUml();
 ```
 
-Để sinh các biểu đồ riêng cho từng module:
+To generate individual diagrams for each module:
 
 ```java
 new Documenter(ApplicationModules.of(Application.class))
     .writeIndividualModulesAsPlantUml();
 ```
 
-Tên hiển thị được cấu hình bằng `@ApplicationModule(displayName = …)` để tài liệu dễ đọc hơn. Nếu không khai báo display name, `Documenter.DiagramOptions` còn cho phép tùy chỉnh tên hiển thị mặc định cho biểu đồ:
+The display name is configured via `@ApplicationModule(displayName = …)` to make documentation more readable. If a display name is not declared, `Documenter.DiagramOptions` also lets you customize the default display name for diagrams:
 
 ```java
 var options = Documenter.DiagramOptions.defaults()
@@ -210,11 +210,11 @@ new Documenter(ApplicationModules.of(Application.class))
     .writeModulesAsPlantUml(options);
 ```
 
-`withDefaultDisplayName(…)` cung cấp cách đặt nhãn mặc định cho module khi sinh diagram. Nếu module đã có `displayName`, metadata đó là nơi phù hợp để duy trì tên nghiệp vụ nhất quán giữa các loại tài liệu.
+`withDefaultDisplayName(…)` provides a way to set the default label for a module when generating diagrams. If a module already has a `displayName`, that metadata is the right place to maintain a consistent business name across documentation types.
 
-## Ví dụ: đồng bộ tên giữa package, identifier và tài liệu
+## Example: Synchronizing Names Across Packages, Identifiers, and Documentation
 
-Giả sử ứng dụng bán hàng có cấu trúc:
+Suppose an e-commerce application has the following structure:
 
 ```text
 com.acme
@@ -230,95 +230,95 @@ com.acme
     └── internal
 ```
 
-Metadata của `orders`:
+Metadata of `orders`:
 
 ```java
 @ApplicationModule(
     id = "order-management",
-    displayName = "Quản lý đơn hàng"
+    displayName = "Order Management"
 )
 package com.acme.orders;
 ```
 
-Metadata của `inventory`:
+Metadata of `inventory`:
 
 ```java
 @ApplicationModule(
     id = "inventory",
-    displayName = "Quản lý tồn kho"
+    displayName = "Inventory Management"
 )
 package com.acme.inventory;
 ```
 
-Metadata của `shipping`:
+Metadata of `shipping`:
 
 ```java
 @ApplicationModule(
     id = "shipping",
-    displayName = "Giao nhận"
+    displayName = "Shipping"
 )
 package com.acme.shipping;
 ```
 
-`shipping` khai báo dependency bằng identifier:
+`shipping` declares dependencies using identifiers:
 
 ```java
 @ApplicationModule(
     id = "shipping",
-    displayName = "Giao nhận",
+    displayName = "Shipping",
     allowedDependencies = { "order-management", "inventory" }
 )
 package com.acme.shipping;
 ```
 
-Trong cấu hình này, `order-management` là khóa logic để tham chiếu module đơn hàng; `Quản lý đơn hàng` là nhãn xuất hiện trong tài liệu. Nếu package `com.acme.orders` được chuyển sang `com.acme.sales.orders` nhưng identifier vẫn giữ nguyên, các module tiêu thụ không phải đổi dependency chỉ vì package refactor. Nhóm vẫn cần chạy kiểm tra kiến trúc để xác nhận module được phát hiện đúng.
+In this configuration, `order-management` is the logical key to reference the orders module; `Order Management` is the label appearing in documentation. If the `com.acme.orders` package is moved to `com.acme.sales.orders` while keeping the identifier unchanged, consuming modules do not have to change their dependencies just because of the package refactoring. The team still needs to run architecture verification to confirm modules are discovered properly.
 
-Khi sinh component diagram, người đọc có thể nhìn thấy các nhãn nghiệp vụ `Quản lý đơn hàng`, `Quản lý tồn kho` và `Giao nhận`, trong khi mã nguồn và cấu hình tiếp tục dùng identifier ổn định.
+When generating component diagrams, readers can see the business labels `Order Management`, `Inventory Management`, and `Shipping`, while source code and configuration continue using stable identifiers.
 
-## Kiểm tra tính nhất quán của identifier và tài liệu
+## Checking Consistency of Identifiers and Documentation
 
-Trước khi đưa metadata vào nhánh chính, hãy rà soát:
+Before merging metadata to the main branch, review:
 
-1. Mỗi module có identifier duy nhất trong mô hình ứng dụng.
-2. Identifier không chứa `::` và không thay đổi chỉ vì một lần đổi tên hiển thị.
-3. `allowedDependencies` và `sharedModules` tham chiếu đúng identifier, không dùng display name.
-4. `displayName` ngắn, có ý nghĩa nghiệp vụ và nhất quán giữa các module.
-5. Nếu có nhiều package root, chiến lược tên cục bộ, tên đầy đủ hoặc identifier tường minh đã được thống nhất.
-6. Tài liệu và biểu đồ được sinh từ cùng cấu hình `ApplicationModules` mà test kiến trúc sử dụng.
-7. Khi đổi identifier, nhóm cập nhật tất cả tham chiếu và kiểm tra các cấu hình module liên quan.
+1. Each module has a unique identifier in the application model.
+2. Identifiers do not contain `::` and do not change solely because of a display name rename.
+3. `allowedDependencies` and `sharedModules` reference the exact identifier, not the display name.
+4. `displayName` is short, business-meaningful, and consistent across modules.
+5. If there are multiple root packages, the strategy for local names, fully qualified names, or explicit identifiers is standardized.
+6. Documentation and diagrams are generated from the same `ApplicationModules` configuration used by architecture tests.
+7. When changing an identifier, the team updates all references and checks related module configurations.
 
-Nên sinh lại tài liệu sau khi thay đổi `id`, `displayName`, base package hoặc dependency. Nếu biểu đồ được commit vào repository, hãy cập nhật cùng thay đổi kiến trúc để tài liệu không mô tả một mô hình cũ.
+Regenerate documentation after changing `id`, `displayName`, base packages, or dependencies. If diagrams are committed to the repository, update them alongside the architectural change so documentation does not describe an outdated model.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng `displayName` trong `allowedDependencies` | Spring Modulith không tìm module theo nhãn hiển thị đó | Dùng logical identifier |
-| Đổi `id` tùy tiện | Các tham chiếu dependency và cấu hình shared module có thể bị lỗi | Coi identifier là khóa kiến trúc ổn định |
-| Đưa `::` vào `id` | Xung đột với cú pháp tham chiếu named interface | Dùng identifier không chứa dấu phân cách này |
-| Dùng package đầy đủ ở một số nơi và tên cục bộ ở nơi khác | Cấu hình khó đọc và dễ tham chiếu sai | Thống nhất `useFullyQualifiedModuleNames` hoặc đặt id tường minh |
-| Đặt display name theo công nghệ như `JPA Orders` | Tài liệu nhanh chóng lỗi thời khi implementation thay đổi | Đặt tên theo capability nghiệp vụ |
-| Không sinh lại diagram sau khi đổi metadata | Sơ đồ và source code mô tả hai trạng thái khác nhau | Đưa bước sinh tài liệu vào quy trình build phù hợp |
+| Using `displayName` in `allowedDependencies` | Spring Modulith does not find a module by that display label | Use the logical identifier |
+| Changing `id` arbitrarily | Dependency references and shared module configurations may break | Treat the identifier as a stable architectural key |
+| Putting `::` in `id` | Conflicts with named interface reference syntax | Use an identifier without this delimiter |
+| Using full packages in some places and local names in others | Configuration is hard to read and prone to wrong references | Standardize `useFullyQualifiedModuleNames` or set explicit ids |
+| Naming display names after technology like `JPA Orders` | Documentation quickly becomes outdated when implementation changes | Name after business capability |
+| Not regenerating diagrams after changing metadata | Diagrams and source code describe two different states | Include the documentation generation step in the appropriate build workflow |
 
-## Bài tập tự đánh giá
+## Self-Assessment Exercise
 
-Một ứng dụng có hai package root: `com.acme.sales` và `com.acme.support`. Cả hai đều có module con tên `common`. Nhóm muốn tên module trong tài liệu là `Bán hàng dùng chung` và `Hỗ trợ dùng chung`, nhưng các module khác cần tham chiếu chúng bằng tên logic ngắn, ổn định.
+An application has two root packages: `com.acme.sales` and `com.acme.support`. Both have a child module named `common`. The team wants the module names in documentation to be `Sales Shared` and `Support Shared`, while other modules need to reference them with short, stable logical names.
 
-Hãy đề xuất:
+Propose:
 
-1. Identifier và display name cho hai module `common`.
-2. Cách tránh xung đột tên mặc định giữa hai package root.
-3. Cách khai báo dependency từ module khác đến một trong hai module.
-4. Vì sao không nên dùng display name tiếng Việt trong `allowedDependencies`?
-5. Cách sinh lại component diagram và module canvas sau khi thay đổi metadata.
+1. Identifiers and display names for the two `common` modules.
+2. How to avoid default name collisions between the two root packages.
+3. How to declare a dependency from another module to one of the two modules.
+4. Why shouldn't a display name (such as a spaced or localized label) be used in `allowedDependencies`?
+5. How to regenerate component diagrams and module canvases after changing metadata.
 
-Một hướng thiết kế là đặt hai identifier khác nhau, chẳng hạn `sales-common` và `support-common`, cùng display name tương ứng. Nếu muốn giữ tên mặc định đầy đủ theo package, có thể bật `useFullyQualifiedModuleNames = true`. Các module tiêu thụ tham chiếu identifier logic đã thống nhất; `Documenter` dùng display name để tạo tài liệu dễ đọc.
+One design approach is to set two distinct identifiers, such as `sales-common` and `support-common`, with the corresponding display names. If you want to keep fully qualified package-based default names, you can enable `useFullyQualifiedModuleNames = true`. Consuming modules reference the agreed-upon logical identifiers; `Documenter` uses the display names to produce readable documentation.
 
-## Kết luận
+## Conclusion
 
-Identifier là tên logic để tham chiếu application module; display name là nhãn dành cho con người. Đặt identifier ổn định bằng `@ApplicationModule(id = …)`, mô tả module bằng `displayName`, thống nhất cách đặt tên khi có nhiều package root và sinh tài liệu từ cùng mô hình `ApplicationModules`. Nhờ đó, cấu hình dependency vẫn rõ ràng và biểu đồ kiến trúc phản ánh đúng ngôn ngữ nghiệp vụ của hệ thống.
+The identifier is the logical name for referencing an application module; the display name is a label for human readers. Set stable identifiers using `@ApplicationModule(id = …)`, describe modules with `displayName`, standardize naming when multiple root packages exist, and generate documentation from the same `ApplicationModules` model. As a result, dependency configurations remain clear and architectural diagrams accurately reflect the system's business language.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — `ApplicationModule`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/ApplicationModule.html)

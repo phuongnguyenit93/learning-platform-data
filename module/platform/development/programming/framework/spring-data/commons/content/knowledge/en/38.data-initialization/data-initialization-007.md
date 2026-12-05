@@ -1,124 +1,124 @@
-# Quản lý thứ tự dữ liệu liên quan theo yêu cầu store
+# Managing ordering of related data according to store requirements
 
-## 1. Vấn đề cần giải quyết
+## 1. The problem to solve
 
-Trong chương **Khởi tạo dữ liệu** của **SPRING_DATA_COMMONS**, thứ tự khởi tạo cần được xác định từ quan hệ giữa các dữ liệu và khả năng của store đang sử dụng. Một lời gọi repository giúp ứng dụng truy cập dữ liệu qua abstraction chung; nó không làm cho các store có cùng quy tắc về khóa ngoại, tham chiếu, cascade hay transaction.
+In the **Data Initialization** chapter of **SPRING_DATA_COMMONS**, initialization order must be derived from relationships between data and the capabilities of the store in use. A repository call lets the application access data through a common abstraction; it does not give all stores identical rules for foreign keys, references, cascading, or transactions.
 
-Giả sử ứng dụng bán hàng có dữ liệu khởi tạo:
+Suppose a sales application has initialization data:
 
-- Quốc gia `VN`.
-- Khách hàng `customer-001`, thuộc quốc gia `VN`.
-- Đơn hàng `order-001`, thuộc khách hàng `customer-001`.
+- Country `VN`.
+- Customer `customer-001`, belonging to country `VN`.
+- Order `order-001`, belonging to customer `customer-001`.
 
-Nếu một store yêu cầu đối tượng được tham chiếu phải tồn tại trước, kế hoạch phù hợp là:
+If a store requires referenced objects to exist first, an appropriate plan is:
 
 ```text
-Quốc gia → Khách hàng → Đơn hàng
+Country → Customer → Order
 ```
 
-Đưa đơn hàng vào trước có thể gây lỗi ràng buộc hoặc tạo tham chiếu chưa có đích, tùy store. Ngược lại, nếu khách hàng và đơn hàng được nhúng trong cùng một tài liệu hoặc thuộc cùng aggregate được lưu một lần, bài toán có thể không còn là ba lần ghi độc lập.
+Inserting the order first can trigger constraint violations or create dangling references, depending on the store. Conversely, if customer and order are embedded in the same document or belong to the same aggregate saved in one call, the problem may no longer be three independent writes.
 
-Mục tiêu của bài là biết cách:
+The goal of this lesson is to learn how to:
 
-1. Chuyển quan hệ dữ liệu thành kế hoạch khởi tạo có thứ tự.
-2. Phân biệt quan hệ giữa aggregate với dữ liệu được lưu cùng aggregate.
-3. Điều phối repository mà vẫn tôn trọng khả năng của từng store.
-4. Xử lý chạy lại, vòng phụ thuộc, lỗi giữa chừng và thao tác bất đồng bộ.
+1. Turn data relationships into an ordered initialization plan.
+2. Distinguish relationships across aggregates from data saved within the same aggregate.
+3. Coordinate repositories while respecting each store's capabilities.
+4. Handle re-runs, dependency cycles, mid-run failures, and asynchronous operations.
 
-## 2. Bắt đầu bằng đơn vị lưu và quy tắc tham chiếu
+## 2. Start with the unit of persistence and reference rules
 
-Trước khi sắp xếp fixture, hãy trả lời ba câu hỏi:
+Before ordering fixtures, answer three questions:
 
-- **Đơn vị nào được lưu độc lập?** Một aggregate gồm nhiều đối tượng có thể được lưu qua repository của aggregate root.
-- **Tham chiếu có bắt buộc tồn tại khi ghi không?** Điều kiện này có thể do store, mapping hoặc nghiệp vụ áp đặt.
-- **Một lần ghi thực sự hoàn tất khi nào?** Lời gọi repository trả về, flush và transaction commit có thể là các mốc khác nhau.
+- **What unit is saved independently?** An aggregate comprising multiple objects may be saved through the aggregate root's repository.
+- **Must references already exist at write time?** This condition may be imposed by the store, mapping, or business rules.
+- **When is a write truly complete?** Repository method return, flush, and transaction commit can be distinct milestones.
 
-Không thể suy ra cả ba câu trả lời chỉ từ việc repository kế thừa `CrudRepository`.
+None of those three answers can be inferred merely from a repository extending `CrudRepository`.
 
-| Cách tổ chức dữ liệu | Điều cần xác định | Hệ quả với khởi tạo |
+| Data organization | What to determine | Consequence for initialization |
 | --- | --- | --- |
-| Các bản ghi quan hệ có khóa ngoại | Chiều khóa ngoại, khả năng null, ràng buộc duy nhất, thời điểm kiểm tra | Thường tạo bản ghi được tham chiếu trước bản ghi phụ thuộc |
-| Entity trong cùng mô hình JPA | Phía sở hữu quan hệ, cascade được cấu hình, persistence context | Đồng bộ quan hệ theo mapping; thứ tự SQL còn do provider quyết định |
-| Aggregate lưu bằng Spring Data JDBC | Aggregate root, thành phần thuộc aggregate, tham chiếu sang aggregate khác | Lưu qua root phù hợp; tách thứ tự giữa các aggregate độc lập |
-| Document nhúng dữ liệu con | Dữ liệu con thuộc cùng document hay là document riêng | Dữ liệu nhúng không cần một repository riêng chỉ để tạo thứ tự |
-| Document tham chiếu document khác | Kiểu tham chiếu, cơ chế phân giải, chính sách kiểm tra đích | Có thể phải tạo đích trước hoặc tự kiểm tra vì store không áp khóa ngoại |
-| Dữ liệu đồ thị | Quy tắc mapping node, relationship và cách lưu của module | Xác định thao tác tạo endpoint và relationship theo module cụ thể |
+| Relational records with foreign keys | Foreign-key direction, nullability, unique constraints, check timing | Usually create referenced records before dependent records |
+| Entities in the same JPA model | Owning side of relationship, configured cascades, persistence context | Synchronize relationships per mapping; SQL order is still decided by the provider |
+| Aggregates saved via Spring Data JDBC | Aggregate root, inner aggregate members, references to other aggregates | Save via the appropriate root; separate ordering between independent aggregates |
+| Documents embedding child data | Whether child data lives in the same document or a separate document | Embedded data does not need a separate repository solely for ordering |
+| Documents referencing other documents | Reference style, resolution mechanism, target-check policy | May need to create targets first or validate yourself since store lacks foreign keys |
+| Graph data | Node/relationship mapping rules and module save mechanics | Define endpoint and relationship creation steps per specific module |
 
-Bảng này là các điểm cần kiểm tra, không phải cam kết rằng mọi store thuộc cùng nhóm có hành vi giống nhau. Cascade của một module cũng không phải cơ chế phổ quát để tự tìm và khởi tạo toàn bộ dữ liệu liên quan.
+This table is a checklist of things to verify, not a guarantee that all stores in a category behave identically. A module's cascade is also not a universal mechanism to discover and initialize all related data automatically.
 
-### Tham chiếu tồn tại và dữ liệu sẵn sàng để đọc
+### Reference existence vs. data readiness for reads
 
-Một đối tượng có thể đã được ghi vào nguồn dữ liệu chính nhưng chưa xuất hiện trong chỉ mục tìm kiếm hoặc read model cập nhật bất đồng bộ. Nếu giai đoạn sau cần truy vấn qua những thành phần đó, điều kiện chuyển giai đoạn phải bao gồm mức sẵn sàng cần thiết.
+An object may already be written to the primary store yet not yet appear in a search index or asynchronously updated read model. If a later stage queries through those components, stage-transition conditions must include the required readiness level.
 
-Không dùng một khoảng `sleep` cố định để thay thế điều kiện này. Nên kiểm tra trạng thái hoặc chờ tín hiệu có giới hạn thời gian, đồng thời dừng khi vượt thời hạn.
+Do not use a fixed `sleep` to substitute for this condition. Check state or wait for a signal with a bounded timeout, failing cleanly when the deadline is exceeded.
 
-## 3. Mô hình hóa thứ tự bằng đồ thị phụ thuộc
+## 3. Modeling ordering with a dependency graph
 
-Quy ước một cạnh `A → B` nghĩa là **A phải sẵn sàng trước khi bắt đầu tạo B**.
+Define an edge `A → B` to mean **A must be ready before starting to create B**.
 
 ```mermaid
 flowchart LR
-    A[Quốc gia] --> B[Khách hàng]
-    B --> C[Đơn hàng]
-    D[Sản phẩm] --> E[Chi tiết đơn hàng]
+    A[Country] --> B[Customer]
+    B --> C[Order]
+    D[Product] --> E[Order Line]
     C --> E
 ```
 
-Ở đây, chi tiết đơn hàng cần cả đơn hàng và sản phẩm. Một kế hoạch hợp lệ là:
+Here, an order line requires both an order and a product. A valid plan is:
 
-| Giai đoạn | Dữ liệu | Điều kiện bắt đầu |
+| Stage | Data | Starting precondition |
 | --- | --- | --- |
-| 1 | Quốc gia, sản phẩm | Schema, mapping và kết nối đã sẵn sàng |
-| 2 | Khách hàng | Quốc gia tương ứng đã tồn tại |
-| 3 | Đơn hàng | Khách hàng tương ứng đã tồn tại |
-| 4 | Chi tiết đơn hàng | Đơn hàng và sản phẩm tương ứng đã tồn tại |
+| 1 | Country, product | Schema, mappings, and connection are ready |
+| 2 | Customer | Corresponding country exists |
+| 3 | Order | Corresponding customer exists |
+| 4 | Order line | Corresponding order and product exist |
 
-Quốc gia và sản phẩm không phụ thuộc nhau trong ví dụ này. Chúng có thể nằm cùng một giai đoạn, nhưng chỉ nên chạy song song khi transaction, kết nối và store cho phép. Một thứ tự tuần tự ổn định thường dễ kiểm tra hơn đối với fixture nhỏ.
+Country and product do not depend on each other in this example. They may share a stage, though they should run in parallel only when transactions, connections, and the store permit. A stable sequential order is usually easier to verify for small fixtures.
 
-### Cách lập kế hoạch
+### How to construct the plan
 
-Có thể áp dụng sắp xếp topo cho một đồ thị không có chu trình:
+Topological sorting can be applied to an acyclic graph:
 
 ```text
-1. Thu thập các nhóm dữ liệu và dependency bắt buộc.
-2. Chọn các nhóm chưa xử lý và không còn dependency chưa hoàn tất.
-3. Sắp các nhóm được chọn theo một khóa ổn định nếu cần kết quả lặp lại.
-4. Thực thi, xác nhận hoàn tất và loại các dependency đã được đáp ứng.
-5. Lặp lại đến khi hết nhóm.
-6. Nếu vẫn còn nhóm nhưng không chọn được nhóm nào: báo vòng phụ thuộc.
+1. Collect data groups and required dependencies.
+2. Select unprocessed groups with no remaining unfinished dependencies.
+3. Sort selected groups by a stable key if deterministic results are needed.
+4. Execute, verify completion, and clear satisfied dependencies.
+5. Repeat until no groups remain.
+6. If groups remain yet none can be selected: report a dependency cycle.
 ```
 
-Đối với fixture nhỏ, có thể khai báo trực tiếp các giai đoạn thay vì xây một framework sắp xếp động. Điều quan trọng là dependency được diễn đạt rõ và mọi giai đoạn đều có điều kiện hoàn tất.
+For small fixtures, stages can be declared directly rather than building a dynamic sorting framework. What matters is expressing dependencies clearly and giving every stage a completion condition.
 
-Thứ tự tên file hoặc thứ tự do hệ thống file trả về không thể thay thế đồ thị này. Tiền tố như `01-`, `02-` có thể giúp người đọc, nhưng chương trình vẫn phải đọc và thực thi theo kế hoạch tường minh.
+Filenames or filesystem traversal order cannot replace this graph. Prefixes like `01-`, `02-` help human readers, yet the program must still read and execute according to an explicit plan.
 
-## 4. Phân biệt các loại thứ tự trong ứng dụng Spring
+## 4. Distinguishing kinds of ordering in a Spring application
 
-Các cơ chế sắp xếp ở những tầng khác nhau giải quyết những việc khác nhau.
+Ordering mechanisms at different layers solve different problems.
 
-| Loại thứ tự | Ví dụ | Điều nó không tự bảo đảm |
+| Ordering kind | Example | What it does not guarantee on its own |
 | --- | --- | --- |
-| Khởi tạo bean | Khai báo dependency giữa các bean | Không tự lập kế hoạch phụ thuộc giữa các bản ghi |
-| Chạy tác vụ khởi động | Sắp thứ tự các runner có hỗ trợ ordering | Không bảo đảm một tác vụ con chạy bất đồng bộ đã hoàn tất |
-| Gọi repository | Gọi lưu quốc gia rồi lưu khách hàng | Không quy định thứ tự SQL hoặc thời điểm commit cho mọi store |
-| Đồng bộ với store | Flush hoặc thao tác tương đương của module | Không đồng nghĩa transaction đã commit |
-| Hiển thị qua read model | Chờ chỉ mục hoặc projection cập nhật | Không được bảo đảm chỉ nhờ lệnh ghi thành công |
+| Bean initialization | Declaring dependencies between beans | Does not automatically plan dependencies between records |
+| Startup task execution | Ordering runners that support ordering | Does not guarantee an asynchronous subtask has finished |
+| Repository calls | Saving country then saving customer | Does not dictate SQL ordering or commit timing across all stores |
+| Store synchronization | Flush or module equivalent | Does not mean the transaction has committed |
+| Visibility in read models | Waiting for index or projection updates | Not guaranteed merely because a write succeeded |
 
-`@DependsOn` mô tả dependency khởi tạo bean; nó không phải công cụ xác định quan hệ giữa khách hàng và đơn hàng. Tương tự, `@Order` chỉ có tác dụng khi cơ chế đang sử dụng thực sự đọc thông tin ordering đó.
+`@DependsOn` expresses bean initialization dependencies; it is not a tool for ordering customers and orders. Likewise, `@Order` only works when the mechanism in use actually reads that ordering metadata.
 
-Một bộ điều phối gọi lần lượt các giai đoạn thường thể hiện dependency dữ liệu rõ hơn nhiều runner rời rạc. Dù chọn cách nào, tác vụ khởi tạo phải được đặt sau bước chuẩn bị schema, collection hoặc cấu trúc cần thiết của store, theo cơ chế khởi động của ứng dụng.
+A coordinator invoking stages sequentially usually expresses data dependencies much more clearly than scattered runners. Either way, initialization tasks must run after the step preparing schemas, collections, or required store structures according to the application's startup mechanism.
 
-## 5. Thiết kế fixture để phân giải quan hệ rõ ràng
+## 5. Designing fixtures for explicit relationship resolution
 
-Fixture nên sử dụng khóa ổn định để mô tả quan hệ, thay vì dự đoán ID tự sinh của store.
+Fixtures should use stable keys to express relationships rather than guessing store-generated IDs.
 
 ```json
 {
   "countries": [
-    { "code": "VN", "name": "Việt Nam" }
+    { "code": "VN", "name": "Vietnam" }
   ],
   "customers": [
-    { "key": "customer-001", "name": "Nguyễn An", "countryCode": "VN" }
+    { "key": "customer-001", "name": "Nguyen An", "countryCode": "VN" }
   ],
   "orders": [
     { "key": "order-001", "customerKey": "customer-001" }
@@ -126,35 +126,35 @@ Fixture nên sử dụng khóa ổn định để mô tả quan hệ, thay vì d
 }
 ```
 
-Đây là định dạng fixture cho bộ điều phối minh họa trong bài, không phải định dạng có thể mặc định đưa thẳng vào repository populator.
+This is a fixture format for the coordinator illustrated in this lesson, not a format you can feed straight into a repository populator by default.
 
-Bộ điều phối phân giải:
+The coordinator resolves:
 
 ```text
-countryCode "VN"             → ID quốc gia thực tế
-customerKey "customer-001"   → ID khách hàng thực tế
+countryCode "VN"             → actual country ID
+customerKey "customer-001"   → actual customer ID
 ```
 
-Các ID thực tế có thể được store sinh ra. Khi dùng repository, phải lấy entity hoặc kết quả được trả về từ thao tác lưu để sử dụng ID, thay vì giả định đối tượng đầu vào luôn được cập nhật tại chỗ.
+Actual IDs may be generated by the store. When using repositories, capture the entity or result returned by the save operation to obtain the ID, instead of assuming the input object is always mutated in place.
 
-### Kiểm tra trước khi ghi
+### Pre-write validation
 
-Với một fixture khép kín, trong đó mọi dữ liệu được tham chiếu đều phải có mặt trong fixture, kiểm tra tối thiểu gồm:
+For a self-contained fixture where all referenced data must appear inside the fixture, minimum checks include:
 
-- Không trùng khóa quốc gia, khóa khách hàng hoặc khóa đơn hàng.
-- Mỗi `countryCode` của khách hàng đều tồn tại trong danh sách quốc gia.
-- Mỗi `customerKey` của đơn hàng đều tồn tại trong danh sách khách hàng.
-- Giá trị bắt buộc hợp lệ và không có vòng phụ thuộc không được xử lý.
+- No duplicate country codes, customer keys, or order keys.
+- Every customer's `countryCode` exists in the country list.
+- Every order's `customerKey` exists in the customer list.
+- Required values are valid and no unhandled dependency cycles exist.
 
-Nếu cho phép tham chiếu đến dữ liệu đã có trong store, cần thay quy tắc khép kín bằng bước phân giải kết hợp fixture và store. Không nên âm thầm coi một đích bị thiếu là dữ liệu có thể bỏ qua.
+If references to data already present in the store are allowed, replace the self-contained rule with a resolution step combining fixture and store. Do not silently treat a missing target as data that can be skipped.
 
-Việc kiểm tra trước giúp phát hiện nhiều lỗi sớm. Nó không loại bỏ nhu cầu về ràng buộc ở store, vì dữ liệu có thể thay đổi giữa lúc kiểm tra và lúc ghi.
+Pre-validation catches many errors early. It does not remove the need for store constraints, because data can still change between validation and write time.
 
-## 6. Minh họa bộ điều phối độc lập với mapping của store
+## 6. Illustrating a coordinator independent of store mapping
 
-Ví dụ dưới đây dùng Java 17 và một cổng `SeedStore`. Cổng này là mã ứng dụng tự định nghĩa, **không phải API của Spring Data Commons**. Adapter triển khai cổng bằng repository của module đang sử dụng.
+The example below uses Java 17 and a `SeedStore` port. This port is application-defined code, **not a Spring Data Commons API**. Adapters implement the port using the active module's repositories.
 
-Cách tách này giữ cho kế hoạch phụ thuộc giống nhau, trong khi adapter quyết định cách biểu diễn quan hệ bằng ID, entity reference hoặc cơ chế phù hợp khác. Ví dụ giả định ID đã được quy về `String`; ứng dụng thực tế có thể dùng kiểu ID riêng.
+This separation keeps the dependency plan identical while adapters decide how to represent relationships via IDs, entity references, or another suitable mechanism. The example assumes IDs are normalized to `String`; real applications may use their own ID types.
 
 ```java
 import java.util.HashMap;
@@ -188,7 +188,7 @@ public final class SeedCoordinator {
         this.store = store;
     }
 
-    // Tiền điều kiện: fixture đã qua kiểm tra cấu trúc và dependency.
+    // Precondition: fixtures have passed structure and dependency validation.
     public void seed(
             List<CountrySeed> countries,
             List<CustomerSeed> customers,
@@ -197,14 +197,14 @@ public final class SeedCoordinator {
         Map<String, String> countryIds = new HashMap<>();
         Map<String, String> customerIds = new HashMap<>();
 
-        // Giai đoạn 1: tạo hoặc nhận diện quốc gia đã có.
+        // Stage 1: create or identify existing countries.
         for (CountrySeed country : countries) {
             String id = store.findCountryIdByCode(country.code())
                     .orElseGet(() -> store.insertCountry(country));
             countryIds.put(country.code(), id);
         }
 
-        // Giai đoạn 2: phân giải quốc gia trước khi tạo khách hàng.
+        // Stage 2: resolve country before creating customers.
         for (CustomerSeed customer : customers) {
             String countryId = requireId(
                     countryIds, customer.countryCode(), "countryCode");
@@ -214,12 +214,12 @@ public final class SeedCoordinator {
 
             if (!countryId.equals(state.countryId())) {
                 throw new IllegalStateException(
-                        "Khách hàng có quốc gia khác fixture: " + customer.key());
+                        "Customer has a different country than fixture: " + customer.key());
             }
             customerIds.put(customer.key(), state.id());
         }
 
-        // Giai đoạn 3: phân giải khách hàng trước khi tạo đơn hàng.
+        // Stage 3: resolve customer before creating orders.
         for (OrderSeed order : orders) {
             String customerId = requireId(
                     customerIds, order.customerKey(), "customerKey");
@@ -229,7 +229,7 @@ public final class SeedCoordinator {
 
             if (!customerId.equals(state.customerId())) {
                 throw new IllegalStateException(
-                        "Đơn hàng có khách hàng khác fixture: " + order.key());
+                        "Order has a different customer than fixture: " + order.key());
             }
         }
     }
@@ -239,129 +239,129 @@ public final class SeedCoordinator {
         String id = ids.get(key);
         if (id == null) {
             throw new IllegalArgumentException(
-                    "Không phân giải được " + field + ": " + key);
+                    "Cannot resolve " + field + ": " + key);
         }
         return id;
     }
 }
 ```
 
-### Hợp đồng mà adapter cần đáp ứng
+### Contract the adapter must satisfy
 
-- `find...` tìm theo khóa ổn định của fixture và trả đúng ID đang có trong store.
-- `insert...` tạo dữ liệu thiếu, biểu diễn quan hệ theo mapping của store và trả kết quả đã lưu.
-- Nếu quan hệ không được phép thay đổi, adapter hoặc bộ điều phối phải phát hiện xung đột thay vì tự gán lại.
-- Các lỗi của store phải được truyền ra để bộ điều phối dừng giai đoạn phụ thuộc.
+- `find...` queries by the fixture's stable key and returns the exact ID existing in the store.
+- `insert...` creates missing data, represents relationships according to the store's mapping, and returns the saved result.
+- If a relationship is not allowed to change, the adapter or coordinator must detect conflicts rather than reassigning silently.
+- Store errors must propagate so the coordinator halts dependent stages.
 
-Ví dụ chủ động giữ nguyên dữ liệu đã tồn tại và chỉ kiểm tra những quan hệ được minh họa. Nó không đồng bộ mọi thuộc tính như tên quốc gia hay tên khách hàng. Nếu fixture phải cập nhật các thuộc tính đó, cần định nghĩa chính sách cập nhật riêng để tránh ghi đè dữ liệu người dùng đã sửa.
+The example deliberately preserves existing data and verifies only the illustrated relationships. It does not sync all attributes such as country names or customer names. If fixtures must update those attributes, define a separate update policy to avoid overwriting user-edited data.
 
-Các phương thức `find...ByKey` ở cổng không có nghĩa Spring Data tự cung cấp sẵn những truy vấn đó. Adapter có thể khai báo derived query, truy vấn tường minh hoặc dùng khóa chính phù hợp, theo khả năng của module. `CrudRepository` cung cấp những thao tác nền như tìm theo ID và lưu; mô hình quan hệ vẫn do domain cùng mapping của store quyết định.
+`find...ByKey` methods on the port do not imply Spring Data provides those queries automatically. Adapters can declare derived queries, explicit queries, or use primary keys appropriately per the module's capabilities. `CrudRepository` provides foundational operations like lookup by ID and save; the relationship model is still governed by your domain and store mapping.
 
-### Tránh giả định về `saveAll`
+### Avoid assumptions about `saveAll`
 
-Không dựa vào `saveAll` như một bộ sắp xếp dependency giữa các aggregate. Lời gọi này không phải cam kết chung rằng Spring Data sẽ phân tích mọi quan hệ rồi tự tạo cha trước con.
+Do not rely on `saveAll` as an inter-aggregate dependency sorter. Calling it is not a general guarantee that Spring Data will analyze all relationships and automatically create parents before children.
 
-Nếu một giai đoạn dùng `saveAll`, hãy chuẩn bị các tham chiếu cần thiết trước và xử lý kết quả lưu theo hợp đồng của module. Với API trả về nhiều entity, cũng không nên ghép kết quả với fixture chỉ bằng vị trí phần tử nếu hợp đồng không bảo đảm thứ tự; dùng khóa định danh rõ ràng để đối chiếu.
+If a stage uses `saveAll`, prepare required references beforehand and handle save results according to the module's contract. For APIs returning multiple entities, also avoid matching results to fixtures solely by element position unless the contract guarantees order; use explicit identifying keys for matching.
 
-## 7. Repository populator không thay thế kế hoạch phụ thuộc
+## 7. Repository populators do not replace a dependency plan
 
-Spring Data Commons có hạ tầng repository population để đưa dữ liệu từ tài nguyên đầu vào vào repository. Hạ tầng này hữu ích cho dữ liệu mẫu, nhưng không nên mặc định coi nó là công cụ giải dependency của toàn bộ mô hình nghiệp vụ.
+Spring Data Commons includes repository population infrastructure to move data from input resources into repositories. This infrastructure is handy for sample data, yet should not be treated by default as a dependency solver for an entire business model.
 
-Khi chọn dùng populator, cần xác định riêng:
+When choosing a populator, determine separately:
 
-1. Dữ liệu được chuyển thành kiểu domain nào và repository nào tiếp nhận kiểu đó.
-2. Danh sách tài nguyên và thứ tự xử lý có được cấu hình, hỗ trợ rõ ràng không.
-3. Tham chiếu trong dữ liệu đầu vào được phân giải bằng cơ chế nào.
-4. Mapping có hỗ trợ cách biểu diễn quan hệ đang dùng không.
-5. Khi nào quá trình chạy, transaction nào bao quanh nó và lỗi được truyền ra sao.
+1. Which domain type data converts into and which repository receives that type.
+2. Whether the resource list and processing order are explicitly configured and supported.
+3. By which mechanism references inside input data are resolved.
+4. Whether mapping supports the relationship representation in use.
+5. When the process runs, which transaction wraps it, and how errors propagate.
 
-Việc một trường chứa chuỗi `"customer-001"` không tự biến chuỗi đó thành entity khách hàng đã được quản lý. Việc chuyển đổi có thể cần ID đã biết, custom conversion hoặc bộ điều phối phân giải khóa như ví dụ trên.
+A field containing the string `"customer-001"` does not automatically turn that string into a managed customer entity. Conversion may require known IDs, custom conversions, or a key-resolving coordinator like the example above.
 
-Nếu đầu vào gồm nhiều loại dữ liệu có dependency phức tạp, có thể chia fixture thành các giai đoạn rõ ràng và dùng tác vụ điều phối riêng. Không dựa vào wildcard tài nguyên, thứ tự khai báo ngẫu nhiên hoặc thời điểm khởi tạo bean để suy ra tính đúng đắn của quan hệ.
+If input comprises multiple data types with complex dependencies, split fixtures into explicit stages and use a dedicated coordination task. Do not rely on resource wildcards, arbitrary declaration order, or bean initialization timing to infer relationship correctness.
 
-## 8. Chọn ranh giới transaction theo store
+## 8. Choosing transaction boundaries by store
 
-### Một transaction bao quanh toàn bộ kế hoạch
+### One transaction wrapping the entire plan
 
-Nếu store và cấu hình hỗ trợ, có thể chạy các giai đoạn trong một transaction để cùng commit hoặc rollback. Với Spring transaction theo proxy, phương thức transactional cần được gọi qua bean/proxy phù hợp; tự gọi nội bộ một phương thức được gắn annotation không tự tạo ra ranh giới transaction mới theo cơ chế proxy thông thường.
+If the store and configuration support it, stages can run inside a single transaction so they commit or roll back together. With proxy-based Spring transactions, the transactional method must be invoked through the proper bean/proxy; self-invoking an annotated method does not create a new transaction boundary under standard proxy mechanics.
 
-Trong cùng transaction, dữ liệu được ghi trước có thể được dùng để tạo quan hệ tiếp theo theo quy tắc của store. Không cần commit riêng từng quốc gia chỉ để tạo khách hàng nếu store cho phép toàn bộ chuỗi ghi nằm trong cùng transaction.
+Within the same transaction, previously written data can be used to create subsequent relationships per store rules. You do not need to commit each country separately just to create customers if the store allows the whole write chain inside one transaction.
 
-Với JPA, cần nhớ:
+With JPA, remember:
 
-- Lời gọi `save` không cam kết SQL tương ứng được gửi ngay lập tức.
-- Provider quyết định các chi tiết flush và thứ tự SQL theo mapping, trạng thái entity và cấu hình.
-- Lỗi ràng buộc có thể chỉ xuất hiện ở flush hoặc commit.
-- Flush thành công chưa có nghĩa transaction đã commit thành công.
+- Calling `save` does not guarantee the corresponding SQL executes immediately.
+- The provider decides flush details and SQL ordering based on mapping, entity state, and configuration.
+- Constraint errors may only surface at flush or commit.
+- A successful flush does not mean the transaction has committed successfully.
 
-Chỉ bổ sung flush tường minh khi có lý do cụ thể từ store hoặc bước xử lý tiếp theo. Flush mọi bản ghi không phải cách chung để sửa dependency hoặc mapping sai.
+Only add explicit flushes when a specific reason from the store or subsequent step requires it. Flushing every record is not a general fix for broken dependencies or mappings.
 
-### Nhiều transaction hoặc nhiều store
+### Multiple transactions or multiple stores
 
-Nếu các giai đoạn commit độc lập, việc tạo quốc gia thành công rồi tạo khách hàng thất bại có thể để lại dữ liệu một phần. Trường hợp nhiều store cũng không tự có transaction nguyên tử chỉ vì các adapter dùng Spring Data.
+If stages commit independently, creating a country successfully and then failing to create a customer can leave partial data. Multiple stores also do not automatically get atomic transactions merely because adapters use Spring Data.
 
-Khi đó cần thiết kế:
+In those cases, design:
 
-- Khóa ổn định để chạy lại và nhận diện dữ liệu đã tạo.
-- Trạng thái tiến độ đủ chính xác để biết giai đoạn nào đã hoàn tất.
-- Cách phục hồi hoặc bù trừ cho những phần đã ghi.
-- Điều kiện cho phép ứng dụng phục vụ khi fixture chưa hoàn chỉnh.
+- Stable keys for re-runs and identifying already-created data.
+- Progress state accurate enough to know which stage completed.
+- Recovery or compensation for partially written parts.
+- Conditions determining whether the application may serve traffic when fixtures are incomplete.
 
-Nếu ghi checkpoint riêng, phải tính cả tình huống dữ liệu đã commit nhưng checkpoint chưa được ghi. Checkpoint hỗ trợ phục hồi; nó không thay thế tính an toàn khi chạy lại.
+If recording checkpoints separately, account for the case where data committed yet the checkpoint failed to record. Checkpoints aid recovery; they do not replace safe re-runnability.
 
-## 9. Chạy lại an toàn và xử lý nhiều tiến trình
+## 9. Safe re-runs and multi-process handling
 
-Một fixture thường được chạy lại trong môi trường phát triển, kiểm thử hoặc sau khi tác vụ khởi tạo bị gián đoạn. Kết quả mong muốn là tránh sinh thêm dữ liệu trùng và không làm thay đổi quan hệ ngoài chính sách đã định.
+Fixtures are often re-run in development, testing, or after an interrupted initialization task. The desired outcome is avoiding duplicate data and leaving relationships unchanged outside defined policies.
 
-Với ví dụ trong bài, chính sách là:
+For the lesson's example, the policy is:
 
-| Tình trạng | Hành vi |
+| Condition | Behavior |
 | --- | --- |
-| Chưa có khóa fixture | Tạo dữ liệu và ghi nhận ID thực tế |
-| Đã có khóa, quan hệ khớp | Dùng lại đối tượng hiện có |
-| Đã có khóa, quan hệ khác | Báo lỗi có khóa fixture để xử lý |
-| Thiếu dữ liệu được tham chiếu | Dừng trước khi tạo đối tượng phụ thuộc |
+| Fixture key absent | Create data and capture actual ID |
+| Key exists, relationship matches | Reuse existing object |
+| Key exists, relationship differs | Raise error with fixture key for handling |
+| Referenced data missing | Halt before creating dependent objects |
 
-Chuỗi thao tác `find` rồi `insert` trong ví dụ **không tự an toàn khi nhiều tiến trình chạy đồng thời**. Hai tiến trình có thể cùng quan sát thấy dữ liệu chưa tồn tại.
+The `find` then `insert` sequence in the example **is not automatically safe when multiple processes run concurrently**. Two processes can both observe that the data does not yet exist.
 
-Ứng dụng cần bổ sung cơ chế phù hợp, chẳng hạn:
+The application must add appropriate safeguards, such as:
 
-- Bảo đảm chỉ một tác vụ khởi tạo được chạy tại một thời điểm.
-- Thiết lập ràng buộc duy nhất trên khóa fixture khi store hỗ trợ.
-- Dùng cơ chế tạo có điều kiện hoặc upsert nếu store cung cấp và chính sách cập nhật cho phép.
-- Xử lý xung đột duy nhất bằng quy trình đọc lại hoặc retry theo quy tắc transaction của store.
+- Ensuring only one initialization task executes at a time.
+- Defining unique constraints on fixture keys when the store supports them.
+- Using conditional creation or upsert mechanisms if the store provides them and the update policy allows.
+- Handling unique conflicts via a re-read or retry workflow obeying the store's transaction rules.
 
-Không nên bắt lỗi ràng buộc rồi tiếp tục dùng một transaction đã bị đánh dấu rollback. Cách phục hồi phải phù hợp với transaction và driver đang sử dụng.
+Do not catch a constraint error and keep using a transaction already marked for rollback. Recovery handling must match the active transaction manager and driver.
 
-## 10. Khi đồ thị có vòng phụ thuộc
+## 10. When the graph has dependency cycles
 
-Ví dụ hai phòng ban tham chiếu lẫn nhau, hoặc hai đối tượng bắt buộc cùng có tham chiếu đến nhau:
+For instance, two departments referencing each other, or two objects requiring mutual references:
 
 ```text
 A → B → A
 ```
 
-Không tồn tại thứ tự topo cho vòng này. Đổi tên file hoặc đảo hai lời gọi repository sẽ không giải quyết được.
+No topological order exists for this cycle. Renaming files or swapping two repository calls will not solve it.
 
-Có thể cân nhắc những phương án sau theo điều kiện thực tế:
+Consider these options depending on real constraints:
 
-| Phương án | Khi có thể áp dụng |
+| Option | When applicable |
 | --- | --- |
-| Gom về cùng aggregate hoặc đơn vị lưu | Mô hình nghiệp vụ và store thực sự hỗ trợ ghi cùng đơn vị |
-| Khởi tạo hai lượt | Cho phép tạo đối tượng chưa có quan hệ, rồi cập nhật liên kết sau |
-| Cấp ID trước | Store cho phép xác định trước ID; vẫn phải xử lý quy tắc kiểm tra tham chiếu |
-| Trì hoãn kiểm tra ràng buộc | Store hỗ trợ loại ràng buộc đó và được cấu hình phù hợp |
-| Điều chỉnh mô hình | Dependency hiện tại không phản ánh đúng nhu cầu nghiệp vụ |
+| Combine into one aggregate or persistence unit | Business model and store genuinely support saving as one unit |
+| Two-pass initialization | Creating objects without relationships first, then updating links afterward is allowed |
+| Pre-assign IDs | Store permits pre-determined IDs; reference-check rules must still be handled |
+| Defer constraint checking | Store supports deferred constraints and is configured accordingly |
+| Adjust the model | Current dependency does not accurately reflect business needs |
 
-Cấp ID trước chỉ giải quyết việc biết định danh. Nó không khiến một khóa ngoại bắt buộc lập tức chấp nhận tham chiếu đến bản ghi chưa tồn tại.
+Pre-assigning IDs only makes identifiers known beforehand. It does not make an immediate mandatory foreign key accept a reference to a non-existent record.
 
-Khởi tạo hai lượt cũng chỉ hợp lệ khi trạng thái trung gian được cho phép hoặc được bao trong ranh giới có khả năng giữ tính nhất quán theo yêu cầu. Không mặc định tắt kiểm tra ràng buộc để nạp fixture, vì cách đó có thể để lại dữ liệu sai mà tác vụ vẫn báo thành công.
+Two-pass initialization is also valid only when intermediate states are permitted or wrapped in a boundary preserving required consistency. Do not disable constraint checks by default just to load fixtures, as that can leave corrupt data while the task reports success.
 
-## 11. Giữ thứ tự trong luồng reactive
+## 11. Preserving order in reactive flows
 
-Trong tác vụ reactive, thứ tự viết các câu lệnh Java không đủ để chứng minh thứ tự hoàn tất thao tác ghi.
+In reactive tasks, the order in which Java statements appear is not enough to prove write completion order.
 
-Ví dụ sau tạo ba subscription độc lập và không diễn đạt dependency:
+The following example creates three independent subscriptions and expresses no dependencies:
 
 ```java
 seedCountries().subscribe();
@@ -369,20 +369,20 @@ seedCustomers().subscribe();
 seedOrders().subscribe();
 ```
 
-Nếu các phương thức trả về `Mono<Void>`, có thể ghép thành một pipeline:
+If methods return `Mono<Void>`, chain them into a single pipeline:
 
 ```java
 Mono<Void> seed = Mono.defer(this::seedCountries)
         .then(Mono.defer(this::seedCustomers))
         .then(Mono.defer(this::seedOrders));
 
-// Trả Mono này cho thành phần gọi để nó quản lý việc thực thi và lỗi.
+// Return this Mono to the caller so it manages execution and errors.
 return seed;
 ```
 
-Các giai đoạn sau chỉ được bắt đầu khi giai đoạn trước hoàn tất thành công. `defer` giữ việc tạo tác vụ của từng giai đoạn đến lúc được subscribe tương ứng. Mỗi helper phải thực sự trả về tín hiệu hoàn tất của toàn bộ việc ghi trong giai đoạn đó.
+Later stages begin only after the preceding stage completes successfully. `defer` delays building each stage's work until it is subscribed to. Each helper must truly return the completion signal for all writes in that stage.
 
-Nếu cần lưu tuần tự từng phần tử trong một giai đoạn, có thể dùng `concatMap`:
+If items within a stage must be saved sequentially, use `concatMap`:
 
 ```java
 return Flux.fromIterable(customers)
@@ -390,44 +390,44 @@ return Flux.fromIterable(customers)
         .then();
 ```
 
-`flatMap` có thể thực hiện đồng thời nhiều tác vụ; chỉ dùng khi các phần tử độc lập và việc chạy đồng thời được chấp nhận. `flatMapSequential` giữ thứ tự phát kết quả nhưng vẫn có thể chạy các publisher bên trong đồng thời, nên không thay thế yêu cầu tuần tự của dependency ghi.
+`flatMap` can execute multiple tasks concurrently; use it only when items are independent and concurrency is acceptable. `flatMapSequential` preserves emission order yet may still subscribe to inner publishers concurrently, so it does not replace sequential write dependencies.
 
-Pipeline có thứ tự không tự tạo transaction. Nếu cần transaction reactive, phải có store, transaction manager và cách áp dụng transaction tương ứng. Thành phần gọi cũng phải chờ tín hiệu hoàn tất trước khi công bố khởi tạo đã xong.
+An ordered pipeline does not create a transaction by itself. If reactive transactions are needed, you need a supporting store, reactive transaction manager, and matching transaction boundaries. The caller must also await the completion signal before declaring initialization done.
 
-## 12. Xác nhận kết quả và chẩn đoán lỗi
+## 12. Verifying outcomes and diagnosing errors
 
-Thành công không chỉ là các phương thức `save` không ném lỗi ngay tại thời điểm gọi. Sau khi thao tác ghi và transaction cần thiết đã hoàn tất, nên xác nhận các bất biến quan trọng:
+Success is more than `save` methods not throwing immediately at call time. After writes and required transactions finish, verify key invariants:
 
-- Mọi khóa fixture bắt buộc đều tồn tại đúng theo chính sách duy nhất.
-- Mỗi khách hàng tham chiếu đúng quốc gia.
-- Mỗi đơn hàng tham chiếu đúng khách hàng.
-- Không có bản ghi phụ thuộc bị mồ côi theo quy tắc nghiệp vụ.
-- Chạy lại fixture không làm tăng số lượng đối tượng cùng khóa.
+- Every required fixture key exists according to the uniqueness policy.
+- Each customer references the right country.
+- Each order references the right customer.
+- No dependent records are orphaned under business rules.
+- Re-running the fixture does not increase object counts per key.
 
-Chỉ đếm số bản ghi là chưa đủ: hai đơn hàng có thể tồn tại nhưng liên kết nhầm khách hàng.
+Merely counting records is insufficient: two orders might exist yet point to the wrong customers.
 
-| Biểu hiện | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to check | Resolution approach |
 | --- | --- | --- |
-| Lỗi khóa ngoại khi nạp đơn hàng | Thiếu khách hàng, sai ID, mapping hoặc thời điểm kiểm tra | Kiểm tra giai đoạn khách hàng và ID dùng để liên kết |
-| Không lỗi nhưng tham chiếu không tìm được đích | Store không kiểm tra toàn vẹn tham chiếu | Thêm bước phân giải và xác nhận bất biến |
-| Có đủ bản ghi nhưng quan hệ sai | Ghép ID theo vị trí hoặc đoán ID tự sinh | Ánh xạ theo khóa ổn định và kết quả lưu |
-| Chạy lại xuất hiện dữ liệu trùng | Không có chính sách nhận diện hoặc thiếu ràng buộc đồng thời | Bổ sung khóa ổn định và cơ chế bảo vệ ở store |
-| Một phần dữ liệu tồn tại sau lỗi | Các giai đoạn commit riêng hoặc nhiều store | Phục hồi theo checkpoint và chính sách chạy lại |
-| Tác vụ reactive báo xong quá sớm | Subscription độc lập hoặc bỏ tín hiệu hoàn tất | Ghép và chờ một pipeline biểu diễn toàn bộ dependency |
-| Lỗi chỉ xuất hiện khi commit | Ràng buộc được kiểm tra muộn | Đánh giá thành công sau khi transaction kết thúc |
+| Foreign-key error when loading orders | Missing customer, wrong ID, mapping, or check timing | Inspect customer stage and IDs used for linking |
+| No error yet references point nowhere | Store does not enforce referential integrity | Add resolution steps and invariant verification |
+| Right record count yet wrong relationships | Matching IDs by position or guessing auto-generated IDs | Map by stable keys and saved return values |
+| Reload produces duplicate data | Missing identification policy or concurrency constraint | Add stable keys and store-level uniqueness guards |
+| Partial data exists after error | Stages commit separately or span multiple stores | Recover via checkpoints and re-run policies |
+| Reactive task reports done too early | Independent subscriptions or discarded completion signals | Compose and await one pipeline representing full dependencies |
+| Errors only appear on commit | Constraints checked late | Evaluate success after the transaction ends |
 
-Log phục vụ chẩn đoán nên chứa tên giai đoạn, khóa fixture đang xử lý và dependency bị thiếu. Nếu lỗi là `order-001` không phân giải được `customer-001`, thông báo cần thể hiện cả hai khóa để người vận hành truy được nguồn lỗi.
+Diagnostic logs should include stage name, fixture key being processed, and missing dependency. If the error is `order-001` failing to resolve `customer-001`, the message should show both keys so operators can trace the source.
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Cho fixture gồm quốc gia, khách hàng, sản phẩm, đơn hàng và chi tiết đơn hàng:
+Given fixtures comprising countries, customers, products, orders, and order lines:
 
-1. Vẽ đồ thị với quy ước cạnh từ dữ liệu tiên quyết sang dữ liệu phụ thuộc.
-2. Chọn store cụ thể, ghi rõ đơn vị aggregate, kiểu tham chiếu và khả năng transaction.
-3. Lập các giai đoạn khởi tạo và xác định thời điểm mỗi giai đoạn được coi là hoàn tất.
-4. Thử thiếu một sản phẩm được chi tiết đơn hàng tham chiếu; kiểm tra tác vụ dừng và báo đúng khóa.
-5. Chạy fixture hai lần; kiểm tra cả số lượng lẫn quan hệ không đổi ngoài chính sách cập nhật.
-6. Mô phỏng lỗi sau khi tạo khách hàng; xác định dữ liệu còn lại và cách chạy lại trong cấu hình transaction đã chọn.
-7. Nếu dùng reactive, chứng minh rằng đơn hàng không bắt đầu trước khi giai đoạn khách hàng hoàn tất.
+1. Draw a graph with edges from prerequisite data to dependent data.
+2. Pick a concrete store, specifying aggregate units, reference types, and transaction capabilities.
+3. Define initialization stages and when each stage is considered complete.
+4. Test missing a product referenced by an order line; verify the task halts and reports the exact key.
+5. Run the fixture twice; verify both counts and relationships stay unchanged outside update policies.
+6. Simulate a failure after creating customers; identify remaining data and how re-runs behave under your chosen transaction setup.
+7. If using reactive flows, demonstrate that orders do not begin before the customer stage completes.
 
-Kết quả cần giải thích được vì sao thứ tự đã chọn đúng với store và mapping cụ thể. Repository là abstraction truy cập dữ liệu dùng chung; kế hoạch khởi tạo phải kết hợp dependency nghiệp vụ, ranh giới aggregate và các bảo đảm thực sự của store.
+Your answer should explain why the chosen order is valid for the specific store and mapping. Repositories provide a shared data-access abstraction; an initialization plan must combine business dependencies, aggregate boundaries, and the store's actual guarantees.

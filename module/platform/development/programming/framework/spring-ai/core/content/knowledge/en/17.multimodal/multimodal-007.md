@@ -1,48 +1,48 @@
-# Phân biệt hiểu nội dung ảnh với sinh ảnh
+# Distinguishing Image Understanding from Image Generation
 
-Trong ứng dụng AI, “làm việc với ảnh” có thể chỉ hai hướng xử lý rất khác nhau. **Hiểu nội dung ảnh (image understanding)** nhận một ảnh có sẵn làm đầu vào để model phân tích và trả lời bằng văn bản hoặc dữ liệu có cấu trúc. **Sinh ảnh (image generation)** nhận mô tả bằng văn bản hoặc đầu vào được hỗ trợ để tạo ra một ảnh mới. Một số dịch vụ có thể hỗ trợ cả hai, nhưng API, model, dữ liệu trao đổi và cách kiểm tra kết quả không giống nhau.
+In AI applications, “working with images” can refer to two very different processing flows. **Image understanding** takes an existing image as input for the model to analyze and respond with text or structured data. **Image generation** takes a text description or supported input to create a new image. Some services support both, but the APIs, models, exchanged data, and result validation are not the same.
 
-Trong Spring AI, hiểu ảnh thường được thực hiện bằng một chat model có khả năng đa phương thức: ứng dụng tạo `UserMessage` chứa text và `Media`, sau đó gọi `ChatModel` hoặc `ChatClient`. Sinh ảnh thường đi qua abstraction `ImageModel`, nhận `ImagePrompt` và trả `ImageResponse`. Chọn đúng luồng giúp ứng dụng gửi đúng loại dữ liệu, chọn đúng model/provider và xử lý kết quả phù hợp.
+In Spring AI, image understanding is typically performed using a multimodal chat model: the application constructs a `UserMessage` containing text and `Media`, then calls `ChatModel` or `ChatClient`. Image generation typically goes through the `ImageModel` abstraction, receiving an `ImagePrompt` and returning an `ImageResponse`. Choosing the right flow ensures the application sends the right data type, selects the right model/provider, and handles the results appropriately.
 
-## 1. Hai hướng xử lý ảnh khác nhau
+## 1. Two different image processing flows
 
-| Tiêu chí | Hiểu nội dung ảnh | Sinh ảnh |
+| Criterion | Image understanding | Image generation |
 |---|---|---|
-| Mục tiêu | Phân tích một ảnh đã có | Tạo một ảnh mới từ mô tả hoặc đầu vào được hỗ trợ |
-| Đầu vào chính | Ảnh cùng câu hỏi/hướng dẫn | Prompt mô tả ảnh mong muốn và image options |
-| API Spring AI thường dùng | `ChatModel`, `ChatClient`, `UserMessage`, `Media`, `Prompt` | `ImageModel`, `ImagePrompt`, `ImageOptions` |
-| Kết quả | `ChatResponse`, thường là text hoặc structured output | `ImageResponse`, thường chứa một hay nhiều `ImageGeneration` |
-| Cách sử dụng | Mô tả, hỏi đáp, trích xuất thông tin, phân loại | Tạo minh họa, concept art, ảnh sản phẩm hoặc nội dung hình ảnh |
-| Kiểm tra chính | Model có nhận ảnh và trả lời đúng nội dung không? | Ảnh có đáp ứng prompt, kích thước, số lượng và yêu cầu sử dụng không? |
+| Goal | Analyze an existing image | Create a new image from a description or supported input |
+| Primary input | Image together with a question/instruction | Prompt describing the desired image and image options |
+| Common Spring AI APIs | `ChatModel`, `ChatClient`, `UserMessage`, `Media`, `Prompt` | `ImageModel`, `ImagePrompt`, `ImageOptions` |
+| Result | `ChatResponse`, typically text or structured output | `ImageResponse`, typically containing one or more `ImageGeneration` items |
+| Usage | Describing, Q&A, extracting information, classifying | Generating illustrations, concept art, product visuals, or image assets |
+| Main check | Did the model receive the image and answer accurately based on its content? | Does the image meet the prompt, dimensions, count, and usage requirements? |
 
-Ví dụ phân biệt:
+Illustrative distinction:
 
-- “Đọc ảnh hóa đơn này và trích xuất ngày, tổng tiền” là **hiểu ảnh**.
-- “Tạo ảnh minh họa một quán cà phê phong cách tối giản” là **sinh ảnh**.
-- “Tạo một ảnh mới dựa trên ảnh tham chiếu” có thể là image-to-image hoặc image editing; cần kiểm tra capability riêng của provider/model, không mặc định rằng API sinh ảnh text-to-image nào cũng hỗ trợ.
+- “Read this invoice image and extract the date and total amount” is **image understanding**.
+- “Generate an illustration of a minimalist coffee shop” is **image generation**.
+- “Create a new image based on a reference image” may be image-to-image or image editing; check the provider/model's specific capabilities rather than assuming every text-to-image generation API supports it.
 
 ```mermaid
 flowchart LR
-    A[Ảnh có sẵn] --> B[ChatModel có vision]
-    C[Câu hỏi về ảnh] --> B
-    B --> D[ChatResponse: text hoặc dữ liệu]
+    A[Existing image] --> B[Vision-capable ChatModel]
+    C[Question about image] --> B
+    B --> D[ChatResponse: text or data]
 
-    E[Mô tả ảnh mong muốn] --> F[ImagePrompt]
+    E[Desired image description] --> F[ImagePrompt]
     F --> G[ImageModel]
-    G --> H[ImageResponse: ảnh mới]
+    G --> H[ImageResponse: new image]
 ```
 
-## 2. Hiểu ảnh: ảnh là đầu vào của chat model
+## 2. Image understanding: images as chat model input
 
-Để model phân tích ảnh, ứng dụng cần một chat model hỗ trợ image input/vision ở đúng provider và model ID đang dùng. Message người dùng có thể chứa phần text nêu nhiệm vụ và một hoặc nhiều phần media. Provider integration chuyển nội dung đó sang định dạng mà API của model hỗ trợ.
+To have a model analyze an image, the application needs a chat model that supports image input/vision on the exact provider and model ID in use. The user message can contain a text part stating the task and one or more media parts. The provider integration converts that content into the format supported by the model's API.
 
-Ví dụ dùng ảnh PNG từ một Spring `Resource`:
+Example using a PNG image from a Spring `Resource`:
 
 ```java
 Resource imageResource = new ClassPathResource("images/invoice-sample.png");
 
 UserMessage userMessage = UserMessage.builder()
-        .text("Mô tả nội dung hóa đơn và nêu tổng tiền nếu đọc được.")
+        .text("Describe the invoice content and state the total amount if readable.")
         .media(new Media(MimeTypeUtils.IMAGE_PNG, imageResource))
         .build();
 
@@ -50,29 +50,29 @@ ChatResponse response = chatModel.call(new Prompt(userMessage));
 String answer = response.getResult().getOutput().getText();
 ```
 
-Các import được lược bỏ. Ví dụ minh họa đường đi phổ biến trong Spring AI; kiểm tra kiểu `Media`, cách tạo `Resource` và khả năng vision của provider starter ở phiên bản dự án đang sử dụng.
+Imports are omitted. This example illustrates a common path in Spring AI; verify the `Media` type, how `Resource` is constructed, and the vision capabilities of your provider starter in the version used by your project.
 
-Điểm quan trọng là model nhận **ảnh làm dữ liệu cần phân tích**. Ứng dụng đặt câu hỏi bằng text, còn model trả về nội dung diễn giải. Kết quả không phải một file ảnh mới.
+The key point is that the model receives **the image as data to analyze**. The application asks a question in text, and the model returns an interpretive response. The output is not a new image file.
 
-### 2.1. Dùng ChatClient cho luồng hiểu ảnh
+### 2.1. Using ChatClient for image understanding flows
 
-Nếu service đang dùng `ChatClient`, có thể xây dựng prompt với system instruction và user message có media:
+If a service uses `ChatClient`, you can build a prompt with a system instruction and a user message containing media:
 
 ```java
 String description = chatClient.prompt()
-        .system("Bạn là trợ lý phân tích ảnh. Chỉ mô tả chi tiết quan sát được; nêu rõ khi không chắc chắn.")
+        .system("You are an image analysis assistant. Describe only observable details; state clearly when uncertain.")
         .user(user -> user
-                .text("Mô tả các vật thể chính, màu sắc và bố cục trong ảnh.")
+                .text("Describe the main objects, colors, and layout in the image.")
                 .media(new Media(MimeTypeUtils.IMAGE_PNG, imageResource)))
         .call()
         .content();
 ```
 
-Cú pháp lambda và overload media có thể khác theo phiên bản Spring AI. Nếu API fluent của phiên bản đang dùng không cung cấp đúng overload này, tạo `UserMessage` tường minh rồi gửi qua `ChatModel`. Không chuyển ảnh thành chuỗi base64 trong prompt text nếu provider integration đã có cơ chế `Media` chuyên dụng.
+Lambda syntax and media overloads may differ by Spring AI version. If your version's fluent API does not offer this exact overload, construct a `UserMessage` explicitly and send it via `ChatModel`. Do not convert an image to a base64 string inside prompt text when the provider integration already provides a dedicated `Media` mechanism.
 
-### 2.2. Dùng structured output cho tác vụ trích xuất
+### 2.2. Using structured output for extraction tasks
 
-Với ảnh hóa đơn, thẻ sản phẩm hoặc biểu mẫu, ứng dụng có thể yêu cầu model trả về object thay vì đoạn mô tả tự do:
+For invoice images, product tags, or forms, the application can ask the model to return an object instead of a free-form description:
 
 ```java
 public record InvoiceFields(
@@ -82,26 +82,26 @@ public record InvoiceFields(
         BigDecimal totalAmount) {}
 
 InvoiceFields fields = chatClient.prompt()
-        .system("Trích xuất các trường nhìn thấy được. Nếu không đọc được, để trường tương ứng null; không tự suy đoán.")
+        .system("Extract the visible fields. If a field is unreadable, leave it null; do not guess.")
         .user(user -> user
-                .text("Trích xuất số hóa đơn, ngày, tiền tệ và tổng tiền từ ảnh này.")
+                .text("Extract the invoice number, date, currency, and total amount from this image.")
                 .media(new Media(MimeTypeUtils.IMAGE_PNG, imageResource)))
         .call()
         .entity(InvoiceFields.class);
 ```
 
-Structured output giúp chuyển phản hồi thành kiểu Java, nhưng không chứng minh model đã đọc chính xác ảnh. Cần kiểm tra định dạng ngày, tiền tệ, tổng tiền, trường thiếu và đối chiếu các giá trị quan trọng với ảnh hoặc nguồn dữ liệu đáng tin cậy. Với hóa đơn hoặc chứng từ có tác động tài chính, nên có bước xác nhận của người dùng/nhân viên trước khi ghi nhận nghiệp vụ.
+Structured output converts the response into a Java type, but it does not prove the model read the image accurately. Validate date formats, currency codes, total amounts, missing fields, and cross-check critical values against the image or a trusted data source. For invoices or documents with financial impact, include a user/staff confirmation step before recording business transactions.
 
-## 3. Sinh ảnh: dùng ImageModel và ImagePrompt
+## 3. Image generation: using ImageModel and ImagePrompt
 
-Sinh ảnh là một tác vụ tạo nội dung. Ứng dụng gửi mô tả ảnh và các tùy chọn mà model/provider hỗ trợ; model trả về kết quả ảnh. Spring AI có abstraction `ImageModel` cùng các kiểu `ImagePrompt`, `ImageResponse` và `ImageGeneration` cho luồng này.
+Image generation is a content-creation task. The application sends an image description and options supported by the model/provider; the model returns image results. Spring AI provides the `ImageModel` abstraction along with `ImagePrompt`, `ImageResponse`, and `ImageGeneration` for this flow.
 
-Ví dụ tối giản:
+Minimal example:
 
 ```java
 ImagePrompt imagePrompt = new ImagePrompt(
-        "Một minh họa quán cà phê nhỏ phong cách tối giản, ánh sáng buổi sáng, " +
-        "bố cục thoáng, không có chữ hoặc logo."
+        "An illustration of a small minimalist coffee shop, morning light, " +
+        "clean composition, no text or logos."
 );
 
 ImageResponse imageResponse = imageModel.call(imagePrompt);
@@ -109,23 +109,23 @@ ImageGeneration generation = imageResponse.getResult();
 Image generatedImage = generation.getOutput();
 ```
 
-`imageModel` là bean `ImageModel` được cấu hình từ provider image generation tương ứng. Ví dụ minh họa kiểu API chung; một số provider có thể trả nhiều generation, URL hoặc dữ liệu base64, và các trường có sẵn phụ thuộc implementation.
+`imageModel` is an `ImageModel` bean configured from the corresponding image generation provider. This snippet illustrates the general API style; some providers may return multiple generations, URLs, or base64 data, and available fields depend on the implementation.
 
-Ứng dụng cần đọc output ảnh từ `ImageGeneration`, sau đó xác định ảnh được cung cấp dưới dạng URL, base64 hoặc cách tham chiếu khác. Không xử lý `ImageResponse` như `ChatResponse` và không gọi `.content()` như thể kết quả luôn là text.
+The application must read the image output from `ImageGeneration`, then determine whether the image is delivered as a URL, base64, or another reference format. Do not treat `ImageResponse` like `ChatResponse` and do not call `.content()` as if the result were always text.
 
-### 3.1. Cấu hình tùy chọn sinh ảnh
+### 3.1. Configuring image generation options
 
-Provider/model sinh ảnh có thể hỗ trợ các tùy chọn như:
+Image generation providers/models may support options such as:
 
 - Model ID.
-- Chiều rộng và chiều cao.
-- Số lượng ảnh cần tạo.
-- Định dạng hoặc chất lượng ảnh.
-- Style, mức độ chi tiết hoặc tham số riêng của provider.
+- Width and height.
+- Number of images to generate.
+- Image format or quality.
+- Style, detail level, or provider-specific parameters.
 
-Không phải model nào cũng hỗ trợ tất cả tùy chọn hoặc cùng giá trị. Dùng `ImageOptions`/provider-specific options được starter cung cấp và xác minh tên property, miền giá trị theo phiên bản. Không cho client tùy ý truyền model ID, kích thước cực lớn hoặc số lượng ảnh không giới hạn.
+Not every model supports all options or the same parameter values. Use `ImageOptions` or provider-specific options supplied by the starter and verify property names and value ranges for your version. Do not allow clients to pass arbitrary model IDs, extreme dimensions, or unlimited image counts.
 
-Ví dụ khái niệm với options:
+Conceptual example with options:
 
 ```java
 ImageOptions options = ImageOptions.builder()
@@ -135,18 +135,18 @@ ImageOptions options = ImageOptions.builder()
         .build();
 
 ImagePrompt prompt = new ImagePrompt(
-        "Minh họa một chiếc xe đạp thành phố màu xanh, nền đơn sắc.",
+        "Illustration of a blue city bicycle on a solid background.",
         options
 );
 
 ImageResponse response = imageModel.call(prompt);
 ```
 
-Builder và tên method có thể thay đổi theo phiên bản Spring AI/provider. Một số tùy chọn chỉ có trong implementation cụ thể. Hãy dùng đúng API trong dependency đang cài đặt và kiểm tra provider có hỗ trợ kích thước, số ảnh và model ID đã chọn hay không.
+Builders and method names may vary across Spring AI/provider versions. Some options exist only in specific implementations. Use the exact API in your installed dependency and verify that the provider supports the chosen dimensions, image count, and model ID.
 
-## 4. Đọc kết quả sinh ảnh
+## 4. Reading image generation results
 
-Kết quả sinh ảnh thường được biểu diễn bằng `ImageResponse`, chứa một hoặc nhiều `ImageGeneration`. Mỗi generation có output `Image`; output có thể cung cấp URL hoặc dữ liệu base64 tùy provider.
+Image generation results are typically represented by `ImageResponse`, containing one or more `ImageGeneration` items. Each generation has an `Image` output; the output may supply a URL or base64 data depending on the provider.
 
 ```java
 ImageResponse response = imageModel.call(imagePrompt);
@@ -155,209 +155,209 @@ for (ImageGeneration item : response.getResults()) {
     Image output = item.getOutput();
     String url = output.getUrl();
     String base64 = output.getB64Json();
-    // Chọn cách nhận dữ liệu phù hợp với response thực tế.
+    // Choose the extraction path matching the actual response.
 }
 ```
 
-Các accessor `getResults()`, `getUrl()` và `getB64Json()` minh họa những API thường gặp; hãy kiểm tra class của phiên bản Spring AI và provider đang dùng. Không giả định URL và base64 cùng tồn tại. Kiểm tra giá trị null và xử lý theo định dạng mà provider trả về.
+Accessors like `getResults()`, `getUrl()`, and `getB64Json()` illustrate common APIs; check the classes in your Spring AI and provider versions. Do not assume both URL and base64 are always populated. Check for null values and handle whichever format the provider returns.
 
-### 4.1. URL ảnh
+### 4.1. Image URLs
 
-Nếu provider trả URL, URL có thể chỉ tồn tại trong thời gian ngắn hoặc yêu cầu quyền truy cập. Ứng dụng cần xác định có tải ảnh về kho lưu trữ của mình hay không, kiểm tra nguồn URL và thời hạn trước khi lưu tham chiếu. Không gửi URL nội bộ hoặc URL tùy ý từ client đến server để tải mà không có kiểm soát SSRF.
+If the provider returns a URL, that URL may be short-lived or require access permissions. The application must decide whether to download the image into its own storage, verify the URL origin, and check expiration before storing references. Do not pass internal URLs or arbitrary client-supplied URLs to the server to download without SSRF controls.
 
-### 4.2. Dữ liệu base64
+### 4.2. Base64 data
 
-Nếu provider trả dữ liệu base64, ứng dụng cần giải mã, kiểm tra kích thước byte, định dạng ảnh và lưu vào nơi phù hợp. Base64 làm payload lớn hơn dữ liệu nhị phân; tránh ghi toàn bộ chuỗi base64 vào log hoặc database text nếu không cần.
+If the provider returns base64 data, the application must decode it, check byte size and image format, and store it appropriately. Base64 expands payload size compared to binary data; avoid writing full base64 strings into logs or text database columns unnecessarily.
 
-### 4.3. Lưu trữ ảnh
+### 4.3. Storing images
 
-Nên lưu ảnh trong object storage hoặc hệ thống file được quản lý, còn database lưu metadata và tham chiếu. Xác định owner, quyền đọc, thời hạn lưu, cách xóa và chính sách chia sẻ. Không giả định URL do provider trả là URL bền vững để dùng vĩnh viễn.
+Store images in object storage or a managed filesystem, while storing metadata and references in the database. Define owner, read permissions, retention period, deletion strategy, and sharing policy. Do not assume provider-returned URLs are durable links meant for permanent use.
 
-## 5. Image understanding và image generation có thể cùng tồn tại
+## 5. Image understanding and image generation can coexist
 
-Một ứng dụng có thể cần cả hai luồng. Ví dụ công cụ hỗ trợ thương mại điện tử có thể:
+One application may require both flows. For example, an e-commerce support tool can:
 
-1. Nhận ảnh sản phẩm do nhân viên tải lên.
-2. Dùng chat model có vision để mô tả màu sắc, hình dáng và đặc điểm quan sát được.
-3. Nhân viên xem và chỉnh sửa mô tả.
-4. Dùng image model để tạo ảnh minh họa chiến dịch dựa trên brief đã duyệt.
-5. Lưu ảnh sinh ra và liên kết với sản phẩm/campaign.
+1. Receive a product photo uploaded by staff.
+2. Use a vision-capable chat model to describe observable colors, shape, and attributes.
+3. Have staff review and refine the description.
+4. Use an image model to generate campaign illustrations based on the approved brief.
+5. Save the generated image and link it to the product/campaign.
 
 ```mermaid
 flowchart TD
-    A[Ảnh sản phẩm tải lên] --> B[Kiểm tra file và quyền]
-    B --> C[ChatModel có vision]
-    D[Câu hỏi phân tích] --> C
-    C --> E[Mô tả / thuộc tính]
-    E --> F[Nhân viên kiểm tra]
-    F --> G[Brief tạo ảnh đã duyệt]
+    A[Uploaded product photo] --> B[Validate file and permissions]
+    B --> C[Vision-capable ChatModel]
+    D[Analysis question] --> C
+    C --> E[Description / attributes]
+    E --> F[Staff review]
+    F --> G[Approved image brief]
     G --> H[ImagePrompt]
     H --> I[ImageModel]
     I --> J[ImageResponse]
-    J --> K[Kiểm tra và lưu ảnh]
+    J --> K[Inspect and save image]
 ```
 
-Hai model có thể thuộc cùng một provider hoặc hai provider khác nhau. Không cần chúng dùng cùng model ID, endpoint hoặc credential. Cấu hình từng luồng theo capability và chính sách dữ liệu riêng.
+The two models may belong to the same provider or two different providers. They do not need to share the same model ID, endpoint, or credentials. Configure each flow according to its own capabilities and data policies.
 
-## 6. Chọn đúng model và provider
+## 6. Choosing the right model and provider
 
-Đừng chọn chỉ dựa trên tên provider. Hãy xác minh đúng model ID, endpoint và capability.
+Do not choose based solely on the provider name. Verify the exact model ID, endpoint, and capabilities.
 
-| Nhu cầu | Capability cần có | Bằng chứng kiểm tra |
+| Need | Required capability | Verification evidence |
 |---|---|---|
-| Mô tả ảnh | Image input/vision trên chat model | Gửi ảnh fixture và đánh giá mô tả theo rubric |
-| Hỏi đáp ảnh | Kết hợp text + image input | Thử câu hỏi về chi tiết cụ thể và trường hợp không nhìn rõ |
-| Trích xuất từ ảnh | Vision và khả năng trả output phù hợp | Ánh xạ DTO, kiểm tra giá trị và đối chiếu nguồn |
-| Sinh ảnh từ text | Image generation | Gửi ImagePrompt và xác minh ImageResponse có output |
-| Tạo nhiều biến thể | Model hỗ trợ số lượng generation phù hợp | Kiểm tra số ảnh thực tế và quota |
-| Chỉnh sửa ảnh hoặc dùng ảnh tham chiếu | Image editing/image-to-image capability cụ thể | Kiểm tra API riêng, định dạng đầu vào và kết quả |
+| Describe images | Image input/vision on a chat model | Send fixture images and evaluate descriptions against a rubric |
+| Image Q&A | Combined text + image input | Test questions on specific details and unreadable cases |
+| Extract from images | Vision and appropriate output support | Map to DTO, validate values, and cross-check against source |
+| Generate images from text | Image generation | Send ImagePrompt and verify ImageResponse contains output |
+| Create multiple variations | Model supports desired generation count | Verify actual image count and quota |
+| Edit images or use reference images | Specific image editing/image-to-image capability | Check dedicated API, input formats, and output quality |
 
-Khả năng hiểu ảnh không chứng minh provider hỗ trợ sinh ảnh. Ngược lại, model tạo ảnh không nhất thiết có thể phân tích ảnh đầu vào. Nếu một dịch vụ cung cấp cả hai, chúng vẫn có thể dùng endpoint hoặc model riêng.
+Image understanding capability does not prove a provider supports image generation. Conversely, an image generation model cannot necessarily analyze input images. Even if one service offers both, they may use separate endpoints or models.
 
-## 7. Thiết kế prompt cho hiểu ảnh
+## 7. Prompt design for image understanding
 
-Prompt hiểu ảnh nên nêu rõ câu hỏi và mức độ chi tiết cần quan sát. Tránh yêu cầu model đoán các thuộc tính không thể xác định từ ảnh.
+Image understanding prompts should state the question clearly and specify the expected level of detail. Avoid asking the model to guess attributes that cannot be determined from the image.
 
-Ví dụ tốt:
-
-```text
-Quan sát ảnh và liệt kê:
-1. Các vật thể chính nhìn thấy rõ.
-2. Màu sắc và vị trí tương đối của từng vật thể.
-3. Văn bản có thể đọc được, nếu có.
-4. Những chi tiết không thể xác định chắc chắn.
-
-Không suy đoán danh tính, địa điểm hoặc thông tin ngoài những gì ảnh thể hiện.
-Nếu ảnh mờ hoặc một chi tiết không đọc được, hãy nói rõ.
-```
-
-Với tác vụ chuyên biệt, yêu cầu schema cụ thể và giới hạn danh sách. Ví dụ kiểm tra chất lượng sản phẩm có thể yêu cầu danh sách vết xước nhìn thấy, vị trí và mức độ quan sát được. Không coi đánh giá của model là kết luận chuyên môn hoặc bằng chứng duy nhất cho quyết định quan trọng.
-
-## 8. Thiết kế prompt cho sinh ảnh
-
-Prompt sinh ảnh mô tả hình ảnh cần tạo. Các thành phần hữu ích gồm:
-
-- Chủ thể chính và hành động.
-- Bối cảnh, môi trường và thời điểm.
-- Bố cục, góc nhìn và khoảng cách.
-- Ánh sáng, bảng màu và chất liệu.
-- Phong cách hình ảnh.
-- Tỷ lệ khung hình hoặc kích thước nếu model hỗ trợ.
-- Những thành phần cần tránh, nếu provider hỗ trợ negative prompt hoặc cơ chế tương đương.
-
-Ví dụ:
+Good example:
 
 ```text
-Tạo ảnh minh họa một chiếc xe đạp thành phố màu xanh đậm.
-Đặt xe ở giữa khung hình, góc nhìn ba phần tư, nền studio màu sáng.
-Ánh sáng mềm từ bên trái, bóng đổ tự nhiên, phong cách ảnh sản phẩm chân thực.
-Không có người, chữ, watermark hoặc logo.
+Observe the image and list:
+1. Main objects clearly visible.
+2. Colors and relative positions of each object.
+3. Readable text, if any.
+4. Details that cannot be determined with certainty.
+
+Do not speculate about identities, locations, or information beyond what the image shows.
+If the image is blurry or a detail is unreadable, state so clearly.
 ```
 
-Prompt sinh ảnh nên cụ thể về những yếu tố có thể quan sát trong kết quả. Không đưa yêu cầu text nhỏ trong ảnh nếu model không thể bảo đảm độ chính xác của chữ. Với logo, nhãn hàng hoặc chữ pháp lý, thường cần hậu kỳ bằng công cụ đồ họa và quy trình duyệt riêng.
+For specialized tasks, specify an explicit schema and bound the list. For example, product quality inspection can request a list of visible scratches, locations, and observable severity. Do not treat model assessments as professional verdicts or the sole evidence for high-stakes decisions.
 
-## 9. Giới hạn và kiểm tra chất lượng
+## 8. Prompt design for image generation
 
-### 9.1. Giới hạn khi hiểu ảnh
+An image generation prompt describes the image to create. Useful elements include:
 
-Model có thể đọc sai chữ nhỏ, nhầm vật thể, bỏ sót chi tiết, suy luận sai kích thước hoặc không nhận biết được ngữ cảnh ngoài khung hình. Chất lượng phụ thuộc độ phân giải, ánh sáng, góc chụp, chất lượng ảnh, số lượng ảnh và model.
+- Main subject and action.
+- Setting, environment, and time of day.
+- Composition, camera angle, and distance.
+- Lighting, color palette, and materials.
+- Visual style.
+- Aspect ratio or dimensions if supported by the model.
+- Elements to avoid, if the provider supports negative prompts or an equivalent mechanism.
 
-Với OCR, hóa đơn, biểu mẫu hoặc số liệu quan trọng, hãy kiểm tra trường được trích xuất và yêu cầu xác nhận. Với tác vụ an toàn hoặc kiểm định chuyên môn, dùng quy trình có chuyên gia đánh giá.
+Example:
 
-### 9.2. Giới hạn khi sinh ảnh
+```text
+Generate an illustration of a dark blue city bicycle.
+Center the bike in the frame, three-quarter view, light studio background.
+Soft lighting from the left, natural shadow, realistic product photography style.
+No people, text, watermarks, or logos.
+```
 
-Ảnh sinh có thể sai chi tiết, bố cục, số lượng vật thể, chữ, logo hoặc các quan hệ không gian. Kết quả khác nhau giữa các lần gọi và có thể thay đổi khi model/provider cập nhật. Kiểm tra ảnh thực tế thay vì coi prompt là bảo đảm.
+Image generation prompts should be concrete about elements observable in the output. Avoid requesting small text inside images if the model cannot guarantee text accuracy. For logos, brand marks, or legal copy, post-processing with graphic tools and a dedicated review flow are usually required.
 
-### 9.3. Đánh giá theo tiêu chí
+## 9. Limitations and quality checks
 
-Với hiểu ảnh, có thể đánh giá tính đúng của vật thể, thuộc tính, văn bản và mức độ nêu rõ bất định. Với sinh ảnh, đánh giá mức độ khớp brief, bố cục, màu sắc, chất lượng, định dạng và các yếu tố bị cấm. Không dùng một tiêu chí “có output” để kết luận chất lượng đạt.
+### 9.1. Limitations in image understanding
 
-## 10. Xử lý lỗi và giới hạn tài nguyên
+Models may misread small text, confuse objects, miss details, misjudge sizes, or fail to understand context outside the frame. Quality depends on resolution, lighting, camera angle, image quality, image count, and the model.
 
-Các lỗi thường gặp của luồng hiểu ảnh:
+For OCR, invoices, forms, or critical figures, validate extracted fields and require confirmation. For safety or professional inspection tasks, use workflows with expert human review.
 
-- Model không hỗ trợ image input.
-- MIME type, định dạng hoặc kích thước không hợp lệ.
-- Ảnh URL không truy cập được hoặc hết hạn.
-- Request vượt giới hạn ảnh/context.
-- Response thiếu text hoặc structured output không hợp lệ.
+### 9.2. Limitations in image generation
 
-Các lỗi thường gặp của luồng sinh ảnh:
+Generated images may contain flawed details, composition, object counts, text, logos, or spatial relationships. Results vary across calls and can shift when models or providers update. Inspect the actual output image rather than treating the prompt as a guarantee.
 
-- Model/endpoint không hỗ trợ image generation.
-- Prompt bị từ chối theo chính sách provider.
-- Kích thước, số ảnh hoặc options không hợp lệ.
-- Hết quota, rate limit, timeout hoặc lỗi dịch vụ.
-- Response không có URL/base64 như ứng dụng mong đợi.
+### 9.3. Criteria-based evaluation
 
-Phân loại lỗi trước khi retry. Lỗi cấu hình hoặc capability không được hỗ trợ cần sửa model/request. Lỗi tạm thời có thể retry giới hạn với backoff nếu phù hợp. Sinh lại ảnh có thể tạo nội dung khác và phát sinh chi phí mới; không retry vô hạn.
+For image understanding, evaluate accuracy of objects, attributes, text, and appropriate expression of uncertainty. For image generation, evaluate alignment with the brief, composition, colors, quality, format, and absence of prohibited elements. Never use “produced an output” as the sole criterion for acceptable quality.
 
-Đặt giới hạn kích thước ảnh đầu vào, số ảnh, độ phân giải, số ảnh sinh ra, thời gian xử lý và chi phí theo người dùng/tác vụ. Kiểm tra quota trước khi cho phép các request tốn tài nguyên cao.
+## 10. Error handling and resource limits
 
-## 11. Bảo mật và quyền sử dụng dữ liệu ảnh
+Common errors in the image understanding flow:
 
-Ảnh có thể chứa khuôn mặt, giấy tờ, thông tin tài chính, vị trí hoặc nội dung nội bộ. Trước khi gửi ảnh đến provider:
+- Model does not support image input.
+- Invalid MIME type, format, or size.
+- Image URL is unreachable or expired.
+- Request exceeds image or context limits.
+- Response lacks text or produces invalid structured output.
 
-- Xác thực người dùng và kiểm tra quyền truy cập file.
-- Kiểm tra định dạng thực tế, MIME type và kích thước.
-- Loại bỏ metadata không cần thiết nếu có thể, ví dụ EXIF chứa vị trí.
-- Chỉ gửi phần ảnh cần thiết cho tác vụ.
-- Xác định provider, vùng xử lý, retention và chính sách dữ liệu được phép.
-- Không log ảnh, base64 hoặc URL riêng tư ngoài nhu cầu được phê duyệt.
-- Kiểm tra quyền sử dụng ảnh và nội dung được yêu cầu sinh.
-- Validate kết quả trước khi công khai hoặc sử dụng trong sản phẩm.
+Common errors in the image generation flow:
 
-Với URL ảnh do người dùng cung cấp, không để backend tải tùy ý mọi địa chỉ. Dùng allowlist nguồn hoặc cơ chế tải an toàn để tránh SSRF, truy cập mạng nội bộ và URL độc hại. Với ảnh sinh, kiểm tra quyền sở hữu trí tuệ, nhãn hiệu, hình ảnh cá nhân và chính sách nội dung của dịch vụ trước khi sử dụng thương mại.
+- Model/endpoint does not support image generation.
+- Prompt is rejected by provider content policy.
+- Invalid dimensions, image count, or options.
+- Quota exhausted, rate limit, timeout, or service error.
+- Response lacks the expected URL or base64 data.
 
-## 12. Kiểm thử hai luồng riêng biệt
+Classify errors before retrying. Configuration errors or unsupported capabilities require fixing the model or request. Transient errors can be retried sparingly with backoff when appropriate. Re-generating an image can produce different content and incur new charges; never retry indefinitely.
 
-Không nên dùng cùng một test để chứng minh cả hiểu ảnh lẫn sinh ảnh. Chúng có đầu vào, API và tiêu chí khác nhau.
+Enforce limits on input image size, image count, resolution, generated image count, processing time, and cost per user/task. Check quotas before allowing resource-intensive requests.
 
-**Test hiểu ảnh:**
+## 11. Security and usage rights for image data
 
-1. Dùng một tập ảnh fixture có nội dung đã biết.
-2. Gửi ảnh qua `UserMessage`/`Media` đến chat model có vision.
-3. Kiểm tra text hoặc DTO trả về theo rubric.
-4. Thử ảnh mờ, ảnh không hỗ trợ, file quá lớn và trường hợp thiếu quyền.
-5. Kiểm tra provider không tự suy đoán trường không nhìn thấy.
+Images may contain faces, identity documents, financial data, locations, or internal content. Before sending images to a provider:
 
-**Test sinh ảnh:**
+- Authenticate the user and verify file access permissions.
+- Validate actual format, MIME type, and file size.
+- Strip unnecessary metadata when possible, such as EXIF location data.
+- Send only the portion of the image needed for the task.
+- Confirm the allowed provider, processing region, retention, and data policy.
+- Do not log images, base64 payloads, or private URLs beyond approved needs.
+- Verify usage rights for input images and requested generated content.
+- Validate results before publishing or using them in production.
 
-1. Gửi `ImagePrompt` ngắn với options hợp lệ đến `ImageModel`.
-2. Xác minh `ImageResponse` có generation và output.
-3. Kiểm tra URL/base64, định dạng, kích thước và số ảnh.
-4. Thử options không hỗ trợ, prompt bị từ chối và quota/rate limit.
-5. Đánh giá ảnh theo brief bằng người hoặc rubric hình ảnh.
+For user-provided image URLs, do not let the backend fetch arbitrary addresses. Use a source allowlist or safe fetching mechanism to prevent SSRF, internal network access, and malicious URLs. For generated images, check intellectual property, trademarks, personal likeness, and service content policies before commercial use.
 
-Unit test nên mock `ChatModel` hoặc `ImageModel`, không cần API key/mạng. Integration test với provider thật nên chạy có chọn lọc, dùng fixture đã phê duyệt và quota giới hạn. Không so khớp ảnh sinh bằng byte-for-byte vì kết quả có thể không tất định; đánh giá thuộc tính hình ảnh và tiêu chí chấp nhận.
+## 12. Testing the two flows separately
 
-## 13. Bài thực hành: phân tích ảnh rồi tạo ảnh minh họa
+Do not use the same test to verify both image understanding and image generation. They have different inputs, APIs, and acceptance criteria.
 
-Xây dựng một quy trình quản lý nội dung sản phẩm:
+**Image understanding tests:**
 
-1. Nhận một ảnh sản phẩm từ người dùng và kiểm tra quyền, MIME type, kích thước.
-2. Dùng chat model có vision để trích xuất mô tả và thuộc tính quan sát được.
-3. Ánh xạ kết quả vào DTO, validate trường và hiển thị cho nhân viên xác nhận.
-4. Dựa trên brief đã duyệt, tạo `ImagePrompt` mô tả một ảnh minh họa mới.
-5. Gọi `ImageModel`, đọc `ImageResponse` và xử lý URL/base64 theo provider.
-6. Kiểm tra ảnh sinh ra về kích thước, định dạng, nội dung và tiêu chí thương hiệu.
-7. Lưu ảnh vào object storage và metadata vào database.
-8. Viết unit test riêng cho prompt hiểu ảnh, DTO validation và xử lý response sinh ảnh.
-9. Chạy integration test có kiểm soát cho từng model/capability.
+1. Use a set of fixture images with known content.
+2. Send images via `UserMessage`/`Media` to a vision-capable chat model.
+3. Verify the returned text or DTO against a rubric.
+4. Test blurry images, unsupported formats, oversized files, and missing permissions.
+5. Verify the model does not fabricate unseen fields.
 
-Bài thực hành hoàn thành khi có thể giải thích rõ bước nào phân tích ảnh gốc, bước nào tạo ảnh mới, mỗi bước dùng model/API nào và kết quả được kiểm tra trước khi lưu hoặc công bố.
+**Image generation tests:**
 
-## 14. Checklist tự đánh giá
+1. Send a short `ImagePrompt` with valid options to `ImageModel`.
+2. Verify `ImageResponse` contains generations and outputs.
+3. Check URL/base64, format, dimensions, and image count.
+4. Test unsupported options, rejected prompts, and quota/rate limits.
+5. Evaluate images against the brief via human review or a visual rubric.
 
-- [ ] Tôi phân biệt được image understanding với image generation.
-- [ ] Tôi biết hiểu ảnh dùng chat model có vision và message chứa `Media`.
-- [ ] Tôi biết sinh ảnh dùng `ImageModel`, `ImagePrompt` và `ImageResponse`.
-- [ ] Tôi không nhầm `ChatResponse` với `ImageResponse`.
-- [ ] Tôi kiểm tra capability theo đúng provider, model ID và endpoint.
-- [ ] Tôi xử lý URL/base64 và lưu trữ ảnh theo cách phù hợp.
-- [ ] Tôi thiết kế prompt riêng cho phân tích ảnh và sinh ảnh.
-- [ ] Tôi đánh giá chất lượng bằng tiêu chí riêng cho từng luồng.
-- [ ] Tôi kiểm tra MIME type, kích thước, quyền truy cập và dữ liệu nhạy cảm.
-- [ ] Tôi có unit test và integration test riêng cho cả hai capability.
+Unit tests should mock `ChatModel` or `ImageModel`, requiring no API keys or network calls. Integration tests against real providers should run selectively using approved fixtures and bounded quotas. Do not compare generated images byte-for-byte because output may be non-deterministic; evaluate visual attributes and acceptance criteria instead.
 
-Khi hoàn thành checklist, người học có thể chọn đúng abstraction Spring AI cho tác vụ ảnh, phân biệt đầu vào đa phương thức với đầu ra sinh ảnh và xây dựng quy trình kiểm tra, lưu trữ, bảo mật phù hợp.
+## 13. Hands-on exercise: analyze an image then generate an illustration
+
+Build a product content management workflow:
+
+1. Receive a product image from a user and validate permissions, MIME type, and size.
+2. Use a vision-capable chat model to extract observable descriptions and attributes.
+3. Map the result to a DTO, validate fields, and display it for staff confirmation.
+4. Based on the approved brief, construct an `ImagePrompt` describing a new illustration.
+5. Call `ImageModel`, inspect `ImageResponse`, and handle URL/base64 according to the provider.
+6. Validate the generated image for dimensions, format, content, and brand criteria.
+7. Store the image in object storage and metadata in the database.
+8. Write separate unit tests for image understanding prompts, DTO validation, and generation response handling.
+9. Run controlled integration tests for each model/capability.
+
+The exercise is complete when you can clearly explain which step analyzes the source image, which step generates the new image, which model/API each step uses, and how outputs are validated before storage or publication.
+
+## 14. Self-assessment checklist
+
+- [ ] I can distinguish image understanding from image generation.
+- [ ] I know image understanding uses a vision-capable chat model and messages containing `Media`.
+- [ ] I know image generation uses `ImageModel`, `ImagePrompt`, and `ImageResponse`.
+- [ ] I do not confuse `ChatResponse` with `ImageResponse`.
+- [ ] I verify capabilities for the exact provider, model ID, and endpoint.
+- [ ] I handle URLs/base64 and store images appropriately.
+- [ ] I design separate prompts for image analysis and image generation.
+- [ ] I evaluate quality using criteria tailored to each flow.
+- [ ] I validate MIME type, size, access permissions, and sensitive data.
+- [ ] I maintain separate unit tests and integration tests for both capabilities.
+
+Completing this checklist enables you to select the right Spring AI abstraction for image tasks, separate multimodal input from generated image output, and build appropriate validation, storage, and security workflows.

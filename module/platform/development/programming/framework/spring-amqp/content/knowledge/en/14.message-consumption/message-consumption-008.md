@@ -1,70 +1,70 @@
-# Lựa chọn polling, listener hoặc request–reply theo bài toán trong Spring AMQP
+# Choosing Polling, Listener, or Request–Reply by Use Case in Spring AMQP
 
-Trong hệ thống bất đồng bộ xây bằng **RabbitMQ và Spring AMQP**, nhận message không chỉ là gọi một API. Bạn cần quyết định **ai chủ động lấy dữ liệu**, **có cần trả kết quả ngay hay không**, **tải xử lý biến động ra sao** và **lỗi được xác nhận, thử lại hoặc chuyển dead-letter như thế nào**.
+In an asynchronous system built with **RabbitMQ and Spring AMQP**, consuming messages is more than calling a single API. You must decide **who initiates fetching data**, **whether an immediate result is required**, **how processing load fluctuates**, and **how failures are acknowledged, retried, or dead-lettered**.
 
-Giả sử hệ thống đặt hàng có ba nhu cầu:
+Suppose an ordering system has three requirements:
 
-1. Một tác vụ đối soát báo cáo muốn lấy một số message vào thời điểm định kỳ, không cần consumer thường trực.
-2. Dịch vụ gửi thông báo cần xử lý sự kiện `order.created` liên tục, không chờ kết quả ở phía publisher.
-3. Dịch vụ thanh toán cần kiểm tra nhanh tính hợp lệ của mã đơn hàng và **nhận một kết quả trước khi tiếp tục**.
+1. A report reconciliation job wants to fetch a few messages on a periodic schedule, without keeping a consumer running constantly.
+2. A notification service needs to process `order.created` events continuously, without blocking the publisher for a response.
+3. A payment service needs to quickly validate an order ID and **receive a result before proceeding**.
 
-Spring AMQP hỗ trợ ba mô hình tương ứng: **polling** bằng `RabbitTemplate.receive(...)` / `receiveAndConvert(...)`, **listener bất đồng bộ** bằng `@RabbitListener` và **request–reply** bằng `RabbitTemplate.sendAndReceive(...)` / `convertSendAndReceive(...)`.
+Spring AMQP supports three corresponding models: **polling** via `RabbitTemplate.receive(...)` / `receiveAndConvert(...)`, **asynchronous listeners** via `@RabbitListener`, and **request–reply** via `RabbitTemplate.sendAndReceive(...)` / `convertSendAndReceive(...)`.
 
-Bài học thuộc chương **Nhận thông điệp**. Bạn sẽ chọn mô hình theo ngữ nghĩa nghiệp vụ, áp dụng chúng cùng exchange–queue–binding, và hiểu giới hạn của publisher confirms, consumer acknowledgements, retry, dead-letter, giao dịch và quan sát.
+This lesson belongs to the **Message Consumption** chapter. You will choose models according to business semantics, apply them alongside exchange–queue–binding topologies, and understand the limits of publisher confirms, consumer acknowledgements, retries, dead-lettering, transactions, and observability.
 
-## 1. Ba mô hình khác nhau ở điểm nào?
+## 1. How Do the Three Models Differ?
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng cần nhận message"] --> D{"Mục tiêu chính?"}
-    D -->|"Chỉ xử lý ở giờ/nhịp định kỳ"| P["Polling<br/>RabbitTemplate.receive"]
-    D -->|"Xử lý sự kiện liên tục"| L["Listener<br/>@RabbitListener"]
-    D -->|"Phải có kết quả trong hạn"| R["Request–reply<br/>convertSendAndReceive"]
-    P --> Q1["Ứng dụng chủ động lấy<br/>từ queue"]
-    L --> Q2["Broker giao đến<br/>container consumer"]
-    R --> Q3["Gửi request + đợi reply<br/>có correlation/timeout"]
+    A["Application needs to receive messages"] --> D{"Primary goal?"}
+    D -->|"Process only at scheduled times/cadences"| P["Polling<br/>RabbitTemplate.receive"]
+    D -->|"Continuous event processing"| L["Listener<br/>@RabbitListener"]
+    D -->|"Must receive result within deadline"| R["Request–reply<br/>convertSendAndReceive"]
+    P --> Q1["App actively pulls<br/>from queue"]
+    L --> Q2["Broker dispatches to<br/>container consumer"]
+    R --> Q3["Send request + wait for reply<br/>with correlation/timeout"]
 ```
 
-| Tiêu chí | Polling | Listener bất đồng bộ | Request–reply |
+| Criterion | Polling | Asynchronous Listener | Request–Reply |
 | --- | --- | --- | --- |
-| Bên khởi xướng việc nhận | Ứng dụng gọi `receive` | Listener container duy trì consumer | Client gửi request và chờ reply |
-| Kết quả tại thời điểm gọi | Message hoặc `null` | Xử lý qua callback/method khi có message | Reply hoặc hết thời gian chờ |
-| Độ trễ thường mong muốn | Chấp nhận khoảng trễ đến lần poll | Thấp, xử lý ngay khi được giao theo tải | Bị ràng buộc bởi SLA request |
-| Tải cao/liên tục | Thường không tối ưu, đặc biệt polling có timeout dương | Phù hợp hơn; điều chỉnh concurrency/prefetch | Có thể bị giới hạn bởi số request đồng thời và thời gian chờ |
-| Điều khiển nhịp xử lý | Rõ ràng theo lịch và số lần gọi | Theo broker, prefetch, consumer và container | Theo tốc độ gọi của client và tốc độ responder |
-| Mô hình phản hồi | Không mặc định có reply | Không mặc định có reply | Reply gắn với request |
-| Xử lý lỗi | Phải chủ động thiết kế cho từng lần nhận và xử lý | Container hỗ trợ ACK/NACK, retry và error handler | Có cả lỗi request, responder, reply, timeout |
-| Tình huống chính | Batch/kiểm tra định kỳ, lưu lượng thấp | Event-driven processing, work queue | RPC ngắn, kết quả cần ngay |
+| Who initiates consumption | App calls `receive` | Listener container maintains consumers | Client sends request and waits for reply |
+| Result at call time | Message or `null` | Handled via callback/method when message arrives | Reply or wait timeout |
+| Typical target latency | Accepts delay until next poll | Low; processed on delivery subject to load | Constrained by request SLA |
+| High/continuous load | Often suboptimal, especially positive-timeout polling | Better suited; tune concurrency/prefetch | Can be bounded by concurrent requests and wait times |
+| Pace control | Explicit via schedule and call count | Driven by broker, prefetch, consumers, and container | Driven by client call rate and responder speed |
+| Response model | No reply by default | No reply by default | Reply correlated to request |
+| Error handling | Must explicitly design per receive and processing step | Container supports ACK/NACK, retries, and error handlers | Includes request, responder, reply, and timeout errors |
+| Primary use case | Scheduled batches/inspections, low volume | Event-driven processing, work queues | Short RPCs needing an immediate answer |
 
-**Mỗi cách vẫn sử dụng RabbitMQ làm trung gian**. Khác biệt nằm ở cách application tương tác với queue và cách hợp đồng nghiệp vụ xác định “hoàn thành”.
+**Every approach still uses RabbitMQ as the intermediary.** The difference lies in how the application interacts with the queue and how the business contract defines "completion."
 
-### 1.1. Phân biệt ba câu hỏi
+### 1.1. Separating three distinct questions
 
-- **Message đã được publish?** `RabbitTemplate` gửi tới exchange, broker có thể trả **publisher confirm**.
-- **Message đã tới queue?** Exchange định tuyến dựa trên binding; với `mandatory`, message không có route có thể được **publisher return**.
-- **Message đã được xử lý?** Phụ thuộc consumer, **ACK/NACK**, logic nghiệp vụ và cơ chế reply nếu có.
+- **Was the message published?** `RabbitTemplate` sends to an exchange; the broker can return a **publisher confirm**.
+- **Did the message reach a queue?** The exchange routes via bindings; with `mandatory`, unroutable messages trigger a **publisher return**.
+- **Was the message processed?** Depends on the consumer, **ACK/NACK**, business logic, and any reply mechanism.
 
-Không nên dùng một tín hiệu để suy luận thay cho cả ba. Ví dụ, confirm ACK **không chứng minh** consumer đã hoàn tất; reply timeout **không chứng minh** responder chưa xử lý request.
+Never infer all three from a single signal. For example, a confirm ACK **does not prove** the consumer finished; a reply timeout **does not prove** the responder never processed the request.
 
-## 2. Polling: ứng dụng chủ động lấy message từ queue
+## 2. Polling: Application Actively Fetches Messages from a Queue
 
-Polling phù hợp khi công việc diễn ra theo lịch, không yêu cầu consumer thường trực hoặc cần kiểm soát thời điểm lấy dữ liệu. Spring AMQP cung cấp:
+Polling fits scheduled work that does not need a permanent consumer or needs explicit control over when data is pulled. Spring AMQP provides:
 
 ```java
 Message message = rabbitTemplate.receive("reports.batch");
 Object payload = rabbitTemplate.receiveAndConvert("reports.batch");
 ```
 
-Nếu queue không có message, các lời gọi mặc định **trả `null` ngay**. Spring cũng cho phép đặt timeout chờ:
+If the queue has no message, these calls **return `null` immediately** by default. Spring also allows specifying a wait timeout:
 
 ```java
 Message message = rabbitTemplate.receive("reports.batch", 250L);
 Object payload = rabbitTemplate.receiveAndConvert("reports.batch", 250L);
 ```
 
-Trong ví dụ, `250L` là **250 mili giây**. Lời gọi có thể đợi tối đa khoảng này để nhận message; không có message thì trả `null`. Giá trị 0 nghĩa là kiểm tra ngay, còn giá trị âm có thể chờ không giới hạn theo ngữ nghĩa API; **tránh chờ vô hạn trong thread có SLA hoặc nhiệm vụ theo lịch**.
+Here `250L` is **250 milliseconds**. The call can wait up to roughly that duration for a message; if none arrives, it returns `null`. A value of 0 means check immediately, while a negative value can wait unbounded per API semantics; **avoid unbounded waits in threads with SLAs or scheduled tasks**.
 
-### 2.1. Polling không có nghĩa broker chủ động đẩy vào listener
+### 2.1. Polling does not mean the broker pushes to a listener
 
 ```mermaid
 sequenceDiagram
@@ -72,22 +72,22 @@ sequenceDiagram
     participant T as RabbitTemplate
     participant Q as Queue reports.batch
     S->>T: receiveAndConvert(queue, timeout)
-    T->>Q: Nhận một message nếu có
-    alt Có message
+    T->>Q: Fetch one message if available
+    alt Message present
         Q-->>T: Message
         T-->>S: Payload
-        S->>S: Xử lý và ghi nhận kết quả
-    else Không có message trước hạn
+        S->>S: Process and record outcome
+    else No message before deadline
         T-->>S: null
     end
-    Note over S,Q: Lần nhận tiếp theo do lịch ứng dụng quyết định
+    Note over S,Q: Next receive is decided by app schedule
 ```
 
-**Không có message** không đồng nghĩa broker không hoạt động; đôi khi queue rỗng là trạng thái hoàn toàn bình thường. Ngoài ra, `receiveAndConvert` còn có thể báo lỗi chuyển đổi/AMQP; không nên nuốt mọi exception rồi giả vờ queue đang rỗng.
+**No message** does not mean the broker is broken; an empty queue is often completely normal. Moreover, `receiveAndConvert` can still throw conversion/AMQP exceptions; never swallow all exceptions and pretend the queue is empty.
 
-### 2.2. Ví dụ polling theo lịch bằng Spring
+### 2.2. Scheduled polling example with Spring
 
-Đoạn sau là một **phương án consumer độc lập**, dùng queue `reports.batch` và `@Scheduled`. Nếu project đang dùng Spring Boot, nhớ bật scheduling ở một lớp cấu hình:
+The following is a **standalone consumer option** using queue `reports.batch` and `@Scheduled`. In a Spring Boot project, enable scheduling in a configuration class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -99,7 +99,7 @@ public class SchedulingConfig {
 }
 ```
 
-Consumer kiểm tra queue mỗi giây; lần gọi có thể chờ tối đa 200 ms để có message:
+The consumer checks the queue once per second, waiting up to 200 ms per attempt for a message:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -121,7 +121,7 @@ public class ReportPollingWorker {
                 "reports.batch", 200L);
 
         if (value == null) {
-            // Không có message trong khoảng chờ; lần sau thử tiếp.
+            // No message within wait window; try again next cycle.
             return;
         }
 
@@ -130,33 +130,33 @@ public class ReportPollingWorker {
                     "Unexpected report payload: " + value.getClass());
         }
 
-        // Demo: thay bằng xử lý có tính idempotent và cơ chế
-        // lưu kết quả/khôi phục khi lỗi.
+        // Demo: replace with idempotent processing and
+        // outcome persistence/failure recovery.
         System.out.println("Generate report: " + reportId);
     }
 }
 ```
 
-Với converter mặc định và message text `String`, ví dụ này giúp thấy rõ cách polling hoạt động. Nếu payload là JSON, phải cấu hình `MessageConverter` phù hợp hoặc lấy `Message` để tự parse và validate.
+With the default converter and `String` text messages, this example clearly shows polling mechanics. For JSON payloads, configure a matching `MessageConverter` or fetch `Message` to parse and validate yourself.
 
-**Giới hạn lớn của ví dụ:** Khi nhận message bằng API template rồi **mới xử lý nghiệp vụ ở code phía sau**, không nên mặc định rằng exception từ `generateReport(...)` sẽ được listener container tự động NACK, requeue hay chuyển DLX. Polling có vòng đời nhận/xác nhận khác với `@RabbitListener`. Với công việc quan trọng, phải thiết kế cơ chế nhận/ACK/transaction thích hợp, ghi nhận trạng thái công việc hoặc chọn listener.
+**Major caveat of this example:** when receiving via the template API and **running business logic afterward**, never assume exceptions from `generateReport(...)` will automatically be NACKed, requeued, or dead-lettered by a listener container. Polling has a different receive/ack lifecycle than `@RabbitListener`. For critical jobs, design appropriate receive/ACK/transaction semantics, persist job state, or choose a listener.
 
-### 2.3. Khi polling hợp lý và khi không
+### 2.3. When polling makes sense and when it does not
 
-Polling hợp lý khi:
+Polling makes sense when:
 
-- Batch chạy vào giờ được kiểm soát, ví dụ đọc yêu cầu tổng hợp báo cáo mỗi vài phút.
-- Tích hợp hệ thống cũ chỉ có chu kỳ chạy ngắn, không duy trì process consumer liên tục.
-- Queue có lượng message nhỏ và độ trễ chấp nhận được.
-- Một công cụ vận hành cần lấy thử **một** message trong môi trường thử nghiệm.
+- A batch runs on a controlled schedule, such as pulling report-aggregation requests every few minutes.
+- Integrating with a legacy system that runs in short cycles rather than keeping a persistent consumer process alive.
+- Queue volume is low and polling latency is acceptable.
+- An operational tool needs to sample **one** message in a test environment.
 
-Polling không phù hợp nếu bạn cần xử lý liên tục hàng nghìn message mỗi giây, muốn broker giao message nhanh nhất hoặc cần các chính sách ACK/retry/phục hồi có sẵn của listener container. Một cách polling có timeout khác 0 có thêm chi phí thiết lập consumer cho lần nhận và thường **không phải lựa chọn tối ưu cho tải cao**.
+Polling is a poor fit when you must continuously process thousands of messages per second, want the fastest broker delivery, or rely on built-in listener container ACK/retry/recovery policies. Non-zero-timeout polling incurs temporary consumer setup overhead per receive and is **usually suboptimal for high load**.
 
-**Đừng tự triển khai vòng lặp vô hạn** `while(true)` gọi `receive` liên tục mà không có giới hạn nhịp, thời gian chờ hoặc dừng an toàn. Nó có thể gây tải rỗng lớn và khó điều khiển khi ứng dụng shutdown.
+**Never write an unbounded infinite loop** `while(true)` calling `receive` without pacing, wait bounds, or graceful shutdown. It generates heavy empty-poll load and complicates application shutdown.
 
-## 3. Listener: lựa chọn mặc định cho xử lý sự kiện liên tục
+## 3. Listener: Default Choice for Continuous Event Processing
 
-`@RabbitListener` là API quen thuộc nhất khi muốn phản ứng với sự kiện. Spring tạo **listener container** duy trì consumer trên queue và chuyển delivery tới method xử lý. Mô hình này giảm nhu cầu viết vòng lặp polling thủ công.
+`@RabbitListener` is the standard API for reacting to events. Spring creates a **listener container** that keeps consumers on the queue and dispatches deliveries to your handler method, eliminating manual polling loops.
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -168,14 +168,14 @@ public class OrderNotificationListener {
     @RabbitListener(queues = "orders.notifications")
     public void onCreated(String orderId) {
         System.out.println("Notify order created: " + orderId);
-        // Thực tế: kiểm tra event ID và gửi thông báo idempotent.
+        // In practice: verify event ID and send notification idempotently.
     }
 }
 ```
 
-Ví dụ trên yêu cầu queue `orders.notifications` tồn tại và được bind vào exchange nhận `order.created`. Listener **không trực tiếp subscribe vào một exchange**; nó consume từ queue.
+This example requires queue `orders.notifications` to exist and be bound to an exchange receiving `order.created`. A listener **does not subscribe directly to an exchange**; it consumes from a queue.
 
-### 3.1. Vai trò của container, prefetch và concurrency
+### 3.1. Roles of container, prefetch, and concurrency
 
 ```mermaid
 flowchart LR
@@ -186,9 +186,9 @@ flowchart LR
     C2 --> B2["Notification handler"]
 ```
 
-Hai consumer cùng lấy từ **một queue** là **competing consumers**: một lần giao message thường được xử lý bởi một consumer, không phải phát một bản đến mỗi consumer. Nếu Billing và Notification đều phải nhận một sự kiện, chúng cần **hai queue riêng**, mỗi queue có binding phù hợp.
+Two consumers reading from **one queue** are **competing consumers**: each delivery goes to one consumer rather than being copied to both. If Billing and Notification must both receive an event, they need **two separate queues**, each with its own binding.
 
-Trong Spring Boot với `SimpleRabbitListenerContainerFactory`, cấu hình ví dụ:
+In Spring Boot with `SimpleRabbitListenerContainerFactory`, sample config:
 
 ```yaml
 spring:
@@ -201,34 +201,34 @@ spring:
         acknowledge-mode: auto
 ```
 
-- `concurrency`: số consumer khởi đầu, `max-concurrency`: trần mở rộng động theo chính sách của container.
-- `prefetch`: số delivery chưa ACK broker có thể cấp trước theo cơ chế prefetch; **không phải số thread**.
-- `acknowledge-mode: auto`: **Spring container** ACK sau xử lý thành công, tùy hành vi listener/error handler. Nó khác với `autoAck=true` của AMQP, nơi broker không đợi consumer ACK.
+- `concurrency`: initial consumer count; `max-concurrency`: dynamic upper scaling bound per container policy.
+- `prefetch`: number of unacknowledged deliveries the broker can dispatch ahead per QoS prefetch; **not the thread count**.
+- `acknowledge-mode: auto`: **Spring container** ACKs after successful processing, per listener/error handler behavior. Unlike AMQP `autoAck=true`, where the broker does not wait for consumer ACKs.
 
-Các tham số này phải được đo dưới tải thực, cùng thời gian xử lý message, channel cache và tài nguyên broker. Tăng concurrency không tự tạo thông lượng tuyến tính khi database hoặc bên gửi email mới là nút thắt.
+Tune these parameters under realistic load alongside handler duration, channel caches, and broker resources. Increasing concurrency does not yield linear throughput if a database or email provider is the bottleneck.
 
-### 3.2. Khi listener gặp lỗi
+### 3.2. When a listener fails
 
-Một listener có thể:
+A listener may:
 
-1. **Xử lý thành công:** container phát ACK theo cấu hình.
-2. **Gặp lỗi tạm thời:** retry có giới hạn và backoff, sau đó ACK/NACK/requeue theo chính sách.
-3. **Gặp lỗi không thể xử lý:** reject/NACK không requeue và chuyển message tới DLX nếu queue có chính sách dead-letter phù hợp.
-4. **Mất kết nối trước ACK:** broker có thể giao lại delivery cho consumer khác khi điều kiện cho phép.
+1. **Succeed:** container sends ACK per configuration.
+2. **Hit a transient error:** bounded retry with backoff, followed by ACK/NACK/requeue per policy.
+3. **Hit an unprocessable error:** reject/NACK without requeue and route to DLX if the queue has matching dead-letter settings.
+4. **Lose connection before ACK:** broker may redeliver to another consumer when eligible.
 
-**Không nên chỉ `throw RuntimeException` rồi mặc định message sẽ xuất hiện ở DLQ.** Cách xử lý thực tế phụ thuộc container retry interceptor, `defaultRequeueRejected`, kiểu exception, queue DLX và số lần redelivery.
+**Never simply `throw RuntimeException` and assume messages land in a DLQ.** Actual behavior depends on the container retry interceptor, `defaultRequeueRejected`, exception type, queue DLX, and delivery limits.
 
-Với các consumer có tác dụng nghiệp vụ (gửi email, chuyển tiền, ghi nhận hóa đơn), cần event ID ổn định và cơ chế **idempotency**. Message có thể được xử lý lại khi publisher gửi trùng hoặc delivery bị redeliver.
+For consumers with business side effects (sending emails, transferring funds, recording invoices), enforce stable event IDs and **idempotency**. Messages can be reprocessed when publishers retry or deliveries redeliver.
 
-### 3.3. Khi nào chọn listener?
+### 3.3. When to choose a listener
 
-Chọn listener khi dịch vụ cần phản ứng với message **ngay khi broker giao**, traffic liên tục, có khả năng mở rộng consumer và muốn quản lý ACK/retry/DLX thông qua container. Đây thường là lựa chọn tốt cho xử lý sự kiện nghiệp vụ, công việc nền và tích hợp bất đồng bộ.
+Choose a listener when a service must react **as soon as the broker delivers**, traffic is continuous, consumer scaling is needed, and you want container-managed ACK/retry/DLX. It is typically the best fit for domain event handling, background jobs, and async integration.
 
-Nếu endpoint phải trả kết quả cho caller theo một thời hạn rất ngắn, listener một chiều **chưa tự giải quyết** yêu cầu đó. Có thể bổ sung protocol request–reply, hoặc thiết kế API nhận request rồi trả `202 Accepted` cùng một job ID để client kiểm tra sau.
+If an endpoint must return a result to a caller within a tight deadline, a one-way listener **does not satisfy that alone**. Add a request–reply protocol, or design an async API returning `202 Accepted` with a job ID for the caller to query later.
 
-## 4. Request–reply: khi caller cần một kết quả trong thời hạn
+## 4. Request–Reply: When the Caller Needs a Result Within a Deadline
 
-Trong request–reply, ứng dụng gọi **gửi request** vào exchange và **đợi một message phản hồi** được gắn với request đó. Spring AMQP cung cấp các phương thức:
+In request–reply, the caller **sends a request** to an exchange and **waits for a correlated reply message**. Spring AMQP provides:
 
 ```java
 Message reply = rabbitTemplate.sendAndReceive(
@@ -238,7 +238,7 @@ Object response = rabbitTemplate.convertSendAndReceive(
         "orders.commands", "order.validate", "ORD-1001");
 ```
 
-`sendAndReceive` gửi/nhận đối tượng `Message`, còn `convertSendAndReceive` sử dụng `MessageConverter` cho cả request và reply. Spring RabbitTemplate quản lý `reply-to` và **correlation** của lời gọi phù hợp với cấu hình.
+`sendAndReceive` sends/receives `Message` objects, whereas `convertSendAndReceive` applies `MessageConverter` to both request and reply. `RabbitTemplate` manages `reply-to` and **correlation** per configuration.
 
 ```mermaid
 sequenceDiagram
@@ -249,60 +249,60 @@ sequenceDiagram
     C->>T: convertSendAndReceive(request)
     T->>X: Publish request + replyTo + correlation
     X->>S: Deliver request
-    S->>S: Validate nghiệp vụ
+    S->>S: Validate business logic
     S-->>X: Publish reply
-    X-->>T: Deliver reply có correlation
-    T-->>C: Kết quả hoặc null khi timeout
+    X-->>T: Deliver reply with correlation
+    T-->>C: Result or null on timeout
 ```
 
-**Request–reply là một cách làm RPC qua messaging**, không biến RabbitMQ thành HTTP và cũng không tự tạo transaction phân tán. Client chờ reply sẽ phụ thuộc vào cả thời gian broker định tuyến, thời gian responder xử lý và khả năng gửi reply trở lại.
+**Request–reply is RPC over messaging**; it does not turn RabbitMQ into HTTP or create distributed transactions. Clients waiting for replies depend on broker routing time, responder processing time, and reply delivery.
 
-### 4.1. Reply timeout và kết quả chưa chắc chắn
+### 4.1. Reply timeout and uncertain outcomes
 
-Với `RabbitTemplate`, các phương thức request–reply thường **mặc định chờ khoảng 5 giây**; có thể thay đổi bằng `setReplyTimeout(...)` (đơn vị mili giây).
+In `RabbitTemplate`, request–reply methods typically **wait ~5 seconds by default**; change this via `setReplyTimeout(...)` (in milliseconds).
 
-Nếu hết thời gian mà không có reply, lời gọi thường **trả `null`**. `null` có thể nghĩa là:
+If the timeout expires with no reply, the call usually **returns `null`**. `null` can mean:
 
-- Request chưa đến queue do lỗi định tuyến/đường truyền.
-- Responder chưa kịp xử lý hoặc đang quá tải.
-- Responder xử lý xong nhưng reply chưa đến, đến muộn hoặc bị mất.
-- Message lỗi và bị retry/DLQ.
-- Reply được gửi nhầm địa chỉ hoặc correlation không khớp.
+- The request never reached the queue due to routing/transport failure.
+- The responder was too slow or overloaded.
+- The responder finished, yet the reply arrived late, never arrived, or was lost.
+- The message failed and was retried/dead-lettered.
+- The reply was sent to the wrong address or correlation mismatched.
 
-Vì vậy **timeout không bằng “nghiệp vụ chưa được thực hiện”**. Nếu caller retry một request có side effect, server cần nhận ra trùng bằng **request ID/idempotency key**.
+Thus, **timeout does not equal "business work did not happen."** If a caller retries a request that has side effects, the server must detect duplicates using a **request ID/idempotency key**.
 
-### 4.2. Direct reply-to và reply queue
+### 4.2. Direct reply-to vs. reply queues
 
-Khi RabbitMQ hỗ trợ **Direct Reply-To** và template sử dụng cấu hình mặc định phù hợp, Spring AMQP thường dùng cơ chế này cho reply thay vì tạo một queue riêng cho mỗi request. Nó giúp giảm overhead khai báo reply queue.
+When RabbitMQ supports **Direct Reply-To** and the template uses matching defaults, Spring AMQP uses it for replies instead of declaring a per-request queue, reducing queue declaration overhead.
 
-Tuy nhiên, Direct Reply-To có giới hạn quan trọng:
+However, Direct Reply-To has important limits:
 
-- Reply **không được lưu bền** trong một queue thông thường.
-- Cơ chế này có tính chất **at-most-once** đối với reply; khi requester mất kết nối, reply có thể bị mất.
-- Tên `amq.rabbitmq.reply-to` là cơ chế pseudo-queue; không nên trông đợi nó hiện như queue thông thường trong `rabbitmqctl list_queues`.
-- Không nên dùng Direct Reply-To nếu nghiệp vụ yêu cầu reply phải lưu bền và có thể nhận lại sau khi caller ngắt kết nối.
+- Replies are **not durably persisted** in a standard queue.
+- It provides **at-most-once** semantics for replies; if the requester disconnects, the reply can be lost.
+- `amq.rabbitmq.reply-to` is a pseudo-queue mechanism; do not expect it to appear like a normal queue in `rabbitmqctl list_queues`.
+- Do not use Direct Reply-To if business rules require durable replies retrievable after a caller disconnects.
 
-Nếu cần reply queue cố định, phải thiết kế **listener cho reply**, correlation, tên reply queue theo requester và lifecycle, tránh nhiều requester cạnh tranh đọc nhầm reply trên một queue chung. Việc cấu hình cố định phức tạp hơn nên chỉ chọn khi có yêu cầu rõ ràng.
+If a fixed reply queue is needed, design a **reply listener**, correlation, per-requester reply queue names, and lifecycle management so multiple requesters do not compete and steal each other's replies from a shared queue. Fixed setups are more complex and should only be chosen when clearly justified.
 
-### 4.3. Khi nào request–reply hợp lý?
+### 4.3. When is request–reply appropriate?
 
-Phù hợp khi cần tra cứu/kiểm tra **ngắn, bounded**, ví dụ kiểm tra nhanh mã đơn trước khi xác nhận thao tác. Nó ít phù hợp cho quy trình dài như tạo báo cáo 20 phút, đợi nhà cung cấp bên ngoài hoặc xử lý có side effect khó đảo ngược.
+Appropriate for **short, bounded** lookups/checks, such as quickly validating an order ID before confirming an action. Poorly suited for long workflows like 20-minute report generation, waiting on slow external vendors, or non-idempotent side effects.
 
-Đối với thao tác lâu, nên **nhận lệnh bất đồng bộ**, lưu job ID và báo trạng thái qua event/DB/API. Tránh biến một pipeline event-driven thành chuỗi RPC lồng nhau, vì mỗi bước đợi có thể làm tăng latency, timeout dây chuyền và tiêu hao connection/channel.
+For long operations, **accept commands asynchronously**, store a job ID, and report status via events/DB/APIs. Avoid turning an event-driven pipeline into chained nested RPCs, where each wait compounds latency, cascading timeouts, and connection/channel usage.
 
-## 5. Ví dụ dùng cả ba mô hình trong một hệ thống Spring AMQP
+## 5. Example Using All Three Models in One Spring AMQP System
 
-Để minh họa ranh giới, ta dùng **ba queue riêng**, không cố lấy cùng một queue theo ba cách đồng thời:
+To keep boundaries clear, we use **three separate queues**, never reading one queue with three mechanisms simultaneously:
 
-| Mô hình | Exchange | Queue | Routing key | Vai trò |
+| Model | Exchange | Queue | Routing Key | Role |
 | --- | --- | --- | --- | --- |
-| Polling | `jobs.events` | `reports.batch` | `report.requested` | Lấy report job theo nhịp |
-| Listener | `orders.events` | `orders.notifications` | `order.created` | Gửi thông báo bất đồng bộ |
-| Request–reply | `orders.commands` | `orders.validation.rpc` | `order.validate` | Trả kết quả kiểm tra nhanh |
+| Polling | `jobs.events` | `reports.batch` | `report.requested` | Pull report jobs on a cadence |
+| Listener | `orders.events` | `orders.notifications` | `order.created` | Send notifications asynchronously |
+| Request–reply | `orders.commands` | `orders.validation.rpc` | `order.validate` | Return quick validation result |
 
-**Không chạy polling và listener trên cùng queue trong ví dụ này**. Nếu chúng cùng consume một queue, chúng trở thành những consumer cạnh tranh, có thể làm message “biến mất khỏi” consumer bạn dự kiến.
+**Do not run polling and a listener on the same queue in this example.** Consuming the same queue makes them competing consumers, causing messages to "disappear" from whichever consumer you expected to handle them.
 
-### 5.1. Khai báo exchange, queue và binding
+### 5.1. Declaring exchanges, queues, and bindings
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -357,9 +357,9 @@ public class MessagingTopology {
 }
 ```
 
-`Declarables` gom các đối tượng topology để `RabbitAdmin` có thể khai báo chúng. Việc tạo `@Bean` **không tự đồng nghĩa** broker đã có exchange/queue/binding; cần `RabbitAdmin` hoặc cơ chế provisioning phù hợp, kết nối đến **đúng virtual host** và user có quyền khai báo.
+`Declarables` groups topology objects so `RabbitAdmin` can declare them. Defining `@Bean`s **does not automatically mean** the broker has the exchanges/queues/bindings; you need `RabbitAdmin` or proper provisioning connected to the **right virtual host** with declare permissions.
 
-### 5.2. Kết nối RabbitMQ
+### 5.2. Connecting to RabbitMQ
 
 ```yaml
 # application.yml
@@ -378,9 +378,9 @@ spring:
         prefetch: 20
 ```
 
-Vhost `/orders` phải tồn tại. Trong môi trường thật, cung cấp mật khẩu qua secret/biến môi trường. Những giá trị concurrency/prefetch chỉ là ví dụ; cần điều chỉnh dựa trên tải và tính chất xử lý.
+Vhost `/orders` must exist. In real environments, inject passwords via secrets/environment variables. Concurrency/prefetch values are illustrative and should be tuned to workload and processing characteristics.
 
-### 5.3. Publish message để kiểm thử polling và listener
+### 5.3. Publishing messages to test polling and listener
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -411,9 +411,9 @@ public class DemoEventPublisher {
 }
 ```
 
-Khi gọi `requestReport("RPT-001")`, message được định tuyến tới `reports.batch` và chỉ được đọc khi polling worker gọi `receiveAndConvert`. Khi gọi `orderCreated("ORD-1001")`, listener của `orders.notifications` có thể nhận ngay khi nó đang hoạt động.
+Calling `requestReport("RPT-001")` routes the message to `reports.batch`, read only when the polling worker calls `receiveAndConvert`. Calling `orderCreated("ORD-1001")` lets the `orders.notifications` listener receive it immediately while active.
 
-### 5.4. Responder RPC trả kết quả bằng @RabbitListener
+### 5.4. RPC responder returning results via @RabbitListener
 
 ```java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -424,7 +424,7 @@ public class OrderValidationResponder {
 
     @RabbitListener(queues = MessagingTopology.RPC_QUEUE)
     public String validateOrder(String orderId) {
-        // Ví dụ đơn giản, không thay cho validation nghiệp vụ thật.
+        // Simple example, not a substitute for real business validation.
         return orderId != null && orderId.startsWith("ORD-")
                 ? "VALID"
                 : "REJECTED";
@@ -432,11 +432,11 @@ public class OrderValidationResponder {
 }
 ```
 
-Method trả về một `String`. Khi request có `replyTo` do `RabbitTemplate.convertSendAndReceive` đặt, listener adapter của Spring có thể **tạo reply đến địa chỉ đó**. Với luồng này **không cần `@SendTo`**, vì reply address đã nằm trong request. `@SendTo` thường dùng làm địa chỉ mặc định khi inbound message không cung cấp `replyTo`.
+The method returns a `String`. When the request includes `replyTo` set by `RabbitTemplate.convertSendAndReceive`, Spring's listener adapter can **send a reply to that address**. Here **`@SendTo` is unnecessary**, because the reply address travels with the request. `@SendTo` is typically used as a default destination when an inbound message omits `replyTo`.
 
-### 5.5. Requester dùng RabbitTemplate với timeout tường minh
+### 5.5. Requester using RabbitTemplate with explicit timeout
 
-Để không thay đổi `replyTimeout` của các luồng publish/polling, ta tạo **hai template có mục đích riêng**. Bean `oneWayRabbitTemplate` được đánh dấu `@Primary` để các ví dụ tiêm `RabbitTemplate` theo kiểu nhận được template thông thường; client RPC chọn chính xác bean còn lại bằng `@Qualifier`. Định nghĩa cả hai tường minh cũng tránh phụ thuộc vào việc Spring Boot có tự tạo default `RabbitTemplate` khi đã thấy bean ứng dụng hay không.
+To avoid changing `replyTimeout` for one-way publish/polling flows, we create **two purpose-built templates**. `oneWayRabbitTemplate` is marked `@Primary` so examples injecting `RabbitTemplate` by type get the normal template; the RPC client selects the other bean explicitly via `@Qualifier`. Defining both explicitly also avoids relying on whether Spring Boot auto-creates a default `RabbitTemplate` once application beans are present.
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -459,7 +459,7 @@ public class RpcTemplateConfiguration {
     public RabbitTemplate validationRpcTemplate(
             ConnectionFactory connectionFactory) {
         RabbitTemplate template = new RabbitTemplate(connectionFactory);
-        template.setReplyTimeout(2500L); // 2,5 giây
+        template.setReplyTimeout(2500L); // 2.5 seconds
         return template;
     }
 }
@@ -503,94 +503,94 @@ public class OrderValidationClient {
 }
 ```
 
-Đây là ví dụ RPC **chỉ đọc/kiểm tra**, không tạo side effect. Nó dùng converter mặc định với payload `String`. Với JSON/DTO, phải cấu hình converter và ánh xạ type rõ ràng cho cả request lẫn reply.
+This is a **read/check-only** RPC example with no side effects. It uses the default converter with `String` payloads. For JSON/DTOs, configure converters and explicit type mappings for both request and reply.
 
-**Đừng diễn giải `reply == null` là “validation đã từ chối”.** Đó là **không có reply trước hạn**; caller phải quyết định báo lỗi, thử lại với cùng request ID hoặc chuyển sang workflow khác. Trong API thực, nên phân biệt ba trạng thái: **VALID**, **REJECTED** và **UNKNOWN/TIMEOUT** thay vì trả Boolean cho mọi tình huống.
+**Never interpret `reply == null` as "validation rejected."** It means **no reply arrived before the deadline**; the caller must decide whether to raise an error, retry with the same request ID, or branch to a fallback workflow. In real APIs, distinguish three outcomes—**VALID**, **REJECTED**, and **UNKNOWN/TIMEOUT**—instead of returning a Boolean for everything.
 
-## 6. Chọn mô hình theo yêu cầu thực tế
+## 6. Choosing a Model for Real-World Requirements
 
-### 6.1. Ba bài toán minh họa
+### 6.1. Three illustrative problems
 
-**Bài toán A – Đối soát cuối ngày.** Một job chạy lúc 23:00, đọc tối đa một số yêu cầu tổng hợp báo cáo đã xếp hàng, rồi kết thúc. Polling có thể phù hợp nếu lượng message nhỏ, chấp nhận chờ đến giờ chạy. Nếu công việc kéo dài, có nhiều worker và cần xử lý lỗi/requeue nghiêm ngặt, listener được giới hạn concurrency hoặc một hệ thống batch có quản lý trạng thái có thể an toàn hơn.
+**Problem A – End-of-day reconciliation.** A job runs at 23:00, reads up to a capped number of queued report-aggregation requests, and exits. Polling can fit if volume is small and waiting until run time is acceptable. If jobs run long, involve many workers, and need strict error/requeue semantics, a concurrency-bounded listener or a state-tracked batch system may be safer.
 
-**Bài toán B – Gửi email sau khi tạo đơn.** Dịch vụ đặt hàng không nên chờ phản hồi email. Nó publish `order.created` và kết thúc sau khi đã xử lý bảo đảm publish theo tiêu chí hệ thống; Notification dùng `@RabbitListener` để tiêu thụ và retry độc lập. Đây là mẫu event-driven phù hợp.
+**Problem B – Sending email after order creation.** The ordering service should not wait for email responses. It publishes `order.created` and finishes once publish durability meets system standards; Notification uses `@RabbitListener` to consume and retry independently. This is the right fit for event-driven consumption.
 
-**Bài toán C – Kiểm tra mã voucher trước khi chốt đơn.** Caller cần kết quả nhanh trước khi tiếp tục. Request–reply qua RabbitMQ có thể đáp ứng nếu responder đủ nhanh, giới hạn timeout rõ ràng và không có side effect không idempotent. Nếu yêu cầu RPC thuần đồng bộ và cả hai service đã có HTTP/gRPC, cũng nên so sánh giải pháp đó thay vì chọn AMQP RPC theo thói quen.
+**Problem C – Checking a voucher code before order checkout.** The caller needs a fast answer before continuing. Request–reply over RabbitMQ works if the responder is fast enough, timeout limits are clear, and there are no non-idempotent side effects. If pure synchronous RPC is required and both services already use HTTP/gRPC, compare those options rather than picking AMQP RPC out of habit.
 
-### 6.2. Bảng quyết định
+### 6.2. Decision matrix
 
-| Yêu cầu nổi bật | Polling | Listener | Request–reply |
+| Primary Requirement | Polling | Listener | Request–Reply |
 | --- | :---: | :---: | :---: |
-| Chạy đúng các khung giờ do ứng dụng kiểm soát | **Tốt** | Có thể, nhưng phải điều khiển consumer | Không nhằm mục tiêu này |
-| Xử lý liên tục với độ trễ thấp | Không ưu tiên | **Tốt** | Chỉ khi cần reply |
-| Nhiều worker chia tải một queue | Có thể nhưng phải tự tổ chức | **Tốt** | Responder thường là listener |
-| Caller không cần chờ kết quả nghiệp vụ | Có thể | **Tốt** | Dư thừa |
-| Caller bắt buộc nhận kết quả trong vài giây | Không tiện | Cần tự bổ sung reply/status | **Tốt** nếu workload bounded |
-| Tác vụ kéo dài vài phút hoặc giờ | Có thể cho job kiểm soát thủ công | **Tốt** cùng quản lý trạng thái | Không ưu tiên |
-| Muốn cơ chế ACK/retry từ listener container | Không trực tiếp có cùng semantics | **Tốt** | Responder được hưởng listener, requester còn timeout/reply |
-| Cần lưu bền kết quả sau khi requester offline | Cần lưu state riêng | Event + DB/status service | Direct Reply-To **không phù hợp** |
+| Run strictly in app-controlled time windows | **Good** | Possible, requires controlling consumer lifecycle | Not designed for this |
+| Continuous low-latency processing | Not preferred | **Good** | Only when a reply is needed |
+| Multiple workers load-sharing one queue | Possible, must coordinate manually | **Good** | Responder is typically a listener |
+| Caller does not wait for business outcome | Possible | **Good** | Unnecessary overhead |
+| Caller must receive result within seconds | Awkward | Requires building reply/status separately | **Good** if workload is bounded |
+| Tasks lasting minutes or hours | Possible for manually controlled jobs | **Good** with state tracking | Not preferred |
+| Built-in container ACK/retry mechanics | Does not share identical semantics | **Good** | Responder gets listener benefits; caller still manages timeout/reply |
+| Durable results after requester goes offline | Requires separate state storage | Event + DB/status service | Direct Reply-To is **unsuitable** |
 
-### 6.3. Những kết hợp thường hiệu quả hơn “chọn đúng một”
+### 6.3. Combinations often outperform "picking just one"
 
-Một kiến trúc có thể dùng nhiều mô hình ở những ranh giới khác nhau: API dùng request–reply cho kiểm tra ngắn; sau khi chốt đơn, publisher phát sự kiện để listener xử lý email; một công việc báo cáo có thể chạy polling theo giờ. Không có yêu cầu phải dùng cùng một chiến lược nhận message cho mọi queue.
+An architecture can use different models at different boundaries: an API uses request–reply for a quick check; once an order commits, a publisher emits an event for listeners to send emails; an hourly reporting job polls on schedule. Nothing requires using the exact same consumption strategy across every queue.
 
-Quan trọng là **không vô tình cho hai mô hình cạnh tranh trên cùng queue** khi nghiệp vụ kỳ vọng mỗi nhóm đều được nhận mọi sự kiện. Muốn nhân bản một sự kiện cho hai nhóm độc lập, cần **hai queue với binding riêng**.
+Crucially, **never accidentally let two models compete on the same queue** when the business expects every group to receive every event. To fan out an event to two independent groups, create **two queues with separate bindings**.
 
-## 7. ACK, timeout, retry và dead-letter theo từng mô hình
+## 7. ACK, Timeouts, Retries, and Dead-Lettering Across Models
 
-| Chủ đề | Polling | Listener | Request–reply |
+| Topic | Polling | Listener | Request–Reply |
 | --- | --- | --- | --- |
-| **Nhận message** | `receive`/`receiveAndConvert` theo lời gọi | Container `basic.consume` liên tục | Responder nhận request, requester nhận reply |
-| **ACK** | Phải hiểu cơ chế nhận/ack theo template và transaction; không có tự động NACK từ method business ngoài template | Theo `acknowledge-mode` và error handler | ACK request phụ thuộc responder container; reply có vòng đời riêng |
-| **Retry** | Ứng dụng hoặc workflow phải thiết kế | Retry interceptor, broker redelivery/DLX và policy | Cả retry xử lý request và retry khi reply timeout |
-| **Timeout** | `receiveTimeout`/tham số timeout | Không có thời gian chờ từng message ở caller | `replyTimeout` và SLA toàn bộ RPC |
-| **Dead-letter** | Khi broker/consumer reject hoặc message hết hạn theo cấu hình; không tự bật chỉ vì poll lỗi | Khi reject/NACK không requeue hoặc điều kiện DLX khác | Áp dụng cho request queue/responder; Direct Reply-To không phải reply queue bền vững |
-| **Dữ liệu trùng** | Có thể do logic gửi lại hoặc phục hồi | Có thể do redelivery/retry/publish trùng | Retry vì timeout có thể tạo request trùng trong khi responder đã xử lý |
+| **Receiving** | `receive`/`receiveAndConvert` per call | Continuous container `basic.consume` | Responder consumes request, requester receives reply |
+| **ACK** | Must understand template/transaction receive/ack semantics; no auto-NACK from external business methods | Governed by `acknowledge-mode` and error handlers | Request ACK depends on responder container; reply has its own lifecycle |
+| **Retry** | App or workflow must design it | Retry interceptor, broker redelivery/DLX, and policies | Both request-processing retries and reply-timeout retries |
+| **Timeout** | `receiveTimeout`/timeout argument | No per-message wait timeout on caller | `replyTimeout` and overall RPC SLA |
+| **Dead-letter** | When broker/consumer rejects or message expires per config; not triggered merely by poll failures | On reject/NACK without requeue or other DLX triggers | Applies to request queue/responder; Direct Reply-To is not a durable reply queue |
+| **Duplicate data** | Possible via resend or recovery logic | Possible via redelivery/retry/duplicate publish | Retrying on timeout can send duplicate requests while responder already ran |
 
-### 7.1. Một lỗi quan trọng với polling
+### 7.1. A critical polling pitfall
 
-Nếu code làm:
+If code does:
 
 ```java
 String reportId = (String) rabbitTemplate.receiveAndConvert(
         "reports.batch");
 
 if (reportId != null) {
-    processExpensiveReport(reportId); // Có thể ném lỗi sau khi nhận
+    processExpensiveReport(reportId); // May throw after receive
 }
 ```
 
-thì **đừng tự suy luận** rằng lỗi ở `processExpensiveReport` sẽ khiến RabbitMQ đưa message đó vào queue để đọc lại. Kiểm tra chính xác semantics của `receive`/ack/transaction và quyết định chiến lược khôi phục; với task quan trọng, thường hợp lý hơn dùng listener với ACK sau xử lý và retry/DLQ hoặc lưu trạng thái job trong DB.
+**do not assume** an exception in `processExpensiveReport` makes RabbitMQ return that message to the queue to be read again. Verify the exact `receive`/ack/transaction semantics and design a recovery plan; for critical tasks, it is usually better to use a listener that ACKs after processing with retry/DLQ or persist job state in a DB.
 
-### 7.2. Timeout RPC có thể tạo side effect trùng
+### 7.2. RPC timeouts can trigger duplicate side effects
 
-Giả sử RPC thực hiện **trừ điểm thưởng**:
+Suppose an RPC **deducts loyalty points**:
 
-1. Client gửi request với `requestId=cmd-123`.
-2. Responder trừ điểm và commit DB.
-3. Reply đến muộn hoặc bị mất; client timeout.
-4. Client gửi lại request theo cùng nghiệp vụ.
-5. Nếu responder không kiểm tra `requestId`, điểm có thể bị trừ hai lần.
+1. Client sends request with `requestId=cmd-123`.
+2. Responder deducts points and commits to the DB.
+3. Reply arrives late or is lost; client times out.
+4. Client retries the same business request.
+5. If the responder does not check `requestId`, points can be deducted twice.
 
-Vì vậy request–reply không tự tạo exactly-once. Cách giải quyết là **idempotency ở responder** (kiểm tra command ID trong cùng transaction DB phù hợp), hoặc tránh RPC có side effect và chuyển sang workflow bất đồng bộ có trạng thái.
+Thus, request–reply does not grant exactly-once semantics. Fix this with **responder-side idempotency** (checking the command ID inside the same DB transaction), or avoid RPC for side effects and switch to a stateful asynchronous workflow.
 
-### 7.3. Publisher confirm khác reply
+### 7.3. Publisher confirms differ from replies
 
-Publisher confirm cho biết broker đã xử lý lần publish ở mức AMQP; **reply** là một **message mới** mang kết quả do responder tạo. Bạn có thể nhận publisher confirm ACK nhưng không có reply, hoặc nhận reply mà vẫn cần xử lý logic nghiệp vụ của kết quả.
+A publisher confirm indicates the broker handled the publish at the AMQP level; a **reply** is a **new message** carrying the responder's result. You can get a publisher confirm ACK yet no reply, or get a reply while still needing to apply business logic to that result.
 
-Consumer ACK xác nhận delivery request, không thay thế việc gửi reply. Với direct reply-to, reply có thể mất nếu requester offline; đây là lý do không dùng reply timeout làm bằng chứng chắc chắn về kết quả của side effect.
+Consumer ACKs confirm request delivery, not reply transmission. With Direct Reply-To, replies can be lost if the requester goes offline; hence never use a reply timeout as proof of side-effect outcome.
 
-### 7.4. Kết hợp DLX và outbox ở đúng nơi
+### 7.4. Placing DLX and outbox in the right spots
 
-Đối với listener xử lý sự kiện, lỗi vĩnh viễn có thể chuyển qua DLX/DLQ khi queue và container được cấu hình phù hợp; lỗi tạm thời có thể retry có backoff và giới hạn. Đối với publisher cần bảo đảm phát sự kiện sau DB commit, có thể dùng **transactional outbox**, publisher confirms và consumer idempotency.
+For event-processing listeners, permanent errors can route via DLX/DLQ when queues and containers are configured properly; transient errors can retry with bounded backoff. For publishers needing guaranteed event emission after DB commit, use a **transactional outbox**, publisher confirms, and consumer idempotency.
 
-Một lỗi conversion xảy ra trước khi `@RabbitListener` method được gọi vẫn cần error handler của container; chỉ viết `try/catch` trong method listener là chưa bao phủ được tất cả failure.
+A conversion error occurring before `@RabbitListener` is invoked still requires a container error handler; `try/catch` inside the listener method alone does not cover all failures.
 
-## 8. Thực hành kiểm chứng trên RabbitMQ
+## 8. Hands-On Verification on RabbitMQ
 
-### 8.1. Kiểm tra topology
+### 8.1. Checking topology
 
-Sau khi ứng dụng thiết lập connection và `RabbitAdmin` khai báo tài nguyên, kiểm tra đúng vhost `/orders`:
+After the application connects and `RabbitAdmin` declares resources, inspect the `/orders` vhost:
 
 ```bash
 rabbitmqctl list_exchanges -p /orders name type durable
@@ -602,69 +602,69 @@ rabbitmqctl list_bindings -p /orders \
     source_name destination_name routing_key
 ```
 
-Cần thấy ba queue, ba binding và các exchange theo `MessagingTopology`. Các consumer chạy liên tục có thể khiến `messages_ready=0` ngay sau publish; hãy phân biệt queue rỗng vì đã nhận/ACK với queue không có route.
+You should see the three queues, three bindings, and exchanges per `MessagingTopology`. Active continuous consumers can leave `messages_ready=0` right after publish; distinguish a queue drained by consumption/ACK from an unrouted queue.
 
-### 8.2. Bộ tình huống thử nghiệm
+### 8.2. Test suite scenarios
 
-| Thử nghiệm | Cách làm | Kết quả kỳ vọng |
+| Test | How to Run | Expected Outcome |
 | --- | --- | --- |
-| **Polling khi queue rỗng** | Gọi `receiveAndConvert("reports.batch", 200L)` | Trả `null` sau khi hết hạn nếu không có message; không ném “queue empty” |
-| **Polling khi có dữ liệu** | Gửi `report.requested` vào `jobs.events`, đợi scheduled job | Job nhận `reportId` tại lần poll phù hợp |
-| **Listener hoạt động** | Gửi `order.created` vào `orders.events` | `OrderNotificationListener` được gọi |
-| **Hai consumer cùng queue** | Tăng concurrency của listener | Một delivery được giao cho một consumer; không nhân bản cho mỗi consumer |
-| **RPC thành công** | Gọi `validate("ORD-1001")` | Nhận `VALID` và trả `true` trong hạn |
-| **RPC từ chối nghiệp vụ** | Gọi `validate("BAD")` | Nhận `REJECTED` và trả `false` |
-| **RPC timeout** | Dừng responder hoặc làm phản hồi chậm quá 2,5 giây | `convertSendAndReceive` trả `null`, caller báo trạng thái chưa xác định |
-| **RPC late reply** | Responder hoàn thành sau khi caller timeout | Không giả định reply được lưu để caller lấy lại; quan sát late reply và xử lý retry |
-| **Listener thất bại** | Thử exception ở handler với policy retry/DLX rõ ràng | Theo dõi ACK/requeue/DLQ; không kết luận từ exception đơn lẻ |
-| **Unroutable request** | Publish vào exchange hợp lệ với key không có binding | Kiểm tra return/mandatory; không chờ reply vô hạn |
+| **Polling empty queue** | Call `receiveAndConvert("reports.batch", 200L)` | Returns `null` after deadline if empty; does not throw "queue empty" |
+| **Polling with data** | Publish `report.requested` to `jobs.events`, wait for scheduled job | Job receives `reportId` on the appropriate poll |
+| **Listener active** | Publish `order.created` to `orders.events` | `OrderNotificationListener` is invoked |
+| **Two consumers on one queue** | Increase listener concurrency | Each delivery goes to one consumer; not duplicated per consumer |
+| **RPC succeeds** | Call `validate("ORD-1001")` | Receives `VALID` and returns `true` within deadline |
+| **RPC business rejection** | Call `validate("BAD")` | Receives `REJECTED` and returns `false` |
+| **RPC timeout** | Stop responder or delay response past 2.5 seconds | `convertSendAndReceive` returns `null`; caller reports unknown status |
+| **RPC late reply** | Responder finishes after caller timed out | Do not assume reply is stored for retry pickup; observe late replies and handle retries |
+| **Listener failure** | Throw exception in handler with clear retry/DLX policy | Observe ACK/requeue/DLQ; do not extrapolate from a single exception |
+| **Unroutable request** | Publish to valid exchange with unbound key | Check returns/mandatory; do not wait indefinitely for reply |
 
-Thử trên **vhost thử nghiệm**, đặc biệt khi tạm dừng consumer hoặc thay đổi binding. Không dùng queue có dữ liệu nghiệp vụ thật để kiểm tra bằng cách lấy message ra và xử lý tùy ý.
+Test on a **test vhost**, especially when pausing consumers or changing bindings. Never test against queues holding real business data by arbitrarily pulling and processing messages.
 
-### 8.3. Chỉ số nên quan sát
+### 8.3. Metrics to observe
 
-- **Queue:** `messages_ready`, `messages_unacknowledged`, consumer count, publish/deliver/ack rates và DLQ depth.
-- **Polling:** tần suất poll, tỷ lệ poll không có message, độ trễ mỗi lần nhận và lỗi xử lý sau receive.
-- **Listener:** latency xử lý, số consumer, prefetch/concurrency, redelivery, retry count và DLX.
-- **Request–reply:** số request đang chờ, reply latency, tỷ lệ timeout, late reply, lỗi correlation và tỷ lệ responder quá tải.
-- **Publisher:** confirm ACK/NACK, returns, channel/connection failures và event ID để truy vết end-to-end.
+- **Queues:** `messages_ready`, `messages_unacknowledged`, consumer count, publish/deliver/ack rates, and DLQ depth.
+- **Polling:** poll frequency, empty-poll ratio, per-receive latency, and post-receive processing errors.
+- **Listener:** processing latency, consumer count, prefetch/concurrency, redeliveries, retry counts, and DLX traffic.
+- **Request–reply:** in-flight requests, reply latency, timeout rate, late replies, correlation errors, and responder overload rate.
+- **Publisher:** confirm ACKs/NACKs, returns, channel/connection failures, and event IDs for end-to-end tracing.
 
-**Correlation ID, message ID, routing key và vhost** giúp ghép các sự kiện, nhưng phải thiết kế theo hợp đồng thống nhất để tracing không phụ thuộc vào thứ tự log đến.
+**Correlation IDs, message IDs, routing keys, and vhosts** help stitch events together, but require a consistent contract so tracing never relies on log arrival order.
 
-## 9. Những lỗi thiết kế phổ biến
+## 9. Common Design Mistakes
 
-| Lỗi | Vì sao gây vấn đề | Cách sửa |
+| Mistake | Why It Causes Problems | Fix |
 | --- | --- | --- |
-| Dùng polling liên tục với vòng `while(true)` không chờ | Gây tải polling vô ích và tiêu tốn tài nguyên | Dùng lịch/tần suất rõ; với tải cao dùng listener |
-| Dùng polling cho công việc cần ACK sau DB commit nhưng không kiểm tra semantics | Có thể không phục hồi đúng khi xử lý sau receive thất bại | Dùng listener, transaction/idempotency hoặc cơ chế job state rõ ràng |
-| Cho polling và listener đọc chung queue mà kỳ vọng cả hai đều thấy message | Chúng cạnh tranh lấy các delivery | Dùng queue riêng nếu cần hai nhóm nhận |
-| Đặt prefetch/concurrency quá cao | Tăng unacked và áp lực RAM/DB | Điều chỉnh theo thời gian xử lý và năng lực downstream |
-| Coi listener return value như HTTP response cho publisher một chiều | One-way publish không tự có reply-to/correlation | Dùng request–reply hoặc event kết quả riêng |
-| Dùng request–reply cho task mất vài phút | Giữ caller chờ, tăng timeout và tài nguyên | Trả job ID/202, xử lý async và có trạng thái |
-| Coi RPC timeout là “request không chạy” | Responder có thể đã commit nhưng reply mất | Dùng idempotency key, trạng thái UNKNOWN và đối soát |
-| Coi publisher confirm ACK là responder hoàn tất | Confirm là tín hiệu phía broker, không phải reply nghiệp vụ | Tách publish state khỏi business state |
-| Không có DLX/retry policy khi listener lỗi | Có nguy cơ requeue vô hạn hoặc drop | Cấu hình phân loại lỗi, retry/backoff/DLX |
-| Cấu hình reply queue cố định cho nhiều requester không có correlation/consumer riêng | Reply có thể bị một requester khác nhận | Dùng direct reply-to hoặc fixed reply queue theo requester với mapping rõ |
-| Không ghi metrics riêng cho ba mô hình | Khó biết nghẽn ở publisher, broker, consumer hay reply | Giám sát theo luồng và từng queue |
+| Continuous polling via unthrottled `while(true)` | Wastes polling traffic and resources | Use explicit schedules/cadences; use listeners for high load |
+| Polling for work requiring post-DB-commit ACK without checking semantics | May fail to recover after post-receive failures | Use a listener, transactions/idempotency, or explicit job state tracking |
+| Letting polling and a listener read the same queue expecting both to see messages | They compete for deliveries | Use separate queues if both groups must receive |
+| Setting prefetch/concurrency too high | Inflates unacked counts and RAM/DB pressure | Tune to processing duration and downstream capacity |
+| Treating listener return values like HTTP responses for one-way publishers | One-way publishes lack reply-to/correlation | Use request–reply or separate outcome events |
+| Using request–reply for tasks taking several minutes | Ties up callers, spikes timeouts and resource usage | Return a job ID/202, process asynchronously, track state |
+| Treating RPC timeout as "request never ran" | Responder may have committed while reply was lost | Use idempotency keys, UNKNOWN status, and reconciliation |
+| Treating publisher confirm ACK as responder completion | Confirm is a broker signal, not a business reply | Separate publish state from business state |
+| Missing DLX/retry policies on listener errors | Risks infinite requeue loops or dropped messages | Configure error classification, retry/backoff/DLX |
+| Using a fixed reply queue across multiple requesters without per-requester correlation/consumers | Replies can be stolen by another requester | Use Direct Reply-To or per-requester fixed reply queues with clean mapping |
+| Not separating metrics across the three models | Hard to tell if bottleneck is publisher, broker, consumer, or reply | Monitor per flow and per queue |
 
-## 10. Checklist lựa chọn
+## 10. Selection Checklist
 
-- [ ] Caller có **phải nhận kết quả** trước khi tiếp tục không? Nếu có, xác định rõ thời gian chờ và kết quả UNKNOWN.
-- [ ] Công việc có thể chạy theo lịch và lưu lượng nhỏ? Cân nhắc polling nếu semantics nhận/ACK đáp ứng.
-- [ ] Công việc cần xử lý sự kiện liên tục? Ưu tiên `@RabbitListener` với container được quản lý.
-- [ ] Nếu dùng RPC, kết quả có thực sự **nhanh và bounded** không? Direct Reply-To có chấp nhận mất reply khi requester offline không?
-- [ ] Xác định queue/exchange/binding cho từng nhóm, tránh cho nhiều subscriber dùng chung queue khi cần bản riêng.
-- [ ] Tính độ trễ, thông lượng, prefetch, concurrency, connection/channel và tài nguyên downstream.
-- [ ] Phân biệt `receiveTimeout` với `replyTimeout` và timeout của publisher confirm hoặc network.
-- [ ] Có chính sách ACK/NACK, retry có giới hạn và DLX/DLQ rõ ràng cho listener và responder.
-- [ ] Với polling, kiểm tra chuyện message được xác nhận khi nào trước khi đặt side effect sau receive.
-- [ ] Dùng event ID/request ID và idempotency khi publish/retry/redelivery có thể gây xử lý trùng.
-- [ ] Có metrics/log/tracing cho publish, queue, handler, timeout và reply; đối soát kết quả nghiệp vụ khi cần.
-- [ ] Kiểm thử queue rỗng, lỗi parse, consumer crash, reply mất/chậm và broker reconnect trước production.
+- [ ] Must the caller **receive a result** before proceeding? If yes, explicitly define wait limits and UNKNOWN outcomes.
+- [ ] Can the work run on a schedule with low volume? Consider polling if receive/ACK semantics suffice.
+- [ ] Must the work process events continuously? Prefer `@RabbitListener` with a managed container.
+- [ ] If using RPC, are responses truly **fast and bounded**? Can Direct Reply-To tolerate lost replies if a requester disconnects?
+- [ ] Assign queues/exchanges/bindings per consumer group; never share one queue across subscribers needing independent copies.
+- [ ] Size latency, throughput, prefetch, concurrency, connections/channels, and downstream capacity.
+- [ ] Distinguish `receiveTimeout` from `replyTimeout` and publisher confirm or network timeouts.
+- [ ] Define explicit ACK/NACK, bounded retry, and DLX/DLQ policies for listeners and responders.
+- [ ] For polling, verify when messages are acknowledged before placing side effects after receive.
+- [ ] Enforce event IDs/request IDs and idempotency whenever publishes/retries/redeliveries can cause duplicates.
+- [ ] Add metrics/logs/tracing across publish, queue, handler, timeout, and reply; reconcile business outcomes where needed.
+- [ ] Test empty queues, parse errors, consumer crashes, lost/late replies, and broker reconnects before production.
 
-**Ghi nhớ:** **Polling** là lựa chọn chủ động, có nhịp, hợp với tác vụ ít dữ liệu hoặc chạy theo lịch; **listener** là lựa chọn tự nhiên cho xử lý sự kiện liên tục, có container quản lý ACK/retry và concurrency; **request–reply** dành cho bài toán bắt buộc có một kết quả trong thời hạn hữu hạn, nhưng phải chấp nhận reply timeout và khả năng kết quả không xác định. Dù chọn mô hình nào, Spring AMQP vẫn cần topology RabbitMQ chính xác, publisher confirms/returns, consumer ACK, retry/DLX, idempotency và quan sát hệ thống phù hợp để xử lý bất đồng bộ đáng tin cậy.
+**Key Takeaway:** **Polling** is an active, paced choice suited to low-volume or scheduled tasks; **listeners** are the natural choice for continuous event processing with container-managed ACK/retries and concurrency; **request–reply** targets cases requiring a result within a bounded deadline, while accepting reply timeouts and uncertain outcomes. Regardless of model, Spring AMQP still requires accurate RabbitMQ topology, publisher confirms/returns, consumer ACKs, retries/DLX, idempotency, and observability for reliable asynchronous processing.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AMQP — Polling Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/polling-consumer.html)
 - [Spring AMQP — Asynchronous Consumer](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-consumer.html)
@@ -675,4 +675,3 @@ Thử trên **vhost thử nghiệm**, đặc biệt khi tạm dừng consumer ho
 - [RabbitMQ — Direct Reply-To](https://www.rabbitmq.com/docs/direct-reply-to)
 - [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms)
 - [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx)
-

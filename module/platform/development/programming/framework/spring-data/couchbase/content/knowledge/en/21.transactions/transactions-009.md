@@ -1,31 +1,31 @@
-# Mức cô lập và các thuộc tính @Transactional cần xác minh phạm vi hỗ trợ
+# Isolation Levels and `@Transactional` Attributes Whose Support Scope Must Be Verified
 
-Trong chương **Giao dịch** của module **SPRING_DATA_COUCHBASE**, một phương thức service có thể được đánh dấu `@Transactional` nhưng điều đó **không đồng nghĩa mọi thuộc tính của annotation đều được Couchbase thực thi như một cơ sở dữ liệu quan hệ**. Đặc biệt, `isolation = Isolation.SERIALIZABLE`, `propagation = Propagation.REQUIRES_NEW`, `readOnly = true` hoặc `timeout = 3` là **yêu cầu ở tầng Spring**; ý nghĩa có hiệu lực phụ thuộc vào **transaction manager, SDK, phiên bản và đường operation**.
+In the **Transactions** chapter of the **SPRING_DATA_COUCHBASE** module, a service method can be annotated with `@Transactional`, yet that **does not mean every annotation attribute is enforced by Couchbase the way a relational database enforces it**. Specifically, `isolation = Isolation.SERIALIZABLE`, `propagation = Propagation.REQUIRES_NEW`, `readOnly = true`, or `timeout = 3` are **Spring-layer declarations**; what actually takes effect depends on the **transaction manager, SDK, version, and operation path**.
 
-Couchbase distributed transactions thường được mô tả với **read-committed isolation**, thay vì một lựa chọn tùy ý mọi mức ANSI SQL. Chúng giúp phối hợp nhiều mutation trong một transaction, nhưng **atomic commit**, **isolation**, **durability**, **CAS**, **SQL++ index consistency** và **quy tắc nghiệp vụ** là những khía cạnh khác nhau. Không thể dùng một thuộc tính annotation để thay thế mọi khía cạnh đó.
+Couchbase distributed transactions are commonly described as providing **read-committed isolation**, rather than arbitrary selection across all ANSI SQL levels. They coordinate multiple mutations in a transaction, yet **atomic commit**, **isolation**, **durability**, **CAS**, **SQL++ index consistency**, and **business rules** are distinct dimensions. A single annotation attribute cannot substitute for all of those dimensions.
 
-Bài này tập trung vào **mức cô lập** và **các thuộc tính `@Transactional` cần xác minh phạm vi hỗ trợ** khi sử dụng Spring Data Couchbase cùng Repository, `CouchbaseTemplate`, Java SDK transactions và reactive API. Ví dụ xuyên suốt là chuyển điểm giữa hai account và giới hạn số lượng reservation theo tenant.
+This lesson focuses on **isolation levels** and **which `@Transactional` attributes require verifying support scope** when using Spring Data Couchbase with Repositories, `CouchbaseTemplate`, Java SDK transactions, and the reactive API. The running examples are a two-account points transfer and a per-tenant reservation quota limit.
 
-> **Quy tắc an toàn:** Chỉ khẳng định một thuộc tính được hỗ trợ sau khi đối chiếu **tài liệu/API của đúng phiên bản** và chứng minh bằng integration test trên đường truy cập dữ liệu thật. Một annotation được biên dịch thành công **không phải bằng chứng** rằng Couchbase đã thực thi tất cả những tùy chọn bên trong.
+> **Safety rule:** Only claim an attribute is supported after verifying **the exact version's documentation/API** and proving it with an integration test against real data paths. An annotation that compiles successfully **is not proof** that Couchbase enforces all options inside it.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **atomicity, consistency nghiệp vụ, isolation, durability** và **scan consistency**.
-2. Giải thích ý nghĩa **read committed** và những tình huống cần xem xét như dirty read, non-repeatable read, phantom, lost update và write skew.
-3. Biết vì sao transaction Couchbase không được mặc định coi là `SERIALIZABLE` khi service đặt `Isolation.SERIALIZABLE`.
-4. Xác định phạm vi thực tế của các thuộc tính `@Transactional`: `transactionManager`/`value`, `propagation`, `isolation`, `timeout`/`timeoutString`, `readOnly`, `rollbackFor`, `noRollbackFor` và `label`.
-5. Giải thích khác nhau giữa thuộc tính Spring và cấu hình **expiration/durability/retry** của Couchbase Java SDK.
-6. Nhận ra vai trò của `CouchbaseCallbackTransactionManager`, Spring proxy, SDK `ctx` và `CouchbaseTransactionalOperator`.
-7. Mô hình hóa invariant trên nhiều document sao cho transaction thật sự bảo vệ được, đặc biệt với **quota guard**.
-8. Phân biệt `@Version`/CAS, truy vấn SQL++/index consistency và transaction isolation.
-9. Thiết kế test đo **rollback, conflict, read consistency, timeout, retry và commit ambiguous**.
-10. Viết checklist chứng minh những bảo đảm hệ thống trước khi đưa nghiệp vụ quan trọng vào production.
+1. Distinguish **atomicity, business consistency, isolation, durability**, and **scan consistency**.
+2. Explain **read committed** and phenomena to examine such as dirty reads, non-repeatable reads, phantoms, lost updates, and write skew.
+3. Understand why Couchbase transactions cannot be assumed `SERIALIZABLE` merely because a service sets `Isolation.SERIALIZABLE`.
+4. Determine the practical scope of `@Transactional` attributes: `transactionManager`/`value`, `propagation`, `isolation`, `timeout`/`timeoutString`, `readOnly`, `rollbackFor`, `noRollbackFor`, and `label`.
+5. Explain differences between Spring attributes and Couchbase Java SDK **expiration/durability/retry** settings.
+6. Recognize the roles of `CouchbaseCallbackTransactionManager`, the Spring proxy, SDK `ctx`, and `CouchbaseTransactionalOperator`.
+7. Model multi-document invariants so transactions genuinely protect them, especially using **quota guards**.
+8. Distinguish `@Version`/CAS, SQL++ query/index consistency, and transaction isolation.
+9. Design tests measuring **rollback, conflicts, read consistency, timeouts, retries, and ambiguous commits**.
+10. Write a checklist proving system guarantees before taking critical business rules to production.
 
-## 2. Ví dụ xuyên suốt: hai account cần cùng commit
+## 2. Running Example: Two Accounts That Must Commit Together
 
-Trong bucket `appdata`, scope `loyalty`, collection `accounts`:
+In bucket `appdata`, scope `loyalty`, collection `accounts`:
 
 ```text
 account::tenant-a::A101
@@ -39,23 +39,23 @@ account::tenant-a::A102
   status: OPEN
 ```
 
-Một lệnh chuyển 40 điểm cần đưa hệ thống về:
+A command transferring 40 points must leave the system at:
 
 ```text
 A101 = 110
 A102 =  90
-Tổng = 200
+Total = 200
 ```
 
-Bất biến nghiệp vụ:
+Business invariant:
 
 \[
 P_A \ge 0,\qquad P_A + P_B = 200.
 \]
 
-Nếu cập nhật A101 thành công nhưng A102 thất bại, tổng 160 là trạng thái không hợp lệ để công bố là đã chuyển điểm xong.
+If updating A101 succeeds while A102 fails, a total of 160 is invalid to publish as a completed transfer.
 
-### 2.1. Hai lệnh `save` độc lập có gì sai?
+### 2.1. What Is Wrong with Two Independent `save` Calls?
 
 ```java
 Account from = repository.findById(fromKey).orElseThrow();
@@ -68,82 +68,82 @@ repository.save(from);
 repository.save(to);
 ```
 
-Nếu `save(from)` đã commit còn `save(to)` ném exception, Spring Data **không tự đảo ngược** mutation đầu tiên chỉ vì hai lệnh nằm cạnh nhau. Hai entity có `@Version` cũng chỉ bảo vệ cập nhật của **từng document** bằng CAS.
+If `save(from)` commits and `save(to)` throws an exception, Spring Data **does not automatically revert** the first mutation merely because the two calls sit next to each other. Two entities with `@Version` only protect updates on **each document individually** via CAS.
 
-Phải xác định cả hai mutation **cùng thuộc một Couchbase transaction context được hỗ trợ**, hoặc thay đổi mô hình dữ liệu để invariant nằm trong một đơn vị atomic khác.
+You must ensure both mutations **belong to the same supported Couchbase transaction context**, or redesign the data model so the invariant fits in another atomic unit.
 
-### 2.2. Isolation chưa đủ nếu phạm vi transaction thiếu
+### 2.2. Isolation Is Not Enough If Transaction Scope Is Incomplete
 
-Ngay cả transaction có mức cô lập mạnh cũng không bảo vệ được một `collection.upsert(...)` SDK **ngoài context** được gọi giữa hai operation Spring Data. Trước khi bàn về isolation, phải chắc chắn **tất cả operation có liên quan nằm trong giao dịch**.
+Even a transaction with strong isolation cannot protect an out-of-context SDK `collection.upsert(...)` called between two Spring Data operations. Before discussing isolation, make sure **every relevant operation sits inside the transaction**.
 
-## 3. ACID: bốn chữ nhưng bốn câu hỏi khác nhau
+## 3. ACID: Four Letters, Four Distinct Questions
 
-| Khía cạnh | Câu hỏi | Ví dụ chuyển điểm |
+| Aspect | Question | Transfer Example |
 | --- | --- | --- |
-| **Atomicity** | Nhiều mutation được commit/abort như một đơn vị hay không? | Không công bố A101 đã trừ nếu A102 chưa được cộng |
-| **Consistency** | Bất biến nghiệp vụ có được giữ sau trạng thái commit hợp lệ? | Tổng 200, nguồn không âm |
-| **Isolation** | Các transaction đồng thời được phép quan sát và tác động lẫn nhau như thế nào? | Hai transfer từ A101 có thể cùng đọc số dư nào? |
-| **Durability** | Khi commit được xác nhận, dữ liệu được duy trì theo mức chịu lỗi nào? | Chọn mức xác nhận lưu trữ phù hợp topology |
+| **Atomicity** | Do multiple mutations commit/abort as a single unit? | Never publish A101 deducted if A102 is not credited |
+| **Consistency** | Is the business invariant preserved after a valid commit state? | Total 200, source non-negative |
+| **Isolation** | How may concurrent transactions observe and affect each other? | Which balance can two concurrent transfers from A101 read? |
+| **Durability** | Once commit is acknowledged, under what fault tolerance is data persisted? | Choose storage acknowledgment level matching topology |
 
-**Consistency trong ACID không thay thế việc viết validation.** Database không tự biết tài khoản thuộc tenant nào được ủy quyền, hoặc tổng điểm phải là 200, trừ khi ứng dụng mô hình hóa invariant thành điều kiện đọc/ghi và ràng buộc được bảo vệ.
+**Consistency in ACID does not replace writing validation.** The database does not inherently know which tenant owns an account, or that total points must equal 200, unless the application models invariants as protected read/write checks and constraints.
 
-**Isolation không đồng nghĩa “không có xung đột”.** Transaction có thể bị conflict hoặc phải retry. Chính các cơ chế đó là một phần của bảo vệ dữ liệu khi nhiều request cùng cập nhật.
+**Isolation does not mean "zero conflicts."** Transactions can hit conflicts or retry. Those mechanisms themselves are part of data protection when multiple requests update concurrently.
 
-### 3.1. Scan consistency không phải một chữ mới của ACID
+### 3.1. Scan Consistency Is Not a Fifth Letter of ACID
 
-SQL++ sử dụng secondary indexes có cơ chế cập nhật và scan consistency riêng. Những lựa chọn như `NOT_BOUNDED` hoặc `REQUEST_PLUS` ảnh hưởng việc truy vấn đợi index theo semantics API, **không biến các lệnh KV độc lập thành một transaction**.
+SQL++ uses secondary indexes with their own update and scan consistency mechanisms. Options like `NOT_BOUNDED` or `REQUEST_PLUS` control how queries wait for indexes per API semantics; **they do not turn independent KV commands into a transaction**.
 
-## 4. Mức cô lập (isolation) giải quyết vấn đề gì?
+## 4. What Problem Does Isolation Solve?
 
-Giả sử có hai request A và B chạy gần đồng thời. Nếu không có quy tắc cô lập, các bước của chúng có thể đan xen, dẫn tới kết quả trái kỳ vọng.
+Suppose two requests A and B run nearly concurrently. Without isolation rules, their steps can interleave and produce unexpected outcomes.
 
-Các hiện tượng cơ bản cần phân biệt:
+Basic phenomena to distinguish:
 
-| Hiện tượng | Mô tả | Điều cần quan sát |
+| Phenomenon | Description | What to Observe |
 | --- | --- | --- |
-| **Dirty read** | A đọc một thay đổi chưa commit của B | A nhìn thấy dữ liệu B rồi B abort |
-| **Non-repeatable read** | A đọc cùng document hai lần trong một transaction nhưng nhận hai phiên bản khác vì B đã commit | Giá trị lần hai có khác lần một? |
-| **Phantom read** | A chạy cùng predicate hai lần nhưng tập kết quả thay đổi vì B đã thêm/xóa document phù hợp | `COUNT(*)` hoặc danh sách kết quả có đổi? |
-| **Lost update** | Một cập nhật ghi đè thay đổi của request khác mà không phát hiện | Hai phép cộng cùng đọc bản cũ, một phép cộng bị mất |
-| **Write skew** | Hai transaction đọc cùng điều kiện/tập nhưng ghi các key khác nhau, kết hợp lại làm sai invariant | Hai request đều thấy còn một suất rồi đặt hai suất |
-| **Read-your-own-writes** | Một transaction có nhìn được mutation chính nó đã stage không? | Đọc lại key sau `ctx.replace` |
+| **Dirty read** | A reads an uncommitted change from B | A observes B's data and then B aborts |
+| **Non-repeatable read** | A reads the same document twice in one transaction and gets two different versions because B committed | Does the second read differ from the first? |
+| **Phantom read** | A runs the same predicate twice and the result set changes because B inserted/deleted matching documents | Does `COUNT(*)` or the result list change? |
+| **Lost update** | One update overwrites another request's change undetected | Two additions both read the stale copy; one addition is lost |
+| **Write skew** | Two transactions read the same condition/set yet write different keys, together breaking an invariant | Two requests both see one slot left and book two slots |
+| **Read-your-own-writes** | Can a transaction observe mutations it has staged itself? | Re-reading a key after `ctx.replace` |
 
-Đây là **tên các hiện tượng cần thử nghiệm**, không phải lời khẳng định rằng Couchbase chắc chắn cho phép hoặc chặn mọi hiện tượng theo cùng cách trên mọi đường KV, SQL++, Server và SDK version.
+These are **names of phenomena to test**, not claims that Couchbase necessarily permits or blocks each phenomenon identically across every KV, SQL++, Server, and SDK version path.
 
-### 4.1. Read committed: trực giác phù hợp
+### 4.1. Read Committed: Accurate Intuition
 
-**Read committed** nhằm ngăn việc ứng dụng quan sát những mutation **chưa commit của transaction khác** qua các đường đọc giao dịch được hỗ trợ. Tuy nhiên, read committed nói chung **không hứa một snapshot bất biến cho toàn bộ vòng đời transaction**.
+**Read committed** aims to prevent an application from observing **uncommitted mutations from other transactions** through supported transactional read paths. However, read committed generally **does not promise an immutable snapshot for the entire lifetime of a transaction**.
 
-Vì vậy phải xem xét:
+Therefore, consider:
 
-- Một transaction có thể đọc một bản đã commit mới hơn trong lần đọc sau theo semantics API.
-- Những predicate query chạy lại có thể trả tập kết quả khác.
-- Hai transaction ghi những document khác nhau vẫn có thể tạo **write skew** nếu không có điểm xung đột chung.
-- Việc transaction đã đọc hoặc stage một document có thể kích hoạt quy tắc conflict riêng; không suy biểu hiện cụ thể chỉ từ tên isolation level.
+- A transaction may read a newer committed version on a subsequent read depending on API semantics.
+- Re-executed predicate queries may return a different result set.
+- Two transactions writing different documents can still cause **write skew** without a shared point of conflict.
+- Having read or staged a document inside a transaction can trigger specific conflict rules; do not infer exact behavior from the isolation level name alone.
 
-**Không tự mặc định “read committed = tất cả các lần đọc trong transaction đều luôn giống nhau”.** Mức cam kết chính xác với KV và SQL++ phải đối chiếu tài liệu version.
+**Never assume "read committed = every read inside a transaction always returns identical values."** Exact KV and SQL++ guarantees must be checked against your version's docs.
 
-## 5. Couchbase transactions và read-committed isolation
+## 5. Couchbase Transactions and Read-Committed Isolation
 
-Ở những dòng Couchbase distributed transactions được tích hợp với Spring Data, **read committed** là mô hình isolation được tài liệu mô tả. Nó không có nghĩa ứng dụng có thể chỉ việc thêm:
+In Couchbase distributed transaction lines integrated with Spring Data, **read committed** is the isolation model described in documentation. That does not mean an application can simply add:
 
 ```java
 @Transactional(isolation = Isolation.SERIALIZABLE)
 ```
 
-và database sẽ hỗ trợ serializable isolation.
+and the database will provide serializable isolation.
 
-Những yếu tố cần phân biệt:
+Factors to distinguish:
 
-1. **Mức cô lập transaction engine thực sự cung cấp.**
-2. **Metadata `isolation` của annotation Spring** và cách manager tiếp nhận hoặc bỏ qua.
-3. **Đường operation**: SDK KV transaction, SDK transactional SQL++, Spring Repository/Template, query thông thường.
-4. **Cơ chế phát hiện conflict/retry**, có thể làm một số lịch xen kẽ bị abort thay vì trả giá trị.
-5. **Scan consistency của SQL++** khi query dùng secondary index.
+1. **The isolation level the transaction engine actually provides.**
+2. **Spring annotation `isolation` metadata** and whether the manager accepts or ignores it.
+3. **Operation path**: SDK KV transaction, SDK transactional SQL++, Spring Repository/Template, or regular query.
+4. **Conflict detection/retry mechanisms**, which may abort certain interleavings instead of returning a value.
+5. **SQL++ scan consistency** when queries rely on secondary indexes.
 
-### 5.1. Không áp đặt mức SQL quan hệ lên Couchbase
+### 5.1. Do Not Force Relational SQL Levels onto Couchbase
 
-Spring Framework có enum:
+Spring Framework defines the enum:
 
 ```java
 import org.springframework.transaction.annotation.Isolation;
@@ -155,15 +155,15 @@ Isolation.REPEATABLE_READ
 Isolation.SERIALIZABLE
 ```
 
-Các giá trị này là **mô tả yêu cầu trong hợp đồng Spring**. Không phải transaction manager nào cũng triển khai toàn bộ mức cô lập. Với Couchbase, hãy dùng **mức isolation engine thực sự hỗ trợ** và thiết kế invariant phù hợp, thay vì suy rằng một lựa chọn enum buộc SDK phải thực hiện isolation khác.
+These values are **request descriptors in Spring's contract**. Not every transaction manager implements all isolation levels. With Couchbase, use **the isolation level the engine actually supports** and model invariants accordingly, rather than thinking an enum option forces the SDK to provide a different isolation level.
 
-### 5.2. Không suy từ một test tuần tự
+### 5.2. Do Not Infer from a Sequential Test
 
-Nếu bạn chạy hai request lần lượt và cả hai thành công, điều đó không chứng minh isolation dưới concurrency. Kiểm thử mức cô lập cần **hai hay nhiều transaction có lịch chạy đan xen** và phải quan sát cả kết quả commit/abort, phiên bản dữ liệu và số lần callback retry.
+Running two requests one after another and seeing both succeed proves nothing about isolation under concurrency. Testing isolation requires **two or more transactions with interleaved execution** and observing commit/abort outcomes, data versions, and callback retry counts.
 
-## 6. Lịch chạy minh họa: dirty read và commit
+## 6. Illustrative Schedule: Dirty Read and Commit
 
-Giả sử document `account::A101` ban đầu có `rewardPoints = 150`.
+Suppose document `account::A101` initially has `rewardPoints = 150`.
 
 ```mermaid
 sequenceDiagram
@@ -171,73 +171,73 @@ sequenceDiagram
     participant DB as Couchbase
     participant T2 as Transaction T2
     T1->>DB: Stage A101 = 110
-    Note over T1,DB: Chưa commit
-    T2->>DB: Đọc A101 qua API transaction-aware
-    DB-->>T2: Không được coi thay đổi chưa commit của T1 là dữ liệu đã commit
-    T1->>DB: Commit hoặc abort
-    Note over T2,DB: Đọc sau đó phụ thuộc outcome và semantics API
+    Note over T1,DB: Not yet committed
+    T2->>DB: Read A101 via transaction-aware API
+    DB-->>T2: Must not treat T1's uncommitted change as committed data
+    T1->>DB: Commit or abort
+    Note over T2,DB: Subsequent reads depend on outcome and API semantics
 ```
 
-Mục tiêu của mô hình read committed là không cho T2 coi mutation chưa commit của T1 là trạng thái đã được commit.
+The goal of read committed is preventing T2 from treating T1's uncommitted mutation as committed state.
 
-**Quan trọng:** biểu đồ diễn đạt ý tưởng. Một reader hoặc writer cùng key có thể gặp conflict, retry, chờ hoặc thất bại theo API; không khẳng định T2 luôn nhận đúng một giá trị cụ thể ở tất cả thời điểm.
+**Important:** the diagram illustrates the concept. A concurrent reader or writer on the same key may encounter conflicts, retries, waits, or failures per API; never assert T2 always receives one specific value at every instant.
 
-### 6.1. Reader ngoài transaction cũng cần phân loại
+### 6.1. Readers Outside Transactions Must Also Be Classified
 
-Một lệnh SDK KV bình thường, một query SQL++ thông thường và một `ctx.get` trong transaction **không có cùng hợp đồng quan sát**. Nếu bạn muốn kiểm tra dirty read, phải ghi rõ đường đọc, phiên bản client/server, thời điểm commit và scan consistency, không dùng một query qua index rồi coi đó là kết quả KV transaction.
+A normal SDK KV read, a normal SQL++ query, and an in-transaction `ctx.get` **do not share the same visibility contract**. If you want to test dirty reads, specify the read path, client/server version, commit timing, and scan consistency—never run an index query and treat its result as a KV transaction read.
 
-## 7. Lịch chạy minh họa: non-repeatable read
+## 7. Illustrative Schedule: Non-Repeatable Read
 
 ```text
-T1: bắt đầu transaction
-T1: đọc A101 = 150
-T2: cập nhật và commit A101 = 130
-T1: đọc lại A101
+T1: start transaction
+T1: read A101 = 150
+T2: update and commit A101 = 130
+T1: read A101 again
 ```
 
-Đối với read committed nói chung, không có lời hứa snapshot cố định kéo dài cả transaction. Nhưng khi Couchbase transaction đã đọc hoặc thao tác cùng key, **quy tắc conflict/retry** có thể ảnh hưởng lần đọc sau.
+Under read committed generally, there is no fixed snapshot spanning the whole transaction. Yet once a Couchbase transaction has read or touched the same key, **conflict/retry rules** may affect the second read.
 
-Vì thế, với thí nghiệm thực tế, bạn phải ghi nhận:
+Thus, in real experiments, record:
 
-- T1 có được phép đọc lại hay bị conflict/abort/retry?
-- Nếu đọc lại, giá trị là bản nào?
-- Nếu callback bị SDK chạy lại, phép đọc “lần hai” có còn thuộc **cùng attempt** không?
-- Operation có phải KV `ctx.get` hay SQL++ query?
-- T2 commit vào thời điểm nào?
+- Is T1 allowed to re-read, or does it conflict/abort/retry?
+- If re-read succeeds, which version is returned?
+- If the SDK re-runs the callback, is the "second" read still inside **the same attempt**?
+- Is the operation KV `ctx.get` or a SQL++ query?
+- Exactly when did T2 commit?
 
-Không được lấy kết quả của attempt mới để kết luận **non-repeatable read trong cùng attempt cũ**.
+Never use a reading from a retried attempt as evidence of a **non-repeatable read within the old attempt**.
 
-### 7.1. Bài học thiết kế
+### 7.1. Design Lesson
 
-Nếu logic cần “đã đọc số dư rồi thì dùng chính trạng thái đó để ghi”, hãy thực hiện **đọc–kiểm tra–ghi trong cùng callback** bằng operation được hỗ trợ và dựa vào cơ chế conflict/validation của transaction. Không đọc trước ngoài transaction rồi để callback dùng object stale.
+If logic requires "having read a balance, use that exact state to write," perform **read–check–write inside the same callback** using supported operations and rely on the transaction's conflict/validation mechanism. Never pre-read outside the transaction and let the callback use a stale object.
 
-## 8. Phantom và write skew: bất biến theo tập document
+## 8. Phantoms and Write Skew: Invariants Over a Set of Documents
 
-Đây là trường hợp quan trọng hơn nhiều so với việc chỉ kiểm tra một account.
+This scenario is far more critical than checking a single account.
 
-Giả sử mỗi tenant được phép có tối đa **100 reservation ACTIVE**:
+Suppose each tenant is allowed at most **100 ACTIVE reservations**:
 
 \[
 N_{\mathrm{ACTIVE}}(\text{tenant-a}) \le 100.
 \]
 
-Hai request cùng chạy:
+Two requests run concurrently:
 
 ```text
-Ban đầu: ACTIVE count = 99
+Initial: ACTIVE count = 99
 
 Request A:
   query COUNT = 99
-  tạo reservation::A
+  create reservation::A
 
 Request B:
   query COUNT = 99
-  tạo reservation::B
+  create reservation::B
 
-Sau cả hai commit: ACTIVE count = 101
+After both commit: ACTIVE count = 101
 ```
 
-Cả A và B ghi **hai key khác nhau**. Nếu chỉ dựa vào `COUNT(*) < 100` mà không thiết kế điểm cạnh tranh, một hệ thống ở mức read committed có thể không bảo vệ được invariant trên predicate.
+Both A and B write **two different keys**. Relying solely on `COUNT(*) < 100` without designing a contention point allows a read-committed system to fail to protect the predicate invariant.
 
 ```mermaid
 sequenceDiagram
@@ -250,15 +250,15 @@ sequenceDiagram
     DB-->>B: 99
     A->>DB: INSERT reservation::A
     B->>DB: INSERT reservation::B
-    Note over A,B: Hai key khác nhau, không có guard chung
-    Note over DB: Cần đánh giá isolation và conflict của API thực tế
+    Note over A,B: Two different keys, no shared guard
+    Note over DB: Evaluate isolation and conflict rules of actual API
 ```
 
-Không nên hứa rằng “`@Transactional` tự chặn phantom/write skew” nếu transaction engine và cách mô hình hóa dữ liệu không cho bảo đảm đó.
+Do not promise "`@Transactional` automatically blocks phantoms/write skew" if the transaction engine and data modeling do not provide that guarantee.
 
-### 8.1. Giải pháp: quota guard document
+### 8.1. Solution: Quota Guard Document
 
-Tạo một document chung:
+Create a shared document:
 
 ```json
 {
@@ -268,15 +268,15 @@ Tạo một document chung:
 }
 ```
 
-Key: `quota::tenant-a` trong collection `loyalty.quotas`.
+Key: `quota::tenant-a` in collection `loyalty.quotas`.
 
-Trong một transaction:
+Inside one transaction:
 
-1. Đọc guard `quota::tenant-a`.
-2. Nếu `occupied >= limit`, từ chối.
-3. Tăng `occupied` trong guard.
-4. Insert reservation mới bằng **insert-only**.
-5. Commit cả hai mutation cùng nhau.
+1. Read guard `quota::tenant-a`.
+2. If `occupied >= limit`, reject.
+3. Increment `occupied` in the guard.
+4. Insert the new reservation using **insert-only**.
+5. Commit both mutations together.
 
 ```text
 Transaction A --> ctx.get(quota::tenant-a) --> ctx.replace(quota)
@@ -286,23 +286,23 @@ Transaction B --> ctx.get(quota::tenant-a) --> ctx.replace(quota)
               \--> ctx.insert(reservation::B)
 ```
 
-Hai request phải đụng **cùng guard document**; cơ chế conflict của transaction có điểm chung để phối hợp thay vì chỉ tranh chấp những key reservation khác nhau.
+Both requests must touch **the same guard document**; the transaction conflict engine now has a shared point to coordinate rather than contending only on distinct reservation keys.
 
-### 8.2. Guard phải được duy trì ở mọi đường nghiệp vụ
+### 8.2. The Guard Must Be Maintained Across Every Business Path
 
-Nếu reservation bị hủy, chuyển trạng thái hoặc hết hạn TTL, hệ thống phải cập nhật/đối soát guard tương ứng. Couchbase **không tự giảm `occupied`** khi một document khác biến mất vì TTL.
+If a reservation is cancelled, changes status, or expires via TTL, the system must update/reconcile the corresponding guard. Couchbase **does not automatically decrement `occupied`** when another document disappears due to TTL.
 
-Guard cũng có thể trở thành **hot key**. Khi workload lớn, cần đánh giá phân vùng quota, contention, latency và lựa chọn kiến trúc thay thế; không xem guard là lời giải hiệu năng miễn phí.
+The guard can also become a **hot key**. At high scale, evaluate quota sharding, contention, latency, and alternative architectures; never treat a guard as zero-cost performance.
 
-## 9. Cơ chế CAS và optimistic locking không phải isolation level
+## 9. CAS and Optimistic Locking Are Not Isolation Levels
 
-Spring Data Couchbase có annotation:
+Spring Data Couchbase provides:
 
 ```java
 import org.springframework.data.annotation.Version;
 ```
 
-Ví dụ entity:
+Example entity:
 
 ```java
 package com.example.loyalty;
@@ -357,17 +357,17 @@ public class Account {
 }
 ```
 
-- `@Id` là document key.
-- `@Scope` và `@Collection` định vị document; chúng không tự tạo namespace.
-- `@Version Long` mang **CAS metadata** phục vụ optimistic locking trong những Spring Data operations được hỗ trợ.
-- CAS là token do Couchbase quản lý, **không phải counter nghiệp vụ cộng 1**.
-- Hai lần `repository.save` dùng CAS trên hai key vẫn có thể commit một nửa nếu không có transaction context.
+- `@Id` is the document key.
+- `@Scope` and `@Collection` locate the document; they do not auto-create namespaces.
+- `@Version Long` carries **CAS metadata** for optimistic locking in supported Spring Data operations.
+- CAS is a Couchbase-managed token, **not an application `+1` business counter**.
+- Two `repository.save` calls using CAS on two keys can still commit halfway without a transaction context.
 
-**Isolation** điều chỉnh quan hệ quan sát giữa các transaction; **CAS** là điều kiện ghi để phát hiện một document đã thay đổi. Chúng bổ trợ nhau nhưng không thay thế nhau.
+**Isolation** governs visibility/interaction between concurrent transactions; **CAS** is a write precondition detecting whether a single document changed. They complement each other without replacing each other.
 
-## 10. `@Transactional` là metadata, không phải lệnh cưỡng bức server
+## 10. `@Transactional` Is Metadata, Not a Server-Forcing Directive
 
-Annotation của Spring:
+Spring annotation:
 
 ```java
 import org.springframework.transaction.annotation.Transactional;
@@ -378,58 +378,58 @@ public void transfer(...) {
 }
 ```
 
-Khi được áp dụng qua Spring transaction infrastructure, annotation cung cấp **metadata** cho transaction interceptor/manager. Manager được chọn mới quyết định cách triển khai trên datastore.
+When processed by Spring's transaction infrastructure, the annotation supplies **metadata** to the transaction interceptor/manager. The chosen manager determines how it is implemented against the datastore.
 
-Trong Spring Data Couchbase, cần xác minh:
+In Spring Data Couchbase, verify:
 
-- Spring transaction infrastructure đã được bật.
-- Public service method thực sự được gọi **qua Spring proxy** trong cấu hình đang dùng.
-- Manager Couchbase tồn tại và được chọn đúng.
-- Repository/Template operations tương thích và **tham gia đúng context**.
-- Cấu hình SDK và server đáp ứng các yêu cầu transaction.
-- Những thuộc tính annotation ngoài transaction-manager selection có thực sự được implementation hỗ trợ không.
+- Spring transaction infrastructure is enabled.
+- The public service method is actually called **through the Spring proxy** under your configuration.
+- The Couchbase manager exists and is selected properly.
+- Repository/Template operations are compatible and **join the right context**.
+- SDK and server configurations meet transaction requirements.
+- Any annotation attributes beyond manager selection are actually supported by the implementation.
 
-Bảng ở mục 11 là **checklist thẩm định**, không phải lời hứa tất cả thuộc tính luôn có hiệu lực.
+The table in Section 11 is a **verification checklist**, not a promise that all attributes always take effect.
 
-## 11. Bảng thuộc tính `@Transactional` cần kiểm chứng
+## 11. Table of `@Transactional` Attributes to Verify
 
-| Thuộc tính | Ý nghĩa trong Spring | Điều cần xác minh với Couchbase |
+| Attribute | Meaning in Spring | What to Verify with Couchbase |
 | --- | --- | --- |
-| `transactionManager` / `value` | Chọn bean transaction manager theo tên/qualifier | **Đúng manager Couchbase**, không nhầm JPA |
-| `propagation` | Cách method tham gia hoặc mở transaction khi đã có transaction khác | Callback manager có hỗ trợ `REQUIRED`, `REQUIRES_NEW`, `NESTED`… đến mức nào? |
-| `isolation` | Mức cô lập yêu cầu | **Không suy** server chuyển sang `REPEATABLE_READ`/`SERIALIZABLE` |
-| `timeout` / `timeoutString` | Deadline transaction do manager hiểu | Có được mapping sang SDK transaction expiration không? |
-| `readOnly` | Hint để tối ưu/xác định giao dịch chỉ đọc | Không coi là quyền cấm ghi hoặc bảo đảm SDK từ chối mutation |
-| `rollbackFor` / `rollbackForClassName` | Quy tắc rollback theo exception type | Callback Couchbase manager có áp dụng không? |
-| `noRollbackFor` / `noRollbackForClassName` | Ngoại lệ không rollback theo rule của Spring | Không giả định có thể commit mutation stage dù callback ném lỗi |
-| `label` | Metadata/nhãn cho transaction trong các phiên bản Spring hỗ trợ | Manager có đọc/xuất nhãn hay không, hay bỏ qua? |
+| `transactionManager` / `value` | Selects the transaction manager bean by name/qualifier | **Exact Couchbase manager**, not confused with JPA |
+| `propagation` | How the method joins or starts a transaction when another already exists | To what extent does the callback manager support `REQUIRED`, `REQUIRES_NEW`, `NESTED`, etc.? |
+| `isolation` | Requested isolation level | **Do not assume** the server switches to `REPEATABLE_READ`/`SERIALIZABLE` |
+| `timeout` / `timeoutString` | Transaction deadline understood by the manager | Is it mapped to SDK transaction expiration? |
+| `readOnly` | Hint to optimize/flag a read-only transaction | Do not treat as write-permission denial or guarantee SDK rejects mutations |
+| `rollbackFor` / `rollbackForClassName` | Rollback rules by exception type | Does the Couchbase callback manager apply them? |
+| `noRollbackFor` / `noRollbackForClassName` | No-rollback exceptions per Spring rules | Do not assume staged mutations commit when the callback throws |
+| `label` | Metadata/label for transactions in supporting Spring versions | Does the manager read/emit the label, or ignore it? |
 
-**Mức hỗ trợ phụ thuộc phiên bản.** Một số tài liệu Spring Data Couchbase mô tả callback-based transaction management chỉ hỗ trợ một phần thuộc tính và có các rollback attributes không được áp dụng theo cách JPA. Vì thế, mỗi dòng trong bảng cần một kết quả thẩm định cụ thể, không đủ chỉ với “annotation có tham số này”.
+**Support varies by version.** Some Spring Data Couchbase docs note that callback-based transaction management supports only a subset of attributes and rollback attributes are ignored compared to JPA. Thus, each row in the table needs concrete verification—merely seeing "the annotation has this parameter" is insufficient.
 
-## 12. `transactionManager`: thuộc tính ưu tiên kiểm tra đầu tiên
+## 12. `transactionManager`: The First Attribute to Verify
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
 public void transfer(...) {
-    // Các Spring Data Couchbase operations được hỗ trợ.
+    // Supported Spring Data Couchbase operations.
 }
 ```
 
-`couchbaseTransactionManager` là **tên bean** thường gặp trong cấu hình Spring Data Couchbase; class thực tế ở một số dòng API là **`CouchbaseCallbackTransactionManager`**.
+`couchbaseTransactionManager` is the **bean name** commonly seen in Spring Data Couchbase configurations; the actual class in several API lines is **`CouchbaseCallbackTransactionManager`**.
 
-Điều này đặc biệt quan trọng nếu ứng dụng có thêm PostgreSQL/JPA:
+This is especially crucial if the app also uses PostgreSQL/JPA:
 
 ```text
 ApplicationContext
     couchbaseTransactionManager
-    transactionManager  (có thể là JPA)
+    transactionManager  (may be JPA)
 ```
 
-Nếu không chỉ định manager, Spring phải phân giải theo bean/configuration. Có thể dẫn đến chọn sai manager hoặc lỗi khi có nhiều candidate.
+If no manager is specified, Spring resolves one from configuration, risking picking the wrong manager or failing with multiple candidates.
 
-### 12.1. Kiểm tra tên và kiểu bean thật
+### 12.1. Checking the Actual Bean Name and Type
 
 ```java
 import java.util.Map;
@@ -446,15 +446,15 @@ public void inspectManagers(ApplicationContext context) {
 }
 ```
 
-Đây là bước **diagnostic**, không đủ để chứng minh atomicity. Một manager bean có tồn tại chưa có nghĩa Repository operation đang tham gia transaction; vẫn cần integration test.
+This is a **diagnostic** step, not proof of atomicity. A manager bean existing does not prove Repository operations are participating in transactions; an integration test is still needed.
 
-### 12.2. Một manager không biến hai datastore thành một
+### 12.2. One Manager Does Not Merge Two Datastores into One
 
-Gắn `@Transactional(transactionManager = "couchbaseTransactionManager")` lên method có cả JPA `save` và Couchbase `save` **không** tạo ACID xuyên PostgreSQL và Couchbase. Cần outbox, saga, idempotency hoặc thiết kế lại nguồn sự thật theo yêu cầu nghiệp vụ.
+Putting `@Transactional(transactionManager = "couchbaseTransactionManager")` on a method containing both JPA `save` and Couchbase `save` **does not** create ACID across PostgreSQL and Couchbase. Use outbox, sagas, idempotency, or redesign the source of truth per business requirements.
 
-## 13. `isolation`: vì sao đặt SERIALIZABLE chưa đủ?
+## 13. `isolation`: Why Setting `SERIALIZABLE` Is Not Enough
 
-Ví dụ nhiều người dễ thử:
+An example many developers are tempted to try:
 
 ```java
 import org.springframework.transaction.annotation.Isolation;
@@ -465,25 +465,25 @@ import org.springframework.transaction.annotation.Transactional;
     isolation = Isolation.SERIALIZABLE
 )
 public void reserve(...) {
-    // Không được khẳng định Couchbase đang SERIALIZABLE.
+    // Must not claim Couchbase is running SERIALIZABLE.
 }
 ```
 
-Spring annotation có thể nhận `Isolation.SERIALIZABLE` ở mức cú pháp, nhưng manager Couchbase có thể **không hỗ trợ tùy chọn này hoặc không áp dụng nó như developer tưởng**. Sự khác biệt có thể là cấu hình không có hiệu lực hoặc exception, tùy phiên bản/đường tích hợp.
+Spring's annotation accepts `Isolation.SERIALIZABLE` syntactically, yet the Couchbase manager may **not support this option or may not apply it as expected**. The result may be an ignored option or an exception depending on version/integration path.
 
-### 13.1. Phương án thiết kế đúng
+### 13.1. Sound Design Approach
 
-1. Ghi nhận isolation mà **Couchbase Server/SDK transaction API thực sự hỗ trợ**.
-2. Dùng `Isolation.DEFAULT` nếu đó là contract được manager hỗ trợ, hoặc cấu hình được docs chỉ rõ.
-3. Đối với invariant có nguy cơ write skew, **mô hình hóa điểm xung đột chung** (quota guard/unique guard) thay vì chỉ tăng enum isolation.
-4. Chạy test concurrency có thể tái hiện lịch đọc–ghi quan trọng.
-5. Theo dõi conflict/retry/abort trong production.
+1. Document the isolation level that **the Couchbase Server/SDK transaction API actually supports**.
+2. Use `Isolation.DEFAULT` if that is the contract supported by the manager, or settings explicitly documented.
+3. For invariants prone to write skew, **model a shared conflict point** (quota guard/unique guard) instead of bumping the isolation enum.
+4. Run concurrency tests reproducing critical read–write interleavings.
+5. Monitor conflicts/retries/aborts in production.
 
-**Không dùng kết quả `Isolation.SERIALIZABLE` được compile thành công làm cơ sở ghi trong tài liệu kiến trúc rằng hệ thống đã serializable.**
+**Never cite a compiling `Isolation.SERIALIZABLE` annotation in architecture docs as proof that the system is serializable.**
 
-## 14. `propagation`: không tự suy ra REQUIRES_NEW hoặc NESTED
+## 14. `propagation`: Do Not Assume `REQUIRES_NEW` or `NESTED`
 
-Spring có các giá trị như:
+Spring provides values such as:
 
 ```java
 import org.springframework.transaction.annotation.Propagation;
@@ -497,9 +497,9 @@ Propagation.MANDATORY
 Propagation.NEVER
 ```
 
-Chúng mô tả kỳ vọng về cách method phối hợp khi đã có transaction từ caller. Với callback-based Couchbase integration, phải **xác minh propagation nào được hỗ trợ thật**.
+These describe expectations for how a method coordinates when a caller already has an active transaction. With callback-based Couchbase integration, **verify which propagation modes are actually supported**.
 
-### 14.1. Ví dụ dễ hiểu sai
+### 14.1. Misleading Example
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -519,32 +519,32 @@ public void updateB() {
 }
 ```
 
-Người quen JPA có thể tin inner luôn tạo transaction độc lập, commit trước và không bị rollback theo outer. **Không được mang kỳ vọng đó sang Couchbase** nếu manager/version không công bố hỗ trợ đầy đủ `REQUIRES_NEW`.
+Developers used to JPA may expect `inner` to always start an independent transaction, commit first, and avoid rolling back with `outer`. **Do not carry that assumption to Couchbase** unless your manager/version explicitly documents full `REQUIRES_NEW` support.
 
-### 14.2. `NESTED` không tự tạo savepoint
+### 14.2. `NESTED` Does Not Auto-Create Savepoints
 
-Nhiều hệ thống quan hệ có thể triển khai nested transaction qua savepoint. Couchbase Java SDK transactions không nên bị coi có **database savepoint** chỉ vì Spring enum `Propagation.NESTED` tồn tại.
+Many relational systems implement nested transactions via savepoints. Couchbase Java SDK transactions must not be assumed to have **database savepoints** merely because Spring's `Propagation.NESTED` enum exists.
 
-Nếu workflow cần hai ranh giới khác nhau, hãy thiết kế hai **use case/transaction độc lập** với outcome rõ ràng hoặc dùng saga, thay vì dựa vào nested behavior chưa xác minh.
+If a workflow needs two distinct boundaries, design two **independent use cases/transactions** with clear outcomes or use a saga, rather than relying on unverified nested behavior.
 
-### 14.3. Self-invocation còn là vấn đề trước cả propagation
+### 14.3. Self-Invocation Breaks Before Propagation Even Applies
 
 ```java
 public void outer() {
-    this.inner(); // Bỏ qua Spring proxy trong proxy-based AOP.
+    this.inner(); // Bypasses Spring proxy under proxy-based AOP.
 }
 
 @Transactional(propagation = Propagation.REQUIRES_NEW)
 public void inner() {
-    // Không được tự kết luận có transaction mới.
+    // Never assume a new transaction was started.
 }
 ```
 
-Ngay cả manager có hỗ trợ propagation thì lời gọi nội bộ trực tiếp **có thể không được intercept**. Trước tiên hãy kiểm tra call path và bean proxy, rồi mới bàn về propagation.
+Even if the manager supports propagation, a direct internal call **may never be intercepted**. Verify call paths and bean proxies first before discussing propagation.
 
-## 15. `timeout` và `timeoutString` không phải mọi deadline đều giống nhau
+## 15. `timeout` and `timeoutString`: Not Every Deadline Is Identical
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(
@@ -552,37 +552,37 @@ Ví dụ:
     timeout = 3
 )
 public void slowTransfer() {
-    // Đừng tự suy rằng SDK expiration = 3 giây.
+    // Do not assume SDK expiration = 3 seconds.
 }
 ```
 
-Spring Framework có thuộc tính timeout, nhưng Couchbase Java SDK cũng có **transaction expiration/timeout** và các timeout operation khác. Spring Data integration có thể không map trực tiếp `timeout` từ annotation sang SDK expiration ở mọi version.
+Spring Framework defines a `timeout` attribute, while the Couchbase Java SDK also has **transaction expiration/timeout** and per-operation timeouts. Spring Data integration may not map annotation `timeout` directly to SDK expiration across every version.
 
-| Deadline | Tầng | Tác động cần hiểu |
+| Deadline | Layer | Impact to Understand |
 | --- | --- | --- |
-| Spring `@Transactional(timeout)` | Transaction manager nếu hỗ trợ | Có được manager áp dụng thực sự? |
-| SDK transaction expiration | SDK transaction | Vòng đời attempt/transaction |
-| KV operation timeout | Một lệnh đọc/ghi | Operation có thể timeout trước commit |
-| SQL++ query timeout | Query Service/SDK query | Query bị cắt khi chờ index/kết quả |
-| Reactor `timeout` | Publisher phía ứng dụng | Có thể hủy subscription |
-| HTTP client/gateway timeout | Caller/network | Client có thể không nhận kết quả commit |
+| Spring `@Transactional(timeout)` | Transaction manager if supported | Is it actually enforced by the manager? |
+| SDK transaction expiration | SDK transaction | Attempt/transaction lifetime |
+| KV operation timeout | Single read/write command | Operation may time out before commit |
+| SQL++ query timeout | Query Service/SDK query | Query cut off while waiting for index/results |
+| Reactor `timeout` | Application-side Publisher | May cancel subscription |
+| HTTP client/gateway timeout | Caller/network | Client may miss commit outcome |
 
-### 15.1. Kiểm thử có kiểm soát
+### 15.1. Controlled Testing
 
-1. Cấu hình **một** nguồn timeout mục tiêu theo docs version.
-2. Dùng test transaction có delay có giới hạn hoặc mô phỏng điều kiện chậm trên môi trường cô lập.
-3. Đo thời gian tới exception/terminal signal.
-4. Kiểm tra outcome commit/abort và loại lỗi.
-5. Thử lặp với transaction expiration SDK để phân biệt.
-6. Không chỉ dựa vào chuỗi message “timed out”.
+1. Configure **one** target timeout source per version docs.
+2. Run a test transaction with bounded delay or simulated slowness in an isolated environment.
+3. Measure elapsed time until exception/terminal signal.
+4. Inspect commit/abort outcome and error type.
+5. Repeat with SDK transaction expiration to distinguish behaviors.
+6. Do not rely solely on matching `"timed out"` message strings.
 
-### 15.2. Timeout không chứng minh rollback
+### 15.2. A Timeout Does Not Prove Rollback
 
-Nếu acknowledgement bị mất ở giai đoạn commit, transaction **có thể đã commit** dù phía client nhận timeout. Đây là trường hợp **commit ambiguous**; cần idempotency và đường đối soát thay vì retry mù quáng.
+If the acknowledgment is lost during commit, the transaction **may have committed** even though the client receives a timeout. This is an **ambiguous commit**; you need idempotency and reconciliation instead of blind retries.
 
-## 16. `readOnly`: hint, không phải kiểm soát quyền
+## 16. `readOnly`: A Hint, Not Access Control
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional(
@@ -594,24 +594,24 @@ public Account load(String key) {
 }
 ```
 
-Trong Spring, `readOnly` là **hint/metadata** cho transaction manager và đôi khi cho ORM, **không phải một cơ chế RBAC**. Với Couchbase transaction integration, có thể nó không có tác động hạn chế mutation mà developer mong đợi.
+In Spring, `readOnly` is a **hint/metadata** for transaction managers and sometimes ORMs, **not an RBAC mechanism**. With Couchbase transaction integration, it may not impose the mutation restriction developers expect.
 
-Không khẳng định:
+Do not claim:
 
-- Service có `readOnly=true` thì mọi `save` chắc chắn bị chặn.
-- Có thể dùng `readOnly` để bảo vệ dữ liệu khỏi client không được phép.
-- Nó tối ưu query SQL++ hoặc thay đổi isolation mức server.
-- Nó thay thế việc dùng user Couchbase có quyền phù hợp.
+- A service with `readOnly=true` guarantees every `save` is blocked.
+- `readOnly` can protect data from unauthorized clients.
+- It optimizes SQL++ queries or upgrades server-side isolation.
+- It replaces using a Couchbase user with least-privilege permissions.
 
-### 16.1. Kiểm tra read-only behavior
+### 16.1. Verifying Read-Only Behavior
 
-Viết một integration test riêng trong môi trường test cho method có `readOnly=true` nhưng **cố gắng ghi** một document, rồi quan sát manager xử lý ra sao. Chỉ triển khai hợp đồng nghiệp vụ dựa trên kết quả nếu tài liệu version thực sự bảo đảm behavior đó.
+Write a dedicated test in a test environment for a method marked `readOnly=true` that **attempts to write** a document, and observe how the manager reacts. Only build a business contract on that behavior if version documentation explicitly guarantees it.
 
-Trong sản phẩm thật, phân quyền dựa trên authentication/authorization, RBAC và thiết kế API; không dùng `readOnly` như biên giới bảo mật.
+In production systems, base access control on authentication/authorization, RBAC, and API design; never treat `readOnly` as a security boundary.
 
-## 17. `rollbackFor` và `noRollbackFor`: không sao chép quy tắc JPA
+## 17. `rollbackFor` and `noRollbackFor`: Do Not Copy JPA Rules
 
-Spring transaction kiểu JDBC/JPA thường có các quy tắc rollback theo checked/unchecked exception. Người dùng hay viết:
+JDBC/JPA-style Spring transactions follow rollback rules by checked/unchecked exceptions. Developers commonly write:
 
 ```java
 @Transactional(
@@ -623,7 +623,7 @@ public void importData() throws IOException {
 }
 ```
 
-hoặc:
+or:
 
 ```java
 @Transactional(
@@ -635,15 +635,15 @@ public void transfer() {
 }
 ```
 
-Nhưng ở một số dòng Spring Data Couchbase callback transaction integration, tài liệu ghi nhận các **rollback attributes có thể bị bỏ qua** hoặc không hoạt động giống `PlatformTransactionManager` của JPA.
+However, in several Spring Data Couchbase callback transaction integration lines, documentation notes that **rollback attributes may be ignored** or behave differently from JPA's `PlatformTransactionManager`.
 
-**Điều phải xác minh:** exception nào được callback manager/SDK coi là làm transaction thất bại, và nó có áp dụng các rule tùy chỉnh không?
+**What must be verified:** which exceptions the callback manager/SDK treat as transaction failures, and whether custom rules apply at all.
 
-### 17.1. Đừng biến một callback thất bại thành commit một phần
+### 17.1. Do Not Turn a Failing Callback into a Partial Commit
 
-Nếu nghiệp vụ từ chối sau mutation thứ nhất, hãy phát tín hiệu lỗi/abort theo transaction API được hỗ trợ. **Không thiết kế “đã stage thay đổi rồi throw, nhưng `noRollbackFor` sẽ commit một phần”** nếu không có contract rõ ràng của manager.
+If business validation rejects after the first mutation, emit an error/abort signal per the supported transaction API. **Never design "stage changes then throw, relying on `noRollbackFor` to commit partially"** without an explicit manager contract.
 
-### 17.2. Bắt exception trong callback
+### 17.2. Catching Exceptions Inside the Callback
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -653,20 +653,20 @@ public void unsafeTransfer() {
         repository.save(to);
     } catch (RuntimeException ex) {
         logger.warn("Transfer failed", ex);
-        // Nuốt lỗi: method có thể trở về bình thường.
+        // Swallows error: method may return normally.
     }
 }
 ```
 
-Nếu method trả bình thường, transaction infrastructure có thể không nhận được tín hiệu lỗi phù hợp. Một số lỗi SDK có thể đã làm context không còn hợp lệ, nhưng **không nên phụ thuộc vào hành vi mơ hồ**. Hãy truyền lỗi ra ranh giới và xác định outcome rõ ràng.
+If the method returns normally, transaction infrastructure may not receive the proper failure signal. Some SDK errors may already invalidate the context, but **never rely on ambiguous behavior**. Propagate errors to the boundary and determine outcomes cleanly.
 
-### 17.3. Checked exception không phải bằng chứng commit
+### 17.3. Checked Exceptions Are Not Proof of Commit
 
-Cũng không được suy “checked exception thì vẫn commit” theo thói quen Spring JDBC. Callback manager có contract riêng; cần **test dữ liệu sau exception**, không chỉ test loại exception đã ném.
+Never infer "checked exceptions still commit" out of Spring JDBC habit. Callback managers have their own contract; **test persisted data after the exception**, not just which exception type was thrown.
 
-## 18. `label` và các metadata ít ảnh hưởng tới thực thi
+## 18. `label` and Low-Impact Metadata
 
-Một số phiên bản Spring cung cấp `label` để gắn nhãn transaction:
+Some Spring versions provide `label` to tag transactions:
 
 ```java
 @Transactional(
@@ -678,13 +678,13 @@ public void transfer(...) {
 }
 ```
 
-Đây là **metadata Spring**. Nếu manager không xử lý/expose nhãn, nó không tự tạo Couchbase transaction tag, index, telemetry hoặc thay đổi isolation.
+This is **Spring metadata**. Unless the manager processes/exposes the label, it does not automatically create Couchbase transaction tags, indexes, telemetry, or alter isolation.
 
-Đối với quan sát, nên xây **business operation ID/transferId**, transaction attempt metrics và tracing phù hợp với SDK, nhưng **không ghi document body/mật khẩu vào log**.
+For observability, build **business operation IDs/`transferId`**, transaction attempt metrics, and SDK-appropriate tracing, while **never logging document bodies or passwords**.
 
-## 19. Đặt giao dịch tại đúng ranh giới service
+## 19. Placing Transactions at the Right Service Boundary
 
-Một use case chuyển điểm nên có một **public application-service method**, được caller khác gọi qua Spring bean/proxy:
+A points transfer use case should have a **public application-service method** called by external callers through a Spring bean/proxy:
 
 ```java
 @Service
@@ -704,33 +704,33 @@ public class TransferApplicationService {
             String targetKey,
             long points) {
 
-        // Đọc, kiểm tra, tính toán và ghi cả hai document
-        // bằng các Spring Data operations được hỗ trợ.
+        // Read, validate, compute, and write both documents
+        // using supported Spring Data operations.
     }
 }
 ```
 
-Điều kiện:
+Conditions:
 
-- Spring transaction advice đã được bật, chẳng hạn với `@EnableTransactionManagement` và hạ tầng cấu hình thích hợp.
-- `couchbaseTransactionManager` đúng manager của operations đang dùng.
-- Method được **gọi qua proxy**, không phải `this.transfer(...)` từ chính target.
-- Repository/Template operation tương thích và tham gia transaction context.
-- Những điều kiện cần đúng tại commit được kiểm tra **trong transaction**.
-- Không có SDK call trực tiếp độc lập hoặc side effect ngoài transaction lẫn vào.
+- Spring transaction advice is enabled, e.g., via `@EnableTransactionManagement` and proper infrastructure configuration.
+- `couchbaseTransactionManager` is the right manager for the operations used.
+- The method is **called through the proxy**, not via `this.transfer(...)` on the target itself.
+- Repository/Template operations are compatible and join the transaction context.
+- Conditions that must hold at commit are checked **inside the transaction**.
+- No standalone out-of-context SDK calls or external side effects leak into it.
 
-### 19.1. Những lỗi proxy thường gặp
+### 19.1. Common Proxy Mistakes
 
-- Object service tự tạo bằng `new` thay vì inject từ Spring.
-- `this.innerMethod()` không đi qua proxy.
-- Private/final method không được intercept trong mô hình proxy hiện tại.
-- `@Async`/thread mới làm mutation thoát transaction scope.
-- Có nhiều managers nhưng annotation chọn nhầm JPA.
-- Unit test mock không khởi tạo transaction infrastructure thật.
+- Instantiating the service via `new` instead of injecting from Spring.
+- `this.innerMethod()` bypassing the proxy.
+- Private/final methods not intercepted under the active proxy mode.
+- `@Async`/new threads detaching mutations from the transaction scope.
+- Multiple managers present where the annotation picks JPA by mistake.
+- Mocked unit tests that never boot real transaction infrastructure.
 
-Một test `AopUtils.isAopProxy(bean)` hữu ích, nhưng **chưa đủ chứng minh** mutation Couchbase rollback cùng nhau.
+An `AopUtils.isAopProxy(bean)` test is helpful, yet **insufficient to prove** Couchbase mutations roll back together.
 
-## 20. Mẫu Spring Data Repository có transaction: các giả định phải công khai
+## 20. Spring Data Repository Pattern with Transactions: Make Assumptions Explicit
 
 Repository:
 
@@ -744,7 +744,7 @@ public interface AccountRepository
 }
 ```
 
-Service minh họa:
+Illustrative service:
 
 ```java
 package com.example.loyalty;
@@ -767,7 +767,7 @@ public class SpringTransferService {
                          String sourceKey, String targetKey,
                          long amount) {
         if (amount <= 0 || Objects.equals(sourceKey, targetKey)) {
-            throw new IllegalArgumentException("Request không hợp lệ");
+            throw new IllegalArgumentException("Invalid request");
         }
 
         Account source = accounts.findById(sourceKey).orElseThrow();
@@ -775,7 +775,7 @@ public class SpringTransferService {
 
         if (!authorizedTenant.equals(source.getTenantId())
                 || !authorizedTenant.equals(target.getTenantId())) {
-            throw new IllegalStateException("Sai tenant");
+            throw new IllegalStateException("Wrong tenant");
         }
 
         if (!"OPEN".equals(source.getStatus())
@@ -783,7 +783,7 @@ public class SpringTransferService {
                 || source.getRewardPoints() < amount
                 || source.getRewardPoints() < 0
                 || target.getRewardPoints() < 0) {
-            throw new IllegalStateException("Không được chuyển");
+            throw new IllegalStateException("Transfer not allowed");
         }
 
         long nextTarget = Math.addExact(
@@ -798,21 +798,21 @@ public class SpringTransferService {
 }
 ```
 
-**Mẫu này có điều kiện**, không phải lời hứa transaction tự có:
+**This pattern is conditional**, not an automatic transaction guarantee:
 
-1. Server/SDK/Spring Data hỗ trợ Couchbase transaction integration.
-2. Bean manager Couchbase tồn tại và được sử dụng.
-3. `findById`/`save` tham gia context theo phiên bản.
-4. Entity `@Version Long` đáp ứng yêu cầu transaction integration.
-5. Caller gọi service qua Spring proxy.
-6. Keyspace và RBAC/ATR metadata đúng.
-7. Integration test forced-abort xác nhận hai mutation cùng rollback/abort.
+1. Server/SDK/Spring Data support Couchbase transaction integration.
+2. The Couchbase manager bean exists and is selected.
+3. `findById`/`save` join the context in your version.
+4. Entity `@Version Long` meets transaction integration requirements.
+5. Callers invoke the service through the Spring proxy.
+6. Keyspace and RBAC/ATR metadata are valid.
+7. A forced-abort integration test confirms both mutations abort/roll back together.
 
-Nếu một điều kiện không đúng, phải sửa cấu hình hoặc dùng SDK transaction trực tiếp trước khi tuyên bố phương thức này có atomic commit.
+If any condition fails, fix the configuration or switch to direct SDK transactions before claiming this method has atomic commit.
 
-## 21. SDK transaction giúp quan sát isolation độc lập với Spring annotation
+## 21. SDK Transactions Help Observe Isolation Independently of Spring Annotations
 
-Để phân biệt behavior thực của Couchbase Server/SDK với Spring interception, có thể viết test trực tiếp bằng SDK:
+To separate real Couchbase Server/SDK behavior from Spring interception, write a direct SDK test:
 
 ```java
 package com.example.loyalty;
@@ -851,7 +851,7 @@ public class SdkTransferAdapter {
                     || !"OPEN".equals(from.getString("status"))
                     || !"OPEN".equals(to.getString("status"))
                     || amount <= 0 || sourceKey.equals(targetKey)) {
-                throw new IllegalStateException("Không được phép chuyển");
+                throw new IllegalStateException("Transfer not permitted");
             }
 
             Long fromPoints = from.getLong("rewardPoints");
@@ -860,7 +860,7 @@ public class SdkTransferAdapter {
             if (fromPoints == null || toPoints == null
                     || fromPoints < amount || fromPoints < 0
                     || toPoints < 0) {
-                throw new IllegalStateException("Không đủ điểm");
+                throw new IllegalStateException("Insufficient points");
             }
 
             long nextTarget = Math.addExact(toPoints, amount);
@@ -875,21 +875,21 @@ public class SdkTransferAdapter {
 }
 ```
 
-Các lệnh `ctx.get`/`ctx.replace` dùng context do SDK quản lý. **Không** thay `ctx.replace` bằng `accounts.upsert(...)` trong lambda, vì KV SDK thông thường không tự tham gia transaction.
+`ctx.get`/`ctx.replace` use the SDK-managed context. **Never** replace `ctx.replace` with `accounts.upsert(...)` inside the lambda, as regular SDK KV does not automatically join the transaction.
 
-### 21.1. Đây không phải annotation Spring
+### 21.1. This Is Not a Spring Annotation
 
-Mã SDK trên hoạt động qua transaction API trực tiếp; nó **không đọc `@Transactional(isolation = ...)`**. Đây là một cách hữu ích để kiểm chứng giới hạn engine và phân biệt vấn đề SDK với vấn đề manager/proxy Spring.
+The SDK code above operates through the direct transaction API; it **does not read `@Transactional(isolation = ...)`**. This is a helpful way to verify engine limits and separate SDK issues from Spring manager/proxy issues.
 
-### 21.2. SDK callback có thể chạy lại
+### 21.2. SDK Callbacks Can Re-Run
 
-Khi có conflict, SDK có thể retry attempt theo chính sách. Mọi kiểm tra bất biến cần thực hiện lại trên dữ liệu vừa đọc. Không gửi email, charge payment hoặc tăng biến đếm nghiệp vụ ngoài transaction **bên trong callback**.
+When conflicts happen, the SDK may retry attempts per policy. Every invariant check must re-run on freshly read data. Never send emails, charge payments, or increment external business counters **inside the callback**.
 
-## 22. Spring Data Template, SQL++ và phạm vi query
+## 22. Spring Data Template, SQL++, and Query Scope
 
-`CouchbaseTemplate`/`CouchbaseOperations` có các operation đọc/ghi theo key; SQL++ query có đường thực thi khác.
+`CouchbaseTemplate`/`CouchbaseOperations` offers key-based read/write operations; SQL++ queries take a different execution path.
 
-Ví dụ query theo thuộc tính:
+Example attribute query:
 
 ```sql
 SELECT META(a).id AS documentKey,
@@ -910,26 +910,26 @@ ON `appdata`.`loyalty`.`accounts` (
 );
 ```
 
-Những điều phải xác minh:
+Things to verify:
 
-- Query qua `repository.findBy...` hoặc `template.findByQuery(...)` có **transactional query support** trong phiên bản Spring Data không?
-- Nếu dùng Java SDK trực tiếp, query được gọi qua `ctx.query(...)` hay `cluster.query(...)` độc lập?
-- SQL++ Query/Index Service và index tương ứng có tồn tại không?
-- Scan consistency đặt ở đâu và có tương thích đường query không?
-- Query được dùng để quyết định invariant theo predicate hay chỉ để hiển thị dữ liệu?
-- Read committed của transaction API áp dụng cụ thể thế nào với query trong cùng attempt?
+- Do queries via `repository.findBy...` or `template.findByQuery(...)` have **transactional query support** in your Spring Data version?
+- If using the Java SDK directly, is the query invoked via `ctx.query(...)` or standalone `cluster.query(...)`?
+- Do SQL++ Query/Index Services and the matching index exist?
+- Where is scan consistency configured and is it compatible with the query path?
+- Is the query used to decide a predicate invariant or only to display data?
+- How specifically does the transaction API's read committed model apply to queries within the same attempt?
 
-### 22.1. `REQUEST_PLUS` không nâng transaction lên SERIALIZABLE
+### 22.1. `REQUEST_PLUS` Does Not Upgrade Transactions to `SERIALIZABLE`
 
-`REQUEST_PLUS` giúp query chờ index theo contract của scan consistency, nhưng nó không biến `COUNT(*)` rồi `INSERT` ngoài context thành một transaction serializable. **Index freshness** và **transaction isolation** là hai chiều độc lập.
+`REQUEST_PLUS` makes a query wait for the index per scan-consistency contracts, but it does not turn out-of-context `COUNT(*)` followed by `INSERT` into a serializable transaction. **Index freshness** and **transaction isolation** are two independent axes.
 
-### 22.2. `@Query` không tự tham gia transaction
+### 22.2. `@Query` Does Not Automatically Join Transactions
 
-Một method có `@Query` được gọi trong service annotated `@Transactional` vẫn cần xác minh đường query có gắn đúng transaction context không. Compiler không kiểm tra điều kiện này.
+A `@Query` method called inside a `@Transactional` service still requires verifying that the query path binds to the right transaction context. The compiler does not check this.
 
-## 23. Reactive: isolation vẫn là chuyện của Couchbase engine
+## 23. Reactive: Isolation Still Belongs to the Couchbase Engine
 
-Spring Data Couchbase có API reactive:
+Spring Data Couchbase provides reactive APIs:
 
 ```java
 import org.springframework.data.couchbase.repository.ReactiveCouchbaseRepository;
@@ -939,9 +939,9 @@ public interface ReactiveAccountRepository
 }
 ```
 
-Với Reactor, một `Mono`/`Flux` thường chỉ bắt đầu thực thi khi được subscribe. `Mono.when(...)` hoặc `Flux.merge(...)` **không tự tạo transaction**.
+With Reactor, a `Mono`/`Flux` typically only starts executing upon subscription. `Mono.when(...)` or `Flux.merge(...)` **do not auto-create a transaction**.
 
-Trong các dòng Spring Data hỗ trợ, có `CouchbaseTransactionalOperator` để đặt transaction scope cho một Publisher:
+In supporting Spring Data lines, `CouchbaseTransactionalOperator` sets a transaction scope for a Publisher:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -957,7 +957,7 @@ public Mono<Account> suspend(
             template.findById(Account.class)
                     .one(key)
                     .switchIfEmpty(Mono.error(
-                            new IllegalArgumentException("Không tồn tại")))
+                            new IllegalArgumentException("Does not exist")))
                     .flatMap(account -> {
                         account.setStatus("SUSPENDED");
                         return template.replaceById(Account.class)
@@ -967,121 +967,121 @@ public Mono<Account> suspend(
 }
 ```
 
-**Lưu ý phiên bản:** chữ ký `execute(...)` và các operation được transaction integration hỗ trợ phải đối chiếu Javadoc thực tế. Nếu API version khác, phải điều chỉnh code. Operator không tự tăng isolation lên `SERIALIZABLE`; nó chủ yếu cung cấp **phạm vi transaction theo chương trình**.
+**Version note:** `execute(...)` signatures and transaction-integrated operations must be checked against actual Javadoc. Adjust code if your API version differs. The operator does not upgrade isolation to `SERIALIZABLE`; it primarily provides **a programmatic transaction scope**.
 
-### 23.1. `@Transactional(isolation = ...)` trên Mono cũng cần kiểm chứng
+### 23.1. `@Transactional(isolation = ...)` on `Mono` Also Needs Verification
 
-Ngay cả khi method trả `Mono` và annotation được áp dụng, mức isolation thực sự vẫn do Couchbase engine/manager quyết định. Thêm một enum isolation không làm Reactor tạo snapshot serialization hoặc predicate locks.
+Even when a method returns `Mono` and the annotation applies, actual isolation is still governed by the Couchbase engine/manager. Adding an isolation enum does not make Reactor create snapshot serialization or predicate locks.
 
-### 23.2. Tránh tự subscribe và mất context
+### 23.2. Avoid Manual `subscribe()` and Context Loss
 
 ```java
 return operator.execute(status -> {
     reactiveTemplate.replaceById(Account.class)
             .one(accountA)
-            .subscribe(); // Nhánh tách rời!
+            .subscribe(); // Detached branch!
 
     return reactiveTemplate.replaceById(Account.class)
             .one(accountB);
 });
 ```
 
-Đây là cách tổ chức pipeline **không an toàn** cho atomicity. Phải trả về **một Publisher tổng hợp**, nối các thao tác bằng `flatMap`/`then` để operator theo dõi cùng lifecycle.
+This pipeline structure is **unsafe** for atomicity. Return **one composed Publisher**, chaining operations with `flatMap`/`then` so the operator tracks the entire lifecycle.
 
-### 23.3. Cancellation không chứng minh rollback
+### 23.3. Cancellation Does Not Prove Rollback
 
-`timeout(Duration.ofSeconds(3))` phía Reactor hoặc client disconnect có thể hủy subscription khi commit đang diễn ra. Không được coi `cancel` hoặc HTTP timeout là xác nhận transaction abort. Dùng transferId/idempotency và đối soát outcome.
+Reactor's `timeout(Duration.ofSeconds(3))` or client disconnect can cancel the subscription while commit is in progress. Never treat `cancel` or an HTTP timeout as confirmation that the transaction aborted. Use `transferId`/idempotency and outcome reconciliation.
 
-## 24. Phân biệt isolation, CAS, durability và TTL
+## 24. Distinguishing Isolation, CAS, Durability, and TTL
 
-| Cơ chế | Bảo vệ điều gì? | Không tự bảo vệ điều gì? |
+| Mechanism | What Does It Protect? | What Does It Not Automatically Protect? |
 | --- | --- | --- |
-| Transaction atomicity | Các mutation được hỗ trợ trong cùng context commit/abort như một đơn vị | Mutation ngoài context; side effect ngoài Couchbase |
-| Read-committed isolation | Hạn chế quan sát thay đổi chưa commit theo contract | Không mặc định serializable predicate locking |
-| `@Version`/CAS | Phát hiện ghi từ bản document cũ ở operation hỗ trợ | Atomicity của hai document |
-| SDK durability level | Mức xác nhận lưu trữ/khả năng chịu lỗi | Transaction scope hoặc quyền tenant |
-| SQL++ `REQUEST_PLUS` | Đợi index theo scan-consistency semantics | Atomic commit hoặc ngăn write skew |
-| Document TTL | Thời điểm document hết hạn | Không tự giảm counter document khác |
-| `@Transactional(readOnly)` | Metadata/hint cho manager | RBAC, cấm ghi chắc chắn, isolation mạnh hơn |
+| Transaction atomicity | Supported mutations in the same context commit/abort as a unit | Out-of-context mutations; external side effects outside Couchbase |
+| Read-committed isolation | Limits observing uncommitted changes per contract | Does not imply serializable predicate locking |
+| `@Version`/CAS | Detects writes from stale document versions in supported ops | Atomicity across two documents |
+| SDK durability level | Storage acknowledgment and fault-tolerance level | Transaction scope or tenant permissions |
+| SQL++ `REQUEST_PLUS` | Waits for index per scan-consistency semantics | Atomic commit or preventing write skew |
+| Document TTL | When a document expires | Does not auto-decrement another counter document |
+| `@Transactional(readOnly)` | Metadata/hint for manager | RBAC, strict write prohibition, stronger isolation |
 
-Một thiết kế đúng có thể sử dụng **nhiều cơ chế đồng thời**, nhưng phải áp dụng chúng cho đúng vấn đề.
+A sound design can use **multiple mechanisms simultaneously**, applying each to the right problem.
 
-### 24.1. TTL và business invariant
+### 24.1. TTL and Business Invariants
 
-Nếu reservation tự hết hạn sau 15 phút nhưng quota guard document vẫn đếm reservation là ACTIVE, quota sẽ bị sai. Transaction chỉ bảo vệ những thay đổi **được thực thi trong context**, không tự sinh mutation giảm quota khi TTL xóa reservation. Cần expiration workflow, reconciliation hoặc thay mô hình dữ liệu.
+If a reservation expires automatically after 15 minutes while a quota guard document still counts it as ACTIVE, the quota becomes inaccurate. Transactions only protect changes **executed inside the context**; they do not generate mutations decrementing quota when TTL deletes a reservation. Use an expiration workflow, reconciliation, or an alternative data model.
 
-## 25. Phạm vi callback và vấn đề commit ambiguous
+## 25. Callback Scope and Ambiguous Commit Issues
 
-Trong một transaction có thể xảy ra:
+Inside a transaction, outcomes can be:
 
-- **COMMITTED:** SDK/manager xác nhận transaction hoàn tất.
-- **REJECTED:** điều kiện nghiệp vụ sai, không có commit.
-- **ABORTED/FAILED:** transaction bị abort/lỗi và outcome được xác định.
-- **UNKNOWN:** caller không biết commit đã xảy ra hay chưa do mất kết nối hoặc timeout ở giai đoạn nhạy cảm.
+- **COMMITTED:** SDK/manager confirms transaction completion.
+- **REJECTED:** business condition failed; no commit.
+- **ABORTED/FAILED:** transaction aborted/failed with a determined outcome.
+- **UNKNOWN:** caller does not know whether commit occurred due to lost connection or timeout at a sensitive phase.
 
-**Đây là các nhãn nghiệp vụ để xử lý**, không nhất thiết là tên enum/exception của SDK.
+**These are business-level handling labels**, not necessarily SDK enum/exception names.
 
-### 25.1. Không retry mù quáng
+### 25.1. Do Not Retry Blindly
 
-Một phép chuyển điểm đã commit nhưng response bị mất có thể bị client gửi lại. Transaction mới vẫn có thể commit **một lần chuyển điểm nữa** nếu không có idempotency.
+A committed transfer whose response was lost can be resent by the client. A fresh transaction can still commit **a second transfer** without idempotency.
 
-Thiết kế nên dùng:
+Design should use:
 
 ```text
 transferId = transfer::tenant-a::T9001
 
-Trong cùng transaction:
-  kiểm tra/tạo record transferId bằng insert-only có bảo vệ
-  trừ điểm A101
-  cộng điểm A102
-  lưu receipt/status chuyển điểm
+Inside the same transaction:
+  check/create transferId record via protected insert-only
+  deduct points from A101
+  add points to A102
+  save transfer receipt/status
 
-Nếu client retry:
-  tra cứu transferId
-  so payload
-  trả outcome cũ hoặc tiếp tục đối soát
+If client retries:
+  look up transferId
+  compare payload
+  return prior outcome or continue reconciliation
 ```
 
-Điều kiện “transferId chưa tồn tại” không nên chỉ kiểm tra bằng `existsById` trước khi ghi; hai request có thể chạy đua giữa precheck và insert.
+"transferId does not exist yet" should not be checked solely via `existsById` before writing; two requests can race between precheck and insert.
 
-### 25.2. Callback phải side-effect-safe
+### 25.2. Callbacks Must Be Side-Effect-Safe
 
-SDK hoặc manager có thể thử lại callback trong các tình huống được hỗ trợ. Không gửi email, phát message không idempotent, tính phí qua HTTP hoặc ghi vào PostgreSQL **bên trong callback có thể retry**.
+The SDK or manager may re-run the callback in supported scenarios. Never send emails, emit non-idempotent messages, charge via HTTP, or write to PostgreSQL **inside a retryable callback**.
 
-Dùng outbox/saga/reconciliation nếu cần phối hợp tác động ngoài Couchbase.
+Use outbox/saga/reconciliation when coordinating side effects outside Couchbase.
 
-## 26. Kiểm thử các thuộc tính `@Transactional` đúng cách
+## 26. Testing `@Transactional` Attributes Properly
 
-Một kế hoạch test nên tách **mục tiêu kiểm tra** thay vì thay đổi tất cả annotation options cùng lúc.
+A test plan should isolate **specific verification goals** instead of toggling every annotation option at once.
 
-| Kiểm thử | Thực hiện | Điều cần ghi nhận |
+| Test | How to Execute | What to Record |
 | --- | --- | --- |
-| Manager selection | Chọn `couchbaseTransactionManager` | Bean nào được interceptor sử dụng? |
-| Atomicity | Gây lỗi sau mutation đầu | A và B có được commit cùng nhau không? |
-| Proxy | Gọi qua Spring bean và đối chứng self-invocation | Transaction advice có chạy không? |
-| Isolation | Hai transaction đọc/ghi đan xen | Giá trị đọc, conflict, retry và attempt count |
-| `propagation` | Outer gọi inner với một giá trị cụ thể | Có hành vi được docs hỗ trợ hay fail fast? |
-| `timeout` | Delay có kiểm soát trong test | Annotation timeout có tác dụng hay SDK expiration chi phối? |
-| `readOnly` | Thử một mutation trong test | Manager có thực sự từ chối write không? |
-| `rollbackFor` | Ném checked exception sau stage mutation | Outcome và rule có hiệu lực không? |
-| `noRollbackFor` | Ném unchecked exception sau stage mutation | Có bị bỏ qua/ràng buộc bởi SDK abort không? |
-| `label` | Gắn nhãn và quan sát tracing/metadata | Có đi vào telemetry không? |
-| SQL++ query | Dùng cùng predicate với KV tests | Query có thuộc context và index đúng không? |
-| Reactive | Subscribe, lỗi, cancel/timeout | Publisher có đi qua transaction scope không? |
-| Commit ambiguous | Mô phỏng phản hồi commit bị mất trên môi trường riêng | Có tra cứu/đối soát được transferId không? |
+| Manager selection | Select `couchbaseTransactionManager` | Which bean does the interceptor use? |
+| Atomicity | Force failure after first mutation | Do A and B commit/abort together? |
+| Proxy | Call via Spring bean and compare with self-invocation | Does transaction advice run? |
+| Isolation | Two interleaved read/write transactions | Read values, conflicts, retries, attempt counts |
+| `propagation` | Outer calls inner with specific value | Documented behavior or fail fast? |
+| `timeout` | Controlled delay in test | Does annotation timeout apply or does SDK expiration dominate? |
+| `readOnly` | Attempt a mutation in test | Does the manager actually reject writes? |
+| `rollbackFor` | Throw checked exception after staging mutation | Do outcome and rule take effect? |
+| `noRollbackFor` | Throw unchecked exception after staging mutation | Ignored/overridden by SDK abort? |
+| `label` | Attach label and inspect tracing/metadata | Appears in telemetry? |
+| SQL++ query | Same predicate alongside KV tests | Does query share context and right index? |
+| Reactive | Subscribe, error, cancel/timeout | Does Publisher pass through transaction scope? |
+| Ambiguous commit | Simulate lost commit response in isolated env | Can `transferId` be looked up and reconciled? |
 
-**Không dùng một thành công ngẫu nhiên để chứng nhận API support.** Khi một thuộc tính không được hỗ trợ hoặc bị bỏ qua, nên ghi nó thành **ràng buộc kiến trúc** để developer không hiểu lầm annotation.
+**Never use an accidental pass to certify API support.** When an attribute is unsupported or ignored, document it as an **architectural constraint** so developers do not misread annotations.
 
-## 27. Integration test quan trọng nhất: abort sau mutation đầu
+## 27. Most Important Integration Test: Abort After the First Mutation
 
-Giả sử fixture:
+Suppose fixture:
 
 ```text
 account::tenant-a::A101 = 150
 account::tenant-a::A102 = 50
 ```
 
-Trong một service Spring-managed dành riêng cho test, đặt method:
+In a dedicated Spring-managed service for tests, add:
 
 ```java
 @Transactional(transactionManager = "couchbaseTransactionManager")
@@ -1094,7 +1094,7 @@ public void subtractThenThrow(
     if (!tenantId.equals(source.getTenantId())
             || amount <= 0
             || source.getRewardPoints() < amount) {
-        throw new IllegalArgumentException("Không hợp lệ");
+        throw new IllegalArgumentException("Invalid request");
     }
 
     source.setRewardPoints(
@@ -1106,7 +1106,7 @@ public void subtractThenThrow(
 }
 ```
 
-Gọi method này **qua bean được Spring inject**, không phải `this.subtractThenThrow(...)`.
+Invoke this method **through the Spring-injected bean**, never via `this.subtractThenThrow(...)`.
 
 Test:
 
@@ -1146,67 +1146,67 @@ class CouchbaseTransactionIntegrationTest {
 }
 ```
 
-Ví dụ giả định có `TestTransferService` chứa method trên và fixture độc lập. Nếu một SDK/manager version bọc exception trong kiểu khác, assertion về exception cần phù hợp contract thực tế; **trọng tâm vẫn là trạng thái lưu trữ cuối cùng**.
+The example assumes `TestTransferService` containing the method above and an isolated fixture. If an SDK/manager version wraps exceptions in another type, adjust the exception assertion to match actual contracts; **the primary focus remains the final stored state**.
 
-Nếu test fail vì source còn 110, phải kiểm tra:
+If the test fails because source stayed at 110, check:
 
-- Manager đã được chọn đúng chưa?
-- Lời gọi có đi qua proxy không?
-- `repository.save` có tham gia transaction context không?
-- Callback có nuốt exception không?
-- Client factory/bucket/scope/collection có đúng không?
-- Một operation SDK ngoài context có ghi trực tiếp không?
+- Was the right manager selected?
+- Did the call pass through the proxy?
+- Did `repository.save` join the transaction context?
+- Did the callback swallow the exception?
+- Are client factory/bucket/scope/collection correct?
+- Did an out-of-context SDK operation write directly?
 
-**Đây là kiểm tra atomicity**, chưa đủ để chứng minh isolation level; isolation cần các test concurrency riêng.
+**This verifies atomicity**, not isolation level; isolation requires dedicated concurrency tests.
 
-## 28. Test isolation bằng hai transaction: thiết kế trước khi đo
+## 28. Testing Isolation with Two Transactions: Design Before Measuring
 
-### 28.1. Test cùng một key
+### 28.1. Same-Key Test
 
-Trong môi trường test:
+In a test environment:
 
-1. T1 bắt đầu và đọc A101.
-2. T2 bắt đầu và đọc A101.
-3. T1 chuẩn bị thay A101.
-4. T2 chuẩn bị thay A101.
-5. Quan sát commit, conflict, abort hoặc retry theo SDK.
+1. T1 starts and reads A101.
+2. T2 starts and reads A101.
+3. T1 stages updating A101.
+4. T2 stages updating A101.
+5. Observe commits, conflicts, aborts, or retries per SDK.
 
-Kỳ vọng kiến trúc: **không bị mất cập nhật một cách im lặng** khi hai transaction tranh chấp cùng account. Cần ghi nhận callback attempt count để không nhầm retry với một lịch xen kẽ trong cùng attempt.
+Architectural expectation: **never silently lose an update** when two transactions contend on the same account. Record callback attempt counts so retries are not mistaken for an interleaving within a single attempt.
 
-### 28.2. Test read-committed/no dirty read
+### 28.2. Read-Committed / No Dirty Read Test
 
-1. T1 stage thay A101 nhưng **chưa commit**.
-2. T2 đọc A101 bằng **đường API transaction-aware được hỗ trợ**.
-3. Quan sát xem T2 có nhìn thấy uncommitted value của T1 không.
-4. Cho T1 abort, kiểm tra giá trị cuối.
-5. Ghi rõ nếu T2 chờ, retry hoặc conflict; không buộc một lịch timing không ổn định.
+1. T1 stages updating A101 without **committing yet**.
+2. T2 reads A101 via a **supported transaction-aware API path**.
+3. Observe whether T2 sees T1's uncommitted value.
+4. Abort T1 and inspect final values.
+5. Record if T2 waits, retries, or conflicts; do not force a brittle timing schedule.
 
-Kết quả cần được diễn giải theo **API/version**, không lấy việc T2 timeout làm bằng chứng dirty read.
+Interpret results by **API/version**; do not treat a T2 timeout as proof of a dirty read.
 
-### 28.3. Test non-repeatable read
+### 28.3. Non-Repeatable Read Test
 
-1. Trong một attempt T1, đọc A101.
-2. T2 sửa và commit A101.
-3. Trong **chính attempt T1**, cố đọc A101 lần nữa.
-4. Ghi nhận giá trị/exception/retry và phân biệt attempt mới nếu SDK retry.
-5. Lặp riêng với SDK KV và transactional SQL++ nếu cả hai được hỗ trợ.
+1. Inside one T1 attempt, read A101.
+2. T2 updates and commits A101.
+3. Inside **the same T1 attempt**, try reading A101 again.
+4. Record value/exception/retry and distinguish fresh attempts if the SDK retries.
+5. Repeat separately with SDK KV and transactional SQL++ if both are supported.
 
-Không tuyên bố “read committed luôn cho non-repeatable read” từ một kết quả; có thể có conflict behavior cụ thể trong implementation.
+Do not declare "read committed always yields non-repeatable reads" from a single run; specific conflict behavior may apply in the implementation.
 
-### 28.4. Test write skew theo quota
+### 28.4. Write Skew Quota Test
 
-1. Quota 100, hiện có 99 reservation ACTIVE.
-2. Chạy hai transaction cùng đọc count và insert hai key khác nhau.
-3. Quan sát outcome với query API đang dùng.
-4. Thêm `quota::tenant-a` guard được đọc/replace trong mỗi transaction.
-5. Lặp lại và chứng minh sau commit `occupied <= 100`, số reservation đúng theo chính sách.
-6. Khi có TTL, kiểm tra thêm hủy/expiry và reconciliation.
+1. Quota 100, currently 99 ACTIVE reservations.
+2. Run two transactions reading count simultaneously and inserting two distinct keys.
+3. Observe outcomes with the active query API.
+4. Add a `quota::tenant-a` guard read/replaced inside each transaction.
+5. Repeat and prove `occupied <= 100` after commit, with reservation count matching policy.
+6. With TTL, also test cancellation/expiry and reconciliation.
 
-Bài học quan trọng là **phải thay đổi mô hình invariant**, không chỉ thay `@Transactional(isolation=...)`.
+The key lesson is **changing the invariant model**, not just tweaking `@Transactional(isolation=...)`.
 
-## 29. Testing Spring annotation attributes: tránh false positives
+## 29. Testing Spring Annotation Attributes: Avoiding False Positives
 
-Một test viết sai có thể trông “đạt” nhưng không chứng minh gì:
+A poorly designed test can appear to "pass" while proving nothing:
 
 ```java
 @Test
@@ -1219,176 +1219,176 @@ void annotationExists() {
 }
 ```
 
-Test này chỉ chứng minh annotation tồn tại trong bytecode. Nó **không chứng minh** manager được chọn đúng hoặc Couchbase hỗ trợ `isolation`/`propagation`/`timeout`.
+This test only proves the annotation exists in bytecode. It **does not prove** the right manager is selected or that Couchbase supports `isolation`/`propagation`/`timeout`.
 
-### 29.1. Test manager selection
+### 29.1. Testing Manager Selection
 
-Ghi log/tracing manager bean name trong integration environment, dùng `ApplicationContext` quan sát loại bean và chạy forced-abort test. Không coi việc bean tồn tại là bằng chứng atomicity.
+Log/trace the manager bean name in an integration environment, inspect bean types via `ApplicationContext`, and run a forced-abort test. Never treat bean existence as proof of atomicity.
 
-### 29.2. Test timeout
+### 29.2. Testing Timeout
 
-Đặt `timeout` annotation, chạy một workload chậm có thể lặp và so với SDK transaction expiration. Nếu kết quả không thay đổi, ghi nhận thuộc tính **chưa được chứng minh** hoặc **không được hỗ trợ** theo docs, thay vì giả định config đã tác động.
+Set annotation `timeout`, run a reproducible slow workload, and compare against SDK transaction expiration. If behavior does not change, record the attribute as **unproven** or **unsupported** per docs rather than assuming the setting took effect.
 
-### 29.3. Test rollback attributes
+### 29.3. Testing Rollback Attributes
 
-Gây lỗi checked và unchecked sau mutation đã stage. Quan sát dữ liệu cuối sau khi outcome xác định. **Không** dùng `noRollbackFor` để cố tình commit một phần business invariant ở production.
+Throw checked and unchecked exceptions after staging a mutation. Inspect final data once the outcome settles. **Never** use `noRollbackFor` to intentionally commit half a business invariant in production.
 
-### 29.4. Test propagation
+### 29.4. Testing Propagation
 
-Tạo hai service bean riêng để tránh self-invocation; kiểm tra contract của manager khi outer và inner dùng `REQUIRED`, `REQUIRES_NEW` hoặc `NESTED`. Nếu docs không hỗ trợ một giá trị, không cần cố mô phỏng bằng thủ thuật proxy.
+Create two separate service beans to avoid self-invocation; test manager contracts when outer and inner use `REQUIRED`, `REQUIRES_NEW`, or `NESTED`. If docs do not support a value, do not try to simulate it with proxy tricks.
 
-## 30. Những dấu hiệu vận hành cần quan sát
+## 30. Operational Signals to Monitor
 
-Một hệ thống transaction cần metric ở cả ứng dụng và Couchbase:
+A transactional system needs metrics at both application and Couchbase layers:
 
-- **Committed business operations**: số transferId đã xác nhận thành công.
-- **Rejected operations**: sai tenant, không đủ điểm, trạng thái account không hợp lệ.
-- **Transaction attempts**: tổng số attempt; không đồng nhất với số commit.
-- **Conflict/abort**: số lần tranh chấp trên hot key hoặc invalid transaction state.
-- **Retry**: tách SDK retry, app retry, client retry.
-- **Commit ambiguous/UNKNOWN**: số trường hợp cần tra cứu, đối soát.
-- **Latency**: từ lúc transaction thực thi đến outcome xác định; p50/p95/p99.
-- **Read/write set**: số document và collection tham gia.
-- **SQL++ latency/index plan**: query có index thích hợp hay scan quá rộng.
-- **Metadata/cleanup**: ATR, quyền, lỗi cleanup, transaction timeout.
-- **TTL/reconciliation**: tài liệu hết hạn và sự lệch giữa reservation với quota guard.
+- **Committed business operations:** count of `transferId`s confirmed successful.
+- **Rejected operations:** wrong tenant, insufficient points, invalid account status.
+- **Transaction attempts:** total attempt count; not identical to commit count.
+- **Conflicts/aborts:** contention rates on hot keys or invalid transaction states.
+- **Retries:** separate SDK retries, app retries, and client retries.
+- **Ambiguous commits / `UNKNOWN`:** cases requiring lookup and reconciliation.
+- **Latency:** from transaction execution start to confirmed outcome; p50/p95/p99.
+- **Read/write set:** counts of documents and collections touched.
+- **SQL++ latency/index plans:** whether queries use appropriate indexes or scan too broadly.
+- **Metadata/cleanup:** ATRs, permissions, cleanup errors, transaction timeouts.
+- **TTL/reconciliation:** expired documents and drift between reservations and quota guards.
 
-Không đưa dữ liệu nhạy cảm hoặc nội dung đầy đủ của document vào log. **Attempt success** hay log trong callback không nên được đếm thành **business commit** trước khi transaction outcome được xác nhận.
+Never log sensitive data or full document bodies. **Attempt success** or logs inside callbacks must never be counted as **business commits** before the transaction outcome is confirmed.
 
-## 31. Bảng chẩn đoán khi kỳ vọng isolation/annotation không đúng
+## 31. Diagnostic Table When Isolation/Annotation Expectations Fail
 
-| Dấu hiệu | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `isolation = SERIALIZABLE` nhưng quota vẫn vượt | Engine/manager không hỗ trợ isolation đó hoặc invariant thiếu conflict guard | Kiểm tra docs và concurrency test |
-| `@Transactional` có nhưng hai `save` commit một phần | Proxy, manager hoặc operation participation sai | Forced-abort test, bean wiring |
-| `rollbackFor` không như JPA | Callback manager có contract khác | Kiểm tra tài liệu version và outcome |
-| `noRollbackFor` không commit như kỳ vọng | Exception SDK khiến attempt abort; custom rule không có hiệu lực | Không dựa vào rule chưa hỗ trợ |
-| `REQUIRES_NEW` không tách transaction | Propagation không được hỗ trợ hoặc lời gọi nội bộ | Đối chiếu docs/proxy và test |
-| `NESTED` không có savepoint | Couchbase không cung cấp semantics nested tương ứng | Thiết kế lại workflow |
-| `timeout = 3` mà transaction chạy lâu hơn | Annotation timeout không map SDK expiration | Đo và cấu hình SDK thật |
-| `readOnly=true` vẫn có write | ReadOnly không phải RBAC và có thể chỉ là hint | Test operation và phân quyền |
-| Có AOP proxy nhưng không rollback Couchbase | Proxy advice khác hoặc manager/operation sai | Test dữ liệu thực |
-| `@Version` conflict | CAS cũ | Đọc lại, tính toán lại |
-| Derived query cho kết quả khác KV | Scan consistency/index hoặc context khác nhau | Tách test KV và SQL++ |
-| `REQUEST_PLUS` nhưng hai request vượt quota | Index freshness không khóa predicate | Quota guard và concurrency |
-| Query trong transaction lỗi | SQL++ transactional support/index/RBAC thiếu | API và Query/Index Service |
-| SDK `upsert` ngoài context đã commit | Lệnh không transaction-aware | Dùng `ctx`/integration được hỗ trợ |
-| Reactive timeout nhưng dữ liệu đã đổi | Cancellation/ack lost khi commit | TransferId và đối soát |
-| Client retry làm chuyển hai lần | Không có idempotency | Record insert-only trong transaction |
-| Sau TTL quota không giảm | Expiry không cập nhật guard | Expiration workflow/reconciliation |
-| Hai tenant tác động nhầm nhau | Sai keyspace/tenant validation | Kiểm tra namespace và quyền |
+| `isolation = SERIALIZABLE` yet quota still exceeded | Engine/manager lacks that isolation or invariant lacks conflict guard | Check docs and concurrency test |
+| `@Transactional` present yet two `save`s commit partially | Wrong proxy, manager, or operation participation | Forced-abort test, bean wiring |
+| `rollbackFor` behaves unlike JPA | Callback manager follows different contract | Check version docs and outcomes |
+| `noRollbackFor` fails to commit as expected | SDK exception aborts attempt; custom rule ignored | Do not rely on unsupported rules |
+| `REQUIRES_NEW` does not split transaction | Propagation unsupported or internal call | Cross-check docs/proxy and test |
+| `NESTED` has no savepoint | Couchbase does not provide matching nested semantics | Redesign workflow |
+| `timeout = 3` yet transaction runs longer | Annotation timeout not mapped to SDK expiration | Measure and configure real SDK |
+| `readOnly=true` still allows writes | `readOnly` is not RBAC and may be just a hint | Test operations and RBAC permissions |
+| AOP proxy exists yet Couchbase does not roll back | Different proxy advice or wrong manager/operation | Test on real data |
+| `@Version` conflict | Stale CAS | Re-read, recompute |
+| Derived query returns different results than KV | Different scan consistency/index or context | Separate KV and SQL++ tests |
+| `REQUEST_PLUS` yet two requests exceed quota | Index freshness does not lock predicates | Quota guard and concurrency test |
+| Query inside transaction fails | Missing transactional SQL++ support/index/RBAC | Check API and Query/Index Service |
+| Out-of-context SDK `upsert` committed | Command is not transaction-aware | Use `ctx`/supported integration |
+| Reactive timeout yet data changed | Cancellation/ack lost during commit | `transferId` and reconciliation |
+| Client retry transfers twice | Missing idempotency | Insert-only record inside transaction |
+| Quota fails to drop after TTL | Expiry does not update guard | Expiration workflow/reconciliation |
+| Two tenants accidentally impact each other | Wrong keyspace/tenant validation | Check namespaces and permissions |
 
-## 32. Checklist thẩm định trước production
+## 32. Pre-Production Verification Checklist
 
-### 32.1. Hạ tầng
+### 32.1. Infrastructure
 
-- [ ] Chốt Couchbase Server/patch, SDK, Spring Data, Spring Boot, Java versions.
-- [ ] Xác nhận distributed transactions, scope/collection và transactional SQL++ theo nhu cầu.
-- [ ] Data Service hoạt động; Query/Index Service/index có đủ khi cần.
-- [ ] Bucket/scope/collection và quyền RBAC đúng; metadata/ATR có vị trí phù hợp.
-- [ ] Timeout/expiration, durability, replica/topology và cleanup được kiểm thử.
-- [ ] Có giám sát commit, abort, conflict, retries và UNKNOWN.
+- [ ] Lock Couchbase Server/patch, SDK, Spring Data, Spring Boot, and Java versions.
+- [ ] Confirm distributed transactions, scopes/collections, and transactional SQL++ as needed.
+- [ ] Data Service active; Query/Index Services/indexes ready where required.
+- [ ] Bucket/scope/collection and RBAC permissions valid; metadata/ATR properly placed.
+- [ ] Timeouts/expiration, durability, replicas/topology, and cleanup tested.
+- [ ] Monitoring in place for commits, aborts, conflicts, retries, and `UNKNOWN`.
 
-### 32.2. Spring integration
+### 32.2. Spring Integration
 
-- [ ] `@EnableTransactionManagement`/auto-configuration phù hợp.
-- [ ] Transaction manager Couchbase thật sự tồn tại và được chọn đúng.
-- [ ] Method use case được gọi qua Spring proxy.
-- [ ] Repository/Template operations cần atomicity tham gia đúng context.
-- [ ] Mỗi thuộc tính `@Transactional` dự định sử dụng đã có **bằng chứng hỗ trợ**.
-- [ ] Không giả định serializable, nested savepoints hay timeout mapping từ cú pháp annotation.
+- [ ] `@EnableTransactionManagement`/auto-configuration properly configured.
+- [ ] Couchbase transaction manager truly exists and is selected properly.
+- [ ] Use-case method invoked through Spring proxy.
+- [ ] Repository/Template operations needing atomicity join the right context.
+- [ ] Every `@Transactional` attribute intended for use has **verified support evidence**.
+- [ ] Do not assume serializable isolation, nested savepoints, or timeout mapping solely from annotation syntax.
 
-### 32.3. Nghiệp vụ
+### 32.3. Business Logic
 
-- [ ] Invariant được viết rõ, gồm các document/collection tham gia.
-- [ ] Các validation phụ thuộc trạng thái được làm trong transaction.
-- [ ] Tất cả mutation quan trọng cùng commit; không có SDK call ngoài context.
-- [ ] Invariant theo predicate có guard/điểm conflict được thiết kế.
-- [ ] Có transferId/idempotency và quy trình đối soát commit ambiguous.
-- [ ] Side effect ngoài Couchbase dùng outbox/saga nếu cần.
-- [ ] Có test commit, forced abort, conflict, timeout, TTL và concurrency.
+- [ ] Invariant written down explicitly, including participating documents/collections.
+- [ ] State-dependent validations run inside the transaction.
+- [ ] All critical mutations commit together; no out-of-context SDK calls.
+- [ ] Predicate invariants have designed guards/conflict points.
+- [ ] `transferId`/idempotency and ambiguous commit reconciliation exist.
+- [ ] External side effects outside Couchbase use outbox/sagas if needed.
+- [ ] Tests exist for commits, forced aborts, conflicts, timeouts, TTL, and concurrency.
 
-## 33. Bài thực hành có hướng dẫn
+## 33. Guided Hands-On Exercises
 
-Thực hành trong Couchbase thử nghiệm với `appdata.loyalty.accounts`. Mỗi bài phải có fixture riêng, reset sau test và không tác động production.
+Practice on a test Couchbase instance with `appdata.loyalty.accounts`. Each exercise must use its own fixture, reset after tests, and never touch production.
 
-**Bài 1 — Định nghĩa ACID.** Viết lại bất biến chuyển 40 điểm và giải thích atomicity khác isolation thế nào.
+**Exercise 1 — Define ACID.** Rewrite the 40-point transfer invariant and explain how atomicity differs from isolation.
 
-**Bài 2 — Ma trận annotation.** Lập bảng tất cả thuộc tính `@Transactional` trong mục 11; ghi “được hỗ trợ / không hỗ trợ / chưa xác minh” dựa trên đúng SDK và Spring Data version đang dùng.
+**Exercise 2 — Annotation Matrix.** List every `@Transactional` attribute from Section 11; mark "supported / unsupported / unverified" based on your exact SDK and Spring Data versions.
 
-**Bài 3 — Manager.** Kiểm tra bean `couchbaseTransactionManager` và tách manager JPA nếu ứng dụng có PostgreSQL.
+**Exercise 3 — Manager.** Inspect the `couchbaseTransactionManager` bean and separate the JPA manager if the application also uses PostgreSQL.
 
-**Bài 4 — Proxy.** So sánh gọi `transfer` qua Spring bean với `this.transfer` trong cùng class. Tạo forced-abort test, không chỉ assert proxy tồn tại.
+**Exercise 4 — Proxy.** Compare calling `transfer` via a Spring bean against `this.transfer` in the same class. Write a forced-abort test rather than asserting proxy existence alone.
 
-**Bài 5 — SDK baseline.** Dùng `ctx.get`/`ctx.replace` chuyển điểm và kiểm chứng 110/90.
+**Exercise 5 — SDK Baseline.** Use `ctx.get`/`ctx.replace` to transfer points and verify 110/90.
 
-**Bài 6 — Rollback.** Sau `ctx.replace` đầu, throw exception. Xác minh A101/A102 vẫn 150/50.
+**Exercise 6 — Rollback.** After the first `ctx.replace`, throw an exception. Verify A101/A102 remain 150/50.
 
-**Bài 7 — Concurrent writes.** Chạy hai transfer cùng nguồn, ghi nhận conflict/retry/abort và bảo đảm nguồn không âm.
+**Exercise 7 — Concurrent Writes.** Run two transfers from the same source, recording conflicts/retries/aborts and ensuring source never goes negative.
 
-**Bài 8 — Dirty read.** Stage thay đổi trong T1 chưa commit, dùng T2 đọc qua transaction-aware API. Ghi loại kết quả và exception, không ép một lịch không ổn định.
+**Exercise 8 — Dirty Read.** Stage a change in uncommitted T1, and have T2 read via a transaction-aware API. Record result types and exceptions without forcing a brittle timing schedule.
 
-**Bài 9 — Non-repeatable read.** T1 đọc account, T2 commit thay đổi, T1 đọc lại **trong cùng attempt** nếu có thể. Phân biệt retry attempt và non-repeatable read.
+**Exercise 9 — Non-Repeatable Read.** T1 reads an account, T2 commits a change, and T1 tries reading again **in the same attempt** if possible. Distinguish retry attempts from non-repeatable reads.
 
-**Bài 10 — Write skew.** Hai transaction cùng thấy quota 99, insert hai reservation khác key. Thêm guard document và kiểm chứng invariant.
+**Exercise 10 — Write Skew.** Two transactions both observe quota 99 and insert two reservations with distinct keys. Add a guard document and verify the invariant.
 
-**Bài 11 — Isolation annotation.** Đặt `Isolation.SERIALIZABLE` trong môi trường test; xác minh liệu manager chấp nhận, bỏ qua hay báo lỗi. Không đưa giả định chưa kiểm chứng vào production.
+**Exercise 11 — Isolation Annotation.** Set `Isolation.SERIALIZABLE` in a test environment; verify whether the manager accepts, ignores, or rejects it. Never carry unverified assumptions to production.
 
-**Bài 12 — Propagation.** Outer và inner service bean riêng, thử `REQUIRED`/`REQUIRES_NEW`/`NESTED` theo docs hỗ trợ. Ghi nhận hành vi và giới hạn.
+**Exercise 12 — Propagation.** Separate outer and inner service beans, testing `REQUIRED`/`REQUIRES_NEW`/`NESTED` per supported docs. Record behavior and limitations.
 
-**Bài 13 — Timeout.** So sánh `@Transactional(timeout=...)` với SDK expiration và query timeout; ghi thời gian/loại outcome.
+**Exercise 13 — Timeout.** Compare `@Transactional(timeout=...)` against SDK expiration and query timeouts; record durations and outcome types.
 
-**Bài 14 — Read-only và rollback rules.** Thử `readOnly=true` với mutation test-only; thử checked/unchecked exception khi dùng `rollbackFor`/`noRollbackFor`.
+**Exercise 14 — Read-Only and Rollback Rules.** Test `readOnly=true` with a test-only mutation; test checked/unchecked exceptions with `rollbackFor`/`noRollbackFor`.
 
-**Bài 15 — SQL++.** Tạo index tenant/status, so sánh KV read, query bình thường, query transaction-aware và scan consistency `REQUEST_PLUS`.
+**Exercise 15 — SQL++.** Create a tenant/status index, comparing KV reads, normal queries, transaction-aware queries, and `REQUEST_PLUS` scan consistency.
 
-**Bài 16 — Reactive.** Dùng `CouchbaseTransactionalOperator` bọc một pipeline, thử `Mono.error` sau mutation đầu và kiểm chứng dữ liệu bằng StepVerifier cùng readback.
+**Exercise 16 — Reactive.** Wrap a pipeline with `CouchbaseTransactionalOperator`, test `Mono.error` after the first mutation, and verify data via `StepVerifier` plus readback.
 
-**Bài 17 — Idempotency.** Tạo transfer record insert-only, mô phỏng phản hồi commit bị mất và gửi lại cùng transferId. Không chuyển điểm lần hai.
+**Exercise 17 — Idempotency.** Add an insert-only transfer record, simulate a lost commit response, and resend the same `transferId`. Do not transfer points twice.
 
-**Bài 18 — TTL/reconciliation.** Reservation hết hạn nhưng quota guard còn đếm: xây kế hoạch giảm/đối soát counter.
+**Exercise 18 — TTL/Reconciliation.** Reservation expires while quota guard still counts it: design a counter-decrement/reconciliation plan.
 
-**Bài 19 — Monitoring.** Thiết kế dashboard phân biệt committed business operations, attempts, conflicts, aborts, retries và unknown outcomes.
+**Exercise 19 — Monitoring.** Design a dashboard separating committed business operations, attempts, conflicts, aborts, retries, and unknown outcomes.
 
-**Bài 20 — Viết kết luận kiến trúc.** Tóm tắt isolation thực tế và thuộc tính `@Transactional` được hỗ trợ bằng **bằng chứng tài liệu + integration tests** của bộ phiên bản đã chọn.
+**Exercise 20 — Write Architectural Conclusion.** Summarize actual isolation and supported `@Transactional` attributes backed by **documentation + integration test evidence** for your chosen version stack.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao atomicity của chuyển điểm và isolation giữa hai transaction là hai yêu cầu khác nhau?
-2. Read committed có nghĩa mọi lần đọc trong một transaction luôn thuộc một snapshot cố định không?
-3. Dirty read khác non-repeatable read ra sao?
-4. Phantom read thường xuất hiện trong bài toán dùng predicate như thế nào?
-5. Tại sao hai transaction ghi hai reservation key khác nhau vẫn có thể vi phạm quota?
-6. Quota guard document tạo điểm tranh chấp chung như thế nào?
-7. `@Version Long`/CAS giúp gì và không giúp gì với multi-document transaction?
-8. `Isolation.SERIALIZABLE` trong annotation có đủ để Couchbase cung cấp serializable isolation không?
-9. Vì sao các giá trị `propagation` của Spring cần được kiểm tra theo callback manager?
-10. `Propagation.NESTED` có mặc nhiên tạo savepoint Couchbase không?
-11. Khi nào `transactionManager = "couchbaseTransactionManager"` đặc biệt quan trọng?
-12. `@Transactional(timeout=3)` có luôn đồng nghĩa SDK transaction expiration 3 giây không?
-13. `readOnly=true` có phải một cơ chế chặn mutation về bảo mật không?
-14. Vì sao `rollbackFor`/`noRollbackFor` không nên áp dụng máy móc từ JPA?
-15. Điều gì nguy hiểm khi bắt exception sau mutation rồi trả bình thường?
-16. `label` có tự làm transaction server thay đổi mức isolation không?
-17. Vì sao Spring proxy/self-invocation quan trọng ngay cả khi manager đã hỗ trợ transaction?
-18. `ctx.get`/`ctx.replace` khác `collection.get`/`upsert` bên trong lambda thế nào?
-19. `REQUEST_PLUS` khác isolation ở điểm nào?
-20. Vì sao derived SQL++ query cần xác minh transaction participation riêng?
-21. Reactive `Mono.when` có tự tạo atomic commit không?
-22. Cancellation ở phía client có nghĩa dữ liệu chắc chắn không được commit không?
-23. Vì sao commit ambiguous cần transferId/idempotency trước khi retry?
-24. TTL của reservation có tự cập nhật quota guard không?
-25. Một test chỉ kiểm tra annotation có mặt chứng minh được điều gì?
-26. Vì sao phải ghi số lần retry/attempt khi đo non-repeatable read?
-27. Những dấu hiệu nào giúp xác định transaction đang quá dài hoặc hot key gây contention?
-28. Khi nào nên dùng saga/outbox thay vì cố gộp một transaction qua Couchbase và PostgreSQL?
-29. Vì sao test rollback và test isolation phải là **hai nhóm test khác nhau**?
-30. Bằng chứng nào cần có trước khi tài liệu kiến trúc tuyên bố “hỗ trợ `SERIALIZABLE`”?
+1. Why are points transfer atomicity and isolation between two concurrent transactions distinct requirements?
+2. Does read committed mean every read inside a transaction always sees one fixed snapshot?
+3. How does a dirty read differ from a non-repeatable read?
+4. How do phantom reads typically arise in predicate-based problems?
+5. Why can two transactions writing two different reservation keys still violate a quota?
+6. How does a quota guard document create a shared contention point?
+7. What does `@Version Long`/CAS help with, and what does it fail to help with in multi-document transactions?
+8. Is `Isolation.SERIALIZABLE` in the annotation enough for Couchbase to provide serializable isolation?
+9. Why must Spring `propagation` values be checked against the callback manager?
+10. Does `Propagation.NESTED` implicitly create a Couchbase savepoint?
+11. When is `transactionManager = "couchbaseTransactionManager"` especially critical?
+12. Does `@Transactional(timeout=3)` always mean a 3-second SDK transaction expiration?
+13. Is `readOnly=true` a security mechanism that blocks mutations?
+14. Why shouldn't `rollbackFor`/`noRollbackFor` be carried over mechanically from JPA?
+15. What is dangerous about catching an exception after a mutation and returning normally?
+16. Does `label` automatically change the server's transaction isolation level?
+17. Why do Spring proxies/self-invocation still matter even when the manager supports transactions?
+18. How do `ctx.get`/`ctx.replace` differ from `collection.get`/`upsert` inside a lambda?
+19. How does `REQUEST_PLUS` differ from isolation?
+20. Why do derived SQL++ queries require separate transaction participation verification?
+21. Does reactive `Mono.when` automatically create an atomic commit?
+22. Does client-side cancellation guarantee data was not committed?
+23. Why does an ambiguous commit require `transferId`/idempotency before retrying?
+24. Does reservation TTL automatically update the quota guard?
+25. What does a test checking only that an annotation is present actually prove?
+26. Why must retry/attempt counts be recorded when measuring non-repeatable reads?
+27. What signs indicate a transaction is too long or a hot key is causing contention?
+28. When should you use sagas/outbox instead of forcing one transaction across Couchbase and PostgreSQL?
+29. Why must rollback tests and isolation tests be **two separate test suites**?
+30. What evidence is required before architecture docs claim "`SERIALIZABLE` support"?
 
-## 35. Ghi nhớ
+## 35. Key Takeaways
 
-**`@Transactional` mô tả mong muốn ở tầng Spring; Couchbase transaction manager và SDK quyết định bảo đảm thực sự.** Không suy rằng `Isolation.SERIALIZABLE`, `Propagation.REQUIRES_NEW`, `Propagation.NESTED`, `timeout`, `readOnly` hoặc các rollback attributes đều có hiệu lực chỉ vì annotation biên dịch thành công. Hãy đối chiếu **phiên bản, class/bean manager, operation support và transaction context**, rồi kiểm thử.
+**`@Transactional` expresses an intent at the Spring layer; the Couchbase transaction manager and SDK determine what is actually guaranteed.** Never assume `Isolation.SERIALIZABLE`, `Propagation.REQUIRES_NEW`, `Propagation.NESTED`, `timeout`, `readOnly`, or rollback attributes take effect simply because the annotation compiles. Cross-check **versions, manager class/bean, operation support, and transaction context**, then test.
 
-Trong Couchbase, **read-committed isolation** không tự giải quyết mọi invariant theo predicate. Cần phân biệt dirty read, non-repeatable read, phantom/write skew và cách conflict detection hoạt động. Với quota, một **guard document** có thể tạo điểm xung đột chung; với chuyển điểm, cả hai số dư và transfer record phải thuộc cùng transaction.
+In Couchbase, **read-committed isolation** does not automatically solve every predicate invariant. Distinguish dirty reads, non-repeatable reads, phantoms/write skew, and how conflict detection behaves. For quotas, a **guard document** can provide a shared conflict point; for transfers, both balances and the transfer record belong in the same transaction.
 
-Cuối cùng, **atomicity, isolation, durability, CAS, SQL++ scan consistency và TTL không thể thay thế cho nhau**. Đảm bảo bằng **integration test trên dữ liệu thật**: commit, forced abort, concurrency, read behavior, retry, commit ambiguous và idempotency. Những gì chưa được xác minh phải được ghi rõ là **chưa có bảo đảm**, không được chuyển thành tuyên bố hỗ trợ trong production.
+Finally, **atomicity, isolation, durability, CAS, SQL++ scan consistency, and TTL cannot substitute for one another**. Verify with **integration tests on real data**: commits, forced aborts, concurrency, read behavior, retries, ambiguous commits, and idempotency. Anything unverified must be explicitly documented as **unassured**, never turned into a production support claim.

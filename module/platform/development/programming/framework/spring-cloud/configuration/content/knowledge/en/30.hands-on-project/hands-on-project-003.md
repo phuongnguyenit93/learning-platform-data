@@ -1,27 +1,27 @@
-# Tạo xung đột giữa Git, biến môi trường và tham số dòng lệnh
+# Creating Conflicts Between Git, Environment Variables, and Command-Line Arguments
 
-Trong bài thực hành này, bạn dựng một Spring Cloud Config Server đọc cấu hình từ Git và một Config Client nhỏ. Cùng một property `lab.message` được khai báo trong Git, truyền qua biến môi trường của hệ điều hành và truyền qua tham số dòng lệnh. Bạn sẽ chạy ứng dụng nhiều lần để quan sát giá trị nào thắng, kiểm tra property source và giải thích vì sao kết quả thay đổi.
+In this lab, you set up a Spring Cloud Config Server reading configuration from Git and a small Config Client. The same `lab.message` property is declared in Git, passed via an OS environment variable, and passed via a command-line argument. You will run the application multiple times to observe which value wins, inspect the property sources, and explain why the result changes.
 
-Mục tiêu là nắm được hai tầng ưu tiên:
+The goal is to master two layers of precedence:
 
-1. **Bên trong Git repository:** file dùng chung, file theo application và file theo profile có thể cùng khai báo một key. Config Server hợp nhất chúng theo quy tắc application/profile.
-2. **Bên trong Config Client:** khi dùng Spring Boot Config Data import, cấu hình từ Config Server được nạp như Config Data. Biến môi trường có độ ưu tiên cao hơn Config Data và tham số dòng lệnh có độ ưu tiên cao hơn biến môi trường.
+1. **Inside the Git repository:** shared files, application-specific files, and profile-specific files can declare the same key. Config Server merges them according to application/profile rules.
+2. **Inside the Config Client:** when using Spring Boot Config Data import, configuration from Config Server is loaded as Config Data. Environment variables have higher precedence than Config Data, and command-line arguments have higher precedence than environment variables.
 
-Phần cuối có một biến thể legacy bootstrap. Biến thể này có quy tắc remote property source khác và cần cấu hình cho phép override từ chính Git repository.
+The final section covers a legacy bootstrap variant. This variant has different remote property source rules and requires configuration allowing overrides from inside the Git repository itself.
 
-## 1. Kết quả cần đạt
+## 1. Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lab, you will be able to:
 
-- Tạo một Git repository chứa cấu hình dùng chung, cấu hình riêng application và cấu hình profile.
-- Cấu hình Config Server đọc Git branch `main`.
-- Cấu hình Config Client tải đúng application, profile và label.
-- Tạo xung đột có chủ đích giữa Git, environment variable và command-line argument.
-- Dự đoán giá trị hiệu lực trước khi chạy ứng dụng.
-- Xác minh giá trị và nguồn property bằng Spring Environment/Actuator.
-- Giải thích sự khác nhau giữa Config Data import và legacy bootstrap.
+- Create a Git repository containing shared configuration, application-specific configuration, and profile configuration.
+- Configure Config Server to read Git branch `main`.
+- Configure Config Client to load the right application, profile, and label.
+- Intentionally create conflicts between Git, environment variables, and command-line arguments.
+- Predict the effective value before running the application.
+- Verify the value and property source using Spring Environment/Actuator.
+- Explain the differences between Config Data import and legacy bootstrap.
 
-## 2. Kiến trúc phòng thực hành
+## 2. Lab Architecture
 
 ~~~mermaid
 flowchart TD
@@ -30,14 +30,14 @@ flowchart TD
     ENV[OS environment: LAB_MESSAGE] --> CL
     CLI[Command line: --lab.message] --> CL
     CL --> B[LabProperties]
-    B --> OUT[Giá trị lab.message hiệu lực]
+    B --> OUT[Effective lab.message value]
 ~~~
 
-Tổ chức workspace:
+Workspace organization:
 
 ~~~text
 config-precedence-lab/
-├── config-repo/                 # Git repository chứa cấu hình
+├── config-repo/                 # Git repository containing configuration
 │   ├── application.yml
 │   ├── application-dev.yml
 │   ├── precedence-client.yml
@@ -46,22 +46,22 @@ config-precedence-lab/
 └── precedence-client/           # Spring Boot + Config Client
 ~~~
 
-Config Server đọc repository ở thư mục `config-repo`. Config Client yêu cầu cấu hình cho:
+Config Server reads the repository in `config-repo`. Config Client requests configuration for:
 
-| Thành phần | Giá trị |
+| Setting | Value |
 |---|---|
 | Application | `precedence-client` |
 | Active profile | `dev` |
 | Git label | `main` |
-| Property thử nghiệm | `lab.message` |
+| Test property | `lab.message` |
 
-Bạn có thể dùng Maven hoặc Gradle. Các ví dụ dưới đây dùng Maven và Spring Boot 3 với Spring Cloud release train tương thích. Quản lý phiên bản bằng Spring Boot parent và Spring Cloud BOM của cùng một bộ tương thích; không tự chọn các phiên bản starter rời rạc.
+You can use Maven or Gradle. The examples below use Maven and Spring Boot 3 with a compatible Spring Cloud release train. Manage versions using the Spring Boot parent and Spring Cloud BOM from the same compatible set; do not pick loose starter versions manually.
 
-## 3. Tạo Git configuration repository
+## 3. Create the Git Configuration Repository
 
-Tạo thư mục `config-repo` và bốn file YAML. Các giá trị đều là dữ liệu giả, không phải secret.
+Create the `config-repo` directory and four YAML files. All values are dummy data, not secrets.
 
-`application.yml` — cấu hình dùng chung mặc định:
+`application.yml` — default shared configuration:
 
 ~~~yaml
 lab:
@@ -69,7 +69,7 @@ lab:
   shared-note: "from application.yml"
 ~~~
 
-`application-dev.yml` — cấu hình dùng chung cho profile dev:
+`application-dev.yml` — shared configuration for the `dev` profile:
 
 ~~~yaml
 lab:
@@ -77,7 +77,7 @@ lab:
   profile-note: "from application-dev.yml"
 ~~~
 
-`precedence-client.yml` — cấu hình mặc định riêng cho ứng dụng:
+`precedence-client.yml` — default configuration specific to the application:
 
 ~~~yaml
 lab:
@@ -85,7 +85,7 @@ lab:
   app-note: "from precedence-client.yml"
 ~~~
 
-`precedence-client-dev.yml` — cấu hình riêng cho ứng dụng và profile dev:
+`precedence-client-dev.yml` — configuration specific to the application and the `dev` profile:
 
 ~~~yaml
 lab:
@@ -94,11 +94,11 @@ lab:
   app-profile-note: "from precedence-client-dev.yml"
 ~~~
 
-Bốn file cố ý khai báo cùng key `lab.message` với các giá trị khác nhau. Với application `precedence-client` và profile `dev`, file application/profile-specific có độ ưu tiên cao nhất trong nhóm Git trên. Vì vậy giá trị remote mong đợi là `git-app-dev`.
+The four files intentionally declare the same `lab.message` key with different values. For application `precedence-client` and profile `dev`, the application/profile-specific file has the highest precedence among the Git files above. Therefore, the expected remote value is `git-app-dev`.
 
-### 3.1. Khởi tạo Git repository
+### 3.1. Initialize the Git Repository
 
-Mở terminal tại `config-repo`:
+Open a terminal in `config-repo`:
 
 ~~~powershell
 git init -b main
@@ -108,7 +108,7 @@ git status
 git log -1 --oneline
 ~~~
 
-Nếu Git cũ chưa hỗ trợ `git init -b main`, dùng:
+If an older Git does not support `git init -b main`, use:
 
 ~~~powershell
 git init
@@ -117,11 +117,11 @@ git add .
 git commit -m "Add configuration precedence lab"
 ~~~
 
-Xác nhận branch hiện tại là `main` và working tree sạch. Config Server sẽ dùng branch này làm label.
+Confirm the current branch is `main` and the working tree is clean. Config Server will use this branch as the label.
 
-## 4. Tạo Config Server
+## 4. Create the Config Server
 
-Tạo ứng dụng Spring Boot tên `config-server`, thêm dependency:
+Create a Spring Boot application named `config-server` and add the dependency:
 
 ~~~xml
 <dependency>
@@ -130,7 +130,7 @@ Tạo ứng dụng Spring Boot tên `config-server`, thêm dependency:
 </dependency>
 ~~~
 
-Khai báo lớp khởi động:
+Declare the startup class:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -147,7 +147,7 @@ public class ConfigServerApplication {
 }
 ~~~
 
-Trong `config-server/src/main/resources/application.yml`, khai báo:
+In `config-server/src/main/resources/application.yml`, configure:
 
 ~~~yaml
 server:
@@ -164,49 +164,49 @@ spring:
           default-label: main
 ~~~
 
-Thay `C:/work/config-precedence-lab/config-repo` bằng đường dẫn tuyệt đối tới Git repository trên máy của bạn. Với Windows, URI file có dạng `file:///C:/...`; với Linux/macOS, ví dụ `file:///home/your-user/config-precedence-lab/config-repo`. Đường dẫn có khoảng trắng cần được encode đúng theo URI.
+Replace `C:/work/config-precedence-lab/config-repo` with the absolute path to the Git repository on your machine. On Windows, file URIs look like `file:///C:/...`; on Linux/macOS, for example `file:///home/your-user/config-precedence-lab/config-repo`. Paths containing spaces must be properly URI-encoded.
 
-Với URI có tiền tố `file:`, Config Server thao tác trực tiếp trên Git repository cục bộ và không clone repository. Vì vậy bài lab này không thực hành `clone-on-start` hoặc `refresh-rate` của remote Git backend. Hai thuộc tính đó áp dụng khi Config Server làm việc với Git repository từ xa: `clone-on-start` yêu cầu clone khi server khởi động, còn `refresh-rate` điều khiển chu kỳ fetch cập nhật từ remote. Nếu dùng Git remote thật, cần cấu hình credential và TLS phù hợp; không ghi password vào file YAML.
+With a `file:` URI, Config Server operates directly on the local Git repository without cloning it. Therefore, this lab does not exercise `clone-on-start` or `refresh-rate` for remote Git backends. Those two properties apply when Config Server works with a remote Git repository: `clone-on-start` triggers cloning at server startup, while `refresh-rate` controls the fetch interval from the remote. If using a real remote Git repository, configure appropriate credentials and TLS; never put passwords in YAML files.
 
-Khởi động Config Server:
+Start Config Server:
 
 ~~~powershell
 cd .\config-server
 mvn spring-boot:run
 ~~~
 
-Hoặc build rồi chạy JAR:
+Or build and run the JAR:
 
 ~~~powershell
 mvn clean package
 java -jar .\target\config-server-0.0.1-SNAPSHOT.jar
 ~~~
 
-Lệnh JAR trên giả định `pom.xml` đặt `artifactId` là `config-server` và `version` là `0.0.1-SNAPSHOT`. Nếu project dùng tên hoặc version khác, thay bằng tên file JAR Maven tạo trong thư mục `target`.
+The JAR command above assumes `pom.xml` sets `artifactId` to `config-server` and `version` to `0.0.1-SNAPSHOT`. If your project uses a different name or version, substitute the JAR filename Maven creates in the `target` directory.
 
-Giữ terminal này chạy trong suốt bài thực hành.
+Keep this terminal running throughout the lab.
 
-### 4.1. Kiểm tra Environment từ Config Server
+### 4.1. Verify the Environment from Config Server
 
-Mở terminal khác và gọi endpoint:
+Open another terminal and call the endpoint:
 
 ~~~powershell
 curl.exe http://localhost:8888/precedence-client/dev/main
 ~~~
 
-Response là Environment JSON. Kiểm tra các trường:
+The response is Environment JSON. Verify these fields:
 
-- `name` là `precedence-client`.
-- `profiles` có profile `dev`.
-- `label` là `main`.
-- `propertySources` có các file `precedence-client-dev`, `application-dev`, `precedence-client` và `application`.
-- Giá trị `lab.message` hiệu lực ở phía Config Server là `git-app-dev`.
+- `name` is `precedence-client`.
+- `profiles` includes profile `dev`.
+- `label` is `main`.
+- `propertySources` includes `precedence-client-dev`, `application-dev`, `precedence-client`, and `application`.
+- The effective `lab.message` value on Config Server is `git-app-dev`.
 
-Thứ tự và tên hiển thị chính xác của property source phụ thuộc backend và phiên bản. Với Git repository dạng file, quy tắc hợp nhất application/profile của Config Server đặt file riêng application theo profile ở mức cụ thể nhất. Endpoint này kiểm tra phần hợp nhất tại server; nó chưa tính environment variable hay command line của client.
+The exact order and display names of property sources depend on the backend and version. For a file-based Git repository, Config Server's application/profile merging rules place the application- and profile-specific file as the most specific source. This endpoint tests merging on the server side; it does not include client environment variables or command-line arguments.
 
-## 5. Tạo Config Client
+## 5. Create the Config Client
 
-Tạo ứng dụng Spring Boot tên `precedence-client`. Thêm các dependency:
+Create a Spring Boot application named `precedence-client`. Add the dependencies:
 
 ~~~xml
 <dependencies>
@@ -225,7 +225,7 @@ Tạo ứng dụng Spring Boot tên `precedence-client`. Thêm các dependency:
 </dependencies>
 ~~~
 
-Trong `precedence-client/src/main/resources/application.yml`:
+In `precedence-client/src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -249,13 +249,13 @@ management:
       show-values: always
 ~~~
 
-`spring.config.import` dùng Config Data API, cơ chế nạp cấu hình hiện đại của Spring Boot 2.4 trở lên. Với cách này, không cần `bootstrap.yml` hoặc `spring-cloud-starter-bootstrap`. Vì import không có tiền tố `optional:`, ứng dụng sẽ thất bại khi không thể kết nối Config Server — phù hợp với bài lab yêu cầu cấu hình tập trung phải có mặt. Biến thể legacy ở mục 13 là một cách khởi động riêng: phải bật bootstrap context tường minh và dùng `bootstrap.yml`; không cấu hình đồng thời cả hai cơ chế trong cùng lần chạy.
+`spring.config.import` uses the Config Data API, the modern configuration loading mechanism in Spring Boot 2.4+. With this approach, neither `bootstrap.yml` nor `spring-cloud-starter-bootstrap` is needed. Because the import omits the `optional:` prefix, the application fails when it cannot connect to Config Server — fitting a lab where centralized configuration is required. The legacy variant in section 13 is a separate startup mode: you must explicitly enable the bootstrap context and use `bootstrap.yml`; do not configure both mechanisms in the same run.
 
-Phần Actuator `env` và `show-values: always` chỉ dùng trong môi trường local với dữ liệu không nhạy cảm để quan sát property source. Không đưa cấu hình hiển thị giá trị này vào production. Ở môi trường thật, giới hạn endpoint, yêu cầu xác thực và che giá trị nhạy cảm.
+The Actuator `env` endpoint and `show-values: always` are for local use with non-sensitive data only, to observe property sources. Do not deploy this value-display setting to production. In real environments, restrict endpoints, require authentication, and mask sensitive values.
 
-### 5.1. Tạo lớp cấu hình có kiểu
+### 5.1. Create a Typed Configuration Class
 
-Tạo record:
+Create a record:
 
 ~~~java
 import java.time.Duration;
@@ -273,7 +273,7 @@ public record LabProperties(
 }
 ~~~
 
-Đăng ký scan properties:
+Enable properties scanning:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -290,9 +290,9 @@ public class PrecedenceClientApplication {
 }
 ~~~
 
-### 5.2. In giá trị hiệu lực trong bài lab
+### 5.2. Print the Effective Values in the Lab
 
-Tạo runner để quan sát kết quả:
+Create a runner to observe the output:
 
 ~~~java
 import org.springframework.boot.ApplicationArguments;
@@ -321,31 +321,31 @@ public class PrecedenceReport implements ApplicationRunner {
 }
 ~~~
 
-Runner chỉ in dữ liệu không nhạy cảm trong bài lab. Ứng dụng production không nên in toàn bộ cấu hình hoặc secret vào log.
+The runner prints only non-sensitive lab data. Production applications should not dump full configuration or secrets into logs.
 
-Build client:
+Build the client:
 
 ~~~powershell
 cd .\precedence-client
 mvn clean package
 ~~~
 
-Các lệnh bên dưới giả định `pom.xml` đặt `artifactId` là `precedence-client` và `version` là `0.0.1-SNAPSHOT`, vì vậy JAR có tên `precedence-client-0.0.1-SNAPSHOT.jar`. Thay tên file nếu project dùng version khác.
+The commands below assume `pom.xml` sets `artifactId` to `precedence-client` and `version` to `0.0.1-SNAPSHOT`, so the JAR is named `precedence-client-0.0.1-SNAPSHOT.jar`. Change the filename if your project uses a different version.
 
-Client có `spring-boot-starter-web`, vì vậy mỗi lệnh `java -jar` khởi động embedded server và giữ port `8080` cho đến khi process dừng. Khi chạy tuần tự các phần 6–13, giữ Config Server ở port `8888` hoạt động; mở terminal thứ hai để gọi Actuator nếu cần, sau đó quay lại terminal chạy client và nhấn **Ctrl+C** để dừng client. Chờ process kết thúc và port `8080` được giải phóng rồi mới chạy lệnh client tiếp theo. Không khởi động instance mới khi instance trước vẫn đang lắng nghe port này.
+The client includes `spring-boot-starter-web`, so each `java -jar` command starts an embedded server and holds port `8080` until the process exits. When running sections 6–13 sequentially, keep Config Server on port `8888` running; open a second terminal to call Actuator if needed, then return to the client terminal and press **Ctrl+C** to stop the client. Wait for the process to exit and release port `8080` before starting the next client command. Never start a new instance while the previous one is still listening on this port.
 
-## 6. Chạy lần một: chỉ có cấu hình từ Git
+## 6. Run 1: Configuration from Git Only
 
-Đảm bảo biến môi trường `LAB_MESSAGE` chưa được đặt và không truyền tham số `--lab.message`.
+Ensure the `LAB_MESSAGE` environment variable is unset and no `--lab.message` argument is passed.
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 Remove-Item Env:LAB_MESSAGE -ErrorAction SilentlyContinue
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 lab.message = git-app-dev
@@ -355,89 +355,89 @@ lab.app-note = from precedence-client.yml
 lab.app-profile-note = from precedence-client-dev.yml
 ~~~
 
-`lab.message` là `git-app-dev` vì Config Server đã hợp nhất các file Git theo application `precedence-client` và profile `dev`. Các property khác cho thấy ứng dụng nhận được dữ liệu từ nhiều context.
+`lab.message` is `git-app-dev` because Config Server merged the Git files for application `precedence-client` and profile `dev`. The other properties show that the application received data from multiple contexts.
 
-Nếu kết quả không phải `git-app-dev`, kiểm tra lần lượt:
+If the result is not `git-app-dev`, check in order:
 
-1. Config Server có trỏ đúng thư mục repository không?
-2. `git branch --show-current` có trả về `main` không?
-3. Client có `spring.application.name=precedence-client` không?
-4. Active profile có phải `dev` không?
-5. `spring.cloud.config.label` có phải `main` không?
-6. Endpoint `/precedence-client/dev/main` trên Config Server trả giá trị nào?
+1. Is Config Server pointing to the right repository directory?
+2. Does `git branch --show-current` return `main`?
+3. Does the client have `spring.application.name=precedence-client`?
+4. Is the active profile `dev`?
+5. Is `spring.cloud.config.label` set to `main`?
+6. What value does the `/precedence-client/dev/main` endpoint on Config Server return?
 
-## 7. Chạy lần hai: Git xung đột với biến môi trường
+## 7. Run 2: Git Conflicts with an Environment Variable
 
-Đặt biến môi trường cho process Java:
+Set the environment variable for the Java process:
 
 ~~~powershell
 $env:LAB_MESSAGE = "from-env"
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 lab.message = from-env
 ~~~
 
-Biến `LAB_MESSAGE` được Spring Boot relaxed binding ánh xạ tới property `lab.message`: chuyển tên thành chữ hoa và thay dấu chấm bằng dấu gạch dưới. Trong Config Data import hiện đại, environment variable có độ ưu tiên cao hơn các giá trị thuộc Config Data, bao gồm dữ liệu đã import từ Config Server.
+The `LAB_MESSAGE` variable is mapped to the `lab.message` property by Spring Boot relaxed binding: converting the name to uppercase and replacing dots with underscores. In modern Config Data import, environment variables take higher precedence than Config Data values, including data imported from Config Server.
 
-Xóa biến môi trường sau lần chạy:
+Clear the environment variable after the run:
 
 ~~~powershell
 Remove-Item Env:LAB_MESSAGE
 ~~~
 
-Nếu không xóa, các lần chạy tiếp theo trong cùng terminal vẫn nhận `from-env`, khiến bạn tưởng rằng Git hoặc command line không hoạt động.
+If you do not clear it, subsequent runs in the same terminal will still receive `from-env`, making it look like Git or command-line arguments are not working.
 
-Trên Bash/zsh, cách chạy tương đương:
+On Bash/zsh, the equivalent command is:
 
 ~~~bash
 LAB_MESSAGE=from-env java -jar target/precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Cú pháp này chỉ đặt biến cho một process, nên không cần xóa sau khi chạy.
+This syntax sets the variable for a single process only, so you do not need to unset it afterwards.
 
-## 8. Chạy lần ba: Git và environment cùng xung đột với command line
+## 8. Run 3: Git and Environment Conflict with Command Line
 
-Giữ environment variable và thêm tham số bắt đầu bằng hai dấu gạch ngang:
+Keep the environment variable and add a double-dash argument:
 
 ~~~powershell
 $env:LAB_MESSAGE = "from-env"
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar --lab.message=from-cli
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 lab.message = from-cli
 ~~~
 
-Command-line argument được Spring Boot đưa vào Environment dưới dạng property source có độ ưu tiên cao hơn environment variable và Config Data. Vì vậy, khi cả ba nguồn cùng khai báo `lab.message`, giá trị từ `--lab.message=from-cli` thắng.
+Command-line arguments are added by Spring Boot to the Environment as a property source with higher precedence than environment variables and Config Data. Therefore, when all three sources declare `lab.message`, the value from `--lab.message=from-cli` wins.
 
-Xóa environment variable:
+Clear the environment variable:
 
 ~~~powershell
 Remove-Item Env:LAB_MESSAGE
 ~~~
 
-Trên Bash/zsh:
+On Bash/zsh:
 
 ~~~bash
 LAB_MESSAGE=from-env java -jar target/precedence-client-0.0.1-SNAPSHOT.jar --lab.message=from-cli
 ~~~
 
-## 9. Ma trận kết quả
+## 9. Result Matrix
 
-| Git Config Server | Environment | Command line | Giá trị hiệu lực |
+| Git Config Server | Environment | Command line | Effective Value |
 |---|---|---|---|
-| `git-app-dev` | Không có | Không có | `git-app-dev` |
-| `git-app-dev` | `from-env` | Không có | `from-env` |
-| `git-app-dev` | Không có | `from-cli` | `from-cli` |
+| `git-app-dev` | None | None | `git-app-dev` |
+| `git-app-dev` | `from-env` | None | `from-env` |
+| `git-app-dev` | None | `from-cli` | `from-cli` |
 | `git-app-dev` | `from-env` | `from-cli` | `from-cli` |
 
-Với Config Data import, thứ tự liên quan trong bài lab là:
+With Config Data import, the relevant precedence order in this lab is:
 
 ~~~text
 Command-line arguments
@@ -447,31 +447,31 @@ OS environment variables
 Imported Config Data (Config Server/Git)
 ~~~
 
-Mũi tên hướng xuống biểu diễn độ ưu tiên giảm dần. Java system properties nằm giữa OS environment variables và command-line arguments trong thứ tự property source mặc định của Spring Boot.
+Downward arrows indicate decreasing precedence. Java system properties sit between OS environment variables and command-line arguments in Spring Boot's default property source order.
 
-Đây là kết quả cho Config Data import. Không áp dụng máy móc bảng này cho legacy bootstrap, vì remote property source trong bootstrap có quy tắc override riêng.
+This result applies to Config Data import. Do not blindly apply this table to legacy bootstrap, because remote property sources in bootstrap follow different override rules.
 
-## 10. Xác minh property source bằng Actuator
+## 10. Verify Property Sources with Actuator
 
-Trong lúc client đang chạy, mở endpoint:
+While the client is running, query the endpoint:
 
 ~~~powershell
 curl.exe http://localhost:8080/actuator/env/lab.message
 ~~~
 
-Response `env` cho biết giá trị hiệu lực và các property source chứa key đó. Kiểm tra tên nguồn tương ứng với:
+The `env` response shows the effective value and the property sources containing that key. Verify the source name corresponds to:
 
-- Config Server/Config Data khi không có override cục bộ.
-- `systemEnvironment` khi `LAB_MESSAGE` thắng.
-- `commandLineArgs` khi `--lab.message` thắng.
+- Config Server/Config Data when there is no local override.
+- `systemEnvironment` when `LAB_MESSAGE` wins.
+- `commandLineArgs` when `--lab.message` wins.
 
-Tên hiển thị có thể có prefix hoặc wrapper tùy Spring Boot version. Điều cần xác nhận là nguồn có độ ưu tiên cao nhất chứa key đang cung cấp giá trị hiệu lực.
+The exact display name may have a prefix or wrapper depending on the Spring Boot version. What matters is confirming that the highest-precedence source containing the key is providing the effective value.
 
-Nếu không muốn expose Actuator, có thể dùng debugger hoặc một diagnostic test đọc `Environment.getProperty("lab.message")`. Trong production, chỉ mở endpoint `env` trên management network có bảo vệ và không bật hiển thị plaintext cho secret.
+If you do not want to expose Actuator, you can use a debugger or a diagnostic test that reads `Environment.getProperty("lab.message")`. In production, expose the `env` endpoint only on a secured management network and never enable plaintext display for secrets.
 
-## 11. Thử thay đổi giá trị trong Git
+## 11. Test Changing Values in Git
 
-Thay `lab.message` trong `precedence-client-dev.yml`:
+Update `lab.message` in `precedence-client-dev.yml`:
 
 ~~~yaml
 lab:
@@ -480,7 +480,7 @@ lab:
   app-profile-note: "from precedence-client-dev.yml"
 ~~~
 
-Commit thay đổi:
+Commit the change:
 
 ~~~powershell
 cd ..\config-repo
@@ -489,31 +489,31 @@ git commit -m "Change dev message for precedence lab"
 git log -1 --oneline
 ~~~
 
-Đảm bảo `LAB_MESSAGE` đã được xóa và không truyền `--lab.message`. Vì Config Server đang dùng URI `file:`, nó đọc trực tiếp repository cục bộ đã commit và không tạo local clone. Gọi lại endpoint để xác nhận Config Server nhìn thấy commit mới:
+Ensure `LAB_MESSAGE` is cleared and `--lab.message` is not passed. Because Config Server uses a `file:` URI, it reads the committed local repository directly without creating a local clone. Call the endpoint again to confirm Config Server sees the new commit:
 
 ~~~powershell
 curl.exe http://localhost:8888/precedence-client/dev/main
 ~~~
 
-Trong response, kiểm tra `version` và `lab.message` là `git-app-dev-v2`. Sau khi endpoint trả giá trị mới, khởi động lại Config Client để nó nạp Config Data mới trong lần startup tiếp theo:
+In the response, verify `version` and that `lab.message` is `git-app-dev-v2`. Once the endpoint returns the new value, restart the Config Client so it loads the updated Config Data on its next startup:
 
 ~~~powershell
 cd ..\precedence-client
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Nếu endpoint vẫn trả giá trị cũ:
+If the endpoint still returns the old value:
 
-1. Kiểm tra commit mới đã được tạo trong đúng thư mục `config-repo` và branch `main`.
-2. Kiểm tra `spring.cloud.config.server.git.uri` trỏ đúng đường dẫn repository đó.
-3. Kiểm tra request dùng đúng application `precedence-client`, profile `dev` và label `main`.
-4. Xác minh client không còn environment variable hoặc command-line argument ghi đè.
+1. Check that the new commit was created in the right `config-repo` directory and on the `main` branch.
+2. Check that `spring.cloud.config.server.git.uri` points to that exact repository path.
+3. Check that the request uses application `precedence-client`, profile `dev`, and label `main`.
+4. Verify the client no longer has an overriding environment variable or command-line argument.
 
-Không restart Config Server để buộc clone lại trong bài lab này: với URI `file:`, không có local clone. Nếu cần thực hành `clone-on-start` hoặc `refresh-rate`, hãy cấu hình một remote Git URI trong một biến thể riêng; các thuộc tính đó không được kiểm tra ở bài lab dùng repository cục bộ.
+Do not restart Config Server to force a re-clone in this lab: with a `file:` URI, there is no local clone. If you need to practice `clone-on-start` or `refresh-rate`, configure a remote Git URI in a separate variant; those properties are not exercised in a local-repository lab.
 
-## 12. Phân biệt command-line argument với Java system property
+## 12. Distinguish Command-Line Arguments from Java System Properties
 
-Hai cách truyền sau đều có thể đặt property nhưng thuộc hai nguồn khác nhau:
+Both of the following ways can set properties, but they belong to different sources:
 
 ~~~powershell
 # Spring Boot command-line argument
@@ -523,22 +523,22 @@ java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar --lab.message=from-cli
 java -Dlab.message=from-system-property -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Trong thứ tự mặc định của Spring Boot, Java system properties có độ ưu tiên cao hơn OS environment variables nhưng thấp hơn command-line arguments. Vì vậy nếu truyền đồng thời:
+In Spring Boot's default order, Java system properties have higher precedence than OS environment variables but lower precedence than command-line arguments. Therefore, if passed together:
 
 ~~~powershell
 $env:LAB_MESSAGE = "from-env"
 java -Dlab.message=from-system-property -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar --lab.message=from-cli
 ~~~
 
-Giá trị hiệu lực vẫn là `from-cli`.
+The effective value is still `from-cli`.
 
-Trong IDE, `--lab.message=...` phải được đặt ở mục Program arguments; `-Dlab.message=...` đặt ở mục VM options. Đặt nhầm vị trí là nguyên nhân phổ biến khiến bài thực hành cho kết quả khác dự đoán.
+In an IDE, `--lab.message=...` must be placed under Program arguments; `-Dlab.message=...` belongs under VM options. Placing them in the wrong field is a common reason a lab gives unexpected results.
 
-## 13. Biến thể: kiểm tra legacy bootstrap
+## 13. Variant: Testing Legacy Bootstrap
 
-Spring Boot 2.4 trở lên dùng Config Data API với `spring.config.import` làm cơ chế nạp cấu hình hiện đại. Legacy bootstrap là cơ chế cũ, dùng bootstrap context riêng và không tự bật mặc định trong các phiên bản Spring Boot mới. Để thử biến thể này, tạm thời bỏ `spring.config.import` khỏi `application.yml` của client và bật legacy bootstrap bằng **một** trong hai cách sau.
+Spring Boot 2.4+ uses the Config Data API with `spring.config.import` as the modern configuration loading mechanism. Legacy bootstrap is the older mechanism, using a separate bootstrap context and disabled by default in modern Spring Boot versions. To try this variant, temporarily remove `spring.config.import` from the client's `application.yml` and enable legacy bootstrap using **one** of the following two methods.
 
-Cách A — thêm dependency vào `pom.xml` của Config Client (giữ dependency `spring-cloud-starter-config` hiện có):
+Method A — add the dependency to Config Client's `pom.xml` (keeping the existing `spring-cloud-starter-config` dependency):
 
 ~~~xml
 <dependency>
@@ -547,16 +547,16 @@ Cách A — thêm dependency vào `pom.xml` của Config Client (giữ dependenc
 </dependency>
 ~~~
 
-Cách B — bật bootstrap bằng system property hoặc environment variable, không cần thêm starter:
+Method B — enable bootstrap via a system property or environment variable without adding the starter:
 
 ~~~powershell
-# PowerShell: đặt biến trong terminal sẽ dùng để chạy client
+# PowerShell: set the variable in the terminal used to run the client
 $env:SPRING_CLOUD_BOOTSTRAP_ENABLED = "true"
 ~~~
 
-Nếu dùng Cách B với environment variable, giữ biến này trong terminal cho tất cả lần chạy legacy và xóa sau khi hoàn tất. Cách dùng JVM system property sẽ truyền `-Dspring.cloud.bootstrap.enabled=true` vào từng lệnh khởi chạy.
+If using Method B with an environment variable, keep it set in the terminal for all legacy runs and unset it when finished. Using a JVM system property instead passes `-Dspring.cloud.bootstrap.enabled=true` on each launch command.
 
-Tạo `precedence-client/src/main/resources/bootstrap.yml` để khai báo Config Server, application và profile cho bootstrap context:
+Create `precedence-client/src/main/resources/bootstrap.yml` to declare the Config Server, application, and profile for the bootstrap context:
 
 ~~~yaml
 spring:
@@ -570,9 +570,9 @@ spring:
       label: main
 ~~~
 
-Tên ứng dụng và profile trong `bootstrap.yml` quyết định context mà client yêu cầu; ở đây client tải `precedence-client/dev/main`. Không giữ `spring.config.import` trong `application.yml` khi chạy biến thể legacy, để tránh khởi tạo đồng thời hai cơ chế nạp cấu hình.
+The application name and profile in `bootstrap.yml` determine the context the client requests; here the client loads `precedence-client/dev/main`. Do not leave `spring.config.import` in `application.yml` when running the legacy variant, to avoid initializing both loading mechanisms simultaneously.
 
-**Lưu ý phiên bản:** Với Spring Cloud `2022.0.0`–`2022.0.2`, `PropertySourceLocator` (bao gồm locator của Spring Cloud Config) mặc định chạy trong main application context thay vì bootstrap context. Nếu dùng legacy bootstrap trên các phiên bản này, thêm thuộc tính sau vào `bootstrap.yml` để buộc locator chạy trong bootstrap context:
+**Version note:** For Spring Cloud `2022.0.0`–`2022.0.2`, `PropertySourceLocator` (including Spring Cloud Config's locator) runs by default in the main application context instead of the bootstrap context. If using legacy bootstrap on those versions, add the following property to `bootstrap.yml` to force the locator to run in the bootstrap context:
 
 ~~~yaml
 spring:
@@ -581,30 +581,30 @@ spring:
       initialize-on-context-refresh: true
 ~~~
 
-Hoặc chọn một Spring Cloud release train mới hơn nhưng vẫn tương thích với phiên bản Spring Boot đang dùng. Từ Spring Cloud `2022.0.3`, hành vi gọi `PropertySourceLocator` đã được điều chỉnh.
+Alternatively, choose a newer Spring Cloud release train still compatible with your Spring Boot version. Starting with Spring Cloud `2022.0.3`, `PropertySourceLocator` invocation behavior was adjusted.
 
-Sau khi đã sửa `application.yml`, thêm dependency vào `pom.xml` nếu chọn Cách A, và tạo `bootstrap.yml`, build lại client từ thư mục dự án `precedence-client` (nơi chứa `pom.xml`). Bước này bảo đảm JAR chứa dependency và cấu hình mới trước khi chạy:
+After editing `application.yml`, adding the dependency to `pom.xml` if you chose Method A, and creating `bootstrap.yml`, rebuild the client from the `precedence-client` project directory (where `pom.xml` lives). This step ensures the JAR contains the new dependency and configuration before running:
 
 ~~~powershell
 mvn clean package
 ~~~
 
-Chỉ sau khi build hoàn tất mới khởi chạy JAR bằng đúng một cách kích hoạt legacy đã chọn:
+Only after the build completes should you launch the JAR using the single legacy activation method you chose:
 
 ~~~powershell
-# Cách A: đã thêm spring-cloud-starter-bootstrap vào pom.xml
+# Method A: spring-cloud-starter-bootstrap added to pom.xml
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 
-# Cách B: đã đặt SPRING_CLOUD_BOOTSTRAP_ENABLED=true trong terminal
+# Method B: SPRING_CLOUD_BOOTSTRAP_ENABLED=true set in the terminal
 java -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 
-# Hoặc Cách B: truyền JVM system property trực tiếp
+# Or Method B: pass the JVM system property directly
 java -Dspring.cloud.bootstrap.enabled=true -jar .\target\precedence-client-0.0.1-SNAPSHOT.jar
 ~~~
 
-Trên Bash/zsh, Cách B có thể chạy bằng `SPRING_CLOUD_BOOTSTRAP_ENABLED=true java -jar target/precedence-client-0.0.1-SNAPSHOT.jar` hoặc `java -Dspring.cloud.bootstrap.enabled=true -jar target/precedence-client-0.0.1-SNAPSHOT.jar`. Sau khi hoàn tất các lần chạy dùng environment variable, xóa biến trong PowerShell bằng `Remove-Item Env:SPRING_CLOUD_BOOTSTRAP_ENABLED`.
+On Bash/zsh, Method B can be run with `SPRING_CLOUD_BOOTSTRAP_ENABLED=true java -jar target/precedence-client-0.0.1-SNAPSHOT.jar` or `java -Dspring.cloud.bootstrap.enabled=true -jar target/precedence-client-0.0.1-SNAPSHOT.jar`. Once finished with environment-variable runs, clear the variable in PowerShell using `Remove-Item Env:SPRING_CLOUD_BOOTSTRAP_ENABLED`.
 
-Trong legacy bootstrap, remote property source được nạp trong bootstrap context và mặc định có ưu tiên cao, nên local environment variable hoặc command line có thể không ghi đè được remote property. Nếu muốn environment/system/command line được ghi đè remote, đặt các cờ sau trong **remote property source trên Git**, ví dụ file `precedence-client.yml`:
+In legacy bootstrap, remote property sources are loaded in the bootstrap context and have high precedence by default, so local environment variables or command-line arguments may fail to override remote properties. If you want environment/system/command line to override remote properties, place these flags in the **remote property source in Git**, for example `precedence-client.yml`:
 
 ~~~yaml
 spring:
@@ -614,70 +614,70 @@ spring:
       override-system-properties: false
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `allow-override: true` cấp quyền cho client override remote property source.
-- `override-system-properties: false` đặt remote property source sao cho system properties, environment variables và command-line arguments có thể thắng; local config files vẫn không được ghi đè remote.
-- Nếu đặt `override-none: true`, mọi local property source có thể ghi đè remote, bao gồm cả local configuration files.
+- `allow-override: true` grants the client permission to override remote property sources.
+- `override-system-properties: false` positions remote property sources so system properties, environment variables, and command-line arguments can win; local config files still cannot override remote properties.
+- If `override-none: true` is set, all local property sources can override remote properties, including local configuration files.
 
-Các cờ này phải nằm trong cấu hình từ xa. Đặt `spring.cloud.config.allow-override=true` trong `application.yml` hoặc `bootstrap.yml` cục bộ của client không cấp quyền override cho remote source. Sau khi thêm chúng vào `precedence-client.yml`, chạy client bằng một trong hai cách kích hoạt legacy ở trên, lần lượt thử `LAB_MESSAGE=from-env` và `--lab.message=from-cli`, rồi dùng `/actuator/env/lab.message` để xem property source thắng. Nếu chọn Cách B bằng environment variable, đặt lại `SPRING_CLOUD_BOOTSTRAP_ENABLED=true` trước mỗi lần chạy; khi kiểm tra environment override, đặt đồng thời `LAB_MESSAGE=from-env`. Nếu chọn system property, thêm `-Dspring.cloud.bootstrap.enabled=true` vào từng lệnh Java. Kết quả của biến thể này có thể khác phần chính vì remote property source có quy tắc override riêng.
+These flags must reside in the remote configuration. Putting `spring.cloud.config.allow-override=true` in the client's local `application.yml` or `bootstrap.yml` does not grant permission to override remote sources. After adding them to `precedence-client.yml`, run the client using one of the two legacy activation methods above, test `LAB_MESSAGE=from-env` and `--lab.message=from-cli` in turn, and inspect `/actuator/env/lab.message` to see which property source wins. If you chose Method B via environment variable, re-set `SPRING_CLOUD_BOOTSTRAP_ENABLED=true` before each run; when testing the environment override, set `LAB_MESSAGE=from-env` as well. If you chose the system property, include `-Dspring.cloud.bootstrap.enabled=true` in every Java command. Results from this variant may differ from the main lab because remote property sources follow distinct override rules.
 
-## 14. Bài tập mở rộng
+## 14. Extension Exercises
 
-Thực hiện các thử nghiệm sau và ghi lại giá trị hiệu lực cùng property source thắng:
+Perform the following experiments and record the effective value along with the winning property source:
 
-1. Đổi active profile từ `dev` sang `prod`; tạo `application-prod.yml` và `precedence-client-prod.yml` với các giá trị khác nhau.
-2. Giữ `LAB_MESSAGE=from-env`, nhưng truyền `--lab.message=from-cli`; xác nhận command line thắng.
-3. Đặt thêm `-Dlab.message=from-system-property`; so sánh system property với environment variable và command line.
-4. Truyền `--spring.cloud.config.label=<git-branch>` để đọc một branch cấu hình khác.
-5. Tạo branch `experiment` trong config repo, thay `lab.message` và khởi động client với label đó.
-6. Xóa `LAB_MESSAGE` và bỏ command line để kiểm tra Git trở lại làm nguồn thắng.
-7. Chạy client khi Config Server dừng; xác nhận import bắt buộc làm startup thất bại.
-8. Đổi import thành `optional:configserver:http://localhost:8888` và quan sát fallback. Chỉ dùng fallback không nhạy cảm, không dùng giá trị mặc định để che thiếu secret bắt buộc.
-9. Bổ sung một key mới `lab.release-note` trong Git và kiểm tra nó bind vào một field mới của `LabProperties`.
-10. Thử truyền property không tồn tại trong Git qua command line để thấy nguồn local có thể thêm key mới, không chỉ ghi đè key đã tồn tại.
+1. Switch the active profile from `dev` to `prod`; create `application-prod.yml` and `precedence-client-prod.yml` with different values.
+2. Keep `LAB_MESSAGE=from-env`, but pass `--lab.message=from-cli`; confirm the command line wins.
+3. Also set `-Dlab.message=from-system-property`; compare system properties with environment variables and command-line arguments.
+4. Pass `--spring.cloud.config.label=<git-branch>` to read another configuration branch.
+5. Create an `experiment` branch in the config repo, change `lab.message`, and start the client with that label.
+6. Clear `LAB_MESSAGE` and omit the command-line argument to verify Git becomes the winning source again.
+7. Run the client while Config Server is stopped; confirm that the mandatory import causes startup to fail.
+8. Change the import to `optional:configserver:http://localhost:8888` and observe the fallback. Only use non-sensitive fallbacks; never use default values to mask missing required secrets.
+9. Add a new key `lab.release-note` in Git and verify it binds to a new field in `LabProperties`.
+10. Pass a property via command line that does not exist in Git to see that local sources can add new keys, not merely override existing ones.
 
-## 15. Bảng chẩn đoán khi kết quả không như dự đoán
+## 15. Diagnostic Table for Unexpected Results
 
-| Hiện tượng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Client luôn nhận giá trị Git | Biến môi trường đặt sai tên hoặc command line không được truyền vào process | Kiểm tra `LAB_MESSAGE`, Program arguments và `/actuator/env/lab.message` |
-| Environment variable không ghi đè | Đang dùng legacy bootstrap với remote override chưa được cho phép, hoặc tên biến sai | Xác nhận Config Data import/legacy bootstrap và kiểm tra `allow-override` nếu dùng legacy |
-| Command line không ghi đè | Tham số đặt ở VM options thay vì Program arguments, hoặc SpringApplication tắt command-line properties | Chạy trực tiếp `java -jar ... --lab.message=...` |
-| Git trả giá trị mặc định thay vì profile | Active profile sai hoặc thiếu file profile-specific | Kiểm tra `spring.profiles.active` và endpoint `/application/profile/label` |
-| Config Server chưa thấy commit mới với URI `file:` | Commit vào nhầm thư mục/branch hoặc URI/application/profile/label không khớp | Kiểm tra commit trong `config-repo`, `spring.cloud.config.server.git.uri` và endpoint `/precedence-client/dev/main` |
-| Client không khởi động | Config Server không sẵn sàng hoặc import bắt buộc không truy cập được | Kiểm tra Config Server health và log Config Client |
-| Actuator không hiện nguồn | Endpoint `env` chưa expose hoặc không đủ quyền | Kiểm tra management exposure và authorization |
-| Kết quả khác khi chạy IDE | IDE có environment/program/VM arguments riêng | Xem cấu hình Run/Debug và xóa giá trị cũ |
-| Kết quả khác giữa hai terminal | Environment variable chỉ được đặt trong một shell hoặc một process | Kiểm tra environment tại đúng terminal chạy Java |
+| Client always receives the Git value | Environment variable misnamed or command-line argument not passed to the process | Check `LAB_MESSAGE`, Program arguments, and `/actuator/env/lab.message` |
+| Environment variable does not override | Running legacy bootstrap without remote override allowed, or wrong variable name | Confirm Config Data import vs. legacy bootstrap and check `allow-override` if using legacy |
+| Command line does not override | Argument placed in VM options instead of Program arguments, or SpringApplication disabled command-line properties | Run `java -jar ... --lab.message=...` directly |
+| Git returns default instead of profile value | Wrong active profile or missing profile-specific file | Check `spring.profiles.active` and the `/application/profile/label` endpoint |
+| Config Server does not see new commit with `file:` URI | Committed to the wrong directory/branch or URI/application/profile/label mismatch | Check commits in `config-repo`, `spring.cloud.config.server.git.uri`, and `/precedence-client/dev/main` |
+| Client fails to start | Config Server is unavailable or mandatory import is unreachable | Check Config Server health and Config Client logs |
+| Actuator does not show the source | `env` endpoint is not exposed or insufficient permissions | Check management exposure and authorization |
+| Different results when running in IDE | IDE has its own environment/program/VM arguments | Inspect Run/Debug configuration and clear stale entries |
+| Different results across two terminals | Environment variable was set in only one shell or one process | Check the environment in the exact terminal running Java |
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Git repository có `application.yml`, `application-dev.yml`, `precedence-client.yml` và `precedence-client-dev.yml`.
-- [ ] Git branch `main` có commit và working tree sạch.
-- [ ] Config Server đọc trực tiếp repository cục bộ qua URI `file:` và trả đúng application/profile/label.
-- [ ] Config Client dùng `spring.config.import=configserver:...`.
-- [ ] `LabProperties` bind được property từ Git.
-- [ ] Chạy chỉ Git cho kết quả `git-app-dev`.
-- [ ] Chạy environment variable cho kết quả `from-env`.
-- [ ] Chạy command line cùng environment variable cho kết quả `from-cli`.
-- [ ] Actuator/debugger xác nhận được property source thắng.
-- [ ] Đã thay đổi Git, commit và quan sát client nhận giá trị mới.
-- [ ] Đã phân biệt `--property=value` với `-Dproperty=value`.
-- [ ] Hiểu vì sao legacy bootstrap cần remote override flags nếu muốn local override.
-- [ ] Đã bật legacy bootstrap, cấu hình `bootstrap.yml` và chạy riêng biến thể không dùng `spring.config.import`.
-- [ ] Đã xóa environment variable sau khi thực hành.
+- [ ] Git repository contains `application.yml`, `application-dev.yml`, `precedence-client.yml`, and `precedence-client-dev.yml`.
+- [ ] Git branch `main` has commits and a clean working tree.
+- [ ] Config Server reads the local repository directly via `file:` URI and returns the expected application/profile/label.
+- [ ] Config Client uses `spring.config.import=configserver:...`.
+- [ ] `LabProperties` binds properties from Git.
+- [ ] Git-only run yields `git-app-dev`.
+- [ ] Environment variable run yields `from-env`.
+- [ ] Command-line + environment variable run yields `from-cli`.
+- [ ] Actuator/debugger confirms the winning property source.
+- [ ] Modified Git, committed, and observed the client receiving the new value.
+- [ ] Distinguished `--property=value` from `-Dproperty=value`.
+- [ ] Understood why legacy bootstrap requires remote override flags to allow local overrides.
+- [ ] Enabled legacy bootstrap, configured `bootstrap.yml`, and ran the variant separately without `spring.config.import`.
+- [ ] Cleared environment variables after completing the lab.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Khi dùng Spring Boot Config Data import, Git cung cấp giá trị nền đã được Config Server hợp nhất theo application và profile. Environment variable có thể thay thế giá trị đó tại runtime, còn command-line argument có ưu tiên cao hơn và thường phù hợp cho override tạm thời khi debug hoặc chạy tác vụ đặc biệt. Khi kết quả khác dự đoán, hãy kiểm tra property source đang thắng thay vì chỉ đọc file YAML trong Git.
+When using Spring Boot Config Data import, Git supplies baseline values merged by Config Server according to application and profile. Environment variables can replace those values at runtime, while command-line arguments take even higher precedence and are typically suited for temporary overrides during debugging or special tasks. Whenever results deviate from predictions, inspect the winning property source instead of reading only the YAML files in Git.
 
-Legacy bootstrap có quy tắc remote override riêng: mặc định remote source có ưu tiên cao và chỉ cho phép local override khi remote repository cấp quyền bằng `spring.cloud.config.allow-override`. Việc ghi rõ đang dùng cơ chế nào là điều kiện cần để quản lý cấu hình nhất quán giữa nhiều ứng dụng và môi trường.
+Legacy bootstrap has its own remote override rules: by default, remote sources have high precedence and allow local overrides only when the remote repository grants permission via `spring.cloud.config.allow-override`. Documenting clearly which mechanism is in use is essential for managing configuration consistently across multiple applications and environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
-- [Spring Cloud Config — Config Client và Config Data import](https://docs.spring.io/spring-cloud-config/reference/client.html)
-- [Spring Cloud Commons — Overriding remote properties trong bootstrap context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
-- [Spring Cloud 2022.0.3 — Application Context Hierarchies và PropertySourceLocator](https://docs.spring.io/spring-cloud/docs/2022.0.3/reference/htmlsingle/)
-- [Spring Cloud Config — Environment Repository và profile precedence](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)
+- [Spring Cloud Config — Config Client and Config Data import](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Commons — Overriding remote properties in bootstrap context](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html)
+- [Spring Cloud 2022.0.3 — Application Context Hierarchies and PropertySourceLocator](https://docs.spring.io/spring-cloud/docs/2022.0.3/reference/htmlsingle/)
+- [Spring Cloud Config — Environment Repository and profile precedence](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository.html)

@@ -1,59 +1,59 @@
-# Chọn đồng bộ hay async
+# Choosing Synchronous vs. Asynchronous
 
-Khi một module Spring Modulith phát application event, các listener có thể xử lý ngay trong luồng gọi hoặc xử lý bất đồng bộ sau đó. Chọn cách nào ảnh hưởng trực tiếp đến thời gian phản hồi, transaction boundary, mức độ nhất quán, khả năng phục hồi và cách vận hành production.
+When a Spring Modulith module publishes an application event, listeners can process it immediately on the calling thread or asynchronously later. Which approach you choose directly affects response latency, transaction boundaries, consistency guarantees, recoverability, and production operations.
 
-Không có một chế độ đúng cho mọi event. Nếu người gọi cần kết quả của module khác ngay để quyết định tiếp, một lời gọi service có kiểu trả về thường phù hợp hơn event. Nếu module chỉ thông báo một sự kiện nghiệp vụ đã xảy ra và các module khác có thể hoàn tất công việc sau, event bất đồng bộ thường giúp giảm phụ thuộc thời gian và cô lập lỗi tốt hơn. Với một số trường hợp cần phản ứng ngay trong transaction, listener đồng bộ có thể là lựa chọn hợp lý.
+There is no single right mode for every event. If the caller needs another module's result immediately to decide what to do next, a service call with a return value is usually better suited than an event. If a module is only announcing that a business occurrence happened and other modules can finish their work later, asynchronous events generally reduce temporal coupling and isolate failures better. In certain cases where an immediate reaction within the transaction is needed, a synchronous listener can be a reasonable choice.
 
-Bài này đưa ra cách ra quyết định theo từng listener, giải thích semantics của synchronous listener, transactional event listener và @ApplicationModuleListener, rồi hướng dẫn đánh giá latency, consistency, failure, ordering, capacity và testing.
+This article presents a per-listener decision approach, explains the semantics of synchronous listeners, transactional event listeners, and `@ApplicationModuleListener`, and walks through evaluating latency, consistency, failures, ordering, capacity, and testing.
 
-## 1. Phân biệt đồng bộ và bất đồng bộ
+## 1. Distinguish synchronous and asynchronous
 
-**Đồng bộ (synchronous)** nghĩa là listener được gọi trong cùng luồng thực thi với nơi publish event. publishEvent() chỉ trả về sau khi các listener đồng bộ đã chạy xong hoặc một listener ném exception làm luồng gọi thất bại.
+**Synchronous** means the listener is invoked on the same execution thread as the code publishing the event. `publishEvent()` returns only after synchronous listeners finish running, or after a listener throws an exception that fails the calling flow.
 
-**Bất đồng bộ (asynchronous)** nghĩa là listener được thực thi ở một thread/executor khác hoặc được chuyển qua broker. Luồng publish không phải chờ listener hoàn tất. Kết quả xử lý đến sau và cần được quan sát, retry hoặc xử lý lỗi theo cơ chế riêng.
+**Asynchronous** means the listener executes on a different thread/executor or is delivered through a broker. The publishing thread does not wait for the listener to finish. Processing outcomes arrive later and must be observed, retried, or error-handled through separate mechanisms.
 
-Với Spring Modulith, cần phân biệt ba cách thường gặp:
+With Spring Modulith, distinguish three common approaches:
 
-| Cách đăng ký | Thời điểm chạy | Thread | Quan hệ với transaction |
+| Registration style | Execution timing | Thread | Relationship with transaction |
 |---|---|---|---|
-| @EventListener | Ngay khi event được publish | Mặc định cùng thread | Có thể tham gia transaction hiện tại nếu listener gọi trong transaction đó |
-| @TransactionalEventListener | Theo transaction phase; mặc định AFTER_COMMIT | Mặc định cùng thread ở phase tương ứng | Gắn với transaction phát event |
-| @ApplicationModuleListener | Sau commit | Bất đồng bộ | Chạy trong transaction mới theo cấu hình annotation |
+| `@EventListener` | Immediately when the event is published | Same thread by default | Can participate in the current transaction if invoked within it |
+| `@TransactionalEventListener` | By transaction phase; default `AFTER_COMMIT` | Same thread by default at the corresponding phase | Bound to the transaction that published the event |
+| `@ApplicationModuleListener` | After commit | Asynchronous | Runs in a new transaction per annotation configuration |
 
-@ApplicationModuleListener là annotation tiện ích của Spring Modulith dành cho listener giữa các module. Nó kết hợp xử lý bất đồng bộ, transactional event listener và transaction riêng cho listener. Hãy đối chiếu API của phiên bản Spring Modulith mà dự án sử dụng khi cấu hình hoặc nâng cấp.
+`@ApplicationModuleListener` is Spring Modulith's convenience annotation for cross-module listeners. It combines asynchronous execution, a transactional event listener, and a dedicated transaction for the listener. Check the API of the exact Spring Modulith version your project uses when configuring or upgrading.
 
-Một điểm quan trọng: AFTER_COMMIT không đồng nghĩa với asynchronous. @TransactionalEventListener mặc định chạy sau commit nhưng vẫn có thể chạy đồng bộ trên thread hoàn tất transaction. Ngược lại, @Async không tự động có nghĩa event chỉ được xử lý sau khi transaction nguồn commit.
+One critical point: `AFTER_COMMIT` does not mean asynchronous. `@TransactionalEventListener` runs after commit by default, yet can still run synchronously on the thread completing the transaction. Conversely, `@Async` does not automatically mean the event is processed only after the source transaction commits.
 
-## 2. Quyết định theo nhu cầu của người gọi
+## 2. Decide based on what the caller needs
 
-Câu hỏi đầu tiên không phải là hệ thống có thể chạy async hay không, mà là người gọi cần biết điều gì trước khi trả kết quả.
+The first question is not whether the system can run async, but what the caller needs to know before returning a result.
 
-| Nhu cầu | Hướng phù hợp |
+| Need | Appropriate direction |
 |---|---|
-| Cần kết quả ngay để quyết định hoặc trả response | Gọi application service trực tiếp và nhận kết quả |
-| Cần thay đổi dữ liệu cùng transaction hiện tại | Gọi service trong transaction hoặc dùng xử lý đồng bộ phù hợp |
-| Chỉ cần thông báo sự kiện đã xảy ra | Publish event; chọn sync/async theo yêu cầu listener |
-| Công việc có thể hoàn tất sau response | Listener async |
-| Công việc chậm, có thể retry độc lập | Listener async với registry/persistence phù hợp |
-| Lỗi listener không được làm request ban đầu thất bại | Async, kèm cơ chế theo dõi và phục hồi |
-| Cần xác nhận nhiều hệ thống đã xử lý xong | Workflow có trạng thái, saga/process manager hoặc API truy vấn trạng thái |
+| Immediate result needed to decide or return a response | Call an application service directly and get the result |
+| Data changes needed in the same current transaction | Call a service in the transaction or use suitable synchronous handling |
+| Only need to announce that an event happened | Publish an event; choose sync/async per listener requirements |
+| Work can finish after the response | Async listener |
+| Slow work that can be retried independently | Async listener with appropriate registry/persistence |
+| Listener errors must not fail the initial request | Async, with monitoring and recovery mechanisms |
+| Need confirmation that multiple systems finished processing | Stateful workflow, saga/process manager, or status query API |
 
-Ví dụ, khi đặt hàng, API cần biết đơn hàng đã được tạo hợp lệ hay chưa. Việc ghi đơn hàng và xác nhận các quy tắc bắt buộc phải hoàn tất trước khi trả response. Nhưng gửi email, cập nhật analytics hoặc đồng bộ một read model có thể hoàn tất sau.
+For example, when placing an order, the API needs to know whether the order was validly created. Persisting the order and validating mandatory rules must complete before returning the response. However, sending an email, updating analytics, or syncing a read model can finish afterward.
 
-Nếu caller cần một giá trị trả về từ module Inventory để quyết định có chấp nhận đơn hàng hay không, một event fire-and-forget không đáp ứng được nhu cầu đó. Hãy gọi API/service phù hợp hoặc thiết kế quy trình bất đồng bộ có trạng thái chờ và kết quả riêng.
+If the caller needs a return value from the Inventory module to decide whether to accept the order, a fire-and-forget event cannot meet that need. Call the appropriate API/service or design an asynchronous process with a pending state and explicit outcome.
 
-## 3. Dùng đồng bộ khi kết quả phải có ngay
+## 3. Use synchronous when the result is needed immediately
 
-Synchronous listener phù hợp khi xử lý ngắn, có chi phí dự đoán được và kết quả cần nằm trong cùng luồng quyết định.
+Synchronous listeners fit when processing is short, has predictable cost, and the outcome belongs in the same decision flow.
 
-Các trường hợp có thể cân nhắc:
+Cases to consider:
 
-- Cập nhật một phần dữ liệu cần thiết trước khi transaction commit.
-- Thực hiện một phản ứng nội bộ rất nhẹ và không phụ thuộc mạng.
-- Kiểm tra hoặc tính toán cục bộ cần hoàn tất trước khi publisher tiếp tục.
-- Giữ một invariant trong cùng transaction boundary, nếu thiết kế event và transaction thực sự bảo đảm điều đó.
+- Updating a slice of data required before the transaction commits.
+- Performing a very lightweight internal reaction with no network dependency.
+- Local validation or calculation that must finish before the publisher proceeds.
+- Enforcing an invariant within the same transaction boundary, if the event and transaction design genuinely guarantee it.
 
-Ví dụ listener đồng bộ:
+Example of a synchronous listener:
 
 ~~~java
 @Component
@@ -74,44 +74,44 @@ class UpdateOrderSummaryOnOrderPlaced {
 }
 ~~~
 
-Nếu event được publish bên trong transaction và repository tham gia cùng transaction manager, thao tác này có thể commit hoặc rollback cùng transaction nguồn. Điều đó phải được xác minh qua cấu hình transaction thực tế; chỉ dùng annotation listener không tự bảo đảm mọi datasource hoặc transaction manager đều nguyên tử.
+If the event is published inside a transaction and the repository participates in the same transaction manager, this operation can commit or roll back with the source transaction. That must be verified against the actual transaction configuration; using a listener annotation alone does not guarantee atomicity across arbitrary datasources or transaction managers.
 
-Đồng bộ cũng phù hợp khi lỗi listener cần làm thao tác nguồn thất bại. Ví dụ, nếu một bước kiểm tra nội bộ là điều kiện bắt buộc để chấp nhận nghiệp vụ, việc ném exception có thể khiến transaction nguồn rollback.
+Synchronous execution also fits when a listener error must fail the source operation. For example, if an internal validation step is mandatory for accepting the business action, throwing an exception can cause the source transaction to roll back.
 
-Tuy nhiên, nếu đây thực chất là yêu cầu lấy kết quả từ module khác, gọi service trực tiếp thường diễn đạt ý định rõ hơn publish event rồi chờ listener cập nhật một biến dùng chung.
+However, if this is actually a request for a result from another module, calling a service directly usually expresses intent more clearly than publishing an event and waiting for a listener to mutate a shared variable.
 
-## 4. Chi phí của synchronous listener
+## 4. The cost of synchronous listeners
 
-Mỗi listener đồng bộ kéo dài thời gian của luồng publish. Nếu một event có bốn listener lần lượt mất 30 ms, 50 ms, 100 ms và 200 ms, thời gian chờ có thể tăng ít nhất khoảng 380 ms, chưa tính overhead và truy cập database.
+Every synchronous listener lengthens the publishing call path. If an event has four listeners taking 30 ms, 50 ms, 100 ms, and 200 ms respectively, waiting time can increase by at least around 380 ms, before counting overhead and database access.
 
-Các rủi ro:
+Risks include:
 
-- Response API chậm theo tổng thời gian listener.
-- Transaction giữ connection và lock lâu hơn.
-- Một listener chậm làm các listener sau phải chờ.
-- Exception listener có thể lan ngược về publisher.
-- Dependency bên ngoài không sẵn sàng có thể làm request thất bại.
-- Tải tăng ở một module ảnh hưởng trực tiếp module phát event.
+- API responses slow down by the sum of listener durations.
+- Transactions hold connections and locks longer.
+- One slow listener forces subsequent listeners to wait.
+- Listener exceptions can propagate back to the publisher.
+- Unavailable external dependencies can fail the request.
+- Rising load in one module directly impacts the module publishing the event.
 
-Không gọi HTTP, gửi email hoặc chờ broker confirm bên trong transaction đồng bộ dài nếu nghiệp vụ không yêu cầu điều đó. Một transaction giữ lock trong khi chờ network có thể làm tăng contention và tạo chuỗi timeout.
+Do not make HTTP calls, send emails, or wait for broker confirmations inside a long synchronous transaction unless the business explicitly requires it. A transaction holding locks while waiting on the network can increase contention and trigger cascading timeouts.
 
-Nếu có nhiều listener đồng bộ, xác định rõ listener nào là phần bắt buộc của use case và listener nào chỉ là side effect có thể xử lý sau. Không biến mọi subscriber thành một phần của critical path chỉ vì mặc định event multicaster chạy đồng bộ.
+If there are multiple synchronous listeners, clearly identify which listeners are mandatory parts of the use case and which are side effects that can run later. Do not turn every subscriber into part of the critical path simply because Spring's default event multicaster runs synchronously.
 
-## 5. Chọn asynchronous khi công việc có thể hoàn tất sau
+## 5. Choose asynchronous when work can complete later
 
-Async phù hợp khi publisher chỉ cần công bố sự kiện và không cần đợi từng listener hoàn tất.
+Async fits when the publisher only needs to announce the occurrence and does not need to wait for each listener to finish.
 
-Các trường hợp thường gặp:
+Common cases:
 
-- Gửi email, push notification hoặc webhook.
-- Cập nhật projection/read model.
-- Ghi analytics hoặc audit phụ trợ.
-- Đồng bộ dữ liệu sang hệ thống khác.
-- Tạo tài liệu hoặc xử lý file.
-- Chạy các bước downstream có thời gian xử lý biến động.
-- Thực hiện công việc có thể retry độc lập.
+- Sending emails, push notifications, or webhooks.
+- Updating projections/read models.
+- Recording auxiliary analytics or audit entries.
+- Syncing data to another system.
+- Generating documents or processing files.
+- Running downstream steps with variable processing times.
+- Executing work that can be retried independently.
 
-Ví dụ listener theo kiểu Spring Modulith:
+Example listener in Spring Modulith style:
 
 ~~~java
 @Component
@@ -130,23 +130,23 @@ class SendOrderConfirmation {
 }
 ~~~
 
-Publisher không phải chờ email được gửi. Listener được kích hoạt sau khi transaction nguồn commit và chạy trong transaction riêng theo semantics của @ApplicationModuleListener.
+The publisher does not wait for the email to be sent. The listener triggers after the source transaction commits and runs in its own transaction according to `@ApplicationModuleListener` semantics.
 
-Async giúp tách thời gian xử lý giữa các module, nhưng không làm công việc biến mất. Hệ thống vẫn cần capacity, backpressure, retry, idempotency, timeout, quan sát và chính sách xử lý message lỗi.
+Async decouples processing time across modules, but it does not make the work disappear. The system still needs capacity, backpressure, retries, idempotency, timeouts, observability, and policies for failed messages.
 
-## 6. Transaction phase và tính nhất quán
+## 6. Transaction phases and consistency
 
-Chọn sync/async phải đi cùng câu hỏi event được phát ở thời điểm nào.
+Choosing sync/async must go hand in hand with asking when the event is emitted.
 
-### 6.1. @EventListener
+### 6.1. `@EventListener`
 
-@EventListener được gọi ngay khi publishEvent() chạy. Nếu publisher đang ở trong transaction, listener đồng bộ có thể tham gia luồng transaction hiện tại khi các thao tác dùng cùng transaction resource và propagation phù hợp.
+`@EventListener` is invoked immediately when `publishEvent()` runs. If the publisher is inside a transaction, a synchronous listener can participate in the current transaction flow when operations share the same transaction resource and compatible propagation.
 
-Nếu listener ném exception, exception có thể truyền về publisher và làm transaction nguồn rollback. Đây là hành vi cần thiết trong một số trường hợp, nhưng có thể không mong muốn với side effect phụ trợ.
+If the listener throws an exception, the exception can propagate to the publisher and roll back the source transaction. This behavior is necessary in some cases, but can be undesirable for auxiliary side effects.
 
-### 6.2. @TransactionalEventListener
+### 6.2. `@TransactionalEventListener`
 
-@TransactionalEventListener gắn việc xử lý với transaction phase. Mặc định là AFTER_COMMIT; có thể chọn các phase như BEFORE_COMMIT, AFTER_ROLLBACK hoặc AFTER_COMPLETION khi phù hợp.
+`@TransactionalEventListener` binds execution to a transaction phase. The default is `AFTER_COMMIT`; you can choose phases such as `BEFORE_COMMIT`, `AFTER_ROLLBACK`, or `AFTER_COMPLETION` as appropriate.
 
 ~~~java
 @Component
@@ -154,18 +154,18 @@ class AuditOrderPlacement {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     void on(OrderPlaced event) {
-        // Ghi nhận hành động sau khi transaction nguồn commit
+        // Record the action after the source transaction commits
     }
 }
 ~~~
 
-Listener AFTER_COMMIT mặc định vẫn chạy đồng bộ nếu không kết hợp cơ chế async. Vì transaction đã commit, exception tại listener không thể rollback dữ liệu nguồn. Nếu listener cần ghi dữ liệu mới, hãy thiết kế transaction riêng phù hợp; không giả định thao tác ghi sau commit sẽ được commit cùng transaction cũ.
+An `AFTER_COMMIT` listener still runs synchronously by default unless combined with an async mechanism. Because the transaction has already committed, an exception in the listener cannot roll back the source data. If the listener needs to write new data, configure an appropriate separate transaction; do not assume post-commit writes will commit with the old transaction.
 
-Nếu event được publish ngoài transaction, transactional listener thường không chạy trừ khi bật fallbackExecution. Chỉ bật fallback khi xử lý event không có transaction là hành vi được nghiệp vụ cho phép.
+If an event is published outside a transaction, a transactional listener normally does not run unless `fallbackExecution` is enabled. Only enable fallback when handling events without a transaction is permitted by the business.
 
-### 6.3. @ApplicationModuleListener
+### 6.3. `@ApplicationModuleListener`
 
-@ApplicationModuleListener được thiết kế cho giao tiếp event giữa các module theo hướng async và transaction riêng. Event được xử lý sau commit; listener có transaction độc lập để thực hiện công việc của module nhận.
+`@ApplicationModuleListener` is designed for cross-module event communication using async execution and a separate transaction. Events are handled after commit; the listener gets an independent transaction to perform the receiving module's work.
 
 ~~~java
 @Component
@@ -184,251 +184,251 @@ class UpdateInventoryOnOrderPlaced {
 }
 ~~~
 
-Nếu listener thất bại, transaction riêng của listener có thể rollback. Với Event Publication Registry được cấu hình bền vững, publication chưa hoàn tất có thể được quan sát và resubmit theo API của phiên bản Spring Modulith đang dùng.
+If the listener fails, the listener's separate transaction can roll back. With a durably configured Event Publication Registry, incomplete publications can be observed and resubmitted using the API of the Spring Modulith version in use.
 
-Không hiểu registry là bảo đảm exactly-once. Listener có thể thực hiện side effect rồi thất bại trước khi publication được đánh dấu hoàn tất; khi resubmit, side effect có thể được gọi lại. Thiết kế listener idempotent.
+Do not treat the registry as an exactly-once guarantee. A listener might perform a side effect and then fail before the publication is marked complete; on resubmission, the side effect can be invoked again. Design listeners to be idempotent.
 
-## 7. Độ nhất quán và trải nghiệm người dùng
+## 7. Consistency and user experience
 
-Async thường tạo eventual consistency: dữ liệu của module phát đã commit, trong khi projection hoặc module nhận chưa cập nhật ngay.
+Async typically introduces eventual consistency: the emitting module's data has committed, while projections or receiving modules have not yet updated immediately.
 
-Điều này cần được phản ánh trong hợp đồng API và giao diện người dùng.
+This must be reflected in API contracts and the user interface.
 
-Ví dụ:
+Example:
 
-- API trả 201 Created khi đơn hàng đã được tạo.
-- Response có orderId và trạng thái PROCESSING hoặc PENDING_FULFILLMENT.
-- Inventory và Shipping xử lý sau.
-- Client truy vấn trạng thái đơn hàng hoặc nhận notification khi hoàn tất.
+- The API returns `201 Created` when the order is created.
+- The response includes `orderId` and status `PROCESSING` or `PENDING_FULFILLMENT`.
+- Inventory and Shipping process afterward.
+- The client polls order status or receives a notification when complete.
 
-Không trả trạng thái COMPLETED chỉ vì event đã được publish. Publish event là bắt đầu giao việc; trạng thái hoàn tất chỉ được ghi khi bước nghiệp vụ cuối cùng xác nhận thành công.
+Do not return status `COMPLETED` just because an event was published. Publishing an event starts delegation; the completed status should only be recorded once the final business step confirms success.
 
-Nếu người dùng cần kết quả ngay, cân nhắc synchronous service call cho phần quyết định và async event cho side effect phụ trợ. Một use case có thể kết hợp cả hai cách thay vì chọn một chế độ duy nhất cho toàn bộ event.
+If the user needs an immediate outcome, consider a synchronous service call for the decision part and async events for auxiliary side effects. A single use case can combine both approaches rather than picking a single mode for every event.
 
-## 8. Độ tin cậy và khả năng phục hồi
+## 8. Reliability and recoverability
 
-Async tạo ra một khoảng thời gian giữa commit nguồn và xử lý listener. Khoảng thời gian này cần được quản lý.
+Async creates a time window between source commit and listener execution. That window must be managed.
 
-Với Spring Modulith, Event Publication Registry theo dõi publication tới các transactional listener. Khi dùng persistence implementation phù hợp, ứng dụng có thể tìm publication chưa hoàn tất và resubmit sau khi sửa nguyên nhân lỗi.
+With Spring Modulith, the Event Publication Registry tracks publications to transactional listeners. With an appropriate persistence implementation, the application can locate incomplete publications and resubmit them after fixing the root cause.
 
-Cần xác định:
+Determine:
 
-- Registry đang dùng persistence nào và schema đã được triển khai chưa?
-- Publication nào được theo dõi và retention ra sao?
-- Cách phát hiện listener lỗi hoặc publication bị kẹt?
-- Ai được phép resubmit và bằng công cụ/runbook nào?
-- Listener có idempotent khi nhận event lại không?
-- Exception nào được retry và exception nào cần quarantine?
+- Which persistence backend is the registry using, and has the schema been deployed?
+- Which publications are tracked, and what is the retention policy?
+- How are listener failures or stuck publications detected?
+- Who is authorized to resubmit, and using which tool/runbook?
+- Is the listener idempotent when receiving the event again?
+- Which exceptions should be retried, and which require quarantine?
 
-Nếu event cần được chuyển ra broker, registry nội bộ không tự thay thế transactional outbox, publisher confirm hoặc broker acknowledgement. Chọn cơ chế đảm bảo delivery phù hợp với ranh giới vận chuyển.
+If events must go to a broker, an internal registry does not automatically replace a transactional outbox, publisher confirms, or broker acknowledgements. Choose a delivery guarantee mechanism matched to the transport boundary.
 
-Với side effect quan trọng, không dùng async fire-and-forget không có persistence hoặc giám sát. Nếu process dừng sau commit nhưng trước khi listener xử lý, cần một cơ chế bền vững để công việc không bị mất.
+For critical side effects, do not use async fire-and-forget without persistence or monitoring. If the process stops after commit but before the listener executes, a durable mechanism is needed so work is not lost.
 
-## 9. Ordering và concurrency
+## 9. Ordering and concurrency
 
-Synchronous listener trong cùng luồng thường có thứ tự gọi xác định theo cấu hình listener và order, nhưng không nên dựa vào thứ tự ngẫu nhiên nếu nghiệp vụ cần một trình tự cụ thể. Có thể dùng @Order khi thứ tự listener thực sự là hợp đồng và được kiểm thử.
+Synchronous listeners on the same thread usually follow a deterministic invocation order based on listener configuration and `@Order`, though you should not rely on incidental order if the business requires a strict sequence. Use `@Order` when listener order is genuinely part of the contract and tested.
 
-Async listener có thể chạy đồng thời hoặc hoàn tất theo thứ tự khác thứ tự publish. Nhiều event của cùng aggregate có thể được xử lý song song nếu executor cho phép.
+Async listeners can run concurrently or complete in an order different from publication order. Multiple events for the same aggregate can be processed in parallel if the executor allows it.
 
-Nếu thứ tự là bắt buộc:
+If ordering is mandatory:
 
-- Đưa aggregateId và aggregateVersion/sequence vào event.
-- Phân vùng theo aggregate key khi dùng broker hỗ trợ ordering theo partition.
-- Dùng optimistic locking hoặc cơ chế serialize cập nhật projection.
-- Phát hiện sequence gap và có quy trình chờ/reconcile.
-- Không giả định một executor thread duy nhất là giải pháp ordering bền vững khi scale nhiều instance.
+- Include `aggregateId` and `aggregateVersion`/sequence in the event.
+- Partition by aggregate key when using a broker that supports per-partition ordering.
+- Use optimistic locking or a mechanism to serialize projection updates.
+- Detect sequence gaps and have a wait/reconcile procedure.
+- Do not assume a single executor thread is a durable ordering solution when scaling across multiple instances.
 
-Có thể xử lý song song giữa các aggregate độc lập nhưng tuần tự trong cùng aggregate. Chọn mức concurrency theo invariant nghiệp vụ, không chỉ theo throughput tối đa.
+You can process concurrently across independent aggregates while serializing within the same aggregate. Choose concurrency levels according to business invariants, not solely for maximum throughput.
 
-## 10. Latency, throughput và backpressure
+## 10. Latency, throughput, and backpressure
 
-Async không tự động nhanh hơn. Nó chuyển thời gian xử lý ra khỏi request thread, nhưng tổng công việc và tải database vẫn tồn tại.
+Async is not automatically faster. It moves processing time off the request thread, while total work and database load remain.
 
-Khi đánh giá capacity, đo:
+When evaluating capacity, measure:
 
 - Event arrival rate.
 - Listener completion rate.
 - Processing latency P50/P95/P99.
-- Số publication chưa hoàn tất và oldest age.
-- Executor active threads, queue depth và task rejection.
-- Database connection pool, CPU, I/O và lock wait.
-- Retry, redelivery và DLQ rate.
+- Incomplete publication count and oldest age.
+- Executor active threads, queue depth, and task rejections.
+- Database connection pool, CPU, I/O, and lock waits.
+- Retry, redelivery, and DLQ rates.
 
-Nếu arrival rate liên tục cao hơn completion rate, backlog sẽ tăng. Tăng thread có thể làm database hoặc external API quá tải. Dùng bounded queue, giới hạn concurrency, rate limit và backpressure phù hợp.
+If the arrival rate consistently exceeds the completion rate, backlog grows. Adding threads can overload the database or external APIs. Use bounded queues, concurrency limits, rate limits, and appropriate backpressure.
 
-Với synchronous path, giới hạn độ dài critical path và tránh thực hiện công việc không bắt buộc trước response. Với async path, xác định SLA hoàn tất và cảnh báo khi tuổi publication vượt ngưỡng.
+For synchronous paths, limit critical path length and avoid non-essential work before returning the response. For async paths, define completion SLAs and alert when publication age exceeds thresholds.
 
-## 11. Failure semantics và xử lý exception
+## 11. Failure semantics and exception handling
 
-Đồng bộ và async có hành vi lỗi khác nhau.
+Synchronous and async modes have different failure behaviors.
 
-| Tình huống | Đồng bộ | Bất đồng bộ |
+| Scenario | Synchronous | Asynchronous |
 |---|---|---|
-| Listener ném exception trước commit | Có thể lan về publisher và làm rollback transaction | Không lan về request đã trả; listener transaction có thể rollback |
-| Dependency ngoài timeout | Có thể kéo dài request/transaction | Tăng retry/backlog; cần timeout và retry policy |
-| Process dừng | Công việc chưa commit có thể rollback cùng transaction | Cần registry/outbox/broker bền vững để phục hồi |
-| Retry | Thường do caller/use case điều khiển | Có thể do registry, listener retry hoặc broker policy |
-| Quan sát | Log trong request path | Cần metric backlog, publication age và listener outcome |
+| Listener throws exception before commit | Can propagate to publisher and roll back the transaction | Does not propagate to the already-returned request; listener transaction can roll back |
+| External dependency timeout | Can prolong the request/transaction | Increases retries/backlog; requires timeout and retry policies |
+| Process terminates | Uncommitted work can roll back with the transaction | Requires durable registry/outbox/broker to recover |
+| Retries | Usually controlled by caller/use case | Driven by registry, listener retry, or broker policy |
+| Observability | Logs on the request path | Requires backlog, publication age, and listener outcome metrics |
 
-Không bắt exception rồi bỏ qua trong listener đồng bộ nếu điều đó khiến publisher tưởng mọi việc đã thành công. Với async, cũng không catch rồi return bình thường khi side effect chưa hoàn tất; framework có thể xem listener đã xử lý thành công và đánh dấu publication hoàn tất.
+Do not catch and swallow exceptions in a synchronous listener if doing so misleads the publisher into thinking everything succeeded. Likewise, in async mode, do not catch and return normally when side effects did not complete; the framework may consider the listener successful and mark the publication complete.
 
-Phân loại lỗi tạm thời và lỗi cố định. Timeout database có thể retry; payload schema không hỗ trợ thường cần quarantine hoặc cập nhật consumer, không retry vô hạn.
+Classify transient errors vs. permanent errors. Database timeouts can be retried; unsupported payload schemas generally require quarantine or consumer updates rather than infinite retries.
 
-## 12. Không dùng event để thay lời gọi cần kết quả
+## 12. Do not use events to replace calls needing a result
 
-Event mô tả một sự kiện đã xảy ra; command yêu cầu một hành động; query yêu cầu dữ liệu. Ba loại giao tiếp này không nên bị trộn lẫn.
+Events describe an occurrence that happened; commands request an action; queries request data. These three communication types should not be mixed up.
 
-Ví dụ không phù hợp:
+Unsuitable examples:
 
-- Publish CheckCreditLimit rồi chờ listener cập nhật một biến dùng chung.
-- Publish FindCustomerAddress rồi đợi event phản hồi trong cùng request.
-- Dùng async event cho bước bắt buộc phải biết kết quả trước khi commit đơn hàng.
+- Publishing CheckCreditLimit and waiting for a listener to update a shared variable.
+- Publishing FindCustomerAddress and waiting for a reply event in the same request.
+- Using an async event for a step whose outcome must be known before committing the order.
 
-Nếu caller cần kết quả ngay, gọi application service/query API và nhận kết quả rõ ràng. Nếu quy trình cần nhiều bước và có thể kéo dài, dùng saga/process manager với trạng thái bền vững và kết quả truy vấn được.
+If the caller needs an immediate result, call an application service/query API and receive a clear return value. If a process has multiple steps and may be long-running, use a saga/process manager with durable state and queryable status.
 
-Event phù hợp hơn khi module thông báo OrderPlaced, PaymentCaptured hoặc InventoryReserved để các module khác phản ứng độc lập.
+Events fit better when a module announces OrderPlaced, PaymentCaptured, or InventoryReserved so other modules can react independently.
 
-## 13. Có thể kết hợp sync và async trong cùng một event flow
+## 13. Combining sync and async in the same event flow
 
-Một event có thể có nhiều listener với yêu cầu khác nhau. Ví dụ sau khi Order được tạo:
+A single event can have multiple listeners with different requirements. For example, after an Order is created:
 
-- Một listener đồng bộ, nhẹ, cập nhật dữ liệu cần thiết trong cùng transaction nếu invariant yêu cầu.
-- Một listener transactional AFTER_COMMIT ghi audit phụ trợ.
-- Một @ApplicationModuleListener bất đồng bộ yêu cầu Inventory xử lý.
-- Một adapter outbox gửi integration event sang broker.
+- A lightweight synchronous listener updates required data in the same transaction if an invariant demands it.
+- An `AFTER_COMMIT` transactional listener records auxiliary audit data.
+- An asynchronous `@ApplicationModuleListener` asks Inventory to process.
+- An outbox adapter sends an integration event to a broker.
 
-Mỗi listener cần có lý do rõ ràng cho chế độ thực thi. Tránh để tất cả listener dùng chung một chế độ chỉ vì tiện cấu hình.
+Each listener needs a clear justification for its execution mode. Avoid putting all listeners on the same mode purely for configuration convenience.
 
 ~~~text
 Order service
     |
-    | publish OrderPlaced trong transaction
+    | publish OrderPlaced within transaction
     |
     +--> synchronous listener
-    |      cập nhật dữ liệu bắt buộc
+    |      updates mandatory data
     |
     +--> AFTER_COMMIT listener
-    |      ghi nhận sau commit
+    |      records post-commit entry
     |
     +--> @ApplicationModuleListener
-    |      async, transaction riêng
+    |      async, separate transaction
     |
     +--> outbox adapter
-           gửi integration message theo cơ chế bền vững
+           sends integration message durably
 ~~~
 
-Sơ đồ minh họa các lựa chọn kiến trúc, không có nghĩa mọi ứng dụng cần cả bốn nhánh. Chỉ giữ các nhánh đáp ứng yêu cầu nghiệp vụ và reliability đã xác định.
+The diagram illustrates architectural choices, not that every application needs all four branches. Keep only the branches that meet defined business and reliability requirements.
 
-## 14. Ví dụ quyết định cho use case đặt hàng
+## 14. Decision example for an order placement use case
 
-Giả sử use case đặt hàng cần kiểm tra dữ liệu đầu vào, tạo Order và sau đó thực hiện fulfillment.
+Suppose an order placement use case needs to validate inputs, create an Order, and then execute fulfillment.
 
-| Công việc | Chọn | Lý do |
+| Task | Choice | Reason |
 |---|---|---|
-| Validate command và quy tắc tạo Order | Đồng bộ trong use case | Phải quyết định trước khi trả response |
-| Lưu Order | Đồng bộ trong transaction | Là kết quả chính của request |
-| Tính dữ liệu bắt buộc để chấp nhận đơn | Đồng bộ hoặc gọi service trực tiếp | Cần kết quả ngay |
-| Gửi email xác nhận | Async | Có thể gửi sau và retry độc lập |
-| Cập nhật read model | Async nếu chấp nhận eventual consistency | Không cần giữ request chờ projection |
-| Giữ hàng | Tùy nghiệp vụ; thường async nếu là quy trình riêng có trạng thái | Có thể cần retry/compensation và không giữ transaction Order |
-| Gửi event sang hệ thống đối tác | Outbox/async transport | Cần delivery bền vững và theo dõi confirm |
-| Trả trạng thái fulfillment | Truy vấn trạng thái hoặc notification | Kết quả đến sau khi downstream hoàn tất |
+| Validate command and Order creation rules | Synchronous in use case | Must decide before returning response |
+| Persist Order | Synchronous in transaction | Primary outcome of the request |
+| Compute mandatory data to accept the order | Synchronous or direct service call | Immediate result needed |
+| Send confirmation email | Async | Can be sent later and retried independently |
+| Update read model | Async if eventual consistency is accepted | No need to block the request waiting for projection |
+| Reserve inventory | Depends on business rules; often async if separate stateful process | May need retries/compensation without holding Order transaction |
+| Send event to partner system | Outbox/async transport | Needs durable delivery and confirmation tracking |
+| Return fulfillment status | Status query or notification | Outcome arrives after downstream finishes |
 
-Nếu hệ thống yêu cầu không chấp nhận đơn hàng khi không giữ được tồn kho, có hai hướng khác nhau: gọi Inventory đồng bộ để lấy quyết định ngay, hoặc chấp nhận Order ở trạng thái pending và xử lý saga bất đồng bộ. Không dùng async rồi vẫn trả response như thể reservation đã thành công.
+If the system requires rejecting orders when inventory cannot be reserved, there are two distinct directions: call Inventory synchronously for an immediate decision, or accept the Order in a pending state and run an asynchronous saga. Do not use async and still return a response as if reservation had already succeeded.
 
-## 15. Kiểm thử synchronous và asynchronous listener
+## 15. Testing synchronous and asynchronous listeners
 
-Test phải phản ánh đúng transaction và thời điểm xử lý.
+Tests must accurately reflect transaction boundaries and execution timing.
 
-### 15.1. Kiểm thử đồng bộ
+### 15.1. Testing synchronous listeners
 
-Với @EventListener, có thể publish event rồi assert kết quả ngay sau khi publishEvent() trả về, nếu listener thực sự chạy đồng bộ và không có cơ chế async khác.
+With `@EventListener`, you can publish an event and assert outcomes immediately after `publishEvent()` returns, provided the listener genuinely executes synchronously with no other async mechanism.
 
-Kiểm tra:
+Verify:
 
-- Listener được gọi đúng một lần theo expectation.
-- Side effect tham gia transaction như thiết kế.
-- Exception có lan về publisher hay không.
-- Rollback có hoàn tác side effect cùng transaction không.
-- Thứ tự listener nếu đó là hợp đồng bắt buộc.
+- The listener is called once as expected.
+- Side effects participate in the transaction as designed.
+- Whether exceptions propagate back to the publisher.
+- Whether rollback undoes same-transaction side effects.
+- Listener ordering if ordering is a mandatory contract.
 
-### 15.2. Kiểm thử transactional listener
+### 15.2. Testing transactional listeners
 
-Với @TransactionalEventListener, cần tạo transaction và xác minh phase tương ứng. Test method có transaction mặc định rollback có thể không kích hoạt AFTER_COMMIT như mong muốn.
+With `@TransactionalEventListener`, establish a real transaction and verify the corresponding phase. Test methods with default rollback behavior may not trigger `AFTER_COMMIT` as expected.
 
-Dùng transaction commit thực sự trong test hoặc công cụ điều khiển transaction phù hợp. Kiểm tra cả trường hợp rollback và trường hợp publish ngoài transaction nếu ứng dụng có hỗ trợ.
+Use real transaction commits in tests or appropriate transaction control utilities. Test both rollback scenarios and publishing outside a transaction if the application supports fallback execution.
 
-### 15.3. Kiểm thử async
+### 15.3. Testing async listeners
 
-Với @ApplicationModuleListener, không assert ngay sau khi publisher trả về. Dùng Scenario của Spring Modulith, Awaitility hoặc latch có timeout để chờ event/state kết quả.
+With `@ApplicationModuleListener`, do not assert immediately after the publisher returns. Use Spring Modulith's `Scenario`, Awaitility, or a latch with timeout to wait for the resulting event/state.
 
-Kiểm tra:
+Verify:
 
-- Listener được gọi sau commit.
-- Listener dùng transaction riêng theo cấu hình.
-- Listener exception để lại publication chưa hoàn tất khi registry bền vững được cấu hình.
-- Resubmit sau khi sửa lỗi hoạt động.
-- Duplicate không tạo side effect lặp.
-- Context/MDC được truyền và dọn đúng nếu log cần correlation ID.
+- The listener is invoked after commit.
+- The listener uses a separate transaction as configured.
+- Listener exceptions leave publications incomplete when a durable registry is configured.
+- Resubmission after fixing the error works.
+- Duplicates do not produce repeated side effects.
+- Context/MDC is propagated and cleaned up properly if logs require correlation IDs.
 
-Không dùng Thread.sleep() cố định. Test nên đợi điều kiện thực tế với timeout hữu hạn.
+Do not use fixed `Thread.sleep()`. Tests should await the actual condition with a bounded timeout.
 
-## 16. Quy trình ra quyết định
+## 16. Decision process
 
-Khi thiết kế một listener, trả lời theo thứ tự:
+When designing a listener, answer in order:
 
-1. Người gọi có cần kết quả của listener trước khi trả response không?
-2. Side effect có bắt buộc commit cùng transaction nguồn không?
-3. Nếu listener lỗi, nghiệp vụ nguồn có phải thất bại không?
-4. Công việc có thể hoàn tất sau và người dùng có chấp nhận trạng thái pending không?
-5. Listener có thể retry độc lập và idempotent không?
-6. Có yêu cầu ordering theo aggregate không?
-7. Có registry/outbox/broker persistence phù hợp không?
-8. Arrival rate và downstream capacity có đáp ứng được không?
-9. Có metric, alert và runbook cho listener không?
-10. Test có xác minh đúng transaction phase và failure semantics không?
+1. Does the caller need the listener's result before returning a response?
+2. Must the side effect commit in the same source transaction?
+3. If the listener fails, must the source business operation fail?
+4. Can the work finish later, and do users accept a pending state?
+5. Can the listener retry independently and remain idempotent?
+6. Is per-aggregate ordering required?
+7. Is appropriate registry/outbox/broker persistence in place?
+8. Can downstream capacity keep up with the arrival rate?
+9. Are metrics, alerts, and a runbook defined for the listener?
+10. Do tests verify the exact transaction phase and failure semantics?
 
-Sau khi trả lời, ghi lại quyết định theo từng listener: chế độ, transaction phase, timeout, retry policy, idempotency key, ordering requirement, SLA và owner.
+After answering, document the decision per listener: mode, transaction phase, timeout, retry policy, idempotency key, ordering requirement, SLA, and owner.
 
-## 17. Lỗi thiết kế thường gặp
+## 17. Common design mistakes
 
-**Chọn async chỉ để làm request nhanh hơn.** Nếu caller vẫn cần kết quả, trạng thái pending phải được thiết kế rõ hoặc cần gọi service trực tiếp.
+**Choosing async just to make requests faster.** If the caller still needs the result, pending states must be explicitly designed or a direct service call is needed.
 
-**Cho mọi listener chạy đồng bộ.** Critical path dài và một listener chậm ảnh hưởng tất cả module.
+**Making every listener synchronous.** The critical path lengthens and one slow listener impacts all modules.
 
-**Nhầm AFTER_COMMIT với async.** Transaction phase và execution thread là hai khái niệm khác nhau.
+**Confusing `AFTER_COMMIT` with async.** Transaction phase and execution thread are two distinct concepts.
 
-**Dùng @Async mà không nghĩ về transaction.** Thread khác không tự kế thừa transaction nguồn. Chọn transactional listener và transaction riêng khi phù hợp.
+**Using `@Async` without thinking about transactions.** Another thread does not automatically inherit the source transaction. Choose transactional listeners and separate transactions when appropriate.
 
-**Fire-and-forget cho side effect quan trọng.** Process có thể dừng và công việc không được phục hồi nếu không có persistence.
+**Fire-and-forget for critical side effects.** The process can terminate and work will not recover without persistence.
 
-**Không làm listener idempotent.** Resubmit hoặc redelivery có thể lặp side effect.
+**Not making listeners idempotent.** Resubmission or redelivery can repeat side effects.
 
-**Tăng concurrency mà không đo downstream.** Database hoặc external API có thể trở thành bottleneck mới.
+**Increasing concurrency without measuring downstream.** The database or external APIs may become the new bottleneck.
 
-**Giả định async giữ thứ tự.** Event của cùng aggregate có thể hoàn tất sai thứ tự nếu không có sequence/serialization.
+**Assuming async preserves order.** Events for the same aggregate can finish out of order without sequences/serialization.
 
-**Dùng event request-response.** Caller phải chờ event phản hồi và tạo coupling thời gian. Dùng service/query API hoặc workflow có trạng thái.
+**Using events for request-response.** The caller ends up waiting for a reply event, creating temporal coupling. Use a service/query API or stateful workflow.
 
-**Không có SLA cho eventual consistency.** Người dùng không biết khi nào trạng thái downstream phải hoàn tất và đội vận hành không có ngưỡng cảnh báo.
+**No SLA for eventual consistency.** Users do not know when downstream state should settle, and operators have no alert thresholds.
 
-## 18. Checklist trước khi chọn chế độ
+## 18. Checklist before choosing a mode
 
-- [ ] Đã xác định người gọi cần kết quả ngay hay chỉ cần công bố sự kiện.
-- [ ] Đã phân biệt event, command và query.
-- [ ] Đã xác định transaction phase và transaction manager.
-- [ ] Đã đánh giá ảnh hưởng của listener lên response latency.
-- [ ] Đã xác định hành vi khi listener ném exception.
-- [ ] Async listener có persistence/registry hoặc transport bền vững phù hợp.
-- [ ] Listener có idempotency và xử lý duplicate.
-- [ ] Ordering và aggregate sequence được bảo vệ nếu cần.
-- [ ] Có timeout, retry, backpressure và DLQ/quarantine phù hợp.
-- [ ] Có metric backlog, processing latency và oldest age.
-- [ ] API/UI thể hiện trạng thái pending nếu eventual consistency.
-- [ ] Test bao phủ commit, rollback, async completion và failure.
+- [ ] Determined whether the caller needs an immediate result or only needs to announce an event.
+- [ ] Distinguished between event, command, and query.
+- [ ] Identified the transaction phase and transaction manager.
+- [ ] Evaluated the listener's impact on response latency.
+- [ ] Defined behavior when the listener throws an exception.
+- [ ] Async listeners have suitable durable persistence/registry or transport.
+- [ ] Listeners have idempotency and duplicate handling.
+- [ ] Ordering and aggregate sequences are protected if required.
+- [ ] Timeouts, retries, backpressure, and DLQ/quarantine are configured appropriately.
+- [ ] Metrics exist for backlog, processing latency, and oldest publication age.
+- [ ] API/UI reflects pending states under eventual consistency.
+- [ ] Tests cover commit, rollback, async completion, and failure paths.
 
-## 19. Kết luận quyết định
+## 19. Decision conclusion
 
-Chọn synchronous khi công việc là một phần của quyết định hiện tại, cần kết quả ngay hoặc phải tham gia transaction nguồn. Chọn asynchronous khi event thông báo một sự kiện đã xảy ra, listener có thể hoàn tất sau, cần cô lập lỗi hoặc có thể retry độc lập. Khi caller cần phản hồi tức thời từ module khác, hãy dùng service/query API thay vì biến event thành request-response.
+Choose synchronous when the work is part of the current decision, needs an immediate result, or must participate in the source transaction. Choose asynchronous when the event announces a fact that happened, the listener can finish later, failure isolation is needed, or independent retries are desired. When a caller needs immediate feedback from another module, use a service/query API instead of turning events into request-response.
 
-Trong Spring Modulith, @EventListener, @TransactionalEventListener và @ApplicationModuleListener có semantics khác nhau về thời điểm, thread và transaction. Quyết định đúng cần được đưa ra cho từng listener, dựa trên consistency, failure handling, ordering, capacity và SLA. Một thiết kế tốt không chỉ làm request nhanh hoặc listener chạy song song; nó giúp các module phối hợp với mức độ nhất quán và độ tin cậy mà nghiệp vụ thực sự yêu cầu.
+In Spring Modulith, `@EventListener`, `@TransactionalEventListener`, and `@ApplicationModuleListener` have different semantics for timing, threads, and transactions. The right decision must be made per listener based on consistency, failure handling, ordering, capacity, and SLAs. Good design does not merely make requests fast or run listeners in parallel; it enables modules to collaborate with the exact level of consistency and reliability the business actually requires.

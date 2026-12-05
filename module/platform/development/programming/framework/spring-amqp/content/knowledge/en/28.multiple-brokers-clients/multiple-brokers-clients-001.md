@@ -1,43 +1,43 @@
-# Phân biệt cluster RabbitMQ với nhiều broker độc lập
+# Distinguishing a RabbitMQ Cluster from Multiple Independent Brokers
 
-## 1. Cùng có nhiều máy chủ, nhưng hai mô hình rất khác nhau
+## 1. Both Have Multiple Servers, Yet the Two Models Are Very Different
 
-Trong ứng dụng **Spring AMQP**, có thể gặp hai cấu hình nhìn qua khá giống nhau:
+In a **Spring AMQP** application, you may encounter two configurations that look quite similar at first glance:
 
-- Một `RabbitTemplate` kết nối đến các địa chỉ `rabbit-1:5672`, `rabbit-2:5672` và `rabbit-3:5672`.
-- Hai `RabbitTemplate`: một gửi vào RabbitMQ phục vụ đơn hàng, một gửi vào RabbitMQ phục vụ audit.
+- One `RabbitTemplate` connecting to the addresses `rabbit-1:5672`, `rabbit-2:5672`, and `rabbit-3:5672`.
+- Two `RabbitTemplate` beans: one publishing to a RabbitMQ instance for orders, and one publishing to a RabbitMQ instance for audit.
 
-Trường hợp thứ nhất thường là **nhiều node trong một RabbitMQ cluster**; trường hợp thứ hai thường là **nhiều broker hoặc cluster độc lập**. Sự khác biệt không nằm ở số máy mà ở **phạm vi chia sẻ topology, dữ liệu message, kết nối và trách nhiệm xác nhận giao nhận**.
+The first case is usually **multiple nodes in a single RabbitMQ cluster**; the second case is usually **multiple independent brokers or clusters**. The difference lies not in the number of machines, but in **the scope of shared topology, message data, connections, and delivery acknowledgment responsibilities**.
 
-**RabbitMQ cluster** là nhiều RabbitMQ node cùng tham gia **một hệ thống broker logic**. Các node chia sẻ thông tin định nghĩa như virtual host, exchange, queue, binding, user và policy. Ứng dụng có thể kết nối vào các node khác nhau để sử dụng cùng namespace của cluster, nhưng dữ liệu message có nhân bản hay không còn tùy **loại queue** và cấu hình.
+A **RabbitMQ cluster** consists of multiple RabbitMQ nodes participating in **one logical broker system**. The nodes share definitions such as virtual hosts, exchanges, queues, bindings, users, and policies. An application can connect to different nodes to interact with the same cluster namespace, though whether message data is replicated depends on the **queue type** and configuration.
 
-**Nhiều broker độc lập** là hai hay nhiều hệ thống RabbitMQ **không tham gia cùng cluster**. Mỗi broker có topology, message, user, connection, ACK/NACK, DLQ và trạng thái vận hành riêng. Để message từ broker A sang broker B phải có thành phần **forwarding/replication có chủ đích**, như Shovel, Federation, một bridge ứng dụng hoặc một relay phát từ outbox.
+**Multiple independent brokers** are two or more RabbitMQ systems **that do not join the same cluster**. Each broker has its own topology, messages, users, connections, ACK/NACKs, DLQs, and operational state. Getting a message from broker A to broker B requires an **intentional forwarding/replication component**, such as Shovel, Federation, an application bridge, or an outbox relay.
 
-Chủ đề thuộc chương **Nhiều broker và khách hàng** của module **SPRING_AMQP**: sử dụng `RabbitTemplate`, `@RabbitListener`, exchange, queue, binding, publisher confirms, consumer acknowledgments, retry, dead-letter, giao dịch và quan sát để xây dựng xử lý bất đồng bộ đáng tin cậy.
+This topic belongs to the **Multiple Brokers and Clients** chapter of the **SPRING_AMQP** module: using `RabbitTemplate`, `@RabbitListener`, exchanges, queues, bindings, publisher confirms, consumer acknowledgments, retries, dead-lettering, transactions, and observability to build reliable asynchronous processing.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Phân biệt **cluster node**, **broker độc lập** và **virtual host**.
-2. Giải thích rõ cluster chia sẻ gì, và vì sao không phải queue nào cũng có replica trên mọi node.
-3. Dùng **một `ConnectionFactory` với nhiều endpoint** khi kết nối một cluster.
-4. Dùng **nhiều `ConnectionFactory`, `RabbitTemplate` và listener factory** khi làm việc với các broker độc lập.
-5. Chọn cluster, quorum queue, Shovel, Federation hoặc bridge theo phạm vi chịu lỗi và mục tiêu tích hợp.
-6. Xử lý publisher confirm, consumer ACK, retry, DLQ, idempotency và chuyển đổi broker khi gặp lỗi.
+1. Distinguish between a **cluster node**, an **independent broker**, and a **virtual host**.
+2. Explain clearly what a cluster shares, and why not every queue has replicas on every node.
+3. Use **a single `ConnectionFactory` with multiple endpoints** when connecting to a cluster.
+4. Use **multiple `ConnectionFactory` beans, `RabbitTemplate` beans, and listener factories** when working with independent brokers.
+5. Choose between a cluster, quorum queues, Shovel, Federation, or a bridge based on fault-tolerance scope and integration goals.
+6. Handle publisher confirms, consumer ACKs, retries, DLQs, idempotency, and broker failover on error.
 
-## 2. Mô hình A: một RabbitMQ cluster gồm nhiều node
+## 2. Model A: A Single RabbitMQ Cluster with Multiple Nodes
 
 ```mermaid
 flowchart TD
     App["Spring Boot<br/>1 ConnectionFactory / RabbitTemplate"]
-    LB["Danh sách địa chỉ node<br/>hoặc TCP load balancer"]
+    LB["Node address list<br/>or TCP load balancer"]
     App --> LB
-    subgraph Cluster["RabbitMQ cluster X (một broker logic)"]
+    subgraph Cluster["RabbitMQ cluster X (one logical broker)"]
         N1["Node rabbit-1"]
         N2["Node rabbit-2"]
         N3["Node rabbit-3"]
-        Shared["Metadata chung:<br/>vhost, exchange, queue, binding, policy"]
+        Shared["Shared metadata:<br/>vhost, exchange, queue, binding, policy"]
         Q["Quorum queue orders.q<br/>leader + replica members"]
         N1 --- Shared
         N2 --- Shared
@@ -51,54 +51,54 @@ flowchart TD
     LB --> N3
 ```
 
-Trong cluster, một exchange tên `orders.exchange` nằm trong virtual host `/orders` là **một đối tượng logic**. App kết nối vào node nào thuộc cùng cluster và đúng vhost thì vẫn làm việc với topology tương ứng. Khi queue leader nằm trên node khác, RabbitMQ xử lý đường chuyển tiếp trong nội bộ cluster.
+In a cluster, an exchange named `orders.exchange` inside virtual host `/orders` is **a single logical object**. Regardless of which node in the same cluster and vhost the app connects to, it interacts with the corresponding topology. When the queue leader resides on another node, RabbitMQ handles internal forwarding across the cluster.
 
-Một **TCP connection AMQP cụ thể** chỉ kết nối tới **một node tại một thời điểm**. Có ba địa chỉ trong cấu hình client không có nghĩa một connection tự phát bản sao của message tới ba node.
+A **specific AMQP TCP connection** connects to **only one node at a time**. Having three addresses in the client configuration does not mean one connection automatically broadcasts copies of a message to three nodes.
 
-### 2.1. Cluster chia sẻ metadata, nhưng lưu message theo loại queue
+### 2.1. A Cluster Shares Metadata, but Stores Messages by Queue Type
 
-| Thành phần | Được chia sẻ trong cluster? | Lưu ý |
+| Component | Shared within the cluster? | Notes |
 |---|---|---|
-| Exchange, binding, queue definition | Có, trong namespace của vhost | Khai báo ở một node có thể sử dụng qua node khác |
-| Virtual host, user, permission, policy | Có, ở cấp cluster | Không suy rằng hai cluster độc lập có chung quyền |
-| Consumer connection và channel | Không; connection gắn với node đang kết nối | Mất connection cần reconnect/recovery |
-| Payload nằm trong classic queue | **Không tự sao chép đến mọi node** | Khả dụng phụ thuộc node giữ queue |
-| Payload trong quorum queue | Có cơ chế replication giữa các member theo Raft | Phải còn đa số member theo thiết kế |
-| Publisher confirm và delivery tag | Thuộc từng luồng/channel giao tiếp | Không phải trạng thái toàn cục có thể đem sang broker khác |
+| Exchange, binding, queue definition | Yes, within the vhost namespace | Declared on one node, usable via another node |
+| Virtual host, user, permission, policy | Yes, at the cluster level | Do not assume two independent clusters share permissions |
+| Consumer connection and channel | No; connections are bound to the connected node | Losing a connection requires reconnect/recovery |
+| Payload in a classic queue | **Not automatically replicated to every node** | Availability depends on the node hosting the queue |
+| Payload in a quorum queue | Replicated across members via Raft | A majority of members must remain available per design |
+| Publisher confirm and delivery tag | Scoped to each communication stream/channel | Not global state that can be carried over to another broker |
 
-Cần tránh kết luận “cluster có ba node nên mỗi message có ba bản sao”. Điều đó **không đúng** với classic queue và cũng không đúng khi quorum queue không được triển khai với ba member phân bố trên ba node.
+Avoid concluding that "a three-node cluster means every message has three copies." That is **false** for classic queues and also false when a quorum queue is not deployed with three members distributed across three nodes.
 
-### 2.2. Classic queue, quorum queue và stream
+### 2.2. Classic Queues, Quorum Queues, and Streams
 
-**Classic queue** trên RabbitMQ hiện đại không được nhân bản chỉ vì tồn tại cluster. Nếu node lưu queue đó gặp sự cố, queue có thể không khả dụng cho đến khi node hoặc dữ liệu cần thiết phục hồi. Cơ chế classic mirrored queues đời cũ không nên được coi là bảo đảm mặc định của RabbitMQ mới.
+A **classic queue** on modern RabbitMQ is not replicated simply because a cluster exists. If the node storing that queue fails, the queue may become unavailable until the node or required data recovers. Legacy classic mirrored queues should not be treated as the default guarantee of modern RabbitMQ.
 
-**Quorum queue** sử dụng replication theo thuật toán Raft. Quorum queue có **3 member** thường cần còn ít nhất **2 member có thể phối hợp** để đạt majority. Nếu chỉ còn một member, queue không còn quorum cần thiết để tiếp tục phục vụ theo mô hình này. Các replica cần trải trên các failure domain thích hợp; ba bản sao trên cùng cơ sở hạ tầng dễ lỗi đồng thời không đem lại mức chịu lỗi như mong muốn.
+A **quorum queue** uses replication based on the Raft algorithm. A quorum queue with **3 members** typically needs at least **2 coordinating members** remaining to achieve a majority. If only one member remains, the queue no longer has the quorum required to continue serving under this model. Replicas should be spread across appropriate failure domains; three replicas on the same failure-prone infrastructure do not provide the intended fault tolerance.
 
-**RabbitMQ Stream** có cơ chế lưu trữ, retention và replication riêng, phục vụ log/event stream với mục tiêu sử dụng khác queue truyền thống. Không dùng ngữ nghĩa classic/quorum queue để suy diễn toàn bộ hành vi stream.
+**RabbitMQ Stream** has its own storage, retention, and replication mechanisms, serving log/event streams with different use cases from traditional queues. Do not apply classic/quorum queue semantics to infer all stream behaviors.
 
-| Tiêu chí | Classic queue | Quorum queue |
+| Criterion | Classic queue | Quorum queue |
 |---|---|---|
-| Nhân bản message tự động chỉ vì clustering | Không | Có, theo số member và cấu hình của quorum queue |
-| Điểm chịu lỗi | Phụ thuộc node giữ queue | Phụ thuộc quorum và phân bố member |
-| Thứ tự và redelivery | Vẫn chịu ảnh hưởng consumer, retry, requeue | Vẫn cần kiểm soát consumer, retry, redelivery |
-| Chi phí | Thường nhẹ hơn cho một số workload | Thêm chi phí replica, I/O, đồng thuận |
-| Phù hợp | Nhu cầu queue không bắt buộc replication kiểu quorum | Nhu cầu queue bền vững, chịu mất node trong giới hạn quorum |
+| Automatic message replication just from clustering | No | Yes, according to the quorum queue's member count and configuration |
+| Failure point | Depends on the node holding the queue | Depends on quorum and member placement |
+| Ordering and redelivery | Still affected by consumer, retry, and requeue | Still requires consumer, retry, and redelivery control |
+| Overhead | Often lighter for certain workloads | Adds replica, I/O, and consensus overhead |
+| Best suited for | Queue workloads not requiring quorum-style replication | Durable queues that must tolerate node loss within quorum limits |
 
-**Cluster membership không đồng nghĩa queue availability.** Một node còn mở cổng 5672 chưa chứng minh quorum queue có leader, đủ majority, không bị disk alarm và vẫn publish/consume được.
+**Cluster membership does not equal queue availability.** A node still listening on port 5672 does not prove a quorum queue has a leader, has a majority, is free of disk alarms, and can still publish/consume.
 
-### 2.3. Khi một node bị lỗi
+### 2.3. When a Node Fails
 
-Giả sử app kết nối vào `rabbit-1` và node này dừng:
+Suppose the app is connected to `rabbit-1` and this node stops:
 
-1. Kết nối TCP hiện tại bị mất; publisher và listener container phải phục hồi kết nối qua endpoint còn khả dụng.
-2. Các delivery chưa ACK có thể được broker giao lại; consumer phải xử lý idempotent.
-3. Các publish đang chờ confirm có thể ở trạng thái **không biết broker đã nhận hay chưa**; producer retry phải chịu được duplicate.
-4. Một quorum queue vẫn có thể hoạt động nếu còn đủ majority và có thể bầu/duy trì leader; classic queue chỉ ở node chết có thể không sẵn sàng.
-5. App phải kiểm tra khả năng xử lý **đúng queue nghiệp vụ**, thay vì chỉ kiểm tra node nào còn ping được.
+1. The current TCP connection is lost; publishers and listener containers must recover their connections via an available endpoint.
+2. Unacknowledged (unACKed) deliveries may be redelivered by the broker; consumers must process idempotently.
+3. Publishes awaiting confirmation may be in an **unknown state as to whether the broker received them**; producer retries must tolerate duplicates.
+4. A quorum queue can still operate if a majority remains and it can elect/maintain a leader; a classic queue residing solely on the dead node may become unavailable.
+5. The app must verify processing capability for **the actual business queue**, rather than only checking which node responds to a ping.
 
-Vì vậy **node failover** trong cluster và **business recovery** là hai vấn đề khác nhau.
+Therefore, **node failover** within a cluster and **business recovery** are two distinct concerns.
 
-## 3. Mô hình B: nhiều RabbitMQ broker độc lập
+## 3. Model B: Multiple Independent RabbitMQ Brokers
 
 ```mermaid
 flowchart LR
@@ -115,48 +115,48 @@ flowchart LR
     App --> CF2 --> EB
 ```
 
-Broker A và broker B có thể là hai server riêng lẻ hoặc **hai cluster riêng**, mỗi cluster có nhiều node. Điểm quyết định là **không có cluster membership chung**:
+Broker A and Broker B can be two standalone servers or **two separate clusters**, each with multiple nodes. The deciding factor is **no shared cluster membership**:
 
-- Exchange `orders.exchange` trên A khác exchange cùng tên trên B.
-- Queue `orders.events` trên A không tự chứa các message từ queue cùng tên trên B.
-- Việc tạo queue, binding, DLX, vhost, policy và user trên A không tạo chúng trên B.
-- Publisher confirm của A không xác nhận B đã tiếp nhận publish.
-- Consumer ACK một delivery trên A không thể được sử dụng để ACK delivery của B.
-- B có thể hoạt động khi A chết, nhưng **không tự tiếp quản backlog** của A.
+- Exchange `orders.exchange` on A is different from an exchange of the same name on B.
+- Queue `orders.events` on A does not automatically contain messages from a queue of the same name on B.
+- Creating queues, bindings, DLXs, vhosts, policies, and users on A does not create them on B.
+- A publisher confirm from A does not confirm that B accepted the publish.
+- A consumer ACK for a delivery on A cannot be used to ACK a delivery on B.
+- B can continue operating when A goes down, but it **does not automatically take over A's backlog**.
 
-### 3.1. Những lý do hợp lý để dùng nhiều broker độc lập
+### 3.1. Valid Reasons to Use Multiple Independent Brokers
 
-| Nhu cầu | Vì sao cần tách broker | Cần xây thêm |
+| Need | Why separate brokers are needed | Additional work required |
 |---|---|---|
-| Cách ly tài nguyên | Message đơn hàng quan trọng không cạnh tranh tài nguyên với audit | Connection pool, quota, retry và metrics riêng |
-| Phân quyền tổ chức | Đối tác có RabbitMQ riêng, ứng dụng có RabbitMQ nội bộ | TLS, credential, vhost, contract message |
-| Nhiều vùng địa lý | Dịch vụ hoạt động gần database/consumer ở từng vùng | Cơ chế chuyển event nếu có luồng liên vùng |
-| Disaster recovery | Có một hệ thống dự phòng ở failure domain khác | Chuyển dữ liệu, chuyển traffic, RPO/RTO |
-| Di trú hệ thống | Đồng bộ broker cũ sang broker mới từng giai đoạn | Bridge, đối soát, xử lý duplicate |
-| Active-active theo customer | Mỗi nhóm customer thuộc một broker | Quy tắc ownership, version, rebalance |
+| Resource isolation | Critical order messages do not compete for resources with audit | Separate connection pools, quotas, retries, and metrics |
+| Organizational boundaries | Partners have their own RabbitMQ, the application has an internal RabbitMQ | TLS, credentials, vhosts, message contracts |
+| Multiple geographic regions | Services run close to databases/consumers in each region | Event transfer mechanisms if cross-region flows exist |
+| Disaster recovery | A standby system in a different failure domain | Data transfer, traffic cutover, RPO/RTO |
+| System migration | Phased synchronization from an old broker to a new broker | Bridge, reconciliation, duplicate handling |
+| Active-active by customer | Each group of customers belongs to a broker | Ownership rules, versioning, rebalancing |
 
-Nhiều broker có thể tăng mức cách ly, nhưng cũng tăng phạm vi cấu hình và các cửa sổ lỗi cần xử lý.
+Multiple brokers can increase isolation, but they also expand configuration surface area and error windows that must be handled.
 
-## 4. So sánh hai kiến trúc
+## 4. Comparing the Two Architectures
 
-| Đặc điểm | Nhiều node trong một cluster | Nhiều broker độc lập |
+| Characteristic | Multiple nodes in one cluster | Multiple independent brokers |
 |---|---|---|
-| Số hệ thống broker logic | Một | Hai hoặc nhiều |
-| Metadata exchange/queue/binding | Dùng chung trong cluster | Riêng từng broker |
-| Queue trùng tên trong cùng vhost | Là một queue logic | Là các queue khác nhau |
-| Dữ liệu queue | Theo vị trí queue leader/replica, tùy loại queue | Nằm tại broker sở hữu queue |
-| Replication | Theo tính năng của loại queue, ví dụ quorum | **Không có tự động** giữa hai broker |
-| Cấu hình kết nối Spring AMQP | Thường một connection factory với nhiều node endpoint | Mỗi broker có connection factory riêng |
-| Tự động chuyển message giữa hai hệ thống | Nội bộ cluster định tuyến tới queue | Phải dùng Shovel/Federation/bridge/relay |
-| Publisher confirm, consumer ACK | Trong phạm vi kết nối/channel của cluster | Từng broker độc lập |
-| Phù hợp failure domain | Thường cùng hạ tầng có kết nối node ổn định | Có thể độc lập theo datacenter/region |
-| Vận hành | Theo dõi membership, quorum, queue replica | Theo dõi nhiều hệ thống và đường liên broker |
+| Number of logical broker systems | One | Two or more |
+| Exchange/queue/binding metadata | Shared across the cluster | Separate per broker |
+| Same-named queue in the same vhost | One logical queue | Distinct queues |
+| Queue data | Follows queue leader/replica placement, depending on queue type | Resides on the broker owning the queue |
+| Replication | Determined by queue type features, e.g., quorum | **Not automatic** between two brokers |
+| Spring AMQP connection configuration | Usually one connection factory with multiple node endpoints | Each broker has its own connection factory |
+| Automatic message transfer between systems | Internal cluster routing to the queue | Must use Shovel/Federation/bridge/relay |
+| Publisher confirm, consumer ACK | Scoped to cluster connections/channels | Independent per broker |
+| Failure domain fit | Usually same infrastructure with stable inter-node connectivity | Can be isolated across datacenters/regions |
+| Operations | Monitor membership, quorum, queue replicas | Monitor multiple systems and inter-broker links |
 
-**Cách xác minh:** dùng RabbitMQ Management UI hoặc `rabbitmqctl cluster_status` trên từng node để xem membership. Nếu cả ba node nằm trong cùng danh sách cluster, đó là một cluster; nếu mỗi broker có membership riêng, chúng là những cluster/broker độc lập. Tên DNS, tên exchange hoặc số IP **không chứng minh cluster membership**.
+**How to verify:** use the RabbitMQ Management UI or `rabbitmqctl cluster_status` on each node to inspect membership. If all three nodes appear in the same cluster list, it is one cluster; if each broker has its own membership, they are independent clusters/brokers. DNS names, exchange names, or IP addresses **do not prove cluster membership**.
 
-## 5. Spring Boot: một ConnectionFactory cho nhiều node trong cùng cluster
+## 5. Spring Boot: One ConnectionFactory for Multiple Nodes in the Same Cluster
 
-Ví dụ cluster có ba node, cùng vhost `/orders`:
+Example of a three-node cluster sharing the `/orders` vhost:
 
 ```yaml
 spring:
@@ -175,9 +175,9 @@ spring:
         prefetch: 10
 ```
 
-Đây là các thuộc tính Spring Boot thông thường. Spring Boot tạo kết nối từ danh sách endpoint của **cùng một hệ thống broker logic**. Các thông tin authentication và virtual host phải đúng với cluster được dùng.
+These are standard Spring Boot properties. Spring Boot creates connections from the endpoint list of **the same logical broker system**. Authentication credentials and the virtual host must match the target cluster.
 
-Ví dụ producer không cần biết queue leader nằm trên node nào:
+Example of a producer that does not need to know which node hosts the queue leader:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -200,23 +200,23 @@ public class OrderPublisher {
 }
 ```
 
-Publisher gửi vào exchange thuộc cluster; RabbitMQ phân phối message theo binding. Việc cấu hình nhiều địa chỉ có nghĩa client có lựa chọn kết nối/reconnect, **không phát cùng message ba lần**.
+The publisher sends to an exchange within the cluster; RabbitMQ distributes the message according to bindings. Configuring multiple addresses gives the client connection/reconnect options—it **does not publish the same message three times**.
 
-### 5.1. Các giới hạn của failover kết nối
+### 5.1. Limits of Connection Failover
 
-- Một connection dài hạn vẫn gắn vào một node; khi node mất, Spring AMQP cần thời gian phục hồi và có thể làm gián đoạn listener.
-- Publisher confirm bị mất không chứng minh publish thất bại. Broker có thể đã nhận rồi nhưng TCP chết trước khi gửi confirm về producer.
-- Message chưa ACK khi connection đóng có thể được giao lại; không coi callback xử lý xong mà chưa ACK là exactly-once.
-- Đổi sang node thứ hai không thể khôi phục một classic queue chỉ tồn tại trên node đã hỏng.
-- Load balancer chỉ cân bằng/chọn node endpoint, **không thay thế** queue replication hoặc quy tắc quorum.
+- A long-lived connection remains pinned to one node; when that node is lost, Spring AMQP needs time to recover and listeners may be interrupted.
+- A lost publisher confirm does not prove the publish failed. The broker might have received it, then the TCP connection died before sending the confirm back to the producer.
+- UnACKed messages when a connection closes may be redelivered; do not treat a callback finishing without an ACK as exactly-once.
+- Switching to a second node cannot recover a classic queue that existed only on the failed node.
+- A load balancer only balances/selects node endpoints; it **does not replace** queue replication or quorum rules.
 
-Vì vậy cần kiểm thử **reconnect** và **queue availability** riêng, đồng thời dùng publisher confirms/returns, idempotency và retry có giới hạn.
+Therefore, test **reconnect** and **queue availability** separately, while also using publisher confirms/returns, idempotency, and bounded retries.
 
-## 6. Spring Boot: nhiều ConnectionFactory cho các broker độc lập
+## 6. Spring Boot: Multiple ConnectionFactory Beans for Independent Brokers
 
-Giả sử Broker A xử lý đơn hàng và Broker B xử lý audit. Mỗi bên có thể là cluster của riêng mình.
+Suppose Broker A handles orders and Broker B handles audit. Each side may itself be its own cluster.
 
-### 6.1. Các property do ứng dụng tự định nghĩa
+### 6.1. Application-Defined Properties
 
 ```yaml
 app:
@@ -233,9 +233,9 @@ app:
       password: ${AUDIT_RABBIT_PASSWORD}
 ```
 
-**Các key `app.brokers.*` không phải thuộc tính Spring Boot tự cấu hình sẵn hai connection factory**. Ứng dụng phải đọc chúng và tạo bean tương ứng. `orders-rmq-1/2` giả định thuộc cluster A; `audit-rmq-1/2` thuộc cluster B.
+**The `app.brokers.*` keys are not Spring Boot properties that auto-configure two connection factories**. The application must read them and create the corresponding beans. Here, `orders-rmq-1/2` are assumed to belong to Cluster A; `audit-rmq-1/2` belong to Cluster B.
 
-### 6.2. Tạo hai CachingConnectionFactory
+### 6.2. Creating Two CachingConnectionFactory Beans
 
 ```java
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
@@ -274,7 +274,7 @@ public class MultiBrokerConnections {
         cf.setPassword(password);
         cf.setVirtualHost(vhost);
 
-        // Theo dõi xác nhận publisher riêng cho mỗi broker.
+        // Track publisher confirms separately for each broker.
         cf.setPublisherConfirmType(
                 CachingConnectionFactory.ConfirmType.CORRELATED);
         cf.setPublisherReturns(true);
@@ -283,11 +283,11 @@ public class MultiBrokerConnections {
 }
 ```
 
-Hai factory tạo **hai nhóm kết nối/channel độc lập**. `@Primary` ở đây chỉ là lựa chọn bean mặc định của Spring khi có injection không chỉ rõ tên. Nó không gộp kết nối tới hai broker. Với đường nghiệp vụ quan trọng, vẫn nên chọn bean bằng `@Qualifier`.
+The two factories create **two independent connection/channel groups**. `@Primary` here only designates Spring's default bean choice when an injection does not specify a name. It does not merge connections to the two brokers. For critical business paths, you should still select beans explicitly with `@Qualifier`.
 
-Ở production, cấu hình riêng cho TLS, heartbeat, timeout, connection name, cache/channel limits và credential của mỗi broker. Không dùng mật khẩu ghi trực tiếp trong source.
+In production, configure TLS, heartbeats, timeouts, connection names, cache/channel limits, and credentials separately for each broker. Never hardcode passwords in source code.
 
-### 6.3. Tạo hai RabbitTemplate và hai listener factory
+### 6.3. Creating Two RabbitTemplate Beans and Two Listener Factories
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -341,7 +341,7 @@ public class MultiBrokerMessaging {
 }
 ```
 
-### 6.4. Gửi và nhận trên đúng broker
+### 6.4. Sending and Receiving on the Right Broker
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -361,12 +361,12 @@ public class SeparateBrokerPublisher {
     }
 
     public void publishOrder(String orderId) {
-        // Default exchange: queue orders.events trên Broker A.
+        // Default exchange: queue orders.events on Broker A.
         ordersTemplate.convertAndSend("", "orders.events", orderId);
     }
 
     public void publishAudit(String auditText) {
-        // Default exchange: queue audit.events trên Broker B.
+        // Default exchange: queue audit.events on Broker B.
         auditTemplate.convertAndSend("", "audit.events", auditText);
     }
 }
@@ -383,27 +383,27 @@ public class SeparateBrokerConsumers {
             queues = "orders.events",
             containerFactory = "ordersListenerFactory")
     public void onOrder(String orderId) {
-        // Xử lý và commit theo hợp đồng nghiệp vụ.
+        // Process and commit according to the business contract.
     }
 
     @RabbitListener(
             queues = "audit.events",
             containerFactory = "auditListenerFactory")
     public void onAudit(String auditText) {
-        // Ghi audit bền vững trước khi trả về thành công.
+        // Persist audit durably before returning successfully.
     }
 }
 ```
 
-Đoạn ví dụ giả định các queue đã được **provision đúng ở từng broker**. Nếu dùng `RabbitAdmin` để khai báo queue/exchange/binding tự động, cần cấu hình **admin riêng** và **giới hạn declarable** cho từng broker (ví dụ `adminsThatShouldDeclare` và `explicitDeclarationsOnly`), tránh việc các admin cùng khai báo mọi bean topology trên tất cả broker.
+This example assumes the queues are already **provisioned properly on each broker**. If you use `RabbitAdmin` to automatically declare queues/exchanges/bindings, you must configure **separate admins** and **restrict declarables** per broker (e.g., `adminsThatShouldDeclare` and `explicitDeclarationsOnly`), preventing admins from declaring every topology bean across all brokers.
 
-Trong ứng dụng đa broker, cần kiểm tra auto-configuration của Spring Boot để không vô tình dùng `RabbitAdmin` hoặc listener factory mặc định trỏ về primary connection. Nếu bỏ `containerFactory` khỏi annotation listener audit, listener có thể dùng broker A chỉ vì A là lựa chọn mặc định.
+In a multi-broker application, check Spring Boot auto-configuration so you do not accidentally use a default `RabbitAdmin` or listener factory pointing to the primary connection. Omitting `containerFactory` from the audit listener annotation could cause that listener to use Broker A simply because A is the default choice.
 
-**Điểm phân biệt:** Một `RabbitTemplate` được nối với **một ConnectionFactory**, vì vậy **routing key không tự chọn broker đích**. Code gọi `ordersTemplate` để gửi tới A và `auditTemplate` để gửi tới B. Exchange/binding chỉ định tuyến **bên trong broker đã chọn**.
+**Key distinction:** A `RabbitTemplate` is bound to **one ConnectionFactory**, so **a routing key does not automatically select the target broker**. The code calls `ordersTemplate` to send to A and `auditTemplate` to send to B. Exchanges/bindings only route **within the selected broker**.
 
-## 7. Virtual host không tương đương broker độc lập
+## 7. Virtual Hosts Are Not Equivalent to Independent Brokers
 
-Một cluster có thể có vhost `/orders` và `/audit`:
+A cluster can have `/orders` and `/audit` vhosts:
 
 ```text
 Cluster X
@@ -413,32 +413,32 @@ Cluster X
     audit.exchange -> audit.events
 ```
 
-Hai vhost là hai **namespace logic** với queue, exchange, binding và quyền riêng. Nhưng chúng vẫn cùng chia sẻ node và các tài nguyên cluster. Do đó:
+Two vhosts are two **logical namespaces** with separate queues, exchanges, bindings, and permissions. However, they still share the same nodes and cluster resources. Therefore:
 
-| Mô hình | Tách namespace | Tách failure domain vật lý |
+| Model | Namespace separation | Physical failure domain separation |
 |---|---|---|
-| Hai queue trong một vhost | Mỗi queue có tên riêng | Không đảm bảo |
-| Hai vhost trên cùng cluster | Có | Không; vẫn cùng cluster |
-| Hai connection factory tới cùng cluster | Có thể khác vhost/user | Không tự tạo broker mới |
-| Hai cluster độc lập ở hạ tầng riêng | Có | Có thể tách, phụ thuộc thiết kế triển khai |
+| Two queues in one vhost | Each queue has its own name | Not guaranteed |
+| Two vhosts on the same cluster | Yes | No; still the same cluster |
+| Two connection factories to the same cluster | Can use different vhosts/users | Does not create a new broker |
+| Two independent clusters on separate infrastructure | Yes | Can be isolated, depending on deployment design |
 
-Nếu hai vhost có cùng queue tên `orders.events`, chúng vẫn là hai queue logic khác nhau. `ConnectionFactory.setVirtualHost(...)` quyết định namespace mà client truy cập; **cùng cluster** vẫn không làm queue hai vhost chia sẻ message.
+If two vhosts both have a queue named `orders.events`, they remain two distinct logical queues. `ConnectionFactory.setVirtualHost(...)` determines which namespace the client accesses; **being in the same cluster** still does not make queues across two vhosts share messages.
 
-## 8. Khi nào dùng cluster, Shovel, Federation hoặc bridge?
+## 8. When to Use a Cluster, Shovel, Federation, or a Bridge?
 
-Cluster chủ yếu giải quyết **nhiều node của một broker logic**. Các mô hình độc lập cần cơ chế riêng để **trao đổi message giữa broker**.
+A cluster primarily solves **multiple nodes of a single logical broker**. Independent-broker models require dedicated mechanisms to **exchange messages between brokers**.
 
-| Công nghệ/mô hình | Hành vi cơ bản | Khi chọn | Giới hạn |
+| Technology/Model | Core behavior | When to choose | Limitations |
 |---|---|---|---|
-| **RabbitMQ cluster** | Node cùng quản lý một broker logic; queue có cơ chế HA theo loại | Mở rộng node, phân bố kết nối, HA theo topology | Không tạo một cluster DR độc lập; phân vùng mạng và quorum vẫn là vấn đề |
-| **Shovel** | Đọc message ở một broker rồi publish sang broker khác theo cấu hình | Chuyển message, migration, nối broker qua ranh giới mạng | Cần theo dõi forward/ACK, retry, duplicate và backlog |
-| **Federation** | Liên kết exchange/queue giữa broker theo cơ chế federation | Phân phối message giữa broker độc lập, kể cả liên vùng | Không làm hai broker chia sẻ metadata như cluster |
-| **Bridge Spring AMQP** | `@RabbitListener` đọc A, `RabbitTemplate` publish B | Cần biến đổi schema, lọc, enrich, logic doanh nghiệp | Không có transaction nguyên tử chung giữa A và B |
-| **Outbox relay đa đích** | Lưu ý định gửi trong DB, publish theo từng destination | Sự kiện phải đến nhiều broker với trạng thái audit được | Mỗi đích có ACK/timeout riêng; cần idempotency |
+| **RabbitMQ cluster** | Nodes jointly manage one logical broker; queues provide HA by queue type | Scaling nodes, distributing connections, topology-level HA | Does not create an independent DR cluster; network partitions and quorum remain concerns |
+| **Shovel** | Consumes messages from one broker and publishes them to another as configured | Moving messages, migrations, bridging brokers across network boundaries | Requires monitoring forwarding/ACKs, retries, duplicates, and backlog |
+| **Federation** | Links exchanges/queues across brokers via federation | Distributing messages across independent brokers, including cross-region | Does not make two brokers share metadata like a cluster |
+| **Spring AMQP Bridge** | `@RabbitListener` reads A, `RabbitTemplate` publishes to B | Need schema transformation, filtering, enrichment, or business logic | No shared atomic transaction between A and B |
+| **Multi-destination outbox relay** | Persists publish intent in DB, publishes per destination | Events must reach multiple brokers with auditable state | Each destination has its own ACK/timeout; requires idempotency |
 
-**Shovel và Federation không biến các broker độc lập thành cùng cluster.** Cơ chế trao đổi message giữa chúng vẫn có trễ, trạng thái lỗi và chính sách delivery; không nên gọi đó là “replication nhất quán của toàn bộ cluster”.
+**Shovel and Federation do not turn independent brokers into the same cluster.** Message exchange between them still involves latency, failure states, and delivery policies; it should not be called "consistent cluster-wide replication."
 
-### 8.1. Vòng đời của bridge ứng dụng
+### 8.1. Lifecycle of an Application Bridge
 
 ```mermaid
 sequenceDiagram
@@ -450,256 +450,256 @@ sequenceDiagram
     A->>L: Deliver eventId=E-1001
     L->>B: RabbitTemplate B publish E-1001
     B-->>L: Publisher confirm ACK
-    Note over L,B: Kiểm tra thêm mandatory return nếu cần
-    L-->>A: Consumer ACK nguồn A
+    Note over L,B: Also check mandatory return if needed
+    L-->>A: Consumer ACK source A
     B->>C: Deliver event E-1001
-    C->>C: Commit business với idempotency
-    C-->>B: Consumer ACK đích B
+    C->>C: Commit business with idempotency
+    C-->>B: Consumer ACK target B
 ```
 
-Có ba cửa sổ lỗi quan trọng:
+There are three critical failure windows:
 
-1. **ACK A trước khi có xác nhận B:** nếu bridge crash, A đã loại delivery nhưng B chưa nhận. Đây là nguy cơ mất message.
-2. **B confirm thành công rồi bridge crash trước ACK A:** A có thể redeliver; bridge publish thêm lần nữa, B có thể nhận event **trùng**.
-3. **B timeout/connection mất trước confirm:** kết quả publish có thể không xác định; B có thể đã nhận hoặc chưa.
+1. **ACKing A before receiving confirmation from B:** if the bridge crashes, A has already removed the delivery while B has not received it. This creates a risk of message loss.
+2. **B confirms successfully, then the bridge crashes before ACKing A:** A may redeliver; the bridge publishes again, and B may receive a **duplicate** event.
+3. **B times out or loses the connection before confirming:** the publish outcome may be unknown; B might have received it or not.
 
-Kết luận thiết kế: bridge nên **chỉ hoàn tất delivery nguồn sau khi chuyển giao đích được xác nhận đúng theo contract**, đồng thời dùng event ID ổn định và consumer idempotent để chịu duplicate. Một hệ thống đòi hỏi không thất lạc lâu dài còn cần kho trạng thái bền vững/outbox, retry và đối soát.
+Design takeaway: a bridge should **only complete the source delivery after target handoff is confirmed according to contract**, while using a stable event ID and an idempotent consumer to tolerate duplicates. A system requiring zero long-term loss also needs durable state/outbox storage, retries, and reconciliation.
 
-### 8.2. ACK nguồn và ACK đích là hai giao thức độc lập
+### 8.2. Source ACK and Target ACK Are Two Independent Protocols
 
-Mỗi delivery có `deliveryTag` trong phạm vi **channel nhận message**. Channel A không ACK được delivery trên B; channel B không ACK được delivery trên A.
+Each delivery has a `deliveryTag` scoped to **the channel that received the message**. Channel A cannot ACK a delivery on B; channel B cannot ACK a delivery on A.
 
-Đối với bridge:
+For a bridge:
 
-- Listener của A nhận delivery qua `ordersConnectionFactory`.
-- `auditRabbitTemplate` publish B qua `auditConnectionFactory`.
-- Publisher confirm/return của B trả về bridge.
-- Bridge xác nhận delivery nguồn **trên channel A** khi đạt điều kiện chuyển giao.
-- Consumer của B xử lý và tự ACK **delivery ở B**.
+- A's listener receives the delivery via `ordersConnectionFactory`.
+- `auditRabbitTemplate` publishes to B via `auditConnectionFactory`.
+- B's publisher confirm/return is sent back to the bridge.
+- The bridge acknowledges the source delivery **on channel A** once handoff conditions are met.
+- B's consumer processes the message and independently ACKs **the delivery on B**.
 
-Nếu bridge dùng `AcknowledgeMode.AUTO` mà gọi `auditTemplate.convertAndSend(...)` rồi **trả về ngay**, việc Spring ACK A có thể xảy ra trước khi B phát confirm. Để tránh ACK sớm, hãy chờ kết quả publish/return phù hợp hoặc dùng mô hình async completion và acknowledgment có kiểm soát. Việc đợi confirm trên consumer thread có chi phí; với tải lớn cần thiết kế relay bền vững và backpressure.
+If the bridge uses `AcknowledgeMode.AUTO` and calls `auditTemplate.convertAndSend(...)` then **returns immediately**, Spring's ACK to A may occur before B sends its confirm. To prevent premature ACKs, await the appropriate publish/return outcome or use an async completion model with controlled acknowledgment. Waiting for confirms on a consumer thread incurs overhead; for high throughput, design a durable relay with backpressure.
 
-## 9. Node failover khác broker failover và disaster recovery
+## 9. Node Failover Differs from Broker Failover and Disaster Recovery
 
-### 9.1. Khi một node trong cluster dừng
+### 9.1. When a Node in a Cluster Stops
 
-Ứng dụng có thể thử chuyển kết nối sang node còn sống. Tuy nhiên, phải kiểm tra queue còn khả dụng không, message chưa ACK sẽ ra sao, và publish đang chờ confirm có thể bị lặp không.
+The application can attempt to reconnect to a surviving node. However, you must verify whether the queue remains available, what happens to unACKed messages, and whether publishes awaiting confirms could be duplicated.
 
-Ví dụ quorum queue 3 member mất 1 member nhưng còn 2 member hoạt động có thể tiếp tục được phục vụ sau khi vai trò leader ổn định. Nếu mất quá số member cho phép, dù app kết nối tới một node còn sống, queue vẫn không có quorum.
+For example, a 3-member quorum queue that loses 1 member but still has 2 active members can continue serving once the leader role stabilizes. If too many members are lost, even if the app connects to a live node, the queue still lacks quorum.
 
-### 9.2. Khi Broker A độc lập dừng
+### 9.2. When Independent Broker A Stops
 
-Broker B còn sống **không đủ** để tiếp quản công việc A. Muốn chuyển producer/consumer từ A sang B phải chuẩn bị:
+Having Broker B alive is **not enough** to take over A's workload. Shifting producers/consumers from A to B requires preparing:
 
-- Queue/exchange/binding, policy, DLX, user và permission của workload A ở B.
-- Quy trình di chuyển hoặc tái tạo các message **đã xác nhận ở A nhưng chưa xử lý**.
-- Cơ chế xử lý event chưa được xác nhận bởi A, ví dụ outbox.
-- Quy tắc ownership/partition key để không có hai consumer xử lý cùng aggregate đồng thời ở A/B.
-- Cơ chế version và idempotency khi hai phía có thể nhận cùng event.
-- Kế hoạch quay lại A sau khi phục hồi, bao gồm backlog ở cả hai bên.
+- Queues/exchanges/bindings, policies, DLXs, users, and permissions for A's workload on B.
+- A process to migrate or regenerate messages **already confirmed on A but not yet processed**.
+- A mechanism to handle events not yet confirmed by A, such as an outbox.
+- Ownership/partition key rules so two consumers do not process the same aggregate concurrently across A and B.
+- Versioning and idempotency mechanisms when both sides might receive the same event.
+- A failback plan to A after recovery, accounting for backlogs on both sides.
 
-Nếu chỉ sửa địa chỉ connection factory từ A sang B, event cũ có thể còn nằm ở A trong khi event mới vào B. Điều này tạo nguy cơ mất thứ tự hoặc bỏ sót công việc.
+Simply changing the connection factory address from A to B can leave old events stranded on A while new events arrive on B. This risks out-of-order processing or dropped work.
 
-### 9.3. RPO, RTO và failure domain
+### 9.3. RPO, RTO, and Failure Domains
 
-Với giải pháp disaster recovery, phải định nghĩa rõ:
+For a disaster recovery solution, clearly define:
 
-- **RPO:** lượng dữ liệu tối đa có thể mất hoặc cần đối soát sau sự cố.
-- **RTO:** thời gian mục tiêu để phục hồi luồng xử lý.
-- **Nguồn sự thật:** DB/outbox, event store hoặc hệ thống nào có thể tái tạo message.
-- **Cơ chế phát lại:** event ID ổn định, version, replay theo thứ tự, chống trùng.
-- **Sự độc lập hạ tầng:** node/broker có cùng nguồn điện, storage hoặc network failure domain không.
+- **RPO:** the maximum amount of data that may be lost or require reconciliation after an incident.
+- **RTO:** the target time to restore the processing flow.
+- **Source of truth:** the DB/outbox, event store, or system capable of regenerating messages.
+- **Replay mechanism:** stable event IDs, versions, ordered replay, deduplication.
+- **Infrastructure independence:** whether nodes/brokers share power, storage, or network failure domains.
 
-Có nhiều broker độc lập **không tự đảm bảo RPO bằng 0 hoặc exactly-once**. Đặc tính đó phụ thuộc vào cách chuyển giao, lưu dữ liệu và đối soát.
+Having multiple independent brokers **does not automatically guarantee zero RPO or exactly-once**. Those properties depend on delivery mechanics, persistence, and reconciliation.
 
-## 10. Publisher confirm, consumer ACK, retry và DLQ theo từng broker
+## 10. Publisher Confirms, Consumer ACKs, Retries, and DLQs per Broker
 
-| Tín hiệu | Phạm vi | Không có nghĩa |
+| Signal | Scope | Does not mean |
 |---|---|---|
-| Publisher confirm ACK từ A | Publish tới broker/cluster A | Broker B nhận hoặc consumer A/B đã xử lý |
-| Publisher return từ A | Publish không được định tuyến theo điều kiện return tại A | Broker B hoặc DB nghiệp vụ bị lỗi |
-| Consumer ACK từ A | Delivery trên channel của A | Consumer của B đã xử lý |
-| Consumer NACK/reject từ A | Delivery trên A; requeue/reject theo cấu hình của A | Message lỗi tự xuất hiện trên DLQ của B |
-| Publisher confirm ACK từ B | Publish tới B | A đã ACK delivery nguồn |
-| Transaction DB consumer B | Ghi dữ liệu B đã commit | ACK B chắc chắn đã tới broker |
+| Publisher confirm ACK from A | Published to broker/cluster A | Broker B received it or consumer A/B processed it |
+| Publisher return from A | Publish could not be routed per return rules on A | Broker B or the business DB failed |
+| Consumer ACK from A | Delivery on A's channel | Consumer on B processed it |
+| Consumer NACK/reject from A | Delivery on A; requeued/rejected per A's configuration | Failed message automatically appears on B's DLQ |
+| Publisher confirm ACK from B | Published to B | A has ACKed the source delivery |
+| Consumer B DB transaction | B's data write committed | B's ACK definitely reached the broker |
 
-Một lệnh publisher confirm ACK chỉ cho biết broker đã chấp nhận publish theo ngữ nghĩa confirm và topology tương ứng. Nếu message không route được tới queue, positive confirm vẫn có thể xuất hiện. Để phát hiện unroutable khi phù hợp, bật `mandatory=true` và publisher returns; kiểm tra cả hai.
+A publisher confirm ACK only indicates that the broker accepted the publish under confirm semantics and the corresponding topology. If a message cannot be routed to any queue, a positive confirm can still occur. To detect unroutable messages when appropriate, enable `mandatory=true` and publisher returns, and check both.
 
-### 10.1. Một event, hai destination
+### 10.1. One Event, Two Destinations
 
-Giả sử ứng dụng phát `E-1001` tới A và B:
+Suppose the application emits `E-1001` to A and B:
 
 ```text
 E-1001 -> Broker A: publisher confirm ACK
 E-1001 -> Broker B: timeout
 ```
 
-Đừng gán một trạng thái tổng `SENT` cho cả hai. Nên ghi riêng:
+Do not record a single aggregate status `SENT` for both. Record them separately:
 
 | eventId | destination | state |
 |---|---|---|
 | `E-1001` | `orders-A` | `CONFIRMED` |
 | `E-1001` | `audit-B` | `PENDING_OR_UNKNOWN` |
 
-Khi B hoạt động lại, relay retry tới B bằng **cùng eventId**. Do timeout có thể xảy ra sau khi B nhận được message, consumer B phải idempotent.
+When B comes back online, the relay retries B using **the same eventId**. Because the timeout could have happened after B already received the message, consumer B must be idempotent.
 
-### 10.2. Retry và dead-letter cũng riêng từng broker
+### 10.2. Retries and Dead-Lettering Are Also Per-Broker
 
-`basicNack(deliveryTag, false, false)` yêu cầu không requeue delivery; nó chỉ được chuyển vào DLQ **nếu queue nguồn tại đúng broker có DLX/routing phù hợp**. Có DLQ `orders.dead` trên B không giúp message bị reject ở A tự động tới đó.
+`basicNack(deliveryTag, false, false)` requests not to requeue the delivery; it is only routed to a DLQ **if the source queue on that exact broker has an appropriate DLX/routing setup**. Having a `orders.dead` DLQ on B does not automatically send messages rejected on A there.
 
-Một retry xảy ra trong listener ở A, broker redelivery ở A, producer publish lại lên B và bridge retry từ A sang B là **bốn tình huống khác nhau**. Hãy quản lý số lần thử và giới hạn cuối cùng. Retry không có backoff hay idempotency có thể gây vòng lặp nóng hoặc side effect trùng.
+A retry inside A's listener, a broker redelivery on A, a producer republish to B, and a bridge retry from A to B are **four different scenarios**. Manage attempt counts and final bounds. Retries without backoff or idempotency can cause hot loops or duplicate side effects.
 
-### 10.3. Sự cố giữa commit DB và ACK
+### 10.3. Failure Between DB Commit and ACK
 
-Consumer B có thể commit dữ liệu thành công rồi mất connection trước khi ACK. Khi broker redeliver event, consumer mới phải nhận ra event ID đã xử lý. Áp dụng **transaction + unique key/idempotency** trong DB; khi nghiệp vụ tạo event để gửi tiếp, dùng **transactional outbox**. Không thể dùng RabbitMQ ACK để làm transaction nguyên tử chung với DB của ứng dụng hoặc broker khác.
+Consumer B can commit data successfully and then lose its connection before ACKing. When the broker redelivers the event, the new consumer must recognize that the event ID was already processed. Apply **transactions + unique keys/idempotency** in the DB; when business logic produces downstream events, use a **transactional outbox**. You cannot use a RabbitMQ ACK to form an atomic transaction spanning the application's DB or another broker.
 
-## 11. Độ tin cậy khi chuyển message giữa broker
+## 11. Reliability When Transferring Messages Between Brokers
 
-Khi source và destination độc lập, nguyên tắc hữu ích là coi mỗi chặng như một ranh giới xác nhận:
+When source and destination are independent, a useful rule is to treat each hop as an acknowledgment boundary:
 
 ```text
 Business DB commit
-  -> event được lưu bền vững (outbox)
-  -> publish Broker A + confirm/return A
+  -> event durably stored (outbox)
+  -> publish to Broker A + confirm/return A
   -> delivery A
-  -> chuyển giao sang Broker B + confirm/return B
-  -> ACK delivery nguồn A
+  -> forward to Broker B + confirm/return B
+  -> ACK source delivery A
   -> delivery B
-  -> consumer B commit DB với idempotency
+  -> consumer B commits DB with idempotency
   -> ACK delivery B
 ```
 
-Không có một confirm/ACK duy nhất bao trùm toàn bộ chuỗi này. Mỗi lần crash giữa hai mốc có thể tạo **message chưa biết đã được gửi hay chưa** hoặc **duplicate**. Thiết kế phải phân biệt:
+No single confirm/ACK covers this entire chain. Every crash between two milestones can produce an **unknown publish outcome** or a **duplicate**. The design must distinguish:
 
-- **At-most-once:** chấp nhận mất message để tránh gửi lại; thường không phù hợp tác vụ nghiệp vụ quan trọng.
-- **At-least-once:** ưu tiên không bỏ sót, chấp nhận redelivery và xử lý trùng bằng idempotency.
-- **Exactly-once end-to-end:** không tự đạt được bằng cluster, publisher confirms hoặc ACK. Muốn side effect chỉ xảy ra một lần cần một hợp đồng nghiệp vụ cụ thể cùng lưu trạng thái/transaction/idempotency.
+- **At-most-once:** accepts message loss to avoid resending; usually unsuitable for critical business operations.
+- **At-least-once:** prioritizes zero drops, accepts redelivery, and handles duplicates via idempotency.
+- **End-to-end exactly-once:** cannot be achieved solely via clustering, publisher confirms, or ACKs. Ensuring side effects happen only once requires an explicit business contract backed by state persistence/transactions/idempotency.
 
-Nếu luồng có event theo version của cùng order/customer, còn cần **ownership key** và kiểm soát thứ tự: hai broker độc lập không tự gộp thứ tự publish của `O-1001:v1` ở A với `O-1001:v2` ở B.
+If the stream carries versioned events for the same order/customer, you also need an **ownership key** and ordering control: two independent brokers will not automatically merge the publish order of `O-1001:v1` on A with `O-1001:v2` on B.
 
-## 12. Bảo mật và quan sát trong kiến trúc nhiều broker
+## 12. Security and Observability in Multi-Broker Architectures
 
-### 12.1. Tài nguyên và danh tính kết nối
+### 12.1. Resources and Connection Identities
 
-- Dùng tên bean rõ ràng như `ordersRabbitTemplate` và `auditListenerFactory`; tránh tiêm nhầm primary broker.
-- Tách user/credential, vhost, quyền declare/read/write, certificate và chính sách network cho từng broker khi cần.
-- Dùng TLS khi kết nối qua mạng không tin cậy; bảo vệ password trong secret manager/biến môi trường.
-- Giới hạn channel cache, connection, pool, prefetch và concurrency riêng từng workload.
-- Nếu broker B chậm, không để tất cả thread xử lý order trên A bị block do đợi publish B: dùng timeout, worker pool cách ly, backpressure hoặc outbox relay.
+- Use explicit bean names like `ordersRabbitTemplate` and `auditListenerFactory`; avoid accidentally injecting the primary broker.
+- Separate users/credentials, vhosts, declare/read/write permissions, certificates, and network policies per broker when needed.
+- Use TLS over untrusted networks; protect passwords in a secret manager or environment variables.
+- Bound channel caches, connections, pools, prefetch, and concurrency separately per workload.
+- If Broker B is slow, do not let all order-processing threads on A block waiting to publish to B: use timeouts, isolated worker pools, backpressure, or an outbox relay.
 
-### 12.2. Theo dõi cluster
+### 12.2. Monitoring a Cluster
 
-| Phạm vi | Thước đo gợi ý |
+| Scope | Suggested metrics |
 |---|---|
 | Node | Up/down, connection/channel count, memory alarm, disk alarm, network/CPU |
 | Cluster | Membership, network partition, inter-node communication |
 | Quorum queue | Leader, member placement, majority availability, replication health |
 | Queue | `messages_ready`, `messages_unacknowledged`, consumer count |
-| Client | Reconnect, publisher confirm timeout/NACK, return, redelivery, listener error |
+| Client | Reconnects, publisher confirm timeout/NACK, returns, redeliveries, listener errors |
 
-Một node đang mở AMQP port nhưng chịu disk/memory alarm có thể không đáp ứng được publish đúng SLA. Kiểm tra theo **queue và nghiệp vụ**, không chỉ theo socket.
+A node whose AMQP port is open but is under a disk/memory alarm may fail to handle publishes within SLA. Monitor **at the queue and business levels**, not just at the socket level.
 
-### 12.3. Theo dõi liên broker
+### 12.3. Cross-Broker Monitoring
 
-- Số event đang chờ forward và độ trễ A → B.
-- Số confirm ACK, NACK, returns, timeout **theo broker**.
-- Backlog và lỗi ở Shovel, Federation hoặc bridge.
-- Chênh lệch event ID/sequence đã xác nhận giữa nguồn và đích.
-- Tỷ lệ duplicate/late event, số lần replay, gap theo aggregate.
-- DLQ và retry theo nguồn A/B; cảnh báo failure của từng destination.
+- Number of events pending forwarding and A → B latency.
+- Counts of confirm ACKs, NACKs, returns, and timeouts **per broker**.
+- Backlogs and errors in Shovel, Federation, or the bridge.
+- Discrepancies in confirmed event IDs/sequences between source and destination.
+- Duplicate/late event rates, replay counts, and per-aggregate gaps.
+- DLQs and retries per source A/B; alerts for failures on each destination.
 
-Log nên có `eventId`, `sourceBroker`, `destinationBroker`, exchange, routing key, queue, attempt, publish confirm/return, trạng thái consumer và `traceId`. Không log credential hoặc payload nhạy cảm.
+Logs should include `eventId`, `sourceBroker`, `destinationBroker`, exchange, routing key, queue, attempt, publish confirm/return, consumer status, and `traceId`. Do not log credentials or sensitive payloads.
 
-## 13. Tình huống lỗi và cách kiểm tra
+## 13. Failure Scenarios and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân thường gặp | Bước đầu xử lý |
+| Symptom | Common cause | First troubleshooting steps |
 |---|---|---|
-| Kết nối được node thứ hai nhưng không đọc được queue | Classic queue ở node đã mất, hoặc quorum queue thiếu majority | Kiểu queue, leader, members, cluster health |
-| Mất node rồi consumer xử lý lại message | Delivery cũ chưa ACK được ghi nhận | Transaction, idempotency, redelivery |
-| Publisher confirm ACK nhưng queue đích không có message | Không route được hoặc gửi nhầm broker | Mandatory return, bean/template, binding |
-| Queue cùng tên ở hai host có số message khác nhau | Hai broker độc lập hoặc khác vhost | Cluster membership và virtual host |
-| Listener audit đọc sai nguồn | Thiếu `containerFactory` hoặc `@Qualifier` | Kiểm tra connection factory của listener |
-| RabbitAdmin tạo topology ở cả A và B | Declarable không giới hạn admin | Cấu hình admin và target declarables |
-| Broker B chết làm ứng dụng A bị nghẽn | Thread chung block khi gửi/đợi B | Timeout, executor isolation, outbox |
-| Bridge mất message | ACK A trước khi confirm publish B | Đường ACK/confirm, retry, đối soát |
-| Bridge gửi trùng | B nhận rồi, bridge chưa ACK A | Event ID, consumer idempotency |
-| DR chuyển sang B nhưng một số order bị đảo trạng thái | Backlog A còn, message mới B đã xử lý | Ownership, aggregate version, replay |
-| DLQ B không chứa message lỗi từ A | DLX chỉ hoạt động ở A | Kiểm tra DLX/binding và forwarding riêng |
+| Connected to second node but cannot read queue | Classic queue on lost node, or quorum queue lacks majority | Check queue type, leader, members, cluster health |
+| Consumer reprocesses messages after node loss | Previously unACKed deliveries were redelivered | Check transactions, idempotency, redelivery |
+| Publisher confirm ACK received but target queue has no message | Unroutable message or sent to wrong broker | Check mandatory returns, bean/template, bindings |
+| Same-named queues on two hosts have different message counts | Two independent brokers or different vhosts | Check cluster membership and virtual host |
+| Audit listener reads from the wrong source | Missing `containerFactory` or `@Qualifier` | Check the listener's connection factory |
+| RabbitAdmin creates topology on both A and B | Declarables not scoped to an admin | Configure separate admins and target declarables |
+| Broker B down stalls application A | Shared threads blocking on B send/wait | Add timeouts, executor isolation, outbox |
+| Bridge loses messages | ACKing A before B publish confirm | Check ACK/confirm ordering, retries, reconciliation |
+| Bridge sends duplicates | B received message, bridge failed before ACKing A | Use event IDs and consumer idempotency |
+| DR cuts over to B but some orders have reversed states | A still had backlog while B processed newer messages | Enforce ownership, aggregate versioning, replay |
+| B's DLQ does not contain failed messages from A | DLX only operates on A | Check DLX/bindings and separate forwarding |
 
-## 14. Bài thực hành
+## 14. Hands-on Exercises
 
-### Bài 1 — Xác định cluster membership
+### Exercise 1 — Identify Cluster Membership
 
-Tạo ba RabbitMQ node trong cùng cluster trên môi trường thử nghiệm. Kiểm tra membership bằng `rabbitmqctl cluster_status` hoặc Management UI. Kết nối Spring Boot qua `spring.rabbitmq.addresses`, publish và consume vào cùng topology qua các node khác nhau.
+Create three RabbitMQ nodes in the same cluster in a test environment. Verify membership using `rabbitmqctl cluster_status` or the Management UI. Connect Spring Boot via `spring.rabbitmq.addresses`, and publish and consume against the same topology through different nodes.
 
-**Kỳ vọng:** exchange và queue là những đối tượng logic chung, không xuất hiện thành ba bản độc lập chỉ vì client có ba endpoint.
+**Expected outcome:** exchanges and queues are shared logical objects; they do not appear as three independent copies just because the client has three endpoints.
 
-### Bài 2 — Classic queue và quorum queue khi mất node
+### Exercise 2 — Classic Queue vs. Quorum Queue on Node Loss
 
-Tạo một classic queue và một quorum queue đủ ba member được phân bố trên ba node. Dừng node thích hợp trên môi trường thử nghiệm, quan sát leader/member và khả năng publish/consume của từng queue.
+Create a classic queue and a three-member quorum queue distributed across all three nodes. Stop an appropriate node in the test environment, and observe leader/member status along with publish/consume capability for each queue.
 
-**Kỳ vọng:** hiểu rằng độ sẵn sàng của queue phụ thuộc loại queue và quorum, không chỉ vào việc cluster còn ít nhất một node.
+**Expected outcome:** understand that queue availability depends on queue type and quorum, not merely on whether at least one cluster node remains up.
 
-### Bài 3 — Hai broker độc lập với cùng queue name
+### Exercise 3 — Two Independent Brokers with the Same Queue Name
 
-Tạo Broker A và Broker B độc lập, mỗi broker có queue `demo.events`. Publish một message tới A.
+Create independent Broker A and Broker B, each with a `demo.events` queue. Publish a message to A.
 
-**Kỳ vọng:** B không tự có message. Dùng template kết nối B để publish message khác và chứng minh hai queue cùng tên là hai đối tượng khác nhau.
+**Expected outcome:** B does not automatically receive the message. Use a template connected to B to publish a different message and verify that the two same-named queues are distinct objects.
 
-### Bài 4 — Cấu hình nhiều ConnectionFactory
+### Exercise 4 — Configure Multiple ConnectionFactory Beans
 
-Dùng `MultiBrokerConnections` và `MultiBrokerMessaging` ở mục 6. Tạo queue `orders.events` trên A và `audit.events` trên B, gửi hai message.
+Use `MultiBrokerConnections` and `MultiBrokerMessaging` from Section 6. Create `orders.events` on A and `audit.events` on B, then send two messages.
 
-**Kỳ vọng:** đúng listener và đúng broker nhận từng message. Thử bỏ `containerFactory` của audit để nhận diện lỗi chọn bean mặc định.
+**Expected outcome:** the right listener on the right broker receives each message. Try omitting `containerFactory` on the audit listener to observe the default-bean selection bug.
 
-### Bài 5 — Forward có publisher confirm
+### Exercise 5 — Forwarding with Publisher Confirms
 
-Xây bridge từ A sang B. Chỉ ACK delivery nguồn A sau khi có publisher confirm ACK và không có return từ B. Chủ động làm B mất kết nối trước confirm rồi cho bridge retry.
+Build a bridge from A to B. Only ACK source delivery A after receiving a publisher confirm ACK and no return from B. Intentionally disconnect B before confirm and let the bridge retry.
 
-**Kỳ vọng:** bridge không coi việc chuyển giao đã thành công khi B chưa xác nhận. Mô phỏng crash sau confirm B nhưng trước ACK A và ghi nhận khả năng duplicate.
+**Expected outcome:** the bridge does not treat the handoff as successful when B has not confirmed. Simulate a crash after B's confirm but before A's ACK and observe the duplicate possibility.
 
-### Bài 6 — Theo dõi sự kiện nhiều destination
+### Exercise 6 — Tracking Multi-Destination Events
 
-Tạo bảng outbox delivery gồm `eventId`, `destination`, `state`, `attempt` và `confirmedAt`. Cho A confirm ACK trong khi B timeout.
+Create an outbox delivery table with `eventId`, `destination`, `state`, `attempt`, and `confirmedAt`. Let A confirm ACK while B times out.
 
-**Kỳ vọng:** A là `CONFIRMED`, B còn pending/unknown. Retry B với cùng event ID và xác minh không áp dụng side effect hai lần.
+**Expected outcome:** A is `CONFIRMED`, while B remains pending/unknown. Retry B with the same event ID and verify that side effects are not applied twice.
 
-### Bài 7 — Hai vhost có phải hai broker không?
+### Exercise 7 — Are Two Vhosts Two Brokers?
 
-Tạo `/orders` và `/audit` trên cùng cluster. Tạo một queue cùng tên trong hai vhost, kết nối vào mỗi vhost bằng credential hợp lệ.
+Create `/orders` and `/audit` on the same cluster. Create a queue with the same name in both vhosts and connect to each vhost with valid credentials.
 
-**Kỳ vọng:** queue và namespace tách biệt, nhưng cluster membership và failure domain vẫn chung.
+**Expected outcome:** queues and namespaces are isolated, yet cluster membership and failure domains remain shared.
 
-### Bài 8 — Lập kế hoạch disaster recovery
+### Exercise 8 — Plan Disaster Recovery
 
-Giả lập Broker A bị mất toàn bộ trong khi B còn chạy. Liệt kê topology phải chuẩn bị, backlog cần di chuyển, cách xác định event đã commit và quy tắc tránh xử lý song song cùng aggregate ở hai broker.
+Simulate a total loss of Broker A while B remains running. List the topology to prepare, backlog to migrate, how to identify committed events, and rules to prevent concurrent processing of the same aggregate on both brokers.
 
-**Kỳ vọng:** có kịch bản RPO/RTO và replay/ownership rõ ràng, không chỉ thay hostname.
+**Expected outcome:** produce a concrete RPO/RTO and replay/ownership plan rather than merely swapping hostnames.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao ba node RabbitMQ trong cùng cluster vẫn được xem là **một** broker logic?
-2. RabbitMQ clustering có tự tạo ba bản sao của mọi classic queue khi có ba node không?
-3. Một quorum queue ba member cần tối thiểu bao nhiêu member hoạt động để có majority?
-4. Hai broker độc lập có exchange cùng tên có chia sẻ message không?
-5. Vì sao một `RabbitTemplate` không tự lựa chọn Broker B khi routing key mang tên `audit.events`?
-6. Khi có hai connection factory, vai trò của `@Qualifier` và `containerFactory` là gì?
-7. Vhost khác nhau trên cùng cluster có tạo ra hai failure domain vật lý không?
-8. Shovel và Federation có biến hai broker thành cùng một cluster không?
-9. Vì sao bridge nên đợi confirm từ B trước khi ACK delivery của A? Tại sao vẫn có duplicate?
-10. Nếu publisher timeout trên Broker B, có thể khẳng định B chưa nhận event không?
-11. Vì sao chuyển traffic từ Broker A sang B mà không chuyển backlog có thể làm trạng thái nghiệp vụ sai?
-12. Publisher confirm, consumer ACK và commit database ở hai broker có tạo thành một transaction nguyên tử không?
+1. Why are three RabbitMQ nodes in the same cluster still considered **one** logical broker?
+2. Does RabbitMQ clustering automatically create three copies of every classic queue when there are three nodes?
+3. At least how many active members does a three-member quorum queue need to maintain a majority?
+4. Do two independent brokers with an exchange of the same name share messages?
+5. Why doesn't a single `RabbitTemplate` automatically choose Broker B when the routing key is named `audit.events`?
+6. When there are two connection factories, what are the roles of `@Qualifier` and `containerFactory`?
+7. Do different vhosts on the same cluster create two physical failure domains?
+8. Do Shovel and Federation turn two brokers into the same cluster?
+9. Why should a bridge wait for a confirm from B before ACKing A's delivery? Why can duplicates still occur?
+10. If a publisher times out on Broker B, can you be certain that B did not receive the event?
+11. Why can switching traffic from Broker A to B without migrating the backlog corrupt business state?
+12. Do publisher confirms, consumer ACKs, and database commits across two brokers form a single atomic transaction?
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Cluster RabbitMQ** là một broker logic nhiều node: dùng chung topology/metadata nhưng **không tự nhân bản mọi message**; loại queue và quorum quyết định khả năng chịu lỗi.
-- **Nhiều broker độc lập** là nhiều broker logic: exchange, queue, message, user, confirm, consumer ACK và DLQ đều riêng theo từng broker.
-- Trong Spring AMQP, **một cluster thường dùng một ConnectionFactory với nhiều endpoint**; nhiều broker độc lập dùng **nhiều ConnectionFactory, RabbitTemplate và listener factory** với tên rõ ràng.
-- **Shovel, Federation, bridge hoặc outbox relay** chuyển message liên broker nhưng không biến các broker thành cùng cluster và không tự tạo exactly-once.
-- Khi chuyển dữ liệu hay failover, phải bảo vệ **publisher confirm/returns, consumer ACK đúng lúc, idempotency, retry có giới hạn, DLQ, event version, outbox và đối soát**.
+- A **RabbitMQ cluster** is one multi-node logical broker: it shares topology/metadata, yet **does not automatically replicate every message**; queue type and quorum determine fault tolerance.
+- **Multiple independent brokers** are multiple logical brokers: exchanges, queues, messages, users, confirms, consumer ACKs, and DLQs are all separate per broker.
+- In Spring AMQP, **one cluster typically uses one ConnectionFactory with multiple endpoints**; multiple independent brokers use **multiple ConnectionFactory beans, RabbitTemplate beans, and listener factories** with explicit names.
+- **Shovel, Federation, bridges, or outbox relays** move messages across brokers, but do not merge brokers into one cluster and do not automatically provide exactly-once delivery.
+- During data transfer or failover, protect **publisher confirms/returns, timely consumer ACKs, idempotency, bounded retries, DLQs, event versioning, outbox, and reconciliation**.
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Clustering Guide](https://www.rabbitmq.com/docs/clustering)
 - [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues)

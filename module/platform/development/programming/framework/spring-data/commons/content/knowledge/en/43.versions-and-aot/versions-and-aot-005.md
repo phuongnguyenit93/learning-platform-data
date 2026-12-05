@@ -1,22 +1,22 @@
-# Thay đổi API query, fragment metadata và value expression
+# Query API, Fragment Metadata, and Value Expression Changes
 
-## 1. Phạm vi và mốc phiên bản
+## 1. Scope and Version Baseline
 
-Trong module **SPRING_DATA_COMMONS**, các abstraction Repository, CRUD, derived queries, phân trang, sắp xếp, projection và auditing tạo nên nền tảng dùng chung cho nhiều Spring Data store. Khi nâng phiên bản, phần khai báo repository của ứng dụng và phần mở rộng hạ tầng query có mức độ chịu ảnh hưởng khác nhau. Bài này tập trung vào ba điểm giao nhau: API tạo query, metadata của lời gọi fragment và cơ chế value expression.
+In the **SPRING_DATA_COMMONS** module, the Repository, CRUD, derived query, pagination, sorting, projection, and auditing abstractions form a shared foundation across many Spring Data stores. When upgrading versions, application repository declarations and query infrastructure extensions are impacted to different degrees. This lesson focuses on three intersection points: the query creation API, fragment invocation metadata, and the value expression mechanism.
 
-Mục tiêu là đọc được cảnh báo deprecated, biết nơi cần sửa trong một extension và hiểu dữ liệu nào chỉ có tại thời điểm repository đang được gọi. Các ví dụ chọn **Spring Data Commons 3.4 làm mốc API**, đồng thời chỉ ra một số thay đổi bắt đầu từ 3.3. Đây là mốc để học và đối chiếu chữ ký, không phải khẳng định về phiên bản mới nhất.
+The goal is to read deprecation warnings accurately, know where to update extensions, and understand what data is available only while a repository is being invoked. The examples use **Spring Data Commons 3.4 as the API baseline**, while also pointing out several changes introduced in 3.3. This serves as a baseline for learning and signature comparison, not a claim about the latest version.
 
-| Mốc | Điểm cần nhận biết |
+| Milestone | What to Recognize |
 | --- | --- |
-| 3.3 | Có `ValueExpression`, `ValueExpressionParser` và `ValueExpressionQueryRewriter`; các API chỉ xử lý SpEL cũ bắt đầu được thay thế. |
-| 3.4 | API query chuyển sang cách cung cấp value evaluation context; bổ sung metadata cho lời gọi repository và marker dành cho fragment. |
-| Khi nâng sang dòng khác | Đối chiếu Javadoc đúng phiên bản đích và dependency thực tế; deprecated không tự cho biết API đã bị xóa ở bản nào. |
+| 3.3 | Introduces `ValueExpression`, `ValueExpressionParser`, and `ValueExpressionQueryRewriter`; older SpEL-only APIs begin to be replaced. |
+| 3.4 | Query APIs transition to providing a value evaluation context; metadata for repository invocations and a marker for fragments are added. |
+| When upgrading to another line | Check the Javadoc of the exact target version and actual dependencies; deprecation alone does not indicate which release removed an API. |
 
-Các mốc deprecated và API thay thế được ghi trong [danh sách deprecated của Commons 3.4](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html). Mốc ra đời của parser và biểu thức có tại [ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpressionParser.html) và [ValueExpression](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpression.html).
+Deprecations and replacement APIs are recorded in the [Commons 3.4 deprecated list](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html). The introduction of the parser and expression types is documented at [ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpressionParser.html) and [ValueExpression](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpression.html).
 
-## 2. Phân biệt API ứng dụng và SPI hạ tầng query
+## 2. Distinguishing Application APIs from Query Infrastructure SPIs
 
-Xét một repository ứng dụng:
+Consider an application repository:
 
 ```java
 import java.util.List;
@@ -27,58 +27,58 @@ interface CourseRepository extends CrudRepository<Course, Long> {
 }
 ```
 
-`Course` là domain type đã được ánh xạ theo store của ứng dụng. Ở đây người viết ứng dụng mô tả điều kiện và thứ tự qua tên phương thức. Họ không trực tiếp tạo parser hay query lookup strategy.
+`Course` is a domain type mapped according to the application's store. Here the application developer describes conditions and ordering through the method name. They do not directly construct a parser or a query lookup strategy.
 
-Ở phía hạ tầng, các thành phần làm những việc khác:
+On the infrastructure side, components handle different responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `QueryMethod` | Mô tả phương thức query, tham số và thông tin kiểu kết quả. |
-| `QueryLookupStrategy` | Tìm hoặc tạo `RepositoryQuery` cho phương thức repository. |
-| `RepositoryQuery` | Đại diện query có thể thực thi khi nhận giá trị đối số. |
-| `ValueExpressionDelegate` | Cung cấp parser và cơ chế tạo context cho biểu thức trong query. |
-| Fragment implementation | Hiện thực hành vi bổ sung, được ghép vào repository. |
+| `QueryMethod` | Describes the query method, parameters, and return type information. |
+| `QueryLookupStrategy` | Finds or creates a `RepositoryQuery` for a repository method. |
+| `RepositoryQuery` | Represents an executable query given argument values. |
+| `ValueExpressionDelegate` | Provides a parser and a mechanism to create contexts for expressions in queries. |
+| Fragment implementation | Implements additional behavior composed into the repository. |
 
-Có thể hình dung một nhánh xử lý query như sau:
+One query processing branch can be pictured as:
 
 ```text
-Khai báo repository
-  -> metadata phương thức
+Repository declaration
+  -> method metadata
   -> QueryLookupStrategy
-  -> RepositoryQuery của store
-  -> đối số của lần gọi hiện tại
-  -> evaluate biểu thức và bind giá trị nếu query có biểu thức
-  -> thực thi qua store
+  -> store RepositoryQuery
+  -> arguments of the current invocation
+  -> evaluate expressions and bind values if the query contains expressions
+  -> execute through the store
 ```
 
-Sơ đồ này mô tả trách nhiệm, không khẳng định mọi store tạo và thực thi query tại cùng một thời điểm. Một fragment có implementation riêng cũng không nhất thiết đi qua cơ chế tạo finder query.
+This diagram describes responsibilities and does not claim every store creates and executes queries at the same moment. A fragment with its own implementation also does not necessarily pass through the finder query creation mechanism.
 
-Khi cảnh báo nâng cấp trỏ vào `RepositoryFactorySupport` hoặc một evaluation context provider, hãy tìm ở custom factory, thư viện tích hợp và extension. Chỉ đổi tên các phương thức `findBy...` sẽ không xử lý được vấn đề nằm ở SPI. Vai trò của các lớp query được tổng hợp trong [package repository.query](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/package-summary.html).
+When an upgrade warning points to `RepositoryFactorySupport` or an evaluation context provider, inspect custom factories, integration libraries, and extensions. Renaming `findBy...` methods alone will not resolve an issue located in the SPI. The roles of query classes are summarized in [package repository.query](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/package-summary.html).
 
-## 3. Thay đổi API query: từ SpEL context đến value context
+## 3. Query API Changes: From SpEL Context to Value Context
 
-### 3.1. Vì sao context cần rộng hơn?
+### 3.1. Why Does the Context Need to Be Broader?
 
-Một query có thể cần cả giá trị tính bằng SpEL lẫn cấu hình lấy từ `Environment`. Chỉ cung cấp đối tượng `EvaluationContext` của SpEL chưa diễn đạt đầy đủ hai nguồn dữ liệu đó.
+A query may need both values computed via SpEL and configuration read from `Environment`. Providing only a SpEL `EvaluationContext` object does not adequately represent both data sources.
 
-Ví dụ nghiệp vụ: danh mục khóa học dùng cấu hình `catalog.locale=vi`, đồng thời nhận `category` từ tham số phương thức. Cấu hình và đối số có vòng đời khác nhau. Query infrastructure phải giữ được thông tin nguồn cấu hình, nhưng vẫn tính giá trị tham số theo từng lần gọi.
+Business example: a course catalog uses the configuration `catalog.locale=vi` while also receiving `category` from a method parameter. Configuration and arguments have different lifecycles. Query infrastructure must retain access to the configuration source while still evaluating parameter values per invocation.
 
-Những chuyển đổi đáng chú ý trong dòng API này:
+Notable transitions in this API line:
 
-| API cũ | Hướng thay thế |
+| Legacy API | Replacement Direction |
 | --- | --- |
 | `QueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor` |
 | `ExtensionAwareQueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor` |
-| `ReactiveQueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor`, có hỗ trợ provider reactive phù hợp |
+| `ReactiveQueryMethodEvaluationContextProvider` | `QueryMethodValueEvaluationContextAccessor`, supporting an appropriate reactive provider |
 | `SpelQueryContext`, `SpelEvaluator` | `ValueExpressionQueryRewriter` |
-| `getQueryLookupStrategy(Key, QueryMethodEvaluationContextProvider)` | Overload nhận `ValueExpressionDelegate` |
-| `setEvaluationContextProvider(QueryMethodEvaluationContextProvider)` | Overload nhận `org.springframework.data.spel.EvaluationContextProvider` |
+| `getQueryLookupStrategy(Key, QueryMethodEvaluationContextProvider)` | Overload accepting `ValueExpressionDelegate` |
+| `setEvaluationContextProvider(QueryMethodEvaluationContextProvider)` | Overload accepting `org.springframework.data.spel.EvaluationContextProvider` |
 
-Đây là chuyển đổi về trách nhiệm và kiểu dữ liệu, không phải thay hàng loạt import bằng tên mới. Các quan hệ thay thế nằm trong [Javadoc deprecated 3.4](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html).
+This is a shift in responsibilities and data types, not a mass find-and-replace of imports. The replacement relationships are listed in the [3.4 deprecated Javadoc](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/deprecated-list.html).
 
-### 3.2. Chữ ký custom factory cần được xem lại
+### 3.2. Custom Factory Signatures Need Review
 
-Đối với một subclass tùy biến `RepositoryFactorySupport`, phần thay đổi chữ ký có thể được biểu diễn như sau. Đây chỉ là diff chữ ký; phần thân phải phù hợp với factory và store đang tích hợp:
+For a custom subclass of `RepositoryFactorySupport`, the signature change can be represented as follows. This is only a signature diff; the body must suit the factory and store being integrated:
 
 ```diff
  protected Optional<QueryLookupStrategy> getQueryLookupStrategy(
@@ -87,35 +87,35 @@ Những chuyển đổi đáng chú ý trong dòng API này:
 +    ValueExpressionDelegate valueExpressionDelegate)
 ```
 
-Giữ `@Override` trên phương thức triển khai để compiler phát hiện chữ ký không khớp với phiên bản đích. Sau đó kiểm tra cách phần thân chuyển delegate xuống query implementation. Nếu phần thân bỏ qua delegate rồi tự dựng một SpEL context rỗng, việc đổi chữ ký chưa bảo toàn hành vi.
+Keep `@Override` on the implementing method so the compiler catches signature mismatches against the target version. Then inspect how the body forwards the delegate to the query implementation. If the body ignores the delegate and builds an empty SpEL context itself, changing the signature alone has not preserved behavior.
 
-Overload cũ bị deprecated từ 3.4. Chữ ký mới được mô tả trong [RepositoryFactorySupport](https://www.springframework.org/spring-data/commons/docs/3.4.11/api/org/springframework/data/repository/core/support/RepositoryFactorySupport.html).
+The old overload was deprecated as of 3.4. The new signature is documented in [RepositoryFactorySupport](https://www.springframework.org/spring-data/commons/docs/3.4.11/api/org/springframework/data/repository/core/support/RepositoryFactorySupport.html).
 
-### 3.3. Vai trò của accessor và delegate
+### 3.3. Roles of the Accessor and Delegate
 
-`QueryMethodValueEvaluationContextAccessor` tạo `ValueEvaluationContextProvider` dựa trên mô tả `Parameters` của query method. Provider tiếp tục dùng giá trị đối số thực tế để tạo context cho một lần thực thi. Accessor cũng hỗ trợ biến thể reactive nếu evaluation context provider bên dưới là reactive. Không nên suy rằng chỉ đổi kiểu khai báo là đã chuyển xong việc lấy context reactive. Xem [Javadoc của accessor](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
+`QueryMethodValueEvaluationContextAccessor` creates a `ValueEvaluationContextProvider` based on the `Parameters` descriptor of a query method. The provider then uses actual argument values to build a context for a single execution. The accessor also supports a reactive variant if the underlying evaluation context provider is reactive. Do not assume that merely changing the declared type finishes migrating reactive context retrieval. See the [accessor Javadoc](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/QueryMethodValueEvaluationContextAccessor.html).
 
-`ValueExpressionDelegate` ghép parser với context accessor. Nó có thể parse biểu thức và tạo provider cho bộ tham số của một query method. Provider đó gắn với chính bộ tham số đã dùng để tạo nó, vì vậy không nên dùng provider của phương thức A cho phương thức B.
+`ValueExpressionDelegate` pairs a parser with a context accessor. It can parse expressions and create a provider for a query method's parameter set. That provider is bound to the exact parameter set used to create it, so do not reuse a provider from method A for method B.
 
-Khi framework đã truyền delegate có cấu hình ứng dụng xuống extension, nên sử dụng delegate đó. `ValueExpressionDelegate.create()` tạo cấu hình mặc định với `StandardEnvironment` và evaluation context không có extension; nó không thay thế một cách tương đương cho context của ứng dụng đã đăng ký thêm chức năng. Các đặc điểm này được mô tả tại [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
+When the framework passes a delegate configured for the application down to an extension, use that delegate. `ValueExpressionDelegate.create()` constructs a default configuration with `StandardEnvironment` and an evaluation context without extensions; it is not an equivalent substitute for an application context with registered extensions. These details are documented at [ValueExpressionDelegate](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/ValueExpressionDelegate.html).
 
-## 4. Value expression: cú pháp, parse và evaluate
+## 4. Value Expressions: Syntax, Parsing, and Evaluation
 
-### 4.1. Ba dạng đầu vào
+### 4.1. Three Input Forms
 
-Value expression kết hợp khả năng tính toán của SpEL với property placeholder:
+Value expressions combine SpEL evaluation capabilities with property placeholders:
 
-| Đầu vào | Cách hiểu |
+| Input | Interpretation |
 | --- | --- |
-| `#{#kind}` | Lấy biến `kind` từ SpEL evaluation context. |
-| `${catalog.region:vn}` | Lấy cấu hình `catalog.region`, dùng `vn` làm giá trị mặc định. |
-| `catalog-${catalog.region:vn}-#{#kind}` | Ghép literal, placeholder và SpEL thành một giá trị. |
+| `#{#kind}` | Reads variable `kind` from the SpEL evaluation context. |
+| `${catalog.region:vn}` | Reads configuration `catalog.region`, using `vn` as the default value. |
+| `catalog-${catalog.region:vn}-#{#kind}` | Combines literals, placeholders, and SpEL into one value. |
 
-Đây là cú pháp biểu thức ở mức Commons. Khi đặt vào query, store còn quyết định tiền tố và cách bind. Hỗ trợ biểu thức trong mapping annotation cũng phụ thuộc module; không thể suy rằng mọi annotation JPA hỗ trợ vì Commons có parser. Phạm vi này được giải thích trong [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
+This is expression syntax at the Commons level. When placed inside a query, the store determines prefixes and binding behavior. Expression support in mapping annotations is also module-dependent; do not assume every JPA annotation supports it merely because Commons has a parser. This scope is explained in [Value Expressions Fundamentals](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
 
-### 4.2. Ví dụ độc lập với database
+### 4.2. Database-Independent Example
 
-Ví dụ dưới dùng API có ở mốc 3.4 và không cần annotation query của store. `ValueExpressionParser.create()` không nhận đối số có từ 3.4; khi đối chiếu 3.3 cần kiểm tra overload nhận `ValueParserConfiguration`.
+The example below uses APIs present at the 3.4 milestone and does not require store query annotations. No-arg `ValueExpressionParser.create()` is available from 3.4; when comparing against 3.3, check the overload accepting `ValueParserConfiguration`.
 
 ```java
 import java.util.Map;
@@ -155,25 +155,25 @@ public class ValueExpressionExample {
 }
 ```
 
-Điểm cần quan sát là cùng một biểu thức đã parse được dùng với hai context. Tên vùng lấy từ `Environment`; loại tài nguyên lấy từ biến SpEL. Đối tượng biểu thức không tự chứa lựa chọn `book` hay `course` của một lần sử dụng.
+The key observation is that the same parsed expression is reused across two contexts. The region name comes from `Environment`; the resource kind comes from a SpEL variable. The expression object itself does not retain the `book` or `course` choice from a single use.
 
-Parser tạo biểu thức để evaluate nhiều lần. `ValueExpression.evaluate(...)` trả về `Object`, nên code gọi phải xử lý kiểu kết quả phù hợp thay vì mặc định mọi biểu thức đều trả về chuỗi. Ví dụ trên tạo chuỗi do có phần template literal. Hợp đồng evaluate được ghi tại [ValueExpression](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpression.html), còn các overload tạo parser có tại [ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpressionParser.html).
+The parser creates an expression meant to be evaluated repeatedly. `ValueExpression.evaluate(...)` returns `Object`, so caller code must handle the result type appropriately instead of assuming every expression returns a string. The example above produces a string due to the template literals. The evaluation contract is documented at [ValueExpression](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpression.html), and parser factory overloads at [ValueExpressionParser](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/expression/ValueExpressionParser.html).
 
-### 4.3. Cache biểu thức và cache kết quả là hai quyết định khác nhau
+### 4.3. Caching Expressions vs. Caching Results Are Two Different Decisions
 
-Biểu thức đã parse có thể tái sử dụng an toàn giữa các luồng; việc evaluate vẫn cần context phù hợp cho lần gọi. Khuyến nghị cache biểu thức được nêu trong [tài liệu value expressions](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
+Parsed expressions can be reused safely across threads; evaluation still requires the appropriate context per call. Expression caching is recommended in the [value expressions documentation](https://docs.spring.io/spring-data/commons/reference/value-expressions.html).
 
-Trong ví dụ, có thể giữ `RESOURCE_NAME` làm hằng dùng chung. Nếu thay vào đó chỉ tính một lần rồi cache kết quả `catalog-sg-book`, lần gọi dành cho khóa học sẽ nhận sai tài nguyên. Tương tự, giữ một `StandardEvaluationContext` mutable làm field rồi thay `kind` liên tục sẽ làm các lần gọi đồng thời chia sẻ dữ liệu.
+In the example, `RESOURCE_NAME` can be kept as a shared constant. If instead you evaluate once and cache the result `catalog-sg-book`, a subsequent call for courses will receive the wrong resource. Likewise, keeping a mutable `StandardEvaluationContext` in a field and mutating `kind` repeatedly causes concurrent calls to share state.
 
-Một thiết kế rõ ràng là giữ template đã parse ở phạm vi dùng chung, còn dữ liệu phụ thuộc đối số nằm trong context của lần evaluate. Nếu thật sự cần cache kết quả, khóa cache phải phản ánh mọi đầu vào ảnh hưởng đến kết quả và có chính sách hết hạn tương ứng.
+A clean design keeps parsed templates in shared scope while keeping argument-dependent data in the evaluation-time context. If result caching is genuinely needed, the cache key must reflect every input affecting the result along with an appropriate expiration policy.
 
-Chỉ parse template từ nguồn được ứng dụng tin cậy. Giá trị người dùng nhập nên đi qua tham số, thay vì trở thành mã biểu thức mới.
+Only parse templates from sources trusted by the application. User-supplied inputs should flow through parameters rather than becoming new expression code.
 
-## 5. Value expression trong query được bind như thế nào?
+## 5. How Are Value Expressions in Queries Bound?
 
-`ValueExpressionQueryRewriter` nhận biết biểu thức trong query, thay chúng bằng bind variable và lưu liên hệ giữa biến được sinh ra với biểu thức tương ứng. Biến thể evaluator dùng metadata tham số và đối số hiện tại để tính giá trị. Hợp đồng này có tại [ValueExpressionQueryRewriter](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/ValueExpressionQueryRewriter.html).
+`ValueExpressionQueryRewriter` identifies expressions in a query, replaces them with bind variables, and records the mapping between generated variables and their corresponding expressions. Evaluator variants use parameter metadata and current arguments to compute values. This contract is documented at [ValueExpressionQueryRewriter](https://docs.spring.io/spring-data/commons/docs/3.4.x/api/org/springframework/data/repository/query/ValueExpressionQueryRewriter.html).
 
-Ví dụ sau chỉ minh họa cấu trúc SQL và marker; khi dùng thực tế phải chọn `@Query` cùng cú pháp được store hỗ trợ:
+The following example only illustrates SQL structure and markers; in practice, choose `@Query` and syntax supported by the store:
 
 ```sql
 select * from course_record
@@ -181,39 +181,39 @@ where locale = :${catalog.locale:vi}
   and category = :#{#category}
 ```
 
-Một cách biểu diễn kết quả xử lý là:
+One way to represent the processing output is:
 
 ```text
 Template query
   locale = :${catalog.locale:vi}
   category = :#{#category}
 
-Query dùng bind variable, tên chỉ để minh họa
+Query using bind variables, names for illustration only
   locale = :generated_0
   category = :generated_1
 
-Giá trị của một lần gọi
+Values for one invocation
   generated_0 -> "vi"
   generated_1 -> "backend"
 ```
 
-Tên bind variable thực tế do hạ tầng tích hợp quyết định. Ví dụ giả định `category` đã được đưa vào evaluation context; việc truy cập theo tên còn tùy cách framework nhận biết tên tham số hoặc annotation khai báo tham số. Không mặc định biến `#category` tồn tại trong mọi context tự dựng.
+Actual bind variable names are determined by the integration infrastructure. The example assumes `category` has been placed in the evaluation context; accessing it by name also depends on how the framework detects parameter names or parameter-binding annotations. Do not assume `#category` exists in every custom-built context.
 
-Trong kịch bản này, biểu thức cung cấp **giá trị** cho điều kiện. Không dùng bind value để thay tên bảng, tên cột hoặc từ khóa sắp xếp. Nếu cần chọn trường sort động, nên dùng abstraction `Sort` phù hợp với store hoặc một tập lựa chọn được kiểm soát.
+In this scenario, expressions supply **values** for conditions. Do not use bind values to substitute table names, column names, or sort keywords. If dynamic sort fields are needed, use a store-appropriate `Sort` abstraction or a controlled allowlist.
 
-Ví dụ cũng cho thấy hai giai đoạn cần giữ riêng trong extension: query template có thể được phân tích trước, còn giá trị `category` phải được tính lại theo đối số. Dùng dữ liệu của lần gọi đầu tiên để hoàn tất query dùng chung sẽ khiến những lần gọi sau có thể dùng sai bộ lọc.
+The example also highlights two stages to keep separate in extensions: the query template can be parsed ahead of time, whereas the `category` value must be recomputed per argument. Using data from the first invocation to finalize a shared query will cause subsequent calls to use the wrong filter.
 
-## 6. Fragment metadata: hiểu repository đang gọi mình
+## 6. Fragment Metadata: Knowing Which Repository Is Calling
 
-### 6.1. Bài toán tái sử dụng
+### 6.1. The Reuse Problem
 
-Giả sử có một fragment dùng cho cả `CourseRepository` và `BookRepository`. Fragment có thể cần biết domain type để chọn bộ chuyển đổi, cấu hình tìm kiếm hoặc namespace của tài nguyên bên ngoài. Nếu gắn cứng `Course.class` trong implementation dùng chung, fragment sẽ không còn phục vụ đúng repository dành cho sách.
+Suppose a fragment serves both `CourseRepository` and `BookRepository`. The fragment may need the domain type to select a converter, search configuration, or external resource namespace. Hardcoding `Course.class` inside the shared implementation prevents the fragment from serving the book repository properly.
 
-Từ 3.4, `RepositoryMethodContext` cung cấp metadata repository cùng phương thức đang được gọi. Context là thông tin của lời gọi hiện tại. `getMethod()` phản ánh phương thức trên repository interface, không nhất thiết là đối tượng `Method` của implementation nhận lời gọi. Các điều kiện sử dụng được mô tả tại [RepositoryMethodContext](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html).
+Since 3.4, `RepositoryMethodContext` provides repository metadata along with the method currently being invoked. The context belongs to the current invocation. `getMethod()` reflects the method on the repository interface, not necessarily the `Method` object on the receiving implementation. Usage conditions are described at [RepositoryMethodContext](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html).
 
-### 6.2. Khai báo fragment và implementation
+### 6.2. Declaring the Fragment and Implementation
 
-Các đoạn mã dưới tương ứng với các kiểu Java riêng trong cùng package được repository scanning phát hiện. `Course` tiếp tục là domain type của ứng dụng.
+The snippets below correspond to separate Java types in the same package discovered by repository scanning. `Course` continues to be an application domain type.
 
 ```java
 public interface DomainTypeFragment<T> {
@@ -244,75 +244,75 @@ public interface CourseRepository
 }
 ```
 
-Với fragment được ghép đúng vào repository, lời gọi `courseRepository.repositoryDomainType()` đi qua repository proxy sẽ trả về `Course.class`. Nếu một `BookRepository` tương tự dùng `DomainTypeFragment<Book>`, implementation có thể dựa vào metadata để nhận `Book.class` mà không cần một nhánh hard-code theo từng repository.
+With the fragment properly composed into the repository, calling `courseRepository.repositoryDomainType()` through the repository proxy returns `Course.class`. If a similar `BookRepository` uses `DomainTypeFragment<Book>`, the implementation can rely on metadata to obtain `Book.class` without hardcoding a branch per repository.
 
-`RepositoryMetadataAccess` là marker dành cho **implementation fragment**. Khi composition có fragment mang marker này, hạ tầng bật khả năng cung cấp invocation metadata cho repository tương ứng. Nên đặt marker trên implementation như trong ví dụ. Xem [RepositoryMetadataAccess](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryMetadataAccess.html).
+`RepositoryMetadataAccess` is a marker for **fragment implementations**. When composition includes a fragment carrying this marker, infrastructure enables invocation metadata exposure for the corresponding repository. Place the marker on the implementation as in the example. See [RepositoryMetadataAccess](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/support/RepositoryMetadataAccess.html).
 
-### 6.3. Cách bật metadata và chi phí
+### 6.3. Enabling Metadata and Its Cost
 
-Invocation metadata không được expose mặc định vì có thêm chi phí interception. Ngoài marker, có thể cấu hình factory bean bằng `setExposeMetadata(true)`. Nếu dùng `BeanPostProcessor`, nên chọn đúng repository cần tính năng này thay vì bật cho toàn bộ repository theo thói quen. Hai cách cấu hình được trình bày tại [Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
+Invocation metadata is not exposed by default because it adds interception overhead. Besides the marker, the factory bean can be configured with `setExposeMetadata(true)`. If using a `BeanPostProcessor`, target only the repositories that need this feature instead of enabling it on all repositories out of habit. Both configuration options are presented in [Custom Repository Implementations](https://docs.spring.io/spring-data/commons/reference/repositories/custom-implementations.html).
 
-Không cần bật metadata chỉ vì một repository có fragment. Ví dụ fragment đã được truyền đầy đủ cấu hình, hoặc hành vi không phụ thuộc repository nào gọi nó, có thể hoạt động mà không cần truy cập context.
+You do not need to enable metadata merely because a repository has a fragment. For example, a fragment injected with all required configuration, or whose behavior does not depend on which repository called it, can operate without accessing context.
 
-### 6.4. Vòng đời context
+### 6.4. Context Lifecycle
 
-Lời gọi sau không có repository proxy bao quanh:
+The following call has no surrounding repository proxy:
 
 ```java
 var fragment = new DomainTypeFragmentImpl<Course>();
 fragment.repositoryDomainType();
 ```
 
-Trường hợp này không đáp ứng điều kiện của `RepositoryMethodContext.getContext()`. Phương thức sẽ ném `IllegalStateException` nếu không có context hoặc repository chưa expose metadata. Điều kiện đó thuộc hợp đồng API, không phải dấu hiệu domain type chưa được ánh xạ. Xem [Javadoc getContext](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html).
+This case does not satisfy the contract of `RepositoryMethodContext.getContext()`. The method throws `IllegalStateException` if no context is active or the repository does not expose metadata. That condition is part of the API contract, not an indication that the domain type is unmapped. See [getContext Javadoc](https://docs.spring.io/spring-data/data-commons/docs/current/api/org/springframework/data/repository/core/RepositoryMethodContext.html).
 
-Factory expose metadata qua `ThreadLocal`, theo [RepositoryFactorySupport](https://www.springframework.org/spring-data/commons/docs/3.4.11/api/org/springframework/data/repository/core/support/RepositoryFactorySupport.html). Vì vậy, không suy rằng context tự theo một tác vụ chạy trên executor khác hoặc phần xử lý reactive được defer đến sau khi lời gọi ban đầu kết thúc.
+The factory exposes metadata via `ThreadLocal`, according to [RepositoryFactorySupport](https://www.springframework.org/spring-data/commons/docs/3.4.11/api/org/springframework/data/repository/core/support/RepositoryFactorySupport.html). Therefore, do not assume the context automatically follows tasks running on another executor or reactive processing deferred after the initial call returns.
 
-Nếu thao tác về sau chỉ cần domain type, hãy lấy `Class<?>` tại thời điểm context hợp lệ rồi truyền dữ liệu đó vào tác vụ. Không giữ invocation context trong field của một singleton. Một fragment dùng chung có thể phục vụ nhiều repository và nhiều lời gọi đồng thời.
+If later work only needs the domain type, extract `Class<?>` while the context is valid and pass that value into the task. Do not store the invocation context in a singleton field. A shared fragment can serve multiple repositories and concurrent invocations.
 
-Cũng cần tách bạch hai khái niệm: `RepositoryMetadata` mô tả repository; `RepositoryMethodContext` là lối vào metadata của lời gọi hiện tại. Nó không phải auditing context và không tự cung cấp danh tính người dùng hay tenant đang đăng nhập.
+Also keep two concepts distinct: `RepositoryMetadata` describes the repository; `RepositoryMethodContext` is the entry point to the current invocation's metadata. It is not an auditing context and does not automatically supply the logged-in user or tenant identity.
 
-## 7. Liên hệ với AOT
+## 7. Relationship to AOT
 
-Trong chương “Phiên bản và AOT”, ba thay đổi trên có hệ quả thực tế đối với cách thiết kế extension. AOT không biến metadata của lần gọi thành dữ liệu có sẵn ở mọi nơi, cũng không biến một biểu thức phụ thuộc đối số thành hằng số.
+In the "Versions and AOT" chapter, these three changes have practical consequences for how extensions are designed. AOT neither turns per-invocation metadata into globally available static data nor turns an argument-dependent expression into a constant.
 
-Với ví dụ khóa học, có thể nhận biết sớm query template và kiểu `Course`, nhưng giá trị `category` của yêu cầu tiếp theo vẫn là dữ liệu runtime. Do đó, thiết kế nên giữ ranh giới giữa thông tin có thể chuẩn bị trước và dữ liệu phải cung cấp theo lần gọi.
+In the course example, the query template and `Course` type can be recognized early, yet the `category` value of the next request remains runtime data. Hence, designs should maintain the boundary between information preparable ahead of time and data that must be supplied per call.
 
-| Thông tin | Cách sử dụng phù hợp trong thiết kế ví dụ |
+| Information | Appropriate Usage in the Example Design |
 | --- | --- |
-| Chuỗi template biểu thức do lập trình viên khai báo | Parse và tái sử dụng biểu thức khi phù hợp. |
-| Kiểu repository, kiểu domain và phương thức được khai báo | Giữ đủ thông tin kiểu để hạ tầng có thể phân tích. |
-| Đối số `category` | Cấp lại qua context mỗi lần thực thi. |
-| Invocation context của fragment | Chỉ truy cập trong phạm vi lời gọi có expose metadata. |
-| Tên kiểu được ghép từ chuỗi hoặc reflection tùy biến | Xác định nhu cầu runtime hints theo phiên bản và đường chạy thực tế. |
+| Developer-declared expression template string | Parse and reuse the expression where appropriate. |
+| Repository type, domain type, and declared methods | Preserve sufficient type info for infrastructure analysis. |
+| `category` argument | Supply again via context on each execution. |
+| Fragment invocation context | Access only within the scope of an invocation exposing metadata. |
+| Type names built from strings or custom reflection | Identify runtime hint needs per actual version and execution path. |
 
-Bảng này là hướng suy luận thiết kế, không phải cam kết rằng mọi fragment hoặc mọi SpEL expression đều tương thích native image. Nếu extension có mục tiêu native, cần kiểm chứng đường gọi repository, biểu thức, reflection và dependency của chính store trong quy trình build phù hợp. Một lần chạy thành công trên JVM chưa xác nhận đường chạy native.
+This table is a design reasoning guide, not a guarantee that every fragment or every SpEL expression is native-image compatible. If an extension targets native, verify repository call paths, expressions, reflection, and the store's own dependencies in the appropriate build workflow. A single successful JVM run does not verify the native execution path.
 
-## 8. Trình tự migration trong một ứng dụng có extension
+## 8. Migration Sequence in an Application with Extensions
 
-Xét một thư viện nội bộ có custom repository factory, fragment tìm kiếm đa domain và query đọc cấu hình vùng. Có thể xử lý thay đổi theo thứ tự sau:
+Consider an internal library with a custom repository factory, a multi-domain search fragment, and queries reading region configuration. Changes can be handled in this sequence:
 
-1. **Xác định bộ phiên bản dùng cùng nhau.** Ghi nhận Commons, module store và thư viện extension trong dependency thực tế; dùng bộ quản lý dependency của ứng dụng để giữ chúng tương thích.
-2. **Phân loại nơi sử dụng API.** Tách khai báo repository ứng dụng khỏi custom factory, provider và query rewriter để sửa đúng lớp.
-3. **Đổi điểm tích hợp query.** Dùng chữ ký nhận `ValueExpressionDelegate` theo phiên bản đích và truyền tiếp cấu hình cần thiết cho implementation.
-4. **Giữ đúng nguồn dữ liệu.** Đảm bảo `Environment`, context extension và đối số phương thức vẫn đến được nơi evaluate.
-5. **Bật fragment metadata có chọn lọc.** Đặt `RepositoryMetadataAccess` ở implementation cần nó hoặc cấu hình factory tương ứng.
-6. **Xem lại vòng đời dữ liệu.** Tái sử dụng biểu thức đã parse; không chia sẻ kết quả phụ thuộc lần gọi hay invocation context mutable.
-7. **Kiểm chứng hành vi ở quy trình dự án.** Gọi hai repository khác domain, thay đổi đối số và cấu hình, rồi kiểm tra đường native nếu đó là mục tiêu triển khai.
+1. **Identify the compatible version set.** Record Commons, store modules, and extension libraries in resolved dependencies; use the application's dependency management to keep them aligned.
+2. **Classify API usage sites.** Separate application repository declarations from custom factories, providers, and query rewriters so each layer is updated properly.
+3. **Update query integration points.** Use the signature accepting `ValueExpressionDelegate` per target version and pass required configuration down to implementations.
+4. **Preserve data sources.** Ensure `Environment`, extension contexts, and method arguments still reach evaluation.
+5. **Enable fragment metadata selectively.** Place `RepositoryMetadataAccess` on implementations that need it or configure the factory accordingly.
+6. **Review data lifecycles.** Reuse parsed expressions; do not share call-dependent results or mutable invocation contexts.
+7. **Verify behavior in the project workflow.** Call two repositories with different domains, vary arguments and configuration, and test the native path if that is a deployment target.
 
-Một dấu hiệu sửa chưa đủ là compiler hết cảnh báo nhưng query không còn nhận property từ ứng dụng. Một dấu hiệu khác là fragment chạy tốt khi gọi qua repository, nhưng test gọi trực tiếp implementation lại lỗi context. Hai tình huống này cần kiểm tra cấu hình và đường gọi tương ứng.
+One sign of an incomplete fix is the compiler clearing warnings while queries no longer receive application properties. Another sign is a fragment working when called through the repository while tests calling the implementation directly fail on context access. Both cases require inspecting configuration and call paths accordingly.
 
-## 9. Nhận diện lỗi theo triệu chứng
+## 9. Symptom-Based Diagnosis
 
-| Triệu chứng | Khả năng cần xem xét | Điểm đối chiếu |
+| Symptom | Possibilities to Examine | Reference Point |
 | --- | --- | --- |
-| `@Override` không còn khớp | Chữ ký factory thay đổi hoặc dependency đích khác dự kiến | Javadoc của đúng `RepositoryFactorySupport` đang dùng. |
-| `NoSuchMethodError` khi khởi động | Các artifact Commons, store hoặc extension không cùng bộ tương thích | Dependency được resolve trong ứng dụng thực tế. |
-| Query mất giá trị cấu hình sau migration | Tự tạo default delegate làm mất `Environment` ứng dụng | Delegate và accessor được truyền vào query implementation. |
-| Không tìm thấy biến trong biểu thức | Context chưa chứa biến hoặc tên tham số chưa được nhận biết | Cách tạo context, tên biến và cơ chế khai báo tham số của store. |
-| Fragment ném `IllegalStateException` | Gọi ngoài repository invocation hoặc chưa expose metadata | Composition, marker, factory và thời điểm gọi `getContext()`. |
-| Hai repository nhận cùng một domain type sai | Lưu metadata của lần gọi trước trong field dùng chung | Vòng đời fragment và vị trí đọc metadata. |
-| Giá trị bộ lọc không đổi giữa các lần gọi | Cache kết quả evaluate thay cho template | Khóa cache và thời điểm đưa đối số vào context. |
+| `@Override` no longer matches | Factory signature changed or target dependency differs from expected | Javadoc of the exact `RepositoryFactorySupport` in use. |
+| `NoSuchMethodError` on startup | Commons, store, or extension artifacts are not from the same compatible set | Actually resolved dependencies in the application. |
+| Queries lose configuration values after migration | Creating a default delegate drops the application's `Environment` | Delegate and accessor passed into the query implementation. |
+| Variable not found in expression | Context lacks variable or parameter name is not recognized | Context creation, variable names, and store parameter declaration mechanisms. |
+| Fragment throws `IllegalStateException` | Called outside a repository invocation or metadata not exposed | Composition, marker, factory, and `getContext()` call timing. |
+| Two repositories receive the same wrong domain type | Previous call's metadata stored in a shared field | Fragment lifecycle and where metadata is read. |
+| Filter value never changes across calls | Evaluated result cached instead of the template | Cache key and when arguments enter the context. |
 
-Các triệu chứng trong bảng là hướng khoanh vùng, không phải kết luận chắc chắn chỉ từ tên exception. Ví dụ `NoSuchMethodError` vẫn cần nhìn chữ ký thiếu và artifact chứa caller để xác định thành phần bị lệch.
+The symptoms in this table are pointers for scoping the problem, not definitive conclusions from an exception name alone. For instance, `NoSuchMethodError` still requires inspecting the missing signature and the caller's artifact to pinpoint the mismatched component.
 
-Sau bài này, điều cần giữ khi đọc một migration là chuỗi trách nhiệm: factory chọn cách tạo query; delegate cung cấp parser và context factory; context mang dữ liệu cho lần evaluate; fragment chỉ đọc invocation metadata khi lời gọi repository đang cung cấp nó. Hiểu từng ranh giới giúp extension tiếp tục phục vụ đúng repository và đúng bộ đối số sau khi đổi phiên bản.
+After this lesson, the thread to keep in mind when reading a migration is the chain of responsibility: the factory chooses how queries are created; the delegate supplies the parser and context factory; the context carries data for a single evaluation; and fragments read invocation metadata only while a repository call is actively providing it. Understanding each boundary helps extensions continue serving the right repositories and argument sets across version changes.

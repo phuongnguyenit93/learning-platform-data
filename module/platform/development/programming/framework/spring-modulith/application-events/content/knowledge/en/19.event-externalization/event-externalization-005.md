@@ -1,10 +1,10 @@
-# Tên đích của event
+# Event Target Names
 
-## Tên đích giải quyết việc gì?
+## What do target names solve?
 
-Khi một application event cần rời khỏi ứng dụng Spring Modulith để đến Kafka, RabbitMQ hoặc một hệ thống tích hợp khác, publisher cần chỉ ra event đó được chuyển đến đâu. Tên đích (*externalization target*) là định danh dùng cho mục đích định tuyến này.
+When an application event needs to leave a Spring Modulith application for Kafka, RabbitMQ, or another integration system, the publisher must specify where that event should be routed. The target name (*externalization target*) is the identifier used for this routing purpose.
 
-Trong Spring Modulith, một event có thể khai báo đích externalization bằng annotation `@Externalized`. Ví dụ:
+In Spring Modulith, an event can declare its externalization target using the `@Externalized` annotation. For example:
 
 ~~~java
 import org.springframework.modulith.events.Externalized;
@@ -17,27 +17,27 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Chuỗi `commerce.orders.v1` là tên đích logic của event. Cơ chế externalization được cấu hình trong ứng dụng sử dụng định danh này để chuyển event đến đích tương ứng. Tên logic có thể được ánh xạ sang Kafka topic, RabbitMQ exchange hoặc một địa chỉ đích khác tùy integration đang dùng.
+The string `commerce.orders.v1` is the logical target name of the event. The externalization mechanism configured in the application uses this identifier to forward the event to the corresponding destination. The logical name can map to a Kafka topic, a RabbitMQ exchange, or another destination address depending on the integration in use.
 
-Tên đích giúp tách quyết định nghiệp vụ “event này được công bố cho luồng nào” khỏi chi tiết kết nối broker. Module Orders có thể công bố `OrderConfirmed` mà không cần biết địa chỉ máy chủ Kafka, tên virtual host RabbitMQ hay thông tin xác thực của hạ tầng.
+Target names separate the business decision "which stream is this event published to?" from broker connection details. The Orders module can publish `OrderConfirmed` without knowing Kafka server addresses, RabbitMQ virtual host names, or infrastructure credentials.
 
-## Phân biệt event type, target và broker destination
+## Distinguishing event type, target, and broker destination
 
-Ba khái niệm này thường bị dùng lẫn nhau, nhưng chúng trả lời ba câu hỏi khác nhau:
+These three concepts are often used interchangeably, yet they answer three distinct questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Event type | Điều gì đã xảy ra? | `OrderConfirmed` |
-| Externalization target | Event được công bố vào luồng tích hợp logic nào? | `commerce.orders.v1` |
-| Broker destination | Hạ tầng nhận event ở địa chỉ vật lý nào? | Kafka topic `commerce.orders.v1` hoặc RabbitMQ exchange tương ứng |
+| Event type | What happened? | `OrderConfirmed` |
+| Externalization target | Which logical integration stream is the event published to? | `commerce.orders.v1` |
+| Broker destination | At which physical address does infrastructure receive the event? | Kafka topic `commerce.orders.v1` or corresponding RabbitMQ exchange |
 
-Một event type có thể được công bố đến một target có tên khác. Một target cũng có thể được ánh xạ sang destination khác nhau ở từng môi trường. Ví dụ, cùng target `commerce.orders.v1` có thể được ánh xạ tới topic `dev.commerce.orders.v1` ở môi trường phát triển và `prod.commerce.orders.v1` ở production.
+An event type can be published to a target with a different name. A target can also map to different destinations across environments. For example, the same `commerce.orders.v1` target can map to topic `dev.commerce.orders.v1` in development and `prod.commerce.orders.v1` in production.
 
-Tên target không tự tạo topic, exchange hoặc queue. Hạ tầng broker và cấu hình integration phải bảo đảm destination đã tồn tại, có quyền truy cập và có chính sách lưu giữ phù hợp.
+A target name does not automatically create topics, exchanges, or queues. Broker infrastructure and integration configuration must ensure the destination exists, has proper access permissions, and has an appropriate retention policy.
 
-## Khai báo target bằng Spring Modulith
+## Declaring targets with Spring Modulith
 
-Đặt `@Externalized` trên kiểu event để thể hiện event đó cần được externalize:
+Place `@Externalized` on the event type to indicate that the event should be externalized:
 
 ~~~java
 @Externalized("commerce.orders.v1")
@@ -48,7 +48,7 @@ public record OrderConfirmed(
 ) {}
 ~~~
 
-Publisher vẫn phát application event trong transaction nghiệp vụ như bình thường:
+The publisher still emits the application event inside the business transaction as usual:
 
 ~~~java
 @Service
@@ -74,72 +74,72 @@ public class OrderConfirmationService {
 }
 ~~~
 
-Publisher không cần truyền tên topic vào từng lần gọi `publishEvent`. Target được gắn với loại event, giúp mọi nơi phát cùng loại event dùng chung một quy ước externalization.
+The publisher does not need to pass a topic name on every `publishEvent` call. The target is bound to the event type, ensuring every place publishing that event type follows the same externalization convention.
 
-Cách khai báo này cũng làm rõ ý định khi đọc mã nguồn: `OrderConfirmed` là event được đưa ra ngoài ứng dụng. Các event chỉ phục vụ giao tiếp nội bộ có thể không cần annotation externalization.
+This declaration also clarifies intent when reading source code: `OrderConfirmed` is an event exported outside the application. Events used strictly for internal communication do not need an externalization annotation.
 
-## Chọn tên target theo ngôn ngữ nghiệp vụ
+## Choosing target names in business language
 
-Tên target nên phản ánh luồng dữ liệu mà consumer cần đăng ký nhận. Một tên tốt giúp đội phát triển nhận ra miền nghiệp vụ, nhóm sự kiện và phiên bản hợp đồng mà không phải đọc mã publisher.
+Target names should reflect the data stream consumers need to subscribe to. A good name lets development teams recognize the business domain, event group, and contract version without reading the publisher's code.
 
-Một quy ước có thể dùng:
+One convention you can use:
 
 ~~~text
 <domain>.<aggregate-or-capability>.<event-group>.v<major-version>
 ~~~
 
-Ví dụ:
+Examples:
 
-| Target | Ý nghĩa |
+| Target | Meaning |
 |---|---|
-| `commerce.orders.v1` | Các sự kiện đơn hàng của miền commerce, hợp đồng phiên bản 1 |
-| `identity.customers.v1` | Các sự kiện khách hàng của miền identity |
-| `billing.invoices.v1` | Các sự kiện hóa đơn của miền billing |
-| `fulfillment.shipments.v1` | Các sự kiện giao vận của miền fulfillment |
+| `commerce.orders.v1` | Order events of the commerce domain, contract version 1 |
+| `identity.customers.v1` | Customer events of the identity domain |
+| `billing.invoices.v1` | Invoice events of the billing domain |
+| `fulfillment.shipments.v1` | Shipment events of the fulfillment domain |
 
-Không có một cấu trúc tên duy nhất phù hợp với mọi hệ thống. Điều quan trọng là thống nhất một quy ước, ghi rõ ý nghĩa từng phần và áp dụng nhất quán cho publisher, consumer, cấu hình broker và tài liệu vận hành.
+No single naming structure fits every system. What matters is agreeing on one convention, documenting the meaning of each segment, and applying it consistently across publishers, consumers, broker configurations, and operational documentation.
 
-Nên ưu tiên:
+Prefer:
 
-- Tên ổn định theo miền nghiệp vụ hoặc capability.
-- Chữ thường và dấu chấm để phân tách các phần.
-- Phiên bản hợp đồng khi cần thay đổi không tương thích.
-- Tên ngắn, dễ đọc và không phụ thuộc vào tên class Java.
-- Một danh mục target có chủ sở hữu và mô tả rõ ràng.
+- Names that are stable by business domain or capability.
+- Lowercase letters and dots separating segments.
+- A contract version when incompatible changes are needed.
+- Short, readable names independent of Java class names.
+- A target catalog with clear owners and descriptions.
 
-Tránh dùng tên gắn với một method, package hoặc tên nhóm phát triển như `OrderService.confirmOrder.result`. Những chi tiết này dễ đổi khi refactor nhưng không thể hiện hợp đồng mà consumer phụ thuộc.
+Avoid names tied to a method, package, or team name such as `OrderService.confirmOrder.result`. Those details change easily during refactoring and fail to express the contract consumers depend on.
 
-## Chọn mức độ gom nhóm event
+## Choosing the level of event grouping
 
-Một quyết định quan trọng là mỗi target chứa một loại event hay một nhóm event có liên quan.
+An important decision is whether each target holds one event type or a group of related events.
 
-**Một target cho mỗi event type** phù hợp khi mỗi loại event có chính sách lưu giữ, quyền truy cập, tải hoặc nhóm consumer khác nhau. Cách này tạo ranh giới rõ nhưng có thể làm số lượng topic hoặc exchange tăng nhanh.
+**One target per event type** works well when each event type has different retention policies, access permissions, throughput, or consumer sets. This establishes clear boundaries, though it can cause topic or exchange counts to grow rapidly.
 
-**Một target cho một nhóm event nghiệp vụ** phù hợp khi các event cùng miền có chung chính sách vận hành và consumer thường cần đăng ký nhận cả nhóm. Khi đó payload hoặc metadata phải giúp consumer phân biệt event type.
+**One target per business event group** works well when events in the same domain share operational policies and consumers typically subscribe to the whole group. In that case, the payload or metadata must allow consumers to distinguish event types.
 
-Ví dụ, nhóm `commerce.orders.v1` có thể chứa `OrderPlaced`, `OrderConfirmed` và `OrderCancelled`. Consumer cần xử lý từng loại dựa trên event type trong envelope hoặc metadata do integration cung cấp.
+For example, the `commerce.orders.v1` group might contain `OrderPlaced`, `OrderConfirmed`, and `OrderCancelled`. Consumers handle each type based on the event type in the envelope or metadata provided by the integration.
 
-| Tiêu chí | Target theo từng event | Target theo nhóm |
+| Criterion | Per-event target | Grouped target |
 |---|---|---|
-| Cô lập quyền truy cập | Dễ tách riêng | Cần kiểm soát ở mức nhóm |
-| Chính sách retention | Có thể khác nhau theo event | Thường dùng chung |
-| Số lượng destination | Nhiều hơn | Ít hơn |
-| Consumer nhận nhiều event | Phải đăng ký nhiều target | Có thể đăng ký một target |
-| Thay đổi hợp đồng | Cô lập theo từng loại | Cần quản lý tương thích trong cả nhóm |
+| Access control isolation | Easy to separate | Must be controlled at group level |
+| Retention policy | Can differ per event | Usually shared |
+| Number of destinations | Higher | Lower |
+| Consumers receiving multiple events | Must subscribe to multiple targets | Can subscribe to one target |
+| Contract changes | Isolated per type | Compatibility must be managed across the group |
 
-Không nên tạo target riêng cho từng consumer nếu tất cả consumer đang đọc cùng một luồng sự kiện nghiệp vụ. Với mô hình publish/subscribe, broker thường cung cấp cơ chế consumer group hoặc subscription riêng để nhiều consumer độc lập nhận cùng event. Target mô tả luồng được công bố; consumer group mô tả cách một nhóm consumer cùng tiêu thụ luồng đó.
+Do not create a separate target per consumer if all consumers are reading the same business event stream. In publish/subscribe models, brokers generally provide consumer groups or individual subscriptions so multiple independent consumers receive the same event. The target describes the published stream; the consumer group describes how a group of consumers jointly consumes that stream.
 
-## Target không phải routing key hay consumer group
+## Targets are not routing keys or consumer groups
 
-Khi thiết kế tích hợp, cần phân biệt thêm một số khái niệm của broker:
+When designing integrations, distinguish several additional broker concepts:
 
-- **Target** là tên đích logic mà event được externalize tới.
-- **Topic hoặc exchange** là destination được broker quản lý.
-- **Routing key** là thông tin định tuyến message bên trong broker, đặc biệt thường gặp với RabbitMQ.
-- **Partition key hoặc message key** giúp broker xác định phân vùng hoặc thứ tự tương đối của message, ví dụ trong Kafka.
-- **Consumer group** là nhóm consumer phối hợp đọc message; các group khác nhau có thể nhận cùng một message theo semantics của broker.
+- **Target** is the logical destination name an event is externalized to.
+- **Topic or exchange** is a destination managed by the broker.
+- **Routing key** is message routing metadata inside the broker, particularly common with RabbitMQ.
+- **Partition key or message key** helps the broker determine message partitioning or relative ordering, such as in Kafka.
+- **Consumer group** is a group of consumers coordinating to read messages; different groups can receive the same message per broker semantics.
 
-Ví dụ, tất cả event đơn hàng có thể đi tới target `commerce.orders.v1`, trong khi `orderId` được dùng làm message key để các event của cùng đơn hàng thường được xử lý trong cùng partition. Target không cần chứa từng order ID.
+For example, all order events can go to target `commerce.orders.v1`, while `orderId` serves as the message key so events for the same order are generally processed in the same partition. The target does not need to contain individual order IDs.
 
 ~~~text
 Application event
@@ -159,105 +159,105 @@ Broker destination
     +--> Consumer group: notifications
 ~~~
 
-Với RabbitMQ, integration có thể ánh xạ target sang exchange rồi dùng routing key để chọn queue. Với Kafka, target thường được ánh xạ sang topic, còn message key có thể được lấy từ định danh aggregate. Cách ánh xạ cụ thể thuộc cấu hình integration, không nên suy ra chỉ từ chuỗi annotation.
+With RabbitMQ, the integration can map a target to an exchange and use a routing key to select a queue. With Kafka, a target typically maps to a topic, while the message key can be derived from the aggregate identifier. The exact mapping belongs to integration configuration and should not be inferred solely from the annotation string.
 
-## Tên target và cấu hình theo môi trường
+## Target names and per-environment configuration
 
-Giữ tên target logic ổn định trong mã nguồn và xử lý khác biệt môi trường ở cấu hình triển khai. Ví dụ:
+Keep logical target names stable in source code and handle environment differences in deployment configuration. For example:
 
-| Môi trường | Target logic | Broker destination |
+| Environment | Logical target | Broker destination |
 |---|---|---|
 | Local | `commerce.orders.v1` | `local.commerce.orders.v1` |
 | Test | `commerce.orders.v1` | `test.commerce.orders.v1` |
 | Production | `commerce.orders.v1` | `prod.commerce.orders.v1` |
 
-Bảng này chỉ minh họa một chiến lược ánh xạ. Tên prefix có thể được áp dụng bởi cấu hình hoặc integration của hệ thống.
+This table only illustrates one mapping strategy. Prefixes can be applied by system configuration or the integration layer.
 
-Không nên viết cứng tên môi trường, hostname, credential hoặc namespace triển khai vào annotation. Làm như vậy khiến cùng một artifact khó chạy ở nhiều môi trường và dễ gây gửi nhầm dữ liệu. Các thông tin kết nối, prefix, quyền truy cập và địa chỉ broker nên được quản lý bằng cấu hình triển khai hoặc secret management.
+Do not hardcode environment names, hostnames, credentials, or deployment namespaces into annotations. Doing so makes the same artifact hard to run across environments and risks sending data to the wrong place. Connection details, prefixes, permissions, and broker addresses should be managed via deployment configuration or secret management.
 
-Khi kiểm tra cấu hình, cần xác nhận:
+When verifying configuration, confirm that:
 
-1. Target được annotation khai báo có mapping tương ứng.
-2. Destination vật lý tồn tại hoặc được provision đúng cách.
-3. Ứng dụng có quyền publish vào destination.
-4. Consumer có quyền subscribe hoặc bind vào destination.
-5. Serialization, content type và schema của payload thống nhất giữa producer và consumer.
-6. Môi trường test không thể vô tình publish vào destination production.
+1. The target declared in the annotation has a matching mapping.
+2. The physical destination exists or is properly provisioned.
+3. The application has permission to publish to the destination.
+4. Consumers have permission to subscribe or bind to the destination.
+5. Serialization, content type, and payload schema match between producer and consumer.
+6. Test environments cannot accidentally publish to production destinations.
 
-## Đặt tên có tính đến phiên bản hợp đồng
+## Naming with contract versioning in mind
 
-Tên target thường trở thành một phần của hợp đồng tích hợp. Consumer có thể cấu hình trực tiếp tên topic hoặc exchange, vì vậy đổi tên target có thể ảnh hưởng nhiều ứng dụng độc lập.
+Target names often become part of the integration contract. Consumers may configure topic or exchange names directly, so renaming a target can impact multiple independent applications.
 
-Khi payload thay đổi, hãy phân biệt thay đổi tương thích và không tương thích:
+When payloads change, distinguish compatible from incompatible changes:
 
-- Thêm một field tùy chọn mà consumer cũ có thể bỏ qua thường dễ triển khai hơn.
-- Đổi ý nghĩa hoặc kiểu dữ liệu của field hiện có có thể phá vỡ consumer.
-- Xóa field đang được consumer sử dụng là thay đổi không tương thích.
-- Thay đổi cách serialize hoặc envelope cũng có thể là thay đổi hợp đồng dù tên target không đổi.
+- Adding an optional field that old consumers can ignore is usually easier to roll out.
+- Changing the meaning or data type of an existing field can break consumers.
+- Removing a field in use by consumers is an incompatible change.
+- Changing serialization or envelope structure can also be a contract change even when the target name stays the same.
 
-Với thay đổi không tương thích, cân nhắc tạo target phiên bản mới, chẳng hạn `commerce.orders.v2`. Có thể cần giai đoạn chuyển tiếp trong đó publisher công bố hợp đồng cũ và mới, hoặc một adapter chuyển đổi dữ liệu để consumer di chuyển theo lịch riêng.
+For incompatible changes, consider creating a new versioned target such as `commerce.orders.v2`. A transition period may be needed during which the publisher emits both old and new contracts, or a transformation adapter helps consumers migrate on their own schedule.
 
-Không nên tăng version chỉ vì đổi tên class hoặc refactor nội bộ nếu hợp đồng bên ngoài không thay đổi. Ngược lại, không nên giữ nguyên version khi consumer phải sửa mã để hiểu payload mới.
+Do not bump the version solely because of class renames or internal refactoring if the external contract did not change. Conversely, do not keep the same version when consumers must modify code to understand the new payload.
 
-## Tránh target động làm phình topology
+## Avoid dynamic targets that bloat topology
 
-Tên target nên ổn định và có thể dự đoán. Không nên ghép ID khách hàng, đơn hàng hoặc dữ liệu đầu vào tùy ý vào tên destination để tạo ra một topic hay exchange mới cho từng đối tượng.
+Target names should be stable and predictable. Do not concatenate customer IDs, order IDs, or arbitrary input data into destination names to spawn a new topic or exchange per entity.
 
-Ví dụ, thiết kế target như `commerce.orders.<orderId>` có thể khiến số lượng destination tăng theo số đơn hàng, làm phức tạp provisioning, phân quyền, monitoring và cleanup.
+For example, designing a target like `commerce.orders.<orderId>` can make destination counts grow with order volume, complicating provisioning, authorization, monitoring, and cleanup.
 
-Nếu cần phân luồng theo đối tượng, hãy ưu tiên:
+When per-entity partitioning is needed, prefer:
 
-- Dùng một target ổn định cho nhóm event.
-- Đưa aggregate ID hoặc tenant ID vào payload hay metadata thích hợp.
-- Dùng message key, partition key hoặc routing key theo khả năng của broker.
-- Tách destination chỉ khi có lý do vận hành rõ ràng như phân quyền, retention, tải hoặc vùng dữ liệu.
+- Using one stable target for the event group.
+- Putting the aggregate ID or tenant ID into the payload or appropriate metadata.
+- Using message keys, partition keys, or routing keys according to broker capabilities.
+- Splitting destinations only for clear operational reasons such as authorization, retention, throughput, or data residency.
 
-Một số cơ chế externalization có thể hỗ trợ biểu thức để tính target. Chỉ sử dụng khả năng đó khi integration và phiên bản Spring Modulith đang dùng hỗ trợ rõ ràng, đồng thời giới hạn tập giá trị đầu ra. Không dùng biểu thức để biến dữ liệu không tin cậy thành tên destination tùy ý.
+Some externalization mechanisms may support expressions to compute targets. Only use that capability when your Spring Modulith version and integration explicitly support it, and constrain the set of output values. Never use expressions to turn untrusted data into arbitrary destination names.
 
-## Kiểm thử việc ánh xạ target
+## Testing target mapping
 
-Kiểm thử externalization cần xác nhận cả ý định trong mã nguồn và kết quả ánh xạ. Một số trường hợp nên kiểm tra:
+Testing externalization must confirm both the intent in source code and the mapping outcome. Cases to test include:
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 |---|---|
-| Event có `@Externalized` | Được chọn để externalize |
-| Event nội bộ không có annotation | Không bị gửi ra broker ngoài ý muốn |
-| Target đã khai báo có mapping | Event được gửi đến destination dự kiến |
-| Target không có mapping | Lỗi cấu hình được phát hiện sớm hoặc được xử lý theo chính sách đã định |
-| Môi trường test | Không gửi sang destination production |
-| Payload có event type khác nhau trong cùng target | Consumer phân biệt được loại event |
-| Thay đổi version | Consumer cũ và mới xử lý đúng hợp đồng được hỗ trợ |
+| Event with `@Externalized` | Selected for externalization |
+| Internal event without annotation | Not sent out to the broker unintentionally |
+| Declared target has mapping | Event is sent to the expected destination |
+| Target lacks mapping | Configuration error is caught early or handled per defined policy |
+| Test environment | Does not send to production destinations |
+| Payloads with different event types on the same target | Consumers distinguish event types |
+| Version changes | Old and new consumers handle supported contracts properly |
 
-Có thể kiểm tra annotation bằng test đơn vị, còn mapping target và việc gửi message nên được kiểm thử ở mức integration với broker giả lập hoặc broker dùng cho test. Test cần xác nhận destination, message key hoặc routing metadata nếu ứng dụng có sử dụng chúng.
+You can test annotations with unit tests, while target mapping and message delivery should be tested at the integration level using a simulated or test broker. Tests should assert destination, message key, or routing metadata if the application uses them.
 
-Tránh chỉ kiểm tra rằng một lời gọi publish đã xảy ra. Một message được gửi thành công tới sai topic vẫn là lỗi tích hợp.
+Avoid merely asserting that a publish call occurred. A message successfully sent to the wrong topic is still an integration failure.
 
-## Quan sát target trong môi trường chạy
+## Observing targets at runtime
 
-Tên target nên xuất hiện nhất quán trong log, metric và trace để đội vận hành lần theo đường đi của event. Các thông tin hữu ích gồm:
+Target names should appear consistently across logs, metrics, and traces so operations teams can follow an event's path. Useful details include:
 
-- Target logic được khai báo.
-- Destination vật lý sau khi mapping.
-- Event type và event ID.
-- Thời điểm publish và kết quả xác nhận từ broker.
-- Số publication chờ, lỗi và thời gian chờ lâu nhất nếu registry/integration cung cấp.
-- Số message theo target, partition hoặc queue tùy broker.
+- Declared logical target.
+- Physical destination after mapping.
+- Event type and event ID.
+- Publish timestamp and broker acknowledgement result.
+- Count of pending publications, failures, and oldest wait time if provided by the registry/integration.
+- Message counts per target, partition, or queue depending on the broker.
 
-Không đưa payload nhạy cảm, token hoặc thông tin xác thực vào log. Khi log có event ID và target, đội vận hành thường đã có đủ khóa để tra cứu message mà không cần ghi toàn bộ payload.
+Never log sensitive payloads, tokens, or credentials. When logs contain event ID and target, operators usually have sufficient keys to look up a message without logging the full payload.
 
-Nếu một target không có traffic, hãy kiểm tra publisher có phát event hay không, annotation có đúng kiểu event không, externalization selector có chọn event đó không, và mapping có trỏ tới destination đang được consumer theo dõi không. Nếu broker nhận message nhưng consumer không xử lý, kiểm tra subscription, consumer group, routing key, quyền truy cập và lỗi deserialize.
+If a target receives no traffic, check whether the publisher emits the event, whether the annotation is on the right event type, whether the externalization selector picks up the event, and whether the mapping points to the destination monitored by consumers. If the broker receives messages but consumers do not process them, check subscriptions, consumer groups, routing keys, permissions, and deserialization errors.
 
-## Quy trình đặt tên target
+## Target naming workflow
 
-Khi thêm một loại event cần externalize, thực hiện theo thứ tự:
+When adding an event type to externalize, follow this order:
 
-1. Xác định miền nghiệp vụ và nhóm consumer cần nhận event.
-2. Quyết định target đại diện cho một event type hay một nhóm event có chung chính sách vận hành.
-3. Chọn tên ổn định theo quy ước của hệ thống, có version khi hợp đồng cần quản lý phiên bản.
-4. Gắn `@Externalized` lên event type cần công bố.
-5. Cấu hình mapping target sang destination phù hợp cho từng môi trường.
-6. Xác định message key, routing key hoặc metadata riêng nếu cần phân vùng và định tuyến.
-7. Kiểm thử target, destination, payload và quyền publish/subscribe.
-8. Ghi lại owner, mục đích, schema, consumer và chính sách vòng đời của destination.
+1. Identify the business domain and consumer groups that need the event.
+2. Decide whether the target represents a single event type or a group of events sharing operational policies.
+3. Choose a stable name following system conventions, including a version when the contract requires version management.
+4. Annotate the event type to publish with `@Externalized`.
+5. Configure target-to-destination mappings for each environment.
+6. Define message keys, routing keys, or custom metadata if partitioning and routing are needed.
+7. Test the target, destination, payload, and publish/subscribe permissions.
+8. Document the destination's owner, purpose, schema, consumers, and lifecycle policy.
 
-Tên đích tốt làm cho ranh giới tích hợp dễ hiểu và dễ vận hành. Khi target ổn định, có quy ước rõ và được ánh xạ qua cấu hình, module Spring Modulith có thể công bố sự kiện theo ngôn ngữ nghiệp vụ trong khi broker vẫn được quản lý theo nhu cầu triển khai.
+Good target names make integration boundaries easy to understand and operate. When targets are stable, follow clear conventions, and are mapped through configuration, Spring Modulith modules can publish events in business language while brokers remain manageable per deployment needs.

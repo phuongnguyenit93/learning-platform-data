@@ -1,97 +1,97 @@
-# Test ordering và race condition trong Spring Batch
+# Testing ordering and race conditions in Spring Batch
 
-> **Chương:** Testing concurrency  
-> **Mục tiêu:** Thiết kế kiểm thử tái hiện được các lỗi **thứ tự xử lý**, **race condition**, lost update, ghi trùng, checkpoint lệch và stale worker khi mở rộng Spring Batch bằng multi-threaded step, parallel steps, local/remote partitioning và remote chunking. Thực hành dùng **Spring Batch 5.2.x**, **Java 17**, **JUnit Jupiter 5**, Spring Batch Test, PostgreSQL và các primitive của `java.util.concurrent`.  
-> **Nguyên tắc:** Test phải chứng minh **bất biến nghiệp vụ** dưới nhiều interleavings; không chỉ chạy một lần rồi khẳng định “không thấy lỗi”.
+> **Chapter:** Testing concurrency  
+> **Goal:** Design tests that reproduce **processing order**, **race condition**, lost update, duplicate write, checkpoint drift, and stale worker bugs when scaling Spring Batch with multi-threaded steps, parallel steps, local/remote partitioning, and remote chunking. Exercises use **Spring Batch 5.2.x**, **Java 17**, **JUnit Jupiter 5**, Spring Batch Test, PostgreSQL, and `java.util.concurrent` primitives.  
+> **Principle:** Tests must prove **business invariants** across multiple interleavings—never run once and claim "no bugs seen".
 
-## 1. Bài toán: Cùng input, kết quả khác nhau khi tăng worker
+## 1. Problem: same input, different outcomes as workers scale
 
-Một job đọc 100.000 sự kiện thanh toán, xử lý chunk 200 và ghi vào PostgreSQL. Chạy một luồng, tổng số event hợp lệ và số dư luôn đúng. Khi cấu hình `TaskExecutor` 8 luồng, đôi khi:
+A job reads 100,000 payment events, processes chunks of 200, and writes to PostgreSQL. On a single thread, valid event counts and balances are always accurate. When configuring an 8-thread `TaskExecutor`, occasionally:
 
-- Một event được ghi hai lần sau retry hoặc broker redelivery.
-- Hai luồng cùng đọc một item từ reader không thread-safe.
-- Item B hoàn thành trước A, làm trạng thái cuối phụ thuộc thứ tự ghi.
-- Chunk đã commit nhưng checkpoint chưa cập nhật; restart phát lại dữ liệu.
-- Hai partition có ranges chồng nhau.
-- Một worker cũ mất lease rồi vẫn tiếp tục ghi sau khi worker mới được cấp quyền.
-- Job `COMPLETED` nhưng business output thiếu bản ghi.
+- An event is written twice after retry or broker redelivery.
+- Two threads read the same item from a non-thread-safe reader.
+- Item B finishes before A, making the final state depend on write order.
+- A chunk commits yet the checkpoint never persists; restart replays data.
+- Two partitions have overlapping ranges.
+- An old worker loses its lease yet keeps writing after a new worker claims ownership.
+- The job ends `COMPLETED` while business output is missing records.
 
-Lỗi thường **biến mất** khi thêm `System.out.println`, chạy bằng debugger hay giảm số threads. Đó là đặc trưng của các lỗi timing-sensitive: việc quan sát hoặc tăng log có thể đổi lịch thực thi.
+Bugs often **vanish** when adding `System.out.println`, running under a debugger, or reducing thread counts. That is the hallmark of timing-sensitive bugs: observation or extra logging shifts execution schedules.
 
-Cách tiếp cận bài này:
+Our approach in this lesson:
 
-1. Mô tả rõ **correctness invariant** trước khi chạy test.
-2. Tạo một **interleaving có chủ đích** bằng latch/barrier thay vì hy vọng race tự xuất hiện.
-3. Kiểm tra cả **metadata Spring Batch** lẫn **business effect** trong nguồn/đích.
-4. Chạy integration tests trên database/middleware có semantics phù hợp, không dùng mỗi mock.
-5. Thêm stress/chaos tests để khám phá interleavings mới, nhưng không coi test stress thay thế unit test tái hiện xác định.
+1. Explicitly specify **correctness invariants** before running tests.
+2. Force **deliberate interleavings** using latches/barriers rather than hoping races appear by luck.
+3. Verify both **Spring Batch metadata** and **business effects** across source and sink.
+4. Run integration tests against databases/middleware with matching semantics rather than mocks alone.
+5. Add stress/chaos tests to discover new interleavings, without treating stress tests as substitutes for deterministic unit reproduction.
 
-## 2. Phân biệt các loại ordering
+## 2. Distinguishing types of ordering
 
-Trong Spring Batch, “thứ tự” có nhiều nghĩa:
+In Spring Batch, "order" has multiple meanings:
 
-| Loại thứ tự | Câu hỏi | Có được framework bảo đảm tự động? |
+| Order type | Question | Guaranteed automatically by framework? |
 | --- | --- | --- |
-| **Source order** | Item nào được reader trả về trước? | Phụ thuộc reader và snapshot/SQL ordering |
-| **Processor start order** | Thread nào bắt đầu process trước? | Không cố định khi chạy song song |
-| **Processor completion order** | Item nào hoàn tất xử lý trước? | Không cố định |
-| **Chunk composition** | Những item nào nằm cùng chunk? | Có thể khác khi step multi-threaded |
-| **Writer invocation order** | Chunk nào được writer gọi trước? | Không cố định |
-| **Transaction commit order** | Chunk nào commit đầu tiên? | Phụ thuộc scheduling/locks |
-| **Message delivery order** | Broker giao chunk/partition theo thứ tự nào? | Theo transport/consumer/partition contract |
-| **Business order** | Phiên bản nào được phép áp dụng trước? | Ứng dụng phải định nghĩa rõ |
+| **Source order** | Which item does the reader return first? | Depends on reader and snapshot/SQL ordering |
+| **Processor start order** | Which thread starts processing first? | Non-deterministic under parallel execution |
+| **Processor completion order** | Which item finishes processing first? | Non-deterministic |
+| **Chunk composition** | Which items land in the same chunk? | Can vary in multi-threaded steps |
+| **Writer invocation order** | Which chunk reaches the writer first? | Non-deterministic |
+| **Transaction commit order** | Which chunk commits first? | Depends on scheduling/locks |
+| **Message delivery order** | In what order does the broker deliver chunks/partitions? | Per transport/consumer/partition contract |
+| **Business order** | Which version is permitted to apply first? | Must be explicitly defined by the application |
 
-Theo [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html), khi thêm `TaskExecutor` vào chunk step, các chunk được thực thi trên nhiều thread và **không còn thứ tự item cố định**; chunk có thể chứa các item không liên tiếp như khi chạy đơn luồng.
+Per [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html), adding a `TaskExecutor` to a chunk step executes chunks across multiple threads and **items are no longer processed in strict order**; chunks can contain non-contiguous items compared to single-threaded runs.
 
-Vì vậy, một test kiểu:
+Thus a test like:
 
 ```java
-// PHẢN VÍ DỤ trong multi-threaded Step:
+// ANTI-PATTERN in a multi-threaded Step:
 assertEquals(
     List.of("event-1", "event-2", "event-3"),
     emittedEventIds);
 ```
 
-có thể thất bại dù kết quả hoàn toàn hợp lệ, nếu nghiệp vụ chỉ cần **đủ ba event, không trùng**. Ngược lại, một test so tập ID có thể PASS dù nghiệp vụ yêu cầu **version 2 phải ghi sau version 1**.
+can fail even when results are completely valid, if business logic only requires **all three events with zero duplicates**. Conversely, a set-comparison test can PASS even if business logic requires **version 2 to be written after version 1**.
 
-### Test đúng thứ tự hay test tính bất biến với thứ tự?
+### Test exact order or test order invariance?
 
-- **Order-insensitive pipeline:** Kiểm tra **multiset**, số lượng, checksum và business output; không assert raw writer invocation order.
-- **Per-key ordered pipeline:** Kiểm tra thứ tự/version **trong cùng aggregate/key**, không yêu cầu global order giữa các key khác nhau.
-- **Globally ordered pipeline:** Phải có cơ chế **serialize/reorder** ở cuối pipeline hoặc thiết kế single-writer; không kỳ vọng `TaskExecutor` tự giữ thứ tự.
+- **Order-insensitive pipeline:** verify **multisets**, counts, checksums, and business outputs; never assert raw writer invocation order.
+- **Per-key ordered pipeline:** verify ordering/versions **within the same aggregate/key**, without requiring global order across distinct keys.
+- **Globally ordered pipeline:** build a **serialization/reordering** stage at the pipeline tail or a single-writer design; never expect `TaskExecutor` to preserve order automatically.
 
-## 3. Xác định correctness invariants trước khi test
+## 3. Defining correctness invariants before testing
 
-Chạy song song mà chỉ assert `BatchStatus.COMPLETED` là **chưa đủ**.
+Running in parallel and asserting only `BatchStatus.COMPLETED` is **insufficient**.
 
-Một hợp đồng kiểm thử cho batch nhập hóa đơn:
+A test contract for an invoice-import batch:
 
-| Invariant | Cách quan sát |
+| Invariant | How to observe |
 | --- | --- |
-| **Không mất item hợp lệ** | Tập/đa tập business event IDs của source vs sink |
-| **Không nhân đôi effect** | `UNIQUE(source_system,event_id)`, event ledger, số lượng effect |
-| **Không nhân đôi side effect ngoài DB** | Idempotency key + provider status/reconciliation |
-| **Payload không bị đổi ngầm** | Canonical payload hash hoặc compare fields |
-| **Per-key version monotonic** | Latest applied version/sequence không đi lùi |
-| **Partitions không chồng range** | Intersections của file IDs / ID intervals bằng rỗng |
-| **Owner cũ không ghi sau reclaim** | Fencing token được kiểm tra tại commit |
-| **Checkpoint/restart an toàn** | Sau crash + restart, output giống một lần chạy chuẩn |
-| **Job metadata hợp lệ** | JobExecution/StepExecution statuses, retry/skip/rollback |
-| **Không deadlock/hang** | Mọi future/phase có timeout và cleanup |
-| **Tài nguyên được thu hồi** | Pool connections, threads, open file handles ở mức test được |
+| **No valid items lost** | Source vs. sink business event ID sets/multisets |
+| **No duplicated effects** | `UNIQUE(source_system,event_id)`, event ledger, effect counts |
+| **No duplicated external side effects** | Idempotency keys + provider status/reconciliation |
+| **No silent payload mutation** | Canonical payload hashes or field-by-field comparison |
+| **Monotonic per-key versions** | Latest applied version/sequence never moves backward |
+| **Non-overlapping partition ranges** | Intersection of file IDs / ID intervals is empty |
+| **Old owner blocked post-reclaim** | Fencing token validated at commit |
+| **Safe checkpoints/restarts** | Post-crash + restart output equals clean-run reference |
+| **Valid job metadata** | `JobExecution`/`StepExecution` statuses, retry/skip/rollback |
+| **No deadlocks/hangs** | Every future/phase has timeouts and cleanup |
+| **Resources reclaimed** | Connection pools, threads, and open file handles within tested bounds |
 
-### Multiset khác set
+### Multiset vs. set
 
-Giả sử nguồn yêu cầu **mỗi event ID xuất hiện đúng một lần**, output có `[A,A,B]`. So `Set.of(A,B)` sẽ che duplicate A. Cần so:
+Suppose the source requires **each event ID to appear exactly once**, and output produces `[A,A,B]`. Comparing `Set.of(A,B)` masks the duplicate A. Check:
 
-- Unique IDs và count theo ID;
+- Unique IDs and per-ID counts;
 - total records/multiset;
 - business rows/effects;
-- payload/version của từng ID.
+- payload/version of every ID.
 
-Nếu nghiệp vụ **cho phép** cùng `eventId` nhiều lần như các bản cập nhật phiên bản, unique key phải gồm business version hoặc dùng quy tắc version guard; không áp “đếm mỗi ID một lần” cho mọi nghiệp vụ.
+If business rules **permit** the same `eventId` multiple times as versioned updates, include the business version in the unique key or apply version guards—never apply "count each ID once" blindly across all domains.
 
-### Contract ví dụ
+### Example contract
 
 ```text
 source immutable event IDs:  E1 ... E100000
@@ -107,57 +107,57 @@ After completion:
   per-key applied version monotonic  = true
 ```
 
-Số liệu trên là ví dụ. Các ngưỡng skip và semantic “eligible” cần lấy từ yêu cầu nghiệp vụ, không tự bỏ qua 50 item để job nhìn có vẻ xanh.
+These numbers are examples. Skip thresholds and "eligible" semantics must come from business requirements, never by silently dropping 50 items to make a job look green.
 
-## 4. Các race condition hay gặp trong Spring Batch
+## 4. Common race conditions in Spring Batch
 
-| Race | Interleaving nguy hiểm | Hậu quả |
+| Race | Dangerous interleaving | Consequence |
 | --- | --- | --- |
-| **Check-then-act** | Hai worker cùng `SELECT status=READY` trước `UPDATE` | Claim cùng file |
-| **Lost update** | Cả hai đọc balance=100, rồi ghi 110 và 120 | Mất một cập nhật |
-| **Compound operation** | `get` rồi `set` trên `AtomicInteger` | Mất increment dù từng thao tác atomic |
-| **Non-thread-safe reader** | Hai threads cùng sửa cursor/stream state | Trùng hoặc bỏ item |
-| **Shared mutable processor** | Processor lưu mutable `currentItem` trong singleton | Payload của item A bị trộn B |
-| **Concurrent writer buffer** | Hai threads append/clear cùng buffer | Sai dữ liệu đầu ra |
-| **Stale overwrite** | Version 2 commit trước, version 1 commit sau | Giá trị cuối đi lùi |
-| **Partition overlap** | Ranges `[1,100]` và `[100,200]` đều include 100 | Event 100 bị xử lý hai lần |
-| **Commit/checkpoint gap** | DB commit OK, metadata checkpoint chưa lưu | Restart phát lại đã ghi |
-| **Broker redelivery** | Worker commit rồi crash trước ACK | Worker khác xử lý cùng chunk |
-| **Lease expiration** | Worker A pause, B reclaim, A tỉnh lại | Stale worker tiếp tục ghi |
-| **Global vs thread-bound TX** | Test thread giữ TX nhưng workers ở TX riêng | Test thấy dữ liệu khác kỳ vọng |
-| **Concurrent Job launches** | Hai scheduler thấy “not running”, cùng launch | Tranh cùng JobInstance/input |
-| **Metadata race** | Hai processes cập nhật cùng StepExecution | Optimistic locking/error lifecycle |
+| **Check-then-act** | Two workers both `SELECT status=READY` before `UPDATE` | Both claim the same file |
+| **Lost update** | Both read `balance=100`, then write `110` and `120` | One update is lost |
+| **Compound operation** | `get` then `set` on `AtomicInteger` | Lost increment despite atomic primitives |
+| **Non-thread-safe reader** | Two threads mutate cursor/stream state | Duplicated or skipped items |
+| **Shared mutable processor** | Processor stores mutable `currentItem` in singleton | Item A's payload mixes with B's |
+| **Concurrent writer buffer** | Two threads append/clear the same buffer | Corrupted output data |
+| **Stale overwrite** | Version 2 commits first, version 1 commits later | Final state regresses |
+| **Partition overlap** | Ranges `[1,100]` and `[100,200]` both include 100 | Event 100 processed twice |
+| **Commit/checkpoint gap** | DB commit succeeds, metadata checkpoint unsaved | Restart replays already-written data |
+| **Broker redelivery** | Worker commits then crashes before ACK | Another worker processes the same chunk |
+| **Lease expiration** | Worker A pauses, B reclaims, A wakes up | Stale worker keeps writing |
+| **Global vs. thread-bound TX** | Test thread holds TX while workers use own TXs | Test sees unexpected visibility/rollback |
+| **Concurrent Job launches** | Two schedulers see "not running", both launch | Contend on same `JobInstance`/input |
+| **Metadata race** | Two processes update the same `StepExecution` | Optimistic locking / lifecycle errors |
 
-Một số tình huống trên là **data race trong JVM**; số khác là **transaction race giữa các DB sessions** hoặc **ordering race trên hệ phân tán**. Một giải pháp cho loại này không tự giải quyết loại khác.
+Some of these are **in-JVM data races**; others are **transaction races across DB sessions** or **distributed ordering races**. Fixing one class does not automatically solve the others.
 
-## 5. Bộ công cụ kiểm thử và vai trò
+## 5. Testing toolkit and roles
 
-| Công cụ | Dùng khi nào? | Giới hạn |
+| Tool | When to use? | Limitations |
 | --- | --- | --- |
-| `CountDownLatch` | Buộc hai threads đi tới cùng một điểm trước khi tiếp tục | One-shot; không tự kiểm chứng business semantics |
-| `CyclicBarrier` | N threads phải gặp nhau ở nhiều vòng/phase | Nếu thiếu worker, có thể timeout/broken barrier |
-| `Phaser` | Nhiều phase, có thể đăng ký/rút parties động | Cần quản lý đúng phase và timeout |
-| `ExecutorService` / `Future` | Tạo workers, lấy exception, giới hạn thời gian | Phải shutdown/awaitTermination |
-| `AtomicInteger` / locks | Demo/fix race trong bộ nhớ | Không bảo vệ cross-JVM/DB business effects |
-| JUnit 5 `@Test`, `@Timeout` | Test assertions và timeout cuối | Timeout test không thay cleanup resources |
-| `@SpringBatchTest`, `JobLauncherTestUtils` | Integration test Job/Step Spring Batch 5.2 | Phải có JobRepository/DataSource và context thật |
-| `StepScopeTestUtils` | Kiểm thử step-scoped component | Không tự tạo parallel `StepExecutions` |
-| PostgreSQL test DB/Testcontainers | Row locks, isolation, unique constraints, deadlock | Khác cấu hình production nếu schema/pool/isolation sai |
-| Broker test container | Redelivery, ack/reply, DLQ, consumer concurrency | Cần dùng đúng adapter và policy thực tế |
-| Metrics + structured logs | Tìm interleavings, retries và metadata conflicts | Logging có thể thay đổi timing |
-| Chaos/fault-injection harness | Mô phỏng crash, lost ACK, pause, timeout | Không thay test bất biến có oracle rõ |
+| `CountDownLatch` | Force two threads to reach a rendezvous before continuing | One-shot; does not verify business semantics |
+| `CyclicBarrier` | N threads meet across multiple rounds/phases | Missing worker causes timeout / `BrokenBarrierException` |
+| `Phaser` | Multi-phase coordination with dynamic party registration | Requires careful phase and timeout management |
+| `ExecutorService` / `Future` | Spawn workers, retrieve exceptions, bound waits | Must `shutdown`/`awaitTermination` |
+| `AtomicInteger` / locks | Demo/fix in-memory races | Does not guard cross-JVM/DB business effects |
+| JUnit 5 `@Test`, `@Timeout` | Test assertions and outer timeouts | Test timeouts do not replace resource cleanup |
+| `@SpringBatchTest`, `JobLauncherTestUtils` | Spring Batch 5.2 Job/Step integration tests | Requires real `JobRepository`/`DataSource` and context |
+| `StepScopeTestUtils` | Test step-scoped components | Does not spawn parallel `StepExecution`s |
+| PostgreSQL test DB / Testcontainers | Row locks, isolation, unique constraints, deadlocks | Differs from prod if schemas/pools/isolation mismatch |
+| Broker test container | Redelivery, ack/reply, DLQ, consumer concurrency | Must use real adapters and policies |
+| Metrics + structured logs | Spot interleavings, retries, and metadata conflicts | Heavy logging can alter timing |
+| Chaos/fault-injection harness | Simulate crashes, lost ACKs, pauses, timeouts | Does not replace invariant tests with clear oracles |
 
-### Không dựa vào Thread.sleep để “tạo race”
+### Never rely on `Thread.sleep` to "induce a race"
 
 ```java
-// KHÔNG đáng tin: nhanh/chậm tùy CI host.
+// UNRELIABLE: speed varies across CI hosts.
 Thread.sleep(10);
 assertEquals(...);
 ```
 
-`sleep` có thể hữu ích để mô phỏng latency trong một test riêng, nhưng không là **điểm đồng bộ**. Để tái hiện hai workers cùng vượt qua bước đọc, dùng latch/barrier kiểm soát trực tiếp thứ tự.
+`sleep` can help simulate latency in a dedicated test, yet is never a **synchronization point**. To make two workers pass the read step simultaneously, use latches/barriers to control ordering directly.
 
-### Timeout mọi điểm chờ
+### Put timeouts on every wait
 
 ```java
 if (!bothReady.await(3, TimeUnit.SECONDS)) {
@@ -165,13 +165,13 @@ if (!bothReady.await(3, TimeUnit.SECONDS)) {
 }
 ```
 
-Một test race bị deadlock cần fail trong thời gian hữu hạn và cleanup; đừng để pipeline CI treo mãi. Không dùng `assertTimeoutPreemptively` bừa bãi quanh test dựa vào `@Transactional` của Spring Test: preemptive timeout có thể chạy trong thread khác, làm mất transaction context thread-bound.
+A deadlocked race test must fail within bounded time and clean up; never let CI pipelines hang forever. Avoid using `assertTimeoutPreemptively` recklessly around tests relying on Spring Test's `@Transactional`: preemptive timeouts run on another thread, losing thread-bound transaction contexts.
 
-## 6. Happens-before: Vì sao test phải có synchronization thật?
+## 6. Happens-before: why tests need real synchronization?
 
-Trong Java Memory Model, thứ tự **happens-before** xác định khi nào một thread chắc chắn nhìn thấy actions của thread khác.
+In the Java Memory Model, **happens-before** ordering determines when one thread is guaranteed to observe another thread's actions.
 
-Ví dụ `CountDownLatch`:
+`CountDownLatch` example:
 
 ```java
 Thread A:
@@ -183,21 +183,21 @@ Thread B:
     assertEquals("ready", payload);
 ```
 
-Theo [JDK 17 CountDownLatch Javadoc](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html), các hành động xảy ra **trước `countDown()`** trên một thread happens-before các hành động **sau khi `await()` trả về thành công** ở thread khác, nếu count đạt 0.
+Per the [JDK 17 CountDownLatch Javadoc](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/CountDownLatch.html), actions prior to `countDown()` on one thread happen-before actions following a successful return from `await()` on another thread, once the count reaches zero.
 
-Nhưng:
+However:
 
-- `CountDownLatch` không làm cho mọi shared mutable object tự thread-safe.
-- Chỉ hai thao tác `AtomicInteger.get()` và `AtomicInteger.set()` riêng lẻ atomic; toàn bộ `get→compute→set` **không atomic**.
-- `volatile` giúp visibility/order phù hợp nhưng không biến `count++` thành atomic increment.
-- `synchronized`, `Lock` và atomic CAS cần được dùng đúng **cùng critical section**.
-- Với hai JVM, in-memory happens-before không giải quyết database commit order hay broker delivery.
+- `CountDownLatch` does not make arbitrary shared mutable objects thread-safe.
+- Only individual `AtomicInteger.get()` and `AtomicInteger.set()` calls are atomic; the compound `get→compute→set` sequence is **not atomic**.
+- `volatile` provides visibility/ordering guarantees yet does not make `count++` an atomic increment.
+- `synchronized`, `Lock`, and atomic CAS must cover the **exact same critical section**.
+- Across two JVMs, in-memory happens-before does not govern database commit ordering or broker delivery.
 
-Trong test concurrency, dùng synchronization để **đặt lịch của tình huống cần kiểm chứng**, không dùng nó như “bản sửa” ẩn trong production code.
+In concurrency tests, use synchronization to **schedule the exact scenario under test**, never as a hidden "fix" in production code.
 
-## 7. JUnit 5: Tái hiện lost update một cách xác định
+## 7. JUnit 5: deterministically reproducing a lost update
 
-Phản ví dụ cố ý có bug: dùng `AtomicInteger` nhưng thực hiện **read–modify–write** tách rời. Hai threads đọc cùng giá trị trước khi bất kỳ thread nào ghi:
+Deliberately buggy counterexample: using `AtomicInteger` with a split **read–modify–write**. Both threads read the same value before either writes:
 
 ```java
 package com.example.batch.concurrency;
@@ -219,13 +219,13 @@ class LostUpdateTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
 
         Callable<Void> wrongIncrement = () -> {
-            int snapshot = counter.get();   // cả hai cùng đọc 0
+            int snapshot = counter.get();   // both read 0
             bothRead.countDown();
             if (!bothRead.await(3, TimeUnit.SECONDS)) {
                 throw new AssertionError("Both workers did not read");
             }
 
-            counter.set(snapshot + 1);      // cả hai cùng set 1
+            counter.set(snapshot + 1);      // both set 1
             return null;
         };
 
@@ -235,7 +235,7 @@ class LostUpdateTest {
             a.get(5, TimeUnit.SECONDS);
             b.get(5, TimeUnit.SECONDS);
 
-            // Chứng minh BUG trong anti-pattern, không phải mục tiêu production.
+            // Demonstrates the BUG in the anti-pattern, not a production target.
             assertEquals(1, counter.get());
             assertTrue(bothRead.getCount() == 0);
         } finally {
@@ -254,7 +254,7 @@ class LostUpdateTest {
             if (!begin.await(3, TimeUnit.SECONDS)) {
                 throw new AssertionError("Start signal missing");
             }
-            counter.incrementAndGet();       // một operation atomic
+            counter.incrementAndGet();       // single atomic operation
             return null;
         };
 
@@ -274,15 +274,15 @@ class LostUpdateTest {
 }
 ```
 
-**Điểm học:** Test đầu tiên **cố tình assert hành vi lỗi** để minh họa race. Trong test bảo vệ code production, hãy assert **kết quả đúng (=2)** và để test fail khi ai đó đưa lại implementation sai.
+**Learning point:** the first test **deliberately asserts the buggy behavior** to demonstrate the race. In tests guarding production code, assert the **correct outcome (=2)** so the test fails if someone reintroduces the broken implementation.
 
-### AtomicInteger có đủ cho Spring Batch không?
+### Is `AtomicInteger` enough for Spring Batch?
 
-Không. `AtomicInteger.incrementAndGet` xử lý một counter **trong cùng JVM**. Nếu hai remote workers ghi balance ở PostgreSQL, cần transaction/locking/conditional UPDATE hoặc business ledger. Nếu replay do lost ACK, kể cả một database UPDATE atomic vẫn có thể bị **áp dụng hai lần** — cần idempotency.
+No. `AtomicInteger.incrementAndGet` handles a counter **within a single JVM**. When two remote workers update balances in PostgreSQL, you need transactions/locking/conditional `UPDATE`s or a business ledger. Even an atomic database `UPDATE` can be **applied twice** on replay after a lost ACK—idempotency is required.
 
-## 8. Test ordering: Hoàn tất B trước A nhưng dữ liệu vẫn đúng
+## 8. Testing ordering: B finishes before A while data remains accurate
 
-Ví dụ hai item A và B được submit theo thứ tự A rồi B, nhưng kết quả hoàn thành B trước A theo interleaving do test chủ động tạo:
+Example where items A and B are submitted in order A then B, yet finish in order B then A via a test-controlled interleaving:
 
 ```java
 package com.example.batch.concurrency;
@@ -335,11 +335,11 @@ class CompletionOrderTest {
             a.get(5, TimeUnit.SECONDS);
             b.get(5, TimeUnit.SECONDS);
 
-            // Interleaving cố định của TEST này, không phải contract Batch.
+            // Fixed interleaving forced by THIS test, not a Batch contract.
             assertEquals(List.of("B", "A"),
                     new ArrayList<>(finished));
 
-            // Business pipeline order-insensitive: cả A và B đều phải có.
+            // Order-insensitive business pipeline: both A and B must exist.
             assertEquals(java.util.Set.of("A", "B"),
                     new java.util.HashSet<>(finished));
         } finally {
@@ -349,44 +349,44 @@ class CompletionOrderTest {
 }
 ```
 
-**Không** chuyển assertion `["B","A"]` thành điều kiện bắt buộc cho mọi Spring Batch multi-threaded job. Test này minh họa completion order có thể khác submission order; correctness contract của một pipeline order-insensitive là **không thiếu/không trùng**, không phải completion order.
+**Never** turn the `["B","A"]` assertion into a mandatory condition for every Spring Batch multi-threaded job. This test illustrates that completion order can differ from submission order; the correctness contract of an order-insensitive pipeline is **no missing/no duplicate items**, not completion order.
 
-Nếu business yêu cầu cùng key được xử lý theo sequence, phải có thêm cơ chế serial hóa theo key/version guard; xem phần 16.
+If business logic requires processing the same key in sequence, add per-key serialization or version guards; see section 14.
 
-## 9. Test shared reader: Bắt lỗi trùng/mất item thay vì chỉ nhìn status
+## 9. Testing shared readers: catching duplicate/missed items instead of checking status alone
 
-Nhiều reader Spring Batch chứa cursor, buffer hoặc `ExecutionContext` mutable. `FlatFileItemReader` **không thread-safe** khi dùng trực tiếp như shared reader của multi-threaded step; Spring Batch có `SynchronizedItemStreamReader` để đồng bộ `read()` khi cần.
+Many Spring Batch readers hold mutable cursors, buffers, or `ExecutionContext` state. `FlatFileItemReader` is **not thread-safe** when used directly as a shared reader in a multi-threaded step; Spring Batch provides `SynchronizedItemStreamReader` to synchronize `read()` when needed.
 
-### Kiểu bug cần phát hiện
+### Bug pattern to catch
 
 ```text
 Reader cursor = 100
-    T1 đọc cursor 100, chưa tăng
-    T2 đọc cursor 100, chưa tăng
-    T1 trả item 100 và tăng cursor
-    T2 trả item 100 và tăng cursor
+    T1 reads cursor 100, hasn't incremented yet
+    T2 reads cursor 100, hasn't incremented yet
+    T1 returns item 100 and increments cursor
+    T2 returns item 100 and increments cursor
 
-Output: item 100 trùng, item 101 mất.
+Output: item 100 duplicated, item 101 lost.
 ```
 
-Đây là minh họa interleaving, **không khẳng định `FlatFileItemReader` nội bộ luôn có đúng lỗi này**. Một reader có thể bị hỏng trạng thái theo các đường khác khi dùng sai thread contract.
+This is an illustrative interleaving, **not claiming `FlatFileItemReader` internally manifests this exact bug**. A reader can corrupt state in other ways when its thread contract is violated.
 
-### Bất biến kiểm thử
+### Test invariants
 
-Với source snapshot chứa unique IDs từ 1 tới 10.000:
+Given a source snapshot with unique IDs from 1 to 10,000:
 
 ```text
-expectedCount = 10.000
-actual total outputs = 10.000
-count(distinct eventId) = 10.000
+expectedCount = 10,000
+actual total outputs = 10,000
+count(distinct eventId) = 10,000
 missing IDs = empty
 duplicate IDs = empty
 payload checksum = expected
 ```
 
-Một test chỉ `assertEquals(10_000, stepExecution.getReadCount())` vẫn có thể bỏ sót trùng/mất nếu count tăng theo các lần read sai. Cần đối soát **IDs thật**.
+A test asserting only `assertEquals(10_000, stepExecution.getReadCount())` can still miss duplicates/gaps if counts reflect faulty reads. Reconcile **actual IDs**.
 
-### Decorator không phải lời giải mọi vấn đề restart
+### A decorator does not solve every restart issue
 
 ```java
 @Bean
@@ -398,22 +398,22 @@ SynchronizedItemStreamReader<Invoice> safeReader(
 }
 ```
 
-Ví dụ trên cần import:
+This snippet requires importing:
 
 ```java
 import org.springframework.batch.item.support.SynchronizedItemStreamReader;
 import org.springframework.batch.item.support.builder.SynchronizedItemStreamReaderBuilder;
 ```
 
-`SynchronizedItemStreamReader` giúp đồng bộ lời gọi `read()`, nhưng **không tự bảo đảm checkpoint restart-safe nếu item được đọc theo thứ tự rồi hoàn tất/commit out of order**. Khi yêu cầu restart chặt chẽ, cân nhắc partitioning theo ranges/files bất biến, per-partition `ItemStream` và writer idempotent.
+`SynchronizedItemStreamReader` synchronizes `read()` calls, yet **does not automatically make checkpoints restart-safe if items are read sequentially and then completed/committed out of order**. When strict restartability is required, consider partitioning over immutable ranges/files, per-partition `ItemStream`s, and idempotent writers.
 
-Tham khảo [Spring Batch 5.2 — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-reader-writer-implementations.html).
+Reference: [Spring Batch 5.2 — SynchronizedItemStreamReader](https://docs.spring.io/spring-batch/reference/5.2/readers-and-writers/item-reader-writer-implementations.html).
 
-## 10. Cấu hình multi-threaded Step để tái hiện concurrency thật
+## 10. Configuring a multi-threaded Step to reproduce real concurrency
 
-Một test concurrency phải thực sự có **ít nhất hai worker threads**. Nếu executor là `SyncTaskExecutor` hoặc pool chỉ có một thread, test chỉ kiểm tra tuần tự.
+A concurrency test must genuinely have **at least two worker threads**. If the executor is `SyncTaskExecutor` or the pool has one thread, the test only checks sequential execution.
 
-Ví dụ StepBuilder **Spring Batch 5.2**:
+**Spring Batch 5.2** `StepBuilder` example:
 
 ```java
 package com.example.batch.concurrency;
@@ -459,27 +459,27 @@ public class ConcurrentImportStepConfig {
 }
 ```
 
-`Invoice`, reader/writer, Job và datasource phải được ứng dụng/test context định nghĩa. Đây là **skeleton cấu hình**, không phải standalone runnable.
+`Invoice`, reader/writer, `Job`, and datasource must be defined in the application/test context. This is a **configuration skeleton**, not standalone runnable code.
 
-**Cần kiểm chứng trong test:**
+**What to verify in tests:**
 
-1. Thực tế có nhiều threads hoạt động song song (log thread name, active count hoặc barrier trong writer/process phase).
-2. Reader, processor, writer có contract thread-safe đúng cho cấu hình này.
-3. `@StepScope` được tạo **theo StepExecution**, **không** có nghĩa một instance mỗi thread trong cùng multi-threaded step.
-4. `chunk(100)` là commit interval, không bảo đảm chunk execution/commit theo đúng nguồn.
-5. TaskExecutor queue hữu hạn, DB pool đủ với concurrency cần thiết.
-6. Ở Spring Batch 5.2, `throttleLimit` của multi-threaded step đã **deprecated từ 5.0**. Không coi tăng `throttleLimit` là chiến lược scaling hiện đại; nếu cần giới hạn thực thi tùy biến hãy xem tài liệu về `stepOperations(RepeatOperations)` và bounded executor.
-7. Trước khi stress test, đo baseline single-thread và thêm concurrency từng mức (2/4/8) để dễ cô lập lỗi.
+1. Multiple threads actually run in parallel (log thread names, active counts, or a barrier in the write/process phase).
+2. Reader, processor, and writer uphold thread-safety contracts for this setup.
+3. `@StepScope` creates beans **per `StepExecution`**, which does **not** mean one instance per thread inside a multi-threaded step.
+4. `chunk(100)` is a commit interval, not a guarantee of sequential chunk execution/commit matching source order.
+5. `TaskExecutor` has a bounded queue, and the DB pool suffices for target concurrency.
+6. In Spring Batch 5.2, multi-threaded step `throttleLimit` has been **deprecated since 5.0**. Do not treat bumping `throttleLimit` as a modern scaling strategy; for custom execution bounds, consult docs on `stepOperations(RepeatOperations)` and bounded executors.
+7. Before stress testing, measure a single-thread baseline and raise concurrency step by step (2/4/8) to isolate bugs easily.
 
-**Lưu ý đặc biệt:** Các source/reader/writer stateful của Spring Batch không mặc định được thiết kế cho multi-threaded use. Đừng tăng số thread trước khi có test chứng minh thread safety và restart correctness.
+**Special note:** Stateful Spring Batch sources/readers/writers are not designed for multi-threaded use by default. Never increase thread counts before tests prove thread safety and restart correctness.
 
 
-## 11. Kiểm thử singleton processor và writer có trạng thái chia sẻ
+## 11. Testing singleton processors and writers with shared state
 
-Một `ItemProcessor` Spring bean thường là singleton nếu không khai báo scope khác. Trong multi-threaded step, nhiều threads có thể gọi cùng object. Đoạn mã sau có nguy cơ trộn thông tin:
+A Spring `ItemProcessor` bean is normally a singleton unless scoped otherwise. In a multi-threaded step, multiple threads call the same instance. The code below risks mixing data:
 
 ```java
-// PHẢN VÍ DỤ: mutable field được chia sẻ giữa threads.
+// ANTI-PATTERN: mutable field shared across threads.
 public final class UnsafeInvoiceProcessor
         implements ItemProcessor<Invoice, OutputInvoice> {
 
@@ -488,14 +488,14 @@ public final class UnsafeInvoiceProcessor
     @Override
     public OutputInvoice process(Invoice invoice) {
         currentTenant = invoice.tenant();
-        // Giả sử thread bị chuyển ngữ cảnh tại đây.
+        // Assume a thread context switch occurs right here.
         return new OutputInvoice(
                 invoice.eventId(), currentTenant, invoice.amount());
     }
 }
 ```
 
-Một processor đúng nên dùng **biến local** và immutable input/output:
+A proper processor uses **local variables** and immutable inputs/outputs:
 
 ```java
 public final class SafeInvoiceProcessor
@@ -509,30 +509,30 @@ public final class SafeInvoiceProcessor
 }
 ```
 
-Lưu ý `Invoice`/`OutputInvoice` là các domain types ví dụ, phải do ứng dụng định nghĩa. Test cần tạo hai tenants A/B, ép cùng processor instance được gọi đồng thời và xác minh **mọi output giữ tenant của đúng input**.
+Note `Invoice`/`OutputInvoice` are illustrative domain types defined by the application. Tests must create two tenants A/B, force concurrent calls on the same processor instance, and verify **every output preserves the exact tenant of its input**.
 
-### Khi shared writer cũng nguy hiểm
+### When a shared writer is equally dangerous
 
-Phản ví dụ writer có field `ArrayList`, giữa hai lần gọi `write` nó:
+Counterexample of a writer holding an `ArrayList` field; between calls to `write`, it:
 
-1. Add items vào shared list.
-2. Flush list tới JDBC/file.
-3. Clear list.
+1. Adds items to the shared list.
+2. Flushes the list to JDBC/file.
+3. Clears the list.
 
-Nếu hai chunks cùng đi vào phương thức, các `add/flush/clear` có thể đan xen, làm item trùng, mất hoặc writer gửi dữ liệu của chunk khác.
+If two chunks enter the method concurrently, `add/flush/clear` calls interleave, duplicating or dropping items or sending one chunk's data with another's.
 
-Các chiến lược đúng tùy bài toán:
+Proper strategies depending on the problem:
 
-- Writer stateless, chỉ dùng local variables và thread-safe JDBC client.
-- Per-`StepExecution` writer trong partitioning, nhưng không lầm `@StepScope` thành per-thread trong một multi-threaded step.
-- Đồng bộ đúng critical section nếu writer có mutable state và chi phí chấp nhận được.
-- Output writer theo business key với unique constraint, idempotent semantics; **không dựa vào synchronized để xử lý nhiều JVM**.
+- Stateless writer using only local variables and a thread-safe JDBC client.
+- Per-`StepExecution` writer in partitioning, without confusing `@StepScope` for per-thread inside a multi-threaded step.
+- Proper synchronization around critical sections if mutable writer state is unavoidable and cost is acceptable.
+- Output writer keyed by business key with unique constraints and idempotent semantics; **never rely on `synchronized` across multiple JVMs**.
 
-**Test phải đo đúng output** (event ID, tenant, hash, count) ngay cả khi JobExecution `COMPLETED`.
+**Tests must check exact outputs** (event IDs, tenants, hashes, counts) even when `JobExecution` finishes `COMPLETED`.
 
-## 12. Database race: Hai worker claim cùng file
+## 12. Database race: two workers claim the same file
 
-Một race cross-JVM thường gặp:
+A common cross-JVM race:
 
 ```text
 Worker A: SELECT file.status → READY
@@ -541,7 +541,7 @@ Worker A: UPDATE status=CLAIMED, owner=A
 Worker B: UPDATE status=CLAIMED, owner=B
 ```
 
-Hai workers có thể đều tin rằng đã nhận quyền. Thay quy trình bằng **conditional UPDATE nguyên tử**, được PostgreSQL áp row lock và đánh giá điều kiện phù hợp với transaction isolation:
+Both workers may believe they claimed ownership. Replace that flow with an **atomic conditional `UPDATE`**, where PostgreSQL applies row locks and evaluates predicates per transaction isolation:
 
 ```sql
 CREATE TABLE test_file_claim (
@@ -553,17 +553,17 @@ CREATE TABLE test_file_claim (
 INSERT INTO test_file_claim(file_id, status)
 VALUES (42, 'READY');
 
--- Câu claim nguyên tử cho mỗi worker:
+-- Atomic claim statement per worker:
 UPDATE test_file_claim
 SET status='CLAIMED', owner=:owner
 WHERE file_id=42 AND status='READY';
 ```
 
-Chỉ worker có `updateCount == 1` được phép xử lý file; worker có `updateCount == 0` phải dừng/no-op theo orchestration contract.
+Only the worker observing `updateCount == 1` may process the file; the worker observing `updateCount == 0` stops/no-ops per orchestration contract.
 
-### Integration test ép hai threads bắt đầu claim cùng lúc
+### Integration test forcing two threads to claim simultaneously
 
-Dùng PostgreSQL test instance và Spring JDBC, **không đặt method test dưới `@Transactional`**:
+Use a real PostgreSQL test instance and Spring JDBC, **never annotating the test method with `@Transactional`**:
 
 ```java
 package com.example.batch.concurrency;
@@ -586,7 +586,7 @@ class AtomicFileClaimIT {
 
     @BeforeEach
     void prepare() {
-        // Test database riêng, không chạy vào schema production.
+        // Dedicated test database; never run against production schema.
         jdbc.execute("""
             CREATE TABLE IF NOT EXISTS test_file_claim (
                 file_id BIGINT PRIMARY KEY,
@@ -651,31 +651,31 @@ class AtomicFileClaimIT {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-1. `@SpringBootTest` cần Spring Boot Test và datasource PostgreSQL đã cấu hình (có thể là Testcontainers). Đoạn code là **integration test component**, không tự dựng PostgreSQL.
-2. Với PostgreSQL isolation `READ COMMITTED`, conditional update và row locking tạo hành vi claim mong muốn; isolation khác có thể ném serialization error. Test thực tế phải cấu hình đúng isolation và policy retry.
-3. Dùng datasource có pool **ít nhất hai connections** để tạo concurrency thật. Một pool size 1 có thể tuần tự hóa toàn bộ truy vấn khiến test không chứng minh race.
-4. Cần chạy database/schema **cô lập**. Nếu nhiều JUnit tests cùng dùng `file_id=42` và `DELETE` trong parallel test execution, chúng có thể phá dữ liệu test lẫn nhau.
-5. Không đặt `@Transactional` trên test method để hy vọng các threads dùng chung transaction: Spring transaction context gắn với thread.
-6. Nên kiểm tra cả **row count** lẫn **business effect** sau claim, vì một claim thành công không tự ngăn worker cũ tiếp tục ghi sau lease expiry.
-7. Bài toán production có thể cần token, lease và fencing; đây là test tầng **atomic claim** đầu tiên, không phải đầy đủ distributed ownership protocol.
+1. `@SpringBootTest` requires Spring Boot Test and a configured PostgreSQL datasource (e.g., Testcontainers). The snippet is an **integration test component**, not a self-starting PostgreSQL setup.
+2. Under PostgreSQL `READ COMMITTED` isolation, conditional updates and row locking yield the desired claim behavior; stricter isolation levels can throw serialization errors. Real tests must configure the target isolation level and retry policy.
+3. Use a datasource pool with **at least two connections** to achieve true concurrency. A pool size of 1 serializes all queries so the test fails to prove a race.
+4. Isolate databases/schemas. If multiple JUnit tests share `file_id=42` and run `DELETE` during parallel test execution, they will corrupt each other's fixtures.
+5. Do not annotate the test method with `@Transactional` expecting worker threads to share a transaction: Spring transaction contexts are thread-bound.
+6. Verify both **row count** and **business effects** after claiming, because a valid claim alone does not stop an old worker from writing after lease expiry.
+7. Production systems may also need tokens, leases, and fencing; this tests the first **atomic claim** layer, not a full distributed ownership protocol.
 
-## 13. Lost update trong database khác lost update của AtomicInteger
+## 13. Database lost updates differ from `AtomicInteger` lost updates
 
-Bài 7 tái hiện lỗi trong JVM. Trong database, một pattern tương tự:
+Section 7 reproduced an in-JVM bug. In a database, an analogous pattern is:
 
 ```sql
--- PHẢN VÍ DỤ ứng dụng:
+-- Application ANTI-PATTERN:
 SELECT balance FROM account_balance WHERE account_id = 1;
--- Java tính newBalance = oldBalance + amount
+-- Java computes newBalance = oldBalance + amount
 UPDATE account_balance SET balance = :new_balance
 WHERE account_id = 1;
 ```
 
-Hai transactions có thể cùng đọc balance=100 rồi lần lượt cập nhật 110 và 120; cuối cùng chỉ có một increment được phản ánh.
+Two transactions both read `balance=100` and sequentially update it to `110` and `120`; only one increment survives.
 
-Một lựa chọn khi phép toán đơn giản và không cần ledger:
+When arithmetic is simple and no ledger is required, one option is:
 
 ```sql
 UPDATE account_balance
@@ -683,9 +683,9 @@ SET balance = balance + :delta
 WHERE account_id = :id;
 ```
 
-PostgreSQL sẽ đồng bộ cập nhật cùng row theo locking/isolation; mỗi statement update hợp lệ sẽ áp delta một lần. **Nhưng nếu Spring Batch restart hoặc broker redeliver cùng event**, câu UPDATE này vẫn có thể chạy **lần hai**. Atomic arithmetic **khác** business idempotency.
+PostgreSQL serializes concurrent updates to the same row via locking/isolation; each valid update applies its delta once. **However, if Spring Batch restarts or a broker redelivers the same event**, this `UPDATE` can still run **a second time**. Atomic arithmetic is **not** business idempotency.
 
-### Atomic update và dedup trong cùng transaction
+### Atomic update and deduplication in the same transaction
 
 ```sql
 CREATE TABLE applied_event (
@@ -699,7 +699,7 @@ CREATE TABLE account_balance (
 );
 ```
 
-Pseudocode nghiệp vụ:
+Business pseudocode:
 
 ```text
 BEGIN TRANSACTION
@@ -718,32 +718,32 @@ else:
 COMMIT
 ```
 
-Không chèn `applied_event` ở transaction riêng rồi mới cập nhật số dư; nếu crash giữa hai transactions, marker tồn tại nhưng effect chưa được áp dụng, replay sẽ **bỏ qua** event hợp lệ.
+Never insert `applied_event` in a separate transaction before updating the balance; a crash between transactions leaves the marker present without the effect applied, causing replays to **skip** a valid event.
 
-Test đúng phải ép hai workers **cùng event ID** vào thời điểm ghi và xác minh:
+Proper tests must force two workers with **the same event ID** into the write window simultaneously and verify:
 
-- ledger có **1 row**;
-- balance chỉ tăng một lần;
-- nếu payload khác nhưng event ID trùng, pipeline báo conflict;
-- Job restart không phát sinh thêm effect;
-- không có transaction aborted bị nuốt exception rồi vẫn commit.
+- The ledger holds **1 row**;
+- The balance incremented once;
+- Identical event ID with differing payload triggers a conflict;
+- Job restarts produce zero additional effects;
+- No aborted transactions swallow exceptions and still commit.
 
-## 14. Ordering theo version: Tránh bản cũ ghi đè bản mới
+## 14. Ordering by version: preventing stale versions from overwriting newer ones
 
-Một tình huống hoàn toàn hợp lệ trong multi-threaded step:
+A completely valid scenario in a multi-threaded step:
 
 ```text
 Event A: customer=7, version=1, status=ACTIVE
 Event B: customer=7, version=2, status=SUSPENDED
 
-Thread B xử lý nhanh → version=2 commit trước
-Thread A xử lý chậm → version=1 commit sau
+Thread B finishes fast → version=2 commits first
+Thread A finishes slow → version=1 commits later
 
-Nếu UPDATE không có guard:
-    Final status = ACTIVE (SAI)
+If UPDATE lacks a guard:
+    Final status = ACTIVE (WRONG)
 ```
 
-**Nếu business yêu cầu trạng thái mới nhất**, cần version guard tại sink:
+**When business rules require the latest state**, enforce a version guard at the sink:
 
 ```sql
 CREATE TABLE customer_projection (
@@ -752,7 +752,7 @@ CREATE TABLE customer_projection (
     status VARCHAR(30) NOT NULL
 );
 
--- Event với version mới hơn mới được ghi đè.
+-- Only a newer version may overwrite.
 UPDATE customer_projection
 SET source_version = :incoming_version,
     status = :incoming_status
@@ -760,27 +760,27 @@ WHERE customer_id = :customer_id
   AND source_version < :incoming_version;
 ```
 
-Hành vi mong đợi:
+Expected behavior:
 
-- Version 2 áp dụng sau version 1: cuối cùng version 2.
-- Version 2 áp dụng **trước** version 1: cuối cùng **vẫn version 2**.
-- Cùng version nhưng payload khác: phải coi là **conflict**, không mặc định no-op.
-- Version thấp bị từ chối không có nghĩa event đã hoàn tất các side effect khác.
+- Version 2 applied after version 1: ends at version 2.
+- Version 2 applied **before** version 1: **still ends at version 2**.
+- Same version with differing payload: treat as **conflict**, not silent no-op.
+- Rejecting a stale version does not mean the event finished other external side effects.
 
-### Khi nào version guard không đủ?
+### When is a version guard not enough?
 
-Nếu cần thực hiện **mọi chuyển trạng thái** hoặc cộng dồn từng event theo thứ tự, chỉ giữ phiên bản cao nhất có thể **bỏ sót intermediate effects**. Khi đó cần một trong các kiến trúc:
+If you must execute **every state transition** or accumulate every event in sequence, keeping only the highest version **skips intermediate effects**. In that case, choose one of these architectures:
 
-- Partition events theo `customerId` để cùng key đi vào một worker tuần tự.
-- Dùng event sequence gate (`next_expected_version`) và hàng đợi/reorder buffer có giới hạn.
-- Dùng event ledger và deterministic fold/snapshot replay.
-- Nếu bắt buộc global order, thiết kế một serialized stage.
+- Partition events by `customerId` so all events for one key enter one worker sequentially.
+- Use an event sequence gate (`next_expected_version`) with a bounded reorder buffer/queue.
+- Use an event ledger plus deterministic fold/snapshot replay.
+- If global ordering is mandatory, build a serialized stage.
 
-**Không dùng thứ tự thread ID, file arrival time hoặc StepExecution ID** để xác định thứ tự nghiệp vụ. Phải có business sequence/version chính thức.
+**Never use thread IDs, file arrival times, or `StepExecution` IDs** to determine business ordering. Rely strictly on official business sequences/versions.
 
-## 15. Chunk concurrency: Thứ tự commit không bằng thứ tự đọc
+## 15. Chunk concurrency: commit order does not equal read order
 
-Trong multi-threaded Step:
+In a multi-threaded Step:
 
 ```mermaid
 sequenceDiagram
@@ -790,50 +790,50 @@ sequenceDiagram
     participant DB as Business DB
     R->>W1: Item IDs 1..100
     R->>W2: Item IDs 101..200
-    W1->>W1: Process chậm
+    W1->>W1: Process slowly
     W2->>DB: Write + COMMIT 101..200
     DB-->>W2: Commit OK
     W1->>DB: Write + COMMIT 1..100
     DB-->>W1: Commit OK
-    Note over R,DB: Commit order B rồi A, không phải source order
+    Note over R,DB: Commit order B then A, not source order
 ```
 
-Đây là một **interleaving minh họa**; actual chunk composition có thể không liên tiếp khi step multi-threaded. Khi viết test:
+This is an **illustrative interleaving**; actual chunk composition may be non-contiguous in multi-threaded steps. When writing tests:
 
-- Với order-insensitive output, so multiset/unique business keys sau khi tất cả chunks terminal.
-- Với per-key ordering, đưa guard/serial owner vào sink và kiểm thử nghịch đảo thứ tự commit.
-- Đo `readCount/writeCount/skipCount` từ `StepExecution` nhưng **đối soát DB output thật**.
-- Nếu có explicit sort tại writer, test sort algorithm trên **toàn bộ tập cần sắp xếp**, không chỉ sort bên trong từng chunk.
-- Không suy “writer được gọi đồng thời” từ mỗi thread name; cần actual overlapping calls và transaction traces.
-- Chunk size 1 vẫn có thể reorder giữa các workers, không tạo global ordering guarantee.
+- For order-insensitive outputs, compare multisets/unique business keys after all chunks reach terminal state.
+- For per-key ordering, place guards/serial ownership in the sink and test reversed commit order.
+- Inspect `readCount/writeCount/skipCount` on `StepExecution` while **reconciling against the real DB output**.
+- If the writer sorts explicitly, test sorting across **the entire target dataset**, not just within individual chunks.
+- Never infer "writers ran concurrently" from thread names alone; capture overlapping calls and transaction traces.
+- Chunk size 1 can still reorder across workers and offers zero global ordering guarantee.
 
-### Khi nào cần barrier bên trong writer?
+### When is a barrier needed inside the writer?
 
-Có thể inject một `CyclicBarrier(2)` vào **test-only writer wrapper** để ép hai chunks đến cùng “pre-commit” point, sau đó cho B commit trước A. Nhưng với `JdbcTemplate`/transaction locks, đặt barrier **sau khi đã giữ cùng DB row lock** có thể gây deadlock test (worker A giữ lock và chờ B, worker B đang chờ lock A).
+You can inject a `CyclicBarrier(2)` into a **test-only writer wrapper** to force two chunks to reach a "pre-commit" point together and let B commit before A. With `JdbcTemplate`/transaction locks, however, placing a barrier **after acquiring the same DB row lock** can deadlock the test itself (worker A holds the lock waiting for B while B waits on A's lock).
 
-Đặt barrier **trước khi mở transaction/chiếm row lock**, hoặc dùng coordination test hook ở layer phù hợp; mọi phase phải có timeout và cleanup.
+Place barriers **before opening transactions or acquiring row locks**, or place coordination hooks at the appropriate layer; every phase must have timeouts and cleanup.
 
-## 16. Race trong partitioning: Hai dải dữ liệu chồng nhau
+## 16. Partitioning races: two overlapping data ranges
 
-`Partitioner.partition(gridSize)` trả map `partitionName → ExecutionContext`. Map keys độc nhất **không chứng minh data ranges trong values không giao nhau**.
+`Partitioner.partition(gridSize)` returns a `partitionName → ExecutionContext` map. Unique map keys **do not prove the data ranges in their values are disjoint**.
 
-Phản ví dụ:
+Counterexample:
 
 ```text
 partition-0: minId=1,   maxId=100  (inclusive)
 partition-1: minId=100, maxId=200  (inclusive)
 
-ID=100 bị cả hai đọc.
+ID=100 is read by both.
 ```
 
-Sử dụng half-open intervals cho truy vấn dữ liệu có thể đơn giản hơn:
+Using half-open intervals for data queries is much cleaner:
 
 ```text
 partition-0: [1, 101)   → IDs 1..100
 partition-1: [101, 201) → IDs 101..200
 ```
 
-SQL tương ứng:
+Corresponding SQL:
 
 ```sql
 SELECT *
@@ -843,42 +843,42 @@ WHERE event_id >= :start_inclusive
 ORDER BY event_id;
 ```
 
-### Oracle partition correctness
+### Partition correctness oracle
 
-Với manifest bất biến, test nên kiểm tra:
+Given an immutable manifest, tests should verify:
 
-1. `startInclusive < endExclusive` cho mọi partition không rỗng.
-2. Không có pair intervals nào overlap.
-3. Union các intervals đúng **target coverage**.
-4. Không có gap giữa partitions nếu input range liên tục phải được phủ hết.
-5. Partition names ổn định qua restart.
-6. Reader dùng đúng keys trong `ExecutionContext`, không nhầm tên từ bước khác.
-7. Khi `gridSize` thay đổi, quy tắc mapping/restart được định nghĩa rõ; không đổi ranges cũ trên một JobInstance đang restart.
+1. `startInclusive < endExclusive` for every non-empty partition.
+2. Zero pairs of intervals overlap.
+3. Union of intervals equals **target coverage**.
+4. Zero gaps between partitions when a contiguous input range must be covered completely.
+5. Partition names remain stable across restarts.
+6. Readers use the exact keys in `ExecutionContext`, never mixing up key names from other steps.
+7. When `gridSize` changes, mapping/restart rules are explicit; never alter old ranges on a restarting `JobInstance`.
 
-**Ví dụ test miền:** Sinh 1.000 event IDs, tạo partitions với `gridSize` 1, 2, 3, 8, 16; chạy union/overlap oracle. Với sparse IDs, test theo **business key set** hoặc manifest shards thay vì giả định mọi số trong interval đều tồn tại.
+**Domain test example:** generate 1,000 event IDs, partition with `gridSize` 1, 2, 3, 8, 16, and run the union/overlap oracle. For sparse IDs, test against the **business key set** or manifest shards rather than assuming every integer in the interval exists.
 
-### Data skew không phải race
+### Data skew is not a race
 
-Một partition lớn hơn hẳn các partition khác làm job chậm, nhưng không tự làm sai dữ liệu. Phải tách test **coverage/no overlap** (correctness) khỏi benchmark **partition duration/straggler** (performance).
+One partition holding far more items than others slows the job down without corrupting data. Keep **coverage/non-overlap** tests (correctness) separate from **partition duration/straggler** benchmarks (performance).
 
-## 17. Test crash giữa commit và checkpoint: Có thể replay dù chunk đã ghi
+## 17. Testing crashes between commit and checkpoint: chunks may replay even after writing
 
-Giả sử Spring Batch ghi 1.000 events qua các chunks:
+Suppose Spring Batch writes 1,000 events across chunks:
 
 ```text
-t0  Worker đọc chunk #5
-t1  Writer ghi business data
-t2  Business DB COMMIT thành công
-t3  JVM chết hoặc connection mất trước khi checkpoint/metadata được xác nhận
-t4  JobExecution thất bại/stale STARTED
-t5  Restart có thể đọc lại một phần input của chunk #5
+t0  Worker reads chunk #5
+t1  Writer persists business data
+t2  Business DB COMMIT succeeds
+t3  JVM dies or connection drops before checkpoint/metadata is confirmed
+t4  JobExecution fails / stays stale STARTED
+t5  Restart may re-read part of chunk #5's input
 ```
 
-Trong triển khai dùng cùng database/transaction resource cho business writes và metadata, failure semantics có thể khác; kịch bản này đặc biệt quan trọng khi business output và JobRepository **ở hai resources khác nhau** hoặc có side effect ngoài DB.
+When business writes and metadata share one database/transaction resource, failure semantics differ; this scenario is especially critical when business outputs and `JobRepository` **live on separate resources** or involve non-DB side effects.
 
-### Test cần fault injection tại đúng ranh giới
+### Tests need fault injection at the exact boundary
 
-Một test hữu ích phải có control points:
+A useful test needs explicit control points:
 
 ```mermaid
 flowchart TD
@@ -890,77 +890,77 @@ flowchart TD
     RESTART --> VERIFY["Check exact business effect<br/>no missing, no duplicate"]
 ```
 
-**Không mô phỏng crash bằng cách throw exception từ processor trước khi business write** rồi kết luận đã kiểm thử commit/checkpoint gap. Cần hook quanh transaction boundary hoặc một test topology nơi business commit có thể quan sát độc lập với JobRepository.
+**Never simulate a crash by throwing from a processor before business writes** and claim you tested the commit/checkpoint gap. Use hooks around transaction boundaries or a test topology where business commits are observable independently from `JobRepository`.
 
-Một worker chết trong JVM có thể để metadata `STARTED`, khiến `JobOperator.restart` bị từ chối. Test phải có **recovery runbook** phù hợp Spring Batch 5.2, không sửa trực tiếp `BATCH_JOB_EXECUTION.STATUS`/`VERSION` ở production.
+A worker dying in-JVM can leave `STARTED` metadata behind, causing `JobOperator.restart` to reject restarts. Tests need a **recovery runbook** appropriate for Spring Batch 5.2 rather than manually editing `BATCH_JOB_EXECUTION.STATUS`/`VERSION` in production.
 
-### Assertion quan trọng
+### Key assertions
 
-- Tập event outputs trùng source eligible keys.
-- Idempotency ledger chứa mỗi business event đúng một marker.
-- JobInstance giữ identifying parameters qua restart.
-- Snapshot/manifest không đổi bytes.
-- Bản ghi đã commit trước crash không bị áp dụng thêm lần hai.
-- Nếu có external POST/notification, dùng status lookup hoặc provider idempotency contract để xác minh effect.
+- Output event set matches eligible source keys.
+- Idempotency ledger holds exactly one marker per business event.
+- `JobInstance` keeps identical identifying parameters across restarts.
+- Source snapshot/manifest bytes remain unchanged.
+- Records committed prior to the crash are never applied a second time.
+- For external POSTs/notifications, verify effects via status lookup or provider idempotency contracts.
 
-## 18. Cross-thread transaction: Đừng dùng @Transactional trong test để che lỗi
+## 18. Cross-thread transactions: never use `@Transactional` in tests to mask bugs
 
-Spring Framework gắn transaction resources/context với **thread đang thực thi**. Nếu JUnit method được annotate `@Transactional`, transaction của test thread **không tự truyền** tới worker threads do `ExecutorService` hoặc `TaskExecutor` tạo.
+Spring Framework binds transaction resources/contexts to **the executing thread**. If a JUnit method is annotated `@Transactional`, the test thread's transaction **does not propagate** to worker threads spawned by `ExecutorService` or `TaskExecutor`.
 
-Phản ví dụ:
+Counterexample:
 
 ```java
 @Transactional
 @Test
 void misleadingRollbackAssumption() throws Exception {
-    // Dữ liệu chuẩn bị bên trong test transaction có thể chưa COMMIT.
+    // Data seeded inside the test transaction may remain UNCOMMITTED.
     jdbc.update("INSERT INTO source_event ...");
 
-    // Các worker được launch từ thread khác có transaction riêng;
-    // có thể không thấy dữ liệu mới hoặc COMMIT output thật.
+    // Workers launched on other threads open separate transactions;
+    // they may miss new data or COMMIT real outputs.
     startAsyncBatchJob();
-    // Cuối test rollback transaction test KHÔNG rollback worker effects.
+    // Rolling back the test transaction at end DOES NOT undo worker effects.
 }
 ```
 
-### Thiết kế integration test đúng
+### Designing integration tests properly
 
-- Tạo input/manifest và commit setup **trước** khi launch workers.
-- Cho workers dùng **DataSource pool thật** và transaction manager giống mô hình production.
-- Dùng `TransactionTemplate` cho setup/teardown nếu cần ranh giới transaction rõ.
-- Không giả định in-memory H2 có isolation/locking giống PostgreSQL production.
-- Đọc assertions **sau khi workers terminal**, từ một connection/transaction mới.
-- Tách test `READ COMMITTED`, `REPEATABLE READ` hoặc `SERIALIZABLE` theo yêu cầu; error `40001`/`40P01` có thể cần retry toàn transaction.
-- Nếu dùng `@Timeout`, mọi worker futures/DB locks phải có bounded timeout và resource cleanup.
-- Không chạy hai tests cùng xóa bảng chung khi JUnit parallel execution bật.
+- Seed inputs/manifests and commit setup **before** launching workers.
+- Give workers a **real `DataSource` pool** and transaction manager matching production.
+- Use `TransactionTemplate` for setup/teardown when explicit transaction boundaries are needed.
+- Never assume in-memory H2 mirrors production PostgreSQL isolation/locking.
+- Read assertions **after workers reach terminal state**, from a fresh connection/transaction.
+- Test `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` separately per requirements; `40001`/`40P01` errors may need full-transaction retries.
+- When using `@Timeout`, enforce bounded timeouts and cleanup on all worker futures and DB locks.
+- Never let two parallel JUnit tests truncate a shared table simultaneously.
 
-**Một test xanh chỉ vì JDBC pool size=1 tuần tự hóa mọi tác vụ không chứng minh writer an toàn với concurrency=8.** Test cần xác nhận concurrent connections thực sự được sử dụng.
+**A test that passes solely because JDBC pool size=1 serialized every operation does not prove the writer is safe at concurrency=8.** Tests must confirm concurrent connections are genuinely utilized.
 
 
-## 19. Stale worker sau lease expiry: Test fencing tại commit boundary
+## 19. Stale worker after lease expiry: testing fencing at the commit boundary
 
-Trong remote partitioning hoặc dynamic file claiming, một worker có thể nhận `lease` và token rồi bị pause. Sau khi lease hết hạn, coordinator cấp quyền cho worker mới. Khi worker cũ hoạt động lại, **lease alone không ngăn nó ghi output**.
+In remote partitioning or dynamic file claiming, a worker can acquire a `lease` and token and then pause. After lease expiration, the coordinator grants ownership to a new worker. When the old worker resumes, **leases alone do not stop it from writing output**.
 
-Kịch bản:
+Scenario:
 
 ```text
-Worker A: claim file F, token=7
-Worker A: tạm dừng ở giữa hai chunk, không heartbeat
-Coordinator: lease=expired, cấp token=8 cho Worker B
-Worker B: xử lý và ghi output hợp lệ
-Worker A: tỉnh lại và cố ghi với token=7
-Expected: A bị REJECT tại business commit boundary
+Worker A: claims file F, token=7
+Worker A: pauses between two chunks, misses heartbeats
+Coordinator: lease=expired, grants token=8 to Worker B
+Worker B: processes and writes valid output
+Worker A: wakes up and tries writing with token=7
+Expected: A is REJECTED at the business commit boundary
 ```
 
-**Oracle kiểm thử** gồm:
+**Test oracle** includes:
 
-1. Registry có đúng một active token mới nhất (=8).
-2. Worker A có thể còn sống, nhưng mọi attempt sử dụng token=7 phải thất bại trước khi commit business effect.
-3. Worker B được phép commit khi token=8 còn hợp lệ.
-4. Nếu B replay một event mà A đã commit trước khi mất lease, unique business key tránh double effect.
-5. Không có lost data khi A bị chặn; B tiếp tục từ manifest/checkpoint/replay có kiểm soát.
+1. Registry holds only one latest active token (`=8`).
+2. Worker A may still be alive, yet every attempt using `token=7` fails before committing business effects.
+3. Worker B commits freely while `token=8` remains valid.
+4. If B replays an event A committed before losing its lease, unique business keys prevent double effects.
+5. Zero data is lost when A is blocked; B resumes controllably from manifest/checkpoint/replay.
 
-### Gợi ý cơ chế fencing trong cùng PostgreSQL
+### Suggested fencing mechanism inside PostgreSQL
 
 ```sql
 BEGIN;
@@ -974,21 +974,21 @@ WHERE file_id = :file_id
   AND lease_until > CURRENT_TIMESTAMP
 FOR UPDATE;
 
--- Nếu không có row: ROLLBACK, từ chối worker cũ.
--- Nếu có row: ghi business effects trong cùng transaction.
+-- If zero rows: ROLLBACK, reject stale worker.
+-- If row exists: write business effects in the same transaction.
 
 COMMIT;
 ```
 
-Test cần xác minh ownership check **và business write thuộc cùng DB transaction**. Nếu dùng hai databases hoặc HTTP service, row lock trong registry **không khóa service bên ngoài**; downstream phải hỗ trợ fencing/idempotency/reconciliation.
+Tests must verify the ownership check **and business write share the same DB transaction**. With two separate databases or HTTP services, a row lock in the registry **does not lock external services**; downstreams must enforce fencing, idempotency, or reconciliation.
 
-### Không dùng barrier sau khi đã giữ lock để ép race
+### Never place a barrier after acquiring a lock to force a race
 
-Nếu Worker A giữ `FOR UPDATE` trên row file và chờ `CountDownLatch` của Worker B, còn B đang chờ lock A, test sẽ **tự tạo deadlock do harness**. Đặt điểm tạm dừng của A **giữa chunks, trước khi khóa row cho transaction tiếp theo**, để cho lease expire và B reclaim. Test phải báo rõ khi timeout là do harness deadlock hay do ứng dụng.
+If Worker A holds `FOR UPDATE` on the file row while waiting on Worker B's `CountDownLatch`, and B is waiting on A's lock, the test **creates a harness-induced deadlock**. Place A's pause **between chunks, before acquiring the row lock for the next transaction**, letting the lease expire so B reclaims cleanly. Tests must clearly distinguish harness deadlocks from application bugs on timeout.
 
-## 20. Remote partitioning: Duplicate dispatch và StepExecution ownership
+## 20. Remote partitioning: duplicate dispatch and StepExecution ownership
 
-Khi manager gửi partition cho remote workers, mạng có thể timeout. Không có gì bảo đảm manager sẽ nhận reply đúng lúc worker hoàn tất; nếu orchestration giao lại cùng partition không có fencing:
+When a manager dispatches partitions to remote workers, networks can time out. There is no guarantee the manager receives a reply the instant a worker finishes; if orchestration reassigns the same partition without fencing:
 
 ```mermaid
 sequenceDiagram
@@ -1001,7 +1001,7 @@ sequenceDiagram
     Q->>A: Deliver P
     A->>D: Begin work
     Note over A: Reply lost / long pause
-    M->>Q: Retry dispatch P theo policy
+    M->>Q: Retry dispatch P per policy
     Q->>B: Deliver P
     B->>D: Attempts overlapping work
     A->>D: Attempts finishing work
@@ -1010,21 +1010,21 @@ sequenceDiagram
 
 Test acceptance:
 
-- Partition có stable name, file/range identity và `ExecutionContext` phù hợp.
-- Không có **hai active owners được phép commit** cùng business range.
-- JobRepository `StepExecution` không bị hai tiến trình update bừa bãi; concurrent metadata update có thể gây `OptimisticLockingFailureException`.
-- Manager không report `COMPLETED` khi worker có side effect chưa được xác minh.
-- Khi worker fail, retry/reassignment phải giữ identity/version và checkpoint đúng.
+- Partitions hold stable names, file/range identities, and matching `ExecutionContext`s.
+- **Two active owners are never permitted to commit** the same business range.
+- `JobRepository` `StepExecution` is not mutated concurrently by two processes; concurrent metadata updates trigger `OptimisticLockingFailureException`.
+- Manager never reports `COMPLETED` while a worker has unverified side effects.
+- When a worker fails, retry/reassignment preserves identities, versions, and checkpoints accurately.
 
-**Không giải quyết race bằng cách tăng `StepExecution.VERSION` thủ công, xóa metadata hoặc ép `COMPLETED`.** Nếu StepExecution bị sử dụng bởi hai remote processes, cần sửa dispatcher/partition handler/ownership contract.
+**Never "fix" races by manually bumping `StepExecution.VERSION`, deleting metadata, or forcing `COMPLETED`.** If two remote processes run the same `StepExecution`, fix the dispatcher, partition handler, and ownership contract.
 
-### Cùng JobExecution không có nghĩa chỉ một physical worker
+### Same `JobExecution` does not imply a single physical worker
 
-`StepExecution` là object metadata của một partition attempt. Trong distributed environment, một response trễ có thể tới sau khi coordinator đã điều phối worker khác. Test phải ghi cả **logical partition ID** và **physical worker attempt ID** để phân biệt ai thực sự xử lý.
+`StepExecution` is metadata for a partition attempt. In distributed environments, a late reply can arrive after the coordinator dispatched another worker. Tests should log both **logical partition ID** and **physical worker attempt ID** to tell which worker actually executed what.
 
-## 21. Remote chunking: Test redelivery sau commit nhưng mất ACK/reply
+## 21. Remote chunking: testing redelivery after commit with lost ACK/reply
 
-Remote chunking có manager đọc và gửi `ChunkRequest`; worker xử lý `ChunkProcessor` và phát `ChunkResponse` qua middleware. Message transport/ACK và business DB có thể có transaction boundaries khác nhau.
+Remote chunking has the manager read items and emit `ChunkRequest`s; workers run `ChunkProcessor` and emit `ChunkResponse`s over middleware. Message transport/ACKs and the business DB can have separate transaction boundaries.
 
 ```mermaid
 sequenceDiagram
@@ -1033,55 +1033,55 @@ sequenceDiagram
     participant A as Worker A
     participant DB as Business DB
     participant B as Worker B
-    M->>Q: ChunkRequest #42 chứa event E
+    M->>Q: ChunkRequest #42 containing event E
     Q->>A: Deliver #42
     A->>DB: BEGIN; apply E; COMMIT
     DB-->>A: Committed
-    Note over A,Q: Inject crash / drop reply trước ACK
-    Q->>B: Redeliver #42 nếu broker policy cho phép
-    B->>DB: Replay E với same business key
+    Note over A,Q: Inject crash / drop reply before ACK
+    Q->>B: Redeliver #42 per broker policy
+    B->>DB: Replay E with same business key
     DB-->>B: No new effect (same payload)
     B-->>M: Correlated ChunkResponse
 ```
 
-**Đừng chỉ test "worker nhận đúng một message".** Với at-least-once delivery, message có thể được giao lại sau lost ACK, nên phải kiểm tra:
+**Never test only "worker received exactly one message".** Under at-least-once delivery, messages redeliver after lost ACKs, so verify:
 
-| Quan sát | Kỳ vọng |
+| Observation | Expected |
 | --- | --- |
-| Broker delivery count | Có thể là 2 hoặc nhiều hơn |
-| Unique business event effects | Chính xác 1 |
-| Applied event ledger | Một row với stable event key |
-| Payload conflict | 0; key trùng payload khác phải FAIL |
-| Manager reply/correlation | Hoàn thành theo integration contract |
-| DLQ | Không mất poison message không được xử lý |
-| Job/Step status | Phản ánh terminal outcome thực tế, không suy từ ACK đơn thuần |
+| Broker delivery count | May be 2 or more |
+| Unique business event effects | Exactly 1 |
+| Applied event ledger | One row with stable event key |
+| Payload conflicts | 0; matching key with differing payload must FAIL |
+| Manager reply/correlation | Completes per integration contract |
+| DLQ | No unprocessed poison messages silently lost |
+| Job/Step status | Reflects true terminal outcome, never inferred from ACK alone |
 
-### Các điểm inject failure
+### Fault injection points
 
-1. Trước khi worker nhận request.
-2. Sau deserialize nhưng trước business transaction.
-3. Giữa xử lý trước DB commit.
-4. **Sau DB commit trước ACK/reply** (quan trọng nhất cho duplicate effect).
-5. Sau worker reply nhưng trước manager persist contribution.
-6. Manager stop/restart trong khi vẫn có in-flight messages.
+1. Before worker receives the request.
+2. After deserialization, before the business transaction.
+3. Mid-processing before DB commit.
+4. **After DB commit before ACK/reply** (most critical for duplicate effects).
+5. After worker reply, before manager persists contribution.
+6. Manager stop/restart while messages remain in flight.
 
-Phải kiểm tra cùng event `E` có stable idempotency key qua **cả JobExecution mới** nếu restart xảy ra. Không dùng `jobExecutionId:chunkSequence` làm business key nếu jobExecutionId đổi sau restart.
+Verify event `E` keeps a stable idempotency key **across new `JobExecution`s** if restart occurs. Never use `jobExecutionId:chunkSequence` as a business key if `jobExecutionId` changes on restart.
 
-### Đừng đồng nhất retry của Step và broker redelivery
+### Never equate Step retry with broker redelivery
 
-`retryLimit(3)` của fault-tolerant Spring Batch Step không tự giới hạn message deliveries hay job restart attempts. Test nên ghi riêng:
+`retryLimit(3)` on a fault-tolerant Spring Batch Step does not cap broker message deliveries or job restart attempts. Tests should record separately:
 
-- `batchRetryAttempt` (nếu instrument);
+- `batchRetryAttempt` (if instrumented);
 - `brokerRedeliveryCount`;
 - `workerAttemptId`;
 - `jobExecutionId`;
 - `sourceEventId`.
 
-Mỗi tầng có thể tạo thêm attempts, nhưng business effect cuối cùng vẫn phải đúng.
+Each layer can add attempts, yet the final business effect must remain exact.
 
-## 22. Job launch race: Hai scheduler cùng khởi chạy một JobInstance
+## 22. Job launch race: two schedulers starting the same JobInstance
 
-`JobInstance` được xác định bởi job name và **identifying JobParameters**. Hai scheduler có thể cùng thực hiện:
+A `JobInstance` is identified by job name and **identifying `JobParameters`**. Two schedulers can simultaneously run:
 
 ```text
 Pod A: getRunningExecutions(job) → empty
@@ -1090,32 +1090,32 @@ Pod A: start(job, businessDate=2026-11-25)
 Pod B: start(job, businessDate=2026-11-25)
 ```
 
-`getRunningExecutions→start` không phải distributed compare-and-set; race vẫn có thể xảy ra. Với cùng JDBC JobRepository và identifying params ổn định, repository dùng transaction/constraints để phân xử logical job duplicate; API có thể báo đã tồn tại/đang chạy thay vì tạo hai instances.
+`getRunningExecutions→start` is not a distributed compare-and-set; races still occur. With a shared JDBC `JobRepository` and stable identifying params, the repository uses transactions/constraints to arbitrate duplicate logical jobs; APIs reject duplicates as already existing/running rather than creating two instances.
 
-**Test tối thiểu:**
+**Minimum test:**
 
-1. Hai scheduler clients dùng **cùng JobRepository DB**.
-2. Dùng cùng job name, businessDate, immutable manifest ID.
-3. Bắt đầu đồng thời qua latch.
-4. Quan sát chỉ một logical `JobInstance` cho identifying params ấy; exceptions/JobExecutions phải theo contract framework.
-5. Không tự tạo random `run.id` khi một launch bị từ chối.
-6. Khi chạy trên hai processes thực, kiểm tra cùng deployment JobRegistry và transaction isolation.
-7. Nếu hai **JobInstances khác nhau** cùng dùng file version, cơ chế global file claim/dedup vẫn phải bảo vệ input; JobRepository không phải file-level lock.
+1. Two scheduler clients sharing the **same `JobRepository` DB**.
+2. Identical job name, `businessDate`, and immutable manifest ID.
+3. Start simultaneously via a latch.
+4. Observe at most one logical `JobInstance` for those identifying params; exceptions/`JobExecution`s follow the framework contract.
+5. Never auto-generate a random `run.id` when one launch is rejected.
+6. Across two real processes, verify shared `JobRegistry` deployment and transaction isolation.
+7. If two **different `JobInstance`s** read the same file version, global file claim/dedup still guards inputs; `JobRepository` is not a file-level lock.
 
-### Restarts không được làm thay đổi logical identity
+### Restarts must not alter logical identity
 
-Nếu first execution `FAILED` rồi restart, `JobExecution ID` mới nhưng **JobInstance ID** giữ nguyên. Test phải phân biệt:
+If the first execution `FAILED` and restarts, `JobExecution` ID changes while **`JobInstance` ID** stays identical. Tests must distinguish:
 
-- Hai launch cùng instance đang hoạt động (race/duplicate).
-- Restart hợp lệ của failed/stopped instance.
-- New instance của business date/snapshot mới.
-- Correction job/reprocess khác logical business identity.
+- Two launches of the same active instance (race/duplicate).
+- Valid restart of a failed/stopped instance.
+- New instance for a new business date/snapshot.
+- Correction/reprocessing job with a distinct logical business identity.
 
-## 23. End-to-end Spring Batch Test: Chạy job và kiểm tra effect thật
+## 23. End-to-end Spring Batch Test: running the job and checking real effects
 
-Spring Batch 5.2 có module `spring-batch-test`, cung cấp `@SpringBatchTest`, `JobLauncherTestUtils` và `JobRepositoryTestUtils` để kiểm thử Job/Step.
+Spring Batch 5.2's `spring-batch-test` module provides `@SpringBatchTest`, `JobLauncherTestUtils`, and `JobRepositoryTestUtils` for testing Jobs/Steps.
 
-Ví dụ **integration test skeleton**, cần ứng dụng cung cấp `Job`, `DataSource` và schema/output:
+Example **integration test skeleton** (requires the application to provide `Job`, `DataSource`, and schema/outputs):
 
 ```java
 package com.example.batch.concurrency;
@@ -1148,8 +1148,8 @@ class ConcurrentImportJobIT {
     void allEligibleEventsHaveExactlyOneBusinessEffect()
             throws Exception {
 
-        // Setup input ở transaction đã COMMIT và snapshot bất biến.
-        // Test support chịu trách nhiệm cách isolate business output.
+        // Seed input in a COMMITted transaction with an immutable snapshot.
+        // Test support is responsible for isolating business output.
         String runNamespace = "test-" + UUID.randomUUID();
 
         JobParameters parameters = new JobParametersBuilder()
@@ -1160,7 +1160,7 @@ class ConcurrentImportJobIT {
         launcher.setJob(importJob);
         JobExecution execution = launcher.launchJob(parameters);
 
-        // Với synchronous launcher. Nếu async: phải poll terminal status.
+        // Synchronous launcher assumed. If async: poll terminal status.
         assertEquals(BatchStatus.COMPLETED,
                 execution.getStatus());
 
@@ -1182,50 +1182,50 @@ class ConcurrentImportJobIT {
 }
 ```
 
-**Những điều kiện bắt buộc trước khi dùng:**
+**Prerequisites before using:**
 
-- `fixture-10000-v1` phải được load vào nguồn thật với **đúng 10.000 eligible event IDs**.
-- Bảng `imported_event` trong test phải có cột `test_namespace` và unique business key thích hợp; SQL là giả định schema riêng của test.
-- `testNamespace` chỉ phục vụ cô lập test; production không tự sinh UUID identifying cho mỗi retry/restart nếu cần cùng JobInstance.
-- `launcher.launchJob(...)` dùng launcher thực tế; nếu JobLauncher được cấu hình async, phải poll `JobExplorer` tới terminal status trước khi query output.
-- Nếu Job có nhiều bean trong context, `setJob(importJob)` chọn đúng job under test.
-- Đọc `BatchStatus.COMPLETED` là bước đầu; còn phải kiểm tra payload, quarantine/skip, input snapshot, missed/duplicate effects và file consistency.
-- Dùng separate PostgreSQL test database/container, không để mỗi test tự xóa toàn bộ output của tests khác.
-- Test này chỉ xác nhận **một lượt chạy**. Muốn chứng minh replay safety, chạy thêm failure injection và restart cùng logical identity.
+- `fixture-10000-v1` must be seeded in the real source with **exactly 10,000 eligible event IDs**.
+- The test `imported_event` table must have a `test_namespace` column and proper unique business key; SQL assumes a test-specific schema.
+- `testNamespace` is strictly for test isolation; production must never generate random identifying UUIDs on retries/restarts needing the same `JobInstance`.
+- `launcher.launchJob(...)` uses the active launcher; if configured asynchronously, poll `JobExplorer` until terminal state before querying output.
+- If multiple `Job` beans exist in context, `setJob(importJob)` picks the target job under test.
+- Checking `BatchStatus.COMPLETED` is only step one; also check payloads, quarantine/skips, input snapshots, missing/duplicate effects, and file consistency.
+- Use isolated PostgreSQL test databases/containers rather than letting tests wipe shared output from concurrent tests.
+- This test verifies **a single run**. To prove replay safety, pair with fault injection and restarting the same logical identity.
 
-### Test StepScope riêng
+### Testing StepScope separately
 
-`StepScopeTestUtils.doInStepScope(stepExecution, ...)` có thể tạo step context giả để kiểm tra late-binding của một reader/writer theo `ExecutionContext`. Nhưng một test step-scope **không chứng minh** hai `StepExecutions` chạy song song không chia sẻ mutable resource. Phải chạy integration test thực sự có multiple partitions hoặc threads.
+`StepScopeTestUtils.doInStepScope(stepExecution, ...)` creates a synthetic step context to test late binding of a reader/writer against `ExecutionContext`. However, a step-scope unit test **does not prove** two concurrent `StepExecution`s share no mutable resources. Always run integration tests with real multiple partitions or threads.
 
-Tham khảo [Spring Batch 5.2 — Unit Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html).
+Reference: [Spring Batch 5.2 — Unit Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html).
 
-## 24. Fault-injection matrix theo thời điểm và architecture
+## 24. Fault-injection matrix by timing and architecture
 
-| Fault injection | Mục tiêu phát hiện | Correctness oracle |
+| Fault injection | What it aims to catch | Correctness oracle |
 | --- | --- | --- |
-| Delay một processor | Thay đổi completion order | Output đủ, payload đúng; ordering theo contract |
-| Delay trước writer | Hai chunks cùng tới write | Không lost update, thread-safe writer |
-| Barrier ở check-then-act | Double file claim | Một claim owner hợp lệ |
-| Force DB deadlock | Retry/rollback transaction | Không duplicate effect sau retry |
-| Drop JDBC connection trước commit | Rollback/uncertain outcome | Reconciliation theo business key |
-| Kill sau business commit trước checkpoint | Replay on restart | Output tương đương một lần xử lý |
-| Pause worker qua lease TTL | Stale owner | Fencing reject stale token |
-| Drop remote ChunkResponse | Broker redelivery | Một business effect, reply correlation đúng |
-| Duplicate partition dispatch | Two worker attempts | Không double commit, metadata không tranh sai |
-| Shuffle events version 1/2 | Stale overwrite | Per-key final version đúng |
-| Change source file mid-run | Checkpoint drift | Snapshot/version mismatch bị fail |
-| Raise worker count 1→8→16 | Shared-state bugs | Invariants giữ nguyên khi concurrency tăng |
-| Shrink DB pool | Queueing/deadlock trong harness | Bounded timeout, không kết luận race sai |
-| Restart với different JobExecution ID | Business key không ổn định | Same logical event không áp hai lần |
-| Duplicate scheduler launch | JobInstance race | At-most-one logical instance |
-| Simulate poisoned event | Skip/retry recovery | Quarantine đúng, không bỏ qua silent |
-| Network partition ở remote worker | Lease/reply uncertain | Reconciliation + fencing |
+| Delay one processor | Altered completion order | Complete output, right payloads; ordering per contract |
+| Delay before writer | Two chunks enter write together | Zero lost updates, thread-safe writer |
+| Barrier at check-then-act | Double file claim | Exactly one valid claim owner |
+| Force DB deadlock | Transaction retry/rollback | Zero duplicate effects after retry |
+| Drop JDBC connection before commit | Rollback / uncertain outcome | Reconciliation by business key |
+| Kill after business commit before checkpoint | Replay on restart | Output matches single-pass clean run |
+| Pause worker past lease TTL | Stale owner | Fencing rejects stale token |
+| Drop remote `ChunkResponse` | Broker redelivery | One business effect, accurate reply correlation |
+| Duplicate partition dispatch | Two worker attempts | Zero double commits, no metadata contention |
+| Shuffle version 1/2 events | Stale overwrite | Exact final version per key |
+| Mutate source file mid-run | Checkpoint drift | Snapshot/version mismatch fails |
+| Scale workers 1→8→16 | Shared-state bugs | Invariants hold as concurrency rises |
+| Shrink DB pool | Harness queueing/deadlocks | Bounded timeout; do not misdiagnose as race |
+| Restart with new `JobExecution` ID | Unstable business keys | Same logical event never applied twice |
+| Duplicate scheduler launch | `JobInstance` race | At-most-one logical instance |
+| Inject poison event | Skip/retry recovery | Properly quarantined, never silently dropped |
+| Network partition on remote worker | Uncertain lease/reply | Reconciliation + fencing |
 
-Một test muốn tái hiện lỗi phải đưa fault vào **đúng phase**. Ví dụ “ném exception từ processor trước write” **không** là test cho lỗi mất ACK **sau DB commit**.
+To reproduce a bug, inject the fault in the **exact phase**. For example, "throwing from a processor before write" is **not** a test for a lost ACK **after DB commit**.
 
-## 25. Khi test race thất bại: Thu thập bằng chứng nào?
+## 25. When a race test fails: what evidence must be collected?
 
-Nếu CI báo mismatch, cần một trace tối thiểu:
+If CI reports a mismatch, capture a minimal trace:
 
 ```text
 testScenario=duplicate-file-claim
@@ -1247,60 +1247,60 @@ faultPoint=AFTER_DB_COMMIT_BEFORE_REPLY
 outcome=APPLIED_ONCE
 ```
 
-Đây là **structured log đề xuất**, không phải schema mặc định Spring Batch.
+This is a **suggested structured log format**, not a default Spring Batch schema.
 
-Phải có cách đối chiếu:
+Ensure you can correlate:
 
-- Source snapshot/manifest/hash.
-- Claim/file registry và worker ownership token.
-- JobRepository `JobExecution`/`StepExecution`/`ExecutionContext` (read-only).
-- Business DB rows, unique constraints, transaction logs khi phù hợp.
-- Broker message IDs, delivery count, ACK/reply correlation.
-- Exceptions theo family, SQLSTATE, retry/skip/rollback counters.
-- Thread name và timestamp có correlation, nhưng **không dựa tuyệt đối vào wall-clock timestamp để suy happens-before** giữa hai hosts.
+- Source snapshot/manifest/hashes.
+- Claim/file registry and worker ownership tokens.
+- `JobRepository` `JobExecution`/`StepExecution`/`ExecutionContext` (read-only).
+- Business DB rows, unique constraints, and transaction logs where appropriate.
+- Broker message IDs, delivery counts, and ACK/reply correlations.
+- Exceptions by family, SQLStates, and retry/skip/rollback counters.
+- Thread names and correlated timestamps, while **never trusting wall-clock timestamps across two hosts to infer happens-before**.
 
-**Không dùng business event IDs, file IDs hoặc StepExecution IDs làm Prometheus metric labels**: cardinality cao. Giữ chúng trong logs/traces; metrics dùng job, step, worker role, exception type, outcome.
+**Never use business event IDs, file IDs, or `StepExecution` IDs as Prometheus metric labels**: high cardinality. Keep them in logs/traces; keep metrics to job, step, worker role, exception type, and outcome.
 
-### Thread logs có thể che race
+### Heavy logging can mask races
 
-Ghi log đồng bộ quá dày có thể làm thay đổi lịch thread. Với deterministic tests, synchronization bằng latch/barrier phải giữ race tái hiện dù số lượng log thay đổi. Dùng trace có sampling/structured logs và ghi test seed/fault phase để có thể lặp lại.
+Excessive synchronous logging shifts thread scheduling. In deterministic tests, latch/barrier synchronization must still force the race even when log volume changes. Use sampled/structured tracing and record test seeds and fault phases for repeatability.
 
-## 26. CI test pyramid: Deterministic trước, stress sau
+## 26. CI test pyramid: deterministic first, stress second
 
-Một pipeline kiểm chứng concurrency có thể chia thành:
+A concurrency verification pipeline can be layered as:
 
 ```mermaid
 flowchart TD
-    UNIT["Deterministic JVM tests<br/>latch/barrier, pure processors"] --> JDBC["DB integration<br/>atomic claim, unique constraints, TX"]
+    UNIT["Deterministic JVM tests<br/>latches/barriers, pure processors"] --> JDBC["DB integration<br/>atomic claims, unique constraints, TX"]
     JDBC --> BATCH["Spring Batch integration<br/>TaskExecutor, partitions, JobRepository"]
-    BATCH --> REMOTE["Remote protocol integration<br/>broker, ACK/reply, lease"]
+    BATCH --> REMOTE["Remote protocol integration<br/>broker, ACK/reply, leases"]
     REMOTE --> STRESS["Repeated randomized stress + chaos"]
     STRESS --> GATE["Correctness gate + metrics + evidence"]
 ```
 
-### Một test pass không chứng minh hết race
+### One passing test does not prove all races are gone
 
-- **Deterministic reproduction:** Chứng minh một interleaving cụ thể đúng hoặc sai; phù hợp regression test mỗi build.
-- **Property-based tests:** Sinh nhiều phân phối inputs/versions/ranges, kiểm tra invariants ở output.
-- **Stress tests:** Lặp hàng nghìn lần, tăng concurrency, đổi input skew, thêm delays; giúp phát hiện cases mới nhưng không bảo đảm bao phủ mọi schedule.
-- **JCStress/JMM tests:** Hữu ích khi cần kiểm tra cấp visibility/atomicity của Java Memory Model; không thay DB/Batch integration.
-- **Fault-injection/chaos:** Mô phỏng network drop, restart, stale workers; cần test environment cô lập.
+- **Deterministic reproduction:** proves a specific interleaving passes or fails; ideal as a regression test on every build.
+- **Property-based tests:** generate varied distributions of inputs/versions/ranges to check output invariants.
+- **Stress tests:** repeat thousands of times, scale concurrency, skew inputs, inject delays; uncovers new cases without guaranteeing full schedule coverage.
+- **JCStress/JMM tests:** useful for testing Java Memory Model visibility/atomicity; does not replace DB/Batch integration.
+- **Fault-injection/chaos:** simulates network drops, restarts, and stale workers; requires an isolated test environment.
 
-### Không dùng stress làm test thường quy quá nặng
+### Do not turn everyday CI into heavy stress runs
 
-Đề xuất phân tầng (chỉ minh họa):
+Suggested tiering (illustrative only):
 
-| Tầng | Khi chạy | Kiểm tra |
+| Tier | When it runs | Verifies |
 | --- | --- | --- |
-| JVM deterministic | Mỗi commit | Lost update, processor/thread safety, ordering |
-| JDBC integration | PR hoặc build pre-merge | Atomic claim, unique event, version guard |
-| Batch integration | PR/nightly tùy chi phí | Threaded step, partition coverage, checkpoint |
-| Remote integration | Nightly/pre-release | Redelivery, lease/fencing, lost reply |
-| Long stress/chaos | Theo lịch hoặc trước release lớn | 1–16 workers, large inputs, random pause/crash |
+| JVM deterministic | Every commit | Lost updates, processor/thread safety, ordering |
+| JDBC integration | PR or pre-merge build | Atomic claims, unique events, version guards |
+| Batch integration | PR/nightly per cost | Threaded steps, partition coverage, checkpoints |
+| Remote integration | Nightly/pre-release | Redelivery, leases/fencing, lost replies |
+| Long stress/chaos | Scheduled or before major releases | 1–16 workers, large inputs, random pauses/crashes |
 
-Mọi test phải có **timeout, cleanup, isolation**. Chạy stress trên production database để “bắt race” là không phù hợp nếu có side effects hoặc ảnh hưởng người dùng.
+Every test needs **timeouts, cleanup, and isolation**. Running stress tests against a production database to "catch races" is unacceptable if it produces side effects or impacts users.
 
-### Thông số cần giữ để reproduce
+### Parameters to save for reproduction
 
 ```text
 application commit/container digest
@@ -1315,116 +1315,116 @@ job identity and whether run was fresh/restart
 result: invariants, SQLSTATE, thread dumps/traces
 ```
 
-**Nếu test dùng dữ liệu ngẫu nhiên**, lưu seed nhưng đừng kỳ vọng seed một mình tái tạo exact OS thread scheduling. Với race cụ thể, thêm deterministic synchronization points.
+**When tests use randomized data**, save the seed—yet do not expect the seed alone to reproduce exact OS thread scheduling. For concrete races, add deterministic synchronization points.
 
-## 27. Runbook xử lý failure từ concurrency testing
+## 27. Runbook for handling concurrency test failures
 
-1. **Phân loại failure:** Sai business output, timeout/deadlock, metadata race, duplicate claim, missing record hay sai order expectation?
-2. **Xác minh oracle:** Test đang so global order trong pipeline vốn không bảo đảm thứ tự, hay có invariant nghiệp vụ thực sự?
-3. **Kiểm tra concurrency thật:** Có ít nhất hai worker threads/DB connections? Các barriers có đạt đủ parties không?
-4. **Kiểm tra setup isolation:** Input đã COMMIT trước khi worker đọc? Test khác có xóa chung bảng? `@Transactional` ở test thread có che side effect?
-5. **Đối chiếu traces:** source event, partition/worker attempt, claim token, transaction outcome, retry/redelivery.
-6. **Tìm ranh giới sai:** Java mutable state, database read–modify–write, StepExecution ownership, broker ACK hoặc lost commit acknowledgement?
-7. **Sửa tại layer phù hợp:** Atomic CAS, stateless reader/processor, unique business key, version guard, partition ownership/fencing hoặc idempotent writer.
-8. **Giữ test tái hiện deterministic:** Đừng chỉ tăng `Thread.sleep` hoặc số vòng lặp.
-9. **Thử lại với restart/timeout:** Một bản sửa thành công ở steady state vẫn có thể lỗi sau crash.
-10. **Chạy scale comparison:** 1/2/4/8 workers và workload skew; assert correctness trước khi so throughput.
-11. **Không sửa JobRepository metadata thủ công** để làm test xanh; giữ nguyên bằng chứng lỗi.
-12. **Ghi lại incident và guardrail:** Lỗi nào được ngăn bởi constraint/test nào, regression test thuộc tầng CI nào?
+1. **Classify the failure:** wrong business output, timeout/deadlock, metadata race, duplicate claim, missing record, or invalid ordering expectation?
+2. **Verify the oracle:** is the test asserting global order on an unordered pipeline, or is a true business invariant broken?
+3. **Verify real concurrency:** were at least two worker threads/DB connections active? Did barriers reach full party counts?
+4. **Check setup isolation:** did inputs COMMIT before workers read? Did another test wipe a shared table? Did `@Transactional` on the test thread mask side effects?
+5. **Correlate traces:** source events, partition/worker attempts, claim tokens, transaction outcomes, retries/redeliveries.
+6. **Locate the broken boundary:** Java mutable state, DB read–modify–write, `StepExecution` ownership, broker ACK, or lost commit acknowledgment?
+7. **Fix at the right layer:** atomic CAS, stateless readers/processors, unique business keys, version guards, partition ownership/fencing, or idempotent writers.
+8. **Keep reproduction deterministic:** never merely bump `Thread.sleep` or iteration counts.
+9. **Retest with restarts and timeouts:** a fix that passes steady-state can still break after a crash.
+10. **Run scaling comparisons:** 1/2/4/8 workers and skewed workloads; assert correctness before comparing throughput.
+11. **Never patch `JobRepository` metadata manually** to force a green test; preserve failure evidence.
+12. **Document the incident and guardrail:** which constraint/test catches the bug, and which CI tier owns the regression test?
 
-### Một dấu hiệu cần dừng release ngay
+### A stop-the-release signal
 
-Nếu một test chứng minh **cùng payment event làm tăng số dư hai lần**, đó là correctness failure, không phải “flaky test nên rerun cho xanh”. Phải điều tra và khắc phục idempotency/transaction, sau đó giữ lại test tái hiện lỗi như một regression gate.
+If a test shows **the same payment event doubled a balance**, that is a correctness failure—never a "flaky test to rerun until green". Investigate and fix idempotency/transactions, and keep the reproducing test as a permanent regression gate.
 
 
-## 28. Bài thực hành và fault injection
+## 28. Hands-on exercises and fault injection
 
-**Bài A — Race read–modify–write trong JVM.** Chạy `LostUpdateTest` ở phần 7, giải thích vì sao hai thao tác atomic `get()` và `set()` vẫn tạo lost update. Thay implementation bằng `incrementAndGet()`, assert kết quả đúng (=2) và lặp test.
+**Exercise A — In-JVM read–modify–write race.** Run `LostUpdateTest` from section 7 and explain why two atomic operations (`get()` and `set()`) still lose an update. Switch to `incrementAndGet()`, assert `2`, and repeat.
 
-**Bài B — happens-before.** Dùng `CountDownLatch` để worker A publish một immutable result, B chờ `await` rồi kiểm tra. Thử loại bỏ synchronization, mô tả vì sao đọc thành công ngẫu nhiên không chứng minh memory visibility.
+**Exercise B — Happens-before.** Use `CountDownLatch` so worker A publishes an immutable result while B calls `await` and checks it. Remove synchronization and explain why passing intermittently does not prove memory visibility.
 
-**Bài C — Completion order.** Cho item A vào processor trước item B nhưng A chậm hơn. Dùng latch buộc B hoàn tất trước, kiểm tra order-insensitive output đủ và không trùng. Sau đó đưa thêm yêu cầu “cùng customer phải theo sequence”, xác định test mới cần gì.
+**Exercise C — Completion order.** Send item A to the processor before item B, making A slower. Use a latch so B finishes first; verify order-insensitive output is complete without duplicates. Then add "same customer must preserve sequence" and define what new tests are needed.
 
-**Bài D — Reader race.** Tạo reader cố ý dùng shared non-atomic index, chạy hai threads và latch trước khi tăng index. Kiểm tra duplicate/missing IDs. Thay bằng reader thread-safe rồi kiểm tra cả restart; không dừng ở test multi-thread steady state.
+**Exercise D — Reader race.** Build a reader intentionally sharing a non-atomic index, run two threads with a latch before incrementing. Inspect duplicate/missing IDs. Replace with a thread-safe reader and test restarts too—do not stop at steady-state multi-threaded runs.
 
-**Bài E — Shared processor.** Tạo `UnsafeInvoiceProcessor` có mutable `currentTenant`, ép hai threads đi qua cùng field trước khi return. Test phải phát hiện tenant mismatch. Sửa thành stateless processor và chạy lại.
+**Exercise E — Shared processor.** Create `UnsafeInvoiceProcessor` with mutable `currentTenant`, forcing two threads through the field before returning. The test must catch tenant mismatches. Fix with a stateless processor and rerun.
 
-**Bài F — Shared writer buffer.** Tạo writer có shared `ArrayList` rồi ép hai chunk gọi đồng thời. Kiểm tra count, event IDs, payload hash và duplicate effects. Sửa bằng local buffer/thread-safe design.
+**Exercise F — Shared writer buffer.** Create a writer sharing an `ArrayList` and force two chunks to call it concurrently. Check counts, event IDs, payload hashes, and duplicate effects. Fix with local buffers / thread-safe design.
 
-**Bài G — Atomic claim.** Dùng PostgreSQL và `AtomicFileClaimIT` ở phần 12. Chạy hai database sessions cùng claim file 42; một worker có update count 1, worker còn lại 0. Test thêm khi file đã DONE.
+**Exercise G — Atomic claim.** Use PostgreSQL and `AtomicFileClaimIT` from section 12. Run two DB sessions claiming file 42 concurrently: one gets update count 1, the other 0. Also test when the file is already `DONE`.
 
-**Bài H — Race claim timeout.** Ngắt kết nối client ngay khi claim UPDATE có thể đã commit. Không để worker xử lý file khi không biết claim outcome; đối soát owner/token trước khi retry.
+**Exercise H — Claim race timeout.** Drop the client connection right when the claim `UPDATE` may have committed. Never let the worker process the file with an unknown claim outcome; reconcile owner/token before retrying.
 
-**Bài I — Lost update database.** Hai sessions cùng đọc `account.balance=100`; ép cả hai đọc trước khi tính rồi write 110/120. Chứng minh lost update. Đổi sang atomic UPDATE hoặc optimistic versioning và test lại.
+**Exercise I — Database lost update.** Have two sessions read `account.balance=100`, force both to read before computing and writing `110`/`120`. Prove the lost update. Switch to atomic `UPDATE` or optimistic versioning and retest.
 
-**Bài J — Duplicate business event.** Hai workers áp cùng `eventId` với cùng payload, confirm một business effect. Sau đó gửi cùng key nhưng payload khác, assert conflict và rollback thích hợp.
+**Exercise J — Duplicate business event.** Have two workers apply the same `eventId` with identical payload and verify a single business effect. Then send the same key with a differing payload and assert conflict and proper rollback.
 
-**Bài K — Reversed version order.** Cho event version=2 commit trước version=1. Không có guard thì trạng thái cuối sai. Thêm `WHERE storedVersion < incomingVersion` hoặc per-key serialization, kiểm tra version cuối.
+**Exercise K — Reversed version order.** Let event `version=2` commit before `version=1`. Without a guard, final state is wrong. Add `WHERE storedVersion < incomingVersion` or per-key serialization and verify final version.
 
-**Bài L — Missing intermediate event.** Nghiệp vụ yêu cầu xử lý version 1, 2, 3 thành ba side effects. Cho event 3 đến trước event 2 và chứng minh “latest version wins” không đủ. Thiết kế reorder buffer hoặc event-sequence gate có timeout.
+**Exercise L — Missing intermediate event.** Business rules require applying versions 1, 2, 3 as three distinct side effects. Let event 3 arrive before event 2 and prove "latest version wins" is insufficient. Design a reorder buffer or event-sequence gate with timeouts.
 
-**Bài M — Chunk commit order.** Dùng hai chunks với task executor thật. Ép chunk B hoàn tất trước A. Kiểm tra output business giữ invariant; không assert writer invocation order nếu business không yêu cầu.
+**Exercise M — Chunk commit order.** Run two chunks on a real task executor. Force chunk B to finish before A. Verify business invariants hold without asserting writer invocation order if business rules do not require it.
 
-**Bài N — Partition overlap.** Sinh `Partitioner` tạo intervals inclusive chồng ở boundary 100. Viết oracle phát hiện intersection; sửa sang half-open intervals và test `gridSize` 1/2/3/8/16.
+**Exercise N — Partition overlap.** Build a `Partitioner` creating inclusive intervals overlapping at boundary 100. Write an intersection-detecting oracle; switch to half-open intervals and test `gridSize` 1/2/3/8/16.
 
-**Bài O — Một file trong hai partitions.** Tạo manifest chứa cùng `fileId` dưới hai partition names khác nhau. Manager phải báo invalid mapping hoặc worker claim ngăn double effect; không rely vào Map keys độc nhất.
+**Exercise O — One file in two partitions.** Build a manifest listing the same `fileId` under two different partition names. Manager must reject invalid mappings or worker claims must block double effects; never rely solely on unique map keys.
 
-**Bài P — Crash trước business commit.** Dùng lỗi có chủ đích ở writer để rollback chunk. Restart cùng snapshot và kiểm tra không có partial committed effects.
+**Exercise P — Crash before business commit.** Inject an intentional writer failure to roll back a chunk. Restart against the same snapshot and verify zero partially committed effects.
 
-**Bài Q — Crash sau business commit.** Dùng test topology có hai transaction resources hoặc external side effect và inject crash trước metadata acknowledgement. Restart rồi đối soát event ledger. Không mô phỏng bằng exception trước write.
+**Exercise Q — Crash after business commit.** Use a test topology with two transaction resources or an external side effect and inject a crash before metadata acknowledgment. Restart and reconcile the event ledger. Never simulate this with a pre-write exception.
 
-**Bài R — JDBC pool false serialization.** Chạy test claim với pool size 1 rồi pool size 4. Ghi concurrent connection usage; giải thích vì sao test xanh khi pool 1 chưa chứng minh đúng ở concurrency thật.
+**Exercise R — JDBC pool false serialization.** Run the claim test with pool size 1, then pool size 4. Record concurrent connection usage and explain why passing at pool size 1 fails to prove safety under real concurrency.
 
-**Bài S — Transaction test thread.** Đặt `@Transactional` trên JUnit method, tạo input nhưng chưa commit rồi launch async workers. Quan sát visibility/rollback bất thường. Sửa setup để commit trước launch, assert sau terminal status.
+**Exercise S — Test-thread transaction.** Annotate a JUnit method `@Transactional`, insert uncommitted inputs, and launch async workers. Observe visibility/rollback anomalies. Fix setup to commit before launch and assert after terminal status.
 
-**Bài T — Remote partition duplicate.** Broker/dispatcher gửi partition P cho hai worker attempts. Không cho cả hai ghi output; dùng ownership/fencing và bảo vệ StepExecution metadata. Ghi worker attempt IDs khác nhau.
+**Exercise T — Duplicate remote partition.** Have the broker/dispatcher send partition P to two worker attempts. Prevent both from writing output using ownership/fencing and protecting `StepExecution` metadata. Log distinct worker attempt IDs.
 
-**Bài U — Lease expiry zombie.** A claim token=7, pause quá TTL; B reclaim token=8. Khi A tỉnh lại, transaction với token cũ bị reject. Không dùng `Thread.sleep` như phương tiện đồng bộ thứ tự: dùng latch + test clock/lease control hoặc fault injection.
+**Exercise U — Zombie lease expiry.** A claims `token=7` and pauses past TTL; B reclaims `token=8`. When A wakes up, its stale-token transaction is rejected. Never use `Thread.sleep` for synchronization: use latches + test clock/lease control or fault injection.
 
-**Bài V — Remote chunk lost ACK.** Worker commit event E, crash trước ACK/reply, broker redeliver. Assert event E chỉ được áp một lần, correlation/reply theo policy, và DLQ không im lặng nuốt chunk lỗi.
+**Exercise V — Remote chunk lost ACK.** Worker commits event E and crashes before ACK/reply; broker redelivers. Assert E applies once, reply correlation honors policy, and DLQ never silently swallows failed chunks.
 
-**Bài W — Scheduler launch race.** Hai JobLauncher clients cùng launch job với cùng identifying parameters. Xác minh một logical JobInstance được tạo theo repository contract và handling exceptions rõ. Không tự tạo random run.id.
+**Exercise W — Scheduler launch race.** Have two `JobLauncher` clients start the job concurrently with identical identifying parameters. Verify a single logical `JobInstance` per repository contract and clear exception handling. Never mint random `run.id`s.
 
-**Bài X — Single-thread vs multi-thread.** Chạy cùng 100.000 immutable events với 1, 2, 4, 8 workers; assert cùng business multiset/payload/version rồi mới so runtime, rollbackCount và DB waits.
+**Exercise X — Single-thread vs. multi-thread.** Run the same 100,000 immutable events with 1, 2, 4, and 8 workers; assert identical business multisets/payloads/versions before comparing runtime, `rollbackCount`, and DB waits.
 
-**Bài Y — Stress test và deterministic reproduction.** Inject random pauses 1.000 lần với seed được lưu. Khi phát hiện lỗi, thiết kế một latch/barrier interleaving tái hiện ổn định thay vì chỉ tăng số vòng lặp.
+**Exercise Y — Stress tests and deterministic reproduction.** Inject random pauses 1,000 times with a saved seed. Once a bug surfaces, design a latch/barrier interleaving that reproduces it deterministically instead of merely raising iteration counts.
 
-**Bài Z — Production-like gate.** Xây CI gate yêu cầu: no missing IDs, no duplicate business effects, no stale version, partition disjoint, bounded completion, valid JobRepository status, restart-safe output. Thêm fault injection sau commit/trước ACK và đánh dấu fail nếu có bất kỳ violation.
+**Exercise Z — Production-like gate.** Build a CI gate requiring zero missing IDs, zero duplicate business effects, zero stale versions, disjoint partitions, bounded completion, valid `JobRepository` statuses, and restart-safe outputs. Add post-commit pre-ACK fault injection and fail on any violation.
 
-### Thứ tự học được đề xuất
+### Recommended study sequence
 
-Bắt đầu bằng các bài **A–F** về Java thread safety, tiếp tục **G–S** về JDBC, chunk/restart và cuối cùng **T–Z** về hệ phân tán. Điều quan trọng không phải chạy hết mọi bài với số workers lớn nhất mà là **ghi rõ interleaving, expected invariant và bằng chứng assert** cho từng tình huống.
+Start with **A–F** on Java thread safety, continue to **G–S** on JDBC and chunk/restart mechanics, and finish with **T–Z** on distributed systems. What matters is not running every exercise at peak worker counts, but **explicitly documenting the interleaving, expected invariant, and assertion evidence** for every scenario.
 
-## 29. Checklist kiểm thử trước khi scale production
+## 29. Pre-scale production testing checklist
 
-- [ ] Đã phân biệt source/read/process/write/commit/message order và **business order**.
-- [ ] Không áp global-order assertion lên multi-threaded Step nếu không có contract giữ thứ tự.
-- [ ] Output được so bằng multiset, unique business keys, payload hash và reconciliation, không chỉ `writeCount`.
-- [ ] Dùng `CountDownLatch`/`CyclicBarrier`/`Phaser` để tạo interleavings có chủ đích; không dựa vào `Thread.sleep`.
-- [ ] Tất cả waits/futures có timeout; executors, DB connections và file handles được cleanup.
-- [ ] JUnit tests cô lập datasets/schema; không có tests parallel cùng truncate bảng chung.
-- [ ] Test có **concurrency thật** với ít nhất hai threads/DB connections; không bị pool size=1 che race.
-- [ ] Reader/processor/writer stateful có thread-safety contract được kiểm chứng.
-- [ ] Biết `@StepScope` là per StepExecution, không mặc định per-thread trong multi-threaded chunk Step.
-- [ ] `SynchronizedItemStreamReader` (nếu dùng) đã kiểm tra cả restart checkpoint correctness.
-- [ ] Phân biệt atomic DB update với idempotent business effect; có unique event ledger khi replay.
-- [ ] Có test same-key same-payload và same-key different-payload conflict.
-- [ ] Nếu nghiệp vụ cần ordering, có per-key version/sequence guard hoặc serialized processing stage.
-- [ ] Partition ranges/files không overlap, không gap và ổn định qua restart.
-- [ ] Không cộng nhầm manager aggregate với child worker metrics khi phân tích kết quả.
-- [ ] Đã test crash **trước** và **sau** business commit; hiểu checkpoint/JobRepository boundary.
-- [ ] Không dùng test method `@Transactional` để giả định rollback bao trùm worker threads.
-- [ ] Có integration test PostgreSQL đúng isolation, schema, index và connection pool.
-- [ ] Đã mô phỏng duplicate partition dispatch, stale lease token và lost ChunkResponse/ACK.
-- [ ] Các workers cũ bị fencing ở sink; không chỉ phụ thuộc vào in-memory flag hoặc lease expiry.
-- [ ] Broker retry/redelivery và Step retry/restart được ghi nhận ở các tầng riêng.
-- [ ] JobInstance identity/identifying JobParameters ổn định qua restart.
-- [ ] Có structured logs correlation cho job/step/partition/worker attempt/transaction phase.
-- [ ] Deterministic tests nằm trong CI nhanh; stress và chaos chạy trên môi trường test cô lập.
-- [ ] Correctness gate luôn ưu tiên hơn throughput và deadline.
-- [ ] Không sửa `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` metadata thủ công để làm test xanh.
+- [ ] Distinguished source/read/process/write/commit/message ordering from **business ordering**.
+- [ ] Zero global-order assertions on multi-threaded Steps lacking an ordering contract.
+- [ ] Outputs compared via multisets, unique business keys, payload hashes, and reconciliation—not `writeCount` alone.
+- [ ] Used `CountDownLatch`/`CyclicBarrier`/`Phaser` to force deliberate interleavings rather than `Thread.sleep`.
+- [ ] All waits/futures carry timeouts; executors, DB connections, and file handles are cleaned up.
+- [ ] JUnit tests isolate datasets/schemas; no parallel tests truncate shared tables.
+- [ ] Tests exercise **real concurrency** with at least two threads/DB connections rather than pool size=1 masking races.
+- [ ] Thread-safety contracts verified for stateful readers/processors/writers.
+- [ ] Understood `@StepScope` is per `StepExecution`, not automatically per thread in multi-threaded chunk Steps.
+- [ ] `SynchronizedItemStreamReader` (if used) is also verified for restart checkpoint accuracy.
+- [ ] Distinguished atomic DB updates from idempotent business effects; unique event ledgers protect replays.
+- [ ] Tested same-key same-payload and same-key different-payload conflicts.
+- [ ] Where business logic requires ordering, enforced per-key version/sequence guards or serialized stages.
+- [ ] Partition ranges/files have zero overlaps/gaps and stay stable across restarts.
+- [ ] Never double-count manager aggregates together with child worker metrics during analysis.
+- [ ] Tested crashes **before** and **after** business commits; checkpoint/`JobRepository` boundaries understood.
+- [ ] Never used test-method `@Transactional` assuming rollbacks span worker threads.
+- [ ] PostgreSQL integration tests match production isolation, schemas, indexes, and connection pools.
+- [ ] Simulated duplicate partition dispatches, stale lease tokens, and lost `ChunkResponse`/ACKs.
+- [ ] Stale workers are fenced at the sink rather than relying solely on in-memory flags or lease expiry.
+- [ ] Broker retries/redeliveries and Step retries/restarts are tracked at separate layers.
+- [ ] `JobInstance` identity / identifying `JobParameters` stay stable across restarts.
+- [ ] Structured logs correlate job, step, partition, worker attempt, and transaction phase.
+- [ ] Deterministic tests live in fast CI; stress and chaos tests run in isolated test environments.
+- [ ] Correctness gates always take precedence over throughput and deadlines.
+- [ ] Never manually edit `BATCH_JOB_EXECUTION`/`BATCH_STEP_EXECUTION` metadata to turn tests green.
 
-## 30. Tài liệu tham khảo chính thức
+## 30. Official references
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — Unit Testing, SpringBatchTest, JobLauncherTestUtils](https://docs.spring.io/spring-batch/reference/5.2/testing.html)
@@ -1450,6 +1450,6 @@ Bắt đầu bằng các bài **A–F** về Java thread safety, tiếp tục **
 - [PostgreSQL — UPDATE](https://www.postgresql.org/docs/current/sql-update.html)
 - [Testcontainers — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/)
 
-> **Giới hạn phiên bản và phạm vi:** Bài hướng đến **Spring Batch 5.2.x** và Java 17; Spring Batch 6 có khác biệt về API/chạy đa luồng và không được giả định các snippets tương thích nguyên vẹn. Những Java code blocks là các **ví dụ kỹ thuật và integration test skeletons**, cần bổ sung dependencies JUnit 5, `spring-batch-test`, Spring Boot Test nếu dùng `@SpringBootTest`, PostgreSQL test instance, datasource, Job, reader/writer, transaction manager và schema cụ thể. Bài không chạy code trong module khi biên soạn; những interleavings/test expectations là tình huống hướng dẫn, **không phải kết quả test thực tế đã được đo**. Kiểm thử concurrency không thể chứng minh mọi interleaving, nhưng một tập deterministic regression tests + integration/fault injection + production reconciliation có thể giảm đáng kể rủi ro khi scale.
+> **Version and scope limitations:** This lesson targets **Spring Batch 5.2.x** and Java 17; Spring Batch 6 differs in APIs and multi-threaded execution, so snippets must not be assumed compatible verbatim. Java code blocks are **technical examples and integration test skeletons** requiring JUnit 5, `spring-batch-test`, Spring Boot Test (when using `@SpringBootTest`), a PostgreSQL test instance, datasource, `Job`, reader/writer, transaction manager, and explicit schema. Code was not executed inside this module during authoring; interleavings and test expectations are instructional scenarios, **not measured live test results**. Concurrency testing cannot exhaustively prove every interleaving, yet a suite of deterministic regression tests + integration/fault injection + production reconciliation substantially lowers scaling risk.
 
-**Ghi nhớ:** **Test ordering và race condition** trong Spring Batch không phải kiểm tra “mọi item luôn hoàn thành đúng thứ tự nguồn”. Trước hết phải xác định **ordering contract và business invariants**, dùng latch/barrier để tái hiện interleavings, rồi kiểm tra **không mất dữ liệu, không áp side effect trùng, không stale overwrite và restart đúng**. `@StepScope`, `TaskExecutor`, `gridSize`, `retryLimit` và `JobRepository` mỗi thứ giải quyết một lớp vấn đề; chúng **không tự tạo thread safety hoặc exactly-once effect**. Hãy bảo vệ shared state trong JVM, transaction/unique keys ở database và ownership/idempotency trong hệ phân tán, rồi xác minh bằng test có oracle rõ ràng trước khi tăng số worker production.
+**Remember:** **Testing ordering and race conditions** in Spring Batch is not about verifying "every item always completes in source order". First define **the ordering contract and business invariants**, use latches/barriers to reproduce interleavings, and verify **zero lost data, zero duplicated side effects, zero stale overwrites, and clean restarts**. `@StepScope`, `TaskExecutor`, `gridSize`, `retryLimit`, and `JobRepository` each solve one slice of the problem; they **do not automatically create thread safety or exactly-once effects**. Protect shared state in the JVM, transactions/unique keys in the database, and ownership/idempotency in distributed topologies—then verify with explicit-oracle tests before scaling up production workers.

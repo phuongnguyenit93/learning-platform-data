@@ -1,39 +1,39 @@
-# Dọn nhánh đã xóa và kiểm soát bản tham chiếu cũ
+# Cleaning Up Deleted Branches and Controlling Stale References
 
-## 1. Vì sao cần dọn nhánh cũ?
+## 1. Why clean up old branches?
 
-Git repository dùng làm backend cho Spring Cloud Config thường có nhiều branch phục vụ phát triển, kiểm thử và phát hành cấu hình. Sau khi một nhánh hoàn thành công việc, nhóm có thể merge pull request rồi xóa branch trên Git server. Tuy nhiên, việc xóa branch ở remote không đồng nghĩa mọi bản sao local đều lập tức quên branch đó.
+Git repositories used as a backend for Spring Cloud Config often have many branches for configuration development, testing, and release. After a branch finishes its work, the team may merge the pull request and delete the branch on the Git server. However, deleting a branch on the remote does not mean every local copy immediately forgets that branch.
 
-Config Server dùng JGit và giữ một working copy local của remote repository. Khi client yêu cầu một label là branch, server có thể checkout branch đó thành local branch trong working copy. Nếu branch bị xóa trên remote, local branch đã tạo vẫn có thể tồn tại và tiếp tục được dùng để trả cấu hình cho request sau. Điều này tạo ra một rủi ro: client yêu cầu label cũ vẫn nhận cấu hình từ branch đã bị xóa, dù nhóm vận hành nghĩ rằng branch đó không còn tồn tại.
+Config Server uses JGit and keeps a local working copy of the remote repository. When a client requests a label that is a branch, the server can check out that branch as a local branch in the working copy. If the branch is deleted on the remote, the created local branch may still persist and continue being used to return configuration for subsequent requests. This creates a risk: clients requesting the old label still receive configuration from a deleted branch, even though the operations team thinks that branch no longer exists.
 
-Việc dọn nhánh cũ giúp:
+Cleaning up old branches helps:
 
-- Tránh Config Server phục vụ cấu hình từ branch đã bị xóa trên remote.
-- Giữ danh sách branch trong working copy của server đồng bộ với repository nguồn.
-- Làm cho hành vi fallback giữa nhiều label dễ dự đoán hơn.
-- Giảm nhầm lẫn khi điều tra vì một label cũ vẫn trả về cấu hình.
-- Hỗ trợ quy trình quản trị vòng đời branch và phát hành cấu hình có kiểm soát.
+- Prevent Config Server from serving configuration from branches already deleted on the remote.
+- Keep the branch list in the server's working copy synchronized with the source repository.
+- Make fallback behavior across multiple labels more predictable.
+- Reduce confusion during investigations when an old label still returns configuration.
+- Support branch lifecycle governance and controlled configuration releases.
 
-## 2. Phân biệt remote branch, remote-tracking ref và local branch
+## 2. Distinguishing remote branches, remote-tracking refs, and local branches
 
-Để hiểu đúng việc dọn dẹp, cần phân biệt các loại tham chiếu Git:
+To understand cleanup properly, distinguish these Git reference types:
 
-| Loại tham chiếu | Ví dụ | Ý nghĩa |
+| Reference type | Example | Meaning |
 |---|---|---|
-| Remote branch | `refs/heads/feature/new-timeout` | Branch thực sự tồn tại trong repository trên Git server. |
-| Remote-tracking ref | `refs/remotes/origin/feature/new-timeout` | Bản ghi trong clone local về trạng thái branch trên remote tại lần fetch gần nhất. |
-| Local branch | `refs/heads/feature/new-timeout` | Branch local trong working copy, có thể được checkout và giữ lại sau khi remote branch bị xóa. |
-| Tag | `refs/tags/config-v2.1.0` | Tham chiếu đặt tên cho một revision; thường dùng để ghim cấu hình phát hành. |
+| Remote branch | `refs/heads/feature/new-timeout` | A branch that actually exists in the repository on the Git server. |
+| Remote-tracking ref | `refs/remotes/origin/feature/new-timeout` | A record in the local clone of the branch's state on the remote as of the most recent fetch. |
+| Local branch | `refs/heads/feature/new-timeout` | A local branch in the working copy, which can be checked out and retained after the remote branch is deleted. |
+| Tag | `refs/tags/config-v2.1.0` | A named reference to a revision; commonly used to pin release configuration. |
 
-Ví dụ, Git server có branch `feature/new-timeout`. Config Server fetch branch đó và tạo local branch để checkout khi client yêu cầu label tương ứng. Sau đó nhóm xóa branch trên Git server. Nếu server chưa fetch và chưa dọn local branch, working copy có thể vẫn giữ `feature/new-timeout`.
+For example, the Git server has branch `feature/new-timeout`. Config Server fetches that branch and creates a local branch to check out when a client requests the corresponding label. Later, the team deletes the branch on the Git server. If the server has not fetched and has not cleaned up the local branch, the working copy may still retain `feature/new-timeout`.
 
-Một client có thể gửi danh sách label dự phòng, chẳng hạn `feature/new-timeout,main`. Nếu local branch cũ vẫn tồn tại, Config Server có thể lấy cấu hình từ branch cũ thay vì tiếp tục đến `main`. Vì thế, xóa branch trên remote mà không kiểm soát bản sao local có thể khiến kết quả cấu hình khác với kỳ vọng của nhóm vận hành.
+A client might send a fallback label list, such as `feature/new-timeout,main`. If the old local branch still exists, Config Server may pull configuration from the old branch instead of falling through to `main`. Thus, deleting a remote branch without managing local copies can produce configuration results contrary to the operations team's expectations.
 
-## 3. Bật delete-untracked-branches trong Config Server
+## 3. Enabling delete-untracked-branches in Config Server
 
-Spring Cloud Config cung cấp thuộc tính `spring.cloud.config.server.git.delete-untracked-branches` để xóa local branch khi branch tương ứng đã bị xóa khỏi remote. Giá trị mặc định được tài liệu Spring Cloud Config hiện hành ghi là `false`, vì vậy cần bật rõ ràng nếu muốn server tự dọn các local branch này.
+Spring Cloud Config provides the `spring.cloud.config.server.git.delete-untracked-branches` property to delete local branches when their corresponding branch has been deleted from the remote. The default value in current Spring Cloud Config documentation is `false`, so it must be explicitly enabled if you want the server to clean up these local branches automatically.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```yaml
 spring:
@@ -46,23 +46,23 @@ spring:
           delete-untracked-branches: true
 ```
 
-Khi fetch phát hiện remote-tracking ref bị xóa, Config Server sẽ xóa local branch tương ứng khỏi working copy. Việc xóa local branch này được thực hiện cưỡng bức vì working copy của server là bản sao phục vụ đọc cấu hình, không phải nơi developer lưu công việc chưa commit.
+When a fetch detects that a remote-tracking ref has been deleted, Config Server deletes the corresponding local branch from the working copy. This local branch deletion is performed forcibly because the server's working copy is a read-serving copy for configuration, not a place where developers store uncommitted work.
 
-Điều quan trọng:
+Important points:
 
-- Thuộc tính này xóa branch trong bản clone local của Config Server.
-- Nó không xóa branch trên Git server.
-- Nó không thay thế quy trình merge và xóa branch trên remote.
-- Nó không phải lệnh dọn toàn bộ thư mục cache hoặc xóa mọi Git object.
-- Nó không tự xóa tag cũ.
+- This property deletes branches in Config Server's local clone.
+- It does not delete branches on the Git server.
+- It does not replace the workflow of merging and deleting branches on the remote.
+- It is not a command to purge the entire cache directory or delete all Git objects.
+- It does not automatically delete old tags.
 
-Hãy bật thuộc tính trên đúng Git backend đang sử dụng và kiểm tra hành vi với phiên bản Spring Cloud Config của dự án. Với cấu hình nhiều repository, cần xác nhận các repository được chọn đều áp dụng chính sách mong muốn.
+Enable the property on the actual Git backend in use and verify behavior with your project's Spring Cloud Config version. With multi-repository setups, verify that all targeted repositories apply the desired policy.
 
-## 4. Khi nào Config Server phát hiện branch đã bị xóa?
+## 4. When does Config Server detect that a branch was deleted?
 
-Config Server chỉ biết remote branch đã bị xóa sau khi fetch được cập nhật từ remote. Thuộc tính `delete-untracked-branches` quyết định xử lý local branch sau khi fetch phát hiện ref bị xóa; nó không tự tạo ra một lần fetch ngay lập tức.
+Config Server only learns that a remote branch was deleted after a fetch updates from the remote. The `delete-untracked-branches` property dictates how local branches are handled after a fetch detects deleted refs; it does not trigger an immediate fetch on its own.
 
-Có thể điều khiển tần suất fetch bằng `spring.cloud.config.server.git.refresh-rate`, đơn vị giây:
+Fetch frequency can be controlled via `spring.cloud.config.server.git.refresh-rate`, in seconds:
 
 ```yaml
 spring:
@@ -75,127 +75,127 @@ spring:
           refresh-rate: 0
 ```
 
-Theo tài liệu Spring Cloud Config:
+According to Spring Cloud Config documentation:
 
-- `refresh-rate: 0` (mặc định) yêu cầu server fetch dữ liệu cấu hình từ Git mỗi khi có request.
-- Giá trị dương giới hạn việc fetch theo khoảng thời gian tính bằng giây; thay đổi remote có thể chỉ được phát hiện ở lần refresh tiếp theo.
-- Giá trị âm tắt việc refresh; khi đó server không tự phát hiện branch mới bị xóa qua cơ chế fetch thông thường.
+- `refresh-rate: 0` (default) causes the server to fetch configuration data from Git on every request.
+- Positive values throttle fetching by a time interval in seconds; remote changes may only be detected on the next refresh.
+- Negative values disable refreshing; in that case the server will not automatically detect newly deleted branches through normal fetching.
 
-Ví dụ, nếu đặt `refresh-rate: 60`, remote branch vừa bị xóa có thể vẫn còn trong local cache cho đến lần fetch tiếp theo. Nếu đặt giá trị âm, đừng kỳ vọng `delete-untracked-branches` tự dọn branch đã mất mà server chưa fetch lại.
+For example, if `refresh-rate: 60` is set, a recently deleted remote branch may remain in the local cache until the next fetch. If set to a negative value, do not expect `delete-untracked-branches` to automatically clean up deleted branches that the server has not re-fetched.
 
-Khi chọn refresh rate, cần cân bằng độ mới của cấu hình với số lần truy cập Git, độ trễ và khả năng chịu lỗi của backend. Chính sách dọn branch chỉ có tác dụng sau khi server quan sát được thay đổi remote.
+When choosing a refresh rate, balance configuration freshness against Git access frequency, latency, and backend resilience. The branch cleanup policy only takes effect after the server observes the remote change.
 
-## 5. Dọn remote-tracking refs trong clone Git thông thường
+## 5. Cleaning remote-tracking refs in standard Git clones
 
-Developer cũng thường có clone local riêng. Trong clone đó, sau khi branch bị xóa ở Git server, remote-tracking ref như `origin/feature/old-config` có thể vẫn còn cho đến khi fetch với prune.
+Developers also commonly keep their own local clones. In those clones, after a branch is deleted on the Git server, remote-tracking refs such as `origin/feature/old-config` can remain until fetching with prune.
 
-Kiểm tra các branch đang biết:
+Inspect currently known branches:
 
 ```bash
 git branch -a
 git branch -vv
 ```
 
-Xem trước remote-tracking refs nào sẽ bị xóa:
+Preview which remote-tracking refs would be removed:
 
 ```bash
 git remote prune --dry-run origin
 ```
 
-Fetch và prune remote-tracking refs đã stale:
+Fetch and prune stale remote-tracking refs:
 
 ```bash
 git fetch --prune origin
 ```
 
-Hoặc chỉ prune mà không fetch các thay đổi mới:
+Or prune without fetching new changes:
 
 ```bash
 git remote prune origin
 ```
 
-`git fetch --prune origin` cập nhật thông tin từ remote và xóa các remote-tracking refs không còn tương ứng với refs trên remote theo refspec. `git remote prune origin` chỉ thực hiện việc prune. Các lệnh này chạy trên clone mà developer đang thao tác; chúng không trực tiếp dọn working copy nội bộ của Config Server.
+`git fetch --prune origin` updates information from the remote and deletes remote-tracking refs that no longer correspond to refs on the remote per the refspec. `git remote prune origin` performs only the prune. These commands run on the clone the developer is operating on; they do not directly clean Config Server's internal working copy.
 
-Nếu cần xóa branch local đã merge trong clone của developer, có thể dùng:
+If you need to delete a merged local branch in a developer's clone, you can use:
 
 ```bash
 git branch -d feature/old-config
 ```
 
-`-d` từ chối xóa branch chưa được merge vào upstream hoặc HEAD phù hợp. `-D` bỏ qua kiểm tra đó và có thể làm mất công việc chưa được tích hợp; chỉ dùng khi đã xác minh branch không còn dữ liệu cần giữ.
+`-d` refuses to delete a branch not yet merged into its upstream or appropriate HEAD. `-D` bypasses that check and can discard unintegrated work; use it only after verifying the branch holds no data worth keeping.
 
-## 6. Xóa branch trên remote và cập nhật Config Server
+## 6. Deleting a branch on the remote and updating Config Server
 
-Xóa branch trên Git server thường được thực hiện sau khi pull request đã merge và nhóm xác nhận không còn client cần label đó.
+Deleting a branch on the Git server is typically performed after the pull request has merged and the team confirms no clients still need that label.
 
-Có thể xóa remote branch bằng Git CLI:
+You can delete a remote branch with the Git CLI:
 
 ```bash
 git push origin --delete feature/old-config
 ```
 
-Hoặc dùng giao diện Git provider để xóa branch sau khi merge. Sau đó:
+Or use the Git provider's UI to delete the branch after merging. Afterward:
 
-1. Xác nhận branch đã biến mất khỏi danh sách remote branches.
-2. Chờ lần fetch tiếp theo của Config Server hoặc thực hiện quy trình refresh/restart đã được phê duyệt.
-3. Kiểm tra log để xác nhận server phát hiện ref bị xóa và local branch tương ứng được dọn khi `delete-untracked-branches` bật.
-4. Gọi endpoint Config Server với label cũ để xác nhận server không còn trả cấu hình từ local branch stale.
-5. Kiểm tra các client đang dùng label đó và chuyển chúng sang label được hỗ trợ.
+1. Confirm the branch has disappeared from the remote branches list.
+2. Wait for Config Server's next fetch or execute an approved refresh/restart procedure.
+3. Inspect logs to confirm the server detected the deleted ref and cleaned up the corresponding local branch when `delete-untracked-branches` is enabled.
+4. Call the Config Server endpoint with the old label to verify the server no longer returns configuration from the stale local branch.
+5. Identify clients still using that label and migrate them to a supported label.
 
-Không xóa branch chỉ vì pull request đã merge nếu branch vẫn được một client dùng làm label hoặc làm nhánh dự phòng. Việc xóa remote branch và dọn local branch của Config Server cần nằm trong cùng quy trình quản trị thay đổi.
+Do not delete a branch solely because a pull request has merged if the branch is still used by any client as a label or fallback branch. Deleting remote branches and cleaning Config Server local branches should belong to the same change management workflow.
 
-## 7. Tag cũ cần chính sách riêng
+## 7. Old tags need a separate policy
 
-Tag và branch đều có thể được dùng làm label, nhưng `delete-untracked-branches` chỉ xử lý local branch có remote-tracking branch tương ứng đã bị xóa. Không nên kỳ vọng thuộc tính này dọn các tag cũ.
+Both tags and branches can serve as labels, yet `delete-untracked-branches` only cleans up local branches whose corresponding remote-tracking branch has been deleted. Do not expect this property to clean up old tags.
 
-Tag thường được dùng để ghim cấu hình production hoặc đánh dấu release. Vì vậy, chính sách lưu giữ tag cần thận trọng hơn chính sách dọn branch tạm:
+Tags are commonly used to pin production configuration or mark releases. Therefore, tag retention policies should be more cautious than temporary branch cleanup policies:
 
-- Giữ tag của các bản phát hành còn đang được triển khai.
-- Giữ tag trong khoảng thời gian rollback hoặc kiểm toán yêu cầu.
-- Chỉ xóa tag sau khi xác nhận không còn client hoặc pipeline cần dùng.
-- Bảo vệ tag release khỏi bị di chuyển hoặc ghi đè.
-- Ghi lại commit SHA tương ứng để có thể truy vết nội dung đã phát hành.
+- Retain tags for releases still deployed.
+- Retain tags for the duration required by rollback or auditing windows.
+- Delete a tag only after confirming no clients or pipelines still reference it.
+- Protect release tags from being moved or overwritten.
+- Record the corresponding commit SHA so released contents remain traceable.
 
-Trong clone developer, `git fetch --prune` thông thường không tự xóa tag được fetch theo cơ chế auto-follow. `--prune-tags` có thể xóa local tags không còn trên remote nếu refspec phù hợp; tùy chọn này cần dùng cẩn thận vì local tag có thể được tạo từ nguồn khác hoặc được dùng cho mục đích riêng.
+In developer clones, normal `git fetch --prune` does not automatically delete tags fetched via auto-follow. `--prune-tags` can delete local tags absent from the remote if the refspec permits; use this option carefully because local tags may have been created from another source or for separate purposes.
 
-Nếu cần xóa một tag, phải xác nhận trước rằng không còn release nào tham chiếu đến nó. Ví dụ:
+If you need to delete a tag, first confirm no release still references it. Example:
 
 ```bash
 git tag -d config-v1.4.0
 git push origin :refs/tags/config-v1.4.0
 ```
 
-Lệnh đầu xóa tag trong clone hiện tại; lệnh sau xóa tag trên remote. Việc xóa tag remote không đồng nghĩa mọi clone hoặc cache của Config Server lập tức xóa tag local. Hãy kiểm tra hành vi của backend và quy trình lưu giữ tag theo phiên bản đang triển khai.
+The first command deletes the tag in the current clone; the second deletes the tag on the remote. Deleting a remote tag does not mean every Config Server clone or cache immediately deletes its local tag. Verify backend behavior and tag retention workflows against your deployed version.
 
-## 8. Phân biệt delete-untracked-branches với force-pull
+## 8. Distinguishing delete-untracked-branches from force-pull
 
-Hai thuộc tính này giải quyết hai vấn đề khác nhau:
+These two properties solve two different problems:
 
-| Thuộc tính | Tác dụng | Không dùng để |
+| Property | Effect | Not meant for |
 |---|---|---|
-| `delete-untracked-branches` | Xóa local branch khi fetch phát hiện branch tương ứng đã bị xóa trên remote. | Xóa remote branch, xóa tag hoặc reset mọi thay đổi file local. |
-| `force-pull` | Buộc working copy local quay về trạng thái remote khi phát hiện local copy bị dirty/diverged theo cơ chế của Config Server. | Thay thế chính sách prune branch hoặc xóa tag. |
+| `delete-untracked-branches` | Deletes local branches when a fetch detects the corresponding branch has been deleted on the remote. | Deleting remote branches, deleting tags, or resetting all local file modifications. |
+| `force-pull` | Forces the local working copy back to the remote state when the local copy is detected as dirty/diverged per Config Server's mechanism. | Replacing branch pruning or tag deletion policies. |
 
-`force-pull` có thể bỏ các thay đổi local trong working copy. Trong Config Server, working copy nên được xem là cache chỉ đọc, nhưng vẫn cần xác định nguyên nhân làm nó dirty trước khi bật chế độ force. Không bật `force-pull` chỉ để xử lý branch stale; hãy dùng đúng thuộc tính `delete-untracked-branches` cho mục đích đó.
+`force-pull` can discard local changes in the working copy. In Config Server, the working copy should be treated as a read-only cache, yet you should still investigate what made it dirty before enabling force mode. Do not enable `force-pull` merely to deal with stale branches; use the dedicated `delete-untracked-branches` property for that purpose.
 
-## 9. Quy trình dọn branch an toàn
+## 9. Safe branch cleanup workflow
 
-Một quy trình phù hợp cho repository cấu hình có thể gồm:
+A sound workflow for a configuration repository can include:
 
-1. **Kiểm kê label đang dùng**: xác định application, profile, label và revision của các client đang triển khai.
-2. **Kiểm tra người dùng branch**: xác nhận branch không còn được client, pipeline, môi trường staging hoặc quy trình rollback tham chiếu.
-3. **Merge và review**: bảo đảm nội dung cần giữ đã được merge vào branch chính hoặc tag phát hành.
-4. **Xóa remote branch**: dùng pull request hoặc quyền quản trị repository theo quy trình của nhóm.
-5. **Đồng bộ Config Server**: bảo đảm server fetch remote và bật `delete-untracked-branches` nếu cần dọn local branch tự động.
-6. **Xác minh**: gọi endpoint với label cũ và label mới; kiểm tra server không trả cấu hình cũ.
-7. **Theo dõi client**: tìm client còn gửi label cũ qua log, metric hoặc thông tin triển khai; cập nhật chúng theo kế hoạch.
-8. **Lưu dấu vết**: ghi lại branch đã xóa, commit cuối, thời điểm, người phê duyệt và label thay thế.
+1. **Inventory active labels**: identify application, profile, label, and revision of deployed clients.
+2. **Check branch consumers**: confirm the branch is no longer referenced by clients, pipelines, staging environments, or rollback procedures.
+3. **Merge and review**: ensure content worth keeping has been merged into the main branch or a release tag.
+4. **Delete remote branch**: use pull requests or repository admin permissions per team procedure.
+5. **Sync Config Server**: ensure the server fetches the remote and enable `delete-untracked-branches` if automatic local branch cleanup is desired.
+6. **Verify**: call the endpoint with the old label and the new label; check that the server no longer serves stale configuration.
+7. **Track clients**: find clients still sending the old label via logs, metrics, or deployment metadata; update them per plan.
+8. **Audit trail**: record the deleted branch, final commit, timestamp, approver, and replacement label.
 
-Trước khi dọn một branch dùng chung, hãy xác nhận tất cả dịch vụ đã chuyển sang label thay thế. Nếu một dịch vụ vẫn dùng branch cũ, request của nó có thể thất bại sau khi local branch bị dọn.
+Before cleaning up a shared branch, confirm all services have migrated to replacement labels. If a service still uses the old branch, its requests may fail after the local branch is cleaned up.
 
-## 10. Cấu hình mẫu cho môi trường có nhiều branch tạm
+## 10. Sample configuration for environments with many temporary branches
 
-Với remote Git repository, cấu hình có thể bật dọn local branch và chọn tần suất fetch phù hợp:
+For a remote Git repository, configuration can enable local branch cleanup and choose an appropriate fetch frequency:
 
 ```yaml
 spring:
@@ -210,70 +210,70 @@ spring:
           refresh-rate: 0
 ```
 
-Trong ví dụ này, Config Server fetch theo request và xóa local branch khi fetch xác nhận branch tương ứng đã bị xóa trên remote. Nếu repository ít thay đổi và có nhiều request, có thể chọn `refresh-rate` dương để giảm tần suất fetch; đổi lại, việc phát hiện branch bị xóa cũng có thể chậm hơn.
+In this example, Config Server fetches on request and deletes local branches when a fetch confirms the corresponding branch was deleted on the remote. If the repository changes infrequently and receives heavy traffic, you can pick a positive `refresh-rate` to reduce fetch frequency; in exchange, detecting deleted branches will also take longer.
 
-Với nhiều repository được định tuyến theo application pattern, hãy kiểm thử riêng từng repository. Cần xác nhận mỗi repository có credential, default label, refresh behavior và chính sách dọn branch phù hợp. Đừng giả định việc bật một thuộc tính ở cấu hình gốc sẽ tạo ra cùng hành vi cho mọi override theo repository nếu phiên bản hoặc cấu hình của dự án có cách bind riêng.
+With multiple repositories routed by application pattern, test each repository individually. Confirm each repository has appropriate credentials, default label, refresh behavior, and branch cleanup policy. Do not assume setting a property at the root level produces identical behavior across all per-repository overrides if your project version or setup binds them separately.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Branch đã xóa trên remote nhưng Config Server vẫn trả cấu hình | Local branch trong working copy vẫn tồn tại; `delete-untracked-branches` đang tắt hoặc server chưa fetch. | Bật thuộc tính, kiểm tra `refresh-rate` và xác minh fetch đã phát hiện ref deletion. |
-| Client dùng danh sách label dự phòng nhưng vẫn nhận branch cũ | Label đầu tiên còn tồn tại dưới dạng local branch stale nên server không chuyển sang label sau. | Dọn local branch, sau đó kiểm tra lại request với toàn bộ danh sách label. |
-| `delete-untracked-branches` đã bật nhưng branch vẫn còn | Chưa có lần fetch mới, refresh bị tắt hoặc Git backend không truy cập được remote. | Kiểm tra refresh rate, log fetch, mạng và quyền Git. |
-| Branch local trong máy developer vẫn hiện sau khi remote đã xóa | Clone developer chưa prune remote-tracking refs hoặc local branch riêng vẫn còn. | Chạy `git fetch --prune origin`, rồi kiểm tra và xóa local branch đã merge. |
-| Tag cũ vẫn có thể được dùng làm label | Thuộc tính chỉ dọn local branches, không dọn tags. | Áp dụng chính sách lưu giữ/xóa tag riêng và xác minh client không còn tham chiếu. |
-| Cấu hình bị thay đổi sau khi bật `force-pull` | Working copy có local modification bị reset về remote. | Chỉ bật force-pull khi hiểu rõ tác động và xử lý nguyên nhân làm cache dirty. |
-| Client không lấy được cấu hình sau khi dọn branch | Client vẫn yêu cầu label đã bị xóa và không có label dự phòng hợp lệ. | Cập nhật client sang branch/tag còn tồn tại và triển khai lại theo kế hoạch. |
+| Branch deleted on remote but Config Server still serves config | Local branch still exists in working copy; `delete-untracked-branches` is disabled or server has not fetched. | Enable the property, check `refresh-rate`, and verify a fetch detected the ref deletion. |
+| Client uses fallback label list yet still gets old branch | The first label still exists as a stale local branch, so the server does not fall through to the next label. | Clean up the local branch, then retest the request with the full label list. |
+| `delete-untracked-branches` enabled but branch persists | No new fetch occurred, refresh is disabled, or Git backend cannot reach remote. | Check refresh rate, fetch logs, network, and Git permissions. |
+| Local branch on developer machine still appears after remote deletion | Developer clone has not pruned remote-tracking refs or dedicated local branch remains. | Run `git fetch --prune origin`, then inspect and delete merged local branches. |
+| Old tag can still be used as a label | The property only cleans up local branches, not tags. | Apply a separate tag retention/deletion policy and verify clients no longer reference it. |
+| Configuration changed after enabling `force-pull` | Working copy had local modifications that were reset to remote. | Enable `force-pull` only when impact is understood and address what made the cache dirty. |
+| Client fails to fetch config after branch cleanup | Client still requests the deleted label and has no valid fallback label. | Update client to an existing branch/tag and redeploy per plan. |
 
-Khi điều tra, hãy xác định branch có còn trên remote không, Config Server đã fetch lần cuối khi nào, local branch còn tồn tại không, client đang gửi label nào và tag/revision thay thế có hợp lệ không.
+When investigating, determine whether the branch still exists on the remote, when Config Server last fetched, whether the local branch still exists, which label clients are sending, and whether replacement tags/revisions are valid.
 
-## 12. Bài thực hành
+## 12. Hands-on exercise
 
-### Bước 1: Tạo branch thử nghiệm
+### Step 1: Create a test branch
 
-Tạo branch `feature/temporary-config` trong repository cấu hình, thêm một giá trị dễ nhận biết và yêu cầu Config Server trả cấu hình theo label này.
+Create branch `feature/temporary-config` in the configuration repository, add an easily recognizable value, and request Config Server to return configuration for this label.
 
-**Kết quả cần đạt:** xác nhận Config Server đã fetch và checkout branch thành local branch trong working copy.
+**Expected outcome:** confirm Config Server fetched and checked out the branch as a local branch in its working copy.
 
-### Bước 2: Xóa branch trên remote
+### Step 2: Delete the branch on the remote
 
-Merge nội dung cần giữ, sau đó xóa `feature/temporary-config` khỏi remote. Chưa bật `delete-untracked-branches` và gọi lại endpoint bằng label cũ.
+Merge any content to keep, then delete `feature/temporary-config` from the remote. Leave `delete-untracked-branches` disabled and call the endpoint again using the old label.
 
-**Kết quả cần đạt:** quan sát được nguy cơ local branch cũ vẫn có thể được phục vụ sau khi remote branch đã bị xóa.
+**Expected outcome:** observe the risk that the stale local branch can still be served after the remote branch is deleted.
 
-### Bước 3: Bật dọn local branch
+### Step 3: Enable local branch cleanup
 
-Cấu hình `spring.cloud.config.server.git.delete-untracked-branches: true`, bảo đảm Config Server thực hiện fetch và gọi lại endpoint.
+Configure `spring.cloud.config.server.git.delete-untracked-branches: true`, ensure Config Server performs a fetch, and call the endpoint again.
 
-**Kết quả cần đạt:** xác nhận local branch tương ứng được dọn và label đã xóa không còn được phục vụ từ cache cũ.
+**Expected outcome:** verify the corresponding local branch is cleaned up and the deleted label is no longer served from stale cache.
 
-### Bước 4: Kiểm tra refresh rate
+### Step 4: Test refresh rate
 
-Thử `refresh-rate: 0`, một giá trị dương và giá trị âm trong môi trường thử nghiệm. Quan sát thời điểm Config Server phát hiện branch bị xóa.
+Test `refresh-rate: 0`, a positive value, and a negative value in a test environment. Observe when Config Server detects the deleted branch.
 
-**Kết quả cần đạt:** giải thích được vì sao thuộc tính dọn branch phụ thuộc vào lần fetch.
+**Expected outcome:** explain why the branch cleanup property depends on a fetch occurring.
 
-### Bước 5: Phân biệt branch và tag
+### Step 5: Distinguish branches and tags
 
-Tạo tag release và dùng tag làm label. Xóa một branch khác, bật `delete-untracked-branches` rồi kiểm tra tag vẫn tồn tại. Xây dựng chính sách lưu giữ tag riêng.
+Create a release tag and use the tag as a label. Delete another branch, enable `delete-untracked-branches`, and verify the tag still exists. Establish a separate tag retention policy.
 
-**Kết quả cần đạt:** không nhầm dọn local branch với xóa tag hoặc xóa Git object.
+**Expected outcome:** do not confuse local branch cleanup with deleting tags or purging Git objects.
 
-## 13. Tự kiểm tra
+## 13. Self-check
 
-1. Vì sao xóa remote branch chưa chắc làm Config Server ngừng phục vụ branch đó ngay lập tức?
-2. Remote branch, remote-tracking ref và local branch khác nhau thế nào?
-3. `spring.cloud.config.server.git.delete-untracked-branches` thực hiện thao tác gì và mặc định là bao nhiêu?
-4. Vì sao `delete-untracked-branches` chỉ có tác dụng sau khi Config Server fetch remote?
-5. `refresh-rate` bằng 0, dương và âm ảnh hưởng thế nào đến việc phát hiện branch bị xóa?
-6. Vì sao `git fetch --prune` trên máy developer không trực tiếp dọn cache của Config Server?
-7. Vì sao tag cần chính sách lưu giữ riêng?
-8. `force-pull` khác gì với `delete-untracked-branches`?
-9. Cần xác nhận điều gì trước khi xóa branch cấu hình đang được dùng làm label?
+1. Why does deleting a remote branch not necessarily make Config Server stop serving that branch immediately?
+2. How do remote branches, remote-tracking refs, and local branches differ?
+3. What does `spring.cloud.config.server.git.delete-untracked-branches` do and what is its default value?
+4. Why does `delete-untracked-branches` only take effect after Config Server fetches from the remote?
+5. How do zero, positive, and negative values of `refresh-rate` affect detecting deleted branches?
+6. Why does running `git fetch --prune` on a developer machine not directly clean Config Server's cache?
+7. Why do tags require a separate retention policy?
+8. How does `force-pull` differ from `delete-untracked-branches`?
+9. What must be verified before deleting a configuration branch used as a label?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): `deleteUntrackedBranches`, `refreshRate`, `force-pull` và hành vi Git backend.
-- [Git – git-fetch](https://git-scm.com/docs/git-fetch): cập nhật refs và quy tắc prune remote-tracking refs/tags.
-- [Git – git-remote](https://git-scm.com/docs/git-remote): lệnh `git remote prune` và cách quản lý remote.
+- [Spring Cloud Config – Git Backend](https://docs.spring.io/spring-cloud-config/reference/server/environment-repository/git-backend.html): `deleteUntrackedBranches`, `refreshRate`, `force-pull`, and Git backend behavior.
+- [Git – git-fetch](https://git-scm.com/docs/git-fetch): updating refs and rules for pruning remote-tracking refs/tags.
+- [Git – git-remote](https://git-scm.com/docs/git-remote): `git remote prune` command and managing remotes.

@@ -1,106 +1,106 @@
-# Kiểm thử hồi quy, triển khai từng phần và kế hoạch khôi phục phiên bản
+# Regression Testing, Phased Rollout, and Version Recovery Planning
 
-Nâng cấp một service broker không chỉ là thay image hoặc cập nhật thư viện Spring. Broker lưu trạng thái service instance, binding, operation và provider resource; đồng thời platform gọi broker qua hợp đồng Open Service Broker API (OSB API). Một phiên bản mới có thể chạy đúng với request mới nhưng làm hỏng operation đang xử lý, đọc sai dữ liệu cũ, thay đổi catalog theo cách platform không tương thích hoặc khiến worker cũ và worker mới xử lý cùng một message.
+Upgrading a service broker is more than swapping an image or bumping Spring libraries. The broker persists state for service instances, bindings, operations, and provider resources; meanwhile, platforms call the broker through the Open Service Broker API (OSB API) contract. A new version may work for fresh requests while breaking in-flight operations, misreading legacy data, changing the catalog incompatibly with the platform, or causing old and new workers to process the same message.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, việc nâng cấp cần bảo toàn nhiều ranh giới cùng lúc: OSB API, catalog và plan, database schema, message/outbox payload, provider API, credentials, cấu hình runtime và hành vi của Cloud Foundry hoặc Kubernetes. Spring Cloud Open Service Broker (SCOSB) cung cấp service abstraction và model giao tiếp; ứng dụng broker chịu trách nhiệm giữ tương thích giữa các phiên bản triển khai và dữ liệu nghiệp vụ.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, upgrades must preserve multiple boundaries simultaneously: the OSB API, catalogs and plans, database schemas, message/outbox payloads, provider APIs, credentials, runtime configuration, and Cloud Foundry or Kubernetes behavior. Spring Cloud Open Service Broker (SCOSB) provides the service abstractions and communication models; the broker application is responsible for maintaining compatibility across deployed versions and business data.
 
-Bài học này trình bày cách lập kế hoạch regression, đánh giá tương thích, triển khai rolling/canary/blue-green, thay đổi database theo expand-contract, bảo vệ operation đang chạy, quyết định rollback hay roll-forward và diễn tập phục hồi. Mục tiêu là phát hành từng phần mà vẫn giữ được khả năng provision, update, bind, unbind, deprovision và polling operation.
+This lesson explains how to plan regression testing, assess compatibility, execute rolling/canary/blue-green deployments, evolve databases via expand-contract, protect in-flight operations, decide between rollback and roll-forward, and rehearse recovery. The goal is to release incrementally while preserving provision, update, bind, unbind, deprovision, and operation polling.
 
-## 1. Vì sao nâng cấp broker có rủi ro riêng?
+## 1. Why Do Broker Upgrades Carry Unique Risks?
 
-Một ứng dụng web thông thường có thể triển khai phiên bản mới rồi kiểm tra trang chủ. Broker có thêm side effect bên ngoài: một request có thể tạo database, cấp user, tạo bucket hoặc xóa namespace. Những thay đổi này không tự biến mất khi rollback ứng dụng.
+A typical web application can deploy a new version and check the home page. A broker also has external side effects: a request can create a database, provision a user, create a bucket, or delete a namespace. Those changes do not automatically vanish when the application is rolled back.
 
-Ví dụ:
+Example:
 
-1. Broker phiên bản A nhận provision request và lưu operation.
-2. Worker phiên bản A gọi provider tạo database.
-3. Provider tạo thành công nhưng response bị timeout.
-4. Broker được nâng cấp lên phiên bản B.
-5. Worker phiên bản B đọc lại operation chưa hoàn tất.
-6. Nếu B hiểu sai payload hoặc state cũ, nó có thể tạo database thứ hai hoặc đánh dấu operation sai.
+1. Broker version A receives a provision request and persists an operation.
+2. Worker version A calls the provider to create a database.
+3. The provider succeeds, but the response times out.
+4. The broker is upgraded to version B.
+5. Worker version B reads back the incomplete operation.
+6. If B misinterprets the old payload or state, it may create a second database or mark the operation incorrectly.
 
-Do đó, một bản nâng cấp an toàn phải xét cả trạng thái đã tồn tại trước khi deploy và trạng thái có thể được tạo ra trong lúc rollout.
+Therefore, a safe upgrade must account for both state that existed before deployment and state created during rollout.
 
-Các rủi ro chính:
+Primary risks:
 
-- Platform tiếp tục gửi request theo OSB API version cũ.
-- Catalog mới đổi service ID, plan ID hoặc capability mà platform đang dùng.
-- Database migration không tương thích với replica cũ còn chạy.
-- Worker phiên bản mới không đọc được message do phiên bản cũ phát ra.
-- Worker cũ không hiểu event do phiên bản mới phát ra.
-- Operation đang chạy bị xử lý lại hoặc không thể tiếp tục.
-- Provider API hoặc credential format thay đổi.
-- Rollback code nhưng database đã bị thay đổi không thể đọc ngược.
-- Secret/key rotation làm phiên bản cũ mất khả năng giải mã dữ liệu.
-- Hai phiên bản cùng chạy một tác vụ định kỳ hoặc cùng claim một operation.
+- Platforms continue sending requests under an older OSB API version.
+- The new catalog changes service IDs, plan IDs, or capabilities the platform uses.
+- Database migrations are incompatible with old replicas still running.
+- New workers cannot parse messages emitted by old versions.
+- Old workers do not understand events emitted by new versions.
+- In-flight operations get reprocessed or cannot continue.
+- Provider APIs or credential formats change.
+- Code rolls back while the database has changed in ways the old version cannot read backwards.
+- Secret/key rotation causes old versions to lose the ability to decrypt data.
+- Both versions run the same scheduled task or claim the same operation concurrently.
 
-Một deployment chỉ được xem là an toàn khi cả request path, worker path, dữ liệu và provider side effect đều có phương án tương thích.
+A deployment is only considered safe when the request path, worker path, data, and provider side effects all have compatibility plans.
 
-## 2. Xác định các lớp tương thích trước khi lập kế hoạch
+## 2. Identify Compatibility Layers Before Planning
 
-Hãy chia phạm vi nâng cấp thành các lớp. Mỗi lớp cần có câu hỏi kiểm thử và tiêu chí rollback riêng.
+Break the upgrade scope into layers. Each layer needs its own test questions and rollback criteria.
 
-| Lớp | Thành phần | Câu hỏi cần trả lời |
+| Layer | Components | Questions to answer |
 |---|---|---|
-| OSB contract | Endpoint, HTTP status, headers, request/response | Platform hiện tại có tiếp tục gọi được không? |
-| Catalog | Service ID, plan ID, capability, schema | Consumer và platform có hiểu catalog mới không? |
-| Database | Instance, binding, operation, outbox, migration | Code cũ và mới có cùng đọc/ghi được schema trong giai đoạn rollout không? |
-| Message contract | Queue message, event, outbox payload | Worker cũ và mới có xử lý được payload của nhau không? |
-| Provider adapter | Cloud/Kubernetes API, resource metadata | Phiên bản mới có tiếp tục quản lý resource cũ không? |
-| Security | Secret reference, encryption key, token, certificate | Cả hai phiên bản có đọc được credential trong giai đoạn chuyển đổi không? |
-| Runtime | JDK, Spring Boot, SCOSB, driver, configuration | Dependency và runtime có tương thích không? |
-| Platform | Cloud Foundry, Kubernetes, ingress, health probe | Platform có deploy, route và theo dõi broker đúng cách không? |
+| OSB contract | Endpoints, HTTP statuses, headers, requests/responses | Can the current platform keep calling successfully? |
+| Catalog | Service IDs, plan IDs, capabilities, schemas | Do consumers and platforms understand the new catalog? |
+| Database | Instances, bindings, operations, outbox, migrations | Can old and new code read/write the schema during rollout? |
+| Message contract | Queue messages, events, outbox payloads | Can old and new workers process each other's payloads? |
+| Provider adapter | Cloud/Kubernetes APIs, resource metadata | Can the new version continue managing old resources? |
+| Security | Secret references, encryption keys, tokens, certificates | Can both versions read credentials during transition? |
+| Runtime | JDK, Spring Boot, SCOSB, drivers, configuration | Are dependencies and runtime compatible? |
+| Platform | Cloud Foundry, Kubernetes, ingress, health probes | Does the platform deploy, route, and monitor the broker properly? |
 
-Tạo một bảng thay đổi cho từng release:
+Build a change table for each release:
 
-| Thành phần | Phiên bản hiện tại | Phiên bản mới | Tác động | Bằng chứng |
+| Component | Current version | New version | Impact | Evidence |
 |---|---|---|---|---|
-| OSB API | Phiên bản đang hỗ trợ | Giữ hoặc bổ sung | Request contract | Contract test |
-| Catalog | Snapshot hiện tại | Snapshot mới | Service/plan/capability | Catalog diff |
-| Database | Schema N | Schema N+1 | Read/write compatibility | Migration test |
-| Outbox event | Schema 1 | Schema 1 hoặc 2 | Worker compatibility | Consumer contract test |
-| Provider API | API version A | API version A/B | Resource operations | Provider contract test |
-| Spring/SCOSB | Dependency hiện tại | Dependency mới | Runtime và model | Integration test |
+| OSB API | Supported version | Keep or add | Request contract | Contract tests |
+| Catalog | Current snapshot | New snapshot | Service/plan/capabilities | Catalog diff |
+| Database | Schema N | Schema N+1 | Read/write compatibility | Migration tests |
+| Outbox event | Schema 1 | Schema 1 or 2 | Worker compatibility | Consumer contract tests |
+| Provider API | API version A | API version A/B | Resource operations | Provider contract tests |
+| Spring/SCOSB | Current dependencies | New dependencies | Runtime and models | Integration tests |
 
-Không bắt đầu rollout khi chưa biết lớp nào thay đổi và phiên bản nào còn phải cùng tồn tại.
+Do not start a rollout without knowing which layers changed and which versions must coexist.
 
-## 3. Phân loại thay đổi tương thích và phá vỡ tương thích
+## 3. Classifying Compatible vs. Breaking Changes
 
-Một thay đổi tương thích thường bổ sung hành vi mà consumer cũ có thể bỏ qua. Thay đổi phá vỡ tương thích làm cho consumer hoặc phiên bản broker cũ không còn hoạt động đúng.
+A compatible change generally adds behavior older consumers can ignore. A breaking change prevents older consumers or older broker versions from functioning properly.
 
-| Thay đổi | Đánh giá thường gặp | Cách phát hành |
+| Change | Typical assessment | Release approach |
 |---|---|---|
-| Thêm field response tùy chọn mà client bỏ qua field lạ | Thường tương thích | Có thể phát hành additive |
-| Thêm field request tùy chọn với default an toàn | Có thể tương thích | Kiểm thử client cũ và validation |
-| Đổi tên field hoặc kiểu dữ liệu | Phá vỡ tương thích | Giai đoạn chuyển đổi hoặc API version mới |
-| Xóa endpoint đang được platform sử dụng | Phá vỡ tương thích | Không xóa trước khi ngừng sử dụng có kiểm chứng |
-| Đổi service ID hoặc plan ID | Có tác động lớn | Giữ ID cũ cho instance hiện hữu |
-| Đổi ý nghĩa của plan ID hiện có | Phá vỡ tương thích về nghiệp vụ | Tạo plan ID mới |
-| Bật capability mới trong catalog | Có thể làm platform gọi endpoint mới | Triển khai và kiểm thử endpoint trước |
-| Tắt capability đang dùng | Có thể ảnh hưởng platform/consumer | Deprecation và migration có kế hoạch |
-| Thêm cột nullable | Thường tương thích | Expand migration |
-| Xóa/đổi tên cột ngay lập tức | Không tương thích với code cũ | Expand-contract qua nhiều release |
-| Đổi event payload không có version | Rủi ro cao | Version hóa hoặc thay đổi additive |
+| Adding an optional response field when clients ignore unknown fields | Usually compatible | Can release additively |
+| Adding an optional request field with a safe default | Can be compatible | Test legacy clients and validation |
+| Renaming a field or changing data type | Breaking | Transition phase or new API version |
+| Removing an endpoint used by the platform | Breaking | Do not remove before verified retirement |
+| Changing a service ID or plan ID | High impact | Retain old IDs for existing instances |
+| Changing the meaning of an existing plan ID | Semantically breaking | Create a new plan ID |
+| Enabling a new capability in the catalog | Can cause the platform to call a new endpoint | Implement and test the endpoint first |
+| Disabling an active capability | Can impact platform/consumers | Planned deprecation and migration |
+| Adding a nullable column | Usually compatible | Expand migration |
+| Dropping/renaming a column immediately | Incompatible with old code | Expand-contract across multiple releases |
+| Changing an unversioned event payload | High risk | Version or make additive changes |
 
-Tính tương thích không chỉ phụ thuộc cú pháp. Một response vẫn là JSON hợp lệ nhưng đổi ý nghĩa của field, quota hoặc quyền binding có thể phá vỡ ứng dụng consumer.
+Compatibility does not depend solely on syntax. A response can remain valid JSON yet break consumer applications by changing field semantics, quotas, or binding permissions.
 
-Không tái sử dụng service ID hoặc plan ID cho một offering có ý nghĩa khác. Nếu cần thay đổi đáng kể behavior, tạo ID mới và giữ đường xử lý cho instance đã được provision theo ID cũ.
+Never reuse a service ID or plan ID for an offering with a different meaning. If substantial behavior changes are needed, create a new ID and keep a handling path for instances already provisioned under the old ID.
 
-## 4. Giữ ổn định OSB API contract
+## 4. Keeping the OSB API Contract Stable
 
-Platform thường gọi broker theo endpoint OSB API và gửi header phiên bản API. Broker phải duy trì các phiên bản đã cam kết hỗ trợ trong thời gian platform cần chúng.
+Platforms typically call the broker on OSB API endpoints and send the API version header. The broker must maintain its committed supported versions for as long as platforms require them.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-- Ghi lại các API version broker đang hỗ trợ.
-- Kiểm tra request headers từ platform hiện tại.
-- Xác minh behavior khi thiếu header hoặc gửi version không hỗ trợ theo contract.
-- So sánh status code, response body và error body trước/sau.
-- Kiểm tra endpoint provision, update, deprovision, bind, unbind và last_operation.
-- Kiểm tra endpoint retrieval nếu catalog công bố capability tương ứng.
-- Không đổi semantics của operation chỉ vì nâng cấp Spring hoặc SCOSB.
+- Record the API versions the broker currently supports.
+- Inspect request headers from current platforms.
+- Verify behavior when headers are missing or unsupported versions are sent per contract.
+- Compare status codes, response bodies, and error bodies before and after.
+- Test provision, update, deprovision, bind, unbind, and `last_operation` endpoints.
+- Test retrieval endpoints if the catalog advertises the corresponding capabilities.
+- Do not change operation semantics merely because Spring or SCOSB was upgraded.
 
-Ví dụ request:
+Request example:
 
 ~~~http
 PUT /v2/service_instances/instance-100?accepts_incomplete=true
@@ -108,7 +108,7 @@ Content-Type: application/json
 X-Broker-API-Version: 2.17
 ~~~
 
-Ví dụ contract test cần xác minh header và response theo phiên bản đang được platform sử dụng:
+Example contract test verifying headers and responses according to the version used by the platform:
 
 ~~~java
 @Test
@@ -124,22 +124,22 @@ void provisionContractRemainsCompatible() {
 }
 ~~~
 
-Đây là ví dụ minh họa; API version, authentication, fixture và expected status cần khớp contract thực tế. Nếu provision hoàn tất đồng bộ trong fixture thì test phải kỳ vọng response đồng bộ tương ứng. Không ép mọi request trả 202 chỉ để test đơn giản hơn.
+This is an illustrative example; API versions, authentication, fixtures, and expected statuses must match the real contract. If provision completes synchronously in a fixture, the test should expect the corresponding synchronous response. Never force every request to return 202 just to simplify testing.
 
-## 5. Kiểm tra catalog và plan trước khi rollout
+## 5. Checking Catalog and Plans Before Rollout
 
-Catalog là contract mà platform dùng để khám phá service. Hãy lưu snapshot catalog trước và sau release rồi so sánh:
+The catalog is the contract platforms use to discover services. Save catalog snapshots before and after the release and compare:
 
-- Service ID và plan ID.
-- Service name, description và metadata.
-- bindable và plan_updateable.
-- instances_retrievable và bindings_retrievable.
-- allow_context_updates và các capability tùy chọn.
-- requires như syslog drain, route forwarding hoặc volume mount.
-- Parameter schemas cho provision, update và binding.
-- Maintenance information và các thuộc tính plan có liên quan.
+- Service IDs and plan IDs.
+- Service names, descriptions, and metadata.
+- `bindable` and `plan_updateable`.
+- `instances_retrievable` and `bindings_retrievable`.
+- `allow_context_updates` and optional capabilities.
+- `requires` such as syslog drain, route forwarding, or volume mount.
+- Parameter schemas for provision, update, and binding.
+- Maintenance information and related plan attributes.
 
-Ví dụ catalog snapshot:
+Catalog snapshot example:
 
 ~~~json
 {
@@ -160,71 +160,71 @@ Ví dụ catalog snapshot:
 }
 ~~~
 
-Khi release mới thêm capability, endpoint và provider adapter tương ứng phải sẵn sàng trước khi platform nhìn thấy capability đó. Ví dụ chỉ bật bindings_retrievable sau khi GET binding đã đọc đúng secret, kiểm tra quyền và trả response theo contract.
+When a new release adds a capability, the corresponding endpoint and provider adapter must be ready before the platform sees that capability. For example, enable `bindings_retrievable` only after GET binding accurately reads secrets, checks permissions, and returns a contract-compliant response.
 
-Khi cần ngừng một plan, không xóa logic xử lý instance cũ ngay. Platform có thể không cho tạo instance mới từ plan đó nhưng broker vẫn phải quản lý instance đã tồn tại, bao gồm bind, update theo policy và deprovision.
+When retiring a plan, do not immediately delete logic handling old instances. The platform may disallow creating new instances on that plan, yet the broker must still manage existing instances, including bind, policy-permitted updates, and deprovision.
 
-Một quy tắc hữu ích: **catalog mới không được yêu cầu hành vi mà code mới chưa triển khai, và code mới phải tiếp tục hiểu dữ liệu của các instance cũ**.
+A useful rule: **the new catalog must never demand behavior the new code has not implemented, and the new code must continue understanding data from old instances**.
 
-## 6. Kiểm thử hồi quy theo luồng nghiệp vụ
+## 6. Business-Flow Regression Testing
 
-Regression suite phải kiểm tra cả hành vi đang hoạt động và các trường hợp lỗi đã được khắc phục trong các release trước.
+The regression suite must verify both active behavior and bugs fixed in previous releases.
 
-| Nhóm | Luồng cần kiểm thử | Điều cần giữ ổn định |
+| Group | Flow to test | What to keep stable |
 |---|---|---|
-| Catalog | GET catalog | ID, plan và capability |
-| Provision | Tạo instance mới | Validation, state, provider mapping |
-| Provision retry | Gửi lại cùng instance request | Idempotency, không tạo resource trùng |
-| Update | Đổi parameters hoặc plan | Policy và state transition |
-| Deprovision | Xóa instance | Ownership và cleanup |
-| Bind | Tạo credentials | Binding ID và secret reference |
-| Get binding | Truy xuất nếu hỗ trợ | Authorization và response allowlist |
-| Unbind | Thu hồi credentials | Không ảnh hưởng binding khác |
-| Async operation | Poll last_operation | Operation ID và trạng thái |
-| Recovery | Worker restart/retry | Checkpoint và reconciliation |
-| Security | Tenant isolation | Không lộ secret hoặc resource khác |
-| Provider failure | Timeout, throttling, 5xx | Retry và error classification |
+| Catalog | GET catalog | IDs, plans, and capabilities |
+| Provision | Create new instance | Validation, state, provider mapping |
+| Provision retry | Resend identical instance request | Idempotency, no duplicate resources |
+| Update | Change parameters or plan | Policies and state transitions |
+| Deprovision | Delete instance | Ownership and cleanup |
+| Bind | Create credentials | Binding ID and secret reference |
+| Get binding | Retrieve if supported | Authorization and response allowlist |
+| Unbind | Revoke credentials | Does not affect other bindings |
+| Async operation | Poll `last_operation` | Operation ID and states |
+| Recovery | Worker restart/retry | Checkpoints and reconciliation |
+| Security | Tenant isolation | No leaking secrets or other resources |
+| Provider failure | Timeouts, throttling, 5xx | Retries and error classification |
 
-Các ca regression cần chạy trên dữ liệu đại diện cho phiên bản trước, không chỉ dữ liệu mới tạo. Một test provision mới thành công không chứng minh broker mới đọc được service instance được tạo từ ba release trước.
+Regression cases must run against data representative of prior versions, not solely newly created data. A passing test on a brand-new provision does not prove the new broker can read a service instance created three releases ago.
 
-Mỗi lỗi production đã khắc phục nên có test hồi quy gắn với mã lỗi hoặc issue ID. Nếu không có test, cùng lỗi có thể quay lại trong lần refactor tiếp theo.
+Every fixed production bug should have a regression test linked to its bug code or issue ID. Without a test, the same bug can return during the next refactor.
 
-## 7. Kiểm thử tương thích với dữ liệu và instance cũ
+## 7. Testing Compatibility with Legacy Data and Instances
 
-Tạo fixture từ schema và dữ liệu đại diện cho các phiên bản trước:
+Build fixtures from schemas and data representative of previous versions:
 
-- Instance ở trạng thái READY.
-- Instance đang PROVISIONING hoặc UPDATING.
-- Instance có operation đang chờ provider.
-- Binding ACTIVE và binding đã REVOKED.
-- Secret reference ở version cũ.
-- Instance dùng plan đã ngừng cung cấp cho request mới.
-- Operation được ghi bởi event payload version cũ.
-- Resource provider có metadata hoặc label cũ.
+- Instances in READY state.
+- Instances currently PROVISIONING or UPDATING.
+- Instances with operations waiting on the provider.
+- ACTIVE bindings and REVOKED bindings.
+- Secret references on older versions.
+- Instances using plans closed to new requests.
+- Operations written under older event payload versions.
+- Provider resources with legacy metadata or labels.
 
-Kiểm tra phiên bản mới:
+Verify the new version:
 
-1. Đọc record cũ mà không mất field.
-2. Hiển thị đúng instance và binding state.
-3. Tiếp tục operation đang chạy.
-4. Truy xuất đúng provider resource ID.
-5. Đọc secret version cũ khi policy vẫn cho phép.
-6. Deprovision instance cũ.
-7. Không tự động chuyển đổi plan hoặc quyền chỉ vì code mới có default khác.
+1. Reads old records without dropping fields.
+2. Accurately represents instance and binding states.
+3. Continues in-flight operations.
+4. Resolves the right provider resource ID.
+5. Reads old secret versions while policy still permits.
+6. Deprovisions old instances.
+7. Does not automatically alter plans or permissions merely because new code has different defaults.
 
-Nếu phải migrate dữ liệu, hãy xác định rõ record nào được chuyển đổi, record nào giữ nguyên và cách rollback. Migration cần idempotent hoặc có bảng/version marker để tránh chạy lặp gây thay đổi sai.
+If data must be migrated, specify clearly which records are transformed, which remain untouched, and how to roll back. Migrations must be idempotent or carry version markers/tables so re-runs do not cause corrupt mutations.
 
-## 8. Database migration theo mô hình expand-contract
+## 8. Database Migrations Using the Expand-Contract Model
 
-Trong rolling deployment, phiên bản cũ và mới có thể cùng chạy. Vì vậy, migration phải giữ schema tương thích với cả hai phiên bản trong giai đoạn chuyển tiếp.
+In rolling deployments, old and new versions run concurrently. Therefore, migrations must keep the schema compatible with both versions during the transition window.
 
-Mô hình **expand-contract** có ba giai đoạn:
+The **expand-contract** model has three phases:
 
-1. **Expand:** thêm cấu trúc mới theo cách code cũ vẫn chạy được.
-2. **Migrate:** triển khai code đọc/ghi tương thích, chuyển dữ liệu dần và xác minh.
-3. **Contract:** chỉ xóa cấu trúc cũ sau khi mọi replica, worker và tác vụ cần nó đã ngừng sử dụng.
+1. **Expand:** add new structures in a way that old code still runs.
+2. **Migrate:** deploy code with compatible reads/writes, gradually migrate data, and verify.
+3. **Contract:** drop old structures only after all replicas, workers, and jobs needing them have stopped using them.
 
-Ví dụ đổi cột provider reference:
+Example changing a provider reference column:
 
 ~~~text
 Release A:
@@ -235,34 +235,34 @@ Release B - expand:
   external_resource_ref
 
 Release C - migrate:
-  code ghi cả hai field
-  code đọc external_resource_ref, fallback field cũ
-  backfill dữ liệu cũ
+  code writes both fields
+  code reads external_resource_ref, falling back to old field
+  backfill historical data
 
 Release D - contract:
-  code không còn đọc field cũ
-  xác minh mọi record đã có external_resource_ref
-  xóa provider_resource_id trong release riêng
+  code no longer reads old field
+  verify every record has external_resource_ref
+  drop provider_resource_id in a separate release
 ~~~
 
-Không rename hoặc drop cột ngay trong cùng release thay code. Replica cũ có thể vẫn truy cập cột đó trong khi rollout chưa hoàn tất.
+Never rename or drop a column in the same release that changes code. Old replicas may still access that column before rollout completes.
 
-### Quy tắc migration an toàn
+### Safe Migration Rules
 
-- Migration chỉ thêm cột nullable hoặc có default tương thích khi có thể.
-- Tránh thêm NOT NULL vào bảng lớn nếu chưa backfill và kiểm tra.
-- Tách DDL nặng khỏi transaction dài nếu database yêu cầu.
-- Có lock hoặc migration job để nhiều replica không chạy cùng migration.
-- Backfill theo batch, giới hạn tải và có checkpoint.
-- Kiểm tra số record đã chuyển đổi.
-- Chỉ contract sau khi xác nhận không còn code cũ.
-- Không sửa migration đã chạy trên môi trường production; tạo migration mới để điều chỉnh.
+- Migrations should add nullable columns or compatible defaults whenever possible.
+- Avoid adding NOT NULL on large tables before backfilling and verifying.
+- Separate heavy DDL from long transactions if the database requires it.
+- Use locks or a migration job so multiple replicas do not run the same migration concurrently.
+- Backfill in batches with rate limits and checkpoints.
+- Verify converted record counts.
+- Contract only after confirming no old code remains.
+- Never edit a migration that has already run in production; create a new migration to adjust.
 
-## 9. Tương thích với operation, outbox và queue message
+## 9. Compatibility with Operations, Outbox, and Queue Messages
 
-Broker có thể đang xử lý operation khi rollout bắt đầu. Worker cũ có thể nhận message mới, worker mới có thể nhận message cũ, và queue có thể giao lại message sau timeout.
+The broker may be processing operations when a rollout begins. Old workers may receive new messages, new workers may receive old messages, and queues may redeliver messages after timeouts.
 
-Cần version hóa payload:
+Payloads must be versioned:
 
 ~~~json
 {
@@ -276,50 +276,50 @@ Cần version hóa payload:
 }
 ~~~
 
-Nguyên tắc:
+Principles:
 
-- Consumer bỏ qua field mới nếu không ảnh hưởng behavior và contract cho phép.
-- Không đổi ý nghĩa field hiện có.
-- Field mới cần default hoặc migration logic cho message cũ.
-- Event schema có version rõ ràng.
-- Producer không phát payload version mới trước khi mọi consumer cần xử lý đã hỗ trợ nó.
-- Dead-letter queue phải giữ payload đủ để điều tra nhưng không chứa secret.
-- Worker retry cùng operation phải giữ idempotency key ổn định.
+- Consumers ignore new fields if they do not affect behavior and the contract allows it.
+- Never change the meaning of existing fields.
+- New fields need defaults or migration logic for old messages.
+- Event schemas have explicit versions.
+- Producers must not emit new payload versions before every required consumer supports them.
+- Dead-letter queues must retain enough payload to investigate without containing secrets.
+- Worker retries of the same operation must keep the idempotency key stable.
 
-Nếu không thể giữ backward compatibility, hãy triển khai consumer hỗ trợ cả version cũ và mới trước; sau đó mới chuyển producer; cuối cùng mới loại bỏ support version cũ sau thời gian retention và khi queue đã drain.
+If backward compatibility cannot be kept, deploy consumers supporting both old and new versions first; switch producers afterward; and finally drop old version support after the retention period and once queues have drained.
 
-## 10. Bảo vệ operation đang chạy trong lúc nâng cấp
+## 10. Protecting In-Flight Operations During Upgrades
 
-Trước rollout, lấy số liệu operation theo trạng thái:
+Before rollout, pull operation counts by state:
 
 - QUEUED.
 - CLAIMED.
 - IN_PROGRESS/PROVISIONING.
 - WAITING_PROVIDER.
 - RECONCILIATION_REQUIRED.
-- SUCCEEDED hoặc FAILED.
+- SUCCEEDED or FAILED.
 
-Không nhất thiết phải chờ queue trống hoàn toàn, nhưng phải biết phiên bản mới có thể tiếp tục từng trạng thái hay không.
+Queues do not necessarily have to drain completely, but you must know whether the new version can resume every state.
 
-Một quy trình phù hợp:
+An appropriate workflow:
 
-1. Ngừng nhận operation mới nếu cần bảo trì có kiểm soát.
-2. Để worker hiện tại hoàn tất hoặc lưu checkpoint.
-3. Chuyển worker cũ sang ngừng claim message mới.
-4. Triển khai worker mới đã hỗ trợ schema cũ.
-5. Cho worker mới tiếp nhận operation chưa hoàn tất.
-6. Theo dõi last_operation và provider state.
-7. Chỉ đóng worker cũ khi lease và task của nó đã kết thúc hoặc hết hạn an toàn.
+1. Pause accepting new operations if controlled maintenance is needed.
+2. Let current workers finish or save checkpoints.
+3. Instruct old workers to stop claiming new messages.
+4. Deploy new workers that already support the old schema.
+5. Allow new workers to pick up incomplete operations.
+6. Monitor `last_operation` and provider state.
+7. Shut down old workers only after their leases and tasks finish or safely expire.
 
-Không kill worker đang gọi provider mà không có cơ chế lease/reconciliation. Nếu response provider mất, worker mới phải tra cứu provider trước khi gọi lại create/update/delete.
+Never kill a worker mid-provider-call without lease/reconciliation mechanisms. If a provider response is lost, the new worker must query the provider before retrying create/update/delete.
 
-Nếu request API vẫn được nhận trong rollout, operation store và outbox phải tương thích với cả hai phiên bản.
+If API requests continue arriving during rollout, the operation store and outbox must be compatible with both versions.
 
-## 11. Triển khai rolling update
+## 11. Rolling Update Deployment
 
-Rolling update thay dần các replica. Trên Kubernetes, Deployment có thể dùng maxSurge và maxUnavailable để kiểm soát số pod được thêm và số pod được phép unavailable trong quá trình rollout.
+Rolling updates replace replicas gradually. On Kubernetes, Deployments can use `maxSurge` and `maxUnavailable` to control how many pods are added and how many may be unavailable during rollout.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -357,139 +357,139 @@ spec:
               port: http
 ~~~
 
-Cấu hình này minh họa chiến lược giữ số replica khả dụng trong lúc thay pod. Giá trị thực tế cần xét quota cluster, startup time, readiness và khả năng database chịu thêm connection.
+This configuration illustrates a strategy for maintaining available replica count while replacing pods. Real values must consider cluster quotas, startup time, readiness, and database capacity for extra connections.
 
-Rolling update phù hợp khi:
+Rolling updates work well when:
 
-- Code mới và cũ tương thích với cùng schema.
-- Queue payload tương thích trong cả hai chiều cần thiết.
-- Provider adapter không làm thay đổi semantics của operation.
-- Nhiều replica có thể cùng chạy mà không xử lý trùng side effect.
-- Readiness loại pod mới khỏi traffic cho tới khi sẵn sàng.
-- Graceful shutdown cho pod cũ đủ thời gian dừng nhận request và checkpoint worker.
+- New and old code are compatible with the same schema.
+- Queue payloads are compatible in both required directions.
+- The provider adapter does not alter operation semantics.
+- Multiple replicas can run concurrently without duplicating side effects.
+- Readiness keeps new pods out of traffic until ready.
+- Graceful shutdown gives old pods enough time to stop accepting requests and checkpoint workers.
 
-Nếu code mới không thể chạy đồng thời với code cũ, rolling update không phải lựa chọn an toàn cho release đó.
+If new code cannot run concurrently alongside old code, rolling updates are not a safe option for that release.
 
-## 12. Canary deployment và kiểm soát phạm vi ảnh hưởng
+## 12. Canary Deployments and Blast-Radius Control
 
-Canary đưa một phần nhỏ traffic tới phiên bản mới trước khi mở rộng. Với broker, có thể route một tỷ lệ request hoặc một nhóm platform/tenant thử nghiệm tới phiên bản mới, tùy khả năng routing và chính sách dữ liệu.
+Canary deployments route a small slice of traffic to the new version before scaling out. For a broker, you can route a percentage of requests or a pilot platform/tenant group to the new version, depending on routing capabilities and data policies.
 
-Quy trình:
+Workflow:
 
-1. Deploy một replica hoặc một deployment canary.
-2. Kiểm tra health và catalog.
-3. Route traffic test hoặc nhóm consumer nội bộ.
-4. Theo dõi lỗi OSB, latency, operation failure và provider side effect.
-5. So sánh với baseline phiên bản cũ.
-6. Mở rộng traffic theo từng bước.
-7. Dừng rollout nếu vượt ngưỡng lỗi hoặc có sai lệch state.
+1. Deploy one replica or a canary deployment.
+2. Check health and catalog.
+3. Route test traffic or an internal consumer group.
+4. Monitor OSB errors, latency, operation failures, and provider side effects.
+5. Compare against the old version's baseline.
+6. Expand traffic incrementally.
+7. Halt rollout if error thresholds are exceeded or state drifts.
 
-Không chỉ theo dõi HTTP 5xx. Một phiên bản mới có thể trả 2xx nhưng ghi sai plan, tạo duplicate resource hoặc làm operation stuck. Metric cần có:
+Do not monitor HTTP 5xx alone. A new version might return 2xx while recording the wrong plan, creating duplicate resources, or leaving operations stuck. Essential metrics:
 
-- Tỷ lệ lỗi theo endpoint và phiên bản.
+- Error rate by endpoint and version.
 - P95/P99 latency.
-- Số operation QUEUED/IN_PROGRESS và thời gian tồn đọng.
-- Tỷ lệ operation FAILED/RECONCILIATION_REQUIRED.
-- Provider AlreadyExists và timeout.
+- Count of QUEUED/IN_PROGRESS operations and backlog age.
+- Rate of FAILED/RECONCILIATION_REQUIRED operations.
+- Provider AlreadyExists and timeouts.
 - Outbox/queue backlog.
 - Database pool exhaustion.
-- Tỷ lệ binding/revoke lỗi.
-- Số instance state không nhất quán.
+- Binding/revocation failure rate.
+- Count of inconsistent instance states.
 
-Canary phải dùng dữ liệu và provider account có phạm vi được kiểm soát. Không thử nghiệm destructive operation trên tenant production nếu chưa có kế hoạch bảo vệ.
+Canaries must use scoped test data and provider accounts. Never test destructive operations on production tenants without safeguards.
 
-## 13. Blue-green deployment
+## 13. Blue-Green Deployment
 
-Blue-green duy trì hai môi trường triển khai:
+Blue-green maintains two deployment environments:
 
-- Blue là phiên bản đang phục vụ.
-- Green là phiên bản mới được triển khai và kiểm tra trước khi chuyển traffic.
+- Blue is the currently serving version.
+- Green is the new version deployed and verified before switching traffic.
 
-Sau khi green đạt readiness và kiểm thử smoke, router chuyển traffic sang green. Blue có thể được giữ lại trong thời gian ngắn để rollback.
+Once green passes readiness and smoke tests, the router flips traffic to green. Blue can be kept briefly for rollback.
 
-Với broker, cần chú ý:
+For a broker, watch out for:
 
-- Hai môi trường có thể cùng truy cập một database.
-- Không để cả blue và green cùng chạy migration phá vỡ tương thích.
-- Không để hai worker fleet cùng claim operation nếu không có lease/lock đúng.
-- Không chạy scheduled reconciliation hai lần nếu job không idempotent.
-- Không phát hai lần cùng event do cả hai outbox publisher cùng xử lý.
-- Không chuyển traffic trước khi green hiểu được dữ liệu và message hiện tại.
+- Both environments may access the same database.
+- Never let both blue and green run breaking migrations.
+- Never let two worker fleets claim operations concurrently without proper leases/locks.
+- Never run scheduled reconciliation twice if the job is not idempotent.
+- Never emit the same event twice from two concurrent outbox publishers.
+- Never flip traffic before green understands current data and messages.
 
-Có thể chỉ chạy worker ở một fleet tại một thời điểm, hoặc dùng distributed lease/consumer group được thiết kế cho nhiều replica. Việc chuyển traffic HTTP không tự động chuyển ownership của background job.
+You can run workers on only one fleet at a time, or use distributed leases/consumer groups designed for multiple replicas. Switching HTTP traffic does not automatically transfer ownership of background jobs.
 
-Blue-green hữu ích khi cần chuyển traffic nhanh, nhưng không phải rollback toàn bộ hệ thống nếu green đã thay đổi database hoặc tạo side effect provider.
+Blue-green helps when fast traffic switching is needed, yet it is not a full-system rollback if green has already mutated the database or created provider side effects.
 
-## 14. Feature flag cho thay đổi có rủi ro
+## 14. Feature Flags for Risky Changes
 
-Feature flag cho phép deploy code mới nhưng bật hành vi mới theo từng bước. Với broker, flag có thể kiểm soát:
+Feature flags allow deploying new code while enabling new behavior incrementally. For a broker, flags can control:
 
-- Dùng provider API adapter mới.
-- Đọc field database mới.
-- Ghi dual-write trong giai đoạn migration.
-- Bật một capability catalog sau khi endpoint đã sẵn sàng.
-- Chuyển một nhóm tenant sang provider region mới.
-- Bật workflow reconciliation mới.
-- Thay đổi chiến lược tạo binding credential.
+- Using a new provider API adapter.
+- Reading a new database field.
+- Dual-writing during migration.
+- Enabling a catalog capability once endpoints are ready.
+- Shifting a tenant cohort to a new provider region.
+- Enabling a new reconciliation workflow.
+- Changing binding credential generation strategy.
 
-Feature flag cần có owner, default, scope và ngày loại bỏ. Không để flag cũ tồn tại vô thời hạn vì code path tăng độ phức tạp.
+Feature flags must have an owner, default, scope, and removal date. Do not leave old flags indefinitely because code-path complexity grows.
 
-Nếu flag ảnh hưởng catalog, cần cân nhắc catalog là metadata dùng chung cho platform. Không bật/tắt capability theo từng request nếu platform chỉ nhận một catalog chung mà không phân biệt tenant. Khi cần rollout theo tenant, có thể cần broker registration/catalog riêng hoặc cơ chế platform được hỗ trợ.
+If a flag affects the catalog, remember the catalog is shared metadata for the platform. Never toggle capabilities per request if the platform consumes a single shared catalog without tenant isolation. When tenant-level rollout is needed, use separate broker registrations/catalogs or a platform-supported mechanism.
 
-Flag không thay thế schema compatibility. Code mới phải an toàn ngay cả khi flag đang OFF và phiên bản cũ vẫn chạy.
+Flags do not replace schema compatibility. New code must remain safe even when the flag is OFF and the old version is still running.
 
-## 15. Kế hoạch rollback phải xét database và provider
+## 15. Rollback Plans Must Account for Database and Provider State
 
-Rollback ứng dụng chỉ đổi code/image về phiên bản trước. Nó không tự động:
+Application rollback only reverts code/images to the previous version. It does not automatically:
 
-- Hoàn tác database migration.
-- Xóa resource provider đã tạo.
-- Khôi phục credentials đã rotate.
-- Thu hồi message đã phát vào queue.
-- Đảo ngược binding đã cấp cho consumer.
-- Khôi phục operation đã chuyển trạng thái.
-- Khôi phục catalog cache phía platform.
+- Undo database migrations.
+- Delete created provider resources.
+- Restore rotated credentials.
+- Recall messages already published to queues.
+- Reverse bindings issued to consumers.
+- Revert operations that have already transitioned states.
+- Refresh platform-side catalog caches.
 
-Vì vậy, cần phân loại rollback:
+Therefore, classify rollback feasibility:
 
-| Lớp | Khả năng rollback | Điều kiện |
+| Layer | Rollback feasibility | Condition |
 |---|---|---|
-| Application image | Thường dễ | Code cũ vẫn chạy với schema hiện tại |
-| Configuration/feature flag | Thường dễ | Giá trị cũ còn hợp lệ |
-| Database schema | Có thể khó | Migration có thiết kế downgrade hoặc schema vẫn tương thích |
-| Queue/event payload | Khó nếu đã phát version mới | Consumer cũ đọc được payload hoặc có translator |
-| Provider resource | Không tự rollback | Cần compensation có kiểm soát hoặc giữ resource |
-| Credentials/key | Phụ thuộc rotation | Key cũ còn hợp lệ và có thể khôi phục |
-| Catalog | Có thể cache ở platform | Cần xem platform refresh và semantics ID/plan |
+| Application image | Usually easy | Old code still runs on current schema |
+| Configuration/feature flags | Usually easy | Old values remain valid |
+| Database schema | Can be hard | Migration has a designed downgrade or schema stays compatible |
+| Queue/event payload | Hard once new version is emitted | Old consumers can read payload or translator exists |
+| Provider resources | Does not auto-rollback | Controlled compensation or retain resource |
+| Credentials/keys | Depends on rotation | Old keys remain valid and recoverable |
+| Catalog | May be cached by platform | Must check platform refresh and ID/plan semantics |
 
-Không chạy downgrade SQL tự động chỉ vì deploy mới thất bại. Nếu migration đã thêm cột và code cũ bỏ qua cột đó, có thể rollback application mà giữ schema mở rộng. Nếu migration đã xóa cột hoặc chuyển đổi dữ liệu mất thông tin, rollback code có thể không chạy được.
+Never run downgrade SQL automatically just because a new deploy failed. If a migration added a column that old code ignores, you can roll back the application while keeping the expanded schema. If a migration dropped a column or performed lossy data conversions, rolling back code may fail to run.
 
-## 16. Khi nào rollback, khi nào roll-forward?
+## 16. When to Roll Back vs. When to Roll Forward?
 
-**Rollback** phù hợp khi phiên bản mới gây lỗi nghiêm trọng, phiên bản cũ còn tương thích với schema và message hiện tại, và việc quay lại không làm mất side effect đã tạo.
+**Rollback** fits when the new version causes severe errors, the old version remains compatible with the current schema and messages, and reverting loses no created side effects.
 
-**Roll-forward** phù hợp khi migration không thể đảo ngược an toàn, event mới đã được phát, provider resource đã thay đổi hoặc phiên bản cũ không thể xử lý dữ liệu mới. Khi đó, sửa lỗi bằng một release tiếp theo thường an toàn hơn cố đưa hệ thống về trạng thái trước.
+**Roll-forward** fits when a migration cannot be safely reversed, new events were already emitted, provider resources changed, or the old version cannot process new data. Fixing forward with a follow-up release is usually safer than forcing the system back to an earlier state.
 
-Ví dụ:
+Examples:
 
-| Sự cố | Hướng xử lý thường phù hợp |
+| Incident | Typically appropriate response |
 |---|---|
-| HTTP handler mới trả 500, schema vẫn tương thích | Rollback application |
-| Readiness path cấu hình sai | Sửa config hoặc rollback deployment |
-| Migration thêm cột nullable, code cũ vẫn chạy | Có thể rollback application, giữ schema |
-| Migration đã drop cột code cũ cần | Roll-forward hoặc phục hồi theo kế hoạch dữ liệu |
-| Worker mới phát event version 2 mà worker cũ không đọc được | Dừng producer mới, triển khai consumer tương thích; không mù quáng rollback worker |
-| Provider đã tạo resource | Reconcile/adopt hoặc compensation có kiểm soát |
-| Credential đã rotate và key cũ bị revoke | Dùng quy trình credential recovery, không chỉ rollback image |
-| Catalog đã công bố plan mới được consumer sử dụng | Giữ khả năng quản lý instance mới đó hoặc có migration plan |
+| New HTTP handler returns 500; schema stays compatible | Roll back application |
+| Readiness path misconfigured | Fix config or roll back deployment |
+| Migration added nullable column; old code still runs | Can roll back application, keep schema |
+| Migration already dropped a column old code needs | Roll forward or recover per data plan |
+| New worker emitted event version 2 unreadable by old worker | Stop new producer, deploy compatible consumer; do not blindly roll back workers |
+| Provider already created resources | Reconcile/adopt or run controlled compensation |
+| Credentials rotated and old key revoked | Follow credential recovery process, not just image rollback |
+| Catalog advertised a new plan already used by consumers | Retain management of those new instances or execute a migration plan |
 
-Quyết định phải dựa trên bằng chứng operation, database và provider. Không rollback theo cảm tính khi chưa biết side effect nào đã xảy ra.
+Decisions must rest on operation, database, and provider evidence. Never roll back on instinct before knowing which side effects occurred.
 
-## 17. Thiết kế database để hỗ trợ rollback
+## 17. Designing the Database to Support Rollback
 
-Database cần duy trì tương thích trong ít nhất khoảng thời gian mà phiên bản cũ có thể được khôi phục.
+The database must maintain compatibility for at least the window during which the old version could be restored.
 
-Ví dụ thay đổi tên field:
+Example renaming a field:
 
 ~~~text
 Release 1:
@@ -500,145 +500,145 @@ Release 2 - expand:
   secret_reference
 
 Release 3 - migrate:
-  ghi cả hai field
-  đọc secret_reference, fallback credentials_secret_ref
-  backfill record cũ
+  write both fields
+  read secret_reference, fall back to credentials_secret_ref
+  backfill old records
 
 Release 4:
-  mọi code đã chuyển sang secret_reference
-  kiểm tra không còn consumer đọc field cũ
+  all code switched to secret_reference
+  verify no consumer reads old field
 
 Release 5 - contract:
-  xóa credentials_secret_ref
+  drop credentials_secret_ref
 ~~~
 
-Nếu rollback về Release 1 trong lúc Release 2 đang chạy, Release 1 vẫn đọc được field cũ. Điều này chỉ đúng nếu Release 2 tiếp tục ghi field cũ cho tới khi giai đoạn rollback kết thúc.
+If rolling back to Release 1 while Release 2 is running, Release 1 can still read the old field. This holds true only if Release 2 continues writing the old field until the rollback window ends.
 
-Một chiến lược khác là view hoặc compatibility layer trong repository để che giấu schema chuyển đổi. Dù chọn cách nào, phải test thực tế việc chạy code cũ trên schema mới.
+Another strategy is a view or repository compatibility layer masking the schema transition. Whichever option you choose, test running the old code against the new schema in practice.
 
-## 18. Quản lý catalog và plan trong giai đoạn rollback
+## 18. Managing Catalog and Plans During Rollback
 
-Catalog có thể được platform cache hoặc đọc theo chu kỳ. Sau khi deploy, platform có thể tiếp tục sử dụng metadata cũ một thời gian; sau rollback, platform có thể vẫn giữ metadata mới.
+Catalogs may be cached by platforms or polled periodically. After a deploy, platforms may continue using old metadata for a while; after a rollback, platforms may still hold new metadata.
 
-Vì vậy:
+Therefore:
 
-- Không xóa service ID/plan ID đã được cấp cho instance hiện hữu.
-- Không thay đổi ý nghĩa plan ID đã phát hành.
-- Không công bố capability trước khi implementation sẵn sàng.
-- Giữ endpoint tương thích trong khoảng thời gian platform có thể cache catalog.
-- Khi thêm plan mới, phiên bản cũ sau rollback vẫn phải biết cách xử lý instance của plan đó hoặc rollout cần được chặn trước khi consumer tạo instance mới.
-- Khi bỏ plan, vẫn phải hỗ trợ lifecycle của instance hiện hữu theo chính sách.
-- Lưu snapshot catalog của từng release để so sánh và điều tra.
+- Never delete service IDs/plan IDs already assigned to existing instances.
+- Never alter the meaning of published plan IDs.
+- Never advertise a capability before its implementation is ready.
+- Keep endpoints compatible during the window the platform may cache the catalog.
+- When adding a new plan, the rolled-back old version must still handle instances of that plan, or rollout must be gated before consumers create new instances.
+- When retiring a plan, continue supporting existing instance lifecycles per policy.
+- Save each release's catalog snapshot for comparison and investigation.
 
-Nếu platform đã tạo instance bằng plan mới trong lúc canary, rollback về code không biết plan đó có thể khiến instance không update hoặc deprovision được. Có thể cần giữ compatibility handler hoặc hoàn tất rollout thay vì rollback toàn bộ.
+If a platform created an instance with a new plan during canary, rolling back to code unaware of that plan can leave the instance impossible to update or deprovision. You may need to retain a compatibility handler or finish rolling forward instead of a full rollback.
 
-## 19. Provider API và credential compatibility
+## 19. Provider API and Credential Compatibility
 
-Provider adapter là lớp dễ bị ảnh hưởng khi nâng SDK, đổi API version hoặc thay cách xác thực.
+Provider adapters are fragile when upgrading SDKs, changing API versions, or changing authentication methods.
 
-Trước khi nâng cấp:
+Before upgrading:
 
-- Kiểm tra API version provider đang sử dụng.
-- Kiểm tra response field mới/bị đổi kiểu.
-- Kiểm tra error code và retry semantics.
-- Kiểm tra pagination, throttling và timeout.
-- Kiểm tra metadata/label/tag dùng để tìm resource cũ.
-- Kiểm tra provider operation ID và polling.
-- Kiểm tra credential format, token audience và scope.
-- Giữ khả năng đọc metadata do phiên bản trước ghi ra.
+- Check the provider API version currently in use.
+- Check for new or retyped response fields.
+- Check error codes and retry semantics.
+- Check pagination, throttling, and timeouts.
+- Check metadata/labels/tags used to locate existing resources.
+- Check provider operation IDs and polling.
+- Check credential formats, token audiences, and scopes.
+- Keep the ability to read metadata written by prior versions.
 
-Không đổi provider API version chỉ vì SDK mới dùng version mặc định mới. Pin API version khi provider hỗ trợ và kiểm thử contract adapter.
+Do not change the provider API version merely because a new SDK defaults to a newer version. Pin the API version where the provider supports it and test adapter contracts.
 
-Nếu secret format thay đổi, dùng dual-read: đọc format mới trước, fallback format cũ; trong giai đoạn chuyển đổi có thể dual-write nếu cần. Chỉ xóa support format cũ sau khi toàn bộ secret đã migrate và có backup/key recovery.
+If secret formats change, use dual-read: read the new format first and fall back to the old format; dual-write during transition if needed. Drop old format support only after all secrets have migrated and backups/key recovery are verified.
 
-## 20. Triển khai từng phần với Cloud Foundry và Kubernetes
+## 20. Phased Rollout on Cloud Foundry and Kubernetes
 
-Mỗi platform có cơ chế rollout riêng, nhưng nguyên tắc tương thích vẫn giống nhau.
+Each platform has its own rollout mechanics, yet compatibility principles remain identical.
 
 ### Kubernetes
 
-- Dùng Deployment RollingUpdate với readiness probe đúng.
-- Kiểm soát maxSurge và maxUnavailable.
-- Dùng startupProbe cho ứng dụng khởi động lâu.
-- Dùng preStop/graceful shutdown để ngừng nhận request và dừng claim job.
-- Giữ terminationGracePeriodSeconds đủ cho request và checkpoint.
-- Dùng Job riêng cho migration nếu cần.
-- Tách worker deployment nếu muốn rollout request API và worker độc lập.
-- Dùng canary controller hoặc traffic routing nếu cần phần trăm traffic.
+- Use a Deployment RollingUpdate with an accurate readiness probe.
+- Control `maxSurge` and `maxUnavailable`.
+- Use `startupProbe` for slow-starting applications.
+- Use `preStop`/graceful shutdown to stop accepting requests and stop claiming jobs.
+- Set `terminationGracePeriodSeconds` long enough for requests and checkpoints.
+- Use a dedicated Job for migrations when needed.
+- Separate worker deployments if API and worker rollouts should be independent.
+- Use a canary controller or traffic routing when percentage-based traffic shifting is needed.
 
 ### Cloud Foundry
 
-- Xác minh hành vi rolling deployment và health check của platform đang dùng.
-- Kiểm tra app instance mới đạt healthy trước khi chuyển traffic.
-- Giữ compatibility với route và service binding hiện có.
-- Dùng blue-green hoặc deployment plugin nếu phù hợp với môi trường.
-- Không để hai app fleet cùng chạy job nền không có coordination.
-- Kiểm tra broker registration và authentication không đổi ngoài kế hoạch.
-- Sau rollout, xác minh platform vẫn gọi catalog và lifecycle endpoint.
+- Verify rolling deployment and health check behavior on your target platform.
+- Verify new app instances pass health checks before routing traffic.
+- Preserve compatibility with existing routes and service bindings.
+- Use blue-green or a deployment plugin if appropriate for the environment.
+- Never run two app fleets executing background jobs without coordination.
+- Verify broker registrations and authentication do not change unintentionally.
+- After rollout, verify the platform continues calling catalog and lifecycle endpoints.
 
-Không giả định một lệnh deploy có semantics giống nhau ở mọi phiên bản Cloud Foundry hoặc Kubernetes. Dùng manifest và release procedure đã được kiểm thử trên platform mục tiêu.
+Never assume a deploy command has identical semantics across every Cloud Foundry or Kubernetes version. Use manifests and release procedures tested on the target platform.
 
-## 21. Tiêu chí canary và điều kiện dừng rollout
+## 21. Canary Criteria and Rollout Halt Conditions
 
-Đặt ngưỡng trước khi deploy, tránh thay đổi tiêu chí sau khi thấy lỗi.
+Set thresholds before deploying; avoid changing criteria after observing errors.
 
-Ví dụ bảng gate:
+Example gate table:
 
-| Chỉ số | Gate tiếp tục | Gate dừng |
+| Metric | Proceed gate | Halt gate |
 |---|---|---|
-| Readiness | Tất cả canary ready ổn định | Pod/app liên tục unready |
-| HTTP 5xx | Không vượt baseline + ngưỡng cho phép | Tăng đột biến hoặc kéo dài |
-| OSB request latency | Trong SLO | P95/P99 vượt ngưỡng |
-| Provision failure | Không tăng bất thường | Lỗi validation/provider tăng không giải thích được |
-| Operation stuck | Không tăng so với baseline | Queue/operation age tăng liên tục |
-| Duplicate resource | Không phát sinh | Có duplicate hoặc ownership mismatch |
-| Database pool | Còn headroom | Pending/timeout tăng |
-| Provider error | Trong giới hạn | Throttling/timeout vượt budget |
-| Secret access | Không có deny bất thường | Permission hoặc decrypt lỗi diện rộng |
+| Readiness | All canaries consistently ready | Pods/apps repeatedly unready |
+| HTTP 5xx | Within baseline + allowed margin | Sudden spike or sustained elevation |
+| OSB request latency | Within SLO | P95/P99 exceeds threshold |
+| Provision failures | No abnormal increase | Unexplained spike in validation/provider errors |
+| Stuck operations | No increase over baseline | Queue/operation age climbs continuously |
+| Duplicate resources | Zero occurrences | Any duplicate or ownership mismatch |
+| Database pool | Healthy headroom | Rising pending acquires/timeouts |
+| Provider errors | Within budget | Throttling/timeouts exceed budget |
+| Secret access | No unexpected denials | Widespread permission or decrypt errors |
 
-Gate phải có owner theo dõi và hành động cụ thể. Nếu dừng rollout, ghi nhận release ID, thời điểm, metric và operation ID liên quan để điều tra.
+Every gate must have a monitoring owner and concrete action. When halting a rollout, record the release ID, timestamp, metrics, and related operation IDs for investigation.
 
-## 22. Kế hoạch rollback từng bước
+## 22. Step-by-Step Rollback Plan
 
-Một runbook rollback có thể gồm:
+A rollback runbook may include:
 
-1. Dừng mở rộng canary hoặc rolling update.
-2. Giữ nguyên log, metric, trace và release artifact.
-3. Xác định request và operation đã đi qua phiên bản mới.
-4. Kiểm tra database migration đã chạy tới version nào.
-5. Kiểm tra event/outbox payload mới đã được publish chưa.
-6. Kiểm tra provider resource và credential đã thay đổi chưa.
-7. Quyết định rollback image/config hay roll-forward.
-8. Nếu rollback image, xác nhận code cũ tương thích schema và message.
-9. Nếu cần, tắt feature flag gây lỗi.
-10. Chuyển traffic về phiên bản ổn định.
-11. Giữ worker ở phiên bản có thể xử lý operation hiện tại.
-12. Chạy reconciliation cho operation có kết quả không chắc chắn.
-13. Xác minh catalog, provision, binding và last_operation.
-14. Thông báo release state qua quy trình vận hành của tổ chức.
-15. Ghi post-incident review và thêm regression test.
+1. Halt canary expansion or rolling update.
+2. Preserve logs, metrics, traces, and release artifacts.
+3. Identify requests and operations that passed through the new version.
+4. Check which version database migrations reached.
+5. Check whether new event/outbox payloads were published.
+6. Check whether provider resources and credentials changed.
+7. Decide between image/config rollback and roll-forward.
+8. If rolling back the image, confirm old code is compatible with current schema and messages.
+9. Disable faulty feature flags if needed.
+10. Route traffic back to the stable version.
+11. Keep workers at a version capable of processing current operations.
+12. Run reconciliation for operations with uncertain outcomes.
+13. Verify catalog, provision, binding, and `last_operation`.
+14. Communicate release state through the organization's operational channels.
+15. Write a post-incident review and add regression tests.
 
-Không xóa queue, operation hoặc provider resource chỉ để làm dashboard xanh. Giữ bằng chứng và trạng thái để có thể khôi phục chính xác.
+Never delete queues, operations, or provider resources just to turn dashboards green. Preserve evidence and state so recovery can be accurate.
 
-## 23. Backup và phục hồi dữ liệu
+## 23. Backups and Data Recovery
 
-Rollback application khác với restore database. Chỉ restore backup khi dữ liệu bị hỏng hoặc cần phục hồi theo chiến lược disaster recovery.
+Application rollback differs from database restore. Restore a backup only when data is corrupted or disaster recovery procedures require it.
 
-Trước release:
+Before release:
 
-- Xác minh backup gần nhất và thời gian restore dự kiến.
-- Kiểm tra point-in-time recovery nếu database hỗ trợ.
-- Lưu migration version và catalog snapshot.
-- Bảo đảm encryption key và secret version cần thiết còn truy cập được.
-- Xác định RPO/RTO cho broker state.
-- Diễn tập restore trên môi trường cô lập.
-- Đối chiếu database restored với provider resource thật trước khi mở traffic.
+- Verify the latest backup and expected restore duration.
+- Verify point-in-time recovery if supported by the database.
+- Record migration versions and catalog snapshots.
+- Ensure required encryption keys and secret versions remain accessible.
+- Define RPO/RTO for broker state.
+- Rehearse restores in an isolated environment.
+- Reconcile the restored database against real provider resources before reopening traffic.
 
-Nếu restore database về thời điểm trước khi provider resource được tạo, broker có thể mất mapping trong khi resource vẫn tồn tại. Cần reconciliation theo ownership marker và provider ID để gắn lại mapping. Không tạo lại resource chỉ vì database backup không có record.
+If restoring the database to a timestamp before a provider resource was created, the broker may lose the mapping while the resource still exists. Reconcile using ownership markers and provider IDs to reattach mappings. Never recreate a resource simply because the backup lacked its record.
 
-## 24. Kiểm thử nâng cấp và rollback trong CI/CD
+## 24. Testing Upgrades and Rollbacks in CI/CD
 
-Một pipeline phù hợp nên có các giai đoạn:
+A solid pipeline should include these stages:
 
 ~~~mermaid
 flowchart TD
@@ -658,26 +658,26 @@ flowchart TD
     M --> O["Post-deploy verification"]
 ~~~
 
-Các loại test cần có:
+Required test types:
 
-- Unit test cho validation, mapping và state transition.
-- OSB contract test cho endpoint và API version.
-- Catalog snapshot/diff test.
-- Migration test từ schema release trước.
-- Compatibility test chạy code cũ trên schema mới.
-- Message compatibility test giữa worker cũ và mới.
-- Integration test với database và queue thật hoặc Testcontainers.
-- Provider contract test với mock server/sandbox.
-- Regression test với instance/binding/operation fixture cũ.
-- Canary smoke test cho catalog và lifecycle.
-- Rollback rehearsal trên staging.
-- Restore rehearsal nếu release có thay đổi dữ liệu quan trọng.
+- Unit tests for validation, mapping, and state transitions.
+- OSB contract tests for endpoints and API versions.
+- Catalog snapshot/diff tests.
+- Migration tests starting from the prior release's schema.
+- Compatibility tests running old code on the new schema.
+- Message compatibility tests between old and new workers.
+- Integration tests with real databases and queues or Testcontainers.
+- Provider contract tests with mock servers/sandboxes.
+- Regression tests with legacy instance/binding/operation fixtures.
+- Canary smoke tests for catalog and lifecycle.
+- Rollback rehearsals in staging.
+- Restore rehearsals when a release changes critical data.
 
-Một pipeline chỉ build và chạy unit test không chứng minh có thể rollback. Cần có bằng chứng phiên bản cũ khởi động và đọc được schema mới trong môi trường tương tự production.
+A pipeline that only builds and runs unit tests does not prove rollback feasibility. You need evidence that the old version boots and reads the new schema in a production-like environment.
 
-## 25. Ví dụ kiểm tra catalog snapshot trong Spring
+## 25. Example Catalog Snapshot Check in Spring
 
-Có thể dùng WebTestClient để lấy catalog và so sánh các thuộc tính quan trọng. Ví dụ:
+Use `WebTestClient` to fetch the catalog and assert key properties. Example:
 
 ~~~java
 @SpringBootTest
@@ -702,27 +702,27 @@ class CatalogCompatibilityTest {
 }
 ~~~
 
-Đây là ví dụ minh họa. Trong test thực tế, fixture và service ID/plan ID phải lấy từ contract của broker. Có thể deserialize catalog thành model rồi so sánh theo ID để tránh phụ thuộc thứ tự mảng. Snapshot test nên cho phép thay đổi có chủ đích sau review, đồng thời phát hiện việc vô tình xóa capability hoặc plan.
+This is an illustrative example. In real tests, fixtures and service IDs/plan IDs must come from the broker's contract. You can deserialize the catalog into a model and compare by ID to avoid array-order sensitivity. Snapshot tests should permit intentional reviewed changes while catching accidental deletion of capabilities or plans.
 
-## 26. Ví dụ kiểm tra migration tương thích ngược
+## 26. Example Backward-Compatible Migration Check
 
-Một test migration nên bắt đầu từ schema cũ và dữ liệu cũ:
+A migration test should start from the old schema and old data:
 
-1. Khởi động database ở schema N.
-2. Nạp instance, binding và operation fixture của release trước.
-3. Chạy migration lên schema N+1.
-4. Khởi động ứng dụng phiên bản mới và xác minh đọc/ghi.
-5. Dừng ứng dụng mới.
-6. Khởi động ứng dụng phiên bản cũ trên schema N+1.
-7. Xác minh các luồng cũ vẫn hoạt động.
-8. Chạy backfill nếu có và xác minh dữ liệu.
-9. Chỉ thử contract migration trong test riêng khi không còn code cũ.
+1. Initialize the database at schema N.
+2. Seed instance, binding, and operation fixtures from the previous release.
+3. Run migrations up to schema N+1.
+4. Boot the new application version and verify reads/writes.
+5. Stop the new application.
+6. Boot the old application version against schema N+1.
+7. Verify legacy flows still work.
+8. Run backfills if any and verify data.
+9. Test contract migrations only in a separate test once old code is gone.
 
-Không nhất thiết mọi release phải chạy toàn bộ matrix trên mọi commit. Nhưng release có schema change phải có bằng chứng migration và rollback compatibility trước khi production rollout.
+Not every release needs the full matrix on every commit. However, releases containing schema changes must have migration and rollback compatibility evidence before production rollout.
 
-## 27. Ví dụ kiểm tra operation đang chạy qua phiên bản mới
+## 27. Example Checking an In-Flight Operation Across a New Version
 
-Tạo fixture operation từ release cũ:
+Create an operation fixture from an old release:
 
 ~~~json
 {
@@ -735,98 +735,97 @@ Tạo fixture operation từ release cũ:
 }
 ~~~
 
-Sau khi deploy candidate:
+After deploying the candidate:
 
-- Worker mới phải đọc được record và event version cũ.
-- Provider adapter phải truy vấn được provider operation ID cũ.
-- Worker không được gửi create mới nếu resource đã tồn tại.
-- Operation tiếp tục polling hoặc reconciliation.
-- Khi provider xác nhận hoàn tất, broker lưu resource mapping và state.
-- last_operation trả kết quả đúng cho platform.
+- New workers must read the old record and event version.
+- The provider adapter must query the old provider operation ID.
+- Workers must not send a new create if the resource already exists.
+- The operation continues polling or reconciliation.
+- When the provider confirms completion, the broker persists resource mapping and state.
+- `last_operation` returns the accurate outcome to the platform.
 
-Test này đặc biệt quan trọng khi nâng cấp worker, Reactor, queue client hoặc provider SDK.
+This test is especially critical when upgrading workers, Reactor, queue clients, or provider SDKs.
 
-## 28. Những sai lầm thường gặp
+## 28. Common Mistakes
 
-**Chỉ kiểm thử phiên bản mới trên database rỗng.** Điều này bỏ qua instance, binding và operation cũ. Hãy dùng fixture từ các release trước.
+**Testing the new version only on an empty database.** This misses legacy instances, bindings, and operations. Use fixtures from prior releases.
 
-**Drop/rename column ngay khi deploy code mới.** Replica cũ có thể còn chạy và cần field đó. Dùng expand-contract.
+**Dropping/renaming columns in the same deploy as new code.** Old replicas may still be running and require those fields. Use expand-contract.
 
-**Thay plan ID nhưng không giữ instance cũ.** Broker có thể mất khả năng update hoặc deprovision instance đã tạo.
+**Changing plan IDs without retaining old instances.** The broker may lose the ability to update or deprovision existing instances.
 
-**Bật capability trước khi endpoint sẵn sàng.** Platform có thể gọi ngay sau khi refresh catalog.
+**Enabling capabilities before endpoints are ready.** Platforms may call them immediately after refreshing the catalog.
 
-**Rollback image mà không kiểm tra queue payload.** Worker cũ có thể không đọc được event mới.
+**Rolling back images without checking queue payloads.** Old workers may fail to read new events.
 
-**Chạy blue và green worker cùng lúc không có coordination.** Một operation có thể bị xử lý hai lần.
+**Running blue and green workers concurrently without coordination.** A single operation can be processed twice.
 
-**Coi rollback là undo provider side effect.** Database và cloud resource không nằm trong cùng transaction.
+**Treating rollback as undoing provider side effects.** Databases and cloud resources do not share the same transaction.
 
-**Restore database mà không đối chiếu provider.** Resource có thể còn tồn tại nhưng mapping đã mất.
+**Restoring a database without reconciling the provider.** Resources may still exist while mappings are gone.
 
-**Rotate key mà không giữ compatibility.** Phiên bản cũ có thể không đọc được secret mới hoặc key cũ đã bị revoke.
+**Rotating keys without maintaining compatibility.** Old versions may lose access to new secrets or old keys may be revoked.
 
-**Không đặt gate canary.** Rollout tiếp tục dù operation failure và queue backlog đang tăng.
+**Skipping canary gates.** Rollouts keep advancing even as operation failures and queue backlogs climb.
 
-**Không diễn tập rollback.** Runbook có thể đúng trên giấy nhưng thất bại khi thực hiện.
+**Never rehearsing rollback.** A runbook may look solid on paper yet fail in execution.
 
-## 29. Checklist phát hành
+## 29. Release Checklist
 
-### Trước rollout
+### Before Rollout
 
-- Đã ghi release version, commit và image digest.
-- Đã so sánh OSB API contract và catalog snapshot.
-- Service ID và plan ID cũ vẫn được xử lý.
-- Capability mới chỉ được công bố sau khi implementation sẵn sàng.
-- Regression test chạy trên fixture dữ liệu cũ.
-- Database migration theo expand-contract.
-- Code cũ chạy được trên schema đã expand.
-- Worker cũ và mới tương thích với event payload trong giai đoạn chuyển tiếp.
-- Operation đang chạy có checkpoint và recovery.
-- Provider adapter và credential format đã được kiểm thử.
-- Backup và restore point đã xác minh.
-- Rollback/roll-forward decision tree và owner đã rõ.
-- Canary gate và ngưỡng dừng đã được thống nhất.
+- Release version, commit, and image digest recorded.
+- OSB API contract and catalog snapshot compared.
+- Old service IDs and plan IDs still handled.
+- New capabilities advertised only after implementation is ready.
+- Regression tests passed on legacy data fixtures.
+- Database migrations follow expand-contract.
+- Old code runs against the expanded schema.
+- Old and new workers are compatible with event payloads during transition.
+- In-flight operations have checkpoints and recovery.
+- Provider adapters and credential formats tested.
+- Backups and restore points verified.
+- Rollback/roll-forward decision tree and owners defined.
+- Canary gates and halt thresholds agreed.
 
-### Trong rollout
+### During Rollout
 
-- Theo dõi readiness, liveness và startup.
-- Kiểm tra catalog endpoint.
-- Theo dõi 5xx, latency và OSB error response.
-- Theo dõi provision/update/bind/unbind/deprovision.
-- Theo dõi operation age, retry và reconciliation.
-- Theo dõi provider timeout/AlreadyExists.
-- Theo dõi database pool và queue backlog.
-- Không để hai worker fleet xử lý trùng.
-- Dừng rollout khi bất kỳ gate quan trọng nào thất bại.
+- Monitor readiness, liveness, and startup.
+- Verify the catalog endpoint.
+- Monitor 5xx errors, latency, and OSB error responses.
+- Monitor provision/update/bind/unbind/deprovision.
+- Monitor operation age, retries, and reconciliation.
+- Monitor provider timeouts/AlreadyExists.
+- Monitor database pools and queue backlogs.
+- Prevent two worker fleets from processing duplicates.
+- Halt rollout if any critical gate fails.
 
-### Sau rollout
+### After Rollout
 
-- Xác minh mọi replica ở phiên bản dự kiến.
-- Xác minh catalog snapshot và platform refresh.
-- Kiểm tra operation trước/sau deploy đều tiến triển.
-- Kiểm tra instance và binding cũ vẫn hoạt động.
-- Kiểm tra provider resource mapping.
-- Xác minh secret access và audit.
-- Lưu release evidence, migration version và test report.
-- Giữ schema cũ trong thời gian rollback window.
-- Chỉ contract/drop dữ liệu cũ trong release riêng sau khi hết phụ thuộc.
+- Verify every replica runs the intended version.
+- Verify catalog snapshots and platform refresh.
+- Verify pre- and post-deploy operations progress normally.
+- Verify legacy instances and bindings still work.
+- Verify provider resource mappings.
+- Verify secret access and auditing.
+- Archive release evidence, migration versions, and test reports.
+- Retain old schema structures through the rollback window.
+- Contract/drop legacy structures only in a separate release once dependencies end.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử hồi quy, triển khai từng phần và kế hoạch khôi phục phải được thiết kế cùng nhau. Service broker cần giữ tương thích với OSB API, catalog, plan, database, message payload, provider resource và credentials trong suốt thời gian phiên bản cũ và mới cùng tồn tại. Hãy dùng contract test và catalog diff để bảo vệ platform interface, expand-contract để bảo vệ database, version hóa event để bảo vệ worker, đồng thời dùng rolling/canary/blue-green với readiness và release gates phù hợp. Rollback ứng dụng không đảo ngược provider side effect hoặc migration phá hủy; khi trạng thái dữ liệu đã tiến lên, roll-forward và reconciliation có thể an toàn hơn. Một release chỉ sẵn sàng khi có regression evidence, kế hoạch chuyển đổi dữ liệu, tiêu chí dừng, phương án rollback/roll-forward và quy trình xác minh sau deploy.
+Regression testing, phased rollout, and recovery planning must be designed together. A service broker must maintain compatibility across the OSB API, catalogs, plans, databases, message payloads, provider resources, and credentials for as long as old and new versions coexist. Use contract tests and catalog diffs to protect the platform interface, expand-contract to protect the database, versioned events to protect workers, and rolling/canary/blue-green strategies with proper readiness and release gates. Application rollback does not reverse provider side effects or destructive migrations; once data state has moved forward, roll-forward and reconciliation may be safer. A release is ready only when regression evidence, data transition plans, halt criteria, rollback/roll-forward options, and post-deploy verification are all in place.
 
-## Tài liệu tham khảo
+## References
 
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — contract catalog và service instance/binding lifecycle.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — model và service abstraction của broker.
-- [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — RollingUpdate, rollout status và rollback deployment.
-- [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — startup, readiness và liveness.
-- [Cloud Foundry — App Manifest](https://docs.cloudfoundry.org/devguide/deploy-apps/manifest-attributes.html) — cấu hình ứng dụng và deployment attributes.
-- [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — chuyển đổi hệ thống theo từng phần.
-- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — quản lý feature flags.
-- [Flyway Documentation](https://documentation.red-gate.com/flyway) — quản lý và version hóa database migration.
-- [Liquibase Documentation](https://docs.liquibase.com/) — migration và quản lý thay đổi schema.
-- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — phối hợp database transaction và message publication.
-- [Testcontainers for Java](https://java.testcontainers.org/) — kiểm thử tích hợp với database và message broker.
-
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — catalog and service instance/binding lifecycle contract.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — broker models and service abstractions.
+- [Kubernetes Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — RollingUpdate, rollout status, and deployment rollback.
+- [Kubernetes Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — startup, readiness, and liveness.
+- [Cloud Foundry — App Manifest](https://docs.cloudfoundry.org/devguide/deploy-apps/manifest-attributes.html) — application configuration and deployment attributes.
+- [Martin Fowler — Strangler Fig Application](https://martinfowler.com/bliki/StranglerFigApplication.html) — incremental system migration.
+- [Martin Fowler — Feature Toggles](https://martinfowler.com/articles/feature-toggles.html) — managing feature flags.
+- [Flyway Documentation](https://documentation.red-gate.com/flyway) — managing and versioning database migrations.
+- [Liquibase Documentation](https://docs.liquibase.com/) — migrations and schema change management.
+- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — coordinating database transactions and message publication.
+- [Testcontainers for Java](https://java.testcontainers.org/) — integration testing with databases and message brokers.

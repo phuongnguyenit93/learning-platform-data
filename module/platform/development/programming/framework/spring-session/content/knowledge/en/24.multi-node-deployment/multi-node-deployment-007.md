@@ -1,12 +1,12 @@
-# JDBC, nhóm kết nối và tải bổ sung do mọi nút cùng truy cập
+# JDBC, Connection Pools, and Extra Load from Concurrent Node Access
 
-Khi triển khai Spring Session JDBC trên nhiều instance, mọi nút ứng dụng cùng đọc và ghi session vào một cơ sở dữ liệu dùng chung. Mỗi JVM có connection pool riêng, vì vậy tải lên database là tổng tải từ tất cả các pool, tất cả request và các tác vụ nền. Một cấu hình HikariCP hợp lý trên một máy vẫn có thể làm database quá tải khi số instance tăng, autoscaling hoặc rolling deployment khiến nhiều nút cùng hoạt động.
+When deploying Spring Session JDBC across multiple instances, every application node reads and writes sessions to a single shared database. Each JVM maintains its own connection pool, so the database load is the sum of all pools, all incoming requests, and background tasks. A HikariCP configuration that behaves reasonably on one machine can overload the database when instance counts grow, or when autoscaling or rolling deployments run extra nodes concurrently.
 
-Thiết kế cần bắt đầu từ **ngân sách kết nối ở cấp database**, sau đó phân bổ cho từng node theo số replica tối đa có thể chạy đồng thời. Cần tính cả kết nối dành cho truy vấn nghiệp vụ, migration, scheduler, công cụ quản trị và khoảng dự phòng. Đồng thời phải đo số thao tác session trên mỗi request, thời gian giữ connection và thời điểm cleanup để hiểu tải thực tế.
+The design should start from a **database-level connection budget**, then allocate per node based on the maximum number of replicas that can run simultaneously. Account for connections reserved for business queries, migrations, schedulers, administrative tools, and headroom. You must also measure the number of session operations per request, connection hold times, and cleanup schedules to understand actual load.
 
-## 1. Mô hình nhiều node cùng dùng một JDBC repository
+## 1. Multi-Node Model Sharing One JDBC Repository
 
-Với Spring Session JDBC, mỗi node ứng dụng có `DataSource` và connection pool riêng. Các pool này không chia sẻ connection object với nhau; chúng cùng mở các connection độc lập đến database.
+With Spring Session JDBC, each application node has its own `DataSource` and connection pool. These pools do not share connection objects with one another; they open independent connections to the database.
 
 ```mermaid
 flowchart TD
@@ -23,113 +23,113 @@ flowchart TD
     DB --> S2[SPRING_SESSION_ATTRIBUTES]
 ```
 
-Ví dụ ba node, mỗi node có `maximumPoolSize=15`, tạo ra tổng khả năng mở tối đa 45 connection chỉ riêng ứng dụng này. Nếu node tăng lên 8, tổng khả năng mở thành 120. Database không biết đó là một pool lớn hay nhiều pool nhỏ; nó chỉ nhận tổng connection từ mọi client.
+For example, three nodes each configured with `maximumPoolSize=15` can open up to 45 connections from this application alone. Scaling to 8 nodes raises the maximum to 120. The database does not distinguish one large pool from many small pools; it sees the aggregate connections from all clients.
 
-Spring Session JDBC cho phép session được chia sẻ giữa các instance, nhưng khả năng chia sẻ này cũng có nghĩa mọi instance tạo thêm tải đọc/ghi trên cùng schema, index, transaction và connection budget.
+Spring Session JDBC enables sharing sessions across instances, yet that shared access also means every instance adds read/write load against the same schema, indexes, transactions, and connection budget.
 
-## 2. Một request tạo ra tải JDBC session như thế nào?
+## 2. How Does a Single Request Generate JDBC Session Load?
 
-Không phải mọi request HTTP đều cần truy cập session. Nhưng khi request sử dụng `HttpSession`, Spring Session filter và repository có thể phải tìm session, đọc attribute, cập nhật metadata và lưu thay đổi khi request hoàn tất.
+Not every HTTP request needs to touch the session. However, when a request uses `HttpSession`, the Spring Session filter and repository may look up the session, load attributes, update metadata, and save changes when the request completes.
 
-Các thao tác thường góp phần tạo tải:
+Operations that commonly contribute to load:
 
-- Tìm session theo `SESSION_ID` khi request mang cookie hợp lệ.
-- Đọc các attribute từ `SPRING_SESSION_ATTRIBUTES`.
-- Cập nhật `LAST_ACCESS_TIME` hoặc thông tin timeout theo chính sách repository.
-- Insert/update attribute khi ứng dụng thay đổi session.
-- Xóa session và các attribute khi logout hoặc invalidate.
-- Tìm session theo principal khi có chức năng quản lý nhiều phiên.
-- Cleanup các session đã hết hạn.
+- Looking up the session by `SESSION_ID` when a request carries a valid cookie.
+- Reading attributes from `SPRING_SESSION_ATTRIBUTES`.
+- Updating `LAST_ACCESS_TIME` or timeout metadata per repository policy.
+- Inserting/updating attributes when the application mutates the session.
+- Deleting the session and attributes on logout or invalidation.
+- Looking up sessions by principal when multi-session management features are active.
+- Cleaning up expired sessions.
 
-Số câu SQL thực tế phụ thuộc Spring Session version, `SaveMode`, `FlushMode`, loại request và repository implementation. Không nên giả định mỗi request luôn chỉ dùng một connection hoặc luôn phát ra đúng một câu SQL. Hãy quan sát query log/metrics trong môi trường kiểm thử có workload gần production.
+The exact SQL statement count depends on Spring Session version, `SaveMode`, `FlushMode`, request type, and repository implementation. Do not assume each request always uses one connection or emits exactly one SQL query. Observe query logs/metrics in a test environment under a production-like workload.
 
-### Tác động của kích thước session
+### Impact of Session Size
 
-Session chứa nhiều attribute hoặc object lớn làm tăng thời gian serialize, số byte ghi và thời gian thực hiện câu SQL. Nếu một request chỉ thay đổi một trường nhỏ nhưng repository phải ghi lại nhiều attribute, write amplification có thể tăng đáng kể.
+Sessions containing many attributes or large objects increase serialization time, bytes written, and SQL execution duration. If a request modifies one small field while the repository has to rewrite many attributes, write amplification can rise noticeably.
 
-Giữ session nhỏ, tránh lưu entity lớn, object có quan hệ lazy, dữ liệu giao dịch hoặc cache nghiệp vụ. Chỉ lưu định danh và trạng thái ngắn cần thiết cho luồng web; dữ liệu chuẩn nên nằm trong schema nghiệp vụ.
+Keep sessions small; avoid storing large entities, lazy-loaded object graphs, transaction payloads, or business caches. Store only identifiers and concise state needed for web flows; authoritative data belongs in business schemas.
 
-## 3. Mỗi node có một connection pool độc lập
+## 3. Each Node Has an Independent Connection Pool
 
-HikariCP quản lý connection cho từng `DataSource` trong mỗi JVM. Các thuộc tính thường cần cân nhắc:
+HikariCP manages connections for each `DataSource` inside each JVM. Key settings to consider:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `maximumPoolSize` | Số connection tối đa pool có thể cấp |
-| `minimumIdle` | Số connection nhàn rỗi tối thiểu pool cố gắng duy trì |
-| `connectionTimeout` | Thời gian tối đa thread chờ lấy connection từ pool |
-| `idleTimeout` | Thời gian connection nhàn rỗi có thể bị loại khi pool lớn hơn `minimumIdle` |
-| `maxLifetime` | Tuổi thọ tối đa của connection trước khi pool thay thế |
-| `validationTimeout` | Thời gian tối đa kiểm tra connection hợp lệ |
-| `leakDetectionThreshold` | Ngưỡng ghi cảnh báo khi connection bị giữ quá lâu để hỗ trợ chẩn đoán |
+| `maximumPoolSize` | Maximum number of connections the pool can allocate |
+| `minimumIdle` | Minimum number of idle connections the pool tries to maintain |
+| `connectionTimeout` | Maximum time a thread waits to borrow a connection from the pool |
+| `idleTimeout` | Time an idle connection may be retired when pool size exceeds `minimumIdle` |
+| `maxLifetime` | Maximum lifetime of a connection before the pool replaces it |
+| `validationTimeout` | Maximum time to validate connection liveness |
+| `leakDetectionThreshold` | Threshold to log warnings when a connection is held too long for diagnostics |
 
-Các thuộc tính này áp dụng cho một pool. Khi có nhiều node, cần nhân theo số node tối đa có thể chạy cùng lúc, kể cả trong quá trình deploy.
+These properties apply per pool. With multiple nodes, multiply by the maximum number of nodes that can run simultaneously, including during deployments.
 
-## 4. Tính ngân sách connection ở cấp database
+## 4. Calculating the Connection Budget at the Database Level
 
-Không đặt `maximumPoolSize` bằng toàn bộ `max_connections` của database trên từng node. Trước hết xác định số connection database có thể dành cho ứng dụng session sau khi trừ các nhu cầu khác.
+Never set `maximumPoolSize` equal to the database's entire `max_connections` on each node. First determine how many database connections can be allocated to the session application after subtracting other consumers.
 
-Một công thức lập ngân sách đơn giản:
+A simple budgeting formula:
 
 \[
 P_{node} \leq \left\lfloor\frac{C_{db}-C_{reserve}-C_{other}-C_{headroom}}{N_{peak}}\right\rfloor
 \]
 
-Trong đó:
+Where:
 
-- `C_db`: giới hạn connection khả dụng của database.
-- `C_reserve`: connection cần giữ cho DBA, health/monitoring, migration và tình huống vận hành.
-- `C_other`: connection dành cho ứng dụng, worker hoặc dịch vụ khác.
-- `C_headroom`: phần dự phòng khi tải tăng hoặc connection bị thay thế.
-- `N_peak`: số node ứng dụng tối đa có thể cùng chạy, gồm cả replica cũ và mới trong rolling deployment.
-- `P_node`: giới hạn pool tối đa trên mỗi node.
+- `C_db`: usable database connection limit.
+- `C_reserve`: connections reserved for DBAs, health/monitoring, migrations, and operational tasks.
+- `C_other`: connections allocated to other applications, workers, or services.
+- `C_headroom`: buffer for traffic spikes or connection replacement.
+- `N_peak`: peak concurrent application nodes, including both old and new replicas during rolling deployments.
+- `P_node`: maximum pool size per node.
 
-### Ví dụ phân bổ
+### Allocation Example
 
-Giả sử database cho phép tối đa 160 connection. Dự kiến giữ 30 connection cho quản trị và migration, 20 cho dịch vụ khác, 20 làm headroom. Ứng dụng Spring Session có thể chạy tối đa 9 node trong lúc autoscaling/rolling deployment.
+Suppose the database allows up to 160 connections. You reserve 30 connections for admin and migrations, 20 for other services, and 20 for headroom. The Spring Session application can run up to 9 nodes during autoscaling/rolling deployments.
 
-| Khoản | Connection |
+| Item | Connections |
 |---|---:|
-| Giới hạn database | 160 |
-| Quản trị và migration | 30 |
-| Dịch vụ khác | 20 |
+| Database limit | 160 |
+| Admin and migrations | 30 |
+| Other services | 20 |
 | Headroom | 20 |
-| Ngân sách tối đa cho ứng dụng này | 90 |
-| Số node cực đại | 9 |
-| Pool tối đa mỗi node | 10 |
+| Maximum budget for this application | 90 |
+| Peak node count | 9 |
+| Max pool size per node | 10 |
 
-Với `maximumPoolSize=10`, tổng tối đa của 9 node là 90. Khi chỉ có 5 node, tổng khả năng mở tối đa là 50. Khi deploy tạm thời tăng lên 9 node, vẫn nằm trong ngân sách đã định.
+With `maximumPoolSize=10`, the 9-node peak totals 90. With 5 normal nodes, the maximum total is 50. During a deployment that temporarily scales to 9 nodes, total connections stay within budget.
 
-Đây chỉ là giới hạn an toàn ban đầu. Pool tối ưu thực tế còn phụ thuộc thời gian giữ connection, CPU/IO database, locking, latency và throughput đo được. Không tăng pool chỉ vì thấy request đang chờ; pool lớn hơn có thể đẩy nhiều truy vấn đồng thời vào database và làm tình hình tệ hơn.
+This is only an initial safety cap. Actual optimal pool size also depends on connection hold time, database CPU/I/O, locking, latency, and measured throughput. Never enlarge the pool merely because requests are waiting; a larger pool can push more concurrent queries into the database and worsen contention.
 
-## 5. Tính concurrency từ tốc độ truy vấn và thời gian giữ connection
+## 5. Estimating Concurrency from Query Rate and Connection Hold Time
 
-Một cách ước lượng hữu ích là áp dụng định luật Little cho thời gian connection bận:
+A useful estimate applies Little's Law to connection busy time:
 
 \[
 C_{busy} \approx \lambda_{db} \times W_{connection}
 \]
 
-Trong đó `λ_db` là số thao tác JDBC mỗi giây và `W_connection` là thời gian trung bình một thao tác giữ connection, tính bằng giây. Đây là ước lượng concurrency trung bình, không phải con số pool tối đa bắt buộc.
+Where `λ_db` is JDBC operations per second and `W_connection` is average connection hold time per operation in seconds. This estimates average concurrency, not a mandatory maximum pool size.
 
-Ví dụ:
+Example:
 
-- 200 request/giây đi qua các endpoint có dùng session.
-- Trung bình mỗi request phát sinh 2 thao tác JDBC session cần connection.
-- Tốc độ thao tác là khoảng 400 thao tác/giây.
-- Mỗi thao tác giữ connection trung bình 20 ms, tức 0,02 giây.
+- 200 requests/second hit session-backed endpoints.
+- On average, each request triggers 2 JDBC session operations requiring a connection.
+- Operation rate is roughly 400 operations/second.
+- Each operation holds a connection for an average of 20 ms, or 0.02 seconds.
 
 \[
 C_{busy} \approx 400 \times 0.02 = 8
 \]
 
-Trung bình cần khoảng 8 connection bận cho phần thao tác session theo giả định này. Đỉnh tải, phân bố latency, truy vấn chậm, transaction dài và các query nghiệp vụ khác có thể làm concurrency cao hơn. Cần đo p95/p99 và peak window, sau đó kiểm tra database có xử lý được mức song song đó không.
+Roughly 8 busy connections are needed on average for session operations under these assumptions. Traffic spikes, latency distributions, slow queries, long transactions, and other business queries can push concurrency higher. Measure p95/p99 and peak windows, then verify the database can sustain that concurrency.
 
-Nếu mỗi request giữ connection lâu do lock hoặc truy vấn thiếu index, tăng pool có thể chỉ làm số truy vấn chờ lock tăng lên. Ưu tiên giảm thời gian giữ connection và cải thiện query plan trước khi tăng giới hạn.
+If requests hold connections too long due to locks or missing indexes, growing the pool may simply queue more queries behind locks. Prioritize reducing connection hold time and tuning query plans before raising limits.
 
-## 6. Cấu hình HikariCP trên từng node
+## 6. Configuring HikariCP per Node
 
-Ví dụ cấu hình Spring Boot cho một node:
+Example Spring Boot configuration for one node:
 
 ```yaml
 spring:
@@ -150,216 +150,216 @@ spring:
     timeout: 30m
 ```
 
-Đây là giá trị minh họa, không phải cấu hình mặc định nên áp dụng nguyên trạng. `maximum-pool-size` phải được tính từ tổng số node cực đại và ngân sách database. `minimum-idle` cũng nhân theo số node; ví dụ 9 node × 2 idle connection tạo ra khoảng 18 connection nhàn rỗi tối thiểu nếu tất cả pool duy trì đủ mức đó.
+These are illustrative values, not defaults to copy verbatim. `maximum-pool-size` must be derived from peak node count and the database budget. `minimum-idle` also multiplies by node count; for instance, 9 nodes × 2 idle connections creates around 18 minimum idle connections if every pool maintains that floor.
 
-`max-lifetime` nên thấp hơn giới hạn tuổi thọ connection do database, proxy hoặc network infrastructure áp đặt, với một khoảng đệm phù hợp. `connection-timeout` cần phù hợp với latency mục tiêu của request; nếu chờ quá lâu, thread web có thể bị giữ và hàng đợi request tăng. Không đặt timeout quá thấp đến mức tạo lỗi giả khi tải đỉnh ngắn, nhưng cũng không để thread chờ vô hạn.
+`max-lifetime` should be lower than any connection lifetime limit enforced by the database, proxy, or network infrastructure, with a safe margin. `connection-timeout` must align with request latency budgets; waiting too long holds web threads and grows request queues. Do not set timeouts so low that short traffic bursts cause false failures, nor so high that threads block indefinitely.
 
-### Quản lý secret và endpoint
+### Managing Secrets and Endpoints
 
-Không ghi username/password database vào file cấu hình được commit. Dùng secret manager hoặc biến môi trường được quản lý. Tất cả node phải kết nối đúng database/schema và có cùng quyền DML cần thiết.
+Never put database usernames/passwords into committed config files. Use a secret manager or managed environment variables. All nodes must connect to the exact same database/schema with the same required DML privileges.
 
-Nếu có primary/replica, các thao tác session cần đọc dữ liệu nhất quán sau ghi. Đọc từ replica trễ có thể khiến request sau không thấy session vừa tạo, cập nhật hoặc logout. Chỉ dùng read replica nếu repository và topology bảo đảm consistency phù hợp; mặc định nên kiểm tra đường đọc/ghi session có cùng nguồn dữ liệu nhất quán.
+If using primary/replicas, session operations require read-after-write consistency. Reading from a lagging replica can cause the next request to miss a newly created session, update, or logout. Only use read replicas if your repository and topology guarantee fitting consistency; by default, ensure session reads and writes hit the same consistent data source.
 
-## 7. Tính cả số node trong rolling deployment và autoscaling
+## 7. Accounting for Node Count During Rolling Deployments and Autoscaling
 
-Số node đang phục vụ bình thường chưa chắc là số node cực đại. Trong rolling deployment, orchestrator có thể khởi động node mới trước khi dừng node cũ. Autoscaling cũng có thể tăng replica trong vài phút khi tải lên cao.
+Steady-state serving node count is rarely the peak node count. During rolling deployments, the orchestrator may start new nodes before stopping old ones. Autoscaling can also add replicas within minutes under load spikes.
 
-Ví dụ deployment có 6 replica bình thường, `maxSurge=2` và có thể scale thêm 1 replica. Số node cùng chạy trong thời gian chuyển tiếp có thể vượt 6. Hãy dùng con số peak đồng thời từ cấu hình orchestrator và kịch bản vận hành thực tế để tính pool budget.
+For example, a deployment with 6 normal replicas, `maxSurge=2`, and capacity to autoscale 1 extra replica can run more than 6 nodes concurrently during transitions. Use the peak concurrent count from orchestrator settings and real operational scenarios when sizing pool budgets.
 
-Nếu cấu hình mỗi node pool 20 connection theo giả định 6 node, tổng bình thường là 120. Khi rollout lên 8 node, tổng có thể thành 160; nếu database chỉ dành 140 connection cho ứng dụng, deployment có thể làm pool timeout dù lưu lượng người dùng không tăng.
+If each node is configured with a 20-connection pool assuming 6 nodes, normal total is 120. When a rollout spikes to 8 nodes, the total reaches 160; if the database allocates only 140 connections to the app, deployments can trigger pool timeouts even without increased user traffic.
 
-Nên đặt pool size theo peak replica và kiểm thử rollout trong môi trường staging. Khi autoscaling, tăng số node có thể làm tổng connection tăng gần tuyến tính ngay cả khi request/second không đổi.
+Size pools for peak replica counts and test rollouts in staging. Under autoscaling, adding nodes scales total connections nearly linearly even when aggregate requests/second stays flat.
 
-## 8. `minimumIdle` và tác động của nhiều pool
+## 8. `minimumIdle` and the Impact of Multiple Pools
 
-`minimumIdle` là mức connection nhàn rỗi pool cố gắng duy trì. Nếu đặt quá cao trên từng node, tổng connection nhàn rỗi của cụm có thể chiếm phần lớn ngân sách database.
+`minimumIdle` sets the floor of idle connections each pool tries to keep warm. Setting it too high per node lets cluster-wide idle connections consume a large fraction of the database budget.
 
-Ví dụ 12 node, mỗi node `minimumIdle=10` có thể duy trì khoảng 120 connection nhàn rỗi. Những connection này vẫn tiêu thụ giới hạn database dù không thực hiện truy vấn tại thời điểm đó.
+For example, 12 nodes each with `minimumIdle=10` can hold roughly 120 idle connections. Those connections still consume database capacity limits even when executing zero queries.
 
-Nếu tải thay đổi mạnh, có thể chọn `minimumIdle` thấp hơn `maximumPoolSize` để pool co giãn theo nhu cầu. Tuy nhiên, cần đo thời gian tạo connection và đặc điểm tải; tạo mới connection quá thường xuyên cũng có chi phí. HikariCP có thể được cấu hình theo pool cố định hoặc linh hoạt tùy mục tiêu.
+If traffic varies sharply, you can set `minimumIdle` lower than `maximumPoolSize` so pools scale up and down with demand. However, measure connection creation latency and load patterns; creating new connections too frequently also carries overhead. HikariCP can be configured as a fixed-size or elastic pool depending on your goals.
 
-Không giả định `minimumIdle` bằng 0 là luôn tốt hoặc pool phải luôn đầy. Chọn mức phù hợp với peak traffic, thời gian mở kết nối và giới hạn tổng connection của cụm.
+Do not assume `minimumIdle=0` is always best or that pools must always stay full. Pick a floor suited to peak traffic, connection setup cost, and cluster-wide connection limits.
 
-## 9. Session JDBC dùng chung và chi phí truy vấn
+## 9. Shared JDBC Sessions and Query Costs
 
-Các bảng Spring Session thường gồm `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Repository dùng session ID để tìm hàng session, sau đó đọc hoặc ghi attribute liên quan.
+Spring Session tables typically consist of `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. The repository looks up the session row by session ID, then reads or writes associated attributes.
 
-Các index quan trọng trong schema chuẩn thường gồm:
+Key indexes in the standard schema typically include:
 
-- Unique index trên `SESSION_ID` để tìm phiên theo ID.
-- Index trên `EXPIRY_TIME` để hỗ trợ cleanup phiên hết hạn.
-- Index trên `PRINCIPAL_NAME` để tra cứu session theo người dùng khi cần.
-- Primary key ghép trên `SESSION_PRIMARY_ID` và `ATTRIBUTE_NAME` ở bảng attributes.
+- Unique index on `SESSION_ID` for session lookup by ID.
+- Index on `EXPIRY_TIME` to support expired-session cleanup.
+- Index on `PRINCIPAL_NAME` for session lookup by user when needed.
+- Composite primary key on `SESSION_PRIMARY_ID` and `ATTRIBUTE_NAME` in the attributes table.
 
-Thiếu index hoặc dùng schema không đúng phiên bản có thể làm truy vấn chậm, giữ connection lâu và gây pool saturation. Trước khi tăng pool, kiểm tra execution plan, số hàng đọc, index được dùng và thời gian query.
+Missing indexes or mismatched schema versions can slow queries, lengthen connection hold times, and cause pool saturation. Before enlarging pools, inspect execution plans, rows scanned, index usage, and query durations.
 
-### Không truy vấn trực tiếp bảng session trong code nghiệp vụ
+### Do Not Query Session Tables Directly in Business Code
 
-Ứng dụng nên dùng `HttpSession`, Spring Session API hoặc repository đã cung cấp. SQL tùy chỉnh để cập nhật bảng session có thể bỏ qua serialization, metadata, principal index và lifecycle. Nếu cần báo cáo hoặc công cụ quản trị, dùng API được hỗ trợ hoặc xây dựng tác vụ chỉ đọc có kiểm soát, không sửa cấu trúc nội bộ tùy tiện.
+Applications should use `HttpSession`, Spring Session APIs, or the provided repository. Custom SQL modifying session tables can bypass serialization, metadata, principal indexes, and lifecycle hooks. If reporting or admin tooling is needed, use supported APIs or controlled read-only queries without mutating internal structures directly.
 
-## 10. Tải bổ sung từ cleanup và tác vụ nền
+## 10. Extra Load from Cleanup and Background Tasks
 
-Ngoài request của người dùng, database còn nhận tải từ cleanup session hết hạn, scheduler, migration và các tác vụ quản trị. Với nhiều node, cần xác định node nào chạy cleanup và tần suất ra sao.
+Beyond user requests, the database receives load from expired-session cleanup, schedulers, migrations, and admin tasks. With multiple nodes, decide which nodes run cleanup and at what cadence.
 
-Nếu mọi node cùng chạy một tác vụ cleanup lớn mà không có phối hợp, chúng có thể đồng thời quét/xóa cùng vùng dữ liệu, tạo SQL load và lock contention. Cách tổ chức phụ thuộc cơ chế cleanup của phiên bản Spring Session và kiến trúc scheduler:
+If every node runs a heavy cleanup task simultaneously without coordination, they can scan and delete the same ranges concurrently, generating unnecessary SQL load and lock contention. How to organize cleanup depends on your Spring Session version's cleanup mechanism and scheduler architecture:
 
-- Xác nhận cleanup task nào được bật và cron/tần suất thực tế.
-- Tránh chạy nhiều bản cleanup toàn bảng cùng lúc nếu không cần thiết.
-- Dùng một scheduler leader, distributed lock hoặc job scheduler có cơ chế phân phối nếu cần chạy duy nhất.
-- Nếu cleanup được chia partition, bảo đảm các node không xóa trùng và không bỏ sót dữ liệu.
-- Theo dõi số hàng xóa, thời gian chạy, lock wait và tải I/O.
+- Confirm which cleanup tasks are enabled and their actual cron/interval schedule.
+- Avoid running multiple full-table cleanups concurrently when unnecessary.
+- Use a leader scheduler, distributed lock, or coordinated job scheduler if single execution is desired.
+- If cleanup is partitioned, ensure nodes neither delete overlapping ranges nor leave gaps.
+- Monitor deleted row counts, runtime duration, lock waits, and I/O load.
 
-Không tự thêm một job xóa hàng session dựa trên SQL đơn giản nếu chưa hiểu quan hệ với bảng attributes và logic expiration của repository. Dùng cơ chế cleanup được Spring Session cung cấp hoặc một migration/maintenance job đã được kiểm thử.
+Do not add an ad-hoc SQL deletion job for session rows without understanding its relationship to the attributes table and repository expiration logic. Use Spring Session's built-in cleanup mechanism or a thoroughly tested maintenance/migration job.
 
-## 11. Pool exhaustion và hàng đợi request
+## 11. Pool Exhaustion and Request Queuing
 
-Pool exhaustion xảy ra khi mọi connection trong pool đang được sử dụng và request mới phải chờ. Nếu không có connection được trả về trước `connectionTimeout`, HikariCP ném lỗi timeout lấy connection.
+Pool exhaustion occurs when every connection in the pool is busy and incoming requests must wait. If no connection returns before `connectionTimeout`, HikariCP throws a connection acquisition timeout error.
 
-Triệu chứng thường thấy:
+Common symptoms:
 
-- Tăng `pending threads`/số thread chờ connection.
-- Tăng connection acquisition time.
-- Request p95/p99 tăng, sau đó timeout hoặc trả lỗi 5xx.
-- Hikari active connections chạm `maximumPoolSize` trong thời gian dài.
-- Database có thể đang bận query, chờ lock hoặc không bận nhưng connection bị giữ quá lâu ở ứng dụng.
+- Rising `pending threads` waiting for a connection.
+- Increasing connection acquisition times.
+- Spiking request p95/p99 latency, followed by timeouts or 5xx responses.
+- Hikari active connections pinned at `maximumPoolSize` for sustained periods.
+- The database may be busy running queries, waiting on locks, or idle while connections are held too long in app code.
 
-Pool timeout không đồng nghĩa database đã ngừng hoạt động. Có thể connection bị giữ lâu do transaction dài, code giữ connection khi gọi dịch vụ ngoài, query chậm hoặc leak.
+A pool timeout does not mean the database is down. Connections may be held too long by extended transactions, code holding connections across external service calls, slow queries, or leaks.
 
-### Không chữa pool exhaustion bằng cách tăng vô hạn
+### Do Not Cure Pool Exhaustion by Raising Limits Indefinitely
 
-Tăng `maximumPoolSize` có thể giảm hàng đợi ngắn hạn, nhưng nếu database đã đạt giới hạn CPU, I/O hoặc lock, thêm connection chỉ làm nhiều truy vấn cùng tranh chấp hơn. Cần tìm nguyên nhân connection bận trước:
+Increasing `maximumPoolSize` may relieve short-term queuing, yet if the database has already hit CPU, I/O, or lock limits, adding connections only increases query contention. Diagnose why connections are busy first:
 
-1. Query session chậm hoặc thiếu index.
-2. Transaction/connection bị giữ qua đoạn code không cần database.
-3. Connection leak hoặc đường code không đóng resource.
-4. Cleanup job chạy trùng.
-5. Nhiều node mới cùng khởi động và làm pool mở đồng loạt.
-6. Database hoặc network có latency tăng.
+1. Slow session queries or missing indexes.
+2. Transactions/connections held across code paths that do not need the database.
+3. Connection leaks or code paths failing to close resources.
+4. Overlapping cleanup jobs running concurrently.
+5. Multiple new nodes booting simultaneously and opening pools in unison.
+6. Increased database or network latency.
 
-## 12. Connection lifetime, validation và database failover
+## 12. Connection Lifetime, Validation, and Database Failover
 
-Database proxy, firewall hoặc load balancer có thể đóng connection lâu không hoạt động. `maxLifetime` của HikariCP nên được đặt thấp hơn giới hạn của hạ tầng để pool chủ động thay connection trước khi server cắt nó.
+Database proxies, firewalls, or load balancers may close idle connections after a timeout. HikariCP's `maxLifetime` should be set below infrastructure limits so the pool proactively replaces connections before external components sever them.
 
-`validationTimeout` và cơ chế kiểm tra connection giúp phát hiện connection không còn hợp lệ. Không đặt validation timeout dài hơn connection timeout. Với failover, cần xác nhận driver và pool có thể loại bỏ connection cũ, mở connection mới và phục hồi request theo chính sách retry phù hợp.
+`validationTimeout` and connection validation help detect dead connections. Never set validation timeout longer than connection timeout. For failover, verify that the driver and pool can evict broken connections, open fresh connections, and recover requests according to a safe retry policy.
 
-Không retry vô hạn mọi thao tác ghi session. Một lần ghi có thể đã tới database nhưng response bị mất; retry không có thiết kế idempotent có thể lặp tác động. Hãy giới hạn retry, đặt backoff và đánh giá semantics từng thao tác.
+Never blindly retry all session write operations indefinitely. A write may have reached the database while the response was lost; non-idempotent retries can duplicate effects. Bound retries, add backoff, and evaluate operation semantics.
 
-Khi database failover, tất cả node có thể đồng thời phát hiện connection lỗi và cùng tạo connection mới. Đây là connection storm. Có thể giảm tác động bằng giới hạn pool hợp lý, backoff, rollout có kiểm soát và giám sát số lần tạo connection.
+During database failover, all nodes can detect broken connections simultaneously and open new connections at once—creating a connection storm. Mitigate this with sensible pool limits, backoff, controlled rollouts, and monitoring connection creation rates.
 
-## 13. Transaction và thời điểm lưu session
+## 13. Transactions and When Sessions Are Saved
 
-Trong Servlet stack, Spring Session thường lưu session theo vòng đời request, thường ở giai đoạn filter hoàn tất request. Transaction nghiệp vụ trong controller/service có thể kết thúc ở thời điểm khác với thao tác lưu session.
+In the Servlet stack, Spring Session typically persists sessions along the request lifecycle, usually as the filter finishes handling the request. Business transactions in controllers/services may commit or roll back at a different time than session saving.
 
-Không mặc định rằng cập nhật bảng nghiệp vụ và cập nhật session luôn nằm trong cùng một transaction chỉ vì chúng dùng cùng `DataSource`. Điều đó phụ thuộc transaction manager, cách repository được cấu hình và thứ tự filter/transaction.
+Do not assume business table updates and session updates share the same transaction merely because they use the same `DataSource`. That depends on the transaction manager, repository configuration, and filter/transaction ordering.
 
-Ví dụ: service cập nhật đơn hàng trong `@Transactional`, sau đó request kết thúc và Spring Session lưu attribute. Nếu transaction nghiệp vụ rollback nhưng session đã được cập nhật theo một đường khác, trạng thái session có thể không phản ánh kết quả nghiệp vụ. Vì vậy:
+Example: a service updates an order inside `@Transactional`, then the request ends and Spring Session saves attributes. If the business transaction rolls back while the session was updated through another path, session state can diverge from business reality. Therefore:
 
-- Không lưu trạng thái giao dịch chuẩn chỉ trong session.
-- Không dùng session để bảo đảm atomicity giữa các bảng nghiệp vụ.
-- Nếu một nghiệp vụ cần transaction, đặt dữ liệu cần nhất quán trong cùng transaction database.
-- Kiểm tra transaction boundary và lỗi save session ở cuối request.
-- Xác định cách xử lý nếu business commit thành công nhưng session save thất bại, hoặc ngược lại.
+- Never keep authoritative transaction state solely in the session.
+- Never rely on the session to guarantee atomicity across business tables.
+- If a business action requires transactionality, keep all consistent state within the same database transaction.
+- Inspect transaction boundaries and session-save error handling at the end of requests.
+- Define how to handle cases where the business commit succeeds while session save fails, or vice versa.
 
-## 14. Chia sẻ schema và quyền truy cập giữa các node
+## 14. Schema Sharing and Access Permissions Across Nodes
 
-Mọi node phải dùng schema tương thích và cùng hiểu cấu trúc session. Các điểm cần đồng nhất:
+All nodes must use a compatible schema and interpret session layout identically. Items to align:
 
-- Cùng database/catalog và schema name.
-- Cùng tên bảng Spring Session hoặc cùng cấu hình table name.
-- Cùng phiên bản schema đã được migration trước rollout.
-- Tương thích serialization của session attribute giữa các phiên bản ứng dụng.
-- Cùng cách ánh xạ principal name và kiểu dữ liệu.
-- Đồng bộ thời gian hệ thống để tính toán expiry nhất quán.
-- Tài khoản DB có quyền SELECT/INSERT/UPDATE/DELETE cần thiết.
+- Same database/catalog and schema name.
+- Same Spring Session table names or table-name configuration.
+- Same migrated schema version prior to rollout.
+- Compatible serialization of session attributes across application versions.
+- Same principal name mapping and column types.
+- Synchronized system clocks for consistent expiry calculations.
+- DB account granted the required SELECT/INSERT/UPDATE/DELETE privileges.
 
-Migration schema nên chạy như một bước triển khai có kiểm soát trước khi node mới sử dụng schema. Không để mỗi node tự chạy DDL khi khởi động. Với rolling deployment, áp dụng expand/contract nếu thay đổi schema có thể ảnh hưởng node cũ đang hoạt động.
+Schema migrations should run as a controlled deployment step before new nodes use the updated schema. Never let every booting node race to execute DDL on startup. For rolling deployments, apply expand/contract if schema changes could affect running legacy nodes.
 
-Nếu node A và node B dùng hai schema hoặc database endpoint khác nhau, người dùng có thể đăng nhập ở A rồi request tiếp theo tới B không tìm thấy session. Đây thường là lỗi cấu hình topology hơn là lỗi cookie.
+If node A and node B point to two different schemas or database endpoints, users may log in on A and miss their session on the next request to B. This is typically a topology configuration error rather than a cookie issue.
 
-## 15. Giám sát pool ở từng node và database tổng
+## 15. Monitoring Pools per Node and the Database Overall
 
-Chỉ nhìn metric một node không đủ để hiểu tải database. Cần theo dõi cả chỉ số theo node lẫn chỉ số tổng hợp.
+Inspecting metrics from a single node is insufficient to understand aggregate database load. Track both per-node metrics and cluster totals.
 
-### Metric HikariCP theo node
+### Per-Node HikariCP Metrics
 
 - Active connections.
 - Idle connections.
-- Pending threads đang chờ connection.
-- Maximum pool size và minimum idle.
+- Pending threads waiting for a connection.
+- Maximum pool size and minimum idle.
 - Connection acquisition time.
 - Connection usage duration.
-- Timeout count và leak detection warning.
-- Số connection được tạo/đóng theo thời gian.
+- Timeout counts and leak detection warnings.
+- Connections created/closed over time.
 
-### Metric database
+### Database Metrics
 
-- Tổng số connection đang mở và connection theo application/user.
-- Active query, query latency và top SQL theo tổng thời gian.
-- CPU, memory, disk I/O và buffer/cache hit.
-- Lock wait, deadlock, transaction duration.
-- Số hàng được đọc/cập nhật/xóa ở bảng session.
-- Thời gian và số hàng của cleanup job.
+- Total open connections and connections by application/user.
+- Active queries, query latency, and top SQL by total time.
+- CPU, memory, disk I/O, and buffer/cache hit ratios.
+- Lock waits, deadlocks, and transaction durations.
+- Rows read/updated/deleted in session tables.
+- Cleanup job duration and affected row counts.
 
-### Metric ở tầng HTTP/session
+### HTTP/Session Layer Metrics
 
-- Request rate của endpoint dùng session.
+- Request rate for session-using endpoints.
 - p50/p95/p99 latency.
-- Số session create/read/save/delete.
-- Kích thước session và số attribute.
-- Lỗi repository, serialization và timeout.
-- Tỷ lệ request bị pool timeout.
+- Session create/read/save/delete counts.
+- Session size and attribute counts.
+- Repository, serialization, and timeout errors.
+- Rate of requests failing with pool timeouts.
 
-Gắn nhãn metric theo instance/pod để nhận diện một node có pool bận bất thường, đồng thời xem tổng của toàn cụm. Không gắn session ID hoặc principal nhạy cảm vào metric label vì cardinality và rủi ro lộ dữ liệu.
+Label metrics by instance/pod to spot a node with an abnormally busy pool while also viewing cluster totals. Never put session IDs or sensitive principals in metric labels due to cardinality and data-exposure risks.
 
-## 16. Kiểm thử tải với nhiều node
+## 16. Multi-Node Load Testing
 
-Kiểm thử một node không phản ánh được tổng tải khi mọi node dùng chung database. Kịch bản nên mô phỏng số replica cực đại và hành vi deployment.
+Testing a single node does not capture aggregate load when all nodes share a database. Scenarios should simulate peak replica counts and deployment behavior.
 
-Một kế hoạch thử nghiệm:
+A test plan:
 
-1. Dựng database cùng loại/version gần production và schema Spring Session đã migration.
-2. Chạy nhiều application instance, mỗi instance có pool riêng và định danh metric riêng.
-3. Tạo session qua node A, sau đó gửi request mang cùng cookie qua node B/C.
-4. Tăng dần request rate và số session hoạt động.
-5. Tạo workload chỉ đọc session, workload cập nhật attribute nhỏ và workload có session lớn.
-6. Bật cleanup trong điều kiện kiểm soát và đo tải bổ sung.
-7. Thực hiện rolling deployment để số node tăng tạm thời.
-8. Thử autoscaling lên số replica tối đa.
-9. Mô phỏng query chậm, lock wait và database connection limit.
-10. Mô phỏng database failover hoặc network interruption.
-11. Quan sát Hikari active/idle/pending, DB connection, query latency và HTTP p95/p99.
-12. Xác nhận pool timeout và lỗi session không vượt ngưỡng chấp nhận.
+1. Provision a database matching production engine/version with migrated Spring Session tables.
+2. Run multiple application instances, each with its own pool and distinct metric identity.
+3. Create sessions on node A, then send requests carrying the same cookie through nodes B/C.
+4. Ramp up request rate and active session count gradually.
+5. Mix read-only session workloads, small attribute updates, and large-session workloads.
+6. Enable cleanup under controlled conditions and measure additional load.
+7. Trigger a rolling deployment to temporarily increase node count.
+8. Test autoscaling up to maximum replica count.
+9. Simulate slow queries, lock waits, and database connection limits.
+10. Simulate database failover or network interruptions.
+11. Observe Hikari active/idle/pending counts, DB connections, query latency, and HTTP p95/p99.
+12. Verify pool timeouts and session errors stay within acceptable thresholds.
 
-Kết quả cần ghi lại request rate, số thao tác session mỗi request, connection busy, acquisition wait, query time và lỗi. Thử tăng pool theo từng bước nhỏ và quan sát database; không tối ưu chỉ dựa trên một con số throughput.
+Record request rates, session operations per request, busy connections, acquisition wait times, query times, and errors. Adjust pool sizes in small steps while observing the database; never tune solely from a single throughput figure.
 
-## 17. Các lỗi thường gặp và cách xử lý
+## 17. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| Database chạm giới hạn connection sau khi scale out | Tổng pool của mọi node vượt ngân sách | Tính lại `N_peak × maximumPoolSize` và pool của dịch vụ khác |
-| Pool timeout trên một node | Query chậm, connection leak hoặc tải lệch | Xem active/pending và usage duration theo node |
-| Pool timeout trên toàn cụm | Database quá tải, lock hoặc connection budget thiếu | Xem DB CPU, active query, lock wait và tổng connection |
-| Deploy mới làm DB quá tải | Old/new node cùng chạy và mở pool | Tính max surge và giới hạn pool theo peak replica |
-| Nhiều connection nhàn rỗi | `minimumIdle` cao trên nhiều node | Tính tổng minimum idle và điều chỉnh có đo lường |
-| Query session chậm tăng dần | Thiếu index hoặc bảng session lớn | Xem execution plan, index và cleanup |
-| Cleanup gây spike | Nhiều scheduler cùng chạy hoặc batch quá lớn | Điều phối cleanup và giới hạn tải theo batch |
-| Node này thấy session, node khác không thấy | Khác DB/schema/table/serialization hoặc replica lag | So sánh cấu hình datasource và đường đọc/ghi |
-| DB failover tạo connection storm | Mọi pool cùng reconnect | Giới hạn pool, backoff và quan sát connection creation rate |
-| Session lưu thất bại cuối request | DB timeout hoặc lỗi transaction/serialization | Theo dõi repository exception và xác định response/error policy |
+| Database hits connection limit after scaling out | Sum of all node pools exceeds budget | Recalculate `N_peak × maximumPoolSize` plus other service pools |
+| Pool timeouts on a single node | Slow query, connection leak, or skewed traffic | Inspect per-node active/pending counts and usage duration |
+| Pool timeouts cluster-wide | Database overload, locks, or insufficient connection budget | Check DB CPU, active queries, lock waits, and total connections |
+| New deploy overloads the DB | Old and new nodes run concurrently and open pools | Account for max surge and cap pools for peak replicas |
+| Many idle connections | High `minimumIdle` across many nodes | Sum minimum idle across nodes and tune based on measurements |
+| Session queries grow slower over time | Missing index or bloated session table | Inspect execution plans, indexes, and cleanup |
+| Cleanup causes spikes | Multiple schedulers run together or batch size too large | Coordinate cleanup and throttle batch sizes |
+| One node sees the session, another misses it | Different DB/schema/table/serialization or replica lag | Compare datasource settings and read/write paths |
+| DB failover triggers connection storm | All pools reconnect at once | Cap pools, add backoff, and watch connection creation rates |
+| Session save fails at end of request | DB timeout or transaction/serialization error | Monitor repository exceptions and define response/error policy |
 
-## 18. Checklist triển khai
+## 18. Deployment Checklist
 
-- Tính connection budget từ giới hạn database và mọi client dùng chung.
-- Dùng số node cực đại trong autoscaling và rolling deployment để chia pool.
-- Cấu hình `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, `maxLifetime` và validation có chủ đích.
-- Không tăng pool vượt năng lực xử lý query/lock của database.
-- Đo số thao tác session và thời gian giữ connection bằng workload gần production.
-- Giữ session nhỏ, index schema đúng và cleanup có điều phối.
-- Xác nhận mọi node dùng cùng database/schema, serializer và phiên bản schema tương thích.
-- Chạy migration trước khi rollout; không để từng node cạnh tranh DDL.
-- Theo dõi Hikari metrics theo node và DB metrics tổng hợp.
-- Kiểm thử scale out, rolling deployment, cleanup, pool exhaustion và DB failover.
-- Không dựa vào session để bảo đảm transaction nghiệp vụ.
-- Bảo vệ secret DB và không ghi session ID vào log/metric label.
+- Derive the connection budget from the database limit and all shared clients.
+- Use peak node count across autoscaling and rolling deployments to divide pool budgets.
+- Deliberately configure `maximumPoolSize`, `minimumIdle`, `connectionTimeout`, `maxLifetime`, and validation.
+- Do not scale pools beyond the database's query/lock processing capacity.
+- Measure session operations and connection hold times under production-like workloads.
+- Keep sessions small, keep schema indexes intact, and coordinate cleanup.
+- Confirm every node uses the same database/schema, serializer, and compatible schema version.
+- Run migrations before rollout; never let individual nodes race on DDL.
+- Monitor per-node Hikari metrics alongside aggregate DB metrics.
+- Test scale-out, rolling deployments, cleanup, pool exhaustion, and DB failover.
+- Do not rely on sessions for business transaction guarantees.
+- Protect DB secrets and never put session IDs in logs or metric labels.
 
-Khi nhiều node cùng dùng Spring Session JDBC, mỗi node mang theo một connection pool riêng và mọi pool cùng tiêu thụ giới hạn của database. Kích thước pool phải được tính theo tổng số replica cực đại, workload session, thời gian giữ connection và phần dự phòng cho dịch vụ khác. Kết hợp pool sizing có ngân sách, schema/index đúng, cleanup có điều phối và metric toàn cụm sẽ giúp hệ thống mở rộng mà không biến database thành nút thắt khi tăng số instance.
+When multiple nodes share Spring Session JDBC, every node brings its own connection pool and all pools draw from the same database limit. Pool sizes must be calculated from peak replica counts, session workload, connection hold time, and headroom for other services. Combining budgeted pool sizing, proper schemas/indexes, coordinated cleanup, and cluster-wide metrics lets the system scale without turning the database into a bottleneck as instance counts grow.

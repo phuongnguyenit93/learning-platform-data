@@ -1,42 +1,42 @@
-# Aggregation kết quả chunk trong Spring Batch Local Chunking
+# Aggregating Chunk Results in Spring Batch Local Chunking
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho workload dữ liệu lớn qua multi-threaded step, parallel steps, partitioning và các mô hình phân tán, nhưng phải giữ đúng transaction, thread safety, retry/restart và khả năng vận hành. Bài thuộc chương **Local Chunking** giải thích cách **tổng hợp (aggregation) kết quả các chunk** thành kết quả đáng tin cậy của một step hoặc toàn job.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed models while preserving transactions, thread safety, retry/restart reliability, and operability. This lesson in the **Local Chunking** chapter explains how to **aggregate chunk results** into reliable step-level or job-wide outcomes.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt dữ liệu **trong một chunk**, số đếm kỹ thuật của `StepExecution` và chỉ số nghiệp vụ tổng hợp.
-- Nắm cách `Chunk`, `StepContribution`, `StepExecution` và `ExecutionContext` phối hợp quanh ranh giới transaction.
-- Chọn cách aggregation trong bộ nhớ, SQL hoặc bước tổng hợp riêng sau khi mọi chunk/partition hoàn tất.
-- Nhận diện nguy cơ đếm trùng khi rollback/retry/restart, ghi đè khi nhiều thread và sai lệch do filter/skip.
-- Xây dựng pipeline local chunking với staging có khóa duy nhất rồi tổng hợp theo `runKey`.
-- Đo throughput, chi phí aggregation và tính đúng trước khi tăng `chunkSize` hoặc concurrency.
+- Distinguish **in-chunk** data, `StepExecution` technical counters, and aggregated business metrics.
+- Understand how `Chunk`, `StepContribution`, `StepExecution`, and `ExecutionContext` coordinate around transaction boundaries.
+- Choose between in-memory aggregation, SQL aggregation, or a dedicated aggregation step after all chunks/partitions complete.
+- Identify risks of double-counting during rollback/retry/restart, overwrites under multi-threading, and skew from filtering/skipping.
+- Build a local chunking pipeline with unique-key staging followed by aggregation keyed by `runKey`.
+- Measure throughput, aggregation cost, and correctness before increasing `chunkSize` or concurrency.
 
-> **Phạm vi ví dụ:** API Java minh họa Spring Batch **5.2.x**, Spring Framework 6.x và PostgreSQL. Phần xử lý chunk áp dụng rộng hơn, nhưng chữ ký interface và builder cần đối chiếu phiên bản thực tế. Các ví dụ tách phần lõi học thuật khỏi cấu hình đầy đủ DataSource, schema, migration và deployment.
+> **Example scope:** Java APIs illustrate Spring Batch **5.2.x**, Spring Framework 6.x, and PostgreSQL. Chunk concepts apply broadly, but interface signatures and builders must be checked against your exact version. Examples separate core concepts from full DataSource, schema, migration, and deployment boilerplate.
 
-## 1. “Kết quả chunk” có thể là ba loại khác nhau
+## 1. "Chunk Results" Can Mean Three Different Things
 
-Chunk-oriented processing thường làm việc theo lô: **read → process → write → commit**, rồi lặp đến hết dữ liệu. Tuy nhiên, “tổng hợp kết quả chunk” có thể mang nhiều ý nghĩa:
+Chunk-oriented processing runs in batches: **read → process → write → commit**, repeating until data ends. However, "aggregating chunk results" can mean several things:
 
-| Loại aggregation | Cần biết điều gì? | Nơi lấy số liệu phù hợp |
+| Aggregation type | What you want to know | Where to get reliable numbers |
 | --- | --- | --- |
-| **Kỹ thuật (execution)** | Đã đọc, ghi, filter, skip, commit, rollback bao nhiêu item/chunk? | `StepExecution`, `JobRepository`, metrics sau commit |
-| **Nghiệp vụ (business)** | Tổng tiền theo ngày, số đơn theo currency, checksum hoặc số dư? | Bảng nghiệp vụ/staging đã commit, query `GROUP BY`, bước reducer |
-| **Điều phối (job/partition)** | Các step hay partition nào hoàn tất, lỗi hoặc cần retry? | `JobExecution`, tập `StepExecution` con và trạng thái thực thi |
+| **Technical (execution)** | How many items/chunks were read, written, filtered, skipped, committed, or rolled back? | `StepExecution`, `JobRepository`, post-commit metrics |
+| **Business** | Daily monetary totals, order counts by currency, checksums, or balances? | Committed business/staging tables, `GROUP BY` queries, reducer steps |
+| **Orchestration (job/partition)** | Which steps or partitions succeeded, failed, or need retries? | `JobExecution`, child `StepExecution`s, and execution statuses |
 
-Ba loại này không thể thay thế cho nhau. Chẳng hạn `writeCount=1000` nói framework ghi nhận 1000 item đã được chuyển đến writer theo tiến độ step, **không có nghĩa** bảng đích chắc chắn có 1000 hàng mới: writer có thể dùng UPSERT, `ON CONFLICT DO NOTHING` hoặc thực thi side effect không tương ứng một hàng mỗi item.
+These three are not interchangeable. For instance, `writeCount=1000` tells you the framework recorded 1,000 items passed to the writer during step execution—it **does not mean** the target table definitely gained 1,000 new rows: the writer might use UPSERT, `ON CONFLICT DO NOTHING`, or execute side effects that do not map one-to-one to table rows.
 
-Ví dụ nghiệp vụ: 10.000 giao dịch đầu vào có 200 giao dịch bị filter và 50 giao dịch lỗi được skip theo chính sách; writer thực hiện upsert và 40 giao dịch đã tồn tại. Lúc này:
+Business example: out of 10,000 input transactions, 200 are filtered and 50 failing transactions are skipped per policy; the writer performs an upsert and 40 transactions already existed. In that case:
 
-- Số bản ghi đọc được framework ghi nhận khác số item writer đã nhận.
-- Số item writer nhận khác số hàng mới được insert.
-- Tổng tiền theo currency phải tính theo quy tắc nghiệp vụ, không suy từ `writeCount`.
-- `rollbackCount` hoặc số lần retry không thể dùng làm số tiền đã ghi nhận.
+- The read count recorded by the framework differs from the items received by the writer.
+- Items received by the writer differ from newly inserted rows.
+- Total amount per currency must follow business rules rather than being inferred from `writeCount`.
+- `rollbackCount` or retry counts cannot represent recorded monetary totals.
 
-**Câu hỏi đầu tiên** là số liệu tổng hợp dùng để *quan sát job*, *đối soát nghiệp vụ* hay *ra quyết định cho bước tiếp theo*. Mức chính xác cần thiết sẽ quyết định nơi lưu và cách tính.
+**The first question** is whether the aggregate is for *job observability*, *business reconciliation*, or *driving downstream decisions*. Required precision dictates where it lives and how it is computed.
 
-## 2. Vòng đời một chunk và thời điểm tổng hợp
+## 2. Chunk Lifecycle and Aggregation Timing
 
 ```mermaid
 sequenceDiagram
@@ -46,69 +46,69 @@ sequenceDiagram
     participant W as ItemWriter
     participant DB as DB/Transaction
     participant M as StepExecution / JobRepository
-    S->>DB: Bắt đầu transaction chunk
-    loop Đọc tối đa chunkSize item (hoặc đến EOF)
+    S->>DB: Begin chunk transaction
+    loop Read up to chunkSize items (or until EOF)
         S->>R: read()
-        R-->>S: Item hoặc null
+        R-->>S: Item or null
         S->>P: process(item)
-        P-->>S: Output hoặc null (filter)
+        P-->>S: Output or null (filter)
     end
     S->>W: write(Chunk<Output>)
-    W->>DB: Ghi kết quả nghiệp vụ
-    S->>M: Cập nhật contribution/checkpoint
+    W->>DB: Write business results
+    S->>M: Update contribution/checkpoint
     S->>DB: Commit transaction
-    DB-->>S: Thành công hoặc rollback
-    Note over S,M: Chỉ dữ liệu đã commit là cơ sở để tổng hợp bền vững
+    DB-->>S: Success or rollback
+    Note over S,M: Only committed data forms the basis for durable aggregation
 ```
 
-Sơ đồ là mô hình khái niệm; chi tiết thứ tự callback, persist metadata và transaction phụ thuộc implementation/transaction manager. Trong Spring Batch 5.x:
+The diagram is conceptual; exact callback order, metadata persistence, and transaction mechanics depend on implementations and transaction managers. In Spring Batch 5.x:
 
-- `Chunk<I>` đại diện nhóm item được xử lý/ghi trong một lần làm việc.
-- `StepContribution` là nơi các thành phần của chunk ghi nhận đóng góp về số lượng đọc, ghi, filter, skip và trạng thái liên quan.
-- `StepExecution` giữ **số đếm tích lũy của step** và trạng thái tiến độ; framework kết hợp contribution với StepExecution ở các điểm của vòng đời chunk.
-- `JobRepository` lưu metadata thực thi để theo dõi và hỗ trợ restart.
-- `ExecutionContext` lưu trạng thái checkpoint cần khôi phục, như vị trí reader, không phải một distributed atomic accumulator.
+- `Chunk<I>` represents the group of items processed/written in a single unit of work.
+- `StepContribution` records a chunk's read, write, filter, skip counts, and related exit status.
+- `StepExecution` holds **cumulative step counters** and progress state; the framework merges contributions into `StepExecution` at chunk lifecycle boundaries.
+- `JobRepository` stores execution metadata for tracking and restarts.
+- `ExecutionContext` stores recoverable checkpoint state such as reader position—it is not a distributed atomic accumulator.
 
-Về mặt logic, khi chunk thất bại và transaction rollback, kết quả của chunk đó **không được coi là kết quả nghiệp vụ đã commit**. Nếu job retry, một item có thể được `process` nhiều lần dù cuối cùng chỉ được ghi một lần.
+Logically, when a chunk fails and its transaction rolls back, that chunk's results **must not count as committed business results**. If the job retries, an item may be `process`ed multiple times even though it is persisted only once.
 
-### Nhìn từ API Java
+### From the Java API Perspective
 
-Trong Spring Batch 5.2, `ItemWriter<T>` nhận một `Chunk<? extends T>`; nó xử lý cả nhóm output item của chunk:
+In Spring Batch 5.2, `ItemWriter<T>` receives a `Chunk<? extends T>`; it handles the whole group of output items in the chunk:
 
 ```java
 public final class LoggingItemWriter implements ItemWriter<String> {
     @Override
     public void write(Chunk<? extends String> chunk) {
         for (String item : chunk) {
-            // Ghi/đẩy item tới sink phù hợp.
-            // Đây chưa phải bằng chứng item đã commit bền vững.
+            // Write/push item to the appropriate sink.
+            // This is not yet proof that the item is durably committed.
         }
     }
 }
 ```
 
-`write(...)` có thể được gọi lại với một phần item sau rollback/retry tùy cấu hình. Vì vậy **không cộng thẳng vào một biến global bên ngoài transaction** chỉ dựa trên số lần gọi hàm này.
+`write(...)` can be re-invoked with overlapping items after rollbacks/retries depending on configuration. Therefore **never add straight into an out-of-transaction global variable** based solely on calls to this method.
 
-## 3. Aggregation kỹ thuật bằng StepExecution
+## 3. Technical Aggregation with `StepExecution`
 
-Các chỉ số Spring Batch cung cấp ở cấp `StepExecution` gồm:
+Counters exposed by Spring Batch at the `StepExecution` level include:
 
-| Chỉ số | Ý nghĩa vận hành điển hình | Không nên suy diễn |
+| Counter | Typical operational meaning | What not to infer |
 | --- | --- | --- |
-| `readCount` | Số item framework ghi nhận đã đọc trong tiến độ xử lý | Không chắc bằng số row khác nhau trong nguồn |
-| `writeCount` | Số item được ghi nhận đã gửi qua writer theo tiến độ step | Không chắc bằng số row insert mới hoặc số tiền |
-| `filterCount` | Số item bị processor trả về `null` để loại khỏi output | Không đồng nghĩa skip do lỗi |
-| `readSkipCount` | Số lỗi đọc bị skip theo cấu hình fault tolerance | Không chắc bằng tổng mọi lỗi đọc đã gặp |
-| `processSkipCount` | Số item bị skip khi xử lý | Không thể coi là filter |
-| `writeSkipCount` | Số item bị skip khi ghi | Không thể suy từ mã trả về SQL |
-| `commitCount` | Số transaction commit được framework ghi nhận | Không phải tổng số item xử lý |
-| `rollbackCount` | Số rollback xảy ra trong execution | Có thể có retry sau rollback, không được dùng để suy ra số item trùng |
+| `readCount` | Items recorded by framework as read during processing | Not necessarily distinct rows in source |
+| `writeCount` | Items recorded as passed through writer during step progress | Not necessarily newly inserted rows or monetary sum |
+| `filterCount` | Items returned as `null` by processor to drop from output | Not equivalent to error skips |
+| `readSkipCount` | Read errors skipped per fault-tolerance config | Not necessarily total read errors encountered |
+| `processSkipCount` | Items skipped during processing | Cannot be treated as filtered |
+| `writeSkipCount` | Items skipped during writing | Cannot be inferred from SQL return codes |
+| `commitCount` | Transaction commits recorded by framework | Not total processed items |
+| `rollbackCount` | Rollbacks during execution | Retries may follow rollbacks; cannot infer duplicate items |
 
-Không nên áp dụng một công thức cố định như `readCount = writeCount + filterCount + skipCount` cho mọi job: skip/retry/rollback và semantics của reader/writer có thể khiến việc diễn giải khác nhau. Đối soát phải dùng invariant theo đúng pipeline và policy.
+Do not apply a rigid formula like `readCount = writeCount + filterCount + skipCount` across every job: skips, retries, rollbacks, and reader/writer semantics can alter how counts behave. Reconciliation must rely on invariants matching the exact pipeline and policies.
 
-### Đọc thống kê khi step kết thúc
+### Reading Statistics When the Step Ends
 
-Có thể dùng `StepExecutionListener` để ghi lại metadata sau khi step kết thúc:
+You can use a `StepExecutionListener` to log metadata after the step completes:
 
 ```java
 @Bean
@@ -131,19 +131,19 @@ StepExecutionListener stepStatsLogger() {
                     stepExecution.getCommitCount(),
                     stepExecution.getRollbackCount());
 
-            return null; // Không thay đổi ExitStatus đã được tính.
+            return null; // Keep the computed ExitStatus unchanged.
         }
     };
 }
 ```
 
-Gắn listener vào step bằng `.listener(stepStatsLogger)` khi xây step theo builder. Log dùng để quan sát; nếu một hệ thống khác cần số liệu phải tồn tại qua crash, hãy đọc `JobRepository` hoặc bảng nghiệp vụ sau khi trạng thái được ghi bền vững.
+Attach the listener to the step via `.listener(stepStatsLogger)` on the step builder. Logs are for observability; if another system needs numbers that survive crashes, query `JobRepository` or business tables once state is durably persisted.
 
-**Lưu ý:** `afterStep` có thể được gọi cả khi step kết thúc với trạng thái lỗi. Log phải kèm `BatchStatus`, `ExitStatus`, định danh step/job và run key. Một step `FAILED` có thể đã commit vài chunk trước khi lỗi.
+**Note:** `afterStep` can run even when the step ends in failure. Always log `BatchStatus`, `ExitStatus`, step/job identifiers, and run key. A `FAILED` step may still have committed several chunks prior to failing.
 
-## 4. Vì sao không nên cộng số liệu nghiệp vụ vào singleton?
+## 4. Why You Should Not Accumulate Business Totals in a Singleton
 
-Giả sử processor cần tính tổng tiền:
+Suppose a processor computes total amount:
 
 ```java
 @Component
@@ -158,19 +158,19 @@ class UnsafeTotalProcessor implements ItemProcessor<Payment, Payment> {
 }
 ```
 
-Thiết kế này sai khi mở rộng concurrency vì nhiều lý do:
+This design breaks when scaling concurrency for several reasons:
 
-1. Bean singleton có field mutable; multi-threaded step hoặc parallel steps có thể gọi cùng lúc, gây lost update.
-2. Nếu chunk xử lý xong nhưng writer thất bại, tổng đã tăng **trước khi rollback**.
-3. Khi Spring Batch retry cùng item, processor có thể chạy lại và tổng tăng lần nữa.
-4. Hai `JobExecution` chạy đồng thời có thể cộng chung một field.
-5. Nếu JVM dừng, giá trị trong RAM mất, không có checkpoint đáng tin cậy.
+1. A singleton bean has a mutable field; a multi-threaded step or parallel steps can invoke it concurrently, causing lost updates.
+2. If the chunk finishes processing yet the writer fails, the total already increased **before rollback**.
+3. When Spring Batch retries the same item, the processor re-runs and adds the amount again.
+4. Two concurrent `JobExecution`s can add into the same shared field.
+5. If the JVM terminates, the in-RAM value is lost with no reliable checkpoint.
 
-Thay `BigDecimal` bằng `AtomicReference<BigDecimal>` hoặc khóa `synchronized` chỉ giải quyết một phần race trong cùng JVM; **không tạo transaction coupling, idempotency hay restartability**.
+Replacing `BigDecimal` with `AtomicReference<BigDecimal>` or `synchronized` locks only patches part of the in-JVM race condition; **it provides no transaction coupling, idempotency, or restartability**.
 
-### Local aggregation trong một lần gọi có an toàn không?
+### Is Local Aggregation Within a Single Call Safe?
 
-Có thể dùng map local để tổng hợp **trong một chunk**:
+You can use a local map to aggregate **within one chunk**:
 
 ```java
 Map<String, BigDecimal> totals = new HashMap<>();
@@ -183,69 +183,69 @@ for (Payment payment : chunk) {
 }
 ```
 
-Một map mới trong mỗi lần gọi `write(...)` có thể tránh shared mutable state. Nhưng nó chỉ là **kết quả tính toán tạm**. Nếu sau đó gọi API ngoài transaction để cộng các totals vào tài khoản, retry vẫn có thể cộng trùng. Cần xác định cách persist kết quả cùng transaction hoặc đảm bảo idempotent khi publish.
+Creating a fresh map inside each `write(...)` call avoids shared mutable state. However, it is only a **temporary intermediate calculation**. If you then call an out-of-transaction API to add those totals to an account, a retry can still double-credit. You must persist results within the same transaction or enforce idempotency on publish.
 
-## 5. Ba chiến lược aggregation
+## 5. Three Aggregation Strategies
 
-### 5.1. Cộng dồn trong bộ nhớ (chỉ cho giá trị tạm, không phải nguồn chân lý)
+### 5.1. In-Memory Accumulation (Temporary Values Only, Never Source of Truth)
 
-Phù hợp nếu:
+Suitable when:
 
-- Chỉ tổng hợp kết quả tạm trong một chunk để giảm số phép tính/lời gọi tới sink.
-- Tính metrics không đòi đúng tuyệt đối sau crash, và metric phân biệt rõ commit/rollback.
-- Mọi state được cô lập theo một lần gọi hoặc theo một owner cụ thể.
+- Aggregating temporarily within one chunk solely to reduce calculations or sink calls.
+- Collecting telemetry where exact accuracy across crashes is unnecessary and commits/rollbacks are clearly separated.
+- All state is strictly isolated to one invocation or a single owner.
 
-Không phù hợp khi tổng cần tồn tại sau restart, dùng cho kế toán hoặc nhiều JVM cùng ghi. Một `ConcurrentHashMap` không giải quyết thất thoát do crash và không chia sẻ giữa các JVM.
+Unsuitable when totals must survive restarts, serve accounting/ledger needs, or span multiple JVMs. A `ConcurrentHashMap` does not survive process crashes and is not shared across JVMs.
 
-### 5.2. Aggregation ngay trong transaction của chunk
+### 5.2. Aggregating Directly Inside the Chunk Transaction
 
-Có thể gom dữ liệu của chunk thành các dòng theo khóa nghiệp vụ rồi ghi vào bảng aggregate **bằng transaction phù hợp**.
+You can group a chunk's items by business key and write to an aggregate table **using an appropriate transaction**.
 
-Ví dụ tư duy:
+Mental flow:
 
 ```text
-Chunk gồm 500 payment
-    -> map (currency -> totalAmount) của chunk
-    -> SQL update/insert bảng aggregate trong transaction
+Chunk of 500 payments
+    -> chunk map (currency -> totalAmount)
+    -> SQL update/insert aggregate table in transaction
     -> commit
 ```
 
-Cách này giúp giảm số lần update, nhưng vẫn đòi:
+This reduces update count, yet still requires:
 
-- Phép update đúng trước cạnh tranh, ví dụ SQL increment nguyên tử hoặc optimistic locking.
-- Metadata checkpoint và dữ liệu nghiệp vụ có transaction boundary được thiết kế nhất quán.
-- Chống cộng trùng khi có phát lại sau crash hoặc khi dữ liệu và JobRepository không ở chung transaction.
-- Hạn chế tranh chấp một hàng aggregate “nóng” khi nhiều chunk update cùng khóa.
-- Cơ chế sửa sai nếu item bị skip/filter hoặc logic nghiệp vụ thay đổi.
+- Concurrency-safe updates, such as atomic SQL increments or optimistic locking.
+- Consistently designed transaction boundaries between checkpoint metadata and business data.
+- Protection against double-counting on crash replay or when business data and `JobRepository` do not share a transaction.
+- Avoiding hot-row contention when many concurrent chunks update the same aggregate key.
+- Correction logic if items are skipped/filtered or business rules change.
 
-**Cảnh báo:** `UPDATE summary SET total = total + :chunkTotal` có thể đúng trong một transaction rollback/commit duy nhất, nhưng **không tự idempotent** nếu cùng chunk bị thực thi lại sau một sự cố ở ranh giới commit hay hệ thống bên ngoài. Để có khả năng replay an toàn, cần identity cho contribution đã được áp dụng (theo lô công việc ổn định) hoặc chọn staging per-item.
+**Warning:** `UPDATE summary SET total = total + :chunkTotal` may behave cleanly under a single transaction's commit/rollback, but it is **not automatically idempotent** if the same chunk replays after a failure at the commit boundary or an external system retry. Safe replay requires tracking applied contribution identities (by stable work batch) or choosing per-item staging.
 
-### 5.3. Ghi staging theo item rồi aggregate trong step sau
+### 5.3. Stage Per Item, Then Aggregate in a Subsequent Step
 
-Đây thường là lựa chọn dễ kiểm chứng nhất cho workload dữ liệu lớn cần **đúng sau retry/restart**:
+This is usually the easiest option to verify for large workloads requiring **correctness across retries and restarts**:
 
 ```mermaid
 flowchart TD
-    A["Nguồn Payment, snapshot cố định"] --> B["Chunk Step: đọc / chuẩn hóa"]
-    B --> C["Writer: staging theo (run_key, payment_id)"]
-    C --> D[("payment_stage đã commit")]
+    A["Payment source, fixed snapshot"] --> B["Chunk Step: read / normalize"]
+    B --> C["Writer: stage by (run_key, payment_id)"]
+    C --> D[("Committed payment_stage")]
     D --> J["Barrier: chunk step COMPLETED"]
     J --> E["Aggregation Step: GROUP BY currency"]
     E --> F[("payment_summary")]
     F --> G["Validation & publish"]
 ```
 
-Mỗi item được ghi theo **business key duy nhất**. Nếu retry cùng item, unique constraint hoặc upsert có điều kiện giúp writer an toàn. Sau khi chunk step thành công, aggregation step tính tổng từ **dữ liệu đã commit**, không phải các lần gọi processor trong RAM.
+Each item is written under a **unique business key**. If an item retries, unique constraints or conditional upserts keep the writer safe. Once the chunk step succeeds, the aggregation step sums from **committed data**, not from in-RAM processor calls.
 
-Ưu điểm: dễ restart, dễ đối soát, dễ phân biệt dữ liệu thô và kết quả tổng. Đánh đổi: thêm I/O staging, lưu trữ, bước SQL aggregate và công việc dọn dữ liệu sau khi đã publish an toàn.
+Pros: easy restarts, easy reconciliation, clean separation between raw data and summaries. Trade-offs: extra staging I/O, storage, an SQL aggregation step, and cleanup after safe publishing.
 
-## 6. Ví dụ Java/SQL: chunk staging rồi aggregate kết quả
+## 6. Java/SQL Example: Chunk Staging Followed by Result Aggregation
 
-Bài toán: xử lý các giao dịch ngày D; mỗi payment có ID, currency và amount. Job cần xuất **số giao dịch** và **tổng tiền** theo currency cho một lần chạy xác định bằng `runKey`. Mọi thao tác nghiệp vụ phải chống trùng khi chunk retry hoặc job restart.
+Problem: process transactions for day D; each payment has an ID, currency, and amount. The job must output **transaction count** and **total amount** per currency for a run identified by `runKey`. All business operations must prevent duplicates under chunk retries or job restarts.
 
-### 6.1. Schema staging và summary
+### 6.1. Staging and Summary Schema
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE payment_stage (
@@ -268,9 +268,9 @@ CREATE INDEX idx_payment_stage_currency
     ON payment_stage (run_key, currency);
 ```
 
-Hai bảng được khóa theo `run_key` để **các JobExecution khác nhau không trộn dữ liệu**. Trong production, `runKey` nên xác định một lần xử lý logic ổn định qua restart cùng `JobInstance`; nếu cùng run key được chủ động reprocess, cần chính sách xóa/tạo lại staging rõ ràng.
+Both tables are keyed by `run_key` so **different `JobExecution`s never mix data**. In production, `runKey` should identify one logical run stably across restarts of the same `JobInstance`; if the same run key is deliberately reprocessed, define an explicit staging cleanup/recreation policy.
 
-### 6.2. DTO item bất biến và processor thuần
+### 6.2. Immutable Item DTOs and Pure Processor
 
 ```java
 public record Payment(
@@ -301,11 +301,11 @@ ItemProcessor<Payment, StagedPayment> stagePaymentProcessor(
 }
 ```
 
-Processor không cộng vào field `total`. Nó chỉ tạo output cho một item; nếu phải tính lại sau rollback, cùng input/runKey cho cùng kết quả.
+The processor does not add into a `total` field. It only produces output for one item; if recomputed after a rollback, the same input and `runKey` yield the same result.
 
-**Giả định nghiệp vụ:** Ví dụ chỉ chuẩn hóa amount/currency để minh họa. Quy tắc làm tròn, âm/dương, duplicate và phí phải được định nghĩa theo domain; đừng dùng ví dụ này làm chính sách kế toán thực tế.
+**Business assumption:** The example only normalizes amount/currency for illustration. Rounding, sign rules, duplicates, and fees must be defined by your domain; do not adopt this snippet as real accounting rules.
 
-### 6.3. Writer với khóa chống trùng
+### 6.3. Writer with Deduplication Key
 
 ```java
 @Bean("paymentStageWriter")
@@ -334,11 +334,11 @@ JdbcBatchItemWriter<StagedPayment> paymentStageWriter(
 }
 ```
 
-UPSERT ghi một hàng cuối cùng cho mỗi `(runKey, paymentId)` dù item bị xử lý lại. Nếu input có thể thay đổi giữa các lần chạy, kết quả có thể bị ghi đè theo phiên bản mới; để giữ tính đúng, phải chốt snapshot và quy tắc xử lý update. Với ngân hàng/tài chính, có thể cần idempotency theo cả business version, không chỉ payment ID.
+UPSERT persists one final row per `(runKey, paymentId)` even if an item is reprocessed. If inputs can mutate between runs, results can be overwritten by newer values; to preserve correctness, freeze a snapshot and define update rules. In banking/finance, idempotency may also require a business version in addition to payment ID.
 
-Writer này giả định cùng DataSource/transaction manager với step phù hợp; nếu JobRepository và bảng nghiệp vụ nằm ở hai transaction manager khác nhau, không thể tự suy ra commit hai bên nguyên tử. Thiết kế idempotency sẽ giúp phục hồi khi hai metadata/sink không đồng bộ.
+This writer assumes the same `DataSource`/transaction manager as the step; if `JobRepository` and business tables live under different transaction managers, you cannot assume atomic cross-store commits. Idempotent design enables recovery when metadata and sink diverge.
 
-### 6.4. Chunk step
+### 6.4. Chunk Step
 
 ```java
 @Bean("stagePaymentsStep")
@@ -360,11 +360,11 @@ Step stagePaymentsStep(
 }
 ```
 
-`paymentReader` là reader do ứng dụng cung cấp. Nó phải chọn đúng dataset theo `businessDate`/snapshot, sắp xếp khóa ổn định nếu dùng paging và hỗ trợ checkpoint nếu cần restart. `chunk(500)` là kích thước transaction tối đa theo số item trong ví dụ, **không** phải số worker song song.
+`paymentReader` is an application-supplied reader. It must select the proper dataset by `businessDate`/snapshot, sort by a stable key when paging, and support checkpoints if restarts are needed. `chunk(500)` is the maximum item count per transaction in this example, **not** the number of parallel workers.
 
-### 6.5. Step aggregate sau khi chunk step COMPLETED
+### 6.5. Aggregation Step After Chunk Step `COMPLETED`
 
-Tạo Tasklet tổng hợp từ các hàng staging đã commit:
+Create a Tasklet that aggregates from committed staging rows:
 
 ```java
 @Bean("aggregatePaymentsTasklet")
@@ -406,11 +406,11 @@ Step aggregatePaymentsStep(
 }
 ```
 
-`DELETE` và `INSERT` cần nằm **trong cùng transaction của cùng DataSource** để không để lại summary nửa chừng nếu aggregate fail. Nếu hệ thống lưu summary ở data store khác, dùng cơ chế publish/version/manifest tương ứng. Với `runKey` chỉ được một job ghi tại một thời điểm, hai statement này tạo kết quả có thể chạy lại; **không cho hai JobExecution cùng run key aggregate đồng thời** khi chưa có khóa điều phối.
+`DELETE` and `INSERT` must execute **within the same transaction on the same DataSource** so a partial summary is never left behind if aggregation fails. If summaries live in another datastore, use a publish/version/manifest pattern. When only one job writes a given `runKey` at a time, these two statements are safely re-runnable; **never let two `JobExecution`s with the same run key aggregate concurrently** without coordination locks.
 
-`SUM(net_amount)` chỉ tính tổng các item đã được staging. Nếu dữ liệu hợp lệ được phép không có hàng, cần xác định rõ hành vi khi `GROUP BY` trả rỗng. Nếu báo cáo cần các currency có tổng bằng 0 ngay cả khi không có giao dịch, tạo một bảng dimension currency rồi `LEFT JOIN` tương ứng.
+`SUM(net_amount)` sums only staged items. If zero rows is a valid dataset, define expected behavior when `GROUP BY` returns empty. If reports must list currencies with zero totals even with no transactions, join from a currency dimension table using `LEFT JOIN`.
 
-### 6.6. Ghép flow điều phối
+### 6.6. Wiring the Orchestration Flow
 
 ```java
 @Bean
@@ -426,29 +426,29 @@ Job paymentsAggregationJob(
 }
 ```
 
-Theo flow tuyến tính mặc định, aggregate step chỉ được thực thi sau khi stage step hoàn tất thành công. Nếu tự thêm transition `on("*")` hoặc các nhánh kết thúc đặc biệt, phải xác minh aggregate không chạy trên dữ liệu dở dang.
+In the default linear flow, the aggregation step runs only after the staging step succeeds. If you add custom `on("*")` transitions or special exit branches, verify that aggregation never runs over incomplete data.
 
-> **Mức độ hoàn chỉnh:** Code minh họa semantics chunk/aggregation; để chạy cần import Java, bean `paymentReader`, `DataSource`, `NamedParameterJdbcTemplate`, `JobRepository`, `PlatformTransactionManager`, schema và cấu hình ứng dụng. Phần hạ tầng không làm thay đổi nguyên tắc: writer staging bền vững, sau đó một step riêng tổng hợp từ dữ liệu đã commit.
+> **Completeness level:** Code demonstrates chunk/aggregation semantics; running it requires Java imports, `paymentReader`, `DataSource`, `NamedParameterJdbcTemplate`, `JobRepository`, `PlatformTransactionManager`, schemas, and app config. Infrastructure details do not change the principle: durable staging writer first, then a separate step aggregating committed data.
 
-## 7. Aggregation kết quả của nhiều chunk, nhiều step và nhiều partition
+## 7. Aggregating Results Across Chunks, Steps, and Partitions
 
-### Chunk tuần tự trong một step
+### Sequential Chunks in One Step
 
-Với step tuần tự, Spring Batch tích lũy metadata của các chunk đã xử lý vào `StepExecution`. Business summary có thể tính từ kết quả đích sau khi step hoàn thành.
+In a sequential step, Spring Batch accumulates processed chunk metadata into `StepExecution`. Business summaries can be computed from target results once the step finishes.
 
-### Multi-threaded step
+### Multi-Threaded Step
 
-Khi gắn `TaskExecutor` vào chunk-oriented step, nhiều chunk có thể chạy đồng thời trong **cùng một StepExecution**. Lúc này:
+When attaching a `TaskExecutor` to a chunk-oriented step, multiple chunks can run concurrently inside **the same `StepExecution`**. At this point:
 
-- Processor stateless và biến cục bộ là lựa chọn an toàn hơn.
-- Không dùng `HashMap` singleton làm accumulator hay tăng `BigDecimal total` trong processor.
-- `@StepScope` gắn với một StepExecution, **không** bảo đảm mỗi thread có một instance reader/writer.
-- Chunk có thể hoàn tất khác thứ tự đọc; checkpoint/order cần được kiểm thử cụ thể.
-- Các chunk update cùng một hàng summary có thể bị lock contention; staging theo khóa item rồi aggregate sau barrier thường dễ vận hành hơn.
+- Stateless processors and local variables are the safer choice.
+- Never use a singleton `HashMap` accumulator or increment `BigDecimal total` inside the processor.
+- `@StepScope` binds to a `StepExecution` and **does not** guarantee a separate reader/writer instance per thread.
+- Chunks can finish out of read order; checkpoints and ordering must be explicitly tested.
+- Chunks updating the same summary row can hit lock contention; item-keyed staging followed by post-barrier aggregation is easier to operate.
 
 ### Partitioning
 
-Trong partitioning, mỗi partition có **StepExecution riêng**. Manager có thể dùng `TaskExecutorPartitionHandler` hoặc remote handler để chờ các worker, nhưng tên và thời điểm hoàn thành không bảo đảm thứ tự. Sau khi **manager partition step thành công**, một step aggregate có thể đọc staging chung theo `runKey` và tính tổng.
+In partitioning, each partition owns a **separate `StepExecution`**. The manager can use `TaskExecutorPartitionHandler` or a remote handler to await workers, though completion names and timestamps have no guaranteed order. Once the **manager partition step succeeds**, an aggregation step can read shared staging by `runKey` and compute totals.
 
 ```mermaid
 flowchart TB
@@ -462,47 +462,47 @@ flowchart TB
     A --> S["Summary / Publish"]
 ```
 
-Để aggregate **chỉ số kỹ thuật** qua nhiều partition, đọc các `StepExecution` con thuộc đúng `JobInstance/JobExecution` qua `JobRepository`/`JobExplorer`, xác định có partition retry hoặc nhiều execution, và lựa chọn lần hoàn tất phù hợp. Không cộng bừa các hàng lịch sử vì có thể cộng trùng một partition đã chạy lại.
+To aggregate **technical metrics** across partitions, fetch child `StepExecution`s for the `JobInstance`/`JobExecution` via `JobRepository`/`JobExplorer`, check for retried partitions or multiple executions, and select the appropriate completed executions. Never sum all historical rows blindly, or a re-run partition will be double-counted.
 
-### Parallel steps
+### Parallel Steps
 
-Hai flow độc lập có thể ghi hai staging riêng. Đặt aggregate/join step phía sau split, khi cả hai nhánh đã hoàn thành theo status mong muốn; tránh cả hai flow cùng ghi chung một accumulator trong `JobExecutionContext`.
+Two independent flows can write to two separate staging tables. Place the aggregate/join step after the split once both branches reach their expected status; avoid having both flows mutate a shared accumulator in `JobExecutionContext`.
 
-### Remote chunking là mô hình khác
+### Remote Chunking Is a Different Model
 
-Trong **remote chunking**, manager đọc/chia chunk rồi gửi payload tới worker qua messaging; có thể cần cơ chế nhận reply và correlation để biết chunk nào đã xử lý. **Local chunking** trong bài này diễn ra trong process và transaction của worker step; `StepContribution` hoặc SQL aggregate **không phải** Spring Integration reply aggregator. Không nhầm aggregation nghiệp vụ với việc tập hợp reply ở tầng messaging.
+In **remote chunking**, the manager reads/splits chunks and sends payloads to workers over messaging; it may require reply handlers and correlation to track processed chunks. **Local chunking** in this lesson runs inside the worker step's process and transactions; `StepContribution` or SQL aggregation is **not** a Spring Integration reply aggregator. Do not confuse business aggregation with messaging-layer reply aggregation.
 
-## 8. Retry, rollback và restart làm sai tổng như thế nào?
+## 8. How Do Retries, Rollbacks, and Restarts Corrupt Totals?
 
-Xét một chunk có 100 payment:
+Consider a chunk of 100 payments:
 
-1. Processor tính tổng tạm 1.000.000 đồng.
-2. Writer ghi 80 payment rồi gặp deadlock; transaction rollback.
-3. Spring Batch có thể retry/re-read tùy fault tolerance policy và trạng thái reader.
-4. Processor tính lại cùng 100 payment; lần retry ghi thành công và transaction commit.
+1. Processor calculates an interim total of 1,000,000 VND.
+2. Writer writes 80 payments and hits a deadlock; transaction rolls back.
+3. Spring Batch may retry/re-read depending on fault-tolerance policy and reader state.
+4. Processor recalculates the same 100 payments; the retry writes cleanly and commits.
 
-Nếu cộng 1.000.000 vào singleton accumulator **ở lần processor đầu** và cộng thêm khi retry, tổng RAM sẽ sai dù bảng DB cuối cùng chỉ có 100 payment. Nếu dùng staging khóa `(runKey, paymentId)` rồi `SUM` sau khi stage step thành công, tổng phản ánh dữ liệu cuối đã commit.
+If 1,000,000 was added to a singleton accumulator **on the first processor pass** and added again on retry, the in-RAM total is wrong even though the DB holds only 100 payments. Using staging keyed by `(runKey, paymentId)` and running `SUM` after the stage step succeeds ensures totals match committed data.
 
-| Kịch bản | Lỗi aggregation thường gặp | Thiết kế phòng ngừa |
+| Scenario | Common aggregation bug | Preventive design |
 | --- | --- | --- |
-| Chunk rollback rồi retry | Counter trong processor đã tăng trước rollback | Tổng hợp từ DB đã commit hoặc contribution theo transaction |
-| Job dừng giữa chừng | Biến cộng dồn trong RAM mất | Staging/checkpoint bền vững |
-| Restart cùng JobInstance | Những chunk/partition hoàn tất có thể không chạy lại | Giữ dữ liệu staging và runKey ổn định |
-| Writer upsert tồn tại sẵn | `writeCount` có thể cao hơn số row mới | Đối soát qua khóa nghiệp vụ |
-| Data source biến động | Cùng ID có giá trị amount khác sau restart | Snapshot/watermark, policy phiên bản |
-| Hai job dùng chung accumulator | Số liệu các run bị trộn | Run key tách biệt, không giữ per-run state trong singleton |
-| Remote redelivery | Một chunk/message có thể được xử lý lại | Item-level idempotency, message correlation và trạng thái bền vững |
-| Publish khi một worker còn chạy | Báo cáo thiếu dữ liệu | Barrier từ manager/job flow, validation trước publish |
+| Chunk rolls back then retries | Processor counter already incremented before rollback | Aggregate from committed DB data or transactional contributions |
+| Job stops mid-run | In-RAM accumulators vanish | Durable staging and checkpoints |
+| Restarting the same `JobInstance` | Already-completed chunks/partitions may not re-run | Keep staging data and `runKey` stable |
+| Writer upserts existing records | `writeCount` can exceed newly inserted rows | Reconcile by business keys |
+| Source data mutates | Same ID carries a new amount after restart | Snapshot/watermark and versioning policy |
+| Two jobs share an accumulator | Run metrics bleed together | Separate run keys; zero per-run state in singletons |
+| Remote redelivery | Same chunk/message runs again | Item-level idempotency, message correlation, durable state |
+| Publishing while a worker is still running | Reports miss data | Manager/flow barriers and pre-publish validation |
 
-### Aggregation theo chunk ID có đủ không?
+### Is Aggregating by Chunk ID Enough?
 
-Nếu dùng một bảng `chunk_summary(run_key, chunk_id, total)`, phải bảo đảm `chunk_id` **ổn định qua retry/restart**, xác định đúng tập item, và ghi bản ghi contribution với chính sách transaction/idempotency rõ ràng. Một số chunk có thể được tạo lại với biên khác khi dữ liệu/paging thay đổi; một UUID mới mỗi lần writer gọi **không** ngăn cộng trùng.
+If using a table `chunk_summary(run_key, chunk_id, total)`, you must ensure `chunk_id` is **stable across retries and restarts**, identifies the exact item set, and writes contributions with clear transaction/idempotency rules. Chunks may be re-formed with different boundaries when data or paging shifts; generating a fresh UUID on every writer call **does not** prevent double-counting.
 
-Với các hệ thống cần độ chính xác cao, staging theo **business item key** rồi tổng hợp sau thường đơn giản hơn việc tạo một định danh chunk bền vững tùy ý.
+For systems demanding high accuracy, staging by **business item key** and aggregating afterward is usually simpler than inventing durable chunk identifiers.
 
-## 9. Tránh chia sẻ mutable accumulator giữa nhiều thread
+## 9. Avoid Sharing Mutable Accumulators Across Threads
 
-### Sai: dùng một map singleton
+### Wrong: Using a Singleton Map
 
 ```java
 @Component
@@ -515,9 +515,9 @@ class UnsafeAccumulator {
 }
 ```
 
-`HashMap` không thread-safe và phép merge này có thể lost update khi gọi đồng thời. Dùng `ConcurrentHashMap.merge` hoặc khóa có thể ngăn một số race, nhưng kết quả vẫn không tự rollback theo transaction và sẽ mất khi process chết.
+`HashMap` is not thread-safe, and this merge can lose updates under concurrent calls. Using `ConcurrentHashMap.merge` or locks prevents some races, yet results still do not roll back with transactions and vanish on process crashes.
 
-### Tốt hơn: immutable item và tổng hợp sau commit
+### Better: Immutable Items and Post-Commit Aggregation
 
 ```java
 public record NormalizedPayment(
@@ -534,80 +534,80 @@ ItemProcessor<Payment, NormalizedPayment> processor = payment -> {
 };
 ```
 
-Processor trên minh họa một phép biến đổi thuần; trong ứng dụng thật, `runKey` phải bind theo JobParameters chứ không hard-code. Worker xử lý nhiều item mà không phải đụng tới tổng shared mutable.
+This processor shows a pure transformation; in a real application, bind `runKey` from `JobParameters` instead of hard-coding it. Workers process items concurrently without touching shared mutable totals.
 
-**Lưu ý:** Java record là shallowly immutable: nếu chứa reference tới list/map mutable, phần tử bên trong vẫn có thể bị sửa. Cần đánh giá ownership của mỗi field.
+**Note:** Java records are shallowly immutable: if a record holds a reference to a mutable list/map, its contents can still be mutated. Audit field ownership carefully.
 
-## 10. Khi nào nên aggregate trực tiếp từng chunk?
+## 10. When Should You Aggregate Directly Per Chunk?
 
-Mô hình staging rồi aggregate thường dễ xác minh nhưng có thể gây I/O lớn. Với data cực lớn, bài toán có thể chỉ cần tổng theo vài dimension. Khi đó có thể chọn **pre-aggregation theo chunk**, miễn thỏa các điều kiện:
+Staging-then-aggregating is easy to verify, though it adds I/O. At extreme scale, a workload may only need totals across a few dimensions. In that case, **per-chunk pre-aggregation** is viable provided these conditions hold:
 
-1. Phép kết hợp có tính kết hợp (associative), ví dụ tổng số lượng và tổng tiền; để xử lý song song dễ hơn, nên tránh phụ thuộc thứ tự.
-2. Semantics nghiệp vụ rõ: precision, rounding, duplicate, filter/skip và các trường hợp invalid.
-3. Contribution của một chunk được áp dụng **nguyên tử** với nghiệp vụ hoặc có khóa idempotency để không cộng hai lần khi replay.
-4. Không tạo một điểm nghẽn mới khi hàng trăm worker đều cập nhật một hàng tổng nóng.
-5. Kết quả cuối được validate bằng invariant nguồn/đích và có khả năng recompute khi xảy ra lỗi.
-6. Có cách theo dõi partition/chunk đã applied, tránh suy từ thứ tự chunk hoàn thành.
+1. The combination operator is associative (such as sum and count); to ease parallelism, avoid order dependence.
+2. Business semantics are clear: precision, rounding, duplicates, filters/skips, and invalid cases.
+3. A chunk's contribution is applied **atomically** with business state or carries an idempotency key preventing double application on replay.
+4. Hundreds of workers updating one hot summary row do not create a new lock bottleneck.
+5. Final results are validated against source/target invariants and can be recomputed on error.
+6. Applied partitions/chunks are tracked explicitly instead of inferred from chunk completion order.
 
-Ví dụ một chunk chứa 500 item có thể gom thành tối đa 10 dòng theo currency trước khi ghi. Tuy nhiên, cần đo xem giảm 500 insert xuống 10 update có thực sự nhanh hơn khi các update cùng tranh chấp một số hàng summary.
+For example, a 500-item chunk might collapse into at most 10 rows per currency before writing. Still, measure whether replacing 500 inserts with 10 updates is truly faster when concurrent updates contend on the same summary rows.
 
-### Aggregation song song với phép toán nào?
+### Which Operations Support Parallel Aggregation?
 
-| Phép toán | Có thể combine kết quả từng chunk? | Điều kiện |
+| Operation | Can combine per-chunk results? | Conditions |
 | --- | --- | --- |
-| `COUNT` | Có | Cùng định nghĩa item hợp lệ, không xử lý trùng |
-| `SUM` | Có | Numeric precision và rounding đúng; decimal được khuyến nghị cho tiền |
-| `MIN/MAX` | Có | Giá trị so sánh thống nhất, xử lý null rõ |
-| `AVG` | Có qua `(sum, count)` | Không lấy trung bình đơn giản của các average chunk có kích thước khác nhau |
-| `DISTINCT COUNT` | Cần cấu trúc đặc biệt hoặc merge dữ liệu | Cùng key xuất hiện ở nhiều chunk sẽ bị đếm trùng nếu chỉ cộng counts |
-| Phân vị `p95` | Không gộp bằng trung bình p95 chunk | Cần phân phối đầy đủ hoặc thuật toán sketch có chính sách sai số |
-| Tác động theo thứ tự sự kiện | Thường không thể đổi thứ tự tùy ý | Cần sequence/ordering theo business key |
+| `COUNT` | Yes | Consistent valid-item definition, no duplicate processing |
+| `SUM` | Yes | Proper numeric precision and rounding; decimal recommended for money |
+| `MIN/MAX` | Yes | Consistent ordering comparison and explicit null handling |
+| `AVG` | Yes via `(sum, count)` | Never take a simple average of differently sized chunk averages |
+| `DISTINCT COUNT` | Requires special structures or merging | Same key across chunks gets double-counted if counts are simply summed |
+| Percentile `p95` | Cannot average chunk p95s | Requires full distribution or sketch algorithms with error bounds |
+| Order-dependent event effects | Usually cannot reorder arbitrarily | Requires sequence/ordering per business key |
 
-**Ví dụ trung bình:** Chunk A có 10 giao dịch trung bình 100, chunk B có 90 giao dịch trung bình 200. Trung bình toàn bộ là `(10×100 + 90×200) / 100 = 190`, không phải `(100 + 200) / 2 = 150`. Khi pre-aggregate, lưu `sum` và `count` rồi tính `avg = sum / count` ở bước cuối.
+**Average example:** Chunk A has 10 transactions averaging 100; chunk B has 90 transactions averaging 200. The overall average is `(10×100 + 90×200) / 100 = 190`, not `(100 + 200) / 2 = 150`. When pre-aggregating, store `sum` and `count` and compute `avg = sum / count` at the final step.
 
-## 11. Đo hiệu năng và vận hành aggregation
+## 11. Measuring Performance and Operating Aggregation
 
-Một pipeline có thể tăng tốc xử lý chunk nhưng lại chậm ở bước aggregate. Hãy đo end-to-end thay vì chỉ đo thời gian của worker.
+A pipeline can speed up chunk processing yet stall during aggregation. Measure end-to-end rather than timing workers alone.
 
-| Tín hiệu | Cách diễn giải | Hành động |
+| Signal | Interpretation | Action |
 | --- | --- | --- |
-| Chunk step nhanh, aggregate step chậm | Query `GROUP BY` đang là nút thắt | Index `(run_key, group_key)`, plan SQL, incremental approach khi an toàn |
-| CPU worker thấp, DB pool đầy | I/O hoặc lock DB giới hạn throughput | Giảm concurrency, tối ưu batch SQL/pool |
-| Nhiều rollback và retry | Lock/transaction lỗi; overcount nếu dùng RAM | Giảm transaction scope, retry có giới hạn, kiểm tra idempotency |
-| Một currency/key quá nóng | Update aggregate cùng hàng bị tranh chấp | Staging/partition-local totals rồi merge |
-| Summary count không khớp stage count | Lỗi filter, duplicate, snapshot hoặc aggregation | Query theo run key, đối soát trên business key |
-| Tổng latency tăng sau khi tăng chunk size | Transaction dài, lock và memory cao | Thử chunk size nhỏ hơn, đo commit latency |
-| Metadata DB tăng tải | Nhiều commit/step/partition hoặc polling | Điều chỉnh chunk size, concurrency, grid size có kiểm chứng |
+| Chunk step fast, aggregate step slow | `GROUP BY` query is the bottleneck | Index `(run_key, group_key)`, inspect SQL plan, use incremental aggregation where safe |
+| Low worker CPU, saturated DB pool | I/O or DB locks cap throughput | Lower concurrency, optimize batch SQL and pool sizing |
+| Frequent rollbacks and retries | Lock/TX errors; overcounting if using RAM | Shrink TX scope, cap retries, verify idempotency |
+| One currency/key is extremely hot | Concurrent aggregate updates contend on one row | Stage or keep partition-local totals, then merge |
+| Summary count mismatches stage count | Filter, duplicate, snapshot, or aggregation bug | Query by run key and reconcile by business key |
+| Total latency rises after raising chunk size | Long transactions, locks, and high memory usage | Test smaller chunk sizes and measure commit latency |
+| Metadata DB load increases | Too many commits/steps/partitions or polling | Tune chunk size, concurrency, and grid size with benchmarks |
 
-### Chỉ số tối thiểu
+### Minimum Metrics
 
-- `JobExecution`/`StepExecution` status, thời gian end-to-end và thời gian của aggregation step.
-- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount` theo từng step.
-- Tổng row staging, số business key duy nhất, tổng summary theo run key và currency.
-- DB query latency, row lock wait, connection pool active/pending, index scan và temp spill.
-- CPU, GC, worker concurrency, độ lệch thời gian giữa partition chậm nhất và nhanh nhất.
+- `JobExecution`/`StepExecution` status, end-to-end duration, and aggregation step duration.
+- `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, and `rollbackCount` per step.
+- Total staging rows, distinct business keys, and summary totals per run key and currency.
+- DB query latency, row lock waits, active/pending pool connections, index scans, and temp disk spills.
+- CPU, GC, worker concurrency, and skew between slowest and fastest partitions.
 
-Để giảm cardinality metrics, không nhất thiết gắn mọi `paymentId` hoặc `StepExecutionId` vào tag của time series. Giữ ID chi tiết trong logs/traces có thể truy vết theo run key khi cần.
+To avoid high-cardinality metrics, do not put every `paymentId` or `StepExecutionId` into time-series tags. Keep granular IDs in logs/traces searchable by run key when needed.
 
-## 12. Kiểm thử aggregation dưới retry, restart và concurrency
+## 12. Testing Aggregation Under Retries, Restarts, and Concurrency
 
-Bộ kiểm thử tối thiểu cần bao quát:
+A minimum test suite should cover:
 
-1. **Happy path:** Với dữ liệu nhỏ có kết quả biết trước, xác nhận `COUNT`, `SUM` và số dòng staging/summary theo từng currency.
-2. **Filter:** Processor trả `null` cho item không hợp lệ theo quy tắc; xác minh `filterCount` và summary chỉ gồm item được chấp nhận.
-3. **Skip:** Gây lỗi được phép skip theo policy; đảm bảo item bị skip không bị tính vào tổng nghiệp vụ.
-4. **Rollback/retry:** Tạo lỗi transient khi writer ghi dở chunk; sau retry, summary không cộng trùng.
-5. **Restart:** Dừng job sau vài chunk đã commit, restart cùng identifying JobParameters; kết quả cuối bằng chạy một lần thành công.
-6. **Concurrency:** Chạy multi-threaded step hoặc partitioning với thread count tăng dần; summary không thay đổi khi đổi thứ tự hoàn thành chunk.
-7. **Hai run song song:** Dùng run key khác nhau; dữ liệu staging/summary hoàn toàn tách biệt.
-8. **Rerun aggregation step:** Chạy lại tasklet aggregate cho cùng run key; output phải đồng nhất, không cộng dồn nhiều lần.
-9. **Đầu vào thay đổi:** Insert/update khi job đang chạy; xác minh snapshot/watermark giữ tập item đúng theo hợp đồng.
-10. **Tải lớn:** Đo p95/p99 thời gian chunk, tốc độ insert staging và `GROUP BY`; quan sát DB pool, deadlock, temporary disk.
+1. **Happy path:** on a small dataset with known answers, verify `COUNT`, `SUM`, and staging/summary row counts per currency.
+2. **Filter:** processor returns `null` for invalid items per rule; verify `filterCount` and that summaries include only accepted items.
+3. **Skip:** trigger a skippable error per policy; confirm skipped items are excluded from business totals.
+4. **Rollback/retry:** inject a transient error mid-chunk write; after retry, confirm summaries do not double-count.
+5. **Restart:** stop the job after several committed chunks and restart with the same identifying `JobParameters`; final results must match a single clean run.
+6. **Concurrency:** run a multi-threaded step or partitioning with rising thread counts; summaries must remain invariant regardless of chunk completion order.
+7. **Two concurrent runs:** use distinct run keys; staging and summary rows remain completely isolated.
+8. **Rerun aggregation step:** re-execute the aggregate tasklet for the same run key; outputs remain identical without compounding.
+9. **Mutating inputs:** insert/update source rows while the job runs; verify snapshot/watermark preserves the contracted item set.
+10. **Heavy load:** measure p95/p99 chunk duration, staging insert rate, and `GROUP BY` time; inspect DB pool, deadlocks, and temp disk usage.
 
-### SQL đối soát đơn giản
+### Simple Reconciliation SQL
 
 ```sql
--- Tổng từ stage (nguồn chân lý của lần xử lý logic).
+-- Totals from stage (source of truth for the logical run).
 SELECT currency,
        COUNT(*) AS expected_count,
        SUM(net_amount) AS expected_total
@@ -616,49 +616,49 @@ WHERE run_key = :runKey
 GROUP BY currency
 ORDER BY currency;
 
--- Kết quả đã aggregate.
+-- Aggregated results.
 SELECT currency, payment_count, net_total
 FROM payment_summary
 WHERE run_key = :runKey
 ORDER BY currency;
 ```
 
-Hai tập kết quả phải khớp theo currency và quy tắc scale/rounding. Với production, cần thêm kiểm tra tổng số record nguồn dự kiến, filter/skip đã được chấp nhận, trạng thái job và dấu hiệu dữ liệu đến muộn trước khi publish.
+Both result sets must match by currency, scale, and rounding rules. In production, also verify expected source record totals, approved filters/skips, job status, and late-arriving data checks before publishing.
 
-## 13. Ma trận chọn cách aggregation
+## 13. Decision Matrix for Choosing an Aggregation Approach
 
-| Nhu cầu | Thiết kế ưu tiên | Đánh đổi |
+| Need | Preferred design | Trade-off |
 | --- | --- | --- |
-| Chỉ muốn theo dõi read/write/commit/rollback của step | `StepExecution`, JobRepository và metrics | Không đại diện trực tiếp cho tổng tiền/row insert thực |
-| Cần tạm gom item trong một chunk để tối ưu writer | Map local trong `write(Chunk)` | Cần persist trong transaction/idempotent |
-| Tổng tiền/chỉ số phải chính xác sau restart | Staging per-item unique → aggregation step | I/O và lưu trữ tăng |
-| Nhiều partition phân tán, một output cuối | Staging theo `runKey` + step tổng hợp sau manager success | Cần barrier và điều phối publish |
-| Chỉ có vài nhóm và DB hỗ trợ update atomic | Pre-aggregate có khóa/chứng cứ applied idempotent | Hot key, độ phức tạp retry/replay |
-| Muốn tổng hợp report qua hai flow độc lập | Join/synchronization rồi aggregate | Phải đảm bảo cả hai flow hợp lệ |
-| Cần thống kê không chính xác tuyệt đối (telemetry) | Meter/LongAdder theo scope hợp lý | Không dùng làm số liệu kế toán |
-| Yêu cầu rolling aggregation theo event-time | Pipeline stream/event với watermark và state store | Mô hình khác với batch chunk completion; cần thiết kế riêng |
+| Track only step read/write/commit/rollback progress | `StepExecution`, `JobRepository`, and metrics | Does not directly represent monetary totals or new inserts |
+| Temporarily group items in one chunk to optimize writer | Local map inside `write(Chunk)` | Still requires transactional/idempotent persistence |
+| Monetary totals/metrics must survive restarts accurately | Unique per-item staging → aggregation step | Higher I/O and storage |
+| Multiple distributed partitions, one final output | Staging by `runKey` + aggregation step after manager success | Requires barrier and publish orchestration |
+| Few groups and DB supports atomic updates | Pre-aggregate with idempotent applied keys/records | Hot keys and retry/replay complexity |
+| Aggregate report across two independent flows | Join/synchronization followed by aggregation | Must verify both flows succeeded validly |
+| Approximate telemetry statistics | Meter/`LongAdder` at appropriate scope | Never use for accounting totals |
+| Rolling aggregation by event time | Stream/event pipeline with watermarks and state store | Different model from batch chunk completion; design separately |
 
-### Checklist production
+### Production Checklist
 
-- [ ] Định nghĩa rõ aggregation kỹ thuật hay nghiệp vụ; với nghiệp vụ, xác định tập item được tính và key nhóm.
-- [ ] Đảm bảo reader/processor/writer không sử dụng singleton mutable accumulator sai phạm vi.
-- [ ] Phép tính per-item deterministic theo snapshot/run key và quy tắc nghiệp vụ.
-- [ ] Writer có transaction và idempotency phù hợp khi chunk rollback hoặc chạy lại.
-- [ ] Không lấy `writeCount` làm số row insert mới nếu writer có upsert/skip/side effect.
-- [ ] Có ranh giới **đã commit** trước khi tổng hợp và publish; không publish trên job/partition lỗi.
-- [ ] Nếu pre-aggregate trực tiếp theo chunk, contribution có identity bền vững hoặc commit atomically theo thiết kế.
-- [ ] Aggregation step chạy lại với cùng run key cho cùng kết quả; không trộn nhiều lần xử lý.
-- [ ] Bảo vệ khỏi hai JobExecution cùng sửa một run key nếu hệ thống không cho phép.
-- [ ] Kiểm thử duplicate, filter, skip, rollback, restart, chunk completion đảo thứ tự và tải lớn.
-- [ ] Đo thêm chi phí của aggregation step, SQL plan và DB pool để chọn kiến trúc theo tài nguyên.
+- [ ] Clearly separated technical vs. business aggregation; for business metrics, defined included items and grouping keys.
+- [ ] Ensured reader/processor/writer do not misuse singleton mutable accumulators.
+- [ ] Per-item computation is deterministic for a given snapshot/run key and business rules.
+- [ ] Writer has proper transactions and idempotency when chunks roll back or re-run.
+- [ ] Never equate `writeCount` with newly inserted rows when writers upsert, skip, or perform side effects.
+- [ ] Enforced a **committed** barrier before aggregating and publishing; never publish on failed jobs/partitions.
+- [ ] If pre-aggregating per chunk, contributions carry durable identity or commit atomically by design.
+- [ ] Re-running the aggregation step with the same run key yields identical output without compounding.
+- [ ] Protected against two `JobExecution`s mutating the same run key concurrently if disallowed.
+- [ ] Tested duplicates, filters, skips, rollbacks, restarts, out-of-order chunk completions, and high load.
+- [ ] Measured aggregation step cost, SQL execution plans, and DB pool usage to size architecture to real resources.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch Reference — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): reader/processor/writer, chunk và commit.
-- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): chuyển sang aggregation step sau khi step trước hoàn tất.
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning và tài nguyên.
-- [Spring Batch 5.2.x API — StepContribution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepContribution.html): số đếm đóng góp trong một lần thực thi chunk.
-- [Spring Batch 5.2.x API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): thống kê lũy kế, trạng thái và metadata.
-- [Spring Batch 5.2.x API — Chunk](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/Chunk.html): nhóm item được truyền giữa các thành phần.
+- [Spring Batch Reference — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/step/chunk-oriented-processing.html): reader/processor/writer, chunks, and commits.
+- [Spring Batch Reference — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/step/controlling-flow.html): transitioning to an aggregation step after prior steps complete.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and resources.
+- [Spring Batch 5.2.x API — StepContribution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepContribution.html): contribution counts within a chunk execution.
+- [Spring Batch 5.2.x API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): cumulative statistics, status, and metadata.
+- [Spring Batch 5.2.x API — Chunk](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/item/Chunk.html): group of items passed between components.
 
-**Điều cần nhớ:** **Aggregation kết quả chunk** có hai lớp: Spring Batch cung cấp metadata để đếm tiến độ thực thi, còn số liệu nghiệp vụ phải được tổng hợp từ kết quả đáng tin cậy theo ranh giới transaction. Với job lớn có retry/restart hoặc concurrency, lựa chọn dễ kiểm chứng là **writer idempotent → staging theo business key → bước aggregation sau khi tất cả công việc cần thiết đã thành công**. Khi cần tối ưu bằng pre-aggregation theo chunk, luôn giải quyết trước bài toán transaction, chống cộng trùng và tranh chấp tài nguyên.
+**Takeaway:** **Aggregating chunk results** operates on two layers: Spring Batch provides metadata to track execution progress, while business figures must be aggregated from reliable results anchored at transaction boundaries. For large jobs with retries, restarts, or concurrency, the easiest approach to verify is **idempotent writer → staging by business key → aggregation step after all required work succeeds**. Whenever optimizing with per-chunk pre-aggregation, solve transactions, double-counting prevention, and resource contention first.

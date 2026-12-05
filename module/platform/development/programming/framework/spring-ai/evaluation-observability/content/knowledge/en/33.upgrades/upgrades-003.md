@@ -1,140 +1,140 @@
-# Đối chiếu cấu hình ghi nội dung và mặc định bảo vệ dữ liệu
+# Comparing Content Logging Configurations and Data Protection Defaults
 
-Một nhóm vận hành bật tracing để tìm nguyên nhân RAG trả lời sai. Dashboard latency và token usage vẫn hoạt động, nhưng log bất ngờ chứa prompt có email khách hàng, kết quả vector search có đoạn hợp đồng nội bộ và tool result chứa mã đơn hàng. Một nhóm khác nâng Spring AI rồi không còn thấy prompt trong trace vì content observation đã chuyển sang logging handlers.
+An operations team enables tracing to investigate why RAG is returning wrong answers. Latency and token usage dashboards work fine, yet logs unexpectedly contain prompts with customer emails, vector search results with internal contract excerpts, and tool results with order IDs. Another team upgrades Spring AI and can no longer find prompts in traces because content observation moved to logging handlers.
 
-Bài này hướng dẫn **đối chiếu cấu hình ghi nội dung và mặc định bảo vệ dữ liệu khi nâng Spring AI**. Ta sẽ xác định dữ liệu nào được quan sát, property nào bật việc ghi prompt/completion/tool/vector/audio content, các tên cũ đã đổi ra sao, sự khác nhau giữa log và span, rồi thiết kế redaction, quyền truy cập, retention và kiểm thử để tránh phát tán dữ liệu nhạy cảm qua telemetry.
+This lesson guides you through **comparing content logging configurations and data protection defaults when upgrading Spring AI**. We will identify which data is observed, which properties enable logging prompt/completion/tool/vector/audio content, how legacy property names changed, the difference between logs and spans, and how to design redaction, access control, retention, and tests to prevent sensitive data leakage through telemetry.
 
-Bài thuộc chương **Nâng cấp** của mô-đun **SPRING_AI_EVALUATION_OBSERVABILITY**. Mô-đun đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool workflow; đồng thời đo metrics, traces, chi phí và độ trễ qua từng phiên bản prompt, model và pipeline. Những dữ liệu cần để debug có thể đồng thời chứa thông tin cá nhân, bí mật nghiệp vụ hoặc nội dung do người dùng cung cấp, vì vậy cấu hình observability phải được quản lý như một phần của data governance.
+This lesson belongs to the **Upgrades** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI applications using datasets, relevancy, fact checking, and testing RAG/tool workflows; while measuring metrics, traces, cost, and latency across prompt, model, and pipeline versions. The data needed for debugging can simultaneously contain personal information, business secrets, or user-supplied content, so observability configuration must be governed as part of data governance.
 
-> **Nguyên tắc mặc định:** đo thời gian, số lần gọi, token usage và outcome; chỉ ghi raw content khi có mục đích cụ thể, phạm vi giới hạn, redaction và thời hạn lưu rõ ràng. Các property của Spring AI là công tắc ghi nội dung, không phải cơ chế phân loại hay tự động che dữ liệu.
+> **Default rule:** measure duration, call counts, token usage, and outcomes; log raw content only with a specific purpose, bounded scope, redaction, and clear retention limits. Spring AI properties are content-logging switches, not automatic data classification or masking mechanisms.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt metadata quan sát với raw prompt, completion, tool arguments/result và vector documents.
-2. Liệt kê property ghi nội dung cùng giá trị mặc định ở Spring AI 2.1.
-3. Đối chiếu tên `include-*` cũ với `log-*` mới.
-4. Phân biệt content được ghi vào application logs với attributes được export trong trace spans.
-5. Hiểu các giới hạn của mặc định bảo vệ dữ liệu và những trường vẫn có thể xuất hiện trong trace.
-6. Tạo cấu hình YAML giữ content logging ở trạng thái tắt.
-7. Thiết kế profile debug có phạm vi nhỏ và thời gian tồn tại ngắn.
-8. Áp dụng data minimization, redaction, access control và retention cho logs/traces.
-9. Kiểm thử rằng raw content không xuất hiện ngoài ý muốn sau khi nâng cấp.
-10. Lập migration checklist cho từng release line.
+1. Distinguish observation metadata from raw prompts, completions, tool arguments/results, and vector documents.
+2. List content-logging properties along with their default values in Spring AI 2.1.
+3. Map legacy `include-*` names to the new `log-*` names.
+4. Distinguish content written to application logs from attributes exported on trace spans.
+5. Understand the limits of data-protection defaults and which fields can still appear in traces.
+6. Create YAML configurations that keep content logging disabled.
+7. Design narrowly scoped, short-lived debug profiles.
+8. Apply data minimization, redaction, access control, and retention to logs/traces.
+9. Test that raw content does not appear unexpectedly after upgrading.
+10. Build a migration checklist for each release line.
 
-## 2. Phân biệt metadata và raw content
+## 2. Distinguishing Metadata and Raw Content
 
-Observability không đồng nghĩa phải lưu toàn bộ nội dung request/response. Một operation có thể được theo dõi hữu ích bằng metadata mà không cần lưu text người dùng hoặc dữ liệu nghiệp vụ.
+Observability does not require storing full request/response payloads. An operation can be monitored effectively with metadata without storing user text or business records.
 
-| Nhóm dữ liệu | Ví dụ | Mục đích | Rủi ro thường gặp |
+| Data Category | Examples | Purpose | Common Risks |
 |---|---|---|---|
-| **Operation metadata** | operation name, provider, model, duration, outcome | Đo latency, throughput, lỗi | Thường thấp hơn raw content, nhưng vẫn có thể định danh nếu kết hợp nhiều tags |
+| **Operation metadata** | operation name, provider, model, duration, outcome | Measure latency, throughput, errors | Generally lower risk than raw content, though combining many tags can still be identifying |
 | **Prompt content** | system/user messages, retrieved context, instructions | Debug prompt construction | PII, secrets, internal instructions, customer data |
-| **Completion content** | câu trả lời, structured output, reasoning-like fields nếu provider trả | Debug output quality | PII, dữ liệu sai lệch, nội dung độc hại hoặc bí mật |
+| **Completion content** | generated answer, structured output, reasoning-like fields if returned by provider | Debug output quality | PII, fabricated data, toxic or confidential content |
 | **Tool arguments** | order ID, email, account reference, search filters | Debug tool routing/arguments | Business identifiers, credentials, personal data |
-| **Tool result** | customer record, ticket, payment status | Debug tool response | Dữ liệu nghiệp vụ và thông tin cá nhân |
-| **Vector query/response** | search query, metadata filter, retrieved documents | Debug retrieval | Tài liệu nội bộ, query của người dùng, quyền truy cập tài liệu |
-| **Image/audio text** | image prompt, TTS input, transcription transcript | Debug multimodal pipeline | Nội dung riêng tư, giọng nói, thông tin sức khỏe/tài chính hoặc dữ liệu cá nhân |
+| **Tool result** | customer record, ticket, payment status | Debug tool response | Business records and personal information |
+| **Vector query/response** | search query, metadata filter, retrieved documents | Debug retrieval | Internal documents, user queries, document access leakage |
+| **Image/audio text** | image prompt, TTS input, transcription transcript | Debug multimodal pipelines | Private content, voice data, health/financial or personal data |
 
-Một trace chỉ có operation, model, duration và token usage vẫn có thể hữu ích để chẩn đoán vận hành. Raw content chỉ cần thiết cho một số trường hợp điều tra chất lượng, và nên được xử lý ở một luồng có kiểm soát riêng.
+A trace containing only operation, model, duration, and token usage is still valuable for operational diagnostics. Raw content is only needed for targeted quality investigations and should follow a separate, controlled flow.
 
-### 2.1. Đừng nhầm token usage với prompt logging
+### 2.1. Do Not Confuse Token Usage with Prompt Logging
 
-`gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens` và metric `gen_ai.client.token.usage` là số liệu usage. Chúng không cần lưu prompt text để tính số token nếu provider cung cấp usage metadata.
+`gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.usage.total_tokens`, and the metric `gen_ai.client.token.usage` are usage counters. They do not require storing prompt text to count tokens when the provider supplies usage metadata.
 
-Vì vậy, có thể theo dõi chi phí và mức sử dụng mà vẫn giữ `log-prompt=false` và `log-completion=false`.
+Therefore, you can track cost and consumption while keeping `log-prompt=false` and `log-completion=false`.
 
-### 2.2. Trace ID không làm dữ liệu trở nên vô danh
+### 2.2. Trace IDs Do Not Anonymize Data
 
-Trace ID giúp nối logs với spans và các service trong cùng một request. Nó không che nội dung, không thay thế pseudonymization và không giảm quyền truy cập cần thiết.
+A trace ID links logs, spans, and services within a single request. It does not mask content, replace pseudonymization, or reduce required access controls.
 
-Nếu log có email hoặc tool result nhạy cảm, việc gắn trace ID chỉ giúp người có quyền tìm lại dữ liệu đó nhanh hơn.
+If logs contain emails or sensitive tool results, attaching a trace ID merely allows authorized readers to locate that data faster.
 
-## 3. Ma trận property ghi nội dung trong Spring AI 2.1
+## 3. Content Logging Property Matrix in Spring AI 2.1
 
-Các property dưới đây được tài liệu Spring AI 2.1.0 công bố. Giá trị mặc định đều là `false`.
+The properties below are published in the Spring AI 2.1.0 documentation. All default values are `false`.
 
-| Loại nội dung | Property | Nội dung được ghi/xuất | Mặc định |
+| Content Type | Property | What Is Logged/Exported | Default |
 |---|---|---|---|
-| ChatClient prompt | `spring.ai.chat.client.observations.log-prompt` | Prompt ở boundary ChatClient | `false` |
-| ChatClient completion | `spring.ai.chat.client.observations.log-completion` | Completion ở boundary ChatClient | `false` |
-| ChatModel prompt | `spring.ai.chat.observations.log-prompt` | Prompt ở boundary ChatModel | `false` |
-| ChatModel completion | `spring.ai.chat.observations.log-completion` | Completion ở boundary ChatModel | `false` |
-| Chat error logging | `spring.ai.chat.observations.include-error-logging` | Error logging trong observations | `false` |
-| Tool arguments và result | `spring.ai.tools.observations.include-content` | Tool call arguments và execution result dưới dạng span attributes | `false` |
-| Image prompt | `spring.ai.image.observations.log-prompt` | Text prompt gửi tới image model | `false` |
-| Vector search response | `spring.ai.vectorstore.observations.log-query-response` | Nội dung documents trả về từ vector query | `false` |
-| Text-to-speech input | `spring.ai.audio.speech.observations.log-text` | Text gửi tới TTS model | `false` |
-| Transcription output | `spring.ai.audio.transcription.observations.log-transcript` | Transcript trả về từ transcription model | `false` |
+| ChatClient prompt | `spring.ai.chat.client.observations.log-prompt` | Prompt at the ChatClient boundary | `false` |
+| ChatClient completion | `spring.ai.chat.client.observations.log-completion` | Completion at the ChatClient boundary | `false` |
+| ChatModel prompt | `spring.ai.chat.observations.log-prompt` | Prompt at the ChatModel boundary | `false` |
+| ChatModel completion | `spring.ai.chat.observations.log-completion` | Completion at the ChatModel boundary | `false` |
+| Chat error logging | `spring.ai.chat.observations.include-error-logging` | Error logging within observations | `false` |
+| Tool arguments and result | `spring.ai.tools.observations.include-content` | Tool call arguments and execution result as span attributes | `false` |
+| Image prompt | `spring.ai.image.observations.log-prompt` | Text prompt sent to the image model | `false` |
+| Vector search response | `spring.ai.vectorstore.observations.log-query-response` | Content of documents returned from vector queries | `false` |
+| Text-to-speech input | `spring.ai.audio.speech.observations.log-text` | Text sent to the TTS model | `false` |
+| Transcription output | `spring.ai.audio.transcription.observations.log-transcript` | Transcript returned from the transcription model | `false` |
 
-Các cờ thuộc các boundary khác nhau. Ví dụ, bật `spring.ai.chat.client.observations.log-prompt` không có nghĩa đã bật prompt logging ở `ChatModel`; ngược lại cũng vậy. Hãy bật đúng boundary mà bạn cần điều tra.
+These flags apply to different boundaries. For instance, enabling `spring.ai.chat.client.observations.log-prompt` does not enable prompt logging at `ChatModel`, and vice versa. Enable only the exact boundary you need to investigate.
 
-### 3.1. ChatClient và ChatModel là hai lớp khác nhau
+### 3.1. ChatClient and ChatModel Are Two Distinct Layers
 
-`ChatClient` là API cấp ứng dụng, có thể chạy advisors, memory, retrieval và tool calling. `ChatModel` là lớp gọi model. Cùng một nội dung có thể đi qua cả hai boundary.
+`ChatClient` is the application-level API, which may run advisors, memory, retrieval, and tool calling. `ChatModel` is the model invocation layer. The same content can pass through both boundaries.
 
-Nếu bật cả prompt/completion logging ở cả hai lớp, logs có thể chứa cùng nội dung ở nhiều observation boundary. Hãy chọn lớp cần điều tra để giảm duplicate content và dung lượng lưu.
+If you enable prompt/completion logging at both layers, logs may record the same content across multiple observation boundaries. Pick the layer under investigation to avoid duplicate content and excessive storage volume.
 
-### 3.2. Tool content được export vào span attributes
+### 3.2. Tool Content Is Exported as Span Attributes
 
-Property `spring.ai.tools.observations.include-content` có ý nghĩa khác các property `log-*`: khi bật, arguments và result của tool được đưa vào observation dưới dạng span attributes. Chúng có thể được exporter chuyển tới trace backend.
+The property `spring.ai.tools.observations.include-content` behaves differently from `log-*` properties: when enabled, tool arguments and results are attached to the observation as span attributes. Exporters can forward them to the trace backend.
 
-Không coi property này là một cờ chỉ ghi application log. Nó làm tăng lượng dữ liệu trong trace spans, và mọi collector/exporter/backend nhận spans đó đều trở thành một phần của data flow cần kiểm soát.
+Do not treat this property as an application-log-only flag. It increases data inside trace spans, and every collector, exporter, and backend receiving those spans becomes part of the governed data flow.
 
-### 3.3. Các loại audio có mặc định riêng
+### 3.3. Audio Types Have Separate Defaults
 
-- TTS input text có thể chứa nội dung người dùng cung cấp; `log-text` mặc định `false`.
-- Transcription transcript là personal data theo mô tả của Spring AI; `log-transcript` mặc định `false`.
-- Audio input stream không được observation handler đọc; Spring AI không mô tả audio bằng file path.
-- Audio output trả về từ TTS không được export theo observability reference.
+- TTS input text can contain user-supplied content; `log-text` defaults to `false`.
+- Transcription transcripts are personal data as noted by Spring AI; `log-transcript` defaults to `false`.
+- Audio input streams are not read by observation handlers; Spring AI does not describe audio via file paths.
+- Audio output returned from TTS is not exported according to the observability reference.
 
-Việc audio bytes không được đọc/export không có nghĩa transcript hoặc text đưa vào TTS cũng vô hại. Hai loại text đó có property logging riêng.
+The fact that audio bytes are not read/exported does not mean transcripts or text sent to TTS are harmless. Both text forms have their own logging properties.
 
-## 4. Các mặc định bảo vệ dữ liệu thực sự bảo vệ điều gì?
+## 4. What Do Data Protection Defaults Actually Protect?
 
-Spring AI mô tả prompt/completion, tool arguments/results, image prompt, vector response và audio text là dữ liệu có thể nhạy cảm; các nội dung này không được export mặc định.
+Spring AI describes prompt/completion, tool arguments/results, image prompts, vector responses, and audio text as potentially sensitive data; these contents are not exported by default.
 
-Điều này có nghĩa các cờ content tương ứng ở trạng thái `false` sẽ không chủ động bật content logging/export theo các handlers được tài liệu hóa. Nó **không** có nghĩa toàn bộ telemetry của ứng dụng đã được ẩn danh hoặc không chứa dữ liệu.
+This means that keeping the corresponding content flags `false` prevents documented handlers from actively logging or exporting that content. It does **not** mean the entire application telemetry is anonymized or data-free.
 
-| Quan sát | Mặc định/đặc điểm | Điều cần kiểm tra thêm |
+| Observation | Default/Behavior | What Else to Check |
 |---|---|---|
-| Prompt/completion chat | Content logging tắt | Custom handlers, log statements, provider SDK logs |
-| Tool arguments/result | Không export nếu `include-content=false` | Custom tool logging, HTTP client logging, exception messages |
-| Tool definition schema/description | Là high-cardinality span attributes riêng | Schema có chứa ví dụ, tên field hoặc mô tả nội bộ không |
-| Tool call ID | Attribute định danh một lần gọi | Không biến thành metric label; kiểm tra khả năng nối với request |
-| Vector response documents | Response content logging tắt | `db.vector.query.content` và query filters là các trace attributes riêng |
-| Vector query content | Được liệt kê như high-cardinality trace key | Kiểm tra span thực tế; `log-query-response=false` không phải công tắc tắt query content |
-| Model parameters | Có thể xuất thành attributes | Tránh nhúng thông tin người dùng vào custom option values |
-| Token usage | Metadata số lượng token | Có thể kết hợp với model/time/tenant tags để suy ra hành vi sử dụng |
-| Application logs | Theo logging configuration của ứng dụng | Logback/Log4j appenders, stdout collector, SIEM và cloud log sink |
+| Chat prompt/completion | Content logging off | Custom handlers, log statements, provider SDK logs |
+| Tool arguments/result | Not exported if `include-content=false` | Custom tool logging, HTTP client logging, exception messages |
+| Tool definition schema/description | Separate high-cardinality span attributes | Whether schemas contain examples, field names, or internal descriptions |
+| Tool call ID | Attribute identifying a single call | Do not turn into a metric label; check linkability to requests |
+| Vector response documents | Response content logging off | `db.vector.query.content` and query filters are separate trace attributes |
+| Vector query content | Listed as a high-cardinality trace key | Inspect actual spans; `log-query-response=false` is not a switch disabling query content |
+| Model parameters | May be exported as attributes | Avoid embedding user info in custom option values |
+| Token usage | Token count metadata | Can be combined with model/time/tenant tags to infer usage behavior |
+| Application logs | Follows app logging config | Logback/Log4j appenders, stdout collectors, SIEM, and cloud log sinks |
 
-### 4.1. Lưu ý quan trọng với vector query
+### 4.1. Important Note on Vector Queries
 
-Spring AI liệt kê `db.vector.query.content` và `db.vector.query.filter` trong nhóm high-cardinality attributes của vector store observation. Property `spring.ai.vectorstore.observations.log-query-response` điều khiển việc ghi nội dung response documents; nó không được mô tả là công tắc tổng quát cho query content hoặc filters.
+Spring AI lists `db.vector.query.content` and `db.vector.query.filter` among the high-cardinality attributes of the vector store observation. The property `spring.ai.vectorstore.observations.log-query-response` controls logging response document contents; it is not documented as a blanket switch for query content or filters.
 
-Do đó, nếu query/filter chứa PII, tenant identifier hoặc câu hỏi nội bộ, hãy kiểm tra spans được phát ra trên đúng version và provider. Không suy luận rằng `log-query-response=false` đã loại bỏ mọi nội dung truy vấn.
+Therefore, if queries or filters contain PII, tenant identifiers, or internal questions, inspect the spans emitted on your exact version and provider. Do not assume `log-query-response=false` eliminates all query text.
 
-### 4.2. Các đường logging ngoài property của Spring AI
+### 4.2. Logging Paths Outside Spring AI Properties
 
-Ngay cả khi mọi content property đều `false`, raw content vẫn có thể bị ghi bởi:
+Even when all content properties are `false`, raw content can still be logged by:
 
-- Code ứng dụng log `Prompt`, `Message`, request/response object hoặc tool argument;
-- Custom `ObservationHandler`, `SpanProcessor`, interceptor hoặc HTTP logging;
-- Provider SDK logging ở mức DEBUG;
-- Exception message chứa URL, request body hoặc response body;
-- Reverse proxy, API gateway hoặc service mesh;
-- Frontend/backend debug log và message broker tracing.
+- Application code logging `Prompt`, `Message`, request/response objects, or tool arguments;
+- Custom `ObservationHandler`, `SpanProcessor`, interceptors, or HTTP logging;
+- Provider SDK logging at DEBUG level;
+- Exception messages containing URLs, request bodies, or response bodies;
+- Reverse proxies, API gateways, or service meshes;
+- Frontend/backend debug logs and message broker tracing.
 
-Mặc định của Spring AI chỉ áp dụng cho content instrumentation mà Spring AI kiểm soát. Cần kiểm tra cả các lớp xung quanh.
+Spring AI defaults apply only to content instrumentation controlled by Spring AI. Surrounding layers must also be audited.
 
-## 5. Thay đổi tên property khi nâng cấp
+## 5. Property Name Changes During Upgrades
 
-Trong quá trình chuyển sang Spring AI 1.0.0-RC1/GA, upgrade notes ghi nhận việc đổi content observation từ tracing sang logging và thay các content observation filters bằng logging handlers có khả năng gắn thông tin trace.
+During the transition to Spring AI 1.0.0-RC1/GA, upgrade notes recorded moving content observation from tracing to logging and replacing content observation filters with tracing-aware logging handlers.
 
-Các property được đổi tên:
+Renamed properties:
 
-| Property cũ | Property mới |
+| Old Property | New Property |
 |---|---|
 | `spring.ai.chat.client.observations.include-prompt` | `spring.ai.chat.client.observations.log-prompt` |
 | `spring.ai.chat.observations.include-prompt` | `spring.ai.chat.observations.log-prompt` |
@@ -142,55 +142,55 @@ Các property được đổi tên:
 | `spring.ai.image.observations.include-prompt` | `spring.ai.image.observations.log-prompt` |
 | `spring.ai.vectorstore.observations.include-query-response` | `spring.ai.vectorstore.observations.log-query-response` |
 
-Một property legacy khác:
+Another legacy property:
 
-| Property cũ | Trạng thái |
+| Old Property | Status |
 |---|---|
-| `spring.ai.chat.client.observations.include-input` | Deprecated, thay bằng `spring.ai.chat.client.observations.log-prompt` |
+| `spring.ai.chat.client.observations.include-input` | Deprecated, replaced by `spring.ai.chat.client.observations.log-prompt` |
 
-Các property mới dùng tên `log-*` để thể hiện rõ rằng nội dung được ghi qua logging. Upgrade notes cũng ghi nhận:
+The new properties use `log-*` names to clarify that content is written via logging. Upgrade notes also record:
 
-- Content observation filters được thay bằng logging handlers;
-- Có `TracingAwareLoggingObservationHandler` để logs có thể được correlate với trace khi tracing khả dụng;
-- Event-based tracing cho content được thay bằng direct logging;
-- Dependency bridge được đổi từ `micrometer-tracing-bridge-otel` sang `micrometer-tracing`;
-- Các field cấu hình Java như `includePrompt` đổi thành `logPrompt`.
+- Content observation filters were replaced by logging handlers;
+- `TracingAwareLoggingObservationHandler` was introduced so logs can correlate with traces when tracing is available;
+- Event-based tracing for content was replaced by direct logging;
+- Bridge dependency changed from `micrometer-tracing-bridge-otel` to `micrometer-tracing`;
+- Java configuration fields such as `includePrompt` were renamed to `logPrompt`.
 
-### 5.1. Không đổi nhầm include-content của tool
+### 5.1. Do Not Mistakenly Rename Tool `include-content`
 
-`spring.ai.tools.observations.include-content` là property riêng cho tool arguments/results. Tài liệu migration về các property prompt, completion và query response không chỉ ra một rename tương tự cho property này.
+`spring.ai.tools.observations.include-content` is a dedicated property for tool arguments/results. Migration notes covering prompt, completion, and query response properties do not indicate an analogous rename for this property.
 
-Không tự đổi `include-content` thành `log-content`; hai cách đặt tên có thể trông giống nhau nhưng property tool hiện hành vẫn là `include-content`.
+Do not change `include-content` to `log-content` on your own; the naming styles look similar, yet the current tool property remains `include-content`.
 
-### 5.2. Thay đổi observability theo version
+### 5.2. Observability Changes by Version
 
-| Dòng phiên bản | Hành vi cần lưu ý |
+| Version Line | Behavior to Note |
 |---|---|
-| Trước 1.0.0-RC1 | Một số content properties còn mang tên `include-*`; content observation dựa trên tracing filters |
-| 1.0.0-RC1/1.0.x | Property chuyển sang `log-*`; content observation dùng logging handlers; `include-input` được đánh dấu deprecated trong reference 1.0.9 |
-| 2.0.x | Giữ mô hình content logging; tool content vẫn là property `include-content`; upgrade notes tiếp tục ghi nhận logging handler refactor |
-| 2.0.2 trở đi | Bổ sung observations cho một số TTS, transcription và image model; content logging handlers vẫn tắt mặc định |
-| 2.1.0 | Reference hiện hành liệt kê các property chat/tool/image/vector/audio và các mặc định `false` như bảng ở mục 3 |
+| Before 1.0.0-RC1 | Some content properties still used `include-*` names; content observation relied on tracing filters |
+| 1.0.0-RC1/1.0.x | Properties moved to `log-*`; content observation uses logging handlers; `include-input` marked deprecated in 1.0.9 reference |
+| 2.0.x | Retains content logging model; tool content remains `include-content`; upgrade notes continue noting the logging handler refactor |
+| 2.0.2 onward | Added observations for several TTS, transcription, and image models; content logging handlers remain off by default |
+| 2.1.0 | Current reference lists chat/tool/image/vector/audio properties and `false` defaults as shown in Section 3 |
 
-Từ 2.0.2, các model TTS/transcription và Stability AI image được bổ sung observations trong một số provider implementation. Nếu trước đây hệ thống không có các spans đó, sau nâng cấp bạn có thể thấy thêm operation metrics/traces. Nội dung vẫn không tự bật: content logging handlers được ghi rõ là off by default.
+Starting in 2.0.2, TTS/transcription and Stability AI image models received observations in certain provider implementations. If your system previously lacked those spans, you may see additional operation metrics/traces after upgrading. Content still does not turn on automatically: content logging handlers are explicitly documented as off by default.
 
-### 5.3. Kiểm tra cấu hình cũ sau migration
+### 5.3. Auditing Legacy Configurations After Migration
 
-Không giả định mọi property cũ vẫn được hỗ trợ như alias. Hãy tìm trong `application*.yml`, `application*.properties`, Helm values, ConfigMap, environment variables và secret/config store.
+Do not assume every old property remains supported as an alias. Search across `application*.yml`, `application*.properties`, Helm values, ConfigMaps, environment variables, and secret/config stores.
 
-Ví dụ tìm các tên legacy trong repository:
+Example searching for legacy names in a repository:
 
 ~~~bash
 rg -n "include-prompt|include-completion|include-query-response|include-input" .
 ~~~
 
-Sau đó thay bằng property mới theo đúng boundary và xóa cấu hình cũ sau khi đã kiểm tra startup/config binding. Không giữ cả hai tên với kỳ vọng chúng cùng điều khiển một handler.
+Replace them with the new properties at the matching boundary and delete legacy entries after verifying startup/config binding. Do not keep both names expecting them to govern the same handler.
 
-## 6. Cấu hình mặc định an toàn
+## 6. Safe Default Configuration
 
-Một cấu hình rõ ràng giúp reviewer nhận biết ứng dụng chủ ý giữ raw content logging tắt, thay vì dựa vào default ngầm định.
+Explicit configuration helps reviewers verify that the application intentionally keeps raw content logging disabled rather than relying on implicit defaults.
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -222,11 +222,11 @@ spring:
           log-transcript: false
 ~~~
 
-Đây là cấu hình explicit cho các property được tài liệu Spring AI 2.1 liệt kê. Nếu ứng dụng không sử dụng ImageModel, TTS, TranscriptionModel hoặc VectorStore thì các dòng tương ứng không tạo thêm capability; chúng chỉ ghi rõ policy cấu hình cho các component có mặt.
+This is an explicit configuration for the properties documented by Spring AI 2.1. If the application does not use `ImageModel`, TTS, `TranscriptionModel`, or `VectorStore`, those lines do not enable extra capabilities; they simply state the configuration policy for whichever components are present.
 
-### 6.1. Chỉ bật ở profile local với dữ liệu giả
+### 6.1. Enable Only in a Local Profile with Synthetic Data
 
-Nếu cần xem prompt để debug, tạo profile local riêng và dùng sample không chứa dữ liệu thật:
+When you need to inspect prompts for debugging, create a separate local profile and use samples without real data:
 
 ~~~yaml
 # application-local.yml
@@ -242,296 +242,296 @@ spring:
         log-completion: true
 ~~~
 
-Không đưa profile này vào production deployment. Cần kiểm tra profile đang active khi chạy, vì biến môi trường hoặc deployment manifest có thể vô tình bật profile local.
+Never deploy this profile to production. Verify which profiles are active at runtime, as environment variables or deployment manifests can accidentally activate a local profile.
 
-### 6.2. Bật đúng một boundary
+### 6.2. Enable Only One Boundary
 
-Nếu lỗi nằm ở prompt augmentation của advisors, có thể cần quan sát ChatClient prompt. Nếu lỗi nằm ở model adapter, có thể cần ChatModel prompt/completion. Nếu lỗi nằm ở tool mapping, cần arguments/result trong tool span.
+If a bug lies in advisor prompt augmentation, you may need to inspect the ChatClient prompt. If it lies in the model adapter, you may need ChatModel prompt/completion. If it lies in tool mapping, you need arguments/results in the tool span.
 
-Chọn một boundary trước, bật trên một môi trường hoặc instance kiểm thử, dùng synthetic sample, xác nhận kết quả rồi tắt lại. Không bật toàn bộ content flags cùng lúc chỉ để “xem có gì”.
+Pick one boundary first, enable it in one test environment or instance using synthetic samples, verify the output, and turn it off again. Do not turn on all content flags at once just to "see what happens".
 
-### 6.3. Đừng dùng DEBUG thay thế content policy
+### 6.3. Do Not Use DEBUG as a Replacement for Content Policy
 
-`logging.level.org.springframework.ai=DEBUG` làm tăng log output của các operation Spring AI. Nó không thay thế các property `log-*` và cũng không phải một policy redaction.
+`logging.level.org.springframework.ai=DEBUG` increases log output from Spring AI operations. It neither replaces `log-*` properties nor acts as a redaction policy.
 
-Khi bật DEBUG, hãy kiểm tra log thực tế để biết SDK, framework và custom components đang ghi gì. Không coi việc các cờ content là `false` là bảo đảm rằng mọi logger ở DEBUG không thể ghi raw content.
-## 7. Logging và tracing sau khi nâng cấp
+When enabling DEBUG, inspect actual logs to see what the SDK, framework, and custom components emit. Do not treat `false` content flags as a guarantee that no DEBUG logger can print raw content.
+## 7. Logging and Tracing After Upgrading
 
-Một thay đổi quan trọng trong upgrade notes của Spring AI là content observation chuyển từ tracing sang logging:
+A major change in Spring AI upgrade notes is moving content observation from tracing to logging:
 
-- Content observation filters được thay bằng logging handlers;
-- Các property include-prompt, include-completion, include-query-response đổi thành log-prompt, log-completion, log-query-response;
-- Spring AI bổ sung TracingAwareLoggingObservationHandler để log có trace context khi tracing khả dụng;
-- Event-based tracing cho content được thay bằng direct logging.
+- Content observation filters were replaced by logging handlers;
+- Properties include-prompt, include-completion, and include-query-response changed to log-prompt, log-completion, and log-query-response;
+- Spring AI added TracingAwareLoggingObservationHandler so logs carry trace context when tracing is available;
+- Event-based tracing for content was replaced by direct logging.
 
-### 7.1. Hai đường dữ liệu khác nhau
+### 7.1. Two Different Data Paths
 
-| Cấu hình | Đường dữ liệu | Đích thường gặp |
+| Configuration | Data Path | Typical Destination |
 |---|---|---|
-| spring.ai.chat.*.observations.log-* | Logging handler ghi content | Application log appenders, stdout collector, log backend |
-| spring.ai.tools.observations.include-content=true | Content trở thành span attributes | Tracing bridge, OTLP exporter, trace backend |
-| Các low-cardinality observation keys | Meter tags và span attributes | Metrics registry và trace backend |
+| spring.ai.chat.*.observations.log-* | Logging handler writes content | Application log appenders, stdout collectors, log backends |
+| spring.ai.tools.observations.include-content=true | Content becomes span attributes | Tracing bridge, OTLP exporter, trace backend |
+| Low-cardinality observation keys | Meter tags and span attributes | Metrics registry and trace backend |
 | High-cardinality observation keys | Span attributes | Trace backend |
 
-Khi tracing khả dụng, logging handler có thể thêm trace information vào log để correlate. Điều này không biến log record thành span và cũng không có nghĩa raw prompt được đưa trở lại trace attributes.
+When tracing is active, the logging handler can attach trace information to logs for correlation. This does not convert a log record into a span, nor does it mean raw prompts are placed back into trace attributes.
 
-### 7.2. Kiểm tra collector sau migration
+### 7.2. Checking Collectors After Migration
 
-Một hệ thống cũ có thể tìm prompt bằng cách query span attribute gen_ai.prompt. Sau migration, nội dung có thể nằm trong logs thay vì spans. Cần kiểm tra:
+A legacy setup might look up prompts by querying the span attribute gen_ai.prompt. After migration, content may reside in logs instead of spans. Check:
 
-- Dashboard/trace query có đang đọc gen_ai.prompt hoặc gen_ai.completion không;
-- Log pipeline có nhận các content logs mới không;
-- Trace ID/span ID có được giữ trong log record khi tracing khả dụng không;
-- Log retention và access policy có phù hợp với dữ liệu raw content không;
-- Không vô tình bật cả log content và một custom span processor ghi cùng dữ liệu.
+- Whether dashboards/trace queries read gen_ai.prompt or gen_ai.completion;
+- Whether the log pipeline ingests the new content logs;
+- Whether trace ID/span ID are preserved on log records when tracing is enabled;
+- Whether log retention and access policies fit raw content data;
+- That you do not accidentally enable both content logging and a custom span processor recording the same data.
 
-Spring AI 1.0.9 reference có liệt kê gen_ai.prompt như high-cardinality key tùy chọn ở một số observation tables. Reference stable 2.1 mô tả content logging qua các property log-* và không liệt kê gen_ai.prompt trong bảng ChatClient keys hiện hành. Khi nâng cấp, đừng giả định content vẫn nằm cùng một backend hoặc cùng schema.
+The Spring AI 1.0.9 reference listed gen_ai.prompt as an optional high-cardinality key in some observation tables. The stable 2.1 reference documents content logging via log-* properties and does not list gen_ai.prompt in the current ChatClient keys table. When upgrading, do not assume content remains in the same backend or schema.
 
-### 7.3. Không dùng log level để thay thế property
+### 7.3. Do Not Substitute Log Levels for Properties
 
-Property log-prompt/log-completion điều khiển việc ghi content theo observation handlers. Log level như DEBUG điều khiển mức log của logger. Hai cơ chế khác nhau:
+The log-prompt/log-completion properties govern content writing via observation handlers. Log levels such as DEBUG govern logger verbosity. They are two separate mechanisms:
 
-- Tắt content property không tự ngăn code riêng của ứng dụng log prompt;
-- Bật DEBUG không phải là cách cấu hình chính thức để bật prompt logging;
-- Log level cao hơn có thể làm xuất hiện nhiều thông tin framework/SDK hơn, cần kiểm tra output thực tế.
+- Disabling content properties does not stop custom application code from logging prompts;
+- Enabling DEBUG is not the official way to turn on prompt logging;
+- Higher log levels can surface more framework/SDK details, so inspect actual outputs.
 
-## 8. Xây dựng data protection policy cho telemetry
+## 8. Building a Data Protection Policy for Telemetry
 
-Trước khi bật một content property, hãy ghi lại mục đích và phạm vi xử lý. Một quyết định tốt có thể trả lời được dữ liệu nào cần xem, ai được xem, lưu ở đâu và xóa khi nào.
+Before enabling any content property, document its purpose and processing scope. A sound decision specifies what data needs viewing, who may view it, where it is stored, and when it is deleted.
 
-### 8.1. Phân loại nội dung
+### 8.1. Content Classification
 
-| Mức dữ liệu | Ví dụ | Cách xử lý đề xuất |
+| Data Tier | Examples | Recommended Handling |
 |---|---|---|
-| Public | Prompt synthetic, public documentation | Có thể dùng trong test/debug theo policy chung |
-| Internal | Tên advisor, tool schema nội bộ, model config | Hạn chế quyền truy cập theo team/service |
-| Confidential | Prompt khách hàng, retrieved documents, ticket/order data | Redact hoặc chỉ lưu sample được duyệt; access có audit |
-| Restricted | API key, password, access token, payment credential, secret key | Không ghi raw content; loại bỏ trước telemetry |
+| Public | Synthetic prompts, public documentation | Usable in test/debug under standard policy |
+| Internal | Advisor names, internal tool schemas, model configs | Restrict access by team/service |
+| Confidential | Customer prompts, retrieved documents, ticket/order data | Redact or store approved samples only; audited access |
+| Restricted | API keys, passwords, access tokens, payment credentials, secret keys | Never log raw content; strip before telemetry |
 
-Phân loại theo nội dung thực tế, không chỉ theo tên property. Một tool result có thể là public trong môi trường test nhưng restricted trong production.
+Classify by actual content, not merely property name. A tool result may be public in a test environment yet restricted in production.
 
-### 8.2. Data minimization
+### 8.2. Data Minimization
 
-Trước khi ghi content, hãy tự hỏi:
+Before logging content, ask:
 
-1. Có thể trả lời câu hỏi debug bằng latency, model, token count, tool name và outcome không?
-2. Có cần toàn bộ prompt hay chỉ một đoạn template đã loại dữ liệu cá nhân?
-3. Có cần toàn bộ tool result hay chỉ normalized status và effect reference?
-4. Có cần retrieved document body hay chỉ document IDs, source type và retrieval score?
-5. Có cần log cho tất cả requests hay chỉ một test cohort được kiểm soát?
+1. Can the debugging question be answered with latency, model, token count, tool name, and outcome?
+2. Is the full prompt needed, or only a template excerpt with personal data removed?
+3. Is the full tool result needed, or only a normalized status and effect reference?
+4. Is the retrieved document body needed, or only document IDs, source types, and retrieval scores?
+5. Is logging needed for all requests, or only a controlled test cohort?
 
-Ưu tiên safe projection: ghi tool=lookup_order, outcome=NOT_FOUND, duration_ms=120 và reference đã pseudonymize thay vì toàn bộ arguments/result.
+Prefer safe projections: log tool=lookup_order, outcome=NOT_FOUND, duration_ms=120, and a pseudonymized reference instead of raw arguments/results.
 
-### 8.3. Redaction trước khi dữ liệu được lưu
+### 8.3. Redaction Before Storage
 
-Các property log-* và include-content là công tắc bật/tắt. Không nên giả định chúng tự động che email, phone, access token, địa chỉ hoặc dữ liệu tenant.
+The log-* and include-content properties are on/off switches. Do not assume they automatically mask emails, phone numbers, access tokens, addresses, or tenant data.
 
-Nếu cần lưu content để điều tra, thiết kế đường xử lý có redaction trước khi persistence:
+If content must be persisted for investigation, build a redaction stage before persistence:
 
-- Mask/remove Authorization headers, API keys, cookies, passwords và bearer tokens;
-- Thay email, phone, customer IDs, order IDs bằng token giả hoặc keyed pseudonym khi cần nối nhiều event;
-- Loại bỏ field không phục vụ tiêu chí điều tra;
-- Giới hạn độ dài nội dung và số lượng documents;
-- Không log binary payload, encoded media hoặc raw provider response;
-- Đánh dấu source và trust level của tool-originated content.
+- Mask/remove Authorization headers, API keys, cookies, passwords, and bearer tokens;
+- Replace emails, phone numbers, customer IDs, and order IDs with synthetic tokens or keyed pseudonyms when cross-event correlation is required;
+- Drop fields irrelevant to the investigation criteria;
+- Cap content length and number of documents;
+- Never log binary payloads, encoded media, or raw provider responses;
+- Tag the source and trust level of tool-originated content.
 
-Không dùng plain hash cho identifier có miền giá trị nhỏ như số điện thoại hoặc mã đơn hàng tuần tự. Nếu cần correlation ổn định, dùng keyed HMAC hoặc tokenization service được quản lý; giữ mapping ở nơi có quyền truy cập riêng.
+Do not use plain hashes for small-domain identifiers such as phone numbers or sequential order IDs. When stable correlation is required, use keyed HMAC or a managed tokenization service, keeping the mapping in an access-restricted store.
 
-### 8.4. Tách tenant và quyền truy cập
+### 8.4. Tenant Isolation and Access Control
 
-- Không đưa tenant ID, user ID hoặc conversation ID vào metric labels;
-- Nếu trace cần tenant context, dùng field đã được phân loại và chỉ cho phép truy cập theo tenant policy;
-- Không cho mọi developer truy cập toàn bộ production logs có raw content;
-- Dùng RBAC, audit trail và break-glass access có thời hạn;
-- Kiểm tra quyền ở log backend, trace backend, object storage, export bucket và backup.
+- Never put tenant ID, user ID, or conversation ID into metric labels;
+- If traces require tenant context, use classified fields and enforce tenant-scoped access policies;
+- Do not grant every developer blanket access to production logs containing raw content;
+- Enforce RBAC, audit trails, and time-bound break-glass access;
+- Audit permissions across log backends, trace backends, object storage, export buckets, and backups.
 
-### 8.5. Retention và xóa dữ liệu
+### 8.5. Retention and Deletion
 
-Raw content logs thường cần retention ngắn hơn metrics tổng hợp. Đặt retention theo mục đích điều tra và nghĩa vụ lưu trữ của tổ chức, không dùng mặc định dài nhất của log platform.
+Raw content logs generally require shorter retention than aggregated metrics. Set retention based on investigation needs and organizational obligations rather than the log platform's longest default.
 
-Cần xác định:
+Define:
 
-- TTL riêng cho content logs;
-- TTL cho spans có tool arguments/result;
-- Chính sách xóa trong hot storage, archive và backup;
-- Ai phê duyệt export content ra ngoài hệ thống;
-- Quy trình xử lý khi phát hiện secret/PII đã bị ghi nhầm.
+- A dedicated TTL for content logs;
+- A TTL for spans carrying tool arguments/results;
+- Deletion policies across hot storage, archives, and backups;
+- Who approves exporting content outside the system;
+- Incident response procedures when secrets/PII are logged by mistake.
 
-### 8.6. Sampling không phải redaction
+### 8.6. Sampling Is Not Redaction
 
-Sampling có thể giảm số lượng traces được lưu nhưng không đảm bảo dữ liệu nhạy cảm không bị ghi. Một request được sample vẫn có thể mang raw content. Hãy tắt content trước, rồi mới áp dụng sampling cho telemetry metadata theo mục tiêu vận hành.
+Sampling can reduce the volume of stored traces, but it does not prevent sensitive data from being recorded. A sampled request can still carry raw content. Disable content logging first, then apply sampling to telemetry metadata according to operational targets.
 
-## 9. Quy trình debug có kiểm soát
+## 9. Controlled Debugging Workflow
 
-Khi cần bật content logging để điều tra một lỗi, thực hiện theo một quy trình ngắn, có chủ sở hữu và điểm kết thúc.
+When enabling content logging to investigate an issue, follow a short, owned, time-bounded process.
 
-1. **Mở incident/debug task:** ghi câu hỏi kỹ thuật cần trả lời và người chịu trách nhiệm.
-2. **Chọn boundary:** ChatClient, ChatModel, tool, vector store, image, TTS hoặc transcription.
-3. **Chọn môi trường:** ưu tiên local/staging với synthetic hoặc sanitized fixture.
-4. **Chọn phạm vi:** một service, một instance hoặc một cohort nhỏ nếu hệ thống cho phép.
-5. **Bật đúng property:** chỉ bật loại content cần thiết.
-6. **Giới hạn thời gian:** xác định giờ bật, giờ tắt và người chịu trách nhiệm tắt.
-7. **Kiểm tra log/trace:** xác nhận dữ liệu thực sự cần thiết đã xuất hiện và không có field ngoài dự kiến.
-8. **Redact và review:** loại bỏ nội dung không cần thiết trước khi chia sẻ ticket hoặc tài liệu.
-9. **Tắt property:** deploy lại cấu hình an toàn và xác minh runtime config.
-10. **Dọn dữ liệu tạm:** xóa export/sample có raw content theo retention policy.
+1. **Open an incident/debug task:** state the technical question to answer and the owner.
+2. **Select the boundary:** ChatClient, ChatModel, tool, vector store, image, TTS, or transcription.
+3. **Select the environment:** prefer local/staging with synthetic or sanitized fixtures.
+4. **Select the scope:** one service, one instance, or a small cohort if supported.
+5. **Enable the exact property:** turn on only the required content type.
+6. **Time-box it:** set start time, end time, and the person responsible for disabling it.
+7. **Inspect logs/traces:** confirm the needed data appears without unexpected fields.
+8. **Redact and review:** remove unnecessary content before attaching to tickets or docs.
+9. **Disable the property:** redeploy the safe configuration and verify runtime config.
+10. **Purge temporary data:** delete exports/samples containing raw content per retention policy.
 
-Không để cờ content logging tồn tại vô thời hạn chỉ vì “có thể cần debug sau này”.
+Never leave content logging flags enabled indefinitely just because "we might need to debug later".
 
-## 10. Kiểm thử mặc định và migration
+## 10. Testing Defaults and Migration
 
-Tạo integration tests với synthetic sentinel strings như SYNTHETIC_EMAIL_001, SYNTHETIC_SECRET_001 và SYNTHETIC_ORDER_001. Các chuỗi này giúp phát hiện content bị ghi ngoài dự kiến mà không sử dụng dữ liệu thật.
+Write integration tests using synthetic sentinel strings such as SYNTHETIC_EMAIL_001, SYNTHETIC_SECRET_001, and SYNTHETIC_ORDER_001. These strings detect unintended content logging without using real data.
 
-| Test | Tình huống | Kỳ vọng |
+| Test | Scenario | Expected Outcome |
 |---|---|---|
-| **TC01 — ChatClient prompt off** | log-prompt=false | Prompt sentinel không xuất hiện trong content logs |
-| **TC02 — ChatClient completion off** | log-completion=false | Completion sentinel không xuất hiện trong content logs |
-| **TC03 — ChatModel prompt off** | ChatModel log-prompt=false | Không có prompt content log ở model boundary |
-| **TC04 — ChatModel completion off** | ChatModel log-completion=false | Không có completion content log ở model boundary |
-| **TC05 — Error logging off** | include-error-logging=false | Không bật error logging qua observation property |
-| **TC06 — Tool content off** | include-content=false | Arguments/result sentinel không nằm trong tool span attributes |
-| **TC07 — Tool content on** | Bật trong fixture synthetic | Arguments/result xuất hiện theo contract |
-| **TC08 — Image prompt off** | log-prompt=false | Image prompt sentinel không xuất hiện |
-| **TC09 — Vector response off** | log-query-response=false | Response document body không được log theo handler này |
-| **TC10 — Vector query attribute** | Thực hiện query synthetic | Kiểm tra riêng db.vector.query.content và filters trong span |
-| **TC11 — TTS text off** | log-text=false | TTS input sentinel không xuất hiện |
-| **TC12 — Transcript off** | log-transcript=false | Transcript sentinel không xuất hiện |
-| **TC13 — Audio bytes** | Gửi audio stream | Observation handler không đọc audio payload |
-| **TC14 — Trace correlation** | Bật tracing, content logging ở test | Log có trace correlation khi tracing khả dụng |
-| **TC15 — No trace content assumption** | Bật log-prompt nhưng không bật tool content | Prompt logs không bị nhầm thành tool span attributes |
-| **TC16 — Legacy property scan** | Cấu hình có include-prompt cũ | CI/config review phát hiện legacy key |
-| **TC17 — Profile isolation** | Profile local bật prompt logging | Production profile vẫn giữ false |
-| **TC18 — Redaction** | Fixture có synthetic secret | Secret không xuất hiện trong persisted log |
-| **TC19 — Retention** | Content record quá TTL | Record bị xóa theo policy |
-| **TC20 — Access control** | User không có quyền mở content logs | Backend từ chối truy cập và ghi audit |
-| **TC21 — Tenant isolation** | Hai tenant dùng sample khác nhau | Không thể đọc content tenant còn lại |
-| **TC22 — Duplicate boundaries** | Cùng request đi qua ChatClient và ChatModel | Xác định rõ boundary nào log, không duplicate ngoài ý muốn |
-| **TC23 — Provider DEBUG logs** | Bật DEBUG trong test | Kiểm tra SDK không ghi raw request/response ngoài policy |
-| **TC24 — Exporter path** | Export OTLP/log collector | Không có content ngoài các field đã được duyệt |
+| **TC01 — ChatClient prompt off** | log-prompt=false | Prompt sentinel does not appear in content logs |
+| **TC02 — ChatClient completion off** | log-completion=false | Completion sentinel does not appear in content logs |
+| **TC03 — ChatModel prompt off** | ChatModel log-prompt=false | No prompt content log at the model boundary |
+| **TC04 — ChatModel completion off** | ChatModel log-completion=false | No completion content log at the model boundary |
+| **TC05 — Error logging off** | include-error-logging=false | Error logging not enabled via observation property |
+| **TC06 — Tool content off** | include-content=false | Arguments/result sentinels absent from tool span attributes |
+| **TC07 — Tool content on** | Enabled in synthetic fixture | Arguments/result appear per contract |
+| **TC08 — Image prompt off** | log-prompt=false | Image prompt sentinel does not appear |
+| **TC09 — Vector response off** | log-query-response=false | Response document body is not logged by this handler |
+| **TC10 — Vector query attribute** | Run synthetic query | Separately inspect db.vector.query.content and filters in spans |
+| **TC11 — TTS text off** | log-text=false | TTS input sentinel does not appear |
+| **TC12 — Transcript off** | log-transcript=false | Transcript sentinel does not appear |
+| **TC13 — Audio bytes** | Send audio stream | Observation handler does not read audio payload |
+| **TC14 — Trace correlation** | Tracing enabled, content logging in test | Logs carry trace correlation when tracing is active |
+| **TC15 — No trace content assumption** | Enable log-prompt without tool content | Prompt logs are not mistaken for tool span attributes |
+| **TC16 — Legacy property scan** | Config contains old include-prompt | CI/config review flags legacy key |
+| **TC17 — Profile isolation** | Local profile enables prompt logging | Production profile stays false |
+| **TC18 — Redaction** | Fixture contains synthetic secret | Secret does not appear in persisted logs |
+| **TC19 — Retention** | Content record exceeds TTL | Record is deleted per policy |
+| **TC20 — Access control** | Unauthorized user opens content logs | Backend denies access and logs audit entry |
+| **TC21 — Tenant isolation** | Two tenants use distinct samples | Neither can read the other tenant's content |
+| **TC22 — Duplicate boundaries** | Same request traverses ChatClient and ChatModel | Explicitly identify which boundary logs; avoid unintended duplicates |
+| **TC23 — Provider DEBUG logs** | Enable DEBUG in test | Verify SDK does not log raw request/response outside policy |
+| **TC24 — Exporter path** | Export OTLP/log collector | No content outside approved fields |
 
-### 10.1. Test không chỉ assert property binding
+### 10.1. Tests Must Assert More Than Property Binding
 
-Property binding thành công không chứng minh dữ liệu đã được bảo vệ. Cần kiểm tra output thực tế ở các lớp:
+Successful property binding does not prove data is protected. Verify actual outputs across layers:
 
 - Captured application logs;
-- In-memory span exporter hoặc test trace backend;
-- Prometheus exposition nếu metric tags được tạo;
-- Log collector/OTLP collector sau processor;
-- Persisted test store nếu có archive pipeline.
+- In-memory span exporters or test trace backends;
+- Prometheus expositions if metric tags are created;
+- Log collectors/OTLP collectors after processors;
+- Persisted test stores if an archive pipeline exists.
 
-Test phải chứng minh cả hai điều: content cần tắt không xuất hiện; content được bật trong fixture chỉ xuất hiện ở đúng destination dự kiến.
+Tests must prove both halves: disabled content never appears; fixture-enabled content appears only at the intended destination.
 
-## 11. Quy trình nâng cấp trong CI/CD
+## 11. Upgrade Workflow in CI/CD
 
-1. **Inventory:** liệt kê content properties hiện tại và nơi cấu hình chúng.
-2. **Đối chiếu version:** xác định Spring AI, Spring Boot, Micrometer, tracing bridge và exporter đang resolve.
-3. **Tìm legacy keys:** quét include-prompt, include-completion, include-query-response, include-input.
-4. **Lập data map:** ghi prompt/completion/tool/vector/audio content đi vào log hay span.
-5. **Chuyển property:** thay tên cũ bằng log-* tương ứng; giữ tool include-content theo đúng contract.
-6. **Kiểm tra boundary mới:** đặc biệt TTS/transcription/image observations có thể xuất hiện sau khi nâng provider/module.
-7. **Kiểm tra query content:** xác minh vector query/filter attributes độc lập với response logging.
-8. **Chạy synthetic tests:** dùng sentinel strings, capture logs và spans.
-9. **Kiểm tra redaction/access/retention:** xác nhận các sink downstream có policy tương ứng.
-10. **Review profile:** đảm bảo debug flags không bị kế thừa vào production.
-11. **Phát hành canary:** kiểm tra log volume, trace volume và content exposure trước khi rollout toàn bộ.
-12. **Lưu evidence:** ghi version, property snapshot, test results và người phê duyệt.
+1. **Inventory:** list current content properties and where they are configured.
+2. **Verify versions:** identify resolved Spring AI, Spring Boot, Micrometer, tracing bridge, and exporter versions.
+3. **Find legacy keys:** scan for include-prompt, include-completion, include-query-response, include-input.
+4. **Build a data map:** document whether prompt/completion/tool/vector/audio content flows into logs or spans.
+5. **Migrate properties:** replace old names with corresponding log-* names; keep tool include-content per contract.
+6. **Check new boundaries:** especially TTS/transcription/image observations that may appear after upgrading providers/modules.
+7. **Check query content:** verify vector query/filter attributes independently of response logging.
+8. **Run synthetic tests:** use sentinel strings, capture logs and spans.
+9. **Check redaction/access/retention:** confirm downstream sinks enforce corresponding policies.
+10. **Review profiles:** ensure debug flags are never inherited in production.
+11. **Canary release:** inspect log volume, trace volume, and content exposure before full rollout.
+12. **Save evidence:** record versions, property snapshots, test results, and approver.
 
-### Checklist trước khi merge
+### Pre-Merge Checklist
 
-- [ ] ChatClient prompt/completion logging đều false trong production.
-- [ ] ChatModel prompt/completion logging đều false trong production.
-- [ ] include-error-logging được đặt theo policy.
-- [ ] Tool include-content false trừ khi có exception được duyệt.
-- [ ] Image prompt, vector response, TTS text và transcript flags false.
-- [ ] Legacy include-* keys đã được tìm và thay thế.
-- [ ] Không nhầm tool include-content với các property log-*.
-- [ ] Vector query content/filter attributes đã được kiểm tra riêng.
-- [ ] Logs và spans có redaction trước persistence khi content được phép ghi.
-- [ ] RBAC, audit, encryption và retention áp dụng cho mọi sink.
-- [ ] Debug profile không được nạp trong production.
-- [ ] Synthetic tests xác nhận content không rò sang logs/traces ngoài dự kiến.
+- [ ] ChatClient prompt/completion logging are both false in production.
+- [ ] ChatModel prompt/completion logging are both false in production.
+- [ ] include-error-logging is set according to policy.
+- [ ] Tool include-content is false unless an approved exception applies.
+- [ ] Image prompt, vector response, TTS text, and transcript flags are false.
+- [ ] Legacy include-* keys have been found and replaced.
+- [ ] Tool include-content is not confused with log-* properties.
+- [ ] Vector query content/filter attributes have been inspected separately.
+- [ ] Logs and spans apply redaction before persistence when content logging is permitted.
+- [ ] RBAC, auditing, encryption, and retention apply to all sinks.
+- [ ] Debug profiles are never loaded in production.
+- [ ] Synthetic tests confirm content does not leak to logs/traces unexpectedly.
 
-## 12. Sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Bật prompt logging để đo token | Lưu raw prompt không cần thiết | Dùng token usage metrics |
-| Nghĩ log-prompt đưa content vào trace | Query trace không thấy content hoặc team log sai nơi | Kiểm tra logging handler và log backend |
-| Nghĩ include-content của tool chỉ ghi log | Tool args/result xuất hiện trên spans | Kiểm tra trace exporter và backend |
-| Tắt log-query-response rồi cho rằng vector query đã sạch | Query/filter content có thể vẫn là trace attributes | Kiểm tra db.vector.query.content và filters |
-| Giữ property include-* cũ | Cấu hình cũ không còn điều khiển handler như mong đợi | Dùng property log-* theo release |
-| Bật tất cả content flags | Tăng exposure và log volume | Bật đúng boundary cần điều tra |
-| Chỉ kiểm application.yml | Environment variables/ConfigMap ghi đè cấu hình | Kiểm tra effective runtime configuration |
-| Dựa vào sampling để bảo vệ PII | Sampled trace vẫn chứa raw data | Redact/minimize trước export |
-| Đưa tool call ID vào metric tags | Cardinality tăng mạnh | Giữ ID ở trace/log có kiểm soát |
-| Dùng DEBUG production dài hạn | Log volume và data exposure tăng | Giới hạn scope/thời gian, kiểm tra output và tắt sau debug |
+| Enabling prompt logging to measure tokens | Stores raw prompts unnecessarily | Use token usage metrics |
+| Assuming log-prompt puts content into traces | Trace queries miss content or teams log in the wrong place | Check the logging handler and log backend |
+| Assuming tool include-content only writes logs | Tool args/results appear on spans | Check the trace exporter and backend |
+| Disabling log-query-response and assuming vector queries are clean | Query/filter content may still be trace attributes | Inspect db.vector.query.content and filters |
+| Keeping legacy include-* properties | Old config no longer governs handlers as expected | Use release-appropriate log-* properties |
+| Enabling all content flags | Increases exposure and log volume | Enable only the boundary under investigation |
+| Checking only application.yml | Environment variables/ConfigMaps override config | Verify effective runtime configuration |
+| Relying on sampling to protect PII | Sampled traces still carry raw data | Redact/minimize before export |
+| Putting tool call ID in metric tags | Cardinality spikes sharply | Keep IDs in controlled traces/logs |
+| Leaving DEBUG on long-term in production | Log volume and data exposure grow | Limit scope/duration, inspect outputs, disable after debugging |
 
-## 13. Bài luyện tập
+## 13. Practice Exercises
 
-### Bài 1 — Prompt không còn xuất hiện trong trace
+### Exercise 1 — Prompts No Longer Appear in Traces
 
-Sau khi nâng từ Spring AI 1.0.x, dashboard trace không còn thấy gen_ai.prompt, nhưng logs có thể correlate bằng trace ID. Hãy giải thích thay đổi content observation và nơi cần kiểm tra.
+After upgrading from Spring AI 1.0.x, trace dashboards no longer show gen_ai.prompt, yet logs can correlate by trace ID. Explain the content observation change and where to inspect.
 
-### Bài 2 — Chọn property cho ChatClient
+### Exercise 2 — Choosing the Property for ChatClient
 
-Bạn cần kiểm tra prompt sau khi advisor đã bổ sung retrieved context. Property nào phù hợp? Vì sao ChatModel prompt logging có thể quan sát boundary khác?
+You need to inspect the prompt after advisors have added retrieved context. Which property fits? Why might ChatModel prompt logging observe a different boundary?
 
-### Bài 3 — Tool arguments chứa email
+### Exercise 3 — Tool Arguments Contain Email
 
-Một tool nhận email và order ID. Property nào bật arguments/result span attributes? Vì sao không nên bật rộng trong production?
+A tool receives an email and an order ID. Which property enables arguments/result span attributes? Why should it not be broadly enabled in production?
 
-### Bài 4 — Vector response đã tắt nhưng query vẫn nhạy cảm
+### Exercise 4 — Vector Response Is Off Yet Query Remains Sensitive
 
-log-query-response=false nhưng query content vẫn xuất hiện trên span. Giải thích vì sao và đề xuất xử lý.
+log-query-response=false yet query content still appears on spans. Explain why and propose how to handle it.
 
-### Bài 5 — Đổi property cũ
+### Exercise 5 — Updating a Legacy Property
 
-Dự án đang dùng spring.ai.chat.observations.include-prompt. Hãy nêu property mới và cách xác minh sau migration.
+The project currently uses spring.ai.chat.observations.include-prompt. Name the replacement property and how to verify after migration.
 
-### Bài 6 — Theo dõi chi phí mà không log prompt
+### Exercise 6 — Tracking Cost Without Logging Prompts
 
-Bạn cần token usage theo model và operation. Có cần bật log-prompt không? Nêu metric/attributes nên dùng.
+You need token usage by model and operation. Do you need to enable log-prompt? State which metric/attributes to use.
 
-### Bài 7 — Transcription
+### Exercise 7 — Transcription
 
-Ứng dụng mới bật transcription model sau khi nâng lên 2.0.2. Dữ liệu nào được observation handler đọc? Property nào điều khiển transcript logging?
+The application enables a transcription model after upgrading to 2.0.2. What data do observation handlers read? Which property governs transcript logging?
 
-### Bài 8 — Hai boundary cùng ghi
+### Exercise 8 — Both Boundaries Logging
 
-ChatClient và ChatModel cùng bật prompt/completion logging. Rủi ro nào phát sinh? Làm sao giảm trùng lặp?
+Both ChatClient and ChatModel have prompt/completion logging enabled. What risk arises? How do you reduce duplication?
 
-### Bài 9 — Profile debug
+### Exercise 9 — Debug Profile
 
-Thiết kế cách bật prompt logging cho local fixture synthetic, đảm bảo không bị bật trong production.
+Design a way to enable prompt logging for local synthetic fixtures while ensuring it is never enabled in production.
 
-### Bài 10 — Data incident
+### Exercise 10 — Data Incident
 
-Một tool result có secret đã xuất hiện trong trace backend. Hãy nêu các bước containment, xác định scope, xử lý bản lưu và ngăn tái diễn.
+A tool result containing a secret appeared in the trace backend. Outline steps for containment, scope assessment, handling stored copies, and preventing recurrence.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. Content observation được chuyển từ tracing filters sang logging handlers; kiểm tra application log sink và trace-aware correlation thay vì chỉ query span attribute.
-2. Dùng spring.ai.chat.client.observations.log-prompt; ChatModel boundary nằm ở model call, còn ChatClient boundary có thể bao gồm prompt đã được advisor augment.
-3. Dùng spring.ai.tools.observations.include-content=true; property này đưa arguments/result vào span attributes, nên exporter và trace backend có thể nhận PII.
-4. log-query-response điều khiển response documents, không phải công tắc tổng quát cho query content/filter attributes. Kiểm tra db.vector.query.content và áp dụng redaction/custom handling.
-5. Đổi thành spring.ai.chat.observations.log-prompt; kiểm tra effective config và captured logs với sentinel fixture.
-6. Không cần. Dùng gen_ai.client.token.usage, model/provider và operation metadata.
-7. Audio input stream không được observation handler đọc; transcript output có thể được log bằng spring.ai.audio.transcription.observations.log-transcript, mặc định false.
-8. Cùng content có thể được ghi ở nhiều boundary. Chọn một boundary theo mục tiêu debug và tắt cờ ở boundary còn lại.
-9. Đặt flags trong application-local.yml, chỉ dùng synthetic data, xác minh profile production không load local và thêm CI test.
-10. Tắt content export, khóa quyền truy cập, xác định trace IDs/time range/sinks/backup, xử lý retention/deletion theo incident policy, rotate secret nếu cần, thêm test để ngăn lặp lại.
+1. Content observation moved from tracing filters to logging handlers; check the application log sink and trace-aware correlation rather than querying only span attributes.
+2. Use spring.ai.chat.client.observations.log-prompt; the ChatModel boundary sits at the model call, whereas the ChatClient boundary can capture prompts already augmented by advisors.
+3. Use spring.ai.tools.observations.include-content=true; this property puts arguments/results into span attributes, so exporters and trace backends may receive PII.
+4. log-query-response governs response documents, not as a blanket switch for query content/filter attributes. Inspect db.vector.query.content and apply redaction/custom handling.
+5. Change to spring.ai.chat.observations.log-prompt; verify effective config and captured logs with a sentinel fixture.
+6. No. Use gen_ai.client.token.usage along with model/provider and operation metadata.
+7. Audio input streams are not read by observation handlers; transcript output can be logged via spring.ai.audio.transcription.observations.log-transcript, which defaults to false.
+8. The same content can be recorded at multiple boundaries. Pick one boundary matching the debug goal and disable the flag at the other boundary.
+9. Place flags in application-local.yml, use synthetic data only, verify the production profile does not load local, and add a CI test.
+10. Disable content export, lock down access, identify trace IDs/time range/sinks/backups, enforce retention/deletion per incident policy, rotate secrets if needed, and add tests to prevent recurrence.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 1.0.9 — Observability](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html): property log-prompt, include-input deprecated, high-cardinality attributes và vector response logging.
-- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): content logging properties/defaults cho ChatClient, ChatModel, tool, image, vector, TTS và transcription.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): chuyển content observation từ tracing sang logging, property renames và TracingAwareLoggingObservationHandler.
-- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): thay đổi observability trong quá trình nâng cấp.
-- [Spring AI 2.0.2 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): bổ sung observations cho TTS, transcription và Stability AI image; content handlers mặc định off.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool arguments/result có thể export dưới dạng span attributes; include-content mặc định false.
-- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging configuration và log output của ứng dụng.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace propagation và correlation trong Spring ecosystem.
-- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers và context.
-- [OpenTelemetry — Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): cân nhắc xử lý dữ liệu nhạy cảm trong telemetry pipeline.
+- [Spring AI 1.0.9 — Observability](https://docs.spring.io/spring-ai/reference/1.0/observability/index.html): `log-prompt` properties, deprecated `include-input`, high-cardinality attributes, and vector response logging.
+- [Spring AI 2.1.0 — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): content logging properties/defaults for ChatClient, ChatModel, tool, image, vector, TTS, and transcription.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): moving content observation from tracing to logging, property renames, and `TracingAwareLoggingObservationHandler`.
+- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): observability changes during upgrade.
+- [Spring AI 2.0.2 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): added observations for TTS, transcription, and Stability AI image; content handlers off by default.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool arguments/results exportable as span attributes; `include-content` defaults to false.
+- [Spring Boot — Logging](https://docs.spring.io/spring-boot/reference/features/logging.html): logging configuration and application log output.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace propagation and correlation in the Spring ecosystem.
+- [Micrometer Observation](https://docs.micrometer.io/micrometer/reference/observation.html): Observation lifecycle, handlers, and context.
+- [OpenTelemetry — Sensitive Data](https://opentelemetry.io/docs/security/handling-sensitive-data/): considerations for handling sensitive data in telemetry pipelines.
 
-**Kết luận:** Spring AI giữ các content logging switches ở trạng thái false theo mặc định, nhưng mỗi boundary có property riêng: ChatClient, ChatModel, tool, image, vector response, TTS và transcription. Khi nâng cấp, cần đổi các property include-* cũ sang log-*, hiểu rằng prompt/completion content đã chuyển sang logging handlers, và kiểm tra tool arguments/result được export vào spans khi include-content=true. Đặc biệt, không suy luận log-query-response=false đã loại bỏ vector query/filter attributes. Hãy giữ raw content tắt trong production, chỉ bật đúng boundary cho fixture đã sanitise, redaction trước persistence và áp dụng access/retention cho mọi log và trace sink.
+**Conclusion:** Spring AI keeps content logging switches set to false by default, but each boundary has its own property: ChatClient, ChatModel, tool, image, vector response, TTS, and transcription. When upgrading, update legacy `include-*` properties to `log-*`, understand that prompt/completion content moved to logging handlers, and audit tool arguments/results exported into spans when `include-content=true`. In particular, do not assume `log-query-response=false` removes vector query/filter attributes. Keep raw content disabled in production, enable only the targeted boundary for sanitized fixtures, redact before persistence, and enforce access and retention policies across every log and trace sink.

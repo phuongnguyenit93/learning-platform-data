@@ -1,30 +1,30 @@
-# Test cấu hình mặc định không mở quyền ngoài ý muốn
+# Testing That Default Configurations Do Not Unintentionally Open Permissions
 
-Trong ứng dụng Spring Modulith, mỗi module có thể bổ sung REST controller, endpoint nội bộ hoặc một bean cấu hình mới. Một thay đổi nhỏ như thêm `/api/orders/export`, mở rộng `requestMatchers("/api/**")` hay dùng profile kiểm thử để bỏ bộ lọc có thể vô tình cho phép truy cập chức năng chưa được cấp quyền. Bài này tập trung vào một yêu cầu có thể kiểm chứng: **mọi đường dẫn và phương thức HTTP chưa được cấp quyền tường minh phải bị từ chối theo mặc định**.
+In a Spring Modulith application, any module may add a REST controller, an internal endpoint, or a new configuration bean. A small change such as adding `/api/orders/export`, broadening `requestMatchers("/api/**")`, or using a test profile to skip filters can accidentally expose functionality without authorization. This lesson focuses on one verifiable requirement: **every HTTP path and method not explicitly authorized must be denied by default**.
 
-`ApplicationModules.verify()` bảo vệ cấu trúc phụ thuộc giữa module, còn `MockMvc` với Spring Security bảo vệ hợp đồng truy cập HTTP. Cần kiểm thử cả hai, vì một ứng dụng có ranh giới module hợp lệ vẫn có thể để lộ endpoint.
+`ApplicationModules.verify()` protects the dependency structure between modules, while `MockMvc` with Spring Security protects the HTTP access contract. Both must be tested, because an application with valid module boundaries can still expose endpoints unintentionally.
 
-## 1. Định nghĩa chính xác trạng thái “mặc định không mở quyền”
+## 1. Define precisely what "default-closed permissions" means
 
-Quy tắc **fail closed** ở lớp HTTP có ba phần:
+The **fail-closed** rule at the HTTP layer has three parts:
 
-1. Chỉ khai báo `permitAll()` cho đường dẫn **và phương thức** thật sự công khai; không dùng tiền tố quá rộng vì tiện.
-2. Chỉ khai báo quyền nghiệp vụ cho các hành động đã biết, chẳng hạn `CUSTOMER` được xem/tạo đơn và `ADMIN` được chạy tác vụ bảo trì.
-3. Kết thúc danh sách bằng `anyRequest().denyAll()` để endpoint mới, HTTP method mới và đường dẫn bị bỏ sót không được mở tự động.
+1. Declare `permitAll()` only for paths **and HTTP methods** that are genuinely public; never use overly broad prefixes for convenience.
+2. Declare business roles/authorities only for known actions, such as `CUSTOMER` viewing/creating orders and `ADMIN` running maintenance tasks.
+3. End the list with `anyRequest().denyAll()` so newly added endpoints, HTTP methods, and overlooked paths are never opened automatically.
 
-Phân biệt ba tình huống trong kết quả test:
+Distinguish three outcomes in test results:
 
-| Tình huống | Mã HTTP thường mong đợi | Điều được chứng minh |
+| Scenario | Typically expected HTTP code | What is proven |
 | --- | --- | --- |
-| Chưa đăng nhập vào tài nguyên yêu cầu xác thực | `401 Unauthorized` khi ứng dụng dùng HTTP Basic/Bearer | Cơ chế xác thực và entry point hoạt động |
-| Đã xác thực nhưng không có quyền cần thiết | `403 Forbidden` | Chính sách phân quyền chặn đúng |
-| Đã xác thực, gọi route chưa được liệt kê, dùng `denyAll` | `403 Forbidden` | Cấu hình mặc định từ chối truy cập |
+| Unauthenticated access to a protected resource | `401 Unauthorized` when using HTTP Basic/Bearer | Authentication mechanism and entry point work |
+| Authenticated without the required authority | `403 Forbidden` | Authorization policy blocks properly |
+| Authenticated, calling an unlisted route, using `denyAll` | `403 Forbidden` | Default configuration denies access |
 
-Mã `401` có thể đổi thành `302` khi ứng dụng dùng form login, hoặc có định dạng lỗi riêng nếu cấu hình `AuthenticationEntryPoint`. Test phải dựa trên **cơ chế xác thực thực tế**, không mặc định mọi dự án đều trả `401`. Với request `POST` thiếu CSRF token, bộ lọc CSRF thường trả `403` **trước khi** kiểm tra quyền; do đó cần gắn token hợp lệ khi mục tiêu test là xác thực hoặc phân quyền.
+The `401` status may become `302` when using form login, or use a custom error format when a custom `AuthenticationEntryPoint` is configured. Tests must reflect the **actual authentication mechanism**, never assuming every project returns `401`. For `POST` requests missing a CSRF token, the CSRF filter usually returns `403` **before** checking permissions; therefore supply a valid token whenever the test target is authentication or authorization.
 
-## 2. Tạo chính sách mẫu có tuyến công khai hữu hạn
+## 2. Create a sample policy with finite public routes
 
-Giả sử ứng dụng `ShopApplication` có module `orders`; API phục vụ khách hàng và một tác vụ bảo trì nội bộ. Ví dụ dùng Spring MVC, Spring Security 6/7, HTTP Basic để mã trạng thái xác thực dễ quan sát và giữ **CSRF bật**. Trong dự án dùng JWT hoặc session, giữ nguyên ý tưởng phân quyền nhưng thay phần xác thực tương ứng.
+Suppose `ShopApplication` contains an `orders` module; the API serves customers plus one internal maintenance operation. The example uses Spring MVC, Spring Security 6/7, HTTP Basic so authentication status codes are easy to observe, and keeps **CSRF enabled**. In projects using JWT or sessions, keep the same authorization design while swapping the authentication layer accordingly.
 
 ```java
 package example.shop.security;
@@ -58,7 +58,7 @@ public class AccessPolicy {
 }
 ```
 
-Để các phép thử có phản hồi HTTP rõ ràng, giả định các route tương ứng được triển khai như sau (minh họa hợp đồng controller; trong hệ thống thực, controller gọi application service và có thể dùng cơ sở dữ liệu):
+So that the tests receive clear HTTP responses, assume the corresponding routes are implemented as follows (illustrating the controller contract; in a real system, controllers invoke application services and may use a database):
 
 ```java
 package example.shop.orders;
@@ -94,32 +94,32 @@ class OrdersHttpApi {
 }
 ```
 
-Các matcher cụ thể được xử lý trước `anyRequest().denyAll()`. Nếu ai đó thêm `GET /api/orders/export` mà chưa cập nhật chính sách, người có vai trò `ADMIN` cũng bị từ chối; đây là hành vi có chủ đích. `hasRole("ADMIN")` so khớp authority `ROLE_ADMIN`; không viết `hasRole("ROLE_ADMIN")` vì Spring Security đã bổ sung tiền tố `ROLE_`. Endpoint `/internal/**` vẫn cần bảo vệ ở lớp HTTP dù URL có chữ “internal”.
+Specific matchers are evaluated before `anyRequest().denyAll()`. If someone adds `GET /api/orders/export` without updating the policy, even callers with the `ADMIN` role are denied; this is intentional. `hasRole("ADMIN")` matches the `ROLE_ADMIN` authority; do not write `hasRole("ROLE_ADMIN")` because Spring Security adds the `ROLE_` prefix automatically. Endpoints under `/internal/**` still require HTTP-layer protection even though the URL contains the word "internal."
 
-## 3. Biến chính sách thành ma trận kiểm thử
+## 3. Turn the policy into a test matrix
 
-Trước khi viết JUnit, ghi một ma trận kỳ vọng có cả tình huống thành công và bị từ chối. Ma trận dưới đây gắn với chính sách mẫu ở mục 2:
+Before writing JUnit tests, write down an expected matrix covering both allowed and denied cases. The matrix below matches the sample policy in section 2:
 
-| Yêu cầu | Người gọi | CSRF | Kỳ vọng |
+| Request | Caller | CSRF | Expected |
 | --- | --- | --- | --- |
-| `GET /api/public/ping` | Ẩn danh | Không cần | `200` |
-| `GET /api/orders` | Ẩn danh | Không cần | `401` |
-| `GET /api/orders` | `CUSTOMER` | Không cần | `200` |
-| `POST /api/orders` | `CUSTOMER` | Hợp lệ | `201` |
-| `POST /api/orders` | `ADMIN` | Hợp lệ | `403` |
-| `POST /internal/orders/reindex` | `CUSTOMER` | Hợp lệ | `403` |
-| `POST /internal/orders/reindex` | `ADMIN` | Hợp lệ | `202` |
-| `POST /internal/orders/reindex` | `ADMIN` | Thiếu | `403` |
-| `GET /api/orders/export` | `ADMIN` | Không cần | `403` |
-| `POST /api/public/ping` | `ADMIN` | Hợp lệ | `403` |
+| `GET /api/public/ping` | Anonymous | Not needed | `200` |
+| `GET /api/orders` | Anonymous | Not needed | `401` |
+| `GET /api/orders` | `CUSTOMER` | Not needed | `200` |
+| `POST /api/orders` | `CUSTOMER` | Valid | `201` |
+| `POST /api/orders` | `ADMIN` | Valid | `403` |
+| `POST /internal/orders/reindex` | `CUSTOMER` | Valid | `403` |
+| `POST /internal/orders/reindex` | `ADMIN` | Valid | `202` |
+| `POST /internal/orders/reindex` | `ADMIN` | Missing | `403` |
+| `GET /api/orders/export` | `ADMIN` | Not needed | `403` |
+| `POST /api/public/ping` | `ADMIN` | Valid | `403` |
 
-Hai dòng cuối rất quan trọng: chúng kiểm tra **quy tắc mặc định** và **giới hạn phương thức**. Một test chỉ khẳng định `GET /api/public/ping` trả `200` không phát hiện việc vô tình dùng `requestMatchers("/api/public/**").permitAll()`.
+The last two rows are critical: they test the **default deny rule** and **HTTP method restrictions**. A test asserting only that `GET /api/public/ping` returns `200` will not catch an accidental `requestMatchers("/api/public/**").permitAll()`.
 
-Khi thay HTTP Basic bằng form login, đổi riêng oracle `401` cho người ẩn danh theo entry point. Các kỳ vọng `403` cho người đã xác thực vẫn thể hiện chính sách từ chối quyền.
+When replacing HTTP Basic with form login, adjust the anonymous `401` oracle according to the entry point. The `403` expectations for authenticated users still reflect the authorization deny policy.
 
-## 4. Viết JUnit kiểm tra HTTP thật qua Spring Security
+## 4. Write JUnit tests verifying real HTTP through Spring Security
 
-Dùng `@SpringBootTest` để tải cấu hình bảo mật ứng dụng và `@AutoConfigureMockMvc` để chạy request qua servlet filters. Cần dependency test Spring Security (chẳng hạn `spring-security-test`), cùng JUnit 5 và Spring Boot test. Đoạn dưới là ví dụ test chạy được khi `ShopApplication` và controller ở mục 2 đã có trong classpath.
+Use `@SpringBootTest` to load the application's security configuration and `@AutoConfigureMockMvc` to run requests through servlet filters. You need the Spring Security test dependency (such as `spring-security-test`), JUnit 5, and Spring Boot Test. The snippet below is runnable once `ShopApplication` and the controller from section 2 are on the classpath.
 
 ```java
 package example.shop;
@@ -192,13 +192,13 @@ class DefaultAccessPolicyIT {
 }
 ```
 
-`user("alice").roles("CUSTOMER")` tạo principal kiểm thử trong request; nó **không xác minh mật khẩu thật**. Các test trên xác minh đường đi qua bộ lọc và quy tắc phân quyền. Muốn kiểm chứng login, HTTP Basic hoặc JWT thật, bổ sung test riêng dùng cơ chế xác thực của sản phẩm và user/token kiểm thử do test context quản lý.
+`user("alice").roles("CUSTOMER")` injects a test principal into the request; it **does not verify real passwords**. The tests above verify filter traversal and authorization rules. To verify real login, HTTP Basic, or JWT flows, add dedicated tests exercising the production authentication mechanism with test-context-managed users/tokens.
 
-Lưu ý phiên bản: Spring Boot **4.x** chuyển `AutoConfigureMockMvc` sang `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc` và cần test dependency Web MVC tương ứng; các ví dụ còn lại vẫn giữ ý nghĩa. Giữ cấu hình `@AutoConfigureMockMvc` mặc định áp dụng filters; không bật `addFilters = false` trong bộ test cổng bảo mật.
+Version note: Spring Boot **4.x** moves `AutoConfigureMockMvc` to `org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc` and requires the corresponding Web MVC test dependency; the remaining examples retain their meaning. Keep `@AutoConfigureMockMvc`'s default filter application; never set `addFilters = false` in security-gate test suites.
 
-## 5. Cố ý gửi POST thiếu hoặc sai CSRF token
+## 5. Intentionally send POST with missing or invalid CSRF tokens
 
-Nếu ứng dụng dùng cookie/session hoặc cách xác thực chịu ảnh hưởng của trình duyệt, CSRF là một lớp bảo vệ riêng với phân quyền. Người có `ADMIN` chưa đủ để gọi `POST` khi CSRF token vắng mặt hoặc không hợp lệ. Đặt các test sau trong lớp `DefaultAccessPolicyIT` ở mục 4:
+If the application uses cookies/sessions or browser-exposed authentication, CSRF is a separate protection layer from authorization. Holding `ADMIN` is not enough to invoke `POST` when the CSRF token is absent or invalid. Place these tests inside `DefaultAccessPolicyIT` from section 4:
 
 ```java
 @Test
@@ -217,15 +217,15 @@ void invalidCsrfTokenIsRejected() throws Exception {
 }
 ```
 
-Đừng suy luận từ một test `POST` trả `403` rằng phân quyền đã đúng: rất có thể **chỉ CSRF đang chặn**. Vì vậy các test kiểm tra vai trò ở mục 4 cố ý dùng `with(csrf())`, còn hai test ở mục này cố ý bỏ hoặc làm sai token.
+Never conclude from a `POST` test returning `403` that authorization works: it is very possible **only CSRF blocked it**. That is why role checks in section 4 deliberately include `with(csrf())`, whereas the two tests here deliberately omit or corrupt the token.
 
-Nếu API hoàn toàn stateless và dự án chủ động tắt CSRF vì dùng Bearer token không tự được trình duyệt gửi, hãy ghi rõ mô hình đe dọa và thay kiểm thử bằng bảo vệ phù hợp; không sao chép `csrf.disable()` từ một ví dụ khác chỉ để test xanh.
+If an API is strictly stateless and the project intentionally disables CSRF because it uses Bearer tokens not auto-sent by browsers, document the threat model and replace this check with appropriate protections; never copy `csrf.disable()` from another example just to make tests green.
 
-## 6. Khóa các route chưa khai báo bằng regression test
+## 6. Lock down undeclared routes with regression tests
 
-Khi một module mới thêm controller hoặc thay đổi URL, lỗi phổ biến là matcher có wildcard quá rộng, ví dụ `"/api/**"` được `permitAll()`. Tạo phép thử âm có cả endpoint “chưa tồn tại” để quy định rằng mọi route mới phải được duyệt chính sách.
+When a new module adds controllers or changes URLs, a common bug is an overly broad wildcard matcher such as `"/api/**"` with `permitAll()`. Write negative tests including "nonexistent" endpoints to enforce the rule that every new route must undergo policy review.
 
-Thêm vào `DefaultAccessPolicyIT`:
+Add to `DefaultAccessPolicyIT`:
 
 ```java
 import org.junit.jupiter.params.ParameterizedTest;
@@ -251,20 +251,20 @@ void publicGetDoesNotMakeOtherMethodsPublic() throws Exception {
 }
 ```
 
-Hai import `org.junit.jupiter.params.*` đặt cùng các import khác ở đầu lớp Java khi tích hợp. Trong bộ fixture này, `403` đến từ `denyAll` **trước khi** MVC xét có controller xử lý URL hay không. Nếu bỏ filter, route chưa tồn tại thường sẽ cho `404/405`, khiến test thất bại và cảnh báo rằng đường bảo vệ đã đổi.
+Put the two `org.junit.jupiter.params.*` imports with the other imports at the top of the Java class when integrating. In this fixture, `403` comes from `denyAll` **before** MVC even checks whether a controller handles the URL. If the filter is removed, nonexistent routes typically return `404/405`, failing the test and warning that the security gate changed.
 
-Khi một endpoint mới thực sự được triển khai, cập nhật ma trận theo yêu cầu nghiệp vụ: thêm matcher tối thiểu, test người được quyền và ít nhất một nhóm người **không** được quyền. Đừng xóa test âm chỉ vì một route bắt đầu tồn tại; chuyển nó thành một test phân quyền có kỳ vọng rõ ràng.
+When a new endpoint is genuinely implemented, update the matrix per business requirements: add the minimal matcher, test an authorized role, and test at least one **unauthorized** group. Never delete a negative test simply because a route starts existing; convert it into an authorization test with explicit expectations.
 
-## 7. Chặn lỗ hổng từ test profile và servlet filter bị bỏ qua
+## 7. Block loopholes from test profiles and bypassed servlet filters
 
-Một cấu hình production đúng vẫn có thể bị kiểm thử sai nếu test context không tải `SecurityFilterChain`. Kiểm tra các điểm sau trong dự án:
+A correct production configuration can still be mis-tested if the test context fails to load `SecurityFilterChain`. Check the following across the project:
 
-- Không đặt `@Profile("!test")` lên cấu hình bảo mật cốt lõi khi bộ test dùng `@ActiveProfiles("test")`.
-- Không dùng `@AutoConfigureMockMvc(addFilters = false)` hoặc `MockMvcBuilders.standaloneSetup(controller)` trong bộ test cần kiểm chứng chính sách filter chain đầy đủ.
-- Không dùng bean `SecurityFilterChain` giả với `anyRequest().permitAll()` trong cấu hình test. Nếu test cần mock dịch vụ ngoài, mock **service phụ thuộc**, không mock chính sách phân quyền.
-- Nếu có nhiều `SecurityFilterChain` cùng `@Order` và `securityMatcher(...)`, thử request qua **từng phạm vi**; chain ưu tiên cao có thể bắt request trước chính sách mặc định.
+- Never annotate core security configuration with `@Profile("!test")` when tests run with `@ActiveProfiles("test")`.
+- Never use `@AutoConfigureMockMvc(addFilters = false)` or `MockMvcBuilders.standaloneSetup(controller)` in suites verifying full filter-chain policies.
+- Never register a fake `SecurityFilterChain` bean with `anyRequest().permitAll()` in test configs. If tests need to mock external services, mock **dependent services**, not authorization policies.
+- If multiple `SecurityFilterChain` beans exist with `@Order` and `securityMatcher(...)`, test requests across **every scope**; a higher-priority chain might intercept requests before the default policy.
 
-Có thể thêm một assertion kiểm tra bean hạ tầng được tạo trong ngữ cảnh test:
+You can add an assertion checking that the infrastructure bean exists in the test context:
 
 ```java
 @Autowired
@@ -278,11 +278,11 @@ void securityFilterChainIsRegistered() {
 }
 ```
 
-Assertion về bean là kiểm tra bổ sung; test gửi HTTP ẩn danh trong mục 4 vẫn là bằng chứng mạnh hơn rằng filter **thật sự được áp dụng** cho route cụ thể. Với Spring Security method security (`@PreAuthorize`), phải bật cấu hình method security thực tế và bổ sung test service riêng; chỉ có filter chain không đảm bảo chặn được tất cả lời gọi trực tiếp từ module khác.
+The bean assertion is a supplementary check; the anonymous HTTP tests in section 4 remain stronger proof that the filter **is actually applied** to specific routes. For Spring Security method security (`@PreAuthorize`), enable the real method security configuration and add dedicated service tests; a filter chain alone cannot stop direct Java calls from other modules.
 
-## 8. Đặt kiểm thử bảo mật đúng chỗ trong Spring Modulith
+## 8. Place security tests in the right spot in Spring Modulith
 
-`ApplicationModules` kiểm tra phụ thuộc tĩnh giữa module. Chạy nó thành một JUnit độc lập để ngăn một module mới truy cập package `internal` không được phép hoặc tạo vòng phụ thuộc:
+`ApplicationModules` checks static inter-module dependencies. Run it as a standalone JUnit test to prevent a new module from accessing forbidden `internal` packages or forming dependency cycles:
 
 ```java
 package example.shop;
@@ -299,44 +299,44 @@ class ModuleBoundariesTest {
 }
 ```
 
-Ngược lại, `@ApplicationModuleTest` mặc định bootstrap **chỉ module chứa test** (`STANDALONE`); có thể chọn `DIRECT_DEPENDENCIES` hoặc `ALL_DEPENDENCIES`. Nó hữu ích để test service/repository/sự kiện trong module `orders`, nhưng có thể **không nạp** cấu hình bảo mật thuộc module `security`. Vì vậy:
+By contrast, `@ApplicationModuleTest` defaults to bootstrapping **only the module containing the test** (`STANDALONE`); it can also choose `DIRECT_DEPENDENCIES` or `ALL_DEPENDENCIES`. It is great for testing services, repositories, and events inside `orders`, yet it may **not load** security configurations located in a `security` module. Therefore:
 
-- Dùng `@SpringBootTest` + `@AutoConfigureMockMvc` cho bộ test cổng truy cập HTTP cuối cùng của ứng dụng.
-- Dùng `@ApplicationModuleTest` cho những kịch bản nghiệp vụ theo module, và chỉ dùng nó làm test HTTP security nếu đã xác minh chain sản xuất được tải đầy đủ.
-- Dùng `ApplicationModules.of(...).verify()` riêng để bảo vệ ranh giới kiến trúc; một lần `verify()` thành công **không nói gì** về việc route có bị mở công khai hay không.
+- Use `@SpringBootTest` + `@AutoConfigureMockMvc` for the application's final HTTP access gate suite.
+- Use `@ApplicationModuleTest` for module-scoped business scenarios, and use it for HTTP security testing only if you have verified the production chain is fully loaded.
+- Run `ApplicationModules.of(...).verify()` separately to protect architectural boundaries; a passing `verify()` **says nothing** about whether routes were left open publicly.
 
-Nếu module xuất bản domain event sau một request hợp lệ, có thể kiểm tra event bằng `Scenario` trong test module, nhưng quyền HTTP vẫn phải được kiểm tra từ đầu request ở ngữ cảnh có Security filter. Đó là hai bất biến khác nhau.
+If a module publishes a domain event after a valid request, you can test the event with `Scenario` in module tests, while HTTP permissions must still be verified from the start of the request in a context with Security filters active. They are two distinct invariants.
 
-## 9. Kiểm soát Actuator và nhiều filter chain
+## 9. Control Actuator and multiple filter chains
 
-Spring Boot Actuator có tuyến quản trị nằm ngoài controller nghiệp vụ. Sau khi ứng dụng tự định nghĩa `SecurityFilterChain`, không nên giả định các quy tắc bảo mật Actuator mặc định vẫn bảo vệ theo ý muốn. Khi dùng Actuator trong **cùng servlet context**, có thể thêm matcher chuyên biệt **trước** `anyRequest().denyAll()`:
+Spring Boot Actuator exposes management routes outside business controllers. Once an application defines its own `SecurityFilterChain`, do not assume default Actuator security rules still protect things as intended. When Actuator shares **the same servlet context**, add specialized matchers **before** `anyRequest().denyAll()`:
 
 ```java
-// Trong authorizeHttpRequests(...) của ứng dụng có Actuator:
+// Inside authorizeHttpRequests(...) of an application with Actuator:
 .requestMatchers(EndpointRequest.to("health")).permitAll()
 .requestMatchers(EndpointRequest.toAnyEndpoint()).hasRole("OPS")
-// Các route nghiệp vụ đã liệt kê...
+// Listed business routes...
 .anyRequest().denyAll()
 ```
 
-Import `org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest` khi module Actuator có trên classpath. Mỗi endpoint còn phụ thuộc cấu hình exposure: route chưa được expose không thể xem như một endpoint quản trị đang hoạt động. Nếu health có chi tiết nhạy cảm, dùng chính sách hiển thị health detail phù hợp thay vì chỉ dựa vào `permitAll()`.
+Import `org.springframework.boot.actuate.autoconfigure.security.servlet.EndpointRequest` when the Actuator module is on the classpath. Every endpoint also depends on exposure configuration: an unexposed route cannot be treated as an active management endpoint. If `health` contains sensitive details, configure an appropriate health-details visibility policy rather than relying solely on `permitAll()`.
 
-Ma trận quản trị cần xác minh ít nhất: `health` được truy cập theo đúng chủ trương; endpoint quản trị **đã expose** như `metrics`/`env` bị từ chối với người ẩn danh hoặc người thiếu `OPS`; người có `OPS` chỉ truy cập những endpoint dự kiến. Khi `management.server.port` khác cổng ứng dụng, `MockMvc` trên application context có thể không chạm vào management context: hãy kiểm thử HTTP qua **cổng quản trị thật** trong một integration test chạy server ngẫu nhiên hoặc test riêng management context.
+The management matrix should verify at minimum: `health` is accessible per policy; **exposed** management endpoints like `metrics`/`env` reject anonymous users and callers lacking `OPS`; `OPS` users reach only intended endpoints. When `management.server.port` differs from the application port, `MockMvc` on the application context may not reach the management context: test HTTP against the **real management port** in an integration test running a random server port or a dedicated management-context test.
 
-## 10. Chốt quality gate trong CI và kiểm chứng test bắt được lỗi
+## 10. Lock in CI quality gates and verify tests catch bugs
 
-Trong pipeline, chạy bộ kiểm thử truy cập cùng với `ModuleBoundariesTest` mỗi lần đổi controller, cấu hình security, khai báo module hoặc dependency Spring. Với Gradle/Maven, bước chạy test có thể là `./gradlew test` hoặc `./mvnw test` tùy build của dự án; không cần dịch chuyển test sang giai đoạn deploy mới phát hiện route mở nhầm.
+In the pipeline, run the access-policy suite alongside `ModuleBoundariesTest` on every change to controllers, security configs, module declarations, or Spring dependencies. With Gradle/Maven, the command can be `./gradlew test` or `./mvnw test` depending on your project's build; there is no need to wait until deployment to catch an accidentally opened route.
 
-Một quality gate đạt yêu cầu khi:
+A quality gate passes muster when:
 
-1. Test xác nhận ít nhất một route công khai **được phép**, một route cần đăng nhập **chặn ẩn danh**, một vai trò sai **bị 403**, và vai trò đúng **thành công**.
-2. Có test `POST` với token CSRF hợp lệ và trường hợp token sai/thiếu nếu ứng dụng cần CSRF.
-3. Có negative test cho route hoặc HTTP method **chưa cấp quyền** và các endpoint quản trị được expose.
-4. Dùng production `SecurityFilterChain`; không có profile test tự động mở quyền, không tắt filter trong `MockMvc`.
-5. `ApplicationModules.verify()` thành công, đồng thời test không xem kết quả đó là bằng chứng thay thế phân quyền HTTP.
+1. Tests prove at least one public route **is allowed**, one login-required route **blocks anonymous callers**, a wrong role **gets 403**, and the right role **succeeds**.
+2. `POST` tests cover both valid CSRF tokens and missing/invalid tokens when the app requires CSRF.
+3. Negative tests cover **unpermitted** routes or HTTP methods and exposed management endpoints.
+4. Production `SecurityFilterChain` is used; no test profile automatically opens access and no filters are disabled in `MockMvc`.
+5. `ApplicationModules.verify()` passes, while tests do not treat its result as a substitute for HTTP authorization.
 
-Nên thực hiện một **mutation check có kiểm soát trên nhánh tạm**: thử đổi `anyRequest().denyAll()` thành `permitAll()` rồi chạy lại bộ test. Những test route chưa liệt kê ở mục 6 phải thất bại. Hoàn nguyên thay đổi ngay sau khi quan sát kết quả. Nếu tất cả test vẫn xanh, bộ test chưa bảo vệ được chính mục tiêu “cấu hình mặc định không mở quyền”.
+Perform a **controlled mutation check on a temporary branch**: change `anyRequest().denyAll()` to `permitAll()` and re-run the suite. The unlisted-route tests in section 6 must fail. Revert the change immediately after observing the result. If all tests remain green, the suite is not yet protecting the goal that "default configurations do not open permissions."
 
-**Tình huống thực hành:** nhóm `orders` thêm `GET /api/orders/export` nhưng quên cập nhật access policy. Với cấu hình `denyAll`, request bị từ chối cho đến khi team quy định vai trò hợp lệ và thêm test cho cả trường hợp được phép/bị từ chối. Như vậy một endpoint mới không trở thành API công khai chỉ vì đã được deploy.
+**Practical scenario:** the `orders` team adds `GET /api/orders/export` and forgets to update the access policy. With `denyAll` configured, requests are rejected until the team defines valid roles and adds tests for both allowed and denied cases. That keeps new endpoints from becoming public APIs just because they were deployed.
 
-**Tài liệu đối chiếu:** [Spring Security – MockMvc setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [Spring Security – CSRF tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html), [Spring Modulith – Integration Testing](https://docs.spring.io/spring-modulith/reference/testing.html), [Spring Modulith – Verification](https://docs.spring.io/spring-modulith/reference/verification.html).
+**Reference documentation:** [Spring Security – MockMvc setup](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/setup.html), [Spring Security – CSRF tests](https://docs.spring.io/spring-security/reference/servlet/test/mockmvc/csrf.html), [Spring Modulith – Integration Testing](https://docs.spring.io/spring-modulith/reference/testing.html), [Spring Modulith – Verification](https://docs.spring.io/spring-modulith/reference/verification.html).

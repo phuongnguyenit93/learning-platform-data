@@ -1,16 +1,16 @@
-# Tên tham số constructor và tùy chọn biên dịch -parameters
+# Constructor Parameter Names and the -parameters Compiler Option
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Spring Data Neo4j (SDN) có thể tạo object entity bằng cách gọi constructor. Để truyền đúng giá trị vào từng tham số, Spring Data cần biết tham số đó tương ứng với property nào của entity. Với class Java thông thường, tên tham số có thể không được giữ trong bytecode nếu dự án không bật tùy chọn biên dịch `-parameters`.
+Spring Data Neo4j (SDN) can instantiate entity objects by calling a constructor. To pass the right value into each parameter, Spring Data needs to know which entity property each parameter corresponds to. For regular Java classes, parameter names may not be preserved in bytecode if the project does not enable the `-parameters` compiler option.
 
-Bài học này giải thích cách constructor binding hoạt động, vì sao tên tham số cần khớp với tên property, cách bật `-parameters` trong Maven và Gradle, và cách kiểm tra metadata sau khi biên dịch. Bạn cũng sẽ biết khi nào cần `@PersistenceCreator`, `@ConstructorProperties` hoặc constructor của Java record.
+This lesson explains how constructor binding works, why parameter names must match property names, how to enable `-parameters` in Maven and Gradle, and how to inspect metadata after compilation. You will also learn when `@PersistenceCreator`, `@ConstructorProperties`, or a Java record constructor is needed.
 
-## 1. Vì sao SDN cần tên tham số constructor?
+## 1. Why Does SDN Need Constructor Parameter Names?
 
-Khi SDN đọc một node Neo4j và ánh xạ thành entity Java, framework phải tạo một object rồi gán các giá trị property. Với entity có constructor nhận tham số, Spring Data dùng thông tin về constructor để xác định giá trị nào được truyền vào từng tham số.
+When SDN reads a Neo4j node and maps it to a Java entity, the framework must create an object and populate its property values. For entities with parameterized constructors, Spring Data uses constructor information to determine which value gets passed to each parameter.
 
-Ví dụ node có các property `id`, `name` và `age`. Entity Java tương ứng:
+For example, suppose a node has properties `id`, `name`, and `age`. The corresponding Java entity:
 
 ```java
 @Node("Person")
@@ -43,37 +43,37 @@ public class Person {
 }
 ```
 
-Khi đọc node, SDN cần biết:
+When reading the node, SDN needs to know:
 
-| Tham số constructor | Property của entity | Giá trị lấy từ node |
+| Constructor Parameter | Entity Property | Value Read from Node |
 |---|---|---|
-| `id` | `id` | Mã định danh |
-| `name` | `name` | Tên người |
-| `age` | `age` | Tuổi |
+| `id` | `id` | Identifier |
+| `name` | `name` | Person's name |
+| `age` | `age` | Age |
 
-Spring Data ánh xạ tham số constructor theo tên property. Do đó, tên tham số cần tương ứng với tên property mà Spring Data nhận diện trong entity. Nếu tên tham số không thể được khám phá, framework có thể không xác định được giá trị nào cần truyền vào tham số đó và quá trình ánh xạ có thể thất bại.
+Spring Data maps constructor parameters by property name. Therefore, parameter names must match the property names that Spring Data recognizes on the entity. If parameter names cannot be discovered, the framework may be unable to determine which value to pass to a parameter and mapping may fail.
 
-Điều này đặc biệt quan trọng với entity bất biến (immutable entity), nơi các trường thường là `final` và chỉ được gán trong constructor. Framework không thể dựa vào setter để hoàn thiện object sau khi tạo.
+This is especially important for immutable entities, where fields are typically `final` and only assigned inside the constructor. The framework cannot rely on setters to populate the object after creation.
 
-## 2. Tên tham số trong bytecode Java
+## 2. Parameter Names in Java Bytecode
 
-Tên tham số bạn viết trong mã nguồn không phải lúc nào cũng có sẵn khi ứng dụng chạy. Mặc định, trình biên dịch Java có thể không lưu tên tham số constructor vào metadata mà reflection đọc được. Khi đó, lời gọi reflection như `Parameter.getName()` có thể trả về tên tổng quát như `arg0`, `arg1`.
+The parameter names you write in source code are not always available when the application runs. By default, the Java compiler may omit constructor parameter names from the metadata accessible via reflection. When that happens, reflection calls like `Parameter.getName()` may return generic names such as `arg0`, `arg1`.
 
-Tùy chọn `-parameters` yêu cầu `javac` ghi tên tham số vào class file. Nhờ vậy, reflection và các framework như Spring Data có thể khám phá đúng tên đã khai báo trong mã nguồn.
+The `-parameters` option instructs `javac` to write parameter names into the class file. As a result, reflection and frameworks like Spring Data can discover the exact names declared in source code.
 
-Ví dụ, khi biên dịch class bằng:
+For example, when compiling a class with:
 
 ```bash
 javac -parameters Person.java
 ```
 
-metadata của constructor sẽ giữ các tên `id`, `name` và `age`. Nếu bỏ tùy chọn này, tên có thể không còn khả dụng qua Java reflection, trừ khi framework tìm được tên từ một nguồn metadata khác được hỗ trợ.
+the constructor metadata retains the names `id`, `name`, and `age`. Without this option, the names may no longer be available through Java reflection unless the framework finds them from another supported metadata source.
 
-Lưu ý rằng `-parameters` là tùy chọn của trình biên dịch, không phải tham số JVM lúc chạy. Thêm nó vào lệnh `java` hoặc cấu hình VM của ứng dụng không thể khôi phục tên đã bị loại khỏi class file. Khi thay đổi cấu hình biên dịch, cần biên dịch lại các class chứa constructor được Spring Data ánh xạ.
+Note that `-parameters` is a compiler option, not a runtime JVM argument. Adding it to the `java` command or the application's VM options cannot recover names already stripped from class files. When changing compiler settings, you must recompile the classes containing constructors mapped by Spring Data.
 
-## 3. Bật -parameters với Maven
+## 3. Enabling -parameters with Maven
 
-Với dự án Maven, cấu hình `maven-compiler-plugin` để lưu tên tham số trong bytecode:
+For a Maven project, configure `maven-compiler-plugin` to store parameter names in bytecode:
 
 ```xml
 <build>
@@ -89,15 +89,15 @@ Với dự án Maven, cấu hình `maven-compiler-plugin` để lưu tên tham s
 </build>
 ```
 
-Có thể đặt cấu hình này trong `pom.xml` ở cấp module chứa entity hoặc trong cấu hình build dùng chung để các module Java liên quan đều nhận được tùy chọn. Nếu entity nằm trong một thư viện nội bộ được biên dịch riêng, cần bảo đảm module thư viện đó cũng lưu tên tham số.
+You can place this configuration in the `pom.xml` at the module level containing the entities or in shared build configuration so all relevant Java modules receive the option. If entities live in an internal library compiled separately, ensure that library module also retains parameter names.
 
-Sau khi thay đổi cấu hình, chạy build lại để tạo class file mới. Chỉ sửa `pom.xml` mà vẫn chạy các class cũ trong thư mục output sẽ không làm metadata tự cập nhật.
+After changing the configuration, rebuild to generate new class files. Merely editing `pom.xml` while still running old classes in the output directory will not update metadata automatically.
 
-Nếu dự án đã quản lý phiên bản plugin và các thuộc tính compiler ở parent POM, hãy đặt cấu hình trong đúng phần build kế thừa thay vì tạo thêm một khai báo plugin xung đột.
+If the project already manages plugin versions and compiler properties in a parent POM, place the configuration in the inherited build section rather than introducing a conflicting plugin declaration.
 
-## 4. Bật -parameters với Gradle
+## 4. Enabling -parameters with Gradle
 
-Với Gradle Groovy DSL, cấu hình các task biên dịch Java:
+With Gradle Groovy DSL, configure the Java compilation tasks:
 
 ```groovy
 tasks.withType(JavaCompile).configureEach {
@@ -105,7 +105,7 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Với Gradle Kotlin DSL:
+With Gradle Kotlin DSL:
 
 ```kotlin
 tasks.withType<JavaCompile>().configureEach {
@@ -113,19 +113,19 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ```
 
-Cấu hình trên áp dụng cho các task `JavaCompile` trong project hiện tại. Trong multi-project build, nếu entity nằm ở subproject khác, hãy đặt cấu hình ở subproject đó hoặc cấu hình dùng chung tại root project để bảo đảm task biên dịch tương ứng nhận được tùy chọn.
+The configuration above applies to `JavaCompile` tasks in the current project. In a multi-project build, if entities reside in another subproject, place the configuration in that subproject or in shared root project configuration so the corresponding compile task receives the option.
 
-Sau khi chỉnh build script, chạy lại task biên dịch hoặc build của module chứa entity. Ví dụ:
+After editing the build script, rerun compilation or the build for the module containing the entities. For example:
 
 ```bash
 ./gradlew clean compileJava
 ```
 
-Trên Windows có thể dùng `gradlew.bat clean compileJava`. Với Maven, có thể dùng `mvn clean compile`. Lệnh clean giúp loại bỏ class file cũ để kết quả kiểm tra phản ánh đúng cấu hình mới.
+On Windows, you can use `gradlew.bat clean compileJava`. With Maven, you can use `mvn clean compile`. The clean command removes stale class files so verification results reflect the new configuration accurately.
 
-## 5. Tên tham số phải khớp property Java
+## 5. Parameter Names Must Match Java Properties
 
-Giả sử tên property trong Java là `fullName`, nhưng tên property lưu trong Neo4j là `full_name`. Có thể dùng `@Property` để đổi tên lưu trữ:
+Suppose the property name in Java is `fullName`, while the property name stored in Neo4j is `full_name`. You can use `@Property` to change the stored name:
 
 ```java
 @Node("Person")
@@ -153,19 +153,19 @@ public class Person {
 }
 ```
 
-Trong trường hợp này, tham số constructor nên tên là `fullName`, tương ứng với property Java `fullName`. `@Property("full_name")` quy định tên property trong graph. Nó không làm tên tham số constructor đổi thành `full_name`.
+In this case, the constructor parameter must be named `fullName`, matching the Java property `fullName`. `@Property("full_name")` specifies the property name in the graph. It does not change the constructor parameter name to `full_name`.
 
-Vì vậy, cần phân biệt ba tên có thể xuất hiện:
+Therefore, distinguish the three names that may appear:
 
-- Tên tham số constructor, ví dụ `fullName`.
-- Tên persistent property của entity Java, ví dụ `fullName`.
-- Tên property trong Neo4j, ví dụ `full_name`.
+- The constructor parameter name, e.g. `fullName`.
+- The Java entity's persistent property name, e.g. `fullName`.
+- The property name in Neo4j, e.g. `full_name`.
 
-Thông thường, tên tham số constructor khớp với persistent property Java; annotation mapping quyết định tên lưu trữ trong graph.
+Normally, the constructor parameter name matches the Java persistent property; mapping annotations determine the stored name in the graph.
 
-## 6. Chọn constructor khi entity có nhiều constructor
+## 6. Choosing a Constructor When an Entity Has Multiple Constructors
 
-Nếu entity chỉ có một constructor, Spring Data thường có thể chọn constructor đó để tạo object. Khi class có nhiều constructor, hãy đánh dấu constructor mà framework cần dùng bằng `@PersistenceCreator`:
+If an entity has only one constructor, Spring Data can usually pick that constructor to instantiate the object. When a class has multiple constructors, mark the constructor the framework should use with `@PersistenceCreator`:
 
 ```java
 @Node("Person")
@@ -189,19 +189,19 @@ public class Person {
         this.age = age;
     }
 
-    // Getter được lược bỏ.
+    // Getters omitted.
 }
 ```
 
-Import annotation:
+Import the annotation:
 
 ```java
 import org.springframework.data.annotation.PersistenceCreator;
 ```
 
-Constructor được đánh dấu là constructor mà Spring Data ưu tiên dùng cho persistence mapping. Các tham số của constructor này vẫn cần có tên mà framework có thể khám phá và khớp với property tương ứng. `@PersistenceCreator` giải quyết việc **chọn constructor**; nó không tự ghi hoặc cung cấp tên tham số.
+The annotated constructor is the one Spring Data prefers for persistence mapping. Its parameters still need names that the framework can discover and match to the corresponding properties. `@PersistenceCreator` solves **constructor selection**; it does not write or supply parameter names on its own.
 
-Nếu class cần chỉ rõ tên tham số mà không phụ thuộc vào metadata do `-parameters` tạo ra, Java cung cấp annotation `@ConstructorProperties`:
+If a class needs to specify parameter names explicitly without relying on metadata generated by `-parameters`, Java provides the `@ConstructorProperties` annotation:
 
 ```java
 import java.beans.ConstructorProperties;
@@ -214,11 +214,11 @@ public Person(String id, String name, int age) {
 }
 ```
 
-Danh sách tên trong `@ConstructorProperties` phải theo đúng thứ tự tham số constructor và khớp với property Java. Annotation này là metadata tường minh cho constructor; nó không thay thế việc chọn constructor khi class có nhiều lựa chọn. Trong dự án Java thông thường, bật `-parameters` thường là cách cấu hình đơn giản và nhất quán hơn.
+The list of names in `@ConstructorProperties` must follow the exact order of the constructor parameters and match the Java properties. This annotation provides explicit metadata for the constructor; it does not replace constructor selection when a class has multiple candidates. In typical Java projects, enabling `-parameters` is usually simpler and more consistent.
 
-## 7. Java record và constructor binding
+## 7. Java Records and Constructor Binding
 
-Java record giữ tên component trong metadata của record. Spring Data có thể dùng canonical constructor để tạo record mà không cần khai báo thêm constructor khác:
+A Java record retains component names in the record's metadata. Spring Data can use the canonical constructor to instantiate the record without declaring another constructor:
 
 ```java
 @Node("Person")
@@ -230,13 +230,13 @@ public record Person(
 }
 ```
 
-Các component `id`, `name` và `age` vừa xác định trạng thái của record, vừa là tham số của canonical constructor. Vì vậy, tên component có thể được sử dụng cho constructor binding. Với class Java thông thường, hãy cấu hình `-parameters` hoặc cung cấp metadata tên tham số phù hợp.
+The `id`, `name`, and `age` components both define the record's state and serve as parameters of the canonical constructor. Thus, component names can be used for constructor binding. For regular Java classes, configure `-parameters` or provide appropriate parameter name metadata.
 
-Record phù hợp với mô hình bất biến và dữ liệu có cấu trúc rõ ràng. Khi entity cần hành vi thay đổi trạng thái, collection relationship có thể cập nhật hoặc quy tắc khởi tạo phức tạp, class thông thường có constructor tường minh có thể phù hợp hơn. Dù dùng record hay class, kiểu dữ liệu và tên property vẫn cần khớp với mapping của SDN.
+Records suit immutable models and clearly structured data. When an entity needs mutable state transitions, updatable relationship collections, or complex initialization rules, a regular class with an explicit constructor may fit better. Whether using a record or a class, data types and property names still need to align with SDN mapping.
 
-## 8. Kiểm tra metadata constructor
+## 8. Inspecting Constructor Metadata
 
-Có thể kiểm tra tên tham số bằng Java reflection để xác nhận class file đã lưu metadata:
+You can check parameter names via Java reflection to confirm that the class file retained the metadata:
 
 ```java
 import java.lang.reflect.Constructor;
@@ -257,7 +257,7 @@ public class ConstructorMetadataCheck {
 }
 ```
 
-Khi class được biên dịch với `-parameters`, kết quả mong đợi là các tên tham số thật cùng trạng thái `true`, ví dụ:
+When the class is compiled with `-parameters`, the expected output shows the actual parameter names along with `true`, for example:
 
 ```text
 id: true
@@ -265,25 +265,25 @@ name: true
 age: true
 ```
 
-Nếu kết quả hiện `arg0: false`, `arg1: false`..., hãy kiểm tra:
+If the output shows `arg0: false`, `arg1: false`, etc., check:
 
-1. Cấu hình compiler có áp dụng cho module biên dịch entity hay không.
-2. IDE có dùng cấu hình build riêng và bỏ qua Maven/Gradle hay không.
-3. Class file đang chạy có phải class file vừa được biên dịch lại hay không.
-4. Constructor được kiểm tra có đúng là constructor mà Spring Data chọn hay không.
-5. Nếu dùng `@ConstructorProperties`, danh sách tên có đúng thứ tự và đúng property hay không.
+1. Whether the compiler configuration applies to the module compiling the entity.
+2. Whether the IDE uses its own build settings and bypasses Maven/Gradle.
+3. Whether the running class file is actually the newly recompiled class file.
+4. Whether the inspected constructor is the same constructor Spring Data selects.
+5. If using `@ConstructorProperties`, whether the name list matches the exact parameter order and property names.
 
-Có thể dùng `javap -v` trên class file để xem metadata `MethodParameters`. Ví dụ:
+You can run `javap -v` on the class file to view `MethodParameters` metadata. For example:
 
 ```bash
 javap -v target/classes/com/example/Person.class
 ```
 
-Tìm phần mô tả constructor và mục `MethodParameters`. Với Gradle, đường dẫn class thường nằm trong `build/classes/java/main`; với Maven, thường nằm trong `target/classes`.
+Look for the constructor description and the `MethodParameters` section. With Gradle, class files are usually under `build/classes/java/main`; with Maven, usually under `target/classes`.
 
-## 9. Kiểm thử ánh xạ entity với Neo4j
+## 9. Testing Entity Mapping with Neo4j
 
-Kiểm tra reflection xác nhận metadata của class, nhưng chưa chứng minh toàn bộ quá trình mapping hoạt động. Nên có integration test đọc node qua repository để xác nhận Spring Data tạo được entity với các giá trị đúng:
+Reflection checks confirm class metadata, but do not prove the entire mapping pipeline works. You should have an integration test that reads a node via a repository to confirm Spring Data instantiates the entity with the right values:
 
 ```java
 @DataNeo4jTest
@@ -294,38 +294,38 @@ class PersonRepositoryTest {
 
     @Test
     void shouldInstantiatePersonFromNodeProperties() {
-        // Tạo node Person có id, name và age trong Neo4j.
-        // Đọc lại qua personRepository.findById(...).
-        // Xác nhận các property được truyền đúng vào constructor.
+        // Create a Person node with id, name, and age in Neo4j.
+        // Read it back via personRepository.findById(...).
+        // Verify that the properties are passed correctly into the constructor.
     }
 }
 ```
 
-Phần thiết lập dữ liệu có thể dùng Neo4j Testcontainer, test database hoặc cơ chế test phù hợp với dự án. Điều quan trọng là bài kiểm thử phải đi qua repository mapping thực tế thay vì chỉ gọi constructor trực tiếp.
+Data setup can use Neo4j Testcontainers, a test database, or a test mechanism appropriate for your project. What matters is that the test exercises actual repository mapping rather than calling the constructor directly.
 
-Khi kiểm thử thất bại, hãy đọc nguyên nhân theo thứ tự: constructor nào được chọn, tham số có tên được khám phá không, tên đó có khớp persistent property không, và kiểu dữ liệu từ Neo4j có thể chuyển đổi sang kiểu tham số không. Lỗi chuyển đổi kiểu là vấn đề khác với lỗi thiếu tên tham số.
+When a test fails, trace the cause in order: which constructor was selected, whether parameter names were discovered, whether those names match persistent properties, and whether Neo4j data types can be converted to the parameter types. A type conversion error is a different issue from missing parameter names.
 
-## 10. Lỗi thường gặp
+## 10. Common Errors
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | Resolution |
 |---|---|---|
-| Tham số reflection có tên `arg0`, `arg1` | Class được biên dịch mà không lưu tên tham số | Bật `-parameters` và biên dịch lại |
-| Không tạo được entity bất biến | Spring Data không xác định được tham số constructor tương ứng với property | Kiểm tra tên tham số và persistent property |
-| Framework chọn nhầm constructor | Entity có nhiều constructor nhưng chưa đánh dấu constructor persistence | Dùng `@PersistenceCreator` cho constructor phù hợp |
-| Đổi tên property graph rồi đổi luôn tên tham số | Nhầm tên property lưu trong Neo4j với tên property Java | Giữ tham số theo tên property Java; dùng `@Property` cho tên lưu trữ |
-| Đã thêm `@PersistenceCreator` nhưng vẫn lỗi tên tham số | Annotation chỉ chọn constructor | Bật `-parameters` hoặc cung cấp `@ConstructorProperties` |
-| Build đã cấu hình nhưng runtime vẫn báo thiếu tên | Ứng dụng đang dùng class file cũ hoặc IDE có cấu hình biên dịch riêng | Clean và build lại đúng module, kiểm tra `isNamePresent()` |
-| Constructor nhận sai kiểu dữ liệu | Giá trị property không chuyển đổi được sang kiểu tham số | Kiểm tra kiểu property, converter và kiểu tham số |
+| Reflection parameters named `arg0`, `arg1` | Class was compiled without retaining parameter names | Enable `-parameters` and recompile |
+| Unable to instantiate immutable entity | Spring Data cannot match constructor parameters to properties | Check parameter names and persistent properties |
+| Framework selects the wrong constructor | Entity has multiple constructors without marking the persistence constructor | Use `@PersistenceCreator` on the intended constructor |
+| Renamed graph property and also renamed constructor parameter | Confused Neo4j stored property name with Java property name | Keep parameter named after Java property; use `@Property` for storage name |
+| Added `@PersistenceCreator` but parameter name error persists | The annotation only selects the constructor | Enable `-parameters` or provide `@ConstructorProperties` |
+| Build configured but runtime still reports missing names | Application is running stale class files or IDE uses separate compiler settings | Clean and rebuild the right module, check `isNamePresent()` |
+| Constructor receives wrong data type | Property value cannot be converted to parameter type | Check property type, converters, and parameter type |
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-1. Vì sao Spring Data cần tên tham số constructor khi tạo entity?
-2. Tùy chọn `-parameters` thay đổi metadata nào trong class file?
-3. Với Maven, cần đặt cấu hình compiler nào để giữ tên tham số?
-4. Với Gradle, task `JavaCompile` được cấu hình ra sao?
-5. `@PersistenceCreator` giải quyết vấn đề gì và không giải quyết vấn đề gì?
-6. Nếu Java property là `fullName` nhưng Neo4j lưu thành `full_name`, tham số constructor nên có tên nào?
-7. Có thể dùng reflection để kiểm tra tên tham số đã được lưu hay chưa bằng cách nào?
-8. Vì sao cần integration test qua repository ngoài việc kiểm tra metadata?
+1. Why does Spring Data need constructor parameter names when instantiating entities?
+2. What metadata does the `-parameters` option change in a class file?
+3. With Maven, what compiler configuration is needed to retain parameter names?
+4. With Gradle, how is the `JavaCompile` task configured?
+5. What problem does `@PersistenceCreator` solve, and what does it not solve?
+6. If the Java property is `fullName` but Neo4j stores it as `full_name`, what should the constructor parameter be named?
+7. How can reflection be used to check whether parameter names have been preserved?
+8. Why is an integration test through a repository needed in addition to metadata inspection?
 
-Hãy tạo một entity `Person` có constructor nhận `id`, `name` và `age`. Tắt `-parameters`, kiểm tra metadata bằng reflection, sau đó bật tùy chọn này và biên dịch lại. Cuối cùng đọc node qua repository để xác nhận constructor binding hoạt động đúng.
+Create a `Person` entity with a constructor accepting `id`, `name`, and `age`. Disable `-parameters`, inspect metadata using reflection, then enable the option and recompile. Finally, read a node via a repository to confirm constructor binding works properly.

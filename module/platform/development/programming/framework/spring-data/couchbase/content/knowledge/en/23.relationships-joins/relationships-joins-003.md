@@ -1,41 +1,41 @@
-# JOIN, NEST và UNNEST trong truy vấn SQL++ với Spring Data Couchbase
+# JOIN, NEST, and UNNEST in SQL++ Queries with Spring Data Couchbase
 
-Couchbase lưu dữ liệu dưới dạng document JSON, nhưng SQL++ vẫn cho phép **kết hợp nhiều nguồn dữ liệu** và **truy vấn các cấu trúc lồng nhau**. Ba phép rất dễ bị nhầm là `JOIN`, `NEST` và `UNNEST`. Chúng không chỉ khác tên: **hình dạng kết quả**, **số hàng trung gian**, **đường truy cập dữ liệu** và **cách tối ưu chỉ mục** có thể khác nhau đáng kể.
+Couchbase stores data as JSON documents, yet SQL++ still lets you **combine multiple data sources** and **query nested structures**. Three operations that are frequently confused are `JOIN`, `NEST`, and `UNNEST`. They differ in much more than name: **result shape**, **intermediate row counts**, **data access paths**, and **index optimization strategies** can vary significantly.
 
-Để xây dựng tầng truy cập bằng **SPRING_DATA_COUCHBASE**, người học cần hiểu lựa chọn nào phù hợp khi repository xử lý một đơn hàng có dòng hàng nhúng, một đơn hàng tham chiếu khách hàng bằng document ID, hoặc một danh sách yêu thích chứa ID của nhiều sản phẩm. Một câu SQL++ đúng cú pháp nhưng dùng sai phép kết hợp có thể trả quá nhiều hàng, làm biến mất document không có quan hệ, nhân bản bản ghi khi phân trang hoặc tạo gánh nặng lớn cho Query Service.
+To build a data access layer with **SPRING_DATA_COUCHBASE**, you need to know which choice fits when a repository handles an order with embedded line items, an order referencing a customer by document ID, or a wishlist containing IDs of multiple products. A syntactically valid SQL++ query using the wrong combination operator can return too many rows, silently drop unrelated documents, duplicate records during pagination, or place heavy load on the Query Service.
 
-Bài thuộc chương **Quan hệ và JOIN**. Các ví dụ áp dụng cùng tư duy cho repository, `CouchbaseTemplate` hoặc Java SDK, đồng thời đặt truy vấn trong bối cảnh bucket/scope/collection, GSI, TTL, CAS, giao dịch, scan consistency và API reactive. Nội dung diễn giải những khả năng SQL++ phổ biến trong Couchbase hiện đại; **cú pháp, tên operator trong `EXPLAIN` và tùy chọn tối ưu cụ thể cần đối chiếu phiên bản Couchbase/Spring Data đang dùng**.
+This lesson belongs to the **Relationships and JOINs** chapter. The examples apply the same principles across repositories, `CouchbaseTemplate`, and the Java SDK, while situating queries within buckets/scopes/collections, GSIs, TTL, CAS, transactions, scan consistency, and reactive APIs. The material explains common SQL++ capabilities in modern Couchbase; **exact syntax, operator names in `EXPLAIN`, and specific optimizer options must be verified against your Couchbase and Spring Data versions**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải đúng ngữ nghĩa và hình dạng kết quả của `JOIN`, `NEST` và `UNNEST`.
-2. Phân biệt **lookup join/nest theo document ID** qua `ON KEYS` với **ANSI join theo điều kiện** qua `ON`.
-3. Hiểu sự khác biệt giữa `INNER` và `LEFT OUTER` khi dữ liệu liên quan vắng mặt.
-4. Tránh bẫy `LIMIT`, `ORDER BY`, `WHERE` và lọc phía phải làm đổi cardinality hoặc ngữ nghĩa outer join.
-5. Lập index theo từng keyspace cho phần scan của truy vấn, dùng `EXPLAIN` và Query Profile để xác định nguồn chi phí.
-6. Đưa SQL++ vào Spring Data Couchbase mà không nhầm entity mapping với khả năng tự tải quan hệ của ORM.
-7. Lựa chọn KV lookup, `JOIN`, `NEST`, `UNNEST` hoặc read model theo workload thực tế.
+1. Interpret the exact semantics and output shapes of `JOIN`, `NEST`, and `UNNEST`.
+2. Distinguish **lookup join/nest by document ID** via `ON KEYS` from **condition-based ANSI joins** via `ON`.
+3. Understand the difference between `INNER` and `LEFT OUTER` when related data is absent.
+4. Avoid `LIMIT`, `ORDER BY`, `WHERE`, and right-side filtering pitfalls that alter cardinality or outer join semantics.
+5. Design indexes per keyspace for the scan side of queries, using `EXPLAIN` and Query Profile to locate cost drivers.
+6. Integrate SQL++ into Spring Data Couchbase without confusing entity mapping with ORM automatic relationship loading.
+7. Choose among KV lookups, `JOIN`, `NEST`, `UNNEST`, or a read model based on real workloads.
 
-## 2. Chuẩn bị mô hình dữ liệu: ba tình huống quan hệ
+## 2. Preparing the Data Model: Three Relationship Scenarios
 
-Trong bucket `commerce` có các collection:
+In the `commerce` bucket, we have the following collections:
 
 ```text
 commerce
 ├── sales
-│   └── orders                 # Đơn hàng, items được nhúng
+│   └── orders                 # Orders with embedded items
 ├── crm
-│   └── customers              # Khách hàng độc lập
+│   └── customers              # Independent customers
 └── catalog
-    ├── products               # Sản phẩm độc lập
-    └── wishlists              # Danh sách productIds
+    ├── products               # Independent products
+    └── wishlists              # Lists of productIds
 ```
 
-### 2.1. Đơn hàng: tham chiếu Customer, nhúng Items
+### 2.1. Order: References Customer, Embeds Items
 
-ID `order::1001` tại `commerce.sales.orders`:
+ID `order::1001` in `commerce.sales.orders`:
 
 ```json
 {
@@ -64,11 +64,11 @@ ID `order::1001` tại `commerce.sales.orders`:
 }
 ```
 
-Order có một **ID tham chiếu** đến Customer, đồng thời có `items` là **mảng object ngay trong cùng document**. `unitPriceAtPurchase` là giá đã chốt của đơn, không nên luôn thay bằng giá hiện hành từ catalog.
+The order holds a **reference ID** to Customer, while `items` is an **embedded array of objects inside the same document**. `unitPriceAtPurchase` is the locked-in price of the order and should not always be replaced by the current catalog price.
 
-### 2.2. Customer: một document độc lập
+### 2.2. Customer: An Independent Document
 
-ID `customer::C-42` tại `commerce.crm.customers`:
+ID `customer::C-42` in `commerce.crm.customers`:
 
 ```json
 {
@@ -80,11 +80,11 @@ ID `customer::C-42` tại `commerce.crm.customers`:
 }
 ```
 
-Khi order cần tên khách hiện hành, ứng dụng có thể **đọc Customer bằng KV**, hoặc dùng **SQL++ `JOIN ... ON KEYS`** để lấy cùng với danh sách order. Vì order đã lưu đúng document ID của Customer, không cần dò customer bằng email.
+When an order needs the current customer name, the application can **read the Customer via KV** or use **SQL++ `JOIN ... ON KEYS`** to fetch it alongside the order list. Because the order stores the Customer's exact document ID, there is no need to search for the customer by email.
 
-### 2.3. Wishlist: mảng ID tham chiếu sang Product
+### 2.3. Wishlist: Array of IDs Referencing Products
 
-ID `wishlist::W-9` tại `commerce.catalog.wishlists`:
+ID `wishlist::W-9` in `commerce.catalog.wishlists`:
 
 ```json
 {
@@ -98,14 +98,14 @@ ID `wishlist::W-9` tại `commerce.catalog.wishlists`:
 }
 ```
 
-Hai document ở `commerce.catalog.products`:
+Two documents in `commerce.catalog.products`:
 
 ```json
 {
   "_class": "product",
   "tenantId": "TENANT-A",
   "sku": "SKU-42",
-  "name": "Binh giu nhiet",
+  "name": "Insulated bottle",
   "currentPrice": 390000,
   "status": "ACTIVE"
 }
@@ -116,38 +116,38 @@ Hai document ở `commerce.catalog.products`:
   "_class": "product",
   "tenantId": "TENANT-A",
   "sku": "SKU-18",
-  "name": "Balo du lich",
+  "name": "Travel backpack",
   "currentPrice": 800000,
   "status": "ACTIVE"
 }
 ```
 
-Wishlist **không nhúng Product JSON**: nó lưu một mảng **document ID của các Product độc lập**. Đây là trường hợp hữu ích để minh họa `NEST ... ON KEYS`: một Wishlist được kết hợp với các Product phù hợp rồi trả về **mảng**.
+The wishlist **does not embed Product JSON**: it stores an array of **document IDs of independent Products**. This is a useful case to illustrate `NEST ... ON KEYS`: one Wishlist is combined with matching Products and returned as an **array**.
 
-## 3. Phân biệt nhanh ba phép qua hình dạng kết quả
+## 3. Quickly Distinguishing the Three Operations by Output Shape
 
-| Phép | Nguồn dữ liệu | Hình dạng kết quả điển hình | Cardinality cần chú ý |
+| Operation | Data Source | Typical Output Shape | Cardinality to Watch |
 | --- | --- | --- | --- |
-| `JOIN` | Hai nguồn/document sets | **Một hàng cho mỗi cặp khớp** | Một bên trái khớp nhiều bên phải thì sinh nhiều hàng |
-| `NEST` | Hai nguồn/document sets | **Một hàng cho mỗi bên trái**, bên phải được gom thành **mảng** | Số document khớp quyết định độ dài mảng, không số hàng cha |
-| `UNNEST` | Một nguồn với mảng nằm trong từng hàng | **Một hàng cho mỗi phần tử mảng** | Một document cha có N phần tử có thể sinh N hàng |
+| `JOIN` | Two sources/document sets | **One row per matching pair** | One left item matching many right items produces many rows |
+| `NEST` | Two sources/document sets | **One row per left item**, right items grouped into an **array** | Matching count determines array length, not parent row count |
+| `UNNEST` | One source with an array inside each row | **One row per array element** | A parent document with N elements can produce N rows |
 
-Ba phép cùng có thể phục vụ một yêu cầu “đọc dữ liệu liên quan”, nhưng hợp đồng trả về khác nhau.
+All three can serve a "read related data" requirement, yet their return contracts differ.
 
 ```mermaid
 flowchart TD
-    A["Orders + Customers là hai collection"] --> B["JOIN: order + customer thành các hàng"]
-    C["Wishlist chứa productIds"] --> D["NEST: wishlist + mảng Product documents"]
-    E["Order có items JSON nhúng"] --> F["UNNEST: mỗi item thành một hàng"]
+    A["Orders + Customers are two collections"] --> B["JOIN: order + customer as rows"]
+    C["Wishlist contains productIds"] --> D["NEST: wishlist + array of Product documents"]
+    E["Order has embedded items JSON"] --> F["UNNEST: each item becomes a row"]
 ```
 
-**Quy tắc thực hành:** Trước khi chọn toán tử, hãy vẽ kết quả JSON bạn muốn trả cho API. Nếu muốn **20 đơn** kèm khách, thường cần giữ đơn vị hàng theo order. Nếu muốn **mỗi dòng hàng** để tổng hợp, cần mở mảng. Nếu muốn **một wishlist** cùng một mảng Product, một kết quả dạng nested sẽ tự nhiên hơn việc nhận nhiều hàng rồi nhóm lại trong Java.
+**Practical rule:** Before picking an operator, sketch the JSON response you want the API to return. If you want **20 orders** with customer info, keep rows at the order grain. If you want **each line item** for aggregation, expand the array. If you want **one wishlist** with a Product array, a nested result is more natural than receiving multiple rows and grouping them in Java.
 
-## 4. `JOIN`: kết hợp các hàng từ hai nguồn
+## 4. `JOIN`: Combining Rows from Two Sources
 
-### 4.1. Lookup `JOIN ... ON KEYS` theo document ID
+### 4.1. Lookup `JOIN ... ON KEYS` by Document ID
 
-Truy vấn lấy Order cùng tên Customer:
+Query fetching Orders with Customer names:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -164,19 +164,19 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Điểm cần đọc:
+Key details:
 
-- `o` là alias bên trái; `c` là alias bên phải.
-- `ON KEYS o.customerId` dùng **giá trị ID ở Order** để tìm document Customer tương ứng.
-- `META(c).id` là document ID của Customer; nó khác field thường như `customerCode`.
-- `c.tenantId = o.tenantId` cho thấy dữ liệu hai phía cần thuộc cùng tenant theo quy tắc nghiệp vụ.
-- `JOIN` mặc định là inner join trong dạng ví dụ: Order không có Customer phù hợp có thể không xuất hiện.
+- `o` is the left alias; `c` is the right alias.
+- `ON KEYS o.customerId` uses the **ID value on Order** to look up the corresponding Customer document.
+- `META(c).id` is the Customer's document ID; it differs from a regular field like `customerCode`.
+- `c.tenantId = o.tenantId` enforces that both sides belong to the same tenant per business rules.
+- `JOIN` defaults to an inner join in this form: an Order without a matching Customer will not appear.
 
-**Không phải mọi `JOIN` đều cần index trên khóa Customer.** Khi dùng lookup join theo document ID, phía Customer có thể được truy cập bằng cơ chế key lookup. Phía Order vẫn cần **đường quét phù hợp** để tìm những Order thỏa `tenantId`, `ORDER BY` và `LIMIT`.
+**Not every `JOIN` needs an index on the Customer key.** When using a document-ID lookup join, the Customer side can be accessed via key lookup. The Order side still needs an **appropriate scan path** to find Orders matching `tenantId`, `ORDER BY`, and `LIMIT`.
 
-### 4.2. Hình dạng kết quả của `JOIN`
+### 4.2. Result Shape of `JOIN`
 
-Một hàng kết quả có thể là:
+A result row may look like:
 
 ```json
 {
@@ -188,15 +188,15 @@ Một hàng kết quả có thể là:
 }
 ```
 
-Nếu phía trái có 20 Order và mỗi Order trỏ đúng một Customer, ta thường nhận tối đa 20 hàng khớp (trước các điều kiện/bước khác). Nếu mỗi Order có thể kết hợp nhiều document phía phải, `JOIN` có thể **nhân số hàng**.
+If the left side has 20 Orders and each points to exactly one Customer, you generally get at most 20 matching rows (before other filters/steps). If each Order can match multiple right-side documents, `JOIN` can **multiply row counts**.
 
-Không suy rằng `JOIN` tự áp dụng unique constraint: nếu dùng join theo field không duy nhất, một Order có thể xuất hiện nhiều lần.
+Do not infer that `JOIN` enforces uniqueness: joining on a non-unique field can cause the same Order to appear multiple times.
 
-### 4.3. `INNER JOIN` và `LEFT JOIN`
+### 4.3. `INNER JOIN` vs. `LEFT JOIN`
 
-**Inner join** chỉ giữ các cặp có match. Với Order tham chiếu Customer đã bị xóa, bản ghi Order đó có thể biến mất khỏi kết quả.
+An **inner join** keeps only matching pairs. For an Order referencing a deleted Customer, that Order drops out of the result.
 
-Để vẫn giữ Order và dùng tên đã chụp khi mua:
+To preserve the Order and fall back to the purchase-time snapshot name:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -210,13 +210,13 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Khi không có Customer, các field phía `c` có thể là `MISSING` hoặc không xuất hiện trong object kết quả tùy projection và ngữ nghĩa SQL++. Phải thiết kế fallback ở SQL++/service và kiểm thử **reference không tồn tại**, không giả định object `c` luôn có đủ trường.
+When the Customer is absent, fields from `c` may be `MISSING` or omitted from the result object depending on projection and SQL++ semantics. Design fallback logic in SQL++/service code and test **missing references**, never assuming `c` always has all fields populated.
 
-**Bẫy phổ biến:** Nếu thêm `AND c.tenantId = o.tenantId` vào `WHERE` của `LEFT JOIN`, các Order không join được thường sẽ bị loại do điều kiện trên phía `c` không thỏa. Khi cần vừa giữ Order vừa kiểm soát tenant, phải thiết kế predicate/validation cẩn thận; không lấy các field Customer từ tenant khác chỉ vì ID được lưu trong Order.
+**Common pitfall:** Adding `AND c.tenantId = o.tenantId` to the `WHERE` clause of a `LEFT JOIN` typically filters out unmatched Orders because the predicate on `c` fails. To keep unmatched Orders while enforcing tenant boundaries, place predicates/validation carefully; never expose Customer fields from another tenant simply because an ID was stored on the Order.
 
-### 4.4. `JOIN ... ON` theo thuộc tính: ANSI JOIN
+### 4.4. `JOIN ... ON` by Attribute: ANSI JOIN
 
-Khi khóa liên kết **không phải document ID**, dùng điều kiện `ON` theo field:
+When the linking key is **not a document ID**, use a field condition with `ON`:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -229,9 +229,9 @@ JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Đoạn này minh họa một schema **khác** với mẫu chỉ lưu `customerId`: ở đây Order cần có thêm `customerCode`. Nếu business key `customerCode` không duy nhất trong tenant, một Order có thể join nhiều Customer. Phải kiểm soát tính duy nhất ở nghiệp vụ/dữ liệu, không coi index thường là unique constraint.
+This illustrates a **different** schema from one storing only `customerId`: here Order must also store `customerCode`. If the business key `customerCode` is not unique within a tenant, one Order can join multiple Customers. Enforce uniqueness in the domain/data layer—do not treat a regular index as a unique constraint.
 
-Khác lookup `ON KEYS`, join theo field có thể cần secondary index thích hợp ở phía `customers`:
+Unlike an `ON KEYS` lookup, a field-based join may require a supporting secondary index on `customers`:
 
 ```sql
 CREATE INDEX ix_customers_by_tenant_code
@@ -241,26 +241,26 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Query Service vẫn quyết định kế hoạch join/scan theo dữ liệu và thống kê; index được tạo không đồng nghĩa optimizer bắt buộc chọn nó.
+The Query Service still chooses join/scan plans based on data and statistics; creating an index does not force the optimizer to pick it.
 
-### 4.5. Không nhầm `JOIN` với yêu cầu tải thêm dữ liệu khi đã biết ID
+### 4.5. Do Not Confuse `JOIN` with Fetching Related Data When IDs Are Already Known
 
-Nếu API cần **một** Order cụ thể:
+If an API needs **one** specific Order:
 
 ```text
 KV GET order::1001
-    -> đọc order.customerId
+    -> read order.customerId
     -> KV GET customer::C-42
-    -> kết hợp DTO trong service
+    -> assemble DTO in service
 ```
 
-có thể đơn giản hơn SQL++ Join, nhất là khi truy vấn chỉ bằng ID. Nhưng khi cần trang danh sách Order kèm Customer, làm một `findById(customerId)` cho từng Order có thể dẫn tới N+1 KV reads. Khi đó, SQL++ `JOIN`, bulk read hoặc read model đều là ứng viên cần benchmark.
+this can be simpler than a SQL++ Join, especially for ID-only lookups. However, for a paginated Order list displaying Customers, calling `findById(customerId)` per Order can lead to N+1 KV reads. In that situation, SQL++ `JOIN`, bulk reads, or a read model are all candidates worth benchmarking.
 
-## 5. `NEST`: gom nhiều document liên quan thành mảng
+## 5. `NEST`: Grouping Multiple Related Documents into an Array
 
-### 5.1. Vấn đề: Wishlist có một mảng ID tham chiếu Product
+### 5.1. Problem: Wishlist Holds an Array of Referenced Product IDs
 
-Wishlist `wishlist::W-9` chứa:
+Wishlist `wishlist::W-9` contains:
 
 ```json
 {
@@ -271,7 +271,7 @@ Wishlist `wishlist::W-9` chứa:
 }
 ```
 
-Nếu dùng một phép join tạo hàng cho mỗi Product, Java có thể phải nhóm lại các hàng theo wishlist. `NEST` diễn đạt trực tiếp yêu cầu: **một Wishlist cùng một mảng Product documents đã tìm được**.
+If you use a join that emits one row per Product, Java has to regroup rows by wishlist. `NEST` expresses the requirement directly: **one Wishlist accompanied by an array of resolved Product documents**.
 
 ### 5.2. Lookup `NEST ... ON KEYS`
 
@@ -286,14 +286,14 @@ WHERE w.tenantId = "TENANT-A"
   AND META(w).id = "wishlist::W-9";
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `w.productIds` là **mảng document ID**; `ON KEYS` cho biết các khóa Product cần tra.
-- Kết quả của alias `p` trong phép `NEST` là **mảng các Product phù hợp** với mỗi Wishlist.
-- Phép `NEST` không nhúng dữ liệu vật lý trở lại document Wishlist; nó chỉ **định hình kết quả của truy vấn**.
-- Khi một Product không tồn tại, kết quả không tự tạo ra Product thay thế; ứng dụng cần chính sách với reference thiếu.
+- `w.productIds` is an **array of document IDs**; `ON KEYS` specifies the Product keys to look up.
+- Alias `p` in `NEST` resolves to **the array of matching Products** for each Wishlist.
+- `NEST` does not physically embed data back into the Wishlist document; it only **shapes the query output**.
+- When a Product does not exist, no placeholder Product is synthesized; the application needs a missing-reference policy.
 
-Một kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -304,7 +304,7 @@ Một kết quả minh họa:
       "_class": "product",
       "tenantId": "TENANT-A",
       "sku": "SKU-42",
-      "name": "Binh giu nhiet",
+      "name": "Insulated bottle",
       "currentPrice": 390000,
       "status": "ACTIVE"
     },
@@ -312,7 +312,7 @@ Một kết quả minh họa:
       "_class": "product",
       "tenantId": "TENANT-A",
       "sku": "SKU-18",
-      "name": "Balo du lich",
+      "name": "Travel backpack",
       "currentPrice": 800000,
       "status": "ACTIVE"
     }
@@ -320,11 +320,11 @@ Một kết quả minh họa:
 }
 ```
 
-Ví dụ chỉ minh họa **cấu trúc mong muốn**; thứ tự phần tử Product trong mảng `NEST` không nên được coi là bảo đảm trùng thứ tự `productIds` nếu query không cung cấp cơ chế sắp xếp rõ ràng. Kiểm tra cả quy tắc xử lý ID trùng và ID không tồn tại trong môi trường/phiên bản thực tế.
+This example only shows the **desired shape**; the order of Products inside the `NEST` array should not be assumed to match `productIds` unless the query explicitly sorts them. Also verify duplicate-ID and missing-ID behavior in your actual environment and version.
 
-### 5.3. `NEST` khác `JOIN` trên cùng bộ khóa
+### 5.3. `NEST` vs. `JOIN` on the Same Keys
 
-Thử phép `JOIN` trên mảng ID:
+Compare with `JOIN` over the ID array:
 
 ```sql
 SELECT META(w).id AS wishlistId,
@@ -336,18 +336,18 @@ JOIN `commerce`.`catalog`.`products` AS p
 WHERE META(w).id = "wishlist::W-9";
 ```
 
-Kết quả có thể có **nhiều hàng cho một Wishlist** — mỗi Product khớp tạo một hàng. Trong khi đó, `NEST` giữ một hàng Wishlist và đưa các Product khớp vào mảng.
+The result can contain **multiple rows for one Wishlist**—one row per matching Product. `NEST`, by contrast, preserves one row per Wishlist and places matching Products inside an array.
 
-| Phép | Ví dụ kết quả cho Wishlist W-9 |
+| Operation | Example Output for Wishlist W-9 |
 | --- | --- |
-| `JOIN` | Hàng 1: W-9, Product SKU-42; hàng 2: W-9, Product SKU-18 |
-| `NEST` | Một hàng W-9, `products: [SKU-42, SKU-18]` |
+| `JOIN` | Row 1: W-9, Product SKU-42; Row 2: W-9, Product SKU-18 |
+| `NEST` | One row W-9, `products: [SKU-42, SKU-18]` |
 
-Sự khác nhau là **hình dạng kết quả**, không phải giả định NEST sẽ luôn nhanh hơn JOIN. Phải đo số document tham gia, số byte được trả và chi phí tập hợp dữ liệu trong Query Service.
+The difference is **result shape**, not an assumption that NEST is always faster than JOIN. Measure documents touched, bytes returned, and assembly cost in the Query Service.
 
-### 5.4. `LEFT NEST` và danh sách không có Product khớp
+### 5.4. `LEFT NEST` and Lists Without Matching Products
 
-`NEST` theo dạng inner có thể không trả Wishlist khi không có Product nào khớp. Nếu cần **giữ Wishlist dù chưa có Product**, có thể dùng:
+Inner `NEST` may omit a Wishlist when no Product matches. If you need to **keep the Wishlist even when it has no Products**, use:
 
 ```sql
 SELECT META(w).id AS wishlistId,
@@ -358,28 +358,28 @@ LEFT NEST `commerce`.`catalog`.`products` AS p
 WHERE META(w).id = "wishlist::W-9";
 ```
 
-Đây là **left outer nest**: giữ bản ghi bên trái và biểu diễn bên phải dưới dạng mảng rỗng/không có phần tử khớp theo kết quả thực tế của phiên bản. Phải kiểm thử wishlist có `productIds: []`, không có field `productIds`, có ID không tồn tại hoặc có nhiều ID.
+This is a **left outer nest**: it keeps the left-side record and represents the right side as an empty array / no matching elements according to your version's exact output. Test wishlists with `productIds: []`, missing `productIds`, non-existent IDs, and large ID counts.
 
-Đừng tự thêm một `WHERE p.status = "ACTIVE"` mà chưa kiểm tra ngữ nghĩa outer nest. Alias `p` là **mảng**, không phải một Product đơn lẻ như trong `JOIN`. Muốn lọc từng Product trong mảng kết quả, cần chọn biểu thức xử lý mảng hoặc thiết kế truy vấn đáp ứng đúng yêu cầu.
+Do not blindly add `WHERE p.status = "ACTIVE"` without checking outer nest semantics. Alias `p` is an **array**, not a single Product object as in `JOIN`. To filter individual Products inside the nested array, use array expressions or structure the query appropriately.
 
-### 5.5. NEST không thay thế phân trang quan hệ lớn
+### 5.5. NEST Does Not Replace Pagination for Large Relationships
 
-Một Wishlist có 10 Product có thể phù hợp để NEST toàn bộ. Nhưng nếu một tài nguyên chứa **100.000 ID tham chiếu** và API chỉ cần 20 Product, trả toàn bộ mảng bằng NEST là tốn tài nguyên và làm response lớn.
+A Wishlist with 10 Products is fine to `NEST` whole. But if a resource holds **100,000 reference IDs** and the API needs 20 Products, returning the entire array via NEST wastes resources and bloats responses.
 
-Khi quan hệ tăng không giới hạn và cần phân trang, cân nhắc collection liên kết:
+When relationships grow unbounded and need pagination, consider a link collection:
 
 ```text
 catalog.wishlist_items:
   { wishlistId, productId, addedAt, position }
 ```
 
-Truy vấn trang `wishlist_items` theo `wishlistId`/`addedAt` với index phù hợp, sau đó lấy Product theo ID cho 20 mục. Một NEST lớn không phải cách giải quyết mọi quan hệ 1:N hoặc N:M.
+Query a page of `wishlist_items` by `wishlistId`/`addedAt` using a suitable index, then fetch Products by ID for those 20 entries. A massive NEST is not the answer for every 1:N or N:M relationship.
 
-## 6. `UNNEST`: trải mảng nằm trong document thành nhiều hàng
+## 6. `UNNEST`: Flattening an In-Document Array into Multiple Rows
 
-### 6.1. Mảng `items` đã được nhúng, không có collection Items
+### 6.1. `items` Array Is Already Embedded, No Items Collection Exists
 
-Order `order::1001` chứa hai item. Nếu cần một hàng cho từng item:
+Order `order::1001` contains two items. To produce one row per item:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -393,15 +393,15 @@ UNNEST o.items AS i
 WHERE o.tenantId = "TENANT-A";
 ```
 
-`UNNEST` lấy mỗi phần tử `o.items` và gắn alias `i`. Nếu Order có hai item, phép này có thể tạo **hai hàng** từ Order đó.
+`UNNEST` iterates over each element of `o.items` and binds it to alias `i`. If an Order has two items, this produces **two rows** from that Order.
 
-Khác `NEST`, `UNNEST` **không truy cập sang Product collection** chỉ vì mỗi item có `productId`. Nó xử lý mảng JSON đã nằm ngay trong Order.
+Unlike `NEST`, `UNNEST` **does not look up the Product collection** just because each item has `productId`. It operates purely on the JSON array already stored inside the Order.
 
-### 6.2. Phân biệt `UNNEST` với `ANY ... SATISFIES`
+### 6.2. Distinguishing `UNNEST` from `ANY ... SATISFIES`
 
-Hai câu hỏi nghiệp vụ khác nhau:
+Two different business questions:
 
-**A — Những Order nào có ít nhất một item SKU-42?**
+**A — Which Orders contain at least one SKU-42 item?**
 
 ```sql
 SELECT META(o).id AS orderId
@@ -412,7 +412,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-**B — Những dòng hàng SKU-42 cụ thể thuộc các Order nào?**
+**B — Which specific SKU-42 line items belong to Orders?**
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -425,16 +425,16 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Nếu một Order có hai dòng cùng SKU-42:
+If one Order has two lines with SKU-42:
 
-- Query A chọn **Order** một lần vì điều kiện tồn tại đã đúng.
-- Query B có thể trả **hai hàng Item** vì cả hai phần tử đều khớp.
+- Query A selects the **Order** once because the existence predicate is satisfied.
+- Query B can return **two Item rows** because both elements match.
 
-**`ANY` là điều kiện trên parent document; `UNNEST` thay đổi cấp dữ liệu của kết quả.** Không tự thay câu A bằng câu B nếu API yêu cầu danh sách Order phân biệt.
+**`ANY` filters at the parent document level; `UNNEST` changes the output granularity.** Never swap Query A for Query B if the API contract calls for a list of distinct Orders.
 
-### 6.3. `LEFT UNNEST` với mảng rỗng hoặc thiếu
+### 6.3. `LEFT UNNEST` with Empty or Missing Arrays
 
-Inner `UNNEST` có thể loại document cha không có phần tử để mở. Khi muốn giữ cả Order chưa có item:
+Inner `UNNEST` can drop parent documents that have no elements to expand. When you want to keep Orders that have no items yet:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -445,13 +445,13 @@ LEFT UNNEST o.items AS i
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Lúc Order có `items: []` hoặc không có `items`, left outer unnest giữ parent với phần dữ liệu item vắng hoặc `MISSING` theo ngữ nghĩa biểu thức. Khi ánh xạ kết quả sang DTO, xử lý item không tồn tại; không coi mọi hàng đều có `i.sku`.
+When an Order has `items: []` or lacks `items`, a left outer unnest retains the parent with item fields absent or `MISSING` depending on expression semantics. When mapping results to DTOs, handle absent items instead of assuming every row has `i.sku`.
 
-Giống outer join, một bộ lọc `WHERE i.sku = "SKU-42"` có thể loại những Order không có item, làm mất mục đích giữ parent. Nếu muốn giữ cả Order rỗng nhưng chỉ chọn SKU-42 cho Order có item, cần thiết kế lại điều kiện hoặc cách tách luồng kết quả, không chèn bộ lọc một cách máy móc.
+Just like outer joins, adding `WHERE i.sku = "SKU-42"` can eliminate itemless Orders, defeating the left unnest. If you need empty Orders preserved while filtering items to SKU-42 when present, redesign the predicate or projection rather than dropping a filter in mechanically.
 
-### 6.4. Hai tầng `UNNEST` làm tăng số hàng trung gian
+### 6.4. Two Levels of `UNNEST` Multiply Intermediate Rows
 
-Giả sử Order lưu:
+Suppose an Order stores:
 
 ```json
 {
@@ -473,7 +473,7 @@ Giả sử Order lưu:
 }
 ```
 
-Mở hai cấp:
+Expanding two levels:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -486,11 +486,11 @@ UNNEST p.lines AS l
 WHERE o.tenantId = "TENANT-A";
 ```
 
-Kết quả của ví dụ gồm ba hàng line cho một Order, không phải hai package hoặc một Order. Nếu các mảng rất lớn, số hàng trung gian và chi phí sort/aggregate có thể tăng đáng kể. Cần kiểm tra `EXPLAIN` và Query Profile trên dữ liệu thực.
+This example produces three line rows for one Order, not two packages or one Order. With large arrays, intermediate row counts and sort/aggregate costs rise rapidly. Inspect `EXPLAIN` and Query Profile on realistic data.
 
-### 6.5. Tập hợp lại sau `UNNEST`
+### 6.5. Re-Aggregating After `UNNEST`
 
-Ví dụ đếm số dòng item của mỗi Order:
+For example, counting item lines per Order:
 
 ```sql
 SELECT META(o).id AS orderId,
@@ -501,23 +501,23 @@ WHERE o.tenantId = "TENANT-A"
 GROUP BY META(o).id;
 ```
 
-Lưu ý: Với inner unnest, Order có mảng rỗng **không xuất hiện** trong kết quả nhóm; nếu nghiệp vụ muốn `lineCount = 0` cho tất cả Order, cần một query/biểu thức xử lý parent rỗng phù hợp, chẳng hạn tính kích thước mảng có điều kiện từ document cha. Không suy rằng `COUNT(1)` trên các hàng sau unnest tự tạo nhóm cho dữ liệu không có hàng.
+Note: with an inner unnest, Orders with an empty array **do not appear** in the grouped output; if the domain requires `lineCount = 0` for all Orders, use a query/expression operating on the parent document (such as conditional array length). Never assume `COUNT(1)` over unnested rows creates groups for parents that produced zero rows.
 
-## 7. Bốn tình huống rất dễ nhầm cardinality
+## 7. Four Scenarios Where Cardinality Is Easily Misunderstood
 
-### 7.1. `JOIN` theo thuộc tính không duy nhất
+### 7.1. `JOIN` on a Non-Unique Attribute
 
-Order trỏ Customer bằng `customerCode`, nhưng collection Customers vô tình chứa hai document cùng code. Một Order có thể sinh **hai hàng** sau ANSI JOIN. Truy vấn không tự quyết định Customer nào đúng.
+An Order points to Customer via `customerCode`, while the Customers collection accidentally contains two documents with the same code. One Order can produce **two rows** after an ANSI JOIN. The query cannot guess which Customer is authoritative.
 
-Để tránh sai ngữ nghĩa, cần chọn document ID ổn định hoặc validation/ID quy ước để duy trì uniqueness nghiệp vụ, kiểm tra dữ liệu legacy và xử lý trường hợp trùng.
+To prevent semantic bugs, prefer stable document IDs or validation/ID conventions that enforce business uniqueness, audit legacy data, and handle duplicates explicitly.
 
-### 7.2. `NEST` nhóm kết quả nhưng không sửa dữ liệu nguồn
+### 7.2. `NEST` Groups Query Output Without Modifying Source Data
 
-Wishlist NEST hai Product trả một hàng chứa mảng Product. Nó không làm Wishlist lưu Product JSON mới trong Couchbase. Khi Product đổi `currentPrice`, một lần chạy NEST mới có thể trả giá hiện hành theo mức nhất quán/độ mới dữ liệu được sử dụng; wishlist vẫn chỉ chứa ID.
+A Wishlist `NEST`ing two Products returns a row containing an array of Products. It does not persist Product JSON inside the Wishlist in Couchbase. When a Product changes `currentPrice`, a subsequent NEST run can reflect the current price according to the consistency/freshness settings used; the wishlist itself still stores only IDs.
 
-### 7.3. `UNNEST` với `LIMIT`
+### 7.3. `UNNEST` with `LIMIT`
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT META(o).id AS orderId, i.sku
@@ -527,17 +527,17 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 20;
 ```
 
-giới hạn **20 hàng Item sau khi mở mảng**, không phải 20 Order. Một Order có 20 item có thể lấp đầy trang. Nếu UI cần “20 Order gần nhất kèm các Item”, phải chọn/phân trang **20 Order** rồi mới tải/mở mảng tương ứng.
+caps **20 Item rows after flattening the array**, not 20 Orders. One Order with 20 items can consume the entire page. If the UI needs "the 20 newest Orders with their Items," select/paginate **20 Orders** first and then load/expand their arrays.
 
-### 7.4. `LEFT JOIN` rồi lọc phía phải trong `WHERE`
+### 7.4. `LEFT JOIN` Followed by Filtering the Right Side in `WHERE`
 
-`LEFT JOIN` giữ Order không có Customer. Nhưng nếu dùng `WHERE c.status = "ACTIVE"`, các Order thiếu Customer thường bị loại. Đây là lỗi ngữ nghĩa, không phải lỗi chỉ mục. Khi muốn giữ cả Order trong mọi trường hợp, cần thiết kế predicate, fallback và projection tương thích với kết quả vắng phía phải.
+`LEFT JOIN` preserves Orders without a Customer. Adding `WHERE c.status = "ACTIVE"` typically discards Orders lacking a Customer. That is a semantic bug, not an indexing bug. When Orders must be retained in all cases, align predicates, fallbacks, and projections with missing right-side records.
 
-## 8. Chỉ mục cho `JOIN`: phân biệt phía scan và phía lookup
+## 8. Indexing for `JOIN`: Distinguishing the Scan Side from the Lookup Side
 
-### 8.1. Lookup `ON KEYS` có khóa phía phải
+### 8.1. `ON KEYS` Lookup Has Keys for the Right Side
 
-Ví dụ Order→Customer theo ID:
+Order→Customer by ID example:
 
 ```sql
 SELECT META(o).id AS orderId, c.displayName
@@ -550,7 +550,7 @@ ORDER BY o.createdAt DESC
 LIMIT 20;
 ```
 
-Index ứng viên cho **phía Orders**:
+Candidate index on the **Orders side**:
 
 ```sql
 CREATE INDEX ix_orders_tenant_status_created
@@ -561,11 +561,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-Vì phía Customer được định danh bằng `customerId` tương ứng document ID, không cần tạo một GSI theo `META(c).id` chỉ để thực hiện lookup. Tuy nhiên, nếu query khác tìm Customer theo email/code, nó có thể cần GSI trên `customers` cho mẫu truy vấn đó.
+Because Customers are addressed by `customerId` matching document IDs, no GSI on `META(c).id` is needed just for that lookup. However, another query searching Customers by email or code may still need a GSI on `customers` for that query pattern.
 
-### 8.2. ANSI JOIN cần xem index theo field
+### 8.2. ANSI JOIN Needs Attribute Indexes Checked
 
-Nếu dùng `o.customerCode = c.customerCode` và lọc tenant, index ứng viên trên Customer:
+When joining on `o.customerCode = c.customerCode` with tenant filtering, candidate Customer index:
 
 ```sql
 CREATE INDEX ix_customers_tenant_code
@@ -574,19 +574,19 @@ ON `commerce`.`crm`.`customers`(
 );
 ```
 
-Trên Order, một index khác có thể phục vụ `WHERE tenantId = ? AND status = ?`. Kế hoạch có thể sử dụng nhiều kiểu join/scan tùy optimizer, thống kê và phiên bản; không cố gán mọi ANSI JOIN vào một thuật toán cố định.
+On Orders, another index may serve `WHERE tenantId = ? AND status = ?`. The plan may use different join/scan strategies depending on optimizer, statistics, and version; do not assume every ANSI JOIN maps to one fixed algorithm.
 
-### 8.3. Số hàng phía trái quyết định lượng lookup bên phải
+### 8.3. Left-Side Row Count Drives Right-Side Lookups
 
-Ngay cả khi key lookup mỗi Customer tương đối rẻ, bắt đầu từ 500.000 Order rồi join Customer cho từng Order vẫn có thể tốn nhiều tài nguyên. Đặt predicate chọn lọc ở nơi hiệu quả, kiểm tra index spans và projection; không cho rằng “`ON KEYS` là KV nên query luôn rẻ”.
+Even though each Customer key lookup is relatively cheap, starting from 500,000 Orders and joining a Customer for each still consumes substantial resources. Apply selective predicates early, check index spans and projections, and never assume "`ON KEYS` is KV so the query is always cheap."
 
-Nếu trang chỉ cần 20 Order, xem kế hoạch đẩy `LIMIT`/`ORDER BY` như thế nào. Không tự chuyển thứ tự hoạt động trong đầu người đọc thành bảo đảm của optimizer: cần `EXPLAIN` và Query Profile thực tế.
+When a page needs only 20 Orders, inspect how the plan pushes down `LIMIT`/`ORDER BY`. Never equate your mental execution order with optimizer guarantees: check real `EXPLAIN` and Query Profile output.
 
-## 9. Chỉ mục cho `UNNEST` và truy vấn mảng
+## 9. Indexing for `UNNEST` and Array Queries
 
-### 9.1. `ANY` và array index
+### 9.1. `ANY` and Array Indexes
 
-Với query tìm **Order có ít nhất một SKU**:
+For finding **Orders with at least one SKU**:
 
 ```sql
 SELECT META(o).id AS orderId
@@ -597,7 +597,7 @@ WHERE o.tenantId = "TENANT-A"
       END;
 ```
 
-Index ứng viên:
+Candidate index:
 
 ```sql
 CREATE INDEX ix_orders_tenant_item_sku
@@ -607,11 +607,11 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-`DISTINCT ARRAY` phục vụ những mẫu tìm tồn tại phù hợp trong nhiều trường hợp. Tính sử dụng được phụ thuộc sự tương thích giữa **biểu thức array index** và **biểu thức truy vấn**; phải xác minh bằng `EXPLAIN`.
+`DISTINCT ARRAY` serves existence-style predicates in many cases. Index eligibility depends on matching **the array index expression** and **the query expression**; verify with `EXPLAIN`.
 
-### 9.2. `UNNEST` và `ALL ARRAY`
+### 9.2. `UNNEST` and `ALL ARRAY`
 
-Nếu cần từng **hàng Item** có SKU phù hợp:
+If you need every **Item row** matching a SKU:
 
 ```sql
 SELECT META(o).id AS orderId, i.lineId, i.sku
@@ -621,7 +621,7 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Một index thử nghiệm:
+A candidate index to test:
 
 ```sql
 CREATE INDEX ix_orders_tenant_all_item_sku
@@ -631,15 +631,15 @@ ON `commerce`.`sales`.`orders`(
 );
 ```
 
-`ALL ARRAY` có thể phù hợp hơn với các mẫu truy vấn cần bảo tồn nhiều lần xuất hiện phần tử, đặc biệt với `UNNEST`; không giả định mọi index `DISTINCT ARRAY` đều hỗ trợ mọi dạng unnest. Tùy biểu thức và phiên bản Couchbase, khả năng pushdown/scan có thể khác nhau; cần chạy `EXPLAIN` và benchmark.
+`ALL ARRAY` can better fit queries that must preserve multiple occurrences of elements, especially with `UNNEST`; do not assume every `DISTINCT ARRAY` index supports every unnest pattern. Pushdown and scan behavior vary by expression and Couchbase version; run `EXPLAIN` and benchmarks.
 
-Một array index có thể lưu nhiều entry tương ứng những phần tử được trích từ mỗi document, nên dung lượng và chi phí duy trì khi sửa `items` có thể tăng. Không thêm array index cho một endpoint ít dùng mà chưa đánh giá chi phí viết dữ liệu.
+An array index stores entries for elements extracted from each document, increasing index size and maintenance cost when `items` changes. Never add an array index for a rarely used endpoint without measuring write impact.
 
-### 9.3. `NEST` theo document IDs không cần array index trên Product chỉ để tra ID
+### 9.3. `NEST` by Document IDs Needs No Product Array Index Just for ID Lookups
 
-`NEST products p ON KEYS w.productIds` dựa trên danh sách **document ID của phía Product**. Trong lookup nest dạng này, phía Product thường được tra theo key. Nếu dùng **ANSI NEST** theo thuộc tính thay vì document ID trong phiên bản hỗ trợ, cần đánh giá index của phía được kết hợp và kế hoạch thực thi như với các join theo field.
+`NEST products p ON KEYS w.productIds` relies on **Product document IDs**. In this lookup nest form, Products are fetched by key. If using an **ANSI NEST** by attribute rather than document ID in a supported version, evaluate right-side indexes and execution plans just as with field-based joins.
 
-Phía Wishlist vẫn cần được lấy bằng ID hoặc lọc theo field. Nếu truy vấn:
+The Wishlist side still needs ID access or attribute filtering. For this query:
 
 ```sql
 SELECT META(w).id AS wishlistId, p AS products
@@ -650,7 +650,7 @@ WHERE w.tenantId = "TENANT-A"
   AND w.ownerUserId = "user::U-9";
 ```
 
-thì một index `(tenantId, ownerUserId)` **trên collection wishlists** có thể hữu ích:
+an index `(tenantId, ownerUserId)` **on the wishlists collection** can help:
 
 ```sql
 CREATE INDEX ix_wishlists_tenant_owner
@@ -659,27 +659,27 @@ ON `commerce`.`catalog`.`wishlists`(
 );
 ```
 
-Một index trên `wishlists` không tự áp dụng cho `products`, dù hai collection cùng scope.
+An index on `wishlists` does not apply to `products`, even when both collections share the same scope.
 
-## 10. Đọc `EXPLAIN`: xác minh loại phép và số công việc
+## 10. Reading `EXPLAIN`: Verifying Operation Types and Work Performed
 
-`EXPLAIN` mô tả kế hoạch Query Service dự định dùng; Query Profile/metrics mới cho biết số entry và thời gian thực tế. Với các truy vấn có `JOIN`, `NEST` hoặc `UNNEST`, chú ý:
+`EXPLAIN` describes the Query Service's intended plan; Query Profile/metrics reveal actual entries scanned and runtime duration. For queries with `JOIN`, `NEST`, or `UNNEST`, inspect:
 
-| Dấu hiệu trong plan | Điều cần xác minh |
+| Plan Indicator | What to Verify |
 | --- | --- |
-| `IndexScan`/`IndexScan3` | Scan trên collection nào, index gì, khóa phù hợp không? |
-| `spans` | Predicate theo tenant/status/orderId có thu hẹp dải scan không? |
-| `Fetch` | Có phải lấy document gốc hoặc object lớn không? |
-| Toán tử Join/Lookup Join | Hai nguồn được kết hợp theo key hay field, fan-out thế nào? |
-| Toán tử Nest | Bên phải được gom thành mảng ở đâu, mảng có thể lớn đến mức nào? |
-| `Unnest` | Một document sinh bao nhiêu hàng phần tử? |
-| `Filter` | Điều kiện nào chưa được áp dụng trước khi tạo nhiều hàng? |
-| `Order` và `Limit` | Sort/limit trên document cha hay sau khi tạo nhiều hàng? |
-| `Group`/`Distinct` | Có phải gom/loại trùng để khôi phục đơn vị document cha không? |
+| `IndexScan`/`IndexScan3` | Which collection and index are scanned, and do keys align? |
+| `spans` | Do predicates on tenant/status/orderId narrow scan ranges? |
+| `Fetch` | Must full source documents or large objects be fetched? |
+| Join/Lookup Join operator | Are sources combined by key or field, and what is the fan-out? |
+| Nest operator | Where is the right side grouped into an array, and how big can arrays grow? |
+| `Unnest` | How many element rows does each document generate? |
+| `Filter` | Which predicates were not applied before expanding rows? |
+| `Order` and `Limit` | Do sort/limit happen on parent documents or after row expansion? |
+| `Group`/`Distinct` | Is grouping/deduplication needed to restore parent document grain? |
 
-Tên operator và cách tổ chức JSON khác nhau theo phiên bản Couchbase. Không khẳng định cứ viết `JOIN` sẽ có một tên operator duy nhất.
+Operator names and JSON layout vary across Couchbase versions. Never assume writing `JOIN` always produces one fixed operator name.
 
-### 10.1. `EXPLAIN` cho key join
+### 10.1. `EXPLAIN` for a Key Join
 
 ```sql
 EXPLAIN
@@ -692,9 +692,9 @@ WHERE o.tenantId = "TENANT-A"
 LIMIT 20;
 ```
 
-Hỏi: đã hạn chế Order đủ hẹp chưa? Bên Customer có lookup đúng ID không? Có Order nào bị mất vì Customer thiếu không? Kế hoạch có phải lấy toàn bộ entity để phục vụ projection không?
+Ask: is Order filtered narrowly enough? Does Customer use key lookup by ID? Are any Orders dropped due to missing Customers? Does the plan fetch full entities just for a small projection?
 
-### 10.2. `EXPLAIN` cho nest
+### 10.2. `EXPLAIN` for Nest
 
 ```sql
 EXPLAIN
@@ -705,9 +705,9 @@ LEFT NEST `commerce`.`catalog`.`products` AS p
 WHERE w.tenantId = "TENANT-A";
 ```
 
-Hỏi: có bao nhiêu Wishlist ở phía trái? Mỗi Wishlist tham chiếu bao nhiêu Product? Product nào thiếu? Nếu trả toàn Product object, response/memory có quá lớn không?
+Ask: how many Wishlists are on the left? How many Products does each reference? Which Products are missing? If full Product objects are returned, could response size or memory become too large?
 
-### 10.3. `EXPLAIN` cho unnest
+### 10.3. `EXPLAIN` for Unnest
 
 ```sql
 EXPLAIN
@@ -718,22 +718,22 @@ WHERE o.tenantId = "TENANT-A"
   AND i.sku = "SKU-42";
 ```
 
-Hỏi: optimizer có sử dụng array index phù hợp không? Số hàng sau unnest lớn hơn số Order ban đầu bao nhiêu? Query có cần `Fetch` cả document để mở mảng không?
+Ask: does the optimizer use a suitable array index? How much larger is the post-unnest row count than the initial Order count? Must the query `Fetch` whole documents to expand the array?
 
-### 10.4. Một plan nhanh chưa bảo đảm kết quả đúng
+### 10.4. A Fast Plan Does Not Guarantee Correct Results
 
-Một index rất tốt không sửa được:
+A great index cannot fix:
 
-- `JOIN` làm trùng Order do thuộc tính phía phải không duy nhất.
-- `LEFT JOIN` bị vô hiệu hóa bởi predicate ở `WHERE`.
-- `UNNEST` làm trang “20 đơn” thành “20 item”.
-- `NEST` trả mảng Product hiện tại trong khi nghiệp vụ cần **snapshot giá tại thời điểm mua**.
+- `JOIN` duplicating Orders due to a non-unique right-side attribute.
+- `LEFT JOIN` neutralized by a `WHERE` predicate.
+- `UNNEST` turning a "20 orders" page into "20 items."
+- `NEST` returning current Product arrays when the business needs **purchase-time price snapshots**.
 
-Đánh giá **đúng ngữ nghĩa trước**, tối ưu thứ hai; dùng cả kiểm thử dữ liệu thiếu, mảng rỗng, ID lặp, tenant khác và phân bố lớn/nhỏ.
+Verify **semantic correctness first**, optimize second; test missing data, empty arrays, duplicate IDs, other tenants, and skewed cardinalities.
 
-## 11. Spring Data Couchbase không phải ORM tự tải mọi quan hệ
+## 11. Spring Data Couchbase Is Not an ORM That Auto-Loads Every Relationship
 
-### 11.1. Entity Order với field nhúng và field tham chiếu
+### 11.1. Order Entity with Embedded and Reference Fields
 
 ```java
 import java.time.Instant;
@@ -762,11 +762,11 @@ public class SalesOrder {
     private Instant createdAt;
     private List<OrderItem> items;
 
-    // Constructor, getters, setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-`OrderItem` là một value object JSON nằm trong `items`:
+`OrderItem` is a JSON value object inside `items`:
 
 ```java
 public class OrderItem {
@@ -776,20 +776,20 @@ public class OrderItem {
     private int quantity;
     private long unitPriceAtPurchase;
 
-    // Constructor, getters, setters được lược bỏ.
+    // Constructors, getters, and setters omitted.
 }
 ```
 
-Trong mô hình này:
+In this model:
 
-- `@Id` là khóa document Order; không tạo SQL++ primary index chỉ vì Java có `@Id`.
-- `customerId` chỉ là **chuỗi tham chiếu**, không tự tạo foreign-key constraint hoặc tự load Customer.
-- `items` được mapping vào **một mảng JSON**, nên muốn trả mỗi item thành hàng trong SQL++ cần `UNNEST`.
-- `@Version` hỗ trợ optimistic locking/CAS trong những phiên bản Spring Data Couchbase tương ứng; nó không thay thế xử lý business conflict.
+- `@Id` is the Order document key; having `@Id` in Java does not create a SQL++ primary index.
+- `customerId` is purely a **reference string**; it creates no foreign-key constraint and does not auto-load Customer.
+- `items` maps to a **JSON array**, so turning each item into a row in SQL++ requires `UNNEST`.
+- `@Version` supports optimistic locking/CAS in corresponding Spring Data Couchbase versions; it does not replace business conflict resolution.
 
-Bucket `commerce` phải được xác định trong cấu hình Couchbase/operations runtime. `@Scope("sales")` và `@Collection("orders")` không tự bảo đảm repository dùng đúng bucket.
+The `commerce` bucket must be configured via the runtime Couchbase/operations configuration. `@Scope("sales")` and `@Collection("orders")` alone do not guarantee the repository targets the right bucket.
 
-### 11.2. Derived repository query chỉ làm việc với hình dạng entity
+### 11.2. Derived Repository Queries Work Only on the Entity Shape
 
 ```java
 import java.util.List;
@@ -804,11 +804,11 @@ public interface SalesOrderRepository
 }
 ```
 
-Method này có thể được Spring Data dịch thành SQL++ theo thuộc tính. Nó **không tự JOIN Customer** để lấy `displayName` và cũng không chuyển `items` thành các hàng riêng. Nếu endpoint muốn DTO kết hợp nhiều nguồn, có thể dùng một SQL++ tường minh qua SDK/`CouchbaseTemplate` hoặc query tùy chỉnh và ánh xạ kết quả.
+Spring Data can translate this method into attribute-based SQL++. It **does not auto-JOIN Customer** to fetch `displayName`, nor does it flatten `items` into separate rows. If an endpoint needs a multi-source DTO, execute an explicit SQL++ query via the SDK/`CouchbaseTemplate` or a custom query and map the result.
 
-### 11.3. `@Query` dùng cho một entity khác SQL++ kết hợp
+### 11.3. Single-Entity `@Query` vs. Combined SQL++ Queries
 
-Một method trả entity:
+An entity-returning method:
 
 ```java
 import java.util.List;
@@ -823,13 +823,13 @@ public interface SalesOrderRepository
 }
 ```
 
-Các macro `#{#n1ql.selectEntity}` và `#{#n1ql.filter}` hỗ trợ chọn document và bộ lọc kiểu entity. Chúng không tự định nghĩa phép JOIN/NEST và không bảo đảm một projection DTO có cấu trúc tùy ý sẽ map thành `SalesOrder`.
+`#{#n1ql.selectEntity}` and `#{#n1ql.filter}` help select documents and apply entity-type filters. They do not define JOIN/NEST operations and do not guarantee an arbitrary DTO projection maps onto `SalesOrder`.
 
-Nếu một `@Query` thực hiện SQL++ kết hợp nhiều nguồn, cần thiết kế `SELECT` alias và kiểu kết quả phù hợp, xác minh khả năng mapping của phiên bản Spring Data đang dùng. Đừng mặc định một row chứa `order + customer + nested products` sẽ tự trở thành object graph Java giống JPA.
+If a `@Query` performs a multi-source SQL++ query, design `SELECT` aliases and return types carefully and verify mapping support in your Spring Data version. Never assume a row combining `order + customer + nested products` automatically turns into a JPA-like Java object graph.
 
-### 11.4. Ví dụ truy vấn kết hợp bằng Java SDK
+### 11.4. Example Combined Query Using the Java SDK
 
-Khi cần chủ động điều khiển SQL++ và DTO, có thể dùng Java SDK 3.x:
+When full control over SQL++ and DTOs is needed, you can use Java SDK 3.x:
 
 ```java
 import com.couchbase.client.java.Cluster;
@@ -882,102 +882,102 @@ public final class OrderCustomerQuery {
 }
 ```
 
-Đây là ví dụ dịch vụ đọc, sử dụng Java text block/record và Java SDK tương ứng; ở dự án thật phải quản lý lifecycle của bean `Cluster`, timeout, lỗi query, cấu hình consistency, phân quyền và xác nhận tên keyspace. `LEFT JOIN` có thể khiến `customerName` vắng, nên DTO/mapping cần cho phép `null` hoặc fallback được định nghĩa.
+This is an illustrative read service using Java text blocks/records and the corresponding Java SDK; in a real project, manage `Cluster` bean lifecycle, timeouts, query errors, scan consistency, authorization, and validated keyspace names. Because `LEFT JOIN` can leave `customerName` absent, the DTO/mapping must allow `null` or an explicit fallback.
 
-Sử dụng **named parameter** thay vì nối trực tiếp giá trị người dùng vào SQL++. Nếu cần query qua `CouchbaseTemplate`, phải chọn API phù hợp với loại projection và phiên bản đang sử dụng; bản chất của SQL++ JOIN/NEST/UNNEST vẫn không thay đổi.
+Use **named parameters** rather than concatenating user values into SQL++. If querying via `CouchbaseTemplate`, pick the API suited to your projection type and version; the underlying behavior of SQL++ JOIN/NEST/UNNEST stays the same.
 
-## 12. Chọn operator theo hợp đồng API
+## 12. Choosing Operators Based on the API Contract
 
-| Hợp đồng API | Lựa chọn khởi đầu | Lý do |
+| API Contract | Starting Choice | Reason |
 | --- | --- | --- |
-| Chi tiết một Order đã có ID, trả toàn `items` | KV `findById` | Một document đủ dữ liệu; không cần SQL++ |
-| Trang 20 Order kèm tên Customer hiện hành | Lookup `JOIN ... ON KEYS` hoặc KV batch | Mỗi Order có Customer ID, cần projection chung |
-| Một Wishlist và tất cả Product đã tham chiếu | `NEST ... ON KEYS` | Trả mảng Product gắn với Wishlist |
-| Báo cáo từng Item của các Order | `UNNEST` | Cần một hàng trên mỗi item nhúng |
-| Tìm Order có ít nhất một SKU | `ANY ... SATISFIES` | Chỉ cần chọn Order, không cần mở thành hàng item |
-| Quan hệ có nhiều triệu thành viên, phân trang | Collection edge/child riêng + index | Không nên NEST hoặc nhúng toàn bộ một mảng vô hạn |
-| Tìm Customer theo `customerCode`/email | ANSI `JOIN ... ON` hoặc query riêng với GSI | Không có document ID bên phải |
+| Detail view of one Order by ID, returning all `items` | KV `findById` | One document holds all data; no SQL++ needed |
+| Page of 20 Orders with current Customer names | Lookup `JOIN ... ON KEYS` or KV batch | Each Order has Customer ID and needs a combined projection |
+| One Wishlist with all referenced Products | `NEST ... ON KEYS` | Returns an array of Products attached to the Wishlist |
+| Line-item report across Orders | `UNNEST` | Needs one row per embedded item |
+| Find Orders containing at least one SKU | `ANY ... SATISFIES` | Only selects Orders; no need to expand into item rows |
+| Relationship with millions of members, paginated | Separate edge/child collection + indexes | Avoid NESTing or embedding unbounded arrays |
+| Match Customer by `customerCode`/email | ANSI `JOIN ... ON` or separate GSI query | No right-side document ID available |
 
-Kết luận phải dựa trên **số byte và số hàng thực tế**, tần suất gọi, tải ghi và yêu cầu tính nhất quán. Không dùng `NEST` chỉ vì UI muốn mảng nếu tập tham chiếu quá lớn; không dùng `JOIN` cho một object đã nằm ngay trong JSON; không dùng `UNNEST` khi chỉ cần điều kiện tồn tại.
+Base the final choice on **actual byte and row counts**, call frequency, write load, and consistency requirements. Do not use `NEST` merely because the UI wants an array if the reference set is huge; do not use `JOIN` for objects already embedded in the JSON; do not use `UNNEST` when an existence check suffices.
 
-## 13. Phân trang, sắp xếp và kết quả trùng
+## 13. Pagination, Sorting, and Duplicate Results
 
-### 13.1. Phân trang Order trước khi mở Items
+### 13.1. Paginate Orders Before Expanding Items
 
-Yêu cầu: “20 Order mới nhất của tenant, kèm toàn bộ item”.
+Requirement: "The 20 newest Orders of a tenant, with all items."
 
-Một cách đơn giản là query trang Order bằng index theo `tenantId/createdAt`, lấy document ID rồi đọc chi tiết KV theo ID. Vì `items` đã nhúng, DTO Order chứa sẵn danh sách Item; không cần UNNEST nếu client chấp nhận JSON nested.
+A simple approach queries the Order page using a `tenantId/createdAt` index, gets document IDs, and fetches details via KV. Since `items` are embedded, the Order DTO already contains the item list; `UNNEST` is unnecessary if the client accepts nested JSON.
 
-Nếu bắt buộc trải item thành các hàng, cần chủ động chọn 20 Order ở một bước trước, rồi `UNNEST` tập Order đó; một `LIMIT` sau `UNNEST` đơn thuần không đủ. Có thể dùng subquery/CTE được phiên bản hỗ trợ hoặc thực hiện hai bước tại service, với sự đánh đổi consistency và số lượt query.
+If flattening items into rows is strictly required, select the 20 Orders in a prior step, then `UNNEST` that set; a bare `LIMIT` after `UNNEST` is insufficient. Subqueries/CTEs (where supported by your version) or two service-layer steps can be used, trading off consistency and query round trips.
 
-### 13.2. `JOIN` theo thuộc tính có thể sinh trùng
+### 13.2. Attribute-Based `JOIN` Can Introduce Duplicates
 
-Nếu một Order kết hợp hai Customer do business key trùng, một trang có `LIMIT 20` có thể chỉ chứa 10 Order duy nhất. Dùng `DISTINCT` không tự sửa dữ liệu bị trùng và có thể tăng chi phí; giải pháp gốc là thiết kế khóa và validation đúng.
+If one Order matches two Customers due to a duplicate business key, a `LIMIT 20` page may yield only 10 unique Orders. Applying `DISTINCT` does not fix duplicate source data and can add overhead; the root fix is proper key design and validation.
 
-### 13.3. `NEST` trả mảng nhưng thứ tự bên trong cần định nghĩa riêng
+### 13.3. `NEST` Returns an Array, but Internal Order Needs Explicit Definition
 
-Không giả định thứ tự của mảng Product trả từ `NEST` trùng thứ tự `productIds` lưu trên Wishlist. Nếu UI cần thứ tự thủ công (wishlist rank), cân nhắc collection liên kết có `position` hoặc cơ chế sắp xếp rõ ràng sau khi lấy dữ liệu.
+Do not assume the Product array returned by `NEST` preserves the order of `productIds` stored in the Wishlist. If the UI requires a manual order (wishlist rank), consider a link collection with `position` or explicit sorting after retrieval.
 
-### 13.4. Tie-breaker khi dùng `ORDER BY` và cursor
+### 13.4. Tie-Breakers with `ORDER BY` and Cursors
 
-Nếu nhiều Order có cùng `createdAt`, thứ tự chỉ theo ngày giờ có thể không ổn định. Cursor pagination cần thêm khóa phụ duy nhất và thiết kế index phù hợp. Với `JOIN`/`UNNEST`, khóa phụ phải phản ánh **đơn vị phân trang**: Order ID cho trang Order, Line ID/position cho trang item.
+If multiple Orders share the exact same `createdAt`, sorting solely by timestamp can be unstable. Cursor pagination needs an additional unique tie-breaker key and a matching index. With `JOIN`/`UNNEST`, the tie-breaker must reflect the **pagination unit**: Order ID for Order pages, Line ID/position for item pages.
 
-## 14. Tính đúng, nhất quán và vòng đời dữ liệu liên quan
+## 14. Correctness, Consistency, and Related-Data Lifecycle
 
-### 14.1. Không có foreign key tự động
+### 14.1. No Automatic Foreign Keys
 
-Field `customerId` hoặc mảng `productIds` không làm Couchbase tự xác nhận rằng các document đích tồn tại. Do đó:
+A `customerId` field or `productIds` array does not cause Couchbase to validate that target documents exist. Consequently:
 
-- `INNER JOIN`/`NEST` có thể không trả bên trái khi không có match.
-- `LEFT JOIN`/`LEFT NEST` có thể giữ bên trái nhưng thông tin phía phải vắng/rỗng.
-- Ứng dụng cần chính sách khi Customer/Product bị xóa, đổi tenant hoặc hết hạn.
+- `INNER JOIN`/`NEST` can omit left-side rows when no match exists.
+- `LEFT JOIN`/`LEFT NEST` keeps the left side while right-side data is absent/empty.
+- The application needs policies for deleted, tenant-switched, or expired Customers/Products.
 
-Đối với Order đã thanh toán, giá/tên sản phẩm **tại thời điểm mua** nên được lưu dưới dạng snapshot nếu nghiệp vụ yêu cầu bảo toàn lịch sử; không liên tục đọc `Product.currentPrice` để hiển thị hóa đơn cũ.
+For paid Orders, purchase-time product prices and names should be stored as snapshots if historical preservation is required; never read `Product.currentPrice` to render old invoices.
 
-### 14.2. TTL không tự xóa mọi reference
+### 14.2. TTL Does Not Automatically Clean References
 
-Product hết hạn hoặc bị xóa không làm mảng `wishlist.productIds` tự xóa phần tử. Customer bị xóa không tự xóa `order.customerId`. Khi có retention khác nhau giữa các collection, phải định nghĩa cleanup, tombstone, fallback và quyền truy cập với dữ liệu sao chép/đã nhúng.
+Product expiration or deletion does not remove elements from `wishlist.productIds`. Deleting a Customer does not clear `order.customerId`. When collections have different retention windows, define cleanup, tombstones, fallbacks, and access rules for embedded/copied data.
 
-### 14.3. CAS bảo vệ mutation của từng document
+### 14.3. CAS Protects Individual Document Mutations
 
-Hai request đồng thời sửa mảng `items` hoặc `productIds` có thể gây ghi đè nếu không kiểm soát. `@Version`/CAS giúp phát hiện phiên bản cũ, nhưng **không tự merge hai thay đổi**. Cần retry có giới hạn và áp dụng lại business rule trên trạng thái mới.
+Two concurrent requests modifying `items` or `productIds` can overwrite each other without concurrency control. `@Version`/CAS detects stale writes, yet **does not auto-merge two edits**. Implement bounded retries and re-apply business rules against fresh state.
 
-`NEST` hay `UNNEST` là phép đọc/query; chúng không thay thế chiến lược ghi mảng an toàn.
+`NEST` and `UNNEST` are read/query operations; they do not replace safe array write strategies.
 
-### 14.4. Giao dịch và độ mới của GSI là hai vấn đề khác nhau
+### 14.4. Transactions and GSI Freshness Are Separate Concerns
 
-Nếu cần thay đổi nhiều document nguyên tử, Couchbase hỗ trợ cơ chế transaction trong phạm vi SDK/phiên bản tương ứng; truy vấn `JOIN` không tự biến các document nguồn thành một aggregate giao dịch.
+When multiple documents must be updated atomically, Couchbase supports transactions within the scope of your SDK/version; a `JOIN` query does not turn source documents into a transactional aggregate.
 
-Global Secondary Index được cập nhật bất đồng bộ so với KV mutation. Query SQL++ sử dụng index có thể tạm chưa thấy dữ liệu vừa ghi ở mức scan consistency không yêu cầu chờ:
+GSIs update asynchronously relative to KV mutations. A SQL++ query relying on an index may briefly miss recent writes under non-waiting scan consistency:
 
-| Scan consistency | Hệ quả |
+| Scan Consistency | Consequence |
 | --- | --- |
-| `NOT_BOUNDED` | Có thể thấy dữ liệu index tạm cũ; thường không đợi bắt kịp |
-| `REQUEST_PLUS` | Đợi index bắt kịp các mutation liên quan trước query; có thể tăng latency |
+| `NOT_BOUNDED` | May observe a temporarily stale index; generally does not wait to catch up |
+| `REQUEST_PLUS` | Waits for indexes to catch up with relevant mutations before querying; may increase latency |
 
-Với lookup `ON KEYS`, cần phân biệt **phần scan theo index** ở phía trái và **phần lookup theo key** ở phía phải; một kết quả kết hợp có thể phản ánh các thời điểm cập nhật khác nhau nếu không có đảm bảo snapshot/giao dịch phù hợp. Đừng hứa một câu JOIN thông thường luôn là ảnh chụp nhất quán tuyệt đối của nhiều document.
+With `ON KEYS` lookups, distinguish the **index scan portion** on the left from the **key lookup portion** on the right; combined results can reflect different points in time without appropriate snapshot/transactional guarantees. Never promise that an ordinary JOIN always represents a strictly consistent multi-document snapshot.
 
-### 14.5. Đa tenant và quyền truy cập
+### 14.5. Multi-Tenancy and Access Control
 
-Một document ID tham chiếu không chứng minh document đích thuộc tenant đang truy cập. Với JOIN/NEST:
+A referenced document ID does not prove the target document belongs to the active tenant. For JOIN/NEST:
 
-1. Giới hạn tập gốc theo tenant từ context đã xác thực.
-2. Kiểm tra tenant/quyền của tài nguyên liên quan trước khi trả field nhạy cảm.
-3. Cấu hình RBAC trên đúng bucket/scope/collection; không coi index theo `tenantId` là authorization.
-4. Không trả toàn Product/Customer JSON nếu UI chỉ cần một vài field.
-5. Định nghĩa hành vi khi ID tham chiếu sai, không tồn tại hoặc không có quyền đọc.
+1. Scope the root set by tenant from the authenticated context.
+2. Verify tenant/permissions on related resources before returning sensitive fields.
+3. Configure RBAC per bucket/scope/collection; never treat a `tenantId` index as authorization.
+4. Do not return entire Product/Customer JSON objects if the UI needs only a couple of fields.
+5. Define behavior when a reference ID is invalid, missing, or unauthorized.
 
-Việc thêm `WHERE c.tenantId = o.tenantId` vào `LEFT JOIN` có thể làm mất hàng bên trái; cần kiểm soát bảo mật mà vẫn giữ ngữ nghĩa outer join theo một thiết kế rõ ràng.
+Adding `WHERE c.tenantId = o.tenantId` to a `LEFT JOIN` can drop left-side rows; enforce security without breaking outer-join semantics through deliberate design.
 
-## 15. Reactive, fan-out và vấn đề N+1
+## 15. Reactive, Fan-Out, and the N+1 Problem
 
-### 15.1. Reactive không thay đổi ngữ nghĩa SQL++
+### 15.1. Reactive Does Not Change SQL++ Semantics
 
-`ReactiveCouchbaseRepository` và API reactive của Spring Data hoặc SDK cho phép xử lý I/O không đồng bộ. Nhưng `JOIN` vẫn tạo hàng theo cặp, `NEST` vẫn gom mảng, và `UNNEST` vẫn nhân số hàng theo phần tử. Backpressure ở phía Java không khiến Query Service miễn chi phí scan/Fetch/join.
+`ReactiveCouchbaseRepository` and reactive Spring Data or SDK APIs enable asynchronous I/O. Yet `JOIN` still produces row pairs, `NEST` still builds arrays, and `UNNEST` still multiplies rows per element. Java-side backpressure does not spare the Query Service from scan/Fetch/join work.
 
-### 15.2. `flatMap(findById)` có thể là N+1 lookup
+### 15.2. `flatMap(findById)` Can Be an N+1 Lookup
 
-Một service dùng:
+A service using:
 
 ```java
 ordersFlux.flatMap(
@@ -987,33 +987,33 @@ ordersFlux.flatMap(
 );
 ```
 
-vẫn có thể phát sinh một KV lookup cho mỗi Order. Tham số `8` chỉ minh họa mức giới hạn concurrency, không phải cấu hình tốt nhất cho mọi cụm. Cần cân nhắc:
+can still emit one KV lookup per Order. The `8` parameter merely illustrates concurrency bounding, not an optimal setting for every cluster. Consider:
 
-- Khử trùng lặp Customer ID theo trang.
-- KV batch hoặc concurrent lookup có giới hạn.
-- SQL++ lookup JOIN nếu cần trả một trang nhiều Order và Customer.
-- Read model đã phi chuẩn hóa nếu endpoint cực nóng và chấp nhận độ trễ cập nhật.
+- Deduplicating Customer IDs per page.
+- Bounded batch or concurrent KV lookups.
+- SQL++ lookup JOIN when returning a page of many Orders and Customers.
+- A denormalized read model if the endpoint is extremely hot and sync lag is acceptable.
 
-Đừng mặc định NEST hoặc JOIN luôn vượt trội hơn KV batch; so sánh latency, số lượt lookup, số hàng/byte trả về và áp lực KV/Query Service.
+Never assume NEST or JOIN automatically beats batched KV; compare latency, lookup counts, returned rows/bytes, and KV/Query Service load.
 
-### 15.3. Kiểm soát fan-out của NEST/UNNEST
+### 15.3. Controlling NEST/UNNEST Fan-Out
 
-Với một Wishlist chứa 100.000 productIds, `NEST` toàn bộ có thể tạo một object kết quả rất lớn. Với một Order chứa 100.000 items, `UNNEST` có thể tạo 100.000 hàng trung gian. Những truy vấn như vậy cần xem lại mô hình dữ liệu: collection liên kết, phân trang và index theo đường đọc có thể bền vững hơn.
+For a Wishlist containing 100,000 `productIds`, `NEST`ing everything can produce an enormous result object. For an Order containing 100,000 items, `UNNEST` can generate 100,000 intermediate rows. Such cases call for revisiting the data model: a link collection, pagination, and read-aligned indexes are more sustainable.
 
-## 16. Vận hành trong production: từ DDL đến kiểm thử
+## 16. Running in Production: From DDL to Testing
 
-Trước khi bổ sung JOIN/NEST/UNNEST cho một API nóng:
+Before shipping JOIN/NEST/UNNEST on a hot API:
 
-1. **Định nghĩa hình dạng kết quả:** một hàng per Order, mảng Product per Wishlist, hay một hàng per Item?
-2. **Chọn keyspace chính xác:** mỗi `FROM`, `JOIN` và `NEST` đọc bucket/scope/collection nào?
-3. **Lập index theo phần quét:** `WHERE`, `ORDER BY`, `LIMIT` của phía trái, và index join theo field nếu cần.
-4. **Kiểm tra bản ghi thiếu:** mảng rỗng, ID không tồn tại, Customer bị xóa, Product inactive và tenant khác.
-5. **Chạy `EXPLAIN`:** IndexScan, spans, Fetch, join/nest/unnest, sort và số bước trung gian.
-6. **Đo Query Profile:** số entry, số hàng sau join/unnest, latency, memory và timeout trên dữ liệu đại diện.
-7. **Kiểm soát triển khai:** tạo/build index trước khi bật code phụ thuộc, đợi `online` và giữ rollback feature/query.
-8. **Đo dưới tải thật:** p95/p99, kích thước response, CPU/IO Index Service, write/TTL và scan consistency wait.
+1. **Define output shape:** one row per Order, Product array per Wishlist, or one row per Item?
+2. **Choose exact keyspaces:** which bucket/scope/collection does each `FROM`, `JOIN`, and `NEST` read?
+3. **Index the scan paths:** left-side `WHERE`, `ORDER BY`, `LIMIT`, and field-join indexes where needed.
+4. **Test missing records:** empty arrays, non-existent IDs, deleted Customers, inactive Products, and cross-tenant data.
+5. **Run `EXPLAIN`:** inspect IndexScan, spans, Fetch, join/nest/unnest, sorts, and intermediate steps.
+6. **Measure Query Profile:** entries scanned, post-join/unnest row counts, latency, memory, and timeouts on representative data.
+7. **Control rollout:** create/build indexes before enabling dependent code, wait for `online`, and keep query/feature rollback options.
+8. **Measure under realistic load:** p95/p99, response payload size, Index Service CPU/IO, writes/TTL, and scan consistency waits.
 
-Kiểm tra index:
+Inspect indexes:
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -1024,59 +1024,59 @@ WHERE bucket_id = "commerce"
   AND keyspace_id = "orders";
 ```
 
-Index trên `commerce.sales.orders` không tự bao phủ `commerce.crm.customers` hay `commerce.catalog.products`. `JOIN`/`NEST` đa collection không có nghĩa có một index duy nhất “trên cả quan hệ”.
+An index on `commerce.sales.orders` does not cover `commerce.crm.customers` or `commerce.catalog.products`. Multi-collection `JOIN`/`NEST` does not mean a single index exists "across the relationship."
 
-Với nhiều replica Spring Boot, không nên dùng auto-index creation của mỗi instance như một pipeline DDL production không kiểm soát. Nếu Spring Data Couchbase hỗ trợ `@QueryIndexed`, `@CompositeQueryIndex` và `autoIndexCreation()` ở phiên bản đang dùng, cơ chế tự tạo index thuận tiện cho lab/local nhưng không thay thế migration có kiểm thử, chờ build và quyền triển khai tách biệt.
+With multiple Spring Boot replicas, avoid letting every instance run uncontrolled auto-index creation as a production DDL pipeline. Even if your Spring Data Couchbase version supports `@QueryIndexed`, `@CompositeQueryIndex`, and `autoIndexCreation()`, auto-creation is convenient for local labs—not a substitute for tested migrations, build completion checks, and separated DDL permissions.
 
-## 17. Các lỗi thường gặp và cách khắc phục
+## 17. Common Errors and Fixes
 
-| Triệu chứng | Khả năng nguyên nhân | Cách xác minh |
+| Symptom | Likely Cause | How to Verify / Fix |
 | --- | --- | --- |
-| `JOIN` không trả Order khi Customer bị xóa | Dùng inner join | Thử `LEFT JOIN`, kiểm tra fallback và tenant |
-| `LEFT JOIN` vẫn mất Order thiếu Customer | Lọc field `c` trong `WHERE` | Kiểm tra ngữ nghĩa outer join và predicate |
-| Một Order lặp nhiều hàng sau join | Join theo field không duy nhất | Kiểm tra dữ liệu phía phải, khóa và điều kiện `ON` |
-| `NEST` không trả Wishlist rỗng | Dùng inner nest hoặc không có match | Thử `LEFT NEST` và test `[]`/`MISSING` |
-| Product trong `NEST` không theo thứ tự `productIds` | Không có bảo đảm thứ tự mảng join | Xác định/sắp xếp theo thứ tự nghiệp vụ |
-| `UNNEST` trả nhiều hàng hơn số Order | Mỗi item sinh một hàng | Chọn `ANY` nếu chỉ cần parent hoặc group có chủ đích |
-| Trang 20 Order sau unnest chỉ còn vài Order | `LIMIT` áp trên hàng item | Phân trang ở cấp parent trước |
-| `UNNEST` mất các Order có mảng rỗng | Dùng inner unnest | Thử `LEFT UNNEST` và xử lý missing item |
-| JOIN theo mã khách chậm | ANSI join không có index lọc thích hợp | `EXPLAIN` phía Order/Customer, thống kê và index |
-| NEST Product làm response lớn | Một Wishlist tham chiếu quá nhiều IDs | Đổi sang collection edge và phân trang |
-| `@Query` không map thành entity | Projection nhiều nguồn không khớp entity mapping | Dùng DTO/SDK/query mapping rõ ràng |
-| Quan hệ vừa ghi không thấy ngay qua SQL++ | GSI chưa bắt kịp mutation | Xem scan consistency; KV theo ID nếu phù hợp |
-| Dữ liệu tenant khác lọt qua reference | Tin document ID là kiểm tra quyền | Validation/RBAC/authorization hai phía |
-| Mảng Product IDs có trùng hoặc ID chết | Không có FK/cascade tự động | Quy tắc ghi, cleanup và reconciliation |
+| `JOIN` omits Orders when Customer is deleted | Using an inner join | Try `LEFT JOIN`, check fallbacks and tenant rules |
+| `LEFT JOIN` still drops Orders missing a Customer | Filtering `c` fields in `WHERE` | Review outer join semantics and predicate placement |
+| An Order repeats across multiple rows after join | Joining on a non-unique field | Inspect right-side data, keys, and `ON` conditions |
+| `NEST` omits an empty Wishlist | Using inner nest or zero matches | Try `LEFT NEST` and test `[]`/`MISSING` |
+| Products in `NEST` do not match `productIds` order | No array order guarantee in join | Define/sort explicitly by business order |
+| `UNNEST` returns more rows than Orders | Each item emits one row | Use `ANY` if only parent is needed, or group deliberately |
+| Page of 20 Orders after unnest yields only a few Orders | `LIMIT` applied to item rows | Paginate at the parent level first |
+| `UNNEST` drops Orders with empty arrays | Using inner unnest | Try `LEFT UNNEST` and handle missing items |
+| Join by customer code is slow | ANSI join lacks selective index | `EXPLAIN` Orders/Customers, check stats and indexes |
+| NEST Products bloats response payload | Wishlist references too many IDs | Switch to a link collection and paginate |
+| `@Query` fails to map into entity | Multi-source projection mismatches entity mapping | Use explicit DTO/SDK/query mapping |
+| Newly written relation missing from SQL++ immediately | GSI has not caught up with mutation | Check scan consistency; use KV by ID if appropriate |
+| Cross-tenant data leaks through a reference | Treating document ID as permission check | Enforce validation/RBAC/authorization on both sides |
+| Product ID array has duplicates or dead IDs | No automatic FK/cascade | Write rules, cleanup, and reconciliation |
 
-## 18. Bài thực hành: một dataset, ba hình dạng kết quả
+## 18. Hands-On Exercise: One Dataset, Three Result Shapes
 
-Mục tiêu là tự viết và so sánh `JOIN`, `NEST` và `UNNEST` trên cùng một bộ dữ liệu thực hành. Chỉ thao tác DDL trên môi trường lab được cấp quyền; không gỡ/tạo index production ngoài quy trình đã phê duyệt.
+The goal is to write and compare `JOIN`, `NEST`, and `UNNEST` on the same practice dataset. Perform DDL only in an authorized lab environment; never drop/create production indexes outside approved workflows.
 
-### Bước 1 — Nạp dữ liệu minh họa
+### Step 1 — Load Sample Data
 
-Chuẩn bị:
+Prepare:
 
-| Collection | ID | Giá trị cần có |
+| Collection | ID | Required Values |
 | --- | --- | --- |
-| `sales.orders` | `order::1001` | `customerId=customer::C-42`, hai `items` |
-| `sales.orders` | `order::1002` | `customerId` không tồn tại, `items=[]` |
+| `sales.orders` | `order::1001` | `customerId=customer::C-42`, two `items` |
+| `sales.orders` | `order::1002` | non-existent `customerId`, `items=[]` |
 | `crm.customers` | `customer::C-42` | `displayName=Nguyen An` |
-| `catalog.wishlists` | `wishlist::W-9` | `productIds` chứa hai ID hợp lệ |
+| `catalog.wishlists` | `wishlist::W-9` | `productIds` containing two valid IDs |
 | `catalog.wishlists` | `wishlist::W-10` | `productIds=[]` |
-| `catalog.products` | `product::SKU-42`, `product::SKU-18` | Hai Product độc lập |
+| `catalog.products` | `product::SKU-42`, `product::SKU-18` | Two independent Products |
 
-Đặt `tenantId` nhất quán là `TENANT-A`. Với Order 1002, cố ý thiếu Customer để quan sát outer join; dữ liệu này chỉ dùng cho bài lab.
+Set `tenantId` consistently to `TENANT-A`. For Order 1002, intentionally omit the Customer to observe outer join behavior; this data is for lab use only.
 
-### Bước 2 — So sánh inner `JOIN` và `LEFT JOIN`
+### Step 2 — Compare Inner `JOIN` and `LEFT JOIN`
 
 ```sql
--- Inner: Order thiếu Customer có thể bị loại.
+-- Inner: Orders missing a Customer may be excluded.
 SELECT META(o).id AS orderId, c.displayName
 FROM `commerce`.`sales`.`orders` AS o
 JOIN `commerce`.`crm`.`customers` AS c
   ON KEYS o.customerId
 WHERE o.tenantId = "TENANT-A";
 
--- Left: giữ Order ở phía trái.
+-- Left: keeps the Order on the left side.
 SELECT META(o).id AS orderId, c.displayName
 FROM `commerce`.`sales`.`orders` AS o
 LEFT JOIN `commerce`.`crm`.`customers` AS c
@@ -1084,9 +1084,9 @@ LEFT JOIN `commerce`.`crm`.`customers` AS c
 WHERE o.tenantId = "TENANT-A";
 ```
 
-So sánh số hàng, sự hiện diện của `order::1002` và giá trị `displayName` khi không có match. Thử thêm bộ lọc trên `c` ở `WHERE` để thấy khả năng thay đổi ngữ nghĩa outer join.
+Compare row counts, presence of `order::1002`, and `displayName` when unmatched. Try adding a filter on `c` inside `WHERE` to observe how outer join semantics shift.
 
-### Bước 3 — So sánh `JOIN` và `NEST` từ wishlist đến products
+### Step 3 — Compare `JOIN` and `NEST` from Wishlist to Products
 
 ```sql
 SELECT META(w).id AS wishlistId,
@@ -1105,9 +1105,9 @@ NEST `commerce`.`catalog`.`products` AS p
 WHERE META(w).id = "wishlist::W-9";
 ```
 
-Ghi số hàng kết quả của hai truy vấn và hình dạng JSON. Sau đó đổi `NEST` thành `LEFT NEST`, thử với Wishlist W-10 để kiểm tra cách xử lý mảng không có sản phẩm.
+Record the result row count and JSON shape for both queries. Then switch `NEST` to `LEFT NEST` and test Wishlist W-10 to observe empty-array handling.
 
-### Bước 4 — So sánh `ANY` và `UNNEST` trên Order Items
+### Step 4 — Compare `ANY` and `UNNEST` on Order Items
 
 ```sql
 SELECT META(o).id AS orderId
@@ -1122,17 +1122,17 @@ UNNEST o.items AS i
 WHERE i.sku = "SKU-42";
 ```
 
-Thêm vào Order 1001 một item thứ ba cùng `SKU-42`. So sánh số Order được chọn với số hàng Item. Thử `LEFT UNNEST` để quan sát Order 1002 có mảng rỗng.
+Add a third item with `SKU-42` to Order 1001. Compare selected Orders vs. Item rows. Test `LEFT UNNEST` to observe Order 1002 with its empty array.
 
-### Bước 5 — Kiểm tra kế hoạch và tài nguyên
+### Step 5 — Inspect Plans and Resource Usage
 
-Chạy `EXPLAIN` cho ba query đại diện. Xem đúng keyspace và loại toán tử, xác minh IndexScan trên Orders/Wishlists hoặc index array khi thích hợp. Dùng Query Profile nếu môi trường có công cụ phù hợp để đo số hàng sau join/unnest và độ trễ.
+Run `EXPLAIN` on three representative queries. Check exact keyspaces and operator types, and verify IndexScan on Orders/Wishlists or array indexes where appropriate. Use Query Profile if available in your environment to measure post-join/unnest row counts and latency.
 
-Thử tăng số item trong Order hoặc số productIds của Wishlist. Khi kích thước vượt ngưỡng nghiệp vụ đã dự kiến, hãy nêu phương án tách **child/edge collection** thay vì trả mảng khổng lồ.
+Increase the number of items in an Order or `productIds` in a Wishlist. Once size exceeds expected business bounds, outline a plan to split into a **child/edge collection** instead of returning huge arrays.
 
-### Bước 6 — Thiết kế DTO và lỗi reference
+### Step 6 — Design DTOs and Missing-Reference Handling
 
-Định nghĩa hợp đồng API:
+Define the API contract:
 
 ```json
 {
@@ -1143,28 +1143,28 @@ Thử tăng số item trong Order hoặc số productIds của Wishlist. Khi kí
 }
 ```
 
-Nêu rõ xử lý customer missing là `null`, snapshot fallback, lỗi hay cảnh báo. Sau đó thiết kế DTO cho Wishlist với `products: []` và cho báo cáo Item dạng nhiều hàng. Đừng để cùng một API lúc trả object đơn, lúc trả array không thống nhất chỉ do thay operator.
+Specify whether a missing customer yields `null`, a snapshot fallback, an error, or a warning. Next, design DTOs for Wishlist with `products: []` and for multi-row Item reports. Never let the same endpoint inconsistently return a single object sometimes and an array other times just from changing an operator.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `JOIN`, `NEST` và `UNNEST` khác nhau chủ yếu ở nguồn dữ liệu và hình dạng kết quả thế nào?
-2. Vì sao `JOIN ... ON KEYS o.customerId` khác `JOIN ... ON o.customerCode = c.customerCode`?
-3. Một Order thiếu Customer sẽ ra sao với inner `JOIN` và `LEFT JOIN`?
-4. Vì sao một predicate trên alias bên phải đặt trong `WHERE` có thể làm mất hàng của `LEFT JOIN`?
-5. `NEST` trả một mảng Product cho Wishlist nhưng có làm thay đổi JSON Wishlist được lưu không?
-6. Với Wishlist chứa một mảng 100.000 ID, vì sao `NEST` không phải lựa chọn lý tưởng cho API phân trang 20 Product?
-7. Khi một Order có hai item cùng SKU, `ANY` và `UNNEST` trả số hàng khác nhau thế nào?
-8. `LEFT UNNEST` dùng khi nào, và điều gì xảy ra với bộ lọc `WHERE i.sku = ?`?
-9. Vì sao `LIMIT 20` sau `UNNEST` không có nghĩa chọn 20 Order?
-10. Khi tối ưu `JOIN`, cần index ở phía nào đối với lookup `ON KEYS` và ANSI join theo field?
-11. Query Profile cung cấp thông tin gì mà riêng `EXPLAIN` chưa đủ?
-12. Tại sao Spring Data repository không tự tải mọi ID tham chiếu như một ORM có lazy association?
-13. Vì sao scan consistency và transaction/CAS là các cơ chế giải quyết vấn đề khác nhau?
-14. Khi Product/Customer bị xóa, SQL++ có tự cascade xóa reference không?
-15. Hãy chọn KV, JOIN, NEST hoặc UNNEST cho màn hình chi tiết một Order, trang Order list, Wishlist và báo cáo từng Item.
+1. How do `JOIN`, `NEST`, and `UNNEST` primarily differ in data sources and result shape?
+2. Why does `JOIN ... ON KEYS o.customerId` differ from `JOIN ... ON o.customerCode = c.customerCode`?
+3. What happens to an Order missing a Customer under inner `JOIN` vs. `LEFT JOIN`?
+4. Why can placing a predicate on the right-side alias in `WHERE` drop rows from a `LEFT JOIN`?
+5. Does `NEST` returning a Product array for a Wishlist modify the stored Wishlist JSON?
+6. For a Wishlist holding 100,000 IDs, why is `NEST` not ideal for an API paginating 20 Products?
+7. When an Order has two items with the same SKU, how do `ANY` and `UNNEST` differ in returned row counts?
+8. When is `LEFT UNNEST` used, and what happens with a `WHERE i.sku = ?` filter?
+9. Why does `LIMIT 20` after `UNNEST` not mean selecting 20 Orders?
+10. When optimizing `JOIN`, which side needs indexes for an `ON KEYS` lookup vs. a field-based ANSI join?
+11. What information does Query Profile provide that `EXPLAIN` alone does not?
+12. Why does a Spring Data repository not auto-load every reference ID like an ORM with lazy associations?
+13. Why do scan consistency and transactions/CAS solve different problems?
+14. When a Product/Customer is deleted, does SQL++ automatically cascade-delete references?
+15. Choose KV, JOIN, NEST, or UNNEST for an Order detail screen, an Order list page, a Wishlist, and a per-Item report.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Trong SQL++ của Couchbase, **`JOIN` kết hợp các hàng**, **`NEST` gom document phía phải thành mảng theo từng hàng bên trái**, còn **`UNNEST` trải mảng đang nằm trong một document thành những hàng phần tử**. `ON KEYS` phù hợp khi có document ID tham chiếu; `JOIN ... ON` theo thuộc tính cần kiểm chứng uniqueness, index và kế hoạch riêng.
+In Couchbase SQL++, **`JOIN` combines rows**, **`NEST` gathers right-side documents into an array per left-side row**, and **`UNNEST` flattens an in-document array into element rows**. `ON KEYS` fits referenced document IDs; attribute-based `JOIN ... ON` requires verifying uniqueness, indexes, and execution plans.
 
-Khi dùng **Spring Data Couchbase**, đừng bắt đầu bằng câu “phải JOIN vì có hai Java class”. Hãy bắt đầu từ **hợp đồng API**, ranh giới document, số phần tử liên quan và độ mới dữ liệu. Dùng KV khi đã có ID và chỉ cần một aggregate; dùng JOIN khi cần hàng kết hợp; dùng NEST khi kết quả thực sự cần mảng document tham chiếu với cardinality phù hợp; dùng UNNEST khi cần xử lý phần tử JSON nhúng. Sau đó kiểm tra `EXPLAIN`, số hàng thực, quyền tenant, TTL, CAS, giao dịch và scan consistency để đảm bảo truy vấn **đúng ngữ nghĩa, đủ nhanh và có thể vận hành lâu dài**.
+When using **Spring Data Couchbase**, do not start from "we must JOIN because there are two Java classes." Start from **the API contract**, document boundaries, related element counts, and data freshness. Use KV when you have IDs and need a single aggregate; use JOIN when combined rows are needed; use NEST when the output genuinely requires an array of referenced documents at bounded cardinality; use UNNEST when processing embedded JSON elements. Then inspect `EXPLAIN`, real row counts, tenant authorization, TTL, CAS, transactions, and scan consistency to ensure queries are **semantically right, fast enough, and maintainable long-term**.

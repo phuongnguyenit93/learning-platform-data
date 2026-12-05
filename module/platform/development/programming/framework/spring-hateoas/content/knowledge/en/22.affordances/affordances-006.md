@@ -1,14 +1,14 @@
-# Affordance cho PATCH
+# Affordances for PATCH
 
-Một ứng dụng quản lý đơn hàng cho phép client thay đổi địa chỉ giao hàng mà không phải gửi lại toàn bộ representation đơn hàng. API có thể cung cấp `PATCH /api/orders/{id}` để cập nhật một phần resource. Khi trả về chi tiết đơn hàng, server có thể mô tả thao tác PATCH bằng affordance gắn với link. Client khám phá được endpoint nào hỗ trợ cập nhật, HTTP method cần dùng và, nếu media type hỗ trợ, các trường đầu vào của request.
+An order management application allows clients to change the shipping address without resending the entire order representation. The API can provide `PATCH /api/orders/{id}` to partially update the resource. When returning order details, the server can describe the PATCH operation with an affordance attached to a link. The client discovers which endpoint supports updates, which HTTP method to use, and, if the media type supports it, the request input fields.
 
-Spring HATEOAS cho phép xây affordance từ method mapping của controller bằng `afford(methodOn(...))`, sau đó gắn vào link bằng `andAffordance(...)`. Link thông thường cung cấp URI và relation; affordance bổ sung thông tin về cách tương tác với URI đó. Khi dùng HAL-FORMS, thông tin này có thể được serialize thành template trong `_templates`, bao gồm method PATCH và các property của request.
+Spring HATEOAS lets you build an affordance from a controller method mapping using `afford(methodOn(...))`, and then attach it to a link using `andAffordance(...)`. A regular link provides a URI and relation; an affordance adds information about how to interact with that URI. When using HAL-FORMS, this information can be serialized into a template in `_templates`, including the PATCH method and request properties.
 
-## PATCH dùng để làm gì?
+## What Is PATCH Used For?
 
-HTTP `PATCH` yêu cầu server áp dụng một tập thay đổi lên resource đích. Khác với PUT thường được dùng để thay thế representation theo hợp đồng, PATCH phù hợp với cập nhật một phần hoặc một thao tác biến đổi được mô tả bởi patch document.
+HTTP `PATCH` requests the server to apply a set of changes to the target resource. Unlike PUT, which is typically used to replace a representation according to a contract, PATCH fits partial updates or a transformation operation described by a patch document.
 
-Ví dụ, client chỉ muốn đổi địa chỉ giao hàng của đơn hàng. Thay vì gửi toàn bộ thông tin đơn hàng, client gửi phần thay đổi:
+For example, a client only wants to change an order's shipping address. Instead of sending the entire order information, the client sends the change:
 
 ```http
 PATCH /api/orders/ord-1042
@@ -20,25 +20,25 @@ Accept: application/hal+json
 }
 ```
 
-PATCH không tự quy định cấu trúc body. API phải công bố định dạng patch và ý nghĩa của từng trường. Một số định dạng phổ biến:
+PATCH does not dictate the body structure on its own. The API must advertise the patch format and the meaning of each field. Common formats include:
 
-| Định dạng | Media type | Cách biểu diễn thay đổi |
+| Format | Media type | How changes are represented |
 | --- | --- | --- |
-| JSON Merge Patch | `application/merge-patch+json` | Một object JSON mô tả các giá trị cần hợp nhất; giá trị `null` thường biểu thị xóa thuộc tính. |
-| JSON Patch | `application/json-patch+json` | Một mảng thao tác như `add`, `remove`, `replace`, `move`, `copy`, `test` trên JSON Pointer path. |
-| Patch DTO riêng của API | Thường là `application/json` hoặc media type vendor riêng | Các field và quy tắc absent/null do API định nghĩa. |
+| JSON Merge Patch | `application/merge-patch+json` | A JSON object describing values to merge; `null` values typically indicate removing a property. |
+| JSON Patch | `application/json-patch+json` | An array of operations such as `add`, `remove`, `replace`, `move`, `copy`, `test` on JSON Pointer paths. |
+| Custom API Patch DTO | Usually `application/json` or a custom vendor media type | Fields and absent/null rules defined by the API. |
 
-Không nên chỉ đổi annotation thành `@PatchMapping` rồi giả định body JSON có ngữ nghĩa chuẩn. Hãy xác định rõ media type, cách hiểu field bị bỏ qua, cách xử lý `null`, validation và tính nguyên tử của thay đổi.
+Do not simply change an annotation to `@PatchMapping` and assume the JSON body has standard semantics. Clearly define the media type, how omitted fields are interpreted, how `null` is handled, validation, and atomicity of changes.
 
-### PATCH có idempotent không?
+### Is PATCH Idempotent?
 
-PATCH không được bảo đảm idempotent theo mặc định. Một patch đặt `shippingAddress` thành một giá trị cố định có thể idempotent nếu áp dụng lặp lại vẫn cho cùng trạng thái. Một patch tăng số lượng thêm một đơn vị sẽ không idempotent nếu được áp dụng nhiều lần.
+PATCH is not guaranteed to be idempotent by default. A patch that sets `shippingAddress` to a fixed value can be idempotent if repeated applications yield the same state. A patch that increments a quantity by one will not be idempotent if applied multiple times.
 
-Server nên áp dụng toàn bộ patch một cách nguyên tử: hoặc toàn bộ thay đổi thành công, hoặc không thay đổi resource. Nếu cần bảo vệ cập nhật đồng thời, có thể kết hợp ETag và `If-Match` để phát hiện client đang sửa trên phiên bản cũ.
+The server should apply the entire patch atomically: either all changes succeed, or the resource remains unchanged. If concurrent update protection is needed, combine ETag and `If-Match` to detect when a client is modifying an outdated version.
 
-## Tạo endpoint PATCH trong controller
+## Creating a PATCH Endpoint in a Controller
 
-Giả sử API cho phép cập nhật một phần một số trường đơn hàng. Patch DTO dưới đây minh họa hợp đồng riêng của ứng dụng:
+Suppose the API allows partial updates to certain order fields. The patch DTO below illustrates an application-specific contract:
 
 ```java
 public record OrderPatchRequest(
@@ -48,7 +48,7 @@ public record OrderPatchRequest(
 }
 ```
 
-Controller nhận DTO và chuyển cho service:
+The controller accepts the DTO and passes it to the service:
 
 ```java
 import java.util.UUID;
@@ -80,13 +80,13 @@ class OrderController {
 }
 ```
 
-Ví dụ dùng `application/json` vì đây là patch DTO riêng của API. `OrderService.patch(...)` phải thực hiện quy tắc partial update đã công bố. Cụ thể, nếu client bỏ `deliveryNote`, service có thể hiểu là giữ nguyên; nếu client gửi `null`, hợp đồng phải quy định rõ là giữ nguyên hay xóa giá trị. DTO record đơn giản không tự phân biệt mọi trường hợp absent và explicit null sau khi deserialize.
+The example uses `application/json` because this is an application-specific patch DTO. `OrderService.patch(...)` must enforce the published partial-update rules. Specifically, if the client omits `deliveryNote`, the service can treat it as keeping the existing value; if the client sends `null`, the contract must explicitly specify whether to keep or clear the value. A simple record DTO does not automatically distinguish every absent vs. explicit null case after deserialization.
 
-Nếu API cần phân biệt chính xác ba trạng thái “không gửi”, “gửi null” và “gửi giá trị”, hãy dùng một kiểu dữ liệu hoặc parser có khả năng giữ presence của property, hoặc chọn JSON Merge Patch/JSON Patch với semantics đã định nghĩa. Không âm thầm suy diễn `null` thành “không thay đổi” nếu client không được thông báo.
+If the API needs to accurately distinguish the three states "not sent", "sent null", and "sent a value", use a data type or parser capable of preserving property presence, or choose JSON Merge Patch/JSON Patch with defined semantics. Never silently interpret `null` as "no change" if the client is not informed.
 
-## Gắn affordance PATCH vào link
+## Attaching a PATCH Affordance to a Link
 
-Một link `self` đến đơn hàng chỉ cung cấp URI resource. Để mô tả thao tác cập nhật một phần, tạo affordance từ phương thức `patch(...)`:
+A `self` link to an order only provides the resource URI. To describe the partial-update operation, create an affordance from the `patch(...)` method:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -101,11 +101,11 @@ Link self = linkTo(methodOn(OrderController.class).one(order.getId()))
         methodOn(OrderController.class).patch(order.getId(), null)));
 ```
 
-Ví dụ giả định controller cũng có `one(UUID id)` để đọc đơn hàng. `methodOn(...)` tạo proxy ghi nhận method mapping và đối số; nó không thực thi thân controller, không gửi PATCH và không thay đổi dữ liệu. `null` là placeholder cho request body khi tham chiếu chữ ký phương thức để Spring HATEOAS đọc metadata.
+The example assumes the controller also has `one(UUID id)` to read an order. `methodOn(...)` creates a proxy that records the method mapping and arguments; it does not execute the controller body, send a PATCH request, or modify data. `null` is a placeholder for the request body when referencing the method signature so Spring HATEOAS can read metadata.
 
-`afford(...)` tạo affordance từ phương thức PATCH; `andAffordance(...)` gắn mô tả thao tác đó vào link self. Khi serializer hỗ trợ affordance, client có thể nhận được metadata của phương thức và các trường đầu vào được suy ra từ mapping/DTO.
+`afford(...)` creates an affordance from the PATCH method; `andAffordance(...)` attaches that operation description to the self link. When a serializer supports affordances, the client can receive the method's metadata and input fields inferred from the mapping/DTO.
 
-Có thể tạo link `edit` riêng nếu API muốn phân biệt quan hệ đọc với quan hệ chỉnh sửa:
+You can create a separate `edit` link if the API wants to distinguish the read relation from the edit relation:
 
 ```java
 Link edit = linkTo(methodOn(OrderController.class).one(order.getId()))
@@ -114,11 +114,11 @@ Link edit = linkTo(methodOn(OrderController.class).one(order.getId()))
         methodOn(OrderController.class).patch(order.getId(), null)));
 ```
 
-Trong cách này, `self` vẫn trỏ đến representation hiện tại, còn `edit` biểu diễn khả năng chỉnh sửa. Relation `edit` là quy ước của API; hãy dùng nhất quán và mô tả trong hợp đồng. Affordance có thể được gắn vào cùng một link hoặc một link riêng tùy cách client cần khám phá thao tác.
+In this approach, `self` still points to the current representation, while `edit` represents the edit capability. The `edit` relation is an API convention; use it consistently and document it in the contract. Affordances can be attached to the same link or a separate link depending on how clients need to discover the operation.
 
-## Ví dụ đầy đủ với EntityModel
+## Complete Example with EntityModel
 
-Assembler có thể tạo representation đơn hàng, self link và affordance PATCH:
+The assembler can build the order representation, self link, and PATCH affordance:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -151,15 +151,15 @@ class OrderModelAssembler
 }
 ```
 
-`OrderView.from(...)` và `order.isEditable()` là các phương thức domain/mapper minh họa. Ứng dụng cần triển khai điều kiện chỉnh sửa theo trạng thái và chính sách thực tế. Nếu quyền người dùng cũng quyết định khả năng PATCH, hãy tính đến ngữ cảnh bảo mật khi tạo representation.
+`OrderView.from(...)` and `order.isEditable()` are illustrative domain/mapper methods. The application needs to implement editability conditions based on actual state and policies. If user permissions also determine PATCH availability, take the security context into account when building the representation.
 
-Việc không phát affordance không ngăn client gọi trực tiếp endpoint. Controller/service vẫn phải xác thực, phân quyền, kiểm tra trạng thái và validation mỗi khi nhận request PATCH.
+Omitting an affordance does not prevent clients from calling the endpoint directly. The controller/service must still authenticate, authorize, check state, and validate every time a PATCH request arrives.
 
-## HAL cơ bản và HAL-FORMS
+## Basic HAL and HAL-FORMS
 
-### HAL cơ bản
+### Basic HAL
 
-HAL (`application/hal+json`) biểu diễn các liên kết trong `_links`. Ví dụ:
+HAL (`application/hal+json`) represents links in `_links`. Example:
 
 ```json
 {
@@ -174,13 +174,13 @@ HAL (`application/hal+json`) biểu diễn các liên kết trong `_links`. Ví 
 }
 ```
 
-HAL cơ bản cho client biết URI của đơn hàng. Nó không có cấu trúc form chuẩn để mô tả rằng endpoint chấp nhận PATCH, cũng không mô tả các property của request body. Nếu client chỉ nhận HAL cơ bản, client cần biết hợp đồng PATCH qua tài liệu API hoặc một cơ chế khác.
+Basic HAL tells the client the order's URI. It has no standard form structure to describe that the endpoint accepts PATCH, nor does it describe request body properties. If a client receives only basic HAL, it needs to know the PATCH contract through API documentation or another mechanism.
 
 ### HAL-FORMS
 
-HAL-FORMS (`application/prs.hal-forms+json`) mở rộng representation bằng `_templates`. Template có thể mô tả HTTP method, target và các property mà client cần gửi.
+HAL-FORMS (`application/prs.hal-forms+json`) extends the representation with `_templates`. A template can describe the HTTP method, target, and properties the client needs to send.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```json
 {
@@ -210,16 +210,16 @@ Ví dụ minh họa:
 }
 ```
 
-Tên template, cách serialize `contentType` và metadata property thực tế phụ thuộc relation, cấu hình hypermedia và phiên bản Spring HATEOAS. JSON trên minh họa các thông tin client cần biết; hãy kiểm tra response được tạo bởi ứng dụng thay vì giả định mọi cấu hình đều cho đúng từng byte như ví dụ.
+Actual template names, `contentType` serialization, and property metadata depend on relations, hypermedia configuration, and the Spring HATEOAS version. The JSON above illustrates the information clients need to know; inspect the actual response generated by your application rather than assuming every configuration produces the exact bytes shown in the example.
 
-Client yêu cầu HAL-FORMS bằng header:
+Clients request HAL-FORMS using the header:
 
 ```http
 GET /api/orders/ord-1042
 Accept: application/prs.hal-forms+json
 ```
 
-Với Spring Boot starter HATEOAS, hỗ trợ hypermedia thường được cấu hình tự động. Nếu cấu hình Spring MVC thủ công, có thể bật HAL-FORMS:
+With Spring Boot starter HATEOAS, hypermedia support is usually auto-configured. If configuring Spring MVC manually, HAL-FORMS can be enabled as follows:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -232,27 +232,27 @@ class HypermediaConfiguration {
 }
 ```
 
-Nếu API cần hỗ trợ đồng thời HAL và HAL-FORMS, cấu hình content negotiation theo hướng dẫn của phiên bản Spring HATEOAS đang dùng và kiểm thử từng `Accept` header. Không mặc định rằng metadata affordance sẽ xuất hiện trong mọi media type.
+If the API needs to support both HAL and HAL-FORMS simultaneously, configure content negotiation according to the guide for your Spring HATEOAS version and test each `Accept` header. Do not assume that affordance metadata appears in every media type.
 
-## Chọn định dạng PATCH phù hợp
+## Choosing the Right PATCH Format
 
-Affordance mô tả endpoint và input mà client có thể gửi, nhưng không thay thế việc chọn semantics của patch document.
+An affordance describes the endpoint and input a client can send, but does not replace choosing the semantics of the patch document.
 
-### Patch DTO riêng của ứng dụng
+### Application-Specific Patch DTO
 
-Đây là cách dễ tích hợp với controller Spring MVC và request DTO. Ví dụ `OrderPatchRequest` có các field tùy chọn. Cần định nghĩa rõ:
+This is the easiest way to integrate with Spring MVC controllers and request DTOs. For example, `OrderPatchRequest` has optional fields. Clearly define:
 
-- Field bị bỏ qua có nghĩa là không thay đổi.
-- Field có giá trị mới sẽ thay thế giá trị cũ.
-- Field `null` có nghĩa là giữ nguyên, xóa hay không hợp lệ.
-- Các field nào có thể cập nhật và field nào bị cấm.
-- Có cho phép cập nhật nhiều field trong một request hay không.
+- Whether an omitted field means no change.
+- Whether a field with a new value replaces the old value.
+- Whether a `null` field means keep unchanged, clear, or invalid.
+- Which fields are updatable and which fields are forbidden.
+- Whether updating multiple fields in a single request is allowed.
 
-HAL-FORMS có thể giúp client khám phá tên và metadata property. Tuy nhiên, form template không tự mô tả đầy đủ mọi quy tắc nghiệp vụ hoặc semantics absent/null của DTO.
+HAL-FORMS can help clients discover property names and metadata. However, a form template does not by itself fully describe all business rules or absent/null semantics of the DTO.
 
 ### JSON Merge Patch
 
-JSON Merge Patch dùng media type `application/merge-patch+json`. Ví dụ:
+JSON Merge Patch uses the `application/merge-patch+json` media type. Example:
 
 ```json
 {
@@ -261,11 +261,11 @@ JSON Merge Patch dùng media type `application/merge-patch+json`. Ví dụ:
 }
 ```
 
-Theo JSON Merge Patch, giá trị `null` có ý nghĩa loại bỏ member tương ứng khỏi target object. Vì vậy định dạng này không phù hợp nếu API cần phân biệt “đặt field thành JSON null” với “xóa field” mà không có quy ước bổ sung. Server cần hỗ trợ media type và áp dụng merge semantics theo RFC 7396.
+According to JSON Merge Patch, a `null` value means removing the corresponding member from the target object. Therefore, this format is unsuitable if the API needs to distinguish "set field to JSON null" from "remove field" without an additional convention. The server must support the media type and apply merge semantics per RFC 7396.
 
 ### JSON Patch
 
-JSON Patch dùng media type `application/json-patch+json`. Body là danh sách thao tác:
+JSON Patch uses the `application/json-patch+json` media type. The body is a list of operations:
 
 ```json
 [
@@ -281,23 +281,23 @@ JSON Patch dùng media type `application/json-patch+json`. Body là danh sách t
 ]
 ```
 
-JSON Patch phù hợp khi client cần mô tả thao tác rõ ràng trên các path. Server cần xác thực path, operation, quyền sửa từng field và áp dụng toàn bộ patch nguyên tử. Affordance cho endpoint JSON Patch nên mô tả request body là patch document, không giả định body là DTO chứa trực tiếp các field của resource.
+JSON Patch fits when clients need to describe explicit operations on paths. The server must validate paths, operations, per-field edit permissions, and apply the entire patch atomically. An affordance for a JSON Patch endpoint should describe the request body as a patch document rather than assuming the body is a DTO containing the resource's fields directly.
 
-## Content negotiation và Accept-Patch
+## Content Negotiation and Accept-Patch
 
-Server có thể công bố các media type patch được hỗ trợ qua response header `Accept-Patch`, ví dụ:
+The server can advertise supported patch media types via the `Accept-Patch` response header, for example:
 
 ```http
 Accept-Patch: application/merge-patch+json, application/json-patch+json
 ```
 
-Header này cho client biết endpoint chấp nhận những định dạng patch nào. Nó bổ sung thông tin cho affordance, đặc biệt khi cùng endpoint có thể nhận nhiều loại patch document.
+This header tells the client which patch formats the endpoint accepts. It supplements the affordance, especially when the same endpoint can accept multiple types of patch documents.
 
-Hãy dùng `consumes` trên `@PatchMapping` để giới hạn media type mà endpoint chấp nhận. Request gửi media type không hỗ trợ cần nhận phản hồi phù hợp, thường là `415 Unsupported Media Type`. Nếu body hợp lệ về cú pháp nhưng vi phạm quy tắc nghiệp vụ, trả lỗi validation hoặc conflict theo hợp đồng.
+Use `consumes` on `@PatchMapping` to restrict the media types accepted by the endpoint. Requests sending an unsupported media type should receive an appropriate response, typically `415 Unsupported Media Type`. If the body is syntactically valid but violates business rules, return a validation or conflict error according to the contract.
 
-## Điều kiện để công bố affordance PATCH
+## Conditions for Advertising a PATCH Affordance
 
-Không phải mọi resource hoặc trạng thái đều cho phép cập nhật. Ví dụ, đơn hàng đã giao có thể không được đổi địa chỉ. Khi tạo representation, chỉ gắn affordance nếu điều kiện nghiệp vụ và quyền hiện tại cho phép:
+Not every resource or state permits updates. For example, a shipped order may not allow changing its address. When building the representation, attach the affordance only if current business conditions and permissions allow it:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(order.getId()))
@@ -309,15 +309,15 @@ if (order.isEditable() && authorization.canEdit(order)) {
 }
 ```
 
-`authorization.canEdit(...)` minh họa một chính sách phân quyền. Nếu response được cache, link phụ thuộc người dùng hoặc vai trò cần cache policy phù hợp để không dùng nhầm affordance của người này cho người khác.
+`authorization.canEdit(...)` illustrates an authorization policy. If responses are cached, user- or role-dependent links require an appropriate caching policy so one user's affordances are not mistakenly served to another.
 
-Trạng thái có thể thay đổi giữa lúc client đọc representation và lúc gửi PATCH. Vì vậy, server phải kiểm tra lại điều kiện tại thời điểm cập nhật. Nếu cần optimistic concurrency, dùng ETag/If-Match hoặc version field phù hợp.
+State can change between when the client reads the representation and when it sends PATCH. Therefore, the server must re-check conditions at update time. If optimistic concurrency is needed, use ETag/If-Match or an appropriate version field.
 
-## Kiểm thử affordance PATCH
+## Testing PATCH Affordances
 
-Kiểm thử cần xác nhận link, method, target và metadata input theo media type. Nên tách kiểm thử controller PATCH thật với kiểm thử serialization affordance.
+Tests should verify the link, method, target, and input metadata according to the media type. Separate testing the real PATCH controller from testing affordance serialization.
 
-### Kiểm tra HAL cơ bản
+### Checking Basic HAL
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -326,9 +326,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Test này chỉ xác nhận link. Nó không chứng minh HAL cơ bản đã mô tả method PATCH hoặc request properties.
+This test only verifies the link. It does not prove that basic HAL describes the PATCH method or request properties.
 
-### Kiểm tra HAL-FORMS template
+### Checking the HAL-FORMS Template
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -339,9 +339,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .value(org.hamcrest.Matchers.endsWith("/api/orders/" + orderId)));
 ```
 
-`default` là tên template minh họa. Nếu serializer đặt template dưới một key khác, hãy điều chỉnh JSON path theo response thực tế và hợp đồng đã công bố. Có thể kiểm tra thêm `_templates.default.properties[*].name` để bảo đảm các field patch cần thiết xuất hiện.
+`default` is an illustrative template name. If the serializer places the template under another key, adjust the JSON path according to the actual response and published contract. You can additionally assert `_templates.default.properties[*].name` to ensure the required patch fields appear.
 
-### Kiểm tra endpoint PATCH
+### Checking the PATCH Endpoint
 
 ```java
 mockMvc.perform(patch("/api/orders/{id}", orderId)
@@ -355,43 +355,43 @@ mockMvc.perform(patch("/api/orders/{id}", orderId)
         .value("25 Le Loi, District 1"));
 ```
 
-Đây là test cho patch DTO riêng của ứng dụng. Nếu endpoint dùng JSON Merge Patch hoặc JSON Patch, thay `Content-Type` và body bằng đúng định dạng tương ứng.
+This is a test for an application-specific patch DTO. If the endpoint uses JSON Merge Patch or JSON Patch, replace `Content-Type` and the body with the corresponding format.
 
-Ngoài ra, nên kiểm thử:
+Additionally, test:
 
-- Field bị bỏ qua giữ nguyên giá trị theo hợp đồng.
-- `null` được xử lý đúng semantics đã công bố.
-- Field không được phép cập nhật bị từ chối.
-- Patch document sai cú pháp hoặc sai path không làm resource thay đổi một phần.
-- Người dùng không có quyền không nhìn thấy affordance nếu chính sách yêu cầu, và vẫn bị từ chối khi gọi endpoint trực tiếp.
-- ETag/If-Match phát hiện cập nhật đồng thời nếu API hỗ trợ.
-- Content negotiation trả đúng HAL hoặc HAL-FORMS theo `Accept`.
+- Omitted fields retain their values per contract.
+- `null` is handled according to published semantics.
+- Fields not permitted to be updated are rejected.
+- Syntactically invalid patch documents or invalid paths do not partially mutate the resource.
+- Unauthorized users do not see the affordance if policy requires, and are still rejected when calling the endpoint directly.
+- ETag/If-Match detects concurrent updates if supported by the API.
+- Content negotiation returns HAL or HAL-FORMS properly according to `Accept`.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Chỉ thêm link `href` rồi kỳ vọng client biết dùng PATCH | HAL cơ bản không mô tả method và body. | Gắn affordance và dùng media type hỗ trợ như HAL-FORMS. |
-| Dùng PATCH nhưng không định nghĩa semantics body | Client không biết field vắng mặt hoặc `null` có nghĩa gì. | Công bố patch format và quy tắc absent/null rõ ràng. |
-| Cho rằng PATCH luôn idempotent | Retry có thể áp dụng thao tác tăng/append nhiều lần. | Thiết kế operation idempotent khi cần hoặc xử lý retry/concurrency rõ ràng. |
-| Dùng `methodOn` như lời gọi controller thật | Hiểu nhầm placeholder body sẽ được gửi hoặc nghiệp vụ sẽ chạy. | Xem `methodOn` là proxy ghi nhận invocation để tạo metadata. |
-| Dùng affordance như cơ chế bảo mật | Client vẫn có thể gọi endpoint trực tiếp. | Kiểm tra quyền và trạng thái tại controller/service. |
-| Không giới hạn `consumes` | Endpoint có thể nhận media type không đúng semantics. | Khai báo media type được hỗ trợ và công bố `Accept-Patch` khi phù hợp. |
-| Kiểm thử chỉ self link | Không phát hiện template thiếu method hoặc property. | Kiểm tra HAL-FORMS `_templates` cùng endpoint PATCH thực tế. |
-| Bỏ qua cập nhật đồng thời | Client có thể ghi đè thay đổi mới hơn. | Dùng ETag/If-Match hoặc versioning phù hợp. |
+| Adding only a link `href` and expecting clients to know how to use PATCH | Basic HAL does not describe the method and body. | Attach an affordance and use a supporting media type like HAL-FORMS. |
+| Using PATCH without defining body semantics | Clients do not know what omitted fields or `null` mean. | Publish the patch format and clear absent/null rules. |
+| Assuming PATCH is always idempotent | Retries can apply increment/append operations multiple times. | Design operations to be idempotent when needed or handle retries/concurrency explicitly. |
+| Treating `methodOn` as a real controller invocation | Misunderstanding that the placeholder body will be sent or business logic will run. | Treat `methodOn` as a proxy recording invocations to generate metadata. |
+| Using affordances as a security mechanism | Clients can still call the endpoint directly. | Enforce permissions and state checks in the controller/service. |
+| Not restricting `consumes` | Endpoint may accept media types with incompatible semantics. | Declare supported media types and advertise `Accept-Patch` when appropriate. |
+| Testing only the self link | Fails to catch missing methods or properties in templates. | Assert HAL-FORMS `_templates` alongside the actual PATCH endpoint. |
+| Ignoring concurrent updates | Clients can overwrite newer changes. | Use ETag/If-Match or appropriate versioning. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- PATCH áp dụng thay đổi lên một phần resource; body và semantics do patch format/hợp đồng API quy định.
-- Dùng `@PatchMapping` cho endpoint và `afford(methodOn(...))` để mô tả mapping đó.
-- `andAffordance(...)` gắn thao tác PATCH vào link; `methodOn(...)` chỉ ghi nhận method và tham số, không thực thi controller.
-- HAL cơ bản cung cấp link; HAL-FORMS có thể biểu diễn method, target và request properties trong `_templates`.
-- Phân biệt patch DTO riêng, JSON Merge Patch và JSON Patch; định nghĩa rõ absent/null và media type.
-- Công bố affordance theo trạng thái/quyền nhưng luôn kiểm tra lại ở server khi nhận request.
-- PATCH không idempotent theo mặc định; cân nhắc atomicity, ETag/If-Match và retry.
-- Kiểm thử template, endpoint PATCH, content negotiation và các trường hợp lỗi.
+- PATCH applies changes to part of a resource; the body and semantics are defined by the patch format/API contract.
+- Use `@PatchMapping` for the endpoint and `afford(methodOn(...))` to describe that mapping.
+- `andAffordance(...)` attaches the PATCH operation to a link; `methodOn(...)` only records the method and arguments and does not execute the controller.
+- Basic HAL provides links; HAL-FORMS can represent the method, target, and request properties in `_templates`.
+- Distinguish application-specific patch DTOs, JSON Merge Patch, and JSON Patch; explicitly define absent/null behavior and media types.
+- Advertise affordances based on state/permissions, yet always re-check on the server when requests arrive.
+- PATCH is not idempotent by default; consider atomicity, ETag/If-Match, and retries.
+- Test templates, the PATCH endpoint, content negotiation, and error cases.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)

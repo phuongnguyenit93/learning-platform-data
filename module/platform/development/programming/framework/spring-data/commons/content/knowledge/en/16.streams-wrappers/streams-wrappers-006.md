@@ -1,28 +1,28 @@
-# Vavr hoặc các collection khác theo khả năng hỗ trợ
+# Vavr or Other Collections According to Module Support
 
-## 1. Kiểu collection là một phần của hợp đồng repository
+## 1. Collection Types Are Part of the Repository Contract
 
-Một query method trả nhiều phần tử thường được khai báo bằng `List<T>`, `Collection<T>` hoặc `Iterable<T>`. Spring Data Commons còn có hạ tầng hỗ trợ một số kiểu kết quả khác, trong đó có collection của Vavr khi thư viện và khả năng tích hợp tương ứng hiện diện.
+A query method returning multiple elements is usually declared with `List<T>`, `Collection<T>`, or `Iterable<T>`. Spring Data Commons also has infrastructure supporting several other result types, including Vavr collections when the library and corresponding integration are present.
 
-Điều cần hiểu không chỉ là “có thể thay List bằng kiểu nào”. Kiểu trả về còn diễn đạt các đặc tính mà người gọi dựa vào: có giữ phần tử trùng không, thứ tự có ý nghĩa không, có ánh xạ khóa–giá trị không, và thay đổi collection tạo ra kết quả mới hay sửa trực tiếp đối tượng cũ.
+What matters is not only "what type can replace List". The return type also expresses properties the caller relies on: whether duplicates are preserved, whether order is meaningful, whether there is key–value mapping, and whether modifying the collection produces a new result or mutates the existing object.
 
-Trong phạm vi **SPRING_DATA_COMMONS**, cần tách ba bước:
+Within the scope of **SPRING_DATA_COMMONS**, distinguish three steps:
 
 ```text
-Kho dữ liệu thực thi query
-    → ánh xạ từng kết quả thành entity hoặc projection
-    → thích nghi tập kết quả sang kiểu collection được hỗ trợ
+Data store executes query
+    → maps each result to an entity or projection
+    → adapts the result set to a supported collection type
 ```
 
-Khả năng thích nghi collection ở Commons không tự mở rộng mọi khả năng truy vấn của JPA, MongoDB, JDBC hoặc các mô-đun Spring Data khác. Một chữ ký Java hợp lệ về cú pháp vẫn có thể không được mô-đun hay phiên bản đang sử dụng hỗ trợ.
+Collection adaptation in Commons does not automatically expand the querying capabilities of JPA, MongoDB, JDBC, or other Spring Data modules. A syntactically valid Java signature may still be unsupported by the module or version in use.
 
-Bài học tập trung vào collection nhiều phần tử, cách sử dụng Vavr và cách chọn phương án thay thế khi chưa có hỗ trợ trực tiếp. Các ví dụ giả định dự án đã cấu hình repository và mapping phù hợp với kho dữ liệu của mình.
+This lesson focuses on multi-element collections, how to use Vavr, and how to choose an alternative when direct support is unavailable. Examples assume the project has already configured repositories and mappings appropriate for its data store.
 
-## 2. Vavr cung cấp điều gì?
+## 2. What Does Vavr Provide?
 
-Vavr là một thư viện cho Java, có các kiểu collection phục vụ cách lập trình hàm. Những collection như Vavr `List`, `LinkedHashSet` và `LinkedHashMap` là các cấu trúc dữ liệu bất biến theo hợp đồng của thư viện: thao tác cập nhật trả về một collection mới thay vì sửa collection đã có.
+Vavr is a Java library providing collection types geared toward functional programming. Collections such as Vavr `List`, `LinkedHashSet`, and `LinkedHashMap` are immutable data structures under the library's contract: update operations return a new collection instead of mutating the existing one.
 
-Ví dụ:
+Example:
 
 ```java
 import io.vavr.collection.List;
@@ -35,80 +35,80 @@ System.out.println(original.size()); // 2
 System.out.println(expanded.size()); // 3
 ```
 
-Việc gọi `append` mà bỏ qua giá trị trả về không làm `original` có thêm phần tử:
+Calling `append` while discarding the return value does not add an element to `original`:
 
 ```java
-original.append("Dũng"); // Kết quả mới bị bỏ qua.
+original.append("Dũng"); // The new result is discarded.
 ```
 
-Các cấu trúc persistent của Vavr có thể chia sẻ cấu trúc nội bộ giữa những phiên bản collection, thay vì luôn sao chép toàn bộ trong mọi thao tác. Từ “persistent” ở đây nói về cấu trúc dữ liệu giữ được phiên bản cũ; nó không có nghĩa thao tác collection tự ghi dữ liệu xuống database.
+Vavr's persistent data structures can share internal structure across collection versions instead of always copying everything on every operation. "Persistent" here refers to a data structure that preserves previous versions; it does not mean collection operations automatically write data to a database.
 
-Cũng không đồng nhất bất biến của collection với bất biến của phần tử:
+Also do not equate collection immutability with element immutability:
 
 ```java
 Seq<Product> products = repository.findByCategoryOrderByNameAscIdAsc("BOOK");
 Product first = products.head();
-first.setName("Tên mới");
+first.setName("New name");
 ```
 
-Collection không bị thêm hoặc xóa phần tử, nhưng đối tượng `Product` bên trong vẫn có thể thay đổi nếu model cho phép. Với entity được quản lý, ảnh hưởng của thay đổi này đối với kho dữ liệu thuộc hợp đồng của mô-đun, session và transaction, không do Vavr quyết định.
+No element is added to or removed from the collection, yet the `Product` object inside can still be mutated if the model permits. For managed entities, how this mutation affects the data store belongs to the module, session, and transaction contracts—not Vavr.
 
-## 3. Các ánh xạ collection cần phân biệt
+## 3. Collection Mappings to Distinguish
 
-Khi tích hợp Vavr được hỗ trợ, Spring Data Commons có các ánh xạ đáng chú ý:
+When Vavr integration is supported, Spring Data Commons provides notable mappings:
 
-| Kiểu Vavr được khai báo | Triển khai Vavr dùng cho ánh xạ tương ứng | Nguồn Java thích hợp |
+| Declared Vavr type | Vavr implementation used for mapping | Suitable Java source |
 | --- | --- | --- |
 | `io.vavr.collection.Seq<T>` | `io.vavr.collection.List<T>` | `java.lang.Iterable<T>` |
 | `io.vavr.collection.Set<T>` | `io.vavr.collection.LinkedHashSet<T>` | `java.lang.Iterable<T>` |
 | `io.vavr.collection.Map<K, V>` | `io.vavr.collection.LinkedHashMap<K, V>` | `java.util.Map<K, V>` |
 
-Bảng này mô tả việc thích nghi kết quả, không phải lời hứa rằng mọi query method trên mọi kho dữ liệu đều có thể tạo mọi nguồn ở cột cuối.
+This table describes result adaptation, not a promise that every query method on every data store can produce every source in the last column.
 
-Ba hệ quả quan trọng:
+Three important consequences:
 
-1. **`Seq` không có nghĩa là truy cập ngẫu nhiên kiểu ArrayList.** Triển khai tương ứng trong ánh xạ này là Vavr List, không phải tự động chọn Vector theo cách người gọi sử dụng.
-2. **`Set` có thể làm giảm số phần tử.** Hai phần tử bằng nhau theo `equals` và `hashCode` không được giữ như hai phần tử riêng biệt của tập hợp.
-3. **`Map` cần dữ liệu khóa–giá trị.** Một danh sách entity chưa tự trở thành map với khóa là `id` chỉ vì người viết đổi kiểu trả về.
+1. **`Seq` does not mean ArrayList-style random access.** The corresponding implementation in this mapping is Vavr `List`, not an automatic choice of `Vector` based on how the caller uses it.
+2. **`Set` can reduce element count.** Two elements equal according to `equals` and `hashCode` are not kept as two distinct elements in the set.
+3. **`Map` requires key–value data.** A list of entities does not automatically become a map keyed by `id` simply because the author changed the return type.
 
-Nên khai báo abstraction thể hiện đúng nhu cầu, chẳng hạn `Seq<Product>` nếu cần một chuỗi phần tử, thay vì để logic ứng dụng phụ thuộc vào một lớp triển khai cụ thể mà không cần thiết.
+Declare the abstraction that expresses the actual need, such as `Seq<Product>` when needing a sequence of elements, rather than unnecessarily coupling application logic to a specific concrete implementation class.
 
-### 3.1. Trường hợp Traversable
+### 3.1. The Traversable Case
 
-Vavr `Traversable<T>` là abstraction rộng hơn. Khi kiểu này được hỗ trợ làm kết quả query, việc chọn triển khai có thể dựa trên hình dạng kết quả Java thực tế: nguồn dạng List phù hợp với Vavr List, nguồn Set phù hợp với LinkedHashSet, và nguồn Map phù hợp với LinkedHashMap.
+Vavr `Traversable<T>` is a broader abstraction. When this type is supported as a query result, implementation selection may depend on the actual Java result shape: a List-like source maps to Vavr `List`, a Set source maps to `LinkedHashSet`, and a Map source maps to `LinkedHashMap`.
 
-Điều đó làm chữ ký linh hoạt nhưng kém cụ thể hơn đối với người gọi. Nếu nghiệp vụ cần giữ phần tử trùng và thao tác theo vị trí, hãy thể hiện bằng `Seq` thay vì chỉ dựa vào `Traversable`. Nếu nghiệp vụ cần tra cứu theo khóa, cần hợp đồng Map rõ ràng.
+This makes the signature flexible but less specific for callers. If business logic requires preserving duplicates and positional operations, express that with `Seq` instead of relying only on `Traversable`. If business logic requires key lookup, define an explicit Map contract.
 
-Không dùng kiểu rộng như một cách né giới hạn hỗ trợ của mô-đun. Nguồn kết quả vẫn phải được tạo và chuyển đổi đúng.
+Do not use a broad type as a workaround for module support limitations. The underlying result source must still be properly produced and converted.
 
-## 4. Điều kiện trước khi khai báo repository trả Vavr
+## 4. Prerequisites Before Declaring Repositories Returning Vavr
 
-Trước khi dùng trực tiếp, cần xác nhận các điểm sau trong dự án:
+Before using Vavr directly, confirm the following in your project:
 
-| Điều kiện | Vì sao cần |
+| Prerequisite | Why it is needed |
 | --- | --- |
-| Có dependency Vavr trong classpath phù hợp | Java và framework phải nhận diện được các kiểu Vavr |
-| Phiên bản Spring Data Commons có tích hợp cần dùng | Không suy khả năng của bản này từ một bản khác |
-| Mô-đun kho dữ liệu hỗ trợ dạng query và kiểu kết quả liên quan | Commons không thay thế bộ thực thi query của mô-đun |
-| Kết quả nguồn có thể thích nghi sang collection yêu cầu | Iterable và Map không diễn đạt cùng hình dạng dữ liệu |
-| Mapping entity hoặc projection hợp lệ | Đổi collection không sửa được lỗi ánh xạ từng phần tử |
+| Appropriate Vavr dependency on classpath | Java and the framework must recognize Vavr types |
+| Spring Data Commons version includes the needed integration | Do not infer one version's capabilities from another |
+| Data store module supports the relevant query form and result type | Commons does not replace the module's query executor |
+| Source result can be adapted to the requested collection | `Iterable` and `Map` do not express the same data shape |
+| Valid entity or projection mapping | Changing collections does not fix per-element mapping errors |
 
-Dependency chính của thư viện là `io.vavr:vavr`. Phiên bản phải được chọn theo cấu hình dependency của dự án và mức tương thích đã xác nhận; không gán một số phiên bản tùy ý vào bài học rồi coi đó là yêu cầu chung của Commons.
+The library's main dependency is `io.vavr:vavr`. Choose the version according to the project's dependency configuration and verified compatibility; do not hardcode an arbitrary version number into this lesson and treat it as a universal Commons requirement.
 
-Nếu dự án đang quản lý dependency bằng BOM hoặc dependency management, cần kiểm tra phiên bản thực sự được resolve. Việc mã biên dịch được chỉ chứng minh trình biên dịch nhìn thấy kiểu Vavr, chưa chứng minh query method đã được framework thực thi và chuyển đổi thành công.
+If the project manages dependencies via a BOM or dependency management, check the version actually resolved. Successful compilation only proves the compiler sees Vavr types, not that the query method is executed and converted successfully by the framework.
 
-## 5. Ví dụ dùng Seq cho kết quả nhiều sản phẩm
+## 5. Example Using Seq for Multi-Product Results
 
-Giả sử entity `Product` đã được mapping với các thuộc tính:
+Suppose entity `Product` is mapped with these properties:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Illustrative type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh sản phẩm |
-| `category` | `String` | Nhóm sản phẩm |
-| `name` | `String` | Tên hiển thị |
-| `price` | `BigDecimal` | Giá sản phẩm |
+| `id` | `Long` | Product identifier |
+| `category` | `String` | Product category |
+| `name` | `String` | Display name |
+| `price` | `BigDecimal` | Product price |
 
-Trong mô-đun và phiên bản hỗ trợ, repository có thể khai báo:
+In a supporting module and version, the repository can declare:
 
 ```java
 import io.vavr.collection.Seq;
@@ -121,9 +121,9 @@ public interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-`OrderByNameAscIdAsc` diễn đạt thứ tự query trong ví dụ. `id` là khóa phụ để những sản phẩm có tên trùng nhau vẫn có thứ tự rõ ràng. Khả năng phân tích và thực thi tên query phải được mô-đun hỗ trợ.
+`OrderByNameAscIdAsc` expresses the query ordering in the example. `id` serves as a tie-breaker so products with identical names still have deterministic ordering. Query name parsing and execution must be supported by the module.
 
-Service có thể xử lý kết quả theo API Vavr:
+The service can process results using the Vavr API:
 
 ```java
 import java.math.BigDecimal;
@@ -157,32 +157,32 @@ public class ProductCatalog {
 }
 ```
 
-Ví dụ giả định `price` khác `null` và các thuộc tính được đọc còn hợp lệ trong phạm vi truy cập dữ liệu của ứng dụng. Nếu là entity có lazy loading, cần quản lý transaction hoặc chuyển sang projection phù hợp.
+The example assumes `price` is non-null and accessed properties remain valid within the application's data access scope. If the entity uses lazy loading, manage transactions or switch to an appropriate projection.
 
-Điều kiện giá được đặt trong service chỉ để minh họa `filter` và `map`. Nếu chỉ cần sản phẩm từ một mức giá trở lên, nên cân nhắc đưa điều kiện đó xuống query được mô-đun hỗ trợ để giảm số hàng phải lấy và chuyển đổi.
+The price condition is placed in the service solely to illustrate `filter` and `map`. If only products at or above a price threshold are needed, consider pushing that condition down into a module-supported query to reduce the number of rows fetched and converted.
 
-`filter` trên collection đã nhận không tự được dịch ngược thành điều kiện database.
+`filter` on the received collection is not automatically translated back into a database predicate.
 
-### 5.1. Kết quả rỗng
+### 5.1. Empty Results
 
-Một query nhiều phần tử nên được dùng với hợp đồng collection rỗng khi không có kết quả, thay vì coi việc không tìm thấy dữ liệu là một collection `null`.
+A multi-element query should follow an empty-collection contract when there are no matches, rather than treating missing data as a `null` collection.
 
 ```java
 Seq<Product> products =
         repository.findByCategoryOrderByNameAscIdAsc("UNKNOWN");
 
 if (products.isEmpty()) {
-    // Không có sản phẩm phù hợp.
+    // No matching products.
 }
 ```
 
-Với một triển khai tùy chỉnh hoặc adapter tự viết, cần giữ hợp đồng này nhất quán. Không dùng `head()` nếu chưa biết chuỗi có phần tử; khi cần xử lý tùy chọn, có thể dùng `headOption()` của Vavr.
+With a custom implementation or handwritten adapter, keep this contract consistent. Do not call `head()` unless you know the sequence has elements; when optional handling is needed, use Vavr's `headOption()`.
 
-Collection rỗng chỉ nói có 0 phần tử, không nói query bị lỗi. Exception truy cập dữ liệu cần được xử lý theo hợp đồng riêng, không âm thầm chuyển tất cả thành collection rỗng.
+An empty collection only means zero elements, not that the query failed. Data access exceptions must be handled according to their own contract, not silently turned into empty collections.
 
-## 6. Khi nào Set phù hợp?
+## 6. When Is Set Appropriate?
 
-Một biến thể khai báo, nếu được mô-đun hỗ trợ:
+A declaration variant, if supported by the module:
 
 ```java
 import io.vavr.collection.Set;
@@ -195,45 +195,45 @@ public interface ProductSetRepository extends Repository<Product, Long> {
 }
 ```
 
-Sử dụng `Set` khi tính duy nhất theo quan hệ bằng nhau của phần tử là một phần của hợp đồng ứng dụng.
+Use `Set` when uniqueness based on element equality is part of the application contract.
 
-Cần phân biệt ba khái niệm:
+Three concepts must be distinguished:
 
-| Khái niệm | Nơi quyết định |
+| Concept | Where it is decided |
 | --- | --- |
-| Loại hàng trùng bằng `DISTINCT` | Hệ thống truy vấn và cách ánh xạ của mô-đun |
-| Loại phần tử trùng khi đưa vào Set | `equals` và `hashCode` của đối tượng Java |
-| Thứ tự duyệt kết quả | Thứ tự nguồn cùng hợp đồng collection cụ thể |
+| Removing duplicate rows via `DISTINCT` | Query engine and module mapping |
+| Removing duplicate elements when inserting into Set | `equals` and `hashCode` of the Java object |
+| Result traversal order | Source order combined with the specific collection contract |
 
-Chuyển sang Set không tự yêu cầu database chạy `DISTINCT`. Một query có thể đã truyền nhiều hàng rồi mới bị giảm phần tử ở tầng collection, nên lượng dữ liệu đọc và số phần tử cuối cùng không nhất thiết bằng nhau.
+Switching to `Set` does not automatically instruct the database to run `DISTINCT`. A query may have already transferred many rows before elements are collapsed at the collection layer, so rows read and final element count are not necessarily equal.
 
-LinkedHashSet giữ thứ tự chèn của nguồn, nhưng nó không tự tạo tiêu chí sắp xếp cho một query vốn chưa có thứ tự. Nếu thứ tự có ý nghĩa nghiệp vụ, phải xác định thứ tự query và chọn kiểu kết quả thể hiện đúng yêu cầu đó.
+`LinkedHashSet` preserves source insertion order, but it does not invent sort criteria for an unordered query. If ordering has business meaning, specify query ordering and choose a result type that preserves that requirement.
 
-Cũng cần thận trọng với entity có `equals` hoặc `hashCode` phụ thuộc vào trạng thái có thể thay đổi. Collection bất biến không làm các thuộc tính bên trong entity bất biến; thay đổi các giá trị tham gia tính hash có thể làm hỏng giả định tra cứu tập hợp.
+Also exercise caution with entities whose `equals` or `hashCode` depends on mutable state. An immutable collection does not make fields inside entities immutable; mutating fields involved in hashing can break set lookup assumptions.
 
-Không chọn Set chỉ để làm biến mất kết quả lặp mà chưa hiểu nguyên nhân. Kết quả lặp có thể do join, projection hoặc một lỗi truy vấn cần được giải quyết tại đúng tầng.
+Do not choose `Set` merely to hide duplicate results without understanding the root cause. Duplicates may come from a join, projection, or query bug that belongs at the proper layer.
 
-## 7. Map không phải cách viết tắt của “đánh chỉ mục theo id”
+## 7. Map Is Not Shorthand for "Index by ID"
 
-Chữ ký sau không đủ để định nghĩa khóa của map:
+The following signature is not enough to define map keys:
 
 ```java
-// Không suy ra rằng framework tự dùng Product.id làm khóa.
+// Do not infer that the framework automatically uses Product.id as the key.
 io.vavr.collection.Map<Long, Product> findByCategory(String category);
 ```
 
-Ngay cả khi query trả nhiều `Product`, phần khai báo trên không cho biết:
+Even when the query returns multiple `Product`s, the declaration above does not specify:
 
-- Dữ liệu nguồn có thực sự là một `java.util.Map` hay chỉ là các hàng kết quả.
-- Thuộc tính nào làm khóa.
-- Cách giải quyết khi hai hàng có cùng khóa.
-- Cách xử lý khóa hoặc giá trị không hợp lệ theo hợp đồng ứng dụng.
+- Whether the source data is actually a `java.util.Map` or just result rows.
+- Which property acts as the key.
+- How to resolve two rows sharing the same key.
+- How to handle invalid keys or values per the application contract.
 
-Khả năng chuyển một Java Map thành Vavr Map không đồng nghĩa query engine tự nhóm mọi tập kết quả thành Map. Nếu một API truy vấn cụ thể có hỗ trợ kết quả Map, phải kiểm tra chính xác ý nghĩa của Map đó; chẳng hạn map của một hàng theo tên cột khác với map nhiều entity theo id.
+Being able to convert a Java `Map` into a Vavr `Map` does not mean the query engine automatically groups every result set into a `Map`. If a particular query API supports `Map` results, verify the exact meaning of that `Map`; for instance, a single row mapped by column name differs from multiple entities mapped by ID.
 
-### 7.1. Xây dựng Map tường minh ở tầng ứng dụng
+### 7.1. Building a Map Explicitly at the Application Layer
 
-Khi muốn đánh chỉ mục sản phẩm theo id, có thể bắt đầu bằng một query trả Java List được mô-đun hỗ trợ:
+When you want to index products by ID, you can start with a query returning a module-supported Java `List`:
 
 ```java
 import java.util.List;
@@ -246,7 +246,7 @@ public interface ProductRows extends Repository<Product, Long> {
 }
 ```
 
-Sau đó tạo Vavr Map với chính sách khóa rõ ràng:
+Then construct a Vavr `Map` with an explicit key policy:
 
 ```java
 import java.util.Objects;
@@ -285,15 +285,15 @@ public class ProductIndex {
 }
 ```
 
-Ví dụ này chủ động từ chối khóa trùng. Một nghiệp vụ khác có thể chọn giữ giá trị đầu tiên, giữ giá trị cuối cùng hoặc nhóm thành nhiều giá trị, nhưng phải nói rõ chính sách thay vì vô tình ghi đè.
+This example actively rejects duplicate keys. Another business rule might choose to keep the first value, keep the last value, or group into multiple values, but the policy must be stated explicitly rather than overwriting accidentally.
 
-Lệnh `indexed = indexed.put(...)` cần giữ giá trị mới trả về. Không gán lại thì biến vẫn tham chiếu phiên bản Map trước thao tác cập nhật.
+`indexed = indexed.put(...)` must capture the returned new value. Without reassignment, the variable still references the Map version before the update.
 
-Đây là phép chuyển đổi trong ứng dụng, không phải yêu cầu framework tự hỗ trợ query method trả Map theo id.
+This is an application-layer transformation, not a requirement that the framework automatically support Map-by-ID query methods.
 
-## 8. Chuyển đổi tường minh khi chưa hỗ trợ trực tiếp
+## 8. Explicit Conversion When Direct Support Is Missing
 
-Nếu dự án chưa xác nhận khả năng trả Vavr trực tiếp từ repository, có thể giữ kiểu kết quả Java đã được mô-đun hỗ trợ rồi chuyển đổi ở ranh giới service:
+If the project has not confirmed direct Vavr return support from repositories, keep a module-supported Java return type and convert at the service boundary:
 
 ```java
 import io.vavr.collection.List;
@@ -305,37 +305,37 @@ java.util.List<Product> rows =
 Seq<Product> products = List.ofAll(rows);
 ```
 
-Ở đây `repository` có hợp đồng như `ProductRows` ở phần trước. Đây là một phương án thay thế cho repository trả `Seq` trực tiếp, không phải hai phương thức cùng chữ ký chỉ khác return type trong cùng một interface.
+Here `repository` has the same contract as `ProductRows` in the previous section. This is an alternative to a repository returning `Seq` directly, not two methods with identical signatures differing only by return type in the same interface.
 
-Một số phép chuyển đổi tường minh:
+Common explicit conversions:
 
-| Nguồn đã có | Đích muốn dùng | Ví dụ |
+| Existing source | Desired target | Example |
 | --- | --- | --- |
-| Java Iterable | Vavr List hoặc Seq | `io.vavr.collection.List.ofAll(rows)` |
+| Java Iterable | Vavr List or Seq | `io.vavr.collection.List.ofAll(rows)` |
 | Java Iterable | Vavr LinkedHashSet | `io.vavr.collection.LinkedHashSet.ofAll(rows)` |
 | Java Map | Vavr LinkedHashMap | `io.vavr.collection.LinkedHashMap.ofAll(javaMap)` |
 | Vavr Traversable | Java List | `values.toJavaList()` |
 
-Chuyển từ Iterable sang Set có thể mất phần tử trùng. Chuyển từ collection sang Map cần thêm quy tắc xác định khóa nếu nguồn chưa phải map. Các phép chuyển đổi không tự biến đổi entity thành DTO và không tự sao chép sâu từng đối tượng.
+Converting from `Iterable` to `Set` may drop duplicate elements. Converting from a collection to a `Map` requires an additional key-extraction rule if the source is not already a map. These conversions do not transform entities into DTOs and do not deep-copy individual objects.
 
-Phương án adapter làm trách nhiệm rõ ràng: repository thực hiện truy vấn bằng kiểu đã được hỗ trợ; tầng ứng dụng chọn API collection phù hợp với nghiệp vụ.
+The adapter approach clarifies responsibilities: the repository executes queries using a supported type; the application layer chooses the collection API suited to the domain.
 
-Đổi kiểu Java sang Vavr vẫn có chi phí tạo cấu trúc collection mới. Với tập dữ liệu lớn, tại một thời điểm có thể tồn tại cả collection nguồn và đích; không coi chuyển đổi là miễn phí về bộ nhớ.
+Converting Java types to Vavr still incurs the cost of building a new collection structure. For large datasets, both the source and target collections may coexist in memory at once; do not treat conversion as memory-free.
 
-## 9. Tránh nhầm import và tên kiểu
+## 9. Avoid Confusing Imports and Type Names
 
-Các tên giống nhau thường gây lỗi khó nhìn thấy trong review:
+Identical short names often cause subtle bugs during code review:
 
-| Tên ngắn | Kiểu có thể bị nhầm |
+| Short name | Types that can be confused |
 | --- | --- |
-| `List` | `java.util.List` và `io.vavr.collection.List` |
-| `Set` | `java.util.Set` và `io.vavr.collection.Set` |
-| `Map` | `java.util.Map` và `io.vavr.collection.Map` |
-| `Stream` | `java.util.stream.Stream` và `io.vavr.collection.Stream` |
+| `List` | `java.util.List` and `io.vavr.collection.List` |
+| `Set` | `java.util.Set` and `io.vavr.collection.Set` |
+| `Map` | `java.util.Map` and `io.vavr.collection.Map` |
+| `Stream` | `java.util.stream.Stream` and `io.vavr.collection.Stream` |
 
-Ví dụ, một phương thức khai báo `List<Product>` có ý nghĩa khác nhau tùy import. Không chỉ đọc tên ngắn rồi kết luận đó là collection Java hoặc Vavr.
+For example, a method declaring `List<Product>` means different things depending on imports. Do not read just the short name and assume it is a Java or Vavr collection.
 
-Khi một lớp cần dùng cả hai họ collection, có thể import kiểu dùng thường xuyên và viết tên đầy đủ cho kiểu còn lại:
+When a class needs both collection families, import the frequently used type and write the fully qualified name for the other:
 
 ```java
 import io.vavr.collection.Seq;
@@ -344,15 +344,15 @@ java.util.List<Product> rows = loadRows();
 Seq<Product> products = io.vavr.collection.List.ofAll(rows);
 ```
 
-`loadRows()` trong đoạn này đại diện cho hàm trả Java List đã được triển khai trong ứng dụng.
+`loadRows()` in this snippet represents an application-implemented method returning a Java `List`.
 
-Vavr Stream cũng không phải Java Stream. Không áp dụng hợp đồng `AutoCloseable` của `java.util.stream.Stream` chỉ vì kiểu Vavr có cùng tên ngắn. Việc repository thích nghi sang một collection Vavr không chứng minh rằng ứng dụng đang đọc qua cursor database với cơ chế streaming.
+Vavr `Stream` is also not Java `Stream`. Do not apply `java.util.stream.Stream`'s `AutoCloseable` contract simply because the Vavr type shares the same short name. Nor does a repository adapting results into a Vavr collection prove that the application is streaming through a database cursor.
 
-## 10. Collection không thay thế projection, phân trang hoặc sắp xếp
+## 10. Collections Do Not Replace Projections, Pagination, or Sorting
 
-### 10.1. Projection quyết định hình dạng của mỗi phần tử
+### 10.1. Projections Determine Each Element's Shape
 
-Giả sử mô-đun hỗ trợ interface projection:
+Suppose the module supports interface projections:
 
 ```java
 import java.math.BigDecimal;
@@ -364,21 +364,21 @@ public interface ProductSummary {
 }
 ```
 
-Repository có thể sử dụng kiểu collection kết hợp projection khi cả hai khả năng đều được hỗ trợ:
+A repository can combine collection types with projections when both capabilities are supported:
 
 ```java
 Seq<ProductSummary> findByCategoryOrderByNameAscIdAsc(String category);
 ```
 
-Projection xác định phần tử là `ProductSummary`; Seq xác định cách biểu đạt tập phần tử. Lỗi ánh xạ trường giá, alias hoặc thuộc tính projection không được sửa bằng cách đổi `List` thành `Seq`.
+The projection defines each element as `ProductSummary`; `Seq` defines how the element collection is represented. Missing field mappings, aliases, or projection property errors are not fixed by changing `List` to `Seq`.
 
-Nếu muốn trả dữ liệu bất biến và độc lập với persistence context, cần xem xét cả DTO hoặc projection và các giá trị mà chúng chứa. Chỉ đổi collection bao ngoài chưa đủ.
+If you want to return immutable data independent of the persistence context, inspect both the DTO/projection and the values it holds. Changing only the outer collection is insufficient.
 
-### 10.2. Page có metadata riêng
+### 10.2. Page Has Its Own Metadata
 
-`Page<Product>` bao gồm nội dung cùng metadata phân trang. Một Seq chỉ biểu đạt chuỗi phần tử, không tự mang tổng số phần tử, số trang hoặc thông tin còn trang tiếp theo.
+`Page<Product>` contains content along with pagination metadata. A `Seq` only represents a sequence of elements; it does not carry total element counts, page numbers, or next-page availability.
 
-Nếu cần dùng Vavr cho nội dung của một trang:
+If you want to use Vavr for a page's content:
 
 ```java
 Page<Product> page = repository.findByCategory(category, pageable);
@@ -389,151 +389,151 @@ Seq<Product> content =
 long totalElements = page.getTotalElements();
 ```
 
-Đoạn này giả định repository có thêm query phân trang phù hợp:
+This snippet assumes the repository also declares the corresponding paginated query:
 
 ```java
 Page<Product> findByCategory(String category, Pageable pageable);
 ```
 
-`Page` và `Pageable` thuộc `org.springframework.data.domain`. Nếu trả một response tùy chỉnh, cần chuyển tiếp metadata mà caller còn cần, thay vì giữ mỗi `content` rồi gọi đó là một trang đầy đủ.
+`Page` and `Pageable` belong to `org.springframework.data.domain`. If returning a custom response, forward the metadata callers still need rather than keeping only `content` and calling it a complete page.
 
-Không đổi sang `Page<Seq<Product>>` với kỳ vọng framework tự thay collection nội dung của Page. Tham số generic của Page là kiểu **mỗi phần tử**; chữ ký đó mô tả trang có các phần tử là Seq. Quy tắc tương tự cần được hiểu khi kết hợp với Slice hoặc Window.
+Do not change it to `Page<Seq<Product>>` expecting the framework to swap `Page`'s content collection. `Page`'s generic parameter is the **per-element** type; that signature describes a page whose elements are `Seq`s. The same rule applies when combining with `Slice` or `Window`.
 
-### 10.3. Thứ tự cần được xác định trước khi chuyển đổi
+### 10.3. Ordering Must Be Defined Before Conversion
 
-Seq giữ thứ tự của nguồn được chuyển vào, nhưng không tự làm query không có `ORDER BY` trở thành có thứ tự ổn định.
+`Seq` preserves the order of the source passed in, but it does not turn a query without `ORDER BY` into a stably ordered one.
 
-Sắp xếp lại trong ứng dụng cũng có thể khác sắp xếp của database vì collation, quy tắc chữ hoa–chữ thường hoặc cách xử lý giá trị thiếu. Nếu phân trang hay scrolling dựa vào thứ tự query, không thay thứ tự sau khi nhận dữ liệu rồi giả định metadata hoặc vị trí tiếp tục vẫn mô tả cùng hành trình đọc.
+Re-sorting in the application can also differ from database sorting due to collation, case rules, or null handling. If pagination or scrolling relies on query order, do not re-sort after receiving data and assume metadata or continuation positions still describe the same traversal.
 
-## 11. Không suy rộng hỗ trợ sang mọi collection
+## 11. Do Not Generalize Support to Every Collection
 
-Một kiểu có thể implement `Iterable` hoặc `Collection` nhưng vẫn không phù hợp làm return type của query method.
+A type may implement `Iterable` or `Collection` and still be unsuitable as a query method return type.
 
-Ví dụ, ứng dụng có thể muốn trả một collection của thư viện khác, một queue chuyên dụng hoặc một lớp collection tự viết. Chỉ việc lớp đó có phương thức `iterator()` hoặc constructor nhận collection chưa chứng minh Spring Data biết tạo đúng kiểu đó.
+For instance, an application might want to return a collection from another library, a specialized queue, or a custom collection class. Merely having an `iterator()` method or a collection-accepting constructor does not prove Spring Data knows how to instantiate that type.
 
-Cần phân biệt:
+Distinguish three cases:
 
-1. **Kiểu trả về đã được framework và mô-đun hỗ trợ.** Có cơ chế nhận diện, thực thi query và chuyển đổi tương ứng.
-2. **Kiểu có thể tạo bằng API thư viện ở tầng ứng dụng.** Có thể cần adapter tường minh sau khi repository đã trả kết quả.
-3. **Wrapper có hợp đồng tích hợp riêng.** Chẳng hạn wrapper dựa trên Streamable phải đáp ứng hợp đồng mà Spring Data hỗ trợ, chứ không được suy từ việc nó “giống collection”.
+1. **Return types directly supported by the framework and module.** Recognition, query execution, and conversion mechanisms exist for them.
+2. **Types constructible via library APIs at the application layer.** These may require an explicit adapter after the repository returns results.
+3. **Wrappers with a dedicated integration contract.** For example, `Streamable`-based wrappers must satisfy the contract Spring Data supports, rather than assuming support because they "look like a collection".
 
-Không mặc định đăng ký một bộ chuyển đổi thuộc tính trong tầng mapping entity sẽ làm kiểu collection ngoài cùng của query method được hỗ trợ. Chuyển đổi thuộc tính lưu trữ và thích nghi return type của query là hai điểm mở rộng khác nhau.
+Do not assume that registering a property converter in the entity mapping layer makes the outermost query method return collection supported. Persistent property conversion and query return-type adaptation are two different extension points.
 
-Khi chưa có bằng chứng hỗ trợ trực tiếp, cách dễ kiểm soát là trả kiểu Java phù hợp rồi chuyển sang kiểu thư viện tại ranh giới ứng dụng.
+Without confirmed direct support, the easiest-to-control approach is returning an appropriate Java type and converting to the library type at the application boundary.
 
-## 12. Hiệu năng và tính bất biến cần hiểu đúng
+## 12. Performance and Immutability Properly Understood
 
-### 12.1. Collection không đồng nghĩa với cursor
+### 12.1. A Collection Is Not a Cursor
 
-Đổi return type thành Seq không cam kết driver lấy từng hàng từ server. Một query có thể đã tạo Java List đầy đủ rồi mới được chuyển sang Vavr List.
+Changing the return type to `Seq` does not commit the driver to fetching row by row from the server. A query may build a full Java `List` first and then convert it to a Vavr `List`.
 
-Với hàng triệu phần tử, cần đánh giá giới hạn kết quả, phân trang, scrolling hoặc cơ chế streaming được mô-đun hỗ trợ. Chọn collection bất biến không tự làm bộ nhớ sử dụng trở thành hằng số.
+For millions of elements, evaluate result limits, pagination, scrolling, or module-supported streaming mechanisms. Choosing an immutable collection does not make memory usage constant.
 
-### 12.2. Chi phí thao tác phụ thuộc cấu trúc dữ liệu
+### 12.2. Operation Cost Depends on Data Structure
 
-Abstraction Seq không bảo đảm mọi thao tác có cùng chi phí như ArrayList. Vavr List phù hợp với các thao tác của danh sách liên kết; truy cập chỉ số hoặc nối cuối lặp nhiều lần có thể không phù hợp với yêu cầu hiệu năng.
+The `Seq` abstraction does not guarantee every operation has the same cost profile as `ArrayList`. Vavr `List` suits linked-list operations; repeated indexed access or appending to the end may not fit performance requirements.
 
-Nếu nghiệp vụ cần một cấu trúc khác, hãy chuyển đổi có chủ đích sang kiểu Vavr hoặc Java thích hợp sau khi đã nhận dữ liệu. Không giả định framework tự chọn cấu trúc tối ưu theo cách sử dụng tương lai.
+If the domain needs a different structure, intentionally convert to the appropriate Vavr or Java type after receiving the data. Do not assume the framework selects the optimal structure based on future usage.
 
-### 12.3. Bất biến của container không cung cấp thread safety cho entity
+### 12.3. Container Immutability Does Not Make Entities Thread-Safe
 
-Hai thread đọc cùng collection bất biến vẫn có thể cùng truy cập những entity mutable bên trong. Session, lazy proxy và transaction có thể có ràng buộc thread riêng.
+Two threads reading the same immutable collection can still access mutable entities inside it concurrently. Sessions, lazy proxies, and transactions may have their own thread constraints.
 
-Nếu cần trao đổi dữ liệu giữa các thread, cần thiết kế dữ liệu độc lập và trạng thái bất biến của phần tử, thay vì dựa riêng vào kiểu collection bao ngoài.
+If sharing data across threads is needed, design independent data and immutable element state rather than relying solely on the outer collection type.
 
-### 12.4. API bên ngoài có hợp đồng tuần tự hóa riêng
+### 12.4. External APIs Have Their Own Serialization Contracts
 
-Không mặc định một serializer đã cấu hình cho Java List sẽ biểu diễn mọi kiểu Vavr thành JSON đúng như API mong muốn. Khả năng tuần tự hóa cần được xác nhận theo serializer và cấu hình thực tế.
+Do not assume a serializer configured for Java `List` will serialize every Vavr type into JSON as the API expects. Serialization behavior must be verified against the actual serializer and configuration.
 
-Có thể giữ Vavr trong tầng nghiệp vụ rồi chuyển sang DTO response và collection được API quy định tại ranh giới trả dữ liệu. Cách này cũng tránh để lựa chọn thư viện nội bộ tự trở thành hợp đồng công khai ngoài dự kiến.
+You can keep Vavr inside the business layer and convert to response DTOs and API-specified collections at the output boundary. This also prevents internal library choices from unintentionally becoming public API contracts.
 
-## 13. Cách lựa chọn theo yêu cầu
+## 13. Choosing Based on Requirements
 
-| Nhu cầu | Lựa chọn để cân nhắc | Điều phải kiểm tra |
+| Need | Option to consider | What must be verified |
 | --- | --- | --- |
-| Chuỗi kết quả giữ phần tử trùng và thứ tự nguồn | Vavr Seq | Hỗ trợ return type, thứ tự query, chi phí thao tác |
-| Tập phần tử duy nhất theo equality Java | Vavr Set | `equals`, `hashCode`, phần tử bị gộp và thứ tự cần dùng |
-| Tra cứu kết quả theo khóa nghiệp vụ | Vavr Map qua adapter hoặc cơ chế query được hỗ trợ | Nguồn Map, khóa, chính sách trùng và giá trị thiếu |
-| Chưa rõ mô-đun hỗ trợ Vavr trực tiếp | Java List rồi chuyển đổi | Chi phí chuyển đổi và nơi giữ trách nhiệm adapter |
-| Cần tổng số kết quả và metadata trang | Page rồi thích nghi nội dung khi cần | Không làm mất metadata hoặc đổi sai generic |
-| Cần xử lý tập dữ liệu rất lớn | Cơ chế giới hạn, phân trang, scrolling hoặc stream phù hợp | Hỗ trợ của kho dữ liệu và vòng đời tài nguyên |
-| Dùng collection của thư viện khác | Kiểm tra hỗ trợ hoặc chuyển đổi tường minh | Không suy từ việc implement Iterable |
+| Sequence preserving duplicates and source order | Vavr `Seq` | Return type support, query ordering, operation cost |
+| Set of unique elements by Java equality | Vavr `Set` | `equals`, `hashCode`, collapsed elements, and required order |
+| Lookup by business key | Vavr `Map` via adapter or supported query mechanism | Map source, key, duplicate policy, and missing values |
+| Unsure if module supports Vavr directly | Java `List` then convert | Conversion cost and where adapter responsibility lives |
+| Need total count and page metadata | `Page` then adapt content when needed | Not losing metadata or misusing generics |
+| Need to process very large datasets | Appropriate limit, paging, scrolling, or stream mechanism | Data store support and resource lifecycle |
+| Using collections from another library | Check support or convert explicitly | Do not infer support from implementing `Iterable` |
 
-Không có một kiểu collection tốt nhất cho mọi repository. Chọn kiểu dựa trên ý nghĩa dữ liệu và khả năng đã được xác nhận của hệ thống đang chạy.
+There is no single best collection type for every repository. Choose types based on data semantics and verified capabilities of the running system.
 
-## 14. Các lỗi thường gặp và ca kiểm chứng
+## 14. Common Mistakes and Verification Cases
 
-| Tình huống | Sai lầm có thể có | Điều cần xác nhận |
+| Situation | Possible mistake | What to confirm |
 | --- | --- | --- |
-| Biên dịch được nhưng khởi tạo repository lỗi | Có dependency nhưng return type hoặc query không được hỗ trợ | Tích hợp framework, mô-đun và chữ ký thực tế |
-| Đã gọi `append` hoặc `put` nhưng dữ liệu không đổi | Bỏ qua giá trị collection mới | Gán hoặc trả về kết quả cập nhật |
-| Số phần tử giảm khi đổi sang Set | Các phần tử bị gộp theo equality | Nội dung, cardinality và hợp đồng duy nhất |
-| Dữ liệu có thứ tự khác nhau giữa các lần gọi | Nguồn query thiếu thứ tự xác định | Sort ở tầng query và khóa phụ |
-| Muốn Map theo id nhưng conversion thất bại | Nguồn chỉ là tập hàng, chưa có map | Tạo ánh xạ khóa–giá trị tường minh |
-| Entity bên trong collection vẫn thay đổi | Chỉ container bất biến | Thiết kế phần tử, DTO và persistence context |
-| Metadata phân trang biến mất | Chỉ chuyển nội dung sang Seq rồi bỏ Page | Metadata caller còn cần |
-| Dùng sai API hoặc kiểu trong signature | Nhầm import Java và Vavr | Tên kiểu đầy đủ và kiểu runtime |
-| Bộ nhớ tăng cao | Materialize nhiều dữ liệu hoặc giữ cả nguồn và đích | Khối lượng dữ liệu, pipeline và collection đang được giữ |
+| Compiles but repository initialization fails | Dependency present but return type or query unsupported | Framework integration, module, and actual signature |
+| Called `append` or `put` yet data didn't change | Ignored returned new collection | Assign or return the updated result |
+| Element count dropped when switching to `Set` | Elements merged by equality | Content, cardinality, and uniqueness contract |
+| Data order varies between calls | Query source lacks deterministic ordering | Query-layer sorting and tie-breaker keys |
+| Wanted Map by id but conversion failed | Source is just rows, not a map | Build explicit key–value mapping |
+| Entities inside collection still mutate | Only the container is immutable | Element design, DTOs, and persistence context |
+| Pagination metadata disappeared | Converted only content to `Seq` and dropped `Page` | Metadata callers still require |
+| Wrong API or type in signature | Confused Java and Vavr imports | Fully qualified type names and runtime types |
+| High memory usage | Materialized large data or held both source and target | Data volume, pipeline, and retained collections |
 
-Khi tích hợp vào một dự án thực tế, nên có dữ liệu đại diện cho các trường hợp sau:
+When integrating into a real project, include representative data for these cases:
 
-- Không có kết quả: nhận collection rỗng theo hợp đồng.
-- Có một và nhiều kết quả: phần tử và thứ tự đúng như query yêu cầu.
-- Có phần tử bằng nhau: Seq giữ được điều cần giữ, Set gộp theo chính sách mong muốn.
-- Có khóa trùng khi lập Map: xử lý đúng chính sách, không ghi đè ngoài ý muốn.
-- Có tên sản phẩm trùng: khóa phụ giữ thứ tự rõ ràng.
-- Có projection: từng phần tử được ánh xạ đúng trước khi sử dụng collection.
-- Có dữ liệu lớn: chi phí tạo collection và giới hạn kết quả chấp nhận được.
-- Có chuyển đổi sang Java hoặc response DTO: nội dung và hợp đồng bên nhận vẫn đúng.
+- No results: receive an empty collection per contract.
+- Single and multiple results: elements and order match the query requirement.
+- Equal elements: `Seq` preserves what should be kept; `Set` collapses per intended policy.
+- Duplicate keys when building a `Map`: handled per policy without accidental overwrites.
+- Duplicate product names: tie-breaker key maintains deterministic ordering.
+- Projections: each element maps properly before using the collection.
+- Large data: collection creation cost and result bounds remain acceptable.
+- Conversion to Java or response DTOs: content and consumer contract stay intact.
 
-Một ví dụ dùng `List.of(...)` của Vavr trong bộ nhớ chỉ chứng minh API collection hoạt động. Nó không chứng minh query method thật được mô-đun hỗ trợ hoặc dữ liệu được ánh xạ đúng từ kho lưu trữ.
+An in-memory example using Vavr `List.of(...)` only proves the collection API works. It does not prove a real query method is supported by the module or that data maps accurately from storage.
 
-## 15. Tình huống tự đánh giá
+## 15. Self-Assessment Scenarios
 
-### A. Muốn tự có Map theo id
+### A. Wanting an Automatic Map by ID
 
-Một lập trình viên đổi `List<Product>` thành `Map<Long, Product>` ở return type và kỳ vọng framework tự dùng `id` làm khóa.
+A developer changes `List<Product>` to `Map<Long, Product>` as the return type and expects the framework to automatically use `id` as the key.
 
-Hãy chỉ ra thông tin còn thiếu. Thiết kế một adapter nêu rõ cách lấy khóa và cách xử lý khóa trùng.
+Identify the missing information. Design an adapter stating explicitly how keys are extracted and how duplicate keys are handled.
 
-### B. Đổi sang Set để xóa bản ghi trùng
+### B. Switching to Set to Remove Duplicate Records
 
-Query join trả nhiều hàng liên quan đến cùng sản phẩm. Nhóm phát triển dùng Vavr Set để số lượng hiển thị nhỏ lại.
+A join query returns multiple rows referencing the same product. The team uses Vavr `Set` so the displayed count shrinks.
 
-Phân biệt xử lý trùng ở tầng query với equality của đối tượng Java. Nêu các thông tin phải kiểm tra trước khi kết luận Set giải quyết đúng yêu cầu.
+Distinguish query-level deduplication from Java object equality. List the facts that must be checked before concluding `Set` solves the requirement properly.
 
-### C. Collection bất biến nhưng entity vẫn bị sửa
+### C. Immutable Collection Yet Entity Still Mutated
 
-Service nhận `Seq<Product>`, lấy phần tử đầu rồi gọi setter. Người viết cho rằng điều này không thể tác động trạng thái vì Seq là bất biến.
+A service receives `Seq<Product>`, grabs the first element, and calls a setter. The author believes this cannot affect state because `Seq` is immutable.
 
-Giải thích khác biệt giữa bất biến của container và của phần tử, cùng điều cần kiểm tra nếu Product đang được quản lý bởi persistence context.
+Explain the difference between container immutability and element immutability, plus what must be checked if `Product` is managed by a persistence context.
 
-### D. Có thư viện collection khác trong classpath
+### D. Another Collection Library on the Classpath
 
-Một kiểu collection của thư viện khác implement Iterable. Lập trình viên khai báo trực tiếp kiểu đó trong repository và cho rằng Spring Data sẽ biết tạo nó.
+A collection type from another library implements `Iterable`. A developer declares that type directly on the repository assuming Spring Data knows how to create it.
 
-Nêu các khả năng hỗ trợ cần xác minh và đề xuất phương án chuyển đổi tường minh nếu chưa có tích hợp trực tiếp.
+State the support aspects that must be verified and propose an explicit conversion approach if direct integration does not exist.
 
-### E. Dùng Page với Seq
+### E. Using Page with Seq
 
-Nhóm phát triển muốn giữ metadata phân trang nhưng đổi chữ ký thành `Page<Seq<Product>>` để nội dung dùng Vavr.
+The team wants to keep pagination metadata and changes the signature to `Page<Seq<Product>>` so content uses Vavr.
 
-Giải thích ý nghĩa của generic trong chữ ký này. Đề xuất cách chuyển nội dung trang mà vẫn giữ metadata cần thiết.
+Explain what the generic type means in this signature. Propose how to convert page content while preserving required metadata.
 
-### F. Dùng Seq cho mười triệu kết quả
+### F. Using Seq for Ten Million Results
 
-Một job đổi Java List sang Vavr Seq và kỳ vọng không còn tăng bộ nhớ vì đang dùng lập trình hàm.
+A job switches from Java `List` to Vavr `Seq` expecting memory no longer to grow because it uses functional programming.
 
-Chỉ ra những bước có thể vẫn materialize dữ liệu. Chọn chiến lược lấy dữ liệu cần đánh giá theo khả năng kho lưu trữ và yêu cầu xử lý.
+Point out the steps that can still materialize data. Choosing a fetching strategy must be evaluated against store capabilities and processing requirements.
 
-## 16. Quy trình áp dụng
+## 16. Practical Workflow
 
-1. Xác định hợp đồng kết quả: chuỗi, tập hợp hay ánh xạ khóa–giá trị.
-2. Kiểm tra kiểu return được Commons, mô-đun và phiên bản dự án hỗ trợ.
-3. Xác định hình dạng kết quả nguồn trước khi chuyển đổi collection.
-4. Giữ query, projection, sort và metadata đúng với yêu cầu dữ liệu.
-5. Dùng Vavr trực tiếp khi đã xác nhận hỗ trợ, hoặc tạo adapter tường minh từ kiểu Java phù hợp.
-6. Kiểm tra cardinality, equality, khóa trùng, dữ liệu rỗng và chi phí bộ nhớ.
-7. Giữ ranh giới giữa collection nội bộ với DTO, transaction và hợp đồng API rõ ràng.
+1. Define the result contract: sequence, set, or key–value mapping.
+2. Check which return types are supported by Commons, the module, and the project version.
+3. Verify the source result shape before converting collections.
+4. Keep queries, projections, sorting, and metadata aligned with data requirements.
+5. Use Vavr directly once support is confirmed, or build an explicit adapter from an appropriate Java type.
+6. Verify cardinality, equality, duplicate keys, empty data, and memory cost.
+7. Keep boundaries clear between internal collections, DTOs, transactions, and API contracts.
 
-Collection Vavr giúp biểu đạt cách xử lý dữ liệu bất biến trong Java. Để dùng đúng trong Spring Data, lựa chọn đó phải đi cùng hiểu biết về kiểu kết quả nguồn và khả năng của từng mô-đun kho dữ liệu.
+Vavr collections help express immutable data handling in Java. To use them properly in Spring Data, that choice must go hand in hand with understanding source result types and individual data store module capabilities.

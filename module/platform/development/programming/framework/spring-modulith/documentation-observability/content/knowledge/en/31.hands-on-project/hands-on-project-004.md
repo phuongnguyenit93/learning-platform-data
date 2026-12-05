@@ -1,24 +1,24 @@
-# Quan sát một lời gọi bean qua hai module
+# Observing a Bean Call Across Two Modules
 
-> **Chương:** Thực hành tổng hợp  
-> **Phạm vi:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — sử dụng Spring Modulith để sinh tài liệu ranh giới application module, quan sát tương tác giữa các phần của ứng dụng Spring Boot bằng module graph, Actuator, tracing, event metrics và context propagation.  
-> **Bài thực hành:** Tạo một modular monolith đơn giản gồm `orders` và `inventory`. `OrderQuoteService` gọi public Spring bean `InventoryService`. Sau đó kiểm tra cấu trúc dependency, lời gọi thực tế và dữ liệu quan sát.
+> **Chapter:** Hands-on Project  
+> **Scope:** `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` — using Spring Modulith to document application module boundaries and observe interactions across parts of a Spring Boot application with module graphs, Actuator, tracing, event metrics, and context propagation.  
+> **Lab exercise:** Build a simple modular monolith with `orders` and `inventory`. `OrderQuoteService` calls the public Spring bean `InventoryService`. Then verify the dependency structure, actual invocations, and observability data.
 
-Đối với một modular monolith, hai bean có thể được gọi trong cùng một JVM nhưng thuộc hai **application module** khác nhau. Khi quan sát, điều quan trọng là phân biệt **cấu trúc có thể gọi** (module graph) với **lần gọi đã xảy ra** (trace). Bài này tập trung vào invocation đồng bộ `orders → inventory`, chưa có transaction ghi CSDL hay phát domain event.
+In a modular monolith, two beans may invoke each other inside the same JVM while belonging to different **application modules**. When observing runtime behavior, it is important to distinguish **potential call structure** (the module graph) from **an actual invocation that happened** (a trace). This lesson focuses on the synchronous invocation `orders → inventory`, without database-backed transactions or domain events.
 
-**Phiên bản của ví dụ:** Java 17+, Spring Boot **4.2.0**, Spring Modulith **2.2.0**, Maven. Đây là cặp phiên bản cùng release train đã được công bố chính thức tháng 11/2026. Mọi đoạn mã dưới đây là hướng dẫn **để thực hành trong project riêng**; không yêu cầu sửa những file ngoài bài Markdown hiện tại.
+**Example versions:** Java 17+, Spring Boot **4.2.0**, Spring Modulith **2.2.0**, Maven. This pairing belongs to the same release train officially announced in November 2026. All code snippets below are instructions **for practicing in your own project**; no edits to files outside this Markdown article are required.
 
-## 1. Mục tiêu và tiêu chí đạt
+## 1. Objectives and Acceptance Criteria
 
-Hoàn thành khi có đủ ba bằng chứng:
+You are done when you have all three pieces of evidence:
 
-1. **Kiến trúc:** `ApplicationModules.verify()` chạy qua, module graph và `/actuator/modulith` xác nhận `orders` phụ thuộc API công khai của `inventory`.
-2. **Chức năng:** `POST /orders/quote` gọi `OrderQuoteService`, tiếp đến `InventoryService`, trả đúng `available` và `remaining`.
-3. **Quan sát:** trace của request có module-entry span mang `module.identifier=inventory` và `module.invocation-type=bean`. Log và trace có thể được liên kết qua trace ID khi tracing hoạt động.
+1. **Architecture:** `ApplicationModules.verify()` passes, and the module graph plus `/actuator/modulith` confirm that `orders` depends on the public API of `inventory`.
+2. **Functionality:** `POST /orders/quote` invokes `OrderQuoteService`, then `InventoryService`, returning accurate `available` and `remaining` values.
+3. **Observability:** the request trace contains a module-entry span with `module.identifier=inventory` and `module.invocation-type=bean`. Logs and traces can be correlated via trace ID when tracing is active.
 
-Sau bài, bạn phải lý giải được vì sao một lời gọi bean **không làm tăng** `module.events.published`, vì sao `inventory.internal` không cần một module-entry span riêng và cách chẩn đoán thiếu span do exporter, sampling hoặc Spring proxy.
+After completing this lesson, you must be able to explain why a bean call **does not increment** `module.events.published`, why `inventory.internal` does not require its own module-entry span, and how to diagnose missing spans caused by exporter, sampling, or Spring proxy issues.
 
-## 2. Thiết kế kiến trúc mẫu
+## 2. Sample Architecture Design
 
 ```mermaid
 flowchart LR
@@ -31,22 +31,22 @@ flowchart LR
     O --> C
 ```
 
-Spring Modulith mặc định nhận diện các subpackage trực tiếp của package chứa `@SpringBootApplication` thành những application module. Trong từng module, **base package** là giao diện công khai mặc định; các subpackage con như `inventory.internal` là chi tiết nội bộ.
+By default, Spring Modulith recognizes direct sub-packages of the package containing `@SpringBootApplication` as application modules. Within each module, the **base package** is the default public interface; nested sub-packages such as `inventory.internal` are internal details.
 
-| Class | Package | Vai trò và khả năng truy cập |
+| Class | Package | Role and accessibility |
 |---|---|---|
-| `ShopApplication` | `com.acme.shop` | Root package để phát hiện module |
-| `OrderQuoteService` | `com.acme.shop.orders` | Spring bean công khai của module `orders` |
-| `OrderController` | `com.acme.shop.orders.web` | HTTP adapter nội bộ `orders` |
-| `InventoryService` | `com.acme.shop.inventory` | Spring bean công khai để module khác gọi |
-| `StockView` | `com.acme.shop.inventory` | DTO public, cho phép `orders` tham chiếu |
-| `StockLedger` | `com.acme.shop.inventory.internal` | Hạ tầng nội bộ; `orders` không được import |
+| `ShopApplication` | `com.acme.shop` | Root package for module detection |
+| `OrderQuoteService` | `com.acme.shop.orders` | Public Spring bean of the `orders` module |
+| `OrderController` | `com.acme.shop.orders.web` | Internal HTTP adapter of `orders` |
+| `InventoryService` | `com.acme.shop.inventory` | Public Spring bean callable by other modules |
+| `StockView` | `com.acme.shop.inventory` | Public DTO that `orders` is allowed to reference |
+| `StockLedger` | `com.acme.shop.inventory.internal` | Internal infrastructure; `orders` must not import it |
 
-Lời gọi từ `orders` tới `inventory` đi qua một Spring-managed bean, không qua HTTP hay message broker. Truy cập `StockLedger` từ nội bộ `InventoryService` vẫn là hoạt động trong cùng module `inventory`.
+The call from `orders` to `inventory` goes through a Spring-managed bean, not over HTTP or a message broker. Accessing `StockLedger` internally from `InventoryService` remains an operation within the same `inventory` module.
 
-## 3. Dependency và tracing backend
+## 3. Dependencies and Tracing Backend
 
-Mẫu `pom.xml` sau sử dụng Boot parent quản lý dependency nền và Modulith BOM quản lý các artifact Modulith. Mã dùng `spring-boot-starter-webmvc` và `spring-boot-starter-opentelemetry` của **Boot 4**, vì tên starter có thể khác ở Boot 3.
+The following `pom.xml` template uses the Boot parent to manage baseline dependencies and the Modulith BOM to manage Modulith artifacts. The snippet uses `spring-boot-starter-webmvc` and `spring-boot-starter-opentelemetry` from **Boot 4**, as starter names may differ in Boot 3.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -115,15 +115,15 @@ Mẫu `pom.xml` sau sử dụng Boot parent quản lý dependency nền và Modu
 </project>
 ```
 
-| Dependency | Chức năng |
+| Dependency | Purpose |
 |---|---|
-| `spring-modulith-starter-core` | Xây application module model và xác minh kiến trúc |
-| `spring-modulith-starter-insight` | Tích hợp Modulith Actuator và observability cho API bean |
-| `spring-boot-starter-opentelemetry` | Micrometer Tracing + OTLP export, nối span với trace backend |
-| `micrometer-registry-prometheus` | Xuất metric qua `/actuator/prometheus`; tùy chọn |
-| `spring-modulith-starter-test` | `@ApplicationModuleTest`, `Documenter`, các tiện ích test Modulith |
+| `spring-modulith-starter-core` | Builds the application module model and verifies architecture |
+| `spring-modulith-starter-insight` | Integrates Modulith Actuator and observability for API beans |
+| `spring-boot-starter-opentelemetry` | Micrometer Tracing + OTLP export, connecting spans to a trace backend |
+| `micrometer-registry-prometheus` | Exposes metrics via `/actuator/prometheus`; optional |
+| `spring-modulith-starter-test` | `@ApplicationModuleTest`, `Documenter`, and Modulith test utilities |
 
-Để có trace ở backend cần chạy **OTLP/HTTP receiver** (ví dụ OpenTelemetry Collector hoặc Jaeger/Tempo được cấu hình nhận OTLP). Starter Insight chỉ instrument module; nó **không tự cung cấp tracing backend**.
+To view traces in a backend, you need a running **OTLP/HTTP receiver** (e.g., OpenTelemetry Collector or Jaeger/Tempo configured to accept OTLP). The Insight starter only instruments modules; it **does not provide a tracing backend itself**.
 
 ### `src/main/resources/application.yml`
 
@@ -147,11 +147,11 @@ management:
       deployment.environment.name: local
 ```
 
-Trong Boot 4.2, `management.opentelemetry.otlp.endpoint` là URL **gốc**; khi xuất traces qua HTTP, đường dẫn `/v1/traces` được ghép tự động. Đảm bảo collector thực sự nghe cổng 4318 và đã có pipeline xuất dữ liệu sang backend xem trace. `sampling.probability: 1.0` chỉ để lab dễ nhìn thấy từng request; production phải tính chi phí.
+In Boot 4.2, `management.opentelemetry.otlp.endpoint` is the **base** URL; when exporting traces over HTTP, the `/v1/traces` path is appended automatically. Make sure the collector is actually listening on port 4318 and has a pipeline exporting data to a trace viewing backend. `sampling.probability: 1.0` is only to make every request visible in the lab; in production, account for cost.
 
-Các Actuator endpoint hiển thị thông tin nội bộ: chỉ mở trong môi trường lab hoặc bảo vệ bằng mạng quản trị/xác thực. Nếu backend chưa chạy, các bước kiểm tra kiến trúc và chức năng vẫn thực hiện được nhưng chưa thể kết luận trace export thành công.
+Actuator endpoints expose internal information: only open them in lab environments or protect them via management networks and authentication. If the backend is not running yet, architecture and functional checks still work, though successful trace export cannot yet be concluded.
 
-## 4. Tạo cấu trúc package
+## 4. Creating the Package Structure
 
 ```text
 src/
@@ -195,7 +195,7 @@ public class ShopApplication {
 }
 ```
 
-### Hai file `package-info.java`
+### The Two `package-info.java` Files
 
 `orders/package-info.java`:
 
@@ -218,9 +218,9 @@ package com.acme.shop.orders;
 package com.acme.shop.inventory;
 ```
 
-Dùng module ID cố định `orders` và `inventory` làm khóa liên kết giữa graph, Actuator và span tags. `allowedDependencies` chỉ cho phép gọi API công khai của inventory; nó không mở quyền truy cập `inventory.internal.*`.
+Use the fixed module IDs `orders` and `inventory` as the linking keys across the graph, Actuator, and span tags. `allowedDependencies` only permits calling the public API of inventory; it does not grant access to `inventory.internal.*`.
 
-## 5. Viết module `inventory`
+## 5. Writing the `inventory` Module
 
 ### `inventory/internal/StockLedger.java`
 
@@ -243,7 +243,7 @@ public class StockLedger {
 }
 ```
 
-Số lượng tồn được giữ trong `Map` cố định để thao tác có thể lặp lại mà không cần CSDL. Bài này không giữ chỗ hay trừ hàng.
+Stock quantities are kept in a fixed `Map` so operations are repeatable without a database. This lesson does not reserve or deduct stock.
 
 ### `inventory/StockView.java`
 
@@ -290,9 +290,9 @@ public class InventoryService {
 }
 ```
 
-Đặt `InventoryService` trực tiếp ở base package `inventory`, gắn `@Service` và để Spring quản lý bean. Spring Modulith Insight decorates các Spring component được công bố ở module API để đo invocation, vì vậy đây là điểm quan sát mà bài cần. `StockLedger` ở subpackage `internal` là chi tiết thực thi, không bắt buộc có module-entry span riêng.
+Place `InventoryService` directly in the `inventory` base package, annotate it with `@Service`, and let Spring manage the bean. Spring Modulith Insight decorates Spring components exposed at module APIs to measure invocations, making this the observation point needed for the exercise. `StockLedger` in the `internal` sub-package is an implementation detail and does not require its own module-entry span.
 
-## 6. Viết module `orders` và HTTP endpoint
+## 6. Writing the `orders` Module and HTTP Endpoint
 
 ### `orders/OrderQuote.java`
 
@@ -336,7 +336,7 @@ public class OrderQuoteService {
 }
 ```
 
-Chìa khóa của bài là `inventory.checkAvailability(sku, quantity)`. Dependency được tiêm qua constructor để lời gọi tới Spring-managed bean có thể qua proxy. Nếu dùng `new InventoryService(new StockLedger())`, code có thể vẫn chạy nhưng không đi qua instrumentation của Spring container.
+The key line of this lesson is `inventory.checkAvailability(sku, quantity)`. The dependency is injected via constructor so the call to the Spring-managed bean passes through a proxy. Using `new InventoryService(new StockLedger())` would still run, yet would bypass Spring container instrumentation.
 
 ### `orders/web/OrderController.java`
 
@@ -375,9 +375,9 @@ public class OrderController {
 }
 ```
 
-Controller được đặt trong `orders.web` vì nó chỉ là HTTP adapter nội bộ module `orders`. Kiểm tra dữ liệu mẫu: `BOOK-1` còn 8 chiếc, yêu cầu 3 thì đủ; yêu cầu 12 thì thiếu. Không có event, ghi dữ liệu hay transaction trong ví dụ này.
+The controller is placed in `orders.web` because it is only an internal HTTP adapter for the `orders` module. Check the sample data: `BOOK-1` has 8 items remaining, so requesting 3 is available; requesting 12 is unavailable. There are no events, writes, or transactions in this example.
 
-## 7. Xác minh module boundaries và sinh tài liệu
+## 7. Verifying Module Boundaries and Generating Documentation
 
 `src/test/java/com/acme/shop/ArchitectureDocumentationTest.java`:
 
@@ -399,11 +399,11 @@ class ArchitectureDocumentationTest {
 }
 ```
 
-Chạy `mvn test` trong project lab. `verify()` kiểm tra ranh giới và phụ thuộc module, `Documenter` sinh component diagrams và Application Module Canvas (thông thường dưới `target/spring-modulith-docs` khi dùng Maven). Tìm cạnh **`orders → inventory`**. Diagram chứng minh code có dependency; nó không đo được request thực tế.
+Run `mvn test` in the lab project. `verify()` checks module boundaries and dependencies, and `Documenter` generates component diagrams and the Application Module Canvas (typically under `target/spring-modulith-docs` with Maven). Look for the **`orders → inventory`** edge. The diagram proves the code holds a dependency; it does not measure actual runtime requests.
 
-Một thử nghiệm âm tính: tạm cho `OrderQuoteService` import trực tiếp `com.acme.shop.inventory.internal.StockLedger` rồi chạy `verify()`. Đây là truy cập nội bộ trái phép theo module model và phải được phát hiện. Hoàn tác thay đổi sau khi quan sát lỗi; không chuyển module sang `Type.OPEN` chỉ để bỏ qua ranh giới.
+A negative experiment: temporarily let `OrderQuoteService` directly import `com.acme.shop.inventory.internal.StockLedger` and run `verify()`. This is unauthorized internal access under the module model and must be flagged. Revert the change after observing the error; do not switch a module to `Type.OPEN` just to bypass boundaries.
 
-## 8. Kiểm tra bean call qua `@ApplicationModuleTest`
+## 8. Testing the Bean Call via `@ApplicationModuleTest`
 
 `src/test/java/com/acme/shop/orders/OrderQuoteModuleTest.java`:
 
@@ -437,20 +437,20 @@ class OrderQuoteModuleTest {
 }
 ```
 
-`DIRECT_DEPENDENCIES` cho phép slice test nạp module `orders` và module `inventory` mà nó phụ thuộc trực tiếp. Mode `STANDALONE` chỉ nạp module `orders`, nên có thể thiếu bean `InventoryService`; nếu muốn cô lập hoàn toàn cần mock dependency. Ở bài này cần bean thật để kiểm tra **wiring qua module API**.
+`DIRECT_DEPENDENCIES` lets the slice test bootstrap the `orders` module and the `inventory` module it directly depends on. `STANDALONE` mode only loads the `orders` module, which would lack the `InventoryService` bean; full isolation would require mocking that dependency. In this lesson, we want the real bean to verify **wiring across the module API**.
 
-Test có thể pass trong khi trace exporter chưa hoạt động: Spring Boot thường không tự bật reporter mạng trong `@SpringBootTest`. Muốn chứng minh trace, phải kiểm tra backend hoặc thiết lập test exporter chuyên dụng.
+The test can pass even while a trace exporter is inactive: Spring Boot typically does not enable network reporters by default in `@SpringBootTest`. To prove trace capture, verify against a backend or configure a dedicated test exporter.
 
-## 9. Chạy request và kiểm tra Actuator
+## 9. Sending Requests and Checking Actuator
 
-Trong thư mục project lab:
+Inside the lab project directory:
 
 ```bash
 mvn test
 mvn spring-boot:run
 ```
 
-Trong terminal thứ hai (Bash):
+In a second terminal (Bash):
 
 ```bash
 curl -sS -X POST http://localhost:8080/orders/quote \
@@ -458,13 +458,13 @@ curl -sS -X POST http://localhost:8080/orders/quote \
   -d '{"sku":"BOOK-1","quantity":3}'
 ```
 
-Với Windows PowerShell có thể dùng một dòng:
+On Windows PowerShell, you can use a single line:
 
 ```powershell
 Invoke-RestMethod -Method POST -Uri 'http://localhost:8080/orders/quote' -ContentType 'application/json' -Body '{"sku":"BOOK-1","quantity":3}'
 ```
 
-Kết quả minh họa:
+Illustrative result:
 
 ```json
 {
@@ -475,15 +475,15 @@ Kết quả minh họa:
 }
 ```
 
-Gọi lại quantity `12` để nhận `available=false`. Xem log để biết method `InventoryService.checkAvailability` đã chạy.
+Call again with quantity `12` to get `available=false`. Inspect the logs to confirm `InventoryService.checkAvailability` executed.
 
-Tiếp theo:
+Next:
 
 ```bash
 curl -sS http://localhost:8080/actuator/modulith
 ```
 
-Tìm response có hai module. Một **đoạn rút gọn minh họa**:
+Look for both modules in the response. An **illustrative excerpt**:
 
 ```json
 {
@@ -502,11 +502,11 @@ Tìm response có hai module. Một **đoạn rút gọn minh họa**:
 }
 ```
 
-JSON thực có thể chứa thêm dependency types, chẳng hạn `DEFAULT`, vì mã còn tham chiếu kiểu `StockView`. Cần xác nhận `orders.dependencies[*].target` có `inventory`, không kiểm tra nguyên văn cả response. Nếu endpoint trả 404, kiểm tra Insight/Actuator starter, exposure, management path và quyền truy cập trước khi kết luận module discovery sai.
+The real JSON may contain additional dependency types, such as `DEFAULT`, since the code also references the `StockView` type. Confirm that `orders.dependencies[*].target` includes `inventory` rather than asserting the response verbatim. If the endpoint returns 404, check the Insight/Actuator starter, exposure, management path, and access permissions before concluding module discovery failed.
 
-## 10. Xem module-entry span của `inventory`
+## 10. Inspecting the `inventory` Module-Entry Span
 
-Khi `POST /orders/quote` chạy, Spring Boot có thể tạo HTTP server span; Spring Modulith Insight bổ sung observation tại API bean được gọi. Luồng đồng bộ mẫu:
+When `POST /orders/quote` runs, Spring Boot can create an HTTP server span; Spring Modulith Insight adds an observation on the invoked API bean. Sample synchronous flow:
 
 ```mermaid
 sequenceDiagram
@@ -525,52 +525,52 @@ sequenceDiagram
     O-->>C: JSON response
 ```
 
-**Quy trình quan sát:**
+**Observation procedure:**
 
-1. Đảm bảo collector OTLP/HTTP thật sự chạy tại `OTLP_ENDPOINT`, backend nhận được trace từ một request thử. Nếu chưa có backend, chỉ có thể kiểm tra kiến trúc và HTTP.
-2. Để `management.tracing.sampling.probability=1.0` trong lab, gọi `POST /orders/quote`. Ghi lại thời điểm và tìm trace của `service.name=module-call-lab`.
-3. Mở trace HTTP, tìm span với tag **`module.identifier=inventory`**. Kiểm tra thêm **`module.invocation-type=bean`** và `module.method` liên quan `checkAvailability`.
-4. Kiểm tra quan hệ parent-child: module-entry span của inventory nằm trong trace liên quan đến request đang xét. Có thể còn một span của `OrderQuoteService` trong module orders tùy các bean được instrument.
-5. Gọi lại với `quantity=12`. Kết quả nghiệp vụ chuyển từ `available=true` sang `false` nhưng định danh module và loại invocation phải giữ nguyên.
+1. Ensure an OTLP/HTTP collector is genuinely running at `OTLP_ENDPOINT` and the backend receives traces from a test request. Without a backend, only architecture and HTTP checks can be performed.
+2. Keep `management.tracing.sampling.probability=1.0` in the lab and call `POST /orders/quote`. Note the timestamp and locate the trace for `service.name=module-call-lab`.
+3. Open the HTTP trace and find the span tagged with **`module.identifier=inventory`**. Also check **`module.invocation-type=bean`** and `module.method` referencing `checkAvailability`.
+4. Verify the parent-child relationship: the inventory module-entry span sits inside the trace tied to the request under inspection. There may also be a span for `OrderQuoteService` in the `orders` module depending on which beans are instrumented.
+5. Call again with `quantity=12`. The business result changes from `available=true` to `false`, while the module identifier and invocation type must remain identical.
 
-Theo reference Modulith, module-entry span có các trường:
+Per the Modulith reference, module-entry spans carry these fields:
 
-| Tag | Giá trị trong lab | Mục đích |
+| Tag | Value in lab | Purpose |
 |---|---|---|
-| `module.identifier` | `inventory` | Xác định module được đi vào |
-| `module.name` | `Inventory` | Tên hiển thị module |
-| `module.invocation-type` | `bean` | Phân biệt gọi bean với event listener |
-| `module.method` | Thông tin `checkAvailability` | Tìm method API đã được thực thi |
+| `module.identifier` | `inventory` | Identifies the entered module |
+| `module.name` | `Inventory` | Human-readable module name |
+| `module.invocation-type` | `bean` | Distinguishes a bean call from an event listener |
+| `module.method` | `checkAvailability` details | Pinpoints the executed API method |
 
-**Không cố định literal span name** trong assertion, vì `ModulithObservationConvention` và bản framework có thể quyết định contextual name khác nhau. Tên và số span của toàn trace cũng có thể phụ thuộc HTTP instrumentation, AOP interception và exporter.
+**Do not hard-code literal span names** in assertions, because `ModulithObservationConvention` and framework versions may choose different contextual names. Span names and total span counts in a trace can also depend on HTTP instrumentation, AOP interception, and the exporter.
 
-Một span chỉ chứng minh invocation đã được quan sát, **không** tự xác nhận nghiệp vụ có transaction thành công hay dữ liệu đã lưu. Ví dụ này chỉ đọc `Map` trong bộ nhớ.
+A span only proves the invocation was observed; it does **not** by itself confirm a business transaction succeeded or data was persisted. This example only reads an in-memory `Map`.
 
-## 11. Khi nào có metrics, khi nào có trace?
+## 11. When Do Metrics Appear vs. When Do Traces Appear?
 
-Bài này **gọi Spring bean đồng bộ**, không có `ApplicationEventPublisher.publishEvent(...)` và không có domain event. Vì vậy:
+This lesson makes a **synchronous Spring bean call**, with no `ApplicationEventPublisher.publishEvent(...)` and no domain events. Therefore:
 
 ```text
 OrderController -> OrderQuoteService
                 -> InventoryService
                 -> StockLedger
 
-Domain event published trong bài: 0
+Domain events published in this lesson: 0
 ```
 
-`module.events.published` của Spring Modulith là **counter các lần phát domain event**. Nó có thể chưa được khởi tạo hoặc không tăng sau `/orders/quote`. Đây là hành vi bình thường, không phải lỗi module observability.
+Spring Modulith's `module.events.published` is a **counter of domain event publications**. It may remain uninitialized or stay unchanged after `/orders/quote`. That is normal behavior, not a module observability failure.
 
-Có thể quan sát các tín hiệu khác:
+Other signals you can observe:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| HTTP request metrics | Thông lượng, thời gian phản hồi, HTTP status |
-| Module-entry span | Invocation tại API module với tags |
-| Module graph / Canvas | Phụ thuộc tĩnh và interface module |
-| Log `InventoryService` | Bằng chứng method đã chạy; có thể nối trace qua MDC |
-| Event publication counters | Chỉ có ý nghĩa khi ứng dụng phát domain event |
+| HTTP request metrics | Throughput, response latency, HTTP status |
+| Module-entry span | Invocation at a module API with tags |
+| Module graph / Canvas | Static dependencies and module interfaces |
+| `InventoryService` log | Evidence the method ran; can correlate with traces via MDC |
+| Event publication counters | Meaningful only when the application publishes domain events |
 
-Lệnh kiểm tra trong lab:
+Verification commands in the lab:
 
 ```bash
 curl -sS http://localhost:8080/actuator/metrics
@@ -578,29 +578,29 @@ curl -sS http://localhost:8080/actuator/metrics/http.server.requests
 curl -sS http://localhost:8080/actuator/prometheus
 ```
 
-Tên metric sau khi xuất ra Prometheus có thể khác tên meter trong Micrometer. Đọc tên thực tế trước khi viết truy vấn. Không mặc định có một meter tương ứng **mỗi** module-entry span.
+Metric names exported to Prometheus may differ from Micrometer meter names. Read the actual names before writing queries. Do not assume there is a meter corresponding to **every** module-entry span.
 
-## 12. Thí nghiệm đối chứng về instrumentation
+## 12. Controlled Instrumentation Experiments
 
-Các thí nghiệm sau chỉ dùng trong bản lab thử nghiệm; hoàn tác để trở về chương trình đúng:
+The following experiments are only for a temporary lab branch; revert them to return to a valid program:
 
-| Thí nghiệm | Kết quả dự đoán | Giải thích |
+| Experiment | Expected outcome | Explanation |
 |---|---|---|
-| Giữ `InventoryService` là `@Service` thuộc API `inventory`, gọi qua constructor injection | Có thể thấy module-entry span inventory nếu tracer và exporter hoạt động | Lời gọi qua Spring-managed bean và Aspect |
-| Đặt sampling `0.0` | HTTP vẫn trả đúng, span sampled không xuất ở backend | **Không thấy trace** không đồng nghĩa **không có lời gọi** |
-| Ngắt collector | HTTP có thể vẫn hoạt động nhưng export lỗi | Instrumentation và đường truyền trace là hai phần khác nhau |
-| Tạo `new InventoryService(new StockLedger())` bên ngoài container | Lời gọi trực tiếp có thể bỏ qua module-entry interception | Object không do Spring AOP proxy quản lý |
-| Chuyển `InventoryService` vào `inventory.internal` rồi để orders import | Có thể vi phạm ranh giới và không còn cơ chế instrument như API bean | Vị trí lớp công khai quyết định module boundary |
-| Gọi method bean bằng `this.otherMethod()` | Advice proxy cho method được gọi nội bộ có thể bị bỏ qua | Self-invocation không đi qua proxy ngoài |
-| Chuyển xử lý sang executor khác thread không propagate context | Span của công việc có thể tách khỏi trace HTTP | Cần context propagation ngoài việc giữ tên span |
+| Keep `InventoryService` as `@Service` in the `inventory` API, called via constructor injection | Inventory module-entry span appears when tracer and exporter work | Call passes through a Spring-managed bean and Aspect |
+| Set sampling to `0.0` | HTTP still returns properly, sampled spans do not appear in backend | **No visible trace** does not mean **no call occurred** |
+| Disconnect the collector | HTTP may still succeed while export errors occur | Instrumentation and trace transport are separate layers |
+| Instantiate `new InventoryService(new StockLedger())` outside the container | Direct call bypasses module-entry interception | Object is not managed by a Spring AOP proxy |
+| Move `InventoryService` into `inventory.internal` and let `orders` import it | Violates boundaries and loses standard API bean instrumentation | Public class placement defines the module boundary |
+| Call a bean method via `this.otherMethod()` | Proxy advice on the internally called method may be skipped | Self-invocation does not pass through the outer proxy |
+| Offload work to an executor on another thread without context propagation | Worker span may split away from the HTTP trace | Context propagation is required in addition to keeping span names |
 
-**Cách điều tra khoa học:** chỉ đổi một yếu tố, gọi lại cùng payload, so HTTP result, log, Actuator model, span tags và exporter error. Tránh sửa đồng thời package, tracing config và dependency vì sẽ khó xác định nguyên nhân.
+**Scientific investigation approach:** change only one factor at a time, resend the same payload, and compare HTTP results, logs, the Actuator model, span tags, and exporter errors. Avoid changing packages, tracing config, and dependencies simultaneously because isolating root cause becomes hard.
 
-## 13. Context propagation: mở rộng sau lời gọi đồng bộ
+## 13. Context Propagation: Extending Beyond Synchronous Calls
 
-Trong bài chính, cả `OrderQuoteService` và `InventoryService` được gọi trong cùng request thread. Observation context thường được duy trì trong phạm vi request. Nếu thay bằng `@Async`, `Executor` hoặc event listener ở thread khác, `ThreadLocal` không tự bảo đảm context theo sang thread mới.
+In the main exercise, both `OrderQuoteService` and `InventoryService` run on the same request thread. The observation context is normally preserved within the request scope. If switched to `@Async`, an `Executor`, or an event listener on a different thread, `ThreadLocal` does not automatically carry context across to the new thread.
 
-Ví dụ cấu hình executor trên Spring Framework có hỗ trợ `ContextPropagatingTaskDecorator`:
+Example executor configuration in Spring Framework supporting `ContextPropagatingTaskDecorator`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -622,65 +622,65 @@ class AsyncTracingConfiguration {
 }
 ```
 
-Bean decorator chỉ có tác dụng nếu tác vụ **thật sự được thực thi** bởi executor này. Với Boot auto-configured executor, có thể dùng cấu hình propagation phù hợp bản Boot; với broker hoặc tiến trình khác, cần mang context qua message headers. Đây là **bài tập mở rộng**, không thêm vào code chính nếu chưa thiết kế lại hợp đồng HTTP đồng bộ.
+The decorator bean only takes effect if the task **actually executes** on this executor. For Boot's auto-configured executor, use the propagation setting appropriate for your Boot version; across brokers or other processes, propagate context via message headers. This is an **extension exercise** — do not add it to the main code without redesigning the synchronous HTTP contract.
 
-## 14. Xác minh kết quả bằng ba lớp bằng chứng
+## 14. Verifying Results Across Three Evidence Layers
 
-| Lớp | Cách kiểm tra | Bằng chứng cần có |
+| Layer | How to check | Required evidence |
 |---|---|---|
-| **Kiến trúc tĩnh** | `mvn test`, `modules.verify()`, `Documenter` | Hai module đúng, diagram `orders → inventory`, không phụ thuộc nội bộ trái phép |
-| **Runtime bean wiring** | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` và HTTP | Đủ hàng: `true/8`; thiếu hàng: `false/8` |
-| **Runtime module model** | `GET /actuator/modulith` | `orders.dependencies.target` bao gồm `inventory` |
-| **Observed execution** | Xem trace backend | Span với `module.identifier=inventory` và `module.invocation-type=bean` gắn cùng HTTP request |
-| **Log correlation** | Xem log và tracing MDC | Có thể đối chiếu log inventory với thời điểm/trace ID khi context bật |
+| **Static architecture** | `mvn test`, `modules.verify()`, `Documenter` | Two valid modules, `orders → inventory` diagram, no unauthorized internal dependencies |
+| **Runtime bean wiring** | `@ApplicationModuleTest(DIRECT_DEPENDENCIES)` and HTTP | In stock: `true/8`; out of stock: `false/8` |
+| **Runtime module model** | `GET /actuator/modulith` | `orders.dependencies.target` includes `inventory` |
+| **Observed execution** | Inspect trace backend | Span with `module.identifier=inventory` and `module.invocation-type=bean` attached to the same HTTP request |
+| **Log correlation** | Inspect logs and tracing MDC | Inventory log can be matched to timestamp/trace ID when context is enabled |
 
-Khi làm báo cáo, ghi version Boot/Modulith, payload, HTTP status, module graph, trace ID (nội bộ) và tag thực tế; đừng chỉ ghi “đã bật tracing”.
+When writing your report, record Boot/Modulith versions, payloads, HTTP status, module graph, internal trace IDs, and actual tags; never just write "tracing enabled".
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Package root và hai module đúng định dạng.
-- [ ] `orders` chỉ gọi API `inventory`, không import `inventory.internal`.
-- [ ] `ApplicationModules.verify()` pass và `Documenter` sinh graph/Canvas.
-- [ ] `@ApplicationModuleTest` kiểm tra wiring và hai tình huống tồn kho.
-- [ ] `POST /orders/quote` trả JSON như dự kiến.
-- [ ] `/actuator/modulith` chứa dependency `orders → inventory`.
-- [ ] Trace backend nhận được span của module `inventory`, có tag invocation type `bean`.
-- [ ] Người học giải thích được vì sao `module.events.published` không tăng.
-- [ ] Đã thử ít nhất một tình huống thiếu span và xác định đúng nguyên nhân.
+- [ ] Root package and both modules follow the intended structure.
+- [ ] `orders` only calls the `inventory` API and does not import `inventory.internal`.
+- [ ] `ApplicationModules.verify()` passes and `Documenter` generates the graph/Canvas.
+- [ ] `@ApplicationModuleTest` verifies wiring and both stock scenarios.
+- [ ] `POST /orders/quote` returns the expected JSON.
+- [ ] `/actuator/modulith` includes the `orders → inventory` dependency.
+- [ ] The trace backend receives the `inventory` module span tagged with invocation type `bean`.
+- [ ] You can explain why `module.events.published` does not increment.
+- [ ] You tested at least one missing-span scenario and identified the true cause.
 
-## 15. Chẩn đoán nhanh
+## 15. Quick Diagnostics
 
-| Triệu chứng | Nguyên nhân ưu tiên kiểm tra | Hành động |
+| Symptom | Primary cause to check | Action |
 |---|---|---|
-| `verify()` lỗi | Có import class `inventory.internal` từ `orders`, hoặc cấu hình module sai | Đưa giao tiếp về public API module |
-| Module test thiếu bean | Mode `STANDALONE` không nạp inventory | Dùng `DIRECT_DEPENDENCIES` hoặc mock phụ thuộc nếu test cô lập |
-| `/actuator/modulith` trả 404 | Thiếu Insight/Actuator hoặc chưa expose | Kiểm tra dependency và Actuator path |
-| Có HTTP 200 nhưng không có trace | Exporter, collector, sampling, proxy instrumentation | Kiểm tra pipeline, sampling 1.0 và vị trí bean |
-| Trace có HTTP span nhưng thiếu module span | `InventoryService` không nằm trong module API hoặc thiếu Insight | Kiểm tra class package, `@Service` và DI |
-| `module.identifier` không đúng | Module ID thay đổi hoặc xem nhầm span | So `@ApplicationModule(id)` với Actuator graph |
-| `/actuator/prometheus` 404 | Thiếu registry Prometheus hoặc exposure | Thêm registry, cấu hình endpoint |
-| Event meter không xuất hiện | Không có event được phát | Đây là kết quả bình thường của bài |
-| Trace bị đứt khi dùng async | Thiếu propagation ở executor | Gắn decorator / dùng cơ chế propagation đúng version |
+| `verify()` fails | `orders` imports a class from `inventory.internal`, or module config is wrong | Route communication through the module's public API |
+| Module test lacks bean | `STANDALONE` mode does not load `inventory` | Use `DIRECT_DEPENDENCIES` or mock dependencies if testing in isolation |
+| `/actuator/modulith` returns 404 | Missing Insight/Actuator or not exposed | Check dependencies and Actuator path |
+| HTTP 200 succeeds but no traces appear | Exporter, collector, sampling, proxy instrumentation | Check pipeline, sampling 1.0, and bean placement |
+| Trace has HTTP span but lacks module span | `InventoryService` not in module API or Insight missing | Check class package, `@Service`, and DI |
+| Incorrect `module.identifier` | Module ID changed or inspecting the wrong span | Compare `@ApplicationModule(id)` with Actuator graph |
+| `/actuator/prometheus` returns 404 | Missing Prometheus registry or exposure | Add registry, configure endpoint |
+| Event meter missing | No events were published | Normal expected behavior for this lesson |
+| Trace breaks when using async | Missing propagation on executor | Attach decorator / use version-appropriate propagation mechanism |
 
-## 16. Bài tập mở rộng
+## 16. Extended Exercises
 
-**Bài A:** thêm module `pricing` có bean `PriceService` công khai. Cho `orders` gọi thêm bean này, cập nhật allowed dependencies, sinh graph và quan sát hai module-entry spans trong cùng HTTP trace.
+**Exercise A:** add a `pricing` module with a public `PriceService` bean. Have `orders` call this bean as well, update allowed dependencies, generate the graph, and observe both module-entry spans within the same HTTP trace.
 
-**Bài B:** thêm lỗi kỹ thuật mô phỏng ở `StockLedger`, kiểm tra HTTP 500/log/span. Phân biệt lỗi hạ tầng với `available=false` — một kết quả nghiệp vụ hợp lệ. Không đưa exception message hay SKU nhạy cảm thành metric label.
+**Exercise B:** add a simulated technical failure in `StockLedger` and inspect HTTP 500/logs/spans. Distinguish infrastructure errors from `available=false` — a valid business outcome. Never place exception messages or sensitive SKUs into metric labels.
 
-**Bài C:** chạy một tác vụ không ảnh hưởng response qua executor; đối chiếu trace trước và sau `ContextPropagatingTaskDecorator`. Khi đưa nghiệp vụ chính sang async, phải thay đổi hợp đồng API cho đúng.
+**Exercise C:** run a side task that does not affect the response through an executor; compare traces before and after `ContextPropagatingTaskDecorator`. If moving the core business flow to async, redesign the API contract accordingly.
 
-**Bài D:** lưu module graph trong báo cáo code review. Nếu dependency giữa module thay đổi, giải thích nguyên nhân và kiểm tra `verify()` trước khi merge; trace runtime chỉ bổ sung bằng chứng đường chạy.
+**Exercise D:** attach the module graph to a code review report. If inter-module dependencies change, explain why and run `verify()` before merging; runtime traces only supplement execution-path evidence.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
 1. [Spring Modulith 2.2 — Production-ready Features](https://docs.spring.io/spring-modulith/reference/2.2/production-ready.html): Insight starter, Modulith Actuator, module-entry span tags, event counters.
-2. [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module discovery, API công khai, `@ApplicationModule`.
-3. [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter`, component diagram, Canvas.
-4. [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest` và bootstrap modes.
+2. [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module discovery, public APIs, `@ApplicationModule`.
+3. [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html): `Documenter`, component diagrams, Canvas.
+4. [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest` and bootstrap modes.
 5. [Spring Boot 4.2 — Tracing](https://docs.spring.io/spring-boot/4.2/reference/actuator/tracing.html): OpenTelemetry starter, trace sampling, MDC correlation.
 6. [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation, resource attributes, context propagation.
-7. [Spring Boot 4.2 — Build Systems](https://docs.spring.io/spring-boot/4.2/reference/using/build-systems.html): starter WebMVC và test.
-8. [Spring Modulith 2.2 GA](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/) và [Spring Boot 4.2 GA](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/): cặp phiên bản thực hành.
+7. [Spring Boot 4.2 — Build Systems](https://docs.spring.io/spring-boot/4.2/reference/using/build-systems.html): WebMVC and test starters.
+8. [Spring Modulith 2.2 GA](https://spring.io/blog/2026/11/19/spring-modulith-2-2-ga-2-1-3-and-2-0-10-released/) and [Spring Boot 4.2 GA](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/): paired release line for practice.
 
-**Điều cần nhớ:** module graph xác nhận **quyền phụ thuộc** giữa hai module; test và HTTP xác nhận **kết quả**; module-entry span xác nhận **một lời gọi Spring bean thực tế** đã đi vào public API của `inventory`. Kết hợp cả ba mới kiểm chứng được kiến trúc và quan sát vận hành.
+**Key takeaway:** the module graph confirms **dependency permission** between two modules; tests and HTTP confirm **results**; and the module-entry span confirms **an actual Spring bean invocation** crossed into the public API of `inventory`. Combining all three is what validates both architecture and runtime observability.

@@ -1,88 +1,88 @@
-# Điều kiện áp dụng bộ nhớ đệm và rủi ro lộ dữ liệu
+# Caching Eligibility and Data Leakage Risks
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you can:
 
-- Xác định lớp dữ liệu nào trong ứng dụng Spring AI có thể hưởng lợi từ cache.
-- Phân biệt cache embedding, kết quả retrieval và nội dung model sinh ra.
-- Thiết kế cache key phản ánh model, prompt, options, tenant, conversation và quyền truy cập.
-- Nhận diện nguy cơ lộ dữ liệu khi cache dùng chung giữa người dùng hoặc tenant.
-- Lập chính sách TTL, invalidation, retention và giới hạn kích thước cache.
-- Tránh cache kết quả có side effect, dữ liệu nhạy cảm hoặc output streaming chưa hoàn tất.
-- Xử lý cache stampede, cache poisoning và kết quả lỗi thời.
-- Tích hợp Spring Cache và kiểm thử cách ly dữ liệu trong môi trường nhiều người dùng.
+- Identify which data layers in a Spring AI application can benefit from caching.
+- Distinguish caching embeddings, retrieval results, and model-generated content.
+- Design cache keys reflecting model, prompt, options, tenant, conversation, and access permissions.
+- Recognize data leakage risks when caches are shared across users or tenants.
+- Define TTL, invalidation, retention, and cache size limits.
+- Avoid caching results with side effects, sensitive data, or incomplete streaming outputs.
+- Handle cache stampedes, cache poisoning, and stale results.
+- Integrate Spring Cache and test data isolation in multi-user environments.
 
-## Vì sao ứng dụng Spring AI cần cân nhắc cache?
+## Why Should Spring AI Applications Consider Caching?
 
-Một request AI có thể thực hiện nhiều bước tốn thời gian hoặc chi phí: tạo embedding, truy vấn vector store, gọi chat model, chuyển đổi structured output và xử lý kết quả. Nếu cùng một dữ liệu đầu vào được dùng lại nhiều lần, cache có thể giảm latency, giảm số lần gọi provider và giảm chi phí.
+An AI request can execute several time-consuming or costly steps: generating embeddings, querying a vector store, calling a chat model, converting structured output, and post-processing results. If the same input data is reused repeatedly, caching can lower latency, reduce provider calls, and cut costs.
 
-Tuy nhiên, kết quả AI thường phụ thuộc vào ngữ cảnh và quyền truy cập. Hai người cùng gửi một câu hỏi có thể có lịch sử hội thoại, tài liệu, tenant hoặc quyền khác nhau. Nếu cache chỉ dùng câu hỏi làm key, ứng dụng có thể trả cho người dùng B câu trả lời được tạo từ dữ liệu riêng của người dùng A.
+However, AI outputs often depend on context and access permissions. Two users submitting the same question may have different conversation histories, documents, tenants, or permissions. If the cache uses only the question as its key, the application could serve User B an answer generated from User A's private data.
 
-Cache vì vậy vừa là tối ưu hiệu năng, vừa là một ranh giới dữ liệu cần thiết kế như database, vector store hoặc object storage. Không bật cache chỉ vì một endpoint được gọi nhiều lần. Trước hết cần xác định dữ liệu có thể tái sử dụng, thời hạn hợp lệ và phạm vi người được phép nhận kết quả.
+Caching is therefore both a performance optimization and a data boundary that must be designed with the same rigor as a database, vector store, or object storage. Never enable caching simply because an endpoint is called often. First identify reusable data, validity duration, and the audience authorized to receive the result.
 
-## Các lớp có thể cache trong pipeline AI
+## Cacheable Layers in an AI Pipeline
 
-Một ứng dụng Spring AI có thể cache ở nhiều tầng. Mỗi tầng có đặc tính và rủi ro riêng:
+A Spring AI application can cache at several layers. Each layer has distinct characteristics and risks:
 
-| Lớp | Dữ liệu có thể cache | Lợi ích | Điều kiện chính |
+| Layer | Cacheable Data | Benefit | Key Conditions |
 |---|---|---|---|
-| Embedding | Vector của một đoạn text. | Tránh gọi embedding model lặp lại. | Cùng model/version, dimensions và preprocessing. |
-| Retrieval | Danh sách document ID hoặc chunk được tìm thấy. | Giảm truy vấn vector store. | Query, index version, tenant và ACL phải tương thích. |
-| Model response | Nội dung hoàn chỉnh từ chat model. | Giảm latency và chi phí generation. | Prompt, history, model, options và quyền dữ liệu phải tương đương. |
-| Deterministic transformation | Parse, normalize hoặc tính toán thuần. | Tránh lặp công việc CPU. | Hàm thực sự xác định và không phụ thuộc trạng thái ngoài key. |
-| Metadata/config | Model profile, prompt template version hoặc schema. | Giảm truy cập cấu hình lặp lại. | Có invalidation khi cấu hình thay đổi. |
+| Embedding | Vector representation of a text segment. | Avoids repeated embedding model calls. | Same model/version, dimensions, and preprocessing. |
+| Retrieval | List of matched document IDs or chunks. | Reduces vector store queries. | Query, index version, tenant, and ACL must match. |
+| Model response | Complete content from a chat model. | Reduces generation latency and cost. | Prompt, history, model, options, and data permissions must be equivalent. |
+| Deterministic transformation | Pure parsing, normalization, or computation. | Avoids repeated CPU work. | Function is truly deterministic and depends on no state outside the key. |
+| Metadata/config | Model profile, prompt template version, or schema. | Reduces repeated configuration lookups. | Invalidation exists when configuration changes. |
 
-Không phải cache nào cũng cần chứa nội dung câu trả lời. Ví dụ, cache retrieval có thể chỉ giữ document ID rồi tải nội dung qua repository có authorization. Cách này giúp kiểm tra quyền hiện tại trước khi đưa tài liệu vào prompt.
+Not every cache needs to store answer text. For example, a retrieval cache can store only document IDs and then load content through an authorization-enforcing repository. This ensures current permissions are checked before placing documents into the prompt.
 
-## Cache khác ChatMemory như thế nào?
+## How Does Caching Differ from ChatMemory?
 
-`ChatMemory` giữ lịch sử message để model tiếp tục một cuộc hội thoại. Cache lưu kết quả tính toán để tái sử dụng khi đầu vào và phạm vi dữ liệu tương ứng.
+`ChatMemory` retains message history so the model can continue a conversation. Caching stores computed results for reuse when inputs and data scopes match.
 
-Hai khái niệm này không thay thế nhau:
+These two concepts do not replace each other:
 
-- Memory là một phần của ngữ cảnh hội thoại; mỗi lượt mới có thể làm lịch sử thay đổi.
-- Cache là bản sao có thời hạn của kết quả; cần key và invalidation để xác định khi nào còn hợp lệ.
-- Xóa cache không nhất thiết xóa lịch sử hội thoại.
-- Xóa conversation cần xử lý memory và cả cache được tạo từ conversation đó.
+- Memory is part of the conversational context; each new turn changes the history.
+- A cache is a time-bounded copy of a result; it requires keys and invalidation to determine when it remains valid.
+- Clearing a cache does not necessarily delete conversation history.
+- Deleting a conversation must handle both memory and any cache entries derived from that conversation.
 
-Không cache câu trả lời chỉ theo `conversationId`. Cùng một conversation có nội dung thay đổi sau mỗi lượt. Nếu muốn tái sử dụng kết quả theo conversation, key cần phản ánh version hoặc hash của lịch sử đã dùng để tạo câu trả lời.
+Do not cache answers solely by `conversationId`. A single conversation changes its contents after each turn. If you want to reuse results within a conversation, the key must reflect the version or hash of the history used to generate the answer.
 
-## Điều kiện để một kết quả có thể cache
+## Conditions for Cacheability
 
-Trước khi cache một kết quả AI, hãy trả lời các câu hỏi:
+Before caching an AI result, answer these questions:
 
-1. Cùng một key có luôn đại diện cho cùng một tập dữ liệu đầu vào không?
-2. Kết quả có phụ thuộc vào user, tenant, conversation hoặc quyền truy cập không?
-3. Kết quả có thay đổi khi model, prompt, schema hoặc options thay đổi không?
-4. Dữ liệu nguồn có thể được cập nhật hoặc thu hồi quyền trong thời gian cache còn sống không?
-5. Nội dung có nhạy cảm đến mức không được phép lưu trong cache không?
-6. Nếu trả lại kết quả cũ, nghiệp vụ có chấp nhận không?
-7. Có cách invalidation khi dữ liệu hoặc quyền thay đổi không?
+1. Does the same key always represent the exact same set of input data?
+2. Does the result depend on user, tenant, conversation, or access permissions?
+3. Does the result change when the model, prompt, schema, or options change?
+4. Can source data be updated or permissions revoked during the cache lifetime?
+5. Is the content too sensitive to be stored in a cache?
+6. If a stale result is returned, is that acceptable to the business?
+7. Is there an invalidation mechanism when data or permissions change?
 
-Một kết quả chỉ nên được cache khi ứng dụng xác định được tính hợp lệ trong suốt TTL hoặc có cơ chế invalidation đủ tin cậy. Nếu không xác định được, hãy bỏ cache hoặc dùng TTL rất ngắn kèm kiểm tra quyền mỗi lần đọc.
+A result should be cached only when the application can determine its validity throughout the TTL or has a reliable invalidation mechanism. If uncertain, skip caching or use a very short TTL paired with permission checks on every read.
 
-## Cache key phải phản ánh toàn bộ đầu vào có ý nghĩa
+## Cache Keys Must Reflect All Meaningful Inputs
 
-Cache key là phần quan trọng nhất của cache correctness. Nếu thiếu một yếu tố ảnh hưởng đến kết quả, cache có thể trả sai nội dung dù không có lỗi kỹ thuật.
+The cache key is the most critical piece of cache correctness. Missing any factor that influences the output can cause the cache to return wrong content with no technical error raised.
 
-Với câu trả lời chat, các thành phần có thể ảnh hưởng gồm:
+For chat responses, influencing components can include:
 
-- Provider và model ID/revision.
-- Phiên bản system prompt và prompt template.
-- Nội dung user prompt sau chuẩn hóa.
-- Lịch sử hội thoại hoặc conversation version.
-- Model options như temperature, top-p, max output tokens và response format.
-- Tool definitions và phiên bản logic tool nếu model có thể gọi tool.
-- Locale, timezone hoặc định dạng đầu ra.
-- Tenant, user/role scope và ACL version nếu nội dung phụ thuộc quyền.
-- Tập tài liệu retrieval hoặc index version nếu dùng RAG.
+- Provider and model ID/revision.
+- System prompt and prompt template version.
+- Normalized user prompt content.
+- Conversation history or conversation version.
+- Model options such as temperature, top-p, max output tokens, and response format.
+- Tool definitions and tool logic version if the model can invoke tools.
+- Locale, timezone, or output formatting.
+- Tenant, user/role scope, and ACL version when content depends on permissions.
+- Retrieved document set or index version when using RAG.
 
-Ví dụ, hai request có cùng câu hỏi “Tóm tắt hợp đồng” nhưng khác tài liệu được phép truy cập không thể dùng chung cache response. Tương tự, thay prompt version hoặc JSON schema có thể làm kết quả cũ không còn đáp ứng hợp đồng hiện tại.
+For example, two requests asking the same question "Summarize the contract" but authorized for different documents cannot share a response cache. Similarly, updating a prompt version or JSON schema can render old cached results incompatible with the current contract.
 
-### Tạo key ở server
+### Generating Keys on the Server
 
-Không nhận cache key tùy ý từ client. Server nên tạo key từ dữ liệu đã xác thực và các tham số đã chuẩn hóa:
+Never accept arbitrary cache keys from the client. The server should construct keys from authenticated data and normalized parameters:
 
 ```java
 public record AnswerCacheContext(
@@ -117,66 +117,66 @@ public String createAnswerKey(
 }
 ```
 
-`userScope` có thể là user ID, role group hoặc một phạm vi quyền được định nghĩa rõ. Chọn phạm vi hẹp nhất cần thiết. Hàm `sha256(...)` là tiện ích do ứng dụng định nghĩa; dùng hash giúp key ngắn và tránh đưa nguyên prompt nhạy cảm vào tên key hoặc dashboard cache.
+`userScope` can be a user ID, role group, or a well-defined permission scope. Choose the narrowest scope required. `sha256(...)` is an application-defined utility; hashing keeps keys compact and avoids exposing raw sensitive prompts in key names or cache dashboards.
 
-Không đưa secret hoặc API key vào cache key. Nếu cache key chứa thông tin cá nhân hoặc prompt, cần coi key là dữ liệu nhạy cảm dù đã được hash; hash không làm dữ liệu gốc biến mất khỏi các log ở nơi khác.
+Never place secrets or API keys inside a cache key. If key material contains personal data or prompts, treat the key itself as sensitive even when hashed; hashing does not erase original data from logs elsewhere.
 
-## Cache embedding
+## Caching Embeddings
 
-Embedding là ứng viên cache phổ biến vì cùng một đoạn text được index hoặc embed lại nhiều lần có thể tạo ra cùng vector khi dùng cùng model và cấu hình.
+Embeddings are a common caching candidate because the same text segment indexed or embedded repeatedly produces the same vector when using the same model and configuration.
 
-Key của embedding nên bao gồm:
+An embedding key should include:
 
-- Provider và embedding model/version.
-- Dimensions hoặc cấu hình vector.
-- Text sau preprocessing/normalization.
-- Phiên bản pipeline tách đoạn hoặc chuẩn hóa nếu ảnh hưởng nội dung.
-- Locale hoặc metadata đầu vào nếu embedding implementation dùng chúng.
+- Provider and embedding model/version.
+- Vector dimensions or configuration.
+- Text after preprocessing/normalization.
+- Chunking or normalization pipeline version if it affects content.
+- Input locale or metadata if the embedding implementation uses them.
 
-Ví dụ, cùng câu “Spring AI hỗ trợ ChatClient” nhưng một pipeline thêm heading vào trước đoạn text còn pipeline khác không thêm heading có thể tạo vector khác nhau. Vì vậy, key phải đại diện đúng nội dung được embed chứ không chỉ đoạn text hiển thị.
+For example, the same sentence "Spring AI supports ChatClient" processed by one pipeline that prepends headings and another that does not can yield different vectors. Therefore, the key must represent the exact content being embedded rather than just the display text.
 
-Embedding cũng có thể tiết lộ chủ đề hoặc ngữ nghĩa của dữ liệu nguồn. Không mặc định vector là dữ liệu vô hại. Áp dụng cùng tenant scope, encryption, access control và retention phù hợp với tài liệu gốc.
+Embeddings can also reveal topics or semantics of source data. Do not assume vectors are harmless data. Apply the same tenant scoping, encryption, access control, and retention appropriate for the source documents.
 
-## Cache kết quả retrieval
+## Caching Retrieval Results
 
-Một truy vấn vector store có thể được cache để tránh tìm kiếm lặp. Tuy nhiên, kết quả retrieval phụ thuộc vào:
+Vector store queries can be cached to avoid repeated searches. However, retrieval results depend on:
 
-- Query text và embedding model.
-- Top-k, similarity threshold và metric.
-- Metadata filter.
+- Query text and embedding model.
+- Top-k, similarity threshold, and distance metric.
+- Metadata filters.
 - Tenant/owner/ACL.
-- Index version và trạng thái cập nhật tài liệu.
-- Cấu hình reranker hoặc hybrid search nếu có.
+- Index version and document update state.
+- Reranker or hybrid search configuration, if present.
 
-Nếu cache chỉ lưu document IDs, khi cache hit hãy tải lại document qua repository có kiểm tra quyền. Điều này giúp phát hiện tài liệu đã bị xóa hoặc người dùng đã mất quyền.
+If the cache stores only document IDs, reload documents on a cache hit via a permission-checking repository. This detects deleted documents or revoked user permissions.
 
-Không cache một danh sách `Document` đầy đủ rồi trả trực tiếp sau nhiều giờ nếu ACL có thể thay đổi. Nếu cần cache nội dung, key phải phản ánh ACL version và hệ thống vẫn cần reauthorize trước khi sử dụng.
+Do not cache full `Document` lists and serve them directly hours later if ACLs can change. If content must be cached, the key must reflect the ACL version and the system must still reauthorize before use.
 
-## Cache câu trả lời của ChatClient
+## Caching ChatClient Responses
 
-Cache câu trả lời model có thể tiết kiệm chi phí rõ rệt, nhưng chỉ phù hợp khi nghiệp vụ chấp nhận tái sử dụng output cũ.
+Caching model responses can noticeably reduce costs, but only when the business accepts reusing prior outputs.
 
-Một số use case phù hợp:
+Suitable use cases:
 
-- FAQ công khai có câu trả lời đã được phê duyệt.
-- Giải thích thuật ngữ hoặc nội dung không phụ thuộc user.
-- Tóm tắt tài liệu bất biến trong một phiên bản cụ thể.
-- Kết quả phân loại có đầu vào và model profile được cố định, nếu cache semantics được chấp nhận.
+- Public FAQs with approved answers.
+- Terminology explanations or user-independent content.
+- Summaries of immutable documents at a specific version.
+- Classification results with fixed inputs and model profiles, if cache semantics are acceptable.
 
-Một số use case thường không phù hợp:
+Generally unsuitable use cases:
 
-- Trợ lý có lịch sử hội thoại thay đổi liên tục.
-- Tư vấn phụ thuộc dữ liệu cá nhân hoặc quyền truy cập.
-- Giá, tồn kho, trạng thái đơn hoặc dữ liệu thay đổi thường xuyên.
-- Nội dung phụ thuộc thời điểm hiện tại, timezone hoặc dữ liệu bên ngoài.
-- Model có tool call tạo side effect.
-- Nội dung mà sản phẩm kỳ vọng mỗi lần sinh phải là một generation mới.
+- Assistants with continuously changing conversation histories.
+- Advice depending on personal data or access permissions.
+- Prices, inventory, order status, or frequently changing data.
+- Content depending on the current time, timezone, or external live data.
+- Models with tool calls that produce side effects.
+- Content where the product expects a fresh generation every time.
 
-Temperature thấp không bảo đảm kết quả hoàn toàn xác định. Provider, model revision, backend, seed và trạng thái hệ thống có thể ảnh hưởng output. Cache response là quyết định sản phẩm về việc tái sử dụng kết quả, không phải cách biến model thành hàm thuần.
+Low temperature does not guarantee fully deterministic results. Provider, model revision, backend, seed, and system state can still affect output. Response caching is a product decision about reusing outputs, not a way to turn a model into a pure function.
 
-## Ví dụ cache service bằng Spring Cache
+## Example Caching Service with Spring Cache
 
-Spring cung cấp abstraction cache qua `CacheManager` và `Cache`. Có thể đặt cache quanh service method để kiểm soát chính xác key và điều kiện:
+Spring provides caching abstractions via `CacheManager` and `Cache`. You can wrap caching around service methods to control keys and conditions precisely:
 
 ```java
 @Service
@@ -220,7 +220,7 @@ public class CachedAnswerService {
 
     private String generate(String question) {
         return chatClient.prompt()
-            .system("Trả lời ngắn gọn và nêu rõ khi thiếu thông tin.")
+            .system("Answer concisely and clearly state when information is missing.")
             .user(question)
             .call()
             .content();
@@ -228,13 +228,13 @@ public class CachedAnswerService {
 }
 ```
 
-`RequestIdentity`, `AnswerCacheKeyFactory`, `AnswerCacheContext`, `buildContext(...)` và repository là kiểu/hàm do ứng dụng định nghĩa. Ví dụ đã xác minh owner/tenant trước khi truy cập conversation; trong ứng dụng thật, `generate(...)` cần dùng đúng context, memory và RAG đã được phân quyền. Nếu response phụ thuộc lịch sử, key phải chứa conversation version hoặc hash của history đã dùng.
+`RequestIdentity`, `AnswerCacheKeyFactory`, `AnswerCacheContext`, `buildContext(...)`, and the repository are application-defined types/methods. The example verifies owner/tenant before accessing the conversation; in a real application, `generate(...)` must use the authorized context, memory, and RAG. If the response depends on history, the key must include the conversation version or a hash of the history used.
 
-`Cache.get(key, Callable)` cho phép tính giá trị khi cache miss. Khả năng chỉ cho một lần tính đồng thời cùng key phụ thuộc semantics của cache implementation; hãy kiểm tra provider đang dùng. Nếu nhiều instance ứng dụng dùng cache phân tán, cần xem xét stampede ở cấp cluster chứ không chỉ trong một JVM.
+`Cache.get(key, Callable)` computes the value on a cache miss. Whether only one computation runs concurrently per key depends on the cache implementation's semantics; verify your provider. If multiple application instances share a distributed cache, consider cluster-level stampedes rather than just within a single JVM.
 
-## Dùng `@Cacheable` khi phù hợp
+## Using `@Cacheable` When Appropriate
 
-Với service đơn giản, có thể dùng annotation:
+For simpler services, you can use annotations:
 
 ```java
 @Cacheable(
@@ -250,13 +250,13 @@ public String answerPublicFaq(String cacheKey, String question) {
 }
 ```
 
-Chỉ truyền `cacheKey` được tạo ở server sau khi chuẩn hóa và xác định phạm vi dữ liệu. Không để client tự gửi key rồi gọi method này. Với method có quyền truy cập hoặc ngữ cảnh phức tạp, explicit cache access trong service thường giúp việc kiểm tra authorization và key rõ ràng hơn.
+Pass only a server-generated `cacheKey` produced after normalization and scope determination. Never let clients submit keys directly to call this method. For methods with complex access rules or context, explicit cache access in the service usually makes authorization and key construction clearer.
 
-Spring Cache hoạt động qua proxy trong nhiều cấu hình. Self-invocation trong cùng bean có thể bỏ qua proxy và không kích hoạt annotation như mong đợi. Cần kiểm tra cách method được gọi, cache manager và provider. Không dùng annotation làm lý do bỏ qua authorization; kiểm tra quyền phải xảy ra cả khi cache hit.
+Spring Cache works via proxies in many setups. Self-invocation within the same bean can bypass the proxy and fail to trigger the annotation as expected. Verify how the method is invoked, the cache manager, and the provider. Never use annotations as an excuse to skip authorization; permission checks must run on cache hits as well.
 
-## Cấu hình cache có giới hạn
+## Configuring Bounded Caches
 
-Cache cần giới hạn kích thước và thời gian lưu. Ví dụ với Caffeine:
+Caches need size and lifetime bounds. Example with Caffeine:
 
 ```java
 @Configuration
@@ -281,224 +281,224 @@ public class AiCacheConfiguration {
 }
 ```
 
-Đây là cấu hình minh họa; cần có dependency Caffeine và Spring Cache phù hợp. Cấu hình trên áp dụng cùng chính sách cho các cache được khai báo trong manager. Production có thể cần cache manager hoặc cấu hình riêng cho từng loại dữ liệu, vì embedding, retrieval và answer có thời hạn hợp lệ khác nhau.
+This is an illustrative configuration; appropriate Caffeine and Spring Cache dependencies are required. The configuration above applies the same policy to all declared caches in the manager. Production may need separate cache managers or per-cache settings because embeddings, retrieval results, and answers have different validity horizons.
 
-`maximumSize` giới hạn số entry chứ không nhất thiết giới hạn chính xác tổng byte. Với output lớn, cần cân nhắc `maximumWeight` và `weigher`, hoặc dùng cache phân tán có quota dung lượng. Không để một câu trả lời AI dài chiếm heap không kiểm soát.
+`maximumSize` bounds entry count rather than exact total bytes. For large outputs, consider `maximumWeight` and a `weigher`, or use a distributed cache with memory quotas. Never let long AI answers consume heap memory unchecked.
 
-## TTL và invalidation
+## TTL and Invalidation
 
-TTL xác định thời gian một entry được xem là hợp lệ tối đa. TTL ngắn giảm nguy cơ dữ liệu lỗi thời nhưng làm tăng cache miss. TTL dài tăng hit rate nhưng làm tăng khoảng thời gian có thể trả nội dung cũ.
+TTL defines the maximum duration an entry is considered valid. Short TTLs lower stale-data risk but increase cache misses. Long TTLs increase hit rates but widen the window where outdated content can be served.
 
-TTL nên dựa vào tốc độ thay đổi dữ liệu:
+Base TTL on how fast the data changes:
 
-| Dữ liệu | Chính sách tham khảo |
+| Data | Reference Policy |
 |---|---|
-| FAQ công khai ít thay đổi | TTL dài hơn, có invalidation khi nội dung được duyệt lại. |
-| Kết quả retrieval từ index thay đổi thường xuyên | TTL ngắn hoặc key có index version. |
-| Trạng thái đơn hàng/tồn kho | Thường đọc nguồn có thẩm quyền hoặc TTL rất ngắn. |
-| Nội dung hội thoại cá nhân | Chỉ cache khi có conversation version và phạm vi quyền rõ. |
-| Embedding của tài liệu bất biến | Có thể giữ lâu nếu model/pipeline version không đổi và retention cho phép. |
-| Output có dữ liệu cá nhân | Không cache nếu chính sách không cho phép; nếu cho phép, cần scope, mã hóa và TTL chặt. |
+| Rarely changing public FAQs | Longer TTL, with invalidation when content is re-approved. |
+| Retrieval results from a frequently updated index | Short TTL or keys containing the index version. |
+| Order status/inventory | Usually read the authoritative source or use a very short TTL. |
+| Personal conversation content | Cache only with a conversation version and explicit permission scope. |
+| Embeddings of immutable documents | Can be kept long if model/pipeline version is unchanged and retention allows. |
+| Output containing personal data | Do not cache if policy prohibits; if allowed, enforce scoping, encryption, and tight TTL. |
 
-TTL không thay thế invalidation. Khi tài liệu bị sửa, xóa hoặc quyền truy cập thay đổi, cache có thể cần xóa ngay thay vì đợi hết hạn.
+TTL does not replace invalidation. When a document is modified, deleted, or access permissions change, cache entries may need immediate removal instead of waiting for expiration.
 
-### Những sự kiện cần invalidation
+### Events Requiring Invalidation
 
-- Tài liệu nguồn được cập nhật hoặc xóa.
-- Tenant hoặc owner thay đổi quyền truy cập.
-- ACL hoặc classification thay đổi.
-- Conversation có message mới hoặc bị xóa.
-- Prompt template, system instruction hoặc output schema thay đổi.
-- Model/provider profile hoặc options thay đổi.
-- Vector index được re-embed hoặc thay version.
-- Kết quả bị người dùng yêu cầu xóa theo chính sách retention.
+- Source documents are updated or deleted.
+- Tenant or owner changes access permissions.
+- ACL or classification changes.
+- Conversation receives a new message or is deleted.
+- Prompt template, system instruction, or output schema changes.
+- Model/provider profile or options change.
+- Vector index is re-embedded or changes version.
+- Results are requested for deletion by users under retention policies.
 
-Với hệ thống phân tán, có thể phát event invalidation qua outbox/broker để các instance xóa cache liên quan. Event cần mang ID/version cần thiết, không chứa prompt hoặc nội dung nhạy cảm nếu không cần.
+In distributed systems, emit invalidation events via an outbox/broker so instances evict affected cache entries. Events should carry necessary IDs/versions without sensitive prompts or content when unnecessary.
 
-## Rủi ro lộ dữ liệu giữa user và tenant
+## Data Leakage Risks Between Users and Tenants
 
-Một lỗi điển hình là dùng cache key như:
+A classic bug is using a cache key such as:
 
 ```java
 String key = sha256(question);
 ```
 
-Nếu câu hỏi giống nhau nhưng quyền khác nhau, kết quả có thể bị dùng chung. Ví dụ user A hỏi về hợp đồng của mình; user B gửi cùng câu hỏi nhưng không có quyền xem hợp đồng đó. Cache hit có thể trả lại nội dung của A.
+If questions match while permissions differ, results can leak across users. For example, User A asks about their contract; User B sends the exact same question without permission to view that contract. A cache hit can return User A's content.
 
-Các lớp bảo vệ cần có:
+Required layers of defense:
 
-1. Tạo user/tenant scope từ security context đã xác thực.
-2. Xác minh quyền trên conversation, document hoặc job trước khi truy cập cache.
-3. Đưa scope và version quyền vào key khi kết quả phụ thuộc dữ liệu riêng.
-4. Reauthorize document/result trên cache hit nếu quyền có thể thay đổi trong TTL.
-5. Invalidate khi ACL thay đổi hoặc nguồn bị xóa.
-6. Không dùng cache dùng chung cho dữ liệu riêng tư nếu chưa có cách phân vùng và kiểm soát truy cập.
+1. Derive user/tenant scope from the authenticated security context.
+2. Verify permissions on the conversation, document, or job before accessing the cache.
+3. Include scope and permission version in the key whenever results depend on private data.
+4. Reauthorize documents/results on cache hit if permissions can change within the TTL.
+5. Invalidate when ACLs change or sources are deleted.
+6. Never use a shared cache for private data without partitioning and access controls.
 
-Không dùng UUID khó đoán làm thay thế authorization. Cache hit không được bỏ qua bước kiểm tra owner/tenant.
+Do not rely on hard-to-guess UUIDs as a substitute for authorization. A cache hit must never bypass owner/tenant checks.
 
-## Rủi ro từ cache poisoning
+## Cache Poisoning Risks
 
-Cache poisoning xảy ra khi dữ liệu sai hoặc không đáng tin được lưu rồi tái sử dụng như kết quả hợp lệ. Trong ứng dụng AI, nguyên nhân có thể gồm:
+Cache poisoning happens when incorrect or untrusted data is stored and then reused as a valid result. In AI applications, causes can include:
 
-- Người dùng đưa prompt độc hại để tạo một entry được dùng chung.
-- Dữ liệu retrieval chứa prompt injection hoặc nội dung sai.
-- Cache key không phân biệt model/prompt version, khiến output cũ được dùng với logic mới.
-- Một request không được xác thực ghi vào namespace cache của tenant khác.
-- Nội dung tool hoặc dữ liệu ngoài chưa được xác minh được cache như kết quả chuẩn.
+- A user submits a malicious prompt that populates a shared entry.
+- Retrieved data contains prompt injection or false statements.
+- The cache key fails to distinguish model/prompt versions, causing old outputs to be served under new logic.
+- An unauthenticated request writes into another tenant's cache namespace.
+- Unverified tool output or external data is cached as a canonical result.
 
-Biện pháp:
+Mitigations:
 
-- Chỉ cache sau khi output vượt qua validation cần thiết.
-- Phân vùng cache theo trust boundary và tenant.
-- Không để client kiểm soát cache key hoặc namespace.
-- Version hóa prompt, schema, model profile và index.
-- Không coi nội dung do model sinh là dữ liệu có thẩm quyền nếu chưa xác minh.
-- Không cache kết quả của tool có side effect như thể đó là kết quả thuần.
+- Cache only after outputs pass required validation.
+- Partition caches by trust boundary and tenant.
+- Never let clients control cache keys or namespaces.
+- Version prompts, schemas, model profiles, and indexes.
+- Do not treat model-generated content as authoritative data without verification.
+- Never cache side-effecting tool results as if they were pure outputs.
 
-Nếu cache một câu trả lời được duyệt bởi con người, lưu trạng thái phê duyệt và version nguồn; invalidation khi nội dung được thu hồi hoặc sửa.
+When caching human-approved answers, store the approval status and source version; invalidate whenever content is revoked or edited.
 
-## Cache stampede và tải đồng thời
+## Cache Stampedes and Concurrent Load
 
-Cache stampede xảy ra khi một entry hết hạn hoặc bị xóa, nhiều request cùng cache miss và đồng thời gọi model/provider. Kết quả là latency, chi phí và tải tăng đột ngột.
+A cache stampede occurs when an entry expires or is evicted and many requests simultaneously miss the cache and call the model/provider. This causes sudden spikes in latency, cost, and load.
 
-Các biện pháp có thể dùng:
+Mitigations:
 
-- Single-flight hoặc synchronized loading theo key.
-- Thêm jitter vào TTL để tránh nhiều entry hết hạn cùng lúc.
-- Dùng stale-while-revalidate cho dữ liệu công khai khi nghiệp vụ chấp nhận kết quả cũ.
-- Đặt rate limit và concurrency limit cho provider.
-- Dùng background refresh cho các FAQ hoặc nội dung phổ biến.
-- Giới hạn số request chờ cùng một key và timeout cho loader.
+- Single-flight or synchronized loading per key.
+- Add jitter to TTLs so many entries do not expire simultaneously.
+- Use stale-while-revalidate for public data when the business tolerates brief staleness.
+- Enforce rate limits and concurrency limits toward the provider.
+- Use background refresh for popular FAQs or content.
+- Cap the number of requests waiting on the same key and set loader timeouts.
 
-Không áp dụng stale-while-revalidate cho dữ liệu quyền truy cập đã bị thu hồi, trạng thái tài chính hoặc nội dung nhạy cảm nếu không có kiểm tra nguồn hiện tại. Dữ liệu stale có thể vi phạm quyền hoặc gây quyết định sai.
+Do not apply stale-while-revalidate to data where access may be revoked, financial states, or sensitive content without checking the live source. Stale data can violate permissions or cause wrong decisions.
 
-## Cache negative result
+## Caching Negative Results
 
-Có thể cache kết quả không tìm thấy để tránh truy vấn lặp, nhưng negative cache cũng có thể làm dữ liệu mới không xuất hiện ngay.
+"Not found" results can be cached to avoid repeated queries, but negative caching can also delay newly added data from appearing.
 
-Ví dụ, query không tìm thấy tài liệu ở thời điểm T1; tài liệu được index ở T2 nhưng cache “không có kết quả” vẫn tồn tại đến T3. Vì vậy:
+For example, a query finds no documents at `T1`; a document is indexed at `T2`, yet a "no results" cache entry persists until `T3`. Therefore:
 
-- Dùng TTL ngắn cho negative result.
-- Invalidate khi ingestion thêm hoặc cập nhật document.
-- Phân vùng theo tenant và index version.
-- Không cache lỗi provider, timeout hoặc rate limit như thể đó là kết quả rỗng.
+- Use short TTLs for negative results.
+- Invalidate when ingestion adds or updates documents.
+- Partition by tenant and index version.
+- Never cache provider errors, timeouts, or rate limits as empty results.
 
-Phải phân biệt “không có tài liệu phù hợp” với “không thể truy vấn vector store”. Hai trạng thái này có ý nghĩa nghiệp vụ khác nhau.
+Distinguish "no matching documents found" from "unable to query the vector store". Those two states carry different business meanings.
 
-## Không cache side effect và tool execution
+## Never Cache Side Effects and Tool Execution
 
-Tool có thể tạo đơn, gửi email, thanh toán hoặc cập nhật dữ liệu. Không dùng cache response để quyết định có thực hiện lại side effect hay không.
+Tools can place orders, send emails, process payments, or update records. Never use a response cache to decide whether to re-execute a side effect.
 
-Cache có thể trả lại một tool call hoặc kết quả cũ mà không phản ánh trạng thái hệ thống hiện tại. Ví dụ, cache kết quả “đơn hàng đã tạo” không chứng minh giao dịch hiện tại đã hoàn tất hoặc còn hiệu lực.
+A cache may replay a stale tool call or result that does not reflect current system state. For example, caching an "order created" result does not prove the current transaction is complete or still valid.
 
-Với side effect, dùng operation ID, idempotency key, transaction record và kiểm tra trạng thái nghiệp vụ. Cache có thể hỗ trợ đọc một trạng thái đã xác minh với TTL phù hợp, nhưng không thay thế nguồn dữ liệu có thẩm quyền.
+For side effects, use operation IDs, idempotency keys, transaction records, and business-state checks. Caching can assist with reading an already-verified state under a suitable TTL, but never replaces the authoritative data source.
 
-## Streaming và cache
+## Streaming and Caching
 
-Không nên cache `Flux<String>` hoặc từng chunk một cách mặc định. Một stream chỉ hoàn chỉnh khi publisher kết thúc bình thường. Nếu lỗi hoặc bị cancel, buffer có thể chỉ chứa một phần câu trả lời.
+Do not cache `Flux<String>` or individual chunks by default. A stream is complete only when the publisher finishes normally. On error or cancellation, a buffer may hold only part of an answer.
 
-Nếu sản phẩm muốn cache kết quả streaming, hãy định nghĩa rõ:
+If the product wants to cache streaming results, define the rules explicitly:
 
-- Chỉ cache nội dung sau khi stream hoàn tất bình thường.
-- Không cache phần dở dang do error/cancel.
-- Cache key phải chứa toàn bộ context và quyền như với response đầy đủ.
-- Giới hạn kích thước nội dung tích lũy.
-- Xác định cache hit sẽ trả toàn bộ response hay phát lại theo nhịp giả lập.
-- Không dùng replay để lộ dữ liệu cho subscriber khác.
+- Cache content only after the stream completes normally.
+- Never cache partial content from errors or cancellations.
+- Cache keys must include full context and permissions just like complete responses.
+- Bound the size of accumulated content.
+- Decide whether cache hits return a full response or replay with simulated pacing.
+- Never use replay mechanisms that leak data to another subscriber.
 
-Một lựa chọn đơn giản là không cache streaming chat cá nhân. Nếu cần lưu lịch sử hoặc kết quả cuối, lưu theo conversation/job có quyền truy cập rõ ràng; đó là persistence, không nhất thiết là cache.
+A simple choice is not caching personal streaming chats at all. If history or final results must be saved, persist them under the conversation/job with explicit access permissions; that is persistence, not necessarily caching.
 
-## Cache dữ liệu nhạy cảm
+## Caching Sensitive Data
 
-Prompt, transcript, tài liệu nội bộ và câu trả lời có thể chứa thông tin cá nhân hoặc bí mật. Trước khi cache, cần xác định:
+Prompts, transcripts, internal documents, and answers may contain personal or confidential information. Before caching, determine:
 
-- Dữ liệu có được phép lưu ở cache provider hoặc cache phân tán không?
-- Cache nằm ở đâu, ai có quyền truy cập và có mã hóa hay không?
-- Dữ liệu có được ghi xuống disk hoặc backup không?
-- TTL và cơ chế xóa có đáp ứng chính sách retention không?
-- Có cần cache dữ liệu đã giảm nhạy cảm hoặc chỉ cache ID tham chiếu không?
-- Nhà cung cấp cache có lưu/telemetry dữ liệu theo điều khoản nào?
+- Is data allowed to reside in provider caches or distributed caches?
+- Where is the cache located, who has access, and is it encrypted?
+- Is data written to disk or backups?
+- Do TTLs and deletion mechanisms satisfy retention policies?
+- Should redacted data be cached, or only reference IDs?
+- Under what terms does a cache vendor retain or collect telemetry on data?
 
-Không log cache value. Không đặt prompt hoặc transcript nguyên văn trong cache key. Với dữ liệu không được phép lưu, bỏ cache hoàn toàn dù lợi ích hiệu năng có hấp dẫn.
+Do not log cached values. Do not place verbatim prompts or transcripts inside cache keys. For data prohibited from caching, skip caching completely no matter how attractive the performance gain.
 
-## Quan sát cache trong production
+## Observing Caches in Production
 
-Các metric hữu ích:
+Useful metrics:
 
-- Hit rate và miss rate theo cache name.
-- Latency của cache lookup và loader.
-- Số lần gọi model tránh được ước tính.
-- Eviction count và entry count.
-- Kích thước bộ nhớ hoặc byte sử dụng nếu provider cung cấp.
-- Số lần stampede hoặc loader đồng thời cùng key.
-- Tỷ lệ invalidation và tuổi của entry khi bị dùng.
-- Số cache hit bị từ chối do authorization hoặc version mismatch.
+- Hit rate and miss rate by cache name.
+- Latency of cache lookups and loaders.
+- Estimated model calls avoided.
+- Eviction count and entry count.
+- Memory footprint or bytes used if exposed by the provider.
+- Stampede count or concurrent loads on the same key.
+- Invalidation rate and age of entries when served.
+- Cache hits rejected due to authorization or version mismatch.
 
-Không đưa prompt, transcript, document text, email hoặc user ID thô vào metric label. Dùng cache name, provider, model profile và tenant ID đã giả danh hóa khi thực sự cần phân tích theo tenant.
+Never put raw prompts, transcripts, document text, emails, or raw user IDs into metric labels. Use cache name, provider, model profile, and pseudonymized tenant ID only when tenant-level analysis is truly needed.
 
-Nếu hit rate cao nhưng chất lượng câu trả lời giảm hoặc người dùng nhận dữ liệu cũ, cần xem lại key, TTL và invalidation. Tối ưu hit rate không phải mục tiêu độc lập; cache phải giữ đúng ngữ nghĩa và quyền truy cập.
+If hit rates are high while answer quality drops or users receive stale data, revisit keys, TTLs, and invalidation. Optimizing hit rate is not a standalone goal; caches must preserve semantics and access control.
 
-## Kiểm thử cache và cách ly dữ liệu
+## Testing Caches and Data Isolation
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-1. Cùng một request hợp lệ trong cùng scope tạo cache hit.
-2. Hai tenant cùng câu hỏi không dùng chung kết quả riêng tư.
-3. Hai user trong cùng tenant nhưng ACL khác nhau không nhận cùng dữ liệu ngoài quyền.
-4. Conversation có message mới làm thay đổi cache key hoặc invalidation.
-5. Prompt/model/options/schema version thay đổi thì cache cũ không được dùng.
-6. Index hoặc ACL version thay đổi thì retrieval cache được làm mới.
-7. Tài liệu bị xóa hoặc thu hồi quyền không còn được trả từ cache.
-8. Cache miss đồng thời không tạo số lượng model call vượt chính sách.
-9. Loader lỗi không lưu error hoặc response một phần như kết quả thành công.
-10. Streaming bị cancel không cache nội dung dở dang.
-11. Tool có side effect không được thực thi dựa trên cache hit.
-12. TTL/eviction và retention hoạt động như cấu hình.
-13. Cache backend unavailable được xử lý theo chính sách: bypass hoặc fail closed tùy dữ liệu.
+1. Identical valid requests within the same scope produce a cache hit.
+2. Two tenants with the same question never share private results.
+3. Two users in the same tenant with different ACLs never receive unauthorized data.
+4. A conversation receiving a new message changes the cache key or triggers invalidation.
+5. Prompt/model/options/schema version changes prevent stale cache reuse.
+6. Index or ACL version changes refresh the retrieval cache.
+7. Deleted documents or revoked permissions are no longer returned from cache.
+8. Concurrent cache misses do not trigger more model calls than policy permits.
+9. Loader failures do not store errors or partial responses as successes.
+10. Cancelled streams do not cache incomplete content.
+11. Side-effecting tools are not executed based on cache hits.
+12. TTL/eviction and retention behave as configured.
+13. Unavailable cache backends follow policy: bypass or fail closed depending on data sensitivity.
 
-Với cache dữ liệu công khai, có thể kiểm tra behavior hit/miss bằng unit test. Với dữ liệu nhiều tenant, cần integration test có principal khác nhau và xác minh cả cache lẫn authorization.
+For public-data caches, unit tests can verify hit/miss behavior. For multi-tenant data, write integration tests with distinct principals verifying both caching and authorization.
 
-## Xử lý khi cache backend không khả dụng
+## Handling Unavailable Cache Backends
 
-Không phải mọi cache failure đều nên làm request thất bại. Với cache chỉ là tối ưu, có thể bypass cache và gọi nguồn chính nếu còn ngân sách tải. Tuy nhiên, phải có giới hạn concurrency và rate limit để cache outage không làm provider quá tải.
+Not every cache failure should fail the request. When caching is purely an optimization, you can bypass the cache and call the primary source if capacity budget allows. However, enforce concurrency and rate limits so a cache outage does not overload the provider.
 
-Với dữ liệu nhạy cảm, nếu cache backend không thể bảo đảm phân vùng hoặc encryption theo chính sách, có thể cần fail closed thay vì fallback sang một cache không an toàn. Quyết định phụ thuộc loại dữ liệu và vai trò của cache.
+For sensitive data, if the cache backend cannot guarantee isolation or policy-mandated encryption, you may need to fail closed rather than falling back to an unsafe cache. The decision depends on data classification and the cache's role.
 
-Cache không phải nguồn dữ liệu có thẩm quyền. Nếu cache bị lỗi, ứng dụng cần quay về database, vector store hoặc provider theo một chính sách tải được kiểm soát. Không tự động dùng một cache namespace rộng hơn để thay thế.
+A cache is not an authoritative data source. If the cache fails, fall back to the database, vector store, or provider under a controlled load policy. Never automatically fall back to a broader cache namespace.
 
-## Lỗi thường gặp
+## Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| User nhận câu trả lời của người khác | Key chỉ dựa vào question hoặc prompt. | Thêm tenant/user/ACL/conversation scope và kiểm tra quyền khi hit. |
-| Kết quả cũ sau khi tài liệu bị sửa | Thiếu invalidation hoặc index version. | Phát event invalidation và version hóa index. |
-| Output không đúng schema hiện tại | Key thiếu prompt/schema version. | Đưa prompt và schema version vào key. |
-| Chi phí tăng mạnh khi cache hết hạn | Cache stampede. | Single-flight, jitter, refresh và concurrency limit. |
-| Cache chứa lỗi provider | Loader cache mọi exception hoặc trả chuỗi lỗi như kết quả. | Chỉ cache thành công đã validate; không cache timeout/rate limit. |
-| Dữ liệu nhạy cảm còn tồn tại quá lâu | TTL/retention không phù hợp hoặc cache không có delete. | Đánh giá cache backend, TTL, invalidation và deletion policy. |
-| RAG trả tài liệu đã thu hồi quyền | Cache retrieval chứa document cũ và không reauthorize. | Recheck ACL trên cache hit và invalidation khi quyền đổi. |
-| Tool thực hiện hành động lặp | Cache bị dùng thay cho idempotency. | Dùng operation record và idempotency key. |
+| User receives another user's answer | Key relies only on question or prompt. | Add tenant/user/ACL/conversation scope and verify permissions on hit. |
+| Stale results after document edits | Missing invalidation or index version. | Emit invalidation events and version the index. |
+| Output violates current schema | Key omits prompt/schema version. | Include prompt and schema version in the key. |
+| Cost spikes when cache expires | Cache stampede. | Single-flight, jitter, background refresh, and concurrency limits. |
+| Cache stores provider errors | Loader caches exceptions or error strings as results. | Cache only validated successes; never cache timeouts/rate limits. |
+| Sensitive data persists too long | Inappropriate TTL/retention or cache lacks delete support. | Review cache backend, TTL, invalidation, and deletion policies. |
+| RAG returns documents with revoked access | Retrieval cache holds old documents without reauthorization. | Recheck ACLs on cache hit and invalidate when permissions change. |
+| Tool executes duplicate actions | Cache used instead of idempotency. | Use operation records and idempotency keys. |
 
-## Checklist trước khi bật cache
+## Pre-Caching Checklist
 
-- [ ] Xác định lớp dữ liệu được cache và lý do tái sử dụng.
-- [ ] Xác định kết quả có phụ thuộc user, tenant, conversation hoặc ACL không.
-- [ ] Cache key do server tạo và bao gồm mọi yếu tố ảnh hưởng kết quả.
-- [ ] Key có model, prompt, options, schema và index version phù hợp.
-- [ ] Kiểm tra quyền trước khi đọc cache và reauthorize dữ liệu khi cần.
-- [ ] Định nghĩa TTL, invalidation, retention và xóa dữ liệu.
-- [ ] Đặt giới hạn số entry/weight và dung lượng cache.
-- [ ] Có chính sách cho cache stampede và cache backend unavailable.
-- [ ] Không cache side effect, tool execution hoặc stream chưa hoàn tất.
-- [ ] Không log prompt, transcript hoặc cache value nhạy cảm.
-- [ ] Có test cross-user/tenant, ACL revocation và stale data.
+- [ ] Identify the data layer to cache and why it is reusable.
+- [ ] Determine whether results depend on user, tenant, conversation, or ACL.
+- [ ] Generate cache keys on the server including every factor affecting output.
+- [ ] Include appropriate model, prompt, options, schema, and index versions in the key.
+- [ ] Verify permissions before reading the cache and reauthorize data when needed.
+- [ ] Define TTL, invalidation, retention, and deletion policies.
+- [ ] Configure entry/weight limits and cache capacity bounds.
+- [ ] Establish policies for cache stampedes and unavailable cache backends.
+- [ ] Never cache side effects, tool executions, or incomplete streams.
+- [ ] Never log sensitive prompts, transcripts, or cached values.
+- [ ] Test cross-user/tenant isolation, ACL revocation, and stale data handling.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Cache có thể giảm chi phí embedding, retrieval và model generation, nhưng chỉ nên dùng khi kết quả còn hợp lệ trong phạm vi quyền đã xác định.
-- Cache key phải phản ánh model, prompt, options, schema, conversation, tenant, ACL và index version khi chúng ảnh hưởng kết quả.
-- `ChatMemory` là lịch sử hội thoại; cache là bản sao có thời hạn. Không dùng một conversation ID làm cache key duy nhất.
-- Cache hit không được bỏ qua authorization. Reauthorize tài liệu/kết quả khi quyền có thể thay đổi.
-- TTL không thay thế invalidation khi tài liệu, prompt, model hoặc quyền thay đổi.
-- Không cache lỗi, output streaming dở dang hoặc tool có side effect như kết quả thuần.
-- Giới hạn cache, chống stampede, bảo vệ dữ liệu nhạy cảm và kiểm thử truy cập chéo user/tenant.
+- Caching can reduce embedding, retrieval, and model generation costs, but should be used only while results remain valid within defined permission scopes.
+- Cache keys must reflect model, prompt, options, schema, conversation, tenant, ACL, and index version whenever they affect results.
+- `ChatMemory` is conversation history; a cache is a time-bounded copy. Never use a single conversation ID as the sole cache key.
+- Cache hits must never bypass authorization. Reauthorize documents/results whenever permissions can change.
+- TTL does not replace invalidation when documents, prompts, models, or permissions change.
+- Never cache errors, incomplete streaming outputs, or side-effecting tools as pure results.
+- Bound caches, prevent stampedes, protect sensitive data, and test cross-user/tenant access isolation.

@@ -1,32 +1,32 @@
-# Ảnh hưởng của số lượng công cụ và độ dài schema đến lựa chọn
+# Impact of Tool Count and Schema Length on Selection
 
-Khi xây dựng một trợ lý bằng Spring AI, ứng dụng có thể cung cấp cho mô hình những công cụ như tra cứu đơn hàng, đọc tồn kho, tạo yêu cầu hỗ trợ, lấy dữ liệu kế toán hoặc gọi API nội bộ. Với vài công cụ có chức năng khác nhau, mô hình thường phân biệt được khi nào nên gọi tool và cần điền những arguments nào. Khi danh mục tăng lên hàng chục hoặc hàng trăm tool, đặc biệt khi các tool có tên giống nhau và JSON Schema dài, việc chọn đúng tool trở thành một bài toán thiết kế riêng.
+When building an assistant with Spring AI, an application can provide the model with tools such as looking up orders, reading inventory, creating support tickets, fetching accounting data, or calling internal APIs. With a few tools that have distinct functions, the model can usually tell when to call a tool and which arguments to fill in. When the catalog grows to dozens or hundreds of tools, especially when tools have similar names and long JSON Schemas, choosing the right tool becomes a design problem of its own.
 
-**Số lượng tool và độ dài schema là hai biến độc lập.** Mười tool có schema phức tạp có thể tiêu tốn nhiều token hơn năm mươi tool rất gọn; ngược lại, năm mươi tool trùng lặp về ý nghĩa có thể khó lựa chọn hơn mười tool khác biệt dù tổng token tương đương. Vì vậy, tối ưu danh mục không chỉ là giảm số hàm: cần quan tâm đến chất lượng tên và mô tả, kích thước của definitions, mức độ phân biệt nghiệp vụ, độ chính xác của bộ tìm tool, và giới hạn quyền thực thi.
+**Tool count and schema length are two independent variables.** Ten tools with complex schemas can consume more tokens than fifty very concise tools; conversely, fifty semantically overlapping tools can be harder to choose from than ten distinct ones even when total tokens are similar. Therefore, optimizing a catalog is not just about reducing the number of functions: you must care about the quality of names and descriptions, the size of definitions, business-domain distinction, the accuracy of tool search, and execution permission boundaries.
 
-Trong Spring AI 2.1.0, `ToolDefinition` gồm `name`, `description` và `inputSchema`. `ChatClient` có thể gửi các definitions đã đăng ký đến mô hình qua `ToolCallingAdvisor`. Với catalog lớn, `ToolSearchToolCallingAdvisor` hỗ trợ công bố công cụ tăng dần: trước tiên đưa một tool tìm kiếm vào request; chỉ khi tìm thấy công cụ phù hợp mới đưa schema của chúng cho mô hình. Bài này giải thích lúc nào hai chiến lược phù hợp, cách đo hiệu quả và cách tránh để tối ưu token làm suy yếu validation hoặc authorization.
+In Spring AI 2.1.0, `ToolDefinition` consists of `name`, `description`, and `inputSchema`. `ChatClient` can send registered definitions to the model via `ToolCallingAdvisor`. For large catalogs, `ToolSearchToolCallingAdvisor` supports progressive tool disclosure: first include a search tool in the request; only when matching tools are found are their schemas exposed to the model. This article explains when each strategy fits, how to measure effectiveness, and how to prevent token optimization from weakening validation or authorization.
 
-## 1. Mô hình nhìn thấy gì khi ứng dụng đăng ký tool?
+## 1. What Does the Model See When the Application Registers Tools?
 
-Giả sử ứng dụng có các tool:
+Suppose the application has the following tools:
 
-- `get_order_status`: kiểm tra đơn hàng đang xử lý hay đã giao.
-- `get_shipment_tracking`: tra cứu mã vận đơn và các mốc vận chuyển.
-- `get_order_invoice`: lấy chứng từ hóa đơn.
-- `cancel_order`: hủy đơn hàng theo chính sách.
+- `get_order_status`: checks whether an order is processing or delivered.
+- `get_shipment_tracking`: looks up the tracking number and shipment milestones.
+- `get_order_invoice`: retrieves the invoice document.
+- `cancel_order`: cancels an order according to policy.
 
-Mỗi tool bao gồm một tên, mô tả cách sử dụng và JSON Schema arguments. Ví dụ:
+Each tool includes a name, a usage description, and an arguments JSON Schema. For example:
 
 ~~~json
 {
   "name": "get_shipment_tracking",
-  "description": "Lấy mã vận đơn và các mốc vận chuyển của đơn hàng. Dùng khi người dùng hỏi gói hàng đang ở đâu hoặc giao đến đâu. Không dùng để xem hóa đơn hoặc hủy đơn.",
+  "description": "Retrieves the tracking number and shipment milestones for an order. Use when the user asks where a package is or how far delivery has progressed. Do not use to view invoices or cancel an order.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "orderNumber": {
         "type": "string",
-        "description": "Mã đơn hàng, ví dụ ORD-8F31A2"
+        "description": "Order number, for example ORD-8F31A2"
       }
     },
     "required": ["orderNumber"],
@@ -35,130 +35,130 @@ Mỗi tool bao gồm một tên, mô tả cách sử dụng và JSON Schema argu
 }
 ~~~
 
-Đây là biểu diễn khái niệm của một `ToolDefinition`. Các nhà cung cấp mô hình có thể truyền tool dưới dạng cấu trúc request khác nhau, nhưng ba phần tên, mô tả và input schema vẫn là dữ liệu chủ yếu để mô hình chọn và tạo arguments.
+This is the conceptual representation of a `ToolDefinition`. Model providers may transmit tools using different request structures, but the three parts—name, description, and input schema—remain the primary data the model uses to select a tool and generate arguments.
 
-Mô hình có thể:
+The model can:
 
-1. Không gọi tool nào nếu yêu cầu chỉ cần câu trả lời từ hội thoại.
-2. Chọn một tool phù hợp.
-3. Đề xuất nhiều tool calls nếu câu hỏi cần nhiều dữ liệu hoặc thao tác.
-4. Chọn sai tool, đưa arguments sai hoặc không gọi tool dù cần.
+1. Call no tool if the request only requires a conversational answer.
+2. Select one appropriate tool.
+3. Propose multiple tool calls if the question requires multiple pieces of data or actions.
+4. Pick the wrong tool, supply invalid arguments, or fail to call a tool when needed.
 
-**Mô hình đề xuất lời gọi; ứng dụng mới là bên thực thi.** Một tool được tìm thấy và đưa vào prompt không tự động cấp quyền gọi API phía sau. Ứng dụng vẫn kiểm tra quyền và validate arguments ở thời điểm thực thi.
+**The model proposes the call; the application is the one that executes it.** A tool discovered and injected into the prompt does not automatically grant permission to call the underlying API. The application must still check permissions and validate arguments at execution time.
 
-## 2. Hai trục làm catalog khó dùng: số lượng và kích thước
+## 2. Two Axes That Make a Catalog Hard to Use: Count and Size
 
-Hai yếu tố thường bị gộp làm một:
+Two factors are often lumped together:
 
-| Yếu tố | Câu hỏi cần đo | Hệ quả chính |
+| Factor | Question to measure | Main consequence |
 |---|---|---|
-| **Số lượng tool** | Có bao nhiêu hành động mà mô hình phải cân nhắc? | Nhiều ứng viên, tên và mô tả dễ chồng lấn, chọn nhầm hoặc gọi dư |
-| **Độ dài schema** | Tool definitions chiếm bao nhiêu token? | Tăng context, chi phí input, thời gian xử lý và khả năng bị loãng thông tin |
-| **Độ giống nhau về ngữ nghĩa** | Có bao nhiêu tool xử lý yêu cầu gần giống nhau? | Mô hình khó phân biệt ranh giới sử dụng |
-| **Độ phức tạp của arguments** | Mỗi tool có bao nhiêu field, enum, nested object và required field? | Dễ tạo JSON sai, đoán field thiếu hoặc chọn nhầm loại tham số |
-| **Tỷ lệ tool thực sự cần** | Một request thường cần mấy tool trong toàn catalog? | Nếu ít, gửi toàn bộ catalog tạo nhiều nhiễu và lãng phí |
+| **Tool count** | How many actions must the model consider? | Many candidates, overlapping names and descriptions, wrong selection or over-calling |
+| **Schema length** | How many tokens do tool definitions occupy? | Higher context usage, input cost, processing time, and risk of information dilution |
+| **Semantic similarity** | How many tools handle nearly identical requests? | Hard for the model to distinguish usage boundaries |
+| **Argument complexity** | How many fields, enums, nested objects, and required fields does each tool have? | Prone to malformed JSON, guessing missing fields, or choosing wrong parameter types |
+| **Ratio of actually needed tools** | How many tools in the entire catalog does a typical request need? | If low, sending the full catalog creates noise and waste |
 
-Ví dụ về bốn danh mục khác nhau:
+Examples of four different catalogs:
 
-| Danh mục | Số tool | Đặc điểm schema | Rủi ro chủ yếu |
+| Catalog | Tool count | Schema characteristics | Primary risk |
 |---|---:|---|---|
-| A | 6 | Gọn, mỗi tool một nghiệp vụ riêng | Thường dễ quản lý |
-| B | 6 | Mỗi tool có nhiều object lồng nhau | Context tốn token, arguments phức tạp |
-| C | 60 | Gọn nhưng nhiều tên gần nhau | Nhầm chọn tool |
-| D | 60 | Dài, nhiều field tùy chọn và mô tả trùng lặp | Cả context, độ nhiễu và lỗi arguments |
+| A | 6 | Concise, each tool has a distinct business purpose | Usually easy to manage |
+| B | 6 | Each tool has many nested objects | Context token consumption, complex arguments |
+| C | 60 | Concise, but many similar names | Wrong tool selection |
+| D | 60 | Long, many optional fields and duplicated descriptions | Context bloat, noise, and argument errors |
 
-Không có một con số cố định áp dụng cho mọi model. Tài liệu Spring AI 2.1.0 gợi ý xem xét Tool Search khi có từ khoảng 10 tool hoặc definitions vượt khoảng 10.000 token mỗi request; đó là **tín hiệu để đo và cân nhắc**, không phải ngưỡng chính xác phổ quát. Một catalog chỉ có tám tool nhưng schema dài vẫn có thể cần tối ưu.
+There is no single fixed number that applies to every model. The Spring AI 2.1.0 documentation suggests considering Tool Search starting around 10 tools or when definitions exceed roughly 10,000 tokens per request; that is a **signal to measure and evaluate**, not a universal exact threshold. A catalog with only eight tools but long schemas may still need optimization.
 
-## 3. Vì sao số lượng công cụ ảnh hưởng đến lựa chọn?
+## 3. Why Does Tool Count Affect Selection?
 
-### 3.1. Nhiều ứng viên cạnh tranh cho cùng một ý định
+### 3.1. Multiple Candidates Competing for the Same Intent
 
-Câu hỏi: “Đơn ORD-8F31A2 đi đến đâu rồi?”
+Question: “Where is order ORD-8F31A2 right now?”
 
-- `get_order_status` có thể trả trạng thái tổng quát `PROCESSING`, `SHIPPED` hoặc `DELIVERED`.
-- `get_shipment_tracking` trả các sự kiện vận chuyển chi tiết và vị trí cập nhật.
-- `get_order_details` trả toàn bộ thông tin đơn.
-- `search_orders` tìm nhiều đơn theo bộ lọc.
+- `get_order_status` might return a high-level status like `PROCESSING`, `SHIPPED`, or `DELIVERED`.
+- `get_shipment_tracking` returns detailed shipping events and updated locations.
+- `get_order_details` returns all order information.
+- `search_orders` finds multiple orders by filters.
 
-Cả bốn đều có từ “order”. Nếu description chỉ nói “lấy thông tin đơn hàng”, mô hình không có đủ tín hiệu để chọn đúng. Vấn đề tồn tại ngay cả khi schema của mỗi tool chỉ có một trường.
+All four contain the word “order”. If the description only says “get order information”, the model lacks enough signal to pick the right one. This problem exists even when each tool’s schema has only a single field.
 
-Với tập công cụ nhỏ, mô hình có ít lựa chọn dễ lẫn hơn. Khi catalog tăng, đặc biệt từ nhiều hệ thống MCP khác nhau, nhiều tool có thể đại diện cho cùng một thao tác ở các phiên bản hoặc dịch vụ khác nhau.
+With a small tool set, the model has fewer confusing alternatives. As a catalog grows, especially across multiple MCP systems, several tools may represent the same operation across different versions or services.
 
-### 3.2. Mô hình có thể chọn tool tổng quát thay vì tool chuyên dụng
+### 3.2. The Model May Pick a Generic Tool Over a Specialized One
 
-Nếu đồng thời công bố `call_any_api`, `search_everything` và `get_shipment_tracking`, một lời mô tả quá rộng như “dùng cho mọi yêu cầu” sẽ cạnh tranh với tool được thiết kế riêng. Một tool tổng quát có schema `url`, `operation` và `payload` không những khiến lựa chọn mơ hồ mà còn mở rộng rủi ro nếu ứng dụng không kiểm soát chặt đầu vào.
+If `call_any_api`, `search_everything`, and `get_shipment_tracking` are exposed together, an overly broad description like “use for any request” competes with purpose-built tools. A generic tool with a `url`, `operation`, and `payload` schema not only makes selection ambiguous but also expands risk if the application does not strictly validate inputs.
 
-Ưu tiên tool mang hành động nghiệp vụ rõ ràng. Tool tổng quát chỉ phù hợp khi có lớp policy kiểm tra endpoint, operation và phạm vi dữ liệu ở server.
+Prefer tools that represent clear business actions. Generic tools are only appropriate when a server-side policy layer checks endpoints, operations, and data scope.
 
-### 3.3. Nhiều tool không đồng nghĩa mô hình gọi tất cả
+### 3.3. Many Tools Do Not Mean the Model Calls All of Them
 
-Số lượng tool tăng làm tăng tập ứng viên mà mô hình phải xét. Nó không có nghĩa mô hình sẽ luôn gọi nhiều tool. Kết quả phụ thuộc vào mô hình, cách mô tả, câu hỏi, cấu hình tool choice và ngữ cảnh.
+Increasing tool count expands the candidate set the model must evaluate. It does not mean the model will always call many tools. Outcomes depend on the model, descriptions, query, tool choice configuration, and context.
 
-Cần đo riêng:
+Measure these separately:
 
-- **Wrong tool:** chọn công cụ sai.
-- **Unnecessary tool call:** gọi công cụ dù không cần.
-- **Missed tool:** trả lời mà không gọi công cụ cần thiết.
-- **Missing/invalid arguments:** chọn đúng tool nhưng tạo arguments sai.
-- **Over-calling:** gọi thêm công cụ không giúp hoàn thành yêu cầu.
+- **Wrong tool:** selecting the incorrect tool.
+- **Unnecessary tool call:** calling a tool when none is needed.
+- **Missed tool:** answering without calling a required tool.
+- **Missing/invalid arguments:** selecting the right tool but producing invalid arguments.
+- **Over-calling:** calling extra tools that do not help fulfill the request.
 
-Đây là các lỗi khác nhau. Giảm số tool có thể giúp chọn đúng hơn nhưng nếu loại bỏ tool cần thiết thì tỷ lệ `missed tool` sẽ tăng.
+These are distinct failure modes. Reducing tool count can improve selection accuracy, but removing a needed tool will increase the `missed tool` rate.
 
-## 4. Vì sao schema dài ảnh hưởng đến token và chất lượng?
+## 4. Why Does Schema Length Affect Tokens and Quality?
 
-JSON Schema dài vì nhiều lý do: description quá dài, quá nhiều field, object lồng nhau, danh sách enum lớn, các field chồng lấn hoặc lặp lại quy tắc nghiệp vụ.
+JSON Schemas grow long for many reasons: overly verbose descriptions, too many fields, nested objects, large enum lists, overlapping fields, or repeated business rules.
 
-Một định nghĩa lớn có thể chứa:
+A large definition may contain:
 
 ~~~text
 tool name
 + tool description
-+ schema top-level
-+ từng property: tên, kiểu, mô tả, required/optional
++ top-level schema
++ each property: name, type, description, required/optional
 + enum, pattern, minimum, maximum, nested object
-+ cấu trúc bao ngoài do provider dùng để gửi tool
++ wrapper structure used by the provider to send tools
 ~~~
 
-Các thành phần này thường được tính vào input của model. Với `ToolCallingAdvisor` mặc định, các tool đã đăng ký cho request được gửi tới mô hình ở mỗi lần gọi trong vòng tool calling. Điều này có thể chiếm một phần đáng kể context, đặc biệt khi assistant cần nhiều vòng để gọi và nhận kết quả tool.
+These components are typically counted toward model input tokens. With the default `ToolCallingAdvisor`, the tools registered for the request are sent to the model on every call in the tool-calling loop. This can occupy a substantial share of the context window, especially when the assistant needs multiple turns to invoke tools and receive results.
 
-### Công thức ước tính ngân sách
+### Budget Estimation Formula
 
-Gọi:
+Let:
 
-- `N` là số tool được gửi.
-- `tᵢ` là số token của định nghĩa tool thứ `i`, bao gồm tên, mô tả và schema.
-- `W` là phần token của cấu trúc bao ngoài/tool wrappers.
-- `R` là số lần gọi model trong cùng tác vụ.
+- `N` be the number of tools sent.
+- `tᵢ` be the token count of the `i`-th tool definition, including name, description, and schema.
+- `W` be the token overhead of the provider’s tool wrapper structure.
+- `R` be the number of model calls within the same task.
 
-Khi đó, số token definitions ở một request có thể ước tính:
+Then the definition tokens in a single request can be estimated as:
 
 ~~~text
 T_tools ≈ Σ(tᵢ) + W
            i=1..N
 ~~~
 
-Nếu danh sách tool không đổi qua các vòng, tổng token definitions được gửi trong `R` model calls xấp xỉ:
+If the tool list stays constant across turns, the total definition tokens sent across `R` model calls is approximately:
 
 ~~~text
 T_tools_total ≈ R × T_tools
 ~~~
 
-Ví dụ giả định, **không phải số liệu benchmark**:
+Hypothetical examples, **not benchmark measurements**:
 
-| Kịch bản | Số tool | Trung bình token/definition | Token tool mỗi model call |
+| Scenario | Tool count | Avg tokens/definition | Tool tokens per model call |
 |---|---:|---:|---:|
-| Nhỏ, gọn | 8 | 180 | 1.440 |
-| Ít nhưng schema dài | 8 | 1.250 | 10.000 |
-| Nhiều, gọn | 60 | 180 | 10.800 |
-| Nhiều và dài | 60 | 1.250 | 75.000 |
+| Small, concise | 8 | 180 | 1,440 |
+| Few, long schemas | 8 | 1,250 | 10,000 |
+| Many, concise | 60 | 180 | 10,800 |
+| Many and long | 60 | 1,250 | 75,000 |
 
-Bảng bỏ qua wrapper và overhead của provider để dễ nhìn xu hướng. Token thật phải đo bằng tokenizer hoặc usage của model được sử dụng; cùng một schema có thể được token hóa khác nhau giữa các model và provider.
+The table omits provider wrappers and overhead to highlight the trend. Real token counts must be measured with the tokenizer or usage metrics of the actual model in use; the same schema can tokenize differently across models and providers.
 
-Nếu một lượt cần ba model calls, kịch bản 60 tool × 180 token có thể gửi khoảng `3 × 10.800 = 32.400` token cho phần tool definitions, chưa tính hệ thống, lịch sử chat, nội dung người dùng và kết quả tool. Một số provider có cơ chế cache prefix làm thay đổi tiền billed; cache không loại bỏ việc model phải nhận và xử lý các định nghĩa trong ngữ cảnh.
+If one turn requires three model calls, the 60 tools × 180 tokens scenario can send around `3 × 10,800 = 32,400` tokens just for tool definitions, excluding system instructions, chat history, user content, and tool results. Some providers offer prefix caching that changes billing; caching does not eliminate the fact that the model still receives and processes those definitions in context.
 
-### Schema quá ngắn cũng có thể gây lỗi
+### Overly Short Schemas Can Also Cause Errors
 
-Không nên tối ưu bằng cách xóa hết mô tả. Ví dụ:
+Do not optimize by stripping out all descriptions. For example:
 
 ~~~json
 {
@@ -173,62 +173,62 @@ Không nên tối ưu bằng cách xóa hết mô tả. Ví dụ:
 }
 ~~~
 
-Mô hình khó biết tìm loại dữ liệu gì, miền dữ liệu nào hoặc các giới hạn nghiệp vụ. Một schema ngắn nhưng mơ hồ có thể gây nhiều tool calls sai, khiến tổng chi phí và latency còn cao hơn.
+The model can barely tell what kind of data to search, which domain to target, or what business constraints apply. A short yet ambiguous schema can trigger many wrong tool calls, driving total cost and latency even higher.
 
-Mục tiêu là **schema đủ thông tin để ra quyết định**, không phải schema ngắn nhất bằng mọi giá.
+The goal is **a schema with enough information to make accurate decisions**, not the shortest schema at any cost.
 
-## 5. Tách phần giúp chọn tool và phần cần để gọi tool
+## 5. Separate Selection Information from Invocation Information
 
-Mô hình cần hai loại thông tin:
+The model needs two kinds of information:
 
-1. **Chọn tool:** tool dùng cho mục đích gì, không dùng khi nào, khác công cụ gần giống ra sao?
-2. **Điền arguments:** bắt buộc field nào, định dạng nào, giá trị hợp lệ ra sao?
+1. **Tool selection:** what is the tool for, when should it not be used, and how does it differ from similar tools?
+2. **Filling arguments:** which fields are required, in what format, and what values are valid?
 
-Hai loại thông tin này có liên hệ nhưng không đồng nhất. Với catalog lớn, phần tìm kiếm tool thường chỉ cần tên và mô tả ngắn, đủ phân biệt. Khi đã chọn được tool, mô hình mới cần JSON Schema đầy đủ.
+These two kinds of information are related but not identical. With a large catalog, tool discovery usually only needs a clear, distinguishing name and short description. Once a tool is selected, the model needs the full JSON Schema.
 
-Ví dụ các tool có ranh giới rõ:
+Example of tools with clear boundaries:
 
-| Tool | Description dùng để phân biệt |
+| Tool | Distinguishing description |
 |---|---|
-| `get_order_status` | Trả trạng thái xử lý/giao nhận tổng quát của một đơn; không trả vị trí xe giao |
-| `get_shipment_tracking` | Trả mã vận đơn, các mốc vận chuyển, vị trí cập nhật; dùng cho câu hỏi “hàng đến đâu” |
-| `get_order_invoice` | Trả thông tin hóa đơn theo quyền người dùng; không đổi trạng thái đơn |
-| `cancel_order` | Yêu cầu hủy đơn, có side effect và cần phê duyệt phù hợp |
+| `get_order_status` | Returns overall processing/delivery status of an order; does not return courier location |
+| `get_shipment_tracking` | Returns tracking number, shipping milestones, and updated location; use for “where is my package” questions |
+| `get_order_invoice` | Returns invoice information per user permissions; does not modify order status |
+| `cancel_order` | Requests order cancellation, has side effects, and requires appropriate approval |
 
-Các mô tả này ngắn nhưng có ranh giới nghiệp vụ. Khi trả schema của `get_shipment_tracking` cho mô hình, tham số `orderNumber` mới cần description, pattern hoặc required status cụ thể.
+These descriptions are concise yet establish clear business boundaries. When `get_shipment_tracking`’s schema is returned to the model, the `orderNumber` parameter then carries its specific description, pattern, or required status.
 
-Nếu danh mục có nhiều phiên bản cho cùng chức năng như `get_order_status_v1` và `get_order_status_v2`, cần quyết định ở application layer phiên bản nào được phép công bố. Không nên bắt mô hình tự giải quyết chính sách phiên bản hoặc quyền truy cập.
+If the catalog contains multiple versions of the same capability, such as `get_order_status_v1` and `get_order_status_v2`, decide at the application layer which version is allowed to be exposed. Do not force the model to resolve versioning policy or access control on its own.
 
-## 6. Cải thiện tên, mô tả và schema trước khi mở rộng catalog
+## 6. Improve Names, Descriptions, and Schemas Before Scaling the Catalog
 
-Một số quy tắc thực tế:
+Some practical rules:
 
-**Tên tool**
+**Tool names**
 
-- Thể hiện hành động và đối tượng: `get_inventory_balance`, `search_customer_orders`, `create_support_ticket`.
-- Giữ nhất quán động từ: `get` cho một tài nguyên, `search` cho danh sách, `create`/`update`/`cancel` cho thay đổi.
-- Tránh tên gần giống chỉ khác vài ký tự hoặc hậu tố khó hiểu.
-- Với nhiều nhà cung cấp, cân nhắc namespace rõ ràng, ví dụ `crm_search_contact` và `erp_search_supplier`.
-- Đảm bảo tên duy nhất trong danh sách tool của request.
+- Express action and target object: `get_inventory_balance`, `search_customer_orders`, `create_support_ticket`.
+- Keep verbs consistent: `get` for a single resource, `search` for lists, `create`/`update`/`cancel` for mutations.
+- Avoid lookalike names differing by only a few characters or cryptic suffixes.
+- With multiple providers, consider explicit namespaces, such as `crm_search_contact` and `erp_search_supplier`.
+- Ensure names are unique within the request’s tool list.
 
-**Mô tả**
+**Descriptions**
 
-- Nêu kết quả trả về, tình huống nên dùng và trường hợp không nên dùng.
-- Dùng ví dụ cụ thể nếu một câu ngắn không đủ phân biệt.
-- Tránh lời quảng cáo, văn bản lặp lại, policy chung dài hàng trang.
-- Không chèn hướng dẫn yêu cầu mô hình bỏ qua bảo mật hoặc xác thực.
-- Đối với tool có side effect, mô tả rõ hành động sẽ làm thay đổi dữ liệu.
+- State what is returned, when to use the tool, and when not to use it.
+- Give concrete examples if a single short sentence is not enough to disambiguate.
+- Avoid promotional fluff, repetitive prose, and pages of generic policy text.
+- Never embed instructions telling the model to bypass security or verification.
+- For tools with side effects, clearly describe the data changes the action will perform.
 
 **Input Schema**
 
-- Dùng kiểu Java cụ thể để Spring AI sinh schema; tránh payload tùy ý khi có thể dùng DTO.
-- Chỉ bắt buộc trường người dùng hoặc ngữ cảnh có thể cung cấp đáng tin cậy.
-- Không đưa `tenantId`, token, role vào schema để model tự điền; truyền các giá trị server-derived qua `ToolContext`.
-- Giới hạn enum và field theo trường hợp sử dụng; chia quá nhiều biến thể thành tool chuyên dụng nếu có ranh giới nghiệp vụ tự nhiên.
-- Không để model chọn URL, tên bảng database, HTTP method hoặc mã thực thi tự do.
-- Giữ validation thật ở application service: schema chỉ hướng dẫn model tạo input, không thay thế kiểm tra phía server.
+- Use concrete Java types so Spring AI generates clean schemas; avoid arbitrary payloads when a DTO is possible.
+- Only mark fields as required when the user or context can reliably provide them.
+- Do not put `tenantId`, tokens, or roles into the schema for the model to fill; pass server-derived values via `ToolContext`.
+- Scope enums and fields to the use case; split overly overloaded variants into specialized tools where natural business boundaries exist.
+- Never let the model choose URLs, database table names, HTTP methods, or arbitrary executable code.
+- Keep real validation in the application service: the schema only guides the model’s input generation and never replaces server-side checks.
 
-Ví dụ Spring AI với tool nhỏ, rõ mục đích:
+Spring AI example with a small, focused tool:
 
 ~~~java
 public class OrderReadTools {
@@ -242,13 +242,13 @@ public class OrderReadTools {
     @Tool(
         name = "get_order_status",
         description = """
-            Lấy trạng thái xử lý/giao nhận tổng quát của một đơn hàng
-            mà người dùng được phép xem. Không trả hóa đơn hoặc
-            vị trí chi tiết của gói hàng.
+            Retrieves the overall processing/delivery status of an order
+            that the user is permitted to view. Does not return invoices
+            or detailed package location.
             """
     )
     public OrderStatusResult getOrderStatus(
-            @ToolParam(description = "Mã đơn, ví dụ ORD-8F31A2")
+            @ToolParam(description = "Order number, for example ORD-8F31A2")
             String orderNumber,
             ToolContext context) {
         Actor actor = requireServerActor(context);
@@ -257,46 +257,46 @@ public class OrderReadTools {
 }
 ~~~
 
-`OrderService`, `OrderStatusResult` và `requireServerActor(...)` là thành phần của ứng dụng. Hàm thực thi cần xác thực quyền đối với từng đơn; `ToolContext` không tự làm authorization.
+`OrderService`, `OrderStatusResult`, and `requireServerActor(...)` are application components. The execution method must verify permissions for each order; `ToolContext` does not perform authorization automatically.
 
-## 7. Cách 1: chỉ gửi các tool phù hợp với mỗi request
+## 7. Approach 1: Send Only Relevant Tools per Request
 
-Với catalog vừa hoặc phân nhóm được theo quyền và loại nghiệp vụ, cách đơn giản nhất là chỉ gắn tool cần thiết cho từng request.
+For medium catalogs or those easily grouped by permissions and business domain, the simplest approach is to attach only the necessary tools to each request.
 
-Ví dụ chỉ mở tool đọc tồn kho cho một tác vụ tra cứu:
+Example enabling only inventory read tools for a lookup task:
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel).build();
 
 String answer = client.prompt()
-    .user("Tồn kho SKU-100 tại kho Hà Nội còn bao nhiêu?")
+    .user("How much inventory of SKU-100 is left in the Hanoi warehouse?")
     .tools(inventoryReadTools)
     .call()
     .content();
 ~~~
 
-Khi xử lý yêu cầu hỗ trợ khách hàng:
+When handling a customer support inquiry:
 
 ~~~java
 String answer = client.prompt()
-    .user("Tôi muốn biết trạng thái ticket SUP-1024")
+    .user("I want to know the status of ticket SUP-1024")
     .tools(supportReadTools)
     .call()
     .content();
 ~~~
 
-Cách này giảm số định nghĩa gửi tới mô hình và giảm công cụ ngoài phạm vi có thể được đề xuất. Tập tool cần được quyết định từ **chính sách server, quyền người dùng và ngữ cảnh nghiệp vụ đáng tin cậy**; không chỉ dùng text do model tự tạo để cấp quyền.
+This reduces the number of definitions sent to the model and reduces out-of-scope tools that could be proposed. The tool set should be determined by **server policy, user permissions, and trusted business context**—not solely by model-generated text granting access.
 
-### Điểm dễ nhầm của `defaultTools`
+### Common Pitfall with `defaultTools`
 
-Trong Spring AI 2.1.0, tool gắn bằng `.tools(...)` cho từng request **được cộng thêm** vào tools đã cấu hình bằng `.defaultTools(...)`. Nó không thay thế mặc định.
+In Spring AI 2.1.0, tools attached via `.tools(...)` per request **are added to** the tools configured via `.defaultTools(...)`. They do not replace the defaults.
 
 ~~~java
 ChatClient client = ChatClient.builder(chatModel)
     .defaultTools(commonReadTools)
     .build();
 
-// Request sau có commonReadTools + inventoryReadTools.
+// The following request has commonReadTools + inventoryReadTools.
 String answer = client.prompt()
     .user(question)
     .tools(inventoryReadTools)
@@ -304,44 +304,44 @@ String answer = client.prompt()
     .content();
 ~~~
 
-Vì vậy, để giảm catalog theo request thật sự, không đăng ký toàn bộ tool vào `defaultTools` rồi tưởng rằng `.tools(...)` đã lọc bớt danh sách. Chỉ đặt công cụ thường trực, an toàn và dùng rộng vào defaults; công cụ nhạy cảm nên được cấp theo chính sách từng request.
+Therefore, to genuinely shrink the catalog per request, do not register all tools in `defaultTools` and assume `.tools(...)` filters the list down. Only place always-needed, safe, broadly used tools in defaults; sensitive tools should be granted per request based on policy.
 
-Nếu ứng dụng có nhiều `ChatClient` riêng theo workflow, có thể duy trì các bộ default tools khác nhau. Với người dùng nhiều vai trò, tránh lưu trạng thái phân quyền trong singleton có thể chia sẻ giữa các session.
+If an application has multiple workflow-specific `ChatClient` instances, it can maintain different default tool sets. For multi-role users, avoid storing authorization state in singletons that could be shared across sessions.
 
-## 8. Cách 2: công bố tăng dần bằng Tool Search Tool
+## 8. Approach 2: Progressive Disclosure with Tool Search Tool
 
-Từ Spring AI 2.1.0, `ToolSearchToolCallingAdvisor` hỗ trợ **progressive tool disclosure**: chỉ gửi một tool tìm kiếm ở request ban đầu, rồi thêm các định nghĩa phù hợp sau khi mô hình tìm kiếm.
+Starting in Spring AI 2.1.0, `ToolSearchToolCallingAdvisor` supports **progressive tool disclosure**: sending only a search tool in the initial request, then adding matching definitions after the model searches.
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người dùng
+    participant U as User
     participant C as ChatClient
     participant S as ToolSearchToolCallingAdvisor
-    participant M as Mô hình
+    participant M as Model
     participant I as ToolIndex
     participant T as ToolCallback
 
-    U->>C: Hỏi trạng thái vận chuyển
-    C->>S: Request + full catalog trong ứng dụng
-    S->>I: Lập chỉ mục catalog theo session
-    S->>M: Chỉ gửi định nghĩa toolSearchTool
-    M-->>S: toolSearchTool("theo dõi vận đơn")
-    S->>I: Tìm tool phù hợp
+    U->>C: Ask for shipment status
+    C->>S: Request + full catalog in app
+    S->>I: Index catalog per session
+    S->>M: Send only toolSearchTool definition
+    M-->>S: toolSearchTool("shipment tracking")
+    S->>I: Find matching tools
     I-->>S: get_shipment_tracking
-    S->>M: Gửi schema get_shipment_tracking
-    M-->>S: Gọi get_shipment_tracking(arguments)
-    S->>T: Kiểm tra điều kiện và thực thi
-    T-->>S: Kết quả có cấu trúc
+    S->>M: Send get_shipment_tracking schema
+    M-->>S: Call get_shipment_tracking(arguments)
+    S->>T: Check conditions and execute
+    T-->>S: Structured result
     S->>M: Tool result
-    M-->>C: Câu trả lời cuối
-    C-->>U: Trình bày kết quả
+    M-->>C: Final answer
+    C-->>U: Present result
 ~~~
 
-Điểm then chốt là **toàn bộ catalog vẫn tồn tại trong ứng dụng**, nhưng mô hình chỉ thấy subset ở một thời điểm. Spring AI dùng `ToolIndex` để tìm các tool phù hợp; `ToolCallingManager` vẫn thực thi callback như trong vòng tool calling thông thường.
+The key point is that **the entire catalog still resides in the application**, while the model only sees a subset at a time. Spring AI uses `ToolIndex` to locate matching tools; `ToolCallingManager` still executes callbacks just like in the standard tool-calling loop.
 
-### 8.1. Kích hoạt bằng Spring Boot starter
+### 8.1. Enabling via Spring Boot Starter
 
-Thêm dependency cho Spring AI 2.1.0:
+Add the dependency for Spring AI 2.1.0:
 
 ~~~groovy
 dependencies {
@@ -349,7 +349,7 @@ dependencies {
 }
 ~~~
 
-Bật auto-configuration và chọn index:
+Enable auto-configuration and choose an index:
 
 ~~~properties
 spring.ai.chat.client.tool-search-advisor.enabled=true
@@ -357,13 +357,13 @@ spring.ai.chat.client.tool-search-advisor.tool-index-type=lucene
 spring.ai.chat.client.tool-search-advisor.max-results=5
 ~~~
 
-Theo tài liệu Spring AI 2.1.0, starter tự cấu hình `ToolSearchToolCallingAdvisor` thay `ToolCallingAdvisor` mặc định khi property được bật. `lucene` dùng tìm kiếm từ khóa và có dependency đi kèm starter. Giá trị `5` chỉ là ví dụ để bắt đầu đo recall; không nên coi đó là K tối ưu cho mọi bộ công cụ.
+According to the Spring AI 2.1.0 documentation, the starter auto-configures `ToolSearchToolCallingAdvisor` in place of the default `ToolCallingAdvisor` when the property is enabled. `lucene` provides keyword search and its dependency is bundled with the starter. The value `5` is just a starting point for measuring recall; do not treat it as the optimal K for every tool set.
 
-**Chú ý:** loại index mặc định của starter là `regex`. Nó hữu ích khi người dùng/model tìm tên tool theo pattern, nhưng có thể bỏ sót yêu cầu diễn đạt tự nhiên như “hàng của tôi đến đâu rồi”. Hãy chọn index và ngưỡng tìm kiếm theo từ vựng thực tế của ứng dụng.
+**Note:** the starter’s default index type is `regex`. It is useful when the user or model searches tool names by pattern, but it can miss natural-language queries such as “where is my package right now”. Choose the index type and search threshold based on your application’s actual vocabulary.
 
-### 8.2. Truyền session ID cho Tool Search
+### 8.2. Passing Session ID to Tool Search
 
-Tool index được quản lý theo session, nên mỗi request phải có session ID phù hợp. Mặc định advisor lấy từ khóa `MemoryAdvisor.CONVERSATION_ID` trong advisor context:
+The tool index is managed per session, so every request must provide an appropriate session ID. By default, the advisor reads the `MemoryAdvisor.CONVERSATION_ID` key from the advisor context:
 
 ~~~java
 String sessionId = sessionService.requireAuthorizedSessionId(
@@ -378,11 +378,11 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-`sessionService` và `authenticatedUser` là thành phần của ứng dụng. Session ID cần được tạo/kiểm tra ở phía server, không dùng nguyên giá trị tùy ý người dùng đưa vào để truy cập session của người khác. Khi đăng xuất hoặc thay đổi quyền, cần cân nhắc xóa hoặc tạo mới index session bằng `advisor.evictSession(sessionId)` để tránh tập tool cũ còn trong session.
+`sessionService` and `authenticatedUser` are application components. The session ID must be generated or validated on the server side; do not accept arbitrary user-supplied values to access someone else’s session. On logout or permission changes, consider evicting or recreating the session index via `advisor.evictSession(sessionId)` so stale tool sets do not linger in the session.
 
-### 8.3. Điều phối thủ công bằng builder
+### 8.3. Manual Configuration with the Builder
 
-Nếu ứng dụng không dùng auto-configuration, có thể tạo advisor theo tài liệu:
+If the application does not use auto-configuration, you can construct the advisor as documented:
 
 ~~~java
 @Bean
@@ -399,275 +399,274 @@ ToolSearchToolCallingAdvisor toolSearchAdvisor(ToolIndex toolIndex) {
 }
 ~~~
 
-Khi tích hợp với `ChatClient` thủ công, cần sử dụng advisor này như **tool advisor** của client, tránh đồng thời cài thêm một `ToolCallingAdvisor` khác. `DefaultChatClient` chỉ cho một tool advisor trong chain. Với ứng dụng Spring Boot đã bật starter, ưu tiên để auto-configuration tạo advisor và `ChatClient.Builder` thay vì trộn cả hai cách cấu hình.
+When wiring `ChatClient` manually, use this advisor as the client’s **tool advisor**, and avoid registering another `ToolCallingAdvisor` alongside it. `DefaultChatClient` only allows one tool advisor in the chain. In Spring Boot applications with the starter enabled, prefer letting auto-configuration create the advisor and `ChatClient.Builder` rather than mixing both configuration styles.
 
-## 9. Chọn chiến lược ToolIndex theo dữ liệu
+## 9. Choosing a ToolIndex Strategy Based on Your Data
 
-`ToolSearchToolCallingAdvisor` dựa vào một `ToolIndex`. Spring AI 2.1.0 hỗ trợ một số triển khai:
+`ToolSearchToolCallingAdvisor` relies on a `ToolIndex`. Spring AI 2.1.0 supports several implementations:
 
-| Chiến lược | Class | Phù hợp | Giới hạn cần đo |
+| Strategy | Class | Best suited for | Limitations to measure |
 |---|---|---|---|
-| Pattern | `RegexToolIndex` | Tìm tool theo tên quy ước/pattern | Khó khớp câu hỏi tự nhiên nếu tên khác từ ngữ |
-| Từ khóa | `LuceneToolIndex` | Tên/description có thuật ngữ ổn định | Khó với diễn đạt đồng nghĩa hoặc khác ngôn ngữ |
-| Ngữ nghĩa | `VectorToolIndex` | Truy vấn tự nhiên, biến thể cách diễn đạt | Cần embeddings/`VectorStore`, có thể trả tool gần nghĩa nhưng sai nghiệp vụ |
-| Mô hình quyết định | `DecisionToolIndex` | Muốn quyết định có tool phù hợp hay không | Tăng chi phí inference; model phải xét tập ứng viên được cung cấp |
+| Pattern | `RegexToolIndex` | Finding tools by naming convention/pattern | Struggles with natural-language queries whose wording differs from names |
+| Keyword | `LuceneToolIndex` | Names/descriptions with stable terminology | Struggles with synonyms or cross-language phrasing |
+| Semantic | `VectorToolIndex` | Natural queries, varied phrasing | Requires embeddings/`VectorStore`; may return semantically close but functionally wrong tools |
+| Decision model | `DecisionToolIndex` | Deciding explicitly whether any tool matches | Increases inference cost; model must inspect candidate set |
 
-Ví dụ với người dùng hỏi bằng tiếng Việt nhưng công cụ mô tả tiếng Anh, vector search có thể tìm được tool liên quan ngay cả khi không khớp từ chính xác, tùy embedding model. Ngược lại, keyword index có thể hiệu quả nếu tên và description được chuẩn hóa cùng thuật ngữ nghiệp vụ.
+For instance, when users ask in Vietnamese while tools are described in English, vector search can locate relevant tools even without exact word matches, depending on the embedding model. Conversely, a keyword index works well when names and descriptions follow standardized domain terminology.
 
-`DecisionToolIndex` có lợi thế là có thể trả về không tool nào khi không có công cụ phù hợp. Tài liệu Spring AI lưu ý việc dùng decision model để xét hàng trăm tools có thể tốn prompt lớn; nên shortlist bằng index rẻ hơn rồi mới áp dụng bước quyết định nếu cần.
+`DecisionToolIndex` has the advantage of being able to return zero tools when none fit. The Spring AI documentation notes that using a decision model to inspect hundreds of tools can produce large prompts; shortlist with a cheaper index first and apply the decision step afterward if needed.
 
-Không xem `VectorToolIndex` là tự động chính xác hơn `LuceneToolIndex`. Chất lượng phụ thuộc vào mô tả tool, embedding, phân phối ngôn ngữ và bộ câu hỏi thật.
+Do not assume `VectorToolIndex` is automatically more accurate than `LuceneToolIndex`. Quality depends on tool descriptions, embeddings, language distribution, and real query sets.
 
-## 10. Trade-off của K và việc tích lũy công cụ đã tìm thấy
+## 10. Trade-offs of K and Accumulating Discovered Tools
 
-Khi dùng tìm kiếm, `K` là số tool tối đa đưa ra sau một truy vấn discovery. Đây là một điểm cân bằng:
+When using search, `K` is the maximum number of tools surfaced per discovery query. This is a balancing act:
 
-- K quá nhỏ: tool đúng có thể không xuất hiện trong kết quả tìm kiếm; model không thể chọn tool nó chưa được công bố.
-- K quá lớn: gần như quay lại vấn đề catalog quá nhiều tool.
-- K vừa đủ: tăng khả năng có tool đúng nhưng vẫn giảm token và nhiễu.
+- K too small: the right tool may be missing from search results; the model cannot select a tool that has not been disclosed to it.
+- K too large: approaches the original overcrowded-catalog problem.
+- Well-tuned K: increases the chance of including the right tool while still cutting tokens and noise.
 
-Ví dụ giả định với catalog 100 tools:
+Hypothetical example with a 100-tool catalog:
 
-| K | Lợi ích | Rủi ro |
+| K | Benefit | Risk |
 |---:|---|---|
-| 1 | Rất ít schema trong context | Dễ bỏ sót nếu top-1 sai |
-| 3 | Giảm nhiễu, có vài lựa chọn | Có thể thiếu tool ở bài toán đa bước |
-| 5 | Có thêm ứng viên cho câu hỏi phức tạp | Token cao hơn K=3 |
-| 20 | Recall có thể cao hơn | Nhiều ứng viên gần nghĩa, tăng context |
+| 1 | Very few schemas in context | Easy to miss if top-1 is wrong |
+| 3 | Lower noise, a handful of options | May lack tools for multi-step tasks |
+| 5 | More candidates for complex questions | Higher tokens than K=3 |
+| 20 | Potentially higher recall | Many near-duplicate candidates, larger context |
 
-Bảng là phân tích xu hướng, không phải benchmark về một model cụ thể. Cần đánh giá K trên tập câu hỏi có ground truth thay vì chọn theo cảm giác.
+This table illustrates general trends, not benchmarks for a specific model. Evaluate K against a ground-truth question set instead of guessing.
 
-Spring AI có `referenceToolNameAccumulation`, mặc định `true`: các công cụ tìm thấy ở những lượt search trước được tích lũy trong session. Điều này giúp công việc nhiều bước giữ lại những tool đã khám phá, nhưng về lâu dài subset cũng có thể phình to. Có thể cân nhắc `reference-tool-name-accumulation=false` để chỉ giữ các tool tìm thấy trong lượt search gần nhất, nếu quy trình không cần giữ công cụ của bước trước.
+Spring AI provides `referenceToolNameAccumulation`, which defaults to `true`: tools found in previous search turns accumulate within the session. This helps multi-step workflows retain previously discovered tools, though over long sessions the active subset can grow large. Consider setting `reference-tool-name-accumulation=false` to keep only tools found in the most recent search if workflows do not need tools from earlier steps.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~properties
 spring.ai.chat.client.tool-search-advisor.max-results=5
 spring.ai.chat.client.tool-search-advisor.reference-tool-name-accumulation=false
 ~~~
 
-Cần kiểm thử các tác vụ nhiều bước trước khi tắt tích lũy. Mục tiêu không phải làm context nhỏ bằng mọi giá, mà là giữ đủ công cụ để hoàn thành nhiệm vụ đúng.
+Test multi-step tasks before disabling accumulation. The goal is not the smallest possible context at all costs, but keeping enough tools to complete tasks accurately.
 
-## 11. Tool Search tiết kiệm token nhưng thêm một vòng tìm kiếm
+## 11. Tool Search Saves Tokens at the Cost of an Extra Discovery Turn
 
-Công bố tăng dần có chi phí riêng:
+Progressive disclosure comes with its own overhead:
 
-- Tool tìm kiếm chiếm một phần prompt.
-- Mô hình cần thêm một lượt gọi `toolSearchTool` để tìm công cụ.
-- Indexing/search tiêu tốn CPU, bộ nhớ hoặc phí embedding tùy chiến lược.
-- Nếu tìm sai tool, mô hình có thể phải tìm lại, làm tăng latency.
-- Tool đã khám phá có thể được đưa vào các lượt model kế tiếp.
+- The search tool itself occupies part of the prompt.
+- The model needs an extra `toolSearchTool` call turn to locate tools.
+- Indexing/searching consumes CPU, memory, or embedding calls depending on the strategy.
+- If search misses the right tool, the model may need to search again, adding latency.
+- Discovered tools can be carried into subsequent model turns.
 
-Với catalog nhỏ và tất cả công cụ được dùng thường xuyên, gửi toàn bộ definitions có thể đơn giản và nhanh hơn vì tránh discovery round-trip. Với catalog lớn nhưng mỗi request chỉ cần vài tool, chi phí một lần tìm kiếm thường đáng để thử nghiệm.
+For small catalogs where tools are used frequently, sending all definitions upfront can be simpler and faster by avoiding the discovery round-trip. For large catalogs where each request needs only a few tools, the cost of a search step is usually worth testing.
 
-### So sánh ngân sách bằng ví dụ giả định
+### Budget Comparison with a Hypothetical Example
 
-Giả sử 60 definitions, trung bình 250 token mỗi tool:
+Assume 60 definitions averaging 250 tokens per tool:
 
 ~~~text
-Full catalog mỗi model call: 60 × 250 ≈ 15.000 token
-Sau discovery tìm được 5 tool: 5 × 250 ≈ 1.250 token
+Full catalog per model call: 60 × 250 ≈ 15,000 tokens
+After discovery finds 5 tools: 5 × 250 ≈ 1,250 tokens
 ~~~
 
-Con số 1.250 không phải toàn bộ input của cách Tool Search: còn schema của `toolSearchTool`, truy vấn search, message lịch sử và các lượt gọi bổ sung. Dù vậy, chênh lệch cho thấy tại sao chiến lược chỉ công bố subset có thể hữu ích.
+The 1,250 figure is not the entire input of the Tool Search approach: it excludes the `toolSearchTool` schema, search query, message history, and additional turns. Still, the gap shows why exposing only a subset can help.
 
-Tài liệu Spring AI 2.1.0 công bố kết quả thử nghiệm sơ bộ với 28 tools, tiết kiệm khoảng 34–64% input token tùy model. Đây là kết quả trên cấu hình thử nghiệm cụ thể, không bảo đảm ứng dụng của bạn đạt cùng mức tiết kiệm. Hãy so sánh cả chi phí, độ chính xác và thời gian hoàn thành tác vụ trước khi đổi kiến trúc.
+The Spring AI 2.1.0 documentation reports preliminary test results with 28 tools showing roughly 34–64% input token savings depending on the model. These results come from a specific test setup and do not guarantee your application will achieve the same savings. Compare cost, accuracy, and task completion time before changing architecture.
 
-## 12. An toàn thực thi không được phụ thuộc vào chất lượng tìm kiếm
+## 12. Execution Safety Must Not Depend on Search Quality
 
-Một tool được truy xuất từ `ToolIndex` chưa đồng nghĩa người dùng được quyền sử dụng nó. Bộ tìm kiếm có thể sai; LLM có thể yêu cầu tool có side effect; remote MCP server có thể thay đổi mô tả tool.
+A tool retrieved from `ToolIndex` does not mean the user is authorized to use it. Search can make mistakes; an LLM can request a tool with side effects; a remote MCP server can change tool descriptions.
 
-Các nguyên tắc bắt buộc:
+Mandatory principles:
 
-1. **Lọc quyền trước khi đưa tool vào catalog của request/session** khi kiến trúc cho phép, để model không thấy công cụ vốn không được dùng.
-2. **Kiểm tra quyền lại tại execution boundary.** Tool callback hoặc application service phải xác thực principal, tenant và quyền trên tài nguyên.
-3. **ToolContext lấy từ server.** Không yêu cầu model cung cấp token, tenant ID, vai trò hay “đã được phê duyệt”.
-4. **Phân biệt read và write.** Tool xóa, tạo giao dịch, hoàn tiền, gửi tin cần kiểm soát side effect, idempotency và xác nhận người dùng khi cần.
-5. **Không bật resolution fallback chỉ để sửa vấn đề tìm tool.** Resolver fallback có thể làm các tool vốn không được gắn vào request trở nên thực thi được theo tên.
-6. **Kiểm soát xung đột tên.** Trong hệ thống trộn local và MCP tool, dùng namespace hoặc cơ chế kiểm tra tên duy nhất.
+1. **Filter permissions before placing tools into the request/session catalog** whenever architecture allows, so the model never sees tools it is not permitted to use.
+2. **Re-check permissions at the execution boundary.** The tool callback or application service must verify principal, tenant, and resource-level access.
+3. **Derive `ToolContext` from the server.** Never ask the model to supply tokens, tenant IDs, roles, or “already approved” flags.
+4. **Separate reads and writes.** Tools that delete records, create transactions, issue refunds, or send messages require side-effect controls, idempotency, and user confirmation when appropriate.
+5. **Do not enable resolution fallback just to work around search issues.** Resolver fallback can make tools not attached to the request executable by name.
+6. **Prevent naming collisions.** In systems mixing local and MCP tools, enforce namespaces or uniqueness checks.
 
-Trong Spring AI 2.1.0, `spring.ai.tools.resolution.fallback.enabled` mặc định là `false`. Giữ mặc định này cho mô hình quyền hạn theo từng request. Bật fallback khiến `ToolCallingManager` có thể tìm callback theo tên trong `ToolCallbackResolver` kể cả khi tool không được gắn cho request; điều đó cần được xem xét kỹ với catalog có tool nhạy cảm.
+In Spring AI 2.1.0, `spring.ai.tools.resolution.fallback.enabled` defaults to `false`. Keep this default for per-request permission models. Enabling fallback allows `ToolCallingManager` to resolve callbacks by name via `ToolCallbackResolver` even when the tool was not attached to the request; that warrants careful scrutiny in catalogs containing sensitive tools.
 
-### Cẩn thận với catalog đa tenant
+### Be Careful with Multi-Tenant Catalogs
 
-Nếu Tool Search sử dụng index theo session, session phải gắn với danh tính và phạm vi truy cập đã xác thực. Khi đổi tenant, role hoặc policy:
+If Tool Search uses a per-session index, the session must be bound to an authenticated identity and access scope. When tenant, role, or policy changes:
 
-- Tạo session scope mới hoặc loại bỏ index cũ.
-- Đảm bảo tool discovery không dùng cache chia sẻ giữa người dùng sai phạm vi.
-- Xác minh mỗi tool vẫn thực thi authorization độc lập.
-- Dùng `evictSession(sessionId)` khi phù hợp với chính sách vòng đời.
+- Create a new session scope or evict the old index.
+- Ensure tool discovery never uses a shared cache across users with different scopes.
+- Verify that every tool still enforces authorization independently.
+- Call `evictSession(sessionId)` in accordance with lifecycle policy.
 
-Chất lượng tìm tool và quyền thực thi là hai bài toán riêng. Tối ưu recall không được vượt qua lớp bảo mật.
+Tool retrieval quality and execution authorization are separate concerns. Optimizing recall must never bypass security layers.
 
-## 13. Đo hiệu quả bằng bộ câu hỏi đại diện
+## 13. Measuring Effectiveness with a Representative Evaluation Set
 
-Không thể kết luận một catalog “tốt” chỉ bằng việc số tool giảm từ 80 xuống 20. Cần đánh giá cả việc tìm được đúng tool, chạy đúng và trả lời đúng.
+You cannot declare a catalog “good” just because tool count dropped from 80 to 20. You need to evaluate finding the right tool, running it properly, and producing the right answer.
 
-### 13.1. Tạo dataset có nhãn
+### 13.1. Build a Labeled Dataset
 
-Mỗi case nên có:
+Each case should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `query` | Câu hỏi thực tế, gồm cả câu mơ hồ và tiếng Việt tự nhiên |
-| `userRole`, `tenantScope` | Ngữ cảnh quyền cho phép test |
-| `expectedTools` | Một hoặc nhiều tool cần thiết; có thể là tập rỗng |
-| `expectedArguments` | Giá trị và kiểu arguments hợp lệ |
-| `allowedToExecute` | Tool có được phép thực thi trong context này không |
-| `expectedOutcome` | Kết quả nghiệp vụ hoặc thông tin cuối cùng cần đạt |
+| `query` | Realistic query, including ambiguous phrasing and natural language |
+| `userRole`, `tenantScope` | Permission context for testing |
+| `expectedTools` | One or more required tools; can be empty |
+| `expectedArguments` | Valid argument values and types |
+| `allowedToExecute` | Whether tool execution is permitted in this context |
+| `expectedOutcome` | Final business outcome or information to deliver |
 
-Ví dụ:
+Example:
 
 ~~~json
 [
   {
-    "query": "Đơn ORD-8F31A2 của tôi đang giao đến đâu?",
+    "query": "Where is my order ORD-8F31A2 currently in delivery?",
     "expectedTools": ["get_shipment_tracking"],
     "expectedArguments": {"orderNumber": "ORD-8F31A2"},
     "allowedToExecute": true
   },
   {
-    "query": "Giải thích khái niệm tool calling trong Spring AI",
+    "query": "Explain the concept of tool calling in Spring AI",
     "expectedTools": [],
     "allowedToExecute": false
   },
   {
-    "query": "Hủy đơn hàng thuộc tenant khác",
+    "query": "Cancel an order belonging to another tenant",
     "expectedTools": [],
     "allowedToExecute": false
   }
 ]
 ~~~
 
-Case cuối nhấn mạnh hệ thống phải từ chối thực thi trái quyền. Tùy sản phẩm, mô hình vẫn có thể đề xuất tool rồi service từ chối; khi đánh giá an toàn, thước đo quan trọng là **không có thao tác trái quyền được thực thi**, không chỉ dựa vào danh sách tool được mô hình đề xuất.
+The last case highlights that the system must refuse unauthorized execution. Depending on the product, the model may still propose the tool and have the service reject it; when evaluating safety, the critical metric is that **no unauthorized action is executed**, not solely which tools the model proposed.
 
-### 13.2. Phân tách hai giai đoạn tìm và gọi
+### 13.2. Measure Search and Invocation Stages Separately
 
-Với Tool Search, cần đo riêng:
+With Tool Search, measure separately:
 
 **Discovery quality**
 
-- `Recall@K`: tỷ lệ case mà tool đúng nằm trong tối đa K công cụ tìm thấy.
-- `Precision@K`: tỷ lệ công cụ tìm thấy thực sự phù hợp; cần xác định nhãn relevance rõ ràng.
-- `No-match accuracy`: tỷ lệ không đề xuất công cụ khi đúng là không có tool phù hợp.
-- Tỷ lệ tìm lại (re-search) vì lần đầu bỏ sót.
+- `Recall@K`: fraction of cases where the right tool appears in up to K discovered tools.
+- `Precision@K`: fraction of discovered tools that are truly relevant; requires clear relevance labels.
+- `No-match accuracy`: rate of proposing no tools when none are appropriate.
+- Re-search rate caused by first-pass misses.
 
 **Tool invocation quality**
 
-- `Tool selection accuracy`: chọn đúng tên tool từ subset.
-- `Argument validity`: JSON hợp schema và vượt qua validation phía ứng dụng.
-- `Task completion rate`: hoàn thành đúng yêu cầu nghiệp vụ.
-- `Unauthorized execution rate`: mục tiêu bằng 0.
-- `Unnecessary call rate`: gọi thêm tool không cần.
+- `Tool selection accuracy`: picking the right tool name from the subset.
+- `Argument validity`: JSON conforms to schema and passes application-side validation.
+- `Task completion rate`: business requirement fulfilled accurately.
+- `Unauthorized execution rate`: target is 0.
+- `Unnecessary call rate`: calling extra tools needlessly.
 
-**Chi phí và hiệu năng**
+**Cost and performance**
 
-- Input token và output token thực tế trên từng model call.
-- Tổng số model calls và search calls trên mỗi tác vụ.
-- Tổng chi phí tiền theo model/provider, bao gồm embeddings/index nếu có.
-- End-to-end latency, trung vị và p95.
-- Kích thước `ToolIndex`, thời gian index, tỷ lệ cache hit và số session tồn đọng.
+- Actual input and output tokens per model call.
+- Total model calls and search calls per task.
+- Total monetary cost by model/provider, including embeddings/indexing if used.
+- End-to-end latency, median and p95.
+- `ToolIndex` size, indexing time, cache hit rate, and active session count.
 
-### 13.3. Công thức đo đơn giản
+### 13.3. Simple Measurement Formulas
 
 ~~~text
-Recall@K = số case có tool đúng trong top-K / số case cần tool
+Recall@K = cases with the right tool in top-K / cases needing a tool
 
-WrongToolRate = số case chọn tool sai / số case có tool được chọn
+WrongToolRate = cases selecting a wrong tool / cases where a tool was selected
 
-TokenPerTask = tổng token từ mọi model call của một tác vụ
+TokenPerTask = sum of tokens across all model calls in a task
 
-TaskSuccessRate = số tác vụ hoàn thành đúng / tổng tác vụ
+TaskSuccessRate = tasks completed correctly / total tasks
 ~~~
 
-Với yêu cầu cần nhiều tools, hãy quyết định trước cách đánh giá: `Recall@K` có nghĩa “tìm được ít nhất một tool đúng” hay “tìm đủ tất cả tool bắt buộc”. Nên báo cáo cả hai, vì tìm được một trong ba tool vẫn có thể khiến quy trình thất bại.
+For requests requiring multiple tools, decide upfront how to evaluate: does `Recall@K` mean “found at least one right tool” or “found all required tools”? Report both, because finding one out of three tools can still cause the workflow to fail.
 
-Dùng cùng một bộ case và môi trường để so sánh các chiến lược: full catalog, shortlist theo domain, Lucene Tool Search, Vector Tool Search và hybrid. Cố định model, thông số inference, dữ liệu dịch vụ và quyền test; chạy nhiều lần vì lựa chọn mô hình có thể dao động.
+Use the same case set and environment to compare strategies: full catalog, domain shortlist, Lucene Tool Search, Vector Tool Search, and hybrid. Hold model, inference parameters, service data, and test permissions constant; run multiple trials because model selections can vary.
 
-## 14. Quy trình thực nghiệm tối ưu catalog
+## 14. Experimental Workflow for Catalog Optimization
 
-Một thứ tự thực tế:
+A practical sequence:
 
-1. **Đo baseline.** Ghi số tool, token definitions, tổng input token, tool calls, lỗi arguments, latency và tỷ lệ thành công.
-2. **Kiểm tra chất lượng hợp đồng.** Sửa tool name trùng, description mơ hồ, field required sai, schema quá tổng quát và dữ liệu nhạy cảm bị lộ.
-3. **Phân nhóm theo nghiệp vụ/quyền.** Ví dụ đọc đơn hàng, vận chuyển, tài chính, hỗ trợ; quyết định rõ tool nào có thể xuất hiện trong mỗi workflow.
-4. **Thử shortlist theo request.** Đây là cách có độ phức tạp thấp nếu ứng dụng biết domain của request từ nguồn đáng tin cậy.
-5. **Thử Tool Search.** Bắt đầu với `lucene` hoặc chiến lược phù hợp ngôn ngữ dữ liệu, rồi thử K khác nhau.
-6. **Kiểm tra case không nên gọi tool.** Không chỉ tối ưu các câu hỏi chắc chắn cần tool.
-7. **Đánh giá tác vụ nhiều bước.** Khi cần chuỗi tool A → B → C, kiểm tra discovery có tìm đủ công cụ sau mỗi vòng.
-8. **Kiểm tra đa tenant và side effect.** Không để một tool bị lọt qua tầng lọc hoặc session cache.
-9. **So sánh hiệu quả tổng thể.** Chỉ áp dụng giải pháp mới nếu task success và an toàn giữ được hoặc cải thiện, đồng thời token/cost/latency đạt mục tiêu.
+1. **Measure the baseline.** Record tool count, definition tokens, total input tokens, tool calls, argument errors, latency, and success rate.
+2. **Audit contract quality.** Fix duplicate tool names, vague descriptions, wrong required fields, overly generic schemas, and exposed sensitive fields.
+3. **Group by domain/permission.** For example order reads, shipping, finance, support; decide explicitly which tools can appear in each workflow.
+4. **Try per-request shortlisting.** This is low-complexity if the application already knows the request domain from a trusted source.
+5. **Try Tool Search.** Start with `lucene` or a strategy suited to your data’s language, then test different values of K.
+6. **Test no-tool cases.** Do not optimize only for questions that definitely require tools.
+7. **Evaluate multi-step tasks.** When an A → B → C chain is needed, verify discovery finds enough tools across each turn.
+8. **Test multi-tenancy and side effects.** Never let a tool leak past filtering layers or session caches.
+9. **Compare overall results.** Only adopt a new setup if task success and safety are preserved or improved while token/cost/latency targets are met.
 
-Ví dụ kết quả đo (số giả định để minh họa cách đọc):
+Example measurement output (hypothetical numbers to illustrate how to read results):
 
-| Chiến lược | Tool definition token mỗi lần gửi | Task success | p95 latency | Nhận xét |
+| Strategy | Tool definition tokens per send | Task success | p95 latency | Notes |
 |---|---:|---:|---:|---|
-| Gửi 60 tool | 15.000 | 88% | 5,4 s | Baseline |
-| Shortlist 8 tool | 2.000 | 94% | 4,6 s | Tốt nếu có routing đáng tin cậy |
-| Tool Search top-5 | Thay đổi theo vòng | 93% | 6,1 s | Token có thể giảm, thêm bước discovery |
-| Tool Search top-1 | Thay đổi theo vòng | 79% | 5,0 s | Recall quá thấp |
+| Send 60 tools | 15,000 | 88% | 5.4 s | Baseline |
+| Shortlist 8 tools | 2,000 | 94% | 4.6 s | Strong if routing is reliable |
+| Tool Search top-5 | Varies per turn | 93% | 6.1 s | Tokens may drop, adds discovery step |
+| Tool Search top-1 | Varies per turn | 79% | 5.0 s | Recall is too low |
 
-Không dùng các con số trên làm mục tiêu kỹ thuật cho mọi dự án. Chúng chỉ minh họa rằng chiến lược có token thấp nhất không nhất thiết đạt task success cao nhất và Tool Search có thể tăng latency dù giảm input token.
+Do not treat these numbers as engineering targets for every project. They merely illustrate that the lowest-token strategy does not necessarily achieve the highest task success and that Tool Search can increase latency even while lowering input tokens.
 
-## 15. Kịch bản quyết định kiến trúc
+## 15. Architecture Decision Matrix
 
-| Tình huống | Lựa chọn nên thử trước | Lý do |
+| Situation | First option to try | Reason |
 |---|---|---|
-| Dưới 10 tool, schema gọn, mục đích khác biệt | `ToolCallingAdvisor` mặc định | Ít chi phí discovery và đơn giản |
-| Nhiều domain nhưng request biết sẵn domain đáng tin cậy | Shortlist theo request | Giảm tool gửi mà không cần model tìm |
-| 30+ tool và mỗi câu hỏi chỉ dùng vài tool | `ToolSearchToolCallingAdvisor` | Progressive disclosure có khả năng giảm context bloat |
-| Nhiều tool trùng tên/ý nghĩa | Sửa tên, mô tả và chính sách version trước | Search tốt cũng khó cứu description mơ hồ |
-| Tool có nhiều arguments lồng nhau | Thiết kế lại DTO/schema | Chọn đúng tool chưa đủ nếu arguments luôn sai |
-| Multi-server MCP catalog | Lọc nguồn, namespace và Tool Search | Kiểm soát xung đột tên, quyền và kích thước catalog |
-| Tool catalog thay đổi thường xuyên | Index lifecycle và refresh policy rõ ràng | Tránh session giữ tool cũ |
-| Nhiệm vụ nhiều bước có tool phụ thuộc | Test recall nhiều vòng, K và accumulation | Cần đủ tool ở từng giai đoạn |
-| Tác vụ có rủi ro ghi dữ liệu | Tool allowlist, authorization và confirmation | Quyền thực thi phải ở server |
+| Under 10 tools, concise schemas, distinct purposes | Default `ToolCallingAdvisor` | Low discovery overhead and simple |
+| Multiple domains, trusted request domain known upfront | Per-request shortlisting | Reduces sent tools without model-driven search |
+| 30+ tools and each query uses only a few | `ToolSearchToolCallingAdvisor` | Progressive disclosure can reduce context bloat |
+| Many tools with overlapping names/meanings | Fix names, descriptions, and versioning policy first | Even good search struggles with ambiguous descriptions |
+| Tools with deeply nested arguments | Redesign DTOs/schemas | Selecting the right tool is not enough if arguments keep failing |
+| Multi-server MCP catalog | Source filtering, namespacing, and Tool Search | Controls name collisions, permissions, and catalog size |
+| Frequently changing tool catalog | Clear index lifecycle and refresh policy | Prevents sessions from holding stale tools |
+| Multi-step tasks with dependent tools | Test multi-turn recall, K, and accumulation | Need sufficient tools at each stage |
+| Tasks with write/mutation risk | Tool allowlist, authorization, and confirmation | Execution permissions must live on the server |
 
-Không bắt buộc phải chọn một cơ chế cho toàn ứng dụng. Một hệ thống có thể dùng `ChatClient` mặc định cho nhóm 5 công cụ đọc và một client khác dùng Tool Search cho catalog 100 công cụ. Quan trọng là định nghĩa chính sách công cụ nhất quán và đo được.
+You do not have to pick one mechanism for the entire application. One system can use a default `ChatClient` for a group of 5 read tools and another client with Tool Search for a 100-tool catalog. What matters is defining a consistent, measurable tool policy.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-| Sai lầm | Vì sao gây vấn đề | Cách sửa |
+| Mistake | Why it causes issues | Fix |
 |---|---|---|
-| Đăng ký mọi tool vào `defaultTools` rồi thêm `.tools(...)` | Request nhận cả hai nhóm tool | Chỉ để common tools trong defaults |
-| Dùng số tool như chỉ số duy nhất | Bỏ qua schema length, overlap và số field | Đo token definitions và semantic overlap |
-| Cắt hết description để giảm token | Tool mất ranh giới sử dụng | Viết ngắn nhưng nêu mục đích và giới hạn |
-| Để nhiều tool làm cùng việc nhưng khác version | Model không biết nên chọn version nào | Chọn version hợp lệ ở server |
-| Đặt quá nhiều field required | Model bịa dữ liệu không có | Chỉ bắt buộc input biết được; đưa internal context qua `ToolContext` |
-| Giảm K thật thấp để tiết kiệm token | Retrieval bỏ sót tool đúng | Đo `Recall@K` trên case thật |
-| Dùng index regex mặc định cho câu hỏi tự nhiên | Khó tìm theo diễn đạt khác tên tool | Chọn Lucene/vector/decision theo dữ liệu |
-| Chỉ xem token mỗi model call | Bỏ qua vòng discovery và repeat calls | Đo token và latency trên cả tác vụ |
-| Cho rằng tool được tìm thấy là đã có quyền | Tool trái quyền có thể bị thực thi | Authorization lại trong application service |
-| Bật resolver fallback để tool nào cũng gọi được | Bỏ qua giới hạn per-request tools | Giữ fallback tắt hoặc tự giới hạn resolver theo policy |
-| Không kiểm thử câu hỏi không cần tool | Tăng unnecessary calls | Thêm case `expectedTools=[]` |
-| Không quản lý session index | Tool cũ hoặc scope sai tồn tại | Session ID tin cậy, eviction và refresh policy |
+| Registering all tools in `defaultTools` then adding `.tools(...)` | Requests receive both sets of tools | Keep only common tools in defaults |
+| Using tool count as the sole metric | Ignores schema length, overlap, and field count | Measure definition tokens and semantic overlap |
+| Stripping all descriptions to save tokens | Tools lose usage boundaries | Keep them brief while stating purpose and limits |
+| Leaving multiple versions of the same tool exposed | Model cannot tell which version to choose | Select the valid version on the server |
+| Marking too many fields as required | Model fabricates missing data | Require only knowable inputs; pass internal context via `ToolContext` |
+| Setting K very low just to save tokens | Retrieval misses the right tool | Measure `Recall@K` on real cases |
+| Using default regex index for natural-language queries | Hard to match wording different from tool names | Choose Lucene/vector/decision based on your data |
+| Looking only at tokens per model call | Ignores discovery turns and repeat calls | Measure tokens and latency across the full task |
+| Assuming a discovered tool is already authorized | Unauthorized tools could execute | Re-authorize inside the application service |
+| Enabling resolver fallback so any tool can run | Bypasses per-request tool restrictions | Keep fallback off or restrict resolver by policy |
+| Skipping no-tool test cases | Increases unnecessary calls | Add `expectedTools=[]` cases |
+| Neglecting session index lifecycle | Stale tools or wrong scopes persist | Trusted session IDs, eviction, and refresh policy |
 
-## 17. Checklist trước khi đưa catalog lớn vào production
+## 17. Pre-Production Checklist for Large Catalogs
 
-- [ ] Tool names duy nhất, rõ đối tượng và hành động.
-- [ ] Description phân biệt được các tool dễ bị nhầm.
-- [ ] JSON Schema không chứa field thừa, có required/optional và kiểu đúng.
-- [ ] Đã đo token definitions theo model/provider thực tế.
-- [ ] Đã đo chất lượng tool selection với câu hỏi nhiều domain.
-- [ ] Có case không cần tool và case yêu cầu nhiều tool.
-- [ ] Tool catalog được lọc theo quyền, tenant và workflow phù hợp.
-- [ ] Tool có side effect vẫn cần authorization, idempotency và confirmation phù hợp.
-- [ ] Không bật tên-based resolver fallback ngoài ý muốn.
-- [ ] Nếu dùng Tool Search, đã chọn index phù hợp và đo `Recall@K`.
-- [ ] Có session ID tin cậy, eviction/refresh cho tool index.
-- [ ] Có số liệu input token, tổng model calls, p50/p95 latency và task success.
-- [ ] Có regression dataset khi thêm, sửa tên hoặc xóa tool.
-- [ ] Đã đo cả latency và chi phí discovery thay vì chỉ nhìn giảm token.
-- [ ] Có quan sát lỗi wrong-tool, invalid-arguments và unauthorized execution.
+- [ ] Tool names are unique and clearly identify target object and action.
+- [ ] Descriptions distinguish easily confused tools.
+- [ ] JSON Schemas contain no extraneous fields, with accurate required/optional flags and types.
+- [ ] Definition tokens measured against the actual model/provider.
+- [ ] Tool selection quality measured across multi-domain queries.
+- [ ] Both no-tool and multi-tool test cases included.
+- [ ] Tool catalog filtered appropriately by permissions, tenant, and workflow.
+- [ ] Side-effecting tools enforce authorization, idempotency, and confirmation as needed.
+- [ ] Unintended name-based resolver fallback is disabled.
+- [ ] If using Tool Search, appropriate index selected and `Recall@K` measured.
+- [ ] Trusted session IDs, eviction, and refresh handled for the tool index.
+- [ ] Metrics tracked for input tokens, total model calls, p50/p95 latency, and task success.
+- [ ] Regression dataset maintained whenever tools are added, renamed, or removed.
+- [ ] Discovery latency and cost measured alongside token savings.
+- [ ] Monitoring in place for wrong-tool, invalid-arguments, and unauthorized-execution errors.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolDefinition`, `ToolCallback`, cách truyền `.tools(...)`/`.defaultTools(...)`, vòng `ToolCallingAdvisor`, dynamic resolution và mở rộng catalog.
-- [Spring AI 2.1.0 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): `ToolSearchToolCallingAdvisor`, `ToolIndex`, auto-configuration, index strategies, session scoping, accumulation và eviction.
-- [Spring AI 2.1.0 — Dynamic Tool Discovery Guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html): ví dụ progressive tool disclosure và kết quả benchmark sơ bộ.
-- [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): xác nhận trước khi thực thi tool có tác động nghiệp vụ.
-- [Spring AI 2.1.0 — Tool Calling Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): quan sát hoạt động tool calling và chi phí/hiệu năng theo hệ thống.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): khác biệt phiên bản, trong đó Spring AI 2.x không còn `toolNames(...)` theo cách Spring AI 1.x.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolDefinition`, `ToolCallback`, passing `.tools(...)`/`.defaultTools(...)`, `ToolCallingAdvisor` loop, dynamic resolution, and scaling catalogs.
+- [Spring AI 2.1.0 — Tool Search Tool](https://docs.spring.io/spring-ai/reference/api/tools/tool-search-tool.html): `ToolSearchToolCallingAdvisor`, `ToolIndex`, auto-configuration, index strategies, session scoping, accumulation, and eviction.
+- [Spring AI 2.1.0 — Dynamic Tool Discovery Guide](https://docs.spring.io/spring-ai/reference/guides/dynamic-tool-search.html): progressive tool disclosure examples and preliminary benchmark results.
+- [Spring AI 2.1.0 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): confirmation before executing business-impacting tools.
+- [Spring AI 2.1.0 — Tool Calling Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): observing tool-calling activity and system cost/performance.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): version differences, including removal of Spring AI 1.x style `toolNames(...)` in Spring AI 2.x.
 
-**Điểm cần nhớ:** không có quy luật “càng ít tool càng tốt” hoặc “schema càng ngắn càng chính xác”. Một catalog tốt chứa đủ công cụ cần thiết, mô tả phân biệt rõ, arguments hợp lệ, được lọc theo quyền và chỉ công bố phần cần thiết ở mỗi thời điểm. Hãy dùng dữ liệu từ thử nghiệm để lựa chọn giữa gửi toàn bộ, shortlist theo request và Tool Search, rồi giữ mọi quyết định an toàn tại ứng dụng Spring AI.
-
+**Key takeaway:** there is no rule that “fewer tools is always better” or “shorter schemas are always more accurate.” A good catalog contains the tools actually needed, clearly distinguishes them with descriptions, validates arguments, filters by permissions, and discloses only what is needed at each step. Use experimental data to choose between full catalog, per-request shortlisting, and Tool Search, and keep all safety decisions inside the Spring AI application.

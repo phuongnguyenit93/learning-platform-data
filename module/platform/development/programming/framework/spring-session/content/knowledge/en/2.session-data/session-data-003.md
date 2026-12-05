@@ -1,25 +1,25 @@
-# Phiên ẩn danh, phiên đã xác thực và chuyển đổi trạng thái đăng nhập
+# Anonymous Sessions, Authenticated Sessions, and Login State Transitions
 
-Trong ứng dụng Servlet, phiên HTTP (`HttpSession`) là nơi lưu dữ liệu cần tồn tại qua nhiều request của cùng một trình duyệt. Trạng thái đăng nhập là một phần dữ liệu bảo mật có thể được lưu trong phiên, nhưng hai khái niệm này không đồng nhất: một trình duyệt có thể có phiên mà chưa đăng nhập, và một ứng dụng có thể xác thực request bằng token mà không cần phiên HTTP.
+In a Servlet application, the HTTP session (`HttpSession`) is where data that needs to persist across multiple requests from the same browser is stored. Login state is a piece of security data that can be stored in the session, though the two concepts are not identical: a browser can have a session without being logged in, and an application can authenticate requests using tokens without needing an HTTP session.
 
-Spring Session thay thế cơ chế lưu `HttpSession` mặc định của máy chủ Servlet bằng một kho phiên có thể chia sẻ, chẳng hạn Redis hoặc JDBC. Vì vậy, khi request tiếp theo được xử lý bởi instance khác, ứng dụng vẫn có thể đọc cùng dữ liệu phiên thông qua session ID trong cookie. Spring Security quản lý `SecurityContext` và quá trình xác thực; Spring Session cung cấp lớp lưu trữ phiên dùng chung. Hiểu rõ ranh giới này giúp thiết kế đúng luồng từ khách ẩn danh sang người dùng đã đăng nhập, xử lý đăng xuất và vận hành nhiều instance.
+Spring Session replaces the Servlet container's default `HttpSession` storage mechanism with a shareable session store, such as Redis or JDBC. Consequently, when the next request is handled by another instance, the application can still read the same session data via the session ID in the cookie. Spring Security manages the `SecurityContext` and the authentication process; Spring Session provides the shared session storage layer. Understanding this boundary helps you properly design the transition from anonymous guest to logged-in user, handle logout, and operate multiple instances.
 
-## 1. Phân biệt phiên HTTP và trạng thái xác thực
+## 1. Distinguishing HTTP sessions from authentication state
 
-`HttpSession` là vùng lưu trữ phía máy chủ. Trình duyệt thường giữ một cookie chứa session ID; cookie không nên chứa thông tin đăng nhập hay toàn bộ dữ liệu phiên. Khi request đến, Spring Session dùng ID đó để tìm phiên trong Redis hoặc JDBC rồi cung cấp một đối tượng `HttpSession` tương thích với Servlet API cho phần còn lại của ứng dụng.
+`HttpSession` is a server-side storage area. The browser usually holds a cookie containing the session ID; the cookie should not contain credentials or the full session payload. When a request arrives, Spring Session uses that ID to look up the session in Redis or JDBC and exposes a Servlet API-compatible `HttpSession` object to the rest of the application.
 
-`SecurityContext` là ngữ cảnh bảo mật của request. Nó chứa `Authentication`, trong đó có principal, authorities và thông tin xác thực. Với cơ chế đăng nhập dựa trên phiên, Spring Security có thể lưu `SecurityContext` vào `HttpSession` thông qua `SecurityContextRepository`, để các request sau khôi phục trạng thái đăng nhập. Khi dùng xác thực stateless, context có thể chỉ tồn tại trong phạm vi request và không được lưu vào phiên.
+`SecurityContext` is the security context of a request. It holds the `Authentication`, which includes the principal, authorities, and authentication details. With session-based login, Spring Security can store the `SecurityContext` in `HttpSession` via `SecurityContextRepository` so subsequent requests restore the logged-in state. When using stateless authentication, the context may exist only for the scope of the request and is not stored in a session.
 
-| Trạng thái | Ý nghĩa | Có bắt buộc có `HttpSession` không? |
+| State | Meaning | Is an `HttpSession` required? |
 | --- | --- | --- |
-| Chưa có phiên | Request chưa tạo hoặc chưa gửi session ID hợp lệ | Không |
-| Phiên ẩn danh | Có thể có dữ liệu phiên, nhưng người dùng chưa xác thực | Không bắt buộc |
-| Phiên đã xác thực | Phiên có thể lưu `SecurityContext` của người dùng đã đăng nhập | Thường có trong ứng dụng đăng nhập bằng session |
-| Phiên hết hạn hoặc bị vô hiệu hóa | Session ID không còn ánh xạ tới phiên hợp lệ | Không còn phiên hợp lệ |
+| No session | Request has not created or sent a valid session ID | No |
+| Anonymous session | May hold session data, but the user is not authenticated | Optional |
+| Authenticated session | Session may store the `SecurityContext` of the logged-in user | Typically yes in session-based login apps |
+| Expired or invalidated session | Session ID no longer maps to a valid session | No valid session remains |
 
-Spring Security thường biểu diễn người chưa đăng nhập bằng `AnonymousAuthenticationToken`. Token này giúp các quy tắc phân quyền xử lý request nhất quán, nhưng không có nghĩa người dùng đã đăng nhập. Đặc biệt, không nên chỉ kiểm tra `authentication.isAuthenticated()` để kết luận người dùng đã đăng nhập: token ẩn danh cũng có thể trả về `true` cho thuộc tính đó.
+Spring Security commonly represents an unauthenticated user with an `AnonymousAuthenticationToken`. This token lets authorization rules handle requests consistently, but it does not mean the user has logged in. In particular, do not check `authentication.isAuthenticated()` alone to conclude a user is logged in: an anonymous token can also return `true` for that property.
 
-Khi cần phân biệt người dùng đã xác thực với người ẩn danh trong mã ứng dụng, có thể dùng `AuthenticationTrustResolver`:
+When you need to distinguish an authenticated user from an anonymous user in application code, you can use `AuthenticationTrustResolver`:
 
 ```java
 Authentication authentication =
@@ -33,95 +33,95 @@ boolean isFullyAuthenticated =
         trustResolver.isFullyAuthenticated(authentication);
 ```
 
-`isAuthenticated` loại trừ trạng thái ẩn danh. `isFullyAuthenticated` còn loại trừ xác thực kiểu remember-me. Nếu chính sách nghiệp vụ phân biệt người dùng đăng nhập bằng mật khẩu với người dùng được nhớ đăng nhập, hãy chọn phép kiểm tra phù hợp thay vì tự suy luận từ tên principal.
+`isAuthenticated` excludes anonymous state. `isFullyAuthenticated` also excludes remember-me authentication. If business policy distinguishes password-authenticated users from remember-me users, choose the appropriate check instead of inferring it from the principal name.
 
-## 2. Phiên ẩn danh được tạo khi nào?
+## 2. When is an anonymous session created?
 
-Một request truy cập trang công khai không nhất thiết tạo `HttpSession`. Nếu ứng dụng không cần lưu trạng thái qua request, Spring Session có thể không phải tạo bản ghi phiên. Tuy nhiên, request công khai vẫn có thể tạo phiên khi một thành phần gọi `request.getSession()`, lưu flash attribute, lưu request ban đầu để chuyển hướng sau đăng nhập, hoặc lưu CSRF token bằng cơ chế dựa trên session.
+A request accessing a public page does not necessarily create an `HttpSession`. If the application does not need to retain state across requests, Spring Session may not have to create a session record. However, a public request can still create a session when a component calls `request.getSession()`, stores flash attributes, saves the original request for post-login redirection, or stores a CSRF token using a session-based repository.
 
-Vì thế, `permitAll()` chỉ cho phép truy cập tài nguyên; nó không cam kết rằng request sẽ không tạo phiên. Ngược lại, một phiên tồn tại cũng không chứng minh người dùng đã đăng nhập. Khi điều tra vì sao Redis hoặc JDBC xuất hiện nhiều phiên ẩn danh, hãy kiểm tra các filter, controller và cơ chế lưu CSRF/request cache trước khi kết luận có lỗi xác thực.
+Therefore, `permitAll()` only permits access to a resource; it does not guarantee that the request will not create a session. Conversely, the existence of a session does not prove that the user is logged in. When investigating why Redis or JDBC accumulates many anonymous sessions, check filters, controllers, and CSRF/request-cache storage mechanisms before concluding there is an authentication bug.
 
-Nếu chỉ muốn kiểm tra phiên hiện có mà không tạo phiên mới, dùng `getSession(false)`:
+If you only want to inspect an existing session without creating a new one, use `getSession(false)`:
 
 ```java
 HttpSession session = request.getSession(false);
 if (session == null) {
-    // Request chưa gắn với một phiên HTTP hiện có.
+    // Request is not yet associated with an existing HTTP session.
 } else {
-    // Có thể đọc các thuộc tính phiên đã được lưu.
+    // Previously stored session attributes can be read.
 }
 ```
 
-Spring Security điều khiển chính sách tạo và sử dụng phiên qua `SessionCreationPolicy`:
+Spring Security controls session creation and usage policy via `SessionCreationPolicy`:
 
-| Chính sách | Hành vi chính |
+| Policy | Primary behavior |
 | --- | --- |
-| `ALWAYS` | Luôn tạo phiên HTTP |
-| `IF_REQUIRED` | Chỉ tạo phiên khi cần; thường phù hợp với ứng dụng web dùng form login |
-| `NEVER` | Không chủ động tạo phiên, nhưng vẫn sử dụng phiên đã tồn tại |
-| `STATELESS` | Không dùng `HttpSession` để lưu `SecurityContext` cho xác thực của Spring Security |
+| `ALWAYS` | Always creates an HTTP session |
+| `IF_REQUIRED` | Creates a session only when needed; typically suits web apps using form login |
+| `NEVER` | Does not proactively create a session, but still uses an existing one |
+| `STATELESS` | Does not use `HttpSession` to store `SecurityContext` for Spring Security authentication |
 
-`STATELESS` là lựa chọn thường gặp cho API dùng bearer token. Nó không cấm mã nghiệp vụ tự sử dụng `HttpSession` cho một mục đích khác, nhưng nếu mục tiêu là API stateless thì không nên vô tình lưu trạng thái đăng nhập vào session. Hãy chọn chính sách theo cách xác thực thực tế của từng security filter chain.
+`STATELESS` is a common choice for APIs using bearer tokens. It does not forbid business code from using `HttpSession` for another purpose, though if the goal is a stateless API, avoid inadvertently storing login state in a session. Choose the policy based on the actual authentication mechanism of each security filter chain.
 
-## 3. Chuyển từ ẩn danh sang đã xác thực
+## 3. Transitioning from anonymous to authenticated
 
-Một luồng form login điển hình có các bước sau:
+A typical form login flow consists of the following steps:
 
-1. Trình duyệt gửi request chưa có thông tin đăng nhập. Spring Security thiết lập trạng thái ẩn danh cho request. Tùy ứng dụng, request này có thể chưa có session hoặc đã có session để lưu CSRF token, giỏ hàng hay request cần quay lại.
-2. Người dùng gửi thông tin đăng nhập. `AuthenticationManager` chuyển yêu cầu xác thực đến `AuthenticationProvider` phù hợp để kiểm tra thông tin và tạo `Authentication` đã xác thực nếu thành công.
-3. Spring Security áp dụng chiến lược bảo vệ chống session fixation. Với Servlet 3.1 trở lên, chiến lược mặc định thường đổi session ID bằng `changeSessionId()`. ID cũ không còn được dùng để tiếp tục phiên đã xác thực.
-4. `SecurityContext` chứa `Authentication` mới được lưu qua `SecurityContextRepository` theo cấu hình của security filter chain. Với ứng dụng dùng session, dữ liệu này được lưu trong `HttpSession`, rồi Spring Session ghi vào kho chia sẻ.
-5. Response trả cookie mang session ID mới. Ở request tiếp theo, trình duyệt gửi cookie đó; bất kỳ instance nào có cùng cấu hình Spring Session và kết nối tới cùng kho dữ liệu đều có thể khôi phục phiên và trạng thái đăng nhập.
+1. The browser sends a request without login credentials. Spring Security sets up anonymous state for the request. Depending on the application, this request may have no session yet or may already have a session storing a CSRF token, shopping cart, or saved return request.
+2. The user submits login credentials. `AuthenticationManager` delegates the authentication request to an appropriate `AuthenticationProvider` to validate the credentials and produce an authenticated `Authentication` upon success.
+3. Spring Security applies a session fixation protection strategy. On Servlet 3.1+, the default strategy typically rotates the session ID via `changeSessionId()`. The old ID can no longer be used to continue the authenticated session.
+4. The `SecurityContext` containing the new `Authentication` is saved via `SecurityContextRepository` according to the security filter chain configuration. In session-based apps, this data is stored in `HttpSession`, which Spring Session writes to the shared store.
+5. The response returns a cookie carrying the new session ID. On the next request, the browser sends that cookie; any instance with matching Spring Session configuration connected to the same data store can restore the session and login state.
 
-Sơ đồ dưới đây mô tả đường đi phổ biến khi người dùng đăng nhập ở instance A rồi gửi request tiếp theo tới instance B:
+The diagram below illustrates the common path when a user logs in on instance A and sends the next request to instance B:
 
 ```mermaid
 sequenceDiagram
-    participant Browser as Trình duyệt
+    participant Browser as Browser
     participant A as Instance A
-    participant Store as Redis hoặc JDBC
+    participant Store as Redis or JDBC
     participant B as Instance B
-    Browser->>A: GET trang công khai
-    A->>Store: Đọc phiên nếu request có session ID
-    Store-->>A: Dữ liệu phiên hoặc không có
-    A-->>Browser: Trang đăng nhập / form
-    Browser->>A: POST thông tin đăng nhập
-    A->>A: AuthenticationManager xác thực
-    A->>A: Đổi session ID và lưu SecurityContext
-    A->>Store: Lưu phiên đã xác thực
-    Store-->>A: Lưu thành công
-    A-->>Browser: Set-Cookie với session ID mới
-    Browser->>B: Request kèm cookie mới
-    B->>Store: Tải phiên theo session ID
-    Store-->>B: Phiên có SecurityContext
-    B-->>Browser: Xử lý như người dùng đã đăng nhập
+    Browser->>A: GET public page
+    A->>Store: Read session if request carries session ID
+    Store-->>A: Session data or none
+    A-->>Browser: Login page / form
+    Browser->>A: POST login credentials
+    A->>A: AuthenticationManager authenticates
+    A->>A: Rotate session ID and save SecurityContext
+    A->>Store: Save authenticated session
+    Store-->>A: Save succeeded
+    A-->>Browser: Set-Cookie with new session ID
+    Browser->>B: Request with new cookie
+    B->>Store: Load session by session ID
+    Store-->>B: Session containing SecurityContext
+    B-->>Browser: Handle as logged-in user
 ```
 
-Đổi session ID sau đăng nhập là biện pháp quan trọng chống session fixation: kẻ tấn công không thể chuẩn bị trước một ID rồi dựa vào việc nạn nhân đăng nhập để tiếp tục dùng chính ID đó. Chiến lược `changeSessionId` giữ nguyên đối tượng phiên và các thuộc tính của nó trong khi thay ID. Các chiến lược khác như `migrateSession` hoặc `newSession` có quy tắc giữ thuộc tính khác nhau; nếu đổi chiến lược, cần kiểm tra rõ dữ liệu ẩn danh nào được phép mang sang phiên đã xác thực. Không nên mặc định mọi thuộc tính phiên đều được giữ hoặc đều bị xóa.
+Rotating the session ID after login is an essential defense against session fixation: an attacker cannot pre-seed an ID and rely on the victim logging in to continue using that same ID. The `changeSessionId` strategy preserves the session object and its attributes while changing the ID. Other strategies such as `migrateSession` or `newSession` have different attribute-retention rules; if changing the strategy, explicitly verify which anonymous data is allowed to carry over into the authenticated session. Do not assume all session attributes are automatically kept or cleared.
 
-Trong luồng xác thực tùy biến, hãy bảo đảm mã đăng nhập lưu `SecurityContext` vào đúng `SecurityContextRepository`. Chỉ đặt `Authentication` vào `SecurityContextHolder` trong một request không đủ để bảo đảm request tiếp theo vẫn đăng nhập, nhất là với cấu hình Spring Security yêu cầu lưu context tường minh. Các cơ chế đăng nhập dựng sẵn như form login đã tích hợp quy trình lưu context.
+In custom authentication flows, ensure your login code saves `SecurityContext` into the proper `SecurityContextRepository`. Merely placing `Authentication` in `SecurityContextHolder` during one request is not sufficient to ensure the next request remains logged in, especially with Spring Security configurations that require explicit context saving. Built-in login mechanisms such as form login already integrate context saving.
 
-## 4. Cấu hình Spring Session và Spring Security
+## 4. Configuring Spring Session and Spring Security
 
-Ví dụ dưới đây dùng Spring Boot với Spring Session Data Redis. Cần có dependency Spring Session Redis và cấu hình kết nối Redis của ứng dụng. Khi dependency và cấu hình phù hợp đã có, Spring Boot có thể tự cấu hình repository và `SessionRepositoryFilter`.
+The example below uses Spring Boot with Spring Session Data Redis. The Spring Session Redis dependency and Redis connection configuration must be present. Once the dependency and matching configuration are in place, Spring Boot can auto-configure the repository and `SessionRepositoryFilter`.
 
 ```properties
-# Thời gian không hoạt động tối đa của phiên
+# Maximum session inactivity duration
 spring.session.timeout=30m
 
-# Namespace giúp phân biệt phiên của ứng dụng trong Redis dùng chung
+# Namespace distinguishes this application's sessions in shared Redis
 spring.session.redis.namespace=portal:sessions
 
-# Cookie chỉ mang session ID
+# Cookie carries only the session ID
 server.servlet.session.cookie.name=SESSION
 server.servlet.session.cookie.http-only=true
 server.servlet.session.cookie.secure=true
 server.servlet.session.cookie.same-site=lax
 ```
 
-Trong môi trường production, cookie nên được gửi qua HTTPS (`secure=true`), không cho JavaScript đọc (`http-only=true`) và có chính sách `SameSite` phù hợp. `Lax` thường phù hợp với điều hướng web thông thường. Nếu luồng đăng nhập liên miền cần `SameSite=None`, cookie cũng phải dùng `Secure`; đồng thời cần rà soát CSRF và cấu hình CORS theo kiến trúc thực tế. Không tắt `Secure` trên production chỉ vì ứng dụng chạy sau proxy kết thúc TLS; hãy cấu hình proxy và ứng dụng để nhận biết đúng HTTPS.
+In production, cookies should be transmitted over HTTPS (`secure=true`), inaccessible to JavaScript (`http-only=true`), and configured with an appropriate `SameSite` policy. `Lax` usually fits standard web navigation. If cross-domain login flows require `SameSite=None`, the cookie must also use `Secure`; additionally, review CSRF and CORS configuration against your actual architecture. Do not disable `Secure` in production simply because the app runs behind a TLS-terminating proxy; configure the proxy and application to properly recognize HTTPS.
 
-Ví dụ cấu hình Spring Security cho ứng dụng web dùng session:
+Example Spring Security configuration for a session-based web application:
 
 ```java
 @Bean
@@ -146,21 +146,21 @@ SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Tên cookie trong `deleteCookies` phải khớp với tên cookie thực tế. Nếu dùng tên mặc định khác, hãy điều chỉnh theo `CookieSerializer` hoặc cấu hình Servlet. Ví dụ trên giả định cookie được đặt tên `SESSION` như phần properties. Giữ CSRF protection cho form login và các request thay đổi dữ liệu; không loại bỏ CSRF chỉ để làm cho request đăng nhập hoặc đăng xuất dễ kiểm thử.
+The cookie name in `deleteCookies` must match the actual cookie name. If using another name, adjust it according to your `CookieSerializer` or Servlet configuration. The example above assumes the cookie is named `SESSION` as shown in the properties snippet. Keep CSRF protection enabled for form login and state-changing requests; do not disable CSRF just to make login or logout requests easier to test.
 
-Với JDBC, dùng dependency Spring Session JDBC và cấu hình datasource/schema tương ứng. Spring Session cung cấp schema bảng phiên cho các hệ quản trị được hỗ trợ; triển khai cần áp dụng schema phù hợp, cấp quyền truy cập và kiểm tra tác vụ dọn phiên hết hạn. Không cấu hình đồng thời nhiều cơ chế repository ngoài ý muốn. Nếu tự cấu hình bằng `@EnableRedisHttpSession` hoặc `@EnableJdbcHttpSession`, hãy làm theo một đường cấu hình nhất quán và kiểm tra bean repository thực tế mà ứng dụng sử dụng.
+With JDBC, add the Spring Session JDBC dependency and configure the corresponding datasource/schema. Spring Session ships session table schemas for supported databases; deployments must apply the appropriate schema, grant permissions, and verify expired-session cleanup jobs. Avoid inadvertently configuring multiple repository mechanisms at the same time. If configuring manually via `@EnableRedisHttpSession` or `@EnableJdbcHttpSession`, follow one consistent configuration path and verify the actual repository bean used by the application.
 
-## 5. Thời hạn, cookie và sự kiện vòng đời
+## 5. Lifetime, cookies, and lifecycle events
 
-Thời hạn phiên thường được điều khiển bởi `maxInactiveInterval`. Mỗi lần phiên được truy cập theo cơ chế repository, thời gian hết hạn do không hoạt động có thể được gia hạn theo cấu hình. Redis thường biểu diễn thời hạn bằng TTL của key; JDBC lưu thông tin thời điểm hết hạn và cần cơ chế dọn dữ liệu cũ. Cần phân biệt ba mốc:
+Session lifetime is typically governed by `maxInactiveInterval`. Each time a session is accessed through the repository mechanism, its inactivity expiration may be extended per configuration. Redis usually represents lifetime via key TTL; JDBC stores the expiration timestamp and requires a cleanup mechanism for stale records. Distinguish three lifetimes:
 
-- **Idle timeout**: thời gian tối đa phiên không được sử dụng. Đây là ý nghĩa chính của `maxInactiveInterval`.
-- **Cookie lifetime**: thời gian trình duyệt giữ cookie. Cookie session có thể mất khi đóng trình duyệt; cookie có `Max-Age` có thể được giữ lâu hơn. Cookie còn tồn tại không có nghĩa phiên trên máy chủ còn hợp lệ.
-- **Absolute lifetime**: tuổi thọ tối đa tính từ lúc đăng nhập, kể cả khi người dùng hoạt động liên tục. Idle timeout không tự thay thế chính sách này; nếu nghiệp vụ yêu cầu, cần bổ sung mốc tạo/đăng nhập và kiểm tra tuổi thọ tuyệt đối.
+- **Idle timeout**: maximum time a session goes unused. This is the primary meaning of `maxInactiveInterval`.
+- **Cookie lifetime**: how long the browser retains the cookie. A session cookie may be discarded when closing the browser; a cookie with `Max-Age` can persist longer. A cookie still existing does not mean the server-side session is still valid.
+- **Absolute lifetime**: maximum lifespan measured from login, even if the user remains continuously active. Idle timeout does not automatically replace this policy; if business rules require it, record a creation/login timestamp and enforce an absolute age check.
 
-Không nên coi cookie `Max-Age` là cơ chế duy nhất để hết hạn đăng nhập. Máy chủ phải từ chối session đã hết hạn hoặc bị xóa, kể cả khi trình duyệt vẫn gửi cookie cũ. Khi cần thu hồi toàn bộ phiên của một tài khoản, ứng dụng phải có cơ chế tìm và vô hiệu hóa các phiên liên quan; xóa cookie ở một trình duyệt chỉ xử lý phía client đó.
+Do not rely on cookie `Max-Age` as the sole mechanism for expiring logins. The server must reject expired or deleted sessions even if the browser still sends an old cookie. When all sessions of an account need to be revoked, the application must have a way to locate and invalidate the associated sessions; clearing the cookie in one browser only affects that client.
 
-Spring Session phát các sự kiện vòng đời như `SessionCreatedEvent`, `SessionDeletedEvent` và `SessionExpiredEvent` khi repository hỗ trợ và nhận được tín hiệu tương ứng. Có thể lắng nghe để cập nhật số liệu, audit hoặc thu hồi tài nguyên phụ:
+Spring Session emits lifecycle events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent` when the repository supports and receives the corresponding signals. You can listen to them to update metrics, audit logs, or reclaim auxiliary resources:
 
 ```java
 @Component
@@ -168,80 +168,80 @@ class SessionLifecycleListener {
 
     @EventListener
     void onCreated(SessionCreatedEvent event) {
-        // Ghi nhận số phiên mới, không ghi session ID thô vào log.
+        // Record new session count; do not log raw session IDs.
     }
 
     @EventListener
     void onExpired(SessionExpiredEvent event) {
-        // Cập nhật số liệu hoặc xử lý tài nguyên liên quan.
+        // Update metrics or clean up related resources.
     }
 
     @EventListener
     void onDeleted(SessionDeletedEvent event) {
-        // Ghi nhận phiên đã bị xóa chủ động.
+        // Record explicitly deleted session.
     }
 }
 ```
 
-Với Redis, sự kiện hết hạn phụ thuộc vào keyspace notifications và cấu hình listener của Spring Session. Hãy xác nhận Redis cho phép các thông báo cần thiết trong môi trường triển khai; nếu thiếu, phiên vẫn có thể hết hạn theo TTL nhưng ứng dụng không nhận được sự kiện hết hạn để cập nhật hệ thống phụ trợ. Sự kiện cũng không nên là cơ chế duy nhất để bảo vệ tài nguyên: mọi thao tác nhạy cảm vẫn phải kiểm tra trạng thái xác thực và quyền truy cập ở thời điểm thực hiện.
+With Redis, expiration events depend on keyspace notifications and Spring Session listener configuration. Confirm Redis enables the necessary notifications in the deployment environment; if missing, sessions still expire by TTL, but the application will not receive expiration events to update auxiliary systems. Events should also never be the sole mechanism protecting resources: every sensitive operation must still verify authentication state and permissions at execution time.
 
-## 6. Đăng xuất và thu hồi phiên
+## 6. Logout and session revocation
 
-Đăng xuất bằng session cần thực hiện đồng bộ các việc sau:
+Session-based logout needs to perform the following actions consistently:
 
-1. Xóa `SecurityContext` hiện tại để request sau không tiếp tục dùng thông tin xác thực cũ.
-2. Vô hiệu hóa `HttpSession` hoặc xóa session khỏi repository để session ID cũ không còn khôi phục được trạng thái đăng nhập.
-3. Gửi response xóa cookie session ở trình duyệt.
-4. Nếu ứng dụng có phiên phụ thuộc như WebSocket, cache quyền hoặc token phụ, xử lý thu hồi các tài nguyên đó theo thiết kế.
+1. Clear the current `SecurityContext` so subsequent processing does not reuse old authentication details.
+2. Invalidate `HttpSession` or delete the session from the repository so the old session ID can no longer restore login state.
+3. Send a response deleting the session cookie in the browser.
+4. If the application maintains dependent sessions such as WebSockets, permission caches, or secondary tokens, revoke those resources per design.
 
-Cấu hình `logout` trong ví dụ trước yêu cầu Spring Security vô hiệu hóa session, xóa authentication và xóa cookie `SESSION`. Có thể kiểm tra kết quả bằng cách gửi lại cookie cũ sau logout: request phải được xem như chưa đăng nhập. Nếu ứng dụng chỉ xóa cookie mà không vô hiệu hóa phiên trên server, người giữ bản sao cookie cũ vẫn có thể dùng phiên cho tới khi nó hết hạn.
+The `logout` configuration in the previous example instructs Spring Security to invalidate the session, clear authentication, and delete the `SESSION` cookie. You can verify the outcome by resending the old cookie after logout: the request must be treated as unauthenticated. If the application only deletes the cookie without invalidating the server-side session, anyone holding a copy of the old cookie can keep using the session until it expires.
 
-Trong hệ thống nhiều instance, thao tác xóa phải đi tới kho phiên chia sẻ. Khi instance A đăng xuất, instance B cần thấy session không còn hợp lệ ở request tiếp theo. Không dựa vào bộ nhớ cục bộ của một instance để quyết định phiên đã bị thu hồi hay chưa.
+In a multi-instance system, the deletion must reach the shared session store. When instance A logs out, instance B must observe the session as invalid on the next request. Do not rely on one instance's local memory to decide whether a session has been revoked.
 
-## 7. Kiểm thử luồng ẩn danh, đăng nhập và nhiều instance
+## 7. Testing anonymous, login, and multi-instance flows
 
-Kiểm thử nên xác minh cả trạng thái bảo mật lẫn dữ liệu phiên. Một bộ kiểm thử hữu ích thường bao gồm:
+Tests should verify both security state and session data. A useful test suite typically includes:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Request công khai lần đầu | Truy cập được; xác định rõ ứng dụng có tạo session hay không |
-| Request tới tài nguyên cần đăng nhập | Người ẩn danh bị chuyển tới login hoặc nhận mã từ chối phù hợp |
-| Đăng nhập thành công | Authentication được lưu; session ID được đổi theo chiến lược fixation |
-| Request sau đăng nhập | Người dùng được nhận diện và có đúng authorities |
-| Đăng xuất | Session cũ không còn xác thực; cookie bị xóa |
-| Hết idle timeout | Session cũ không còn khôi phục trạng thái đăng nhập |
-| Request qua instance khác | Instance thứ hai đọc được cùng phiên từ Redis/JDBC |
-| Hai request đồng thời | Không mất dữ liệu quan trọng do cập nhật thuộc tính phiên cạnh tranh |
+| Initial public request | Accessible; clearly verify whether the app creates a session or not |
+| Request to protected resource | Anonymous user is redirected to login or receives the appropriate denial code |
+| Successful login | Authentication is saved; session ID is rotated per the fixation strategy |
+| Post-login request | User is recognized and has the expected authorities |
+| Logout | Old session is no longer authenticated; cookie is deleted |
+| Idle timeout expiration | Old session no longer restores login state |
+| Request via another instance | Second instance reads the same session from Redis/JDBC |
+| Two concurrent requests | Important data is not lost due to competing session attribute updates |
 
-MockMvc và `MockHttpSession` phù hợp để kiểm tra quy tắc phân quyền, controller và một phần luồng session. Tuy nhiên, chúng không chứng minh Redis/JDBC hoạt động đúng giữa nhiều tiến trình. Đối với kiểm thử tích hợp, chạy ít nhất hai application context hoặc hai instance dùng chung một Redis/JDBC thật (có thể cấp qua Testcontainers), đăng nhập ở instance thứ nhất rồi gửi cookie nhận được tới instance thứ hai. Kiểm tra thêm trường hợp logout ở instance thứ nhất và request bằng cookie cũ tới instance thứ hai.
+MockMvc and `MockHttpSession` are well suited for testing authorization rules, controllers, and parts of the session flow. However, they do not prove that Redis or JDBC behaves correctly across multiple processes. For integration testing, run at least two application contexts or two instances sharing a real Redis/JDBC store (which can be provisioned via Testcontainers), log in on the first instance, and send the received cookie to the second instance. Also test logging out on the first instance and sending a request with the old cookie to the second instance.
 
-Các request giả lập bằng `SecurityMockMvcRequestPostProcessors.user(...)` hữu ích để kiểm tra quyền của controller, nhưng thường không chạy toàn bộ quy trình form login, đổi session ID và lưu `SecurityContext` vào repository. Vì vậy, hãy có ít nhất một kiểm thử đăng nhập thực tế qua endpoint `/login` nếu cần xác nhận hành vi chuyển đổi phiên.
+Mocked requests via `SecurityMockMvcRequestPostProcessors.user(...)` are helpful for checking controller authorization, though they typically bypass the full form login process, session ID rotation, and saving `SecurityContext` to the repository. Therefore, include at least one real login test through the `/login` endpoint when verifying session transition behavior.
 
-Để kiểm tra session fixation, tạo trước một session ẩn danh, ghi nhận ID, thực hiện đăng nhập thành công và xác minh ID sau đăng nhập đã thay đổi khi chiến lược là `changeSessionId`. Đồng thời kiểm tra thuộc tính ẩn danh nào cần được giữ, chẳng hạn giỏ hàng, đã được chuyển đúng theo chính sách. Đối với timeout, cấu hình khoảng thời gian ngắn trong môi trường kiểm thử hoặc kiểm tra metadata TTL của repository; tránh để kiểm thử phụ thuộc vào một khoảng chờ dài và không ổn định.
+To test session fixation, first establish an anonymous session, record its ID, perform a successful login, and verify that the post-login ID changed when using the `changeSessionId` strategy. Also verify which anonymous attributes intended to be retained, such as a shopping cart, were carried over according to policy. For timeouts, configure a short duration in the test environment or inspect repository TTL metadata; avoid making tests depend on long, flaky waits.
 
-## 8. Vận hành và lỗi thường gặp
+## 8. Operations and common issues
 
-**Người dùng đăng nhập thành công nhưng request kế tiếp thành ẩn danh.** Kiểm tra response đăng nhập có `Set-Cookie` không, trình duyệt có lưu và gửi cookie không, cookie có đúng `Path`, `Domain`, `SameSite` và `Secure` không, và request có tới cùng namespace repository không. Nếu dùng luồng xác thực tùy biến, kiểm tra `SecurityContextRepository` đã lưu context hay chưa.
+**User logs in successfully, but the next request becomes anonymous.** Check whether the login response includes `Set-Cookie`, whether the browser stores and sends the cookie, whether the cookie has the right `Path`, `Domain`, `SameSite`, and `Secure` attributes, and whether requests reach the same repository namespace. If using a custom authentication flow, check whether `SecurityContextRepository` saved the context.
 
-**Phiên có trên instance A nhưng không có trên instance B.** Kiểm tra cả hai instance dùng cùng Redis/JDBC, cùng namespace, cùng cấu hình serializer và cùng cách giải mã dữ liệu phiên. Xác nhận `SessionRepositoryFilter` được cài trước các filter hoặc thành phần cần truy cập `HttpSession`. Sticky session của load balancer không thay thế được kho phiên chia sẻ; nếu hệ thống phụ thuộc sticky session, lỗi có thể chỉ xuất hiện khi request chuyển sang node khác.
+**Session exists on instance A but not on instance B.** Check that both instances use the same Redis/JDBC store, the same namespace, the same serializer configuration, and the same decoding setup for session data. Verify that `SessionRepositoryFilter` is registered ahead of filters or components accessing `HttpSession`. Load balancer sticky sessions are not a substitute for a shared session store; if the system relies on sticky sessions, failures may appear only when requests fail over to another node.
 
-**Số lượng phiên tăng bất thường.** Tìm nơi gọi `getSession()` hoặc ghi thuộc tính session trên các request công khai. Kiểm tra request cache, CSRF token repository, thời hạn không hoạt động và tác vụ dọn phiên. Không xóa dữ liệu Redis/JDBC hàng loạt để xử lý triệu chứng vì có thể đăng xuất toàn bộ người dùng.
+**Abnormal growth in session count.** Locate places calling `getSession()` or writing session attributes on public requests. Inspect the request cache, CSRF token repository, inactivity timeout, and session cleanup tasks. Do not bulk-delete Redis/JDBC data to treat the symptom, as doing so can log out all active users.
 
-**Logout xong vẫn truy cập được.** Kiểm tra server đã vô hiệu hóa session trong repository chưa, cookie có được xóa đúng tên và path không, và request kiểm tra có vô tình đăng nhập lại bằng cơ chế remember-me hoặc token khác không. Thử gửi trực tiếp cookie cũ tới một instance khác để xác nhận thu hồi ở phía server.
+**Access still works after logout.** Verify that the server invalidated the session in the repository, that the cookie was deleted with the exact name and path, and that the verification request is not inadvertently re-authenticating via remember-me or another token mechanism. Try sending the old cookie directly to a different instance to confirm server-side revocation.
 
-**Lỗi giải tuần tự hoặc dữ liệu phiên không tương thích sau triển khai.** Các instance phải tương thích với kiểu dữ liệu được lưu trong session. Tránh lưu object lớn, entity ORM gắn với persistence context, stream, connection hoặc object phụ thuộc phiên bản lớp. Ưu tiên lưu ID và dữ liệu nhỏ, ổn định; khi thay đổi cấu trúc object, cần kế hoạch tương thích hoặc dọn phiên cũ có kiểm soát.
+**Deserialization errors or incompatible session data after deployment.** Instances must be compatible with the data types stored in the session. Avoid storing large objects, ORM entities bound to a persistence context, streams, connections, or class-version-sensitive objects. Prefer storing IDs and small, stable data; when changing object structures, plan for backward compatibility or controlled cleanup of legacy sessions.
 
-**Cập nhật phiên bị ghi đè khi có request đồng thời.** Một trình duyệt có thể gửi nhiều request cùng session ID. Không dùng session như kho dữ liệu giao dịch cho các cập nhật quan trọng. Thiết kế thao tác nghiệp vụ có tính nguyên tử ở database hoặc dịch vụ chuyên trách; chỉ giữ trạng thái điều hướng và dữ liệu ngắn hạn trong session.
+**Session updates overwritten during concurrent requests.** A single browser can send multiple requests carrying the same session ID. Do not use the session as a transactional store for critical updates. Design atomic business operations in the database or dedicated service; keep only navigation state and short-lived data in the session.
 
-Session ID là thông tin xác thực dạng bearer: ai sở hữu ID hợp lệ có thể được nhận diện như chủ phiên. Không ghi giá trị cookie hoặc session ID đầy đủ vào log, không đưa ID vào URL, chỉ truyền qua TLS và đặt cookie với các thuộc tính bảo mật phù hợp. Giữ session ngắn gọn, giới hạn thời hạn, đổi ID sau xác thực và vô hiệu hóa phiên khi đăng xuất hoặc khi chính sách bảo mật yêu cầu thu hồi.
+A session ID is a bearer credential: anyone holding a valid ID can be recognized as the session owner. Do not log full cookie values or session IDs, do not place IDs in URLs, transmit them only over TLS, and set cookies with proper security flags. Keep sessions concise, bound their lifetime, rotate IDs after authentication, and invalidate sessions on logout or when security policy requires revocation.
 
-## 9. Quy trình kiểm tra trước khi đưa lên production
+## 9. Pre-production checklist
 
-- Xác định rõ ứng dụng dùng session-based login hay stateless token cho từng security filter chain.
-- Xác nhận Redis/JDBC là repository thực tế của `HttpSession`, mọi instance dùng chung namespace và serializer tương thích.
-- Xác nhận chính sách tạo session, session fixation, idle timeout và absolute lifetime phù hợp với yêu cầu bảo mật.
-- Kiểm tra cookie có `HttpOnly`, `Secure`, `SameSite`, `Path` và `Domain` đúng với topology triển khai.
-- Kiểm thử đăng nhập, request qua node khác, timeout, logout và sử dụng lại cookie cũ.
-- Theo dõi số phiên, lỗi repository, TTL, kết nối kho dữ liệu và sự kiện hết hạn; không ghi session ID thô vào log.
+- Clearly define whether the application uses session-based login or stateless tokens for each security filter chain.
+- Confirm Redis/JDBC is the actual `HttpSession` repository, and all instances share the same namespace and compatible serializer.
+- Confirm session creation policy, session fixation, idle timeout, and absolute lifetime match security requirements.
+- Verify cookies have `HttpOnly`, `Secure`, `SameSite`, `Path`, and `Domain` matching the deployment topology.
+- Test login, cross-node requests, timeout, logout, and reuse of an old cookie.
+- Monitor session count, repository errors, TTL, data store connections, and expiration events; never log raw session IDs.
 
-Khi các điểm này được thiết kế cùng nhau, phiên ẩn danh có thể giữ trạng thái cần thiết cho trải nghiệm trước đăng nhập, quá trình xác thực chuyển sang một session ID được bảo vệ, và các instance Spring độc lập có thể tiếp tục xử lý người dùng dựa trên cùng dữ liệu phiên được chia sẻ.
+When these pieces are designed together, anonymous sessions can hold the state needed for pre-login experiences, authentication transitions to a protected session ID, and independent Spring instances can continue serving the user using the same shared session data.

@@ -1,27 +1,27 @@
-# Xử lý tác vụ dài, tiến độ và yêu cầu hủy
+# Handling Long-Running Tasks, Progress, and Cancellation Requests
 
-Một command Spring Shell có thể phải xuất hàng nghìn bản ghi, đồng bộ dữ liệu, tạo bản backup hoặc gọi một dịch vụ từ xa. Nếu thực hiện toàn bộ công việc ngay trên luồng xử lý command, terminal có thể không phản hồi trong thời gian dài. Người dùng không biết tác vụ còn chạy hay đã treo, cũng không có cách yêu cầu dừng an toàn.
+A Spring Shell command may need to export thousands of records, synchronize data, create backups, or invoke a remote service. Running all that work directly on the command processing thread can leave the terminal unresponsive for a long time. Users cannot tell whether the task is still running or hung, and they have no way to request a safe stop.
 
-Khi tích hợp với Spring, hãy tách phần thực thi tác vụ khỏi phần hiển thị CLI. **TaskExecutor** chạy công việc trên worker thread; service báo tiến độ theo các mốc nghiệp vụ; **ProgressView** hiển thị tiến độ trong terminal; một tín hiệu hủy được chuyển tới worker để nó chủ động dừng. Spring Shell 3.4 còn có **ViewComponent** để chạy view bất đồng bộ trong một terminal không toàn màn hình.
+When integrating with Spring, separate task execution from CLI presentation. **TaskExecutor** runs work on worker threads; services report progress at business milestones; **ProgressView** renders progress in the terminal; and a cancellation signal is forwarded to the worker so it stops proactively. Spring Shell 3.4 also provides **ViewComponent** to run views asynchronously in a non-fullscreen terminal.
 
-Điểm quan trọng là ba vòng đời này độc lập:
+The crucial point is that these three lifecycles are independent:
 
-1. Tác vụ nghiệp vụ thực hiện export, backup hoặc đồng bộ dữ liệu.
-2. View hiển thị spinner, phần trăm, thông báo và nút hủy.
-3. Command điều phối, chờ kết quả và trả thông báo cuối cùng.
+1. The business task performs the export, backup, or data synchronization.
+2. The view displays the spinner, percentage, messages, and cancel button.
+3. The command coordinates, awaits the result, and returns the final message.
 
-Đóng view không đồng nghĩa với việc tác vụ nghiệp vụ đã dừng. Tương tự, **Future.cancel(true)** chỉ gửi yêu cầu ngắt; worker phải hợp tác kiểm tra yêu cầu đó và giải phóng tài nguyên.
+Closing the view does not mean the business task has stopped. Similarly, **Future.cancel(true)** only sends an interrupt request; the worker must cooperate by checking that request and releasing resources.
 
-## 1. Mô hình tích hợp
+## 1. Integration model
 
-Một kiến trúc đơn giản có thể tổ chức như sau:
+A clean architecture can be organized as follows:
 
 ```mermaid
 flowchart TD
     A["Spring Shell command"] --> B["TaskControl"]
     A --> C["ViewComponent"]
     C --> D["ProgressView"]
-    C --> E["ButtonView: Hủy"]
+    C --> E["ButtonView: Cancel"]
     E --> B
     A --> F["AsyncTaskExecutor"]
     F --> G["Business service"]
@@ -32,23 +32,23 @@ flowchart TD
     J --> A
 ```
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Command | Nhận tham số, tạo tác vụ và view, chờ kết quả, trả thông báo cuối |
-| AsyncTaskExecutor | Chạy tác vụ trên thread pool do Spring quản lý |
-| Business service | Thực hiện nghiệp vụ và báo các mốc tiến độ |
-| TaskControl | Giữ cờ yêu cầu hủy và kiểm tra trạng thái ngắt |
-| ProgressView | Hiển thị mô tả, spinner và phần trăm |
-| EventLoop | Chuyển thông tin tiến độ từ worker sang luồng xử lý giao diện |
-| ViewComponent | Chạy view riêng để command vẫn có thể chờ tác vụ |
+| Command | Accept parameters, create task and view, await outcome, return final message |
+| AsyncTaskExecutor | Execute task on a Spring-managed thread pool |
+| Business service | Perform business logic and report progress milestones |
+| TaskControl | Hold cancellation request flag and check interrupt state |
+| ProgressView | Display description, spinner, and percentage |
+| EventLoop | Transfer progress updates from worker to UI thread |
+| ViewComponent | Run the view separately so the command can still await the task |
 
-Không nên để service nghiệp vụ phụ thuộc trực tiếp vào ProgressView. Service chỉ cần một callback hoặc interface báo tiến độ. Nhờ vậy, cùng một service có thể được gọi từ command tương tác, command non-interactive, test hoặc một tác vụ chạy nền.
+Do not let business services depend directly on ProgressView. The service only needs a callback or progress-reporting interface. That way, the same service can be called from interactive commands, non-interactive commands, tests, or background jobs.
 
-## 2. Cấu hình executor do Spring quản lý
+## 2. Configuring a Spring-managed executor
 
-Spring Framework cung cấp TaskExecutor để giao Runnable cho một bộ thực thi. ThreadPoolTaskExecutor là lựa chọn phổ biến khi cần giới hạn số worker và số tác vụ đang chờ.
+Spring Framework provides TaskExecutor to dispatch Runnables to an executor. ThreadPoolTaskExecutor is a common choice when you need to bound worker count and queued tasks.
 
-Ví dụ cấu hình một executor riêng cho các tác vụ do Spring Shell khởi chạy:
+Example configuring a dedicated executor for tasks launched by Spring Shell:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -72,19 +72,19 @@ public class ShellTaskConfiguration {
 }
 ```
 
-Spring quản lý vòng đời bean và khởi tạo ThreadPoolTaskExecutor; không cần tự gọi initialize() trong phương thức @Bean. Các giá trị trên chỉ là cấu hình minh họa. Hãy chọn số thread và queue capacity theo loại công việc, tài nguyên máy và giới hạn của dịch vụ phụ thuộc.
+Spring manages the bean lifecycle and initializes ThreadPoolTaskExecutor; there is no need to call initialize() manually inside the @Bean method. The values above are illustrative. Choose thread counts and queue capacity based on workload type, machine resources, and downstream service limits.
 
-Một số điểm cần hiểu:
+Key properties to understand:
 
-- corePoolSize là số thread nền được giữ trong pool.
-- maxPoolSize là giới hạn thread tối đa khi queue đã đầy.
-- queueCapacity giới hạn số tác vụ chờ được nhận vào queue.
-- threadNamePrefix giúp nhận diện worker khi đọc log hoặc thread dump.
-- waitForTasksToCompleteOnShutdown và awaitTerminationSeconds điều khiển cách executor chờ tác vụ khi application context đóng.
+- corePoolSize is the number of background threads retained in the pool.
+- maxPoolSize is the maximum thread limit once the queue is full.
+- queueCapacity bounds how many pending tasks can be queued.
+- threadNamePrefix helps identify workers in logs or thread dumps.
+- waitForTasksToCompleteOnShutdown and awaitTerminationSeconds control how the executor awaits tasks when the application context closes.
 
-Không nên giữ queue không giới hạn cho tác vụ có thể được gửi liên tục. Khi queue đầy hoặc pool không thể nhận thêm công việc, executor có thể từ chối tác vụ bằng TaskRejectedException. Command cần bắt trường hợp này và thông báo rằng hệ thống đang bận.
+Avoid keeping an unbounded queue for tasks that can be submitted repeatedly. When the queue is full or the pool cannot accept more work, the executor can reject tasks with TaskRejectedException. Commands must catch this case and inform the user that the system is busy.
 
-Có thể inject AsyncTaskExecutor để dùng submit(...) và nhận Future:
+You can inject AsyncTaskExecutor to call submit(...) and obtain a Future:
 
 ```java
 import org.springframework.core.task.AsyncTaskExecutor;
@@ -101,11 +101,11 @@ public class ExportServiceRunner {
 }
 ```
 
-TaskExecutor cơ bản có phương thức execute(Runnable). AsyncTaskExecutor mở rộng khả năng submit để nhận Future, phù hợp khi command cần giữ một handle để theo dõi hoặc yêu cầu hủy tác vụ.
+Basic TaskExecutor provides execute(Runnable). AsyncTaskExecutor adds submit methods returning a Future, which is appropriate when a command needs a handle to monitor or cancel the task.
 
-## 3. Tách tiến độ khỏi giao diện
+## 3. Decoupling progress from the UI
 
-Service nên báo tiến độ bằng dữ liệu thuần. Ví dụ, một bản ghi tiến độ có thể chứa số phần tử đã xử lý, tổng số phần tử và mô tả hiện tại:
+Services should report progress using plain data. For instance, a progress record can carry processed count, total count, and a current description:
 
 ```java
 public record TaskProgressUpdate(
@@ -116,7 +116,7 @@ public record TaskProgressUpdate(
 }
 ```
 
-Một callback nhỏ giúp service báo tiến độ mà không biết ai sẽ hiển thị:
+A small callback lets the service emit progress without knowing who renders it:
 
 ```java
 import java.util.function.Consumer;
@@ -125,7 +125,7 @@ public interface ProgressReporter extends Consumer<TaskProgressUpdate> {
 }
 ```
 
-Service nhận TaskControl và ProgressReporter:
+The service accepts TaskControl and ProgressReporter:
 
 ```java
 public void export(
@@ -139,7 +139,7 @@ public void export(
 
     if (total == 0) {
         reporter.accept(new TaskProgressUpdate(
-                100, 0, 0, "Không có bản ghi cần xuất"
+                100, 0, 0, "No records to export"
         ));
         return;
     }
@@ -155,18 +155,18 @@ public void export(
                     percent,
                     completed,
                     total,
-                    "Đã xuất " + completed + "/" + total + " bản ghi"
+                    "Exported " + completed + "/" + total + " records"
             ));
         }
     }
 }
 ```
 
-ExportRequest, ExportRecord, repository và writer đại diện cho model cùng các service nghiệp vụ của ứng dụng. Ví dụ báo tiến độ mỗi mười bản ghi để tránh gửi quá nhiều update. Với tác vụ xử lý rất nhanh, có thể chỉ báo lúc bắt đầu, một vài mốc giữa chừng và khi hoàn tất.
+ExportRequest, ExportRecord, repository, and writer represent your application's domain models and business services. The example reports progress every ten records to avoid flooding updates. For very fast operations, reporting at start, a few intermediate milestones, and completion may suffice.
 
-### Tính phần trăm đúng
+### Computing percentage accurately
 
-Chỉ hiển thị phần trăm khi biết tổng công việc:
+Display a percentage only when total work is known:
 
 \[
 \text{percent} =
@@ -175,13 +175,13 @@ Chỉ hiển thị phần trăm khi biết tổng công việc:
 \right\rfloor
 \]
 
-Nếu không biết tổng số phần tử, đừng tự ước lượng một phần trăm giả. Hãy hiển thị spinner cùng mô tả hoặc bộ đếm như Đã xử lý 1.240 mục. Khi tổng bằng 0, xử lý trường hợp đó riêng để tránh chia cho 0.
+If the total item count is unknown, do not fabricate an estimated percentage. Display a spinner along with a description or counter such as Processed 1,240 items. When total equals 0, handle that case explicitly to avoid division by zero.
 
-Tiến độ nên phản ánh công việc đã hoàn tất thật sự. Không tăng phần trăm trước khi thao tác ghi hoặc gọi dịch vụ thành công. Với tác vụ gồm nhiều giai đoạn có chi phí khác nhau, có thể báo tên giai đoạn và phần trăm của giai đoạn thay vì cộng số bước một cách gây hiểu lầm.
+Progress should reflect actually completed work. Do not advance the percentage before the write operation or service call succeeds. For multi-stage tasks with uneven costs, consider displaying the stage name and per-stage progress instead of summing step counts misleadingly.
 
-## 4. Tạo tín hiệu hủy hợp tác
+## 4. Creating a cooperative cancellation signal
 
-Java không thể buộc một đoạn code bất kỳ dừng ngay lập tức một cách an toàn. Cách phổ biến là gửi yêu cầu hủy và để worker kiểm tra yêu cầu đó tại các điểm có thể dừng.
+Java cannot safely force arbitrary code to stop instantaneously. The standard pattern is sending a cancellation request and having the worker check for it at safe stopping points.
 
 ```java
 import java.util.concurrent.Future;
@@ -225,9 +225,9 @@ public final class TaskControl {
 }
 ```
 
-requestCancel() đặt cờ trước, sau đó gửi interrupt nếu worker đã bắt đầu. begin() và checkCancellation() xử lý cả trường hợp người dùng yêu cầu hủy trước khi worker được lấy khỏi queue. attach() xử lý trường hợp worker đã bắt đầu trước khi Future được gắn vào control object.
+requestCancel() sets the flag first, then interrupts if the worker has started. begin() and checkCancellation() also cover cases where cancellation was requested before the worker was dequeued. attach() covers cases where the worker started before the Future was attached to the control object.
 
-Worker phải gọi checkCancellation() ở các điểm dừng hợp lý:
+The worker must call checkCancellation() at reasonable stopping points:
 
 ```java
 for (ExportRecord record : records) {
@@ -238,77 +238,77 @@ for (ExportRecord record : records) {
 }
 ```
 
-Với công việc gồm nhiều bước lớn, hãy kiểm tra giữa các bước. Với một vòng lặp có thể chạy lâu, kiểm tra thường xuyên hơn. Không kiểm tra quá dày trong đoạn xử lý cực nhỏ nếu điều đó làm giảm hiệu năng đáng kể.
+For tasks with large coarse-grained steps, check between steps. For long-running loops, check more frequently. Avoid checking on every tiny operation if doing so measurably degrades performance.
 
-### Hủy một tác vụ khác với hủy giao diện
+### Cancelling a task is different from cancelling the UI
 
-Future.cancel(true) yêu cầu thread thực thi nhận interrupt. Worker cần kiểm tra trạng thái interrupt hoặc ném InterruptedException khi thao tác bị ngắt. Nếu thư viện I/O hoặc client HTTP không hỗ trợ interruption, hãy cấu hình timeout hoặc dùng API hủy request của chính thư viện đó.
+Future.cancel(true) requests that the executing thread be interrupted. The worker must check interrupt status or throw InterruptedException when interrupted. If an I/O library or HTTP client does not respond to thread interruption, configure timeouts or call that library's own request cancellation API.
 
-Không nuốt InterruptedException rồi tiếp tục vòng lặp. Nếu bắt exception để cập nhật trạng thái, hãy khôi phục interrupt flag bằng Thread.currentThread().interrupt() khi phù hợp và thoát khỏi tác vụ.
+Never swallow InterruptedException and continue looping. If you catch it to update state, restore the interrupt flag via Thread.currentThread().interrupt() when appropriate and exit the task.
 
-Future.cancel(true) cũng không tự rollback những thay đổi đã commit vào database hoặc hệ thống từ xa. Nếu thao tác có side effect, cần thiết kế idempotency, transaction hoặc bước bù trừ theo nghiệp vụ.
+Future.cancel(true) also does not automatically roll back changes already committed to a database or remote system. If operations have side effects, design idempotency, transactions, or compensating business steps.
 
-## 5. Quản lý trạng thái tác vụ
+## 5. Managing task states
 
-Không nên chỉ có hai trạng thái đang chạy và xong. Khi người dùng bấm hủy, có một khoảng thời gian giữa lúc nhận yêu cầu và lúc worker thực sự dừng:
+Do not model only two states (running and done). When a user clicks cancel, there is a window between receiving the request and the worker actually stopping:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| PENDING | Tác vụ đã được nhận nhưng chưa bắt đầu |
-| RUNNING | Worker đang thực hiện công việc |
-| CANCEL_REQUESTED | Đã nhận yêu cầu hủy, worker đang dừng tại điểm an toàn |
-| CANCELLED | Worker đã thoát và hoàn tất dọn dẹp sau khi hủy |
-| SUCCEEDED | Công việc hoàn tất thành công |
-| FAILED | Công việc kết thúc do lỗi |
+| PENDING | Task has been accepted but has not started |
+| RUNNING | Worker is actively executing |
+| CANCEL_REQUESTED | Cancellation requested; worker is stopping at a safe point |
+| CANCELLED | Worker has exited and completed post-cancellation cleanup |
+| SUCCEEDED | Work finished successfully |
+| FAILED | Work terminated due to an error |
 
-CANCEL_REQUESTED không phải CANCELLED. Nếu worker đang chờ một request từ xa hoặc đang ghi một tệp lớn, nó có thể cần thời gian để phản ứng. Chỉ báo CANCELLED sau khi worker đã dừng và hoàn thành phần dọn dẹp cần thiết.
+CANCEL_REQUESTED is not CANCELLED. If the worker is awaiting a remote request or writing a large file, it may take time to react. Report CANCELLED only after the worker has stopped and finished required cleanup.
 
-Nên giữ một completion handle riêng để biết worker đã kết thúc thật sự. Future có thể chuyển sang trạng thái cancelled ngay khi interrupt được gửi, trong khi đoạn finally của worker vẫn đang chạy. Nếu cần chờ dọn dẹp hoàn tất, hãy dùng một CompletableFuture<TaskOutcome> hoặc cơ chế hoàn tất riêng được worker cập nhật trong finally.
+Keep a separate completion handle to know when the worker has truly finished. A Future transitions to cancelled as soon as the interrupt is sent, while the worker's finally block may still be running. If you need to wait for cleanup to complete, use a CompletableFuture<TaskOutcome> or dedicated completion handle updated by the worker in finally.
 
-## 6. Cập nhật ProgressView trong Spring Shell 3.4
+## 6. Updating ProgressView in Spring Shell 3.4
 
-ProgressView là view có sẵn để hiển thị tiến độ. Mặc định view có các mục văn bản, spinner và phần trăm. Nó nhận khoảng tick; ví dụ new ProgressView(0, 100) dùng thang 0 đến 100.
+ProgressView is a built-in view for displaying progress. By default it includes text, spinner, and percentage items. It takes a tick range; for example, new ProgressView(0, 100) uses a 0-to-100 scale.
 
-Các phương thức thường dùng:
+Commonly used methods:
 
-| Phương thức | Tác dụng |
+| Method | Effect |
 | --- | --- |
-| setDescription(String) | Đặt mô tả tiến độ |
-| setTickValue(int) | Đặt giá trị tiến độ; giá trị được giới hạn trong khoảng tick |
-| tickAdvance(int) | Tăng hoặc giảm tick hiện tại |
-| start() | Bắt đầu runtime logic, ví dụ spinner |
-| stop() | Dừng runtime logic |
-| getState() | Đọc snapshot trạng thái tiến độ |
+| setDescription(String) | Set the progress description |
+| setTickValue(int) | Set progress value; clamped within tick bounds |
+| tickAdvance(int) | Increment or decrement the current tick |
+| start() | Start runtime logic, such as the spinner |
+| stop() | Stop runtime logic |
+| getState() | Read a snapshot of progress state |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.component.view.control.ProgressView;
 
 ProgressView progress = new ProgressView(0, 100);
-progress.setDescription("Đang chuẩn bị dữ liệu");
+progress.setDescription("Preparing data");
 progress.start();
 
 progress.setTickValue(25);
-progress.setDescription("Đã xử lý 25%");
+progress.setDescription("Processed 25%");
 
 progress.setTickValue(70);
-progress.setDescription("Đã xử lý 70%");
+progress.setDescription("Processed 70%");
 
 progress.setTickValue(100);
-progress.setDescription("Hoàn tất");
+progress.setDescription("Complete");
 progress.stop();
 ```
 
-ProgressView không có key binding mặc định. Vì vậy, nếu muốn người dùng yêu cầu hủy, hãy thêm một nút hoặc một phím tắt riêng. Không nên giả định rằng nhấn Esc sẽ tự động hủy công việc.
+ProgressView has no default key bindings. Therefore, if you want users to be able to request cancellation, add an explicit button or shortcut. Do not assume pressing Esc will automatically cancel the job.
 
-ProgressView phát các event ProgressViewStartEvent, ProgressViewStateChangeEvent và ProgressViewEndEvent. Có thể quan sát chúng để ghi telemetry hoặc đồng bộ các thành phần UI khác. Event tiến độ của view mô tả vòng đời hiển thị; nó không thay thế trạng thái nghiệp vụ của worker.
+ProgressView emits ProgressViewStartEvent, ProgressViewStateChangeEvent, and ProgressViewEndEvent. You can observe them for telemetry or to synchronize other UI components. View progress events describe UI rendering lifecycle; they do not replace the worker's business status.
 
-## 7. Chuyển update từ worker sang EventLoop
+## 7. Forwarding updates from worker to EventLoop
 
-Worker chạy ở thread pool, còn view được quản lý bởi event loop. Không nên để worker tự ghi trực tiếp ra terminal hoặc cập nhật nhiều view tùy ý. Hãy gửi một message vào event loop rồi cập nhật view trong subscriber.
+Workers run on a thread pool, while views are managed by an event loop. Do not let workers write directly to the terminal or mutate views arbitrarily. Dispatch a message into the event loop and update the view inside a subscriber.
 
-EventLoop của Spring Shell 3.x nhận Spring Message. Có thể dùng EventLoop.Type.USER cho dữ liệu ứng dụng:
+Spring Shell 3.x's EventLoop accepts Spring Messages. You can use EventLoop.Type.USER for application payloads:
 
 ```java
 import org.springframework.messaging.support.MessageBuilder;
@@ -327,7 +327,7 @@ void dispatchProgress(EventLoop eventLoop, TaskProgressUpdate update) {
 }
 ```
 
-Ở phía view, đăng ký subscriber cho loại message tương ứng:
+On the view side, subscribe to the corresponding message type:
 
 ```java
 import org.springframework.shell.component.view.event.EventLoop;
@@ -341,15 +341,15 @@ eventLoop.events(EventLoop.Type.USER, TaskProgressUpdate.class)
         });
 ```
 
-Subscriber nhận update trong event loop và thay đổi view theo vòng đời của giao diện. Cách này giúp worker không phụ thuộc vào terminal, đồng thời giảm nguy cơ nhiều thread cùng ghi hoặc vẽ màn hình.
+The subscriber receives updates on the event loop and mutates the view in step with the UI lifecycle. This decouples workers from the terminal while avoiding concurrent terminal writes or redraw races.
 
-Đừng dispatch một message cho từng byte hoặc từng bản ghi nếu công việc có hàng triệu phần tử. Chỉ gửi update khi phần trăm thay đổi, theo một khoảng thời gian phù hợp hoặc khi một giai đoạn kết thúc. Có thể gộp nhiều thay đổi vào một snapshot mới nhất để tránh dồn message trong event loop.
+Do not dispatch a message for every byte or every record if a job processes millions of items. Emit updates only when percentage changes, at reasonable time intervals, or at stage boundaries. You can coalesce multiple changes into the latest snapshot to avoid flooding the event loop.
 
-## 8. Chạy view bất đồng bộ bằng ViewComponent
+## 8. Running views asynchronously with ViewComponent
 
-Trong Spring Shell 3.4, ViewComponent chạy một view ở chế độ không chiếm toàn bộ terminal. ViewComponentBuilder tạo view component từ một root view. runAsync() chạy vòng lặp view bất đồng bộ và trả về ViewComponentRun, cho phép chờ, kiểm tra hoàn tất hoặc hủy vòng lặp view.
+In Spring Shell 3.4, ViewComponent runs a view in a mode that does not take over the entire terminal. ViewComponentBuilder builds a view component from a root view. runAsync() runs the view loop asynchronously and returns a ViewComponentRun, letting you wait on, check completion of, or cancel the view loop.
 
-Một command dùng AbstractShellComponent có thể lấy builder qua getViewComponentBuilder():
+A command extending AbstractShellComponent can obtain the builder via getViewComponentBuilder():
 
 ```java
 import org.springframework.shell.standard.AbstractShellComponent;
@@ -357,11 +357,11 @@ import org.springframework.shell.standard.ShellComponent;
 
 @ShellComponent
 public class ExportCommands extends AbstractShellComponent {
-    // Spring Shell cung cấp getViewComponentBuilder() cho component kế thừa base class.
+    // Spring Shell provides getViewComponentBuilder() for components extending this base class.
 }
 ```
 
-Tạo layout gồm progress và nút hủy:
+Create a layout containing progress and a cancel button:
 
 ```java
 import org.springframework.shell.component.ViewComponent;
@@ -370,10 +370,10 @@ import org.springframework.shell.component.view.control.GridView;
 import org.springframework.shell.component.view.control.ProgressView;
 
 ProgressView progress = new ProgressView(0, 100);
-progress.setDescription("Đang xuất dữ liệu...");
+progress.setDescription("Exporting data...");
 
 ButtonView cancelButton = new ButtonView(
-        "Yêu cầu hủy",
+        "Request cancel",
         taskControl::requestCancel
 );
 
@@ -386,9 +386,9 @@ ViewComponent.ViewComponentRun viewRun = component.runAsync();
 progress.start();
 ```
 
-ViewComponentBuilder cấu hình terminal UI và event loop cho view. ViewComponent.runAsync() chạy view ở thread riêng để command có thể tiếp tục điều phối công việc. ButtonView gọi taskControl.requestCancel(); chính worker mới kiểm tra yêu cầu hủy và dừng nghiệp vụ.
+ViewComponentBuilder configures the terminal UI and event loop for the view. ViewComponent.runAsync() runs the view on a separate thread so the command can continue coordinating work. ButtonView invokes taskControl.requestCancel(); the worker itself checks the cancellation request and stops business execution.
 
-Sau khi worker hoàn tất, đóng view:
+After the worker finishes, close the view:
 
 ```java
 progress.stop();
@@ -396,20 +396,20 @@ component.exit();
 viewRun.await();
 ```
 
-component.exit() yêu cầu vòng lặp view kết thúc. viewRun.await() chờ vòng lặp đó hoàn tất. viewRun.cancel() cũng hủy lần chạy của component view, nhưng nó chỉ điều khiển vòng đời UI; hãy gọi taskControl.requestCancel() để gửi yêu cầu hủy cho công việc nghiệp vụ.
+component.exit() asks the view loop to terminate. viewRun.await() waits for that loop to complete. viewRun.cancel() also cancels the component view run, but it only controls the UI lifecycle; call taskControl.requestCancel() to signal cancellation to the business task.
 
-## 9. Ghép command, worker và view
+## 9. Wiring command, worker, and view together
 
-Trình tự phối hợp trong một command có thể là:
+The coordination sequence inside a command can look like this:
 
-1. Tạo TaskControl, CompletableFuture<TaskOutcome> và ProgressView.
-2. Tạo ViewComponent, đăng ký subscriber nhận TaskProgressUpdate, rồi chạy view bất đồng bộ.
-3. Submit worker vào AsyncTaskExecutor và gắn Future vào TaskControl.
-4. Worker gọi service, kiểm tra yêu cầu hủy và dispatch update qua EventLoop.
-5. Nút hủy đặt cờ yêu cầu hủy và gửi interrupt nếu worker đã bắt đầu.
-6. Command chờ TaskOutcome, sau đó đóng progress view và trả kết quả.
+1. Create TaskControl, CompletableFuture<TaskOutcome>, and ProgressView.
+2. Build ViewComponent, subscribe to TaskProgressUpdate, and start the view asynchronously.
+3. Submit the worker to AsyncTaskExecutor and attach the Future to TaskControl.
+4. Worker calls the service, checks for cancellation, and dispatches updates through EventLoop.
+5. Cancel button sets the cancellation flag and sends an interrupt if the worker has started.
+6. Command awaits TaskOutcome, then closes the progress view and returns the result.
 
-Ví dụ phần worker:
+Example worker submission:
 
 ```java
 CompletableFuture<TaskOutcome> completion = new CompletableFuture<>();
@@ -436,9 +436,9 @@ Future<?> future = taskExecutor.submit(() -> {
 taskControl.attach(future);
 ```
 
-TaskOutcome là kiểu kết quả do ứng dụng định nghĩa, có thể chứa trạng thái SUCCEEDED, CANCELLED hoặc FAILED cùng exception nếu có. Completion future được worker hoàn tất sau khi đã xử lý kết quả; nó cho command biết worker đã thoát khỏi phần thực thi.
+TaskOutcome is an application-defined result type holding SUCCEEDED, CANCELLED, or FAILED plus any exception. The completion future is completed by the worker after handling the outcome; it notifies the command that the worker has exited execution.
 
-Command có thể chờ completion mà vẫn phản ứng với interrupt của luồng gọi:
+The command can wait for completion while still honoring interrupts on the calling thread:
 
 ```java
 private TaskOutcome awaitOutcome(
@@ -468,25 +468,25 @@ private TaskOutcome awaitOutcome(
 }
 ```
 
-Vòng chờ này gửi yêu cầu hủy khi luồng command bị ngắt, nhưng vẫn đợi worker hoàn tất phần dọn dẹp trước khi trả kết quả. Trong ứng dụng thực tế, cần bắt TaskRejectedException khi submit thất bại và đóng view trong finally, kể cả khi không thể khởi chạy worker.
+This wait loop sends a cancellation request when the command thread is interrupted, yet still waits for the worker to finish cleanup before returning. In real applications, catch TaskRejectedException when submission fails and close the view in a finally block even if the worker failed to start.
 
-Khi TaskOutcome là CANCELLED, trả thông báo rõ rằng tác vụ đã dừng. Khi là FAILED, hiển thị lỗi đã được lọc và giữ chi tiết kỹ thuật trong log. Không trả thông báo thành công chỉ vì command đã đóng progress view.
+When TaskOutcome is CANCELLED, return a clear message stating the task was stopped. When FAILED, display a sanitized error and keep technical details in logs. Never return a success message merely because the command closed the progress view.
 
-## 10. Lựa chọn giữa ProgressView, spinner và phần trăm
+## 10. Choosing between ProgressView, spinner, and percentage
 
-Không phải tác vụ nào cũng có thể tính phần trăm:
+Not every task can compute a meaningful percentage:
 
-| Đặc điểm công việc | Cách hiển thị |
+| Workload characteristic | How to display |
 | --- | --- |
-| Biết tổng số phần tử hoặc tổng số bước | Progress bar và phần trăm |
-| Không biết thời lượng hoặc tổng công việc | Spinner và mô tả giai đoạn |
-| Có thể đếm phần tử nhưng không biết tổng | Bộ đếm đã xử lý, không hiển thị phần trăm giả |
-| Có nhiều giai đoạn khác nhau | Tên giai đoạn và tiến độ từng giai đoạn |
-| Có các tác vụ con chạy song song | Tiến độ tổng hợp từ kết quả hoàn thành của từng tác vụ con |
+| Known item count or step count | Progress bar and percentage |
+| Unknown duration or total work | Spinner and stage description |
+| Items countable but total unknown | Processed counter, no fake percentage |
+| Multiple distinct stages | Stage name and per-stage progress |
+| Parallel subtasks | Aggregated progress from completed subtasks |
 
-Nếu tổng số phần tử thay đổi trong khi chạy, hãy xác định rõ phần trăm dựa trên tổng ban đầu hay tổng mới. Nếu không thể đưa ra một con số ổn định, spinner cùng thông báo mô tả thường trung thực hơn.
+If the total item count changes during execution, decide explicitly whether percentage is based on the initial total or updated total. If a stable number cannot be produced, a spinner plus descriptive status is more honest.
 
-Nếu muốn bỏ hẳn mục phần trăm khi tổng không xác định, hãy tạo ProgressView chỉ gồm text và spinner:
+If you want to omit the percentage item altogether when the total is unknown, create a ProgressView with only text and spinner:
 
 ```java
 import org.springframework.shell.geom.HorizontalAlign;
@@ -496,130 +496,130 @@ ProgressView progress = new ProgressView(
         ProgressView.ProgressViewItem.ofText(10, HorizontalAlign.LEFT),
         ProgressView.ProgressViewItem.ofSpinner(3, HorizontalAlign.LEFT)
 );
-progress.setDescription("Đang đồng bộ dữ liệu...");
+progress.setDescription("Synchronizing data...");
 progress.start();
 ```
 
-Với công việc nhiều giai đoạn, có thể tính tiến độ theo trọng số:
+For multi-stage jobs, progress can be weighted:
 
 \[
 \text{overall} = \sum_{i=1}^{n} w_i \times p_i
 \]
 
-Trong đó w_i là trọng số của giai đoạn, tổng trọng số bằng 1, còn p_i là tỷ lệ hoàn thành của giai đoạn đó từ 0 đến 1. Chỉ dùng cách này khi có ước lượng hợp lý về chi phí từng giai đoạn; nếu không, hãy hiển thị giai đoạn hiện tại và bộ đếm thay vì tạo phần trăm thiếu tin cậy.
+Where w_i is the stage weight summing to 1, and p_i is that stage's completion ratio from 0 to 1. Use this only when you have reasonable cost estimates per stage; otherwise, display the current stage and counter rather than fabricating unreliable percentages.
 
-## 11. Phân biệt hủy, timeout và lỗi
+## 11. Distinguishing cancellation, timeout, and failure
 
-Ba kết quả này cần có thông báo và cách xử lý riêng:
+These three outcomes require separate messages and handling:
 
-| Kết quả | Nguyên nhân | Thông báo gợi ý |
+| Outcome | Cause | Suggested message |
 | --- | --- | --- |
-| Hủy | Người dùng yêu cầu dừng và worker đã dừng | Tác vụ đã được hủy. |
-| Timeout | Vượt quá giới hạn thời gian do ứng dụng đặt | Tác vụ vượt quá thời gian cho phép. |
-| Lỗi | Service hoặc hệ thống phụ thuộc phát sinh exception | Tác vụ thất bại. Mã tham chiếu: ... |
+| Cancelled | User requested stop and worker stopped | Task was cancelled. |
+| Timeout | Exceeded application-configured time limit | Task exceeded the allowed time limit. |
+| Failure | Service or downstream system threw an exception | Task failed. Reference ID: ... |
 
-Timeout có thể kích hoạt cùng cơ chế yêu cầu hủy, nhưng nguyên nhân phải được giữ riêng để người dùng biết vì sao tác vụ dừng. Nếu tác vụ bị hủy bởi người dùng, không ghi log như một lỗi hệ thống không dự kiến.
+A timeout may trigger the same cancellation mechanism, yet the underlying reason must be preserved separately so users know why the task stopped. When a task is cancelled by the user, do not log it as an unexpected system failure.
 
-Không nên chuyển mọi InterruptedException thành lỗi chung. Trong ngữ cảnh worker, exception này thường báo hiệu yêu cầu dừng. Ngược lại, không nên coi mọi exception là hủy; lỗi I/O hoặc lỗi xác thực vẫn là thất bại.
+Do not turn every InterruptedException into a generic error. Inside a worker context, this exception usually signals a stop request. Conversely, do not treat every exception as cancellation; I/O or authentication errors are still failures.
 
-## 12. Tác vụ có thể tiếp tục sau khi command kết thúc
+## 12. Tasks that must continue after the command exits
 
-ThreadPoolTaskExecutor chạy trong tiến trình Spring Boot hiện tại. Khi ứng dụng tắt, executor đi qua quy trình shutdown; cấu hình chờ tác vụ không biến worker trong bộ nhớ thành một job bền vững.
+ThreadPoolTaskExecutor runs inside the current Spring Boot process. When the application shuts down, the executor goes through shutdown; awaiting tasks in memory does not turn an in-memory worker into a durable job.
 
-Nếu người dùng cần:
+If users need to:
 
-- Rời shell nhưng tác vụ vẫn tiếp tục.
-- Đóng terminal rồi kết nối lại để xem tiến độ.
-- Khởi động lại ứng dụng và tiếp tục từ checkpoint.
-- Theo dõi một job từ nhiều phiên CLI.
+- Leave the shell while the task keeps running.
+- Close the terminal and reconnect later to check progress.
+- Restart the application and resume from a checkpoint.
+- Monitor a job across multiple CLI sessions.
 
-thì cần một mô hình job bền vững. Có thể lưu jobId, trạng thái, tiến độ, thời điểm bắt đầu, checkpoint và lỗi vào database; hoặc dùng Spring Batch, hàng đợi hay một dịch vụ worker riêng. Command chỉ gửi yêu cầu và trả jobId; command khác đọc trạng thái hoặc yêu cầu hủy job.
+then a durable job model is required. Persist jobId, status, progress, start time, checkpoints, and errors in a database; or use Spring Batch, a queue, or a separate worker service. One command submits the request and returns a jobId; other commands query status or request cancellation by job.
 
-Không nên dựa vào một AtomicBoolean, Future hoặc singleton bean nếu trạng thái cần tồn tại qua lần khởi động lại. Những đối tượng đó chỉ có ý nghĩa trong bộ nhớ của tiến trình hiện tại.
+Do not rely on an AtomicBoolean, Future, or singleton bean if state must survive restarts. Those objects exist only in the current process's memory.
 
-## 13. Chạy trong interactive và non-interactive mode
+## 13. Running in interactive vs. non-interactive mode
 
-ProgressView và nút hủy yêu cầu terminal có khả năng nhận input tương tác. Với command chạy trong script hoặc CI/CD, nên có đường xử lý không cần bàn phím:
+ProgressView and cancel buttons require a terminal capable of interactive input. For commands running in scripts or CI/CD, provide a keyboard-free path:
 
-| Chế độ | Tiến độ | Hủy |
+| Mode | Progress | Cancellation |
 | --- | --- | --- |
-| Interactive | ProgressView, spinner, phần trăm và thông báo | Nút hủy hoặc phím tắt gửi cancellation token |
-| Non-interactive | Log theo mốc hoặc output JSON | Interrupt từ process, timeout hoặc API quản lý job |
-| Job chạy tách tiến trình | Trạng thái job lưu bền vững | Command/API hủy theo jobId |
+| Interactive | ProgressView, spinner, percentage, and messages | Cancel button or keybinding sends cancellation token |
+| Non-interactive | Milestone logs or JSON output | Process interrupt, timeout, or job management API |
+| Out-of-process job | Durable persisted job status | Cancel command/API by jobId |
 
-Nếu command chỉ có ý nghĩa khi có terminal tương tác, hãy giới hạn command ở chế độ interactive theo API của Spring Shell 3.x. Với automation, cung cấp option và output có cấu trúc thay vì chờ người dùng bấm nút.
+If a command makes sense only with an interactive terminal, restrict it to interactive mode using Spring Shell 3.x APIs. For automation, provide flags and structured output instead of waiting for button clicks.
 
-Đối với non-interactive, tránh in spinner liên tục vào stdout vì nó làm hỏng output mà script cần parse. Hãy ghi thông tin tiến độ ra stderr/log hoặc trả snapshot JSON có các trường ổn định như jobId, status, completed, total và message.
+In non-interactive mode, avoid streaming spinner frames to stdout because they corrupt output scripts need to parse. Write progress updates to stderr/logs or return a JSON snapshot with stable fields such as jobId, status, completed, total, and message.
 
-## 14. Kiểm thử tác vụ dài và yêu cầu hủy
+## 14. Testing long-running tasks and cancellation
 
-Không nên chỉ kiểm thử rằng progress bar đã thay đổi. Cần xác nhận worker thực sự dừng, trạng thái cuối đúng và tài nguyên được giải phóng.
+Do not only test that the progress bar changed. Verify that the worker actually stops, ends in the right final state, and releases resources.
 
-**Kiểm thử tiến độ:**
+**Testing progress:**
 
-- Tác vụ có tổng số phần tử bằng 0.
-- Tác vụ chỉ có một phần tử.
-- Tác vụ nhiều phần tử và cập nhật ở các mốc.
-- Tổng số phần tử không xác định.
-- Progress không vượt ngoài khoảng tick.
-- Mô tả tiến độ phản ánh đúng giai đoạn đang chạy.
+- Task with zero total items.
+- Task with a single item.
+- Task with many items updating at milestones.
+- Unknown total item count.
+- Progress stays within tick bounds.
+- Progress description reflects the active stage accurately.
 
-**Kiểm thử hủy:**
+**Testing cancellation:**
 
-- Hủy trước khi worker bắt đầu.
-- Hủy khi worker đang chạy giữa các bước.
-- Hủy khi worker đang chờ thao tác I/O có thể interrupt hoặc timeout.
-- Worker dừng tại checkpoint và chạy phần cleanup.
-- Kết quả cuối là CANCELLED, không phải SUCCEEDED.
-- Hủy sau khi tác vụ đã hoàn tất không làm thay đổi kết quả thành công.
+- Cancel before the worker starts.
+- Cancel while the worker is running between steps.
+- Cancel while the worker is blocked on interruptible or timed-out I/O.
+- Worker stops at checkpoint and executes cleanup.
+- Final outcome is CANCELLED, not SUCCEEDED.
+- Cancelling after task completion does not alter the succeeded outcome.
 
-**Kiểm thử tích hợp Spring Shell:**
+**Testing Spring Shell integration:**
 
-- Nút hủy gọi TaskControl.requestCancel().
-- Update từ worker đi qua event loop và được view nhận.
-- Đóng ViewComponent không bị coi là đã hủy nghiệp vụ.
-- Command đóng subscription, progress runtime và view trong finally.
-- TaskRejectedException được hiển thị thành thông báo phù hợp.
-- Command non-interactive không chờ input hoặc spinner.
+- Cancel button triggers TaskControl.requestCancel().
+- Worker updates flow through the event loop and are received by the view.
+- Closing ViewComponent is not mistaken for business task cancellation.
+- Command closes subscriptions, progress runtime, and view in finally.
+- TaskRejectedException is presented as a clear message.
+- Non-interactive commands do not wait for input or render spinners.
 
-Nên dùng CountDownLatch, CompletableFuture hoặc một service giả có thể điều khiển thời điểm bắt đầu/kết thúc để kiểm thử race condition. Tránh dùng Thread.sleep() dài để đoán thời điểm worker đã chạy.
+Use CountDownLatch, CompletableFuture, or a controllable fake service to test race conditions deterministically. Avoid long Thread.sleep() calls to guess when a worker is running.
 
-## 15. Lỗi thường gặp
+## 15. Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Solution |
 | --- | --- | --- |
-| Terminal không phản hồi | Công việc chạy đồng bộ trên luồng command hoặc event loop | Chạy worker qua AsyncTaskExecutor |
-| Progress luôn ở 0% | Service không báo update hoặc update không tới event loop | Kiểm tra callback và message dispatch |
-| Phần trăm nhảy tới 100% quá sớm | Tăng tiến độ trước khi bước nghiệp vụ hoàn tất | Chỉ báo sau khi bước thành công |
-| Nút hủy đóng view nhưng worker vẫn chạy | Chỉ hủy ViewComponentRun | Gọi TaskControl.requestCancel() cho worker |
-| Future.cancel(true) không dừng được công việc | Worker hoặc thư viện đang gọi không phản ứng với interrupt | Kiểm tra cancellation token, timeout và API hủy của client |
-| Tác vụ báo hủy nhưng vẫn ghi thêm dữ liệu | Không kiểm tra hủy giữa các bước hoặc side effect đã commit | Đặt checkpoint và thiết kế transaction/idempotency |
-| Command báo hủy ngay nhưng worker còn cleanup | Dùng trạng thái Future làm trạng thái hoàn tất nghiệp vụ | Chờ completion handle riêng do worker cập nhật |
-| Queue tác vụ tăng liên tục | Queue không giới hạn hoặc không có backpressure | Đặt queue capacity và xử lý task rejection |
-| UI bị dồn update | Worker dispatch quá nhiều message | Gộp hoặc giới hạn tần suất update |
-| Spinner tiếp tục quay sau khi xong | Không gọi ProgressView.stop() | Dừng progress trong finally |
-| Tác vụ mất khi shell đóng | Chỉ lưu trạng thái trong bộ nhớ | Dùng job store hoặc worker bền vững |
+| Terminal freezes | Work runs synchronously on the command thread or event loop | Run worker via AsyncTaskExecutor |
+| Progress stays at 0% | Service emits no updates or updates never reach event loop | Check callback and message dispatch |
+| Percentage jumps to 100% early | Advancing progress before business step completes | Report only after step succeeds |
+| Cancel button closes view yet worker keeps running | Only cancelled ViewComponentRun | Call TaskControl.requestCancel() for the worker |
+| Future.cancel(true) does not stop work | Worker or called library ignores interrupts | Check cancellation token, timeouts, and client cancel APIs |
+| Task reports cancelled yet keeps writing data | Missing cancellation checks between steps or committed side effects | Add checkpoints and design transactions/idempotency |
+| Command reports cancelled immediately while worker cleans up | Using Future state as business completion status | Await separate completion handle updated by worker |
+| Task queue grows continuously | Unbounded queue or lack of backpressure | Set queue capacity and handle task rejection |
+| UI overwhelmed by updates | Worker dispatches too many messages | Coalesce or throttle update frequency |
+| Spinner keeps spinning after finish | Forgot to call ProgressView.stop() | Stop progress in finally |
+| Task lost when shell closes | State kept only in memory | Use a durable job store or external worker |
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-- Đưa nghiệp vụ dài vào service, không đặt trong callback vẽ UI.
-- Dùng ThreadPoolTaskExecutor với pool size và queue capacity có giới hạn.
-- Giữ Future hoặc task handle để theo dõi công việc.
-- Báo tiến độ bằng dữ liệu thuần, không phụ thuộc ProgressView.
-- Chỉ hiển thị phần trăm khi biết tổng công việc.
-- Chuyển update từ worker qua EventLoop.
-- Dùng ProgressView để hiển thị spinner, mô tả và tick value.
-- Thêm nút hoặc phím tắt gửi yêu cầu hủy rõ ràng.
-- Kiểm tra cancellation token tại các điểm dừng an toàn.
-- Xử lý interruption và cleanup đúng cách.
-- Phân biệt CANCEL_REQUESTED với CANCELLED.
-- Không nhầm hủy ViewComponentRun với hủy tác vụ nghiệp vụ.
-- Bắt task rejection, timeout và exception riêng.
-- Đóng subscription, progress runtime và view trong finally.
-- Dùng job store hoặc worker bên ngoài nếu tác vụ cần tồn tại sau khi tiến trình shell kết thúc.
-- Kiểm thử cả interactive, non-interactive và các race condition khi hủy.
+- Place long-running business logic in services, never inside UI rendering callbacks.
+- Use ThreadPoolTaskExecutor with bounded pool size and queue capacity.
+- Retain a Future or task handle to track work.
+- Report progress as plain data without depending on ProgressView.
+- Show percentages only when total work is known.
+- Forward updates from workers via EventLoop.
+- Use ProgressView to render spinner, description, and tick values.
+- Provide an explicit button or shortcut to request cancellation.
+- Check the cancellation token at safe stopping points.
+- Handle interruption and cleanup properly.
+- Distinguish CANCEL_REQUESTED from CANCELLED.
+- Do not confuse cancelling ViewComponentRun with cancelling the business task.
+- Handle task rejections, timeouts, and exceptions separately.
+- Close subscriptions, progress runtime, and view in finally.
+- Use a durable job store or external worker if tasks must outlive the shell process.
+- Test interactive mode, non-interactive mode, and cancellation race conditions.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — ProgressView](https://docs.spring.io/spring-shell/reference/3.4/tui/views/progress.html)
 - [Spring Shell 3.4.3 — ViewComponent API](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/component/ViewComponent.html)

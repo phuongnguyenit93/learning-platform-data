@@ -1,58 +1,58 @@
-# Xử lý bản sao Git bị thay đổi và tùy chọn `force-pull`
+# Handling Modified Git Clones and the `force-pull` Option
 
-Spring Cloud Config Server sử dụng một bản clone Git cục bộ để đọc các file cấu hình từ repository từ xa. Khi bản clone này bị thay đổi ngoài quy trình của Config Server, trạng thái working tree có thể trở thành *dirty*. Những thay đổi đó có thể khiến thao tác cập nhật từ remote thất bại hoặc làm server không thể lấy được phiên bản cấu hình mong muốn.
+Spring Cloud Config Server uses a local Git clone to read configuration files from a remote repository. When this clone is modified outside of Config Server's normal workflow, the working tree state can become *dirty*. Those modifications can cause updates from the remote to fail or prevent the server from retrieving the desired configuration version.
 
-Thuộc tính `spring.cloud.config.server.git.force-pull` cho phép Config Server ép bản clone cục bộ đồng bộ lại với repository từ xa khi phát hiện working tree bị thay đổi. Đây là tùy chọn có tác động phá hủy đối với các thay đổi chỉ tồn tại trong bản clone của server: những chỉnh sửa local có thể bị loại bỏ. Vì vậy, cần hiểu rõ nguồn dữ liệu chính, nguyên nhân làm bản clone dirty và phạm vi của tùy chọn trước khi bật.
+The `spring.cloud.config.server.git.force-pull` property allows Config Server to force its local clone back into sync with the remote repository when a modified working tree is detected. This option is destructive for changes that exist only inside the server's clone: local edits can be discarded. Therefore, you must understand the primary source of truth, what makes a clone dirty, and the scope of this option before enabling it.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của bản clone Git cục bộ trong Config Server.
-- Nhận biết trạng thái working tree dirty và các nguyên nhân thường gặp.
-- Kiểm tra bản clone, remote, branch và thay đổi local để tìm nguyên nhân.
-- Cấu hình `spring.cloud.config.server.git.force-pull` ở cấp Git backend hoặc repository cụ thể.
-- Phân biệt `force-pull` với fetch, refresh-rate, pull thủ công và force-push.
-- Đánh giá rủi ro, chọn cách phục hồi và xác minh Config Server đang phục vụ đúng commit.
+- Explain the role of the local Git clone in Config Server.
+- Recognize a dirty working tree state and its common causes.
+- Inspect the clone, remote, branch, and local changes to find the root cause.
+- Configure `spring.cloud.config.server.git.force-pull` at the Git backend level or for a specific repository.
+- Distinguish `force-pull` from fetch, `refresh-rate`, manual pull, and force-push.
+- Assess risks, choose a recovery approach, and verify Config Server is serving the expected commit.
 
-## Config Server làm việc với bản clone Git như thế nào?
+## How does Config Server work with the Git clone?
 
-Khi cấu hình Git backend, Config Server clone repository từ xa vào một thư mục local. Thư mục này thường được xác định bởi `spring.cloud.config.server.git.basedir`; nếu không cấu hình rõ, server sử dụng vị trí mặc định do framework quản lý. Từ bản clone, server đọc file theo application, profile, label và `search-paths` để tạo phản hồi cho client.
+When configured with a Git backend, Config Server clones the remote repository into a local directory. This directory is typically specified by `spring.cloud.config.server.git.basedir`; if not explicitly configured, the server uses a framework-managed default location. From the clone, the server reads files by application, profile, label, and `search-paths` to build responses for clients.
 
 ```mermaid
 flowchart TD
-    R[Git remote repository] -->|clone / fetch| L[Local clone của Config Server]
-    L --> W[Working tree và các branch local]
-    W --> E[Config Server đọc file theo application/profile/label]
-    E --> C[Config Client nhận property sources]
-    X[Chỉnh sửa ngoài quy trình trong local clone] --> W
+    R[Git remote repository] -->|clone / fetch| L[Config Server local clone]
+    L --> W[Working tree and local branches]
+    W --> E[Config Server reads files by application/profile/label]
+    E --> C[Config Client receives property sources]
+    X[Out-of-band edit in local clone] --> W
     W --> D{Working tree dirty?}
-    D -->|Không| U[Đồng bộ remote theo chính sách]
-    D -->|Có, force-pull=false| F[Có thể không pull được]
-    D -->|Có, force-pull=true| H[Ép đồng bộ, bỏ thay đổi local]
+    D -->|No| U[Sync from remote per policy]
+    D -->|Yes, force-pull=false| F[Pull may fail]
+    D -->|Yes, force-pull=true| H[Force sync, discard local changes]
 ```
 
-Git remote là nguồn cấu hình được nhóm quản lý và review. Bản clone trên Config Server là bản làm việc/cache để đọc repository. Không nên chỉnh sửa file trực tiếp trong thư mục clone để thay đổi cấu hình; thay đổi cần được commit vào remote theo quy trình quản trị repository.
+The Git remote is the configuration source managed and reviewed by the team. The clone on Config Server is a working copy/cache for reading the repository. Never edit files directly inside the clone directory to change configuration; changes must be committed to the remote following repository governance workflows.
 
-## Working tree dirty là gì?
+## What is a dirty working tree?
 
-Một working tree được xem là dirty khi có thay đổi local chưa được commit hoặc trạng thái file khác với commit đang checkout. Ví dụ:
+A working tree is considered dirty when there are uncommitted local changes or file states differing from the checked-out commit. Examples:
 
-- Một người vận hành mở file trong thư mục clone và sửa trực tiếp giá trị timeout.
-- Một script triển khai ghi file hoặc sinh file vào thư mục repository.
-- Một tiến trình khác dùng chung thư mục clone và thay đổi nội dung trong lúc Config Server đang hoạt động.
-- Một thao tác kiểm tra hoặc khôi phục trước đó để lại file đã sửa, xóa hoặc thêm chưa được xử lý.
-- Quyền file, line ending hoặc công cụ đồng bộ khiến nội dung file bị thay đổi ngoài dự kiến.
+- An operator opens a file inside the clone directory and edits a timeout value directly.
+- A deployment script writes or generates files inside the repository directory.
+- Another process shares the clone directory and alters contents while Config Server is running.
+- A previous check or recovery step leaves behind modified, deleted, or untracked files.
+- File permissions, line endings, or sync tools alter file contents unexpectedly.
 
-Khi Config Server cần cập nhật từ remote, các thay đổi local có thể xung đột với nội dung mới. JGit có thể từ chối pull/checkout vì working tree không sạch. Khi đó, log của Config Server thường cho biết repository local đang có thay đổi hoặc không thể cập nhật nhánh/commit.
+When Config Server needs to update from the remote, local modifications can conflict with new content. JGit may refuse to pull/checkout because the working tree is not clean. In that case, Config Server logs typically indicate that the local repository has changes or cannot update the branch/commit.
 
-Dirty working tree khác với việc remote có commit mới. Remote có thể hoàn toàn bình thường, nhưng bản clone local có trạng thái không phù hợp để đồng bộ. Cũng cần phân biệt branch local không còn tồn tại trên remote với file local bị chỉnh sửa; đây là hai tình huống khác nhau và có thể cần các thiết lập khác nhau.
+A dirty working tree differs from the remote simply having new commits. The remote may be completely healthy, while the local clone is in an unsuitable state to sync. Also distinguish a local branch that no longer exists on the remote from modified local files; these are two distinct scenarios and may require different settings.
 
-## Chẩn đoán trước khi bật force-pull
+## Diagnosing before enabling force-pull
 
-Trước hết, xác định đúng thư mục clone mà Config Server đang dùng. Nếu có cấu hình `basedir`, kiểm tra đúng đường dẫn đó; nếu chạy trong container, thực hiện kiểm tra trong container hoặc volume tương ứng với instance đang lỗi.
+First, identify the exact clone directory Config Server is using. If `basedir` is configured, inspect that exact path; if running in a container, inspect inside the container or volume belonging to the failing instance.
 
-Các lệnh Git sau chỉ đọc trạng thái và giúp tìm nguyên nhân:
+The following read-only Git commands inspect status and help identify the cause:
 
 ```bash
 git -C /var/lib/config-server/git/platform-config status --short
@@ -62,21 +62,21 @@ git -C /var/lib/config-server/git/platform-config remote -v
 git -C /var/lib/config-server/git/platform-config log -5 --oneline --decorate
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `status --short` liệt kê file đã sửa, xóa hoặc chưa được theo dõi.
-- `status --branch` cho biết branch hiện tại và trạng thái so với upstream nếu đã thiết lập.
-- `diff` cho thấy thay đổi chưa commit trong working tree.
-- `remote -v` xác nhận địa chỉ remote mà bản clone đang trỏ tới.
-- `log` cho biết commit hiện tại và lịch sử gần nhất.
+- `status --short` lists modified, deleted, or untracked files.
+- `status --branch` shows the current branch and upstream tracking status if set.
+- `diff` reveals uncommitted changes in the working tree.
+- `remote -v` confirms which remote address the clone points to.
+- `log` shows the current commit and recent history.
 
-Không chia sẻ output có thể chứa thông tin nhạy cảm trong URL remote, tên nội bộ hoặc đường dẫn. Nếu credential từng được nhúng trực tiếp trong remote URL, cần chuyển sang cơ chế xác thực an toàn và xử lý credential đó như thông tin có nguy cơ lộ.
+Do not share outputs that may contain sensitive details in remote URLs, internal names, or paths. If credentials were ever embedded directly in a remote URL, migrate to a secure authentication mechanism and treat those credentials as potentially compromised.
 
-Sau khi xác định thay đổi, hãy hỏi: thay đổi local có phải là thay đổi hợp lệ cần giữ lại không? Nếu có, cần lưu lại và đưa thay đổi vào repository nguồn theo quy trình review. Nếu thay đổi chỉ là rác hoặc do thao tác ngoài ý muốn, có thể khôi phục bản clone về trạng thái remote. Không bật force-pull chỉ để che một lỗi chưa được hiểu rõ.
+Once changes are identified, ask: are the local changes legitimate edits that must be kept? If yes, save them and submit the changes to the source repository through the review workflow. If the changes are merely stray artifacts or accidental edits, you can restore the clone to match the remote state. Do not enable `force-pull` just to mask an error you do not yet understand.
 
-## Cấu hình `spring.cloud.config.server.git.force-pull`
+## Configuring `spring.cloud.config.server.git.force-pull`
 
-Thuộc tính này được khai báo trong cấu hình Config Server:
+This property is declared in Config Server's configuration:
 
 ```yaml
 spring:
@@ -91,13 +91,13 @@ spring:
           force-pull: true
 ```
 
-`force-pull: true` yêu cầu Git backend ép đồng bộ bản clone khi phát hiện thay đổi local làm cản trở thao tác pull. Các chỉnh sửa local không có trong remote có thể bị loại bỏ để bản clone trở lại trạng thái được lấy từ remote. Do đó, chỉ bật khi Git remote thực sự là nguồn dữ liệu chính và mọi thay đổi hợp lệ đều phải được commit lên đó.
+`force-pull: true` instructs the Git backend to force-sync the clone when local changes are detected that block a pull operation. Local modifications absent from the remote may be discarded so the clone returns to the state fetched from the remote. Therefore, enable it only when the Git remote is genuinely the source of truth and all valid changes are committed there.
 
-Giá trị mặc định của `force-pull` là `false`. Khi để mặc định, Config Server không tự ý loại bỏ thay đổi local; nếu working tree dirty cản trở việc cập nhật, thao tác đồng bộ có thể thất bại và cần người vận hành xử lý.
+The default value of `force-pull` is `false`. Under the default, Config Server does not silently discard local changes; if a dirty working tree blocks updating, the sync operation may fail and require operator intervention.
 
-### Bật cho một repository cụ thể
+### Enabling for a specific repository
 
-Nếu Config Server phục vụ nhiều repository, có thể đặt tùy chọn trong cấu hình repository tương ứng dưới `spring.cloud.config.server.git.repos`:
+If Config Server serves multiple repositories, you can set the option per repository under `spring.cloud.config.server.git.repos`:
 
 ```yaml
 spring:
@@ -121,38 +121,38 @@ spring:
               force-pull: false
 ```
 
-Trong ví dụ, chính sách được đặt riêng cho từng repository. Cấu trúc thuộc tính và mức độ ưu tiên giữa cấu hình chung với cấu hình repository cụ thể cần được kiểm tra theo phiên bản Spring Cloud Config đang sử dụng. Sau khi thay đổi, xác minh bằng log và API cho từng application để chắc chắn repository được chọn đúng.
+In this example, the policy is configured per repository. Property structure and precedence between global Git settings and per-repository settings should be verified against your Spring Cloud Config version. After making changes, verify via logs and APIs for each application to confirm the intended repository is selected.
 
-Không nên bật force-pull trên toàn bộ repository nếu chỉ một backend gặp vấn đề. Hãy giới hạn phạm vi theo nhu cầu và đánh giá quyền ghi vào thư mục clone của từng instance.
+Avoid enabling `force-pull` across all repositories if only one backend has an issue. Scope it to actual need and review write permissions on each instance's clone directory.
 
-## Force-pull tác động đến đâu?
+## What does force-pull affect?
 
-`force-pull` tác động đến bản clone Git cục bộ mà Config Server quản lý. Nó không phải lệnh gửi lên Git server và không thay đổi lịch sử repository từ xa.
+`force-pull` affects only the local Git clone managed by Config Server. It is not a command sent to the Git server and does not alter remote repository history.
 
-| Hành động | `force-pull` có thực hiện không? |
+| Action | Does `force-pull` perform it? |
 |---|---|
-| Ép bản clone của Config Server đồng bộ khi local working tree dirty | Có, theo cơ chế Git backend của phiên bản đang dùng |
-| Commit thay đổi local lên remote | Không |
-| Force-push hoặc viết lại lịch sử branch trên remote | Không |
-| Thay đổi working tree trong repository của lập trình viên | Không |
-| Tự sửa file cấu hình trên Git remote | Không |
-| Tự đảm bảo mọi Config Client đã refresh cấu hình | Không |
+| Force Config Server's clone to sync when the local working tree is dirty | Yes, per the Git backend mechanism of the running version |
+| Commit local changes to the remote | No |
+| Force-push or rewrite branch history on the remote | No |
+| Modify working trees in developer repositories | No |
+| Automatically fix configuration files on the Git remote | No |
+| Automatically ensure all Config Clients have refreshed configuration | No |
 
-Điểm cần nhớ là những thay đổi chỉ có trong thư mục clone của Config Server không phải nơi lưu cấu hình bền vững. Nếu có chỉnh sửa hợp lệ ở đó, hãy đưa nó về repository nguồn trước khi bật cơ chế có thể loại bỏ thay đổi local.
+The key point to remember is that changes existing only in Config Server's clone directory are not durable configuration storage. If legitimate edits exist there, move them back to the source repository before enabling a mechanism that can discard local changes.
 
-## Phân biệt force-pull, refresh-rate và refresh client
+## Distinguishing force-pull, refresh-rate, and client refresh
 
-Các thuộc tính và thao tác dưới đây giải quyết những vấn đề khác nhau:
+The properties and operations below solve different problems:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| `force-pull` | Xử lý bản clone local dirty khiến Git backend không thể đồng bộ bình thường |
-| `refresh-rate` | Điều khiển khoảng thời gian Config Server chờ giữa các lần kiểm tra cập nhật remote; giá trị `0` thường có nghĩa là kiểm tra mỗi lần có yêu cầu, tùy backend/phiên bản |
-| `clone-on-start` | Yêu cầu clone repository khi Config Server khởi động để phát hiện lỗi kết nối sớm |
-| Client refresh / restart | Làm cho ứng dụng đang chạy lấy hoặc áp dụng cấu hình mới theo cơ chế client hỗ trợ |
-| Spring Cloud Bus | Phát thông báo refresh đến nhiều instance khi hệ thống đã tích hợp Bus và broker |
+| `force-pull` | Handles a dirty local clone that prevents the Git backend from syncing normally |
+| `refresh-rate` | Controls how long Config Server waits between remote update checks; `0` typically means checking on every request, depending on backend/version |
+| `clone-on-start` | Instructs Config Server to clone the repository at startup to catch connection errors early |
+| Client refresh / restart | Causes running applications to fetch or apply new configuration per client-supported mechanisms |
+| Spring Cloud Bus | Broadcasts refresh notifications to multiple instances when Bus and a broker are integrated |
 
-Ví dụ cấu hình có thể khai báo:
+Example configuration you can declare:
 
 ```yaml
 spring:
@@ -166,67 +166,67 @@ spring:
           force-pull: true
 ```
 
-`refresh-rate` không thay thế `force-pull`: kiểm tra remote thường xuyên không tự giải quyết được working tree dirty. Ngược lại, bật force-pull không có nghĩa Config Server phải fetch remote ở mọi request. Client cũng có thể tiếp tục dùng cấu hình đã nạp trước đó cho đến khi được refresh hoặc khởi động lại theo thiết kế.
+`refresh-rate` does not replace `force-pull`: checking the remote frequently does not resolve a dirty working tree on its own. Conversely, enabling `force-pull` does not force Config Server to fetch the remote on every request. Clients can also continue using previously loaded configuration until refreshed or restarted by design.
 
-## Rủi ro khi bật force-pull
+## Risks of enabling force-pull
 
-Force-pull có thể làm mất các chỉnh sửa chưa commit trong bản clone. Đây là hành vi phù hợp khi bản clone chỉ là cache có thể tái tạo, nhưng nguy hiểm nếu ai đó dùng thư mục này như nơi chỉnh sửa hoặc lưu dữ liệu khác.
+`force-pull` can wipe out uncommitted edits in the clone. This behavior is appropriate when the clone is purely a recreatable cache, yet dangerous if anyone uses this directory as an editing space or to store other data.
 
-Các rủi ro cần đánh giá:
+Risks to evaluate:
 
-- **Mất chỉnh sửa local:** thay đổi chưa commit trong clone có thể bị loại bỏ.
-- **Che giấu quy trình sai:** script hoặc người vận hành tiếp tục sửa clone; force-pull khiến lỗi quy trình khó được phát hiện.
-- **Tác động giữa các instance:** nhiều tiến trình dùng chung một basedir có thể gây xung đột, lock hoặc trạng thái không nhất quán.
-- **Khó truy nguyên:** nếu không ghi nhận commit/branch và log đồng bộ, khó xác định instance đã đọc phiên bản nào.
-- **Không giải quyết lỗi remote:** sai URI, credential hết hạn, branch không tồn tại, lỗi DNS hoặc TLS vẫn cần xử lý riêng.
+- **Loss of local edits:** uncommitted changes inside the clone can be discarded.
+- **Masking broken workflows:** scripts or operators continue modifying the clone; `force-pull` makes the process violation harder to notice.
+- **Cross-instance interference:** multiple processes sharing one `basedir` can cause conflicts, locks, or inconsistent states.
+- **Harder traceability:** without recording commits/branches and sync logs, it is hard to determine which version an instance read.
+- **Does not solve remote errors:** wrong URIs, expired credentials, missing branches, DNS failures, or TLS errors still require separate resolution.
 
-Vì vậy, hãy coi clone local là dữ liệu có thể tái tạo, đặt quyền truy cập thư mục phù hợp, không cho job khác sửa và tránh chia sẻ một working directory giữa nhiều instance Config Server độc lập.
+Therefore, treat the local clone as recreatable data, set proper directory permissions, prevent other jobs from writing there, and avoid sharing one working directory across independent Config Server instances.
 
-## Quy trình phục hồi an toàn
+## Safe recovery procedure
 
-Khi Config Server báo lỗi do repository local dirty, thực hiện theo trình tự:
+When Config Server reports errors due to a dirty local repository, proceed in order:
 
-1. **Xác định instance và basedir:** lấy đúng log, cấu hình `basedir` và thư mục clone của instance bị lỗi.
-2. **Kiểm tra trạng thái:** dùng `git status`, `git diff`, `git remote -v` và `git log` để biết file nào bị đổi, branch nào đang checkout và remote nào được dùng.
-3. **Bảo toàn thay đổi cần thiết:** nếu có chỉnh sửa hợp lệ, lưu diff hoặc đưa nội dung vào branch làm việc riêng; review rồi commit/push theo quy trình repository. Không dựa vào bản clone của server làm nơi lưu duy nhất.
-4. **Khôi phục bản clone:** nếu thay đổi không cần giữ, dùng quy trình vận hành để tái tạo clone hoặc bật `force-pull` trong phạm vi đã đánh giá. Khi thao tác thủ công, dừng instance hoặc cô lập thư mục để tránh server truy cập đồng thời.
-5. **Xác minh remote:** kiểm tra URL, quyền đọc, branch/label và khả năng truy cập mạng từ đúng môi trường chạy server.
-6. **Khởi động hoặc truy vấn lại:** xác nhận server đồng bộ thành công và API trả về đúng commit cùng property source.
-7. **Theo dõi client:** thực hiện refresh/restart theo chính sách để các ứng dụng nhận và áp dụng cấu hình mới.
+1. **Identify the instance and basedir:** collect the logs, `basedir` config, and clone directory of the failing instance.
+2. **Inspect state:** use `git status`, `git diff`, `git remote -v`, and `git log` to see which files changed, which branch is checked out, and which remote is configured.
+3. **Preserve needed changes:** if valid edits exist, save the diff or move the content into a separate working branch; review and commit/push via the repository workflow. Never rely on the server's clone as sole storage.
+4. **Restore the clone:** if changes need not be kept, use operational procedures to recreate the clone or enable `force-pull` within an evaluated scope. When operating manually, stop the instance or isolate the directory to avoid concurrent server access.
+5. **Verify the remote:** check the URL, read permissions, branch/label, and network reachability from the exact server runtime environment.
+6. **Restart or re-query:** confirm the server syncs cleanly and the API returns the expected commit and property sources.
+7. **Follow up on clients:** perform refresh/restart per policy so applications pick up and apply the new configuration.
 
-Nếu cần tái tạo clone thủ công, chỉ thao tác trên thư mục `basedir` đã xác minh của Config Server. Sao lưu hoặc di chuyển thư mục cũ khi cần điều tra, rồi để server clone lại từ remote. Không xóa nhầm repository nguồn, thư mục làm việc của developer hoặc volume dùng chung chứa dữ liệu khác.
+If manually recreating the clone is needed, operate strictly on Config Server's verified `basedir`. Back up or move the old directory if needed for investigation, then let the server re-clone from the remote. Never accidentally delete the source repository, a developer's working directory, or a shared volume holding other data.
 
-## Kiểm thử force-pull trong môi trường thử nghiệm
+## Testing force-pull in a test environment
 
-Trước khi bật ở production, nên kiểm thử bằng một repository và Config Server cô lập:
+Before enabling in production, test using an isolated repository and Config Server:
 
-1. Tạo repository thử nghiệm có một file cấu hình và một branch mặc định.
-2. Khởi động Config Server với `basedir` riêng và xác nhận API trả về nội dung ban đầu.
-3. Thay đổi file trực tiếp trong bản clone local để tạo working tree dirty; không sửa remote.
-4. Tạo commit mới trên remote để mô phỏng thay đổi cấu hình hợp lệ.
-5. Với `force-pull: false`, quan sát log và hành vi đồng bộ khi working tree dirty.
-6. Bật `force-pull: true`, khởi động lại hoặc kích hoạt lần truy vấn theo cách backend hỗ trợ, rồi xác minh local clone đã đồng bộ theo remote.
-7. Kiểm tra API trả về nội dung mới và commit/label mong đợi; xác nhận chỉnh sửa local không còn được phục vụ.
+1. Create a test repository containing one configuration file and a default branch.
+2. Start Config Server with a dedicated `basedir` and confirm the API returns the initial content.
+3. Modify a file directly inside the local clone to create a dirty working tree; do not edit the remote.
+4. Create a new commit on the remote to simulate a legitimate configuration change.
+5. With `force-pull: false`, observe logs and sync behavior when the working tree is dirty.
+6. Enable `force-pull: true`, restart or trigger a query as supported by the backend, then verify the local clone synced with the remote.
+7. Verify the API returns the new content and expected commit/label; confirm the local edit is no longer served.
 
-Không dùng repository production để cố tình tạo trạng thái dirty trong quá trình kiểm thử. Bài kiểm thử cần xác nhận cả hành vi mong đợi lẫn nguy cơ mất thay đổi local.
+Do not use a production repository to intentionally induce dirty states during testing. Testing should verify both expected sync behavior and the risk of losing local modifications.
 
-## Giám sát và phòng ngừa trạng thái dirty
+## Monitoring and preventing dirty states
 
-Để tránh lặp lại sự cố:
+To prevent recurring incidents:
 
-- Cấp quyền ghi vào `basedir` chỉ cho tài khoản chạy Config Server và quản trị viên được ủy quyền.
-- Không chạy script sửa nội dung hoặc sinh file trong thư mục clone.
-- Dùng basedir riêng cho mỗi instance; tránh nhiều tiến trình cùng thao tác trên một working tree.
-- Ghi nhận repository, branch/label, commit và thời điểm fetch khi phù hợp.
-- Theo dõi lỗi clone/fetch/pull, thời gian phản hồi API, số lần retry và trạng thái backend Git.
-- Dùng secret manager hoặc cơ chế credential an toàn cho HTTPS/SSH; tránh credential trong remote URL hoặc log.
-- Quản lý thay đổi bằng pull request, review, kiểm tra YAML và secret scanning trước khi merge.
-- Định kỳ kiểm tra chính sách lưu trữ và dọn dẹp clone theo quy trình có kiểm soát.
+- Grant write permission on `basedir` only to the Config Server service account and authorized administrators.
+- Do not run scripts that modify content or generate files inside the clone directory.
+- Use a separate `basedir` per instance; avoid having multiple processes operate on one working tree.
+- Log repository, branch/label, commit, and fetch timestamp where appropriate.
+- Monitor clone/fetch/pull errors, API latency, retry counts, and Git backend status.
+- Use a secret manager or secure credential mechanism for HTTPS/SSH; avoid credentials in remote URLs or logs.
+- Govern changes through pull requests, reviews, YAML validation, and secret scanning before merge.
+- Periodically review storage and clone cleanup policies under controlled procedures.
 
-Nếu remote có commit mới nhưng Config Server vẫn trả cấu hình cũ, hãy kiểm tra label, refresh-rate, commit mà API trả về và chính sách refresh phía client. Đừng mặc định rằng mọi trường hợp cấu hình cũ đều do working tree dirty hoặc cần bật force-pull.
+If the remote has a new commit yet Config Server continues returning old configuration, check the label, `refresh-rate`, commit returned by the API, and client refresh policies. Do not assume every case of stale configuration is caused by a dirty working tree or requires enabling `force-pull`.
 
-## Kết luận
+## Conclusion
 
-`spring.cloud.config.server.git.force-pull` giúp Config Server xử lý bản clone local bị dirty bằng cách ép đồng bộ lại với repository Git từ xa. Tùy chọn này phù hợp khi remote là nguồn sự thật duy nhất và bản clone chỉ là cache có thể tái tạo. Nó có thể loại bỏ thay đổi local chưa commit, vì vậy cần chẩn đoán trạng thái repository và bảo toàn nội dung cần thiết trước khi bật.
+`spring.cloud.config.server.git.force-pull` helps Config Server recover from a dirty local clone by forcing synchronization back to the remote Git repository. This option fits when the remote is the single source of truth and the clone is strictly a recreatable cache. It can discard uncommitted local changes, so diagnose repository state and preserve any needed content before enabling it.
 
-Hãy kết hợp force-pull với basedir riêng cho từng instance, quyền truy cập thư mục chặt chẽ, quy trình thay đổi qua Git và kiểm tra commit/label sau đồng bộ. Nhớ phân biệt việc Config Server cập nhật bản clone với việc Config Client refresh cấu hình đang chạy; đó là hai bước vận hành riêng.
+Combine `force-pull` with a dedicated `basedir` per instance, strict directory permissions, Git-based change workflows, and post-sync commit/label verification. Remember to distinguish Config Server updating its clone from Config Clients refreshing running configuration; those are two separate operational steps.

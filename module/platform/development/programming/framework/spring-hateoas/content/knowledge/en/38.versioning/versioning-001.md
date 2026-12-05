@@ -1,21 +1,21 @@
-# Version API có hypermedia
+# Versioning APIs with Hypermedia
 
-API thay đổi theo thời gian: thêm trường dữ liệu, thay quy tắc nghiệp vụ, đổi cấu trúc representation hoặc ngừng một thao tác cũ. Nếu client và server triển khai độc lập, một thay đổi không tương thích có thể làm client đang chạy bị lỗi. Versioning giúp công bố những hợp đồng API khác nhau trong giai đoạn chuyển đổi; hypermedia giúp client khám phá URI và khả năng của từng hợp đồng qua link relation.
+APIs evolve over time: adding data fields, changing business rules, modifying representation structures, or retiring an old operation. When clients and servers are deployed independently, an incompatible change can break running clients. Versioning helps publish different API contracts during a transition period; hypermedia helps clients discover the URIs and capabilities of each contract through link relations.
 
-Với Spring HATEOAS, versioning không chỉ là thêm `/v2` vào controller. Cần quyết định phần nào của hợp đồng được version, client tìm phiên bản mới bằng cách nào, các link trong từng representation dẫn tới đâu và phiên bản cũ sẽ được duy trì trong bao lâu. Một API root ổn định cùng link tới các phiên bản có thể giúp client chọn hợp đồng phù hợp mà không phải tự ghép URI.
+With Spring HATEOAS, versioning is not just adding `/v2` to a controller. You need to decide which part of the contract is versioned, how clients find the new version, where links inside each representation point, and how long old versions will be maintained. A stable API root with links to versions can help clients select the appropriate contract without having to construct URIs themselves.
 
-## Version API và version representation
+## API Versioning vs. Representation Versioning
 
-Một API có nhiều loại thay đổi. Không phải thay đổi nào cũng cần tạo phiên bản mới:
+An API undergoes many kinds of changes. Not every change requires creating a new version:
 
-- **Thay đổi implementation:** đổi database, framework hoặc cách truy vấn nhưng giữ nguyên HTTP contract. Client không cần biết.
-- **Thay đổi representation:** thêm/bớt field, đổi kiểu dữ liệu hoặc cấu trúc JSON.
-- **Thay đổi hypermedia:** thêm relation, đổi target, thay URI template hoặc ngữ nghĩa capability.
-- **Thay đổi hành vi:** thay quy tắc nghiệp vụ, validation, status code hoặc ý nghĩa của thao tác.
+- **Implementation changes:** changing the database, framework, or query logic while keeping the HTTP contract unchanged. The client does not need to know.
+- **Representation changes:** adding/removing fields, changing data types, or altering JSON structure.
+- **Hypermedia changes:** adding relations, changing targets, updating URI templates, or modifying capability semantics.
+- **Behavioral changes:** changing business rules, validation, status codes, or the meaning of an operation.
 
-Version API là cách công bố một hợp đồng có thể được nhận diện và lựa chọn. Phiên bản có thể áp dụng cho toàn bộ API, một nhóm tài nguyên hoặc một representation cụ thể. Nên định nghĩa rõ phạm vi version trước khi chọn cơ chế.
+API versioning is a way to publish an identifiable and selectable contract. A version can apply to the entire API, a group of resources, or a specific representation. You should clearly define the versioning scope before choosing a mechanism.
 
-Ví dụ, phiên bản 1 trả `fullName`:
+For example, version 1 returns `fullName`:
 
 ```json
 {
@@ -26,7 +26,7 @@ Ví dụ, phiên bản 1 trả `fullName`:
 }
 ```
 
-Phiên bản 2 tách tên khách hàng thành hai trường:
+Version 2 splits the customer's name into two fields:
 
 ```json
 {
@@ -38,42 +38,42 @@ Phiên bản 2 tách tên khách hàng thành hai trường:
 }
 ```
 
-Client phiên bản 1 có thể không hiểu representation mới nếu nó yêu cầu `fullName`. Hai representation cần được phân biệt hoặc thay đổi theo cách tương thích có chủ đích.
+A version 1 client may not understand the new representation if it requires `fullName`. The two representations need to be distinguished or evolved in a deliberately compatible manner.
 
-## Những chiến lược versioning phổ biến
+## Common Versioning Strategies
 
-Có bốn cách thường gặp để client yêu cầu một phiên bản:
+There are four common ways for a client to request a version:
 
-| Chiến lược | Ví dụ | Ưu điểm | Hạn chế |
+| Strategy | Example | Advantages | Drawbacks |
 |---|---|---|---|
-| URI path | `/api/v1/orders` | Dễ đọc, dễ route, dễ quan sát và cache | Version xuất hiện trong URI; có thể nhân đôi mapping |
-| Media type | `Accept: application/vnd.acme.order-v2+json` | URI tài nguyên có thể ổn định; version gắn với representation | Cần cấu hình content negotiation và converter phù hợp |
-| Header riêng | `API-Version: 2` | URI gọn, version tách khỏi body | Khó quan sát hơn; cache phải xét header; client phải biết header |
-| Query parameter | `/api/orders?api-version=2` | Dễ thử nghiệm và tương thích với một số gateway | Version thành một phần query; dễ bị bỏ quên khi theo link |
+| URI path | `/api/v1/orders` | Easy to read, route, observe, and cache | Version appears in the URI; may duplicate mappings |
+| Media type | `Accept: application/vnd.acme.order-v2+json` | Resource URI can stay stable; version is tied to the representation | Requires configuring content negotiation and appropriate converters |
+| Custom header | `API-Version: 2` | Clean URIs, version separated from body | Harder to observe; caches must account for the header; clients must know the header |
+| Query parameter | `/api/orders?api-version=2` | Easy to test and compatible with some gateways | Version becomes part of the query; easily dropped when following links |
 
-Không có chiến lược duy nhất phù hợp mọi hệ thống. Với API công khai, URI versioning thường dễ vận hành và kiểm tra nhất. Media type versioning hữu ích khi cùng một resource URI có nhiều representation. Dù chọn cách nào, API nên công bố version qua entry point và link thay vì bắt client tự suy ra mọi endpoint.
+There is no single strategy that fits every system. For public APIs, URI versioning is usually the easiest to operate and inspect. Media type versioning is useful when the same resource URI serves multiple representations. Regardless of the choice, the API should advertise versions through an entry point and links rather than forcing clients to infer every endpoint.
 
 ### URI path versioning
 
-Mỗi phiên bản có namespace URI riêng:
+Each version has its own URI namespace:
 
 ```text
 /api/v1/orders
 /api/v2/orders
 ```
 
-Server có thể triển khai hai controller song song. Các link bên trong representation v1 tiếp tục dẫn tới resource v1; representation v2 dẫn tới resource v2. Điều này giúp client không vô tình chuyển từ hợp đồng cũ sang hợp đồng mới giữa một workflow.
+The server can deploy two controllers in parallel. Links inside a v1 representation continue to point to v1 resources; v2 representations point to v2 resources. This prevents clients from accidentally switching from the old contract to the new contract mid-workflow.
 
 ### Media type versioning
 
-Client yêu cầu representation bằng header `Accept`:
+The client requests a representation using the `Accept` header:
 
 ```http
 GET /api/orders/ORD-1001 HTTP/1.1
 Accept: application/vnd.acme.order-v2+json
 ```
 
-Server trả `Content-Type` tương ứng:
+The server returns the corresponding `Content-Type`:
 
 ```http
 HTTP/1.1 200 OK
@@ -81,13 +81,13 @@ Content-Type: application/vnd.acme.order-v2+json
 Vary: Accept
 ```
 
-`Vary: Accept` quan trọng khi cùng URI có thể trả nhiều representation. Cache trung gian cần biết response phụ thuộc vào `Accept` để không dùng nhầm representation của client khác.
+`Vary: Accept` is important when the same URI can return multiple representations. Intermediary caches need to know that the response depends on `Accept` so they do not serve the wrong representation to another client.
 
-Với Spring HATEOAS, một vendor media type không tự động trở thành HAL chỉ vì tên có hậu tố `+json`. Nếu muốn serialize `EntityModel`, `_links` và `_embedded` theo một hypermedia format tùy chỉnh, cần đăng ký hỗ trợ media type và mapping tương ứng trong Spring HATEOAS. Chỉ khai báo `produces` không tự cung cấp một hypermedia converter mới. Có thể dùng HAL JSON chuẩn cho cả hai version trong khi phân biệt version bằng URI path, hoặc xây dựng `HypermediaMappingInformation` khi thực sự cần một media type hypermedia riêng.
+With Spring HATEOAS, a vendor media type does not automatically become HAL just because its name has a `+json` suffix. If you want to serialize `EntityModel`, `_links`, and `_embedded` using a custom hypermedia format, you need to register media type support and the corresponding mapping in Spring HATEOAS. Merely declaring `produces` does not automatically provide a new hypermedia converter. You can use standard HAL JSON for both versions while distinguishing versions via URI path, or implement `HypermediaMappingInformation` when you truly need a custom hypermedia media type.
 
 ### Header versioning
 
-Client gửi một header đã được thống nhất:
+The client sends an agreed-upon header:
 
 ```http
 GET /api/orders/ORD-1001 HTTP/1.1
@@ -95,22 +95,22 @@ API-Version: 2
 Accept: application/hal+json
 ```
 
-Header riêng cần được đưa vào chính sách cache (`Vary: API-Version`) và tài liệu API. Không dùng một header tùy ý mà không định nghĩa rõ giá trị mặc định, phiên bản không hợp lệ và cách xử lý khi client bỏ header.
+Custom headers must be included in caching policies (`Vary: API-Version`) and API documentation. Do not use an arbitrary header without clearly defining the default value, invalid version handling, and behavior when the client omits the header.
 
 ### Query parameter versioning
 
-Client yêu cầu version bằng query parameter:
+The client requests a version via a query parameter:
 
 ```http
 GET /api/orders/ORD-1001?api-version=2
 Accept: application/hal+json
 ```
 
-Nếu link được server công bố chứa version parameter, client có thể theo link mà không tự thêm tham số. Tuy nhiên, query parameter có thể bị lược khi client tự tạo URL hoặc khi một link khác không giữ query context. Vì vậy, cần bảo đảm mọi link trong workflow đều duy trì version.
+If links advertised by the server include the version parameter, clients can follow links without manually appending the parameter. However, query parameters can be stripped when clients construct URLs or when another link does not preserve query context. Therefore, ensure that every link in a workflow preserves the version.
 
-## Hypermedia giúp client khám phá phiên bản
+## How Hypermedia Helps Clients Discover Versions
 
-Một API có thể giữ entry point ổn định và công bố link tới các phiên bản đang hỗ trợ. Ví dụ root HAL:
+An API can keep a stable entry point and publish links to supported versions. Example HAL root:
 
 ```json
 {
@@ -136,22 +136,22 @@ Một API có thể giữ entry point ổn định và công bố link tới cá
 }
 ```
 
-Trong ví dụ, `orders` trỏ tới phiên bản mặc định hiện hành; URI relation `https://api.acme.example/rels/orders-v1` cho phép client còn cần hợp đồng cũ chọn collection v1. `version-history` dẫn tới tài liệu hoặc tài nguyên mô tả các phiên bản. Nếu rút gọn URI relation bằng CURIE, công bố mapping qua link `curies`.
+In this example, `orders` points to the current default version; the relation URI `https://api.acme.example/rels/orders-v1` allows clients that still need the old contract to select the v1 collection. `version-history` leads to documentation or a resource describing the versions. If shortening relation URIs with CURIEs, publish the mapping via a `curies` link.
 
-Một lựa chọn khác là công bố nhiều link cùng relation `orders`, mỗi link có `type` hoặc profile khác nhau. Cần lưu ý HAL có thể serialize nhiều link cùng relation thành array. Client phải xử lý đúng cấu trúc đó và chọn link theo khả năng hỗ trợ. Tránh giả định relation luôn chỉ có một link.
+Another option is to publish multiple links with the same `orders` relation, each with a different `type` or profile. Note that HAL may serialize multiple links with the same relation into an array. Clients must handle that structure properly and select a link according to their supported capabilities. Avoid assuming a relation always has only a single link.
 
-### Dùng các relation versioning đã đăng ký
+### Using registered versioning relations
 
-IANA Link Relation Registry có các relation phục vụ điều hướng phiên bản như:
+The IANA Link Relation Registry includes relations for version navigation such as:
 
-- `version-history`: dẫn tới tài nguyên mô tả lịch sử phiên bản.
-- `latest-version`: dẫn tới phiên bản mới nhất của tài nguyên.
-- `predecessor-version`: dẫn tới phiên bản trước.
-- `successor-version`: dẫn tới phiên bản kế tiếp.
+- `version-history`: points to a resource describing the version history.
+- `latest-version`: points to the latest version of the resource.
+- `predecessor-version`: points to the previous version.
+- `successor-version`: points to the next version.
 
-Các relation này mô tả quan hệ giữa tài nguyên và phiên bản của nó. Chúng không tự quy định cách server triển khai versioning hoặc cách client chọn version. Hãy dùng đúng relation theo ngữ nghĩa; không dùng `latest-version` nếu link chỉ là phiên bản mặc định cho một nhóm client.
+These relations describe the relationship between a resource and its versions. They do not dictate how the server implements versioning or how clients select versions. Use each relation according to its semantics; do not use `latest-version` if the link is only a default version for a specific group of clients.
 
-Ví dụ representation của tài nguyên v1 có thể công bố link tới phiên bản kế tiếp:
+For example, a v1 resource representation can publish a link to the next version:
 
 ```json
 {
@@ -172,11 +172,11 @@ Ví dụ representation của tài nguyên v1 có thể công bố link tới ph
 }
 ```
 
-Client v1 có thể hiển thị khả năng nâng cấp khi phù hợp. Nó không bắt buộc phải theo link successor ngay lập tức; quyết định nâng cấp phụ thuộc khả năng hỗ trợ của client và chính sách triển khai.
+A v1 client can surface an upgrade capability when appropriate. It is not required to follow the successor link immediately; the decision to upgrade depends on client support and deployment policies.
 
-## Tạo các versioned endpoint trong Spring MVC
+## Creating Versioned Endpoints in Spring MVC
 
-Với URI versioning, có thể tạo controller riêng cho mỗi version. Ví dụ v1 và v2 có DTO khác nhau:
+With URI versioning, you can create a separate controller for each version. For example, v1 and v2 have different DTOs:
 
 ```java
 import java.util.UUID;
@@ -261,11 +261,11 @@ public class OrderV2Controller {
 }
 ```
 
-Hai controller dùng chung domain service nhưng có DTO và assembler riêng. Đây là cách tránh để persistence entity trở thành hợp đồng công khai. Khi thay đổi cấu trúc v2, không cần sửa DTO v1 nếu vẫn phải duy trì client cũ.
+Both controllers share the same domain service while having separate DTOs and assemblers. This avoids turning persistence entities into public contracts. When changing the v2 structure, there is no need to modify the v1 DTO if old clients still must be maintained.
 
-### Tạo link theo đúng version
+### Generating version-matched links
 
-Assembler v1 cần tạo `self` và link nghiệp vụ trong namespace v1:
+The v1 assembler needs to generate `self` and business links within the v1 namespace:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -294,7 +294,7 @@ public class OrderV1Assembler implements
 }
 ```
 
-Assembler v2 tạo link trong namespace v2:
+The v2 assembler generates links within the v2 namespace:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -326,11 +326,11 @@ public class OrderV2Assembler implements
 }
 ```
 
-Điểm quan trọng là các link trong representation v1 tiếp tục dẫn tới endpoint v1. Nếu assembler v1 tạo link tới controller v2, client có thể nhận representation v2 giữa workflow dù nó chỉ hiểu v1.
+The important point is that links inside a v1 representation continue to lead to v1 endpoints. If the v1 assembler generated links to the v2 controller, a client could receive a v2 representation mid-workflow even though it only understands v1.
 
-## Tạo API root cho các phiên bản
+## Creating an API Root for Versions
 
-Root controller có thể công bố phiên bản mặc định và lịch sử version:
+A root controller can advertise the default version and version history:
 
 ```java
 import org.springframework.hateoas.RepresentationModel;
@@ -362,13 +362,13 @@ public class VersionedApiRootController {
 }
 ```
 
-Ví dụ dùng extension relation URI cho collection v1 để tránh tạo nhiều link cùng relation `orders`. Nếu muốn dùng vocabulary chuẩn, có thể công bố `latest-version` hoặc `version-history` đúng ngữ nghĩa. Root cần được duy trì ổn định để client có thể bắt đầu từ một URI đã biết.
+The example uses an extension relation URI for the v1 collection to avoid creating multiple links with the same `orders` relation. If you want to use standard vocabulary, you can advertise `latest-version` or `version-history` according to their semantics. The root must remain stable so clients can start from a known URI.
 
-Với link tới tài nguyên cụ thể, `WebMvcLinkBuilder` tạo URI theo mapping controller. Root trên dùng path literal để minh họa hai version; trong ứng dụng thực tế, có thể dùng link builder để tránh lặp path và cấu hình base path.
+For links to specific resources, `WebMvcLinkBuilder` builds URIs from controller mappings. The root above uses literal paths to illustrate two versions; in a real application, you can use link builders to avoid duplicating paths and base path configuration.
 
-## Media type versioning và content negotiation trong Spring MVC
+## Media Type Versioning and Content Negotiation in Spring MVC
 
-Nếu một URI phải trả nhiều representation theo `Accept`, Spring MVC có thể chọn handler qua điều kiện `produces`. Ví dụ ở mức controller:
+If a single URI must return multiple representations based on `Accept`, Spring MVC can select a handler via the `produces` condition. Example at the controller level:
 
 ```java
 @GetMapping(
@@ -388,22 +388,22 @@ public OrderV2Response oneV2(@PathVariable UUID id) {
 }
 ```
 
-Đây là ví dụ content negotiation cho DTO JSON. Để trả HAL representation với media type vendor riêng, cần thêm cấu hình hỗ trợ hypermedia media type tương ứng; không nên giả định `HalJacksonHttpMessageConverter` mặc định xử lý mọi `application/*+json` theo cấu trúc HAL.
+This is an example of content negotiation for JSON DTOs. To return a HAL representation with a custom vendor media type, you need additional configuration to support that hypermedia media type; do not assume `HalJacksonHttpMessageConverter` handles every `application/*+json` as a HAL structure by default.
 
-Nếu hai version dùng cùng `application/hal+json` và chỉ khác payload, có thể dùng URI path versioning thay vì tự tạo vendor media type. Nếu version khác nhau chủ yếu ở profile ngữ nghĩa, có thể công bố profile link hoặc profile parameter theo hợp đồng được client hỗ trợ. `profile` giúp định danh semantics của representation nhưng không thay thế hoàn toàn chính sách versioning.
+If two versions share `application/hal+json` and only differ in payload, you can use URI path versioning instead of inventing vendor media types. If versions differ primarily in semantic profiles, you can publish a profile link or profile parameter per the client-supported contract. `profile` helps identify representation semantics, but does not completely replace a versioning policy.
 
-## Dùng Link type và profile để mô tả representation
+## Using Link Type and Profile to Describe Representations
 
-Thuộc tính `type` trong link là gợi ý về media type của tài nguyên đích. Nó giúp client nhận biết dạng representation dự kiến:
+The `type` attribute in a link is a hint about the target resource's media type. It helps clients recognize the expected representation format:
 
 ```java
 Link v2Orders = Link.of("/api/v2/orders", "orders")
         .withType(MediaTypes.HAL_JSON_VALUE);
 ```
 
-`type` không phải cơ chế route hay kiểm soát quyền. Server vẫn phải xử lý `Accept` và trả `Content-Type` phù hợp. Nếu một URI có thể trả nhiều media type, giá trị `type` trong link chỉ là hint; client có thể yêu cầu media type bằng `Accept`.
+`type` is not a routing or authorization mechanism. The server must still process `Accept` and return the appropriate `Content-Type`. If a URI can return multiple media types, the `type` value in a link is only a hint; clients can request a specific media type using `Accept`.
 
-Relation `profile` có thể dẫn tới tài liệu mô tả schema, semantics hoặc các quy tắc của representation:
+The `profile` relation can point to documentation describing the schema, semantics, or rules of the representation:
 
 ```java
 Link profile = Link.of(
@@ -411,60 +411,60 @@ Link profile = Link.of(
         "profile");
 ```
 
-Profile hữu ích để giải thích các field hoặc semantics của v2. Client không nên coi việc có profile link đồng nghĩa với việc tự động hiểu được mọi thay đổi; profile chỉ có giá trị khi tài liệu mô tả rõ contract.
+Profiles are useful for explaining v2 fields or semantics. Clients should not treat the presence of a profile link as meaning they automatically understand every change; a profile is only valuable when its documentation clearly specifies the contract.
 
-## Giữ link relation ổn định qua các phiên bản
+## Keeping Link Relations Stable Across Versions
 
-Link relation mô tả ý nghĩa của quan hệ, còn `href` xác định URI đích. Hai phần này nên được quản lý riêng:
+A link relation describes the meaning of the relationship, while `href` identifies the target URI. These two parts should be managed separately:
 
-| Thành phần | Có nên đổi khi tạo v2? | Lý do |
+| Component | Should it change when creating v2? | Reason |
 |---|---|---|
-| `self` | URI đích thường đổi theo namespace version | Resource v2 có URI riêng |
-| Relation `orders` | Giữ nếu vẫn là collection đơn hàng | Semantics không thay đổi |
-| Relation `cancel` | Giữ nếu vẫn mô tả cùng capability | Client có thể tái sử dụng workflow |
-| Relation tùy chỉnh | Chỉ đổi nếu semantics thực sự đổi | Không dùng version number chỉ để phân biệt payload |
-| `href` | Có thể đổi theo route mới | Client phải theo link server công bố |
-| `type` | Cập nhật khi media type representation đổi | Client cần biết định dạng đích |
+| `self` | Target URI usually changes per version namespace | The v2 resource has its own URI |
+| Relation `orders` | Keep if it is still the orders collection | Semantics have not changed |
+| Relation `cancel` | Keep if it still describes the same capability | Clients can reuse workflows |
+| Custom relation | Only change if semantics truly change | Do not use version numbers just to distinguish payloads |
+| `href` | Can change according to new routes | Clients must follow links published by the server |
+| `type` | Update when representation media type changes | Clients need to know the target format |
 
-Nếu hành động `approve` ở v2 mang ý nghĩa khác với v1, không nên giữ cùng relation chỉ vì tên giống nhau. Hãy định nghĩa relation mới hoặc profile mới để client không hiểu sai semantics. Ngược lại, nếu hành động vẫn cùng ý nghĩa, giữ relation ổn định giúp client ít phụ thuộc version hơn.
+If the `approve` action in v2 has a different meaning than in v1, do not keep the same relation solely because the name matches. Define a new relation or a new profile so clients do not misinterpret the semantics. Conversely, if the action retains the same meaning, keeping the relation stable makes clients less dependent on versions.
 
-Một thiết kế tốt thường giữ các relation chung như `self`, `collection`, `next`, `prev`, `search` ổn định và chỉ thay đổi link target hoặc representation khi cần. Không nhúng version vào mọi relation một cách máy móc.
+Good design typically keeps common relations like `self`, `collection`, `next`, `prev`, and `search` stable and only changes link targets or representations when needed. Do not mechanically embed versions into every relation.
 
-## Thay đổi tương thích và thay đổi phá vỡ tương thích
+## Compatible vs. Breaking Changes
 
-Version mới nên được tạo khi thay đổi có thể làm client hiện tại không hoạt động đúng. Bảng sau là hướng dẫn thực tế; mức độ tương thích còn phụ thuộc cách client parse và contract cụ thể:
+A new version should be created when a change could cause existing clients to malfunction. The following table is a practical guideline; compatibility also depends on how clients parse payloads and the specific contract:
 
-| Thay đổi | Thường tương thích? | Ghi chú |
+| Change | Usually compatible? | Notes |
 |---|---|---|
-| Thêm field tùy chọn | Có, với tolerant reader | Client không được từ chối field lạ |
-| Thêm link relation mới | Có | Client cũ có thể bỏ qua relation chưa biết |
-| Thêm query parameter tùy chọn | Có | Server phải giữ default cũ |
-| Đổi tên hoặc xóa field | Không | Client đang đọc field cũ có thể lỗi |
-| Đổi kiểu field | Không | Ví dụ string thành object |
-| Đổi semantics của relation | Không | Client có thể thực hiện sai hành động |
-| Xóa link mà client đang cần | Có thể không | Phụ thuộc workflow và capability contract |
-| Đổi default hoặc validation | Có thể không | Hành vi thay đổi dù schema không đổi |
-| Đổi status code hoặc error body | Có thể không | Client có thể xử lý lỗi khác đi |
+| Adding an optional field | Yes, with a tolerant reader | Clients must not reject unknown fields |
+| Adding a new link relation | Yes | Older clients can ignore unknown relations |
+| Adding an optional query parameter | Yes | The server must preserve the old default |
+| Renaming or removing a field | No | Clients reading the old field may fail |
+| Changing a field's type | No | For example, string to object |
+| Changing a relation's semantics | No | Clients may perform the wrong action |
+| Removing a link that clients depend on | Possibly not | Depends on the workflow and capability contract |
+| Changing defaults or validation | Possibly not | Behavior changes even if schema stays the same |
+| Changing status codes or error bodies | Possibly not | Clients may handle errors differently |
 
-Tư duy tolerant reader giúp client bỏ qua field hoặc relation chưa biết. Tuy nhiên, tolerant reader không thể khắc phục việc server đổi semantics của field đã tồn tại hoặc xóa khả năng mà workflow yêu cầu.
+A tolerant reader approach allows clients to ignore unknown fields or relations. However, a tolerant reader cannot fix cases where the server changes the semantics of an existing field or removes a capability required by the workflow.
 
-## Deprecation và Sunset cho phiên bản cũ
+## Deprecation and Sunset for Old Versions
 
-Khi có v2, không nhất thiết phải ngừng v1 ngay. Một giai đoạn chuyển tiếp rõ ràng giúp client có thời gian nâng cấp:
+When v2 is released, v1 does not necessarily have to be shut down immediately. A clear transition period gives clients time to upgrade:
 
-1. Công bố v2 và tài liệu migration.
-2. Giữ v1 hoạt động trong khoảng thời gian đã thông báo.
-3. Đánh dấu v1 deprecated và công bố thời điểm dự kiến ngừng phục vụ.
-4. Theo dõi traffic, client version và lỗi migration.
-5. Ngừng v1 sau khi hết thời gian hỗ trợ và đã thông báo theo chính sách.
+1. Publish v2 and migration documentation.
+2. Keep v1 operational during the announced transition window.
+3. Mark v1 as deprecated and announce the expected end-of-service date.
+4. Monitor traffic, client versions, and migration errors.
+5. Retire v1 after the support period ends and notices have been sent per policy.
 
-HTTP có các header liên quan:
+HTTP defines related headers:
 
-- `Deprecation`: chỉ ra resource hoặc API đã bị đánh dấu deprecated.
-- `Sunset`: cho biết thời điểm resource dự kiến không còn khả dụng.
-- `Link` với relation `deprecation`: dẫn tới tài liệu giải thích lý do và hướng migration.
+- `Deprecation`: indicates that the resource or API has been marked as deprecated.
+- `Sunset`: specifies when the resource is expected to become unavailable.
+- `Link` with relation `deprecation`: points to documentation explaining the reason and migration path.
 
-Ví dụ response cho endpoint v1:
+Example response for a v1 endpoint:
 
 ```http
 HTTP/1.1 200 OK
@@ -474,9 +474,9 @@ Sunset: Thu, 31 Dec 2026 23:59:59 GMT
 Link: <https://api.acme.example/migrations/orders-v1-to-v2>; rel="deprecation"
 ```
 
-Giá trị `Deprecation` ở ví dụ là thời điểm dạng Structured Field date theo RFC 9745; khi triển khai, phải dùng thời điểm thật của chính sách phát hành. `Sunset` dùng HTTP-date theo RFC 8594. Header thông báo không thay thế tài liệu migration hoặc thông báo trực tiếp tới người vận hành client.
+The `Deprecation` value in the example is a Structured Field date per RFC 9745; in practice, use the actual timestamp from your release policy. `Sunset` uses an HTTP-date per RFC 8594. Notification headers do not replace migration guides or direct communication with client operators.
 
-Trong Spring MVC, có thể gắn header vào response v1:
+In Spring MVC, you can attach headers to v1 responses:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -501,11 +501,11 @@ class OrderV1LifecycleHeaders {
 }
 ```
 
-Đoạn code chỉ minh họa cách gắn header; trong ứng dụng thực tế, đọc ngày deprecation và sunset từ cấu hình triển khai để tránh hard-code thời điểm trong controller. Nếu v1 chưa có lịch ngừng phục vụ, không gửi `Sunset` giả.
+This snippet only illustrates how to attach headers; in a real application, read deprecation and sunset dates from deployment configuration to avoid hard-coding timestamps in controllers. If v1 does not yet have a scheduled shutdown date, do not send a fake `Sunset` header.
 
-## Kiểm thử versioning bằng MockMvc
+## Testing Versioning with MockMvc
 
-Test cần xác nhận mỗi version trả đúng representation, link và media type đã công bố. Với URI versioning:
+Tests should verify that each version returns the advertised representation, links, and media type. With URI versioning:
 
 ```java
 import static org.hamcrest.Matchers.containsString;
@@ -553,9 +553,9 @@ class OrderVersioningTest {
 }
 ```
 
-Trong test class cần import `containsString` từ `org.hamcrest.Matchers`. Dữ liệu `ORD-1001` phải được tạo bởi fixture hoặc test database trước khi chạy.
+In the test class, you need to import `containsString` from `org.hamcrest.Matchers`. The `ORD-1001` record must be created by a fixture or test database before running.
 
-Kiểm tra root công bố version links:
+Verifying that the root advertises version links:
 
 ```java
 mockMvc.perform(get("/api").accept(MediaTypes.HAL_JSON))
@@ -567,9 +567,9 @@ mockMvc.perform(get("/api").accept(MediaTypes.HAL_JSON))
     .andExpect(jsonPath("$._links.version-history.href").exists());
 ```
 
-Với media type versioning, test hai `Accept` khác nhau và xác nhận `Content-Type` cũng như body. Với header hoặc query parameter versioning, test cả trường hợp có version, không có version và version không được hỗ trợ. Nếu cùng URI trả nhiều representation theo header, kiểm tra `Vary` để cache không trộn response.
+For media type versioning, test two different `Accept` headers and assert both `Content-Type` and body. For header or query parameter versioning, test cases with a version, without a version, and with an unsupported version. If the same URI returns multiple representations based on headers, verify `Vary` so caches do not mix responses.
 
-Kiểm thử deprecation:
+Testing deprecation:
 
 ```java
 mockMvc.perform(get("/api/v1/orders/ORD-1001")
@@ -580,46 +580,46 @@ mockMvc.perform(get("/api/v1/orders/ORD-1001")
     .andExpect(header().string("Link", containsString("rel=\"deprecation\"")));
 ```
 
-Test này cần import `header` từ `MockMvcResultMatchers` và `containsString` từ Hamcrest. Chỉ assert `Sunset` nếu server đã công bố thời điểm ngừng phục vụ.
+This test requires importing `header` from `MockMvcResultMatchers` and `containsString` from Hamcrest. Only assert `Sunset` if the server has announced an end-of-service date.
 
-## Những lỗi thường gặp
+## Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Pitfall | Consequence | How to fix |
 |---|---|---|
-| Chỉ đổi DTO nhưng không đổi version contract | Client không biết representation nào đang được trả | Công bố version qua URI, media type hoặc cơ chế đã chọn |
-| Trộn link v1 với endpoint v2 | Client cũ bị chuyển sang contract không tương thích | Giữ link trong từng representation ở đúng version |
-| Version hóa mọi relation | Client mất khả năng tái sử dụng relation chung | Giữ relation nếu semantics không đổi |
-| Đổi semantics nhưng giữ relation cũ | Client có thể thực hiện sai hành động | Tạo relation/profile mới khi ý nghĩa thay đổi |
-| Nghĩ `produces` tự đăng ký vendor HAL converter | Có thể gặp 406 hoặc JSON không theo HAL | Đăng ký hypermedia mapping/converter tương ứng |
-| Media type versioning nhưng quên `Vary: Accept` | Cache có thể trả nhầm representation | Thêm `Vary: Accept` |
-| Header versioning nhưng không xét cache | Cache có thể bỏ qua version header | Thêm header vào `Vary` và cấu hình cache |
-| Thay đổi v1 trực tiếp khi v2 ra mắt | Client cũ bị phá vỡ bất ngờ | Duy trì song song và có thời gian chuyển tiếp |
-| Công bố `Sunset` không có kế hoạch thực tế | Client mất niềm tin vào thông báo | Chỉ công bố lịch đã được phê duyệt và có thể thực hiện |
-| Chỉ thêm link successor mà không có migration guide | Client không biết cách xử lý thay đổi payload | Cung cấp profile, tài liệu migration và ví dụ |
+| Changing only the DTO without updating the version contract | Clients do not know which representation is being returned | Publish versions via URI, media type, or the chosen mechanism |
+| Mixing v1 links with v2 endpoints | Old clients get switched onto an incompatible contract | Keep links in each representation on the matching version |
+| Versioning every relation | Clients lose the ability to reuse shared relations | Keep relations stable when semantics do not change |
+| Changing semantics while keeping the old relation | Clients may execute the wrong action | Create a new relation/profile when meaning changes |
+| Assuming `produces` automatically registers a vendor HAL converter | May cause 406 errors or non-HAL JSON | Register the corresponding hypermedia mapping/converter |
+| Media type versioning without `Vary: Accept` | Caches may serve the wrong representation | Add `Vary: Accept` |
+| Header versioning without accounting for caching | Caches may ignore the version header | Add the header to `Vary` and configure caching |
+| Modifying v1 directly when releasing v2 | Old clients break unexpectedly | Maintain versions in parallel with a transition window |
+| Publishing `Sunset` without a realistic plan | Clients lose trust in notifications | Only publish approved, actionable schedules |
+| Adding only a successor link without a migration guide | Clients do not know how to handle payload changes | Provide profiles, migration docs, and examples |
 
-## Quy trình thiết kế version API có hypermedia
+## Workflow for Designing Versioned APIs with Hypermedia
 
-1. Xác định thay đổi có thực sự phá vỡ contract hiện tại hay có thể triển khai theo hướng tương thích.
-2. Chọn phạm vi version: toàn API, nhóm resource hay representation.
-3. Chọn cơ chế versioning và quy định giá trị mặc định.
-4. Duy trì API root ổn định, công bố link tới version hiện hành và lịch sử phiên bản.
-5. Tạo DTO, assembler và controller riêng khi representation khác nhau đáng kể.
-6. Bảo đảm link trong representation v1 tiếp tục dẫn tới tài nguyên v1; link v2 dẫn tới tài nguyên v2.
-7. Giữ relation ổn định khi semantics không đổi; định nghĩa relation mới khi semantics thay đổi.
-8. Dùng `type`, profile và version-history links để mô tả representation khi hữu ích.
-9. Công bố deprecation, migration guide và sunset date theo chính sách rõ ràng.
-10. Kiểm thử representation, relation, href, media type, cache headers và vòng đời version bằng MockMvc.
+1. Determine whether the change actually breaks the existing contract or can be implemented compatibly.
+2. Choose the versioning scope: entire API, resource group, or representation.
+3. Choose the versioning mechanism and define the default value.
+4. Maintain a stable API root that publishes links to the current version and version history.
+5. Create separate DTOs, assemblers, and controllers when representations differ significantly.
+6. Ensure links in v1 representations continue to point to v1 resources; v2 links point to v2 resources.
+7. Keep relations stable when semantics do not change; define new relations when semantics change.
+8. Use `type`, profile, and version-history links to describe representations when useful.
+9. Publish deprecation, migration guides, and sunset dates according to a clear policy.
+10. Test representations, relations, hrefs, media types, cache headers, and version lifecycle with MockMvc.
 
-## Kết luận
+## Conclusion
 
-Versioning giúp nhiều thế hệ client cùng sử dụng API trong giai đoạn chuyển đổi. Spring HATEOAS bổ sung khả năng khám phá: API root công bố các version resource, representation chứa link đúng namespace và relation mô tả ngữ nghĩa ổn định. URI path là lựa chọn đơn giản để triển khai song song; media type, header và query parameter có thể phù hợp khi cần thương lượng representation hoặc tích hợp với gateway. Dù chọn cách nào, hãy giữ link và relation nhất quán, tách DTO theo contract, quản lý cache đúng và thông báo deprecation/sunset đủ sớm. Client khi đó có thể chọn version được hỗ trợ và tiếp tục điều hướng qua hypermedia thay vì phụ thuộc vào các URI tự ghép.
+Versioning enables multiple generations of clients to use an API simultaneously during transitions. Spring HATEOAS adds discoverability: the API root advertises versioned resources, representations contain namespace-aligned links, and relations describe stable semantics. URI paths are a simple choice for parallel deployment; media types, headers, and query parameters can fit scenarios requiring representation negotiation or gateway integration. Whichever approach you choose, keep links and relations consistent, separate DTOs by contract, manage caches properly, and announce deprecation and sunset early enough. Clients can then select a supported version and continue navigating via hypermedia instead of relying on manually constructed URIs.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): mô hình link, relation type và target.
-- [RFC 5829 – Link Relation Types for Simple Version Navigation between Web Resources](https://www.rfc-editor.org/rfc/rfc5829.html): `version-history`, `latest-version`, `predecessor-version`, `successor-version` và các relation liên quan.
-- [RFC 6906 – The 'profile' Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906.html): mô tả profile của representation.
-- [RFC 9745 – The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745.html): thông báo resource/API bị deprecated.
-- [RFC 8594 – The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594.html): công bố thời điểm resource dự kiến ngừng phục vụ.
-- [Spring Framework – Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): cấu hình mapping và điều kiện `produces`/`consumes`.
-- [Spring HATEOAS Reference](https://docs.spring.io/spring-hateoas/docs/current/reference/html/): RepresentationModel, Link, hypermedia media type và cấu hình Spring HATEOAS.
+- [RFC 8288 – Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html): link model, relation types, and targets.
+- [RFC 5829 – Link Relation Types for Simple Version Navigation between Web Resources](https://www.rfc-editor.org/rfc/rfc5829.html): `version-history`, `latest-version`, `predecessor-version`, `successor-version`, and related relations.
+- [RFC 6906 – The 'profile' Link Relation Type](https://www.rfc-editor.org/rfc/rfc6906.html): describing representation profiles.
+- [RFC 9745 – The Deprecation HTTP Response Header Field](https://www.rfc-editor.org/rfc/rfc9745.html): notifying deprecated resources/APIs.
+- [RFC 8594 – The Sunset HTTP Header Field](https://www.rfc-editor.org/rfc/rfc8594.html): announcing when a resource is expected to become unavailable.
+- [Spring Framework – Mapping Requests](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-requestmapping.html): request mapping configuration and `produces`/`consumes` conditions.
+- [Spring HATEOAS Reference](https://docs.spring.io/spring-hateoas/docs/current/reference/html/): RepresentationModel, Link, hypermedia media types, and Spring HATEOAS configuration.

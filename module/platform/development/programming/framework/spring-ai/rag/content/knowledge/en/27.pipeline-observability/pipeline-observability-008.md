@@ -1,227 +1,227 @@
-# Cảnh báo suy giảm truy xuất, lỗi nạp dữ liệu và tăng chi phí
+# Alerting on Retrieval Degradation, Ingestion Failures, and Cost Spikes
 
-Một hệ thống RAG có thể vẫn trả HTTP 200 nhưng chất lượng và độ tin cậy đã suy giảm. Retriever trả về ít tài liệu hữu ích hơn, parser bắt đầu lỗi với một loại file mới, queue ingestion bị ùn tắc hoặc chi phí model tăng nhanh dù lưu lượng người dùng không đổi. Nếu chỉ theo dõi uptime và exception rate, nhóm vận hành thường phát hiện vấn đề muộn, sau khi người dùng đã nhận câu trả lời thiếu bằng chứng hoặc hóa đơn tăng bất thường.
+A RAG system can keep returning HTTP 200 while quality and reliability have already degraded. The retriever returns fewer useful documents, a parser starts failing on a new file variant, the ingestion queue backs up, or model costs surge even though user traffic stays flat. When monitoring only uptime and exception rates, operations teams typically discover issues late—after users have received ungrounded answers or bills have spiked abnormally.
 
-Cảnh báo vận hành RAG cần kết hợp ba miền: chất lượng truy xuất, độ tin cậy của ingestion và mức tiêu thụ tài nguyên. Mỗi miền có tín hiệu, cửa sổ đo và cách xử lý khác nhau. Một cảnh báo tốt phải chỉ ra điều gì đang bất thường, phạm vi ảnh hưởng, mức độ khẩn cấp và bước điều tra đầu tiên. Cảnh báo dựa trên một metric đơn lẻ hoặc ngưỡng tùy ý dễ tạo nhiều false positive và làm đội vận hành bỏ qua tín hiệu quan trọng.
+RAG operational alerting must combine three domains: retrieval quality, ingestion reliability, and resource consumption. Each domain has distinct signals, measurement windows, and remediation paths. A good alert pinpoints what is abnormal, the blast radius, the urgency level, and the first investigative step. Alerts built on a single isolated metric or arbitrary threshold produce false positives and train operations teams to ignore critical signals.
 
-Trong module **SPRING_AI_RAG**, bài học này hướng dẫn thiết kế metric, baseline và alert rule cho retrieval, ingestion và cost; tích hợp số liệu với Spring AI, Micrometer và nền tảng quan sát; phân loại mức độ sự cố; kiểm thử cảnh báo và xây dựng runbook để khắc phục có kiểm soát.
+In the **SPRING_AI_RAG** module, this lesson covers designing metrics, baselines, and alert rules for retrieval, ingestion, and cost; integrating measurements with Spring AI, Micrometer, and observability platforms; classifying incident severity; testing alerts; and writing runbooks for controlled remediation.
 
-## 1. Mục tiêu của cảnh báo RAG
+## 1. Goals of RAG Alerting
 
-Alerting không chỉ phát hiện dịch vụ ngừng hoạt động. Với RAG, cần phát hiện cả trường hợp pipeline vẫn chạy nhưng không còn tạo ra kết quả hữu ích.
+Alerting is not only about detecting service downtime. For RAG, it must also catch cases where the pipeline keeps running yet stops producing useful outcomes.
 
-Ba câu hỏi vận hành chính:
+Three primary operational questions:
 
-- **Retrieval:** hệ thống còn tìm được bằng chứng phù hợp, đúng tenant và đủ mới cho câu hỏi không?
-- **Ingestion:** tài liệu mới hoặc thay đổi có được parse, chunk, embed và index đúng hạn không?
-- **Cost:** chi phí cho một request hoặc một kết quả thành công có tăng bất thường không?
+- **Retrieval:** is the system still finding relevant, tenant-scoped, and sufficiently fresh evidence for questions?
+- **Ingestion:** are new or updated documents being parsed, chunked, embedded, and indexed on time?
+- **Cost:** is the cost per request or per successful outcome rising abnormally?
 
-Cần phân biệt cảnh báo về sức khỏe kỹ thuật và cảnh báo về chất lượng. Vector store có thể khỏe về latency và availability nhưng trả về candidate không liên quan. Ingestion worker có thể không có exception nhưng bỏ qua một loại file do parser trả về danh sách rỗng. Chi phí tổng có thể tăng chỉ vì traffic tăng, trong khi cost per successful answer vẫn ổn định.
+Distinguish technical health alerts from quality alerts. A vector store can appear healthy in latency and availability while returning irrelevant candidates. An ingestion worker can throw zero exceptions while silently skipping a file type because the parser returns an empty list. Total cost can rise simply because traffic grows, while cost per successful answer remains steady.
 
-Một hệ thống alerting nên hướng tới phát hiện sớm, định vị được phạm vi ảnh hưởng, ưu tiên theo tác động người dùng và cung cấp bước hành động cụ thể.
+An alerting system should aim for early detection, clear blast-radius scoping, user-impact prioritization, and concrete next actions.
 
-## 2. Thiết kế ba miền tín hiệu
+## 2. Designing Three Signal Domains
 
-Có thể tổ chức dashboard và alert theo ba miền:
+Dashboards and alerts can be organized across three domains:
 
-| Miền | Điều cần bảo vệ | Tín hiệu chính |
+| Domain | What to Protect | Key Signals |
 |---|---|---|
-| Retrieval quality | Câu hỏi nhận được evidence phù hợp và đủ coverage | Recall@K offline, relevance, empty result rate, evidence coverage, citation validity |
-| Ingestion reliability | Nguồn mới được chuyển thành dữ liệu truy xuất được | Success/failure rate, queue lag, stage latency, freshness, dead-letter count |
-| Cost and capacity | Chi phí nằm trong ngân sách với chất lượng chấp nhận được | Token usage, cost/request, cost/successful answer, embedding volume, storage, cache hit |
+| Retrieval quality | Questions receive relevant evidence with sufficient coverage | Offline Recall@K, relevance, empty result rate, evidence coverage, citation validity |
+| Ingestion reliability | New sources become retrievable data | Success/failure rate, queue lag, stage latency, freshness, dead-letter count |
+| Cost and capacity | Costs stay within budget at acceptable quality | Token usage, cost/request, cost/successful answer, embedding volume, storage, cache hits |
 
-Không nên gộp ba miền thành một điểm RAG health duy nhất. Điểm tổng có thể che giấu việc một thành phần đang suy giảm nghiêm trọng trong khi hai thành phần còn lại bình thường.
+Do not collapse the three domains into a single overall "RAG health" score. A composite score can mask one severely degraded component while the other two look normal.
 
-Mỗi miền cần owner, SLO hoặc mục tiêu, dashboard, alert rule và runbook riêng. Các miền vẫn nên liên kết qua trace ID, model version, pipeline version và thời gian để điều tra nguyên nhân chung.
+Each domain needs its own owner, SLO or target, dashboard, alert rules, and runbook. Domains should still correlate via trace ID, model version, pipeline version, and timestamps to investigate shared root causes.
 
-## 3. Phân biệt metric, SLI, SLO và alert
+## 3. Distinguishing Metric, SLI, SLO, and Alert
 
-- **Metric** là số đo được thu thập, ví dụ số request retrieval trong một phút.
-- **SLI (Service Level Indicator)** là chỉ số phản ánh mức dịch vụ thực tế, ví dụ tỷ lệ truy vấn trả về evidence đủ điều kiện.
-- **SLO (Service Level Objective)** là mục tiêu cho SLI trong một khoảng thời gian, ví dụ 99% truy vấn thuộc tập use case xác định đạt yêu cầu.
-- **Alert** là thông báo khi một điều kiện vận hành cần được chú ý đã xảy ra.
+- **Metric:** a collected measurement, such as retrieval requests per minute.
+- **SLI (Service Level Indicator):** a metric reflecting actual service quality, such as the proportion of queries returning qualifying evidence.
+- **SLO (Service Level Objective):** a target for an SLI over a time window, such as 99% of queries in a defined use-case set meeting requirements.
+- **Alert:** a notification triggered when an operational condition requiring attention occurs.
 
-Không phải metric nào cũng nên có alert. Một metric có thể hữu ích để phân tích xu hướng nhưng không đủ ý nghĩa để đánh thức on-call. Alert nên gắn với tác động người dùng, nguy cơ vi phạm SLO, mất dữ liệu hoặc chi phí vượt ngân sách.
+Not every metric warrants an alert. A metric can be valuable for trend analysis without being meaningful enough to page on-call. Alerts should tie to user impact, SLO burn risk, data loss, or budget overruns.
 
-Ví dụ, tổng số chunk trong vector store giảm có thể chỉ là một đợt xóa tài liệu hợp lệ. Nếu không xét deletion event, tenant scope và ingestion generation, cảnh báo có thể sai. Metric cần có ngữ cảnh và điều kiện diễn giải.
+For example, a drop in total chunks in the vector store might simply reflect a legitimate document deletion batch. Without considering deletion events, tenant scope, and ingestion generation, an alert can fire erroneously. Metrics require context and interpretive conditions.
 
-## 4. Xác định SLI retrieval phù hợp
+## 4. Defining Appropriate Retrieval SLIs
 
-Retrieval quality có nhiều chiều và không thể đo đầy đủ bằng latency hoặc số lượng kết quả.
+Retrieval quality is multi-dimensional and cannot be measured completely by latency or result counts.
 
-Một tập SLI có thể gồm:
+A candidate SLI set may include:
 
-| SLI | Ý nghĩa | Cách đo |
+| SLI | Meaning | How to Measure |
 |---|---|---|
-| Recall@K | Tỷ lệ evidence liên quan được tìm thấy trong top K | Tập query có relevance labels |
-| Precision@K | Tỷ lệ kết quả top K thực sự liên quan | Tập query có relevance labels |
-| MRR | Vị trí của kết quả liên quan đầu tiên | Tập query có relevance labels |
-| nDCG@K | Chất lượng thứ tự xếp hạng với relevance nhiều mức | Tập query có relevance labels |
-| Evidence coverage | Tỷ lệ yêu cầu bằng chứng được context cuối hỗ trợ | Requirement/evidence annotations hoặc evaluator đã hiệu chỉnh |
-| Empty result rate | Tỷ lệ truy vấn không có candidate | Online proxy |
-| Authorized result rate | Tỷ lệ truy vấn có ít nhất một kết quả được phép | Online proxy |
-| Citation validity | Tỷ lệ citation trỏ tới nguồn hợp lệ | Validator |
-| Retrieval latency | Thời gian lấy candidate | Timer/trace |
+| Recall@K | Share of relevant evidence found in top K | Query dataset with relevance labels |
+| Precision@K | Share of top-K results that are actually relevant | Query dataset with relevance labels |
+| MRR | Rank position of the first relevant result | Query dataset with relevance labels |
+| nDCG@K | Ranking quality with graded relevance | Query dataset with relevance labels |
+| Evidence coverage | Share of evidence requirements supported by final context | Requirement/evidence annotations or calibrated evaluator |
+| Empty result rate | Share of queries returning zero candidates | Online proxy |
+| Authorized result rate | Share of queries returning at least one permitted result | Online proxy |
+| Citation validity | Share of citations pointing to valid sources | Validator |
+| Retrieval latency | Time to retrieve candidates | Timer/trace |
 
-Recall@K và precision@K cần ground truth hoặc relevance judgments. Không thể suy ra chính xác hai chỉ số này chỉ từ số lượng Document trả về trong production. Empty result rate là proxy hữu ích nhưng không chứng minh chất lượng: trả về 10 tài liệu không liên quan vẫn không phải retrieval tốt.
+Recall@K and Precision@K require ground truth or relevance judgments. You cannot accurately infer them solely from production returned `Document` counts. Empty result rate is a helpful proxy, yet does not prove quality: returning 10 irrelevant documents is still poor retrieval.
 
-Nên dùng offline evaluation định kỳ để đo chất lượng thật và online proxy để phát hiện thay đổi nhanh giữa các lần đánh giá.
+Combine periodic offline evaluations to measure true quality with online proxies to detect rapid shifts between evaluation runs.
 
-## 5. Theo dõi suy giảm chất lượng truy xuất
+## 5. Tracking Retrieval Quality Degradation
 
-Các tín hiệu online có thể chỉ ra retrieval đang thay đổi:
+Online signals that can indicate shifting retrieval behavior:
 
-- Tỷ lệ query có zero candidate tăng.
-- Tỷ lệ query có candidate nhưng không có candidate qua ACL tăng.
-- Điểm similarity hoặc reranker score phân phối thay đổi.
-- Tỷ lệ context selection bỏ hết candidate tăng.
-- Evidence coverage giảm.
-- Tỷ lệ câu trả lời bị đánh dấu insufficient evidence tăng.
-- Citation validation fail tăng.
-- Query latency hoặc vector store error tăng.
-- Một nhóm query, ngôn ngữ, tenant hoặc loại tài liệu suy giảm riêng.
+- Rising share of queries returning zero candidates.
+- Rising share of queries returning candidates where none pass ACL checks.
+- Shifts in similarity or reranker score distributions.
+- Rising share of requests where context selection drops all candidates.
+- Dropping evidence coverage.
+- Rising share of answers flagged as insufficient evidence.
+- Rising citation validation failures.
+- Rising query latency or vector store errors.
+- Degradation isolated to a specific query group, language, tenant, or document type.
 
-Không đặt một ngưỡng similarity toàn cục nếu các model, collection hoặc loại query có phân phối score khác nhau. Score có thể thay đổi khi embedding model, normalization, distance metric hoặc corpus thay đổi.
+Never set a single global similarity threshold when models, collections, or query classes have different score distributions. Scores can shift whenever embedding models, normalization, distance metrics, or corpora change.
 
-Hãy so sánh theo nhóm có ý nghĩa như retrieval strategy, model version, collection generation và use case. Không đưa raw query hoặc document title thành metric label vì cardinality và nguy cơ lộ dữ liệu.
+Compare within meaningful cohorts such as retrieval strategy, model version, collection generation, and use case. Never put raw queries or document titles in metric labels due to cardinality and data-exposure risks.
 
-## 6. Tách lỗi retrieval khỏi kết quả rỗng hợp lệ
+## 6. Separating Retrieval Errors from Valid Empty Results
 
-Zero result không nhất thiết là lỗi. Người dùng có thể hỏi điều không tồn tại trong corpus hoặc không có quyền xem tài liệu phù hợp.
+Zero results is not automatically an error. Users may ask about topics absent from the corpus or lack permission to view matching documents.
 
-Nên phân biệt các outcome:
+Distinguish outcomes:
 
-| Outcome | Ý nghĩa | Xử lý |
+| Outcome | Meaning | Handling |
 |---|---|---|
-| RESULTS_FOUND | Có candidate | Đo relevance/coverage tiếp |
-| NO_MATCH | Search thành công nhưng không tìm thấy candidate | Theo dõi theo query class |
-| FILTERED_BY_ACL | Candidate bị loại theo quyền | Kiểm tra policy nếu tỷ lệ bất thường |
-| FILTERED_BY_POLICY | Candidate bị loại bởi điều kiện nghiệp vụ | Theo dõi policy/version |
-| RETRIEVAL_ERROR | Backend hoặc adapter lỗi | Alert kỹ thuật |
-| TIMEOUT | Không hoàn tất trong deadline | Alert theo latency/error budget |
-| BUDGET_EMPTY | Không còn token cho context | Kiểm tra prompt/history budget |
+| `RESULTS_FOUND` | Candidates found | Continue measuring relevance/coverage |
+| `NO_MATCH` | Search succeeded but found no candidates | Track by query class |
+| `FILTERED_BY_ACL` | Candidates excluded by permissions | Audit policy if rate is abnormal |
+| `FILTERED_BY_POLICY` | Candidates excluded by business rules | Track by policy/version |
+| `RETRIEVAL_ERROR` | Backend or adapter error | Technical alert |
+| `TIMEOUT` | Did not complete before deadline | Latency/error-budget alert |
+| `BUDGET_EMPTY` | No tokens left for context | Inspect prompt/history budget |
 
-Không cộng tất cả outcome vào một retrieval failure duy nhất. Nếu NO_MATCH được coi như lỗi backend, hệ thống sẽ báo động sai khi có query ngoài phạm vi. Nếu RETRIEVAL_ERROR bị gộp vào zero result, sự cố backend có thể bị che giấu.
+Never lump all outcomes into a single `retrieval failure`. Treating `NO_MATCH` as a backend error triggers false alarms on out-of-scope queries. Rolling `RETRIEVAL_ERROR` into zero results hides backend outages.
 
-## 7. Đo freshness và độ trễ cập nhật corpus
+## 7. Measuring Freshness and Corpus Update Lag
 
-Một tài liệu có thể đã được upload nhưng chưa xuất hiện trong retrieval. Cần đo thời gian từ khi nguồn được chấp nhận đến khi tài liệu sẵn sàng truy xuất.
+A document may have been uploaded yet remain invisible to retrieval. Measure the elapsed time from source acceptance until the document is searchable.
 
-Các mốc thời gian:
+Key timestamps:
 
-- source_received_at
-- ingestion_started_at
-- parse_completed_at
-- chunk_completed_at
-- embedding_completed_at
-- index_committed_at
-- retrieval_visible_at
+- `source_received_at`
+- `ingestion_started_at`
+- `parse_completed_at`
+- `chunk_completed_at`
+- `embedding_completed_at`
+- `index_committed_at`
+- `retrieval_visible_at`
 
-Freshness lag có thể tính:
+Freshness lag can be computed as:
 
 \[
 L_{freshness} = t_{retrieval\_visible} - t_{source\_received}
 \]
 
-Theo dõi p50, p95 và p99 theo loại tài liệu hoặc ingestion path. Đừng chỉ đo thời gian worker chạy; một job có thể hoàn tất nhưng index chưa visible do eventual consistency hoặc refresh delay.
+Track p50, p95, and p99 by document class or ingestion path. Do not measure worker runtime alone; a job can finish while the index is not yet visible due to eventual consistency or refresh intervals.
 
-Nếu nghiệp vụ yêu cầu tài liệu phải truy xuất được trong một khoảng thời gian, hãy đặt SLO cho freshness. Cảnh báo khi p95/p99 vượt mục tiêu hoặc có document quá hạn chưa đạt READY.
+When business requirements mandate that documents become searchable within a time bound, set a freshness SLO. Alert when p95/p99 exceeds the target or when documents stay past deadline without reaching `READY`.
 
-## 8. Các metric cần có cho ingestion
+## 8. Recommended Metrics for Ingestion
 
-Ingestion gồm nhiều stage nên cần đo từng stage và toàn pipeline:
+Ingestion spans multiple stages, so measure both per-stage and end-to-end pipeline behavior:
 
-| Stage | Metric gợi ý |
+| Stage | Suggested Metrics |
 |---|---|
-| Receive/upload | accepted count, rejected count, bytes |
-| Queue | queue depth, oldest message age, enqueue/dequeue rate |
-| Parse/OCR | success, failure, duration, empty extraction |
-| Normalize | validation failure, unsupported format |
-| Chunk | document count, chunk count, empty chunk count |
-| Embed | request count, token usage, rate limit, latency |
-| Vector upsert | success/failure, batch size, duration |
-| Metadata commit | commit failure, orphan record count |
-| Publish/visibility | indexing lag, ready count, stale count |
+| Receive/upload | Accepted count, rejected count, bytes |
+| Queue | Queue depth, oldest message age, enqueue/dequeue rates |
+| Parse/OCR | Success, failure, duration, empty extraction |
+| Normalize | Validation failures, unsupported format |
+| Chunk | Document count, chunk count, empty chunk count |
+| Embed | Request count, token usage, rate limits, latency |
+| Vector upsert | Success/failure, batch size, duration |
+| Metadata commit | Commit failures, orphan record count |
+| Publish/visibility | Indexing lag, ready count, stale count |
 
-Một chỉ số tổng thể như ingestion success rate có thể hữu ích, nhưng cần có stage metrics để định vị lỗi. Ví dụ parse success giảm còn embedding success vẫn bình thường vì các tài liệu parse lỗi chưa bao giờ tới embedding stage.
+An overall metric such as ingestion success rate is helpful, yet per-stage metrics are needed to localize failures. For example, parse success can drop while embedding success looks normal simply because failed-parse documents never reach embedding.
 
-Định nghĩa rõ denominator. parse_success_rate nên là số parse thành công chia cho số parse attempts hợp lệ, không phải chia cho tổng số file upload nếu một số file bị từ chối trước parse theo policy.
+Define denominators explicitly. `parse_success_rate` should be successful parses divided by valid parse attempts, not divided by total uploaded files if some files are rejected prior to parsing under policy.
 
-## 9. Phát hiện lỗi ingestion theo stage
+## 9. Detecting Ingestion Failures by Stage
 
-Các failure mode khác nhau cần alert khác nhau:
+Different failure modes warrant distinct alerts:
 
-- Parser exception tăng sau khi triển khai phiên bản parser mới.
-- OCR trả nội dung rỗng cho một loại scan.
-- Chunker tạo zero chunk từ tài liệu có nội dung.
-- Embedding provider trả rate limit hoặc dimension mismatch.
-- Vector upsert lỗi do schema hoặc collection không tương thích.
-- Metadata commit thất bại sau khi vector đã được ghi.
-- Worker crash khiến message bị redeliver liên tục.
-- Poison message tích lũy trong dead-letter queue.
-- Một tenant có batch thất bại nhiều hơn các tenant khác.
+- Parser exceptions spiking after deploying a new parser version.
+- OCR returning empty text for a specific scan format.
+- Chunker producing zero chunks from non-empty documents.
+- Embedding provider returning rate limits or dimension mismatches.
+- Vector upserts failing due to incompatible schema or collection.
+- Metadata commits failing after vectors were written.
+- Worker crashes causing continuous message redelivery.
+- Poison messages accumulating in the dead-letter queue.
+- One tenant experiencing far higher batch failures than others.
 
-Alert nên chứa stage, error_code, pipeline_version, provider và batch outcome ở dạng nhãn có cardinality giới hạn. Document ID và job ID có thể nằm trong log/trace có kiểm soát, không dùng làm metric label.
+Alerts should carry `stage`, `error_code`, `pipeline_version`, `provider`, and batch outcome as bounded-cardinality labels. Document IDs and job IDs belong in controlled logs/traces, never in metric labels.
 
-Không alert từng exception riêng lẻ nếu một batch có thể phát sinh hàng nghìn lỗi giống nhau. Hãy gom theo stage/error class và cửa sổ thời gian, đồng thời giữ một số mẫu log để điều tra.
+Do not alert on individual exceptions when one bad batch can emit thousands of identical errors. Aggregate by stage/error class over a time window while retaining sample logs for investigation.
 
-## 10. Queue lag và backlog
+## 10. Queue Lag and Backlog
 
-Queue depth cao có thể là dấu hiệu worker không theo kịp nguồn vào, nhưng số lượng message không phản ánh thời gian chờ nếu tốc độ xử lý thay đổi.
+High queue depth can signal that workers are falling behind incoming traffic, yet message counts alone do not reflect wait times when processing speed varies.
 
-Theo dõi ít nhất:
+Track at least:
 
 - Queue depth.
-- Tuổi message cũ nhất.
+- Age of oldest message.
 - Enqueue rate.
 - Dequeue/processing rate.
-- Số job đang chạy.
+- Active running jobs.
 - Retry count.
 - Dead-letter count.
-- Thời gian hoàn thành batch.
+- Batch completion duration.
 
-Oldest message age thường hữu ích hơn queue depth khi đặt cảnh báo freshness. Một queue có 10.000 message nhưng worker xử lý nhanh có thể ổn; một queue chỉ có 20 message nhưng message cũ đã chờ nhiều giờ có thể vi phạm SLA.
+Oldest message age is usually more actionable than queue depth for freshness alerts. A queue with 10,000 messages drained by fast workers may be healthy; a queue with 20 messages whose oldest item has waited hours likely breaches SLAs.
 
-Nếu queue lag tăng liên tục, kiểm tra worker concurrency, provider rate limit, batch size, downstream capacity và poison message. Không tăng concurrency ngay nếu downstream đang bị rate limit; điều đó có thể làm sự cố nặng hơn.
+If queue lag climbs continuously, inspect worker concurrency, provider rate limits, batch size, downstream capacity, and poison messages. Do not immediately raise concurrency if downstream is rate-limiting; doing so can worsen the outage.
 
-## 11. Theo dõi tính toàn vẹn của index
+## 11. Monitoring Index Integrity
 
-Một pipeline có thể báo ingestion success nhưng index vẫn không nhất quán. Cần theo dõi các quan hệ giữa source, metadata, chunk và vector.
+A pipeline can report ingestion success while the index remains inconsistent. Monitor consistency relationships across sources, metadata, chunks, and vectors.
 
-Các chỉ số hoặc phép reconciliation:
+Reconciliation checks and indicators:
 
-- Document READY nhưng không có chunk.
-- Chunk có lineage nhưng thiếu vector record.
-- Vector record không có lineage.
-- Vector dimension khác manifest.
-- Source revision mới nhưng index còn revision cũ.
-- Document đã revoke nhưng vẫn truy xuất được.
-- Metadata ACL version chậm hơn policy source.
-- Chunk count lệch manifest dự kiến.
-- Duplicate chunk hoặc duplicate vector ID tăng.
+- Document is `READY` yet has zero chunks.
+- Chunk has lineage yet lacks a vector record.
+- Vector record lacks lineage.
+- Vector dimensions mismatch the manifest.
+- Newer source revision exists while index holds an older revision.
+- Revoked document remains retrievable.
+- Metadata ACL version lags behind the source policy.
+- Chunk count diverges from expected manifest count.
+- Duplicate chunks or duplicate vector IDs are increasing.
 
-Đây thường là metric từ job reconciliation định kỳ, không phải metric realtime của từng request. Alert khi chênh lệch vượt ngưỡng hoặc tồn tại lâu hơn thời gian đồng bộ cho phép.
+These typically come from periodic reconciliation jobs rather than per-request real-time metrics. Alert when discrepancies cross thresholds or persist longer than the allowed sync window.
 
-Một orphan record không nhất thiết phải xóa tự động. Có thể thuộc batch đang chạy. Reconciliation nên xét generation ID và checkpoint trước khi phân loại orphan.
+An orphan record should not automatically be deleted; it may belong to an in-flight batch. Reconciliation should inspect generation IDs and checkpoints before classifying records as orphaned.
 
-## 12. Theo dõi chi phí theo từng operation
+## 12. Tracking Cost Per Operation
 
-Chi phí RAG không chỉ là chi phí answer generation. Một request có thể tiêu tốn tài nguyên ở nhiều operation:
+RAG cost extends well beyond answer generation. One request can consume resources across multiple operations:
 
 - Query rewriting.
 - Query embedding.
 - Multi-query retrieval.
 - Reranking.
 - Answer generation.
-- Evaluation hoặc fact checking.
-- Retry và fallback.
+- Evaluation or fact checking.
+- Retries and fallbacks.
 - Ingestion parsing/OCR.
-- Document embedding và re-embedding.
-- Vector storage và network/compute.
+- Document embedding and re-embedding.
+- Vector storage and network/compute.
 
-Nên gắn token usage và cost attribution với operation type, model/provider và pipeline version. Nếu không tách, nhóm vận hành có thể chỉ thấy tổng chi phí tăng mà không biết nguyên nhân đến từ answer generation, ingestion backlog hay evaluator chạy quá thường xuyên.
+Attach token usage and cost attribution to operation type, model/provider, and pipeline version. Without splitting them, operations teams only see total spend rising without knowing whether it comes from answer generation, an ingestion backlog, or overly frequent evaluators.
 
-Với provider tính phí theo token, ước lượng:
+For token-billed providers, estimate:
 
 \[
 C_{model} =
@@ -230,159 +230,159 @@ T_{input} \times P_{input}
 T_{output} \times P_{output}
 \]
 
-Trong đó giá phải lấy từ cấu hình billing có version và đơn vị phù hợp. Một số provider có giá theo request, cached token, batch, image hoặc model tier; công thức cần mở rộng theo bảng giá thực tế.
+Unit prices must come from versioned billing configuration with matching units. Some providers charge per request, cached token, batch, image, or model tier; expand the formula to match real price schedules.
 
-## 13. Chọn đơn vị chi phí có ý nghĩa
+## 13. Choosing Meaningful Cost Units
 
-Theo dõi tổng chi phí là chưa đủ vì chi phí có thể tăng do lưu lượng tăng. Nên có các đơn vị chuẩn hóa:
+Tracking total cost alone is insufficient because spend naturally rises with traffic. Maintain normalized units:
 
-| Chỉ số | Cách diễn giải |
+| Metric | Interpretation |
 |---|---|
-| Cost per request | Chi phí trung bình cho mỗi request |
-| Cost per successful answer | Chi phí trên mỗi câu trả lời đạt điều kiện chất lượng |
-| Cost per tenant | Phân bổ chi phí theo tenant |
-| Cost per 1,000 queries | So sánh giữa giai đoạn có lưu lượng khác nhau |
-| Embedding cost per document | Chi phí nạp một tài liệu |
-| Reindex cost | Chi phí rebuild một generation |
-| Cost per covered requirement | Chi phí để hỗ trợ một yêu cầu bằng chứng |
+| Cost per request | Average cost across each request |
+| Cost per successful answer | Cost per answer meeting quality criteria |
+| Cost per tenant | Cost allocation by tenant |
+| Cost per 1,000 queries | Comparing periods with different traffic volumes |
+| Embedding cost per document | Cost to ingest one document |
+| Reindex cost | Cost to rebuild one generation |
+| Cost per covered requirement | Cost to support one evidence requirement |
 
-Cost per successful answer thường phản ánh hiệu quả hơn cost per request, vì request bị lỗi hoặc bị abstain vẫn tiêu tốn tài nguyên nhưng không tạo kết quả được chấp nhận.
+Cost per successful answer usually reflects efficiency better than cost per request, since failed or abstained requests consume resources without yielding an accepted outcome.
 
-Không nên tối ưu cost bằng cách làm giảm chất lượng hoặc bỏ qua evaluator bắt buộc. Cần xem cost cùng retrieval quality, answer quality, citation validity và latency.
+Never optimize cost by silently degrading quality or skipping required evaluators. Read cost alongside retrieval quality, answer quality, citation validity, and latency.
 
-## 14. Phát hiện chi phí tăng bất thường
+## 14. Detecting Abnormal Cost Spikes
 
-Một số tín hiệu cost:
+Key cost signals:
 
-- Input token/request tăng sau thay đổi prompt.
-- Output token/request tăng do câu trả lời dài hơn.
-- Query rewrite hoặc multi-query fan-out tăng.
-- Retry rate tăng làm số lần gọi model tăng.
-- Embedding token tăng do re-ingestion lặp.
-- Evaluation calls tăng do policy chạy trên mọi request.
-- Cache hit rate giảm.
-- Model fallback chuyển sang model đắt hơn.
-- Storage hoặc vector count tăng ngoài dự kiến.
-- Cost per successful answer vượt ngân sách.
+- Input tokens/request climbing after a prompt change.
+- Output tokens/request climbing due to longer answers.
+- Increased query rewriting or multi-query fan-out.
+- Rising retry rates multiplying model calls.
+- Embedding tokens climbing due to repeated re-ingestion.
+- Evaluation calls climbing because policy runs on every request.
+- Falling cache hit rate.
+- Model fallbacks routing to a more expensive model.
+- Storage or vector counts growing unexpectedly.
+- Cost per successful answer exceeding budget.
 
-Để phát hiện bất thường, dùng baseline theo giờ/ngày, ngày trong tuần hoặc loại workload. Không dùng một ngưỡng tổng chi phí cố định nếu traffic có tính mùa vụ. Một đợt import lớn đã được lên lịch cũng có thể làm embedding cost tăng hợp lệ; cần đưa maintenance window hoặc batch budget vào hệ thống alert.
+To detect anomalies, compare against baselines by hour/day, day of week, or workload type. Do not use a single flat total-cost threshold when traffic is seasonal. A scheduled bulk import can also legitimately spike embedding costs; factor maintenance windows or batch budgets into alerting.
 
-## 15. Xây dựng baseline và ngưỡng cảnh báo
+## 15. Establishing Baselines and Alert Thresholds
 
-Ngưỡng nên dựa trên mục tiêu dịch vụ, lịch sử và mức tác động. Có thể dùng ba loại:
+Thresholds should reflect service targets, historical behavior, and impact. Three common threshold models:
 
-- **Static threshold:** ngưỡng cố định, phù hợp cho giới hạn cứng như dead-letter queue phải bằng zero hoặc budget tối đa.
-- **Baseline/anomaly:** so sánh với mức bình thường theo chu kỳ, phù hợp cho latency, token/request và cost.
-- **SLO/error budget:** cảnh báo khi tốc độ tiêu thụ error budget đe dọa mục tiêu trong cửa sổ thời gian.
+- **Static threshold:** fixed limit, suited for hard boundaries such as zero dead-letter messages or maximum budget caps.
+- **Baseline/anomaly:** comparison against periodic normal behavior, suited for latency, tokens/request, and cost.
+- **SLO/error budget:** alerts when error-budget burn rate threatens objectives within a time window.
 
-Ví dụ:
+Examples:
 
-| Tín hiệu | Cách đặt ngưỡng |
+| Signal | Threshold Approach |
 |---|---|
-| Retrieval timeout rate | Tỷ lệ lỗi vượt ngưỡng trong 5–10 phút |
-| Evidence coverage | Giảm so với baseline trên tập query đủ lớn |
-| Ingestion oldest age | Vượt freshness SLO |
-| Dead-letter count | Tăng liên tục hoặc vượt số lượng cho phép |
-| Cost per successful answer | Vượt budget trong nhiều cửa sổ |
-| Embedding rate limit | Tăng đồng thời với queue lag |
+| Retrieval timeout rate | Error rate exceeds threshold over 5–10 minutes |
+| Evidence coverage | Drops relative to baseline over a sufficient query sample |
+| Ingestion oldest age | Exceeds freshness SLO |
+| Dead-letter count | Rising continuously or exceeding allowed limit |
+| Cost per successful answer | Exceeds budget across multiple windows |
+| Embedding rate limits | Rising alongside queue lag |
 
-Các con số cụ thể phải được hiệu chỉnh theo lưu lượng, corpus, model và SLA. Không sao chép ngưỡng minh họa vào production mà chưa có baseline.
+Specific numbers must be calibrated to your traffic, corpus, models, and SLAs. Never copy illustrative thresholds directly into production without baseline measurement.
 
-## 16. Dùng nhiều cửa sổ thời gian và hysteresis
+## 16. Using Multiple Time Windows and Hysteresis
 
-Một spike ngắn có thể không cần đánh thức on-call. Ngược lại, một suy giảm nhỏ nhưng kéo dài có thể tiêu thụ error budget nghiêm trọng.
+A brief spike may not warrant paging on-call. Conversely, a small sustained degradation can severely drain error budgets.
 
-Có thể dùng:
+Techniques to apply:
 
-- Cửa sổ ngắn để phát hiện sự cố đột ngột.
-- Cửa sổ dài để xác nhận xu hướng.
-- Hysteresis để tránh alert liên tục bật/tắt quanh ngưỡng.
-- Minimum sample count để tránh kết luận từ quá ít request.
-- Cooldown hoặc grouping để gom cùng một sự cố.
+- Short windows to catch sudden outages.
+- Long windows to confirm persistent trends.
+- Hysteresis to prevent alerts from flapping around a threshold.
+- Minimum sample counts to avoid firing on tiny request volumes.
+- Cooldown or grouping to consolidate a single incident.
 
-Ví dụ, cảnh báo khi error rate vượt ngưỡng ở cả cửa sổ 5 phút và 30 phút, hoặc khi một SLO burn-rate vượt mức đã định. Với metric có volume thấp, dùng count/age thay vì tỷ lệ phần trăm không ổn định.
+For example, alert when the error rate exceeds threshold across both 5-minute and 30-minute windows, or when an SLO burn rate exceeds its target. On low-volume metrics, use absolute counts, oldest age, or synthetic probes rather than unstable percentages.
 
-Không dùng for quá dài đến mức cảnh báo tới sau khi người dùng đã chịu ảnh hưởng đáng kể. Thời gian xác nhận phải cân bằng giữa false positive và thời gian phát hiện.
+Avoid setting `for` durations so long that alerts arrive only after users have suffered major impact. Confirmation windows must balance false positives against time to detect.
 
-## 17. Phân cấp mức độ nghiêm trọng
+## 17. Severity Classification
 
-Một phân loại tham khảo:
+A reference classification:
 
-| Severity | Tác động | Ví dụ |
+| Severity | Impact | Examples |
 |---|---|---|
-| Critical | Dịch vụ chính ngừng hoặc rủi ro dữ liệu nghiêm trọng | Retrieval toàn hệ thống không hoạt động; ACL bị bỏ qua |
-| High | Nhiều request hoặc tenant bị ảnh hưởng | Evidence coverage giảm mạnh; ingestion backlog vượt SLA |
-| Medium | Một stage hoặc một nhóm workload suy giảm | Parser lỗi với một định dạng; cost tăng ở một model |
-| Low/Info | Cần theo dõi hoặc điều chỉnh | Baseline thay đổi sau release, chưa có tác động người dùng |
+| Critical | Core service down or severe data risk | System-wide retrieval outage; ACL bypassed |
+| High | Many requests or tenants impacted | Sharp drop in evidence coverage; ingestion backlog breaches SLA |
+| Medium | Single stage or workload group degraded | Parser fails on one format; cost spike on one model |
+| Low/Info | Needs observation or tuning | Post-release baseline shift with no user impact |
 
-Severity phải phản ánh tác động, không chỉ mức metric vượt ngưỡng. Ví dụ vector store latency tăng nhẹ có thể Medium; vector store unavailable cho toàn bộ production có thể Critical.
+Severity must reflect user/business impact, not just how far a metric crossed a threshold. A minor vector store latency bump may be Medium; a vector store outage across all production traffic is Critical.
 
-Cảnh báo security như dữ liệu ngoài ACL xuất hiện trong retrieval cần quy trình incident riêng, không gộp vào cảnh báo chất lượng thông thường.
+Security alerts such as out-of-ACL data appearing in retrieval require dedicated incident procedures and must not be lumped into routine quality alerts.
 
-## 18. Thiết kế alert cho retrieval quality
+## 18. Designing Alerts for Retrieval Quality
 
-Một alert retrieval có thể kết hợp proxy và quality evaluation:
+A retrieval alert can combine online proxies with quality evaluation:
 
-- retrieval_error_ratio tăng.
-- retrieval_empty_ratio tăng trên nhóm query có corpus coverage đã biết.
-- evidence_coverage_ratio giảm trên tập query được gán requirement.
-- citation_invalid_ratio tăng.
-- retrieval_latency_p95 vượt SLO.
-- authorized_result_ratio giảm bất thường.
+- Rising `retrieval_error_ratio`.
+- Rising `retrieval_empty_ratio` on query groups with known corpus coverage.
+- Falling `evidence_coverage_ratio` on requirement-labeled query sets.
+- Rising `citation_invalid_ratio`.
+- `retrieval_latency_p95` exceeding SLO.
+- Abnormally dropping `authorized_result_ratio`.
 
-Để giảm false positive:
+To reduce false positives:
 
-1. Loại các query test, health check và workload ngoài phạm vi.
-2. Phân nhóm theo collection, strategy và model version.
-3. Yêu cầu sample count tối thiểu.
-4. So sánh cùng tập query chuẩn trong offline evaluation.
-5. Phân biệt NO_MATCH với backend error.
-6. Xem xét các thay đổi corpus, ACL và deletion event đã được lên lịch.
+1. Exclude synthetic test queries, health checks, and out-of-scope workloads.
+2. Group by collection, strategy, and model version.
+3. Require minimum sample counts.
+4. Cross-check against the same canonical query set in offline evaluation.
+5. Separate `NO_MATCH` from backend errors.
+6. Account for scheduled corpus, ACL, and deletion events.
 
-Nếu offline Recall@K giảm nhưng online error rate bình thường, có thể là chất lượng embedding, chunking hoặc ranking. Nếu online empty rate tăng cùng vector timeout, nhiều khả năng là lỗi hạ tầng. Alert nên gợi ý những chiều cần đối chiếu.
+If offline Recall@K drops while online error rates stay flat, suspect embeddings, chunking, or ranking. If online empty rate climbs alongside vector timeouts, suspect infrastructure failure. Alerts should point operators to these diagnostic dimensions.
 
-## 19. Thiết kế alert cho ingestion reliability
+## 19. Designing Alerts for Ingestion Reliability
 
-Các alert quan trọng:
+Critical alerts:
 
-- Tỷ lệ parse/embedding/upsert failure vượt ngưỡng.
-- Tuổi message cũ nhất vượt freshness objective.
-- Dead-letter queue tăng hoặc có message tồn tại quá lâu.
-- Ingestion throughput thấp hơn source arrival rate kéo dài.
-- Document ở trạng thái PROCESSING quá thời hạn.
-- Batch không tạo checkpoint READY.
-- Reconciliation phát hiện orphan/missing vector vượt ngưỡng.
-- Một pipeline version mới làm failure rate tăng đột ngột.
+- Parse/embedding/upsert failure rates exceeding thresholds.
+- Oldest message age exceeding the freshness objective.
+- Dead-letter queue growing or holding messages too long.
+- Sustained ingestion throughput below source arrival rate.
+- Documents stuck in `PROCESSING` past deadline.
+- Batches failing to create `READY` checkpoints.
+- Reconciliation detecting orphan/missing vectors above threshold.
+- A new pipeline version causing a sharp failure spike.
 
-Cần có alert theo stage để định vị. Một cảnh báo tổng ingestion failed không đủ thông tin cho runbook.
+Stage-specific alerts are needed for localization. A generic "ingestion failed" alert lacks the detail needed for a runbook.
 
-Với tài liệu quan trọng, có thể theo dõi freshness theo source class hoặc business priority. Không để một batch dữ liệu thử nghiệm làm che khuất việc tài liệu chính sách có SLA cao bị chậm.
+For high-priority documents, track freshness by source class or business priority. Do not let an experimental test batch obscure delays in high-SLA policy documents.
 
-## 20. Thiết kế alert cho cost
+## 20. Designing Alerts for Cost
 
-Cost alert nên có cả absolute budget và normalized cost:
+Cost alerts should combine absolute budgets with normalized unit costs:
 
-- Tổng cost theo ngày/giờ vượt ngân sách.
-- Cost per successful answer tăng so với baseline.
-- Token input/request tăng sau prompt release.
-- Số model calls/request tăng ngoài dự kiến.
-- Retry/evaluation calls tăng.
-- Embedding cost per document tăng.
-- Cache hit rate giảm và kéo theo model usage tăng.
-- Model fallback dùng tier đắt hơn.
-- Một tenant vượt budget đã thỏa thuận.
+- Daily/hourly total cost exceeding budget.
+- Cost per successful answer rising above baseline.
+- Input tokens/request climbing after a prompt release.
+- Model calls/request rising unexpectedly.
+- Retry/evaluation calls increasing.
+- Embedding cost per document increasing.
+- Falling cache hit rate driving higher model usage.
+- Model fallback routing to a higher-cost tier.
+- A tenant exceeding an agreed budget.
 
-Khi alert cost kích hoạt, không tự động giảm model hoặc bỏ evaluator nếu điều đó ảnh hưởng yêu cầu chất lượng hoặc bảo mật. Hãy xác định operation tạo chi phí, mức ảnh hưởng và chính sách budget trước khi điều chỉnh.
+When a cost alert fires, do not automatically downgrade models or disable evaluators if doing so violates quality or security requirements. Identify the cost-driving operation, impact scope, and budget policy before making adjustments.
 
-Có thể có guardrail để giới hạn request hoặc tạm dừng batch ingestion theo tenant/workload, nhưng phải có fallback và thông báo trạng thái rõ ràng.
+Guardrails can throttle requests or pause batch ingestion by tenant/workload, provided clear fallbacks and status notifications are in place.
 
-## 21. Tích hợp Spring AI và Micrometer
+## 21. Integrating Spring AI and Micrometer
 
-Spring AI cung cấp observability dựa trên Micrometer cho nhiều thành phần như ChatClient, ChatModel, EmbeddingModel và VectorStore ở các implementation được hỗ trợ. Các observation và metric này giúp đo thời gian, operation và một số usage metadata do provider cung cấp.
+Spring AI provides Micrometer-based observability for components such as `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore` across supported implementations. These observations and metrics capture durations, operations, and provider-supplied usage metadata.
 
-Tuy nhiên, metric mặc định không thể biết đầy đủ khái niệm nghiệp vụ như evidence coverage, freshness theo document, cost per successful answer hoặc ingestion batch completeness. Ứng dụng cần bổ sung custom metrics tại ranh giới nghiệp vụ.
+However, built-in metrics cannot know domain-specific concepts such as evidence coverage, per-document freshness, cost per successful answer, or ingestion batch completeness. Applications must add custom metrics at business boundaries.
 
-Một bộ metric convention có thể gồm:
+An illustrative metric naming convention:
 
 ~~~text
 rag.retrieval.requests
@@ -404,11 +404,11 @@ rag.cost.estimated
 rag.cost.successful_answer
 ~~~
 
-Tên trên là convention minh họa của ứng dụng, không khẳng định là tên metric mặc định do Spring AI xuất ra. Cần kiểm tra observation và metric thực tế của phiên bản Spring AI đang dùng.
+The names above are illustrative application conventions, not guaranteed default metric names emitted by Spring AI. Check the actual observations and metrics emitted by your Spring AI version.
 
-## 22. Ghi custom metric với MeterRegistry
+## 22. Recording Custom Metrics with MeterRegistry
 
-Có thể dùng MeterRegistry để ghi counter và timer cho các operation nghiệp vụ. Ví dụ:
+You can use `MeterRegistry` to record counters and timers for business operations. Example:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -448,13 +448,13 @@ public class RetrievalMetrics {
 }
 ~~~
 
-Đây là ví dụ tối giản. Production thường cần tag có giới hạn như strategy, provider, collection_group hoặc outcome; không đưa raw query, document ID, user ID hay trace ID vào tag.
+This is a minimal example. Production typically requires bounded tags such as `strategy`, `provider`, `collection_group`, or `outcome`; never put raw queries, document IDs, user IDs, or trace IDs in tags.
 
-Nếu cần phân biệt NO_MATCH, FILTERED_BY_ACL và RETRIEVAL_ERROR, nên dùng outcome tag có tập giá trị hữu hạn hoặc counter riêng. Đảm bảo mọi request đều được tính vào denominator đúng một lần, tránh vừa record success vừa record failure.
+To distinguish `NO_MATCH`, `FILTERED_BY_ACL`, and `RETRIEVAL_ERROR`, use a bounded `outcome` tag or separate counters. Ensure every request is counted in the denominator exactly once—never record both success and failure for the same attempt.
 
-## 23. Đo ingestion stage và queue age
+## 23. Measuring Ingestion Stages and Queue Age
 
-Một stage có thể được đo bằng Timer, Counter và Gauge. Ví dụ:
+Stages can be measured with `Timer`, `Counter`, and `Gauge`. Example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -488,45 +488,45 @@ public class IngestionStageMetrics {
 }
 ~~~
 
-stage và outcome phải là giá trị hữu hạn được kiểm soát trong code, ví dụ parse, chunk, embed, upsert và success, failure, skipped. Không dùng exception message hoặc tên file làm tag.
+`stage` and `outcome` must come from bounded, code-controlled values such as `parse`, `chunk`, `embed`, `upsert` and `success`, `failure`, `skipped`. Never use exception messages or filenames as tags.
 
-Queue age có thể được đo bằng Gauge hoặc tính từ timestamp của message cũ nhất. Với Gauge, cần quản lý vòng đời object được tham chiếu; không đăng ký Gauge với object tạm thời rồi để nó bị garbage collected. Nếu broker đã xuất metric queue lag, ưu tiên dùng số đo có thẩm quyền của broker.
+Queue age can be exposed via a `Gauge` or computed from the oldest message's timestamp. With `Gauge`, manage the referenced object's lifecycle carefully; never register a `Gauge` against a temporary object that can be garbage-collected. When the message broker already exports queue lag metrics, prefer the broker's authoritative measurement.
 
-## 24. Tính cost từ usage metadata
+## 24. Computing Cost from Usage Metadata
 
-Cost attribution nên dựa trên usage thực tế do provider trả về khi có thể. Nếu usage không có, có thể ước lượng nhưng phải đánh dấu đó là estimated và ghi rõ nguồn giá.
+Cost attribution should rely on actual provider-returned usage whenever available. When usage is absent, you may estimate it, provided it is explicitly flagged as `estimated` alongside the pricing source.
 
-Một record cost nội bộ có thể gồm:
+An internal cost record may include:
 
 - Operation type.
-- Provider và model ID.
-- Input token, output token hoặc embedding token.
-- Cached token nếu provider phân biệt.
+- Provider and model ID.
+- Input tokens, output tokens, or embedding tokens.
+- Cached tokens if differentiated by the provider.
 - Retry count.
 - Price schedule version.
-- Currency và billing unit.
+- Currency and billing unit.
 - Request/trace reference.
-- Tenant scope đã pseudonymize nếu cần phân bổ.
+- Pseudonymized tenant scope if allocation is needed.
 
-Không đưa tenant_id cardinality cao vào metric label. Có thể tổng hợp cost theo tenant trong billing table hoặc analytics store có kiểm soát, sau đó chỉ xuất metric theo nhóm workload hoặc budget tier.
+Never put high-cardinality `tenant_id` into metric labels. Aggregate cost per tenant in a controlled billing table or analytics store, then export metrics only by workload group or budget tier.
 
-Nếu giá provider thay đổi, phải version hóa price schedule. Nếu không, báo cáo chi phí lịch sử có thể bị tính lại bằng giá mới và làm sai xu hướng.
+When provider prices change, version the price schedule. Otherwise, historical cost reports may be recalculated using new rates and distort trends.
 
-## 25. Định nghĩa alert rule có thể hành động
+## 25. Defining Actionable Alert Rules
 
-Một alert rule cần có:
+An alert rule needs:
 
-- Tên ổn định.
-- Điều kiện và cửa sổ thời gian.
+- Stable name.
+- Condition and time window.
 - Severity.
-- Scope ảnh hưởng.
-- Owner/team nhận.
-- Dashboard hoặc trace query liên quan.
+- Impacted scope.
+- Owning team/recipient.
+- Linked dashboard or trace query.
 - Runbook link.
-- Hành động đầu tiên.
-- Điều kiện clear hoặc recovery.
+- First action.
+- Clear or recovery condition.
 
-Ví dụ mô tả alert:
+Illustrative alert definition:
 
 ~~~yaml
 alert: RagIngestionFreshnessBreached
@@ -541,279 +541,279 @@ annotations:
   runbook: "runbooks/rag/ingestion-freshness.md"
 ~~~
 
-Đây là ví dụ cú pháp Prometheus alert rule; metric name và threshold phải khớp hệ thống thực tế. Không dùng YAML này nếu metric chưa được instrument hoặc đơn vị không phải giây.
+This is an example Prometheus alert rule syntax; metric names and thresholds must match your actual system. Do not deploy this YAML if the metric is not instrumented or its unit is not seconds.
 
-Alert nên mô tả tác động. “Metric X lớn hơn 10” ít hữu ích hơn “tài liệu mới chưa truy xuất được trong hơn 30 phút”.
+Alerts should describe user/system impact. "Metric X > 10" is far less useful than "new documents have not become searchable for over 30 minutes."
 
-## 26. Alert theo SLO và error budget
+## 26. Alerting on SLOs and Error Budgets
 
-Với SLO có lưu lượng đủ lớn, multi-window burn-rate alert giúp phát hiện khi error budget đang bị tiêu thụ quá nhanh.
+For SLOs with sufficient traffic, multi-window burn-rate alerts detect when the error budget is being consumed too fast.
 
-Ví dụ SLI có thể là tỷ lệ request retrieval hoàn tất trong latency mục tiêu và có outcome kỹ thuật hợp lệ. Với quality SLI, có thể dùng tập query có nhãn hoặc một luồng đánh giá online được hiệu chỉnh.
+An example SLI is the share of retrieval requests completing within target latency with a technically valid outcome. For a quality SLI, use a labeled query set or a calibrated online evaluation stream.
 
-Không nên đưa một evaluator model chưa được hiệu chỉnh thành nguồn chân lý duy nhất cho SLO. Nếu model judge thay đổi, tỷ lệ pass có thể thay đổi dù chất lượng thật không đổi.
+Do not make an uncalibrated evaluator model the sole source of truth for an SLO. If the judge model changes, pass rates may shift even when real quality did not change.
 
-Thiết kế burn-rate cần:
+Burn-rate design requires:
 
-1. Xác định SLO và measurement window.
-2. Xác định error budget.
-3. Tính burn rate trên cửa sổ ngắn và dài.
-4. Chọn ngưỡng theo mức độ khẩn cấp.
-5. Kiểm tra sample count và độ tin cậy của SLI.
-6. Kiểm thử với dữ liệu lịch sử trước khi bật paging.
+1. Defining the SLO and measurement window.
+2. Defining the error budget.
+3. Computing burn rates over short and long windows.
+4. Selecting thresholds by urgency level.
+5. Verifying sample counts and SLI reliability.
+6. Testing against historical data before enabling paging.
 
-Nếu traffic thấp, tỷ lệ phần trăm có thể biến động mạnh. Dùng số lỗi tuyệt đối, oldest age hoặc synthetic query phù hợp thay vì alert theo tỷ lệ trên vài request.
+At low traffic, percentages swing wildly. Use absolute error counts, oldest age, or synthetic probe queries instead of percentage alerts over a handful of requests.
 
-## 27. Tránh cardinality explosion
+## 27. Avoiding Cardinality Explosion
 
-Metrics backend thường tạo time series theo mọi tổ hợp label. Nếu label chứa giá trị không giới hạn, số series có thể tăng rất nhanh.
+Metrics backends typically create a time series for every combination of label values. Unbounded label values cause series counts to explode rapidly.
 
-Không dùng các trường sau làm metric label:
+Never use these fields as metric labels:
 
-- Raw query hoặc query hash duy nhất cho mỗi request.
-- Document ID, chunk ID hoặc source URI.
-- User ID, conversation ID hoặc request ID.
-- Exception message.
-- Prompt text hoặc model response.
-- Timestamp hoặc batch ID tùy ý.
+- Raw queries or unique per-request query hashes.
+- Document IDs, chunk IDs, or source URIs.
+- User IDs, conversation IDs, or request IDs.
+- Exception messages.
+- Prompt text or model responses.
+- Arbitrary timestamps or batch IDs.
 
-Có thể dùng label có tập giá trị nhỏ:
+Use bounded-value labels:
 
-- operation: retrieve, rerank, generate, evaluate.
-- provider: một trong các provider cấu hình.
-- model_family: nhóm model được quản lý.
-- outcome: success, failure, no_match, timeout.
-- stage: parse, chunk, embed, upsert.
-- strategy: semantic, keyword, hybrid.
+- `operation`: `retrieve`, `rerank`, `generate`, `evaluate`.
+- `provider`: one of the configured providers.
+- `model_family`: managed model group.
+- `outcome`: `success`, `failure`, `no_match`, `timeout`.
+- `stage`: `parse`, `chunk`, `embed`, `upsert`.
+- `strategy`: `semantic`, `keyword`, `hybrid`.
 
-Chi tiết high-cardinality nên nằm trong trace hoặc event store có retention và quyền truy cập phù hợp. Metric chỉ giữ aggregate và dimension cần cho dashboard/alert.
+High-cardinality details belong in traces or an event store with appropriate retention and access controls. Metrics keep only aggregates and dimensions required for dashboards and alerts.
 
-## 28. Alert grouping, deduplication và routing
+## 28. Alert Grouping, Deduplication, and Routing
 
-Một sự cố backend có thể kích hoạt hàng nghìn alert từ nhiều request. Alertmanager hoặc hệ thống tương đương nên nhóm theo service, environment, provider, stage và severity.
+A single backend outage can trigger thousands of alerts across requests. Alertmanager or an equivalent router should group by service, environment, provider, stage, and severity.
 
-Ví dụ:
+Examples:
 
-- Vector store unavailable có thể tạo nhiều retrieval timeout; gom thành một incident theo provider/cluster.
-- Embedding provider rate limit có thể làm queue lag, ingestion freshness và cost retry cùng tăng; liên kết các alert thành một incident có nguyên nhân chung.
-- Một parser release lỗi có thể chỉ ảnh hưởng PDF scan; nhóm theo parser version và file class.
+- An unavailable vector store causes many retrieval timeouts; group into one incident per provider/cluster.
+- Embedding provider rate limits cause queue lag, ingestion freshness, and retry costs to spike together; correlate these alerts into one root-cause incident.
+- A buggy parser release affects only scanned PDFs; group by parser version and file class.
 
-Không group quá rộng đến mức che khuất tenant hoặc workload quan trọng. Nếu cần phân vùng tác động, dùng dimension đã kiểm soát và bảo vệ quyền truy cập.
+Do not group so broadly that critical tenants or workloads are obscured. Where impact partitioning is required, use controlled dimensions with access protection.
 
-Routing theo severity và owner. Critical/High có thể paging on-call; Medium tạo ticket hoặc thông báo nhóm; Info chỉ cập nhật dashboard. Cần có escalation nếu alert không được acknowledge trong thời gian quy định.
+Route by severity and owner. Critical/High alerts can page on-call; Medium can file tickets or notify team channels; Info updates dashboards only. Configure escalation when an alert goes unacknowledged past its SLA.
 
-## 29. Thiết kế dashboard hỗ trợ alert
+## 29. Designing Dashboards That Support Alerts
 
-Dashboard nên cho thấy trạng thái và nguyên nhân, không chỉ nhiều biểu đồ.
+Dashboards should reveal state and root causes, not merely pile up charts.
 
-Một dashboard tổng quan có thể chia:
+An overview dashboard can be split into:
 
 **Retrieval**
 
-- Request rate, error rate và p95/p99 latency.
-- Empty/no-match và authorized result rate.
-- Evidence coverage, citation validity.
-- Candidate count, selected count và score distribution.
+- Request rate, error rate, and p95/p99 latency.
+- Empty/no-match and authorized result rates.
+- Evidence coverage and citation validity.
+- Candidate count, selected count, and score distributions.
 
 **Ingestion**
 
 - Accepted/processed/failed documents.
-- Queue depth và oldest message age.
-- Stage success rate và duration.
-- Dead-letter count, retry rate và freshness lag.
-- Reconciliation mismatch.
+- Queue depth and oldest message age.
+- Stage success rates and durations.
+- Dead-letter count, retry rate, and freshness lag.
+- Reconciliation mismatches.
 
 **Cost**
 
-- Cost theo operation/model.
-- Input/output/embedding token.
-- Cost per request và successful answer.
-- Cache hit rate, retry calls và model fallback.
-- Budget consumption theo ngày/tenant tier.
+- Cost by operation/model.
+- Input/output/embedding tokens.
+- Cost per request and per successful answer.
+- Cache hit rate, retry calls, and model fallbacks.
+- Budget consumption by day and tenant tier.
 
-Dashboard nên có filter environment, model version, pipeline version, collection generation và workload class. Tránh filter theo raw user/document ID trên dashboard metric; dùng trace hoặc công cụ điều tra có kiểm soát cho từng request.
+Dashboards should provide filters for environment, model version, pipeline version, collection generation, and workload class. Avoid filtering metric dashboards by raw user/document ID; use controlled traces or diagnostic tools for individual requests.
 
-## 30. Runbook khi alert retrieval suy giảm
+## 30. Runbook for Retrieval Degradation Alerts
 
-Khi alert retrieval quality kích hoạt:
+When a retrieval quality alert fires:
 
-1. Xác định thời điểm bắt đầu và phạm vi collection/tenant/use case.
-2. Kiểm tra vector store availability, timeout và latency.
-3. So sánh candidate count, empty rate và authorized result rate.
-4. Kiểm tra embedding model/version, dimension và collection generation.
-5. Kiểm tra thay đổi corpus, chunking, metadata filter và ACL.
-6. Mở trace mẫu và context manifest để xem candidate nào bị loại.
-7. Chạy tập query chuẩn để đo Recall@K, nDCG hoặc evidence coverage.
-8. Kiểm tra reranker và query rewrite version.
-9. Nếu có release gần đây, cân nhắc rollback cấu hình hoặc index generation.
-10. Xác nhận metric phục hồi và quality evaluation đạt lại mục tiêu.
+1. Identify the start time and affected collection/tenant/use-case scope.
+2. Check vector store availability, timeouts, and latency.
+3. Compare candidate counts, empty rates, and authorized result rates.
+4. Check embedding model/version, dimensions, and collection generation.
+5. Check corpus changes, chunking, metadata filters, and ACLs.
+6. Open sample traces and context manifests to inspect which candidates were dropped.
+7. Run the canonical query set to measure Recall@K, nDCG, or evidence coverage.
+8. Check reranker and query rewrite versions.
+9. If a recent release occurred, consider rolling back configuration or index generation.
+10. Confirm metrics recover and quality evaluations return to target.
 
-Không tăng top K ngay nếu nguyên nhân là ACL filter sai hoặc embedding dimension không tương thích. Tăng candidate có thể tăng chi phí và lộ rộng dữ liệu mà không khôi phục chất lượng.
+Do not immediately raise `topK` if the root cause is a broken ACL filter or incompatible embedding dimensions. Raising candidate count increases cost and widens exposure without restoring quality.
 
-## 31. Runbook khi ingestion lỗi hoặc backlog tăng
+## 31. Runbook for Ingestion Failures or Backlog Growth
 
-Khi alert ingestion kích hoạt:
+When an ingestion alert fires:
 
-1. Xác định queue, tenant, source class và pipeline version bị ảnh hưởng.
-2. Kiểm tra oldest message age, enqueue/dequeue rate và worker concurrency.
-3. Xem stage nào có failure rate hoặc latency tăng.
-4. Kiểm tra parser/OCR, embedding provider, vector store và metadata database.
-5. Xem retry và dead-letter queue; xác định poison message.
-6. Kiểm tra quota, rate limit và credential rotation.
-7. Xác minh checkpoint và idempotency trước khi replay batch.
-8. Giảm tốc độ nhận batch hoặc điều chỉnh concurrency theo capacity downstream.
-9. Replay job lỗi có giới hạn và theo dõi duplicate/orphan records.
-10. Chạy reconciliation và synthetic retrieval sau khi backlog được xử lý.
+1. Identify affected queues, tenants, source classes, and pipeline versions.
+2. Check oldest message age, enqueue/dequeue rates, and worker concurrency.
+3. Identify which stage has rising failure rates or latency.
+4. Check parser/OCR, embedding provider, vector store, and metadata database health.
+5. Inspect retries and dead-letter queues; isolate poison messages.
+6. Check quotas, rate limits, and credential rotations.
+7. Verify checkpoints and idempotency before replaying batches.
+8. Throttle batch intake or adjust concurrency to match downstream capacity.
+9. Replay failed jobs with bounds and monitor duplicate/orphan records.
+10. Run reconciliation and synthetic retrieval checks once the backlog drains.
 
-Không xóa dead-letter message để làm dashboard sạch. Cần giữ payload tối thiểu theo policy hoặc reference tới source, xác định nguyên nhân và có quyết định retry/quarantine rõ ràng.
+Never purge dead-letter messages just to make dashboards look green. Retain minimal metadata per policy or source references, diagnose the root cause, and make an explicit retry/quarantine decision.
 
-## 32. Runbook khi chi phí tăng
+## 32. Runbook for Cost Spikes
 
-Khi alert cost kích hoạt:
+When a cost alert fires:
 
-1. So sánh tổng cost với request volume và cost per successful answer.
-2. Phân rã theo operation, provider, model và workload.
-3. Kiểm tra input/output token trung bình và phân phối.
-4. Kiểm tra retry, multi-query fan-out, evaluation frequency và fallback.
-5. Kiểm tra cache hit rate và prompt/context size.
-6. Đối chiếu thay đổi prompt, model, chunking hoặc ingestion batch.
-7. Xác định cost tăng do traffic hợp lệ hay inefficiency.
-8. Áp dụng budget guardrail đã được phê duyệt.
-9. Đo lại quality, latency và citation sau khi tối ưu.
-10. Cập nhật forecast và cảnh báo budget.
+1. Compare total cost against request volume and cost per successful answer.
+2. Break down by operation, provider, model, and workload.
+3. Inspect average and distribution of input/output tokens.
+4. Inspect retries, multi-query fan-out, evaluation frequency, and fallbacks.
+5. Inspect cache hit rates and prompt/context sizes.
+6. Cross-check prompt, model, chunking, or ingestion batch changes.
+7. Determine whether cost rose due to legitimate traffic or inefficiency.
+8. Apply approved budget guardrails.
+9. Re-measure quality, latency, and citations after optimizations.
+10. Update forecasts and budget alerts.
 
-Không hạ model hoặc bỏ bước kiểm chứng chỉ để giảm hóa đơn mà chưa đánh giá tác động. Có thể ưu tiên cache an toàn, giảm duplicate retrieval, giới hạn fan-out, rút gọn context không cần thiết hoặc điều chỉnh batch size.
+Never downgrade models or skip verification steps solely to lower bills without assessing impact. Prefer safe caching, eliminating duplicate retrieval, capping fan-out, trimming unnecessary context, or tuning batch sizes.
 
-## 33. Kiểm thử alert trước khi production
+## 33. Testing Alerts Before Production
 
-Alert rule cần được kiểm thử giống code. Các trường hợp nên có:
+Alert rules should be tested like code. Scenarios to cover:
 
-- Metric tăng qua ngưỡng và giữ đủ thời gian.
-- Metric chỉ spike ngắn rồi phục hồi.
-- Traffic thấp không đủ sample.
-- Metric bị thiếu hoặc exporter ngừng hoạt động.
-- Một tenant/workload suy giảm nhưng phần còn lại bình thường.
-- Parser hoặc model release mới làm failure rate tăng.
-- Cost tăng do traffic tăng hợp lệ.
-- Cost per successful answer tăng dù request rate ổn định.
-- Queue lag tăng nhưng worker throughput vẫn cao.
-- Dead-letter tăng do một poison message lặp lại.
-- Recovery xảy ra và alert tự clear đúng cách.
+- Metric crosses threshold and stays elevated long enough.
+- Metric spikes briefly and recovers.
+- Low traffic yields insufficient samples.
+- Metrics go missing or the exporter stops.
+- One tenant/workload degrades while the rest remain healthy.
+- A new parser or model release increases failure rates.
+- Cost rises due to legitimate traffic growth.
+- Cost per successful answer rises while request rate stays flat.
+- Queue lag rises while worker throughput remains high.
+- Dead-letter count grows due to one repeating poison message.
+- Recovery occurs and the alert resolves cleanly.
 
-Có thể dùng rule unit tests hoặc replay dữ liệu lịch sử trong môi trường staging. Không thử nghiệm bằng cách cố tình gây sự cố trên production nếu chưa có kế hoạch kiểm soát.
+Use rule unit tests or historical data replays in staging. Never test by intentionally causing production incidents without a controlled plan.
 
-Cần kiểm tra cả routing, grouping, escalation, silence và runbook link. Một alert đúng metric nhưng gửi sai đội vẫn là alert vận hành thất bại.
+Also test routing, grouping, escalation, silences, and runbook links. An alert with accurate metrics routed to the wrong team is still an operational failure.
 
-## 34. Kiểm soát alert fatigue
+## 34. Controlling Alert Fatigue
 
-Quá nhiều alert làm giảm khả năng phản ứng. Các dấu hiệu alert fatigue:
+Too many alerts degrade response effectiveness. Warning signs of alert fatigue:
 
-- Cùng một sự cố phát nhiều alert trùng.
-- Alert không có hành động rõ.
-- Ngưỡng kích hoạt liên tục do traffic thấp.
-- Alert không tự clear sau recovery.
-- Cảnh báo không gắn owner hoặc runbook.
-- Nhiều alert Medium paging như Critical.
-- Đội vận hành thường xuyên mute toàn bộ nhóm alert.
+- One incident triggers many duplicate alerts.
+- Alerts lack clear actions.
+- Thresholds trigger repeatedly due to low traffic noise.
+- Alerts fail to auto-resolve after recovery.
+- Alerts lack assigned owners or runbooks.
+- Many Medium alerts page like Critical alerts.
+- Operations staff routinely silence entire alert groups.
 
-Nên review định kỳ:
+Review periodically:
 
-- Tỷ lệ alert actionable.
-- False positive và false negative đã biết.
-- Thời gian acknowledge và resolve.
-- Số alert trùng trên một incident.
-- Alert bị silence lâu.
-- Alert không có runbook.
-- Sự cố người dùng gặp nhưng không có alert tương ứng.
+- Actionable alert ratio.
+- Known false positives and false negatives.
+- Time to acknowledge and time to resolve.
+- Duplicate alerts per incident.
+- Long-lived silences.
+- Alerts lacking runbooks.
+- User-experienced incidents that had no corresponding alert.
 
-Sau mỗi incident, cập nhật rule và runbook dựa trên bằng chứng. Không chỉ tăng threshold để giảm số thông báo; điều đó có thể che sự cố thật.
+After each incident, update rules and runbooks based on evidence. Never simply raise thresholds to cut noise; that risks masking real incidents.
 
-## 35. Bảo mật và quyền riêng tư trong telemetry
+## 35. Security and Privacy in Telemetry
 
-Alert payload và dashboard có thể chứa tenant, document ID, query hoặc thông tin chi phí. Chỉ đưa dữ liệu cần thiết vào thông báo.
+Alert payloads and dashboards can contain tenants, document IDs, queries, or cost details. Include only necessary data in notifications.
 
-Nguyên tắc:
+Principles:
 
-- Không gửi raw prompt, document text hoặc model completion qua alert.
-- Không đưa API key, token hoặc credential vào label/annotation.
-- Pseudonymize tenant/principal khi cần phân tích.
-- Giới hạn quyền truy cập dashboard và alert channel.
-- Đặt retention cho metric, trace và event.
-- Dùng error code thay vì exception message chứa payload.
-- Audit truy cập dashboard có dữ liệu nhạy cảm.
-- Tách audit/security incident khỏi cảnh báo chất lượng thông thường.
+- Never send raw prompts, document text, or model completions in alerts.
+- Never place API keys, tokens, or credentials in labels/annotations.
+- Pseudonymize tenant/principal identifiers when analysis requires them.
+- Restrict access to dashboards and alert channels.
+- Enforce retention for metrics, traces, and events.
+- Use error codes instead of payload-bearing exception messages.
+- Audit access to dashboards containing sensitive data.
+- Separate security/audit incidents from routine quality alerts.
 
-Một alert có thể được chuyển tiếp qua email, chat hoặc paging provider; vì vậy nội dung nên được coi là dữ liệu có thể lan ra nhiều hệ thống. Hãy giữ thông báo ngắn, có mã sự cố và link tới hệ thống nội bộ được bảo vệ.
+An alert can be forwarded through email, chat, or paging providers; treat notification text as data that spreads across external systems. Keep messages concise with an incident code and a link to a protected internal system.
 
-## 36. Ví dụ ma trận alert
+## 36. Example Alert Matrix
 
-Bảng dưới đây minh họa cách kết hợp điều kiện, severity và hành động:
+The table below illustrates combining conditions, severity, and actions:
 
-| Alert | Điều kiện tham khảo | Severity | Hành động đầu tiên |
+| Alert | Reference Condition | Severity | First Action |
 |---|---|---|---|
-| RetrievalBackendUnavailable | Error/timeout cao liên tục | Critical | Kiểm tra vector store/provider |
-| RetrievalEmptyRateHigh | Empty rate tăng trên cohort đủ sample | Medium/High | Kiểm tra corpus, filter và query distribution |
-| EvidenceCoverageDrop | Coverage giảm so với baseline | High | Chạy golden query và mở context manifest |
-| CitationInvalidRateHigh | Citation validator fail tăng | High | Kiểm tra source mapping và prompt |
-| IngestionFreshnessBreached | Oldest age vượt freshness SLO | High | Kiểm tra queue và worker |
-| IngestionDeadLetterGrowing | DLQ tăng liên tục | Medium/High | Phân loại poison message |
-| ParserFailureSpike | Parse error tăng sau release | Medium/High | So sánh parser version và file class |
-| EmbeddingRateLimited | Rate limit cùng queue lag tăng | Medium | Kiểm tra quota và concurrency |
-| RagCostBudgetBurn | Cost burn vượt ngân sách | High | Phân rã operation/model |
-| CostPerSuccessfulAnswerAnomaly | Cost normalized tăng kéo dài | Medium/High | Kiểm tra token, retry và cache |
+| `RetrievalBackendUnavailable` | Sustained high errors/timeouts | Critical | Check vector store/provider |
+| `RetrievalEmptyRateHigh` | Empty rate rises over sufficient cohort samples | Medium/High | Check corpus, filters, and query distribution |
+| `EvidenceCoverageDrop` | Coverage drops relative to baseline | High | Run golden queries and open context manifest |
+| `CitationInvalidRateHigh` | Citation validator failures rise | High | Check source mapping and prompts |
+| `IngestionFreshnessBreached` | Oldest age exceeds freshness SLO | High | Check queues and workers |
+| `IngestionDeadLetterGrowing` | DLQ grows continuously | Medium/High | Classify poison messages |
+| `ParserFailureSpike` | Parse errors rise post-release | Medium/High | Compare parser version and file class |
+| `EmbeddingRateLimited` | Rate limits and queue lag rise together | Medium | Check quotas and concurrency |
+| `RagCostBudgetBurn` | Cost burn exceeds budget | High | Break down by operation/model |
+| `CostPerSuccessfulAnswerAnomaly` | Normalized cost rises persistently | Medium/High | Check tokens, retries, and cache |
 
-Điều kiện và severity phải được hiệu chỉnh theo SLO, workload và mức tác động. Bảng không thay thế alert rule thực tế.
+Conditions and severities must be tuned to your SLOs, workloads, and impact levels. This table does not replace real production alert rules.
 
-## 37. Quy trình triển khai
+## 37. Implementation Workflow
 
-Có thể triển khai theo thứ tự:
+Implement in order:
 
-1. Xác định owner và SLI/SLO cho retrieval, ingestion và cost.
-2. Chuẩn hóa outcome code và denominator cho từng metric.
-3. Bật instrumentation sẵn có của Spring AI/Micrometer.
-4. Bổ sung custom counters, timers và gauges cho nghiệp vụ.
-5. Thu thập usage metadata để phân bổ token và cost theo operation.
-6. Xây dựng baseline theo model, collection, workload và thời gian.
-7. Thiết kế alert static, anomaly hoặc SLO burn-rate phù hợp.
-8. Phân cấp severity, owner, routing và runbook.
-9. Kiểm thử alert với dữ liệu lịch sử và tình huống mô phỏng.
-10. Triển khai dashboard cùng trace link và context manifest reference.
-11. Theo dõi false positive, alert fatigue và thời gian khắc phục.
-12. Review ngưỡng sau release hoặc thay đổi provider/model.
+1. Define owners and SLIs/SLOs for retrieval, ingestion, and cost.
+2. Standardize outcome codes and denominators for every metric.
+3. Enable built-in Spring AI/Micrometer instrumentation.
+4. Add custom business counters, timers, and gauges.
+5. Collect usage metadata to attribute tokens and cost by operation.
+6. Build baselines by model, collection, workload, and time of day.
+7. Design appropriate static, anomaly, or SLO burn-rate alerts.
+8. Assign severities, owners, routing, and runbooks.
+9. Test alerts against historical data and simulated incidents.
+10. Deploy dashboards with trace links and context manifest references.
+11. Monitor false positives, alert fatigue, and time to remediate.
+12. Review thresholds after releases or provider/model changes.
 
-Nên bắt đầu với một số alert có tác động cao: retrieval backend error, evidence coverage drop, ingestion freshness breach và cost per successful answer anomaly. Sau khi có baseline ổn định, mở rộng dần theo từng workload.
+Start with a few high-impact alerts: retrieval backend errors, evidence coverage drops, ingestion freshness breaches, and cost-per-successful-answer anomalies. Once baselines stabilize, expand gradually per workload.
 
-## 38. Checklist trước khi phát hành
+## 38. Pre-Release Checklist
 
-- Retrieval, ingestion và cost có SLI/SLO hoặc mục tiêu rõ ràng.
-- Offline retrieval quality được đo bằng tập query có relevance labels.
-- Online proxy không bị diễn giải nhầm thành Recall@K hoặc Precision@K.
-- NO_MATCH, FILTERED_BY_ACL, RETRIEVAL_ERROR và TIMEOUT được phân biệt.
-- Có metric cho candidate, authorized result, evidence coverage và citation validity.
-- Ingestion có metric theo stage, queue age, throughput và dead-letter.
-- Freshness được đo từ source receipt tới retrieval visibility.
-- Cost được phân rã theo operation, model/provider và workload.
-- Có cost per successful answer và budget guardrail.
-- Giá model và usage được version hóa.
-- Metric label chỉ dùng tập giá trị có cardinality giới hạn.
-- Raw query, document ID và user ID không được đưa vào metric label.
-- Alert có severity, owner, action, runbook và recovery condition.
-- Ngưỡng được hiệu chỉnh bằng baseline và sample count.
-- Có cửa sổ thời gian, hysteresis và grouping phù hợp.
-- Có dashboard cho retrieval, ingestion và cost.
-- Alert rule đã được kiểm thử với spike, sustained failure và recovery.
-- Routing và escalation đã được xác minh.
-- Telemetry không làm lộ prompt, tài liệu hoặc secret.
-- Alert fatigue được review sau incident và theo lịch.
+- Retrieval, ingestion, and cost have clear SLIs/SLOs or targets.
+- Offline retrieval quality is measured using query datasets with relevance labels.
+- Online proxies are not misinterpreted as Recall@K or Precision@K.
+- `NO_MATCH`, `FILTERED_BY_ACL`, `RETRIEVAL_ERROR`, and `TIMEOUT` are separated.
+- Metrics exist for candidates, authorized results, evidence coverage, and citation validity.
+- Ingestion has per-stage metrics, queue age, throughput, and dead-letter counts.
+- Freshness is measured from source receipt to retrieval visibility.
+- Cost is broken down by operation, model/provider, and workload.
+- Cost per successful answer and budget guardrails are in place.
+- Model prices and usage schedules are versioned.
+- Metric labels use only bounded-cardinality value sets.
+- Raw queries, document IDs, and user IDs are excluded from metric labels.
+- Alerts include severity, owner, action, runbook, and recovery condition.
+- Thresholds are calibrated using baselines and sample counts.
+- Appropriate time windows, hysteresis, and grouping are configured.
+- Dashboards exist for retrieval, ingestion, and cost.
+- Alert rules are tested against spikes, sustained failures, and recovery.
+- Routing and escalation are verified.
+- Telemetry does not expose prompts, documents, or secrets.
+- Alert fatigue is reviewed post-incident and on a regular schedule.
 
-Cảnh báo RAG có giá trị khi kết nối được tín hiệu kỹ thuật với tác động lên bằng chứng, độ mới của corpus và chi phí cho kết quả hữu ích. Spring AI cùng Micrometer cung cấp nền tảng instrumentation cho model, embedding và vector store; ứng dụng bổ sung metric nghiệp vụ cho evidence coverage, ingestion freshness và cost attribution. Khi outcome được phân loại rõ, ngưỡng dựa trên baseline/SLO, alert có owner và runbook, nhóm vận hành có thể phát hiện suy giảm sớm và khắc phục đúng lớp thay vì phản ứng bằng cách tăng top K, tăng concurrency hoặc giảm model một cách thiếu căn cứ.
+RAG alerting is valuable when it connects technical signals to their impact on evidence, corpus freshness, and cost per useful outcome. Spring AI and Micrometer provide the instrumentation foundation for models, embeddings, and vector stores; applications add business metrics for evidence coverage, ingestion freshness, and cost attribution. When outcomes are clearly classified, thresholds are grounded in baselines/SLOs, and alerts carry owners and runbooks, operations teams can spot degradation early and fix the right layer instead of reacting blindly by increasing `topK`, raising concurrency, or downgrading models.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring Boot — Metrics and Monitoring](https://docs.spring.io/spring-boot/reference/actuator/metrics.html)
 - [Micrometer — Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html)
 - [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html)
 - [Prometheus — Alerting Rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
-- [Prometheus — Alertmanager](https://prometheus.io/docs/alerting/latest/alertmanager/)
+- [Prometheus — Alertmanager](https://prometheus.io/docs/prometheus/latest/alertmanager/)
 - [Google SRE — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/)

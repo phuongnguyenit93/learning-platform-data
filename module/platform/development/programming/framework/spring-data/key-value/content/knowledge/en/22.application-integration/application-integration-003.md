@@ -1,31 +1,31 @@
-# Xây dựng luồng nghiệp vụ qua `KeyValueTemplate` hoặc Repository
+# Building Business Flows via `KeyValueTemplate` or Repository
 
-Trong ứng dụng Spring Boot, service nghiệp vụ có thể truy cập Spring Data KeyValue qua repository hoặc `KeyValueTemplate`. Repository phù hợp với các thao tác CRUD và truy vấn có cấu trúc ổn định; `KeyValueTemplate` phù hợp khi cần điều khiển thao tác KeyValue trực tiếp, xây dựng query động hoặc dùng API ở mức thấp hơn. Cả hai cùng đi qua `KeyValueOperations`, mapping context và `KeyValueAdapter` để làm việc với keyspace/key.
+In a Spring Boot application, a business service can access Spring Data KeyValue through a repository or `KeyValueTemplate`. Repositories are suited to CRUD operations and queries with a stable structure; `KeyValueTemplate` is suited to situations where you need direct control over KeyValue operations, dynamic queries, or lower-level APIs. Both go through `KeyValueOperations`, the mapping context, and `KeyValueAdapter` to interact with keyspaces and keys.
 
-Một luồng ứng dụng nên giữ logic nghiệp vụ trong service, để controller chỉ nhận request và trả response, còn repository/template đảm nhận việc truy cập dữ liệu. Cách tổ chức này giúp thay đổi cách truy cập dữ liệu mà không phải viết lại quy tắc nghiệp vụ.
+An application flow should keep business logic inside the service, leaving the controller to only receive requests and return responses, while the repository or template handles data access. This organization lets you change how data is accessed without rewriting business rules.
 
-## 1. Nhìn toàn bộ luồng xử lý
+## 1. Viewing the Overall Processing Flow
 
-Ví dụ xuyên suốt bài học là quản lý phiên đăng nhập. Một phiên có ID, người dùng sở hữu, trạng thái và thời điểm hết hạn. Luồng nghiệp vụ gồm tạo phiên, tìm phiên của người dùng, gia hạn, đóng phiên và xóa vật lý khi cần dọn dữ liệu.
+The running example throughout this lesson is login session management. A session has an ID, an owning user, a status, and an expiration timestamp. The business flow covers creating a session, finding a user's sessions, renewing, closing a session, and physically deleting it when data cleanup is needed.
 
 ```mermaid
 flowchart TB
     CLIENT[HTTP Client] --> CONTROLLER[SessionController]
     CONTROLLER --> SERVICE[SessionService]
     SERVICE --> REPO[SessionRepository]
-    SERVICE -. hoặc .-> TEMPLATE[KeyValueTemplate]
+    SERVICE -. or .-> TEMPLATE[KeyValueTemplate]
     REPO --> OPS[KeyValueOperations]
     TEMPLATE --> OPS
     OPS --> MAPPING[Mapping Context]
     OPS --> ADAPTER[KeyValueAdapter]
-    ADAPTER --> STORE[Map / Redis / Adapter khác]
+    ADAPTER --> STORE[Map / Redis / Other Adapter]
 ```
 
-Hai đường repository và template là hai cách truy cập cùng hạ tầng KeyValue. Trong một use case cụ thể, hãy chọn API phù hợp với độ phức tạp của thao tác và giữ một ranh giới rõ ràng trong service.
+The repository and template paths are two ways to access the same KeyValue infrastructure. For a given use case, choose the API that matches the complexity of the operation and maintain a clear boundary inside the service.
 
-## 2. Mô hình entity và keyspace
+## 2. Entity and Keyspace Model
 
-Entity dùng `@KeySpace` để khai báo vùng dữ liệu và `@Id` của Spring Data Commons để đánh dấu định danh:
+The entity uses `@KeySpace` to declare the data region and Spring Data Commons' `@Id` to mark the identifier:
 
 ```java
 import java.time.Instant;
@@ -94,11 +94,11 @@ public class Session {
 }
 ```
 
-Trong ví dụ, `sessions` là keyspace; giá trị `id` là key; object `Session` là value. Constructor không nhận ID để luồng tạo mới có thể để ID ở trạng thái chưa có và giao cho cơ chế `IdentifierGenerator` của template tạo khi insert. Nếu ứng dụng có ID do hệ thống khác cấp, có thể gán ID trước khi lưu và cần kiểm soát newness theo contract repository đang dùng.
+In this example, `sessions` is the keyspace; the `id` value is the key; the `Session` object is the value. The constructor does not accept an ID so that the creation flow can leave the ID unset and let the template's `IdentifierGenerator` generate one on insert. If the application receives an ID assigned by another system, you can set the ID before saving and must manage newness according to the repository contract in use.
 
-## 3. Bật Map repositories trong ứng dụng
+## 3. Enabling Map Repositories in the Application
 
-Với Map adapter, bật repository scanning bằng `@EnableMapRepositories`:
+With the Map adapter, enable repository scanning using `@EnableMapRepositories`:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -110,9 +110,9 @@ public class KeyValueRepositoryConfiguration {
 }
 ```
 
-`basePackageClasses` dùng package chứa `SessionRepository` làm gốc quét, bao gồm các package con. Đặt class cấu hình trong component scan của ứng dụng và đặt repository trong package được chỉ định.
+`basePackageClasses` uses the package containing `SessionRepository` as the scan root, including subpackages. Place the configuration class within the application's component scan and place the repository inside the specified package.
 
-`@EnableMapRepositories` mặc định đăng ký `KeyValueOperations` bean có tên `mapKeyValueTemplate`. Nếu ứng dụng tự tạo template riêng, đặt `keyValueTemplateRef` trên annotation để repository dùng đúng bean đó; service inject `KeyValueOperations` cũng cần trỏ tới cùng template nếu muốn hai đường truy cập nhìn cùng store.
+`@EnableMapRepositories` registers a `KeyValueOperations` bean named `mapKeyValueTemplate` by default. If the application defines its own template bean, set `keyValueTemplateRef` on the annotation so repositories use that bean; a service injecting `KeyValueOperations` must also point to the same template if both access paths are meant to see the same store.
 
 Repository interface:
 
@@ -131,13 +131,13 @@ public interface SessionRepository extends CrudRepository<Session, String> {
 }
 ```
 
-`CrudRepository` cung cấp `save`, `findById`, `existsById`, `deleteById`, `findAll` và `count`. Phương thức `findByUserIdAndStatusAndExpiresAtAfterOrderByExpiresAtAsc` là derived query: Spring Data phân tích tên phương thức để lọc theo người dùng, trạng thái, thời điểm hết hạn và sắp xếp theo thời gian hết hạn.
+`CrudRepository` provides `save`, `findById`, `existsById`, `deleteById`, `findAll`, and `count`. The method `findByUserIdAndStatusAndExpiresAtAfterOrderByExpiresAtAsc` is a derived query: Spring Data parses the method name to filter by user, status, and expiration timestamp, and sort by expiration time.
 
-Với một backend khác, hãy cấu hình module Spring Data và adapter tương ứng. Không thể dùng `@EnableMapRepositories` để kết nối một Redis deployment; Redis cần integration của Spring Data Redis và cấu hình Redis riêng.
+For a different backend, configure the corresponding Spring Data module and adapter. You cannot use `@EnableMapRepositories` to connect to a Redis deployment; Redis requires Spring Data Redis integration and dedicated Redis configuration.
 
-## 4. Luồng nghiệp vụ khi dùng Repository
+## 4. Business Flow Using a Repository
 
-Repository là lựa chọn gọn cho service khi các thao tác chủ yếu là CRUD và derived query. Service giữ quy tắc kiểm tra trạng thái và thời gian hết hạn:
+A repository is a clean choice for a service when operations are primarily CRUD and derived queries. The service holds validation rules for status and expiration time:
 
 ```java
 import java.time.Clock;
@@ -210,7 +210,7 @@ public class SessionService {
 }
 ```
 
-`SessionNotFoundException` là exception nghiệp vụ do ứng dụng định nghĩa. Có thể khai báo như sau:
+`SessionNotFoundException` is an application-defined business exception. It can be declared as follows:
 
 ```java
 public class SessionNotFoundException extends RuntimeException {
@@ -221,7 +221,7 @@ public class SessionNotFoundException extends RuntimeException {
 }
 ```
 
-Đặt exception trong package nghiệp vụ phù hợp và có thể ánh xạ nó thành HTTP 404 bằng `@RestControllerAdvice`. Để kiểm thử thời gian một cách xác định, cung cấp `Clock` qua dependency injection:
+Place the exception in an appropriate business package; you can map it to HTTP 404 using `@RestControllerAdvice`. To test time-dependent logic deterministically, provide `Clock` via dependency injection:
 
 ```java
 import java.time.Clock;
@@ -239,13 +239,13 @@ public class TimeConfiguration {
 }
 ```
 
-Trong luồng này, `save()` tạo mới entity khi repository xác định entity là mới, và cập nhật entity đã tồn tại theo cơ chế của repository. Với entity mới có ID null, `KeyValueTemplate` có thể dùng `IdentifierGenerator` để cấp ID khi insert. Nếu ứng dụng gán ID trước, hãy kiểm tra chiến lược xác định entity mới (`@Version` hoặc `Persistable` nếu cần) để repository chọn đúng nhánh insert/update.
+In this flow, `save()` creates a new entity when the repository determines the entity is new, and updates an existing entity according to the repository's mechanism. For a new entity with a null ID, `KeyValueTemplate` can use `IdentifierGenerator` to assign an ID on insert. If the application assigns the ID upfront, verify the new-entity detection strategy (`@Version` or `Persistable` if needed) so the repository picks the right insert/update branch.
 
-`close()` trong ví dụ chỉ đổi trạng thái sang `CLOSED`, giữ lại entity để phục vụ audit hoặc tra cứu. `deletePermanently()` xóa vật lý entry khỏi keyspace. Hai nghiệp vụ này khác nhau và không nên dùng thay thế tùy tiện.
+In this example, `close()` only changes the status to `CLOSED`, keeping the entity for auditing or lookup. `deletePermanently()` physically removes the entry from the keyspace. These two business operations are distinct and should not be used interchangeably by mistake.
 
-## 5. Controller chỉ điều phối HTTP
+## 5. Keeping the Controller Focused on HTTP Coordination
 
-Controller nhận DTO, gọi service và chuyển kết quả thành response. Không đưa query hoặc thao tác adapter trực tiếp vào controller:
+The controller accepts DTOs, calls the service, and converts results into responses. Do not put queries or direct adapter operations in the controller:
 
 ```java
 import java.time.Instant;
@@ -308,11 +308,11 @@ public class SessionController {
 }
 ```
 
-Trong ứng dụng thực tế, bổ sung Bean Validation cho request DTO, authentication/authorization và exception handler để chuyển lỗi nghiệp vụ thành HTTP status phù hợp. Không trả trực tiếp entity persistence nếu API cần hợp đồng ổn định độc lập với mapping nội bộ.
+In a production application, add Bean Validation for the request DTO, authentication/authorization, and an exception handler to translate business errors into appropriate HTTP status codes. Do not return the persistence entity directly if the API requires a stable contract independent of internal mapping.
 
-## 6. Khi nào dùng `KeyValueTemplate`?
+## 6. When to Use `KeyValueTemplate`?
 
-`KeyValueTemplate` phù hợp khi cần API thao tác trực tiếp với keyspace/key, truy vấn động hoặc hành vi không được biểu đạt gọn qua repository. `KeyValueTemplate` triển khai `KeyValueOperations`, vì vậy có thể inject theo interface:
+`KeyValueTemplate` is suitable when you need an API to work directly with keyspaces and keys, build dynamic queries, or express behavior that does not map cleanly onto a repository. `KeyValueTemplate` implements `KeyValueOperations`, so you can inject it via that interface:
 
 ```java
 import java.time.Instant;
@@ -350,18 +350,18 @@ public class SessionTemplateService {
 }
 ```
 
-Ở đây:
+Here:
 
-- `insert(entity)` chèn entity và sinh ID nếu ID property chưa có giá trị, theo generator được cấu hình trong template.
-- `findById(id, type)` tìm entity theo ID và trả `Optional`.
-- `update(entity)` cập nhật entity đã có ID.
-- `delete(id, type)` xóa entity theo ID và kiểu entity.
+- `insert(entity)` inserts the entity and generates an ID if the ID property does not yet have a value, according to the generator configured on the template.
+- `findById(id, type)` looks up an entity by ID and returns an `Optional`.
+- `update(entity)` updates an entity that already has an ID.
+- `delete(id, type)` deletes an entity by ID and entity type.
 
-Template giúp thể hiện rõ thao tác insert/update. Caller chịu trách nhiệm chọn đúng thao tác và bảo đảm entity có trạng thái phù hợp. Khi dùng repository, Spring Data thực hiện lựa chọn insert/update dựa trên chiến lược xác định entity mới.
+The template makes insert vs. update explicit. The caller is responsible for choosing the right operation and ensuring the entity is in the appropriate state. When using a repository, Spring Data chooses insert or update based on the new-entity detection strategy.
 
-## 7. Truy vấn động bằng `KeyValueQuery`
+## 7. Dynamic Queries with `KeyValueQuery`
 
-Repository method phù hợp với truy vấn ổn định, được gọi thường xuyên và có tên phản ánh nghiệp vụ. Nếu tiêu chí thay đổi theo request hoặc được lắp ghép từ nhiều điều kiện, template có thể dễ biểu đạt hơn:
+Repository methods fit stable, frequently called queries whose names reflect business intent. If criteria vary per request or are assembled from multiple conditions, the template can express them more easily:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -399,47 +399,47 @@ public enum SessionStatus {
 }
 ```
 
-Ví dụ minh họa API query của KeyValue và giả định query engine được cấu hình hỗ trợ biểu thức SpEL. Giá trị được lấy từ enum nội bộ nên không nhận trực tiếp biểu thức tùy ý từ request. Nếu tiêu chí đến từ đầu vào bên ngoài, hãy xác thực/whitelist giá trị trước khi tạo query. Với SpEL query engine mặc định, property được truy vấn cần có getter/setter.
+This example demonstrates the KeyValue query API and assumes the configured query engine supports SpEL expressions. Values come from an internal enum rather than accepting arbitrary expressions directly from the request. If criteria come from external input, validate or allowlist values before building the query. With the default SpEL query engine, queried properties need getters/setters.
 
-Nếu truy vấn chỉ cần lấy một đoạn không có criteria, có thể dùng `findInRange(offset, rows, sort, type)`. Nếu cần lọc, sort và phân trang, đặt criteria, `orderBy`, `skip` và `limit` trên `KeyValueQuery`.
+If a query only needs a slice without criteria, you can use `findInRange(offset, rows, sort, type)`. If you need filtering, sorting, and paging, set criteria, `orderBy`, `skip`, and `limit` on `KeyValueQuery`.
 
-## 8. Chọn Repository hay Template
+## 8. Choosing Repository vs. Template
 
-| Tiêu chí | Repository | `KeyValueTemplate` |
+| Criterion | Repository | `KeyValueTemplate` |
 | --- | --- | --- |
-| CRUD phổ biến | Rất phù hợp | Có thể thực hiện nhưng chi tiết hơn |
-| Query theo thuộc tính cố định | Derived query như `findByUserIdAndStatusAndExpiresAtAfter` | Có thể tạo `KeyValueQuery` |
-| Query động | Có thể cần custom repository | Phù hợp khi điều kiện thay đổi theo request |
-| Điều khiển insert/update | `save()` tự chọn theo newness strategy | Caller chọn `insert()` hoặc `update()` |
-| Xóa theo ID | `deleteById()` | `delete(id, type)` |
-| Làm việc ở mức keyspace/adapter | Không phải mục đích chính | Có thể truy cập các thao tác template/adapter phù hợp |
-| Hợp đồng cho service | Interface repository theo domain | API thao tác tổng quát qua `KeyValueOperations` |
+| Common CRUD | Very well suited | Possible, but more verbose |
+| Queries on fixed properties | Derived queries like `findByUserIdAndStatusAndExpiresAtAfter` | Can build `KeyValueQuery` |
+| Dynamic queries | May require a custom repository | Suitable when conditions vary per request |
+| Insert/update control | `save()` decides via newness strategy | Caller chooses `insert()` or `update()` |
+| Delete by ID | `deleteById()` | `delete(id, type)` |
+| Working at the keyspace/adapter level | Not its primary purpose | Can access corresponding template/adapter operations |
+| Contract for the service | Domain-specific repository interface | General-purpose operations API via `KeyValueOperations` |
 
-Ưu tiên repository khi service cần các thao tác domain ổn định, dễ mock và không cần biết chi tiết KeyValue. Dùng template khi cần truy vấn động, thao tác rõ ràng theo ID/keyspace hoặc tích hợp một quy trình đặc thù. Có thể kết hợp cả hai trong một ứng dụng, nhưng nên để service hoặc module infrastructure chịu trách nhiệm chọn template tương ứng.
+Prefer a repository when the service needs stable domain operations that are easy to mock and hide KeyValue details. Use the template when you need dynamic queries, explicit ID/keyspace operations, or integration of a specialized workflow. Both can be combined in one application, though the service or infrastructure module should own selecting the matching template.
 
-## 9. Giữ ranh giới transaction và concurrency rõ ràng
+## 9. Keeping Transaction and Concurrency Boundaries Clear
 
-Không nên mặc định `@Transactional` sẽ làm cho mọi thao tác KeyValue có transaction. Khả năng transaction phụ thuộc adapter/backend và transaction manager đã cấu hình. Map adapter mặc định dựa trên Map trong bộ nhớ không tự cung cấp rollback hoặc snapshot isolation chỉ vì service có annotation.
+Do not assume `@Transactional` makes every KeyValue operation transactional. Transaction capability depends on the adapter/backend and the configured transaction manager. The default in-memory Map adapter does not automatically provide rollback or snapshot isolation simply because a service has the annotation.
 
-Trong ví dụ gia hạn session, hai request có thể cùng đọc một entity rồi lưu các thay đổi cạnh tranh. Nếu cần phát hiện lost update, backend/adapter phải cung cấp version check hoặc atomic compare-and-set phù hợp; việc dùng `ConcurrentHashMap` chỉ bảo đảm những thao tác collection theo contract của nó, không làm cả quy trình đọc-sửa-ghi thành atomic.
+In the session renewal example, two requests may read the same entity concurrently and then save competing updates. To detect lost updates, the backend/adapter must provide an appropriate version check or atomic compare-and-set; using `ConcurrentHashMap` only guarantees collection-level operations per its contract, not atomicity for an entire read-modify-write workflow.
 
-Với nghiệp vụ cần cập nhật nguyên tử, nhiều entity cùng commit hoặc bảo đảm uniqueness, hãy chọn backend và adapter có hỗ trợ tương ứng, rồi kiểm thử semantics thực tế. Không đưa logic tài chính hoặc trạng thái quan trọng vào một Map store tạm nếu ứng dụng cần phục hồi sau restart.
+For business flows requiring atomic updates, multi-entity commits, or strict uniqueness guarantees, choose a backend and adapter that support those capabilities and test the actual semantics. Do not store financial logic or critical state in a transient Map store if the application needs to recover across restarts.
 
-## 10. Chọn backend theo vòng đời dữ liệu
+## 10. Choosing a Backend by Data Lifecycle
 
-Luồng service có thể giữ nguyên khi thay đổi backend, nhưng khả năng vận hành của dữ liệu phụ thuộc adapter:
+The service flow can stay the same when swapping backends, while operational data guarantees depend on the adapter:
 
-| Backend | Phù hợp khi | Lưu ý |
+| Backend | Suitable When | Notes |
 | --- | --- | --- |
-| Map adapter | Demo, prototype, test hoặc dữ liệu tạm trong một JVM | Dữ liệu mất khi tiến trình dừng; mỗi instance có Map riêng. |
-| Redis qua Spring Data Redis | Dữ liệu key-value dùng chung qua mạng, TTL và cấu trúc Redis | Cần cấu hình persistence, replication, backup và transaction theo yêu cầu. |
-| Adapter tùy chỉnh | Backend hiện có cần được nối vào abstraction KeyValue | Phải triển khai và kiểm thử semantics CRUD, query, concurrency, lifecycle và exception. |
+| Map adapter | Demos, prototypes, tests, or transient data within a single JVM | Data is lost when the process stops; each instance has its own Map. |
+| Redis via Spring Data Redis | Network-shared key-value data, TTLs, and Redis data structures | Requires configuring persistence, replication, backup, and transactions as needed. |
+| Custom adapter | An existing backend needs to be plugged into the KeyValue abstraction | Must implement and test CRUD, query, concurrency, lifecycle, and exception semantics. |
 
-Việc thay Map bằng Redis không chỉ là đổi một class adapter. Ứng dụng cần dependency, connection configuration, key serialization, mapping, TTL và chính sách lỗi phù hợp với backend mới. Cần đánh giá cả độ bền và khả năng phục hồi, không chỉ khả năng đọc/ghi.
+Replacing Map with Redis is not just swapping an adapter class. The application needs dependencies, connection configuration, key serialization, mapping, TTLs, and error-handling policies tailored to the new backend. Evaluate durability and recovery as well, not just read/write capability.
 
-## 11. Xử lý lỗi ở ranh giới service
+## 11. Handling Errors at the Service Boundary
 
-Service nên chuyển lỗi kỹ thuật thành kết quả nghiệp vụ chỉ khi có quy tắc rõ ràng. Ví dụ, không tìm thấy session có thể thành `SessionNotFoundException`; lỗi truy cập backend nên giữ là `DataAccessException` hoặc được xử lý ở tầng exception handler chung.
+The service should translate technical errors into business outcomes only when there is a clear rule. For example, a missing session can become `SessionNotFoundException`; backend access failures should remain `DataAccessException` or be handled in a shared exception handler layer.
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -459,23 +459,23 @@ public class SessionLookupService {
             return sessions.findById(id)
                     .orElseThrow(() -> new SessionNotFoundException(id));
         } catch (DataAccessException ex) {
-            // Có thể ghi log mã tương quan và truyền lỗi cho handler chung.
+            // Optionally log a correlation ID and propagate the error to the shared handler.
             throw ex;
         }
     }
 }
 ```
 
-Đoạn catch chỉ minh họa ranh giới xử lý; nếu không cần bổ sung logging/metrics thì có thể để exception tự truyền lên. Không bắt `DataAccessException` rồi trả `null` hoặc collection rỗng, vì như vậy sẽ che giấu lỗi backend như thể không có dữ liệu.
+The catch block only illustrates the handling boundary; if you do not need extra logging or metrics, let the exception propagate naturally. Never catch `DataAccessException` and return `null` or an empty collection, because doing so hides backend failures as if no data existed.
 
-## 12. Kiểm thử luồng nghiệp vụ
+## 12. Testing the Business Flow
 
-Nên kiểm thử service ở hai mức:
+Test the service at two levels:
 
-- Unit test để xác nhận quy tắc nghiệp vụ như không gia hạn session đã đóng, thời điểm hết hạn phải ở tương lai và xử lý session không tồn tại.
-- Integration test với Spring context và adapter thực tế để xác nhận mapping, ID generation, query method, lưu/đọc/xóa và lifecycle.
+- Unit tests to verify business rules such as forbidding renewal of closed sessions, requiring future expiration times, and handling missing sessions.
+- Integration tests with a Spring context and a real adapter to verify mapping, ID generation, query methods, save/read/delete, and lifecycle behavior.
 
-Ví dụ integration test tối giản:
+Minimal integration test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -514,37 +514,37 @@ class SessionServiceIntegrationTest {
 }
 ```
 
-Test dùng cùng bean `Clock` với service để không gọi trực tiếp `Instant.now()` trong quy tắc nghiệp vụ. Với unit/integration test cần thời gian tái lập tuyệt đối, thay bean này bằng `Clock.fixed(...)`. Cũng cần dọn dữ liệu hoặc tạo store riêng để test không ảnh hưởng lẫn nhau. Nếu adapter là Map, test không chứng minh dữ liệu bền vững sau khi JVM restart.
+The test uses the same `Clock` bean as the service rather than calling `Instant.now()` directly inside business rules. For unit or integration tests requiring strictly reproducible timestamps, replace this bean with `Clock.fixed(...)`. Also clean up data or use an isolated store so tests do not interfere with one another. When the adapter is Map, the test does not prove data durability across JVM restarts.
 
-## 13. Những lỗi tích hợp thường gặp
+## 13. Common Integration Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Không inject được repository | Package repository nằm ngoài phạm vi `@EnableMapRepositories` | Kiểm tra `basePackages`/`basePackageClasses`. |
-| ID của entity mới vẫn null | Template/generator chưa được nối hoặc repository không nhận entity là mới | Kiểm tra ID property, newness strategy và `IdentifierGenerator`. |
-| `save()` không tạo mới entity có ID thủ công | Repository xem entity là đã tồn tại | Xác định rõ `@Version`/`Persistable` hoặc dùng template `insert()` khi phù hợp. |
-| Derived query không tìm thấy kết quả | Tên property, kiểu dữ liệu hoặc query engine không khớp | Kiểm tra entity metadata và query method. |
-| Template và repository đọc hai tập dữ liệu khác nhau | Chúng dùng adapter/store hoặc template bean khác nhau | Kiểm tra cấu hình bean và `keyValueTemplateRef`. |
-| Dữ liệu mất sau restart | Dùng Map adapter trong bộ nhớ | Chọn backend có persistence và cấu hình backup/restore. |
-| Nhiều instance thấy dữ liệu khác nhau | Mỗi JVM có Map store riêng | Dùng backend dùng chung. |
-| `@Transactional` không rollback thao tác Map | Adapter không tham gia transaction manager | Chọn backend/adapter hỗ trợ transaction hoặc thiết kế bù trừ. |
+| Cannot inject repository | Repository package is outside `@EnableMapRepositories` scan scope | Check `basePackages`/`basePackageClasses`. |
+| New entity's ID remains null | Template/generator is not wired or repository does not treat entity as new | Check ID property, newness strategy, and `IdentifierGenerator`. |
+| `save()` fails to create new entity with manual ID | Repository treats entity as already existing | Explicitly define `@Version`/`Persistable` or use template `insert()` where appropriate. |
+| Derived query returns no results | Property name, data type, or query engine mismatch | Check entity metadata and query method. |
+| Template and repository read two different datasets | They use different adapters/stores or template beans | Check bean configuration and `keyValueTemplateRef`. |
+| Data lost after restart | Using in-memory Map adapter | Choose a backend with persistence and configure backup/restore. |
+| Multiple instances see different data | Each JVM has its own Map store | Use a shared backend. |
+| `@Transactional` does not roll back Map operations | Adapter does not participate in transaction manager | Choose a backend/adapter supporting transactions or design compensation logic. |
 
-## 14. Checklist xây dựng luồng nghiệp vụ
+## 14. Checklist for Building Business Flows
 
-- Mô hình hóa entity với `@Id` và `@KeySpace` rõ ràng.
-- Bật repository scanning trong đúng package nếu chọn repository.
-- Đặt quy tắc nghiệp vụ trong service, giữ controller ở vai trò HTTP.
-- Dùng repository cho CRUD/derived query ổn định.
-- Dùng `KeyValueTemplate` cho thao tác trực tiếp hoặc query động.
-- Xác định rõ insert/update và chiến lược cấp ID.
-- Phân biệt đóng trạng thái nghiệp vụ với xóa vật lý.
-- Kiểm tra semantics transaction, concurrency và độ bền theo adapter/backend.
-- Chuyển lỗi ở đúng ranh giới, không che giấu `DataAccessException`.
-- Viết unit test cho quy tắc nghiệp vụ và integration test cho mapping/repository/template.
+- Model entities with explicit `@Id` and `@KeySpace`.
+- Enable repository scanning in the right package if using repositories.
+- Keep business rules in the service and leave HTTP responsibilities in the controller.
+- Use repositories for stable CRUD and derived queries.
+- Use `KeyValueTemplate` for direct operations or dynamic queries.
+- Clarify insert/update behavior and ID generation strategies.
+- Distinguish closing a business status from physical deletion.
+- Verify transaction, concurrency, and durability semantics against the adapter/backend.
+- Translate errors at the right boundary without swallowing `DataAccessException`.
+- Write unit tests for business rules and integration tests for mapping, repositories, and templates.
 
-Một luồng ứng dụng tốt giữ controller, service và tầng truy cập dữ liệu có trách nhiệm rõ ràng. Repository giúp service diễn đạt thao tác nghiệp vụ thường gặp; `KeyValueTemplate` cung cấp quyền điều khiển chi tiết khi cần. Cả hai đều dựa vào adapter, vì vậy lựa chọn backend phải phù hợp với vòng đời, concurrency, transaction và độ bền mà nghiệp vụ yêu cầu.
+A well-structured application flow keeps controller, service, and data access responsibilities distinct. Repositories help services express common business operations concisely; `KeyValueTemplate` provides fine-grained control when needed. Both rely on the adapter, so backend selection must match the lifecycle, concurrency, transaction, and durability requirements of the business domain.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Template API](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/template.html)
 - [Spring Data KeyValue — `KeyValueOperations` API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/core/KeyValueOperations.html)

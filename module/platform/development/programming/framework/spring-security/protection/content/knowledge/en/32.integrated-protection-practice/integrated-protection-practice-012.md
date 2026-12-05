@@ -1,41 +1,41 @@
-# Hoàn thiện bộ kiểm thử giả lập, HTTP thực và trình duyệt
+# Completing the Mock, Real-HTTP, and Browser Test Suite
 
-## 1. Bối cảnh và mục tiêu thực hành
+## 1. Practice Context and Goals
 
-Trong học phần **Thực hành tổng hợp** của mô-đun **SPRING_SECURITY_HTTP_PROTECTION**, nhiệm vụ cuối cùng là xây dựng một bộ kiểm thử có thể xác nhận các lớp phòng vệ HTTP và trình duyệt đang hoạt động đúng trên hệ thống dùng **Spring Security**. Những lớp cần bao phủ gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, session/cookie và kiểm soát truy cập, trên cả Servlet lẫn Reactive.
+In the **Integrated Practice** section of the **SPRING_SECURITY_HTTP_PROTECTION** module, the final task is building a test suite capable of proving that HTTP and browser defenses work properly in a **Spring Security** system. Coverage spans CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, sessions/cookies, and access control across both Servlet and Reactive stacks.
 
-Một phép thử MockMvc trả `403 Forbidden` là bằng chứng rằng một request bị từ chối trong môi trường giả lập. Nó **chưa** chứng minh reverse proxy chuyển header đúng, trình duyệt chặn inline script hoặc cookie thực nhận có `Secure`. Ngược lại, trình duyệt báo “blocked by CORS” cũng **chưa** chứng minh dữ liệu phía server không bị thay đổi.
+A MockMvc test returning `403 Forbidden` proves a request was rejected inside the simulated environment. It **does not** prove the reverse proxy forwards headers properly, the browser blocks inline scripts, or the delivered cookie carries `Secure`. Conversely, a browser reporting "blocked by CORS" **does not** prove server-side data remained unchanged.
 
-Bài thực hành sử dụng **ba tầng kiểm chứng bổ sung cho nhau**:
+This practice uses **three complementary verification tiers**:
 
-1. **Giả lập trong tiến trình ứng dụng:** MockMvc cho Servlet và WebTestClient gắn với ApplicationContext cho WebFlux. Tập trung vào filter chain, authentication, authorization, CSRF, CORS và security headers trong môi trường test.
-2. **HTTP thực qua cổng mạng:** client gửi request tới ứng dụng đang chạy qua HTTP server, TLS terminator hoặc reverse proxy. Tập trung vào session/cookie, header ở response cuối cùng, URL normalization, forwarding và những sai lệch tích hợp.
-3. **Trình duyệt thực:** Playwright hoặc một trình duyệt được điều khiển tương đương. Tập trung vào CSP, HSTS, CORS do browser thực thi, iframe, hành vi cookie và hành trình người dùng.
+1. **In-process simulation:** MockMvc for Servlet and WebTestClient bound to the ApplicationContext for WebFlux. Focuses on filter chains, authentication, authorization, CSRF, CORS, and security headers inside the test environment.
+2. **Real HTTP over network ports:** clients sending requests to a running app through an HTTP server, TLS terminator, or reverse proxy. Focuses on sessions/cookies, final response headers, URL normalization, forwarding, and integration mismatches.
+3. **Real browser:** Playwright or an equivalent browser driver. Focuses on CSP, HSTS, browser-enforced CORS, iframes, cookie behavior, and user journeys.
 
-Mục tiêu đầu ra là **một bộ test tái lập được** có cả luồng hợp lệ và luồng tấn công giả lập, bảng độ bao phủ, bằng chứng hành vi, tiêu chí PASS/FAIL rõ ràng và cách phân tích lỗi khi ba tầng không thống nhất.
+The deliverable is **a reproducible test suite** containing both valid flows and simulated attacks, a coverage table, behavioral evidence, clear PASS/FAIL criteria, and a method to diagnose disagreements across the three tiers.
 
-> Tất cả địa chỉ `*.example.test` và endpoint dưới đây đều là dữ liệu minh họa. Chạy phép thử trên môi trường staging hoặc fixture được phép kiểm thử, với tài khoản và dữ liệu thử nghiệm. Không coi kết quả kỳ vọng trong tài liệu là kết quả thực tế của hệ thống chưa chạy.
+> All `*.example.test` addresses and endpoints below are illustrative. Run tests against an authorized staging environment or test fixture using test accounts and synthetic data. Never treat expected results in documentation as live verification of an unexecuted system.
 
-## 2. Chọn hệ thống mẫu và làm rõ ranh giới bảo vệ
+## 2. Selecting the Sample System and Clarifying Protection Boundaries
 
-Giả sử hệ thống có hai ứng dụng:
+Suppose the system consists of two applications:
 
-- **Portal Servlet** tại `https://portal.example.test` dùng Spring MVC, form login và session cookie `JSESSIONID`. Các route: `GET /login`, `GET /dashboard`, `POST /settings/email`, `POST /logout` và `GET /admin`. Sau khi cập nhật email hợp lệ, endpoint trả `204 No Content`.
-- **API Reactive** tại `https://api.example.test` dùng Spring WebFlux, xác thực bằng bearer JWT. `GET /api/me` yêu cầu scope `profile:read`. JavaScript trên `https://portal.example.test` được phép gọi API bằng header `Authorization` thông qua cấu hình CORS chính xác.
-- **Reverse proxy** ở ranh giới công khai kết thúc HTTPS và chuyển request tới ứng dụng; nó có thể thay đổi `Host`, `X-Forwarded-Proto`, response headers và cookie.
-- **Tài nguyên frontend:** các tệp `/js/app.js`, `/css/app.css`; tùy triển khai có thể thêm một SDK từ CDN đã phê duyệt.
+- **Servlet Portal** at `https://portal.example.test` using Spring MVC, form login, and `JSESSIONID` session cookies. Routes: `GET /login`, `GET /dashboard`, `POST /settings/email`, `POST /logout`, and `GET /admin`. After a valid email update, the endpoint returns `204 No Content`.
+- **Reactive API** at `https://api.example.test` using Spring WebFlux and bearer JWT authentication. `GET /api/me` requires scope `profile:read`. JavaScript at `https://portal.example.test` is allowed to call the API with an `Authorization` header via exact CORS configuration.
+- **Reverse proxy** at the public boundary terminates HTTPS and forwards requests to the apps; it can modify `Host`, `X-Forwarded-Proto`, response headers, and cookies.
+- **Frontend assets:** `/js/app.js`, `/css/app.css`; optionally an SDK from an approved CDN.
 
-Đối với portal, CSRF là yêu cầu quan trọng do trình duyệt có thể tự đính kèm session cookie. Đối với API chỉ nhận bearer token mà JavaScript tự thêm vào `Authorization`, việc dùng CSRF phụ thuộc xác thực thực tế: **chỉ cân nhắc bỏ CSRF khi chắc chắn không có cookie, HTTP Basic hoặc credential tự gửi khác được dùng để xác thực đường đi đó**.
+For the portal, CSRF is critical because browsers auto-attach session cookies. For an API accepting only bearer tokens explicitly added by JavaScript to `Authorization`, CSRF depends on real auth mechanics: **consider omitting CSRF only when certain no cookie, HTTP Basic, or other auto-sent credential authenticates that path**.
 
 ~~~mermaid
 flowchart LR
-    M["MockMvc / WebTestClient<br/>giả lập"]
-    H["HTTP client<br/>request qua mạng"]
-    B["Trình duyệt thực<br/>Playwright"]
+    M["MockMvc / WebTestClient<br/>in-process simulation"]
+    H["HTTP client<br/>networked requests"]
+    B["Real browser<br/>Playwright"]
     F["Spring Security chain"]
     P["Reverse proxy / TLS"]
-    S["Session, API, dữ liệu"]
-    R["Báo cáo bằng chứng"]
+    S["Session, API, data"]
+    R["Evidence report"]
 
     M --> F
     H --> P --> F
@@ -46,85 +46,85 @@ flowchart LR
     B --> R
 ~~~
 
-Ba tầng khác nhau ở điểm **phần mềm nào thật sự tham gia**. MockMvc không mô phỏng đầy đủ TLS, Servlet container và reverse proxy; WebTestClient khi bind vào ApplicationContext không kiểm thử network socket; client HTTP thường không thực thi CSP/CORS như browser; Playwright kiểm chứng browser nhưng không thay thế test quyền truy cập server trực tiếp.
+The three tiers differ in **which software actually participates**. MockMvc does not fully simulate TLS, the Servlet container, or reverse proxies; WebTestClient bound to ApplicationContext does not exercise network sockets; HTTP clients do not enforce CSP/CORS like browsers; Playwright tests browsers without replacing direct server access-control tests.
 
-### 2.1. Các giả thuyết cần bác bỏ bằng kiểm thử
+### 2.1. Hypotheses to Refute Through Testing
 
-| Mã | Mối nguy | Hành vi an toàn cần chứng minh |
+| ID | Threat | Safe Behavior to Prove |
 |---|---|---|
-| T01 | POST đổi email dùng session nhưng thiếu/sai CSRF token | Không thay đổi dữ liệu; token hợp lệ của đúng phiên hoạt động |
-| T02 | Origin lạ yêu cầu API có CORS | Không cấp quyền đọc response; origin hợp lệ nhận đúng CORS headers |
-| T03 | Trang thực thi script được chèn hoặc script từ origin lạ | CSP enforced chặn đúng payload, script hợp lệ vẫn chạy |
-| T04 | Trang admin bị nhúng vào frame của website khác | Browser từ chối render frame theo `frame-ancestors`/X-Frame-Options |
-| T05 | Cấu hình HTTPS/HSTS không tới browser | Response HTTPS cuối cùng có chính sách, kiểm tra redirect và hành vi browser |
-| T06 | Cookie session thiếu thuộc tính an toàn, ID không được thay khi login | Cookie có thuộc tính mong đợi; session fixation protection hoạt động |
-| T07 | Logout xong session cũ vẫn truy cập được dữ liệu | Session cũ không còn xác thực được |
-| T08 | Path bất thường vượt qua bộ lọc hoặc matcher | Request bị từ chối hoặc không đến nội dung nhạy cảm |
-| T09 | API Reactive cho truy cập khi thiếu token/thiếu quyền | 401/403 phù hợp; token đúng scope truy cập thành công |
-| T10 | Header/proxy ở các route hoặc mã trạng thái khác nhau bị lệch | Đánh giá header của response cuối cùng trên HTML thường, lỗi, đăng nhập, redirect |
+| T01 | POST email change using session with missing/wrong CSRF token | Data unchanged; valid token for matching session succeeds |
+| T02 | Unknown origin requests CORS API | Denied read permission; valid origin receives exact CORS headers |
+| T03 | Page runs injected script or foreign-origin script | Enforced CSP blocks payload; legitimate scripts still run |
+| T04 | Admin page embedded inside another site's frame | Browser blocks frame rendering per `frame-ancestors`/X-Frame-Options |
+| T05 | HTTPS/HSTS config fails to reach browser | Final HTTPS response carries policy; redirects and browser behavior verified |
+| T06 | Session cookie lacks secure flags or ID stays fixed on login | Cookie has expected flags; session fixation protection rotates ID |
+| T07 | Old session still accesses data after logout | Old session loses authentication |
+| T08 | Abnormal path bypasses filters or matchers | Request rejected or never reaches sensitive content |
+| T09 | Reactive API grants access without token or scope | Accurate 401/403; valid-scope token succeeds |
+| T10 | Headers/proxy diverge across routes or status codes | Final response headers verified on normal HTML, errors, login, redirects |
 
-**Nguyên tắc oracle:** mỗi phép thử cần định nghĩa trước điều kiện đầu vào, request, tác động lên trạng thái hệ thống, response kỳ vọng và bằng chứng quan sát. “Trả 403” một mình không đủ để phân biệt CSRF, authorization, firewall hoặc một lỗi tầng proxy.
+**Oracle principle:** every test must pre-define preconditions, the request, system state impact, expected response, and observable evidence. "Returned 403" alone cannot distinguish CSRF, authorization, firewall, or proxy-tier blocks.
 
-## 3. Chia hợp lý trách nhiệm giữa ba tầng kiểm thử
+## 3. Dividing Responsibilities Cleanly Across the Three Tiers
 
-| Hành vi | Giả lập MockMvc/WebTestClient | HTTP thực | Trình duyệt thực |
+| Behavior | MockMvc / WebTestClient | Real HTTP | Real Browser |
 |---|---|---|---|
-| Thiếu CSRF token | **Chính:** kiểm tra 403 và dữ liệu không đổi | **Bổ sung:** token/cookie thật qua network | **Bổ sung:** form được render, token được gửi |
-| Phân quyền và JWT | **Chính:** quyền trên chain | **Chính:** chữ ký, issuer/audience, token thật | Kiểm tra hành trình đăng nhập/gọi API |
-| CORS preflight | Kiểm tra cấu hình filter | Xem status/header sau proxy | **Chính:** browser có thể/không thể đọc response |
-| CSP và inline script | Xác nhận header có policy dự kiến | Xem policy cuối cùng | **Chính:** script bị chặn/thực thi |
-| Clickjacking | Xác nhận header | Kiểm tra header sau proxy | **Chính:** iframe không render |
-| HSTS | Kiểm tra chỉ trên request `secure(true)` | Kiểm tra header và redirect | Kiểm chứng ghi nhớ policy trong browser |
-| Cookie `Secure`/`HttpOnly`/`SameSite` | Kiểm tra `Set-Cookie` trong test | Xem cookie sau proxy | **Chính:** cookie được lưu/gửi theo policy |
-| Session rotation/logout | Test state/filter | Kiểm tra credential thật còn dùng được không | Kiểm tra chu trình đăng nhập/đăng xuất |
-| HTTP firewall/path encoding | Kiểm tra matcher, rejection sơ bộ | **Chính:** path qua proxy và server thực | Bổ sung với navigation/browser |
-| Header trên trang lỗi, redirect | Test một số route | **Chính:** response cuối cùng từng route | Xác nhận khi người dùng gặp lỗi |
+| Missing CSRF token | **Primary:** verify 403 and unchanged data | **Supplementary:** real token/cookie over wire | **Supplementary:** form rendered, token sent |
+| Authorization and JWT | **Primary:** chain permissions | **Primary:** signature, issuer/audience, real token | Verifies login/API call journey |
+| CORS preflight | Inspects filter config | Checks status/headers behind proxy | **Primary:** browser grants/denies response read |
+| CSP and inline scripts | Confirms header carries policy | Checks final policy | **Primary:** scripts blocked/executed |
+| Clickjacking | Confirms header | Checks headers behind proxy | **Primary:** iframe does not render |
+| HSTS | Checks only under `secure(true)` | Checks header and redirects | Verifies browser policy caching |
+| Cookie `Secure`/`HttpOnly`/`SameSite` | Checks `Set-Cookie` in test | Inspects cookie behind proxy | **Primary:** browser stores/sends per policy |
+| Session rotation/logout | Tests filter/state logic | Checks whether real credential still works | Checks full login/logout cycle |
+| HTTP firewall/path encoding | Checks matchers, preliminary rejection | **Primary:** path through proxy and real server | Supplements with browser navigation |
+| Headers on error/redirect pages | Tests selected routes | **Primary:** final response per route | Confirms user-facing error handling |
 
-Không nhất thiết phải nhân mọi test lên cả ba tầng. Tốt hơn là có một **nguồn bằng chứng chính** cho mỗi hành vi và một kiểm tra chéo tại ranh giới có nguy cơ sai lệch.
+You do not have to duplicate every test across all three tiers. It is better to assign one **primary source of truth** per behavior and cross-check at boundaries prone to drift.
 
-## 4. Chuẩn bị môi trường, fixture và dữ liệu kiểm thử
+## 4. Preparing Environment, Fixtures, and Test Data
 
-### 4.1. Định nghĩa hợp đồng có thể kiểm tra
+### 4.1. Define a Testable Contract
 
-Trước khi viết test, thống nhất hợp đồng của ứng dụng mẫu:
+Before writing tests, agree on the sample application's contract:
 
-| Endpoint | Điều kiện hợp lệ | Kết quả chuẩn |
+| Endpoint | Valid Condition | Expected Result |
 |---|---|---|
-| `GET /login` | Chưa đăng nhập vẫn được xem | HTTP 200, form login |
-| `GET /dashboard` | Đăng nhập bằng session | HTTP 200, CSP đúng |
-| `POST /settings/email` | Session hợp lệ, CSRF token hợp lệ, email hợp lệ | HTTP 204, email được cập nhật |
-| `GET /admin` | Session mang quyền ADMIN | HTTP 200 |
-| `POST /logout` | Session và CSRF token hợp lệ | Invalidate session, redirect theo thiết kế |
-| `GET /api/me` | JWT hợp lệ có `SCOPE_profile:read` | HTTP 200, dữ liệu đúng subject |
-| `GET /api/me` | Không có JWT | HTTP 401 |
-| `GET /api/me` | JWT hợp lệ thiếu scope | HTTP 403 |
+| `GET /login` | Accessible before login | HTTP 200, login form |
+| `GET /dashboard` | Session-authenticated | HTTP 200, accurate CSP |
+| `POST /settings/email` | Valid session, valid CSRF token, valid email | HTTP 204, email updated |
+| `GET /admin` | Session with ADMIN role | HTTP 200 |
+| `POST /logout` | Valid session and CSRF token | Invalidates session, redirects per design |
+| `GET /api/me` | Valid JWT with `SCOPE_profile:read` | HTTP 200, subject-matched data |
+| `GET /api/me` | No JWT | HTTP 401 |
+| `GET /api/me` | Valid JWT lacking scope | HTTP 403 |
 
-Nếu ứng dụng thật dùng 200/302 thay cho 204 hoặc tên scope khác, cập nhật oracle theo hợp đồng thực tế. Không chỉnh code server chỉ để chiều theo một assertion mẫu thiếu căn cứ.
+If your real app returns 200/302 instead of 204 or uses different scope names, update the test oracle to match the real contract. Never alter server behavior solely to satisfy an arbitrary sample assertion.
 
-### 4.2. Cấu hình fixture
+### 4.2. Fixture Setup
 
-Chuẩn bị:
+Prepare:
 
-1. Tài khoản người dùng thường `learner`, tài khoản quản trị `admin-test` và người dùng thứ hai để phát hiện truy cập chéo dữ liệu.
-2. Bản ghi email ban đầu có thể đọc lại sau POST; test âm tính phải xác minh **không có side effect**, không chỉ kiểm tra status.
-3. Một trang fixture chỉ có trên staging, ví dụ `/test-fixtures/csp-inline`, chứa **một inline script do nhóm kiểm thử chủ động đặt** để xác nhận CSP chặn; response fixture phải dùng cùng chính sách CSP với HTML thật.
-4. Một website fixture khác origin, ví dụ `https://attacker.example.test`, có iframe và form gửi sang portal.
-5. Một origin hợp lệ trong cấu hình CORS: `https://portal.example.test`. Mọi request từ `https://attacker.example.test` là negative case.
-6. TLS certificate hợp lệ trong môi trường chạy, đường đi qua proxy và một biến thể request từ client trực tiếp tới ứng dụng nếu cần so sánh.
+1. Regular user account `learner`, admin account `admin-test`, and a second user to catch cross-user data leaks.
+2. Initial email record readable after POST; negative tests must verify **zero side effects**, not just status codes.
+3. A staging-only fixture page such as `/test-fixtures/csp-inline` containing **an inline script intentionally placed by QA** to prove CSP blocks it; the fixture must serve the same CSP policy as production HTML.
+4. A foreign-origin fixture site such as `https://attacker.example.test` hosting an iframe and a form targeting the portal.
+5. One valid CORS origin: `https://portal.example.test`. Requests from `https://attacker.example.test` act as negative cases.
+6. Valid TLS certificates in the runtime environment, traffic routed through the proxy, and a direct-to-app comparison path if needed.
 
-**Cách ly:** không dùng tài khoản thật, xóa dữ liệu test sau kiểm thử; ghi phiên bản build, revision cấu hình, browser và loại triển khai (Servlet hay Reactive). Test tự động phải độc lập: reset dữ liệu hoặc transaction ở đúng nơi, không phụ thuộc trạng thái test chạy trước đó.
+**Isolation:** never use real user accounts; clean up test data afterward; record build version, config revision, browser version, and stack (Servlet or Reactive). Automated tests must be independent: reset state or transactions cleanly without relying on prior test order.
 
-### 4.3. Phụ thuộc kiểm thử
+### 4.3. Test Dependencies
 
-Với Spring Boot, hai nhóm dependency phổ biến là `spring-boot-starter-test` và `spring-security-test`, theo phiên bản tương thích với ứng dụng. WebTestClient cần các thành phần reactive test tương ứng, Playwright cần runtime trình duyệt và cấu hình test riêng. Các đoạn code sau minh họa API của Spring Security thế hệ cấu hình `SecurityFilterChain`/`SecurityWebFilterChain`; kiểm tra import, package và starter theo version đang dùng.
+For Spring Boot, the two standard dependency sets are `spring-boot-starter-test` and `spring-security-test` matching the app version. WebTestClient needs reactive test components, and Playwright needs its browser runtime and config. Snippets below follow the `SecurityFilterChain`/`SecurityWebFilterChain` generation of Spring Security; align imports, packages, and starters to your exact version.
 
-Không cài thêm dependency chỉ để che phủ một phần hành vi đã có test tương đương; ưu tiên những trường hợp tăng khả năng phát hiện lỗi thực sự.
+Do not add extra dependencies just to duplicate behaviors already covered equivalently; prioritize tests that catch real regressions.
 
-## 5. Tầng 1 — MockMvc: kiểm thử Spring Security Servlet
+## 5. Tier 1 — MockMvc: Testing Spring Security Servlet
 
-### 5.1. Cấu hình mẫu để hiểu đường đi kiểm thử
+### 5.1. Sample Configuration to Trace Test Paths
 
-Một security chain Servlet minh họa:
+Illustrative Servlet security chain:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -165,9 +165,9 @@ class PortalSecurityConfig {
 }
 ~~~
 
-Đây là một chain ví dụ. Spring Security có thể phát một số header mặc định, nhưng **CSP phải được chỉ định theo ứng dụng**. Nếu thực tế có nhiều `SecurityFilterChain`, cần kiểm tra thứ tự chain và `securityMatcher`: request chỉ vào chain đầu tiên khớp. Không thể kết luận route đã bảo vệ chỉ vì một bean cấu hình có tồn tại.
+This is an example chain. Spring Security emits several default headers, yet **CSP must be configured per app**. With multiple `SecurityFilterChain` beans, verify chain ordering and `securityMatcher`: each request runs only the first matching chain. Never assume a route is protected simply because a config bean exists.
 
-### 5.2. Kiểm tra âm tính và dương tính cho CSRF
+### 5.2. Positive and Negative CSRF Tests
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -219,13 +219,13 @@ class CsrfServletTest {
 }
 ~~~
 
-Trong ví dụ, `POST /settings/email` được giả định trả 204. Khi đưa vào dự án thật, phải xác nhận cách gửi dữ liệu của controller, cơ chế validation, quyền và kết quả HTTP cụ thể.
+Here `POST /settings/email` is assumed to return 204. In a real project, align request encoding, validation, permissions, and exact HTTP result with the controller.
 
-**Phần kiểm thử không được thiếu:** lấy email trước/sau từ repository hoặc test double có ý nghĩa để khẳng định hai trường hợp bị từ chối **không thay đổi dữ liệu** và trường hợp token hợp lệ **đã thay đổi đúng**. Cần reset dữ liệu giữa các test. Nếu chỉ nhìn status 403, request có thể đã bị chặn vì thiếu đăng nhập, thiếu role hoặc lỗi khác, làm test âm tính trở nên vô nghĩa.
+**Essential verification:** query the email before and after from a repository or meaningful test double to prove the two rejected requests **made zero data changes** and the valid-token request **updated it accurately**. Reset state between tests. Checking only 403 could mask rejections caused by missing login or roles, rendering the negative CSRF test meaningless.
 
-`with(user(...))` tạo authentication cho MockMvc; nó **không mô phỏng đầy đủ cookie/session được browser tạo khi login thật**. `with(csrf())` cung cấp CSRF token phù hợp với test để thử cơ chế bảo vệ; cần thêm test HTTP/browser xác nhận form thật có token và cookie đúng.
+`with(user(...))` creates a MockMvc authentication; it **does not fully simulate browser cookies/sessions created by a real login**. `with(csrf())` supplies a test-appropriate token to exercise filter logic; supplement with real HTTP/browser tests verifying actual rendered forms and cookies.
 
-### 5.3. Kiểm tra authorization và headers
+### 5.3. Testing Authorization and Headers
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -278,26 +278,26 @@ class PortalHeadersAndAccessTest {
 }
 ~~~
 
-Trong một request MockMvc, `secure(true)` đánh dấu request là HTTPS cho chain xử lý. Nó không thiết lập TLS connection thật. HSTS thường được Spring Security phát trên secure response theo cấu hình và mặc định liên quan; việc kiểm tra header ở MockMvc chỉ chứng minh tầng filter đã phát header trong điều kiện giả lập.
+In MockMvc, `secure(true)` marks the request as HTTPS for the filter chain without creating a real TLS socket. Spring Security emits HSTS on secure responses per config and defaults; asserting the header in MockMvc only proves the filter layer emitted it under simulated conditions.
 
-Lưu ý: khi MVC redirect hoặc view xử lý có thể trả trạng thái khác với ví dụ, phải điều chỉnh test theo hợp đồng. Không dùng `status().isOk()` như cách phổ quát cho mọi route đăng nhập/đăng xuất.
+Note: MVC redirects or view handlers may return different statuses than shown here—adjust tests to match your contract rather than asserting `status().isOk()` universally on login/logout routes.
 
-### 5.4. Dấu hiệu một MockMvc test đang tạo cảm giác an toàn giả
+### 5.4. Signs a MockMvc Suite Is Creating False Confidence
 
-| Dấu hiệu | Vì sao chưa đủ | Cách bổ sung |
+| Sign | Why It Is Insufficient | How to Supplement |
 |---|---|---|
-| Tất cả test dùng `@WithMockUser` hoặc `with(user(...))` | Bỏ qua login thật, cookie rotation và logout | Test HTTP/browser với session do server tạo |
-| Chỉ kiểm tra response 403 | Chưa xác nhận nguyên nhân từ chối và dữ liệu không thay đổi | Kiểm tra principal/route, log và trạng thái dữ liệu |
-| Chỉ chạy `GET /dashboard` | Không bao phủ route login, error, admin và redirect | Ma trận URL + response code thực tế |
-| Thấy CSP trong header là đánh dấu PASS XSS | MockMvc không thực thi JavaScript | Test trên browser với fixture có inline script |
-| Test HSTS dùng `secure(true)` | Không kiểm tra TLS/cấu hình proxy | Curl HTTPS qua edge và browser |
-| Path bất thường bị block trong MockMvc | Servlet container/proxy có thể chuẩn hóa URL theo cách khác | Gửi raw HTTP bằng `--path-as-is` qua proxy |
+| Every test uses `@WithMockUser` or `with(user(...))` | Skips real login, cookie rotation, and logout | Real HTTP/browser tests with server-issued sessions |
+| Asserts only 403 status | Does not verify rejection reason or unchanged data | Check principal/route, logs, and DB state |
+| Tests only `GET /dashboard` | Misses login, error, admin, and redirect routes | Full URL + status code matrix |
+| Seeing CSP header marked as "XSS PASS" | MockMvc does not execute JavaScript | Browser test against inline-script fixture |
+| HSTS tested only with `secure(true)` | Does not verify TLS or proxy config | `curl` HTTPS through edge plus browser test |
+| Weird path blocked in MockMvc | Container or proxy may normalize URLs differently | Send raw HTTP via `--path-as-is` through proxy |
 
-## 6. Tầng 1 — WebTestClient: kiểm thử Spring Security Reactive
+## 6. Tier 1 — WebTestClient: Testing Spring Security Reactive
 
-### 6.1. Một `SecurityWebFilterChain` cho bearer API
+### 6.1. A `SecurityWebFilterChain` for a Bearer API
 
-Ví dụ cho API **chỉ dùng bearer JWT**, không có session cookie xác thực:
+Example for a **bearer-JWT-only** API with no session-cookie authentication:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -322,9 +322,9 @@ SecurityWebFilterChain apiChain(ServerHttpSecurity http) {
 }
 ~~~
 
-Việc `csrf(...disable())` chỉ phù hợp với giả định bearer-only. Với WebFlux có login form hoặc xác thực thông qua cookie, cần đánh giá lại CSRF và test token như Servlet; không suy rộng quy tắc “API là stateless nên tắt CSRF” cho mọi API.
+`csrf(...disable())` applies strictly under the bearer-only premise. For WebFlux endpoints using form login or cookie authentication, evaluate CSRF and test tokens just like Servlet—never generalize "stateless API so disable CSRF" blindly across all APIs.
 
-Nếu CORS được bật qua `cors(Customizer.withDefaults())`, ứng dụng cần một cấu hình CORS đúng. Ví dụ dưới đây sử dụng type của **Reactive**, không dùng `UrlBasedCorsConfigurationSource` thuộc Servlet:
+When `cors(Customizer.withDefaults())` is enabled, provide a matching CORS configuration using **Reactive** types, not Servlet's `UrlBasedCorsConfigurationSource`:
 
 ~~~java
 import java.util.List;
@@ -349,11 +349,11 @@ CorsConfigurationSource corsConfigurationSource() {
 }
 ~~~
 
-Với bearer header tự đính kèm và không dùng cookie cross-origin, ví dụ không bật `allowCredentials(true)`. Nếu thực tế có yêu cầu gửi cookie, cần thiết kế riêng, tránh `Access-Control-Allow-Origin: *` với credentials và xem xét CSRF.
+With explicit bearer headers and no cross-origin cookies, `allowCredentials(true)` is omitted here. If cookies are required, design carefully, avoid `Access-Control-Allow-Origin: *` with credentials, and re-evaluate CSRF.
 
-### 6.2. WebTestClient bind vào ApplicationContext
+### 6.2. Binding WebTestClient to ApplicationContext
 
-Ở tầng giả lập, WebTestClient có thể gắn trực tiếp vào Spring ApplicationContext với cấu hình Spring Security test:
+At the mock tier, bind `WebTestClient` directly to the Spring `ApplicationContext` with Spring Security test support:
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -410,18 +410,18 @@ class ApiReactiveSecurityTest {
 }
 ~~~
 
-Giả định `GET /api/me` tồn tại và trả 200 khi authorized. `mockJwt()` giúp kiểm thử **quyết định phân quyền** trong Spring Security; nó **không chứng minh JWT được ký đúng, issuer/audience hợp lệ hoặc token hết hạn bị từ chối**. Những mục này phải có integration test với decoder hoặc request bearer thật qua HTTP network.
+Assumes `GET /api/me` exists and returns 200 when authorized. `mockJwt()` tests **authorization rules** in Spring Security; it **does not prove JWT signatures are verified, issuers/audiences match, or expired tokens fail**. Cover those with decoder integration tests or real networked bearer HTTP tests.
 
-### 6.3. Kiểm tra CORS ở tầng giả lập
+### 6.3. Testing CORS at the Mock Tier
 
-Với bean CORS ở mục trước, có thể kiểm tra riêng preflight:
+With the CORS bean above, verify preflight independently:
 
 ~~~java
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.test.web.reactive.server.WebTestClient;
 
-// client đã được cấu hình như mục 6.2.
+// client configured as in Section 6.2.
 @Test
 void allowedOriginReceivesCorsHeader() {
     client.options().uri("/api/me")
@@ -446,47 +446,47 @@ void untrustedOriginIsNotGrantedCorsAccess() {
 }
 ~~~
 
-Đây là các **method bổ sung vào class test** có trường `client`, không phải một class Java riêng. Một preflight bị từ chối có thể trả 403 hoặc response không có header cho phép tùy cấu hình; oracle quan trọng là không cấp quyền cho origin lạ.
+These are **methods added to the test class** owning `client`, not a separate Java class. A rejected preflight may return 403 or omit allow headers depending on configuration; the key oracle is granting no access to foreign origins.
 
-CORS không phải biện pháp authorization. Dù origin được phép, API vẫn phải trả 401/403 nếu thiếu authentication/authorization. Một request có `Origin` tùy ý từ `curl` vẫn có thể tới server: browser mới là thành phần áp dụng cơ chế CORS cho việc đọc response của script.
+CORS is not authorization. Even for an allowed origin, the API must still return 401/403 without valid auth/permissions. `curl` with a forged `Origin` still hits the server: browsers enforce CORS on script reads.
 
-## 7. Tầng 2 — Kiểm thử HTTP thật từ client ngoài tiến trình
+## 7. Tier 2 — Real HTTP Tests from an Out-of-Process Client
 
-Tầng HTTP thật cần khởi chạy app qua port HTTP(S), tốt nhất chạy đường đi giống staging:
+Real HTTP testing runs the app on an HTTP(S) port, ideally mirroring the staging path:
 
 ~~~text
 HTTP client
     -> DNS / HTTPS / reverse proxy
-    -> Servlet container hoặc Netty
+    -> Servlet container or Netty
     -> Spring Security chain
     -> Controller/Handler
     -> Data store
 ~~~
 
-Công cụ minh họa là `curl`; trên Windows PowerShell nên gọi `curl.exe` để tránh alias của `curl` trong một số bản PowerShell. Những lệnh dưới đây viết theo cú pháp curl phổ thông, dùng địa chỉ của môi trường kiểm thử, và **không** thêm `-k/--insecure` vì bỏ qua xác minh TLS sẽ làm sai ý nghĩa bài kiểm tra HTTPS.
+Examples use `curl` (on Windows PowerShell, call `curl.exe` to avoid PowerShell's `curl` alias). Commands target the test environment and **never** pass `-k/--insecure`, because skipping TLS verification invalidates HTTPS verification.
 
-### 7.1. Quan sát HTTPS response và headers cuối cùng
+### 7.1. Inspecting Final HTTPS Responses and Headers
 
 ~~~bash
 curl -sS -D - -o /dev/null \
   "https://portal.example.test/login"
 ~~~
 
-Ở output, kiểm tra:
+In the output, verify:
 
-- `Content-Security-Policy` hoặc `Content-Security-Policy-Report-Only`: **phân biệt** Enforce với chế độ chỉ ghi nhận; chỉ Enforce chặn hành vi.
-- `Strict-Transport-Security`: xuất hiện trên HTTPS response, kiểm tra `max-age`, `includeSubDomains` và thời điểm rollout theo chính sách.
-- `X-Content-Type-Options: nosniff`, `X-Frame-Options` nếu dùng, `Referrer-Policy`, `Cache-Control`: so với yêu cầu hệ thống.
-- `Set-Cookie`: chỉ kiểm tra khi endpoint thực sự phát cookie; nhiều trang GET sẽ không sinh session mới.
-- `Location` trong response redirect: xác minh scheme/host đúng sau reverse proxy.
+- `Content-Security-Policy` vs. `Content-Security-Policy-Report-Only`: **distinguish** Enforce from reporting-only; only Enforce blocks execution.
+- `Strict-Transport-Security`: present on HTTPS responses with policy-aligned `max-age`, `includeSubDomains`, and rollout timing.
+- `X-Content-Type-Options: nosniff`, `X-Frame-Options` if used, `Referrer-Policy`, `Cache-Control`: compare against requirements.
+- `Set-Cookie`: check when the endpoint actually issues cookies; many GETs do not create a new session.
+- `Location` on redirects: confirm accurate scheme/host behind the reverse proxy.
 
-Với `/dashboard` đang bảo vệ bằng login, request không có cookie có thể nhận 302 hoặc 401; nó **không** chứng minh header của trang dashboard đã được phát. Cần dùng phiên đăng nhập thật khi kiểm tra response 200 của trang đó.
+For login-protected `/dashboard`, a cookieless request receives 302 or 401 and **does not** prove dashboard headers. Use a real logged-in session when inspecting the 200 dashboard response.
 
-Nếu nhiều CSP header cùng tồn tại, browser áp dụng đồng thời các policy enforced; một policy khác chặt hơn có thể làm script bị chặn dù bạn đã cho phép trong policy do ứng dụng phát. Kiểm tra response cuối cùng sau proxy, không chỉ bean Spring.
+If multiple CSP headers exist, browsers intersect all enforced policies; a stricter header can block scripts permitted by the app's own policy. Always inspect final proxied responses, not just Spring beans.
 
-### 7.2. Kiểm tra CORS preflight qua mạng
+### 7.2. Testing CORS Preflight Over the Network
 
-Origin hợp lệ:
+Valid origin:
 
 ~~~bash
 curl -sS -i -X OPTIONS \
@@ -496,7 +496,7 @@ curl -sS -i -X OPTIONS \
   -H "Access-Control-Request-Headers: authorization"
 ~~~
 
-Origin không hợp lệ:
+Invalid origin:
 
 ~~~bash
 curl -sS -i -X OPTIONS \
@@ -506,46 +506,46 @@ curl -sS -i -X OPTIONS \
   -H "Access-Control-Request-Headers: authorization"
 ~~~
 
-Kiểm tra origin hợp lệ được cấp `Access-Control-Allow-Origin: https://portal.example.test` và các method/header cần thiết; origin lạ không được cấp header cho phép. Khi request thực tế cần bearer token, endpoint vẫn phải kiểm tra token. Kiểm tra thêm preflight có được xử lý **trước** kiểm tra authentication khi cấu hình CORS yêu cầu, vì preflight không mang bearer token.
+Confirm the valid origin receives `Access-Control-Allow-Origin: https://portal.example.test` with expected methods/headers, while the foreign origin receives no allow headers. Actual requests must still validate the bearer token. Verify preflight runs **before** auth enforcement when required by CORS, as preflights omit bearer tokens.
 
-**Giới hạn:** curl chỉ xem response HTTP. Muốn chứng minh browser không cho JavaScript ở origin lạ đọc response, phải thực hiện thêm test trình duyệt. Một form POST đơn giản có thể được gửi mà không phụ thuộc quyền đọc response; CORS không thay thế CSRF.
+**Limitation:** `curl` inspects only HTTP responses. Proving browsers block foreign-origin JavaScript from reading responses requires browser tests. Simple HTML form POSTs can still be dispatched without read permission; CORS never replaces CSRF.
 
-### 7.3. Kiểm tra CSRF bằng cookie và token thật
+### 7.3. Testing CSRF with Real Cookies and Tokens
 
-Đối với portal sử dụng form login, cần kiểm thử một chuỗi HTTP **cùng phiên**:
+For a form-login portal, run a **single-session** HTTP sequence:
 
-1. GET `/login`, lưu cookie jar và trích CSRF token do server gửi trong form hoặc endpoint phù hợp.
-2. POST login bằng tài khoản thử nghiệm, cookie jar và CSRF token hợp lệ; xác minh login thành công.
-3. POST `/settings/email` khi đã đăng nhập nhưng **thiếu CSRF token**, vẫn gửi cookie đúng.
-4. Kiểm tra response bị từ chối và email **không đổi**.
-5. POST tương tự với token hợp lệ từ đúng phiên, kiểm tra email đổi thành công.
-6. Lấy token của phiên khác hoặc thay token bằng giá trị sai, kiểm tra bị từ chối.
-7. Logout và replay cookie cũ vào route bảo vệ, kiểm tra không được truy cập.
+1. GET `/login`, save the cookie jar, and extract the server-issued CSRF token from the form or token endpoint.
+2. POST login with test credentials, cookie jar, and valid CSRF token; confirm login succeeds.
+3. POST `/settings/email` while logged in, **omitting the CSRF token**, while sending the valid cookie.
+4. Confirm rejection and verify the email **did not change**.
+5. POST again with a valid token from that session; confirm the email updated.
+6. Replay another session's token or a tampered token; confirm rejection.
+7. Log out and replay the old cookie against a protected route; confirm access is denied.
 
-Có thể dùng `curl --cookie-jar`, `--cookie` và `--data-urlencode`, nhưng cách lấy token phụ thuộc mẫu form (hidden input, header, cookie repository, v.v.). Không sao chép giá trị token hay mật khẩu thật vào tài liệu hoặc log. Nếu CSRF token được lưu theo cơ chế deferred hoặc request handler tùy biến, phải đi theo luồng thật thay vì giả định luôn có input tên `_csrf`.
+`curl --cookie-jar`, `--cookie`, and `--data-urlencode` work here, though token extraction depends on form rendering (hidden input, header, cookie repo, etc.). Never copy real token values or passwords into docs or logs. With deferred tokens or custom request handlers, follow the live flow instead of assuming a `_csrf` input always exists.
 
-**Không làm sai mục đích test:** một POST chưa đăng nhập bị 403 không chứng minh CSRF đang ngăn thay đổi dữ liệu của người đã đăng nhập. Trạng thái xác thực và quyền phải được xác minh trước khi tiến hành negative test.
+**Do not invalidate the test's purpose:** an unauthenticated POST returning 403 does not prove CSRF protects logged-in users from mutations. Verify authentication and permissions first before running the negative CSRF probe.
 
-### 7.4. Kiểm tra URL và HTTP firewall qua proxy
+### 7.4. Testing URLs and HTTP Firewall Behind a Proxy
 
-Để phát hiện sai khác ở các tầng URL normalization, gửi một số request được chuẩn bị kỹ tới route hạn chế quyền, ví dụ các biến thể có dấu chấm phẩy, path segment lặp, URL-encoded slash hoặc double encoding, bên cạnh URL chuẩn.
+To expose mismatches across URL normalization tiers, send crafted requests to restricted routes—variants with semicolons, duplicate slashes, URL-encoded slashes, or double encoding—alongside canonical URLs:
 
 ~~~bash
 curl --path-as-is -i \
   "https://portal.example.test/admin/..;/dashboard"
 ~~~
 
-Ví dụ này chỉ là một case thử hành vi với path bất thường, **không mặc định** tất cả máy chủ sẽ trả cùng mã status. Một triển khai có thể trả 400/403, proxy có thể từ chối, hoặc ứng dụng có thể normalize trước khi matcher xử lý. Oracle phải kiểm tra **không bypass authorization và không lộ nội dung cần quyền**.
+This is a single probe with an abnormal path; **do not assume** every server returns the same status code. One stack returns 400/403, a proxy rejects it, or an app normalizes prior to matching. The oracle must confirm **zero authorization bypasses and zero privileged content leaks**.
 
-So sánh request nhận ở proxy (nếu có log được phép xem) và handler/controller thực sự xử lý. Một test chỉ ghi “HTTP 404” nhưng request vẫn tới handler nhạy cảm có thể bỏ sót lỗi. Cần giữ header `Host`, scheme, encoded path và phương thức trong phạm vi dữ liệu log được phép thu thập.
+Compare requests logged at the proxy (when viewable) against which handler/controller actually executed. Recording only "HTTP 404" while a sensitive handler ran could hide a bug. Preserve `Host`, scheme, encoded paths, and methods within authorized diagnostic logs.
 
-## 8. Tầng 3 — Kiểm thử trình duyệt với Playwright
+## 8. Tier 3 — Browser Testing with Playwright
 
-Tầng browser đặc biệt quan trọng với CSP, CORS, HSTS và iframe. Ví dụ dưới đây dùng Playwright Test với TypeScript. Cấu hình `baseURL` đến portal staging, các tài khoản test được tạo qua fixture và không hardcode mật khẩu vào repository.
+The browser tier is indispensable for CSP, CORS, HSTS, and iframes. Examples below use Playwright Test with TypeScript, `baseURL` pointing to staging, and fixture-provisioned test accounts with no hardcoded passwords in the repo.
 
-### 8.1. Thiết lập kiểm thử browser
+### 8.1. Browser Test Setup
 
-Ví dụ cấu hình tối thiểu:
+Minimal config example:
 
 ~~~ts
 import { defineConfig, devices } from '@playwright/test';
@@ -562,11 +562,11 @@ export default defineConfig({
 });
 ~~~
 
-Trong môi trường CI, hạn chế dữ liệu nhạy cảm trong trace và HAR; trace có thể chứa HTML, cookie hoặc thông tin request. Chạy test với dữ liệu dùng riêng cho automation và kiểm soát thời gian lưu artifact.
+In CI, limit sensitive data in traces and HARs—traces capture HTML, cookies, and requests. Run against dedicated automation data and enforce artifact retention policies.
 
-### 8.2. Kiểm chứng CSP thực sự chặn inline script
+### 8.2. Proving CSP Actually Blocks Inline Scripts
 
-Tạo trên staging route `/test-fixtures/csp-inline` với response HTML chịu **cùng CSP enforced** như portal. Trong HTML có một inline script không gắn nonce/hash:
+Expose a staging route `/test-fixtures/csp-inline` serving HTML under the **exact same enforced CSP** as the portal, containing an inline script without a nonce/hash:
 
 ~~~html
 <h1>CSP fixture</h1>
@@ -574,12 +574,12 @@ Tạo trên staging route `/test-fixtures/csp-inline` với response HTML chịu
 <script src="/js/app.js" defer></script>
 ~~~
 
-Script inline phải bị chặn, còn file `/js/app.js` thuộc `'self'` được phép tải. Trước khi tải trang, Playwright cài listener để nhận event vi phạm CSP:
+The inline script must be blocked while `'self'` `/js/app.js` loads cleanly. Before navigating, attach a listener in Playwright for CSP violation events:
 
 ~~~ts
 import { test, expect } from '@playwright/test';
 
-test('CSP chặn inline script trên HTML thật', async ({ page }) => {
+test('CSP blocks inline script on live HTML', async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).__violations = [];
     document.addEventListener('securitypolicyviolation', (event) => {
@@ -600,13 +600,13 @@ test('CSP chặn inline script trên HTML thật', async ({ page }) => {
 });
 ~~~
 
-Cần đảm bảo fixture không có script khác vô tình đặt `__cspProbeRan`. Một số kiểm thử chạy qua `innerHTML` sẽ không làm script thực thi **ngay cả khi không có CSP**; vì vậy không dùng cách chèn script bằng `innerHTML` làm phép thử duy nhất. Fixture phải chứa script ngay trong HTML browser parse để nhận biết rõ cơ chế bị chặn.
+Ensure no other script sets `__cspProbeRan`. Note that scripts inserted via `innerHTML` do not execute **even without CSP**; never rely solely on `innerHTML` script injection as a CSP test. Place the inline script directly in parser-evaluated HTML.
 
-Nếu chính sách dùng CSP nonce/hash, fixture phải có script **không được cấp nonce/hash**, còn script hợp lệ có nonce hoặc hash đúng để kiểm chứng chiều dương tính. Nếu CSP chỉ ở `Report-Only`, script có thể chạy dù event violation xuất hiện: bài test bắt buộc xác minh header **Enforce**.
+With nonce/hash CSP, include one un-nonced/un-hashed script and one properly nonced/hashed script as a positive control. Remember `Report-Only` lets scripts execute while firing violation events: always verify the **Enforce** header.
 
-### 8.3. Kiểm chứng clickjacking bằng iframe
+### 8.3. Verifying Clickjacking Protection via Iframe
 
-Tạo một trang fixture tại `https://attacker.example.test/frame-check`:
+Create a fixture page at `https://attacker.example.test/frame-check`:
 
 ~~~html
 <h1>External origin</h1>
@@ -616,20 +616,20 @@ Tạo một trang fixture tại `https://attacker.example.test/frame-check`:
 </iframe>
 ~~~
 
-Khi browser mở trang này, CSP `frame-ancestors 'none'` hoặc `X-Frame-Options: DENY` phải ngăn tài liệu quản trị hiển thị trong iframe. Ở DevTools/Playwright có thể ghi nhận thông báo từ chối framing và xác minh nội dung nhạy cảm không xuất hiện trong frame.
+When opened in a browser, CSP `frame-ancestors 'none'` or `X-Frame-Options: DENY` must prevent the admin document from rendering inside the frame. Capture the framing rejection in DevTools/Playwright and verify sensitive content never renders inside the frame.
 
-**Đừng chỉ mong iframe element biến mất:** browser vẫn có thể giữ thẻ `<iframe>` trong DOM, nhưng không render tài liệu đích. Test phải xác nhận document đích không được tải như một frame hợp lệ và đối chiếu header trên **response của trang được nhúng**. Nếu `/admin` chuyển hướng sang `/login` vì chưa đăng nhập, cũng phải kiểm tra kịch bản với phiên đã xác thực, tránh chỉ chứng minh trang login không cho nhúng.
+**Do not expect the `<iframe>` DOM element to vanish:** browsers keep the `<iframe>` node while refusing to render the target document. Assert that the target document failed to load as a valid frame and check headers on **the embedded page's response**. If `/admin` redirects to `/login` when logged out, also run the test with an authenticated session rather than proving only that `/login` blocks framing.
 
-### 8.4. Kiểm chứng cookie và session thật
+### 8.4. Verifying Real Cookies and Sessions
 
-Trong browser context đã đăng nhập bằng tài khoản fixture:
+In a browser context logged in with a fixture account:
 
 ~~~ts
 import { test, expect } from '@playwright/test';
 
-test('session cookie có thuộc tính dự kiến', async ({ page }) => {
-  // Bước đăng nhập phải được thực hiện bằng fixture/hàm login
-  // thực tế trước assertion dưới đây.
+test('session cookie has expected attributes', async ({ page }) => {
+  // Login must run via real login fixture/helper
+  // before the assertions below.
 
   const cookies = await page.context().cookies(
     'https://portal.example.test');
@@ -643,18 +643,18 @@ test('session cookie có thuộc tính dự kiến', async ({ page }) => {
 });
 ~~~
 
-Tên cookie và chính sách `SameSite` phụ thuộc triển khai thực tế; trước khi coi là FAIL, kiểm tra requirement và việc cookie thực sự được tạo trong phiên test. Để kiểm tra rotation, ghi nhận nhãn định danh phiên trước login khi session đã tồn tại, đăng nhập thật, so sánh ID sau login, rồi logout và thử gọi route được bảo vệ với cookie cũ.
+Cookie name and `SameSite` policy depend on your configuration; check requirements and confirm the cookie was actually issued in the session before failing. To verify rotation, record a pre-login session identifier, perform real login, compare the post-login ID, then log out and attempt accessing a protected route with the old cookie.
 
-Không lưu giá trị cookie nguyên bản vào screenshot, CI log hay commit. Playwright `storageState` có thể chứa session token; phải quản lý như bí mật, không chia sẻ công khai.
+Never save raw cookie values in screenshots, CI logs, or commits. Playwright `storageState` files contain session tokens; protect them as secrets and never share publicly.
 
-### 8.5. Kiểm chứng CORS từ ngữ cảnh cross-origin
+### 8.5. Verifying CORS from a Cross-Origin Context
 
-Đưa test browser tới `https://attacker.example.test` rồi thử `fetch` sang API:
+Navigate to `https://attacker.example.test` and run `fetch` against the API:
 
 ~~~ts
 import { test, expect } from '@playwright/test';
 
-test('origin lạ không đọc được API qua fetch', async ({ page }) => {
+test('unknown origin cannot read API via fetch', async ({ page }) => {
   await page.goto('https://attacker.example.test/cors-check');
 
   const outcome = await page.evaluate(async () => {
@@ -674,177 +674,177 @@ test('origin lạ không đọc được API qua fetch', async ({ page }) => {
 });
 ~~~
 
-Ở đây header `Authorization` kích hoạt preflight trong trường hợp bình thường; origin lạ phải bị CORS chặn. **Điểm cần điều chỉnh để phép thử có ý nghĩa:** API phải chắc chắn không trả CORS allow-origin cho origin này. Một response không CORS sẽ làm `fetch` bị reject, nhưng cũng có thể reject vì network/TLS; do đó phải thu DevTools/Network evidence để phân biệt nguyên nhân.
+Normally `Authorization` triggers preflight and CORS rejects the foreign origin. **To make the test meaningful:** confirm the API emits no CORS allow-origin for this origin. Both missing CORS and network/TLS errors reject `fetch`, so inspect DevTools/Network evidence to confirm the cause.
 
-Để kiểm tra **origin hợp lệ**, vào `https://portal.example.test` và gọi API bằng bearer token hợp lệ của tài khoản test. Quan sát preflight nếu có, response trả 200 và nội dung hợp lệ. Test origin lạ với token giả không chứng minh API giữ bí mật với **token hợp lệ**; muốn kiểm tra ranh giới CORS độc lập với authentication, dùng token test hợp lệ trong môi trường staging được quản lý chặt chẽ, và kiểm tra status/header trên server song song. Không suy luận “CORS chặn đọc” thành “server không xử lý request”.
+To verify the **allowed origin**, visit `https://portal.example.test` and call the API with a valid test bearer token. Observe preflight (if any), HTTP 200, and valid payload. Testing a foreign origin with a dummy token does not prove secrecy for **valid tokens**; test CORS isolation independently of auth using a valid test token in tightly controlled staging while inspecting server statuses/headers in parallel. Never equate "CORS blocked reading" with "the server didn't process the request."
 
-### 8.6. HSTS và hành vi trình duyệt
+### 8.6. HSTS and Browser Behavior
 
-Kiểm tra riêng hai yêu cầu:
+Verify two separate requirements:
 
-- **Cấp phát:** HTTPS document response cuối cùng có `Strict-Transport-Security` với `max-age` theo chính sách, không bị proxy bỏ header.
-- **Áp dụng:** sau khi browser đã ghi nhớ HSTS policy cho host test, yêu cầu truy cập `http://portal.example.test` được nâng lên HTTPS theo hành vi của trình duyệt.
+- **Delivery:** final HTTPS document responses include `Strict-Transport-Security` with policy-compliant `max-age`, preserved through proxies.
+- **Enforcement:** after caching HSTS for the test host, navigating to `http://portal.example.test` upgrades to HTTPS inside the browser.
 
-Browser chỉ chấp nhận HSTS từ HTTPS hợp lệ, và **lần truy cập HTTP đầu tiên trước khi ghi nhớ HSTS** vẫn cần được edge xử lý an toàn. HSTS preload là một quyết định triển khai riêng, không được suy luận từ một test redirect.
+Browsers accept HSTS only over valid HTTPS, and **the very first HTTP visit before HSTS is cached** still relies on safe edge redirects. HSTS preload is a separate deployment commitment and cannot be inferred from a single redirect test.
 
-Không xóa hoặc thay đổi HSTS state trên browser profile dùng chung. Mỗi lần chạy integration/browser test nên có context/profile test riêng; xác nhận cách runner quản lý profile trước khi viết assertion dựa trên trạng thái HSTS lưu lâu dài.
+Never mutate or wipe HSTS state on a shared browser profile. Use an isolated browser context/profile per integration run and check how your runner manages state before asserting persistent HSTS behavior.
 
-## 9. Ma trận hoàn chỉnh: test ID, tầng, oracle và bằng chứng
+## 9. Complete Matrix: Test IDs, Tiers, Oracles, and Evidence
 
-| Test ID | Kiểm tra | Tầng chính | Kết quả kỳ vọng | Bằng chứng |
+| Test ID | Check | Primary Tier | Expected Result | Evidence |
 |---|---|---|---|---|
-| M01 | POST có session mock nhưng thiếu CSRF | MockMvc | 403, dữ liệu không đổi | Assertion + repository snapshot |
-| M02 | POST sai CSRF token | MockMvc | 403, dữ liệu không đổi | Assertion + repository snapshot |
-| M03 | POST token đúng | MockMvc | 204, dữ liệu cập nhật | HTTP + repository snapshot |
-| M04 | User thường gọi `/admin` | MockMvc | 403 | Status + quyền sử dụng |
-| M05 | HTTPS giả lập nhận CSP/HSTS | MockMvc | Header hiện diện đúng | Assertion header |
-| M06 | Reactive API thiếu JWT | WebTestClient | 401 | Test assertion |
-| M07 | JWT mock thiếu scope | WebTestClient | 403 | Test assertion |
-| M08 | JWT mock đúng scope | WebTestClient | 200 | Test assertion + response đúng subject |
-| M09 | Preflight origin lạ | WebTestClient | Không cấp CORS allow-origin | Preflight assertion |
-| M10 | Preflight origin hợp lệ | WebTestClient | Allow-origin đúng | Preflight assertion |
-| H01 | HTTPS HTML qua reverse proxy | HTTP thực | CSP/HSTS/cookie/header đúng | Raw response sau proxy |
-| H02 | Login session và thay email thiếu CSRF token | HTTP thực | Từ chối, không đổi dữ liệu | Cookie jar đã che + dữ liệu trước/sau |
-| H03 | Login và thay email token hợp lệ | HTTP thực | Thành công | HTTP + dữ liệu |
-| H04 | Preflight cả hai origin | HTTP thực | Quyết định CORS đúng | Hai raw response |
-| H05 | Path encoding bất thường | HTTP thực | Không bypass quyền | Status + log route |
-| H06 | Logout rồi dùng session cũ | HTTP thực | Không truy cập nội dung bảo vệ | HTTP trước/sau |
-| H07 | JWT thật thiếu/sai chữ ký/hết hạn/sai quyền | HTTP thực | Bị từ chối theo từng loại | Decoder/API status + log an toàn |
-| B01 | Inline script bị CSP chặn | Browser | Không chạy, ghi nhận violation | Playwright + Console |
-| B02 | Script hợp lệ chạy bình thường | Browser | Chạy không tạo vi phạm ngoài dự kiến | Browser/network |
-| B03 | Trang admin trong iframe khác origin | Browser | Document đích không render | Console + frame observation |
-| B04 | Cookie session và luồng login/logout | Browser | Flags, rotation, invalidation đúng | Cookie metadata + hành vi |
-| B05 | Origin lạ gọi API bằng fetch | Browser | Không đọc được response qua CORS | Browser Network + Console |
-| B06 | Origin hợp lệ gọi API | Browser | CORS cho phép, authz vẫn đúng | Browser Network |
-| B07 | HSTS đã ghi nhớ nâng HTTP lên HTTPS | Browser | Browser nâng cấp an toàn | Browser network/state |
-| B08 | Trang lỗi/redirect vẫn tuân thủ header theo yêu cầu | Browser + HTTP | Header và hành vi tương ứng | Header cuối cùng + UI |
+| M01 | POST with mock session, missing CSRF | MockMvc | 403, data unchanged | Assertion + repository snapshot |
+| M02 | POST with invalid CSRF token | MockMvc | 403, data unchanged | Assertion + repository snapshot |
+| M03 | POST with valid token | MockMvc | 204, data updated | HTTP + repository snapshot |
+| M04 | Regular user calls `/admin` | MockMvc | 403 | Status + role used |
+| M05 | Simulated HTTPS receives CSP/HSTS | MockMvc | Headers present accurately | Header assertions |
+| M06 | Reactive API missing JWT | WebTestClient | 401 | Test assertion |
+| M07 | Mock JWT missing scope | WebTestClient | 403 | Test assertion |
+| M08 | Mock JWT with valid scope | WebTestClient | 200 | Test assertion + subject-matched body |
+| M09 | Foreign-origin preflight | WebTestClient | No CORS allow-origin emitted | Preflight assertion |
+| M10 | Allowed-origin preflight | WebTestClient | Exact allow-origin emitted | Preflight assertion |
+| H01 | HTTPS HTML behind reverse proxy | Real HTTP | CSP/HSTS/cookie/headers match | Raw proxied response |
+| H02 | Session login + email change missing CSRF | Real HTTP | Rejected, data unchanged | Redacted cookie jar + before/after data |
+| H03 | Login + email change with valid token | Real HTTP | Succeeds | HTTP + data state |
+| H04 | Preflight for both origins | Real HTTP | Accurate CORS decision | Both raw responses |
+| H05 | Unusual path encoding | Real HTTP | Zero authorization bypass | Status + route logs |
+| H06 | Logout then replay old session | Real HTTP | Protected content denied | Before/after HTTP |
+| H07 | Real JWT missing/bad sig/expired/bad scope | Real HTTP | Rejected per failure type | Decoder/API status + safe logs |
+| B01 | Inline script blocked by CSP | Browser | Does not run, violation logged | Playwright + Console |
+| B02 | Valid script executes normally | Browser | Runs with zero unexpected violations | Browser/network |
+| B03 | Admin page in cross-origin iframe | Browser | Target document does not render | Console + frame observation |
+| B04 | Session cookie and login/logout flow | Browser | Flags, rotation, invalidation valid | Cookie metadata + behavior |
+| B05 | Foreign origin calls API via fetch | Browser | Cannot read response via CORS | Browser Network + Console |
+| B06 | Allowed origin calls API | Browser | CORS permits, authz enforced | Browser Network |
+| B07 | Cached HSTS upgrades HTTP to HTTPS | Browser | Browser upgrades safely | Browser network/state |
+| B08 | Error/redirect pages preserve required headers | Browser + HTTP | Headers and behavior consistent | Final headers + UI |
 
-Tập test này là gợi ý cho phạm vi học phần; khi áp dụng cần điều chỉnh theo kiến trúc, chính sách và endpoint thực tế. Không buộc mọi test phải chạy trên cả Servlet và Reactive nếu mối nguy không xuất hiện trên cả hai.
+This suite covers the module's scope; adapt it to your real architecture, policies, and endpoints. You do not need every test on both Servlet and Reactive if a threat applies to only one stack.
 
-### 9.1. Điều kiện chấp nhận cho test
+### 9.1. Test Acceptance Criteria
 
-Mỗi test có:
+Each test records:
 
-- **Precondition:** trạng thái đăng nhập, quyền, dữ liệu ban đầu, origin, scheme, phiên bản ứng dụng/cấu hình.
-- **Action:** HTTP method, URL, header, body hoặc thao tác browser.
-- **Expected outcome:** status/headers, DOM, session, dữ liệu và lý do hành vi được bảo vệ.
-- **Observed outcome:** bằng chứng thực tế, có timestamp và môi trường.
-- **Verdict:** `PASS`, `FAIL`, `INCONCLUSIVE` hoặc `NOT_APPLICABLE` có giải thích.
+- **Precondition:** login state, permissions, initial data, origin, scheme, app/config revision.
+- **Action:** HTTP method, URL, headers, body, or browser interaction.
+- **Expected outcome:** status/headers, DOM, session, data state, and security rationale.
+- **Observed outcome:** actual evidence with timestamp and environment.
+- **Verdict:** `PASS`, `FAIL`, `INCONCLUSIVE`, or `NOT_APPLICABLE` with justification.
 
-Không đánh dấu PASS chỉ vì assertion status mong đợi nếu đó là status trả về do một điều kiện sai khác. Ví dụ, B05 `fetch` bị reject do certificate lỗi là `INCONCLUSIVE` với mục tiêu CORS, không phải PASS.
+Never mark `PASS` simply because an expected status matched if it occurred for the wrong reason. For example, B05 `fetch` rejecting due to a TLS certificate error is `INCONCLUSIVE` for CORS, not `PASS`.
 
-## 10. Tự động hóa theo pipeline với điểm dừng hợp lý
+## 10. Pipeline Automation with Sensible Gates
 
-Một pipeline khả thi:
+A practical pipeline:
 
 ~~~mermaid
 flowchart TD
-    Commit["Commit ứng dụng và cấu hình"]
-    Unit["MockMvc / WebTestClient<br/>bộ test giả lập"]
-    Stage["Deploy build vào staging<br/>TLS + proxy + dữ liệu test"]
-    HTTP["Test HTTP thật<br/>headers / session / firewall / JWT"]
+    Commit["Commit app and config"]
+    Unit["MockMvc / WebTestClient<br/>in-process suite"]
+    Stage["Deploy build to staging<br/>TLS + proxy + test data"]
+    HTTP["Live HTTP tests<br/>headers / session / firewall / JWT"]
     Browser["Playwright<br/>CSP / iframe / CORS / HSTS"]
-    Report["Tổng hợp kết quả và bằng chứng"]
-    Gate{"Có FAIL nghiêm trọng<br/>hoặc thiếu bằng chứng?"}
-    Accept["Ứng viên được nghiệm thu"]
-    Block["Chặn phát hành / điều tra"]
+    Report["Aggregate results and evidence"]
+    Gate{"Critical FAIL<br/>or missing evidence?"}
+    Accept["Candidate accepted"]
+    Block["Block release / investigate"]
 
     Commit --> Unit --> Stage --> HTTP --> Browser --> Report --> Gate
-    Gate -->|Có| Block
-    Gate -->|Không| Accept
+    Gate -->|Yes| Block
+    Gate -->|No| Accept
 ~~~
 
-Ưu tiên chạy mock tests thường xuyên vì nhanh và gần mã nguồn. HTTP thực và browser nên chạy trên bản build đã triển khai tương đương production, trước khi release và khi thay đổi proxy, security chain, CSP, CORS, session hoặc SDK ngoài.
+Run mock tests frequently since they are fast and close to code. Run real HTTP and browser suites against production-like deployments before releases and whenever proxies, security chains, CSP, CORS, sessions, or external SDKs change.
 
-Những cách giảm test flakiness có căn cứ:
+Evidence-backed ways to reduce test flakiness:
 
-1. Reset fixture và dữ liệu giữa các case; tạo tài khoản/test token riêng cho từng run khi cần.
-2. Tránh phụ thuộc thứ tự test, đợi theo điều kiện cụ thể (selector/network response) thay vì `sleep` cố định.
-3. Cố định browser/runtime versions trong CI ở mức phù hợp và ghi lại khi nâng cấp.
-4. Không gom mọi kiểm tra UI vào một test dài: khi lỗi, khó xác định CSP, CORS, authentication hay backend.
-5. Tách lỗi hạ tầng (DNS, TLS, unavailable staging) khỏi FAIL an ninh; retry lỗi hạ tầng có giới hạn, ghi `INCONCLUSIVE` nếu chưa kiểm chứng được.
-6. Không dùng test vượt qua TLS verification hoặc bật mọi origin CORS để làm CI xanh.
+1. Reset fixtures and data between cases; mint per-run test accounts/tokens where needed.
+2. Eliminate test-order dependencies; wait on explicit conditions (selectors/network responses) rather than fixed `sleep`s.
+3. Pin CI browser/runtime versions appropriately and record upgrades.
+4. Avoid cramming all UI checks into one giant test—failures become hard to attribute across CSP, CORS, auth, and backend.
+5. Separate infrastructure outages (DNS, TLS, staging down) from security FAILs; bound infra retries and mark `INCONCLUSIVE` if unverified.
+6. Never disable TLS checks or open wildcard CORS just to turn CI green.
 
-## 11. Chẩn đoán khi ba tầng cho kết quả khác nhau
+## 11. Diagnosing Disagreements Across the Three Tiers
 
-| Hiện tượng | Diễn giải có thể | Kiểm tra tiếp |
+| Symptom | Likely Explanation | Next Check |
 |---|---|---|
-| MockMvc có HSTS, curl HTTPS không có | Proxy bỏ header, response không qua chain, cấu hình edge khác | Kiểm tra raw headers ở upstream và edge, scheme forwarded |
-| MockMvc có CSP, Playwright vẫn chạy inline script | Policy chỉ Report-Only, HTML route khác, policy cho inline, fixture sai | Xem response document, `Content-Security-Policy` enforced, script nguồn |
-| WebTestClient CORS PASS, browser `fetch` FAIL | Preflight gửi headers khác, redirect, token/authz, TLS hoặc edge sửa CORS | Network tab + raw preflight và request thật |
-| Curl từ origin lạ đọc API được, browser không đọc được | Curl không áp dụng same-origin policy/CORS | Không kết luận CORS sai từ curl đọc body; xác minh response CORS headers |
-| POST thiếu token trả 403 nhưng dữ liệu đã đổi | Side effect xảy ra trước kiểm tra hoặc test sai dữ liệu | Điều tra handler/filter, transaction, event/queue và thời điểm cập nhật |
-| Session flag đúng trong config, cookie browser thiếu `Secure` | TLS offload/forwarded scheme/cookie phát từ service khác | Xem `Set-Cookie` sau proxy và nguồn phát cookie |
-| Mock HTTP firewall PASS, path thật qua proxy bypass | Proxy và ứng dụng giải mã path khác nhau, matcher lệch | Kiểm tra raw path và route matched qua từng tầng |
-| CSP chặn SDK sau nâng cấp | SDK thêm script, iframe, kết nối hoặc origin mới | Phân loại CSP violation theo directive, đối chiếu nhà cung cấp |
-| Browser login PASS, JWT integration FAIL | Test browser dùng cookie còn API giả định bearer-only | Xác minh credential thật của từng route và chain |
-| Test logout PASS nhưng cookie cũ gọi API vẫn 200 | API dùng bearer token không bị invalidate khi logout portal | Định nghĩa lại phạm vi logout/revocation theo kiến trúc |
+| MockMvc has HSTS, HTTPS `curl` lacks it | Proxy strips header, route skipped chain, or edge config differs | Inspect upstream and edge raw headers plus forwarded scheme |
+| MockMvc has CSP, Playwright still runs inline scripts | Policy is `Report-Only`, different HTML route, inline allowed, or bad fixture | Inspect document response, enforced `Content-Security-Policy`, script source |
+| WebTestClient CORS passes, browser `fetch` fails | Preflight sends extra headers, redirect, token/authz, TLS, or edge rewrites CORS | Network tab + raw preflight and actual request |
+| `curl` from foreign origin reads API, browser fails | `curl` ignores same-origin policy/CORS | Never conclude CORS failed because `curl` read the body; check CORS headers |
+| Tokenless POST returns 403, yet data changed | Side effect ran before filter or test misread data | Trace handlers/filters, transactions, async events, and write timing |
+| Session flags right in config, browser lacks `Secure` | TLS offload, forwarded scheme, or cookie issued by another service | Inspect `Set-Cookie` behind proxy and issuing component |
+| Mock HTTP firewall passes, proxied path bypasses | Proxy and app decode paths differently or matchers diverge | Trace raw path and matched route at every tier |
+| CSP blocks SDK after upgrade | SDK added new scripts, iframes, connections, or origins | Triage CSP violations by directive and check vendor release notes |
+| Browser login passes, JWT integration fails | Browser tests use cookies while API expects bearer-only | Verify exact credentials per route and chain |
+| Logout passes, yet old cookie/token still returns 200 on API | API uses bearer tokens unaffected by portal logout | Redefine logout/revocation scope per architecture |
 
-Khi điều tra, đọc kết quả theo thứ tự **đường đi thực tế → chain khớp → header cuối cùng → browser behavior → trạng thái dữ liệu**. Một kết quả tốt ở tầng trước không tự phủ định lỗi được phát hiện ở tầng sau.
+When investigating, trace in order: **actual network path → matched chain → final headers → browser behavior → data state**. Passing at an earlier tier never invalidates a bug caught at a later tier.
 
-### 11.1. Cách xác định chủ sở hữu lỗi
+### 11.1. Pinpointing Fault Ownership
 
-- Sai response code/authorization trong MockMvc/WebTestClient: kiểm tra chain matcher, rule phân quyền và test fixture.
-- Sai headers hoặc đường dẫn khi qua HTTP thật: kiểm tra reverse proxy, app server, forwarding và khác biệt cấu hình staging.
-- Sai CSP/CORS/HSTS hành vi browser: kiểm tra response tài liệu, nguồn script, preflight, browser policy và origin/credential.
-- Sai trạng thái dữ liệu sau response bị từ chối: kiểm tra logic nghiệp vụ, transaction, xử lý bất đồng bộ và thứ tự áp dụng filter.
+- Wrong status code or authorization in MockMvc/WebTestClient: check chain matchers, authorization rules, and test fixtures.
+- Wrong headers or paths over real HTTP: check reverse proxies, app servers, forwarding, and staging config drift.
+- Broken CSP/CORS/HSTS browser behavior: check document responses, script origins, preflights, browser policies, and origin/credentials.
+- Corrupted data state after a rejected response: check business logic, transactions, async workers, and filter ordering.
 
-## 12. Báo cáo bằng chứng và tiêu chí hoàn thành
+## 12. Evidence Reporting and Completion Criteria
 
-Một hồ sơ thực thi tối thiểu nên có:
+Minimum execution record:
 
 ~~~yaml
-runId: "<id-cua-lan-chay>"
-appRevision: "<git-commit-hoac-build-id>"
-configRevision: "<revision-cau-hinh>"
+runId: "<run-id>"
+appRevision: "<git-commit-or-build-id>"
+configRevision: "<config-revision>"
 environment: "staging"
-browserVersion: "<neu-dung-browser>"
+browserVersion: "<if-browser-used>"
 testId: "H02"
 threatId: "T01"
-description: "POST thay đổi email có session hợp lệ nhưng thiếu CSRF token"
-precondition: "Đăng nhập thành công, email ban đầu đã ghi nhận"
+description: "POST email change with valid session but missing CSRF token"
+precondition: "Logged in cleanly, initial email recorded"
 expected:
   httpStatus: 403
   dataChanged: false
 observed:
-  httpStatus: "<gia-tri-quan-sat>"
-  dataChanged: "<true-hoac-false>"
+  httpStatus: "<observed-value>"
+  dataChanged: "<true-or-false>"
 evidence:
   - "http-request-response-redacted.txt"
   - "test-data-before-after-redacted.txt"
 verdict: "PASS|FAIL|INCONCLUSIVE"
-owner: "<nguoi-phu-trach>"
-residualRisk: "<gioi-han-hay-rui-ro-con-lai>"
+owner: "<assignee>"
+residualRisk: "<remaining-limit-or-risk>"
 ~~~
 
-Các placeholder cần được thay bằng **quan sát thật**. Khi lưu response, HAR, trace hoặc screenshots, phải che cookie, bearer token, CSRF token, email thật và nội dung nhạy cảm. Một HTTP transcript đã ẩn token nhưng vẫn đủ metadata để xác định loại header, request ID, phương thức và kết quả là bằng chứng phù hợp hơn việc lưu toàn bộ session secret.
+Replace placeholders with **real observations**. When archiving responses, HARs, traces, or screenshots, redact cookies, bearer tokens, CSRF tokens, real emails, and sensitive payloads. A redacted HTTP transcript preserving headers, request IDs, methods, and outcomes is proper evidence—never archive raw session secrets.
 
-### 12.1. Tiêu chí nghiệm thu thực hành
+### 12.1. Practice Acceptance Criteria
 
-Có thể coi bộ kiểm thử đã hoàn thiện về mặt thiết kế khi:
+The test suite design is complete when:
 
-1. Mỗi nguy cơ T01–T10 áp dụng cho hệ thống đều có ít nhất một test rõ **điều kiện âm tính**, test tương ứng cho luồng hợp lệ nếu cần, và phép đo trạng thái bên ngoài status.
-2. Với CSRF, test chứng minh **request có phiên hợp lệ, thiếu/sai token bị từ chối và không thay đổi dữ liệu**; request cùng nghiệp vụ với token hợp lệ hoạt động.
-3. Với CORS, có cả preflight origin hợp lệ và origin lạ ở tầng HTTP, sau đó xác nhận browser có hoặc không được đọc response; authentication/authorization vẫn được test riêng.
-4. Với CSP và clickjacking, browser thật xác nhận script không được cấp phép không thực thi và tài liệu nhạy cảm không render trong frame, đồng thời tài nguyên hợp lệ vẫn chạy.
-5. Với HSTS, cookie và session, có kiểm tra trên response HTTPS cuối cùng và hành vi browser/login/logout tương ứng.
-6. Với HTTP firewall, có ít nhất một bộ request path bình thường và bất thường qua **proxy thực**; không có bypass phân quyền.
-7. Với Reactive bearer API, có test thiếu token, thiếu quyền, đúng quyền và ít nhất một test HTTP thực cho chữ ký/hết hạn/claims theo thiết kế.
-8. Báo cáo thể hiện kết quả PASS/FAIL/INCONCLUSIVE theo quan sát, định danh build/config và rủi ro còn lại. Không gộp các trường hợp chưa chạy vào PASS.
+1. Every applicable threat T01–T10 has at least one clear **negative test**, matching positive controls where needed, and state checks beyond HTTP status.
+2. For CSRF, tests prove **valid-session requests missing/with bad tokens fail with zero data mutations**, while valid-token business requests succeed.
+3. For CORS, HTTP tests verify both allowed and foreign preflights, and browser tests confirm read access is granted/denied accordingly, with auth/authz tested separately.
+4. For CSP and clickjacking, real browsers confirm unapproved scripts fail to execute and sensitive pages never render in frames while valid assets still run.
+5. For HSTS, cookies, and sessions, final HTTPS responses and browser/login/logout flows are verified.
+6. For the HTTP firewall, both normal and abnormal paths run through **the real proxy** with zero authorization bypasses.
+7. For Reactive bearer APIs, missing tokens, missing scopes, valid scopes, and at least one real HTTP test for signatures/expiry/claims are included per design.
+8. Reports show observed `PASS`/`FAIL`/`INCONCLUSIVE` verdicts, build/config IDs, and residual risks without folding unexecuted cases into `PASS`.
 
-**Điểm đặc biệt cần nhớ:** không dùng tổng tỷ lệ “95% test xanh” để chấp nhận một lỗi nghiêm trọng còn mở. Một lỗ hổng CSRF trên thao tác thay đổi quyền hoặc bypass authorization phải được xử lý theo tác động của nó dù các test header còn lại đều PASS.
+**Critical reminder:** never use an aggregate "95% tests green" rate to wave through an open critical flaw. A CSRF gap on privilege changes or an authorization bypass must be resolved regardless of passing header tests.
 
-## 13. Bài tập cuối bài
+## 13. Final Exercises
 
-**Bài tập A — Viết bộ kiểm thử nhỏ nhất có ý nghĩa.** Chọn portal Servlet với `POST /settings/email`. Thiết kế ba test MockMvc (thiếu token, sai token, token hợp lệ), một chuỗi HTTP thật với cookie và token từ login, một test browser kiểm tra form hợp lệ. Với từng test, ghi rõ dữ liệu trước/sau và chỉ ra điều kiện khiến kết quả 403 **chưa đủ chứng minh** CSRF.
+**Exercise A — Write the Smallest Meaningful Suite.** Pick the Servlet portal with `POST /settings/email`. Design three MockMvc tests (missing token, invalid token, valid token), one real HTTP flow using cookies and tokens from login, and one browser test submitting the real form. For each test, specify before/after data checks and explain when a 403 result **is insufficient to prove CSRF**.
 
-**Bài tập B — Kiểm thử CORS và API Reactive.** Thiết kế test WebTestClient cho scope `profile:read`, preflight với origin được phép/không được phép; dùng curl xem response cuối cùng và Playwright thử `fetch` ở hai origin. Giải thích vì sao `mockJwt()` không chứng minh chữ ký token và vì sao curl nhận 200 không tự chứng minh CORS sai.
+**Exercise B — Testing CORS and Reactive APIs.** Design WebTestClient tests for `profile:read` scope and allowed/disallowed origin preflights; inspect final responses with `curl` and test `fetch` from both origins in Playwright. Explain why `mockJwt()` does not verify token signatures and why `curl` getting 200 does not prove CORS is broken.
 
-**Bài tập C — Điều tra hồi quy sau deploy.** Ở môi trường staging, MockMvc xác nhận CSP/HSTS đúng, nhưng trình duyệt vẫn thực thi inline script trên một trang lỗi và thiếu `Secure` ở cookie. Hãy truy lại chain xử lý route lỗi, chính sách CSP `Enforce` hay `Report-Only`, reverse proxy, cách nhận diện HTTPS và `Set-Cookie` sau proxy. Ghi lại test sẽ bổ sung để lỗi này không tái diễn.
+**Exercise C — Post-Deploy Regression Investigation.** On staging, MockMvc passes CSP/HSTS, yet the browser still executes inline scripts on an error page and the cookie lacks `Secure`. Trace the error-route chain, `Enforce` vs. `Report-Only` CSP, reverse proxy, HTTPS detection, and `Set-Cookie` behind the proxy. Specify the tests you will add so this never recurs.
 
-**Bài tập D — Báo cáo nghiệm thu.** Tạo bảng từ T01–T10 đến M/H/B test tương ứng; chạy những test có sẵn trong môi trường được cấp quyền; điền kết quả và bằng chứng đã che dữ liệu nhạy cảm. Ghi ít nhất một rủi ro còn lại và một test hiện tại chưa đủ kết luận, kèm kế hoạch bổ sung bằng chứng.
+**Exercise D — Acceptance Report.** Map T01–T10 to matching M/H/B tests; run available tests in an authorized environment; fill in redacted results and evidence. Record at least one residual risk and one currently inconclusive test along with a plan to gather the missing evidence.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
 - [Spring Security — Testing (Servlet)](https://docs.spring.io/spring-security/reference/servlet/test/index.html)
 - [Spring Security — Testing (Reactive)](https://docs.spring.io/spring-security/reference/reactive/test/index.html)

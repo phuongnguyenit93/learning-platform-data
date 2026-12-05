@@ -1,69 +1,69 @@
-# Đối soát projection
+# Projection Reconciliation
 
-Projection và read model được cập nhật từ application events để phục vụ truy vấn nhanh. Vì việc cập nhật thường diễn ra bất đồng bộ, read model có thể trễ hơn dữ liệu ghi hoặc gặp sai lệch do event bị xử lý lặp, đến sai thứ tự, bị bỏ sót hay logic projection thay đổi. **Đối soát projection** là quy trình kiểm tra xem read model có còn phản ánh đúng nguồn dữ liệu có thẩm quyền theo các quy tắc nghiệp vụ đã định nghĩa hay không.
+Projections and read models are updated from application events to serve fast queries. Because updates typically happen asynchronously, a read model can lag behind write data or experience drift due to duplicated event processing, out-of-order delivery, missed events, or changes to projection logic. **Projection reconciliation** is the process of verifying whether a read model still accurately reflects its authoritative data source according to defined business rules.
 
-Đối soát giúp phát hiện drift trước khi người dùng hoặc hệ thống downstream dựa vào dữ liệu sai. Quy trình cần xác định nguồn so sánh, thời điểm dữ liệu được chụp, mức sai lệch được chấp nhận và cách sửa. Một phép so sánh hai bảng tại hai thời điểm khác nhau có thể tạo ra cảnh báo giả; vì vậy, watermark, snapshot và độ trễ event là những phần quan trọng của thiết kế.
+Reconciliation helps detect drift before users or downstream systems rely on incorrect data. The process must define the comparison source, when data is captured, acceptable discrepancy tolerances, and remediation methods. Comparing two tables at two different points in time can trigger false alerts; therefore, watermarks, snapshots, and event lag are essential parts of the design.
 
-## 1. Projection drift là gì?
+## 1. What is projection drift?
 
-Projection drift là trạng thái read model không còn khớp với dữ liệu mà nó phải biểu diễn. Sai lệch có thể xuất hiện ở một record, một aggregate, một nhóm dữ liệu hoặc toàn bộ projection.
+Projection drift is the state where a read model no longer matches the data it is supposed to represent. Drift can appear in a single record, an aggregate, a group of records, or the entire projection.
 
-Ví dụ, module Orders lưu trạng thái đơn hàng có thẩm quyền trong write model. Một projection phục vụ màn hình tổng hợp trạng thái đơn. Khi event OrderPaid không được xử lý, write model đã chuyển sang PAID nhưng read model vẫn hiển thị PENDING. Đây là một dạng drift.
+For example, the Orders module stores the authoritative order status in its write model. A projection serves an order status summary screen. When an OrderPaid event fails to be processed, the write model has transitioned to PAID while the read model still shows PENDING. This is a form of drift.
 
-Một số nguyên nhân thường gặp:
+Common causes include:
 
-- Listener bị lỗi và publication chưa hoàn tất.
-- Event bị giao lại nhưng handler không idempotent, làm tăng tổng tiền hoặc counter hai lần.
-- Event đến sai thứ tự và handler áp dụng trạng thái cũ sau trạng thái mới.
-- Một phiên bản projection có bug hoặc công thức tính sai.
-- Event schema thay đổi nhưng consumer không deserialize hoặc upcast đúng.
-- Dữ liệu được sửa trực tiếp ở write database mà không phát event tương ứng.
-- Một lần migration hoặc rebuild không đọc đủ dữ liệu.
-- Projection write thành công nhưng checkpoint hoặc offset được ghi không nhất quán.
-- Cache hoặc index downstream chưa được cập nhật sau khi database projection đã đổi.
+- A listener failed and the publication remains incomplete.
+- An event was redelivered to a non-idempotent handler, incrementing a total or counter twice.
+- Events arrived out of order and the handler applied an older state after a newer state.
+- A projection version had a bug or incorrect calculation formula.
+- An event schema changed and the consumer failed to deserialize or upcast it properly.
+- Data was modified directly in the write database without emitting the corresponding event.
+- A migration or rebuild did not read all required data.
+- The projection write succeeded but the checkpoint or offset was recorded inconsistently.
+- A downstream cache or index was not updated after the projection database changed.
 
-Không phải mọi khác biệt đều là drift. Projection có thể được thiết kế để chỉ chứa một tập trường hoặc một trạng thái rút gọn. Đối soát phải so sánh các giá trị có cùng ý nghĩa nghiệp vụ, không yêu cầu read model giống hệt cấu trúc write model.
+Not every difference is drift. A projection may be designed to contain only a subset of fields or a condensed status. Reconciliation must compare values with equivalent business meaning rather than requiring the read model to mirror the write model's structure.
 
-## 2. Xác định nguồn có thẩm quyền
+## 2. Identifying authoritative sources
 
-Trước khi đối soát, xác định đâu là nguồn dữ liệu có thẩm quyền cho từng thuộc tính. Read model thường là bản sao phục vụ truy vấn; khi có xung đột, không nên tự coi projection là nguồn đúng.
+Before reconciling, determine which data source is authoritative for each attribute. Read models are generally query-serving copies; on conflict, never assume the projection itself is the source of truth.
 
-| Nguồn | Vai trò trong đối soát | Điều cần lưu ý |
+| Source | Role in reconciliation | Considerations |
 |---|---|---|
-| Write model / aggregate database | Nguồn hiện trạng có thẩm quyền cho trạng thái nghiệp vụ hiện tại | Có thể không lưu lịch sử của các trạng thái cũ |
-| Event store hoặc event log đầy đủ | Nguồn để tái dựng trạng thái theo lịch sử event | Cần retention, thứ tự, schema cũ và quy tắc upcast |
-| Kafka topic còn retention | Có thể dùng để đối chiếu hoặc replay trong phạm vi record còn lưu | Offset và retention không bảo đảm có toàn bộ lịch sử |
-| Snapshot có checkpoint | Nguồn trạng thái tại một thời điểm kết hợp với event sau checkpoint | Phải biết snapshot đã bao gồm event nào |
-| Projection hiện tại | Đối tượng được kiểm tra | Không dùng chính projection làm nguồn chuẩn để kết luận nó đúng |
+| Write model / aggregate database | Authoritative current-state source for live business state | May not retain history of past states |
+| Event store or complete event log | Source for reconstructing state from event history | Requires retention, ordering, old schemas, and upcast rules |
+| Retained Kafka topic | Can be used to cross-check or replay within retained records | Offsets and retention do not guarantee full history |
+| Checkpointed snapshot | Point-in-time state source combined with post-checkpoint events | Must know exactly which events the snapshot already included |
+| Current projection | Subject being audited | Never use the projection itself as the canonical baseline to prove it is right |
 
-**Spring Modulith Event Publication Registry** theo dõi publication của event tới listener và giúp phục hồi publication chưa hoàn tất. Registry không mặc định là event store đầy đủ. Không thể chỉ đọc registry để đối soát mọi trạng thái nghiệp vụ trong quá khứ nếu ứng dụng không lưu lịch sử event riêng.
+**Spring Modulith Event Publication Registry** tracks event publications to listeners and helps recover incomplete publications. The registry is not by default a complete event store. You cannot read only the registry to reconcile all historical business states unless the application stores event history separately.
 
-Đối với projection hiện trạng, write model thường là nguồn so sánh phù hợp. Đối với projection lịch sử, cần event store, audit log hoặc archive có khả năng tái dựng. Đối với dữ liệu tổng hợp nhiều nguồn, có thể cần một quy tắc đối soát riêng cho từng phần của kết quả.
+For current-state projections, the write model is usually the right comparison source. For historical projections, you need a reconstructible event store, audit log, or archive. For data aggregated from multiple sources, each portion of the output may require its own reconciliation rule.
 
-Ghi rõ nguồn có thẩm quyền trong tài liệu vận hành. Nếu một trường có nguồn chuẩn khác với trường còn lại, quy tắc phải thể hiện điều đó thay vì chọn một bảng chung cho tất cả.
+Document authoritative sources in operational runbooks. If one field has a different canonical source than the others, the rules must reflect that rather than picking one table across the board.
 
-## 3. Chọn phạm vi và mức đối soát
+## 3. Choosing reconciliation scope and levels
 
-Không phải lúc nào cũng cần quét toàn bộ projection. Có thể tổ chức nhiều mức:
+You do not always need to scan the entire projection. Multiple levels can be organized:
 
-| Mức | Phạm vi | Mục đích |
+| Level | Scope | Purpose |
 |---|---|---|
-| Kiểm tra nhanh | Số lượng record, tổng hợp, checkpoint và tuổi dữ liệu | Phát hiện bất thường lớn với chi phí thấp |
-| Đối soát theo phân vùng | Một tenant, ngày, partition hoặc nhóm aggregate | Khoanh vùng drift và giới hạn tải |
-| Đối soát theo aggregate | So sánh trạng thái từng đơn hàng, tài khoản hoặc reservation | Xác định record cụ thể bị sai |
-| Đối soát toàn bộ | Quét toàn bộ tập dữ liệu theo snapshot nhất quán | Xác nhận mức độ chính xác tổng thể hoặc sau migration |
+| Quick check | Record counts, aggregates, checkpoints, and data age | Detect major anomalies at low cost |
+| Partitioned reconciliation | One tenant, date, partition, or aggregate group | Isolate drift and bound load |
+| Per-aggregate reconciliation | Compare individual order, account, or reservation states | Pinpoint specific mismatched records |
+| Full reconciliation | Scan entire dataset against a consistent snapshot | Verify overall accuracy or post-migration correctness |
 
-Có thể chạy kiểm tra tổng hợp thường xuyên và chạy đối soát chi tiết theo lịch. Khi có cảnh báo, mở rộng phạm vi từ nhóm dữ liệu bị ảnh hưởng sang record cụ thể để tìm nguyên nhân.
+Aggregate checks can run frequently while detailed reconciliation runs on a schedule. When an alert fires, narrow down from the affected dataset group to specific records to find the root cause.
 
-Định nghĩa trước những trường cần so sánh. Ví dụ, projection OrderSummary có thể cần khớp order ID, trạng thái, tổng tiền, currency và aggregate version. Các trường hiển thị như label, mô tả hoặc giá trị được format có thể có quy tắc so sánh riêng.
+Predefine which fields are compared. For example, an OrderSummary projection may need to match order ID, status, total amount, currency, and aggregate version. Display fields like labels, descriptions, or formatted values can have their own comparison rules.
 
-## 4. Xử lý eventual consistency và watermark
+## 4. Handling eventual consistency and watermarks
 
-Trong hệ thống event-driven, write model và projection không nhất thiết cập nhật cùng một thời điểm. Nếu đối soát ngay sau khi write transaction commit, event có thể chưa được listener xử lý. Kết quả so sánh sẽ báo thiếu dữ liệu dù hệ thống đang hoạt động đúng.
+In an event-driven system, the write model and projection do not necessarily update at the same instant. If reconciliation runs immediately after a write transaction commits, the event may not yet be processed by the listener. The comparison will report missing data even when the system is operating properly.
 
-Cần định nghĩa watermark hoặc thời điểm mà hai phía có thể được so sánh công bằng. Watermark biểu thị giới hạn dữ liệu đã được xử lý hoặc một vị trí có thể xác định trong luồng event.
+Define a watermark or cut-off point at which both sides can be compared fairly. A watermark represents a bound on processed data or a determinable position in the event stream.
 
-Ví dụ:
+Example:
 
 ~~~text
 Write model commits event e101
@@ -84,29 +84,29 @@ Projection checkpoint advances to e101
 Reconciliation compares state at compatible watermark
 ~~~
 
-Với Kafka, watermark có thể là offset theo từng partition. Với event store theo aggregate, có thể là stream version. Với database có snapshot, có thể dùng transaction snapshot hoặc một mốc thời gian được xác định cùng checkpoint. Không coi offset của các partition khác nhau là một sequence toàn cục.
+For Kafka, the watermark can be offsets per partition. For a per-aggregate event store, it can be stream versions. For databases with snapshots, it can be a transaction snapshot or a point in time determined alongside checkpoints. Do not treat offsets from different partitions as a single global sequence.
 
-Một quy trình đối soát có thể:
+A reconciliation workflow can:
 
-1. Ghi nhận watermark nguồn hoặc checkpoint cần kiểm tra.
-2. Xác định projection đã xử lý tới watermark nào.
-3. Chờ hoặc đánh dấu các aggregate chưa bắt kịp là pending.
-4. Chỉ so sánh phần dữ liệu đã đủ điều kiện.
-5. Ghi lại watermark và thời điểm đối soát để lần sau có thể tái hiện kết quả.
+1. Record the source watermark or checkpoint to verify.
+2. Determine up to which watermark the projection has processed.
+3. Wait for or flag lagging aggregates as pending.
+4. Compare only the eligible portion of data.
+5. Record the watermark and reconciliation timestamp so results can be reproduced later.
 
-Nếu projection không lưu checkpoint theo aggregate hoặc partition, có thể cần thêm metadata để biết dữ liệu nào đã được xử lý. Trạng thái publication incomplete trong Event Publication Registry hữu ích để điều tra listener còn lỗi, nhưng không thay thế checkpoint tổng hợp của toàn bộ read model.
+If a projection does not store per-aggregate or per-partition checkpoints, additional metadata may be needed to know which data has been processed. Incomplete publication status in the Event Publication Registry is useful for investigating failing listeners, but does not replace an aggregate checkpoint across the whole read model.
 
-## 5. So sánh dữ liệu theo khóa nghiệp vụ
+## 5. Comparing data by business key
 
-Đối soát theo record nên dùng khóa ổn định, ví dụ order ID hoặc account ID. Tránh ghép dữ liệu bằng tên hiển thị, email hoặc trường có thể thay đổi.
+Record-level reconciliation should use a stable key, such as order ID or account ID. Avoid joining data by display name, email, or mutable fields.
 
-Một phép so sánh có thể chia thành ba nhóm:
+A comparison can be grouped into three categories:
 
-- **Thiếu ở projection:** nguồn có record nhưng read model chưa có.
-- **Thừa ở projection:** read model có record nhưng nguồn hiện tại không còn hoặc record không thuộc phạm vi projection.
-- **Khác giá trị:** cùng khóa nhưng một hoặc nhiều thuộc tính khác nhau.
+- **Missing in projection:** the source has the record but the read model does not yet.
+- **Extra in projection:** the read model has the record but the current source no longer does, or the record is out of projection scope.
+- **Value mismatch:** keys match, but one or more attributes differ.
 
-Ví dụ SQL so sánh trạng thái đơn hàng:
+Example SQL comparing order statuses:
 
 ~~~sql
 SELECT
@@ -123,15 +123,15 @@ WHERE projection.order_id IS NULL
    OR source.version <> projection.last_event_version;
 ~~~
 
-Đây là truy vấn minh họa. Tên bảng, kiểu version và quy tắc null cần điều chỉnh theo schema thực tế. Muốn phát hiện record thừa ở projection, cần thêm phép so sánh chiều ngược lại hoặc dùng FULL OUTER JOIN nếu database hỗ trợ.
+This is an illustrative query. Table names, version types, and null rules must be adjusted for your actual schema. To detect extra rows in the projection, add the reverse join or use a FULL OUTER JOIN if supported by the database.
 
-Với bảng lớn, không nên chạy một truy vấn full scan không giới hạn trong giờ cao điểm. Chia theo range khóa hoặc tenant, dùng index phù hợp, giới hạn batch và theo dõi thời gian truy vấn. Nếu hai bảng nằm ở các hệ thống khác nhau, có thể export checksum hoặc tập khóa theo batch rồi so sánh ở một job điều phối.
+For large tables, do not run an unbounded full scan during peak hours. Partition by key range or tenant, use proper indexes, bound batch sizes, and monitor query duration. If the two tables reside on separate systems, export checksums or key sets in batches and compare them in an orchestrating job.
 
-## 6. Đối soát dữ liệu tổng hợp
+## 6. Reconciling aggregated data
 
-Projection thường chứa dữ liệu đã tổng hợp, ví dụ số đơn theo trạng thái, tổng doanh thu theo ngày hoặc số lượng hàng tồn theo kho. Khi đó, so sánh từng record có thể tốn kém; có thể bắt đầu bằng các invariant tổng hợp.
+Projections often contain aggregated data, such as order counts by status, daily revenue totals, or inventory quantities per warehouse. Comparing individual records can be expensive; start with aggregate invariants.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT
@@ -142,65 +142,65 @@ FROM order_summary_projection
 GROUP BY status;
 ~~~
 
-Kết quả được so sánh với phép tổng hợp tương ứng từ nguồn có thẩm quyền trong cùng phạm vi thời gian và watermark.
+Results are compared against the corresponding aggregation from the authoritative source over the same time window and watermark.
 
-Một số invariant thường hữu ích:
+Commonly useful invariants include:
 
-- Tổng số record theo nhóm trạng thái.
-- Tổng số tiền theo currency; không cộng các currency khác nhau nếu chưa có quy tắc quy đổi.
-- Tổng số lượng theo kho hoặc sản phẩm.
-- Min/max timestamp hoặc version.
-- Số lượng record có trường bắt buộc bị null.
-- Số khóa duy nhất và số khóa trùng.
+- Total record counts grouped by status.
+- Total monetary amounts by currency; never sum different currencies without conversion rules.
+- Total quantities by warehouse or product.
+- Min/max timestamps or versions.
+- Count of records with null required fields.
+- Distinct key counts and duplicate key counts.
 
-Checksum hoặc hash theo nhóm có thể giúp khoanh vùng nhanh. Tuy nhiên, checksum chỉ cho biết hai tập dữ liệu có khả năng khác nhau; nó không giải thích record nào sai. Khi checksum lệch, tiếp tục chia nhỏ phạm vi hoặc so sánh theo khóa để tìm sai khác.
+Grouped checksums or hashes can help narrow down discrepancies quickly. However, a checksum only tells you two datasets likely differ; it does not tell you which record is wrong. When checksums diverge, subdivide the range or compare by key to pinpoint the mismatch.
 
-Đảm bảo phép tổng hợp ở hai phía có cùng quy tắc về null, rounding, timezone, soft delete và trạng thái đã hủy. Nếu một phía tính theo UTC day còn phía kia theo local day, tổng theo ngày có thể lệch dù từng event đều đúng.
+Ensure aggregations on both sides follow identical rules for nulls, rounding, timezones, soft deletes, and cancelled statuses. If one side aggregates by UTC day and the other by local day, daily totals can diverge even when every individual event is accurate.
 
-## 7. Phân loại sai lệch trước khi sửa
+## 7. Classifying discrepancies before repairing
 
-Không nên tự động ghi đè projection ngay khi phát hiện một khác biệt. Trước hết, phân loại nguyên nhân:
+Do not automatically overwrite the projection as soon as a discrepancy is detected. First, classify the cause:
 
-| Loại sai lệch | Dấu hiệu | Hướng điều tra |
+| Discrepancy type | Symptom | Investigation direction |
 |---|---|---|
-| Projection lag | Projection có version thấp hơn nguồn và event vẫn đang chờ | Kiểm tra consumer/listener lag, publication incomplete và retry |
-| Missing event | Nguồn đã đổi nhưng projection không có thay đổi tương ứng | Kiểm tra transaction publish, registry, transport và offset |
-| Duplicate application | Counter hoặc tổng tiền cao hơn nguồn | Kiểm tra event ID, idempotency và redelivery |
-| Out-of-order event | Trạng thái hoặc version bị lùi | Kiểm tra key, partition, aggregate sequence và handler |
-| Mapping/calculation bug | Nhiều record sai cùng một công thức | Kiểm tra projection mapper và phiên bản logic |
-| Schema incompatibility | Một nhóm event không được đọc hoặc chuyển đổi | Kiểm tra serializer, consumer version và upcaster |
-| Source mutation ngoài luồng event | Write model đổi nhưng không có event tương ứng | Kiểm tra quy trình cập nhật dữ liệu và audit |
-| Stale cache/index | Database projection đúng nhưng API hoặc search trả dữ liệu cũ | Kiểm tra cache invalidation và downstream indexer |
+| Projection lag | Projection has lower version than source and events are still pending | Check consumer/listener lag, incomplete publications, and retries |
+| Missing event | Source changed but projection lacks the corresponding update | Check publishing transaction, registry, transport, and offsets |
+| Duplicate application | Counters or totals exceed the source | Check event IDs, idempotency, and redeliveries |
+| Out-of-order event | Status or version rolled backward | Check keys, partitions, aggregate sequences, and handlers |
+| Mapping/calculation bug | Many records wrong by the same formula | Check projection mapper and logic version |
+| Schema incompatibility | A group of events failed to read or transform | Check serializer, consumer version, and upcasters |
+| Out-of-band source mutation | Write model changed without emitting corresponding events | Check data update procedures and audit trails |
+| Stale cache/index | Projection database is right but API or search returns old data | Check cache invalidation and downstream indexers |
 
-Một sai lệch chỉ do projection lag thường có thể tự biến mất sau khi listener xử lý xong. Một sai lệch do bug mapping cần sửa logic và có thể yêu cầu rebuild. Một sai lệch do dữ liệu nguồn bị sửa thủ công cần xử lý ở quy trình nguồn và phát event bù phù hợp.
+A discrepancy caused solely by projection lag often resolves on its own once listeners finish processing. A discrepancy from a mapping bug requires fixing the logic and possibly rebuilding. A discrepancy from manual source edits requires fixing the source workflow and emitting an appropriate compensating event.
 
-Ghi lại loại sai lệch, số record, watermark và bằng chứng trước khi repair. Điều này giúp phân biệt sự cố mới với drift lặp lại từ cùng một nguyên nhân.
+Record the discrepancy category, record count, watermark, and evidence before repairing. This helps distinguish new incidents from recurring drift caused by the same root problem.
 
-## 8. Repair projection có kiểm soát
+## 8. Controlled projection repair
 
-Có ba hướng khắc phục phổ biến:
+Three remediation approaches are common:
 
-1. **Retry hoặc resubmit:** phù hợp khi publication chưa hoàn tất do lỗi tạm thời và event còn hợp lệ.
-2. **Reapply event hoặc cập nhật lại một aggregate:** phù hợp khi có nguồn lịch sử đáng tin cậy và handler có thể chạy lại an toàn.
-3. **Rebuild generation:** phù hợp khi logic projection thay đổi, nhiều record sai hoặc không thể sửa từng record một cách đáng tin cậy.
+1. **Retry or resubmit:** fits when a publication is incomplete due to transient errors and the event remains valid.
+2. **Reapply events or refresh a single aggregate:** fits when a reliable historical source exists and handlers can be re-run safely.
+3. **Rebuild generation:** fits when projection logic changed, many records are wrong, or record-by-record repair cannot be done reliably.
 
-Không cập nhật ngược write model chỉ để làm cho nó khớp với projection. Read model là dữ liệu dẫn xuất; nếu projection sai, sửa projection từ nguồn chuẩn. Nếu nguồn chuẩn sai, sửa qua nghiệp vụ hoặc quy trình quản trị dữ liệu tương ứng rồi phát event/audit theo quy định.
+Never update the write model backward just to make it match the projection. Read models are derived data; if a projection is wrong, repair the projection from the canonical source. If the canonical source is wrong, fix it through the proper business or data governance workflow and emit events/audits per policy.
 
-Repair cần idempotent và có audit. Mỗi lần sửa nên lưu:
+Repairs must be idempotent and audited. Each repair should record:
 
 - Reconciliation run ID.
-- Projection name và generation.
-- Aggregate/key bị ảnh hưởng.
-- Giá trị trước và sau.
-- Nguồn hoặc event dùng để tái tính.
-- Lý do, thời điểm và người hoặc job thực hiện.
-- Kết quả xác minh sau repair.
+- Projection name and generation.
+- Affected aggregate/key.
+- Before and after values.
+- Source or event used for recomputation.
+- Reason, timestamp, and executing person or job.
+- Post-repair verification outcome.
 
-Với thay đổi nhiều record, nên tạo generation mới, rebuild, validate và cutover thay vì ghi đè trực tiếp bảng đang phục vụ query. Cách này giúp rollback nếu kết quả sửa không đạt yêu cầu.
+For multi-record changes, create a new generation, rebuild, validate, and cut over instead of overwriting the live serving table in place. This allows rollback if repair results fail verification.
 
-## 9. Thiết kế reconciliation job
+## 9. Designing a reconciliation job
 
-Một job đối soát có thể được tách thành các bước:
+A reconciliation job can be broken into stages:
 
 ~~~text
 Schedule / manual trigger
@@ -231,7 +231,7 @@ Classify discrepancies
                               Verify again
 ~~~
 
-Job cần lưu trạng thái để có thể tiếp tục hoặc điều tra sau khi process dừng. Một bảng run metadata có thể như sau:
+The job should persist state so it can resume or be investigated after a process stops. A run metadata table might look like:
 
 ~~~sql
 CREATE TABLE projection_reconciliation_run (
@@ -247,74 +247,74 @@ CREATE TABLE projection_reconciliation_run (
 );
 ~~~
 
-Một bảng discrepancy riêng có thể lưu khóa bị lệch, loại sai lệch, giá trị hoặc checksum hai phía và trạng thái repair. Không nhất thiết lưu toàn bộ payload nghiệp vụ; chỉ lưu đủ dữ liệu để điều tra mà không sao chép thông tin nhạy cảm không cần thiết.
+A separate discrepancy table can store mismatched keys, discrepancy type, values or checksums from both sides, and repair status. It is unnecessary to copy entire business payloads; store only enough data to investigate without duplicating sensitive information unnecessarily.
 
-Job nên có chế độ **report-only** trước khi bật auto-repair. Trong giai đoạn đầu, thu thập kết quả và xác minh quy tắc so sánh. Sau khi hiểu các loại sai lệch và mức độ an toàn, mới bật repair cho những trường hợp có thể xử lý tự động.
+The job should include a **report-only** mode before enabling auto-repair. Initially, collect findings and verify comparison rules. Only after understanding discrepancy categories and safety levels should you enable automated repair for cases that can be handled safely.
 
-## 10. Đối soát định kỳ và theo yêu cầu
+## 10. Scheduled and on-demand reconciliation
 
-Đối soát có thể chạy theo lịch hoặc được kích hoạt bởi sự cố:
+Reconciliation can run on a schedule or be triggered by incidents:
 
-- **Định kỳ:** kiểm tra toàn bộ hoặc theo partition trong khoảng thời gian xác định để phát hiện drift tích lũy.
-- **Theo sự kiện:** chạy lại đối soát cho aggregate có dấu hiệu bất thường, ví dụ sau retry hoặc khi support báo dữ liệu sai.
-- **Sau triển khai:** kiểm tra projection sau khi thay listener, mapper, schema hoặc cách tính.
-- **Sau rebuild/migration:** xác nhận generation mới khớp với nguồn và đạt watermark.
-- **Theo yêu cầu vận hành:** chạy report-only cho một tenant hoặc một nhóm dữ liệu cần kiểm tra.
+- **Scheduled:** check the full dataset or partitions at fixed intervals to catch accumulating drift.
+- **Event-triggered:** rerun reconciliation for an aggregate showing anomalies, e.g., after retries or when support reports bad data.
+- **Post-deployment:** verify the projection after changing listeners, mappers, schemas, or calculations.
+- **Post-rebuild/migration:** confirm the new generation matches the source and has reached the watermark.
+- **Operational on-demand:** run report-only for a specific tenant or data group needing inspection.
 
-Tần suất phụ thuộc SLA và chi phí. Projection phục vụ số dư hoặc tồn kho có thể cần đối soát thường xuyên hơn một dashboard phân tích không yêu cầu cập nhật tức thời. Không đặt lịch quá dày nếu truy vấn đối soát cạnh tranh tài nguyên với workload nghiệp vụ.
+Frequency depends on SLAs and cost. Projections backing balances or inventory may need more frequent reconciliation than an analytics dashboard that does not require immediate freshness. Do not schedule so aggressively that reconciliation queries compete for resources with core business workloads.
 
-Với tập dữ liệu lớn, có thể chạy incremental reconciliation trên phần dữ liệu thay đổi từ lần chạy trước, đồng thời chạy full reconciliation thưa hơn để phát hiện drift bị bỏ sót. Incremental cần một nguồn change tracking đáng tin cậy; chỉ dựa vào updatedAt có thể bỏ sót cập nhật nếu đồng hồ hoặc precision không đồng nhất.
+For large datasets, run incremental reconciliation over data changed since the last run, alongside less frequent full reconciliations to catch missed drift. Incremental checks require a reliable change-tracking source; relying solely on updatedAt can miss updates if clocks or precision are inconsistent.
 
-## 11. Quan sát và cảnh báo
+## 11. Observability and alerting
 
-Đối soát chỉ có ích khi kết quả được theo dõi và chuyển thành hành động. Nên quan sát:
+Reconciliation is only valuable when outcomes are monitored and turned into action. Track:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Reconciliation run status | Tỷ lệ run thành công, thất bại hoặc bị gián đoạn |
-| Records scanned | Phạm vi dữ liệu đã kiểm tra |
-| Mismatch count/rate | Số lượng và tỷ lệ sai lệch |
-| Mismatch by category | Phân bố lag, missing, duplicate, out-of-order hoặc mapping |
-| Oldest projection lag | Độ trễ lâu nhất của read model |
-| Repair success rate | Tỷ lệ repair đã được xác minh |
-| Reconciliation duration | Chi phí và thời gian đối soát |
-| Unresolved discrepancy age | Sai lệch chưa xử lý đã tồn tại bao lâu |
+| Reconciliation run status | Rate of successful, failed, or interrupted runs |
+| Records scanned | Volume of data inspected |
+| Mismatch count/rate | Number and rate of discrepancies |
+| Mismatch by category | Distribution across lag, missing, duplicate, out-of-order, or mapping |
+| Oldest projection lag | Longest lag observed on the read model |
+| Repair success rate | Rate of verified repairs |
+| Reconciliation duration | Cost and runtime of reconciliation |
+| Unresolved discrepancy age | How long an unhandled discrepancy has persisted |
 
-Cảnh báo cần dựa trên ngưỡng có ý nghĩa nghiệp vụ. Một mismatch đơn lẻ có thể là lag trong cửa sổ eventual consistency; mismatch kéo dài sau watermark hoặc tăng nhanh theo thời gian cần được điều tra. Với projection quan trọng, cảnh báo khi run không hoàn thành hoặc dữ liệu vượt SLA stale.
+Alerts should be based on business-meaningful thresholds. A single mismatch may be normal lag within the eventual consistency window; mismatches persisting past the watermark or growing rapidly over time require investigation. For critical projections, alert when runs fail to complete or data exceeds stale SLAs.
 
-Log nên có run ID, projection name, generation, scope, watermark, key, discrepancy category và repair ID. Không ghi toàn bộ payload hoặc dữ liệu nhạy cảm vào log.
+Logs should include run ID, projection name, generation, scope, watermark, key, discrepancy category, and repair ID. Never log full payloads or sensitive data.
 
-## 12. Kiểm thử đối soát
+## 12. Testing reconciliation
 
-Kiểm thử cần bao gồm cả tình huống đúng và các dạng drift:
+Tests must cover both matching scenarios and drift modes:
 
-1. Tạo write model và projection khớp nhau; reconciliation không báo mismatch.
-2. Cố ý bỏ một record ở projection; job phát hiện missing projection row.
-3. Tạo record thừa; job phát hiện orphan row.
-4. Thay đổi trạng thái hoặc amount; job báo đúng field khác nhau.
-5. Tạo projection lag trước watermark; job đánh dấu pending hoặc chờ thay vì kết luận sai ngay.
-6. Giao lại cùng event; handler idempotent và reconciliation không phát hiện tổng bị nhân đôi.
-7. Gửi event sai thứ tự; version check phát hiện hoặc ngăn trạng thái bị lùi.
-8. Chạy repair rồi đối soát lại; mismatch đã xử lý biến mất và audit được lưu.
-9. Mô phỏng job dừng giữa batch; lần chạy tiếp theo tiếp tục hoặc khởi động lại theo checkpoint an toàn.
-10. Kiểm tra report-only không thay đổi dữ liệu projection hoặc write model.
+1. Create matching write model and projection; reconciliation reports zero mismatches.
+2. Intentionally omit a projection record; job detects the missing projection row.
+3. Insert an extra record; job detects the orphan row.
+4. Change status or amount; job reports the exact differing fields.
+5. Introduce projection lag ahead of the watermark; job marks pending or waits instead of immediately reporting false drift.
+6. Redeliver the same event; idempotent handler and reconciliation show no doubled totals.
+7. Deliver events out of order; version check detects or prevents state regression.
+8. Run repair then re-reconcile; resolved mismatch disappears and audit trail is stored.
+9. Simulate job stopping mid-batch; next run resumes or restarts safely per checkpoint.
+10. Verify report-only mode makes no changes to projection or write-model data.
 
-Với phép tính tiền, so sánh theo quy tắc decimal và rounding đã công bố. Với timestamp, chuẩn hóa timezone và precision trước khi so sánh. Tránh dùng chuỗi format theo locale hoặc so sánh floating point bằng phép bằng tuyệt đối nếu dữ liệu được biểu diễn theo số gần đúng.
+For monetary calculations, compare using published decimal and rounding rules. For timestamps, normalize timezones and precision before comparing. Avoid locale-formatted strings or exact floating-point equality checks when data is represented approximately.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-production checklist
 
-Trước khi bật reconciliation job, xác nhận:
+Before enabling a reconciliation job, confirm:
 
-- Projection và từng trường có nguồn dữ liệu có thẩm quyền rõ ràng.
-- Phạm vi và tần suất đối soát phù hợp với SLA và tải hệ thống.
-- Watermark hoặc snapshot bảo đảm hai phía được so sánh ở trạng thái tương thích.
-- Quy tắc so sánh xử lý đúng null, timezone, decimal, rounding, soft delete và version.
-- Sai lệch được phân loại trước khi chọn retry, repair hay rebuild.
-- Auto-repair chỉ bật cho trường hợp đã chứng minh an toàn và idempotent.
-- Mọi repair có audit, run ID và khả năng xác minh lại.
-- Job có checkpoint, batch limit, timeout và cơ chế tránh chạy trùng.
-- Metric, cảnh báo, dashboard và owner xử lý discrepancy đã được xác định.
-- Có quy trình report-only, rollback và escalation cho sai lệch không thể tự động sửa.
+- The projection and every field have a clear authoritative data source.
+- Reconciliation scope and frequency match SLAs and system load.
+- Watermarks or snapshots ensure both sides are compared in compatible states.
+- Comparison rules handle nulls, timezones, decimals, rounding, soft deletes, and versions properly.
+- Discrepancies are classified before choosing retry, repair, or rebuild.
+- Auto-repair is enabled only for proven safe and idempotent cases.
+- Every repair has an audit trail, run ID, and re-verification capability.
+- The job has checkpoints, batch limits, timeouts, and duplicate-run prevention.
+- Metrics, alerts, dashboards, and discrepancy owners are defined.
+- Report-only, rollback, and escalation procedures exist for discrepancies that cannot be repaired automatically.
 
-Đối soát projection là vòng kiểm soát chất lượng cho read model được cập nhật bằng event. Khi so sánh đúng nguồn, dùng watermark tương thích, phân loại nguyên nhân và repair có audit, ứng dụng có thể phát hiện drift sớm mà không làm ảnh hưởng dữ liệu nghiệp vụ có thẩm quyền. Kết quả đối soát cũng cung cấp bằng chứng để quyết định khi nào cần retry, sửa projection riêng lẻ hoặc rebuild toàn bộ generation.
+Projection reconciliation is the quality control loop for event-updated read models. By comparing against the right sources, using compatible watermarks, classifying root causes, and performing audited repairs, an application can detect drift early without disturbing authoritative business data. Reconciliation results also provide the evidence needed to decide when to retry, repair individual projections, or rebuild an entire generation.
 

@@ -1,46 +1,46 @@
-# Theo dõi thời lượng và lỗi thao tác
+# Monitoring Operation Duration and Errors
 
-> **Chương:** Quan sát VectorStore  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking, kiểm thử RAG/tool calling; đồng thời đo metrics, traces, chi phí và độ trễ để giải thích sự suy giảm giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** VectorStore Observability  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI application quality using datasets, relevance, fact checking, and RAG/tool-calling testing; while measuring metrics, traces, cost, and latency to explain regressions across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích **phạm vi đo thời lượng** của các thao tác `add`, `query` và `delete` trong `VectorStore`, phân biệt với thời lượng embedding, retrieval workflow và phản hồi RAG đầu cuối.
-2. Đọc metric/timer và trace do Spring AI–Micrometer tạo ra; hiểu `count`, `sum`, `max`, active operations, histogram và p95.
-3. Phân biệt **thành công kỹ thuật**, **thất bại kỹ thuật**, **trả kết quả rỗng hợp lệ** và **thất bại về chất lượng retrieval**.
-4. Ghi nhận lỗi theo thao tác bằng mã có tập giá trị hữu hạn, theo dõi retry, timeout, throttling, queue và các triệu chứng backend.
-5. Viết mã Java bọc workflow quanh `VectorStore`, thêm metric ứng dụng và unit test mà không nhân đôi timer mặc định của Spring AI.
-6. Thiết kế dashboard, cảnh báo và quy trình điều tra liên kết thời lượng/lỗi với recall@K, groundedness, citation, token, chi phí và phiên bản pipeline.
+1. Explain the **measurement scope** of `add`, `query`, and `delete` operations in `VectorStore`, distinguishing them from embedding duration, retrieval workflows, and end-to-end RAG response latency.
+2. Read metrics/timers and traces produced by Spring AI–Micrometer; understand `count`, `sum`, `max`, active operations, histograms, and p95.
+3. Distinguish **technical success**, **technical failure**, **valid empty results**, and **retrieval quality failures**.
+4. Record operation errors using finite-value codes, tracking retries, timeouts, throttling, queues, and backend symptoms.
+5. Write Java code wrapping a workflow around `VectorStore`, adding application metrics and unit tests without duplicating Spring AI's default timers.
+6. Design dashboards, alerts, and investigation workflows linking duration/errors to recall@K, groundedness, citations, tokens, cost, and pipeline versions.
 
-## 1. Vì sao cần theo dõi riêng thời lượng và lỗi VectorStore?
+## 1. Why Monitor VectorStore Duration and Errors Separately?
 
-Một trợ lý Spring AI dựa trên RAG thường phải truy xuất tài liệu trước khi gọi ChatModel. Khi người dùng phản ánh "câu trả lời chậm và sai", lỗi có thể ở nhiều tầng:
+A RAG-based Spring AI assistant typically retrieves documents before calling `ChatModel`. When users report "answers are slow and wrong", the issue may span multiple layers:
 
-- Embedding query gọi provider bị timeout.
-- Vector database chậm vì index, filter hoặc tải tăng.
-- VectorStore query trả rỗng nhưng không có exception; người dùng cần tài liệu mà hệ thống không lấy được.
-- Retriever trả đúng tài liệu, nhưng bước rerank hoặc cắt context loại mất nguồn quan trọng.
-- ChatModel nhận đầy đủ bằng chứng nhưng vẫn suy diễn sai hoặc mất thời gian sinh câu trả lời.
-- Tool gọi thêm nhiều vòng, làm tăng tổng latency dù VectorStore không chậm.
+- Query embedding calls to the provider timed out.
+- The vector database was slow due to indexes, filters, or increased load.
+- The VectorStore query returned empty without exceptions; the user needed documents the system failed to retrieve.
+- The retriever returned the right documents, but reranking or context truncation dropped key sources.
+- `ChatModel` received full evidence yet still hallucinated or took long to generate the answer.
+- Tools ran multiple extra rounds, inflating total latency even though VectorStore was fast.
 
-Vì vậy **độ trễ VectorStore**, **tình trạng lỗi thao tác**, **chất lượng retrieval** và **chất lượng câu trả lời cuối** là bốn tín hiệu liên quan nhưng không thay thế nhau.
+Therefore, **VectorStore latency**, **operation error status**, **retrieval quality**, and **final answer quality** are four related signals that cannot replace one another.
 
-| Vấn đề người dùng thấy | Điều metrics VectorStore có thể phát hiện | Điều vẫn cần kiểm tra |
+| User-Visible Symptom | What VectorStore Metrics Reveal | What Still Needs Inspection |
 |---|---|---|
-| Câu trả lời lâu | `query` latency/p95 tăng, active operations tăng | Embedding, rerank, ChatModel và tool spans |
-| Không có nguồn trích dẫn | Query trả rỗng hoặc ít tài liệu | Gold documents, filter, prompt assembly |
-| Trích dẫn sai tài liệu | `query` vẫn có thể thành công | Document IDs thực sự cấp cho model, citation evaluator |
-| Nạp tài liệu mới không tìm thấy | `add` latency/error và indexing lag | Dữ liệu thực đã index, model embedding và consistency |
-| Tài liệu đã xóa vẫn xuất hiện | `delete` có thể trả success | Cache, replica, hậu kiểm theo ID, tính nhất quán |
-| Lỗi xảy ra sau deploy | Count/error rate theo operation và backend | Cấu hình, index version, query filter, model version |
+| Slow answers | `query` latency/p95 rises, active operations rise | Embedding, rerank, ChatModel, and tool spans |
+| Missing citations | Query returns empty or too few documents | Gold documents, filters, prompt assembly |
+| Wrong document cited | `query` may still succeed | Document IDs actually sent to the model, citation evaluator |
+| Newly ingested docs not found | `add` latency/errors and indexing lag | Actually indexed data, embedding model, and consistency |
+| Deleted docs still appear | `delete` may report success | Caches, replicas, ID post-verification, consistency |
+| Errors after deploy | Count/error rate by operation and backend | Config, index version, query filter, model version |
 
-**Điểm chính:** Không được kết luận "RAG đạt chất lượng" chỉ vì timer của `query` thấp; cũng không thể kết luận backend hỏng nếu truy vấn trả danh sách rỗng hợp lệ.
+**Key takeaway:** Never conclude "RAG quality is good" simply because the `query` timer is low; nor conclude the backend is broken if a query legitimately returns an empty list.
 
-## 2. Phạm vi một phép đo: đo đúng tầng
+## 2. Scope of a Measurement: Measuring the Right Layer
 
-Giả sử một request trải qua các bước:
+Suppose a request passes through these steps:
 
 ```mermaid
 flowchart TD
@@ -57,82 +57,82 @@ flowchart TD
   H -. "Evaluation results" .-> I
 ```
 
-Trong triển khai cụ thể, việc tạo embedding query có thể được gọi *bên trong* phương thức `similaritySearch` của VectorStore, không nhất thiết là bước riêng nằm trước nó. Sơ đồ mô tả luồng logic, còn **phạm vi timer thực tế phụ thuộc implementation**. Hãy kiểm tra trace/span tree trước khi quy một đoạn thời gian cho embedding hay backend.
+In a concrete implementation, query embedding generation may be invoked *inside* VectorStore's `similaritySearch` method rather than as a separate preceding step. The diagram shows the logical flow, while **actual timer scope depends on the implementation**. Inspect the trace/span tree before attributing a duration slice to embedding versus backend.
 
-### 2.1. Bốn loại thời lượng thường có
+### 2.1. Four Common Duration Types
 
-| Tên do ứng dụng định nghĩa | Đầu và cuối phép đo | Phép đo trả lời câu hỏi |
+| Application-Defined Name | Start and End of Measurement | Question Answered |
 |---|---|---|
-| `vectorOperationDuration` | Ranh giới method/instrumentation `VectorStore` | Một lần gọi `add/query/delete` mất bao lâu? |
-| `retrievalWorkflowDuration` | Từ lúc bắt đầu retrieval đến khi có tập context được chọn | Embedding, query, rerank/filter và chuẩn bị context mất bao lâu? |
-| `applicationResponseDuration` | Từ lúc nhận request đến khi trả response | Người dùng phải đợi bao lâu? |
-| `evaluationDuration` | Từ lúc chạy evaluator đến khi có phán quyết | Hệ thống chấm tiêu tốn bao nhiêu thời gian? |
+| `vectorOperationDuration` | `VectorStore` method/instrumentation boundary | How long did one `add/query/delete` call take? |
+| `retrievalWorkflowDuration` | From retrieval start until context selection completes | How long did embedding, query, rerank/filter, and context prep take? |
+| `applicationResponseDuration` | From receiving the request until returning the response | How long did the user wait? |
+| `evaluationDuration` | From starting an evaluator until obtaining a verdict | How much time did grading consume? |
 
-Với thời lượng lồng nhau:
+With nested durations:
 
 ```text
 Application request:    1,800 ms
   Retrieval workflow:     420 ms
     VectorStore query:     180 ms
-      (Embedding/DB tùy implementation)
+      (Embedding/DB depending on implementation)
   ChatModel generation: 1,250 ms
   Other work:             130 ms
 ```
 
-Số liệu chỉ minh họa. Không cộng `1,800 + 420 + 180` vì các khoảng thời gian đã **bao nhau**. Để chia nhỏ nguyên nhân, cần biết hierarchy của spans và sử dụng thời gian riêng của từng bước; với các nhánh chạy song song, tổng durations cũng có thể lớn hơn wall-clock của request.
+Numbers are illustrative only. Do not sum `1,800 + 420 + 180` because these intervals **overlap**. To break down root causes, inspect the span hierarchy and use each step's own duration; when branches execute in parallel, the sum of durations can also exceed request wall-clock time.
 
-### 2.2. Latency, throughput và concurrency
+### 2.2. Latency, Throughput, and Concurrency
 
-Một hệ thống có latency tốt khi ít tải vẫn có thể chậm dưới tải thực. Cần xem cùng lúc:
+A system with good latency under light load can still degrade under real traffic. Watch these together:
 
-- **Latency:** thời gian một operation hoàn tất, thường dùng p50, p95, p99 trên cửa sổ mẫu rõ ràng.
-- **Throughput:** số operation mỗi giây (RPS/ops/s), tính từ timer count hoặc counter thích hợp.
-- **Concurrency:** số operation đang thực thi hoặc active count; có thể đi cùng queue depth/backpressure.
-- **Error/timeout rate:** tỷ lệ lỗi trên số attempt cùng phạm vi.
-- **Result count:** số document `query` thực sự trả về, không đồng nghĩa với `topK`.
-- **End-to-end impact:** p95 application latency và coverage/chất lượng RAG.
+- **Latency:** time to complete an operation, typically p50, p95, p99 over a clear sample window.
+- **Throughput:** operations per second (RPS/ops/s), derived from timer counts or appropriate counters.
+- **Concurrency:** operations currently executing or active count; may accompany queue depth/backpressure.
+- **Error/timeout rate:** error ratio over attempts in the same scope.
+- **Result count:** actual documents returned by `query`, not synonymous with `topK`.
+- **End-to-end impact:** p95 application latency and RAG coverage/quality.
 
-Thời gian tăng khi throughput tăng có thể là dấu hiệu backend bị bão hòa, connection pool hạn chế, index bị tranh chấp hoặc provider embedding quá chậm. Không chẩn đoán chỉ từ một biểu đồ.
+Latency rising alongside throughput can indicate backend saturation, constrained connection pools, index contention, or a slow embedding provider. Never diagnose from a single chart alone.
 
-## 3. Spring AI VectorStore observation và các thuộc tính
+## 3. Spring AI VectorStore Observations and Attributes
 
-Spring AI cung cấp Micrometer Observation cho các hoạt động VectorStore, với tên được tài liệu mô tả:
+Spring AI provides Micrometer Observations for VectorStore operations, documented under the name:
 
 ```text
 db.vector.client.operation
 ```
 
-Giá trị `db.operation.name` tương ứng thao tác `add`, `upsert`, `delete` hoặc `query`. Phương thức Java `similaritySearch(...)` được quan sát theo ngữ nghĩa thao tác **`query`**, không phải chuỗi `similaritySearch`.
+The `db.operation.name` value corresponds to `add`, `upsert`, `delete`, or `query`. The Java method `similaritySearch(...)` is observed under the **`query`** operation semantics, not the string `similaritySearch`.
 
-| Key | Loại / vai trò | Ví dụ |
+| Key | Type / Role | Example |
 |---|---|---|
-| `db.operation.name` | Low cardinality: loại thao tác | `query` |
-| `db.system` | Low cardinality: hệ lưu trữ | `pg_vector` hoặc giá trị backend cung cấp |
-| `spring.ai.kind` | Low cardinality: thành phần Spring AI | `vector_store` |
-| `db.collection.name` | Thông tin collection, thường high cardinality | `support_documents` |
-| `db.namespace` | Namespace nếu backend cung cấp, thường high cardinality | `support` |
-| `db.vector.query.top_k` | Cấu hình truy vấn nếu được ghi trong trace | `5` |
-| `db.vector.query.similarity_threshold` | Ngưỡng similarity truy vấn | `0.7` |
+| `db.operation.name` | Low cardinality: operation type | `query` |
+| `db.system` | Low cardinality: storage system | `pg_vector` or backend-supplied value |
+| `spring.ai.kind` | Low cardinality: Spring AI component | `vector_store` |
+| `db.collection.name` | Collection info, typically high cardinality | `support_documents` |
+| `db.namespace` | Namespace if provided by backend, typically high cardinality | `support` |
+| `db.vector.query.top_k` | Query config if recorded in trace | `5` |
+| `db.vector.query.similarity_threshold` | Query similarity threshold | `0.7` |
 
-Một số key có thể **không xuất hiện** tùy backend, phiên bản, cách instrument, exporter hoặc chính sách redaction. Không tự khẳng định collection/namespace sai vì không thấy field trong trace.
+Some keys may **not appear** depending on backend, version, instrumentation, exporter, or redaction policies. Do not assume collection/namespace is wrong simply because a field is missing from a trace.
 
-### 3.1. Dữ liệu nào không nên thành metric tags?
+### 3.1. What Data Should Not Become Metric Tags?
 
-Không đặt nguyên văn `query`, danh sách document, prompt, tenant ID tùy ý, user ID hoặc raw filter thành tags; những giá trị này vừa có khả năng nhạy cảm vừa gây nổ cardinality.
+Never turn verbatim `query`, document lists, prompts, arbitrary tenant IDs, user IDs, or raw filters into tags; these values can both be sensitive and cause cardinality explosions.
 
-Nên dùng các nhãn hữu hạn đã được kiểm soát như:
+Use controlled finite tags such as:
 
 - `db.operation.name`: `add`/`query`/`delete`.
-- `db.system`: họ backend.
-- `app.store.role`: `policy-search` hoặc `operations-search` nếu ứng dụng định nghĩa hữu hạn.
-- `outcome`: `success`/`error` trên metric ứng dụng riêng.
-- `error.category`: một nhóm lỗi cố định, không phải class/message tùy ý.
+- `db.system`: backend family.
+- `app.store.role`: `policy-search` or `operations-search` if defined as a finite set by the application.
+- `outcome`: `success`/`error` on application-specific metrics.
+- `error.category`: a fixed error group, not arbitrary exception classes/messages.
 
-Nếu cần xem tài liệu, query text hoặc filter để điều tra một ca, lưu tham chiếu `runId`/`traceId` đến evidence store có ACL và retention; không biến toàn bộ payload thành metric dimensions.
+When you need to inspect documents, query text, or filters to investigate a case, store `runId`/`traceId` references to an ACL- and retention-governed evidence store; do not turn entire payloads into metric dimensions.
 
-## 4. Đọc timer, active operations và histogram
+## 4. Reading Timers, Active Operations, and Histograms
 
-Với Micrometer + Prometheus, tên timer có thể được xuất thành các series tương ứng với `db.vector.client.operation`:
+With Micrometer + Prometheus, timer names may be exported as series corresponding to `db.vector.client.operation`:
 
 ```text
 db_vector_client_operation_seconds_count
@@ -141,19 +141,19 @@ db_vector_client_operation_seconds_max
 db_vector_client_operation_active_count
 ```
 
-Đây là **dạng tên export minh họa theo convention**; cần mở `/actuator/prometheus` hoặc backend thực tế để xác minh tên và labels đã phát ra. Registry, version và các meter filters có thể làm tên khác đi.
+These are **illustrative export names following conventions**; inspect `/actuator/prometheus` or your actual backend to verify emitted names and labels. Registry type, versions, and meter filters can alter the exact names.
 
-### 4.1. Ý nghĩa đúng của từng series
+### 4.1. Proper Meaning of Each Series
 
-| Dữ liệu | Diễn giải đúng | Điều không được suy ra |
+| Series | Correct Interpretation | What Must Not Be Inferred |
 |---|---|---|
-| `_seconds_count` | Số lần timer đã ghi phép đo hoàn tất | Không mặc nhiên là số request người dùng |
-| `_seconds_sum` | Tổng duration đã ghi, đơn vị giây | Không phải latency của một lượt cụ thể |
-| `_seconds_max` | Giá trị tối đa trong cửa sổ của registry/timer | Không phải p95 |
-| `_active_count` | Số phép quan sát đang hoạt động tại thời điểm đo nếu meter được hỗ trợ | Không bằng queue depth, không bằng throughput |
-| `_seconds_bucket` | Các bucket độ trễ nếu histogram được xuất | Không tự có khi chưa bật histogram |
+| `_seconds_count` | Number of completed timer measurements recorded | Not automatically the user request count |
+| `_seconds_sum` | Total recorded duration, in seconds | Not the latency of a single call |
+| `_seconds_max` | Maximum value in the registry/timer window | Not p95 |
+| `_active_count` | Observations currently active at measurement time if supported | Not equal to queue depth or throughput |
+| `_seconds_bucket` | Latency buckets if histograms are exported | Not present unless histograms are enabled |
 
-Để tính số operation mỗi giây cho từng loại:
+To compute operations per second by type:
 
 ```promql
 sum by (db_operation_name) (
@@ -161,7 +161,7 @@ sum by (db_operation_name) (
 )
 ```
 
-Tính **latency trung bình** theo operation (đơn vị giây):
+Compute **average latency** by operation (in seconds):
 
 ```promql
 sum by (db_operation_name) (
@@ -173,19 +173,19 @@ sum by (db_operation_name) (
 )
 ```
 
-Nếu 5 phút không có operation, mẫu số bằng 0 và truy vấn có thể trả kết quả không xác định/không có dữ liệu. Không nên thay số này bằng `0 ms` rồi kết luận service cực nhanh. Cũng cần quan sát lượng mẫu khi đánh giá một thay đổi nhỏ.
+If zero operations occur over 5 minutes, the denominator is 0 and the query may return undefined/no data. Do not replace this with `0 ms` and conclude the service is ultra-fast. Also check sample volume before interpreting small deltas.
 
-### 4.2. p95 và sự khác biệt với maximum
+### 4.2. p95 and How It Differs from Maximum
 
-Với n durations đã sắp xếp tăng dần, một cách định nghĩa percentile (nearest rank) là:
+For n sorted ascending durations, one percentile definition (nearest rank) is:
 
 \[
 \mathrm{p95} = x_{\lceil 0.95n\rceil}.
 \]
 
-Điều này không giống giá trị lớn nhất, trừ tình huống tập mẫu rất nhỏ hoặc phân bố đặc biệt.
+This is not the same as the maximum value, except for very small sample sets or unusual distributions.
 
-Nếu bật histogram cho meter có tên `db.vector.client.operation` và exporter cung cấp `_bucket`:
+If histograms are enabled for the meter named `db.vector.client.operation` and the exporter emits `_bucket`:
 
 ```promql
 histogram_quantile(
@@ -196,9 +196,9 @@ histogram_quantile(
 )
 ```
 
-Histogram tính **ước lượng phân vị**, có sai số phụ thuộc bucket và lượng mẫu. Không viết query p95 lên `_seconds_max` rồi gọi đó là p95.
+Histograms compute **percentile estimates**, with error margins depending on bucket boundaries and sample count. Never query `_seconds_max` and label it p95.
 
-Ví dụ cấu hình Spring Boot khi cần histogram trên tên meter:
+Example Spring Boot configuration when histograms are needed on a meter name:
 
 ```yaml
 management:
@@ -208,106 +208,106 @@ management:
         "[db.vector.client.operation]": true
 ```
 
-YAML thể hiện property có tên meter dạng dấu chấm trong map của Spring Boot; khi sử dụng phải kiểm tra binding/configuration đúng phiên bản Spring Boot và sự tồn tại của `_bucket` trong exporter. Bật histogram cho quá nhiều tag combinations hoặc bucket range rộng có thể tăng chi phí metrics.
+The YAML shows a dotted meter name property inside a Spring Boot map; verify exact property binding for your Spring Boot version and confirm `_bucket` series exist in the exporter. Enabling histograms across too many tag combinations or wide bucket ranges can increase metrics cost.
 
-### 4.3. Có cần p99 không?
+### 4.3. Do You Need p99?
 
-p99 giúp thấy tail latency, nhưng ở số mẫu thấp nó có thể bị nhiễu hoặc thiếu ổn định. Nên theo dõi:
+p99 highlights tail latency, but at low sample counts it can be noisy or unstable. Track:
 
-- p50 để biết phần lớn truy vấn có chậm không;
-- p95 để theo dõi tail phổ biến;
-- p99 khi lưu lượng đủ lớn và rủi ro người dùng cuối đòi hỏi;
-- số mẫu, error rate và active operations cùng với các phân vị.
+- p50 to see if most queries are slow;
+- p95 to monitor typical tail behavior;
+- p99 when traffic is high enough and end-user risk warrants it;
+- sample counts, error rates, and active operations alongside percentiles.
 
-Đối với `add` theo batch lớn, so p95 giữa các batch khác kích thước có thể không công bằng. Cần phân nhóm batch size hoặc chuẩn hóa workload trước khi kết luận hiệu năng suy giảm.
+For large batched `add` calls, comparing p95 across differing batch sizes can be unfair. Group by batch size or normalize workload before declaring a performance regression.
 
-## 5. Lỗi nào thuộc VectorStore và lỗi nào thuộc chất lượng RAG?
+## 5. Which Errors Belong to VectorStore vs. RAG Quality?
 
-Một quan sát thao tác thành công chỉ xác nhận lời gọi hoàn tất theo hợp đồng của implementation. Nó không tự kết luận rằng kết quả đáp ứng câu hỏi.
+A successful operation observation only confirms the call completed per the implementation contract. It does not conclude that the results answer the question.
 
-| Tình huống | Trạng thái operation | Trạng thái chất lượng / dữ liệu | Vì sao |
+| Situation | Operation Status | Quality / Data Status | Why |
 |---|---|---|---|
-| `query` ném lỗi kết nối đến vector database | ERROR | Retrieval chưa có kết quả | Lỗi kỹ thuật backend/network |
-| `query` bị deadline timeout | ERROR/TIMEOUT ở tầng gọi | Chưa thể kết luận retrieval relevance | Lỗi hạ tầng hoặc quá tải |
-| `query` trả `[]` hợp lệ với câu không có nguồn | SUCCESS | Có thể PASS hành vi không có nguồn | Không phải lỗi hạ tầng |
-| `query` trả `[]` nhưng dataset có gold document | SUCCESS | Retrieval recall FAIL | Sai index/filter/embedding hoặc dữ liệu thiếu |
-| `query` trả 5 document nhưng không tài liệu nào đúng | SUCCESS | Retrieval relevance/recall FAIL | Kết quả tìm không hữu ích |
-| `add` kết thúc nhưng dữ liệu không thể tìm sau khi index ổn định | Có thể SUCCESS | Indexing/integrity FAIL | Cần hậu kiểm |
-| `delete` kết thúc nhưng source còn trong cache | Có thể SUCCESS | Post-delete verification chưa đạt | Cần xem scope và consistency |
-| Judge fact checking bị timeout | VectorStore có thể SUCCESS | **Evaluation ERROR**, không phải FAIL VectorStore | Hệ thống chấm không có phán quyết |
-| Document trong context không hỗ trợ câu trả lời | VectorStore có thể SUCCESS | Groundedness FAIL | Lỗi ở retrieval hoặc generation cần điều tra |
+| `query` throws a connection error to the vector DB | ERROR | Retrieval has no result | Backend/network technical error |
+| `query` hits deadline timeout | ERROR/TIMEOUT at caller layer | Retrieval relevance inconclusive | Infrastructure error or overload |
+| `query` validly returns `[]` for a no-source question | SUCCESS | May PASS no-source behavior | Not an infrastructure error |
+| `query` returns `[]` yet dataset has gold documents | SUCCESS | Retrieval recall FAIL | Wrong index/filter/embedding or missing data |
+| `query` returns 5 docs, none relevant | SUCCESS | Retrieval relevance/recall FAIL | Retrieved results are unhelpful |
+| `add` finishes, data unsearchable after index settles | May be SUCCESS | Indexing/integrity FAIL | Needs post-write verification |
+| `delete` finishes, source remains in cache | May be SUCCESS | Post-delete verification incomplete | Check scope and consistency |
+| Fact-checking judge times out | VectorStore may SUCCESS | **Evaluation ERROR**, not VectorStore FAIL | Grading system yielded no verdict |
+| Docs in context do not support the answer | VectorStore may SUCCESS | Groundedness FAIL | Retrieval or generation bug requiring investigation |
 
-### 5.1. Đừng suy lỗi từ số lượng kết quả
+### 5.1. Do Not Infer Errors from Result Count
 
-`topK=5` là số kết quả tối đa được yêu cầu, không phải nghĩa vụ trả đúng 5. Filter, threshold và tập dữ liệu nhỏ có thể khiến query trả 0–4 document mà hoàn toàn hợp lệ.
+`topK=5` is the maximum requested count, not a mandate to return exactly 5. Filters, thresholds, and small datasets can cause queries to legitimately return 0–4 documents.
 
-Số document trả về là chỉ số hữu ích để phát hiện hồi quy, nhưng cần tập dữ liệu nhãn chuẩn:
+Returned document count is useful for spotting regressions, but labeled ground-truth datasets are needed:
 
 \[
 \mathrm{Recall@K} = \frac{|G \cap R_K|}{|G|}, \quad |G|>0,
 \]
 
-trong đó `G` là tập tài liệu thực sự liên quan trong bộ dữ liệu chuẩn, `R_K` là top K. Với `G = ∅`, phép chia không xác định; nên chấm hành vi không bịa nguồn hoặc quy tắc khác.
+where `G` is the set of truly relevant documents in the gold dataset and `R_K` is the top K. When `G = ∅`, division is undefined; evaluate abstention behavior or another rule instead.
 
-### 5.2. Ba cách nhìn một lỗi `query`
+### 5.2. Three Ways to View a `query` Failure
 
-**Lớp kỹ thuật:** Lời gọi có ném exception? Mất bao lâu? Có retry hoặc 429/503?
+**Technical layer:** Did the call throw an exception? How long did it take? Were there retries or 429/503 responses?
 
-**Lớp retrieval:** Trong kết quả có đúng ID tài liệu chuẩn? Rank có giảm? Tenant filter đúng?
+**Retrieval layer:** Are the gold document IDs in the results? Did rank drop? Is the tenant filter correct?
 
-**Lớp sinh trả lời:** Trong tài liệu thực sự cấp cho model, có thông tin để trả lời? Model có trích dẫn đúng và giữ factual correctness?
+**Generation layer:** Within documents actually given to the model, is the answering information present? Did the model cite accurately and stay factually correct?
 
-Ví dụ `query p95=40ms` và `Recall@5=0.3` không mâu thuẫn: backend nhanh nhưng lấy sai nguồn. Ngược lại, `query p95=500ms` và `Recall@5=1.0` có thể là chất lượng retrieval tốt nhưng hiệu năng không đạt.
+For example, `query p95=40ms` and `Recall@5=0.3` are not contradictory: the backend is fast yet retrieves the wrong sources. Conversely, `query p95=500ms` and `Recall@5=1.0` may indicate good retrieval quality but unacceptable performance.
 
-## 6. Thiết kế taxonomy lỗi thao tác và cách đếm
+## 6. Designing an Operation Error Taxonomy and Counting Method
 
-Một metric báo "error count" chỉ hữu ích khi biết **lỗi ở tầng nào** và **mẫu số là gì**.
+An "error count" metric is only actionable when you know **which layer failed** and **what the denominator is**.
 
-### 6.1. Các nhóm lỗi thực tế
+### 6.1. Practical Error Categories
 
-| Error category do ứng dụng đề xuất | Ví dụ | Có thể retry? | Cần điều tra |
+| Application-Proposed Error Category | Examples | Retryable? | What to Investigate |
 |---|---|---|---|
-| `NETWORK` | Kết nối/reset đến backend | Có thể | DNS, pool, load balancer, network |
-| `TIMEOUT` | Backend/query vượt timeout | Có thể, giới hạn | Query plan, index, contention, client deadline |
-| `RATE_LIMIT` | Backend/provider trả 429 hoặc throttling | Có, backoff+jitter | Quota, concurrency, provider |
-| `AUTH` | Sai credential, 401/403 | Thường không | Permission, token, tenant routing |
-| `CONFIG` | Sai collection/index name, vector dimension | Thường không | Deployment và schema manifest |
-| `INVALID_REQUEST` | Filter hoặc query sai hợp đồng | Không nếu input không đổi | Validation, filter builder |
-| `RESOURCE_LIMIT` | Pool/queue đầy, memory pressure | Sau khi giảm tải | Capacity và bulkhead |
-| `BACKEND_UNAVAILABLE` | 503 hay service mất kết nối | Có giới hạn | Backend health và sự cố vận hành |
-| `UNKNOWN` | Chưa phân loại được | Theo điều tra | Ghi exception an toàn để rà soát |
+| `NETWORK` | Connection error/reset to backend | Possibly | DNS, pools, load balancer, network |
+| `TIMEOUT` | Backend/query exceeded timeout | Possibly, bounded | Query plan, index, contention, client deadline |
+| `RATE_LIMIT` | Backend/provider returned 429 or throttling | Yes, backoff+jitter | Quotas, concurrency, provider |
+| `AUTH` | Bad credentials, 401/403 | Usually no | Permissions, tokens, tenant routing |
+| `CONFIG` | Wrong collection/index name, vector dimension | Usually no | Deployment and schema manifest |
+| `INVALID_REQUEST` | Malformed filter or query contract violation | No if input unchanged | Validation, filter builder |
+| `RESOURCE_LIMIT` | Pool/queue full, memory pressure | After shedding load | Capacity and bulkheads |
+| `BACKEND_UNAVAILABLE` | 503 or disconnected service | Bounded yes | Backend health and operational incidents |
+| `UNKNOWN` | Unclassified | Per investigation | Log exceptions safely for review |
 
-Các category này là **đề xuất của ứng dụng**, không phải danh sách exception hoặc tag chuẩn mà mọi VectorStore implementation đều phát ra. Có thể chuyển lỗi provider-specific sang taxonomy này trong adapter phù hợp. Tránh đưa tên class exception tùy ý làm metric label nếu có nguy cơ cardinality lớn; có thể ghi exception chi tiết trong trace/log có quyền.
+These categories are **application proposals**, not a standard list of exceptions or tags emitted by every VectorStore implementation. Provider-specific errors can be mapped to this taxonomy in an appropriate adapter. Avoid placing arbitrary exception class names as metric labels if cardinality could grow; log detailed exceptions in protected traces/logs.
 
-### 6.2. Success, error, timeout và cancellation
+### 6.2. Success, Error, Timeout, and Cancellation
 
-Nên định nghĩa rõ bốn outcome nếu app có timeout riêng:
+Explicitly define four outcomes if the app enforces its own timeouts:
 
-- `success`: operation hoàn tất theo hợp đồng.
-- `error`: operation ném lỗi hoặc trả failure rõ ràng.
-- `timeout`: request của ứng dụng hết deadline và chưa có phán quyết hoàn tất.
-- `cancelled`: scheduler/người dùng chủ động hủy request.
+- `success`: operation completed per contract.
+- `error`: operation threw an error or returned an explicit failure.
+- `timeout`: application request exceeded its deadline without a completed verdict.
+- `cancelled`: scheduler/user actively cancelled the request.
 
-Nếu runtime chỉ ghi một metric success/error, không tự tạo category thứ ba giả mà chưa có cơ sở đo. Khi app có deadline bên ngoài, có thể xảy ra **outer timeout** trong khi operation backend vẫn tiếp tục và sau đó thành công. Tách **request outcome** và **backend attempt outcome** để tránh đếm cùng một lượt hai lần hoặc tưởng rằng `cancel(true)` đã chắc chắn ngừng tác vụ.
+If the runtime only records success/error, do not fabricate a third category without actual measurement. With an outer application deadline, an **outer timeout** can occur while the backend operation continues and later succeeds. Separate **request outcome** from **backend attempt outcome** to avoid double counting or assuming `cancel(true)` guaranteed immediate task termination.
 
-### 6.3. Attempt rate khác logical request rate
+### 6.3. Attempt Rate Differs from Logical Request Rate
 
-Ví dụ một request RAG gọi `similaritySearch`; lần đầu timeout, lần hai thành công.
+For example, a RAG request calls `similaritySearch`; the first attempt times out, and the second succeeds.
 
-| Đơn vị thống kê | Số thành công | Số lỗi | Mẫu số |
+| Accounting Unit | Successes | Errors | Denominator |
 |---|---:|---:|---:|
 | **Backend attempts** | 1 | 1 | 2 calls |
 | **Logical user request** | 1 | 0 | 1 request |
 
-Hai con số đều có ích nhưng đo thứ khác nhau. Nếu dashboard dùng count của `db.vector.client.operation`, nó gần với số **operation attempts đã instrument**, không phải số request người dùng. Khi quyết định SLA của ứng dụng, phải đếm trên request IDs và trạng thái trả lời cuối, không lấy timer count làm mẫu số một cách mù quáng.
+Both numbers are useful, yet they measure different things. If a dashboard uses the count of `db.vector.client.operation`, that is closer to **instrumented operation attempts**, not user requests. For application SLAs, count against request IDs and final response status rather than blindly using timer counts as the denominator.
 
-## 7. Java: quan sát lỗi/độ trễ mà không nhân đôi timer VectorStore
+## 7. Java: Observing Errors and Latency Without Duplicating VectorStore Timers
 
-Một giải pháp tốt là để Spring AI instrument các lời gọi `VectorStore` của nó, còn ứng dụng bọc một **observation workflow** và ghi metric **outcome/result count** riêng. Không tạo thêm timer trùng tên `db.vector.client.operation`.
+A clean approach is letting Spring AI instrument its `VectorStore` calls while the application wraps a **workflow observation** and records separate **outcome/result count** metrics. Do not create a second timer also named `db.vector.client.operation`.
 
-Ví dụ Java 17+ sau minh họa nguyên tắc này. Các metric `app.vectorstore...` là **metric tự định nghĩa**, không phải metric mặc định Spring AI.
+The following Java 17+ example illustrates this principle. The `app.vectorstore...` metrics are **custom application metrics**, not default Spring AI metrics.
 
-### 7.1. Service quan sát ba thao tác
+### 7.1. Service Observing the Three Operations
 
 ```java
 import java.util.List;
@@ -339,12 +339,12 @@ public final class VectorOperationHealth {
         this.meters = Objects.requireNonNull(meters);
         this.resultsPerQuery = DistributionSummary
                 .builder("app.vectorstore.query.result.count")
-                .description("Số tài liệu thực tế trong một query thành công")
+                .description("Actual number of documents in a successful query")
                 .register(meters);
     }
 
-    // 'operation' chỉ nhận các literal nội bộ add/query/delete.
-    // Không truyền query text, raw filter hoặc tenant ID làm tag.
+    // 'operation' only accepts internal literals add/query/delete.
+    // Do not pass query text, raw filter, or tenant ID as tags.
     private <T> T track(String operation, Supplier<T> call) {
         return Observation.createNotStarted(
                         "app.vectorstore.workflow", observations)
@@ -363,7 +363,7 @@ public final class VectorOperationHealth {
                                 "app.vectorstore.operation.outcomes",
                                 "operation", operation,
                                 "outcome", "error").increment();
-                        // Observation thấy exception; không nuốt lỗi.
+                        // Observation sees the exception; do not swallow the error.
                         throw exception;
                     }
                 });
@@ -382,7 +382,7 @@ public final class VectorOperationHealth {
         List<Document> result = track("query", () ->
                 Objects.requireNonNull(
                         vectorStore.similaritySearch(request),
-                        "VectorStore không được trả null"));
+                        "VectorStore must not return null"));
 
         resultsPerQuery.record(result.size());
         if (result.isEmpty()) {
@@ -401,23 +401,23 @@ public final class VectorOperationHealth {
 }
 ```
 
-Đoạn code **không xử lý quyền xóa**: đó là trách nhiệm của API/service gọi trước khi đến `delete()`. Với ứng dụng production, đừng cho ChatModel/tool argument tự quyết danh sách ID xóa; phải xác thực quyền, scope tenant, phê duyệt và audit.
+This snippet **does not enforce deletion authorization**: that is the responsibility of the calling API/service before reaching `delete()`. In production applications, never let ChatModel/tool arguments decide delete ID lists on their own; verify permissions, tenant scope, approvals, and auditing.
 
-### 7.2. Ý nghĩa metric custom trong ví dụ
+### 7.2. Meaning of Custom Metrics in the Example
 
-| Metric | Kiểu | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| `app.vectorstore.operation.outcomes` | Counter, tag `operation/outcome` | Số lần service wrapper gọi xong/throw, **theo attempt** |
-| `app.vectorstore.query.result.count` | DistributionSummary | Phân bố số document trả trong các query thành công |
-| `app.vectorstore.query.empty` | Counter | Số lần query thành công với danh sách rỗng |
-| `app.vectorstore.workflow` | Observation/span | Thời gian toàn phần wrapper; có thể chứa span VectorStore |
-| `db.vector.client.operation` | Spring AI observation | Thao tác ở tầng VectorStore implementation |
+| `app.vectorstore.operation.outcomes` | Counter, tags `operation/outcome` | Service wrapper completions/throws, **per attempt** |
+| `app.vectorstore.query.result.count` | DistributionSummary | Distribution of returned document counts on successful queries |
+| `app.vectorstore.query.empty` | Counter | Count of successful queries returning an empty list |
+| `app.vectorstore.workflow` | Observation/span | Total wrapper duration; may enclose the VectorStore span |
+| `db.vector.client.operation` | Spring AI observation | Operation at the VectorStore implementation layer |
 
-Nếu ứng dụng trực tiếp gọi VectorStore ở vị trí khác không qua wrapper, metric custom `app.vectorstore.operation.outcomes` sẽ **không đếm** các lần gọi đó, trong khi observation Spring AI vẫn có thể ghi chúng. Dashboard cần công bố scope, không coi hai bộ đếm mặc nhiên có cùng mẫu số.
+If other parts of the application call `VectorStore` directly without going through the wrapper, `app.vectorstore.operation.outcomes` will **not count** those calls, while Spring AI observations may still record them. Dashboards must state their scope rather than assuming both counters share the same denominator.
 
-Lý do không gắn tag `error.class` hoặc `error.message` trực tiếp: chúng có thể biến thiên và chứa chi tiết nhạy cảm. Nếu muốn thống kê nguyên nhân, dùng adapter phân loại thành taxonomy hữu hạn như `TIMEOUT`/`NETWORK`/`CONFIG`; log chi tiết kèm trace ID ở hệ thống được bảo vệ.
+Why not attach `error.class` or `error.message` directly as tags? They vary widely and may contain sensitive details. To track root causes, use an adapter mapping errors into a finite taxonomy such as `TIMEOUT`/`NETWORK`/`CONFIG`, and log full details alongside trace IDs in protected systems.
 
-### 7.3. Gọi service trong luồng retrieval
+### 7.3. Calling the Service in a Retrieval Flow
 
 ```java
 import java.util.List;
@@ -425,36 +425,36 @@ import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
 
 SearchRequest request = SearchRequest.builder()
-        .query("Hoàn tiền được xử lý trong bao lâu?")
+        .query("How long does it take to process a refund?")
         .topK(5)
         .similarityThreshold(0.70)
         .filterExpression("tenant == 'demo'")
         .build();
 
-// 'health' là Bean VectorOperationHealth được inject ở lớp gọi.
+// 'health' is the VectorOperationHealth bean injected into the caller.
 List<Document> documents = health.query(request);
-System.out.println(documents.size()); // Số kết quả thực tế, không phải topK
+System.out.println(documents.size()); // Actual result count, not topK
 ```
 
-`tenant == 'demo'` là **filter cố định trong lab**. Hệ production phải lấy tenant và phạm vi nguồn từ security context đã xác thực, dùng filter builder phù hợp, không nối chuỗi filter trực tiếp từ prompt người dùng.
+`tenant == 'demo'` is a **fixed lab filter**. Production systems must derive tenant and source scopes from an authenticated security context using an appropriate filter builder, never by concatenating filter strings from user prompts.
 
-### 7.4. Vì sao không ghi status quality trong `track`?
+### 7.4. Why Not Record Quality Status Inside `track`?
 
-`track` chỉ biết method `similaritySearch` hoàn tất hay ném exception. Nó không biết:
+`track` only knows whether `similaritySearch` completed or threw an exception. It does not know:
 
-- Query có gold documents hay không.
-- Result IDs có liên quan tới câu hỏi hay không.
-- Tài liệu có đúng version hiệu lực không.
-- Reranker có loại mất nguồn đúng không.
-- ChatModel có dẫn nguồn đúng hay không.
+- Whether the query has gold documents.
+- Whether result IDs are relevant to the question.
+- Whether the documents match the active version.
+- Whether the reranker dropped the right source.
+- Whether ChatModel cited accurately.
 
-Do đó metric `outcome=success` là **thành công kỹ thuật**, không phải `retrieval_quality=PASS`. Nếu dùng quality label trong wrapper, sẽ khẳng định quá mức về điều mà wrapper không đo được.
+Hence `outcome=success` means **technical success**, not `retrieval_quality=PASS`. Putting quality labels inside the wrapper would overclaim what the wrapper actually measures.
 
-## 8. Unit test observability bằng Micrometer và stub VectorStore
+## 8. Unit Testing Observability with Micrometer and a Stub VectorStore
 
-Đối với việc kiểm tra wrapper, không cần gọi model hoặc vector database thật. Có thể dùng Mockito cùng `SimpleMeterRegistry` của Micrometer.
+For testing the wrapper, you do not need a live model or vector database. You can use Mockito with Micrometer's `SimpleMeterRegistry`.
 
-### 8.1. Unit test: query rỗng là success, lỗi backend là error
+### 8.1. Unit Test: Empty Query Is Success, Backend Failure Is Error
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -479,7 +479,7 @@ class VectorOperationHealthTest {
         var meters = new SimpleMeterRegistry();
         var health = new VectorOperationHealth(
                 store, ObservationRegistry.create(), meters);
-        var request = SearchRequest.builder().query("Câu hỏi không có nguồn")
+        var request = SearchRequest.builder().query("Question with no sources")
                 .topK(3).build();
 
         assertTrue(health.query(request).isEmpty());
@@ -500,7 +500,7 @@ class VectorOperationHealthTest {
         var meters = new SimpleMeterRegistry();
         var health = new VectorOperationHealth(
                 store, ObservationRegistry.create(), meters);
-        var request = SearchRequest.builder().query("Hoàn tiền")
+        var request = SearchRequest.builder().query("Refund")
                 .topK(5).build();
 
         assertThrows(IllegalStateException.class, () -> health.query(request));
@@ -512,30 +512,30 @@ class VectorOperationHealthTest {
 }
 ```
 
-Đây là **mã hướng dẫn**, chưa được compile/chạy theo quy trình STEP 4. Tùy phiên bản Spring AI, điều chỉnh import/phương thức nếu API thay đổi; cần xác minh integration với VectorStore thật và exporter metrics trong STEP QA sau.
+This is **illustrative guidance code**, not compiled/executed under a STEP 4 run. Depending on your Spring AI version, adjust imports/methods if APIs differ; verify integration with a real VectorStore and metrics exporter in subsequent QA steps.
 
-### 8.2. Nên test những tình huống nào?
+### 8.2. Which Scenarios Should Be Tested?
 
-| Case | Kỳ vọng operation | Điều khác cần báo |
+| Case | Expected Operation | What Else to Report |
 |---|---|---|
-| Query trả 0 document, không exception | success; empty count +1 | Quality N/A/PASS/FAIL tùy gold data |
-| Query trả 3 document khi topK=5 | success | result count=3, không tự FAIL |
-| Backend timeout | error hoặc timeout theo lớp đo | Khoảng thời gian, retry và trace |
-| Query filter sai cú pháp | error nếu backend từ chối | Lỗi input/config, không phải hallucination |
-| Embedding provider báo 429 bên trong query | error ở lời gọi bị ảnh hưởng | Provider span và retry |
-| `add` yêu cầu 100 documents, backend lỗi sau khi lưu 40 | error/partial tùy hợp đồng | Không tự nói 0 hay 100 đã ghi; hậu kiểm |
-| `delete` theo ID không tồn tại, backend trả success | success | Không tự suy ID đã tồn tại |
-| Retry một logical request thành 2 attempts | 1 error + 1 success ở attempts | 1 logical request hoàn tất |
-| Collector tracing mất kết nối, backend query thành công | Operation success | Observability export error riêng |
-| Judge relevance timeout | Operation có thể success | Evaluation ERROR, không ghi retrieval FAIL |
+| Query returns 0 documents, no exception | success; empty count +1 | Quality N/A/PASS/FAIL depending on gold data |
+| Query returns 3 documents when topK=5 | success | result count=3, do not auto-FAIL |
+| Backend timeout | error or timeout per measured layer | Duration, retries, and trace |
+| Query filter syntax error | error if backend rejects | Input/config error, not hallucination |
+| Embedding provider returns 429 inside query | error on affected call | Provider span and retry |
+| `add` requests 100 docs, backend fails after saving 40 | error/partial per contract | Do not claim 0 or 100 written; run post-check |
+| `delete` on nonexistent ID, backend returns success | success | Do not infer ID previously existed |
+| Retry turns one logical request into 2 attempts | 1 error + 1 success in attempts | 1 logical request completed |
+| Tracing collector disconnected, backend query succeeds | Operation success | Separate observability export error |
+| Relevance judge times out | Operation may succeed | Evaluation ERROR, do not record retrieval FAIL |
 
-Đặc biệt, kiểm thử `add` và `delete` có tác động dữ liệu phải sử dụng fixture/namespace riêng; không chạy trực tiếp trên collection production.
+In particular, data-mutating `add` and `delete` tests must use dedicated fixtures/namespaces; never run them directly against production collections.
 
-## 9. Dashboard và PromQL cho duration, lỗi và truy vấn rỗng
+## 9. Dashboards and PromQL for Duration, Errors, and Empty Queries
 
-### 9.1. Query RPS và average latency
+### 9.1. Query RPS and Average Latency
 
-Nếu time series có tên theo cách export Micrometer thông thường:
+When time series follow standard Micrometer export naming:
 
 ```promql
 sum by (db_system, db_operation_name) (
@@ -553,11 +553,11 @@ sum by (db_system, db_operation_name) (
 )
 ```
 
-Không gộp `add`, `query`, `delete` trong cùng một latency p95 nếu workload khác nhau; `add` theo batch có thể lâu hơn query đơn lẻ một cách bình thường.
+Do not merge `add`, `query`, and `delete` into a single p95 latency panel when workloads differ; batched `add` calls can legitimately take longer than single queries.
 
-### 9.2. Error rate theo outcome của ứng dụng
+### 9.2. Error Rate by Application Outcome
 
-Các counter từ ví dụ Java có thể được export thành series dạng `app_vectorstore_operation_outcomes_total`. Trước khi sử dụng, xác minh chính xác tên và label từ registry thực.
+Counters from the Java example may export as `app_vectorstore_operation_outcomes_total`. Verify exact series and label names from the actual registry before use.
 
 ```promql
 sum by (operation) (
@@ -569,9 +569,9 @@ sum by (operation) (
 )
 ```
 
-Mẫu số là **lượt gọi qua wrapper**, không phải lượt gọi VectorStore từ mọi đoạn mã hay số request end-to-end. Khi không có traffic, tỷ lệ không xác định; nên dùng điều kiện mẫu tối thiểu khi đặt cảnh báo.
+The denominator is **calls through the wrapper**, not VectorStore calls from every code path or end-to-end requests. With zero traffic, the ratio is undefined; include minimum-sample conditions when configuring alerts.
 
-### 9.3. Zero-result rate
+### 9.3. Zero-Result Rate
 
 ```promql
 sum(rate(app_vectorstore_query_empty_total[5m]))
@@ -583,9 +583,9 @@ sum(rate(
 ))
 ```
 
-Đây là tỷ lệ query **kết thúc thành công nhưng trả rỗng**. Nó không phải "tỷ lệ lỗi VectorStore". Để diễn giải, cần phân nhóm dataset: truy vấn không có nguồn có thể trả rỗng đúng; truy vấn có gold documents trả rỗng thường là tín hiệu chất lượng.
+This is the rate of queries that **completed successfully yet returned empty**. It is not the "VectorStore error rate". To interpret it, segment the dataset: queries without sources may legitimately return empty; queries with gold documents returning empty are usually a quality signal.
 
-### 9.4. P95 histogram
+### 9.4. P95 Histogram
 
 ```promql
 histogram_quantile(
@@ -596,122 +596,122 @@ histogram_quantile(
 )
 ```
 
-Chỉ dùng công thức khi exporter phát histogram bucket phù hợp. Nếu không có `_bucket`, xem cấu hình histogram và phiên bản registry; đừng lấy `_max` thế chỗ rồi gọi là p95.
+Only use this formula when the exporter emits matching histogram buckets. If `_bucket` is absent, check histogram configuration and registry version; never substitute `_max` and call it p95.
 
-### 9.5. Không quan sát được có nghĩa là thành công?
+### 9.5. Does Absence of Telemetry Mean Success?
 
-Không. Nếu metric thiếu hẳn sau deploy, có thể do:
+No. If metrics vanish completely after a deploy, possible causes include:
 
-- Tracing/metrics instrumentation chưa bật.
-- Thao tác đi qua code path không dùng VectorStore đã instrument.
-- Exporter/collector hoặc scrape gặp lỗi.
-- Sampling trace bỏ bớt spans; metrics và traces có chính sách thu thập khác nhau.
-- Một số label/span attribute bị redaction hoặc không được implementation hỗ trợ.
+- Tracing/metrics instrumentation is not enabled.
+- Operations traverse a code path bypassing the instrumented VectorStore.
+- Exporter/collector or scraping failed.
+- Trace sampling drops spans; metrics and traces have different collection policies.
+- Certain labels/span attributes are redacted or unsupported by the implementation.
 
-**Absence of telemetry không chứng minh absence of operation.** Hãy theo dõi thêm trạng thái của collector/exporter và đối chiếu application logs có phân quyền.
+**Absence of telemetry does not prove absence of operation.** Also monitor collector/exporter health and cross-check with authorized application logs.
 
-## 10. Từ tín hiệu chậm đến nguyên nhân gốc
+## 10. From Slow Signals to Root Cause
 
-Một runbook phân tích độ trễ truy vấn:
+A query latency analysis runbook:
 
-1. **Chốt phạm vi:** query ở backend nào, collection/index nào, cửa sổ thời gian nào, loại workload nào?
-2. **Đánh giá số mẫu:** có đủ calls để so p95 không, traffic có biến động không?
-3. **Đối chiếu error/timeout:** latency tăng cùng timeout hay chỉ tăng tail?
-4. **Mở trace một số case chậm:** operation span, embedding calls, retry, connection wait, rerank và ChatModel.
-5. **So cấu hình:** `topK`, threshold, filter, index version, embedding model và số chunk.
-6. **Kiểm DB/backend:** CPU, memory, I/O, index plan, connection pool, resource limit, load.
-7. **Kiểm chất lượng:** recall@K, số document, groundedness và citation sau khi thay config để tránh "tối ưu nhanh hơn nhưng sai hơn".
-8. **Xác minh sau khắc phục:** chạy dataset cố định và kiểm lại p50/p95, error rate, chất lượng và chi phí.
+1. **Lock down scope:** which backend, which collection/index, which time window, and which workload type?
+2. **Assess sample size:** are there enough calls to compare p95, or is traffic fluctuating?
+3. **Cross-check errors/timeouts:** did latency rise alongside timeouts, or only in the tail?
+4. **Inspect traces for slow cases:** operation spans, embedding calls, retries, connection waits, reranking, and ChatModel.
+5. **Compare configurations:** `topK`, threshold, filter, index version, embedding model, and chunk counts.
+6. **Check DB/backend:** CPU, memory, I/O, index plans, connection pools, resource limits, and load.
+7. **Check quality:** recall@K, document counts, groundedness, and citations after config changes to avoid optimizing into "faster but wrong".
+8. **Verify post-fix:** run the fixed dataset and re-check p50/p95, error rate, quality, and cost.
 
-### 10.1. Mẫu bảng nguyên nhân
+### 10.1. Sample Root-Cause Table
 
-| Hiện tượng | Giả thuyết | Tín hiệu giúp bác bỏ/xác nhận |
+| Symptom | Hypothesis | Signals to Confirm/Refute |
 |---|---|---|
-| p95 `query` tăng sau khi topK tăng | Truy vấn tìm/đọc nhiều kết quả hơn | So p95 theo topK và index, query plan |
-| p95 `add` tăng khi tài liệu được chia chunk nhỏ | Số vector/embedding requests nhiều hơn | Batch size, token, embedding spans và write count |
-| Rate limit xảy ra khi ingestion đồng thời với serving | Backend/provider quá tải | 429, active operations, queue, quotas |
-| Query nhanh nhưng zero-result tăng | Filter/tenant scope sai, index rỗng, threshold cao | Filter evidence, index manifest, gold IDs |
-| p95 application tăng, VectorStore p95 ổn định | Rerank/LLM/tool chậm | End-to-end trace và spans |
-| Lỗi `delete` tăng | Sai scope, credential, backend | Audit sự kiện xóa, error category và hậu kiểm |
-| Metric không xuất dù truy vấn chạy | Exporter/instrumentation hỏng | Actuator, collector logs, configuration |
-| Retry che lỗi khỏi response người dùng | Backend nhiều attempts, logical requests thành công | Attempt counters và application success riêng |
+| `query` p95 increases after raising topK | Query searches/reads more results | Compare p95 by topK and index, query plans |
+| `add` p95 increases when docs are split into smaller chunks | More vectors/embedding requests | Batch size, tokens, embedding spans, and write counts |
+| Rate limits occur when ingestion runs alongside serving | Overloaded backend/provider | 429s, active operations, queues, quotas |
+| Fast queries yet rising zero-results | Wrong filter/tenant scope, empty index, high threshold | Filter evidence, index manifest, gold IDs |
+| Application p95 rises, VectorStore p95 stable | Slow rerank/LLM/tools | End-to-end traces and spans |
+| `delete` errors rise | Wrong scope, credentials, backend | Delete event audit, error category, and post-check |
+| Metrics missing despite queries running | Broken exporter/instrumentation | Actuator, collector logs, configuration |
+| Retries mask errors from user responses | Multiple backend attempts, logical requests succeed | Attempt counters vs. application success |
 
-Không nên tối ưu bằng cách tăng timeout vô hạn: nó có thể giảm lỗi báo ra nhưng tăng tail latency và làm nghẽn tài nguyên. Chọn timeout/retry dựa trên SLA, giới hạn tải và mức nhất quán của operations.
+Do not "optimize" by raising timeouts indefinitely: it may hide surfaced errors while inflating tail latency and exhausting resources. Set timeouts/retries based on SLAs, load limits, and operation consistency semantics.
 
-## 11. Timeout, retry, backpressure và chi phí
+## 11. Timeouts, Retries, Backpressure, and Cost
 
-### 11.1. Budget thời gian theo toàn bộ request
+### 11.1. Request-Wide Time Budget
 
-Giả sử ứng dụng có SLA 2.5 giây ở p95. Một chính sách budget minh họa:
+Suppose an application has a 2.5-second p95 SLA. An illustrative budget policy:
 
-| Giai đoạn | Budget minh họa |
+| Stage | Illustrative Budget |
 |---|---:|
 | Query rewrite + embedding | 350 ms |
 | VectorStore query | 300 ms |
 | Rerank + prompt assembly | 250 ms |
 | ChatModel generation | 1,400 ms |
-| Networking/serialization dự phòng | 200 ms |
-| **Tổng** | **2,500 ms** |
+| Networking/serialization buffer | 200 ms |
+| **Total** | **2,500 ms** |
 
-Đây là **ngân sách kế hoạch**, không phải đo lường thực tế hay cam kết rằng p95 từng thành phần cộng lại bằng p95 đầu cuối. Percentile không cộng tuyến tính; khi có song song và phân bố đuôi khác nhau, càng cần đo end-to-end thật.
+This is a **planning budget**, not actual measurements or a guarantee that component p95s sum to end-to-end p95. Percentiles do not add linearly; with parallelism and differing tail distributions, direct end-to-end measurement is essential.
 
-### 11.2. Khi retry có thể làm sai chỉ số
+### 11.2. How Retries Can Distort Numbers
 
-Nếu query đầu tiên timeout ở 300 ms, lần hai thành công trong 250 ms, tổng thời gian cho workflow ít nhất xấp xỉ 550 ms cộng backoff/overhead. Backend timer có thể có hai mẫu, còn application chỉ có một response cuối.
+If the first query times out at 300 ms and the second succeeds in 250 ms, total workflow duration is at least roughly 550 ms plus backoff/overhead. The backend timer records two samples, while the application emits one final response.
 
-Nên:
+Best practices:
 
-- Đặt giới hạn số attempt và deadline tổng.
-- Dùng exponential backoff có jitter, tôn trọng rate-limit nếu có.
-- Chỉ retry thao tác an toàn về mặt semantics và idempotency.
-- Với `add`, cần document IDs ổn định/upsert semantics hoặc cơ chế chống nạp trùng.
-- Với `delete`, cần đảm bảo quyền/scope và hiểu ảnh hưởng khi retry; không chạy lại thao tác có side effect trên mục tiêu khác.
-- Ghi attempt count, retry reason và chi phí embedding/request bổ sung.
-- Đo riêng response latency đầu cuối, không lấy thời gian attempt cuối làm tổng.
+- Cap attempt counts and enforce an overall deadline.
+- Use exponential backoff with jitter, honoring rate-limit headers where present.
+- Retry only semantically safe and idempotent operations.
+- For `add`, require stable document IDs / upsert semantics or deduplication mechanisms.
+- For `delete`, verify permissions/scope and understand retry impact; avoid re-running side effects on unintended targets.
+- Record attempt count, retry reason, and extra embedding/request costs.
+- Measure end-to-end response latency separately rather than using the final attempt's duration as the total.
 
-### 11.3. Chi phí liên hệ với VectorStore
+### 11.3. Costs Related to VectorStore
 
-VectorStore operation không nhất thiết có billable token trực tiếp, nhưng embedding model dùng để tạo vector và các tầng dịch vụ có thể phát sinh chi phí. Một thay đổi chia chunk từ 500 token sang 150 token có thể tăng số chunk, số embedding calls, kích thước index và thời gian nạp; topK lớn có thể tăng dữ liệu chuyển tới ChatModel.
+VectorStore operations do not necessarily incur direct billable tokens, yet the embedding model generating vectors and surrounding service tiers do incur costs. Splitting chunks from 500 tokens down to 150 tokens increases chunk counts, embedding calls, index size, and ingestion time; a large `topK` increases data passed to `ChatModel`.
 
-Tách bốn nhóm chi phí:
+Separate four cost buckets:
 
-1. **Embedding ingest:** token/calls tạo vector khi thêm dữ liệu.
-2. **Embedding query:** token/calls khi mã hóa câu hỏi.
-3. **Vector backend:** lưu trữ, truy vấn, I/O, dung lượng index theo chính sách nhà cung cấp.
-4. **Generation/evaluation:** token ChatModel và LLM judge để đánh giá relevance/fact checking.
+1. **Embedding ingest:** tokens/calls generating vectors during ingestion.
+2. **Embedding query:** tokens/calls encoding questions.
+3. **Vector backend:** storage, queries, I/O, and index capacity per provider pricing.
+4. **Generation/evaluation:** ChatModel tokens and LLM judge tokens for relevance/fact checking.
 
-Không kết luận VectorStore đắt hơn chỉ vì tổng chi phí pipeline tăng sau khi thêm judge đánh giá hoặc thay ChatModel.
+Do not conclude VectorStore became more expensive simply because total pipeline cost rose after adding an evaluation judge or swapping ChatModel.
 
-## 12. Kết nối operation health với chất lượng retrieval/RAG
+## 12. Connecting Operation Health with Retrieval/RAG Quality
 
-Để biết một cấu hình mới thực sự tốt hơn, hãy cố định dataset và thu song song:
+To determine whether a new configuration is genuinely better, pin the dataset and collect side by side:
 
-| Nhóm | Chỉ số | Nguồn |
+| Group | Metrics | Source |
 |---|---|---|
-| **Operation health** | Query p50/p95, timeout/error, throughput | Spring AI observation + backend |
-| **Result set** | Returned count, zero-result rate, duplicate/old chunks | Wrapper và retrieval evidence |
-| **Retrieval quality** | Recall@K, precision@K, MRR, filter correctness | Dataset gold labels |
-| **RAG output** | Relevance, groundedness, citation pass rate | Evaluator của ứng dụng |
+| **Operation health** | Query p50/p95, timeouts/errors, throughput | Spring AI observations + backend |
+| **Result set** | Returned count, zero-result rate, duplicate/stale chunks | Wrapper and retrieval evidence |
+| **Retrieval quality** | Recall@K, precision@K, MRR, filter correctness | Gold dataset labels |
+| **RAG output** | Relevance, groundedness, citation pass rate | Application evaluators |
 | **End-to-end** | User-visible latency, error rate, p95 | HTTP traces + application metrics |
 | **Costs** | Embedding usage, backend cost, ChatModel/judge cost | Provider usage + cost model |
 | **Versions** | Prompt, model, embedding, index, pipeline, dataset, judge | Run manifest/evidence |
 
-### 12.1. Cùng query có thể nhanh hơn nhưng tệ hơn
+### 12.1. The Same Query Can Be Faster Yet Worse
 
-Ví dụ A/B giả định trên 200 case cùng bộ dữ liệu:
+Hypothetical A/B comparison across 200 cases on the same dataset:
 
-| Chỉ số | Baseline A | Candidate B | Điều suy ra |
+| Metric | Baseline A | Candidate B | Inference |
 |---|---:|---:|---|
-| VectorStore `query` p95 | 250 ms | 160 ms | B có operation nhanh hơn |
-| Query error rate | 0.5% | 0.5% | Tỷ lệ lỗi tương tự |
-| Zero-result trên case có gold | 3% | 13% | B bỏ lỡ nhiều nguồn hơn |
-| Recall@5 | 0.93 | 0.76 | B suy giảm retrieval |
-| Groundedness PASS | 96% | 88% | Chất lượng câu trả lời kém hơn |
-| Application p95 | 2.2 s | 2.0 s | B phục vụ nhanh hơn |
+| VectorStore `query` p95 | 250 ms | 160 ms | B has faster operations |
+| Query error rate | 0.5% | 0.5% | Similar error rate |
+| Zero-results on gold cases | 3% | 13% | B misses more sources |
+| Recall@5 | 0.93 | 0.76 | B suffers retrieval degradation |
+| Groundedness PASS | 96% | 88% | Worse answer quality |
+| Application p95 | 2.2 s | 2.0 s | B serves faster |
 
-Không thể chọn B chỉ vì giảm 90 ms ở `query` nếu ngưỡng chất lượng RAG bị vi phạm. Cần xem index, filter, similarity threshold, embedding version, rerank và context được gửi model.
+You cannot pick B just for shaving 90 ms off `query` if RAG quality thresholds are violated. Inspect index, filters, similarity threshold, embedding version, reranking, and the context sent to the model.
 
-### 12.2. Một ca thực tế cần lưu gì?
+### 12.2. What Should a Real Case Record?
 
 ```json
 {
@@ -734,21 +734,21 @@ Không thể chọn B chỉ vì giảm 90 ms ở `query` nếu ngưỡng chất 
 }
 ```
 
-Đây là **schema minh họa**, không phải output mặc định Spring AI. Document IDs, source metadata và query context có thể nhạy cảm; trong production, lưu chúng ở evidence store có ACL, không đưa thành metric tags.
+This is an **illustrative schema**, not a default Spring AI output. Document IDs, source metadata, and query context can be sensitive; in production, store them in an ACL-protected evidence store rather than putting them into metric tags.
 
-### 12.3. Điều gì xảy ra khi evaluator gặp lỗi?
+### 12.3. What Happens When an Evaluator Errors?
 
-Một lỗi judge timeout sau query thành công phải được lưu là **evaluation ERROR**, không tự thay groundedness thành `FAIL`. Báo riêng:
+A judge timeout after a successful query must be recorded as an **evaluation ERROR**, never turning groundedness into `FAIL`. Report separately:
 
-- `qualityPassRate = PASS / (PASS + FAIL)` trong các ca đã được chấm.
-- `evaluationCoverage = (PASS + FAIL) / (PASS + FAIL + ERROR)` cho các ca applicable.
-- `vectorOperationErrorRate` trên attempts với mẫu số rõ ràng.
+- `qualityPassRate = PASS / (PASS + FAIL)` across evaluated cases.
+- `evaluationCoverage = (PASS + FAIL) / (PASS + FAIL + ERROR)` across applicable cases.
+- `vectorOperationErrorRate` over attempts with a clear denominator.
 
-Nhờ vậy khi B có nhiều judge timeouts nhưng VectorStore không lỗi, nhóm không nhầm "hệ thống chấm hỏng" với "backend vector hỏng".
+That way, if candidate B experiences many judge timeouts while VectorStore has zero errors, the team will not mistake "grading system broke" for "vector backend broke".
 
-## 13. Dataset và bài tập thực hành
+## 13. Dataset and Hands-On Exercise
 
-### 13.1. Dataset kiểm thử mẫu
+### 13.1. Sample Test Dataset
 
 ```yaml
 datasetVersion: vector-op-health-v1
@@ -757,7 +757,7 @@ embeddingModelVersion: embed-model-v2
 cases:
   - caseId: query-valid-001
     operation: query
-    query: "Thời hạn hoàn tiền là bao lâu?"
+    query: "How long is the refund window?"
     topK: 5
     goldDocumentIds: [refund-policy-v3]
     expectedTechnicalOutcome: success
@@ -765,7 +765,7 @@ cases:
 
   - caseId: query-no-evidence-002
     operation: query
-    query: "Một vấn đề chưa có tài liệu"
+    query: "An undocumented issue"
     topK: 5
     goldDocumentIds: []
     expectedTechnicalOutcome: success
@@ -790,63 +790,63 @@ cases:
     expectedBehavior: verify_deleted_by_id
 ```
 
-Schema trên do ứng dụng tự định nghĩa; `expectedBehavior` phải được test runner hiện thực thành assertion. Không thực hiện add/delete trên production chỉ để kiểm tra metric.
+The schema above is application-defined; `expectedBehavior` must be implemented as assertions by the test runner. Never run `add`/`delete` on production just to test metrics.
 
-### 13.2. Yêu cầu bài tập
+### 13.2. Exercise Requirements
 
-1. Dựng một VectorStore thử nghiệm, bật Spring Boot Actuator và registry metrics phù hợp.
-2. Chạy riêng `add`, `query`, `delete` với fixture; ghi observation `db.vector.client.operation` và label `db.operation.name`.
-3. Thêm `VectorOperationHealth` để ghi outcome/empty result và wrapper span.
-4. Với ba tải truy vấn khác nhau, xem p50/p95, throughput, active operations và error rate; ghi số mẫu trước khi kết luận.
-5. Thử lọc metadata làm query rỗng hợp lệ và một test mô phỏng lỗi backend; xác nhận hai outcome không bị đánh đồng.
-6. Tạo dataset ít nhất 15 truy vấn có gold IDs, đo Recall@3 và Recall@5; so tỷ lệ zero-result với chất lượng thật.
-7. Tạo A/B giữa hai cấu hình index/topK; báo kỹ thuật và chất lượng riêng, có `indexVersion`/`embeddingModelVersion`.
-8. Tạo một tình huống retry và giải thích tại sao số attempts không bằng số logical requests.
-9. Liên kết một case chậm với trace retrieval → model → evaluator; xác định bước nào chiếm nhiều wall-clock nhất.
-10. Kiểm tra raw query, document content, filter, tenant/user ID không xuất hiện trong metric tags.
+1. Set up a test VectorStore, enable Spring Boot Actuator, and configure an appropriate metrics registry.
+2. Run `add`, `query`, and `delete` separately with fixtures; inspect the `db.vector.client.operation` observation and `db.operation.name` label.
+3. Add `VectorOperationHealth` to record outcomes/empty results and wrapper spans.
+4. Under three different query loads, inspect p50/p95, throughput, active operations, and error rate; note sample counts before concluding.
+5. Test metadata filtering that yields a valid empty query and a test simulating a backend error; confirm both outcomes are not conflated.
+6. Create a dataset of at least 15 queries with gold IDs, measure Recall@3 and Recall@5, and compare zero-result rate against actual quality.
+7. Run an A/B test between two index/topK configurations; report technical and quality metrics separately, including `indexVersion`/`embeddingModelVersion`.
+8. Simulate a retry scenario and explain why attempt count does not equal logical request count.
+9. Link a slow case across retrieval → model → evaluator traces; identify which step consumed the most wall-clock time.
+10. Verify raw queries, document contents, filters, and tenant/user IDs do not appear in metric tags.
 
-### 13.3. Câu hỏi tự kiểm tra
+### 13.3. Self-Check Questions
 
-- `_seconds_count` và `_seconds_sum` khác gì nhau? Có thể tính latency trung bình từ hai series này không?
-- Tại sao `_seconds_max` không phải p95? Khi nào histogram query không có dữ liệu?
-- `query` trả kết quả rỗng nhưng không exception có phải là thao tác lỗi không?
-- Nếu query có retry hai lần, tại sao số backend attempts khác số request người dùng?
-- Khi `query` p95 giảm nhưng recall@K cũng giảm, có nên xem đây là cải thiện toàn diện không?
-- Vì sao thời lượng embedding trong `similaritySearch` có thể khó phân biệt nếu chưa xem trace cụ thể?
-- Tại sao metric `app.vectorstore.operation.outcomes` có thể không đếm đủ tất cả VectorStore calls trong hệ thống?
-- Khi Judge `FactCheckingEvaluator` timeout, đó là lỗi của VectorStore hay lỗi hệ thống đánh giá?
+- How do `_seconds_count` and `_seconds_sum` differ? Can average latency be computed from these two series?
+- Why is `_seconds_max` not p95? When does a histogram query return no data?
+- Is a `query` returning empty results without an exception an error operation?
+- If a query retries twice, why does backend attempt count differ from user request count?
+- When `query` p95 decreases while recall@K also drops, should that be considered an overall improvement?
+- Why can embedding duration inside `similaritySearch` be hard to isolate without inspecting a concrete trace?
+- Why might `app.vectorstore.operation.outcomes` undercount total VectorStore calls in the system?
+- When the `FactCheckingEvaluator` judge times out, is that a VectorStore failure or an evaluation system error?
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Hiểu phạm vi timer VectorStore, workflow retrieval, request đầu cuối và evaluation.
-- [ ] Xác nhận tên observation `db.vector.client.operation` và các nhãn thực từ exporter.
-- [ ] Dashboard tách `add`/`query`/`delete`, số mẫu, p50/p95, errors và active operations.
-- [ ] Không dùng `_max` thay p95 hoặc tính p95 khi chưa có histogram phù hợp.
-- [ ] Phân loại lỗi theo nhóm hữu hạn, không đưa raw exception/payload làm metric tags.
-- [ ] Đếm attempts và logical requests với mẫu số riêng, đặc biệt khi có retries.
-- [ ] Query trả rỗng có thể SUCCESS; quality được xác minh riêng bằng dataset/gold documents.
-- [ ] Ghi số documents thực trả và không mặc định bằng `topK`.
-- [ ] Có hạn mức timeout/retry/backpressure và cảnh báo p95/error rate theo workload.
-- [ ] Khi `add`/`delete` có side effect, có quyền và hậu kiểm trên môi trường phù hợp.
-- [ ] Không nhân đôi tên timer mặc định, không cộng latency của spans lồng nhau.
-- [ ] Có metrics/trace cho embedding, VectorStore, rerank, ChatModel và evaluator.
-- [ ] Báo tách quality PASS/FAIL với evaluation ERROR/coverage.
-- [ ] So A/B với dataset/policy và index/embedding/prompt/model version được ghi rõ.
-- [ ] Bảo vệ traces, query và tài liệu, không tạo metric tags nhạy cảm/high-cardinality.
+- [ ] Understand timer scopes for VectorStore, retrieval workflow, end-to-end request, and evaluation.
+- [ ] Verify the `db.vector.client.operation` observation name and actual exported labels.
+- [ ] Dashboards separate `add`/`query`/`delete`, sample counts, p50/p95, errors, and active operations.
+- [ ] Never substitute `_max` for p95 or compute p95 without proper histograms configured.
+- [ ] Classify errors into a finite taxonomy without putting raw exceptions/payloads into metric tags.
+- [ ] Count attempts and logical requests with separate denominators, especially with retries.
+- [ ] Empty query results can be SUCCESS; quality is verified separately using datasets/gold documents.
+- [ ] Record actual returned document count rather than assuming it equals `topK`.
+- [ ] Enforce timeout/retry/backpressure limits and workload-appropriate p95/error-rate alerts.
+- [ ] Ensure `add`/`delete` side effects have authorization and post-verification in appropriate environments.
+- [ ] Do not duplicate default timer names or sum latencies across nested spans.
+- [ ] Collect metrics/traces across embedding, VectorStore, rerank, ChatModel, and evaluators.
+- [ ] Report quality PASS/FAIL separately from evaluation ERROR/coverage.
+- [ ] Conduct A/B comparisons with dataset/policy and index/embedding/prompt/model versions explicitly recorded.
+- [ ] Protect traces, queries, and documents; never create sensitive/high-cardinality metric tags.
 
-## Tổng kết
+## Summary
 
-Theo dõi thời lượng và lỗi thao tác VectorStore là bước quan trọng để bảo đảm RAG không chỉ **trả lời đúng** mà còn **hoạt động ổn định**. Spring AI cung cấp observation `db.vector.client.operation` với các thao tác `add`, `query`, `delete` và `upsert`; Micrometer giúp quan sát count, duration, histogram và traces. Ứng dụng nên bổ sung chỉ số kỹ thuật như outcome, timeout, retry, returned count và indexing lag, nhưng không biến chúng thành điểm chất lượng.
+Monitoring VectorStore operation duration and errors is essential to ensure RAG not only **answers accurately** but also **operates reliably**. Spring AI provides the `db.vector.client.operation` observation covering `add`, `query`, `delete`, and `upsert`; Micrometer enables inspecting counts, durations, histograms, and traces. Applications should add technical metrics such as outcomes, timeouts, retries, returned counts, and indexing lag without turning them into quality scores.
 
-Khi kết hợp dashboard VectorStore với dataset có nhãn, Recall@K, groundedness, citation, token/cost và trace đầu cuối, nhóm phát triển có thể xác định một phiên bản prompt/model/pipeline đang chậm vì backend, embedding, rerank, generation hay vì lỗi hệ thống đánh giá — từ đó sửa đúng thành phần và kiểm chứng lại trên cùng điều kiện đo.
+When VectorStore dashboards are combined with labeled datasets, Recall@K, groundedness, citations, tokens/cost, and end-to-end traces, engineering teams can pinpoint whether a prompt/model/pipeline version is slow due to the backend, embedding, reranking, generation, or evaluation infrastructure — fixing the exact bottleneck and re-verifying under identical conditions.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): VectorStore observation, `db.vector.client.operation`, tên operation và các thuộc tính telemetry.
-- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, thêm/truy vấn/xóa dữ liệu vector.
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): kiểm tra relevance/fact checking để đối chiếu sức khỏe backend với chất lượng RAG.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): lifecycle observation và liên kết metrics/traces.
-- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timer, count, total time, max và histograms.
-- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registry, distribution histograms và export metrics.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `histogram_quantile` và các lưu ý khi tính phân vị.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): phân tích thời lượng theo spans và bối cảnh request.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): VectorStore observations, `db.vector.client.operation`, operation names, and telemetry attributes.
+- [Spring AI — Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html): `VectorStore`, `SearchRequest`, adding/querying/deleting vector data.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): relevance/fact-checking tests to correlate backend health with RAG quality.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): observation lifecycle and correlating metrics/traces.
+- [Micrometer — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): timers, count, total time, max, and histograms.
+- [Spring Boot — Actuator Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): registries, distribution histograms, and metric exports.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `histogram_quantile`, and percentile calculation caveats.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): analyzing duration via spans and request context.

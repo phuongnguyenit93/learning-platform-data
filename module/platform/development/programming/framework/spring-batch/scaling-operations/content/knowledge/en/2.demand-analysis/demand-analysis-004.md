@@ -1,84 +1,84 @@
-# Đo kích thước dữ liệu và tốc độ tăng để thiết kế Spring Batch có khả năng mở rộng
+# Measuring Data Size and Growth Rate to Design Scalable Spring Batch Jobs
 
-Một batch job xử lý ổn định hôm nay chưa chắc đáp ứng được thời gian hoàn thành sau vài tháng nếu dữ liệu tăng nhanh, kích thước mỗi bản ghi thay đổi hoặc số lượng hệ thống cùng ghi/đọc tăng lên. Vì vậy, trước khi chọn **multi-threaded step, parallel steps, partitioning hay remote processing**, cần xác định dữ liệu **lớn đến đâu, tăng nhanh thế nào và phần nào thực sự phải xử lý trong mỗi lần chạy**.
+A batch job that runs reliably today may fail to meet its completion window in a few months if data grows rapidly, per-record size shifts, or concurrent readers and writers increase. Therefore, before choosing **multi-threaded steps, parallel steps, partitioning, or remote processing**, you need to measure **how big the data is, how fast it grows, and which subset must actually be processed in each run**.
 
-Trong chương **Phân tích nhu cầu** của module **SPRING_BATCH_SCALING_OPERATIONS**, bài học này trình bày cách đo dung lượng, số bản ghi, tốc độ phát sinh, khối lượng I/O, khả năng xử lý và xu hướng tăng trưởng; từ đó chuyển số liệu thành yêu cầu công suất, kiến trúc và kế hoạch vận hành Spring Batch. Trọng tâm là dùng phép đo đáng tin cậy để tìm nút thắt và dự trù tài nguyên, đồng thời tính đến thread safety, retry/restart và cửa sổ chạy job.
+In the **Demand Analysis** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, this lesson covers measuring storage size, record counts, arrival rates, I/O volume, processing capacity, and growth trends—and translating those numbers into capacity requirements, architecture choices, and Spring Batch operational plans. The focus is on using reliable measurements to identify bottlenecks and size resources while accounting for thread safety, retry/restart behavior, and job windows.
 
-## 1. Cần đo điều gì, để trả lời câu hỏi nào?
+## 1. What to Measure, and Which Questions It Answers
 
-Không nên dùng duy nhất câu nói “bảng có 200 triệu dòng” làm căn cứ thiết kế. Cùng số dòng đó, một job cập nhật 50.000 bản ghi mới mỗi ngày khác xa job quét lại toàn bộ 200 triệu dòng mỗi đêm.
+Never rely solely on a statement like "the table has 200 million rows" for design decisions. With that exact row count, a job updating 50,000 new records per day is completely different from a job rescanning all 200 million rows every night.
 
-| Nhóm đo lường | Câu hỏi cần trả lời | Đơn vị gợi ý |
+| Measurement Group | Question to Answer | Suggested Units |
 | --- | --- | --- |
-| Khối lượng hiện tại | Nguồn có bao nhiêu bản ghi và dữ liệu đang chiếm bao nhiêu dung lượng? | rows, GB/TB |
-| Kích thước mỗi bản ghi | Một dòng trung bình/P95 chiếm bao nhiêu byte? Có trường JSON/BLOB lớn? | B/row, KiB/row |
-| Tốc độ phát sinh | Mỗi giờ/ngày có bao nhiêu bản ghi mới, thay đổi, xóa? | rows/hour, GB/day |
-| Khối lượng phải xử lý | Job chạy full load, incremental, CDC, backfill hay reprocess? | rows/run, GB/run |
-| Thời gian và mức đỉnh | Dữ liệu tập trung vào giờ nào; job phải hoàn tất trước khi nào? | rows/min, phút/run |
-| Đọc/ghi thực tế | Job phải đọc bao nhiêu byte, ghi bao nhiêu byte, gọi bao nhiêu API? | MB/s, writes/s, calls/s |
-| Dung lượng phụ trợ | Index, WAL/redo log, staging, temp, metadata, bản sao lưu chiếm bao nhiêu? | GB/TB |
-| Tăng trưởng và lưu giữ | Sản lượng tăng tuyến tính hay theo mùa? Giữ dữ liệu bao lâu? | %/tháng, ngày retention |
-| Độ lệch phân bố | Có tenant, ngày, khóa hay partition nào chiếm phần lớn dữ liệu? | P50/P95/max rows/partition |
+| Current volume | How many records exist at the source and how much storage do they occupy? | rows, GB/TB |
+| Per-record size | How many bytes does an average/P95 row take? Are there large JSON/BLOB fields? | B/row, KiB/row |
+| Arrival/change rate | How many records are inserted, updated, or deleted per hour/day? | rows/hour, GB/day |
+| Volume to process | Does the job run full load, incremental, CDC, backfill, or reprocess? | rows/run, GB/run |
+| Timing and peaks | Which hours concentrate the data; when must the job finish? | rows/min, minutes/run |
+| Actual read/write I/O | How many bytes must the job read/write, and how many API calls must it make? | MB/s, writes/s, calls/s |
+| Auxiliary storage | How much space do indexes, WAL/redo logs, staging, temp, metadata, and backups consume? | GB/TB |
+| Growth and retention | Does volume grow linearly or seasonally? How long is data retained? | %/month, retention days |
+| Distribution skew | Does a particular tenant, date, key, or partition hold most of the data? | P50/P95/max rows/partition |
 
-**Ba khái niệm cần tách riêng:**
+**Three concepts to keep separate:**
 
-1. **Dataset size**: toàn bộ dữ liệu đang lưu (ví dụ bảng giao dịch có 120 triệu dòng).
-2. **Workload size**: phần dữ liệu job phải tác động trong một lần chạy (ví dụ 2,4 triệu dòng phát sinh trong ngày).
-3. **Processing capacity**: tốc độ hệ thống thực tế xử lý workload đó (ví dụ 3.200 dòng/giây sau khi tính đọc, xử lý và commit).
+1. **Dataset size**: total stored data (for example, a transactions table with 120 million rows).
+2. **Workload size**: the portion of data a job touches in a single run (for example, 2.4 million rows generated that day).
+3. **Processing capacity**: the actual rate at which the system processes that workload (for example, 3,200 rows/second after accounting for reading, processing, and committing).
 
-Quy mô dữ liệu quyết định dung lượng lưu trữ và khả năng truy vấn; workload và công suất quyết định job có kịp **batch window/SLA** hay không.
+Dataset size determines storage capacity and query performance; workload size and processing capacity determine whether the job meets its **batch window/SLA**.
 
-## 2. Phân biệt kích thước logic, kích thước vật lý và lượng dữ liệu di chuyển
+## 2. Distinguishing Logical Size, Physical Size, and Data Movement
 
-### 2.1. Kích thước logic
+### 2.1. Logical Size
 
-Một ước lượng ban đầu:
+An initial estimate:
 
 \[
 S_{\text{logic}} \approx N \times \overline{s}
 \]
 
-Trong đó:
+Where:
 
-- `N`: số bản ghi thuộc phạm vi đo.
-- `\overline{s}`: số byte dữ liệu logic trung bình mỗi bản ghi.
-- `S_{\text{logic}}`: tổng kích thước payload ở mức dữ liệu, **chưa** bao gồm index, overhead lưu trữ, WAL hay replication.
+- `N`: number of records within the measurement scope.
+- `\overline{s}`: average logical data bytes per record.
+- `S_{\text{logic}}`: total payload size at the data level, **excluding** indexes, storage overhead, WAL, or replication.
 
-Ví dụ có **120.000.000 dòng**, payload trung bình **900 B/dòng** thì:
+For example, with **120,000,000 rows** and an average payload of **900 B/row**:
 
 \[
-S_{\text{logic}} = 120.000.000 \times 900
-= 108.000.000.000\text{ B} \approx 108\text{ GB}
+S_{\text{logic}} = 120{,}000{,}000 \times 900
+= 108{,}000{,}000{,}000\text{ B} \approx 108\text{ GB}
 \]
 
-Ở đây **GB dùng hệ thập phân** (1 GB = 10⁹ byte); nếu báo cáo theo GiB (1 GiB = 2³⁰ byte) thì 108 GB xấp xỉ 100,6 GiB. Luôn ghi rõ đơn vị khi đối chiếu số liệu database và cloud storage.
+Here **GB uses base-10** (1 GB = 10⁹ bytes); if reported in GiB (1 GiB = 2³⁰ bytes), 108 GB is approximately 100.6 GiB. Always state units explicitly when reconciling database and cloud storage figures.
 
-Giá trị trung bình chỉ là một phần của bức tranh. Trường `description` hoặc `metadata` có kích thước biến thiên mạnh có thể làm cho các partition có số dòng bằng nhau nhưng lượng I/O khác nhau. Nên đo thêm P50, P95, P99 hoặc phân nhóm loại bản ghi khi có thể.
+Averages tell only part of the story. A `description` or `metadata` field with highly variable size can cause partitions with equal row counts to incur very different I/O volumes. Also measure P50, P95, and P99, or group by record type where possible.
 
-### 2.2. Kích thước vật lý
+### 2.2. Physical Size
 
-Dung lượng trên DB/disk thường khác kích thước logic vì:
+Storage footprint on DB/disk usually differs from logical size because of:
 
-- Header dòng, page alignment, MVCC/versioning, nén và encoding.
-- Index, partition index, TOAST/LOB, materialized view.
-- Dead tuples/bloat, vacuum/compaction và chiến lược lưu trữ.
-- WAL/redo log, replication, backup, snapshot, data retention.
-- Tệp tạm cho sort/join/hash; staging bảng trung gian và dữ liệu lỗi.
+- Row headers, page alignment, MVCC/versioning, compression, and encoding.
+- Indexes, partitioned indexes, TOAST/LOB storage, and materialized views.
+- Dead tuples/bloat, vacuum/compaction, and storage layout strategies.
+- WAL/redo logs, replication, backups, snapshots, and data retention.
+- Temporary files for sorts/joins/hashes; intermediate staging tables and error/reject data.
 
-Không nên lấy `N × avgRowBytes` rồi tuyên bố đó là dung lượng đĩa cần cấp. Hãy đo riêng dữ liệu bảng, index, phần phụ trợ và mức tăng do batch write. Nên lưu đồng thời:
+Do not take `N × avgRowBytes` and declare it the disk space to provision. Measure table data, indexes, auxiliary storage, and batch-write expansion separately. Track these together:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `logical_payload_bytes` | Ước lượng kích thước dữ liệu nghiệp vụ. |
-| `table_bytes` | Dung lượng vật lý bảng/heap theo hệ quản trị CSDL. |
-| `index_bytes` | Dung lượng index phục vụ truy cập và ghi. |
-| `total_relation_bytes` | Dung lượng vật lý do DB báo cáo cho bảng và thành phần phụ thuộc. |
-| `database_storage_used_bytes` | Mức chiếm dụng trong volume/cluster. |
-| `temporary_peak_bytes` | Mức tăng đỉnh khi backfill, sort, staging hoặc restart. |
+| `logical_payload_bytes` | Estimated business payload size. |
+| `table_bytes` | Physical table/heap size reported by the DBMS. |
+| `index_bytes` | Size of indexes supporting reads and writes. |
+| `total_relation_bytes` | Physical size reported by the DB for the table and dependent objects. |
+| `database_storage_used_bytes` | Actual space consumed on the volume/cluster. |
+| `temporary_peak_bytes` | Peak surge during backfill, sorting, staging, or restarts. |
 
-### 2.3. Khối lượng dữ liệu di chuyển và nhân hệ số I/O
+### 2.3. Data Movement Volume and I/O Amplification
 
-Một job không chỉ “đọc một lần, ghi một lần”. Nó có thể đọc dữ liệu nguồn, join/lookup qua DB khác, ghi kết quả, tạo index, ghi transaction log, đồng bộ replica và retry. Cần đo hoặc ước lượng:
+A job does not simply "read once, write once." It may read source data, join/look up across another DB, write results, update indexes, write transaction logs, sync replicas, and retry. Measure or estimate:
 
 \[
 B_{\text{read/run}} \approx N_{\text{read}} \times s_{\text{read}}
@@ -86,42 +86,42 @@ B_{\text{read/run}} \approx N_{\text{read}} \times s_{\text{read}}
 B_{\text{write/run}} \approx N_{\text{write}} \times s_{\text{write}}
 \]
 
-Sau đó kiểm tra **I/O amplification** (I/O thực tế chia cho payload logic) bằng monitoring DB/storage, vì giá trị này không cố định. Ví dụ một job đọc 40 GB payload nhưng tốn 160 GB đọc từ đĩa do access path và truy vấn kém hiệu quả sẽ không được cải thiện chỉ bằng tăng số worker.
+Then check **I/O amplification** (actual I/O divided by logical payload) using DB/storage monitoring, because this multiplier is not constant. For instance, a job reading 40 GB of logical payload while incurring 160 GB of disk reads due to poor access paths and queries will not improve merely by adding more workers.
 
-## 3. Lập inventory nguồn, đích và phạm vi job
+## 3. Inventorying Sources, Targets, and Job Scope
 
-Trước khi đo, mô tả từng dòng dữ liệu đi qua hệ thống:
+Before measuring, map every path data takes through the system:
 
 ```mermaid
 flowchart LR
-    A["Nguồn: DB / file / API"] --> B["Lọc phần cần chạy"]
-    B --> C["Đọc + transform"]
-    C --> D["Ghi kết quả"]
-    D --> E["DB / file / API đích"]
+    A["Source: DB / file / API"] --> B["Filter scope to run"]
+    B --> C["Read + transform"]
+    C --> D["Write output"]
+    D --> E["Target DB / file / API"]
     B --> F["Checkpoint / JobRepository"]
     C --> F
 ```
 
-Với mỗi nguồn, ghi lại những thuộc tính có thể làm thay đổi lượng việc:
+For each source, record attributes that can change the amount of work:
 
-| Trường inventory | Ví dụ cần xác nhận |
+| Inventory Field | Example to Confirm |
 | --- | --- |
-| Tên tập dữ liệu và owner | `orders` do nhóm giao dịch quản lý |
-| Định danh/scope | Một tenant, nhiều tenant, một khu vực, toàn hệ thống |
-| Event time và ingestion time | Thời điểm phát sinh nghiệp vụ khác thời điểm được nạp vào DB |
-| Điều kiện chọn dữ liệu | `created_at`, `updated_at`, trạng thái `PENDING`, CDC offset |
-| Loại biến động | Insert, update, delete, correction/backfill |
-| Retention và archive | Giữ 90 ngày online, còn lịch sử ở object storage |
-| Phân bố và khóa partition | Theo ID, ngày, tenant, hash; độ lệch giữa các nhóm |
-| Tính hợp lệ khi chạy lại | Có thể upsert/idempotent không, dữ liệu đến muộn thế nào? |
+| Dataset name and owner | `orders` owned by the transactions team |
+| Identifier/scope | Single tenant, multi-tenant, single region, system-wide |
+| Event time vs. ingestion time | Business event time differs from DB ingestion timestamp |
+| Data selection criteria | `created_at`, `updated_at`, `PENDING` status, CDC offset |
+| Mutation types | Insert, update, delete, correction/backfill |
+| Retention and archival | 90 days kept online, historical data in object storage |
+| Distribution and partition key | By ID, date, tenant, hash; skew across groups |
+| Re-run validity | Can writes be upserted/idempotent, and how late does data arrive? |
 
-Đặc biệt cần phân biệt **số bản ghi thay đổi** với **số bản ghi mới**. Một bảng có 2 triệu insert và 8 triệu update/ngày có thể tạo ra workload CDC lớn hơn nhiều so với cách ước lượng chỉ từ số hàng tăng. Nếu dữ liệu có backfill/correction, đo cả sản lượng xử lý lại ngoài lịch thông thường.
+In particular, separate **changed records** from **new records**. A table with 2 million inserts and 8 million updates per day can generate a much larger CDC workload than an estimate based solely on net row growth. If backfills or corrections occur, measure out-of-schedule reprocessing volume as well.
 
-## 4. Đo kích thước hiện tại từ cơ sở dữ liệu
+## 4. Measuring Current Size from the Database
 
-Các câu SQL sau minh họa **PostgreSQL** với bảng `analytics.orders`. Hệ quản trị khác có công cụ thống kê, catalog và cú pháp riêng. Các phép đếm toàn bảng trên bảng lớn có thể rất tốn kém: đo vào thời gian phù hợp, cân nhắc metadata ước lượng và dùng số liệu vận hành sẵn có.
+The SQL examples below illustrate **PostgreSQL** with table `analytics.orders`. Other database engines have their own statistics tools, catalogs, and syntax. Full-table counts on large tables can be very expensive: run measurements during appropriate windows, consider catalog estimates, and leverage existing operational metrics.
 
-### 4.1. Dùng catalog để ước lượng nhanh
+### 4.1. Using Catalogs for Fast Estimates
 
 ```sql
 SELECT
@@ -133,20 +133,20 @@ FROM pg_class AS c
 WHERE c.oid = 'analytics.orders'::regclass;
 ```
 
-- `reltuples` là **ước lượng** có thể cũ nếu thống kê chưa được cập nhật; không dùng như một số đếm chính xác hay cơ sở đối soát giao dịch.
-- `pg_relation_size` là kích thước phần lưu trữ của relation chính; `pg_total_relation_size` bao gồm index và các thành phần phụ thuộc. Đối với bảng partitioned, cần tổng hợp đúng từng partition vật lý, không mặc định số của parent phản ánh toàn bộ dữ liệu.
-- Chụp cùng loại metric vào những thời điểm cố định hằng ngày để lập chuỗi thời gian. Lưu cả thời điểm đo và DB/schema/table để tránh so sai hai scope.
+- `reltuples` is an **estimate** that can be stale if statistics have not been updated; do not use it as an exact count or for transaction reconciliation.
+- `pg_relation_size` is the main relation's storage size; `pg_total_relation_size` includes indexes and dependent objects. For partitioned tables, aggregate across physical partitions accurately rather than assuming the parent entry reflects all data.
+- Capture the same metrics at fixed daily timestamps to build a time series. Record both capture timestamp and DB/schema/table to avoid comparing mismatched scopes.
 
-Khi thật sự cần số lượng chính xác tại một snapshot và đã đánh giá tải:
+When an exact count at a point in time is truly needed and load impact has been evaluated:
 
 ```sql
 SELECT COUNT(*) AS exact_rows
 FROM analytics.orders;
 ```
 
-Trên bảng rất lớn, `COUNT(*)` thường phải quét nhiều dữ liệu; không chạy liên tục để làm dashboard real-time. Tận dụng summary table, counter do ingest pipeline duy trì hoặc số liệu batch đã xác nhận nếu phù hợp với bài toán.
+On very large tables, `COUNT(*)` typically scans large amounts of data; do not run it continuously for real-time dashboards. Use summary tables, counters maintained by ingest pipelines, or verified batch counts where appropriate.
 
-### 4.2. Lấy mẫu để hiểu kích thước dòng
+### 4.2. Sampling to Understand Row Size
 
 ```sql
 SELECT
@@ -156,11 +156,11 @@ SELECT
 FROM analytics.orders AS o TABLESAMPLE SYSTEM (1);
 ```
 
-Đây là **mẫu khoảng 1% page**, không bảo đảm đúng 1% hàng và có thể thiên lệch nếu dữ liệu được ghi theo ngày/tenant. `pg_column_size` cho biết kích thước biểu diễn giá trị theo PostgreSQL, không tương đương byte mạng truyền hay chi phí I/O vật lý. Với trường biến thiên mạnh, lấy mẫu phân tầng theo loại bản ghi, tenant và thời gian; kiểm tra phần payload lớn nằm ngoài hàng nếu dùng LOB/TOAST.
+This samples **roughly 1% of pages**, does not guarantee exactly 1% of rows, and can be skewed if rows are written chronologically by date or tenant. `pg_column_size` reports PostgreSQL's internal representation size, which is not equivalent to network transfer bytes or physical I/O cost. For highly variable fields, take stratified samples by record type, tenant, and time; also inspect out-of-line payloads when LOB/TOAST is used.
 
-Có thể lưu các thông số từ lần đo vào bảng thống kê nhỏ để theo dõi dài hạn, thay vì lặp lại sampling đắt tiền trong mỗi batch run.
+You can store measurement results in a small stats table for long-term tracking instead of repeating expensive sampling during every batch run.
 
-### 4.3. Đo theo ngày và theo tập cần xử lý
+### 4.3. Measuring Daily Volume and Processing Scope
 
 ```sql
 SELECT
@@ -173,28 +173,28 @@ GROUP BY 1
 ORDER BY 1;
 ```
 
-Câu truy vấn dùng ranh giới **[bắt đầu, kết thúc)** để không đếm trùng khi ghép các ngày liên tiếp. Trong hệ thống thực, cần xác minh `created_at` có thật sự phản ánh **ingestion time** hay chỉ là event time của nghiệp vụ. Một sự kiện được tạo hôm thứ Hai nhưng đến hệ thống vào thứ Tư không nên bị vô tình bỏ sót khi batch chỉ quét dữ liệu “được tạo hôm qua”.
+This query uses half-open **[start, end)** boundaries to avoid double-counting across consecutive days. In production systems, verify whether `created_at` actually reflects **ingestion time** or only the business event time. An event created on Monday that arrives in the system on Wednesday must not be accidentally skipped when a batch scans only data "created yesterday."
 
-Với luồng cập nhật, cần riêng metric `inserted_rows`, `updated_rows`, `deleted_rows` (ví dụ theo CDC log hoặc audit table). Một truy vấn dựa trên `updated_at` có thể tính *số dòng đã thay đổi trong khoảng* nhưng không phân biệt số lần cập nhật cùng một dòng; đo số **change events** cần nguồn theo dõi sự kiện.
+For update streams, track `inserted_rows`, `updated_rows`, and `deleted_rows` separately (for example via CDC logs or audit tables). A query on `updated_at` can count *rows modified in an interval* but cannot distinguish multiple updates to the same row; measuring **change events** requires an event-tracking source.
 
-Đối với bảng lớn, chỉ truy vấn trên khoảng thời gian được đánh index/partition phù hợp; dùng aggregate theo giờ/ngày đã duy trì từ trước nếu yêu cầu đọc dữ liệu kéo dài.
+On large tables, query only across appropriately indexed/partitioned time ranges; rely on pre-maintained hourly/daily aggregates if multi-month lookbacks are needed.
 
-## 5. Đo workload tại chính Spring Batch
+## 5. Measuring Workload Inside Spring Batch
 
-Số liệu database cho biết quy mô nguồn; metadata của Spring Batch cho biết **job đã thực sự xử lý bao nhiêu**. `JobRepository` lưu `JobExecution` và `StepExecution` cùng các counter như:
+Database metrics tell you the size of the source; Spring Batch metadata tells you **how much the job actually processed**. `JobRepository` stores `JobExecution` and `StepExecution` along with counters such as:
 
-| Counter | Cách hiểu khi đo workload |
+| Counter | Interpretation When Measuring Workload |
 | --- | --- |
-| `readCount` | Số item reader trả về để xử lý; không nhất thiết bằng số dòng DB đã quét. |
-| `writeCount` | Số item được ghi thành công theo cơ chế batch step; không đồng nghĩa số byte đích hoặc số lần gọi API. |
-| `filterCount` | Item bị processor lọc bằng cách trả `null`. |
-| `readSkipCount`, `processSkipCount`, `writeSkipCount` | Các item bị skip tại từng pha theo cấu hình fault tolerance. |
-| `commitCount`, `rollbackCount` | Mức giao dịch/rollback, hữu ích khi dự tính overhead ghi. |
-| Trạng thái và thời điểm chạy | Job kết thúc `COMPLETED`, `FAILED`, `STOPPED`; duration theo step và job. |
+| `readCount` | Number of items returned by the reader for processing; not necessarily equal to DB rows scanned. |
+| `writeCount` | Number of items successfully written by the batch step; not equivalent to target bytes or API call counts. |
+| `filterCount` | Items filtered out by the processor returning `null`. |
+| `readSkipCount`, `processSkipCount`, `writeSkipCount` | Items skipped in each phase under fault-tolerance rules. |
+| `commitCount`, `rollbackCount` | Transaction/rollback activity, useful for estimating write overhead. |
+| Status and timestamps | Job ending `COMPLETED`, `FAILED`, or `STOPPED`; duration per step and job. |
 
-Không lấy `writeCount` làm mẫu số cho throughput đọc nếu processor lọc nhiều item. Khi một job xử lý 10 triệu item nhưng chỉ ghi 2 triệu, tốc độ đọc và tốc độ ghi là **hai chỉ số khác nhau**.
+Do not use `writeCount` as the numerator for read throughput if the processor filters many items. When a job processes 10 million items but writes only 2 million, read rate and write rate are **two distinct metrics**.
 
-Mẫu code dưới đây (phong cách API Spring Batch 5.x) minh họa ghi log kết quả của step. Nó dùng đồng hồ trong JVM tại thời điểm callback để ước lượng thời gian; muốn metric lịch sử chuẩn nên tính từ timestamp đã lưu ở JobRepository hoặc hệ monitoring nhất quán.
+The code sample below (Spring Batch 5.x API style) illustrates logging step results. It uses the JVM clock during the callback to approximate elapsed time; for canonical historical metrics, compute durations from timestamps persisted in `JobRepository` or a consistent monitoring system.
 
 ```java
 import java.time.Duration;
@@ -238,64 +238,64 @@ public class BatchVolumeListener implements StepExecutionListener {
             step.getRollbackCount(),
             elapsedMs,
             readPerSecond);
-        return null; // Giữ nguyên ExitStatus của step.
+        return null; // Keep the step's existing ExitStatus.
     }
 }
 ```
 
-Đăng ký listener vào step cần đo. Trong remote partitioning, nên ghi metric **tại worker step theo từng partition** và tổng hợp theo manager/job; nếu chỉ nhìn duration của manager, có thể không biết partition nào nghẽn. Đối với nhiều job/partition, dùng Micrometer/Spring Batch monitoring để theo dõi phân bố latency, throughput và lỗi, và giữ ID có cardinality lớn trong log/tracing thay vì tag lên mọi chuỗi metric.
+Register the listener on the step being measured. In remote partitioning, record metrics **at the worker step per partition** and aggregate at the manager/job level; looking only at manager duration hides which partition is bottlenecked. Across many jobs/partitions, use Micrometer/Spring Batch monitoring to track latency distributions, throughput, and errors, and keep high-cardinality IDs in logs/traces rather than tagging every metric series.
 
-**Lưu ý:** Counter thuộc một `StepExecution` được xác nhận sau quá trình commit và ghi metadata. Một lần retry, rollback hoặc job restart có thể làm số lượng *đã thử xử lý* khác số lượng *thực sự được ghi mới*. Chỉ đo tăng trưởng dữ liệu đích bằng số bản ghi tồn tại/thay đổi trên đích tại snapshot phù hợp, không cộng ngây thơ mọi `writeCount` của các lần chạy.
+**Note:** Counters on a `StepExecution` are finalized upon commit and metadata persistence. Retries, rollbacks, or job restarts can make *attempted* counts differ from *newly persisted* counts. Measure target data growth by counting existing/modified records at the target at an appropriate snapshot, rather than naively summing `writeCount` across all runs.
 
-## 6. Đo tốc độ tăng dữ liệu theo thời gian
+## 6. Measuring Data Growth Over Time
 
-Đo dữ liệu ở nhiều thời điểm cho phép tách **tăng trưởng ròng** và **lưu lượng biến động**.
+Measuring data at multiple points in time lets you separate **net growth** from **churn/throughput volume**.
 
-### 6.1. Tăng trưởng tuyệt đối, tương đối và theo đơn vị thời gian
+### 6.1. Absolute, Relative, and Time-Normalized Growth
 
-Với tổng dung lượng hoặc tổng số dòng tại hai mốc:
+Given total size or total row count at two timestamps:
 
 \[
 \Delta S = S_{t_2} - S_{t_1},\qquad
 g_{\text{period}} = \frac{S_{t_2}-S_{t_1}}{S_{t_1}}\times100\%
 \]
 
-Khi đo liên tiếp `d` ngày:
+Over `d` consecutive days:
 
 \[
 G_{\text{day}} = \frac{S_{t_2}-S_{t_1}}{d}
 \]
 
-Ví dụ dữ liệu logic tăng từ 108 GB lên 151,2 GB sau 20 ngày thì:
+For example, if logical data grows from 108 GB to 151.2 GB over 20 days:
 
-- Tăng ròng: `43,2 GB`.
-- Bình quân: `2,16 GB/ngày`.
-- Tăng so với snapshot đầu: `40% trong 20 ngày`.
+- Net growth: `43.2 GB`.
+- Average rate: `2.16 GB/day`.
+- Growth vs. initial snapshot: `40% in 20 days`.
 
-Các con số không nói được toàn bộ lượng dữ liệu **đã đi qua** hệ thống nếu có xóa/retention. Ví dụ ngày đó thêm 10 GB, xóa 8 GB thì dung lượng ròng chỉ tăng 2 GB nhưng batch ingest vẫn phải xử lý 10 GB đầu vào, và DB vẫn có chi phí xóa/compaction.
+These numbers do not capture the full volume **flowing through** the system when deletions or retention apply. For instance, if 10 GB are added and 8 GB deleted in a day, net storage grows by only 2 GB, yet the ingest batch still processes 10 GB of input and the DB still incurs delete/compaction cost.
 
-### 6.2. Những kiểu tăng trưởng cần phân biệt
+### 6.2. Growth Patterns to Distinguish
 
-| Mô hình | Đặc điểm | Hệ quả triển khai |
+| Pattern | Characteristics | Operational Consequence |
 | --- | --- | --- |
-| Tuyến tính | Thêm gần như một lượng cố định mỗi ngày. | Dễ lập kế hoạch dung lượng và batch window. |
-| Theo tỷ lệ / lãi kép | Sản lượng tăng `g%` mỗi chu kỳ. | Một phép ngoại suy tuyến tính dài hạn có thể thiếu công suất. |
-| Theo mùa/đợt | Cuối tháng, lễ, kỳ quyết toán có đỉnh lớn. | Cần tính nhu cầu theo peak, không chỉ giá trị trung bình. |
-| Theo sự kiện | Onboard tenant, import lịch sử, chiến dịch mới. | Cần kịch bản backfill và năng lực tăng tạm thời. |
-| Có retention | Bản ghi cũ bị xóa/đưa sang lưu trữ lạnh. | Dung lượng sống có thể ổn định nhưng lượng ghi vẫn tăng. |
-| Tăng kích thước bản ghi | JSON mới, thêm trường, file đính kèm. | Byte/day tăng dù rows/day không đổi. |
+| Linear | Adds a roughly fixed amount each day. | Straightforward capacity and batch-window planning. |
+| Percentage / compounding | Volume grows by `g%` per period. | Long-term linear extrapolation will under-provision capacity. |
+| Seasonal / cyclic | Large spikes at month-end, holidays, or settlement cycles. | Must size for peak demand, not just averages. |
+| Event-driven | Tenant onboarding, historical imports, new campaigns. | Requires backfill plans and temporary burst capacity. |
+| With retention | Old records are deleted or tiered to cold storage. | Live storage may stay flat while write volume keeps growing. |
+| Growing record size | New JSON fields, extra columns, attachments. | Bytes/day grow even when rows/day stay constant. |
 
-Nếu sản lượng tăng `r` mỗi tháng, mô hình minh họa:
+If volume grows by `r` per month, an illustrative model is:
 
 \[
 V_m = V_0(1+r)^m
 \]
 
-Trong đó `V_m` là **sản lượng phát sinh trong tháng m**, không tự động là tổng dữ liệu lưu trữ. Tổng dung lượng còn phụ thuộc xóa, retention, nén, cập nhật và việc phân vùng dữ liệu.
+Where `V_m` is the **new volume generated in month m**, not automatically total stored data. Total storage also depends on deletes, retention, compression, updates, and data partitioning.
 
-### 6.3. Thu thập chuỗi thời gian có chất lượng
+### 6.3. Collecting High-Quality Time Series
 
-Để so sánh được, mỗi snapshot nên lưu:
+To ensure snapshots are comparable, store each snapshot with:
 
 ```json
 {
@@ -314,189 +314,189 @@ Trong đó `V_m` là **sản lượng phát sinh trong tháng m**, không tự �
 }
 ```
 
-Giá trị `null` thể hiện metric chưa đo, không được âm thầm coi bằng 0. Ghi nguồn đo và trạng thái ước lượng/chính xác. Dùng lịch chụp nhất quán theo timezone và thời gian batch. Một vài ngày mẫu không đủ để suy ra tốc độ tăng dài hạn; cần ít nhất bao phủ chu kỳ tuần và kỳ kinh doanh có đỉnh.
+A `null` value indicates an unmeasured metric—never silently treat it as 0. Record the measurement source and whether it is an estimate or exact count. Use a consistent capture schedule aligned with timezone and batch times. A few sample days are insufficient to infer long-term growth; cover at least weekly cycles and peak business periods.
 
-## 7. Chuyển tốc độ tăng thành khối lượng công việc mỗi lần chạy
+## 7. Translating Growth Rates into Per-Run Workload
 
-Tần suất job không đồng nhất với tốc độ phát sinh. Khi dữ liệu đến liên tục, một job chạy mỗi 15 phút, hằng giờ hoặc hằng đêm sẽ gom các lượng dữ liệu khác nhau:
+Job frequency is independent of data arrival rate. When data arrives continuously, jobs running every 15 minutes, hourly, or nightly accumulate different batch sizes:
 
 \[
 N_{\text{run}} \approx
 \lambda_{\text{avg}}\times\Delta t + N_{\text{late}} + N_{\text{reprocess}}
 \]
 
-Trong đó `\lambda_{\text{avg}}` là tốc độ bản ghi **cần xử lý** theo đơn vị thời gian, `\Delta t` là khoảng giữa các lần chạy, còn `N_{\text{late}}` và `N_{\text{reprocess}}` là lượng bổ sung do dữ liệu đến trễ và xử lý lại. Khi cần đúng hạn, dùng **giá trị peak/P95** thay cho chỉ dùng trung bình.
+Where `\lambda_{\text{avg}}` is the rate of records **needing processing** per unit time, `\Delta t` is the interval between runs, and `N_{\text{late}}` and `N_{\text{reprocess}}` are additional volumes from late-arriving data and reprocessing. When deadlines are strict, use **peak/P95 values** instead of averages alone.
 
-Ví dụ có 2,4 triệu bản ghi mới/ngày:
+For example, with 2.4 million new records/day:
 
-| Lịch chạy | Số dòng trung bình/lần | Điều cần đánh giá |
+| Schedule | Avg Rows/Run | What to Evaluate |
 | --- | ---: | --- |
-| 1 lần/ngày | 2.400.000 | Có đủ batch window ban đêm không? |
-| 1 lần/giờ | 100.000 | Peak vào giờ cao điểm có gấp nhiều lần trung bình? |
-| 15 phút/lần | 25.000 | Startup, transaction và metadata overhead có đáng kể? |
+| Once/day | 2,400,000 | Is the overnight batch window wide enough? |
+| Once/hour | 100,000 | Can peak-hour traffic be several times higher than the average? |
+| Every 15 min | 25,000 | Is startup, transaction, and metadata overhead significant? |
 
-Nếu job đọc cả bảng mỗi ngày, `N_run` là **toàn bộ số dòng hiện có**, không phải 2,4 triệu dòng mới. Khi dữ liệu tăng, thời gian full scan sẽ tăng theo số dòng (và cả chi phí DB), ngay cả lúc lưu lượng insert ổn định.
+If the job scans the entire table daily, `N_run` is **all existing rows**, not just the 2.4 million new rows. As data accumulates, full-scan duration (and DB cost) grows with table size even if the daily insert rate stays flat.
 
-**Đặc biệt với incremental load:** watermark phải dựa trên thuộc tính có nghĩa rõ ràng (ingestion timestamp, CDC offset, sequence ID...) và được cập nhật **sau khi ghi dữ liệu thành công**. Dùng khoảng [from, to) hoặc checkpoint tương đương, xử lý dữ liệu đến muộn và bảo đảm writer idempotent để retry/restart không gây nhân đôi kết quả.
+**Especially for incremental loads:** watermarks must rely on a clearly defined attribute (ingestion timestamp, CDC offset, sequence ID, etc.) and be updated **only after successful writes**. Use `[from, to)` intervals or equivalent checkpoints, handle late-arriving data, and ensure writers are idempotent so retries/restarts never duplicate results.
 
-## 8. Dự báo dung lượng cho 30, 90 và 365 ngày
+## 8. Forecasting Storage for 30, 90, and 365 Days
 
-Giả sử snapshot ban đầu cho thấy:
+Suppose the initial snapshot shows:
 
-- Tổng số dòng: **120 triệu**.
-- Payload logic trung bình: **900 B/dòng**.
-- Số insert trung bình mỗi ngày: **2,4 triệu**, giả định ổn định.
-- Chưa áp dụng retention, xóa hoặc thay đổi kích thước dòng.
+- Total rows: **120 million**.
+- Average logical payload: **900 B/row**.
+- Average daily inserts: **2.4 million**, assumed steady.
+- No retention, deletion, or row-size changes applied yet.
 
-Vậy:
+Then:
 
 \[
-N_d = 120.000.000 + 2.400.000d
+N_d = 120{,}000{,}000 + 2{,}400{,}000d
 \]
 \[
 S_d \approx N_d\times900\text{ B}
 \]
 
-| Mốc | Tổng dòng dự kiến | Payload logic dự kiến |
+| Horizon | Projected Total Rows | Projected Logical Payload |
 | --- | ---: | ---: |
-| Ngày 0 | 120 triệu | 108 GB |
-| Sau 30 ngày | 192 triệu | 172,8 GB |
-| Sau 90 ngày | 336 triệu | 302,4 GB |
-| Sau 365 ngày | 996 triệu | 896,4 GB |
+| Day 0 | 120 million | 108 GB |
+| After 30 days | 192 million | 172.8 GB |
+| After 90 days | 336 million | 302.4 GB |
+| After 365 days | 996 million | 896.4 GB |
 
-Đây là **mô hình baseline**, không phải dự báo chính xác tuyệt đối. Hãy làm thêm ít nhất ba kịch bản:
+This is a **baseline model**, not an exact prediction. Build at least three scenarios:
 
-1. **Cơ sở:** lượng insert và kích thước dòng ổn định như quan sát.
-2. **Tăng nhanh:** ingest tăng theo tháng, hoặc kích thước trung bình tăng sau khi thêm trường.
-3. **Đỉnh/backfill:** số dòng hoặc dung lượng tăng đột biến do import dữ liệu lịch sử.
+1. **Baseline:** insert volume and row size remain as currently observed.
+2. **Accelerated growth:** monthly ingest grows, or average row size increases after adding fields.
+3. **Spike/backfill:** sudden jump in rows or size from historical data imports.
 
-Nếu chính sách chỉ giữ 180 ngày dữ liệu online, cần tính lượng xóa/archival theo ngày và thời gian áp dụng chính sách. Khi hệ thống đạt trạng thái ổn định và ingest không đổi, dữ liệu online từ riêng luồng insert sẽ có khoảng `2,4 triệu × 180 = 432 triệu` dòng, tương đương `388,8 GB` payload logic, **nếu mọi dòng đều sống đúng 180 ngày**. Đây không phải con số đúng ngay sau ngày 180 nếu dataset ban đầu có phân bố tuổi khác giả định.
+If policy retains only 180 days of data online, account for daily deletes/archival and when the policy takes effect. Once the system reaches steady state with constant ingest, online data from the insert stream alone holds about `2.4 million × 180 = 432 million` rows, or `388.8 GB` of logical payload, **if every row lives exactly 180 days**. This figure will not hold immediately on day 180 if the initial dataset had a different age distribution.
 
-Dung lượng cần cấp cho hệ thống phải được tính riêng theo physical storage, index, WAL, staging, backup, replica, peak/temp và khoảng trống vận hành. Không áp một hệ số cố định cho mọi DB hay mọi kiểu dữ liệu.
+Storage provisioned for the system must separately account for physical storage, indexes, WAL, staging, backups, replicas, peak/temp space, and operational headroom. Never apply a single fixed multiplier across all databases or data types.
 
-## 9. Biến dữ liệu thành yêu cầu throughput và số worker
+## 9. Converting Data Volume into Throughput and Worker Requirements
 
-### 9.1. Throughput cần đạt để không vượt SLA
+### 9.1. Required Throughput to Meet the SLA
 
-Giả sử incremental batch phải xử lý 2,4 triệu item trong **20 phút**:
+Suppose an incremental batch must process 2.4 million items within **20 minutes**:
 
 \[
 T_{\text{minimum}} =
-\frac{2.400.000}{20\times60}
-=2.000\ \text{item/s}
+\frac{2{,}400{,}000}{20\times60}
+=2{,}000\ \text{items/s}
 \]
 
-Nếu muốn giữ **25% headroom về công suất** (tức chỉ sử dụng tối đa 75% công suất quan sát được ở tình huống tương đương):
+If you want to keep **25% capacity headroom** (using at most 75% of observed capacity in an equivalent setting):
 
 \[
 T_{\text{capacity target}} =
-\frac{2.000}{0,75}
-\approx 2.667\ \text{item/s}
+\frac{2{,}000}{0.75}
+\approx 2{,}667\ \text{items/s}
 \]
 
-Đây là mục tiêu công suất đo ở mức **end-to-end**, bao gồm đọc, xử lý, ghi, commit và overhead. Không lấy tốc độ reader thuần hoặc throughput tối đa ở vài giây đầu làm capacity của cả job.
+This is an **end-to-end** capacity target, including reading, processing, writing, committing, and overhead. Never take raw reader speed or peak throughput from the first few seconds as the capacity of the entire job.
 
-Nếu cùng pipeline còn phải xử lý bù 600.000 item đến muộn, workload thực tế thành 3 triệu item và công suất cần được tính lại. Đặc biệt, tổng thời gian job còn có bước mở kết nối, chuẩn bị partition, tổng hợp kết quả, cleanup và khả năng overlap với job khác.
+If the same pipeline must also catch up on 600,000 late-arriving items, the effective workload becomes 3 million items and target capacity must be recalculated. In addition, total job duration includes opening connections, preparing partitions, aggregating results, cleanup, and potential overlap with other jobs.
 
-### 9.2. Ước lượng số worker rồi kiểm chứng bằng load test
+### 9.2. Estimating Worker Count and Verifying via Load Tests
 
-Giả sử một worker đo được **650 item/s** với dữ liệu đại diện. Tại cấu hình nhiều worker, hiệu suất trung bình của từng worker chỉ còn **70%** do cạnh tranh tài nguyên. Ước lượng:
+Suppose one worker measures **650 items/s** on representative data. With multiple workers, average per-worker efficiency drops to **70%** due to resource contention. Estimate:
 
 \[
 P_{\text{needed}} =
-\left\lceil\frac{2.667}{650\times0,70}\right\rceil
-=6\ \text{worker}
+\left\lceil\frac{2{,}667}{650\times0.70}\right\rceil
+=6\ \text{workers}
 \]
 
-Con số 6 chỉ là điểm bắt đầu để **thử tải**, không phải bảo đảm hiệu năng. Tốc độ có thể không tăng tuyến tính khi nhiều worker cùng:
+The number 6 is only a starting point for **load testing**, not a performance guarantee. Scaling may be sublinear when multiple workers simultaneously:
 
-- Đọc cùng bảng/index, tạo thêm IOPS và DB connections.
-- Ghi vào cùng bảng/khóa, tranh chấp lock hoặc tăng WAL.
-- Gọi cùng API có rate limit.
-- Chia quá nhiều partition nhỏ, tăng overhead điều phối.
-- Dùng reader/writer không thread-safe hoặc cấu hình connection pool không đủ.
+- Read the same table/index, adding IOPS and DB connections.
+- Write to the same table/keys, causing lock contention or WAL growth.
+- Call the same rate-limited API.
+- Split into too many tiny partitions, increasing coordination overhead.
+- Use non-thread-safe readers/writers or an undersized connection pool.
 
-**So sánh:** Nếu thay incremental bằng full scan 120 triệu dòng, để hoàn tất trong 4 giờ cần ít nhất:
+**Comparison:** If instead of incremental loads you perform a full scan of 120 million rows, finishing in 4 hours requires at least:
 
 \[
-\frac{120.000.000}{4\times3.600}
-\approx8.333\ \text{item/s}
+\frac{120{,}000{,}000}{4\times3{,}600}
+\approx8{,}333\ \text{items/s}
 \]
 
-Đó là yêu cầu lớn hơn nhiều so với incremental 2.000 item/s. Trước khi nhân thêm worker, cần cân nhắc **giảm lượng việc** bằng CDC/incremental read, index đúng cách, partition pruning hoặc xử lý theo vùng dữ liệu.
+That requirement is far higher than the incremental 2,000 items/s. Before adding more workers, consider **reducing the amount of work** through CDC/incremental reads, proper indexing, partition pruning, or scoped processing.
 
-### 9.3. Thí nghiệm theo số mức song song
+### 9.3. Concurrency Stepping Experiments
 
-Giữ workload, dữ liệu và cấu hình đích tương đương rồi thử 1, 2, 4, 8 worker hoặc concurrency level phù hợp. Với mỗi điểm đo:
+Keep workload, data, and target configuration comparable and test 1, 2, 4, and 8 workers or suitable concurrency levels. For each data point:
 
-| Workers | Throughput end-to-end | Duration | DB CPU/IO | P95 latency/lock | Nhận định |
+| Workers | End-to-End Throughput | Duration | DB CPU/IO | P95 Latency/Locks | Assessment |
 | ---: | ---: | ---: | --- | --- | --- |
-| 1 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Baseline |
-| 2 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | So với 1 |
-| 4 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Kiểm tra hiệu suất tăng thêm |
-| 8 | Đo thực tế | Đo thực tế | Đo thực tế | Đo thực tế | Tìm điểm bão hòa |
+| 1 | Measured | Measured | Measured | Measured | Baseline |
+| 2 | Measured | Measured | Measured | Measured | Compare vs. 1 |
+| 4 | Measured | Measured | Measured | Measured | Check marginal scaling |
+| 8 | Measured | Measured | Measured | Measured | Locate saturation point |
 
-Đừng điền các con số giả định vào bảng như thể đó là kết quả benchmark. Khi throughput đứng yên nhưng DB CPU hoặc lock tăng, bạn đã gặp nút thắt ngoài khả năng xử lý của worker. Cần tối ưu truy cập dữ liệu, transaction, partition layout hoặc giới hạn tải lên đích.
+Never fill in hypothetical numbers as if they were real benchmark results. When throughput stalls while DB CPU or lock waits climb, you have hit a bottleneck outside worker compute capacity. Optimize data access, transactions, partition layout, or throttle target load.
 
-## 10. Phân tích phân bố để chọn partitioning hiệu quả
+## 10. Analyzing Distribution for Effective Partitioning
 
-Partitioning chỉ hiệu quả khi các vùng dữ liệu tương đối độc lập và có thể chạy đồng thời. Hai partition có số dòng bằng nhau chưa chắc có cùng thời gian: một vùng chứa nhiều record lớn, nhiều API lookup hoặc dữ liệu lỗi.
+Partitioning only works well when data slices are relatively independent and can run concurrently. Two partitions with equal row counts do not necessarily take equal time: one slice may hold larger records, require more API lookups, or contain bad data.
 
-Ví dụ cần đo:
+For example, measure:
 
-- `count(*)` và byte ước lượng theo ngày, tenant, trạng thái, khoảng khóa.
-- P50/P95/max thời gian thực thi partition từ `StepExecution`.
-- Số skip, retry, rollback, commit theo partition.
-- Độ chênh giữa partition nhanh nhất và chậm nhất.
+- `count(*)` and estimated bytes by date, tenant, status, and key range.
+- P50/P95/max partition execution duration from `StepExecution`.
+- Skips, retries, rollbacks, and commits per partition.
+- Spread between the fastest and slowest partition.
 
-Với `gridSize=8`, nếu bảy partition mất 1 phút nhưng partition cuối mất 12 phút, thời gian manager step vẫn bị kéo dài bởi partition cuối. Nguyên nhân thường là **data skew**, khác biệt query plan, tài nguyên đích hoặc partition phạm vi quá rộng.
+With `gridSize=8`, if seven partitions finish in 1 minute while the eighth takes 12 minutes, total manager step time is still dragged out by the eighth partition. Typical causes are **data skew**, differing query plans, target resource contention, or an overly broad partition range.
 
-Chọn khóa partition phải tính tới:
+Choosing a partition key must account for:
 
-1. **Phân tách công việc:** Một item chỉ thuộc đúng một partition trong cùng lần chạy, trừ khi nghiệp vụ chấp nhận lặp có idempotency.
-2. **Truy vấn có thể tối ưu:** Ưu tiên điều kiện cho phép index seek/range scan hoặc pruning; tránh tạo nhiều worker cùng full-table scan.
-3. **Cân bằng tải:** Dựa vào histogram/số dòng/byte thực tế; tránh chia ID thành các khoảng bằng nhau nếu ID phân bố thưa hoặc có nhiều tenant “nặng”.
-4. **Ổn định khi restart:** Phạm vi và checkpoint được lưu trong `ExecutionContext`; không tự thay quy tắc chia dữ liệu giữa chừng khiến một số bản ghi bị bỏ sót hoặc lặp.
-5. **Giới hạn tài nguyên:** Đếm tổng số kết nối đến nguồn/đích, thread, heap, request/s tới API và lượng trạng thái lưu trong JobRepository.
+1. **Work isolation:** Each item belongs to exactly one partition within a run, unless the business logic supports idempotent duplicates.
+2. **Optimizable queries:** Prefer predicates enabling index seeks/range scans or partition pruning; avoid having many workers perform full-table scans.
+3. **Load balance:** Use histograms and actual row/byte counts; avoid uniform numeric ID ranges if IDs are sparse or certain tenants are "heavy."
+4. **Restart stability:** Ranges and checkpoints are saved in `ExecutionContext`; never alter partitioning rules mid-flight in ways that drop or duplicate records.
+5. **Resource limits:** Count total connections to sources/targets, threads, heap, API requests/s, and metadata volume written to `JobRepository`.
 
-Remote partitioning hữu ích khi cần phân phối partition qua nhiều tiến trình/máy, nhưng cũng cần đo broker backlog, thời gian dispatch/reply và chi phí metadata. Nếu bottleneck chính nằm ở storage hoặc DB nguồn, tăng số worker từ xa có thể làm tình hình tệ hơn.
+Remote partitioning is useful when partitions must be distributed across multiple processes/machines, though you must also measure broker backlog, dispatch/reply latency, and metadata overhead. If the main bottleneck sits at the source storage or DB, adding remote workers can make matters worse.
 
-## 11. Tính cả thất bại, retry, restart và dữ liệu đến muộn
+## 11. Accounting for Failures, Retries, Restarts, and Late Data
 
-**Tốc độ dữ liệu tăng** và **khối lượng xử lý thực tế** có thể lệch xa nhau khi batch thường xuyên thất bại. Một kế hoạch công suất chỉ dựa vào lần chạy thành công rất dễ thiếu năng lực xử lý bù.
+**Data growth rate** and **actual processing volume** can diverge widely when batches fail frequently. A capacity plan built solely around clean runs easily falls short during catch-up.
 
-Hãy đo thêm:
+Also measure:
 
-| Metric vận hành | Tác động tới kích thước workload |
+| Operational Metric | Impact on Workload Size |
 | --- | --- |
-| Số item retry và tỷ lệ retry | Làm tăng lượt đọc/ghi/API dù số item duy nhất không đổi. |
-| Thời gian job bị dừng | Dữ liệu tồn đọng tích lũy cần xử lý bù. |
-| Backlog lúc khôi phục | Có thể lớn gấp nhiều lần workload một chu kỳ. |
-| Dữ liệu đến muộn | Phải có cửa sổ truy vấn bổ sung hoặc CDC offset đáng tin cậy. |
-| Số item reprocess/backfill | Tăng tải ngoài tăng trưởng ingest thông thường. |
-| Thời gian checkpoint/commit | Có thể tăng khi chunk quá lớn hoặc JobRepository quá tải. |
+| Retried items and retry rate | Increases read/write/API calls even when unique item count is unchanged. |
+| Job downtime | Accumulates backlog requiring catch-up processing. |
+| Recovery backlog | Can be several times larger than a normal cycle's workload. |
+| Late-arriving data | Requires lookback query windows or reliable CDC offsets. |
+| Reprocessed/backfilled items | Adds load on top of normal ingest growth. |
+| Checkpoint/commit duration | Can rise if chunks are too large or `JobRepository` is overloaded. |
 
-Ví dụ: ingest 2,4 triệu item/ngày, job dừng **3 ngày** và không có xử lý song song bù. Backlog sẽ xấp xỉ **7,2 triệu item**, chưa kể item phát sinh trong thời gian khôi phục và dữ liệu phát lại. Nếu một batch window chỉ cho phép 2,4 triệu item, cần lịch recovery riêng hoặc thêm công suất/độ dài cửa sổ.
+Example: ingesting 2.4 million items/day, the job stops for **3 days** without parallel catch-up capacity. The backlog reaches roughly **7.2 million items**, excluding new items arriving during recovery and replayed records. If one batch window can handle only 2.4 million items, you need a dedicated recovery schedule or extra capacity/window length.
 
-Khi thiết kế restart, không suy diễn “còn 7,2 triệu item chưa xong” chỉ từ `readCount` của job lỗi: các chunk đã commit có thể hoàn tất, một số chunk rollback, và hệ thống ngoài có thể nhận side effect trước lúc crash. Phải đối chiếu checkpoint, trạng thái `StepExecution` và idempotency ở writer để xác định phạm vi thực sự cần xử lý lại.
+When designing restarts, never deduce "7.2 million items remaining" solely from a failed job's `readCount`: committed chunks may already be done, some chunks rolled back, and external systems may have received side effects prior to the crash. Cross-check checkpoints, `StepExecution` state, and writer idempotency to determine the exact scope that needs reprocessing.
 
-## 12. Chọn chiến lược mở rộng từ phép đo
+## 12. Choosing a Scaling Strategy from Measurements
 
-| Dấu hiệu từ số liệu | Hướng điều tra/giải pháp ưu tiên | Khi nào cân nhắc mở rộng |
+| Signal from Data | Priority Investigation / Solution | When to Consider Scaling Out/Up |
 | --- | --- | --- |
-| Mỗi đêm quét cả bảng, trong khi dữ liệu mới rất ít | Incremental load, watermark, CDC, index/partition pruning. | Chỉ sau khi giảm phần dữ liệu không cần xử lý. |
-| Processor nặng CPU, DB và đích còn dư tài nguyên | Đo CPU, memory, GC; cân nhắc multi-threaded step nếu component an toàn. | Khi scale trong một JVM còn lợi và quản lý thread safety tốt. |
-| Có nhiều bước độc lập, chạy tuần tự làm tăng duration | Xem phụ thuộc dữ liệu; parallel steps. | Khi bước chạy song song không cạnh tranh tài nguyên quá mạnh. |
-| Một tập dữ liệu lớn có thể chia thành vùng độc lập | Local partitioning, kiểm tra data skew và checkpoint. | Khi từng vùng có thể chạy/restart độc lập. |
-| Cần nhiều máy, một JVM hết tài nguyên, dữ liệu có thể chia | Remote partitioning. | Khi broker, JobRepository và DB/đích chịu được đồng thời. |
-| Manager đọc/transform rồi gửi nhiều item đã có sẵn đến worker | Đánh giá remote chunking và chi phí truyền message. | Khi chia xử lý/ghi theo chunk có lợi hơn gửi cả partition. |
-| DB/đích đã bão hòa, thêm worker không tăng throughput | Tối ưu SQL/index/IO, transaction, connection pool, giảm contention. | Scale worker chỉ sau khi giải quyết rào cản này. |
+| Nightly full-table scan despite very few new rows | Incremental load, watermarks, CDC, index/partition pruning. | Only after eliminating unnecessary work. |
+| CPU-heavy processor, DB and target have spare capacity | Measure CPU, memory, GC; consider multi-threaded step if components are safe. | While single-JVM scaling helps and thread safety is solid. |
+| Multiple independent steps running sequentially inflate duration | Check data dependencies; parallel steps. | When concurrent steps do not heavily contend for shared resources. |
+| Large dataset splittable into independent ranges | Local partitioning, check data skew and checkpoints. | When slices can run and restart independently. |
+| Multiple machines needed, one JVM hits resource limits, data splittable | Remote partitioning. | When the broker, `JobRepository`, and DB/target handle the concurrency. |
+| Manager reads/transforms and sends prepared items to workers | Evaluate remote chunking and messaging overhead. | When distributing chunk processing/writes beats distributing partitions. |
+| DB/target saturated, adding workers fails to raise throughput | Optimize SQL/indexes/I/O, transactions, connection pool, reduce contention. | Scale workers only after removing this barrier. |
 
-Không có ngưỡng số dòng tuyệt đối như “trên 10 triệu thì phải partition”. Quyết định cần dựa vào **workload/run, kích thước mỗi item, throughput đo được, batch window, phân bố dữ liệu, độ an toàn khi restart và giới hạn tài nguyên**.
+There is no universal row-count threshold like "above 10 million you must partition." Decisions must rely on **per-run workload, item size, measured throughput, batch window, data distribution, restart safety, and resource limits**.
 
-## 13. Mẫu báo cáo đánh giá trước khi thiết kế
+## 13. Pre-Design Assessment Report Template
 
-Một báo cáo gọn cho stakeholder và nhóm vận hành có thể dùng cấu trúc:
+A concise report for stakeholders and operations can follow this structure:
 
 ```yaml
 dataset: analytics.orders
@@ -510,7 +510,7 @@ baseline:
 growth:
   average_inserted_rows_per_day: 2400000
   average_logical_gb_per_day: 2.16
-  peak_rows_per_hour: null  # Chưa đo
+  peak_rows_per_hour: null  # Not yet measured
   updated_rows_per_day: null
 job:
   mode: incremental
@@ -521,53 +521,53 @@ capacity:
   minimum_rows_per_second: 2000
   target_with_25pct_headroom_rows_per_second: 2667
 risks:
-  - "Phải đo peak ingest và dữ liệu đến muộn"
-  - "Chưa đánh giá throughput khi nhiều worker cùng ghi"
-  - "Chưa đo WAL, index và peak temporary storage"
+  - "Must measure peak ingest and late-arriving data"
+  - "Throughput under concurrent multi-worker writes not yet evaluated"
+  - "WAL, indexes, and peak temporary storage not yet measured"
 ```
 
-Đây là **dữ liệu ví dụ** phục vụ minh họa, không phải kết quả đo một hệ thống thực. Báo cáo chính thức cần nêu phương pháp, phạm vi, thời điểm, cỡ mẫu, sai số, mức tin cậy và người chịu trách nhiệm xác nhận dữ liệu.
+This is **sample data** for illustration, not measurements from a real system. An official report must state methodology, scope, timestamps, sample size, margin of error, confidence level, and the person accountable for validating the figures.
 
-## 14. Bài thực hành: kiểm tra kế hoạch mở rộng bằng số liệu
+## 14. Hands-On Exercise: Validating a Scaling Plan with Numbers
 
-Một hệ thống nhận bình quân 1,2 triệu đơn hàng/ngày, P95 ngày cao điểm là 3 triệu đơn hàng. Mỗi bản ghi đầu vào khoảng 1.000 byte. Job chạy một lần/ngày, yêu cầu hoàn tất trong 15 phút. Khi chạy thử với dữ liệu đại diện, pipeline thực tế xử lý được 1.500 item/giây.
+A system receives an average of 1.2 million orders/day, with a P95 peak day of 3 million orders. Each input record is roughly 1,000 bytes. The job runs once per day and must finish within 15 minutes. In a test run with representative data, the actual pipeline processes 1,500 items/second.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Khối lượng payload logic đầu vào trung bình/ngày và ở ngày P95 là bao nhiêu?
-2. Throughput tối thiểu để hoàn tất đúng 15 phút tại ngày P95 là bao nhiêu?
-3. Vì sao không thể kết luận chắc chắn rằng chạy hai worker sẽ đáp ứng SLA?
-4. Cần đo những yếu tố nào trước khi chọn partition theo `order_id`?
+1. What is the daily average and P95 peak-day logical input payload volume?
+2. What is the minimum throughput required to finish within 15 minutes on the P95 day?
+3. Why can you not conclude with certainty that running two workers will meet the SLA?
+4. What factors must be measured before choosing to partition by `order_id`?
 
-**Gợi ý giải:**
+**Solution hints:**
 
-- Ngày bình thường: `1,2 triệu × 1.000 B = 1,2 GB` payload logic.
-- Ngày P95: `3 triệu × 1.000 B = 3 GB` payload logic.
-- Cần `3.000.000 / (15 × 60) ≈ 3.334 item/s`, **chưa có headroom**.
-- Hai worker chỉ đạt tối đa `2 × 1.500 = 3.000 item/s` nếu scale tuyến tính lý tưởng, nên đã thấp hơn mức cần thiết; DB contention còn có thể làm hiệu năng giảm tiếp.
-- Phải xác định phân bố ID/tenant/ngày, index truy vấn, độ nặng của từng loại bản ghi, giới hạn DB/đích, transaction, khả năng chia phạm vi độc lập và cách restart partition.
+- Normal day: `1.2 million × 1,000 B = 1.2 GB` of logical payload.
+- P95 day: `3 million × 1,000 B = 3 GB` of logical payload.
+- Required: `3,000,000 / (15 × 60) ≈ 3,334 items/s`, **before headroom**.
+- Two workers yield at most `2 × 1,500 = 3,000 items/s` even under ideal linear scaling, which is already below the requirement; DB contention could push actual throughput lower still.
+- You must check ID/tenant/date distribution, query indexes, per-record-type processing cost, DB/target limits, transactions, independent range splitting, and partition restart behavior.
 
-Nếu đo thêm được mức dữ liệu đến muộn hoặc khả năng backlog sau outage, hãy tính lại workload và số worker ở kịch bản xấu. Mục tiêu là lập một **capacity plan có thể kiểm chứng bằng benchmark**, không chỉ dựa vào khối lượng dữ liệu trung bình.
+If you can also measure late-arriving data rates or post-outage backlogs, recalculate workload and worker counts under worst-case scenarios. The goal is a **capacity plan verifiable by benchmarks**, not one built solely on average volume.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Pitfalls
 
-- **Đếm số dòng thay cho đo workload:** không phân biệt full scan và incremental.
-- **Nhân số dòng với kích thước trung bình rồi coi là disk usage:** bỏ qua index, bloat, WAL, backup và replication.
-- **Dựa vào một snapshot:** không thấy xu hướng tăng trưởng, peak theo ngày/giờ và thay đổi kích thước item.
-- **Dùng thống kê ước lượng như số chính xác:** dẫn tới kết luận sai khi đối soát hoặc sizing tinh.
-- **Chỉ đo `writeCount`:** bỏ qua item filtered, skipped, rollback, API call và dữ liệu đọc để lookup.
-- **Dùng tốc độ một worker để nhân tuyến tính:** quên giới hạn database, network, broker, pool và lock.
-- **Không tính restart/backlog:** công suất đủ cho ngày thường nhưng không thể xử lý bù sau sự cố.
-- **Chia partition theo khoảng ID đều nhau mà không đo data skew:** tạo các worker rảnh chờ một partition rất chậm.
-- **Bỏ qua data retention:** dự báo dung lượng online bị thổi phồng hoặc đánh giá thấp tác động của xóa dữ liệu.
-- **Không ghi thời điểm/scope/đơn vị đo:** các nhóm báo cáo GB, GiB, payload và disk size bằng các con số không thể so sánh.
+- **Counting total rows instead of measuring workload:** failing to separate full scans from incremental loads.
+- **Multiplying row count by average size and calling it disk usage:** ignoring indexes, bloat, WAL, backups, and replication.
+- **Relying on a single snapshot:** missing growth trends, daily/hourly peaks, and shifting item sizes.
+- **Treating statistical estimates as exact counts:** causing mistakes in reconciliation or fine-grained sizing.
+- **Measuring only `writeCount`:** overlooking filtered/skipped items, rollbacks, API calls, and lookup reads.
+- **Extrapolating single-worker speed linearly:** forgetting database, network, broker, pool, and lock limits.
+- **Ignoring restarts and backlogs:** having enough capacity for normal days but failing to catch up after incidents.
+- **Partitioning by equal ID ranges without checking data skew:** leaving idle workers waiting on one very slow partition.
+- **Ignoring data retention:** overestimating online storage growth or underestimating deletion overhead.
+- **Omitting timestamps, scopes, or units:** teams reporting GB, GiB, logical payload, and disk size with incomparable numbers.
 
-## 16. Tài liệu tham khảo và hướng tìm hiểu tiếp
+## 16. References and Further Reading
 
-- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): lựa chọn multi-threaded step, parallel steps, local/remote partitioning và remote chunking.
-- [Spring Batch Reference – Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): hướng đo thời gian chạy, kết quả job và step.
-- [Spring Batch Reference – JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): metadata chạy job, step và cơ chế lưu trạng thái phục vụ restart.
-- [PostgreSQL Documentation – Database Object Size Functions](https://www.postgresql.org/docs/current/functions-admin.html): các hàm `pg_relation_size`, `pg_indexes_size`, `pg_total_relation_size`.
-- [PostgreSQL Documentation – Planner Statistics](https://www.postgresql.org/docs/current/planner-stats.html): cách hiểu ước lượng thống kê và hạn chế của chúng.
+- [Spring Batch Reference – Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): choosing multi-threaded steps, parallel steps, local/remote partitioning, and remote chunking.
+- [Spring Batch Reference – Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/monitoring-and-metrics.html): measuring execution time and job/step outcomes.
+- [Spring Batch Reference – JobRepository](https://docs.spring.io/spring-batch/reference/job/configuring-repository.html): job/step metadata and state persistence for restarts.
+- [PostgreSQL Documentation – Database Object Size Functions](https://www.postgresql.org/docs/current/functions-admin.html): `pg_relation_size`, `pg_indexes_size`, and `pg_total_relation_size`.
+- [PostgreSQL Documentation – Planner Statistics](https://www.postgresql.org/docs/current/planner-stats.html): understanding planner estimates and their limitations.
 
-> **Điểm cần nhớ:** Đo kích thước dữ liệu phải đi cùng đo **tốc độ tăng**, **phần dữ liệu phải xử lý trong mỗi lần chạy** và **throughput thực tế từ đầu vào đến đầu ra**. Chỉ khi có đủ bốn nhóm số liệu này mới có cơ sở chọn chiến lược mở rộng Spring Batch, ước lượng tài nguyên, đặt headroom và thiết kế retry/restart đáng tin cậy.
+> **Key takeaway:** Measuring data size must go hand-in-hand with measuring **growth rate**, **actual per-run workload**, and **end-to-end throughput**. Only with all four metric groups do you have a solid basis for choosing a Spring Batch scaling strategy, sizing resources, reserving headroom, and designing reliable retry/restart behavior.

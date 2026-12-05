@@ -1,132 +1,132 @@
-# Điều kiện hỗ trợ AOT hoặc native image theo bộ thư viện
+# AOT and native image support conditions by library stack
 
-Bài học thuộc chương **Đóng gói ứng dụng** của module **SPRING_CLOUD_KUBERNETES**. Trọng tâm là xác định khi nào một ứng dụng Spring sử dụng tích hợp Kubernetes có thể chạy với Spring AOT hoặc được biên dịch thành GraalVM native executable, và khi nào nên giữ cách chạy JVM thông thường.
+This lesson belongs to the **Application Packaging** chapter of the **SPRING_CLOUD_KUBERNETES** module. The focus is on determining when a Spring application using Kubernetes integrations can run with Spring AOT or compile into a GraalVM native executable, and when to stay on standard JVM execution.
 
-Không thể kết luận chỉ từ câu “Spring Boot hỗ trợ native”. Kết quả phụ thuộc vào **bộ phiên bản, các thư viện thực sự có trên classpath, tính năng được bật và mô hình cập nhật cấu hình** của ứng dụng. DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer và Configuration Watcher có các điều kiện khác nhau; khả năng của một thành phần không tự mở rộng sang toàn bộ module.
+You cannot conclude solely from the statement "Spring Boot supports native." The outcome depends on **the version set, libraries actually on the classpath, enabled features, and the application's configuration update model**. DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, and Configuration Watcher have different prerequisites; one component's capability does not automatically extend to the entire module.
 
-## 1. Mục tiêu và tình huống thực hành
+## 1. Objectives and hands-on scenario
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt Spring AOT, chế độ chạy JVM dùng mã AOT, GraalVM native executable và container image.
-- Lập danh sách điều kiện hỗ trợ theo phiên bản và từng đường tích hợp, thay vì đánh giá theo tên framework chung.
-- Phân biệt cấu hình quyết định sự tồn tại của bean với giá trị được cung cấp cho bean khi khởi động.
-- Nhận diện ràng buộc về refresh, service ID của LoadBalancer, metadata cho reflection/resource và thư viện client Kubernetes.
-- Thiết kế kiểm chứng tăng dần từ JVM đến native và đánh giá trên Pod với danh tính, RBAC, TLS, DNS và health endpoint thực tế.
+- Distinguish Spring AOT, JVM mode using AOT-generated code, GraalVM native executable, and container image.
+- List support conditions by version and individual integration path, rather than evaluating by generic framework name.
+- Separate configuration that determines bean existence from values supplied to beans at startup.
+- Identify constraints regarding refresh, LoadBalancer service IDs, reflection/resource metadata, and Kubernetes client libraries.
+- Design progressive verification from JVM to native and evaluate on a Pod with real identity, RBAC, TLS, DNS, and health endpoints.
 
-Tình huống: đội phát triển muốn giảm thời gian khởi động của `catalog-service`. Ứng dụng hiện đọc cấu hình từ Kubernetes, gọi `inventory` và có thể nhận thay đổi cấu hình. Trước khi đổi lệnh build, đội phải xác định chính xác đường đọc cấu hình, cách khám phá dịch vụ và yêu cầu cập nhật khi đang chạy.
+Scenario: the development team wants to reduce startup time for `catalog-service`. The application currently reads configuration from Kubernetes, calls `inventory`, and may receive config updates. Before changing build commands, the team must pinpoint the exact config read path, service discovery mechanism, and runtime update requirements.
 
-## 2. Bốn khái niệm không nên gộp thành một
+## 2. Four concepts not to lump together
 
-| Khái niệm | Việc xảy ra | Điều cần kiểm chứng |
+| Concept | What happens | What needs verification |
 | --- | --- | --- |
-| JVM thông thường | Spring tạo context khi khởi động dựa trên classpath và môi trường lúc chạy | Cấu hình và chức năng hoạt động đúng trên JVM |
-| Spring AOT | Phân tích cấu trúc ứng dụng tại build time, tạo mã khởi tạo và thông tin hỗ trợ runtime | Cấu trúc bean có thể xác định trước; thư viện tương thích với phép biến đổi |
-| JVM dùng mã AOT | Vẫn chạy trên JVM nhưng dùng phần khởi tạo đã sinh | Có kiểm chứng riêng cho kết quả Spring AOT |
-| GraalVM native executable | Phân tích và biên dịch thành chương trình máy cho nền tảng cụ thể | Metadata, hành vi runtime, ABI và toàn bộ dependency tương thích |
+| Standard JVM | Spring builds the context at startup from classpath and runtime environment | Configuration and features work properly on the JVM |
+| Spring AOT | Analyzes application structure at build time, generating initialization code and runtime hints | Bean structure can be determined ahead of time; libraries tolerate transformations |
+| JVM using AOT code | Still runs on the JVM, using generated initialization | Separate verification of Spring AOT output |
+| GraalVM native executable | Analyzes and compiles into a platform-specific machine executable | Metadata, runtime behavior, ABI, and all dependencies are compatible |
 
-Container image là lớp đóng gói triển khai, không phải một trong các cơ chế khởi tạo trên. Image có thể chứa JVM cùng JAR, hoặc chứa native executable. “Cloud Native Buildpacks” cũng không đồng nghĩa mọi image do Buildpacks tạo đều là GraalVM native.
+A container image is a deployment packaging layer, not one of the initialization mechanisms above. An image can contain a JVM plus JAR, or contain a native executable. "Cloud Native Buildpacks" also does not imply every image produced by Buildpacks is GraalVM native.
 
-Native executable không cần JVM để chạy, nhưng vẫn có yêu cầu về hệ điều hành, kiến trúc và thư viện hệ thống tùy cách liên kết. Startup và bộ nhớ có thể cải thiện; mức cải thiện phải được đo bằng workload của ứng dụng. [Spring Boot: giới thiệu GraalVM native image](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html).
+A native executable does not require a JVM to run, yet still has OS, CPU architecture, and system library requirements depending on how it is linked. Startup and memory may improve; the degree of improvement must be measured with the application's workload. [Spring Boot: introducing GraalVM native images](https://docs.spring.io/spring-boot/reference/packaging/native-image/introducing-graalvm-native-images.html).
 
 ```mermaid
 flowchart LR
-    A[Mã nguồn và dependency đã chốt] --> B[JVM thông thường]
+    A[Locked source code and dependencies] --> B[Standard JVM]
     A --> C[Spring AOT]
-    C --> D[JVM dùng mã AOT]
+    C --> D[JVM using AOT code]
     C --> E[GraalVM Native Image]
     E --> F[Native executable]
-    B --> G[Image chứa JVM và JAR]
-    F --> H[Image chứa native executable]
+    B --> G[Image containing JVM and JAR]
+    F --> H[Image containing native executable]
 ```
 
-Mỗi mũi tên cần có bằng chứng phù hợp. JVM chạy tốt chưa chứng minh AOT đúng; AOT chạy tốt trên JVM chưa chứng minh native đã có đủ metadata.
+Each arrow requires its own evidence. Passing on standard JVM does not prove AOT is right; AOT passing on JVM does not prove native has complete metadata.
 
-## 3. Đọc tuyên bố hỗ trợ theo đúng phiên bản
+## 3. Reading support statements for the exact version
 
-### 3.1. Ví dụ đối chiếu tài liệu Spring Cloud Kubernetes
+### 3.1. Example of comparing Spring Cloud Kubernetes documentation
 
-Các tài liệu được đối chiếu khi soạn bài ngày **24/11/2026** cho thấy sự khác biệt giữa các dòng:
+Documentation reviewed while writing this lesson on **24/11/2026** shows differences across release lines:
 
-| Tài liệu mang phiên bản | Phạm vi tuyên bố quan sát được | Cách sử dụng thông tin |
+| Versioned documentation | Observed support statement scope | How to use this information |
 | --- | --- | --- |
-| Spring Cloud Kubernetes 3.3.3 | Chưa hỗ trợ Spring Boot AOT transformations hoặc native images | Không xem AOT trên JVM là cách đi vòng để có hỗ trợ |
-| Spring Cloud Kubernetes 5.0.5 | Vẫn tuyên bố chưa hỗ trợ AOT/native | Không suy ra hỗ trợ chỉ vì số major đã tăng |
-| Spring Cloud Kubernetes 5.1.0 | Tài liệu native mang nhãn preview; trình bày điều kiện build của Configuration Watcher | Chỉ đánh giá phạm vi được mô tả; không coi đây là xác nhận cho mọi starter/client/tính năng |
+| Spring Cloud Kubernetes 3.3.3 | Does not support Spring Boot AOT transformations or native images | Do not treat AOT on JVM as a workaround to claim support |
+| Spring Cloud Kubernetes 5.0.5 | Still states AOT/native is unsupported | Do not infer support merely because the major version increased |
+| Spring Cloud Kubernetes 5.1.0 | Native docs labeled preview; documents Configuration Watcher build conditions | Evaluate only the described scope; do not treat as confirmation for every starter/client/feature |
 
-Nguồn cho hai dòng chưa hỗ trợ: [Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/index.html), [Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/index.html). Phạm vi preview được nêu tại [AOT and Native Images của Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/native-images.html), trang hiển thị phiên bản 5.1.0 ở thời điểm đối chiếu.
+Sources for the two unsupported lines: [Spring Cloud Kubernetes 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/index.html), [Spring Cloud Kubernetes 5.0](https://docs.spring.io/spring-cloud-kubernetes/reference/5.0/index.html). Preview scope is stated in [Spring Cloud Kubernetes AOT and Native Images](https://docs.spring.io/spring-cloud-kubernetes/reference/native-images.html), which displayed version 5.1.0 at the time of review.
 
-Những đường dẫn theo dòng phiên bản hoặc không ghim phiên bản có thể thay đổi nội dung về sau. Khi áp dụng vào dự án, lưu tên phiên bản hiển thị và đối chiếu lại tài liệu của artifact thực tế. Bảng này minh họa cách đọc bằng chứng, không chọn sẵn bộ dependency cho mọi dự án.
+Version-line or unpinned URLs may change content later. When applying to a project, record the displayed version number and cross-check docs for your actual artifacts. This table illustrates how to read evidence, not a pre-selected dependency set for all projects.
 
-### 3.2. Ba mức kết luận khác nhau
+### 3.2. Three distinct conclusion levels
 
-- **Có tuyên bố hỗ trợ với điều kiện:** có thể tiếp tục thử nghiệm trong phạm vi được mô tả, sau khi đáp ứng điều kiện.
-- **Có thể build/chạy trong thử nghiệm:** chỉ chứng minh một cấu hình và tập đường chạy đã qua thử nghiệm; chưa thay thế tuyên bố hỗ trợ của thư viện.
-- **Chưa được xác nhận hoặc không hỗ trợ:** cần giữ đường triển khai được hỗ trợ, hoặc coi nghiên cứu native là thử nghiệm riêng có giới hạn rõ ràng.
+- **Supported with conditions:** you may proceed with testing within the described scope after meeting the conditions.
+- **Builds/runs in experiments:** proves only that one configuration and set of tested paths passed; does not replace official library support statements.
+- **Unconfirmed or unsupported:** keep a supported deployment path, or treat native exploration as an isolated experiment with clear boundaries.
 
-Chẳng hạn, một Kubernetes client có metadata cho native không tự chứng minh auto-configuration, property source hoặc cơ chế discovery của Spring Cloud Kubernetes cùng tương thích. Chiều ngược lại cũng vậy: core framework có AOT không bảo đảm mọi HTTP transport, codec hoặc plugin được ứng dụng thêm vào đều đúng.
+For example, a Kubernetes client having native metadata does not automatically prove Spring Cloud Kubernetes auto-configuration, property sources, or discovery mechanisms are compatible too. The reverse holds as well: core framework having AOT does not guarantee every HTTP transport, codec, or plugin added by the app is right.
 
-## 4. Điều kiện hỗ trợ là giao của nhiều lớp
+## 4. Support is the intersection of multiple layers
 
-Có thể dùng mô hình sau để đánh giá:
+You can use the following model to evaluate:
 
 ```text
-Ứng viên native phù hợp
-  = bộ phiên bản tương thích
-  + đường chức năng được thư viện hỗ trợ
-  + mô hình bean phù hợp AOT
-  + metadata đủ cho đường chạy động
-  + native toolchain và nền tảng chạy phù hợp
-  + kiểm chứng chức năng, vận hành và hiệu năng đạt yêu cầu
+Suitable native candidate
+  = compatible version stack
+  + functional paths supported by libraries
+  + AOT-compatible bean model
+  + sufficient metadata for dynamic runtime paths
+  + compatible native toolchain and runtime platform
+  + passing functional, operational, and performance verification
 ```
 
-Thiếu một lớp thì chưa đủ căn cứ phát hành native. Thêm memory cho builder không sửa được mô hình refresh không tương thích; thêm reflection hint không cấp RBAC cho Pod.
+Missing one layer leaves insufficient grounds for a native release. Giving the builder more memory does not fix an incompatible refresh model; adding reflection hints does not grant RBAC to the Pod.
 
-### 4.1. Kiểm kê bộ thư viện
+### 4.1. Inventorying the library stack
 
-Trước khi chọn profile native, ghi lại ít nhất các mục sau cho dự án thực hành:
+Before choosing a native profile, record at least the following items for the practice project:
 
-| Thành phần cần ghi nhận | Thông tin phải xác định | Lý do |
+| Component to record | Information to identify | Why |
 | --- | --- | --- |
-| Java và Spring Boot | Phiên bản chính xác, plugin build đi kèm | Ràng buộc toolchain và cơ chế AOT |
-| Spring Cloud release train | BOM và phiên bản thực tế được resolve | Chọn tổ hợp phù hợp với Spring Boot |
-| Spring Cloud Kubernetes | Artifact và phiên bản từng module dùng | Xác định phạm vi tích hợp và tuyên bố hỗ trợ |
-| Kubernetes client | Fabric8 hoặc Kubernetes Java Client, kèm transport | Không chỉ API facade mà cả implementation phải chạy được |
-| Spring Cloud Commons/LoadBalancer | Có sử dụng hay chỉ được kéo bắc cầu | Kiểm tra context refresh và service ID |
-| Thư viện ứng dụng | JSON, database driver, migration, HTTP client, observability | Lỗi native có thể đến từ dependency ngoài Kubernetes |
-| Native Build Tools/GraalVM | Phiên bản plugin, compiler và Java tương ứng | Metadata và tùy chọn build có thể khác theo thế hệ |
-| Nền tảng image | Builder/run image, OS, CPU, libc và CA certificate | Binary build được chưa chắc chạy được trong image đích |
+| Java and Spring Boot | Exact versions and accompanying build plugin | Constrains toolchain and AOT mechanics |
+| Spring Cloud release train | BOM and actually resolved versions | Select a combination compatible with Spring Boot |
+| Spring Cloud Kubernetes | Artifact and version of each module used | Determine integration scope and support statements |
+| Kubernetes client | Fabric8 or Kubernetes Java Client, plus transport | Not just the API facade, the implementation must also run |
+| Spring Cloud Commons/LoadBalancer | Actively used or pulled transitively | Check context refresh and service IDs |
+| Application libraries | JSON, DB drivers, migrations, HTTP clients, observability | Native failures may come from non-Kubernetes dependencies |
+| Native Build Tools/GraalVM | Matching plugin, compiler, and Java versions | Metadata and build flags can differ by generation |
+| Image platform | Builder/run image, OS, CPU, libc, and CA certificates | A compiled binary is not guaranteed to run inside the target image |
 
-Dùng BOM tương thích để quản lý dependency Spring Cloud, rồi xem cây dependency đã resolve; không chỉ nhìn các phiên bản được gõ trực tiếp trong file build. [Spring Cloud: chọn release train](https://spring.io/projects/spring-cloud/).
+Use a compatible BOM to manage Spring Cloud dependencies, then inspect the resolved dependency tree; do not look only at versions typed directly in the build file. [Spring Cloud: choosing a release train](https://spring.io/projects/spring-cloud/).
 
-Ví dụ lệnh khảo sát trong một dự án Maven thực hành:
+Example inspection command in a practice Maven project:
 
 ```powershell
 .\mvnw.cmd dependency:tree '-Dincludes=org.springframework.cloud:*,io.fabric8:*,io.kubernetes:*'
 ```
 
-Lệnh lọc này chỉ giúp quan sát các nhóm liên quan; khi chốt kết luận vẫn cần xem dependency bắc cầu khác như HTTP transport, JSON codec và thư viện native. Không thêm cả hai họ Kubernetes client chỉ để thử xem họ nào build qua.
+This filter only helps observe the relevant groups; when finalizing conclusions, also inspect transitive dependencies like HTTP transports, JSON codecs, and native libraries. Do not add both Kubernetes client families just to see which builds cleanly.
 
-### 4.2. Bảng đánh giá theo đường chức năng
+### 4.2. Evaluation table by functional path
 
-| Đường chức năng | Câu hỏi cần trả lời trước AOT/native | Bằng chứng chức năng cần có |
+| Functional path | Question to answer before AOT/native | Functional evidence required |
 | --- | --- | --- |
-| Gọi Service qua DNS | Có thật sự cần client Kubernetes trong ứng dụng không? | DNS, HTTP và TLS hoạt động trong image đích |
-| DiscoveryClient | Chính phiên bản starter, client và đường watch/cache này có được hỗ trợ không? | Tra cứu instance, thay Pod, cập nhật danh sách và reconnect |
-| ConfigMap/Secret qua API | Cơ chế nạp cấu hình và khởi tạo client có tương thích không? | Đọc đúng namespace, TLS/CA, xác thực và lỗi thiếu quyền |
-| ConfigMap/Secret được mount | Spring chỉ đọc file/biến môi trường hay còn refresh context? | Bind giá trị lúc khởi động và chiến lược cập nhật rõ ràng |
-| Spring Cloud LoadBalancer | Service ID có được khai báo trước và nguồn instance có tương thích không? | Request qua đúng supplier, xử lý đổi instance và trường hợp không có instance |
-| Configuration Watcher | Đang đánh giá workload watcher hay ứng dụng được thông báo? | Detector cần thiết có trong build; phía nhận xử lý theo cơ chế được hỗ trợ |
+| Call Service via DNS | Does the app truly need a Kubernetes client inside? | DNS, HTTP, and TLS work inside target image |
+| DiscoveryClient | Are this exact starter, client, and watch/cache path supported? | Instance lookup, Pod replacement, list updates, and reconnect |
+| ConfigMap/Secret via API | Are the config loading mechanism and client init compatible? | Reads right namespace, TLS/CA, auth, and missing-permission errors |
+| Mounted ConfigMap/Secret | Does Spring only read files/env vars or also refresh context? | Startup value binding and clear update strategy |
+| Spring Cloud LoadBalancer | Are service IDs declared ahead of time and is instance source compatible? | Requests use right supplier, handle instance swaps, and empty-instance cases |
+| Configuration Watcher | Evaluating the watcher workload or the notified application? | Required detectors included in build; receiver handles via supported mechanism |
 
-Hãy đánh giá đúng đường sẽ dùng ở production. Test discovery bằng danh sách instance giả không chứng minh Fabric8 client có thể xác thực và watch API trên một Pod thực.
+Evaluate the exact path used in production. Testing discovery with a mock instance list does not prove the Fabric8 client can authenticate and watch the API from a real Pod.
 
-## 5. Cấu hình tại build time và cấu hình tại runtime
+## 5. Build-time configuration vs. runtime configuration
 
-### 5.1. Cấu trúc bean được xác định sớm
+### 5.1. Bean structure is determined early
 
-Spring AOT xử lý cấu trúc context dựa vào classpath và môi trường dùng khi xử lý AOT. Những thuộc tính quyết định có tạo bean hay không, cũng như profile chọn cấu hình, phải được tính đến ở giai đoạn này. [Spring Framework: giới hạn của AOT](https://docs.spring.io/spring-framework/reference/core/aot.html).
+Spring AOT processes context structure based on the classpath and the environment active during AOT processing. Properties deciding whether a bean is created, as well as profiles selecting configs, must be accounted for at this stage. [Spring Framework: AOT limitations](https://docs.spring.io/spring-framework/reference/core/aot.html).
 
-Xét cấu hình minh họa độc lập sau:
+Consider the following standalone illustrative configuration:
 
 ```java
 package example.nativeprobe;
@@ -151,45 +151,45 @@ public class AuditConfiguration {
 }
 ```
 
-Nếu `feature.audit.enabled` là `false` hoặc chưa được đặt khi AOT đánh giá điều kiện, bean `auditMarker` sẽ không được đưa vào kết quả đó. Việc đặt `FEATURE_AUDIT_ENABLED=true` khi khởi động native không tự sinh lại bean đã bị loại.
+If `feature.audit.enabled` is `false` or unset when AOT evaluates the condition, the `auditMarker` bean is omitted from that output. Setting `FEATURE_AUDIT_ENABLED=true` when starting the native binary will not regenerate an excluded bean.
 
-Ngược lại, một giá trị như `partner.base-url` được đọc để khởi tạo một bean đã tồn tại có thể được cấp khi khởi động, nếu đường binding tương ứng được hỗ trợ. Không được từ giới hạn bean graph suy ra mọi giá trị cấu hình hoặc Secret đều phải bị đóng vào binary.
+Conversely, a value like `partner.base-url` read to initialize an existing bean can be supplied at startup, provided the corresponding binding path is supported. Do not infer from bean graph constraints that every configuration value or Secret must be baked into the binary.
 
-| Loại cấu hình | Ví dụ | Giai đoạn cần chú ý |
+| Configuration type | Example | Stage needing attention |
 | --- | --- | --- |
-| Quyết định sự tồn tại của bean | `feature.audit.enabled` trên `@ConditionalOnProperty` | Môi trường chạy AOT |
-| Chọn cấu hình có bean khác nhau | `@Profile("cluster")` | Profile dùng khi chạy AOT |
-| Giá trị cho bean đã có | URL, timeout, ngưỡng nghiệp vụ | Thường có thể cấp trước khi ứng dụng khởi động |
-| Đổi cấu trúc context sau khi chạy | Tạo lại bean qua context refresh | Phải đối chiếu giới hạn framework và Spring Cloud |
-| Dữ liệu do dịch vụ bên ngoài trả về | Danh sách Pod/endpoint từ nguồn discovery đã được hỗ trợ | Có thể đổi trong runtime mà không đồng nghĩa đổi bean graph |
+| Determines bean existence | `feature.audit.enabled` on `@ConditionalOnProperty` | Environment running AOT |
+| Selects config with different beans | `@Profile("cluster")` | Profile active when running AOT |
+| Values for existing beans | URL, timeout, business thresholds | Usually supplyable before app startup |
+| Alters context structure at runtime | Recreating beans via context refresh | Must verify framework and Spring Cloud limits |
+| Data returned by external service | Pod/endpoint list from supported discovery source | Can change at runtime without altering bean graph |
 
-### 5.2. Không đưa môi trường production vào bước AOT
+### 5.2. Do not bring production environments into the AOT step
 
-Đặt chính xác các cờ cấu trúc cần thiết khi AOT chạy, nhưng giữ thông tin xác thực và địa chỉ riêng của môi trường ở runtime. Cấu hình build phải được kiểm soát để không vô tình dùng kubeconfig cá nhân hoặc gọi API production khi đang sinh mã.
+Set the exact structural flags needed when AOT runs, while keeping environment-specific credentials and addresses at runtime. Build configuration must be controlled so it does not accidentally use a personal kubeconfig or call production APIs during code generation.
 
-Một profile build có thể mô tả topology dự kiến, còn Pod cấp ConfigMap/Secret lúc khởi động. Nếu hai môi trường cần tập bean khác nhau, phải thiết kế lại cấu hình để dùng topology chung phù hợp, hoặc phát hành những biến thể được quản lý riêng. Không hứa hẹn một binary thay được mọi profile tùy ý.
+A build profile can describe the expected topology while Pods supply ConfigMaps/Secrets at startup. If two environments need different bean sets, redesign configuration to share a suitable topology, or publish separately managed variants. Never promise one binary can substitute for arbitrary profiles.
 
-Với Maven, `-Pnative` kích hoạt **Maven profile**; `spring.profiles.active` là **Spring profile**. Hai cơ chế này không tự thay thế nhau. Thuộc tính JVM của process AOT cũng cần được truyền đúng cho process đó. [Spring Boot Maven Plugin: xử lý AOT và môi trường build](https://docs.spring.io/spring-boot/maven-plugin/aot.html).
+With Maven, `-Pnative` activates a **Maven profile**; `spring.profiles.active` is a **Spring profile**. These two mechanisms do not substitute for each other. JVM properties for the AOT process must also be passed properly to that process. [Spring Boot Maven Plugin: AOT processing and build environment](https://docs.spring.io/spring-boot/maven-plugin/aot.html).
 
-## 6. Reflection, resource, proxy và metadata
+## 6. Reflection, resources, proxies, and metadata
 
-### 6.1. Vì sao build thành công vẫn có thể lỗi lúc gọi API?
+### 6.1. Why can a successful build still fail when calling APIs?
 
-GraalVM cần biết các thành phần sẽ được truy cập động. Đường xử lý HTTP đầu tiên có thể chạy tốt, nhưng một nhánh deserialize lỗi, một resource chỉ dùng khi retry hoặc một proxy ít được gọi vẫn có thể thiếu metadata.
+GraalVM needs to know which elements will be accessed dynamically. The primary HTTP happy path may work fine, yet an error-deserialization branch, a retry-only resource, or a rarely invoked proxy may still lack metadata.
 
-| Cơ chế động | Ví dụ trong ứng dụng tích hợp Kubernetes | Điều cần kiểm chứng |
+| Dynamic mechanism | Example in Kubernetes-integrated app | What to verify |
 | --- | --- | --- |
-| Reflection/binding | DTO nhận từ đối tác hoặc model được codec khởi tạo | Constructor, field/method được truy cập đúng |
-| Resource trên classpath | Template, schema, cấu hình đi kèm thư viện | Resource cần thiết có trong executable |
-| Proxy | Interface được thư viện tạo proxy khi chạy | Tập interface và cơ chế proxy được hỗ trợ |
-| Java serialization | Đường xử lý dùng `ObjectInputStream` | Metadata serialization phù hợp, nếu thật sự dùng |
-| JNI/thư viện native | Transport, compression hoặc crypto bổ sung | Binary và thư viện liên quan đúng nền tảng |
+| Reflection/binding | DTO received from partner or model instantiated by codec | Constructors, fields/methods are properly accessible |
+| Classpath resources | Templates, schemas, library-bundled configs | Required resources exist inside executable |
+| Proxies | Interfaces proxied by libraries at runtime | Interface set and proxy mechanism are supported |
+| Java serialization | Paths using `ObjectInputStream` | Appropriate serialization metadata, if actually used |
+| JNI/native libraries | Transport, compression, or extra crypto | Matching binaries and libraries for target platform |
 
-Reachability metadata là đầu vào để compiler giữ lại các phần cần cho truy cập động. Nó không khôi phục một cơ chế tạo class tùy ý nếu cơ chế đó không nằm trong khả năng native được hỗ trợ. [GraalVM: reachability metadata](https://www.graalvm.org/latest/reference-manual/native-image/metadata/).
+Reachability metadata tells the compiler what to retain for dynamic access. It does not restore an arbitrary class-generation mechanism if that mechanism is unsupported in native mode. [GraalVM: reachability metadata](https://www.graalvm.org/latest/reference-manual/native-image/metadata/).
 
-### 6.2. Bổ sung hint có phạm vi rõ ràng
+### 6.2. Adding narrowly scoped hints
 
-Ưu tiên metadata/hint do framework và thư viện chính thức cung cấp. Nếu mã ứng dụng có một đường binding hoặc nạp resource động chưa được nhận diện, có thể đăng ký bổ sung; ví dụ sau minh họa API của Spring:
+Prefer metadata/hints provided officially by frameworks and libraries. If application code has an unrecognized dynamic binding or resource-loading path, you can register extra hints; the example below illustrates Spring's API:
 
 ```java
 package example.nativeprobe;
@@ -217,17 +217,17 @@ public class PartnerHintsConfiguration {
 }
 ```
 
-Ví dụ giả định ứng dụng thực sự có DTO và resource tương ứng. Không cần sao chép nó chỉ vì có starter Kubernetes; những DTO được Spring nhìn thấy qua chữ ký endpoint có thể đã được framework xử lý. Đăng ký đúng nhu cầu giúp dễ giải thích nguyên nhân và giảm phạm vi giữ lại.
+The example assumes the application actually has that DTO and resource. Do not copy it just because a Kubernetes starter is present; DTOs visible to Spring via endpoint signatures may already be handled by the framework. Registering only actual needs keeps root causes clear and minimizes retained footprint.
 
-Nếu dùng tracing agent để thu thập metadata, phải chạy các luồng tiêu biểu: thành công, lỗi, retry, mất kết nối và nhánh ít dùng. Agent chỉ quan sát những đường được thực thi; kết quả quan sát chưa bao phủ toàn bộ chương trình. [GraalVM: tracing agent](https://www.graalvm.org/latest/reference-manual/native-image/metadata/AutomaticMetadataCollection/).
+If using the tracing agent to collect metadata, exercise representative flows: success, errors, retries, disconnects, and rare branches. The agent only observes executed paths; observed output does not cover the entire program automatically. [GraalVM: tracing agent](https://www.graalvm.org/latest/reference-manual/native-image/metadata/AutomaticMetadataCollection/).
 
-Thêm hint có thể giải quyết một lỗi thiếu metadata đã được xác định. Nó không thay đổi tuyên bố hỗ trợ của Spring Cloud Kubernetes, không bật lại bean bị loại lúc AOT và không làm context refresh trở thành tính năng được hỗ trợ.
+Adding a hint can resolve an identified missing-metadata error. It does not alter Spring Cloud Kubernetes support statements, does not re-enable beans excluded during AOT, and does not turn context refresh into a supported feature.
 
-## 7. Các ràng buộc cần xét riêng trong Spring Cloud Kubernetes
+## 7. Constraints to examine specifically in Spring Cloud Kubernetes
 
-### 7.1. Context refresh và cập nhật cấu hình
+### 7.1. Context refresh and configuration updates
 
-Spring Cloud Commons nêu rằng context refresh không được hỗ trợ với Spring AOT transformations và native images; cấu hình tương ứng là:
+Spring Cloud Commons states that context refresh is not supported with Spring AOT transformations and native images; the corresponding configuration is:
 
 ```yaml
 spring:
@@ -236,21 +236,21 @@ spring:
       enabled: false
 ```
 
-Giới hạn này áp dụng cả khi dùng AOT trên JVM. Không thiết kế đường cập nhật dựa vào `/actuator/refresh` hoặc `@RefreshScope` rồi coi native chỉ là thay định dạng artifact. [Spring Cloud Context: refresh scope và AOT](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
+This limitation applies even when running AOT on the JVM. Do not design an update flow relying on `/actuator/refresh` or `@RefreshScope` and assume native is merely swapping artifact formats. [Spring Cloud Context: refresh scope and AOT](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/application-context-services.html).
 
-Tách ba sự kiện để phân tích:
+Separate three events for analysis:
 
-1. ConfigMap hoặc Secret trên API server thay đổi.
-2. Container nhận giá trị mới qua cơ chế đang sử dụng.
-3. Đối tượng nghiệp vụ của ứng dụng sử dụng giá trị mới.
+1. ConfigMap or Secret on the API server changes.
+2. Container receives the new value via the mechanism in use.
+3. Application business objects use the new value.
 
-Ba sự kiện không tự kéo theo nhau. Với biến môi trường, process đã chạy không tự nhận giá trị mới. Với file mount, file có thể đổi nhưng bean không tự được tạo lại. Một chiến lược phù hợp có thể là tạo Pod mới để bind cấu hình khi khởi động; chiến lược này còn phải được thiết kế về rollout, readiness và tính nhất quán nghiệp vụ.
+The three events do not imply one another. With environment variables, running processes do not pick up new values. With mounted files, files can update yet beans are not automatically recreated. A suitable strategy may be creating new Pods to bind config at startup; that strategy must also be designed for rollouts, readiness, and business consistency.
 
-Ví dụ, thay ngưỡng khuyến mãi không nhất thiết cần đổi image. Nhưng nếu ứng dụng hiện thực hiện thay đổi qua `@RefreshScope`, đội cần quyết định giữ JVM thông thường hay chuyển sang cơ chế cập nhật khác được kiểm chứng. Tắt refresh mà bỏ qua yêu cầu cập nhật nghiệp vụ sẽ làm mất chức năng, dù binary vẫn khởi động.
+For example, changing a promotion threshold does not necessarily require changing the image. Yet if the application currently applies changes via `@RefreshScope`, the team must decide whether to stay on standard JVM or migrate to another verified update mechanism. Disabling refresh while ignoring business update requirements breaks functionality even if the binary boots.
 
-### 7.2. LoadBalancer: biết trước service ID, không cần biết trước mọi Pod
+### 7.2. LoadBalancer: know service IDs upfront, not every Pod upfront
 
-Spring Cloud LoadBalancer có hỗ trợ AOT/native với điều kiện khai báo rõ các service ID. Một cách khai báo trong cấu hình dùng khi AOT là:
+Spring Cloud LoadBalancer supports AOT/native provided service IDs are explicitly declared. One way to declare them in AOT configuration is:
 
 ```yaml
 spring:
@@ -262,88 +262,88 @@ spring:
           - pricing
 ```
 
-Có thể dùng `@LoadBalancerClient(name = "inventory")` nếu phù hợp với cấu hình dự án. Danh sách này mô tả các context theo service ID cần được chuẩn bị; nó không phải danh sách IP Pod.
+You can use `@LoadBalancerClient(name = "inventory")` if appropriate for project configuration. This list describes the per-service-ID contexts to prepare; it is not a list of Pod IPs.
 
-Tuy vậy, nguồn instance cũng phải tương thích. LoadBalancer hỗ trợ native không chứng minh Kubernetes DiscoveryClient đi kèm đã được hỗ trợ ở phiên bản của bạn. [Spring Cloud LoadBalancer: điều kiện AOT/native](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+However, the instance source must also be compatible. LoadBalancer supporting native does not prove the accompanying Kubernetes DiscoveryClient is supported in your version. [Spring Cloud LoadBalancer: AOT/native conditions](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Nếu ứng dụng chỉ gọi HTTP thông thường qua Kubernetes Service/DNS, không thêm tầng LoadBalancer và DiscoveryClient khi chưa có nhu cầu. Việc giảm dependency phải dựa vào yêu cầu thực tế; không được âm thầm thay đổi thuật toán hoặc đường định tuyến mà nghiệp vụ đang dựa vào.
+If the application only makes standard HTTP calls over Kubernetes Service/DNS, do not add LoadBalancer and DiscoveryClient layers without need. Dropping dependencies must reflect real requirements; never silently alter the routing or algorithm business logic depends on.
 
-### 7.3. Configuration Watcher và phạm vi preview
+### 7.3. Configuration Watcher and preview scope
 
-Ở tài liệu preview 5.1.0, các cờ quyết định detector Secret hoặc HA của **watcher** cần được truyền cho JVM chạy `process-aot`. Mẫu đối số được tài liệu mô tả là:
+In the 5.1.0 preview documentation, flags deciding Secret detectors or HA for the **watcher** must be passed to the JVM running `process-aot`. The argument pattern described by the docs is:
 
 ```text
 -Dspring-boot.aot.jvmArguments=-Dspring.cloud.kubernetes.secrets.enabled=true -Dspring.cloud.kubernetes.configuration.watcher.ha.enabled=true
 ```
 
-Đây là cờ cấu trúc, không chứa dữ liệu Secret. Chỉ áp dụng trong quy trình build watcher tương ứng; không sao chép sang mọi ứng dụng khách. Xem [điều kiện preview của Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/native-images.html).
+These are structural flags containing no Secret data. Apply them only to the corresponding watcher build pipeline; do not copy them onto every client application. See [Configuration Watcher preview conditions](https://docs.spring.io/spring-cloud-kubernetes/reference/native-images.html).
 
-Watcher có thể là một workload khác với `catalog-service`. Watcher quan sát được thay đổi không chứng minh ứng dụng native phía nhận có thể refresh context. Phải đánh giá hai tiến trình và giao thức cập nhật giữa chúng riêng biệt.
+Watcher may be a separate workload from `catalog-service`. Watcher observing a change does not prove a native receiving application can refresh its context. Evaluate both processes and the update protocol between them separately.
 
-## 8. Quy trình kiểm chứng tăng dần
+## 8. Progressive verification workflow
 
-Các bước sau là quy trình để người học áp dụng cho dự án thực hành. Không chạy thử native trên một cấu hình đã bị thư viện tuyên bố không hỗ trợ rồi dùng việc build qua để gọi đó là triển khai được hỗ trợ.
+The steps below are a workflow for learners to apply to their practice project. Do not run native on a configuration declared unsupported by the library and call a passing build a supported deployment.
 
 ```mermaid
 flowchart TD
-    A[Chốt phiên bản và đường chức năng] --> B{Tài liệu cho phép đánh giá AOT/native?}
-    B -->|Không hoặc chưa rõ| C[Giữ JVM hoặc nghiên cứu có giới hạn]
-    B -->|Có trong phạm vi đã chọn| D[Kiểm thử JVM thông thường]
-    D --> E[Chạy AOT trên JVM]
-    E --> F[Build và kiểm thử native]
-    F --> G[Chạy đúng image trên Pod]
-    G --> H[Đo và quyết định phát hành]
+    A[Lock versions and functional paths] --> B{Does docs allow AOT/native evaluation?}
+    B -->|No or unclear| C[Stay on JVM or bounded research]
+    B -->|Yes within chosen scope| D[Standard JVM tests]
+    D --> E[Run AOT on JVM]
+    E --> F[Build and test native]
+    F --> G[Run exact image on Pod]
+    G --> H[Measure and decide release]
 ```
 
-### 8.1. Bước 1: tạo baseline JVM
+### 8.1. Step 1: establish a JVM baseline
 
-Giữ một bản JVM chạy được, cùng tập API và kịch bản chức năng sẽ so sánh. Nếu baseline đã lỗi API permission hoặc TLS thì cần xử lý lớp vận hành đó trước khi quy lỗi cho native.
+Keep a runnable JVM build with the same API surface and functional scenarios for comparison. If the baseline already fails API permissions or TLS, fix that operational layer before blaming native.
 
-Tối thiểu, baseline phải chứng minh:
+At minimum, the baseline must prove:
 
-- Nhận cấu hình đúng theo môi trường và không log thông tin xác thực.
-- Gọi dependency qua đường mạng dự kiến.
-- Hoạt động đúng khi dependency trả lỗi hoặc tạm mất kết nối.
-- Có health endpoint và chính sách readiness/liveness phù hợp.
+- Receives environment-accurate configuration and never logs credentials.
+- Calls dependencies over the expected network path.
+- Behaves properly when dependencies return errors or temporarily disconnect.
+- Has health endpoints and appropriate readiness/liveness policies.
 
-### 8.2. Bước 2: kiểm chứng kết quả Spring AOT trên JVM
+### 8.2. Step 2: verify Spring AOT output on the JVM
 
-Sử dụng JAR đã có mã AOT, rồi bật chế độ tương ứng khi chạy:
+Use the JAR containing AOT code, then enable the corresponding mode at launch:
 
 ```powershell
 java '-Dspring.aot.enabled=true' -jar .\target\native-probe.jar
 ```
 
-Chạy cùng các luồng chức năng của baseline. Bước này giúp phát hiện sai lệch bean graph và cấu hình AOT trước khi trả chi phí biên dịch native. Nó chưa kiểm tra đầy đủ giới hạn native vì JVM vẫn có thể thực hiện các truy cập động mà binary cần metadata riêng. [Spring Boot: kiểm thử AOT trên JVM](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html).
+Run the same functional flows as the baseline. This step catches bean graph and AOT config discrepancies before paying native compilation time. It does not fully test native constraints because the JVM can still perform dynamic accesses that a binary needs explicit metadata for. [Spring Boot: testing AOT on the JVM](https://docs.spring.io/spring-boot/how-to/native-image/testing-native-applications.html).
 
-### 8.3. Bước 3: kiểm chứng native executable
+### 8.3. Step 3: verify the native executable
 
-Khi build native qua, chạy binary hoặc image native thực sự. Đừng chạy lại JAR trên JVM rồi coi đó là test native.
+Once the native build passes, run the actual native binary or image. Do not re-run the JAR on the JVM and call it a native test.
 
-Dùng các request bao phủ serialization, error handler, retry và đường dữ liệu tùy chọn. Nếu một thư viện chỉ được gọi sau lần mất kết nối đầu tiên, phép thử khởi động rồi gọi một health endpoint chưa đụng đến đường đó.
+Send requests covering serialization, error handlers, retries, and optional data paths. If a library is only invoked after the first disconnect, starting up and calling a health endpoint has not exercised that path yet.
 
-### 8.4. Bước 4: kiểm chứng trên Pod
+### 8.4. Step 4: verify on a Pod
 
-Chạy image với ServiceAccount, namespace, volume, DNS, CA certificate và chính sách mạng như môi trường đích. Kết quả thử nghiệm dùng kubeconfig của máy lập trình viên chưa chứng minh workload dùng danh tính in-cluster hoạt động đúng.
+Run the image with the target environment's ServiceAccount, namespace, volumes, DNS, CA certificates, and network policies. Test results using a developer machine's kubeconfig do not prove a workload using in-cluster identity works properly.
 
-Nếu ứng dụng thực sự gọi Kubernetes API, giữ quyền tối thiểu theo tài nguyên và động từ cần dùng. Native không bỏ yêu cầu RBAC. Nếu ứng dụng chỉ đọc file/biến môi trường và dùng DNS, không cần thêm API client chỉ để được gọi là ứng dụng Kubernetes.
+If the application actually calls the Kubernetes API, maintain least privilege by resource and verb. Native does not remove RBAC requirements. If the app only reads files/env vars and uses DNS, do not add an API client just to be called a Kubernetes app.
 
-## 9. Ví dụ lệnh build có điều kiện
+## 9. Conditional build command examples
 
-### 9.1. Phạm vi áp dụng của ví dụ
+### 9.1. Applicable scope of examples
 
-Các lệnh dưới đây dành cho dự án thực hành tên `native-probe` đã có một bộ Spring Boot/GraalVM tương thích và một đường chức năng được phép đánh giá native. Chúng không xác nhận mọi Spring Cloud Kubernetes starter đều được hỗ trợ.
+The commands below target a practice project named `native-probe` that already has a compatible Spring Boot/GraalVM stack and a functional path eligible for native evaluation. They do not confirm all Spring Cloud Kubernetes starters are supported.
 
-Quy ước:
+Conventions:
 
-- Dùng PowerShell với Maven Wrapper hoặc Gradle Wrapper đã có trong dự án thực hành.
-- Các phiên bản được quản lý trong dự án; không chọn ngẫu nhiên Java 21, Java 25 hay builder mới nhất.
-- Nếu tài liệu của bộ Spring Cloud Kubernetes đang dùng chưa hỗ trợ AOT/native, chỉ dùng ví dụ cho baseline Spring Boot phù hợp, hoặc tiếp tục phát hành JVM.
-- Chọn Maven hoặc Gradle; không trộn hai pipeline để đánh giá cùng artifact.
+- Use PowerShell with the Maven Wrapper or Gradle Wrapper already in the practice project.
+- Versions are managed in the project; do not randomly pick Java 21, Java 25, or the latest builder.
+- If the docs for your Spring Cloud Kubernetes stack do not yet support AOT/native, use the examples only for an eligible Spring Boot baseline, or continue releasing on JVM.
+- Choose Maven or Gradle; do not mix two pipelines to evaluate the same artifact.
 
-### 9.2. Maven: chuẩn bị plugin và artifact
+### 9.2. Maven: preparing plugins and artifacts
 
-Với dự án kế thừa `spring-boot-starter-parent`, hợp nhất phần build sau vào cấu hình hiện có:
+For a project inheriting from `spring-boot-starter-parent`, merge the following `build` section into your existing config:
 
 ```xml
 <build>
@@ -364,172 +364,172 @@ Với dự án kế thừa `spring-boot-starter-parent`, hợp nhất phần bui
 </build>
 ```
 
-Parent cung cấp cấu hình profile cần thiết cho dòng Spring Boot tương ứng. Nếu dự án không dùng parent đó, phải cấu hình các execution và phiên bản plugin tương đương; import dependency BOM không tự tạo mọi execution AOT.
+The parent provides the necessary profile configuration for the corresponding Spring Boot line. If the project does not use that parent, configure equivalent plugin executions and versions; importing a dependency BOM does not automatically create all AOT executions.
 
-Trước hết chạy kiểm thử JVM:
+First run JVM tests:
 
 ```powershell
 .\mvnw.cmd clean verify
 ```
 
-Để thử cờ `feature.audit.enabled` của ví dụ ở phần 5, build JAR có AOT với cùng cấu hình refresh dự kiến:
+To test the `feature.audit.enabled` flag from section 5's example, build the AOT JAR with the same expected refresh config:
 
 ```powershell
 .\mvnw.cmd -Pnative clean package '-Dspring-boot.aot.jvmArguments=-Dspring.cloud.refresh.enabled=false -Dfeature.audit.enabled=true'
 java '-Dspring.aot.enabled=true' -jar .\target\native-probe.jar --spring.cloud.refresh.enabled=false --feature.audit.enabled=true
 ```
 
-Đối số ngoài `spring-boot.aot.jvmArguments` được Maven/plugin đọc; các `-D` nằm bên trong được truyền cho JVM dùng để xử lý AOT. Duy trì cùng cờ cấu trúc cho các lần build native, không chỉ cho lần thử JVM AOT.
+Arguments outside `spring-boot.aot.jvmArguments` are read by Maven/plugin; `-D` flags inside are passed to the JVM running AOT processing. Maintain the same structural flags for native builds, not just for the AOT JVM test.
 
-Ví dụ tạo executable bằng Native Build Tools trên máy có native toolchain phù hợp:
+Example creating an executable via Native Build Tools on a machine with a matching native toolchain:
 
 ```powershell
 .\mvnw.cmd -Pnative native:compile '-Dspring-boot.aot.jvmArguments=-Dspring.cloud.refresh.enabled=false -Dfeature.audit.enabled=true'
 ```
 
-Binary đích phụ thuộc nền tảng build; trên Windows thường có hậu tố `.exe`, còn binary Windows không thể được sao chép vào Linux container để chạy. Cần build cho đúng nền tảng đích. [Spring Boot: hai cách tạo native application](https://docs.spring.io/spring-boot/how-to/native-image/developing-your-first-application.html).
+The output binary depends on the build platform; on Windows it typically has a `.exe` suffix, and a Windows binary cannot be copied into a Linux container to run. Build for the exact target platform. [Spring Boot: two ways to build a native application](https://docs.spring.io/spring-boot/how-to/native-image/developing-your-first-application.html).
 
-### 9.3. Build image native bằng Buildpacks
+### 9.3. Building a native image with Buildpacks
 
-Để đi theo đường container Linux, dùng builder có native support và hệ Java phù hợp. Với cấu hình Maven ở trên:
+To follow the Linux container path, use a builder with native support and a compatible Java stack. With the Maven config above:
 
 ```powershell
 .\mvnw.cmd -Pnative spring-boot:build-image '-Dspring-boot.build-image.imageName=native-probe:aot-lab' '-Dspring-boot.aot.jvmArguments=-Dspring.cloud.refresh.enabled=false -Dfeature.audit.enabled=true'
 docker run --rm -p 8080:8080 -e SPRING_CLOUD_REFRESH_ENABLED=false -e FEATURE_AUDIT_ENABLED=true native-probe:aot-lab
 ```
 
-Ví dụ giả định ứng dụng web lắng nghe cổng `8080`. Xác nhận trong log build rằng đường native được dùng và kiểm tra process khởi động trong image; tên tag có chữ `native` không phải bằng chứng.
+The example assumes the web app listens on port `8080`. Confirm in build logs that the native path was used and inspect the running process in the image; a tag containing the word `native` is not proof.
 
-Builder thực hiện biên dịch trong môi trường của nó. Chốt builder/run image, phiên bản compiler và kiến trúc; không mặc định mọi JDK được Spring Boot hỗ trợ để chạy JVM đều đủ điều kiện native với builder đang chọn.
+The builder compiles within its own environment. Pin builder/run image, compiler version, and architecture; do not assume every JDK supported by Spring Boot for JVM execution qualifies for native with your chosen builder.
 
-### 9.4. Gradle: tác vụ tương ứng
+### 9.4. Gradle: equivalent tasks
 
-Với dự án đã áp dụng Spring Boot plugin và GraalVM Native Build Tools plugin đúng phiên bản, những task thường dùng gồm:
+For projects already applying the Spring Boot plugin and GraalVM Native Build Tools plugin at matching versions, common tasks include:
 
-| Mục đích | Lệnh PowerShell |
+| Purpose | PowerShell command |
 | --- | --- |
-| Kiểm thử và build JVM | `.\gradlew.bat clean build` |
-| Xử lý AOT ứng dụng | `.\gradlew.bat processAot` |
-| Tạo executable native | `.\gradlew.bat nativeCompile` |
-| Chạy native test | `.\gradlew.bat nativeTest` |
-| Tạo image native khi plugin đã được cấu hình đúng | `.\gradlew.bat bootBuildImage --imageName=native-probe:aot-lab` |
+| Test and build JVM | `.\gradlew.bat clean build` |
+| Process application AOT | `.\gradlew.bat processAot` |
+| Build native executable | `.\gradlew.bat nativeCompile` |
+| Run native tests | `.\gradlew.bat nativeTest` |
+| Build native image when plugin is configured | `.\gradlew.bat bootBuildImage --imageName=native-probe:aot-lab` |
 
-Cấu hình môi trường và JVM arguments cho `processAot` qua DSL phù hợp với phiên bản plugin. Không sao chép đối số `spring-boot.aot.jvmArguments` của Maven rồi giả định Gradle tự hiểu. [Spring Boot Gradle Plugin: AOT](https://docs.spring.io/spring-boot/gradle-plugin/aot.html).
+Configure environment and JVM arguments for `processAot` via the DSL matching your plugin version. Do not copy Maven's `spring-boot.aot.jvmArguments` flag assuming Gradle understands it automatically. [Spring Boot Gradle Plugin: AOT](https://docs.spring.io/spring-boot/gradle-plugin/aot.html).
 
-Mỗi task kiểm tra một lớp khác nhau. `processAot` thành công không có nghĩa native test đã chạy; native test dùng context test cũng không thay thế phép thử executable phát hành với cấu hình runtime thật.
+Each task tests a different layer. `processAot` succeeding does not mean native tests ran; native tests using a test context also do not replace testing the release executable with real runtime configuration.
 
-## 10. Kịch bản xác nhận theo bộ thư viện và tính năng
+## 10. Validation scenarios by library stack and features
 
-Bảng dưới là mẫu kế hoạch cho người học. Chỉ giữ những dòng tương ứng với tính năng thực sự dùng và ghi kết quả riêng cho JVM, JVM AOT, native local và native trên Pod.
+The table below is a planning template for learners. Keep only rows matching actually used features and record results separately for JVM, JVM AOT, local native, and native on Pod.
 
-| Kịch bản | Cách tạo điều kiện | Kết quả cần quan sát |
+| Scenario | How to set up | Outcome to observe |
 | --- | --- | --- |
-| Binding cấu hình lúc khởi động | Dùng hai bộ URL/timeout không nhạy cảm trên cùng binary | Giá trị runtime được dùng đúng trong topology đã build |
-| Cờ điều kiện bean | Build với cờ tắt, rồi chỉ bật cờ khi chạy | Hiểu rằng bean đã loại không tự được bổ sung; không dùng cấu hình này để phát hành |
-| Deserialize đường thành công | Trả payload có các trường đại diện | DTO và codec hoạt động trên native |
-| Deserialize/lỗi nghiệp vụ | Trả payload lỗi, trường thiếu hoặc nhánh hợp lệ khác | Error handler không gặp lỗi metadata ẩn |
-| TLS tới Kubernetes API | Dùng CA và endpoint của cụm thử nghiệm | Client tin cậy certificate đúng cách, không tắt kiểm tra TLS |
-| RBAC đúng | Cấp đúng quyền theo namespace | API được truy cập theo yêu cầu, không cần quyền quản trị |
-| RBAC bị từ chối | Bỏ một quyền trong môi trường thử nghiệm có kiểm soát | Có lỗi truy cập rõ ràng; không nhầm với lỗi native compiler |
-| Thay Pod phía `inventory` | Thực hiện rollout workload phụ thuộc trong cụm thử nghiệm | Nguồn instance được cập nhật và request phục hồi theo thiết kế |
-| Watch mất kết nối | Tạo gián đoạn mạng có kiểm soát trong lab | Reconnect/resync hoạt động với client đang chọn |
-| Không có instance khả dụng | Dừng workload phụ thuộc trong lab | Timeout/fallback đúng yêu cầu; không crash do nhánh chưa được thử |
-| ConfigMap/Secret đổi | Áp dụng chiến lược rollout hoặc cơ chế được thiết kế | Giá trị mới được dùng đúng thời điểm và không cần context refresh không được hỗ trợ |
-| Restart Pod | Tạo Pod mới dùng cùng image và cấu hình dự kiến | Danh tính, mount và cấu hình được khởi tạo lại đúng |
-| Health và shutdown | Gọi probe, sau đó dừng Pod trong lab | Readiness phản ánh đúng; process kết thúc trong ngân sách đã thiết kế |
+| Startup config binding | Use two non-sensitive URL/timeout sets on the same binary | Runtime values are used properly within built topology |
+| Bean condition flag | Build with flag off, then turn flag on only at runtime | Verify excluded bean is not magically added; never release this config |
+| Happy-path deserialization | Return payload with representative fields | DTOs and codecs work in native |
+| Deserialization/business errors | Return error payload, missing fields, or other valid branches | Error handler hits no hidden metadata failures |
+| TLS to Kubernetes API | Use test cluster CA and endpoint | Client trusts certificate properly without disabling TLS checks |
+| Valid RBAC | Grant exact namespace-scoped permissions | API accessible as needed without admin privileges |
+| Denied RBAC | Remove one permission in a controlled test environment | Clear access error; not confused with native compiler error |
+| Pod replacement in `inventory` | Roll out downstream workload in test cluster | Instance list updates and requests recover per design |
+| Watch disconnect | Introduce controlled network interruption in lab | Reconnect/resync works with chosen client |
+| No available instances | Stop downstream workload in lab | Timeout/fallback meets requirements; no crash on untested branch |
+| ConfigMap/Secret change | Apply rollout strategy or designed mechanism | New values take effect on schedule without needing unsupported context refresh |
+| Pod restart | Create new Pod with same image and expected config | Identity, mounts, and config reinitialize properly |
+| Health and shutdown | Call probes, then stop Pod in lab | Readiness reflects reality; process exits within designed budget |
 
-Không cần dùng native test cho mọi unit test. Giữ kiểm thử nhanh trên JVM và tập trung kiểm thử native vào các điểm khác biệt; mức bao phủ phải gắn với đường chạy của ứng dụng, không chỉ số lượng test xanh.
+You do not need native tests for every unit test. Keep fast tests on the JVM and focus native tests on points of divergence; coverage must reflect application execution paths, not just green test counts.
 
-Khi ghi bằng chứng, gắn kết quả với commit, dependency graph, cờ AOT, native toolchain, digest image, namespace và kịch bản. Nếu một trong các thành phần đó đổi, kết luận cũ có thể cần kiểm chứng lại.
+When recording evidence, tie results to commit, dependency graph, AOT flags, native toolchain, image digest, namespace, and scenario. If any of those change, prior conclusions may need re-verification.
 
-## 11. Chọn phương án triển khai theo yêu cầu thật
+## 11. Choosing a deployment option based on real requirements
 
-### 11.1. Trường hợp A: đang dùng Spring Cloud Kubernetes 3.3.x và refresh
+### 11.1. Case A: using Spring Cloud Kubernetes 3.3.x and refresh
 
-`catalog-service` dùng DiscoveryClient, nạp ConfigMap qua API và dựa vào `@RefreshScope` để thay đổi bean. Với tài liệu dòng 3.3 đang nêu chưa hỗ trợ AOT/native, việc bật profile native chưa tạo ra một đường triển khai được hỗ trợ.
+`catalog-service` uses DiscoveryClient, loads ConfigMaps via API, and relies on `@RefreshScope` to update beans. With 3.3 docs stating AOT/native is unsupported, turning on a native profile does not yield a supported deployment path.
 
-Quyết định phù hợp trong ví dụ này là tiếp tục JVM thông thường, tối ưu startup bằng số liệu và tách nghiên cứu native nếu có mục tiêu rõ ràng. Đổi cơ chế cập nhật hoặc bộ thư viện là thay đổi thiết kế, cần đánh giá chức năng; không chỉ là đổi tham số build.
+The appropriate decision in this example is to stay on standard JVM, optimize startup using measurements, and separate native research if there is a clear goal. Changing the update mechanism or library stack is a design change requiring functional evaluation, not merely toggling build flags.
 
-### 11.2. Trường hợp B: Spring Boot dùng DNS và cấu hình cấp lúc khởi động
+### 11.2. Case B: Spring Boot using DNS and startup-provided config
 
-Ứng dụng chỉ gọi `http://inventory` bằng HTTP client thông thường, nhận cấu hình từ file/biến môi trường và chấp nhận rollout khi cấu hình đổi. Nếu không cần abstraction của Spring Cloud Kubernetes, có thể không đưa starter đó vào classpath.
+The application only calls `http://inventory` via a regular HTTP client, receives config from files/env vars, and accepts rollouts when configuration changes. If Spring Cloud Kubernetes abstractions are not needed, that starter can be omitted from the classpath.
 
-Khi các dependency còn lại có native support phù hợp, đây là một ứng viên đơn giản hơn để đánh giá AOT/native. Việc bỏ starter phải giữ nguyên yêu cầu nghiệp vụ, đường mạng và cách cập nhật cấu hình đã thống nhất. Kubernetes vẫn triển khai container bình thường mà không bắt buộc ứng dụng có client Kubernetes.
+When remaining dependencies have appropriate native support, this is a simpler candidate for evaluating AOT/native. Dropping the starter must preserve agreed business requirements, network paths, and config update workflows. Kubernetes still deploys containers normally without requiring the app to bundle a Kubernetes client.
 
-### 11.3. Trường hợp C: muốn thử Configuration Watcher native preview
+### 11.3. Case C: testing Configuration Watcher native preview
 
-Đánh giá watcher như một workload riêng theo phiên bản preview cụ thể. Giữ ứng dụng phía nhận trên JVM nếu nó còn cần cơ chế chỉ được hỗ trợ ở chế độ đó. Một kiến trúc có thể dùng cách đóng gói khác nhau cho từng workload, miễn giao thức cập nhật và khả năng vận hành đã được kiểm chứng.
+Evaluate the watcher as a separate workload under the specific preview version. Keep the receiving application on JVM if it still needs mechanisms supported only in that mode. One architecture can use different packaging per workload, provided the update protocol and operability are verified.
 
-Không nâng kết luận “watcher của bản này qua thử nghiệm” thành “tất cả ứng dụng Spring Cloud Kubernetes đã hỗ trợ native”.
+Do not escalate "this version's watcher passed experiments" into "all Spring Cloud Kubernetes applications support native."
 
-### 11.4. Đánh giá lợi ích bằng số liệu
+### 11.4. Evaluating benefits with metrics
 
-So sánh trong điều kiện tương đương về CPU/memory limit, dữ liệu, kết nối và dependency bên ngoài:
+Compare under equivalent CPU/memory limits, data, connections, and external dependencies:
 
-- Thời gian từ lúc process bắt đầu đến lúc readiness thành công.
-- Thời gian từ lúc Pod được tạo đến lúc có thể nhận traffic; đây còn bao gồm scheduling và kéo image.
-- Bộ nhớ khi nhàn rỗi và dưới tải đại diện.
-- Throughput, độ trễ đuôi và thời gian phục hồi sau lỗi.
-- Chi phí build, dung lượng cache CI, thời gian điều tra lỗi và khả năng quan sát.
+- Time from process start until readiness succeeds.
+- Time from Pod creation until traffic can be served; this also includes scheduling and image pulling.
+- Memory at idle and under representative load.
+- Throughput, tail latency, and recovery time after failures.
+- Build cost, CI cache footprint, debugging time, and observability.
 
-Đừng gộp thời gian tải cấu hình từ API hoặc chờ dependency vào lợi ích do compiler. Native có thể khởi tạo process nhanh hơn mà thời gian đạt readiness vẫn bị chi phối bởi mạng hoặc công việc khởi động của ứng dụng.
+Do not fold time spent loading config from the API or waiting on dependencies into compiler benefits. Native may initialize the process faster while time to readiness remains dominated by network or application startup work.
 
-## 12. Khoanh vùng lỗi trước khi sửa
+## 12. Isolate failures before fixing
 
-| Triệu chứng | Lớp nghi ngờ | Hướng kiểm tra đầu tiên |
+| Symptom | Suspected layer | First check |
 | --- | --- | --- |
-| JVM thường chạy, AOT thiếu bean | Cấu trúc context khi build | Profile, điều kiện bean và JVM arguments của process AOT |
-| AOT JVM chạy, native lỗi reflection/resource | Reachability metadata | Loại truy cập động và nhánh chức năng gây lỗi |
-| Build native lỗi liên kết | Toolchain/thư viện hệ thống | Compiler, OS/CPU, libc và dependency native |
-| Image báo không chạy được file | Nền tảng binary | Định dạng executable, kiến trúc và thư viện runtime |
-| Native khởi động nhưng API trả `Forbidden` | Danh tính và RBAC | ServiceAccount, namespace, loại tài nguyên và quyền |
-| Lỗi bắt tay TLS trên Pod | Trust/configuration | CA certificate, hostname, transport và đường mount |
-| Đổi ConfigMap mà bean giữ giá trị cũ | Mô hình cập nhật | Env/file/API, binding lúc khởi động và chiến lược rollout |
-| Service mới không được LoadBalancer xử lý đúng | Context/service ID và nguồn instance | Service ID đã khai báo lúc AOT chưa; supplier có tương thích không? |
-| Bắt đầu thành công, reconnect mới lỗi | Nhánh chưa được bao phủ | Watch, retry, codec và metadata của đường phục hồi |
-| Chỉ test mock thành công | Thiếu bằng chứng tích hợp | Lặp lại với artifact thật và client thực trên cụm thử nghiệm |
+| Standard JVM runs, AOT misses bean | Build-time context structure | Profile, bean conditions, and AOT process JVM arguments |
+| AOT JVM runs, native fails reflection/resource | Reachability metadata | Dynamic access type and failing functional branch |
+| Native build linking error | Toolchain/system libraries | Compiler, OS/CPU, libc, and native dependencies |
+| Image reports file cannot execute | Binary platform | Executable format, architecture, and runtime libraries |
+| Native starts yet API returns `Forbidden` | Identity and RBAC | ServiceAccount, namespace, resource types, and permissions |
+| TLS handshake error on Pod | Trust/configuration | CA certificate, hostname, transport, and mount paths |
+| ConfigMap changes yet bean keeps old value | Update model | Env/file/API, startup binding, and rollout strategy |
+| New service not handled by LoadBalancer | Context/service ID and instance source | Was service ID declared at AOT; is supplier compatible? |
+| Starts cleanly, fails only on reconnect | Uncovered branch | Watch, retry, codec, and recovery-path metadata |
+| Only mock tests pass | Missing integration evidence | Repeat with real artifacts and real client on test cluster |
 
-Không sửa mọi lỗi bằng cách thêm hint cho cả package hoặc bật khởi tạo tất cả class tại build time. Phải xác định thành phần và giai đoạn gây lỗi; trạng thái, token hoặc kết nối không nên bị ghi nhận như dữ liệu cố định của executable.
+Do not fix every error by adding hints for entire packages or enabling build-time initialization for all classes. Pinpoint the failing component and stage; runtime state, tokens, or connections must not be captured as fixed executable data.
 
-Nếu workaround làm thay đổi dependency graph hoặc cách khởi tạo client, ghi rõ và chạy lại những kịch bản bị ảnh hưởng. Một workaround cục bộ không tự trở thành cam kết hỗ trợ của upstream.
+If a workaround alters the dependency graph or client initialization, document it clearly and re-run affected scenarios. A local workaround does not become an upstream support commitment.
 
-## 13. Bài thực hành và tiêu chí hoàn thành
+## 13. Hands-on exercise and completion criteria
 
-Thực hiện trên một dự án lab đã được chọn, không trên workload production:
+Perform on a chosen lab project, not on production workloads:
 
-1. Liệt kê tính năng thực sự dùng: DNS, DiscoveryClient, API config, file mount, LoadBalancer, refresh và watcher.
-2. Chốt bộ phiên bản, đọc tuyên bố hỗ trợ của từng thành phần và ghi một kết luận có phạm vi.
-3. Đánh dấu các thuộc tính quyết định bean; tách chúng khỏi URL, timeout và dữ liệu xác thực cần cấp lúc chạy.
-4. Với tổ hợp chưa hỗ trợ, dừng đường phát hành AOT/native và giải thích phương án JVM. Với tổ hợp được phép đánh giá, tiếp tục baseline JVM rồi AOT JVM.
-5. Build native và chạy các đường thành công, lỗi, retry, deserialize cùng dependency thực tương ứng.
-6. Kiểm chứng trên Pod bằng danh tính và quyền tối thiểu; kiểm tra health, shutdown và việc cập nhật cấu hình.
-7. Đo lợi ích, ghi giới hạn còn lại và quyết định giữ JVM, triển khai thử native trong phạm vi đã chứng minh hoặc tiếp tục nghiên cứu.
+1. List features actually used: DNS, DiscoveryClient, API config, file mounts, LoadBalancer, refresh, and watcher.
+2. Lock the version stack, read each component's support statements, and write a scoped conclusion.
+3. Mark properties that decide beans; separate them from runtime-supplied URLs, timeouts, and credentials.
+4. For unsupported combinations, stop the AOT/native release path and justify the JVM option. For combinations eligible for evaluation, proceed with JVM baseline then AOT JVM.
+5. Build native and exercise success, error, retry, and deserialization paths with matching real dependencies.
+6. Verify on a Pod using least-privilege identity and permissions; verify health, shutdown, and config updates.
+7. Measure gains, document remaining limits, and decide whether to stay on JVM, trial native within the proven scope, or continue research.
 
-Mẫu ghi kết luận cho dự án thực hành:
+Conclusion template for the practice project:
 
 ```text
-Bộ phiên bản: Java / Boot / Cloud BOM / Kubernetes / client / GraalVM
-Tính năng trong phạm vi: ...
-Nguồn tuyên bố hỗ trợ và phiên bản tài liệu: ...
-Cấu trúc bean và cờ AOT: ...
-Nguồn cấu hình runtime: ...
-Chiến lược khi cấu hình đổi: ...
-Kết quả JVM / AOT JVM / native / Pod: ...
-Image digest và nền tảng: ...
-Giới hạn hoặc kịch bản chưa kiểm chứng: ...
-Quyết định triển khai và lý do: ...
+Version stack: Java / Boot / Cloud BOM / Kubernetes / client / GraalVM
+In-scope features: ...
+Support statement source and doc version: ...
+Bean structure and AOT flags: ...
+Runtime config sources: ...
+Strategy when config changes: ...
+JVM / AOT JVM / native / Pod results: ...
+Image digest and platform: ...
+Unverified limits or scenarios: ...
+Deployment decision and rationale: ...
 ```
 
-Hoàn thành bài khi bạn có thể giải thích vì sao chính **tổ hợp đang dùng** đủ hoặc chưa đủ điều kiện. Không lấy một binary build thành công hay một endpoint trả `UP` làm kết luận chung cho mọi tính năng của Spring Cloud Kubernetes.
+The lesson is complete when you can explain why **the exact stack in use** meets or does not meet conditions. Do not use a single successful binary build or an endpoint returning `UP` as a blanket conclusion for every Spring Cloud Kubernetes feature.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao Spring Boot hỗ trợ native chưa đủ để xác nhận ứng dụng dùng Spring Cloud Kubernetes hỗ trợ native?
-2. Nếu tài liệu một dòng phiên bản ghi không hỗ trợ cả AOT transformations và native image, chạy AOT trên JVM có bỏ qua giới hạn đó không?
-3. Cờ quyết định bean bị tắt lúc AOT khác gì với URL của một bean đã có được cấp lúc khởi động?
-4. Vì sao thay Secret lúc runtime không nên được xử lý bằng cách nhúng giá trị thật vào native executable?
-5. LoadBalancer cần biết trước service ID có đồng nghĩa mọi IP Pod phải được biết trước lúc build không?
-6. Watcher nhận được sự kiện ConfigMap đổi có chứng minh ứng dụng native có thể thực hiện context refresh không?
-7. Native executable chạy ngoài cluster chưa kiểm tra những điều kiện nào của ServiceAccount, RBAC, DNS và TLS?
-8. Khi AOT JVM thành công nhưng native chỉ lỗi ở nhánh reconnect, bạn cần bằng chứng gì trước khi bổ sung metadata?
-9. Bạn sẽ so sánh số liệu nào để quyết định lợi ích native có đáng với chi phí build và vận hành?
+1. Why is Spring Boot supporting native insufficient to confirm an application using Spring Cloud Kubernetes supports native?
+2. If a version line's docs state neither AOT transformations nor native images are supported, does running AOT on the JVM bypass that limitation?
+3. How does a bean-deciding flag disabled at AOT differ from a URL for an existing bean supplied at startup?
+4. Why should rotating a Secret at runtime never be handled by embedding the real value inside a native executable?
+5. Does LoadBalancer needing service IDs upfront mean all Pod IPs must be known at build time?
+6. Does Watcher receiving a ConfigMap change event prove the native application can perform context refresh?
+7. Which ServiceAccount, RBAC, DNS, and TLS conditions remain untested when running a native executable outside a cluster?
+8. When AOT JVM succeeds yet native fails only on the reconnect branch, what evidence do you need before adding metadata?
+9. Which metrics will you compare to decide whether native benefits justify build and operational costs?

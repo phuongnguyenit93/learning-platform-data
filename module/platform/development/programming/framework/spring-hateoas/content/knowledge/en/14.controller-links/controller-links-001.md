@@ -1,12 +1,12 @@
-# Link đến endpoint bằng Spring HATEOAS
+# Linking to Endpoints with Spring HATEOAS
 
-Khi tạo REST API có hypermedia, một controller thường cần trả về liên kết đến chính endpoint đang xử lý, endpoint của tập hợp, tài nguyên liên quan hoặc một thao tác nghiệp vụ. Spring HATEOAS cung cấp **WebMvcLinkBuilder** để tạo những liên kết này từ mapping của Spring MVC.
+When building a REST API with hypermedia, a controller often needs to return links to the current endpoint being handled, a collection endpoint, related resources, or a business operation. Spring HATEOAS provides **WebMvcLinkBuilder** to build these links from Spring MVC mappings.
 
-Thay vì tự ghép chuỗi URL, ứng dụng tham chiếu trực tiếp đến controller và phương thức xử lý bằng **linkTo** và **methodOn**. Spring HATEOAS đọc metadata mapping, kết hợp các tham số cần thiết và tạo URI phù hợp. Liên kết sau đó được gắn vào representation model để máy khách khám phá từ phản hồi API.
+Instead of manually concatenating URL strings, the application directly references the controller and handler method using **linkTo** and **methodOn**. Spring HATEOAS reads the mapping metadata, binds the required parameters, and generates the appropriate URI. The links are then attached to a representation model so clients can discover them from the API response.
 
-## 1. Vì sao tạo link từ controller?
+## 1. Why Build Links from Controllers?
 
-Giả sử API có các endpoint:
+Suppose an API has the following endpoints:
 
 ~~~http
 GET  /orders
@@ -16,49 +16,49 @@ POST /orders/42/cancel
 GET  /payments/91
 ~~~
 
-Nếu controller tự nối chuỗi như sau:
+If a controller manually concatenates strings like this:
 
 ~~~java
 String href = "/orders/" + orderId;
 ~~~
 
-thì đường dẫn bị lặp lại ở nhiều nơi. Khi thay đổi class-level mapping, context path hoặc cấu trúc endpoint, các chuỗi URL tự tạo có thể không còn khớp với mapping thật.
+the path is duplicated across multiple places. When the class-level mapping, context path, or endpoint structure changes, manually constructed URL strings may no longer match the actual mappings.
 
-Tạo link từ controller giúp:
+Building links from controllers helps:
 
-- Dùng mapping đang được khai báo trên controller và phương thức.
-- Truyền giá trị path variable theo đúng endpoint.
-- Đưa các giá trị query parameter vào URI khi cần.
-- Giảm việc lặp lại chuỗi URL trong assembler và controller.
-- Giữ liên kết đồng bộ với thay đổi mapping khi mã được cập nhật.
+- Use the mappings already declared on the controller and method.
+- Pass path variable values according to the exact endpoint.
+- Include query parameter values in the URI when needed.
+- Reduce URL string duplication in assemblers and controllers.
+- Keep links synchronized with mapping changes when the code is updated.
 
-Link được tạo vẫn là một phần của hợp đồng API. Relation và ý nghĩa mà máy khách sử dụng cần được thiết kế ổn định và tài liệu hóa.
+Generated links remain part of the API contract. The relations and semantics used by clients need to be designed stably and documented.
 
-## 2. WebMvcLinkBuilder, linkTo và methodOn
+## 2. WebMvcLinkBuilder, linkTo, and methodOn
 
-Với ứng dụng Spring MVC, lớp chính là:
+For Spring MVC applications, the main class is:
 
 ~~~java
 org.springframework.hateoas.server.mvc.WebMvcLinkBuilder
 ~~~
 
-Hai phương thức thường được import tĩnh:
+Two methods are commonly statically imported:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ~~~
 
-Vai trò của từng thành phần:
+Role of each component:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| linkTo(...) | Tạo link builder dựa trên controller hoặc lời gọi phương thức controller |
-| methodOn(...) | Tạo tham chiếu kiểu proxy đến controller để ghi nhận phương thức và tham số |
-| withSelfRel() | Hoàn tất link với relation self |
-| withRel(...) | Hoàn tất link với relation được chỉ định |
+| linkTo(...) | Creates a link builder based on a controller or controller method invocation |
+| methodOn(...) | Creates a proxy-style reference to the controller to capture the method and parameters |
+| withSelfRel() | Finalizes the link with the self relation |
+| withRel(...) | Finalizes the link with the specified relation |
 
-Ví dụ tạo link đến một đơn hàng:
+Example of creating a link to an order:
 
 ~~~java
 Link self = linkTo(
@@ -66,13 +66,13 @@ Link self = linkTo(
 ).withSelfRel();
 ~~~
 
-Trong ví dụ, Spring HATEOAS dùng mapping của phương thức one và giá trị orderId để tạo URI. Lời gọi methodOn không thực thi logic nghiệp vụ trong thân phương thức controller. Nó tạo một tham chiếu để framework xác định phương thức và các đối số cần dùng khi xây dựng link.
+In this example, Spring HATEOAS uses the mapping of the `one` method and the `orderId` value to build the URI. The `methodOn` call does not execute the business logic inside the controller method body. It creates a reference so the framework can identify the method and arguments to use when constructing the link.
 
-Vì vậy, phương thức được tham chiếu cần có mapping Spring MVC phù hợp. Nếu chỉ đổi tên hoặc xóa endpoint mà không cập nhật logic tạo link, ứng dụng có thể không khởi tạo được liên kết đúng.
+Therefore, the referenced method must have an appropriate Spring MVC mapping. If you rename or delete an endpoint without updating the link-building logic, the application may fail to generate the link properly.
 
-## 3. Tạo link self cho endpoint hiện tại
+## 3. Creating a Self Link for the Current Endpoint
 
-Một endpoint đọc tài nguyên thường trả về link self để máy khách có thể truy cập lại chính tài nguyên đó.
+A resource retrieval endpoint usually returns a self link so the client can access that same resource again.
 
 ~~~java
 @RestController
@@ -98,13 +98,13 @@ public class OrderController {
 }
 ~~~
 
-Với class-level mapping /orders và method-level mapping /{orderId}, link self được tạo từ cả hai phần mapping. Nếu endpoint được đổi thành /api/orders/{orderId}, link sinh ra cũng phản ánh mapping mới.
+With the class-level mapping `/orders` and method-level mapping `/{orderId}`, the self link is built from both parts of the mapping. If the endpoint is changed to `/api/orders/{orderId}`, the generated link also reflects the new mapping.
 
-Nên tạo link self từ chính phương thức đọc tài nguyên. Điều này giúp relation self trỏ đến URI có thể GET biểu diễn hiện tại.
+You should build the self link from the resource retrieval method itself. This ensures the `self` relation points to a URI that can `GET` the current representation.
 
-## 4. Tạo link đến collection endpoint
+## 4. Creating a Link to a Collection Endpoint
 
-Một tài nguyên đơn thường có link về tập hợp chứa nó. Có thể tham chiếu trực tiếp phương thức collection:
+A single resource often includes a link back to the collection that contains it. You can reference the collection method directly:
 
 ~~~java
 Link orders = linkTo(
@@ -112,34 +112,34 @@ Link orders = linkTo(
 ).withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-Trong đó all là phương thức được ánh xạ bằng @GetMapping trên /orders.
+Here, `all` is the method mapped with `@GetMapping` on `/orders`.
 
-Cũng có thể tạo link từ toàn bộ controller:
+You can also create a link from the entire controller:
 
 ~~~java
 Link orders = linkTo(OrderController.class)
     .withRel(IanaLinkRelations.COLLECTION);
 ~~~
 
-Cách dùng class phù hợp khi cần URI gốc theo class-level mapping. Nếu endpoint collection có method-level path hoặc query parameter, tham chiếu trực tiếp phương thức thường diễn đạt chính xác hơn.
+Using the class is appropriate when you need the root URI from the class-level mapping. If the collection endpoint has a method-level path or query parameters, referencing the method directly usually expresses it more accurately.
 
-Relation COLLECTION là relation chuẩn được cung cấp bởi IanaLinkRelations. Nó mô tả liên kết đến tập hợp. Không nên đặt relation tùy ý nếu ý nghĩa của liên kết đã có relation chuẩn phù hợp.
+The `COLLECTION` relation is a standard relation provided by `IanaLinkRelations`. It describes a link to a collection. Avoid inventing arbitrary relation names if a standard relation already fits the link's meaning.
 
-## 5. Truyền path variable vào methodOn
+## 5. Passing Path Variables into methodOn
 
-Với endpoint có một hoặc nhiều path variable, truyền giá trị tương ứng vào lời gọi methodOn.
+For endpoints with one or more path variables, pass the corresponding values into the `methodOn` call.
 
 ~~~java
 @GetMapping("/{orderId}/items/{itemId}")
 public OrderItemDto item(
         @PathVariable Long orderId,
         @PathVariable Long itemId) {
-    // Đọc một mặt hàng trong đơn hàng.
-    throw new UnsupportedOperationException("Ví dụ minh họa");
+    // Read an item in the order.
+    throw new UnsupportedOperationException("Illustrative example");
 }
 ~~~
 
-Tạo link đến mặt hàng:
+Create a link to the item:
 
 ~~~java
 Link itemLink = linkTo(
@@ -147,26 +147,26 @@ Link itemLink = linkTo(
 ).withSelfRel();
 ~~~
 
-Các giá trị được truyền theo đúng thứ tự tham số của phương thức Java. Spring HATEOAS sử dụng metadata mapping để xác định vị trí tương ứng trong URI.
+Values are passed in the exact parameter order of the Java method. Spring HATEOAS uses the mapping metadata to determine the corresponding positions in the URI.
 
-Nếu phương thức có nhiều tham số, hãy dùng tên tham số rõ ràng và khai báo @PathVariable với tên tường minh khi cần. Điều này làm mã dễ đọc và tránh nhầm lẫn giữa ID của tài nguyên cha với ID của tài nguyên con.
+If a method has multiple parameters, use clear parameter names and declare `@PathVariable` with explicit names when needed. This makes the code easier to read and prevents mixing up the parent resource ID and the child resource ID.
 
-## 6. Tạo link có query parameter
+## 6. Creating a Link with Query Parameters
 
-Các tham số được gắn @RequestParam có thể được truyền qua lời gọi methodOn để tạo URI chứa query string.
+Parameters annotated with `@RequestParam` can be passed through the `methodOn` call to generate a URI containing a query string.
 
-Ví dụ endpoint tìm kiếm:
+Example search endpoint:
 
 ~~~java
 @GetMapping("/search")
 public CollectionModel<OrderDto> search(
         @RequestParam(name = "status", required = false) String status) {
-    // Tìm các đơn hàng theo trạng thái.
-    throw new UnsupportedOperationException("Ví dụ minh họa");
+    // Search orders by status.
+    throw new UnsupportedOperationException("Illustrative example");
 }
 ~~~
 
-Tạo link tìm kiếm với trạng thái cụ thể:
+Create a search link with a specific status:
 
 ~~~java
 Link paidOrders = linkTo(
@@ -174,13 +174,13 @@ Link paidOrders = linkTo(
 ).withRel("search");
 ~~~
 
-Link được tạo sẽ chứa query parameter status tương ứng. Máy khách có thể theo link thay vì tự xây dựng query string.
+The generated link will include the corresponding `status` query parameter. Clients can follow the link instead of constructing the query string themselves.
 
-Với tham số tùy chọn, cần xác định rõ cách API xử lý giá trị null hoặc giá trị mặc định. Nếu muốn công bố một URI template để máy khách tự điền nhiều tham số tìm kiếm, hãy tạo link templated riêng. Link đến một truy vấn cụ thể và link template phục vụ tìm kiếm tổng quát là hai trường hợp khác nhau.
+For optional parameters, clearly define how the API handles `null` or default values. If you want to expose a URI template so clients can fill in multiple search parameters themselves, create a separate templated link. A link to a specific query and a templated link for general search are two different cases.
 
-## 7. Liên kết đến controller khác
+## 7. Linking to Another Controller
 
-Một tài nguyên có thể điều hướng đến endpoint do controller khác quản lý. Ví dụ đơn hàng liên kết tới khoản thanh toán.
+A resource can navigate to an endpoint managed by another controller. For example, an order links to a payment.
 
 ~~~java
 Link payment = linkTo(
@@ -188,9 +188,9 @@ Link payment = linkTo(
 ).withRel("https://api.example.com/rels/payment");
 ~~~
 
-Ví dụ dùng relation URI mở rộng để mô tả quan hệ payment. Trong API thực tế, relation này cần được tài liệu hóa và duy trì ý nghĩa ổn định.
+This example uses an extension relation URI to describe the payment relationship. In a real API, this relation needs to be documented and maintained with stable semantics.
 
-Có thể kết hợp nhiều link trong một representation:
+Multiple links can be combined in a single representation:
 
 ~~~java
 EntityModel<OrderDto> model = EntityModel.of(orderDto);
@@ -214,11 +214,11 @@ if (order.getPaymentId() != null) {
 }
 ~~~
 
-Controller đích có thể nằm ở một package hoặc bounded context khác. Điều quan trọng là endpoint đích thuộc hợp đồng API mà ứng dụng đang công bố và relation diễn tả đúng ý nghĩa liên kết.
+The target controller may reside in a different package or bounded context. What matters is that the target endpoint belongs to the API contract exposed by the application and the relation accurately expresses the link's meaning.
 
-## 8. Đặt logic tạo link trong assembler
+## 8. Placing Link-Building Logic in an Assembler
 
-Khi nhiều endpoint cùng trả về một loại tài nguyên, nên tập trung logic tạo representation và link trong assembler. Controller khi đó chủ yếu điều phối request và nghiệp vụ.
+When multiple endpoints return the same resource type, representation and link-building logic should be centralized in an assembler. The controller then primarily coordinates the request and business logic.
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -267,7 +267,7 @@ public class OrderAssembler
 }
 ~~~
 
-Assembler nhận domain object, chuyển thành DTO và tạo các link phù hợp. Controller có thể sử dụng assembler như sau:
+The assembler takes a domain object, converts it into a DTO, and creates the appropriate links. The controller can use the assembler as follows:
 
 ~~~java
 @GetMapping("/{orderId}")
@@ -276,15 +276,15 @@ public EntityModel<OrderDto> one(@PathVariable Long orderId) {
 }
 ~~~
 
-Cách tổ chức này tránh việc mỗi controller tự tạo một tập link khác nhau cho cùng loại tài nguyên. Khi relation hoặc endpoint thay đổi, có thể cập nhật logic tạo link tại một nơi.
+This organization prevents each controller from creating a different set of links for the same resource type. When a relation or endpoint changes, the link-building logic can be updated in one place.
 
-Assembler không thay thế service hoặc cơ chế phân quyền. Điều kiện hiển thị link chỉ quyết định khả năng được công bố trong biểu diễn; endpoint thực thi hành động vẫn phải xác thực người gọi, quyền truy cập và trạng thái nghiệp vụ.
+An assembler does not replace services or authorization mechanisms. Conditions for displaying a link only determine what capabilities are advertised in the representation; the endpoint executing the action must still verify the caller, access permissions, and business state.
 
-## 9. Link đến endpoint hành động và affordance
+## 9. Links to Action Endpoints and Affordances
 
-Một link có relation như cancel cho máy khách biết ý nghĩa của đích đến. Tuy nhiên, link cơ bản không mô tả đầy đủ HTTP method, request body hay schema đầu vào.
+A link with a relation such as `cancel` tells the client the meaning of the target. However, a basic link does not fully describe the HTTP method, request body, or input schema.
 
-Ví dụ:
+For example:
 
 ~~~java
 model.add(
@@ -293,21 +293,21 @@ model.add(
 );
 ~~~
 
-Đoạn mã công bố URI và relation của thao tác hủy. Máy khách cần biết qua hợp đồng API rằng endpoint này nhận POST. Nếu cần mô tả thêm method và dữ liệu đầu vào ngay trong biểu diễn, Spring HATEOAS hỗ trợ affordance và các định dạng hypermedia có thể biểu diễn affordance, chẳng hạn HAL-FORMS.
+This snippet exposes the URI and relation of the cancellation operation. The client needs to know from the API contract that this endpoint accepts `POST`. If you need to describe the method and input data directly in the representation, Spring HATEOAS supports affordances and hypermedia formats that can represent affordances, such as HAL-FORMS.
 
-Cần phân biệt:
+Distinguish between:
 
-- **Link:** chỉ ra đích đến và relation.
-- **Affordance:** mô tả thêm hành động có thể thực hiện, bao gồm thông tin method và đầu vào mà định dạng hỗ trợ.
-- **Endpoint controller:** nơi nhận request và thực thi logic nghiệp vụ.
+- **Link:** indicates the target destination and relation.
+- **Affordance:** additionally describes an actionable operation, including method and input information supported by the format.
+- **Controller endpoint:** receives the request and executes the business logic.
 
-Dù link hoặc affordance có được công bố hay không, endpoint vẫn phải kiểm tra quyền và điều kiện nghiệp vụ khi request đến.
+Whether a link or affordance is advertised or not, the endpoint must still check permissions and business conditions when a request arrives.
 
-## 10. Cấu trúc HAL sau khi controller tạo link
+## 10. HAL Structure After Controller Link Creation
 
-Khi representation model được tuần tự hóa thành HAL JSON, các link xuất hiện trong thuộc tính _links.
+When a representation model is serialized into HAL JSON, the links appear inside the `_links` property.
 
-Ví dụ phản hồi đơn hàng:
+Example order response:
 
 ~~~json
 {
@@ -331,19 +331,19 @@ Ví dụ phản hồi đơn hàng:
 }
 ~~~
 
-Máy khách đọc relation và theo URI trong href. Nếu server thay đổi mapping, các URI mới được tạo từ controller mapping và gửi về trong representation tiếp theo.
+The client reads the relation and follows the URI in `href`. If the server changes the mapping, new URIs are generated from the controller mapping and sent back in subsequent representations.
 
-Để nhận HAL JSON, máy khách thường gửi:
+To receive HAL JSON, clients typically send:
 
 ~~~http
 Accept: application/hal+json
 ~~~
 
-Ứng dụng Spring Boot có thể dùng dependency spring-boot-starter-hateoas để tích hợp Spring HATEOAS và cấu hình serialization phù hợp.
+A Spring Boot application can use the `spring-boot-starter-hateoas` dependency to integrate Spring HATEOAS and configure the appropriate serialization.
 
-## 11. Kiểm thử link được tạo từ controller
+## 11. Testing Links Created from Controllers
 
-Kiểm thử controller nên xác nhận phản hồi có các link cần thiết và URI được tạo từ mapping chính xác. Ví dụ:
+Controller tests should verify that the response contains the required links and that the URIs are generated from the correct mappings. For example:
 
 ~~~java
 mockMvc.perform(
@@ -358,7 +358,7 @@ mockMvc.perform(
     ).exists());
 ~~~
 
-Nếu đơn hàng không thể hủy, nên có trường hợp kiểm thử riêng xác nhận relation cancel không xuất hiện:
+If an order cannot be cancelled, there should be a separate test case confirming that the `cancel` relation does not appear:
 
 ~~~java
 mockMvc.perform(
@@ -371,43 +371,43 @@ mockMvc.perform(
     ).doesNotExist());
 ~~~
 
-Ngoài ra, cần kiểm tra:
+In addition, verify that:
 
-- Link self trỏ đến đúng endpoint đọc tài nguyên.
-- Link collection trỏ đến endpoint danh sách.
-- Link có path variable dùng đúng ID.
-- Query parameter được đưa vào URI theo đúng mapping.
-- Link liên-controller trỏ đến đúng endpoint đích.
-- Relation hành động xuất hiện theo trạng thái và ngữ cảnh.
-- Endpoint vẫn từ chối request không đủ quyền dù máy khách tự gọi URI.
+- The `self` link points to the correct resource retrieval endpoint.
+- The `collection` link points to the list endpoint.
+- Links with path variables use the correct IDs.
+- Query parameters are included in the URI according to the mapping.
+- Cross-controller links point to the correct target endpoints.
+- Action relations appear based on state and context.
+- Endpoints still reject unauthorized requests even if a client calls the URI directly.
 
-Không nên chỉ kiểm tra chuỗi URL cứng nếu ứng dụng có context path, reverse proxy hoặc sinh absolute URI. Hãy kiểm tra URI theo cấu hình môi trường hoặc xác nhận các thành phần quan trọng của link.
+Avoid asserting only hardcoded URL strings if the application has a context path, reverse proxy, or generates absolute URIs. Validate URIs according to environment configuration or assert on the key components of the link.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Tự ghép URL từ ID | Link dễ lệch mapping | Dùng linkTo và methodOn |
-| Gọi nhầm phương thức trong methodOn | Link trỏ sai endpoint | Tham chiếu đúng phương thức có mapping |
-| Truyền sai thứ tự tham số | URI chứa sai giá trị | Đối chiếu chữ ký phương thức controller |
-| Dùng class-level link cho endpoint có query/path riêng | Link không trỏ đúng thao tác cần thiết | Tham chiếu method-level mapping |
-| Dùng relation không rõ nghĩa | Máy khách khó diễn giải | Dùng relation chuẩn hoặc URI relation được tài liệu hóa |
-| Cho rằng link cancel tự mô tả POST và body | Máy khách thiếu thông tin thực thi | Dùng affordance hoặc tài liệu hợp đồng |
-| Xem việc ẩn link là phân quyền | Người dùng vẫn có thể gọi URI trực tiếp | Kiểm tra quyền tại endpoint/service |
-| Tạo link từ controller không có mapping phù hợp | Không thể tạo URI đáng tin cậy | Bảo đảm phương thức có mapping và tham số đúng |
+| Manually concatenating URLs from IDs | Links easily drift from mappings | Use `linkTo` and `methodOn` |
+| Calling the wrong method inside `methodOn` | Link points to the wrong endpoint | Reference the exact mapped method |
+| Passing parameters in the wrong order | URI contains incorrect values | Match the controller method signature |
+| Using a class-level link for an endpoint with its own query/path | Link does not point to the intended operation | Reference the method-level mapping |
+| Using unclear relation names | Difficult for clients to interpret | Use standard relations or documented relation URIs |
+| Assuming a `cancel` link self-describes POST and body | Clients lack execution details | Use affordances or contract documentation |
+| Treating hiding a link as authorization | Users can still call the URI directly | Enforce authorization at the endpoint/service |
+| Building links from a controller without proper mappings | Cannot generate reliable URIs | Ensure the method has proper mappings and parameters |
 
-## 13. Quy trình tạo link đến endpoint
+## 13. Workflow for Linking to Endpoints
 
-Khi tạo link từ controller bằng Spring HATEOAS, hãy thực hiện theo trình tự:
+When building links from controllers with Spring HATEOAS, follow this sequence:
 
-1. Xác định endpoint đích và relation mô tả đúng ý nghĩa.
-2. Kiểm tra class-level và method-level mapping của controller.
-3. Dùng methodOn để tham chiếu phương thức cùng các tham số cần thiết.
-4. Dùng linkTo để tạo URI từ mapping.
-5. Gắn relation bằng withSelfRel hoặc withRel.
-6. Thêm link vào EntityModel, CollectionModel hoặc representation model phù hợp.
-7. Đưa logic dùng chung vào assembler khi nhiều endpoint cùng tạo một loại biểu diễn.
-8. Kiểm thử link trong phản hồi HTTP, gồm cả trường hợp trạng thái không cung cấp một hành động.
-9. Kiểm tra quyền tại endpoint đích và mô tả affordance nếu máy khách cần biết method hoặc dữ liệu đầu vào.
+1. Identify the target endpoint and a relation that accurately describes its meaning.
+2. Check the controller's class-level and method-level mappings.
+3. Use `methodOn` to reference the method along with the required parameters.
+4. Use `linkTo` to generate the URI from the mapping.
+5. Attach the relation using `withSelfRel` or `withRel`.
+6. Add the link to `EntityModel`, `CollectionModel`, or the appropriate representation model.
+7. Move shared logic into an assembler when multiple endpoints produce the same representation type.
+8. Test links in HTTP responses, including cases where a state does not expose an action.
+9. Enforce authorization on the target endpoint and describe affordances if clients need to know the method or input data.
 
-WebMvcLinkBuilder giúp tạo link gắn với mapping thực tế của Spring MVC. Khi kết hợp linkTo, methodOn, relation có ý nghĩa và representation model, controller có thể công bố các đường đi tới tài nguyên hoặc thao tác tiếp theo một cách nhất quán. Máy khách khám phá endpoint qua liên kết trong phản hồi, còn ứng dụng giữ quyền kiểm soát logic nghiệp vụ và chính sách truy cập.
+`WebMvcLinkBuilder` helps build links tied to actual Spring MVC mappings. By combining `linkTo`, `methodOn`, meaningful relations, and representation models, controllers can consistently advertise paths to resources or next operations. Clients discover endpoints through links in responses, while the application retains control over business logic and access policies.

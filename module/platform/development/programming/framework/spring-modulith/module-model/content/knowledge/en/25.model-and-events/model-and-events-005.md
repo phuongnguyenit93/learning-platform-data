@@ -1,18 +1,18 @@
-# Event payload không lộ type internal
+# Event Payloads Do Not Expose Internal Types
 
-## Event payload là một phần của hợp đồng module
+## Event Payloads Are Part of the Module Contract
 
-Trong modular monolith, các module có thể giao tiếp với nhau bằng application event. Module phát sự kiện công bố một điều đã xảy ra; những module quan tâm đăng ký listener để xử lý. Spring Modulith phân tích kiểu event mà listener sử dụng để nhận diện quan hệ phụ thuộc giữa các module.
+In a modular monolith, modules can communicate with one another using application events. The publishing module announces something that has happened; interested modules register listeners to handle it. Spring Modulith analyzes the event types used by listeners to identify dependency relationships between modules.
 
-Vì event type có thể được nhiều module tham chiếu, cả event class và những kiểu xuất hiện trong payload đều trở thành một phần của hợp đồng tích hợp. Nếu payload chứa entity JPA, class trong package internal, enum triển khai hoặc kiểu chỉ có ý nghĩa bên trong module phát event, consumer sẽ bị ràng buộc vào cấu trúc nội bộ đó.
+Because an event type may be referenced by multiple modules, both the event class and the types appearing in its payload become part of the integration contract. If a payload contains JPA entities, classes from an internal package, implementation enums, or types meaningful only inside the publishing module, consumers become coupled to that internal structure.
 
-Ví dụ, khi module orders phát OrderCompleted, module inventory chỉ nên phụ thuộc vào dữ liệu công khai cần để xử lý sự kiện. Nó không nên phải biết entity Order, cách module lưu OrderLine, hay enum trạng thái nội bộ mà orders đang sử dụng.
+For example, when the orders module emits OrderCompleted, the inventory module should depend only on the public data needed to handle the event. It should not have to know the Order entity, how the module stores OrderLine, or the internal status enum used by orders.
 
-Một payload tốt thể hiện dữ liệu nghiệp vụ mà consumer cần, với các kiểu ổn định và có ý nghĩa rõ ràng.
+A good payload represents the business data consumers need using stable, clearly defined types.
 
-## Vì sao không đưa type internal vào payload?
+## Why Should Internal Types Not Be Included in Payloads?
 
-Giả sử module orders có cấu trúc:
+Suppose the orders module has the following structure:
 
 ~~~text
 com.acme.shop.orders
@@ -25,7 +25,7 @@ com.acme.shop.orders
     └── OrderCompleted.java
 ~~~
 
-Một cách triển khai dễ gây liên kết là đưa thẳng entity nội bộ vào event:
+An approach that easily causes coupling is putting an internal entity directly into the event:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -35,9 +35,9 @@ import com.acme.shop.orders.internal.Order;
 public record OrderCompleted(Order order) {}
 ~~~
 
-Consumer nhận event sẽ phải tham chiếu đến Order. Nếu entity có thêm quan hệ JPA, lazy association, trạng thái nội bộ hoặc phương thức phục vụ persistence, những chi tiết đó có thể lan sang consumer. Khi nhóm phát triển đổi entity, consumer có thể phải sửa theo dù hợp đồng nghiệp vụ không thay đổi.
+A consumer receiving the event will have to reference Order. If the entity gains additional JPA relationships, lazy associations, internal state, or persistence-oriented methods, those details can leak into the consumer. When the development team changes the entity, consumers may have to be updated even though the business contract has not changed.
 
-Vấn đề còn có thể ẩn trong các field lồng nhau:
+The problem can also hide inside nested fields:
 
 ~~~java
 public record OrderCompleted(
@@ -47,13 +47,13 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-Dù event class nằm trong package events, payload vẫn để lộ OrderStatus và OrderLine nếu chúng là kiểu nội bộ. Đặt event vào package công khai không tự động biến các kiểu được tham chiếu thành API phù hợp.
+Even if the event class resides in the events package, the payload still exposes OrderStatus and OrderLine if they are internal types. Placing an event in a public package does not automatically turn the types it references into a suitable API.
 
-## Thiết kế payload bằng kiểu dữ liệu công khai
+## Designing Payloads with Public Data Types
 
-Hãy định nghĩa payload riêng cho sự kiện. Payload chỉ chứa những dữ liệu mà consumer cần để phản ứng với sự kiện.
+Define a dedicated payload for the event. The payload should contain only the data consumers need in order to react to the event.
 
-Ví dụ, module orders công bố hai record trong package events:
+For example, the orders module exposes two records in the events package:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -76,7 +76,7 @@ public record OrderCompleted(
 }
 ~~~
 
-Record mô tả từng dòng hàng cũng thuộc hợp đồng công khai:
+The record describing each line item also belongs to the public contract:
 
 ~~~java
 package com.acme.shop.orders.events;
@@ -96,15 +96,15 @@ public record CompletedOrderLine(
 }
 ~~~
 
-Payload sử dụng UUID, Instant, String, int và record công khai do module sở hữu. Nó không chứa entity hoặc kiểu trong package internal.
+The payload uses UUID, Instant, String, int, and a public record owned by the module. It contains no entities or types from internal packages.
 
-List.copyOf tạo bản sao không thể thay đổi của danh sách đầu vào. Record tự tạo accessor và ràng buộc tham chiếu của các field, nhưng tính bất biến của record chỉ là bất biến nông. Nếu field là một object mutable, object đó vẫn có thể bị thay đổi sau khi event được tạo. Vì vậy, hãy ưu tiên kiểu bất biến và sao chép collection khi tạo payload.
+List.copyOf creates an unmodifiable copy of the input list. A record automatically generates accessors and keeps field references fixed, yet record immutability is only shallow. If a field is a mutable object, that object can still be modified after the event is created. Therefore, prefer immutable types and copy collections when constructing payloads.
 
-## Chuyển đổi từ mô hình nội bộ sang event contract
+## Converting from the Internal Model to the Event Contract
 
-Module phát event vẫn có thể sử dụng entity và value object nội bộ trong quá trình xử lý nghiệp vụ. Chỉ tại ranh giới phát event, module mới chuyển dữ liệu cần thiết sang payload công khai.
+The publishing module can still use internal entities and value objects during business processing. Only at the event-publishing boundary does the module convert the necessary data into the public payload.
 
-Ví dụ, OrderManagement đọc entity nội bộ rồi tạo event:
+For example, OrderManagement reads internal entities and constructs the event:
 
 ~~~java
 package com.acme.shop.orders;
@@ -157,13 +157,13 @@ public class OrderManagement {
 }
 ~~~
 
-Order, OrderLine và repository vẫn là chi tiết của module orders. Consumer chỉ nhìn thấy OrderCompleted và CompletedOrderLine.
+Order, OrderLine, and the repository remain implementation details of the orders module. Consumers see only OrderCompleted and CompletedOrderLine.
 
-Trong ứng dụng thực tế, tên phương thức, repository và cách lấy dữ liệu sẽ phụ thuộc vào domain model. Điểm cần giữ là phép chuyển đổi diễn ra ở phía module sở hữu dữ liệu, nơi có đủ thông tin để tạo ra hợp đồng công khai.
+In real applications, method names, repositories, and data retrieval depend on the domain model. What matters is that the translation happens on the data-owning module's side, where full context exists to assemble the public contract.
 
-## Consumer chỉ phụ thuộc vào event contract
+## Consumers Depend Only on the Event Contract
 
-Module inventory đăng ký listener bằng các kiểu công khai:
+The inventory module registers a listener using the public types:
 
 ~~~java
 package com.acme.shop.inventory;
@@ -193,16 +193,16 @@ class OrderCompletedListener {
 }
 ~~~
 
-Listener biết mã sản phẩm, số lượng, mã đơn hàng và thời điểm phát sinh sự kiện. Nó không cần biết Order được lưu bằng JPA hay cách OrderLine tính toán số lượng.
+The listener knows the product code, quantity, order ID, and event timestamp. It does not need to know that Order is persisted with JPA or how OrderLine calculates quantities.
 
-Nếu events là package riêng, module orders công bố nó dưới dạng named interface:
+If events is a separate package, the orders module exposes it as a named interface:
 
 ~~~java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.orders.events;
 ~~~
 
-Module inventory có thể khai báo phụ thuộc được phép vào named interface đó:
+The inventory module can declare an allowed dependency on that named interface:
 
 ~~~java
 @org.springframework.modulith.ApplicationModule(
@@ -211,35 +211,35 @@ Module inventory có thể khai báo phụ thuộc được phép vào named int
 package com.acme.shop.inventory;
 ~~~
 
-Nhờ vậy, hợp đồng event được công bố rõ ràng, còn package orders.internal tiếp tục được giữ kín.
+As a result, the event contract is clearly exposed while the orders.internal package remains encapsulated.
 
-## Chọn dữ liệu payload theo nhu cầu consumer
+## Choosing Payload Data According to Consumer Needs
 
-Payload cần đủ thông tin để consumer thực hiện công việc, nhưng không nên mang toàn bộ object graph của module phát event.
+A payload needs enough information for consumers to perform their work, yet should not carry the publishing module's entire object graph.
 
-Có hai cách chọn dữ liệu thường gặp:
+There are two common approaches to selecting data:
 
-**Chỉ truyền định danh.** Event chứa orderId, customerId hoặc mã tài nguyên. Consumer dùng API công khai để truy vấn dữ liệu khi cần. Cách này giữ payload nhỏ, nhưng consumer có thể nhận trạng thái hiện tại thay vì trạng thái tại thời điểm event xảy ra. Nếu bản ghi đã thay đổi hoặc bị xóa, dữ liệu truy vấn có thể không còn phản ánh sự kiện ban đầu.
+**Pass identifiers only.** The event contains orderId, customerId, or resource IDs. Consumers call a public API to query data when needed. This keeps payloads small, but consumers might observe current state instead of the state at the moment the event occurred. If a record has changed or been deleted, queried data may no longer reflect the original event.
 
-**Truyền snapshot cần thiết.** Event chứa một tập dữ liệu nhỏ phản ánh sự thật tại thời điểm phát event, chẳng hạn mã sản phẩm và số lượng đã đặt. Cách này giúp consumer xử lý theo đúng nội dung sự kiện mà không cần truy vấn ngược. Đổi lại, payload phải được duy trì như một hợp đồng dữ liệu và tránh chứa thông tin không cần thiết.
+**Pass a necessary snapshot.** The event carries a small dataset reflecting the truth at event publication time, such as product codes and ordered quantities. This allows consumers to process strictly based on the event's contents without querying back. In return, the payload must be maintained as a data contract and avoid carrying unnecessary information.
 
-Hãy chọn theo ý nghĩa nghiệp vụ. Nếu consumer cần biết chính xác những mặt hàng đã hoàn tất trong đơn hàng, payload nên chứa các dòng hàng cần thiết. Nếu consumer chỉ cần xác định đơn hàng nào đã hoàn tất rồi gọi một API truy vấn được công bố, một định danh có thể đủ.
+Choose based on business semantics. If a consumer needs to know the exact items completed in an order, the payload should include the necessary line items. If a consumer only needs to know which order completed and then call an exposed query API, an identifier may suffice.
 
-| Dữ liệu | Cách cân nhắc |
+| Data | Considerations |
 |---|---|
-| ID nghiệp vụ | Dùng kiểu ổn định như UUID hoặc mã nghiệp vụ đã công bố |
-| Thời điểm sự kiện | Dùng Instant hoặc kiểu thời gian công khai có semantics rõ ràng |
-| Số lượng | Dùng kiểu số có giới hạn và quy tắc hợp lệ rõ ràng |
-| Trạng thái | Dùng enum công khai ổn định hoặc mã trạng thái trong hợp đồng |
-| Entity JPA | Không đưa entity hoặc proxy persistence vào payload |
-| Value object nội bộ | Chuyển sang kiểu công khai biểu đạt dữ liệu cần thiết |
-| Collection | Chỉ chứa các phần tử thuộc hợp đồng công khai và bảo vệ khỏi sửa đổi |
+| Business ID | Use a stable type such as UUID or a published business code |
+| Event timestamp | Use Instant or a public time type with clear semantics |
+| Quantities | Use numeric types with clear bounds and validation rules |
+| Status | Use a stable public enum or status code in the contract |
+| JPA entity | Do not include entities or persistence proxies in payloads |
+| Internal value object | Translate into a public type expressing the required data |
+| Collection | Include only elements belonging to the public contract and guard against mutation |
 
-## Tránh rò rỉ type qua các field lồng nhau
+## Avoiding Type Leakage Through Nested Fields
 
-Kiểm tra payload không chỉ dừng ở các field trực tiếp. Mỗi kiểu trong cây object của event đều có thể tạo liên kết với module sở hữu kiểu đó.
+Payload inspection does not stop at top-level fields. Every type in the event's object tree can create a link to the module owning that type.
 
-Ví dụ, các thiết kế sau đều có nguy cơ:
+For example, the following design carries risks:
 
 ~~~java
 public record OrderCompleted(
@@ -250,7 +250,7 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-Có thể thay bằng các kiểu dữ liệu mô tả rõ hợp đồng:
+It can be replaced with types that clearly describe the contract:
 
 ~~~java
 public record OrderCompleted(
@@ -262,40 +262,40 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-Không nhất thiết mọi field phải là primitive hoặc String. Có thể sử dụng kiểu thư viện phổ biến, bất biến và có semantics rõ ràng như UUID, Instant, BigDecimal, hoặc record công khai của chính module. Điều quan trọng là kiểu đó thuộc hợp đồng mà consumer được phép sử dụng, không phải chi tiết triển khai bị lộ ra ngoài.
+Not every field has to be a primitive or String. You can use common, immutable library types with clear semantics such as UUID, Instant, BigDecimal, or public records owned by the module itself. What matters is that the type belongs to the contract consumers are permitted to use, rather than being an exposed implementation detail.
 
-Với enum nội bộ, hãy ánh xạ sang một enum công khai nếu tập giá trị là hợp đồng ổn định và được quản lý cùng consumer. Nếu giá trị có thể mở rộng thường xuyên hoặc consumer cần xử lý mã chưa biết, một mã chuỗi ổn định có thể phù hợp hơn. Khi đó, hãy mô tả ý nghĩa và quy tắc xử lý giá trị chưa nhận diện.
+For internal enums, map them to a public enum if the set of values forms a stable contract managed alongside consumers. If values can expand frequently or consumers need to handle unknown codes, a stable string code may be more appropriate. In that case, document its meaning and rules for handling unrecognized values.
 
-## Giữ payload nhỏ và bảo vệ dữ liệu nhạy cảm
+## Keeping Payloads Small and Protecting Sensitive Data
 
-Event có thể được nhiều listener, log, hệ thống quan sát hoặc cơ chế lưu publication xử lý. Vì vậy, không nên đưa mọi thông tin có sẵn trong entity vào payload.
+Events may be processed by multiple listeners, logs, observability systems, or publication persistence mechanisms. Therefore, do not dump every piece of data available in an entity into the payload.
 
-Trước khi thêm field, hãy hỏi:
+Before adding a field, ask:
 
-- Consumer nào cần field này?
-- Field có cần thiết để xử lý sự kiện hay consumer có thể dùng một API công khai?
-- Dữ liệu có chứa email, số điện thoại, địa chỉ, token, thông tin thanh toán hoặc bí mật nội bộ không?
-- Có thể dùng định danh hoặc dữ liệu đã giảm thiểu thay cho thông tin nhạy cảm không?
+- Which consumer needs this field?
+- Is the field necessary to handle the event, or can the consumer use a public API?
+- Does the data contain emails, phone numbers, addresses, tokens, payment details, or internal secrets?
+- Can an identifier or minimized data be used instead of sensitive information?
 
-Chỉ đưa dữ liệu cá nhân vào event khi có nhu cầu nghiệp vụ rõ ràng và hệ thống có cách kiểm soát truy cập, lưu trữ, log và thời hạn lưu phù hợp. Không phát token xác thực, thông tin thẻ thanh toán hoặc bí mật cấu hình trong event payload.
+Include personal data in events only when there is a clear business need and the system has proper access controls, storage, logging, and retention policies. Never emit authentication tokens, payment card details, or configuration secrets in event payloads.
 
-Payload cũng nên tránh mang dữ liệu chỉ phục vụ giao diện hoặc persistence, chẳng hạn Hibernate proxy, entity graph, lazy collection hay object chứa session/context của request.
+Payloads should also avoid carrying data intended purely for UI or persistence, such as Hibernate proxies, entity graphs, lazy collections, or objects holding request session/context.
 
-## Duy trì tương thích khi event contract thay đổi
+## Maintaining Compatibility When the Event Contract Changes
 
-Một khi consumer sử dụng event payload, thay đổi cấu trúc hoặc ý nghĩa của payload có thể ảnh hưởng nhiều module. Hãy xem event như API công khai:
+Once consumers rely on an event payload, changing its structure or semantics can affect multiple modules. Treat events like a public API:
 
-- Giữ tên và ý nghĩa field ổn định; tránh đổi ý nghĩa của field mà vẫn giữ tên cũ.
-- Khi bổ sung dữ liệu, xác định giá trị mặc định hoặc cách xử lý khi consumer chưa sử dụng field mới.
-- Không xóa hoặc đổi kiểu field khi consumer vẫn phụ thuộc vào nó.
-- Nếu ý nghĩa nghiệp vụ thay đổi đáng kể, cân nhắc một event mới với tên thể hiện sự kiện mới.
-- Với event được externalize hoặc có thể còn tồn tại qua nhiều lần triển khai, kiểm tra tương thích serialization và chiến lược triển khai producer/consumer.
+- Keep field names and meanings stable; avoid changing a field's meaning while keeping the old name.
+- When adding data, define default values or handling rules for when consumers do not yet use the new field.
+- Do not remove or change the type of a field while consumers still depend on it.
+- If the business meaning changes significantly, consider a new event with a name reflecting the new occurrence.
+- For events that are externalized or may persist across deployments, verify serialization compatibility and producer/consumer rollout strategies.
 
-Không phải event nào cũng cần thêm schemaVersion. Với hợp đồng nội bộ được biên dịch và triển khai cùng nhau, quản lý thay đổi qua API và kiểm tra tích hợp có thể đủ. Khi payload được lưu lâu dài, gửi sang hệ thống khác hoặc các phiên bản consumer chạy đồng thời, versioning tường minh và quy tắc tương thích trở nên quan trọng hơn.
+Not every event needs a schemaVersion field. For internal contracts compiled and deployed together, managing changes via API and integration tests may suffice. When payloads are persisted long-term, sent to external systems, or consumed by concurrent versions, explicit versioning and compatibility rules become more important.
 
-## Kiểm chứng ranh giới module
+## Verifying Module Boundaries
 
-Có thể dùng ApplicationModules.verify() để kiểm tra các phụ thuộc được thể hiện qua kiểu event và listener:
+You can use ApplicationModules.verify() to check dependencies expressed through event types and listeners:
 
 ~~~java
 package com.acme.shop;
@@ -312,23 +312,23 @@ class ModularityTests {
 }
 ~~~
 
-Nếu consumer import một kiểu trong package nội bộ, kiểm chứng kiến trúc có thể phát hiện vi phạm quyền truy cập module. Nếu payload tham chiếu một kiểu nội bộ, hãy chuyển kiểu đó thành dữ liệu hợp đồng công khai hoặc thay bằng kiểu công khai phù hợp.
+If a consumer imports a type from an internal package, architectural verification can detect the module access violation. If a payload references an internal type, turn that type into public contract data or replace it with an appropriate public type.
 
-Tuy nhiên, verify() không đánh giá ý nghĩa nghiệp vụ của từng field, không phát hiện mọi dữ liệu nhạy cảm và cũng không tự xác nhận khả năng tương thích serialization. Những điều này cần được xem xét trong thiết kế event, review API và test phù hợp.
+However, verify() does not evaluate the business meaning of each field, does not detect all sensitive data, and does not automatically validate serialization compatibility. Those aspects must be reviewed during event design, API reviews, and appropriate tests.
 
-Một checklist review ngắn cho event payload:
+A short review checklist for event payloads:
 
-1. Event biểu đạt một sự kiện nghiệp vụ đã xảy ra.
-2. Event type và mọi kiểu lồng nhau đều thuộc API công khai của module phát event.
-3. Không có entity, proxy, repository type hoặc enum triển khai nội bộ.
-4. Payload chỉ chứa dữ liệu consumer thực sự cần.
-5. Collection và các field mutable được bảo vệ khỏi thay đổi ngoài ý muốn.
-6. Các thay đổi payload có quy tắc tương thích rõ ràng.
-7. ApplicationModules.verify() vẫn chạy trong bộ test kiến trúc.
+1. The event expresses a business occurrence that has already happened.
+2. The event type and all nested types belong to the publishing module's public API.
+3. No entities, proxies, repository types, or internal implementation enums are present.
+4. The payload contains only data consumers actually need.
+5. Collections and mutable fields are protected against unintended modification.
+6. Payload changes follow clear compatibility rules.
+7. ApplicationModules.verify() continues to run in the architecture test suite.
 
-## Bài tập vận dụng
+## Practical Exercise
 
-Module orders đang phát event theo cách sau:
+The orders module currently emits an event like this:
 
 ~~~java
 public record OrderCompleted(
@@ -337,23 +337,23 @@ public record OrderCompleted(
 ) {}
 ~~~
 
-Module notifications cần gửi thông báo khi đơn hàng hoàn tất. Module inventory cần mã sản phẩm và số lượng để cập nhật tồn kho.
+The notifications module needs to send a notification when an order completes. The inventory module needs product codes and quantities to update stock.
 
-Hãy thiết kế lại payload để hai consumer không phải tham chiếu đến entity hoặc enum nội bộ. Xác định:
+Redesign the payload so neither consumer has to reference internal entities or enums. Determine:
 
-1. Các field nào thực sự cần thiết cho notifications?
-2. Các field nào cần thiết cho inventory?
-3. Có nên đưa toàn bộ OrderLine vào payload không, hay tạo một record công khai chỉ gồm productCode và quantity?
-4. InternalPaymentStatus nên được ánh xạ thành kiểu dữ liệu nào trong hợp đồng công khai?
-5. Nếu event nằm trong package orders.events, cần công bố và khai báo phụ thuộc như thế nào?
+1. Which fields are actually needed by notifications?
+2. Which fields are needed by inventory?
+3. Should the entire OrderLine be placed in the payload, or should a public record containing only productCode and quantity be created?
+4. What data type should InternalPaymentStatus be mapped to in the public contract?
+5. If the event resides in the orders.events package, how should it be exposed and how should dependencies be declared?
 
-Một lời giải phù hợp có thể dùng OrderCompleted(UUID orderId, Instant occurredAt, List<CompletedOrderLine> lines, String paymentStatusCode). Chỉ giữ paymentStatusCode nếu consumer thực sự cần trạng thái thanh toán. CompletedOrderLine là record công khai gồm productCode và quantity. Cả hai record nằm trong named interface orders::events; các entity và enum nội bộ vẫn chỉ được sử dụng trong module orders.
+A suitable solution could use OrderCompleted(UUID orderId, Instant occurredAt, List<CompletedOrderLine> lines, String paymentStatusCode). Keep paymentStatusCode only if consumers genuinely need payment status. CompletedOrderLine is a public record containing productCode and quantity. Both records live in the orders::events named interface; internal entities and enums continue to be used only within the orders module.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Bạn đã nắm được chủ đề khi có thể giải thích vì sao payload event là một phần của API module, nhận diện type internal bị lộ trực tiếp hoặc qua field lồng nhau, chuyển mô hình nội bộ thành record công khai phù hợp, chọn giữa định danh và snapshot theo nhu cầu consumer, và kiểm tra phụ thuộc bằng ApplicationModules.verify().
+You have mastered this topic when you can explain why event payloads are part of a module's API, identify internal types exposed directly or through nested fields, convert internal models into suitable public records, choose between identifiers and snapshots based on consumer needs, and verify dependencies using ApplicationModules.verify().
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)

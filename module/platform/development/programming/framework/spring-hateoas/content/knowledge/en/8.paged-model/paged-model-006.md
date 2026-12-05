@@ -1,62 +1,62 @@
 # PageMetadata
 
-Khi một REST API trả về collection có phân trang, client cần biết trang hiện tại chứa bao nhiêu phần tử, đang ở vị trí nào trong tập kết quả và tổng số dữ liệu là bao nhiêu. Trong Spring HATEOAS, `PagedModel.PageMetadata` biểu diễn những thông tin này. Metadata được đặt trong `PagedModel` cùng nội dung trang và các hypermedia link điều hướng.
+When a REST API returns a paginated collection, clients need to know how many elements the current page contains, where it sits in the result set, and how much total data exists. In Spring HATEOAS, `PagedModel.PageMetadata` represents this information. Metadata is placed inside `PagedModel` alongside page content and hypermedia navigation links.
 
-`PageMetadata` giúp client hiểu trạng thái phân trang của response. Nó không chứa các phần tử, không tự tạo URI cho trang tiếp theo và cũng không thay thế các link `next`, `prev` hay `self`. Nội dung, metadata và link phối hợp với nhau để tạo thành một paged representation hoàn chỉnh.
+`PageMetadata` helps clients understand the pagination state of the response. It does not hold elements, does not generate URIs for the next page on its own, and does not replace `next`, `prev`, or `self` links. Content, metadata, and links work together to form a complete paged representation.
 
-## 1. PageMetadata là gì?
+## 1. What is PageMetadata?
 
-`PagedModel<T>` là kiểu representation của một tập hợp có thông tin phân trang. Bên cạnh các phần tử và liên kết, nó có thể mang một đối tượng `PagedModel.PageMetadata` mô tả trang hiện tại và quy mô của tập kết quả.
+`PagedModel<T>` is the representation type for a collection with pagination information. Alongside elements and links, it can carry a `PagedModel.PageMetadata` object describing the current page and the scale of the result set.
 
-`PageMetadata` có bốn trường chính:
+`PageMetadata` has four main fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `size` | Kích thước trang, tức số phần tử tối đa được yêu cầu cho một trang | `20` |
-| `number` | Số thứ tự của trang hiện tại, bắt đầu từ `0` | `1` là trang thứ hai |
-| `totalElements` | Tổng số phần tử phù hợp với truy vấn trên toàn bộ tập kết quả | `43` |
-| `totalPages` | Tổng số trang cần thiết với kích thước trang hiện tại | `3` |
+| `size` | Page size, i.e., the maximum number of elements requested for a page | `20` |
+| `number` | Current page ordinal, starting from `0` | `1` is the second page |
+| `totalElements` | Total number of elements matching the query across the entire result set | `43` |
+| `totalPages` | Total number of pages required at the current page size | `3` |
 
-Ví dụ, metadata `{ "size": 20, "number": 1, "totalElements": 43, "totalPages": 3 }` cho biết client đang xem trang thứ hai, mỗi trang có sức chứa 20 phần tử, toàn bộ truy vấn có 43 phần tử và cần 3 trang.
+For example, metadata `{ "size": 20, "number": 1, "totalElements": 43, "totalPages": 3 }` indicates the client is viewing the second page, each page has capacity for 20 elements, the entire query has 43 elements, and 3 pages are required.
 
-Chú ý `number` là chỉ số trang bắt đầu từ 0. Vì vậy, `number: 0` là trang đầu tiên, `number: 1` là trang thứ hai. Đây là quy ước phổ biến của Spring Data `Pageable` và cần được hiểu đúng khi đọc response.
+Note that `number` is a zero-based page index. Thus, `number: 0` is the first page, and `number: 1` is the second page. This is the common convention of Spring Data `Pageable` and must be interpreted properly when reading responses.
 
-## 2. Phân biệt nội dung, metadata và link
+## 2. Distinguishing content, metadata, and links
 
-Một paged representation có ba thành phần có vai trò khác nhau:
+A paged representation has three components with distinct roles:
 
 ```mermaid
 flowchart TD
-    P[PagedModel] --> C[Content: các resource trong trang]
-    P --> M[PageMetadata: thông tin trang]
-    P --> L[Links: điều hướng hypermedia]
+    P[PagedModel] --> C[Content: resources in the page]
+    P --> M[PageMetadata: page info]
+    P --> L[Links: hypermedia navigation]
     C --> C1[EntityModel / RepresentationModel]
     M --> M1[size, number, totalElements, totalPages]
     L --> L1[self, first, prev, next, last]
 ```
 
-- **Content** chứa những resource thuộc trang hiện tại. Mỗi phần tử có thể là `EntityModel<T>` hoặc kiểu kế thừa `RepresentationModel` để mang link riêng.
-- **PageMetadata** mô tả vị trí và quy mô của trang, ví dụ kích thước trang và tổng số phần tử.
-- **Links** cho phép client điều hướng đến collection, trang trước, trang tiếp theo hoặc trang đầu/cuối nếu API công bố.
+- **Content** holds the resources belonging to the current page. Each element can be an `EntityModel<T>` or a subclass of `RepresentationModel` to carry its own links.
+- **PageMetadata** describes the position and scale of the page, such as page size and total elements.
+- **Links** allow clients to navigate to the collection, previous page, next page, or first/last page if advertised by the API.
 
-Metadata chỉ cho client biết trang hiện tại có số thứ tự nào và tổng số trang là bao nhiêu. Client nên theo link `next` hoặc `prev` để điều hướng thay vì tự ghép URI từ `number`. Cách này giữ client tách khỏi quy ước URL và tham số phân trang cụ thể của server.
+Metadata only tells the client the current page index and total number of pages. Clients should follow `next` or `prev` links to navigate instead of assembling URIs from `number`. This decouples clients from the server's specific URL conventions and pagination parameters.
 
-## 3. Cách tạo PageMetadata thủ công
+## 3. How to create PageMetadata manually
 
-Spring HATEOAS định nghĩa `PageMetadata` là kiểu lồng trong `PagedModel`. Có thể tạo metadata bằng constructor với thứ tự tham số: kích thước trang, số trang hiện tại, tổng số phần tử và tổng số trang.
+Spring HATEOAS defines `PageMetadata` as a nested type within `PagedModel`. You can construct metadata via its constructor with parameters in the order: page size, current page number, total elements, and total pages.
 
 ```java
 import org.springframework.hateoas.PagedModel;
 
 PagedModel.PageMetadata metadata = new PagedModel.PageMetadata(
         20,  // size
-        1,   // number: trang thứ hai, vì chỉ số bắt đầu từ 0
+        1,   // number: second page, because indices start from 0
         43,  // totalElements
         3    // totalPages
 );
 ```
 
-Đối tượng metadata có thể được truyền vào `PagedModel.of(...)` cùng nội dung và link:
+The metadata object can be passed into `PagedModel.of(...)` alongside content and links:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -85,13 +85,13 @@ PagedModel<EntityModel<OrderRepresentation>> model = PagedModel.of(
 model.add(linkTo(methodOn(OrderController.class).all(pageable)).withSelfRel());
 ```
 
-Ví dụ trên minh họa cách lắp ghép một trang. `content` và metadata đều được lấy từ cùng một `Page<Order>`, còn link `self` được tạo từ mapping controller với tham số `Pageable`. Nếu chỉ thêm link `self`, API chưa có các link điều hướng khác; cần bổ sung `first`, `prev`, `next`, `last` theo quy tắc phân trang của ứng dụng hoặc dùng `PagedResourcesAssembler` để tạo chúng từ `Page`.
+The example above illustrates assembling a page. `content` and metadata are both taken from the same `Page<Order>`, while the `self` link is built from the controller mapping with the `Pageable` parameter. Adding only the `self` link does not yet provide other navigation links; `first`, `prev`, `next`, and `last` must be added according to the application's pagination rules, or `PagedResourcesAssembler` can be used to generate them from `Page`.
 
-Không nên tự nhập các con số cố định như ví dụ vào response thật. Chúng cần phản ánh dữ liệu truy vấn ở thời điểm xử lý request.
+Do not hardcode fixed numbers like in the example into real responses. They must reflect the query data at request processing time.
 
-## 4. Tính toán các trường metadata
+## 4. Calculating metadata fields
 
-Với phân trang theo offset thông thường, các giá trị có thể được lấy từ đối tượng `Page<T>` của Spring Data:
+For standard offset pagination, values can be retrieved from Spring Data's `Page<T>` object:
 
 ```java
 Page<Order> page = orderRepository.findAll(pageable);
@@ -102,26 +102,26 @@ long totalElements = page.getTotalElements();
 long totalPages = page.getTotalPages();
 ```
 
-Ý nghĩa của từng giá trị:
+Meaning of each value:
 
-- `getSize()` trả về kích thước trang được áp dụng, không phải số phần tử thực tế ở trang cuối.
-- `getNumber()` trả về chỉ số trang hiện tại, bắt đầu từ `0`.
-- `getTotalElements()` trả về tổng số phần tử khớp truy vấn, không chỉ số phần tử trong trang hiện tại.
-- `getTotalPages()` trả về số trang dựa trên tổng số phần tử và kích thước trang.
+- `getSize()` returns the applied page size, not the actual number of elements on the last page.
+- `getNumber()` returns the current page index, starting from `0`.
+- `getTotalElements()` returns the total number of elements matching the query, not just the elements on the current page.
+- `getTotalPages()` returns the number of pages based on total elements and page size.
 
-Về mặt toán học, khi `size` lớn hơn 0, số trang thường được tính theo công thức:
+Mathematically, when `size` is greater than 0, total pages is typically calculated as:
 
 \[
 totalPages = \left\lceil \frac{totalElements}{size} \right\rceil
 \]
 
-Ví dụ với 43 phần tử và kích thước 20, số trang là 3: trang 0 có tối đa 20 phần tử, trang 1 có tối đa 20 phần tử và trang 2 còn 3 phần tử. Khi không có phần tử, tổng số trang là 0 trong mô hình phân trang Spring Data thông thường.
+For example, with 43 elements and size 20, the page count is 3: page 0 holds up to 20 elements, page 1 holds up to 20 elements, and page 2 holds the remaining 3 elements. When there are no elements, total pages is 0 in Spring Data's standard pagination model.
 
-Khi lấy dữ liệu từ một nguồn khác Spring Data, ứng dụng phải tự bảo đảm bốn giá trị nhất quán. `totalElements` phải là tổng số phần tử sau khi áp dụng filter, còn `totalPages` phải phù hợp với kích thước trang đang dùng. Nếu metadata không khớp content, client có thể hiển thị sai số trang hoặc điều hướng đến một trang không tồn tại.
+When fetching data from a source other than Spring Data, the application must ensure all four values are consistent. `totalElements` must be the total elements after applying filters, and `totalPages` must match the active page size. If metadata mismatches content, clients may display wrong page numbers or navigate to a non-existent page.
 
-## 5. Tích hợp PageMetadata với Spring Data
+## 5. Integrating PageMetadata with Spring Data
 
-Trong nhiều ứng dụng, cách đơn giản nhất là lấy `Page<T>` từ service hoặc repository, rồi dùng `PagedResourcesAssembler` để chuyển nó thành `PagedModel`. Assembler này tạo metadata từ `Page` và sử dụng `RepresentationModelAssembler` để dựng representation cho từng phần tử.
+In many applications, the simplest approach is to get `Page<T>` from a service or repository, then use `PagedResourcesAssembler` to convert it into `PagedModel`. This assembler builds metadata from `Page` and uses a `RepresentationModelAssembler` to construct each element's representation.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -156,13 +156,13 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định ứng dụng đã có `Order`, `OrderService`, `OrderModelAssembler` và cấu hình Spring Data Web tương ứng. `PagedResourcesAssembler<Order>` nhận một `Page<Order>` cùng assembler của từng đơn hàng. Nó tạo `PagedModel` có metadata dựa trên kết quả trang và các link điều hướng thích hợp.
+The example assumes the application already has `Order`, `OrderService`, `OrderModelAssembler`, and the corresponding Spring Data Web configuration. `PagedResourcesAssembler<Order>` accepts a `Page<Order>` along with the per-order assembler. It produces a `PagedModel` with metadata derived from the page result and appropriate navigation links.
 
-Nếu cần tùy chỉnh URI cơ sở hoặc cách tạo link phân trang, có thể cấu hình `PagedResourcesAssembler` và resolver phân trang của Spring Data Web. Cách này giúp các link phản ánh đúng tham số `page`, `size`, `sort` và các điều kiện truy vấn mà endpoint hỗ trợ.
+If you need to customize the base URI or how pagination links are created, you can configure `PagedResourcesAssembler` and Spring Data Web's pagination resolver. This ensures links accurately reflect `page`, `size`, `sort`, and the query criteria supported by the endpoint.
 
-## 6. Cấu trúc PageMetadata trong HAL
+## 6. PageMetadata structure in HAL
 
-Khi `PagedModel` được serialize theo HAL, nội dung phần tử thường nằm trong `_embedded`, các liên kết điều hướng nằm trong `_links`, còn metadata trang được thể hiện trong đối tượng `page`.
+When `PagedModel` is serialized as HAL, element content typically lives in `_embedded`, navigation links live in `_links`, and page metadata is represented in the `page` object.
 
 ```json
 {
@@ -199,52 +199,52 @@ Khi `PagedModel` được serialize theo HAL, nội dung phần tử thường n
 }
 ```
 
-Ví dụ trên cho thấy trang thứ hai trong tổng số ba trang. Phần tử hiện tại được nhúng dưới relation `orders`; link `prev` và `next` điều hướng đến hai trang lân cận. Tên relation `_embedded` phụ thuộc cấu hình relation của model và có thể được tùy chỉnh bằng `@Relation`.
+The example above shows the second page out of three total pages. The current element is embedded under the `orders` relation; `prev` and `next` links navigate to the two adjacent pages. The `_embedded` relation name depends on the model's relation configuration and can be customized with `@Relation`.
 
-Client có thể sử dụng `page.size`, `page.number`, `page.totalElements` và `page.totalPages` để hiển thị “trang 2/3” hoặc “43 kết quả”. Khi cần tải trang kế tiếp, client theo `next.href` thay vì tự tính `page=2`.
+Clients can use `page.size`, `page.number`, `page.totalElements`, and `page.totalPages` to display "page 2/3" or "43 results". When loading the next page, the client follows `next.href` instead of computing `page=2` itself.
 
-## 7. PageMetadata không thay thế link điều hướng
+## 7. PageMetadata does not replace navigation links
 
-Một sai lầm thường gặp là nghĩ rằng `totalPages` đủ để client điều hướng. Metadata chỉ mô tả trang. Để truy cập trang tiếp theo, client cần URI hợp lệ và các tham số truy vấn cần thiết. Đó là vai trò của hypermedia link.
+A common misconception is thinking `totalPages` is enough for the client to navigate. Metadata only describes the page. To access the next page, the client needs a valid URI and the necessary query parameters. That is the role of hypermedia links.
 
-Ví dụ, nếu request ban đầu là:
+For example, if the initial request is:
 
 ```http
 GET /orders?status=PENDING&sort=createdAt,desc&page=1&size=20
 Accept: application/hal+json
 ```
 
-Link `next` nên giữ lại điều kiện `status=PENDING`, thứ tự `createdAt,desc` và kích thước `20`. Nếu client chỉ lấy `totalPages` rồi tự ghép `?page=2`, nó có thể vô tình làm mất filter hoặc sort và nhận một tập kết quả khác.
+The `next` link should preserve `status=PENDING`, ordering `createdAt,desc`, and size `20`. If the client only reads `totalPages` and appends `?page=2` itself, it may accidentally drop the filter or sort and receive a different result set.
 
-Các link điều hướng thường dùng:
+Commonly used navigation links:
 
-| Relation | Ý nghĩa |
+| Relation | Meaning |
 | --- | --- |
-| `self` | Trang hiện tại |
-| `first` | Trang đầu tiên |
-| `prev` | Trang ngay trước trang hiện tại |
-| `next` | Trang ngay sau trang hiện tại |
-| `last` | Trang cuối cùng |
+| `self` | Current page |
+| `first` | First page |
+| `prev` | Page immediately before the current page |
+| `next` | Page immediately after the current page |
+| `last` | Last page |
 
-Không phải response nào cũng cần đủ năm relation. Trang đầu không có `prev`; trang cuối không có `next`. Client nên kiểm tra link có tồn tại trước khi hiển thị thao tác điều hướng.
+Not every response needs all five relations. The first page has no `prev`; the last page has no `next`. Clients should check that a link exists before displaying the navigation control.
 
-## 8. Các trường hợp biên cần xử lý
+## 8. Edge cases to handle
 
-**Tập kết quả rỗng:** `totalElements` bằng 0 và `totalPages` thường bằng 0. `content` là collection rỗng nhưng response vẫn có thể có `self`. Không nên tạo link `next` hoặc `prev` khi không có trang tương ứng.
+**Empty result set:** `totalElements` is 0 and `totalPages` is typically 0. `content` is an empty collection, yet the response can still include `self`. Do not create `next` or `prev` links when no corresponding page exists.
 
-**Trang cuối không đầy:** nếu `size` là 20 nhưng chỉ còn 3 phần tử, metadata vẫn có thể ghi `size: 20`; `size` mô tả kích thước trang, còn số phần tử thực tế được đếm trong `content`.
+**Partial last page:** if `size` is 20 but only 3 elements remain, metadata can still report `size: 20`; `size` describes page capacity, while the actual element count is measured in `content`.
 
-**Chỉ số trang ngoài phạm vi:** request có thể yêu cầu một trang lớn hơn trang cuối. API cần có chính sách rõ ràng, ví dụ trả trang rỗng với metadata hiện tại hoặc trả lỗi theo hợp đồng. Không được tạo link `prev`/`next` dẫn đến trang sai.
+**Out-of-range page index:** a request may ask for a page beyond the last page. The API must have a clear policy, such as returning an empty page with current metadata or returning an error per contract. Never generate `prev`/`next` links leading to an invalid page.
 
-**Kích thước trang không hợp lệ:** cần giới hạn `size` tối thiểu và tối đa để tránh truy vấn quá lớn. Với Spring Data `PageRequest`, kích thước trang phải lớn hơn 0 và chỉ số trang không âm. Metadata phải phản ánh kích thước thực tế đã được áp dụng sau khi giới hạn.
+**Invalid page size:** enforce minimum and maximum `size` limits to prevent overly large queries. With Spring Data `PageRequest`, page size must be greater than 0 and page index non-negative. Metadata must reflect the actual size applied after capping.
 
-**Dữ liệu thay đổi giữa các request:** `totalElements` và `totalPages` là ảnh chụp kết quả tại thời điểm truy vấn. Khi có bản ghi mới hoặc bị xóa, metadata ở request sau có thể thay đổi. Client không nên xem tổng số trang là cam kết bất biến.
+**Data changing between requests:** `totalElements` and `totalPages` are snapshots of the result at query time. When records are added or deleted, metadata in a subsequent request may change. Clients should not treat total page count as an immutable guarantee.
 
-**Tổng số phần tử tốn kém:** để cung cấp `totalElements` chính xác, truy vấn có thể cần một count query. Với tập dữ liệu lớn, count query có thể tốn chi phí. Nếu nghiệp vụ không cần tổng số trang, có thể cân nhắc `Slice<T>` và chỉ cung cấp thông tin có trang tiếp theo, hoặc thiết kế cursor pagination. Không nên điền số tổng giả vào `PageMetadata` chỉ để thỏa mãn cấu trúc response.
+**Expensive total element count:** providing an exact `totalElements` may require a count query. On large datasets, count queries can be costly. If business requirements do not need total page counts, consider `Slice<T>` and only expose whether a next page exists, or design cursor pagination. Do not populate fake totals into `PageMetadata` just to satisfy the response structure.
 
-## 9. Kiểm thử PageMetadata
+## 9. Testing PageMetadata
 
-Kiểm thử cần xác nhận metadata phản ánh đúng `Page` và các link điều hướng tương ứng. Có thể kiểm tra response HAL bằng `MockMvc`:
+Tests should verify that metadata accurately reflects `Page` and the corresponding navigation links. You can verify the HAL response with `MockMvc`:
 
 ```java
 mockMvc.perform(get("/orders")
@@ -261,41 +261,41 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.next.href").exists());
 ```
 
-Đây là ví dụ minh họa; test thực tế cần chuẩn bị dữ liệu hoặc mock service để trả về trang có 43 phần tử và cấu hình HAL. Nên có các ca kiểm thử:
+This is an illustrative example; actual tests must prepare data or mock the service to return a page with 43 total elements and HAL configuration. Include test cases for:
 
-- Trang đầu: `number` bằng 0 và không có link `prev`.
-- Trang giữa: có cả `prev` và `next` khi các trang lân cận tồn tại.
-- Trang cuối: không có link `next`, content có thể ít hơn `size`.
-- Collection rỗng: `totalElements` và `totalPages` bằng 0, content rỗng.
-- Filter và sort được giữ lại trong link điều hướng.
-- Kích thước trang vượt giới hạn được xử lý theo chính sách endpoint.
-- Metadata không mâu thuẫn với content và kết quả truy vấn.
+- First page: `number` equals 0 and no `prev` link.
+- Middle page: both `prev` and `next` present when adjacent pages exist.
+- Last page: no `next` link; content may have fewer items than `size`.
+- Empty collection: `totalElements` and `totalPages` equal 0, empty content.
+- Filters and sorting preserved in navigation links.
+- Over-limit page size handled according to endpoint policy.
+- Metadata consistent with content and query results.
 
-## 10. Lỗi thường gặp
+## 10. Common pitfalls
 
-**Nhầm `number` là số thứ tự bắt đầu từ 1:** Spring Data sử dụng chỉ số trang bắt đầu từ 0. Khi hiển thị cho người dùng, giao diện có thể cộng 1; không nên thay đổi giá trị metadata gốc.
+**Confusing `number` as 1-based:** Spring Data uses zero-based page indices. When displaying to users, the UI can add 1; do not alter the underlying metadata value.
 
-**Dùng số phần tử trong content làm `totalElements`:** content chỉ chứa một trang. `totalElements` phải là tổng số phần tử khớp truy vấn trên toàn bộ tập kết quả.
+**Using content element count as `totalElements`:** content only holds a single page. `totalElements` must be the total matching elements across the entire result set.
 
-**Tính `totalPages` bằng phép chia làm tròn xuống:** khi còn phần dư, cần có thêm một trang. Hãy dùng `Page.getTotalPages()` hoặc phép tính làm tròn lên phù hợp.
+**Calculating `totalPages` with floor division:** when there is a remainder, an extra page is needed. Use `Page.getTotalPages()` or an appropriate ceiling division.
 
-**Coi `size` là số phần tử chắc chắn có trong response:** trang cuối thường có ít phần tử hơn kích thước trang. `size` mô tả sức chứa trang, không phải số lượng thực tế của content.
+**Treating `size` as a guaranteed response item count:** the last page often has fewer elements than the page size. `size` describes page capacity, not actual content length.
 
-**Tự tạo URI từ metadata:** client nên theo link `next`, `prev` thay vì tự nối query parameter. Metadata và link có vai trò khác nhau.
+**Constructing URIs from metadata:** clients should follow `next` and `prev` links rather than concatenating query parameters. Metadata and links serve different roles.
 
-**Cung cấp tổng số giả:** nếu không thể tính tổng số phần tử, hãy chọn mô hình phân trang phù hợp thay vì đưa metadata sai lệch.
+**Providing fake totals:** if total elements cannot be computed, choose an appropriate pagination model instead of emitting misleading metadata.
 
-## 11. Checklist triển khai
+## 11. Implementation checklist
 
-- Dùng `PagedModel` khi API cần representation collection có metadata phân trang.
-- Lấy `size`, `number`, `totalElements`, `totalPages` từ cùng một kết quả truy vấn.
-- Hiểu `number` là chỉ số bắt đầu từ 0.
-- Bảo đảm metadata khớp với content và filter hiện tại.
-- Dùng `PagedResourcesAssembler` khi tích hợp Spring Data để giảm việc dựng metadata và link thủ công.
-- Cung cấp các link `self`, `prev`, `next` và link đầu/cuối khi phù hợp.
-- Giữ filter, sort và kích thước trang trong link điều hướng.
-- Xử lý collection rỗng, trang cuối và chỉ số trang ngoài phạm vi.
-- Giới hạn kích thước trang và cân nhắc chi phí count query.
-- Kiểm thử JSON HAL, metadata, link và các trường hợp biên.
+- Use `PagedModel` when the API needs a collection representation with pagination metadata.
+- Obtain `size`, `number`, `totalElements`, and `totalPages` from the same query result.
+- Understand `number` as a zero-based index.
+- Ensure metadata matches current content and filters.
+- Use `PagedResourcesAssembler` with Spring Data to reduce manual metadata and link creation.
+- Provide `self`, `prev`, `next`, and first/last links when appropriate.
+- Preserve filters, sorting, and page size in navigation links.
+- Handle empty collections, last pages, and out-of-range page indices.
+- Cap page size and consider count query cost.
+- Test HAL JSON, metadata, links, and edge cases.
 
-`PageMetadata` cho client biết quy mô và vị trí của trang hiện tại trong tập kết quả. Khi kết hợp metadata chính xác với content và các hypermedia link phù hợp, `PagedModel` cung cấp một hợp đồng phân trang rõ ràng, giúp client hiển thị và điều hướng mà không phải tự suy luận cấu trúc URI của server.
+`PageMetadata` informs the client about the scale and position of the current page within the result set. By combining accurate metadata with content and appropriate hypermedia links, `PagedModel` provides a clear pagination contract, enabling clients to display and navigate without inferring the server's URI structure.

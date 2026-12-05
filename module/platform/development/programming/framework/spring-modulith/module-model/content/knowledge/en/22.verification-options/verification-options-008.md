@@ -1,24 +1,24 @@
-# Giữ options dùng chung giữa các test
+# Sharing Options Across Tests
 
-Khi một dự án có nhiều bài kiểm tra kiến trúc, mỗi test có thể cần chạy cùng một bộ quy tắc để xác nhận cấu trúc module. Nếu từng test tự tạo cấu hình riêng, các quy tắc dễ bị lệch nhau: test này kiểm tra thêm một ràng buộc, test khác lại quên áp dụng. Spring Modulith cung cấp `VerificationOptions` để gom các kiểm tra bổ sung vào một cấu hình có thể tái sử dụng.
+When a project has multiple architecture tests, each test may need to run the same set of rules to validate the module structure. If each test creates its own configuration, rules easily drift: one test checks an extra constraint, while another forgets to enforce it. Spring Modulith provides `VerificationOptions` to consolidate additional checks into a reusable configuration.
 
-Từ Spring Modulith 1.4, `ApplicationModules` hỗ trợ cả `verify(VerificationOptions)` và `detectViolations(VerificationOptions)`. Ta có thể khai báo options một lần trong mã nguồn test rồi truyền cùng cấu hình đó vào nhiều bài kiểm tra.
+Since Spring Modulith 1.4, `ApplicationModules` supports both `verify(VerificationOptions)` and `detectViolations(VerificationOptions)`. You can declare the options once in test source code and pass the same configuration into multiple tests.
 
-## 1. Phân biệt kiểm tra module và options
+## 1. Distinguishing Module Checks and Options
 
-`ApplicationModules.of(Application.class)` đọc cấu trúc package từ lớp ứng dụng và tạo mô hình các application module. Khi gọi `verify()`, Spring Modulith kiểm tra những ràng buộc cốt lõi như:
+`ApplicationModules.of(Application.class)` reads the package structure from the application class and builds the application modules model. When calling `verify()`, Spring Modulith checks core constraints such as:
 
-- Các module không phụ thuộc vòng tròn lẫn nhau.
-- Module chỉ truy cập API được công khai của module khác; việc truy cập package nội bộ sẽ bị phát hiện theo quy tắc module.
-- Nếu module khai báo `allowedDependencies`, các phụ thuộc phải tuân theo danh sách cho phép.
+- Modules do not have circular dependencies on each other.
+- A module only accesses exposed APIs of other modules; internal package access is detected according to module rules.
+- If a module declares `allowedDependencies`, dependencies must follow the allowed list.
 
-Nếu thư viện jMolecules có mặt trên classpath, Spring Modulith còn có thể áp dụng các kiểm tra kiến trúc bổ sung do tích hợp này cung cấp. `VerificationOptions` cho phép tùy chỉnh nhóm kiểm tra bổ sung đó và đăng ký thêm các quy tắc ArchUnit của dự án.
+If the jMolecules library is present on the classpath, Spring Modulith can also apply the additional architectural checks provided by that integration. `VerificationOptions` lets you customize that additional check group and register project-specific ArchUnit rules.
 
-Điểm cần nhớ là options bổ sung chính sách kiểm tra cho lần xác minh. Chúng không thay thế việc tạo mô hình module và cũng không biến các quy tắc ranh giới module cốt lõi thành một bộ quy tắc tùy chọn riêng.
+The key point to remember is that options supply additional verification policy for the verification run. They do not replace building the module model and do not turn core module boundary rules into an optional separate rule set.
 
-## 2. Khai báo một cấu hình dùng chung
+## 2. Declaring a Shared Configuration
 
-Đặt cấu hình trong mã nguồn test, tại một package dễ được các test kiến trúc truy cập. Ví dụ dưới đây định nghĩa quy tắc rằng lớp thuộc package `web` không được phụ thuộc trực tiếp vào package `persistence`:
+Place the configuration in test source code, in a package easily accessible to architecture tests. The example below defines a rule that classes in the `web` package must not depend directly on the `persistence` package:
 
 ```java
 package com.example.architecture;
@@ -44,13 +44,13 @@ public final class ModulithVerification {
 }
 ```
 
-`OPTIONS` được khởi tạo một lần khi lớp hỗ trợ được nạp. Tất cả test dùng cùng hằng số này sẽ chạy cùng chính sách. Quy tắc ví dụ chỉ minh họa cách ghép ArchUnit vào bộ xác minh; hãy thay các package `web` và `persistence` bằng cấu trúc thực tế của ứng dụng.
+`OPTIONS` is initialized once when the helper class is loaded. All tests using this same constant will run the same policy. The example rule only illustrates how to attach ArchUnit to the verification suite; replace the `web` and `persistence` packages with your application's actual structure.
 
-Ta dùng `andAdditionalVerifications(…)` để thêm quy tắc của dự án vào những kiểm tra bổ sung mặc định. Cách này giữ lại các kiểm tra jMolecules mặc định nếu chúng được kích hoạt trên classpath.
+We use `andAdditionalVerifications(…)` to append the project's rule to the default additional checks. This preserves the default jMolecules checks if they are enabled on the classpath.
 
-## 3. Dùng cùng options trong nhiều test
+## 3. Using the Same Options in Multiple Tests
 
-Mỗi test tạo `ApplicationModules` từ lớp ứng dụng rồi truyền cấu hình dùng chung vào `verify(…)`:
+Each test creates `ApplicationModules` from the application class and passes the shared configuration into `verify(…)`:
 
 ```java
 package com.example.architecture;
@@ -69,7 +69,7 @@ class ApplicationArchitectureTests {
 }
 ```
 
-Một test ở lớp khác có thể sử dụng đúng cấu hình đó:
+A test in another class can use that exact same configuration:
 
 ```java
 package com.example.order;
@@ -89,38 +89,38 @@ class OrderArchitectureTests {
 }
 ```
 
-Nếu các test nằm ở package khác, lớp hỗ trợ và hằng số `OPTIONS` cần có phạm vi truy cập phù hợp, chẳng hạn `public`. Với ví dụ trên, hãy đặt `Application` ở package gốc của ứng dụng và bổ sung import đúng package trong từng lớp test.
+If tests are located in different packages, the helper class and the `OPTIONS` constant need appropriate visibility, such as `public`. In the examples above, place `Application` in the application's root package and add the right package imports in each test class.
 
-Việc dùng chung options giúp mọi test áp dụng cùng một tập quy tắc. Khi cần thay đổi chính sách, ta cập nhật một nơi thay vì tìm và sửa từng lời gọi `verify()`.
+Sharing options ensures all tests enforce the same rule set. When policy changes, you update one place instead of finding and editing every `verify()` call.
 
-## 4. Chọn đúng phương thức cấu hình
+## 4. Choosing the Right Configuration Method
 
-`VerificationOptions` có bốn phương thức cấu hình thường gặp. Chúng có ý nghĩa khác nhau:
+`VerificationOptions` has four commonly used configuration methods. They have different meanings:
 
-| Phương thức | Ý nghĩa | Khi nên dùng |
+| Method | Meaning | When to Use |
 |---|---|---|
-| `defaults()` | Tạo options mặc định, bao gồm kiểm tra jMolecules nếu thư viện tương ứng có trên classpath. | Bắt đầu từ cấu hình mặc định của Spring Modulith. |
-| `andAdditionalVerifications(…)` | Thêm các `ArchRule` vào nhóm kiểm tra bổ sung mặc định. | Muốn bổ sung quy tắc riêng mà vẫn giữ các kiểm tra bổ sung mặc định. |
-| `withAdditionalVerifications(…)` | Định nghĩa nhóm kiểm tra bổ sung cần chạy và thay thế nhóm mặc định. | Muốn tự chỉ định toàn bộ nhóm kiểm tra bổ sung. |
-| `withoutAdditionalVerifications()` | Tắt nhóm kiểm tra bổ sung được đăng ký mặc định. | Chỉ dùng khi chủ động muốn bỏ các kiểm tra bổ sung đó. |
+| `defaults()` | Creates default options, including jMolecules checks if the corresponding libraries are on the classpath. | Start from Spring Modulith's default configuration. |
+| `andAdditionalVerifications(…)` | Adds `ArchRule`s to the default additional checks group. | Want to add custom rules while keeping the default additional checks. |
+| `withAdditionalVerifications(…)` | Defines the additional checks group to run and replaces the default group. | Want to specify the entire group of additional checks yourself. |
+| `withoutAdditionalVerifications()` | Disables the additional checks group registered by default. | Only use when intentionally wanting to drop those additional checks. |
 
-Ví dụ, hai cách cấu hình sau không tương đương:
+For example, the following two configurations are not equivalent:
 
 ```java
-// Giữ các kiểm tra bổ sung mặc định rồi thêm quy tắc riêng.
+// Keep default additional checks and add a custom rule.
 VerificationOptions keepDefaults = VerificationOptions.defaults()
         .andAdditionalVerifications(myArchitectureRule);
 
-// Chỉ dùng quy tắc được truyền vào, thay thế nhóm kiểm tra bổ sung mặc định.
+// Use only the passed-in rule, replacing the default additional checks group.
 VerificationOptions replaceDefaults = VerificationOptions.defaults()
         .withAdditionalVerifications(myArchitectureRule);
 ```
 
-Các phương thức trên điều chỉnh nhóm kiểm tra bổ sung. Khi gọi `ApplicationModules.verify(options)`, Spring Modulith vẫn thực hiện quy trình xác minh cấu trúc module của nó.
+The methods above adjust the additional checks group. When calling `ApplicationModules.verify(options)`, Spring Modulith still performs its module structure verification process.
 
-## 5. Khi cần đọc kết quả thay vì dừng ngay
+## 5. When You Need to Read Results Instead of Stopping Immediately
 
-`verify(options)` ném lỗi khi phát hiện vi phạm. Nếu muốn nhận đối tượng `Violations` để lọc hoặc xử lý kết quả trước, dùng `detectViolations(options)`:
+`verify(options)` throws an error when violations are detected. If you want to receive a `Violations` object to filter or process results first, use `detectViolations(options)`:
 
 ```java
 var violations = ApplicationModules.of(Application.class)
@@ -129,27 +129,27 @@ var violations = ApplicationModules.of(Application.class)
 violations.throwIfPresent();
 ```
 
-`detectViolations(…)` luôn thực hiện xác minh mỗi khi được gọi. Trong khi đó, `verify(…)` chỉ thực hiện xác minh nếu lần xác minh chưa được chạy trên instance `ApplicationModules` đó. Vì vậy, nếu cần chạy lại cùng một mô hình với các options khác nhau để so sánh kết quả, hãy dùng `detectViolations(…)` hoặc tạo instance mô hình mới cho từng lần xác minh.
+`detectViolations(…)` always performs verification every time it is called. Meanwhile, `verify(…)` only performs verification if verification has not already been run on that `ApplicationModules` instance. Therefore, if you need to re-run the same model with different options to compare results, use `detectViolations(…)` or create a new model instance for each verification run.
 
-## 6. Lưu ý khi chia sẻ options
+## 6. Notes When Sharing Options
 
-- Khởi tạo cấu hình ở một lớp hỗ trợ test và giữ nó ổn định sau khi các test bắt đầu sử dụng. Không tiếp tục gọi các phương thức thay đổi options sau khi đã chia sẻ hằng số đó.
-- Nếu mỗi test cần một tập quy tắc khác nhau, tạo cấu hình riêng cho từng mục đích. Không thêm quy tắc theo điều kiện chạy của test vào một options dùng chung.
-- Dùng `andAdditionalVerifications(…)` khi muốn giữ các kiểm tra bổ sung mặc định. Dùng `withAdditionalVerifications(…)` khi chủ ý thay thế chúng.
-- `VerificationOptions` có từ Spring Modulith 1.4. Hãy kiểm tra phiên bản dependency nếu IDE không tìm thấy lớp hoặc phương thức này.
-- Ví dụ dùng ArchUnit, vì vậy test cần có ArchUnit trên test classpath. Dependency thường đã được cung cấp khi dự án dùng starter test tương ứng của Spring Modulith; nếu không, hãy khai báo dependency phù hợp theo cấu hình dự án.
+- Initialize the configuration in a test helper class and keep it immutable once tests start using it. Do not continue calling option-modifying methods after sharing that constant.
+- If different tests need different rule sets, create separate configurations for each purpose. Do not conditionally add rules based on test execution order into a shared options instance.
+- Use `andAdditionalVerifications(…)` when you want to keep default additional checks. Use `withAdditionalVerifications(…)` when intentionally replacing them.
+- `VerificationOptions` has been available since Spring Modulith 1.4. Check your dependency version if the IDE cannot find this class or method.
+- The examples use ArchUnit, so tests need ArchUnit on the test classpath. The dependency is usually already provided when using the corresponding Spring Modulith test starter; otherwise, declare the appropriate dependency according to your project setup.
 
-## 7. Bài tập áp dụng
+## 7. Hands-on Exercise
 
-1. Tạo lớp hỗ trợ `ModulithVerification` trong source set test.
-2. Khai báo một `ArchRule` phản ánh quy ước thật của dự án, chẳng hạn lớp ở tầng giao tiếp không được gọi trực tiếp repository.
-3. Tạo `VerificationOptions` từ `defaults()` và thêm quy tắc bằng `andAdditionalVerifications(…)`.
-4. Cho ít nhất hai lớp test gọi `ApplicationModules.of(Application.class).verify(ModulithVerification.OPTIONS)`.
-5. Tạm tạo một phụ thuộc vi phạm để xác nhận các test cùng phát hiện lỗi, sau đó khôi phục mã nguồn.
+1. Create the `ModulithVerification` helper class in the test source set.
+2. Declare an `ArchRule` reflecting a real project convention, such as interface-layer classes not calling repositories directly.
+3. Create `VerificationOptions` from `defaults()` and add the rule with `andAdditionalVerifications(…)`.
+4. Have at least two test classes call `ApplicationModules.of(Application.class).verify(ModulithVerification.OPTIONS)`.
+5. Temporarily introduce a violating dependency to confirm both tests detect the error, then restore the source code.
 
-Kết quả mong đợi là mọi test kiến trúc dùng chung một chính sách xác minh. Khi chính sách thay đổi, toàn bộ test nhận cùng cập nhật và không còn phải duy trì các cấu hình rời rạc.
+The expected outcome is that all architecture tests share a single verification policy. When the policy changes, all tests receive the same update and you no longer have to maintain scattered configurations.
 
-## Tài liệu tham khảo
+## References
 
 - [Verifying Application Module Structure – Spring Modulith](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [VerificationOptions API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/VerificationOptions.html)

@@ -1,16 +1,16 @@
-# Thao tác nhiều đối tượng bằng saveAll và các phương thức xóa tập hợp
+# Working with Multiple Objects Using saveAll and Collection Delete Methods
 
-## Bối cảnh
+## Background
 
-Repository của Spring Data KeyValue cung cấp các phương thức làm việc với một entity và với một tập hợp entity. Khi cần ghi nhiều đối tượng, `saveAll` giúp gọi thao tác lưu theo một API thống nhất. Khi cần xóa nhiều dữ liệu, repository cung cấp `deleteAll(entities)`, `deleteAllById(ids)` và `deleteAll()`.
+Spring Data KeyValue repositories provide methods for working with a single entity and with a collection of entities. When you need to write multiple objects, `saveAll` lets you invoke the save operation through a unified API. When you need to delete multiple records, the repository provides `deleteAll(entities)`, `deleteAllById(ids)`, and `deleteAll()`.
 
-Các phương thức này giúp mã nghiệp vụ gọn hơn, nhưng không nên hiểu tên gọi “all” là một giao dịch nguyên tử hoặc một lệnh bulk được backend tối ưu. Với Map repositories, dữ liệu được lưu trong Map của tiến trình; thao tác trên một tập hợp vẫn phụ thuộc vào cách repository và adapter xử lý từng phần tử. Nếu một phần tử lỗi giữa chừng, ứng dụng không được mặc định rằng mọi thay đổi trước đó đã được rollback.
+These methods make business code cleaner, but you should not interpret the word "all" as an atomic transaction or a backend-optimized bulk command. With Map repositories, data is stored in an in-process Map; operations over a collection still depend on how the repository and adapter process each element. If one element fails partway through, the application must not assume that earlier changes were rolled back.
 
-Module `SPRING_DATA_KEY_VALUE` thực hành entity, keyspace, `KeyValueTemplate`, repository và Map adapter. Bài này sử dụng `Customer` để trình bày cách lưu và xóa theo tập hợp, lựa chọn đúng phương thức, xử lý ID trùng hoặc không tồn tại và kiểm soát tác động của thao tác xóa.
+The `SPRING_DATA_KEY_VALUE` module practices entities, keyspaces, `KeyValueTemplate`, repositories, and the Map adapter. This lesson uses `Customer` to present how to save and delete in batches, choose the right method, handle duplicate or missing IDs, and control the impact of delete operations.
 
-## 1. Repository mẫu
+## 1. Sample Repository
 
-Giả sử ứng dụng lưu khách hàng trong keyspace `customers`:
+Suppose an application stores customers in the `customers` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -48,7 +48,7 @@ public class Customer {
 }
 ```
 
-Repository kế thừa `CrudRepository`:
+Repository extending `CrudRepository`:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -58,11 +58,11 @@ public interface CustomerRepository
 }
 ```
 
-Tham số kiểu thứ nhất là entity `Customer`; kiểu thứ hai là ID `String`. Spring Data cung cấp các phương thức CRUD, bao gồm `saveAll`, `findAllById`, `deleteAll`, `deleteAll(Iterable)` và `deleteAllById(Iterable)` trong các phiên bản Spring Data Commons hỗ trợ API này.
+The first type parameter is the `Customer` entity; the second is the `String` ID. Spring Data provides CRUD methods, including `saveAll`, `findAllById`, `deleteAll`, `deleteAll(Iterable)`, and `deleteAllById(Iterable)` in Spring Data Commons versions that support this API.
 
-## 2. Lưu nhiều entity bằng saveAll
+## 2. Saving Multiple Entities with saveAll
 
-`saveAll(Iterable<S> entities)` nhận một `Iterable` entity và trả về `Iterable` chứa các entity đã lưu:
+`saveAll(Iterable<S> entities)` accepts an `Iterable` of entities and returns an `Iterable` containing the saved entities:
 
 ```java
 List<Customer> customers = List.of(
@@ -74,7 +74,7 @@ List<Customer> customers = List.of(
 Iterable<Customer> saved = customerRepository.saveAll(customers);
 ```
 
-Có thể duyệt kết quả trả về:
+You can iterate over the returned result:
 
 ```java
 for (Customer customer : saved) {
@@ -82,24 +82,24 @@ for (Customer customer : saved) {
 }
 ```
 
-Nên sử dụng các entity được trả về cho các bước tiếp theo. Spring Data không yêu cầu mọi implementation phải trả lại đúng cùng object instance mà caller đã truyền vào; quá trình lưu có thể tạo hoặc trả về một instance đã thay đổi, chẳng hạn khi ID được gán bởi cơ chế mapping.
+Use the returned entities for subsequent steps. Spring Data does not require every implementation to return the exact same object instances that the caller passed in; the save process may create or return a modified instance, such as when an ID is assigned by the mapping mechanism.
 
-### saveAll không phải một transaction
+### saveAll Is Not a Transaction
 
-`saveAll` là API lưu nhiều entity, nhưng hợp đồng repository không tự bảo đảm toàn bộ tập hợp được ghi như một thao tác nguyên tử. Với Map adapter, các value được ghi vào cấu trúc Map trong bộ nhớ. Ứng dụng không nên giả định có rollback cho toàn bộ tập hợp nếu một phần tử gây lỗi.
+`saveAll` is an API for saving multiple entities, but the repository contract does not automatically guarantee that the entire collection is written as an atomic operation. With the Map adapter, values are written into an in-memory Map structure. The application should not assume a rollback of the whole collection if one element fails.
 
-Ví dụ, nếu ba entity được xử lý lần lượt và thao tác thứ ba thất bại, hai thao tác đầu có thể đã hoàn tất. Khi cần tính nguyên tử cho cả lô, phải sử dụng backend và cơ chế transaction thực sự hỗ trợ yêu cầu đó; Map adapter trong bộ nhớ không tự cung cấp transaction nhiều entity.
+For example, if three entities are processed sequentially and the third fails, the first two may already have completed. When atomicity across the whole batch is required, you must use a backend and transaction mechanism that actually supports it; the in-memory Map adapter does not provide multi-entity transactions on its own.
 
-### saveAll kế thừa ngữ nghĩa của save
+### saveAll Inherits save Semantics
 
-`saveAll` áp dụng ngữ nghĩa lưu của repository cho từng entity. Tùy mapping và trạng thái ID, thao tác lưu có thể dẫn tới insert hoặc update. Vì vậy:
+`saveAll` applies the repository's save semantics to each entity. Depending on mapping and ID state, saving may result in an insert or an update. Therefore:
 
-- Không xem `saveAll` là API insert-only.
-- Không dùng `saveAll` để phát hiện mọi ID trùng trong dữ liệu đầu vào.
-- Nếu cùng một ID xuất hiện nhiều lần, kết quả phụ thuộc thứ tự xử lý và semantics lưu của adapter. Với Map adapter, lần ghi sau có thể thay thế value được ghi trước.
-- Nếu nghiệp vụ yêu cầu từ chối ID trùng trong cùng batch, hãy kiểm tra và loại trùng trước khi gọi repository.
+- Do not treat `saveAll` as an insert-only API.
+- Do not use `saveAll` to detect all duplicate IDs in input data.
+- If the same ID appears multiple times, the outcome depends on processing order and the adapter's save semantics. With the Map adapter, the later write may replace the previously written value.
+- If business logic requires rejecting duplicate IDs within the same batch, check and deduplicate before calling the repository.
 
-Ví dụ kiểm tra ID trùng trước khi lưu:
+Example checking for duplicate IDs before saving:
 
 ```java
 import java.util.HashSet;
@@ -122,11 +122,11 @@ public void validateUniqueIds(List<Customer> customers) {
 }
 ```
 
-Đây là kiểm tra trùng trong danh sách đầu vào. Nếu cần bảo đảm ID chưa tồn tại trong store, còn phải kiểm tra dữ liệu đã lưu hoặc dùng thao tác insert có ngữ nghĩa từ chối key trùng. Kiểm tra trước và ghi sau vẫn có thể gặp race condition khi nhiều thread cùng ghi.
+This checks for duplicates within the input list. If you also need to ensure the ID does not already exist in the store, you must check existing stored data or use an insert operation with duplicate-key rejection semantics. Checking beforehand and writing afterward can still suffer from race conditions when multiple threads write concurrently.
 
-## 3. Đọc lại tập hợp theo ID
+## 3. Reading Back a Collection by ID
 
-Sau khi lưu hoặc trước khi xóa, có thể dùng `findAllById` để lấy các entity theo danh sách ID:
+After saving or before deleting, you can use `findAllById` to retrieve entities by a list of IDs:
 
 ```java
 List<String> ids = List.of("customer-42", "customer-43", "customer-99");
@@ -134,11 +134,11 @@ List<String> ids = List.of("customer-42", "customer-43", "customer-99");
 Iterable<Customer> found = customerRepository.findAllById(ids);
 ```
 
-Không nên giả định kết quả chứa placeholder cho ID không tồn tại. Những ID không tìm thấy thường không xuất hiện trong kết quả. Cũng không nên dựa vào thứ tự kết quả trùng với thứ tự ID đầu vào, trừ khi implementation đang dùng có cam kết rõ ràng. Nếu cần giữ thứ tự, hãy tự lập chỉ mục kết quả theo ID hoặc dựng lại thứ tự theo danh sách yêu cầu.
+Do not assume the result contains placeholders for non-existent IDs. IDs that are not found typically do not appear in the result. Also do not rely on the result order matching the input ID order unless the implementation in use explicitly guarantees it. If order must be preserved, index the results by ID yourself or reconstruct the order from the requested list.
 
-## 4. Xóa theo danh sách entity bằng deleteAll(entities)
+## 4. Deleting by Entity List with deleteAll(entities)
 
-`deleteAll(Iterable<? extends T> entities)` nhận các entity đã có và xóa chúng:
+`deleteAll(Iterable<? extends T> entities)` takes existing entities and deletes them:
 
 ```java
 List<Customer> customersToDelete = List.of(customerA, customerB);
@@ -146,13 +146,13 @@ List<Customer> customersToDelete = List.of(customerA, customerB);
 customerRepository.deleteAll(customersToDelete);
 ```
 
-Cách này phù hợp khi ứng dụng đã tải các entity và muốn xóa đúng những đối tượng đó. Repository sử dụng định danh của từng entity để xác định bản ghi cần xóa. Vì vậy, entity truyền vào phải có ID hợp lệ; không nên truyền object mới chưa được lưu hoặc object không có ID.
+This approach fits when the application has already loaded the entities and wants to delete those exact objects. The repository uses each entity's identifier to locate the record to delete. Therefore, passed entities must have valid IDs; do not pass unsaved new objects or objects without IDs.
 
-`deleteAll(entities)` chỉ xử lý các entity trong iterable được truyền vào. Nó không có nghĩa là xóa toàn bộ keyspace. Nếu iterable rỗng, không có entity nào để xóa.
+`deleteAll(entities)` only processes the entities in the passed iterable. It does not mean deleting the entire keyspace. If the iterable is empty, there are no entities to delete.
 
-## 5. Xóa theo ID bằng deleteAllById
+## 5. Deleting by ID with deleteAllById
 
-Nếu chỉ có danh sách định danh, không cần tải toàn bộ entity trước khi xóa. Có thể gọi `deleteAllById`:
+If you only have a list of identifiers, there is no need to load the full entities before deleting. You can call `deleteAllById`:
 
 ```java
 List<String> idsToDelete = List.of(
@@ -164,23 +164,23 @@ List<String> idsToDelete = List.of(
 customerRepository.deleteAllById(idsToDelete);
 ```
 
-Đây là lựa chọn phù hợp khi request hoặc tác vụ nền chỉ biết ID. Với Map adapter, mỗi ID xác định một key trong keyspace của `Customer`; adapter xóa value tại key tương ứng.
+This is a good choice when the request or background job only knows the IDs. With the Map adapter, each ID identifies a key in `Customer`'s keyspace; the adapter removes the value at that key.
 
-Theo hợp đồng `CrudRepository`, nếu entity theo ID không tồn tại trong store thì `deleteById` được bỏ qua một cách im lặng. Vì vậy, xóa một ID đã bị xóa trước đó thường là thao tác idempotent ở góc độ kết quả cuối: sau thao tác, key vẫn không tồn tại. Nếu ứng dụng cần báo chính xác ID nào đã tồn tại và bị xóa, cần đọc hoặc kiểm tra trạng thái trước/sau bằng một quy trình riêng.
+Under the `CrudRepository` contract, if an entity with a given ID does not exist in the store, `deleteById` is silently ignored. Thus, deleting an ID that was already deleted is generally idempotent in terms of final outcome: after the operation, the key still does not exist. If the application needs to report exactly which IDs existed and were deleted, inspect or verify state before/after using a separate workflow.
 
-Nếu danh sách chứa ID trùng, việc xóa lặp lại thường không thay đổi kết quả sau lần đầu. Tuy vậy, nên loại ID trùng để giảm thao tác và làm rõ số lượng bản ghi mà caller yêu cầu xóa.
+If the list contains duplicate IDs, repeated deletion usually does not change the result after the first pass. Nevertheless, deduplicate IDs to reduce work and clarify how many records the caller requested to delete.
 
-## 6. Phân biệt ba cách xóa
+## 6. Distinguishing the Three Ways to Delete
 
-`CrudRepository` cung cấp các cách xóa có phạm vi khác nhau:
+`CrudRepository` provides deletion methods with different scopes:
 
-| Phương thức | Đầu vào | Phạm vi xóa | Khi nên dùng |
+| Method | Input | Deletion Scope | When to Use |
 | --- | --- | --- | --- |
-| `deleteAll(entities)` | Iterable entity | Các entity có trong iterable | Đã có entity và muốn xóa đúng tập hợp đó |
-| `deleteAllById(ids)` | Iterable ID | Các key tương ứng với ID trong iterable | Chỉ có danh sách ID, không cần tải entity |
-| `deleteAll()` | Không có tham số | Tất cả entity thuộc repository/keyspace của kiểu miền | Dọn toàn bộ dữ liệu của loại entity trong môi trường có kiểm soát |
+| `deleteAll(entities)` | Iterable of entities | Entities present in the iterable | You already have the entities and want to delete that exact set |
+| `deleteAllById(ids)` | Iterable of IDs | Keys corresponding to the IDs in the iterable | You only have a list of IDs and do not need to load entities |
+| `deleteAll()` | No parameters | All entities belonging to the domain type's repository/keyspace | Clearing all data for the entity type in a controlled environment |
 
-Ví dụ:
+Example:
 
 ```java
 customerRepository.deleteAll(List.of(customerA, customerB));
@@ -190,11 +190,11 @@ customerRepository.deleteAllById(List.of("customer-42", "customer-43"));
 customerRepository.deleteAll();
 ```
 
-Lệnh cuối có phạm vi rộng nhất: nó xóa toàn bộ dữ liệu mà `CustomerRepository` quản lý. Với Map repositories, điều đó tương ứng keyspace của entity `Customer`, không phải mọi keyspace trong toàn bộ adapter. Dù vậy, cần xem đây là thao tác phá hủy dữ liệu và chỉ gọi khi phạm vi đã được xác nhận.
+The last call has the broadest scope: it deletes all data managed by `CustomerRepository`. With Map repositories, that corresponds to the `Customer` entity's keyspace, not every keyspace in the entire adapter. Even so, treat it as a destructive operation and only call it once the scope has been confirmed.
 
-## 7. Ví dụ service xử lý batch
+## 7. Example Batch Processing Service
 
-Nên đặt validation và chính sách nghiệp vụ trong service thay vì để controller gọi repository tùy ý:
+Place validation and business policies in a service rather than letting controllers call repositories arbitrarily:
 
 ```java
 import java.util.ArrayList;
@@ -250,21 +250,21 @@ public class CustomerBatchService {
 }
 ```
 
-Ví dụ dùng `Stream.toList()` nên cần Java 16 trở lên. Nếu project dùng Java 8 hoặc 11, thay bằng `collect(Collectors.toList())`. Service cũng có thể chọn chính sách khác cho ID không hợp lệ: từ chối toàn bộ request, trả danh sách lỗi theo từng phần tử hoặc lọc các ID không hợp lệ. Điều quan trọng là hợp đồng API phải rõ ràng.
+The example uses `Stream.toList()`, which requires Java 16 or later. If your project uses Java 8 or 11, replace it with `collect(Collectors.toList())`. The service can also choose a different policy for invalid IDs: reject the entire request, return per-item errors, or filter out invalid IDs. What matters is keeping the API contract clear.
 
-## 8. Xử lý batch lớn
+## 8. Handling Large Batches
 
-`saveAll` và các phương thức xóa nhận `Iterable`, nhưng điều đó không bảo đảm implementation sẽ xử lý dữ liệu theo kiểu streaming với bộ nhớ không đổi. Map adapter còn giữ toàn bộ value trong heap, nên tổng dung lượng dữ liệu vẫn tăng theo số entity được lưu.
+`saveAll` and the delete methods accept `Iterable`, but that does not guarantee implementations process data in a streaming fashion with constant memory. The Map adapter also holds all values on the heap, so total data footprint still grows with the number of stored entities.
 
-Với batch lớn, cân nhắc:
+For large batches, consider:
 
-- Chia đầu vào thành các lô có kích thước giới hạn.
-- Validate từng lô trước khi ghi.
-- Ghi nhận số phần tử thành công và lỗi để có thể tiếp tục hoặc đối soát.
-- Không giữ đồng thời nhiều bản sao của toàn bộ batch nếu không cần thiết.
-- Đo heap và thời gian xử lý với kích thước dữ liệu gần thực tế.
+- Splitting input into chunks of bounded size.
+- Validating each chunk before writing.
+- Recording succeeded and failed element counts so you can resume or reconcile.
+- Avoiding holding multiple copies of the entire batch simultaneously when unnecessary.
+- Measuring heap usage and processing time at realistic data scales.
 
-Ví dụ chia danh sách thành các lô:
+Example splitting a list into batches:
 
 ```java
 int batchSize = 500;
@@ -276,46 +276,46 @@ for (int start = 0; start < customers.size(); start += batchSize) {
 }
 ```
 
-Đây là cách giới hạn số phần tử truyền trong mỗi lời gọi. Nó không tạo transaction giữa các lô và cũng không làm Map adapter lưu dữ liệu ra đĩa. Nếu một lô thất bại, các lô trước đó có thể đã được ghi thành công.
+This is a way to cap the number of elements passed per call. It does not create transactions across chunks and does not make the Map adapter persist data to disk. If one chunk fails, earlier chunks may already have been written successfully.
 
-## 9. Lỗi giữa chừng và khả năng phục hồi
+## 9. Mid-Batch Failures and Recovery
 
-Khi một thao tác tập hợp gồm nhiều lần đọc/ghi hoặc xóa, lỗi có thể xảy ra sau khi một phần tử đã được xử lý. Ứng dụng nên xác định cách phục hồi:
+When a collection operation involves multiple reads/writes or deletes, an error can occur after some elements have already been processed. The application should define a recovery strategy:
 
-1. Xác định batch có thể chạy lại an toàn hay không.
-2. Ghi nhận ID của các phần tử đã xử lý nếu cần báo cáo tiến độ.
-3. Dùng ID ổn định để tránh tạo dữ liệu trùng khi retry.
-4. Đọc lại trạng thái sau lỗi trước khi quyết định chạy lại toàn bộ batch.
-5. Nếu cần all-or-nothing, chọn backend có transaction và triển khai ranh giới transaction phù hợp.
+1. Determine whether the batch can be safely retried.
+2. Record the IDs of processed elements if progress reporting is needed.
+3. Use stable IDs to avoid creating duplicate records on retry.
+4. Re-read state after an error before deciding to rerun the entire batch.
+5. If all-or-nothing is required, choose a backend with transactions and establish proper transaction boundaries.
 
-Với Map adapter, không có transaction nhiều entity tự động. Retry một lệnh `saveAll` có thể ghi đè các key đã ghi ở lần trước; retry một lệnh xóa thường tiếp tục loại bỏ key còn tồn tại. Hãy thiết kế retry dựa trên semantics đó và không giả định rollback.
+With the Map adapter, there are no automatic multi-entity transactions. Retrying a `saveAll` call may overwrite keys written in the previous attempt; retrying a delete call typically continues removing any remaining keys. Design retries around those semantics and do not assume rollback.
 
-## 10. Đồng thời và xung đột dữ liệu
+## 10. Concurrency and Data Conflicts
 
-Map mặc định có thể dùng `ConcurrentHashMap`, nhưng khả năng thread-safe của Map không làm cho batch trở thành một thao tác nguyên tử. Hai batch cùng ghi một ID có thể thay thế value của nhau; batch xóa có thể chạy xen kẽ với batch ghi.
+The default Map may use `ConcurrentHashMap`, but the Map's thread-safety does not make a batch an atomic operation. Two batches writing the same ID can overwrite each other's values; a delete batch can interleave with a write batch.
 
-Nếu cùng một ID được cập nhật bởi nhiều request, kết quả có thể phụ thuộc thứ tự thao tác hoàn tất. Cần cân nhắc:
+If the same ID is updated by multiple requests, the outcome can depend on operation completion order. Consider:
 
-- Quy định một thành phần sở hữu quyền ghi cho từng loại dữ liệu.
-- Dùng version hoặc optimistic locking nếu backend và mô hình hỗ trợ.
-- Dùng primitive atomic/transaction của backend khi cần cập nhật có điều kiện.
-- Tránh dựa vào `synchronized` trong một JVM nếu ứng dụng chạy nhiều instance.
+- Designating a single owning component with write authority per data type.
+- Using versions or optimistic locking if supported by the backend and model.
+- Using backend atomic/transaction primitives when conditional updates are needed.
+- Avoiding reliance on `synchronized` within a single JVM if the application runs across multiple instances.
 
-Các bảo đảm này phải được kiểm tra trên adapter thực tế. Map adapter là store trong bộ nhớ của tiến trình, không cung cấp cơ chế đồng bộ phân tán.
+These guarantees must be verified against the actual adapter. The Map adapter is an in-process in-memory store and provides no distributed synchronization mechanism.
 
-## 11. Xóa an toàn và giới hạn phạm vi
+## 11. Safe Deletion and Scope Control
 
-`deleteAll()` rất dễ dùng nhầm vì không nhận tham số. Trước khi gọi, hãy xác nhận:
+`deleteAll()` is easy to invoke by mistake because it takes no parameters. Before calling it, confirm:
 
-- Repository đang quản lý đúng kiểu entity cần dọn.
-- Keyspace được resolver hoặc `@KeySpace` xác định đúng.
-- Môi trường hiện tại là test/demo hay môi trường có dữ liệu cần giữ.
-- Caller có quyền thực hiện thao tác xóa toàn bộ hay không.
-- Có cần sao lưu hoặc xuất dữ liệu trước khi xóa không.
+- The repository manages the exact entity type to be cleared.
+- The keyspace is properly determined by the resolver or `@KeySpace`.
+- The current environment is test/demo rather than an environment with data that must be kept.
+- The caller is authorized to perform a full deletion.
+- Whether data needs to be backed up or exported prior to deletion.
 
-Với REST API, không nên tạo endpoint công khai gọi thẳng `deleteAll()` mà thiếu xác thực, phân quyền và kiểm soát môi trường. Nếu chỉ cần xóa một tập hợp, nhận danh sách ID đã được kiểm tra và dùng `deleteAllById`.
+For REST APIs, do not expose a public endpoint that calls `deleteAll()` directly without authentication, authorization, and environment safeguards. If you only need to delete a specific set, accept a validated list of IDs and use `deleteAllById`.
 
-Ví dụ controller cho thao tác xóa theo ID:
+Example controller for ID-based batch deletion:
 
 ```java
 @DeleteMapping("/batch")
@@ -325,24 +325,24 @@ public ResponseEntity<Void> deleteCustomers(@RequestBody List<String> ids) {
 }
 ```
 
-Controller cần giới hạn số ID mỗi request, kiểm tra quyền trên tập hợp ID và trả lỗi phù hợp khi payload không hợp lệ. Không nên cho client truyền tên keyspace tùy ý; repository đã xác định loại entity mà endpoint quản lý.
+The controller should cap the number of IDs per request, enforce permissions on the ID set, and return appropriate errors for invalid payloads. Do not let clients pass arbitrary keyspace names; the repository already defines the entity type managed by the endpoint.
 
-## 12. Kiểm thử saveAll và deleteAll
+## 12. Testing saveAll and deleteAll
 
-Một bộ kiểm thử repository nên bao gồm:
+A repository test suite should cover:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to Verify |
 | --- | --- |
-| `saveAll` với danh sách hợp lệ | Tất cả entity có thể được đọc lại bằng ID |
-| `saveAll` với entity đã có ID | Hành vi insert/update đúng với semantics của repository và adapter |
-| Batch có ID trùng | Validation từ chối hoặc chính sách xử lý trùng được thực thi rõ ràng |
-| `deleteAll(entities)` | Chỉ entity được truyền vào bị xóa |
-| `deleteAllById(ids)` | Chỉ key thuộc các ID được chỉ định bị xóa |
-| Xóa ID không tồn tại | Hành vi idempotent theo hợp đồng repository được xác nhận |
-| `deleteAll()` | Toàn bộ entity trong repository/keyspace tương ứng bị xóa |
-| Iterable rỗng | Không phát sinh thay đổi dữ liệu |
+| `saveAll` with a valid list | All entities can be read back by ID |
+| `saveAll` with entities that already have IDs | Insert/update behavior matches repository and adapter semantics |
+| Batch with duplicate IDs | Validation rejects them or duplicate-handling policy is explicitly enforced |
+| `deleteAll(entities)` | Only the passed entities are deleted |
+| `deleteAllById(ids)` | Only keys for the specified IDs are deleted |
+| Deleting non-existent IDs | Idempotent behavior per repository contract is verified |
+| `deleteAll()` | All entities in the corresponding repository/keyspace are deleted |
+| Empty `Iterable` | No data changes occur |
 
-Ví dụ kiểm thử tích hợp:
+Integration test example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -377,31 +377,31 @@ class CustomerRepositoryBatchTest {
 }
 ```
 
-Test dùng ID có prefix riêng để tránh xung đột với dữ liệu của test khác. Trong project thực tế, nên dọn dữ liệu sau test hoặc tạo context/store riêng cho từng test. Không để thứ tự chạy test quyết định kết quả.
+The test uses prefixed IDs to avoid colliding with data from other tests. In real projects, clean up data after each test or isolate context/store per test. Never let test execution order determine results.
 
-## 13. Luồng lựa chọn API
+## 13. API Selection Flow
 
 ```mermaid
 flowchart TD
-    A[Thao tác với nhiều Customer] --> B{Cần lưu?}
-    B -->|Có| C[Validate ID và duplicate]
+    A[Operating on multiple Customers] --> B{Need to save?}
+    B -->|Yes| C[Validate IDs and duplicates]
     C --> D[saveAll]
-    D --> E[Đọc kết quả Iterable đã lưu]
-    B -->|Không, cần xóa| F{Có entity hay chỉ có ID?}
-    F -->|Có entity| G[deleteAll entities]
-    F -->|Chỉ có ID| H[deleteAllById ids]
-    F -->|Xóa toàn bộ keyspace| I[deleteAll]
+    D --> E[Read returned Iterable of saved entities]
+    B -->|No, need to delete| F{Have entities or only IDs?}
+    F -->|Have entities| G[deleteAll entities]
+    F -->|Only IDs| H[deleteAllById ids]
+    F -->|Delete entire keyspace| I[deleteAll]
 ```
 
-Chọn phương thức theo dữ liệu caller đang có và phạm vi xóa mong muốn. Nếu mục tiêu chỉ là xóa một tập hợp định danh, `deleteAllById` thường tránh được việc tải entity không cần thiết. Nếu mục tiêu là xóa toàn bộ loại entity, chỉ dùng `deleteAll()` khi đã xác nhận đúng repository và môi trường.
+Choose the method based on the data the caller has and the desired deletion scope. If the goal is simply to delete a set of identifiers, `deleteAllById` usually avoids unnecessary entity loading. If the goal is to delete an entire entity type, only use `deleteAll()` after confirming the right repository and environment.
 
-## Kết luận
+## Conclusion
 
-`saveAll` giúp lưu một tập hợp entity qua repository và trả về các entity đã lưu. Các phương thức `deleteAll(entities)`, `deleteAllById(ids)` và `deleteAll()` có phạm vi khác nhau: xóa các entity đã chỉ định, xóa theo danh sách key hoặc xóa toàn bộ dữ liệu do repository quản lý.
+`saveAll` saves a collection of entities through a repository and returns the saved entities. The methods `deleteAll(entities)`, `deleteAllById(ids)`, and `deleteAll()` have distinct scopes: deleting specified entities, deleting by key list, or deleting all data managed by the repository.
 
-Với Spring Data KeyValue dùng Map adapter, các API tập hợp không tự cung cấp transaction nguyên tử, rollback toàn batch hay lưu trữ bền vững. Hãy kiểm tra ID trùng, sử dụng kết quả trả về của `saveAll`, chọn đúng phạm vi xóa, chia lô khi dữ liệu lớn và thiết kế xử lý lỗi giữa chừng. Đặc biệt, `deleteAll()` cần được kiểm soát như một thao tác xóa toàn bộ keyspace của entity.
+With Spring Data KeyValue using the Map adapter, collection APIs do not automatically provide atomic transactions, full-batch rollback, or durable storage. Check for duplicate IDs, use the result returned by `saveAll`, pick the right deletion scope, chunk large datasets, and design mid-batch error handling. In particular, `deleteAll()` must be guarded as a full-keyspace wipe for the entity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Commons — CrudRepository API](https://docs.spring.io/spring-data/commons/reference/api/java/org/springframework/data/repository/CrudRepository.html)
 - [Spring Data KeyValue — Repository support](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repositories.html)

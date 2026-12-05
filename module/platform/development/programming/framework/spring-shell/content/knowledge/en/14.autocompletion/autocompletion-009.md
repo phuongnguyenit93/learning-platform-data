@@ -1,78 +1,78 @@
-# Gợi ý dựa trên các tùy chọn khác và trạng thái phiên
+# Suggestions Based on Other Options and Session State
 
-Tự hoàn thành hữu ích nhất khi gợi ý thay đổi theo những gì người dùng đã nhập. Ví dụ, khi người dùng chọn môi trường `prod`, command triển khai chỉ nên gợi ý các region thuộc môi trường production. Nếu người dùng chưa nhập option `--environment`, ứng dụng có thể dùng môi trường đang được chọn trong phiên shell.
+Autocompletion is most helpful when suggestions adapt to what the user has already entered. For example, when the user chooses the `prod` environment, the deployment command should only suggest regions belonging to production. If the user has not yet entered the `--environment` option, the application can use the environment currently selected in the shell session.
 
-Spring Shell 4.x cho phép xây dựng kiểu gợi ý này bằng `CompletionProvider`. Provider nhận `CompletionContext`, đọc các token đã nhập và xác định option hiện tại; đồng thời có thể được tạo thành Spring bean để inject service đọc trạng thái phiên hoặc dữ liệu nghiệp vụ.
+Spring Shell 4.x allows building this kind of suggestion using `CompletionProvider`. The provider receives a `CompletionContext`, inspects the already-entered tokens, and identifies the current option; at the same time, it can be defined as a Spring bean to inject services that read session state or business data.
 
-Bài học dùng mô hình API declarative của Spring Shell 4.x. Trọng tâm là kết hợp ba nguồn thông tin: option đã nhập trước đó, từ khóa đang được hoàn thành và trạng thái hiện tại của ứng dụng.
+This lesson uses the declarative API model of Spring Shell 4.x. The focus is combining three information sources: previously entered options, the token currently being completed, and the current application state.
 
-Các ví dụ nhấn Tab trong bài áp dụng cho shell tương tác dựa trên JLine. Hoàn thành lệnh ở command line của hệ điều hành là luồng tích hợp riêng, phụ thuộc shell hệ điều hành và cơ chế completion tương ứng.
+The Tab examples in this article apply to the JLine-based interactive shell. Command-line completion in the OS shell is a separate integration flow depending on the OS shell and its completion mechanism.
 
-## 1. Khi nào cần gợi ý phụ thuộc ngữ cảnh?
+## 1. When Are Context-Dependent Suggestions Needed?
 
-Gợi ý tĩnh phù hợp khi tập giá trị luôn giống nhau. Ví dụ, option `--format` có thể gợi ý `json`, `csv` và `yaml` bất kể command được gọi trong hoàn cảnh nào.
+Static suggestions work well when the value set is always identical. For example, a `--format` option can suggest `json`, `csv`, and `yaml` regardless of how the command is called.
 
-Gợi ý phụ thuộc ngữ cảnh phù hợp khi giá trị hợp lệ thay đổi theo lựa chọn khác hoặc trạng thái hiện tại:
+Context-dependent suggestions are appropriate when valid values change based on another choice or current state:
 
-| Ngữ cảnh | Gợi ý cần thay đổi |
+| Context | Suggestion that needs to change |
 |---|---|
-| `--environment=prod` | Chỉ gợi ý region thuộc môi trường production |
-| `--project=alpha` | Chỉ gợi ý branch của project alpha |
-| Đã chọn workspace trong phiên | Gợi ý resource thuộc workspace đó |
-| Đã đăng nhập bằng tài khoản có quyền giới hạn | Chỉ gợi ý tài nguyên tài khoản được phép truy cập |
-| Đã chọn cluster | Gợi ý namespace thuộc cluster đang chọn |
-| Chưa chọn môi trường | Dùng môi trường mặc định trong phiên hoặc yêu cầu chọn môi trường trước |
+| `--environment=prod` | Only suggest regions belonging to production |
+| `--project=alpha` | Only suggest branches of project alpha |
+| Workspace selected in session | Suggest resources belonging to that workspace |
+| Logged in with a restricted-permission account | Only suggest resources the account is allowed to access |
+| Cluster selected | Suggest namespaces belonging to the selected cluster |
+| No environment selected yet | Use the session default environment or require selecting an environment first |
 
-Ví dụ người dùng nhập:
+For example, the user types:
 
 ```text
 deploy --environment=prod --region=<Tab>
 ```
 
-Nếu môi trường `prod` có các region `us-east-1` và `eu-central-1`, provider có thể gợi ý đúng hai giá trị đó. Khi người dùng đổi sang `staging`, danh sách sẽ thay đổi theo.
+If the `prod` environment has regions `us-east-1` and `eu-central-1`, the provider can suggest exactly those two values. When the user switches to `staging`, the list updates accordingly.
 
-Gợi ý chỉ hỗ trợ khám phá dữ liệu. Command vẫn phải xác thực lại giá trị khi thực thi, vì trạng thái hoặc quyền truy cập có thể thay đổi sau khi người dùng chọn một gợi ý.
+Suggestions only assist data discovery. The command must still re-validate the value at execution time, because state or access permissions may change after the user picks a suggestion.
 
-## 2. CompletionContext cung cấp thông tin gì?
+## 2. What Information Does CompletionContext Provide?
 
-`CompletionProvider` nhận một đối tượng `CompletionContext`. Đối tượng này mô tả vị trí con trỏ và nội dung người dùng đang nhập khi nhấn Tab.
+`CompletionProvider` receives a `CompletionContext` object. This object describes the cursor position and the text the user is typing when pressing Tab.
 
-Các thành phần thường dùng:
+Commonly used members:
 
-| API | Công dụng |
+| API | Purpose |
 |---|---|
-| `getWords()` | Danh sách token trong buffer, không bao gồm tên command |
-| `getWordIndex()` | Vị trí token hiện tại trong danh sách |
-| `getPosition()` | Vị trí con trỏ bên trong token hiện tại |
-| `currentWord()` | Toàn bộ token tại vị trí con trỏ; có thể là `null` nếu con trỏ ở sau token cuối |
-| `currentWordUpToCursor()` | Phần token từ đầu đến vị trí con trỏ |
-| `getCommandOption()` | Option đang được hoàn thành, nếu có |
-| `getCommand()` | Command hiện tại, nếu có |
-| `drop(int)` | Tạo context mới sau khi bỏ một số token đầu |
+| `getWords()` | List of tokens in the buffer, excluding the command name |
+| `getWordIndex()` | Index of the current token in the list |
+| `getPosition()` | Cursor position inside the current token |
+| `currentWord()` | Entire token at the cursor position; may be `null` if the cursor is after the last token |
+| `currentWordUpToCursor()` | Portion of the token from the start up to the cursor position |
+| `getCommandOption()` | Option currently being completed, if any |
+| `getCommand()` | Current command, if any |
+| `drop(int)` | Creates a new context after skipping leading tokens |
 
-Điểm quan trọng là `getWords()` chứa các token người dùng đã nhập, không phải một đối tượng chứa toàn bộ tham số Java đã binding. Nếu muốn biết option `--environment` có giá trị gì, provider cần đọc các token trước vị trí con trỏ và diễn giải cú pháp option.
+Crucially, `getWords()` holds the raw tokens the user entered, not an object containing all bound Java parameters. To find out what value `--environment` has, the provider must scan tokens before the cursor position and interpret the option syntax.
 
-Ví dụ buffer:
+Example buffer:
 
 ```text
 deploy --environment=prod --region=us
 ```
 
-Khi con trỏ đang ở giá trị `--region=us`, provider có thể:
+When the cursor is on `--region=us`, the provider can:
 
-1. Đọc `getCommandOption()` để biết option hiện tại là `region`.
-2. Đọc `getWords()` để tìm option `environment` đã nhập trước đó.
-3. Đọc `currentWordUpToCursor()` để biết người dùng đã gõ tiền tố `us`.
-4. Lấy danh sách region tương ứng với môi trường `prod`.
-5. Chỉ trả về các gợi ý khớp với tiền tố `us`.
+1. Read `getCommandOption()` to see that the current option is `region`.
+2. Read `getWords()` to find the previously entered `environment` option.
+3. Read `currentWordUpToCursor()` to see the user has typed the prefix `us`.
+4. Fetch the region list corresponding to the `prod` environment.
+5. Return only suggestions matching the `us` prefix.
 
-`CompletionContext` được thiết kế cho lần nhấn Tab hiện tại. Không nên giả định nó là một bản sao của mọi giá trị đã được binding vào phương thức command.
+`CompletionContext` is designed for the current Tab press. Do not assume it is a snapshot of every value already bound to the command method.
 
-## 3. Khai báo CompletionProvider cho command
+## 3. Declaring CompletionProvider for a Command
 
-Trong mô hình annotation, `@Command` có thuộc tính `completionProvider`. Thuộc tính này nhận tên bean cung cấp các gợi ý.
+In the annotation model, `@Command` has a `completionProvider` attribute. This attribute takes the name of the bean supplying suggestions.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -90,18 +90,18 @@ public class DeploymentCommands {
 
     @Command(
         name = "environment use",
-        description = "Chọn môi trường triển khai"
+        description = "Select deployment environment"
     )
     public String useEnvironment(
             @Option(longName = "name", required = true)
             String name) {
         session.selectEnvironment(name);
-        return "Đã chọn môi trường: " + name;
+        return "Selected environment: " + name;
     }
 
     @Command(
         name = "deploy",
-        description = "Triển khai ứng dụng",
+        description = "Deploy the application",
         completionProvider = "deployCompletionProvider"
     )
     public String deploy(
@@ -115,29 +115,29 @@ public class DeploymentCommands {
             : session.selectedEnvironment();
 
         if (selectedEnvironment == null || selectedEnvironment.isBlank()) {
-            throw new IllegalStateException("Hãy chọn môi trường trước khi triển khai");
+            throw new IllegalStateException("Please select an environment before deploying");
         }
 
-        return "Triển khai lên "
+        return "Deploying to "
             + selectedEnvironment + "/" + region;
     }
 }
 ```
 
-`@Command` tham chiếu bean có tên `deployCompletionProvider`. Bean đó sẽ được khai báo trong cấu hình Spring và nhận các service cần thiết qua dependency injection.
+`@Command` references the bean named `deployCompletionProvider`. That bean will be declared in Spring configuration and receive required services through dependency injection.
 
-Trong ví dụ, command `environment use` cập nhật môi trường đang chọn trong phiên. Command `deploy` có thể nhận `--environment` tường minh hoặc dùng môi trường đã chọn trước đó.
+In this example, the `environment use` command updates the currently selected environment in the session. The `deploy` command can accept `--environment` explicitly or fall back to the previously selected session environment.
 
-## 4. Lấy giá trị của option đã nhập trước vị trí con trỏ
+## 4. Reading Option Values Entered Before the Cursor
 
-Provider cần tìm giá trị của `--environment` trong buffer. Spring Shell cung cấp các token qua `CompletionContext.getWords()`, vì vậy có thể viết một helper nhỏ để đọc hai dạng option phổ biến:
+The provider needs to find the value of `--environment` in the buffer. Spring Shell provides tokens via `CompletionContext.getWords()`, so you can write a small helper to parse two common option forms:
 
 ```text
 --environment=prod
 --environment prod
 ```
 
-Ví dụ helper:
+Example helper:
 
 ```java
 import java.util.List;
@@ -157,7 +157,7 @@ private static String optionValueBeforeCursor(
     String option = "--" + optionName;
     String equalsPrefix = option + "=";
 
-    // Đọc từ cuối về đầu để ưu tiên giá trị được nhập gần nhất.
+    // Scan backwards so the most recently entered value takes precedence.
     for (int i = end - 1; i >= 0; i--) {
         String word = words.get(i);
 
@@ -174,13 +174,13 @@ private static String optionValueBeforeCursor(
 }
 ```
 
-Helper chỉ duyệt các token đứng trước token hiện tại. Nhờ đó, nếu người dùng đang nhập `--region=`, phần chưa hoàn chỉnh của option hiện tại không bị đọc nhầm thành một giá trị đã chọn.
+The helper scans only tokens preceding the current token. That way, if the user is typing `--region=`, the incomplete portion of the current option is not misread as an already-chosen value.
 
-Đoạn helper trên hỗ trợ tên option dài. Nếu command còn hỗ trợ short option như `-e`, hãy bổ sung cách nhận diện alias đó và kiểm thử cả hai dạng. Với option có thể xuất hiện nhiều lần, ví dụ cuối cùng được ưu tiên trong helper này; quy tắc lặp option của ứng dụng cần được công bố nhất quán.
+The helper above supports long option names. If the command also supports short options like `-e`, add recognition for that alias and test both forms. For options that can appear multiple times, the last occurrence wins in this helper; your application's repeated-option rule should be documented consistently.
 
-## 5. Kết hợp option khác với trạng thái phiên
+## 5. Combining Other Options with Session State
 
-Giả sử ứng dụng có ba môi trường:
+Suppose the application has three environments:
 
 | Environment | Region |
 |---|---|
@@ -188,13 +188,13 @@ Giả sử ứng dụng có ba môi trường:
 | `staging` | `eu-west-1`, `ap-southeast-1` |
 | `prod` | `us-east-1`, `eu-central-1` |
 
-Provider sẽ chọn môi trường theo thứ tự:
+The provider selects the environment in order:
 
-1. Nếu người dùng đã nhập `--environment`, dùng giá trị đó.
-2. Nếu chưa nhập option, dùng môi trường đã chọn trong phiên.
-3. Nếu không có cả hai, không đưa ra gợi ý region.
+1. If the user entered `--environment`, use that value.
+2. If the option was not entered, use the environment selected in the session.
+3. If neither is available, return no region suggestions.
 
-Một bean lưu trạng thái phiên đơn giản:
+A simple bean storing session state:
 
 ```java
 import org.springframework.stereotype.Component;
@@ -214,7 +214,7 @@ public class DeploymentSession {
 }
 ```
 
-Một service cung cấp dữ liệu region:
+A service supplying region data:
 
 ```java
 import java.util.List;
@@ -243,11 +243,11 @@ public class RegionCatalog {
 }
 ```
 
-Trong hệ thống thật, `RegionCatalog` có thể đọc cấu hình triển khai, repository hoặc API quản lý hạ tầng. Provider chỉ nên gọi một service có trách nhiệm cung cấp danh sách phù hợp.
+In a real system, `RegionCatalog` might read deployment configuration, a repository, or an infrastructure management API. The provider should simply call a service responsible for providing the matching list.
 
-## 6. Viết provider lọc gợi ý theo option và tiền tố đang nhập
+## 6. Writing a Provider That Filters by Option and Typed Prefix
 
-Đây là phần kết hợp `CompletionContext`, `DeploymentSession` và `RegionCatalog`:
+Here is the piece combining `CompletionContext`, `DeploymentSession`, and `RegionCatalog`:
 
 ```java
 import java.util.List;
@@ -300,7 +300,7 @@ public class DeploymentCompletionConfiguration {
                         : region;
 
                     return new CompletionProposal(proposalValue)
-                        .description("Region của " + effectiveEnvironment);
+                        .description("Region of " + effectiveEnvironment);
                 })
                 .toList();
         };
@@ -347,55 +347,55 @@ public class DeploymentCompletionConfiguration {
 }
 ```
 
-Provider thực hiện bốn việc:
+The provider performs four steps:
 
-- Xác nhận option đang được hoàn thành là `region`.
-- Đọc `environment` từ những token đã nhập trước đó; nếu không có, lấy môi trường trong `DeploymentSession`.
-- Lấy tiền tố người dùng đang gõ để lọc danh sách region.
-- Trả về `CompletionProposal` chứa giá trị cần chèn và mô tả ngắn.
+- Confirms that the option being completed is `region`.
+- Reads `environment` from previously entered tokens; if absent, falls back to the environment in `DeploymentSession`.
+- Extracts the prefix the user is typing to filter the region list.
+- Returns `CompletionProposal` items containing the value to insert and a short description.
 
-Ví dụ khi người dùng đã chọn `prod` trong phiên:
+Example when the user has selected `prod` in the session:
 
 ```text
 environment use --name=prod
 deploy --region=<Tab>
 ```
 
-Các gợi ý:
+Suggestions:
 
 ```text
 --region=us-east-1
 --region=eu-central-1
 ```
 
-Nếu người dùng chỉ định môi trường ngay trong command:
+If the user specifies the environment directly in the command:
 
 ```text
 deploy --environment=staging --region=<Tab>
 ```
 
-Provider dùng `staging` từ buffer, nên gợi ý:
+the provider uses `staging` from the buffer, suggesting:
 
 ```text
 --region=eu-west-1
 --region=ap-southeast-1
 ```
 
-Nếu người dùng nhập tiếp tiền tố:
+If the user continues typing a prefix:
 
 ```text
 deploy --environment=prod --region=us<Tab>
 ```
 
-Provider chỉ trả về region khớp với tiền tố `us`.
+the provider returns only regions matching the `us` prefix.
 
-Ví dụ này minh họa dạng option `--region=value`. Nếu ứng dụng cần hỗ trợ hoàn thành khi người dùng viết `--region value`, hãy kiểm tra cách JLine thay thế token hiện tại trên phiên bản đang dùng và điều chỉnh `CompletionProposal` tương ứng. Không nên giả định hai dạng nhập luôn có cùng cách chèn gợi ý nếu chưa kiểm tra trên terminal thực tế.
+This example demonstrates the `--region=value` option form. If your application needs to support completion when users write `--region value`, test how JLine replaces the current token in your version and adjust `CompletionProposal` accordingly. Do not assume both input styles insert suggestions identically without checking in a real terminal.
 
-## 7. Dùng trạng thái phiên mà không có option tường minh
+## 7. Using Session State Without Explicit Options
 
-Không phải command nào cũng cần người dùng lặp lại thông tin đã chọn. CLI có thể lưu workspace, project, environment hoặc account hiện tại trong một service quản lý phiên.
+Not every command should require the user to repeat already-chosen context. A CLI can store the current workspace, project, environment, or account in a session-management service.
 
-Ví dụ:
+Example:
 
 ```text
 workspace use --name=platform
@@ -403,39 +403,39 @@ project use --name=learning-api
 deploy --region=<Tab>
 ```
 
-Nếu project hiện tại thuộc môi trường `staging`, provider có thể lấy môi trường từ trạng thái phiên và đưa ra các region tương ứng.
+If the current project belongs to the `staging` environment, the provider can pull the environment from session state and suggest the corresponding regions.
 
-Thứ tự ưu tiên nên rõ ràng:
+The precedence order should be clear:
 
-| Nguồn | Khi sử dụng |
+| Source | When used |
 |---|---|
-| Option hiện tại trong buffer | Người dùng chủ động ghi đè trạng thái mặc định cho lần gọi này |
-| Trạng thái phiên | Người dùng không truyền option và đã chọn giá trị trước đó |
-| Giá trị mặc định cấu hình | Ứng dụng có mặc định được công bố |
-| Không có giá trị | Trả danh sách rỗng hoặc gợi ý chọn giá trị cha trước |
+| Current option in buffer | User explicitly overrides default state for this invocation |
+| Session state | User omitted the option and previously selected a value |
+| Configured default value | Application has a documented default |
+| No value | Return an empty list or prompt to select the parent value first |
 
-Không nên âm thầm chọn một giá trị mặc định không được công bố. Nếu thiếu environment khiến không thể đưa ra gợi ý đúng, trả về danh sách rỗng hoặc hướng dẫn người dùng chọn environment trước.
+Never silently pick an undocumented default value. If a missing environment prevents accurate suggestions, return an empty list or instruct the user to pick an environment first.
 
-### 7.1. Cô lập trạng thái giữa nhiều người dùng
+### 7.1. Isolating State Across Multiple Users
 
-Ví dụ `DeploymentSession` ở trên là một Spring singleton, nên trạng thái được chia sẻ trong cùng ApplicationContext. Cách này phù hợp với CLI chạy cục bộ cho một người dùng.
+The `DeploymentSession` example above is a Spring singleton, so state is shared within the same `ApplicationContext`. This fits a CLI running locally for a single user.
 
-Nếu shell phục vụ nhiều người dùng hoặc nhiều phiên đồng thời, không lưu lựa chọn riêng của người dùng vào một singleton dùng chung. Hãy lưu theo session id, principal đã xác thực hoặc một context riêng cho từng người dùng. Nếu không, người dùng này có thể nhận gợi ý dựa trên workspace hoặc project của người dùng khác.
+If the shell serves multiple users or concurrent sessions, do not store user-specific choices in a shared singleton. Store them per session ID, authenticated principal, or per-user context. Otherwise, one user may receive suggestions based on another user's workspace or project.
 
-## 8. Kết hợp provider động với provider có sẵn
+## 8. Combining Dynamic Providers with Built-in Providers
 
-Spring Shell cung cấp một số provider có sẵn:
+Spring Shell provides several built-in providers:
 
-| Provider | Mục đích |
+| Provider | Purpose |
 |---|---|
-| `EnumCompletionProvider` | Gợi ý các giá trị của enum |
-| `FileNameCompletionProvider` | Gợi ý tên file và thư mục |
-| `CompositeCompletionProvider` | Kết hợp nhiều provider |
-| `DefaultCompletionProvider` | Hỗ trợ gợi ý option và enum theo ngữ cảnh mặc định |
+| `EnumCompletionProvider` | Suggests enum values |
+| `FileNameCompletionProvider` | Suggests file and directory names |
+| `CompositeCompletionProvider` | Combines multiple providers |
+| `DefaultCompletionProvider` | Provides default context-based option and enum suggestions |
 
-Nếu một command có cả giá trị enum cố định và giá trị phụ thuộc trạng thái, có thể kết hợp provider bằng `CompositeCompletionProvider`.
+If a command has both fixed enum values and state-dependent values, you can combine providers using `CompositeCompletionProvider`.
 
-Ví dụ theo API của Spring Shell 4.x:
+Example using the Spring Shell 4.x API:
 
 ```java
 import java.util.List;
@@ -473,36 +473,36 @@ class ExportCompletionConfiguration {
 }
 ```
 
-Khi ghép nhiều provider, cần tránh để chúng trả về các gợi ý trùng hoặc xung đột. Provider động vẫn có thể được thêm vào cùng một composite nếu mỗi provider có phạm vi trách nhiệm rõ ràng.
+When composing multiple providers, avoid returning duplicate or conflicting suggestions. Dynamic providers can also be added to the same composite if each provider has a clear scope of responsibility.
 
-## 9. Metadata của CompletionProposal
+## 9. CompletionProposal Metadata
 
-`CompletionProposal` không chỉ chứa chuỗi sẽ được chèn vào dòng lệnh. Nó còn hỗ trợ metadata giúp giao diện hiển thị gợi ý dễ hiểu hơn.
+`CompletionProposal` holds more than just the string inserted into the command line. It also supports metadata to make suggestions easier to understand in the UI.
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| `value` | Nội dung được chèn vào command line |
-| `displayText` | Nội dung hiển thị trong danh sách gợi ý |
-| `description` | Mô tả ngắn về gợi ý |
-| `category` | Nhóm gợi ý |
-| `dontQuote` | Điều khiển việc không thêm dấu nháy cho giá trị |
+| `value` | Text inserted into the command line |
+| `displayText` | Text displayed in the suggestion list |
+| `description` | Short description of the suggestion |
+| `category` | Suggestion group |
+| `dontQuote` | Controls skipping automatic quoting for the value |
 
-Ví dụ:
+Example:
 
 ```java
 new CompletionProposal("--region=eu-central-1")
     .displayText("eu-central-1")
-    .description("Region production tại châu Âu")
+    .description("Production region in Europe")
     .category("Production");
 ```
 
-Giá trị được chèn vẫn là `--region=eu-central-1`, trong khi người dùng nhìn thấy tên region ngắn và phần mô tả. Metadata đặc biệt hữu ích khi danh sách có nhiều tài nguyên với tên gần giống nhau.
+The inserted value remains `--region=eu-central-1`, while the user sees the short region name and description. Metadata is especially useful when a list contains multiple resources with similar names.
 
-Nếu giá trị chứa khoảng trắng hoặc ký tự đặc biệt, hãy để parser và cơ chế quoting xử lý theo đúng quy tắc của shell. Chỉ đặt `dontQuote(true)` khi ứng dụng chắc chắn giá trị có thể được chèn nguyên dạng.
+If a value contains spaces or special characters, let the parser and quoting mechanism handle it according to the shell's rules. Set `dontQuote(true)` only when the application is certain the value can be inserted verbatim.
 
-## 10. Dùng CompletionProvider với Command.Builder
+## 10. Using CompletionProvider with Command.Builder
 
-Mô hình programmatic cũng hỗ trợ completion provider. Thay vì khai báo tên bean trong `@Command`, có thể truyền trực tiếp provider vào builder:
+The programmatic model also supports completion providers. Instead of specifying a bean name in `@Command`, you can pass the provider directly to the builder:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -528,50 +528,50 @@ class DeployCommandConfiguration {
 
         return Command.builder()
             .name("deploy")
-            .description("Triển khai ứng dụng")
+            .description("Deploy the application")
             .options(environmentOption, regionOption)
             .completionProvider(deployCompletionProvider)
-            .execute(context -> "Đang triển khai...");
+            .execute(context -> "Deploying...");
     }
 }
 ```
 
-Cách này phù hợp khi command được tạo bằng Java configuration hoặc được xây dựng động. Logic tạo gợi ý vẫn nằm trong `CompletionProvider`, nên có thể tái sử dụng cùng provider cho command annotation hoặc command programmatic khi hợp đồng phù hợp.
+This fits commands created via Java configuration or built dynamically. Proposal logic remains inside `CompletionProvider`, so the same provider can be reused across annotated and programmatic commands when the contract matches.
 
-## 11. Hiệu năng, bảo mật và tính nhất quán
+## 11. Performance, Security, and Consistency
 
-Completion có thể được gọi nhiều lần khi người dùng nhấn Tab. Vì vậy, provider cần được thiết kế như một thao tác đọc nhanh:
+Completion may be called repeatedly as the user presses Tab. Therefore, design the provider as a fast read operation:
 
-**Tránh gọi API chậm ở mỗi lần nhấn Tab.** Nếu cần dữ liệu từ hệ thống bên ngoài, dùng service có timeout hợp lý, cache ngắn hạn hoặc dữ liệu đã được đồng bộ. Không để terminal phải chờ lâu chỉ để hiển thị gợi ý.
+**Avoid slow API calls on every Tab press.** If data is needed from an external system, use a service with a sensible timeout, short-lived cache, or synchronized local data. Do not make the terminal wait just to render suggestions.
 
-**Không thay đổi trạng thái trong provider.** Completion chỉ đề xuất giá trị. Việc chọn environment, project hoặc workspace phải do command hoặc thao tác rõ ràng khác thực hiện.
+**Do not mutate state inside a provider.** Completion only proposes values. Selecting an environment, project, or workspace must be performed by a command or another explicit action.
 
-**Lọc theo quyền truy cập.** Chỉ đưa ra tài nguyên người dùng hiện tại được phép xem và chọn. Gợi ý cũng có thể làm lộ tên project, namespace hoặc tài nguyên nội bộ.
+**Filter by access permissions.** Only suggest resources the current user is permitted to view and choose. Suggestions can otherwise leak internal project, namespace, or resource names.
 
-**Đọc trạng thái từ một nguồn thống nhất.** Nếu command dùng `DeploymentSession` để xác định môi trường mặc định, provider cũng nên dùng cùng nguồn đó. Tránh có một trạng thái trong completion và một trạng thái khác trong command handler.
+**Read state from a single source of truth.** If the command uses `DeploymentSession` to determine the default environment, the provider should read from the same source. Avoid having one state in completion and another in the command handler.
 
-**Xác thực lại khi thực thi.** Người dùng có thể chọn gợi ý rồi trạng thái thay đổi trước khi gọi command. Service nghiệp vụ phải kiểm tra lại tài nguyên có còn tồn tại, còn khả dụng và người dùng có quyền sử dụng hay không.
+**Re-validate at execution time.** A user might pick a suggestion and state could change before the command executes. The business service must re-verify that the resource still exists, is available, and the user has permission to use it.
 
-**Xử lý dữ liệu không khả dụng.** Nếu service tra cứu lỗi hoặc không có môi trường phù hợp, trả danh sách rỗng và ghi log ở mức phù hợp. Không biến lỗi tra cứu thành một danh sách gợi ý giả.
+**Handle unavailable data.** If the lookup service fails or there is no matching environment, return an empty list and log at an appropriate level. Never turn a lookup failure into fake suggestion entries.
 
-## 12. Kiểm thử provider theo ngữ cảnh
+## 12. Testing Context-Aware Providers
 
-Nên kiểm thử riêng các quy tắc chọn môi trường và lọc region, sau đó kiểm thử tích hợp với shell để xác nhận nội dung được chèn đúng.
+Test environment-selection and region-filtering rules separately, then run integration tests with the shell to confirm values are inserted properly.
 
-Một bảng tình huống cơ bản:
+A basic scenario table:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Buffer có `--environment=prod` | Gợi ý region của `prod` |
-| Buffer có `--environment staging` | Gợi ý region của `staging` |
-| Không có option environment nhưng phiên đã chọn `dev` | Gợi ý region của `dev` |
-| Không có option và phiên chưa chọn environment | Không có gợi ý region |
-| Đã gõ `--region=us` | Chỉ gợi ý giá trị bắt đầu bằng `us` |
-| Đang hoàn thành option khác | Provider region trả danh sách rỗng |
-| Environment không tồn tại | Không có gợi ý |
-| Người dùng không có quyền với region | Region đó không xuất hiện |
+| Buffer has `--environment=prod` | Suggests regions of `prod` |
+| Buffer has `--environment staging` | Suggests regions of `staging` |
+| No environment option, but session selected `dev` | Suggests regions of `dev` |
+| No option and session has no selected environment | No region suggestions |
+| Typed `--region=us` | Only suggests values starting with `us` |
+| Completing another option | Region provider returns an empty list |
+| Environment does not exist | No suggestions |
+| User lacks permission for a region | That region does not appear |
 
-Có thể tách helper đọc option thành hàm riêng và kiểm thử với các buffer:
+You can extract the option-reading helper into its own function and test it with buffers:
 
 ```text
 --environment=prod --region=
@@ -580,54 +580,53 @@ Có thể tách helper đọc option thành hàm riêng và kiểm thử với c
 --environment=prod --region=us
 ```
 
-Ngoài unit test, hãy chạy shell thật và nhấn Tab tại từng vị trí. Cách này xác nhận `CompletionContext`, `getCommandOption()` và nội dung `CompletionProposal` phối hợp đúng với parser/JLine của phiên bản đang dùng.
+Beyond unit tests, run the real shell and press Tab at each position. This confirms `CompletionContext`, `getCommandOption()`, and `CompletionProposal` contents cooperate properly with your version's parser/JLine.
 
-## 13. Các lỗi thường gặp
+## 13. Common Errors
 
-**Dùng một danh sách tĩnh cho mọi trạng thái.** Người dùng có thể nhận region không thuộc environment đang chọn. Hãy lọc theo option đã nhập hoặc trạng thái phiên.
+**Using a static list for all states.** Users may receive regions that do not belong to the selected environment. Filter by entered options or session state.
 
-**Đọc nhầm token hiện tại thành option đã hoàn tất.** Khi người dùng đang gõ `--region=`, token này chưa chứa một giá trị hoàn chỉnh. Chỉ đọc các token đứng trước `getWordIndex()` khi tìm option phụ thuộc.
+**Misreading the current token as a completed option.** When the user is typing `--region=`, that token does not yet hold a complete value. Only scan tokens before `getWordIndex()` when looking up dependent options.
 
-**Cho rằng CompletionContext chứa tham số Java đã binding.** `getWords()` cung cấp token trong buffer. Provider phải diễn giải option cần thiết từ các token đó.
+**Assuming CompletionContext holds bound Java parameters.** `getWords()` gives raw tokens in the buffer. The provider must interpret needed options from those tokens.
 
-**Không kiểm tra option hiện tại.** Nếu provider trả gợi ý region khi người dùng đang hoàn thành option khác, kết quả sẽ gây nhiễu. Kiểm tra `getCommandOption()` trước khi tạo đề xuất.
+**Not checking the current option.** If the provider returns region suggestions while the user is completing another option, the output becomes noisy. Check `getCommandOption()` before creating proposals.
 
-**Bỏ qua tiền tố người dùng đã gõ.** Khi người dùng nhập `--region=us`, nên chỉ trả về các region bắt đầu bằng `us` thay vì toàn bộ danh sách.
+**Ignoring the prefix the user typed.** When the user enters `--region=us`, return only regions starting with `us` instead of the full list.
 
-**Lấy trạng thái từ singleton trong ứng dụng nhiều người dùng.** Lựa chọn của người này có thể ảnh hưởng gợi ý của người khác. Lưu trạng thái theo session hoặc principal.
+**Reading state from a singleton in a multi-user app.** One user's choice can affect another user's suggestions. Store state per session or principal.
 
-**Thực hiện thao tác nghiệp vụ trong provider.** Completion có thể được gọi nhiều lần. Provider nên chỉ đọc dữ liệu và tạo đề xuất.
+**Performing business operations inside a provider.** Completion can be invoked many times. Providers should only read data and return proposals.
 
-**Không kiểm tra quyền và dữ liệu khi thực thi.** Gợi ý không phải xác thực. Command phải kiểm tra lại trước khi thao tác.
+**Not checking permissions and data at execution time.** Suggestions are not authorization. The command must re-check before acting.
 
-**Trả về chuỗi chèn không đúng vị trí.** Với option dạng `--region=value`, provider có thể cần trả cả option và giá trị. Với dạng `--region value`, cách chèn có thể khác. Kiểm tra trên terminal thực tế.
+**Returning insertion strings in the wrong position/format.** With `--region=value`, the provider may need to return both option and value. With `--region value`, insertion behavior can differ. Verify in a real terminal.
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Xác định option nào quyết định danh sách gợi ý của option khác.
-- [ ] Xác định trạng thái phiên có thể dùng làm giá trị mặc định hay không.
-- [ ] Gắn `completionProvider` vào `@Command` hoặc `Command.Builder`.
-- [ ] Đăng ký provider thành Spring bean nếu dùng annotation.
-- [ ] Dùng `CompletionContext.getCommandOption()` để nhận diện option hiện tại.
-- [ ] Dùng `getWords()` và `getWordIndex()` để đọc các token trước con trỏ.
-- [ ] Xử lý cả `--option=value` và `--option value` nếu hợp đồng CLI hỗ trợ cả hai.
-- [ ] Dùng `currentWordUpToCursor()` để lọc theo tiền tố.
-- [ ] Trả `CompletionProposal` với giá trị chèn đúng cú pháp.
-- [ ] Dùng trạng thái phiên theo đúng phạm vi người dùng.
-- [ ] Giữ provider nhanh, chỉ đọc và không có tác dụng phụ.
-- [ ] Lọc tài nguyên theo quyền truy cập.
-- [ ] Xác thực lại option và quyền trong command/service khi thực thi.
-- [ ] Kiểm thử nhiều thứ tự option, giá trị thiếu và trạng thái phiên khác nhau.
-- [ ] Thử nhấn Tab trong terminal thật để xác nhận hành vi chèn gợi ý.
+- [ ] Identified which option determines another option's suggestion list.
+- [ ] Determined whether session state can serve as a default value.
+- [ ] Attached `completionProvider` to `@Command` or `Command.Builder`.
+- [ ] Registered the provider as a Spring bean if using annotations.
+- [ ] Used `CompletionContext.getCommandOption()` to identify the current option.
+- [ ] Used `getWords()` and `getWordIndex()` to read tokens before the cursor.
+- [ ] Handled both `--option=value` and `--option value` if the CLI contract supports both.
+- [ ] Used `currentWordUpToCursor()` to filter by prefix.
+- [ ] Returned `CompletionProposal` items with syntactically valid insertion values.
+- [ ] Scoped session state appropriately per user.
+- [ ] Kept the provider fast, read-only, and free of side effects.
+- [ ] Filtered resources by access permissions.
+- [ ] Re-validated options and permissions in the command/service at execution time.
+- [ ] Tested varied option orders, missing values, and session states.
+- [ ] Tested pressing Tab in a real terminal to verify insertion behavior.
 
-## 15. Tài liệu tham khảo chính thức
+## 15. Official References
 
-- [Spring Shell 4.x — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html): khai báo `CompletionProvider`, bean completion, provider dựng sẵn và `CompositeCompletionProvider`.
-- [Spring Shell 4.x API — CompletionContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html): `getWords()`, `getWordIndex()`, `getCommandOption()`, `currentWordUpToCursor()` và các thông tin buffer.
-- [Spring Shell 4.x API — CompletionProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html): hợp đồng nhận `CompletionContext` và trả danh sách `CompletionProposal`.
-- [Spring Shell 4.x API — CompletionProposal](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html): giá trị, nhãn hiển thị, mô tả và metadata của đề xuất.
-- [Spring Shell 4.x API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): thuộc tính `completionProvider` để liên kết command với bean.
-- [Spring Shell 4.x API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): phương thức `completionProvider(...)` trong mô hình programmatic.
+- [Spring Shell 4.x — Command Completion](https://docs.spring.io/spring-shell/reference/commands/completion.html): declaring `CompletionProvider`, completion beans, built-in providers, and `CompositeCompletionProvider`.
+- [Spring Shell 4.x API — CompletionContext](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionContext.html): `getWords()`, `getWordIndex()`, `getCommandOption()`, `currentWordUpToCursor()`, and buffer details.
+- [Spring Shell 4.x API — CompletionProvider](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProvider.html): contract accepting `CompletionContext` and returning a list of `CompletionProposal`.
+- [Spring Shell 4.x API — CompletionProposal](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/completion/CompletionProposal.html): proposal value, display text, description, and metadata.
+- [Spring Shell 4.x API — Command annotation](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/annotation/Command.html): `completionProvider` attribute linking a command to a bean.
+- [Spring Shell 4.x API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html): `completionProvider(...)` method in the programmatic model.
 
-Một completion provider tốt không chỉ biết người dùng đang gõ ký tự nào. Nó còn hiểu các lựa chọn đã nhập trước đó và trạng thái hiện tại của ứng dụng. Hãy đọc ngữ cảnh từ `CompletionContext`, lấy dữ liệu phiên qua service phù hợp, lọc gợi ý theo quyền và tiền tố, rồi để command xác thực lại trước khi thực thi.
-
+A good completion provider knows more than just which characters the user is currently typing. It also understands previously entered choices and the current application state. Read context from `CompletionContext`, fetch session data via an appropriate service, filter suggestions by permissions and prefix, and let the command re-validate before executing.

@@ -1,18 +1,18 @@
-# Sort.unsorted và lựa chọn giá trị mặc định
+# Sort.unsorted and Choosing Default Values
 
-## 1. Không yêu cầu sắp xếp là một trạng thái hợp lệ
+## 1. Not requesting sorting is a valid state
 
-Một truy vấn repository có thể nhận tiêu chí sắp xếp từ người gọi. Có lúc người gọi yêu cầu giá tăng dần; có lúc chỉ muốn dùng thứ tự mặc định của ứng dụng; cũng có lúc không cần bảo đảm thứ tự nào.
+A repository query can receive sorting criteria from a caller. Sometimes the caller requests ascending price; sometimes they simply want the application's default order; and sometimes no ordering guarantee is needed.
 
-Ba ý định đó cần được phân biệt. `Sort.unsorted()` của Spring Data Commons biểu đạt một đối tượng Sort không có tiêu chí sắp xếp. Nó không tự chọn một thuộc tính mặc định và không mang thông tin về lý do không có tiêu chí.
+Those three intents must be distinguished. Spring Data Commons' `Sort.unsorted()` represents a Sort object with no sorting criteria. It does not automatically pick a default property and carries no information about why criteria are absent.
 
-Nếu ứng dụng muốn luôn hiển thị sản phẩm mới nhất trước khi người dùng chưa chọn cách sắp xếp, chính sách ấy phải được đặt ở một ranh giới rõ ràng. Không nên dựa vào việc cơ sở dữ liệu tình cờ trả bản ghi theo thứ tự trông có vẻ ổn định.
+If the application wants to always show newest products first when the user has not selected a sort order, that policy must be placed at a clear boundary. You should not rely on the database accidentally returning records in an order that looks stable.
 
-Trong phạm vi Spring Data Commons, Sort là abstraction chung. Mô-đun kho dữ liệu quyết định cách chuyển các thuộc tính và hướng sắp xếp thành truy vấn thực thi. Việc có đối tượng Sort không tự chứng minh mọi đường dẫn thuộc tính hoặc tùy chọn đều được kho dữ liệu hỗ trợ.
+Within the scope of Spring Data Commons, Sort is a generic abstraction. The datastore module decides how to translate properties and sort directions into an executable query. Having a Sort object does not by itself prove that every property path or option is supported by the datastore.
 
-## 2. Hợp đồng của Sort.unsorted()
+## 2. The contract of Sort.unsorted()
 
-### 2.1. Một Sort không có Order
+### 2.1. A Sort with no Orders
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -23,99 +23,99 @@ boolean unsorted = sort.isUnsorted(); // true
 boolean sorted = sort.isSorted();     // false
 ```
 
-Sort này không chứa yêu cầu như `createdAt DESC` hay `id ASC`. Nó là một đối tượng hợp lệ để truyền vào API nhận Sort khi không có yêu cầu sắp xếp động.
+This Sort contains no requests such as `createdAt DESC` or `id ASC`. It is a valid object to pass into an API accepting Sort when there is no dynamic sorting requirement.
 
-Không cần dùng null để biểu đạt trường hợp ấy:
+There is no need to use null to represent that case:
 
 ```java
 repository.findByActiveTrue(Sort.unsorted());
 ```
 
-Với các tham số đặc biệt như Sort trong repository được hỗ trợ, nên tuân thủ hợp đồng không null và dùng `Sort.unsorted()` khi không có sort. Không mặc định rằng mọi implementation sẽ tự đổi một tham số null thành Sort rỗng.
+For special parameters like Sort in supported repositories, follow the non-null contract and use `Sort.unsorted()` when there is no sort. Do not assume every implementation automatically converts a null parameter into an empty Sort.
 
-### 2.2. Những bảo đảm không được suy ra từ unsorted
+### 2.2. Guarantees you must not infer from unsorted
 
-`Sort.unsorted()` không có nghĩa:
+`Sort.unsorted()` does not mean:
 
-- Lấy bản ghi theo id tăng dần.
-- Giữ thứ tự chèn vào kho dữ liệu.
-- Sắp xếp theo trường được đánh dấu auditing.
-- Dùng một default sort tự có của Spring Data cho mọi repository.
-- Xáo trộn ngẫu nhiên kết quả.
-- Xóa mọi phần `ORDER BY` đã nằm trong query.
+- Fetching records in ascending id order.
+- Preserving insertion order in the datastore.
+- Sorting by an auditing-annotated field.
+- Using a built-in Spring Data default sort across all repositories.
+- Randomly shuffling results.
+- Removing any `ORDER BY` already inside the query.
 
-Ý nghĩa cần giữ là: **đối tượng Sort này không bổ sung tiêu chí sắp xếp động**. Query vẫn có thể chứa một thứ tự tĩnh hoặc chịu một chính sách do ứng dụng áp dụng trước khi gọi repository.
+The meaning to keep in mind is: **this Sort object adds no dynamic sorting criteria**. The query may still contain a static order or be governed by an application policy applied before calling the repository.
 
-### 2.3. Kiểm tra trạng thái bằng API, không bằng identity
+### 2.3. Check status using the API, not object identity
 
-Để biết một Sort có tiêu chí hay không, dùng `isSorted()` hoặc `isUnsorted()`. Không dựa vào phép so sánh tham chiếu với một lần gọi `Sort.unsorted()`.
+To check whether a Sort has criteria, use `isSorted()` or `isUnsorted()`. Do not rely on reference comparison with a call to `Sort.unsorted()`.
 
-Ứng dụng cần biết ý nghĩa của đối tượng, không cần phụ thuộc vào việc framework có tái sử dụng một instance nội bộ hay không.
+The application needs to know the semantic meaning of the object, without depending on whether the framework reuses an internal instance.
 
-## 3. Ba khái niệm mặc định khác nhau
+## 3. Three different concepts of "default"
 
-| Khái niệm | Ví dụ | Nơi quyết định |
+| Concept | Example | Where it is decided |
 | --- | --- | --- |
-| Hướng mặc định khi chỉ đưa tên thuộc tính | `Sort.by("price")` dùng hướng tăng dần | Hợp đồng tạo Sort |
-| Thứ tự mặc định của một nghiệp vụ | Sản phẩm mới nhất trước, id giảm dần để phân xử hòa | Ứng dụng hoặc cấu hình API |
-| Thứ tự mà DB tình cờ trả khi không có yêu cầu | Một lần chạy nhìn giống thứ tự id | Cách thực thi hiện tại, không phải hợp đồng thứ tự nghiệp vụ |
+| Default direction when only a property name is given | `Sort.by("price")` uses ascending direction | Sort creation contract |
+| Business default order | Newest products first, id descending to break ties | Application or API configuration |
+| Order the DB happens to return with no request | One run looks like id order | Current execution plan, not a business ordering contract |
 
-Ví dụ:
+For example:
 
 ```java
 Sort byPrice = Sort.by("price");
 ```
 
-Đây là một Sort đã có tiêu chí. Nó không phải unsorted. Hướng mặc định tăng dần khi tạo Sort không có nghĩa mọi query thiếu Sort sẽ tự được sắp xếp tăng dần.
+This is a Sort that already has a criterion. It is not unsorted. A default ascending direction when creating Sort does not mean every query missing a Sort will automatically sort ascending.
 
-Nếu nghiệp vụ muốn rõ ràng hơn, có thể viết:
+If the business requirement needs to be clearer, you can write:
 
 ```java
 Sort byPrice = Sort.by(Sort.Order.asc("price"));
 ```
 
-Ngược lại, gọi các thao tác đổi hướng trên một Sort không có tiêu chí không tự chọn được thuộc tính cần sắp xếp. Muốn có default sort phải cung cấp Order thực sự.
+Conversely, calling direction-changing operations on a Sort with no criteria cannot pick a property to sort by on its own. To have a default sort, you must supply an actual Order.
 
-## 4. Xác định nơi áp dụng default sort
+## 4. Deciding where to apply the default sort
 
-Một yêu cầu có thể đi qua nhiều tầng:
+A request may pass through several layers:
 
 ```mermaid
 flowchart TD
-    A[Request hoặc lời gọi nội bộ] --> B[Đọc ý định sắp xếp]
-    B --> C[Áp dụng chính sách mặc định]
-    C --> D[Kiểm tra thuộc tính và bổ sung khóa phụ nếu cần]
-    D --> E[Repository nhận effective Sort]
-    E --> F[Mô-đun kho dữ liệu tạo truy vấn]
+    A[Request or internal call] --> B[Read sorting intent]
+    B --> C[Apply default policy]
+    C --> D[Validate properties and append secondary key if needed]
+    D --> E[Repository receives effective Sort]
+    E --> F[Datastore module builds query]
 ```
 
-Default có thể được khai báo ở web argument resolver, tại service hoặc qua query có sắp xếp tĩnh. Tuy nhiên, mỗi lựa chọn có phạm vi khác nhau.
+Defaults can be declared in a web argument resolver, in a service, or via a query with static sorting. However, each option has a different scope.
 
-| Vị trí | Phạm vi tác dụng | Điểm cần lưu ý |
+| Location | Scope of effect | Points to note |
 | --- | --- | --- |
-| Web resolver | Các request đi qua resolver đó | Lời gọi nội bộ không tự có cùng default |
-| Service hoặc policy dùng chung | Những đường gọi áp dụng policy | Cần phân biệt thiếu sort với yêu cầu không sắp xếp nếu API cho phép |
-| Tên query method có `OrderBy` | Query method cụ thể | Không phải default toàn cục của mọi repository |
-| Query khai báo có `order by` | Biểu thức truy vấn cụ thể | Sort rỗng không tự xóa phần đã khai báo |
-| Custom fragment | Theo mã thực thi fragment | Implementation phải thực sự áp dụng Sort nếu hợp đồng nhận nó |
+| Web resolver | Requests passing through that resolver | Internal calls do not automatically share the same default |
+| Service or shared policy | Call paths applying the policy | Must distinguish missing sort from no-sort request if the API allows it |
+| Query method name with `OrderBy` | That specific query method | Not a global default across all repositories |
+| Declared query with `order by` | That specific query expression | An empty Sort does not automatically remove the declared clause |
+| Custom fragment | Per the fragment's implementation code | The implementation must actually apply Sort if its contract accepts it |
 
-Nên xác định nơi chịu trách nhiệm chính cho hợp đồng nghiệp vụ. Nếu nhiều tầng cùng bổ sung default, có thể xuất hiện tiêu chí trùng hoặc thứ tự ưu tiên khó hiểu.
+You should identify who holds primary responsibility for the business contract. If multiple layers append defaults, duplicate criteria or confusing priority orders can appear.
 
-## 5. Ví dụ domain và repository
+## 5. Domain and repository example
 
-Giả sử ứng dụng quản lý sản phẩm có các thuộc tính sau:
+Suppose a product management application has the following properties:
 
-| Thuộc tính | Kiểu minh họa | Vai trò |
+| Property | Illustrative type | Role |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất |
-| `name` | `String` | Tên hiển thị |
-| `price` | `BigDecimal` | Giá |
-| `createdAt` | `Instant` | Thời điểm tạo |
-| `active` | `boolean` | Có đang được hiển thị không |
+| `id` | `Long` | Unique identifier |
+| `name` | `String` | Display name |
+| `price` | `BigDecimal` | Price |
+| `createdAt` | `Instant` | Creation timestamp |
+| `active` | `boolean` | Whether it is currently displayed |
 
-Trong ví dụ, `id` và `createdAt` có giá trị ở mọi sản phẩm được truy vấn. Mô hình thực tế phải có mapping phù hợp với mô-đun kho dữ liệu.
+In this example, `id` and `createdAt` have values on every queried product. The actual model must have mappings compatible with the datastore module.
 
-Repository có thể công khai các phương thức sau khi mô-đun hỗ trợ query method cùng Sort và Pageable tương ứng:
+The repository can expose the following methods when the module supports query methods with the corresponding Sort and Pageable:
 
 ```java
 import java.util.List;
@@ -131,15 +131,15 @@ public interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Hai phương thức dùng cho hai nhu cầu khác nhau: một danh sách và một trang kèm thông tin tổng. Kiểu Sort không tự giới hạn số phần tử của danh sách; nếu dữ liệu có thể lớn, cần chọn hợp đồng lấy dữ liệu phù hợp.
+The two methods serve two different needs: a list and a page with total metadata. The Sort type does not limit the number of elements in the list; if data can be large, choose an appropriate data-fetching contract.
 
-## 6. Default chỉ được dùng khi người gọi không có tiêu chí
+## 6. Default is only used when the caller provides no criteria
 
-Giả sử chính sách là:
+Suppose the policy is:
 
-> Khi chưa chọn cách sắp xếp, hiển thị `createdAt DESC`, sau đó `id DESC`. Nếu người gọi có tiêu chí hợp lệ, giữ tiêu chí đó.
+> When no sort order is selected, display `createdAt DESC`, then `id DESC`. If the caller has valid criteria, keep those criteria.
 
-Có thể diễn đạt phần chọn default bằng một hàm nhỏ:
+You can express the default selection with a small function:
 
 ```java
 import java.util.Objects;
@@ -160,11 +160,11 @@ public final class DefaultProductOrder {
 }
 ```
 
-Hàm này chọn giữa hai giá trị, không ghép chúng. Với `price ASC`, kết quả vẫn là `price ASC`, không tự thêm `createdAt DESC`.
+This function chooses between two values; it does not combine them. With `price ASC`, the result remains `price ASC`, without automatically appending `createdAt DESC`.
 
-Một controller hoặc adapter có thể chuyển trạng thái thiếu thông tin sắp xếp thành `Sort.unsorted()` trước khi gọi policy. Nếu nhận null ở một ranh giới ngoài, cần quyết định rõ ở ranh giới đó; không để repository phải đoán null có nghĩa gì.
+A controller or adapter can convert the absence of sort info into `Sort.unsorted()` before calling the policy. If null is received at an external boundary, decide explicitly at that boundary; do not leave the repository guessing what null means.
 
-### 6.1. And là nối tiêu chí, không phải fallback
+### 6.1. And appends criteria, not a fallback
 
 ```java
 Sort requested = Sort.by(Sort.Order.asc("price"));
@@ -175,56 +175,56 @@ Sort defaultSort = Sort.by(
 Sort combined = requested.and(defaultSort);
 ```
 
-Ý nghĩa của `combined` là:
+The meaning of `combined` is:
 
 ```text
 price ASC, createdAt DESC, id DESC
 ```
 
-Đó là một thứ tự nhiều tiêu chí. Default không chỉ được dùng khi requested rỗng; nó đã được nối vào sau tiêu chí giá.
+That is a multi-criteria order. The default is not only used when requested is empty; it has been appended after the price criterion.
 
-Việc nối có thể đúng nếu nghiệp vụ muốn giá bằng nhau thì xét ngày tạo, rồi id. Nhưng đây là một chính sách khác với “chỉ dùng default khi không có lựa chọn”. Hãy đặt tên hàm và mô tả API theo đúng chính sách được chọn.
+Appending can be right if the business wants ties in price to be broken by creation date, then id. However, that is a different policy from "only use default when no selection is made." Name functions and document APIs according to the chosen policy.
 
-Các thao tác kết hợp Sort trả về giá trị cần sử dụng. Đoạn sau không cập nhật biến theo ý định:
+Sort combination operations return a value that must be used. The following snippet does not update the variable as intended:
 
 ```java
 Sort sort = Sort.unsorted();
-sort.and(Sort.by("id")); // Không giữ lại kết quả của phép kết hợp.
+sort.and(Sort.by("id")); // Does not retain the result of the combination.
 ```
 
-Cách viết có giữ kết quả:
+How to write it while keeping the result:
 
 ```java
 Sort sort = Sort.unsorted();
 sort = sort.and(Sort.by("id"));
 ```
 
-## 7. Default sort khác khóa phụ để phân xử hòa
+## 7. Default sort differs from a secondary tie-breaker key
 
-Giả sử hai sản phẩm có cùng giá. Nếu trang sản phẩm sắp xếp theo giá nhưng không có tiêu chí duy nhất phía sau, thứ tự giữa hai sản phẩm có thể không được xác định đủ rõ.
+Suppose two products have the same price. If the product page sorts by price without a unique criterion afterwards, the ordering between those two products may not be sufficiently well-defined.
 
-Ứng dụng có thể chọn hai quy tắc độc lập:
+The application can choose two independent rules:
 
-1. Nếu không có sort, dùng default `createdAt DESC, id DESC`.
-2. Với sort đã chọn, thêm `id DESC` nếu chưa có tiêu chí id.
+1. If there is no sort, use default `createdAt DESC, id DESC`.
+2. For a chosen sort, append `id DESC` if an id criterion is not already present.
 
-Ví dụ:
+For example:
 
-| Sort được yêu cầu | Sort sau policy |
+| Requested Sort | Sort after policy |
 | --- | --- |
 | Unsorted | `createdAt DESC, id DESC` |
 | `price ASC` | `price ASC, id DESC` |
 | `name DESC` | `name DESC, id DESC` |
 | `id ASC` | `id ASC` |
-| `createdAt ASC, id ASC` | Giữ nguyên hai tiêu chí |
+| `createdAt ASC, id ASC` | Keep both criteria unchanged |
 
-Không thêm một tiêu chí id ngược hướng nếu người gọi đã chỉ định id. Không nên nối nguyên default vào mọi lựa chọn chỉ vì cần một khóa phụ duy nhất.
+Do not add an opposite-direction id criterion if the caller already specified id. Do not append the entire default to every selection just because a unique secondary key is needed.
 
-Với cùng một tập dữ liệu, một khóa phân xử duy nhất giúp thứ tự có tính xác định. Nó không tự bảo đảm snapshot không thay đổi giữa các request; phần phân trang còn cần đánh giá tình huống có ghi đồng thời.
+On the same dataset, a unique tie-breaker key makes the order deterministic. It does not guarantee the snapshot will not change between requests; pagination also requires evaluating concurrent writes.
 
-## 8. Một policy hoàn chỉnh cho ví dụ sản phẩm
+## 8. A complete policy for the product example
 
-Phiên bản sau kết hợp ba trách nhiệm: chọn default khi unsorted, kiểm tra thuộc tính được phép và thêm khóa phụ khi thiếu. Ví dụ dùng các tiện ích có trên Java 17 trở lên.
+The following version combines three responsibilities: choosing default when unsorted, checking allowed properties, and adding a secondary key when missing. The example uses utilities available on Java 17 and later.
 
 ```java
 import java.util.HashSet;
@@ -255,11 +255,11 @@ public final class ProductSortPolicy {
             String property = order.getProperty();
             if (!ALLOWED_PROPERTIES.contains(property)) {
                 throw new IllegalArgumentException(
-                        "Không hỗ trợ sort theo: " + property);
+                        "Sorting is not supported by: " + property);
             }
             if (!seen.add(property)) {
                 throw new IllegalArgumentException(
-                        "Thuộc tính sort bị lặp: " + property);
+                        "Duplicate sort property: " + property);
             }
         }
 
@@ -271,23 +271,23 @@ public final class ProductSortPolicy {
 }
 ```
 
-Tên thuộc tính ở đây là thuộc tính domain, chẳng hạn `createdAt`. Không mặc định tên cột vật lý như `created_at` có thể dùng thay thế trong một query method nhận Sort.
+Property names here are domain properties, such as `createdAt`. Do not assume physical column names like `created_at` can be substituted in a query method accepting Sort.
 
-Policy không tự sửa lỗi đánh máy thành default. Nếu người gọi yêu cầu một thuộc tính không được hỗ trợ, nó báo đầu vào không hợp lệ. Làm rỗng một sort sai rồi dùng default có thể che lỗi tích hợp và khiến người dùng không hiểu vì sao lựa chọn của họ không có hiệu lực.
+The policy does not silently turn typos into the default. If the caller requests an unsupported property, it reports invalid input. Clearing an invalid sort and falling back to default can mask integration bugs and leave users wondering why their selection has no effect.
 
-Helper tập trung vào thuộc tính, hướng và thứ tự tiêu chí của ví dụ. Những tùy chọn như ignore-case hoặc null handling nếu được API công khai cho phép vẫn cần hợp đồng và khả năng thực thi tương ứng của mô-đun.
+The helper focuses on properties, directions, and criterion order in this example. Options like ignore-case or null handling, if permitted by the public API, still require the corresponding module contract and execution support.
 
-### 8.1. Giữ ưu tiên của người gọi
+### 8.1. Preserving caller priority
 
-Khi nhận `price ASC`, helper thêm id sau giá. Khi nhận `id ASC`, helper không nối thêm `id DESC`.
+When receiving `price ASC`, the helper appends id after price. When receiving `id ASC`, the helper does not append `id DESC`.
 
-Một thuộc tính duy nhất đã có ở trước có thể làm những tiêu chí sau nó không còn ảnh hưởng đến thứ tự. Vì vậy, không nên tự sắp lại thứ tự các Order mà người gọi đã gửi nếu chưa có chính sách rõ.
+A unique property already placed earlier can prevent criteria after it from affecting the order. Therefore, do not automatically reorder the Order instances sent by the caller without an explicit policy.
 
-Policy này là ví dụ cho một endpoint yêu cầu kết quả luôn có thứ tự. Nó cố ý coi unsorted là tín hiệu chọn default; nếu endpoint cho phép chủ động không thêm sort, cần mô hình ý định riêng như phần 11.
+This policy is an example for an endpoint requiring results to always be ordered. It intentionally treats unsorted as a signal to pick the default; if the endpoint allows explicitly adding no sort, a separate intent model is needed as in section 11.
 
-## 9. Dùng default sort với Pageable mà không đổi yêu cầu trang
+## 9. Using default sort with Pageable without altering the page request
 
-### 9.1. Unsorted và unpaged nói về hai trục khác nhau
+### 9.1. Unsorted and unpaged speak about two different axes
 
 ```java
 Pageable first = PageRequest.of(0, 20);
@@ -296,21 +296,21 @@ Pageable second = PageRequest.of(0, 20,
 Pageable all = Pageable.unpaged();
 ```
 
-Các kiểu thuộc `org.springframework.data.domain`:
+Types belonging to `org.springframework.data.domain`:
 
-| Giá trị | Có phân trang? | Sort trong ví dụ |
+| Value | Paginated? | Sort in example |
 | --- | --- | --- |
-| `first` | Có, trang 0 với size 20 | Unsorted |
-| `second` | Có, trang 0 với size 20 | Có tiêu chí |
-| `all` | Không | Unsorted |
+| `first` | Yes, page 0 with size 20 | Unsorted |
+| `second` | Yes, page 0 with size 20 | Has criteria |
+| `all` | No | Unsorted |
 
-`PageRequest.of(0, 20)` không tự yêu cầu id tăng dần. Nó biểu đạt phân trang nhưng chưa có tiêu chí sắp xếp trong yêu cầu này.
+`PageRequest.of(0, 20)` does not automatically request ascending id. It expresses pagination while having no sort criteria in this request.
 
-Sort nói về thứ tự, còn phân trang nói về phần dữ liệu cần lấy. Không được dùng `Pageable.unpaged()` để thay thế `Sort.unsorted()` khi mục đích chỉ là không bổ sung tiêu chí sort.
+Sort is about ordering, while pagination is about which slice of data to retrieve. Do not use `Pageable.unpaged()` to substitute for `Sort.unsorted()` when the goal is simply not adding sort criteria.
 
-### 9.2. Giữ nguyên page number và page size
+### 9.2. Keeping page number and page size intact
 
-Với endpoint yêu cầu phân trang theo mô hình PageRequest thông thường, service có thể chuẩn hóa như sau:
+For an endpoint requiring pagination under the standard PageRequest model, the service can normalize as follows:
 
 ```java
 import java.util.Objects;
@@ -330,7 +330,7 @@ public final class ProductSearchService {
         Objects.requireNonNull(requested, "requested");
         if (requested.isUnpaged()) {
             throw new IllegalArgumentException(
-                    "Thao tác này yêu cầu thông tin phân trang");
+                    "This operation requires pagination information");
         }
 
         Sort effectiveSort = ProductSortPolicy.resolve(requested.getSort());
@@ -344,23 +344,23 @@ public final class ProductSearchService {
 }
 ```
 
-Nếu người gọi yêu cầu trang 2, size 50, Sort unsorted, kết quả chuẩn hóa vẫn là trang 2, size 50 và thêm thứ tự mặc định. Không đặt lại thành trang 0, size 20 chỉ vì cần đổi Sort.
+If the caller requests page 2, size 50, Sort unsorted, the normalized result remains page 2, size 50 with the default order added. Do not reset to page 0, size 20 just because Sort needed changing.
 
-Service kiểm tra unpaged trước khi đọc các thông tin trang. Không ép mọi Pageable tùy chỉnh về PageRequest nếu ứng dụng có metadata hoặc ngữ nghĩa riêng cần giữ; ví dụ trên được giới hạn ở phân trang offset thông thường.
+The service checks unpaged before reading page details. Do not force every custom Pageable into a PageRequest if the application has custom metadata or semantics to preserve; the example above is scoped to standard offset pagination.
 
-Quy tắc cho phép unpaged, giới hạn size và kiểm tra sort là những quyết định riêng. Không nên làm chúng thay đổi ngầm cùng một nhánh fallback.
+Rules for allowing unpaged, size limits, and sort validation are separate decisions. Do not let them change implicitly inside the same fallback branch.
 
-### 9.3. Khóa phụ chưa đủ xử lý mọi thay đổi giữa các trang
+### 9.3. A secondary key is not enough to handle all changes between pages
 
-Một default có id phân xử hòa giúp tránh vùng thứ tự chưa xác định giữa các bản ghi bằng nhau. Tuy nhiên, nếu một sản phẩm mới được thêm vào trước khi người dùng đọc trang tiếp theo, vị trí offset của các bản ghi có thể thay đổi.
+A default with an id tie-breaker helps avoid undefined ordering regions among equal records. However, if a new product is inserted before the user reads the next page, the offset positions of records can shift.
 
-Nếu nghiệp vụ yêu cầu duyệt nhất quán hơn trong bối cảnh có ghi đồng thời, cần xem xét snapshot, transaction hoặc các cơ chế scrolling/keyset mà mô-đun hỗ trợ. `Sort.unsorted()` và việc thêm một Order không tự giải quyết bài toán đó.
+If the business requires more consistent traversal under concurrent writes, consider snapshots, transactions, or scrolling/keyset mechanisms supported by the module. `Sort.unsorted()` and adding an Order do not solve that problem on their own.
 
-## 10. Mặc định ở tầng web có phạm vi riêng
+## 10. Defaults at the web layer have their own scope
 
-Khi ứng dụng tích hợp web argument resolver của Spring Data, có thể khai báo default cho tham số controller.
+When an application integrates Spring Data's web argument resolvers, defaults can be declared on controller parameters.
 
-Ví dụ một phương thức trong controller phân trang:
+Example of a method in a paginated controller:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -380,70 +380,70 @@ public Page<Product> listProducts(
 }
 ```
 
-Snippet giả định controller đã có `ProductSearchService service` và cấu hình resolver phù hợp. Annotation mô tả giá trị mặc định cho việc đọc tham số ở ranh giới web; nó không tự biến mọi repository method trong ứng dụng thành có default sort.
+This snippet assumes the controller already has `ProductSearchService service` and appropriate resolver configuration. The annotation describes default values for reading parameters at the web boundary; it does not automatically turn every repository method in the application into having a default sort.
 
-Với một tham số Sort riêng, `@SortDefault` thuộc `org.springframework.data.web` là cơ chế tương ứng để mô tả default ở tầng đó. Cần dùng annotation đúng loại tham số thay vì mặc định cấu hình của Pageable áp dụng cho một Sort độc lập.
+For a standalone Sort parameter, `@SortDefault` in `org.springframework.data.web` is the corresponding mechanism for declaring defaults at that layer. Use the annotation matching the parameter type instead of assuming Pageable configuration applies to an independent Sort.
 
-Những điểm cần xác định:
+Points to clarify:
 
-- Khi không có tham số sort, resolver tạo giá trị gì?
-- Khi có sort hợp lệ từ request, default có còn được dùng theo cấu hình này không?
-- Chuỗi sort rỗng, sai định dạng hoặc tên thuộc tính sai được xử lý thế nào?
-- Lời gọi từ job nội bộ không qua HTTP được áp dụng policy ở đâu?
+- When no sort parameter is present, what value does the resolver produce?
+- When a valid sort arrives from the request, is the default still applied under this configuration?
+- How are empty sort strings, malformed formats, or invalid property names handled?
+- Where does the policy apply for internal jobs that do not go through HTTP?
 
-Không suy ra ý định của một request chỉ từ một đối tượng Sort đã đi qua resolver. Giá trị thiếu hoặc rỗng có thể đã được chuẩn hóa trước khi controller nhận tham số.
+Do not infer a request's intent solely from a Sort object that has already passed through a resolver. A missing or empty value may already have been normalized before the controller received the parameter.
 
-Nếu cả annotation web và service đều khai báo default, cần giữ chúng cùng một hợp đồng và kiểm chứng các đường gọi. Service policy giúp các lời gọi nội bộ có hành vi nhất quán; web default giúp biểu đạt hợp đồng của endpoint. Chúng không nên âm thầm cạnh tranh bằng các thứ tự khác nhau.
+If both the web annotation and the service declare defaults, keep them aligned on the same contract and verify all call paths. The service policy ensures consistent behavior for internal calls; the web default documents the endpoint's contract. They should not silently compete with differing orders.
 
-## 11. Phân biệt thiếu lựa chọn với chủ động không bổ sung sort
+## 11. Distinguishing missing selection from explicitly adding no sort
 
-### 11.1. Sort rỗng không lưu nguồn gốc ý định
+### 11.1. An empty Sort does not store the origin of intent
 
-Giả sử có ba trạng thái ở ranh giới API:
+Suppose there are three states at the API boundary:
 
-1. Người dùng chưa gửi lựa chọn.
-2. Người dùng gửi một thứ tự cụ thể.
-3. Người dùng chủ động yêu cầu không áp dụng sort động.
+1. The user sent no selection.
+2. The user sent a specific order.
+3. The user explicitly requested not to apply dynamic sorting.
 
-Nếu trạng thái 1 và 3 đều được đổi ngay thành `Sort.unsorted()`, service chỉ nhận một giá trị rỗng và không thể biết ý định ban đầu. Không có phương thức trên Sort để khôi phục thông tin đã mất ấy.
+If states 1 and 3 are both immediately converted to `Sort.unsorted()`, the service only receives an empty value and cannot tell the original intent. There is no method on Sort to recover that lost information.
 
-Đây là vấn đề thiết kế hợp đồng, không phải lỗi của Sort.
+This is a contract design issue, not a bug in Sort.
 
-### 11.2. Giữ chế độ lựa chọn nếu sản phẩm cần ba trạng thái
+### 11.2. Keep a selection mode if the product needs three states
 
-Có thể mô hình hóa chế độ ở tầng ứng dụng:
+You can model the mode at the application layer:
 
-| Chế độ | Ý nghĩa | Hành vi policy |
+| Mode | Meaning | Policy behavior |
 | --- | --- | --- |
-| `DEFAULT` | Dùng mặc định của nghiệp vụ | Chọn `createdAt DESC, id DESC` |
-| `CUSTOM` | Dùng thứ tự được cung cấp | Kiểm tra và thêm khóa phụ theo chính sách |
-| `NONE` | Không bổ sung thứ tự động | Giữ `Sort.unsorted()` cho phần sort động |
+| `DEFAULT` | Use business default | Select `createdAt DESC, id DESC` |
+| `CUSTOM` | Use provided order | Validate and append secondary key per policy |
+| `NONE` | Add no dynamic order | Keep `Sort.unsorted()` for the dynamic sort part |
 
-Những tên chế độ này là lựa chọn của ứng dụng, không phải enum có sẵn của Spring Data Commons.
+These mode names are application choices, not a built-in enum in Spring Data Commons.
 
-Nếu chọn `NONE`, không được tiếp tục đưa Sort rỗng qua một helper luôn đổi unsorted thành default, rồi cho rằng đã giữ lựa chọn người dùng. Cũng không thêm id một cách vô điều kiện sau nhánh `NONE` nếu hợp đồng của nhánh đó là không thêm sort.
+If `NONE` is chosen, you must not keep passing the empty Sort through a helper that always turns unsorted into default, and claim the user's choice was preserved. Nor should you unconditionally append id after the `NONE` branch if that branch's contract is to add no sort.
 
-Ngược lại, nếu endpoint cần phân trang ổn định và không cho phép opt-out, hãy quy định chỉ có default hoặc custom. Không cần tạo một trạng thái mà sản phẩm không muốn hỗ trợ.
+Conversely, if an endpoint needs stable pagination and does not allow opting out, specify only default or custom. There is no need to invent a state the product does not intend to support.
 
-Ngay cả chế độ `NONE` cũng phải được hiểu cùng query. Nếu query đã có `OrderBy` tĩnh, Sort rỗng không tự hủy phần tĩnh đó. Muốn thực sự có một đường truy vấn không áp dụng thứ tự đã khai báo, cần thiết kế đường query phù hợp.
+Even `NONE` mode must be understood alongside the query. If the query already has a static `OrderBy`, an empty Sort does not automatically cancel that static part. To truly have a query path that applies no declared ordering, design an appropriate query path.
 
-## 12. Query có OrderBy tĩnh vẫn có thể sắp xếp khi nhận unsorted
+## 12. Queries with static OrderBy can still sort when receiving unsorted
 
-### 12.1. Derived query có thứ tự trong tên
+### 12.1. Derived queries with ordering in the name
 
-Ví dụ phương thức:
+Method example:
 
 ```java
 List<Product> findByActiveTrueOrderByCreatedAtDesc(Sort sort);
 ```
 
-Phần `OrderByCreatedAtDesc` là yêu cầu sắp xếp tĩnh của query method. Truyền `Sort.unsorted()` không biến tên phương thức thành một query không có phần đó.
+The `OrderByCreatedAtDesc` part is a static sorting requirement of the query method. Passing `Sort.unsorted()` does not turn the method name into a query without that part.
 
-Nếu truyền thêm sort động, cần hiểu cách mô-đun kết hợp thứ tự tĩnh và động. Không mặc định sort động luôn thay thế thứ tự tĩnh hoặc được ưu tiên trước nó. Khi ưu tiên là yêu cầu quan trọng, nên giữ một chính sách rõ và kiểm chứng query thực thi.
+If a dynamic sort is also passed, understand how the module combines static and dynamic ordering. Do not assume dynamic sort always replaces static ordering or takes priority before it. When priority is a critical requirement, keep an explicit policy and verify the executed query.
 
-### 12.2. Truy vấn khai báo có order by
+### 12.2. Declared queries with order by
 
-Trong Spring Data JPA, một query được khai báo có thể chứa JPQL như:
+In Spring Data JPA, a declared query can contain JPQL such as:
 
 ```sql
 select p from Product p
@@ -451,121 +451,121 @@ where p.active = true
 order by p.createdAt desc, p.id desc
 ```
 
-Đây là thứ tự đã nằm trong query. Một Sort rỗng không phải lệnh chỉnh sửa hoặc xóa `order by` trong JPQL.
+This is ordering already embedded in the query. An empty Sort is not a command to edit or delete `order by` in JPQL.
 
-Với native query hoặc ngôn ngữ của kho dữ liệu khác, khả năng tích hợp sort động còn phụ thuộc mô-đun và cấu trúc query được hỗ trợ. Commons không tự bảo đảm có thể chèn, thay hoặc xóa thứ tự trong mọi câu truy vấn.
+With native queries or languages of other datastores, dynamic sort integration capability depends on the module and supported query structure. Commons does not automatically guarantee the ability to insert, replace, or remove ordering in every query statement.
 
-### 12.3. Fragment phải thực hiện hợp đồng nhận Sort
+### 12.3. Fragments must fulfill the contract of accepting Sort
 
-Một fragment có tham số Sort nhưng bỏ qua tham số ấy sẽ không được sửa chỉ bằng việc caller truyền một default hợp lệ. Custom implementation phải áp dụng các Order vào API truy vấn của kho dữ liệu hoặc từ chối những yêu cầu không hỗ trợ.
+A fragment with a Sort parameter that ignores that parameter will not be fixed merely by callers passing a valid default. A custom implementation must apply the Orders to the datastore query API or reject unsupported requests.
 
-Cũng cần thống nhất khi nào fragment tự có thứ tự mặc định và khi nào service cung cấp effective Sort. Hai nơi cùng thêm khóa phụ có thể tạo Order bị lặp.
+It is also necessary to agree on when the fragment supplies its own default order and when the service provides the effective Sort. Two places both adding a secondary key can create duplicate Orders.
 
-## 13. Chọn default có chủ đích
+## 13. Choosing defaults deliberately
 
-### 13.1. Gắn với câu hỏi nghiệp vụ
+### 13.1. Tie it to the business question
 
-“Mới nhất trước” thường cần một thuộc tính thời gian rõ ràng. Không mặc định id lớn hơn luôn có nghĩa bản ghi mới hơn trong mọi chiến lược định danh.
+"Newest first" usually requires an explicit timestamp property. Do not assume a larger id always means a newer record under every identifier strategy.
 
-Nếu sản phẩm muốn ưu tiên mức độ liên quan, mức độ khẩn cấp hoặc tên hiển thị, cần mô hình và tiêu chí phù hợp. `Sort.unsorted()` không tự lựa chọn giúp những quy tắc ấy.
+If the product wants to prioritize relevance, urgency, or display name, appropriate modeling and criteria are needed. `Sort.unsorted()` does not automatically choose those rules for you.
 
-### 13.2. Xác định tie-breaker và giá trị thiếu
+### 13.2. Define tie-breakers and missing values
 
-Một khóa phụ duy nhất giúp có thứ tự xác định trên cùng dữ liệu. Nếu tiêu chí chính được phép null, cần biết thứ tự null của môi trường thực thi và những tùy chọn mô-đun hỗ trợ.
+A unique secondary key helps produce deterministic ordering on the same data. If the primary criterion allows nulls, know the execution environment's null ordering and the options supported by the module.
 
-Không nên khẳng định mọi kho dữ liệu đều thực hiện cùng một chính sách null-first/null-last chỉ vì đối tượng Sort có thể biểu đạt một yêu cầu. Tương tự, sort chuỗi còn liên quan collation và khả năng ignore-case.
+Do not assert that all datastores implement the same null-first/null-last policy just because a Sort object can express a request. Similarly, string sorting involves collation and ignore-case capabilities.
 
-Trong ví dụ sản phẩm, giả định `createdAt` có dữ liệu giúp default tránh một câu hỏi chưa được quyết định về giá trị thiếu. Nếu dữ liệu thực tế vi phạm giả định ấy, cần xử lý hợp đồng và dữ liệu thay vì trông chờ id tự sửa mọi ý nghĩa.
+In the product example, assuming `createdAt` has data helps the default avoid an undecided question about missing values. If real data violates that assumption, fix the contract and data rather than expecting id to fix every meaning on its own.
 
-### 13.3. Xem chi phí của default
+### 13.3. Consider the cost of defaults
 
-Default được áp dụng thường xuyên có thể ảnh hưởng lớn đến chi phí query. Cần xem sort cùng bộ lọc, giới hạn, index và dữ liệu đại diện.
+Frequently applied defaults can significantly impact query cost. Evaluate sort alongside filters, limits, indexes, and representative data.
 
-Bỏ `ORDER BY` có thể thay đổi chi phí, nhưng cũng bỏ một bảo đảm thứ tự. Không đánh giá hai query như cùng chức năng nếu một query có thứ tự nghiệp vụ còn query kia không có.
+Dropping `ORDER BY` may change cost, but it also drops an ordering guarantee. Do not evaluate two queries as functionally equivalent if one has business ordering and the other does not.
 
-Index có thể hỗ trợ một số dạng truy vấn, nhưng không được coi thứ tự vật lý hoặc một kế hoạch thực thi hiện tại là thay thế cho tiêu chí sort trong hợp đồng.
+Indexes can support some query shapes, but physical storage order or a current execution plan must not be treated as a substitute for sort criteria in the contract.
 
-### 13.4. Thay default là thay đổi hành vi quan sát được
+### 13.4. Changing the default changes observable behavior
 
-Chuyển từ `createdAt DESC` sang `price ASC` có thể làm trang đầu chứa những sản phẩm khác hẳn. Với phân trang, thay khóa phụ cũng có thể đổi ranh giới giữa các trang.
+Switching from `createdAt DESC` to `price ASC` can make the first page contain completely different products. With pagination, changing the secondary key can also shift boundaries between pages.
 
-Vì vậy, default nên được đặt tên, mô tả và kiểm chứng như một phần hành vi của API. Đừng để nó chỉ tồn tại trong một controller ít được chú ý hoặc một câu query mà các đường gọi khác không dùng.
+Therefore, defaults should be named, documented, and verified as part of API behavior. Do not let them exist only in an overlooked controller or in a query that other call paths bypass.
 
-## 14. Các lỗi thường gặp và cách chẩn đoán
+## 14. Common mistakes and how to diagnose them
 
-| Hiện tượng | Giả định cần xem lại | Hướng xử lý |
+| Symptom | Assumption to revisit | Resolution |
 | --- | --- | --- |
-| Truyền unsorted nhưng kết quả vẫn có thứ tự | Unsorted xóa mọi sort | Kiểm tra default đã chuẩn hóa, `OrderBy` tĩnh và query khai báo |
-| Người dùng chọn giá nhưng kết quả xét thêm ngày tạo | `and(default)` là fallback | Phân biệt nối tiêu chí với chỉ chọn default khi rỗng |
-| Sau fallback luôn quay về trang đầu | Đổi sort đồng nghĩa tạo request mới với mọi giá trị mặc định | Giữ page number và size được yêu cầu |
-| Job nội bộ có thứ tự khác HTTP | Annotation web áp dụng toàn ứng dụng | Đặt policy ở ranh giới mà cả hai đường gọi cần sử dụng |
-| Sort sai bị lặng lẽ đổi sang default | Không hợp lệ đồng nghĩa thiếu lựa chọn | Tách lỗi đầu vào khỏi trạng thái unsorted hợp lệ |
-| Tiêu chí id bị lặp hoặc ngược hướng | Luôn nối id bất kể người gọi đã có | Kiểm tra `getOrderFor("id")` và quy định tiêu chí lặp |
-| Chế độ không sort vẫn nhận default | Mọi Sort rỗng đều bị chuẩn hóa giống nhau | Giữ ý định trước khi biến thành Sort |
-| Cùng giá nhưng thứ tự thay đổi | Một tiêu chí chưa duy nhất là đủ | Thêm khóa phân xử phù hợp và xem bối cảnh ghi đồng thời |
-| Sort truyền vào fragment không có tác dụng | Nhận tham số là tự động thực thi | Kiểm tra implementation có áp dụng Sort không |
+| Passed unsorted yet results are still ordered | Unsorted removes all sorts | Check normalized default, static `OrderBy`, and declared query |
+| User selected price yet results also consider creation date | `and(default)` is a fallback | Distinguish appending criteria from picking default only when empty |
+| Always goes back to first page after fallback | Changing sort means creating a new request with all default values | Keep the requested page number and size |
+| Internal job has different order than HTTP | Web annotation applies application-wide | Place policy at a boundary both call paths must use |
+| Invalid sort silently switched to default | Invalid means missing selection | Separate input errors from valid unsorted state |
+| id criterion duplicated or reversed | Always append id regardless of what caller already sent | Check `getOrderFor("id")` and define duplicate criteria rules |
+| No-sort mode still receives default | All empty Sorts normalize identically | Preserve intent before converting into Sort |
+| Same price yet order changes | One non-unique criterion is enough | Add an appropriate tie-breaker and consider concurrent writes |
+| Sort passed to fragment has no effect | Accepting the parameter automatically executes it | Verify whether the implementation applies Sort |
 
-Khi chẩn đoán, nên phân biệt requested Sort với effective Sort được gửi xuống repository. Nếu hệ thống có chế độ `DEFAULT`, `CUSTOM`, `NONE`, nguồn lựa chọn cũng là thông tin hữu ích để đối chiếu hành vi.
+When diagnosing, distinguish the requested Sort from the effective Sort sent down to the repository. If the system has modes like `DEFAULT`, `CUSTOM`, `NONE`, the selection source is also useful evidence for cross-checking behavior.
 
-Không cần phụ thuộc vào tên lớp proxy hoặc chi tiết parser nội bộ để trả lời những câu hỏi này. Hợp đồng đầu vào, policy và query thực thi là các bằng chứng quan trọng hơn.
+You do not need to rely on proxy class names or internal parser details to answer these questions. The input contract, policy, and executed query are more important evidence.
 
-## 15. Kiểm chứng trong dự án thực tế
+## 15. Verification in real projects
 
-Các ca kiểm chứng có ý nghĩa cho policy ví dụ gồm:
+Meaningful verification cases for the example policy include:
 
-| Đầu vào | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
 | `Sort.unsorted()` | `createdAt DESC, id DESC` |
-| `price ASC` | Giữ giá trước, thêm `id DESC` |
-| `id ASC` | Không thêm `id DESC` |
-| `createdAt ASC, id ASC` | Giữ nguyên ưu tiên và hướng |
-| Thuộc tính không được phép | Báo đầu vào không hợp lệ |
-| Một thuộc tính xuất hiện hai lần | Xử lý theo chính sách đã chọn; ví dụ này từ chối |
-| Trang 2, size 50, unsorted | Giữ trang 2 và size 50, bổ sung default |
-| Unpaged vào service yêu cầu trang | Báo không phù hợp hợp đồng endpoint |
-| Request không có sort | Đúng default của resolver và policy |
-| Lời gọi nội bộ không qua web | Đúng default tại service nếu hợp đồng yêu cầu |
-| Query có OrderBy tĩnh và sort rỗng | Không kỳ vọng phần tĩnh bị xóa |
-| Nhiều bản ghi bằng tiêu chí chính | Khóa phụ tạo thứ tự xác định trên cùng dữ liệu |
+| `price ASC` | Keep price first, append `id DESC` |
+| `id ASC` | Do not append `id DESC` |
+| `createdAt ASC, id ASC` | Keep priority and directions intact |
+| Disallowed property | Report invalid input |
+| A property appears twice | Handle per chosen policy; this example rejects it |
+| Page 2, size 50, unsorted | Keep page 2 and size 50, apply default |
+| Unpaged into a service requiring pagination | Report incompatibility with endpoint contract |
+| Request with no sort | Matches resolver and policy default |
+| Internal call bypassing web | Matches service default if contract requires it |
+| Query with static OrderBy and empty sort | Do not expect static part to be removed |
+| Multiple records equal on primary criterion | Secondary key gives deterministic order on same data |
 
-Kiểm chứng policy thuần Java có thể xác minh danh sách Order. Để biết sort đã được mô-đun áp dụng đúng, cần kiểm chứng tích hợp với mapping và kho dữ liệu tương ứng.
+Pure Java policy tests can verify the Order list. To know whether sort was applied properly by the module, integration tests against the corresponding mapping and datastore are needed.
 
-Nếu chỉ có dữ liệu mà mọi giá đều khác nhau, khó phát hiện thiếu khóa phụ. Nếu chỉ gọi HTTP, khó phát hiện default thiếu ở các đường gọi nội bộ. Dữ liệu và đường gọi kiểm chứng phải tương ứng với bảo đảm mà ứng dụng đưa ra.
+If test data only has distinct prices everywhere, a missing secondary key is hard to spot. If tests only call HTTP, a missing default on internal call paths is hard to spot. Test data and call paths must match the guarantees the application promises.
 
-## 16. Tình huống tự đánh giá
+## 16. Self-assessment scenarios
 
-### A. Unsorted nhưng vẫn mới nhất trước
+### A. Unsorted yet still newest first
 
-Repository có `findByActiveTrueOrderByCreatedAtDesc`. Người gọi truyền `Sort.unsorted()` và kết luận framework bỏ qua yêu cầu vì kết quả vẫn mới nhất trước.
+The repository has `findByActiveTrueOrderByCreatedAtDesc`. A caller passes `Sort.unsorted()` and concludes the framework ignored the request because results are still newest first.
 
-Hãy phân biệt sort động với thứ tự tĩnh và giải thích giới hạn của unsorted trong tình huống này.
+Distinguish dynamic sort from static ordering and explain the limits of unsorted in this scenario.
 
-### B. Nối default làm thay đổi ưu tiên phụ
+### B. Appending default changes secondary priority
 
-Người dùng yêu cầu `price ASC`. Service nối thêm toàn bộ default `createdAt DESC, id DESC`, trong khi hợp đồng chỉ yêu cầu giá bằng nhau thì theo id.
+The user requests `price ASC`. The service appends the entire default `createdAt DESC, id DESC`, whereas the contract only specifies breaking equal prices by id.
 
-Chỉ ra khác biệt giữa thứ tự thực tế và hợp đồng. Đề xuất policy chọn default và bổ sung tie-breaker riêng.
+Point out the difference between actual order and the contract. Propose a policy that chooses the default and adds a tie-breaker separately.
 
-### C. Default làm mất trang đã chọn
+### C. Default loses the selected page
 
-Người dùng yêu cầu trang 4, size 50, không có sort. Service tạo `PageRequest.of(0, 20, defaultSort)` rồi gọi repository.
+The user requests page 4, size 50, with no sort. The service builds `PageRequest.of(0, 20, defaultSort)` and calls the repository.
 
-Xác định dữ liệu đầu vào nào đã bị thay đổi ngoài mục đích và cách chuẩn hóa chỉ phần sort.
+Identify which input data was unintentionally altered and how to normalize only the sort portion.
 
-### D. Không gửi sort và không muốn sort
+### D. Not sending sort vs. not wanting sort
 
-API muốn phân biệt người dùng không đưa lựa chọn với người dùng chủ động không bổ sung thứ tự. Adapter đổi cả hai thành `Sort.unsorted()`.
+The API wants to distinguish users who provided no selection from users who explicitly opted out of additional ordering. The adapter converts both into `Sort.unsorted()`.
 
-Giải thích vì sao service không thể khôi phục ý định và đề xuất mô hình đầu vào phù hợp hơn. Nêu nhánh nào được phép đi qua helper fallback.
+Explain why the service cannot recover intent and propose a better input model. State which branch is allowed through the fallback helper.
 
-### E. Sort theo id đã có nhưng bị thêm ngược hướng
+### E. Sort by id already present but appended in reverse
 
-Một policy luôn gọi `.and(Sort.by(Sort.Order.desc("id")))`, kể cả khi requested đã có `id ASC`.
+A policy always calls `.and(Sort.by(Sort.Order.desc("id")))`, even when requested already contains `id ASC`.
 
-Phân tích tiêu chí bị lặp và cách giữ đúng ưu tiên người gọi. Giải thích vì sao thêm khóa phụ không nên trở thành việc ghi đè một lựa chọn rõ ràng.
+Analyze the duplicated criterion and how to preserve caller priority. Explain why adding a secondary key must not become overriding an explicit choice.
 
-### F. HTTP đúng, job nội bộ khác
+### F. HTTP works, internal job differs
 
-Controller có default qua annotation web, nhưng một job gọi service trực tiếp bằng Sort rỗng nhận kết quả không có thứ tự được cam kết.
+The controller has a default via a web annotation, but a job calling the service directly with an empty Sort receives results with no guaranteed order.
 
-Xác định phạm vi của web default và nơi nên đặt hợp đồng sắp xếp chung nếu cả hai đường gọi cần cùng hành vi.
+Identify the scope of the web default and where the shared sorting contract should live if both call paths need identical behavior.

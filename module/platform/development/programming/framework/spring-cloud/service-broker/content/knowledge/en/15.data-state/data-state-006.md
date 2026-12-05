@@ -1,29 +1,29 @@
-# Nhật ký thao tác, hộp thư giao dịch và tránh thất lạc tác vụ
+# Operation Journal, Transactional Outbox, and Preventing Lost Tasks
 
-Một service broker thường phải phối hợp nhiều hệ thống trong cùng một thao tác vòng đời. Khi platform yêu cầu provision, broker có thể phải lưu service instance, ghi nhận operation, gửi công việc cho worker, gọi API của nhà cung cấp rồi cập nhật trạng thái để platform truy vấn qua last_operation. Những bước này không nằm trong cùng một giao dịch cơ sở dữ liệu. Nếu tiến trình dừng đúng lúc giữa hai bước, broker có thể đã ghi nhận yêu cầu nhưng chưa gửi job, hoặc đã gửi job nhưng chưa lưu được kết quả.
+A service broker often has to coordinate multiple systems within a single lifecycle action. When the platform requests provisioning, the broker may need to save the service instance, record the operation, dispatch work to a worker, call the provider's API, and then update state so the platform can query it via `last_operation`. These steps do not live inside a single database transaction. If the process stops right between two steps, the broker may have recorded the request without sending the job, or sent the job without saving the outcome.
 
-Nhật ký thao tác (operation journal) và transactional outbox/inbox giúp giải quyết vấn đề đó. Operation journal lưu trạng thái và lịch sử của thao tác. Outbox ghi sự kiện cần gửi trong cùng transaction với thay đổi dữ liệu nghiệp vụ. Một publisher chuyển sự kiện từ outbox tới queue hoặc message broker. Inbox ở phía consumer giúp nhận diện message đã xử lý để việc giao nhận lặp không tạo tác dụng phụ trùng lặp.
+An operation journal and transactional outbox/inbox solve this problem. The operation journal stores the state and history of actions. The outbox writes the event to be sent in the same transaction as the business data change. A publisher forwards events from the outbox to a queue or message broker. An inbox on the consumer side identifies already-processed messages so redeliveries do not produce duplicate side effects.
 
-Trong Spring Cloud service broker, các mẫu này giúp broker tiếp nhận yêu cầu OSB một cách bền vững, trả phản hồi asynchronous khi phù hợp, phục hồi sau restart và xử lý retry an toàn. Bài học tập trung vào cách thiết kế dữ liệu, ranh giới transaction, relay, worker, idempotency, quan sát và phục hồi khi có lỗi.
+In a Spring Cloud service broker, these patterns help the broker accept OSB requests durably, return asynchronous responses when appropriate, recover after restarts, and handle retries safely. This lesson focuses on data design, transaction boundaries, relays, workers, idempotency, observability, and failure recovery.
 
-## 1. Vì sao cần operation journal và outbox?
+## 1. Why are an operation journal and outbox needed?
 
-Giả sử platform gửi yêu cầu tạo một PostgreSQL service instance. Broker cần thực hiện các việc:
+Suppose the platform sends a request to create a PostgreSQL service instance. The broker needs to perform these steps:
 
-1. Lưu service instance ở trạng thái PROVISIONING.
-2. Tạo operation để platform có thể theo dõi.
-3. Gửi job cho worker.
-4. Worker gọi provider để tạo database.
-5. Lưu provider resource ID và trạng thái mới.
-6. Trả kết quả qua endpoint last_operation.
+1. Save the service instance in the `PROVISIONING` state.
+2. Create an operation so the platform can track it.
+3. Send a job to a worker.
+4. The worker calls the provider to create the database.
+5. Save the provider resource ID and new state.
+6. Return the outcome via the `last_operation` endpoint.
 
-Nếu broker chỉ lưu instance rồi gọi queue riêng rẽ, có thể xảy ra tình huống transaction database commit thành công nhưng việc gửi message thất bại. Instance bị kẹt ở PROVISIONING mà không có worker nào tiếp tục.
+If the broker simply saves the instance and calls the queue separately, the database transaction could commit successfully while sending the message fails. The instance gets stuck in `PROVISIONING` with no worker continuing it.
 
-Tình huống ngược lại cũng có thể xảy ra: broker gửi message thành công, nhưng transaction lưu instance bị rollback. Worker nhận được một job không có bản ghi nghiệp vụ tương ứng.
+The reverse scenario can also occur: the broker sends the message successfully, while the transaction saving the instance rolls back. The worker receives a job with no corresponding business record.
 
-Một lỗi khác xuất hiện khi broker lưu operation rồi trả HTTP 202 trước khi job được ghi nhận bền vững. Nếu process bị dừng sau response, platform tiếp tục polling nhưng không có worker xử lý thao tác.
+Another failure occurs when the broker saves the operation and returns HTTP 202 before the job is durably recorded. If the process stops after the response, the platform keeps polling while no worker processes the action.
 
-Transactional outbox giải quyết khoảng trống giữa ghi database và gửi message bằng cách lưu sự kiện cần phát ngay trong cùng transaction với thay đổi nghiệp vụ. Operation journal giữ trạng thái để worker và endpoint last_operation cùng nhìn thấy một nguồn sự thật.
+The transactional outbox closes the gap between writing to the database and sending a message by storing the event to emit inside the same transaction as the business change. The operation journal holds state so both workers and the `last_operation` endpoint see a single source of truth.
 
 ~~~mermaid
 flowchart LR
@@ -42,53 +42,53 @@ flowchart LR
     L --> O
 ~~~
 
-Các thành phần có vai trò riêng:
+Each component has a distinct role:
 
-- Service instance lưu trạng thái và định danh tài nguyên được broker quản lý.
-- Operation journal lưu từng thao tác provision, update hoặc deprovision.
-- Outbox lưu sự kiện cần chuyển tới hệ thống xử lý nền.
-- Relay chuyển sự kiện từ database tới queue.
-- Worker thực hiện nghiệp vụ và cập nhật trạng thái.
-- Inbox hoặc bảng idempotency ở consumer ghi nhận message đã được xử lý.
+- Service instance stores the state and identifiers of the broker-managed resource.
+- Operation journal stores each provision, update, or deprovision action.
+- Outbox stores events to be delivered to background processing.
+- Relay moves events from the database to the queue.
+- Worker performs business work and updates state.
+- Inbox or an idempotency table on the consumer records already-processed messages.
 
-## 2. Phân biệt operation journal, outbox và inbox
+## 2. Distinguishing operation journal, outbox, and inbox
 
-Ba khái niệm này liên quan nhưng không thay thế nhau.
+These three concepts are related but do not replace each other.
 
-| Thành phần | Câu hỏi nó trả lời | Dữ liệu điển hình |
+| Component | Question it answers | Typical data |
 |---|---|---|
-| Operation journal | Thao tác vòng đời đang ở trạng thái nào và đã đi qua những bước nào? | Operation ID, instance ID, loại thao tác, state, error, timestamps |
-| Outbox | Sự kiện nào đã được commit và cần gửi tới consumer? | Event ID, aggregate ID, event type, payload, publish state |
-| Inbox | Consumer đã nhận và xử lý message nào? | Consumer name, event ID, processed timestamp |
-| Service instance | Tài nguyên dịch vụ hiện có trạng thái và mapping nào? | Instance ID, service/plan ID, tenant, provider resource ID |
+| Operation journal | What state is the lifecycle action in and what steps has it gone through? | Operation ID, instance ID, action type, state, error, timestamps |
+| Outbox | Which events have been committed and need to be sent to consumers? | Event ID, aggregate ID, event type, payload, publish state |
+| Inbox | Which messages has the consumer already received and processed? | Consumer name, event ID, processed timestamp |
+| Service instance | What state and mapping does the service resource currently have? | Instance ID, service/plan ID, tenant, provider resource ID |
 
-Operation journal là dữ liệu nghiệp vụ. Outbox là cơ chế phát sự kiện đáng tin cậy. Inbox hỗ trợ xử lý message lặp ở consumer.
+The operation journal is business data. The outbox is a reliable event publishing mechanism. The inbox supports handling duplicate messages at the consumer.
 
-Một operation có thể tạo nhiều outbox event, ví dụ OperationAccepted, ProviderResourceCreated và OperationCompleted. Một outbox event có thể được gửi lại nhiều lần; consumer dùng inbox hoặc idempotency key để không áp dụng tác dụng phụ lặp.
+One operation can generate multiple outbox events, such as `OperationAccepted`, `ProviderResourceCreated`, and `OperationCompleted`. An outbox event may be resent multiple times; the consumer uses the inbox or an idempotency key so it does not apply duplicate side effects.
 
-Không nên dùng bảng outbox làm nơi duy nhất để hiển thị trạng thái operation cho platform. Outbox thường được dọn sau khi publish và không nhất thiết giữ đầy đủ lịch sử nghiệp vụ.
+Do not use the outbox table as the sole place to expose operation status to the platform. The outbox is usually cleaned up after publishing and does not necessarily keep full business history.
 
-## 3. Operation journal cho service broker
+## 3. Operation journal for a service broker
 
-Một thao tác OSB nên có định danh riêng và liên kết với service instance. Ví dụ operation provision có thể lưu:
+An OSB action should have its own identifier and link to the service instance. For example, a provision operation can store:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| operation_id | ID thao tác mà broker dùng để theo dõi |
-| service_instance_id | Instance được thao tác |
-| operation_type | PROVISION, UPDATE hoặc DEPROVISION |
-| state | Trạng thái hiện tại |
-| description | Mô tả an toàn để trả qua last_operation |
-| request_fingerprint | Dấu vân tay request để nhận diện retry |
-| target_plan_id | Plan đích nếu là update |
-| provider_operation_id | ID tác vụ của provider nếu có |
-| attempt_count | Số lần xử lý |
-| created_at | Thời điểm nhận yêu cầu |
-| started_at | Thời điểm bắt đầu xử lý |
-| completed_at | Thời điểm kết thúc |
-| last_error_code | Mã lỗi đã chuẩn hóa |
+| operation_id | Action ID the broker uses for tracking |
+| service_instance_id | Target instance of the action |
+| operation_type | PROVISION, UPDATE, or DEPROVISION |
+| state | Current state |
+| description | Safe description to return via `last_operation` |
+| request_fingerprint | Request fingerprint to detect retries |
+| target_plan_id | Target plan if an update |
+| provider_operation_id | Provider task ID if available |
+| attempt_count | Number of processing attempts |
+| created_at | Time request was received |
+| started_at | Time processing started |
+| completed_at | Time processing finished |
+| last_error_code | Normalized error code |
 
-Ví dụ schema SQL:
+Example SQL schema:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -114,15 +114,15 @@ CREATE INDEX idx_operation_state_created
     ON broker_operation(state, created_at);
 ~~~
 
-Một instance có thể có nhiều operation theo thời gian. Vì vậy, không nên đặt service_instance_id làm khóa chính của operation journal. Cần operation_id riêng để phân biệt nhiều lần update hoặc các thao tác tiếp nối trên cùng instance.
+An instance can have many operations over time. Therefore, never use `service_instance_id` as the primary key of the operation journal. You need a dedicated `operation_id` to distinguish multiple updates or sequential actions on the same instance.
 
-Nếu chính sách yêu cầu mỗi instance chỉ có một thao tác thay đổi tài nguyên đang chạy, có thể bổ sung ràng buộc hoặc cơ chế khóa để chỉ có một operation thuộc nhóm trạng thái active cho một instance tại một thời điểm.
+If policy requires only one resource-modifying action running per instance at a time, add a constraint or locking mechanism so only one operation in active states exists for an instance at any moment.
 
-## 4. Lịch sử chuyển trạng thái
+## 4. State transition history
 
-Một cột state chỉ cho biết trạng thái hiện tại. Khi điều tra sự cố, người vận hành thường cần biết thao tác đã đi qua bước nào, lúc nào, worker nào xử lý và vì sao thất bại.
+A single `state` column only shows the current state. When investigating incidents, operators often need to know which steps the action went through, when, which worker processed it, and why it failed.
 
-Có thể bổ sung operation_event để lưu lịch sử:
+You can add `operation_event` to store history:
 
 ~~~sql
 CREATE TABLE operation_event (
@@ -141,9 +141,9 @@ CREATE INDEX idx_operation_event_time
     ON operation_event(operation_id, occurred_at);
 ~~~
 
-Ví dụ lịch sử của một lần provision:
+Example history of a provision run:
 
-| Thời điểm | Sự kiện | Trạng thái |
+| Timestamp | Event | State |
 |---|---|---|
 | 10:00:00 | Request accepted | ACCEPTED |
 | 10:00:01 | Job enqueued | QUEUED |
@@ -151,15 +151,15 @@ Ví dụ lịch sử của một lần provision:
 | 10:00:08 | Provider create submitted | WAITING_PROVIDER |
 | 10:01:12 | Provider resource ready | SUCCEEDED |
 
-Lịch sử này giúp trả lời request đã được nhận chưa, job đã được gửi chưa, worker đã bắt đầu chưa và provider đã tạo tài nguyên chưa.
+This history helps answer whether the request was accepted, whether the job was dispatched, whether a worker started, and whether the provider created the resource.
 
-Operation journal và event history nên được cập nhật trong transaction nhất quán. Nếu chỉ cập nhật state mà không lưu event, hoặc ghi event mà state không đổi, dữ liệu có thể khó diễn giải. Có thể dùng một service transition duy nhất để kiểm tra trạng thái hiện tại, ghi state mới và thêm event trong cùng transaction.
+The operation journal and event history should be updated in a consistent transaction. Updating state without saving an event, or writing an event without changing state, makes data hard to interpret. You can use a single transition service to validate current state, write the new state, and append the event in the same transaction.
 
-Không đưa password, token, private key, connection string có credential hoặc payload nhạy cảm vào event details. Operation history thường được nhiều công cụ vận hành truy cập hơn secret store.
+Do not put passwords, tokens, private keys, connection strings with credentials, or sensitive payloads into event details. Operation history is typically accessible to more operational tools than a secret store.
 
-## 5. Outbox giải quyết khoảng trống transaction như thế nào?
+## 5. How does the outbox close the transaction gap?
 
-Database transaction thường không thể bao trùm đồng thời database của broker và một message broker bên ngoài. Nếu broker thực hiện:
+A database transaction usually cannot span both the broker's database and an external message broker. If the broker executes:
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -170,9 +170,9 @@ COMMIT
 SEND MESSAGE TO QUEUE
 ~~~
 
-thì process có thể dừng sau COMMIT nhưng trước SEND MESSAGE. Dữ liệu đã lưu, message chưa được gửi.
+then the process can stop after `COMMIT` but before `SEND MESSAGE`. Data is saved, but the message was never sent.
 
-Nếu đảo thứ tự:
+If you reverse the order:
 
 ~~~text
 SEND MESSAGE TO QUEUE
@@ -183,9 +183,9 @@ BEGIN DATABASE TRANSACTION
 COMMIT
 ~~~
 
-thì message có thể được consumer xử lý trong khi transaction database thất bại.
+then the message could be processed by a consumer while the database transaction fails.
 
-Transactional outbox đặt message cần gửi vào một bảng cùng database. Bản ghi nghiệp vụ và outbox event được commit hoặc rollback cùng nhau:
+The transactional outbox places the message to be sent into a table in the same database. The business records and outbox event are committed or rolled back together:
 
 ~~~text
 BEGIN DATABASE TRANSACTION
@@ -195,13 +195,13 @@ BEGIN DATABASE TRANSACTION
 COMMIT
 ~~~
 
-Sau commit, relay đọc outbox và gửi message. Nếu transaction rollback, cả dữ liệu nghiệp vụ lẫn event đều không tồn tại. Nếu commit thành công, event đã được lưu bền vững để relay có thể gửi lại sau restart.
+After commit, the relay reads the outbox and sends the message. If the transaction rolls back, neither business data nor the event exists. If commit succeeds, the event is durably persisted so the relay can resend it after a restart.
 
-Đây là bảo đảm quan trọng: broker không bị mất dấu việc cần xử lý giữa thao tác ghi database và gửi message.
+This is a critical guarantee: the broker never loses track of pending work between writing to the database and sending the message.
 
-## 6. Thiết kế bảng outbox
+## 6. Outbox table design
 
-Một bảng outbox cơ bản có thể gồm:
+A basic outbox table may include:
 
 ~~~sql
 CREATE TABLE outbox_event (
@@ -221,26 +221,26 @@ CREATE INDEX idx_outbox_pending
     ON outbox_event(published_at, next_attempt_at, created_at);
 ~~~
 
-Ý nghĩa các trường:
+Field meanings:
 
-- event_id là ID duy nhất, giữ nguyên qua mọi lần gửi lại.
-- aggregate_type cho biết event thuộc loại dữ liệu nào, ví dụ ServiceInstance hoặc BrokerOperation.
-- aggregate_id thường là instance ID hoặc operation ID.
-- event_type xác định loại công việc, ví dụ ProvisionRequested.
-- payload chứa dữ liệu tối thiểu để consumer thực hiện công việc.
-- published_at cho biết relay đã ghi nhận việc gửi thành công hay chưa.
-- publish_attempts và next_attempt_at hỗ trợ retry có backoff.
-- last_error_code lưu mã lỗi đã chuẩn hóa, không lưu thông tin bí mật.
+- `event_id` is a unique ID preserved across all redeliveries.
+- `aggregate_type` indicates which data type the event belongs to, e.g., `ServiceInstance` or `BrokerOperation`.
+- `aggregate_id` is usually the instance ID or operation ID.
+- `event_type` identifies the job type, e.g., `ProvisionRequested`.
+- `payload` holds the minimal data needed by the consumer to execute the work.
+- `published_at` indicates whether the relay recorded a successful send.
+- `publish_attempts` and `next_attempt_at` support retries with backoff.
+- `last_error_code` stores a normalized error code, never secret info.
 
-Payload nên chứa định danh tham chiếu và dữ liệu cần thiết cho worker, chẳng hạn operation ID, instance ID và loại thao tác. Worker có thể tải dữ liệu nghiệp vụ mới nhất từ database theo ID. Cách này tránh đưa một bản sao lớn hoặc nhạy cảm của toàn bộ request vào message.
+The payload should contain reference identifiers and data required by the worker, such as operation ID, instance ID, and action type. The worker can load the latest business data from the database by ID. This avoids putting a large or sensitive copy of the entire request into the message.
 
-Nếu payload cần lưu snapshot của request, phải canonicalize, giới hạn kích thước và loại bỏ secret. Broker có thể lưu secret reference thay vì secret value.
+If the payload must store a request snapshot, canonicalize it, bound its size, and strip secrets. The broker can store secret references rather than secret values.
 
-## 7. Ghi operation và outbox trong cùng transaction
+## 7. Writing operation and outbox in the same transaction
 
-Khi platform gửi provision, handler cần xác thực request và chuẩn bị operation. Trong một transaction database, broker tạo instance, operation và outbox event.
+When the platform sends provision, the handler validates the request and prepares the operation. Within one database transaction, the broker creates the instance, operation, and outbox event.
 
-Ví dụ Java dùng Spring:
+Java example using Spring:
 
 ~~~java
 @Service
@@ -280,24 +280,24 @@ public class ProvisionAcceptanceService {
 }
 ~~~
 
-Các factory method trong ví dụ đại diện cho constructor hoặc mapper của ứng dụng. Điểm quan trọng là ba thao tác ghi nằm trong cùng một transaction do Spring quản lý.
+The factory methods in the example represent application constructors or mappers. The key point is that all three writes reside inside the same Spring-managed transaction.
 
-Sau khi method commit thành công, handler có thể chuyển operation ID thành response OSB 202 nếu request cho phép asynchronous operation. Nếu commit thất bại, không được trả 202 vì broker chưa lưu được một yêu cầu có thể phục hồi.
+After the method commits successfully, the handler can convert the operation ID into an OSB 202 response if the request permits asynchronous operations. If the commit fails, never return 202 because the broker has not persisted a recoverable request.
 
-Không nên gọi provider API hoặc publish queue trực tiếp bên trong transaction này. Gọi hệ thống bên ngoài trong khi giữ transaction có thể kéo dài khóa database và vẫn không tạo được transaction phân tán nguyên tử.
+Do not call the provider API or publish directly to the queue inside this transaction. Calling external systems while holding a transaction can prolong database locks and still fails to create an atomic distributed transaction.
 
-## 8. Outbox relay chuyển event tới queue
+## 8. Outbox relay forwarding events to the queue
 
-Relay là tiến trình đọc các event chưa publish và gửi chúng tới message broker. Relay có thể chạy định kỳ hoặc liên tục.
+The relay is a process that reads unpublished events and sends them to the message broker. The relay can run periodically or continuously.
 
-Một chu trình cơ bản:
+A basic cycle:
 
-1. Lấy một batch event chưa publish và đã đến thời điểm retry.
-2. Claim event để tránh nhiều relay xử lý cùng lúc.
-3. Gửi message tới queue.
-4. Khi broker message xác nhận nhận, đánh dấu event đã publish.
-5. Nếu gửi lỗi, tăng số lần thử và lên lịch retry.
-6. Tiếp tục với batch tiếp theo.
+1. Fetch a batch of unpublished events whose retry time has arrived.
+2. Claim events to avoid multiple relays processing them simultaneously.
+3. Send messages to the queue.
+4. Once the message broker acknowledges receipt, mark the events published.
+5. If sending fails, increment the attempt count and schedule a retry.
+6. Proceed with the next batch.
 
 ~~~mermaid
 sequenceDiagram
@@ -311,15 +311,15 @@ sequenceDiagram
     R->>DB: Mark published
 ~~~
 
-Cần chú ý cửa sổ lỗi giữa publish và đánh dấu published. Nếu queue đã nhận message nhưng relay bị dừng trước khi cập nhật database, event vẫn được coi là pending. Relay sẽ gửi lại sau khi khởi động. Vì vậy, outbox relay thường cung cấp giao nhận ít nhất một lần (at-least-once), không phải exactly-once.
+Pay attention to the failure window between publishing and marking published. If the queue received the message but the relay crashes before updating the database, the event is still considered pending. The relay will resend it after restarting. Therefore, an outbox relay generally provides **at-least-once** delivery, not exactly-once.
 
-Consumer phải xử lý message lặp an toàn. Không nên cố gắng loại bỏ mọi duplicate chỉ bằng trạng thái published của outbox, vì không thể atomically commit trạng thái database và acknowledgment của queue nếu hai hệ thống không cùng transaction.
+Consumers must handle duplicate messages safely. Do not try to eliminate all duplicates solely via the outbox `published` state, because you cannot atomically commit database state and queue acknowledgment when the two systems do not share a transaction.
 
-## 9. Claim event an toàn khi có nhiều relay
+## 9. Claiming events safely with multiple relays
 
-Trong môi trường nhiều replica, nhiều relay có thể cùng đọc outbox. Nếu tất cả cùng chọn một hàng pending trước khi hàng được cập nhật, một event có thể được publish nhiều lần gần như đồng thời.
+In a multi-replica environment, multiple relays can read the outbox concurrently. If all select the same pending row before it is updated, an event can be published multiple times nearly simultaneously.
 
-Có thể dùng row locking và SKIP LOCKED trên PostgreSQL để mỗi relay claim một batch riêng:
+You can use row locking and `SKIP LOCKED` on PostgreSQL so each relay claims its own batch:
 
 ~~~sql
 BEGIN;
@@ -343,17 +343,17 @@ RETURNING o.*;
 COMMIT;
 ~~~
 
-Đây là ví dụ claim đơn giản. Trong production, nên có lease hoặc trạng thái CLAIMED với owner và thời hạn. Nếu relay chết sau khi claim nhưng trước khi publish, event cần tự trở lại trạng thái có thể claim khi lease hết hạn.
+This is a simple claim example. In production, use a lease or a `CLAIMED` state with owner and expiration. If a relay dies after claiming but before publishing, the event must automatically return to a claimable state when the lease expires.
 
-Không giữ transaction và row lock trong lúc gọi network tới queue. Hãy claim ngắn, commit, publish bên ngoài transaction rồi cập nhật kết quả bằng một transaction khác. Khi cập nhật, kiểm tra lease owner hoặc fencing token để một relay cũ không ghi đè kết quả của relay mới đã tiếp quản.
+Do not hold a transaction and row lock while making the network call to the queue. Claim briefly, commit, publish outside the transaction, and then update the result in a separate transaction. When updating, check the lease owner or fencing token so a stale relay cannot overwrite results from a new relay that took over.
 
-Một thiết kế khác dùng cột claimed_until, claimed_by và claim_token. Claim token tăng hoặc thay đổi theo mỗi lần nhận quyền; update cuối cùng chỉ thành công nếu token vẫn khớp.
+Another design uses `claimed_until`, `claimed_by`, and `claim_token` columns. `claim_token` increments or changes on each claim; the final update succeeds only if the token still matches.
 
-## 10. Inbox giúp consumer xử lý message lặp
+## 10. Inbox helps consumers handle duplicate messages
 
-Queue có thể giao cùng message nhiều lần khi consumer xử lý xong nhưng chưa ack, hoặc ack bị mất. Inbox lưu event ID đã xử lý để consumer nhận diện duplicate.
+A queue can deliver the same message multiple times when a consumer finishes processing without acking, or when the ack is lost. The inbox stores already-processed event IDs so consumers detect duplicates.
 
-Ví dụ schema:
+Schema example:
 
 ~~~sql
 CREATE TABLE inbox_message (
@@ -364,7 +364,7 @@ CREATE TABLE inbox_message (
 );
 ~~~
 
-Consumer thực hiện insert inbox và cập nhật dữ liệu nghiệp vụ trong cùng transaction:
+The consumer inserts into the inbox and updates business data in the same transaction:
 
 ~~~java
 @Transactional
@@ -381,35 +381,35 @@ public void handle(ProvisionRequested event) {
 }
 ~~~
 
-Method insertIfAbsent phải được triển khai bằng câu lệnh có xử lý conflict nguyên tử, chẳng hạn INSERT ... ON CONFLICT DO NOTHING trên PostgreSQL. Không nên thực hiện SELECT trước rồi INSERT sau vì hai consumer đồng thời có thể cùng thấy chưa tồn tại.
+`insertIfAbsent` must be implemented with an atomic conflict-handling statement, such as `INSERT ... ON CONFLICT DO NOTHING` in PostgreSQL. Do not run `SELECT` first and `INSERT` afterward, because two concurrent consumers can both see it as absent.
 
-Nếu xử lý nghiệp vụ và ghi inbox cùng transaction, khi transaction rollback thì cả hai cùng rollback. Khi queue giao lại, consumer có thể thử lại. Khi transaction commit, event ID đã được ghi nhận và lần giao tiếp theo được bỏ qua.
+If business processing and inbox insertion share a transaction, when the transaction rolls back both roll back together. When the queue redelivers, the consumer can retry. When the transaction commits, the event ID is recorded and subsequent deliveries are skipped.
 
-Nếu consumer phải gọi provider API trực tiếp, inbox không tự bảo đảm provider call chỉ chạy một lần. Tác dụng phụ bên ngoài cần idempotency key, provider operation ID hoặc một state machine riêng. Inbox chỉ ngăn lặp phần xử lý đã nằm trong transaction consumer.
+If a consumer must call a provider API directly, the inbox does not automatically guarantee the provider call executes only once. External side effects require idempotency keys, provider operation IDs, or a separate state machine. The inbox only prevents repeating processing inside the consumer's database transaction.
 
-## 11. Outbox và inbox không tạo exactly-once cho toàn hệ thống
+## 11. Outbox and inbox do not create system-wide exactly-once
 
-Một hệ thống có thể kết hợp outbox, queue acknowledgment và inbox, nhưng vẫn không thể giả định toàn bộ chuỗi database → queue → provider là một transaction exactly-once.
+A system may combine an outbox, queue acknowledgments, and an inbox, yet still cannot assume the entire chain `database -> queue -> provider` is a single exactly-once transaction.
 
-Ví dụ worker gọi provider tạo database thành công rồi bị dừng trước khi commit kết quả vào database broker. Queue giao lại message. Nếu worker gọi create lần nữa mà không có idempotency, provider có thể tạo database thứ hai.
+For example, a worker calls the provider to create a database successfully and then stops before committing the result to the broker database. The queue redelivers the message. If the worker calls create again without idempotency, the provider may create a second database.
 
-Cần kết hợp nhiều cơ chế:
+Multiple mechanisms must be combined:
 
-- Outbox để không mất event sau khi commit dữ liệu nghiệp vụ.
-- At-least-once delivery để event cuối cùng được thử gửi lại.
-- Inbox để bỏ qua message đã xử lý trong transaction consumer.
-- Idempotency key để provider nhận diện yêu cầu lặp.
-- Provider lookup hoặc tag để đối soát khi không biết call trước đã thành công chưa.
-- Operation state machine để chỉ cho phép transition hợp lệ.
-- Reconciliation để phát hiện trạng thái lệch giữa broker và provider.
+- Outbox so events are not lost after committing business data.
+- At-least-once delivery so events are eventually retried.
+- Inbox to skip already-processed messages inside consumer transactions.
+- Idempotency keys so the provider recognizes duplicate requests.
+- Provider lookup or tags for reconciliation when it is unclear whether a previous call succeeded.
+- Operation state machine to allow only valid transitions.
+- Reconciliation to detect drift between broker and provider.
 
-Mục tiêu thực tế thường là **effectively-once**: message có thể được giao nhiều lần nhưng các tác dụng phụ được kiểm soát để kết quả nghiệp vụ chỉ được ghi nhận một lần theo định danh operation.
+The practical goal is usually **effectively-once**: messages may be delivered multiple times, but side effects are controlled so the business outcome is recorded only once per operation identity.
 
-## 12. Worker claim và thực thi operation
+## 12. Worker claiming and executing an operation
 
-Sau khi consumer nhận event, worker cần claim operation để chỉ một worker xử lý tại một thời điểm. Có thể lưu trạng thái RUNNING, worker ID, lease expiration và số lần thử.
+After a consumer receives an event, the worker needs to claim the operation so only one worker processes it at a time. You can store the `RUNNING` state, worker ID, lease expiration, and attempt count.
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE broker_operation
@@ -421,45 +421,45 @@ WHERE operation_id = :operation_id
   AND state IN ('ACCEPTED', 'QUEUED', 'RETRY_WAIT');
 ~~~
 
-Nếu số hàng cập nhật bằng 1, worker đã claim thành công. Nếu bằng 0, operation có thể đã được worker khác claim hoặc đã kết thúc. Worker phải đọc lại trạng thái và quyết định bỏ qua, chờ hoặc xử lý theo chính sách.
+If the updated row count is 1, the worker claimed it successfully. If 0, the operation may already be claimed by another worker or finished. The worker must re-read state and decide whether to skip, wait, or handle according to policy.
 
-Lease giúp phục hồi khi worker chết. Ví dụ worker A claim operation nhưng process bị dừng. Sau thời hạn lease, worker B có thể tiếp quản. Cần fencing token hoặc version để worker A nếu quay lại muộn không thể ghi đè kết quả do worker B đã hoàn thành.
+Leases enable recovery when a worker dies. For example, worker A claims an operation and crashes. After the lease expires, worker B can take over. Use a fencing token or version so if worker A wakes up late, it cannot overwrite results already completed by worker B.
 
-Worker nên cập nhật operation và instance trong transaction ngắn sau mỗi bước quan trọng. Không giữ transaction mở trong lúc gọi provider.
+Workers should update the operation and instance in short transactions after each major step. Never hold a transaction open while calling the provider.
 
-## 13. Transaction boundary khi gọi provider
+## 13. Transaction boundaries when calling the provider
 
-Provider API và database broker là hai hệ thống riêng. Không thể mặc định một transaction Spring @Transactional bao trùm cả hai.
+The provider API and broker database are two separate systems. You cannot assume a single Spring `@Transactional` wraps both.
 
-Một quy trình provision có thể được chia:
+A provision workflow can be split as:
 
-| Bước | Transaction database | Tác động bên ngoài |
+| Step | Database transaction | External side effect |
 |---|---|---|
-| Nhận yêu cầu | Lưu instance, operation, outbox | Chưa gọi provider |
-| Worker bắt đầu | Claim operation | Chưa gọi provider |
-| Tạo tài nguyên | Lưu trạng thái trước call nếu cần | Gọi provider create |
-| Ghi kết quả | Lưu provider resource ID và trạng thái | Provider đã tạo tài nguyên |
-| Hoàn tất | Commit operation SUCCEEDED, instance ACTIVE | Có thể kiểm tra provider |
+| Receive request | Save instance, operation, outbox | Provider not called yet |
+| Worker starts | Claim operation | Provider not called yet |
+| Create resource | Save pre-call state if needed | Call provider create |
+| Record result | Save provider resource ID and state | Provider already created resource |
+| Complete | Commit operation SUCCEEDED, instance ACTIVE | Can verify provider |
 
-Nếu provider create thành công nhưng transaction ghi resource ID thất bại, broker cần có cách truy tìm tài nguyên đã tạo. Idempotency key, deterministic resource tag hoặc provider operation ID có thể hỗ trợ.
+If provider create succeeds but the transaction saving the resource ID fails, the broker needs a way to track down the created resource. Idempotency keys, deterministic resource tags, or provider operation IDs can help.
 
-Nếu provider API trả operation ID, worker lưu ID đó rồi tiếp tục polling hoặc nhận callback. Không đánh dấu operation thành công chỉ vì provider đã chấp nhận request; cần chờ tiêu chí hoàn tất của nghiệp vụ.
+If the provider API returns an operation ID, the worker stores that ID and continues polling or awaits a callback. Never mark an operation succeeded merely because the provider accepted the request; wait for business completion criteria.
 
-Đây là một quy trình kiểu saga: nhiều bước commit độc lập, có trạng thái trung gian và có hành động bù trừ khi cần. Một số bước không thể rollback hoàn toàn, nên reconciliation và can thiệp vận hành vẫn cần thiết.
+This is a saga-style workflow: multiple independently committed steps, intermediate states, and compensating actions when necessary. Some steps cannot be rolled back completely, so reconciliation and operational intervention remain necessary.
 
-## 14. Spring @Transactional và các điểm dễ sai
+## 14. Spring @Transactional and common pitfalls
 
-Spring quản lý transaction thông qua proxy hoặc cơ chế tương ứng của cấu hình. Một số lỗi triển khai thường gặp:
+Spring manages transactions via proxies or the corresponding configuration mechanism. Common implementation mistakes:
 
-- Gọi method @Transactional từ method khác trong cùng object (self-invocation) có thể không đi qua proxy transaction theo cấu hình proxy mặc định.
-- Bắt exception rồi không ném lại hoặc không đánh dấu rollback có thể khiến transaction commit dù nghiệp vụ thất bại.
-- Gọi network trong transaction dài làm giữ connection và lock không cần thiết.
-- Dùng event in-memory sau commit không tương đương transactional outbox; process có thể dừng sau commit trước khi listener xử lý.
-- Reactive transaction có cách quản lý context khác imperative transaction; cần dùng transaction operator hoặc cấu hình reactive transaction manager phù hợp với R2DBC.
+- Calling a `@Transactional` method from another method in the same object (self-invocation) can bypass the transaction proxy under default proxy configuration.
+- Catching an exception without rethrowing or marking rollback-only can cause a transaction to commit despite business failure.
+- Making network calls inside long transactions holds connections and locks unnecessarily.
+- Using an in-memory after-commit event is not equivalent to a transactional outbox; the process can stop right after commit before the listener runs.
+- Reactive transactions manage context differently from imperative transactions; use `TransactionalOperator` or a reactive transaction manager suited for R2DBC.
 
-Nếu ứng dụng dùng JPA/JDBC blocking, transaction thường được quản lý theo thread. Nếu dùng R2DBC reactive, transaction context gắn với reactive pipeline. Không trộn hai mô hình một cách tùy tiện.
+If the app uses blocking JPA/JDBC, transactions are typically thread-bound. If using reactive R2DBC, transaction context attaches to the reactive pipeline. Never mix the two models arbitrarily.
 
-Ví dụ với R2DBC có thể dùng TransactionalOperator:
+With R2DBC, you can use `TransactionalOperator`:
 
 ~~~java
 return transactionalOperator.transactional(
@@ -469,156 +469,156 @@ return transactionalOperator.transactional(
 );
 ~~~
 
-Đoạn code thể hiện ba thao tác repository nằm trong một reactive transaction nếu chúng dùng cùng reactive connection factory và transaction manager. Nếu repository dùng JPA/JDBC, không dùng ví dụ này như thể nó tự tạo reactive transaction.
+This snippet places three repository operations into one reactive transaction if they share the same reactive connection factory and transaction manager. If repositories use JPA/JDBC, do not use this example as though it automatically creates a reactive transaction.
 
-## 15. Vì sao không chỉ dùng @TransactionalEventListener?
+## 15. Why not just use @TransactionalEventListener?
 
-Spring có thể phát application event sau khi transaction commit thông qua @TransactionalEventListener. Điều này hữu ích để tách logic nội bộ trong cùng process, nhưng listener không tự bảo đảm message bền vững.
+Spring can emit an application event after a transaction commits via `@TransactionalEventListener`. This is useful for decoupling internal logic within the same process, but listeners do not guarantee message durability.
 
-Một tình huống:
+A scenario:
 
-1. Transaction commit thành công.
-2. Process dừng ngay sau commit.
-3. Listener chưa chạy hoặc chưa gửi message.
-4. Khi process khởi động lại, application event trong memory không còn.
+1. Transaction commits successfully.
+2. Process stops right after commit.
+3. Listener has not run or has not sent the message yet.
+4. When the process restarts, the in-memory application event is gone.
 
-Nếu yêu cầu là không được thất lạc công việc sau commit, outbox là lựa chọn phù hợp hơn. Có thể dùng listener để đánh thức relay sớm, nhưng outbox database vẫn là nguồn sự thật; relay định kỳ phải tìm lại mọi event chưa publish.
+If the requirement is never losing work after commit, an outbox is the better choice. You can use a listener to wake the relay early, while the outbox database remains the source of truth; the periodic relay must still pick up any unpublished events.
 
-Không nên dùng event listener làm cơ chế duy nhất để đưa operation sang worker nếu platform đã nhận 202 và đang trông đợi thao tác hoàn tất.
+Do not rely on an event listener as the sole mechanism to hand an operation to a worker if the platform has already received 202 and expects the action to complete.
 
-## 16. Retry, backoff và dead-letter handling
+## 16. Retries, backoff, and dead-letter handling
 
-Không phải lỗi nào cũng nên retry giống nhau.
+Not all errors should be retried the same way.
 
-| Nhóm lỗi | Ví dụ | Hành vi |
+| Error group | Example | Behavior |
 |---|---|---|
-| Lỗi tạm thời | Timeout mạng, HTTP 503, rate limit | Retry với exponential backoff và jitter |
-| Lỗi xác thực/cấu hình | Credential provider sai, plan không hợp lệ | Dừng retry tự động, cảnh báo vận hành |
-| Lỗi nghiệp vụ | Quota hết, instance không cho phép update | Đánh dấu failed theo contract |
-| Kết quả không xác định | Provider timeout sau khi có thể đã tạo resource | Tra cứu operation/resource trước khi retry |
-| Message lỗi không thể xử lý | Payload thiếu field bắt buộc hoặc version không hỗ trợ | Đưa vào dead-letter queue hoặc quarantine |
+| Transient errors | Network timeout, HTTP 503, rate limit | Retry with exponential backoff and jitter |
+| Auth/config errors | Invalid provider credentials, invalid plan | Stop automatic retries, alert operations |
+| Business errors | Quota exceeded, instance disallows update | Mark failed per contract |
+| Uncertain outcome | Provider timeout after resource may have been created | Look up operation/resource before retrying |
+| Unprocessable message | Payload missing required field or unsupported version | Route to dead-letter queue or quarantine |
 
-Exponential backoff có thể tính:
+Exponential backoff can be calculated as:
 
 ~~~text
 delay = min(max_delay, base_delay * 2^attempt) + jitter
 ~~~
 
-Jitter giúp nhiều worker không cùng retry tại một thời điểm. Cần giới hạn số lần thử, tổng thời gian retry và deadline nghiệp vụ.
+Jitter prevents multiple workers from retrying at the exact same instant. Cap the number of attempts, total retry duration, and business deadline.
 
-Khi vượt ngưỡng, message có thể được đưa vào dead-letter queue để điều tra. Operation cần chuyển sang trạng thái FAILED hoặc NEEDS_ATTENTION theo chính sách, kèm error code an toàn. Không được để operation ở RUNNING vô thời hạn chỉ vì worker liên tục retry.
+When thresholds are exceeded, messages can be moved to a dead-letter queue for investigation. The operation should transition to `FAILED` or `NEEDS_ATTENTION` per policy, with a safe error code. Never leave an operation in `RUNNING` indefinitely simply because a worker keeps retrying.
 
-## 17. Đảm bảo thứ tự event theo instance
+## 17. Ensuring event ordering per instance
 
-Một instance có thể có nhiều operation: provision, update rồi deprovision. Nếu event được xử lý sai thứ tự, worker có thể chạy deprovision trước khi provision hoàn tất hoặc update trên tài nguyên chưa tồn tại.
+An instance may undergo multiple operations: provision, update, then deprovision. If events are processed out of order, a worker might execute deprovision before provision completes, or update a resource that does not yet exist.
 
-Có một số chiến lược:
+Several strategies exist:
 
-- Partition queue theo service_instance_id để event cùng instance vào cùng partition.
-- Dùng sequence number hoặc aggregate version trong event.
-- Chỉ cho phép một operation thay đổi tài nguyên active trên một instance.
-- Kiểm tra expected state và version trước mỗi transition.
-- Lưu event đến sau ở trạng thái chờ nếu operation trước chưa hoàn tất.
+- Partition queues by `service_instance_id` so events for the same instance land on the same partition.
+- Include a sequence number or `aggregate_version` in events.
+- Allow only one active resource-modifying operation per instance.
+- Verify expected state and version before every transition.
+- Hold later events in a waiting state if the prior operation has not finished.
 
-Không nên dựa hoàn toàn vào thứ tự gửi message. Nhiều queue bảo đảm thứ tự trong phạm vi partition hoặc queue cụ thể, nhưng retry, nhiều consumer và dead-letter có thể ảnh hưởng thứ tự thực tế.
+Do not rely solely on message delivery order. Many queues guarantee ordering within a specific partition or queue, yet retries, multiple consumers, and dead-lettering can disrupt effective ordering.
 
-Một event có thể mang aggregate_version. Consumer chỉ áp dụng event nếu version tiếp theo đúng với trạng thái hiện tại. Nếu event đến trễ hoặc thiếu một phiên bản, consumer có thể trì hoãn và yêu cầu reconciliation.
+An event can carry `aggregate_version`. The consumer applies the event only if the next version matches the current state. If an event arrives late or misses a version, the consumer can defer it and request reconciliation.
 
-## 18. Quan sát và vận hành outbox
+## 18. Observing and operating the outbox
 
-Outbox cần được theo dõi như một thành phần vận hành, không chỉ là bảng phụ trong database.
+The outbox must be monitored as an operational component, not merely an auxiliary database table.
 
-Các metric hữu ích:
+Useful metrics:
 
-- Số lượng outbox event đang pending.
-- Tuổi của event pending lâu nhất.
-- Số lần publish retry.
-- Tỷ lệ publish thành công/thất bại.
-- Số message duplicate mà inbox bỏ qua.
-- Số operation đang RUNNING quá thời hạn.
-- Thời gian từ operation accepted tới worker started.
-- Thời gian từ worker started tới operation completed.
-- Số operation cần operator can thiệp.
+- Number of pending outbox events.
+- Age of the oldest pending event.
+- Publish retry count.
+- Publish success/failure rate.
+- Number of duplicate messages skipped by the inbox.
+- Number of operations stuck in `RUNNING` past threshold.
+- Time from operation accepted to worker started.
+- Time from worker started to operation completed.
+- Number of operations requiring operator intervention.
 
-Nên tạo cảnh báo khi:
+Alert when:
 
-- Outbox backlog tăng liên tục.
-- Event pending lâu hơn SLA.
-- Relay không publish được trong một khoảng thời gian.
-- Queue có nhiều dead-letter message.
-- Worker lease hết hạn quá thường xuyên.
-- Operation không có tiến triển hoặc provider operation bị treo.
+- Outbox backlog grows continuously.
+- Events remain pending longer than SLA.
+- Relay fails to publish for a period of time.
+- Queue accumulates many dead-letter messages.
+- Worker leases expire too frequently.
+- Operations make no progress or provider operations hang.
 
-Log cần có correlation ID, operation ID, service instance ID và event ID để nối các bước. Các định danh này không thay thế phân quyền và cần tránh đưa dữ liệu nhạy cảm vào log.
+Logs should include correlation ID, operation ID, service instance ID, and event ID to connect steps. These identifiers do not replace authorization, and sensitive data must be kept out of logs.
 
-## 19. Dọn dẹp dữ liệu và lưu giữ lịch sử
+## 19. Data cleanup and history retention
 
-Outbox, inbox và operation journal có tốc độ tăng khác nhau. Cần có chính sách retention:
+Outbox, inbox, and operation journals grow at different rates. Establish retention policies:
 
-- Outbox đã publish có thể được archive hoặc xóa sau thời hạn audit phù hợp.
-- Inbox cần giữ đủ lâu để message cũ không bị xử lý lại khi queue replay.
-- Operation journal có thể cần giữ lâu hơn để hỗ trợ last_operation retry, audit và điều tra.
-- Operation event history có thể được partition theo thời gian.
-- Dead-letter message cần được lưu cho tới khi điều tra và xử lý xong.
+- Published outbox events can be archived or purged after an appropriate audit window.
+- Inbox records must be kept long enough so old messages are not reprocessed on queue replay.
+- Operation journals may need longer retention to support `last_operation` retries, auditing, and investigation.
+- Operation event history can be partitioned by time.
+- Dead-letter messages should be kept until investigation and remediation complete.
 
-Không xóa outbox pending hoặc operation active chỉ vì chúng cũ. Trước khi cleanup, cần kiểm tra trạng thái, lease, provider operation và quy trình phục hồi. Với inbox, retention phải dài hơn khoảng thời gian tối đa mà hệ thống có thể replay message; nếu xóa inbox quá sớm, message cũ có thể tạo tác dụng phụ lại.
+Do not delete pending outbox events or active operations merely because they are old. Before cleanup, check state, leases, provider operations, and recovery procedures. For the inbox, retention must exceed the maximum window over which the system could replay messages; deleting inbox records too early allows old messages to re-trigger side effects.
 
-Dữ liệu lịch sử nên được giới hạn quyền truy cập. Nếu operation details chứa request parameters, hãy loại bỏ secret hoặc mã hóa trường nhạy cảm trước khi lưu.
+Historical data should have restricted access. If operation details contain request parameters, strip secrets or encrypt sensitive fields before storing.
 
-## 20. Ví dụ tình huống lỗi và cách phục hồi
+## 20. Failure scenarios and recovery examples
 
-### 20.1. Database commit thành công, relay chưa gửi message
+### 20.1. Database commit succeeds, relay has not sent message
 
-- Operation và outbox đã commit.
-- Relay chưa chạy hoặc process dừng.
-- Khi relay hoạt động lại, nó tìm event pending và gửi.
-- Platform vẫn truy vấn last_operation và thấy trạng thái đang chờ.
+- Operation and outbox committed.
+- Relay has not run yet or process stopped.
+- When the relay resumes, it finds the pending event and sends it.
+- The platform still queries `last_operation` and sees the pending state.
 
-Không mất job vì event đã được lưu trong cùng transaction.
+No job is lost because the event was saved in the same transaction.
 
-### 20.2. Queue nhận message, relay chưa đánh dấu published
+### 20.2. Queue receives message, relay has not marked published
 
-- Queue đã nhận event.
-- Relay bị dừng trước khi cập nhật published_at.
-- Relay gửi lại event khi restart.
-- Consumer nhận duplicate và inbox bỏ qua lần xử lý đã commit.
+- Queue received the event.
+- Relay stopped before updating `published_at`.
+- Relay resends the event upon restart.
+- Consumer receives a duplicate and the inbox skips the already-committed processing.
 
-Có thể có hai delivery nhưng chỉ một lần xử lý nghiệp vụ trong transaction consumer.
+Two deliveries may occur, but only one business execution inside the consumer transaction.
 
-### 20.3. Worker gọi provider thành công, chưa lưu resource ID
+### 20.3. Worker calls provider successfully, fails before saving resource ID
 
-- Provider đã tạo database.
-- Worker bị dừng trước khi ghi mapping.
-- Queue giao lại event.
-- Worker kiểm tra operation và provider idempotency key hoặc tìm resource theo tag.
-- Broker gắn lại provider resource ID thay vì tạo resource thứ hai.
+- Provider created the database.
+- Worker stopped before writing the mapping.
+- Queue redelivers the event.
+- Worker checks operation and provider idempotency key, or locates the resource by tag.
+- Broker re-attaches the provider resource ID instead of creating a second resource.
 
-Nếu provider không hỗ trợ lookup hay idempotency, cần có quy trình reconciliation hoặc can thiệp vận hành; không thể bảo đảm không trùng chỉ bằng outbox.
+If the provider supports neither lookup nor idempotency, a reconciliation process or manual intervention is needed; outbox alone cannot guarantee no duplicates.
 
-### 20.4. Worker hoàn tất nhưng chưa ack queue
+### 20.4. Worker finishes but has not acked queue
 
-- Worker đã commit operation SUCCEEDED.
-- Process dừng trước khi ack.
-- Queue giao message lại.
-- Inbox hoặc operation state cho biết công việc đã hoàn tất.
-- Worker bỏ qua tác dụng phụ và ack message.
+- Worker committed operation `SUCCEEDED`.
+- Process stops before acking.
+- Queue redelivers the message.
+- Inbox or operation state shows the work is already complete.
+- Worker skips side effects and acks the message.
 
-## 21. Ví dụ luồng provision hoàn chỉnh
+## 21. Complete provision flow example
 
-Giả sử platform gửi provision cho instance-123 và broker cần tạo PostgreSQL trên provider.
+Suppose the platform sends provision for `instance-123` and the broker needs to create PostgreSQL on the provider.
 
-1. Handler xác thực request, service ID, plan ID và tenant.
-2. Một transaction lưu service instance PROVISIONING, operation ACCEPTED và outbox event ProvisionRequested.
-3. Transaction commit.
-4. Handler trả 202 cùng operation ID nếu platform đã gửi accepts_incomplete=true.
-5. Relay claim event và publish vào queue.
-6. Worker nhận message, ghi inbox và claim operation.
-7. Worker gọi provider bằng idempotency key gắn với operation.
-8. Provider trả operation ID hoặc resource ID.
-9. Worker lưu mapping và tiếp tục polling provider nếu cần.
-10. Khi database sẵn sàng, worker cập nhật instance ACTIVE và operation SUCCEEDED.
-11. Platform gọi last_operation và nhận succeeded.
-12. Nếu message được giao lại, inbox và operation state ngăn tạo database trùng.
+1. Handler validates request, service ID, plan ID, and tenant.
+2. One transaction saves service instance `PROVISIONING`, operation `ACCEPTED`, and outbox event `ProvisionRequested`.
+3. Transaction commits.
+4. Handler returns 202 with operation ID if the platform sent `accepts_incomplete=true`.
+5. Relay claims the event and publishes it to the queue.
+6. Worker receives message, writes inbox, and claims the operation.
+7. Worker calls provider with an idempotency key tied to the operation.
+8. Provider returns an operation ID or resource ID.
+9. Worker saves mapping and continues polling the provider if needed.
+10. When the database is ready, worker updates instance `ACTIVE` and operation `SUCCEEDED`.
+11. Platform calls `last_operation` and receives `succeeded`.
+12. If the message is redelivered, inbox and operation state prevent creating a duplicate database.
 
 ~~~mermaid
 sequenceDiagram
@@ -648,27 +648,26 @@ sequenceDiagram
     H-->>P: Operation completed
 ~~~
 
-Luồng này tách request HTTP khỏi công việc dài nhưng vẫn bảo đảm mỗi giai đoạn có dữ liệu bền vững để phục hồi.
+This flow decouples the HTTP request from long-running work while ensuring each stage has durable data for recovery.
 
-## 22. Checklist triển khai
+## 22. Implementation checklist
 
-- [ ] Operation journal có operation ID riêng và liên kết service instance.
-- [ ] Trạng thái hiện tại và lịch sử transition được lưu nhất quán.
-- [ ] Service instance, operation và outbox event được ghi trong cùng transaction.
-- [ ] Chỉ trả 202 sau khi transaction nhận yêu cầu đã commit.
-- [ ] Outbox relay có cơ chế claim/lease khi chạy nhiều replica.
-- [ ] Relay retry publish an toàn và giữ event ID ổn định.
-- [ ] Consumer dùng inbox hoặc cơ chế idempotency nguyên tử.
-- [ ] Provider call có idempotency key hoặc cơ chế lookup/reconciliation.
-- [ ] Worker claim operation có lease hoặc optimistic locking.
-- [ ] Provider call không nằm trong transaction database kéo dài.
-- [ ] Message ordering và xung đột operation trên cùng instance được kiểm soát.
-- [ ] Có exponential backoff, jitter, retry limit và dead-letter handling.
-- [ ] last_operation đọc trạng thái từ kho dữ liệu bền vững.
-- [ ] Có metric cho outbox backlog, worker lag và operation treo.
-- [ ] Retention của outbox, inbox và operation history được xác định.
-- [ ] Không lưu secret hoặc dữ liệu nhạy cảm trong event payload và log.
-- [ ] Đã thử các cửa sổ lỗi: commit trước publish, publish trước mark, provider success trước DB update và worker success trước ack.
+- [ ] Operation journal has dedicated operation IDs linked to service instances.
+- [ ] Current state and transition history are stored consistently.
+- [ ] Service instance, operation, and outbox event are written in the same transaction.
+- [ ] Return 202 only after the acceptance transaction has committed.
+- [ ] Outbox relay has a claim/lease mechanism when running multiple replicas.
+- [ ] Relay retries publishing safely and keeps event IDs stable.
+- [ ] Consumers use an inbox or atomic idempotency mechanism.
+- [ ] Provider calls use idempotency keys or lookup/reconciliation mechanisms.
+- [ ] Workers claim operations with leases or optimistic locking.
+- [ ] Provider calls are outside long-running database transactions.
+- [ ] Message ordering and conflicting operations on the same instance are controlled.
+- [ ] Exponential backoff, jitter, retry limits, and dead-letter handling are in place.
+- [ ] `last_operation` reads state from a durable data store.
+- [ ] Metrics exist for outbox backlog, worker lag, and stuck operations.
+- [ ] Retention policies for outbox, inbox, and operation history are defined.
+- [ ] No secrets or sensitive data are stored in event payloads and logs.
+- [ ] Failure windows tested: commit before publish, publish before mark, provider success before DB update, and worker success before ack.
 
-Operation journal, transactional outbox và inbox tạo thành nền tảng tin cậy cho các tác vụ dài trong service broker. Journal cho biết thao tác đang ở đâu; outbox bảo đảm sự kiện cần xử lý không bị mất giữa commit và publish; inbox giúp consumer chịu được message giao lặp. Kết hợp chúng với worker idempotent, provider reconciliation và state transition có kiểm soát, broker có thể tiếp tục provision, update hoặc deprovision sau timeout, restart và lỗi mạng mà vẫn giữ được trạng thái nhất quán để platform theo dõi.
-
+The operation journal, transactional outbox, and inbox form a reliable foundation for long-running tasks in a service broker. The journal tells you where an action stands; the outbox ensures work events are not lost between commit and publish; the inbox helps consumers tolerate redelivered messages. Combined with idempotent workers, provider reconciliation, and controlled state transitions, the broker can resume provision, update, or deprovision after timeouts, restarts, and network failures while maintaining consistent state for the platform to track.

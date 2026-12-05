@@ -1,78 +1,78 @@
-# ReactiveCouchbaseRepository và ReactiveCouchbaseTemplate
+# ReactiveCouchbaseRepository and ReactiveCouchbaseTemplate
 
-Trong **SPRING_DATA_COUCHBASE**, ứng dụng có thể truy cập Couchbase theo mô hình đồng bộ hoặc theo mô hình **reactive**. Với reactive, thao tác truy cập dữ liệu được biểu diễn bằng các publisher của Project Reactor, chủ yếu là `Mono<T>` và `Flux<T>`. Hai điểm vào quan trọng trong Spring Data Couchbase là **`ReactiveCouchbaseRepository`**, phù hợp với truy vấn có hợp đồng tương đối ổn định, và **`ReactiveCouchbaseTemplate`**, phù hợp khi muốn điều khiển thao tác truy cập Couchbase linh hoạt hơn.
+In **SPRING_DATA_COUCHBASE**, an application can access Couchbase using either a synchronous model or a **reactive** model. With reactive access, data access operations are represented by Project Reactor publishers, primarily `Mono<T>` and `Flux<T>`. Two key entry points in Spring Data Couchbase are **`ReactiveCouchbaseRepository`**, which fits queries with a relatively stable contract, and **`ReactiveCouchbaseTemplate`**, which fits cases where you want more flexible control over Couchbase access operations.
 
-Bài thuộc chương **Truy cập phản ứng**, tập trung vào cách sử dụng, lựa chọn và phối hợp hai API này. Mục tiêu không chỉ là đổi `Customer` thành `Mono<Customer>` hoặc `List<Customer>` thành `Flux<Customer>`: cần hiểu **lúc nào câu truy vấn được chạy**, phân biệt truy cập theo document ID với truy vấn SQL++, xử lý kết quả rỗng/lỗi, giới hạn dữ liệu, index, TTL, CAS, giao dịch và consistency. Bucket/scope/collection và document mapping vẫn là những phần nền tảng quyết định truy vấn đọc đúng dữ liệu hay không.
+This lesson belongs to the **Reactive Access** chapter and focuses on how to use, choose between, and combine these two APIs. The goal is not merely changing `Customer` to `Mono<Customer>` or `List<Customer>` to `Flux<Customer>`: you need to understand **when a query actually executes**, distinguish document ID access from SQL++ queries, handle empty results/errors, limit data, and account for indexes, TTL, CAS, transactions, and consistency. Bucket/scope/collection and document mapping remain foundational factors that determine whether a query reads the right data.
 
-> **Ý chính:** Reactive là một mô hình tổ chức và tiêu thụ thao tác I/O, **không phải cam kết** rằng mọi truy vấn đều nhanh hơn, mọi yêu cầu đều chạy song song hoặc mọi lỗi consistency được tự động giải quyết.
+> **Key takeaway:** Reactive is a model for organizing and consuming I/O operations; it is **not a guarantee** that every query is faster, every request runs in parallel, or every consistency issue is automatically resolved.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `Mono` và `Flux`, và mô tả các tín hiệu `onNext`, `onComplete`, `onError` theo Reactive Streams.
-2. Khai báo `ReactiveCouchbaseRepository<Customer, String>` với các thao tác CRUD và truy vấn dẫn xuất đơn giản.
-3. Nhận diện những tình huống nên sử dụng `ReactiveCouchbaseTemplate` hoặc interface `ReactiveCouchbaseOperations` thay vì mở rộng tên phương thức repository.
-4. Viết pipeline không chặn với `map`, `flatMap`, `switchIfEmpty`, `then` và xử lý lỗi có chủ đích.
-5. Hiểu vì sao gọi `subscribe()` tùy tiện hoặc `block()` trong xử lý WebFlux là sai mô hình.
-6. Phân biệt truy cập key-value theo ID với truy vấn SQL++ theo field, cùng nhu cầu secondary index.
-7. Xử lý đúng khi `findById` không có document, khi query trả nhiều document hoặc khi giá trị JSON là `NULL`/`MISSING`.
-8. Kiểm soát số lượng kết quả, concurrency, backpressure và thời gian thực thi mà không giả định `Flux.take(n)` chính là SQL++ `LIMIT n`.
-9. Đánh giá ảnh hưởng của scan consistency, TTL, CAS/optimistic locking và transaction trong luồng reactive.
-10. Kiểm thử các luồng bằng `StepVerifier` và integration test trên một collection Couchbase dành riêng cho test.
+1. Distinguish between `Mono` and `Flux`, and describe the `onNext`, `onComplete`, and `onError` signals according to Reactive Streams.
+2. Declare `ReactiveCouchbaseRepository<Customer, String>` with CRUD operations and simple derived queries.
+3. Identify scenarios where `ReactiveCouchbaseTemplate` or the `ReactiveCouchbaseOperations` interface should be used instead of expanding repository method names.
+4. Write non-blocking pipelines with `map`, `flatMap`, `switchIfEmpty`, and `then`, with intentional error handling.
+5. Understand why calling `subscribe()` arbitrarily or `block()` inside WebFlux request processing violates the model.
+6. Distinguish key-value access by ID from SQL++ queries by field, along with secondary index requirements.
+7. Handle cases properly when `findById` finds no document, when a query returns multiple documents, or when a JSON value is `NULL`/`MISSING`.
+8. Control result counts, concurrency, backpressure, and execution time without assuming `Flux.take(n)` is equivalent to SQL++ `LIMIT n`.
+9. Evaluate the impact of scan consistency, TTL, CAS/optimistic locking, and transactions in reactive flows.
+10. Test flows with `StepVerifier` and integration tests against a dedicated Couchbase test collection.
 
-## 2. Reactive trong tầng truy cập Couchbase nghĩa là gì?
+## 2. What Does Reactive Mean in the Couchbase Access Layer?
 
-Thay vì gọi một hàm và chờ đến khi có kết quả `Customer`, thao tác reactive thường trả về một **mô tả công việc bất đồng bộ**:
+Instead of calling a method and waiting until a `Customer` result arrives, a reactive operation typically returns a **description of asynchronous work**:
 
 ```java
 Mono<Customer> customerMono = repository.findById(customerId);
 ```
 
-Lúc này, `customerMono` là một publisher. Việc lấy dữ liệu và phát kết quả diễn ra theo quy tắc subscription của publisher và thư viện triển khai. Trong các pipeline reactive điển hình, truy cập Couchbase bắt đầu khi có một subscriber; không nên coi việc tạo biến `Mono` là bằng chứng document đã được đọc xong.
+At this point, `customerMono` is a publisher. Fetching data and emitting results follow the subscription rules of the publisher and the underlying implementation library. In typical reactive pipelines, Couchbase access begins when there is a subscriber; you should not treat creating a `Mono` variable as proof that the document has already been read.
 
-### 2.1. Hai kiểu publisher thường gặp
+### 2.1. Two Common Publisher Types
 
-| Kiểu | Số phần tử tối đa | Ví dụ |
+| Type | Maximum elements | Example |
 | --- | --- | --- |
-| `Mono<Customer>` | 0 hoặc 1 phần tử | Lấy customer theo ID, lưu một document. |
-| `Flux<Customer>` | 0 đến nhiều phần tử | Tìm tất cả khách hàng trong một trạng thái. |
-| `Mono<Long>` | 0 hoặc 1 giá trị số | Đếm document qua một API phù hợp. |
-| `Mono<Boolean>` | 0 hoặc 1 giá trị Boolean | Kiểm tra tồn tại. |
-| `Mono<Void>` | Không phát payload; dùng tín hiệu hoàn tất/lỗi | Hoàn tất lệnh xóa hoặc một bước không cần kết quả trả về. |
+| `Mono<Customer>` | 0 or 1 element | Fetch a customer by ID, save a document. |
+| `Flux<Customer>` | 0 to many elements | Find all customers in a given status. |
+| `Mono<Long>` | 0 or 1 numeric value | Count documents via an appropriate API. |
+| `Mono<Boolean>` | 0 or 1 Boolean value | Check existence. |
+| `Mono<Void>` | Emits no payload; signals completion/error | Complete a delete command or a step requiring no return value. |
 
-`Mono.empty()` không phát phần tử và kết thúc bình thường; `Mono.error(error)` kết thúc bằng lỗi; `Mono.just(customer)` phát đúng một phần tử rồi hoàn tất. Theo Reactive Streams, **`null` không phải một phần tử hợp lệ để phát qua `onNext`**. Vì vậy không được diễn giải `Mono.empty()` thành “document tồn tại nhưng một field JSON là null”; nó thường biểu thị **không có entity kết quả** của thao tác đọc.
+`Mono.empty()` emits no elements and completes normally; `Mono.error(error)` terminates with an error; `Mono.just(customer)` emits exactly one element and then completes. According to Reactive Streams, **`null` is not a valid element to emit via `onNext`**. Therefore, `Mono.empty()` must not be interpreted as "the document exists but a JSON field is null"; it typically represents **no result entity** for the read operation.
 
-### 2.2. Ba nhóm tín hiệu
+### 2.2. Three Signal Groups
 
 ```text
 Subscriber                     Publisher
    |-- subscribe ----------------->|
-   |<--------- onNext(customer) ---|   (0..N phần tử)
-   |<--------- onComplete ---------|   (thành công)
-      hoặc
-   |<--------- onError(error) -----|   (thất bại)
+   |<--------- onNext(customer) ---|   (0..N elements)
+   |<--------- onComplete ---------|   (success)
+      or
+   |<--------- onError(error) -----|   (failure)
 ```
 
-Một publisher kết thúc bằng **`onComplete` hoặc `onError`**, không phải cả hai. Việc huỷ subscription cũng khác với thành công; nó có thể ngừng tiêu thụ kết quả, nhưng không bảo đảm một tác vụ phía server đã được hoàn tác.
+A publisher terminates with either **`onComplete` or `onError`**, never both. Cancelling a subscription is also different from success; it may stop consuming results, but it does not guarantee that a server-side task has been rolled back.
 
-### 2.3. Reactive khác đồng bộ ở điểm nào?
+### 2.3. How Does Reactive Differ from Synchronous?
 
-| Đồng bộ/imperative | Reactive |
+| Synchronous/imperative | Reactive |
 | --- | --- |
-| `Customer findById(...)` hoặc `Optional<Customer>` | `Mono<Customer> findById(...)` |
+| `Customer findById(...)` or `Optional<Customer>` | `Mono<Customer> findById(...)` |
 | `List<Customer> findByStatus(...)` | `Flux<Customer> findByStatus(...)` |
-| Kết quả được chờ trên luồng gọi theo API blocking | Pipeline biểu diễn công việc bất đồng bộ, phát tín hiệu tới subscriber |
-| `try/catch` quanh thao tác đồng bộ | `onErrorResume`, `onErrorMap` hoặc xử lý tại subscriber/controller |
-| Có thể dùng `for` trên `List` sau khi tải | Dùng toán tử Reactor để biến đổi, giới hạn và kết hợp các publisher |
+| Result is awaited on the calling thread via a blocking API | Pipeline describes asynchronous work and emits signals to a subscriber |
+| `try/catch` around synchronous operations | `onErrorResume`, `onErrorMap`, or handling at the subscriber/controller |
+| Can loop with `for` over a `List` after loading | Uses Reactor operators to transform, limit, and combine publishers |
 
-Reactive giúp ứng dụng quản lý nhiều thao tác I/O đang chờ mà không giữ một thread chặn cho mỗi thao tác theo mô hình quen thuộc. Tuy nhiên, Couchbase Server vẫn phải đọc document, chạy SQL++, dùng index và truyền dữ liệu; reactive **không xóa chi phí database**.
+Reactive helps an application manage many in-flight I/O operations without holding one blocked thread per operation in the traditional model. However, Couchbase Server still has to read documents, execute SQL++, use indexes, and transfer data; reactive **does not eliminate database cost**.
 
-## 3. Chuẩn bị dependency và cấu hình
+## 3. Preparing Dependencies and Configuration
 
-Trong ứng dụng Spring Boot sử dụng stack reactive, dự án thường có dependency Spring Data Couchbase reactive và WebFlux khi cần HTTP reactive. Tên starter và phiên bản phải được kiểm tra theo **Spring Boot release/BOM** của chính ứng dụng.
+In a Spring Boot application using the reactive stack, the project typically includes the Spring Data Couchbase reactive dependency and WebFlux when reactive HTTP is needed. Starter names and versions must be verified against the application's own **Spring Boot release/BOM**.
 
-Ví dụ khai báo Gradle **minh họa**:
+**Illustrative** Gradle dependency declaration:
 
 ```groovy
 dependencies {
@@ -84,23 +84,23 @@ dependencies {
 }
 ```
 
-Không nên thêm song song nhiều bộ starter chỉ để “có đủ class”. Nếu dự án dùng Spring MVC/Servlet hoặc có cả reactive và blocking repository, cần xác định kiến trúc thực tế, cách tự động cấu hình, dependency được resolve và cách tránh chặn luồng xử lý reactive.
+Do not add multiple starter sets side by side just to "have all the classes." If the project uses Spring MVC/Servlet or mixes reactive and blocking repositories, determine the actual architecture, how auto-configuration behaves, which dependencies are resolved, and how to avoid blocking reactive processing threads.
 
-Thông tin cấu hình cần kiểm tra:
+Configuration details to verify:
 
-- Endpoint và quyền truy cập cluster; bucket mặc định ứng dụng sử dụng.
-- Scope và collection được annotation hoặc template/query options chọn.
-- Các converter, type discriminator và cách lưu JSON field.
-- Couchbase Java SDK version, cấu hình timeout và resource lifecycle.
-- Các secondary index cần cho truy vấn theo field.
-- Quy tắc query scan consistency khi vừa ghi rồi tìm theo field.
-- Quy tắc ghi TTL/CAS và transaction nếu nghiệp vụ yêu cầu.
+- Cluster endpoints and access credentials; the default bucket used by the application.
+- Scope and collection selected by annotations or template/query options.
+- Converters, type discriminators, and how JSON fields are stored.
+- Couchbase Java SDK version, timeout configuration, and resource lifecycle.
+- Secondary indexes required for field-based queries.
+- Query scan consistency rules when querying by field right after a write.
+- TTL/CAS write rules and transactions if required by business logic.
 
-**Lưu ý API theo phiên bản:** Các fluent method của `ReactiveCouchbaseTemplate` và cách cấu hình query options có thể khác nhau theo Spring Data Couchbase release. Những ví dụ template bên dưới chỉ rõ ý định và mẫu API phổ biến; trước khi copy vào dự án, cần đối chiếu interface thực tế của phiên bản đang sử dụng.
+**Version-specific API note:** The fluent methods of `ReactiveCouchbaseTemplate` and how query options are configured may vary across Spring Data Couchbase releases. The template examples below illustrate intent and common API patterns; before copying them into a project, verify the exact interfaces of the version in use.
 
-## 4. Mô hình document dùng trong bài
+## 4. Document Model Used in This Lesson
 
-Giả sử ứng dụng quản lý khách hàng đa tenant trong bucket `app`, scope `crm`, collection `customers`. Một document:
+Suppose an application manages multi-tenant customers in bucket `app`, scope `crm`, collection `customers`. A document:
 
 ```json
 {
@@ -113,9 +113,9 @@ Giả sử ứng dụng quản lý khách hàng đa tenant trong bucket `app`, s
 }
 ```
 
-Couchbase có document ID riêng, chẳng hạn `customer::tenant-a::C001`. ID này không cần là một field `id` trong nội dung JSON.
+Couchbase has a separate document ID, such as `customer::tenant-a::C001`. This ID does not need to be an `id` field inside the JSON body.
 
-Entity Java:
+Java entity:
 
 ```java
 package example.crm;
@@ -157,30 +157,30 @@ public class Customer {
     private Long version;
 
     protected Customer() {
-        // Dành cho document mapping.
+        // For document mapping.
     }
 
-    // Constructor nghiệp vụ, getters/setters được lược bỏ.
+    // Business constructors, getters/setters omitted.
 }
 ```
 
-Ở đây:
+Here:
 
-| Property Java | JSON/metadata |
+| Java Property | JSON/metadata |
 | --- | --- |
-| `id` | Document ID của Couchbase. |
+| `id` | Couchbase document ID. |
 | `tenantId` | JSON `tenant_id`. |
 | `customerCode` | JSON `customer_code`. |
 | `displayName` | JSON `display_name`. |
 | `status` | JSON `status`. |
 | `loyaltyPoints` | JSON `loyalty_points`. |
-| `version` với `@Version` | Metadata dùng cho optimistic locking/CAS theo Spring Data Couchbase và phiên bản cấu hình. |
+| `version` with `@Version` | Metadata used for optimistic locking/CAS according to Spring Data Couchbase and the configured version. |
 
-Với `@Version`, cần kiểm thử cách framework ánh xạ phiên bản/CAS và xử lý xung đột thực tế. **Không tự coi field version trong Java là một số thứ tự ghi nghiệp vụ** hoặc giả định nó được lưu thành trường JSON thông thường.
+With `@Version`, you need to test how the framework maps version/CAS and handles actual conflicts. **Do not assume the Java version field is a business write sequence number** or assume it is stored as a regular JSON field.
 
-## 5. ReactiveCouchbaseRepository: API theo kiểu repository
+## 5. ReactiveCouchbaseRepository: Repository-Style API
 
-Giao diện phổ biến để làm việc với document là:
+A common interface for working with documents is:
 
 ```java
 package example.crm;
@@ -205,9 +205,9 @@ public interface ReactiveCustomerRepository
 }
 ```
 
-`ReactiveCouchbaseRepository<Customer, String>` thể hiện entity type `Customer` và ID type `String`. Nó cung cấp các thao tác reactive kế thừa cho CRUD và cho phép khai báo một số truy vấn dẫn xuất.
+`ReactiveCouchbaseRepository<Customer, String>` specifies the entity type `Customer` and ID type `String`. It provides inherited reactive operations for CRUD and allows declaring several derived queries.
 
-Các API sử dụng thông thường:
+Typical API usage:
 
 ```java
 Mono<Customer> byId = repository.findById("customer::tenant-a::C001");
@@ -228,32 +228,32 @@ Mono<Void> deleted =
     repository.deleteById("customer::tenant-a::C001");
 ```
 
-Đoạn mã minh họa cách sử dụng **một đối tượng `repository` đã được inject**, không phải Java file độc lập. Các thao tác do repository kế thừa cần được kiểm tra chính xác theo API của phiên bản đang dùng.
+This snippet illustrates using **an injected `repository` instance**, not a standalone Java file. Inherited repository operations should be verified against the exact API of the version in use.
 
-### 5.1. Reactive CRUD và derived query khác đường truy cập
+### 5.1. Reactive CRUD and Derived Queries Use Different Access Paths
 
-`findById(id)` thường đọc qua **key-value** theo document ID; `findByTenantIdAndStatus(...)` thường được Spring Data Couchbase chuyển thành **SQL++** trên các field JSON. Vì vậy chúng có đặc điểm khác nhau về index và consistency:
+`findById(id)` typically reads via **key-value** by document ID; `findByTenantIdAndStatus(...)` is typically translated by Spring Data Couchbase into **SQL++** over JSON fields. As a result, they have different index and consistency characteristics:
 
 ```text
-findById(id)                      -> đọc theo key-value document ID
-findByTenantIdAndStatus(...)      -> SQL++ truy vấn field qua Query Service
+findById(id)                      -> key-value read by document ID
+findByTenantIdAndStatus(...)      -> SQL++ field query via Query Service
 ```
 
-`findAll()` cũng cần được đánh giá theo cách backend thực hiện; với collection lớn không nên gọi chỉ để tạo một danh sách UI, dù kết quả là `Flux`.
+`findAll()` must also be evaluated based on how the backend executes it; on a large collection it should not be called just to build a UI list, even though the return type is `Flux`.
 
-### 5.2. Derived query vẫn phụ thuộc phiên bản
+### 5.2. Derived Queries Still Depend on the Version
 
-Tên `findByTenantIdAndStatus` là dạng đơn giản và dễ hiểu. Với keyword nâng cao như `ContainingIgnoreCase`, `Between`, `TopN`, `IsNull`, `deleteBy` hoặc nested array, cần xác minh Spring Data Couchbase phiên bản đang sử dụng hỗ trợ đúng cú pháp và ngữ nghĩa.
+A name like `findByTenantIdAndStatus` is simple and easy to understand. For advanced keywords such as `ContainingIgnoreCase`, `Between`, `TopN`, `IsNull`, `deleteBy`, or nested arrays, verify that your Spring Data Couchbase version supports the exact syntax and semantics.
 
-**Đặc biệt:** parser tên phương thức của Spring Data Commons có thể hiểu một keyword trong khi Couchbase query creator không triển khai đầy đủ. Reactive không tự bổ sung hỗ trợ cho keyword chỉ vì publisher trả `Flux`.
+**Specifically:** Spring Data Commons' method-name parser may recognize a keyword even when the Couchbase query creator does not fully implement it. Being reactive does not automatically add keyword support just because the publisher returns `Flux`.
 
-### 5.3. Không lấy `findById` làm kiểm tra tenant
+### 5.3. Do Not Use `findById` as a Tenant Check
 
-Document ID của khách hàng có thể chứa mã tenant, nhưng chỉ dựa vào cấu trúc chuỗi ID từ request không đủ để áp dụng phân quyền. Khi có yêu cầu đa tenant, service phải kiểm tra quyền và đối chiếu tenant của document sau đọc hoặc chọn một API có ràng buộc tenant tường minh. Không để một endpoint `findById(id)` trở thành đường truy cập chéo tenant.
+A customer document ID may contain the tenant code, but relying solely on the ID string format from a request is not enough to enforce authorization. When multi-tenant isolation is required, the service must check permissions and verify the document's tenant after reading, or choose an API with explicit tenant constraints. Never let a `findById(id)` endpoint become a cross-tenant access path.
 
-## 6. Tạo pipeline reactive đúng cách
+## 6. Building Reactive Pipelines Properly
 
-Một service nhận repository qua constructor injection:
+A service receives the repository via constructor injection:
 
 ```java
 package example.crm;
@@ -292,20 +292,20 @@ public class CustomerService {
 }
 ```
 
-Đây là mô hình **compose rồi return**, không tự subscribe. Tầng nhận publisher (ví dụ Spring WebFlux controller hoặc một tác vụ có subscription được quản lý) chịu trách nhiệm tiêu thụ nó.
+This is the **compose and return** pattern, without subscribing inside the service. The layer receiving the publisher (for example, a Spring WebFlux controller or a task with a managed subscription) is responsible for consuming it.
 
-### 6.1. `map`, `flatMap` và `then`
+### 6.1. `map`, `flatMap`, and `then`
 
-Dùng `map` khi biến đổi đồng bộ một giá trị đã phát:
+Use `map` for a synchronous transformation of an emitted value:
 
 ```java
 Mono<String> label = repository.findById(id)
     .map(customer -> customer.toString());
 ```
 
-Trong ví dụ, `toString()` chỉ minh họa phép biến đổi; với hệ thống thực tế nên ánh xạ sang DTO hiển thị, tránh vô tình làm lộ toàn bộ field.
+In this example, `toString()` only illustrates a transformation; in real systems, map to a display DTO to avoid accidentally exposing all fields.
 
-Dùng `flatMap` khi bước tiếp theo trả một `Mono` khác:
+Use `flatMap` when the next step returns another `Mono`:
 
 ```java
 Mono<Customer> updated = repository.findById(id)
@@ -315,18 +315,18 @@ Mono<Customer> updated = repository.findById(id)
     .flatMap(customer -> repository.save(customer));
 ```
 
-Đoạn `save` trên cố tình lược bỏ thay đổi nghiệp vụ; khi triển khai, cần chỉnh property mong muốn và kiểm soát CAS trước khi ghi.
+The `save` snippet above intentionally omits business field updates; in production code, update the desired properties and control CAS before writing.
 
-Dùng `then` khi quan tâm thao tác hoàn tất chứ không cần payload trước đó:
+Use `then` when you care about operation completion rather than the previous payload:
 
 ```java
 Mono<Void> done = repository.deleteById(id)
     .then();
 ```
 
-`then()` không biến lỗi thành thành công; lỗi vẫn đi xuống pipeline nếu không bị một operator khác nuốt mất.
+`then()` does not turn an error into success; errors still propagate down the pipeline unless swallowed by another operator.
 
-### 6.2. Không gọi `subscribe()` bên trong service
+### 6.2. Do Not Call `subscribe()` Inside a Service
 
 Anti-pattern:
 
@@ -336,14 +336,14 @@ public void saveAndForget(Customer customer) {
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Service trả `void` trước khi biết thao tác ghi thành công hay thất bại.
-- Lỗi có thể bị bỏ qua hoặc khó liên hệ với request.
-- Không còn kiểm soát luồng huỷ, timeout và transaction context từ tầng gọi.
-- Khó kiểm thử outcome và thực hiện retry có chủ đích.
+- The service returns `void` before knowing whether the write succeeded or failed.
+- Errors can be silently ignored or become hard to correlate with the request.
+- You lose control over cancellation flow, timeouts, and transaction context from the caller.
+- It becomes difficult to test outcomes and perform intentional retries.
 
-Cách thích hợp:
+Proper approach:
 
 ```java
 public Mono<Customer> saveCustomer(Customer customer) {
@@ -351,9 +351,9 @@ public Mono<Customer> saveCustomer(Customer customer) {
 }
 ```
 
-Để framework hoặc một thành phần điều phối job có lifecycle rõ ràng quản lý subscription.
+Let the framework or a job orchestrator with a clear lifecycle manage the subscription.
 
-### 6.3. Tránh `block()` trong WebFlux
+### 6.3. Avoid `block()` in WebFlux
 
 Anti-pattern:
 
@@ -361,25 +361,25 @@ Anti-pattern:
 Customer c = repository.findById(id).block();
 ```
 
-`block()` chặn luồng hiện tại cho tới khi publisher kết thúc; trong đường xử lý request WebFlux, nó có thể làm mất lợi ích non-blocking và gây lỗi nếu chạy trên event-loop thread không cho phép blocking.
+`block()` blocks the current thread until the publisher terminates; on a WebFlux request-handling path, it defeats non-blocking benefits and can throw an error if executed on an event-loop thread that forbids blocking.
 
-Trong **test hoặc bước tích hợp biên** được kiểm soát, blocking có thể được sử dụng có cân nhắc, nhưng trong request reactive end-to-end nên truyền `Mono`/`Flux` đến controller hoặc tầng gọi tiếp theo.
+In **controlled tests or boundary integration steps**, blocking may be used carefully, but in end-to-end reactive requests you should pass `Mono`/`Flux` through to the controller or the next caller layer.
 
-## 7. ReactiveCouchbaseTemplate: API linh hoạt hơn repository
+## 7. ReactiveCouchbaseTemplate: A More Flexible API Than Repository
 
-`ReactiveCouchbaseTemplate` là công cụ Spring Data Couchbase cho các thao tác reactive theo mô hình template. Interface `ReactiveCouchbaseOperations` (khi được phiên bản sử dụng cung cấp) có thể được dùng để giảm phụ thuộc trực tiếp vào implementation.
+`ReactiveCouchbaseTemplate` is Spring Data Couchbase's template-model tool for reactive operations. The `ReactiveCouchbaseOperations` interface (when provided by the version in use) can be used to reduce direct coupling to the implementation.
 
-Template hữu ích khi:
+The template is useful when:
 
-- Không muốn tạo một repository method riêng cho nhiều tổ hợp điều kiện.
-- Muốn sử dụng **fluent API** cho thao tác theo ID, truy vấn theo criteria hoặc thay đổi dạng dữ liệu trả về.
-- Cần phối hợp query options, mapping và biểu thức truy vấn linh hoạt hơn một tên derived query.
-- Cần định nghĩa ranh giới cụ thể giữa truy vấn theo field và thao tác key-value.
-- Muốn giữ các truy vấn SQL++ phức tạp trong một lớp truy cập dữ liệu có thể kiểm thử.
+- You do not want to create a separate repository method for many filter combinations.
+- You want a **fluent API** for ID operations, criteria-based queries, or changing the return data shape.
+- You need to combine query options, mapping, and query expressions more flexibly than a derived query name allows.
+- You need clear boundaries between field queries and key-value operations.
+- You want to keep complex SQL++ queries inside a testable data access layer.
 
-### 7.1. Hai ví dụ thao tác theo ID với template
+### 7.1. Two Examples of ID Operations with Template
 
-Mẫu fluent API của các phiên bản Spring Data Couchbase hỗ trợ những cách gọi gần dạng sau:
+The fluent API pattern across Spring Data Couchbase versions supports calls similar to the following:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -399,12 +399,12 @@ public class CustomerTemplateReader {
 }
 ```
 
-API chính xác và signature của `findById(...).one(...)` phải được đối chiếu với **Spring Data Couchbase phiên bản dự án**. Mục tiêu của ví dụ là cho thấy template vẫn trả một publisher chứ không tự tải dữ liệu đồng bộ.
+The exact API and signature of `findById(...).one(...)` must be verified against **the project's Spring Data Couchbase version**. The goal of this example is to show that the template still returns a publisher rather than loading data synchronously.
 
-Các thao tác ghi theo ID có thể được trình bày trong cùng phong cách fluent:
+Write operations by ID can be expressed in the same fluent style:
 
 ```java
-// Mẫu API minh họa; kiểm tra release đang chạy.
+// Illustrative API pattern; check your running release.
 Mono<Customer> inserted =
     template.insertById(Customer.class).one(newCustomer);
 
@@ -412,16 +412,16 @@ Mono<Customer> upserted =
     template.upsertById(Customer.class).one(existingCustomer);
 ```
 
-Hai lời gọi trên **không đồng nghĩa** về chính sách dữ liệu:
+These two calls are **not synonymous** in data policy:
 
-- **Insert** có ý định chỉ tạo document mới; khi ID đã tồn tại, API phù hợp phải báo xung đột.
-- **Upsert** có ý định tạo nếu chưa có hoặc cập nhật nếu có; không phù hợp làm cơ chế uniqueness khi nghiệp vụ cần chặn ghi đè.
+- **Insert** intends only to create a new document; when the ID already exists, the appropriate API must report a conflict.
+- **Upsert** intends to create if absent or update if present; it is unsuitable as a uniqueness mechanism when business rules must prevent overwriting.
 
-Khi thao tác với document nhạy cảm, cần xác định rõ insert-only, replace/update có CAS và các điều kiện nghiệp vụ. Không dùng upsert tùy tiện chỉ vì code ngắn.
+When working with sensitive documents, explicitly decide between insert-only, replace/update with CAS, and business preconditions. Do not use upsert carelessly just because the code is shorter.
 
-### 7.2. Truy vấn qua template
+### 7.2. Querying via Template
 
-Một mẫu truy vấn theo property dùng criteria trong những phiên bản hỗ trợ fluent query:
+A criteria-based property query pattern in versions supporting fluent queries:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -449,32 +449,32 @@ public class CustomerTemplateSearch {
 }
 ```
 
-Ví dụ trên thể hiện một mẫu API thông dụng; **kiểm tra import, fluent method và cách mapping tên property theo bản Spring Data Couchbase thực tế** trước khi biên dịch. Một số release có biến thể cấu hình hoặc đặt query options khác nhau.
+This example shows a common API pattern; **verify imports, fluent methods, and property name mapping against your actual Spring Data Couchbase version** before compiling. Some releases have configuration variants or set query options differently.
 
-Cách sử dụng template và repository có thể tạo cùng ý định `status = ?`, nhưng không được giả định **SQL++ sinh ra giống hệt** về projection, discriminator, index hints hoặc consistency. Hãy kiểm tra query thực tế và kết quả integration test.
+Using template and repository can express the same `status = ?` intent, but do not assume **the generated SQL++ is identical** in projections, discriminators, index hints, or consistency. Inspect the actual query and integration test results.
 
-## 8. Repository hay template: chọn theo bài toán
+## 8. Repository or Template: Choose by Problem
 
-| Tình huống | Ưu tiên xem xét | Lý do |
+| Scenario | Prefer considering | Reason |
 | --- | --- | --- |
-| CRUD theo document ID | `ReactiveCouchbaseRepository` | API ngắn, hợp đồng rõ. |
-| Truy vấn đơn giản theo vài field cố định | Repository derived query | Giảm SQL++/boilerplate. |
-| Một vài truy vấn ổn định cần `@Query` | Repository với method tường minh | Tập trung contract của use case. |
-| Nhiều bộ lọc tùy chọn theo request | `ReactiveCouchbaseTemplate`/query builder | Dễ kiểm soát cấu trúc predicate động. |
-| Thao tác by-ID với lựa chọn insert/upsert/replace rõ | Template hoặc SDK KV API | Phân biệt semantics mutation và CAS. |
-| Truy vấn SQL++ có `ANY`, `UNNEST`, projection, aggregate | Template/query API hoặc `@Query` phù hợp | Tránh tên method quá dài và sai nhóm. |
-| FTS, truy vấn SDK đặc thù hoặc diagnostics chuyên sâu | API phù hợp của Couchbase SDK | Dùng đúng engine và options cần thiết. |
-| Nghiệp vụ nhiều document cần transaction | Transaction API tương thích với SDK/Spring Data | Reactive API đơn thuần không tự cấp atomicity. |
+| CRUD by document ID | `ReactiveCouchbaseRepository` | Concise API, clear contract. |
+| Simple queries on a few fixed fields | Repository derived query | Reduces SQL++/boilerplate. |
+| A few stable queries needing `@Query` | Repository with explicit methods | Centralizes the use case contract. |
+| Many optional request filters | `ReactiveCouchbaseTemplate`/query builder | Easy to control dynamic predicate structure. |
+| By-ID operations with explicit insert/upsert/replace | Template or SDK KV API | Distinguishes mutation semantics and CAS. |
+| SQL++ queries with `ANY`, `UNNEST`, projections, aggregates | Template/query API or appropriate `@Query` | Avoids overly long and misleading method names. |
+| FTS, SDK-specific queries, or deep diagnostics | Appropriate Couchbase SDK API | Uses the right engine and required options. |
+| Multi-document operations needing transactions | Transaction API compatible with SDK/Spring Data | Reactive APIs alone do not provide atomicity. |
 
-Không nhất thiết phải chọn **chỉ một**. Repository có thể xử lý CRUD chuẩn, còn một thành phần đọc chuyên biệt dùng template cho truy vấn nghiệp vụ phức tạp. Tuy nhiên, tránh tạo hai cách truy vấn trùng nghĩa nhưng trả kết quả khác nhau do mapping, consistency hoặc tenant scope.
+You do not have to pick **only one**. A repository can handle standard CRUD, while a dedicated read component uses the template for complex business queries. However, avoid creating two semantically identical query paths that return different results due to mapping, consistency, or tenant scoping.
 
-### 8.1. Không dùng template để bỏ qua chính sách tenant
+### 8.1. Do Not Use Template to Bypass Tenant Policy
 
-Nếu repository đã có `findByTenantIdAndStatus`, khi viết lại bằng template phải **giữ điều kiện tenant từ context xác thực**. Một câu query chỉ lọc `status` có thể trả document của mọi tenant. Bảo mật không được dựa vào việc người gọi “thường sẽ tự nhớ thêm điều kiện”.
+If the repository already has `findByTenantIdAndStatus`, rewriting it with the template must **retain the tenant condition from the authenticated context**. A query filtering only on `status` can return documents across all tenants. Security must never rely on callers "usually remembering to add the filter."
 
-## 9. SQL++ của Couchbase trong luồng reactive
+## 9. Couchbase SQL++ in Reactive Flows
 
-Giả sử repository có:
+Suppose a repository defines:
 
 ```java
 Flux<Customer> findByTenantIdAndStatus(
@@ -483,7 +483,7 @@ Flux<Customer> findByTenantIdAndStatus(
 );
 ```
 
-Logic SQL++ minh họa:
+Illustrative SQL++ logic:
 
 ```sql
 SELECT c.*
@@ -492,22 +492,22 @@ WHERE c.`tenant_id` = $tenantId
   AND c.`status` = $status;
 ```
 
-Đây là **ý định** chứ không phải nguyên văn query được Spring Data Couchbase gửi. Thư viện có thể thêm metadata ID/CAS, discriminator và placeholders theo phiên bản.
+This represents the **intent**, not the literal query sent by Spring Data Couchbase. The library may add ID/CAS metadata, discriminators, and placeholders depending on the version.
 
-Cần phân biệt:
+Note the distinction:
 
-| Thao tác | Đường backend điển hình | Yêu cầu thường gặp |
+| Operation | Typical backend path | Common requirements |
 | --- | --- | --- |
-| `findById(id)` | Key-value theo ID | ID đúng, quyền đọc, consistency của KV. |
-| `findByTenantIdAndStatus(...)` | SQL++ Query Service | Secondary index, binding, query scan consistency. |
-| Template query theo `Criteria` | SQL++ theo fluent API | Index, projection/mapping, tập điều kiện đúng. |
-| Lấy theo mảng và điều kiện tổng hợp | SQL++/FTS/API thích hợp | Index phù hợp và ngữ nghĩa dữ liệu phức tạp. |
+| `findById(id)` | Key-value by ID | Correct ID, read permission, KV consistency. |
+| `findByTenantIdAndStatus(...)` | SQL++ Query Service | Secondary index, bindings, query scan consistency. |
+| Template query by `Criteria` | SQL++ via fluent API | Index, projection/mapping, accurate predicate set. |
+| Array lookups and aggregations | SQL++/FTS/appropriate API | Proper index and complex data semantics. |
 
-Truy cập reactive **không có nghĩa mọi phép đọc đều qua cùng một API Couchbase**. Lỗi `findById` thấy document nhưng truy vấn theo status không thấy ngay có thể đến từ **độ trễ cập nhật index**, không phải vì Reactor đã bỏ một phần tử.
+Reactive access **does not mean every read goes through the same Couchbase API**. A bug where `findById` sees a document while querying by status does not immediately see it can come from **index update lag**, not because Reactor dropped an element.
 
-### 9.1. Index minh họa
+### 9.1. Illustrative Index
 
-Giả sử ứng dụng có điều kiện type discriminator qua `_class`, một index có thể cân nhắc:
+Suppose the application includes a type discriminator condition via `_class`; one index to consider is:
 
 ```sql
 CREATE INDEX ix_customer_type_tenant_status
@@ -518,7 +518,7 @@ ON `app`.`crm`.`customers` (
 );
 ```
 
-Index này chỉ minh họa: Spring Data có thể dùng discriminator khác hoặc cấu hình không giống `_class`. Phải lấy SQL++ thực tế, kiểm tra index, phân bố dữ liệu và `EXPLAIN` trước khi áp dụng.
+This index is illustrative only: Spring Data may use a different discriminator or a configuration without `_class`. You must capture the actual SQL++, check indexes, data distribution, and `EXPLAIN` before applying it.
 
 ```sql
 EXPLAIN
@@ -528,19 +528,19 @@ WHERE c.`tenant_id` = "tenant-a"
   AND c.`status` = "ACTIVE";
 ```
 
-Ngay cả khi backend trả `Flux`, server vẫn phải scan/fetch các document. Hãy kiểm tra index được chọn, số phần tử quét và lượng dữ liệu truyền, không chỉ đo thời gian subscription ở Java.
+Even when the backend returns a `Flux`, the server still has to scan/fetch the documents. Inspect the selected index, number of scanned items, and data transfer volume, rather than measuring only Java subscription time.
 
-## 10. Kết quả rỗng và lỗi: thiết kế hợp đồng rõ ràng
+## 10. Empty Results and Errors: Designing a Clear Contract
 
-### 10.1. Không có document là hoàn tất rỗng
+### 10.1. Missing Document Is Empty Completion
 
-Với thao tác:
+For the operation:
 
 ```java
 Mono<Customer> result = repository.findById(id);
 ```
 
-Nếu ID không tồn tại, hành vi phổ biến là `Mono.empty()` chứ không phải phát ra `null`. Ở tầng API có thể chuyển tình huống này thành một lỗi nghiệp vụ hoặc HTTP 404.
+If the ID does not exist, the standard behavior is `Mono.empty()` rather than emitting `null`. At the API layer, this can be translated into a domain error or HTTP 404.
 
 ```java
 import java.util.NoSuchElementException;
@@ -548,26 +548,26 @@ import reactor.core.publisher.Mono;
 
 Mono<Customer> required = repository.findById(id)
     .switchIfEmpty(Mono.error(
-        new NoSuchElementException("Không tìm thấy customer")
+        new NoSuchElementException("Customer not found")
     ));
 ```
 
-Không sử dụng `defaultIfEmpty(null)`: Reactive Streams không cho phép phát giá trị `null`.
+Do not use `defaultIfEmpty(null)`: Reactive Streams does not allow emitting `null`.
 
-### 10.2. Lỗi database không phải “không có dữ liệu”
+### 10.2. Database Errors Are Not "No Data"
 
 Anti-pattern:
 
 ```java
-// Nguy hiểm: che cả lỗi query/index/network thành danh sách rỗng.
+// Dangerous: masks query/index/network failures as an empty list.
 Flux<Customer> customers = repository
     .findByTenantIdAndStatus(tenantId, "ACTIVE")
     .onErrorResume(error -> Flux.empty());
 ```
 
-Nó khiến UI thấy “không có khách hàng” dù Couchbase có thể bị timeout hoặc lỗi index.
+This makes the UI show "no customers" even though Couchbase may be timing out or encountering an index error.
 
-Thay vào đó, phân loại lỗi dựa trên khả năng phục hồi thực tế, log/metric có kiểm soát và trả lỗi phù hợp:
+Instead, classify errors based on actual recoverability, log/record metrics in a controlled way, and return an appropriate error:
 
 ```java
 Flux<Customer> customers = repository
@@ -575,39 +575,39 @@ Flux<Customer> customers = repository
     .doOnError(error -> metricsRecorder.recordQueryFailure(error));
 ```
 
-`metricsRecorder` là **đối tượng minh họa cần được ứng dụng triển khai**, không phải API có sẵn của Spring Data Couchbase. `doOnError` chỉ quan sát lỗi, không “nuốt” lỗi hoặc thay thế chính sách phục hồi.
+`metricsRecorder` is **an illustrative object to be implemented by the application**, not a built-in Spring Data Couchbase API. `doOnError` only observes the error; it does not swallow errors or replace a recovery policy.
 
-### 10.3. Retry không phải lúc nào cũng an toàn
+### 10.3. Retries Are Not Always Safe
 
-Với truy vấn đọc idempotent, retry có thể chấp nhận được nếu giới hạn số lần, thời gian và phân loại lỗi tạm thời. Với **ghi/xóa**, retry mù quáng có thể dẫn tới ghi lặp, xung đột CAS hoặc xử lý nghiệp vụ hai lần nếu thao tác trước đã hoàn tất ở server nhưng phản hồi bị mất.
+For idempotent read queries, retrying can be acceptable when bounded by retry count, duration, and transient error classification. For **writes/deletes**, blind retries can cause duplicate writes, CAS conflicts, or double business processing if the earlier operation already completed on the server while the response was lost.
 
-Một quy tắc an toàn: chỉ retry theo cơ chế mà operation/SDK phiên bản cho phép, có **idempotency** hoặc điều kiện xác nhận trạng thái cuối cùng. Không gắn `retry()` vô hạn vào mọi publisher.
+A safe rule: only retry according to mechanisms allowed by the operation/SDK version, with **idempotency** or conditions confirming final state. Never attach an unbounded `retry()` to every publisher.
 
-## 11. Kết hợp thao tác và xử lý đồng thời
+## 11. Composing Operations and Handling Concurrency
 
-### 11.1. `map` không dùng cho lời gọi reactive bên trong
+### 11.1. Do Not Use `map` for Inner Reactive Calls
 
-Không nên viết:
+Avoid writing:
 
 ```java
 Mono<Mono<Customer>> nested = repository.findById(id)
     .map(customer -> repository.save(customer));
 ```
 
-Mã trên tạo **publisher lồng publisher**, không phải một luồng trả `Mono<Customer>` của save được phối hợp tự động.
+The code above creates **a publisher nested inside a publisher**, not a coordinated stream returning the `Mono<Customer>` from save.
 
-Dùng `flatMap` khi callback trả publisher:
+Use `flatMap` when the callback returns a publisher:
 
 ```java
 Mono<Customer> saved = repository.findById(id)
     .flatMap(customer -> repository.save(customer));
 ```
 
-Ví dụ bỏ qua bước thay đổi nghiệp vụ, nhằm minh họa hình dạng kiểu. Khi sửa thông tin thật, cần xử lý optimistic locking/version.
+This example omits business modifications to illustrate the type shape. When updating real data, handle optimistic locking/versioning.
 
-### 11.2. `flatMap` có thể chạy nhiều công việc đồng thời
+### 11.2. `flatMap` Can Run Multiple Tasks Concurrently
 
-Giả sử một luồng ID cần đọc nhiều document:
+Suppose a stream of IDs needs to fetch multiple documents:
 
 ```java
 Flux<String> ids = Flux.just(
@@ -618,31 +618,31 @@ Flux<String> ids = Flux.just(
 
 Flux<Customer> customers = ids.flatMap(
     repository::findById,
-    4 // Giới hạn số inner publisher đang xử lý đồng thời.
+    4 // Limit the number of concurrently active inner publishers.
 );
 ```
 
-`flatMap` có thể **thay đổi thứ tự phát kết quả** so với thứ tự ID đầu vào. Nếu cần giữ thứ tự, cân nhắc `concatMap` hoặc `flatMapSequential` và kiểm tra trade-off hiệu năng.
+`flatMap` can **change the emission order** compared to the input ID order. If ordering must be preserved, consider `concatMap` or `flatMapSequential` and evaluate the performance trade-off.
 
-Giới hạn concurrency phải xuất phát từ tải Couchbase, giới hạn kết nối, tài nguyên ứng dụng và mục tiêu độ trễ. Không tự đặt concurrency vài trăm cho một job ghi hàng loạt rồi cho rằng reactive sẽ làm server chịu tải tốt hơn.
+The concurrency limit must be derived from Couchbase load, connection limits, application resources, and latency targets. Do not arbitrarily set concurrency to hundreds for a bulk write job assuming reactive will make the server handle load better.
 
-### 11.3. Không viết quy trình read-modify-save thiếu xử lý cạnh tranh
+### 11.3. Do Not Write Read-Modify-Save Without Concurrency Control
 
 ```java
 Mono<Customer> changed = repository.findById(id)
     .flatMap(customer -> {
-        // Cập nhật property nghiệp vụ ở đây.
+        // Update business properties here.
         return repository.save(customer);
     });
 ```
 
-Hai request có thể cùng đọc một document, cùng thay đổi rồi cùng save. Nếu cần bảo vệ khỏi lost update, sử dụng `@Version`/CAS và xử lý xung đột phù hợp với Spring Data Couchbase/SDK. Một pipeline reactive liên tiếp chỉ xác định **thứ tự trong pipeline của chính request**, không tự khóa document trước request khác.
+Two requests can read the same document, modify it concurrently, and both save. If you need protection against lost updates, use `@Version`/CAS and handle conflicts according to Spring Data Couchbase/SDK. A sequential reactive pipeline only defines **ordering within that single request's pipeline**; it does not lock the document against other requests.
 
-## 12. Backpressure và giới hạn kết quả
+## 12. Backpressure and Limiting Results
 
-**Backpressure** cho phép subscriber điều tiết nhu cầu nhận phần tử, nhưng phải hiểu rằng các tầng bên dưới có thể có buffering, network và kế hoạch thực thi riêng. `Flux` không đảm bảo Query Service chỉ đọc đúng số document mà subscriber vừa yêu cầu.
+**Backpressure** allows a subscriber to regulate demand for elements, but remember that underlying layers can have their own buffering, network behavior, and execution plans. `Flux` does not guarantee that the Query Service reads only the exact number of documents the subscriber just requested.
 
-Ví dụ:
+Example:
 
 ```java
 Flux<Customer> preview = repository
@@ -650,32 +650,32 @@ Flux<Customer> preview = repository
     .take(10);
 ```
 
-`take(10)` giới hạn số phần tử **phát tới subscriber** trong pipeline. Nó **không chứng minh** SQL++ có `LIMIT 10` hoặc index chỉ scan đúng 10 document. Nếu backend đã chạy truy vấn trả nhiều bản ghi, ứng dụng vẫn có thể chịu chi phí đáng kể trước khi huỷ.
+`take(10)` limits the number of elements **emitted to the subscriber** in the pipeline. It **does not prove** that SQL++ has `LIMIT 10` or that the index scanned only 10 documents. If the backend already executed a query returning many records, the application can still incur significant cost before cancelling.
 
-Để tối ưu cả database, nên:
+To optimize the database side as well, you should:
 
-1. Định nghĩa **điều kiện lọc đủ chọn lọc**.
-2. Yêu cầu **giới hạn ở phía query** bằng API được phiên bản hỗ trợ.
-3. Dùng `ORDER BY` có khóa phụ xác định nếu chọn “10 bản ghi đầu”.
-4. Kiểm tra index và `EXPLAIN`.
-5. Chỉ sau đó dùng `Flux` để tiêu thụ kết quả phù hợp.
+1. Define **sufficiently selective filter predicates**.
+2. Request **a query-side limit** using an API supported by your version.
+3. Use `ORDER BY` with a deterministic tie-breaker key when picking "the first 10 records."
+4. Check indexes and `EXPLAIN`.
+5. Only then use `Flux` to consume the bounded results appropriately.
 
-### 12.1. `TopN` và `Pageable` trên repository reactive
+### 12.1. `TopN` and `Pageable` on Reactive Repositories
 
-Có thể thử một chữ ký derived query mang ý định giới hạn:
+You can try a derived query signature expressing a limit intent:
 
 ```java
-// Kiểm tra hỗ trợ keyword TopN ở bản Spring Data Couchbase thực tế.
+// Check TopN keyword support in your actual Spring Data Couchbase version.
 Flux<Customer> findTop10ByTenantIdAndStatusOrderByCustomerCodeAsc(
     String tenantId,
     String status
 );
 ```
 
-Dạng nhận `Pageable` cũng có thể được xem xét theo API được phiên bản cung cấp:
+A form accepting `Pageable` can also be evaluated according to the API provided by your version:
 
 ```java
-// Kiểm tra hỗ trợ tham số Pageable trong repository reactive.
+// Check Pageable parameter support in reactive repositories.
 Flux<Customer> findByTenantIdAndStatus(
     String tenantId,
     String status,
@@ -683,77 +683,77 @@ Flux<Customer> findByTenantIdAndStatus(
 );
 ```
 
-Không mặc định `Mono<Page<Customer>>` là một kiểu trả về derived query reactive được hỗ trợ giống repository imperative. Trong nhiều mô hình reactive, tổng số kết quả được lấy bằng một publisher đếm **riêng** nếu ứng dụng cần tổng số.
+Do not assume `Mono<Page<Customer>>` is a supported reactive derived query return type just like in imperative repositories. In many reactive designs, the total count is fetched by a **separate** count publisher when the application needs a total.
 
-### 12.2. Tránh phân trang không có thứ tự
+### 12.2. Avoid Unordered Pagination
 
-SQL++ không cam kết thứ tự document nếu không có `ORDER BY`. Với phân trang offset, nên dùng sort có khóa phụ xác định; với tập dữ liệu rất lớn, cân nhắc keyset/cursor theo khả năng API.
+SQL++ does not guarantee document ordering without `ORDER BY`. For offset pagination, use a sort with a deterministic secondary key; for very large datasets, consider keyset/cursor pagination depending on API capabilities.
 
-Reactive không tạo snapshot bất biến giữa hai request. Document có thể được thêm, xóa, cập nhật hoặc hết TTL giữa các lần lấy trang.
+Reactive does not create an immutable snapshot between two requests. Documents can be added, deleted, updated, or expire via TTL between page fetches.
 
-## 13. SQL++ scan consistency và dữ liệu vừa ghi
+## 13. SQL++ Scan Consistency and Freshly Written Data
 
-Trường hợp dễ gây nhầm:
+A common source of confusion:
 
 ```text
-repository.save(customer)       -> complete thành công
-repository.findById(id)         -> có thể thấy document theo key-value
-repository.findByStatus(...)    -> SQL++/index có thể chưa thấy ngay
+repository.save(customer)       -> completes successfully
+repository.findById(id)         -> can see the document via key-value
+repository.findByStatus(...)    -> SQL++/index may not see it immediately
 ```
 
-Couchbase cập nhật index phục vụ truy vấn theo field qua một đường xử lý khác với KV. Với query scan consistency không đợi các mutation mới nhất, kết quả SQL++ có thể chưa phản ánh thay đổi vừa ghi.
+Couchbase updates indexes serving field queries through a different processing path than KV. With a query scan consistency that does not wait for the latest mutations, SQL++ results may not yet reflect freshly written changes.
 
-Một pipeline:
+A pipeline:
 
 ```java
 Mono<Customer> savedThenRead = repository.save(customer)
     .flatMap(saved -> repository.findById(saved.getId()));
 ```
 
-có thứ tự **save hoàn tất rồi mới đọc bằng ID**. Nhưng nếu thay `findById` bằng `findByStatus`, việc nối bằng `flatMap` **không tự buộc index chờ cập nhật**.
+has the order **save completes before reading by ID**. However, if you replace `findById` with `findByStatus`, chaining with `flatMap` **does not force the index to wait for updates**.
 
-Khi nghiệp vụ cần read-your-own-write qua query, đánh giá scan consistency phù hợp, ví dụ mức tương đương `REQUEST_PLUS` nếu phiên bản SDK/Spring Data hỗ trợ. Mức nhất quán mạnh hơn có thể làm tăng thời gian chờ; lựa chọn phải dựa trên yêu cầu thực tế, không chỉ để test “dễ pass”.
+When business logic requires read-your-own-write via queries, evaluate an appropriate scan consistency, such as the equivalent of `REQUEST_PLUS` if supported by your SDK/Spring Data version. Stronger consistency can increase wait latency; the choice must be driven by actual requirements, not just to make tests "pass easily."
 
-### 13.1. Cần phân biệt ba nguồn kết quả thay đổi
+### 13.1. Distinguish Three Sources of Changing Results
 
-- **Index lag:** document đã ghi nhưng SQL++ chưa thấy ở mức consistency đang dùng.
-- **TTL:** document đã hết hạn, nên có thể không còn tồn tại.
-- **Đồng thời:** document bị update/delete trong lúc pipeline chạy.
+- **Index lag:** the document was written, but SQL++ does not see it yet at the current consistency level.
+- **TTL:** the document has expired, so it may no longer exist.
+- **Concurrency:** the document was updated/deleted while the pipeline was running.
 
-Không có một toán tử Reactor nào tự sửa cả ba vấn đề này. Cần kiểm tra JSON, query options, mutation outcome và thời điểm thực thi.
+No Reactor operator fixes all three issues automatically. You must check JSON data, query options, mutation outcomes, and execution timing.
 
-## 14. TTL, CAS và transaction trong reactive
+## 14. TTL, CAS, and Transactions in Reactive
 
 ### 14.1. TTL/expiration
 
-TTL là thuộc tính vòng đời document ở Couchbase. Một customer hết hạn có thể khiến `findById` hoặc query theo field hoàn tất rỗng ngay cả khi logic Java không đổi.
+TTL is a document lifecycle property in Couchbase. An expired customer can cause `findById` or field queries to complete empty even when Java logic has not changed.
 
-Khi create/update document bằng template hoặc repository, phải kiểm tra cách cấu hình expiration của entity, bucket/collection và SDK theo phiên bản. Không giả định `save` sẽ tự giữ nguyên TTL trong mọi loại ghi; chính sách expiration cần được kiểm thử riêng trong đường mutation đang dùng.
+When creating/updating documents via template or repository, check how expiration is configured on the entity, bucket/collection, and SDK for your version. Do not assume `save` automatically preserves TTL across every write path; expiration policy must be tested specifically on the mutation path in use.
 
-### 14.2. CAS và optimistic locking
+### 14.2. CAS and Optimistic Locking
 
-Couchbase dùng **CAS** để phát hiện document đã bị sửa giữa hai thời điểm. Spring Data Couchbase có thể ánh xạ optimistic locking qua `@Version` như trong entity ví dụ.
+Couchbase uses **CAS** to detect whether a document was modified between two points in time. Spring Data Couchbase can map optimistic locking via `@Version` as shown in the example entity.
 
-Nếu hai subscriber đọc cùng một `Customer` và cùng thực hiện update:
+If two subscribers read the same `Customer` and both perform an update:
 
 ```text
 A: read version V1
 B: read version V1
-A: save -> thành công, version thay đổi
-B: save với version cũ -> có thể bị từ chối do xung đột
+A: save -> succeeds, version changes
+B: save with old version -> may be rejected due to conflict
 ```
 
-Cần xác minh cơ chế optimistic locking và exception chính xác trên phiên bản ứng dụng. Không retry xung đột bằng cách gửi lại object cũ vô hạn; hãy quyết định nghiệp vụ có cho phép đọc lại và áp dụng thay đổi một lần nữa hay không.
+Verify the exact optimistic locking mechanism and exception in your application's version. Do not retry conflicts by resending the stale object endlessly; decide whether business rules allow re-reading and re-applying the change.
 
-### 14.3. Transaction reactive
+### 14.3. Reactive Transactions
 
-Một pipeline `repository.findById(id).flatMap(repository::save)` **không tự tạo transaction**. Tương tự, `zip`, `then` hoặc `concatMap` là toán tử phối hợp publisher, không tự bảo đảm tính nguyên tử của các mutation trên Couchbase.
+A pipeline like `repository.findById(id).flatMap(repository::save)` **does not create a transaction**. Similarly, `zip`, `then`, or `concatMap` are publisher coordination operators; they do not automatically guarantee atomicity across Couchbase mutations.
 
-Nếu nghiệp vụ cần thay đổi nguyên tử nhiều document, phải dùng transaction API mà **Couchbase SDK và Spring Data Couchbase đúng phiên bản** hỗ trợ trong ngữ cảnh reactive, với giới hạn về thời gian, kích thước và thao tác được phép. Không tự gắn `@Transactional` rồi giả định mọi publisher và DML đều tham gia cùng một transaction.
+If business logic requires atomic multi-document changes, use the transaction API supported by **your exact Couchbase SDK and Spring Data Couchbase versions** in a reactive context, within the allowed limits on duration, size, and operations. Do not add `@Transactional` and assume every publisher and DML operation joins the same transaction.
 
-## 15. Thiết kế WebFlux controller không chặn
+## 15. Designing Non-Blocking WebFlux Controllers
 
-Nếu dùng Spring WebFlux, controller có thể trả thẳng publisher:
+When using Spring WebFlux, a controller can return the publisher directly:
 
 ```java
 package example.crm;
@@ -786,20 +786,20 @@ public class CustomerController {
 }
 ```
 
-Ví dụ chỉ minh họa chuỗi publisher và HTTP 404. Trong hệ thống thật:
+This example only illustrates publisher chaining and HTTP 404. In a real system:
 
-- Phải áp dụng xác thực/phân quyền tenant, không cho ID bất kỳ truy cập chéo tenant.
-- Không trả nguyên entity chứa trường nội bộ hoặc CAS/version nếu API chỉ cần một số field.
-- Chuyển lỗi Couchbase thành HTTP response theo chính sách, không che lỗi hệ thống thành 404.
-- Thêm timeout và giới hạn tải phù hợp, có quan sát request ID/trace.
+- Enforce tenant authentication/authorization so an arbitrary ID cannot access another tenant's data.
+- Do not return the raw entity containing internal fields or CAS/version if the API only needs specific fields.
+- Map Couchbase errors to HTTP responses according to policy; do not mask system errors as 404.
+- Add appropriate timeouts and load limits, with request ID/trace observability.
 
-Controller không cần `subscribe()` hay `block()` để “kích hoạt query”; WebFlux quản lý subscription khi trả response.
+The controller does not need `subscribe()` or `block()` to "trigger the query"; WebFlux manages the subscription when writing the response.
 
-## 16. Kiểm thử với StepVerifier
+## 16. Testing with StepVerifier
 
-Project Reactor cung cấp `StepVerifier` để kiểm tra các tín hiệu mà publisher phát. Với reactive repository, test không chỉ cần kiểm tra một Java object, mà còn phải xác minh **publisher hoàn tất hay báo lỗi**.
+Project Reactor provides `StepVerifier` to assert the signals emitted by a publisher. For reactive repositories, tests must not only check a Java object, but also verify **whether the publisher completes or signals an error**.
 
-Ví dụ giả định một customer đã được seed với ID xác định:
+The example assumes a customer has been seeded with a known ID:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -835,11 +835,11 @@ class ReactiveCustomerRepositoryIT {
 }
 ```
 
-Ví dụ này là **khung integration test**, không phải test tự chạy được nếu chưa có test cluster, index, seed/cleanup fixture và cấu hình Spring Boot phù hợp. Phải dùng collection test riêng, không ghi/xóa dữ liệu sản xuất.
+This example is an **integration test skeleton**, not a self-contained test that can run without a test cluster, indexes, seed/cleanup fixtures, and proper Spring Boot configuration. Always use a dedicated test collection; never write to or delete production data.
 
-### 16.1. Test lỗi và mutation outcome
+### 16.1. Testing Errors and Mutation Outcomes
 
-Ví dụ kiểm tra publisher phát lỗi:
+Example verifying a publisher emits an error:
 
 ```java
 StepVerifier.create(
@@ -851,60 +851,60 @@ StepVerifier.create(
     .verify();
 ```
 
-Đây là test Reactor **thuần** minh họa cách bắt lỗi, không chứng minh Couchbase sẽ trả `IllegalStateException` trong một tình huống cụ thể. Với lỗi database thật, assert loại exception đã quan sát được từ phiên bản SDK/mapper đang dùng.
+This is a **pure** Reactor test illustrating error assertions; it does not prove that Couchbase throws `IllegalStateException` in a specific situation. For real database failures, assert the exception type observed from your SDK/mapper version.
 
-Với save/delete, phải test document trước/sau thao tác, kiểm tra ID và CAS khi cần. Không kết luận “đã lưu” chỉ vì đã tạo `Mono<Customer>` mà chưa có subscription hoặc kết quả hoàn tất.
+For save/delete, test the document before and after the operation, checking ID and CAS when needed. Never conclude "saved" simply because `Mono<Customer>` was constructed without a subscription or completion result.
 
-### 16.2. Test sau khi seed dữ liệu phải xét consistency
+### 16.2. Tests After Seeding Data Must Account for Consistency
 
-Nếu test seed qua key-value và ngay sau đó gọi derived query SQL++, có thể gặp tình huống index chưa cập nhật. Nên dùng scan consistency hoặc cơ chế chờ có điều kiện và timeout phù hợp, thay vì ngủ một khoảng thời gian cố định rồi hy vọng query nhìn thấy dữ liệu.
+If a test seeds via key-value and immediately calls a derived SQL++ query, the index may not be updated yet. Use scan consistency or conditional waiting with an appropriate timeout, rather than sleeping for a fixed duration and hoping the query sees the data.
 
-Bộ test tối thiểu nên bao phủ:
+A minimal test suite should cover:
 
-| Trường hợp | Assertion |
+| Case | Assertion |
 | --- | --- |
-| ID tồn tại | `Mono` phát một entity đúng và hoàn tất. |
-| ID không tồn tại | `Mono` hoàn tất rỗng theo hợp đồng. |
-| Query không có kết quả | `Flux` hoàn tất mà không phát entity. |
-| Query có nhiều kết quả | Đúng tập ID, không dựa vào thứ tự khi thiếu `Sort`. |
-| Query có `Sort`/limit | Đúng thứ tự và giới hạn ở phía query theo bằng chứng SQL++. |
-| Giá trị field `NULL`/`MISSING` | Không lẫn trạng thái JSON với publisher empty. |
-| Lỗi index/timeout | Publisher phát lỗi, không bị biến thành danh sách rỗng. |
-| Ghi đồng thời | Optimistic locking/CAS xử lý xung đột như hợp đồng. |
-| Document TTL | Hành vi khi hết hạn được kiểm tra rõ. |
-| Hủy subscription | Tài nguyên được giải phóng theo API/SDK, không suy ra xóa/giao dịch rollback. |
+| Existing ID | `Mono` emits one correct entity and completes. |
+| Missing ID | `Mono` completes empty as contracted. |
+| Query with no matches | `Flux` completes without emitting entities. |
+| Query with multiple matches | Exact set of IDs, not relying on order without `Sort`. |
+| Query with `Sort`/limit | Correct order and query-side limit verified by SQL++ evidence. |
+| `NULL`/`MISSING` field values | Do not confuse JSON field states with an empty publisher. |
+| Index/timeout errors | Publisher emits an error rather than turning into an empty list. |
+| Concurrent writes | Optimistic locking/CAS handles conflicts per contract. |
+| Document TTL | Expiration behavior is explicitly tested. |
+| Subscription cancellation | Resources are released per API/SDK; do not infer delete/transaction rollback. |
 
-## 17. Quan sát và xử lý lỗi khi vận hành
+## 17. Observability and Error Handling in Operations
 
-Một hệ thống reactive cần quan sát **cả phía Java lẫn phía Couchbase**:
+A reactive system requires observability **on both the Java side and the Couchbase side**:
 
-- Request/trace ID và tên use case.
-- Thời gian từ subscription đến response; phân biệt thời gian chờ network, Query Service và mapping.
-- Loại thao tác: KV read/write hay SQL++ query.
-- Số document được phát, giới hạn kết quả, thời gian hoàn tất.
-- Tỉ lệ timeout, lỗi index, xung đột CAS, retry và cancellation.
-- Scan consistency và query options khi cần chẩn đoán.
-- Tài nguyên ứng dụng: event-loop threads, bộ nhớ/buffering và concurrency.
-- Query plan và secondary index trên dữ liệu đại diện.
+- Request/trace ID and use case name.
+- Duration from subscription to response; distinguish network wait, Query Service time, and mapping time.
+- Operation type: KV read/write or SQL++ query.
+- Number of emitted documents, result limits, and completion time.
+- Timeout rates, index errors, CAS conflicts, retries, and cancellations.
+- Scan consistency and query options when diagnostics are needed.
+- Application resources: event-loop threads, memory/buffering, and concurrency.
+- Query plans and secondary indexes on representative data.
 
-**Tránh log dữ liệu nhạy cảm:** Không in toàn bộ customer document, token, password hoặc query bind values chứa thông tin cá nhân lên log mặc định. Dùng test fixtures và redaction.
+**Avoid logging sensitive data:** Do not print full customer documents, tokens, passwords, or query bind values containing personal information in default logs. Use test fixtures and redaction.
 
-### 17.1. Một số lỗi thường gặp
+### 17.1. Common Issues
 
-| Triệu chứng | Nguyên nhân cần kiểm tra |
+| Symptom | Causes to investigate |
 | --- | --- |
-| `Mono` không “chạy” | Chưa có subscription, hoặc pipeline không được return/consume. |
-| Endpoint treo hoặc throughput thấp | Có `block()`/thao tác blocking trên event loop; database/index chậm. |
-| `Flux` trả ít hơn mong đợi | `take`/filter trong pipeline, query `LIMIT`, NULL/MISSING, index lag. |
-| `findById` thấy document nhưng `findByStatus` không thấy | Khác đường KV và SQL++, scan consistency, discriminator hoặc index. |
-| Lỗi `No index` hay query timeout | Thiếu/chọn sai secondary index, query scan lớn, timeout. |
-| Lỗi lưu/xóa sau khi đọc | CAS conflict, document hết hạn hoặc bị request khác sửa/xóa. |
-| Trả rỗng khi database lỗi | `onErrorResume(... -> Flux.empty())` che mất lỗi. |
-| Trả dữ liệu của tenant khác | Filter/query template thiếu điều kiện tenant hoặc phân quyền. |
-| Tốn RAM dù dùng `Flux` | Pipeline buffer/collect quá nhiều, downstream chậm hoặc backend đã trả lượng lớn. |
-| Lệnh ghi chạy hai lần | Nhiều subscription, `retry` hoặc xử lý phụ thuộc lifecycle sai. |
+| `Mono` does not "run" | No subscription, or the pipeline was not returned/consumed. |
+| Endpoint hangs or low throughput | `block()`/blocking work on the event loop; slow database/index. |
+| `Flux` returns fewer items than expected | `take`/filter in the pipeline, query `LIMIT`, NULL/MISSING, index lag. |
+| `findById` sees the document but `findByStatus` does not | Different KV vs. SQL++ paths, scan consistency, discriminator, or index. |
+| `No index` error or query timeout | Missing/wrong secondary index, large scan, timeout. |
+| Save/delete fails after read | CAS conflict, expired document, or modified/deleted by another request. |
+| Returns empty on database error | `onErrorResume(... -> Flux.empty())` swallowed the error. |
+| Returns another tenant's data | Template filter/query missing tenant condition or authorization check. |
+| High RAM usage despite `Flux` | Pipeline buffering/collecting too much, slow downstream, or large backend result set. |
+| Write executes twice | Multiple subscriptions, `retry`, or incorrect lifecycle dependency handling. |
 
-### 17.2. `collectList()` làm mất lợi ích streaming nếu tập quá lớn
+### 17.2. `collectList()` Negates Streaming Benefits on Large Sets
 
 ```java
 Mono<java.util.List<Customer>> all = repository
@@ -912,17 +912,17 @@ Mono<java.util.List<Customer>> all = repository
     .collectList();
 ```
 
-`collectList()` thu **toàn bộ phần tử** của publisher vào một danh sách trước khi phát ra `Mono<List<Customer>>`. Với dữ liệu lớn, điều này có thể tiêu tốn bộ nhớ tương tự việc nhận một danh sách không giới hạn trong API đồng bộ.
+`collectList()` gathers **all elements** of the publisher into a list before emitting `Mono<List<Customer>>`. On large datasets, this can consume as much memory as receiving an unbounded list in a synchronous API.
 
-Chỉ dùng khi tập dữ liệu được giới hạn/chọn lọc rõ; với UI phân trang, nên đặt giới hạn ở Query Service. Reactive không mặc nhiên có nghĩa sử dụng bộ nhớ hằng số.
+Use it only when the dataset is clearly bounded/selective; for paginated UIs, enforce limits at the Query Service. Reactive does not automatically mean constant memory usage.
 
-## 18. Tình huống thực hành: danh sách khách hàng ACTIVE
+## 18. Practice Scenario: Active Customer List
 
-Yêu cầu:
+Requirement:
 
-> Endpoint trả tối đa 20 khách hàng ACTIVE của tenant đã xác thực, sắp mã khách hàng tăng dần, không chặn thread và không làm lộ dữ liệu tenant khác.
+> An endpoint returns at most 20 ACTIVE customers for the authenticated tenant, ordered by customer code ascending, without blocking threads and without leaking other tenants' data.
 
-### Bước 1 — Chốt bộ lọc và thứ tự
+### Step 1 — Finalize Filters and Ordering
 
 ```text
 WHERE tenant_id = authenticatedTenant
@@ -931,11 +931,11 @@ ORDER BY customer_code ASC
 LIMIT 20
 ```
 
-Tenant phải lấy từ context xác thực phía server. `customer_code` cần có giá trị và quy tắc sắp xếp ổn định; nếu mã có thể trùng, bổ sung khóa phụ duy nhất.
+The tenant must come from the server-side authenticated context. `customer_code` needs valid values and stable ordering rules; if codes can collide, add a unique tie-breaker key.
 
-### Bước 2 — Chọn API
+### Step 2 — Choose the API
 
-Nếu phiên bản Spring Data Couchbase hỗ trợ derived query `Top20` và mapping đúng, có thể kiểm thử phương thức:
+If your Spring Data Couchbase version supports the `Top20` derived query and maps it properly, you can test the method:
 
 ```java
 Flux<Customer> findTop20ByTenantIdAndStatusOrderByCustomerCodeAsc(
@@ -944,11 +944,11 @@ Flux<Customer> findTop20ByTenantIdAndStatusOrderByCustomerCodeAsc(
 );
 ```
 
-Nếu bộ lọc/tính năng phân trang thay đổi động hoặc keyword không hỗ trợ theo ý định, dùng template/query API với SQL++/criteria và query limit có xác minh.
+If filters/pagination become dynamic or the keyword is not supported as intended, use the template/query API with verified SQL++/criteria and query limit.
 
-### Bước 3 — Kiểm tra index
+### Step 3 — Check Indexes
 
-Một index định hướng cho bộ lọc tenant/status và sort mã:
+A candidate index targeting the tenant/status filter and code sort:
 
 ```sql
 CREATE INDEX ix_customers_tenant_status_code
@@ -959,9 +959,9 @@ ON `app`.`crm`.`customers` (
 );
 ```
 
-Nếu query do Spring Data sinh thêm discriminator, index cần được đánh giá theo predicate thực tế. Chạy `EXPLAIN` để xác nhận index được chọn, scan/sort/limit phù hợp. Không sao chép index theo ví dụ mà chưa xem workload, loại dữ liệu và bản Server.
+If the Spring Data-generated query adds a discriminator, evaluate the index against the actual predicate. Run `EXPLAIN` to confirm the chosen index and appropriate scan/sort/limit behavior. Do not copy an example index without reviewing workload, data types, and Server version.
 
-### Bước 4 — Viết service chỉ compose publisher
+### Step 4 — Write a Service That Only Composes the Publisher
 
 ```java
 public Flux<Customer> firstActiveCustomers(String tenantId) {
@@ -973,13 +973,13 @@ public Flux<Customer> firstActiveCustomers(String tenantId) {
 }
 ```
 
-Không gọi `block()`, `subscribe()` hoặc `collectList()` một cách mặc định trong service.
+Do not call `block()`, `subscribe()`, or `collectList()` by default inside the service.
 
-### Bước 5 — Kiểm thử
+### Step 5 — Test
 
-Tạo fixture có hai tenant và nhiều status:
+Create fixtures across two tenants and multiple statuses:
 
-| ID | Tenant | Status | Customer code | Có được trả? |
+| ID | Tenant | Status | Customer code | Returned? |
 | --- | --- | --- | --- | :---: |
 | `c01` | tenant-a | ACTIVE | C001 | ✓ |
 | `c02` | tenant-a | SUSPENDED | C002 | ✗ |
@@ -987,73 +987,73 @@ Tạo fixture có hai tenant và nhiều status:
 | `c04` | tenant-a | ACTIVE | C004 | ✓ |
 | `c05` | tenant-a | ACTIVE | C005 | ✓ |
 
-Kiểm tra `Flux` chỉ trả `c01, c04, c05` theo đúng thứ tự mã, rồi hoàn tất. Sau đó thêm hơn 20 document đủ điều kiện để chứng minh **giới hạn không vượt 20** và query thực sự có limit ở phía Couchbase. Tạo dữ liệu null/missing và timestamp/TTL nếu nghiệp vụ có thể gặp những trạng thái đó.
+Verify `Flux` emits only `c01, c04, c05` in code order and then completes. Next, add more than 20 qualifying documents to prove **the limit does not exceed 20** and that the query actually applies the limit on the Couchbase side. Include null/missing data and timestamps/TTLs if business flows can encounter those states.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-### Bài A — Repository hay template?
+### Exercise A — Repository or Template?
 
-Một màn hình có hai bộ lọc cố định `tenantId` và `status`. Bạn chọn API nào trước?
+A screen has two fixed filters: `tenantId` and `status`. Which API do you pick first?
 
-**Gợi ý:** Bắt đầu từ `ReactiveCouchbaseRepository` với method đơn giản nếu keyword hỗ trợ và index phù hợp. Không cần template chỉ vì ứng dụng đang dùng reactive.
+**Hint:** Start with `ReactiveCouchbaseRepository` using a simple method if the keywords are supported and indexed appropriately. You do not need the template just because the application is reactive.
 
-### Bài B — Nhiều điều kiện tùy chọn
+### Exercise B — Many Optional Criteria
 
-Màn hình báo cáo có các bộ lọc thành phố, ngưỡng điểm, khoảng thời gian, danh sách status và sắp xếp do người dùng chọn. Tạo hàng chục method tên dài có tốt không?
+A reporting screen has user-selected filters for city, point threshold, date range, status list, and sorting. Is creating dozens of long method names a good idea?
 
-**Gợi ý:** Cân nhắc `ReactiveCouchbaseTemplate`/query builder để dựng predicate rõ ràng. Bảo đảm ràng buộc tenant, bind tham số, whitelist sort và giới hạn size.
+**Hint:** Consider `ReactiveCouchbaseTemplate`/query builder to construct predicates cleanly. Ensure tenant constraints, parameter binding, sort whitelisting, and size limits.
 
-### Bài C — Publisher rỗng
+### Exercise C — Empty Publisher
 
-`repository.findById(id)` hoàn tất mà không phát phần tử. Có thể khẳng định document tồn tại nhưng field `city` là JSON null không?
+`repository.findById(id)` completes without emitting any elements. Can you conclude the document exists with a JSON null `city` field?
 
-**Đáp án:** Không. Publisher rỗng thường biểu thị **không có entity kết quả**; trạng thái một field null/missing là vấn đề khác.
+**Answer:** No. An empty publisher typically indicates **no result entity**; a null/missing field state is a separate matter.
 
-### Bài D — `take(10)`
+### Exercise D — `take(10)`
 
-Một `Flux` do SQL++ trả hàng nghìn document được nối `take(10)`. Có chắc Couchbase chỉ quét 10 document?
+A `Flux` from a SQL++ query returning thousands of documents has `.take(10)` chained on it. Is Couchbase guaranteed to scan only 10 documents?
 
-**Đáp án:** Không. `take` giới hạn phần tử tới subscriber; cần SQL++ `LIMIT` và index phù hợp để giảm tải phía server.
+**Answer:** No. `take` limits elements delivered to the subscriber; you need SQL++ `LIMIT` and a suitable index to reduce server-side work.
 
-### Bài E — Ghi rồi tìm
+### Exercise E — Write Then Query
 
-`save(customer)` hoàn tất, `findById` thấy document, nhưng `findByStatus` chưa thấy. Có phải Reactor bị mất sự kiện không?
+`save(customer)` completes, `findById` sees the document, but `findByStatus` does not see it yet. Did Reactor lose an event?
 
-**Đáp án:** Chưa đủ bằng chứng. Kiểm tra namespace/discriminator và mức query scan consistency/index cập nhật. Hai thao tác thường dùng đường KV và SQL++ khác nhau.
+**Answer:** Not enough evidence. Check namespace/discriminator and query scan consistency/index updates. The two operations typically use different KV and SQL++ paths.
 
-### Bài F — Hai request cùng sửa
+### Exercise F — Two Requests Updating Concurrently
 
-Hai subscriber cùng đọc một customer rồi cập nhật điểm. Vì sao `flatMap` không đủ ngăn lost update?
+Two subscribers read the same customer and update points. Why is `flatMap` not enough to prevent lost updates?
 
-**Đáp án:** `flatMap` tổ chức thứ tự thao tác trong mỗi pipeline, không khóa document giữa các request. Cần CAS/optimistic locking, xử lý xung đột và quyết định retry theo nghiệp vụ.
+**Answer:** `flatMap` orders operations within each pipeline; it does not lock documents across requests. You need CAS/optimistic locking, conflict handling, and a business-defined retry decision.
 
-### Bài G — Nuốt lỗi
+### Exercise G — Swallowing Errors
 
-Vì sao `onErrorResume(e -> Flux.empty())` có thể nguy hiểm trong API tìm khách hàng?
+Why can `onErrorResume(e -> Flux.empty())` be dangerous in a customer search API?
 
-**Đáp án:** Nó biến lỗi database thành tập kết quả rỗng, khiến hệ thống báo sai “không có khách hàng” và che sự cố.
+**Answer:** It turns database errors into an empty result set, causing the system to falsely report "no customers" and hide outages.
 
-### Checklist thực hành
+### Practical Checklist
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to verify |
 | --- | --- |
-| Đã chọn API reactive đúng dependency/phiên bản chưa? | Repository/template và signature được hỗ trợ. |
-| Entity đã mapping đúng namespace và field JSON chưa? | `@Document`, `@Scope`, `@Collection`, `@Field`. |
-| Query theo ID hay theo field? | KV khác SQL++/index và consistency. |
-| Publisher có được subscribe bởi tầng sở hữu lifecycle không? | Không bỏ quên thao tác, không subscribe tùy tiện. |
-| Có `block()` trên request WebFlux không? | Tránh chặn event loop. |
-| Có xử lý empty và error khác nhau không? | Không biến database outage thành 404/danh sách rỗng. |
-| Query có điều kiện tenant ở mọi nhánh không? | Tránh đọc chéo tenant. |
-| Có `LIMIT`/`ORDER BY` ở phía server không? | Không chỉ dựa `Flux.take`. |
-| `collectList`/`buffer` có giới hạn không? | Kiểm soát bộ nhớ và backpressure. |
-| Index và `EXPLAIN` đã đạt yêu cầu chưa? | Tránh scan/sort quá lớn. |
-| Có ràng buộc uniqueness/CAS khi ghi không? | `save`/upsert không tự bảo đảm độc nhất. |
-| Scan consistency/TTL có phù hợp read-after-write không? | Giải thích tình huống query chưa thấy ghi. |
-| Có transaction thực sự nếu cần nguyên tử nhiều document không? | Reactor operators không tạo transaction. |
-| Có StepVerifier và test Couchbase thật không? | Xác nhận kết quả, lỗi, subscription, concurrency. |
+| Did you choose the reactive API matching dependencies/version? | Supported repository/template and signatures. |
+| Is the entity mapped to the right namespace and JSON fields? | `@Document`, `@Scope`, `@Collection`, `@Field`. |
+| Is the query by ID or by field? | KV differs from SQL++/indexes and consistency. |
+| Is the publisher subscribed to by the lifecycle-owning layer? | No dropped operations, no arbitrary `subscribe()`. |
+| Is `block()` used on WebFlux requests? | Avoid blocking the event loop. |
+| Are empty and error handled differently? | Do not turn a database outage into 404/empty list. |
+| Do queries enforce tenant filtering on every branch? | Prevent cross-tenant reads. |
+| Are `LIMIT`/`ORDER BY` applied server-side? | Do not rely solely on `Flux.take`. |
+| Are `collectList`/`buffer` bounded? | Control memory and backpressure. |
+| Do indexes and `EXPLAIN` meet requirements? | Avoid oversized scans/sorts. |
+| Are uniqueness/CAS constraints enforced on writes? | `save`/upsert does not automatically enforce uniqueness. |
+| Do scan consistency/TTL fit read-after-write needs? | Explains why queries may not immediately see writes. |
+| Are real transactions used if multi-document atomicity is needed? | Reactor operators do not create transactions. |
+| Do `StepVerifier` and real Couchbase tests exist? | Verify results, errors, subscriptions, and concurrency. |
 
-## 20. Ghi nhớ
+## 20. Summary
 
-**`ReactiveCouchbaseRepository`** phù hợp với CRUD và truy vấn tương đối ổn định bằng giao diện repository. **`ReactiveCouchbaseTemplate`** cho quyền kiểm soát linh hoạt hơn đối với truy vấn và mutation, đặc biệt khi bộ lọc động hoặc cần API fluent. Cả hai tích hợp với **Project Reactor** qua `Mono`/`Flux`, nhưng vẫn sử dụng Couchbase KV/Query Service, document mapping, namespace và index như các cơ chế dữ liệu nền tảng.
+**`ReactiveCouchbaseRepository`** fits CRUD and relatively stable queries via a repository interface. **`ReactiveCouchbaseTemplate`** provides more flexible control over queries and mutations, especially when filters are dynamic or a fluent API is needed. Both integrate with **Project Reactor** via `Mono`/`Flux`, while still relying on Couchbase KV/Query Service, document mapping, namespaces, and indexes as the underlying data mechanisms.
 
-Thiết kế reactive đúng nghĩa là **trả publisher thay vì tự subscribe**, **không chặn event loop**, phân biệt **empty với error**, quản lý **concurrency/backpressure**, giới hạn kết quả ở **query phía server**, và kiểm chứng consistency/TTL/CAS/transaction trên phiên bản đang chạy. Lựa chọn repository hay template không phải mục tiêu cuối; mục tiêu là một tầng truy cập Couchbase **đúng nghiệp vụ, quan sát được, hiệu quả và vận hành an toàn**.
+True reactive design means **returning publishers instead of subscribing early**, **never blocking the event loop**, distinguishing **empty from error**, managing **concurrency/backpressure**, limiting results in **server-side queries**, and verifying consistency/TTL/CAS/transactions on your running version. Choosing repository or template is not the end goal; the goal is a Couchbase access layer that is **business-correct, observable, efficient, and safe to operate**.

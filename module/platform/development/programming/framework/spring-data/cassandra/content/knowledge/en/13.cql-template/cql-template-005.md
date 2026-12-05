@@ -1,30 +1,30 @@
-# IN, CONTAINS và các ràng buộc theo kiểu dữ liệu hoặc chỉ mục
+# IN, CONTAINS, and Constraints by Data Type or Index
 
-Trong **Spring Data Cassandra**, viết câu CQL đúng cú pháp mới là bước đầu. Một truy vấn còn phải phù hợp với **partition key**, **clustering columns**, kiểu dữ liệu của cột và khả năng hỗ trợ của chỉ mục trên Apache Cassandra. Hai toán tử thường gây nhầm lẫn nhất là **`IN`** và **`CONTAINS`**: chúng trông giống những phép lọc quen thuộc trong SQL, nhưng không cho phép truy vấn tự do trên mọi cột như một cơ sở dữ liệu quan hệ.
+In **Spring Data Cassandra**, writing syntactically valid CQL is only the first step. A query must also align with the **partition key**, **clustering columns**, column data types, and index capabilities of Apache Cassandra. Two of the most confusing operators are **`IN`** and **`CONTAINS`**: they resemble familiar filters in SQL, yet they do not allow arbitrary querying across every column like a relational database.
 
-Bài học thuộc chương **CQL và CqlTemplate**, tập trung vào ba câu hỏi:
+This lesson belongs to the **CQL and CqlTemplate** chapter and focuses on three questions:
 
-1. Khi nào `IN` có thể lấy nhiều giá trị khóa, và tại sao nó có nguy cơ biến một thao tác đọc thành **nhiều partition read**?
-2. `CONTAINS`/`CONTAINS KEY` dùng với **list, set, map** thế nào, và tại sao câu CQL có thể bị từ chối dù kiểu dữ liệu phù hợp?
-3. Khi nào nên cân nhắc **secondary index**, **Storage-Attached Index (SAI)** hoặc **bảng được thiết kế theo truy vấn** thay vì dựa vào lọc sau đọc?
+1. When can `IN` match multiple key values, and why does it risk turning a single read into **multiple partition reads**?
+2. How are `CONTAINS`/`CONTAINS KEY` used with **list, set, and map**, and why can a CQL query still be rejected even when the data type matches?
+3. When should you consider a **secondary index**, **Storage-Attached Index (SAI)**, or a **query-driven table** instead of relying on post-read filtering?
 
-Các ví dụ sử dụng CQL, Spring Data Cassandra và Java Driver 4. Hỗ trợ chỉ mục, kết hợp điều kiện và những giới hạn cụ thể có thể khác nhau theo phiên bản Cassandra và loại index; cần thử trên **phiên bản cluster thực tế** trước khi dùng trong production.
+Examples use CQL, Spring Data Cassandra, and Java Driver 4. Index support, condition combinations, and specific limits can vary across Cassandra versions and index types; always test on your **actual cluster version** before production use.
 
-## 1. `IN` và `CONTAINS` không giải quyết cùng vấn đề
+## 1. `IN` and `CONTAINS` Do Not Solve the Same Problem
 
-| Toán tử | Ý nghĩa ở mức CQL | Trường hợp thường gặp | Điều cần kiểm tra |
+| Operator | CQL-Level Meaning | Common Use Cases | What to Verify |
 | --- | --- | --- | --- |
-| `column IN (v1, v2, ...)` | Giá trị cột bằng **một trong các giá trị** được liệt kê | Nhiều giá trị của một khóa, chẳng hạn các ID hoặc một thành phần khóa hợp lệ | Vị trí cột trong primary key; số partition/giá trị; hạn chế của phiên bản |
-| `collection CONTAINS value` | Collection chứa **một phần tử**; với map, kiểm tra **value** | `set<text>`, `list<text>`, `map<text,text>` | Kiểu collection, chỉ mục/đường đọc và khả năng thực thi |
-| `map_column CONTAINS KEY key` | Map chứa **một khóa** | `map<text,text>` | Map có đúng kiểu? Index có hỗ trợ tìm theo key không? |
+| `column IN (v1, v2, ...)` | Column value equals **one of the listed values** | Multiple values of a key, such as IDs or a valid key component | Column position in primary key; number of partitions/values; version restrictions |
+| `collection CONTAINS value` | Collection contains **an element**; for a map, checks **value** | `set<text>`, `list<text>`, `map<text,text>` | Collection type, index/read path, and executability |
+| `map_column CONTAINS KEY key` | Map contains **a key** | `map<text,text>` | Is the map typed properly? Does the index support key lookup? |
 
-**`IN` không phải kiểm tra phần tử trong collection.** Chẳng hạn `event_id IN (?, ?)` là điều kiện trên giá trị của cột `event_id`; còn `tags CONTAINS ?` hỏi xem tập `tags` của **một hàng** có phần tử được chỉ định hay không.
+**`IN` does not check element membership in a collection.** For example, `event_id IN (?, ?)` constrains the scalar column `event_id`; whereas `tags CONTAINS ?` checks whether a **row's** `tags` set contains the specified element.
 
-**`CONTAINS` không có nghĩa “chuỗi chứa chuỗi con”.** Không thể dùng `title CONTAINS 'spring'` với cột `title text` như một công cụ tìm kiếm toàn văn. Truy vấn substring/full-text yêu cầu hướng lưu trữ hoặc công nghệ tìm kiếm phù hợp; không được suy ra từ tên toán tử.
+**`CONTAINS` does not mean “string contains substring.”** You cannot use `title CONTAINS 'spring'` on a `title text` column as a full-text search tool. Substring or full-text queries require suitable storage or search technology; never infer capability from the operator name.
 
-## 2. Bảng minh họa và các access pattern
+## 2. Example Table and Access Patterns
 
-Giả sử ứng dụng quản lý bài viết theo tenant. Trên một màn hình, người dùng xem bài viết mới nhất của tenant trong ngày; ở màn hình khác, người dùng lọc theo tag.
+Suppose an application manages posts per tenant. On one screen, users view the tenant's latest posts for the day; on another, users filter by tag.
 
 ```sql
 CREATE TABLE posts_by_tenant_day (
@@ -38,14 +38,14 @@ CREATE TABLE posts_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (post_id DESC);
 ```
 
-Giải thích:
+Explanation:
 
-- `(tenant_id, post_day)` là **partition key ghép**. Một tenant và một ngày tương ứng một partition logic.
-- `post_id` kiểu `timeuuid` là **clustering column**; thứ tự giảm dần phù hợp với yêu cầu hiển thị bài mới trước khi UUID được tạo theo thời gian.
-- `tags set<text>` là tập không trùng phần tử. Nó thuận tiện để lưu metadata của bài viết, **không tự tạo đường đọc theo tag**.
-- `attributes map<text,text>` lưu thuộc tính mở rộng. Map là một collection, không phải một bảng chỉ mục toàn cục.
+- `(tenant_id, post_day)` is the **composite partition key**. One tenant and one day correspond to one logical partition.
+- `post_id` of type `timeuuid` is the **clustering column**; descending order matches showing newest posts first when UUIDs are time-ordered.
+- `tags set<text>` is a set of unique elements. It is convenient for storing post metadata, **and does not automatically create a tag read path**.
+- `attributes map<text,text>` stores extensible attributes. A map is a collection, not a global index table.
 
-Truy vấn theo thiết kế của bảng:
+Query matching the table's design:
 
 ```sql
 SELECT post_id, title, tags
@@ -54,15 +54,15 @@ WHERE tenant_id = ? AND post_day = ?
 LIMIT 30;
 ```
 
-Câu CQL có **đủ partition key**, đọc tối đa 30 hàng đã được tổ chức theo clustering order. Đây là đường đọc mặc định cần đối chiếu trước khi định nghĩa repository hoặc thao tác qua `CqlTemplate`.
+This CQL statement has the **full partition key** and reads up to 30 rows already arranged in clustering order. This is the default read path to verify before defining repositories or using `CqlTemplate`.
 
-### Mục tiêu truy vấn không giống mục tiêu lưu trữ
+### Query Goals Differ from Storage Goals
 
-Việc đặt `tags` vào cùng hàng giúp màn hình hiển thị tag sau khi tải bài viết. Nhưng câu hỏi “lấy tất cả bài mang tag `java` trong một ngày” là **access pattern khác**. Một collection có giá trị mong muốn không đồng nghĩa hệ thống có thể nhanh chóng xác định các partition chứa giá trị đó.
+Storing `tags` in the same row lets the screen display tags after loading a post. However, asking “fetch all posts tagged `java` on a given day” is a **different access pattern**. Having a value inside a collection does not mean the system can quickly locate which partitions hold that value.
 
-## 3. `IN` với partition key: đúng cú pháp nhưng phải tính fan-out
+## 3. `IN` on the Partition Key: Valid Syntax, Must Account for Fan-Out
 
-Với bảng có **khóa đơn**, `IN` dễ hình dung nhất:
+With a **single-column key** table, `IN` is easiest to picture:
 
 ```sql
 CREATE TABLE posts_by_id (
@@ -72,7 +72,7 @@ CREATE TABLE posts_by_id (
 );
 ```
 
-Khi biết một nhóm ID:
+When a group of IDs is known:
 
 ```sql
 SELECT post_id, tenant_id, title
@@ -80,37 +80,37 @@ FROM posts_by_id
 WHERE post_id IN (?, ?, ?);
 ```
 
-Đây là truy vấn nhiều **partition key đơn** có thể được Cassandra thực hiện, nhưng không nên coi là một point lookup duy nhất. Các ID có thể nằm trên những replica khác nhau; coordinator và driver cần xử lý nhiều đường đọc. Trả về ba hàng cũng không đồng nghĩa kết quả sẽ có thứ tự như danh sách ID đầu vào.
+This query targets multiple **single-column partition keys** and can be executed by Cassandra, but should not be treated as a single point lookup. Those IDs may live on different replicas; the coordinator and driver must process multiple read paths. Returning three rows also does not guarantee the results will arrive in the input ID list's order.
 
-Với **partition key ghép** `(tenant_id, post_day)`, CQL hỗ trợ một số cách dùng `IN` trên thành phần khóa theo các ràng buộc của phiên bản. Một dạng thường được phép là cố định thành phần trước và dùng `IN` ở thành phần **cuối của partition key**:
+With a **composite partition key** `(tenant_id, post_day)`, CQL supports some forms of `IN` on key components subject to version constraints. One commonly allowed form fixes the preceding component and applies `IN` to the **last component of the partition key**:
 
 ```sql
--- Ví dụ có thể đọc nhiều partition: mỗi ngày là một partition khác.
+-- Example that can read multiple partitions: each day is a different partition.
 SELECT post_id, title
 FROM posts_by_tenant_day
 WHERE tenant_id = 'tenant-a'
   AND post_day IN ('2026-11-24', '2026-11-25');
 ```
 
-Đừng đảo thành `tenant_id IN (...) AND post_day IN (...)` rồi mặc định Cassandra sẽ chấp nhận mọi tổ hợp hoặc tối ưu như SQL. Với khóa ghép, vị trí thành phần và giới hạn đối với `IN` cần được kiểm tra theo phiên bản CQL cụ thể. Trong API sản phẩm, **đọc từng ngày bằng câu truy vấn có đầy đủ partition key** thường làm rõ số partition, timeout và cách phân trang hơn.
+Do not turn this into `tenant_id IN (...) AND post_day IN (...)` and assume Cassandra accepts every combination or optimizes it like SQL. For composite keys, component positions and limits for `IN` must be verified against your exact CQL version. In production APIs, **reading each day with a query supplying the full partition key** often makes partition counts, timeouts, and pagination much clearer.
 
-### Chi phí của nhiều partition
+### Cost of Multiple Partitions
 
-Nếu một câu `IN` bao gồm `N` giá trị partition key khác nhau, số partition logic cần truy cập có thể tăng tới `N` (trừ các giá trị trùng). Khi truy vấn còn trải nhiều bucket thời gian, số partition tăng theo số tổ hợp key thực sự phải đọc.
+If an `IN` clause includes `N` distinct partition key values, the number of logical partitions accessed can grow up to `N` (excluding duplicates). When a query spans multiple time buckets, partition count scales with the number of key combinations actually read.
 
-| Số giá trị/partition | Kết quả mong muốn | Rủi ro |
+| Values / Partitions | Expected Result | Risk |
 | ---: | --- | --- |
-| 1 | Một partition hoặc một hàng | Đường đọc rõ ràng, dễ giới hạn |
-| 5 | Hợp nhất một nhóm kết quả nhỏ | Thêm request nội bộ/độ trễ đuôi |
-| 500 | Kết quả từ nhiều vị trí dữ liệu | Dễ gây tải cao, timeout, khó phân trang |
+| 1 | One partition or one row | Clear read path, easy to bound |
+| 5 | Merges a small set of results | Extra internal requests / tail latency |
+| 500 | Results from many data locations | High load, timeouts, hard to paginate |
 
-Đây là số **minh họa**, không phải giới hạn chính thức của Cassandra. Hãy giới hạn kích thước `IN` tại biên API; với danh sách rất lớn, cân nhắc đọc theo lô có ngân sách đồng thời, tác vụ nền hoặc thiết kế access pattern khác.
+These are **illustrative** numbers, not official Cassandra limits. Bound `IN` list sizes at the API boundary; for very large lists, consider concurrency-budgeted batch reads, background jobs, or a different access pattern design.
 
-**Chú ý thứ tự:** clustering order chỉ có ý nghĩa bên trong từng partition. Một câu `IN` chạm nhiều partition **không bảo đảm thứ tự thời gian toàn cục** để dùng làm feed “mới nhất trước”. Cần trộn kết quả có kiểm soát hoặc thiết kế một bảng phục vụ truy vấn tổng hợp phù hợp.
+**Watch the ordering:** clustering order only applies within each individual partition. An `IN` query touching multiple partitions **does not guarantee global chronological ordering** for a “newest first” feed. You must merge results carefully or design a table serving the combined query properly.
 
-## 4. `IN` với clustering column: phải giữ thứ tự ràng buộc khóa
+## 4. `IN` on a Clustering Column: Must Preserve Key Constraint Order
 
-Trong bảng `posts_by_tenant_day`, `post_id` là clustering column duy nhất. Khi đã biết toàn bộ partition key, có thể yêu cầu một nhóm `post_id`:
+In `posts_by_tenant_day`, `post_id` is the only clustering column. Once the full partition key is known, you can request a set of `post_id` values:
 
 ```sql
 SELECT post_id, title
@@ -120,105 +120,105 @@ WHERE tenant_id = ?
   AND post_id IN (?, ?);
 ```
 
-Đây là một truy vấn **bên trong partition đã biết**, khác với dùng `IN` trên partition key để đọc nhiều partition. Nếu bảng có nhiều clustering columns, cần tuân thủ thứ tự hạn chế của CQL: các cột đứng trước thường phải được ràng buộc phù hợp trước khi lọc cột sau, và `IN` không thể được áp dụng tùy tiện cho mọi vị trí hoặc kết hợp tùy ý với range.
+This queries **within a known partition**, unlike using `IN` on the partition key to read multiple partitions. If a table has multiple clustering columns, you must obey CQL's ordering restrictions: preceding columns generally must be appropriately constrained before filtering a later column, and `IN` cannot be applied arbitrarily at every position or freely combined with ranges.
 
-Ví dụ bảng có:
+For example, given a table with:
 
 ```sql
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 ```
 
-Một truy vấn chỉ `WHERE tenant_id = ? AND event_day = ? AND event_id IN (?, ?)` bỏ qua clustering column đứng trước `occurred_at`; không nên cho rằng Cassandra sẽ hỗ trợ và thực thi nó hiệu quả. Nếu truy vấn theo `event_id` thường xuyên, cần bảng lookup hoặc key khác.
+A query with only `WHERE tenant_id = ? AND event_day = ? AND event_id IN (?, ?)` skips the preceding clustering column `occurred_at`; do not assume Cassandra will support and execute it efficiently. If querying by `event_id` is frequent, you need a lookup table or a different key.
 
-**Tự kiểm tra:** `IN` giúp biểu diễn một nhóm giá trị **trên cột đã có đường truy cập phù hợp**, không làm mất đi trật tự partition key → clustering columns vốn quyết định cách Cassandra lưu hàng.
+**Self-check:** `IN` expresses a group of values **on a column that already has a valid access path**; it does not eliminate the partition key → clustering columns hierarchy that governs how Cassandra stores rows.
 
-## 5. `CONTAINS` trên set/list và `CONTAINS KEY` trên map
+## 5. `CONTAINS` on Set/List and `CONTAINS KEY` on Map
 
-Với collection CQL, những điều kiện sau biểu diễn ba yêu cầu khác nhau:
+With CQL collections, the following conditions express three distinct requirements:
 
 ```sql
--- Câu ví dụ về biểu thức lọc; có thể bị từ chối
--- khi chưa có chỉ mục/đường đọc phù hợp.
+-- Example filter expressions; may be rejected
+-- without an appropriate index/read path.
 
--- set/list: collection chứa một phần tử?
+-- set/list: does the collection contain an element?
 SELECT post_id, title
 FROM posts_by_tenant_day
 WHERE tags CONTAINS 'cassandra';
 
--- map: có khóa 'language' không?
+-- map: does it have the key 'language'?
 SELECT post_id, title
 FROM posts_by_tenant_day
 WHERE attributes CONTAINS KEY 'language';
 
--- map: có giá trị 'vi' không?
+-- map: does it have the value 'vi'?
 SELECT post_id, title
 FROM posts_by_tenant_day
 WHERE attributes CONTAINS 'vi';
 ```
 
-**Các câu trên minh họa ngữ nghĩa toán tử, không phải bộ truy vấn được bảo đảm chạy trên bảng vừa tạo.** Nếu không có index hoặc đường truy cập tương thích, Cassandra có thể từ chối với yêu cầu thêm index/`ALLOW FILTERING` hoặc các hạn chế truy vấn khác. Việc thêm `ALLOW FILTERING` chỉ để ép chạy có thể khiến truy vấn quét lượng dữ liệu lớn; đây không phải giải pháp mặc định cho production.
+**These statements illustrate operator semantics, not a query set guaranteed to run on a newly created table.** Without a compatible index or access path, Cassandra may reject them with requests for an index, `ALLOW FILTERING`, or other query restrictions. Adding `ALLOW FILTERING` just to force execution can scan massive amounts of data; this is not a default production solution.
 
-### So sánh collection và các phép lọc
+### Comparing Collections and Filter Operations
 
-| Kiểu cột | Điều kiện muốn kiểm tra | Toán tử đúng về ngữ nghĩa |
+| Column Type | Condition to Check | Semantically Correct Operator |
 | --- | --- | --- |
-| `set<text>` | Tag `"java"` có trong tập không? | `tags CONTAINS 'java'` |
-| `list<text>` | Danh sách có phần tử `"java"` không? | `labels CONTAINS 'java'` |
-| `map<text,text>` | Có khóa `"region"` không? | `attributes CONTAINS KEY 'region'` |
-| `map<text,text>` | Có một value `"apac"` không? | `attributes CONTAINS 'apac'` |
-| `text` | Title có chứa chuỗi con `"java"` không? | **Không dùng `CONTAINS`** cho scalar text |
-| `int`, `timestamp`, `uuid` | Scalar có là một phần tử collection không? | **Không dùng `CONTAINS`** nếu cột không phải collection |
+| `set<text>` | Is tag `"java"` in the set? | `tags CONTAINS 'java'` |
+| `list<text>` | Does the list contain `"java"`? | `labels CONTAINS 'java'` |
+| `map<text,text>` | Does key `"region"` exist? | `attributes CONTAINS KEY 'region'` |
+| `map<text,text>` | Is there a value `"apac"`? | `attributes CONTAINS 'apac'` |
+| `text` | Does title contain substring `"java"`? | **Do not use `CONTAINS`** on scalar text |
+| `int`, `timestamp`, `uuid` | Is scalar an element of a collection? | **Do not use `CONTAINS`** if the column is not a collection |
 
-Trong Spring Data Cassandra, những cột trên thường được ánh xạ thành `Set<String>`, `List<String>` hoặc `Map<String,String>`. Entity mapping giúp đọc/ghi collection, nhưng **không tự tạo index** cho phép tra cứu membership nhanh.
+In Spring Data Cassandra, these columns typically map to `Set<String>`, `List<String>`, or `Map<String,String>`. Entity mapping supports reading/writing collections, but **does not automatically create indexes** for fast membership lookups.
 
-### Giới hạn về dữ liệu collection
+### Collection Data Limitations
 
-- Collection không được thiết kế để chứa **vô hạn phần tử**. Nếu một hàng có hàng chục nghìn tag hoặc thuộc tính tăng mãi, kích thước cell/partition và chi phí cập nhật/đọc sẽ thành vấn đề.
-- Set không có thứ tự phần tử có ý nghĩa nghiệp vụ; list giữ thứ tự. Map lưu cặp khóa–giá trị. Hãy chọn đúng loại vì `CONTAINS` không sửa được việc dùng sai mô hình.
-- Không dùng phần tử `null` như một giá trị collection hợp lệ. Khi nghiệp vụ cần biểu diễn “không có thông tin”, cần thiết kế field/giá trị phù hợp.
-- **Frozen collection** có ngữ nghĩa cập nhật như một giá trị gộp; khả năng lập index/tìm theo phần tử phụ thuộc kiểu collection và triển khai index. Không giả định `frozen<map<...>>` hỗ trợ đầy đủ mọi biến thể truy vấn `CONTAINS`.
+- Collections are not designed to hold **unbounded numbers of elements**. If a row accumulates tens of thousands of tags or endlessly growing attributes, cell/partition size and update/read costs become problematic.
+- Sets do not preserve business-meaningful element ordering; lists preserve order. Maps store key–value pairs. Choose the right type because `CONTAINS` cannot fix using the wrong model.
+- Do not use `null` elements as valid collection entries. When business logic needs to represent “missing information,” design an appropriate field/value.
+- **Frozen collections** update as a single combined value; indexing/element lookup support depends on collection type and index implementation. Do not assume `frozen<map<...>>` supports every `CONTAINS` query variant.
 
-## 6. Chỉ mục: điều kiện cần có thể vẫn chưa đủ
+## 6. Indexes: Necessary Conditions May Still Not Be Enough
 
-Trong Cassandra, secondary index cung cấp **một đường truy cập bổ sung** tới một số cột không thuộc khóa chính. Tuy nhiên, cú pháp, loại cột hỗ trợ và khả năng kết hợp điều kiện phụ thuộc phiên bản Cassandra và **loại index**.
+In Cassandra, a secondary index provides **an additional access path** to certain non-primary-key columns. However, syntax, supported column types, and condition composability depend on the Cassandra version and **index type**.
 
-Một số lựa chọn cần phân biệt:
+Several options to distinguish:
 
-| Cách tiếp cận | Ý tưởng | Khi cần cân nhắc |
+| Approach | Idea | When to Consider |
 | --- | --- | --- |
-| **Secondary index truyền thống (2i)** | Đánh chỉ mục một số cột/giá trị collection tùy khả năng của cluster | Khối lượng, selectivity và phân bố dữ liệu phù hợp; phải thử hiệu năng |
-| **Storage-Attached Index (SAI)** | Index bám theo cấu trúc lưu trữ Cassandra, hỗ trợ các kiểu/truy vấn nhất định tùy phiên bản | Khi cluster có hỗ trợ, workload được kiểm chứng, index phù hợp kiểu dữ liệu |
-| **Bảng thiết kế theo truy vấn** | Nhân bản các thuộc tính cần thiết, đặt field tìm kiếm trong partition key | Đường đọc phổ biến, cần SLA dự đoán được hoặc bảo đảm hạn chế theo tenant/bucket |
-| **Dịch vụ tìm kiếm chuyên dụng** | Chỉ mục tìm kiếm ngoài Cassandra | Full-text, phân tích phức tạp, ranking hoặc tìm kiếm đa điều kiện |
+| **Traditional Secondary Index (2i)** | Indexes certain columns/collection values depending on cluster capabilities | Volume, selectivity, and data distribution fit; must benchmark performance |
+| **Storage-Attached Index (SAI)** | Index attached to Cassandra's storage structure, supporting specific types/queries per version | When cluster supports it, workload is verified, and index matches data types |
+| **Query-Driven Table** | Denormalizes needed attributes, placing search fields in the partition key | Hot read paths needing predictable SLAs or strict tenant/bucket isolation |
+| **Dedicated Search Service** | External search index outside Cassandra | Full-text search, complex analytics, ranking, or multi-criteria search |
 
-Nếu cluster hỗ trợ secondary index collection tương ứng, một cú pháp minh họa cho cột `tags` kiểu set là:
+If the cluster supports a corresponding collection secondary index, illustrative syntax for the `tags` set column is:
 
 ```sql
--- Ví dụ định nghĩa index trên collection.
--- Cần kiểm tra cú pháp/loại index trên phiên bản cluster đang dùng.
+-- Example index definition on a collection.
+-- Verify syntax/index type on your running cluster version.
 CREATE INDEX posts_tags_idx ON posts_by_tenant_day (tags);
 ```
 
-Lệnh trên **không phải khuyến nghị tự động tạo index trong production**. Với map, việc cần index trên **key**, **value** hay **entry** là các nhu cầu khác nhau; cú pháp như `KEYS(...)`, `VALUES(...)`, `ENTRIES(...)` và mức hỗ trợ thực tế cần được xác nhận theo công cụ/index cụ thể. Một index trên map value không mặc nhiên phục vụ `CONTAINS KEY`.
+This statement is **not an automatic recommendation to create indexes in production**. For maps, indexing **keys**, **values**, or **entries** are distinct needs; syntax such as `KEYS(...)`, `VALUES(...)`, `ENTRIES(...)`, and actual support levels must be verified for your exact engine/index. An index on map values does not automatically serve `CONTAINS KEY`.
 
-Ngay cả khi index được tạo thành công, truy vấn `CONTAINS` vẫn có thể phải truy cập nhiều partition trên cluster. Kết quả thường không có thứ tự “mới nhất trước” toàn cục chỉ vì cột `post_id` là clustering column ở một bảng khác.
+Even when an index is successfully created, a `CONTAINS` query may still hit many partitions across the cluster. Results generally have no global “newest first” order just because `post_id` is a clustering column in another table.
 
-### 6.1. Chọn index theo workload, không theo mong muốn cú pháp
+### 6.1. Choose Indexes by Workload, Not Syntax Convenience
 
-Trước khi dùng `CONTAINS` làm API sản phẩm, cần trả lời:
+Before exposing `CONTAINS` in a production API, answer:
 
-1. Giá trị tìm kiếm phổ biến hay hiếm? Ví dụ gần như mọi bài đều có tag `"news"` thì selectivity thấp.
-2. Truy vấn có luôn biết `tenant_id` và bucket ngày, hay tìm trên toàn cluster?
-3. Số lượng hàng trả về và thời gian giữ dữ liệu là bao nhiêu?
-4. Có cần `ORDER BY` theo thời gian hoặc lấy top K không?
-5. Chỉ mục thực sự hỗ trợ toán tử và kiểu collection trên phiên bản đang chạy không?
-6. Tác động ghi, compaction, disk và độ trễ p95/p99 sau khi thêm index là gì?
+1. Is the searched value common or rare? For instance, if nearly every post carries `"news"`, selectivity is low.
+2. Does the query always know `tenant_id` and the day bucket, or does it search cluster-wide?
+3. How many rows are returned and what is the data retention period?
+4. Is `ORDER BY` on time or top-K required?
+5. Does the index actually support the operator and collection type on your running version?
+6. What is the impact on writes, compaction, disk, and p95/p99 latency after adding the index?
 
-**Index là một lựa chọn thiết kế cần kiểm thử**, không phải nút bật để Cassandra trở thành hệ tìm kiếm tùy ý trên mọi cột. Cũng không nên dùng `ALLOW FILTERING` để che giấu việc bảng không phục vụ yêu cầu đọc.
+**An index is a design choice that requires benchmarking**, not a switch that turns Cassandra into an arbitrary search engine over every column. Nor should you use `ALLOW FILTERING` to hide the fact that a table does not serve the read requirement.
 
-## 7. Khi truy vấn theo tag là đường đọc chính: tạo bảng riêng
+## 7. When Tag Queries Are a Primary Read Path: Build a Dedicated Table
 
-Nếu màn hình quan trọng là “lấy bài mới nhất theo tenant, tag và ngày”, một bảng read model thường làm chi phí dễ dự đoán hơn:
+If a critical screen is “fetch the latest posts by tenant, tag, and day,” a read-model table usually makes costs far more predictable:
 
 ```sql
 CREATE TABLE posts_by_tag_day (
@@ -231,7 +231,7 @@ CREATE TABLE posts_by_tag_day (
 ) WITH CLUSTERING ORDER BY (post_id DESC);
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT post_id, title
@@ -242,27 +242,27 @@ WHERE tenant_id = ?
 LIMIT 30;
 ```
 
-Với mỗi bài có nhiều tag, writer có thể ghi **một hàng cho mỗi tag** trong `posts_by_tag_day`, đồng thời ghi bản chính trong `posts_by_tenant_day`. Cách này làm tăng số lần ghi (*write amplification*) và chi phí đồng bộ, nhưng cho phép truy vấn theo tag với **full partition key**, tránh phải tìm toàn cluster qua một collection index.
+For each post with multiple tags, the writer can insert **one row per tag** into `posts_by_tag_day`, alongside writing the main record into `posts_by_tenant_day`. This increases write count (*write amplification*) and synchronization cost, yet enables tag queries with the **full partition key**, avoiding cluster-wide lookups through a collection index.
 
 ```mermaid
 flowchart TD
-    E["Bài viết mới: tenant, ngày, tags"] --> P["Ghi posts_by_tenant_day"]
-    E --> F["Với từng tag: tạo hàng read model"]
-    F --> T["Ghi posts_by_tag_day"]
-    Q["Truy vấn theo tenant + tag + ngày"] --> T
-    T --> R["Đọc 1 partition, LIMIT 30"]
-    P --> A["Truy vấn feed tenant + ngày"]
+    E["New post: tenant, day, tags"] --> P["Write posts_by_tenant_day"]
+    E --> F["For each tag: create read-model row"]
+    F --> T["Write posts_by_tag_day"]
+    Q["Query by tenant + tag + day"] --> T
+    T --> R["Read 1 partition, LIMIT 30"]
+    P --> A["Query tenant + day feed"]
 ```
 
-**Đánh đổi:** Cassandra không cung cấp một giao dịch ACID quan hệ cho việc ghi tùy ý qua nhiều bảng/partition. Khi một bước ghi thất bại, ứng dụng cần idempotency, retry có giới hạn và đối soát dữ liệu. Ngoài ra, cần tính kích thước/hot partition theo từng tag: tag rất phổ biến trong một tenant/ngày có thể tạo partition nóng và đòi hỏi bucket nhỏ hơn hoặc một chiến lược khác.
+**Trade-off:** Cassandra does not provide a relational ACID transaction for arbitrary writes across multiple tables/partitions. When one write step fails, the application needs idempotency, bounded retries, and data reconciliation. Additionally, estimate partition size and hot partitions per tag: a very popular tag within a tenant/day can create a hot partition and require finer bucketing or another strategy.
 
-Nếu người dùng yêu cầu kết hợp đồng thời nhiều tag, ví dụ phải chứa cả `java` và `spring`, cần xác định semantics giao/ hợp tập kết quả, số partition phải đọc và cách tổng hợp. Đừng giả định một toán tử `CONTAINS` sẽ giải quyết hiệu quả tất cả tổ hợp tag.
+If users require combining multiple tags simultaneously—for example matching both `java` and `spring`—you must define intersection/union semantics, how many partitions to read, and how to aggregate. Do not assume a single `CONTAINS` operator efficiently handles arbitrary tag combinations.
 
-## 8. Sử dụng `CqlTemplate` với `IN` và tham số được bind
+## 8. Using `CqlTemplate` with `IN` and Bound Parameters
 
-`CqlTemplate` thuộc tầng truy cập CQL của Spring Data Cassandra. Nó dùng câu lệnh và `RowMapper` để đọc dữ liệu, không phụ thuộc trực tiếp vào `@Table`/`@PrimaryKey` như `CassandraTemplate`. Ví dụ sau truy vấn **bảng `posts_by_id`** đã tạo ở mục 3.
+`CqlTemplate` sits at Spring Data Cassandra's CQL access layer. It uses statements and `RowMapper` to read data without directly depending on `@Table`/`@PrimaryKey` annotations like `CassandraTemplate`. The following example queries the **`posts_by_id` table** created in Section 3.
 
-### 8.1. Khởi tạo một template dùng chung `CqlSession`
+### 8.1. Initializing a Template Sharing `CqlSession`
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -279,9 +279,9 @@ public class CqlAccessConfiguration {
 }
 ```
 
-Ví dụ này chỉ phù hợp nếu ứng dụng **chưa có bean `CqlTemplate` tương đương**. Khi có auto-configuration hoặc cấu hình riêng, không tạo hai bean gây nhập nhằng; tận dụng cùng `CqlSession` do ứng dụng quản lý thay vì tạo session mới mỗi lần request.
+This example is only appropriate if the application **does not already have an equivalent `CqlTemplate` bean**. When auto-configuration or custom config exists, avoid creating duplicate ambiguous beans; reuse the application-managed `CqlSession` rather than opening a new session per request.
 
-### 8.2. Truy vấn nhiều ID với giới hạn rõ ràng
+### 8.2. Querying Multiple IDs with Explicit Bounds
 
 ```java
 import java.util.Collections;
@@ -301,13 +301,13 @@ public class PostLookup {
 
     public List<PostBrief> findByIds(List<UUID> ids) {
         if (ids == null) {
-            throw new IllegalArgumentException("ids không được null");
+            throw new IllegalArgumentException("ids must not be null");
         }
         if (ids.isEmpty()) {
             return List.of();
         }
         if (ids.size() > 20 || ids.stream().anyMatch(id -> id == null)) {
-            throw new IllegalArgumentException("Chỉ cho phép 1..20 ID hợp lệ");
+            throw new IllegalArgumentException("Only 1..20 valid IDs are allowed");
         }
 
         String placeholders = String.join(
@@ -328,98 +328,98 @@ public class PostLookup {
 }
 ```
 
-Ở đây, chuỗi CQL chỉ được tạo bằng **số lượng dấu `?` do code kiểm soát**; từng UUID được truyền bằng bind values, không nối giá trị đầu vào vào câu lệnh. Với câu truy vấn cố định và gọi lặp nhiều lần, có thể cân nhắc prepared statement/cache theo hình dạng truy vấn; đoạn này ưu tiên minh họa cách bind một danh sách `IN` có độ dài thay đổi.
+Here, the CQL string is constructed solely with a **code-controlled count of `?` placeholders**; each UUID is passed as a bind value, never concatenated into the statement. For fixed queries called repeatedly, consider prepared statements/caching per query shape; this snippet focuses on illustrating how to bind a variable-length `IN` list.
 
-**Hai lưu ý quan trọng:**
+**Two important notes:**
 
-- `IN` với nhiều ID **không bảo đảm kết quả cùng thứ tự `ids`**. Nếu API phải giữ thứ tự người gọi, hãy map kết quả theo UUID rồi xây dựng danh sách trả về theo thứ tự đầu vào, đồng thời xử lý ID không tồn tại.
-- `setPageSize(50)` là kích thước trang tải của **driver**, không thay thế giới hạn input `IN` hoặc chính sách số kết quả cần trả; khi dữ liệu có nhiều trang, các cơ chế paging vẫn phải được xử lý phù hợp.
+- `IN` with multiple IDs **does not guarantee results match the order of `ids`**. If the API must preserve caller order, map results by UUID and rebuild the output list in input order, handling missing IDs cleanly.
+- `setPageSize(50)` is the **driver's** page fetch size, not a substitute for bounding the `IN` input or capping returned results; when data spans multiple pages, paging mechanisms must still be handled properly.
 
-### 8.3. CqlTemplate không vượt qua hạn chế index
+### 8.3. CqlTemplate Does Not Bypass Index Restrictions
 
-Đoạn Java sau cho thấy cách biểu diễn điều kiện `CONTAINS`, **không có nghĩa câu lệnh luôn được cluster chấp nhận**:
+The following Java snippet shows how to express a `CONTAINS` condition, **not that the statement will always be accepted by the cluster**:
 
 ```java
-// Chỉ sử dụng khi schema/index và phiên bản Cassandra
-// đã được kiểm chứng hỗ trợ truy vấn membership tương ứng.
+// Use only when schema/index and Cassandra version
+// have been verified to support this membership query.
 String query = "SELECT post_id, title FROM posts_by_tenant_day " +
         "WHERE tags CONTAINS ?";
 
-// Bind giá trị 'cassandra' thay vì nối chuỗi CQL.
-// Có thể thực thi bằng CqlTemplate với SimpleStatement/RowMapper
-// sau khi xác minh đường đọc/index phù hợp.
+// Bind the value 'cassandra' instead of concatenating CQL strings.
+// Can be executed via CqlTemplate with SimpleStatement/RowMapper
+// after verifying an appropriate read path/index.
 ```
 
-Nếu cluster báo không hỗ trợ truy vấn hoặc yêu cầu filtering, đổi từ Repository sang `CqlTemplate` **không khiến truy vấn hợp lệ hơn**. Phải sửa access pattern, index hoặc schema trước.
+If the cluster reports the query is unsupported or requires filtering, switching from a Repository to `CqlTemplate` **does not make the query any more valid**. Fix the access pattern, index, or schema first.
 
-## 9. Thông báo lỗi: phân biệt lỗi cú pháp, kiểu và đường truy cập
+## 9. Error Messages: Distinguishing Syntax, Type, and Access-Path Errors
 
-Khi thử CQL, nên phân loại nguyên nhân thay vì mặc định mọi lỗi là “thiếu index”.
+When testing CQL, classify root causes rather than assuming every error means “missing index.”
 
-| Hiện tượng | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible Cause | Verification Step |
 | --- | --- | --- |
-| `CONTAINS` áp dụng lên cột `text` | Sai toán tử/kiểu dữ liệu | Xem kiểu cột CQL; dùng mô hình tìm kiếm chuỗi phù hợp |
-| `CONTAINS KEY` trên `set` | `CONTAINS KEY` chỉ có nghĩa với map | Dùng `CONTAINS` cho phần tử set |
-| `IN` trên cột thường không có đường truy cập | Cột không nằm ở vị trí key/index hỗ trợ | Xem partition key, clustering order và index |
-| `IN` trên một thành phần khóa ghép không đúng vị trí | Vi phạm quy tắc ràng buộc khóa | Cung cấp đủ các thành phần bắt buộc, thiết kế lại truy vấn |
-| `CONTAINS` đúng kiểu nhưng Cassandra từ chối | Thiếu index hoặc khả năng query/index không phù hợp | Xác minh phiên bản cluster, loại index, hạn chế filtering |
-| Câu `IN` chạy nhưng timeout ở tải lớn | Truy cập quá nhiều partition hoặc kết quả lớn | Giới hạn input, batch có kiểm soát, đo fan-out và p95/p99 |
-| Kết quả `IN` không đúng thứ tự yêu cầu | Không có cam kết sắp xếp toàn cục | Sắp xếp trong ứng dụng hoặc thay đổi bảng đọc |
-| Quét bằng `ALLOW FILTERING` làm latency cao | Đường đọc không giới hạn phù hợp | Thiết kế bảng theo truy vấn hoặc index được kiểm chứng |
+| `CONTAINS` applied to a `text` column | Wrong operator/data type | Check CQL column type; use an appropriate string search model |
+| `CONTAINS KEY` on a `set` | `CONTAINS KEY` only applies to maps | Use `CONTAINS` for set elements |
+| `IN` on a regular column with no access path | Column is not in a supported key/index position | Review partition key, clustering order, and indexes |
+| `IN` on an invalid component of a composite key | Violates key constraint rules | Supply all required components, redesign query |
+| `CONTAINS` has right type but Cassandra rejects it | Missing index or unsupported query/index capability | Verify cluster version, index type, and filtering restrictions |
+| `IN` query runs but times out under heavy load | Accessing too many partitions or large results | Cap inputs, batch with control, measure fan-out and p95/p99 |
+| `IN` results are not in requested order | No global ordering guarantee | Sort in the application or change the read table |
+| Scanning with `ALLOW FILTERING` causes high latency | Unbounded/unsuitable read path | Design query-driven tables or benchmarked indexes |
 
-Thông điệp lỗi, mức hỗ trợ các toán tử và cách tối ưu có thể khác theo phiên bản Cassandra/driver. Với lỗi khó hiểu, thực hiện truy vấn tối thiểu có **giá trị mẫu và full partition key** trước, xác minh schema/keyspace, rồi thêm từng điều kiện để xác định chính xác ràng buộc không được hỗ trợ.
+Error messages, operator support levels, and optimizations can differ by Cassandra/driver version. For confusing errors, first run a minimal query with **sample values and the full partition key**, verify schema/keyspace, and then add conditions one by one to pinpoint the unsupported constraint.
 
-## 10. Paging, consistency và hiệu năng khi truy vấn membership
+## 10. Paging, Consistency, and Performance for Membership Queries
 
-Các toán tử CQL không tách rời đặc tính phân tán:
+CQL operators cannot be separated from distributed characteristics:
 
 ### Paging
 
-Cassandra sử dụng **paging state** để tiếp tục đọc kết quả. Đây không phải `OFFSET` tùy ý, và paging state của một truy vấn `IN`/index không nên bị tái sử dụng cho câu truy vấn đã thay đổi tham số hoặc hình dạng. Nếu API cần top 30 từ nhiều partition, phải xác định thứ tự hợp lệ và cơ chế ghép kết quả; một `LIMIT 30` trong câu CQL không tự tạo trang kết quả “mới nhất trước” toàn hệ thống.
+Cassandra uses **paging state** to continue reading results. This is not an arbitrary `OFFSET`, and paging state from an `IN`/index query must not be reused after changing query parameters or shape. If an API needs the top 30 items across multiple partitions, define valid ordering and result-merging logic; a `LIMIT 30` in CQL does not automatically produce system-wide “newest first” pages.
 
 ### Consistency
 
-Mức consistency như `LOCAL_ONE` và `LOCAL_QUORUM` ảnh hưởng số replica cần trả lời và đặc tính khả dụng/độ trễ. Nhưng consistency level **không làm một câu `CONTAINS` thiếu index trở nên hợp lệ**, cũng không tạo snapshot nguyên tử khi ứng dụng phải đọc nhiều partition.
+Consistency levels such as `LOCAL_ONE` and `LOCAL_QUORUM` govern how many replicas must respond as well as availability/latency characteristics. However, a consistency level **cannot make an unindexed `CONTAINS` query valid**, nor provide an atomic snapshot when the application reads across multiple partitions.
 
-### Hiệu năng
+### Performance
 
-Đo cả **số partition được truy cập**, số hàng trả về, request/round trip, p95/p99, timeout/retry và chi phí ghi của index. Một truy vấn có vẻ ngắn vì chỉ dùng `IN` hoặc `CONTAINS` vẫn có thể tạo fan-out lớn. Khi dùng collection index, cần đánh giá selectivity của tag phổ biến và chi phí index trong lúc cập nhật collection.
+Measure **partitions accessed**, rows returned, requests/round-trips, p95/p99 latency, timeouts/retries, and index write overhead. A short-looking query using `IN` or `CONTAINS` can still trigger heavy fan-out. When using collection indexes, evaluate the selectivity of popular tags and index maintenance costs during collection updates.
 
-**Khi nào không nên dùng `IN` hoặc `CONTAINS` trực tiếp?** Khi đầu vào không giới hạn, truy vấn cần kết quả sắp xếp toàn cục từ nhiều partition, hoặc collection filter đã trở thành API nóng với SLA chặt. Những trường hợp đó đáng thiết kế bảng read model mới hơn là cố ép một câu WHERE ngày càng phức tạp.
+**When should you avoid using `IN` or `CONTAINS` directly?** When inputs are unbounded, queries need globally sorted results across many partitions, or collection filtering becomes a hot API with strict SLAs. Those cases warrant designing a new read-model table rather than forcing an increasingly complex WHERE clause.
 
-## 11. Checklist trước khi đưa truy vấn vào production
+## 11. Checklist Before Shipping Queries to Production
 
-1. **Xác định use case:** đọc từng ID, đọc một partition, lọc collection hay tìm kiếm toàn văn?
-2. **Kiểm tra schema:** biết chính xác partition key, clustering columns và kiểu dữ liệu của cột.
-3. **Giới hạn `IN`:** số giá trị được cap; danh sách rỗng/null được xử lý trong ứng dụng; đánh giá số partition thực tế.
-4. **Chọn đúng toán tử:** `IN` cho nhóm giá trị của cột; `CONTAINS` cho phần tử collection; `CONTAINS KEY` cho khóa map.
-5. **Xác minh khả năng index:** theo loại collection, loại index và phiên bản cluster; đừng suy từ cú pháp đơn thuần.
-6. **Không lạm dụng `ALLOW FILTERING`:** phải chứng minh phạm vi dữ liệu và tải có thể chấp nhận.
-7. **Cân nhắc read model:** nếu query theo tag/thuộc tính là đường đọc chính, xem xét bảng phục vụ theo tenant, tag, bucket.
-8. **Bind tham số:** dùng `SimpleStatement`/prepared statement; không nối giá trị người dùng vào CQL.
-9. **Thiết kế thứ tự và paging:** không mặc định `IN` trên nhiều partition tạo global order hoặc hỗ trợ offset.
-10. **Thử với Cassandra thật:** đo p95/p99, fan-out, lỗi index, consistency, throughput và dữ liệu có tag phổ biến.
+1. **Identify the use case:** point lookup by ID, single-partition read, collection filter, or full-text search?
+2. **Inspect the schema:** know the exact partition key, clustering columns, and column data types.
+3. **Bound `IN`:** cap value counts; handle empty/null lists in application code; assess actual partition count.
+4. **Pick the right operator:** `IN` for a set of scalar column values; `CONTAINS` for collection elements; `CONTAINS KEY` for map keys.
+5. **Verify index capabilities:** based on collection type, index type, and cluster version; never assume from syntax alone.
+6. **Do not abuse `ALLOW FILTERING`:** prove data bounds and acceptable load if ever considered.
+7. **Consider read models:** if tag/attribute queries are a primary read path, evaluate tables keyed by tenant, tag, and bucket.
+8. **Bind parameters:** use `SimpleStatement`/prepared statements; never concatenate user values into CQL.
+9. **Design ordering and paging:** do not assume `IN` across partitions yields global order or supports offsets.
+10. **Test against real Cassandra:** measure p95/p99, fan-out, index behavior, consistency, throughput, and skewed data with popular tags.
 
-## 12. Bài tập tình huống
+## 12. Scenario Exercises
 
-**Tình huống A.** Bảng `posts_by_id` có `post_id uuid PRIMARY KEY`. Một endpoint nhận 1.000 UUID để hiển thị theo đúng thứ tự đầu vào. Có nên đưa tất cả vào một câu `IN` duy nhất?
+**Scenario A.** Table `posts_by_id` has `post_id uuid PRIMARY KEY`. An endpoint receives 1,000 UUIDs to display in the exact input order. Should all 1,000 be passed into a single `IN` clause?
 
-**Gợi ý:** Không nên mặc định. Cần giới hạn/cắt lô đầu vào, kiểm soát đồng thời và tải; sau đọc phải tự khôi phục thứ tự theo danh sách UUID vì `IN` không bảo đảm thứ tự đầu vào.
+**Hint:** Not by default. Cap/chunk the input into batches, control concurrency and load; after reading, restore the order against the input UUID list because `IN` does not preserve input order.
 
-**Tình huống B.** Trường `title` có kiểu `text`. Developer viết `WHERE title CONTAINS 'spring'`. Câu này biểu diễn đúng tìm kiếm chuỗi con không?
+**Scenario B.** Field `title` has type `text`. A developer writes `WHERE title CONTAINS 'spring'`. Does this correctly express a substring search?
 
-**Gợi ý:** Không. `CONTAINS` phục vụ membership collection, không phải substring của scalar text. Chọn cách tìm kiếm phù hợp và kiểm tra khả năng index/full-text của hệ thống.
+**Hint:** No. `CONTAINS` is for collection membership, not substring matching on scalar text. Choose an appropriate search approach and check your system's indexing/full-text capabilities.
 
-**Tình huống C.** Bảng có `attributes map<text,text>`. Cần tìm hàng mà map có khóa `"region"`; developer dùng `attributes CONTAINS 'region'`. Sai ở đâu?
+**Scenario C.** A table has `attributes map<text,text>`. You need rows where the map has key `"region"`; a developer uses `attributes CONTAINS 'region'`. What is wrong?
 
-**Gợi ý:** `CONTAINS` trên map kiểm tra **value**, còn `CONTAINS KEY` kiểm tra **key**. Cũng cần đường đọc/index hỗ trợ để câu WHERE chạy đúng trên cluster.
+**Hint:** `CONTAINS` on a map checks **values**, whereas `CONTAINS KEY` checks **keys**. You also need a supported read path/index for the WHERE clause to run properly on the cluster.
 
-**Tình huống D.** Một API cực phổ biến yêu cầu 30 bài mới nhất theo tenant/tag/ngày. Hệ thống đang quét cột `tags set<text>` trên toàn bảng. Hướng thiết kế nào giúp chi phí dự đoán hơn?
+**Scenario D.** A very popular API requests the 30 newest posts by tenant/tag/day. The system currently scans the `tags set<text>` column across the table. What design makes costs more predictable?
 
-**Gợi ý:** Xem xét bảng `posts_by_tag_day` với partition key `(tenant_id, tag, post_day)`, clustering `post_id DESC`, cập nhật read model khi ghi bài; đánh giá write amplification và partition nóng.
+**Hint:** Consider a `posts_by_tag_day` table with partition key `(tenant_id, tag, post_day)` and clustering `post_id DESC`, updating the read model on post writes; evaluate write amplification and hot partitions.
 
-## Kết luận
+## Conclusion
 
-**`IN`** biểu diễn nhiều giá trị của một cột nhưng phải tuân thủ vị trí khóa và có thể làm tăng số partition cần đọc. **`CONTAINS`** và **`CONTAINS KEY`** diễn đạt điều kiện membership trên collection/map, không phải tìm kiếm chuỗi con; việc thực thi chúng còn phụ thuộc index hoặc đường truy cập được Cassandra hỗ trợ.
+**`IN`** expresses multiple values for a column, but must obey key positioning and can multiply the number of partitions read. **`CONTAINS`** and **`CONTAINS KEY`** express membership conditions on collections/maps rather than substring search; executing them also depends on indexes or access paths supported by Cassandra.
 
-Trong Spring Data Cassandra, `CqlTemplate` giúp chủ động viết CQL, bind tham số và ánh xạ `Row`, nhưng **không vượt qua các giới hạn của schema, partition key, clustering order và index**. Hãy xác định query contract trước, chọn kiểu dữ liệu và index/read model phù hợp, sau đó mới viết câu CQL và đo hiệu năng trên dữ liệu đại diện.
+In Spring Data Cassandra, `CqlTemplate` gives you direct control over writing CQL, binding parameters, and mapping `Row`s, yet **cannot bypass limits of schema, partition keys, clustering order, and indexes**. Define your query contract first, choose suitable data types and indexes/read models, and only then write the CQL and benchmark on representative data.

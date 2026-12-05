@@ -1,12 +1,12 @@
-# NameNotFoundException và search base không tồn tại
+# NameNotFoundException and Non-Existent Search Base
 
-Trong **Spring Data LDAP**, việc kết nối được tới LDAP server và xác thực thành công không bảo đảm mọi lệnh truy vấn đều hợp lệ. Một lỗi phổ biến là ứng dụng tìm kiếm dưới một **search base DN** không có trong cây thư mục. Ở tầng LDAP, server có thể trả **noSuchObject (result code 32)**; ở tầng **JNDI**, lỗi này thường biểu hiện thành **javax.naming.NameNotFoundException**; khi đi qua **Spring LDAP**, nó thường được dịch sang **org.springframework.ldap.NameNotFoundException**.
+In **Spring Data LDAP**, being able to connect to an LDAP server and authenticate successfully does not guarantee that every query command is valid. A common error occurs when an application searches under a **search base DN** that does not exist in the directory tree. At the LDAP layer, the server may return **noSuchObject (result code 32)**; at the **JNDI** layer, this error usually manifests as **javax.naming.NameNotFoundException**; when passing through **Spring LDAP**, it is typically translated into **org.springframework.ldap.NameNotFoundException**.
 
-Bài học thuộc chương **Xử lý lỗi**, giải thích nguyên nhân, cách phân biệt **search base không tồn tại** với **không có entry thỏa filter**, cách xác minh bằng **ldapsearch**, JNDI, **LdapTemplate** và **Spring Data LDAP Repository**, cùng các chiến lược xử lý lỗi an toàn. Đây là kiến thức cần thiết khi xây dựng repository, ánh xạ entry phân cấp sang Java, truy vấn DN/objectClass, kiểm tra ACL và triển khai ứng dụng với OpenLDAP hoặc directory khác.
+This lesson belongs to the **Error Handling** chapter and explains the root causes, how to distinguish a **non-existent search base** from **no entries matching the filter**, how to verify using **ldapsearch**, JNDI, **LdapTemplate**, and **Spring Data LDAP Repository**, as well as safe error-handling strategies. This knowledge is essential when building repositories, mapping hierarchical entries to Java, querying DNs/objectClasses, checking ACLs, and deploying applications with OpenLDAP or other directories.
 
-## 1. NameNotFoundException biểu thị điều gì?
+## 1. What Does NameNotFoundException Indicate?
 
-**Distinguished Name (DN)** định danh một entry trong cây thư mục LDAP (Directory Information Tree, DIT). Ví dụ:
+A **Distinguished Name (DN)** identifies an entry in the LDAP Directory Information Tree (DIT). For example:
 
 ~~~text
 dc=example,dc=org
@@ -17,14 +17,14 @@ dc=example,dc=org
     └── cn=developers
 ~~~
 
-Với cây này, các DN sau tồn tại:
+In this tree, the following DNs exist:
 
-- **dc=example,dc=org**: entry gốc của suffix.
-- **ou=people,dc=example,dc=org**: nhánh chứa người dùng.
-- **uid=linh,ou=people,dc=example,dc=org**: entry người dùng Linh.
-- **ou=groups,dc=example,dc=org**: nhánh nhóm.
+- **dc=example,dc=org**: root entry of the suffix.
+- **ou=people,dc=example,dc=org**: branch containing users.
+- **uid=linh,ou=people,dc=example,dc=org**: user entry for Linh.
+- **ou=groups,dc=example,dc=org**: branch for groups.
 
-Trong khi đó, **ou=users,dc=example,dc=org** không tồn tại ở cây minh họa. Nếu gửi LDAP SearchRequest có **baseObject = ou=users,dc=example,dc=org**, server không thể bắt đầu tìm từ entry đó. Một kết quả thường gặp là:
+Meanwhile, **ou=users,dc=example,dc=org** does not exist in the illustrated tree. If you send an LDAP SearchRequest with **baseObject = ou=users,dc=example,dc=org**, the server cannot start searching from that entry. A typical outcome is:
 
 ~~~text
 LDAP resultCode: noSuchObject (32)
@@ -32,57 +32,57 @@ JNDI: javax.naming.NameNotFoundException
 Spring LDAP: org.springframework.ldap.NameNotFoundException
 ~~~
 
-Tên exception trong Java không có nghĩa bản thân **filter** không tìm thấy người dùng; nó có thể chỉ ra rằng **điểm bắt đầu tìm kiếm không hợp lệ**. Cũng cần phân biệt lỗi trên với trường hợp truy vấn trực tiếp DN bằng **lookup** khi entry đích không có.
+The Java exception name does not mean that the **filter** itself failed to find a user; it can indicate that the **search starting point is invalid**. This error must also be distinguished from directly querying a DN with **lookup** when the target entry does not exist.
 
-### 1.1. Phân biệt ba tình huống dễ nhầm
+### 1.1. Distinguishing Three Easily Confused Scenarios
 
-| Tình huống | Ví dụ | Kết quả thường gặp |
+| Scenario | Example | Typical Outcome |
 | --- | --- | --- |
-| **Search base tồn tại, không entry nào khớp filter** | Tìm **(uid=khong-co)** dưới **ou=people** | Search thành công, **0 entry** |
-| **Search base không tồn tại** | Tìm **(uid=linh)** dưới **ou=users** | Server trả **noSuchObject (32)**, có thể thành NameNotFoundException |
-| **Lookup DN đích không tồn tại** | Lookup **uid=khong-co,ou=people,...** | Thường cũng là **noSuchObject (32)**, nhưng thao tác là lookup cụ thể |
+| **Search base exists, no entry matches filter** | Search **(uid=khong-co)** under **ou=people** | Search succeeds, **0 entries** |
+| **Search base does not exist** | Search **(uid=linh)** under **ou=users** | Server returns **noSuchObject (32)**, which can become NameNotFoundException |
+| **Lookup of non-existent target DN** | Lookup **uid=khong-co,ou=people,...** | Usually also **noSuchObject (32)**, but the operation is a specific lookup |
 
-**Nguyên tắc:** **0 kết quả** trong một truy vấn hợp lệ khác với **truy vấn bắt đầu tại DN không tồn tại**. Hệ thống xử lý hai tình huống này như nhau có thể che mất lỗi cấu hình nghiêm trọng.
+**Principle:** **0 results** from a valid query is different from a **query starting at a non-existent DN**. A system that treats these two scenarios identically can mask a serious configuration error.
 
-## 2. LDAP SearchRequest sử dụng base, scope và filter ra sao?
+## 2. How Does LDAP SearchRequest Use base, scope, and filter?
 
-Một tìm kiếm LDAP được xác định bởi nhiều tham số:
+An LDAP search is defined by multiple parameters:
 
-| Tham số | Chức năng | Ví dụ |
+| Parameter | Function | Example |
 | --- | --- | --- |
-| **baseObject (base DN)** | Entry bắt đầu tìm kiếm | ou=people,dc=example,dc=org |
-| **scope** | Chọn chính base, các con trực tiếp hay cả cây con | base / one / sub |
-| **filter** | Điều kiện chọn entry | (uid=linh) |
-| **attributes** | Thuộc tính muốn trả về | uid, cn, mail |
-| **sizeLimit/timeLimit** | Giới hạn số entry hoặc thời gian thực thi | 100 entry, 5 giây |
-| **bind identity** | Danh tính được server kiểm tra quyền truy cập | uid=reader,ou=services,... |
+| **baseObject (base DN)** | Entry where the search starts | ou=people,dc=example,dc=org |
+| **scope** | Selects only the base, direct children, or the entire subtree | base / one / sub |
+| **filter** | Condition to select entries | (uid=linh) |
+| **attributes** | Attributes to return | uid, cn, mail |
+| **sizeLimit/timeLimit** | Limit on number of entries or execution time | 100 entries, 5 seconds |
+| **bind identity** | Identity whose access rights the server checks | uid=reader,ou=services,... |
 
-LDAP phân biệt ba scope:
+LDAP distinguishes three scopes:
 
-- **baseObject / OBJECT**: chỉ tìm trên entry ở đúng base DN.
-- **singleLevel / ONELEVEL**: chỉ các entry con trực tiếp của base DN.
-- **wholeSubtree / SUBTREE**: base DN và toàn bộ entry con bên dưới.
+- **baseObject / OBJECT**: searches only the entry at the exact base DN.
+- **singleLevel / ONELEVEL**: only direct child entries of the base DN.
+- **wholeSubtree / SUBTREE**: the base DN and all descendant entries beneath it.
 
-Ví dụ **ou=people** có hai người dùng nằm ngay bên dưới: ONELEVEL và SUBTREE có thể tìm **uid=linh**. Nhưng nếu base lại là **ou=users** và entry này không tồn tại, việc đổi scope từ ONELEVEL sang SUBTREE **không tạo ra nhánh còn thiếu**.
+For example, if **ou=people** has two users directly underneath it: ONELEVEL and SUBTREE can both find **uid=linh**. However, if the base is **ou=users** and that entry does not exist, changing the scope from ONELEVEL to SUBTREE **does not create the missing branch**.
 
-Thay đổi filter từ **(uid=linh)** sang **(objectClass=*)** cũng không thể sửa lỗi base DN không tồn tại. Khi base sai, cần sửa **điểm bắt đầu**, không chỉ sửa điều kiện lọc.
+Changing the filter from **(uid=linh)** to **(objectClass=*)** also cannot fix a non-existent base DN error. When the base is wrong, you must fix the **starting point**, not just the filter condition.
 
 ~~~mermaid
 flowchart TD
-    A["LDAP Search(base, scope, filter)"] --> B{"Base DN có thể được server định vị?"}
-    B -->|Không| C["noSuchObject (32) / NameNotFoundException"]
-    B -->|Có| D["Server áp dụng scope + filter + ACL"]
-    D --> E{"Có entry được phép trả về?"}
-    E -->|Có| F["Search success + danh sách entry"]
-    E -->|Không| G["Search success + 0 entry"]
-    D -. "Có thể có lỗi limit, referral, ACL..." .-> H["Result/exception riêng"]
+    A["LDAP Search(base, scope, filter)"] --> B{"Can the server locate the Base DN?"}
+    B -->|No| C["noSuchObject (32) / NameNotFoundException"]
+    B -->|Yes| D["Server applies scope + filter + ACL"]
+    D --> E{"Are there entries permitted to be returned?"}
+    E -->|Yes| F["Search success + entry list"]
+    E -->|No| G["Search success + 0 entries"]
+    D -. "May hit limit, referral, ACL errors..." .-> H["Separate result/exception"]
 ~~~
 
-Tùy sản phẩm LDAP server và chính sách **ACL**, sự tồn tại của entry có thể bị che bớt đối với một số danh tính. Vì thế kết quả **noSuchObject** cần được đối chiếu với quyền truy cập và endpoint trước khi kết luận entry đã bị xóa khỏi server.
+Depending on the LDAP server product and **ACL** policy, an entry's existence may be hidden from certain identities. Therefore, a **noSuchObject** result should be cross-checked against access permissions and the endpoint before concluding that the entry was deleted from the server.
 
-## 3. Dữ liệu LDIF để tái hiện lỗi
+## 3. LDIF Data to Reproduce the Error
 
-Giả sử OpenLDAP server đã có suffix **dc=example,dc=org** và tài khoản có quyền tạo entry. Bộ dữ liệu thử nghiệm:
+Suppose an OpenLDAP server already has the suffix **dc=example,dc=org** and an account with permission to create entries. Test dataset:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -111,20 +111,20 @@ sn: Nguyen
 mail: linh@example.org
 ~~~
 
-Lưu nội dung vào **sample-directory.ldif** nếu đang khởi tạo một directory lab trống. **Thứ tự import là cha trước, con sau**. Nếu server đã tạo entry **dc=example,dc=org**, bỏ khối root khỏi file để tránh lỗi **entryAlreadyExists (68)**; tương tự, không nhập trùng các OU hoặc người dùng hiện có.
+Save this content into **sample-directory.ldif** if initializing an empty lab directory. **The import order is parent first, child second**. If the server already created the **dc=example,dc=org** entry, remove the root block from the file to avoid an **entryAlreadyExists (68)** error; similarly, do not import duplicate existing OUs or users.
 
-Những điều cần quan sát:
+Things to observe:
 
-1. Base hợp lệ **ou=people,dc=example,dc=org**.
-2. Entry hợp lệ **uid=linh,ou=people,dc=example,dc=org**.
-3. Base cố ý **không tồn tại**: **ou=users,dc=example,dc=org**.
-4. Filter **(uid=khong-co)** không khớp entry nào, nhưng search base **ou=people** vẫn hợp lệ.
+1. Valid base **ou=people,dc=example,dc=org**.
+2. Valid entry **uid=linh,ou=people,dc=example,dc=org**.
+3. Intentionally **non-existent** base: **ou=users,dc=example,dc=org**.
+4. Filter **(uid=khong-co)** matches no entries, yet the search base **ou=people** is still valid.
 
-Schema của **inetOrgPerson** thường kế thừa các yêu cầu **cn** và **sn** từ **person**. Việc thiếu objectClass/attribute bắt buộc khi nhập LDIF là vấn đề schema khác với **NameNotFoundException** lúc tìm kiếm.
+The **inetOrgPerson** schema normally inherits **cn** and **sn** requirements from **person**. Missing a required objectClass/attribute when importing LDIF is a schema issue, distinct from **NameNotFoundException** during search.
 
-## 4. Xác minh bằng ldapsearch trước khi sửa mã Java
+## 4. Verifying with ldapsearch Before Changing Java Code
 
-Sử dụng công cụ **ldapsearch** của OpenLDAP client để tái hiện truy vấn độc lập với Spring. Ví dụ shell Bash:
+Use the OpenLDAP client's **ldapsearch** tool to reproduce the query independently of Spring. Bash shell example:
 
 ~~~bash
 export LDAP_URI='ldaps://ldap.example.org:636'
@@ -134,27 +134,27 @@ export BAD_BASE_DN='ou=users,dc=example,dc=org'
 export BIND_DN='uid=reader,ou=services,dc=example,dc=org'
 ~~~
 
-Các giá trị chỉ minh họa. Tài khoản **reader** cần tồn tại và có quyền phù hợp trong lab; không có tài khoản nào được tự tạo ra chỉ bằng cách khai báo biến môi trường. Trên hệ thống thực, dùng endpoint và bind DN đã được quản trị cấp.
+These values are illustrative only. The **reader** account must exist and have appropriate permissions in the lab; no account is created automatically just by declaring environment variables. On a real system, use the endpoint and bind DN provided by your administrator.
 
-### 4.1. Xác minh LDAP endpoint và suffix
+### 4.1. Verifying the LDAP Endpoint and Suffix
 
-Truy vấn **Root DSE**, thường dùng base DN rỗng:
+Query the **Root DSE**, usually with an empty base DN:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
   -b "" -s base "(objectClass=*)" namingContexts
 ~~~
 
-Nếu server công bố:
+If the server advertises:
 
 ~~~ldif
 dn:
 namingContexts: dc=example,dc=org
 ~~~
 
-thì ít nhất có một dấu hiệu server đang phục vụ naming context mong đợi. Tuy nhiên, không phải server nào cũng công bố mọi thông tin Root DSE giống nhau hoặc cho mọi bind identity; nếu thiếu **namingContexts**, cần xác nhận suffix từ cấu hình directory đáng tin cậy.
+then you have at least one indication that the server is serving the expected naming context. However, not all servers publish the same Root DSE information or expose it to all bind identities; if **namingContexts** is missing, confirm the suffix from trusted directory configuration.
 
-### 4.2. Kiểm tra base tồn tại
+### 4.2. Checking That the Base Exists
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -163,11 +163,11 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn ou objectClass
 ~~~
 
-Với quyền đọc phù hợp, kết quả chứa entry **ou=people,dc=example,dc=org**. Tham số **-s base** giúp kiểm tra chính entry base, trước khi thêm filter người dùng hoặc tìm nhiều tầng.
+With appropriate read permissions, the result contains the **ou=people,dc=example,dc=org** entry. The **-s base** parameter checks the base entry itself before adding a user filter or searching multiple levels.
 
-### 4.3. So sánh một truy vấn không khớp và một base không có
+### 4.3. Comparing a Non-Matching Query and a Missing Base
 
-Base đúng, uid không tồn tại:
+Correct base, non-existent uid:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -176,9 +176,9 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn uid
 ~~~
 
-Kỳ vọng là **Search result: success (0)** với không entry phù hợp (dạng hiển thị chi tiết còn tùy flag của ldapsearch).
+Expected result is **Search result: success (0)** with no matching entries (exact display format depends on ldapsearch flags).
 
-Base sai, uid có thật ở nhánh khác:
+Wrong base, real uid in another branch:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -187,17 +187,17 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn uid
 ~~~
 
-Kết quả điển hình:
+Typical output:
 
 ~~~text
 ldap_search_ext: No such object (32)
 ~~~
 
-Chuỗi thông báo của công cụ có thể khác giữa các phiên bản. **Mã LDAP 32** là tín hiệu quan trọng hơn cách diễn đạt. Một số server còn gửi **matched DN** của entry tổ tiên gần nhất có thể xác định trong LDAPResult, giúp khoanh vùng đoạn DN bị sai; không được coi đây là cơ chế luôn có hoặc luôn được trả cho mọi tài khoản.
+The tool's message string may vary across versions. **LDAP code 32** is a more reliable signal than the wording. Some servers also return a **matched DN** of the nearest identifiable ancestor entry in the LDAPResult, helping pinpoint which part of the DN is wrong; do not assume this mechanism is always available or always returned to every account.
 
-### 4.4. Kiểm tra đúng danh tính ứng dụng
+### 4.4. Checking with the Application's Exact Identity
 
-Khi **reader** gặp code 32, có thể kiểm tra cùng truy vấn bằng một tài khoản quản trị **trong lab, khi được phép**:
+When **reader** receives code 32, you can test the same query using an administrative account **in the lab, when authorized**:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -206,13 +206,13 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   dn
 ~~~
 
-Nếu **admin cũng nhận 32**, nhiều khả năng DN thực sự không tồn tại hoặc trỏ sai suffix. Nếu **admin tìm được** còn **reader không thấy**, cần xem **ACL/visibility** thay vì sửa DN theo phỏng đoán. Không chuyển ứng dụng sang tài khoản admin để che lỗi quyền.
+If **admin also receives 32**, the DN most likely does not exist or points to the wrong suffix. If **admin finds it** while **reader does not**, check **ACLs/visibility** instead of guessing at DN fixes. Do not switch the application to an admin account to hide permission errors.
 
-**Bảo mật lệnh:** Dùng **-W** để nhập mật khẩu tương tác, không dùng **-w matkhau** trong tài liệu hoặc script vì có nguy cơ lộ qua lịch sử/lệnh đang chạy. **ldaps://** yêu cầu xác minh chứng chỉ của server; không tắt kiểm tra TLS để điều tra lỗi search.
+**Command security:** Use **-W** to prompt interactively for the password; do not use **-w matkhau** in documentation or scripts because it risks exposure via shell history or running process lists. **ldaps://** requires server certificate verification; do not disable TLS checks to troubleshoot search errors.
 
-## 5. JNDI: bắt NameNotFoundException đúng tầng
+## 5. JNDI: Catching NameNotFoundException at the Right Layer
 
-JNDI là API Java để làm việc với directory qua **DirContext**. Với LDAP provider, một lệnh search tại DN không tồn tại có thể ném **javax.naming.NameNotFoundException**. Ví dụ dùng **InitialDirContext**:
+JNDI is the Java API for working with directories via **DirContext**. With the LDAP provider, a search at a non-existent DN can throw **javax.naming.NameNotFoundException**. Example using **InitialDirContext**:
 
 ~~~java
 import java.util.Hashtable;
@@ -282,22 +282,22 @@ public final class JndiSearchExample {
 }
 ~~~
 
-Trong đoạn mã:
+In this snippet:
 
-- **context.search(...)** gửi **base DN đầy đủ** vì JNDI context được tạo trực tiếp, không đặt một Spring ContextSource base tương đối.
-- Filter **(uid={0})** và **filterArgs** an toàn hơn việc ghép chuỗi đầu vào trực tiếp vào filter.
-- **SearchControls** quyết định scope và các giới hạn; chúng không thể làm tồn tại một base bị thiếu.
-- Catch đúng **javax.naming.NameNotFoundException** ở cấp JNDI giúp phân biệt nó với **AuthenticationException**, **CommunicationException**, **InvalidSearchFilterException** và lỗi khác cùng họ **NamingException**.
-- Ngoại lệ có thể xuất hiện khi gọi **search(...)** hoặc lúc duyệt **NamingEnumeration**; do đó phần duyệt vẫn nằm trong khối try.
-- **NamingEnumeration** và **DirContext** được đóng trong finally vì có thể giữ tài nguyên kết nối.
+- **context.search(...)** sends the **full base DN** because the JNDI context is created directly without a relative Spring ContextSource base.
+- Filter **(uid={0})** and **filterArgs** are safer than concatenating input strings directly into the filter.
+- **SearchControls** determines the scope and limits; they cannot bring a missing base into existence.
+- Catching **javax.naming.NameNotFoundException** at the JNDI layer separates it from **AuthenticationException**, **CommunicationException**, **InvalidSearchFilterException**, and other errors in the **NamingException** family.
+- Exceptions can be thrown either when calling **search(...)** or while iterating **NamingEnumeration**; hence the iteration stays inside the try block.
+- **NamingEnumeration** and **DirContext** are closed in finally because they may hold connection resources.
 
-**Không xử lý bằng cách trả về danh sách rỗng ngay trong catch NameNotFoundException** nếu base là cấu hình cố định của ứng dụng. Cách đó biến sự cố cấu hình thành “không có người dùng”, gây khó điều tra và có thể khiến luồng nghiệp vụ đưa ra quyết định sai.
+**Do not handle this by immediately returning an empty list inside the NameNotFoundException catch block** when the base is a fixed application configuration. Doing so turns a configuration failure into "no users found", making investigation difficult and potentially causing business logic to make wrong decisions.
 
-## 6. Spring LDAP: NameNotFoundException qua LdapTemplate
+## 6. Spring LDAP: NameNotFoundException via LdapTemplate
 
-Trong ứng dụng Spring, **LdapTemplate** lấy context từ **ContextSource**, truy vấn LDAP qua JNDI và chuyển nhiều ngoại lệ thuộc **javax.naming** sang họ ngoại lệ truy cập LDAP của Spring. Khi base không tồn tại, ngoại lệ tương ứng thường là **org.springframework.ldap.NameNotFoundException**, khác package với JNDI.
+In a Spring application, **LdapTemplate** obtains a context from **ContextSource**, queries LDAP through JNDI, and translates many exceptions from **javax.naming** into Spring's LDAP data access exception hierarchy. When the base does not exist, the corresponding exception is typically **org.springframework.ldap.NameNotFoundException**, which is in a different package from JNDI.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~yaml
 spring:
@@ -308,7 +308,7 @@ spring:
     password: "${LDAP_BIND_PASSWORD}"
 ~~~
 
-Giả sử app sử dụng bean **LdapTemplate** do Spring cấu hình. Một truy vấn:
+Suppose the app uses the Spring-configured **LdapTemplate** bean. A query:
 
 ~~~java
 import java.util.List;
@@ -328,7 +328,7 @@ public class PeopleDirectoryService {
         try {
             return ldapTemplate.search(
                 query()
-                    .base("ou=users") // Cố ý sai: OU không tồn tại.
+                    .base("ou=users") // Intentionally wrong: OU does not exist.
                     .where("uid").is(uid),
                 (AttributesMapper<String>) attributes ->
                     attributes.get("cn").get().toString());
@@ -341,25 +341,25 @@ public class PeopleDirectoryService {
 }
 ~~~
 
-Trong ví dụ này, **spring.ldap.base** đã là **dc=example,dc=org**. Do đó, **query().base("ou=users")** biểu diễn base DN đầy đủ **ou=users,dc=example,dc=org**. Với cây dữ liệu ở phần 3, đó là nhánh không tồn tại. Khi sửa thành **query().base("ou=people")**, truy vấn có thể tìm thấy Linh nếu filter và ACL phù hợp.
+In this example, **spring.ldap.base** is already **dc=example,dc=org**. Therefore, **query().base("ou=users")** resolves to the full base DN **ou=users,dc=example,dc=org**. With the data tree from section 3, that branch does not exist. Changing it to **query().base("ou=people")** allows the query to find Linh if the filter and ACLs match.
 
-**Cẩn trọng với cấu hình bỏ qua lỗi:** LdapTemplate có cơ chế cấu hình cách xử lý một số ngoại lệ, gồm khả năng bỏ qua lỗi tên không tìm thấy trong các đường xử lý hỗ trợ. Nếu môi trường đã bật cách bỏ qua **NameNotFoundException**, một số truy vấn có thể kết thúc bằng tập kết quả rỗng thay vì ném lỗi ra service. Hãy xác minh cài đặt thực tế, đường đi API và test trên directory đang dùng. Không dựa vào giả định mọi phiên bản/template đều xử lý giống nhau.
+**Be careful with error-ignoring settings:** LdapTemplate has mechanisms to configure how certain exceptions are handled, including ignoring name-not-found errors in supported execution paths. If the environment has enabled ignoring **NameNotFoundException**, some queries may end up returning an empty result set instead of throwing an error to the service. Verify the actual settings, API path, and test against the directory in use. Do not assume every version or template behaves identically.
 
-### 6.1. Phân biệt exception của JNDI và Spring
+### 6.1. Distinguishing JNDI and Spring Exceptions
 
-| Tầng | Kiểu ngoại lệ | Thường bắt ở đâu? |
+| Layer | Exception Type | Where Is It Usually Caught? |
 | --- | --- | --- |
-| JNDI trực tiếp | **javax.naming.NameNotFoundException** | Mã Java sử dụng DirContext / InitialDirContext |
-| Spring LDAP | **org.springframework.ldap.NameNotFoundException** | Service sử dụng LdapTemplate / ContextSource |
-| Spring Data LDAP | Ngoại lệ truy cập dữ liệu thông qua tầng Spring LDAP hoặc hành vi truy vấn repository | Service gọi repository; cần xem nguyên nhân gốc và phiên bản cụ thể |
+| Direct JNDI | **javax.naming.NameNotFoundException** | Java code using DirContext / InitialDirContext |
+| Spring LDAP | **org.springframework.ldap.NameNotFoundException** | Services using LdapTemplate / ContextSource |
+| Spring Data LDAP | Data access exceptions via the Spring LDAP layer or repository query behavior | Services calling repositories; check the root cause and specific version |
 
-Hai class đều có tên **NameNotFoundException** nhưng không cùng package. Khi viết code có cả JNDI và Spring LDAP, có thể dùng tên đầy đủ trong catch hoặc import đúng một loại phù hợp API đang gọi.
+Both classes share the name **NameNotFoundException** but reside in different packages. When writing code that involves both JNDI and Spring LDAP, use fully qualified names in catch blocks or import only the one matching the API being called.
 
-Không cố đoán loại exception chỉ từ chữ “not found”. Đọc **message, cause chain và LDAP result code** giúp phân biệt mất base, DN đích không tồn tại và các lỗi directory khác.
+Do not try to guess the exception type from the words "not found" alone. Reading the **message, cause chain, and LDAP result code** helps distinguish a missing base, a non-existent target DN, and other directory errors.
 
-## 7. Spring Data LDAP Repository và nhầm lẫn @Entry(base)
+## 7. Spring Data LDAP Repository and @Entry(base) Confusion
 
-Spring Data LDAP cung cấp **LdapRepository** để truy vấn entry dưới dạng Java object. Ví dụ một entity:
+Spring Data LDAP provides **LdapRepository** to query entries as Java objects. Example entity:
 
 ~~~java
 import javax.naming.Name;
@@ -384,7 +384,7 @@ public class Person {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructor không tham số, getters/setters được lược bỏ.
+    // No-arg constructor and getters/setters omitted.
 }
 ~~~
 
@@ -397,28 +397,28 @@ public interface PersonRepository extends LdapRepository<Person> {
 }
 ~~~
 
-Với **@Entry(base = "ou=people")** và **spring.ldap.base = dc=example,dc=org**, domain object **Person** được tìm trong nhánh **ou=people,dc=example,dc=org**. Nếu thay @Entry thành **ou=users** mà không tạo entry OU tương ứng, các phương thức tìm kiếm dựa trên mapping có thể phát sinh lỗi **noSuchObject**, hoặc biểu hiện rỗng nếu tầng truy cập đã cấu hình bỏ qua lỗi.
+With **@Entry(base = "ou=people")** and **spring.ldap.base = dc=example,dc=org**, the **Person** domain object is searched under the branch **ou=people,dc=example,dc=org**. If you change @Entry to **ou=users** without creating the corresponding OU entry, mapping-based search methods can fail with **noSuchObject**, or appear empty if the access layer is configured to ignore the error.
 
-**@Id** của LDAP ODM đại diện cho DN của entry; nó không phải ID số tự tăng hoặc thuộc tính **uid**. Import đúng là **org.springframework.ldap.odm.annotations.Id**. Repository được Spring scan thành bean và có thể gọi method không có nghĩa DN hay entry đã tồn tại trên LDAP server.
+**@Id** in LDAP ODM represents the entry's DN; it is not an auto-increment numeric ID or the **uid** attribute. The proper import is **org.springframework.ldap.odm.annotations.Id**. The fact that Spring scans the repository as a bean and lets you invoke its methods does not mean the DN or entry exists on the LDAP server.
 
-### 7.1. Kết quả Optional.empty() có nghĩa gì?
+### 7.1. What Does Optional.empty() Mean?
 
 ~~~java
 Optional<Person> result = personRepository.findByUid("khong-co");
 ~~~
 
-**Optional.empty()** thường có nghĩa **không tìm được entry phù hợp** với truy vấn repository đã chạy thành công. Nhưng một kết quả rỗng tự nó không chứng minh toàn bộ directory không có user đó:
+**Optional.empty()** normally means **no matching entry was found** by a repository query that ran successfully. However, an empty result alone does not prove the entire directory lacks that user:
 
-- Repository có thể đang tìm sai **@Entry(base)** hoặc sai domain/suffix.
-- Filter có thể yêu cầu objectClass không khớp với entry thực.
-- ACL có thể ẩn entry khỏi tài khoản bind.
-- Tầng truy cập có thể đang bỏ qua một số lỗi **NameNotFoundException**.
+- The repository might be searching under the wrong **@Entry(base)** or the wrong domain/suffix.
+- The filter might require an objectClass that does not match the actual entry.
+- ACLs might hide the entry from the bind account.
+- The access layer might be suppressing some **NameNotFoundException** errors.
 
-**Không tự động chuyển mọi ngoại lệ truy vấn thành Optional.empty().** Chính sách này làm mất thông tin về môi trường sai hoặc kết nối/ACL bất thường, và khiến ứng dụng hiểu một lỗi vận hành thành kết quả nghiệp vụ.
+**Do not automatically convert every query exception into Optional.empty().** That policy hides misconfigured environments or abnormal connectivity/ACL issues and causes the application to treat an operational error as a business outcome.
 
-## 8. Căn nguyên phổ biến nhất: sai DN tương đối và DN đầy đủ
+## 8. The Most Common Root Cause: Mixing Relative and Full DNs
 
-Spring **ContextSource** thường có một **base DN** cấu hình sẵn. Khi gọi **LdapTemplate** với base tương đối, thư viện sẽ tính DN trên server bằng cách ghép vào ContextSource base.
+Spring **ContextSource** usually has a preconfigured **base DN**. When you call **LdapTemplate** with a relative base, the library computes the server DN by appending it to the ContextSource base.
 
 ~~~text
 LDAP server suffix:
@@ -427,28 +427,28 @@ LDAP server suffix:
 spring.ldap.base:
   dc=example,dc=org
 
-LdapTemplate query base đúng:
+Correct LdapTemplate query base:
   ou=people
 
-Search base gửi tới server:
+Search base sent to server:
   ou=people,dc=example,dc=org
 ~~~
 
-Nếu nhầm và truyền full DN vào API đòi DN tương đối:
+If you mistakenly pass a full DN to an API expecting a relative DN:
 
 ~~~java
-// Nguy cơ lặp suffix do ContextSource đã có base:
+// Risk of duplicating suffix because ContextSource already has a base:
 query().base("ou=people,dc=example,dc=org")
     .where("uid").is("linh");
 ~~~
 
-Base thực có thể bị ghép thành:
+The effective base may get concatenated into:
 
 ~~~text
 ou=people,dc=example,dc=org,dc=example,dc=org
 ~~~
 
-DN này không tồn tại và dễ dẫn đến **noSuchObject (32)**. Ngược lại, **ldapsearch -b** thường nhận **DN đầy đủ**, nên lệnh CLI:
+This DN does not exist and easily leads to **noSuchObject (32)**. By contrast, **ldapsearch -b** normally takes a **full DN**, so the CLI command:
 
 ~~~bash
 ldapsearch -LLL -x -H "$LDAP_URI" \
@@ -457,70 +457,70 @@ ldapsearch -LLL -x -H "$LDAP_URI" \
   "(uid=linh)" dn uid
 ~~~
 
-không sử dụng cùng quy tắc base tương đối như Spring ContextSource. Do đó, muốn đối chiếu CLI với Java cần xác định **base cuối cùng thực gửi tới server**, không chỉ so sánh chuỗi viết trong code.
+does not follow the same relative base rule as Spring ContextSource. Therefore, when comparing CLI calls with Java code, inspect the **final base actually sent to the server**, not just the string written in code.
 
-### 8.1. Các trường hợp sai DN thường gặp
+### 8.1. Common DN Mistakes
 
-| Sai lệch | Ví dụ | Hậu quả |
+| Mistake | Example | Consequence |
 | --- | --- | --- |
-| **Sai tên OU** | ou=users trong khi thực là ou=people | Base không tồn tại |
-| **Sai suffix** | dc=example,dc=com thay vì dc=example,dc=org | Truy vấn nhầm naming context |
-| **Lặp suffix** | ou=people,dc=example,dc=org,dc=example,dc=org | noSuchObject, có thể là code 32 |
-| **Thiếu OU trung gian** | ou=people trực tiếp trong khi dữ liệu ở ou=engineering,ou=people | Scope/base không phù hợp, có thể trả rỗng |
-| **DN cú pháp sai** | Dấu phẩy/escape sai | Có thể là **invalidDNSyntax (34)**, không phải code 32 |
-| **Alias/referral** | Base nằm ở nhánh được điều hướng | Hành vi phụ thuộc dereference/referral và server |
+| **Wrong OU name** | ou=users when actual is ou=people | Base does not exist |
+| **Wrong suffix** | dc=example,dc=com instead of dc=example,dc=org | Queries the wrong naming context |
+| **Duplicated suffix** | ou=people,dc=example,dc=org,dc=example,dc=org | noSuchObject, possibly code 32 |
+| **Missing intermediate OU** | ou=people directly when data is under ou=engineering,ou=people | Inappropriate scope/base, may return empty |
+| **Invalid DN syntax** | Misplaced commas/escaping | May be **invalidDNSyntax (34)**, not code 32 |
+| **Alias/referral** | Base resides in a redirected branch | Behavior depends on dereferencing/referral settings and server |
 
-Với DN sinh từ dữ liệu động, dùng **javax.naming.ldap.LdapName** và **Rdn** thay vì nối chuỗi. Việc escape **LDAP filter** và escape **DN** là hai việc khác nhau. Không cho người dùng tùy ý điều khiển base DN vượt ra ngoài nhánh được phép.
+For DNs built from dynamic data, use **javax.naming.ldap.LdapName** and **Rdn** instead of string concatenation. Escaping **LDAP filters** and escaping **DNs** are two different tasks. Never allow users to arbitrarily control the base DN outside permitted branches.
 
-## 9. NameNotFoundException có thể liên quan ACL và topology
+## 9. NameNotFoundException Can Involve ACLs and Topology
 
-Không phải mọi **noSuchObject** đều do lỗi chính tả. Khi điều tra trên directory doanh nghiệp, còn những yếu tố sau:
+Not every **noSuchObject** is caused by a typo. When investigating in an enterprise directory, also consider these factors:
 
-### 9.1. Quyền đọc/nhìn thấy entry
+### 9.1. Read/Visibility Permissions on Entries
 
-ACL của OpenLDAP hoặc chính sách của directory khác có thể che sự tồn tại của entry. Một danh tính chưa được cấp quyền có thể nhận thông báo trông giống **không có entry**, trong khi admin thấy entry tồn tại.
+OpenLDAP ACLs or other directory policies can hide the existence of an entry. An unprivileged identity may receive a response that looks like **no entry exists**, while an admin sees the entry.
 
-Do đó, khi gặp lỗi:
+Therefore, when encountering the error:
 
-1. Giữ nguyên **endpoint, base, scope, filter**.
-2. Chạy **ldapsearch bằng bind DN của ứng dụng**.
-3. Chỉ trong môi trường được phép, đối chiếu với tài khoản đủ quyền đọc nhánh.
-4. Nếu kết quả khác nhau, kiểm tra **quyền search/read trên entry và thuộc tính** trước khi sửa code.
+1. Keep the **endpoint, base, scope, and filter** identical.
+2. Run **ldapsearch using the application's bind DN**.
+3. Only in an authorized environment, compare with an account that has read access to the branch.
+4. If the results differ, inspect **search/read permissions on the entry and attributes** before modifying code.
 
-Đừng đổi tài khoản ứng dụng sang rootDN hoặc admin để né lỗi: đó là mở rộng quyền và có thể che mất thiết kế ACL chưa đúng.
+Do not switch the application account to rootDN or admin to bypass the error: that escalates privileges and masks a flawed ACL design.
 
-### 9.2. Nhiều suffix, referral hoặc alias
+### 9.2. Multiple Suffixes, Referrals, or Aliases
 
-Một server có thể phục vụ nhiều **namingContexts**, dùng **referral** sang directory khác hoặc có **alias**. Search base nằm ngoài suffix được phục vụ có thể dẫn đến referral hoặc thông báo khác tùy sản phẩm và cấu hình. Cần xem Root DSE, referral handling, quyền truy cập và DN đích thực tế.
+A server can host multiple **namingContexts**, use **referrals** to another directory, or contain **aliases**. A search base outside the served suffix may result in a referral or a different response depending on the product and configuration. Inspect the Root DSE, referral handling, access permissions, and actual target DN.
 
-Việc bật tự theo referral có thể làm client kết nối đến server khác và đặt vấn đề về **forward credentials**. Chỉ bật khi hiểu rõ topology và chính sách xác thực, không coi đó là cách sửa mặc định cho code 32.
+Enabling automatic referral following can make the client connect to other servers and raise **credential forwarding** concerns. Enable it only when you understand the topology and authentication policy—never treat it as a default fix for code 32.
 
-### 9.3. Replication và nhầm endpoint
+### 9.3. Replication and Wrong Endpoint
 
-Entry mới có thể đã được tạo trên LDAP node A nhưng chưa xuất hiện trên replica B. Trong khi đó, URL cấu hình của ứng dụng trỏ tới node B. Cùng một DN có thể tồn tại ở một thời điểm trên node này nhưng chưa có trên node kia.
+A newly created entry may exist on LDAP node A while not yet replicated to replica B. Meanwhile, the application's configured URL points to node B. The same DN can exist at a given moment on one node and not yet on another.
 
-Khi có nhiều node, ghi nhận **host thực**, thời điểm cập nhật, cơ chế replication và yêu cầu nhất quán. Không kết luận entry bị xóa khi chưa xác định đường đọc/ghi của ứng dụng.
+When multiple nodes exist, record the **actual host**, update timestamp, replication mechanism, and consistency requirements. Do not conclude an entry was deleted before verifying the application's read/write paths.
 
-### 9.4. Entry bị đổi DN hoặc xóa
+### 9.4. Entry Renamed/Moved or Deleted
 
-Trong LDAP, **rename/move** thay DN của entry; vì vậy client giữ DN cũ có thể gặp NameNotFoundException sau khi đổi cấu trúc OU. Một ứng dụng chỉ lưu **uid** và dựng DN theo cấu trúc cố định có thể thất bại nếu người dùng được chuyển nhánh.
+In LDAP, **rename/move** changes an entry's DN; thus a client holding an old DN can encounter NameNotFoundException after an OU reorganization. An application that only stores **uid** and constructs DNs from a fixed template can fail if a user is moved to another branch.
 
-Giải pháp phụ thuộc bài toán: lưu định danh ổn định có sẵn của directory nếu phù hợp, tìm entry theo attribute với base hợp lệ hoặc cập nhật đường dẫn sau rename. Không tự xem DN là ID vĩnh viễn bất biến.
+The solution depends on the use case: store a stable directory identifier if appropriate, search for the entry by attribute under a valid base, or update paths after renames. Do not assume a DN is a permanently immutable ID.
 
-## 10. Chính sách xử lý lỗi đúng trong service Java
+## 10. Proper Error-Handling Policy in a Java Service
 
-Cần phân biệt **không có kết quả nghiệp vụ** và **truy vấn không hợp lệ**:
+Distinguish **no business results** from **an invalid query**:
 
-| Trường hợp | Chính sách khuyến nghị | Lý do |
+| Case | Recommended Policy | Reason |
 | --- | --- | --- |
-| Filter không khớp dưới một base hợp lệ | Trả **Optional.empty()** hoặc danh sách rỗng | Kết quả tìm kiếm hợp lệ |
-| Base cố định do ứng dụng cấu hình không tồn tại | Báo **lỗi cấu hình/hạ tầng** và giữ cause | Mọi kết quả dưới nhánh đó đều không đáng tin |
-| Base do người dùng chọn từ danh sách OU cho phép nhưng OU đã bị xóa | Báo **tài nguyên không còn tồn tại** hoặc thông báo nghiệp vụ phù hợp | Là vấn đề trạng thái thực tế, cần quyết định ở contract API |
-| Không đủ quyền read/search | Báo **lỗi phân quyền**, làm việc với quản trị LDAP | Không thể suy ra chỉ từ kết quả rỗng |
-| Kết nối/TLS/authentication lỗi | Xử lý riêng theo loại lỗi, có thể trả lỗi dịch vụ tạm thời | Không nên hiển thị “không tìm thấy user” |
-| Cấu hình bỏ qua NameNotFoundException gây kết quả rỗng | Điều chỉnh chính sách và test theo yêu cầu | Tránh che lỗi dữ liệu/cấu hình |
+| Filter matches nothing under a valid base | Return **Optional.empty()** or an empty list | Valid search result |
+| Fixed application-configured base does not exist | Report a **configuration/infrastructure error** and preserve the cause | Any result under that branch is untrustworthy |
+| Base selected by user from allowed OUs was deleted | Report **resource no longer exists** or an appropriate business message | Reflects actual state; decide at the API contract level |
+| Insufficient read/search permissions | Report an **authorization error** and coordinate with LDAP admins | Cannot be inferred from an empty result alone |
+| Connection/TLS/authentication failure | Handle separately by error type; possibly return a temporary service error | Do not display "user not found" |
+| Ignoring NameNotFoundException causes empty results | Adjust policy and tests per requirements | Avoid masking data/configuration bugs |
 
-Ví dụ một service biết **base đúng phải là ou=people** và muốn giữ dấu vết nguyên nhân:
+Example of a service that knows **the right base must be ou=people** and wants to preserve root-cause details:
 
 ~~~java
 import java.util.List;
@@ -544,9 +544,9 @@ public final class DirectoryQueryService {
                     attrs.get("cn").get().toString()
             );
         } catch (NameNotFoundException ex) {
-            // Lỗi base cấu hình: cần cảnh báo vận hành.
-            // Giữ cause để quan sát nội bộ, không lộ raw LDAP detail
-            // trong response cho người dùng cuối.
+            // Configuration base error: requires operational alert.
+            // Preserve cause for internal observability, do not expose raw LDAP details
+            // in the response to end users.
             throw new DirectorySearchConfigurationException(
                 "LDAP people search base is unavailable", ex);
         }
@@ -562,88 +562,88 @@ public final class DirectoryQueryService {
 }
 ~~~
 
-Đây là ví dụ về **phân loại lỗi**, không bắt buộc mọi dự án tạo đúng exception tên trên. Nếu tên lỗi ở tầng API cần được chuyển thành HTTP status hoặc thông điệp cho người dùng, hãy thiết kế contract rõ ràng, tránh phản hồi trực tiếp **DN, bind identity, stack trace hoặc mật khẩu**.
+This is an example of **error classification**; projects are not required to name the exception identically. If an API-layer error needs to be mapped to an HTTP status or user-facing message, design a clear contract and avoid returning **DNs, bind identities, stack traces, or passwords** directly.
 
-### 10.1. Có nên tự động tạo search base khi gặp NameNotFoundException?
+### 10.1. Should You Auto-Create the Search Base on NameNotFoundException?
 
-Thông thường **không**. Search là thao tác đọc; nếu tự tạo **ou=people** sau khi search lỗi, ứng dụng có thể:
+Usually **no**. Search is a read operation; if the application automatically creates **ou=people** after a search fails, it can:
 
-- Tạo cấu trúc sai ở một environment nhầm.
-- Yêu cầu quyền ghi quá lớn cho tài khoản chỉ đọc.
-- Che mất việc directory được quản lý bởi hệ thống khác.
-- Gây xung đột schema hoặc ACL khi tự thêm OU.
+- Create the wrong structure in an unintended environment.
+- Require excessive write privileges for a read-only account.
+- Mask the fact that the directory is managed by another system.
+- Cause schema or ACL conflicts by adding OUs ad hoc.
 
-Việc tạo nhánh directory nên nằm trong **provisioning/migration được ủy quyền**, không phải một nhánh xử lý exception của mọi request tìm kiếm.
+Creating directory branches belongs in **authorized provisioning/migration**, not in an exception handler of every search request.
 
-### 10.2. Có nên retry?
+### 10.2. Should You Retry?
 
-Nếu base DN **không tồn tại do cấu hình sai**, retry cùng request không giải quyết được lỗi. Nếu nghi có **replication lag** hoặc provisioning đang tiến hành, có thể thiết kế retry có giới hạn dựa trên điều kiện hạ tầng được xác nhận, kèm timeout, backoff và quan sát trạng thái. Không retry vô hạn hoặc đổi sang endpoint bất kỳ vì làm tăng tải và che lỗi gốc.
+If the base DN **does not exist due to misconfiguration**, retrying the same request will not solve the error. If you suspect **replication lag** or ongoing provisioning, you can design a bounded retry based on confirmed infrastructure conditions, with timeouts, backoff, and health monitoring. Do not retry indefinitely or switch to arbitrary endpoints, as that increases load and hides the root cause.
 
-## 11. Quy trình chẩn đoán theo thứ tự hiệu quả
+## 11. Effective Step-by-Step Diagnostic Workflow
 
-Khi gặp **NameNotFoundException** hoặc một danh sách rỗng đáng ngờ:
+When encountering **NameNotFoundException** or a suspicious empty list:
 
-1. **Ghi lại thao tác thật:** Search, lookup hay modify? Dùng đúng stack trace và LDAP result code (32 hay mã khác).
-2. **Chốt endpoint và bind DN:** Xác nhận ứng dụng đang đọc đúng directory, đúng môi trường, đúng tài khoản dịch vụ và có kết nối TLS hợp lệ.
-3. **Xác minh suffix/root:** Dùng Root DSE hoặc thông tin cấu hình tin cậy để xác định naming context.
-4. **Kiểm tra search base cụ thể:** Dùng **ldapsearch -s base** với DN cuối cùng trên server; nếu không có, lần theo từng DN cha.
-5. **Đặt filter tối giản:** Với base đúng, dùng **(objectClass=*)**, sau đó **(uid=linh)** và các điều kiện objectClass của repository.
-6. **Kiểm tra scope:** OBJECT/ONELEVEL/SUBTREE có phù hợp cấu trúc OU thực không?
-7. **Đối chiếu Spring ContextSource:** Kiểm tra **spring.ldap.base**, base tương đối trong LdapTemplate và **@Entry(base)** để tránh lặp suffix.
-8. **Đối chiếu ACL:** Chạy cùng truy vấn với bind DN ứng dụng; so sánh với danh tính đủ quyền trong lab.
-9. **Kiểm tra referral/alias/replica:** Nếu topology nhiều nhánh/node, xác định host và thời điểm dữ liệu được cập nhật.
-10. **Tạo integration test:** Mô phỏng base hợp lệ/không hợp lệ và filter có/không có kết quả để tránh lặp sự cố.
+1. **Record the exact operation:** Search, lookup, or modify? Use the exact stack trace and LDAP result code (32 or another code).
+2. **Pin down the endpoint and bind DN:** Confirm the application is reading the right directory, environment, and service account over a valid TLS connection.
+3. **Verify the suffix/root:** Use Root DSE or trusted configuration to confirm the naming context.
+4. **Check the specific search base:** Run **ldapsearch -s base** with the final DN sent to the server; if missing, trace parent DNs step by step.
+5. **Use a minimal filter:** With a valid base, try **(objectClass=*)**, then **(uid=linh)** and the repository's objectClass conditions.
+6. **Verify the scope:** Does OBJECT/ONELEVEL/SUBTREE match the actual OU layout?
+7. **Cross-check Spring ContextSource:** Inspect **spring.ldap.base**, relative bases in LdapTemplate, and **@Entry(base)** to avoid suffix duplication.
+8. **Cross-check ACLs:** Run the exact same query with the application's bind DN; compare with a sufficiently privileged identity in the lab.
+9. **Check referrals/aliases/replicas:** In multi-branch or multi-node topologies, check the host and data update timing.
+10. **Add an integration test:** Cover valid/invalid bases and matching/non-matching filters to prevent regressions.
 
 ~~~mermaid
 flowchart TD
-    A["Spring/JNDI báo NameNotFoundException"] --> B["Lấy base DN cuối cùng + LDAP code"]
-    B --> C["ldapsearch -s base với cùng bind/endpoint"]
-    C --> D{"Base tồn tại?"}
-    D -->|Không| E["Kiểm tra suffix, OU cha, typo, DN tương đối"]
-    D -->|Có| F["Kiểm tra scope, filter, objectClass"]
-    F --> G{"Search có entry?"}
-    G -->|Có| H["So sánh LdapTemplate và repository mapping"]
-    G -->|Không| I["Xem ACL, referral, replica, dữ liệu"]
-    E --> J["Sửa cấu hình/provisioning hợp lệ"]
-    H --> K["Viết regression test"]
+    A["Spring/JNDI reports NameNotFoundException"] --> B["Capture final base DN + LDAP code"]
+    B --> C["ldapsearch -s base with same bind/endpoint"]
+    C --> D{"Does base exist?"}
+    D -->|No| E["Check suffix, parent OU, typos, relative DN"]
+    D -->|Yes| F["Check scope, filter, objectClass"]
+    F --> G{"Does search return entries?"}
+    G -->|Yes| H["Compare LdapTemplate and repository mapping"]
+    G -->|No| I["Inspect ACLs, referrals, replicas, data"]
+    E --> J["Fix configuration/valid provisioning"]
+    H --> K["Write regression test"]
     I --> K
     J --> K
 ~~~
 
-## 12. Phân biệt với các LDAP result code và ngoại lệ khác
+## 12. Distinguishing from Other LDAP Result Codes and Exceptions
 
-| Mã LDAP | Tên LDAP | Ý nghĩa thường gặp | Liên hệ với NameNotFoundException |
+| LDAP Code | LDAP Name | Typical Meaning | Relation to NameNotFoundException |
 | --- | --- | --- | --- |
-| **0** | success | Search thành công, có thể trả 0 entry | Không phải lỗi |
-| **32** | noSuchObject | Base/entry được yêu cầu không tồn tại hoặc không được thấy theo chính sách server | Thường thành NameNotFoundException |
-| **34** | invalidDNSyntax | DN có cú pháp sai | Sửa cú pháp/escaping, không nhầm với 32 |
-| **49** | invalidCredentials | Sai thông tin bind | Lỗi xác thực, không phải base |
-| **50** | insufficientAccessRights | Không được phép thực hiện thao tác | Kiểm tra ACL |
-| **4** | sizeLimitExceeded | Search bị giới hạn số entry | Không kết luận user không tồn tại |
-| **3** | timeLimitExceeded | Hết thời gian tìm kiếm | Điều tra filter, index và giới hạn |
-| **10** | referral | Yêu cầu được hướng sang server/naming context khác | Cần xử lý referral có kiểm soát |
-| **65** | objectClassViolation | Entry CRUD vi phạm schema | Khác lỗi tìm kiếm base |
-| **68** | entryAlreadyExists | Thêm entry trùng DN | Khác lỗi không tìm thấy DN |
+| **0** | success | Search succeeded; may return 0 entries | Not an error |
+| **32** | noSuchObject | Requested base/entry does not exist or is hidden by server policy | Typically becomes NameNotFoundException |
+| **34** | invalidDNSyntax | Malformed DN syntax | Fix syntax/escaping; do not confuse with 32 |
+| **49** | invalidCredentials | Wrong bind credentials | Authentication error, not base |
+| **50** | insufficientAccessRights | Not permitted to perform operation | Check ACLs |
+| **4** | sizeLimitExceeded | Search capped by entry limit | Do not conclude user does not exist |
+| **3** | timeLimitExceeded | Search timed out | Investigate filter, indexes, and limits |
+| **10** | referral | Request redirected to another server/naming context | Requires controlled referral handling |
+| **65** | objectClassViolation | Entry CRUD violates schema | Distinct from base search errors |
+| **68** | entryAlreadyExists | Adding an entry with a duplicate DN | Distinct from DN not found |
 
-**NameNotFoundException** ở tầng JNDI thường là biểu hiện của **noSuchObject**, nhưng tên exception và cause chain cần được kiểm tra thay vì suy diễn từ một chuỗi log rút gọn. Spring LDAP có cơ chế dịch exception; tên class ở tầng service có thể khác JNDI gốc.
+**NameNotFoundException** at the JNDI layer is usually the manifestation of **noSuchObject**, but the exception name and cause chain must be inspected rather than guessed from an abbreviated log line. Spring LDAP has exception translation; the class name in the service layer may differ from the original JNDI exception.
 
-Ví dụ, việc người dùng không có **mail** không tạo ra **NameNotFoundException** khi tìm entry bằng uid: server có thể trả entry không chứa mail, và mapper cần xử lý attribute vắng. **noSuchAttribute (16)** thường liên quan một thao tác yêu cầu thuộc tính/giá trị không tồn tại, chẳng hạn một số yêu cầu Modify; nó không đồng nghĩa với **noSuchObject (32)**.
+For example, a user lacking **mail** does not produce **NameNotFoundException** when searching by uid: the server can return the entry without mail, and the mapper must handle the missing attribute. **noSuchAttribute (16)** usually relates to an operation targeting a non-existent attribute or value, such as certain Modify requests; it does not mean **noSuchObject (32)**.
 
-## 13. Logging và an toàn bảo mật khi chẩn đoán
+## 13. Logging and Security Practices During Troubleshooting
 
-Log có ích khi biết **truy vấn được gửi đi đâu**, **base cuối cùng**, **filter** và **mã LDAP trả về**. Nhưng các giá trị đó cũng có thể chứa dữ liệu nhạy cảm. Nên ghi những thông tin đủ để tương quan:
+Logs are useful when they tell you **where the query was sent**, the **final base**, **filter**, and **returned LDAP code**. However, those values can also contain sensitive data. Log enough information for correlation:
 
-| Trường log | Cách ghi phù hợp |
+| Log Field | Appropriate Logging Practice |
 | --- | --- |
-| Request/trace ID | ID kỹ thuật để truy vết request qua nhiều service |
-| LDAP endpoint | Tên môi trường/host được cho phép, không kèm thông tin đăng nhập |
-| Search base | DN được phép ghi theo chính sách; che phần nhận diện người dùng nếu cần |
+| Request/trace ID | Technical ID to trace a request across services |
+| LDAP endpoint | Permitted environment/host name, without credentials |
+| Search base | DN allowed by policy; mask user-identifying parts if needed |
 | Scope | OBJECT / ONELEVEL / SUBTREE |
-| Filter | Dạng có tham số hoặc thuộc tính + loại điều kiện; tránh log dữ liệu cá nhân thô |
-| Result | Số entry, LDAP code, loại exception, thời gian thực thi |
-| Cause | Giữ trong hệ thống log nội bộ có quyền truy cập phù hợp |
+| Filter | Parameterized form or attribute + condition type; avoid logging raw personal data |
+| Result | Entry count, LDAP code, exception type, execution duration |
+| Cause | Keep in internal log systems with restricted access |
 
-Trong môi trường development, có thể tăng log một cách giới hạn:
+In development, you can raise log levels within limits:
 
 ~~~yaml
 logging:
@@ -652,37 +652,37 @@ logging:
     org.springframework.data.ldap: DEBUG
 ~~~
 
-**Không kỳ vọng mọi phiên bản Spring log nguyên filter/DN ở DEBUG**. Khi thêm log riêng, tránh **Context.SECURITY_CREDENTIALS**, password trong properties, bind secret, token hoặc nội dung đầy đủ của entry. Không bật network dump hay JNDI trace có nguy cơ lộ thông tin trong production.
+**Do not expect every Spring version to log raw filters/DNs at DEBUG**. When adding custom logs, avoid **Context.SECURITY_CREDENTIALS**, passwords in properties, bind secrets, tokens, or full entry payloads. Do not enable network dumps or JNDI traces that risk leaking data in production.
 
-### 13.1. Các nguyên tắc an toàn cần giữ
+### 13.1. Security Principles to Uphold
 
-- Dùng **LDAPS hoặc StartTLS** với xác minh chứng chỉ trước khi gửi simple bind credentials.
-- Dùng tài khoản đọc có **quyền tối thiểu**; chỉ dùng tài khoản admin trong lab và khi được phép chẩn đoán ACL.
-- Xây LDAP filter bằng **JNDI filter arguments** hoặc **LdapQueryBuilder**, tránh LDAP injection.
-- Dùng **LdapName/Rdn** khi tạo DN từ input động; giới hạn các OU mà người dùng được phép chọn.
-- Không trả raw DN, LDAP error detail và stack trace trong API phản hồi công khai.
-- Không biến lỗi cấu hình thành kết quả “không tồn tại” để rồi xóa/ghi đè dữ liệu liên quan trong hệ thống khác.
+- Use **LDAPS or StartTLS** with certificate verification before sending simple bind credentials.
+- Use read accounts with **least privilege**; use admin accounts only in lab environments and when authorized for ACL diagnostics.
+- Build LDAP filters using **JNDI filter arguments** or **LdapQueryBuilder** to prevent LDAP injection.
+- Use **LdapName/Rdn** when constructing DNs from dynamic input; restrict which OUs users can select.
+- Never return raw DNs, LDAP error details, or stack traces in public API responses.
+- Never turn a configuration error into a "does not exist" outcome and proceed to delete or overwrite related data in another system.
 
-## 14. Kiểm thử phân biệt base thiếu với filter không khớp
+## 14. Testing to Distinguish Missing Base from Unmatched Filter
 
-Một bộ test nên có dữ liệu xác định, ví dụ nhánh **ou=people** chứa **uid=linh** còn **ou=users** không tồn tại. Nếu dùng Spring Boot với LDAP test server nhúng, nạp LDIF tương ứng và cấu hình **ContextSource base=dc=example,dc=org**.
+A test suite should use deterministic data—for example, branch **ou=people** contains **uid=linh** while **ou=users** does not exist. When using Spring Boot with an embedded LDAP test server, load the corresponding LDIF and configure **ContextSource base=dc=example,dc=org**.
 
-### 14.1. Những ca kiểm thử cốt lõi
+### 14.1. Core Test Cases
 
-| Ca | Base | Filter | Kỳ vọng |
+| Case | Base | Filter | Expected Outcome |
 | --- | --- | --- | --- |
-| Tìm đúng entry | ou=people | (uid=linh) | Một entry |
-| Không khớp filter | ou=people | (uid=khong-co) | Success, 0 entry |
-| Base thiếu | ou=users | (uid=linh) | **noSuchObject (32)** hoặc biểu hiện tương ứng theo cấu hình xử lý exception |
-| Base lặp suffix | ou=people,dc=example,dc=org được truyền như DN tương đối | (uid=linh) | Phát hiện DN cuối cùng sai và xử lý như lỗi cấu hình |
-| DN sai cú pháp | Giá trị DN malformed | Bất kỳ | Lỗi cú pháp DN (có thể ở client trước khi gửi) |
-| ACL che entry | ou=people dưới reader bị hạn chế | (uid=linh) | Không suy ra dữ liệu không tồn tại chỉ từ kết quả |
-| Đổi nhánh/rename | DN cũ của entry | Tìm/lookup | Phát hiện DN cũ không còn hợp lệ |
-| Multi-server | Cùng DN trên hai endpoint | (uid=linh) | Xác minh replication và tính nhất quán thực tế |
+| Entry found | ou=people | (uid=linh) | One entry |
+| Filter does not match | ou=people | (uid=khong-co) | Success, 0 entries |
+| Missing base | ou=users | (uid=linh) | **noSuchObject (32)** or corresponding behavior per exception-handling config |
+| Base duplicates suffix | ou=people,dc=example,dc=org passed as relative DN | (uid=linh) | Detect invalid final DN and handle as configuration error |
+| Malformed DN syntax | Malformed DN value | Any | DN syntax error (possibly on client before sending) |
+| ACL hides entry | ou=people under restricted reader | (uid=linh) | Do not infer data absence solely from the result |
+| Branch change/rename | Old DN of entry | Search/lookup | Detect that old DN is no longer valid |
+| Multi-server | Same DN across two endpoints | (uid=linh) | Verify replication and actual consistency |
 
-### 14.2. Ví dụ integration test với LdapTemplate
+### 14.2. Integration Test Example with LdapTemplate
 
-Giả định test đã khởi tạo **Spring context**, bean **LdapTemplate**, directory có entry Linh và cơ chế **không bỏ qua NameNotFoundException**:
+Assumes the test initializes the **Spring context**, an **LdapTemplate** bean, the directory contains Linh's entry, and the configuration **does not ignore NameNotFoundException**:
 
 ~~~java
 import java.util.List;
@@ -722,15 +722,15 @@ class MissingSearchBaseIntegrationTest {
 }
 ~~~
 
-Đây là mã minh họa đặt **bên trong môi trường integration test đã cấu hình**; trong dự án thật cần thêm Spring test extension và cấu hình server theo framework đang dùng. Nếu template được cấu hình để **bỏ qua lỗi NameNotFoundException**, test kỳ vọng exception không còn phản ánh cấu hình đó; hãy kiểm thử đúng chính sách đang triển khai, đồng thời có một test tầng LDAP/JNDI để xác nhận mã kết quả gốc.
+This is illustrative code placed **inside an already-configured integration test environment**; in a real project you must add the Spring test extension and server configuration per your framework setup. If the template is configured to **ignore NameNotFoundException**, a test expecting the exception no longer reflects that configuration; test the actual deployed policy while keeping a test at the LDAP/JNDI level to verify the underlying result code.
 
-**Mock LdapRepository không đủ** để chứng minh server trả code 32, việc nối DN, ACL và hành vi exception translation. Cần ít nhất một test chạy với directory thật hoặc nhúng. Nếu kiểm thử yêu cầu hành vi riêng của OpenLDAP (ACL, schema, referral), dùng loại server tương ứng thay vì giả định UnboundID/LDAP mock hoàn toàn tương đương.
+**Mocking LdapRepository is not enough** to prove the server returns code 32, DN concatenation, ACLs, and exception translation behavior. At least one test must run against a real or embedded directory. If tests require OpenLDAP-specific behavior (ACLs, schema, referrals), use that server type rather than assuming an UnboundID/LDAP mock behaves identically.
 
-## 15. Bài tập tự thực hành và câu hỏi ôn tập
+## 15. Practice Exercises and Review Questions
 
-**Bài tập 1 — Sửa search base sai**
+**Exercise 1 — Fix a Wrong Search Base**
 
-Cho Spring Boot cấu hình:
+Given the Spring Boot configuration:
 
 ~~~yaml
 spring:
@@ -738,45 +738,45 @@ spring:
     base: "dc=example,dc=org"
 ~~~
 
-Mã truy vấn:
+Query code:
 
 ~~~java
 query().base("ou=users")
     .where("uid").is("linh");
 ~~~
 
-Trong directory chỉ tồn tại **ou=people,dc=example,dc=org**. Hãy giải thích vì sao **NameNotFoundException** có thể xuất hiện, sau đó sửa thành **query().base("ou=people")**.
+Only **ou=people,dc=example,dc=org** exists in the directory. Explain why **NameNotFoundException** can occur, and then fix it to **query().base("ou=people")**.
 
-**Bài tập 2 — Phân biệt lỗi và kết quả rỗng**
+**Exercise 2 — Distinguish Errors from Empty Results**
 
-Chạy hai truy vấn từ phần 4 với cùng bind DN và cùng endpoint:
+Run the two queries from section 4 with the same bind DN and endpoint:
 
 - Base **ou=people**, filter **(uid=khong-co)**.
 - Base **ou=users**, filter **(uid=linh)**.
 
-Ghi lại số entry, result code và thông báo. Giải thích tại sao không nên chuyển cả hai thành **Optional.empty()**.
+Record the entry count, result code, and message. Explain why both should not be turned into **Optional.empty()**.
 
-**Câu hỏi ôn tập:**
+**Review Questions:**
 
-1. LDAP **noSuchObject (32)** khác **Search success với 0 entry** như thế nào?
-2. Package của **NameNotFoundException** ở JNDI và Spring LDAP khác nhau ở đâu?
-3. Vì sao **spring.ldap.base** và **@Entry(base)** có thể cùng góp phần tạo ra search base sai?
-4. Khi nào phải kiểm tra **ACL** trước khi kết luận OU/entry không tồn tại?
-5. Vì sao chỉ sửa filter hoặc search scope không khắc phục được base DN thiếu?
-6. Có nên tạo OU ngay trong catch **NameNotFoundException** của request đọc không? Vì sao?
-7. Vì sao kết quả repository rỗng chưa đủ chứng minh người dùng không có trong directory?
-8. Kiểm thử nào phải chạy với LDAP server thật hoặc nhúng để tái hiện code 32?
+1. How does LDAP **noSuchObject (32)** differ from **Search success with 0 entries**?
+2. How do the packages of **NameNotFoundException** in JNDI and Spring LDAP differ?
+3. Why can **spring.ldap.base** and **@Entry(base)** together contribute to building the wrong search base?
+4. When should you check **ACLs** before concluding an OU or entry does not exist?
+5. Why will changing only the filter or search scope fail to fix a missing base DN?
+6. Should an OU be created inside the **NameNotFoundException** catch block of a read request? Why or why not?
+7. Why is an empty repository result insufficient proof that a user does not exist in the directory?
+8. Which tests must be run against a real or embedded LDAP server to reproduce code 32?
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**NameNotFoundException** khi tìm kiếm LDAP thường chỉ ra rằng **DN dùng làm search base hoặc DN đích không thể được server định vị**, thường liên quan **noSuchObject (32)**. Đây là tình huống khác với một filter không khớp dưới base hợp lệ. Khi gặp lỗi trong ứng dụng Spring Data LDAP, hãy xác minh **endpoint → bind DN → suffix → search base DN cuối cùng → scope → filter → ACL → mapping repository**, dùng **ldapsearch** làm đối chứng và giữ nguyên thông tin nguyên nhân trong log nội bộ. Hãy coi **base cố định không tồn tại** là vấn đề cấu hình/directory cần được khắc phục, thay vì âm thầm trả danh sách rỗng.
+**NameNotFoundException** during an LDAP search typically indicates that **the DN used as the search base or target DN cannot be located by the server**, commonly associated with **noSuchObject (32)**. This differs from a non-matching filter under a valid base. When troubleshooting in a Spring Data LDAP application, verify **endpoint → bind DN → suffix → final search base DN → scope → filter → ACLs → repository mapping**, using **ldapsearch** as a baseline and preserving cause details in internal logs. Treat a **missing fixed base** as a configuration/directory issue to be fixed rather than silently returning an empty list.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — LDAPv3 Search Operation](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.5): baseObject, scope, filter và SearchResultDone.
-- [RFC 4511 — LDAPResult và result codes](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.1.9): mã kết quả LDAP và thông tin matchedDN.
-- [Java JNDI — NameNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/NameNotFoundException.html): loại ngoại lệ JNDI khi không tìm được tên.
-- [Java JNDI — DirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): search, scope và thuộc tính thư mục.
-- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): ContextSource, LdapTemplate và exception translation.
-- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): các API tìm kiếm và xử lý NameNotFoundException.
-- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và LDAP object-directory mapping.
+- [RFC 4511 — LDAPv3 Search Operation](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.5): baseObject, scope, filter, and SearchResultDone.
+- [RFC 4511 — LDAPResult and result codes](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.1.9): LDAP result codes and matchedDN information.
+- [Java JNDI — NameNotFoundException](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/NameNotFoundException.html): JNDI exception type when a name cannot be found.
+- [Java JNDI — DirContext](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/directory/DirContext.html): search, scope, and directory attributes.
+- [Spring LDAP — Reference](https://docs.spring.io/spring-ldap/reference/): ContextSource, LdapTemplate, and exception translation.
+- [Spring LDAP — LdapTemplate API](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): search APIs and NameNotFoundException handling.
+- [Spring Data LDAP — Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and LDAP object-directory mapping.

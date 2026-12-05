@@ -1,39 +1,39 @@
-# Gửi Authorization Bearer thật qua chuỗi filter
+# Sending a Real Authorization Bearer Header Through the Filter Chain
 
-Trong một bài kiểm thử phân quyền, ta có thể dùng **jwt()** để dựng sẵn một **JwtAuthenticationToken** với subject và authorities mong muốn. Cách đó hữu ích khi chỉ cần kiểm tra endpoint cho phép hay từ chối một quyền. Tuy nhiên, nó không chứng minh ứng dụng có thể nhận và xác minh một JWT được gửi qua HTTP.
+In an authorization test, you can use **jwt()** to construct a **JwtAuthenticationToken** directly with the desired subject and authorities. That approach is useful when you only need to verify whether an endpoint allows or denies a permission. However, it does not prove that the application can receive and verify a JWT sent over HTTP.
 
-Bài này kiểm tra luồng xác thực của Resource Server bằng một JWT có chữ ký thật: test tạo token bằng khóa riêng RSA, gửi token trong header **Authorization: Bearer**, rồi để chính cấu hình bảo mật của ứng dụng đọc và xác minh token. Không cần gọi Identity Provider bên ngoài; một issuer dành riêng cho test cùng cặp khóa test là đủ để kiểm tra chuỗi filter và các validator.
+This lesson tests the Resource Server authentication flow using a genuinely signed JWT: the test creates a token with an RSA private key, sends it in the **Authorization: Bearer** header, and lets the application's actual security configuration read and verify the token. No external Identity Provider is needed; a test-dedicated issuer together with a test key pair is enough to verify the filter chain and validators.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kiểm thử **jwt()**/**@WithMockUser** với kiểm thử Bearer token đi qua Resource Server.
-- Tạo JWT có chữ ký bằng khóa riêng test và cấu hình decoder chỉ tin khóa công khai tương ứng.
-- Kiểm tra chữ ký, issuer, audience và thời hạn của token.
-- Phân biệt kết quả **401 Unauthorized** khi token không hợp lệ với **403 Forbidden** khi người dùng đã xác thực nhưng thiếu quyền.
-- Gửi cùng loại Bearer token qua MockMvc hoặc WebTestClient.
+- Distinguish **jwt()**/**@WithMockUser** tests from Bearer token tests flowing through the Resource Server.
+- Generate a signed JWT with a test private key and configure the decoder to trust only the corresponding public key.
+- Validate the token's signature, issuer, audience, and expiration window.
+- Distinguish **401 Unauthorized** when a token is invalid from **403 Forbidden** when the user is authenticated but lacks the required permission.
+- Send the same kind of Bearer token via MockMvc or WebTestClient.
 
-## 1. Luồng nào đang được kiểm tra?
+## 1. Which Flow Is Being Tested?
 
-Với Servlet Resource Server, request mang Bearer token đi qua các bước chính:
+For a Servlet Resource Server, a request carrying a Bearer token goes through these main steps:
 
-1. **BearerTokenAuthenticationFilter** tìm token trong header **Authorization**.
-2. Filter chuyển token tới **AuthenticationManager**.
-3. **JwtAuthenticationProvider** gọi **JwtDecoder**.
-4. Decoder phân tích JWT, xác minh chữ ký và chạy các validator.
-5. Nếu hợp lệ, Spring Security tạo **JwtAuthenticationToken** cùng các authorities được ánh xạ từ claim.
-6. Authorization filter kiểm tra quyền trên endpoint trước khi request tới controller.
+1. **BearerTokenAuthenticationFilter** extracts the token from the **Authorization** header.
+2. The filter passes the token to **AuthenticationManager**.
+3. **JwtAuthenticationProvider** invokes **JwtDecoder**.
+4. The decoder parses the JWT, verifies the signature, and runs the validators.
+5. If valid, Spring Security creates a **JwtAuthenticationToken** with authorities mapped from claims.
+6. The authorization filter checks endpoint permissions before the request reaches the controller.
 
-Với WebFlux, **AuthenticationWebFilter** và **ReactiveJwtDecoder** thực hiện luồng tương ứng theo kiểu reactive.
+For WebFlux, **AuthenticationWebFilter** and **ReactiveJwtDecoder** perform the corresponding reactive flow.
 
-Điểm quan trọng là token phải được gửi như một HTTP credential. Test không tự đặt Authentication vào **SecurityContext**, vì làm như vậy sẽ bỏ qua phần trích xuất Bearer token và giải mã JWT.
+The key point is that the token must be sent as an HTTP credential. The test does not place an Authentication directly into **SecurityContext**, because doing so bypasses Bearer token extraction and JWT decoding.
 
-| Cách kiểm thử | Cơ chế | Phần được kiểm tra |
+| Testing Approach | Mechanism | What Gets Tested |
 |---|---|---|
-| **@WithMockUser** | Đưa một user giả lập vào SecurityContext | Quy tắc authorization và method security |
-| **jwt()** | Tạo JwtAuthenticationToken giả lập cho request | Quy tắc dựa trên JWT claims/authorities đã được dựng sẵn |
-| Header **Authorization: Bearer <token>** | Gửi compact JWT có chữ ký qua HTTP | Bearer extraction, JwtDecoder, chữ ký, validators, ánh xạ authority và authorization |
+| **@WithMockUser** | Injects a mock user into SecurityContext | Authorization rules and method security |
+| **jwt()** | Creates a mock JwtAuthenticationToken for the request | Rules based on pre-built JWT claims/authorities |
+| **Authorization: Bearer <token>** header | Sends a signed compact JWT over HTTP | Bearer extraction, JwtDecoder, signature, validators, authority mapping, and authorization |
 
-Ví dụ dùng **jwt()**:
+Example using **jwt()**:
 
 ~~~java
 mockMvc.perform(get("/api/orders")
@@ -42,13 +42,13 @@ mockMvc.perform(get("/api/orders")
     .andExpect(status().isOk());
 ~~~
 
-Đây là kiểm thử tốt cho quy tắc quyền. Nhưng request post-processor này cung cấp Authentication đã được tạo sẵn; nó không gửi một JWT đã ký qua **BearerTokenAuthenticationFilter** và không gọi **JwtDecoder**. Khi mục tiêu là kiểm tra xác thực token, hãy gửi header thật.
+This is a good test for permission rules. However, this request post-processor supplies a pre-created Authentication; it does not send a signed JWT through **BearerTokenAuthenticationFilter** and does not invoke **JwtDecoder**. When the goal is to test token authentication, send the real header.
 
-## 2. Cấu hình Resource Server và các điều kiện xác minh
+## 2. Resource Server Configuration and Verification Rules
 
-Ví dụ dưới đây dùng Spring Boot 3 và Spring Security 6. Endpoint **/api/orders/** yêu cầu scope **orders.read**. Resource Server xác minh JWT bằng khóa công khai RSA và chỉ chấp nhận token có issuer cùng audience đã định.
+The examples below use Spring Boot 3 and Spring Security 6. The **/api/orders/** endpoint requires the **orders.read** scope. The Resource Server verifies the JWT using an RSA public key and only accepts tokens with the configured issuer and audience.
 
-Cấu hình chuỗi filter cho Servlet:
+Servlet filter chain configuration:
 
 ~~~java
 @Bean
@@ -63,7 +63,7 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ~~~
 
-Decoder cần xác minh cả chữ ký và các claim quan trọng. **NimbusJwtDecoder.withPublicKey(...)** xác minh chữ ký RSA bằng khóa công khai. **JwtValidators.createDefaultWithIssuer(...)** kết hợp kiểm tra thời gian mặc định, gồm **exp** và **nbf**, với kiểm tra issuer. Audience thường cần validator riêng theo định danh API mà Resource Server bảo vệ.
+The decoder needs to verify both the signature and critical claims. **NimbusJwtDecoder.withPublicKey(...)** verifies the RSA signature using the public key. **JwtValidators.createDefaultWithIssuer(...)** combines default timestamp validation—covering **exp** and **nbf**—with issuer validation. Audience typically requires a custom validator matching the identifier of the API protected by the Resource Server.
 
 ~~~java
 private static final String ISSUER = "https://issuer.test";
@@ -83,7 +83,7 @@ JwtDecoder jwtDecoder(RSAPublicKey verificationKey) {
         }
 
         OAuth2Error error = new OAuth2Error(
-            "invalid_token", "Token không có audience được yêu cầu", null);
+            "invalid_token", "Token is missing the required audience", null);
         return OAuth2TokenValidatorResult.failure(error);
     };
 
@@ -94,15 +94,15 @@ JwtDecoder jwtDecoder(RSAPublicKey verificationKey) {
 }
 ~~~
 
-Ở đây **https://issuer.test** là giá trị issuer dành riêng cho môi trường test. Khi dùng decoder được cấu hình trực tiếp bằng public key, Spring chỉ so sánh claim **iss** với giá trị mong đợi; nó không cần truy cập địa chỉ này. Điều đó giúp test chạy ổn định, không phụ thuộc DNS, mạng hoặc một IdP đang hoạt động.
+Here **https://issuer.test** is a test-only issuer value. When using a decoder configured directly with a public key, Spring simply compares the **iss** claim against the expected value; it does not need to connect to this address. This keeps tests reliable and independent of DNS, network access, or a running IdP.
 
-Nếu ứng dụng dùng **issuer-uri** để Spring tự khám phá metadata và JWKS, đó là một luồng khác: kiểm thử discovery/JWKS cần một endpoint HTTP cục bộ giả lập metadata và JWKS. Ví dụ trong bài tập trung vào xác minh chữ ký bằng public key đã biết.
+If the application uses **issuer-uri** so Spring automatically discovers metadata and JWKS, that is a different flow: testing discovery/JWKS requires a local HTTP endpoint mocking the metadata and JWKS. The examples in this lesson focus on signature verification with a known public key.
 
-## 3. Tạo token ký thật trong test
+## 3. Generating a Real Signed Token in Tests
 
-Test cần giữ khóa riêng để ký token và đưa khóa công khai tương ứng cho decoder. Cặp khóa được sinh trong test context, vì vậy mỗi lần chạy có thể dùng một cặp mới. Không dùng khóa riêng của môi trường thật trong test.
+The test needs to hold the private key to sign tokens and provide the matching public key to the decoder. The key pair is generated inside the test context, so each run can use a fresh pair. Never use a real production private key in tests.
 
-Có thể khai báo cấu hình test như sau. Ví dụ dùng Nimbus JOSE, thư viện được đưa vào qua dependency OAuth2 JOSE của Spring Security.
+You can declare a test configuration as follows. The example uses Nimbus JOSE, which is brought in transitively via Spring Security's OAuth2 JOSE dependency.
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -141,7 +141,7 @@ class JwtTestConfiguration {
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(
                     new OAuth2Error("invalid_token",
-                        "Token không có audience được yêu cầu", null));
+                        "Token is missing the required audience", null));
 
         decoder.setJwtValidator(
             new DelegatingOAuth2TokenValidator<>(issuerAndTime, audience));
@@ -150,9 +150,9 @@ class JwtTestConfiguration {
 }
 ~~~
 
-**RSAKey** ở đây chứa cả public key và private key. **JwtEncoder** dùng private key để ký token; **JwtDecoder** chỉ nhận public key để xác minh chữ ký. Bean decoder test được đánh dấu **@Primary** để Resource Server chọn decoder test trong context tích hợp. Nếu ứng dụng có cấu hình decoder riêng, hãy đặt cấu hình test trong profile/context test phù hợp để bean được chọn là decoder đang dùng cặp khóa test.
+Here **RSAKey** contains both the public key and the private key. **JwtEncoder** uses the private key to sign the token; **JwtDecoder** only receives the public key to verify the signature. The test decoder bean is annotated with **@Primary** so the Resource Server picks the test decoder in the integration test context. If the application defines its own decoder configuration, place the test configuration in the appropriate test profile/context so the selected bean is the decoder using the test key pair.
 
-Hàm tạo token có thể nhận issuer, audience, scope và thời điểm phát hành/hết hạn để mỗi test chủ động tạo tình huống cần kiểm tra:
+A token-issuing helper can accept issuer, audience, scope, and issued/expiration timestamps so each test can intentionally construct the scenario under test:
 
 ~~~java
 private String issueToken(
@@ -181,13 +181,13 @@ private String issueToken(
 }
 ~~~
 
-Token trả về là compact JWT đã ký, có dạng ba phần được phân tách bằng dấu chấm. Claim **scope** chứa chuỗi scope phân tách bằng khoảng trắng; converter mặc định của Resource Server ánh xạ **orders.read** thành authority **SCOPE_orders.read**.
+The returned token is a signed compact JWT consisting of three dot-separated parts. The **scope** claim holds a space-delimited scope string; the default Resource Server converter maps **orders.read** to the **SCOPE_orders.read** authority.
 
-Đặt hàm **issueToken** trong test class hoặc một lớp fixture dùng chung; các ví dụ tiếp theo gọi lại hàm này để tạo token theo từng tình huống.
+Place the **issueToken** helper in the test class or a shared fixture class; subsequent examples call this helper to build tokens for each scenario.
 
-## 4. Gửi Bearer token qua MockMvc
+## 4. Sending the Bearer Token via MockMvc
 
-Dùng **@SpringBootTest** cùng **@AutoConfigureMockMvc** để tạo MockMvc có Spring Security filter chain của ứng dụng. Import cấu hình test để encoder ký token và decoder xác minh bằng cùng cặp khóa.
+Use **@SpringBootTest** together with **@AutoConfigureMockMvc** to create a MockMvc wired with the application's Spring Security filter chain. Import the test configuration so the encoder signs tokens and the decoder verifies them with the same key pair.
 
 ~~~java
 @SpringBootTest
@@ -223,13 +223,13 @@ class RealBearerTokenMvcTest {
 }
 ~~~
 
-Trong request trên, test không gọi **.with(jwt())**. Header được gửi qua MockMvc, Spring Security filter chain trích xuất Bearer token, decoder xác minh chữ ký và các claim, rồi authorization mới kiểm tra scope.
+In the request above, the test does not call **.with(jwt())**. The header is sent through MockMvc, the Spring Security filter chain extracts the Bearer token, the decoder verifies the signature and claims, and then authorization checks the scope.
 
-Nếu dùng MockMvc được dựng thủ công thay vì **@AutoConfigureMockMvc**, cần gắn Spring Security filter chain vào MockMvc, thường bằng **apply(springSecurity())**. Nếu filter chain không được đăng ký trong MockMvc, test có thể không đi qua các filter mà bài đang muốn kiểm tra.
+If you build MockMvc manually instead of using **@AutoConfigureMockMvc**, you must register the Spring Security filter chain on MockMvc, typically with **apply(springSecurity())**. If the filter chain is not registered in MockMvc, the test may bypass the very filters you are trying to verify.
 
-## 5. Kiểm tra token bị từ chối và quyền bị thiếu
+## 5. Testing Rejected Tokens and Missing Permissions
 
-Một test tích hợp nên kiểm tra các trường hợp ở cả bước xác thực và bước phân quyền. Với cấu hình mặc định của Resource Server, token thiếu hoặc không hợp lệ thường dẫn tới **401**; token hợp lệ nhưng không có authority cần thiết dẫn tới **403**.
+An integration test should cover cases at both the authentication step and the authorization step. With the default Resource Server configuration, a missing or invalid token typically results in **401**; a valid token lacking the required authority results in **403**.
 
 ~~~java
 @Test
@@ -281,25 +281,25 @@ void forbidsValidTokenWithoutRequiredScope() throws Exception {
 }
 ~~~
 
-Có thể bổ sung các ca sau để tăng độ bao phủ:
+You can add the following cases to increase coverage:
 
-| Tình huống | Kết quả thường mong đợi | Thành phần được kiểm tra |
+| Scenario | Typical Expected Result | Component Tested |
 |---|---:|---|
-| Không gửi Authorization | **401** | Resource Server yêu cầu xác thực |
-| Token hết hạn (**exp** trong quá khứ) | **401** | Timestamp validator |
-| **iss** không khớp | **401** | Issuer validator |
-| **aud** không chứa **orders-api** | **401** | Audience validator |
-| Token ký bằng khóa riêng khác | **401** | Xác minh chữ ký bằng public key được tin cậy |
-| Token hợp lệ nhưng thiếu **orders.read** | **403** | Authorization theo authority |
-| Token hợp lệ, đúng audience và có **orders.read** | **200** | Toàn bộ luồng xác thực và phân quyền |
+| No Authorization header sent | **401** | Resource Server requires authentication |
+| Expired token (**exp** in the past) | **401** | Timestamp validator |
+| Mismatched **iss** | **401** | Issuer validator |
+| **aud** does not contain **orders-api** | **401** | Audience validator |
+| Token signed with a different private key | **401** | Signature verification against trusted public key |
+| Valid token missing **orders.read** | **403** | Authority-based authorization |
+| Valid token, correct audience, and has **orders.read** | **200** | Full authentication and authorization flow |
 
-Để kiểm tra chữ ký sai, tạo một encoder khác dùng cặp RSA khác rồi gửi token do encoder đó ký. Decoder vẫn chỉ có public key của **testRsaKey**, nên phải từ chối token. Không sửa payload của token sau khi ký để tạo ca này: thay đổi payload sẽ làm chữ ký không còn hợp lệ, nhưng dùng khóa khác giúp test thể hiện rõ việc decoder chỉ tin khóa đã cấu hình.
+To test an invalid signature, create another encoder backed by a different RSA key pair and send a token signed by that encoder. The decoder still only holds the public key from **testRsaKey**, so it must reject the token. Do not tamper with the token payload after signing to construct this case: modifying the payload invalidates the signature too, whereas using a different key clearly demonstrates that the decoder trusts only the configured key.
 
-Nếu token bị từ chối, hãy xem cả status và log bảo mật để phân biệt lỗi parse, chữ ký, thời hạn, issuer hay audience. Không nên khẳng định mọi lỗi token đều có cùng thông điệp phản hồi; Resource Server thường trả phản hồi 401 tổng quát và ghi chi tiết ở phía server.
+When a token is rejected, inspect both the status code and the security logs to distinguish parse errors, signature failures, expiration, issuer mismatches, or audience mismatches. Do not assume every token error returns the same response message; the Resource Server usually returns a generic 401 response and logs the details server-side.
 
-## 6. Gửi cùng token qua WebTestClient
+## 6. Sending the Same Token via WebTestClient
 
-Với ứng dụng WebFlux, cấu hình chuỗi bảo mật dùng **SecurityWebFilterChain** và Resource Server reactive:
+For a WebFlux application, configure the security chain using **SecurityWebFilterChain** and the reactive Resource Server:
 
 ~~~java
 @Bean
@@ -314,7 +314,7 @@ SecurityWebFilterChain apiSecurity(ServerHttpSecurity http) {
 }
 ~~~
 
-Trong test WebFlux, cấu hình test cần cung cấp **ReactiveJwtDecoder** dùng public key từ cùng cặp khóa với **JwtEncoder**. Có thể khai báo decoder trong một test configuration riêng:
+In WebFlux tests, the test configuration must provide a **ReactiveJwtDecoder** using the public key from the same key pair as **JwtEncoder**. You can declare the decoder in a separate test configuration:
 
 ~~~java
 @TestConfiguration(proxyBeanMethods = false)
@@ -335,7 +335,7 @@ class ReactiveJwtTestConfiguration {
                 ? OAuth2TokenValidatorResult.success()
                 : OAuth2TokenValidatorResult.failure(
                     new OAuth2Error("invalid_token",
-                        "Token không có audience được yêu cầu", null));
+                        "Token is missing the required audience", null));
 
         decoder.setJwtValidator(
             new DelegatingOAuth2TokenValidator<>(issuerAndTime, audience));
@@ -344,7 +344,7 @@ class ReactiveJwtTestConfiguration {
 }
 ~~~
 
-Import cả **JwtTestConfiguration** (cung cấp RSA key và **JwtEncoder**) cùng **ReactiveJwtTestConfiguration** (cung cấp **ReactiveJwtDecoder**). Sau đó gửi token bằng **setBearerAuth**:
+Import both **JwtTestConfiguration** (which provides the RSA key and **JwtEncoder**) and **ReactiveJwtTestConfiguration** (which provides **ReactiveJwtDecoder**). Then send the token using **setBearerAuth**:
 
 ~~~java
 @SpringBootTest
@@ -378,45 +378,44 @@ class RealBearerTokenWebFluxTest {
 }
 ~~~
 
-**setBearerAuth(token)** tạo header **Authorization: Bearer <token>**. Request đi qua WebFlux security web filters và **ReactiveJwtDecoder**. Các trường hợp token hết hạn, sai issuer/audience, sai chữ ký hoặc thiếu scope có thể được kiểm tra tương tự các test MockMvc.
+**setBearerAuth(token)** sets the **Authorization: Bearer <token>** header. The request goes through the WebFlux security web filters and **ReactiveJwtDecoder**. Cases for expired tokens, wrong issuer/audience, invalid signatures, or missing scopes can be tested similarly to the MockMvc tests.
 
-## 7. Cách chọn loại test phù hợp
+## 7. Choosing the Right Test Type
 
-Không phải test nào cũng cần ký token. Hãy chọn công cụ theo phần cần chứng minh:
+Not every test needs to sign a token. Choose the tool based on what you need to prove:
 
-- Dùng **@WithMockUser** khi cần kiểm tra quyền theo role/authority hoặc method security mà không phụ thuộc JWT.
-- Dùng **jwt()** khi cần nhanh chóng kiểm tra cách endpoint xử lý một tập claims/authorities đã biết.
-- Dùng header Bearer với JWT được ký bằng khóa test khi cần xác minh filter chain, token extraction, decoder, chữ ký và validators.
-- Dùng mock JWKS server hoặc issuer server cục bộ khi cần kiểm tra thêm metadata discovery, tải khóa, cache hoặc luân chuyển khóa.
+- Use **@WithMockUser** when you need to test role/authority-based permissions or method security without depending on JWTs.
+- Use **jwt()** when you need to quickly test how an endpoint handles a known set of claims/authorities.
+- Use a Bearer header with a JWT signed by a test key when you need to verify the filter chain, token extraction, decoder, signature, and validators.
+- Use a mock JWKS server or local issuer server when you also need to test metadata discovery, key loading, caching, or key rotation.
 
-Một test gửi Bearer token thật qua chuỗi filter vẫn là test tích hợp trong tiến trình ứng dụng. Nó chứng minh Resource Server xử lý đúng token theo khóa và validator được cấu hình. Nó không chứng minh IdP bên ngoài đã phát hành token, cũng không kiểm tra kết nối mạng tới IdP nếu test dùng public key được cung cấp trực tiếp.
+A test sending a real Bearer token through the filter chain is still an in-process integration test. It proves that the Resource Server handles tokens correctly according to the configured key and validators. It does not prove that an external IdP issued the token, nor does it test network connectivity to the IdP if the test uses a directly supplied public key.
 
-## 8. Lỗi thường gặp
+## 8. Common Pitfalls
 
-**Token đúng chữ ký nhưng nhận 401:** kiểm tra **iss**, **aud**, **exp**, **nbf**, thuật toán ký và public key decoder đang sử dụng. Kiểm tra đồng hồ hệ thống nếu test phụ thuộc thời điểm. Đảm bảo issuer trong token trùng chính xác với issuer validator, kể cả scheme và dấu **/** cuối nếu có.
+**Valid token signature but receiving 401:** check **iss**, **aud**, **exp**, **nbf**, the signing algorithm, and the public key used by the decoder. Check the system clock if the test is time-sensitive. Ensure the issuer in the token matches the issuer validator exactly, including scheme and trailing **/** if present.
 
-**Token hợp lệ nhưng nhận 403:** xác thực đã thành công nhưng authority không khớp quy tắc. Với claim **scope: "orders.read"**, quy tắc thường cần **SCOPE_orders.read**. Nếu ứng dụng dùng **JwtGrantedAuthoritiesConverter** tùy chỉnh, token test phải phù hợp với cách ánh xạ đó.
+**Valid token but receiving 403:** authentication succeeded, but the authority does not match the rule. With the **scope: "orders.read"** claim, the rule usually requires **SCOPE_orders.read**. If the application uses a custom **JwtGrantedAuthoritiesConverter**, the test token must match that mapping.
 
-**Test luôn trả 200 dù token sai:** xác nhận request đang đi qua đúng Spring Security filter chain và test không gắn **.with(jwt())**, **@WithMockUser** hoặc một cơ chế khác đã dựng sẵn Authentication. Kiểm tra MockMvc có cài security filters hay không.
+**Tests always return 200 even with an invalid token:** confirm the request is passing through the Spring Security filter chain and the test does not attach **.with(jwt())**, **@WithMockUser**, or another mechanism that pre-populates Authentication. Check whether MockMvc has security filters installed.
 
-**Test gọi ra mạng ngoài:** kiểm tra cấu hình có dùng **issuer-uri** hoặc JWKS URI cần discovery hay không. Với bài test chữ ký bằng khóa cố định, cấu hình decoder trực tiếp bằng public key test và validator issuer sẽ không cần gọi IdP.
+**Tests make outbound network calls:** check whether the configuration uses **issuer-uri** or a JWKS URI requiring discovery. For fixed-key signature tests, configuring the decoder directly with the test public key and issuer validator avoids calling an IdP.
 
-**Không tìm thấy thuật toán hoặc lớp Nimbus:** xác nhận ứng dụng có dependency Resource Server/OAuth2 JOSE phù hợp với phiên bản Spring Security đang dùng. Với Spring Boot, dependency thường là:
+**Missing Nimbus algorithms or classes:** confirm the application has the Resource Server/OAuth2 JOSE dependencies compatible with the Spring Security version in use. With Spring Boot, the dependencies are typically:
 
 ~~~gradle
 implementation("org.springframework.boot:spring-boot-starter-oauth2-resource-server")
 testImplementation("org.springframework.security:spring-security-test")
 ~~~
 
-Các API và package có thể thay đổi giữa các dòng Spring Security. Hãy dùng phiên bản do Spring Boot dependency management quản lý và giữ các module Spring Security cùng phiên bản.
+APIs and packages may vary across Spring Security lines. Use the versions managed by Spring Boot dependency management and keep all Spring Security modules on the same version.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Vì sao **jwt()** không chứng minh **BearerTokenAuthenticationFilter** đã trích xuất và xác minh token?
-2. Thành phần nào xác minh chữ ký JWT, và vì sao decoder chỉ cần public key?
-3. Vì sao token có issuer hợp lệ nhưng sai audience vẫn phải bị từ chối?
-4. Một token có chữ ký, issuer, audience và thời hạn hợp lệ nhưng thiếu **orders.read** sẽ nhận 401 hay 403? Giải thích.
-5. Khi nào cần dựng JWKS server cục bộ thay vì cấu hình decoder trực tiếp bằng public key test?
+1. Why does **jwt()** not prove that **BearerTokenAuthenticationFilter** extracted and verified a token?
+2. Which component verifies the JWT signature, and why does the decoder only need the public key?
+3. Why must a token with a valid issuer but the wrong audience still be rejected?
+4. Will a token with a valid signature, issuer, audience, and timestamp that lacks **orders.read** receive a 401 or a 403? Explain.
+5. When should you stand up a local JWKS server instead of configuring the decoder directly with a test public key?
 
-Khi trả lời được các câu hỏi này và có test cho cả token hợp lệ, token không hợp lệ cùng trường hợp thiếu quyền, người học đã kiểm tra được đường đi của một Bearer JWT qua Resource Server từ HTTP request tới quyết định authorization.
-
+Once you can answer these questions and have tests covering valid tokens, invalid tokens, and insufficient-permission cases, you have verified the path of a Bearer JWT through the Resource Server from HTTP request to authorization decision.

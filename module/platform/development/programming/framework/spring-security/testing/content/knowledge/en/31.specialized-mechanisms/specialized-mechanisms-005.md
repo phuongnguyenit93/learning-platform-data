@@ -1,113 +1,113 @@
-# Remember-me với phát hành, gửi lại và vô hiệu token
+# Remember-Me: Token Issuance, Resubmission, and Invalidation
 
-Một ứng dụng Spring Security cho phép người dùng chọn **“Ghi nhớ đăng nhập”** (*remember-me*) để khi HTTP session thông thường hết hạn, trình duyệt vẫn có thể gửi cookie nhớ đăng nhập và được xác thực lại. Tính năng này tác động trực tiếp đến ranh giới bảo mật: cookie được **phát hành sau một lần login hợp lệ**, được **gửi lại ở request về sau**, và phải được **vô hiệu hóa đúng lúc** khi logout, phát hiện token cũ bị tái sử dụng hoặc thu hồi thông tin xác thực.
+A Spring Security application lets users choose **"Remember me"** so that when the normal HTTP session expires, the browser can still send a remember-me cookie and be re-authenticated automatically. This feature directly impacts the security boundary: the cookie is **issued after a valid login**, **resubmitted on later requests**, and must be **properly invalidated** on logout, upon detecting reuse of an old token, or upon credential revocation.
 
-Bài thuộc chương **Cơ chế chuyên biệt** của module `SPRING_SECURITY_TESTING`. Mục tiêu là kiểm chứng hành vi bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet, đặc biệt với `MockMvc`, `SecurityContext`, cookie và trạng thái token phía server. Ta sẽ phân biệt token-based với persistent remember-me, kiểm tra luồng từ form login tới request ở **session mới**, xác minh token được xoay, thử **replay cookie cũ**, rồi kiểm tra logout và revocation. Cuối bài sẽ chỉ ra giới hạn của `@WithMockUser`, `oauth2Login()`, `oidcLogin()`, JWT giả lập và sự khác biệt với `WebTestClient`/WebFlux.
+This lesson belongs to the **Specialized Mechanisms** chapter of the `SPRING_SECURITY_TESTING` module. The goal is to verify real HTTP protection behavior with `spring-security-test` on Servlet, especially with `MockMvc`, `SecurityContext`, cookies, and server-side token state. We will distinguish token-based from persistent remember-me, test the flow from form login to a request in a **fresh session**, verify token rotation, attempt to **replay an old cookie**, and then test logout and revocation. At the end, we highlight the limits of `@WithMockUser`, `oauth2Login()`, `oidcLogin()`, mocked JWT, and the differences from `WebTestClient`/WebFlux.
 
-> **Đích kiểm thử:** Một cookie nhớ đăng nhập không được coi là hợp lệ chỉ vì client gửi lại cùng một chuỗi. Bài test cần chứng minh cơ chế đã phát hành cookie đúng điều kiện, phục hồi Authentication trong request không còn session đăng nhập, xử lý token cũ theo chính sách và ngăn request sau khi token bị vô hiệu hóa.
+> **Testing target:** A remember-me cookie must not be considered valid simply because the client resends the same string. Tests must prove that the mechanism issues the cookie under the right conditions, restores Authentication when the login session is gone, handles stale tokens according to policy, and blocks requests once the token is invalidated.
 
-## 1. Remember-me thực sự làm gì?
+## 1. What Does Remember-Me Actually Do?
 
-Với form login trên Servlet, quá trình thông thường:
+With form login on Servlet, the typical sequence is:
 
-1. Người dùng gửi `POST /login` kèm username, password, CSRF token và lựa chọn `remember-me`.
-2. `UsernamePasswordAuthenticationFilter` xác thực thành công. Remember-me services, khi được cấu hình đúng, phát hành cookie trên response nếu điều kiện kích hoạt được đáp ứng.
-3. Session login có thể hết hạn, bị mất hoặc không được gửi ở request tiếp theo; trình duyệt vẫn còn cookie remember-me.
-4. `RememberMeAuthenticationFilter` nhận request không có Authentication hiện hữu, gọi `RememberMeServices.autoLogin(...)`. Nếu cookie hợp lệ, Spring tạo một `RememberMeAuthenticationToken` và có thể cập nhật cookie/token lưu trữ.
-5. Authorization tiếp tục quyết định endpoint có được phép cho dạng xác thực này không. `authenticated()` thường chấp nhận remember-me authentication; `fullyAuthenticated()` đòi người dùng xác thực đầy đủ, không chỉ remembered.
+1. The user submits `POST /login` with username, password, CSRF token, and the `remember-me` option.
+2. `UsernamePasswordAuthenticationFilter` authenticates successfully. Remember-me services, when properly configured, issue a cookie on the response if trigger conditions are met.
+3. The login session may expire, be lost, or not be sent on a later request; the browser still holds the remember-me cookie.
+4. `RememberMeAuthenticationFilter` intercepts a request lacking an existing Authentication and invokes `RememberMeServices.autoLogin(...)`. If the cookie is valid, Spring constructs a `RememberMeAuthenticationToken` and may update the stored cookie/token.
+5. Authorization then decides whether the endpoint is allowed for this authentication type. `authenticated()` normally accepts remember-me authentication; `fullyAuthenticated()` requires full interactive authentication, not merely remembered.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Browser as Trình duyệt
+    actor Browser as Browser
     participant App as Spring Security Servlet
     participant Repo as PersistentTokenRepository
     Browser->>App: POST /login (username, password, remember-me=on, CSRF)
-    App->>App: Xác minh credentials
-    App->>Repo: Tạo series S, token T0
+    App->>App: Verify credentials
+    App->>Repo: Create series S, token T0
     App-->>Browser: 302 + Set-Cookie remember-me=C0
-    Note over Browser: Session cũ không còn
-    Browser->>App: GET /private/whoami (cookie C0, session mới)
-    App->>Repo: Tìm series S, đối chiếu T0
-    App->>Repo: Xoay token thành T1
+    Note over Browser: Old session is gone
+    Browser->>App: GET /private/whoami (cookie C0, new session)
+    App->>Repo: Find series S, compare T0
+    App->>Repo: Rotate token to T1
     App-->>Browser: 200 + Set-Cookie C1
-    Note over Browser: C0 đã cũ; trình duyệt dùng C1
-    Browser->>App: GET /private/whoami (cookie C0, session mới)
-    App->>Repo: Series S tồn tại nhưng token không khớp
-    App->>Repo: Thu hồi token của user theo cơ chế persistent
-    App-->>Browser: Không xác thực; chuyển đến login
+    Note over Browser: C0 is stale; browser uses C1
+    Browser->>App: GET /private/whoami (cookie C0, new session)
+    App->>Repo: Series S exists but token mismatches
+    App->>Repo: Revoke user's tokens per persistent mechanism
+    App-->>Browser: Unauthenticated; redirect to login
 ```
 
-Sơ đồ thể hiện hành vi của **persistent remember-me** với cơ chế xoay token. Nó không phải mô tả chính xác mọi triển khai remember-me: loại cookie ký dựa trên khóa (*token-based*) có cách xác minh và thu hồi khác.
+The diagram illustrates **persistent remember-me** with token rotation. It does not describe every remember-me implementation identically: key-signed cookies (*token-based*) have different verification and revocation behavior.
 
-### Remember-me không đồng nghĩa phiên đăng nhập đầy đủ
+### Remember-Me Is Not Equivalent to a Full Login Session
 
-| Trạng thái request | Authentication điển hình | Ý nghĩa |
+| Request state | Typical Authentication | Meaning |
 |---|---|---|
-| Vừa đăng nhập bằng form | `UsernamePasswordAuthenticationToken` | Đã xác thực trực tiếp bằng credentials. |
-| Session hợp lệ từ login trước | Authentication được phục hồi từ session | Vẫn dùng phiên hiện tại, không cần tự động dùng cookie remember-me. |
-| Session không có Authentication, cookie remember-me hợp lệ | `RememberMeAuthenticationToken` | Được nhận diện qua cookie nhớ đăng nhập. |
-| Cookie thiếu, hết hạn, không hợp lệ hoặc bị thu hồi | Anonymous hoặc chưa xác thực | Endpoint bảo vệ sẽ kích hoạt entry point theo cấu hình. |
+| Just logged in via form | `UsernamePasswordAuthenticationToken` | Directly authenticated with credentials. |
+| Valid session from earlier login | Authentication restored from session | Current session is used; no need to auto-login via remember-me cookie. |
+| Session has no Authentication, valid remember-me cookie | `RememberMeAuthenticationToken` | Recognized via remember-me cookie. |
+| Cookie missing, expired, invalid, or revoked | Anonymous or unauthenticated | Protected endpoints trigger the configured entry point. |
 
-Khi test luồng remember-me, **phải dùng session mới hoặc không gửi session cũ**; nếu giữ session của login, HTTP 200 có thể do `SecurityContext` trong session chứ không hề đi qua remember-me filter.
+When testing the remember-me flow, **you must use a new session or omit the old session**; if you keep the login session, HTTP 200 can come from the `SecurityContext` in that session without ever exercising the remember-me filter.
 
-## 2. Hai kiểu remember-me phổ biến
+## 2. Two Common Types of Remember-Me
 
-Spring Security Servlet cung cấp những cơ chế thường gặp:
+Spring Security Servlet provides two common mechanisms:
 
-| Nội dung | Token-based remember-me | Persistent-token remember-me |
+| Aspect | Token-based remember-me | Persistent-token remember-me |
 |---|---|---|
-| Thành phần thường dùng | `TokenBasedRememberMeServices` | `PersistentTokenBasedRememberMeServices` |
-| State trên server | Không cần bản ghi cho từng cookie; dựa vào signature, key, thông tin user và thời hạn | Lưu `series`/`token` và thời điểm sử dụng trong `PersistentTokenRepository` |
-| Phát hành cookie | Cookie mang dữ liệu được bảo vệ bằng signature | Cookie mang series/token ngẫu nhiên gắn với bản ghi server |
-| Request tiếp theo | Xác minh chữ ký, thời hạn và thông tin user tương ứng | Tìm series, đối chiếu token, rồi thường **xoay** token |
-| Phát hiện dùng lại token cũ | Không có cơ chế so sánh “token đã được thay thế” dựa trên từng series | Có thể phát hiện token không khớp series và xử lý như khả năng token bị đánh cắp |
-| Thu hồi từng thiết bị | Khó nếu không bổ sung state/revocation riêng | Có thể xây dựng theo series trong repository tùy chỉnh; API mặc định có thao tác xóa token theo user |
-| Thu hồi toàn bộ | Đổi key hoặc thông tin làm chữ ký mất hiệu lực; tùy thiết kế | `removeUserTokens(username)` ở repository, hoặc logout/change-password policy gọi vào dịch vụ liên quan |
+| Typical class | `TokenBasedRememberMeServices` | `PersistentTokenBasedRememberMeServices` |
+| Server-side state | No per-cookie record; relies on signature, key, user info, and expiration | Stores `series`/`token` and last-used timestamp in `PersistentTokenRepository` |
+| Cookie issuance | Cookie carries signature-protected data | Cookie carries random series/token tied to a server record |
+| Subsequent requests | Verifies signature, expiration, and matching user info | Looks up series, verifies token, and typically **rotates** the token |
+| Detecting reuse of old token | No per-series "token already replaced" comparison | Can detect token mismatch for a series and treat as suspected token theft |
+| Per-device revocation | Hard without custom state/revocation tracking | Can be built per series in a custom repository; default API supports removing tokens by user |
+| Global revocation | Rotate key or invalidate user info affecting signature; design-dependent | `removeUserTokens(username)` on repository, or logout/password-change policies calling the service |
 
-Không hardcode hoặc giải mã cookie rồi tự cho rằng chuỗi trong đó chính là Authentication hợp lệ. Với persistent implementation thông dụng, cookie chứa hai giá trị dạng `series` và `token` được mã hóa để truyền tải, **không phải** nơi lưu chữ ký kiểm chứng bằng thuật toán JWT. Mỗi giá trị vẫn là bí mật bearer có khả năng bị sao chép; do đó phải bảo vệ cookie trên kênh truyền và thiết bị người dùng.
+Never hardcode or decode a cookie and assume its string is a valid Authentication. In common persistent implementations, the cookie encodes two values—`series` and `token`—for transport, **not** a JWT-style algorithmically verified signature. Each value remains a bearer secret that can be copied; therefore the cookie must be protected in transit and on the user's device.
 
-**Chọn cơ chế theo yêu cầu:** Nếu cần thu hồi và phát hiện replay, persistent-token phù hợp cho bài tích hợp này. Nếu dùng token-based, hãy kiểm tra hết hạn, thay password/key và nhánh signature sai; không kỳ vọng “request hợp lệ sẽ phát hành token ngẫu nhiên mới mỗi lần” nếu cơ chế không làm vậy.
+**Choose the mechanism based on requirements:** If revocation and replay detection are needed, persistent-token fits this integration lesson. If using token-based, test expiration, password/key changes, and invalid signature branches; do not expect "a valid request issues a fresh random token every time" if the mechanism does not work that way.
 
-## 3. Các lớp Spring Security tham gia
+## 3. Spring Security Classes Involved
 
-`RememberMeServices` phối hợp login success, request tự động và logout:
+`RememberMeServices` coordinates login success, automatic authentication, and logout:
 
-- `loginSuccess(request, response, authentication)`: được gọi sau một lần xác thực tương tác thành công; nếu remember-me được yêu cầu hoặc cấu hình luôn ghi nhớ, có thể phát cookie.
-- `autoLogin(request, response)`: được `RememberMeAuthenticationFilter` gọi khi SecurityContext chưa có Authentication để thử phục hồi từ cookie.
-- `loginFail(request, response)`: thường xóa cookie phía browser khi không thể dùng cookie.
-- `logout(request, response, authentication)`: xóa cookie và, với persistent services, xử lý dữ liệu lưu trữ theo triển khai.
+- `loginSuccess(request, response, authentication)`: invoked after a successful interactive authentication; if remember-me was requested or always-remember is enabled, may issue a cookie.
+- `autoLogin(request, response)`: called by `RememberMeAuthenticationFilter` when `SecurityContext` has no Authentication, attempting to restore one from the cookie.
+- `loginFail(request, response)`: typically clears the browser cookie when the cookie cannot be used.
+- `logout(request, response, authentication)`: clears the cookie and, for persistent services, updates stored token records per implementation.
 
-`PersistentTokenRepository` lưu các bản ghi dạng `PersistentRememberMeToken`; `JdbcTokenRepositoryImpl` là triển khai JDBC cơ bản. Không nhầm bảng này với bảng HTTP session `SPRING_SESSION` hoặc bảng OAuth2 authorized clients: chúng có vòng đời và mục đích khác nhau.
+`PersistentTokenRepository` persists `PersistentRememberMeToken` records; `JdbcTokenRepositoryImpl` is the standard JDBC implementation. Do not confuse this table with the HTTP session table `SPRING_SESSION` or OAuth2 authorized-client tables: they have different lifecycles and purposes.
 
 ```mermaid
 flowchart TD
-    A["POST /login"] --> B["Authentication thành công?"]
-    B -- Không --> C["Failure; không phát hành remember-me cookie"]
-    B -- Có --> D{"remember-me được yêu cầu?"}
-    D -- Không --> E["Session bình thường, không có cookie nhớ login"]
-    D -- Có --> F["RememberMeServices.loginSuccess"]
-    F --> G["Lưu token + Set-Cookie (persistent)"]
-    H["Request sau, chưa có Authentication"] --> I["RememberMeAuthenticationFilter"]
+    A["POST /login"] --> B["Authentication succeeded?"]
+    B -- No --> C["Failure; issue no remember-me cookie"]
+    B -- Yes --> D{"remember-me requested?"}
+    D -- No --> E["Normal session, no remember-me cookie"]
+    D -- Yes --> F["RememberMeServices.loginSuccess"]
+    F --> G["Save token + Set-Cookie (persistent)"]
+    H["Later request, no Authentication"] --> I["RememberMeAuthenticationFilter"]
     I --> J["RememberMeServices.autoLogin"]
-    J --> K{"Cookie + token server còn hợp lệ?"}
-    K -- Có --> L["RememberMeAuthenticationToken"]
-    K -- Không --> M["Fail/clear cookie; request còn anonymous"]
-    L --> N{"Luật authorization"}
-    N -- authenticated --> O["Được phép nếu đủ quyền"]
-    N -- fullyAuthenticated --> P["Cần login tương tác lại"]
+    J --> K{"Cookie + server token still valid?"}
+    K -- Yes --> L["RememberMeAuthenticationToken"]
+    K -- No --> M["Fail/clear cookie; request remains anonymous"]
+    L --> N{"Authorization rule"}
+    N -- authenticated --> O["Allowed if sufficient authorities"]
+    N -- fullyAuthenticated --> P["Interactive re-login required"]
 ```
 
-Phân biệt rõ **“có nhớ đăng nhập”** và **“có quyền truy cập endpoint”**. Người dùng được remember-me filter nhận diện vẫn có thể thiếu `ROLE_ADMIN`, hoặc không đạt yêu cầu `fullyAuthenticated()` của chức năng nhạy cảm.
+Clearly distinguish **"remembered"** from **"authorized to access an endpoint"**. A user recognized by the remember-me filter may still lack `ROLE_ADMIN`, or fail to satisfy `fullyAuthenticated()` on a sensitive operation.
 
-## 4. Thiết kế API và chính sách để kiểm thử
+## 4. Designing the API and Policies for Testing
 
-Giả sử ứng dụng có hai endpoint:
+Suppose the application has two endpoints:
 
-- `GET /private/whoami`: yêu cầu `authenticated()`, trả tên và loại Authentication để phát hiện remember-me có thực sự hoạt động.
-- `GET /private/recent`: yêu cầu `fullyAuthenticated()`, không chấp nhận chỉ dùng cookie remember-me; cần phiên xác thực đầy đủ.
+- `GET /private/whoami`: requires `authenticated()`, returns the username and Authentication class name to reveal whether remember-me actually ran.
+- `GET /private/recent`: requires `fullyAuthenticated()`, rejects remember-me cookies alone, and demands a full authentication session.
 
-### Controller quan sát loại Authentication
+### Controller to Observe the Authentication Type
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -130,9 +130,9 @@ class RememberMeDemoController {
 }
 ```
 
-### Schema cho persistent token
+### Schema for Persistent Tokens
 
-Ví dụ schema dành cho `JdbcTokenRepositoryImpl`:
+Sample schema for `JdbcTokenRepositoryImpl`:
 
 ```sql
 CREATE TABLE persistent_logins (
@@ -143,9 +143,9 @@ CREATE TABLE persistent_logins (
 );
 ```
 
-Trong production, tạo schema bằng Flyway/Liquibase và kiểm soát quyền truy cập DB. Không bật tùy chọn tự tạo bảng lúc startup trên database dùng chung; trong test có thể tạo bảng qua migration hoặc khởi tạo một lần trên database cô lập.
+In production, manage schemas with Flyway/Liquibase and restrict DB permissions. Never enable auto-DDL table creation at startup on shared databases; in tests, create the table via migrations or once against an isolated database.
 
-### Cấu hình UserDetailsService và token repository
+### Configuring UserDetailsService and Token Repository
 
 ```java
 import javax.sql.DataSource;
@@ -164,7 +164,7 @@ class RememberMeDataConfig {
 
     @Bean
     UserDetailsService users() {
-        // {noop} chỉ để có fixture đơn giản; production cần password encoder an toàn.
+        // {noop} is only for a simple fixture; production needs a secure password encoder.
         return new InMemoryUserDetailsManager(
                 User.withUsername("alice")
                         .password("{noop}correct-password")
@@ -182,9 +182,9 @@ class RememberMeDataConfig {
 }
 ```
 
-Ở đây `JdbcTokenRepositoryImpl` không tự tạo bảng; schema phải có trước lần sử dụng. Password `{noop}correct-password` chỉ là fixture trong bài học, không phải cách lưu mật khẩu người dùng thật.
+Here `JdbcTokenRepositoryImpl` does not create the table automatically; the schema must exist before first use. The `{noop}correct-password` value is purely a lesson fixture, not how real user passwords should be stored.
 
-### PersistentTokenBasedRememberMeServices và filter chain
+### PersistentTokenBasedRememberMeServices and Filter Chain
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -233,23 +233,23 @@ class RememberMeSecurityConfig {
 }
 ```
 
-`fixture-only-key` là giá trị **chỉ dành cho ví dụ**. Trong production, lấy key bí mật từ cấu hình an toàn và quản lý vòng đời thay đổi key. `setAlwaysRemember(false)` giúp các test chứng minh người dùng phải chọn remember-me (tham số mặc định `remember-me`) thì cookie mới được phát hành; nếu cấu hình `alwaysRemember=true`, yêu cầu này thay đổi.
+`fixture-only-key` is strictly an **example-only** value. In production, load the secret key from secure configuration and manage key rotation lifecycles. `setAlwaysRemember(false)` lets tests prove the user must select remember-me (default parameter `remember-me`) before a cookie is issued; if `alwaysRemember=true` is configured, that requirement changes.
 
-Lưu ý hai matcher trong `authorizeHttpRequests`: URL `/private/recent` đặc thù đứng trước `/private/**` tổng quát. Nếu đảo, `authenticated()` có thể khớp trước và làm mất ý nghĩa yêu cầu xác thực đầy đủ.
+Note the matcher order in `authorizeHttpRequests`: the specific `/private/recent` URL comes before the broader `/private/**`. Reversing them lets `authenticated()` match first, defeating the full-authentication requirement.
 
-### Vì sao cần formLogin thật trong bài test?
+### Why Do Tests Need Real formLogin?
 
-`@WithMockUser` và `.with(user("alice"))` tạo sẵn Authentication để thử authorization, **không** mô phỏng việc nhập username/password thành công tại `UsernamePasswordAuthenticationFilter`; chúng không tự kích hoạt `RememberMeServices.loginSuccess(...)` và không chứng minh cookie sẽ được phát hành.
+`@WithMockUser` and `.with(user("alice"))` pre-populate Authentication to test authorization; they **do not** simulate submitting valid credentials to `UsernamePasswordAuthenticationFilter`, do not trigger `RememberMeServices.loginSuccess(...)`, and do not prove a cookie will be issued.
 
-Tương tự, `.with(oauth2Login())` và `.with(oidcLogin())` chỉ cung cấp principal giả lập, không bảo đảm luồng đăng nhập tương tác của OAuth2/OIDC đã phát remember-me cookie. Với các cơ chế login khác, nhớ đăng nhập phải được tích hợp có chủ đích và kiểm thử đúng success handler/filter thực sự.
+Similarly, `.with(oauth2Login())` and `.with(oidcLogin())` only supply mocked principals without guaranteeing that an interactive OAuth2/OIDC login flow issued a remember-me cookie. For other login mechanisms, remember-me must be intentionally integrated and tested through the real success handlers/filters.
 
-## 5. Chuẩn bị môi trường test có kho token thật
+## 5. Preparing a Test Environment with a Real Token Store
 
-Để xác minh token bị xoay hoặc thu hồi, cần một `PersistentTokenRepository` thực sự lưu bản ghi. Ví dụ test dưới đây dùng **H2 cô lập trong bộ test** cùng JDBC implementation thật vì các thao tác cần quan sát chỉ là INSERT, SELECT, UPDATE và DELETE trong `persistent_logins`. Khi production dùng PostgreSQL, nên bổ sung một bài tích hợp Testcontainers với schema/migration thật nếu SQL dialect, concurrency, index hoặc transaction ảnh hưởng đến hành vi token.
+To verify token rotation and revocation, you need a real `PersistentTokenRepository` storing records. The test example below uses an **isolated H2 database inside the test suite** with the real JDBC implementation because the observed operations are INSERT, SELECT, UPDATE, and DELETE on `persistent_logins`. When production runs PostgreSQL, add a Testcontainers integration test with real schemas/migrations if SQL dialect, concurrency, indexes, or transactions affect token behavior.
 
-Các dependency tối thiểu cho bài minh họa: `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-jdbc`, `spring-boot-starter-test`, `spring-security-test` và `com.h2database:h2` ở test scope.
+Minimal dependencies for the demo: `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-jdbc`, `spring-boot-starter-test`, `spring-security-test`, and `com.h2database:h2` in test scope.
 
-Đảm bảo có Spring Boot application quét các bean controller, repository và security configuration từ các mục trước, ví dụ:
+Ensure a Spring Boot application scans the controller, repository, and security configuration beans from the previous sections, for example:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -263,7 +263,7 @@ public class RememberMeDemoApplication {
 }
 ```
 
-Test sau không mock `PersistentTokenRepository` và không bỏ qua `UsernamePasswordAuthenticationFilter`. Nó dùng `MockMvc` có **Spring Security filter chain thật**, tự tạo schema chỉ trong database in-memory test và xóa token giữa các ca để chúng không ảnh hưởng nhau.
+The test below does not mock `PersistentTokenRepository` and does not bypass `UsernamePasswordAuthenticationFilter`. It uses `MockMvc` with the **real Spring Security filter chain**, creates the schema only inside the in-memory test database, and clears tokens between test cases so they cannot interfere with one another.
 
 ```java
 import jakarta.servlet.http.Cookie;
@@ -356,17 +356,17 @@ class PersistentRememberMeTest {
         return cookie;
     }
 
-    // Các @Test ở mục 6-9 đặt tiếp trong cùng lớp.
+    // @Test methods in sections 6-9 are placed in this same class.
 }
 ```
 
-Trong cấu hình test này, mỗi test dùng cùng H2 database nhưng `@BeforeEach` dọn bảng token và các test phải chạy **không song song trên cùng database**. Với hệ thống chạy song song, chọn database/schema riêng hoặc cơ chế tách dữ liệu; một lệnh DELETE toàn bảng không phải giải pháp cô lập an toàn khi nhiều test cùng sử dụng schema.
+In this test configuration, every test shares the same H2 database while `@BeforeEach` cleans the token table, so these tests must run **sequentially against this database**. For parallel execution, use separate databases/schemas or dedicated data isolation; a full-table DELETE is unsafe when multiple tests share a schema concurrently.
 
-Không đặt `@WithMockUser` lên cả lớp test, vì khi đó Authentication giả lập có thể khiến request không đại diện luồng login/remember-me thực. Cũng không gắn `.with(user(...))` vào request kiểm tra remember-me: làm vậy có thể khiến `RememberMeAuthenticationFilter` không cần giải mã cookie nữa.
+Do not annotate the entire test class with `@WithMockUser`, because a mocked Authentication prevents requests from reflecting the real login/remember-me flow. Likewise, never attach `.with(user(...))` to requests testing remember-me: doing so keeps `RememberMeAuthenticationFilter` from decoding the cookie.
 
-## 6. Kiểm thử phát hành: cookie chỉ xuất hiện sau login đủ điều kiện
+## 6. Testing Issuance: Cookie Appears Only After Qualifying Login
 
-### 6.1. Đăng nhập có chọn remember-me
+### 6.1. Login with Remember-Me Selected
 
 ```java
 @Test
@@ -382,9 +382,9 @@ void successfulLoginWithRememberMe_issuesCookieAndStoresToken()
 }
 ```
 
-Thành công ở đây có **hai bằng chứng độc lập**: HTTP response mang cookie và database có bản ghi persistent token. Chỉ thấy cookie chưa đủ kết luận bảng token đã được ghi; chỉ thấy hàng database cũng chưa chứng minh browser nhận được cookie.
+Success here relies on **two independent pieces of evidence**: the HTTP response carries the cookie and the database holds a persistent token row. Seeing only the cookie does not prove the token table was written; seeing only the DB row does not prove the browser received the cookie.
 
-### 6.2. Không chọn remember-me thì không phát hành
+### 6.2. Omitting Remember-Me Issues Nothing
 
 ```java
 @Test
@@ -398,9 +398,9 @@ void loginWithoutRememberMe_doesNotIssuePersistentCookie()
 }
 ```
 
-Ca này phụ thuộc `setAlwaysRemember(false)` và tên tham số mặc định `remember-me` trong cấu hình ví dụ. Nếu sản phẩm có yêu cầu “luôn ghi nhớ” hoặc đổi tên checkbox, sửa test theo yêu cầu, không giữ assertion ngược với thiết kế thực.
+This case relies on `setAlwaysRemember(false)` and the default `remember-me` parameter name in the sample config. If the product requires "always remember" or uses a different checkbox parameter name, update the test to match the requirement rather than asserting against actual design.
 
-### 6.3. Sai mật khẩu không được phát hành token
+### 6.3. Wrong Password Must Never Issue a Token
 
 ```java
 @Test
@@ -420,11 +420,11 @@ void failedLogin_mustNotIssueRememberMeCookie()
 }
 ```
 
-Với default form login, thất bại thường redirect tới `/login?error`. Nếu ứng dụng có custom login failure handler, HTTP status có thể khác, nhưng **không được phát remember-me token khi xác thực thất bại**.
+With default form login, failure usually redirects to `/login?error`. If the application uses a custom login failure handler, the HTTP status may differ, yet **no remember-me token must be issued when authentication fails**.
 
-## 7. Kiểm thử gửi lại cookie trên một session mới
+## 7. Testing Cookie Resubmission in a Fresh Session
 
-Đây là ca quan trọng nhất để phân biệt **“đang còn session đăng nhập”** với **“remember-me đã thực sự xác thực lại”**.
+This is the most critical test to distinguish **"login session is still active"** from **"remember-me genuinely re-authenticated"**.
 
 ```java
 @Test
@@ -448,11 +448,11 @@ void validCookieInFreshSession_restoresRememberMeAuthentication()
 }
 ```
 
-`new MockHttpSession()` đại diện **session mới không chứa SecurityContext của lần form login**. Cookie `initial` là dữ liệu duy nhất chứng minh danh tính ở request này. Giá trị phản hồi `RememberMeAuthenticationToken` cho biết hệ thống dùng nhớ đăng nhập thay vì giữ `UsernamePasswordAuthenticationToken` từ session cũ.
+`new MockHttpSession()` represents a **fresh session without the SecurityContext from form login**. The `initial` cookie is the sole identity proof in this request. Returning `RememberMeAuthenticationToken` confirms the system used remember-me rather than retaining `UsernamePasswordAuthenticationToken` from an old session.
 
-`rotated` khác `initial` vì persistent implementation thường cập nhật token sau auto-login thành công nhưng vẫn giữ series. Test không nên mặc định **series** luôn đổi: mục đích xoay token là thay giá trị xác thực của series, để cookie cũ không còn hợp lệ.
+`rotated` differs from `initial` because persistent implementations typically update the token after a successful auto-login while keeping the same series. Tests should not assume the **series** changes: the purpose of token rotation is to replace the series' verification token so the old cookie becomes invalid.
 
-### Đối chứng: session mới không mang cookie
+### Control Case: Fresh Session Without Cookie
 
 ```java
 @Test
@@ -466,9 +466,9 @@ void freshSessionWithoutCookie_stillRequiresLogin()
 }
 ```
 
-Trong ví dụ dùng `formLogin()`, request anonymous tới `/private/whoami` được chuyển tới login (thường 302). Với API dùng HTTP Basic hoặc Bearer entry point, request tương ứng có thể trả 401. Hãy kiểm tra chính sách entry point đang chạy, không viết chung “không có cookie = 403”.
+In this example using `formLogin()`, anonymous requests to `/private/whoami` redirect to login (usually 302). For APIs using HTTP Basic or a Bearer entry point, the corresponding request may return 401. Check your active entry point policy instead of writing a blanket "no cookie = 403."
 
-### Cookie remember-me không vượt qua chính sách fullyAuthenticated
+### Remember-Me Cookie Cannot Bypass `fullyAuthenticated`
 
 ```java
 @Test
@@ -483,20 +483,20 @@ void rememberedUser_cannotAccessFullAuthenticationOnlyRoute()
 }
 ```
 
-Trong cấu hình form login của bài, `fullyAuthenticated()` không chấp nhận `RememberMeAuthenticationToken`; Spring Security thường kích hoạt entry point để yêu cầu đăng nhập đầy đủ lại. Nếu ứng dụng có entry point tùy chỉnh, kết quả có thể là 401 thay vì redirect. **Đừng mặc định 403 trong mọi cấu hình**: `ExceptionTranslationFilter` có thể coi remembered user cần bắt đầu một quy trình xác thực mạnh hơn.
+In the lesson's form login setup, `fullyAuthenticated()` rejects `RememberMeAuthenticationToken`; Spring Security usually invokes the entry point to require fresh full login. If the application has a custom entry point, the outcome might be 401 instead of a redirect. **Never assume 403 across all configurations**: `ExceptionTranslationFilter` treats a remembered user as needing stronger authentication.
 
-## 8. Token rotation và replay cookie cũ
+## 8. Token Rotation and Replaying an Old Cookie
 
-Với persistent remember-me, **cookie cũ bị dùng lại sau khi một request hợp lệ đã xoay token** là tín hiệu nghi vấn. Spring Security `PersistentTokenBasedRememberMeServices` so sánh token từ cookie với token lưu cùng series. Nếu series tồn tại nhưng token không khớp, triển khai thông dụng coi đây có thể là cookie bị đánh cắp, xóa các token của username liên quan và báo lỗi xác thực.
+With persistent remember-me, **an old cookie reused after a valid request already rotated the token** is a suspicious signal. Spring Security's `PersistentTokenBasedRememberMeServices` compares the cookie's token with the token stored for that series. If the series exists but the token mismatches, standard implementations treat it as potential cookie theft, delete all tokens for that username, and signal an authentication failure.
 
-Mô phỏng:
+Simulation:
 
 ```java
 @Test
 void replayOldCookie_revokesPersistentTokens() throws Exception {
     Cookie cookie0 = issueRememberCookie();
 
-    // Request hợp lệ, khiến token T0 được xoay thành T1.
+    // Valid request, causing token T0 to rotate to T1.
     MvcResult accepted = mvc.perform(get("/private/whoami")
                     .session(new MockHttpSession())
                     .cookie(cookie0))
@@ -510,8 +510,8 @@ void replayOldCookie_revokesPersistentTokens() throws Exception {
             .isNotEqualTo(cookie0.getValue());
     assertThat(storedTokensFor("alice")).isEqualTo(1);
 
-    // Replay C0 với session khác: series hợp lệ,
-    // nhưng token đã bị thay thế -> bị từ chối.
+    // Replay C0 with another session: valid series,
+    // but token was replaced -> rejected.
     mvc.perform(get("/private/whoami")
                     .session(new MockHttpSession())
                     .cookie(cookie0))
@@ -519,7 +519,7 @@ void replayOldCookie_revokesPersistentTokens() throws Exception {
 
     assertThat(storedTokensFor("alice")).isZero();
 
-    // Cookie mới C1 cũng mất hiệu lực vì token user đã bị thu hồi.
+    // New cookie C1 is also invalidated because the user's tokens were revoked.
     mvc.perform(get("/private/whoami")
                     .session(new MockHttpSession())
                     .cookie(cookie1))
@@ -527,27 +527,27 @@ void replayOldCookie_revokesPersistentTokens() throws Exception {
 }
 ```
 
-Ca này kiểm tra **hành vi giao thức cookie + dữ liệu persistent thực**:
+This case verifies **cookie protocol behavior + real persistent data**:
 
-1. Đăng nhập hợp lệ phát `C0` và tạo một hàng token.
-2. Request với `C0` ở session mới được xác thực, cookie mới `C1` được phát hành.
-3. Dùng lại `C0` ở một session khác bị từ chối; các token persistent của user bị xóa theo cơ chế phát hiện mismatch.
-4. Ngay cả `C1` cũng không còn dùng được sau thu hồi.
+1. Valid login issues `C0` and creates one token row.
+2. A request with `C0` in a new session authenticates, and a new cookie `C1` is issued.
+3. Reusing `C0` in another session is rejected; the user's persistent tokens are wiped by mismatch detection.
+4. Even `C1` is unusable after revocation.
 
-**Lưu ý:** Replay detection phụ thuộc chiến lược persistent token. Không áp cùng kỳ vọng “token xoay mỗi request, mismatch xóa toàn bộ” lên `TokenBasedRememberMeServices` dạng chữ ký. Đồng thời, một request với **series không tồn tại** không nhất thiết được xử lý giống series có tồn tại nhưng token sai; hãy thử hai tình huống riêng nếu đây là yêu cầu bảo mật.
+**Note:** Replay detection depends on the persistent-token strategy. Do not expect "rotate token on every request, mismatch deletes all" from signature-based `TokenBasedRememberMeServices`. Moreover, a request with a **non-existent series** is not necessarily handled identically to an existing series with a wrong token; test both scenarios separately if required by security policy.
 
-Replay thất bại thường được `RememberMeAuthenticationFilter` bắt như lỗi xác thực, xóa cookie phía browser và tiếp tục như request chưa xác thực. Với form login, kết quả thường là redirect. Ở môi trường khác, có thể là 401. Assertion quan trọng nhất không phải chỉ HTTP status, mà còn **không có RememberMeAuthenticationToken hợp lệ** và dữ liệu token server đã bị thu hồi như dự kiến.
+Failed replay is typically caught by `RememberMeAuthenticationFilter` as an authentication error, clearing the browser cookie and continuing as an unauthenticated request. With form login, the outcome is usually a redirect. In other setups, it may be 401. The most important assertions are not just the HTTP status, but **no valid `RememberMeAuthenticationToken`** and that server-side token records were revoked as expected.
 
-## 9. Vô hiệu hóa token: logout và thu hồi chủ động
+## 9. Token Invalidation: Logout and Proactive Revocation
 
-### 9.1. Logout từ phiên đăng nhập đang có Authentication
+### 9.1. Logout from an Authenticated Login Session
 
-Với persistent remember-me, logout cần **cả hai thao tác**:
+With persistent remember-me, logout needs **both actions**:
 
-- Gửi response xóa cookie remember-me ở trình duyệt.
-- Xóa dữ liệu token phía server tương ứng. Nếu chỉ xóa cookie trong browser nhưng một bản sao của cookie vẫn nằm trên thiết bị khác, bản sao ấy có thể tiếp tục được dùng khi server chưa thu hồi.
+- Send a response clearing the remember-me cookie in the browser.
+- Delete the corresponding server-side token record. If only the browser cookie is cleared while a copy remains on another device, that copy can continue working unless the server revokes it.
 
-Test phải thực sự gọi `POST /logout` với CSRF token (trong cấu hình CSRF mặc định), giữ **session đã đăng nhập thành công** để logout handler nhận Authentication của user:
+Tests must genuinely call `POST /logout` with a CSRF token (under default CSRF configuration), keeping the **authenticated login session** so the logout handler receives the user's Authentication:
 
 ```java
 @Test
@@ -562,7 +562,7 @@ void logoutFromAuthenticatedSession_revokesRememberMe()
     assertThat(loggedInSession).isNotNull();
     assertThat(storedTokensFor("alice")).isEqualTo(1);
 
-    // Phiên còn sống và được xác thực bằng form.
+    // Session is alive and form-authenticated.
     mvc.perform(get("/private/whoami")
                     .session(loggedInSession))
             .andExpect(status().isOk())
@@ -581,7 +581,7 @@ void logoutFromAuthenticatedSession_revokesRememberMe()
     assertThat(cleared.getMaxAge()).isZero();
     assertThat(storedTokensFor("alice")).isZero();
 
-    // Kẻ giữ bản sao của cookie cũ cũng không thể đăng nhập lại.
+    // Anyone holding a copy of the old cookie can no longer log back in.
     mvc.perform(get("/private/whoami")
                     .session(new MockHttpSession())
                     .cookie(issued))
@@ -589,15 +589,15 @@ void logoutFromAuthenticatedSession_revokesRememberMe()
 }
 ```
 
-Ví dụ này chứng minh rõ **logout → xóa cookie → xóa persistent token → cookie cũ bị từ chối**. Nó giả định `RememberMeServices` được tích hợp vào hệ thống logout của `HttpSecurity` như cấu hình ở mục 4; nếu tự thay `LogoutHandler` hoặc `RememberMeServices`, test sẽ giúp phát hiện việc thiếu cleanup.
+This example clearly proves **logout → clear cookie → delete persistent token → old cookie rejected**. It assumes `RememberMeServices` is wired into `HttpSecurity` logout as configured in section 4; if you swap out `LogoutHandler` or `RememberMeServices`, this test catches missing cleanup.
 
-**Bẫy quan trọng về thứ tự filter:** `LogoutFilter` trong Servlet thường xử lý `/logout` **trước** `RememberMeAuthenticationFilter`. Vì vậy, một request logout **chỉ có cookie remember-me mà không có session/Authentication hiện hữu** không được mặc nhiên suy ra sẽ gọi `removeUserTokens(username)`. Persistent logout implementation có thể cần Authentication để biết username cần xóa. Nếu sản phẩm yêu cầu “logout bằng cookie trong session đã hết hạn phải thu hồi token phía server”, hãy thiết kế một endpoint/handler thu hồi an toàn có thể xác định user/series sau khi kiểm chứng token và **viết test riêng** cho đường đó, thay vì dựa vào hành vi mặc định chưa được chứng minh.
+**Critical filter-ordering trap:** `LogoutFilter` in Servlet usually handles `/logout` **before** `RememberMeAuthenticationFilter`. Consequently, a logout request **carrying only a remember-me cookie without an active session/Authentication** must not be assumed to call `removeUserTokens(username)`. Persistent logout implementations may need the Authentication to know which username to delete. If your product requires "logging out with a cookie after the session expired must revoke server tokens," design a secure revocation endpoint/handler that identifies the user/series after validating the token and **write a dedicated test** for that path instead of relying on unproven default behavior.
 
-Đây cũng là lý do test logout ở trên **giữ session đăng nhập đầy đủ**. Không trộn nó với test auto-login từ session mới rồi suy rằng hai trường hợp có cùng lifecycle.
+That is also why the logout test above **retains the full authenticated session**. Never mix it with an auto-login test in a fresh session and assume both share identical lifecycles.
 
-### 9.2. Thu hồi khi thay mật khẩu, khóa tài khoản hoặc thao tác quản trị
+### 9.2. Revocation on Password Change, Account Lock, or Admin Action
 
-Nếu ứng dụng có chức năng đổi mật khẩu, “đăng xuất khỏi mọi thiết bị” hoặc khóa tài khoản, có thể chủ động gọi:
+If the application supports password changes, "log out of all devices," or account locking, it can explicitly invoke:
 
 ```java
 @Autowired
@@ -619,11 +619,11 @@ void serverSideRevocation_rejectsAlreadyIssuedCookie()
 }
 ```
 
-Đoạn `@Autowired` này là **thành viên của cùng lớp test** đã khai báo ở mục 5. Nó mô phỏng việc ứng dụng gọi repository khi có sự kiện thu hồi; một bài test khác cần chứng minh **luồng đổi mật khẩu/khóa tài khoản thực tế có gọi thao tác ấy**. Chỉ gọi `removeUserTokens` trực tiếp trong test chưa chứng minh use case production đã được nối đúng.
+This `@Autowired` field belongs to the **same test class** declared in section 5. It simulates the application calling the repository on a revocation event; another test must prove that **the actual password-change/account-lock flow calls this operation**. Calling `removeUserTokens` directly in a test alone does not prove the production use case is wired up.
 
-Lưu ý: xóa persistent tokens sẽ chặn các **lần auto-login nhớ đăng nhập trong tương lai**. Nó **không tự chấm dứt mọi HTTP session đang tồn tại**. Nếu yêu cầu bảo mật là thu hồi ngay mọi phiên, cần một chiến lược quản lý session độc lập, kiểm tra lại trạng thái account ở request hoặc cơ chế thu hồi phiên tương ứng.
+Note: deleting persistent tokens blocks **future remember-me auto-logins**. It **does not automatically terminate active HTTP sessions**. If security policy requires immediately revoking all sessions, add an independent session management strategy, per-request account status checks, or session revocation mechanisms.
 
-### 9.3. Sau thu hồi, đăng nhập mới vẫn có thể phát token mới
+### 9.3. After Revocation, a New Login Can Still Issue a New Token
 
 ```java
 @Test
@@ -649,23 +649,23 @@ void revokedToken_doesNotBlockLaterValidLogin()
 }
 ```
 
-Ca này là **đối chứng tích cực** của thao tác thu hồi: token cũ bị chặn nhưng login mới hợp lệ vẫn được cấp token nếu tài khoản chưa bị khóa. Với tài khoản đã bị vô hiệu hóa theo yêu cầu nghiệp vụ, kỳ vọng khác: không được phát hành remember-me token mới.
+This case serves as a **positive control** for revocation: the old token is blocked, yet a new valid login still receives a token as long as the account is not locked. For an account disabled by business policy, the expectation differs: no new remember-me token may be issued.
 
-## 10. Hết hạn cookie, thiếu series và cookie bị chỉnh sửa
+## 10. Cookie Expiration, Missing Series, and Tampered Cookies
 
-Persistent remember-me không chỉ cần kiểm tra replay. Những lỗi sau cũng phải **fail closed**:
+Persistent remember-me must test more than replay. These failure cases must also **fail closed**:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Cookie không có hoặc rỗng | Không tạo RememberMeAuthenticationToken; request cần login nếu endpoint bảo vệ. |
-| Cookie không đúng định dạng | Không được biến thành Authentication; có thể xóa cookie trong response. |
-| Series không tồn tại trong repository | Không auto-login, không gọi nghiệp vụ bảo vệ. |
-| Series tồn tại nhưng token không khớp | Xử lý theo chính sách cookie theft/replay của persistent implementation; test trạng thái DB sau lỗi. |
-| Bản ghi token hết hạn | Không auto-login; có thể cần job dọn bản ghi hết hạn vì từ chối không đồng nghĩa đã xóa DB row. |
-| User bị khóa/xóa hoặc `UserDetailsService` không tìm thấy user | Không cho user bị vô hiệu tiếp tục auto-login theo chính sách; thử bean thực, không chỉ mock happy path. |
-| Cookie bị sao chép sang thiết bị khác | Vẫn là bearer credential; không có cơ chế mặc định bảo đảm nó gắn chặt với thiết bị. |
+| Missing or empty cookie | No RememberMeAuthenticationToken created; request requires login for protected endpoints. |
+| Malformed cookie | Never turned into an Authentication; cookie may be cleared in the response. |
+| Series missing from repository | No auto-login; protected logic is not invoked. |
+| Series exists, token mismatches | Handled per persistent implementation's cookie-theft/replay policy; assert DB state after failure. |
+| Expired token record | No auto-login; a cleanup job may be needed since rejection does not automatically delete the DB row. |
+| Locked/deleted user or missing in `UserDetailsService` | Prevent disabled users from auto-logging in per policy; test real beans, not only mocked happy paths. |
+| Cookie copied to another device | Remains a bearer credential; no default mechanism binds it strictly to one device. |
 
-Ví dụ chỉnh sửa cookie:
+Tampered cookie example:
 
 ```java
 @Test
@@ -678,7 +678,7 @@ void malformedCookie_cannotRestoreAuthentication()
 }
 ```
 
-Ví dụ kiểm tra **server-side expiration** mà không `Thread.sleep`:
+Example testing **server-side expiration** without `Thread.sleep`:
 
 ```java
 import java.sql.Timestamp;
@@ -705,92 +705,92 @@ void expiredPersistentToken_isRejected() throws Exception {
 }
 ```
 
-Ở đây token validity được cấu hình **14 ngày**, nhưng `last_used` đã bị đưa lùi 30 ngày. Test cố tình gửi cookie dù browser thật thường đã bỏ cookie sau khi hết hạn; mục tiêu là chứng minh **server không tin cookie hết hạn** khi một client vẫn cố gửi. Không assert “DB phải tự xóa bản ghi” trừ khi implementation có cleanup như vậy.
+Here token validity is configured to **14 days**, while `last_used` was pushed back 30 days. The test intentionally submits the cookie even though real browsers normally drop expired cookies; the goal is to prove **the server rejects expired cookies** if a client still sends one. Do not assert "the DB must delete the row automatically" unless your implementation performs that cleanup.
 
-## 11. Test ma trận: tách phát hành, gửi lại và vô hiệu token
+## 11. Test Matrix: Separating Issuance, Resubmission, and Invalidation
 
-| Ca | Bước chuẩn bị | HTTP request quan sát | Assertion quan trọng |
+| Case | Preparation step | Observed HTTP request | Key assertion |
 |---|---|---|---|
-| A. Phát hành | Form login đúng + `remember-me=on` | `POST /login` | 302, cookie mới, DB có token. |
-| B. Không chọn nhớ | Form login đúng nhưng không có checkbox | `POST /login` | Không có remember-me cookie hoặc persistent row. |
-| C. Login sai | Password không đúng + có checkbox | `POST /login` | Không phát cookie, DB không có row. |
-| D. Gửi lại hợp lệ | Cookie C0 từ A; **session mới** | `GET /private/whoami` | 200, principal nhớ đăng nhập, token/cookie được xoay. |
-| E. Không có cookie | Session mới | `GET /private/whoami` | Chuyển login/401 theo entry point, không được phép. |
-| F. Endpoint yêu cầu xác thực đầy đủ | Cookie C0; session mới | `GET /private/recent` | Remember-me authentication không đủ. |
-| G. Replay cookie cũ | C0 đã được thay bởi C1 | GET dùng lại C0 ở session khác | Bị từ chối và repository xử lý nghi vấn replay. |
-| H. Cookie mới sau replay | C1 nhưng dữ liệu đã bị thu hồi | GET dùng C1 | Bị từ chối, không tái tạo session hợp lệ. |
-| I. Logout từ session đã login | Session đã xác thực + cookie | `POST /logout` + CSRF | Xóa cookie, thu hồi DB token, C0 không dùng lại được. |
-| J. Thu hồi chủ động | `removeUserTokens("alice")` | GET mang cookie cũ | Bị từ chối, kể cả browser chưa xóa cookie. |
-| K. Cookie bị sửa/hết hạn | Invalid value hoặc row quá hạn | GET mang cookie đó | Bị từ chối; không lộ tài nguyên. |
-| L. Login lại sau thu hồi | Cũ bị thu hồi, credentials vẫn hợp lệ | Login mới, GET với cookie mới | Token mới hoạt động theo chính sách. |
+| A. Issuance | Valid form login + `remember-me=on` | `POST /login` | 302, new cookie, token in DB. |
+| B. Remember-me unselected | Valid form login without checkbox | `POST /login` | No remember-me cookie or persistent row. |
+| C. Failed login | Wrong password + checkbox | `POST /login` | No cookie issued, no DB row. |
+| D. Valid resubmission | Cookie C0 from A; **fresh session** | `GET /private/whoami` | 200, remembered principal, token/cookie rotated. |
+| E. Missing cookie | Fresh session | `GET /private/whoami` | Redirect to login/401 per entry point, denied. |
+| F. Route requiring full authentication | Cookie C0; fresh session | `GET /private/recent` | Remember-me authentication is insufficient. |
+| G. Replay old cookie | C0 already replaced by C1 | GET reusing C0 in another session | Rejected and repository handles suspected replay. |
+| H. New cookie after replay | C1 after records were revoked | GET using C1 | Rejected, does not rebuild a valid session. |
+| I. Logout from authenticated session | Authenticated session + cookie | `POST /logout` + CSRF | Clears cookie, revokes DB token, C0 unusable. |
+| J. Proactive revocation | `removeUserTokens("alice")` | GET carrying old cookie | Rejected, even if browser kept the cookie. |
+| K. Tampered/expired cookie | Invalid value or expired row | GET carrying that cookie | Rejected; no resource exposed. |
+| L. Re-login after revocation | Old revoked, credentials still valid | New login, GET with new cookie | New token works per policy. |
 
-**Khi viết test 302:** Form login có thể redirect cả khi login thành công lẫn thất bại. Vì vậy cần phân biệt bằng **cookie, nội dung, Authentication type, bản ghi repository và request tiếp theo**, không chỉ `status().is3xxRedirection()`. Khi có custom failure handler hoặc REST entry point, hãy thay HTTP kỳ vọng theo cấu hình thực.
+**When asserting 302:** Form login may redirect on both success and failure. Therefore distinguish outcomes using **cookies, body content, Authentication type, repository rows, and subsequent requests**, not merely `status().is3xxRedirection()`. When custom failure handlers or REST entry points are used, adjust HTTP expectations to match the real configuration.
 
-## 12. Các bẫy khiến bài test xanh giả
+## 12. Traps That Cause False-Green Tests
 
-1. **Giữ session từ `POST /login` cho request kiểm tra cookie.** HTTP 200 có thể do session, không chứng minh remember-me auto-login.
-2. **Dùng `@WithMockUser`/`.with(user(...))` ngay trên request cần thử cookie.** Authentication giả lập có thể khiến remember-me filter không cần thực hiện công việc.
-3. **Chỉ nhìn `Set-Cookie`.** Persistent token có thể không được lưu hoặc bị ghi sai DB; phải xác minh repository.
-4. **Chỉ kiểm tra DB token được tạo.** Browser có thể không nhận cookie; request tiếp theo không thể được xác thực lại.
-5. **Chỉ kiểm tra lần gửi lại thành công, bỏ qua rotation.** Không phát hiện token cũ vẫn được chấp nhận sau khi token mới đã được cấp.
-6. **Cho rằng cookie ký stateless hỗ trợ phát hiện replay như persistent token.** Hai cơ chế khác nhau; phải chọn đúng kỳ vọng.
-7. **Đồng nhất logout xóa cookie với vô hiệu token trên server.** Cookie bị đánh cắp có thể tiếp tục hoạt động nếu repository chưa thu hồi.
-8. **Giả định logout chỉ với cookie nhưng không có session tự biết username để xóa token.** Kiểm tra thứ tự filter và Authentication chuyển vào logout handler.
-9. **Coi removeUserTokens là đóng mọi HTTP session đang tồn tại.** Nó chỉ xử lý persistent remember-me records trừ khi có session revocation bổ sung.
-10. **Quên CSRF ở `POST /login` hoặc `POST /logout`.** Spring Security có thể từ chối trước khi đến cơ chế cần kiểm chứng.
-11. **Dùng chung DB token giữa nhiều test chạy song song.** Một test xóa token của test khác khiến kết quả ngẫu nhiên.
-12. **Đọc cookie từ response nhưng không chuyển vào request sau.** `MockMvc` không tự vận hành cookie jar như browser; test phải mô phỏng việc browser gửi lại.
-13. **Chỉ kiểm tra `authenticated()`, không có `fullyAuthenticated()`.** Có thể bỏ sót đường tăng mức xác thực cho thao tác nhạy cảm.
-14. **Dùng cookie giá trị thật của production hoặc đưa raw token vào log.** Cookie nhớ đăng nhập là credential, không phải metadata vô hại.
+1. **Keeping the session from `POST /login` for the cookie test.** HTTP 200 can come from the session without proving remember-me auto-login.
+2. **Using `@WithMockUser`/`.with(user(...))` on the request testing the cookie.** Mocked Authentication can prevent the remember-me filter from running.
+3. **Inspecting only `Set-Cookie`.** The persistent token might not have been persisted or could have been written incorrectly; verify the repository.
+4. **Checking only that the DB token was created.** The browser might not receive the cookie; subsequent requests cannot re-authenticate.
+5. **Testing only successful resubmission and ignoring rotation.** Fails to catch old tokens still accepted after a new token was issued.
+6. **Assuming stateless signed cookies support replay detection like persistent tokens.** The two mechanisms differ; set matching expectations.
+7. **Equating clearing the browser cookie on logout with invalidating server tokens.** Stolen cookies remain valid if the repository never revokes them.
+8. **Assuming logout with only a cookie and no session automatically knows the username to delete tokens.** Check filter order and the Authentication passed to the logout handler.
+9. **Assuming `removeUserTokens` closes all active HTTP sessions.** It only deletes persistent remember-me records unless additional session revocation exists.
+10. **Forgetting CSRF on `POST /login` or `POST /logout`.** Spring Security may reject the request before reaching the mechanism under test.
+11. **Sharing a token DB across parallel tests.** One test deletes another test's tokens, creating flaky results.
+12. **Reading a cookie from the response without sending it in the next request.** `MockMvc` has no automatic browser cookie jar; tests must simulate browser resubmission.
+13. **Testing only `authenticated()` without `fullyAuthenticated()`.** May miss step-up authentication gates on sensitive operations.
+14. **Using real production cookies or logging raw tokens.** Remember-me cookies are credentials, not harmless metadata.
 
-## 13. Bảo vệ và vận hành nhớ đăng nhập
+## 13. Securing and Operating Remember-Me
 
-Cookie remember-me là credential tồn tại lâu hơn session bình thường. Trong production cần có chính sách rõ ràng:
+Remember-me cookies are longer-lived credentials than normal sessions. Production requires clear policies:
 
-- **HTTPS + Secure:** chỉ truyền qua kết nối bảo mật; xem cấu hình cookie của phiên bản Spring Security đang dùng. Không mặc định test HTTP localhost chứng minh cookie production có `Secure`.
-- **HttpOnly:** hạn chế JavaScript truy cập cookie khi có XSS; không thay thế kiểm soát XSS.
-- **SameSite và CSRF:** remember-me có thể tự động xác thực request khi browser gửi cookie. Phải duy trì chính sách CSRF cho các hành động thay đổi trạng thái; `SameSite` là lớp hỗ trợ, không thay thế CSRF token.
-- **Thời gian sống hữu hạn:** xác định token validity, chính sách hết hạn và dọn persistent rows cũ.
-- **Thu hồi có chủ đích:** sau password reset, account compromise, khóa tài khoản hoặc “logout all devices”, xóa persistent tokens và nếu cần thu hồi sessions đang hoạt động.
-- **Quan sát và cảnh báo:** theo dõi số lần nhớ đăng nhập thất bại, series mismatch, hoạt động bất thường; không log nguyên cookie/token hoặc private key.
-- **Điều kiện xác thực mạnh:** thao tác đổi mật khẩu, thanh toán hoặc xem thông tin đặc biệt nhạy cảm có thể dùng `fullyAuthenticated()` hoặc cơ chế xác thực lại/MFA phù hợp.
+- **HTTPS + Secure:** transmit only over secure connections; inspect cookie settings for your Spring Security version. Never assume HTTP localhost tests prove production cookies carry `Secure`.
+- **HttpOnly:** limits JavaScript access to cookies during XSS; does not replace XSS controls.
+- **SameSite and CSRF:** remember-me can auto-authenticate requests whenever the browser attaches the cookie. Maintain CSRF protection for state-changing actions; `SameSite` is defense-in-depth, not a replacement for CSRF tokens.
+- **Bounded lifetime:** define token validity, expiration policies, and cleanup of stale persistent rows.
+- **Intentional revocation:** after password resets, account compromise, account locks, or "log out all devices," delete persistent tokens and, if needed, revoke active sessions.
+- **Observability and alerts:** track remember-me failures, series mismatches, and anomalous activity; never log raw cookies/tokens or private keys.
+- **Step-up authentication conditions:** password changes, payments, or highly sensitive views can enforce `fullyAuthenticated()` or re-authentication/MFA.
 
-Persistent remember-me rotation hữu ích nhưng không thần kỳ: nếu kẻ tấn công sao chép cookie mới nhất và sử dụng trước người dùng hợp pháp, họ có thể tạo ra một chuỗi xung đột. Phát hiện replay không chứng minh kẻ nào là người hợp pháp; cách xử lý an toàn thường là thu hồi các token liên quan và yêu cầu login lại.
+Persistent remember-me rotation helps, yet it is no silver bullet: if an attacker copies the latest cookie and uses it before the legitimate user, they trigger a conflict series. Replay detection does not prove which party is legitimate; the safe response is typically revoking related tokens and forcing re-login.
 
-### Khi nào cần một kho lưu trữ khác JdbcTokenRepositoryImpl?
+### When Do You Need a Repository Beyond JdbcTokenRepositoryImpl?
 
-Nếu muốn **logout từng thiết bị** bằng series, lưu metadata thiết bị an toàn, kiểm soát số lượng token đồng thời, lưu token dạng hash hoặc có chính sách revoke phức tạp, cần thiết kế `PersistentTokenRepository` riêng và test tương ứng. Với repository mặc định, thao tác `removeUserTokens(username)` xóa token theo user, không phải API chọn một thiết bị cụ thể.
+If you need **per-device logout** by series, safe device metadata tracking, concurrent token caps, hashed token storage, or complex revocation policies, design a custom `PersistentTokenRepository` and test it accordingly. With the default repository, `removeUserTokens(username)` deletes tokens per user rather than targeting a specific device.
 
-Các test có thật DB cũng nên kiểm tra race condition: hai request gần đồng thời sử dụng cùng cookie có thể gây token mismatch sau rotation. Một ứng dụng cần hỗ trợ tình huống đó có thể phải thiết kế chính sách xử lý phù hợp, nhưng không được âm thầm chấp nhận cookie cũ vô thời hạn chỉ để tránh user phải login lại.
+Tests against a real DB should also consider race conditions: two near-simultaneous requests carrying the same cookie can trigger a token mismatch after rotation. An application needing to tolerate that scenario must design an explicit concurrency policy rather than silently accepting stale cookies indefinitely just to avoid forcing a login.
 
-## 14. WebFlux, OAuth2/OIDC và JWT: không sao chép cơ chế sai tầng
+## 14. WebFlux, OAuth2/OIDC, and JWT: Do Not Copy Mechanisms Across Layers
 
-`PersistentTokenBasedRememberMeServices`, `RememberMeAuthenticationFilter` và `MockMvc` ở ví dụ là **các thành phần Servlet**. `WebTestClient` cùng `SecurityMockServerConfigurers.mockUser()` thuộc WebFlux, không thể trực tiếp áp dụng một Servlet `RequestPostProcessor` hay `RememberMeAuthenticationFilter` vào `SecurityWebFilterChain`.
+`PersistentTokenBasedRememberMeServices`, `RememberMeAuthenticationFilter`, and `MockMvc` in these examples are **Servlet components**. `WebTestClient` and `SecurityMockServerConfigurers.mockUser()` belong to WebFlux; you cannot drop a Servlet `RequestPostProcessor` or `RememberMeAuthenticationFilter` into a `SecurityWebFilterChain`.
 
-Nếu ứng dụng Reactive có yêu cầu “ghi nhớ đăng nhập”, cần xác định cơ chế đang dùng thật: WebSession, OAuth2 client authorized sessions, refresh token rotation, cookie tùy biến hoặc thiết kế riêng. Sau đó viết test WebFlux qua `WebTestClient`/HTTP client và **kiểm tra đúng kho/token thực**, không giả định nó tương đương bảng `persistent_logins` của Servlet.
+If a Reactive application has a "remember me" requirement, identify the actual mechanism in use: WebSession, OAuth2 client authorized sessions, refresh token rotation, custom cookies, or a custom design. Then write WebFlux tests via `WebTestClient`/HTTP client and **verify the actual store/token**, never assuming it mirrors Servlet's `persistent_logins` table.
 
-Tương tự:
+Similarly:
 
-- `oauth2Login()`/`oidcLogin()` giả lập người dùng đã login, **không** tự chứng minh IdP đã cấp cookie remember-me.
-- `jwt()` hoặc `mockJwt()` giả lập xác thực của OAuth2 Resource Server, **không** thay thế persistent cookie hay kiểm tra Bearer token thật.
-- `@WithMockUser` thuận tiện cho phép/từ chối quyền sau xác thực, nhưng không kích hoạt luồng phát hành cookie sau login tương tác.
-- Refresh token OAuth2/OIDC có vòng đời và chính sách thu hồi khác remember-me cookie. Không đánh đồng hai cơ chế chỉ vì đều giúp người dùng không phải nhập mật khẩu trong mỗi request.
+- `oauth2Login()`/`oidcLogin()` mock a logged-in user and **do not** prove the IdP issued a remember-me cookie.
+- `jwt()` or `mockJwt()` mock OAuth2 Resource Server authentication and **do not** replace persistent cookies or verify real Bearer tokens.
+- `@WithMockUser` is convenient for allowing/denying permissions post-authentication, yet does not trigger cookie issuance after interactive login.
+- OAuth2/OIDC refresh tokens have different lifecycles and revocation policies from remember-me cookies. Never equate the two merely because both spare users from re-entering passwords on every request.
 
-## 15. Checklist hoàn thành
+## 15. Completion Checklist
 
-- [ ] Xác định ứng dụng dùng token-based hay persistent remember-me; viết kỳ vọng đúng với cơ chế.
-- [ ] Test phát hành đi qua **form login thành công thật**, có CSRF và checkbox theo cấu hình; không thay bằng `@WithMockUser`.
-- [ ] Có ca không chọn remember-me và ca login thất bại: đều không được phát cookie/token.
-- [ ] Sau phát hành, request thử auto-login dùng **session mới**, gửi đúng cookie browser nhận được.
-- [ ] Kiểm tra cả HTTP result và loại Authentication là `RememberMeAuthenticationToken`.
-- [ ] Với persistent token, kiểm tra cookie/token được xoay và replay cookie cũ bị từ chối.
-- [ ] Kiểm tra hệ quả DB của mismatch, không chỉ redirect hoặc lỗi 401.
-- [ ] Logout từ session đã xác thực xóa cookie và token phía server; cookie cũ không truy cập được.
-- [ ] Các luồng password reset/account lock/logout mọi thiết bị có test thu hồi token đúng mục tiêu và, khi cần, session riêng.
-- [ ] Endpoint nhạy cảm yêu cầu `fullyAuthenticated()` thay vì chỉ nhớ đăng nhập.
-- [ ] Có test cookie sai định dạng, bị thu hồi hoặc hết hạn; không dùng `Thread.sleep` để tạo hết hạn.
-- [ ] Kho token/fixture được cô lập giữa test; các trường hợp song song được kiểm soát.
-- [ ] Cookie production có chính sách Secure/HttpOnly/SameSite, CSRF, expiry và log an toàn.
-- [ ] Không áp dụng test Servlet remember-me trực tiếp sang WebFlux hoặc đánh đồng nó với OAuth2 refresh token.
+- [ ] Identify whether the app uses token-based or persistent remember-me; write expectations matching that mechanism.
+- [ ] Issuance tests go through **real successful form login**, with CSRF and the configured checkbox; never substitute `@WithMockUser`.
+- [ ] Include cases without remember-me selected and with failed login: neither may issue a cookie/token.
+- [ ] After issuance, auto-login requests use a **fresh session** and send the exact cookie received by the browser.
+- [ ] Assert both the HTTP outcome and that the Authentication type is `RememberMeAuthenticationToken`.
+- [ ] For persistent tokens, test cookie/token rotation and that replaying an old cookie is rejected.
+- [ ] Verify DB consequences of a mismatch, not merely redirects or 401 responses.
+- [ ] Logout from an authenticated session clears both the cookie and server-side token; old cookies cannot regain access.
+- [ ] Password-reset/account-lock/logout-all flows have targeted token-revocation tests and, where required, session-revocation tests.
+- [ ] Sensitive endpoints require `fullyAuthenticated()` rather than remember-me alone.
+- [ ] Include tests for malformed, revoked, or expired cookies; never use `Thread.sleep` to simulate expiration.
+- [ ] Token stores/fixtures are isolated between tests; parallel execution scenarios are controlled.
+- [ ] Production cookies enforce Secure/HttpOnly/SameSite policies, CSRF, expiry, and safe logging.
+- [ ] Never apply Servlet remember-me tests directly to WebFlux or equate them with OAuth2 refresh tokens.
 
-**Kết luận:** Kiểm thử remember-me đáng tin cậy phải chứng minh trọn vòng đời **phát hành sau đăng nhập thật → gửi lại cookie khi session cũ không còn → tạo RememberMeAuthenticationToken → xoay/phát hiện replay → vô hiệu cookie và persistent token**. Chỉ có HTTP 200, cookie tồn tại hoặc `@WithMockUser` là chưa đủ để khẳng định cơ chế này hoạt động an toàn.
+**Conclusion:** Trustworthy remember-me testing must prove the full lifecycle: **issuance after real login → cookie resubmission when the old session is gone → `RememberMeAuthenticationToken` creation → rotation/replay detection → cookie and persistent token invalidation**. HTTP 200, cookie presence, or `@WithMockUser` alone are insufficient to prove this mechanism operates securely.

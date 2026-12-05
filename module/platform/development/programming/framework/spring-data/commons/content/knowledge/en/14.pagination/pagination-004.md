@@ -1,35 +1,35 @@
-# totalElements, totalPages, hasNext và thông tin điều hướng
+# totalElements, totalPages, hasNext, and Navigation Information
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một trang kết quả không chỉ có danh sách phần tử. Màn hình còn cần biết tổng số kết quả, tổng số trang, vị trí hiện tại và khả năng chuyển tới trang trước hoặc sau. Trong Spring Data Commons, `Page<T>` cung cấp những thông tin này thông qua một hợp đồng chung.
+A page of results does not just contain a list of elements. The screen also needs to know the total number of results, total pages, current position, and whether navigating to a previous or next page is possible. In Spring Data Commons, `Page<T>` provides this information through a common contract.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tổng số phần tử với số phần tử trong trang hiện tại.
-- Đọc đúng `totalPages` khi chỉ số trang bắt đầu từ 0.
-- Sử dụng `hasNext`, `hasPrevious`, `isFirst` và `isLast` theo ý nghĩa thực tế.
-- Tạo yêu cầu điều hướng mà không vô tình bỏ phân trang ở trang cuối.
-- Nhận diện giới hạn của phép đếm và tính nhất quán khi dữ liệu thay đổi.
-- Xây dựng metadata phản hồi cho API theo một quy ước rõ ràng.
+- Distinguish the total number of elements from the number of elements on the current page.
+- Read `totalPages` accurately when page indexing starts at 0.
+- Use `hasNext`, `hasPrevious`, `isFirst`, and `isLast` according to their actual semantics.
+- Build navigation requests without accidentally dropping pagination on the last page.
+- Recognize the limits of counting and consistency when data changes.
+- Construct response metadata for an API following an explicit convention.
 
-Các ví dụ dùng repository đồng bộ với store hỗ trợ phân trang. Commons định nghĩa abstraction, còn module lưu trữ quyết định cách lấy dữ liệu, tính tổng và áp dụng giới hạn trên backend.
+The examples use synchronous repositories with a store that supports pagination. Commons defines the abstraction, while the storage module decides how data is fetched, totals are computed, and limits are applied on the backend.
 
-## 1. Phân biệt yêu cầu và metadata kết quả
+## 1. Distinguishing the Request from Result Metadata
 
 ```text
-Pageable: tôi muốn trang nào, kích thước bao nhiêu, thứ tự gì?
+Pageable: which page, what size, what order do I want?
                     ↓
-Repository và store thực hiện truy vấn
+Repository and store execute the query
                     ↓
-Page<T>: đây là dữ liệu và metadata của lần đọc này
+Page<T>: here is the data and metadata for this read
 ```
 
-`Pageable` không biết tổng số dữ liệu. Gọi `pageable.next()` chỉ tạo một yêu cầu có chỉ số trang tiếp theo; nó không xác nhận rằng trang đó tồn tại.
+`Pageable` does not know the total data count. Calling `pageable.next()` only creates a request with the next page index; it does not confirm that page exists.
 
-`Page<T>` kết hợp nội dung với thông tin tổng và điều hướng. Các getter metadata trên đối tượng Page đã nhận không phải là lệnh yêu cầu chạy một truy vấn mới mỗi lần gọi.
+`Page<T>` combines content with total and navigation information. The metadata getters on an already-received `Page` object are not commands that trigger a new query each time they are called.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -43,7 +43,7 @@ interface ProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Giả sử `Product` có các thuộc tính `id`, `tenantId`, `name`, `active`, `createdAt`, đã được mapping theo store. Truy vấn lấy sản phẩm hoạt động trong một tenant.
+Suppose `Product` has properties `id`, `tenantId`, `name`, `active`, `createdAt`, already mapped for the store. The query fetches active products within a tenant.
 
 ```java
 import org.springframework.data.domain.PageRequest;
@@ -62,109 +62,109 @@ Page<Product> page = repository.findByTenantIdAndActiveTrue(
         tenantId, request);
 ```
 
-Trang đầu có chỉ số `0`. Các thông tin tổng của `page` cần được hiểu trong đúng phạm vi tenant và điều kiện active của truy vấn này.
+The first page has index `0`. The total values on `page` must be understood within the exact tenant scope and active filter of this query.
 
-## 2. Những đại lượng thường bị nhầm
+## 2. Quantities That Are Commonly Confused
 
-| API | Kiểu trả về | Ý nghĩa |
+| API | Return Type | Meaning |
 | --- | --- | --- |
-| `getNumber()` | `int` | Chỉ số trang hiện tại, bắt đầu từ 0 |
-| `getSize()` | `int` | Kích thước trang theo hợp đồng yêu cầu |
-| `getNumberOfElements()` | `int` | Số phần tử thực tế trong nội dung trang |
-| `getTotalElements()` | `long` | Tổng số phần tử khớp điều kiện theo metadata Page |
-| `getTotalPages()` | `int` | Tổng số trang được suy ra theo kích thước trang và tổng số |
-| `hasContent()` | `boolean` | Trang hiện tại có phần tử hay không |
+| `getNumber()` | `int` | Current page index, starting from 0 |
+| `getSize()` | `int` | Page size per the request contract |
+| `getNumberOfElements()` | `int` | Actual number of elements in the page content |
+| `getTotalElements()` | `long` | Total number of matching elements per Page metadata |
+| `getTotalPages()` | `int` | Total number of pages derived from page size and total count |
+| `hasContent()` | `boolean` | Whether the current page has any elements |
 
-Với một Page đã phân trang thông thường, `getSize()` không giảm chỉ vì trang cuối thiếu phần tử. `getNumberOfElements()` mới mô tả số phần tử thực tế của trang đó.
+With a normally paged `Page`, `getSize()` does not shrink just because the last page has fewer elements. `getNumberOfElements()` describes the actual number of elements on that page.
 
-Ví dụ tổng số là 53, kích thước trang là 20:
+Example with a total of 53 and page size of 20:
 
-| Chỉ số trang | Nội dung thực tế | size | totalElements | totalPages |
+| Page index | Actual content | size | totalElements | totalPages |
 | --- | --- | --- | --- | --- |
-| 0 | 20 phần tử | 20 | 53 | 3 |
-| 1 | 20 phần tử | 20 | 53 | 3 |
-| 2 | 13 phần tử | 20 | 53 | 3 |
+| 0 | 20 elements | 20 | 53 | 3 |
+| 1 | 20 elements | 20 | 53 | 3 |
+| 2 | 13 elements | 20 | 53 | 3 |
 
-`totalElements` không phải số phần tử của trang hiện tại. Nó cũng không phải tổng mọi sản phẩm trong toàn hệ thống nếu truy vấn chỉ xét một tenant và một trạng thái.
+`totalElements` is not the number of elements on the current page. Nor is it the total of all products across the entire system if the query only examines a single tenant and a single status.
 
-Nếu chỉ cần số phần tử đang hiển thị, dùng `getNumberOfElements()` hoặc kích thước nội dung. Không cần lấy tổng toàn bộ để trả lời câu hỏi đó.
+If you only need the number of elements currently displayed, use `getNumberOfElements()` or the content size. You do not need the overall total to answer that question.
 
-## 3. Hiểu totalPages và chỉ số trang cuối
+## 3. Understanding totalPages and the Last Page Index
 
-Với yêu cầu đã phân trang, kích thước `S > 0` và tổng số `N >= 0`, ý nghĩa thông thường là:
+For a paged request with size `S > 0` and total `N >= 0`, the standard meaning is:
 
 ```text
- totalPages = làm tròn lên của N / S
+ totalPages = ceiling of N / S
 ```
 
-Ví dụ:
+Examples:
 
-| N | S | totalPages | Các chỉ số có dữ liệu |
+| N | S | totalPages | Indices with data |
 | --- | --- | --- | --- |
-| 0 | 20 | 0 | Không có trang chứa dữ liệu |
+| 0 | 20 | 0 | No pages contain data |
 | 1 | 20 | 1 | 0 |
 | 20 | 20 | 1 | 0 |
 | 21 | 20 | 2 | 0, 1 |
 | 40 | 20 | 2 | 0, 1 |
 | 53 | 20 | 3 | 0, 1, 2 |
 
-Khi `totalPages > 0`, chỉ số trang cuối có dữ liệu là:
+When `totalPages > 0`, the index of the last page with data is:
 
 ```text
  lastPageIndex = totalPages - 1
 ```
 
-Không dùng `PageRequest.of(page.getTotalPages(), size)` để yêu cầu trang cuối. Với 3 trang, câu lệnh đó tạo yêu cầu chỉ số 3, tức trang thứ tư theo cách đếm của người dùng.
+Do not use `PageRequest.of(page.getTotalPages(), size)` to request the last page. With 3 pages, that call creates a request for index 3, which is the fourth page from a user's counting perspective.
 
-Khi tổng số trang bằng 0, không tính ra chỉ số `-1` rồi tạo PageRequest. Một yêu cầu trang 0 trả nội dung rỗng là trạng thái cần được xử lý riêng ở giao diện.
+When the total number of pages is 0, do not compute index `-1` and construct a `PageRequest` from it. A page 0 request returning empty content is a state that must be handled separately in the UI.
 
-Các công thức trên mô tả trường hợp đã phân trang với kích thước dương. Không áp dụng chúng máy móc cho biểu diễn unpaged hoặc tự chia cho một kích thước bằng 0 của một cấu trúc kết quả khác.
+The formulas above describe paged requests with a positive size. Do not apply them mechanically to an unpaged representation or divide by zero for another result structure.
 
-## 4. hasNext không được suy ra chỉ từ trang đầy
+## 4. hasNext Must Not Be Inferred Solely from a Full Page
 
-`hasNext()` trả lời: theo thông tin điều hướng của kết quả này, còn trang tiếp theo không?
+`hasNext()` answers: according to this result's navigation metadata, is there a next page?
 
-Với Page phân trang thông thường có chỉ số `p` và tổng số trang `P`, ý nghĩa tương ứng là:
+For a normally paged `Page` with index `p` and total pages `P`, the corresponding meaning is:
 
 ```text
  hasNext = p + 1 < P
 ```
 
-So sánh hai lần đọc với kích thước trang 20:
+Compare two reads with page size 20:
 
-| Tổng số phần tử | Trang hiện tại | Số phần tử trong trang | hasNext |
+| Total elements | Current page | Elements in page | hasNext |
 | --- | --- | --- | --- |
 | 40 | 1 | 20 | false |
 | 41 | 1 | 20 | true |
 | 53 | 1 | 20 | true |
 | 53 | 2 | 13 | false |
 
-Trang có đúng 20 phần tử vẫn có thể là trang cuối nếu tổng số kết thúc đúng ở ranh giới đó. Vì vậy:
+A page with exactly 20 elements can still be the last page if the total ends right at that boundary. Therefore:
 
 ```java
 boolean hasNext = page.getContent().size() == page.getSize();
 ```
 
-không phải cách thay thế đúng cho `page.hasNext()`.
+is not a valid replacement for `page.hasNext()`.
 
-Một danh sách đầy chỉ cho biết query đã trả đủ số lượng yêu cầu. Nó chưa cho biết còn dữ liệu ở phía sau hay không.
+A full list only indicates that the query returned the requested number of items. It does not indicate whether more data follows behind it.
 
-### So sánh với Slice
+### Comparison with Slice
 
-`Slice<T>` cũng cung cấp `hasNext`, nhưng không yêu cầu tổng số phần tử/trang như Page. Module có thể lấy thêm một phần tử hoặc dùng cơ chế tương ứng để xác định còn dữ liệu tiếp theo.
+`Slice<T>` also provides `hasNext`, but does not require total elements/pages like `Page`. The module can fetch one extra element or use an equivalent mechanism to determine whether more data follows.
 
-Nếu giao diện chỉ cần nút “Tiếp”, Slice có thể đáp ứng mà không yêu cầu phép đếm tổng. Không được lấy một Slice rồi tự gán `totalElements` bằng số phần tử của slice để mô phỏng metadata Page.
+If the UI only needs a "Next" button, `Slice` can satisfy it without requiring a total count. Do not take a `Slice` and set `totalElements` to the slice's element count to simulate `Page` metadata.
 
-## 5. hasPrevious, isFirst và isLast
+## 5. hasPrevious, isFirst, and isLast
 
-| API | Cách hiểu |
+| API | How to interpret |
 | --- | --- |
-| `hasPrevious()` | Có vị trí trang trước theo chỉ số hiện tại |
-| `isFirst()` | Đang ở vị trí đầu theo hợp đồng điều hướng |
-| `hasNext()` | Có trang tiếp theo theo metadata kết quả |
-| `isLast()` | Không còn trang tiếp theo theo hợp đồng điều hướng |
+| `hasPrevious()` | There is a previous page position based on the current index |
+| `isFirst()` | Currently at the first position per the navigation contract |
+| `hasNext()` | There is a next page per the result metadata |
+| `isLast()` | There is no next page per the navigation contract |
 
-Với tổng số 53 và size 20:
+With total 53 and size 20:
 
 | pageIndex | hasPrevious | isFirst | hasNext | isLast |
 | --- | --- | --- | --- | --- |
@@ -172,11 +172,11 @@ Với tổng số 53 và size 20:
 | 1 | true | false | true | false |
 | 2 | true | false | false | true |
 
-### 5.1. isLast không phải phép kiểm tra chỉ số luôn hợp lệ
+### 5.1. isLast Is Not a Check That the Index Is Always Valid
 
-Một yêu cầu vượt cuối có thể trả Page rỗng. Ví dụ chỉ số 3 với tổng số trang 3 đã nằm sau trang cuối có dữ liệu.
+An out-of-bounds request can return an empty `Page`. For example, index 3 with 3 total pages is already past the last page containing data.
 
-Trong cách điều hướng của PageImpl thông thường, kết quả đó có thể có:
+Under standard `PageImpl` navigation behavior, that result may have:
 
 ```text
 number = 3
@@ -187,17 +187,17 @@ hasNext = false
 isLast = true
 ```
 
-`isLast = true` ở đây thể hiện không có trang tiếp theo theo metadata, không xác nhận rằng chỉ số 3 chính là trang cuối hợp lệ có dữ liệu.
+`isLast = true` here indicates there is no following page according to the metadata; it does not confirm that index 3 itself is a valid last page containing data.
 
-Nếu ứng dụng cần xác định chỉ số nằm trong phạm vi đã biết, phải kiểm tra riêng trường hợp tổng số trang dương và chỉ số nhỏ hơn tổng số trang. Khi dữ liệu thay đổi đồng thời, phạm vi ấy cũng chỉ phản ánh lần đọc tương ứng.
+If the application needs to confirm the index is within the known range, it must explicitly check that total pages is positive and the index is less than total pages. When data changes concurrently, that range still reflects only the corresponding read.
 
-### 5.2. hasPrevious không thực hiện truy vấn thăm dò
+### 5.2. hasPrevious Does Not Run a Probe Query
 
-Một Page rỗng ở chỉ số lớn hơn 0 vẫn có thể báo `hasPrevious = true`. Điều này mô tả vị trí trước đó, không bảo đảm rằng trang trước hiện còn nội dung sau các lần thêm hoặc xóa dữ liệu.
+An empty `Page` at an index greater than 0 can still report `hasPrevious = true`. This describes the prior position and does not guarantee that the previous page currently still has content after insertions or deletions.
 
-Nếu yêu cầu vượt rất xa cuối, lùi một trang có thể vẫn vượt cuối. Ứng dụng cần định nghĩa chính sách điều hướng, không coi `hasPrevious` là lệnh tự tìm trang gần nhất có dữ liệu.
+If the request is far beyond the end, stepping back one page may still be out of bounds. The application needs to define a navigation policy rather than treating `hasPrevious` as a command that automatically locates the nearest non-empty page.
 
-## 6. Điều hướng an toàn bằng metadata của kết quả
+## 6. Safe Navigation Using Result Metadata
 
 ```java
 if (page.hasNext()) {
@@ -207,11 +207,11 @@ if (page.hasNext()) {
             repository.findByTenantIdAndActiveTrue(
                     tenantId, nextRequest);
 
-    // Sử dụng nextPage theo luồng của ứng dụng.
+    // Use nextPage according to the application flow.
 }
 ```
 
-Tương tự:
+Similarly:
 
 ```java
 if (page.hasPrevious()) {
@@ -221,70 +221,70 @@ if (page.hasPrevious()) {
             repository.findByTenantIdAndActiveTrue(
                     tenantId, previousRequest);
 
-    // Sử dụng previousPage theo luồng của ứng dụng.
+    // Use previousPage according to the application flow.
 }
 ```
 
-Các phương thức tạo Pageable điều hướng giữ thông tin cần thiết theo hợp đồng của kết quả. Điều kiện tenant và các bộ lọc vẫn cần được truyền nhất quán vào lời gọi repository tiếp theo.
+Navigation `Pageable` factory methods preserve the necessary information per the result's contract. Tenant criteria and filters still need to be passed consistently to the next repository call.
 
-### Cẩn thận với biểu diễn unpaged ở biên
+### Be Careful with Unpaged Representations at Boundaries
 
-Khi không có trang tiếp theo hoặc trước đó, `nextPageable()` hay `previousPageable()` có thể trả `Pageable.unpaged()` theo hợp đồng API.
+When there is no next or previous page, `nextPageable()` or `previousPageable()` can return `Pageable.unpaged()` per the API contract.
 
-Vì vậy, không nên làm như sau mà không kiểm tra:
+Therefore, do not do the following without checking:
 
 ```java
-// Chưa kiểm tra có trang tiếp theo.
+// Has not checked whether there is a next page.
 Page<Product> next = repository.findByTenantIdAndActiveTrue(
         tenantId, page.nextPageable());
 ```
 
-Ở trang cuối, biểu diễn unpaged có thể khiến lời gọi sau không còn giới hạn trang theo cách bạn dự định, nếu store chấp nhận nó. Hãy dùng `hasNext()` hoặc `hasPrevious()` trước khi thực hiện điều hướng.
+On the last page, an unpaged representation can cause the subsequent call to stop limiting the page as intended, if the store accepts it. Always use `hasNext()` or `hasPrevious()` before performing navigation.
 
-### Tạo vị trí tiếp khác với xác nhận có dữ liệu
+### Creating the Next Position Differs from Confirming Data Exists
 
 ```java
 Pageable blindlyNext = request.next();
 ```
 
-Lệnh này chỉ tăng vị trí yêu cầu. Nó không dùng metadata của Page và không xác nhận còn dữ liệu. Lựa chọn API cần khớp với mục đích: tạo một vị trí mới hay chỉ cho phép đi tiếp khi kết quả báo còn trang sau.
+This call only increments the requested position. It does not use `Page` metadata and does not confirm remaining data. Your choice of API must match the intent: constructing a new position, or only proceeding when the result reports a next page.
 
-## 7. Trang rỗng không luôn nghĩa là toàn bộ truy vấn không có dữ liệu
+## 7. An Empty Page Does Not Always Mean the Entire Query Has No Data
 
-Hai kết quả có thể đều có `hasContent() = false`:
+Two results can both have `hasContent() = false`:
 
-| Trường hợp | Nội dung trang | Tổng số theo metadata |
+| Case | Page content | Total per metadata |
 | --- | --- | --- |
-| Bộ lọc không khớp sản phẩm nào | Rỗng | 0 |
-| Chỉ số trang vượt phần dữ liệu hiện có | Rỗng | Có thể lớn hơn 0 |
+| Filter matches no products | Empty | 0 |
+| Page index exceeds available data | Empty | Can be greater than 0 |
 
-Giao diện nên phân biệt thông điệp:
-
-```text
-Không có sản phẩm phù hợp với bộ lọc
-```
-
-và:
+The UI should distinguish the messages:
 
 ```text
-Trang được yêu cầu hiện không có dữ liệu
+No products match the filter
 ```
 
-Khi người dùng đổi bộ lọc, việc đưa chỉ số về trang đầu thường giúp tránh ở lại một trang quá xa trong tập kết quả mới. Đó là chính sách giao diện cần được thực hiện có chủ đích.
+and:
 
-Các chính sách với trang vượt cuối có thể là trả trang rỗng, báo lỗi phạm vi hoặc điều hướng lại một vị trí phù hợp. Hợp đồng API cần nhất quán; repository không có nghĩa vụ tự thay yêu cầu thành trang cuối.
+```text
+The requested page currently has no data
+```
 
-Với tập hoàn toàn rỗng ở vị trí đầu, `isFirst` và `isLast` có thể cùng đúng. Không cần tạo một phần tử giả chỉ để hai trạng thái này khác nhau.
+When the user changes filters, resetting the index to the first page usually helps avoid staying on a page too far into the new result set. That is a UI policy that should be implemented intentionally.
 
-## 8. Tổng số phải được tính trên đúng tập kết quả
+Policies for out-of-bounds pages may be returning an empty page, reporting a range error, or redirecting to an appropriate position. The API contract should be consistent; the repository has no obligation to silently replace the request with the last page.
 
-`totalElements` có ý nghĩa khi phép đếm cùng mô tả phạm vi với nội dung trang.
+With a completely empty set at the first position, `isFirst` and `isLast` can both be true. There is no need to create a dummy element just to make these two states differ.
 
-Nếu dữ liệu trang lọc theo tenant và active, nhưng phép đếm chỉ lọc active, giao diện có thể hiển thị tổng số sai và làm lộ quy mô dữ liệu ngoài phạm vi tenant.
+## 8. The Total Must Be Computed over the Exact Result Set
 
-Với derived query, module thường xây dựng phần đọc và đếm từ cùng điều kiện. Với truy vấn khai báo, người viết có thể cần cung cấp count query phù hợp.
+`totalElements` is meaningful when the count describes the exact same scope as the page content.
 
-### Ví dụ riêng cho Spring Data JPA
+If the page data filters by tenant and active status, while the count only filters by active status, the UI can display an incorrect total and expose data volume outside the tenant scope.
+
+With derived queries, the module usually builds both the read and count from the same conditions. With declared queries, the author may need to provide a matching count query.
+
+### Spring Data JPA-Specific Example
 
 ```java
 import org.springframework.data.domain.Page;
@@ -313,75 +313,75 @@ interface JpaProductRepository extends Repository<Product, Long> {
 }
 ```
 
-Đây là JPQL và annotation của JPA, giả định entity có tên Product cùng mapping tương ứng. Không đưa nguyên cú pháp này sang MongoDB hoặc coi `countQuery` là tính năng giống nhau trên mọi store.
+This is JPQL and a JPA annotation, assuming an entity named `Product` with corresponding mapping. Do not carry this exact syntax over to MongoDB or treat `countQuery` as an identical feature across every store.
 
-Các điều kiện và binding phải thống nhất giữa hai truy vấn. Không cần khai báo count query thủ công cho mọi truy vấn đơn giản; ví dụ làm rõ trách nhiệm khi bạn chủ động cung cấp nó.
+Conditions and bindings must match between the two queries. You do not need to declare a manual count query for every simple query; the example clarifies responsibility when you explicitly supply one.
 
-### Join, distinct và tổng số logic
+### Joins, Distinct, and Logical Totals
 
-Một phép join có thể tạo nhiều dòng vật lý cho cùng một entity. Nếu nội dung trả các entity duy nhất nhưng count query đếm mọi dòng join, tổng số có thể bị phóng đại.
+A join can create multiple physical rows for the same entity. If the content returns distinct entities while the count query counts all joined rows, the total can be inflated.
 
-Cần đếm đúng đơn vị kết quả: entity, projection, nhóm tổng hợp hoặc đơn vị nghiệp vụ mà trang đang biểu diễn. `count(distinct ...)` có thể là một phần giải pháp trong trường hợp phù hợp, nhưng không phải cách sửa chung cho mọi query.
+Count the exact result unit: entity, projection, aggregated group, or business unit that the page represents. `count(distinct ...)` can be part of the solution in suitable cases, but is not a universal fix for every query.
 
-## 9. Chi phí phép đếm và giới hạn nhất quán
+## 9. Count Cost and Consistency Limits
 
-Một Page thường cần lấy nội dung và xác định tổng số. Module có thể chạy một truy vấn đếm bổ sung hoặc tối ưu khi đã suy ra được tổng trong tình huống phù hợp.
+A `Page` usually needs to fetch content and determine the total count. The module may run an additional count query or optimize when the total can already be deduced in qualifying situations.
 
-Do đó, không nên giả định:
+Therefore, do not assume:
 
-- Gọi `getTotalElements()` lần nào cũng chạy count lần đó.
-- Mọi lần lấy Page luôn chạy đúng hai câu truy vấn.
-- Count query và data query luôn nhìn cùng một snapshot.
+- Calling `getTotalElements()` runs a count every time it is called.
+- Every `Page` retrieval always executes exactly two queries.
+- The count query and data query always observe the same snapshot.
 
-Những kết luận này phụ thuộc cách thực thi và cấu hình cụ thể.
+These conclusions depend on specific execution behavior and configuration.
 
-### 9.1. Tổng là thông tin của lần đọc, không phải cam kết cho mọi request
+### 9.1. The Total Is Information for That Read, Not a Guarantee Across Requests
 
-Giả sử lần đọc đầu báo 53 phần tử. Trước khi người dùng bấm trang cuối, các sản phẩm có thể được thêm hoặc xóa. Lần đọc tiếp theo có thể báo một tổng khác hoặc trả trang rỗng.
+Suppose the first read reports 53 elements. Before the user clicks the last page, products may be added or deleted. The next read may report a different total or return an empty page.
 
-Transaction và mức cô lập ảnh hưởng sự nhất quán giữa các thao tác đọc. Chỉ thêm một transaction thông thường hoặc đặt `readOnly = true` không đủ để kết luận mọi backend sẽ cung cấp cùng snapshot cho tất cả tình huống.
+Transactions and isolation levels affect consistency across read operations. Simply adding a normal transaction or setting `readOnly = true` is not enough to conclude every backend will provide the same snapshot in all situations.
 
-Cũng không có một Page ban đầu nào tự giữ snapshot qua nhiều HTTP request.
+Nor does an initial `Page` hold a snapshot across multiple HTTP requests.
 
-### 9.2. Khi không cần tổng, đừng tự tạo một con số thay thế
+### 9.2. When Total Is Not Needed, Do Not Invent a Substitute Number
 
-Nếu yêu cầu chỉ cần cuộn tiếp, có thể chọn Slice hoặc cơ chế scroll/cursor phù hợp với store. Nếu tổng chỉ là ước tính do ứng dụng chủ động cung cấp, API cần nói rõ đó là ước tính thay vì gán cho nó ý nghĩa của một phép đếm chính xác.
+If the requirement only needs forward scrolling, consider `Slice` or a scroll/cursor mechanism supported by the store. If the total is only an application-supplied estimate, the API must state clearly that it is an estimate rather than giving it the semantics of an exact count.
 
-Độ tốn kém của phép đếm cần được quan sát trên bộ lọc, index và dữ liệu thực tế. Một data query trả ít phần tử không có nghĩa count query tương ứng cũng rẻ.
+Count expense should be observed against actual filters, indexes, and data. A data query returning few elements does not mean the corresponding count query is cheap.
 
-## 10. Tạo PageImpl thủ công không tự tính tổng database
+## 10. Manually Constructing PageImpl Does Not Count the Database
 
-Với adapter hoặc kết quả đã có sẵn, có thể cần dùng `PageImpl`. Constructor nhận nội dung, Pageable và một tổng do bạn cung cấp; nó không tự gọi repository để đếm toàn bộ dữ liệu.
+For adapters or pre-fetched results, you may need `PageImpl`. The constructor takes content, a `Pageable`, and a total that you provide; it does not call the repository to count the entire dataset.
 
-Ví dụ dễ sai về hợp đồng:
+Contract-breaking example:
 
 ```java
-// Không dùng items.size() như tổng toàn bộ khi items chỉ là một trang.
+// Do not use items.size() as the overall total when items is only one page.
 Page<Product> page = new PageImpl<>(items, pageable, items.size());
 ```
 
-Nếu `items` chỉ có 20 phần tử của tổng 53, kích thước đó không phải tổng toàn bộ.
+If `items` only holds 20 elements out of 53 total, that size is not the overall total.
 
-PageImpl có thể điều chỉnh tổng được cung cấp trong một số trường hợp dựa trên offset và nội dung, nhằm giảm một số bất nhất ở phần cuối. Cơ chế điều chỉnh đó không biến một giá trị tổng thiếu căn cứ thành một phép đếm đúng toàn bộ database.
+`PageImpl` may adjust the supplied total in certain cases based on offset and content to reduce certain inconsistencies near the end. That adjustment mechanism does not turn an unsubstantiated total into an accurate full-database count.
 
-Vì vậy, khi xây dựng adapter:
+Therefore, when building an adapter:
 
-1. Xác định nội dung đã được cắt trang hay chưa.
-2. Xác định nguồn tổng số phù hợp với đúng điều kiện.
-3. Truyền metadata có cùng ngữ nghĩa với nội dung.
-4. Không phân trang lần thứ hai trên nội dung vốn đã là một trang.
+1. Determine whether the content has already been paginated.
+2. Determine the total count source using the exact same criteria.
+3. Pass metadata that shares the same semantics as the content.
+4. Do not paginate a second time over content that is already a single page.
 
-Các ví dụ Page trong bài giả định yêu cầu đã phân trang với kích thước dương. Với unpaged, không áp dụng máy móc công thức chỉ số/trang cuối; cần quyết định hợp đồng biểu diễn riêng nếu API cho phép trạng thái đó.
+The `Page` examples in this lesson assume a paged request with a positive size. For unpaged, do not apply index/last-page formulas mechanically; define a separate representation contract if the API allows that state.
 
-## 11. Chuyển sang DTO và giữ metadata
+## 11. Mapping to DTOs While Preserving Metadata
 
-Nếu chỉ đổi hình dạng mỗi phần tử, có thể dùng `Page.map(...)`:
+If you only change the shape of each element, you can use `Page.map(...)`:
 
 ```java
 Page<ProductView> views = page.map(ProductView::from);
 ```
 
-Ví dụ view dùng Java record trong dự án có mức ngôn ngữ phù hợp:
+Example view using a Java record in a project with an appropriate language level:
 
 ```java
 record ProductView(Long id, String name) {
@@ -392,9 +392,9 @@ record ProductView(Long id, String name) {
 }
 ```
 
-Phép map chuyển nội dung sang ProductView và giữ metadata phân trang của Page theo hợp đồng. Nó không tự chạy lại truy vấn đếm.
+The `map` operation converts the content to `ProductView` and preserves `Page` pagination metadata per contract. It does not automatically re-run a count query.
 
-Nếu chỉ làm:
+If you only do:
 
 ```java
 List<ProductView> items = page.getContent().stream()
@@ -402,9 +402,9 @@ List<ProductView> items = page.getContent().stream()
         .collect(Collectors.toList());
 ```
 
-thì `items` chỉ còn danh sách. Muốn trả tổng và thông tin điều hướng, bạn vẫn phải giữ Page hoặc ánh xạ metadata riêng. Ví dụ này cần import `List` và `Collectors`.
+then `items` is only a list. To return totals and navigation information, you still need to retain the `Page` or map metadata separately. This example requires importing `List` and `Collectors`.
 
-### Ví dụ envelope cho API bắt đầu từ 0
+### Example Envelope for a 0-Based API
 
 ```java
 import java.util.List;
@@ -426,7 +426,7 @@ record PageEnvelope<T>(
     static <T> PageEnvelope<T> from(Page<T> page) {
         if (page.getPageable().isUnpaged()) {
             throw new IllegalArgumentException(
-                    "Envelope này yêu cầu kết quả đã phân trang");
+                    "This envelope requires a paged result");
         }
 
         return new PageEnvelope<>(
@@ -445,88 +445,88 @@ record PageEnvelope<T>(
 }
 ```
 
-Trong schema minh họa, hai field chỉ số điều hướng được phép null khi không có hướng tương ứng. Chúng là lựa chọn biểu diễn của API, không phải yêu cầu chung của Spring Data.
+In the illustrative schema, the two navigation index fields are allowed to be null when no corresponding direction exists. They are API representation choices, not general Spring Data requirements.
 
-Các chỉ số trong envelope bắt đầu từ 0. Nếu API bên ngoài dùng số trang bắt đầu từ 1, chuyển đổi nhất quán tại ranh giới và đặt tên field rõ ràng; `totalPages` là số lượng nên không cộng thêm 1.
+Indices in the envelope start at 0. If the external API uses 1-based page numbers, convert consistently at the boundary and name fields clearly; `totalPages` is a count, so do not add 1 to it.
 
-Envelope này không tự giải quyết chính sách trang vượt cuối. Chẳng hạn `previousPageIndex` vẫn chỉ là chỉ số liền trước, không phải trang cuối hợp lệ được tìm lại.
+This envelope does not solve the out-of-bounds page policy by itself. For instance, `previousPageIndex` is still just the immediately preceding index, not a rediscovered valid last page.
 
-## 12. Hiển thị khoảng phần tử mà không tạo thông tin sai
+## 12. Displaying the Element Range Without Producing False Information
 
-Với một Page đã phân trang và có nội dung:
-
-```text
- vị trí đầu hiển thị = offset + 1
- vị trí cuối hiển thị = offset + numberOfElements
-```
-
-Ví dụ trang chỉ số 2, size 20, có 13 phần tử:
+For a paged `Page` that has content:
 
 ```text
-Đang hiển thị 41–53 trong 53 sản phẩm
+ first displayed position = offset + 1
+ last displayed position = offset + numberOfElements
 ```
 
-Có thể lấy offset từ `page.getPageable().getOffset()` trong nhánh đã phân trang. Dùng kiểu long cho phép tính vị trí phù hợp.
+Example for page index 2, size 20, with 13 elements:
 
-Chỉ hiển thị khoảng này khi `page.hasContent()` đúng. Với trang rỗng vượt cuối, không tạo một khoảng như “61–60” hoặc tuyên bố tổng toàn bộ bằng 0 chỉ vì không có nội dung ở vị trí yêu cầu.
+```text
+Showing 41–53 of 53 products
+```
 
-Tương tự, chỉ hiển thị nhãn “Trang 3/3” khi đã chuyển chỉ số nội bộ sang số hiển thị đúng và đang xử lý một vị trí phù hợp. Một trang yêu cầu vượt cuối cần trạng thái riêng thay vì nhãn “Trang 4/3” gây khó hiểu.
+You can obtain offset from `page.getPageable().getOffset()` in the paged branch. Use `long` for appropriate position arithmetic.
 
-Các ca dữ liệu có ích để xác minh metadata:
+Only display this range when `page.hasContent()` is true. For an empty out-of-bounds page, do not produce a range like "61–60" or claim the overall total is 0 just because there is no content at the requested position.
 
-| Ca | Điều cần quan sát |
+Similarly, only display a label like "Page 3/3" after converting the internal index to the proper display number and when handling an appropriate position. A page requested beyond the end needs its own state rather than a confusing "Page 4/3" label.
+
+Useful data cases for verifying metadata:
+
+| Case | What to observe |
 | --- | --- |
-| Tổng bằng 0 | Nội dung rỗng, trạng thái giao diện không tính trang cuối âm |
-| Tổng nhỏ hơn size | Một trang có nội dung nhưng thiếu phần tử |
-| Tổng đúng bằng size | Trang đầy và không còn trang sau |
-| Tổng bằng bội số của size | Trang cuối vẫn đầy nhưng hasNext false |
-| Tổng vượt bội số một phần tử | Có thêm trang cuối chỉ một phần tử |
-| Yêu cầu vượt cuối | Phân biệt trang rỗng với toàn bộ tập rỗng |
-| Dữ liệu thay đổi giữa các lần đọc | Tổng và nội dung có thể thay đổi theo mức nhất quán |
-| Count query thiếu bộ lọc | Metadata sai dù nội dung trang trông hợp lệ |
+| Total equals 0 | Empty content, UI state does not compute a negative last page |
+| Total less than size | Single page with content, fewer elements than size |
+| Total exactly equals size | Full page and no following page |
+| Total is a multiple of size | Last page is still full, yet hasNext is false |
+| Total exceeds a multiple by one | Additional last page with only one element |
+| Out-of-bounds request | Distinguish an empty page from an empty entire set |
+| Data changes between reads | Total and content may change depending on consistency level |
+| Count query missing a filter | Wrong metadata even though page content looks valid |
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1: Trang đầy
+### Exercise 1: Full Page
 
-Có 40 kết quả, size 20 và đang ở pageIndex 1. Trang hiện tại có 20 phần tử. `hasNext()` nên là gì?
+There are 40 results, size 20, currently at `pageIndex` 1. The current page has 20 elements. What should `hasNext()` be?
 
-**Gợi ý đáp án:** False. Đây là trang cuối dù trang đầy. Số phần tử trong trang không tự chứng minh còn trang sau.
+**Answer Hint:** False. This is the last page even though the page is full. The number of elements on a page alone does not prove a next page exists.
 
-### Bài 2: Trang cuối và chỉ số
+### Exercise 2: Last Page and Index
 
-Page báo `totalPages = 5`. Khi có dữ liệu, chỉ số trang cuối theo quy ước nội bộ là bao nhiêu?
+`Page` reports `totalPages = 5`. When data exists, what is the last page index under the internal convention?
 
-**Gợi ý đáp án:** 4. Tổng số trang là số lượng, không phải chỉ số bắt đầu từ 0.
+**Answer Hint:** 4. Total pages is a count, not a 0-based index.
 
-### Bài 3: Nội dung rỗng nhưng tổng dương
+### Exercise 3: Empty Content with Positive Total
 
-Một Page có nội dung rỗng và totalElements bằng 53. Có thể kết luận bộ lọc không khớp sản phẩm nào không?
+A `Page` has empty content and `totalElements` equal to 53. Can we conclude the filter matches no products?
 
-**Gợi ý đáp án:** Không. Có thể yêu cầu đang vượt cuối hoặc có bất nhất do dữ liệu thay đổi. Cần xem chỉ số, tổng số trang và điều kiện thực thi.
+**Answer Hint:** No. The request may be out of bounds or there may be inconsistency from changing data. Check the index, total pages, and execution conditions.
 
-### Bài 4: Điều hướng ở biên
+### Exercise 4: Navigation at Boundaries
 
-Có nên luôn gọi repository với `page.nextPageable()` mà không xét `hasNext()` không?
+Should you always call the repository with `page.nextPageable()` without checking `hasNext()`?
 
-**Gợi ý đáp án:** Không. Khi không có trang tiếp theo, API có thể trả biểu diễn unpaged. Kiểm tra metadata trước khi thực hiện lời gọi điều hướng.
+**Answer Hint:** No. When there is no next page, the API can return an unpaged representation. Check metadata before making the navigation call.
 
-### Bài 5: Tổng tự tạo
+### Exercise 5: Self-Supplied Total
 
-Adapter chỉ có 20 phần tử của một trang và truyền `items.size()` làm total cho PageImpl. Có đủ để tạo metadata toàn bộ chính xác không?
+An adapter only has 20 elements of one page and passes `items.size()` as total to `PageImpl`. Is that enough to produce accurate overall metadata?
 
-**Gợi ý đáp án:** Không. Cần nguồn tổng số đúng với cùng điều kiện. PageImpl không tự đếm database và việc điều chỉnh một số trường hợp không thay thế phép đếm ấy.
+**Answer Hint:** No. A total count source matching the same criteria is required. `PageImpl` does not count the database itself, and adjusting certain cases does not replace that count.
 
-### Bài 6: Không cần tổng
+### Exercise 6: Total Not Needed
 
-Một màn hình chỉ có nút “Tiếp” và không hiển thị tổng. Có bắt buộc dùng Page cùng count query không?
+A screen only has a "Next" button and does not display totals. Is it mandatory to use `Page` with a count query?
 
-**Gợi ý đáp án:** Không. Có thể cân nhắc Slice hoặc cơ chế khác được store hỗ trợ. Không nên tạo tổng giả chỉ để giữ một hình dạng phản hồi không cần thiết.
+**Answer Hint:** No. You can consider `Slice` or another mechanism supported by the store. Do not fabricate a dummy total just to keep an unnecessary response shape.
 
-## Những điểm cần nhớ
+## Key Takeaways
 
-- totalElements là tổng theo điều kiện truy vấn; numberOfElements là số phần tử thực tế của trang.
-- totalPages là số lượng trang; chỉ số trang cuối có dữ liệu là totalPages trừ 1 khi tổng số trang dương.
-- Dùng hasNext và hasPrevious để điều hướng; trang đầy, isLast hoặc nội dung rỗng riêng lẻ chưa trả lời mọi câu hỏi về phạm vi.
-- Nội dung và phép đếm phải cùng ngữ nghĩa; metadata không tự tạo snapshot xuyên các request.
-- Giữ metadata khi ánh xạ DTO, và xác định rõ quy ước chỉ số, trang rỗng, trang vượt cuối trong hợp đồng API.
+- `totalElements` is the total matching the query criteria; `numberOfElements` is the actual number of elements on the page.
+- `totalPages` is the number of pages; the last page index with data is `totalPages` minus 1 when total pages is positive.
+- Use `hasNext` and `hasPrevious` for navigation; a full page, `isLast`, or empty content alone does not answer every question about range.
+- Content and count must share the same semantics; metadata does not automatically create a snapshot across requests.
+- Preserve metadata when mapping DTOs, and clearly define index conventions, empty pages, and out-of-bounds pages in the API contract.

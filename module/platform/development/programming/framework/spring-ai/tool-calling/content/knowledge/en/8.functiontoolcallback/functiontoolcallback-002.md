@@ -1,47 +1,47 @@
-# Định nghĩa kiểu đầu vào và đầu ra tường minh
+# Defining Explicit Input and Output Types
 
-Khi dùng `FunctionToolCallback`, Spring AI biến một hàm Java thành tool mà mô hình có thể yêu cầu ứng dụng thực thi. Hàm đó cần có hợp đồng dữ liệu rõ ràng: kiểu đầu vào cho biết mô hình phải gửi những trường nào, còn kiểu đầu ra cho biết ứng dụng trả lại dữ liệu gì sau khi thực thi. Nếu dùng `Object`, raw `Function` hoặc một cấu trúc không ổn định, schema có thể mơ hồ và kết quả khó kiểm soát.
+When using `FunctionToolCallback`, Spring AI turns a Java function into a tool that the model can ask the application to execute. That function needs a clear data contract: the input type tells the model which fields it must send, while the output type specifies what data the application returns after execution. Using `Object`, a raw `Function`, or an unstable structure can lead to an ambiguous schema and hard-to-control results.
 
-Một cách thiết kế phù hợp là dùng DTO hoặc Java `record` công khai cho đầu vào và đầu ra, khai báo rõ `Function<I, O>` hoặc method reference có kiểu cụ thể, rồi truyền `inputType` vào `FunctionToolCallback.builder(...)`. Spring AI dùng kiểu đầu vào để tạo JSON Schema và chuyển JSON từ model thành đối tượng Java. Kiểu trả về `O` được xác định từ function; kết quả sau đó được chuyển thành chuỗi để gửi lại mô hình, mặc định bằng Jackson.
+A solid design approach is to use a public DTO or Java `record` for input and output, explicitly declare `Function<I, O>` or a concretely typed method reference, and pass `inputType` into `FunctionToolCallback.builder(...)`. Spring AI uses the input type to generate the JSON Schema and convert JSON from the model into a Java object. The return type `O` is inferred from the function; the result is then converted into a string to be sent back to the model, by default using Jackson.
 
-## 1. Vị trí của FunctionToolCallback trong luồng tool calling
+## 1. Where FunctionToolCallback fits in the tool calling flow
 
-`FunctionToolCallback` là một implementation của `ToolCallback`. Nó đóng gói tên tool, mô tả, schema đầu vào và hàm thực thi. Mô hình chỉ nhìn thấy phần định nghĩa tool; ứng dụng giữ hàm Java và chịu trách nhiệm thực thi.
+`FunctionToolCallback` is an implementation of `ToolCallback`. It encapsulates the tool name, description, input schema, and execution function. The model only sees the tool definition; the application holds the Java function and is responsible for executing it.
 
 ```mermaid
 sequenceDiagram
-    participant U as Người dùng
-    participant A as Ứng dụng / ChatClient
-    participant M as Mô hình
+    participant U as User
+    participant A as Application / ChatClient
+    participant M as Model
     participant C as FunctionToolCallback
-    participant S as Dịch vụ nghiệp vụ
+    participant S as Business Service
 
-    U->>A: Yêu cầu tra cứu
+    U->>A: Lookup request
     A->>M: Prompt + tool definition + input schema
     M-->>A: Tool call + JSON arguments
-    A->>C: Gọi callback với JSON
-    C->>C: Deserialize JSON thành Input DTO
+    A->>C: Call callback with JSON
+    C->>C: Deserialize JSON to Input DTO
     C->>S: Function.apply(input)
     S-->>C: Output DTO
-    C->>C: Chuyển kết quả thành String/JSON
+    C->>C: Convert result to String/JSON
     C-->>A: Tool result
-    A->>M: Tool result trong hội thoại
-    M-->>A: Câu trả lời cuối
-    A-->>U: Phản hồi
+    A->>M: Tool result in conversation
+    M-->>A: Final answer
+    A-->>U: Response
 ```
 
-Trong luồng này có hai hợp đồng khác nhau:
+In this flow, there are two distinct contracts:
 
-- **Input contract:** schema JSON mô tả cho mô hình cách gọi tool. `inputType` giúp Spring AI sinh schema và chuyển JSON thành kiểu Java tương ứng.
-- **Output contract:** kiểu trả về Java mô tả kết quả của hàm. `ToolCallResultConverter` chuyển kết quả thành `String` để đưa lại cho mô hình. Tool definition không công bố một output JSON Schema riêng giống schema đầu vào.
+- **Input contract:** the JSON schema describing to the model how to invoke the tool. `inputType` helps Spring AI generate the schema and convert JSON into the corresponding Java type.
+- **Output contract:** the Java return type describing the function's result. `ToolCallResultConverter` converts the result into a `String` to pass back to the model. The tool definition does not publish a separate output JSON Schema like the input schema.
 
-Điểm thứ hai rất quan trọng: khai báo `WeatherResponse` làm kiểu trả về giúp code ứng dụng an toàn kiểu và tạo kết quả có cấu trúc ổn định, nhưng mô hình nhận kết quả đã được serialize thành nội dung tool response, thường là JSON text.
+The second point is crucial: declaring `WeatherResponse` as the return type keeps application code type-safe and produces a consistently structured result, but the model receives the result already serialized as tool response content, usually JSON text.
 
-## 2. Tạo kiểu đầu vào bằng DTO hoặc record
+## 2. Creating an input type with a DTO or record
 
-Không nên dùng một chuỗi JSON tự do hoặc `Map<String, Object>` làm hợp đồng đầu vào chính nếu cấu trúc đã biết trước. Hãy tạo một kiểu riêng với tên trường có ý nghĩa, kiểu dữ liệu cụ thể và mô tả cho mô hình.
+Avoid using a free-form JSON string or `Map<String, Object>` as the primary input contract when the structure is known ahead of time. Create a dedicated type with meaningful field names, concrete data types, and descriptions for the model.
 
-Ví dụ tool tra cứu thời tiết nhận thành phố và đơn vị nhiệt độ:
+Example of a weather lookup tool accepting a city and a temperature unit:
 
 ```java
 package com.example.weather.tool;
@@ -49,15 +49,15 @@ package com.example.weather.tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 public record WeatherRequest(
-        @ToolParam(description = "Tên thành phố hoặc địa điểm cần tra cứu")
+        @ToolParam(description = "City or location name to look up")
         String location,
 
-        @ToolParam(description = "Đơn vị nhiệt độ: CELSIUS hoặc FAHRENHEIT")
+        @ToolParam(description = "Temperature unit: CELSIUS or FAHRENHEIT")
         TemperatureUnit unit) {
 }
 ```
 
-Enum giới hạn các giá trị hợp lệ:
+An enum restricts valid values:
 
 ```java
 package com.example.weather.tool;
@@ -68,9 +68,9 @@ public enum TemperatureUnit {
 }
 ```
 
-`WeatherRequest` là kiểu đầu vào tường minh. Schema được sinh từ kiểu này sẽ có các thuộc tính `location` và `unit`; mô tả của `@ToolParam` giúp mô hình hiểu từng trường. Ứng dụng vẫn phải kiểm tra chuỗi rỗng, enum và quy tắc nghiệp vụ trước khi gọi dịch vụ.
+`WeatherRequest` is an explicit input type. The schema generated from this type will contain the `location` and `unit` properties; `@ToolParam` descriptions help the model understand each field. The application still must validate empty strings, enum values, and business rules before calling the service.
 
-Một DTO class truyền thống cũng dùng được khi cần constructor, setter hoặc tương thích với quy ước JavaBean:
+A traditional DTO class also works when you need constructors, setters, or compatibility with JavaBean conventions:
 
 ```java
 public class WeatherRequest {
@@ -99,11 +99,11 @@ public class WeatherRequest {
 }
 ```
 
-Record thường gọn và bất biến; DTO class phù hợp khi cần tương thích với cách deserialize hoặc quy ước của dự án. Dù chọn loại nào, kiểu phải có thể được Jackson và cơ chế chuyển đổi của phiên bản Spring AI đang dùng đọc được.
+A record is typically concise and immutable; a DTO class fits when compatibility with project conventions or deserialization requirements is needed. Regardless of which you choose, the type must be readable by Jackson and the conversion mechanism of your Spring AI version.
 
-## 3. Tạo kiểu đầu ra có cấu trúc
+## 3. Creating a structured output type
 
-Kiểu trả về nên biểu diễn đúng dữ liệu mà mô hình cần để trả lời người dùng. Không trả trực tiếp entity của JPA hoặc object nội bộ chứa trường không liên quan. Hãy tạo DTO dành cho kết quả tool:
+The return type should represent exactly the data the model needs to answer the user. Do not directly return JPA entities or internal objects containing irrelevant fields. Create a DTO dedicated to the tool result:
 
 ```java
 package com.example.weather.tool;
@@ -119,7 +119,7 @@ public record WeatherResponse(
 }
 ```
 
-Dịch vụ nghiệp vụ trả về kiểu này:
+The business service returns this type:
 
 ```java
 package com.example.weather.service;
@@ -132,8 +132,8 @@ import org.springframework.stereotype.Service;
 public class WeatherService {
 
     public WeatherResponse getWeather(WeatherRequest request) {
-        // Kiểm tra đầu vào và gọi nhà cung cấp dữ liệu thời tiết.
-        // Ví dụ dưới đây chỉ minh họa cấu trúc kết quả.
+        // Validate input and call the weather data provider.
+        // The example below only illustrates the result structure.
         double temperature = switch (request.unit()) {
             case CELSIUS -> 30.5;
             case FAHRENHEIT -> 86.9;
@@ -148,13 +148,13 @@ public class WeatherService {
 }
 ```
 
-Đầu ra nên chứa những trường có ích cho tác vụ: giá trị, đơn vị, trạng thái và mốc thời gian nếu cần. Không đưa access token, thông tin kết nối, entity nội bộ hoặc dữ liệu cá nhân không cần thiết vào kết quả. Kết quả càng gọn và có tên trường rõ ràng thì mô hình càng dễ sử dụng đúng.
+The output should include fields useful for the task: values, units, status, and timestamps if needed. Do not include access tokens, connection details, internal entities, or unnecessary personal data in the result. The cleaner and more clearly named the result fields are, the easier it is for the model to use them correctly.
 
-Với dữ liệu quan trọng, tránh dùng `Map<String, Object>` làm kết quả chung. Một DTO có trường cụ thể giúp compiler phát hiện thay đổi hợp đồng, giúp test kiểm tra được cấu trúc và giảm rủi ro vô tình làm lộ thuộc tính mới của entity.
+For important data, avoid using `Map<String, Object>` as a generic result. A DTO with concrete fields allows the compiler to catch contract changes, makes tests verify structure easily, and reduces the risk of accidentally exposing new entity properties.
 
-## 4. Khai báo FunctionToolCallback với kiểu đầu vào tường minh
+## 4. Declaring FunctionToolCallback with an explicit input type
 
-Giả sử `WeatherService` có phương thức `getWeather(WeatherRequest)` và trả về `WeatherResponse`. Có thể tạo callback bằng method reference:
+Suppose `WeatherService` has a `getWeather(WeatherRequest)` method that returns `WeatherResponse`. You can create a callback using a method reference:
 
 ```java
 import com.example.weather.service.WeatherService;
@@ -171,42 +171,42 @@ public class WeatherToolConfiguration {
     ToolCallback currentWeather(WeatherService weatherService) {
         return FunctionToolCallback
                 .builder("currentWeather", weatherService::getWeather)
-                .description("Tra cứu thời tiết hiện tại tại một địa điểm theo đơn vị nhiệt độ được yêu cầu")
+                .description("Look up the current weather at a location in the requested temperature unit")
                 .inputType(WeatherRequest.class)
                 .build();
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `"currentWeather"` là tên duy nhất của tool trong danh sách được cung cấp cho model.
-- `weatherService::getWeather` là hàm thực thi. Chữ ký method cho compiler biết đầu vào là `WeatherRequest` và đầu ra là `WeatherResponse`.
-- `.description(...)` giúp mô hình hiểu mục đích và thời điểm nên gọi tool.
-- `.inputType(WeatherRequest.class)` chỉ rõ kiểu đầu vào dùng để tạo JSON Schema và deserialize JSON arguments.
-- Kiểu đầu ra `WeatherResponse` được suy ra từ kiểu trả về của function; builder không cần một lời gọi `.outputType(...)` riêng.
+- `"currentWeather"` is the unique name of the tool in the list provided to the model.
+- `weatherService::getWeather` is the execution function. The method signature tells the compiler that the input is `WeatherRequest` and the output is `WeatherResponse`.
+- `.description(...)` helps the model understand the purpose and when to invoke the tool.
+- `.inputType(WeatherRequest.class)` explicitly specifies the input type used to generate the JSON Schema and deserialize JSON arguments.
+- The output type `WeatherResponse` is inferred from the function's return type; the builder does not need a separate `.outputType(...)` call.
 
-`inputType` là phần bắt buộc của builder trong API `FunctionToolCallback`. Không nên bỏ nó và hy vọng Spring AI suy ra chính xác từ một biến `Function` đã bị mất generic type. Khi dùng lambda, hãy khai báo biến với kiểu generic cụ thể hoặc dùng method reference có chữ ký rõ ràng.
+`inputType` is a required part of the builder in the `FunctionToolCallback` API. Do not omit it hoping Spring AI will accurately infer it from a `Function` variable that has lost its generic type. When using a lambda, declare the variable with concrete generic types or use a method reference with an explicit signature.
 
-Ví dụ khai báo function có kiểu đầy đủ trước khi tạo callback:
+Example of declaring a fully typed function before creating the callback:
 
 ```java
 Function<WeatherRequest, WeatherResponse> weatherFunction = weatherService::getWeather;
 
 ToolCallback callback = FunctionToolCallback
         .builder("currentWeather", weatherFunction)
-        .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+        .description("Look up the current weather at a location")
         .inputType(WeatherRequest.class)
         .build();
 ```
 
-Tránh raw type như `Function weatherFunction` hoặc `Function<Object, Object>`. Khi mất thông tin generic, compiler không còn kiểm tra được hợp đồng đầu vào và đầu ra, đồng thời việc serialize/deserialize có thể tạo dữ liệu không đúng cấu trúc mong muốn.
+Avoid raw types like `Function weatherFunction` or `Function<Object, Object>`. Once generic information is lost, the compiler can no longer verify the input and output contracts, and serialization/deserialization may produce data that does not match the intended structure.
 
-## 5. JSON Schema được sinh từ inputType
+## 5. JSON Schema generated from inputType
 
-`inputType` không chỉ là gợi ý cho compiler. Spring AI dùng kiểu này để sinh JSON Schema trong `ToolDefinition`, sau đó gửi schema cùng tên và mô tả tool đến model.
+`inputType` is not just a hint for the compiler. Spring AI uses this type to generate the JSON Schema in `ToolDefinition`, then sends the schema along with the tool name and description to the model.
 
-Với `WeatherRequest`, schema khái niệm có thể tương tự:
+For `WeatherRequest`, the conceptual schema might look like:
 
 ```json
 {
@@ -214,30 +214,30 @@ Với `WeatherRequest`, schema khái niệm có thể tương tự:
   "properties": {
     "location": {
       "type": "string",
-      "description": "Tên thành phố hoặc địa điểm cần tra cứu"
+      "description": "City or location name to look up"
     },
     "unit": {
       "type": "string",
       "enum": ["CELSIUS", "FAHRENHEIT"],
-      "description": "Đơn vị nhiệt độ"
+      "description": "Temperature unit"
     }
   },
   "required": ["location", "unit"]
 }
 ```
 
-Đây là minh họa cấu trúc, không thay thế schema thực tế được sinh từ dependency và annotation đang sử dụng. Các trường required, description, enum, nested object và format cần được kiểm tra qua schema runtime hoặc contract test.
+This is a structural illustration, not a substitute for the actual schema generated by the dependencies and annotations in use. Required fields, descriptions, enums, nested objects, and formats should be verified via runtime schema inspection or contract tests.
 
-Khi cần mô tả trường, có thể dùng `@ToolParam`, các annotation Jackson như `@JsonClassDescription` / `@JsonPropertyDescription`, hoặc `@Schema` từ Swagger tùy loại dữ liệu và phiên bản. Nếu một trường tùy chọn, khai báo trạng thái optional rõ ràng theo cơ chế Spring AI hỗ trợ; đừng để schema yêu cầu model bịa ra một giá trị mà người dùng chưa cung cấp.
+When fields need descriptions, you can use `@ToolParam`, Jackson annotations like `@JsonClassDescription` / `@JsonPropertyDescription`, or `@Schema` from Swagger depending on the data type and version. If a field is optional, declare its optional status explicitly according to the mechanism Spring AI supports; do not let the schema force the model to fabricate a value the user never provided.
 
-### Khi nào cần inputSchema tự viết?
+### When is a hand-written inputSchema needed?
 
-Builder cũng hỗ trợ cung cấp JSON Schema trực tiếp bằng `.inputSchema(...)`. Cách này phù hợp khi schema cần ràng buộc đặc biệt hoặc cấu trúc không thể mô tả thuận tiện bằng DTO.
+The builder also supports providing a JSON Schema directly via `.inputSchema(...)`. This approach works well when the schema needs special constraints or a structure that cannot be conveniently described with a DTO.
 
 ```java
 ToolCallback callback = FunctionToolCallback
         .builder("lookupAsset", assetService::lookup)
-        .description("Tra cứu một tài sản theo mã tài sản")
+        .description("Look up an asset by asset ID")
         .inputType(AssetLookupRequest.class)
         .inputSchema("""
                 {
@@ -246,7 +246,7 @@ ToolCallback callback = FunctionToolCallback
                     "assetId": {
                       "type": "string",
                       "minLength": 1,
-                      "description": "Mã tài sản do hệ thống cấp"
+                      "description": "System-assigned asset ID"
                     }
                   },
                   "required": ["assetId"],
@@ -256,13 +256,13 @@ ToolCallback callback = FunctionToolCallback
         .build();
 ```
 
-Khi tự cung cấp schema, phải giữ nó đồng bộ với `AssetLookupRequest` mà function nhận. Schema nói `assetId` là chuỗi nhưng DTO lại yêu cầu một cấu trúc khác sẽ dẫn đến lỗi chuyển đổi hoặc hành vi không nhất quán. Schema hợp lệ cũng không thay thế validation runtime.
+When supplying a schema manually, keep it synchronized with the `AssetLookupRequest` accepted by the function. A schema saying `assetId` is a string while the DTO expects a different structure will lead to conversion errors or inconsistent behavior. A valid schema also does not replace runtime validation.
 
-## 6. Kiểu đầu ra được chuyển thành tool result như thế nào?
+## 6. How the output type is converted into a tool result
 
-Sau khi function chạy xong, Spring AI cần chuyển giá trị trả về thành `String` để gửi lại cho mô hình. `ToolCallResultConverter` đảm nhận bước này. Converter mặc định `DefaultToolCallResultConverter` sử dụng Jackson để serialize kết quả; vì vậy kiểu đầu ra cần có thể serialize được.
+After the function finishes running, Spring AI needs to convert the return value into a `String` to send back to the model. `ToolCallResultConverter` handles this step. The default converter `DefaultToolCallResultConverter` uses Jackson to serialize the result; therefore, the output type must be serializable.
 
-Ví dụ, `WeatherResponse` có thể trở thành JSON text như sau:
+For example, `WeatherResponse` might become JSON text like this:
 
 ```json
 {
@@ -274,9 +274,9 @@ Ví dụ, `WeatherResponse` có thể trở thành JSON text như sau:
 }
 ```
 
-Mô hình nhận chuỗi kết quả này như nội dung phản hồi của tool, rồi dùng nó để tạo câu trả lời. Đây là serialization của kết quả thực thi; nó không có nghĩa framework tự tạo một output schema riêng để model phải tuân thủ khi đọc kết quả.
+The model receives this result string as the tool response content and uses it to compose its answer. This is serialization of the execution result; it does not mean the framework automatically generates a separate output schema that the model must conform to when reading the result.
 
-Nếu định dạng mặc định chưa phù hợp, có thể cung cấp `ToolCallResultConverter` riêng qua builder:
+If the default format is not suitable, you can provide a custom `ToolCallResultConverter` through the builder:
 
 ```java
 ToolCallResultConverter resultConverter = (result, returnType) -> {
@@ -288,21 +288,21 @@ ToolCallResultConverter resultConverter = (result, returnType) -> {
 
 ToolCallback callback = FunctionToolCallback
         .builder("currentWeather", weatherService::getWeather)
-        .description("Tra cứu thời tiết hiện tại tại một địa điểm")
+        .description("Look up the current weather at a location")
         .inputType(WeatherRequest.class)
         .toolCallResultConverter(resultConverter)
         .build();
 ```
 
-Trong ví dụ, `objectMapper` là bean `ObjectMapper` được inject từ Spring. Converter tùy chỉnh nên giữ output ổn định, có cấu trúc và không thêm thông tin nhạy cảm. Tham số `returnType` có thể được dùng nếu converter cần xử lý khác nhau theo kiểu kết quả.
+In this example, `objectMapper` is an `ObjectMapper` bean injected from Spring. A custom converter should keep output consistent, structured, and free of sensitive information. The `returnType` parameter can be used if the converter needs to handle different result types differently.
 
-Không trả `toString()` của một object Java làm hợp đồng cho mô hình. Chuỗi đó thường là chi tiết triển khai, có thể đổi theo phiên bản class và không bảo đảm JSON hợp lệ. Hãy dùng DTO có cấu trúc cùng converter rõ ràng.
+Do not return `toString()` of a Java object as the contract for the model. That string is typically an implementation detail, can change across class versions, and is not guaranteed to be valid JSON. Use a structured DTO with an explicit converter instead.
 
-## 7. Đầu ra thành công, lỗi nghiệp vụ và kết quả rỗng
+## 7. Success outputs, business errors, and empty results
 
-Một kiểu kết quả tốt cần phân biệt được thành công, không tìm thấy dữ liệu và lỗi nghiệp vụ có thể xử lý. Không nên trả một object có nhiều trường null mà không giải thích ý nghĩa.
+A good result type should distinguish between success, data not found, and handleable business errors. Avoid returning an object with many null fields without explaining their meaning.
 
-Ví dụ envelope kết quả:
+Example result envelope:
 
 ```java
 public record ToolResult<T>(
@@ -313,7 +313,7 @@ public record ToolResult<T>(
 }
 ```
 
-Service có thể trả:
+The service can return:
 
 ```java
 public record AssetSummary(String assetId, String displayName, String status) {
@@ -322,36 +322,36 @@ public record AssetSummary(String assetId, String displayName, String status) {
 public ToolResult<AssetSummary> lookupAsset(AssetLookupRequest request) {
     return assetRepository.findSummary(request.assetId())
             .<ToolResult<AssetSummary>>map(asset ->
-                    new ToolResult<>(true, "FOUND", "Đã tìm thấy tài sản", asset))
+                    new ToolResult<>(true, "FOUND", "Asset found", asset))
             .orElseGet(() ->
-                    new ToolResult<>(false, "NOT_FOUND", "Không tìm thấy tài sản", null));
+                    new ToolResult<>(false, "NOT_FOUND", "Asset not found", null));
 }
 ```
 
-Đây là một cách thiết kế, không phải quy tắc bắt buộc. Có thể dùng exception cho lỗi kỹ thuật hoặc lỗi không thể tiếp tục, và dùng DTO kết quả cho các trạng thái nghiệp vụ dự kiến. Dù chọn cách nào, cần tránh để mô hình hiểu một kết quả lỗi là giao dịch đã thành công.
+This is one design approach, not a strict rule. You can use exceptions for technical or non-recoverable errors, and result DTOs for expected business states. Either way, prevent the model from interpreting an error result as a successful transaction.
 
-Khi function ném exception, Spring AI xử lý thông qua cơ chế `ToolExecutionExceptionProcessor` theo cấu hình. Hãy quyết định lỗi nào có thể gửi lại mô hình dưới dạng thông báo có kiểm soát và lỗi nào cần được ném về ứng dụng để ghi nhận hoặc trả HTTP error. Không serialize stack trace, SQL, token hoặc dữ liệu nội bộ vào tool result.
+When a function throws an exception, Spring AI handles it through the configured `ToolExecutionExceptionProcessor` mechanism. Decide which errors can be sent back to the model as controlled messages and which errors should propagate to the application for logging or returning an HTTP error. Never serialize stack traces, SQL, tokens, or internal data into a tool result.
 
-## 8. Chọn kiểu phù hợp và các giới hạn cần kiểm tra
+## 8. Choosing appropriate types and limits to check
 
-`FunctionToolCallback` hướng đến các kiểu dữ liệu tường minh, có thể serialize. Trong ví dụ cơ bản, `Function<WeatherRequest, WeatherResponse>` thể hiện rõ một đầu vào và một đầu ra. Tùy nhu cầu, Spring AI còn hỗ trợ function interface như `Supplier`, `Consumer` và `BiFunction`; cần kiểm tra chữ ký và cách cung cấp input/context theo API phiên bản đang dùng.
+`FunctionToolCallback` is designed for explicit, serializable data types. In the basic example, `Function<WeatherRequest, WeatherResponse>` clearly expresses one input and one output. Depending on needs, Spring AI also supports functional interfaces such as `Supplier`, `Consumer`, and `BiFunction`; check the signatures and how inputs/contexts are supplied according to your active API version.
 
-Một số nguyên tắc:
+Some principles:
 
-- **Ưu tiên public DTO hoặc record.** Các kiểu đầu vào và đầu ra cần truy cập được và serialize/deserialize được. Tránh class private hoặc class nội bộ không phù hợp với cơ chế Jackson/reflection của runtime.
-- **Dùng kiểu miền thay cho `Object`.** Dùng `BigDecimal` cho số thập phân cần độ chính xác, enum cho tập lựa chọn cố định và DTO lồng nhau cho cấu trúc có ý nghĩa.
-- **Tránh raw generic.** Khai báo `Function<InputDto, OutputDto>` và truyền `inputType(InputDto.class)` để giữ thông tin kiểu.
-- **Không nhầm input schema với output serialization.** `inputType` tạo schema đầu vào; output được chuyển thành chuỗi bởi result converter.
-- **Cẩn thận với collection và kiểu đặc biệt.** Tài liệu Spring AI 1.0.9 liệt kê primitive, `Optional`, collection, kiểu async và reactive là các kiểu không được hỗ trợ trực tiếp cho input/output của function tool; tài liệu khuyến nghị dùng method-based tool cho primitive và collection. Khả năng hỗ trợ có thể thay đổi theo release, vì vậy phải đối chiếu đúng phiên bản dependency. DTO wrapper thường là lựa chọn ổn định hơn khi cần một hợp đồng rõ ràng.
-- **Không trả entity nội bộ.** Chọn trường cần thiết, lọc dữ liệu theo quyền và giới hạn kích thước kết quả trước khi serialize.
+- **Prefer public DTOs or records.** Input and output types must be accessible and serializable/deserializable. Avoid private or inner classes incompatible with the runtime's Jackson/reflection mechanisms.
+- **Use domain types instead of `Object`.** Use `BigDecimal` for decimals requiring precision, enums for fixed sets of options, and nested DTOs for meaningful structures.
+- **Avoid raw generics.** Declare `Function<InputDto, OutputDto>` and pass `inputType(InputDto.class)` to preserve type information.
+- **Do not confuse input schema with output serialization.** `inputType` generates the input schema; output is converted to a string by the result converter.
+- **Be careful with collections and special types.** The Spring AI 1.0.9 documentation lists primitives, `Optional`, collections, async, and reactive types as not directly supported for function tool input/output; the documentation recommends using method-based tools for primitives and collections. Support may change across releases, so check against your exact dependency version. A wrapper DTO is usually a more stable choice when a clear contract is needed.
+- **Do not return internal entities.** Select only necessary fields, filter data according to permissions, and limit result size before serializing.
 
-Nếu cần `ToolContext` để truyền tenant hoặc principal đã xác thực, có thể dùng dạng function nhận context mà API hỗ trợ, chẳng hạn `BiFunction<InputDto, ToolContext, OutputDto>`. Context này do ứng dụng tạo và không phải trường trong JSON schema cho model. Không nhận `tenantId`, `principalId` hoặc role từ input do model tự tạo để quyết định quyền.
+If you need `ToolContext` to pass an authenticated tenant or principal, you can use a function form that accepts context supported by the API, such as `BiFunction<InputDto, ToolContext, OutputDto>`. This context is created by the application and is not a field in the model's JSON schema. Do not accept `tenantId`, `principalId`, or roles from model-generated input to make authorization decisions.
 
-## 9. Đăng ký callback và sử dụng trong ChatClient
+## 9. Registering callbacks and using them in ChatClient
 
-Một callback có thể được khai báo thành Spring bean để tái sử dụng. Cách đăng ký vào `ChatClient` thay đổi tên method giữa các phiên bản: tài liệu Spring AI 2.x dùng `.tools(...)`; các bản 1.x có API `.toolCallbacks(...)` cho callback programmatic. Hãy dùng API khớp với dependency của dự án.
+A callback can be declared as a Spring bean for reuse. How it is registered with `ChatClient` changes method names between versions: Spring AI 2.x documentation uses `.tools(...)`; 1.x versions have a `.toolCallbacks(...)` API for programmatic callbacks. Use the API that matches your project's dependencies.
 
-Ví dụ theo API `.tools(...)`:
+Example using the `.tools(...)` API:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -382,24 +382,24 @@ public class WeatherAssistant {
 }
 ```
 
-Khi callback được gắn vào request, mô hình chỉ nhận tool đó trong request tương ứng. Các tool có quyền ghi hoặc tác động nhạy cảm nên được cấp theo từng request và theo quyền người dùng, tránh đưa vào danh sách mặc định rộng hơn nhu cầu.
+When a callback is attached to a request, the model only receives that tool for that specific request. Tools with write access or sensitive effects should be granted per request and according to user permissions, avoiding placing them in a default list broader than necessary.
 
-## 10. Kiểm thử hợp đồng đầu vào và đầu ra
+## 10. Testing the input and output contract
 
-Kiểm thử `FunctionToolCallback` nên bao gồm ba lớp: kiểu dữ liệu, chuyển đổi JSON và hành vi nghiệp vụ. Một unit test gọi trực tiếp service chưa chứng minh schema gửi tới model đúng; một test schema cũng chưa chứng minh kết quả được serialize như mong đợi.
+Testing `FunctionToolCallback` should cover three layers: data types, JSON conversion, and business behavior. A unit test calling the service directly does not prove the schema sent to the model is right; a schema test does not prove the result serializes as expected either.
 
-| Phạm vi | Điều cần kiểm tra |
+| Scope | What to verify |
 | --- | --- |
-| Input DTO | Tên trường, kiểu, enum, mô tả, required/optional và nested fields |
-| `inputType` | Callback dùng đúng class đầu vào; JSON hợp lệ được deserialize đúng |
-| Input không hợp lệ | Thiếu trường, sai kiểu, enum lạ, chuỗi rỗng và giá trị ngoài giới hạn bị xử lý rõ |
-| Function | Hàm nhận đúng DTO và gọi đúng service với các giá trị đã kiểm tra |
-| Output DTO | Chỉ có trường được phép công bố; không lộ entity hoặc dữ liệu nhạy cảm |
-| Result converter | Kết quả được serialize thành JSON hợp lệ; xử lý null và lỗi theo hợp đồng |
-| Tool context | Principal/tenant được truyền từ ứng dụng và kiểm tra quyền ở service |
-| Provider | Schema thực tế tương thích với provider/model và chế độ tool calling đang dùng |
+| Input DTO | Field names, types, enums, descriptions, required/optional status, and nested fields |
+| `inputType` | Callback uses the right input class; valid JSON deserializes properly |
+| Invalid input | Missing fields, wrong types, unknown enums, empty strings, and out-of-range values are handled clearly |
+| Function | Function receives the right DTO and calls the right service with validated values |
+| Output DTO | Only allowed fields are exposed; no internal entities or sensitive data leaked |
+| Result converter | Result serializes into valid JSON; null and error handling follow the contract |
+| Tool context | Principal/tenant is passed from the application and authorization is checked in the service |
+| Provider | Actual schema is compatible with the active provider/model and tool calling mode |
 
-Ví dụ unit test cho service và kết quả DTO:
+Example unit test for the service and output DTO:
 
 ```java
 @Test
@@ -414,7 +414,7 @@ void returnsTypedWeatherResponse() {
 }
 ```
 
-Ví dụ kiểm tra JSON serialize bằng Jackson:
+Example verifying JSON serialization with Jackson:
 
 ```java
 @Test
@@ -431,26 +431,26 @@ void serializesOutputDtoAsStructuredJson() throws Exception {
 }
 ```
 
-Ở tầng tích hợp, có thể lấy `ToolDefinition` từ callback và xác nhận schema chứa đúng thuộc tính, enum và description. Có thể gọi `ToolCallback.call(...)` với JSON fixture để kiểm tra trọn đường đi deserialize → function → serialize mà không cần gọi model thật. Sau đó dùng contract test với provider/model thực tế để phát hiện khác biệt schema hoặc hỗ trợ function calling.
+At the integration layer, you can retrieve `ToolDefinition` from the callback and verify that the schema contains the expected properties, enums, and descriptions. You can call `ToolCallback.call(...)` with a JSON fixture to test the full deserialize → function → serialize path without calling a real model. Then use contract tests with the actual provider/model to catch schema differences or function calling support quirks.
 
-## 11. Quy trình triển khai một FunctionToolCallback
+## 11. Workflow for implementing a FunctionToolCallback
 
-Khi đưa một function thành tool, thực hiện theo trình tự:
+When turning a function into a tool, follow this sequence:
 
-1. Xác định chính xác dữ liệu mô hình cần gửi và tạo `InputDto` công khai.
-2. Xác định dữ liệu cần trả lại, tạo `OutputDto` riêng và chỉ đưa vào những trường được phép công bố.
-3. Viết function có generic type cụ thể hoặc method reference có chữ ký `InputDto -> OutputDto`.
-4. Tạo `FunctionToolCallback` với tên duy nhất, mô tả rõ và `.inputType(InputDto.class)`.
-5. Chọn result converter mặc định hoặc converter riêng nếu có yêu cầu định dạng đặc biệt.
-6. Đăng ký callback vào `ChatClient` theo API của phiên bản Spring AI đang dùng.
-7. Kiểm tra quyền, validation và xử lý lỗi ở phía ứng dụng; không xem schema là ranh giới bảo mật.
-8. Kiểm thử schema, deserialize, thực thi function và serialize kết quả độc lập.
+1. Identify the exact data the model needs to send and create a public `InputDto`.
+2. Identify the data to return, create a separate `OutputDto`, and include only fields permitted for exposure.
+3. Write a function with concrete generic types or a method reference with signature `InputDto -> OutputDto`.
+4. Build the `FunctionToolCallback` with a unique name, clear description, and `.inputType(InputDto.class)`.
+5. Choose the default result converter or a custom converter if special formatting is required.
+6. Register the callback with `ChatClient` using the API of your Spring AI version.
+7. Enforce authorization, validation, and error handling on the application side; do not treat the schema as a security boundary.
+8. Test the schema, deserialization, function execution, and result serialization independently.
 
-`FunctionToolCallback<I, O>` giúp ràng buộc tool bằng kiểu Java rõ ràng. Kiểu đầu vào xác định schema và cách giải mã JSON; kiểu đầu ra xác định dữ liệu function trả về và được result converter chuyển thành nội dung cho mô hình. Khi hai hợp đồng này được thiết kế tường minh, tool dễ kiểm thử, dễ thay đổi và an toàn hơn khi tích hợp với dịch vụ nghiệp vụ.
+`FunctionToolCallback<I, O>` binds a tool with explicit Java types. The input type defines the schema and JSON decoding; the output type defines the data returned by the function and is converted by the result converter into content for the model. When these two contracts are designed explicitly, tools are easier to test, easier to evolve, and safer to integrate with business services.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI 1.0 — Tool Calling và FunctionToolCallback](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
+- [Spring AI 1.0 — Tool Calling and FunctionToolCallback](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
 - [FunctionToolCallback.Builder API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/function/FunctionToolCallback.Builder.html)
 - [ToolCallResultConverter API](https://docs.spring.io/spring-ai/docs/current/api/org/springframework/ai/tool/execution/ToolCallResultConverter.html)

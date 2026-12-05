@@ -1,22 +1,22 @@
-# Tạo bucket, scope, collection và tài khoản ứng dụng
+# Creating a Bucket, Scope, Collection, and Application User
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một ứng dụng **Spring Data Couchbase** không thể truy cập dữ liệu chỉ bằng cách khai báo `spring-boot-starter-data-couchbase`. Phía **Couchbase Server** còn phải có bucket, scope, collection, các dịch vụ phù hợp và một danh tính được cấp quyền. Đây là nền tảng để học document mapping, repository, `CouchbaseTemplate`, SQL++, TTL, CAS, giao dịch và API reactive một cách có kiểm soát.
+A **Spring Data Couchbase** application cannot access data merely by declaring `spring-boot-starter-data-couchbase`. On the **Couchbase Server** side, there must also be a bucket, scope, collection, appropriate services, and an authorized identity. This is the foundation for learning document mapping, repositories, `CouchbaseTemplate`, SQL++, TTL, CAS, transactions, and reactive APIs in a controlled way.
 
-Bài thuộc chương **Môi trường** này hướng dẫn tạo cấu trúc dữ liệu và quyền truy cập cho một ứng dụng quản lý đơn hàng giả lập. Sau bài học, bạn sẽ:
+This lesson in the **Environment** chapter guides you through creating the data hierarchy and access permissions for a sample order management application. After this lesson, you will be able to:
 
-- Giải thích được **bucket → scope → collection → document**, phân biệt quyền quản trị và quyền ứng dụng.
-- Tạo bucket `training`, scope `commerce`, collection `orders` và `sessions` trong Web Console.
-- Hiểu các lựa chọn quan trọng khi tạo bucket: RAM quota, backend, replica và TTL.
-- Tạo tài khoản ứng dụng khác với `Administrator`, phân quyền theo **edition** và theo thao tác KV/SQL++.
-- Kiểm tra resource manifest, role assignments, đọc/ghi theo key và truy vấn có chỉ mục.
-- Cấu hình Spring Boot dùng secret từ môi trường và ánh xạ đúng scope/collection.
-- Chẩn đoán lỗi do thiếu tài nguyên, thiếu quyền, index hoặc topology, thay vì tự ý thay phiên bản SDK.
+- Explain **bucket → scope → collection → document**, distinguishing administrative privileges from application privileges.
+- Create the `training` bucket, `commerce` scope, and `orders` and `sessions` collections in the Web Console.
+- Understand key choices when creating a bucket: RAM quota, storage backend, replicas, and TTL.
+- Create an application user separate from `Administrator`, assigning roles by **edition** and by KV/SQL++ operations.
+- Verify the resource manifest, role assignments, key-based reads/writes, and indexed queries.
+- Configure Spring Boot to read secrets from the environment and map to the right scope/collection.
+- Diagnose errors caused by missing resources, missing permissions, indexes, or topology instead of arbitrarily changing the SDK version.
 
-> **Điều kiện đầu vào:** Couchbase Server đã chạy và cluster đã được khởi tạo, có **Data Service**; nếu thực hành SQL++ cần thêm **Query** và **Index Service**. Người học có tài khoản quản trị lab. Scope/collection đầy đủ yêu cầu **Couchbase Server 7.0+** và SDK/Spring Data hỗ trợ. Bài sử dụng tên nhất quán với lab Docker một node nhưng các nguyên tắc áp dụng cho Server tự quản lý hoặc Couchbase Capella có tính năng tương ứng.
+> **Prerequisites:** Couchbase Server is running and the cluster is initialized with the **Data Service**; if practicing SQL++, **Query** and **Index Services** are also required. Learners have a lab admin account. Full scopes/collections require **Couchbase Server 7.0+** and a supporting SDK/Spring Data version. This lesson uses names consistent with the single-node Docker lab, though the principles apply to self-managed Server or Couchbase Capella where the corresponding features are available.
 
-## 1. Tổ chức dữ liệu và trách nhiệm của từng cấp
+## 1. Data Organization and Responsibilities at Each Level
 
 ```mermaid
 flowchart TD
@@ -36,21 +36,21 @@ flowchart TD
   S --> T --> SD
 ```
 
-| Cấp | Chức năng | Ví dụ | Điều cần quyết định |
+| Level | Function | Example | What to Decide |
 | --- | --- | --- | --- |
-| **Bucket** | Không gian chứa dữ liệu với cấu hình lưu trữ, RAM quota, replica và TTL. | `training` | Loại bucket, dung lượng, backend, số replica, durability và vòng đời dữ liệu. |
-| **Scope** | Nhóm các collection, giúp tổ chức domain và giới hạn một số quyền. | `commerce` | Phạm vi nghiệp vụ hoặc tenant; ai có quyền tạo collection. |
-| **Collection** | Tập document mà SDK/repository thực hiện CRUD và query. | `orders`, `sessions` | Kiểu dữ liệu, quy tắc TTL, chỉ mục, quyền đọc/ghi. |
-| **Document** | Bản ghi JSON có **key duy nhất trong một collection**, CAS, có thể có expiry. | `order::1001` | Cấu trúc entity, ID, version/CAS, TTL và quy tắc truy vấn. |
-| **User / role** | Danh tính và tập quyền truy cập vào các tài nguyên. | `training-app` | Cho phép thao tác gì, trên phạm vi nào, với credentials nào. |
+| **Bucket** | Data container with storage configuration, RAM quota, replicas, and TTL. | `training` | Bucket type, capacity, backend, replica count, durability, and data lifecycle. |
+| **Scope** | Group of collections helping organize domains and limit certain permissions. | `commerce` | Business domain or tenant boundary; who can create collections. |
+| **Collection** | Set of documents on which SDK/repositories perform CRUD and queries. | `orders`, `sessions` | Data types, TTL rules, indexes, read/write permissions. |
+| **Document** | JSON record with a **unique key within a collection**, CAS, and optional expiry. | `order::1001` | Entity structure, ID, version/CAS, TTL, and query rules. |
+| **User / role** | Identity and permission set for accessing resources. | `training-app` | Which operations are allowed, on which scope, with which credentials. |
 
-Một bucket mới có scope `_default` và collection `_default`. **Không** nên mặc định rằng entity Spring Data đặt trong `commerce.orders` chỉ vì bucket tên `training`: phải cấu hình scope/collection riêng. Trong các phiên bản hiện đại còn có scope hệ thống `_system`; không tạo document ứng dụng trong đó.
+A new bucket contains a `_default` scope and `_default` collection. Do **not** assume Spring Data entities go into `commerce.orders` just because the bucket is named `training`: you must configure scope/collection explicitly. Modern versions also have a `_system` scope; do not store application documents there.
 
-### Vì sao tách `orders` và `sessions`?
+### Why Separate `orders` and `sessions`?
 
-Collection `orders` chứa đơn hàng dài hạn, có thể dùng optimistic locking bằng CAS và secondary index để tìm theo `status`. Collection `sessions` giữ dữ liệu phiên ngắn hạn, thường có TTL. Tách collection giúp chọn chỉ mục và quyền phù hợp từng loại dữ liệu; tuy nhiên **scope/collection không tự động biến thành một cụm vật lý độc lập**. Khi cần cách ly tài nguyên, độ bền hoặc chính sách khác nhau ở mức bucket/cluster, phải thiết kế thêm ở tầng đó.
+The `orders` collection holds long-lived orders, can use optimistic locking with CAS, and uses a secondary index to look up by `status`. The `sessions` collection holds short-lived session data, typically with a TTL. Splitting collections lets you tailor indexes and permissions per data type; however, **scopes/collections do not automatically create isolated physical clusters**. When you need resource isolation, durability, or distinct policies at the bucket/cluster level, design at that layer.
 
-**Ví dụ tên đầy đủ trong SQL++:**
+**Example of a fully qualified name in SQL++:**
 
 ```sql
 SELECT META(o).id AS docId, o.status
@@ -58,57 +58,57 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-Phần `training` là bucket, `commerce` là scope, `orders` là collection. Các dấu backtick bao tên là cú pháp SQL++; nó khác với key string của document, ví dụ `"order::1001"`.
+Here `training` is the bucket, `commerce` is the scope, and `orders` is the collection. The backticks around names are SQL++ syntax; they are distinct from the document key string, such as `"order::1001"`.
 
-## 2. Xác nhận trạng thái cluster và khả năng sử dụng feature
+## 2. Confirm Cluster State and Feature Availability
 
-Trước khi tạo tài nguyên, đăng nhập Web Console bằng tài khoản quản trị lab và xác nhận:
+Before creating resources, log into the Web Console with the lab admin account and confirm:
 
-1. **Version/edition:** Server 7.0+ cho scopes/collections; ghi cả bản vá, edition (**Community** hay **Enterprise**) hoặc thông tin deployment Capella.
-2. **Services:** Data đang chạy; Query + Index cần cho SQL++ có index. Không có Index Service thì CRUD theo key vẫn có thể hoạt động nhưng repository derived query dễ thất bại.
-3. **Topology:** Lab một node có thể dùng replica = 0; không suy ra khả năng chịu lỗi, majority durability hay giao dịch phân tán thực tế từ kết quả lab này.
-4. **Quyền người thao tác:** Tạo bucket/scope và quản lý user là thao tác **quản trị**, không phải nhiệm vụ thường xuyên của tài khoản runtime.
-5. **Môi trường:** Chỉ tạo các tài nguyên `training` trong lab/staging được phép; không trùng tên dữ liệu hiện có.
+1. **Version/edition:** Server 7.0+ for scopes/collections; note the patch version, edition (**Community** or **Enterprise**), or Capella deployment details.
+2. **Services:** Data is running; Query + Index are needed for indexed SQL++. Without the Index Service, key-based CRUD can still work, while repository derived queries will likely fail.
+3. **Topology:** A single-node lab can use replica = 0; do not infer real-world fault tolerance, majority durability, or distributed transactions from this lab setup.
+4. **Operator permissions:** Creating buckets/scopes and managing users are **administrative** tasks, not routine operations for the runtime account.
+5. **Environment:** Only create `training` resources in an authorized lab/staging environment; do not collide with existing data.
 
-**Đặc biệt về edition:** Theo tài liệu Couchbase Server hiện tại, **Community Edition** chỉ cung cấp một tập RBAC giới hạn cho việc gán role như `bucket_full_access`, `admin` và `ro_admin`. Phân quyền chi tiết `data_reader`/`data_writer`/`query_select` theo scope/collection trong các ví dụ bên dưới **cần Enterprise Edition hoặc môi trường hỗ trợ tương đương**. Không yêu cầu người học chọn role mà Web Console của Community không cho phép. Xem mục 5 để chọn đường học phù hợp.
+**Special note on edition:** According to current Couchbase Server documentation, **Community Edition** provides only a limited set of assignable RBAC roles such as `bucket_full_access`, `admin`, and `ro_admin`. Fine-grained `data_reader`/`data_writer`/`query_select` permissions by scope/collection in the examples below **require Enterprise Edition or an equivalently capable environment**. Do not require learners to pick roles that the Community Web Console does not allow. See Section 5 to choose the appropriate path.
 
-Nguồn: [Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html), [Roles](https://docs.couchbase.com/server/current/learn/security/roles.html), [RBAC API và giới hạn Community Edition](https://docs.couchbase.com/server/current/rest-api/rbac.html).
+Sources: [Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html), [Roles](https://docs.couchbase.com/server/current/learn/security/roles.html), [RBAC API and Community Edition Limitations](https://docs.couchbase.com/server/current/rest-api/rbac.html).
 
-## 3. Tạo bucket `training`
+## 3. Creating the `training` Bucket
 
-Trong **Couchbase Server Web Console → Buckets → Add Bucket**, nhập:
+In **Couchbase Server Web Console → Buckets → Add Bucket**, enter:
 
-| Thuộc tính | Đề xuất cho lab một node | Lý do |
+| Property | Single-Node Lab Suggestion | Rationale |
 | --- | --- | --- |
-| Bucket name | `training` | Tên cố định cho cấu hình Spring Boot và SQL++. |
-| Bucket type | **Couchbase** | Lưu document bền vững trên đĩa; khác với bucket Ephemeral. |
-| Storage backend | **Couchstore** nếu edition/phiên bản hỗ trợ | Dùng backend phù hợp lab nhỏ; không mặc định mọi backend có ở Community. |
-| Memory quota | **256 MiB** nếu quota cluster cho phép | Mức thực hành, không phải sizing chuẩn production. |
-| Replica copies | **0** cho lab một node | Không có node thứ hai để đặt replica. |
-| Bucket Max TTL | Để **không bật giới hạn** / 0 | Document của `orders` không bị áp expiry mặc định; TTL sẽ được học riêng. |
-| Minimum durability level | Mặc định phù hợp lab | Không ép majority/replica topology mà cluster một node không đáp ứng. |
+| Bucket name | `training` | Fixed name for Spring Boot configuration and SQL++. |
+| Bucket type | **Couchbase** | Persists documents durably on disk; distinct from Ephemeral buckets. |
+| Storage backend | **Couchstore** if supported by edition/version | Uses a backend suitable for small labs; do not assume every backend is in Community. |
+| Memory quota | **256 MiB** if cluster quota allows | Practice value, not standard production sizing. |
+| Replica copies | **0** for single-node lab | There is no second node to hold replicas. |
+| Bucket Max TTL | Leave **disabled** / 0 | `orders` documents do not get a default expiry; TTL will be practiced separately. |
+| Minimum durability level | Lab-appropriate default | Do not enforce majority/replica topology that a single-node cluster cannot satisfy. |
 
-Nhấn **Add Bucket** và đợi bucket sẵn sàng trong danh sách. RAM quota của bucket không được vượt phần còn lại của quota cấp cho Data Service; một số backend yêu cầu quota tối thiểu khác nhau. **256 MiB chỉ là ví dụ**, không buộc đặt nếu phiên bản/UI yêu cầu giá trị khác.
+Click **Add Bucket** and wait for the bucket to become ready in the list. A bucket's RAM quota cannot exceed the remaining quota allocated to the Data Service; different backends have different minimum quotas. **256 MiB is just an example**, not mandatory if your version/UI requires another value.
 
-Bucket là nơi chọn các đặc tính ảnh hưởng tất cả collection bên trong. Chẳng hạn, thiết lập `maxTTL` ở bucket có thể ảnh hưởng collection kế thừa; để quản lý TTL của `sessions` khác `orders`, cần hiểu thứ tự ưu tiên giữa bucket, collection và expiry của từng mutation.
+The bucket is where settings affecting all contained collections are chosen. For example, setting `maxTTL` at the bucket level can affect inheriting collections; to manage `sessions` TTL separately from `orders`, understand the precedence between bucket, collection, and per-mutation expiry.
 
-### Hai cảnh báo thiết kế
+### Two Design Warnings
 
-**Replica = 0 là quyết định của lab, không phải khuyến nghị production.** Với môi trường thật, chọn số node/replica và mức durability dựa trên yêu cầu sẵn sàng dữ liệu. Transaction và durable writes có thể thất bại khi topology không đủ điều kiện.
+**Replica = 0 is a lab choice, not a production recommendation.** In real environments, choose node/replica counts and durability levels based on data availability requirements. Transactions and durable writes can fail when topology fails to meet requirements.
 
-**Không dùng thao tác Flush/Delete Bucket để sửa lỗi truy vấn.** Chúng có thể làm mất dữ liệu; nếu repository không thấy document, cần kiểm tra đúng collection, quyền và index trước.
+**Do not use Flush/Delete Bucket to fix query errors.** Those actions can destroy data; if a repository does not find documents, check the target collection, permissions, and indexes first.
 
-Nguồn: [Create a Bucket](https://docs.couchbase.com/server/current/manage/manage-buckets/create-bucket.html), [Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html).
+Sources: [Create a Bucket](https://docs.couchbase.com/server/current/manage/manage-buckets/create-bucket.html), [Expiration](https://docs.couchbase.com/server/current/learn/data/expiration.html).
 
-## 4. Tạo scope và collection
+## 4. Creating the Scope and Collection
 
-Từ danh sách bucket, mở **`training` → Scopes & Collections**:
+From the bucket list, open **`training` → Scopes & Collections**:
 
-1. Kiểm tra scope/collection `_default` đã tồn tại. Không xóa hoặc dùng chúng thay cho tên nghiệp vụ chỉ vì tiện.
-2. Chọn **Add Scope**, nhập `commerce` và lưu.
-3. Tại scope `commerce`, chọn **Add Collection**, nhập `orders`. Giữ collection Max TTL bằng **0** để kế thừa bucket Max TTL (bucket ở ví dụ này không đặt giới hạn).
-4. Trong cùng scope `commerce`, tạo collection `sessions` để thực hành TTL sau này; việc đặt expiry 60 giây sẽ thực hiện trên một **document** khi ghi, không bắt mọi session hết hạn cùng lúc.
-5. Xác minh cây tài nguyên:
+1. Verify the `_default` scope and `_default` collection exist. Do not delete them or reuse them instead of domain names purely for convenience.
+2. Click **Add Scope**, enter `commerce`, and save.
+3. Under the `commerce` scope, click **Add Collection**, enter `orders`. Keep collection Max TTL at **0** to inherit the bucket Max TTL (in this example, the bucket imposes no limit).
+4. In the same `commerce` scope, create the `sessions` collection to practice TTL later; setting a 60-second expiry will be done per **document** at write time rather than forcing all sessions to expire identically.
+5. Verify the resource tree:
 
 ```text
 training (bucket)
@@ -119,39 +119,39 @@ training (bucket)
     └── sessions (collection)
 ```
 
-**Lưu ý về TTL:** Collection Max TTL = 0 có nghĩa là **kế thừa bucket**; nó không nhất thiết luôn đồng nghĩa "document không bao giờ hết hạn" nếu bucket có chính sách TTL. Muốn hiểu chính xác việc ghi `expiry` và `preserveExpiry` khi cập nhật, cần kiểm tra phiên bản Server/SDK và tài liệu về expiration.
+**Note on TTL:** Collection Max TTL = 0 means **inherit from the bucket**; it does not automatically mean "documents never expire" if the bucket has a TTL policy. To understand exact behavior for setting `expiry` and `preserveExpiry` on updates, check your Server/SDK version and the expiration documentation.
 
-### 4.1. Phản hồi bất đồng bộ và tình trạng "vừa tạo xong nhưng chưa thấy"
+### 4.1. Asynchronous Propagation and "Just Created But Not Visible Yet"
 
-Lệnh tạo bucket, scope và collection có thể **hoàn thành bất đồng bộ**. Sau khi UI báo thành công, manifest của cluster và SDK có thể cần thêm thời gian cập nhật. Nếu tạo collection rồi lập tức tạo index hoặc thao tác SDK báo không tìm thấy, hãy:
+Bucket, scope, and collection creation can **complete asynchronously**. After the UI reports success, the cluster manifest and SDK may take a moment to sync. If you create a collection and immediately create an index or an SDK operation reports not found:
 
-- kiểm tra collection đã xuất hiện trong Web Console và bucket đã ở trạng thái sẵn sàng;
-- đọc lại manifest qua REST endpoint chỉ đọc ở mục 4.2;
-- thử lại trong giới hạn có kiểm soát sau khi cluster đồng bộ; không tạo lại trùng tên ngay lập tức.
+- verify the collection appears in the Web Console and the bucket is ready;
+- re-read the manifest via the read-only REST endpoint in Section 4.2;
+- retry in a controlled manner once the cluster syncs; do not immediately re-submit duplicate creation calls.
 
-Không dùng tên scope/collection không tồn tại với hy vọng Spring Data sẽ tự tạo. Việc quản lý schema/tài nguyên nên là một bước triển khai rõ ràng.
+Do not pass non-existent scope/collection names expecting Spring Data to auto-create them. Schema/resource management should be an explicit deployment step.
 
-### 4.2. Kiểm tra hoặc tạo scope/collection bằng REST API
+### 4.2. Inspecting or Creating Scopes/Collections via REST API
 
-Các lệnh sau dành cho môi trường **self-managed local** có Web Console ở `http://127.0.0.1:8091`. `curl -u Administrator` sẽ yêu cầu nhập mật khẩu khi cần, tránh đặt secret trực tiếp trên dòng lệnh.
+The following commands are for a **self-managed local** environment with the Web Console at `http://127.0.0.1:8091`. `curl -u Administrator` prompts for the password when needed, avoiding placing secrets directly on the command line.
 
-Để **chỉ đọc** manifest:
+To **read only** the manifest:
 
 ```bash
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/pools/default/buckets/training/scopes
 ```
 
-Phản hồi JSON phải có `scopes` chứa `commerce` và mảng `collections` chứa `orders`, `sessions`. Có thể quan sát thêm manifest UID; không cần ghi cứng UID vì nó có thể thay đổi khi tài nguyên được cập nhật.
+The JSON response should show `scopes` containing `commerce` and a `collections` array containing `orders` and `sessions`. You may also observe a manifest UID; there is no need to hardcode the UID because it changes when resources are updated.
 
-**Nếu chưa tạo** `commerce` và muốn dùng API thay cho UI, chạy tuần tự (chỉ trên lab):
+**If `commerce` is not created yet** and you prefer the API over the UI, run sequentially (lab only):
 
 ```bash
 curl --fail --show-error --user Administrator -X POST \
   http://127.0.0.1:8091/pools/default/buckets/training/scopes \
   --data-urlencode 'name=commerce'
 
-# Chỉ gọi sau khi scope commerce đã hiện trong manifest.
+# Only call after the commerce scope appears in the manifest.
 curl --fail --show-error --user Administrator -X POST \
   http://127.0.0.1:8091/pools/default/buckets/training/scopes/commerce/collections \
   --data-urlencode 'name=orders'
@@ -161,31 +161,31 @@ curl --fail --show-error --user Administrator -X POST \
   --data-urlencode 'name=sessions'
 ```
 
-**Không chạy các lệnh tạo lần thứ hai nếu đã tạo bằng UI.** Khi tên tồn tại, API có thể trả lỗi conflict; việc đó không phải bằng chứng Couchbase hỏng. Khi dùng script provisioning thực tế, cần kiểm tra trạng thái và có chính sách retry/idempotency thay vì cứ gửi POST liên tục.
+**Do not run these creation commands a second time if already created via the UI.** When the name already exists, the API can return a conflict error; that is not proof Couchbase is broken. In real provisioning scripts, check existing state and apply retry/idempotency logic rather than blindly repeating POSTs.
 
-Trên Windows PowerShell 5.1, dùng `curl.exe` thay vì alias `curl`. Trên môi trường TLS, thay `http://...:8091` bằng `https://...:18091` và cài CA tin cậy; không bỏ qua xác minh chứng chỉ khi triển khai.
+On Windows PowerShell 5.1, use `curl.exe` instead of the `curl` alias. In TLS environments, replace `http://...:8091` with `https://...:18091` and configure a trusted CA; do not skip certificate verification in deployments.
 
-Nguồn: [Manage Scopes and Collections — UI/CLI/REST](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
+Source: [Manage Scopes and Collections — UI/CLI/REST](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
 
-## 5. Tạo tài khoản ứng dụng và cấp quyền
+## 5. Creating an Application User and Assigning Permissions
 
-**Không cấu hình username/password của `Administrator` vào Spring Boot**: danh tính quản trị dùng để tạo bucket, collection, user và index, còn ứng dụng chỉ cần những quyền phục vụ luồng nghiệp vụ. Việc tách này giúp giới hạn tác động nếu credentials runtime bị lộ.
+**Do not configure `Administrator` username/password in Spring Boot**: the administrative identity is for creating buckets, collections, users, and indexes, whereas the application only needs permissions required by business flows. Separating them limits blast radius if runtime credentials are exposed.
 
-Trong Web Console, mở **Security → Users & Groups → Users → Add User**. Tạo tài khoản local tên `training-app` với mật khẩu riêng, đủ mạnh; chọn role đúng theo edition và mục đích bên dưới, rồi Save. Giao diện vai trò có thể thay đổi đôi chút giữa Server/Capella và phiên bản.
+In the Web Console, open **Security → Users & Groups → Users → Add User**. Create a local user named `training-app` with its own strong password; select roles matching your edition and purpose below, then Save. The role UI can vary slightly between Server/Capella and versions.
 
-### 5.1. Phân quyền theo thao tác
+### 5.1. Permissions by Operation
 
-| Thao tác từ ứng dụng | Role điển hình trong Enterprise/Capella | Điều role **không** tự cấp |
+| Application Operation | Typical Role in Enterprise/Capella | What the Role Does **Not** Automatically Grant |
 | --- | --- | --- |
-| `get(id)`, `existsById(id)` trên KV | **Data Reader** (`data_reader`) | Không tự cho phép `SELECT` SQL++. |
-| `insert`, `upsert`, `replace`, `remove` theo KV | **Data Writer** (`data_writer`) | Không tự cho phép đọc document hoặc `INSERT/UPDATE/DELETE` bằng SQL++. |
-| Repository derived query `findByStatus`, SQL++ `SELECT` | **Query Select** (`query_select`) | Không tự cho phép KV write hoặc SQL++ mutation. |
-| SQL++ `INSERT`, `UPDATE`, `DELETE` | **Query Insert / Query Update / Query Delete** tương ứng | Không tự cho phép tất cả các kiểu statement khác. |
-| Tạo/sửa index | Role quản lý index thích hợp | Thông thường **không** cấp cho tài khoản chạy API sản xuất. |
-| Tạo/drop scope hoặc collection | **Manage Scopes** (`scope_admin`) hoặc quyền quản trị tương ứng | Không tự cho phép đọc/ghi document. |
-| Transaction nhiều document | Các quyền KV/Query cho **tất cả collection** có liên quan, kể cả metadata collection khi được cấu hình | Không thay thế điều kiện Server/SDK, replica, durability và đồng bộ thời gian. |
+| `get(id)`, `existsById(id)` over KV | **Data Reader** (`data_reader`) | Does not automatically allow SQL++ `SELECT`. |
+| `insert`, `upsert`, `replace`, `remove` over KV | **Data Writer** (`data_writer`) | Does not automatically allow reading documents or SQL++ `INSERT/UPDATE/DELETE`. |
+| Repository derived query `findByStatus`, SQL++ `SELECT` | **Query Select** (`query_select`) | Does not automatically allow KV writes or SQL++ mutations. |
+| SQL++ `INSERT`, `UPDATE`, `DELETE` | Corresponding **Query Insert / Query Update / Query Delete** | Does not automatically allow all other statement types. |
+| Create/alter indexes | Appropriate index management role | Typically **not** granted to production runtime accounts. |
+| Create/drop scope or collection | **Manage Scopes** (`scope_admin`) or equivalent admin role | Does not automatically allow reading/writing documents. |
+| Multi-document transactions | KV/Query permissions for **all involved collections**, including metadata collections when configured | Does not replace Server/SDK, replica, durability, and time-sync requirements. |
 
-Đối với ứng dụng `orders` chỉ làm **KV CRUD + SQL++ SELECT** trên một collection, bộ quyền cơ sở để cân nhắc ở **Enterprise/Capella** là:
+For an `orders` application performing only **KV CRUD + SQL++ SELECT** on a single collection, the baseline permission set to consider on **Enterprise/Capella** is:
 
 ```text
 data_reader[training:commerce:orders]
@@ -193,67 +193,67 @@ data_writer[training:commerce:orders]
 query_select[training:commerce:orders]
 ```
 
-Đây là **cú pháp mô tả role assignment của Couchbase Server**, không phải YAML hay command cần chạy nguyên văn. Khi dùng Web Console, chọn Bucket `training`, Scope `commerce`, Collection `orders` cho **từng role**. Chú ý lựa chọn `*` có thể có nghĩa **mọi scope/collection**; nếu muốn giới hạn đúng `orders` thì không để wildcard.
+This is **Couchbase Server role-assignment notation**, not YAML or a literal command to execute. In the Web Console, select Bucket `training`, Scope `commerce`, Collection `orders` for **each role**. Note that selecting `*` can mean **all scopes/collections**; if you want to restrict strictly to `orders`, do not leave wildcards.
 
-Nếu ứng dụng còn làm việc với `sessions`, chỉ cấp thêm đúng thao tác cần trên collection đó, ví dụ Data Reader/Writer nếu thực hiện KV. **Reactive repository** không cần một role tên "Reactive"; quyền phụ thuộc KV/SQL++ thực sự thực thi.
+If the application also interacts with `sessions`, grant only the required operations on that collection, such as Data Reader/Writer if performing KV. **Reactive repositories** do not require a role named "Reactive"; permissions depend on the underlying KV/SQL++ operations actually executed.
 
-**Phân biệt Query Workbench với SQL++ API:** `query_select` cho phép thực thi `SELECT`, nhưng tài liệu roles nêu riêng role này **không cho dùng Query Workbench**. Để kiểm thử quyền query của ứng dụng, chạy thông qua Java SDK hoặc endpoint Query phù hợp bằng chính `training-app`. Dùng tài khoản quản trị riêng cho thao tác trên giao diện nếu cần.
+**Distinguishing Query Workbench from the SQL++ API:** `query_select` allows executing `SELECT`, yet the roles documentation specifically notes that this role **does not grant access to Query Workbench**. To test the application user's query permissions, execute queries via the Java SDK or appropriate Query endpoint using `training-app` itself. Use a separate admin account for UI operations if needed.
 
-### 5.2. Nếu lab dùng Community Edition
+### 5.2. If the Lab Uses Community Edition
 
-Theo [RBAC API hiện hành](https://docs.couchbase.com/server/current/rest-api/rbac.html), **Community Edition** giới hạn role có thể gán thành `bucket_full_access`, `admin`, `ro_admin`. Role legacy `bucket_full_access` (còn gọi Application Access) cho KV read/write trong bucket và **không cấp SQL++ Query Select**. Nó cũng được tài liệu đánh dấu deprecated, vì vậy **không xem đây là thiết kế quyền phù hợp production**.
+Per the [current RBAC API docs](https://docs.couchbase.com/server/current/rest-api/rbac.html), **Community Edition** limits assignable roles to `bucket_full_access`, `admin`, and `ro_admin`. The legacy `bucket_full_access` role (also called Application Access) grants bucket-wide KV read/write and **does not grant SQL++ Query Select**. It is also documented as deprecated, so **do not treat this as a production security design**.
 
-Để thực hành **KV trong lab Community biệt lập**, có thể tạo `training-app` và gán `bucket_full_access[training]` **chỉ trên bucket thực hành** nếu giao diện cho phép. Tài khoản này có phạm vi rộng trong bucket, không có collection-level isolation. Vì thế:
+To practice **KV in an isolated Community lab**, you can create `training-app` and assign `bucket_full_access[training]` **only on the practice bucket** if the UI allows. This account has broad bucket scope without collection-level isolation. Therefore:
 
-- Dùng `training-app` để thử SDK `get/insert/upsert/remove` trên `training.commerce.orders`.
-- Dùng `Administrator` **chỉ trong Web Console** để tạo index và chạy SQL++ lab; không đưa admin credentials vào Spring Boot.
-- Muốn chạy **derived repository query bằng chính user ứng dụng** và kiểm tra least privilege `Query Select` theo collection, hãy dùng **Enterprise/Capella** hỗ trợ role đó.
-- Đừng cấp `admin` cho tài khoản ứng dụng chỉ để làm query chạy được; điều đó phá vỡ mục tiêu tách quyền.
+- Use `training-app` to test SDK `get/insert/upsert/remove` on `training.commerce.orders`.
+- Use `Administrator` **only in the Web Console** to create indexes and run lab SQL++; do not put admin credentials into Spring Boot.
+- To run **derived repository queries as the app user itself** and test least-privilege collection-scoped `Query Select`, use **Enterprise/Capella**, which supports that role.
+- Do not grant `admin` to the application account just to make queries pass; that defeats role separation.
 
-Kiểm tra danh sách role cluster thực sự cho phép trước khi tạo user:
+Inspect the list of roles actually allowed by the cluster before creating the user:
 
 ```bash
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/settings/rbac/roles
 ```
 
-Thông tin trả về có tên role và các thuộc tính, giúp kiểm tra availability/edition. Không suy từ ví dụ Enterprise rằng mọi role đều có sẵn trên Community. Với **Couchbase Capella**, quản lý user và role theo Capella Console/tài liệu của dịch vụ; endpoint quản trị Couchbase Server self-managed không nhất thiết được expose giống nhau.
+The response includes role names and attributes, helping verify availability/edition. Do not assume from Enterprise examples that every role exists on Community. For **Couchbase Capella**, manage users and roles per the Capella Console/service documentation; self-managed Couchbase Server admin endpoints are not necessarily exposed identically.
 
-Nguồn: [Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html), [Manage Users and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html).
+Sources: [Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html), [Manage Users and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html).
 
-### 5.3. Đọc lại quyền user sau khi lưu
+### 5.3. Re-Reading User Permissions After Saving
 
-Với Server self-managed và tài khoản admin, dùng endpoint chỉ đọc:
+With self-managed Server and an admin account, use the read-only endpoint:
 
 ```bash
 curl --fail --show-error --user Administrator \
   http://127.0.0.1:8091/settings/rbac/users
 ```
 
-Trong kết quả, tìm user `training-app` và các role có `bucket_name`, `scope_name`, `collection_name` đúng dự kiến. API có thể hiển thị quyền từ group và quyền trực tiếp; ghi nhận cả hai khi đánh giá thực quyền. Nếu có lỗi 401, xác minh credentials; nếu 403, kiểm tra quyền quản lý hoặc xem user. **Không in password** vào log; endpoint liệt kê người dùng/roles không cần hiển thị mật khẩu.
+In the output, locate `training-app` and check that roles have the expected `bucket_name`, `scope_name`, and `collection_name`. The API may show permissions inherited from groups as well as direct permissions; note both when evaluating effective access. If you see 401, verify credentials; if 403, verify admin/user-viewing permissions. **Never print passwords** in logs; the users/roles listing endpoint does not need to display passwords.
 
-### 5.4. Tách tài khoản triển khai và runtime
+### 5.4. Separating Provisioning and Runtime Accounts
 
-| Danh tính | Nhiệm vụ | Cần hạn chế |
+| Identity | Responsibility | Must Be Restricted From |
 | --- | --- | --- |
-| `Administrator` hoặc user provisioning | Tạo bucket, scope, collection, index, cấp role. | Không xuất hiện trong `application.yml` hoặc secret runtime. |
-| `training-app` | Thực thi các thao tác dữ liệu mà nghiệp vụ cần. | Không có quyền tạo/drop bucket, quản lý user hay xóa index. |
-| Tài khoản migration/index riêng (nếu cần) | Chạy thay đổi schema/index có kiểm soát. | Không tồn tại vĩnh viễn dưới vai trò runtime, quản lý qua pipeline/approval. |
-| Tài khoản read-only để kiểm tra (nếu cần) | Quan sát/truy vấn theo phạm vi cần thiết. | Không có quyền mutation ngoài nhu cầu. |
+| `Administrator` or provisioning user | Create buckets, scopes, collections, indexes, and grant roles. | Never appears in `application.yml` or runtime secrets. |
+| `training-app` | Execute data operations required by business logic. | Cannot create/drop buckets, manage users, or drop indexes. |
+| Dedicated migration/index account (if needed) | Run controlled schema/index changes. | Does not act permanently as a runtime role; managed via pipeline/approval. |
+| Read-only inspection account (if needed) | Observe/query within required scope. | No unnecessary mutation permissions. |
 
-Đối với môi trường nhiều service, mỗi service có thể dùng user/role riêng. Không chia sẻ một credential rộng cho mọi ứng dụng chỉ để giảm công tạo user.
+In multi-service environments, each service can use its own user/role. Do not share one broad credential across all applications merely to save time creating users.
 
-## 6. Tạo chỉ mục và xác nhận SQL++ đúng collection
+## 6. Creating an Index and Confirming SQL++ on the Right Collection
 
-**Chỉ mục là bước quản trị dữ liệu độc lập với quyền runtime.** Dùng admin trong **Query Workbench** của lab, chọn đúng collection:
+**Indexes are a data-administration step independent of runtime permissions.** Using admin in the lab **Query Workbench**, target the right collection:
 
 ```sql
--- Secondary index cho truy vấn theo trạng thái đơn hàng.
+-- Secondary index for querying by order status.
 CREATE INDEX idx_orders_status
 ON `training`.`commerce`.`orders`(status);
 ```
 
-Sau khi index online:
+After the index is online:
 
 ```sql
 UPSERT INTO `training`.`commerce`.`orders` (KEY, VALUE)
@@ -269,19 +269,19 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-**Kết quả mong đợi:** một document có `docId = "order::1001"` và `status = "NEW"`. `EXPLAIN` cho biết Query Planner có dùng index hay không. Nếu trước đó đã tồn tại index cùng tên, không tạo lại; kiểm tra mục **Indexes** trước.
+**Expected result:** one document with `docId = "order::1001"` and `status = "NEW"`. `EXPLAIN` shows whether the Query Planner uses the index. If an index with the same name already exists, do not recreate it; check **Indexes** first.
 
-**Quyền khác nhau theo giao thức:** user có **Data Writer** có thể `upsert` bằng KV nhưng **không mặc nhiên** được chạy câu SQL++ `UPSERT` ở trên; các câu SQL++ mutation cần Query roles phù hợp. Vì thế ví dụ thao tác `UPSERT` và tạo index được thực hiện bởi **admin/provisioning user** trong lab, còn phần kiểm thử quyền ứng dụng ở mục 7 dùng SDK với tài khoản ứng dụng.
+**Permissions differ by protocol:** a user with **Data Writer** can `upsert` via KV, yet is **not automatically** allowed to run the SQL++ `UPSERT` statement above; SQL++ mutations require corresponding Query roles. That is why the `UPSERT` and index-creation steps in this lab are performed by the **admin/provisioning user**, whereas application permission testing in Section 7 runs through the SDK with the application account.
 
-Trong Spring Data Couchbase, repository derived query thường dùng SQL++; ngoài index trên các trường filter còn có thể cần index/điều kiện cho trường phân biệt loại entity (ví dụ metadata `_class`). Hãy xem **câu SQL++ do Spring Data thực sự tạo** và `EXPLAIN`; không dựa vào một chỉ mục duy nhất cho mọi kiểu truy vấn.
+In Spring Data Couchbase, repository derived queries typically use SQL++; beyond indexes on filter fields, they may also require an index/predicate on the entity type discriminator field (such as `_class` metadata). Inspect the **actual SQL++ generated by Spring Data** and run `EXPLAIN`; do not rely on a single index for all query shapes.
 
-Nguồn: [SQL++ Query](https://docs.couchbase.com/server/current/n1ql/query.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [Spring Data Couchbase Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
+Sources: [SQL++ Query](https://docs.couchbase.com/server/current/n1ql/query.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html), [Spring Data Couchbase Repository](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html).
 
-## 7. Cấu hình và kiểm thử từ Spring Boot
+## 7. Configuring and Testing from Spring Boot
 
-### 7.1. Khai báo dependency và thông tin kết nối
+### 7.1. Declaring the Dependency and Connection Details
 
-Trong dự án có Spring Boot BOM/dependency management tương thích, với truy cập đồng bộ:
+In a project with compatible Spring Boot BOM/dependency management, for synchronous access:
 
 ```groovy
 dependencies {
@@ -289,7 +289,7 @@ dependencies {
 }
 ```
 
-Nếu dự án cần `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate`, cân nhắc starter `spring-boot-starter-data-couchbase-reactive`; vẫn dùng cùng nguyên tắc scope/collection và RBAC theo thao tác.
+If the project requires `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate`, consider the `spring-boot-starter-data-couchbase-reactive` starter; the same scope/collection and per-operation RBAC principles still apply.
 
 `application.yml`:
 
@@ -304,13 +304,13 @@ spring:
       bucket-name: training
 ```
 
-**Không ghi mật khẩu thật** trong Git, README, log, shell history hay Docker image. Khai báo `CB_USERNAME=training-app` và `CB_PASSWORD` qua môi trường của IDE/secret manager. Dùng `couchbase://` chỉ cho lab loopback; với Capella và server từ xa, dùng `couchbases://`, TLS/CA và cấu hình mạng theo tài liệu của môi trường.
+**Never commit real passwords** into Git, READMEs, logs, shell history, or Docker images. Pass `CB_USERNAME=training-app` and `CB_PASSWORD` via your IDE environment or secret manager. Use `couchbase://` only for the loopback lab; for Capella and remote servers, use `couchbases://`, TLS/CA, and network configuration matching your environment's documentation.
 
-Bucket được chọn bằng `spring.data.couchbase.bucket-name`. **Scope/collection không tự suy từ tên bucket**; mapping ở mục 7.2 sẽ gắn riêng `commerce.orders`.
+The bucket is selected via `spring.data.couchbase.bucket-name`. **Scope/collection are not inferred from the bucket name**; the mapping in Section 7.2 explicitly binds `commerce.orders`.
 
-### 7.2. Ánh xạ entity vào collection được tạo
+### 7.2. Mapping an Entity to the Created Collection
 
-Spring Data Couchbase hỗ trợ `@Scope` và `@Collection` trên entity/repository. Ví dụ entity tối giản, đặt trong file `Order.java`:
+Spring Data Couchbase supports `@Scope` and `@Collection` on entities/repositories. Minimal entity example, placed in `Order.java`:
 
 ```java
 package com.example.orders;
@@ -343,7 +343,7 @@ public class Order {
 }
 ```
 
-Repository trong file `OrderRepository.java`:
+Repository in `OrderRepository.java`:
 
 ```java
 package com.example.orders;
@@ -356,18 +356,18 @@ public interface OrderRepository extends CouchbaseRepository<Order, String> {
 }
 ```
 
-**Giải thích hành vi:**
+**Behavior explanation:**
 
-- `save(new Order("order::repo-1001", "NEW"))` sẽ làm việc với `training.commerce.orders` khi cấu hình đã nhận annotation.
-- `findById("order::repo-1001")` truy cập theo key; cần quyền KV phù hợp.
-- `findByStatus("NEW")` có thể tạo SQL++ và đòi hỏi **Query Select + Index Service + index đúng truy vấn**. Điều này không được kiểm chứng chỉ bằng `findById`.
-- Document được Spring Data lưu có thể có metadata phân biệt kiểu như `_class`. Document mẫu tạo thủ công bằng SQL++ không nhất thiết thỏa predicate loại mà repository tạo; hãy thử bằng document lưu từ chính repository.
+- `save(new Order("order::repo-1001", "NEW"))` targets `training.commerce.orders` once configuration picks up the annotations.
+- `findById("order::repo-1001")` accesses by key; requires appropriate KV permissions.
+- `findByStatus("NEW")` can generate SQL++ and requires **Query Select + Index Service + an index matching the query**. This is not verified by `findById` alone.
+- Documents saved by Spring Data may include type-discriminator metadata such as `_class`. Sample documents inserted manually via SQL++ may not satisfy the type predicate generated by the repository; test with documents saved through the repository itself.
 
-Thứ tự ưu tiên khi dùng `@Scope`/`@Collection`, cấu hình scope mặc định, mapping trên repository và fluent template API được giải thích trong [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html). Trước khi vận hành production, xem API của đúng phiên bản Spring Data do Boot quản lý.
+Precedence rules across `@Scope`/`@Collection`, default scope configuration, repository mapping, and fluent template APIs are explained in [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html). Before running in production, check the API of the exact Spring Data version managed by Boot.
 
-### 7.3. Smoke test quyền bằng Java SDK
+### 7.3. Permission Smoke Test with the Java SDK
 
-Java SDK nằm dưới Spring Data. Đoạn sau là **ví dụ body của một `CommandLineRunner` trong ứng dụng Spring Boot đã auto-configure `Cluster`**, chỉ thao tác trên collection thử:
+The Java SDK sits underneath Spring Data. The snippet below is an **example body for a `CommandLineRunner` in a Spring Boot app with an auto-configured `Cluster`**, touching only the test collection:
 
 ```java
 var bucket = cluster.bucket("training");
@@ -391,17 +391,17 @@ try {
     var readBack = orders.get(key);
     System.out.println("KV OK: " + readBack.contentAsObject());
 } finally {
-    // Không phát sinh thêm lỗi quyền ghi khi insert đã bị từ chối.
-    // TTL 5 phút giới hạn thời gian tồn tại nếu cleanup thất bại.
+    // Avoid triggering an extra write-permission error if insert was denied.
+    // The 5-minute TTL limits lifetime if cleanup fails.
     if (inserted) {
         orders.remove(key);
     }
 }
 ```
 
-Biến `cluster` được inject từ Spring Boot (ví dụ làm tham số của `@Bean CommandLineRunner`); đây không phải một file Java hoàn chỉnh. Nếu dùng một tài khoản **chỉ có Data Reader** thì bước `insert` phải bị từ chối; đây là kiểm tra ranh giới quyền. Với lab Community, `bucket_full_access[training]` cho phép KV trong bucket, vì vậy **không dùng** nó để chứng minh cách ly theo từng collection.
+The `cluster` variable is injected by Spring Boot (for example as a parameter to `@Bean CommandLineRunner`); this is not a complete Java file. If using an account with **only Data Reader**, the `insert` step must be rejected; this checks the permission boundary. In a Community lab, `bucket_full_access[training]` allows KV across the bucket, so **do not use** it to prove per-collection isolation.
 
-Để kiểm tra SQL++ bằng **tài khoản có Query Select** trong Enterprise/Capella, có thể chạy SDK:
+To test SQL++ with an **account having Query Select** in Enterprise/Capella, you can run via the SDK:
 
 ```java
 var result = cluster.query(
@@ -418,98 +418,98 @@ var result = cluster.query(
 System.out.println(result.rowsAsObject());
 ```
 
-Lệnh `SELECT` này **không ghi** dữ liệu. Mọi string truy vấn đều cố định tên bucket/scope/collection; giá trị lọc dùng tham số `$status` để tránh nối trực tiếp input vào SQL++. Nếu user chỉ có KV roles, query phải bị từ chối; nếu user có Query Select nhưng thiếu index, lỗi thường là ở index/service.
+This `SELECT` statement **does not write** data. The query string fixes the bucket/scope/collection names; the filter value uses the `$status` parameter to avoid concatenating user input into SQL++. If a user has only KV roles, the query must be rejected; if the user has Query Select but lacks an index, the error will usually relate to indexes/services.
 
-### 7.4. Bộ phép thử chấp nhận
+### 7.4. Acceptance Test Suite
 
-| Kiểm tra | Danh tính | Kỳ vọng |
+| Check | Identity | Expected Outcome |
 | --- | --- | --- |
-| Đọc manifest và kiểm tra bucket/scope/collection | Admin/provisioning | `training.commerce.orders` và `sessions` tồn tại. |
-| KV insert/get/remove một key `smoke::...` | `training-app` | **PASS** nếu role cấp đủ quyền KV. |
-| SQL++ `SELECT` theo `status` với index | Enterprise/Capella user có Query Select | **PASS** nếu Query/Index và RBAC đúng. |
-| Thử đọc collection không được cấp quyền | Enterprise/Capella user giới hạn `orders` | **DENIED** theo chính sách RBAC. |
-| Thử tạo/drop collection bằng tài khoản runtime | `training-app` | **DENIED** nếu không có quyền quản trị. |
-| Thử SQL++ bằng user chỉ có Data Reader/Writer | User KV-only | **DENIED**, vì KV roles không bao gồm Query Select. |
+| Read manifest and verify bucket/scope/collection | Admin/provisioning | `training.commerce.orders` and `sessions` exist. |
+| KV insert/get/remove a `smoke::...` key | `training-app` | **PASS** if roles grant sufficient KV permissions. |
+| Indexed SQL++ `SELECT` on `status` | Enterprise/Capella user with Query Select | **PASS** if Query/Index and RBAC are configured properly. |
+| Attempt to read an unauthorized collection | Enterprise/Capella user restricted to `orders` | **DENIED** per RBAC policy. |
+| Attempt to create/drop a collection as runtime account | `training-app` | **DENIED** if lacking admin permissions. |
+| Attempt SQL++ as user with only Data Reader/Writer | KV-only user | **DENIED**, because KV roles do not include Query Select. |
 
-Không dùng `Administrator` làm tài khoản thực hiện positive test cho **quyền ứng dụng**: admin thành công không chứng minh role của `training-app` đã đúng.
+Do not use `Administrator` as the positive-test account for **application permissions**: admin succeeding does not prove `training-app`'s roles are right.
 
-## 8. Lỗi thường gặp
+## 8. Common Errors
 
-| Triệu chứng | Kiểm tra đầu tiên | Hướng xử lý |
+| Symptom | Check First | How to Resolve |
 | --- | --- | --- |
-| Không thấy menu Add Bucket / Add Scope | User không có quyền quản trị, hoặc chưa chọn đúng bucket. | Dùng danh tính provisioning có role phù hợp; không cấp admin cho ứng dụng runtime. |
-| Bucket không tạo được | RAM quota hoặc backend không phù hợp, bucket name đã tồn tại. | Đọc thông báo UI, đối chiếu quota/edition, chọn tên khác nếu đang có dữ liệu. |
-| `ScopeNotFoundException` / `CollectionNotFoundException` | Sai `commerce.orders`, vừa tạo chưa đồng bộ manifest, Server/SDK chưa hỗ trợ. | Kiểm tra manifest và đợi đồng bộ rồi retry có giới hạn. |
-| KV read hoạt động, KV write trả access denied | Có Data Reader nhưng không có Data Writer, hoặc role áp nhầm bucket/collection. | Kiểm tra role assignment và thao tác tương ứng. |
-| KV CRUD thành công, `findByStatus` lỗi access denied | User thiếu Query Select; KV roles không cấp quyền SQL++. | Cấp quyền Query Select phù hợp nếu edition hỗ trợ. |
-| `No index available` / query không dùng index | Index chưa tạo, chưa online, Query/Index Service thiếu hoặc index không phù hợp với predicate. | Xem Indexes, `EXPLAIN` và query thực do repository sinh. |
-| Query Workbench không truy cập bằng `query_select` | Role SQL++ SELECT không đồng nghĩa quyền dùng Workbench. | Thử SQL++ qua SDK/query endpoint; dùng tài khoản quản trị riêng để provision. |
-| Không chọn được role Data Reader/Writer theo collection trong Community | Edition chỉ có bộ role giới hạn. | Xem `/settings/rbac/roles`; chỉ thử KV với user phạm vi bucket trong lab, chuyển Enterprise/Capella để thử RBAC chi tiết. |
-| Repository query trả rỗng dù SQL++ thủ công trả dữ liệu | Document mẫu có thể thiếu `_class`, filter khác, scope sai hoặc index consistency. | Tạo document bằng repository, xem query được tạo và kiểm tra consistency/index. |
-| 401 khi kết nối | Sai username/password hoặc domain xác thực. | Kiểm tra secret runtime, user tồn tại, password đã đổi chưa. |
-| 403 / insufficient privileges | User xác thực được nhưng không đủ RBAC cho thao tác. | Kiểm tra roles thực và target collection. |
-| Timeout sau khi đăng nhập | Data/Query ports, Docker NAT, advertised addresses, tài nguyên cluster. | Kiểm tra network/service/log trước khi đổi dependency. |
-| Giao dịch hoặc durable write thất bại trong lab một node | Topology/replica/mức durability không đáp ứng. | Dùng cluster nhiều node/replica để test giao dịch phân tán, kiểm tra quyền metadata collection. |
+| Add Bucket / Add Scope menu missing | User lacks admin permissions or wrong bucket selected. | Use a provisioning identity with proper roles; never grant admin to runtime apps. |
+| Cannot create bucket | Insufficient RAM quota, unsupported backend, or bucket name exists. | Read UI message, check quota/edition, choose a different name if data exists. |
+| `ScopeNotFoundException` / `CollectionNotFoundException` | Wrong `commerce.orders`, newly created manifest not synced, or unsupported Server/SDK. | Check manifest, wait for sync, and perform bounded retries. |
+| KV read works, KV write returns access denied | Has Data Reader without Data Writer, or role applied to wrong bucket/collection. | Check role assignments and matching operation. |
+| KV CRUD works, `findByStatus` fails with access denied | User lacks Query Select; KV roles do not grant SQL++ permissions. | Grant appropriate Query Select role if supported by edition. |
+| `No index available` / query ignores index | Index not created, not online, Query/Index Service missing, or index doesn't match predicate. | Check Indexes, `EXPLAIN`, and the actual query generated by the repository. |
+| Query Workbench inaccessible with `query_select` | SQL++ SELECT role does not grant Workbench access. | Test SQL++ via SDK/query endpoint; use a separate admin account for provisioning. |
+| Cannot select collection-level Data Reader/Writer in Community | Edition has a limited role set. | Inspect `/settings/rbac/roles`; test KV with bucket-scoped user in isolated lab, switch to Enterprise/Capella for fine-grained RBAC. |
+| Repository query returns empty even though manual SQL++ returns rows | Sample doc may lack `_class`, different filter, wrong scope, or index consistency. | Save a document via the repository, inspect the generated query, and verify consistency/indexes. |
+| 401 on connect | Wrong username/password or authentication domain. | Check runtime secrets, whether user exists, and whether password changed. |
+| 403 / insufficient privileges | User authenticates, but lacks RBAC for the operation. | Check actual roles and target collection. |
+| Timeout after login | Data/Query ports, Docker NAT, advertised addresses, or cluster resources. | Inspect network/services/logs before changing dependencies. |
+| Transactions or durable writes fail in single-node lab | Topology/replicas/durability level unmet. | Use a multi-node/multi-replica cluster to test distributed transactions; verify metadata collection permissions. |
 
-**Cách chẩn đoán:** xác định loại thao tác (KV, SQL++, quản trị) → kiểm tra đúng tài nguyên → xác nhận user/role/edition → kiểm tra index/service → xem version SDK/Server và log. Đừng coi một lần login thành công là bằng chứng đủ quyền trên mọi collection.
+**Diagnostic flow:** identify the operation type (KV, SQL++, admin) → verify the target resource → verify user/roles/edition → verify indexes/services → check SDK/Server versions and logs. Do not treat a single successful login as proof of permissions on all collections.
 
-## 9. Bài tập thực hành
+## 9. Practice Exercises
 
-### Bài 1 — Thiết kế quyền
+### Exercise 1 — Designing Permissions
 
-Ứng dụng đơn hàng cần `findById`, `save`, `deleteById` và `findByStatus` trong `training.commerce.orders`, không quản trị index. Hãy đề xuất role cho Enterprise/Capella và cho biết có cần gán quyền tạo collection không.
+An orders application needs `findById`, `save`, `deleteById`, and `findByStatus` on `training.commerce.orders`, without managing indexes. Propose roles for Enterprise/Capella and state whether collection-creation permission is needed.
 
-**Đáp án gợi ý:** Data Reader + Data Writer cho KV, Query Select cho derived SELECT, gắn riêng collection `orders`. Index được tạo qua provisioning, **không** gán Manage Scopes hay Manage Index cho runtime. Nếu thư viện thực hiện thêm SQL++ mutation hoặc transactions, khảo sát quyền phát sinh cụ thể trước khi cấp bổ sung.
+**Suggested answer:** Data Reader + Data Writer for KV, Query Select for derived SELECT, scoped specifically to the `orders` collection. Indexes are created during provisioning; do **not** grant Manage Scopes or Manage Index to runtime. If the library also executes SQL++ mutations or transactions, review the specific required permissions before granting extra roles.
 
-### Bài 2 — Lab Community và yêu cầu SQL++
+### Exercise 2 — Community Lab and SQL++ Requirements
 
-Bạn dùng Community Edition theo lab Docker, thấy chỉ có các role giới hạn và không thể tạo user `training-app` chỉ có `query_select` trên collection. Có nên cấp `admin` cho ứng dụng?
+You use Community Edition in the Docker lab, see only limited roles, and cannot create a `training-app` user with collection-level `query_select` only. Should you grant `admin` to the application?
 
-**Đáp án gợi ý:** Không. Với Community, dùng user `bucket_full_access[training]` **chỉ để thử KV trong lab biệt lập**, còn admin dùng Query Workbench để học SQL++. Muốn kiểm thử repository query bằng app user và RBAC chi tiết, chuyển sang môi trường hỗ trợ như Enterprise/Capella; không xem role legacy bucket_full_access là cấu hình bảo mật production.
+**Suggested answer:** No. On Community, use a `bucket_full_access[training]` user **only for KV testing in an isolated lab**, and use admin in Query Workbench to practice SQL++. To test repository queries with an app user and fine-grained RBAC, switch to a supporting environment like Enterprise/Capella; do not treat legacy `bucket_full_access` as a production security configuration.
 
-### Bài 3 — Không thấy dữ liệu sau khi lưu
+### Exercise 3 — No Data Found After Saving
 
-Entity `Order` dùng `@Scope("commerce")`, `@Collection("orders")` nhưng người học truy vấn `training._default._default` và nhận 0 row. Lỗi ở đâu?
+The `Order` entity uses `@Scope("commerce")`, `@Collection("orders")`, yet the learner queries `training._default._default` and gets 0 rows. Where is the mistake?
 
-**Đáp án gợi ý:** Sai collection. Document được ánh xạ vào `training.commerce.orders`. Query lại đúng ba cấp; nếu vẫn rỗng, xác minh document ID, type metadata và index.
+**Suggested answer:** Wrong collection. The document is mapped to `training.commerce.orders`. Query the exact three-part path; if still empty, check the document ID, type metadata, and index.
 
-### Bài 4 — Quyền và TTL
+### Exercise 4 — Permissions and TTL
 
-Phiên làm việc nằm ở `training.commerce.sessions`, mỗi document có expiry 60 giây; đơn hàng trong `orders` không được tự hết hạn. Bạn cần thay đổi gì?
+Sessions live in `training.commerce.sessions` with each document having a 60-second expiry; orders in `orders` must not expire automatically. What do you need to configure?
 
-**Đáp án gợi ý:** Tách collection như thiết kế, kiểm tra bucket/collection Max TTL và dùng expiry khi ghi session; không áp TTL toàn bucket làm ảnh hưởng orders. Chỉ cấp Data Reader/Writer trên `sessions` cho service cần truy cập session.
+**Suggested answer:** Keep the collections separate as designed, check bucket/collection Max TTL, and pass expiry when writing sessions; do not set a bucket-wide TTL that affects orders. Grant Data Reader/Writer on `sessions` only to services that need session access.
 
-### Bài 5 — User có quyền SELECT nhưng không tìm thấy index
+### Exercise 5 — User Has SELECT Permission But No Index Found
 
-Ứng dụng Enterprise đã có `query_select[training:commerce:orders]`; `findByStatus` báo không có index. Cần cấp thêm Query Manage Index cho runtime không?
+An Enterprise application already has `query_select[training:commerce:orders]`; `findByStatus` reports no index available. Should you grant Query Manage Index to runtime?
 
-**Đáp án gợi ý:** Không nhất thiết. Dùng tài khoản provisioning tạo secondary index phù hợp; đợi index online rồi thử lại bằng user chỉ có Query Select. Đây là vấn đề provisioning/index, không phải lý do tự cấp quyền quản trị cho runtime.
+**Suggested answer:** Not necessarily. Use a provisioning account to create the appropriate secondary index; wait until it is online, then re-test with the Query Select-only user. This is a provisioning/index issue, not a reason to grant admin permissions to runtime.
 
-## 10. Checklist chốt môi trường
+## 10. Environment Finalization Checklist
 
-- [ ] Server/Capella version và edition đã được xác minh; cluster không ở mixed-version ảnh hưởng feature.
-- [ ] Data Service hoạt động; Query + Index Service có mặt nếu ứng dụng dùng SQL++.
-- [ ] Bucket `training` đã tạo, quota/replica/TTL phù hợp mục tiêu lab.
-- [ ] Scope `commerce` và collections `orders`, `sessions` có trong manifest.
-- [ ] Hiểu `_default` và `_system`; entity/repository trỏ đến đúng collection.
-- [ ] User `training-app` khác `Administrator`; credentials được quản lý qua biến môi trường/secret manager.
-- [ ] Role áp đúng bucket/scope/collection theo edition; đã xem rõ giới hạn Community Edition.
-- [ ] Index phục vụ SQL++ do admin/provisioning tạo, đã online.
-- [ ] Đã thử KV bằng **chính tài khoản ứng dụng** và test SQL++ bằng user đủ Query Select khi có hỗ trợ.
-- [ ] Đã thử một trường hợp **DENIED** để xác minh ranh giới quyền trên Enterprise/Capella.
-- [ ] Có log/bằng chứng về tên tài nguyên, role assignments, version và kết quả kiểm thử; không lưu mật khẩu.
+- [ ] Server/Capella version and edition verified; cluster is not in a mixed-version state affecting features.
+- [ ] Data Service is active; Query + Index Services are present if the app uses SQL++.
+- [ ] Bucket `training` created with quota/replicas/TTL suited to the lab goal.
+- [ ] Scope `commerce` and collections `orders`, `sessions` exist in the manifest.
+- [ ] Understood `_default` and `_system`; entities/repositories point to the right collection.
+- [ ] User `training-app` is separate from `Administrator`; credentials are managed via environment variables/secret manager.
+- [ ] Roles applied to the right bucket/scope/collection per edition; Community Edition limitations noted.
+- [ ] Indexes for SQL++ created by admin/provisioning and online.
+- [ ] Tested KV using the **application account itself** and tested SQL++ with a Query Select user when supported.
+- [ ] Tested at least one **DENIED** case to verify permission boundaries on Enterprise/Capella.
+- [ ] Recorded logs/evidence of resource names, role assignments, versions, and test results; no passwords stored.
 
-### Nguồn tài liệu chính thức
+### Official Documentation Sources
 
 1. [Couchbase Server — Buckets, Scopes and Collections](https://docs.couchbase.com/server/current/learn/data/scopes-and-collections.html).
 2. [Couchbase Server — Create a Bucket](https://docs.couchbase.com/server/current/manage/manage-buckets/create-bucket.html).
 3. [Couchbase Server — Manage Scopes and Collections (UI/CLI/REST)](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
 4. [Couchbase Server — Roles and Privileges](https://docs.couchbase.com/server/current/learn/security/roles.html).
 5. [Couchbase Server — Manage Users, Groups and Roles](https://docs.couchbase.com/server/current/manage/manage-security/manage-users-and-roles.html).
-6. [Couchbase Server — RBAC REST API và giới hạn edition](https://docs.couchbase.com/server/current/rest-api/rbac.html).
+6. [Couchbase Server — RBAC REST API and Edition Limitations](https://docs.couchbase.com/server/current/rest-api/rbac.html).
 7. [Couchbase Server — SQL++ Query](https://docs.couchbase.com/server/current/n1ql/query.html).
 8. [Spring Boot — Couchbase Auto-Configuration](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 9. [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
 10. [Couchbase Java SDK — Connection Management](https://docs.couchbase.com/java-sdk/current/howtos/managing-connections.html).
 
-**Kết quả cần đạt:** người học có cấu trúc `training.commerce.orders`/`sessions` rõ ràng, dùng tài khoản ứng dụng riêng, biết quyền KV khác quyền SQL++ và kiểm chứng thực tế bằng SDK. Trên nền tảng đó có thể tiếp tục học mapping, repository, `CouchbaseTemplate`, SQL++, TTL/CAS, transaction và reactive với cấu hình bảo mật phù hợp.
+**Target outcome:** learners have a clear `training.commerce.orders`/`sessions` structure, use a dedicated application account, understand how KV permissions differ from SQL++ permissions, and verify everything via the SDK. On that foundation, you can continue learning mapping, repositories, `CouchbaseTemplate`, SQL++, TTL/CAS, transactions, and reactive APIs with an appropriate security setup.

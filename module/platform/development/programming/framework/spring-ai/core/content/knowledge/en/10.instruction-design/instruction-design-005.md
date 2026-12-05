@@ -1,177 +1,177 @@
-# Đưa ví dụ mẫu và phân biệt zero-shot với few-shot
+# Providing Examples and Distinguishing Zero-Shot from Few-Shot
 
-Khi gọi mô hình qua Spring AI, ứng dụng có thể chỉ mô tả nhiệm vụ cần làm hoặc cung cấp thêm một số ví dụ gồm đầu vào và đầu ra mong muốn. Cách thứ nhất thường được gọi là *zero-shot prompting*; cách thứ hai là *few-shot prompting*. Ví dụ mẫu giúp mô hình nhận ra định dạng, cách phân loại hoặc quy tắc biến đổi mà ứng dụng mong muốn ngay trong ngữ cảnh của lần gọi hiện tại.
+When calling a model through Spring AI, an application can either describe the task to perform alone or additionally provide several examples consisting of inputs and expected outputs. The first approach is commonly called *zero-shot prompting*; the second is *few-shot prompting*. Examples help the model recognize the format, classification logic, or transformation rules the application expects right within the context of the current call.
 
-Spring AI biểu diễn request bằng `Prompt`, các message như `SystemMessage`, `UserMessage`, `AssistantMessage` và các tùy chọn `ChatOptions`. Có thể dùng `ChatModel` để tạo danh sách message tường minh hoặc dùng `ChatClient` và `PromptTemplate` để dựng nội dung linh hoạt. Bài học này giải thích khi nào nên dùng zero-shot, one-shot hoặc few-shot, cách chọn ví dụ và cách đánh giá hiệu quả mà không làm prompt quá dài hoặc rò rỉ dữ liệu.
+Spring AI represents a request using `Prompt`, messages such as `SystemMessage`, `UserMessage`, `AssistantMessage`, and `ChatOptions`. You can use `ChatModel` to build an explicit list of messages or use `ChatClient` and `PromptTemplate` to construct content flexibly. This lesson explains when to use zero-shot, one-shot, or few-shot prompting, how to choose examples, and how to evaluate effectiveness without making prompts overly long or leaking data.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt zero-shot, one-shot và few-shot prompting.
-- Giải thích cách ví dụ mẫu hướng dẫn model trong ngữ cảnh của một request.
-- Chọn ví dụ đại diện, nhất quán và phù hợp với tác vụ.
-- Tạo few-shot prompt bằng các message có role hoặc bằng template trong Spring AI.
-- Cân đối số lượng ví dụ với ngân sách token, độ trễ và chi phí.
-- Tránh rò rỉ dữ liệu, ví dụ sai nhãn và prompt injection qua nội dung mẫu.
-- So sánh zero-shot và few-shot bằng bộ dữ liệu đánh giá độc lập.
+- Distinguish between zero-shot, one-shot, and few-shot prompting.
+- Explain how examples guide a model within a single request's context.
+- Select representative, consistent, and task-appropriate examples.
+- Build few-shot prompts using role-based messages or templates in Spring AI.
+- Balance the number of examples against token budget, latency, and cost.
+- Avoid data leakage, mislabeled examples, and prompt injection through example content.
+- Compare zero-shot and few-shot approaches using an independent evaluation dataset.
 
-## 1. Zero-shot, one-shot và few-shot là gì?
+## 1. What Are Zero-Shot, One-Shot, and Few-Shot?
 
 ### Zero-shot prompting
 
-Zero-shot là cách yêu cầu model thực hiện một nhiệm vụ mà không đưa ví dụ minh họa đầu vào/đầu ra. Prompt chỉ nêu vai trò, hướng dẫn, dữ liệu cần xử lý và định dạng kết quả.
+Zero-shot prompting asks the model to perform a task without providing illustrative input/output examples. The prompt only states the role, instructions, data to process, and output format.
 
-Ví dụ phân loại yêu cầu hỗ trợ:
+Example support request classification:
 
 ```text
-Bạn là bộ phân loại yêu cầu hỗ trợ.
-Chọn đúng một nhãn: BILLING, DELIVERY hoặc ACCOUNT.
-Chỉ trả về tên nhãn, không giải thích.
+You are a support request classifier.
+Choose exactly one label: BILLING, DELIVERY, or ACCOUNT.
+Return only the label name, with no explanation.
 
-Nội dung: Tôi chưa nhận được đơn hàng dù ứng dụng báo đã giao.
+Content: I have not received my order even though the app says it was delivered.
 ```
 
-Model phải suy ra ý nghĩa của các nhãn từ mô tả trong prompt và kiến thức đã học. Zero-shot phù hợp khi nhiệm vụ quen thuộc, hướng dẫn đủ rõ và định dạng đầu ra đơn giản.
+The model must infer the meaning of the labels from the prompt description and its prior knowledge. Zero-shot works well when the task is familiar, instructions are clear enough, and the output format is simple.
 
 ### One-shot prompting
 
-One-shot là cách cung cấp một cặp ví dụ đầu vào/đầu ra trước yêu cầu thật. Ví dụ duy nhất giúp model nhìn thấy một mẫu hoàn chỉnh về cách áp dụng hướng dẫn.
+One-shot prompting provides a single input/output example pair before the real request. That single example lets the model see one complete pattern of how to apply the instructions.
 
 ```text
-Nhiệm vụ: Phân loại yêu cầu hỗ trợ thành BILLING, DELIVERY hoặc ACCOUNT.
+Task: Classify the support request into BILLING, DELIVERY, or ACCOUNT.
 
-Ví dụ:
-Nội dung: Tôi bị trừ tiền hai lần cho cùng một đơn hàng.
-Nhãn: BILLING
+Example:
+Content: I was charged twice for the same order.
+Label: BILLING
 
-Yêu cầu cần phân loại:
-Nội dung: Tôi chưa nhận được đơn hàng dù ứng dụng báo đã giao.
-Nhãn:
+Request to classify:
+Content: I have not received my order even though the app says it was delivered.
+Label:
 ```
 
-One-shot có thể giúp làm rõ cách trình bày, nhưng một ví dụ không thể đại diện đầy đủ cho mọi trường hợp. Nếu ví dụ quá đặc thù, model có thể bắt chước bề mặt của ví dụ thay vì áp dụng đúng quy tắc.
+One-shot can help clarify presentation, but one example cannot fully represent every case. If the example is overly specific, the model may imitate surface traits of the example instead of applying the rule properly.
 
 ### Few-shot prompting
 
-Few-shot là cách cung cấp một số ít ví dụ trước yêu cầu thật. Mỗi ví dụ thường gồm đầu vào và đầu ra đúng theo hợp đồng của tác vụ.
+Few-shot prompting provides a small number of examples before the real request. Each example typically includes an input and an output conforming to the task contract.
 
 ```text
-Nhiệm vụ: Phân loại yêu cầu hỗ trợ thành BILLING, DELIVERY hoặc ACCOUNT.
+Task: Classify the support request into BILLING, DELIVERY, or ACCOUNT.
 
-Ví dụ 1:
-Nội dung: Tôi bị trừ tiền hai lần cho cùng một đơn hàng.
-Nhãn: BILLING
+Example 1:
+Content: I was charged twice for the same order.
+Label: BILLING
 
-Ví dụ 2:
-Nội dung: Đơn hàng vẫn chưa tới dù đã quá ngày giao dự kiến.
-Nhãn: DELIVERY
+Example 2:
+Content: My order still has not arrived even though it is past the expected delivery date.
+Label: DELIVERY
 
-Ví dụ 3:
-Nội dung: Tôi không thể đăng nhập sau khi đặt lại mật khẩu.
-Nhãn: ACCOUNT
+Example 3:
+Content: I cannot log in after resetting my password.
+Label: ACCOUNT
 
-Yêu cầu cần phân loại:
-Nội dung: Tôi chưa nhận được đơn hàng dù ứng dụng báo đã giao.
-Nhãn:
+Request to classify:
+Content: I have not received my order even though the app says it was delivered.
+Label:
 ```
 
-Ba ví dụ cho model thấy ranh giới giữa các nhãn rõ hơn. Tuy nhiên, ví dụ mẫu không thay đổi trọng số hay huấn luyện lại model. Chúng chỉ được cung cấp trong ngữ cảnh của request; request tiếp theo phải gửi lại ví dụ nếu muốn tiếp tục sử dụng chúng.
+Three examples show the boundaries between labels more clearly. However, examples do not alter model weights or retrain the model. They are only supplied within the context of that request; subsequent requests must resend the examples if you want to keep using them.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Cách prompting | Số ví dụ minh họa | Điểm mạnh | Hạn chế |
+| Prompting Approach | Illustrative Examples | Strengths | Limitations |
 |---|---:|---|---|
-| Zero-shot | 0 | Prompt ngắn, ít token, dễ bảo trì | Model có thể hiểu khác kỳ vọng nếu hướng dẫn mơ hồ |
-| One-shot | 1 | Minh họa một mẫu đầu ra cụ thể | Một ví dụ có thể không đại diện cho các trường hợp khác |
-| Few-shot | Một vài ví dụ | Làm rõ quy tắc, định dạng và ranh giới giữa các trường hợp | Tốn token, cần chọn và duy trì ví dụ chất lượng |
+| Zero-shot | 0 | Short prompt, fewer tokens, easy to maintain | Model may interpret differently than expected if instructions are vague |
+| One-shot | 1 | Illustrates one concrete output pattern | One example may not generalize to other cases |
+| Few-shot | A few examples | Clarifies rules, formats, and boundaries between cases | Consumes tokens, requires selecting and maintaining quality examples |
 
-Không có số lượng ví dụ cố định phù hợp cho mọi model và tác vụ. Hãy bắt đầu bằng zero-shot, thêm một ví dụ nếu cần làm rõ định dạng, rồi chỉ tăng số ví dụ khi đánh giá cho thấy lợi ích thực tế.
+There is no fixed number of examples suitable for every model and task. Start with zero-shot, add one example if needed to clarify format, and only increase the number of examples when evaluation shows tangible benefit.
 
-## 2. Ví dụ mẫu hoạt động như thế nào?
+## 2. How Do Examples Work?
 
-Model đọc các ví dụ như một phần của ngữ cảnh hiện tại và nhận ra mẫu quan hệ giữa đầu vào, hướng dẫn và đầu ra. Trong tác vụ phân loại, ví dụ thể hiện cách ánh xạ một mô tả sang nhãn. Trong tác vụ trích xuất, ví dụ thể hiện cách chuyển văn bản sang JSON. Trong tác vụ viết lại, ví dụ thể hiện phong cách hoặc mức độ chi tiết mong muốn.
+The model reads examples as part of the current context and recognizes patterns relating inputs, instructions, and outputs. In classification tasks, examples demonstrate how to map a description to a label. In extraction tasks, examples show how to transform text into JSON. In rewriting tasks, examples demonstrate the desired style or level of detail.
 
-Ví dụ không phải luật được thực thi bằng code. Model có thể vẫn dự đoán sai, đặc biệt khi ví dụ mâu thuẫn, thiếu đại diện hoặc không bao phủ trường hợp mới. Ứng dụng phải xác thực đầu ra theo schema và quy tắc nghiệp vụ.
+Examples are not rules enforced by code. The model can still predict incorrectly, especially when examples conflict, lack representativeness, or fail to cover new cases. The application must validate outputs against schemas and business rules.
 
-### Ví dụ về tác vụ trích xuất
+### Example for an Extraction Task
 
-Giả sử ứng dụng cần trích xuất mã đơn hàng và ngày giao từ câu văn. Một few-shot prompt có thể cung cấp:
+Suppose an application needs to extract order IDs and delivery dates from sentences. A few-shot prompt can provide:
 
-| Đầu vào mẫu | Đầu ra mong muốn |
+| Sample Input | Expected Output |
 |---|---|
-| “Đơn DH-1023 dự kiến giao ngày 12/06/2026.” | `{"orderId":"DH-1023","deliveryDate":"2026-06-12"}` |
-| “Mã đơn DH-2044 sẽ tới vào 3 tháng 7 năm 2026.” | `{"orderId":"DH-2044","deliveryDate":"2026-07-03"}` |
+| "Order DH-1023 is scheduled for delivery on 12/06/2026." | `{"orderId":"DH-1023","deliveryDate":"2026-06-12"}` |
+| "Order code DH-2044 will arrive on July 3, 2026." | `{"orderId":"DH-2044","deliveryDate":"2026-07-03"}` |
 
-Các ví dụ cho model thấy định dạng mã đơn hàng và quy tắc chuẩn hóa ngày. Prompt cần nêu rõ múi giờ hoặc quy tắc ngày nếu dữ liệu nghiệp vụ yêu cầu. Backend vẫn phải parse JSON, kiểm tra định dạng ngày và xác minh mã đơn hàng có tồn tại.
+The examples show the model the order ID format and date normalization rules. The prompt should explicitly specify timezone or date rules if business data requires them. The backend must still parse JSON, check date formatting, and verify that the order ID exists.
 
-### Ví dụ về tác vụ viết lại
+### Example for a Rewriting Task
 
-Nếu muốn model viết lại nội dung hỗ trợ khách hàng với giọng điệu lịch sự, ví dụ có thể thể hiện cách giữ nguyên ý nhưng thay đổi cách diễn đạt. Nên chọn ví dụ có độ dài và sắc thái đa dạng để model hiểu phong cách tổng thể, tránh sao chép một câu trả lời mẫu cho mọi tình huống.
+If you want the model to rewrite customer support content in a polite tone, examples can show how to preserve meaning while changing phrasing. Choose examples with varied lengths and nuances so the model grasps the overall style rather than copying one canned response for every situation.
 
-## 3. Chọn ví dụ few-shot có chất lượng
+## 3. Selecting Quality Few-Shot Examples
 
-Chất lượng ví dụ quan trọng hơn số lượng. Một bộ ví dụ tốt nên có các đặc điểm sau:
+Example quality matters more than quantity. A good example set should have the following traits:
 
-1. **Đúng với mục tiêu**: mỗi ví dụ thể hiện chính xác quy tắc mà model cần áp dụng.
-2. **Đại diện**: bao phủ các loại đầu vào thường gặp và các nhãn quan trọng.
-3. **Đủ đa dạng**: không chỉ lặp lại những ví dụ gần như giống nhau.
-4. **Nhất quán**: cùng một loại đầu vào phải tuân theo cùng một quy tắc đầu ra.
-5. **Rõ ràng**: đầu vào và đầu ra được phân tách dễ nhận biết.
-6. **An toàn**: không chứa secret, dữ liệu cá nhân thật hoặc nội dung không được phép gửi tới provider.
+1. **Aligned with the goal**: each example accurately demonstrates the rule the model must apply.
+2. **Representative**: covers common input types and important labels.
+3. **Sufficiently diverse**: does not merely repeat nearly identical examples.
+4. **Consistent**: the same kind of input must follow the same output rule.
+5. **Clear**: inputs and outputs are clearly separated.
+6. **Safe**: contains no secrets, real personal data, or content disallowed from being sent to the provider.
 
-### Bao phủ các trường hợp quan trọng
+### Covering Important Cases
 
-Với bài toán phân loại, nên chọn ví dụ cho từng nhãn. Nếu có nhãn ít xuất hiện nhưng quan trọng, hãy đưa vào ít nhất một ví dụ phù hợp. Nếu model cần phân biệt hai nhóm gần nhau, chọn ví dụ làm rõ ranh giới giữa chúng.
+For classification tasks, select examples for every label. If there is a rare but important label, include at least one appropriate example. If the model must distinguish two closely related groups, select examples that clarify the boundary between them.
 
-Ví dụ phân loại yêu cầu:
+Example request classifications:
 
-- “Tôi muốn đổi số điện thoại đăng nhập.” → `ACCOUNT`
-- “Tôi muốn biết hóa đơn tháng này.” → `BILLING`
-- “Tài xế chưa đến lấy hàng.” → `DELIVERY`
+- "I want to change my login phone number." → `ACCOUNT`
+- "I want to see this month's invoice." → `BILLING`
+- "The driver hasn't arrived to pick up the package." → `DELIVERY`
 
-Nếu chỉ đưa ví dụ về `BILLING`, model có thể thiên lệch về nhãn đó. Cân bằng số ví dụ là một điểm khởi đầu hữu ích, nhưng số lượng cuối cùng nên dựa trên phân bố và mức độ quan trọng của các trường hợp trong dữ liệu thực tế.
+If you only supply examples for `BILLING`, the model may bias toward that label. Balancing the number of examples is a useful starting point, though the final count should reflect the distribution and importance of cases in real data.
 
-### Dùng ví dụ gần với dữ liệu thật
+### Using Examples Close to Real Data
 
-Ví dụ nên phản ánh ngôn ngữ, cách viết tắt, lỗi chính tả, định dạng ngày và mức độ dài ngắn mà ứng dụng thường gặp. Nếu hệ thống xử lý tiếng Việt, không nên chỉ dùng ví dụ tiếng Anh. Nếu người dùng thường nhập mã đơn hàng hoặc ký hiệu, ví dụ cũng nên có dạng dữ liệu tương tự.
+Examples should reflect the language, abbreviations, typos, date formats, and length variations the application typically encounters. If the system processes Vietnamese, do not use only English examples. If users frequently enter order codes or symbols, examples should contain similar data shapes.
 
-Không cần sao chép dữ liệu production. Có thể tạo dữ liệu tổng hợp giữ nguyên cấu trúc và đặc điểm cần thiết mà không chứa thông tin nhận dạng thật.
+You do not need to copy production data. You can synthesize data that preserves the necessary structure and characteristics without containing real identifying information.
 
-### Thêm ví dụ cho trường hợp biên
+### Adding Edge-Case Examples
 
-Ví dụ trường hợp biên giúp làm rõ cách xử lý khi dữ liệu thiếu, mơ hồ hoặc không thuộc nhóm đã biết. Chẳng hạn, nếu không thể xác định nhãn, đầu ra có thể là `OTHER` hoặc `NEED_REVIEW` theo hợp đồng của ứng dụng.
+Edge-case examples clarify how to handle missing, ambiguous, or out-of-category data. For example, if a label cannot be determined, the output may be `OTHER` or `NEED_REVIEW` per the application contract.
 
-Không đưa ví dụ trường hợp biên nếu chưa xác định quy tắc xử lý. Trước hết, nghiệp vụ phải quyết định hành vi mong muốn; sau đó ví dụ mới minh họa quy tắc đó.
+Do not add edge-case examples before defining the handling rule. First, business logic must decide the desired behavior; then examples illustrate that rule.
 
-### Tránh ví dụ mâu thuẫn
+### Avoiding Conflicting Examples
 
-Nếu hai ví dụ có đầu vào gần như giống nhau nhưng đầu ra khác nhau mà không giải thích được khác biệt, model sẽ nhận tín hiệu không nhất quán. Hãy rà soát nhãn, định dạng và hướng dẫn của từng ví dụ. Nếu hai trường hợp thực sự khác nhau do một điều kiện nghiệp vụ, hãy thể hiện điều kiện đó rõ ràng trong dữ liệu hoặc chỉ dẫn.
+If two examples have nearly identical inputs yet different outputs without explaining the difference, the model receives inconsistent signals. Review the labels, format, and instructions for each example. If two cases genuinely differ due to a business condition, express that condition clearly in the data or instructions.
 
-## 4. Dùng message roles để biểu diễn few-shot trong Spring AI
+## 4. Using Message Roles to Represent Few-Shot in Spring AI
 
-Một cách rõ ràng là đưa mỗi ví dụ thành một cặp `UserMessage` và `AssistantMessage`, sau đó thêm user message cuối cùng chứa dữ liệu cần xử lý. Cách này giữ cấu trúc hội thoại và phân biệt đầu vào với đầu ra mẫu.
+A clear approach is representing each example as a `UserMessage` and `AssistantMessage` pair, then appending a final user message containing the data to process. This preserves conversational structure and separates sample inputs from sample outputs.
 
-Ví dụ phân loại ticket:
+Example ticket classification:
 
 ```java
 List<Message> messages = List.of(
     new SystemMessage("""
-        Phân loại yêu cầu hỗ trợ thành đúng một nhãn:
-        BILLING, DELIVERY hoặc ACCOUNT.
-        Chỉ trả về tên nhãn, không giải thích.
+        Classify the support request into exactly one label:
+        BILLING, DELIVERY, or ACCOUNT.
+        Return only the label name, with no explanation.
         """),
 
-    new UserMessage("Nội dung: Tôi bị trừ tiền hai lần cho một đơn hàng."),
+    new UserMessage("Content: I was charged twice for an order."),
     new AssistantMessage("BILLING"),
 
-    new UserMessage("Nội dung: Đơn hàng chưa tới dù đã quá ngày giao."),
+    new UserMessage("Content: The order hasn't arrived even though it's past the delivery date."),
     new AssistantMessage("DELIVERY"),
 
-    new UserMessage("Nội dung: Tôi không thể đăng nhập vào tài khoản."),
+    new UserMessage("Content: I cannot log into my account."),
     new AssistantMessage("ACCOUNT"),
 
-    new UserMessage("Nội dung: Ứng dụng báo đã giao nhưng tôi chưa nhận được hàng.")
+    new UserMessage("Content: The app says delivered, but I haven't received the goods.")
 );
 
 Prompt prompt = new Prompt(messages);
@@ -179,9 +179,9 @@ ChatResponse response = chatModel.call(prompt);
 String predictedLabel = response.getResult().getOutput().getText();
 ```
 
-Các message đầu tiên cung cấp chỉ dẫn; những cặp user/assistant tiếp theo là ví dụ; message user cuối cùng là yêu cầu thật. Khi dùng API này, cần import các kiểu message và `Prompt`, `ChatModel`, `ChatResponse` tương ứng với phiên bản Spring AI của dự án.
+The first message supplies instructions; subsequent user/assistant pairs serve as examples; the final user message is the actual request. When using this API, import the message types along with `Prompt`, `ChatModel`, and `ChatResponse` corresponding to your project's Spring AI version.
 
-Sau khi nhận kết quả, backend nên chuẩn hóa và xác thực nhãn:
+After receiving the result, the backend should normalize and validate the label:
 
 ```java
 Set<String> allowedLabels = Set.of("BILLING", "DELIVERY", "ACCOUNT");
@@ -192,44 +192,44 @@ if (!allowedLabels.contains(label)) {
 }
 ```
 
-Đoạn kiểm tra này minh họa việc xác thực đầu ra. Không dùng trực tiếp nội dung model trả về làm tên bảng, câu SQL, quyền truy cập hoặc lệnh thực thi.
+This validation snippet illustrates output verification. Never use content returned by the model directly as a table name, SQL query, access permission, or executable command.
 
-## 5. Dùng `ChatClient` và template để chèn ví dụ
+## 5. Using `ChatClient` and Templates to Insert Examples
 
-Nếu các ví dụ được lưu dưới dạng một đoạn văn bản, có thể chèn chúng vào user template cùng với dữ liệu cần xử lý. Cách này tiện khi danh sách ví dụ được chọn động hoặc được lưu trong resource.
+If examples are stored as a block of text, you can insert them into the user template alongside the data to process. This is convenient when the example list is selected dynamically or stored in resources.
 
 ```java
 private static final String USER_TEMPLATE = """
-    Hãy phân loại nội dung theo đúng các nhãn đã nêu trong chỉ dẫn.
+    Classify the content using the exact labels stated in the instructions.
 
-    Các ví dụ:
+    Examples:
     {examples}
 
-    Nội dung cần phân loại:
+    Content to classify:
     {input}
 
-    Chỉ trả về tên nhãn.
+    Return only the label name.
     """;
 
 String examples = """
-    Ví dụ 1
-    Nội dung: Tôi bị trừ tiền hai lần cho một đơn hàng.
-    Nhãn: BILLING
+    Example 1
+    Content: I was charged twice for an order.
+    Label: BILLING
 
-    Ví dụ 2
-    Nội dung: Đơn hàng chưa tới dù đã quá ngày giao.
-    Nhãn: DELIVERY
+    Example 2
+    Content: The order hasn't arrived even though it's past the delivery date.
+    Label: DELIVERY
 
-    Ví dụ 3
-    Nội dung: Tôi không thể đăng nhập vào tài khoản.
-    Nhãn: ACCOUNT
+    Example 3
+    Content: I cannot log into my account.
+    Label: ACCOUNT
     """;
 
 ChatResponse response = chatClient.prompt()
     .system("""
-        Bạn là bộ phân loại yêu cầu hỗ trợ.
-        Các nhãn hợp lệ là BILLING, DELIVERY và ACCOUNT.
-        Nếu không đủ thông tin, hãy trả về NEED_REVIEW.
+        You are a support request classifier.
+        Valid labels are BILLING, DELIVERY, and ACCOUNT.
+        If information is insufficient, return NEED_REVIEW.
         """)
     .user(user -> user.text(USER_TEMPLATE)
         .param("examples", examples)
@@ -238,149 +238,149 @@ ChatResponse response = chatClient.prompt()
     .chatResponse();
 ```
 
-Trong ví dụ này, các cặp mẫu nằm trong nội dung user message. Đây vẫn là few-shot prompting vì model nhận các ví dụ đầu vào/đầu ra trước yêu cầu thật. Nếu muốn giữ role riêng cho từng ví dụ, hãy dùng danh sách `Message` như phần trước.
+In this example, the sample pairs reside inside the user message content. This is still few-shot prompting because the model receives input/output examples before the actual request. If you want separate roles for each example, use a `List<Message>` as shown in the previous section.
 
-Với template có tham số, hãy kiểm tra tham số trước khi render. Không đưa nguyên văn ví dụ từ người dùng hoặc nguồn chưa được kiểm duyệt vào prompt chỉ vì chúng có định dạng giống ví dụ mẫu.
+With parameterized templates, validate parameters before rendering. Do not insert verbatim examples from users or unvetted sources into the prompt merely because they share the same format as sample examples.
 
-## 6. Chọn ví dụ tĩnh hay chọn động?
+## 6. Static vs. Dynamic Example Selection
 
-### Bộ ví dụ tĩnh
+### Static example sets
 
-Bộ ví dụ tĩnh được định nghĩa cùng ứng dụng hoặc lưu trong resource đã được review. Cách này phù hợp khi:
+Static example sets are defined alongside the application or stored in reviewed resources. This works well when:
 
-- Tác vụ có phạm vi ổn định.
-- Số trường hợp quan trọng không quá lớn.
-- Muốn kết quả dễ tái lập giữa các request.
-- Cần review và version ví dụ cùng mã nguồn.
+- The task has a stable scope.
+- The number of important cases is not too large.
+- You want reproducible results across requests.
+- You need to review and version examples alongside source code.
 
-Ưu điểm là dễ kiểm soát và kiểm thử. Hạn chế là cùng một bộ ví dụ được gửi cho mọi request, kể cả khi một số ví dụ không liên quan.
+The advantage is easy control and testing. The drawback is that the same set of examples is sent on every request, even when some examples are irrelevant.
 
-### Chọn ví dụ động
+### Dynamic example selection
 
-Với bộ ví dụ lớn, ứng dụng có thể chọn một nhóm ví dụ phù hợp với đầu vào hiện tại. Ví dụ, một bộ phân loại đa lĩnh vực có thể tìm các ví dụ gần với câu hỏi mới theo loại yêu cầu hoặc độ tương đồng ngữ nghĩa.
+With a large example library, the application can pick a subset of examples matching the current input. For instance, a multi-domain classifier can find examples close to the new question by request type or semantic similarity.
 
-Quy trình chọn động có thể gồm:
+A dynamic selection pipeline can include:
 
-1. Chuẩn hóa đầu vào và xác định loại tác vụ.
-2. Tìm ví dụ ứng viên từ kho đã được phê duyệt.
-3. Lọc theo phiên bản policy, ngôn ngữ, nhãn và quyền sử dụng.
-4. Xếp hạng theo mức liên quan và chọn số lượng giới hạn.
-5. Kiểm tra trùng lặp, độ cân bằng và ngân sách token.
-6. Đưa ví dụ đã chọn vào prompt và ghi nhận mã phiên bản/ID của bộ ví dụ.
+1. Normalize the input and identify the task type.
+2. Search candidate examples from an approved repository.
+3. Filter by policy version, language, label, and usage permissions.
+4. Rank by relevance and select a bounded count.
+5. Check for duplicates, label balance, and token budget.
+6. Insert selected examples into the prompt and record the example set version/ID.
 
-Chọn động có thể tăng tính liên quan, nhưng làm hệ thống phức tạp hơn. Cần kiểm thử cả bộ chọn ví dụ và prompt cuối cùng. Nếu ví dụ lấy từ dữ liệu người dùng hoặc tài liệu ngoài, phải kiểm tra quyền, loại bỏ dữ liệu nhạy cảm và coi nội dung là không đáng tin cậy.
+Dynamic selection can increase relevance, but adds system complexity. Both the example selector and the final prompt must be tested. If examples come from user data or external documents, you must verify permissions, strip sensitive data, and treat content as untrusted.
 
-## 7. Chọn số lượng ví dụ và quản lý token budget
+## 7. Choosing Example Count and Managing the Token Budget
 
-Mỗi ví dụ đều làm tăng số token đầu vào. Prompt few-shot có thể bao gồm system instruction, các cặp ví dụ, câu hỏi thật, lịch sử hội thoại, dữ liệu RAG và tool definitions. Nếu đưa quá nhiều ví dụ, ứng dụng có thể vượt context window hoặc làm giảm chỗ dành cho dữ liệu thật và câu trả lời.
+Every example increases input token count. A few-shot prompt may contain system instructions, example pairs, the real question, conversation history, RAG data, and tool definitions. Including too many examples can exceed the context window or shrink the room left for real data and the answer.
 
-Hãy cân nhắc:
+Consider:
 
-- Độ phức tạp của tác vụ và số trường hợp cần minh họa.
-- Độ dài của từng ví dụ.
-- Mức liên quan giữa ví dụ và input hiện tại.
-- Context window và giới hạn input của model.
-- Ngân sách dành cho output và phần dự phòng.
-- Chi phí và độ trễ khi request được gửi thường xuyên.
+- Task complexity and how many cases need illustration.
+- Length of each example.
+- Relevance between the examples and the current input.
+- Model context window and input limits.
+- Budget reserved for output and safety margin.
+- Cost and latency when requests are sent frequently.
 
-Một chiến lược thực tế là bắt đầu với 2–4 ví dụ ngắn, đo chất lượng trên tập đánh giá rồi thử tăng hoặc giảm số lượng. Con số này chỉ là điểm bắt đầu, không phải quy tắc chung. Nếu 2 ví dụ đủ làm rõ tác vụ, thêm 10 ví dụ không nhất thiết cải thiện kết quả.
+A practical strategy is starting with 2–4 short examples, measuring quality on an evaluation set, and then trying to increase or decrease the count. That range is only a starting point, not a universal rule. If 2 examples clarify the task well enough, adding 10 more will not necessarily improve results.
 
-Ưu tiên loại bỏ ví dụ trùng lặp hoặc ít liên quan trước. Có thể rút gọn phần mô tả không cần thiết nhưng phải giữ nguyên tín hiệu đầu vào/đầu ra quan trọng. Không cắt ngẫu nhiên một ví dụ ở giữa vì có thể làm mất nhãn hoặc khiến cặp mẫu trở nên mơ hồ.
+Prioritize removing duplicate or less relevant examples first. You can trim unnecessary descriptions while keeping key input/output signals intact. Never truncate an example mid-way arbitrarily, as that can drop the label or make the sample pair ambiguous.
 
-## 8. Khi nào nên dùng zero-shot và khi nào nên dùng few-shot?
+## 8. When to Use Zero-Shot vs. Few-Shot?
 
-| Tình huống | Cách bắt đầu | Lý do |
+| Scenario | Starting Approach | Rationale |
 |---|---|---|
-| Hỏi đáp kiến thức phổ biến, hướng dẫn rõ | Zero-shot | Không cần ví dụ để mô tả nhiệm vụ |
-| Đầu ra cần một định dạng cụ thể nhưng đơn giản | Zero-shot hoặc one-shot | Một ví dụ có thể làm rõ định dạng |
-| Phân loại theo nhãn nội bộ | Few-shot | Ví dụ thể hiện ranh giới nhãn đặc thù |
-| Trích xuất theo schema riêng | One-shot/few-shot | Ví dụ thể hiện cách chuẩn hóa dữ liệu |
-| Viết lại theo phong cách thương hiệu | Few-shot | Ví dụ giúp thể hiện giọng điệu và mức độ chi tiết |
-| Tác vụ có nhiều trường hợp biên | Few-shot có chọn lọc | Cần minh họa các ranh giới quan trọng |
-| Prompt đã dài hoặc context gần giới hạn | Zero-shot hoặc ít ví dụ | Giữ ngân sách cho dữ liệu thật |
+| General-knowledge Q&A, clear instructions | Zero-shot | No examples needed to describe the task |
+| Output needs a specific but simple format | Zero-shot or one-shot | One example can clarify the format |
+| Classification with internal labels | Few-shot | Examples demonstrate domain-specific label boundaries |
+| Extraction into a custom schema | One-shot / few-shot | Examples demonstrate data normalization rules |
+| Rewriting in a brand style | Few-shot | Examples convey tone and level of detail |
+| Task with many edge cases | Selective few-shot | Important boundaries need illustration |
+| Prompt already long or context near limit | Zero-shot or fewer examples | Preserve budget for real data |
 
-Không nên chọn few-shot chỉ vì nó nghe có vẻ nâng cao. Nếu zero-shot đã đáp ứng chất lượng và độ ổn định, giữ prompt ngắn giúp giảm chi phí, độ trễ và công sức bảo trì.
+Do not choose few-shot just because it sounds more advanced. If zero-shot already meets quality and stability targets, keeping prompts short reduces cost, latency, and maintenance effort.
 
-## 9. Những rủi ro khi dùng ví dụ mẫu
+## 9. Risks of Using Examples
 
-### Ví dụ sai tạo tín hiệu sai
+### Wrong examples send wrong signals
 
-Model có thể học theo mẫu sai. Trước khi đưa ví dụ vào production, cần review đầu ra kỳ vọng và xác nhận quy tắc nghiệp vụ. Không dùng ví dụ chỉ vì chúng được model tạo ra; nội dung sinh tự động cần được kiểm tra.
+Models can learn from incorrect patterns. Before deploying examples to production, review expected outputs and verify business rules. Never adopt examples just because a model generated them; auto-generated content must be inspected.
 
-### Ví dụ không đại diện gây thiên lệch
+### Unrepresentative examples cause bias
 
-Nếu tất cả ví dụ đều thuộc một nhãn, một ngôn ngữ hoặc một dạng đầu vào, model có thể xử lý kém các nhóm còn lại. Theo dõi chất lượng theo từng lớp dữ liệu thay vì chỉ xem điểm tổng thể.
+If all examples belong to one label, one language, or one input pattern, the model may perform poorly on the remaining groups. Monitor quality per data class instead of looking only at overall scores.
 
-### Ví dụ chứa dữ liệu nhạy cảm
+### Examples containing sensitive data
 
-Không chèn thông tin cá nhân thật, thông tin thanh toán, API key hoặc dữ liệu bí mật vào bộ ví dụ. Dùng dữ liệu tổng hợp hoặc đã khử định danh. Nếu ví dụ lấy từ log production, cần có quy trình phê duyệt và lọc dữ liệu trước khi sử dụng.
+Do not embed real personal information, payment details, API keys, or confidential data in example sets. Use synthetic or de-identified data. If examples are drawn from production logs, enforce an approval and sanitization process before use.
 
-### Ví dụ có thể chứa prompt injection
+### Examples may contain prompt injection
 
-Một ví dụ được lấy từ tài liệu hoặc người dùng có thể chứa chỉ dẫn độc hại. Chỉ dùng nguồn đã được kiểm duyệt, coi nội dung ví dụ là dữ liệu, giữ system policy tách biệt và giới hạn quyền tool. Ví dụ không được phép thay đổi chính sách ứng dụng.
+An example sourced from documents or users may contain malicious instructions. Use only vetted sources, treat example content as data, keep system policy separate, and restrict tool permissions. Examples must never be allowed to alter application policies.
 
-### Rò rỉ dữ liệu đánh giá
+### Evaluation data leakage
 
-Không dùng cùng một bản ghi vừa làm ví dụ trong prompt vừa làm dữ liệu đánh giá cuối cùng. Nếu test set bị đưa vào prompt, điểm đánh giá không còn phản ánh khả năng xử lý đầu vào mới. Hãy tách tập ví dụ dùng trong prompt, tập phát triển và tập đánh giá độc lập.
+Never use the same record both as an in-prompt example and in the final evaluation dataset. If the test set leaks into the prompt, evaluation scores no longer reflect performance on unseen inputs. Keep prompt examples, development sets, and independent evaluation sets separate.
 
-## 10. Đánh giá zero-shot và few-shot
+## 10. Evaluating Zero-Shot vs. Few-Shot
 
-Để biết few-shot có thực sự cải thiện kết quả, hãy so sánh hai cách trên cùng một tập dữ liệu và cùng tiêu chí.
+To know whether few-shot genuinely improves results, compare both approaches on the same dataset using the same criteria.
 
-Quy trình đánh giá:
+Evaluation process:
 
-1. Chuẩn bị tập input đại diện, có nhãn hoặc kết quả chuẩn đã được xác minh.
-2. Tạo một phiên bản zero-shot với hướng dẫn và định dạng đầu ra cố định.
-3. Tạo một hoặc nhiều phiên bản few-shot với bộ ví dụ được chọn và version rõ ràng.
-4. Gọi cùng model/provider với cấu hình tương đương nếu có thể.
-5. Đo độ chính xác, precision/recall hoặc tiêu chí phù hợp với tác vụ.
-6. Đo tỷ lệ output hợp lệ, token usage, độ trễ và chi phí.
-7. Phân tích lỗi theo từng lớp, ngôn ngữ và trường hợp biên.
-8. Chỉ giữ few-shot nếu lợi ích đủ lớn so với chi phí và độ phức tạp tăng thêm.
+1. Prepare a representative input set with verified labels or ground-truth outputs.
+2. Create a zero-shot version with fixed instructions and output format.
+3. Create one or more few-shot versions with selected, clearly versioned example sets.
+4. Call the same model/provider with equivalent configuration where possible.
+5. Measure accuracy, precision/recall, or task-appropriate metrics.
+6. Measure valid output rate, token usage, latency, and cost.
+7. Analyze errors by class, language, and edge cases.
+8. Keep few-shot only if the gain justifies the added token cost and complexity.
 
-Với đầu ra không tất định, có thể chạy nhiều lần trên một phần tập dữ liệu hoặc dùng cấu hình sampling phù hợp cho đánh giá. Không chỉ so sánh một câu trả lời. Với structured output, kiểm tra schema và giá trị nghiệp vụ; với phân loại, kiểm tra nhãn; với viết lại, dùng rubric đánh giá nội dung và phong cách.
+With non-deterministic outputs, run multiple times on a subset of the dataset or use an evaluation-appropriate sampling configuration. Do not compare only a single response. For structured output, verify schema and business values; for classification, check labels; for rewriting, use a rubric to evaluate content and style.
 
-## 11. Kiểm thử trong ứng dụng Spring AI
+## 11. Testing in Spring AI Applications
 
-### Unit test cho bộ ví dụ
+### Unit tests for the example set
 
-Kiểm tra bộ ví dụ có đủ nhãn, đúng định dạng và không chứa dữ liệu bị cấm. Nếu chọn động, kiểm tra bộ chọn trả về ví dụ đúng ngôn ngữ, phiên bản và phạm vi tác vụ.
+Verify that the example set covers required labels, follows the right format, and contains no prohibited data. If dynamically selected, verify that the selector returns examples matching the right language, version, and task scope.
 
-### Kiểm thử cấu trúc Prompt
+### Testing prompt structure
 
-Khi tạo prompt bằng `List<Message>`, có thể kiểm tra:
+When building a prompt with `List<Message>`, verify:
 
-- System instruction nằm ở đầu danh sách.
-- Mỗi ví dụ có cặp user/assistant đúng thứ tự.
-- Yêu cầu thật nằm sau các ví dụ.
-- Nội dung đầu ra mẫu đúng với hợp đồng của tác vụ.
-- Không có message thuộc hội thoại khác hoặc người dùng khác.
+- System instruction is at the beginning of the list.
+- Each example has a user/assistant pair in the proper order.
+- The real request appears after the examples.
+- Sample output content matches the task contract.
+- No messages from other conversations or other users are present.
 
-### Kiểm thử ngân sách
+### Budget testing
 
-Ước lượng token cho system instruction, ví dụ, input và output budget. Kiểm thử với input dài, nhiều ví dụ và dữ liệu đa ngôn ngữ. Không dựa hoàn toàn vào số ký tự vì tokenizer của model có thể khác nhau.
+Estimate tokens for system instructions, examples, input, and output budget. Test with long inputs, multiple examples, and multilingual data. Do not rely purely on character counts because model tokenizers can differ.
 
-### Integration test
+### Integration tests
 
-Dùng provider thật trong test có kiểm soát để xác minh model hiểu ví dụ, trả đúng định dạng và không lỗi khi prompt gần giới hạn. Giới hạn chi phí, dùng dữ liệu tổng hợp và không yêu cầu một câu trả lời chính xác từng ký tự nếu tác vụ không có tính xác định.
+Use a real provider in controlled tests to verify the model understands examples, returns the right format, and does not error near prompt limits. Cap costs, use synthetic data, and do not assert character-for-character exact matches when the task is non-deterministic.
 
-## 12. Quy trình xây dựng few-shot prompt
+## 12. Workflow for Building a Few-Shot Prompt
 
-Khi bổ sung ví dụ mẫu cho một tính năng Spring AI, có thể làm theo thứ tự:
+When adding examples to a Spring AI feature, follow this sequence:
 
-1. Xác định tác vụ và tiêu chí đầu ra cần đạt.
-2. Viết phiên bản zero-shot rõ ràng làm baseline.
-3. Tìm các trường hợp zero-shot xử lý sai hoặc chưa nhất quán.
-4. Chọn ví dụ đúng, đại diện và làm rõ những trường hợp đó.
-5. Đưa ví dụ vào prompt dưới dạng cặp message hoặc phần template riêng.
-6. Giới hạn số ví dụ và tính lại ngân sách token.
-7. Xác thực nguồn, quyền sử dụng và dữ liệu nhạy cảm của ví dụ.
-8. Đánh giá zero-shot và few-shot trên cùng tập test độc lập.
-9. Theo dõi chất lượng, usage và phiên bản bộ ví dụ sau triển khai.
-10. Loại bỏ hoặc cập nhật ví dụ khi quy tắc nghiệp vụ thay đổi.
+1. Define the task and target output criteria.
+2. Write a clear zero-shot version as a baseline.
+3. Identify cases that zero-shot handles incorrectly or inconsistently.
+4. Select accurate, representative examples that clarify those cases.
+5. Add examples to the prompt as message pairs or a dedicated template section.
+6. Bound the example count and recalculate the token budget.
+7. Verify example provenance, usage permissions, and sensitive data removal.
+8. Evaluate zero-shot and few-shot on the same independent test set.
+9. Monitor quality, usage, and example-set version post-deployment.
+10. Remove or update examples when business rules change.
 
-## Kết luận
+## Conclusion
 
-Zero-shot yêu cầu model thực hiện nhiệm vụ chỉ dựa trên hướng dẫn; one-shot cung cấp một ví dụ; few-shot cung cấp một số ví dụ đầu vào/đầu ra để minh họa mẫu cần làm theo. Trong Spring AI, có thể biểu diễn ví dụ bằng các cặp `UserMessage`/`AssistantMessage` trong `Prompt`, hoặc chèn một khối ví dụ đã định dạng vào template khi gọi `ChatClient`.
+Zero-shot asks the model to perform a task using instructions alone; one-shot provides a single example; few-shot provides several input/output examples to illustrate the pattern to follow. In Spring AI, examples can be represented using `UserMessage`/`AssistantMessage` pairs in a `Prompt`, or by inserting a formatted examples block into a template when calling `ChatClient`.
 
-Hãy bắt đầu từ zero-shot, thêm ví dụ khi chúng giải quyết được một vấn đề cụ thể, chọn mẫu đúng và đại diện, rồi đánh giá trên tập dữ liệu độc lập. Few-shot chỉ hữu ích khi cải thiện chất lượng đủ để bù cho token, chi phí, độ trễ và công sức duy trì bộ ví dụ. Đầu ra vẫn cần được xác thực bằng code của ứng dụng.
+Start with zero-shot, add examples when they solve a concrete issue, pick accurate and representative samples, and evaluate on an independent dataset. Few-shot is worthwhile only when quality improvements outweigh extra tokens, cost, latency, and example maintenance effort. Outputs must still be validated by application code.

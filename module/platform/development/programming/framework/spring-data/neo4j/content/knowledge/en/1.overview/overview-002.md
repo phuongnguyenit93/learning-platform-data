@@ -1,26 +1,26 @@
-# Vai trò của Neo4j, Neo4j Java Driver, Spring Data và Spring Boot
+# Roles of Neo4j, Neo4j Java Driver, Spring Data, and Spring Boot
 
-Khi xây dựng ứng dụng Java lưu trữ dữ liệu dạng đồ thị, ta thường gặp bốn thành phần: **Neo4j**, **Neo4j Java Driver**, **Spring Data Neo4j** và **Spring Boot**. Chúng phối hợp với nhau nhưng đảm nhiệm những công việc khác nhau. Hiểu rõ ranh giới này giúp chọn đúng API, tổ chức mã nguồn dễ bảo trì và kiểm soát tốt truy vấn, ánh xạ dữ liệu cũng như transaction.
+When building a Java application that stores graph data, we commonly encounter four components: **Neo4j**, **Neo4j Java Driver**, **Spring Data Neo4j**, and **Spring Boot**. They work together, yet each handles distinct responsibilities. Understanding these boundaries helps you choose the right API, organize maintainable code, and maintain solid control over queries, data mapping, and transactions.
 
-Bài học đặt bốn thành phần trong cùng một kiến trúc, giải thích dữ liệu đi qua các lớp như thế nào và minh họa cách một ứng dụng Spring Boot truy cập đồ thị Neo4j.
+This lesson places all four components within a single architecture, explains how data flows across layers, and illustrates how a Spring Boot application accesses a Neo4j graph.
 
-## 1. Neo4j: nơi lưu trữ và xử lý dữ liệu đồ thị
+## 1. Neo4j: Where Graph Data Is Stored and Processed
 
-**Neo4j là hệ quản trị cơ sở dữ liệu đồ thị (graph database)**. Nó lưu dữ liệu theo mô hình property graph, gồm ba khái niệm chính:
+**Neo4j is a graph database management system.** It stores data using the property graph model, consisting of three main concepts:
 
-- **Node (nút):** biểu diễn một thực thể, chẳng hạn `Person`, `Movie` hoặc `Company`.
-- **Relationship (quan hệ):** nối các node, có kiểu và có hướng, chẳng hạn `ACTED_IN`, `WORKS_FOR` hoặc `KNOWS`.
-- **Property (thuộc tính):** các cặp khóa và giá trị gắn với node hoặc relationship, chẳng hạn `name`, `released` hay `since`.
+- **Node:** represents an entity, such as `Person`, `Movie`, or `Company`.
+- **Relationship:** connects nodes, has a type and a direction, such as `ACTED_IN`, `WORKS_FOR`, or `KNOWS`.
+- **Property:** key-value pairs attached to a node or relationship, such as `name`, `released`, or `since`.
 
-Ví dụ, một người tham gia diễn xuất trong một bộ phim có thể được biểu diễn như sau:
+For example, a person acting in a movie can be represented as follows:
 
 ```text
-(Person {name: "Lan"})-[:ACTED_IN {role: "Mai"}]->(Movie {title: "Mùa hè"})
+(Person {name: "Lan"})-[:ACTED_IN {role: "Mai"}]->(Movie {title: "Summer"})
 ```
 
-Mô hình này thể hiện trực tiếp cả thực thể lẫn mối liên hệ giữa chúng. Khi truy vấn các kết nối nhiều bước, ứng dụng có thể đi theo relationship thay vì phải tự ghép nhiều bảng bằng khóa ngoại.
+This model directly expresses both entities and the links between them. When querying multi-hop connections, the application can traverse relationships instead of manually joining multiple tables using foreign keys.
 
-Neo4j cung cấp ngôn ngữ truy vấn **Cypher** để tạo, đọc, cập nhật và xóa dữ liệu. Ví dụ:
+Neo4j provides the **Cypher** query language to create, read, update, and delete data. For example:
 
 ```cypher
 MATCH (p:Person)-[:ACTED_IN]->(m:Movie)
@@ -28,22 +28,22 @@ WHERE p.name = $name
 RETURN m.title AS title
 ```
 
-Truy vấn trên tìm các node `Movie` được nối từ node `Person` qua relationship `ACTED_IN`. `$name` là tham số, được truyền riêng với câu truy vấn.
+The query above finds `Movie` nodes connected from a `Person` node via an `ACTED_IN` relationship. `$name` is a parameter passed separately from the query string.
 
-Neo4j chịu trách nhiệm lưu trữ đồ thị, thực thi Cypher, quản lý chỉ mục và constraint, đồng thời bảo đảm transaction ở phía cơ sở dữ liệu. Nó không tự biết các lớp Java trong ứng dụng có ý nghĩa gì. Việc chuyển đổi giữa mô hình đồ thị và đối tượng Java thuộc về các thư viện phía ứng dụng như Neo4j Java Driver và Spring Data Neo4j.
+Neo4j is responsible for storing the graph, executing Cypher, managing indexes and constraints, and guaranteeing transactions on the database side. It has no built-in knowledge of what Java classes in the application mean. Converting between the graph model and Java objects belongs to application-side libraries such as Neo4j Java Driver and Spring Data Neo4j.
 
-## 2. Neo4j Java Driver: kết nối từ Java đến Neo4j
+## 2. Neo4j Java Driver: Connecting from Java to Neo4j
 
-**Neo4j Java Driver là thư viện Java chính thức để ứng dụng giao tiếp với máy chủ Neo4j.** Driver sử dụng giao thức Bolt, quản lý kết nối và cung cấp API để gửi Cypher, truyền tham số, nhận kết quả cũng như làm việc với transaction.
+**Neo4j Java Driver is the official Java library for applications to communicate with a Neo4j server.** The Driver uses the Bolt protocol, manages connections, and provides APIs to send Cypher, pass parameters, receive results, and work with transactions.
 
-Driver cung cấp các đối tượng quan trọng:
+The Driver provides key objects:
 
-- `Driver` đại diện cho cấu hình kết nối và connection pool. Trong ứng dụng thông thường, tạo một Driver dùng chung trong suốt vòng đời ứng dụng.
-- `Session` là ngữ cảnh làm việc với cơ sở dữ liệu. Tạo session cho một đơn vị công việc rồi đóng session khi hoàn tất; không chia sẻ một session giữa nhiều luồng đồng thời.
-- `Transaction` cho phép gom nhiều câu lệnh vào một đơn vị commit hoặc rollback. Driver cũng hỗ trợ các cách chạy transaction tiện lợi như transaction tự quản lý và transaction tự động commit.
-- `Record`, `Value` và `Result` biểu diễn dữ liệu trả về. Khi dùng Driver trực tiếp, lập trình viên tự đọc các giá trị và chuyển chúng thành kiểu dữ liệu của ứng dụng.
+- `Driver` represents the connection configuration and connection pool. In a typical application, create one shared Driver for the lifetime of the application.
+- `Session` is the working context with the database. Create a session for a unit of work and close it when done; do not share a single session concurrently across multiple threads.
+- `Transaction` allows grouping multiple statements into a single commit or rollback unit. The Driver also supports convenient ways to execute transactions, such as managed transactions and auto-commit transactions.
+- `Record`, `Value`, and `Result` represent returned data. When using the Driver directly, developers manually read values and convert them into application data types.
 
-Ví dụ truy vấn trực tiếp bằng Driver:
+Example of querying directly with the Driver:
 
 ```java
 try (Session session = driver.session()) {
@@ -58,26 +58,26 @@ try (Session session = driver.session()) {
 }
 ```
 
-Trong ví dụ này, `driver` là một đối tượng `org.neo4j.driver.Driver` đã được cấu hình. Session được đóng tự động nhờ `try-with-resources`; tham số `personName` được truyền riêng để tránh ghép dữ liệu người dùng trực tiếp vào chuỗi Cypher.
+In this example, `driver` is a configured `org.neo4j.driver.Driver` instance. The session is closed automatically via `try-with-resources`; the `personName` parameter is passed separately to avoid concatenating user input directly into the Cypher string.
 
-Driver tập trung vào giao tiếp và kết quả ở mức thấp. Nó không tự cung cấp mô hình repository của Spring Data, không tự biến mọi node thành entity Java theo annotation `@Node`, và không tự áp dụng các quy ước nghiệp vụ của ứng dụng. Nếu dùng Driver trực tiếp, nhóm phát triển phải tự tổ chức việc ánh xạ kết quả, quản lý ranh giới transaction và xử lý vòng đời tài nguyên.
+The Driver focuses on low-level communication and results. It does not provide Spring Data's repository model, does not automatically turn nodes into Java entities via `@Node` annotations, and does not enforce application business conventions. If using the Driver directly, the development team must organize result mapping, manage transaction boundaries, and handle resource lifecycles themselves.
 
-## 3. Spring Data Neo4j: ánh xạ đồ thị vào mô hình Java
+## 3. Spring Data Neo4j: Mapping the Graph to a Java Model
 
-**Spring Data Neo4j (SDN) là lớp tích hợp Spring Data dành cho Neo4j.** SDN xây dựng trên Neo4j Java Driver và bổ sung cơ chế ánh xạ đối tượng (Object Graph Mapping – OGM), repository, truy vấn theo phương thức và các API truy cập dữ liệu theo phong cách Spring.
+**Spring Data Neo4j (SDN) is the Spring Data integration layer for Neo4j.** SDN builds on top of the Neo4j Java Driver and adds Object Graph Mapping (OGM), repositories, derived query methods, and Spring-style data access APIs.
 
-SDN giúp ứng dụng làm việc với các lớp miền (domain classes) thay vì phải chuyển từng `Record` thành đối tượng bằng tay. Một số annotation thường dùng:
+SDN lets the application work with domain classes instead of manually converting each `Record` into an object. Some commonly used annotations:
 
-| Annotation | Vai trò |
+| Annotation | Role |
 |---|---|
-| `@Node` | Đánh dấu lớp Java được ánh xạ thành node; có thể chỉ định label của node. |
-| `@Id` | Khai báo thuộc tính định danh của entity. |
-| `@GeneratedValue` | Yêu cầu cơ chế sinh giá trị định danh được cấu hình cho entity. |
-| `@Relationship` | Khai báo quan hệ giữa các node, gồm kiểu quan hệ và hướng. |
-| `@RelationshipProperties` | Đánh dấu lớp mô tả các thuộc tính nằm trên relationship. |
-| `@TargetNode` | Chỉ định node đích trong lớp mô tả relationship. |
+| `@Node` | Marks a Java class mapped to a node; can specify node labels. |
+| `@Id` | Declares the identifier property of the entity. |
+| `@GeneratedValue` | Requests a configured identifier generation mechanism for the entity. |
+| `@Relationship` | Declares a relationship between nodes, including relationship type and direction. |
+| `@RelationshipProperties` | Marks a class describing properties located on a relationship. |
+| `@TargetNode` | Specifies the target node inside a relationship properties class. |
 
-Ví dụ mô hình hóa người và phim:
+Example modeling people and movies:
 
 ```java
 @Node("Person")
@@ -102,11 +102,11 @@ public class Movie {
 }
 ```
 
-Ở đây, `Person` và `Movie` tương ứng với hai loại node. Trường `movies` mô tả các relationship `ACTED_IN` đi ra từ node `Person`. Khi mô hình quan hệ có thuộc tính riêng, chẳng hạn vai diễn hoặc ngày bắt đầu, có thể dùng `@RelationshipProperties` kết hợp `@TargetNode` để biểu diễn dữ liệu trên chính relationship.
+Here, `Person` and `Movie` correspond to two node types. The `movies` field describes outgoing `ACTED_IN` relationships from the `Person` node. When a relationship model has its own properties, such as a role or start date, `@RelationshipProperties` combined with `@TargetNode` can be used to represent data on the relationship itself.
 
-### Repository và truy vấn Cypher
+### Repositories and Cypher Queries
 
-SDN cung cấp repository để thực hiện các thao tác phổ biến. Ví dụ:
+SDN provides repositories to perform common operations. For example:
 
 ```java
 public interface PersonRepository extends Neo4jRepository<Person, Long> {
@@ -121,20 +121,20 @@ public interface PersonRepository extends Neo4jRepository<Person, Long> {
 }
 ```
 
-`Neo4jRepository<Person, Long>` cung cấp các thao tác như lưu, tìm theo ID, lấy danh sách và xóa entity. Phương thức `findByName` minh họa query derivation: SDN suy ra truy vấn từ tên phương thức và thuộc tính của entity. Với truy vấn cần diễn đạt rõ cấu trúc đồ thị, `@Query` cho phép viết Cypher trực tiếp và ánh xạ kết quả về kiểu trả về phù hợp.
+`Neo4jRepository<Person, Long>` provides operations such as saving, finding by ID, listing, and deleting entities. The `findByName` method illustrates query derivation: SDN derives the query from the method name and entity properties. For queries that need to explicitly express the graph structure, `@Query` allows writing Cypher directly and mapping results to the appropriate return type.
 
-Ngoài repository, SDN còn cung cấp:
+In addition to repositories, SDN provides:
 
-- **`Neo4jTemplate`:** API thao tác với entity theo cách có kiểm soát hơn, hữu ích khi cần các thao tác lưu, đọc hoặc xóa mà repository không diễn đạt thuận tiện.
-- **`Neo4jClient`:** API làm việc trực tiếp với Cypher và kết quả dạng record, hữu ích cho truy vấn tùy chỉnh, projection hoặc kết quả không tương ứng với một entity đầy đủ.
+- **`Neo4jTemplate`:** an API for working with entities with finer control, useful when you need save, read, or delete operations that repositories do not express conveniently.
+- **`Neo4jClient`:** an API for working directly with Cypher and record-shaped results, useful for custom queries, projections, or results that do not correspond to a full entity.
 
-Có thể chọn mức trừu tượng phù hợp cho từng trường hợp: repository cho thao tác miền phổ biến, `@Query` cho truy vấn Cypher gắn với repository, `Neo4jTemplate` hoặc `Neo4jClient` cho các luồng truy cập dữ liệu linh hoạt hơn.
+You can choose the appropriate level of abstraction for each case: repositories for common domain operations, `@Query` for Cypher queries attached to a repository, and `Neo4jTemplate` or `Neo4jClient` for more flexible data access flows.
 
-## 4. Spring Boot: cấu hình và khởi chạy các thành phần
+## 4. Spring Boot: Configuring and Bootstrapping Components
 
-**Spring Boot giúp tạo và cấu hình ứng dụng Spring với ít cấu hình thủ công.** Khi thêm starter `spring-boot-starter-data-neo4j`, Boot có thể tự cấu hình các thành phần kết nối và tích hợp cần thiết dựa trên dependency, cấu hình ứng dụng và các bean hiện có.
+**Spring Boot helps create and configure Spring applications with minimal manual setup.** When adding the `spring-boot-starter-data-neo4j` starter, Boot can auto-configure the necessary connection and integration components based on dependencies, application configuration, and existing beans.
 
-Starter thường được khai báo trong Maven như sau:
+The starter is typically declared in Maven as follows:
 
 ```xml
 <dependency>
@@ -143,9 +143,9 @@ Starter thường được khai báo trong Maven như sau:
 </dependency>
 ```
 
-Khai báo này đưa Spring Data Neo4j và các dependency cần thiết, trong đó có Neo4j Java Driver tương thích với bộ phiên bản do Spring Boot quản lý, vào ứng dụng. Khi dùng Spring Boot dependency management, thông thường không cần tự chọn phiên bản riêng cho từng thư viện trong nhóm này.
+This declaration brings Spring Data Neo4j and its required dependencies—including a Neo4j Java Driver version compatible with Spring Boot's managed dependency versions—into the application. When using Spring Boot dependency management, you normally do not need to manually specify individual versions for libraries in this group.
 
-Thông tin kết nối có thể đặt trong `application.properties`:
+Connection details can be placed in `application.properties`:
 
 ```properties
 spring.neo4j.uri=bolt://localhost:7687
@@ -153,41 +153,41 @@ spring.neo4j.authentication.username=neo4j
 spring.neo4j.authentication.password=${NEO4J_PASSWORD}
 ```
 
-Trong ví dụ, URI trỏ đến máy chủ Neo4j có thể truy cập từ ứng dụng. Mật khẩu được lấy từ biến môi trường để tránh đưa thông tin bí mật vào mã nguồn. Môi trường triển khai thực tế cần cấu hình URI, cơ chế xác thực và bảo vệ kết nối phù hợp với hạ tầng.
+In this example, the URI points to a Neo4j server reachable from the application. The password is read from an environment variable to avoid putting secrets in source code. Actual deployment environments must configure URIs, authentication mechanisms, and connection security appropriate for the infrastructure.
 
-Khi khởi động, Spring Boot có thể dựa trên cấu hình để tạo và quản lý vòng đời `Driver`, thiết lập tích hợp Spring Data Neo4j, phát hiện repository và cung cấp transaction manager tương ứng. Ứng dụng vì thế có thể inject `PersonRepository` hoặc các API như `Neo4jClient` vào service mà không phải tự tạo và đóng Driver trong từng request.
+At startup, Spring Boot can use this configuration to create and manage the `Driver` lifecycle, set up Spring Data Neo4j integration, discover repositories, and provide the corresponding transaction manager. The application can therefore inject `PersonRepository` or APIs like `Neo4jClient` into services without manually creating and closing a Driver on every request.
 
-Spring Boot không thay Neo4j, không thực thi Cypher thay cho cơ sở dữ liệu và cũng không thay thế vai trò ánh xạ của SDN. Vai trò của Boot là kết nối các thành phần trong ứng dụng, quản lý cấu hình và vòng đời bean theo hệ sinh thái Spring.
+Spring Boot does not replace Neo4j, does not execute Cypher on behalf of the database, and does not replace SDN's mapping role. Boot's role is to wire components together in the application and manage configuration and bean lifecycles according to the Spring ecosystem.
 
-## 5. Bốn thành phần phối hợp như thế nào?
+## 5. How Do the Four Components Work Together?
 
-Kiến trúc tổng quát có thể hình dung như sau:
+The overall architecture can be visualized as follows:
 
 ```mermaid
 flowchart TB
-    A[Controller / API] --> B[Service - nghiệp vụ]
+    A[Controller / API] --> B[Service - business logic]
     B --> C[Spring Data Neo4j\nRepository / Template / Client]
     C --> D[Neo4j Java Driver]
     D -->|Bolt + Cypher| E[Neo4j Database]
-    F[Spring Boot\nAuto-configuration / Bean lifecycle] -. cấu hình và quản lý .-> C
-    F -. cấu hình và quản lý .-> D
+    F[Spring Boot\nAuto-configuration / Bean lifecycle] -. configures and manages .-> C
+    F -. configures and manages .-> D
 ```
 
-Một luồng đọc dữ liệu thường diễn ra theo các bước:
+A data read flow typically unfolds in the following steps:
 
-1. Controller nhận yêu cầu từ phía gọi API và chuyển dữ liệu cần thiết cho service.
-2. Service thực hiện quy tắc nghiệp vụ, sau đó gọi repository, template hoặc client.
-3. Spring Data Neo4j tạo hoặc thực thi truy vấn phù hợp, dùng metadata entity để ánh xạ dữ liệu khi cần.
-4. Neo4j Java Driver gửi Cypher và tham số đến Neo4j qua kết nối Bolt.
-5. Neo4j thực thi truy vấn trên đồ thị và trả kết quả cho Driver.
-6. Driver chuyển kết quả cho SDN; SDN ánh xạ kết quả thành entity hoặc projection theo API được sử dụng.
-7. Service xử lý kết quả và trả dữ liệu về controller.
+1. The controller receives a request from the API caller and passes the necessary data to the service.
+2. The service enforces business rules, then calls a repository, template, or client.
+3. Spring Data Neo4j builds or executes the appropriate query, using entity metadata to map data when needed.
+4. The Neo4j Java Driver sends the Cypher query and parameters to Neo4j over a Bolt connection.
+5. Neo4j executes the query against the graph and returns the results to the Driver.
+6. The Driver passes the results to SDN; SDN maps them into entities or projections according to the API used.
+7. The service processes the results and returns data to the controller.
 
-Spring Boot tham gia xuyên suốt ở khâu cấu hình và quản lý các bean. Nó cung cấp hạ tầng để service sử dụng các thành phần trên, thay vì trở thành một bước truy vấn riêng trong luồng dữ liệu.
+Spring Boot participates throughout via configuration and bean management. It provides the infrastructure for the service to use these components, rather than becoming a separate query step in the data flow.
 
-## 6. Transaction trong ứng dụng Spring
+## 6. Transactions in a Spring Application
 
-Neo4j hỗ trợ transaction ở phía cơ sở dữ liệu; Driver cung cấp API để chạy transaction; Spring Data Neo4j tích hợp transaction đó với cơ chế quản lý transaction của Spring. Trong ứng dụng Spring Boot theo kiểu đồng bộ, service thường xác định ranh giới nghiệp vụ bằng `@Transactional`:
+Neo4j supports transactions on the database side; the Driver provides APIs to run transactions; Spring Data Neo4j integrates those transactions with Spring's transaction management mechanism. In a synchronous Spring Boot application, services typically define business boundaries with `@Transactional`:
 
 ```java
 @Service
@@ -205,42 +205,42 @@ public class PersonService {
 }
 ```
 
-Khi phương thức được gọi qua Spring transaction proxy, transaction manager của Neo4j tham gia quản lý thao tác dữ liệu trong phạm vi phương thức. Nếu phương thức hoàn tất bình thường, transaction được commit; nếu có ngoại lệ khiến transaction bị đánh dấu rollback theo quy tắc Spring, các thay đổi trong transaction sẽ được rollback.
+When the method is invoked through a Spring transaction proxy, the Neo4j transaction manager participates in managing data operations within the scope of that method. If the method completes normally, the transaction is committed; if an exception marks the transaction for rollback according to Spring rules, changes within the transaction are rolled back.
 
-Nên đặt ranh giới transaction quanh một đơn vị công việc nghiệp vụ có ý nghĩa. Khi nhiều repository cùng tham gia một thao tác, việc gọi chúng trong cùng phạm vi `@Transactional` giúp các thay đổi thuộc cùng transaction. Với thao tác dùng Driver trực tiếp, cần hiểu cách tích hợp session và transaction với transaction manager; tự mở một transaction độc lập có thể khiến thao tác đó nằm ngoài transaction do Spring quản lý.
+Transaction boundaries should be placed around a meaningful unit of business work. When multiple repositories participate in a single operation, calling them within the same `@Transactional` scope keeps their changes in the same transaction. For operations using the Driver directly, understand how sessions and transactions integrate with the transaction manager; opening an independent transaction yourself can put that operation outside the Spring-managed transaction.
 
-Ứng dụng dùng API reactive cần chọn các repository và transaction manager reactive tương ứng, đồng thời giữ luồng xử lý reactive xuyên suốt. Không nên trộn tùy tiện transaction đồng bộ với luồng reactive.
+Applications using reactive APIs must choose the corresponding reactive repositories and reactive transaction managers, while keeping the reactive processing flow consistent end-to-end. Do not arbitrarily mix synchronous transactions with reactive flows.
 
-## 7. Chọn API nào cho từng nhu cầu?
+## 7. Which API Should You Choose for Each Need?
 
-| Nhu cầu | Thành phần hoặc API phù hợp | Lý do |
+| Need | Suitable Component or API | Reason |
 |---|---|---|
-| Lưu và tìm entity theo quy ước phổ biến | `Neo4jRepository` | Có sẵn CRUD và query derivation. |
-| Viết truy vấn đồ thị cụ thể | `@Query` với Cypher | Kiểm soát rõ pattern, relationship, tham số và kết quả. |
-| Thao tác entity ngoài các phương thức repository | `Neo4jTemplate` | Cung cấp API hướng entity ở mức linh hoạt hơn. |
-| Chạy Cypher tùy chỉnh và ánh xạ projection | `Neo4jClient` | Làm việc gần với kết quả truy vấn nhưng vẫn tích hợp Spring. |
-| Dùng tính năng Driver trực tiếp hoặc kiểm soát chi tiết phiên làm việc | Neo4j Java Driver | Truy cập API kết nối, session và transaction ở mức thấp hơn. |
-| Cấu hình ứng dụng, dependency injection và vòng đời bean | Spring Boot / Spring Framework | Tự động cấu hình và kết nối các thành phần trong ứng dụng. |
+| Save and find entities using standard conventions | `Neo4jRepository` | Built-in CRUD and query derivation. |
+| Write specific graph queries | `@Query` with Cypher | Explicit control over patterns, relationships, parameters, and results. |
+| Operate on entities outside repository methods | `Neo4jTemplate` | Provides a more flexible entity-oriented API. |
+| Run custom Cypher and map projections | `Neo4jClient` | Works closer to query results while staying integrated with Spring. |
+| Use Driver features directly or control sessions in detail | Neo4j Java Driver | Lower-level access to connections, sessions, and transaction APIs. |
+| Application configuration, dependency injection, and bean lifecycle | Spring Boot / Spring Framework | Auto-configures and wires components in the application. |
 
-Nên bắt đầu bằng repository cho các thao tác thông thường. Khi truy vấn cần diễn đạt bằng Cypher, dùng `@Query`. Nếu cần kết quả tùy biến hoặc thao tác linh hoạt, cân nhắc `Neo4jClient` hay `Neo4jTemplate`. Chỉ dùng Driver trực tiếp khi thực sự cần quyền kiểm soát ở mức thấp; khi đó phải chủ động quản lý session, kết quả, lỗi và transaction.
+Start with repositories for standard operations. When a query needs to be expressed in Cypher, use `@Query`. If custom results or flexible operations are needed, consider `Neo4jClient` or `Neo4jTemplate`. Only use the Driver directly when low-level control is truly required; in that case, actively manage sessions, results, errors, and transactions.
 
-## 8. Những điểm cần chú ý khi thiết kế
+## 8. Design Considerations
 
-- **Thiết kế đồ thị theo quan hệ của miền nghiệp vụ.** Chọn label, relationship type, hướng quan hệ và property có ý nghĩa. Tránh biến mọi kết nối thành một thuộc tính chuỗi khó truy vấn.
-- **Dùng tham số cho Cypher.** Truyền giá trị qua `$parameter`, không nối chuỗi đầu vào của người dùng vào câu truy vấn. Điều này giúp truy vấn an toàn hơn và hỗ trợ tái sử dụng kế hoạch truy vấn.
-- **Tạo index và constraint phù hợp.** Các truy vấn lọc hoặc tìm node theo thuộc tính thường cần index; constraint giúp bảo vệ tính duy nhất hoặc tính hợp lệ của dữ liệu theo quy tắc đã thiết kế.
-- **Kiểm tra kế hoạch thực thi.** Dùng `EXPLAIN` để xem kế hoạch mà không chạy truy vấn và `PROFILE` để đo hoạt động thực tế. Tránh duyệt đường đi không giới hạn hoặc tải một đồ thị quá lớn khi chỉ cần một phần dữ liệu.
-- **Chú ý phạm vi entity được tải.** Một entity có thể liên kết với nhiều node khác. Hãy thiết kế truy vấn và kiểu trả về theo đúng dữ liệu service cần, tránh tải toàn bộ mạng lưới quan hệ một cách không cần thiết.
-- **Phân biệt định danh nội bộ và định danh nghiệp vụ.** Giá trị ID do cơ sở dữ liệu sinh có thể hữu ích trong nội bộ, nhưng không nên mặc định xem internal ID là mã định danh ổn định để công khai. Nếu cần ID bền vững cho API hoặc tích hợp ngoài, hãy cân nhắc UUID hoặc mã nghiệp vụ do ứng dụng quản lý và đặt constraint phù hợp.
-- **Quản lý cấu hình kết nối an toàn.** Không commit mật khẩu vào repository. Tách cấu hình theo môi trường và dùng cơ chế xác thực, quyền truy cập cùng bảo vệ kết nối phù hợp khi triển khai.
+- **Design the graph around domain relationships.** Choose meaningful labels, relationship types, relationship directions, and properties. Avoid turning every connection into a string property that is hard to query.
+- **Use parameters for Cypher.** Pass values via `$parameter`; do not concatenate user input strings into queries. This makes queries safer and enables query plan reuse.
+- **Create appropriate indexes and constraints.** Queries filtering or looking up nodes by property often need indexes; constraints help protect data uniqueness or validity according to designed rules.
+- **Inspect execution plans.** Use `EXPLAIN` to view the plan without running the query and `PROFILE` to measure actual execution. Avoid unbounded path traversals or loading an overly large graph when only a portion of the data is needed.
+- **Pay attention to the scope of loaded entities.** One entity may link to many other nodes. Design queries and return types to match the exact data the service needs, avoiding unnecessary loading of the entire relationship network.
+- **Distinguish internal identifiers from business identifiers.** Database-generated ID values can be useful internally, but internal IDs should not be assumed to be stable identifiers for public exposure. If durable IDs are needed for APIs or external integrations, consider UUIDs or application-managed business codes with appropriate constraints.
+- **Manage connection configuration securely.** Never commit passwords to the repository. Separate configurations by environment and use appropriate authentication, access control, and connection protection when deploying.
 
-## 9. Phân biệt nhanh các vai trò
+## 9. Quick Comparison of Roles
 
-| Thành phần | Câu hỏi mà thành phần giải quyết | Trách nhiệm chính |
+| Component | Question It Answers | Primary Responsibility |
 |---|---|---|
-| Neo4j | Dữ liệu đồ thị được lưu và truy vấn ở đâu? | Lưu node, relationship, property; thực thi Cypher và transaction. |
-| Neo4j Java Driver | Java giao tiếp với Neo4j bằng cách nào? | Kết nối Bolt, session, gửi truy vấn, nhận record và quản lý transaction ở mức Driver. |
-| Spring Data Neo4j | Đối tượng Java được ánh xạ và truy cập dữ liệu ra sao? | OGM, repository, query derivation, Cypher tùy chỉnh và API truy cập dữ liệu của Spring. |
-| Spring Boot | Các thành phần Spring được cấu hình và khởi chạy thế nào? | Auto-configuration, dependency management, dependency injection và vòng đời bean. |
+| Neo4j | Where is graph data stored and queried? | Stores nodes, relationships, properties; executes Cypher and transactions. |
+| Neo4j Java Driver | How does Java communicate with Neo4j? | Bolt connections, sessions, sending queries, receiving records, and Driver-level transaction management. |
+| Spring Data Neo4j | How are Java objects mapped and data accessed? | OGM, repositories, query derivation, custom Cypher, and Spring data access APIs. |
+| Spring Boot | How are Spring components configured and started? | Auto-configuration, dependency management, dependency injection, and bean lifecycle. |
 
-Khi phối hợp đúng, Neo4j tập trung vào lưu trữ và truy vấn đồ thị; Driver đảm nhiệm giao tiếp; Spring Data Neo4j ánh xạ mô hình Java và cung cấp API truy cập dữ liệu; Spring Boot cấu hình, khởi tạo và quản lý các thành phần để ứng dụng vận hành thống nhất. Đây là nền tảng để tiếp tục học cách mô hình hóa node entity, relationship, repository, Cypher, transaction và tối ưu truy vấn trong Spring Data Neo4j.
+When coordinated properly, Neo4j focuses on storing and querying the graph; the Driver handles communication; Spring Data Neo4j maps the Java model and provides data access APIs; and Spring Boot configures, initializes, and manages the components so the application operates cohesively. This forms the foundation for learning how to model node entities, relationships, repositories, Cypher, transactions, and query optimization in Spring Data Neo4j.

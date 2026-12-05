@@ -1,30 +1,30 @@
-# Đo thời gian chờ event và state change
+# Measuring Event Wait and State Change Wait Times
 
-Trong một ứng dụng Spring Modulith, việc **đã nhận được sự kiện** và việc **trạng thái nghiệp vụ mới đã được commit, có thể đọc từ database** là hai cột mốc khác nhau. Nếu gộp chúng thành một thời gian chờ, bài kiểm thử có thể báo thành công dù transaction của consumer chưa hoàn tất hoặc thậm chí sắp rollback. Bài này xây dựng phép đo riêng cho từng cột mốc bằng Java, JUnit 5, `@ApplicationModuleTest`, `Scenario` và Awaitility; từ đó tìm nguyên nhân chậm hoặc lỗi xử lý bất đồng bộ.
+In a Spring Modulith application, **receiving an event** and **having the new business state committed and readable from the database** are two distinct milestones. Collapsing them into a single wait lets a test pass even when the consumer's transaction has not finished—or is about to roll back. This lesson builds separate measurements for each milestone using Java, JUnit 5, `@ApplicationModuleTest`, `Scenario`, and Awaitility, enabling you to pinpoint slowness or asynchronous handling defects.
 
-Mục tiêu thuộc chương **Performance tests** của `SPRING_MODULITH_VERIFICATION_TESTING`: đo đúng hành vi liên module trong khi vẫn giữ khả năng kiểm chứng ranh giới module, database và quality gate trong CI. Các số đo từ test tích hợp là **độ trễ quan sát được bởi test**, không tự động là độ trễ nội bộ thuần của listener hay số liệu tải production.
+The goal belongs to the **Performance tests** chapter of `SPRING_MODULITH_VERIFICATION_TESTING`: measuring cross-module behavior accurately while preserving module boundary verification, database checks, and CI quality gates. Measurements from integration tests reflect **test-observed latency**, which is not automatically pure internal listener latency or production load data.
 
-## 1. Phân biệt hai loại thời gian chờ
+## 1. Distinguishing Two Kinds of Wait Time
 
-Giả sử module `registration` phát `MemberSignedUp`; module `profile` xử lý sự kiện, tạo profile với trạng thái `READY` và phát `ProfileReady`. Có ít nhất ba thời điểm quan trọng:
+Suppose the `registration` module publishes `MemberSignedUp`; the `profile` module processes the event, creates a profile in status `READY`, and publishes `ProfileReady`. There are at least three important timestamps:
 
-| Mốc | Sự kiện quan sát được | Ý nghĩa |
+| Milestone | Observable event | Meaning |
 | --- | --- | --- |
-| `t0` | Test chuẩn bị gọi `RegistrationService.signUp()` | Bắt đầu đo end-to-end |
-| `t1` | Test quan sát `ProfileReady` | Listener đã đi tới lệnh phát sự kiện kết quả |
-| `t2` | Một truy vấn độc lập nhìn thấy profile `READY` | Thay đổi trạng thái đã commit và đọc được |
+| `t0` | Test is about to invoke `RegistrationService.signUp()` | Start of end-to-end measurement |
+| `t1` | Test observes `ProfileReady` | Listener has reached the result-event publication call |
+| `t2` | An independent query sees profile status `READY` | State change is committed and readable |
 
-Từ đó xác định:
+From these we define:
 
-- **Event wait** = `t1 − t0`: thời gian tới lúc test thấy sự kiện kết quả.
-- **State wait** = `t2 − t0`: thời gian tới lúc test thấy dữ liệu bền vững.
-- **Post-event visibility wait** = `t2 − t1`: khoảng quan sát thêm sau event đến lúc đọc được state.
+- **Event wait** = `t1 − t0`: elapsed time until the test observes the outcome event.
+- **State wait** = `t2 − t0`: elapsed time until the test observes durable data.
+- **Post-event visibility wait** = `t2 − t1`: additional observation interval after the event until the state becomes readable.
 
-Ở đây `t1` là thời điểm **probe trong test nhận kết quả chờ event**, không phải thời điểm chính xác publisher gọi `publishEvent()`; `t2` là **lần poll đầu tiên nhìn thấy dữ liệu**, không phải timestamp commit của database. Sự khác biệt đó rất quan trọng khi đọc các con số ở mức mili giây.
+Here `t1` is when **the test probe receives the awaited event**, not the exact instant the publisher called `publishEvent()`; `t2` is **the first poll that observes the data**, not the database commit timestamp. That distinction matters when interpreting millisecond-level numbers.
 
-## 2. Hiểu quan hệ thứ tự giữa event và commit
+## 2. Understanding Ordering Between Events and Commits
 
-Luồng bên dưới minh họa trường hợp listener phát `ProfileReady` trong giao dịch riêng:
+The flow below illustrates a listener publishing `ProfileReady` inside its own transaction:
 
 ```mermaid
 sequenceDiagram
@@ -36,35 +36,35 @@ sequenceDiagram
     R->>DB: INSERT member
     R-->>DB: COMMIT
     R-->>L: MemberSignedUp (after commit)
-    L->>DB: INSERT profile READY (chưa commit)
-    L-->>T: ProfileReady [event được quan sát: t1]
+    L->>DB: INSERT profile READY (uncommitted)
+    L-->>T: ProfileReady [event observed: t1]
     L-->>DB: COMMIT profile
-    loop Poll có timeout
-        T->>DB: SELECT profile theo memberId
-        DB-->>T: READY [t2 khi quan sát thấy]
+    loop Poll with timeout
+        T->>DB: SELECT profile by memberId
+        DB-->>T: READY [t2 when observed]
     end
 ```
 
-`@ApplicationModuleListener` của Spring Modulith hỗ trợ kiểu xử lý sự kiện sau commit với transaction riêng và cơ chế thực thi bất đồng bộ. Cần cấu hình thực thi bất đồng bộ phù hợp, ví dụ `@EnableAsync` cùng executor theo yêu cầu ứng dụng. Không suy luận rằng một `ProfileReady` được phát trong thân listener đã bảo đảm transaction ghi profile commit. **Thời điểm phát event, thời điểm event tới observer và thời điểm dữ liệu hiển thị là những điều khác nhau.**
+Spring Modulith's `@ApplicationModuleListener` supports post-commit event handling with its own transaction and asynchronous execution. Configure async execution appropriately—for instance, `@EnableAsync` with an executor suited to the application. Never assume that publishing `ProfileReady` inside the listener body guarantees the profile-writing transaction committed. **When an event is published, when an observer receives it, and when data becomes visible are separate things.**
 
-Với luồng sự kiện đồng bộ hoặc listener không có transaction, thứ tự có thể thay đổi. Vì vậy, hãy chọn `t1`, `t2` dựa trên *hợp đồng nghiệp vụ thực tế*, không mặc định mọi listener đều chạy theo sơ đồ này.
+For synchronous event flows or non-transactional listeners, ordering can differ. Always pick `t1` and `t2` according to *the actual business contract*, rather than assuming every listener follows this exact diagram.
 
-## 3. Chọn điều kiện chờ có thể kiểm chứng
+## 3. Choosing Verifiable Wait Conditions
 
-Thiết kế test bắt đầu từ hai điều kiện:
+Test design starts with two conditions:
 
-1. Event `ProfileReady` phải mang đúng `memberId` vừa khởi tạo; việc chờ event chỉ chấp nhận ID đó.
-2. Một truy vấn database trong **giao dịch đọc độc lập** phải thấy đúng một hàng `profiles(member_id, status = 'READY')`.
+1. The `ProfileReady` event must carry the exact `memberId` just generated; event waiting accepts only that ID.
+2. A database query in **an independent read transaction** must find exactly one row `profiles(member_id, status = 'READY')`.
 
-`memberId` là correlation ID xuyên suốt event và state. Tạo một `UUID` mới cho mỗi lượt đo để tránh nhận nhầm event hoặc profile của lượt khác. Không dùng “listener đã chạy” hoặc “đợi thêm 1 giây” làm điều kiện hoàn tất vì chúng không chứng minh được kết quả.
+`memberId` serves as the correlation ID across event and state. Generate a fresh `UUID` for every measurement iteration to avoid matching an event or profile from another run. Never use “the listener ran” or “wait an extra 1 second” as completion criteria because neither proves the outcome.
 
-Lưu ý ba nguồn gây sai phép đo: thread JUnit giữ transaction chưa commit; query chạy trong cùng persistence context nên đọc dữ liệu cache; và dữ liệu cũ thỏa điều kiện chờ. Với phép đo này, **không đặt `@Transactional` ở cấp test**, dùng `JdbcTemplate` cho truy vấn mới theo ID duy nhất và dọn fixture ngoài khoảng đo nếu lặp nhiều lượt.
+Watch out for three sources of measurement error: a JUnit thread holding an uncommitted transaction; a query running in the same persistence context and reading cached state; and leftover data satisfying the wait condition. For this measurement, **do not place `@Transactional` at the test level**, use `JdbcTemplate` for fresh queries by unique ID, and clean fixtures outside the timed region when looping.
 
-## 4. Tạo luồng mẫu có hai mốc quan sát
+## 4. Building a Sample Flow with Two Observation Milestones
 
-Ví dụ sau dùng hai application module dưới package gốc `demo.members`. Mỗi lớp/record `public` được đặt trong file `.java` riêng theo đúng tên lớp; cần các dependency Spring Boot JDBC, transaction, Spring Modulith events và Spring Modulith test.
+The example below uses two application modules under the root package `demo.members`. Place each `public` class/record in its own matching `.java` file; Spring Boot JDBC, transaction, Spring Modulith events, and Spring Modulith test dependencies are required.
 
-Module `registration` ghi member, rồi phát sự kiện trong transaction:
+The `registration` module inserts a member and publishes the event inside a transaction:
 
 ```java
 // demo/members/registration/MemberSignedUp.java
@@ -104,7 +104,7 @@ public class RegistrationService {
 }
 ```
 
-Module `profile` lắng nghe sự kiện và phát sự kiện kết quả **sau câu lệnh INSERT nhưng trước khi phương thức listener kết thúc**:
+The `profile` module listens for the event and publishes the outcome event **after the INSERT statement but before the listener method returns**:
 
 ```java
 // demo/members/profile/ProfileReady.java
@@ -147,11 +147,11 @@ public class ProfileProjector {
 }
 ```
 
-Do `profile` sử dụng kiểu sự kiện công khai của `registration`, hướng phụ thuộc là `profile → registration`. Không làm `registration` phụ thuộc ngược vào service hoặc repository nội bộ `profile`. Khi triển khai thật, bổ sung xử lý idempotency cho trường hợp consumer bị gọi lại.
+Because `profile` uses `registration`'s public event type, the dependency direction is `profile → registration`. Never introduce a reverse dependency from `registration` into `profile`'s internal services or repositories. In real deployments, add idempotency handling for redelivered events.
 
-## 5. Khởi tạo database và module test đúng phạm vi
+## 5. Initializing the Database and Scoping the Module Test
 
-Hai bảng tối thiểu có thể tạo bằng migration trong test (cú pháp dưới đây dùng được với PostgreSQL hoặc H2 hỗ trợ `uuid`):
+Two minimal tables can be created by a test migration (the syntax below works on PostgreSQL or H2 with `uuid` support):
 
 ```sql
 create table members (
@@ -164,7 +164,7 @@ create table profiles (
 );
 ```
 
-Đặt class test tại package `demo.members.profile` và chọn:
+Place the test class in package `demo.members.profile` and configure:
 
 ```java
 @ApplicationModuleTest(
@@ -175,13 +175,13 @@ class ProfileWaitTimeTest {
 }
 ```
 
-Bootstrap này khởi động module `profile` cùng dependency trực tiếp cần cho phép thử, cụ thể là `registration`. Cần cấu hình component scan tại package gốc `demo.members`, datasource/test migration, transaction manager và Spring Modulith test support. Với môi trường yêu cầu xử lý bất đồng bộ, ứng dụng nên bật `@EnableAsync`, đồng thời kiểm tra executor và giới hạn pool trong cấu hình test.
+This bootstrap starts the `profile` module along with its direct dependency needed for the experiment, namely `registration`. Component scanning from root package `demo.members`, a datasource/test migration, a transaction manager, and Spring Modulith test support are required. In environments requiring async execution, enable `@EnableAsync` on the application and verify executor and pool limits in test configuration.
 
-Để phép đo phản ánh hành vi thực của database, ưu tiên database cùng engine với production (có thể chạy bằng Testcontainers). In-memory DB giúp kiểm tra thứ tự và timeout nhưng không cho con số có thể so trực tiếp với database qua mạng.
+For measurements reflecting real database behavior, prefer the same database engine as production (e.g., via Testcontainers). An in-memory DB validates ordering and timeouts, but its numbers cannot be directly compared to a networked database.
 
-## 6. Đo event wait bằng `Scenario`
+## 6. Measuring Event Wait with `Scenario`
 
-`Scenario` của Spring Modulith Test cho phép kích hoạt một hành động rồi đợi event phù hợp, tránh tự dựng `CountDownLatch` hoặc gọi `Thread.sleep()`. Trong ví dụ này, `ProfileReady` là mốc quan sát của quá trình xử lý ở module `profile`:
+Spring Modulith Test's `Scenario` triggers an action and awaits the matching event without manual `CountDownLatch` wiring or `Thread.sleep()`. Here `ProfileReady` marks the observation point inside `profile`'s processing:
 
 ```java
 AtomicLong eventObservedNs = new AtomicLong(-1L);
@@ -197,13 +197,13 @@ scenario.stimulate(() -> registration.signUp(memberId))
     });
 ```
 
-`scenario` là tham số phương thức test kiểu `org.springframework.modulith.test.Scenario`, `registration` là `RegistrationService` được inject, và các import cần thiết là `java.util.UUID`, `java.util.concurrent.atomic.AtomicLong` và AssertJ. `matching` bảo vệ test khỏi event không cùng correlation ID.
+`scenario` is a test-method parameter of type `org.springframework.modulith.test.Scenario`, `registration` is the injected `RegistrationService`, and required imports include `java.util.UUID`, `java.util.concurrent.atomic.AtomicLong`, and AssertJ. `matching` protects the test against events with a different correlation ID.
 
-Kết quả chỉ xác nhận event đến observer. Nếu handler phát `ProfileReady` rồi transaction rollback, probe vẫn có thể thấy event. Kiểm tra trạng thái trong mục tiếp theo mới phân biệt được trường hợp đó.
+This only confirms the event reached the observer. If the handler publishes `ProfileReady` and then its transaction rolls back, the probe can still observe the event. Checking persisted state in the next section separates those cases.
 
-## 7. Đo state wait bằng Awaitility và JDBC
+## 7. Measuring State Wait with Awaitility and JDBC
 
-Thêm vào cùng class `ProfileWaitTimeTest` một test chạy từ đầu đến cuối. Đo cả hai mốc trong **cùng một lượt**, dùng `System.nanoTime()` để lấy khoảng thời gian đơn điệu và truy vấn `COUNT(*)` để tránh exception khi row chưa tồn tại:
+Add an end-to-end test inside `ProfileWaitTimeTest`. Measure both milestones in **the same run**, using `System.nanoTime()` for monotonic durations and a `COUNT(*)` query to avoid exceptions before the row exists:
 
 ```java
 package demo.members.profile;
@@ -277,53 +277,53 @@ class ProfileWaitTimeTest {
 }
 ```
 
-Nếu listener commit thành công, log có đủ ba số đo và test pass. Nếu thấy `ProfileReady` nhưng INSERT rollback, `untilAsserted` sẽ hết timeout và test fail. Nếu không có event, phép chờ trong `Scenario` không thành công; đây là lỗi ở nhánh dispatch/listener hoặc publisher chứ không phải lỗi query trạng thái.
+When the listener commits cleanly, the log reports all three metrics and the test passes. If `ProfileReady` arrives while the INSERT rolls back, `untilAsserted` times out and the test fails. If no event arrives, `Scenario`'s wait fails—indicating a dispatch/listener or publisher failure rather than a state-query failure.
 
-Khoảng `after_event` đo từ lúc test nhận tín hiệu đến lần đọc thấy state, bao gồm thời gian test thức dậy và JDBC polling. Nếu commit đã hoàn tất *trước khi* callback test chạy, chỉ số này vẫn dương do overhead kiểm tra; nó **không** đo chính xác “thời gian từ publish đến commit”.
+The `after_event` interval spans from when the test receives the event signal to when it reads the committed state, including test thread wakeup and JDBC polling. Even if the commit completed *before* the test callback ran, this figure stays positive due to inspection overhead; it **does not** measure exact “time from publish to commit.”
 
-## 8. Độ chính xác của đồng hồ, polling và timeout
+## 8. Clock Precision, Polling, and Timeouts
 
-Ba nguồn sai số chủ yếu cần nhận diện:
+Recognize three main sources of measurement error:
 
-| Nguồn | Hệ quả và cách kiểm soát |
+| Source | Impact and how to control it |
 | --- | --- |
-| `System.nanoTime()` | Dùng lấy chênh lệch trong cùng JVM, không so trực tiếp giá trị tuyệt đối với process khác hoặc timestamp database |
-| `pollInterval(10 ms)` | State có thể đã commit ngay sau lượt poll trước; `t2` bị trễ thêm gần một chu kỳ polling và chi phí query |
-| Lịch thực thi thread/executor | `t1` và `t2` gồm cả scheduling, connection acquisition và thời gian phản hồi của hạ tầng test |
-| Timeout event hoặc state | Là giới hạn phát hiện treo, **không** phải dữ liệu latency hợp lệ; phải ghi nhận mẫu timeout riêng |
-| Đồng hồ tường (`Instant.now()`) | Phù hợp gắn timestamp vào log/tracing, nhưng có thể chịu clock skew và thay đổi giờ hệ thống |
+| `System.nanoTime()` | Use for elapsed intervals within one JVM; never compare raw values across processes or against DB timestamps |
+| `pollInterval(10 ms)` | State may have committed right after the prior poll; `t2` lags by up to one poll cycle plus query cost |
+| Thread/executor scheduling | `t1` and `t2` include thread scheduling, connection acquisition, and test infrastructure latency |
+| Event or state timeout | A hang-detection limit, **not** valid latency data; record timeout samples separately |
+| Wall-clock (`Instant.now()`) | Useful for timestamps in logs/traces, though subject to clock skew and system time jumps |
 
-Không đặt `Thread.sleep(...)` thay cho điều kiện quan sát được. Poll interval quá nhỏ gây thêm tải vào DB; quá lớn gây sai số quan sát. Chọn khoảng poll nhỏ hơn nhiều so với mục tiêu latency, điều chỉnh theo tải test, rồi ghi rõ cấu hình trong báo cáo.
+Never substitute `Thread.sleep(...)` for an observable condition. Too small a poll interval adds DB load; too large an interval blurs observation precision. Pick a poll interval much smaller than your target latency, tune it for test load, and document the setting in reports.
 
-Khi cần đo chính xác **thời điểm giao dịch commit**, nên bổ sung instrumentation tại tầng transaction hoặc telemetry do database/trace cung cấp; phép poll từ JUnit không thể tự suy ra mốc commit chính xác.
+When you need exact **transaction commit timestamps**, add instrumentation at the transaction layer or use database/tracing telemetry; polling from JUnit cannot pinpoint exact commit times on its own.
 
-## 9. Phân tích kết quả và truy tìm nguyên nhân chậm
+## 9. Analyzing Results and Tracking Down Slowness
 
-Một dòng log *minh họa*, không phải số đo thực tế của dự án:
+An *illustrative* log line, not an actual project measurement:
 
 ```text
 event_wait=42.80 ms; state_wait=57.30 ms; after_event=14.50 ms
 ```
 
-Nó có nghĩa test nhận `ProfileReady` sau khoảng 42,8 ms tính từ trước lời gọi `signUp` và thấy state `READY` sau khoảng 57,3 ms. Khoảng 14,5 ms còn lại có thể bao gồm thời gian commit, scheduling và polling; không quy hoàn toàn cho database.
+This means the test observed `ProfileReady` ~42.8 ms after calling `signUp` and saw the `READY` state after ~57.3 ms. The remaining 14.5 ms can include commit time, scheduling, and polling; do not attribute it entirely to the database.
 
-| Dấu hiệu | Giả thuyết cần kiểm tra |
+| Symptom | Hypothesis to check |
 | --- | --- |
-| `event_wait` tăng, `after_event` tương đối ổn định | Dispatch chậm, executor bận, consumer chậm trước khi phát event |
-| `event_wait` thấp, `after_event` cao | Transaction commit, khóa database, polling hoặc connection pool |
-| Event tới nhưng state timeout | Rollback, lỗi insert, transaction bị kẹt hoặc query sai ID/trạng thái |
-| Cả hai tăng theo số lượt test | Dữ liệu tồn dư, event publication backlog, connection leak hoặc tài nguyên CI bị tranh chấp |
-| Chỉ lượt đầu chậm | Warmup JVM, migration, tạo connection hoặc khởi tạo context |
+| `event_wait` grows while `after_event` stays steady | Slow dispatch, saturated executor, slow consumer logic before publishing |
+| `event_wait` is low while `after_event` is high | Transaction commit, DB locks, polling interval, or connection pool |
+| Event arrives, yet state times out | Rollback, insert failure, wedged transaction, or wrong ID/status query |
+| Both climb over repeated iterations | Leftover data, event publication backlog, connection leaks, or contended CI resources |
+| Only the first iteration is slow | JVM warmup, migrations, initial connections, or context startup |
 
-Để phân biệt nguyên nhân, gắn `memberId` vào log có cấu trúc/trace và quan sát thêm thời điểm bắt đầu listener, kết thúc câu lệnh SQL, commit, số task chờ trong executor và thời gian chờ connection pool. Đặt các mốc đó thành span hoặc metric riêng trong ứng dụng khi cần điều tra sâu; không dùng một phép đo tổng của JUnit để thay thế toàn bộ telemetry.
+To separate causes, attach `memberId` to structured logs/traces and record listener start time, SQL completion, commit, executor queue depth, and connection-pool wait time. Emit dedicated spans or metrics inside the application for deep profiling rather than expecting one aggregate JUnit timer to replace telemetry.
 
-## 10. Gắn kết quả vào quality gate CI
+## 10. Integrating Results into CI Quality Gates
 
-Chia quality gate thành hai lớp:
+Split the quality gate into two layers:
 
-1. **Đúng chức năng và kiến trúc** (bắt buộc với mỗi pull request): `ApplicationModules.of(MembersApplication.class).verify()` để kiểm tra phụ thuộc module; test `Scenario` phải thấy `ProfileReady` đúng ID; Awaitility phải thấy `READY` trong thời gian chờ. `MembersApplication` là lớp `@SpringBootApplication` ở package gốc `demo.members`.
-2. **Hiệu năng ở môi trường ổn định** (job riêng): chạy nhiều mẫu độc lập, bỏ các mẫu warmup, lưu phân phối `event_wait` và `state_wait` thành hai chuỗi riêng (chẳng hạn p50/p95); kiểm soát JVM, số worker, database, executor và tài nguyên runner trước khi đặt ngưỡng hồi quy.
+1. **Functional and architectural correctness** (mandatory on every pull request): `ApplicationModules.of(MembersApplication.class).verify()` to check module dependencies; `Scenario` test must observe `ProfileReady` for the matching ID; Awaitility must see `READY` within the wait window. `MembersApplication` is the `@SpringBootApplication` class in root package `demo.members`.
+2. **Performance in a stable environment** (separate job): run multiple independent samples, discard warmup iterations, store `event_wait` and `state_wait` distributions as separate series (e.g., p50/p95), and stabilize JVM, worker count, database, executor, and runner resources before setting regression thresholds.
 
-Không cộng các mẫu timeout thành giá trị `5.000 ms` rồi tính percentile như thành công: báo **số timeout riêng** và coi đó là lỗi hoàn tất flow. Tránh lấy một con số latency đo ở máy phát triển làm ngưỡng cứng cho CI dùng chung. Muốn so sánh kết quả giữa các build, giữ nguyên phương pháp poll, warmup, số mẫu và mức tải nền.
+Never treat timed-out samples as `5,000 ms` in percentile calculations as if they succeeded: report **timeout counts separately** and treat them as flow-completion failures. Avoid taking a single latency number measured on a developer laptop as a hard threshold for shared CI. To compare results across builds, hold polling configuration, warmup, sample count, and background load constant.
 
-Một phép thử đạt yêu cầu khi chứng minh được **event phù hợp đã đến**, **state đúng ID đã hiển thị sau commit**, và **hai khoảng chờ được đo, báo cáo tách biệt**. Sự tách biệt này giúp phát hiện nhanh lỗi sự kiện bị bỏ lỡ, xử lý chậm, rollback và hồi quy cơ sở dữ liệu trong kiến trúc Spring Modulith.
+A test run passes criteria when it proves **the matching event arrived**, **the ID-matched state became visible after commit**, and **both wait intervals were measured and reported separately**. That separation quickly exposes dropped events, sluggish listeners, silent rollbacks, and database regressions in Spring Modulith architectures.

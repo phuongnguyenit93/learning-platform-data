@@ -1,61 +1,61 @@
-# Chọn giọng đọc, định dạng và tốc độ khi được hỗ trợ
+# Choosing Voice, Format, and Speed When Supported
 
-Khi chuyển văn bản thành giọng nói (Text-to-Speech, TTS), ứng dụng thường cần kiểm soát ba yếu tố: giọng đọc, định dạng âm thanh và tốc độ phát âm. Spring AI cung cấp `TextToSpeechOptions` với các thuộc tính chung `voice`, `format`, `speed` và `model`, sau đó truyền chúng trong `TextToSpeechPrompt` đến `TextToSpeechModel`.
+When converting text to speech (Text-to-Speech, TTS), applications typically need to control three factors: speaking voice, audio format, and speaking speed. Spring AI provides `TextToSpeechOptions` with common properties `voice`, `format`, `speed`, and `model`, then passes them in `TextToSpeechPrompt` to `TextToSpeechModel`.
 
-Các thuộc tính chung giúp mã ứng dụng dễ chuyển giữa provider, nhưng không bảo đảm mọi provider hỗ trợ mọi thuộc tính theo cùng cách. OpenAI cho phép chọn voice, định dạng và tốc độ bằng tham số riêng; ElevenLabs chọn voice bằng ID và có bộ voice settings; Gemini TTS điều khiển nhịp đọc bằng chỉ dẫn ngôn ngữ tự nhiên thay vì tham số tốc độ số; một số model chạy cục bộ cố định voice và định dạng. Vì vậy, cần chọn options theo đúng provider và model đang chạy.
+Common properties make application code easier to port across providers, but they do not guarantee every provider supports every property in the same way. OpenAI lets you select voice, format, and speed via dedicated parameters; ElevenLabs selects voices by ID and provides a `voiceSettings` object; Gemini TTS controls pacing through natural-language instructions rather than a numeric speed parameter; some local models fix the voice and format. Therefore, options must be chosen according to the actual provider and model in use.
 
-## 1. Vai trò của các thành phần TTS trong Spring AI
+## 1. Roles of TTS Components in Spring AI
 
-Spring AI chuẩn hóa luồng tổng hợp giọng nói qua các kiểu chính:
+Spring AI standardizes the speech synthesis flow through key types:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `TextToSpeechModel` | Nhận prompt TTS và trả về response có dữ liệu âm thanh |
-| `StreamingTextToSpeechModel` | Phát âm thanh theo luồng, từng chunk |
-| `TextToSpeechOptions` | Các tùy chọn chung như model, voice, format và speed |
-| `TextToSpeechPrompt` | Đóng gói văn bản đầu vào và options |
-| `TextToSpeechResponse` | Chứa audio output và metadata |
-| `TextToSpeechResponseMetadata` | Thông tin bổ sung do model/provider trả về |
+| `TextToSpeechModel` | Receives a TTS prompt and returns a response containing audio data |
+| `StreamingTextToSpeechModel` | Streams audio chunk by chunk |
+| `TextToSpeechOptions` | Common options such as model, voice, format, and speed |
+| `TextToSpeechPrompt` | Wraps input text and options |
+| `TextToSpeechResponse` | Holds audio output and metadata |
+| `TextToSpeechResponseMetadata` | Supplementary information returned by the model/provider |
 
-Luồng tổng quát:
+General flow:
 
 ~~~mermaid
 flowchart TD
-    A[Văn bản cần đọc] --> B[TextToSpeechPrompt]
+    A[Text to speak] --> B[TextToSpeechPrompt]
     C[TextToSpeechOptions] --> B
     B --> D[TextToSpeechModel]
-    D --> E[Provider TTS]
+    D --> E[TTS Provider]
     E --> F[Audio bytes]
     E --> G[Response metadata]
-    F --> H[Phát, lưu hoặc truyền qua HTTP]
-    G --> I[Theo dõi model và định dạng]
+    F --> H[Play, save, or stream via HTTP]
+    G --> I[Track model and format]
 ~~~
 
-Ví dụ tạo âm thanh:
+Example generating audio:
 
 ~~~java
 TextToSpeechResponse response = textToSpeechModel.call(
-    new TextToSpeechPrompt("Chào mừng bạn đến với ứng dụng.")
+    new TextToSpeechPrompt("Welcome to the application.")
 );
 
 byte[] audioBytes = response.getResult().getOutput();
 TextToSpeechResponseMetadata metadata = response.getMetadata();
 ~~~
 
-Lời gọi không truyền options sẽ dùng cấu hình mặc định của model. Khi cần điều chỉnh giọng, định dạng hoặc tốc độ theo từng request, hãy tạo `TextToSpeechPrompt` có `TextToSpeechOptions`.
+Calls without options use the model's default configuration. When you need to adjust voice, format, or speed per request, construct a `TextToSpeechPrompt` with `TextToSpeechOptions`.
 
-## 2. Tùy chọn chung TextToSpeechOptions
+## 2. Common `TextToSpeechOptions`
 
-`TextToSpeechOptions` định nghĩa bốn thuộc tính portable:
+`TextToSpeechOptions` defines four portable properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 | --- | --- |
-| `model` | Model TTS cần sử dụng |
-| `voice` | Tên hoặc định danh giọng đọc |
-| `format` | Định dạng dữ liệu âm thanh đầu ra |
-| `speed` | Tốc độ tổng hợp giọng nói |
+| `model` | TTS model to use |
+| `voice` | Voice name or identifier |
+| `format` | Output audio data format |
+| `speed` | Speech synthesis speed |
 
-Có thể tạo options bằng builder chung:
+You can create options using the common builder:
 
 ~~~java
 TextToSpeechOptions options = TextToSpeechOptions.builder()
@@ -66,7 +66,7 @@ TextToSpeechOptions options = TextToSpeechOptions.builder()
     .build();
 
 TextToSpeechPrompt prompt = new TextToSpeechPrompt(
-    "Spring AI giúp tích hợp mô hình AI vào ứng dụng Spring Boot.",
+    "Spring AI helps integrate AI models into Spring Boot applications.",
     options
 );
 
@@ -74,15 +74,15 @@ TextToSpeechResponse response = textToSpeechModel.call(prompt);
 byte[] audio = response.getResult().getOutput();
 ~~~
 
-Các giá trị trong ví dụ là minh họa. Tên model, voice, định dạng và miền tốc độ hợp lệ do provider/model quyết định. Một implementation có thể chỉ hỗ trợ một phần options chung; có implementation từ chối rõ ràng các trường không hỗ trợ bằng `UnsupportedOperationException`.
+The values in this example are illustrative. Valid model names, voices, formats, and speed ranges are determined by the provider/model. An implementation may support only a subset of common options; some implementations explicitly reject unsupported fields with `UnsupportedOperationException`.
 
-Khi cần dùng mặc định của provider, có thể đọc options từ model:
+When you want to start from the provider's defaults, read options from the model:
 
 ~~~java
 TextToSpeechOptions defaults = textToSpeechModel.getOptions();
 
 TextToSpeechPrompt prompt = new TextToSpeechPrompt(
-    "Đây là nội dung được tổng hợp bằng cấu hình mặc định.",
+    "This content is synthesized using the default configuration.",
     defaults
 );
 
@@ -91,67 +91,67 @@ byte[] audio = textToSpeechModel.call(prompt)
     .getOutput();
 ~~~
 
-Không nên tự gán một voice hoặc format chung cho mọi provider rồi kỳ vọng kết quả giống nhau. Nếu cần tính portable cao, chỉ đặt những tùy chọn đã được xác minh trên tất cả model triển khai; nếu không, dùng options riêng provider ở adapter tương ứng.
+Do not assign a single generic voice or format across all providers and expect identical results. If high portability is required, set only options verified across all deployed models; otherwise, use provider-specific options inside the corresponding adapter.
 
-## 3. Chọn giọng đọc
+## 3. Choosing a Voice
 
-Voice xác định đặc điểm giọng tổng hợp. Tùy provider, voice có thể là tên dễ đọc như `nova`, một enum, một ID dài hoặc một voice companion gắn với model cục bộ.
+Voice determines the characteristics of the synthesized speech. Depending on the provider, a voice may be a readable name like `nova`, an enum, a long ID, or a companion voice tied to a local model.
 
-Khi chọn voice, cần đánh giá:
+When choosing a voice, evaluate:
 
-- **Ngôn ngữ:** voice/model có hỗ trợ ngôn ngữ đầu vào hay không.
-- **Giọng vùng miền:** cách phát âm, accent và cách đọc tên riêng.
-- **Chất giọng:** cao/thấp, sáng/trầm, nhẹ nhàng hay mạnh mẽ.
-- **Ngữ cảnh:** nội dung hướng dẫn, thông báo, sách nói, tổng đài hay hội thoại.
-- **Tính nhất quán:** cùng một voice có được dùng xuyên suốt các đoạn âm thanh hay không.
-- **Quyền sử dụng:** voice tùy chỉnh hoặc voice nhân bản phải có quyền và sự đồng ý phù hợp.
+- **Language:** whether the voice/model supports the input language.
+- **Regional accent:** pronunciation, accent, and handling of proper names.
+- **Vocal tone:** pitch (high/low), brightness/warmth, gentle or assertive.
+- **Context:** tutorials, notifications, audiobooks, call centers, or conversation.
+- **Consistency:** whether the same voice is maintained across audio segments.
+- **Usage rights:** custom or cloned voices must have proper licensing and consent.
 
-Không đánh giá voice chỉ bằng một câu ngắn. Hãy thử bằng nội dung thật có tên người, địa danh, chữ viết tắt, số tiền, ngày tháng và thuật ngữ chuyên ngành. Một voice có âm sắc dễ nghe vẫn có thể phát âm sai từ tiếng Việt hoặc tên riêng.
+Do not evaluate a voice with just one short sentence. Test with real content containing personal names, place names, abbreviations, monetary amounts, dates, and domain terms. A pleasant-sounding voice may still mispronounce Vietnamese words or proper nouns.
 
-### 3.1. Voice name và voice ID
+### 3.1. Voice Name vs. Voice ID
 
-Các provider không nhất thiết dùng cùng cách định danh:
+Providers do not necessarily use the same identification scheme:
 
-| Provider | Cách chọn voice | Ví dụ |
+| Provider | How voice is selected | Examples |
 | --- | --- | --- |
-| OpenAI | Tên voice trong tập model hỗ trợ | `alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer` |
-| ElevenLabs | Voice ID của voice đã chọn trong tài khoản | `voiceId("...")` |
-| Google Gemini TTS | Tên voice dựng sẵn hoặc ánh xạ speaker sang voice | `Kore`, `Leda`, `Charon` |
-| Qxotic jinfer | Voice gắn với model hoặc voice companion đã nạp | Chọn model/companion khi cấu hình |
+| OpenAI | Voice name from the model's supported set | `alloy`, `echo`, `fable`, `onyx`, `nova`, `shimmer` |
+| ElevenLabs | Voice ID of a voice configured in the account | `voiceId("...")` |
+| Google Gemini TTS | Prebuilt voice name or speaker-to-voice mapping | `Kore`, `Leda`, `Charon` |
+| Qxotic jinfer | Voice tied to the loaded model or companion voice | Selected via model/companion configuration |
 
-Với ElevenLabs, trường `voiceId` yêu cầu ID của voice, không phải tên hiển thị. Nên quản lý ID trong cấu hình môi trường và kiểm tra voice còn khả dụng. Với Gemini TTS, `voice-name` là tên voice dựng sẵn; nếu dùng nhiều speaker, cần ánh xạ nhãn speaker trong văn bản sang voice tương ứng.
+With ElevenLabs, the `voiceId` field expects the voice's ID, not its display name. Manage IDs in environment configuration and verify the voice remains available. With Gemini TTS, `voice-name` is a prebuilt voice name; if using multiple speakers, map speaker labels in the text to their corresponding voices.
 
-## 4. Chọn định dạng âm thanh
+## 4. Choosing an Audio Format
 
-Định dạng quyết định cách mã hóa và đóng gói dữ liệu âm thanh. Lựa chọn nên dựa trên thiết bị phát, băng thông, yêu cầu chất lượng và khả năng xử lý phía client.
+Format determines how audio data is encoded and packaged. Selection should be based on the playback device, bandwidth, quality requirements, and client-side processing capabilities.
 
-| Định dạng | Đặc điểm | Trường hợp thường dùng |
+| Format | Characteristics | Common use cases |
 | --- | --- | --- |
-| MP3 | Nén phổ biến, tương thích rộng | Phát trên trình duyệt, tải file và lưu trữ |
-| Opus | Hiệu quả ở bitrate thấp, phù hợp thoại | Truyền âm thanh qua mạng và ứng dụng thời gian thực |
-| AAC | Nén hiệu quả, được nhiều thiết bị hỗ trợ | Ứng dụng di động và phát media |
-| FLAC | Nén không mất dữ liệu | Lưu trữ khi cần giữ chất lượng |
-| WAV/LINEAR16 | Có header container hoặc PCM tuyến tính | Xử lý âm thanh, pipeline media và một số player |
-| PCM | Dữ liệu mẫu thô, không nhất thiết có header | Xử lý trực tiếp khi biết sample rate, số kênh và bit depth |
+| MP3 | Widely used compression, broad compatibility | Browser playback, file downloads, and storage |
+| Opus | Efficient at low bitrates, well-suited for speech | Network audio streaming and real-time applications |
+| AAC | Efficient compression, widely supported on devices | Mobile apps and media playback |
+| FLAC | Lossless compression | Archival when preserving quality matters |
+| WAV/LINEAR16 | Container header or linear PCM | Audio processing, media pipelines, and certain players |
+| PCM | Raw sample data, not necessarily headered | Direct processing when sample rate, channels, and bit depth are known |
 
-Các định dạng cụ thể mà model hỗ trợ khác nhau. Chẳng hạn OpenAI TTS hỗ trợ MP3, Opus, AAC, FLAC, WAV và PCM; ElevenLabs cung cấp nhiều lựa chọn MP3/PCM/Opus theo sample rate và bitrate; Gemini TTS trả PCM 24 kHz, 16-bit, mono, trong đó `LINEAR16` bọc dữ liệu bằng header WAV còn `PCM` trả byte thô.
+Supported formats vary by model. For instance, OpenAI TTS supports MP3, Opus, AAC, FLAC, WAV, and PCM; ElevenLabs offers multiple MP3/PCM/Opus variants by sample rate and bitrate; Gemini TTS returns 24 kHz, 16-bit mono PCM, where `LINEAR16` wraps the data in a WAV header while `PCM` returns raw bytes.
 
-### 4.1. Định dạng và MIME type
+### 4.1. Format and MIME Type
 
-Nếu trả audio qua HTTP, header `Content-Type` phải khớp dữ liệu thực tế:
+When returning audio over HTTP, the `Content-Type` header must match the actual data:
 
-| Dữ liệu | MIME type thường dùng |
+| Data | Common MIME type |
 | --- | --- |
 | MP3 | `audio/mpeg` |
 | WAV | `audio/wav` |
 | AAC | `audio/aac` |
 | FLAC | `audio/flac` |
-| Ogg/Opus | `audio/ogg` hoặc MIME type Opus phù hợp container |
-| PCM thô | MIME type và thông tin sample format theo giao thức ứng dụng |
+| Ogg/Opus | `audio/ogg` or container-appropriate Opus MIME type |
+| Raw PCM | MIME type and sample format metadata per application protocol |
 
-Không luôn đặt `produces = "audio/mpeg"` nếu runtime cho phép client chọn WAV hoặc PCM. Nếu server trả sai MIME type, trình duyệt hoặc player có thể không phát được dù byte audio hợp lệ.
+Do not always hard-code `produces = "audio/mpeg"` if runtime requests allow clients to choose WAV or PCM. If the server returns the wrong MIME type, browsers or players may fail to play even valid audio bytes.
 
-Ví dụ endpoint cố định đầu ra MP3:
+Example endpoint fixed to MP3 output:
 
 ~~~java
 @RestController
@@ -182,13 +182,13 @@ public class NarrationController {
 }
 ~~~
 
-Nếu định dạng được chọn theo request, cần xác thực allowlist format, ánh xạ format sang MIME type và phần mở rộng file tương ứng. Không đưa trực tiếp chuỗi format tùy ý từ người dùng vào provider.
+If format is chosen per request, validate against an allowlist of formats and map the format to the matching MIME type and file extension. Never forward arbitrary user-supplied format strings directly to the provider.
 
-## 5. Điều chỉnh tốc độ đọc
+## 5. Adjusting Speaking Speed
 
-Tốc độ ảnh hưởng đến thời gian phát và cảm nhận nhịp đọc. Tốc độ thấp thường phù hợp với hướng dẫn, nội dung học tập hoặc văn bản có nhiều thuật ngữ; tốc độ cao phù hợp với thông báo ngắn hoặc nội dung người nghe đã quen.
+Speed affects playback duration and perceived pacing. Slower speeds fit tutorials, educational content, or terminology-heavy text; faster speeds fit short notifications or content familiar to listeners.
 
-Trong options chung, tốc độ là `Double`:
+In common options, speed is a `Double`:
 
 ~~~java
 TextToSpeechOptions options = TextToSpeechOptions.builder()
@@ -196,7 +196,7 @@ TextToSpeechOptions options = TextToSpeechOptions.builder()
     .build();
 
 TextToSpeechPrompt prompt = new TextToSpeechPrompt(
-    "Hãy đọc rõ từng bước và giữ nhịp đều.",
+    "Read each step clearly and keep a steady pace.",
     options
 );
 
@@ -205,11 +205,11 @@ byte[] audio = textToSpeechModel.call(prompt)
     .getOutput();
 ~~~
 
-Giá trị `1.0` thường biểu thị tốc độ cơ sở ở các provider có tham số speed. Tuy nhiên, không có một miền tốc độ portable được bảo đảm cho mọi model.
+A value of `1.0` generally represents baseline speed on providers that support a speed parameter. However, there is no guaranteed portable speed range across all models.
 
 ### 5.1. OpenAI
 
-Theo tài liệu Spring AI 2.1.0, OpenAI TTS chấp nhận speed từ `0.25` (chậm nhất) đến `4.0` (nhanh nhất), mặc định `1.0`. Có thể đặt speed trực tiếp trong `OpenAiAudioSpeechOptions`:
+According to Spring AI 2.1.0 documentation, OpenAI TTS accepts speed from `0.25` (slowest) to `4.0` (fastest), defaulting to `1.0`. Speed can be set directly in `OpenAiAudioSpeechOptions`:
 
 ~~~java
 OpenAiAudioSpeechOptions options = OpenAiAudioSpeechOptions.builder()
@@ -221,7 +221,7 @@ OpenAiAudioSpeechOptions options = OpenAiAudioSpeechOptions.builder()
     .build();
 
 TextToSpeechPrompt prompt = new TextToSpeechPrompt(
-    "Chào mừng bạn đến với bài học Spring AI.",
+    "Welcome to the Spring AI lesson.",
     options
 );
 
@@ -229,13 +229,13 @@ TextToSpeechResponse response = openAiAudioSpeechModel.call(prompt);
 byte[] audio = response.getResult().getOutput();
 ~~~
 
-`instructions` có thể điều khiển cách thể hiện giọng, ví dụ sắc thái, nhịp và ngắt nghỉ. Tính năng này được hỗ trợ bởi các model như `gpt-4o-mini-tts`; một số model cũ như `tts-1` và `tts-1-hd` bỏ qua instructions. Hãy kiểm tra model trước khi dựa vào tùy chọn này.
+`instructions` can control vocal expression such as tone, pace, and pauses. This feature is supported by models like `gpt-4o-mini-tts`; older models such as `tts-1` and `tts-1-hd` ignore instructions. Check the model before relying on this option.
 
 ### 5.2. ElevenLabs
 
-ElevenLabs đặt tốc độ trong `voiceSettings`, cùng các điều chỉnh như stability, similarity boost, style và speaker boost. Đây là options riêng provider; không nên giả định cấu hình voice settings có cùng ý nghĩa ở OpenAI hoặc Gemini.
+ElevenLabs configures speed inside `voiceSettings`, alongside adjustments such as stability, similarity boost, style, and speaker boost. These are provider-specific options; do not assume voice settings carry the same meaning in OpenAI or Gemini.
 
-Ví dụ tạo voice settings:
+Example creating voice settings:
 
 ~~~java
 var voiceSettings = new ElevenLabsApi.SpeechRequest.VoiceSettings(
@@ -255,11 +255,11 @@ ElevenLabsTextToSpeechOptions options =
         .build();
 ~~~
 
-Giá trị trong ví dụ chỉ là điểm bắt đầu để thử. Cần kiểm tra model, voice và giới hạn hiện hành của tài khoản/provider. Thay đổi stability, style hoặc similarity cũng có thể làm cảm nhận giọng khác đi dù speed giữ nguyên.
+Values in this example are only a starting point for experimentation. Check current model, voice, and account/provider limits. Changing stability, style, or similarity can also alter perceived delivery even when speed stays constant.
 
 ### 5.3. Google Gemini TTS
 
-Gemini TTS không cung cấp tham số số `speed`, `pitch` hoặc volume trong integration Spring AI 2.1. Có thể điều khiển cách đọc bằng `stylePrompt` hoặc chỉ dẫn ngôn ngữ tự nhiên, ví dụ “đọc chậm rãi, phát âm rõ và ngắt nghỉ sau mỗi ý”.
+Gemini TTS does not expose numeric `speed`, `pitch`, or volume parameters in the Spring AI 2.1 integration. Delivery can be guided with `stylePrompt` or natural-language instructions, such as "speak slowly, enunciate clearly, and pause after each point."
 
 ~~~java
 GoogleGenAiAudioSpeechOptions options =
@@ -267,7 +267,7 @@ GoogleGenAiAudioSpeechOptions options =
         .model("gemini-2.5-flash-tts")
         .voiceName("Kore")
         .languageCode("vi")
-        .stylePrompt("Đọc tiếng Việt rõ ràng, nhịp vừa phải, ngắt nghỉ tự nhiên.")
+        .stylePrompt("Speak Vietnamese clearly, at a moderate pace, with natural pauses.")
         .audioEncoding(GoogleGenAiAudioSpeechOptions.AudioEncoding.LINEAR16)
         .build();
 
@@ -276,32 +276,32 @@ TextToSpeechResponse response = googleTtsModel.call(prompt);
 byte[] wavAudio = response.getResult().getOutput();
 ~~~
 
-`stylePrompt` là hướng dẫn bằng ngôn ngữ tự nhiên, không phải bộ điều khiển tốc độ chính xác theo hệ số. Nếu nghiệp vụ yêu cầu một tốc độ số cụ thể, cần chọn provider/model có hỗ trợ speed hoặc xử lý hậu kỳ bằng công cụ audio phù hợp.
+`stylePrompt` is a natural-language instruction, not an exact multiplier-based speed controller. If business requirements demand an exact numeric speed, choose a provider/model that supports speed or apply post-processing with an appropriate audio tool.
 
 ### 5.4. Qxotic jinfer
 
-Integration jinfer chạy mô hình TTS cục bộ trong JVM. Theo tài liệu Spring AI 2.1, implementation này chỉ hỗ trợ option chung `speed`. Voice được cố định bởi model hoặc voice companion đã nạp; model gắn với file GGUF và không thể đổi qua request options; định dạng cũng cố định.
+The jinfer integration runs a local TTS model inside the JVM. According to Spring AI 2.1 documentation, this implementation supports only the common `speed` option. Voice is fixed by the loaded model or companion voice; model is tied to the GGUF file and cannot be changed via request options; format is also fixed.
 
-- `call(...)` trả về file WAV hoàn chỉnh.
-- `stream(...)` phát các chunk PCM16 little-endian không có header.
-- Các option `voice`, `model` và `format` bị từ chối bằng `UnsupportedOperationException`.
+- `call(...)` returns a complete WAV file.
+- `stream(...)` emits headerless little-endian PCM16 chunks.
+- The `voice`, `model`, and `format` options are rejected with `UnsupportedOperationException`.
 
-Vì vậy, muốn đổi voice ở jinfer phải nạp model hoặc companion khác, không thể chỉ đổi `TextToSpeechOptions.voice`.
+Thus, changing the voice in jinfer requires loading a different model or companion rather than merely changing `TextToSpeechOptions.voice`.
 
-## 6. So sánh khả năng theo provider
+## 6. Comparing Capabilities by Provider
 
-| Provider/model | Voice | Format | Speed/nhịp đọc |
+| Provider/model | Voice | Format | Speed/pacing |
 | --- | --- | --- | --- |
-| OpenAI TTS | Tên voice như alloy, nova, shimmer | MP3, Opus, AAC, FLAC, WAV, PCM | Tham số speed 0.25–4.0; instructions tùy model |
-| ElevenLabs | `voiceId` | Nhiều biến thể MP3, PCM, Opus | `voiceSettings.speed` cùng stability/style |
-| Gemini TTS | Voice dựng sẵn hoặc speaker mapping | LINEAR16/WAV hoặc PCM thô | Dùng style prompt; không có speed số |
-| jinfer | Voice gắn với model/companion | WAV khi gọi, PCM16 khi stream | Hỗ trợ speed; voice/model/format cố định |
+| OpenAI TTS | Voice names such as alloy, nova, shimmer | MP3, Opus, AAC, FLAC, WAV, PCM | `speed` parameter 0.25–4.0; `instructions` depending on model |
+| ElevenLabs | `voiceId` | Multiple MP3, PCM, Opus variants | `voiceSettings.speed` along with stability/style |
+| Gemini TTS | Prebuilt voices or speaker mapping | LINEAR16/WAV or raw PCM | Uses style prompt; no numeric speed |
+| jinfer | Voice tied to model/companion | WAV on `call`, PCM16 on `stream` | Supports `speed`; voice/model/format fixed |
 
-Bảng này mô tả các integration được Spring AI 2.1 tài liệu hóa. Tập model, voice và format thay đổi theo thời gian; kiểm tra tài liệu đúng phiên bản và model id trước khi triển khai.
+This table describes the integrations documented in Spring AI 2.1. Available models, voices, and formats change over time; verify the exact version documentation and model ID before deployment.
 
-## 7. Cấu hình mặc định trong application.yml
+## 7. Default Configuration in `application.yml`
 
-Options mặc định có thể đặt trong cấu hình Spring Boot để mọi request dùng cùng voice, format và tốc độ nếu provider hỗ trợ.
+Default options can be placed in Spring Boot configuration so all requests share the same voice, format, and speed when supported by the provider.
 
 ### 7.1. OpenAI TTS
 
@@ -322,7 +322,7 @@ spring:
           instructions: "Clear, warm narration with natural pauses."
 ~~~
 
-Các thuộc tính TTS dùng tiền tố `spring.ai.openai.audio.speech`. Có thể ghi đè chúng ở runtime bằng `OpenAiAudioSpeechOptions`. API key nên lấy từ biến môi trường hoặc secret manager, không commit vào repository.
+TTS properties use the `spring.ai.openai.audio.speech` prefix. They can be overridden at runtime using `OpenAiAudioSpeechOptions`. Retrieve API keys from environment variables or a secret manager; never commit them to the repository.
 
 ### 7.2. ElevenLabs
 
@@ -341,7 +341,7 @@ spring:
         language-code: vi
 ~~~
 
-`voice-id` là định danh của voice trong tài khoản. Các thiết lập tốc độ và sắc thái nâng cao có thể truyền qua `ElevenLabsTextToSpeechOptions.voiceSettings`.
+`voice-id` is the voice identifier in your account. Advanced speed and tone settings can be passed via `ElevenLabsTextToSpeechOptions.voiceSettings`.
 
 ### 7.3. Google Gemini TTS
 
@@ -358,15 +358,15 @@ spring:
           model: gemini-2.5-flash-tts
           voice-name: Kore
           language-code: vi
-          style-prompt: "Đọc rõ ràng, nhịp vừa phải và ngắt nghỉ tự nhiên."
+          style-prompt: "Speak clearly, at a moderate pace, with natural pauses."
           audio-encoding: LINEAR16
 ~~~
 
-Gemini TTS sử dụng `speechConfig`; `LINEAR16` trả âm thanh PCM có WAV header, còn `PCM` trả byte PCM thô. Không thêm thuộc tính `speed` vào cấu hình Gemini vì integration không có tham số đó.
+Gemini TTS uses `speechConfig`; `LINEAR16` returns PCM audio with a WAV header, while `PCM` returns raw PCM bytes. Do not add a `speed` property to Gemini configuration because the integration does not support that parameter.
 
-## 8. Ghi đè options theo từng request
+## 8. Overriding Options Per Request
 
-Một ứng dụng có thể cần giọng đọc khác nhau cho từng mục đích: giọng trung tính cho thông báo, giọng chậm cho bài học hoặc giọng giàu biểu cảm cho nội dung kể chuyện. Có thể nhận một profile nghiệp vụ rồi ánh xạ profile đó thành options.
+An application may need different voices for different purposes: a neutral voice for notifications, a slower voice for lessons, or an expressive voice for storytelling. You can accept a business profile and map it to options.
 
 ~~~java
 public record NarrationProfile(
@@ -388,135 +388,135 @@ public byte[] narrate(String text, NarrationProfile profile) {
 }
 ~~~
 
-Profile chỉ nên chứa những trường đã được xác minh cho provider đang cấu hình. Nếu profile được dùng cho nhiều provider, cần một lớp adapter ánh xạ sang options riêng; không nên chuyển nguyên một voice ID của ElevenLabs sang OpenAI hoặc Gemini.
+The profile should contain only fields verified for the configured provider. If a profile spans multiple providers, add an adapter layer mapping it to provider-specific options; never pass an ElevenLabs voice ID straight to OpenAI or Gemini.
 
-Với provider-specific options, có thể dùng cấu hình chung làm nền rồi bổ sung thuộc tính riêng. Ví dụ `OpenAiAudioSpeechOptions.builder().merge(baseOptions)` cho phép nhập các giá trị portable vào builder rồi ghi đè model hoặc instructions dành riêng cho OpenAI.
+With provider-specific options, you can use common configuration as a base and add provider-specific fields. For example, `OpenAiAudioSpeechOptions.builder().merge(baseOptions)` lets you import portable values into the builder and then override the OpenAI-specific model or instructions.
 
-## 9. Chọn định dạng theo nơi sử dụng
+## 9. Choosing Formats Based on Playback Target
 
-Định dạng nên được chọn từ đầu theo nơi tiêu thụ audio:
+Choose the format upfront based on where the audio will be consumed:
 
-| Nơi sử dụng | Lựa chọn thường phù hợp | Lưu ý |
+| Target environment | Typical fit | Notes |
 | --- | --- | --- |
-| Trình duyệt và tải file | MP3 | Dễ phát và dung lượng thường nhỏ |
-| Streaming thoại | Opus hoặc định dạng streaming provider hỗ trợ | Client phải hỗ trợ container/codec tương ứng |
-| Pipeline xử lý tín hiệu | PCM hoặc WAV | Cần biết sample rate, channels và bit depth |
-| Lưu trữ chất lượng cao | FLAC hoặc WAV | Dung lượng lớn hơn định dạng nén mất dữ liệu |
-| Hệ thống điện thoại | PCM, µ-law hoặc A-law theo codec hệ thống | Phải khớp sample rate và codec của tổng đài |
+| Browsers and file downloads | MP3 | Easy to play and typically small file size |
+| Voice streaming | Opus or a streaming format supported by the provider | Client must support the corresponding container/codec |
+| Signal processing pipelines | PCM or WAV | Requires knowing sample rate, channels, and bit depth |
+| High-quality archival | FLAC or WAV | Larger file sizes than lossy compressed formats |
+| Telephony systems | PCM, µ-law, or A-law per system codec | Must match the PBX/telephony sample rate and codec |
 
-Không chọn PCM chỉ vì tên định dạng đơn giản. PCM thô không chứa đầy đủ thông tin mô tả cách phát; client cần biết sample rate, số kênh, bit depth và endianness. Với WAV, header chứa một phần metadata cần thiết cho player.
+Do not choose PCM merely because the format name sounds simple. Raw PCM lacks playback metadata; clients must know sample rate, channel count, bit depth, and endianness. With WAV, the header supplies part of the metadata players need.
 
-## 10. Tốc độ tổng hợp và nhịp đọc
+## 10. Synthesis Speed vs. Natural-Language Pacing
 
-Tốc độ số và nhịp đọc bằng chỉ dẫn ngôn ngữ tự nhiên là hai cơ chế khác nhau:
+Numeric speed and natural-language pacing instructions are two distinct mechanisms:
 
-- `speed` thay đổi tốc độ phát âm theo hệ số mà provider hỗ trợ.
-- `instructions` hoặc `stylePrompt` mô tả cách thể hiện như chậm rãi, thân thiện, hào hứng hoặc ngắt nghỉ.
-- Nội dung văn bản cũng ảnh hưởng nhịp đọc thông qua dấu câu, tiêu đề, cách viết số và cách chia câu.
+- `speed` scales pronunciation rate by a provider-supported multiplier.
+- `instructions` or `stylePrompt` describes vocal delivery such as slow, friendly, excited, or paused.
+- Text structure also shapes pacing through punctuation, headings, number formatting, and sentence breaks.
 
-Nếu chỉ cần đọc chậm hơn một chút, thử điều chỉnh speed từng bước nhỏ và nghe lại. Nếu muốn nhấn mạnh tiêu đề, ngắt nghỉ trước một ý hoặc thay đổi sắc thái, hãy dùng style instructions khi model hỗ trợ. Không nên tăng speed quá cao để rút ngắn audio nếu điều đó làm giảm khả năng nghe hiểu.
+If you just need slightly slower speech, adjust `speed` in small increments and listen back. To emphasize headings, pause before a point, or shift tone, use style instructions when supported by the model. Do not crank `speed` too high just to shorten audio if it harms intelligibility.
 
-Với nội dung tiếng Việt, nên chuẩn hóa văn bản trước khi tổng hợp:
+For Vietnamese content, normalize text prior to synthesis:
 
-- Viết rõ cách đọc ngày tháng, tiền tệ và đơn vị.
-- Mở rộng chữ viết tắt có thể gây nhầm.
-- Thêm dấu câu để tạo ngắt nghỉ tự nhiên.
-- Kiểm tra cách đọc tên riêng, mã đơn hàng và thuật ngữ.
-- Chia văn bản dài thành các đoạn hợp lý nếu provider có giới hạn input.
+- Spell out dates, currencies, and units clearly.
+- Expand abbreviations that could be misread.
+- Add punctuation to create natural pauses.
+- Test pronunciation of proper names, order codes, and technical terms.
+- Split long text into reasonable chunks if the provider enforces input limits.
 
-## 11. Streaming và định dạng đầu ra
+## 11. Streaming and Output Formats
 
-`TextToSpeechModel` cũng hỗ trợ streaming qua `StreamingTextToSpeechModel`:
+`TextToSpeechModel` also supports streaming via `StreamingTextToSpeechModel`:
 
 ~~~java
 Flux<TextToSpeechResponse> responseStream =
     textToSpeechModel.stream(prompt);
 
 Flux<byte[]> audioChunks =
-    textToSpeechModel.stream("Xin chào, đây là phần giới thiệu.");
+    textToSpeechModel.stream("Hello, this is the introduction.");
 ~~~
 
-Dùng `Flux<TextToSpeechResponse>` khi cần metadata theo chunk; dùng `Flux<byte[]>` khi chỉ cần byte audio. Chunk không nhất thiết trùng với ranh giới câu hoặc từ. Client cần ghép hoặc phát theo thứ tự nhận được và phải biết codec/định dạng stream.
+Use `Flux<TextToSpeechResponse>` when per-chunk metadata is needed; use `Flux<byte[]>` when only audio bytes are needed. Chunks do not necessarily align with sentence or word boundaries. Clients must concatenate or play chunks in the order received and know the stream's codec/format.
 
-Nếu người dùng dừng phát, hãy hủy subscription để giải phóng kết nối và tài nguyên tổng hợp. Không gom toàn bộ chunk vào bộ nhớ nếu mục tiêu là phát trực tiếp. Với API chỉ nhận `InputStream`, cần một cầu nối có backpressure và hủy subscription khi stream đóng.
+If the user stops playback, cancel the subscription to release connections and synthesis resources. Do not buffer all chunks in memory when the goal is live playback. For APIs that only accept an `InputStream`, build a bridge with backpressure and cancel the subscription when the stream closes.
 
-## 12. Xác thực và kiểm thử options
+## 12. Validating and Testing Options
 
-Nên xác minh options trước khi gọi provider để lỗi cấu hình được phát hiện sớm:
+Validate options before calling the provider so configuration errors are caught early:
 
-1. Model id có được provider hỗ trợ không?
-2. Voice hoặc voice ID có thuộc model/tài khoản hiện tại không?
-3. Voice có hỗ trợ ngôn ngữ cần tổng hợp không?
-4. Format có nằm trong danh sách được hỗ trợ không?
-5. Speed có nằm trong miền hợp lệ của model không?
-6. Các tùy chọn instructions, language code hoặc voice settings có được model hỗ trợ không?
-7. MIME type HTTP có khớp byte audio được trả về không?
+1. Is the model ID supported by the provider?
+2. Does the voice or voice ID belong to the current model/account?
+3. Does the voice support the language being synthesized?
+4. Is the format in the supported list?
+5. Is the speed within the model's valid range?
+6. Are `instructions`, `languageCode`, or `voiceSettings` supported by the model?
+7. Does the HTTP MIME type match the returned audio bytes?
 
-Kiểm thử nên bao gồm:
+Testing should include:
 
-| Loại test | Nội dung |
+| Test type | Coverage |
 | --- | --- |
-| Options unit test | Builder tạo đúng voice, format, model và speed |
-| Provider contract test | Provider chấp nhận voice/model/format đã chọn |
-| Audio validation test | Byte output có định dạng đúng, sample rate và channels phù hợp |
-| Listening test | Phát âm tên riêng, tiếng Việt, số, ngày tháng và thuật ngữ |
-| Performance test | Thời gian tạo audio, kích thước file, throughput và số stream đồng thời |
-| Error test | Voice không tồn tại, format sai, speed ngoài miền và provider timeout |
+| Options unit test | Builder produces expected voice, format, model, and speed |
+| Provider contract test | Provider accepts the selected voice/model/format |
+| Audio validation test | Output bytes have valid format, sample rate, and channels |
+| Listening test | Pronunciation of proper names, Vietnamese, numbers, dates, and terminology |
+| Performance test | Audio generation latency, file size, throughput, and concurrent streams |
+| Error test | Non-existent voice, invalid format, out-of-range speed, and provider timeouts |
 
-Không chỉ kiểm tra response không lỗi. Hãy nghe audio hoặc phân tích metadata để xác minh giọng, tốc độ và định dạng đúng với yêu cầu. Cùng một voice có thể phát âm khác nhau theo ngôn ngữ, model và phiên bản.
+Do not merely check that the response succeeded without errors. Listen to the audio or inspect metadata to verify the voice, speed, and format meet requirements. The same voice can pronounce words differently depending on language, model, and version.
 
-## 13. Bảo mật và quản lý voice
+## 13. Security and Voice Management
 
-Voice có thể đại diện cho một cá nhân hoặc thương hiệu. Khi dùng voice tùy chỉnh hoặc voice cloning:
+A voice can represent an individual or a brand. When using custom voices or voice cloning:
 
-- Chỉ sử dụng voice mà ứng dụng có quyền khai thác.
-- Yêu cầu sự đồng ý rõ ràng khi nhân bản giọng của người thật.
-- Không cho phép người dùng chọn voice ID tùy ý nếu điều đó vượt quyền của tài khoản.
-- Lưu API key và voice ID trong cấu hình bảo mật.
-- Không ghi toàn bộ nội dung văn bản nhạy cảm hoặc audio bytes vào log.
-- Giới hạn độ dài văn bản, số request và thời gian xử lý.
-- Kiểm tra quyền sử dụng audio đầu ra trước khi phân phối lại.
+- Only use voices the application is authorized to use.
+- Require explicit consent when cloning a real person's voice.
+- Do not let users pick arbitrary voice IDs if doing so exceeds account permissions.
+- Store API keys and voice IDs in secure configuration.
+- Never write full sensitive text or audio bytes to logs.
+- Bound text length, request count, and processing time.
+- Check distribution rights for generated audio before redistributing it.
 
-Không cung cấp một voice cloning profile hoặc voice ID chỉ vì người dùng biết ID. Quyền truy cập và quyền sử dụng cần được kiểm soát ở tầng ứng dụng và provider.
+Never expose a voice cloning profile or voice ID solely because a user knows the ID. Access and usage rights must be enforced at both the application and provider layers.
 
-## 14. Lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Provider báo voice không hợp lệ | Dùng voice name thay vì voice ID hoặc voice không thuộc model | Kiểm tra danh sách voice và model đích |
-| Thay speed nhưng audio không đổi | Provider/model bỏ qua speed hoặc điều khiển nhịp qua style prompt | Xác minh capability; dùng tùy chọn đúng của provider |
-| Gemini báo không nhận speed | Gemini TTS không có tham số speed số | Dùng `stylePrompt` để hướng dẫn pace |
-| jinfer từ chối voice hoặc format | Model local cố định voice và định dạng | Nạp model/companion khác; dùng output format cố định |
-| Player không phát audio | MIME type hoặc container không khớp byte output | Kiểm tra response format và `Content-Type` |
-| PCM nghe sai tốc độ hoặc nhiễu | Sample rate, channels hoặc bit depth bị cấu hình sai ở player | Đọc metadata và cấu hình player đúng |
-| Tốc độ nhanh làm mất rõ lời | Speed vượt mức nghe hiểu | Hạ speed và chỉnh dấu câu/style |
-| Cùng profile nhưng provider khác cho kết quả khác | Voice ID, format và semantics không portable hoàn toàn | Viết adapter theo provider và kiểm thử nghe |
+| Provider reports invalid voice | Passing voice name instead of voice ID, or voice unavailable for model | Check target model and voice list |
+| Changing speed has no effect | Provider/model ignores `speed` or controls pace via style prompt | Verify capabilities; use the provider's supported option |
+| Gemini rejects `speed` | Gemini TTS has no numeric `speed` parameter | Use `stylePrompt` to guide pacing |
+| jinfer rejects voice or format | Local model fixes voice and format | Load a different model/companion; use the fixed output format |
+| Player fails to play audio | MIME type or container mismatches output bytes | Verify response format and `Content-Type` |
+| PCM plays at wrong speed or sounds like static | Sample rate, channels, or bit depth misconfigured on player | Read metadata and configure the player accurately |
+| High speed reduces intelligibility | Speed exceeds comfortable listening threshold | Lower speed and adjust punctuation/style |
+| Same profile produces different results across providers | Voice ID, format, and semantics are not fully portable | Write provider-specific adapters and perform listening tests |
 
-## 15. Quy trình chọn giọng, format và speed
+## 15. Workflow for Selecting Voice, Format, and Speed
 
-Khi triển khai TTS, có thể làm theo thứ tự:
+When implementing TTS, follow this sequence:
 
-1. Xác định ngôn ngữ, đối tượng nghe và mục đích sử dụng audio.
-2. Chọn provider/model có hỗ trợ ngôn ngữ và voice phù hợp.
-3. Chọn voice hoặc voice ID được model chấp nhận.
-4. Chọn format dựa trên thiết bị phát hoặc pipeline xử lý.
-5. Chọn speed nếu provider hỗ trợ; nếu không, dùng style instructions hoặc chấp nhận nhịp mặc định.
-6. Tạo `TextToSpeechOptions` chung hoặc options riêng provider.
-7. Đóng gói options trong `TextToSpeechPrompt` và gọi `TextToSpeechModel`.
-8. Kiểm tra response bytes, metadata và MIME type.
-9. Nghe thử trên dữ liệu đại diện và điều chỉnh profile.
-10. Lưu profile đã kiểm thử để dùng nhất quán trong ứng dụng.
+1. Identify target language, audience, and audio use case.
+2. Pick a provider/model supporting the required language and suitable voices.
+3. Choose a voice or voice ID accepted by the model.
+4. Select a format based on playback devices or processing pipelines.
+5. Set speed if supported by the provider; otherwise use style instructions or accept the default pace.
+6. Build common `TextToSpeechOptions` or provider-specific options.
+7. Wrap options in `TextToSpeechPrompt` and call `TextToSpeechModel`.
+8. Verify response bytes, metadata, and MIME type.
+9. Listen to representative test data and refine the profile.
+10. Persist the validated profile for consistent use across the application.
 
-`TextToSpeechOptions` cung cấp một điểm cấu hình chung, còn lựa chọn thực tế cần dựa vào khả năng của từng provider/model. Việc kiểm tra voice, format và speed trước khi triển khai giúp audio được phát đúng định dạng, dễ nghe và phù hợp với ngữ cảnh sử dụng.
+`TextToSpeechOptions` provides a common configuration entry point, while actual choices must match each provider and model's capabilities. Validating voice, format, and speed prior to deployment ensures audio plays in the right format, sounds natural, and fits the user context.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring AI Reference — Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): `TextToSpeechModel`, `TextToSpeechOptions`, `TextToSpeechPrompt`, streaming và chọn provider.
-- [Spring AI API — TextToSpeechOptions.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/audio/tts/TextToSpeechOptions.Builder.html): các phương thức builder `model`, `voice`, `format` và `speed`.
-- [Spring AI Reference — OpenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/openai-speech.html): voice, response format, speed, instructions và streaming.
-- [Spring AI Reference — ElevenLabs Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/elevenlabs-speech.html): voice ID, output format, voice settings và language code.
-- [Spring AI Reference — Google GenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/google-genai-speech.html): voice name, style prompt, audio encoding và giới hạn điều khiển tốc độ.
-- [Spring AI Reference — Qxotic jinfer Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/jinfer-speech.html): tốc độ, voice/model cố định và định dạng WAV/PCM.
-- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi TTS API, package và kiểu dữ liệu speed.
+- [Spring AI Reference — Text-to-Speech API](https://docs.spring.io/spring-ai/reference/api/audio/speech.html): `TextToSpeechModel`, `TextToSpeechOptions`, `TextToSpeechPrompt`, streaming, and provider selection.
+- [Spring AI API — TextToSpeechOptions.Builder](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/audio/tts/TextToSpeechOptions.Builder.html): builder methods `model`, `voice`, `format`, and `speed`.
+- [Spring AI Reference — OpenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/openai-speech.html): voice, response format, speed, instructions, and streaming.
+- [Spring AI Reference — ElevenLabs Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/elevenlabs-speech.html): voice ID, output format, voice settings, and language code.
+- [Spring AI Reference — Google GenAI Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/google-genai-speech.html): voice name, style prompt, audio encoding, and speed control limitations.
+- [Spring AI Reference — Qxotic jinfer Text-to-Speech](https://docs.spring.io/spring-ai/reference/api/audio/speech/jinfer-speech.html): speed, fixed voice/model, and WAV/PCM formats.
+- [Spring AI Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): TTS API, package, and speed type changes.
 
-Các ví dụ API trong bài dựa trên Spring AI 2.1.0. Danh sách voice, model, định dạng và miền tốc độ có thể thay đổi theo provider; hãy đối chiếu tài liệu của model đang triển khai.
+API examples in this article are based on Spring AI 2.1.0. Lists of voices, models, formats, and speed ranges may change by provider; always cross-check the documentation for your deployed model.

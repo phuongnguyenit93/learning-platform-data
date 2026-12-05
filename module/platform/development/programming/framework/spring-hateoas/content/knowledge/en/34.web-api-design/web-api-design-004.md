@@ -1,59 +1,59 @@
-# Resource naming
+# Resource Naming
 
-Thiết kế tên resource là bước quan trọng khi xây dựng REST API. Một URI tốt giúp người đọc nhận ra loại tài nguyên, định danh một tài nguyên cụ thể và hiểu mối quan hệ giữa các tài nguyên. Trong API có hypermedia, URI còn là đích của các link mà server công bố. Client nên khám phá và theo link do server trả về thay vì tự ghép URI theo một quy ước ngầm.
+Resource naming is a key step when building a REST API. A well-chosen URI helps readers recognize the resource type, identify a specific resource, and understand relationships between resources. In a hypermedia API, URIs are also the targets of links advertised by the server. Clients should discover and follow links returned by the server rather than assembling URIs from an implicit convention.
 
-Spring HATEOAS không áp đặt một quy tắc đặt tên URI duy nhất. Spring MVC cung cấp mapping để định nghĩa endpoint; Spring HATEOAS cung cấp link builder để tạo link dựa trên mapping đó. Vì vậy, nhóm phát triển cần thống nhất cách đặt tên resource trước, sau đó dùng mapping và link builder để giữ hợp đồng API nhất quán.
+Spring HATEOAS does not enforce a single URI naming scheme. Spring MVC provides mappings to define endpoints; Spring HATEOAS provides link builders to generate links based on those mappings. Therefore, the development team should agree on resource naming conventions first, then use mappings and link builders to keep the API contract consistent.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt resource, collection resource và URI định danh một resource.
-- Đặt tên resource bằng danh từ và biểu diễn collection bằng tên số nhiều.
-- Chọn cấu trúc URI phẳng hoặc lồng nhau theo quan hệ sở hữu và phạm vi vòng đời.
-- Phân biệt path segment, query parameter và link relation.
-- Thiết kế URI ổn định, dễ đọc và không phụ thuộc cấu trúc database.
-- Dùng Spring MVC mapping và Spring HATEOAS link builder để tạo link.
-- Biểu diễn thao tác nghiệp vụ qua HTTP method, resource và affordance.
-- Nhận diện các lỗi đặt tên khiến API khó tiến hóa.
+- Distinguish a resource, a collection resource, and the URI identifying a resource.
+- Name resources with nouns and represent collections with plural names.
+- Choose flat or nested URI structures based on ownership and lifecycle scope.
+- Distinguish path segments, query parameters, and link relations.
+- Design stable, readable URIs independent of database structure.
+- Use Spring MVC mappings and Spring HATEOAS link builders to generate links.
+- Express business operations through HTTP methods, resources, and affordances.
+- Spot naming mistakes that make an API hard to evolve.
 
-## Resource và URI
+## Resources and URIs
 
-Resource là khái niệm mà API muốn công bố: đơn hàng, khách hàng, sản phẩm, khoản thanh toán hoặc một yêu cầu hủy. URI là định danh dùng để tham chiếu resource đó. Hai khái niệm có liên quan nhưng không đồng nhất:
+A resource is a concept the API wants to expose: an order, customer, product, payment, or cancellation request. A URI is the identifier used to reference that resource. The two concepts are related but distinct:
 
-- Resource mô tả đối tượng hoặc khái niệm trong miền nghiệp vụ.
-- URI định danh resource trong không gian địa chỉ của API.
-- Representation là dữ liệu mà server gửi để mô tả trạng thái hoặc nội dung resource tại một thời điểm.
-- Link cho client biết URI nào có thể được theo để khám phá resource hoặc thao tác liên quan.
+- A resource represents a domain object or concept.
+- A URI identifies the resource within the API's address space.
+- A representation is the data the server sends to describe the state or content of the resource at a point in time.
+- A link tells the client which URI can be followed to discover a related resource or operation.
 
-Ví dụ, đơn hàng có thể được định danh bằng:
+For example, an order might be identified by:
 
 ```text
 /orders/8f4b2f9a-2e44-4f3d-9a2a-7f93c8c4b4d1
 ```
 
-URI này không nhất thiết phải phản ánh tên bảng, tên class hay khóa chính trong database. Nếu sau này hệ thống chuyển từ một bảng quan hệ sang một kho dữ liệu khác, URI công khai vẫn có thể giữ nguyên.
+This URI does not need to reflect table names, class names, or database primary keys. If the system later migrates from a relational table to another data store, the public URI can stay unchanged.
 
-Trong REST, client tương tác với resource qua representation và semantics của HTTP. Đừng để client phụ thuộc vào cách server lưu dữ liệu hoặc cách ứng dụng tổ chức package.
+In REST, clients interact with resources through representations and HTTP semantics. Avoid tying clients to how the server stores data or organizes its packages.
 
-## Quy tắc đặt tên resource
+## Resource Naming Rules
 
-### Dùng danh từ thay cho động từ
+### Use Nouns Instead of Verbs
 
-Path nên biểu diễn resource. HTTP method thể hiện loại thao tác mà client muốn thực hiện:
+Paths should represent resources. HTTP methods express the kind of operation the client wants to perform:
 
-| Mục đích | URI | HTTP method |
+| Purpose | URI | HTTP method |
 |---|---|---|
-| Lấy danh sách đơn hàng | `/orders` | `GET` |
-| Tạo đơn hàng | `/orders` | `POST` |
-| Lấy một đơn hàng | `/orders/{orderId}` | `GET` |
-| Thay thế đơn hàng | `/orders/{orderId}` | `PUT` |
-| Cập nhật một phần đơn hàng | `/orders/{orderId}` | `PATCH` |
-| Xóa đơn hàng | `/orders/{orderId}` | `DELETE` |
+| List orders | `/orders` | `GET` |
+| Create an order | `/orders` | `POST` |
+| Retrieve an order | `/orders/{orderId}` | `GET` |
+| Replace an order | `/orders/{orderId}` | `PUT` |
+| Partially update an order | `/orders/{orderId}` | `PATCH` |
+| Delete an order | `/orders/{orderId}` | `DELETE` |
 
-Các path như `/getOrders`, `/createOrder` hoặc `/deleteOrder/42` lặp lại hành động trong tên URI. Chúng khiến client phải học một quy ước RPC riêng và làm mất tính nhất quán giữa resource với HTTP method.
+Paths like `/getOrders`, `/createOrder`, or `/deleteOrder/42` repeat the action in the URI name. They force clients to learn a custom RPC convention and break consistency between resources and HTTP methods.
 
-Tên resource thường là danh từ số nhiều cho collection và giữ nguyên tên collection cho item:
+Resource names are usually plural nouns for collections and keep the same collection name for items:
 
 ```text
 /orders
@@ -64,11 +64,11 @@ Tên resource thường là danh từ số nhiều cho collection và giữ nguy
 /products/{productId}
 ```
 
-Quy tắc số nhiều không phải yêu cầu bắt buộc của HTTP hay REST. Điều quan trọng là chọn một quy ước rõ ràng và áp dụng nhất quán trong toàn API. Tránh lúc dùng `/order`, lúc dùng `/orders`, hoặc lúc dùng `/customer/{id}` và lúc dùng `/customers/{id}`.
+The plural rule is not mandated by HTTP or REST. What matters is picking a clear convention and applying it consistently across the entire API. Avoid mixing `/order` and `/orders`, or `/customer/{id}` and `/customers/{id}`.
 
-### Dùng chữ thường và dấu gạch ngang
+### Use Lowercase and Hyphens
 
-Path segment nên dùng chữ thường. Khi một tên gồm nhiều từ, dùng dấu gạch ngang để phân tách:
+Path segments should use lowercase letters. When a name has multiple words, separate them with hyphens:
 
 ```text
 /purchase-orders
@@ -76,32 +76,32 @@ Path segment nên dùng chữ thường. Khi một tên gồm nhiều từ, dùn
 /order-items
 ```
 
-Tránh trộn chữ hoa, dấu gạch dưới và cách viết camelCase trong cùng một API:
+Avoid mixing uppercase letters, underscores, and camelCase within the same API:
 
-| Nên dùng | Tránh dùng |
+| Prefer | Avoid |
 |---|---|
 | `/shipping-addresses` | `/ShippingAddresses` |
 | `/order-items` | `/order_items` |
 | `/payment-methods` | `/paymentMethods` |
 | `/customer-preferences` | `/CustomerPreferences` |
 
-URI path có phân biệt chữ hoa và chữ thường theo quy tắc so khớp URI của server. Hai đường dẫn chỉ khác chữ hoa có thể trở thành hai URI khác nhau. Chuẩn hóa chữ thường giúp giảm lỗi và tránh tạo các alias không cần thiết.
+URI paths are case-sensitive according to the server's URI matching rules. Two paths differing only in case can become two distinct URIs. Standardizing on lowercase reduces errors and avoids unnecessary aliases.
 
-### Chọn tên có nghĩa trong miền nghiệp vụ
+### Choose Meaningful Names in the Business Domain
 
-Tên resource nên phản ánh ngôn ngữ mà người dùng nghiệp vụ và client hiểu được. Ví dụ, nếu API công bố khái niệm `shipment`, không nên đổi thành `logistics-records` hoặc `tbl_ship_hdr` chỉ vì tên nội bộ trong database như vậy.
+Resource names should reflect the language understood by domain users and clients. For example, if the API exposes the concept of `shipment`, do not rename it to `logistics-records` or `tbl_ship_hdr` just because internal database tables are named that way.
 
-Ưu tiên tên ổn định:
+Prefer stable names:
 
-- `invoices` thay vì `invoice_table`.
-- `shipments` thay vì `delivery_job_records`.
-- `customers` thay vì `crm_customer_entity`.
+- `invoices` instead of `invoice_table`.
+- `shipments` instead of `delivery_job_records`.
+- `customers` instead of `crm_customer_entity`.
 
-Tên nội bộ có thể thay đổi theo kiến trúc. Tên resource là một phần hợp đồng công khai nên cần được chọn theo domain language và duy trì qua các lần refactor.
+Internal names can change with architecture. Resource names are part of the public contract, so choose them from domain language and preserve them across refactors.
 
-## Collection resource và item resource
+## Collection Resources and Item Resources
 
-Một collection resource đại diện cho tập hợp các resource cùng loại. Item resource đại diện cho một phần tử được định danh trong collection.
+A collection resource represents a set of resources of the same type. An item resource represents an identified element within a collection.
 
 ```mermaid
 flowchart TD
@@ -110,71 +110,71 @@ flowchart TD
     A --> D["/orders/103"]
 ```
 
-Collection thường hỗ trợ:
+Collections typically support:
 
-- `GET /orders` để đọc danh sách hoặc một trang kết quả.
-- `POST /orders` để tạo một đơn hàng.
-- Query parameter để lọc, tìm kiếm, phân trang hoặc sắp xếp.
+- `GET /orders` to read the list or a page of results.
+- `POST /orders` to create an order.
+- Query parameters to filter, search, paginate, or sort.
 
-Item thường hỗ trợ:
+Items typically support:
 
-- `GET /orders/{orderId}` để đọc một đơn hàng.
-- `PUT` hoặc `PATCH` để cập nhật theo semantics của endpoint.
-- `DELETE` để xóa nếu nghiệp vụ cho phép.
+- `GET /orders/{orderId}` to read a single order.
+- `PUT` or `PATCH` to update according to endpoint semantics.
+- `DELETE` to delete when business rules allow.
 
-Không nên tạo một path riêng cho từng cách xem collection nếu đó chỉ là biến thể của cùng một collection. Ví dụ, thay vì tạo `/newest-orders` và `/expensive-orders`, có thể dùng query parameter hoặc công bố các link relation khác nhau trỏ tới cùng collection với query state phù hợp.
+Do not create separate paths for every view of a collection if they are just variants of the same collection. For instance, instead of creating `/newest-orders` and `/expensive-orders`, use query parameters or advertise distinct link relations pointing to the same collection with the appropriate query state.
 
-## Thiết kế URI lồng nhau
+## Designing Nested URIs
 
-URI lồng nhau thể hiện một quan hệ có phạm vi rõ ràng. Ví dụ, các item của một đơn hàng:
+Nested URIs express a clearly scoped relationship. For example, items belonging to an order:
 
 ```text
 /orders/{orderId}/items
 /orders/{orderId}/items/{itemId}
 ```
 
-Cấu trúc này phù hợp nếu item chỉ được truy cập trong ngữ cảnh đơn hàng hoặc vòng đời của item phụ thuộc vào đơn hàng. Nó giúp thể hiện phạm vi collection và định danh item trong parent.
+This structure fits when items are only accessed in the context of an order or when an item's lifecycle depends on the order. It communicates collection scope and item identity within the parent.
 
-Không nên lồng URI quá sâu:
+Avoid nesting URIs too deeply:
 
 ```text
 /customers/{customerId}/orders/{orderId}/items/{itemId}/adjustments/{adjustmentId}
 ```
 
-Một URI dài như vậy buộc client phải biết toàn bộ cây quan hệ để định danh một resource. Nó cũng làm thay đổi URI khi cấu trúc sở hữu thay đổi. Nếu resource có định danh độc lập, có thể cung cấp URI canonical phẳng:
+Such a long URI forces clients to know the entire relationship hierarchy to identify a single resource. It also causes URIs to change whenever ownership structure changes. If a resource has an independent identity, you can provide a flat canonical URI:
 
 ```text
 /order-items/{itemId}
 ```
 
-Sau đó, representation của đơn hàng và item công bố link để đi tới nhau. Có thể giữ URI lồng nhau như một entry point theo ngữ cảnh nếu nó mang ý nghĩa hữu ích cho client, nhưng nên xác định một URI canonical để tham chiếu ổn định.
+Then, order and item representations advertise links to navigate to each other. You can keep nested URIs as contextual entry points if they are meaningful to clients, while establishing one canonical URI for stable references.
 
-### Chọn lồng nhau hay URI độc lập
+### Choosing Nested vs. Independent URIs
 
-| Câu hỏi | URI lồng nhau phù hợp khi | URI độc lập phù hợp khi |
+| Question | Nested URI fits when | Independent URI fits when |
 |---|---|---|
-| Resource có định danh riêng không? | Định danh chỉ có nghĩa trong parent | Có định danh độc lập |
-| Vòng đời | Bị ràng buộc bởi parent | Có thể tồn tại độc lập |
-| Quyền truy cập | Luôn cần kiểm tra ngữ cảnh parent | Có thể truy cập qua định danh riêng |
-| Quan hệ | Quan hệ sở hữu là một phần của identity | Quan hệ có thể thay đổi hoặc có nhiều parent |
-| Ví dụ | `/orders/101/items/2` | `/order-items/2` |
+| Does the resource have its own identifier? | Identifier only makes sense within parent | Has an independent identifier |
+| Lifecycle | Bound to the parent | Can exist independently |
+| Access permissions | Always requires checking parent context | Can be accessed via its own identifier |
+| Relationship | Ownership is part of identity | Relationship may change or have multiple parents |
+| Example | `/orders/101/items/2` | `/order-items/2` |
 
-Không dùng nesting chỉ để tái hiện foreign key. URI công khai nên thể hiện mô hình resource có ý nghĩa đối với client, không sao chép schema quan hệ.
+Do not use nesting merely to mirror foreign keys. Public URIs should express a resource model meaningful to clients, not copy the relational schema.
 
-## Path segment và query parameter
+## Path Segments and Query Parameters
 
-Path segment thường dùng để định danh resource hoặc phạm vi collection. Query parameter dùng để thay đổi cách truy vấn collection mà không tạo ra một loại resource mới.
+Path segments normally identify a resource or collection scope. Query parameters vary how a collection is queried without creating a new resource type.
 
-| Nhu cầu | Ví dụ |
+| Need | Example |
 |---|---|
-| Định danh đơn hàng | `/orders/101` |
-| Lọc theo trạng thái | `/orders?status=OPEN` |
-| Tìm theo từ khóa | `/orders?query=keyboard` |
-| Phân trang | `/orders?page=0&size=20` |
-| Sắp xếp | `/orders?sort=createdAt,desc` |
-| Kết hợp điều kiện | `/orders?status=OPEN&sort=createdAt,desc&page=0&size=20` |
+| Identify an order | `/orders/101` |
+| Filter by status | `/orders?status=OPEN` |
+| Search by keyword | `/orders?query=keyboard` |
+| Paginate | `/orders?page=0&size=20` |
+| Sort | `/orders?sort=createdAt,desc` |
+| Combine criteria | `/orders?status=OPEN&sort=createdAt,desc&page=0&size=20` |
 
-Không nên tạo path mới cho mọi tổ hợp filter:
+Do not create new paths for every filter combination:
 
 ```text
 /open-orders
@@ -183,15 +183,15 @@ Không nên tạo path mới cho mọi tổ hợp filter:
 /oldest-closed-orders
 ```
 
-Những biến thể đó làm số lượng endpoint tăng nhanh và tạo nhiều hợp đồng trùng lặp. Dùng query parameter để mô tả tiêu chí truy vấn, rồi công bố link tương ứng để client khám phá.
+Those variants multiply the endpoint count rapidly and create duplicated contracts. Use query parameters to express query criteria, then advertise corresponding links for client discovery.
 
-Nếu một truy vấn có semantics riêng, có thể mô hình hóa nó thành một resource search hoặc report. Ví dụ `/order-searches/{searchId}` phù hợp khi truy vấn được lưu lại, có trạng thái, có thể chia sẻ hoặc truy cập lại như một tài nguyên độc lập.
+If a query has its own semantics, it can be modeled as a search or report resource. For example, `/order-searches/{searchId}` fits when a query is saved, has state, and can be shared or revisited as an independent resource.
 
-## Đặt tên cho thao tác nghiệp vụ
+## Naming Business Operations
 
-HTTP method mô tả thao tác cơ bản trên resource. Khi nghiệp vụ có một hành động đặc thù như hủy đơn hàng, phê duyệt hóa đơn hoặc gửi lại lời mời, hãy xem thao tác đó có thể được mô hình hóa thành resource hoặc thay đổi trạng thái resource hiện tại hay không.
+HTTP methods describe fundamental operations on resources. When the business domain has a specific action such as cancelling an order, approving an invoice, or resending an invitation, consider whether the operation can be modeled as a resource or a state change on an existing resource.
 
-Ví dụ, nếu yêu cầu hủy có trạng thái và lịch sử riêng, có thể tạo cancellation resource:
+For example, if a cancellation request has its own state and history, you can create a cancellation resource:
 
 ```http
 POST /orders/101/cancellations
@@ -202,7 +202,7 @@ Content-Type: application/json
 }
 ```
 
-Server có thể trả `201 Created` cùng URI của cancellation resource:
+The server can return `201 Created` with the URI of the cancellation resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -210,11 +210,11 @@ Location: /cancellations/9001
 Content-Type: application/hal+json
 ```
 
-Sau đó client theo link tới `/cancellations/9001` để xem trạng thái xử lý. Tên `cancellations` vẫn là danh từ; HTTP method `POST` thể hiện việc tạo yêu cầu hủy.
+The client then follows the link to `/cancellations/9001` to inspect processing status. The name `cancellations` remains a noun; the `POST` HTTP method expresses creating a cancellation request.
 
-Nếu hành động chỉ cập nhật một trạng thái đơn giản và không cần resource yêu cầu riêng, `PATCH /orders/101` có thể phù hợp. Chọn mô hình dựa trên semantics nghiệp vụ, không chỉ dựa trên việc muốn có một endpoint mang tên động từ.
+If the action only updates a simple status and does not need a separate request resource, `PATCH /orders/101` may be appropriate. Choose the model based on domain semantics rather than wanting an endpoint named after a verb.
 
-Tránh các URI kiểu:
+Avoid URIs like:
 
 ```text
 /orders/101/cancel
@@ -222,13 +222,13 @@ Tránh các URI kiểu:
 /orders/101/sendAgain
 ```
 
-Một endpoint hành động chuyên biệt đôi khi vẫn cần thiết khi tích hợp với hệ thống legacy hoặc một giao thức không thể biểu diễn qua resource state. Nếu chọn cách đó, phải mô tả rõ semantics, HTTP method, tính lặp an toàn và response trong hợp đồng API.
+A dedicated action endpoint is occasionally still needed when integrating with legacy systems or protocols that cannot be expressed through resource state. If you take that route, clearly document its semantics, HTTP method, idempotency, and responses in the API contract.
 
-## Link relation không phải tên URI
+## Link Relations Are Not URI Names
 
-URI định danh đích của link. Link relation mô tả quan hệ ngữ nghĩa giữa resource hiện tại và đích đó. Hai phần này không nên bị đồng nhất.
+A URI identifies the target of a link. A link relation describes the semantic relationship between the current resource and that target. These two concepts should not be conflated.
 
-Ví dụ một đơn hàng có thể công bố:
+For example, an order might advertise:
 
 ```json
 {
@@ -249,34 +249,34 @@ Ví dụ một đơn hàng có thể công bố:
 }
 ```
 
-Relation `customer` nói rằng link dẫn tới khách hàng liên quan. Nó không yêu cầu URI đích phải nằm dưới `/orders/101`. Tương tự, relation `items` cho biết collection item của đơn hàng, còn URI cụ thể do server chọn.
+The `customer` relation states that the link leads to the associated customer. It does not require the target URI to live under `/orders/101`. Likewise, the `items` relation indicates the order's item collection, while the specific URI is chosen by the server.
 
-Trong Spring HATEOAS, `Link` kết hợp URI và relation. Có thể dùng relation chuẩn từ `IanaLinkRelations` hoặc custom relation được định danh bằng URI. Khi dùng HAL, `CurieProvider` có thể rút gọn custom relation URI thành CURIE.
+In Spring HATEOAS, `Link` pairs a URI with a relation. You can use standard relations from `IanaLinkRelations` or custom relations identified by URIs. When using HAL, `CurieProvider` can shorten custom relation URIs into CURIEs.
 
-Đối với client hypermedia, điều quan trọng là tìm link theo relation và theo URI nhận được. Client không nên tự dựng `/orders/{id}/items` chỉ vì path đó xuất hiện trong ví dụ tài liệu.
+For a hypermedia client, what matters is looking up a link by relation and following the returned URI. Clients should not construct `/orders/{id}/items` themselves just because that path appears in documentation examples.
 
-## Định danh resource ổn định
+## Stable Resource Identifiers
 
-Một URI công khai cần ổn định qua các thay đổi triển khai. Khi chọn identifier, cân nhắc:
+A public URI needs to stay stable across implementation changes. When choosing identifiers, consider:
 
-- Dùng identifier không thay đổi trong suốt vòng đời resource.
-- Không để lộ số thứ tự nội bộ nếu nó tiết lộ quy mô hoặc cấu trúc hệ thống.
-- Không dùng thuộc tính có thể thay đổi như tên khách hàng hoặc email làm định danh chính.
-- Chọn UUID, mã nghiệp vụ hoặc opaque identifier theo yêu cầu của miền.
-- Đảm bảo identifier được encode đúng khi xuất hiện trong path segment.
+- Use identifiers that do not change over the resource's lifecycle.
+- Avoid exposing internal sequential numbers if they reveal business scale or system structure.
+- Avoid using mutable attributes such as customer name or email as the primary identifier.
+- Choose UUIDs, business codes, or opaque identifiers according to domain requirements.
+- Ensure identifiers are properly encoded when appearing in path segments.
 
-Ví dụ:
+Examples:
 
 ```text
 /customers/7f5d1a3e-4f7d-4c6f-9c6f-1b3c4d5e6f70
 /invoices/INV-2026-00421
 ```
 
-Không phải API nào cũng cần UUID. Mã đơn hàng có ý nghĩa nghiệp vụ có thể là lựa chọn tốt nếu nó ổn định, duy nhất và không gây rủi ro bảo mật. Identifier không thay thế authorization: biết URI không có nghĩa client được quyền truy cập resource.
+Not every API needs UUIDs. A meaningful business order code can be a good choice if it is immutable, unique, and poses no security risk. Identifiers do not replace authorization: knowing a URI does not mean the client is authorized to access the resource.
 
-### Tránh để lộ cấu trúc triển khai
+### Avoid Exposing Implementation Structure
 
-Không dùng các URI phản ánh chi tiết nội bộ:
+Avoid URIs that reflect internal details:
 
 ```text
 /api/v2/tbl_order/row/101
@@ -284,35 +284,35 @@ Không dùng các URI phản ánh chi tiết nội bộ:
 /internal-service-a/orders/101
 ```
 
-Các tên như `tbl_order` hoặc `internal-service-a` khiến hợp đồng công khai phụ thuộc vào database và topology. Hãy chọn tên resource theo domain và giữ lớp triển khai có thể thay đổi độc lập.
+Names like `tbl_order` or `internal-service-a` couple the public contract to the database and topology. Choose resource names from the domain and keep the implementation layer free to change independently.
 
-## Chuẩn hóa URI trong API
+## Standardizing URIs Across the API
 
-Một quy ước đặt tên nên bao gồm các quyết định sau:
+A naming convention should include the following decisions:
 
-| Thành phần | Quy ước khuyến nghị |
+| Component | Recommended convention |
 |---|---|
-| Path | Chữ thường, từ ghép dùng dấu gạch ngang |
-| Collection | Danh từ số nhiều |
-| Item | Collection path cộng identifier |
-| Identifier | Ổn định, không phụ thuộc thuộc tính có thể thay đổi |
-| Quan hệ | Nesting vừa đủ hoặc URI độc lập với link |
-| Filter | Query parameter |
-| Sort và pagination | Query parameter hoặc link template được server công bố |
-| Hành động | HTTP method và resource state; tạo action resource khi có identity/vòng đời riêng |
-| Extension | Tránh đuôi `.json` nếu content negotiation đã xác định media type |
+| Path | Lowercase, compound words separated by hyphens |
+| Collection | Plural noun |
+| Item | Collection path plus identifier |
+| Identifier | Stable, independent of mutable attributes |
+| Relationships | Moderate nesting or independent URI with links |
+| Filters | Query parameters |
+| Sorting and pagination | Query parameters or server-advertised link templates |
+| Actions | HTTP methods and resource state; create an action resource when it has its own identity/lifecycle |
+| Extensions | Avoid `.json` suffixes when content negotiation determines the media type |
 
-Không nên dùng dấu `/` cuối path một cách tùy tiện. Chọn một chính sách redirect hoặc canonical URI và áp dụng thống nhất. Tránh để `/orders` và `/orders/` tạo hai URI có hành vi khác nhau nếu chúng đại diện cùng một collection.
+Do not use trailing `/` inconsistently. Pick one redirect or canonical URI policy and apply it uniformly. Avoid letting `/orders` and `/orders/` behave differently if they represent the same collection.
 
-### Phiên bản API
+### API Versioning
 
-Không thêm version vào tên resource như `/v2-orders` hoặc `/orders-v2`. Nếu tổ chức chọn version trong URI, giữ version ở một vị trí nhất quán, ví dụ `/api/v2/orders`. Nếu dùng content negotiation hoặc media type versioning, hãy công bố media type rõ ràng và giữ các URI resource độc lập với version khi kiến trúc cho phép.
+Do not embed versions inside resource names like `/v2-orders` or `/orders-v2`. If your organization chooses URI versioning, keep the version in one consistent position, such as `/api/v2/orders`. If using content negotiation or media type versioning, clearly advertise media types and keep resource URIs version-independent when architecture allows.
 
-Versioning là một quyết định cấp hợp đồng API. Đừng đổi URI chỉ vì refactor code hoặc nâng phiên bản framework. Khi phải thay đổi path công khai, có thể duy trì alias hoặc redirect trong thời gian chuyển đổi và dùng link relation để client khám phá URI mới.
+Versioning is an API-contract-level decision. Do not change URIs just because of code refactoring or framework upgrades. When a public path must change, you can maintain aliases or redirects during the transition period and use link relations so clients discover the new URI.
 
-## Áp dụng resource naming trong Spring MVC
+## Applying Resource Naming in Spring MVC
 
-Spring MVC dùng mapping để nối resource path với handler method. Ví dụ:
+Spring MVC uses mappings to connect resource paths to handler methods. Example:
 
 ```java
 import java.util.UUID;
@@ -356,11 +356,11 @@ class OrderController {
 }
 ```
 
-`@RequestMapping("/orders")` xác định collection path; `@GetMapping("/{orderId}")` xác định item path. Tên biến `orderId` giúp chữ ký method thể hiện rõ identifier. `linkTo(methodOn(...))` tạo self link từ mapping đã khai báo, vì vậy khi path được đổi trong controller, link builder có thể theo mapping mới.
+`@RequestMapping("/orders")` defines the collection path; `@GetMapping("/{orderId}")` defines the item path. Naming the parameter `orderId` makes the identifier clear in the method signature. `linkTo(methodOn(...))` generates the self link from the declared mapping, so when the path changes in the controller, the link builder follows the updated mapping.
 
-### Tạo link tới resource liên quan
+### Building Links to Related Resources
 
-Nếu item có quan hệ với customer, hãy công bố link tới customer resource:
+If an item relates to a customer, advertise a link to the customer resource:
 
 ```java
 Link customer = linkTo(
@@ -368,7 +368,7 @@ Link customer = linkTo(
 ).withRel("customer");
 ```
 
-Nếu đơn hàng có collection item với mapping:
+If an order has an items collection mapped as:
 
 ```java
 @RestController
@@ -386,7 +386,7 @@ class OrderItemController {
 }
 ```
 
-có thể tạo link bằng:
+you can build the link with:
 
 ```java
 Link items = linkTo(
@@ -394,11 +394,11 @@ Link items = linkTo(
 ).withRel("items");
 ```
 
-Đoạn code minh họa mapping và cách xây link; phần truy vấn và chuyển đổi model phụ thuộc ứng dụng. Dùng `methodOn()` giúp tránh lặp path template trong nhiều nơi.
+This snippet illustrates the mappings and link construction; querying and model conversion depend on the application. Using `methodOn()` avoids repeating path templates in multiple places.
 
-## Đặt tên repository resource với Spring Data REST
+## Naming Repository Resources with Spring Data REST
 
-Nếu dùng Spring Data REST, có thể tùy chỉnh tên collection resource bằng `@RepositoryRestResource`:
+If using Spring Data REST, you can customize collection resource names with `@RepositoryRestResource`:
 
 ```java
 import java.util.UUID;
@@ -415,9 +415,9 @@ interface PurchaseOrderRepository
 }
 ```
 
-`path` xác định path segment của repository resource. `collectionResourceRel` xác định relation của collection trong representation. Hai giá trị này phục vụ hai mục đích khác nhau: một giá trị đặt URI, một giá trị đặt quan hệ hypermedia.
+`path` defines the path segment of the repository resource. `collectionResourceRel` defines the collection relation in representations. These two settings serve different purposes: one sets the URI, the other sets the hypermedia relation.
 
-Nếu query method cần path và relation riêng, có thể dùng `@RestResource`:
+If a query method needs its own path and relation, you can use `@RestResource`:
 
 ```java
 @RestResource(path = "by-status", rel = "byStatus")
@@ -427,13 +427,13 @@ Page<PurchaseOrder> findByStatus(
 );
 ```
 
-Tên path `by-status` xác định URI của search resource; relation `byStatus` là tên client dùng để tìm link trong search representation. Không nên dùng tên method Java làm hợp đồng client nếu muốn giữ quyền refactor tên method.
+The path `by-status` sets the search resource URI; the `byStatus` relation is the name clients use to find the link in the search representation. Avoid exposing Java method names as the client contract if you want to retain the freedom to rename methods.
 
-## Kiểm thử hợp đồng resource naming
+## Testing the Resource Naming Contract
 
-Kiểm thử nên xác nhận cả path endpoint và link được serialize. Đừng chỉ kiểm tra controller trả status `200`; một endpoint vẫn có thể trả dữ liệu đúng nhưng công bố sai relation hoặc URI.
+Tests should verify both endpoint paths and serialized links. Do not only check that the controller returns `200`; an endpoint can return valid data while advertising the wrong relation or URI.
 
-Ví dụ MockMvc:
+MockMvc example:
 
 ```java
 import static org.mockito.BDDMockito.given;
@@ -480,37 +480,37 @@ class OrderResourceNamingTest {
 }
 ```
 
-Đây là test slice cho controller ví dụ. Trong dự án thực tế, cần import cấu hình HATEOAS nếu test slice chưa nhận auto-configuration tương ứng. Nếu ứng dụng dùng base path hoặc reverse proxy, nên kiểm tra URI theo cấu hình triển khai thay vì hard-code host.
+This is a slice test for the example controller. In a real project, import HATEOAS configuration if the test slice does not pick up the corresponding auto-configuration. If the application uses a base path or reverse proxy, verify URIs against the deployment configuration rather than hardcoding the host.
 
-Các kiểm thử bổ sung nên xác nhận:
+Additional tests should verify:
 
-- Collection resource và item resource dùng cùng một quy ước tên.
-- Path chỉ dùng chữ thường và dấu gạch ngang theo convention của API.
-- Link `self` trỏ tới URI canonical.
-- Link relation tới customer hoặc items tồn tại và có URI hợp lệ.
-- Query parameter không bị chuyển nhầm thành path segment.
-- Các URI cũ còn được xử lý trong giai đoạn migration nếu API đã có client sử dụng.
+- Collection resources and item resources follow the same naming convention.
+- Paths use only lowercase letters and hyphens per the API convention.
+- The `self` link points to the canonical URI.
+- Link relations to `customer` or `items` exist and have valid URIs.
+- Query parameters are not mistakenly turned into path segments.
+- Legacy URIs continue to work during a migration window if existing clients depend on them.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng động từ trong path cho CRUD cơ bản | Trộn action với resource và lặp semantics của HTTP method | Dùng danh từ và HTTP method |
-| Trộn singular/plural | Client khó dự đoán collection và item URI | Chọn một quy ước, thường collection số nhiều |
-| Dùng tên bảng hoặc class làm URI | Hợp đồng phụ thuộc persistence và code | Dùng domain language |
-| Nesting quá sâu | URI phụ thuộc toàn bộ cây quan hệ | Chọn URI canonical phẳng và công bố link |
-| Dùng tên có thể thay đổi làm identifier | URI của resource thay đổi theo dữ liệu | Dùng identifier ổn định |
-| Tạo path cho từng filter | Số lượng endpoint tăng nhanh | Dùng query parameter hoặc search resource |
-| Nhầm relation với path | Client gắn semantics vào cấu trúc URI | Tìm link bằng relation, theo URI được trả về |
-| Hard-code link string ở nhiều nơi | Link lỗi khi mapping thay đổi | Dùng `WebMvcLinkBuilder` hoặc assembler |
-| Đặt version vào tên resource | Tạo các tên resource trùng lặp và khó bảo trì | Áp dụng chiến lược version nhất quán ở cấp API |
-| Nghĩ biết URI là đủ quyền truy cập | Có thể tạo lỗ hổng kiểm soát truy cập | Kiểm tra authorization độc lập với identifier |
+| Using verbs in paths for basic CRUD | Mixes actions with resources and duplicates HTTP method semantics | Use nouns and HTTP methods |
+| Mixing singular/plural | Clients struggle to predict collection and item URIs | Pick one convention, typically plural collections |
+| Using table or class names as URIs | Contract depends on persistence and code | Use domain language |
+| Deep nesting | URIs depend on the entire relationship tree | Choose flat canonical URIs and advertise links |
+| Using mutable names as identifiers | Resource URI changes when data changes | Use stable identifiers |
+| Creating a path per filter | Endpoint count grows rapidly | Use query parameters or search resources |
+| Confusing relation with path | Clients attach semantics to URI structure | Look up links by relation and follow returned URIs |
+| Hardcoding link strings in multiple places | Links break when mappings change | Use `WebMvcLinkBuilder` or assemblers |
+| Putting version inside resource names | Creates duplicate, hard-to-maintain resource names | Apply a consistent API-level versioning strategy |
+| Assuming knowing a URI grants access | Can introduce access-control vulnerabilities | Enforce authorization independently of identifiers |
 
-## Ghi nhớ
+## Key Takeaways
 
-Resource là khái niệm nghiệp vụ; URI là định danh và representation là dữ liệu mô tả resource. Dùng danh từ, tên collection nhất quán, chữ thường và dấu gạch ngang. Giữ URI lồng nhau ở mức cần thiết cho phạm vi hoặc vòng đời của resource; dùng URI canonical độc lập khi resource có identity riêng. Path định danh resource, query parameter thay đổi cách truy vấn collection, còn link relation mô tả quan hệ ngữ nghĩa. Trong Spring MVC, khai báo mapping rõ ràng và dùng `WebMvcLinkBuilder` để tạo link từ mapping. Với client hypermedia, server công bố link và client theo link đó thay vì tự ghép URI.
+A resource is a domain concept; a URI is an identifier, and a representation is the data describing the resource. Use nouns, consistent collection names, lowercase letters, and hyphens. Keep nested URIs limited to what is needed for resource scope or lifecycle; use independent canonical URIs when resources have their own identity. Paths identify resources, query parameters vary how collections are queried, and link relations describe semantic relationships. In Spring MVC, declare clear mappings and use `WebMvcLinkBuilder` to build links from those mappings. For hypermedia clients, the server advertises links and the client follows them instead of concatenating URIs manually.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 3986 – Uniform Resource Identifier (URI): Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986.html)
 - [RFC 9110 – HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110.html)

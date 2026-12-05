@@ -1,21 +1,21 @@
-# Chỉ định scope, collection, thời gian chờ và tùy chọn thao tác
+# Specifying Scope, Collection, Timeouts, and Operation Options
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích quan hệ **bucket → scope → collection → document ID** của Couchbase và cách Spring Data chọn nơi truy cập dữ liệu.
-2. Phân biệt cấu hình mặc định của entity với tùy chọn chỉ định `inScope(…)`, `inCollection(…)` trên một fluent operation của `CouchbaseOperations`.
-3. Thiết lập timeout ở cấp ứng dụng và chọn timeout riêng cho những thao tác đặc biệt bằng API Couchbase SDK tương ứng, đồng thời nhận biết giới hạn của từng fluent builder.
-4. Chọn những option phù hợp với loại thao tác: expiry/TTL, durability, query consistency và kiểm soát CAS.
-5. Xử lý đúng timeout, lỗi collection không tồn tại, sai quyền, stale index và xung đột ghi khi xây dựng tầng truy cập dữ liệu.
-6. Đưa ra quyết định hiệu năng và nhất quán phù hợp giữa KV, SQL++, repository, Template và reactive API.
+1. Explain Couchbase's **bucket → scope → collection → document ID** hierarchy and how Spring Data chooses where to access data.
+2. Distinguish an entity's default location configuration from overriding `inScope(…)` and `inCollection(…)` on a fluent operation of `CouchbaseOperations`.
+3. Configure application-level timeouts and select per-operation timeouts using the appropriate Couchbase SDK APIs, while recognizing the boundaries of each fluent builder.
+4. Choose options appropriate to each operation type: expiry/TTL, durability, query consistency, and CAS control.
+5. Properly handle timeouts, non-existent collection errors, wrong permissions, stale indexes, and write conflicts when building the data access layer.
+6. Make sound performance and consistency decisions across KV, SQL++, repositories, Template, and the reactive API.
 
-**Bối cảnh:** Module `SPRING_DATA_COUCHBASE` hướng đến tầng truy cập Couchbase bằng Spring Data với document mapping, repository, `CouchbaseTemplate` và truy vấn SQL++. Khi học chương **Template**, cần hiểu rõ cách chỉ định bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API để điều chỉnh đúng từng lần truy cập và vận hành hệ thống an toàn.
+**Context:** The `SPRING_DATA_COUCHBASE` module targets the Couchbase data access layer with Spring Data through document mapping, repositories, `CouchbaseTemplate`, and SQL++ queries. In the **Template** chapter, it is essential to clearly understand how to specify bucket/scope/collection, indexes, TTL, CAS, transactions, and the reactive API to fine-tune each access and operate the system safely.
 
-## 1. Một thao tác Couchbase cần biết những gì?
+## 1. What Does a Couchbase Operation Need to Know?
 
-Giả sử ứng dụng quản lý đơn hàng trong bucket `appdata`, scope `commerce` và collection `orders`. Khi service đọc một document, nó không chỉ truyền ID mà còn cần biết **ID đó nằm ở đâu**:
+Suppose an application manages orders in bucket `appdata`, scope `commerce`, and collection `orders`. When a service reads a document, it not only passes the ID but also needs to know **where that ID resides**:
 
 ```text
 Cluster
@@ -31,38 +31,38 @@ Cluster
             └── order::1001
 ```
 
-Có thể tồn tại hai document mang cùng ID `order::1001` trong `commerce.orders` và `archive.orders`; đó là **hai document ở hai collection khác nhau**.
+Two documents can exist with the same ID `order::1001` in `commerce.orders` and `archive.orders`; they are **two distinct documents in two different collections**.
 
-Một lời gọi fluent thường trả lời bốn nhóm câu hỏi:
+A fluent call typically answers four groups of questions:
 
-| Nhóm quyết định | Câu hỏi | Ví dụ |
+| Decision Group | Question | Example |
 | --- | --- | --- |
-| **Thao tác + entity** | Đọc, ghi, xóa hay truy vấn entity nào? | `findById(OrderDocument.class)` |
-| **Vị trí** | Scope và collection nào? | `inScope("commerce").inCollection("orders")` |
-| **Chính sách thao tác** | Có cần TTL, durability, scan consistency hay timeout đặc biệt? | `withExpiry(…)` hoặc `withDurability(…)` |
-| **Thực thi** | Lấy theo key hay trả tập kết quả? | `one("order::1001")` hoặc `matching(query).all()` |
+| **Operation + entity** | Read, write, delete, or query which entity? | `findById(OrderDocument.class)` |
+| **Location** | Which scope and collection? | `inScope("commerce").inCollection("orders")` |
+| **Operation policy** | Does it need TTL, durability, scan consistency, or a custom timeout? | `withExpiry(…)` or `withDurability(…)` |
+| **Execution** | Retrieve by key or return a result set? | `one("order::1001")` or `matching(query).all()` |
 
 ```mermaid
 flowchart TD
     A["Application service"] --> B["CouchbaseOperations"]
-    B --> C["Chọn operation và kiểu entity"]
-    C --> D["Định vị scope / collection"]
-    D --> E["Chọn options mà operation hỗ trợ"]
-    E --> F["Terminal: one(...) hoặc all()"]
-    F --> G{"Đường truy cập"}
+    B --> C["Select operation and entity type"]
+    C --> D["Locate scope / collection"]
+    D --> E["Select options supported by the operation"]
+    E --> F["Terminal: one(...) or all()"]
+    F --> G{"Access path"}
     G --> H["KV Service: ID"]
-    G --> I["Query Service: SQL++ và index"]
+    G --> I["Query Service: SQL++ and index"]
     H --> J["Bucket / Scope / Collection"]
     I --> J
 ```
 
-Một số tùy chọn thuộc cấu hình **kết nối và SDK**, một số thuộc **thao tác ghi**, một số thuộc **SQL++**. Không thể giả định mọi builder đều có cùng những method. Ví dụ `withExpiry` áp dụng cho các thao tác ghi hỗ trợ expiry; `withConsistency` dành cho truy vấn theo index; scan consistency không phải option của `findById` theo KV.
+Some options belong to **connection and SDK configuration**, some to **write operations**, and some to **SQL++**. Do not assume every builder exposes the exact same methods. For example, `withExpiry` applies to write operations that support expiry; `withConsistency` is for index-based queries; scan consistency is not an option on KV `findById`.
 
-## 2. Chọn bucket, scope và collection theo đúng cấp
+## 2. Selecting Bucket, Scope, and Collection at the Right Level
 
-### 2.1. Bucket được cấu hình ở tầng kết nối
+### 2.1. Bucket Is Configured at the Connection Layer
 
-Trong ứng dụng Spring Boot đơn giản, bucket thường được chọn bằng cấu hình:
+In a standard Spring Boot application, the bucket is usually chosen via configuration:
 
 ```yaml
 spring:
@@ -75,13 +75,13 @@ spring:
       bucket-name: appdata
 ```
 
-Những giá trị trên là ví dụ cho môi trường phát triển. Không ghi mật khẩu thật vào repository; cấp quyền truy cập tối thiểu cho user ứng dụng. Cấu hình bucket nằm ở cấp Spring Boot/Couchbase client factory; **không** diễn đạt bằng cách thêm `.inBucket("…")` vào bất kỳ fluent operation nào rồi giả định method đó tồn tại.
+The values above are examples for a development environment. Never commit real passwords to a repository; grant least-privilege access to the application user. Bucket configuration lives at the Spring Boot/Couchbase client factory level; do **not** express it by adding `.inBucket("…")` to an arbitrary fluent operation assuming such a method exists.
 
-Nếu hệ thống có nhiều bucket, cần thiết kế bean/template/client factory hoặc cơ chế định tuyến phù hợp và kiểm tra khả năng hỗ trợ của phiên bản Spring Data đang dùng. Đừng trộn lựa chọn bucket với việc đổi scope/collection trong một service mà chưa xác định ranh giới dữ liệu.
+If the system uses multiple buckets, design separate beans/templates/client factories or an appropriate routing mechanism, and check the capabilities of your Spring Data version. Do not mix bucket selection with switching scope/collection inside one service without establishing clear data boundaries.
 
-### 2.2. Scope và collection biểu diễn phân nhóm dữ liệu
+### 2.2. Scope and Collection Represent Data Grouping
 
-Scope là không gian tên trong một bucket; collection chứa các document cụ thể. Spring Data có thể lấy scope/collection mặc định từ annotation của entity:
+A scope is a namespace within a bucket; a collection holds the actual documents. Spring Data can read default scope/collection from entity annotations:
 
 ```java
 package com.example.orders;
@@ -149,18 +149,18 @@ public class OrderDocument {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Document` đánh dấu một entity được mapping sang document JSON.
-- `@Scope("commerce")` và `@Collection("orders")` chỉ vị trí mặc định.
-- `@Id` là **document key**, không nhất thiết nằm trong JSON như một trường thường.
-- `@Version` ánh xạ **CAS** của Couchbase để hỗ trợ optimistic locking ở những thao tác kiểm tra CAS. CAS không phải bộ đếm version do ứng dụng tự tăng.
+- `@Document` marks an entity mapped to a JSON document.
+- `@Scope("commerce")` and `@Collection("orders")` indicate the default location.
+- `@Id` is the **document key**, not necessarily present inside the JSON as a regular field.
+- `@Version` maps Couchbase's **CAS** to support optimistic locking on operations that check CAS. CAS is not an application-incremented version counter.
 
-Nếu không khai báo scope/collection trên entity, Spring Data sử dụng cấu hình mặc định hoặc lựa chọn ở tầng repository/template theo phiên bản hiện hành; Couchbase Server có `_default` scope và `_default` collection. Không suy ra rằng mọi collection có tên `orders` đều thuộc `_default` nếu chưa xác minh mapping.
+If scope/collection are omitted on the entity, Spring Data uses the default configuration or repository/template-level settings depending on the current version; Couchbase Server has `_default` scope and `_default` collection. Do not assume every collection named `orders` belongs to `_default` without verifying the mapping.
 
-## 3. inScope() và inCollection(): ghi đè vị trí cho một lời gọi
+## 3. inScope() and inCollection(): Overriding Location for One Call
 
-Với entity trên, đọc theo vị trí mặc định:
+With the entity above, reading from the default location:
 
 ```java
 import org.springframework.data.couchbase.core.CouchbaseOperations;
@@ -170,7 +170,7 @@ OrderDocument order = operations
         .one("order::1001");
 ```
 
-Khi cần đọc một bản lưu trữ ở scope khác:
+When reading an archived copy in another scope:
 
 ```java
 OrderDocument archived = operations
@@ -180,28 +180,28 @@ OrderDocument archived = operations
         .one("order::1001");
 ```
 
-Phân tích chuỗi:
+Chain breakdown:
 
-1. `findById(OrderDocument.class)` chọn thao tác KV và cách mapping kết quả.
-2. `inScope("archive")` thay scope mặc định trong **lần đọc này**.
-3. `inCollection("orders")` chọn collection ở scope đã chọn.
-4. `one("order::1001")` thực thi đọc theo document ID.
+1. `findById(OrderDocument.class)` selects the KV operation and result mapping.
+2. `inScope("archive")` overrides the default scope for **this read only**.
+3. `inCollection("orders")` selects the collection within the chosen scope.
+4. `one("order::1001")` executes the read by document ID.
 
-Các option trên không sửa annotation, không đổi bean Template và không làm các lời gọi sau mặc nhiên chuyển sang `archive`. Nếu `archive.orders` không tồn tại hoặc account không có quyền, thao tác sẽ lỗi; việc có document cùng ID ở `commerce.orders` không giúp truy cập `archive.orders`.
+These options do not modify annotations, do not mutate the Template bean, and do not cause subsequent calls to switch to `archive`. If `archive.orders` does not exist or the account lacks permissions, the operation fails; having a document with the same ID in `commerce.orders` does not grant access to `archive.orders`.
 
-### 3.1. Khi nào nên dùng override?
+### 3.1. When Should Overrides Be Used?
 
-| Tình huống | Gợi ý | Lý do |
+| Situation | Recommendation | Reason |
 | --- | --- | --- |
-| Mọi đơn hàng nằm trong `commerce.orders` | Dùng `@Scope`/`@Collection` mặc định | Dễ đọc, tránh lặp lại chuỗi tên |
-| Một chức năng quản trị đọc đơn đã chuyển sang `archive.orders` | Dùng `inScope`/`inCollection` tại callsite rõ ràng | Ý định vượt mặc định nhìn thấy được |
-| Nhiều tenant có collection riêng | Dùng mapping tenant → collection đã xác thực | Chặn truy cập nhầm hoặc vượt quyền tenant |
-| Module luôn làm việc với cùng một collection chuyên biệt | Cấu hình ở entity hoặc tầng data access nhất quán | Giảm nguy cơ mỗi service chỉ định khác nhau |
-| Phải chuyển sang bucket khác | Thiết kế client factory/template riêng theo kiến trúc | Scope/collection override không đổi bucket |
+| All orders reside in `commerce.orders` | Use default `@Scope`/`@Collection` | Readable, avoids repeating string names |
+| An admin feature reads orders moved to `archive.orders` | Use `inScope`/`inCollection` explicitly at the callsite | Makes overriding the default clearly visible |
+| Multiple tenants have separate collections | Use a verified tenant → collection mapping | Prevents accessing wrong data or crossing tenant boundaries |
+| A module always works with one dedicated collection | Configure consistently at entity or data access layer | Reduces risk of each service specifying differently |
+| Must switch to a different bucket | Design separate client factories/templates architecturally | Scope/collection overrides do not change the bucket |
 
-### 3.2. Ví dụ ghi vào collection khác
+### 3.2. Example Writing to Another Collection
 
-Nếu lưu đơn hàng lưu trữ dưới dạng cùng kiểu entity và schema tương thích:
+When saving an archived order using the same entity type and a compatible schema:
 
 ```java
 OrderDocument archivedSnapshot = new OrderDocument(
@@ -214,48 +214,48 @@ OrderDocument stored = operations
         .one(archivedSnapshot);
 ```
 
-**Lưu ý:** `upsertById` có thể ghi đè document trùng key ở collection đích. Lưu bản archive và xóa bản active là **hai thao tác khác nhau**, không tự hình thành một giao dịch xuyên collection. Nếu chuyển dữ liệu cần nguyên tử, thiết kế Couchbase Transactions và bước đối soát/khôi phục phù hợp.
+**Note:** `upsertById` can overwrite a document with a colliding key in the target collection. Saving the archive copy and deleting the active record are **two separate operations**, and do not automatically form a cross-collection transaction. If moving data must be atomic, design Couchbase Transactions and appropriate reconciliation/recovery steps.
 
-### 3.3. Không nhận tên collection bất kỳ từ client
+### 3.3. Never Accept Arbitrary Collection Names from Clients
 
-Ví dụ rủi ro:
+Risky example:
 
 ```java
-// Không dùng trực tiếp tên collection do HTTP client đưa vào.
+// Do NOT pass collection names supplied directly by the HTTP client.
 operations.findById(OrderDocument.class)
         .inScope(scopeFromRequest)
         .inCollection(collectionFromRequest)
         .one(orderId);
 ```
 
-Kẻ gọi có thể chỉ định nơi chứa dữ liệu khác với tenant của họ. Kể cả Couchbase có quyền RBAC, ứng dụng vẫn phải ánh xạ tenant từ security context sang scope/collection được phép. Nên có allowlist hoặc resolver mà tầng dữ liệu kiểm soát, thay vì tin raw input.
+A caller could specify a storage location belonging to a different tenant. Even if Couchbase enforces RBAC, the application must still map the tenant from the security context to an allowed scope/collection. Maintain an allowlist or resolver controlled by the data layer rather than trusting raw input.
 
-## 4. Thời gian chờ: hiểu đúng timeout trước khi đặt giá trị
+## 4. Timeouts: Understanding Timeouts Before Setting Values
 
-**Timeout** là giới hạn thời gian phía client dành cho một thao tác, ví dụ đọc KV hoặc chạy SQL++. Không có một timeout duy nhất cho mọi đường truy cập và mọi tầng kiến trúc.
+**Timeout** is the client-side time limit allocated to an operation, such as a KV read or a SQL++ execution. There is no single timeout for every access path and every architectural layer.
 
 ```text
-HTTP request (deadline của API / reverse proxy)
+HTTP request (API / reverse proxy deadline)
   └── Application service
       ├── Spring Data Couchbase operations
       │   └── Couchbase Java SDK
       │       ├── KV timeout: get / insert / upsert / replace / remove
-      │       └── Query timeout: SQL++ qua Query Service
+      │       └── Query timeout: SQL++ via Query Service
       └── Retry / validation / business processing
 ```
 
-Cần phân biệt:
+Distinguish clearly:
 
-- **KV timeout:** giới hạn kỳ vọng cho thao tác theo ID trên Data Service.
-- **Query timeout:** giới hạn kỳ vọng cho truy vấn SQL++ có thể gồm plan, index scan, sort và truyền kết quả.
-- **Deadline của HTTP/API:** toàn bộ request có thể gồm nhiều lệnh Couchbase, xử lý nghiệp vụ và gọi dịch vụ ngoài.
-- **Timeout của server hoặc hạ tầng:** có thể giới hạn thời gian độc lập với client. Việc tăng timeout ở một tầng không tự động tăng timeout ở tầng khác.
+- **KV timeout:** expected limit for ID-based operations on the Data Service.
+- **Query timeout:** expected limit for SQL++ queries, which may include planning, index scanning, sorting, and streaming results.
+- **HTTP/API deadline:** the entire request may involve multiple Couchbase commands, business logic, and external service calls.
+- **Server or infrastructure timeouts:** may impose limits independently of the client. Increasing a timeout in one layer does not automatically raise timeouts in other layers.
 
-Ví dụ service gọi một truy vấn SQL++ và một lệnh KV liên tiếp: nếu mỗi lệnh có timeout ba giây, tổng latency không mặc nhiên được giới hạn còn ba giây. Ngược lại, HTTP timeout hai giây có thể hết trước khi Query Service hoàn tất.
+For instance, if a service runs a SQL++ query followed by a KV command, and each has a 3-second timeout, total latency is not automatically capped at 3 seconds. Conversely, a 2-second HTTP timeout may expire before the Query Service finishes.
 
-### 4.1. Thiết lập mặc định ở Spring Boot
+### 4.1. Setting Defaults in Spring Boot
 
-Cấu hình minh họa cho một môi trường cần KV nhanh nhưng cho phép SQL++ xử lý lâu hơn:
+Illustrative configuration for an environment needing fast KV while allowing SQL++ more time:
 
 ```yaml
 spring:
@@ -272,15 +272,15 @@ spring:
       bucket-name: appdata
 ```
 
-Với nhánh Spring Boot có những property này, `spring.couchbase.env.timeouts.kv` và `spring.couchbase.env.timeouts.query` cấu hình timeout mặc định của Couchbase Java SDK. Kiểm tra metadata cấu hình của **đúng phiên bản Spring Boot** khi triển khai; các tên property hoặc lựa chọn cấu hình có thể khác giữa phiên bản.
+In Spring Boot versions supporting these properties, `spring.couchbase.env.timeouts.kv` and `spring.couchbase.env.timeouts.query` configure the default timeouts of the Couchbase Java SDK. Check the configuration metadata of your **exact Spring Boot version** when deploying; property names or configuration options can differ across versions.
 
-Những giá trị trong ví dụ chỉ để minh họa, **không phải đề xuất SLA phổ quát**. Chúng cần xuất phát từ độ trễ đo được, phân vị p95/p99, đặc tính cụm Couchbase, khả năng chịu tải và latency budget của request.
+The values in the example are illustrative only, **not a universal SLA recommendation**. They must come from measured latencies, p95/p99 percentiles, Couchbase cluster characteristics, load tolerance, and the request's latency budget.
 
-### 4.2. Timeout cho từng thao tác: kiểm tra contract của builder
+### 4.2. Per-Operation Timeouts: Checking the Builder Contract
 
-Một số phiên bản và loại fluent operation của Spring Data Couchbase có những option riêng để điều chỉnh request; các option SDK cấp thấp cũng có thể xuất hiện thông qua cơ chế truyền options. **Không giả định có thể gọi `withTimeout(Duration)` trên mọi nhánh** chỉ vì một builder khác hỗ trợ. Hãy nhìn Javadoc của chính operation ở phiên bản thư viện dự án đã khóa.
+Some Spring Data Couchbase versions and fluent operation types provide dedicated request-tuning options; low-level SDK options may also be exposed through option-passing hooks. **Do not assume `withTimeout(Duration)` can be called on every branch** just because another builder supports it. Check the Javadoc for that exact operation in your project's locked library version.
 
-Khi thao tác đòi timeout riêng mà đường Template sử dụng không cung cấp cách biểu diễn rõ ràng, có thể gọi **Couchbase Java SDK** cho trường hợp đó. Ví dụ đọc raw document với timeout 750 ms:
+When an operation requires a custom timeout and the Template path in use does not expose a clear way to express it, you can invoke the **Couchbase Java SDK** for that case. Example reading a raw document with a 750 ms timeout:
 
 ```java
 import java.time.Duration;
@@ -311,9 +311,9 @@ public class RawOrderLookup {
 }
 ```
 
-Ví dụ này cố ý nhận `JsonObject` từ SDK. Nó **không** tự áp dụng Spring Data entity converter, `@Document`, `@Version` hoặc custom mapping mà `CouchbaseTemplate` quản lý. Nếu cần trả `OrderDocument`, phải ánh xạ dữ liệu đúng quy tắc, hoặc dùng Template với cấu hình timeout thích hợp.
+This example intentionally receives a `JsonObject` from the SDK. It does **not** automatically apply Spring Data entity converters, `@Document`, `@Version`, or custom mappings managed by `CouchbaseTemplate`. If you need to return `OrderDocument`, map the data per your rules or use Template with an appropriate timeout setup.
 
-### 4.3. Truy vấn SQL++ với timeout riêng ở SDK
+### 4.3. SQL++ Queries with Custom SDK Timeouts
 
 ```java
 import java.time.Duration;
@@ -349,35 +349,35 @@ public class DirectOrderQuery {
 }
 ```
 
-Trong ví dụ Java, tên bucket, scope và collection được bọc trong cặp dấu backtick theo cú pháp SQL++. Đoạn FROM tương ứng là:
+In the Java example, the bucket, scope, and collection names are wrapped in backticks per SQL++ syntax. The corresponding FROM clause is:
 
 ```sql
 FROM `appdata`.`commerce`.`orders` AS o
 ```
 
-Ở đây `$customerId` là tham số SQL++, **không** nối giá trị người dùng trực tiếp vào statement. Đường SDK giúp kiểm soát `QueryOptions.timeout` nhưng đòi xử lý JSON, mapping và lỗi ở tầng ứng dụng. Khi dùng Spring Data, ưu tiên API Template nếu nó đáp ứng yêu cầu và chỉ xuống SDK khi thực sự cần điều khiển cấp thấp.
+Here `$customerId` is a SQL++ parameter; do **not** concatenate user values directly into the statement. The SDK path gives control over `QueryOptions.timeout`, but requires handling JSON, mapping, and errors in the application layer. When using Spring Data, prefer the Template API if it meets requirements and drop down to the SDK only when low-level control is genuinely needed.
 
-### 4.4. Chọn timeout bằng latency budget
+### 4.4. Choosing Timeouts Using a Latency Budget
 
-Giả sử SLA mong muốn của API tra cứu là 400 ms ở p95. Một ví dụ phân bổ ngân sách:
+Suppose a lookup API's target SLA is 400 ms at p95. An example budget breakdown:
 
-| Thành phần | Ngân sách mục tiêu minh họa |
+| Component | Illustrative Target Budget |
 | --- | --- |
-| Validation, serialization, xử lý nghiệp vụ | 40 ms |
-| Một lần đọc KV | 150 ms |
-| Mạng, queue, sai lệch tải và dự phòng | 110 ms |
-| Biên an toàn còn lại | 100 ms |
-| **Tổng** | **400 ms** |
+| Validation, serialization, business processing | 40 ms |
+| One KV read | 150 ms |
+| Network, queueing, load variance, and overhead | 110 ms |
+| Remaining safety margin | 100 ms |
+| **Total** | **400 ms** |
 
-Đây là bảng lập kế hoạch chứ không phải số liệu thực đo hoặc bảo đảm độ trễ. Không đặt timeout 10 giây cho một thao tác rồi kỳ vọng API luôn đáp ứng trong 400 ms. Mặt khác, timeout quá thấp khiến request hợp lệ bị cắt khi cluster có tải tăng nhẹ.
+This is a planning table, not measured metrics or a latency guarantee. Do not set a 10-second timeout on an operation and expect the API to always respond within 400 ms. On the other hand, too-low timeouts cut off valid requests during slight cluster load spikes.
 
-Với công việc nền truy vấn khối lượng lớn, deadline có thể khác đáng kể API tương tác. Đừng tùy tiện tăng mọi timeout để che giấu index thiếu, query plan xấu hoặc cluster quá tải.
+For background jobs querying large volumes, deadlines can differ significantly from interactive APIs. Never arbitrarily raise every timeout to mask missing indexes, poor query plans, or an overloaded cluster.
 
-## 5. Tùy chọn riêng cho ghi: expiry và durability
+## 5. Write-Specific Options: Expiry and Durability
 
-### 5.1. TTL/expiry
+### 5.1. TTL/Expiry
 
-Giả sử dữ liệu giỏ hàng chỉ tồn tại 30 phút:
+Suppose cart data should only live for 30 minutes:
 
 ```java
 import java.time.Duration;
@@ -390,9 +390,9 @@ CartDocument saved = operations
         .one(cart);
 ```
 
-Trong ví dụ này `CartDocument` và biến `cart` là entity/instance của phần ứng dụng quản lý giỏ hàng; cần định nghĩa đúng mapping `@Document` và ID khi sử dụng. `withExpiry` thiết lập thời gian hết hạn ở metadata document. Nó không lưu một trường `expiresAt` tự sinh trong JSON.
+In this example, `CartDocument` and `cart` are the entity/instance from a cart management module; proper `@Document` mapping and ID must be defined when used. `withExpiry` sets expiration time in document metadata. It does not store an auto-generated `expiresAt` field inside the JSON.
 
-Bạn cũng có thể khai báo TTL mặc định ở entity phù hợp:
+You can also declare a default TTL on an appropriate entity:
 
 ```java
 @Document(expiry = 1800)
@@ -401,17 +401,17 @@ Bạn cũng có thể khai báo TTL mặc định ở entity phù hợp:
 public class TemporaryCartDocument {
     @Id
     private String id;
-    // Các thuộc tính tạm khác...
+    // Other temporary attributes...
 }
 ```
 
-TTL trên annotation là cách diễn đạt mặc định ở cấp kiểu entity, còn `withExpiry` là chính sách cho lần ghi khi operation hỗ trợ. Trong ứng dụng thực phải kiểm tra tương tác giữa expiry ở annotation, giá trị operation, maxTTL của bucket/collection và cơ chế giữ/đặt lại TTL khi update.
+TTL on the annotation expresses an entity-type default, whereas `withExpiry` is a per-write policy when supported by the operation. In real applications, check interactions among annotation expiry, operation values, bucket/collection maxTTL, and how TTL is preserved or reset on updates.
 
-**Tình huống thực tế:** Nếu document hết hạn giữa lúc service đọc và `replace`, lệnh replace có thể báo không tồn tại. Nếu retry bằng `upsert`, ứng dụng có thể tạo mới bản ghi đã được retention policy cho hết hạn; vì vậy không tự chuyển replace sang upsert khi gặp lỗi.
+**Real-world scenario:** If a document expires between the service's read and `replace`, the replace command may report not-found. If retried using `upsert`, the application might recreate a record that the retention policy already expired; therefore, never automatically switch `replace` to `upsert` on error.
 
 ### 5.2. Durability
 
-Với đơn hàng quan trọng, khi tạo mới có thể yêu cầu cluster xác nhận mức durability cao hơn:
+For critical orders, you can require the cluster to acknowledge a higher durability level upon creation:
 
 ```java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -425,30 +425,30 @@ OrderDocument created = operations
                 "order::1001", "customer::42", "NEW", 350_000L));
 ```
 
-`MAJORITY` yêu cầu mức xác nhận của phần lớn bản sao hoạt động theo cơ chế durability của Couchbase. Mức này làm thay đổi điều kiện xác nhận thao tác ghi, **không** biến một lệnh đơn thành giao dịch qua nhiều document, không ngăn ghi đè mất cập nhật và không buộc secondary index lập tức theo kịp mutation mới.
+`MAJORITY` requires acknowledgment from a majority of active replicas per Couchbase's durability mechanism. This level alters the write acknowledgment condition; it does **not** turn a single command into a multi-document transaction, does not prevent lost-update overwrites, and does not force secondary indexes to immediately reflect the new mutation.
 
-Durability có chi phí: khi tải cao hoặc node gặp sự cố, thời gian xác nhận có thể tăng. Chọn theo yêu cầu tính bền vững dữ liệu và SLA đo được thay vì mặc định chọn cao nhất cho mọi document cache.
+Durability has a cost: under heavy load or node failures, acknowledgment time can increase. Choose based on data durability requirements and measured SLAs instead of defaulting to the highest level for every cache document.
 
-### 5.3. Các tùy chọn chỉ có ý nghĩa với thao tác phù hợp
+### 5.3. Options Only Make Sense on Compatible Operations
 
-| Nhóm option | Ví dụ | Có ý nghĩa với |
+| Option Group | Example | Meaningful For |
 | --- | --- | --- |
-| Vị trí | `inScope`, `inCollection` | Nhiều thao tác KV và query |
-| Thời gian tồn tại | `withExpiry(Duration)` | Thao tác ghi hỗ trợ expiry |
-| Xác nhận durability | `withDurability(DurabilityLevel)` | Thao tác mutation hỗ trợ durability |
-| Nhất quán truy vấn | `withConsistency(QueryScanConsistency.REQUEST_PLUS)` | Query Service/SQL++, không phải KV read bằng key |
-| Truy vấn theo điều kiện | `matching(Query)` | `findByQuery`, `removeByQuery` và nhánh phù hợp |
-| Timeout SDK | `GetOptions.timeout(…)`, `QueryOptions.timeout(…)` | Operation SDK tương ứng; tùy operation có option object riêng |
-| CAS/version | `@Version`, hoặc CAS option SDK tương ứng | Ghi cần kiểm tra phiên bản đã đọc |
-| Projection | Các tùy chọn projection theo API | Đọc chỉ một phần trường nếu được hỗ trợ |
+| Location | `inScope`, `inCollection` | Many KV and query operations |
+| Time-to-live | `withExpiry(Duration)` | Write operations supporting expiry |
+| Durability acknowledgment | `withDurability(DurabilityLevel)` | Mutation operations supporting durability |
+| Query consistency | `withConsistency(QueryScanConsistency.REQUEST_PLUS)` | Query Service/SQL++, not KV reads by key |
+| Conditional queries | `matching(Query)` | `findByQuery`, `removeByQuery`, and matching branches |
+| SDK timeouts | `GetOptions.timeout(…)`, `QueryOptions.timeout(…)` | Corresponding SDK operation; each operation has its own options object |
+| CAS/version | `@Version`, or corresponding SDK CAS option | Writes needing to verify the read version |
+| Projection | API projection options | Reading a subset of fields if supported |
 
-Không sao chép cùng một chuỗi fluent option sang tất cả thao tác. Mỗi interface builder có contract cụ thể, được Java compiler và Javadoc mô tả.
+Do not copy the same fluent option chain blindly across all operations. Each builder interface has a specific contract described by the Java compiler and Javadoc.
 
-## 6. Nhất quán truy vấn: REQUEST_PLUS chỉ dành cho Query Service
+## 6. Query Consistency: REQUEST_PLUS Is Only for the Query Service
 
-Một lỗi chẩn đoán phổ biến là đọc document bằng ID đã thấy giá trị mới, nhưng `findByQuery` theo `status` hoặc `customerId` chưa thấy. Nguyên nhân có thể là index SQL++ cập nhật bất đồng bộ.
+A common diagnostic mistake is seeing the new value when reading by ID, while `findByQuery` by `status` or `customerId` does not see it yet. The cause may be asynchronous SQL++ index updates.
 
-Ví dụ lọc đơn hàng đã thanh toán:
+Example filtering paid orders:
 
 ```java
 import java.util.List;
@@ -471,26 +471,26 @@ List<OrderDocument> paidOrders = operations
         .all();
 ```
 
-`REQUEST_PLUS` yêu cầu Query Service chờ index đạt mức nhất quán scan tương ứng trước khi chạy câu SQL++. Điều này **có thể làm tăng latency** và dẫn đến timeout nếu index đang backlog; nó không bảo đảm ảnh chụp nhất quán xuyên nhiều câu query độc lập.
+`REQUEST_PLUS` asks the Query Service to wait until the index reaches the corresponding scan consistency before running the SQL++ query. This **can increase latency** and lead to timeouts if the index has a backlog; it does not guarantee a consistent snapshot across multiple independent queries.
 
-Không cần ghép `withConsistency` vào `findById`: đọc theo document ID dùng KV, không có bước scan secondary index. Nếu chỉ muốn đọc một key đã biết, ưu tiên `findById(OrderDocument.class).one(id)`.
+There is no need to attach `withConsistency` to `findById`: reading by document ID uses KV and involves no secondary index scan step. If you just want to read a known key, prefer `findById(OrderDocument.class).one(id)`.
 
-### Chỉ mục quyết định hiệu năng
+### Indexes Determine Performance
 
-Cho query ở trên, một index minh họa:
+For the query above, an illustrative index:
 
 ```sql
 CREATE INDEX `idx_orders_customer_status`
 ON `appdata`.`commerce`.`orders`(customerId, status);
 ```
 
-Chỉ mục phải được tạo trên đúng collection mà query truy cập. Tạo index trên `archive.orders` không làm query của `commerce.orders` tự có index. Xem `EXPLAIN`, trạng thái index và SQL++ thực tế do Spring Data sinh ra. Spring Data có thể thêm điều kiện metadata loại entity như `_class` nên việc tối ưu index cần đo trên truy vấn thật.
+The index must be created on the exact collection accessed by the query. Creating an index on `archive.orders` does not give `commerce.orders` queries an index. Inspect `EXPLAIN`, index status, and the actual SQL++ generated by Spring Data. Spring Data may add entity-type metadata conditions such as `_class`, so index tuning must be measured against real queries.
 
-## 7. CAS và optimistic locking không phải timeout hay durability
+## 7. CAS and Optimistic Locking Are Neither Timeouts Nor Durability
 
-`CAS` (*compare-and-swap*) là giá trị metadata của một document, thay đổi khi document bị mutation. Nó giúp trả lời: **“Document này còn đúng phiên bản mà tôi đã đọc không?”**
+`CAS` (*compare-and-swap*) is a document metadata value that changes whenever the document undergoes a mutation. It helps answer: **"Is this document still the exact version I read?"**
 
-Ví dụ mẫu cập nhật sau khi đọc:
+Pattern for updating after a read:
 
 ```java
 import java.util.NoSuchElementException;
@@ -502,31 +502,31 @@ public OrderDocument markPaid(String id) {
 
     if (current == null) {
         throw new NoSuchElementException(
-                "Không tìm thấy đơn hàng: " + id);
+                "Order not found: " + id);
     }
 
     current.setStatus("PAID");
 
-    // @Version map CAS: save dùng optimistic locking khi có version.
+    // @Version maps CAS: save uses optimistic locking when version is present.
     return operations.save(current);
 }
 ```
 
-Entity `OrderDocument` có `@Version` như phần 2. Khi một luồng khác sửa document giữa lần đọc và lần ghi, thao tác kiểm tra CAS có thể lỗi optimistic locking. Service phải quyết định đọc lại, đánh giá nghiệp vụ mới và retry có giới hạn.
+The `OrderDocument` entity has `@Version` as shown in section 2. When another thread modifies the document between read and write, the CAS-checked operation can fail with optimistic locking. The service must decide to re-read, re-evaluate business rules, and perform a bounded retry.
 
-Phân biệt các cơ chế:
+Distinguishing the mechanisms:
 
-- **CAS:** điều kiện phiên bản của **một** document.
-- **Durability:** mức xác nhận ghi của cluster.
-- **Scan consistency:** mức theo kịp của index khi chạy SQL++.
-- **Timeout:** giới hạn thời gian client chờ/thực thi request.
-- **Transaction:** ranh giới nguyên tử của những thao tác cần phối hợp, theo khả năng và cấu hình giao dịch đang dùng.
+- **CAS:** version condition of **one** document.
+- **Durability:** write acknowledgment level from the cluster.
+- **Scan consistency:** index catch-up level when running SQL++.
+- **Timeout:** client time limit for waiting on / executing a request.
+- **Transaction:** atomic boundary for coordinated operations, per the transaction capabilities and configuration in use.
 
-Không cơ chế nào trong bốn cơ chế đầu tự thay thế transaction nhiều document. Chọn đúng mục đích để tránh đánh đổi độ trễ nhưng không đạt tính nhất quán cần thiết.
+None of the first four mechanisms replaces multi-document transactions. Choose each for its true purpose to avoid trading away latency without gaining the required consistency.
 
-## 8. Service hoàn chỉnh: ranh giới truy cập được biểu diễn rõ ràng
+## 8. Complete Service: Access Boundaries Explicitly Expressed
 
-Service sau minh họa một số quyết định thường gặp khi thao tác trên cùng entity:
+The following service illustrates common decisions when operating on the same entity:
 
 ```java
 package com.example.orders;
@@ -550,7 +550,7 @@ public class OrderAccessService {
         this.operations = operations;
     }
 
-    // Tạo đơn mới; chọn scope/collection và durability rõ ràng.
+    // Create new order; explicit scope/collection and durability.
     public OrderDocument createOrder(OrderDocument order) {
         return operations.insertById(OrderDocument.class)
                 .inScope("commerce")
@@ -559,7 +559,7 @@ public class OrderAccessService {
                 .one(order);
     }
 
-    // Theo ID: đường KV, không cần secondary index.
+    // By ID: KV path, no secondary index needed.
     public OrderDocument loadActive(String id) {
         return operations.findById(OrderDocument.class)
                 .inScope("commerce")
@@ -567,7 +567,7 @@ public class OrderAccessService {
                 .one(id);
     }
 
-    // Cùng ID nhưng scope khác: đọc một bản lưu trữ riêng.
+    // Same ID, different scope: reads a separate archived copy.
     public OrderDocument loadArchived(String id) {
         return operations.findById(OrderDocument.class)
                 .inScope("archive")
@@ -575,7 +575,7 @@ public class OrderAccessService {
                 .one(id);
     }
 
-    // Truy vấn SQL++: yêu cầu index mới nhất ở mức REQUEST_PLUS.
+    // SQL++ query: requires up-to-date index at REQUEST_PLUS level.
     public List<OrderDocument> paidOrders(String customerId) {
         Query query = Query.query(
                 QueryCriteria.where("customerId").is(customerId)
@@ -590,13 +590,13 @@ public class OrderAccessService {
                 .all();
     }
 
-    // @Version mang CAS để phát hiện cập nhật đồng thời.
+    // @Version carries CAS to detect concurrent updates.
     public OrderDocument changeStatus(String id, String newStatus) {
         OrderDocument current = loadActive(id);
 
         if (current == null) {
             throw new NoSuchElementException(
-                    "Không tồn tại đơn: " + id);
+                    "Order does not exist: " + id);
         }
 
         current.setStatus(newStatus);
@@ -605,76 +605,76 @@ public class OrderAccessService {
 }
 ```
 
-Mã trên minh họa cách tách các phương thức có hợp đồng rõ nghĩa. Chưa bao gồm xác thực quyền và state transition, quản lý retry, idempotency hay kiểm thử cụm Couchbase thực tế.
+The code above shows how to separate methods with clear contracts. It does not yet include authorization and state-transition validation, retry management, idempotency, or integration testing against a real Couchbase cluster.
 
-**Lưu ý kỹ thuật về override và `save`:** `operations.save(current)` sẽ dựa vào mapping entity/Template mặc định; nếu đã đọc từ **collection khác** rồi `save` mà không quản lý vị trí, có nguy cơ ghi về vị trí mặc định. Trong ví dụ `changeStatus` chỉ làm việc với collection mặc định `commerce.orders`. Với luồng cập nhật archive/dynamic collection, cần giữ quyết định vị trí nhất quán trên cả read và write, đồng thời bảo đảm CAS và mapping đúng contract.
+**Technical note on overrides and `save`:** `operations.save(current)` relies on default entity/Template mapping; if you read from **another collection** and then call `save` without managing the location, there is a risk of writing back to the default location. In the example, `changeStatus` only works with the default `commerce.orders` collection. For archive/dynamic-collection update flows, keep location decisions consistent across both read and write, while preserving CAS and contract-compliant mapping.
 
-## 9. Khi nào chọn SDK thay vì Template?
+## 9. When to Choose the SDK Instead of Template?
 
-Spring Data mang lại entity converter, repository và cách gọi nhất quán. Nhưng tùy chọn cấp thấp của SDK có thể cần thiết khi:
+Spring Data provides entity converters, repositories, and a consistent calling style. However, low-level SDK options may be necessary when:
 
-- Một thao tác duy nhất có timeout khác biệt rõ so với mặc định, mà fluent builder hiện tại không expose cơ chế tương đương.
-- Cần API KV/sub-document hoặc tuning option chuyên biệt chưa được Template biểu đạt đầy đủ.
-- Cần gọi SQL++ raw có tham số, timeout riêng, profiling hoặc chỉ định những option query ngoài khả năng API cấp cao.
-- Cần kết hợp thao tác SDK trong quy trình riêng đã được thiết kế rõ ranh giới mapping, transaction và error handling.
+- A single operation needs a significantly different timeout from the default, and the current fluent builder does not expose an equivalent hook.
+- You need KV/sub-document APIs or specialized tuning options not fully expressed by Template.
+- You need parameterized raw SQL++ with custom timeouts, profiling, or query options beyond the high-level API.
+- You need to compose SDK operations within a dedicated workflow with explicitly designed mapping, transaction, and error-handling boundaries.
 
-Sử dụng SDK trực tiếp không có nghĩa bỏ luôn Spring Data. Có thể giữ các tác vụ CRUD thông thường ở `CouchbaseOperations` và cô lập lệnh SDK đặc biệt trong adapter riêng. Tuy nhiên, phải xác định rõ JSON mapping, timeout, CAS, collection, retry và observability; không mặc định raw SDK trả cùng kiểu exception hoặc entity với Template.
+Using the SDK directly does not mean abandoning Spring Data. You can keep standard CRUD tasks in `CouchbaseOperations` and isolate specialized SDK calls in a dedicated adapter. However, explicitly handle JSON mapping, timeouts, CAS, collection selection, retries, and observability; never assume the raw SDK throws the same exception types or returns entities like Template.
 
-## 10. Timeout và retry trong vận hành thực tế
+## 10. Timeouts and Retries in Real Operations
 
-### 10.1. Timeout không luôn chứng minh thao tác thất bại
+### 10.1. Timeouts Do Not Always Prove an Operation Failed
 
-Với **đọc**, timeout thường cho biết client chưa nhận được kết quả trong giới hạn đã đặt. Với **ghi**, client có thể timeout **sau khi server đã chấp nhận hoặc hoàn tất mutation**. Vì vậy kết quả ghi có thể **không chắc chắn**, đặc biệt trong điều kiện mạng lỗi hoặc request bị retry.
+For **reads**, a timeout usually means the client did not receive a result within the configured limit. For **writes**, the client may time out **after the server has already accepted or completed the mutation**. Thus a write outcome can be **ambiguous**, especially under network failures or retried requests.
 
-Ví dụ:
+Example:
 
 ```text
 Client                Couchbase Data Service
   |  INSERT order::1001           |
   |------------------------------>|
-  |                   ghi thành công
+  |                   write succeeded
   |                 x               |
-  |  phản hồi bị mất, client timeout |
+  |  response lost, client timed out |
   |                                 |
   |  retry INSERT order::1001       |
   |------------------------------>|
-  |       key đã tồn tại            |
+  |       key already exists        |
 ```
 
-Lỗi “key đã tồn tại” ở retry không thể tự phân biệt liệu lần đầu của **chính request** đã thành công hay có tiến trình khác ghi key đó. Thiết kế idempotency key và cách đối soát trạng thái theo nghiệp vụ trước khi kết luận cuối cùng.
+A "key already exists" error on retry cannot by itself distinguish whether the **original request's** first attempt succeeded or another process wrote that key. Design idempotency keys and business-level state reconciliation before drawing a final conclusion.
 
-Couchbase Java SDK có thể phân biệt một số nhóm timeout như ambiguous và unambiguous, nhưng exception mà tầng Spring Data quan sát được còn phụ thuộc cách thư viện chuyển đổi lỗi. Không bắt tất cả timeout rồi tự động retry mọi loại mutation.
+The Couchbase Java SDK can distinguish certain timeout groups such as ambiguous and unambiguous, though the exception seen by the Spring Data layer also depends on library error translation. Do not catch all timeouts and automatically retry every kind of mutation.
 
-### 10.2. Retry làm tiêu hao thời gian chờ
+### 10.2. Retries Consume Latency Budget
 
-Nếu một HTTP request có deadline ngắn, ba lần retry query sau timeout có thể khiến API vượt SLA và tăng tải cluster. Chỉ retry khi:
+If an HTTP request has a short deadline, three query retries after a timeout can push the API past its SLA and increase cluster load. Retry only when:
 
-1. Lỗi có khả năng phục hồi.
-2. Thao tác là idempotent hoặc có cơ chế kiểm tra trạng thái.
-3. Còn đủ deadline và có giới hạn số lần.
-4. Có backoff/jitter phù hợp, tránh nhiều client cùng retry đồng loạt.
+1. The error is recoverable.
+2. The operation is idempotent or has a state-verification mechanism.
+3. Enough deadline remains and retry counts are bounded.
+4. Appropriate backoff/jitter is used to prevent thundering herds of retrying clients.
 
-Với conflict CAS, phải đọc dữ liệu mới và tính lại thay đổi nghiệp vụ. Với query thiếu index hoặc sai quyền, retry liên tục không giải quyết được nguyên nhân.
+For CAS conflicts, re-read fresh data and recompute business changes. For queries missing indexes or lacking permissions, repeated retries will not fix the root cause.
 
-### 10.3. Chẩn đoán lỗi theo tầng
+### 10.3. Layer-by-Layer Error Diagnosis
 
-| Triệu chứng | Cần kiểm tra | Hướng xử lý |
+| Symptom | What to Check | Resolution |
 | --- | --- | --- |
-| KV `findById` không tìm thấy dù biết có document | Bucket/scope/collection, key chính xác, TTL | Kiểm tra mapping, context tenant, expiry |
-| Lỗi collection/scope không tồn tại | Tên đối tượng, trạng thái tạo, môi trường | Tạo đúng đối tượng, kiểm tra deployment/migration |
-| `PermissionDenied` hoặc lỗi quyền tương đương | RBAC, role user, bucket/scope/collection | Cấp quyền tối thiểu đúng phạm vi, không mở quyền toàn cluster |
-| Query SQL++ chậm, còn KV nhanh | Secondary index, query plan, sort, `REQUEST_PLUS` | Chạy `EXPLAIN`, xem index backlog và latency |
-| Query timeout nhưng số kết quả nhỏ | Index scan rộng, bộ lọc thiếu, contention | Đo tổng quét và CPU thay vì chỉ tăng timeout |
-| Ghi lâu khi bật `MAJORITY` | Durability, topology, node Data Service | Đo p95/p99, đối chiếu SLA và yêu cầu dữ liệu |
-| Cập nhật lỗi optimistic locking | CAS đã đổi | Đọc lại, kiểm tra rule, retry có giới hạn |
-| Document biến mất sau ghi | TTL từ entity/operation/bucket | Kiểm tra expiry policy và thời điểm mutation |
-| API chậm dù Couchbase trả nhanh | Phần xử lý khác, thread pool, HTTP deadline | Phân rã trace từng bước thay vì đổ lỗi cho DB |
+| KV `findById` finds nothing despite document existing | Bucket/scope/collection, exact key, TTL | Verify mapping, tenant context, expiry |
+| Scope/collection not found error | Object names, creation status, environment | Create the right objects, check deployment/migration |
+| `PermissionDenied` or equivalent permission error | RBAC, user roles, bucket/scope/collection | Grant least-privilege scoped access, never open cluster-wide |
+| SQL++ query is slow while KV is fast | Secondary index, query plan, sort, `REQUEST_PLUS` | Run `EXPLAIN`, check index backlog and latency |
+| Query times out despite small result set | Wide index scan, missing filters, contention | Measure scanned items and CPU instead of just raising timeouts |
+| Slow writes when `MAJORITY` is enabled | Durability, topology, Data Service nodes | Measure p95/p99, check against SLA and data requirements |
+| Update fails with optimistic locking | CAS changed | Re-read, validate rules, bounded retry |
+| Document vanishes after write | TTL from entity/operation/bucket | Check expiry policy and mutation timestamp |
+| API is slow even though Couchbase responds fast | Other processing, thread pools, HTTP deadlines | Break down traces step-by-step instead of blaming the DB |
 
-Theo dõi thời gian truy cập KV và Query Service **riêng**, tỉ lệ timeout, retry, CAS conflict, query plan, tài nguyên index, throughput và lỗi theo collection. Đừng log mật khẩu hoặc body chứa dữ liệu nhạy cảm.
+Monitor KV and Query Service latencies **separately**, along with timeout rates, retries, CAS conflicts, query plans, index resources, throughput, and per-collection errors. Never log passwords or payloads containing sensitive data.
 
-## 11. Reactive API và chính sách timeout
+## 11. Reactive API and Timeout Policies
 
-`ReactiveCouchbaseOperations` cung cấp fluent API tương tự cho pipeline Reactor, nhưng terminal trả về publisher thay cho entity trực tiếp:
+`ReactiveCouchbaseOperations` provides a similar fluent API for Reactor pipelines, where terminals return publishers instead of direct entities:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseOperations;
@@ -698,63 +698,63 @@ public class ReactiveOrderReader {
 }
 ```
 
-Publisher được thực thi khi có subscription. Trong Reactor có thể đặt giới hạn thời gian cho một pipeline:
+Publishers execute when subscribed. In Reactor, you can put a time limit on a pipeline:
 
 ```java
 Mono<OrderDocument> result = reactiveReader.loadArchived("order::1001")
         .timeout(java.time.Duration.ofSeconds(2));
 ```
 
-**Cần phân biệt:** Reactor `timeout(…)` giới hạn thời gian chờ tín hiệu của publisher; nó không nhất thiết thiết lập đúng option timeout nội bộ của Couchbase SDK hoặc bảo đảm mutation phía server bị hủy. Nếu yêu cầu timeout riêng cho operation Couchbase, cấu hình SDK/Template tương ứng vẫn là nguồn quyết định. Tránh gọi `block()` trong event loop WebFlux để chuyển publisher thành kiểu đồng bộ.
+**Important distinction:** Reactor's `timeout(…)` limits how long the subscriber waits for signals from the publisher; it does not necessarily configure the internal Couchbase SDK timeout option or guarantee that a server-side mutation is canceled. When an operation requires a specific Couchbase timeout, the corresponding SDK/Template configuration remains the source of truth. Avoid calling `block()` on a WebFlux event loop to turn a publisher into synchronous style.
 
-Khi một request reactive ghép nhiều truy vấn liên tiếp, cần quản lý **deadline tổng** và chính sách retry của toàn pipeline. Timeout ở publisher bọc ngoài không làm các lệnh mutation đã thành công tự đảo ngược.
+When a reactive request chains multiple consecutive queries, manage the **overall deadline** and retry policy of the whole pipeline. A timeout on an outer publisher does not automatically roll back mutations that already succeeded.
 
-## 12. Kiểm thử tích hợp và tình huống cần xác minh
+## 12. Integration Testing and Scenarios to Verify
 
-Không cần viết test chỉ để kiểm tra builder trả đúng tên phương thức; hãy kiểm thử những hành vi có rủi ro kinh doanh hoặc phụ thuộc Couchbase Server:
+You do not need tests just to check that builders return method names; test behaviors carrying business risk or depending on Couchbase Server:
 
-| Kịch bản | Bước thực hiện | Kết quả cần xác nhận |
+| Scenario | Steps | Expected Verification |
 | --- | --- | --- |
-| Cùng ID ở hai scope | Insert `order::X` vào `commerce.orders` và `archive.orders` | Mỗi scope cho nội dung độc lập |
-| Override không lan sang lệnh sau | Đọc archive rồi đọc mặc định | Lệnh sau vẫn dùng mapping mặc định |
-| Sai collection hoặc thiếu quyền | Truy cập collection không tồn tại/không được cấp quyền | Lỗi được phân loại, không chuyển thành kết quả rỗng |
-| KV timeout thấp | Đặt timeout riêng trong môi trường mô phỏng độ trễ | Caller nhận tín hiệu timeout phù hợp; không hiểu nhầm lỗi nghiệp vụ |
-| Query index chậm | Chạy SQL++ với/không có index phù hợp | Quan sát latency, EXPLAIN và ảnh hưởng timeout |
-| REQUEST_PLUS sau mutation | Ghi KV rồi query lọc theo field mới | Đo thời gian index catch-up và tính đúng mong muốn |
-| TTL rất ngắn | Insert document tạm với expiry | Sau hạn dùng, KV không tìm thấy |
-| Durability cao | Ghi với `MAJORITY` | Ghi thành công khi cluster đáp ứng mức durability hoặc nhận lỗi có thể chẩn đoán |
-| CAS conflict | Hai worker đọc cùng document rồi cùng sửa | Ghi cũ bị từ chối khi kiểm soát optimistic locking có hiệu lực |
-| Timeout ghi không chắc chắn | Mô phỏng mất phản hồi sau mutation | Idempotency và đối soát không tạo bản ghi trùng |
+| Same ID in two scopes | Insert `order::X` into `commerce.orders` and `archive.orders` | Each scope yields independent content |
+| Override does not leak to next call | Read archive, then read default | Subsequent call still uses default mapping |
+| Wrong collection or missing permissions | Access non-existent or unauthorized collection | Error is classified, not turned into an empty result |
+| Low KV timeout | Set custom timeout in a latency-simulated environment | Caller receives appropriate timeout signal; not mistaken for business error |
+| Slow query index | Run SQL++ with/without suitable index | Observe latency, EXPLAIN, and timeout impact |
+| REQUEST_PLUS after mutation | Write KV, then query filtering by new field | Measure index catch-up time and expected accuracy |
+| Very short TTL | Insert temporary document with expiry | After expiration, KV finds nothing |
+| High durability | Write with `MAJORITY` | Succeeds when cluster satisfies durability or yields diagnosable error |
+| CAS conflict | Two workers read same document then both edit | Stale write rejected when optimistic locking is active |
+| Ambiguous write timeout | Simulate lost response after mutation | Idempotency and reconciliation prevent duplicate records |
 
-Không cần tạo scope, collection hoặc index lại mỗi lần chạy bài thực hành nếu đối tượng đã tồn tại. Chỉ sử dụng dữ liệu thử nghiệm, không phá dữ liệu production.
+Do not recreate scopes, collections, or indexes on every lab run if those objects already exist. Use test data only and never disrupt production data.
 
-## 13. Bài thực hành tổng hợp
+## 13. Comprehensive Hands-On Lab
 
-Chuẩn bị bucket `appdata`, scope `commerce` và `archive`, collection `orders` ở mỗi scope; cấp quyền đọc/ghi phù hợp. Thực hiện:
+Prepare bucket `appdata`, scopes `commerce` and `archive`, and collection `orders` in each scope; grant appropriate read/write permissions. Perform:
 
-1. **Mapping mặc định:** Tạo một `OrderDocument` ở `commerce.orders` và đọc bằng `findById(OrderDocument.class).one(id)`.
-2. **Override:** Tạo document khác nhưng **cùng ID** ở `archive.orders`, đọc với `inScope("archive").inCollection("orders")`. Chứng minh hai giá trị độc lập.
-3. **Cấu hình timeout:** Đặt mặc định KV/query trong Spring Boot; đo latency hai loại thao tác và giải thích vì sao timeout khác nhau.
-4. **Per-operation SDK:** Đọc một raw document với `GetOptions.timeout(Duration.ofMillis(750))`; so sánh khác biệt kiểu trả về `JsonObject` so với entity mapping Template.
-5. **Expiry:** Tạo document giỏ hàng tạm với `withExpiry(Duration.ofMinutes(1))`, xác minh nó hết hạn; không áp dụng expiry cho đơn hàng cần lưu giữ.
-6. **Durability:** Thử `insertById` với `MAJORITY` và đo độ trễ so với chính sách mặc định trong môi trường thử nghiệm.
-7. **Consistency:** Ghi bằng KV rồi lọc SQL++ với `NOT_BOUNDED` và `REQUEST_PLUS` khi cấu hình phù hợp; quan sát index catch-up.
-8. **CAS:** Đọc cùng document từ hai tác vụ, cập nhật trạng thái bằng đường có optimistic locking, quan sát conflict và đề xuất retry đúng.
-9. **Reactive:** Đọc archive với `ReactiveCouchbaseOperations`, đặt Reactor `timeout` rồi giải thích tại sao nó không thay thế timeout SDK cho mutation.
-10. **Vận hành:** Viết bảng timeout budget của một API sử dụng hai thao tác Couchbase, có giới hạn deadline và cách xử lý retry khi ghi không rõ kết quả.
+1. **Default mapping:** Create an `OrderDocument` in `commerce.orders` and read it with `findById(OrderDocument.class).one(id)`.
+2. **Override:** Create a different document with the **same ID** in `archive.orders`, and read it using `inScope("archive").inCollection("orders")`. Prove the two values are independent.
+3. **Timeout configuration:** Configure KV/query defaults in Spring Boot; measure latencies of both operation types and explain why their timeouts differ.
+4. **Per-operation SDK:** Read a raw document with `GetOptions.timeout(Duration.ofMillis(750))`; compare the `JsonObject` return type against Template entity mapping.
+5. **Expiry:** Create a temporary cart document with `withExpiry(Duration.ofMinutes(1))`, verify it expires; do not apply expiry to orders that must be retained.
+6. **Durability:** Try `insertById` with `MAJORITY` and measure latency against the default policy in a test environment.
+7. **Consistency:** Write via KV and immediately filter via SQL++ with `NOT_BOUNDED` and `REQUEST_PLUS` where supported; observe index catch-up.
+8. **CAS:** Read the same document from two tasks, update status via the optimistic-locking path, observe the conflict, and propose a proper retry.
+9. **Reactive:** Read from archive using `ReactiveCouchbaseOperations`, apply Reactor `timeout`, and explain why it does not replace SDK timeouts for mutations.
+10. **Operations:** Draft a timeout budget table for an API using two Couchbase operations, including an overall deadline and retry handling for ambiguous write outcomes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Tại sao cùng document ID nhưng khác collection có thể chứa hai document độc lập?
-- Khi entity có `@Scope`/`@Collection`, khi nào cần và khi nào không cần `inScope`/`inCollection`?
-- Tại sao timeout query thường khác timeout KV? Tăng query timeout có sửa được index sai không?
-- Tại sao `withExpiry`, `withDurability` và `withConsistency` không thể dùng hoán đổi mục đích?
-- Tại sao một lệnh ghi bị timeout không nhất thiết đồng nghĩa server chưa ghi?
-- `@Version`/CAS bảo vệ điều gì mà `REQUEST_PLUS` không bảo vệ?
-- Khi nào chọn API Couchbase SDK trực tiếp dù ứng dụng đã dùng `CouchbaseTemplate`?
-- Reactor `Mono.timeout()` khác gì timeout của Couchbase SDK?
+- Why can the same document ID in different collections hold two independent documents?
+- When an entity has `@Scope`/`@Collection`, when do you need `inScope`/`inCollection` and when do you not?
+- Why is a query timeout usually different from a KV timeout? Does raising query timeout fix a bad index?
+- Why are `withExpiry`, `withDurability`, and `withConsistency` not interchangeable in purpose?
+- Why does a timed-out write command not necessarily mean the server failed to write?
+- What does `@Version`/CAS protect that `REQUEST_PLUS` does not?
+- When should you choose the Couchbase SDK API directly even when the application already uses `CouchbaseTemplate`?
+- How does Reactor's `Mono.timeout()` differ from Couchbase SDK timeouts?
 
-## Tài liệu tham khảo để đối chiếu theo phiên bản
+## References for Version Cross-Checking
 
 - [Spring Data Couchbase — Template & direct operations](https://docs.spring.io/spring-data/couchbase/reference/couchbase/template.html).
 - [Spring Data Couchbase — Collection Support](https://docs.spring.io/spring-data/couchbase/reference/couchbase/collections.html).
@@ -765,4 +765,4 @@ Chuẩn bị bucket `appdata`, scope `commerce` và `archive`, collection `order
 - [Couchbase Java SDK — KV operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 - [Couchbase Java SDK — SQL++ Query](https://docs.couchbase.com/java-sdk/current/howtos/n1ql-queries-with-sdk.html).
 
-> **Ranh giới kỹ thuật:** Ví dụ trình bày các API phổ biến của Spring Data Couchbase và Couchbase Java SDK hiện đại. Trước khi đưa vào dự án, đối chiếu tên builder method, cấu hình Spring Boot, ngữ nghĩa expiry/durability, timeout và query consistency theo đúng phiên bản dependency đã khóa. Kết quả STEP 4 là tài liệu học tập; kiểm chứng học thuật và kiểm thử tích hợp sẽ thuộc bước QA tiếp theo.
+> **Technical boundary:** Examples present common APIs of modern Spring Data Couchbase and the Couchbase Java SDK. Before adopting them in a project, cross-check builder method names, Spring Boot configuration, expiry/durability semantics, timeouts, and query consistency against your exact locked dependency versions. STEP 4 output is learning material; academic verification and integration testing belong to the subsequent QA step.

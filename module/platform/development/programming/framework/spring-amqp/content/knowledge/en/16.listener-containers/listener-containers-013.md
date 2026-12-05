@@ -1,103 +1,103 @@
-# Dừng an toàn, forceStop và thông điệp đã được prefetch
+# Graceful Shutdown, forceStop, and Prefetched Messages
 
-## 1. Tình huống: container được yêu cầu dừng nhưng queue vẫn đang bận
+## 1. Scenario: Container Asked to Stop While the Queue Is Still Busy
 
-Trong module **SPRING_AMQP**, một ứng dụng gửi công việc bằng `RabbitTemplate` tới exchange của RabbitMQ, exchange dựa vào routing key/binding để đưa message vào queue, còn phía nhận có thể dùng `@RabbitListener` hoặc `MessageListenerContainer`. Khi deploy một phiên bản mới, ứng dụng cần **dừng consumer** để bàn giao công việc cho instance khác.
+In the **SPRING_AMQP** module, an application publishes work using `RabbitTemplate` to a RabbitMQ exchange; the exchange routes messages via routing keys/bindings into a queue; and the receiving side uses `@RabbitListener` or `MessageListenerContainer`. When deploying a new release, the application must **stop consumers** to hand off work to another instance.
 
-Giả sử queue `payments.work.q` có 100 message; consumer A được cấu hình:
+Suppose queue `payments.work.q` holds 100 messages; consumer A is configured with:
 
 - `prefetchCount = 10`.
 - `concurrentConsumers = 1`.
-- Xử lý mỗi job mất 2 giây.
-- ACK sau khi xử lý thành công.
+- Each job takes 2 seconds to process.
+- ACK after successful processing.
 
-Tại thời điểm triển khai, A đã nhận một nhóm delivery từ broker. Một message đang được xử lý, những message còn lại **đã được prefetch** nhưng chưa chạy business logic. Nếu bạn gọi `container.stop()`, các delivery ấy đi đâu? Khi nào container dừng hẳn? Nếu bật `forceStop=true`, broker có giao chúng cho consumer B được không? Có khả năng xử lý trùng không?
+At deployment time, A has already received a batch of deliveries from the broker. One message is actively being processed, while the remaining ones **have been prefetched** but have not run business logic yet. If you call `container.stop()`, where do those deliveries go? When does the container finish stopping? If `forceStop=true` is enabled, can the broker deliver them to consumer B? Could duplicate processing occur?
 
-Đó là trọng tâm của chương **Listener container**, bài **“Dừng an toàn, forceStop và thông điệp đã được prefetch”**.
+That is the focus of the **Listener container** chapter's lesson: **"Graceful Shutdown, forceStop, and Prefetched Messages."**
 
-**Thông điệp quan trọng nhất:** dừng listener không đồng nghĩa xóa queue, nhưng việc **ACK, NACK, requeue và xử lý các delivery đã được prefetch** quyết định liệu tác vụ bị chậm, được bàn giao hay có nguy cơ chạy lại.
+**Most important takeaway:** stopping a listener does not delete the queue, yet how **ACK, NACK, requeue, and prefetched deliveries** are handled determines whether jobs are delayed, handed over cleanly, or risk executing again.
 
-### Sau bài này, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Phân biệt `Ready`, `Unacked`, **đang xử lý** và **đã prefetch nhưng chưa xử lý**.
-2. Mô tả **graceful stop** mặc định của Spring AMQP listener container.
-3. Hiểu `forceStop=true`: xử lý nốt delivery hiện tại rồi trả phần prefetch chưa xử lý về broker theo cơ chế phù hợp.
-4. Không nhầm `forceStop` với `shutdownTimeout` hoặc `forceCloseChannel`.
-5. Đánh giá ảnh hưởng khi dùng `AcknowledgeMode.AUTO`, `MANUAL` hay `NONE`.
-6. Thực hành với `SimpleMessageListenerContainer`, `RabbitTemplate` và RabbitMQ Management UI.
-7. Lập kế hoạch dừng consumer lúc deploy/scale down mà không tin nhầm vào bảo đảm exactly-once.
+1. Distinguish `Ready`, `Unacked`, **in-progress**, and **prefetched but not yet processed**.
+2. Describe the default **graceful stop** behavior of Spring AMQP listener containers.
+3. Understand `forceStop=true`: finish the current delivery, then return unprocessed prefetched deliveries to the broker through the appropriate mechanism.
+4. Avoid confusing `forceStop` with `shutdownTimeout` or `forceCloseChannel`.
+5. Evaluate impacts when using `AcknowledgeMode.AUTO`, `MANUAL`, or `NONE`.
+6. Practice with `SimpleMessageListenerContainer`, `RabbitTemplate`, and RabbitMQ Management UI.
+7. Plan consumer shutdowns during deployments/scale-downs without falsely assuming an exactly-once guarantee.
 
-## 2. Prefetch hoạt động như thế nào?
+## 2. How Does Prefetch Work?
 
-### 2.1. Prefetch không phải batch message đã xử lý
+### 2.1. Prefetch Is Not a Batch of Processed Messages
 
-RabbitMQ dùng consumer prefetch để giới hạn số delivery **chưa được ACK** mà broker có thể gửi đến một consumer trước khi phải chờ tiến độ xử lý.
+RabbitMQ uses consumer prefetch to limit how many **unacknowledged** deliveries the broker can push to a consumer before waiting for processing progress.
 
-Ví dụ với `prefetchCount=5` và một consumer:
+Example with `prefetchCount=5` and one consumer:
 
 ```text
 RabbitMQ queue:
   Ready:     [M6] [M7] [M8] [M9] ...
 
 Consumer A:
-  Đang xử lý:   [M1]
-  Đã prefetch:  [M2] [M3] [M4] [M5]
+  Processing:   [M1]
+  Prefetched:   [M2] [M3] [M4] [M5]
   Unacked:      M1, M2, M3, M4, M5
 
-Consumer chưa xử lý M2..M5 nhưng broker đã giao chúng.
+The consumer has not processed M2..M5 yet, though the broker already delivered them.
 ```
 
-Vì vậy:
+Therefore:
 
-- **Ready:** message đang chờ broker giao cho một consumer.
-- **Unacked:** delivery đã được giao nhưng broker chưa nhận ACK.
-- **Đang xử lý:** một hoặc một số delivery đã vào logic nghiệp vụ.
-- **Prefetched, chưa xử lý:** delivery đã được broker giao và nằm trong bộ đệm/đường xử lý của consumer, nhưng callback chưa thực thi nghiệp vụ cho delivery đó.
+- **Ready:** messages waiting in the queue for broker delivery to a consumer.
+- **Unacked:** deliveries already sent for which the broker has not received an ACK.
+- **Processing:** one or more deliveries currently executing business logic.
+- **Prefetched, unprocessed:** deliveries sent by the broker and sitting in the consumer's buffer/pipeline whose business callback has not run yet.
 
-Hai nhóm sau có thể cùng nằm trong **Unacked**, nên RabbitMQ Management UI **không tự phân biệt** “đang chạy business logic” và “đang chờ trong bộ đệm prefetch”.
+Both of the latter groups sit inside **Unacked**, so the RabbitMQ Management UI **cannot automatically distinguish** "executing business logic" from "waiting in the prefetch buffer."
 
-### 2.2. Prefetch theo consumer, không nhất thiết theo toàn ứng dụng
+### 2.2. Prefetch Is per Consumer, Not Necessarily Application-Wide
 
-Trong RabbitMQ, prefetch thường được thực thi theo từng consumer theo cấu hình QoS phù hợp. Nếu có 3 consumer và mỗi consumer có prefetch 10, ứng dụng có thể có **xấp xỉ tối đa 30 delivery chưa ACK** phân bố giữa các consumer (trong điều kiện không có giới hạn bổ sung).
+In RabbitMQ, prefetch is normally enforced per consumer under matching QoS configuration. With 3 consumers each having prefetch 10, the application can hold **roughly up to 30 unacknowledged deliveries** distributed across consumers (absent other limits).
 
-| Số consumer | Prefetch mỗi consumer | Giới hạn unacked danh nghĩa |
+| Consumers | Prefetch per consumer | Nominal unacked ceiling |
 | ---: | ---: | ---: |
-| 1 | 1 | Khoảng 1 |
-| 1 | 10 | Khoảng 10 |
-| 3 | 10 | Khoảng 30 |
-| 5 | 20 | Khoảng 100 |
+| 1 | 1 | About 1 |
+| 1 | 10 | About 10 |
+| 3 | 10 | About 30 |
+| 5 | 20 | About 100 |
 
-Đây là **giới hạn theo khả năng giao trước**, không phải cam kết broker luôn gửi đúng số lượng ấy. Có thể ít hơn do queue ít message, giới hạn broker, cấu hình `globalQos`, consumer throughput hoặc tình trạng kết nối.
+This is a **pre-delivery credit limit**, not a promise the broker always sends that exact count. Actual counts can be lower due to queue depth, broker limits, `globalQos` settings, consumer throughput, or connection state.
 
-Một số cấu hình container còn sử dụng batch size hoặc cách ACK theo lô; chúng có thể ảnh hưởng độ trễ ACK. Khi thiết kế shutdown, phải tính cả **số delivery còn unacked**, chứ không chỉ thời gian xử lý một message.
+Some container configurations also use batch sizes or batched ACKs, which affect ACK latency. When designing shutdown, budget for **all unacked deliveries**, not just a single message's processing time.
 
-### 2.3. Prefetch cao có lợi và có giá phải trả
+### 2.3. High Prefetch Has Benefits and Costs
 
-| Lợi ích có thể có | Chi phí/rủi ro |
+| Potential benefit | Cost / risk |
 | --- | --- |
-| Giảm round trip nhận message | Nhiều delivery nằm sẵn ở consumer, chưa được xử lý |
-| Tăng throughput khi callback nhanh | Hàng đợi nhìn có vẻ ít Ready dù job vẫn chưa hoàn tất |
-| Giữ consumer bận liên tục | Bàn giao công việc khi dừng có thể lâu |
-| Giảm thời gian chờ message mới | Khi một consumer chậm, delivery bị giữ ở consumer ấy |
-| Tăng khả năng pipeline hóa | Nhiều Unacked và khả năng redelivery/trùng khi mất channel |
+| Fewer delivery round-trips | Many deliveries sit buffered at the consumer, unprocessed |
+| Higher throughput for fast callbacks | Queue looks low on Ready even when jobs are not finished |
+| Keeps consumers continuously fed | Work handoff on shutdown can take a long time |
+| Reduces wait for the next message | When one consumer slows down, deliveries stay stuck on it |
+| Enables pipelining | Higher Unacked count and redelivery/duplication scope on channel loss |
 
-Vì thế **prefetch lớn không tự đồng nghĩa hiệu năng tổng thể tốt hơn**. Hãy đo throughput, độ trễ, Unacked, thời gian xử lý, tải downstream và thời gian shutdown.
+Hence **larger prefetch does not automatically mean better overall performance**. Measure throughput, latency, Unacked, processing duration, downstream load, and shutdown duration.
 
-## 3. Dừng container bình thường: graceful stop
+## 3. Normal Container Stop: Graceful Stop
 
-### 3.1. Container chịu trách nhiệm gì khi dừng?
+### 3.1. What Is the Container Responsible for When Stopping?
 
-Một listener container như `SimpleMessageListenerContainer` quản lý:
+A listener container such as `SimpleMessageListenerContainer` manages:
 
-- Consumer subscription với RabbitMQ.
-- Connection/channel lấy từ `ConnectionFactory`.
-- Thread/consumer concurrency và prefetch.
-- Cách chuyển message tới callback hoặc `@RabbitListener`.
-- Acknowledgement, error handler, retry và vòng đời start/stop.
+- Consumer subscriptions with RabbitMQ.
+- Connections/channels acquired from `ConnectionFactory`.
+- Thread/consumer concurrency and prefetch.
+- Dispatching messages to callbacks or `@RabbitListener`.
+- Acknowledgements, error handlers, retries, and start/stop lifecycles.
 
-Khi ứng dụng yêu cầu `stop()` hoặc Spring đóng context, container cố gắng **ngừng nhận thêm công việc** và xử lý những delivery còn trong phạm vi shutdown theo chính sách của container.
+When the app calls `stop()` or Spring closes the context, the container tries to **stop accepting new work** and handle deliveries already in shutdown scope per container policy.
 
-Với hành vi dừng bình thường của các Spring AMQP listener container hiện đại, **những message đã được prefetch có thể tiếp tục được đưa qua listener để xử lý trước khi container dừng**. Điều này giúp hoàn tất công việc đã nhận, nhưng làm tăng thời gian dừng nếu prefetch lớn hoặc xử lý chậm.
+Under normal stop behavior in modern Spring AMQP listener containers, **already-prefetched messages may continue being passed to the listener for processing before the container finishes stopping**. This lets accepted work finish, at the cost of longer shutdowns when prefetch is high or processing is slow.
 
 ```mermaid
 sequenceDiagram
@@ -105,322 +105,322 @@ sequenceDiagram
     participant C as Listener container
     participant L as Business listener
     B->>C: Deliver M1..M5 (prefetch=5)
-    C->>L: Xử lý M1
-    Note over C: Được yêu cầu stop() bình thường
-    L-->>B: ACK M1 sau xử lý
-    C->>L: Có thể xử lý M2..M5 đã prefetch
-    L-->>B: ACK từng message thành công
-    Note over C: Hoàn tất shutdown theo timeout/lifecycle
+    C->>L: Process M1
+    Note over C: Normal stop() requested
+    L-->>B: ACK M1 after processing
+    C->>L: May process prefetched M2..M5
+    L-->>B: ACK each successful message
+    Note over C: Complete shutdown per timeout/lifecycle
 ```
 
-**Sơ đồ là mô hình khái niệm, không phải cam kết mọi container luôn xử lý chính xác năm message trước khi dừng.** Thời điểm cancel, callback đang chạy, ACK mode, connection error, broker delivery và shutdown timeout làm kết quả thực tế thay đổi.
+**This diagram is a conceptual model, not a guarantee that every container always processes exactly five messages before stopping.** Cancellation timing, active callbacks, ACK mode, connection errors, broker deliveries, and shutdown timeouts change real outcomes.
 
-### 3.2. Ưu điểm của graceful stop
+### 3.2. Advantages of Graceful Stop
 
-- Những job đã được consumer nhận có cơ hội hoàn thành trước khi kết thúc.
-- Giảm số delivery phải giao lại chỉ vì triển khai.
-- Có thể phù hợp với tác vụ ngắn và cần hạn chế redelivery.
-- Dễ kết hợp với quy trình rolling deployment khi thời gian shutdown được cấp đủ.
+- Jobs already received by consumers get a chance to finish before termination.
+- Reduces deliveries redelivered solely because of deployments.
+- Fits short tasks where minimizing redeliveries is desired.
+- Integrates smoothly with rolling deployments when sufficient shutdown time is allocated.
 
-### 3.3. Khi graceful stop trở nên quá chậm
+### 3.3. When Graceful Stop Becomes Too Slow
 
-Nếu một consumer có prefetch 20, xử lý từng job 3 giây và nhiều delivery đã được đưa vào bộ đệm, việc cố hoàn tất toàn bộ delivery ấy có thể kéo dài đáng kể.
+If a consumer has prefetch 20, takes 3 seconds per job, and buffered many deliveries, attempting to drain every prefetched delivery can stretch shutdown significantly.
 
-Điều đó ảnh hưởng:
+That impacts:
 
-- Thời gian rolling deployment.
-- Kubernetes termination grace period.
-- Bàn giao single-active-consumer/exclusive consumer.
-- Khả năng instance mới bắt đầu phục vụ.
-- SLA khi service cũ đang shutdown nhưng giữ nhiều công việc.
+- Rolling deployment duration.
+- Kubernetes termination grace periods.
+- Single-active-consumer / exclusive-consumer handoffs.
+- How quickly new instances start serving traffic.
+- SLAs while old services are shutting down yet hoarding work.
 
-**Không nên chỉ tăng số replica và nghĩ ngay rằng mọi message prefetched sẽ được phân phối lại.** Nếu delivery vẫn nằm ở consumer cũ dưới trạng thái Unacked, broker không giao lại nó cho replica mới chỉ vì replica mới đang rảnh.
+**Never simply add replicas assuming prefetched messages will automatically rebalance.** As long as deliveries remain Unacked on the old consumer, the broker will not reassign them to an idle new replica.
 
-## 4. forceStop: dừng sau delivery hiện tại, trả phần prefetch chưa xử lý
+## 4. forceStop: Stop After the Current Delivery, Return Unprocessed Prefetch
 
-### 4.1. Ý nghĩa của forceStop
+### 4.1. Meaning of forceStop
 
-Trong các phiên bản Spring AMQP có hỗ trợ `forceStop`, thiết lập:
+In Spring AMQP versions supporting `forceStop`, configuring:
 
 ```java
 container.setForceStop(true);
 ```
 
-khi stop được yêu cầu sẽ hướng container **dừng sau khi hoàn tất message hiện đang được xử lý**, thay vì tiếp tục tiêu thụ toàn bộ các message đã prefetch. Những delivery prefetched **chưa được xử lý và chưa ACK** sẽ được đưa về khả năng giao lại khi consumer/channel được hủy theo cơ chế của broker.
+instructs the container when stopped to **stop after finishing the message currently being processed**, instead of continuing through all remaining prefetched messages. Prefetched deliveries that are **unprocessed and unacknowledged** become eligible for redelivery when the consumer/channel closes per broker semantics.
 
-Điều này phù hợp khi muốn:
+This fits cases where you want to:
 
-- Bàn giao queue cho một consumer khác sớm hơn.
-- Scale down consumer đang có nhiều message prefetched.
-- Rút ngắn shutdown của container mà không cố tình ngắt ngang callback hiện tại.
-- Tăng tốc chuyển quyền xử lý khi dùng **single active consumer** hoặc consumer độc quyền, nếu các cấu hình khác phù hợp.
+- Hand off the queue to another consumer sooner.
+- Scale down a consumer holding many prefetched messages.
+- Shorten container shutdown without abruptly interrupting the in-flight callback.
+- Speed up failover when using **single active consumer** or exclusive consumers, provided other settings align.
 
-**`forceStop=true` không đồng nghĩa “kill thread ngay lập tức”.** Nó hướng đến việc **để message đang xử lý hoàn tất**, rồi không tiếp tục xử lý phần buffer prefetch còn lại. Nếu business callback treo vô hạn, forceStop một mình **không giải quyết** việc callback không bao giờ kết thúc.
+**`forceStop=true` does not mean "kill the thread immediately."** It aims to **let the in-progress message finish** and skip draining the remaining prefetch buffer. If a business callback hangs forever, `forceStop` alone **cannot resolve** a callback that never returns.
 
-### 4.2. Ví dụ một consumer, prefetch bằng 5
+### 4.2. Example: One Consumer with Prefetch = 5
 
-Tại thời điểm nhận lệnh stop:
+At the moment stop is requested:
 
 ```text
 Queue:
   Ready: [M6] [M7] [M8] ...
 
 Consumer A:
-  M1 : đang xử lý
-  M2 : prefetched, chưa xử lý
-  M3 : prefetched, chưa xử lý
-  M4 : prefetched, chưa xử lý
-  M5 : prefetched, chưa xử lý
+  M1 : currently processing
+  M2 : prefetched, unprocessed
+  M3 : prefetched, unprocessed
+  M4 : prefetched, unprocessed
+  M5 : prefetched, unprocessed
 ```
 
-So sánh hai lựa chọn:
+Comparing the two options:
 
-| Chế độ | Hành vi sau khi nhận lệnh stop | Kết quả dự kiến |
-| --- | --- | --- |
-| `forceStop=false` (dừng bình thường) | Cho phép xử lý nốt các delivery đã được nhận/prefetch theo shutdown lifecycle và timeout | M2..M5 có thể tiếp tục được callback xử lý, rồi ACK |
-| `forceStop=true` | Xử lý xong M1 rồi dừng nhận/xử lý các delivery prefetch chưa chạy | M2..M5 còn unacked có thể được broker requeue và giao cho consumer khác |
+| Mode | Behavior after stop requested | Expected outcome |
+|---|---|---|
+| `forceStop=false` (normal stop) | Allows draining already-received/prefetched deliveries per shutdown lifecycle and timeout | M2..M5 can keep running through the callback and get ACKed |
+| `forceStop=true` | Finishes M1, then stops dispatching remaining unprocessed prefetched deliveries | Remaining unacked M2..M5 can be requeued by the broker and delivered to another consumer |
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
     Q["Queue + broker"] -->|"Prefetch M1..M5"| C["Consumer A"]
-    C --> M1["M1 đang xử lý"]
-    C --> BUF["M2..M5 chưa xử lý"]
-    M1 -->|"ACK sau xử lý"| DONE["M1 hoàn tất"]
-    BUF -->|"forceStop, consumer đóng"| R["Broker requeue M2..M5"]
-    R --> B["Consumer B có thể nhận"]
+    C --> M1["M1 processing"]
+    C --> BUF["M2..M5 unprocessed"]
+    M1 -->|"ACK after processing"| DONE["M1 finished"]
+    BUF -->|"forceStop, consumer closes"| R["Broker requeues M2..M5"]
+    R --> B["Consumer B can receive"]
 ```
 
-**Không nên gắn số message cụ thể như một cam kết tuyệt đối.** ACK có thể đến sát thời điểm stop, broker có thể đã phát delivery mới, một số delivery có thể đã bắt đầu xử lý, và consumer khác có thể nhận message requeued rất nhanh.
+**Do not treat specific message counts as absolute guarantees.** ACKs may arrive right around stop time, the broker may have pushed another delivery, some deliveries may have just started processing, and another consumer may pick up requeued messages almost instantly.
 
-### 4.3. Vì sao lại nói “requeue” mà không nói “vẫn Ready”?
+### 4.3. Why Say "Requeue" Instead of "Stays Ready"?
 
-Khi một delivery chưa được ACK và consumer/channel mất đi, broker đưa message vào khả năng được giao lại theo ngữ nghĩa queue. Nó có thể xuất hiện ngắn ở **Ready**, rồi ngay lập tức chuyển sang **Unacked** nếu consumer B nhận.
+When a delivery is unacknowledged and its consumer/channel closes, the broker returns the message to redeliverable queue state. It may appear briefly in **Ready**, then immediately move to **Unacked** as consumer B picks it up.
 
-Do đó dashboard có thể **không kịp hiển thị một đỉnh Ready** mặc dù đã xảy ra bàn giao. Hãy kết hợp:
+Thus dashboards may **not catch a Ready spike** even though a handoff happened. Combine:
 
-- Số delivery/ACK và redelivery.
-- ID nghiệp vụ của message.
-- Thời điểm stop/start.
-- Consumer count và container ID.
-- Log ứng dụng A/B.
-- Số message chưa xử lý cuối cùng, không chỉ một lần đọc metric.
+- Delivery/ACK and redelivery counts.
+- Business message IDs.
+- Stop/start timestamps.
+- Consumer counts and container IDs.
+- Application logs from both A and B.
+- Final unprocessed message counts, not a single metric snapshot.
 
-### 4.4. forceStop không phải chính sách “không trùng lặp”
+### 4.4. forceStop Is Not a "Zero Duplicates" Policy
 
-Giả sử consumer A đã ghi database cho M1 rồi connection mất trước ACK. Broker có thể giao M1 lại cho B, bất kể `forceStop` đang bật hay tắt.
+Suppose consumer A wrote M1 to the database, then lost its connection before ACKing. The broker can redeliver M1 to B regardless of whether `forceStop` is true or false.
 
-Vì vậy hệ thống vẫn phải có:
+Therefore the system still requires:
 
-- `eventId`/`commandId` hoặc một khóa idempotency ổn định.
-- Ràng buộc duy nhất hoặc cơ chế deduplication tại nơi tạo side effect.
-- Transaction boundary rõ ràng.
-- Retry có giới hạn và dead-letter cho lỗi không thể xử lý.
+- `eventId`/`commandId` or a stable idempotency key.
+- Unique constraints or deduplication wherever side effects occur.
+- Clear transaction boundaries.
+- Bounded retries and dead-lettering for unprocessable errors.
 
-**forceStop tối ưu cách bàn giao delivery; không cung cấp exactly-once end-to-end.**
+**`forceStop` optimizes delivery handoff; it does not provide end-to-end exactly-once.**
 
-## 5. Bốn thuộc tính dễ bị nhầm với nhau
+## 5. Four Attributes Easily Confused with One Another
 
-| Thuộc tính / thao tác | Trả lời câu hỏi gì? | Tác dụng chính |
-| --- | --- | --- |
-| `prefetchCount` | Broker có thể giao trước bao nhiêu delivery chưa ACK? | Giới hạn lượng công việc đang “nằm ở consumer” |
-| `forceStop` | Khi stop, có cần tiếp tục xử lý các delivery đã prefetch nhưng chưa bắt đầu không? | Dừng sau message đang xử lý và trả phần prefetch còn lại cho broker theo cơ chế phù hợp |
-| `shutdownTimeout` | Container có thể đợi các consumer hoàn thành shutdown bao lâu? | Giới hạn thời gian chờ shutdown |
-| `forceCloseChannel` | Khi shutdown timeout nhưng consumer vẫn chưa dừng, container có nên cưỡng bức đóng channel không? | Giúp kết thúc quá trình shutdown; delivery chưa ACK có thể bị redeliver |
+| Attribute / operation | What question does it answer? | Primary effect |
+|---|---|---|
+| `prefetchCount` | How many unacked deliveries can the broker push ahead? | Limits how much work sits "on the consumer" |
+| `forceStop` | On stop, should the container keep processing already-prefetched but unstarted deliveries? | Stops after current message and returns remaining prefetch to the broker per mechanism |
+| `shutdownTimeout` | How long can the container wait for consumers to finish shutting down? | Caps shutdown wait duration |
+| `forceCloseChannel` | When `shutdownTimeout` expires and consumers haven't stopped, should the container force-close channels? | Lets shutdown finish; unacked deliveries may redeliver |
 
-### 5.1. shutdownTimeout không tự bật forceStop
+### 5.1. shutdownTimeout Does Not Enable forceStop
 
-Ví dụ:
+Example:
 
 ```java
 container.setShutdownTimeout(45_000L);
 ```
 
-Nghĩa là container có một khoảng chờ shutdown theo cấu hình, **không phải** sau 45 giây mọi message đã được xử lý chắc chắn. Nếu callback vượt timeout, hệ thống cần quyết định xử lý tiếp thế nào theo `forceCloseChannel`, lifecycle và môi trường chạy.
+This gives the container a configured shutdown wait window—it **does not** mean every message is guaranteed to finish within 45 seconds. If a callback outlasts the timeout, behavior follows `forceCloseChannel`, lifecycle rules, and runtime conditions.
 
-Một timeout quá ngắn có thể khiến channel đóng trước khi side effect/ACK hoàn tất, làm phát sinh redelivery. Một timeout quá dài lại khiến deploy bị giữ lâu.
+Too short a timeout can close channels before side effects/ACKs finish, triggering redeliveries. Too long a timeout delays deployments.
 
-### 5.2. forceCloseChannel khác forceStop
+### 5.2. forceCloseChannel Differs from forceStop
 
-- **`forceStop=true`:** thay đổi hành vi xử lý **phần message prefetched** khi stop; không chủ đích ngắt message hiện tại.
-- **`forceCloseChannel=true`:** liên quan xử lý trường hợp consumer không dừng đúng thời gian shutdown; cưỡng bức đóng channel có thể khiến **delivery đang chạy chưa ACK** được giao lại.
+- **`forceStop=true`:** changes how **prefetched messages** are handled on stop; does not intentionally interrupt the active message.
+- **`forceCloseChannel=true`:** governs what happens when consumers fail to stop within `shutdownTimeout`; forcing channels closed can cause **unacknowledged in-progress deliveries** to redeliver.
 
-Hai flag giải quyết **hai vấn đề khác nhau**. Nếu cần graceful handover, thử `forceStop` và prefetch phù hợp trước; đừng dùng timeout cực ngắn cùng force-close như một cách “đảm bảo dừng sạch”.
+These two flags solve **two separate problems**. For graceful handoffs, tune `forceStop` and prefetch first; never pair an ultra-short timeout with force-close as a way to "guarantee a clean stop."
 
-### 5.3. Dừng container không xóa queue
+### 5.3. Stopping a Container Does Not Delete the Queue
 
-Gọi `container.stop()`:
+Calling `container.stop()`:
 
-- Không xóa exchange.
-- Không xóa queue.
-- Không tự thay binding.
-- Không xóa message Ready chỉ vì consumer dừng.
-- Không bảo đảm producer dừng gửi.
+- Does not delete exchanges.
+- Does not delete queues.
+- Does not alter bindings.
+- Does not delete Ready messages just because consumers stopped.
+- Does not stop producers from publishing.
 
-Nếu publisher vẫn hoạt động, backlog có thể tăng trong thời gian không có consumer. Việc giữ được backlog qua restart cần cân nhắc queue durability, message persistence, publisher confirms, queue type và hạ tầng.
+If publishers keep sending, backlog grows while consumers are down. Surviving restarts depends on queue durability, message persistence, publisher confirms, queue type, and infrastructure.
 
-### 5.4. Tắt autoStartup khác stop ở runtime
+### 5.4. Disabling autoStartup Differs from Runtime Stop
 
-`autoStartup=false` ngăn listener container tự khởi động khi Spring context lên. `stop()` tác động lên container **đã chạy**.
+`autoStartup=false` prevents the listener container from auto-starting when the Spring context boots. `stop()` acts on an **already-running** container.
 
-Nếu muốn phát message rồi quan sát chúng nằm Ready trước khi bắt đầu consumer, có thể dùng `autoStartup=false` trong lab; nhưng điều này không kiểm chứng `forceStop`, vì chưa có message prefetched tại container.
+If you want to publish messages and observe them sitting Ready before starting consumers, `autoStartup=false` works in a lab; however, it does not exercise `forceStop` because the container has not prefetched anything yet.
 
-## 6. Acknowledge mode quyết định phần nào có thể giao lại
+## 6. Acknowledge Mode Decides What Can Be Redelivered
 
-### 6.1. AUTO: container ACK sau khi callback thành công
+### 6.1. AUTO: Container ACKs After Callback Success
 
-Với `AcknowledgeMode.AUTO`:
+With `AcknowledgeMode.AUTO`:
 
 ```java
 @RabbitListener(queues = "orders.work.q")
 public void handle(String orderId) {
     orderService.process(orderId);
-    // Container ACK sau khi method thành công, theo chế độ này.
+    // Container ACKs after method succeeds, under this mode.
 }
 ```
 
-Nếu callback ném exception, container có thể reject/nack, requeue hoặc dead-letter theo cấu hình xử lý lỗi.
+If the callback throws an exception, the container rejects/NACKs, requeues, or dead-letters per error-handling config.
 
-Khi `forceStop=true`, message chưa được callback xử lý và còn unacked có thể được giao lại. Message đang chạy nên được cho hoàn thành, nhưng nếu connection/channel lỗi trước ACK thì vẫn có khả năng redelivery.
+When `forceStop=true`, prefetched messages not yet handled by the callback and still unacked can be redelivered. The active message should be allowed to finish, though if the connection/channel drops before ACK, redelivery remains possible.
 
-**Đừng nuốt exception rồi trả về bình thường** khi nghiệp vụ đã thất bại: container có thể ACK nhầm một công việc chưa hoàn thành.
+**Never swallow exceptions and return normally** when business processing failed: the container will mistakenly ACK incomplete work.
 
-### 6.2. MANUAL: ứng dụng phải xác nhận từng delivery
+### 6.2. MANUAL: Application Must Acknowledge Each Delivery
 
-Với `AcknowledgeMode.MANUAL`, code có thể gọi:
+With `AcknowledgeMode.MANUAL`, application code calls:
 
 ```java
 long deliveryTag = message.getMessageProperties().getDeliveryTag();
 
-// Sau khi transaction/side effect thành công:
+// After transaction/side effect succeeds:
 channel.basicAck(deliveryTag, false);
 
-// Hoặc khi chủ động không xử lý và không requeue:
+// Or when explicitly declining to process without requeue:
 channel.basicReject(deliveryTag, false);
 ```
 
-Đây là **các lệnh thay thế**, không chạy cả hai cho cùng delivery. Delivery tag chỉ hợp lệ trên **channel đã giao message**.
+These are **mutually exclusive alternatives**—never call both on the same delivery. A delivery tag is valid only on the **channel that delivered the message**.
 
-Trong quá trình forceStop:
+During `forceStop`:
 
-- Những delivery **đã ACK** không cần requeue.
-- Những delivery còn **Unacked** có thể được broker giao lại khi consumer/channel đóng.
-- Nếu code quên ACK và channel vẫn mở, chúng có thể nằm Unacked cho tới khi channel được đóng.
-- Nếu callback làm side effect xong nhưng chưa ACK, redelivery có thể làm side effect trùng nếu không có idempotency.
+- **Already-ACKed** deliveries will not be requeued.
+- Still-**Unacked** deliveries can be redelivered by the broker when the consumer/channel closes.
+- If code forgets to ACK while the channel stays open, messages stay Unacked until the channel closes.
+- If the callback performed side effects without ACKing, redelivery will repeat side effects without idempotency.
 
-**Không tự truyền RabbitMQ `Channel` sang thread khác tùy tiện** để ACK trễ. Khi channel bị đóng hoặc được phục hồi, delivery tag cũ không còn hợp lệ cho channel mới.
+**Never pass a RabbitMQ `Channel` to arbitrary background threads** for deferred ACKs. Once a channel closes or recovers, old delivery tags are invalid on new channels.
 
-### 6.3. NONE: không có bảo đảm requeue cho delivery đã auto-ack
+### 6.3. NONE: No Requeue Guarantee for Auto-Acked Deliveries
 
-`AcknowledgeMode.NONE` thường tương ứng consumer dùng RabbitMQ auto-ack: broker coi delivery đã được chấp nhận mà không chờ ACK từ business callback.
+`AcknowledgeMode.NONE` corresponds to RabbitMQ consumer auto-ack: the broker treats deliveries as accepted immediately without waiting for business callback ACKs.
 
-Nếu broker đã auto-ack message, khi dừng hoặc mất process **không thể trông đợi broker khôi phục message chỉ vì business chưa xử lý**. Đặc biệt, đừng bật `NONE` rồi cho rằng `forceStop=true` sẽ tự cứu toàn bộ prefetch backlog.
+Once the broker auto-acks a message, on shutdown or process crash you **cannot expect the broker to recover messages just because business logic didn't finish**. Specifically, never turn on `NONE` and assume `forceStop=true` will rescue the prefetch backlog.
 
-| Mode | Một message chưa được xử lý khi consumer mất | Điểm cần chú ý |
+| Mode | Unprocessed message when consumer stops | Key caveat |
 | --- | --- | --- |
-| AUTO | Nếu chưa ACK, broker có thể redeliver | Consumer phải idempotent |
-| MANUAL | Nếu chưa ACK, broker có thể redeliver | Code chịu trách nhiệm ACK/NACK đúng |
-| NONE | Có thể đã bị broker coi là delivered/acknowledged | Không phù hợp khi cần khôi phục công việc chưa làm |
+| AUTO | If unacked, broker can redeliver | Consumer must be idempotent |
+| MANUAL | If unacked, broker can redeliver | Application code is responsible for proper ACK/NACK |
+| NONE | May already be treated as delivered/acknowledged by broker | Unsuitable when unfinished work must be recovered |
 
-**Điều kiện để requeue là message thực tế vẫn thuộc tập delivery chưa ACK.** Không thể sử dụng forceStop để phục hồi message đã được ACK hoặc bị xóa trước đó.
+**A prerequisite for requeueing is that the message is actually still unacknowledged.** `forceStop` cannot recover messages already ACKed or deleted.
 
-## 7. Prefetch, requeue và thứ tự xử lý
+## 7. Prefetch, Requeue, and Processing Order
 
-### 7.1. Prefetched message có thể đổi consumer
+### 7.1. Prefetched Messages Can Switch Consumers
 
-Hai replica cùng đăng ký queue `payments.work.q`:
+Two replicas subscribed to `payments.work.q`:
 
 ```text
-Trước shutdown:
+Before shutdown:
   Consumer A: Unacked [M1 ... M10]
-  Consumer B: Đang hoạt động, có chỗ nhận tiếp
+  Consumer B: Active, has capacity for more
 
-A được gọi stop(forceStop=true):
-  M1 đang xử lý -> nếu hoàn tất sẽ ACK
-  M2..M10 chưa xử lý -> có thể được requeue
-  B có thể nhận một phần trong số đó
+A receives stop(forceStop=true):
+  M1 in progress -> if it completes, ACK
+  M2..M10 unprocessed -> eligible for requeue
+  B may receive part or all of them
 
-Sau shutdown:
-  B nhận message đã requeue và xử lý theo nghiệp vụ.
+After shutdown:
+  B receives requeued messages and processes them per business rules.
 ```
 
-Số message được giao lại phụ thuộc trạng thái tại lúc stop. Không nên lập dashboard dựa trên giả định rằng “mỗi lần forceStop sẽ tạo đúng prefetchCount - 1 redelivery”.
+How many messages get redelivered depends on exact state at stop time. Never build dashboards assuming "`forceStop` always creates exactly `prefetchCount - 1` redeliveries."
 
-### 7.2. Thứ tự publish không phải thứ tự hoàn tất
+### 7.2. Publish Order Is Not Completion Order
 
-Các tình huống sau có thể làm thứ tự hoàn tất khác thứ tự publish:
+All of these cause completion order to differ from publish order:
 
-- Nhiều competing consumers cùng đọc một queue.
-- Consumer B nhận message requeued trong khi đang xử lý message khác.
-- Một message bị retry hoặc chuyển DLQ.
-- Callback có thời gian xử lý khác nhau.
-- Consumer A ACK message đầu nhưng B xử lý xong message sau trước.
+- Multiple competing consumers reading one queue.
+- Consumer B receiving requeued messages while processing other messages.
+- A message hitting retries or moving to a DLQ.
+- Callbacks having varying durations.
+- Consumer A ACKing an earlier message after B already finished a later one.
 
-Nếu nghiệp vụ đòi hỏi thứ tự theo `orderId`, nên thiết kế phân vùng/serialization hoặc cơ chế single active consumer phù hợp. **forceStop không duy trì thứ tự hoàn tất toàn cục.**
+If business logic requires ordering per `orderId`, design key partitioning/serialization or an appropriate single-active-consumer setup. **`forceStop` does not preserve global completion order.**
 
-### 7.3. Redelivered flag có hữu ích không?
+### 7.3. Is the Redelivered Flag Useful?
 
-Khi broker giao lại message, delivery có thể có cờ `redelivered`:
+When the broker redelivers a message, the delivery carries a `redelivered` flag:
 
 ```java
 boolean redelivered =
         message.getMessageProperties().isRedelivered();
 ```
 
-Cờ này hữu ích để chẩn đoán, nhưng **không thay thế khóa idempotency**:
+This flag aids diagnostics, yet **does not replace an idempotency key**:
 
-- Nó không phải số lần retry chính xác.
-- Một message có thể được xử lý lại do producer gửi lại một bản sao khác, không chỉ vì redelivery của cùng queue.
-- Nó không bảo đảm mọi side effect đã hoặc chưa được thực hiện.
+- It is not an exact retry counter.
+- A message may be reprocessed because the producer published another copy, not only via queue redelivery.
+- It does not prove whether side effects previously ran or not.
 
-Hãy dùng **business event ID ổn định** để nhận biết công việc trùng lặp, không dùng delivery tag/redelivered bit.
+Use a **stable business event ID** to detect duplicate work, not delivery tags or the redelivered bit.
 
-## 8. SimpleMessageListenerContainer và DirectMessageListenerContainer
+## 8. SimpleMessageListenerContainer and DirectMessageListenerContainer
 
-Spring AMQP có các container thông dụng:
+Spring AMQP has two common containers:
 
-- **`SimpleMessageListenerContainer` (SMLC):** thường có thread/queue nội bộ để chuyển delivery từ RabbitMQ client sang listener, hỗ trợ concurrency động trong những cấu hình nhất định.
-- **`DirectMessageListenerContainer` (DMLC):** callback listener thường được thực thi trực tiếp trên thread của RabbitMQ client; cách thiết lập consumer concurrency khác SMLC.
+- **`SimpleMessageListenerContainer` (SMLC):** uses internal threads/queues to pass deliveries from the RabbitMQ client to the listener, supporting dynamic concurrency in certain configurations.
+- **`DirectMessageListenerContainer` (DMLC):** listener callbacks typically run directly on RabbitMQ client threads; consumer concurrency is configured differently from SMLC.
 
-Cả hai đều quản lý delivery, ACK và lifecycle. Tuy nhiên, **bố trí thread và thời điểm callback nhận một delivery đã prefetch có thể khác nhau**; khi kiểm thử forceStop phải dùng đúng loại container thực tế chạy production.
+Both manage deliveries, ACKs, and lifecycle. However, **thread layout and the exact timing of when callbacks pull prefetched deliveries differ**; when testing `forceStop`, test with the exact container type running in production.
 
-| Câu hỏi | SMLC | DMLC |
-| --- | --- | --- |
-| Có listener container quản lý consumer và ACK? | Có | Có |
-| Cấu hình prefetch? | Có | Có |
-| Có thể dùng với `@RabbitListener`? | Có, qua factory thích hợp | Có, qua factory thích hợp |
-| Cấu hình concurrency | `concurrentConsumers` / `maxConcurrentConsumers` | `consumersPerQueue` và cơ chế riêng |
-| Thực thi callback | Có bước điều phối qua container/thread | Gần RabbitMQ client delivery thread hơn |
-| Force-stop khi phiên bản hỗ trợ | Có cơ chế dừng sau message đang xử lý | Cần xác minh hành vi trên phiên bản/factory tương ứng |
-| Kiểm chứng số prefetched chưa xử lý | Theo ACK + log/metric | Theo ACK + log/metric |
+| Question | SMLC | DMLC |
+|---|---|---|
+| Listener container managing consumers and ACK? | Yes | Yes |
+| Prefetch configuration? | Yes | Yes |
+| Works with `@RabbitListener`? | Yes, via matching factory | Yes, via matching factory |
+| Concurrency config | `concurrentConsumers` / `maxConcurrentConsumers` | `consumersPerQueue` and dedicated settings |
+| Callback execution | Dispatched through container/worker threads | Closer to RabbitMQ client delivery threads |
+| Force-stop when supported by version | Supports stopping after current message | Verify behavior on your version/factory |
+| Verifying unprocessed prefetched count | Via ACKs + logs/metrics | Via ACKs + logs/metrics |
 
-**Đừng chuyển code cấu hình concurrency của SMLC sang DMLC mà không kiểm tra API.** Các factory và thuộc tính theo container type có khác biệt.
+**Never port SMLC concurrency code to DMLC without checking the API.** Factories and properties differ by container type.
 
-Khi đọc tài liệu `forceStop`, hãy kiểm tra phiên bản Spring AMQP đang sử dụng: thuộc tính này được bổ sung trong các bản cập nhật của các nhánh Spring AMQP hiện đại. Nếu một project cũ không có setter/cấu hình tương ứng, không giả định hành vi dừng sẽ giống phiên bản mới.
+When reading `forceStop` docs, check your exact Spring AMQP version: this property was added in updates to modern Spring AMQP branches. If an older project lacks the setter/property, do not assume shutdown behaves identically to newer versions.
 
-## 9. Demo Spring Boot: stop thường so với forceStop
+## 9. Spring Boot Demo: Normal Stop vs. forceStop
 
-Lab sau dùng một SMLC với **một consumer**, `prefetch=10`, 20 message công việc và callback xử lý khoảng 1,5 giây/message. Ứng dụng tự gọi `container.stop()` sau khi publish để so sánh phần công việc đã prefetch.
+The lab below uses an SMLC with **one consumer**, `prefetch=10`, 20 work messages, and a callback taking ~1.5 seconds per message. The app triggers `container.stop()` after publishing to compare prefetched work handling.
 
-**Chạy các lần thử trên queue lab sạch và không có consumer ngoài ý muốn.** Bài thực hành không phục hồi dữ liệu production và không chạy fault injection trên queue thật.
+**Run tests on a clean lab queue with no stray consumers.** Never run fault-injection exercises or discard data on real production queues.
 
-### 9.1. Điều kiện
+### 9.1. Prerequisites
 
-- Java 17+ và Spring Boot tương thích với Spring AMQP có `setForceStop`.
-- RabbitMQ local, ví dụ qua Docker.
-- Maven hoặc Maven Wrapper.
+- Java 17+ and Spring Boot compatible with a Spring AMQP version providing `setForceStop`.
+- Local RabbitMQ, e.g., via Docker.
+- Maven or Maven Wrapper.
 
-Tạo RabbitMQ lab nếu chưa chạy broker ở hai cổng:
+Start a lab RabbitMQ if no broker occupies those ports:
 
 ```bash
 docker run -d --name rabbitmq-force-stop-demo \
   -p 5672:5672 -p 15672:15672 rabbitmq:4-management
 ```
 
-RabbitMQ Management UI ở `http://localhost:15672`, tài khoản local mặc định thường là `guest/guest`. Trong production phải dùng tài khoản/secret riêng; `guest` có những giới hạn kết nối từ xa.
+RabbitMQ Management UI is at `http://localhost:15672`, with default local credentials `guest/guest`. Production must use dedicated accounts/secrets; `guest` restricts remote connections.
 
-Dependency Maven:
+Maven dependency:
 
 ```xml
 <dependency>
@@ -429,9 +429,9 @@ Dependency Maven:
 </dependency>
 ```
 
-Nếu chạy application trong container riêng, `localhost` ở `application.yml` sẽ trỏ vào **container ứng dụng**, không phải RabbitMQ. Khi đó dùng tên service trong Docker network hoặc host đúng.
+If running the app in its own container, `localhost` in `application.yml` points to the **app container**, not RabbitMQ. Use the Docker network service name or proper host instead.
 
-### 9.2. Cấu hình application.yml
+### 9.2. application.yml Configuration
 
 ```yaml
 spring:
@@ -452,13 +452,13 @@ lab:
   prefetch: 10
 ```
 
-Đặt `force-stop: false` để chạy kịch bản graceful trước. Trong lần thử force stop, đổi thành `true`. Thuộc tính `lab.force-stop` là **biến cấu hình riêng của demo**, không phải một property chuẩn của Spring Boot.
+Set `force-stop: false` to run the graceful scenario first. For the force-stop run, switch it to `true`. `lab.force-stop` is a **custom demo config variable**, not a built-in Spring Boot property.
 
-Việc bật publisher confirms và returns chỉ tạo điều kiện thu tín hiệu; demo chưa triển khai handler để xác nhận từng lần publish. Khi chạy production, phải thực sự quan sát confirm/return trước khi kết luận broker đã nhận đúng đích.
+Enabling publisher confirms and returns merely configures signal collection; this demo omits handlers checking each publish. In production, actually monitor confirms/returns before assuming the broker accepted and routed messages.
 
-### 9.3. Khai báo exchange, queue và binding
+### 9.3. Declaring Exchange, Queue, and Binding
 
-Tạo `LabTopology.java`:
+Create `LabTopology.java`:
 
 ```java
 package com.example.forcestop;
@@ -500,13 +500,13 @@ public class LabTopology {
 }
 ```
 
-Demo này không tạo DLQ vì đường xử lý thành công là chính; phần lỗi/retry/DLQ được bàn riêng ở mục 12. Trong thực tế, nếu listener ném exception và bị reject không requeue mà **không có DLX**, message có thể bị loại. Lab giả định callback bình thường không bị lỗi.
+This demo omits a DLQ to focus on the happy path; errors/retries/DLQ are covered in section 12. In production, if a listener throws and rejects without requeue while **no DLX exists**, messages may be lost. The lab assumes normal callbacks succeed.
 
-Spring Boot với `RabbitAdmin` trong cấu hình thông dụng có thể declare topology khi kết nối broker. Nếu có resource cùng tên đã tồn tại với arguments khác, cần dùng tên lab mới hoặc lập kế hoạch migration; không xóa queue đang chứa message thật.
+Spring Boot's standard `RabbitAdmin` declares topology on broker connect. If a resource with the same name exists with different arguments, pick a fresh lab name or plan a migration; never delete a queue containing real messages.
 
-### 9.4. Container với prefetch và forceStop cấu hình được
+### 9.4. Container with Configurable prefetch and forceStop
 
-Tạo `LabContainerConfig.java`:
+Create `LabContainerConfig.java`:
 
 ```java
 package com.example.forcestop;
@@ -542,7 +542,7 @@ public class LabContainerConfig {
         container.setShutdownTimeout(45_000L);
         container.setForceCloseChannel(true);
 
-        // Chỉ dùng lab này để xử lý message hợp lệ thành công.
+        // Use this lab only to process valid messages successfully.
         MessageListener listener = message -> {
             String jobId = new String(
                     message.getBody(),
@@ -565,7 +565,7 @@ public class LabContainerConfig {
             }
 
             System.out.println("[CONSUMER] done job=" + jobId);
-            // Container AUTO gửi ACK sau callback thành công.
+            // AUTO container sends ACK after callback succeeds.
         };
 
         container.setMessageListener(listener);
@@ -574,21 +574,21 @@ public class LabContainerConfig {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `setConcurrentConsumers(1)` giúp việc quan sát tương đối đơn giản.
-- `setPrefetchCount(10)` cho phép có nhiều message đã được broker giao trước khi ACK.
-- `setAcknowledgeMode(AUTO)`: container ACK sau mỗi callback hoàn thành bình thường theo quy tắc cấu hình.
-- `setForceStop(forceStop)`: lựa chọn graceful drain hoặc dừng sau delivery hiện tại.
-- `setShutdownTimeout(45_000L)`: cho shutdown thời gian đủ dài trong demo để thấy sự khác nhau, thay vì timeout quá sớm.
-- `setForceCloseChannel(true)`: trong trường hợp vượt thời gian shutdown, container có thể cưỡng bức đóng channel; điều này **khác** với forceStop.
-- Callback ngủ 1,5 giây để quan sát xử lý chậm, **không phải mô hình xử lý nghiệp vụ thật**.
+- `setConcurrentConsumers(1)` keeps observation straightforward.
+- `setPrefetchCount(10)` lets the broker push multiple messages ahead before ACKs.
+- `setAcknowledgeMode(AUTO)`: container ACKs after each callback completes normally per rules.
+- `setForceStop(forceStop)`: selects graceful drain vs. stopping after the active delivery.
+- `setShutdownTimeout(45_000L)`: gives shutdown ample time in the demo to observe differences rather than timing out prematurely.
+- `setForceCloseChannel(true)`: if shutdown timeout expires, the container can force-close channels; this is **distinct** from `forceStop`.
+- Callback sleeps 1.5 seconds to visualize slow work—**not a production business pattern**.
 
-Với dữ liệu thật, đừng lấy việc ngủ xong làm tiêu chí nghiệp vụ thành công; chỉ ACK sau khi side effect cần thiết đã thành công và an toàn với redelivery.
+With real data, never equate finishing a sleep with business success; ACK only after essential side effects succeed safely with redelivery tolerance.
 
-### 9.5. Publisher và lệnh stop trong ApplicationRunner
+### 9.5. Publisher and Stop Trigger in ApplicationRunner
 
-Tạo `StopScenario.java`:
+Create `StopScenario.java`:
 
 ```java
 package com.example.forcestop;
@@ -639,7 +639,7 @@ public class StopScenario {
 }
 ```
 
-Tạo `ForceStopLabApplication.java`:
+Create `ForceStopLabApplication.java`:
 
 ```java
 package com.example.forcestop;
@@ -656,13 +656,13 @@ public class ForceStopLabApplication {
 }
 ```
 
-Các class đều trong package `com.example.forcestop`, được Spring Boot component scan. Listener container là `@Bean` và được quản lý lifecycle bởi Spring; `ApplicationRunner` chạy sau khi context khởi động.
+All classes sit under package `com.example.forcestop` for Spring Boot component scanning. The listener container is a `@Bean` managed by Spring's lifecycle; `ApplicationRunner` executes after the context starts.
 
-**Trình tự có thể khác ở mức thời gian:** consumer có thể nhận message ngay khi chúng được publish, thậm chí trước khi vòng lặp publish hết 20 message. Vì vậy không được dự đoán số message Unacked hoặc Ready chính xác tại giây thứ nhất.
+**Exact timing can vary:** consumers may begin receiving messages as soon as they are published, even before the loop finishes publishing all 20 jobs. Therefore, never predict exact Unacked or Ready counts at the 1-second mark.
 
-### 9.6. Kịch bản A — forceStop=false
+### 9.6. Scenario A — forceStop=false
 
-Giữ:
+Keep:
 
 ```yaml
 lab:
@@ -670,27 +670,27 @@ lab:
   prefetch: 10
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Khi `container.stop()` được yêu cầu, container sẽ dừng theo **graceful lifecycle**: có thể xử lý tiếp các message đã prefetch trước khi kết thúc, trong giới hạn timeout và điều kiện thực tế.
+When `container.stop()` is called, the container shuts down under **graceful lifecycle**: it can keep processing already-prefetched messages before exiting, within timeout and runtime conditions.
 
-Quan sát:
+Observe:
 
-- Log `[CONSUMER] start/done` sau dòng `[LAB] requesting container.stop()`.
-- Số message hoàn thành trước khi stop.
-- Thời gian `container.stop()` trả về.
-- Ready/Unacked trước và sau shutdown.
-- Message chưa được delivery vẫn nằm Ready nếu không có consumer khác.
+- `[CONSUMER] start/done` logs appearing after `[LAB] requesting container.stop()`.
+- How many messages finish before stop completes.
+- Elapsed time until `container.stop()` returns.
+- Ready/Unacked counts before and after shutdown.
+- Undelivered messages staying Ready if no other consumer exists.
 
-**Điều cần thấy:** stop bình thường có thể **mất thời gian lâu hơn** vì đang cố hoàn thành lượng delivery đã prefetched.
+**Key observation:** normal stop **takes longer** because it tries to complete prefetched deliveries.
 
-### 9.7. Kịch bản B — forceStop=true
+### 9.7. Scenario B — forceStop=true
 
-Để so sánh công bằng, dùng **queue lab sạch** và không có consumer ngoài ý muốn, nạp cùng số message, giữ nguyên prefetch và thời gian xử lý. Chuyển:
+For a fair comparison, use a **clean lab queue** with no stray consumers, publish the same number of messages, and keep prefetch and processing duration identical. Switch to:
 
 ```yaml
 lab:
@@ -698,47 +698,47 @@ lab:
   prefetch: 10
 ```
 
-Chạy lại ứng dụng. Khi container stop:
+Re-run the application. When the container stops:
 
-- Message đang được callback xử lý có cơ hội hoàn thành.
-- Container không cố chạy hết toàn bộ buffered prefetch.
-- Những delivery chưa ACK trong phần prefetch có thể được requeue khi consumer/channel dừng.
-- Nếu không có consumer khác, chúng có thể ở Ready chờ lần khởi động sau.
-- Nếu có consumer B đang hoạt động cùng queue, B có thể nhận ngay những message được trả lại.
+- The message currently inside the callback gets a chance to finish.
+- The container does not drain the rest of the buffered prefetch.
+- Unacked deliveries in the prefetch buffer can be requeued when the consumer/channel closes.
+- Without another consumer, they remain Ready for the next startup.
+- If consumer B is active on the same queue, B can immediately receive the returned messages.
 
-**Đừng khẳng định sẽ còn chính xác 19 message Ready.** Tại thời điểm stop, có thể nhiều message đã chạy, đã ACK hoặc đang được giao; kết quả chịu ảnh hưởng scheduling và ACK timing.
+**Never claim exactly 19 messages will stay Ready.** By stop time, several messages may have run, ACKed, or been in transit; outcomes depend on scheduling and ACK timing.
 
-### 9.8. Cách kiểm tra queue trong RabbitMQ
+### 9.8. How to Inspect the Queue in RabbitMQ
 
-Dùng Management UI ở `http://localhost:15672`, mở queue `lab.shutdown.work.q`:
+In the Management UI at `http://localhost:15672`, open queue `lab.shutdown.work.q`:
 
-- `Ready`: đang chờ delivery.
-- `Unacked`: đã được giao nhưng chưa ACK.
-- `Consumers`: số consumer đang được broker ghi nhận.
-- `Deliver / Ack / Redeliver rates`: hỗ trợ xác minh tiến độ và khả năng message được giao lại.
+- `Ready`: waiting for delivery.
+- `Unacked`: delivered, awaiting ACK.
+- `Consumers`: active consumers recorded by the broker.
+- `Deliver / Ack / Redeliver rates`: verify progress and redeliveries.
 
-Có thể kiểm tra bằng RabbitMQ CLI trong container:
+Or check via RabbitMQ CLI inside the container:
 
 ```bash
 docker exec rabbitmq-force-stop-demo rabbitmqctl list_queues \
   name messages_ready messages_unacknowledged consumers
 ```
 
-Các metric được cập nhật theo nhịp quan sát; hãy đọc nhiều thời điểm và đối chiếu ID log. Nếu consumer khác đang chạy, queue Ready có thể thấp vì delivery được chuyển ngay sang B.
+Metrics update periodically; inspect across multiple timestamps and correlate with log IDs. If another consumer runs, queue Ready stays low because deliveries shift straight to B.
 
-### 9.9. Thử nghiệm lại có dữ liệu sạch
+### 9.9. Re-Testing with Clean Data
 
-Khi chạy `ApplicationRunner`, **mỗi lần chạy thêm 20 message**. Nếu giữ queue cũ, kết quả lần thứ hai lẫn với backlog lần thứ nhất.
+Every `ApplicationRunner` execution **adds 20 more messages**. Reusing the old queue mixes the second run with the first run's leftover backlog.
 
-Chỉ với môi trường lab không có dữ liệu quan trọng, có thể purge queue bằng Management UI trước mỗi thí nghiệm. **Purge xóa message Ready và không phải bản backup; không dùng trên queue production.**
+Only in non-critical lab environments, you can purge the queue in the Management UI before each experiment. **Purge deletes Ready messages and is not a backup; never run it on production queues.**
 
-Một cách khác là tạo tên queue mới cho mỗi lượt chạy, nhưng phải đổi topology/routing và quan sát đúng queue tương ứng. Không xóa bất kỳ queue thật nào chỉ để đạt một số lượng message mong muốn.
+Alternatively, use a fresh queue name per run, updating topology/routing and observing the right queue. Never delete real queues merely to reset message counts.
 
-## 10. Dùng forceStop với @RabbitListener
+## 10. Using forceStop with @RabbitListener
 
-Ví dụ trước dùng SMLC bean trực tiếp. Với `@RabbitListener`, ứng dụng thường dùng `SimpleRabbitListenerContainerFactory` để áp cấu hình khi tạo container.
+Earlier examples used an SMLC bean directly. With `@RabbitListener`, apps typically configure `SimpleRabbitListenerContainerFactory` to apply settings when containers are created.
 
-Một cấu hình **thay thế** cho demo, không khởi tạo đồng thời listener khác trên cùng queue:
+An **alternative** demo configuration—do not run another listener on the same queue concurrently:
 
 ```java
 @Configuration
@@ -764,7 +764,7 @@ public class ListenerFactoryConfig {
 }
 ```
 
-Các import cần thiết:
+Required imports:
 
 ```java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -775,7 +775,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 ```
 
-Đăng ký method:
+Method registration:
 
 ```java
 @Component
@@ -792,11 +792,11 @@ public class OrderWorker {
 }
 ```
 
-**Lưu ý:** `process(jobId)` trong snippet là logic bạn phải triển khai. Ví dụ này minh họa cách chọn factory, không phải class chạy độc lập. Nếu Spring AMQP phiên bản đang dùng không cung cấp `setForceStop` ở factory, cần tham khảo API của phiên bản tương ứng và cấu hình container ở nơi thích hợp.
+**Note:** `process(jobId)` in the snippet represents business logic you must implement. This example shows factory selection, not a standalone runnable class. If your Spring AMQP version lacks `setForceStop` on the factory, consult that version's API and configure the container appropriately.
 
-### Điều khiển container của @RabbitListener theo ID
+### Controlling the @RabbitListener Container by ID
 
-Thay vì giữ tham chiếu tới `SimpleMessageListenerContainer` như lab, có thể dùng `RabbitListenerEndpointRegistry`:
+Instead of holding a direct `SimpleMessageListenerContainer` reference like in the lab, use `RabbitListenerEndpointRegistry`:
 
 ```java
 @Autowired
@@ -812,152 +812,152 @@ public void pauseConsumer() {
 }
 ```
 
-Với annotation listener, ID `handover-worker` là **ID endpoint**, không phải tên queue. `stop()` trên container sẽ thực thi theo cấu hình forceStop của factory đã tạo container.
+For annotation listeners, `handover-worker` is the **endpoint ID**, not the queue name. Calling `stop()` on that container honors the `forceStop` configuration from the factory that created it.
 
-**Không dùng đồng thời một raw SMLC bean và một `@RabbitListener` trên cùng queue trong cùng lab** nếu muốn so sánh chính xác; chúng sẽ là competing consumers và chia nhau message.
+**Never run a raw SMLC bean and a `@RabbitListener` on the same queue simultaneously in the same lab** when making controlled comparisons; they act as competing consumers and split messages.
 
-## 11. Rolling deployment, Kubernetes và single active consumer
+## 11. Rolling Deployment, Kubernetes, and Single Active Consumer
 
-### 11.1. Bàn giao consumer khi rolling update
+### 11.1. Consumer Handoff During a Rolling Update
 
-Một chu trình mong muốn:
+A desirable timeline:
 
 ```text
-T0  Replica A đang nhận và xử lý messages.
-T1  Replica B được khởi động, kết nối RabbitMQ.
-T2  Hệ thống gửi tín hiệu dừng tới A.
-T3  Container A ngừng nhận delivery mới.
-T4  A hoàn tất delivery đang chạy.
-T5  Với forceStop, delivery prefetched chưa xử lý được trả về broker.
-T6  B nhận các message đang Ready/được requeue và tiếp tục công việc.
+T0  Replica A is receiving and processing messages.
+T1  Replica B starts and connects to RabbitMQ.
+T2  Orchestrator sends stop signal to A.
+T3  Container A stops accepting new deliveries.
+T4  A finishes the in-progress delivery.
+T5  With forceStop, unprocessed prefetched deliveries return to broker.
+T6  B receives Ready/requeued messages and continues work.
 ```
 
-Điều kiện:
+Prerequisites:
 
-- B thực sự đã sẵn sàng consume và có quyền queue.
-- Queue không bị xóa khi A dừng.
-- Producer/consumer sử dụng cùng topology và message schema tương thích.
-- B xử lý idempotent khi message bị redeliver.
-- Có đủ **termination grace period** để A hoàn tất callback và shutdown.
+- B is genuinely ready to consume with queue permissions.
+- The queue is not deleted when A stops.
+- Producers/consumers share compatible topology and message schemas.
+- B processes idempotently when messages redeliver.
+- Sufficient **termination grace period** exists for A to finish its callback and shut down.
 
 ### 11.2. Kubernetes terminationGracePeriodSeconds
 
-Nếu triển khai trên Kubernetes, khi Pod bị terminate, ứng dụng thường nhận tín hiệu để shutdown. Nhưng **container chỉ có thể graceful nếu còn đủ thời gian và process xử lý shutdown phù hợp**.
+On Kubernetes, when a Pod terminates, the app receives a shutdown signal. Still, **containers can shut down gracefully only if enough time remains and the process handles shutdown properly**.
 
-Một cấu hình triển khai minh họa:
+Illustrative deployment snippet:
 
 ```yaml
 spec:
   terminationGracePeriodSeconds: 60
 ```
 
-Con số 60 chỉ là ví dụ. Chọn dựa trên **p99 thời gian xử lý một message**, thời gian đóng connection/channel, lifecycle Spring và các phụ thuộc ngoài, không dựa vào một công thức duy nhất.
+60 is just an example. Size it from **p99 single-message processing duration**, connection/channel close overhead, Spring lifecycle, and external dependencies rather than a single fixed formula.
 
-**`server.shutdown=graceful` của Spring Boot chủ yếu đề cập HTTP web server**, không phải một đảm bảo riêng cho RabbitMQ consumer. Phải kiểm tra lifecycle của listener container và Pod termination thực tế.
+**Spring Boot's `server.shutdown=graceful` mainly applies to the HTTP web server**, not a dedicated guarantee for RabbitMQ consumers. Verify listener container lifecycle and real Pod termination behavior.
 
-### 11.3. Single active consumer và forceStop
+### 11.3. Single Active Consumer and forceStop
 
-RabbitMQ có cơ chế **single active consumer** cho queue type/tình huống được hỗ trợ, chỉ cho một consumer nhận delivery tại một thời điểm. Khi consumer A rời queue, consumer B có thể được chọn làm active.
+RabbitMQ provides **single active consumer** on supported queue types/scenarios, allowing only one consumer to receive deliveries at a time. When consumer A leaves, consumer B can be promoted to active.
 
-Nếu A đang giữ lượng lớn message prefetched và shutdown cố xử lý hết, quá trình bàn giao có thể kéo dài. `forceStop=true` có thể giúp bàn giao nhanh hơn vì nó xử lý nốt delivery hiện tại rồi trả các delivery khác về queue.
+If A holds many prefetched messages and tries to drain all of them during shutdown, failover drags out. `forceStop=true` can speed up handoff by finishing only the active delivery and returning the rest to the queue.
 
-Nhưng:
+However:
 
-- ForceStop không tự bật single active consumer.
-- Dùng nhiều pod không có nghĩa broker tự đảm bảo active consumer duy nhất.
-- B cần chờ cơ chế broker chọn active theo queue type/topology.
-- Redelivery và thứ tự hoàn tất sau failover vẫn phải được kiểm thử.
+- `forceStop` does not enable single active consumer by itself.
+- Running multiple pods does not make the broker enforce a single active consumer automatically.
+- B still waits for the broker's active-selection rules per queue type/topology.
+- Redeliveries and post-failover completion order must still be tested.
 
-### 11.4. Exclusive consumer cũng có ràng buộc riêng
+### 11.4. Exclusive Consumers Have Their Own Constraints
 
-Exclusive consumer chỉ cho một consumer có quyền consume queue trong phạm vi tính năng broker. Khi A giữ exclusive consumer, B có thể không nhận được cho tới khi A thực sự hủy subscription/đóng connection.
+An exclusive consumer grants queue consumption exclusively to one consumer within broker feature scope. While A holds exclusivity, B cannot consume until A actually cancels its subscription or closes its connection.
 
-ForceStop có thể giúp A sớm trả phần prefetch, nhưng **không thay thế việc giải phóng exclusive consumer đúng cách** hoặc giải quyết mọi cạnh tranh do cấu hình cluster.
+`forceStop` can help A return prefetched messages faster, yet **does not replace properly releasing exclusive consumers** or resolve cluster-level contention.
 
-## 12. Lỗi, retry và dead-letter khi dừng container
+## 12. Errors, Retries, and Dead-Lettering During Container Stop
 
-### 12.1. ForceStop không thay listener error handler
+### 12.1. forceStop Does Not Replace Listener Error Handlers
 
-`forceStop` chủ yếu quyết định cách dừng khi có delivery prefetched. Nếu callback đã bắt đầu và ném lỗi, container vẫn áp dụng chính sách lỗi:
+`forceStop` primarily governs how shutdown handles prefetched deliveries. Once a callback starts and throws an exception, the container still applies its error policy:
 
-- Requeue theo cấu hình.
-- Retry có giới hạn và backoff.
-- Reject không requeue.
-- Dead-letter tới DLX/DLQ, nếu topology được cấu hình đúng.
+- Requeue per configuration.
+- Bounded retries with backoff.
+- Reject without requeue.
+- Dead-letter to DLX/DLQ when topology is configured.
 
-Chính sách đó **khác** việc requeue các delivery chưa xử lý vì consumer bị dừng. Không nên dùng forceStop như một cơ chế thay thế retry/DLQ.
+That policy is **distinct** from returning unprocessed prefetched deliveries on consumer stop. Never treat `forceStop` as a substitute for retries/DLQ.
 
-### 12.2. Mô hình DLQ cho poison message
+### 12.2. DLQ Model for Poison Messages
 
-```mermaid
+~~~mermaid
 flowchart TD
     Q["Work queue"] --> C["Consumer"]
-    C --> D{"Callback xử lý"}
-    D -->|"Thành công"| A["ACK"]
-    D -->|"Lỗi tạm thời"| R["Retry giới hạn + backoff"]
+    C --> D{"Callback processing"}
+    D -->|"Success"| A["ACK"]
+    D -->|"Transient error"| R["Bounded retry + backoff"]
     R --> C
-    D -->|"Không thể xử lý"| N["Reject/NACK requeue=false"]
+    D -->|"Unprocessable"| N["Reject/NACK requeue=false"]
     N --> X["Dead-letter exchange"]
     X --> DLQ["Dead-letter queue"]
-    Q -.->|"forceStop + unacked<br/>prefetched chưa xử lý"| Q
-```
+    Q -.->|"forceStop + unacked<br/>unprocessed prefetch"| Q
+~~~
 
-**DLQ không tự xuất hiện chỉ vì message được requeue khi shutdown.** Requeue là yêu cầu broker đặt lại message vào queue có thể giao; dead-letter xảy ra theo nguyên nhân/policy tương ứng.
+**Messages do not go to the DLQ simply because they were requeued during shutdown.** Requeue returns messages to the main queue for delivery; dead-lettering occurs only under matching reject/TTL/limit conditions and DLX policy.
 
-### 12.3. Không dùng requeue vô hạn cho lỗi cấu trúc
+### 12.3. Never Use Infinite Requeues for Structural Errors
 
-Một message sai JSON hoặc vi phạm schema sẽ không tự sửa sau mỗi lần requeue. Nếu default requeue luôn bật mà không có retry limit, consumer có thể bị mắc kẹt trong vòng lỗi nóng sau khi khởi động lại.
+Malformed JSON or schema violations will not heal on retry. If default requeue stays on without retry limits, consumers can get trapped in a hot error loop after restarting.
 
-Hãy phân biệt:
+Distinguish clearly:
 
-| Nguyên nhân | Cách xử lý hợp lý |
+| Cause | Sensible handling |
 | --- | --- |
-| Consumer dừng, delivery chưa ACK | Broker có thể redeliver; consumer idempotent |
-| DB timeout tạm thời | Retry/backoff có giới hạn |
-| JSON/schema hỏng | Quarantine/DLQ, sửa producer/contract |
-| Callback xử lý xong nhưng mất ACK | Redelivery có thể xảy ra; deduplicate theo ID |
-| Publisher chưa biết broker đã nhận | Publisher confirm/return, outbox và retry an toàn |
-| Broker mất queue/disk | Xem durability, queue type, backups và hạ tầng |
+| Consumer stopped, delivery unacked | Broker can redeliver; consumer is idempotent |
+| Transient DB timeout | Bounded retry with backoff |
+| Broken JSON / schema | Quarantine/DLQ; fix producer/contract |
+| Callback finished yet ACK lost | Redelivery may occur; deduplicate by ID |
+| Publisher unsure if broker accepted | Publisher confirms/returns, outbox, and safe retry |
+| Broker lost queue/disk | Check durability, queue type, backups, and infra |
 
-### 12.4. Giao dịch và ACK
+### 12.4. Transactions and ACK
 
-Giả sử business listener cập nhật database, sau đó ACK:
+Suppose a business listener updates the database and then ACKs:
 
 ```text
-Nhận OrderPaid(eventId=E1)
-  -> DB transaction commit
-  -> Container gửi ACK RabbitMQ
+Receive OrderPaid(eventId=E1)
+  -> DB transaction commits
+  -> Container sends RabbitMQ ACK
 ```
 
-Nếu crash sau commit nhưng trước ACK, message E1 có thể được giao lại. **Graceful stop hay forceStop không loại trừ hoàn toàn cửa sổ này**. Muốn tránh ghi hai lần, cần event ID duy nhất/transaction DB và idempotency.
+If a crash happens after commit but before ACK, E1 can be redelivered. **Neither graceful stop nor `forceStop` completely closes this window.** To avoid double writes, use unique event IDs, DB transactions, and idempotency.
 
-Đồng thời, `@Transactional` trên phương thức producer ghi DB rồi `RabbitTemplate.convertAndSend` **không** tự tạo distributed atomic transaction giữa database và RabbitMQ. Với nguồn event quan trọng, cân nhắc transactional outbox.
+Likewise, `@Transactional` on a producer method that writes to the DB and calls `RabbitTemplate.convertAndSend` **does not** automatically create a distributed atomic transaction between database and RabbitMQ. For critical event sources, consider a transactional outbox.
 
-## 13. Đo lường shutdown: nhìn metric nào?
+## 13. Measuring Shutdown: Which Metrics to Watch?
 
-| Metric hoặc tín hiệu | Ý nghĩa | Cách sử dụng |
+| Metric or signal | Meaning | How to use |
 | --- | --- | --- |
-| `messages_ready` | Message còn chờ ở queue | Backlog broker chưa giao |
-| `messages_unacknowledged` | Message đã giao, chưa ACK | Phát hiện prefetch/in-flight |
-| Consumer count | Số consumer đang đăng ký | Xác nhận A đã rời, B đã nhận |
-| ACK rate | Tốc độ delivery được xác nhận | Phân biệt đang làm và đã hoàn tất |
-| Redelivery rate / redelivered flag | Message bị giao lại | Hỗ trợ quan sát bàn giao |
-| Time to stop | Thời gian từ yêu cầu stop đến container dừng | So sánh graceful với forceStop |
-| Callback duration | Thời gian business xử lý message | Thiết kế prefetch và termination window |
-| DLQ length/rate | Message lỗi được dead-letter | Phát hiện poison/retry exhaustion |
-| Business completed IDs | Công việc đã commit thành công | Tránh kết luận sai chỉ từ broker counters |
+| `messages_ready` | Messages waiting in queue | Unpushed broker backlog |
+| `messages_unacknowledged` | Messages delivered, awaiting ACK | Reveals prefetch / in-flight work |
+| Consumer count | Registered consumers | Verify A detached and B attached |
+| ACK rate | Rate of confirmed deliveries | Distinguishes active work from completed work |
+| Redelivery rate / `redelivered` flag | Redelivered messages | Helps observe handoff |
+| Time to stop | Duration from stop request to container stopped | Compare graceful vs. `forceStop` |
+| Callback duration | Business processing time per message | Size prefetch and termination window |
+| DLQ length/rate | Dead-lettered failed messages | Detect poison messages / exhausted retries |
+| Business completed IDs | Work committed successfully | Avoid misreading broker counters alone |
 
-### Dashboard dễ gây nhầm
+### Misleading Dashboard Snapshots
 
-**Trước stop:** Ready thấp, Unacked cao. Người vận hành nghĩ queue sắp hết việc, nhưng hàng loạt message đang được giữ bởi consumer A.
+**Before stop:** Low Ready, high Unacked. Operators think the queue is nearly empty while consumer A actually holds a batch of work.
 
-**Sau forceStop:** Ready có thể tăng ngắn hạn rồi giảm ngay khi B nhận. Đừng suy “message đã mất” từ một snapshot Ready.
+**After `forceStop`:** Ready may spike briefly and drop immediately as B consumes. Never conclude "messages were lost" from a single Ready snapshot.
 
-**Sau crash:** Redelivery tăng, nhưng có thể bao gồm message mà A đã làm xong side effect trước khi mất ACK. Đây là lý do cần **đo unique business ID đã hoàn tất**, không chỉ đếm delivery.
+**After a crash:** Redeliveries rise, possibly including messages whose side effects A already committed before losing ACK. That is why you must **track unique completed business IDs**, not just delivery counts.
 
-### Log có ích
+### Helpful Logging
 
-Nên log dạng có cấu trúc:
+Log in structured fields:
 
 ```text
 timestamp | instance | listenerId | queue | eventId | phase
@@ -967,111 +967,111 @@ timestamp | instance | listenerId | queue | eventId | phase
 10:01:03  | B        | worker-1   | work  | E102    | received-redelivered
 ```
 
-Các dòng log chỉ mang tính minh họa. Không log toàn bộ payload có thông tin cá nhân/secret; dùng correlation ID, event ID, queue và latency.
+These log lines are illustrative only. Never log full payloads containing personal data or secrets; log correlation IDs, event IDs, queues, and latencies.
 
-## 14. Các kịch bản thực hành mở rộng
+## 14. Extended Hands-On Scenarios
 
-### Kịch bản A — Prefetch=1 rồi dừng
+### Scenario A — Prefetch=1 Then Stop
 
-Đổi `lab.prefetch=1`, giữ một consumer và cùng thời gian xử lý. Khi chỉ có một delivery Unacked, gần như không có nhiều message nằm trong buffer prefetch để trả lại. **ForceStop có thể ít khác biệt hơn** so với graceful stop.
+Set `lab.prefetch=1`, keeping one consumer and the same processing time. With only one Unacked delivery, virtually nothing sits in the prefetch buffer to return. **`forceStop` makes much less difference** compared to graceful stop.
 
-Câu hỏi: trade-off throughput/latency có chấp nhận được không?
+Question: is the throughput/latency trade-off acceptable?
 
-### Kịch bản B — Prefetch=20, xử lý chậm
+### Scenario B — Prefetch=20, Slow Processing
 
-Tăng prefetch lên 20, giữ một consumer, rồi so thời gian dừng. Nếu forceStop false, container có thể phải xử lý lượng prefetched lớn trước khi hoàn tất; forceStop true hướng tới trả phần chưa xử lý về broker.
+Raise prefetch to 20, keep one consumer, and compare stop duration. With `forceStop=false`, the container drains a large prefetch batch before stopping; `forceStop=true` returns unprocessed deliveries to the broker.
 
-Câu hỏi: tăng prefetch có cải thiện throughput đủ để đánh đổi shutdown latency không?
+Question: does higher prefetch improve throughput enough to justify the shutdown latency?
 
-### Kịch bản C — Hai consumer trên cùng queue
+### Scenario C — Two Consumers on the Same Queue
 
-Cho hai instance ứng dụng dùng cùng RabbitMQ queue. Yêu cầu A dừng với forceStop, tiếp tục quan sát B.
+Run two application instances on the same RabbitMQ queue. Request A to stop with `forceStop` while watching B.
 
-Câu hỏi:
+Questions:
 
-1. Message prefetched ở A có xuất hiện tại B không?
-2. Có message ID nào B xử lý lại trong khi A đã từng ghi side effect không?
-3. Thứ tự hoàn tất có còn giống thứ tự publish không?
+1. Do messages prefetched on A appear on B?
+2. Does B reprocess any message ID for which A already wrote side effects?
+3. Does completion order still match publish order?
 
-### Kịch bản D — Callback bị treo
+### Scenario D — Hung Callback
 
-Giả lập business API không có read timeout khiến callback treo. Yêu cầu forceStop.
+Simulate a business API lacking a read timeout so the callback hangs. Trigger `forceStop`.
 
-Câu hỏi: forceStop có tự giết callback ngay không? **Không nên giả định có.** Hãy đặt timeout ở HTTP/DB client, giám sát callback duration, thiết kế cancellation và tránh chờ vô hạn.
+Question: does `forceStop` automatically kill the callback immediately? **Never assume it does.** Configure timeouts on HTTP/DB clients, monitor callback duration, design cancellation, and avoid infinite waits.
 
-### Kịch bản E — MANUAL nhưng quên ACK
+### Scenario E — MANUAL Mode Forgetting to ACK
 
-Trên queue lab riêng, tạo listener MANUAL không ACK. Xem Unacked tăng đến prefetch, sau đó dừng container và quan sát requeue khi channel bị đóng.
+On a dedicated lab queue, create a MANUAL listener that skips ACKing. Watch Unacked climb up to prefetch, then stop the container and observe requeueing once the channel closes.
 
-Câu hỏi: nếu consumer đang chạy mà không ACK, vì sao message chưa quay về Ready? Vì broker vẫn giữ delivery **Unacked trên channel đang mở**.
+Question: while the consumer runs without ACKing, why don't messages return to Ready yet? Because the broker holds deliveries **Unacked on an open channel**.
 
-### Kịch bản F — AUTO ACK trước/sau DB commit
+### Scenario F — AUTO ACK Before/After DB Commit
 
-Trong môi trường kiểm thử, phân biệt:
+In a test environment, distinguish:
 
-- Callback đã ghi DB và trả về bình thường → container ACK.
-- Callback ghi DB xong nhưng process lỗi trước ACK → có thể redelivery.
-- Callback nuốt lỗi ghi DB và trả về bình thường → container có thể ACK nhầm.
+- Callback writes DB and returns normally → container ACKs.
+- Callback writes DB then crashes before ACK → possible redelivery.
+- Callback swallows DB write failure and returns normally → container may wrongly ACK.
 
-Câu hỏi: idempotency và transaction boundary nào ngăn xử lý trùng nhưng vẫn cho phép retry khi lỗi tạm thời?
+Question: which idempotency and transaction boundaries prevent duplicate execution while preserving retries for transient failures?
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible causes | Resolution |
 | --- | --- | --- |
-| Gọi `stop()` mà process lâu thoát | Container đang drain prefetched deliveries; callback chậm | Đo Unacked/duration, giảm prefetch nếu phù hợp, xem `forceStop` |
-| ForceStop được bật nhưng current job vẫn chạy lâu | ForceStop không chủ đích ngắt message đang xử lý | Đặt timeout nghiệp vụ; kiểm soát shutdown grace period |
-| B vẫn không nhận message prefetched ở A | A chưa stop/đóng consumer; delivery còn Unacked; có exclusive/SAC | Xem lifecycle/channel/consumer count và cơ chế ownership |
-| Không thấy spike Ready sau forceStop | B nhận lại quá nhanh | Xem redelivery/delivery logs, IDs và multiple snapshots |
-| Message được xử lý trùng sau shutdown | Side effect đã xong nhưng ACK chưa tới broker | Idempotency theo business ID |
-| `forceCloseChannel` gây message xử lý lại | Shutdown timeout đóng channel khi ACK chưa được broker nhận | Tăng timeout phù hợp, sửa callback, idempotency |
-| Setting `forceStop` không compile | Phiên bản Spring AMQP chưa có API hoặc factory khác | Kiểm tra API/version container thực tế |
-| Dừng @RabbitListener không tác động đúng consumer | Dùng nhầm endpoint ID hoặc registry khác | Kiểm tra `RabbitListenerEndpointRegistry` và container ID |
-| Ready thấp nhưng backlog nghiệp vụ lớn | Nhiều delivery đang Unacked do prefetch | Xem Ready + Unacked và tiến độ callback |
-| Message không được requeue dù consumer crash | ACK mode NONE hoặc message đã ACK | Xác minh acknowledge mode và điểm ACK |
-| Message lỗi lặp mãi sau restart | Poison message + requeue vô hạn | Retry giới hạn, dead-letter, cảnh báo |
-| DLQ trống khi forceStop | Requeue không phải dead-letter | Xem Ready/Unacked của work queue thay vì mong DLQ tăng |
-| Shutdown bị kill khi vẫn xử lý | Pod/service manager timeout ngắn hơn work duration | Điều chỉnh termination window và timeout nghiệp vụ |
-| Đổi prefetch mà không đổi thời gian dừng | Không có nhiều delivery prefetch ở thời điểm stop | Kiểm tra Unacked, số consumer và tải thực tế |
-| Publisher báo confirm nhưng consumer chưa xử lý | Confirm và consumer ACK là hai cơ chế độc lập | Theo dõi business completion riêng |
+| `stop()` takes long to exit | Container draining prefetched deliveries; slow callback | Measure Unacked/duration, lower prefetch if suitable, consider `forceStop` |
+| `forceStop` enabled yet current job still runs long | `forceStop` does not forcibly interrupt in-progress message | Enforce business timeouts; align shutdown grace period |
+| B still does not receive A's prefetched messages | A hasn't closed consumer; deliveries still Unacked; exclusive/SAC active | Inspect lifecycle/channels/consumer count and ownership rules |
+| No Ready spike seen after `forceStop` | B picked them up too quickly | Check redelivery/delivery logs, IDs, and multiple snapshots |
+| Message reprocessed after shutdown | Side effect finished yet ACK never reached broker | Enforce business-ID idempotency |
+| `forceCloseChannel` triggers reprocessing | Shutdown timeout closed channel before broker received ACK | Raise timeout appropriately, fix callbacks, enforce idempotency |
+| `forceStop` setting fails to compile | Spring AMQP version lacks the API or uses a different factory | Check actual container API/version |
+| Stopping `@RabbitListener` does not affect right consumer | Wrong endpoint ID or wrong registry | Verify `RabbitListenerEndpointRegistry` and container ID |
+| Low Ready yet large business backlog | Many deliveries sitting Unacked due to prefetch | Inspect Ready + Unacked and callback progress |
+| Messages not requeued on consumer crash | ACK mode `NONE` or already ACKed | Verify acknowledge mode and ACK timing |
+| Failing message loops endlessly after restart | Poison message + unbounded requeue | Bounded retries, dead-lettering, alerts |
+| DLQ stays empty on `forceStop` | Requeue is not dead-lettering | Check Ready/Unacked on work queue instead of expecting DLQ growth |
+| Shutdown killed mid-processing | Pod/service manager timeout shorter than work duration | Adjust termination window and business timeouts |
+| Changing prefetch did not change stop time | Few prefetched deliveries existed at stop time | Check Unacked, consumer count, and actual traffic |
+| Publisher confirmed yet consumer hasn't processed | Confirm and consumer ACK are two independent mechanisms | Track business completion separately |
 
-## 16. Checklist trước khi rolling deploy production
+## 16. Pre-Rolling-Deploy Production Checklist
 
-1. **Queue type nào?** Classic/quorum/stream có ngữ nghĩa tiêu thụ và giao lại riêng; bài này tập trung AMQP work queue.
-2. **Container nào?** `SimpleMessageListenerContainer` hay `DirectMessageListenerContainer`? Phiên bản có hỗ trợ `forceStop` không?
-3. **Prefetch và concurrency bao nhiêu?** Số delivery tối đa có thể đang Unacked tại lúc dừng là bao nhiêu?
-4. **ACK mode nào?** AUTO/MANUAL có bảo vệ delivery chưa xử lý không? Có vô tình dùng NONE không?
-5. **Callback p99 mất bao lâu?** Timeout DB/HTTP bên ngoài có đủ ngắn để hoàn tất trong grace period không?
-6. **Có cần bàn giao nhanh không?** Nếu scale down hoặc single active consumer, `forceStop` có phù hợp không?
-7. **shutdownTimeout và forceCloseChannel ra sao?** Có tình huống channel bị đóng trước khi side effect/ACK hoàn tất không?
-8. **Có idempotency không?** Redelivery sau crash/force close có khiến thu tiền/gửi email trùng không?
-9. **Retry/DLQ đã sẵn sàng?** Không requeue vô hạn poison message, không ngộ nhận forceStop tự đẩy message vào DLQ.
-10. **Đã thử trên staging chưa?** Kiểm tra Ready, Unacked, redelivery, thời gian stop, consumer B và business completed IDs.
+1. **Which queue type?** Classic/quorum/stream have distinct consumption and redelivery semantics; this lesson focuses on AMQP work queues.
+2. **Which container?** `SimpleMessageListenerContainer` or `DirectMessageListenerContainer`? Does your version support `forceStop`?
+3. **What prefetch and concurrency?** How many deliveries at most can sit Unacked when stopping?
+4. **Which ACK mode?** Does AUTO/MANUAL protect unfinished deliveries? Was `NONE` enabled by mistake?
+5. **What is callback p99 duration?** Are external DB/HTTP timeouts short enough to finish within the grace period?
+6. **Is fast handoff needed?** During scale-down or with single active consumer, is `forceStop` appropriate?
+7. **How are `shutdownTimeout` and `forceCloseChannel` tuned?** Could channels close before side effects/ACKs complete?
+8. **Is idempotency in place?** Will redeliveries after crash/force-close double-charge or send duplicate emails?
+9. **Are retry/DLQ ready?** Never infinitely requeue poison messages, and never confuse `forceStop` with routing to DLQ.
+10. **Tested on staging?** Verify Ready, Unacked, redeliveries, stop duration, consumer B pickup, and completed business IDs.
 
-## 17. Kết luận
+## 17. Conclusion
 
-Có ba câu hỏi khác nhau khi dừng một Spring AMQP consumer:
+Stopping a Spring AMQP consumer involves three distinct questions:
 
-**Một là, broker đã giao trước bao nhiêu message?** Đó là **prefetch**. Message đã prefetch nhưng chưa ACK nằm trong phạm vi **Unacked**, dù callback nghiệp vụ chưa chắc đã chạy.
+**First, how many messages did the broker push ahead?** That is **prefetch**. Prefetched but unacked messages stay in **Unacked**, even when business callbacks haven't run yet.
 
-**Hai là, khi stop có cần xử lý hết phần prefetch không?** Graceful stop thường cố hoàn thành delivery đã nhận theo lifecycle và timeout. `forceStop=true` hướng container **hoàn tất message đang xử lý rồi dừng**, trả các delivery prefetched chưa xử lý về khả năng giao lại thay vì cố drain tất cả.
+**Second, on stop, should remaining prefetched messages be drained?** Graceful stop generally tries to finish accepted deliveries per lifecycle and timeout. `forceStop=true` directs the container to **finish the in-progress message and stop**, returning unprocessed prefetched deliveries to redelivery instead of draining everything.
 
-**Ba là, nếu shutdown quá lâu có nên đóng channel?** `shutdownTimeout` và `forceCloseChannel` giải quyết chuyện giới hạn chờ và cưỡng bức đóng kết nối/channel; chúng **khác** quyết định forceStop.
+**Third, if shutdown takes too long, should channels be closed?** `shutdownTimeout` and `forceCloseChannel` govern wait limits and force-closing connections/channels; they are **separate** from `forceStop`.
 
 ```text
 RabbitTemplate -> Exchange -> Queue -> ListenerContainer(prefetch=N)
                                         |
-                                        +-- callback đang xử lý -> ACK khi thành công
+                                        +-- active callback -> ACK on success
                                         |
-                                        +-- message prefetched chưa xử lý
+                                        +-- unprocessed prefetched messages
                                               |
-                           graceful stop ------+--> có thể tiếp tục xử lý
-                           forceStop=true -----+--> trả lại broker khi chưa ACK
+                           graceful stop -----+--> may continue processing
+                           forceStop=true ----+--> returned to broker if unacked
 ```
 
-**Lựa chọn đúng không phải “luôn bật forceStop”, mà là cân bằng throughput, shutdown latency và khả năng bàn giao.** Để hệ thống xử lý bất đồng bộ đáng tin cậy, kết hợp topology đúng, publisher confirms/returns, ACK đúng thời điểm, retry/dead-letter, transaction/outbox, idempotency và quan sát end-to-end.
+**The right choice is not "always enable `forceStop`," but balancing throughput, shutdown latency, and handoff responsiveness.** For reliable asynchronous processing, combine proper topology, publisher confirms/returns, well-timed ACKs, retry/dead-lettering, transactions/outbox, idempotency, and end-to-end observability.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Spring AMQP — Listener Container Attributes](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html)
 - [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html)

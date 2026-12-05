@@ -1,43 +1,43 @@
-# Kiểm thử trace correlation
+# Testing Trace Correlation
 
-## 1. Vì sao cần kiểm thử trace correlation?
+## 1. Why Test Trace Correlation?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, một request có thể đi qua nhiều application module. Ví dụ, module **orders** nhận yêu cầu tạo đơn hàng, gọi component công khai của **inventory**, phát event để **notifications** gửi thông báo, rồi gọi **payments** để xử lý thanh toán. Khi có lỗi, nhóm vận hành cần biết các bước đó thuộc cùng một hành trình hay đang tạo ra những trace rời rạc.
+In a Spring Boot application using **Spring Modulith**, a request can traverse multiple application modules. For example, the **orders** module receives an order creation request, calls a public component of **inventory**, publishes an event for **notifications** to send an alert, and then calls **payments** to process payment. When an error occurs, operations teams need to know whether those steps belong to the same journey or are producing disconnected traces.
 
-**Trace correlation** là khả năng liên kết các span và log thuộc cùng một hành trình xử lý. Khi một request đi qua nhiều module hoặc service, trace ID được giữ xuyên suốt context đã propagate; mỗi span có span ID riêng để xác định công việc cụ thể. Log trong phạm vi span có thể mang trace ID và span ID qua MDC, giúp tìm từ log sang trace backend.
+**Trace correlation** is the ability to link spans and logs belonging to the same processing journey. As a request crosses multiple modules or services, the trace ID is preserved across the propagated context; each span has its own span ID identifying specific work. Logs within a span's scope can carry the trace ID and span ID via MDC, enabling lookups from logs directly to a trace backend.
 
-Chỉ nhìn thấy trace ID trong một log line chưa đủ chứng minh correlation hoạt động đúng. Cần kiểm tra các ranh giới thực tế: request HTTP đi vào ứng dụng, lời gọi HTTP đi ra, module entry observation, event listener, executor bất đồng bộ và logging context.
+Seeing a trace ID in a single log line is not enough to prove correlation works properly. You must test the real boundaries: incoming HTTP requests, outgoing HTTP client calls, module entry observations, event listeners, async executors, and logging context.
 
-Bài **“Kiểm thử trace correlation”** thuộc chương **Kiểm thử** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Bài học tập trung vào cách kiểm tra trace context qua các ranh giới đó bằng integration test có thể lặp lại.
+This lesson **"Testing Trace Correlation"** belongs to the **Testing** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module uses Spring Modulith to document application module boundaries and observe interactions between parts of a Spring Boot application. This lesson focuses on verifying trace context across those boundaries using repeatable integration tests.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trace ID, span ID, parent span và correlation ID.
-- Kiểm tra ứng dụng nhận W3C Trace Context từ HTTP request.
-- Kiểm tra trace context được inject vào HTTP client request.
-- Xác nhận MDC có trace ID/span ID trong đúng scope và được khôi phục sau khi scope đóng.
-- Kiểm tra module entry spans của Spring Modulith bằng dữ liệu span được ghi nhận.
-- Kiểm thử context propagation qua executor và event listener.
-- Thiết kế test không phụ thuộc ID ngẫu nhiên hoặc thứ tự export span.
-- Phân biệt lỗi propagation, sampling, logging pattern và exporter.
+- Distinguish trace ID, span ID, parent span, and correlation ID.
+- Test that the application extracts W3C Trace Context from incoming HTTP requests.
+- Test that trace context is injected into outgoing HTTP client requests.
+- Verify that MDC contains trace ID/span ID within the right scope and restores them after the scope closes.
+- Test Spring Modulith module entry spans using recorded span data.
+- Test context propagation across executors and event listeners.
+- Design tests without relying on hard-coded random IDs or span export ordering.
+- Distinguish propagation failures, sampling, logging patterns, and exporter issues.
 
-## 2. Trace correlation gồm những gì?
+## 2. What Does Trace Correlation Consist Of?
 
-Một trace có thể chứa nhiều span. Trace ID nhận diện toàn bộ trace; span ID nhận diện một span cụ thể. Một span con thường giữ cùng trace ID với span cha nhưng có span ID khác.
+A trace can contain multiple spans. Trace ID identifies the entire trace; span ID identifies a specific span. A child span usually shares its parent span's trace ID while having a distinct span ID.
 
-| Thành phần | Vai trò | Điều cần kiểm thử |
+| Component | Role | What to test |
 | --- | --- | --- |
-| traceId | Nhóm các span trong một trace | Giữ nguyên khi context được propagate |
-| spanId | Nhận diện span hiện hành | Khác nhau giữa các span độc lập |
-| parent span ID | Liên kết span con với span cha | Span con có quan hệ cha/con đúng |
-| traceparent | Header W3C truyền trace context qua HTTP | Header được extract/inject đúng |
-| MDC | Ngữ cảnh key-value cho logging | ID hiện diện trong span scope và được khôi phục |
-| Correlation ID | Format log ghép trace ID và span ID | Log pattern hiển thị đúng các MDC key |
-| Baggage | Dữ liệu ngữ cảnh tùy chọn được propagate | Chỉ truyền các key được cho phép và cần thiết |
+| traceId | Groups spans within a trace | Remains unchanged as context propagates |
+| spanId | Identifies the current span | Differs across distinct spans |
+| parent span ID | Links child span to parent span | Child span has the right parent/child relationship |
+| traceparent | W3C header carrying trace context over HTTP | Header is extracted/injected properly |
+| MDC | Key-value context for logging | IDs present inside span scope and restored afterward |
+| Correlation ID | Log format combining trace ID and span ID | Log pattern renders the MDC keys accurately |
+| Baggage | Optional contextual data propagated alongside | Propagates only allowed and necessary keys |
 
-### 2.1. Ví dụ trace qua các module
+### 2.1. Example Trace Across Modules
 
-Một request tạo đơn hàng có thể tạo hành trình như sau:
+An order creation request might follow a path like this:
 
 ~~~mermaid
 sequenceDiagram
@@ -50,32 +50,32 @@ sequenceDiagram
     O->>I: reserve stock
     Note over I: Trace T1, span S2
     O--)N: OrderPlaced
-    Note over N: Trace T1, span S3 nếu context được truyền
+    Note over N: Trace T1, span S3 if context is propagated
 ~~~
 
-Trong ví dụ:
-- T1 là trace ID chung khi các bước thuộc cùng trace.
-- S1, S2 và S3 là span ID riêng.
-- Lời gọi đồng bộ giữa module có thể tạo span lồng nhau trong cùng trace.
-- Listener bất đồng bộ chỉ giữ trace context nếu cơ chế propagation ở ranh giới executor/event transport được cấu hình phù hợp.
-- Nếu công việc được thiết kế để bắt đầu trace mới, có thể liên kết hai trace bằng correlation nghiệp vụ hoặc span link theo semantics của hệ thống.
+In this example:
+- T1 is the shared trace ID when steps belong to the same trace.
+- S1, S2, and S3 are distinct span IDs.
+- Synchronous calls between modules can create nested spans within the same trace.
+- Asynchronous listeners retain trace context only if propagation across the executor/event transport boundary is properly configured.
+- If work is designed to start a new trace, the two traces can be linked via business correlation or span links per system semantics.
 
-Không nên viết test yêu cầu mọi span luôn có cùng span ID. Điều cần kiểm tra là trace ID và quan hệ parent/child phù hợp với đường đi đã thiết kế.
+Do not write tests requiring every span to always have the same span ID. What needs testing is the trace ID and the parent/child relationships matching the designed execution path.
 
-### 2.2. Trace context khác baggage
+### 2.2. Trace Context Differs from Baggage
 
-Trace context chứa định danh trace/span và cờ sampling theo propagator. Baggage là tập giá trị tùy chọn được truyền kèm context, ví dụ tenant tier hoặc vùng xử lý nếu thật sự cần.
+Trace context holds trace/span identifiers and sampling flags according to the propagator. Baggage is an optional set of values carried alongside the context, such as tenant tier or processing region when genuinely needed.
 
-Không dùng baggage để thay thế trace ID, cũng không đưa email, access token, order payload hoặc dữ liệu cá nhân vào baggage. Test trace correlation nên kiểm tra riêng:
-- Trace ID có được propagate không?
-- Span ID có thay đổi đúng khi tạo span mới không?
-- Baggage có được giới hạn theo allowlist không?
+Do not use baggage as a substitute for trace ID, and never put emails, access tokens, order payloads, or personal data into baggage. Trace correlation tests should verify separately:
+- Does the trace ID propagate?
+- Does the span ID change properly when a new span is created?
+- Is baggage restricted to an allowlist?
 
-## 3. Chuẩn bị tracing cho integration test
+## 3. Preparing Tracing for Integration Tests
 
-Để kiểm thử tracing thực tế, ứng dụng cần Spring Boot Actuator cùng một Micrometer Tracing bridge/tracer tương thích, chẳng hạn OpenTelemetry hoặc Brave. Spring Modulith observability cần được bật nếu bài test kiểm tra module entry spans.
+To test real tracing, the application needs Spring Boot Actuator together with a compatible Micrometer Tracing bridge/tracer, such as OpenTelemetry or Brave. Spring Modulith observability must be enabled if the test inspects module entry spans.
 
-Ví dụ dependency Gradle với Spring Boot 3.5 và OpenTelemetry:
+Gradle dependency example with Spring Boot 3.5 and OpenTelemetry:
 
 ~~~groovy
 dependencies {
@@ -87,9 +87,9 @@ dependencies {
 }
 ~~~
 
-Với Spring Boot phiên bản mới hơn có thể dùng tracing starter do Boot cung cấp. Không thêm nhiều tracer bridge cùng lúc. Hãy quản lý version bằng Spring Boot BOM và chọn đúng starter/bridge cho phiên bản đang dùng.
+With newer Spring Boot versions, you can use the tracing starter provided by Boot. Do not add multiple tracer bridges at the same time. Manage versions with the Spring Boot BOM and choose the starter/bridge matching your version.
 
-Trong profile test, cấu hình lấy mẫu 100% để các span được ghi nhận nhất quán:
+In the test profile, configure 100% sampling so spans are recorded consistently:
 
 ~~~yaml
 management:
@@ -100,27 +100,27 @@ management:
       type: w3c
 ~~~
 
-Giá trị sampling 1.0 chỉ phù hợp với test hoặc môi trường kiểm thử có tải giới hạn. Không copy cấu hình này vào production một cách mặc định vì nó có thể làm tăng chi phí tracing.
+A sampling value of 1.0 is suitable only for tests or bounded test environments. Do not copy this configuration into production by default because it can drive up tracing costs.
 
-Cấu hình W3C giúp các ví dụ dưới đây dùng header traceparent. Nếu ứng dụng sử dụng B3 hoặc propagator khác, đổi header matcher theo cấu hình thực tế.
+The W3C configuration ensures the examples below use the traceparent header. If the application uses B3 or another propagator, update header matchers to match the actual configuration.
 
-### 3.1. Chọn cách thu thập span trong test
+### 3.1. Choosing How to Collect Spans in Tests
 
-Để kiểm tra module spans hoặc span hierarchy, test cần một nơi quan sát span đã kết thúc. Có thể chọn:
-- OpenTelemetry SDK testing với InMemorySpanExporter.
-- Brave test support với TestSpanHandler.
-- Một test exporter/collector riêng của tracing backend đang dùng.
+To inspect module spans or span hierarchies, tests need a place to observe finished spans. You can choose:
+- OpenTelemetry SDK testing with InMemorySpanExporter.
+- Brave test support with TestSpanHandler.
+- A dedicated test exporter/collector for your tracing backend.
 
-Đây là phần phụ thuộc bridge. Không giả định mọi dự án có cùng API exporter. Giữ assertion ở mức ý nghĩa: trace ID, span ID, parent ID, span name và module tags. Không phụ thuộc thứ tự export vì các span có thể kết thúc ở thời điểm khác nhau.
+This part depends on the bridge. Do not assume every project shares the same exporter API. Keep assertions focused on meaningful properties: trace ID, span ID, parent ID, span name, and module tags. Do not depend on export ordering because spans may finish at different times.
 
-## 4. Kiểm thử extract trace context từ HTTP request
+## 4. Testing Trace Context Extraction from HTTP Requests
 
-Khi request đi vào Spring Boot web application, instrumentation của server cần đọc trace context từ header và tạo server span mới. Với W3C Trace Context:
-- Header traceparent mang trace ID và parent span ID từ client.
-- Server span có cùng trace ID.
-- Server span có span ID mới, khác parent span ID của client.
+When a request enters a Spring Boot web application, server instrumentation must read trace context from headers and create a new server span. With W3C Trace Context:
+- The traceparent header carries the trace ID and parent span ID from the client.
+- The server span shares the same trace ID.
+- The server span gets a new span ID, different from the client's parent span ID.
 
-Có thể viết một endpoint chỉ tồn tại trong test source để trả về context hiện hành. Endpoint này không nên được đóng gói vào production artifact.
+You can write a test-only endpoint in test sources to return the current context. This endpoint must not be packaged into production artifacts.
 
 ~~~java
 import java.util.Map;
@@ -156,7 +156,7 @@ class TraceProbeController {
 }
 ~~~
 
-Test gửi traceparent có trace ID và parent span ID đã biết:
+Test sending a traceparent with known trace ID and parent span ID:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -214,29 +214,29 @@ class IncomingTraceContextTests {
 }
 ~~~
 
-Đăng ký TraceProbeController trong test context bằng @Import hoặc test configuration phù hợp với cấu trúc dự án. Nếu endpoint probe được đặt trong một class riêng, bảo đảm class chỉ được nạp trong test.
+Register TraceProbeController in the test context using @Import or a test configuration fitting your project layout. If the probe endpoint sits in its own class, ensure the class is loaded only in tests.
 
-Test trên xác nhận:
-1. Server instrumentation đã extract traceparent.
-2. Trace ID của server span trùng trace ID gửi vào.
-3. Server span có span ID riêng, không dùng lại remote parent span ID.
+The test above verifies:
+1. Server instrumentation extracted traceparent.
+2. The server span's trace ID matches the incoming trace ID.
+3. The server span has its own span ID, not reusing the remote parent span ID.
 
-Không assert span ID cố định vì server tạo ID mới ở mỗi lần chạy.
+Do not assert a fixed span ID because the server generates a new ID on every run.
 
-### 4.1. Kiểm thử request không có traceparent
+### 4.1. Testing Requests Without traceparent
 
-Một request không có traceparent thường tạo root trace mới khi tracing được bật. Có thể kiểm tra:
-- Response probe có trace ID và span ID khác rỗng.
-- Trace ID không bằng một giá trị cũ từ request trước.
-- Context không bị rò giữa hai request độc lập.
+A request without traceparent typically starts a new root trace when tracing is enabled. You can check:
+- Probe response contains non-empty trace ID and span ID.
+- Trace ID does not equal a stale value from a prior request.
+- Context does not leak between two independent requests.
 
-Không yêu cầu ID phải khác nhau theo cách so sánh ngẫu nhiên duy nhất nếu test có thể chạy đồng thời hoặc dùng fixture tùy chỉnh. Tốt hơn là kiểm tra trace scope độc lập bằng exporter và quan hệ parent rõ ràng.
+Do not demand IDs differ via naive random comparison if tests can run concurrently or use custom fixtures. It is better to verify independent trace scopes via an exporter and clear parent relationships.
 
-## 5. Kiểm thử inject trace context vào HTTP client
+## 5. Testing Trace Context Injection in HTTP Clients
 
-Khi service gọi một service khác, client instrumentation cần tạo client span và inject trace context vào request header. Với Spring Boot, nên dùng builder được auto-configure như RestClient.Builder, RestTemplateBuilder hoặc WebClient.Builder. Tự khởi tạo HTTP client không có observation/tracing integration có thể làm mất propagation.
+When one service calls another, client instrumentation must create a client span and inject trace context into request headers. With Spring Boot, use auto-configured builders such as RestClient.Builder, RestTemplateBuilder, or WebClient.Builder. Manually creating an HTTP client without observation/tracing integration can lose propagation.
 
-Ví dụ dùng RestClient.Builder và MockRestServiceServer:
+Example using RestClient.Builder and MockRestServiceServer:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -315,21 +315,21 @@ class OutgoingTraceContextTests {
 }
 ~~~
 
-Test này giả định RestClient.Builder được inject từ Spring Boot auto-configuration và có ObservationRegistry/tracing instrumentation. MockRestServiceServer bind vào builder trước khi build RestClient để quan sát request sau khi interceptor của client đã chạy.
+This test assumes RestClient.Builder is injected from Spring Boot auto-configuration and has ObservationRegistry/tracing instrumentation. MockRestServiceServer binds to the builder before building RestClient so it observes requests after client interceptors have run.
 
-Assertion kiểm tra:
-- Header traceparent tồn tại.
-- Version W3C là 00.
-- Trace ID bằng trace ID của span cha.
-- Span ID outbound khác span ID cha vì HTTP client tạo một span mới.
+The assertions verify:
+- The traceparent header is present.
+- W3C version is 00.
+- The trace ID equals the parent span's trace ID.
+- The outbound span ID differs from the parent span ID because the HTTP client creates a new span.
 
-Nếu test nhận được HTTP request nhưng không có traceparent, kiểm tra builder được dùng, ObservationRegistry có được gắn vào client, sampling/propagator và tracer bridge.
+If the test receives an HTTP request without traceparent, check the builder used, whether ObservationRegistry is wired to the client, sampling/propagator settings, and the tracer bridge.
 
-## 6. Kiểm thử MDC trong span scope
+## 6. Testing MDC Within Span Scope
 
-Spring Boot kết hợp Micrometer Tracing để đưa trace ID và span ID vào MDC khi span hiện hành được kích hoạt. Với cấu hình mặc định, hai key thường là traceId và spanId.
+Spring Boot integrates with Micrometer Tracing to populate trace ID and span ID into MDC while a current span is active. With default configuration, the two keys are usually traceId and spanId.
 
-Test sau kiểm tra MDC trong scope và việc khôi phục giá trị sau khi scope đóng:
+The following test checks MDC inside the scope and restoration after the scope closes:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -372,23 +372,23 @@ class MdcTraceCorrelationTests {
 }
 ~~~
 
-Nếu ứng dụng tùy chỉnh MDC key, thay traceId/spanId trong assertion theo cấu hình đang dùng. Test này kiểm tra MDC integration, không kiểm tra logging pattern có thực sự in các giá trị đó hay không.
+If the application customizes MDC keys, replace traceId/spanId in assertions according to the active configuration. This test verifies MDC integration, not whether the logging pattern actually prints those values.
 
-### 6.1. Kiểm tra correlation ID trong log output
+### 6.1. Checking Correlation IDs in Log Output
 
-Muốn kiểm tra log format, dùng OutputCaptureExtension của Spring Boot Test hoặc log appender dành cho test. Trong một span scope:
-1. Ghi một log message có marker duy nhất, ví dụ trace-correlation-probe.
-2. Chụp log output.
-3. Xác nhận log line có trace ID và span ID mong đợi.
-4. Xác nhận pattern không in chuỗi null hoặc key rỗng khi không có active span.
+To verify log formatting, use Spring Boot Test's OutputCaptureExtension or a test log appender. Inside a span scope:
+1. Write a log message with a unique marker, such as trace-correlation-probe.
+2. Capture log output.
+3. Verify the log line contains the expected trace ID and span ID.
+4. Verify the pattern does not print literal null strings or empty keys when no span is active.
 
-Không so sánh toàn bộ log line vì timestamp, thread name, logger name và format có thể thay đổi theo môi trường. Chỉ assert phần correlation cần bảo vệ.
+Do not compare the entire log line because timestamps, thread names, logger names, and formatting can vary by environment. Assert only the correlation portion you want to protect.
 
-## 7. Kiểm thử context propagation qua executor
+## 7. Testing Context Propagation Through an Executor
 
-MDC thường gắn với thread. Khi một task chuyển từ request thread sang executor thread, tracing context không tự động được bảo đảm nếu executor không truyền context.
+MDC is usually thread-bound. When a task moves from a request thread to an executor thread, tracing context is not automatically preserved if the executor does not propagate context.
 
-Spring Framework cung cấp ContextPropagatingTaskDecorator để capture và restore context khi task được thực thi. Cấu hình này cần Micrometer Context Propagation và tracing bridge đã đăng ký accessor cho context cần truyền. Ví dụ executor dưới đây nằm trong test source:
+Spring Framework provides ContextPropagatingTaskDecorator to capture and restore context when a task executes. This setup requires Micrometer Context Propagation and a tracing bridge that has registered accessors for the contexts to propagate. The executor example below resides in test sources:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -415,7 +415,7 @@ class TraceExecutorConfiguration {
 }
 ~~~
 
-Test có thể mở một parent span trên test thread, submit task, rồi đọc context ở worker:
+The test can open a parent span on the test thread, submit a task, and then read the context on the worker:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -469,161 +469,161 @@ class ExecutorTracePropagationTests {
 }
 ~~~
 
-Ví dụ dùng Future/CompletableFuture để chờ task hoàn tất, không dùng Thread.sleep. Trong test thực tế có thể thêm timeout cho result.get để tránh treo pipeline nếu executor không chạy.
+The example uses Future/CompletableFuture to wait for task completion rather than Thread.sleep. In real tests, add a timeout on result.get to prevent hanging the pipeline if the executor fails to run.
 
-Nếu task cần tạo một span con riêng, hãy tạo span mới trong worker và assert trace ID bằng parent nhưng span ID khác. Test trên chỉ xác nhận context hiện hành được truyền qua executor, vì task không tạo span mới.
+If the task needs to create its own child span, start a new span inside the worker and assert the trace ID equals the parent while the span ID differs. The test above only verifies that the current context propagates across the executor, since the task does not start a new span.
 
-### 7.1. Kiểm thử trường hợp không propagate
+### 7.1. Testing the Non-Propagating Case
 
-Một negative test có thể dùng executor không có TaskDecorator. Trong task, kiểm tra tracer.currentSpan() không có context được truyền từ parent. Kết quả cụ thể phụ thuộc các accessor và cấu hình context propagation khác trong ứng dụng, vì vậy test phải cô lập executor và xác nhận không có decorator/propagator khác can thiệp.
+A negative test can use an executor without a TaskDecorator. Inside the task, check that tracer.currentSpan() does not carry context propagated from the parent. Exact behavior depends on other accessors and context propagation configuration in the application, so the test must isolate the executor and ensure no other decorator/propagator interferes.
 
-Không dùng negative test này để kết luận mọi executor trong ứng dụng đều mất context. Chỉ kết luận về executor được cấu hình trong fixture test đó.
+Do not use this negative test to conclude that every executor in the application loses context. Conclude only about the executor configured in that test fixture.
 
-## 8. Kiểm thử module entry spans của Spring Modulith
+## 8. Testing Spring Modulith Module Entry Spans
 
-Spring Modulith observability có thể tạo module entry observations/spans khi lời gọi đi qua component API của application module. Span có thể mang metadata nhận diện module, ví dụ:
+Spring Modulith observability can create module entry observations/spans when calls pass through an application module's component API. Spans can carry metadata identifying the module, such as:
 
-| Tag | Mục đích |
+| Tag | Purpose |
 | --- | --- |
-| module.identifier | Technical name của module |
-| module.name | Tên hiển thị |
-| module.invocation-type | Kiểu invocation, ví dụ bean hoặc event listener |
-| module.method | Method được gọi tại module boundary |
+| module.identifier | Technical name of the module |
+| module.name | Display name |
+| module.invocation-type | Invocation type, e.g., bean or event listener |
+| module.method | Method invoked at the module boundary |
 
-Để kiểm thử:
-1. Bật Spring Modulith observability và Micrometer Tracing trong test context.
-2. Cấu hình sampling 100% cho test.
-3. Gọi public API của module orders từ một parent span.
-4. Để orders gọi public component của inventory.
-5. Thu thập span đã export bằng in-memory exporter phù hợp với tracer bridge.
-6. Tìm module entry span có module.identifier tương ứng.
-7. Kiểm tra trace ID của module span bằng parent trace ID.
-8. Kiểm tra span ID của module span khác parent span ID.
-9. Kiểm tra module.method và invocation type nếu version đang dùng export các tag đó.
+To test:
+1. Enable Spring Modulith observability and Micrometer Tracing in the test context.
+2. Configure 100% sampling for tests.
+3. Call the public API of the orders module from inside a parent span.
+4. Have orders call a public component of inventory.
+5. Collect exported spans using an in-memory exporter matching your tracer bridge.
+6. Find the module entry span with the corresponding module.identifier.
+7. Verify the module span's trace ID equals the parent trace ID.
+8. Verify the module span's span ID differs from the parent span ID.
+9. Verify module.method and invocation type if your version exports those tags.
 
-Không nên assert toàn bộ span list theo thứ tự cố định. Nhiều span có thể kết thúc theo thứ tự khác nhau, đặc biệt khi có async processing. Lọc span theo name và module tags trước khi kiểm tra.
+Do not assert the entire span list in a fixed order. Multiple spans can finish in varying orders, especially with async processing. Filter spans by name and module tags before asserting.
 
-### 8.1. Kiểm thử event listener span
+### 8.1. Testing Event Listener Spans
 
-Nếu module notifications lắng nghe event do orders phát:
-- Publish event trong một trace đang active.
-- Xác nhận listener được gọi và có module entry observation nếu instrumentation hỗ trợ.
-- Với synchronous listener, kiểm tra quan hệ trace/span theo execution scope.
-- Với asynchronous listener, xác minh cơ chế propagation cụ thể qua executor hoặc message transport.
-- Nếu thiết kế tạo trace mới, kiểm tra link/correlation theo semantics đã chọn thay vì ép trace ID phải giống.
+If the notifications module listens to an event published by orders:
+- Publish the event within an active trace.
+- Confirm the listener is invoked and has a module entry observation if supported by instrumentation.
+- For synchronous listeners, check trace/span relationships according to execution scope.
+- For asynchronous listeners, verify the specific propagation mechanism through the executor or message transport.
+- If the design starts a new trace, verify link/correlation per chosen semantics instead of forcing identical trace IDs.
 
-Một event publication counter chỉ chứng minh event đã được công bố. Nó không chứng minh listener đã chạy, đã tạo span hoặc đã hoàn thành thành công. Cần assertion riêng cho listener invocation và exported span.
+An event publication counter only proves the event was published. It does not prove the listener ran, created a span, or finished successfully. Separate assertions are needed for listener invocation and exported spans.
 
-## 9. Kiểm thử propagation qua message broker
+## 9. Testing Propagation Over a Message Broker
 
-HTTP propagation thường dùng traceparent header. Với message broker, trace context thường được inject/extract trong message headers bởi instrumentation hoặc producer/consumer code.
+HTTP propagation typically uses the traceparent header. With message brokers, trace context is usually injected/extracted in message headers by instrumentation or producer/consumer code.
 
-Một integration test nên kiểm tra:
-- Producer ghi trace context vào message headers.
-- Consumer extract context trước khi xử lý message.
-- Consumer span giữ liên hệ với trace được truyền theo semantics của instrumentation.
-- Correlation ID trong log consumer trỏ tới trace/span tương ứng.
-- Message không có header tracing được xử lý theo chính sách root trace mới hoặc không có trace.
+An integration test should check:
+- The producer writes trace context into message headers.
+- The consumer extracts context before processing the message.
+- The consumer span maintains a link to the propagated trace per instrumentation semantics.
+- Correlation IDs in consumer logs point to the corresponding trace/span.
+- Messages without tracing headers follow the policy for starting a new root trace or running untraced.
 
-Không giả định mọi broker client tự động propagate. Kiểm tra tài liệu và instrumentation của Kafka, RabbitMQ hoặc broker đang dùng. Nếu tự inject/extract, dùng propagator của tracer thay vì tự parse chuỗi traceparent bằng code nghiệp vụ.
+Do not assume every broker client propagates automatically. Check documentation and instrumentation for Kafka, RabbitMQ, or your broker in use. If injecting/extracting manually, use the tracer's propagator rather than parsing traceparent strings manually in business code.
 
-## 10. Sampling và test determinism
+## 10. Sampling and Test Determinism
 
-Sampling quyết định span nào được ghi/export. Trong production, sampling probability thường thấp hơn 1 để giới hạn chi phí. Điều đó có nghĩa test dựa trên exporter có thể không nhìn thấy span nếu cấu hình test không kiểm soát sampling.
+Sampling decides which spans are recorded/exported. In production, sampling probability is usually below 1 to limit cost. That means exporter-based tests may miss spans if test configuration does not control sampling.
 
-Quy tắc:
-- Đặt sampling probability = 1.0 trong test profile khi cần assert exported spans.
-- Không dùng cấu hình test đó cho production.
-- Phân biệt context propagation với span export: trace context có thể được truyền dù span không được ghi lại/export.
-- Không coi việc không thấy span trong backend là bằng chứng request không có trace context.
-- Khi kiểm thử sampling, tạo test riêng cho sampler thay vì để sampling ngẫu nhiên ảnh hưởng integration test khác.
+Rules:
+- Set sampling probability = 1.0 in the test profile when asserting exported spans.
+- Do not use that test configuration in production.
+- Distinguish context propagation from span export: trace context can propagate even when a span is not recorded/exported.
+- Never treat an absent span in the backend as proof that the request lacked trace context.
+- When testing sampling itself, write dedicated sampler tests rather than letting random sampling affect other integration tests.
 
-Test cần deterministic: kiểm soát sampling, exporter, executor và request fixture. Tránh phụ thuộc vào backend từ xa nếu mục tiêu chỉ là xác minh trace context trong application.
+Tests must be deterministic: control sampling, exporters, executors, and request fixtures. Avoid relying on remote backends when the goal is verifying trace context inside the application.
 
-## 11. Những assertion nên và không nên dùng
+## 11. Assertions to Use and Avoid
 
-| Nên kiểm tra | Tránh kiểm tra |
+| Do check | Avoid checking |
 | --- | --- |
-| Trace ID giữ nguyên qua ranh giới được propagate | Một trace ID random cố định trong mọi lần chạy |
-| Span ID mới khi một span mới được tạo | Span ID giống nhau giữa mọi module |
-| Parent/child relation đúng với execution | Thứ tự export span cố định |
-| traceparent header hợp lệ | So sánh nguyên chuỗi header có ID random |
-| MDC được set trong scope và restore sau scope | MDC giữ nguyên sau khi request kết thúc |
-| Module tags đúng với module entry span | Mọi span đều phải có module tags |
-| Consumer span xuất hiện khi listener thực sự được instrument | Event publication counter đồng nghĩa listener success |
-| Context không rò giữa hai task/request | Dùng Thread.sleep để chờ async task |
-| Sampling được kiểm soát trong test | Dựa vào sampling production ngẫu nhiên |
+| Trace ID remains identical across propagated boundaries | A single hard-coded random trace ID across all runs |
+| New span ID when a new span is created | Identical span IDs across all modules |
+| Parent/child relationship matches execution | Fixed span export ordering |
+| Valid traceparent header | Comparing whole header strings containing random IDs |
+| MDC is set in scope and restored after scope | MDC remaining populated after request completion |
+| Module tags match module entry spans | Requiring every span to carry module tags |
+| Consumer span appears when listener is actually instrumented | Treating event publication counter as listener success |
+| Context does not leak between two tasks/requests | Using Thread.sleep to wait for async tasks |
+| Sampling is controlled in tests | Relying on random production sampling |
 
-## 12. Troubleshooting khi test correlation thất bại
+## 12. Troubleshooting Failing Correlation Tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Incoming traceparent bị bỏ qua | Propagation type không khớp hoặc server instrumentation không bật | Kiểm tra management.tracing.propagation.type và tracing dependency |
-| Trace ID outbound khác parent | HTTP client không dùng auto-configured builder hoặc context không active | Kiểm tra RestClient/RestTemplate/WebClient builder và span scope |
-| Không có traceparent header | Client observation/tracing instrumentation chưa gắn vào request | Kiểm tra ObservationRegistry và client instrumentation |
-| MDC không có traceId/spanId | Không có span active, MDC integration bị tắt hoặc key đã đổi | Kiểm tra current span và MDC configuration |
-| MDC còn giá trị sau scope | Scope cleanup/context restoration không đúng hoặc code tự MDC.put | Kiểm tra scope close và thread reuse |
-| Module entry span không xuất hiện | Modulith observability chưa bật, lời gọi không đi qua module API boundary hoặc sampling/exporter | Kiểm tra instrumentation và span exporter |
-| Listener span có trace ID khác | Async context không được propagate hoặc listener tạo root trace riêng | Kiểm tra executor/message headers và semantics tracing |
-| Test lúc pass lúc fail | Sampling, async wait hoặc exporter chưa deterministic | Set sampling 1.0, dùng Future/latch và in-memory exporter |
-| Trace ID có trong log nhưng không tìm thấy trace backend | Span không được sample/export, exporter lỗi hoặc retention | Kiểm tra sampling, exporter và backend |
-| Trace backend có span nhưng log thiếu correlation | Logging pattern/MDC key hoặc log pipeline parser sai | Kiểm tra raw log và correlation pattern |
+| Incoming traceparent is ignored | Propagation type mismatch or server instrumentation disabled | Check management.tracing.propagation.type and tracing dependencies |
+| Outbound trace ID differs from parent | HTTP client not using auto-configured builder or context inactive | Check RestClient/RestTemplate/WebClient builders and span scope |
+| Missing traceparent header | Client observation/tracing instrumentation not wired to request | Check ObservationRegistry and client instrumentation |
+| MDC lacks traceId/spanId | No active span, MDC integration disabled, or keys customized | Check current span and MDC configuration |
+| MDC retains values after scope | Broken scope cleanup/context restoration or manual MDC.put | Check scope closing and thread reuse |
+| Module entry span does not appear | Modulith observability disabled, call does not cross module API boundary, or sampling/exporter | Check instrumentation and span exporter |
+| Listener span has different trace ID | Async context not propagated or listener creates a separate root trace | Check executor/message headers and tracing semantics |
+| Flaky pass/fail tests | Non-deterministic sampling, async wait, or exporter | Set sampling 1.0, use Future/latch and in-memory exporter |
+| Trace ID in logs but missing from trace backend | Span not sampled/exported, exporter error, or retention | Check sampling, exporter, and backend |
+| Trace backend has span but logs lack correlation | Wrong logging pattern/MDC key or log pipeline parser error | Inspect raw logs and correlation pattern |
 
-## 13. Tích hợp test vào CI
+## 13. Integrating Tests into CI
 
-Một bộ test trace correlation có thể chia thành các nhóm:
+A trace correlation test suite can be organized into groups:
 
-1. **Unit test:** kiểm tra code tạo span hoặc sử dụng Tracer đúng scope.
-2. **HTTP integration test:** xác nhận extract traceparent và inject context cho outbound client.
-3. **MDC test:** xác nhận trace/span IDs hiện diện trong scope và được restore.
-4. **Async test:** xác nhận executor truyền context và không rò context giữa task.
-5. **Modulith test:** xác nhận module entry span có module tags phù hợp.
-6. **Event test:** xác nhận listener thực sự chạy và tracing context theo đúng semantics.
-7. **Architecture test:** ApplicationModules.verify() bảo vệ module boundary; đây là kiểm tra kiến trúc riêng, không thay thế trace correlation test.
+1. **Unit tests:** verify code that creates spans or manages Tracer scopes properly.
+2. **HTTP integration tests:** verify extracting traceparent and injecting context for outbound clients.
+3. **MDC tests:** verify trace/span IDs are present inside scope and restored afterward.
+4. **Async tests:** verify executors propagate context and do not leak context across tasks.
+5. **Modulith tests:** verify module entry spans carry appropriate module tags.
+6. **Event tests:** verify listeners actually run and tracing context follows intended semantics.
+7. **Architecture tests:** ApplicationModules.verify() protects module boundaries; this is a separate architecture check, not a substitute for trace correlation tests.
 
-Trong CI:
-- Dùng test profile với sampling và exporter deterministic.
-- Dùng in-memory exporter hoặc mock HTTP server thay vì phụ thuộc tracing backend bên ngoài.
-- Chạy test async với timeout rõ ràng.
-- Giữ các test độc lập để tránh MDC hoặc context rò giữa test case.
-- Không chạy test dựa trên production sampling hoặc retention.
-- Lưu span dump/log output khi test thất bại để hỗ trợ chẩn đoán.
+In CI:
+- Use a test profile with deterministic sampling and exporters.
+- Use an in-memory exporter or mock HTTP server instead of depending on external tracing backends.
+- Run async tests with explicit timeouts.
+- Keep tests isolated to prevent MDC or context leaks between test cases.
+- Never run tests relying on production sampling or retention.
+- Capture span dumps/log output on test failure to aid diagnosis.
 
-## 14. Checklist trước khi hoàn tất trace correlation tests
+## 14. Checklist Before Completing Trace Correlation Tests
 
-| Hạng mục | Điều kiện đạt |
+| Item | Passing condition |
 | --- | --- |
-| Tracing setup | Actuator và đúng Micrometer Tracing bridge/starter |
-| Sampling | 100% trong test khi cần kiểm tra exported spans |
-| Propagator | Test dùng cùng propagation format với ứng dụng |
-| Incoming HTTP | traceparent được extract; trace ID giữ nguyên |
-| Outgoing HTTP | traceparent được inject; client span có ID riêng |
-| MDC | traceId/spanId đúng trong scope và được restore |
-| Log output | Correlation pattern hiển thị đúng MDC keys |
-| Async | Context được truyền qua executor có cấu hình rõ |
-| Module spans | Module identifier và invocation metadata được xác minh |
-| Event listener | Listener invocation được assert riêng với publication |
-| Exporter | Dùng in-memory/test exporter và không phụ thuộc backend từ xa |
-| Determinism | Không hard-code ID random hoặc dùng Thread.sleep |
-| CI | Test có timeout, cleanup và failure diagnostics |
+| Tracing setup | Actuator and matching Micrometer Tracing bridge/starter |
+| Sampling | 100% in tests when checking exported spans |
+| Propagator | Tests use the same propagation format as the application |
+| Incoming HTTP | traceparent extracted; trace ID preserved |
+| Outgoing HTTP | traceparent injected; client span has its own ID |
+| MDC | traceId/spanId accurate in scope and restored |
+| Log output | Correlation pattern displays the right MDC keys |
+| Async | Context propagated through explicitly configured executor |
+| Module spans | Module identifier and invocation metadata verified |
+| Event listener | Listener invocation asserted separately from publication |
+| Exporter | Uses in-memory/test exporter with no remote backend dependency |
+| Determinism | No hard-coded random IDs or Thread.sleep |
+| CI | Tests include timeouts, cleanup, and failure diagnostics |
 
-## 15. Ghi nhớ
+## 15. Takeaway
 
-**Trace correlation phải được kiểm tra tại từng ranh giới nơi context có thể bị mất hoặc thay đổi.** Incoming HTTP cần extract traceparent; outgoing HTTP cần inject context; executor và message listener cần propagation phù hợp; MDC phải được set trong span scope và restore sau đó.
+**Trace correlation must be verified at every boundary where context can be lost or altered.** Incoming HTTP must extract traceparent; outgoing HTTP must inject context; executors and message listeners need proper propagation; MDC must be populated inside the span scope and restored afterward.
 
-Trong Spring Modulith, kiểm tra module entry spans bằng trace ID, span ID và module tags giúp xác nhận các điểm vào module xuất hiện trong trace như mong đợi. Event publication, listener invocation và listener completion là các sự kiện khác nhau, nên cần assertion riêng cho từng điều kiện.
+In Spring Modulith, checking module entry spans by trace ID, span ID, and module tags confirms that module entry points appear in traces as expected. Event publication, listener invocation, and listener completion are distinct events, so separate assertions are needed for each condition.
 
-Hãy kiểm soát sampling và exporter trong test, dùng ID động nhưng assert quan hệ giữa chúng, và tránh phụ thuộc thứ tự span hoặc timing ngẫu nhiên. Bộ integration test deterministic giúp phát hiện sớm lỗi correlation trước khi nhóm vận hành phải điều tra trace bị đứt trong production.
+Control sampling and exporters in tests, work with dynamic IDs while asserting relationships between them, and avoid depending on span order or arbitrary timing. Deterministic integration tests catch broken correlation early before operations teams have to investigate fragmented traces in production.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, propagation và log correlation.
-- [Micrometer Tracing — API](https://docs.micrometer.io/tracing/reference/api.html): Tracer, Span và SpanInScope.
-- [Micrometer Tracing — Sampling](https://docs.micrometer.io/tracing/reference/sampling.html): sampling decision và cấu hình sampler.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observations/spans và event publication metrics.
-- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): observation context và propagation trong ứng dụng Spring.
-- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): truyền context qua executor task.
-- [W3C Trace Context](https://www.w3.org/TR/trace-context/): định dạng traceparent và trace context propagation.
-- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): integration testing và test support.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): Micrometer Tracing, sampling, propagation, and log correlation.
+- [Micrometer Tracing — API](https://docs.micrometer.io/tracing/reference/api.html): Tracer, Span, and SpanInScope.
+- [Micrometer Tracing — Sampling](https://docs.micrometer.io/tracing/reference/sampling.html): sampling decisions and sampler configuration.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): module observations/spans and event publication metrics.
+- [Spring Framework — Context Propagation](https://docs.spring.io/spring-framework/reference/integration/observability.html): observation context and propagation in Spring applications.
+- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): propagating context across executor tasks.
+- [W3C Trace Context](https://www.w3.org/TR/trace-context/): traceparent format and trace context propagation rules.
+- [Spring Boot — Testing](https://docs.spring.io/spring-boot/reference/testing/index.html): integration testing and test support.
 
-> **Giới hạn phiên bản:** Ví dụ dùng RestClient.Builder và MockRestServiceServer phù hợp với Spring Framework 6.1+; dự án cũ hơn có thể dùng RestTemplateBuilder/MockRestServiceServer. Tên property sampling/propagation và MDC key cần được xác minh theo Spring Boot version đang dùng. Việc thu thập span trong test phụ thuộc tracer bridge; chọn exporter tương ứng và không giả định mọi bridge có cùng API.
+> **Version note:** Examples using RestClient.Builder and MockRestServiceServer apply to Spring Framework 6.1+; older projects can use RestTemplateBuilder/MockRestServiceServer. Sampling/propagation property names and MDC keys should be verified against your Spring Boot version. Collecting spans in tests depends on the tracer bridge; choose the matching exporter and do not assume all bridges expose the same API.

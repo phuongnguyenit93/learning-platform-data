@@ -1,101 +1,101 @@
-# Đo độ trễ, lỗi, số yêu cầu đang chờ và mức sử dụng kết nối
+# Measuring Latency, Errors, Queued Requests, and Connection Utilization
 
-Khi một API sử dụng **Spring Data Cassandra** bắt đầu chậm, thông báo “database timeout” chưa cho biết nút thắt nằm ở đâu. Câu CQL có thể quét nhiều dữ liệu, coordinator có thể chờ replica, Java Driver có thể thiếu stream kết nối, hoặc yêu cầu đang xếp hàng ngay trong ứng dụng. Muốn vận hành **Apache Cassandra** đáng tin cậy, cần đo được **độ trễ, lỗi, số yêu cầu đang chờ và mức sử dụng kết nối** ở đúng tầng.
+When an API using **Spring Data Cassandra** starts slowing down, a "database timeout" message does not tell you where the bottleneck lies. A CQL statement might be scanning too much data, the coordinator might be waiting on replicas, the Java Driver might be running short on connection streams, or requests might be queuing inside the application itself. To operate **Apache Cassandra** reliably, you need to measure **latency, errors, pending requests, and connection utilization** at the right layer.
 
-Bài học thuộc chương **Quan sát và vận hành** của module `SPRING_DATA_CASSANDRA`. Những phép đo này được đặt trong bối cảnh truy cập Cassandra qua **entity mapping**, `CassandraRepository`, `CassandraTemplate` và CQL; đồng thời liên hệ đến thiết kế bảng theo truy vấn, partition key, consistency level, paging và giới hạn hiệu năng của cơ sở dữ liệu phân tán.
+This lesson belongs to the **Observability and Operations** chapter of the `SPRING_DATA_CASSANDRA` module. These measurements are framed within the context of accessing Cassandra via **entity mapping**, `CassandraRepository`, `CassandraTemplate`, and CQL; while also connecting to query-driven table design, partition keys, consistency levels, paging, and performance limits of distributed databases.
 
-Sau bài học, bạn sẽ có thể:
+After this lesson, you will be able to:
 
-- Phân biệt độ trễ API, độ trễ truy vấn ở tầng service/Driver và độ trễ phía Cassandra.
-- Đếm lỗi theo lớp nguyên nhân, theo dõi tỉ lệ lỗi thay vì chỉ xem số lượng tuyệt đối.
-- Phân biệt **request đang thực thi (in-flight)** với **request đang xếp hàng (queued/pending)**.
-- Quan sát pool kết nối và mức chiếm dụng stream của Java Driver thay vì suy luận rằng mỗi query cần một kết nối riêng.
-- Dựng dashboard, thiết lập cảnh báo và điều tra sự cố dựa trên metric có ý nghĩa nghiệp vụ.
+- Distinguish API latency, service/Driver-layer query latency, and Cassandra-side latency.
+- Count errors by root-cause class and track error rates rather than only looking at absolute counts.
+- Distinguish **in-flight requests** from **queued/pending requests**.
+- Observe Java Driver connection pools and stream occupancy instead of assuming each query needs its own dedicated connection.
+- Build dashboards, configure alerts, and investigate incidents based on business-meaningful metrics.
 
-## 1. Đo theo đường đi của một yêu cầu
+## 1. Measuring Along the Request Path
 
-Một lần gọi `repository.findById(...)` không nhất thiết tương ứng với đúng một request CQL được gửi tới Cassandra. Driver có thể thử lại một số lỗi, speculative execution có thể tạo yêu cầu bổ sung nếu được bật, và ứng dụng cũng có thể chủ động retry. Các tầng vì vậy có số lần gọi và độ trễ khác nhau.
+A single call to `repository.findById(...)` does not necessarily correspond to exactly one CQL request sent to Cassandra. The driver may retry certain errors, speculative execution may issue additional requests if enabled, and the application may also perform its own retries. Different layers therefore have different call counts and latencies.
 
 ```mermaid
 flowchart LR
     A[HTTP / Consumer / Job] --> B[Spring Service]
     B --> C[Repository / CassandraTemplate]
     C --> D[Java Driver]
-    D --> E[Connection pool và stream]
-    E --> F[Coordinator Cassandra]
+    D --> E[Connection pools and streams]
+    E --> F[Cassandra Coordinator]
     F --> G[Replica / Storage]
-    B -. latency nghiệp vụ .-> M[Metrics / Traces]
-    D -. request latency và lỗi .-> M
-    E -. in-flight, stream, connections .-> M
-    F -. server latency, queue, tombstones .-> M
+    B -. business latency .-> M[Metrics / Traces]
+    D -. request latency and errors .-> M
+    E -. in-flight, streams, connections .-> M
+    F -. server latency, queues, tombstones .-> M
 ```
 
-| Tầng | Đơn vị quan sát | Giúp trả lời |
+| Layer | Unit of observation | Helps answer |
 | --- | --- | --- |
-| **HTTP/service** | Một lần xử lý yêu cầu nghiệp vụ, kể cả mapping, retry và chờ | Người dùng chờ bao lâu? Có bao nhiêu yêu cầu thất bại? |
-| **Spring Data / CQL operation** | Một thao tác repository/template được gọi | Thao tác đọc/ghi nào gây độ trễ hoặc lỗi? |
-| **Java Driver – session** | Các yêu cầu CQL từ một session, client timeout, throttling | Driver phát bao nhiêu request? Có queue ở client không? |
-| **Java Driver – node** | Request và stream đang sử dụng theo node/connection pool | Node nào bị dồn tải? Pool có còn khả năng tiếp nhận? |
-| **Cassandra server** | Coordinator/replica, storage, request latency, dropped messages | Cluster có quá tải, tombstone nhiều hay partition nóng không? |
+| **HTTP/service** | One business request execution, including mapping, retries, and waiting | How long does the user wait? How many requests fail? |
+| **Spring Data / CQL operation** | One invoked repository/template operation | Which read/write operation causes latency or errors? |
+| **Java Driver – session** | CQL requests from a session, client timeouts, throttling | How many requests does the Driver send? Is there client-side queuing? |
+| **Java Driver – node** | Active requests and streams per node/connection pool | Which node is bearing heavy load? Does the pool still have capacity? |
+| **Cassandra server** | Coordinator/replica, storage, request latency, dropped messages | Is the cluster overloaded, heavy with tombstones, or hitting hot partitions? |
 
-Ví dụ API có `p95 = 700 ms`, nhưng timer CQL thường chỉ `p95 = 80 ms`. Phần chênh lệch có thể đến từ chờ trong ứng dụng, xử lý kết quả, thực hiện nhiều truy vấn tuần tự hoặc retry. Không thể kết luận Cassandra chậm chỉ từ latency đầu cuối. Ngược lại, một truy vấn CQL chậm có thể chỉ ảnh hưởng một phần nhỏ API nhưng gây áp lực lớn lên pool.
+For example, an API might have `p95 = 700 ms`, while the CQL timer typically shows `p95 = 80 ms`. The difference can come from waiting inside the application, processing results, executing multiple sequential queries, or retries. You cannot conclude Cassandra is slow solely from end-to-end latency. Conversely, one slow CQL query might only affect a small fraction of API calls yet put severe pressure on the connection pool.
 
-## 2. Bốn nhóm chỉ số và ý nghĩa thực tế
+## 2. Four Metric Groups and Their Practical Meaning
 
-### 2.1. Độ trễ (*latency*)
+### 2.1. Latency
 
-Độ trễ là thời gian từ khi bắt đầu đến khi hoàn tất một đơn vị công việc. Với cùng một truy vấn, cần định nghĩa **điểm bắt đầu và kết thúc** trước khi đo:
+Latency is the time from start to completion of a unit of work. For the same query, you must define the **start and end boundaries** before measuring:
 
-- **API latency:** toàn bộ thời gian server xử lý một request đến khi tạo phản hồi.
-- **Operation latency:** thời gian service gọi một method `CassandraRepository`/`CassandraTemplate`, bao gồm hành vi retry nếu việc đo bao lấy retry.
-- **Driver request latency:** thời gian Driver xử lý một logical request CQL; tùy metric, có thể bao gồm các lượt thử lại hoặc không phản ánh đúng một lần gửi lên node.
-- **Server-side read/write latency:** khoảng thời gian Cassandra quan sát tại coordinator/replica; không phải thời gian mạng và ứng dụng.
+- **API latency:** total time the server spends processing a request until producing a response.
+- **Operation latency:** time the service spends calling a `CassandraRepository`/`CassandraTemplate` method, including retry behavior if the measurement wraps retries.
+- **Driver request latency:** time the Driver spends handling one logical CQL request; depending on the metric, it may include retries or not reflect a single network trip to a node.
+- **Server-side read/write latency:** duration observed by Cassandra at the coordinator/replica; excludes network and application time.
 
-Nên quan sát **p50**, **p95** và **p99** để thấy phân bố, đặc biệt là *tail latency*. Trung bình `20 ms` không loại trừ tình huống 1% truy vấn mất hơn một giây. Percentile có ý nghĩa khi được tính trên cửa sổ và số lượng mẫu đủ lớn. Khi tổng hợp từ nhiều instance, **không lấy trung bình p95 của từng instance**; nên gộp histogram rồi tính percentile từ histogram đã gộp.
+Observe **p50**, **p95**, and **p99** to see the distribution, especially *tail latency*. A mean of `20 ms` does not rule out a scenario where 1% of queries take over one second. Percentiles are meaningful when computed over a sufficiently large time window and sample size. When aggregating across multiple instances, **do not average per-instance p95 values**; merge histograms and compute percentiles from the merged histogram.
 
-### 2.2. Lỗi (*errors*)
+### 2.2. Errors
 
-Theo dõi cả **số lỗi mỗi giây** và **tỉ lệ lỗi trên tổng request**:
+Track both **errors per second** and **error rate over total requests**:
 
 ```text
 error_rate = failed_operations / total_operations
 ```
 
-Cần tách `not_found` hợp lệ của `findById` khỏi lỗi hạ tầng; đừng coi `Optional.empty()` tự động là Cassandra lỗi. Với phép ghi bị timeout, kết quả cuối cùng có thể chưa chắc chắn dù ứng dụng nhận exception. Không mặc định retry ghi an toàn.
+Separate a valid `not_found` result from `findById` from infrastructure errors; do not treat `Optional.empty()` automatically as a Cassandra failure. For a timed-out write, the final outcome may be uncertain even though the application received an exception. Do not assume write retries are safe by default.
 
-Các nhóm lỗi nên phân biệt: read timeout, write timeout, client-side timeout, unavailable/thiếu replica đáp ứng consistency level, overloaded, lỗi kết nối, lỗi cấu hình/CQL và các lỗi khác. Driver exception có thể được Spring Data chuyển thành `DataAccessException`; khi phân nhóm, cần xét **cause chain** thực tế của phiên bản đang dùng.
+Error categories to distinguish: read timeout, write timeout, client-side timeout, unavailable/insufficient replicas for the consistency level, overloaded, connection errors, configuration/CQL errors, and others. Driver exceptions may be translated by Spring Data into `DataAccessException`; when classifying, inspect the actual **cause chain** of the version in use.
 
-### 2.3. Đang thực thi và đang chờ (*in-flight vs queued*)
+### 2.3. In-Flight vs. Queued
 
-- **In-flight:** request đã được chuyển vào đường thực thi, chẳng hạn đã sử dụng stream trên kết nối tới node nhưng chưa hoàn tất.
-- **Queued/pending:** request đang đợi một nguồn lực hoặc giới hạn concurrency trước khi có thể chạy.
-- **Throttled/rejected:** request bị hoãn hoặc từ chối do chính sách giới hạn tải.
+- **In-flight:** request has entered the execution path, such as occupying a stream on a connection to a node, and has not yet completed.
+- **Queued/pending:** request is waiting for a resource or concurrency limit before it can run.
+- **Throttled/rejected:** request is delayed or rejected due to a load-limiting policy.
 
-Ba trạng thái này **không phải cùng một chỉ số**. Driver có thể có nhiều request in-flight nhưng queue ở throttler vẫn bằng 0. Ngược lại, ứng dụng có thể xếp hàng trên executor hoặc semaphore trong khi pool của Driver vẫn còn nhiều stream trống. Phải đo **tại nơi thực sự có hàng đợi**.
+These three states are **not the same metric**. The Driver may have many in-flight requests while the throttler queue remains at 0. Conversely, the application may be queuing on an executor or semaphore while the Driver pool still has plenty of available streams. Always measure **where the queue actually exists**.
 
-### 2.4. Kết nối và stream (*connection utilization*)
+### 2.4. Connections and Streams (*Connection Utilization*)
 
-Java Driver sử dụng **kết nối lâu dài với nhiều stream đồng thời** cho mỗi node. Nhiều yêu cầu CQL có thể cùng sử dụng một kết nối TCP nhờ multiplexing. Vì vậy:
+The Java Driver uses **long-lived connections with multiple concurrent streams** per node. Multiple CQL requests can share one TCP connection via multiplexing. Therefore:
 
-- Số **open connections** phản ánh số kết nối đang mở, không phải số request đồng thời.
-- Số **in-flight** phản ánh công việc đang đi qua pool của node.
-- Số **available streams** phản ánh khả năng phân bổ stream còn lại trên các kết nối đang mở.
-- Tỉ lệ `in_flight / (in_flight + available_streams)` là **ước lượng độ chiếm dụng stream tại thời điểm đo**, không phải “% CPU”, không phải “% số socket được dùng” và không phải bảo đảm về throughput.
+- **Open connections** reflects the number of open connections, not the number of concurrent requests.
+- **In-flight** reflects work actively traversing a node's pool.
+- **Available streams** reflects remaining stream allocation capacity across the open connections.
+- The ratio `in_flight / (in_flight + available_streams)` is an **estimate of stream occupancy at the measurement instant**, not "% CPU", not "% sockets used", and not a throughput guarantee.
 
-Pool chưa hết stream vẫn có thể chậm do Cassandra phía server, hotspot partition, GC, mạng hoặc consistency level. Tăng số kết nối trước khi xác định nguyên nhân dễ làm tăng tải hệ thống mà không cải thiện tốc độ.
+A pool with plenty of free streams can still be slow due to server-side Cassandra issues, hotspot partitions, GC, network, or consistency levels. Increasing connection count before identifying the root cause often increases system load without improving speed.
 
-## 3. Bật quan sát tại Spring Boot và Micrometer
+## 3. Enabling Observability in Spring Boot and Micrometer
 
-Với ứng dụng Spring Boot, một cấu hình thông dụng là **Spring Boot Actuator + Micrometer + Prometheus**. Bộ công cụ cụ thể tùy tổ chức, nhưng các nguyên tắc đo và định nghĩa metric vẫn giữ nguyên.
+For a Spring Boot application, a common setup is **Spring Boot Actuator + Micrometer + Prometheus**. Specific tooling varies by organization, but measurement principles and metric definitions remain the same.
 
-Các dependency thường dùng:
+Commonly used dependencies:
 
 ```text
 org.springframework.boot:spring-boot-starter-actuator
 io.micrometer:micrometer-registry-prometheus
 ```
 
-Trong `application.yml`, ví dụ:
+In `application.yml`, for example:
 
 ```yaml
 management:
@@ -111,16 +111,16 @@ management:
         app.cassandra.operation.duration: 50ms,100ms,250ms,500ms,1s
 ```
 
-Lưu ý:
+Notes:
 
-1. Cấu hình trên là **ví dụ cho timer tự định nghĩa** `app.cassandra.operation.duration`. Định dạng cấu hình và tên meter được hỗ trợ có thể khác nhau theo bản Spring Boot/Micrometer; cần kiểm tra cấu hình thực tế.
-2. `/actuator/prometheus` chỉ hoạt động khi registry Prometheus có trên classpath và endpoint được expose. Bảo vệ endpoint bằng mạng nội bộ hoặc xác thực; không vô tình đưa metric vận hành lên Internet.
-3. Histogram tạo thêm time series và tiêu thụ bộ nhớ. Chỉ bật cho operation cần quan sát, đặt bucket theo SLO hợp lý và hạn chế tag có cardinality cao.
-4. Spring Boot có thể phát sinh metric HTTP/JVM/connection pool của **các thư viện khác**. Không mặc định `jdbc.connections.*` hay `hikaricp.*` mô tả Cassandra Java Driver: Cassandra dùng mô hình pool riêng.
+1. The configuration above is an **example for a custom timer** `app.cassandra.operation.duration`. Supported configuration formats and meter names may differ across Spring Boot/Micrometer versions; verify against your actual configuration.
+2. `/actuator/prometheus` only works when the Prometheus registry is on the classpath and the endpoint is exposed. Protect the endpoint via internal networking or authentication; do not accidentally expose operational metrics to the Internet.
+3. Histograms create additional time series and consume memory. Enable them only for operations that need monitoring, set buckets aligned with reasonable SLOs, and avoid high-cardinality tags.
+4. Spring Boot may emit HTTP/JVM/connection-pool metrics from **other libraries**. Do not assume `jdbc.connections.*` or `hikaricp.*` describes the Cassandra Java Driver: Cassandra uses its own pool model.
 
-### 3.1. Đo một operation ở service
+### 3.1. Measuring an Operation in a Service
 
-Ví dụ dưới đây dùng một repository đã được khai báo trong dự án: `OrderRepository extends CassandraRepository<Order, UUID>`. Mỗi lần gọi được ghi vào một **Timer**, kể cả khi lỗi, để so sánh latency giữa thành công và thất bại.
+The example below uses a repository declared in the project: `OrderRepository extends CassandraRepository<Order, UUID>`. Each invocation is recorded in a **Timer**, even on failure, to compare latency between successes and failures.
 
 ```java
 import java.util.Optional;
@@ -176,7 +176,7 @@ public class OrderLookupService {
     }
 
     private static String classify(RuntimeException ex) {
-        // Bộ phân loại minh họa; điều chỉnh theo cause chain Driver/Spring.
+        // Illustrative classifier; adjust according to Driver/Spring cause chain.
         if (ex instanceof QueryTimeoutException) {
             return "timeout";
         }
@@ -191,27 +191,27 @@ public class OrderLookupService {
 }
 ```
 
-Tại đây, `operation` và `outcome` lấy giá trị từ **tập hữu hạn**, tránh tag chứa `id`, customer ID, partition key, nguyên văn CQL hoặc exception message. `classify` chỉ minh họa cách tạo category ít giá trị; nhiều timeout và lỗi quá tải có thể được bọc qua các exception khác, vì vậy trong dự án thật cần kiểm tra cause chain và test trên chính Driver/Spring Data đang sử dụng.
+Here, `operation` and `outcome` take values from a **bounded set**, avoiding tags containing `id`, customer ID, partition keys, raw CQL, or exception messages. `classify` only illustrates how to produce low-cardinality categories; many timeouts and overload errors may be wrapped inside other exceptions, so in a real project inspect the cause chain and test against the exact Driver/Spring Data versions in use.
 
-Với `ReactiveCassandraRepository`, timer phải bao trọn **chu kỳ subscribe đến terminal signal**, đồng thời xử lý riêng trường hợp cancel. Đừng bắt đầu timer trước khi tạo `Mono` rồi dừng ngay sau khi trả publisher, vì lúc đó CQL có thể chưa thực thi. Có thể dùng khả năng quan sát của Reactor/Micrometer phù hợp phiên bản hoặc `defer` và các signal hook có kiểm soát.
+With `ReactiveCassandraRepository`, the timer must span **from subscribe to terminal signal**, while also handling cancellation separately. Do not start a timer before creating a `Mono` and stop it right after returning the publisher, because CQL may not have executed yet at that point. Use version-appropriate Reactor/Micrometer observability support or controlled `defer` and signal hooks.
 
-### 3.2. Mỗi phương thức có thể sinh nhiều statement
+### 3.2. Each Method Can Generate Multiple Statements
 
-Một method service có thể gọi nhiều bảng phục vụ những truy vấn khác nhau:
+A service method may query multiple tables for different lookups:
 
 ```text
 GET /orders/{id}                1 HTTP request
     -> orders_by_id             1 SELECT
-    -> order_items_by_order     1 SELECT (có thể paging)
+    -> order_items_by_order     1 SELECT (may use paging)
     -> customer_by_id           1 SELECT
-    -> retry 1 SELECT           1 request thêm nếu có retry
+    -> retry 1 SELECT           1 additional request if retried
 ```
 
-Vì thế không so tổng số `GET /orders` với tổng request CQL theo tỉ lệ 1:1. Với repository có paging, một thao tác có thể tiếp tục lấy trang từ Cassandra trong quá trình tiêu thụ kết quả. Nên đo riêng **operation** và **lượng request CQL**, đồng thời quan sát page size và số trang nếu nghiệp vụ thường đọc nhiều hàng.
+Therefore, do not compare total `GET /orders` calls to total CQL requests in a 1:1 ratio. With repositories using paging, a single operation may continue fetching pages from Cassandra while consuming results. Measure **operations** and **CQL request volume** separately, and observe page size and page count if business logic routinely reads many rows.
 
-## 4. Theo dõi Java Driver: session, node và pool
+## 4. Monitoring the Java Driver: Session, Node, and Pool
 
-Java Driver 4.x có các metric cấp **session** và cấp **node**; tên, module hỗ trợ và cách đăng ký với Micrometer phụ thuộc phiên bản Driver. Khi dùng driver có module Micrometer, có thể cấu hình qua `application.conf` theo mẫu:
+Java Driver 4.x exposes **session-level** and **node-level** metrics; exact names, supporting modules, and Micrometer registration depend on the Driver version. When using a driver with the Micrometer module, it can be configured via `application.conf` following this pattern:
 
 ```hocon
 datastax-java-driver {
@@ -234,93 +234,93 @@ datastax-java-driver {
 }
 ```
 
-Đây là mẫu cho họ **Java Driver 4.x** có metric factory tương ứng, không phải cấu hình phổ quát cho mọi bản Driver. Ứng dụng cần module hỗ trợ metrics phù hợp (thường là `java-driver-metrics-micrometer`) và cần bảo đảm factory dùng **MeterRegistry mà hệ thống giám sát scrape được**. Đừng giả định chỉ bật tên metric là Prometheus tự thấy chúng; phải xác minh meter thực tế tại `/actuator/metrics` hoặc `/actuator/prometheus`. Một số runtime tự cấu hình tích hợp, runtime khác cần đăng ký registry hoặc builder theo tài liệu phiên bản.
+This is a template for the **Java Driver 4.x** family with the corresponding metric factory, not a universal config for all Driver versions. The application needs the matching metrics support module (commonly `java-driver-metrics-micrometer`) and must ensure the factory uses the **MeterRegistry scraped by the monitoring system**. Do not assume merely enabling metric names makes Prometheus automatically see them; verify the actual meters at `/actuator/metrics` or `/actuator/prometheus`. Some runtimes auto-configure integration, while others require registering the registry or builder per version documentation.
 
-| Driver metric (tên cấu hình thường gặp ở 4.x) | Loại/phạm vi | Ý nghĩa cần quan sát |
+| Driver metric (common 4.x config name) | Type/scope | What to observe |
 | --- | --- | --- |
-| `cql-requests` | Session timer | Phân bố thời gian thực thi CQL quan sát từ Driver |
-| `cql-client-timeouts` | Session counter | Request hết hạn ở phía client; cần phân biệt timeout server |
-| `throttling.queue-size` | Session gauge | Số request chờ nếu request throttler đang dùng cơ chế xếp hàng |
-| `throttling.errors` | Session counter | Request bị từ chối do throttling; thường liên quan giới hạn tải |
-| `pool.open-connections` | Node gauge | Số kết nối mở đến node |
-| `pool.in-flight` | Node gauge | Số request đang thực thi qua pool/stream đến node |
-| `pool.available-streams` | Node gauge | Số stream còn có thể phân bổ trên những kết nối hiện tại |
+| `cql-requests` | Session timer | Distribution of CQL execution times observed by the Driver |
+| `cql-client-timeouts` | Session counter | Requests timed out on the client side; distinguish from server timeouts |
+| `throttling.queue-size` | Session gauge | Number of waiting requests if the request throttler uses queuing |
+| `throttling.errors` | Session counter | Requests rejected due to throttling; usually tied to load limits |
+| `pool.open-connections` | Node gauge | Number of open connections to the node |
+| `pool.in-flight` | Node gauge | Number of requests currently executing via pool/streams to the node |
+| `pool.available-streams` | Node gauge | Number of streams still available to allocate on current connections |
 
-Các metric này **có thể bị tắt theo mặc định** để giảm overhead; tên được export sang Prometheus có thể được chuẩn hóa dấu chấm/thay đổi hậu tố và bổ sung tag. Không viết dashboard dựa trên một tên Prometheus suy đoán. Hãy tìm chính xác metric thực tế trong registry sau khi bật, rồi xác nhận nó biến động khi gửi tải thử.
+These metrics **may be disabled by default** to reduce overhead; names exported to Prometheus may have dots normalized, suffixes changed, and tags added. Do not build dashboards based on guessed Prometheus names. Locate the exact metric names in the running registry after enabling them, then confirm they change under test load.
 
-### 4.1. Hiểu số yêu cầu đang chờ
+### 4.1. Understanding Queued Request Counts
 
-Không có một “pending requests của Cassandra” duy nhất áp dụng cho mọi ứng dụng:
+There is no single "Cassandra pending requests" metric applicable to every application:
 
-- Nếu dùng **Driver request throttler** có queue, `throttling.queue-size` phản ánh queue **ở Driver**; nếu không dùng throttler có queue, metric có thể bằng 0 hoặc không xuất hiện.
-- Nếu service dùng **`ThreadPoolTaskExecutor`, semaphore, bounded scheduler hoặc hàng đợi riêng**, đo `queue.size`, `active` và số bị từ chối ở **chính thành phần đó**; metric Driver không thấy công việc còn đứng trước Driver.
-- `pool.in-flight` phản ánh request **đang thực thi**, không phải số request xếp hàng.
-- Cassandra server cũng có hàng đợi và các chỉ số trạng thái của executor/stage; chúng không đồng nhất với queue phía client.
+- If using a **Driver request throttler** with a queue, `throttling.queue-size` reflects the queue **at the Driver**; if not using a queuing throttler, the metric may be 0 or absent.
+- If the service uses **`ThreadPoolTaskExecutor`, a semaphore, a bounded scheduler, or its own queue**, measure `queue.size`, `active`, and rejections **at that component itself**; Driver metrics cannot see work waiting upstream of the Driver.
+- `pool.in-flight` reflects requests **currently executing**, not queued requests.
+- Cassandra servers also have executor/stage queues and status metrics; these are not identical to client-side queues.
 
-Để đánh giá áp lực, cần đặt `queue depth` cùng với **request arrival rate, completion rate, số lỗi, latency và thời gian đợi**. Nếu request đến nhanh hơn khả năng hoàn tất trong thời gian đủ dài, queue sẽ tăng. Tăng dung lượng queue chỉ kéo dài thời gian chờ và nguy cơ timeout nếu không giải quyết được năng lực xử lý.
+To assess pressure, place `queue depth` alongside **request arrival rate, completion rate, error count, latency, and wait time**. If requests arrive faster than they can complete for a sustained period, the queue grows. Increasing queue capacity only lengthens wait times and increases timeout risk if processing capacity is not addressed.
 
-### 4.2. Hiểu giới hạn kết nối và stream
+### 4.2. Understanding Connection and Stream Limits
 
 ```mermaid
 flowchart TD
     A[CqlSession] --> B[Pool: Node A]
     A --> C[Pool: Node B]
     B --> D[Connection 1]
-    B --> E[Connection 2 nếu cấu hình mở thêm]
+    B --> E[Connection 2 if configured to open more]
     D --> F[Stream #1: in-flight]
     D --> G[Stream #2: in-flight]
-    D --> H[Stream khác: available]
-    C --> I[Connection đến Node B]
+    D --> H[Other streams: available]
+    C --> I[Connection to Node B]
 ```
 
-Với cùng một node, có thể ước lượng:
+For a given node, you can approximate:
 
 ```text
 stream_occupancy ~= in_flight / (in_flight + available_streams)
 ```
 
-Chỉ tính khi mẫu số dương. Giá trị là **chỉ báo gần đúng**, vì định nghĩa gauge và trạng thái mở/đóng kết nối còn phụ thuộc Driver; không diễn giải như một chỉ số capacity bảo đảm. Khi stream available liên tục rất thấp và request bị từ chối/timeout tăng, cần kiểm tra pool, request concurrency và tốc độ phản hồi của node. Khi available còn nhiều mà p99 cao, ưu tiên kiểm tra truy vấn, partition nóng, network, GC và Cassandra server.
+Compute only when the denominator is positive. The value is an **approximate indicator**, because gauge definitions and connection open/close states depend on the Driver; do not interpret it as a guaranteed capacity metric. When available streams remain very low while rejections/timeouts increase, inspect pools, request concurrency, and node response speed. When plenty of streams are available yet p99 is high, prioritize checking queries, hot partitions, network, GC, and the Cassandra server.
 
-### 4.3. Vì sao số connection không phải “mức sử dụng kết nối”?
+### 4.3. Why Connection Count Is Not "Connection Utilization"
 
-Giả sử node mở `1` connection nhưng có `150` request in-flight và còn `1000` stream có thể dùng. Không thể kết luận pool đã “100% sử dụng” chỉ vì tất cả **1/1 connection** đều mở. Ngược lại, pool có `2` connection và rất ít request nhưng độ trễ cao có thể do một truy vấn đọc quá nhiều dữ liệu. Hãy dùng **open connections + in-flight + available streams + latency + error** cùng nhau.
+Suppose a node has `1` open connection with `150` in-flight requests and `1000` available streams remaining. You cannot conclude the pool is "100% utilized" just because **1/1 connection** is open. Conversely, a pool with `2` connections and very few requests yet high latency may be caused by a query reading too much data. Use **open connections + in-flight + available streams + latency + errors** together.
 
-## 5. Quan sát phía Cassandra server để tìm nguyên nhân
+## 5. Observing the Cassandra Server to Find Root Causes
 
-Metric của client cho biết **ứng dụng nhìn thấy điều gì**; chỉ số server giúp tìm nguyên nhân bên trong cluster. Nên kết hợp với hệ thống giám sát Cassandra đang sử dụng (JMX exporter, metric endpoint phù hợp bản phân phối, Prometheus/Grafana hoặc dịch vụ quản trị cluster).
+Client metrics tell you **what the application sees**; server metrics help locate causes inside the cluster. Combine them with your Cassandra monitoring setup (JMX exporter, distribution-appropriate metric endpoints, Prometheus/Grafana, or managed cluster tooling).
 
-| Chỉ số server hoặc thông tin vận hành | Khi tăng bất thường, cần xem xét |
+| Server metric or operational signal | When unusually high, examine |
 | --- | --- |
-| Coordinator read/write latency và phân bố độ trễ | Nút thắt xử lý request, replica chậm hoặc ảnh hưởng consistency level |
-| Request timeout, failure, unavailable, dropped messages | Quá tải, mất kết nối, lỗi replica hoặc cấu hình không phù hợp |
-| Pending tasks/queue của executor/stage Cassandra | Tác vụ tại server bị tồn đọng |
-| CPU, heap, GC pause, disk I/O và network | Hạn chế tài nguyên trên node |
-| Compaction backlog, SSTable, tombstone scans | Mẫu dữ liệu/TTL/xóa có thể tăng chi phí đọc và nền |
-| Partition size, partition nóng, read amplification | Thiết kế bảng và partition key không phù hợp truy vấn |
-| Thread/connection metrics phía server | Mức nhận kết nối và tải, có thể khác số pool connection của Driver |
+| Coordinator read/write latency and latency distribution | Request processing bottlenecks, slow replicas, or consistency level impact |
+| Request timeouts, failures, unavailable, dropped messages | Overload, disconnects, replica failures, or misconfiguration |
+| Pending tasks/queues of Cassandra executors/stages | Backlogged work on the server |
+| CPU, heap, GC pauses, disk I/O, and network | Node resource constraints |
+| Compaction backlog, SSTables, tombstone scans | Data/TTL/delete patterns that increase read and background costs |
+| Partition size, hot partitions, read amplification | Table design and partition key mismatched with queries |
+| Server-side thread/connection metrics | Connection intake and load, which may differ from Driver pool connection counts |
 
-Ví dụ một API dùng `CassandraRepository` đọc từ bảng `events_by_user`. Latency tăng đột ngột ở một nhóm user, trong khi `pool.available-streams` vẫn dồi dào. Điều tra partition key có thể cho thấy một partition rất lớn, nhiều tombstone từ TTL hoặc truy vấn trả quá nhiều hàng. Khi đó hướng xử lý là **thiết kế truy vấn, giới hạn số bản ghi, partition/bucket và paging**, không chỉ tăng kích thước pool.
+For example, an API using `CassandraRepository` reads from the `events_by_user` table. Latency spikes for a subset of users while `pool.available-streams` remains plentiful. Investigating the partition key reveals a very large partition, many tombstones from TTLs, or a query returning too many rows. In that case, the fix involves **query design, bounding result counts, partitioning/bucketing, and paging**, not merely increasing pool size.
 
-Nhớ rằng metrics và tên JMX bean phụ thuộc phiên bản/distribution Cassandra. Xác nhận đơn vị (µs, ms, ns), kiểu metric và phạm vi node/cluster trước khi kết hợp biểu đồ từ nhiều nguồn.
+Remember that metrics and JMX bean names depend on Cassandra version/distribution. Confirm units (µs, ms, ns), metric types, and node/cluster scope before combining charts from multiple sources.
 
-## 6. Dashboard: kết hợp latency, lỗi, queue và kết nối
+## 6. Dashboards: Combining Latency, Errors, Queues, and Connections
 
-Một dashboard tối thiểu nên chia theo **environment, service instance, operation, kết nối đến node/datacenter** khi hệ thống hỗ trợ; không thêm `partition_key`, user ID hoặc câu CQL đầy đủ vào tag vì cardinality và nguy cơ lộ dữ liệu.
+A minimal dashboard should break down by **environment, service instance, operation, and node/datacenter connectivity** where supported; never add `partition_key`, user IDs, or full CQL statements as tags due to cardinality and data exposure risks.
 
-| Khung dashboard | Đồ thị nên có | Câu hỏi vận hành |
+| Dashboard panel | Charts to include | Operational question |
 | --- | --- | --- |
-| Traffic | Request/giây ở API, operation/giây ở service, CQL/giây ở Driver | Tải đang tăng hay số request bị nhân do retry/paging? |
-| Latency | p50/p95/p99 theo operation và read/write | Chậm là phổ biến hay chỉ tail latency? |
-| Errors | Tỉ lệ lỗi tổng, timeout, unavailable, overloaded, lỗi connection | Lỗi xuất hiện ở đâu, từ khi nào? |
-| Pending | Queue depth và thời gian đợi ở app/throttler, rejected count | Hệ thống có đang tích nợ request? |
-| Connections | Open connections, in-flight, available streams theo node | Có node/pool nào gần giới hạn? |
-| Server health | Read/write latency, dropped messages, GC, compaction, CPU, disk | Server có giải thích được triệu chứng ở client không? |
+| Traffic | API requests/sec, service operations/sec, Driver CQL/sec | Is load rising, or are requests amplified by retries/paging? |
+| Latency | p50/p95/p99 by operation and read/write | Is slowness widespread or only tail latency? |
+| Errors | Total error rate, timeout, unavailable, overloaded, connection errors | Where are errors occurring, and since when? |
+| Pending | App/throttler queue depth and wait time, rejected count | Is the system building a request backlog? |
+| Connections | Open connections, in-flight, available streams per node | Is any node/pool near its limit? |
+| Server health | Read/write latency, dropped messages, GC, compaction, CPU, disk | Does the server explain client-side symptoms? |
 
-### 6.1. PromQL cho timer tự định nghĩa ở phần 3
+### 6.1. PromQL for the Custom Timer in Section 3
 
-Các ví dụ sau áp dụng **khi đã bật Prometheus histogram** cho `app.cassandra.operation.duration`. Tên series được minh họa theo cách xuất meter Micrometer phổ biến; phải xác nhận tên thực tế bằng scrape.
+The following examples apply **when Prometheus histograms are enabled** for `app.cassandra.operation.duration`. Series names follow typical Micrometer export conventions; verify the actual names via scraping.
 
-**Số operation/giây theo outcome:**
+**Operations/sec by outcome:**
 
 ```promql
 sum by (operation, outcome) (
@@ -328,7 +328,7 @@ sum by (operation, outcome) (
 )
 ```
 
-**Tỉ lệ lỗi theo operation (0 đến 1):**
+**Error rate by operation (0 to 1):**
 
 ```promql
 sum by (operation) (
@@ -340,9 +340,9 @@ sum by (operation) (
 )
 ```
 
-Trong khoảng không có traffic, mẫu số có thể không tồn tại hoặc bằng 0; dashboard cần hiển thị “không có dữ liệu” thay vì diễn giải thành error rate 0%. Nếu hệ thống có nhiều loại outcome, cần chủ động quyết định `not_found` có nằm trong denominator hay không theo SLI đã thống nhất.
+During periods with no traffic, the denominator may be absent or 0; dashboards should show "no data" rather than interpreting it as a 0% error rate. If the system has multiple outcomes, intentionally decide whether `not_found` belongs in the denominator per your agreed SLI.
 
-**p95 operation latency, theo operation:**
+**p95 operation latency, by operation:**
 
 ```promql
 histogram_quantile(
@@ -353,7 +353,7 @@ histogram_quantile(
 )
 ```
 
-**Tốc độ lỗi theo category:**
+**Error rate by category:**
 
 ```promql
 sum by (operation, category) (
@@ -361,137 +361,137 @@ sum by (operation, category) (
 )
 ```
 
-Các biểu thức này dùng tên metric được định nghĩa trong ví dụ service. Đối với Driver 4.x, tên Prometheus của metric như `pool.in-flight`, `throttling.queue-size` hoặc `cql-requests` phải được **đọc từ registry đang chạy** trước khi viết câu PromQL cụ thể. Không nhân chia những metric chưa cùng đơn vị, phạm vi, tag node hoặc khoảng thời gian.
+These expressions use the metric names defined in the service example. For Driver 4.x, Prometheus names for metrics such as `pool.in-flight`, `throttling.queue-size`, or `cql-requests` must be **read from the running registry** before writing concrete PromQL queries. Do not perform arithmetic across metrics that do not share the same unit, scope, node tags, or time interval.
 
-### 6.2. Chọn alert theo SLO và trạng thái kéo dài
+### 6.2. Choosing Alerts Based on SLOs and Sustained States
 
-Các ngưỡng minh họa dưới đây **không phải chuẩn chung cho Cassandra**:
+The illustrative thresholds below are **not universal Cassandra standards**:
 
-| Tín hiệu | Ví dụ điều kiện cần xem xét | Hướng phản ứng |
+| Signal | Example condition to evaluate | Response direction |
 | --- | --- | --- |
-| p95 service operation vượt SLO | p95 `> 250 ms` liên tục `10 phút` khi traffic đủ lớn | So sánh CQL timer, retry, server latency |
-| Error rate vượt ngân sách | Lỗi hạ tầng `> 1%` trong `5–10 phút` | Phân loại timeout/unavailable/overload |
-| Queue tăng liên tục | Queue depth liên tục tăng cùng latency và timeout | Giảm tải, giới hạn concurrency, kiểm tra throughput |
-| Stream availability rất thấp | `available-streams` thấp đồng thời `in-flight` cao và có lỗi/rejection | Kiểm tra node/pool, độ trễ request và giới hạn concurrency |
-| Chênh lệch theo node | Một node có timeout/p99 vượt hẳn các node khác | Kiểm tra node, GC, network, hotspot và topology |
+| p95 service operation exceeds SLO | p95 `> 250 ms` continuously for `10 minutes` with sufficient traffic | Compare CQL timers, retries, and server latency |
+| Error rate exceeds budget | Infrastructure errors `> 1%` for `5–10 minutes` | Classify timeout/unavailable/overload |
+| Queue grows continuously | Queue depth rising continuously alongside latency and timeouts | Shed load, limit concurrency, check throughput |
+| Stream availability very low | Low `available-streams` alongside high `in-flight` and errors/rejections | Check node/pool, request latency, and concurrency limits |
+| Per-node skew | One node has significantly higher timeouts/p99 than others | Inspect the node, GC, network, hotspots, and topology |
 
-Alert nên tính trên một **cửa sổ đủ dài**, có điều kiện lưu lượng mẫu và có mức nghiêm trọng dựa trên ảnh hưởng đến người dùng. Queue depth tăng trong một đợt tải ngắn không nhất thiết là sự cố; queue tăng **bền vững** khi tốc độ hoàn tất thấp mới đáng báo động.
+Alerts should be evaluated over a **sufficiently long window**, include minimum traffic conditions, and have severity based on user impact. A queue depth spike during a brief traffic burst is not necessarily an incident; a **sustained** queue growth while completion rate is low is cause for alarm.
 
-## 7. Chẩn đoán bằng cách kết hợp bốn loại metric
+## 7. Diagnosing by Combining All Four Metric Types
 
-| Mẫu quan sát | Nguyên nhân cần kiểm tra | Bước xác minh |
+| Observed pattern | Causes to inspect | Verification steps |
 | --- | --- | --- |
-| API latency cao, CQL operation latency thấp | Chờ thread, mapping, serialize, CPU ứng dụng, xử lý nhiều bước | Trace từ HTTP tới repository, thời gian executor và các bước ứng dụng |
-| Operation latency cao, server latency thấp | Retry, network, Driver queue/throttler, kết nối/định tuyến | Xem retry count, client timeout, queue và các node được chọn |
-| p99 cao, in-flight cao, available streams thấp | Client concurrency đang áp lực lên node/pool | So sánh request rate, latency, lỗi và giới hạn pool |
-| Queue app cao nhưng in-flight Driver thấp | Executor/semaphore/backpressure trước Driver | Đo thời gian chờ hàng đợi và mức sử dụng worker thread |
-| Open connections ổn định, available streams nhiều, server latency cao | Query/partition, tombstone, GC, disk hoặc replica | Xem execution plan, bảng theo truy vấn, server metrics |
-| Write timeout tăng mà error API giảm sau retry | Kết quả ghi có thể không xác định, retry có thể che lỗi nền | Kiểm tra idempotency, số lần CQL thực tế và trạng thái dữ liệu |
-| Chỉ một node có in-flight và p99 tăng | Load balancing, topology, node chậm, hotspot | So metric per-node, network, GC và tình trạng replica |
+| High API latency, low CQL operation latency | Thread waiting, mapping, serialization, app CPU, multi-step processing | Trace from HTTP to repository, executor wait times, and app steps |
+| High operation latency, low server latency | Retries, network, Driver queue/throttler, connection/routing | Check retry counts, client timeouts, queues, and selected nodes |
+| High p99, high in-flight, low available streams | Client concurrency pressuring node/pool | Compare request rate, latency, errors, and pool limits |
+| High app queue but low Driver in-flight | Executor/semaphore/backpressure upstream of Driver | Measure queue wait time and worker thread utilization |
+| Stable open connections, plenty of available streams, high server latency | Query/partition, tombstones, GC, disk, or replicas | Inspect execution plan, query-driven table design, server metrics |
+| Write timeouts rising while API errors drop after retries | Write outcome may be indeterminate; retries may mask underlying errors | Check idempotency, actual CQL attempt counts, and data state |
+| Only one node shows rising in-flight and p99 | Load balancing, topology, slow node, hotspot | Compare per-node metrics, network, GC, and replica state |
 
-### Ví dụ điều tra sự cố đọc theo partition key
+### Example Investigation: Read Incident by Partition Key
 
-Giả sử `OrderRepository.findByCustomerId(...)` đang đọc nhiều hàng trong một partition:
+Suppose `OrderRepository.findByCustomerId(...)` reads multiple rows in a partition:
 
-1. Dashboard cho thấy `p95` tăng từ `80 ms` lên `900 ms` sau khi traffic gấp đôi.
-2. Tỉ lệ timeout cũng tăng; `pool.in-flight` của một số node tăng nhưng `available-streams` chưa cạn.
-3. Cassandra server ghi nhận độ trễ đọc và lượng dữ liệu quét tăng.
-4. Xem truy vấn thấy partition theo `customer_id` ngày càng lớn, trong khi API không giới hạn số kết quả và không dùng paging phù hợp.
-5. Hướng giải quyết có thể là **bucket dữ liệu theo thời gian, truy vấn theo partition key + clustering key, page size/giới hạn kết quả phù hợp**, sau khi đánh giá lại yêu cầu truy xuất.
+1. The dashboard shows `p95` jumped from `80 ms` to `900 ms` after traffic doubled.
+2. Timeout rates also rose; `pool.in-flight` on some nodes increased, while `available-streams` is not exhausted.
+3. Cassandra servers report increased read latency and bytes/rows scanned.
+4. Reviewing the query shows the partition by `customer_id` has grown large, while the API does not bound result count or use proper paging.
+5. Potential remedies include **time-bucketing data, querying by partition key + clustering key, and using appropriate page sizes/limits**, after re-evaluating access requirements.
 
-Điểm quan trọng: chỉ số connection chỉ là một mảnh thông tin. Trong trường hợp này, tăng connections không trực tiếp khắc phục việc đọc partition quá lớn.
+Key point: connection metrics are only one piece of the puzzle. In this case, increasing connections does not directly fix reading an oversized partition.
 
-## 8. Kiểm soát overhead và tính chính xác của metrics
+## 8. Controlling Metric Overhead and Accuracy
 
-### 8.1. Tránh nhãn có số lượng giá trị không giới hạn
+### 8.1. Avoid Unbounded Label Cardinality
 
-**Nên dùng tag:** tên operation cố định, loại thao tác `read`/`write`, outcome, nhóm exception, environment, tên service và danh tính node đã được hệ thống giám sát chuẩn hóa.
+**Good tags:** fixed operation name, operation kind `read`/`write`, outcome, exception category, environment, service name, and normalized node identity from the monitoring system.
 
-**Không nên dùng tag:** customer ID, `orderId`, raw CQL với bind values, toàn bộ stack trace, request ID, partition key cụ thể. Những giá trị này tạo hàng triệu time series và có thể lộ dữ liệu nhạy cảm. Dùng trace/log có truy cập phù hợp để tra cứu một yêu cầu cụ thể, thay vì nhét định danh vào Prometheus label.
+**Tags to avoid:** customer ID, `orderId`, raw CQL with bind values, full stack traces, request IDs, specific partition keys. These create millions of time series and can leak sensitive data. Use properly access-controlled traces/logs to look up a specific request instead of stuffing identifiers into Prometheus labels.
 
-### 8.2. Đồng bộ ranh giới đo và đơn vị
+### 8.2. Align Measurement Boundaries and Units
 
-| Kiểm tra | Nếu sai sẽ gây ra |
+| Check | What goes wrong if incorrect |
 | --- | --- |
-| Timer service dừng sau khi truy vấn hoàn thành | Đo thời gian tạo `Mono` thay vì thực thi CQL reactive |
-| Microsecond, millisecond, nanosecond được đổi chính xác | CQL `WRITETIME` hoặc timer hiển thị lệch hàng nghìn/hàng triệu lần |
-| Histogram có bucket bao phủ vùng SLO | p95 suy ra không hữu ích hoặc độ phân giải kém |
-| Counter chỉ tăng một lần cho sự kiện cần đo | Double count do retry và instrument lồng nhau |
-| Cùng cửa sổ thời gian và cùng phạm vi khi so metric | So instance này với cả cluster, so khoảng 1 phút với 15 phút |
-| Metrics scrape ổn định, không thiếu mẫu | Alert sai khi exporter mất kết nối |
+| Service timer stops after query completion | Measures `Mono` assembly time rather than reactive CQL execution |
+| Microseconds, milliseconds, nanoseconds converted accurately | CQL `WRITETIME` or timers display off by factors of thousands/millions |
+| Histogram buckets cover the SLO region | Derived p95 is unhelpful or has poor resolution |
+| Counter increments once per measured event | Double counting from retries and nested instrumentation |
+| Same time window and scope when comparing metrics | Comparing one instance to the whole cluster, or 1-minute to 15-minute rates |
+| Stable metrics scraping without missing samples | False alerts when exporter loses connectivity |
 
-Không dùng `Timer.mean()` hoặc “trung bình latencies” để thay cho p95/p99. Nếu muốn tính throughput và tỉ lệ lỗi, dùng **counter/timer count** dạng rate trên cùng khoảng. Với các gauge in-flight/queue, dùng giá trị hiện thời và xu hướng; tuyệt đối không dùng `rate()` cho gauge như một counter.
+Do not use `Timer.mean()` or "average of latencies" in place of p95/p99. To calculate throughput and error rates, use **counter/timer count** as a rate over the same window. For in-flight/queue gauges, use instantaneous values and trends; never apply `rate()` to a gauge as if it were a counter.
 
-### 8.3. Metrics, logs và traces bổ trợ nhau
+### 8.3. Metrics, Logs, and Traces Complement Each Other
 
-- **Metrics** trả lời “sự cố có rộng không, tăng từ lúc nào, ảnh hưởng operation/node nào?”.
-- **Logs** cung cấp nguyên nhân lỗi, retry decision, timeout và các chi tiết đã được lọc dữ liệu nhạy cảm.
-- **Traces** cho biết một lần xử lý đi qua bao nhiêu repository call, chờ bao lâu ở từng span và có retry hay không.
+- **Metrics** answer "how widespread is the issue, when did it start, and which operations/nodes are affected?".
+- **Logs** provide error causes, retry decisions, timeouts, and details filtered of sensitive data.
+- **Traces** show how many repository calls one execution makes, how long it waits in each span, and whether retries occur.
 
-Không bật logging từng câu CQL cùng bind values vô hạn trong production. Khi cần chẩn đoán, có thể bật log có giới hạn/sampling và ẩn trường nhạy cảm. Tracing cũng cần sampling và chính sách retention phù hợp, nhất là với ứng dụng có lượng CQL request lớn.
+Do not enable unbounded logging of every CQL statement with bind values in production. When needed for diagnosis, enable bounded/sampled logging and mask sensitive fields. Tracing also requires appropriate sampling and retention policies, especially for applications with high CQL request volume.
 
-## 9. Quy trình vận hành khi latency, lỗi hoặc queue tăng
+## 9. Operational Workflow When Latency, Errors, or Queues Spike
 
 ```mermaid
 flowchart TD
-    A[Alert: p95 hoặc error rate tăng] --> B{Lưu lượng và số mẫu đủ tin cậy?}
-    B -- Không --> C[Kiểm tra scrape, metrics và cửa sổ đo]
-    B -- Có --> D[So service operation và Driver CQL latency]
-    D --> E{Độ trễ tăng trước khi tới Driver?}
-    E -- Có --> F[Kiểm tra queue app, thread, backpressure, mapping]
-    E -- Không --> G[Kiểm tra Driver queue, in-flight, available streams]
-    G --> H{Pool/queue bị bão hòa?}
-    H -- Có --> I[Kiểm tra concurrency, retry, throttling và phân bố tải]
-    H -- Không --> J[Kiểm tra server latency, timeout, replica, partition]
-    I --> K[Giảm tải/giới hạn retry; thử cải thiện có kiểm soát]
-    J --> L[Tối ưu truy vấn, schema, paging hoặc xử lý node]
-    F --> M[Khắc phục điểm chờ ứng dụng]
+    A[Alert: p95 or error rate rises] --> B{Traffic and sample count reliable?}
+    B -- No --> C[Check scrape, metrics, and measurement window]
+    B -- Yes --> D[Compare service operation and Driver CQL latency]
+    D --> E{Latency rises before reaching Driver?}
+    E -- Yes --> F[Check app queue, threads, backpressure, mapping]
+    E -- No --> G[Check Driver queue, in-flight, available streams]
+    G --> H{Pool/queue saturated?}
+    H -- Yes --> I[Check concurrency, retries, throttling, and load distribution]
+    H -- No --> J[Check server latency, timeouts, replicas, partitions]
+    I --> K[Shed load/limit retries; test controlled improvements]
+    J --> L[Optimize queries, schema, paging, or address node issues]
+    F --> M[Resolve application wait point]
 ```
 
-Một runbook ngắn có thể đi theo thứ tự:
+A concise runbook can follow this order:
 
-1. **Xác nhận ảnh hưởng:** API/operation nào chậm, tỉ lệ lỗi và thời điểm bắt đầu; so với SLO và traffic.
-2. **Tách tầng:** service timer so với Driver timer và server-side read/write latency.
-3. **Kiểm tra hàng đợi:** queue app, queue throttler, in-flight node và available streams có tăng/giảm đồng thời không?
-4. **Phân loại lỗi:** read timeout, write timeout, unavailable, overloaded, connection; xem có retry amplification hay không.
-5. **Đi đến nguyên nhân:** query pattern/partition key, dữ liệu lớn, tombstone, paging, consistency level, GC, disk, network, topology hoặc cấu hình concurrency.
-6. **Khôi phục an toàn:** hạn chế traffic, giảm retry, tạm giới hạn thao tác đắt và điều chỉnh code/schema theo mức độ ảnh hưởng; quan sát lại độ trễ, lỗi, queue và stream availability sau thay đổi.
+1. **Confirm impact:** which API/operation is slow, error rate, and start time; compare against SLO and traffic.
+2. **Isolate layers:** service timer vs. Driver timer and server-side read/write latency.
+3. **Inspect queues:** are app queues, throttler queues, node in-flight, and available streams rising/falling together?
+4. **Classify errors:** read timeout, write timeout, unavailable, overloaded, connection; check for retry amplification.
+5. **Drill down to root cause:** query pattern/partition key, large data volumes, tombstones, paging, consistency level, GC, disk, network, topology, or concurrency settings.
+6. **Recover safely:** throttle traffic, curb retries, temporarily restrict expensive operations, and adjust code/schema based on impact; re-verify latency, errors, queues, and stream availability after changes.
 
-Đặc biệt, khi lỗi ghi timeout, **không tự phát lại tất cả write** để “tăng thành công”: Cassandra có thể đã áp dụng mutation. Cần xác định tính idempotent và trạng thái nghiệp vụ trước khi retry.
+In particular, on write timeout errors, **do not blindly replay all writes** to "boost success": Cassandra may already have applied the mutation. Determine idempotency and business state before retrying.
 
-## 10. Bài thực hành theo lộ trình
+## 10. Guided Hands-On Exercises
 
-### Bài thực hành A — Dashboard cho một operation đọc
+### Exercise A — Dashboard for a Read Operation
 
-1. Với một ứng dụng Spring Boot dùng `CassandraRepository`, thêm timer `app.cassandra.operation.duration` như ví dụ và bật Actuator/Prometheus.
-2. Gọi `findById` nhiều lần với khóa tồn tại và khóa không tồn tại.
-3. Kiểm tra số operation theo `outcome`, p95 và latency trung bình trên cửa sổ phù hợp.
-4. Cố tình tạo lỗi có kiểm soát ở môi trường thử nghiệm; xác minh counter `app.cassandra.operation.errors` tăng đúng một lần cho mỗi lỗi tại boundary đang đo.
-5. Đảm bảo metric không chứa khóa phân vùng, ID đơn hàng hoặc query parameters.
+1. In a Spring Boot application using `CassandraRepository`, add the `app.cassandra.operation.duration` timer as shown in the example and enable Actuator/Prometheus.
+2. Call `findById` multiple times with both existing and non-existing keys.
+3. Inspect operation counts by `outcome`, p95, and mean latency over an appropriate window.
+4. Intentionally trigger controlled failures in a test environment; verify `app.cassandra.operation.errors` increments exactly once per error at the measured boundary.
+5. Verify that metrics do not contain partition keys, order IDs, or query parameters.
 
-### Bài thực hành B — Quan sát queue và pool
+### Exercise B — Observing Queues and Pools
 
-1. Bật metric Driver phù hợp phiên bản, xác nhận những series thực sự xuất hiện trong registry.
-2. Chạy workload thử nghiệm có giới hạn concurrency; theo dõi `pool.in-flight`, `pool.available-streams` và `pool.open-connections` theo từng node.
-3. Nếu ứng dụng có hàng đợi riêng, instrument queue depth tại đó; nếu dùng Driver throttler có queue, thêm `throttling.queue-size`.
-4. Tăng tải có kiểm soát, ghi lại thời điểm p95 tăng, queue bắt đầu tích tụ, client timeout hoặc rejection xuất hiện.
-5. Giảm tải và xác minh queue cạn, in-flight hạ và latency trở lại bình thường. Không thực hiện thử tải gây bão hòa trên cluster production.
+1. Enable Driver metrics appropriate for your version and confirm which series actually appear in the registry.
+2. Run a test workload with bounded concurrency; observe `pool.in-flight`, `pool.available-streams`, and `pool.open-connections` per node.
+3. If the application has its own queue, instrument queue depth there; if using a queuing Driver throttler, add `throttling.queue-size`.
+4. Increase load in a controlled manner and record when p95 rises, queues begin building up, and client timeouts or rejections appear.
+5. Reduce load and verify queues drain, in-flight drops, and latency returns to normal. Never run saturation load tests on a production cluster.
 
-### Bài thực hành C — Phân biệt nguyên nhân
+### Exercise C — Distinguishing Root Causes
 
-Cho ba tình huống: **(a)** queue app tăng nhưng pool còn rảnh, **(b)** pool in-flight cao với available streams thấp, **(c)** pool còn rảnh nhưng server read latency tăng. Hãy đề xuất metric tiếp theo phải xem, một giả thuyết nguyên nhân và một hành động xác minh. Đây là cách luyện thói quen **đi từ triệu chứng đến giả thuyết**, thay vì luôn tăng connection hoặc timeout.
+Given three scenarios: **(a)** app queue rises while pool is idle, **(b)** pool in-flight is high with low available streams, **(c)** pool is idle while server read latency rises. Propose the next metric to check, a root-cause hypothesis, and a verification action. This builds the habit of **moving from symptoms to hypotheses**, rather than always increasing connections or timeouts.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Vì sao p95 của API và p95 của Driver `cql-requests` có thể khác nhau đáng kể?
-2. Số yêu cầu **in-flight** khác gì số yêu cầu **queued**? Với mỗi loại, bạn đo ở đâu?
-3. Vì sao `pool.open-connections = 1` không có nghĩa node chỉ phục vụ được một CQL request tại một thời điểm?
-4. Khi available streams còn nhiều nhưng p99 tăng, bạn nên kiểm tra điều gì trước khi tăng kích thước pool?
-5. Tại sao `Optional.empty()` từ repository thường không được tính là lỗi hạ tầng?
-6. Vì sao nhiều application retry có thể khiến lượng CQL request tăng nhanh hơn lượng HTTP request?
-7. Để tính p95 trên nhiều instance, vì sao nên gộp histogram thay vì lấy trung bình từng p95?
-8. Có nên đưa `customer_id`, partition key hoặc raw CQL vào Prometheus label không? Vì sao?
-9. Khi Cassandra trả `WriteTimeoutException`, metric “write failed” có khẳng định mutation chưa được áp dụng không?
-10. Khi `throttling.queue-size` bằng 0, có thể chắc chắn ứng dụng không có hàng đợi nào khác không?
+1. Why can API p95 and Driver `cql-requests` p95 differ significantly?
+2. How do **in-flight** requests differ from **queued** requests? Where do you measure each?
+3. Why does `pool.open-connections = 1` not mean the node can only serve one CQL request at a time?
+4. When plenty of available streams remain yet p99 rises, what should you check before increasing pool size?
+5. Why is `Optional.empty()` from a repository usually not counted as an infrastructure error?
+6. Why can heavy application retries cause CQL request volume to grow faster than HTTP request volume?
+7. To compute p95 across multiple instances, why should you merge histograms instead of averaging individual p95 values?
+8. Should `customer_id`, partition keys, or raw CQL be put into Prometheus labels? Why?
+9. When Cassandra returns `WriteTimeoutException`, does a "write failed" metric prove the mutation was not applied?
+10. When `throttling.queue-size` is 0, can you be certain the application has no other queues?
 
-**Ghi nhớ:** Đo Cassandra hiệu quả là đo **đúng tầng, đúng đơn vị và đúng ranh giới**. Kết hợp độ trễ và lỗi với **queued**, **in-flight**, **available streams** và chỉ số server để xác định nơi phát sinh áp lực. Các con số connection riêng lẻ không giải thích hết vấn đề; thường cần xem thêm thiết kế truy vấn, partition key, paging, consistency level và hành vi retry.
+**Key takeaway:** Effective Cassandra observability means measuring **the right layer, the right unit, and the right boundaries**. Combine latency and errors with **queued**, **in-flight**, **available streams**, and server metrics to pinpoint where pressure originates. Raw connection numbers alone do not explain everything; you usually also need to examine query design, partition keys, paging, consistency levels, and retry behavior.

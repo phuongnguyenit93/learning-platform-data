@@ -1,43 +1,43 @@
-# Nâng cấp Spring Data LDAP, Spring LDAP và JDK
+# Upgrading Spring Data LDAP, Spring LDAP, and the JDK
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập ma trận tương thích giữa JDK, Spring Boot, Spring Framework, Spring Data LDAP và Spring LDAP trước khi đổi dependency.
-2. Phân biệt vai trò của Spring Data LDAP repository, Spring LDAP core/ODM và JDK JNDI để biết thành phần nào thực sự cần nâng cấp.
-3. Dùng Spring Boot BOM hoặc các BOM phù hợp để quản lý phiên bản, tránh ghép thủ công những module Spring không cùng thế hệ.
-4. Chọn JDK mục tiêu phù hợp, đồng bộ JDK dùng build, JDK dùng chạy ứng dụng và toolchain trên CI/CD.
-5. Nhận diện thay đổi API, validation và hành vi khi nâng Spring LDAP, gồm AttributeSchema, LdapQueryBuilder, DirContextAdapter và ODM.
-6. Xử lý advisory bảo mật liên quan đến empty-password bind, LDAP test server và filter builder trước khi phát hành.
-7. Nâng cấp cấu hình TLS/LDAPS, kiểm thử repository, LdapTemplate, LdapClient, schema, ACL, filter và xác thực trên directory thử nghiệm.
-8. Triển khai theo từng giai đoạn, quan sát lỗi và chuẩn bị rollback khi phiên bản mới không tương thích với LDAP server thực tế.
+1. Build a compatibility matrix across the JDK, Spring Boot, Spring Framework, Spring Data LDAP, and Spring LDAP before changing dependencies.
+2. Distinguish the roles of Spring Data LDAP repositories, Spring LDAP core/ODM, and JDK JNDI to know which components actually need upgrading.
+3. Use the Spring Boot BOM or appropriate BOMs to manage versions, avoiding manual mixing of incompatible Spring module generations.
+4. Choose a target JDK, aligning the build JDK, runtime JDK, and CI/CD toolchains.
+5. Identify API, validation, and behavior changes when upgrading Spring LDAP, including `AttributeSchema`, `LdapQueryBuilder`, `DirContextAdapter`, and ODM.
+6. Address security advisories related to empty-password binds, LDAP test servers, and the filter builder prior to release.
+7. Upgrade TLS/LDAPS configuration and test repositories, `LdapTemplate`, `LdapClient`, schemas, ACLs, filters, and authentication on a test directory.
+8. Roll out in phases, monitor for errors, and prepare rollback when a new version is incompatible with the actual LDAP server.
 
-Bài thuộc chương **Triển khai** của module `SPRING_DATA_LDAP`. Module giúp ứng dụng Java truy cập dịch vụ thư mục LDAP qua Spring Data LDAP repository, ánh xạ entry phân cấp sang object Java, sử dụng DN, `objectClass`, schema, truy vấn repository/`LdapTemplate`, CRUD, filter an toàn, kết nối bảo mật và kiểm thử với directory. Nâng cấp thư viện cần bảo toàn các hợp đồng đó trong môi trường build, runtime và LDAP server.
+This lesson belongs to the **Deployment** chapter of the `SPRING_DATA_LDAP` module. The module enables Java applications to access LDAP directory services via Spring Data LDAP repositories, map hierarchical entries to Java objects, work with DNs, `objectClass`, schemas, repository/`LdapTemplate` queries, CRUD, safe filters, secure connections, and directory testing. Library upgrades must preserve those contracts across build, runtime, and LDAP server environments.
 
-## 1. Hiểu đúng các thành phần cần nâng cấp
+## 1. Understanding the Components to Upgrade
 
-Một ứng dụng Spring Data LDAP thường có nhiều lớp phiên bản:
+A Spring Data LDAP application typically spans multiple versioned layers:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| JDK | Runtime, compiler, JNDI và TLS provider | JDK 17, 21, 25 |
-| Spring Boot | Auto-configuration, starter, dependency management | `spring-boot-starter-data-ldap` |
-| Spring Framework | Container và core utilities | `spring-context`, `spring-core` |
-| Spring Data Commons | Hạ tầng repository dùng chung | `spring-data-commons` |
-| Spring Data LDAP | Repository và tích hợp Spring Data với LDAP | `spring-data-ldap` |
-| Spring LDAP | `ContextSource`, `LdapTemplate`, `LdapClient`, ODM và utilities | `spring-ldap-core`, `spring-ldap-odm` |
-| LDAP server | Dữ liệu, schema, ACL, TLS và referral | OpenLDAP, Active Directory hoặc directory khác |
+| JDK | Runtime, compiler, JNDI, and TLS provider | JDK 17, 21, 25 |
+| Spring Boot | Auto-configuration, starters, dependency management | `spring-boot-starter-data-ldap` |
+| Spring Framework | Container and core utilities | `spring-context`, `spring-core` |
+| Spring Data Commons | Shared repository infrastructure | `spring-data-commons` |
+| Spring Data LDAP | Repositories and Spring Data LDAP integration | `spring-data-ldap` |
+| Spring LDAP | `ContextSource`, `LdapTemplate`, `LdapClient`, ODM, and utilities | `spring-ldap-core`, `spring-ldap-odm` |
+| LDAP server | Data, schema, ACLs, TLS, and referrals | OpenLDAP, Active Directory, or another directory |
 
-Các thành phần này **không có cùng lịch phát hành hoặc cùng số phiên bản**. Spring Data LDAP 4.2.0 và Spring LDAP 4.2.0 có cùng số phiên bản trong release train tham khảo hiện tại, nhưng không nên suy ra các thế hệ luôn phải trùng số. Hãy dựa vào **BOM và ma trận tương thích chính thức**.
+These components **do not share the same release schedule or version numbers**. Spring Data LDAP 4.2.0 and Spring LDAP 4.2.0 happen to share the same version number in the current reference release train, but you should not infer that versions always match across generations. Rely on **official BOMs and compatibility matrices**.
 
-### 1.1. Spring Data LDAP và Spring LDAP giải quyết hai lớp khác nhau
+### 1.1. Spring Data LDAP and Spring LDAP Address Two Different Layers
 
-- **Spring Data LDAP** cung cấp repository abstraction, ODM integration và cách khai báo truy vấn theo mô hình Spring Data.
-- **Spring LDAP** cung cấp API làm việc trực tiếp với directory như `ContextSource`, `LdapTemplate`, `LdapClient`, `LdapQueryBuilder` và `LdapNameBuilder`.
-- **JDK JNDI** cung cấp API nền như `javax.naming.Name`, `DirContext`, `Attributes`, `ModificationItem` và LDAP provider.
+- **Spring Data LDAP** provides the repository abstraction, ODM integration, and Spring Data query declarations.
+- **Spring LDAP** provides direct directory APIs such as `ContextSource`, `LdapTemplate`, `LdapClient`, `LdapQueryBuilder`, and `LdapNameBuilder`.
+- **JDK JNDI** provides foundational APIs such as `javax.naming.Name`, `DirContext`, `Attributes`, `ModificationItem`, and the LDAP provider.
 
-Ví dụ repository thuộc Spring Data LDAP:
+Example repository belonging to Spring Data LDAP:
 
 ```java
 public interface PersonRepository
@@ -46,19 +46,19 @@ public interface PersonRepository
 }
 ```
 
-Nếu service gọi:
+If a service calls:
 
 ```java
 ldapTemplate.search(query, mapper);
 ```
 
-thì thao tác trực tiếp thuộc Spring LDAP. Cả hai đều phụ thuộc Spring Framework, JDK và cùng cấu hình directory.
+that operation belongs directly to Spring LDAP. Both depend on Spring Framework, the JDK, and the same directory configuration.
 
-**Nâng cấp riêng một JAR có thể không đủ.** Ví dụ đổi `spring-data-ldap` lên phiên bản mới nhưng giữ `spring-data-commons` quá cũ có thể tạo lỗi `NoSuchMethodError`, `NoClassDefFoundError` hoặc lỗi khởi tạo repository.
+**Upgrading a single JAR alone may not be enough.** For example, bumping `spring-data-ldap` to a newer version while keeping an overly old `spring-data-commons` can trigger `NoSuchMethodError`, `NoClassDefFoundError`, or repository initialization failures.
 
-### 1.2. Xác định đúng dependency theo nhu cầu
+### 1.2. Identifying the Right Dependencies for Your Needs
 
-Nếu dùng repository Spring Data LDAP, starter của Spring Boot thường là cách đơn giản:
+If using Spring Data LDAP repositories, the Spring Boot starter is usually the simplest option:
 
 ```xml
 <dependency>
@@ -67,49 +67,49 @@ Nếu dùng repository Spring Data LDAP, starter của Spring Boot thường là
 </dependency>
 ```
 
-Không cần thêm một phiên bản riêng cho từng module Spring Data/Spring LDAP nếu Boot BOM đã quản lý chúng.
+There is no need to add separate versions for individual Spring Data/Spring LDAP modules when the Boot BOM already manages them.
 
-Nếu ứng dụng chỉ dùng Spring LDAP core mà không dùng repository, có thể chỉ cần `spring-ldap-core` hoặc starter LDAP tương ứng với phiên bản Spring Boot. Nếu dùng tính năng bổ sung như LDIF, ODM hoặc LDAP test, hãy khai báo module cần thiết theo tài liệu đúng phiên bản.
+If the application only uses Spring LDAP core without repositories, `spring-ldap-core` or the corresponding Spring Boot LDAP starter may suffice. If you use extras like LDIF, ODM, or LDAP testing, declare the required module per the documentation for your exact version.
 
-## 2. Ma trận tương thích tham khảo tại ngày 26-11-2026
+## 2. Reference Compatibility Matrix as of 26-11-2026
 
-Các phiên bản dưới đây là **mốc stable được tài liệu Spring công bố tại thời điểm biên soạn**, dùng để minh họa một đích nâng cấp đồng bộ:
+The versions below represent **stable milestones published by Spring documentation at the time of writing**, illustrating a synchronized upgrade target:
 
-| Thành phần | Mốc tham khảo | Ghi chú |
+| Component | Reference Milestone | Notes |
 | --- | --- | --- |
-| Spring Boot | **4.2.0** | GA ngày 19-11-2026 |
-| Java | **17 trở lên** | Boot 4.2 hỗ trợ đến Java 27 |
-| Spring Framework | **7.1.0 trở lên** | Boot 4.2 quản lý phiên bản phù hợp |
-| Spring Data Release Train | **2026.1.0** | BOM quản lý các module Spring Data tương thích |
-| Spring Data LDAP | **4.2.0** | Phiên bản trong train 2026.1.0 |
-| Spring LDAP | **4.2.0** | Stable hiện hành trong tài liệu Spring LDAP |
-| Maven | **3.6.3 trở lên** | Boot 4.2 hỗ trợ |
-| Gradle | **8.14 trở lên trong nhánh 8.x, hoặc 9.x** | Đối chiếu plugin và wrapper của dự án |
+| Spring Boot | **4.2.0** | GA on 19-11-2026 |
+| Java | **17 or newer** | Boot 4.2 supports up to Java 27 |
+| Spring Framework | **7.1.0 or newer** | Managed at a compatible version by Boot 4.2 |
+| Spring Data Release Train | **2026.1.0** | BOM managing compatible Spring Data modules |
+| Spring Data LDAP | **4.2.0** | Version in train 2026.1.0 |
+| Spring LDAP | **4.2.0** | Current stable in Spring LDAP documentation |
+| Maven | **3.6.3 or newer** | Supported by Boot 4.2 |
+| Gradle | **8.14 or newer in 8.x, or 9.x** | Cross-check project plugins and wrapper |
 
-Đây là **một cấu hình tham chiếu**, không phải yêu cầu mọi ứng dụng phải nâng lên Boot 4.2 ngay lập tức. Nếu dự án còn ở Boot 3.x, hãy dùng dependency management của chính dòng Boot đó và kiểm tra các phiên bản Spring Data/Spring LDAP mà BOM đang quản lý.
+This is a **reference configuration**, not a requirement that every application immediately upgrade to Boot 4.2. If your project remains on Boot 3.x, use that Boot line's dependency management and inspect the Spring Data/Spring LDAP versions managed by its BOM.
 
-Nguồn chính thức:
+Official sources:
 
-- Spring Boot 4.2.0 System Requirements: Java 17+, Spring Framework 7.1+, Maven/Gradle baseline.
+- Spring Boot 4.2.0 System Requirements: Java 17+, Spring Framework 7.1+, Maven/Gradle baselines.
 - Spring Data Release Train 2026.1.0: Spring Data LDAP 4.2.0.
-- Spring Boot managed dependency coordinates: các artifact `spring-data-ldap`, `spring-ldap-core`, `spring-ldap-odm` và `spring-ldap-test`.
+- Spring Boot managed dependency coordinates: `spring-data-ldap`, `spring-ldap-core`, `spring-ldap-odm`, and `spring-ldap-test` artifacts.
 
-### 2.1. Chọn JDK LTS thay vì chỉ chọn JDK mới nhất
+### 2.1. Choose an LTS JDK Instead of Just the Latest JDK
 
-Spring Boot 4.2.0 hỗ trợ một dải JDK rộng, nhưng môi trường production cần tính đến **thời hạn hỗ trợ, bản cập nhật bảo mật, image container và nhà cung cấp JDK**.
+Spring Boot 4.2.0 supports a broad JDK range, but production environments must account for **support lifetimes, security patches, container images, and JDK vendors**.
 
-Tại thời điểm bài học:
+At the time of this lesson:
 
-- **Java 17** là mức tối thiểu Spring Boot 4.2 yêu cầu.
-- **Java 21** là một lựa chọn LTS đã được sử dụng rộng rãi.
-- **Java 25** là LTS mới hơn, phù hợp khi thư viện, build plugin, container base image và tổ chức đã kiểm chứng.
-- Java 26/27 là các bản feature release; không nên chọn chỉ vì số phiên bản cao hơn nếu tổ chức cần chu kỳ hỗ trợ dài.
+- **Java 17** is the minimum required by Spring Boot 4.2.
+- **Java 21** is a widely adopted LTS option.
+- **Java 25** is a newer LTS, suitable once libraries, build plugins, container base images, and your organization have validated it.
+- Java 26/27 are feature releases; avoid choosing them solely for a higher version number if your organization requires long support cycles.
 
-Java 25 là LTS theo roadmap của Oracle. Lịch hỗ trợ và điều khoản cập nhật khác nhau theo nhà phân phối JDK; hãy kiểm tra chính sách của nhà cung cấp mà hệ thống đang sử dụng.
+Java 25 is an LTS release per Oracle's roadmap. Support timelines and update terms differ by JDK distributor; check the policy of the vendor your system uses.
 
-### 2.2. Không ghép phiên bản theo cảm tính
+### 2.2. Never Mix Versions by Guesswork
 
-Ví dụ **không nên** tự ghép:
+An example you **should not** assemble manually:
 
 ```text
 Spring Boot:       4.2.0
@@ -119,17 +119,17 @@ Spring LDAP:       3.3.x
 JDK:               17
 ```
 
-Bộ phiên bản trên có thể vi phạm quan hệ tương thích, dù từng artifact đều tải được từ Maven Central. Lỗi thường chỉ xuất hiện khi Spring khởi tạo repository, inject bean hoặc gọi method có chữ ký thay đổi.
+This combination can violate compatibility contracts even though every artifact resolves from Maven Central. Errors often surface only when Spring initializes repositories, injects beans, or invokes methods with changed signatures.
 
-Hãy chọn **một BOM làm nguồn quản lý chính**, sau đó kiểm tra dependency tree để biết phiên bản thực tế mà build đã giải quyết.
+Choose **one primary BOM** as the source of version truth, then inspect the dependency tree to see the actual versions resolved by the build.
 
-## 3. Kiểm kê hệ thống trước khi nâng cấp
+## 3. System Inventory Before Upgrading
 
-Không bắt đầu bằng việc thay số phiên bản trong `pom.xml` hoặc `build.gradle`. Trước tiên cần biết ứng dụng đang dùng thành phần nào và hợp đồng LDAP nào đang phụ thuộc vào chúng.
+Do not start by editing version numbers in `pom.xml` or `build.gradle`. First determine which components your application uses and which LDAP contracts depend on them.
 
-### 3.1. Ghi lại JDK và build tool
+### 3.1. Record the JDK and Build Tools
 
-Chạy tại máy build/CI và môi trường runtime:
+Run on both the build/CI host and runtime environment:
 
 ```bash
 java -version
@@ -138,20 +138,20 @@ mvn -v
 ./gradlew --version
 ```
 
-Trên Windows có thể dùng `gradlew.bat --version`.
+On Windows, you can use `gradlew.bat --version`.
 
-Ghi nhận:
+Record:
 
-- JDK thực tế mà Maven/Gradle sử dụng.
-- JDK trong container chạy production.
-- `JAVA_HOME` của CI runner và máy developer.
-- Phiên bản Maven/Gradle wrapper.
-- Compiler release/target hiện tại.
-- Có dùng `jlink`, custom runtime image, GraalVM native image hay không.
+- The actual JDK used by Maven/Gradle.
+- The JDK inside the production container.
+- `JAVA_HOME` on CI runners and developer machines.
+- Maven/Gradle wrapper versions.
+- Current compiler release/target settings.
+- Whether `jlink`, custom runtime images, or GraalVM native images are used.
 
-**JDK chạy lệnh java không nhất thiết là JDK mà build tool đang dùng.** Maven Toolchains hoặc Gradle Java Toolchains có thể chọn một JDK khác.
+**The JDK invoked by the `java` command is not necessarily the JDK used by the build tool.** Maven Toolchains or Gradle Java Toolchains may select a different JDK.
 
-### 3.2. Kiểm tra dependency tree
+### 3.2. Inspect the Dependency Tree
 
 Maven:
 
@@ -176,59 +176,59 @@ Gradle:
   --configuration runtimeClasspath
 ```
 
-Đối chiếu:
+Check:
 
-- Có nhiều phiên bản `spring-data-commons` cùng lúc không?
-- `spring-data-ldap` có được BOM quản lý không?
-- `spring-ldap-core` và `spring-ldap-odm` có lệch thế hệ không?
-- Có dependency bị override qua `resolutionStrategy`, Maven property hoặc dependency management khác không?
-- Có JAR Spring cũ bị đóng gói trực tiếp trong thư mục `lib/` của ứng dụng không?
+- Are multiple versions of `spring-data-commons` present simultaneously?
+- Is `spring-data-ldap` managed by the BOM?
+- Are `spring-ldap-core` and `spring-ldap-odm` mismatched in generation?
+- Are dependencies overridden via `resolutionStrategy`, Maven properties, or another dependency management block?
+- Are legacy Spring JARs packaged directly inside the application's `lib/` directory?
 
-### 3.3. Lập danh sách API và hành vi LDAP đang sử dụng
+### 3.3. Catalog Active LDAP APIs and Behaviors
 
-| Khu vực | Ví dụ cần rà soát |
+| Area | Examples to Review |
 | --- | --- |
-| Repository | `LdapRepository`, `@EnableLdapRepositories`, derived query, `@Query` |
-| ODM | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, custom converter |
-| Query | `LdapQueryBuilder`, `LdapQuery`, `SearchScope`, `fromQuery(...)` |
+| Repositories | `LdapRepository`, `@EnableLdapRepositories`, derived queries, `@Query` |
+| ODM | `@Entry`, `@Id`, `@Attribute`, `@DnAttribute`, custom converters |
+| Queries | `LdapQueryBuilder`, `LdapQuery`, `SearchScope`, `fromQuery(...)` |
 | Core API | `LdapTemplate`, `LdapClient`, `ContextSource` |
-| Authentication | `authenticate`, `DirContextAuthenticationStrategy`, empty/null password |
+| Authentication | `authenticate`, `DirContextAuthenticationStrategy`, empty/null passwords |
 | Writes | `bind`, `rebind`, `unbind`, `modifyAttributes`, `rename` |
-| Connection | Pooling, referral, timeout, LDAPS, StartTLS |
+| Connections | Pooling, referrals, timeouts, LDAPS, StartTLS |
 | Testing | `spring-ldap-test`, `EmbeddedLdapServer`, UnboundID, LDIF fixtures |
-| Schema | Custom attribute name, custom `objectClass`, multi-valued attribute |
+| Schema | Custom attribute names, custom `objectClass`, multi-valued attributes |
 
-Ngoài code, ghi lại **hành vi server** đang phụ thuộc:
+Beyond code, document **server behaviors** you rely on:
 
-- DN base và search scope.
-- Schema/`objectClass` và attribute bắt buộc.
-- ACL theo bind identity.
-- Matching rule của DN, `member`, `uniqueMember` và `uid`.
-- Referral, paging, size/time limit.
-- Cơ chế nhóm `member`/`memberOf`.
-- Certificate chain, hostname và truststore.
-- Replica topology và read-after-write behavior.
+- Base DNs and search scopes.
+- Schemas/`objectClass` and required attributes.
+- ACLs per bind identity.
+- Matching rules for DNs, `member`, `uniqueMember`, and `uid`.
+- Referrals, paging, and size/time limits.
+- `member`/`memberOf` group mechanisms.
+- Certificate chains, hostnames, and truststores.
+- Replica topology and read-after-write behavior.
 
-Một thư viện mới không tự sửa schema, ACL hay dữ liệu LDAP hiện tại. Nếu server không cho phép đọc `member`, nâng cấp Spring LDAP không thể biến quyền đó thành quyền hợp lệ.
+A newer library does not automatically fix existing schemas, ACLs, or LDAP data. If the server forbids reading `member`, upgrading Spring LDAP cannot turn that denial into valid access.
 
-### 3.4. Lưu trạng thái có thể so sánh trước và sau
+### 3.4. Save Comparable Before-and-After State
 
-Trước khi đổi dependency, nên lưu:
+Before changing dependencies, record:
 
-1. Effective POM hoặc dependency graph.
-2. Kết quả test hiện tại.
-3. Một bộ LDIF fixture đại diện.
-4. Kết quả các truy vấn quan trọng (DN, `objectClass`, attribute cần đọc).
-5. Thời gian kết nối/bind/search ở môi trường test.
-6. Danh sách cấu hình TLS, referral và timeout đã được phê duyệt.
+1. Effective POM or dependency graph.
+2. Current test results.
+3. A representative LDIF fixture set.
+4. Results of critical queries (DN, `objectClass`, expected attributes).
+5. Connect/bind/search latencies in the test environment.
+6. Approved TLS, referral, and timeout configurations.
 
-Không đưa password, token, dữ liệu cá nhân hoặc LDIF production chưa được làm sạch vào artifact kiểm thử.
+Never put passwords, tokens, personal data, or unsanitized production LDIFs into test artifacts.
 
-## 4. Quản lý phiên bản bằng BOM
+## 4. Managing Versions with a BOM
 
-### 4.1. Dự án Spring Boot dùng Maven
+### 4.1. Spring Boot Projects with Maven
 
-Với Spring Boot 4.2.0, có thể dùng parent để nhận dependency management của Boot:
+With Spring Boot 4.2.0, you can use the parent POM to inherit Boot's dependency management:
 
 ```xml
 <parent>
@@ -256,15 +256,15 @@ Với Spring Boot 4.2.0, có thể dùng parent để nhận dependency manageme
 </dependencies>
 ```
 
-Ví dụ chọn Java 21 để minh họa một JDK LTS. Nếu tổ chức chọn Java 25, thay `java.version` và toolchain tương ứng sau khi kiểm tra toàn bộ plugin/dependency.
+The example picks Java 21 to illustrate an LTS JDK. If your organization chooses Java 25, update `java.version` and toolchains accordingly after checking all plugins/dependencies.
 
-**Không khai báo version riêng** cho `spring-data-ldap`, `spring-data-commons` hoặc `spring-ldap-core` nếu Boot BOM đã quản lý chúng. Nếu có lý do override, phải kiểm tra tương thích và security advisory của đúng dòng đó.
+**Do not specify explicit versions** for `spring-data-ldap`, `spring-data-commons`, or `spring-ldap-core` if the Boot BOM manages them. If you have a reason to override, verify compatibility and security advisories for that exact line.
 
-Nếu không dùng `spring-boot-starter-parent`, có thể import `spring-boot-dependencies` BOM vào `dependencyManagement`, giữ cùng nguyên tắc không tự pin các artifact mà BOM đã quản lý.
+If not using `spring-boot-starter-parent`, import the `spring-boot-dependencies` BOM under `dependencyManagement`, following the same rule of not manually pinning BOM-managed artifacts.
 
-### 4.2. Dự án Spring Boot dùng Gradle
+### 4.2. Spring Boot Projects with Gradle
 
-Ví dụ Groovy DSL:
+Groovy DSL example:
 
 ```groovy
 plugins {
@@ -286,18 +286,18 @@ dependencies {
 }
 ```
 
-Boot plugin và dependency management plugin sẽ quản lý phiên bản phù hợp. Nếu dùng Gradle Kotlin DSL, cú pháp plugin/dependency khác nhưng nguyên tắc BOM và toolchain vẫn giống nhau.
+The Boot plugin and dependency management plugin resolve compatible versions. With Gradle Kotlin DSL, syntax differs slightly, while the BOM and toolchain principles remain identical.
 
-### 4.3. Dự án không dùng Spring Boot
+### 4.3. Projects Not Using Spring Boot
 
-Nếu ứng dụng dùng Spring Framework và Spring LDAP độc lập:
+If the application uses standalone Spring Framework and Spring LDAP:
 
-- Dùng **Spring Data BOM** để quản lý các module Spring Data, bao gồm Spring Data LDAP.
-- Dùng **Spring Framework BOM** để giữ `spring-core`, `spring-context`, `spring-beans` và các module Framework cùng thế hệ.
-- Khai báo phiên bản Spring LDAP theo ma trận tương thích của release tương ứng.
-- Không tự chọn `spring-data-ldap` mới rồi giữ `spring-data-commons` cũ.
+- Use the **Spring Data BOM** to manage Spring Data modules, including Spring Data LDAP.
+- Use the **Spring Framework BOM** to keep `spring-core`, `spring-context`, `spring-beans`, and Framework modules aligned.
+- Declare the Spring LDAP version matching the release's compatibility matrix.
+- Never bump `spring-data-ldap` while leaving `spring-data-commons` on an older version.
 
-Ví dụ dependency management Maven:
+Maven dependency management example:
 
 ```xml
 <dependencyManagement>
@@ -334,27 +334,27 @@ Ví dụ dependency management Maven:
 </dependencies>
 ```
 
-Đây là ví dụ quản lý phiên bản ở một đích tham khảo cụ thể. Dự án độc lập cần kiểm tra **Spring Framework baseline** của release Spring Data/Spring LDAP đã chọn trước khi sử dụng cấu hình này.
+This illustrates version management for a specific reference target. Standalone projects must verify the **Spring Framework baseline** required by their chosen Spring Data/Spring LDAP releases before adopting this configuration.
 
-## 5. Nâng cấp JDK đồng bộ giữa build và runtime
+## 5. Aligning JDK Upgrades Between Build and Runtime
 
-### 5.1. Phân biệt JDK build và JDK runtime
+### 5.1. Separating Build JDK and Runtime JDK
 
-Một ứng dụng có thể được compile bằng JDK 25 nhưng chạy trên runtime image JDK 17 nếu bytecode/API mục tiêu vẫn tương thích. Ngược lại, build thành công bằng JDK mới **không bảo đảm** runtime image cũ có đủ module, provider hoặc TLS behavior.
+An application can be compiled with JDK 25 yet run on a JDK 17 runtime image if target bytecode/APIs remain compatible. Conversely, compiling cleanly on a newer JDK **does not guarantee** an older runtime image has the expected modules, providers, or TLS behavior.
 
-Kiểm tra cả ba lớp:
+Check all three layers:
 
-| Lớp | Câu hỏi |
+| Layer | Question |
 | --- | --- |
-| Compiler | Source/bytecode target là phiên bản Java nào? |
-| Build tool | Maven/Gradle đang chạy bằng JDK nào? |
-| Runtime | Container/VM production dùng JRE/JDK nào? |
+| Compiler | What Java version is the source/bytecode target? |
+| Build tool | Which JDK runs Maven/Gradle? |
+| Runtime | Which JRE/JDK runs in production containers/VMs? |
 
-Với Spring Boot 4.2, Java 17 là baseline. Khi chọn 21 hoặc 25, hãy kiểm tra vendor support, container image, agent giám sát, thư viện LDAP bên ngoài và policy của tổ chức.
+With Spring Boot 4.2, Java 17 is the baseline. When picking 21 or 25, verify vendor support, container images, monitoring agents, third-party LDAP libraries, and organizational policy.
 
-### 5.2. Cấu hình Maven compiler release
+### 5.2. Configuring Maven Compiler Release
 
-Nếu dự án không dùng Boot parent, có thể đặt:
+If the project does not inherit from Boot parent, you can set:
 
 ```xml
 <properties>
@@ -363,9 +363,9 @@ Nếu dự án không dùng Boot parent, có thể đặt:
 </properties>
 ```
 
-`--release` giới hạn API Java mà compiler cho phép dùng theo release mục tiêu. Nó hữu ích hơn việc chỉ đặt `source` và `target`, nhưng **không thay thế** việc kiểm thử trên đúng runtime.
+`--release` restricts usable Java APIs to the target release. It is better than merely setting `source` and `target`, though **it does not replace** testing on the actual runtime.
 
-### 5.3. Cấu hình Gradle Java Toolchain
+### 5.3. Configuring Gradle Java Toolchains
 
 ```groovy
 java {
@@ -375,11 +375,11 @@ java {
 }
 ```
 
-Toolchain giúp build nhất quán trên máy developer và CI. Cần xác minh runner có thể tải hoặc đã cài đúng JDK, và container production cũng chạy đúng phiên bản dự kiến.
+Toolchains enforce consistent builds across developer laptops and CI. Ensure CI runners have or can download the right JDK, and production containers run the intended version.
 
-### 5.4. JNDI vẫn dùng namespace javax.naming
+### 5.4. JNDI Still Uses the `javax.naming` Namespace
 
-Spring LDAP sử dụng JNDI của JDK, ví dụ:
+Spring LDAP uses JDK JNDI, for example:
 
 ```java
 import javax.naming.Name;
@@ -388,54 +388,54 @@ import javax.naming.directory.Attributes;
 import javax.naming.ldap.LdapName;
 ```
 
-Không đổi những import này thành namespace `jakarta.naming` chỉ vì dự án nâng Spring Framework hoặc Spring Boot. JNDI thuộc Java SE, không phải một API Servlet/JPA được chuyển namespace theo cách tương tự.
+Do not rewrite these imports to `jakarta.naming` merely because you upgraded Spring Framework or Spring Boot. JNDI is part of Java SE, not a Servlet/JPA API that migrated namespaces in the same way.
 
-Nếu dùng `module-info.java`, kiểm tra module `java.naming`; nếu tạo runtime image tối giản bằng `jlink`, kiểm tra thêm LDAP provider module `jdk.naming.ldap` và các module TLS/crypto cần thiết. Không loại bỏ module chỉ vì ứng dụng compile thành công trên JDK đầy đủ.
+If using `module-info.java`, verify `java.naming`; if building minimal runtime images with `jlink`, also include the LDAP provider module `jdk.naming.ldap` and required TLS/crypto modules. Never strip modules just because the app compiles on a full JDK.
 
-## 6. Những thay đổi Spring LDAP cần rà soát
+## 6. Spring LDAP Changes to Review
 
-Đọc tài liệu **What's New**, release notes và upgrade notes của tất cả phiên bản bị bỏ qua. Nếu nâng qua nhiều thế hệ, không chỉ đọc release note của bản đích.
+Read the **What's New**, release notes, and upgrade notes for every skipped version. When jumping across multiple generations, do not read only the final target release notes.
 
-### 6.1. Validation của AttributeSchema trong Spring LDAP 4.2
+### 6.1. `AttributeSchema` Validation in Spring LDAP 4.2
 
-Spring LDAP 4.2 bổ sung validation cho `AttributeSchema`: tên LDAP attribute phải chuyển đổi được thành một **Java identifier hợp lệ** trong ngữ cảnh schema API.
+Spring LDAP 4.2 adds validation for `AttributeSchema`: LDAP attribute names must convert into a **valid Java identifier** within the schema API context.
 
-Điều này cần được kiểm tra nếu ứng dụng:
+Check this if your application:
 
-- Khai báo custom attribute schema.
-- Dùng tên attribute tùy biến có dấu gạch ngang, dấu chấm hoặc ký tự không phù hợp với quy tắc Java identifier.
-- Dùng ODM/converter dựa vào metadata attribute.
-- Tạo schema metadata động từ tên attribute lấy trong cấu hình.
+- Declares custom attribute schemas.
+- Uses custom attribute names containing hyphens, dots, or characters invalid in Java identifiers.
+- Relies on ODM/converters driven by attribute metadata.
+- Generates schema metadata dynamically from configured attribute names.
 
-Không tự đổi tên attribute trong LDAP production chỉ để làm code mới chạy. Hãy xác định API đang validate tên nào, kiểm thử custom mapping, dùng ánh xạ tường minh phù hợp hoặc truy cập bằng `LdapTemplate` khi schema metadata không phù hợp.
+Do not rename attributes in production LDAP just to satisfy new code. Identify which API validates the names, test custom mappings, use explicit mappings where appropriate, or access entries via `LdapTemplate` when schema metadata does not fit.
 
-### 6.2. DirContextAdapter và thao tác với giá trị nhiều trị
+### 6.2. `DirContextAdapter` and Multi-Valued Operations
 
-Spring LDAP 4.2 bổ sung khả năng tùy chỉnh việc `DirContextAdapter` loại bỏ giá trị:
+Spring LDAP 4.2 adds options to customize how `DirContextAdapter` removes attribute values:
 
-- Có trường hợp adapter có thể **remove từng giá trị** của một attribute nhiều trị.
-- Có trường hợp cần **replace toàn bộ attribute** theo matching/schema semantics.
-- `setMayRemoveByValue` cho phép kiểm soát hành vi theo attribute.
+- In some cases the adapter can **remove individual values** from a multi-valued attribute.
+- In others it must **replace the entire attribute** per matching/schema semantics.
+- `setMayRemoveByValue` lets you control behavior per attribute.
 
-Nếu ứng dụng cập nhật `member`, `mail`, `telephoneNumber` hoặc attribute nhiều giá trị khác, hãy kiểm thử:
+If your application updates `member`, `mail`, `telephoneNumber`, or other multi-valued attributes, test:
 
-1. Thêm một giá trị có giữ nguyên các giá trị còn lại không?
-2. Xóa một giá trị có vô tình replace toàn bộ attribute không?
-3. Attribute có equality matching rule phù hợp để remove-by-value không?
-4. Khi hai client cập nhật đồng thời, có bị lost update không?
-5. `groupOfNames.member` có còn ít nhất một giá trị theo schema không?
+1. Does adding one value preserve existing values?
+2. Does removing one value accidentally replace the entire attribute?
+3. Does the attribute have an equality matching rule supporting remove-by-value?
+4. When two clients update concurrently, can lost updates occur?
+5. Does `groupOfNames.member` retain at least one value as required by schema?
 
-Không mặc định đổi collection trong Java rồi gọi update sẽ có semantics giống nhau trên mọi phiên bản.
+Never assume mutating a Java collection and calling update has identical semantics across versions.
 
-### 6.3. LdapClient có thêm điểm mở rộng post-processing
+### 6.3. `LdapClient` Gains a Post-Processing Extension Point
 
-Spring LDAP 4.2 bổ sung `LdapClient.Builder#dirContextPostProcessor` để tùy chỉnh quá trình post-processing `DirContextAdapter`.
+Spring LDAP 4.2 adds `LdapClient.Builder#dirContextPostProcessor` to customize `DirContextAdapter` post-processing.
 
-Nếu ứng dụng dùng `LdapClient`, hãy đọc release notes và kiểm tra custom post-processor, converter, mapping hoặc logic context adapter hiện tại. Đây là khả năng mở rộng mới; không cần thêm code chỉ để nâng cấp nếu ứng dụng không có nhu cầu.
+If your application uses `LdapClient`, review the release notes and check existing custom post-processors, converters, mappings, or context adapter logic. This is an extension hook; there is no need to add code solely for an upgrade if your application does not need it.
 
-### 6.4. Kiểm tra ODM và repository
+### 6.4. Checking ODM and Repositories
 
-Với entity:
+Given an entity:
 
 ```java
 @Entry(
@@ -457,36 +457,36 @@ public class PersonEntry {
 }
 ```
 
-Hãy xác minh:
+Verify:
 
-- `@Id Name dn` vẫn được populate đúng, nhất là DN tương đối/đầy đủ theo base.
-- `@Entry.base` và `ContextSource.base` không bị cộng hai lần.
-- Attribute có tên khác property Java vẫn được ánh xạ đúng.
-- Multi-valued attribute có converter phù hợp.
-- Custom `ContextMapper`/`AttributesMapper` không phụ thuộc implementation detail.
-- Repository derived query vẫn tạo filter đúng.
-- Query custom không làm mất filter điều kiện bắt buộc.
-- Rename/move không làm cache hoặc object đã load giữ DN cũ.
+- `@Id Name dn` still populates properly, especially relative vs. full DNs against the base.
+- `@Entry.base` and `ContextSource.base` are not concatenated twice.
+- Attributes whose LDAP names differ from Java property names map properly.
+- Multi-valued attributes have appropriate converters.
+- Custom `ContextMapper`/`AttributesMapper` implementations do not depend on internal implementation details.
+- Repository derived queries still generate accurate filters.
+- Custom queries do not drop mandatory filter conditions.
+- Renames/moves do not leave caches or loaded objects holding stale DNs.
 
-Không dùng một test repository đơn giản để kết luận tất cả thao tác ODM đã tương thích. Cần kiểm tra cả read, create, modify, rename và delete theo schema thực.
+Never rely on one simple repository test to conclude all ODM operations remain compatible. Test reads, creates, modifies, renames, and deletes against the real schema.
 
-## 7. Security advisory cần xử lý trong quá trình nâng cấp
+## 7. Security Advisories to Address During Upgrade
 
-Nâng cấp thư viện LDAP cần đối chiếu advisory bảo mật của **đúng artifact và đúng nhánh phiên bản**. Ba advisory dưới đây đặc biệt liên quan đến Spring LDAP.
+Upgrading LDAP libraries requires checking security advisories for the **exact artifacts and version branches**. Three advisories below are especially relevant to Spring LDAP.
 
-### 7.1. CVE-2026-41720: xác thực có thể bị bypass bằng mật khẩu rỗng
+### 7.1. CVE-2026-41720: Authentication Bypass via Empty Password
 
-Spring LDAP trong các phiên bản bị ảnh hưởng không từ chối bind có username/DN không rỗng nhưng password rỗng hoặc null. Theo RFC 4513, đây là **unauthenticated simple bind**; server cho phép kiểu bind này có thể trả thành công nhưng trạng thái authorization là anonymous.
+Affected versions of Spring LDAP fail to reject binds with a non-empty username/DN and an empty or null password. Per RFC 4513, this is an **unauthenticated simple bind**; servers permitting it can return success while granting only anonymous authorization state.
 
-| Nhánh bị ảnh hưởng theo advisory | Phiên bản sửa |
+| Affected Branch per Advisory | Fixed Version |
 | --- | --- |
-| Spring LDAP 4.0.0–4.0.3 | 4.0.4 trở lên trong nhánh được sửa |
-| Spring LDAP 3.3.0–3.3.7 | 3.3.8 trở lên trong nhánh được sửa |
+| Spring LDAP 4.0.0–4.0.3 | 4.0.4 or newer in fixed line |
+| Spring LDAP 3.3.0–3.3.7 | 3.3.8 or newer in fixed line |
 | Spring LDAP 3.2.0–3.2.17 | 3.2.18 (Enterprise Support) |
-| Spring LDAP 2.4.4 trở xuống | 2.4.5 (Enterprise Support) |
-| Dòng 4.1 | Bản 4.1.0 đã có thay đổi khắc phục theo công bố phát hành |
+| Spring LDAP 2.4.4 and earlier | 2.4.5 (Enterprise Support) |
+| 4.1 line | 4.1.0 included the fix per release announcement |
 
-Dù dùng phiên bản đã sửa, ứng dụng vẫn nên **từ chối password null/rỗng trước khi gọi authenticate hoặc bind**:
+Even on patched versions, applications should **reject null/empty passwords before calling `authenticate` or `bind`**:
 
 ```java
 public boolean authenticate(String loginId, String password) {
@@ -504,23 +504,23 @@ public boolean authenticate(String loginId, String password) {
 }
 ```
 
-Kiểm thử ít nhất ba trường hợp: password đúng, password sai và password rỗng/null. Không chỉ mock phương thức; cần kiểm thử với LDAP server test để xác minh semantics bind.
+Test at least three cases: valid password, wrong password, and empty/null password. Do not merely mock the method; test against an actual test LDAP server to verify bind semantics.
 
-### 7.2. CVE-2026-59367: embedded test LDAP server mở trên mọi network interface
+### 7.2. CVE-2026-59367: Embedded Test LDAP Server Listening on All Network Interfaces
 
-Advisory này ảnh hưởng artifact **`spring-ldap-test`**. `EmbeddedLdapServer` trong các phiên bản bị ảnh hưởng lắng nghe trên mọi network interface và dùng credential quản trị cố định được biết công khai. Người có thể kết nối đến cổng đó có thể đọc, thêm, sửa hoặc xóa entry trong directory test.
+This advisory affects **`spring-ldap-test`**. `EmbeddedLdapServer` in affected versions listens on all network interfaces using publicly known hardcoded admin credentials. Anyone able to reach that port can read, add, modify, or delete entries in the test directory.
 
-Các phiên bản bị ảnh hưởng được Spring công bố gồm:
+Affected versions published by Spring:
 
 - Spring LDAP 4.1.0–4.1.2.
 - Spring LDAP 4.0.0–4.0.6.
 - Spring LDAP 3.3.0–3.3.9.
 - Spring LDAP 3.2.0–3.2.19.
-- Spring LDAP 2.4.6 và các bản cũ hơn.
+- Spring LDAP 2.4.6 and earlier.
 
-Các bản sửa tương ứng:
+Corresponding fixes:
 
-| Nhánh | Phiên bản sửa |
+| Branch | Fixed Version |
 | --- | --- |
 | 4.1.x | 4.1.3 |
 | 4.0.x | 4.0.7 |
@@ -528,32 +528,32 @@ Các bản sửa tương ứng:
 | 3.2.x | 3.2.20 (Enterprise Support) |
 | 2.4.x | 2.4.7 (Enterprise Support) |
 
-Đây là rủi ro của **test fixture**, không phải khẳng định mọi kết nối tới LDAP server production đều bị ảnh hưởng. Tuy nhiên, test server trên shared CI runner, container có published port hoặc mạng development dùng chung có thể bị truy cập ngoài ý muốn.
+This is a **test fixture** risk, not a claim that production LDAP connections are exposed. Still, test servers on shared CI runners, containers with published ports, or shared development networks can be accessed unintentionally.
 
-Khi nâng cấp:
+When upgrading:
 
-1. Kiểm tra version của `spring-ldap-test` trong **testRuntimeClasspath**, không chỉ runtime.
-2. Nâng lên bản đã sửa của nhánh đang dùng hoặc một nhánh stable mới hơn.
-3. Không expose port LDAP test ra mạng không tin cậy.
-4. Dùng network isolation và dữ liệu giả cho fixture.
-5. Không sử dụng embedded test server như directory production.
+1. Check the `spring-ldap-test` version in **`testRuntimeClasspath`**, not just runtime.
+2. Upgrade to the fixed release of your branch or a newer stable branch.
+3. Never expose test LDAP ports to untrusted networks.
+4. Use network isolation and dummy data for fixtures.
+5. Never use an embedded test server as a production directory.
 
-### 7.3. CVE-2026-59368: LdapQueryBuilder có thể bỏ filter cũ
+### 7.3. CVE-2026-59368: `LdapQueryBuilder` May Drop the Original Filter
 
-Trong các phiên bản bị ảnh hưởng, khi tạo builder từ một `LdapQuery` bằng `fromQuery(...)` rồi chỉ định filter mới, filter ban đầu có thể bị **loại bỏ âm thầm**. Điều này có thể làm truy vấn rộng hơn dự kiến và bỏ qua một điều kiện lọc quan trọng.
+In affected versions, creating a builder from an existing `LdapQuery` via `fromQuery(...)` and then specifying a new filter can **silently drop** the original filter. This can make queries broader than intended and bypass an important filtering condition.
 
-Các nhánh bị ảnh hưởng và bản sửa:
+Affected branches and fixes:
 
-| Nhánh | Phiên bản sửa |
+| Branch | Fixed Version |
 | --- | --- |
 | 4.1.x | 4.1.3 |
 | 4.0.x | 4.0.7 |
 | 3.3.x | 3.3.10 |
 | 3.2.x | 3.2.20 |
 
-Trong các bản sửa, việc thêm filter mới lên builder tạo bằng `fromQuery(LdapQuery)` sẽ bị từ chối bằng `IllegalStateException` thay vì âm thầm thay filter. API `fromQuery(...)` cũng được deprecate để chuyển sang `withQuery(...)`.
+In fixed versions, adding a new filter to a builder created via `fromQuery(LdapQuery)` is rejected with `IllegalStateException` instead of silently replacing the filter. `fromQuery(...)` is also deprecated in favor of `withQuery(...)`.
 
-Ví dụ, khi muốn tạo query mới từ các thuộc tính query cũ nhưng **đặt một filter mới**, hãy dùng API mới và viết rõ filter cuối cùng:
+For example, when creating a new query from an existing query's settings while **supplying a new filter**, use the new API and write the full final filter explicitly:
 
 ```java
 LdapQuery baseQuery = query()
@@ -572,23 +572,23 @@ LdapQuery byEmail = LdapQueryBuilder
     .build();
 ```
 
-`withQuery(...)` sao chép các thành phần của query nguồn **ngoại trừ filter**. Vì vậy ví dụ trên chủ động đưa điều kiện `objectClass` trở lại filter mới. Nếu mục tiêu là giữ nguyên filter nguồn và thêm điều kiện, hãy kết hợp filter cũ một cách tường minh thay vì giả định builder tự giữ lại nó.
+`withQuery(...)` copies the source query's properties **except its filter**. That is why the example explicitly includes `objectClass` again in the new filter. If your goal is to keep the original filter and append conditions, combine the old filter explicitly instead of assuming the builder preserves it.
 
-**Việc cần làm khi nâng cấp:** tìm mọi chỗ gọi `LdapQueryBuilder.fromQuery(...)`, đọc lại filter cuối cùng và thêm test khẳng định điều kiện tenant/OU/objectClass/authorization không bị bỏ.
+**Action during upgrade:** find every call to `LdapQueryBuilder.fromQuery(...)`, review the final filter, and add tests asserting that tenant/OU/objectClass/authorization constraints are preserved.
 
-### 7.4. Ma trận bảo mật khi đánh giá version
+### 7.4. Security Matrix When Evaluating Versions
 
-Tại thời điểm bài học, Spring LDAP 4.2.0 là stable hiện hành và nằm ngoài các dải phiên bản bị ảnh hưởng nêu trong ba advisory trên. Nếu phải duy trì nhánh cũ, không chỉ so sánh version số lớn/nhỏ; cần dùng **bản sửa tương ứng của chính nhánh đó** hoặc kế hoạch nâng cấp có hỗ trợ.
+At the time of this lesson, Spring LDAP 4.2.0 is the current stable release and lies outside the affected ranges listed in the three advisories above. If maintaining an older branch, do not simply compare major/minor numbers; use the **patched release of that exact branch** or a supported upgrade plan.
 
-Đừng dùng một bảng CVE tĩnh thay cho kiểm tra advisory mới nhất khi phát hành. Trước mỗi release, kiểm tra Spring Security Advisories và dependency scanner cho toàn bộ dependency tree, kể cả test scope.
+Never rely on a static CVE table instead of checking the latest advisories at release time. Before every release, check Spring Security Advisories and run dependency scanners across the entire dependency tree, including test scope.
 
-## 8. Cấu hình LDAPS/TLS sau khi nâng cấp Spring Boot
+## 8. Configuring LDAPS/TLS After Upgrading Spring Boot
 
-Spring Boot 4.2 bổ sung hỗ trợ **SSL bundle cho LDAP** trên auto-configured `LdapContextSource`. Đây là cách gom trust material vào cấu hình có tên, dùng lại được và không cần tự tạo trust manager chấp nhận mọi chứng chỉ.
+Spring Boot 4.2 adds **SSL bundle support for LDAP** on auto-configured `LdapContextSource`. This groups trust material into named, reusable configuration without writing permissive trust managers.
 
-### 8.1. Cấu hình truststore bằng SSL bundle
+### 8.1. Configuring a Truststore with an SSL Bundle
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ```yaml
 spring:
@@ -610,176 +610,176 @@ spring:
       bundle: "ldap-client"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `spring.ssl.bundle.jks.ldap-client` định nghĩa trust material tên `ldap-client`.
-- `truststore.location` trỏ đến truststore có CA/certificate cần thiết.
-- `spring.ldap.ssl.bundle` gắn bundle với LDAP client auto-configuration.
-- `ldaps://` dùng TLS ngay khi mở kết nối.
-- Password bind và truststore được đưa từ secret/environment, không commit vào repository.
+- `spring.ssl.bundle.jks.ldap-client` defines trust material named `ldap-client`.
+- `truststore.location` points to the truststore containing required CAs/certificates.
+- `spring.ldap.ssl.bundle` binds that bundle to the auto-configured LDAP client.
+- `ldaps://` uses TLS from connection start.
+- Bind and truststore passwords come from secrets/environment, never committed to the repository.
 
-Nếu chỉ dùng trust material mặc định của platform, Spring Boot cũng có property `spring.ldap.ssl.enabled=true`. Dù chọn cách nào, vẫn cần xác minh hostname, certificate chain và chính sách TLS của server.
+If relying solely on platform default trust material, Spring Boot also offers `spring.ldap.ssl.enabled=true`. Either way, verify hostnames, certificate chains, and the server's TLS policy.
 
-### 8.2. LDAPS và StartTLS không phải cùng một cấu hình
+### 8.2. LDAPS and StartTLS Are Not the Same Configuration
 
-| Cơ chế | Đặc điểm | Cách cấu hình |
+| Mechanism | Characteristics | How to Configure |
 | --- | --- | --- |
-| LDAPS | TLS ngay từ đầu trên endpoint `ldaps://` | `spring.ldap.ssl.bundle` hoặc `spring.ldap.ssl.enabled` trên auto-configured context source |
-| StartTLS | Mở LDAP rồi nâng cấp kết nối lên TLS | `DirContextAuthenticationStrategy` như `DefaultTlsDirContextAuthenticationStrategy` và SSL socket factory phù hợp |
+| LDAPS | TLS from connection start on `ldaps://` endpoints | `spring.ldap.ssl.bundle` or `spring.ldap.ssl.enabled` on auto-configured `ContextSource` |
+| StartTLS | Opens LDAP then upgrades connection to TLS | `DirContextAuthenticationStrategy` such as `DefaultTlsDirContextAuthenticationStrategy` and an appropriate SSL socket factory |
 
-SSL bundle LDAP của Boot áp dụng cho kết nối **LDAPS**. Không dùng nó như cấu hình StartTLS và không trộn `ldap://` với property SSL bundle dành cho LDAPS trong cùng danh sách URL.
+Boot's LDAP SSL bundle applies to **LDAPS** connections. Do not treat it as StartTLS configuration, and never mix `ldap://` with an LDAPS SSL bundle property in the same URL list.
 
-### 8.3. Nếu tự khai báo ContextSource
+### 8.3. If Defining a Custom `ContextSource`
 
-Các property SSL bundle ở trên áp dụng cho **auto-configured `LdapContextSource`**. Nếu ứng dụng tự tạo `LdapContextSource`, `PooledContextSource` hoặc `ContextSource` tùy chỉnh, phải cấu hình TLS cho bean đó theo cách phù hợp.
+The SSL bundle properties above apply to **auto-configured `LdapContextSource`**. If the app creates its own `LdapContextSource`, `PooledContextSource`, or custom `ContextSource`, configure TLS on that bean appropriately.
 
-Khi thay auto-configured context source, kiểm tra:
+When replacing the auto-configured `ContextSource`, check:
 
-- Bean tùy chỉnh có được đánh dấu `@Primary` nếu cần không?
-- `LdapTemplate` có đang dùng đúng `ContextSource` không?
-- URL, base DN, bind principal và credential có được truyền đúng không?
-- Pool có đóng/release context đúng không?
-- Truststore và hostname verification có còn được bật không?
+- Is the custom bean marked `@Primary` if needed?
+- Does `LdapTemplate` use the intended `ContextSource`?
+- Are URL, base DN, bind principal, and credentials wired correctly?
+- Does the pool close/release contexts cleanly?
+- Are truststore and hostname verification still enforced?
 
-Không tắt kiểm tra certificate hoặc chuyển sang `ldap://` chỉ để khắc phục lỗi sau nâng cấp.
+Never disable certificate verification or fall back to `ldap://` just to work around a post-upgrade error.
 
-## 9. Quy trình nâng cấp có kiểm soát
+## 9. Controlled Upgrade Process
 
-Nên tách công việc thành những thay đổi có thể kiểm tra và quy trách nhiệm rõ.
+Break the work into verifiable changes with clear ownership.
 
-### Bước 1: Đóng băng baseline
+### Step 1: Freeze Baseline
 
-- Chạy test suite hiện tại và lưu kết quả.
-- Ghi dependency tree/effective POM.
-- Ghi JDK build/runtime.
-- Lưu fixture LDIF giả và các truy vấn quan trọng.
-- Export/backup dữ liệu theo quy trình vận hành trước các thay đổi có thể ảnh hưởng dữ liệu LDAP.
-- Xác nhận rollback artifact và image cũ vẫn còn.
+- Run the current test suite and save results.
+- Record the dependency tree / effective POM.
+- Record build/runtime JDK versions.
+- Save dummy LDIF fixtures and key queries.
+- Export/back up data per operations policy before changes that could affect LDAP data.
+- Confirm old rollback artifacts and images remain available.
 
-### Bước 2: Chọn target matrix
+### Step 2: Choose the Target Matrix
 
-Quyết định rõ:
+Decide explicitly:
 
-- Có nâng Spring Boot lên 4.2.0 không?
-- Nếu chưa nâng Boot, Spring Data/Spring LDAP sẽ dùng nhánh nào được BOM hiện tại hỗ trợ?
-- JDK mục tiêu là 21 hay 25?
-- Có dùng Spring Data repository, ODM, `LdapTemplate`, `LdapClient`, LDIF hay test server không?
-- Có dependency bên ngoài phụ thuộc vào Spring Framework/JNDI không?
+- Are you upgrading Spring Boot to 4.2.0?
+- If staying on an earlier Boot version, which Spring Data/Spring LDAP line does its BOM support?
+- Is the target JDK 21 or 25?
+- Does the app use Spring Data repositories, ODM, `LdapTemplate`, `LdapClient`, LDIF, or the test server?
+- Do third-party dependencies rely on Spring Framework/JNDI?
 
-Ghi version mục tiêu trong một tài liệu release hoặc pull request. Tránh để mỗi developer tự override một module theo ý mình.
+Document target versions in a release doc or pull request. Avoid letting individual developers override modules ad hoc.
 
-### Bước 3: Nâng JDK và build tool
+### Step 3: Upgrade JDK and Build Tools
 
-- Cập nhật JDK cài trên CI.
-- Cập nhật Maven/Gradle wrapper đến version được Boot hỗ trợ.
-- Cấu hình compiler release/toolchain.
-- Cập nhật base image của build và runtime.
-- Chạy build với JDK mục tiêu trước khi thay đổi LDAP behavior nếu kiến trúc cho phép tách giai đoạn.
+- Update JDK installed on CI.
+- Update Maven/Gradle wrapper to a Boot-supported version.
+- Configure compiler release/toolchains.
+- Update build and runtime container base images.
+- Run a build on the target JDK before changing LDAP behavior if architecture permits staging.
 
-Mục đích là phân biệt lỗi do JDK/build tool với lỗi do Spring dependency.
+This separates JDK/build-tool failures from Spring dependency issues.
 
-### Bước 4: Nâng Spring Boot/BOM và Spring Data LDAP
+### Step 4: Upgrade Spring Boot/BOM and Spring Data LDAP
 
-Nếu dùng Boot, ưu tiên đổi **Boot version** và để BOM quản lý các module Spring. Nếu dự án standalone, import Spring Data BOM và Spring Framework BOM tương thích rồi chỉ định Spring LDAP version đúng ma trận.
+With Boot, update the **Boot version** first and let the BOM manage Spring modules. For standalone projects, import compatible Spring Data and Spring Framework BOMs and pin the Spring LDAP version matching the matrix.
 
-Sau khi đổi:
+After changing versions:
 
-- Xóa các version override không còn cần.
-- Chạy dependency tree.
-- Xác nhận chỉ còn một thế hệ Spring Framework.
-- Kiểm tra `spring-data-commons`, `spring-data-ldap`, `spring-ldap-core`, `spring-ldap-odm` và `spring-ldap-test`.
-- Xác nhận artifact test không bị giữ ở phiên bản cũ.
+- Remove obsolete version overrides.
+- Inspect the dependency tree.
+- Confirm only one generation of Spring Framework is present.
+- Inspect `spring-data-commons`, `spring-data-ldap`, `spring-ldap-core`, `spring-ldap-odm`, and `spring-ldap-test`.
+- Confirm test artifacts are not stuck on an older version.
 
-### Bước 5: Sửa code và cấu hình bị ảnh hưởng
+### Step 5: Fix Affected Code and Configuration
 
-Tập trung vào:
+Focus on:
 
-- `LdapQueryBuilder.fromQuery(...)` và filter có thể bị mất.
-- Empty/null password trước bind.
-- Custom `AttributeSchema` và custom LDAP attribute names.
+- `LdapQueryBuilder.fromQuery(...)` and potentially dropped filters.
+- Empty/null password checks before bind.
+- Custom `AttributeSchema` and custom LDAP attribute names.
 - ODM converters, `@Attribute`, `@Id`, multi-valued attributes.
-- `DirContextAdapter` và cách remove/replace giá trị.
-- TLS/SSL bundle hoặc StartTLS.
-- ContextSource tùy chỉnh và connection pool.
-- Test fixture embedded LDAP server.
+- `DirContextAdapter` and value removal/replacement semantics.
+- TLS/SSL bundles or StartTLS.
+- Custom `ContextSource` and connection pools.
+- Embedded LDAP server test fixtures.
 
-Không refactor toàn bộ repository chỉ để dùng API mới nếu API cũ vẫn được hỗ trợ và không nằm trong vấn đề tương thích. Sửa đúng điểm bị ảnh hưởng rồi kiểm thử.
+Avoid refactoring entire repositories just to adopt newer APIs when existing APIs remain supported and unaffected. Fix impacted spots and test thoroughly.
 
-### Bước 6: Chạy kiểm thử theo tầng
+### Step 6: Run Layered Tests
 
-1. Compile và unit tests.
-2. Context startup tests: bean, auto-configuration, repository scanning.
-3. LDAP integration tests: bind/search/modify/rename/delete trên server thử nghiệm.
-4. TLS tests: CA đúng/sai, hostname, LDAPS và StartTLS nếu dùng.
-5. Authorization tests: ACL, group membership, primary group và cache.
-6. Security regression tests: empty password và filter preservation.
-7. Runtime tests trên JDK/container thực tế.
+1. Compile and unit tests.
+2. Context startup tests: beans, auto-configuration, repository scanning.
+3. LDAP integration tests: bind/search/modify/rename/delete against a test server.
+4. TLS tests: valid/invalid CA, hostname, LDAPS, and StartTLS if used.
+5. Authorization tests: ACLs, group membership, primary group, and caches.
+6. Security regression tests: empty passwords and filter preservation.
+7. Runtime tests inside the actual JDK/container image.
 
-### Bước 7: Triển khai staging/canary
+### Step 7: Staging/Canary Rollout
 
-- Dùng cùng loại LDAP server/schema/ACL với production.
-- So sánh kết quả truy vấn giữa phiên bản cũ và mới bằng dữ liệu test hoặc shadow read được phê duyệt.
-- Theo dõi lỗi bind, timeout, referral, search, mapping và TLS.
-- Chỉ tăng traffic sau khi xác nhận kết quả đúng.
-- Giữ artifact/container image cũ để rollback nhanh.
+- Use the same LDAP server product/schema/ACLs as production.
+- Compare query results between old and new versions using test data or approved shadow reads.
+- Monitor bind errors, timeouts, referrals, searches, mapping, and TLS.
+- Ramp traffic only after confirming accurate results.
+- Keep old artifacts/container images ready for fast rollback.
 
-### Bước 8: Hoàn tất và ghi nhận
+### Step 8: Finalize and Document
 
-- Cập nhật version matrix thực tế.
-- Ghi những thay đổi API/configuration đã thực hiện.
-- Ghi kết quả test, security scan và trạng thái rollback.
-- Xác nhận team vận hành biết JDK/runtime image mới.
-- Theo dõi advisory mới sau phát hành.
+- Update the actual version matrix.
+- Document API/configuration changes made.
+- Record test outcomes, security scan results, and rollback readiness.
+- Confirm operations teams are aware of the new JDK/runtime image.
+- Keep monitoring post-release security advisories.
 
-## 10. Bộ kiểm thử hồi quy dành riêng cho Spring Data LDAP
+## 10. Regression Test Suite Specific to Spring Data LDAP
 
-Nâng cấp chỉ compile thành công chưa đủ. Hãy kiểm tra hành vi thực tế trên directory server có schema/ACL tương tự production.
+Compiling cleanly after an upgrade is not enough. Verify real behavior against a directory server with production-like schema and ACLs.
 
-### 10.1. Kiểm thử JDK và JNDI
+### 10.1. JDK and JNDI Checks
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Chạy app bằng JDK mục tiêu | JVM khởi động, module JNDI/LDAP provider có mặt |
-| Build bằng toolchain khác runtime | Bytecode/API mục tiêu tương thích runtime |
-| `java.naming` trong custom runtime | JNDI API có thể được load |
-| `jdk.naming.ldap` trong jlink image | LDAP provider có thể được tìm thấy |
-| TLS handshake trên JDK mới | Certificate, protocol, cipher và hostname đúng |
-| Đổi CA/truststore | Client từ chối certificate không tin cậy |
-| Referral/pooling | Context được release, connection không bị leak |
+| Run app on target JDK | JVM boots; JNDI/LDAP provider modules are present |
+| Build toolchain differs from runtime | Target bytecode/APIs remain runtime-compatible |
+| `java.naming` in custom runtime | JNDI APIs load cleanly |
+| `jdk.naming.ldap` in jlink image | LDAP provider can be located |
+| TLS handshake on new JDK | Certificates, protocols, ciphers, and hostname match |
+| Swap CA/truststore | Client rejects untrusted certificates |
+| Referrals/pooling | Contexts close cleanly; no connection leaks |
 
-### 10.2. Kiểm thử Spring Data repository và ODM
+### 10.2. Spring Data Repository and ODM Checks
 
-| Tình huống | Kết quả cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Repository scanning | Repository interface được tạo đúng |
-| Derived query theo `uid` | Filter và search base đúng |
-| Custom `@Query` | Filter không bị bỏ điều kiện |
-| `@Entry` và `@Id Name` | DN được ánh xạ đúng |
-| `@Attribute` custom name | Attribute được đọc/ghi đúng |
-| Multi-valued attribute | ADD/REMOVE một giá trị không làm mất giá trị khác |
-| Rename/move | DN mới được phản ánh, tham chiếu được đối soát |
-| Attribute không tồn tại | Mapper xử lý đúng null/missing value |
-| Custom converter | Kiểu dữ liệu trước/sau nâng cấp không thay đổi ngoài dự kiến |
-| Case/matching rule | Query vẫn khớp theo server schema thực |
+| Repository scanning | Repository interfaces instantiate cleanly |
+| Derived query by `uid` | Filter and search base are accurate |
+| Custom `@Query` | Filter keeps all required conditions |
+| `@Entry` and `@Id Name` | DN maps properly |
+| Custom `@Attribute` name | Attribute reads/writes properly |
+| Multi-valued attributes | Adding/removing one value preserves remaining values |
+| Rename/move | New DN reflected; references reconciled |
+| Missing attribute | Mapper handles null/missing values cleanly |
+| Custom converters | Data types behave identically pre- and post-upgrade |
+| Case/matching rules | Queries match real server schema rules |
 
-### 10.3. Kiểm thử xác thực và security
+### 10.3. Authentication and Security Checks
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Result |
 | --- | --- |
-| User + password đúng | Bind xác thực thành công |
-| User + password sai | Bị từ chối |
-| User + password rỗng | Ứng dụng từ chối trước khi bind |
-| User + password null | Ứng dụng từ chối trước khi bind |
-| User bị khóa/hết hạn | Theo đúng policy account của hệ thống |
-| Service account bind được nhưng thiếu ACL | Search/modify bị xử lý đúng, không giả định có quyền |
-| Filter builder từ query cũ | Điều kiện bảo mật không bị mất |
-| Group membership | Direct/nested/primary group theo đúng directory |
-| Test server trong CI | Không mở listener ra network không tin cậy |
-| TLS certificate không hợp lệ | Client từ chối, không bỏ qua kiểm tra |
+| User + valid password | Bind authentication succeeds |
+| User + wrong password | Rejected |
+| User + empty password | Application rejects before binding |
+| User + null password | Application rejects before binding |
+| Locked/expired user | Follows system account policy |
+| Service account binds yet lacks ACL | Search/modify handled cleanly without assuming access |
+| Filter builder from existing query | Security conditions preserved |
+| Group membership | Direct/nested/primary groups match directory |
+| CI test server | Does not listen on untrusted networks |
+| Invalid TLS certificate | Client rejects without bypassing checks |
 
-### 10.4. Kiểm thử ghi dữ liệu
+### 10.4. Write Verification Tests
 
-Dùng fixture riêng, ví dụ:
+Use a dedicated fixture, for example:
 
 ```ldif
 dn: dc=example,dc=org
@@ -813,19 +813,19 @@ cn: developers
 member: uid=an.nguyen,ou=people,dc=example,dc=org
 ```
 
-Kiểm thử:
+Tests:
 
-- Thêm một user vào `developers`.
-- Xóa đúng một member và xác nhận member khác vẫn còn.
-- Cập nhật entry có DN Unicode/ký tự đặc biệt.
-- Thử xóa member cuối của `groupOfNames` và xác nhận schema xử lý đúng.
-- Rename/move user và xác minh tham chiếu DN.
-- Thử account chỉ đọc để xác nhận server từ chối modify.
-- Đọc lại dữ liệu sau write, không chỉ tin response từ client.
+- Add a user to `developers`.
+- Remove a single member and confirm remaining members stay intact.
+- Update an entry with a Unicode/special-character DN.
+- Attempt removing the last member of `groupOfNames` and confirm schema handling.
+- Rename/move a user and verify DN references.
+- Test a read-only account to confirm the server rejects modifications.
+- Read back data after writing instead of trusting client responses alone.
 
-Không chạy fixture ghi dữ liệu lên production. Không dùng credential hoặc thông tin người dùng thật trong LDIF kiểm thử.
+Never run write fixtures against production. Never put real credentials or real user data in test LDIFs.
 
-## 11. Kiểm tra bằng công cụ build sau khi thay đổi
+## 11. Build-Tool Verification After Changes
 
 ### 11.1. Maven
 
@@ -836,13 +836,13 @@ mvn dependency:tree \
   -Dincludes=org.springframework.data:*,org.springframework.ldap:*,org.springframework:spring-*
 ```
 
-Nếu cần kiểm tra POM đã resolve:
+To inspect the resolved POM:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Đối chiếu output với ma trận phiên bản đã chọn. `mvn clean verify` phải chạy trên JDK/toolchain dự kiến của CI.
+Cross-check output against your chosen version matrix. `mvn clean verify` must run on the expected CI JDK/toolchain.
 
 ### 11.2. Gradle
 
@@ -860,144 +860,144 @@ mvn help:effective-pom
   --configuration runtimeClasspath
 ```
 
-Kiểm tra thêm `testRuntimeClasspath` để bảo đảm `spring-ldap-test` không bị giữ ở phiên bản bị ảnh hưởng.
+Also inspect `testRuntimeClasspath` to ensure `spring-ldap-test` is not pinned to a vulnerable version.
 
-### 11.3. Kiểm tra source compatibility và runtime image
+### 11.3. Source Compatibility and Runtime Image Checks
 
-Nếu có module Java:
+If using Java modules:
 
 ```java
 module com.example.directory {
     requires java.naming;
-    // Các module ứng dụng và Spring cần thiết khác.
+    // Other required application and Spring modules.
 }
 ```
 
-Nếu build runtime bằng `jlink`, xác minh runtime image chứa module JNDI và LDAP provider cần thiết. Nếu dùng container, chạy smoke test **bên trong image cuối**, không chỉ trên máy developer.
+If building a runtime with `jlink`, verify the runtime image includes JNDI and the LDAP provider module. If using containers, run smoke tests **inside the final image**, not solely on a developer workstation.
 
-## 12. Triển khai, quan sát và rollback
+## 12. Deployment, Observability, and Rollback
 
-### 12.1. Các tín hiệu cần theo dõi
+### 12.1. Signals to Monitor
 
-| Tín hiệu | Điều cần phát hiện |
+| Signal | What to Detect |
 | --- | --- |
-| LDAP connect/bind failures | Sai credential, TLS, DNS hoặc server policy |
-| Search latency/error | Filter/base/scope, ACL, timeout, referral |
-| ODM mapping errors | Custom attribute, converter, schema |
-| Authentication failures | Empty password, bind DN, account lock |
+| LDAP connect/bind failures | Wrong credentials, TLS, DNS, or server policies |
+| Search latency/errors | Filter/base/scope, ACLs, timeouts, referrals |
+| ODM mapping errors | Custom attributes, converters, schemas |
+| Authentication failures | Empty passwords, bind DNs, account locks |
 | Membership lookup differences | `member`, `memberOf`, primary/nested groups |
-| Connection pool usage | Context leak, pool sizing, idle connection |
+| Connection pool usage | Context leaks, pool sizing, idle connections |
 | TLS errors | Certificate expiry, hostname, truststore |
-| Test fixture network exposure | Embedded server lắng nghe ngoài phạm vi cần thiết |
+| Test fixture network exposure | Embedded server listening beyond intended scope |
 
-Log nên có loại thao tác và nhóm lỗi, không chứa bind password, token hoặc full filter chứa dữ liệu cá nhân. Không biến một lần search rỗng do ACL thành “user chắc chắn không thuộc group”.
+Logs should record operation types and error categories without bind passwords, tokens, or full filters containing personal data. Never treat an empty search caused by ACLs as “user definitely does not belong to the group.”
 
-### 12.2. Rollback không chỉ là quay lại JAR
+### 12.2. Rollback Is More Than Reverting a JAR
 
-Nếu bản mới đã thực hiện ghi LDAP hoặc thay schema, rollback artifact không tự khôi phục dữ liệu.
+If the new version already wrote to LDAP or changed schemas, rolling back the artifact does not automatically restore data.
 
-Một kế hoạch rollback cần xác định:
+A rollback plan must clarify:
 
-1. Artifact/container image cũ có sẵn và chạy được trên runtime hiện tại không?
-2. Nếu đổi JDK, image cũ có cần JDK cũ riêng không?
-3. Cấu hình TLS/SSL bundle cũ có còn được hỗ trợ không?
-4. Có thay đổi schema/LDIF/ACL nào trong quá trình nâng cấp không?
-5. Có ghi dữ liệu hoặc thay membership cần đối soát/restore không?
-6. Có cache/token/session chứa DN hoặc authority được tạo bởi phiên bản mới không?
+1. Are the old artifact/container image available and runnable on the current runtime?
+2. If the JDK changed, does the old image require the older JDK?
+3. Are old TLS/SSL bundle configurations still supported?
+4. Were any schema/LDIF/ACL changes applied during the upgrade?
+5. Were any data writes or membership changes made that need reconciliation/restoration?
+6. Do caches/tokens/sessions contain DNs or authorities generated by the new version?
 
-Ưu tiên rollback code/config trước khi thực hiện các thao tác dữ liệu khó đảo ngược. Nếu schema hoặc dữ liệu đã thay đổi, phải dùng kế hoạch phục hồi được kiểm thử, không chỉ redeploy image cũ.
+Prefer rolling back code/config before making hard-to-reverse data changes. If schema or data already changed, follow a tested recovery plan rather than merely redeploying the old image.
 
-## 13. Những lỗi thường gặp khi nâng cấp
+## 13. Common Upgrade Failures
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 | --- | --- | --- |
-| `NoSuchMethodError` sau khi deploy | Spring Data Commons hoặc Framework bị lệch phiên bản | Dùng BOM, kiểm tra dependency tree |
-| `ClassNotFoundException` với JNDI | Runtime image thiếu module Java | Kiểm tra `java.naming` và LDAP provider module |
-| App chạy trên máy dev nhưng fail trong container | Build JDK và runtime JDK khác nhau hoặc truststore thiếu | Test trong image cuối |
-| Repository bean không tạo được | Version Spring Data LDAP/Commons không tương thích hoặc scanning sai | Kiểm tra BOM và `@EnableLdapRepositories` |
-| ODM không ánh xạ custom attribute | Validation/schema/converter thay đổi | Rà soát `AttributeSchema`, `@Attribute` và converter |
-| Search trả nhiều kết quả hơn sau nâng cấp | Filter cũ bị bỏ khi dùng `fromQuery(...)` | Nâng bản sửa, chuyển `withQuery(...)`, test filter cuối |
-| Login thành công với password rỗng | Phiên bản Spring LDAP bị ảnh hưởng hoặc app không validate input | Nâng bản sửa và chặn null/empty password |
-| Test LDAP bị truy cập từ mạng khác | Embedded test server phiên bản bị ảnh hưởng | Nâng `spring-ldap-test`, cô lập network |
-| LDAPS handshake fail | CA/truststore/hostname hoặc SSL bundle chưa cấu hình | Kiểm tra certificate và URL |
-| StartTLS không còn hoạt động | Nhầm StartTLS với SSL bundle dành cho LDAPS | Dùng `DirContextAuthenticationStrategy` và socket factory phù hợp |
-| `memberOf` không xuất hiện | Directory không hỗ trợ, operational attr, ACL hoặc primary group | Kiểm tra server semantics và yêu cầu attribute |
-| Multi-valued attribute bị mất giá trị | ODM/adapter dùng replace thay vì remove-by-value | Kiểm tra `DirContextAdapter` và Modify semantics |
-| Connection pool cạn | Context không được đóng/release hoặc sizing thay đổi | Kiểm tra lifecycle và load test |
-| Rollback app nhưng quyền user vẫn sai | DN/group membership/cache đã bị ghi thay đổi | Đối soát dữ liệu LDAP và invalidation cache |
+| `NoSuchMethodError` after deploy | Spring Data Commons or Framework version mismatch | Use a BOM; inspect dependency tree |
+| `ClassNotFoundException` for JNDI | Runtime image missing Java modules | Check `java.naming` and LDAP provider module |
+| Runs locally but fails in container | Build JDK vs. runtime JDK mismatch or missing truststore | Test inside the final image |
+| Repository bean fails to initialize | Incompatible Spring Data LDAP/Commons versions or bad scanning | Check BOM and `@EnableLdapRepositories` |
+| ODM fails to map custom attribute | Validation/schema/converter changes | Review `AttributeSchema`, `@Attribute`, and converters |
+| Search returns more results after upgrade | Original filter dropped when using `fromQuery(...)` | Upgrade to fixed version, switch to `withQuery(...)`, test final filter |
+| Login succeeds with empty password | Affected Spring LDAP version or missing input validation | Upgrade to fixed version and reject null/empty passwords |
+| Test LDAP accessed from another host | Affected embedded test server version | Upgrade `spring-ldap-test` and isolate network |
+| LDAPS handshake fails | Unconfigured CA/truststore/hostname or SSL bundle | Check certificates and URLs |
+| StartTLS stops working | Confused StartTLS with LDAPS SSL bundle | Use appropriate `DirContextAuthenticationStrategy` and socket factory |
+| `memberOf` missing | Unsupported by directory, operational attribute, ACL, or primary group | Verify server semantics and explicit attribute requests |
+| Multi-valued attribute loses values | ODM/adapter used replace instead of remove-by-value | Inspect `DirContextAdapter` and Modify semantics |
+| Connection pool exhausted | Contexts not closed/released or sizing changed | Check lifecycle and load tests |
+| App rolled back yet user roles stay wrong | DNs/group memberships/caches were mutated | Reconcile LDAP data and invalidate caches |
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Một ứng dụng đang dùng:
+An application currently runs:
 
 ```text
 JDK:               11
 Spring Boot:       2.x
-Spring Data LDAP:  dependency version khai báo riêng
-Spring LDAP:       phiên bản transitive cũ
+Spring Data LDAP:  individually declared dependency version
+Spring LDAP:       older transitive version
 LDAP:              LDAPS, groupOfNames.member
 Build:             Maven
 ```
 
-Nhóm muốn chuẩn bị nâng lên một stack mới có hỗ trợ repository, `LdapTemplate`, JDK LTS và bảo mật mới.
+The team wants to upgrade to a modern stack supporting repositories, `LdapTemplate`, an LTS JDK, and updated security fixes.
 
-**Câu A.** Vì sao không nên chỉ sửa version của `spring-data-ldap` rồi giữ nguyên `spring-data-commons` và Spring Framework?
+**Question A.** Why should you not merely bump `spring-data-ldap` while leaving `spring-data-commons` and Spring Framework unchanged?
 
-**Câu B.** Nếu chọn Spring Boot 4.2.0, JDK tối thiểu là bao nhiêu và nên kiểm tra JDK runtime nào ngoài JDK build?
+**Question B.** If choosing Spring Boot 4.2.0, what is the minimum JDK, and which runtime JDK should you verify beyond the build JDK?
 
-**Câu C.** Nếu dự án dùng Spring Boot BOM, có cần khai báo riêng version cho `spring-ldap-core` và `spring-data-ldap` không?
+**Question C.** If the project uses the Spring Boot BOM, do you need to declare explicit versions for `spring-ldap-core` and `spring-data-ldap`?
 
-**Câu D.** Vì sao phải kiểm tra cả `testRuntimeClasspath` của `spring-ldap-test`?
+**Question D.** Why must you also check `spring-ldap-test` in `testRuntimeClasspath`?
 
-**Câu E.** Một query builder được tạo từ query cũ bằng `fromQuery(...)` rồi đặt filter mới. Rủi ro gì đã được advisory CVE-2026-59368 mô tả?
+**Question E.** A query builder is created from an existing query via `fromQuery(...)` and then given a new filter. What risk did advisory CVE-2026-59368 describe?
 
-**Câu F.** Nếu user nhập password rỗng, vì sao cần chặn ở application dù LDAP server có thể từ chối?
+**Question F.** If a user submits an empty password, why must the application reject it even if the LDAP server might reject it too?
 
-**Câu G.** Boot 4.2 dùng SSL bundle cho `ldaps://`. Có thể dùng cùng property đó để cấu hình StartTLS không?
+**Question G.** Boot 4.2 uses an SSL bundle for `ldaps://`. Can you use that exact property to configure StartTLS?
 
-**Câu H.** Vì sao test `LdapTemplate` bằng mock không đủ để kết luận upgrade thành công?
+**Question H.** Why is mocking `LdapTemplate` insufficient to declare an upgrade successful?
 
-**Câu I.** Nếu rename user đã cập nhật DN nhưng một group vẫn giữ `member` cũ, việc rollback JAR có tự khôi phục membership không?
+**Question I.** If a user rename updated their DN while a group still holds the old `member`, does rolling back the JAR automatically restore group membership?
 
-### Gợi ý đáp án
+### Answer Hints
 
-- **A:** Các module Spring Data/Framework có quan hệ tương thích; lệch phiên bản có thể gây lỗi liên kết binary hoặc khởi tạo repository.
-- **B:** Spring Boot 4.2 yêu cầu Java 17 trở lên; phải kiểm tra JDK trong container/VM production và JDK mà CI thật sự dùng.
-- **C:** Không, nếu BOM quản lý chúng; chỉ override khi có lý do rõ và đã xác minh tương thích.
-- **D:** Vì artifact test cũng có advisory bảo mật riêng; test fixture có thể mở cổng LDAP với credential cố định.
-- **E:** Filter nguồn có thể bị loại âm thầm khi đặt filter mới, khiến điều kiện bảo mật bị mất; dùng bản sửa và `withQuery(...)` với filter cuối được viết rõ.
-- **F:** Simple bind DN không rỗng + password rỗng có thể trở thành unauthenticated bind trên server cho phép, không chứng minh mật khẩu hợp lệ.
-- **G:** Không. SSL bundle LDAP của Boot áp dụng cho LDAPS; StartTLS cần strategy/socket factory phù hợp.
-- **H:** Mock không kiểm tra schema, ACL, TLS, bind, referral, matching rule, replica hoặc server behavior.
-- **I:** Không. Rollback code không tự sửa dữ liệu directory; phải đối soát và phục hồi membership theo kế hoạch riêng.
+- **A:** Spring Data and Framework modules have tight compatibility contracts; version skew causes binary linkage or repository startup failures.
+- **B:** Spring Boot 4.2 requires Java 17 or newer; verify the JDK inside production containers/VMs and the actual JDK used by CI.
+- **C:** No, when managed by the BOM; override only with clear justification and verified compatibility.
+- **D:** Test artifacts also have dedicated security advisories; test fixtures can open an LDAP port with hardcoded credentials.
+- **E:** The original filter can be silently dropped when setting a new filter, losing security constraints; upgrade to a patched version and use `withQuery(...)` with an explicit complete filter.
+- **F:** Simple bind with a non-empty DN and empty password can become an unauthenticated bind on servers allowing it, failing to prove a valid password.
+- **G:** No. Boot's LDAP SSL bundle applies to LDAPS; StartTLS requires an appropriate authentication strategy and socket factory.
+- **H:** Mocks do not test schema, ACLs, TLS, binds, referrals, matching rules, replicas, or actual server behavior.
+- **I:** No. Code rollback does not revert directory data; memberships must be reconciled and restored with a dedicated plan.
 
-## 15. Ghi nhớ cốt lõi
+## 15. Key Takeaways
 
-- **Nâng cấp theo ma trận tương thích**, không theo số phiên bản từng JAR một cách độc lập.
-- Khi dùng Spring Boot, ưu tiên **Boot BOM và starter phù hợp**; với dự án standalone, quản lý Spring Data và Spring Framework bằng BOM tương ứng.
-- **JDK build và runtime phải được kiểm tra riêng**; Spring Boot 4.2 yêu cầu Java 17+, nhưng môi trường production nên chọn JDK LTS có support phù hợp.
-- Khi nâng Spring LDAP, kiểm tra ODM, custom `AttributeSchema`, multi-valued attribute, query builder và connection/TLS configuration.
-- Xử lý advisory **CVE-2026-41720**, **CVE-2026-59367** và **CVE-2026-59368** bằng phiên bản đã sửa của đúng nhánh; vẫn chặn password rỗng và test filter cuối.
-- Kiểm thử bằng directory thật hoặc container test cô lập để xác minh **bind, search, schema, ACL, TLS, group membership và write semantics**.
-- Triển khai theo giai đoạn, quan sát lỗi và chuẩn bị rollback cả **code, runtime, cấu hình và dữ liệu LDAP**.
+- **Upgrade according to a compatibility matrix**, never by isolated JAR version numbers.
+- With Spring Boot, prefer **the Boot BOM and matching starters**; for standalone projects, align Spring Data and Spring Framework via their BOMs.
+- **Verify build and runtime JDKs separately**; Spring Boot 4.2 requires Java 17+, while production should pick a supported LTS JDK.
+- When upgrading Spring LDAP, inspect ODM, custom `AttributeSchema`, multi-valued attributes, query builders, and connection/TLS configuration.
+- Remediate advisories **CVE-2026-41720**, **CVE-2026-59367**, and **CVE-2026-59368** with patched versions on your branch; still block empty passwords and test final filters.
+- Test against a real directory or isolated test container to confirm **bind, search, schema, ACLs, TLS, group membership, and write semantics**.
+- Roll out incrementally, monitor errors, and prepare rollback across **code, runtime, configuration, and LDAP data**.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html) — Java, Spring Framework, Maven và Gradle baseline.
-2. [Spring Boot 4.2 — Working with NoSQL Technologies / LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html) — starter, auto-configuration, `LdapContextSource`, repository và SSL bundle LDAP.
-3. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) — các dependency được Boot BOM quản lý.
-4. [Spring Data LDAP — Dependencies](https://docs.spring.io/spring-data/ldap/reference/data-commons/dependencies.html) — Spring Data BOM và phiên bản Spring Data LDAP.
-5. [Spring Data LDAP — Upgrade Notes](https://docs.spring.io/spring-data/ldap/reference/commons/upgrade.html) — cách đọc upgrade notes theo release.
-6. [Spring LDAP — Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html) — starter, version override và dependency alignment.
-7. [Spring LDAP — What's New](https://docs.spring.io/spring-ldap/reference/whats-new.html) — thay đổi theo release.
-8. [Spring LDAP — API Reference](https://docs.spring.io/spring-ldap/reference/api/java/index.html) — `LdapTemplate`, `LdapClient`, ODM và query APIs.
-9. [Spring Security Advisories — CVE-2026-41720](https://spring.io/security/cve-2026-41720/) — authentication bypass với empty password.
-10. [Spring Security Advisories — CVE-2026-59367](https://spring.io/security/cve-2026-59367/) — embedded test LDAP server dùng credential cố định và lắng nghe mọi network interface.
-11. [Spring Security Advisories — CVE-2026-59368](https://spring.io/security/cve-2026-59368/) — `LdapQueryBuilder` có thể bỏ filter cũ.
-12. [Spring LDAP 2026.06 Releases](https://spring.io/blog/2026/06/08/spring-ldap-releases-2026-06/) — các bản sửa empty-password bind.
-13. [Spring LDAP 4.2.0 Reference](https://docs.spring.io/spring-ldap/reference/) — tài liệu stable và API của dòng 4.2.
-14. [Spring Boot 4.2.0 Release](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/) — phát hành GA và các thay đổi đáng chú ý.
-15. [Oracle Java SE Support Roadmap](https://www.oracle.com/technetwork/java/javase/documentation/eol-135779.html) — các dòng JDK LTS và lịch hỗ trợ của Oracle.
-16. [Oracle Java 25 Release](https://www.oracle.com/news/announcement/oracle-releases-java-25-2025-09-16/) — thông tin LTS của Java 25.
-17. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) và [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — giao thức LDAP và simple bind.
-18. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — schema user/group và attribute.
+1. [Spring Boot 4.2 — System Requirements](https://docs.spring.io/spring-boot/system-requirements.html) — Java, Spring Framework, Maven, and Gradle baselines.
+2. [Spring Boot 4.2 — Working with NoSQL Technologies / LDAP](https://docs.spring.io/spring-boot/reference/data/nosql.html) — starters, auto-configuration, `LdapContextSource`, repositories, and LDAP SSL bundles.
+3. [Spring Boot — Managed Dependency Coordinates](https://docs.spring.io/spring-boot/appendix/dependency-versions/coordinates.html) — dependencies managed by the Boot BOM.
+4. [Spring Data LDAP — Dependencies](https://docs.spring.io/spring-data/ldap/reference/data-commons/dependencies.html) — Spring Data BOM and Spring Data LDAP versions.
+5. [Spring Data LDAP — Upgrade Notes](https://docs.spring.io/spring-data/ldap/reference/commons/upgrade.html) — reading release upgrade notes.
+6. [Spring LDAP — Getting Spring LDAP](https://docs.spring.io/spring-ldap/reference/getting-spring-ldap.html) — starters, version overrides, and dependency alignment.
+7. [Spring LDAP — What's New](https://docs.spring.io/spring-ldap/reference/whats-new.html) — per-release changes.
+8. [Spring LDAP — API Reference](https://docs.spring.io/spring-ldap/reference/api/java/index.html) — `LdapTemplate`, `LdapClient`, ODM, and query APIs.
+9. [Spring Security Advisories — CVE-2026-41720](https://spring.io/security/cve-2026-41720/) — authentication bypass with empty password.
+10. [Spring Security Advisories — CVE-2026-59367](https://spring.io/security/cve-2026-59367/) — embedded test LDAP server using fixed credentials and listening on all network interfaces.
+11. [Spring Security Advisories — CVE-2026-59368](https://spring.io/security/cve-2026-59368/) — `LdapQueryBuilder` may drop existing filters.
+12. [Spring LDAP 2026.06 Releases](https://spring.io/blog/2026/06/08/spring-ldap-releases-2026-06/) — empty-password bind fixes.
+13. [Spring LDAP 4.2.0 Reference](https://docs.spring.io/spring-ldap/reference/) — 4.2 stable reference and API documentation.
+14. [Spring Boot 4.2.0 Release](https://spring.io/blog/2026/11/19/spring-boot-4-2-0-available-now/) — GA release and notable changes.
+15. [Oracle Java SE Support Roadmap](https://www.oracle.com/technetwork/java/javase/documentation/eol-135779.html) — Oracle JDK LTS releases and support timelines.
+16. [Oracle Java 25 Release](https://www.oracle.com/news/announcement/oracle-releases-java-25-2025-09-16/) — Java 25 LTS announcement.
+17. [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511.html) and [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513.html) — LDAP protocol and simple bind.
+18. [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519.html) — user/group schema and attributes.

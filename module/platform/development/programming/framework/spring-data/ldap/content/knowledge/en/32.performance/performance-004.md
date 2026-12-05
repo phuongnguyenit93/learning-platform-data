@@ -1,32 +1,32 @@
-# Đánh giá chi phí wildcard và tìm kiếm toàn cây
+# Evaluating the Cost of Wildcards and Whole-Tree Searches
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring Data LDAP**, ứng dụng Java có thể dùng **LdapRepository** hoặc **LdapTemplate** để truy vấn người dùng, nhóm và các entry phân cấp của directory. Một truy vấn như **(uid=an)** thường có mục tiêu rất hẹp, trong khi **(cn=*an*)** hoặc tìm **SUBTREE** từ gốc toàn directory có thể phải xét rất nhiều entry. Sự khác biệt này ảnh hưởng đến độ trễ API, tài nguyên LDAP server, lưu lượng mạng và khả năng các request khác được phục vụ.
+In **Spring Data LDAP**, a Java application can use **LdapRepository** or **LdapTemplate** to query users, groups, and hierarchical directory entries. A query like **(uid=an)** usually targets a very narrow set, whereas **(cn=*an*)** or a **SUBTREE** search from the root of the entire directory may have to evaluate a huge number of entries. This difference affects API latency, LDAP server resources, network traffic, and the ability to serve other concurrent requests.
 
-Ở chương **Hiệu năng**, bài này hướng dẫn **đánh giá chi phí wildcard và tìm kiếm toàn cây** dựa trên cú pháp LDAP filter, phạm vi tìm kiếm, chỉ mục, độ chọn lọc của điều kiện và cách ánh xạ dữ liệu trong Spring LDAP. Mục tiêu không phải cấm mọi wildcard hay subtree search: cần biết khi nào chúng cần thiết, vì sao chúng có thể đắt và cách đo đạc trước khi tối ưu.
+In the **Performance** chapter, this lesson teaches how to **evaluate the cost of wildcards and whole-tree searches** based on LDAP filter syntax, search scope, indexes, condition selectivity, and how Spring LDAP maps data. The goal is not to ban all wildcards or subtree searches: you need to know when they are necessary, why they can be expensive, and how to measure before optimizing.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **equality**, **presence**, **prefix substring**, **suffix substring** và **contains substring** trong LDAP filter.
-- Phân biệt **SearchScope.OBJECT**, **ONELEVEL** và **SUBTREE**; hiểu vai trò của **base DN**.
-- Giải thích tác động của chỉ mục **eq**, **sub**, **pres**, mức độ chọn lọc và số lượng candidate entries lên chi phí truy vấn.
-- Dùng **LdapQueryBuilder** và **LdapTemplate** để giới hạn phạm vi, thuộc tính trả về, thời gian và số kết quả.
-- Biết khi nào dùng **repository**, khi nào chuyển sang truy vấn LdapTemplate có kiểm soát hiệu năng cụ thể.
-- Đánh giá server-side paging, timeout, giới hạn LDAP server và giới hạn riêng của Active Directory.
-- Lập benchmark có kiểm soát, đo **p95 latency**, lượng entry trả về và ảnh hưởng tới server mà không biến môi trường sản xuất thành nơi thử truy vấn nặng.
+- Distinguish **equality**, **presence**, **prefix substring**, **suffix substring**, and **contains substring** in LDAP filters.
+- Distinguish **SearchScope.OBJECT**, **ONELEVEL**, and **SUBTREE**; understand the role of **base DN**.
+- Explain the impact of **eq**, **sub**, and **pres** indexes, selectivity, and candidate entry count on query cost.
+- Use **LdapQueryBuilder** and **LdapTemplate** to restrict scope, returning attributes, time, and result count.
+- Know when to use a **repository** and when to switch to LdapTemplate queries with explicit performance controls.
+- Evaluate server-side paging, timeouts, LDAP server limits, and Active Directory-specific constraints.
+- Build controlled benchmarks, measuring **p95 latency**, returned entry count, and server impact without turning production into a testbed for heavy queries.
 
-## 1. Hai trục quyết định truy vấn LDAP tốn kém đến đâu
+## 1. Two Axes That Determine How Expensive an LDAP Query Is
 
-Một yêu cầu LDAP search tối thiểu có:
+A minimal LDAP search request specifies:
 
-1. **Search base**: bắt đầu tìm tại DN nào?
-2. **Search scope**: chỉ xét entry gốc, các entry con trực tiếp hay toàn bộ cây con?
-3. **Filter**: entry nào phải đáp ứng điều kiện?
-4. **Attributes to return**: cần đọc những thuộc tính nào?
-5. **Giới hạn**: kết quả tối đa, thời gian, chính sách paging và quota server.
+1. **Search base**: at which DN does the search start?
+2. **Search scope**: examine only the base entry, direct children, or the entire subtree?
+3. **Filter**: which entries satisfy the condition?
+4. **Attributes to return**: which attributes need to be read?
+5. **Limits**: maximum results, time limit, paging policy, and server quotas.
 
-Ví dụ directory:
+Example directory:
 
 ~~~text
 dc=example,dc=org
@@ -41,182 +41,182 @@ dc=example,dc=org
     └── uid=svc-app
 ~~~
 
-Hai truy vấn cùng filter **(uid=an)** nhưng dùng base khác nhau có phạm vi tìm khác nhau. Ngược lại, hai truy vấn cùng tìm trong **ou=people** nhưng dùng **(uid=an)** và **(cn=*an*)** cũng có khả năng tiêu tốn tài nguyên rất khác nhau.
+Two queries with the same filter **(uid=an)** but different bases have different search scopes. Conversely, two queries both searching under **ou=people** using **(uid=an)** vs **(cn=*an*)** can also consume vastly different amounts of resources.
 
-**Nguyên tắc:** chi phí truy vấn phụ thuộc đồng thời vào **scope/base**, **filter**, **index**, **mức phân bố dữ liệu**, **kết quả cần trả** và **cấu hình directory**. Không thể kết luận tốc độ chỉ bằng cách nhìn thấy dấu sao hay một từ khóa **SUBTREE**.
+**Rule of thumb:** query cost depends simultaneously on **scope/base**, **filter**, **indexes**, **data distribution**, **required output**, and **directory configuration**. You cannot judge speed merely by spotting an asterisk or the keyword **SUBTREE**.
 
-## 2. Wildcard trong LDAP filter thực sự có nghĩa gì?
+## 2. What Do Wildcards in an LDAP Filter Actually Mean?
 
-Theo cú pháp LDAP search filter (RFC 4515), dấu sao **\*** không được escape có thể diễn tả sự xuất hiện thuộc tính hoặc các đoạn khớp trong **substring filter**.
+Per LDAP search filter syntax (RFC 4515), an unescaped asterisk **\*** can represent attribute presence or matched segments in a **substring filter**.
 
-| Filter minh họa | Nghĩa truy vấn | Loại điều kiện |
+| Illustrative Filter | Query Meaning | Condition Type |
 | --- | --- | --- |
-| **(uid=an)** | uid khớp giá trị **an** theo matching rule của thuộc tính | Equality |
-| **(cn=An*)** | cn bắt đầu bằng **An** | Substring với phần đầu cố định |
-| **(cn=*Tran)** | cn kết thúc bằng **Tran** | Substring với phần cuối cố định |
-| **(cn=*an*)** | cn có đoạn **an** ở vị trí bất kỳ | Substring chứa chuỗi |
-| **(cn=A*n)** | cn bắt đầu bằng **A** và kết thúc bằng **n**, có thể có nội dung ở giữa | Substring gồm nhiều đoạn |
-| **(mail=*)** | Thuộc tính mail có mặt | Presence, **không** phải tìm chuỗi mail bất kỳ |
-| **(&(objectClass=inetOrgPerson)(uid=an))** | Kết hợp loại entry và uid | AND giữa hai điều kiện |
-| **(!(uid=an))** | Entry không khớp uid=an | NOT, có thể rất rộng |
+| **(uid=an)** | uid matches **an** per the attribute's matching rule | Equality |
+| **(cn=An*)** | cn starts with **An** | Substring with fixed prefix |
+| **(cn=*Tran)** | cn ends with **Tran** | Substring with fixed suffix |
+| **(cn=*an*)** | cn contains **an** at any position | Contains substring |
+| **(cn=A*n)** | cn starts with **A** and ends with **n**, with arbitrary middle content | Multi-segment substring |
+| **(mail=*)** | The mail attribute is present | Presence, **not** matching arbitrary mail strings |
+| **(&(objectClass=inetOrgPerson)(uid=an))** | Combines entry type and uid | AND of two conditions |
+| **(!(uid=an))** | Entries not matching uid=an | NOT, can be very broad |
 
-### 2.1. Equality không phải so khớp chuỗi Java đơn thuần
+### 2.1. Equality Is Not Plain Java String Matching
 
-LDAP **matching rule** được quy định theo attribute type/schema. Ví dụ **uid**, **cn**, **mail** có cách chuẩn hóa, phân biệt hoa/thường hoặc so sánh khác nhau tùy thuộc schema và directory. Vì vậy filter **(uid=an)** không nhất thiết được đánh giá giống **"an".equals(value)** trong Java.
+LDAP **matching rules** are defined per attribute type/schema. For instance, **uid**, **cn**, and **mail** have different normalization, case sensitivity, or comparison rules depending on schema and directory. Thus **(uid=an)** is not necessarily evaluated identically to **"an".equals(value)** in Java.
 
-Phần cố định của substring filter cũng chịu matching rule và cách lập index của server. Không tự giả định **(cn=An*)** chỉ được thực hiện bằng cách kiểm tra từng chuỗi từ đầu đến cuối theo thuật toán Java.
+The fixed portions of substring filters are also governed by matching rules and server indexing. Do not assume **(cn=An*)** is always executed simply by scanning strings from start to finish like a Java loop.
 
-### 2.2. Dấu sao mang hai vai trò dễ nhầm
-
-~~~ldap
-(mail=*)          # Thuộc tính mail tồn tại
-(mail=*example*)   # Chuỗi mail có chứa đoạn example
-(mail=an*)        # Mail bắt đầu bằng an
-~~~
-
-**(mail=*)** là **presence filter**. Trong thực tế, nếu hầu hết entry trong phạm vi đã có **mail**, điều kiện này **không mang lại độ chọn lọc cao**; nó có thể trả phần lớn dữ liệu.
-
-Một dấu sao mà người dùng nhập với ý nghĩa **ký tự chữ `*` thực sự** không nên được chuyển thẳng thành wildcard. Theo RFC 4515, ký tự sao literal trong giá trị filter phải được escape thành **\\2a**. Ví dụ:
+### 2.2. Two Easily Confused Roles of the Asterisk
 
 ~~~ldap
-(cn=\2a)           # cn bằng ký tự * theo matching rule
-(cn=*\2a*)         # cn chứa ký tự * literal
+(mail=*)          # The mail attribute exists
+(mail=*example*)   # mail string contains example
+(mail=an*)        # mail starts with an
 ~~~
 
-Tương tự, các ký tự **(**, **)**, dấu gạch chéo ngược và NUL có quy tắc escape riêng. **DN escaping** và **filter escaping** là hai cú pháp khác nhau. Hãy sử dụng API tạo DN và filter phù hợp, không tự ghép chuỗi từ input.
+**(mail=*)** is a **presence filter**. In practice, if most entries in scope already have **mail**, this condition **provides little selectivity**; it can return most of the dataset.
 
-## 3. Vì sao wildcard có thể tăng chi phí?
+An asterisk entered by a user meaning a **literal `*` character** must not be passed straight through as a wildcard. Under RFC 4515, a literal asterisk in a filter value must be escaped as **\\2a**. For example:
 
-Giả sử một nhánh có nhiều entry **inetOrgPerson**. Truy vấn theo uid cụ thể chỉ nên trả một vài entry; truy vấn **(cn=*an*)** có thể khớp hàng nghìn hồ sơ vì đoạn **an** xuất hiện trong nhiều tên.
+~~~ldap
+(cn=\2a)           # cn equals literal * per matching rule
+(cn=*\2a*)         # cn contains literal *
+~~~
 
-Chi phí có thể phát sinh ở nhiều bước:
+Similarly, **(**, **)**, backslash, and NUL have their own escaping rules. **DN escaping** and **filter escaping** follow two different syntaxes. Use the proper APIs to construct DNs and filters rather than concatenating raw input strings.
+
+## 3. Why Can Wildcards Increase Cost?
+
+Suppose a branch holds many **inetOrgPerson** entries. A query by specific uid should return only one or a few entries; a query **(cn=*an*)** can match thousands of profiles because **an** appears inside many names.
+
+Cost can arise at several stages:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận search base + scope + filter"] --> B["Server xác định tập entry ứng viên"]
-    B --> C["Dùng index nếu có và phù hợp"]
-    C --> D["Đánh giá các điều kiện trên candidate entries"]
-    D --> E["Áp dụng ACL, giới hạn và chọn attributes"]
-    E --> F["Mã hóa/gửi kết quả qua mạng"]
-    F --> G["Spring LDAP giải mã và ánh xạ Java object"]
+    A["Receive search base + scope + filter"] --> B["Server determines candidate entries"]
+    B --> C["Use index if available and appropriate"]
+    C --> D["Evaluate conditions on candidate entries"]
+    D --> E["Apply ACLs, limits, and select attributes"]
+    E --> F["Encode/send results over the network"]
+    F --> G["Spring LDAP decodes and maps to Java objects"]
 ~~~
 
-| Nguồn chi phí | Vì sao đáng chú ý |
+| Cost Source | Why It Matters |
 | --- | --- |
-| **Nhiều candidate entries** | Server phải tìm/đọc và đánh giá nhiều entry hơn |
-| **Không có index phù hợp** | Server có thể phải duyệt rộng hoặc làm nhiều thao tác kiểm tra hơn |
-| **Filter chọn lọc kém** | Ngay cả khi có index, một tập kết quả rất lớn vẫn tốn tài nguyên |
-| **Subtree lớn** | Có thể bao gồm nhiều OU, nhóm, tài khoản dịch vụ và nhánh không liên quan |
-| **Trả nhiều attributes** | Dữ liệu lớn hơn, có thể gồm thuộc tính đa giá trị hoặc nhị phân |
-| **Nhiều entry trả về** | Tăng chi phí mạng, tạo đối tượng Java, GC và RAM ở ứng dụng |
-| **Truy vấn lặp lại** | Nhiều request đắt thực hiện đồng thời có thể ảnh hưởng mọi client LDAP |
+| **Many candidate entries** | Server must locate/read and evaluate more entries |
+| **No suitable index** | Server may have to scan broadly or perform many checks |
+| **Low-selectivity filter** | Even with an index, a huge result set still consumes resources |
+| **Large subtree** | May include many OUs, groups, service accounts, and unrelated branches |
+| **Many returned attributes** | Larger payloads, potentially including multi-valued or binary attributes |
+| **Many returned entries** | Higher network, Java object allocation, GC, and RAM cost on the application |
+| **Repeated queries** | Many expensive concurrent requests can degrade service for all LDAP clients |
 
-**Wildcard đầu chuỗi không phải lúc nào cũng chậm hơn trong mọi server**, và **truy vấn có index không phải lúc nào cũng nhanh**. Các index substring có thể hỗ trợ các dạng phần đầu, phần giữa hoặc phần cuối; cách thực hiện và hiệu quả phụ thuộc directory backend, matching rule, độ dài chuỗi và phân bố giá trị.
+**Leading wildcards are not always slower on every server**, and **indexed queries are not always fast**. Substring indexes can support initial, middle, or final segments; implementation and efficiency depend on the directory backend, matching rules, string length, and value distribution.
 
-### 3.1. So sánh các mẫu truy vấn
+### 3.1. Comparing Query Patterns
 
-| Mẫu truy vấn | Khả năng tối ưu thông thường | Rủi ro cần kiểm tra |
+| Query Pattern | Typical Optimization Potential | Risks to Check |
 | --- | --- | --- |
-| **(uid=an)** | Có thể tận dụng equality index; thường chọn lọc nếu uid có chính sách duy nhất | Index có tồn tại? uid có trùng ở nhiều OU không? |
-| **(cn=An*)** | Có thể dùng substring index cho phần đầu hoặc cơ chế tiền tố của server | Prefix quá ngắn, nhiều người có tên giống nhau |
-| **(cn=*Tran)** | Phụ thuộc chỉ mục/khả năng xử lý suffix | Có index phù hợp cho hậu tố không? |
-| **(cn=*an*)** | Có thể cần substring-any index và tập candidate lớn | Đoạn khớp phổ biến; dễ trả nhiều entry |
-| **(cn=*)** | Presence filter, ít chọn lọc nếu hầu hết entry có cn | Index presence khó đem lại lợi ích khi thuộc tính phổ biến |
-| **(objectClass=inetOrgPerson)** | Có thể dùng equality index objectClass | Vẫn có thể khớp gần như mọi tài khoản người dùng |
-| **(!(uid=an))** | Điều kiện phủ định thường chọn lọc kém | Hầu như toàn bộ cây có thể khớp |
+| **(uid=an)** | Can leverage equality index; usually selective if uid is unique by policy | Does index exist? Can uid duplicate across OUs? |
+| **(cn=An*)** | Can use initial substring index or server prefix optimization | Prefix too short, many people share the same prefix |
+| **(cn=*Tran)** | Depends on suffix index/handling capability | Is an appropriate suffix index configured? |
+| **(cn=*an*)** | May require substring-any index and produce large candidate sets | Common substring; easily returns many entries |
+| **(cn=*)** | Presence filter, low selectivity if most entries have cn | Presence index rarely helps when attribute is ubiquitous |
+| **(objectClass=inetOrgPerson)** | Can use objectClass equality index | Still matches nearly all user accounts |
+| **(!(uid=an))** | Negation is usually poorly selective | Almost the entire tree may match |
 
-Một prefix hai ký tự như **An** có thể vẫn rất rộng. Thay đổi **(cn=An*)** thành **(cn=An Tran*)** có thể giảm tập kết quả; tuy nhiên không coi việc tăng số ký tự là bảo đảm hiệu năng nếu không đo trên dữ liệu thật.
+A two-character prefix like **An** can still be very broad. Changing **(cn=An*)** to **(cn=An Tran*)** may shrink the result set; however, do not treat increasing character count as a guaranteed speedup without measuring against real data.
 
-## 4. Search scope: OBJECT, ONELEVEL và SUBTREE
+## 4. Search Scope: OBJECT, ONELEVEL, and SUBTREE
 
-LDAP có ba phạm vi search cơ bản:
+LDAP has three basic search scopes:
 
-| Scope | Nơi được xem xét | Ví dụ base **ou=people,dc=example,dc=org** |
+| Scope | What Is Examined | Example Base **ou=people,dc=example,dc=org** |
 | --- | --- | --- |
-| **OBJECT** | Chỉ chính entry tại base DN | Entry **ou=people** |
-| **ONELEVEL** | Chỉ các entry con **trực tiếp** dưới base | **uid=an**, **uid=binh**, **ou=contractors** |
-| **SUBTREE** | Base và **mọi cấp con** bên dưới | **ou=people**, An, Binh, **ou=contractors**, Chi |
+| **OBJECT** | Only the entry at the base DN itself | Entry **ou=people** |
+| **ONELEVEL** | Only **direct** child entries under the base | **uid=an**, **uid=binh**, **ou=contractors** |
+| **SUBTREE** | The base and **all descendant levels** beneath it | **ou=people**, An, Binh, **ou=contractors**, Chi |
 
-Nếu người dùng đều là con trực tiếp của **ou=people**, ONELEVEL có thể phù hợp hơn SUBTREE vì không phải đi vào mọi nhánh OU lồng nhau. Nhưng khi hồ sơ người dùng được tổ chức theo phòng ban con, ONELEVEL có thể bỏ sót người dùng.
+If users are all direct children of **ou=people**, ONELEVEL can fit better than SUBTREE because it avoids descending into nested OU branches. However, when user profiles are organized into department sub-OUs, ONELEVEL will miss users.
 
-Trong Spring LDAP, **SearchScope.SUBTREE** thường là mặc định của LdapQueryBuilder/LdapTemplate khi không chỉ định khác. Vì vậy một method tìm kiếm tưởng đơn giản có thể đang duyệt **toàn bộ cây con của base DN**.
+In Spring LDAP, **SearchScope.SUBTREE** is typically the default in LdapQueryBuilder/LdapTemplate when not specified otherwise. Thus an innocent-looking search method may be scanning **the entire subtree of the base DN**.
 
-### 4.1. Base DN quan trọng ngang scope
+### 4.1. Base DN Matters Just as Much as Scope
 
-Giả sử ContextSource cấu hình **base=dc=example,dc=org**:
+Suppose ContextSource configures **base=dc=example,dc=org**:
 
 ~~~text
-base=""            + SUBTREE = tìm từ dc=example,dc=org
-base="ou=people"   + SUBTREE = chỉ cây dưới ou=people
-base="ou=people"   + ONELEVEL = chỉ con trực tiếp của ou=people
-base="uid=an,ou=people" + OBJECT = chỉ entry An
+base=""            + SUBTREE = search from dc=example,dc=org
+base="ou=people"   + SUBTREE = only the tree under ou=people
+base="ou=people"   + ONELEVEL = only direct children of ou=people
+base="uid=an,ou=people" + OBJECT = only An's entry
 ~~~
 
-Trong ngữ cảnh LdapTemplate, các **base** trên là DN **tương đối với base của ContextSource**. Nếu ghép **dc=example,dc=org** hai lần, search có thể trả rỗng hoặc lỗi **noSuchObject**, không phải đơn giản là một truy vấn chậm.
+In LdapTemplate's context, these **bases** are DNs **relative to the ContextSource base**. Appending **dc=example,dc=org** twice can produce empty results or a **noSuchObject** error, not merely a slow query.
 
-**Tìm toàn cây** không có nghĩa bắt buộc là truy vấn không có wildcard. Ví dụ:
+**Whole-tree search** does not necessarily mean a query with wildcards. For example:
 
 ~~~ldap
 # Base: dc=example,dc=org; Scope: SUBTREE
 (&(objectClass=inetOrgPerson)(uid=an))
 ~~~
 
-Filter khá chọn lọc nhưng search base rộng. Một truy vấn khác:
+The filter is quite selective, yet the search base is wide. Another query:
 
 ~~~ldap
 # Base: ou=people,dc=example,dc=org; Scope: ONELEVEL
 (cn=*)
 ~~~
 
-Base/scope hẹp hơn nhưng filter rộng. Chi phí thực tế của hai truy vấn phải đo; không chỉ nhìn một thuộc tính để đoán kết quả.
+The base/scope is narrower, yet the filter is wide. The actual cost of both queries must be measured; do not guess from a single property.
 
-### 4.2. Chọn scope theo mục đích
+### 4.2. Choosing Scope by Purpose
 
-- **Biết DN của entry cần đọc:** ưu tiên lookup trực tiếp; khi cần search riêng entry, dùng **OBJECT**.
-- **Biết danh sách người dùng nằm ngay dưới một OU:** thử **ONELEVEL**.
-- **Có OU lồng nhau theo phòng ban:** cần **SUBTREE** trong nhánh nghiệp vụ, không nhất thiết từ toàn suffix.
-- **Tìm người dùng toàn công ty:** xác định tập nhánh cần tìm, index, paging và giới hạn cho mục đích này; không mặc định search gốc là lựa chọn tốt.
-- **Tìm nhóm:** chỉ tìm dưới vùng nhóm được quản trị thay vì quét mọi OU nếu schema và cấu trúc directory cho phép.
+- **Entry DN already known:** prefer direct lookup; when searching that single entry specifically, use **OBJECT**.
+- **Users known to sit directly under one OU:** try **ONELEVEL**.
+- **Nested department OUs exist:** use **SUBTREE** within the business branch, not necessarily from the whole suffix.
+- **Company-wide user search:** define target branches, indexes, paging, and limits for that use case; do not assume searching the root is a good default.
+- **Searching groups:** search only under the managed group branch rather than scanning every OU when schema and directory layout allow.
 
-## 5. Index và độ chọn lọc: hai khái niệm không thay thế nhau
+## 5. Indexes and Selectivity: Two Concepts That Do Not Replace Each Other
 
-**Index** là cấu trúc dữ liệu do LDAP server quản lý để hỗ trợ tra cứu. **Selectivity (độ chọn lọc)** mô tả điều kiện lọc giữ lại ít hay nhiều entry so với tập có thể xem xét. Một filter có index nhưng khớp rất nhiều entry vẫn có thể đắt; một filter rất chọn lọc nhưng không có index có thể phải kiểm tra nhiều entry.
+An **index** is a data structure managed by the LDAP server to accelerate lookups. **Selectivity** describes whether a filter condition retains few or many entries relative to the examined set. An indexed filter that matches very many entries can still be expensive; a very selective filter without an index may force checking many entries.
 
-### 5.1. Ví dụ OpenLDAP
+### 5.1. OpenLDAP Example
 
-OpenLDAP hỗ trợ nhiều kiểu index, phổ biến là:
+OpenLDAP supports several index types, commonly:
 
-- **eq:** equality, ví dụ **(uid=an)**.
-- **sub:** substring, ví dụ **(cn=An*)**, **(cn=*an*)** khi phù hợp với cấu hình.
-- **pres:** presence, ví dụ **(mail=*)**.
-- Ngoài ra có một số kiểu/chi tiết index tùy backend và matching rule.
+- **eq:** equality, e.g., **(uid=an)**.
+- **sub:** substring, e.g., **(cn=An*)**, **(cn=*an*)** when matching configuration.
+- **pres:** presence, e.g., **(mail=*)**.
+- Additional index types/details depending on backend and matching rules.
 
-Một cấu hình **minh họa để đọc hiểu**, không phải lệnh áp dụng tự động:
+An **illustrative configuration for reading**, not a command to apply blindly:
 
 ~~~text
-# Dạng olcDbIndex trong OpenLDAP; vị trí cấu hình tùy backend.
+# Format of olcDbIndex in OpenLDAP; config location depends on backend.
 olcDbIndex: objectClass eq
 olcDbIndex: uid eq
 olcDbIndex: cn eq,sub
 ~~~
 
-Trong OpenLDAP, index substring có thể chi tiết hơn thành **subinitial**, **subany**, **subfinal**. Điều này cho thấy một filter bắt đầu hay kết thúc bằng wildcard không đủ để dự đoán chắc chắn khả năng dùng index.
+In OpenLDAP, substring indexes can be specified more granularly as **subinitial**, **subany**, and **subfinal**. This shows that merely knowing a filter starts or ends with a wildcard is not enough to predict index usage with certainty.
 
-**Không tạo index bừa bãi**: mỗi index chiếm dung lượng, cần bảo trì khi thêm/sửa/xóa entry và có thể làm chậm thao tác ghi. Với thuộc tính xuất hiện gần như ở mọi entry, presence index thường ít đem lại lợi ích. Chọn index dựa trên những truy vấn có thật, thống kê dữ liệu và hướng dẫn quản trị của backend.
+**Do not create indexes indiscriminately**: every index consumes storage, requires maintenance on add/modify/delete operations, and can slow down writes. For attributes present on nearly every entry, a presence index rarely helps. Choose indexes based on real queries, data statistics, and backend administration guidelines.
 
-### 5.2. Active Directory khác OpenLDAP
+### 5.2. Active Directory Differs from OpenLDAP
 
-Active Directory DS có những đặc điểm riêng như schema **searchFlags**, indexing policies, giới hạn LDAP search, **ANR (Ambiguous Name Resolution)** và Global Catalog/Partial Attribute Set. Không sao chép cấu hình **olcDbIndex** của OpenLDAP vào AD DS.
+Active Directory DS has its own specifics such as schema **searchFlags**, indexing policies, LDAP search limits, **ANR (Ambiguous Name Resolution)**, and Global Catalog/Partial Attribute Set. Do not copy OpenLDAP **olcDbIndex** settings into AD DS.
 
-Nếu dùng Global Catalog để tra cứu trên nhiều domain, việc một thuộc tính không thuộc **Partial Attribute Set** còn ảnh hưởng tới khả năng tìm và đọc dữ liệu của các domain khác. Tối ưu index trên một DC không biến GC thành bản sao đầy đủ mọi thuộc tính, và một scope SUBTREE từ một domain base không tự bao phủ mọi domain tree trong forest.
+If you use the Global Catalog to query across multiple domains, whether an attribute belongs to the **Partial Attribute Set** also affects cross-domain search and read capability. Tuning an index on one DC does not turn the GC into a full replica of all attributes, and a SUBTREE scope from one domain base does not automatically span every domain tree in the forest.
 
-**Bài học chung:** cần hỏi quản trị viên directory xem **filter nào được lập index, ở backend nào**, loại search nào bị giới hạn và việc thêm index ảnh hưởng ra sao tới replication/ghi dữ liệu.
+**General lesson:** ask directory administrators **which filters are indexed, on which backend**, which searches are restricted, and how adding indexes affects replication/writes.
 
-## 6. Cấu hình truy vấn giới hạn chi phí bằng LdapTemplate
+## 6. Configuring Cost-Bounded Queries with LdapTemplate
 
-Spring LDAP hỗ trợ **LdapQueryBuilder** với **base**, **searchScope**, **attributes**, **countLimit**, **timeLimit** và filter. Cách kết hợp những thuộc tính này thường dễ kiểm soát hơn việc chỉ khai báo một repository finder không có chính sách truy vấn rõ ràng.
+Spring LDAP supports **LdapQueryBuilder** with **base**, **searchScope**, **attributes**, **countLimit**, **timeLimit**, and filters. Combining these controls is often easier to govern than declaring a repository finder without explicit query bounds.
 
-Giả sử Spring Boot kết nối LDAP qua TLS:
+Suppose Spring Boot connects to LDAP over TLS:
 
 ~~~yaml
 spring:
@@ -227,9 +227,9 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-**LDAPS** phải kiểm tra CA và hostname, bind account chỉ có quyền đọc cần thiết. Directory có entry người dùng **inetOrgPerson** dưới **ou=people**, một số nằm trực tiếp dưới OU, một số ở OU lồng nhau.
+**LDAPS** must verify the CA and hostname, and the bind account should hold only necessary read permissions. The directory has **inetOrgPerson** user entries under **ou=people**, some directly under the OU and some in nested OUs.
 
-### 6.1. Service có ba mức truy vấn
+### 6.1. A Service with Three Query Tiers
 
 ~~~java
 package org.example.directory;
@@ -265,8 +265,8 @@ public class PeopleSearchService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // 1. Equality: nhanh và rõ ý định nếu uid có index phù hợp.
-    // ONELEVEL chỉ đúng khi user nằm trực tiếp dưới ou=people.
+    // 1. Equality: fast and clear intent if uid has a suitable index.
+    // ONELEVEL is only valid when users live directly under ou=people.
     public List<PersonSummary> findDirectUserByUid(String uid) {
         requireToken(uid, 2, 64);
         return ldapTemplate.search(
@@ -281,7 +281,7 @@ public class PeopleSearchService {
             MAPPER);
     }
 
-    // 2. Tìm theo tiền tố; SUBTREE chỉ trong nhánh people.
+    // 2. Prefix search; SUBTREE within the people branch only.
     public List<PersonSummary> findByCnPrefix(String prefix) {
         requireToken(prefix, 3, 40);
         return ldapTemplate.search(
@@ -296,8 +296,8 @@ public class PeopleSearchService {
             MAPPER);
     }
 
-    // 3. Contains search: chỉ cho API nghiệp vụ được phê duyệt.
-    // Đo hiệu năng trước khi bật trên directory lớn.
+    // 3. Contains search: only for approved business APIs.
+    // Measure performance before enabling on a large directory.
     public List<PersonSummary> findByCnContainsForAdmin(String fragment) {
         requireToken(fragment, 4, 40);
         return ldapTemplate.search(
@@ -317,7 +317,7 @@ public class PeopleSearchService {
                 || value.length() < min || value.length() > max
                 || !value.matches("[A-Za-z0-9 .'-]+")) {
             throw new IllegalArgumentException(
-                "Điều kiện tìm kiếm không hợp lệ");
+                "Invalid search criteria");
         }
     }
 
@@ -329,32 +329,32 @@ public class PeopleSearchService {
         }
         if (attribute.size() != 1) {
             throw new IllegalArgumentException(
-                "Thuộc tính có nhiều giá trị: " + name);
+                "Attribute is multi-valued: " + name);
         }
         Object raw = attribute.get();
         if (!(raw instanceof String result)) {
             throw new IllegalArgumentException(
-                "Thuộc tính không phải chuỗi: " + name);
+                "Attribute is not a string: " + name);
         }
         return result;
     }
 }
 ~~~
 
-**Lưu ý quan trọng về code:**
+**Important notes on the code:**
 
-1. **findDirectUserByUid** dùng **ONELEVEL** nên **không tìm thấy** người dùng nằm trong **ou=contractors** dưới **ou=people**. Đây là lựa chọn ngữ nghĩa, không phải một “tối ưu” có thể áp dụng vô điều kiện.
-2. **findByCnPrefix** dùng **like(prefix + "*")** và **findByCnContainsForAdmin** dùng **like("*" + fragment + "*")**. Dấu sao được **ứng dụng** thêm có chủ đích; regex giới hạn input để người dùng không cung cấp wildcard tùy ý. Nếu phải hỗ trợ Unicode, xây validation phù hợp, nhưng không bỏ giới hạn độ dài/scope.
-3. **LdapQueryBuilder.like(...)** là phép xây dựng substring filter; không đồng nghĩa với **is(...)** cho equality. Không dùng **like(rawUserInput)** khi người dùng có thể tự đưa các ký tự wildcard rồi mở rộng filter theo ý mình.
-4. **countLimit(51)** không thay thế paging và **không phải bảo đảm luôn nhận đúng 51 kết quả**. Server có thể áp quota chặt hơn, trả lỗi size limit hoặc các kết quả chưa đầy đủ. Không dựa vào việc nhận đúng MAX_RESULTS + 1 để kết luận chắc chắn kết quả có đầy đủ hay không.
-5. **timeLimit(1500)** chỉ định giới hạn thời gian tìm kiếm ở tầng LDAP (mili giây với API đang dùng); không nên coi đây là **timeout end-to-end** cho DNS, TCP, TLS, bind, pooling và toàn bộ HTTP request. Cần thêm timeout kết nối/đọc và ngân sách thời gian ở API.
-6. **attributes("uid", "cn", "mail")** tránh trả về mọi thuộc tính của mỗi entry. Khi dữ liệu chứa binary/multi-valued fields, khác biệt băng thông và bộ nhớ càng rõ.
+1. **findDirectUserByUid** uses **ONELEVEL**, so it **will not find** users located inside **ou=contractors** under **ou=people**. This is a semantic choice, not an unconditionally applicable "optimization".
+2. **findByCnPrefix** uses **like(prefix + "*")** and **findByCnContainsForAdmin** uses **like("*" + fragment + "*")**. The asterisks are added deliberately by the **application**; the regex constrains input so users cannot supply arbitrary wildcards. If Unicode must be supported, build appropriate validation without dropping length/scope limits.
+3. **LdapQueryBuilder.like(...)** constructs a substring filter; it is not equivalent to **is(...)** for equality. Never pass **like(rawUserInput)** when users could supply wildcard characters and expand the filter arbitrarily.
+4. **countLimit(51)** does not replace paging and **does not guarantee receiving all 51 results**. The server may enforce tighter quotas, return a size limit error, or return partial results. Do not rely solely on receiving MAX_RESULTS + 1 to conclude whether results were truncated.
+5. **timeLimit(1500)** specifies the LDAP-level search time limit (milliseconds in this API); do not treat it as an **end-to-end timeout** covering DNS, TCP, TLS, bind, pooling, and the entire HTTP request. Add connection/read timeouts and API time budgets as well.
+6. **attributes("uid", "cn", "mail")** avoids returning every attribute on each entry. When entries hold binary/multi-valued fields, bandwidth and memory savings become even clearer.
 
-**Đừng dùng ví dụ này như API public search không kiểm soát:** giới hạn kết quả, timeout, regex và scope chỉ là một phần. Ứng dụng còn cần phân quyền sử dụng contains search, rate limiting và bảo vệ tài nguyên directory.
+**Do not expose this example as an unrestricted public search API:** result limits, timeouts, regex validation, and scope are only part of the picture. The application also needs authorization for contains searches, rate limiting, and directory resource protection.
 
-### 6.2. Khi đã biết DN: tránh search không cần thiết
+### 6.2. When the DN Is Already Known: Avoid Unnecessary Searches
 
-Nếu mô hình người dùng **chắc chắn** đặt RDN theo uid, ta có thể xây DN bằng **LdapNameBuilder** rồi lookup trực tiếp:
+If the user model **definitely** uses uid as the RDN, you can build the DN with **LdapNameBuilder** and look it up directly:
 
 ~~~java
 import javax.naming.Name;
@@ -374,11 +374,11 @@ PersonSummary person = ldapTemplate.lookup(
                 ? null : (String) attrs.get("mail").get()));
 ~~~
 
-Đoạn code nằm trong service đã có **ldapTemplate**. Lookup theo DN phù hợp cho truy vấn một entry đã biết tên. Tuy nhiên, một LDAP directory có thể dùng **cn** thay vì **uid** làm RDN: khi đó phải **search theo thuộc tính uid để lấy DN thật**, không được dựng DN uid cố định rồi khẳng định người dùng không tồn tại.
+This snippet lives inside a service that already has **ldapTemplate**. DN lookup fits querying a single entry whose name is known. However, an LDAP directory may use **cn** instead of **uid** as the RDN: in that case you must **search by the uid attribute to obtain the real DN**, rather than fabricating a fixed uid DN and falsely concluding the user does not exist.
 
-### 6.3. Với repository Spring Data LDAP
+### 6.3. With Spring Data LDAP Repositories
 
-Entity ODM mẫu:
+Sample ODM entity:
 
 ~~~java
 import javax.naming.Name;
@@ -423,9 +423,9 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-**findByUid** giúp code gọn và thông thường phù hợp cho truy vấn equality. Tuy nhiên, nếu cần **scope, giới hạn thời gian/số lượng kết quả, attributes projection** khác nhau cho từng use case, cần xem xét **@Query** của Spring Data LDAP hoặc dùng **LdapTemplate** như trên.
+**findByUid** keeps code concise and typically fits equality lookups. However, if you need different **scopes, time/count limits, or attribute projections** per use case, consider Spring Data LDAP's **@Query** or use **LdapTemplate** as shown above.
 
-Ví dụ với **@Query** (annotation **org.springframework.data.ldap.repository.Query**):
+Example with **@Query** (annotation **org.springframework.data.ldap.repository.Query**):
 
 ~~~java
 import java.util.List;
@@ -444,111 +444,111 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-Giá trị tham số **{0}** được binding theo cơ chế Spring Data LDAP thay vì nối filter thủ công. Mặc dù **countLimit** và **timeLimit** hỗ trợ giảm nguy cơ kéo quá nhiều kết quả, đây vẫn là thao tác truy cập directory và phải kiểm tra kết quả có bị cắt/giới hạn bởi server hay không. Thuộc tính **base** của **@Query** và **@Entry** cần được đối chiếu với ContextSource base để không tìm nhầm phạm vi.
+Parameter **{0}** is bound by Spring Data LDAP rather than manual string concatenation. Although **countLimit** and **timeLimit** help reduce the risk of pulling too many results, this is still a directory access call and you must check whether results were truncated/limited by the server. The **base** of **@Query** and **@Entry** must be checked against the ContextSource base so the search does not target the wrong scope.
 
-**Không lấy các tính năng JPA làm mặc định của LDAP repository.** Khả năng phân trang/sắp xếp repository LDAP khác JPA; khi cần trả hết tập kết quả lớn có kiểm soát, nghiên cứu LDAP server-side paging hoặc chia truy vấn theo nhánh thay vì suy rằng **Page<PersonEntry>** tự động làm đúng cho LDAP.
+**Do not assume JPA features apply by default to LDAP repositories.** LDAP repository pagination/sorting capabilities differ from JPA; when you need to retrieve a large result set cleanly, study LDAP server-side paging or partition queries by branch instead of assuming **Page<PersonEntry>** works automatically for LDAP.
 
-## 7. Tối ưu hóa từ filter đến dữ liệu trả về
+## 7. Optimizing from Filter to Returned Data
 
-Một chiến lược tối ưu thường hiệu quả hơn “thêm index cho mọi thuộc tính” là cải tiến có thứ tự:
+An optimization sequence that is usually more effective than "index every attribute" proceeds in order:
 
-### 7.1. Chọn search base nhỏ nhất còn đáp ứng nghiệp vụ
+### 7.1. Pick the Smallest Search Base That Meets Business Needs
 
-Ví dụ API chỉ quản lý nhân sự chính thức thì dùng **ou=employees** thay vì **dc=example,dc=org**, miễn dữ liệu của nhân viên thật sự nằm dưới nhánh đó. Nếu directory chia theo **ou=engineering**, **ou=sales**, ứng dụng có thể truy vấn đúng các nhánh liên quan hoặc tổ chức lại use case.
+For example, an API managing only full-time staff uses **ou=employees** instead of **dc=example,dc=org**, provided employee entries actually live under that branch. If the directory splits into **ou=engineering** and **ou=sales**, the application can target the relevant branches or reorganize the use case.
 
-**Không thu hẹp scope bằng cách làm mất dữ liệu hợp lệ.** Nếu người dùng nằm dưới nhiều OU lồng nhau, ONELEVEL có thể là lỗi chức năng. Trước khi đổi scope, lập bảng kiểm chứng entry nào phải được trả.
+**Do not narrow scope at the cost of losing valid data.** If users live across nested OUs, ONELEVEL can be a functional bug. Before changing scope, verify with a checklist which entries must be returned.
 
-### 7.2. Ưu tiên exact match rồi mới mở rộng
+### 7.2. Prefer Exact Match First, Then Widen Only as Needed
 
-Ví dụ trong giao diện tìm nhân sự:
+For example, in a staff search UI:
 
-1. Nếu người dùng nhập **mã nhân viên/uid** đúng định dạng, dùng equality theo thuộc tính định danh.
-2. Nếu cần tìm theo tên, ưu tiên prefix đủ dài và kết hợp với nhánh hoặc điều kiện khác.
-3. Chỉ bật contains search khi thật sự có yêu cầu nghiệp vụ, được giới hạn theo quyền và đã đo trên dữ liệu thực tế.
+1. If the user enters a properly formatted **employee ID/uid**, use equality on the identifier attribute.
+2. When searching by name, prefer a sufficiently long prefix combined with a branch or another condition.
+3. Enable contains search only when genuinely required by business rules, restricted by permissions, and measured against real data.
 
-Tránh logic “nhập bất kỳ một ký tự là gửi **(cn=*a*)** từ gốc toàn directory”. Một request có thể nhỏ, nhưng số request lớn hoặc nhiều khách hàng đồng thời sẽ khuếch đại chi phí.
+Avoid logic like "as soon as 1 character is typed, send **(cn=*a*)** from the root of the entire directory." One request may look small, but high request volume or many concurrent clients will amplify the cost.
 
-### 7.3. Kết hợp điều kiện có ích, không dùng filter rộng để trang trí
+### 7.3. Combine Useful Conditions; Do Not Decorate with Broad Filters
 
-Ví dụ:
+Example:
 
 ~~~ldap
 (&(objectClass=inetOrgPerson)(uid=an))
 (&(objectClass=inetOrgPerson)(department=Engineering)(cn=An*))
 ~~~
 
-Điều kiện kết hợp có thể giảm tập ứng viên nếu các thuộc tính được index và dữ liệu đủ chọn lọc. Tuy nhiên, **objectClass=inetOrgPerson** thường khớp phần lớn user entries nên không nhất thiết đã giúp đáng kể. Nếu **department** không được lập chỉ mục hoặc không được phép đọc, lợi ích có thể khác dự đoán.
+Combined conditions can shrink the candidate set when attributes are indexed and data is sufficiently selective. However, **objectClass=inetOrgPerson** usually matches most user entries and may not add much filtering power. If **department** is unindexed or unreadable, the benefit may differ from expectations.
 
-**Không cố gắng điều khiển thứ tự thực thi bằng thứ tự viết các toán hạng trong AND**: server có thể tự tối ưu và lựa chọn cách đánh giá, phụ thuộc backend. Hãy dựa vào log/explain/tracing được nhà cung cấp hỗ trợ.
+**Do not try to force execution order by reordering operands in an AND filter**: the server may optimize and choose its evaluation strategy depending on the backend. Rely on vendor-supported logs/explain/tracing tools.
 
-### 7.4. Chỉ trả các thuộc tính cần thiết
+### 7.4. Return Only Required Attributes
 
-Khi client chỉ hiển thị uid, cn và mail, nên trả ba trường đó thay vì yêu cầu tất cả thuộc tính. Với entity lớn, các thuộc tính đa giá trị (ví dụ membership), hình ảnh hoặc binary data, việc trả toàn bộ có thể tăng đáng kể băng thông và chi phí ánh xạ Java.
+When the client only displays uid, cn, and mail, return those three fields instead of requesting all attributes. For large entries, multi-valued attributes (such as memberships), photos, or binary data, returning everything can substantially increase bandwidth and Java mapping cost.
 
-Nếu dùng ODM repository luôn ánh xạ một entity đầy đủ, cân nhắc projection/DTO hoặc **AttributesMapper** của LdapTemplate cho endpoint danh sách; không tự đưa mỗi người dùng vào một lần lookup bổ sung nếu có thể lấy các thuộc tính cần ngay trong kết quả search. Kiểu **N+1 lookup** cũng tạo nhiều round trip.
+If an ODM repository always maps a full entity, consider a projection/DTO or LdapTemplate's **AttributesMapper** for list endpoints; avoid running an extra lookup per user if the needed attributes can be fetched directly in the search result. **N+1 lookups** also create excessive round trips.
 
-### 7.5. Giới hạn kết quả và thời gian
+### 7.5. Bound Result Counts and Execution Time
 
-- **countLimit**: bảo vệ khỏi trả số lượng entry không kiểm soát cho một lần search; không bảo đảm total dataset nhỏ.
-- **timeLimit**: hạn chế thời gian xử lý search phía server theo API, nhưng không thay cho timeout kết nối.
-- **size/time limits của server**: có thể thấp hơn mức client đề nghị. Server có quyền trả lỗi, kết quả một phần hoặc từ chối operation theo chính sách.
-- **Rate limiting và concurrency control**: chặn việc nhiều request nặng cùng làm cạn tài nguyên directory.
-- **UI/API contract**: phân biệt “tìm thấy tối đa N kết quả” với “đã lấy đầy đủ mọi kết quả”; không báo sai là không có dữ liệu chỉ vì server cắt truy vấn.
+- **countLimit**: protects against returning an unbounded number of entries in a single search; does not guarantee the underlying dataset is small.
+- **timeLimit**: caps server-side search processing per the API, but does not replace connection timeouts.
+- **Server size/time limits**: may be stricter than what the client requests. The server can return errors, partial results, or reject operations per policy.
+- **Rate limiting and concurrency control**: prevents many heavy requests from exhausting directory resources together.
+- **UI/API contract**: distinguish "found up to N results" from "retrieved all matching results"; never falsely report no data just because the server truncated a query.
 
-## 8. Paging không đồng nghĩa truy vấn rẻ hơn
+## 8. Paging Does Not Mean a Cheaper Query
 
-**LDAP Simple Paged Results Control** (RFC 2696) cho phép client lấy kết quả theo từng trang nếu server hỗ trợ. Spring LDAP cung cấp API/hỗ trợ phân trang ở tầng template, nhưng cần dùng đúng control và duy trì cookie theo phiên truy vấn.
+**LDAP Simple Paged Results Control** (RFC 2696) lets a client retrieve results page by page if supported by the server. Spring LDAP provides template-level paging APIs/support, requiring proper control usage and cookie tracking across the paged session.
 
-Các điểm phải nhớ:
+Key points to remember:
 
-1. Paging có thể giảm **bộ nhớ phía client** và số entry trả trong mỗi lượt, đồng thời tạo luồng đọc có kiểm soát.
-2. Paging **không tự giảm số entry mà server phải xem xét** để trả toàn bộ tập kết quả. Lấy đủ 50 trang vẫn có thể là một truy vấn tổng rất nặng.
-3. Paging có **cookie/trạng thái** do server cung cấp; không tự đặt offset SQL rồi coi đó là LDAP paging.
-4. Thứ tự kết quả không nhất thiết ổn định nếu không có cơ chế sort phù hợp và dữ liệu đang thay đổi; không dùng số trang làm bằng chứng không có bản ghi trùng/thiếu trong mọi tình huống.
-5. LDAP server có thể có giới hạn riêng về kích thước trang, thời gian, tổng số entry, số paged search đồng thời và quyền của tài khoản.
-6. Với Active Directory, các giới hạn như **MaxPageSize** và cách trả thuộc tính đa giá trị theo **ranged retrieval** là vấn đề khác; paging danh sách entry không tự lấy đủ toàn bộ giá trị **member** rất lớn.
+1. Paging can reduce **client memory** and the number of entries transferred per round trip while providing controlled streaming.
+2. Paging **does not automatically reduce the number of entries the server must examine** to produce the full result set. Fetching all 50 pages can still represent a very heavy overall query.
+3. Paging uses a server-provided **cookie/state**; do not invent SQL-style offsets and treat them as LDAP paging.
+4. Result ordering is not necessarily stable without appropriate sorting and when data is mutating; do not treat page counts as proof against duplicates or omissions in every scenario.
+5. The LDAP server may impose limits on page size, time, total entries, concurrent paged searches, and account privileges.
+6. On Active Directory, limits like **MaxPageSize** and retrieving large multi-valued attributes via **ranged retrieval** are separate concerns; paging an entry list does not automatically fetch all values of a huge **member** attribute.
 
-Paging nên là **một phần của chiến lược xử lý tập dữ liệu lớn đã được phê duyệt**, không phải cách cho phép mọi client tìm **(objectClass=*)** trên toàn directory liên tục.
+Paging should be **part of an approved strategy for large datasets**, not a license for every client to continuously scan **(objectClass=*)** across the entire directory.
 
-## 9. Đo đạc hiệu năng thay vì đoán
+## 9. Measure Performance Instead of Guessing
 
-Một bài kiểm tra hiệu năng đáng tin phải cố định **server**, **dataset**, **cache trạng thái**, **index**, **truy vấn**, **mức đồng thời**, **base/scope**, **attributes** và **TLS/network conditions**. So sánh hai truy vấn trên hai directory khác nhau mà không kiểm soát yếu tố này dễ dẫn tới kết luận sai.
+A trustworthy performance test holds constant the **server**, **dataset**, **cache state**, **indexes**, **queries**, **concurrency**, **base/scope**, **attributes**, and **TLS/network conditions**. Comparing two queries across two different directories without controlling these factors easily leads to wrong conclusions.
 
-### 9.1. Chỉ số nên theo dõi
+### 9.1. Metrics to Track
 
-| Chỉ số | Câu hỏi nó giúp trả lời |
+| Metric | Question It Helps Answer |
 | --- | --- |
-| **p50/p95/p99 latency** | Phần lớn và phần đuôi request chậm đến mức nào? |
-| **Số entry thực trả về** | Filter có rộng hơn yêu cầu không? Kết quả có bị cắt? |
-| **Số candidate/entry examined** (nếu server cung cấp) | Server phải xem xét bao nhiêu entry để trả kết quả? |
-| **Index hit / unindexed search** (nếu server ghi nhận) | Filter có sử dụng index phù hợp không? |
-| **CPU/IO/RAM directory server** | Tải hạ tầng tăng ở đâu? |
-| **Kích thước response / số thuộc tính** | Chi phí băng thông và mapping client thế nào? |
-| **Timeout / sizeLimitExceeded / referrals** | Truy vấn có bị giới hạn hoặc bị phân tán sang server khác? |
-| **Tốc độ request và số kết nối đồng thời** | Một query đơn lẻ chấp nhận được có chịu được tải thực tế không? |
+| **p50/p95/p99 latency** | How slow are typical requests and the slow tail? |
+| **Actual entries returned** | Is the filter broader than needed? Were results truncated? |
+| **Candidate/entries examined** (if exposed by server) | How many entries did the server evaluate to answer the query? |
+| **Index hits / unindexed searches** (if logged by server) | Did the filter use an appropriate index? |
+| **Directory server CPU/IO/RAM** | Where is infrastructure load increasing? |
+| **Response size / attribute count** | What are the bandwidth and client mapping costs? |
+| **Timeouts / sizeLimitExceeded / referrals** | Was the query capped or chased across other servers? |
+| **Request rate and concurrent connections** | Can a query that looks fine alone withstand real load? |
 
-**p95** là phân vị độ trễ của các request đo được, không phải một ngưỡng chung áp dụng cho mọi directory. Ví dụ mục tiêu **p95 ≤ 200 ms** chỉ có ý nghĩa nếu được đội dự án xác lập cùng SLA, quy mô dữ liệu và khoảng đo; không dùng một con số giả định để nhận định server đã tối ưu.
+**p95** is a latency percentile of measured requests, not a universal threshold for all directories. For example, a target like **p95 ≤ 200 ms** only has meaning when established by the project team alongside an SLA, data scale, and measurement window; do not use an assumed number to declare a server optimized.
 
-### 9.2. Thiết kế bảng so sánh
+### 9.2. Designing a Comparison Table
 
-Thay vì ghi số đo tưởng tượng, lập bảng để điền từ thử nghiệm:
+Instead of writing down imagined measurements, set up a table to fill from experiments:
 
-| Filter | Base/scope | Index đã xác minh | Kết quả | p95 | Ghi chú |
+| Filter | Base/scope | Verified Index | Results | p95 | Notes |
 | --- | --- | --- | --- | --- | --- |
-| **(uid=an)** | people/ONELEVEL | eq(uid) có/không | Đo | Đo | Điểm tham chiếu exact match |
-| **(cn=An*)** | people/SUBTREE | sub(cn) có/không | Đo | Đo | Prefix đủ độ dài? |
-| **(cn=*an*)** | people/SUBTREE | subany có/không | Đo | Đo | Contains có thể rất rộng |
-| **(cn=*)** | people/SUBTREE | pres(cn) có/không | Đo | Đo | Presence chọn lọc thấp? |
-| **(uid=an)** | suffix/SUBTREE | eq(uid) có/không | Đo | Đo | Ảnh hưởng mở rộng base |
+| **(uid=an)** | people/ONELEVEL | eq(uid) yes/no | Measure | Measure | Exact match reference |
+| **(cn=An*)** | people/SUBTREE | sub(cn) yes/no | Measure | Measure | Prefix long enough? |
+| **(cn=*an*)** | people/SUBTREE | subany yes/no | Measure | Measure | Contains can be very broad |
+| **(cn=*)** | people/SUBTREE | pres(cn) yes/no | Measure | Measure | Low-selectivity presence? |
+| **(uid=an)** | suffix/SUBTREE | eq(uid) yes/no | Measure | Measure | Impact of widening base |
 
-Mỗi nhóm đo nên chạy nhiều lần, kiểm soát warm-up, thời gian tải và khối lượng đồng thời; không so sánh một request đầu tiên với một request đã được cache. Ghi lại cả những query bị timeout hoặc bị server từ chối, không chỉ các query thành công.
+Run each measurement group multiple times, controlling warm-up, load duration, and concurrency; do not compare an uncached first request against a cached request. Record timed-out or server-rejected queries as well, not only successful ones.
 
-### 9.3. Kiểm tra qua công cụ ldapsearch
+### 9.3. Verifying with `ldapsearch`
 
-Với một directory test cho phép simple bind qua LDAPS:
+Against a test directory permitting simple bind over LDAPS:
 
 ~~~bash
-# Tìm mã người dùng cụ thể, con trực tiếp của ou=people.
+# Look up a specific user ID, direct child of ou=people.
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "ou=people,dc=example,dc=org" -s one -z 50 -l 2 \
@@ -556,129 +556,129 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
 ~~~
 
 ~~~bash
-# Tìm tiền tố tên trong subtree people, vẫn đặt giới hạn.
+# Prefix name search in the people subtree, still bounded by limits.
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   -D "uid=svc-reader,ou=service-accounts,dc=example,dc=org" -W \
   -b "ou=people,dc=example,dc=org" -s sub -z 50 -l 2 \
   "(&(objectClass=inetOrgPerson)(cn=An*))" uid cn mail
 ~~~
 
-Trong **ldapsearch**, **-s one/sub** xác định scope, **-z 50** là size limit được client yêu cầu, **-l 2** là time limit tính theo giây của CLI; trong **LdapQueryBuilder.timeLimit(1500)** giá trị là **mili giây**. Đừng copy giá trị thời gian giữa hai API mà không kiểm tra đơn vị.
+In **ldapsearch**, **-s one/sub** specifies scope, **-z 50** is the client-requested size limit, and **-l 2** is the CLI time limit in seconds; in **LdapQueryBuilder.timeLimit(1500)** the value is in **milliseconds**. Never copy time values between the two APIs without checking units.
 
-Sử dụng tài khoản test chỉ có quyền đọc, nhập password qua **-W** và xác minh certificate. Không in hoặc gửi lên log công khai những thông tin LDAP cá nhân, mật khẩu hay các filter chứa dữ liệu nhạy cảm.
+Use a read-only test account, enter passwords via **-W**, and verify certificates. Do not print or send personal LDAP data, passwords, or filters containing sensitive data to public logs.
 
-### 9.4. Server log và công cụ quản trị
+### 9.4. Server Logs and Administration Tools
 
-OpenLDAP có thể hỗ trợ log để quan sát search, candidate và chỉ mục không được sử dụng, tùy backend và mức log. AD DS cung cấp sự kiện/chẩn đoán tìm kiếm riêng, gồm các tình huống expensive/inefficient LDAP search tùy cấu hình auditing. Các dấu hiệu này được đánh giá cùng:
+OpenLDAP can emit logs to observe searches, candidates, and unindexed lookups, depending on backend and log level. AD DS provides its own search diagnostics/events, including expensive/inefficient LDAP search indicators depending on auditing configuration. Evaluate these signals alongside:
 
-- Search base DN, scope và filter đã được chuẩn hóa/ẩn dữ liệu nhạy cảm.
-- Index thực sự tồn tại trên backend đó.
-- Số entry trả về so với số candidate được server xem xét.
-- Độ trễ và concurrency của hệ thống tại thời điểm đo.
-- Mức độ ổn định của kết quả khi paging hoặc replication đang diễn ra.
+- Normalized/redacted search base DN, scope, and filter.
+- Indexes actually present on that backend.
+- Entries returned vs. candidates examined by the server.
+- System latency and concurrency at measurement time.
+- Result stability during paging or replication.
 
-Chỉ bật log chi tiết theo quy trình giám sát được phê duyệt. **Đừng tăng log toàn directory vô thời hạn** vì log search filter và entry DN có thể chứa dữ liệu cá nhân và làm tăng tải hệ thống.
+Enable detailed logging only under approved monitoring procedures. **Do not leave verbose directory-wide logging enabled indefinitely**, because search filters and entry DNs can contain personal data and add system load.
 
-## 10. Các lỗi và phản mẫu hiệu năng thường gặp
+## 10. Common Performance Pitfalls and Anti-Patterns
 
-| Phản mẫu | Tác động | Cách sửa |
+| Anti-Pattern | Impact | Fix |
 | --- | --- | --- |
-| Tìm **(cn=*a*)** ngay sau một ký tự gõ | Rất nhiều candidate và request liên tục | Debounce UI, yêu cầu prefix tối thiểu, giới hạn nhánh và rate |
-| Tìm từ **dc=example,dc=org** khi chỉ cần OU người dùng | Scope chứa nhiều nhánh không liên quan | Chọn **ou=people** hoặc base phù hợp |
-| Dùng **SUBTREE** mặc định mà không biết dữ liệu đặt ở đâu | Có thể tìm qua nhiều OU lồng nhau | Xác nhận cấu trúc và chọn ONELEVEL nếu hợp lệ |
-| Dùng **ONELEVEL** một cách máy móc | Bỏ sót người dùng nằm trong OU lồng nhau | Đối chiếu yêu cầu chức năng trước khi thu hẹp |
-| Dùng **(mail=*)** để “tối ưu” search | Presence có thể chọn lọc rất thấp | Dùng điều kiện nghiệp vụ cụ thể hơn |
-| Chỉ tăng **countLimit** để tránh lỗi paging | Server/client vẫn phải xử lý lượng lớn dữ liệu | Paging hoặc chia workload, giới hạn tổng công việc |
-| Dùng **(objectClass=*)** cho mọi API danh sách | Duyệt gần như toàn cây và trả dữ liệu không liên quan | Giới hạn loại entry, base và attributes |
-| Lấy toàn bộ entry rồi filter bằng Java | Tăng network/memory/CPU ứng dụng | Đưa điều kiện hợp lệ vào LDAP search filter |
-| Load entity đầy đủ cho danh sách ngắn | Chuyển dữ liệu/thuộc tính không cần thiết | Chỉ trả attributes phục vụ màn hình |
-| Thực hiện N lookup bổ sung sau search N người | Tăng round trips LDAP | Trả đủ thuộc tính trong search, cân nhắc batching phù hợp |
-| Tạo index cho mọi thuộc tính | Tăng dung lượng và chi phí cập nhật | Chọn index theo query workload đã đo |
-| Ghi nhận **0 kết quả** từ một query bị timeout là “không có user” | Sai nghiệp vụ và có thể gây lỗi phân quyền | Phân biệt thành công-rỗng và lỗi/giới hạn |
-| Xây filter bằng nối chuỗi và raw wildcard | Nguy cơ LDAP injection và mở rộng phạm vi search | Dùng filter builder, allowlist và giới hạn input |
+| Searching **(cn=*a*)** after a single typed character | Huge candidate sets and nonstop requests | Debounce UI, enforce minimum prefix, restrict branch and rate |
+| Searching from **dc=example,dc=org** when only the user OU is needed | Scope covers many unrelated branches | Use **ou=people** or appropriate base |
+| Using default **SUBTREE** without knowing data placement | Scans across nested OUs | Confirm structure and use ONELEVEL if valid |
+| Using **ONELEVEL** mechanically | Misses users in nested OUs | Check functional requirements before narrowing |
+| Adding **(mail=*)** to "optimize" a search | Presence may have very low selectivity | Use more selective business conditions |
+| Only raising **countLimit** to avoid paging errors | Server/client still process large data volumes | Use paging or split workloads, capping total work |
+| Using **(objectClass=*)** for every list API | Scans nearly the entire tree and returns unrelated data | Restrict entry type, base, and attributes |
+| Fetching all entries then filtering in Java | Wastes network, memory, and application CPU | Push valid conditions into the LDAP search filter |
+| Loading full entities for short list views | Transfers unnecessary data/attributes | Return only attributes needed by the screen |
+| Running N extra lookups after searching N users | Multiplies LDAP round trips | Fetch needed attributes in the search, consider suitable batching |
+| Indexing every attribute | Increases storage and update overhead | Choose indexes from measured query workloads |
+| Treating **0 results** from a timed-out query as "no user found" | Breaks business logic and can cause authorization bugs | Distinguish empty success from errors/limits |
+| Building filters via string concatenation and raw wildcards | LDAP injection risk and unintended scope expansion | Use filter builders, allowlists, and input validation |
 
-## 11. Kiểm thử hiệu năng và tính đúng đắn
+## 11. Testing Performance and Correctness
 
-Nên dùng OpenLDAP hoặc directory tương đương đích với dataset kiểm thử có nhiều entry, OU lồng nhau, tên trùng nhau, phân bố tiền tố thực tế và cấu hình index đã ghi nhận. Nếu môi trường mục tiêu là Active Directory, cần kiểm thử trên AD DS tương đương, vì index, schema, referral, Global Catalog và giới hạn tìm kiếm không giống OpenLDAP.
+Use OpenLDAP or an equivalent target directory with a test dataset containing many entries, nested OUs, duplicate names, realistic prefix distributions, and documented index configurations. If the target environment is Active Directory, test against an equivalent AD DS setup, because indexes, schemas, referrals, Global Catalog, and search limits differ from OpenLDAP.
 
-| Ca kiểm thử | Thao tác | Kỳ vọng |
+| Test Case | Action | Expectation |
 | --- | --- | --- |
-| Equality | Tìm theo uid cụ thể | Trả entry đúng theo scope, không mở rộng filter |
-| Prefix | Tìm **cn=An*** với tiền tố đủ dài | Trả đúng prefix, kiểm tra index và số kết quả |
-| Contains | Tìm **cn=*an*** trong môi trường có quyền | Quan sát chi phí thực, kết quả được giới hạn |
-| Literal wildcard | Tìm chuỗi chứa ký tự **\*** thực sự | Dấu sao được escape, không biến thành wildcard |
-| ONELEVEL | Tìm dưới **ou=people** có OU con | Không thấy user ở OU cháu |
-| SUBTREE | Cùng filter nhưng dùng SUBTREE | Thấy user ở OU cháu nếu filter khớp và có quyền |
-| Narrow base | Chỉ tìm trong OU nghiệp vụ | Không trả entry ngoài OU |
-| Wide base | Tìm từ suffix trong test có kiểm soát | So sánh latency/candidate và số entry với narrow base |
-| Result limit | Tạo hơn giới hạn kết quả | Ứng dụng xử lý truncation/size limit đúng cách |
-| Time limit | Gửi query test nặng có giới hạn | Không coi timeout là kết quả rỗng hợp lệ |
-| Permission | Bind account không được đọc một OU | Không lộ dữ liệu ngoài ACL |
-| Missing index | Thử trên server test có/không index được quản trị | Ghi nhận khác biệt sau khi kiểm soát cache và tải |
-| Concurrent search | Tăng số worker theo kế hoạch test | Đo p95/p99, server load và lỗi giới hạn |
-| Multi-valued attr | Entry có nhiều thuộc tính/giá trị lớn | Projection tránh kéo dữ liệu không cần |
+| Equality | Search by specific uid | Returns matching entry per scope without widening filter |
+| Prefix | Search **cn=An*** with sufficient prefix length | Returns matching prefix; verify index and result count |
+| Contains | Search **cn=*an*** in an authorized context | Observe actual cost; results are bounded |
+| Literal wildcard | Search a string containing a literal **\*** character | Asterisk is escaped and not treated as wildcard |
+| ONELEVEL | Search under **ou=people** with child OUs | Users in grandchild OUs are not returned |
+| SUBTREE | Same filter using SUBTREE | Users in grandchild OUs appear if filter and ACLs match |
+| Narrow base | Search only inside business OU | No entries returned outside the OU |
+| Wide base | Search from suffix in controlled test | Compare latency/candidates and entry count vs narrow base |
+| Result limit | Produce more matches than limit | Application handles truncation/size limit properly |
+| Time limit | Send heavy test query with time limit | Does not treat timeout as a valid empty result |
+| Permission | Bind account without read access to an OU | No data leaked beyond ACLs |
+| Missing index | Test on managed test server with/without index | Record difference after controlling cache and load |
+| Concurrent search | Increase workers per test plan | Measure p95/p99, server load, and limit errors |
+| Multi-valued attr | Entries with large/many attribute values | Projection avoids pulling unneeded data |
 
-### 11.1. Đo code Java không cần biến test thành benchmark thiếu kiểm soát
+### 11.1. Timing Java Code Without Turning Tests into Uncontrolled Benchmarks
 
-Một phép đo đơn lẻ bằng **System.nanoTime** giúp điều tra ban đầu:
+A single measurement with **System.nanoTime** helps initial investigation:
 
 ~~~java
 long started = System.nanoTime();
 List<PersonSummary> result = peopleSearchService.findByCnPrefix("An");
 long elapsedNanos = System.nanoTime() - started;
 
-// Ghi số entry và thời gian, tránh ghi raw PII/LDAP credentials.
+// Log entry count and duration, avoiding raw PII/LDAP credentials.
 System.out.printf(
     "entries=%d, latencyMs=%.2f%n",
     result.size(), elapsedNanos / 1_000_000.0);
 ~~~
 
-**Không dùng một lần chạy để tuyên bố p95/p99**, không gộp thời gian tạo Spring context vào một phép đo query, và không cho phép kết quả timeout bị tính như lần thành công có 0 entry. Ứng dụng thật nên dùng **Micrometer/observability** hoặc công cụ đo tải tương đương để lấy phân vị từ nhiều request, kết hợp log server và giám sát network.
+**Do not use a single run to claim p95/p99**, do not include Spring context startup time inside a query measurement, and do not count timed-out queries as successful zero-entry runs. Real applications should use **Micrometer/observability** or a proper load-testing tool to gather percentiles over many requests alongside server logs and network monitoring.
 
-### 11.2. Giới hạn tải thử nghiệm
+### 11.2. Bounding Test Load
 
-- Chạy trên dataset và LDAP server thử nghiệm được cấp quyền, không gửi truy vấn wildcard rộng với tần suất cao vào production.
-- Bắt đầu từ tải thấp, tăng dần có giám sát và dừng khi gặp giới hạn/tác động tới các client khác.
-- Ghi lại schema, index, server version, dữ liệu seed, base, scope, filter và cỡ request.
-- Đo riêng cold cache/warm cache khi cần, không gộp các trạng thái rồi kết luận sai.
-- Sau mỗi thay đổi index, xác nhận quá trình xây index hoàn tất trước khi so sánh.
+- Run against authorized test datasets and test LDAP servers; do not fire high-frequency broad wildcard queries at production.
+- Start at low load, ramp up with monitoring, and stop when hitting limits or impacting other clients.
+- Record schema, indexes, server version, seed data, base, scope, filter, and request sizing.
+- Measure cold cache and warm cache separately when needed; never mix states and draw false conclusions.
+- After any index change, confirm reindexing has finished before comparing runs.
 
-## 12. Checklist thiết kế trước khi đưa một LDAP search lên production
+## 12. Design Checklist Before Promoting an LDAP Search to Production
 
-1. **Mục tiêu:** API cần đúng một entry, danh sách nhỏ hay export quy mô lớn?
-2. **Định vị:** DN đã biết thì lookup; không biết DN thì chọn base và scope đúng cấu trúc cây.
-3. **Filter:** ưu tiên equality/chọn lọc cao; chỉ dùng wildcard theo yêu cầu được phép.
-4. **Input:** không nhận raw filter/DN từ người dùng; validation và escape đúng ngữ cảnh.
-5. **Index:** hỏi quản trị viên về index/matching rule thật, không đoán từ tên attribute.
-6. **Giới hạn:** count/time, timeout mạng, paging nếu cần, rate và concurrency ở API.
-7. **Projection:** chỉ lấy các thuộc tính cần thiết; tránh N+1 reads.
-8. **Quyền và TLS:** LDAPS/StartTLS với chứng chỉ hợp lệ, bind account quyền tối thiểu.
-9. **Tính đúng đắn:** so kết quả ONELEVEL/SUBTREE, dữ liệu lồng OU, duplicates, referrals, pagination và giới hạn server.
-10. **Quan sát:** đo p50/p95/p99, số kết quả, lỗi và tác động CPU/IO của directory.
+1. **Goal:** Does the API need a single entry, a small list, or a large-scale export?
+2. **Locating:** If DN is known, use lookup; otherwise pick base and scope matching the tree layout.
+3. **Filter:** Prefer equality/high selectivity; allow wildcards only for approved requirements.
+4. **Input:** Never accept raw filters/DNs from users; validate and escape for the right context.
+5. **Indexes:** Ask administrators about real indexes/matching rules; never guess from attribute names.
+6. **Limits:** Set count/time limits, network timeouts, paging if needed, and API rate/concurrency limits.
+7. **Projection:** Fetch only needed attributes; avoid N+1 reads.
+8. **Permissions & TLS:** Use LDAPS/StartTLS with valid certificates and a least-privilege bind account.
+9. **Correctness:** Verify ONELEVEL/SUBTREE results, nested OUs, duplicates, referrals, pagination, and server limits.
+10. **Observability:** Track p50/p95/p99, result counts, errors, and directory CPU/IO impact.
 
-## 13. Tổng kết và bài tập tự luyện
+## 13. Summary and Practice Exercises
 
-**Wildcard và tìm kiếm toàn cây không tự động đồng nghĩa với truy vấn xấu.** Chúng trở nên tốn kém khi filter chọn lọc thấp, index không phù hợp, base quá rộng, nhiều thuộc tính phải trả hoặc nhiều client gửi truy vấn cùng lúc. Ngược lại, equality index tốt cũng không bảo đảm rẻ nếu filter khớp gần như toàn bộ directory.
+**Wildcards and whole-tree searches do not automatically mean bad queries.** They become expensive when filters have low selectivity, indexes are missing or mismatched, bases are overly broad, too many attributes are returned, or many clients issue queries concurrently. Conversely, even a good equality index will not make a query cheap if the filter matches almost the entire directory.
 
-Trong **Spring Data LDAP**, **LdapRepository** giúp viết truy vấn thông dụng ngắn gọn; **LdapTemplate/LdapQueryBuilder** cho phép kiểm soát trực tiếp search base, scope, attributes và các giới hạn. Hãy đo trên directory gần với môi trường thật trước khi đổi cấu hình index, bảo đảm các tối ưu không làm mất dữ liệu và không vô hiệu hóa kiểm tra quyền/TLS.
+In **Spring Data LDAP**, **LdapRepository** keeps common queries concise, while **LdapTemplate/LdapQueryBuilder** provides direct control over search base, scope, attributes, and limits. Measure against a production-like directory before changing index configuration, verify optimizations never drop valid data, and never disable permission checks or TLS.
 
-**Bài tập:**
+**Exercises:**
 
-1. Với cây có **ou=people → ou=contractors → uid=chi**, giải thích vì sao **ONELEVEL** không tìm thấy Chi nhưng **SUBTREE** có thể tìm được.
-2. So sánh các filter **(uid=an)**, **(cn=An*)**, **(cn=*an*)**, **(cn=*)** theo mức độ chọn lọc dự kiến. Tại sao phải kiểm tra index trước khi kết luận tốc độ?
-3. Nếu người dùng muốn tìm chuỗi **An*Tran** với dấu sao là ký tự literal, filter cần escape như thế nào theo RFC 4515?
-4. Viết một query LdapTemplate tìm theo prefix **cn**, base **ou=employees**, scope **ONELEVEL**, chỉ trả **uid/cn**, time limit và count limit hữu hạn.
-5. Thiết kế benchmark cho ba truy vấn trên cùng dataset: equality, prefix và contains. Cần đo những chỉ số nào và kiểm soát biến số nào?
-6. Vì sao **server-side paging** không cho phép bỏ giới hạn số request hoặc bỏ qua chi phí quét directory?
-7. Nêu tình huống đổi **SUBTREE** sang **ONELEVEL** khiến kết quả nghiệp vụ sai. Bạn sẽ viết integration test nào để phát hiện?
-8. Phân biệt lỗi **LDAP size limit/time limit** với kết quả tìm kiếm rỗng bình thường và cách API nên trả thông báo.
+1. Given a tree **ou=people → ou=contractors → uid=chi**, explain why **ONELEVEL** does not find Chi whereas **SUBTREE** can.
+2. Compare **(uid=an)**, **(cn=An*)**, **(cn=*an*)**, and **(cn=*)** by expected selectivity. Why must you check indexes before concluding how fast they are?
+3. If a user wants to search for **An*Tran** where the asterisk is a literal character, how must the filter escape it under RFC 4515?
+4. Write an LdapTemplate query searching by **cn** prefix, base **ou=employees**, scope **ONELEVEL**, returning only **uid/cn**, with finite time and count limits.
+5. Design a benchmark comparing equality, prefix, and contains queries on the same dataset. Which metrics should you track and which variables must you control?
+6. Why does **server-side paging** not allow skipping request limits or ignoring directory scan cost?
+7. Give a scenario where switching **SUBTREE** to **ONELEVEL** produces wrong business results. What integration test would you write to catch it?
+8. Distinguish an **LDAP size limit/time limit** error from a normal empty search result and describe how the API should report each.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — wildcard, equality/presence/substring và escaping.
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — search base, scope, filter và các kết quả/giới hạn LDAP.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — wildcards, equality/presence/substring, and escaping.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511) — search base, scope, filter, and LDAP results/limits.
 - [RFC 2696 — LDAP Control Extension for Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696) — server-side paging.
-- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html) — query builder, searchScope, countLimit, timeLimit và like.
-- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html) — các phương thức xây truy vấn và các mặc định.
-- [Spring Data LDAP — Query annotation API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/Query.html) — filter binding, scope và giới hạn repository query.
-- [OpenLDAP 2.6 Administrator's Guide — Indexing and Tuning](https://project.openldap.org/doc/admin26/guide.html) — equality/presence/substring index và đánh đổi hiệu năng.
+- [Spring LDAP — Advanced LDAP Queries](https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html) — query builder, searchScope, countLimit, timeLimit, and like.
+- [Spring LDAP — LdapQueryBuilder API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/query/LdapQueryBuilder.html) — query construction methods and defaults.
+- [Spring Data LDAP — Query annotation API](https://docs.spring.io/spring-data/ldap/reference/api/java/org/springframework/data/ldap/repository/Query.html) — filter binding, scope, and repository query limits.
+- [OpenLDAP 2.6 Administrator's Guide — Indexing and Tuning](https://project.openldap.org/doc/admin26/guide.html) — equality/presence/substring indexes and performance trade-offs.

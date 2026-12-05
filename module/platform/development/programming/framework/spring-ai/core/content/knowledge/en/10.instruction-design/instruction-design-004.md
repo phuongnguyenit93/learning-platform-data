@@ -1,86 +1,86 @@
-# Yêu cầu độ dài, ngôn ngữ và định dạng câu trả lời
+# Specifying Response Length, Language, and Format
 
-Một prompt có thể yêu cầu mô hình trả lời đúng chủ đề nhưng kết quả vẫn khó dùng nếu quá dài, sai ngôn ngữ hoặc không theo định dạng mà ứng dụng mong đợi. Khi thiết kế chỉ dẫn cho Spring AI, cần mô tả rõ ba thuộc tính của đầu ra: **độ dài**, **ngôn ngữ** và **định dạng**. Chúng nên được diễn đạt thành quy tắc cụ thể, có thể kiểm tra, thay vì những từ mơ hồ như “ngắn gọn”, “dễ hiểu” hoặc “trình bày đẹp”.
+A prompt can ask a model to answer on the right topic, yet the result is still hard to use if it is too long, in the wrong language, or not in the format the application expects. When designing instructions for Spring AI, clearly specify three properties of the output: **length**, **language**, and **format**. They should be expressed as concrete, testable rules rather than vague words like "concise", "easy to understand", or "nicely formatted".
 
-Trong `SPRING_AI_CORE`, chỉ dẫn thường được đặt trong system message hoặc prompt template, còn yêu cầu cụ thể của người dùng nằm trong user message. Ứng dụng có thể dùng `ChatClient` để ghép các message, giới hạn token đầu ra theo khả năng của provider và chuyển phản hồi thành kiểu dữ liệu có cấu trúc. Tuy vậy, chỉ dẫn bằng ngôn ngữ tự nhiên không phải bộ kiểm tra cứng: ứng dụng vẫn cần xác thực đầu ra trước khi hiển thị hoặc xử lý tiếp.
+In `SPRING_AI_CORE`, instructions are typically placed in the system message or prompt template, while the user's specific request goes into the user message. The application can use `ChatClient` to assemble messages, limit output tokens according to provider capabilities, and convert responses into structured data types. Still, natural-language instructions are not a hard validator: the application must still validate outputs before displaying or processing them further.
 
-## 1. Ba thuộc tính cần xác định trước
+## 1. Three Properties to Define Upfront
 
-Trước khi viết prompt, hãy xác định câu trả lời sẽ được dùng như thế nào.
+Before writing the prompt, determine how the answer will be used.
 
-| Thuộc tính | Câu hỏi cần trả lời | Ví dụ yêu cầu rõ ràng |
+| Property | Question to Answer | Example of a Clear Requirement |
 |---|---|---|
-| Độ dài | Người đọc cần bao nhiêu thông tin? Có giới hạn hiển thị hoặc token không? | “Viết 3–5 câu, tối đa 80 từ.” |
-| Ngôn ngữ | Dùng ngôn ngữ nào, giọng điệu và thuật ngữ ra sao? | “Trả lời bằng tiếng Việt; giữ nguyên tên API và class Java.” |
-| Định dạng | Ai hoặc thành phần nào sẽ đọc kết quả? | “Trả về đúng một JSON object theo schema đã cho, không thêm Markdown.” |
+| Length | How much information does the reader need? Are there display or token limits? | "Write 3–5 sentences, maximum 80 words." |
+| Language | Which language, tone, and terminology should be used? | "Answer in Vietnamese; keep API and Java class names unchanged." |
+| Format | Who or which component will read the output? | "Return exactly one JSON object matching the given schema, without adding Markdown." |
 
-Ba thuộc tính có liên quan. Một câu trả lời JSON có thể bị giới hạn số trường và độ dài từng chuỗi; câu trả lời dành cho người dùng cuối có thể cần tiêu đề và bullet; phần tóm tắt cho giao diện di động có thể cần số câu cố định. Hãy chọn hợp đồng đầu ra dựa trên nơi sử dụng thực tế.
+The three properties are interrelated. A JSON response may restrict field counts and individual string lengths; an end-user answer may need headings and bullets; a summary for a mobile UI may require a fixed sentence count. Choose the output contract based on actual usage.
 
-## 2. Yêu cầu độ dài có thể đo được
+## 2. Measurable Length Requirements
 
-Các từ “ngắn”, “vừa đủ” hoặc “chi tiết” được hiểu khác nhau tùy mô hình và ngữ cảnh. Hãy chuyển chúng thành tiêu chí quan sát được:
+Words like "short", "sufficient", or "detailed" are interpreted differently depending on the model and context. Turn them into observable criteria:
 
-- Số câu: “Tối đa 4 câu.”
-- Số từ: “Khoảng 80–120 từ.”
-- Số bullet: “Đưa ra đúng 3 gạch đầu dòng.”
-- Số mục: “Chỉ gồm các trường `summary`, `status`, `nextStep`.”
-- Độ dài trường: “Mỗi giá trị `summary` không quá 200 ký tự.”
+- Sentence count: "Maximum 4 sentences."
+- Word count: "Approximately 80–120 words."
+- Bullet count: "Provide exactly 3 bullet points."
+- Item count: "Include only the fields `summary`, `status`, `nextStep`."
+- Field length: "Each `summary` value must not exceed 200 characters."
 
-Nên dùng một giới hạn chính và chỉ thêm giới hạn phụ khi giao diện hoặc nghiệp vụ cần. Ví dụ, yêu cầu “3–5 câu, tối đa 80 từ” có thể tạo ra ràng buộc hơi chặt với nội dung nhiều thuật ngữ; cần thử trên các đầu vào đại diện để xác nhận mô hình có thể đáp ứng.
+Use one primary limit and add secondary limits only when required by the UI or business logic. For example, requiring "3–5 sentences, maximum 80 words" can be a tight constraint for terminology-heavy content; test on representative inputs to confirm the model can satisfy it.
 
-### 2.1. Phân biệt từ, ký tự và token
+### 2.1. Distinguishing Words, Characters, and Tokens
 
-Độ dài văn bản và giới hạn token là hai khái niệm khác nhau:
+Text length and token limits are two different concepts:
 
-- **Ký tự** là đơn vị đo chiều dài chuỗi theo cách ứng dụng chọn, có thể tính theo UTF-16 code unit, code point hoặc grapheme.
-- **Từ** phụ thuộc quy tắc tách từ của ngôn ngữ. Tiếng Việt có thể có dấu cách giữa các âm tiết trong một từ ghép, vì vậy bộ đếm từ đơn giản theo khoảng trắng không luôn phản ánh số từ theo ngôn ngữ học.
-- **Token** là đơn vị mà tokenizer của model sử dụng. Một từ có thể gồm nhiều token; cùng một chuỗi có thể được token hóa khác nhau giữa các model.
+- **Characters** are units of string length as chosen by the application, which may be counted in UTF-16 code units, code points, or graphemes.
+- **Words** depend on the tokenization/word-segmentation rules of the language. Vietnamese can have spaces between syllables in a compound word, so a simple whitespace-based word counter does not always reflect the linguistic word count.
+- **Tokens** are the units used by the model's tokenizer. A single word can consist of multiple tokens; the same string may be tokenized differently across models.
 
-Nếu API có giới hạn token đầu ra, hãy cấu hình giới hạn đó qua tùy chọn mà provider hỗ trợ. Đây là giới hạn tài nguyên và số token sinh, không đảm bảo câu trả lời có đúng một số từ hoặc số câu. Ngược lại, yêu cầu “không quá 100 từ” trong prompt là mục tiêu nội dung mà mô hình cố gắng tuân theo, không phải hard limit ở tầng API.
+If the API supports an output token limit, configure that limit through the options supported by the provider. This is a resource and generation-token limit; it does not guarantee an answer has an exact word or sentence count. Conversely, a "no more than 100 words" requirement in the prompt is a content target that the model tries to follow, not a hard limit at the API layer.
 
-### 2.2. Giới hạn độ dài ở hai tầng
+### 2.2. Limiting Length at Two Layers
 
-Nên kết hợp hai cơ chế:
+Combine two mechanisms:
 
-1. **Chỉ dẫn nội dung:** yêu cầu mô hình viết trong phạm vi độ dài phù hợp, ví dụ “Tối đa 5 câu, ưu tiên thông tin có ích nhất”.
-2. **Giới hạn sinh:** cấu hình `maxTokens` hoặc tùy chọn tương đương của provider để kiểm soát lượng token đầu ra và chi phí.
+1. **Content instruction:** instruct the model to write within an appropriate length range, e.g., "Maximum 5 sentences, prioritizing the most useful information."
+2. **Generation limit:** configure `maxTokens` or the provider's equivalent option to control output token volume and cost.
 
-Nếu đặt giới hạn token quá thấp, câu trả lời có thể bị cắt giữa câu hoặc JSON không hoàn chỉnh. Nếu đặt quá cao, prompt vẫn có thể yêu cầu câu trả lời ngắn nhưng hệ thống không có giới hạn tài nguyên đủ chặt. Hãy đo trên dữ liệu thật và theo dõi lý do kết thúc (finish reason) nếu provider cung cấp.
+If the token limit is set too low, the answer may be cut off mid-sentence or produce incomplete JSON. If set too high, the prompt can still request a short answer, but the system lacks a tight resource cap. Measure on real data and monitor the finish reason if provided by the provider.
 
-## 3. Chỉ định ngôn ngữ và cách dùng thuật ngữ
+## 3. Specifying Language and Terminology Usage
 
-Không nên chỉ viết “trả lời bằng ngôn ngữ phù hợp”. Hãy nêu rõ ngôn ngữ đầu ra và các ngoại lệ cần thiết:
+Do not merely write "answer in an appropriate language". State the output language and necessary exceptions explicitly:
 
 ```text
-Ngôn ngữ đầu ra: tiếng Việt.
-Giọng điệu: rõ ràng, lịch sự, phù hợp với người dùng phổ thông.
-Giữ nguyên tên class, method, package, annotation và thông báo lỗi bằng tiếng Anh.
-Nếu phải dùng thuật ngữ chuyên môn, giải thích ngắn gọn ở lần xuất hiện đầu tiên.
-Không tự dịch tên API hoặc tên trường JSON.
+Output language: Vietnamese.
+Tone: clear, polite, suitable for general users.
+Keep class, method, package, annotation names, and error messages in English.
+If technical terms must be used, explain them briefly on first mention.
+Do not translate API names or JSON field names.
 ```
 
-Với ứng dụng đa ngôn ngữ, ngôn ngữ có thể là biến theo request. Backend nên kiểm tra giá trị đó theo danh sách được hỗ trợ, thay vì đưa một chuỗi tùy ý vào system message. Ví dụ, ứng dụng có thể cho phép `vi`, `en` và `ja`, rồi ánh xạ mã ngôn ngữ sang tên đầy đủ.
+For multilingual applications, the language can be a per-request variable. The backend should validate that value against an allowed list instead of inserting an arbitrary string into the system message. For example, the application can allow `vi`, `en`, and `ja`, then map the language code to its full name.
 
-Không nên giả định model luôn tuân theo ngôn ngữ yêu cầu trong mọi tình huống. Nếu câu trả lời có thể chứa nội dung trích dẫn, tên riêng, mã nguồn hoặc dữ liệu do người dùng cung cấp, hãy quy định phần nào được giữ nguyên và phần nào cần diễn giải. Với nội dung đa ngôn ngữ, kiểm thử cả trường hợp đầu vào và tài liệu tham khảo dùng ngôn ngữ khác đầu ra.
+Do not assume the model always follows the requested language in every situation. If the response may include quoted content, proper nouns, source code, or user-provided data, specify which parts are preserved as-is and which parts should be translated or paraphrased. For multilingual content, also test cases where inputs and reference documents use a different language from the output.
 
-## 4. Chọn định dạng đầu ra phù hợp
+## 4. Choosing an Appropriate Output Format
 
-Định dạng nên được chọn theo nơi tiêu thụ kết quả.
+The format should match where the result is consumed.
 
-| Định dạng | Phù hợp khi | Chỉ dẫn mẫu |
+| Format | Suitable When | Sample Instruction |
 |---|---|---|
-| Văn bản thuần | Hiển thị nhanh trong giao diện đơn giản | “Chỉ trả lời bằng một đoạn văn, không dùng Markdown.” |
-| Markdown | Cần tiêu đề, danh sách, bảng hoặc đoạn code cho người đọc | “Dùng một tiêu đề và tối đa 4 bullet; không tạo bảng.” |
-| JSON | Kết quả được backend parse hoặc gửi sang dịch vụ khác | “Trả về JSON hợp lệ theo đúng schema; không thêm code fence.” |
-| Kiểu dữ liệu Java | Ứng dụng muốn nhận object đã được chuyển đổi | Dùng structured output qua converter hoặc `.entity(...)` |
+| Plain text | Quick display in simple interfaces | "Answer in a single paragraph only, without Markdown." |
+| Markdown | Headings, lists, tables, or code snippets are needed for readers | "Use one heading and at most 4 bullets; do not create tables." |
+| JSON | Output is parsed by the backend or sent to another service | "Return valid JSON matching the exact schema; do not add code fences." |
+| Java data types | The application wants to receive converted objects | Use structured output via a converter or `.entity(...)` |
 
-Chỉ dẫn định dạng cần tránh các yêu cầu mâu thuẫn. Ví dụ, “chỉ trả về JSON” không nên đi cùng “giải thích trước JSON bằng một đoạn văn”. Nếu cần giải thích cho người dùng và dữ liệu cho máy, hãy xác định rõ hai trường trong schema hoặc hai phần riêng theo hợp đồng.
+Formatting instructions must avoid conflicting requirements. For instance, "return JSON only" should not be paired with "explain in a paragraph before the JSON". If both a user-facing explanation and machine-readable data are needed, explicitly define two fields in the schema or two separate sections per contract.
 
-## 5. Viết chỉ dẫn trong system message và user message
+## 5. Writing Instructions in System Messages and User Messages
 
-System message phù hợp để đặt các quy tắc ổn định của ứng dụng: vai trò, ngôn ngữ mặc định, độ dài, định dạng và các giới hạn. User message truyền nhiệm vụ cụ thể và dữ liệu của request.
+The system message is well-suited for stable application rules: role, default language, length, format, and constraints. The user message passes the specific task and request data.
 
-Ví dụ với `ChatClient`:
+Example with `ChatClient`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -98,18 +98,18 @@ public class ProductSummaryService {
     public String summarize(String productFacts, String language) {
         return chatClient.prompt()
             .system(system -> system.text("""
-                Bạn là trợ lý viết nội dung sản phẩm cho cửa hàng.
+                You are a store product copywriting assistant.
 
-                Quy tắc đầu ra:
-                - Ngôn ngữ: {language}.
-                - Độ dài: 3 đến 5 câu, tối đa khoảng 90 từ.
-                - Giọng điệu: rõ ràng, thân thiện, không phóng đại.
-                - Định dạng: một đoạn văn thuần, không tiêu đề, không bullet.
-                - Không thêm thông số hoặc cam kết không có trong dữ kiện.
+                Output rules:
+                - Language: {language}.
+                - Length: 3 to 5 sentences, up to about 90 words.
+                - Tone: clear, friendly, without exaggeration.
+                - Format: a single plain-text paragraph, no headings, no bullets.
+                - Do not add specifications or guarantees not present in the facts.
                 """)
                 .param("language", language))
             .user(user -> user.text("""
-                Hãy viết phần giới thiệu sản phẩm dựa trên dữ kiện sau:
+                Write a product introduction based on the following facts:
                 <product_facts>
                 {facts}
                 </product_facts>
@@ -121,23 +121,23 @@ public class ProductSummaryService {
 }
 ```
 
-Trong ứng dụng thực tế, `language` cần được kiểm tra và ánh xạ từ lựa chọn được hỗ trợ. `productFacts` phải được lấy từ nguồn dữ liệu mà người dùng có quyền xem. Dấu phân cách trong prompt giúp mô hình nhận diện vùng dữ liệu, nhưng không phải cơ chế bảo mật hoặc bảo đảm chống prompt injection.
+In a real application, `language` must be validated and mapped from supported choices. `productFacts` must come from data sources the user is authorized to view. Delimiters in the prompt help the model recognize the data region, but they are not a security mechanism or a guarantee against prompt injection.
 
-## 6. Xác định hợp đồng JSON rõ ràng
+## 6. Defining a Clear JSON Contract
 
-Khi backend cần đọc kết quả, hãy mô tả schema cụ thể thay vì chỉ yêu cầu “trả về JSON”. Hợp đồng nên nêu:
+When the backend needs to read the result, describe a concrete schema rather than just asking to "return JSON". The contract should state:
 
-- Tên trường và kiểu dữ liệu.
-- Trường bắt buộc và trường có thể null.
-- Giá trị enum được phép.
-- Quy tắc về độ dài của chuỗi và số phần tử trong danh sách.
-- Cách biểu diễn trường không có dữ liệu.
-- Không có trường bổ sung nếu ứng dụng không cho phép.
+- Field names and data types.
+- Required fields and nullable fields.
+- Allowed enum values.
+- Rules for string lengths and list item counts.
+- How to represent fields with missing data.
+- No extra fields if the application disallows them.
 
-Ví dụ yêu cầu JSON cho phần tóm tắt yêu cầu hỗ trợ:
+Example JSON request for a support request summary:
 
 ```text
-Trả về đúng một JSON object với cấu trúc:
+Return exactly one JSON object with the structure:
 {
   "language": "vi",
   "summary": "string",
@@ -146,20 +146,20 @@ Trả về đúng một JSON object với cấu trúc:
   "nextStep": "string"
 }
 
-Quy tắc:
-- Dùng tiếng Việt trong summary và nextStep.
-- summary không quá 240 ký tự.
-- nextStep không quá 160 ký tự.
-- category và priority chỉ nhận một giá trị trong danh sách.
-- Không thêm Markdown, code fence hoặc văn bản ngoài JSON.
-- Nếu chưa đủ dữ kiện, chọn OTHER và mô tả thông tin còn thiếu.
+Rules:
+- Use Vietnamese in summary and nextStep.
+- summary must not exceed 240 characters.
+- nextStep must not exceed 160 characters.
+- category and priority must take only one value from the list.
+- Do not add Markdown, code fences, or text outside the JSON.
+- If facts are insufficient, choose OTHER and describe the missing information.
 ```
 
-Mô tả schema giúp tăng khả năng parse được kết quả, nhưng prompt đơn thuần không đảm bảo JSON luôn hợp lệ. Nếu provider hỗ trợ JSON mode hoặc constrained output/schema, nên dùng khả năng đó và vẫn xác thực kết quả ở backend.
+Describing the schema improves the likelihood of parseable results, though a prompt alone does not guarantee always-valid JSON. If the provider supports JSON mode or constrained output/schema, use that capability and still validate the output in the backend.
 
-## 7. Chuyển structured output thành kiểu Java
+## 7. Converting Structured Output to Java Types
 
-Spring AI `ChatClient` hỗ trợ chuyển nội dung mô hình thành một kiểu Java qua `.entity(Class<T>)`. Ví dụ định nghĩa record:
+Spring AI `ChatClient` supports converting model content into a Java type via `.entity(Class<T>)`. Example record definition:
 
 ```java
 public record SupportSummary(
@@ -179,7 +179,7 @@ public record SupportSummary(
 }
 ```
 
-Service yêu cầu đầu ra theo kiểu đó:
+Service requesting output in that type:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -197,11 +197,11 @@ public class SupportClassificationService {
     public SupportSummary classify(String customerMessage) {
         return chatClient.prompt()
             .system("""
-                Phân loại yêu cầu hỗ trợ khách hàng.
-                Viết summary và nextStep bằng tiếng Việt.
-                summary tối đa 240 ký tự; nextStep tối đa 160 ký tự.
-                Chỉ chọn enum trong schema được cung cấp.
-                Nếu thiếu căn cứ, dùng category OTHER.
+                Classify the customer support request.
+                Write summary and nextStep in Vietnamese.
+                summary maximum 240 characters; nextStep maximum 160 characters.
+                Only choose enums from the provided schema.
+                If evidence is missing, use category OTHER.
                 """)
             .user(customerMessage)
             .call()
@@ -210,50 +210,50 @@ public class SupportClassificationService {
 }
 ```
 
-Spring AI sử dụng cơ chế structured output conversion để hướng dẫn mô hình và chuyển kết quả thành object. Cơ chế cụ thể phụ thuộc converter, provider và phiên bản thư viện. `.entity(...)` không thay thế validation nghiệp vụ: ứng dụng vẫn cần kiểm tra null, độ dài chuỗi, enum, quan hệ giữa các trường và những điều kiện quan trọng trước khi dùng dữ liệu.
+Spring AI uses a structured output conversion mechanism to guide the model and convert the result into an object. The exact mechanism depends on the converter, provider, and library version. `.entity(...)` does not replace business validation: the application still needs to check for nulls, string lengths, enums, cross-field relationships, and important conditions before using the data.
 
-Nếu cần kiểm soát chặt schema, hãy cân nhắc JSON Schema hoặc structured output mà provider hỗ trợ. Kiểm tra tài liệu provider để biết giới hạn về nested object, enum, optional field và các kiểu dữ liệu được hỗ trợ.
+If strict schema control is required, consider JSON Schema or structured output supported by the provider. Check the provider documentation for limits on nested objects, enums, optional fields, and supported data types.
 
-## 8. Kết hợp chỉ dẫn với tùy chọn sinh
+## 8. Combining Instructions with Generation Options
 
-Chỉ dẫn bằng ngôn ngữ tự nhiên kiểm soát nội dung và cách trình bày. Tùy chọn model kiểm soát một phần hành vi sinh và tài nguyên. Hai lớp này bổ trợ cho nhau:
+Natural-language instructions control content and presentation. Model options partly control generation behavior and resources. These two layers complement each other:
 
-| Cấu hình | Tác động chính | Không đảm bảo |
+| Configuration | Primary Effect | Not Guaranteed |
 |---|---|---|
-| Temperature | Mức độ ngẫu nhiên trong lấy mẫu ở provider hỗ trợ | Không đảm bảo câu trả lời đúng hoặc đúng số từ |
-| Max output tokens | Giới hạn lượng token đầu ra | Không đảm bảo câu hoàn chỉnh hoặc JSON hợp lệ khi giới hạn quá thấp |
-| Stop sequences | Có thể dừng sinh khi gặp chuỗi chỉ định nếu provider hỗ trợ | Không thay thế parser hoặc validation |
-| System/user instruction | Hướng dẫn nội dung, ngôn ngữ và định dạng | Không phải bộ kiểm tra cứng |
-| Structured output / JSON schema | Ràng buộc cấu trúc đầu ra ở mức provider/converter hỗ trợ | Không đảm bảo nội dung nghiệp vụ đúng |
+| Temperature | Sampling randomness on supporting providers | Does not guarantee a correct answer or exact word count |
+| Max output tokens | Caps the volume of output tokens | Does not guarantee complete sentences or valid JSON when set too low |
+| Stop sequences | Can halt generation upon encountering specified strings if supported by provider | Does not replace parsers or validation |
+| System/user instruction | Guides content, language, and format | Not a hard validator |
+| Structured output / JSON schema | Constrains output structure at provider/converter level where supported | Does not guarantee business-correct content |
 
-Không nên dùng temperature để điều khiển độ dài. Muốn giới hạn độ dài, hãy đặt chỉ dẫn rõ và cấu hình giới hạn token phù hợp. Muốn định dạng JSON, hãy dùng schema hoặc JSON mode khi có thể và xác thực sau khi parse.
+Do not use temperature to control length. To limit length, set clear instructions and configure an appropriate token limit. To enforce JSON formatting, use schemas or JSON mode when possible and validate after parsing.
 
-## 9. Xử lý trường hợp không thể đáp ứng yêu cầu
+## 9. Handling Cases Where Requirements Cannot Be Met
 
-Một prompt có thể chứa yêu cầu xung đột hoặc dữ liệu không đủ. Ví dụ: yêu cầu giải thích đầy đủ một chính sách phức tạp trong một câu hoặc yêu cầu JSON có trường bắt buộc mà nguồn không có dữ liệu.
+A prompt may contain conflicting requirements or insufficient data. For example: asking to fully explain a complex policy in a single sentence, or requiring a JSON with a mandatory field for which the source has no data.
 
-Hãy chỉ dẫn cách xử lý trường hợp này:
+Instruct how to handle these cases:
 
-- Nếu dữ liệu không đủ, nêu rõ thiếu thông tin nào hoặc dùng giá trị trạng thái được quy định trong schema.
-- Nếu có nhiều yêu cầu độ dài mâu thuẫn, ưu tiên giới hạn đã định nghĩa cho use case và lược bỏ chi tiết ít quan trọng.
-- Nếu không thể tạo định dạng hợp lệ, không tự bịa dữ liệu để lấp trường bắt buộc; trả trạng thái lỗi hoặc yêu cầu làm rõ theo hợp đồng.
-- Nếu nội dung vượt giới hạn, tóm tắt các điểm quan trọng nhất và cho biết phần nào bị lược bỏ khi điều đó cần thiết.
+- If data is insufficient, clearly state what information is missing or use the status value defined in the schema.
+- If multiple length requirements conflict, prioritize the limit defined for the use case and omit less critical details.
+- If a valid format cannot be produced, do not fabricate data to fill required fields; return an error status or ask for clarification per the contract.
+- If content exceeds limits, summarize the most important points and indicate what was omitted when necessary.
 
-Đối với JSON, nên định nghĩa trường `status` hoặc `needsMoreInformation` để biểu diễn trường hợp thiếu dữ kiện, thay vì buộc model điền nội dung suy đoán.
+For JSON, define a `status` or `needsMoreInformation` field to represent missing-fact cases instead of forcing the model to fill in speculative content.
 
-## 10. Kiểm tra đầu ra ở backend
+## 10. Validating Outputs in the Backend
 
-Sau khi nhận câu trả lời, ứng dụng nên xác thực các điều kiện có thể kiểm tra bằng code:
+After receiving a response, the application should validate conditions that can be checked in code:
 
-1. Đầu ra có rỗng hoặc null không?
-2. Có parse được JSON hoặc chuyển đổi thành kiểu Java không?
-3. Các trường bắt buộc có mặt và đúng kiểu không?
-4. Chuỗi có vượt giới hạn ký tự hoặc số phần tử có vượt giới hạn không?
-5. Enum có thuộc tập giá trị cho phép không?
-6. Nội dung có chứa dữ liệu không được phép tiết lộ hoặc chỉ dẫn nguy hiểm không?
-7. Kết quả có đủ căn cứ để thực hiện bước nghiệp vụ tiếp theo không?
+1. Is the output empty or null?
+2. Can the JSON be parsed or converted into the Java type?
+3. Are required fields present and of the right type?
+4. Do strings exceed character limits or lists exceed item limits?
+5. Do enums belong to the allowed value sets?
+6. Does the content contain disallowed data disclosures or dangerous instructions?
+7. Does the result have enough evidence to proceed to the next business step?
 
-Ví dụ kiểm tra object sau khi chuyển đổi:
+Example validation after conversion to an object:
 
 ```java
 public SupportSummary validate(SupportSummary result) {
@@ -277,59 +277,59 @@ public SupportSummary validate(SupportSummary result) {
 }
 ```
 
-Đây là validation cấu trúc và độ dài, không đánh giá được tính đúng đắn của phân loại. Các quyết định quan trọng vẫn cần kiểm tra theo dữ liệu nghiệp vụ và quyền của người dùng. Nếu đầu ra không hợp lệ, có thể thử sửa định dạng có giới hạn hoặc yêu cầu model tạo lại, nhưng phải có số lần retry tối đa và không lặp vô hạn.
+This is structural and length validation; it does not evaluate classification correctness. Important decisions still need verification against business data and user permissions. If the output is invalid, you may attempt bounded format repair or request regeneration, but there must be a maximum retry count and no infinite loop.
 
-## 11. Kiểm thử độ dài, ngôn ngữ và định dạng
+## 11. Testing Length, Language, and Format
 
-Không nên chỉ kiểm thử một prompt bằng một câu hỏi cố định. Hãy chuẩn bị bộ dữ liệu đại diện gồm câu hỏi ngắn, dài, thiếu thông tin, đa ngôn ngữ, có ký tự đặc biệt và có nội dung dễ làm prompt vượt giới hạn.
+Do not test a prompt with only a single fixed question. Prepare a representative dataset including short questions, long questions, missing information, multilingual text, special characters, and content likely to push the prompt past limits.
 
-| Thuộc tính | Cách kiểm thử |
+| Property | How to Test |
 |---|---|
-| Độ dài | Đếm ký tự hoặc từ theo quy tắc của ứng dụng; kiểm tra số bullet, số trường và trường hợp output bị cắt |
-| Ngôn ngữ | Xác minh ngôn ngữ chính của nội dung; kiểm tra tên API, mã nguồn và tên riêng được giữ nguyên |
-| Định dạng | Parse JSON, kiểm tra schema, kiểm tra Markdown hoặc regex cho hợp đồng văn bản |
-| Tính nhất quán | Chạy nhiều lần với cùng input; đo tỷ lệ đáp ứng ràng buộc thay vì đòi chuỗi giống hệt |
-| Thiếu dữ liệu | Xác minh model nêu thiếu thông tin hoặc trả trạng thái đã định nghĩa, không tự điền dữ kiện |
+| Length | Count characters or words per application rules; check bullet counts, field counts, and truncated-output cases |
+| Language | Verify the primary language of content; check that API names, source code, and proper nouns stay intact |
+| Format | Parse JSON, validate schemas, check Markdown or regex for text contracts |
+| Consistency | Run multiple times with the same input; measure constraint compliance rate rather than demanding identical strings |
+| Missing data | Verify the model states missing information or returns the defined status without inventing facts |
 
-Với đầu ra không tất định, đánh giá tỷ lệ đáp ứng và mức độ sai lệch qua nhiều lần chạy. Có thể dùng một bộ đánh giá riêng để xem chất lượng ngôn ngữ, tính hữu ích và mức độ tuân thủ chỉ dẫn. Không dùng duy nhất một phép so sánh chuỗi chính xác làm tiêu chí cho nội dung sinh tự do.
+With non-deterministic outputs, evaluate compliance rate and variance across multiple runs. A separate evaluator can be used to assess language quality, usefulness, and instruction adherence. Do not rely solely on an exact string match as the criterion for free-form generated text.
 
-## 12. Mẫu chỉ dẫn có thể tái sử dụng
+## 12. Reusable Instruction Template
 
-Một mẫu ngắn có thể được dùng làm điểm bắt đầu cho nhiều use case:
+A short template can serve as a starting point for many use cases:
 
 ```text
-VAI TRÒ
-Bạn là trợ lý {role} của ứng dụng.
+ROLE
+You are the application's {role} assistant.
 
-NGÔN NGỮ
-Trả lời bằng {language}. Giữ nguyên tên API, tên class và mã định danh.
+LANGUAGE
+Answer in {language}. Keep API names, class names, and identifiers unchanged.
 
-ĐỘ DÀI
-Viết {minSentences} đến {maxSentences} câu, tối đa {maxWords} từ.
-Ưu tiên thông tin quan trọng nhất; không lặp lại câu hỏi.
+LENGTH
+Write {minSentences} to {maxSentences} sentences, maximum {maxWords} words.
+Prioritize the most important information; do not repeat the question.
 
-ĐỊNH DẠNG
+FORMAT
 {formatInstruction}
 
-NGUỒN VÀ GIỚI HẠN
-Chỉ sử dụng dữ liệu được cung cấp. Nếu thiếu căn cứ, nêu rõ điều còn thiếu.
-Không tự tạo số liệu, chính sách hoặc cam kết.
+SOURCES AND LIMITS
+Use only the provided data. If evidence is missing, clearly state what is missing.
+Do not invent numbers, policies, or commitments.
 
-YÊU CẦU CỤ THỂ
+SPECIFIC REQUEST
 {task}
 ```
 
-Khi dùng mẫu này, ứng dụng cần kiểm tra `role`, `language`, các giới hạn và `formatInstruction` theo danh sách được cho phép. Không nên để người dùng cuối tự đặt system instruction hoặc ghi đè các quy tắc bảo mật của ứng dụng.
+When using this template, the application must check `role`, `language`, limits, and `formatInstruction` against an allowed list. End users should not be allowed to set system instructions themselves or override the application's security rules.
 
-## 13. Quy trình thiết kế chỉ dẫn đầu ra
+## 13. Output Instruction Design Process
 
-1. Xác định người hoặc hệ thống sẽ tiêu thụ kết quả.
-2. Chọn định dạng: văn bản thuần, Markdown, JSON hoặc kiểu Java.
-3. Quy định ngôn ngữ, giọng điệu và cách xử lý thuật ngữ.
-4. Đặt giới hạn độ dài theo đơn vị phù hợp; phân biệt số từ/ký tự với token.
-5. Đặt chỉ dẫn ổn định trong system message và nhiệm vụ cụ thể trong user message.
-6. Cấu hình giới hạn token và các tùy chọn provider phù hợp.
-7. Parse, validate và kiểm tra nghiệp vụ ở backend trước khi sử dụng kết quả.
-8. Đánh giá trên bộ dữ liệu đại diện và theo dõi tỷ lệ tuân thủ qua nhiều lần chạy.
+1. Identify the person or system that will consume the output.
+2. Choose the format: plain text, Markdown, JSON, or Java types.
+3. Specify language, tone, and terminology handling.
+4. Set length limits in appropriate units; distinguish word/character counts from tokens.
+5. Place stable instructions in the system message and the specific task in the user message.
+6. Configure token limits and appropriate provider options.
+7. Parse, validate, and verify business rules in the backend before using the result.
+8. Evaluate on a representative dataset and track compliance rate across multiple runs.
 
-Một chỉ dẫn tốt biến mong muốn “câu trả lời dễ dùng” thành hợp đồng đầu ra có thể quan sát và kiểm thử. Spring AI cung cấp cách ghép message, truyền tham số và chuyển đổi structured output; ứng dụng vẫn chịu trách nhiệm xác thực dữ liệu và bảo đảm kết quả đáp ứng yêu cầu của sản phẩm.
+A good instruction turns the wish for an "easy-to-use answer" into an observable, testable output contract. Spring AI provides the means to assemble messages, pass parameters, and convert structured output; the application remains responsible for validating data and ensuring results meet product requirements.

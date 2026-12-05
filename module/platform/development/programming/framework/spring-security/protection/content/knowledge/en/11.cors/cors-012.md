@@ -1,86 +1,86 @@
-# Vary, bộ nhớ đệm preflight và phản hồi qua CDN
+# Vary, Preflight Caching, and CDN Responses
 
-## 1. Bài toán: CORS hoạt động ở máy phát triển nhưng lỗi sau CDN
+## 1. The problem: CORS works on dev machine yet fails behind a CDN
 
-Một ứng dụng Spring Security phục vụ API tại `https://api.example.com`, với hai giao diện được tin cậy:
+A Spring Security application serves an API at `https://api.example.com`, with two trusted frontends:
 
-- `https://app.example.com`: ứng dụng người dùng.
-- `https://admin.example.com`: ứng dụng quản trị.
+- `https://app.example.com`: user application.
+- `https://admin.example.com`: administration application.
 
-API dùng CORS allowlist, có thể nhận session cookie khi frontend sử dụng `credentials: "include"`. Ở môi trường local, hai frontend gọi API thành công. Sau khi đưa CDN vào trước API, nhóm phát triển thấy các triệu chứng khó hiểu:
+The API uses a CORS allowlist and can accept session cookies when a frontend uses `credentials: "include"`. Locally, both frontends call the API successfully. After placing a CDN in front of the API, the team observes puzzling symptoms:
 
-- Frontend A gọi thành công, frontend B cùng gọi endpoint nhưng browser báo `Access-Control-Allow-Origin` không khớp.
-- Preflight `OPTIONS` lúc được chấp nhận, lúc bị từ chối dù ứng dụng đã sửa `allowedMethods` hoặc `allowedHeaders`.
-- Sau lần triển khai chính sách mới, một số browser tiếp tục dùng quyền preflight cũ trong một khoảng thời gian.
-- Response cá nhân hóa hoặc dữ liệu quản trị có nguy cơ được CDN cache theo URL nhưng không phân biệt phiên/người dùng.
-- Phản hồi từ gateway/CDN không còn giữ `Vary` hoặc bị chèn một header CORS khác với backend.
+- Frontend A succeeds, while Frontend B calls the same endpoint and the browser reports an `Access-Control-Allow-Origin` mismatch.
+- `OPTIONS` preflights are sometimes accepted and sometimes rejected even after the application updated `allowedMethods` or `allowedHeaders`.
+- After deploying a new policy, some browsers keep using old preflight permissions for a period of time.
+- Personalized responses or admin data risk being cached by the CDN per URL without distinguishing sessions/users.
+- Responses from the gateway/CDN drop `Vary` or inject a different CORS header than the backend.
 
-Để giải quyết, cần hiểu **ba lớp quyết định riêng**:
+To solve this, understand **three separate decision layers**:
 
-1. **CORS policy:** browser có được đọc response khác origin và gửi actual request sau preflight hay không?
-2. **Bộ nhớ đệm preflight riêng của browser:** kết quả cấp quyền OPTIONS được lưu bao lâu?
-3. **HTTP cache của browser, proxy và CDN:** response HTTP nào có thể được tái sử dụng cho những request tiếp theo?
+1. **CORS policy:** is the browser allowed to read cross-origin responses and send actual requests after preflight?
+2. **Browser's dedicated preflight cache:** how long are `OPTIONS` permission results stored?
+3. **HTTP caches in browser, proxy, and CDN:** which HTTP responses may be reused for subsequent requests?
 
-Bài thuộc chương **CORS** của `SPRING_SECURITY_HTTP_PROTECTION`. Thiết kế cache không chỉ ảnh hưởng đến CORS mà còn liên quan authentication, authorization, CSRF, session cookie, security headers, CSP, HSTS và HTTP firewall. Ví dụ bao quát **Servlet/Spring MVC** và **Reactive/WebFlux**.
+This lesson belongs to the **CORS** chapter of `SPRING_SECURITY_HTTP_PROTECTION`. Cache design affects not only CORS but also authentication, authorization, CSRF, session cookies, security headers, CSP, HSTS, and the HTTP firewall. Examples cover both **Servlet/Spring MVC** and **Reactive/WebFlux**.
 
-### Mục tiêu
+### Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-1. Giải thích ý nghĩa của `Vary: Origin` và `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`.
-2. Phân biệt `Access-Control-Max-Age` với `Cache-Control`, `Age`, `ETag` và cache chính của CDN.
-3. Hiểu vì sao CDN phải tách các biến thể CORS theo origin, đồng thời không trộn dữ liệu riêng tư của nhiều người dùng.
-4. Thiết kế chính sách cache cho API public và API dùng cookie/`Authorization`.
-5. Cấu hình CORS trong Spring Security Servlet và Reactive, kiểm thử preflight và actual response qua gateway.
-6. Chẩn đoán lỗi cache theo origin, stale preflight, duplicate headers, CDN caching OPTIONS và response 401/403.
+1. Explain the meaning of `Vary: Origin` and `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`.
+2. Distinguish `Access-Control-Max-Age` from `Cache-Control`, `Age`, `ETag`, and the CDN's main cache.
+3. Explain why a CDN must separate CORS variants by origin without mixing private data across users.
+4. Design cache policies for public APIs vs. APIs using cookies/`Authorization`.
+5. Configure CORS in Spring Security Servlet and Reactive, and test preflight and actual responses through gateways.
+6. Diagnose per-origin cache bugs, stale preflights, duplicate headers, CDN caching of `OPTIONS`, and 401/403 responses.
 
-Tên miền `example.com` hoặc `example.org` dưới đây chỉ là ví dụ minh họa.
+Domain names `example.com` and `example.org` below are illustrative examples only.
 
-## 2. Ba loại cache không được đánh đồng
+## 2. Three cache types that must not be equated
 
-| Cơ chế | Lưu nội dung gì? | Tín hiệu điều khiển chính | Hệ quả |
+| Mechanism | What does it store? | Primary control signal | Consequence |
 | --- | --- | --- | --- |
-| **CORS-preflight cache của browser** | Kết quả cho phép một tổ hợp request CORS có preflight | `Access-Control-Max-Age`; giới hạn nội bộ của browser | Browser có thể bỏ qua OPTIONS khi tiếp tục gửi request phù hợp |
-| **HTTP cache của browser** | HTTP response hoặc các thành phần cacheable của nó | `Cache-Control`, `ETag`, `Last-Modified`, `Vary` | Browser có thể tái sử dụng hoặc revalidate response GET |
-| **HTTP cache của CDN/reverse proxy** | Response do máy chủ nguồn phát ra, theo cache key và policy ở edge | HTTP cache directives và quy tắc CDN | Edge có thể phản hồi trước khi request đến Spring |
+| **Browser CORS-preflight cache** | Permission result for a preflighted CORS request combination | `Access-Control-Max-Age`; browser internal caps | Browser may skip `OPTIONS` when continuing to send matching requests |
+| **Browser HTTP cache** | HTTP responses or their cacheable representations | `Cache-Control`, `ETag`, `Last-Modified`, `Vary` | Browser may reuse or revalidate `GET` responses |
+| **CDN/reverse proxy HTTP cache** | Responses emitted by origin servers, keyed by cache key and edge policy | HTTP cache directives and CDN rules | Edge may reply before the request reaches Spring |
 
-**Preflight cache là một bộ nhớ đệm riêng, không phải cùng bộ nhớ đệm HTTP tổng quát của browser.** Đừng xem `Cache-Control: no-store` trên response nghiệp vụ là lệnh chắc chắn xóa những quyền preflight mà trình duyệt đã lưu.
+**The preflight cache is a separate cache, not the browser's general HTTP cache.** Do not treat `Cache-Control: no-store` on a business response as a command guaranteed to clear previously cached browser preflight permissions.
 
-Đặc biệt, `Access-Control-Max-Age` **không phải** lệnh yêu cầu CDN cache OPTIONS trong 600 giây. CDN có quy tắc cache HTTP/edge riêng và nhiều hệ thống không cache OPTIONS mặc định.
+In particular, `Access-Control-Max-Age` is **not** an instruction telling a CDN to cache `OPTIONS` for 600 seconds. CDNs have their own HTTP/edge caching rules and many platforms do not cache `OPTIONS` by default.
 
-### 2.1. Luồng có hai tầng cache
+### 2.1. Flow with two cache layers
 
 ~~~mermaid
 sequenceDiagram
-    participant JS as JavaScript tại app.example.com
+    participant JS as JavaScript at app.example.com
     participant BR as Browser
     participant CDN as CDN / Reverse proxy
     participant API as Spring Security API
     JS->>BR: fetch PUT JSON + X-CSRF-TOKEN
-    BR->>BR: Kiểm tra CORS-preflight cache
-    alt Không có kết quả preflight có hiệu lực
+    BR->>BR: Check CORS-preflight cache
+    alt No valid cached preflight result
         BR->>CDN: OPTIONS + Origin + Request-Method + Request-Headers
-        CDN->>API: Chuyển tiếp OPTIONS nếu gateway không tự xử lý
+        CDN->>API: Forward OPTIONS if gateway does not handle it independently
         API-->>CDN: CORS preflight response + Max-Age
-        CDN-->>BR: Trả response
-        BR->>BR: Kiểm tra CORS, lưu kết quả preflight phù hợp
-    else Preflight cache còn hiệu lực
-        BR->>BR: Không phải gửi OPTIONS mới
+        CDN-->>BR: Return response
+        BR->>BR: Validate CORS, cache preflight result if eligible
+    else Preflight cache still valid
+        BR->>BR: No need to send new OPTIONS
     end
-    BR->>CDN: Actual PUT với Origin và credentials nếu được phép
-    CDN->>API: Chuyển tiếp thao tác được bảo vệ
+    BR->>CDN: Actual PUT with Origin and credentials if allowed
+    CDN->>API: Forward protected operation
     API-->>CDN: Actual response
-    CDN-->>BR: Phản hồi có CORS headers thích hợp
-    BR-->>JS: Cho đọc response khi actual CORS hợp lệ
+    CDN-->>BR: Response with appropriate CORS headers
+    BR-->>JS: Allow reading response when actual CORS is valid
 ~~~
 
-Sơ đồ giả định CDN **không cache hoặc không xử lý độc lập** OPTIONS và không cache các thao tác PUT nhạy cảm. Nếu edge chủ động xử lý preflight, nó phải thực thi một chính sách CORS nhất quán với backend, không đơn thuần trả 200.
+The diagram assumes the CDN **does not independently cache or answer** `OPTIONS` and does not cache sensitive `PUT` operations. If the edge actively handles preflights, it must enforce a CORS policy consistent with the backend rather than simply returning 200.
 
-## 3. `Vary` có tác dụng gì trong HTTP caching?
+## 3. What does `Vary` do in HTTP caching?
 
-Header `Vary` nói với HTTP cache rằng việc lựa chọn một representation có thể phụ thuộc vào **giá trị của những request headers được liệt kê**.
+The `Vary` header tells HTTP caches that selecting a stored representation may depend on the **values of the listed request headers**.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -92,38 +92,38 @@ Cache-Control: public, max-age=60
 {"items":[{"id":1,"name":"Book"}]}
 ~~~
 
-Ở đây response mang `Access-Control-Allow-Origin` dành cho `https://app.example.com`. Nếu CDN lưu response này, `Vary: Origin` yêu cầu cache phân biệt request có:
+Here the response carries `Access-Control-Allow-Origin` tailored for `https://app.example.com`. If the CDN caches this response, `Vary: Origin` instructs the cache to distinguish requests carrying:
 
 ~~~http
 Origin: https://app.example.com
 ~~~
 
-với:
+from:
 
 ~~~http
 Origin: https://admin.example.com
 ~~~
 
-**Tác dụng cốt lõi:** tránh lấy representation của một origin để trả lại cho request có Origin khác nếu cache tuân thủ semantics `Vary`.
+**Core effect:** prevents serving a representation cached for one origin back to a request with a different `Origin` when the cache honors `Vary` semantics.
 
-### 3.1. `Vary: Origin` không phải là CORS allowlist
+### 3.1. `Vary: Origin` is not a CORS allowlist
 
-So sánh:
+Compare:
 
-| Header | Trách nhiệm |
+| Header | Responsibility |
 | --- | --- |
-| `Access-Control-Allow-Origin` | Cấp quyền browser đọc response cho origin cụ thể hoặc `*` trong trường hợp hợp lệ |
-| `Access-Control-Allow-Credentials` | Cho phép chia sẻ response trong credentials mode khi áp dụng |
-| `Vary: Origin` | Báo cache phân biệt response theo request header `Origin` |
-| `Cache-Control` | Hướng dẫn cache HTTP có được lưu và tái sử dụng response không |
+| `Access-Control-Allow-Origin` | Grants browser read access for a specific origin or `*` when valid |
+| `Access-Control-Allow-Credentials` | Permits exposing responses in credentials mode when applicable |
+| `Vary: Origin` | Tells caches to key responses by the `Origin` request header |
+| `Cache-Control` | Directs whether HTTP caches may store and reuse the response |
 
-`Vary` **không** làm một origin không được phép trở thành được phép. Ngược lại, nếu server không trả `Access-Control-Allow-Origin` hợp lệ, `Vary: Origin` tự nó không làm browser đọc được dữ liệu.
+`Vary` **does not** turn a disallowed origin into an allowed one. Conversely, if the server omits a valid `Access-Control-Allow-Origin`, `Vary: Origin` by itself will not let the browser read the data.
 
-Một client không phải browser có thể tự gửi `Origin`. Header này không chứng minh identity; authentication và authorization vẫn bắt buộc.
+A non-browser client can send any `Origin`. That header proves nothing about identity; authentication and authorization remain mandatory.
 
-### 3.2. Khi nào `Vary: Origin` đặc biệt quan trọng?
+### 3.2. When is `Vary: Origin` especially important?
 
-Khi backend quyết định `Access-Control-Allow-Origin` dựa trên request `Origin` từ một **allowlist**:
+When the backend chooses `Access-Control-Allow-Origin` from an **allowlist** based on request `Origin`:
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -138,7 +138,7 @@ Vary: Origin
 Cache-Control: public, max-age=120
 ~~~
 
-Sau đó request từ một origin khác được phép:
+Next, a request arrives from another allowed origin:
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -146,33 +146,33 @@ Host: api.example.com
 Origin: https://admin.example.com
 ~~~
 
-Response đúng về CORS cho request thứ hai phải có `Access-Control-Allow-Origin: https://admin.example.com`; cache không được phát lại response đã dành cho `app.example.com` như thể nó phù hợp với `admin.example.com`.
+The CORS-correct response for the second request must have `Access-Control-Allow-Origin: https://admin.example.com`; the cache must not replay the response tailored for `app.example.com` as if it suited `admin.example.com`.
 
-Nếu một API hoàn toàn công khai cố định trả `Access-Control-Allow-Origin: *` cho mọi request, **không tùy biến theo Origin**, việc tách variant theo Origin có thể không cần thiết cho CORS. Nhưng wildcard **không được dùng** để browser đọc response trong `credentials: "include"`, và việc dữ liệu là “public” phải được đánh giá độc lập.
+If a completely public API consistently returns `Access-Control-Allow-Origin: *` for every request **without varying by Origin**, separating variants by Origin might not be needed for CORS. However, wildcards **cannot be used** for browsers to read responses under `credentials: "include"`, and whether data is truly "public" must be evaluated independently.
 
-### 3.3. `Vary` cũng có thể chứa nhiều trường
+### 3.3. `Vary` can also contain multiple fields
 
-Một response có thể mang:
+A response may carry:
 
 ~~~http
 Vary: Origin, Accept-Encoding
 ~~~
 
-Nếu middleware nén response đã thêm `Vary: Accept-Encoding`, CORS layer cần **giữ lại** giá trị này. Không được ghi đè thành chỉ còn `Vary: Origin`, vì có thể làm cache phục vụ nhầm representation nén.
+If compression middleware already added `Vary: Accept-Encoding`, the CORS layer must **preserve** that value. Never overwrite it to `Vary: Origin` alone, or caches could serve the wrong compressed representation.
 
-Nhiều giá trị `Vary` có thể xuất hiện ở những dòng header riêng rồi được HTTP client/cache diễn giải như danh sách; điều quan trọng là **response cuối cùng sau gateway** giữ đủ các trường liên quan.
+Multiple `Vary` values may appear on separate header lines and be interpreted by HTTP clients/caches as a combined list; what matters is that the **final response after the gateway** retains all relevant fields.
 
-Tránh ép `Vary: *` để “khỏi phải phân tích”: giá trị này có semantics cache rất khác, thường loại trừ khả năng sử dụng response từ cache cho request sau. Đây không phải biện pháp thay thế việc phân định API public và private đúng cách.
+Avoid forcing `Vary: *` "to avoid analyzing": that value carries very different cache semantics, typically preventing caches from reusing stored responses for subsequent requests. It is no substitute for properly separating public and private APIs.
 
-### 3.4. Một phản hồi không có `Origin` thì sao?
+### 3.4. What about a response without `Origin`?
 
-Browser không phải lúc nào cũng gửi `Origin` cho mọi request. HTTP cache còn phải phân biệt trường hợp `Origin` vắng mặt với trường hợp có Origin khi response khác nhau theo trường này.
+Browsers do not always send `Origin` on every request. HTTP caches must also distinguish the absence of `Origin` from its presence whenever the response differs based on that header.
 
-Với API có CORS được tính động, hãy kiểm tra cả request **có** và **không có** `Origin`. Đừng giả định response không có Origin luôn mang cùng chính sách hoặc cùng tập header.
+For APIs with dynamically computed CORS, test both requests **with** and **without** `Origin`. Never assume a response lacking `Origin` always carries the same policy or header set.
 
-## 4. Vì sao preflight có thể cần Vary trên ba request headers?
+## 4. Why might preflights need Vary on three request headers?
 
-Preflight là request OPTIONS chứa thông tin về **actual request sắp tới**:
+A preflight is an `OPTIONS` request carrying information about the **upcoming actual request**:
 
 ~~~http
 OPTIONS /api/profile HTTP/1.1
@@ -182,7 +182,7 @@ Access-Control-Request-Method: PUT
 Access-Control-Request-Headers: content-type,x-csrf-token
 ~~~
 
-Response mẫu:
+Sample response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -194,19 +194,19 @@ Access-Control-Max-Age: 600
 Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers
 ~~~
 
-Ba header xuất hiện trong `Vary` là các input có thể ảnh hưởng đến **quyết định CORS trên preflight**:
+The three headers listed in `Vary` are the inputs that can influence the **CORS decision on the preflight**:
 
-1. `Origin`: trang nào đang gọi?
-2. `Access-Control-Request-Method`: actual request muốn dùng method nào?
-3. `Access-Control-Request-Headers`: actual request muốn gửi những tên header nào?
+1. `Origin`: which page is calling?
+2. `Access-Control-Request-Method`: which method does the actual request want to use?
+3. `Access-Control-Request-Headers`: which header names does the actual request want to send?
 
-Nếu một HTTP intermediary cố lưu OPTIONS theo URL nhưng không phân biệt các input này, nó có thể tái sử dụng response của request hỏi `GET` cho request hỏi `DELETE`, hoặc response của origin A cho origin B.
+If an HTTP intermediary tries to cache `OPTIONS` by URL without distinguishing these inputs, it could reuse a reply for a `GET` query on a `DELETE` query, or Origin A's reply for Origin B.
 
-Đây là lý do Spring CORS processor thường đặt `Vary` cho các header CORS liên quan. **Tuy nhiên không nên dựa vào `Vary` như giấy phép mặc định cache OPTIONS tại CDN**: tốt hơn là kiểm soát rõ edge có cache preflight hay không.
+This is why Spring's CORS processor typically sets `Vary` for the relevant CORS headers. **However, do not rely on `Vary` as an implicit license to cache `OPTIONS` at a CDN**: it is better to explicitly control whether the edge caches preflights at all.
 
-### 4.1. Vary không cứu được cấu hình policy quá rộng
+### 4.1. Vary cannot rescue an overly broad policy
 
-Ví dụ sai:
+Wrong example:
 
 ~~~http
 Access-Control-Allow-Origin: https://untrusted.example.org
@@ -214,37 +214,37 @@ Access-Control-Allow-Credentials: true
 Vary: Origin
 ~~~
 
-Nếu API đã cấp quyền CORS cho origin không tin cậy, `Vary: Origin` chỉ giúp cache phân biệt variant; nó **không thu hồi quyền đọc** vừa cấp.
+If the API already granted CORS permission to an untrusted origin, `Vary: Origin` only helps caches separate variants; it **does not revoke the read permission** just granted.
 
-Tương tự, server không nên phản chiếu mọi giá trị `Origin` từ client:
+Likewise, the server must never reflect every `Origin` value from clients:
 
 ~~~java
-// Anti-pattern: đừng làm vậy cho API có dữ liệu cá nhân.
+// Anti-pattern: do not do this for an API with personal data.
 String origin = request.getHeader("Origin");
 response.setHeader("Access-Control-Allow-Origin", origin);
 response.setHeader("Access-Control-Allow-Credentials", "true");
 ~~~
 
-Một site do kẻ tấn công kiểm soát có thể trở thành origin được cho phép đọc response sử dụng cookie. Hãy dùng allowlist cụ thể, đồng thời hạn chế scope pattern subdomain.
+An attacker-controlled site can become an allowed origin reading cookie-authenticated responses. Use a concrete allowlist and constrain subdomain pattern scopes.
 
-## 5. Bộ nhớ đệm preflight của browser: Access-Control-Max-Age
+## 5. Browser preflight cache: Access-Control-Max-Age
 
-Sau khi một preflight thành công, response có thể bao gồm:
+After a successful preflight, the response can include:
 
 ~~~http
 Access-Control-Max-Age: 600
 ~~~
 
-Đơn vị là **giây**. Trong ví dụ, server cho phép browser cache kết quả preflight tới 600 giây, **nhưng browser có thể áp giới hạn thấp hơn** hoặc điều chỉnh theo chính sách của nó. Không nên hứa rằng mọi browser sẽ giữ chính xác 600 giây.
+The unit is **seconds**. In this example, the server lets the browser cache the preflight result for up to 600 seconds, **yet browsers may enforce lower caps** or adjust per their own policies. Never promise that every browser holds it for exactly 600 seconds.
 
-Trong Spring:
+In Spring:
 
 ~~~java
 CorsConfiguration cors = new CorsConfiguration();
 cors.setMaxAge(600L);
 ~~~
 
-Hoặc với cấu hình MVC/WebFlux global:
+Or with global MVC/WebFlux configuration:
 
 ~~~java
 registry.addMapping("/api/**")
@@ -253,82 +253,82 @@ registry.addMapping("/api/**")
     .maxAge(600);
 ~~~
 
-`maxAge` ảnh hưởng đến preflight cache, không đặt TTL cho JSON response `GET /api/me`. Header `Cache-Control: max-age=600` của actual response là cơ chế khác.
+`maxAge` affects the preflight cache, not the TTL for a `GET /api/me` JSON response. `Cache-Control: max-age=600` on an actual response is a different mechanism.
 
-### 5.1. Khi nào browser có thể bỏ qua OPTIONS?
+### 5.1. When can the browser skip OPTIONS?
 
-Sau một preflight thành công, browser có thể dùng kết quả đã lưu cho các request phù hợp về các yếu tố như origin, URL, method, tập request headers và ngữ cảnh credentials/network partition theo quy tắc triển khai.
+After a successful preflight, the browser can reuse the stored result for requests matching factors such as origin, URL, method, request header set, and credentials/network partition context per implementation rules.
 
-Về mặt thực hành, không nên dựa vào một cache key đơn giản `URL-only`. Browser phải đảm bảo quyền đã cache **áp dụng được** cho actual request đang chuẩn bị gửi. Chỉ việc cùng URL chưa đủ để cho mọi method/header khác nhau đi qua.
+In practice, never assume a simple `URL-only` cache key. The browser must ensure the cached permission **applies** to the actual request about to be sent. Sharing the same URL is not enough for differing methods/headers to pass.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lần 1: Origin A -> PUT /api/profile, headers Content-Type + X-CSRF-TOKEN
-        Browser gửi OPTIONS rồi lưu kết quả nếu cho phép.
+Call 1: Origin A -> PUT /api/profile, headers Content-Type + X-CSRF-TOKEN
+        Browser sends OPTIONS and caches the result if allowed.
 
-Lần 2: Origin A -> PUT /api/profile, cùng điều kiện
-        Browser có thể không gửi lại OPTIONS trong thời gian cache.
+Call 2: Origin A -> PUT /api/profile, same conditions
+        Browser may skip sending OPTIONS again during cache window.
 
-Lần 3: Origin A -> DELETE /api/profile
-        Phải có quyền cho DELETE; không thể suy ra từ việc PUT từng được phép.
+Call 3: Origin A -> DELETE /api/profile
+        Must have permission for DELETE; cannot be inferred from PUT having been allowed.
 
-Lần 4: Origin B -> PUT /api/profile
-        Quyền CORS của Origin A không tự cấp cho Origin B.
+Call 4: Origin B -> PUT /api/profile
+        Origin A's CORS permission does not grant access to Origin B.
 ~~~
 
-### 5.2. Thay đổi policy không xóa tức thì cache ở mọi browser
+### 5.2. Changing policy does not immediately purge caches in every browser
 
-Giả sử trước đây API cho `PUT`, nhưng giờ đã loại `PUT` khỏi `allowedMethods`. Một browser còn kết quả preflight hợp lệ trước đó có thể **không phát OPTIONS mới ngay lập tức**.
+Suppose the API previously allowed `PUT`, and now removes `PUT` from `allowedMethods`. A browser holding a previously valid preflight result may **not immediately dispatch a fresh OPTIONS**.
 
-Điều này **không có nghĩa** server phải chấp nhận PUT. Authorization, method mapping, CSRF và rule nghiệp vụ trên **actual request** vẫn phải áp dụng chính sách mới. CORS preflight là kiểm tra quyền browser, không được dùng làm lớp duy nhất để thu hồi quyền thao tác.
+This **does not mean** the server must accept `PUT`. Authorization, method mapping, CSRF, and business rules on the **actual request** must still enforce the new policy. CORS preflight is a browser permission check, never the sole layer for revoking operational rights.
 
-Khi cần thu hồi khẩn cấp, thay đổi authentication/authorization tại server và bảo vệ endpoint là điều quyết định. Giảm `maxAge` trong tương lai không bảo đảm xóa các kết quả đã cache trước đó.
+When emergency revocation is required, updating server authentication/authorization and protecting endpoints is decisive. Lowering `maxAge` going forward does not guarantee purging previously cached results.
 
-### 5.3. Dùng maxAge bao nhiêu?
+### 5.3. What maxAge value should be used?
 
-Không có một giá trị duy nhất đúng cho mọi hệ thống. Có thể cân nhắc:
+There is no single right value for every system. Consider:
 
-| Bối cảnh | Cách nghĩ về preflight TTL |
+| Context | How to think about preflight TTL |
 | --- | --- |
-| Chính sách CORS thường xuyên thay đổi trong lúc phát triển | Dùng TTL ngắn để dễ quan sát cấu hình mới |
-| Production ổn định, số lượng preflight lớn | Có thể dùng TTL vừa phải để giảm OPTIONS, sau khi kiểm thử |
-| API nhạy cảm hoặc chính sách tenant thay đổi nhanh | Cân bằng giảm lưu lượng với độ trễ khi chính sách CORS đổi |
-| Cần thu hồi quyền endpoint ngay | Thay đổi auth/authorization tại server; không dựa vào việc hết TTL |
+| CORS policy changing often during development | Use a short TTL to observe updated config easily |
+| Stable production with high preflight volume | Moderate TTL can cut `OPTIONS` traffic after thorough testing |
+| Sensitive APIs or fast-changing tenant policies | Balance traffic reduction against propagation lag when CORS changes |
+| Need immediate endpoint permission revocation | Change server auth/authorization; never rely on TTL expiration |
 
-**Không tắt authentication, CSRF hoặc mở wildcard để giảm số lượng OPTIONS.** Hãy tối ưu preflight TTL mà không thay đổi ý nghĩa kiểm tra CORS.
+**Never disable authentication, CSRF, or open wildcards to reduce `OPTIONS` volume.** Optimize preflight TTL without weakening CORS checks.
 
-### 5.4. `Cache-Control: no-store` có xóa preflight cache không?
+### 5.4. Does `Cache-Control: no-store` clear the preflight cache?
 
-Không nên coi hai cơ chế là một. HTTP response cache và CORS-preflight cache có semantics riêng. Muốn điều khiển thời gian kết quả preflight còn hữu dụng, hãy dùng `Access-Control-Max-Age` và đánh giá hành vi browser.
+Do not treat the two mechanisms as one. HTTP response caches and the CORS-preflight cache have separate semantics. To control how long preflight results remain valid, use `Access-Control-Max-Age` and evaluate browser behavior.
 
-Ở chiều ngược lại, `Access-Control-Max-Age: 600` **không cho phép** một shared HTTP cache lấy dữ liệu người dùng và tái sử dụng trong 600 giây. Việc cache dữ liệu thực phải được điều khiển bởi `Cache-Control` và policy CDN.
+Conversely, `Access-Control-Max-Age: 600` **does not authorize** a shared HTTP cache to store user data and reuse it for 600 seconds. Real data caching must be governed by `Cache-Control` and CDN policy.
 
-## 6. CDN cache response theo những thông tin nào?
+## 6. What does a CDN cache responses by?
 
-Một CDN có thể dùng **cache key** gồm URL, query, một số request headers và những biến thể do cấu hình cụ thể quyết định. Những điểm cần kiểm tra:
+A CDN may use a **cache key** built from URL, query string, select request headers, and configured variants. Things to verify:
 
-- CDN có tuân thủ `Vary: Origin` không, hay chỉ cache theo URL/path?
-- Có forward header `Origin` từ browser về Spring không?
-- Có forward `Access-Control-Request-Method` và `Access-Control-Request-Headers` trên OPTIONS không?
-- CDN có cache status 200, 204, 301, 401, 403 hoặc cả response lỗi theo rule tùy biến?
-- Có phân biệt request mang `Cookie`/`Authorization` với request anonymous không?
-- Có lỡ cache `Set-Cookie` hoặc nội dung phản hồi cá nhân hóa?
-- CDN có thêm/sửa/xóa `Access-Control-Allow-Origin` hoặc `Vary` trên đường về browser không?
-- Có dùng cache-key normalization (bỏ query, đổi scheme/host, rewrite path) gây biến thể bị gộp?
+- Does the CDN honor `Vary: Origin`, or cache by URL/path only?
+- Does it forward the browser's `Origin` header to Spring?
+- Does it forward `Access-Control-Request-Method` and `Access-Control-Request-Headers` on `OPTIONS`?
+- Does the CDN cache 200, 204, 301, 401, 403, or even error responses under custom rules?
+- Does it separate requests carrying `Cookie`/`Authorization` from anonymous requests?
+- Does it accidentally cache `Set-Cookie` or personalized response bodies?
+- Does the CDN add/modify/strip `Access-Control-Allow-Origin` or `Vary` on the way back to the browser?
+- Does cache-key normalization (stripping query params, changing scheme/host, rewriting paths) collapse distinct variants?
 
-**Không phải CDN nào cũng thực thi `Vary` giống nhau trong mọi cấu hình.** Một số nền tảng cần khai báo cache key hoặc Origin forwarding tường minh. Phải kiểm tra tài liệu của nhà cung cấp và thực nghiệm bằng các request có Origin khác nhau.
+**Not every CDN honors `Vary` identically under every configuration.** Some platforms require explicit cache-key or `Origin`-forwarding settings. Check vendor documentation and test empirically with requests carrying differing `Origin` headers.
 
-### 6.1. Một kịch bản lỗi phổ biến
+### 6.1. A common failure scenario
 
-Giả sử CDN cache theo URL `/api/catalog` nhưng bỏ qua request `Origin`. Lần đầu:
+Suppose a CDN caches `/api/catalog` by URL while ignoring request `Origin`. First call:
 
 ~~~http
 GET /api/catalog HTTP/1.1
 Origin: https://app.example.com
 ~~~
 
-Edge lưu:
+The edge stores:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -337,53 +337,53 @@ Vary: Origin
 Cache-Control: public, max-age=300
 ~~~
 
-Lần sau trang admin gọi cùng URL:
+Next, the admin page calls the same URL:
 
 ~~~http
 GET /api/catalog HTTP/1.1
 Origin: https://admin.example.com
 ~~~
 
-Nếu edge vẫn trả bản đã cache cho app:
+If the edge serves the cached copy built for app:
 
 ~~~http
 HTTP/1.1 200 OK
 Access-Control-Allow-Origin: https://app.example.com
 ~~~
 
-Browser ở `https://admin.example.com` thấy ACAO không khớp và chặn JavaScript đọc response. **Đây thường là lỗi tính sẵn sàng/chức năng CORS**, không phải tự động là rò rỉ dữ liệu từ app sang admin: khi origin không khớp, browser không cho đọc body.
+The browser at `https://admin.example.com` sees an ACAO mismatch and blocks JavaScript from reading the response. **This is usually an availability/CORS functionality failure**, not automatically a data leak from app to admin: when origins mismatch, the browser denies body reads.
 
-Rò rỉ dữ liệu xảy ra khi hệ thống **cache nội dung nhạy cảm sai phạm vi**, hoặc khi chính sách CORS thật sự cấp quyền đọc cho origin không tin cậy. Hai nguy cơ này khác nhau và phải được xử lý riêng.
+Data leaks occur when a system **caches sensitive content in the wrong scope**, or when the CORS policy itself grants read access to an untrusted origin. These two risks are distinct and must be mitigated separately.
 
-### 6.2. Response public có origin biến thiên
+### 6.2. Public responses with varying origins
 
-Nếu API trả nội dung giống nhau cho mọi user nhưng chỉ cho một tập frontend được phép đọc, edge cần hai việc khác nhau:
+If an API returns identical content for every user yet allows only a specific set of frontends to read it, the edge needs two separate things:
 
-1. Tái sử dụng body public một cách hiệu quả.
-2. Trả **CORS response headers phù hợp với origin của request hiện tại**.
+1. Reuse the public body efficiently.
+2. Return **CORS response headers matching the current request's origin**.
 
-Có thể thực hiện qua cache key gồm Origin, hoặc qua cơ chế edge chuẩn hóa/đính CORS header **sau khi xác thực Origin theo allowlist an toàn**. Không được đơn giản phản chiếu mọi Origin để giữ cache hit ratio.
+This can be done with a cache key including `Origin`, or via an edge mechanism that normalizes/attaches CORS headers **after validating `Origin` against a safe allowlist**. Never simply reflect every `Origin` just to keep cache hit ratios high.
 
-Mỗi phương án đều phải test với Origin hợp lệ A, hợp lệ B, origin không tin cậy và request không có Origin.
+Each approach must be tested with valid Origin A, valid Origin B, an untrusted origin, and a request lacking `Origin`.
 
-### 6.3. OPTIONS và CDN
+### 6.3. OPTIONS and CDNs
 
-`Access-Control-Max-Age` điều khiển preflight cache của browser; nó không tự biến OPTIONS thành response có thể cache tại CDN. Trong nhiều triển khai, **forward/bypass OPTIONS** đến nơi xử lý CORS đáng tin cậy là cách ít rủi ro hơn.
+`Access-Control-Max-Age` controls the browser's preflight cache; it does not automatically make `OPTIONS` safe to cache at a CDN. In many deployments, **forwarding/bypassing `OPTIONS`** to the trusted CORS handler is the lower-risk choice.
 
-Nếu thật sự muốn edge tự trả hoặc cache preflight:
+If you genuinely want the edge to reply to or cache preflights itself:
 
-- Có chính sách CORS rõ ràng tại edge hoặc cơ chế cache được kiểm thử.
-- Phân biệt `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` theo semantics yêu cầu.
-- Không dùng bản cấp quyền của origin A cho origin B.
-- Có cơ chế triển khai/thu hồi policy đồng bộ với backend.
-- Không để authentication tại edge đòi credentials của actual request trên preflight.
-- Không nhầm cache TTL của CDN với `Access-Control-Max-Age` trong browser.
+- Maintain an explicit edge CORS policy or thoroughly tested caching mechanism.
+- Separate `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` per specification semantics.
+- Never serve Origin A's permission reply to Origin B.
+- Synchronize policy rollout/revocation with the backend.
+- Never let edge authentication demand actual-request credentials on preflights.
+- Never confuse CDN cache TTL with browser `Access-Control-Max-Age`.
 
-Cache OPTIONS ở edge là một quyết định kiến trúc riêng; **không phải tối ưu bắt buộc** của Spring Security.
+Caching `OPTIONS` at the edge is a separate architectural choice, **not a mandatory optimization** for Spring Security.
 
-## 7. Vấn đề nghiêm trọng hơn: cache chéo người dùng
+## 7. A more serious problem: cross-user caching
 
-Xét endpoint:
+Consider the endpoint:
 
 ~~~http
 GET /api/me HTTP/1.1
@@ -392,7 +392,7 @@ Origin: https://app.example.com
 Cookie: SESSION=<user-A-session>
 ~~~
 
-Server trả:
+The server returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -404,13 +404,13 @@ Vary: Origin
 {"userId":"A","email":"a@example.com"}
 ~~~
 
-Nếu CDN được cấu hình cache `/api/me` theo URL mà không tách response cá nhân hóa, request của user B có thể bị trả body của user A.
+If the CDN is configured to cache `/api/me` by URL without isolating personalized responses, User B's request could be served User A's body.
 
-**`Vary: Origin` không ngăn lỗi này**, vì user A và B đều có thể đến từ **cùng origin** `https://app.example.com`. CORS vẫn hợp lệ và JavaScript của user B có nguy cơ đọc dữ liệu user A.
+**`Vary: Origin` does not prevent this bug**, because User A and User B can both come from the **exact same origin** `https://app.example.com`. CORS still passes, and User B's JavaScript could read User A's data.
 
-### 7.1. Cách đặt cache policy cho dữ liệu riêng tư
+### 7.1. Setting cache policies for private data
 
-Đối với tài nguyên chứa hồ sơ, thông tin tài khoản hoặc dữ liệu nhạy cảm:
+For resources containing profiles, account details, or sensitive data:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -421,33 +421,33 @@ Vary: Origin
 Content-Type: application/json
 ~~~
 
-`Cache-Control: no-store` hướng dẫn HTTP caches không lưu response để tái sử dụng. `Cache-Control: private` là lựa chọn khác trong một số tình huống khi muốn cho phép cache riêng của browser nhưng **không cho shared caches** lưu response; tính phù hợp phụ thuộc loại dữ liệu.
+`Cache-Control: no-store` instructs HTTP caches not to store the response for reuse. `Cache-Control: private` is another option in some situations to permit private browser caching while **forbidding shared caches** from storing the response; suitability depends on the data type.
 
-Với API nhạy cảm, `no-store` thường là một chính sách rõ ràng và dễ kiểm chứng. Phải xác minh CDN **không có rule override** cưỡng ép cache bất chấp directives của origin server.
+For sensitive APIs, `no-store` is usually clear and easy to verify. Confirm the CDN **has no override rule** forcing caching regardless of origin server directives.
 
-Không cho rằng `Vary: Cookie` là giải pháp luôn đủ: cookie có thể có nhiều giá trị, cache key rất phức tạp và rủi ro nếu CDN không tôn trọng hoặc bỏ qua. Với response được xác thực, **bypass shared cache** thường đơn giản và an toàn hơn trừ khi có kiến trúc caching được thiết kế kỹ.
+Do not assume `Vary: Cookie` is always sufficient: cookies can have many values, cache keys become complex, and risks arise if the CDN ignores or strips it. For authenticated responses, **bypassing shared caches** is usually simpler and safer unless you have a carefully engineered caching architecture.
 
-### 7.2. Authorization header và shared caches
+### 7.2. Authorization header and shared caches
 
-Request chứa `Authorization` có quy tắc cache HTTP riêng; shared cache không được tự ý tái sử dụng response cho request khác nếu không có các điều kiện/directives cho phép theo HTTP caching semantics. Nhưng một rule CDN tùy chỉnh vẫn có thể phá giả định an toàn.
+Requests containing `Authorization` follow distinct HTTP caching rules; shared caches must not arbitrarily reuse responses for other requests unless permitted by HTTP caching semantics and directives. Still, custom CDN rules can break safe defaults.
 
-Đừng dựa đơn độc vào “CDN mặc định sẽ biết đây là endpoint private”. Hãy kiểm tra policy edge và response cuối cùng:
+Never rely blindly on "the CDN will automatically know this is a private endpoint." Inspect edge rules and final responses:
 
-- Có bất kỳ rule nào cache mọi `GET /api/**` không?
-- `Authorization` và `Cookie` có được forward về backend khi cần không?
-- CDN có bỏ qua `Cache-Control: private/no-store` không?
-- Có cache response chứa `Set-Cookie`, token hoặc thông tin cá nhân không?
-- Các response lỗi xác thực có vô tình được cache dùng chung không?
+- Does any rule cache all `GET /api/**`?
+- Are `Authorization` and `Cookie` forwarded to the backend when needed?
+- Does the CDN ignore `Cache-Control: private/no-store`?
+- Are responses containing `Set-Cookie`, tokens, or personal info ever cached?
+- Are authentication error responses accidentally cached and shared?
 
-### 7.3. Nguy cơ với Set-Cookie
+### 7.3. Risk with Set-Cookie
 
-`Set-Cookie` là response header mà JavaScript Fetch không được đọc trực tiếp, kể cả khi `Access-Control-Expose-Headers` liệt kê nó. Tuy vậy trình duyệt có thể xử lý cookie nếu request và chính sách cookie cho phép.
+`Set-Cookie` is a response header JavaScript Fetch cannot read directly, even if `Access-Control-Expose-Headers` lists it. Nevertheless, browsers can still process the cookie if the request and cookie policies allow.
 
-Một CDN lưu và tái sử dụng response chứa session cookie hoặc `Set-Cookie` không đúng cách có thể gây lỗi phiên đăng nhập nghiêm trọng. Đối với response đăng nhập/phát session, thường nên tắt shared caching và kiểm tra các cơ chế CDN không tự cache hoặc phát lại `Set-Cookie` cho người dùng khác.
+A CDN improperly storing and replaying responses containing session cookies or `Set-Cookie` can cause severe session bugs. For login/session-issuing responses, shared caching should generally be disabled and CDN mechanisms checked so `Set-Cookie` is never cached or replayed to other users.
 
-## 8. Cấu hình CORS và cache cho Spring Security Servlet
+## 8. CORS and cache configuration for Spring Security Servlet
 
-Ví dụ Spring MVC + Spring Security dùng allowlist hai frontend và `maxAge` cho preflight. API private được đặt cache policy riêng ở controller.
+Spring MVC + Spring Security example using a two-frontend allowlist and `maxAge` for preflights. Private APIs set their own cache policy on the controller.
 
 ### 8.1. CorsConfigurationSource + SecurityFilterChain
 
@@ -478,7 +478,7 @@ class ServletCorsSecurityConfiguration {
         ));
         cors.setExposedHeaders(List.of("X-Request-Id"));
         cors.setAllowCredentials(true);
-        cors.setMaxAge(600L); // Cache preflight trên browser (giây).
+        cors.setMaxAge(600L); // Browser preflight cache (seconds).
 
         UrlBasedCorsConfigurationSource source =
             new UrlBasedCorsConfigurationSource();
@@ -502,18 +502,18 @@ class ServletCorsSecurityConfiguration {
 }
 ~~~
 
-**Cách đọc:**
+**How to read:**
 
-- `CorsConfigurationSource` xác định policy CORS cho request `/api/**`.
-- `allowedOrigins` gồm hai origin tin cậy; không phải wildcard.
-- `setAllowCredentials(true)` hỗ trợ browser đọc response khi `credentials: "include"` và các điều kiện CORS khác đạt.
-- `setMaxAge(600L)` đặt **preflight TTL** được đề xuất; không yêu cầu CDN cache body.
-- `http.cors(...)` xử lý preflight đủ sớm, trước authentication yêu cầu cookie/token.
-- Rule `authenticated()` bảo vệ actual API. Ví dụ chưa định nghĩa login/session/CSRF token hoàn chỉnh; chúng phải được bổ sung theo ứng dụng.
+- `CorsConfigurationSource` defines the CORS policy for `/api/**` requests.
+- `allowedOrigins` contains two trusted origins; not a wildcard.
+- `setAllowCredentials(true)` enables browsers to read responses with `credentials: "include"` when other CORS conditions pass.
+- `setMaxAge(600L)` sets the suggested **preflight TTL**; it does not ask CDNs to cache bodies.
+- `http.cors(...)` handles preflights early enough before authentication demands cookies/tokens.
+- `authenticated()` protects actual APIs. This example does not define complete login/session/CSRF token flows yet; add those per application design.
 
-Spring CORS processor thường quản lý các response headers `Vary` phù hợp. **Không tự chèn một `Vary: Origin` duy nhất bằng cách ghi đè mọi Vary khác**. Hãy đo response cuối sau Security, MVC, gateway và CDN.
+Spring's CORS processor typically manages appropriate `Vary` response headers. **Never inject a lone `Vary: Origin` by overwriting all other Vary values.** Measure the final response after Security, MVC, gateway, and CDN.
 
-### 8.2. Endpoint private với Cache-Control no-store
+### 8.2. Private endpoint with Cache-Control no-store
 
 ~~~java
 import java.util.Map;
@@ -530,8 +530,8 @@ class AccountController {
 
     @GetMapping("/me")
     ResponseEntity<Map<String, String>> me() {
-        // Giả định tài khoản đã được xác thực qua Security.
-        // Trong dự án thật, body cần lấy từ principal đã xác thực.
+        // Assumes account has been authenticated via Security.
+        // In a real project, body should come from the authenticated principal.
         Map<String, String> body = Map.of(
             "displayName", "Lan"
         );
@@ -543,26 +543,26 @@ class AccountController {
 }
 ~~~
 
-`CacheControl.noStore()` tạo cache directive cho **actual response** của endpoint, không phải thay đổi CORS policy hay preflight max age. Giá trị demo “Lan” chỉ để minh họa cấu trúc response; không được hardcode dữ liệu user thật.
+`CacheControl.noStore()` sets a cache directive on the endpoint's **actual response**; it alters neither CORS policy nor preflight max age. The demo value "Lan" only illustrates response structure; never hardcode real user data.
 
-Ngoài controller, Spring Security cũng có các default cache-related response headers trong nhiều cấu hình. Tuy vậy không nên mặc định rằng mọi endpoint/gateway/CDN đều giữ chính xác các header đó, nhất là khi ứng dụng đã tự đặt header hoặc dùng custom middleware. Kiểm tra HTTP response cuối là bắt buộc.
+Beyond controllers, Spring Security also provides default cache-related response headers in many setups. Even so, do not assume every endpoint/gateway/CDN preserves those exact headers, especially when the app sets headers manually or uses custom middleware. Inspecting the final HTTP response is mandatory.
 
-### 8.3. Endpoint public có thể cache khác
+### 8.3. Public endpoints can cache differently
 
-Một endpoint public, anonymous, không có thông tin theo user, ví dụ `GET /api/public/catalog`, có thể dùng:
+A public, anonymous endpoint carrying no per-user data, such as `GET /api/public/catalog`, can use:
 
 ~~~http
 Cache-Control: public, max-age=60, s-maxage=300
 Vary: Origin, Accept-Encoding
 ~~~
 
-Trong đó `max-age` là freshness chung cho HTTP cache và `s-maxage` hướng tới shared caches. Ví dụ này **chỉ phù hợp nếu body thật sự công khai**, không dựa trên session hay user.
+Here `max-age` governs general HTTP cache freshness and `s-maxage` targets shared caches. This example is **appropriate only if the body is genuinely public**, independent of session or user.
 
-Nếu server chọn `Access-Control-Allow-Origin` khác nhau tùy `Origin`, CDN phải giữ biến thể CORS đúng, bất kể response body public giống nhau.
+If the server picks different `Access-Control-Allow-Origin` values by `Origin`, the CDN must still preserve the right CORS variant even though the public body is identical.
 
-## 9. Cấu hình Reactive / WebFlux
+## 9. Reactive / WebFlux configuration
 
-Trong WebFlux, ý tưởng không thay đổi, nhưng `CorsConfigurationSource` và `UrlBasedCorsConfigurationSource` thuộc package reactive, và Security sử dụng `ServerHttpSecurity`.
+In WebFlux, the concepts remain unchanged, while `CorsConfigurationSource` and `UrlBasedCorsConfigurationSource` come from the reactive package and Security uses `ServerHttpSecurity`.
 
 ~~~java
 import java.util.List;
@@ -607,7 +607,7 @@ class ReactiveCorsSecurityConfiguration {
 }
 ~~~
 
-Một handler reactive có thể chọn cache policy riêng:
+A reactive handler can choose its own cache policy:
 
 ~~~java
 import java.util.Map;
@@ -625,7 +625,7 @@ class ReactiveAccountController {
 
     @GetMapping("/me")
     Mono<ResponseEntity<Map<String, String>>> me() {
-        // Chỉ minh họa response; lấy principal thực ở ứng dụng thật.
+        // Illustrates response only; obtain real principal in a real application.
         return Mono.just(ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
             .body(Map.of("displayName", "Lan")));
@@ -633,30 +633,30 @@ class ReactiveAccountController {
 }
 ~~~
 
-`CacheControl.noStore()` áp dụng cho HTTP caching của response. CORS preflight vẫn được điều khiển bằng `CorsConfiguration`/`Access-Control-Max-Age` và các quy tắc browser.
+`CacheControl.noStore()` applies to HTTP response caching. CORS preflights remain governed by `CorsConfiguration`/`Access-Control-Max-Age` and browser rules.
 
-Nếu dùng `CorsWebFilter` độc lập, cần đảm bảo nó chạy đủ sớm so với Spring Security WebFilters và không tạo CORS headers chồng chéo với `ServerHttpSecurity.cors(...)`. Không dùng Servlet `CorsFilter` cho WebFlux.
+If using a standalone `CorsWebFilter`, ensure it runs early enough relative to Spring Security WebFilters and does not produce overlapping CORS headers with `ServerHttpSecurity.cors(...)`. Never use Servlet `CorsFilter` for WebFlux.
 
-## 10. Thiết kế CDN: tránh dùng một cache policy cho mọi API
+## 10. CDN design: avoid using one cache policy for all APIs
 
-Một chính sách CDN nên phân nhóm rõ ràng, thay vì cho rằng toàn bộ `/api/**` đều có thể cache.
+A CDN policy should categorize routes clearly instead of assuming all of `/api/**` is cacheable.
 
-| Loại tài nguyên | Cache policy gợi ý | CORS liên quan | Kiểm soát quan trọng |
+| Resource category | Suggested cache policy | Related CORS | Key control |
 | --- | --- | --- | --- |
-| Tài nguyên tĩnh public, phiên bản hóa | Có thể cache dài theo asset version | Có thể dùng `*` nếu thực sự public, không cần credentials mode include | Không chứa dữ liệu user |
-| Danh mục public GET | Có thể dùng `public`/TTL có kiểm soát | `Vary: Origin` nếu ACAO phụ thuộc origin | CDN phân biệt hoặc tạo header CORS theo allowlist |
-| `GET /api/me` | `no-store`/bypass shared cache | Origin cụ thể + credentials nếu cần | Không phát dữ liệu user A cho user B |
-| `GET /api/admin/reports` cá nhân hóa | Bypass shared cache | Allowlist origin admin cụ thể | Authentication, authorization, quyền dữ liệu |
-| Login, refresh token, session response | Không cache dùng chung | CORS policy theo frontend được tin cậy | Không lưu/phát lại `Set-Cookie` hoặc token |
-| POST/PUT/PATCH/DELETE thay đổi trạng thái | Không cache response cho user khác trừ thiết kế đặc biệt | Preflight có thể dùng Max-Age | Authentication, authorization, CSRF |
-| OPTIONS preflight | Thường forward/bypass edge cache hoặc xử lý chuyên biệt | Origin + Request-Method + Request-Headers | Đồng bộ policy và TTL browser |
-| Response lỗi 401/403 của API private | Thường không cache dùng chung | CORS headers đúng để frontend đọc status | Tránh phát sai thông tin lỗi/session giữa users |
+| Public, versioned static assets | Long cache per asset version | `*` usable if truly public, no credentials mode `include` | Contains zero user data |
+| Public GET catalog | `public`/controlled TTL possible | `Vary: Origin` if ACAO varies by origin | CDN separates or emits CORS headers per allowlist |
+| `GET /api/me` | `no-store`/bypass shared cache | Specific origin + credentials if needed | Never serve User A's data to User B |
+| Personalized `GET /api/admin/reports` | Bypass shared cache | Explicit admin origin allowlist | Authentication, authorization, data permissions |
+| Login, token refresh, session responses | Never shared-cache | CORS policy per trusted frontend | Never store/replay `Set-Cookie` or tokens |
+| State-changing POST/PUT/PATCH/DELETE | Do not cache responses across users absent special design | Preflight can use Max-Age | Authentication, authorization, CSRF |
+| OPTIONS preflight | Typically forward/bypass edge cache or handle specially | Origin + Request-Method + Request-Headers | Synchronize policy and browser TTL |
+| 401/403 error responses on private APIs | Generally do not shared-cache | Valid CORS headers so frontend reads status | Avoid serving wrong error/session info across users |
 
-**Quy tắc vận hành:** nếu không chắc response có phụ thuộc người dùng hay không, không đặt `Cache-Control: public` chỉ để tăng cache hit rate.
+**Operational rule:** when unsure whether a response depends on the user, never set `Cache-Control: public` just to boost cache hit rates.
 
-### 10.1. Pseudocode cấu hình edge theo chính sách
+### 10.1. Policy-based edge configuration pseudocode
 
-Đây là **mô tả logic, không phải cú pháp cấu hình của CDN cụ thể**:
+This is a **logical description, not configuration syntax for any specific CDN**:
 
 ~~~text
 if path starts with "/api/me"
@@ -677,38 +677,38 @@ else:
     follow a documented safe cache policy
 ~~~
 
-Các điều kiện phải được chuyển thành rule chính xác của CDN thực tế. Thứ tự rule và cách CDN diễn giải `Vary`, `Cookie`, `Authorization` có thể khác nhau; đây không phải cấu hình có thể copy-paste vào production.
+Conditions must be translated into exact rules for your real CDN. Rule ordering and how CDNs interpret `Vary`, `Cookie`, and `Authorization` vary; this is not a configuration to copy-paste directly into production.
 
-### 10.2. CDN tự gắn ACAO tại edge: điều kiện an toàn
+### 10.2. CDN attaching ACAO at the edge: safety conditions
 
-Một số hệ thống muốn cache body public duy nhất rồi chọn CORS headers ở edge theo request Origin. Phương án này chỉ hợp lý khi edge có một **allowlist kiểm soát được**, xác thực scheme/host/port đúng, không phản chiếu mọi origin và gắn policy nhất quán cho response lỗi.
+Some architectures prefer caching a single public body and choosing CORS headers at the edge per request `Origin`. This works safely only when the edge enforces a **governed allowlist**, validates scheme/host/port accurately, never reflects arbitrary origins, and applies consistent policies to error responses.
 
-Không dùng:
+Never use:
 
 ~~~text
-Access-Control-Allow-Origin = incoming Origin   # Không kiểm tra allowlist
+Access-Control-Allow-Origin = incoming Origin   # No allowlist check
 Access-Control-Allow-Credentials = true
 ~~~
 
-cho API có session. Nếu cần credentials, browser không cho dùng `ACAO: *`; nhưng trả origin cụ thể không đủ để an toàn nếu origin đó không được tin cậy.
+for session-backed APIs. When credentials are needed, browsers disallow `ACAO: *`; yet returning a specific origin is still unsafe if that origin is untrusted.
 
-### 10.3. Những header khác không được vô tình đánh mất
+### 10.3. Other headers that must not be lost accidentally
 
-Khi gateway chỉnh CORS headers, còn phải giữ:
+When a gateway adjusts CORS headers, it must still preserve:
 
-- `Vary: Accept-Encoding` hoặc những request headers khác ảnh hưởng representation.
-- `Cache-Control` phù hợp với loại dữ liệu.
-- `ETag`/`Last-Modified` nếu ứng dụng sử dụng HTTP revalidation cho tài nguyên public.
-- `Content-Security-Policy`, `Strict-Transport-Security` và các security headers liên quan khi được phát ở tầng phù hợp.
-- Các headers CORS trên **response 401/403/500** nếu frontend được phép đọc lỗi.
+- `Vary: Accept-Encoding` or other request headers affecting representations.
+- `Cache-Control` appropriate to data sensitivity.
+- `ETag`/`Last-Modified` when the application uses HTTP revalidation for public resources.
+- `Content-Security-Policy`, `Strict-Transport-Security`, and related security headers emitted at appropriate layers.
+- CORS headers on **401/403/500 responses** if the frontend is allowed to read errors.
 
-Chèn thêm `Vary: Origin` không được vô tình loại `Vary` đã có do compression, localization hoặc content negotiation.
+Adding `Vary: Origin` must never accidentally drop existing `Vary` fields added for compression, localization, or content negotiation.
 
-## 11. Kiểm thử thủ công: hai origins, hai tình huống cache
+## 11. Manual testing: two origins, two caching scenarios
 
-### 11.1. Thử actual GET từ hai origins
+### 11.1. Testing actual GET from two origins
 
-Thay hostname minh họa bằng endpoint kiểm thử có tồn tại.
+Replace illustrative hostnames with an existing test endpoint.
 
 ~~~bash
 curl -i "https://api.example.com/api/public/catalog" \
@@ -720,25 +720,25 @@ curl -i "https://api.example.com/api/public/catalog" \
   -H "Origin: https://admin.example.com"
 ~~~
 
-Kỳ vọng nếu cả hai origin được cho phép:
+Expectations when both origins are permitted:
 
-- Mỗi response chứa `Access-Control-Allow-Origin` tương ứng với **Origin đã gửi**.
-- `Vary` có `Origin` nếu ACAO được chọn động theo request.
-- CDN không phát lại ACAO của app cho admin.
-- Khi có `Cache-Control: public`, nội dung body thật sự là public, không chứa dữ liệu session.
+- Each response carries `Access-Control-Allow-Origin` matching the **sent Origin**.
+- `Vary` includes `Origin` if ACAO is chosen dynamically per request.
+- The CDN does not replay app's ACAO to admin.
+- When `Cache-Control: public` is present, the body is genuinely public and holds no session data.
 
-Thử origin ngoài allowlist:
+Test an origin outside the allowlist:
 
 ~~~bash
 curl -i "https://api.example.com/api/public/catalog" \
   -H "Origin: https://evil.example.org"
 ~~~
 
-Không nên cấp ACAO cho origin không tin cậy. Cần kiểm tra response cuối từ CDN, **không chỉ response ở backend**.
+No ACAO should be granted to an untrusted origin. Check the final response from the CDN, **not only the direct backend response**.
 
-### 11.2. Thử preflight với method và headers khác nhau
+### 11.2. Testing preflights with different methods and headers
 
-Preflight PUT có `X-CSRF-TOKEN`:
+Valid PUT preflight with `X-CSRF-TOKEN`:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -747,7 +747,7 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type,x-csrf-token"
 ~~~
 
-Preflight DELETE không được phép:
+Disallowed DELETE preflight:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -755,7 +755,7 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Method: DELETE"
 ~~~
 
-Preflight đến từ origin không được phép:
+Preflight from a disallowed origin:
 
 ~~~bash
 curl -i -X OPTIONS "https://api.example.com/api/profile" \
@@ -764,30 +764,30 @@ curl -i -X OPTIONS "https://api.example.com/api/profile" \
   -H "Access-Control-Request-Headers: content-type"
 ~~~
 
-Kỳ vọng: PUT hợp lệ nhận CORS response đầy đủ; DELETE và origin lạ không được cấp quyền preflight. **Không** được để CDN cache một response 200 OPTIONS theo URL rồi tái sử dụng vô điều kiện cho DELETE/origin lạ.
+Expected: valid PUT gets a complete CORS response; DELETE and unfamiliar origins are denied preflight permission. **Never** let a CDN cache a 200 OPTIONS response by URL only and unconditionally reuse it for DELETE or unfamiliar origins.
 
-### 11.3. Xem Age và các dấu hiệu cache của CDN
+### 11.3. Reading Age and CDN cache indicators
 
-Một số CDN trả header như:
+Some CDNs emit headers such as:
 
 ~~~http
 Age: 42
 X-Cache: HIT
 ~~~
 
-`Age` có semantics HTTP về thời gian response đã nằm trong cache; `X-Cache` là header không thống nhất giữa các nhà cung cấp. Nhiều CDN dùng các tên header khác nhau hoặc không tiết lộ cache hit.
+`Age` carries standard HTTP semantics for how long a response has sat in cache; `X-Cache` varies across vendors. Many CDNs use different header names or hide cache hit status.
 
-Hãy đánh giá cùng lúc: status, `Origin` gửi đi, `Access-Control-Allow-Origin`, `Vary`, `Cache-Control`, `Age`, các header cache vendor-specific và nội dung response. **Một mình `Age` không chứng minh response đã được cache đúng theo user/origin.**
+Evaluate simultaneously: status, sent `Origin`, `Access-Control-Allow-Origin`, `Vary`, `Cache-Control`, `Age`, vendor-specific cache headers, and response body. **`Age` alone never proves a response was cached safely across users/origins.**
 
-### 11.4. Không dùng curl để thay thế browser
+### 11.4. Do not use curl as a browser substitute
 
-`curl` có thể tự đặt `Origin` và không thực thi SOP/CORS như trình duyệt. Thêm nữa, nó không vận hành CORS-preflight cache như Fetch, nên việc gửi OPTIONS bằng curl liên tiếp không thể mô phỏng đầy đủ browser cache.
+`curl` can set `Origin` arbitrarily and does not enforce SOP/CORS like a browser. Furthermore, it does not operate Fetch's CORS-preflight cache, so repeated `OPTIONS` calls in curl cannot fully simulate browser caching.
 
-Dùng curl để kiểm tra HTTP, rồi xác nhận bằng DevTools trên những frontend thực tại đúng origins, bao gồm chính sách cookie và `credentials` mode.
+Use curl to inspect HTTP responses, then verify in DevTools on real frontends at their exact origins, including cookie policies and `credentials` mode.
 
-## 12. Test Spring Security Servlet: Vary và preflight
+## 12. Testing Spring Security Servlet: Vary and preflight
 
-Với Spring Boot + Spring Security + cấu hình `CorsConfigurationSource` ở mục 8, có thể kiểm tra preflight hợp lệ không cần cookie và `Vary` chứa các key cần thiết.
+With Spring Boot + Spring Security + the `CorsConfigurationSource` configuration from section 8, you can assert valid cookie-less preflights and confirm `Vary` contains the required keys.
 
 ~~~java
 import java.util.List;
@@ -855,13 +855,13 @@ class CorsVaryAndPreflightTest {
 }
 ~~~
 
-Đây là mã kiểm thử minh họa **chưa chạy trên dự án cụ thể**; nó giả định CORS processor mặc định của Spring và cấu hình tương ứng. Test theo framework có thể xác minh output `Vary` của ứng dụng, nhưng **không chứng minh CDN đã tuân thủ Vary hoặc không cache nhầm dữ liệu user**.
+This is illustrative test code **not yet run against a concrete project**; it assumes Spring's default CORS processor and matching configuration. Framework-level tests can verify the app's `Vary` output, yet **cannot prove the CDN honors Vary or avoids cross-user data caching**.
 
-Để kiểm tra response private, bổ sung test `GET /api/me` với principal phù hợp, xác nhận `Cache-Control: no-store` và kiểm tra body không bao gồm dữ liệu người khác. Nếu Spring Security hoặc ứng dụng có response cache-header defaults, kết quả cuối cần được kiểm tra trong test thay vì suy từ controller đơn lẻ.
+To test private responses, add a `GET /api/me` test with an authenticated principal asserting `Cache-Control: no-store` and confirming the body excludes other users' data. When Spring Security or the application sets cache-header defaults, verify the final output in tests rather than inferring from a single controller.
 
-## 13. Test Reactive: WebTestClient
+## 13. Reactive testing: WebTestClient
 
-Ví dụ với `SecurityWebFilterChain` ở mục 9:
+Example using section 9's `SecurityWebFilterChain`:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -908,97 +908,97 @@ class ReactiveCorsVaryTest {
 }
 ~~~
 
-Mục đích là kiểm tra preflight và `Vary` có hiện diện. Để xác thực **đầy đủ từng trường trong Vary**, có thể đọc values của response header trong test tùy framework version, chuẩn hóa chữ hoa/thường rồi kiểm tra cả `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`.
+The goal is verifying preflight headers and presence of `Vary`. To assert **every individual field in Vary**, read the response header values in the test according to your framework version, normalize case, and verify `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`.
 
-Như `MockMvc`, `WebTestClient` không mô phỏng preflight cache của browser, cache key CDN hoặc cookie tracking restrictions. Cần test qua HTTP gateway và browser.
+Like `MockMvc`, `WebTestClient` simulates neither browser preflight caches, CDN cache keys, nor cookie tracking restrictions. Test through the HTTP gateway and browser as well.
 
-## 14. Chẩn đoán lỗi Vary, Max-Age và CDN
+## 14. Diagnosing Vary, Max-Age, and CDN issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 | --- | --- | --- |
-| App A dùng được, App B bị ACAO mismatch | CDN cache một variant ACAO theo Origin A rồi trả cho B | Kiểm tra `Vary: Origin`, cache key và Origin forwarding |
-| Response có `Vary: Origin` nhưng edge vẫn trả nhầm | CDN không tôn trọng hoặc bị override cấu hình Vary | Test trực tiếp vs qua edge; xem rule cache key vendor-specific |
-| Đổi `allowedMethods` nhưng browser vẫn không gửi OPTIONS mới | Browser còn preflight cache | Xem `Access-Control-Max-Age`, thử profile/test context mới, chờ TTL; giữ server authorization |
-| `Access-Control-Max-Age: 600` nhưng mỗi lần vẫn thấy OPTIONS | Browser giới hạn/cache miss, origin/method/headers khác, network partition hoặc policy khác | So request details; không coi 600 là bảo đảm |
-| OPTIONS GET được nhưng OPTIONS DELETE cũng nhận policy cũ | Edge cache preflight sai theo URL-only | Forward OPTIONS hoặc cache key đúng tất cả preflight inputs |
-| `GET /api/me` trả dữ liệu user khác | Shared cache đang lưu response cá nhân hóa | Dừng shared caching, dùng `no-store` và rà soát CDN |
-| GET public bị cache riêng theo quá nhiều origins | Vary Origin làm tăng variants | Cân nhắc edge CORS header an toàn theo allowlist, nhưng không phản chiếu tùy ý |
-| Response bị mất `Vary: Accept-Encoding` | Middleware/gateway ghi đè Vary | Hợp nhất thay vì thay toàn bộ header |
-| Browser báo CORS nhưng backend log 401 | Actual error response thiếu CORS headers, hoặc edge cache sai status | Xem actual response và chính sách CORS trên lỗi |
-| Request dùng cookie nhưng nhận response public cache | CDN bỏ qua auth/cookie trong cache logic | Phân vùng API; bypass cache khi có session/Authorization |
-| CDN cache hoặc phát lại Set-Cookie | Rule edge quá rộng hoặc forward không đúng | Không shared-cache phản hồi login/session, kiểm tra Set-Cookie |
-| Một số origins không nhận CORS header | Edge bỏ Origin trước khi gửi backend | Kiểm tra header forwarding và origin-facing request |
-| Browser thấy hai ACAO headers | Spring và CDN cùng chèn CORS | Chọn một chính sách CORS cuối cùng, loại header trùng |
-| Chỉ lỗi sau khi deploy chính sách CORS mới | Cache variants/preflight hoặc nhiều backend chưa đồng bộ | Kiểm tra TTL, purge CDN khi cần, rollout và instance consistency |
-| OPTIONS bị 401/403 ở gateway | Authentication/routing chạy trước CORS | Điều chỉnh gateway xử lý hoặc forward preflight đúng |
-| Cache hit nhưng dữ liệu stale | HTTP cache TTL, `Age`, revalidation và invalidation | Tách việc điều chỉnh TTL HTTP khỏi preflight Max-Age |
+| App A works, App B gets ACAO mismatch | CDN cached an ACAO variant for Origin A and served it to B | Check `Vary: Origin`, cache key, and Origin forwarding |
+| Response has `Vary: Origin` yet edge still returns wrong variant | CDN ignores or overrides Vary settings | Test direct vs. edge; inspect vendor-specific cache key rules |
+| Changed `allowedMethods` yet browser still sends no new OPTIONS | Browser still holds cached preflight | Check `Access-Control-Max-Age`, try fresh profile/context, wait out TTL; keep server authorization |
+| `Access-Control-Max-Age: 600` yet OPTIONS appears every time | Browser cap/cache miss, differing origin/method/headers, network partition, or policy | Compare request details; never treat 600 as a guarantee |
+| GET OPTIONS passes yet DELETE OPTIONS also gets old reply | Edge mis-cached preflight by URL-only | Forward OPTIONS or include all preflight inputs in cache key |
+| `GET /api/me` returns another user's data | Shared cache stored personalized response | Stop shared caching, use `no-store`, and audit CDN |
+| Public GET cached separately across too many origins | Vary Origin multiplies variants | Consider safe edge CORS headers via allowlist, never arbitrary reflection |
+| Response lost `Vary: Accept-Encoding` | Middleware/gateway overwrote Vary | Merge rather than replacing the entire header |
+| Browser reports CORS yet backend logs 401 | Actual error response lacks CORS headers, or edge cached wrong status | Check actual response and CORS policy on errors |
+| Credentialed request receives public cached response | CDN ignores auth/cookies in cache logic | Partition API; bypass cache when session/`Authorization` present |
+| CDN caches or replays Set-Cookie | Overly broad edge rule or improper forwarding | Never shared-cache login/session responses; audit Set-Cookie |
+| Some origins receive no CORS headers | Edge strips Origin before reaching backend | Inspect header forwarding and origin-facing requests |
+| Browser sees two ACAO headers | Both Spring and CDN inject CORS | Pick one authoritative CORS layer and remove duplicates |
+| Fails only right after deploying new CORS policy | Stale cache variants/preflights or unsynchronized backends | Check TTL, purge CDN if needed, check rollout and instance consistency |
+| OPTIONS gets 401/403 at gateway | Authentication/routing runs before CORS | Adjust gateway to handle or forward preflights properly |
+| Cache hit yet stale data | HTTP cache TTL, `Age`, revalidation, and invalidation | Separate HTTP TTL tuning from preflight Max-Age |
 
-### 14.1. Quy trình DevTools
+### 14.1. DevTools workflow
 
-1. Mở đúng frontend origin, xác định request đang lỗi và xem có OPTIONS không.
-2. Nếu có OPTIONS, xem `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers` của preflight.
-3. Kiểm tra `Access-Control-Allow-*`, `Access-Control-Max-Age` và `Vary` ở response preflight.
-4. Nếu không thấy OPTIONS, xác định actual request có thuộc safelist hoặc preflight đã được cache không.
-5. Nếu actual response bị chặn, kiểm tra ACAO trên **response cuối**, không chỉ response trực tiếp từ Spring.
-6. So sánh hai origins được phép gọi cùng URL; kiểm tra response/caching trước và sau CDN.
-7. Kiểm tra `Cache-Control`, `Age`, cache status của CDN và khả năng response thay đổi theo Cookie/Authorization.
-8. Với endpoint có session, kiểm tra browser Cookies và xác minh CDN không lưu body cá nhân hóa.
-9. Khi nghi ngờ policy cũ, phân biệt cache **browser preflight** với cache **CDN HTTP** trước khi purge hoặc thay cấu hình.
+1. Open the exact frontend origin, locate the failing request, and check whether `OPTIONS` appears.
+2. If `OPTIONS` exists, inspect `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers` on the preflight.
+3. Inspect `Access-Control-Allow-*`, `Access-Control-Max-Age`, and `Vary` on the preflight response.
+4. If `OPTIONS` does not appear, determine whether the actual request is safelisted or the preflight was cached.
+5. If the actual response is blocked, check ACAO on the **final response**, not just directly from Spring.
+6. Compare two allowed origins calling the same URL; check responses/caching before and after the CDN.
+7. Check `Cache-Control`, `Age`, CDN cache status, and whether the response varies by `Cookie`/`Authorization`.
+8. For session-backed endpoints, check browser Cookies and confirm the CDN never stores personalized bodies.
+9. When suspecting stale policy, distinguish **browser preflight cache** from **CDN HTTP cache** before purging or changing config.
 
-Không “sửa” bằng `mode: "no-cors"`: response opaque sẽ không cho JavaScript đọc JSON. Không dùng wildcard origin cùng `Access-Control-Allow-Credentials: true` cho request `credentials: "include"`.
+Never "fix" with `mode: "no-cors"`: opaque responses prevent JavaScript from reading JSON. Never use wildcard origin with `Access-Control-Allow-Credentials: true` for `credentials: "include"` requests.
 
-## 15. Checklist trước khi triển khai production
+## 15. Pre-production deployment checklist
 
-- [ ] Nhóm API đã được phân loại public/cacheable và private/session-dependent.
-- [ ] CORS cho phép **đúng tập origins**; không phản chiếu mọi Origin hoặc dùng wildcard pattern rộng với credentials.
-- [ ] `Vary: Origin` có trong response nếu ACAO được tính dựa trên Origin và response có thể được HTTP cache.
-- [ ] Preflight responses thay đổi theo method/header có `Vary` phù hợp cho `Access-Control-Request-Method`, `Access-Control-Request-Headers` khi cần.
-- [ ] CDN được kiểm tra thực tế về hỗ trợ Vary, Origin forwarding và cache key.
-- [ ] `Access-Control-Max-Age` được chọn có chủ đích, hiểu rằng browser có thể giới hạn và giữ cache đến khi hết hạn.
-- [ ] Không dùng `Access-Control-Max-Age` để điều khiển HTTP cache TTL của response nghiệp vụ.
-- [ ] OPTIONS tại CDN được forward/bypass hoặc xử lý chuyên biệt bằng policy đúng; không cache URL-only vô điều kiện.
-- [ ] `/api/me`, admin, login/session và response cá nhân hóa không bị shared cache tái sử dụng giữa người dùng.
-- [ ] Những response dùng cookie/token có cache directives đúng, và CDN không override thành public.
-- [ ] `Vary: Accept-Encoding` và các Vary fields khác không bị thay mất khi thêm CORS.
-- [ ] Security CORS integration cho Servlet/Reactive chạy trước authentication trên preflight; actual request vẫn qua authorization, CSRF và session.
-- [ ] Response lỗi 401/403/500 có CORS headers đúng nếu frontend được phép đọc.
-- [ ] Có test origins A/B/untrusted, preflight method/header khác nhau, direct backend và qua CDN.
-- [ ] Có kế hoạch invalidation/purge CDN cho public content và quy trình xử lý thay đổi policy khẩn cấp **không dựa hoàn toàn vào preflight TTL**.
+- [ ] API groups are classified into public/cacheable vs. private/session-dependent.
+- [ ] CORS permits the **exact set of origins**; never reflect arbitrary `Origin` or use broad wildcard patterns with credentials.
+- [ ] `Vary: Origin` is included in responses when ACAO is computed from `Origin` and the response may be HTTP-cached.
+- [ ] Preflight responses varying by method/headers carry appropriate `Vary` for `Access-Control-Request-Method` and `Access-Control-Request-Headers` where needed.
+- [ ] CDN support for `Vary`, `Origin` forwarding, and cache keys has been tested empirically.
+- [ ] `Access-Control-Max-Age` is chosen intentionally, understanding browsers may cap and cache until expiration.
+- [ ] `Access-Control-Max-Age` is never used to control HTTP cache TTL of business responses.
+- [ ] `OPTIONS` at the CDN is forwarded/bypassed or handled via an explicit policy; never cached unconditionally by URL only.
+- [ ] `/api/me`, admin, login/session, and personalized responses are never reused across users via shared caches.
+- [ ] Responses using cookies/tokens carry proper cache directives, and the CDN does not override them to public.
+- [ ] `Vary: Accept-Encoding` and other `Vary` fields are preserved when adding CORS.
+- [ ] Security CORS integration for Servlet/Reactive runs before authentication on preflights; actual requests still pass authorization, CSRF, and sessions.
+- [ ] 401/403/500 error responses carry valid CORS headers if the frontend is allowed to read them.
+- [ ] Tests cover origins A/B/untrusted, different preflight methods/headers, direct backend, and via CDN.
+- [ ] A CDN invalidation/purge plan exists for public content alongside an emergency policy-change procedure **not relying solely on preflight TTL**.
 
-## 16. Câu hỏi vận dụng có đáp án
+## 16. Applied questions with answers
 
-**Tình huống A.** API trả `Access-Control-Allow-Origin: https://app.example.com` khi Origin là app và ACAO bằng admin khi Origin là admin. CDN có thể lưu response GET. Tại sao cần `Vary: Origin`?
+**Scenario A.** API returns `Access-Control-Allow-Origin: https://app.example.com` when `Origin` is app and ACAO equal to admin when `Origin` is admin. The CDN can cache GET responses. Why is `Vary: Origin` needed?
 
-**Đáp án:** Vì response headers khác nhau theo request Origin. Cache phải phân biệt variants; nếu trả ACAO của app cho admin, browser admin có thể từ chối đọc response dù origin admin hợp lệ.
+**Answer:** Because response headers differ by request `Origin`. Caches must distinguish variants; serving app's ACAO to admin causes the admin browser to block reading the response even though the admin origin is valid.
 
-**Tình huống B.** Server trả `Access-Control-Max-Age: 600`. Điều đó có nghĩa CDN được phép cache `GET /api/me` trong 600 giây không?
+**Scenario B.** Server returns `Access-Control-Max-Age: 600`. Does that mean the CDN is allowed to cache `GET /api/me` for 600 seconds?
 
-**Đáp án:** Không. Max-Age CORS là TTL cho **preflight cache của browser**, không phải TTL HTTP cache của actual response. API private cần `Cache-Control` và policy CDN riêng.
+**Answer:** No. CORS Max-Age is the TTL for the **browser's preflight cache**, not the HTTP cache TTL of actual responses. Private APIs need dedicated `Cache-Control` and CDN policies.
 
-**Tình huống C.** CDN lưu phản hồi `GET /api/me` của user A, rồi trả cho user B cùng frontend origin. `Vary: Origin` có ngăn rò rỉ không?
+**Scenario C.** The CDN stores User A's `GET /api/me` response and serves it to User B on the same frontend origin. Does `Vary: Origin` prevent this leak?
 
-**Đáp án:** Không. Hai user có cùng Origin, nên Vary Origin không phân biệt phiên. Cần tránh shared caching của response cá nhân hóa, dùng `Cache-Control: no-store` và kiểm tra cấu hình CDN.
+**Answer:** No. Both users share the same `Origin`, so `Vary: Origin` does not separate sessions. Prevent shared caching of personalized responses, use `Cache-Control: no-store`, and audit CDN configuration.
 
-**Tình huống D.** Đã giảm `Access-Control-Max-Age` từ 600 xuống 0 nhưng browser trước đó vừa cache preflight. Có đảm bảo cache cũ biến mất ngay không?
+**Scenario D.** `Access-Control-Max-Age` was lowered from 600 to 0, yet a browser just cached the preflight earlier. Is the old cache guaranteed to vanish immediately?
 
-**Đáp án:** Không. Policy mới không tự xóa kết quả preflight đã lưu của mọi browser. Server phải bảo vệ actual request bằng auth/authorization/CSRF nếu cần thu hồi quyền thao tác tức thì.
+**Answer:** No. New policies do not retroactively purge preflight results already stored in every browser. The server must protect actual requests via auth/authorization/CSRF when immediate operational revocation is needed.
 
-**Tình huống E.** CDN cache OPTIONS chỉ theo URL. Request hỏi `PUT` từ Origin A thành công, sau đó request hỏi `DELETE` từ Origin B cũng nhận cùng response. Sai ở đâu?
+**Scenario E.** The CDN caches `OPTIONS` by URL only. A `PUT` query from Origin A succeeds, and later a `DELETE` query from Origin B receives the same cached response. What is wrong?
 
-**Đáp án:** Cache key/preflight policy bỏ qua những input quyết định quyền: Origin, requested method và requested headers. Nên forward OPTIONS hoặc triển khai cache/edge CORS chuyên biệt với phân tách và kiểm thử đầy đủ.
+**Answer:** The cache key/preflight policy ignores the inputs governing permission: `Origin`, requested method, and requested headers. Forward `OPTIONS` or implement dedicated edge CORS caching with full partitioning and testing.
 
-**Tình huống F.** Spring trả `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers` nhưng gateway ghi đè thành `Vary: Accept-Encoding`. Hệ quả?
+**Scenario F.** Spring returns `Vary: Origin, Access-Control-Request-Method, Access-Control-Request-Headers`, yet the gateway overwrites it to `Vary: Accept-Encoding`. Consequence?
 
-**Đáp án:** Cache có thể mất thông tin cần thiết để phân biệt variants theo Origin/preflight inputs. Gateway phải giữ và hợp nhất các trường Vary liên quan, không xóa giá trị hiện có.
+**Answer:** Caches lose the signal needed to separate variants by `Origin`/preflight inputs. The gateway must preserve and merge relevant `Vary` fields rather than wiping existing values.
 
-**Tình huống G.** API public trả `Access-Control-Allow-Origin: *` cho mọi Origin, không dùng credentials mode include và nội dung thật sự công khai. Có luôn cần `Vary: Origin` không?
+**Scenario G.** A public API returns `Access-Control-Allow-Origin: *` for all origins, uses no `include` credentials mode, and serves genuinely public content. Is `Vary: Origin` always required?
 
-**Đáp án:** Không nhất thiết vì ACAO không thay đổi theo Origin. Tuy vậy các yếu tố caching khác vẫn có thể cần Vary; phải xác nhận body thật sự công khai và không phụ thuộc user/cookie.
+**Answer:** Not necessarily, because ACAO does not vary with `Origin`. Even so, other caching factors may still require `Vary`; confirm the body is truly public and independent of users/cookies.
 
-**Tình huống H.** CORS hoạt động khi gọi backend trực tiếp, nhưng khi qua CDN response 401 của API không có ACAO, frontend chỉ thấy CORS error. Nên kiểm tra gì?
+**Scenario H.** CORS works when calling the backend directly, yet through the CDN the API's 401 response lacks ACAO and the frontend sees only a CORS error. What should be checked?
 
-**Đáp án:** Xem gateway/CDN có trả 401 trước Spring, cache response lỗi hoặc xóa CORS headers không; kiểm tra CORS trên actual error response và thống nhất nơi xử lý CORS.
+**Answer:** Check whether the gateway/CDN returns 401 before Spring, caches error responses, or strips CORS headers; verify CORS on actual error responses and unify where CORS is handled.
 
 ---
 
-**Ghi nhớ:** `Vary` giúp **HTTP caches** phân biệt response theo những request headers như `Origin`, `Access-Control-Request-Method` và `Access-Control-Request-Headers`. `Access-Control-Max-Age` điều khiển **CORS-preflight cache riêng của browser**, không điều khiển việc CDN cache JSON hay dữ liệu phiên. Một CDN có thể gây lỗi ACAO giữa các origins hoặc, nghiêm trọng hơn, rò rỉ dữ liệu nếu cache sai response cá nhân hóa. Hãy kiểm soát cache key, `Cache-Control`, credentials, allowlist, filter ordering trên **Servlet và Reactive**, và kiểm thử response cuối qua CDN thay vì chỉ kiểm tra trong Spring.
+**Remember:** `Vary` helps **HTTP caches** distinguish responses by request headers such as `Origin`, `Access-Control-Request-Method`, and `Access-Control-Request-Headers`. `Access-Control-Max-Age` governs the **browser's dedicated CORS-preflight cache**, not CDN caching of JSON or session data. A CDN can cause cross-origin ACAO mismatches or, worse, data leaks if it mis-caches personalized responses. Govern cache keys, `Cache-Control`, credentials, allowlists, and filter ordering across **Servlet and Reactive**, and test the final response through the CDN rather than inside Spring alone.

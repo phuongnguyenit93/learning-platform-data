@@ -1,20 +1,20 @@
-# Bài toán HATEOAS giải quyết
+# The Problem HATEOAS Solves
 
-Một API có thể trả về dữ liệu đúng nhưng vẫn khiến ứng dụng khách phải tự biết rất nhiều chi tiết về cách đi tiếp: URL của tài nguyên liên quan, đường dẫn để thực hiện thao tác, trang kế tiếp của danh sách, hoặc thao tác nào được phép ở trạng thái hiện tại. Khi các chi tiết đó được viết cứng trong ứng dụng khách, máy khách và máy chủ bị ràng buộc chặt với cấu trúc URL và quy trình nội bộ của nhau.
+An API can return the right data yet still force the client application to know many details about how to proceed: URLs of related resources, paths to perform operations, the next page of a list, or which actions are allowed in the current state. When those details are hardcoded in the client application, the client and server become tightly coupled to each other's URL structure and internal workflows.
 
-HATEOAS giải quyết vấn đề điều hướng đó bằng cách đưa các liên kết và thông tin điều khiển siêu phương tiện vào biểu diễn tài nguyên. Máy chủ trả về tài nguyên cùng những đường đi hoặc thao tác có ý nghĩa trong ngữ cảnh hiện tại. Máy khách bắt đầu từ một điểm vào đã biết, đọc các liên kết và đi theo chúng thay vì tự ghép URL từ quy ước đường dẫn.
+HATEOAS solves that navigation problem by placing links and hypermedia controls into resource representations. The server returns the resource along with paths or actions that are meaningful in the current context. The client starts from a known entry point, reads the links, and follows them instead of constructing URLs from path conventions.
 
-Trong Spring, Spring HATEOAS cung cấp các kiểu mô hình và công cụ tạo liên kết để xây dựng những biểu diễn như vậy một cách nhất quán.
+In Spring, Spring HATEOAS provides model types and link-building tools to construct such representations consistently.
 
-## 1. Vấn đề khi máy khách phải tự biết đường dẫn API
+## 1. The problem when clients must know API paths upfront
 
-Xét một hệ thống quản lý đơn hàng. Máy khách gọi:
+Consider an order management system. The client calls:
 
 ```http
 GET /api/orders/42
 ```
 
-Máy chủ trả về:
+The server returns:
 
 ```json
 {
@@ -24,29 +24,29 @@ Máy chủ trả về:
 }
 ```
 
-Để hiển thị nút hủy đơn, ứng dụng khách có thể tự suy ra rằng thao tác hủy nằm ở:
+To display a cancel button, the client application might infer that the cancellation action resides at:
 
 ```http
 POST /api/orders/42/cancel
 ```
 
-Cách làm này có vẻ đơn giản, nhưng nó buộc máy khách phải biết quy ước URL và quy tắc nghiệp vụ của máy chủ. Khi API thay đổi đường dẫn, mọi ứng dụng khách có cách ghép URL tương tự có thể phải cập nhật. Khi quy trình thay đổi, máy khách có thể phải tự tái hiện các điều kiện như đơn nào được hủy, đơn nào đã thanh toán, hoặc đơn nào đang giao.
+This approach seems simple, but it forces the client to know the server's URL conventions and business rules. When the API changes a path, every client application using similar URL construction may need to be updated. When the workflow changes, clients may have to duplicate conditions such as which orders can be canceled, which are paid, or which are in transit.
 
-Một số vấn đề thường xuất hiện:
+Several problems commonly arise:
 
-- **Ràng buộc vào cấu trúc URL:** máy khách tự ghép `/orders/{id}/cancel`, `/orders/{id}/payments` hoặc đường dẫn của tài nguyên liên quan. URL trở thành một phần ngầm định trong mã máy khách.
-- **Lặp lại quy tắc trạng thái:** máy khách phải suy đoán thao tác nào khả dụng dựa trên `status`. Nếu quy tắc nghiệp vụ thay đổi, nhiều máy khách có thể cần thay đổi theo.
-- **Khó điều hướng quy trình:** một quy trình có nhiều nhánh như tạo đơn, thanh toán, hủy, giao hàng và hoàn tiền khiến máy khách phải biết trước từng đường dẫn và điều kiện chuyển trạng thái.
-- **Khó khám phá tài nguyên liên quan:** từ một đơn hàng, máy khách phải biết cách tìm khách hàng, thanh toán, vận đơn hoặc danh sách đơn hàng.
-- **Khó xử lý danh sách linh hoạt:** máy khách có thể tự tạo URL cho trang kế tiếp, trang trước, bộ lọc hoặc sắp xếp thay vì nhận những liên kết tương ứng từ máy chủ.
+- **Coupling to URL structure:** the client constructs `/orders/{id}/cancel`, `/orders/{id}/payments`, or paths of related resources. URLs become an implicit part of client code.
+- **Duplicating state rules:** the client has to infer which operations are available based on `status`. If business rules change, multiple clients may need corresponding changes.
+- **Difficult workflow navigation:** a workflow with multiple branches such as creating an order, paying, canceling, shipping, and refunding forces the client to know each path and state transition condition in advance.
+- **Difficult discovery of related resources:** from an order, the client has to know how to locate the customer, payment, shipment, or list of orders.
+- **Rigid list handling:** the client may construct URLs for the next page, previous page, filters, or sorting instead of receiving the corresponding links from the server.
 
-Vấn đề cốt lõi không nằm ở việc URL có đẹp hay không. Vấn đề là máy khách phải biết trước cách định tuyến và một phần quy trình mà máy chủ đang sở hữu.
+The core problem is not whether the URLs look clean. The problem is that the client must know the routing scheme and part of the workflow owned by the server in advance.
 
-## 2. HATEOAS đưa thông tin điều hướng vào biểu diễn tài nguyên
+## 2. HATEOAS embeds navigation information into resource representations
 
-HATEOAS là viết tắt của *Hypermedia as the Engine of Application State*. Đây là một ràng buộc trong phong cách kiến trúc REST: trạng thái và khả năng điều hướng tiếp theo của ứng dụng được thể hiện thông qua các điều khiển siêu phương tiện có trong biểu diễn mà máy chủ gửi về.
+HATEOAS stands for *Hypermedia as the Engine of Application State*. It is a constraint of the REST architectural style: application state and subsequent navigation possibilities are expressed through hypermedia controls included in the representations sent by the server.
 
-Thay vì chỉ trả về dữ liệu đơn hàng, máy chủ có thể trả về dữ liệu cùng các liên kết:
+Instead of returning only order data, the server can return the data together with links:
 
 ```json
 {
@@ -67,65 +67,65 @@ Thay vì chỉ trả về dữ liệu đơn hàng, máy chủ có thể trả v�
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `self` trỏ đến chính tài nguyên đơn hàng hiện tại.
-- `collection` trỏ đến tập hợp đơn hàng liên quan.
-- `https://api.example.com/rels/cancel` biểu thị khả năng điều hướng đến thao tác hủy trong ngữ cảnh hiện tại.
+- `self` points to the current order resource itself.
+- `collection` points to the related collection of orders.
+- `https://api.example.com/rels/cancel` indicates the ability to navigate to the cancel action in the current context.
 
-Nếu đơn hàng đã được giao và không thể hủy, máy chủ có thể không cung cấp liên kết hủy. Máy khách có thể dựa vào sự hiện diện của liên kết để quyết định có hiển thị hành động tương ứng hay không. Máy chủ vẫn phải kiểm tra trạng thái và quyền truy cập khi nhận yêu cầu thực hiện thao tác; việc có hay không có liên kết không thay thế kiểm tra bảo mật và nghiệp vụ.
+If the order has already been shipped and cannot be canceled, the server can omit the cancel link. The client can rely on the presence of the link to decide whether to display the corresponding action. The server must still validate state and access permissions when receiving a request to perform the action; the presence or absence of a link does not replace security and business checks.
 
-Điểm quan trọng là máy khách sử dụng quan hệ liên kết (*link relation*, thường viết tắt là `rel`) để hiểu ý nghĩa của liên kết, sau đó đi theo `href` mà máy chủ cung cấp. Máy khách không cần tự tạo URL dựa trên ID và cấu trúc đường dẫn đã đoán.
+The key point is that the client uses the *link relation* (commonly abbreviated as `rel`) to understand the meaning of the link, and then follows the `href` provided by the server. The client does not need to construct URLs from IDs and guessed path structures.
 
-### Quan hệ liên kết là một phần của hợp đồng
+### Link relations are part of the contract
 
-Một URL cho biết đích đến, còn quan hệ liên kết cho biết liên kết đó có ý nghĩa gì. Ví dụ:
+A URL specifies the destination, while a link relation specifies what that link means. For example:
 
-| Relation | Ý nghĩa thường gặp |
+| Relation | Common meaning |
 |---|---|
-| `self` | Tài nguyên hiện tại |
-| `next` | Trang tiếp theo |
-| `prev` | Trang trước |
-| `collection` hoặc quan hệ tập hợp do API định nghĩa | Tập hợp chứa tài nguyên |
-| `payment` | Quan hệ chuẩn cho liên kết thanh toán |
-| `https://api.example.com/rels/cancel`, `https://api.example.com/rels/tracking` | Quan hệ mở rộng do API định nghĩa |
+| `self` | The current resource |
+| `next` | The next page |
+| `prev` | The previous page |
+| `collection` or an API-defined collection relation | The collection containing the resource |
+| `payment` | Standard relation for a payment link |
+| `https://api.example.com/rels/cancel`, `https://api.example.com/rels/tracking` | API-defined extension relations |
 
-Các quan hệ chuẩn có thể dùng tên relation đã được đăng ký. Với quan hệ riêng của ứng dụng, HAL nên dùng URI relation hoặc CURIE; ví dụ `https://api.example.com/rels/cancel` có thể được tài liệu hóa để mô tả thao tác hủy. Các tên ngắn như `cancel` hoặc `tracking` trong bảng trạng thái chỉ là cách gọi dễ đọc. HATEOAS không khiến máy khách tự hiểu mọi nghiệp vụ; máy khách vẫn cần biết cách xử lý những relation mà nó hỗ trợ.
+Standard relations can use registered relation names. For application-specific relations, HAL recommends relation URIs or CURIEs; for instance, `https://api.example.com/rels/cancel` can be documented to describe the cancel operation. Short names like `cancel` or `tracking` in a state table are merely readable labels. HATEOAS does not make clients automatically understand all business logic; clients still need to know how to handle the relations they support.
 
-## 3. HATEOAS giúp quy trình phản ánh trạng thái hiện tại
+## 3. HATEOAS helps workflows reflect the current state
 
-Giả sử đơn hàng có các trạng thái và khả năng sau:
+Suppose an order has the following states and capabilities:
 
-| Trạng thái đơn hàng | Liên kết hoặc hành động có thể được cung cấp |
+| Order status | Links or actions that may be provided |
 |---|---|
-| Chờ thanh toán | `payment`, `cancel` |
-| Đã thanh toán | `tracking`, có thể không còn `cancel` |
-| Đang giao | `tracking` |
-| Đã giao | `review` |
-| Đã hủy | `self`, `collection` |
+| Pending payment | `payment`, `cancel` |
+| Paid | `tracking`, possibly no longer `cancel` |
+| Shipping | `tracking` |
+| Delivered | `review` |
+| Canceled | `self`, `collection` |
 
-Bảng chỉ minh họa một quy trình. Hệ thống thực tế quyết định liên kết nào xuất hiện dựa trên trạng thái, chính sách và quyền của người dùng.
+The table merely illustrates one workflow. An actual system decides which links appear based on state, policies, and user permissions.
 
-Khi trạng thái thay đổi, biểu diễn tài nguyên có thể thay đổi theo. Máy khách nhận được tập liên kết phản ánh những bước tiếp theo mà máy chủ đang công bố. Điều này có ích với các quy trình nhiều bước, có nhánh hoặc thay đổi theo thời gian.
+When the state changes, the resource representation can change accordingly. The client receives a set of links reflecting the next steps currently advertised by the server. This is useful for workflows with multiple steps, branches, or changes over time.
 
-HATEOAS cũng hữu ích cho tài nguyên dạng tập hợp. Một phản hồi danh sách có thể cung cấp các liên kết `self`, `next`, `prev` hoặc liên kết đến bộ lọc. Máy khách chỉ cần theo liên kết được trả về, không phải tự suy ra cách phân trang hay cấu trúc truy vấn cho bước kế tiếp.
+HATEOAS is also useful for collection resources. A list response can provide `self`, `next`, `prev`, or links to filters. The client only needs to follow the returned link rather than inferring pagination schemes or query structures for the next step.
 
-## 4. Spring HATEOAS hỗ trợ xây dựng biểu diễn có liên kết
+## 4. Spring HATEOAS supports building link-enabled representations
 
-Spring HATEOAS cung cấp các lớp và API để gắn liên kết vào biểu diễn tài nguyên:
+Spring HATEOAS provides classes and APIs to attach links to resource representations:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `RepresentationModel<T>` | Lớp cơ sở cho mô hình biểu diễn có thể chứa liên kết |
-| `EntityModel<T>` | Bọc một đối tượng hoặc một tài nguyên đơn cùng các liên kết |
-| `CollectionModel<T>` | Biểu diễn một tập hợp tài nguyên cùng các liên kết |
-| `PagedModel<T>` | Biểu diễn tập hợp có thông tin phân trang |
-| `Link` | Đại diện cho một liên kết và quan hệ của nó |
-| `RepresentationModelAssembler` | Tách logic chuyển đổi đối tượng miền thành mô hình biểu diễn |
+| `RepresentationModel<T>` | Base class for representation models that can contain links |
+| `EntityModel<T>` | Wraps an object or a single resource along with its links |
+| `CollectionModel<T>` | Represents a collection of resources along with links |
+| `PagedModel<T>` | Represents a collection with pagination metadata |
+| `Link` | Represents a link and its relation |
+| `RepresentationModelAssembler` | Separates domain-object-to-representation-model conversion logic |
 
-Spring HATEOAS còn cung cấp `WebMvcLinkBuilder` để tạo liên kết dựa trên mapping của controller. Nhờ đó, mã tạo liên kết có thể tham chiếu đến phương thức controller thay vì tự nối chuỗi URL.
+Spring HATEOAS also provides `WebMvcLinkBuilder` to build links based on controller mappings. Consequently, link-building code can reference controller methods rather than concatenating URL strings manually.
 
-Ví dụ dưới đây minh họa cách trả về một đơn hàng và chỉ thêm liên kết hủy khi trạng thái hiện tại cho phép:
+The example below illustrates returning an order and adding the cancel link only when the current state permits it:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -177,42 +177,42 @@ class OrderController {
 
     @GetMapping
     CollectionModel<EntityModel<Order>> all() {
-        // Trả về tập hợp đơn hàng cùng các liên kết phù hợp.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Return the collection of orders along with appropriate links.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 
     @PostMapping("/{id}/cancel")
     EntityModel<Order> cancel(@PathVariable Long id) {
-        // Thực hiện nghiệp vụ hủy và trả về biểu diễn đơn hàng mới.
-        throw new UnsupportedOperationException("Ví dụ minh họa");
+        // Execute cancellation logic and return the updated order representation.
+        throw new UnsupportedOperationException("Illustrative example");
     }
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `EntityModel.of(order)` tạo mô hình biểu diễn cho một đơn hàng.
-- `linkTo(...).withSelfRel()` tạo liên kết `self`.
-- `withRel("collection")` gắn relation chuẩn cho liên kết đến tập hợp.
-- `withRel("https://api.example.com/rels/cancel")` chỉ được thêm khi đơn hàng có thể hủy.
-- `methodOn(...)` tham chiếu đến phương thức controller để Spring HATEOAS xác định URL theo mapping.
+- `EntityModel.of(order)` creates a representation model for an order.
+- `linkTo(...).withSelfRel()` creates the `self` link.
+- `withRel("collection")` assigns the standard relation for the link to the collection.
+- `withRel("https://api.example.com/rels/cancel")` is added only when the order can be canceled.
+- `methodOn(...)` references the controller method so Spring HATEOAS can resolve the URL from the mapping.
 
-Các phương thức `all()` và `cancel()` được rút gọn để tập trung vào cách tạo liên kết. Trong ứng dụng thực tế, nên trả về DTO phù hợp với hợp đồng API và có thể dùng `RepresentationModelAssembler` khi cần chuyển đổi nhiều tài nguyên theo cùng một quy tắc.
+The `all()` and `cancel()` methods are abbreviated to focus on link creation. In a real application, you should return DTOs aligned with the API contract and can use `RepresentationModelAssembler` when multiple resources need to be converted using the same rules.
 
-## 5. Máy khách sử dụng liên kết như thế nào?
+## 5. How do clients use links?
 
-Máy khách thường biết một URI điểm vào của API, chẳng hạn URI gốc được cấu hình trong ứng dụng. Từ điểm vào đó, nó đọc relation cần thiết và đi theo liên kết mà máy chủ cung cấp.
+A client typically knows an entry-point URI for the API, such as a root URI configured in the application. From that entry point, it reads the needed relation and follows the link provided by the server.
 
-Một luồng xử lý có thể diễn ra như sau:
+A processing flow might look like this:
 
-1. Gọi URI điểm vào để lấy biểu diễn gốc.
-2. Đọc liên kết có relation `collection`.
-3. Gọi URI trong liên kết đó để lấy danh sách đơn hàng.
-4. Chọn một đơn hàng và đọc các liên kết của đơn hàng.
-5. Nếu có relation `https://api.example.com/rels/cancel`, hiển thị hành động hủy theo hợp đồng mà máy khách hỗ trợ.
-6. Gửi yêu cầu đến URI được cung cấp cho relation đó.
+1. Call the entry-point URI to fetch the root representation.
+2. Read the link with the `collection` relation.
+3. Call the URI in that link to retrieve the order list.
+4. Select an order and read the order's links.
+5. If the `https://api.example.com/rels/cancel` relation is present, display the cancel action according to the contract supported by the client.
+6. Send a request to the URI provided for that relation.
 
-Ví dụ mã giả phía máy khách:
+Client-side pseudocode example:
 
 ```javascript
 const order = await get(orderUrl);
@@ -226,60 +226,60 @@ if (cancelLink) {
 }
 ```
 
-Ví dụ giả định ứng dụng đã biết relation `https://api.example.com/rels/cancel` tương ứng với thao tác POST. Một liên kết HAL cơ bản chủ yếu cung cấp đích đến và metadata của liên kết; nó không tự mô tả đầy đủ HTTP method, cấu trúc request body hay quy tắc xác thực đầu vào. Khi máy khách cần khám phá cả biểu mẫu và dữ liệu đầu vào của thao tác, API cần dùng cơ chế affordance và định dạng biểu diễn hỗ trợ thông tin đó, chẳng hạn HAL-FORMS, đồng thời máy khách phải hỗ trợ định dạng tương ứng.
+The example assumes the application already knows that the `https://api.example.com/rels/cancel` relation corresponds to a POST operation. A basic HAL link primarily supplies the target and link metadata; it does not fully self-describe the HTTP method, request body structure, or input validation rules. When a client needs to discover both forms and input fields for an operation, the API must use affordances and a representation format that supports that information, such as HAL-FORMS, and the client must support the corresponding format.
 
-## 6. Phân biệt HATEOAS, HAL và Spring HATEOAS
+## 6. Distinguishing HATEOAS, HAL, and Spring HATEOAS
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Bản chất | Trả lời câu hỏi |
+| Concept | Nature | Question answered |
 |---|---|---|
-| HATEOAS | Ràng buộc kiến trúc REST | Máy khách khám phá trạng thái và bước điều hướng tiếp theo bằng cách nào? |
-| HAL | Định dạng biểu diễn hypermedia | Liên kết và tài nguyên được mã hóa trong JSON theo cấu trúc nào? |
-| Spring HATEOAS | Thư viện Java/Spring | Làm thế nào để tạo mô hình tài nguyên, liên kết và affordance trong ứng dụng Spring? |
+| HATEOAS | REST architectural constraint | How does the client discover state and the next navigation steps? |
+| HAL | Hypermedia representation format | How are links and resources encoded in JSON? |
+| Spring HATEOAS | Java/Spring library | How do you build resource models, links, and affordances in a Spring application? |
 
-HAL thường biểu diễn liên kết trong thuộc tính `_links`. Ví dụ ở trên sử dụng cấu trúc HAL để minh họa. Spring HATEOAS hỗ trợ tạo các mô hình có liên kết và nhiều định dạng hypermedia; ứng dụng cần cấu hình hoặc thương lượng media type phù hợp với định dạng mà máy khách sử dụng.
+HAL typically represents links inside the `_links` property. The examples above use the HAL structure for illustration. Spring HATEOAS supports building link-enabled models and multiple hypermedia formats; the application must configure or negotiate the media type matching the format the client uses.
 
-Vì vậy, thêm một trường `url` tùy ý vào JSON chưa tự động tạo thành một API HATEOAS. Điều quan trọng là biểu diễn phải cung cấp các điều khiển hypermedia có quan hệ và ý nghĩa rõ ràng, đồng thời máy khách thực sự sử dụng chúng để điều hướng.
+Therefore, adding an arbitrary `url` field to JSON does not automatically create a HATEOAS API. What matters is that representations provide hypermedia controls with clear relations and semantics, and that clients actually use them for navigation.
 
-## 7. HATEOAS hỗ trợ tiến hóa API đến đâu?
+## 7. How far does HATEOAS support API evolution?
 
-Khi máy khách dựa vào relation và theo URI do máy chủ trả về, máy chủ có thể thay đổi cấu trúc đường dẫn mà không buộc máy khách phải ghép lại URL, miễn là các relation và ý nghĩa hợp đồng mà máy khách phụ thuộc vẫn được duy trì.
+When clients rely on relations and follow URIs returned by the server, the server can change path structures without forcing clients to reassemble URLs, as long as the relations and contract semantics the clients depend on are preserved.
 
-Ví dụ, máy chủ có thể chuyển đường dẫn nội bộ từ `/api/orders/42/cancel` sang một đường dẫn khác. Nếu phản hồi vẫn cung cấp relation `https://api.example.com/rels/cancel` với URI mới và máy khách theo liên kết đó, máy khách không cần biết thay đổi định tuyến.
+For example, the server can move an internal path from `/api/orders/42/cancel` to another path. If the response still provides the `https://api.example.com/rels/cancel` relation with the new URI and the client follows that link, the client does not need to know about the routing change.
 
-Tuy nhiên, HATEOAS không loại bỏ mọi dạng phụ thuộc:
+However, HATEOAS does not eliminate all forms of coupling:
 
-- Máy khách vẫn cần hiểu media type và cấu trúc dữ liệu mà nó tiêu thụ.
-- Máy khách vẫn cần biết ý nghĩa của các relation mà nó xử lý.
-- Thay đổi ngữ nghĩa nghiệp vụ hoặc cấu trúc dữ liệu vẫn có thể ảnh hưởng đến máy khách.
-- Máy khách không theo liên kết mà vẫn tự ghép URL sẽ không nhận được lợi ích điều hướng này.
-- Liên kết được cung cấp không thay thế xác thực, phân quyền và kiểm tra nghiệp vụ ở phía máy chủ.
+- The client still needs to understand the media type and data structure it consumes.
+- The client still needs to know the semantics of the relations it processes.
+- Changes in business semantics or data structures can still affect clients.
+- Clients that do not follow links and continue constructing URLs themselves will not receive this navigation benefit.
+- Provided links do not replace server-side authentication, authorization, and business checks.
 
-HATEOAS giúp giảm sự phụ thuộc vào cách định tuyến và công bố quy trình điều hướng rõ ràng hơn. Nó không phải cơ chế tự động làm cho mọi thay đổi API đều tương thích ngược.
+HATEOAS reduces dependence on routing schemes and exposes navigation workflows more explicitly. It is not an automatic mechanism that makes every API change backward-compatible.
 
-## 8. Khi nào nên áp dụng?
+## 8. When should you apply it?
 
-HATEOAS thường hữu ích khi API có một hoặc nhiều đặc điểm sau:
+HATEOAS is often beneficial when an API has one or more of the following characteristics:
 
-- Quy trình nghiệp vụ có nhiều bước hoặc nhiều nhánh.
-- Khả năng thực hiện thao tác phụ thuộc vào trạng thái tài nguyên.
-- Có nhiều loại máy khách cần điều hướng theo cùng một hợp đồng.
-- API có tài nguyên liên quan, tập hợp, phân trang hoặc bộ lọc.
-- Máy chủ cần thay đổi cách định tuyến mà vẫn duy trì relation đã công bố.
+- Multi-step or branching business workflows.
+- Action availability depends on resource state.
+- Multiple types of clients need to navigate under the same contract.
+- The API includes related resources, collections, pagination, or filters.
+- The server needs to change routing while preserving published relations.
 
-Với API nội bộ rất nhỏ, quy trình cố định và chỉ có một máy khách được triển khai đồng bộ, chi phí thiết kế relation, media type và logic điều hướng có thể lớn hơn lợi ích. Việc áp dụng nên dựa trên nhu cầu điều hướng và tiến hóa hợp đồng thực tế.
+For a very small internal API with a fixed workflow and a single client deployed in lockstep, the cost of designing relations, media types, and navigation logic may outweigh the benefits. Adoption should be based on actual navigation and contract evolution needs.
 
-## 9. Những điểm cần kiểm tra khi thiết kế
+## 9. Checklist when designing
 
-Khi thiết kế API có HATEOAS bằng Spring HATEOAS, hãy kiểm tra các điểm sau:
+When designing a HATEOAS API with Spring HATEOAS, check the following points:
 
-- Mỗi liên kết có relation rõ nghĩa và ổn định.
-- Máy khách có thể bắt đầu từ một URI điểm vào và khám phá tài nguyên tiếp theo.
-- Liên kết phản ánh trạng thái và ngữ cảnh hiện tại của tài nguyên.
-- Các liên kết phân trang hoặc điều hướng tập hợp được cung cấp nhất quán.
-- Máy khách sử dụng relation và URI trong phản hồi thay vì tự ghép đường dẫn.
-- Nếu cần mô tả HTTP method hoặc dữ liệu đầu vào của thao tác, định dạng hypermedia và affordance được chọn có hỗ trợ thông tin đó.
-- Máy chủ vẫn xác thực, phân quyền và kiểm tra điều kiện nghiệp vụ cho mọi yêu cầu.
+- Every link has a clear and stable relation.
+- Clients can start from an entry-point URI and discover subsequent resources.
+- Links reflect the current state and context of the resource.
+- Pagination or collection navigation links are provided consistently.
+- Clients use relations and URIs in responses rather than constructing paths themselves.
+- If the HTTP method or input payload for an operation must be described, the chosen hypermedia format and affordances support that information.
+- The server still authenticates, authorizes, and checks business conditions for every request.
 
-**Ý chính:** HATEOAS giải quyết bài toán máy khách phải biết trước cấu trúc URL và các bước điều hướng của API. Máy chủ đưa các liên kết có ý nghĩa vào biểu diễn tài nguyên, còn máy khách khám phá và đi theo những liên kết đó để tiếp tục tương tác. Spring HATEOAS giúp triển khai cách tiếp cận này bằng `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link` và các công cụ xây dựng liên kết.
+**Key takeaway:** HATEOAS solves the problem of clients having to know an API's URL structure and navigation steps ahead of time. The server embeds meaningful links into resource representations, while the client discovers and follows those links to continue interacting. Spring HATEOAS helps implement this approach using `RepresentationModel`, `EntityModel`, `CollectionModel`, `Link`, and link-building utilities.

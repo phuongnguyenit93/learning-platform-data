@@ -1,12 +1,12 @@
-# Phát hiện partition lớn, khóa nóng và phân bố lệch
+# Detecting Large Partitions, Hot Keys, and Skewed Distribution
 
-Trong **SPRING_DATA_CASSANDRA**, một truy vấn thông qua repository hoặc `CassandraTemplate` có thể đúng cú pháp CQL, dùng đúng **partition key**, nhưng vẫn chậm hoặc làm một số node Apache Cassandra quá tải. Ba hiện tượng cần phân biệt là **partition lớn** (*large/wide partition*), **khóa nóng** (*hot partition key*) và **phân bố lệch** (*skew*). Chúng liên quan đến thiết kế bảng theo truy vấn, tốc độ đọc/ghi, replication, paging và hiệu năng của cụm phân tán.
+In **SPRING_DATA_CASSANDRA**, a query executed through a repository or `CassandraTemplate` may have valid CQL syntax and use the right **partition key**, yet still run slowly or overload specific Apache Cassandra nodes. Three phenomena that must be distinguished are **large/wide partitions**, **hot partition keys**, and **skewed distribution**. They relate to query-driven table design, read/write speed, replication, paging, and distributed cluster performance.
 
-Bài học thuộc chương **Hiệu năng**. Mục tiêu là nhận diện tín hiệu đo lường, lần theo nguyên nhân và chọn phương án điều chỉnh schema/truy vấn có thể kiểm chứng. Không có một ngưỡng kích thước partition hoặc tỷ lệ lưu lượng nào phù hợp cho mọi ứng dụng; kết luận phải dựa trên tải và cấu hình thật.
+This lesson belongs to the **Performance** chapter. The goal is to recognize measurement signals, trace root causes, and choose verifiable schema or query adjustments. No single partition-size threshold or traffic ratio fits every application; conclusions must be grounded in actual load and configuration.
 
-## 1. Ba vấn đề giống nhau ở triệu chứng, khác nhau ở bản chất
+## 1. Three Problems Similar in Symptoms, Different in Nature
 
-Một bảng Cassandra có khóa chính như sau:
+Consider a Cassandra table with the following primary key:
 
 ```sql
 CREATE TABLE shop.events_by_tenant (
@@ -19,96 +19,96 @@ CREATE TABLE shop.events_by_tenant (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-`tenant_id` là **partition key**, còn `occurred_at` và `event_id` là **clustering columns**. Toàn bộ sự kiện của một tenant nằm trong cùng một partition logic. Cassandra xác định token từ partition key để đặt các replica theo token ring. Các clustering columns chỉ sắp xếp dữ liệu **bên trong** partition; chúng không phân tán các hàng có cùng `tenant_id` qua các token khác nhau.
+`tenant_id` is the **partition key**, while `occurred_at` and `event_id` are **clustering columns**. All events for a tenant reside in the same logical partition. Cassandra hashes the partition key to compute a token and place replicas around the token ring. Clustering columns only sort data **within** a partition; they do not spread rows sharing the same `tenant_id` across different tokens.
 
-| Hiện tượng | Định nghĩa | Dấu hiệu dễ gặp | Có bắt buộc đi cùng nhau không? |
+| Phenomenon | Definition | Common Symptoms | Must They Co-Occur? |
 | --- | --- | --- | --- |
-| **Partition lớn** | Một partition chứa quá nhiều hàng/byte, làm chi phí đọc, ghi, compaction hoặc repair tăng. | Kích thước partition cực đại cao, truy vấn theo một khóa đọc nhiều dữ liệu, GC hoặc latency tăng khi xử lý partition. | Có thể là dữ liệu cũ ít được truy cập, chưa chắc đang nóng. |
-| **Khóa nóng** | Một partition key hoặc nhóm rất nhỏ key nhận lưu lượng đọc/ghi vượt trội trong thời gian ngắn. | Một số replica có CPU, request rate, pending tasks, p99 latency cao; top-partition sampler chỉ ra key nổi bật. | Partition có thể **nhỏ** nhưng ghi/đọc rất thường xuyên. |
-| **Phân bố lệch** | Dung lượng, token ownership, lưu lượng hoặc vai trò coordinator/replica không được phân bổ đều giữa node/DC. | Có node tải cao hoặc bị timeout trong khi node khác còn dư tài nguyên. | Có thể do hot keys, khác biệt phần cứng/replication, token placement hoặc routing. |
+| **Large partition** | A partition holds too many rows/bytes, driving up read, write, compaction, or repair costs. | High maximum partition size, single-key queries reading massive amounts of data, GC or latency spikes when processing that partition. | Can be cold historical data, not necessarily currently hot. |
+| **Hot key** | One partition key or a tiny group of keys receives disproportionate read/write traffic over a short window. | Certain replicas show high CPU, request rates, pending tasks, and `p99` latency; top-partition samplers flag standout keys. | The partition can be **small** yet read/written very frequently. |
+| **Skewed distribution** | Disk capacity, token ownership, traffic, or coordinator/replica roles are unevenly balanced across nodes/DCs. | Some nodes run under heavy load or time out while others have spare capacity. | Can stem from hot keys, hardware/replication differences, token placement, or routing. |
 
-> **Phân biệt quan trọng:** “Partition lớn” là về **kích thước tích lũy**; “khóa nóng” là về **lưu lượng theo thời gian**; “phân bố lệch” là về **mức tải/dung lượng giữa các vị trí trong cluster**. Một lỗi có thể gây ra cả ba, nhưng không thể chẩn đoán chỉ từ một biểu đồ CPU.
+> **Key distinction:** A "large partition" is about **accumulated size**; a "hot key" is about **traffic over time**; "skewed distribution" is about **load or capacity balance across cluster locations**. One flaw can trigger all three, but you cannot diagnose it from a single CPU graph alone.
 
-Một hot key vẫn được **replicate** tới nhiều node theo replication factor (RF), nhưng không vì vậy mà tải được trải tới mọi node trong cụm. Những replica giữ partition đó vẫn có thể bị áp lực tập trung; coordinator có thể chịu thêm tải tùy cách driver định tuyến và consistency level.
+A hot key is still **replicated** across multiple nodes according to the replication factor (RF), yet that does not spread the load across every node in the cluster. The replicas owning that partition can still face concentrated pressure; the coordinator may also bear extra load depending on driver routing and consistency level.
 
-## 2. Vì sao partition lớn gây vấn đề?
+## 2. Why Do Large Partitions Cause Problems?
 
-Với bảng `events_by_tenant`, nếu một tenant phát sinh hàng triệu sự kiện mỗi ngày và không có giới hạn thời gian trong partition key, dữ liệu của tenant ấy tiếp tục tăng trong **một partition logic**. Các thao tác sau có thể trở nên tốn kém:
+In `events_by_tenant`, if a tenant generates millions of events per day and there is no time boundary in the partition key, that tenant's data keeps growing inside **one logical partition**. The following operations can become expensive:
 
-- Đọc danh sách hàng dài với nhiều page, scan một khoảng clustering key quá rộng hoặc tính `COUNT(*)` trên một partition lớn.
-- Nhiều SSTable chứa các phần của cùng partition, khiến read amplification, compaction và bảo trì dữ liệu khó dự đoán.
-- Cập nhật/xóa nhiều hàng trong cùng partition, tạo tombstone cần quét qua khi đọc và phải chờ các điều kiện compaction/garbage collection thích hợp mới được dọn.
-- Ghi dữ liệu mới vào partition đang được truy cập liên tục: vừa gây tăng kích thước, vừa có thể gây nóng replica.
-- Repair/streaming hoặc khởi động lại node phải xử lý dữ liệu có phân bố không đều.
+- Reading long row lists across many pages, scanning a wide clustering-key range, or running `COUNT(*)` on a large partition.
+- Having many SSTables hold slices of the same partition, making read amplification, compaction, and data maintenance unpredictable.
+- Updating/deleting many rows in the same partition, creating tombstones that must be scanned past during reads and await suitable compaction/garbage collection conditions to be purged.
+- Writing new data into a partition under continuous access: both growing its size and potentially heating up its replicas.
+- Repairs, streaming, or node restarts having to process unevenly distributed data.
 
-**Partition size không đồng nhất với row count.** Một triệu hàng nhỏ có thể nhẹ hơn nhiều hàng có collection/payload lớn; TTL, tombstone, phân bố qua SSTables và compaction strategy cũng ảnh hưởng chi phí thực tế. Một bảng có mean partition size thấp nhưng **maximum** cực lớn là dấu hiệu cần xem xét phân bố đuôi.
+**Partition size is not equivalent to row count.** A million tiny rows can be lighter than many rows with large collections or payloads; TTLs, tombstones, spread across SSTables, and compaction strategies also affect real cost. A table with a low mean partition size but a huge **maximum** is a sign to inspect the tail distribution.
 
-Ví dụ tính nhẩm: một tenant phát sinh 2 triệu sự kiện, mỗi sự kiện trung bình 512 byte dữ liệu ứng dụng thì riêng payload đã xấp xỉ 1 GB, **chưa** tính khóa, metadata, compression, tombstone hoặc SSTable overhead. Đây là minh họa, không phải con số dùng làm ngưỡng cảnh báo cứng.
+Quick mental math: if a tenant produces 2 million events averaging 512 bytes of application data each, the payload alone is roughly 1 GB, **before** counting keys, metadata, compression, tombstones, or SSTable overhead. This is illustrative only, not a hard alert threshold.
 
-## 3. Bắt đầu từ dấu hiệu quan sát được trong hệ thống
+## 3. Start from Observable System Symptoms
 
-### 3.1. Ghép triệu chứng ứng dụng với dấu hiệu cluster
+### 3.1. Matching Application Symptoms to Cluster Signals
 
-| Biểu hiện phía Spring Data Cassandra/API | Nên kiểm tra tại Cassandra | Gợi ý giả thuyết |
+| Symptom in Spring Data Cassandra / API | What to Check in Cassandra | Suggested Hypothesis |
 | --- | --- | --- |
-| Truy vấn `findByTenantId(...)` lúc nhanh lúc chậm, p99 tăng khi trả nhiều hàng | Partition size histogram, kích thước kết quả, số page, read latency, tombstones | Wide partition hoặc truy vấn đọc quá rộng. |
-| Ghi của một tenant tăng đột biến gây timeout, các tenant khác vẫn bình thường | Request rate theo mẫu khóa, replica đang giữ token, write latency và pending tasks | Hot partition key. |
-| Vài node CPU/disk/network cao liên tục trong khi node khác thấp | `nodetool status`, load theo node, token ownership, replica placement, coordinator và client routing | Skew giữa node hoặc khác biệt tài nguyên. |
-| Chỉ có một nhóm bảng chậm, node nhìn chung khỏe | Table-level metrics, compaction, SSTables per read, partition histograms | Vấn đề tập trung ở table hoặc truy vấn. |
-| Read timeout sau khi thêm bộ lọc / số hàng trả về tăng | CQL `WHERE`, `ALLOW FILTERING`, số partition bị chạm, paging | Thiết kế truy vấn không còn phù hợp với schema. |
-| Latency tăng khi có nhiều xóa/TTL hết hạn | Tombstone warnings, tombstone scan metrics, compaction backlog | Read amplification bởi tombstones, có thể đi kèm partition lớn. |
+| `findByTenantId(...)` is fast sometimes and slow others; `p99` climbs when returning many rows | Partition size histogram, result size, page count, read latency, tombstones | Wide partition or overly broad read query. |
+| Write burst from one tenant causes timeouts while other tenants stay normal | Request rate by key pattern, replicas owning the token, write latency, pending tasks | Hot partition key. |
+| A few nodes have sustained high CPU/disk/network while others stay low | `nodetool status`, per-node load, token ownership, replica placement, coordinator and client routing | Cross-node skew or resource disparity. |
+| Only one group of tables is slow while nodes look generally healthy | Table-level metrics, compaction, SSTables per read, partition histograms | Issue is isolated to specific tables or queries. |
+| Read timeouts appear after adding filters / increasing returned rows | CQL `WHERE`, `ALLOW FILTERING`, partitions touched, paging | Query design no longer matches the schema. |
+| Latency rises during heavy deletes / TTL expirations | Tombstone warnings, tombstone scan metrics, compaction backlog | Read amplification from tombstones, possibly alongside large partitions. |
 
-**Đừng đánh đồng timeout với hot key.** Timeout còn có thể do mạng, GC pause, consistency level, node unavailable, disk saturation, driver pool, sự cố ở coordinator hoặc truy vấn đọc quá rộng. Cần so sánh nhiều lớp dữ liệu trong cùng khoảng thời gian.
+**Do not equate every timeout with a hot key.** Timeouts can also come from networking, GC pauses, consistency levels, unavailable nodes, disk saturation, driver pools, coordinator issues, or overly broad reads. Correlate multiple layers of telemetry over the exact same time window.
 
-### 3.2. Thiết lập khoảng đo và đường cơ sở
+### 3.2. Establish the Measurement Window and Baseline
 
-Trước khi phân tích, cố định:
+Before analyzing, lock down:
 
-1. **Khoảng thời gian:** ví dụ 15–60 phút bao phủ đợt p99 tăng; đối chiếu với thời điểm bình thường có lưu lượng tương tự.
-2. **Phạm vi:** cluster, datacenter, keyspace, table, thao tác API và phiên bản triển khai.
-3. **Đường cơ sở:** p50/p95/p99 latency, request/s, read/write timeout rate, CPU, disk I/O, network, GC pauses, pending compactions, backlog của thread pool.
-4. **Thay đổi gần đây:** tăng lưu lượng của một tenant, batch import, TTL/delete, migration, thay đổi query, cluster scaling, compaction hoặc consistency configuration.
-5. **Định nghĩa tải:** phân biệt coordinator requests, replica operations và số lượt đọc/ghi logic. Với RF lớn hơn 1, một request có thể tạo nhiều công việc ở replica; không cộng các metric một cách ngây thơ rồi gọi đó là request của client.
+1. **Time window:** e.g., 15–60 minutes covering the `p99` spike; compare against a normal period with similar traffic.
+2. **Scope:** cluster, datacenter, keyspace, table, API operation, and deployed version.
+3. **Baseline:** `p50/p95/p99` latency, requests/s, read/write timeout rate, CPU, disk I/O, network, GC pauses, pending compactions, thread pool backlogs.
+4. **Recent changes:** traffic surge from a tenant, batch imports, TTL/deletes, migrations, query changes, cluster scaling, compaction, or consistency configuration.
+5. **Load definition:** distinguish coordinator requests, replica operations, and logical reads/writes. With RF > 1, one request generates work on multiple replicas; do not naively sum metrics and call that client requests.
 
-Các metric cần nhãn có tập giá trị hữu hạn: tên bảng, loại thao tác, nhóm lỗi, node/datacenter. **Không** gắn trực tiếp mọi `tenant_id`/`event_id` vào tag của Micrometer/Prometheus vì sẽ gây bùng nổ cardinality. Khi cần tìm nghi phạm theo khóa, dùng sampling hoặc log điều tra chuyên biệt với kiểm soát dữ liệu.
+Metrics need bounded-cardinality labels: table name, operation type, error class, node/datacenter. **Never** attach raw `tenant_id`/`event_id` values directly as Micrometer/Prometheus tags because tag cardinality will explode. To identify suspect keys, use sampling or dedicated diagnostic logging with data governance controls. Do not put sensitive partition keys into metric tags.
 
-## 4. Công cụ chẩn đoán: từ tổng quan đến partition cụ thể
+## 4. Diagnostic Tools: From Cluster Overview to Specific Partitions
 
-Các lệnh `nodetool` dưới đây là ví dụ chạy bởi người vận hành trên máy có quyền truy cập cluster. Tên tùy chọn, nội dung output và metric thay đổi theo **phiên bản Apache Cassandra/distribution**; kiểm tra `nodetool help <command>` trước khi dùng.
+The `nodetool` commands below are operator examples run on a host with cluster access. Option names, output formats, and metrics vary by **Apache Cassandra version/distribution**; run `nodetool help <command>` before using them.
 
-### 4.1. Kiểm tra dung lượng và token ownership giữa node
+### 4.1. Check Capacity and Token Ownership Across Nodes
 
 ```bash
 nodetool status
 nodetool ring
 ```
 
-- `nodetool status` cho biết trạng thái node, load và ownership (nếu có; ownership hiệu dụng phụ thuộc keyspace/RF). Đây là bức tranh phân bổ dữ liệu và khả dụng, **không phải** biểu đồ request theo partition.
-- `nodetool ring` giúp kiểm tra token/range placement. Với virtual nodes (vnodes), cùng một node có thể sở hữu nhiều token ranges.
-- So sánh các node trong **cùng datacenter và cùng vai trò/phần cứng**, vì so sánh thô giữa DC hoặc disk khác nhau dễ gây kết luận sai.
-- Nếu dung lượng lệch, xác minh dung lượng theo **từng keyspace/table**. Node có load lớn không nhất thiết do hot key; repair, compaction, bootstrap và các bảng khác cũng làm thay đổi load.
+- `nodetool status` shows node state, load, and ownership (where applicable; effective ownership depends on keyspace/RF). This gives a picture of data distribution and availability—**not** a per-partition request chart.
+- `nodetool ring` helps inspect token/range placement. With virtual nodes (vnodes), one node can own many token ranges.
+- Compare nodes within the **same datacenter and hardware/role tier**, because raw comparisons across DCs or different disks lead to false conclusions.
+- If disk load is uneven, check storage per **keyspace/table**. A node with high disk load is not necessarily caused by a hot key; repairs, compaction, bootstrapping, and other tables also change disk load.
 
-Khi nghi ngờ mất cân bằng token, kiểm tra RF, NetworkTopologyStrategy, số vnode/token, trạng thái node, data center placement và lịch sử mở rộng cluster trước khi đề xuất thay đổi topology. Di chuyển token/streaming dữ liệu có ảnh hưởng lớn và cần kế hoạch vận hành riêng.
+When suspecting token imbalance, check RF, `NetworkTopologyStrategy`, vnode/token counts, node states, datacenter placement, and cluster expansion history before proposing topology changes. Moving tokens or streaming data has major operational impact and requires a dedicated plan.
 
-### 4.2. Tìm phân bố kích thước và độ trễ ở mức bảng
+### 4.2. Find Table-Level Size Distributions and Latencies
 
 ```bash
-# Tùy phiên bản, tablestats có thể lọc theo keyspace/table.
+# Depending on version, tablestats can filter by keyspace/table.
 nodetool tablestats shop
 
-# Xem thống kê histogram của một bảng cụ thể.
+# Inspect histogram statistics for a specific table.
 nodetool tablehistograms shop events_by_tenant
 ```
 
-Quan sát các trường có sẵn như partition size trung bình/cực đại, số SSTables, read/write latency, pending flushes/compactions, live disk space và tombstones. Một số thống kê partition trong `tablestats` được ước lượng từ SSTables hoặc dữ liệu đã compaction; chúng **không phải phép tính chính xác tức thời** của mọi partition logic. `tablehistograms` hỗ trợ nhìn phân bố/độ trễ dạng histogram nhưng mức độ chi tiết phụ thuộc phiên bản.
+Inspect available fields such as mean/max partition size, SSTable counts, read/write latency, pending flushes/compactions, live disk space, and tombstones. Some partition statistics in `tablestats` are estimates derived from SSTables or compacted data; they are **not exact real-time counts** of every logical partition. `tablehistograms` shows distribution/latency histograms with granularity depending on Cassandra version.
 
-Khi cluster lớn, thu thập kết quả từ **nhiều node** và so sánh đúng phạm vi. Một node có maximum cao cần được liên hệ với replica placement và bảng gây tải; không suy ra một key cụ thể chỉ từ con số max.
+In large clusters, collect output from **multiple nodes** and compare within the right scope. A node with a high max must be correlated with replica placement and the offending table; never deduce a specific key solely from the max number.
 
-Cassandra có thể phát ra dấu hiệu large partition, tombstone hoặc truy vấn chậm trong log/metric, nhưng thông điệp/ngưỡng/cách bật phụ thuộc phiên bản và cấu hình. Thu thập log có mốc thời gian, kiểm tra ngữ cảnh đi kèm và tương quan với latency. Không bật log chi tiết toàn cụm liên tục trong giờ cao điểm.
+Cassandra can emit warnings or metrics for large partitions, tombstones, or slow queries, though exact messages, thresholds, and configuration depend on version. Collect timestamped logs, inspect surrounding context, and correlate with latency. Do not leave verbose cluster-wide logging enabled continuously during peak hours.
 
-### 4.3. Ước lượng phân bố theo token range
+### 4.3. Estimate Distribution by Token Range
 
-Ở các phiên bản có bảng hệ thống `system.size_estimates`, người vận hành có thể tham khảo:
+On versions providing the `system.size_estimates` system table, operators can query:
 
 ```sql
 SELECT range_start, range_end, mean_partition_size, partitions_count
@@ -117,61 +117,61 @@ WHERE keyspace_name = 'shop'
   AND table_name = 'events_by_tenant';
 ```
 
-Các số này là **ước lượng theo token range**, có thể trễ và không đầy đủ; không cung cấp danh sách exact hot keys, cũng không phản ánh request rate. Chúng giúp hình thành giả thuyết về **dung lượng lệch**, sau đó đối chiếu với `nodetool`, thống kê SSTable và metrics từng node.
+These numbers are **per-token-range estimates**, which may lag and be incomplete; they neither list exact hot keys nor reflect request rate. They help form hypotheses about **capacity skew**, which should then be cross-checked against `nodetool`, SSTable statistics, and per-node metrics.
 
-### 4.4. Khoanh vùng hot partitions theo lượt đọc/ghi
+### 4.4. Isolate Hot Partitions by Read/Write Traffic
 
-Một số phiên bản Cassandra có **top partitions sampling** qua `nodetool toppartitions`; hãy kiểm tra:
+Some Cassandra versions support **top-partition sampling** via `nodetool toppartitions`; check:
 
 ```bash
 nodetool help toppartitions
 ```
 
-Cú pháp, thời lượng, dung lượng sampler và mode read/write có thể khác nhau theo bản Cassandra. Sampling có sai số và chi phí quan sát; chọn **cửa sổ ngắn, có chủ đích**, đọc kết quả trên các node/replica liên quan rồi đối chiếu với request metrics. Không chạy lấy mẫu nặng liên tục trong giờ cao điểm.
+Syntax, duration, sampler capacity, and read/write modes vary by Cassandra release. Sampling carries statistical error and observation overhead; pick a **short, intentional window**, inspect results on the relevant nodes/replicas, and cross-check against request metrics. Avoid running heavy sampling continuously during peak hours.
 
-Nếu không hỗ trợ sampler, bổ sung **cơ chế đo phân bố truy cập tại application**: ví dụ log các slow operations có gắn mã tenant đã được ẩn danh theo chính sách, hoặc duy trì top-N key count trong hệ đo chuyên biệt. Không đưa partition key có dữ liệu nhạy cảm vào metric tags.
+If the sampler is unavailable, add **access-distribution telemetry in the application**: e.g., log slow operations with anonymized tenant identifiers per policy, or maintain top-N key counts in a dedicated telemetry system. Never put sensitive partition keys into metric tags.
 
-### 4.5. Những cách điều tra cần tránh
+### 4.5. Investigation Anti-Patterns to Avoid
 
-- Không chạy `SELECT COUNT(*)` không giới hạn trên nhiều partition để “đo nhanh” toàn bảng; bản thân thao tác có thể tạo scan đắt đỏ.
-- Không tự ý dùng `ALLOW FILTERING` hoặc truy vấn `token(...)` quét rộng toàn ring để tìm key nóng trong production.
-- Không suy ra một node nóng chỉ bởi token ownership: cần đo **request rate, replica operations, latency và resource usage**.
-- Không coi p99 tăng là bằng chứng duy nhất của partition lớn; so sánh với GC, disk, network và workload concurrent.
-- Không thay đổi topology, RF, compaction strategy hoặc tăng timeout chỉ dựa trên một ảnh chụp metrics.
+- Do not run unbounded `SELECT COUNT(*)` across partitions to "quickly measure" an entire table; that operation itself triggers expensive scans.
+- Do not run ad-hoc `ALLOW FILTERING` or wide `token(...)` ring scans in production to hunt for hot keys.
+- Do not declare a node hot solely from token ownership: measure **request rate, replica operations, latency, and resource usage**.
+- Do not treat a `p99` spike as sole proof of a large partition; cross-check GC, disk, network, and concurrent workloads.
+- Do not alter topology, RF, compaction strategy, or raise timeouts based on a single metric snapshot.
 
-## 5. Chẩn đoán: partition lớn, khóa nóng hay lệch node?
+## 5. Diagnosis: Large Partition, Hot Key, or Node Skew?
 
-Dùng trình tự suy luận:
+Follow this reasoning sequence:
 
 ```mermaid
 flowchart TD
-    A[Latency / timeout / resource skew] --> B[Định vị DC, node, keyspace, table, operation]
-    B --> C{Partition size / histogram có đuôi bất thường?}
-    C -->|Có| D[Kiểm tra key lớn, thời gian, row size, tombstones]
-    C -->|Không hoặc chưa rõ| E[Lấy mẫu top read/write partitions]
+    A[Latency / timeout / resource skew] --> B[Locate DC, node, keyspace, table, operation]
+    B --> C{Abnormal tail in partition size / histogram?}
+    C -->|Yes| D[Check large keys, time span, row size, tombstones]
+    C -->|No or unclear| E[Sample top read/write partitions]
     D --> E
-    E --> F{Một vài key chiếm phần lớn lưu lượng?}
-    F -->|Có| G[Hot key: xem thời điểm, replica, caching, shard]
-    F -->|Không hoặc chưa rõ| H[So sánh ownership, load, coordinator routing]
-    H --> I{Node/DC lệch đáng kể?}
-    I -->|Có| J[Kiểm tra RF, token/routing, disk, compaction, topology]
-    I -->|Không| K[Xem truy vấn, client concurrency, network, GC]
-    G --> L[Đề xuất thay đổi nhỏ và benchmark]
+    E --> F{Do a few keys dominate traffic?}
+    F -->|Yes| G[Hot key: check timing, replicas, caching, sharding]
+    F -->|No or unclear| H[Compare ownership, load, coordinator routing]
+    H --> I{Significant node/DC skew?}
+    I -->|Yes| J[Check RF, tokens/routing, disk, compaction, topology]
+    I -->|No| K[Check queries, client concurrency, network, GC]
+    G --> L[Propose a small change and benchmark]
     J --> L
     K --> L
 ```
 
-Ví dụ có ba dấu hiệu đồng thời:
+Suppose three signals appear together:
 
-- Partition size max cao trong bảng `events_by_tenant`: nghi vấn lịch sử dữ liệu một tenant tích tụ nhiều năm.
-- Trong 10 phút, một `tenant_id` nhận phần lớn yêu cầu đọc: đây là **hot key** trong cửa sổ đo, kể cả khi partition không quá lớn.
-- Hai node cùng DC bị read latency cao hơn các node còn lại: cần xác nhận chúng có phải replica của key nóng không, hay đang giữ nhiều dữ liệu/đang compaction.
+- High max partition size in `events_by_tenant`: suspect one tenant's multi-year historical data accumulation.
+- Over 10 minutes, one `tenant_id` receives most read requests: this is a **hot key** during that window, even if the partition is not huge.
+- Two nodes in the same DC have higher read latency than others: verify whether they hold replicas of the hot key, or are holding more data / running compaction.
 
-Phân tích theo **chuỗi bằng chứng**: từ request pattern, partition key, token/replicas đến tài nguyên và latency. Khi chưa biết phạm vi replica hoặc chưa có sampling, báo là giả thuyết, không khẳng định nguyên nhân.
+Reason along an **evidence chain**: from request pattern, partition key, and tokens/replicas to resources and latency. Until replica scope or sampling is verified, state findings as hypotheses rather than proven causes.
 
-## 6. Sửa partition lớn bằng time bucketing
+## 6. Fixing Large Partitions with Time Bucketing
 
-Nếu ứng dụng chủ yếu truy vấn sự kiện theo tenant trong khoảng thời gian, có thể đưa **bucket thời gian** vào partition key:
+If the application primarily queries events for a tenant within a time window, add a **time bucket** to the partition key:
 
 ```sql
 CREATE TABLE shop.events_by_tenant_day (
@@ -185,7 +185,7 @@ CREATE TABLE shop.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Với một tenant, mỗi ngày tạo một partition logic. Ứng dụng tính `bucket_day` theo quy tắc thống nhất (ví dụ UTC) và đọc đúng các bucket cần thiết:
+For each tenant, each day becomes one logical partition. The application computes `bucket_day` using a consistent rule (e.g., UTC) and reads only the needed buckets:
 
 ```sql
 SELECT tenant_id, bucket_day, occurred_at, event_id, event_type, payload
@@ -196,23 +196,23 @@ WHERE tenant_id = ?
   AND occurred_at < ?;
 ```
 
-Dấu `?` là bind marker khi dùng prepared statement/driver; trong `cqlsh` cần dùng literal tương thích kiểu CQL. Truy vấn xác định **đủ thành phần partition key** và giới hạn clustering column đầu tiên, không cần ép `ALLOW FILTERING`.
+The `?` placeholders are bind markers for prepared statements/drivers; in `cqlsh`, use CQL-type-compatible literals. The query provides **all partition key components** and constrains the first clustering column, requiring no `ALLOW FILTERING`.
 
-**Chọn độ rộng bucket bằng dữ liệu đo:**
+**Choose bucket width using measured data:**
 
-- Ước lượng sự kiện/bucket theo **tenant nặng nhất**, không chỉ giá trị trung bình toàn bảng.
-- Tính kích thước hàng và tốc độ phát sinh theo peak, kết hợp retention/TTL, số SSTables và p99 mục tiêu.
-- Bắt đầu từ day/week/month tùy workload; bucket ngắn làm tăng số partition và số lượt đọc khi truy vấn dài, bucket dài dễ tiếp tục lớn.
-- Với sự kiện đến muộn, định nghĩa rõ bucket theo **event time** hay ingestion time; đọc và ghi phải cùng quy tắc. Nếu theo event time, sự kiện backfill phải cập nhật bucket lịch sử.
-- Không đổi quy tắc bucket ở client mới mà bỏ mặc dữ liệu cũ: cần đọc song song layout hoặc migration có kiểm soát.
+- Estimate events/bucket based on the **heaviest tenant**, not only the table-wide mean.
+- Factor in row size and peak ingestion rate alongside retention/TTL, SSTable count, and target `p99`.
+- Start with day/week/month depending on workload; narrow buckets increase partition count and read fan-out for wide time-range queries, while wide buckets risk growing large again.
+- For late-arriving events, define buckets explicitly by **event time** or ingestion time; readers and writers must follow the same rule. If using event time, backfilled events must target historical buckets.
+- Never switch bucket rules in a new client while ignoring legacy data: support dual-layout reads or a controlled migration.
 
-### 6.1. Bucket theo ngày vẫn có thể nóng
+### 6.1. Daily Buckets Can Still Run Hot
 
-Nếu một tenant tạo hàng triệu sự kiện **trong ngày hiện tại**, partition của ngày ấy vẫn nhận toàn bộ ghi và đọc. Time bucketing chủ yếu giới hạn **kích thước tích lũy theo thời gian**; nó không tự chia tải của bucket đang nóng giữa nhiều token. Có thể cần **thêm shard** trong partition key, nhưng đổi lại phải đọc nhiều partition và trộn kết quả ở ứng dụng.
+If a tenant produces millions of events **within the current day**, today's partition still absorbs all reads and writes. Time bucketing primarily bounds **accumulated size over time**; it does not automatically split traffic for an active hot bucket across multiple tokens. You may need to **add a shard** to the partition key, at the cost of reading multiple partitions and merging results in the application.
 
-## 7. Giảm hot key bằng bucket + shard
+## 7. Mitigating Hot Keys with Bucket + Shard
 
-Một thiết kế dành cho tenant có lưu lượng lớn:
+A design for high-volume tenants:
 
 ```sql
 CREATE TABLE shop.events_by_tenant_bucket (
@@ -231,9 +231,9 @@ CREATE TABLE shop.events_by_tenant_bucket (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Mỗi giá trị `(tenant_id, bucket_day, shard)` tạo một partition; các partition này thường nằm ở các token khác nhau nên tải **có thể** dàn ra những tập replica khác nhau. Cassandra không tự sinh shard: service/producer phải tính cùng một `shard` khi ghi, còn service đọc phải biết phạm vi shard.
+Each `(tenant_id, bucket_day, shard)` tuple creates a separate partition; these partitions generally map to different tokens, so traffic **can** spread across different replica sets. Cassandra does not auto-generate shards: the producer/service must compute the same `shard` on write, and readers must know the shard range.
 
-Ví dụ Java tính bucket theo ngày UTC và shard dựa trên ID sự kiện:
+Java example computing a UTC daily bucket and an event-ID-based shard:
 
 ```java
 import java.time.Instant;
@@ -244,7 +244,7 @@ import java.util.UUID;
 public record EventPartition(LocalDate day, short shard) {}
 
 public final class EventPartitioning {
-    private static final int SHARD_COUNT = 16; // Cấu hình có version.
+    private static final int SHARD_COUNT = 16; // Versioned configuration.
 
     private EventPartitioning() {}
 
@@ -256,9 +256,9 @@ public final class EventPartitioning {
 }
 ```
 
-`UUID.hashCode()` chỉ là quy tắc minh họa khi mọi producer thống nhất theo Java. Với nhiều ngôn ngữ lập trình, định nghĩa thuật toán hash chuẩn theo bytes của UUID. **Không tự đổi SHARD_COUNT** sau khi đã ghi dữ liệu mà không có kế hoạch version/migration; nếu không, reader sẽ bỏ sót các partition được ghi theo cấu hình cũ.
+`UUID.hashCode()` is only an illustrative rule when all producers standardize on Java. Across multiple programming languages, define a canonical hash over the UUID bytes. **Never change `SHARD_COUNT`** after data has been written without a versioning/migration plan; otherwise readers will miss partitions written under the old configuration.
 
-Truy vấn một partition hợp lệ:
+Valid single-partition query:
 
 ```sql
 SELECT *
@@ -270,23 +270,23 @@ WHERE tenant_id = ?
   AND occurred_at < ?;
 ```
 
-Nếu cần toàn bộ sự kiện một ngày, ứng dụng đọc các shard `0..15`, **phân trang riêng** trên từng shard, rồi merge theo `occurred_at` và `event_id`. Cassandra không thực hiện `ORDER BY` toàn cục xuyên nhiều partition. Đọc song song cải thiện latency trong một số tải, nhưng tăng fan-out/requests; phải giới hạn concurrency, page size và số bucket/shard mỗi request.
+If an entire day's events are needed, the application reads shards `0..15`, **paginates each shard independently**, and merges by `occurred_at` and `event_id`. Cassandra does not perform global `ORDER BY` across multiple partitions. Parallel reads can improve latency under some loads, but they increase fan-out and request volume; bound concurrency, page size, and buckets/shards per request.
 
-| Phương án | Partition size | Hot key | Chi phí/giới hạn |
+| Approach | Partition Size | Hot Key | Cost / Trade-Offs |
 | --- | --- | --- | --- |
-| Time bucket | Giới hạn dữ liệu tích lũy nếu bucket đủ nhỏ | Không chia tải trong bucket hiện tại | Phải đọc nhiều bucket khi truy vấn dài. |
-| Time bucket + shard | Giới hạn thêm kích thước theo shard | Có thể chia traffic giữa nhiều replica | Fan-out, merge/sort, nhiều paging states, chi phí duy trì. |
-| Cache đọc cho khóa nóng | Không làm partition nhỏ đi | Giảm lượt đọc khi cache hit cao | Invalidation, dữ liệu cũ, cache stampede. |
-| Bảng truy vấn riêng | Tùy thiết kế khóa mới | Tùy cách phân vùng | Ghi nhân bản và bảo đảm tính nhất quán nghiệp vụ. |
-| Thêm node | Không đổi partition logic | Chưa chắc khắc phục một hot key | Thêm chi phí và công việc vận hành/streaming. |
+| Time bucket | Bounds accumulated size if bucket is small enough | Does not split load within the current bucket | Must read multiple buckets for long ranges. |
+| Time bucket + shard | Bounds size further per shard | Can distribute traffic across more replicas | Fan-out, merge/sort, multiple paging states, maintenance cost. |
+| Read cache for hot keys | Does not shrink partitions | Cuts read load when cache hit rate is high | Invalidation, stale data, cache stampedes. |
+| Dedicated query table | Depends on new key design | Depends on partitioning scheme | Duplicate writes and cross-table consistency management. |
+| Adding nodes | Does not change partition layout | May not relieve a single hot key | Higher infrastructure cost and operational/streaming work. |
 
-Đừng chọn partition key ngẫu nhiên chỉ để phân bố dữ liệu nếu API không còn cách truy cập theo tenant/time. Mục tiêu là **phân tán tải trong khi vẫn đáp ứng mẫu truy vấn chủ đạo**.
+Do not pick a random partition key solely to spread data if the API loses its ability to query by tenant/time. The goal is to **distribute load while still serving the primary query pattern**.
 
-## 8. Ánh xạ và truy vấn bằng Spring Data Cassandra
+## 8. Mapping and Querying with Spring Data Cassandra
 
-Spring Data Cassandra giúp làm việc với entity mapping, repository và `CassandraTemplate`; thư viện **không tự quyết định** quy tắc bucket/shard, cũng không tự ghép kết quả của nhiều partition thành danh sách có thứ tự toàn cục. Những phần này thuộc tầng service.
+Spring Data Cassandra handles entity mapping, repositories, and `CassandraTemplate`; the library **does not automatically decide** bucket/shard rules, nor does it merge results across multiple partitions into a globally ordered list. Those responsibilities belong in the service layer.
 
-Ánh xạ minh họa khóa tổng hợp của bảng trên (lược bỏ import, constructor, getter/setter, `equals` và `hashCode`):
+Illustrative mapping for the composite key above (omitting imports, constructors, getters/setters, `equals`, and `hashCode`):
 
 ```java
 @PrimaryKeyClass
@@ -327,7 +327,7 @@ public class EventByTenantBucket {
 }
 ```
 
-Các kiểu Java `UUID`, `LocalDate`, `Short` và `Instant` lần lượt tương ứng với `uuid`, `date`, `smallint` và `timestamp`; keyspace `shop` được giả định đã chọn trong cấu hình Cassandra. Dùng `CassandraTemplate` để truy cập một partition:
+Java types `UUID`, `LocalDate`, `Short`, and `Instant` map to `uuid`, `date`, `smallint`, and `timestamp` respectively; the `shop` keyspace is assumed selected in Cassandra configuration. Using `CassandraTemplate` to access one partition:
 
 ```java
 Query query = Query.query(Criteria.where("tenant_id").is(tenantId))
@@ -340,78 +340,77 @@ List<EventByTenantBucket> rows =
     cassandraTemplate.select(query, EventByTenantBucket.class);
 ```
 
-Đây là minh họa `WHERE`, **chưa phải triển khai đầy đủ cho pagination**. Với production, không tải hết kết quả lớn vào `List`; dùng cơ chế paging/fetch size phù hợp với API và phiên bản Spring Data/driver. Mỗi shard có paging state riêng, gắn với đúng query và bind values. `LIMIT` giới hạn kết quả chứ không thay thế paging, và cũng không sửa được một partition nóng.
+This illustrates the `WHERE` predicate and is **not a complete pagination implementation**. In production, do not load huge results into a `List`; use a paging/fetch-size mechanism suited to your API and Spring Data/driver version. Each shard maintains its own paging state bound to its exact query and bind values. `LIMIT` caps rows rather than replacing paging, and it does not fix a hot partition.
 
-Trước và sau khi thêm shard, đo số CQL requests/API call, số page được fetch, bytes trả về, p95/p99 latency và timeout/retry rate. Consistency level ảnh hưởng độ trễ, tính nhất quán và khả dụng nhưng **không sửa thiết kế partition key sai**. Không thay việc thiết kế bảng bằng `ALLOW FILTERING` hoặc scan mọi partition rồi lọc tại service.
+Before and after adding shards, measure CQL requests per API call, pages fetched, bytes returned, `p95/p99` latency, and timeout/retry rates. Consistency level affects latency, consistency guarantees, and availability, but **cannot fix a flawed partition key design**. Never substitute `ALLOW FILTERING` or full-partition scans with service-side filtering for proper table modeling.
 
-## 9. Khi phân bố lệch do topology hoặc hoạt động nền
+## 9. When Skew Comes from Topology or Background Work
 
-Ngay cả khi partition size hợp lý, cluster có thể lệch tải bởi:
+Even with reasonable partition sizes, a cluster can become imbalanced due to:
 
-1. **Token/replica placement:** RF, vnodes, NetworkTopologyStrategy, token ownership thực tế theo keyspace, datacenter placement.
-2. **Node không đồng nhất:** CPU, heap, disk IOPS, network hoặc giới hạn môi trường ảo hóa khác nhau.
-3. **Coordinator routing:** driver không định tuyến token-aware đúng cách, phân bố connection không đều, hoặc tập trung vào một datacenter.
-4. **Lưu lượng không đối xứng:** một vài partition được đọc/ghi rất thường xuyên và các replica giữ chúng chịu áp lực.
-5. **Công việc nền:** compaction, repair, streaming, bootstrap, backup, GC gây biến động trong cửa sổ đo.
-6. **Mẫu dữ liệu:** TTL/tombstones, large collections, nhiều SSTables và truy vấn khoảng dài.
+1. **Token/replica placement:** RF, vnodes, `NetworkTopologyStrategy`, actual token ownership per keyspace, datacenter placement.
+2. **Heterogeneous nodes:** differing CPU, heap, disk IOPS, network, or virtualization limits.
+3. **Coordinator routing:** driver not performing token-aware routing properly, uneven connection distribution, or traffic concentrated in one datacenter.
+4. **Asymmetric traffic:** a few partitions read/written heavily, putting pressure on the replicas holding them.
+5. **Background jobs:** compaction, repair, streaming, bootstrapping, backups, and GC causing variance during the measurement window.
+6. **Data shape:** TTL/tombstones, large collections, many SSTables, and wide range scans.
 
-Phải đối chiếu **load/storage**, **coordinator/replica request rate**, **latency** và **resource saturation** theo cùng khoảng thời gian. Một node chứa nhiều dữ liệu hơn nhưng có request rate bình thường có thể là skew dung lượng; một node có request rate cao nhưng load vừa phải có thể là routing hoặc hot key. Hai trường hợp cần can thiệp khác nhau.
+Correlate **disk load/storage**, **coordinator/replica request rates**, **latency**, and **resource saturation** over the same time window. A node holding more data with a normal request rate points toward storage skew; a node with a high request rate but moderate disk load points toward routing or a hot key. The two cases require different interventions.
 
-Các lệnh vận hành như `nodetool cleanup`, repair, di chuyển token hoặc thêm node có thể tốn I/O và làm thay đổi dữ liệu giữa replica. Không dùng chúng như phản xạ đầu tiên để “chữa” một partition nóng, và không chạy khi chưa có kế hoạch phù hợp với cluster thật.
+Operational commands such as `nodetool cleanup`, repairs, token moves, or adding nodes are I/O-intensive and shift data across replicas. Do not trigger them as a knee-jerk reaction to "cure" a hot partition, and never run them without a plan tailored to the live cluster.
 
-## 10. Đo lường hiệu quả trước và sau thay đổi
+## 10. Measuring Impact Before and After Changes
 
-Một thử nghiệm có kiểm soát nên tiến hành theo thứ tự:
+A controlled experiment should proceed in order:
 
-1. **Viết giả thuyết đo được:** “Tenant lớn nhất có partition size cực đại vượt xa median; giờ cao điểm hai replica nhận write rate cao bất thường”, thay vì chỉ nói “Cassandra chậm”.
-2. **Đo baseline:** p50/p95/p99 read/write latency, timeout rate, partition size histogram, max/median traffic per node, SSTables per read, tombstone scans, CPU/disk và số CQL requests cho một API call.
-3. **Tái hiện tải:** số tenant, phân bố heavy-tail, tốc độ ghi đỉnh, thời gian giữ dữ liệu, TTL, row size và các truy vấn dài.
-4. **Đổi một yếu tố chính:** chuyển từ partition/tenant sang tenant/day, kiểm tra kết quả, rồi chỉ thêm shard khi bucket vẫn nóng.
-5. **Đánh giá hai chiều:** write throughput có thể tốt hơn nhưng đọc toàn tenant có thể chậm hơn do nhiều partition, merge và paging.
-6. **Lập kế hoạch migration:** backfill/dual-write hoặc cutover có kiểm soát; tránh bỏ sót ngày hoặc đọc sai dữ liệu khi shard count/bucket rule đổi.
-7. **Theo dõi sau triển khai:** so sánh cùng mức tải, cảnh báo nếu p99, timeout, fan-out hoặc đuôi partition size tăng trở lại.
+1. **Write a measurable hypothesis:** e.g., "The largest tenant's max partition size far exceeds the median; during peak hour, two replicas receive abnormally high write rates," rather than "Cassandra is slow."
+2. **Capture a baseline:** `p50/p95/p99` read/write latency, timeout rate, partition size histogram, max/median traffic per node, SSTables per read, tombstone scans, CPU/disk, and CQL requests per API call.
+3. **Reproduce the load:** tenant count, heavy-tail distribution, peak write rate, retention window, TTL, row size, and wide range queries.
+4. **Change one primary variable:** move from tenant partitioning to tenant/day, verify results, and add sharding only if the active bucket remains hot.
+5. **Evaluate both sides:** write throughput may improve while full-tenant reads slow down due to multi-partition fan-out, merging, and paging.
+6. **Plan migration:** backfill/dual-write or controlled cutover; avoid missing days or reading wrong data when shard count or bucket rules change.
+7. **Monitor post-deploy:** compare at equal load levels; alert if `p99`, timeouts, fan-out, or partition size tails creep back up.
 
-| Chỉ số | Kỳ vọng sau thay đổi |
+| Metric | Expected Outcome After Change |
 | --- | --- |
-| Partition size p95/max | Được kiểm soát theo tuổi bucket và ngân sách thực nghiệm. |
-| Traffic/latency giữa node | Chênh lệch giảm ở cùng hardware/DC, không có node quá tải kéo dài. |
-| Request p99, timeout rate | Đạt SLO ở giờ cao điểm và truy vấn nhiều ngày. |
-| Số partition / CQL request mỗi API call | Fan-out có giới hạn và có khả năng dự đoán. |
-| Paging, thứ tự kết quả | Không bỏ sót/trùng bản ghi khi chuyển trang và merge shard. |
-| CPU/disk/compaction/GC/network | Không tạo áp lực mới vượt ngân sách vận hành. |
+| Partition size `p95`/max | Bounded by bucket age and empirical budget. |
+| Cross-node traffic/latency | Variance drops across equal hardware/DCs; no sustained node overload. |
+| Request `p99`, timeout rate | Meets SLO during peak hours and multi-day queries. |
+| Partitions / CQL requests per API call | Fan-out is bounded and predictable. |
+| Paging, result ordering | No dropped or duplicated records across pages and shard merges. |
+| CPU/disk/compaction/GC/network | No new pressure exceeding operational budget. |
 
-Một dashboard nên kết hợp:
+A diagnostic dashboard should combine:
 
 ```text
 API:     GET /tenants/{id}/events | p99 | requests/s | pages/request
 TABLE:   events_by_tenant_bucket  | partition size histogram | tombstones
 CLUSTER: node CPU/disk/read-write latency/coordinator & replica operations
-SKEW:    max(node request rate) / median(node request rate), theo DC
+SKEW:    max(node request rate) / median(node request rate), by DC
 EVENT:   deploy / backfill / repair / compaction / timeout spike
 ```
 
-Tỷ số `max/median` là tín hiệu tương đối; nếu median gần 0 thì tỷ số mất ý nghĩa. Đừng đọc tỷ số này khi chưa biết tổng lượng request hoặc replica placement.
+The `max/median` ratio is a relative signal; if the median is near zero, the ratio loses meaning. Do not interpret this ratio without knowing total request volume and replica placement.
 
-## 11. Tình huống thực hành
+## 11. Practice Scenario
 
-Hệ thống ghi sự kiện của hàng nghìn tenant vào `events_by_tenant`. Phần lớn tenant tạo vài nghìn sự kiện/ngày, nhưng một tenant lớn phát sinh hàng triệu sự kiện/ngày. API `GET /tenants/{id}/events` trả theo thời gian và có paging. Sau sáu tháng, p99 ở tenant lớn tăng; một số node thường xuyên có CPU và read latency cao.
+A system writes events from thousands of tenants into `events_by_tenant`. Most tenants generate a few thousand events/day, but one large tenant generates millions of events/day. The `GET /tenants/{id}/events` API returns results ordered by time with pagination. After six months, `p99` for the large tenant spikes, and several nodes consistently exhibit high CPU and read latency.
 
-**Các bước điều tra:**
+**Investigation steps:**
 
-1. Kiểm tra CQL: `WHERE tenant_id = ?` đã đúng partition key nhưng mỗi query có thể đọc quá nhiều hàng/SSTables và nhiều page.
-2. Đọc `tablestats`/`tablehistograms`, tombstone/compaction metrics; tìm bằng chứng partition max cao hơn hẳn phân bố chung.
-3. Trong cửa sổ tải cao, dùng top-partition sampling nếu cluster hỗ trợ; chứng minh tenant lớn **có đang nóng hay không**.
-4. Đối chiếu token/replicas của partition nghi phạm với các node chậm, kiểm tra thêm compaction/repair/network.
-5. Thử time bucket theo ngày/giờ dựa trên peak per-tenant; chỉ bổ sung shard nếu partition hiện tại vẫn nóng.
-6. Benchmark p99 API, số fan-out queries, paging, tính đúng kết quả và chi phí ghi/đọc trước khi chuyển production.
+1. Inspect the CQL: `WHERE tenant_id = ?` targets the right partition key, yet each query may read too many rows/SSTables and pages.
+2. Check `tablestats`/`tablehistograms`, tombstone/compaction metrics; look for evidence of max partition size far above the overall distribution.
+3. During high load, run top-partition sampling if supported by the cluster; confirm **whether the large tenant is actively hot**.
+4. Match the suspect partition's tokens/replicas against the slow nodes, while also checking compaction/repair/network.
+5. Prototype daily/hourly time bucketing sized for per-tenant peak volume; add sharding only if the current bucket stays hot.
+6. Benchmark API `p99`, fan-out query counts, paging, result correctness, and read/write cost before rolling out to production.
 
-**Bài học rút ra:** truy vấn dùng đúng partition key là điều kiện cần nhưng chưa đủ cho hiệu năng. Nếu khóa chứa quá nhiều dữ liệu hoặc nhận quá nhiều lưu lượng, chính thiết kế partition phải thay đổi.
+**Takeaway:** querying by the right partition key is necessary but not sufficient for performance. If that key holds too much data or absorbs too much traffic, the partition design itself must change.
 
-## Ghi nhớ
+## Remember
 
-- **Partition lớn:** xem kích thước, số hàng, tombstone và chi phí theo thời gian; time bucket có thể giới hạn kích thước tích lũy.
-- **Khóa nóng:** xem top read/write keys trong cửa sổ tải; cân nhắc shard, cache và giảm tần suất truy cập.
-- **Phân bố lệch:** xem cả storage, token ownership, replica placement, coordinator và resource usage; một biểu đồ CPU không đủ.
-- **Spring Data Cassandra:** repository/`CassandraTemplate` quản lý CQL và mapping, còn ứng dụng phải chủ động tính bucket/shard, phân trang và merge nhiều partition.
-- **Hiệu quả:** chỉ coi là khắc phục khi p99/timeout cải thiện ở tải thực và không tạo fan-out hoặc sai lệch dữ liệu vượt mức chấp nhận.
-
+- **Large partitions:** check size, row count, tombstones, and growth over time; time bucketing caps accumulated size.
+- **Hot keys:** inspect top read/write keys during load windows; consider sharding, caching, and reducing access frequency.
+- **Skewed distribution:** examine storage, token ownership, replica placement, coordinators, and resource usage together; one CPU chart is not enough.
+- **Spring Data Cassandra:** repositories/`CassandraTemplate` handle CQL and mapping, while the application must explicitly compute buckets/shards, paginate, and merge across partitions.
+- **Validation:** consider an issue fixed only when `p99`/timeouts improve under real load without creating unacceptable fan-out or data inconsistencies.

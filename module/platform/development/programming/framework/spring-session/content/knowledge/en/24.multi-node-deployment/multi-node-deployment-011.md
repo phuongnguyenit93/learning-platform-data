@@ -1,61 +1,61 @@
-# Thử chuyển nút xử lý để chứng minh phiên không phụ thuộc một JVM
+# Testing Node Switching to Prove Sessions Do Not Depend on a Single JVM
 
-Spring Session cho phép nhiều instance của cùng ứng dụng sử dụng một kho session dùng chung như Redis hoặc JDBC. Để chứng minh session không phụ thuộc vào bộ nhớ của một JVM, hãy tạo phiên khi request được xử lý ở node A, gửi lại đúng cookie session cho node B, xác minh node B đọc được thuộc tính đã lưu, cập nhật thuộc tính tại B rồi đọc lại từ A. Sau đó có thể dừng A và tiếp tục request ở B để kiểm tra ứng dụng còn phục vụ được khi một application node mất.
+Spring Session lets multiple instances of the same application share a common session store such as Redis or JDBC. To prove sessions do not depend on a single JVM's memory, create a session while a request is handled on node A, send that exact same session cookie to node B, verify node B reads the saved attribute, update the attribute on B, and read it back from A. Afterward, stop A and continue sending requests to B to verify the application keeps serving even when an application node goes down.
 
-Phép thử này cần giữ nguyên session cookie giữa các request và bảo đảm cả hai node dùng cùng repository, namespace/schema, serializer, timeout và cấu hình ứng dụng tương thích. Nếu load balancer đang bật sticky session, request có thể liên tục quay về A và tạo cảm giác session được chia sẻ dù thực tế chưa kiểm tra node B. Vì vậy, nên kiểm tra trực tiếp từng node trước, rồi mới kiểm tra qua load balancer.
+This test must preserve the exact session cookie across requests and ensure both nodes use the same repository, namespace/schema, serializer, timeout, and compatible application configuration. If the load balancer has sticky sessions enabled, requests may keep hitting A, giving the illusion of session sharing even though node B was never exercised. Therefore, test each node directly first, then test through the load balancer.
 
-## 1. Mục tiêu và phạm vi của phép thử
+## 1. Test Objective and Scope
 
-Một phiên Servlet truyền thống do container lưu trong heap của JVM có thể chỉ tồn tại trên instance đã tạo nó. Nếu request tiếp theo được chuyển sang instance khác, node đó không có bản session trong bộ nhớ cục bộ và có thể coi người dùng là anonymous hoặc tạo session mới.
+A traditional Servlet session stored by the container in JVM heap can exist only on the instance that created it. If the next request routes to another instance, that node lacks the session in local memory and may treat the user as anonymous or create a brand-new session.
 
-Với Spring Session, `SessionRepositoryFilter` thay thế cách lưu trữ mặc định của `HttpSession` bằng repository được cấu hình. Nhiều application node có thể tải và lưu cùng session qua kho dùng chung. Cookie session ID vẫn do trình duyệt gửi; dữ liệu session được repository cung cấp cho node đang xử lý request.
+With Spring Session, `SessionRepositoryFilter` replaces default `HttpSession` storage with the configured repository. Multiple application nodes can load and save the same session through the shared store. The session ID cookie is still sent by the browser; session data is supplied by the repository to whichever node handles the request.
 
-Phép thử cần chứng minh bốn điều:
+The test must prove four things:
 
-1. Node A tạo session và ghi một thuộc tính có giá trị dễ quan sát.
-2. Node B nhận cùng session ID qua cookie và đọc đúng thuộc tính đó.
-3. Node B cập nhật thuộc tính; node A đọc được giá trị mới, chứng minh hai node cùng ghi/đọc một repository.
-4. Khi node A dừng, node B vẫn khôi phục được session và xử lý request tiếp theo.
+1. Node A creates a session and writes an attribute with an easily observable value.
+2. Node B receives the same session ID via cookie and reads that exact attribute.
+3. Node B updates the attribute; node A reads the updated value, proving both nodes read and write the same repository.
+4. When node A stops, node B still restores the session and serves subsequent requests.
 
-Phép thử không chứng minh datastore không bao giờ mất dữ liệu khi Redis/database failover. Nó chỉ chứng minh session không bị gắn với heap của một application JVM trong điều kiện repository dùng chung đang hoạt động.
+This test does not prove the datastore can never lose data during Redis/database failover. It only proves sessions are not bound to a single application JVM heap while the shared repository is up.
 
-## 2. Kiến trúc cần có
+## 2. Required Architecture
 
-Mỗi instance chạy cùng phiên bản ứng dụng và cùng cấu hình Spring Session. Chúng kết nối tới một endpoint logic của Redis hoặc cùng database/schema JDBC. Load balancer phân phối HTTP request tới các node, nhưng session data nằm ngoài JVM.
+Each instance runs the same application version and compatible Spring Session configuration. They connect to a single logical Redis endpoint or the same JDBC database/schema. The load balancer distributes HTTP requests across nodes, while session data resides outside the JVMs.
 
 ```mermaid
 flowchart TD
-    C[Client giữ cookie SESSION] --> LB[Load balancer]
+    C[Client holding SESSION cookie] --> LB[Load balancer]
     LB --> A[Application node A :8081]
     LB --> B[Application node B :8082]
     A --> FA[SessionRepositoryFilter]
     B --> FB[SessionRepositoryFilter]
     FA --> R[(Shared Spring Session repository)]
     FB --> R
-    R --> D[(Redis hoặc JDBC database)]
+    R --> D[(Redis or JDBC database)]
 ```
 
-Node A và B có thể có heap, thread pool và process ID riêng. Điều duy nhất cần dùng chung cho session là repository và các cấu hình liên quan. Không cần chia sẻ Java object giữa hai JVM; mỗi node deserialize session data thành object cục bộ khi xử lý request.
+Nodes A and B can have separate heaps, thread pools, and process IDs. The only thing they must share for sessions is the repository and related settings. Java objects do not need to be shared directly between two JVMs; each node deserializes session data into local objects while processing requests.
 
-## 3. Điều kiện trước khi chạy thử
+## 3. Prerequisites Before Running the Test
 
-Kiểm tra các điều kiện sau:
+Verify the following prerequisites:
 
-- Có ít nhất hai instance của cùng ứng dụng chạy đồng thời.
-- Mỗi instance có một định danh riêng, ví dụ `node-a` và `node-b`, để biết request thực sự tới đâu.
-- Cả hai node dùng cùng Redis logical primary/HA endpoint hoặc cùng JDBC writer/database.
-- Cùng session namespace, table name, schema, serializer và session timeout.
-- Cùng tên cookie, path, domain và chính sách `Secure`/`SameSite`.
-- Spring Session filter được đăng ký trong cả hai application context.
-- Không có một custom filter chạy trước `SessionRepositoryFilter` và tự tạo session container-local.
-- Hai node có phiên bản code và định dạng session attributes tương thích.
-- Test client có thể gửi cùng cookie tới từng node trực tiếp, bỏ qua sticky routing.
+- At least two instances of the same application are running concurrently.
+- Each instance has a distinct identifier, such as `node-a` and `node-b`, to verify which node handled each request.
+- Both nodes target the same Redis logical primary/HA endpoint or the same JDBC writer/database.
+- Identical session namespace, table name, schema, serializer, and session timeout.
+- Identical cookie name, path, domain, and `Secure`/`SameSite` policies.
+- Spring Session filter is registered in both application contexts.
+- No custom filter runs ahead of `SessionRepositoryFilter` and creates a container-local session.
+- Both nodes run compatible code versions and session attribute formats.
+- The test client can send the exact same cookie directly to each node, bypassing sticky routing.
 
-Nếu hai node dùng hai namespace Redis khác nhau, hai database/schema khác nhau hoặc hai tên cookie khác nhau, kết quả thất bại không chứng minh Spring Session không hoạt động; đó là cấu hình không thống nhất. Ngược lại, nếu test vô tình gửi hai cookie khác nhau, việc node B không đọc được session là kết quả không hợp lệ cho mục tiêu kiểm tra.
+If the two nodes use different Redis namespaces, different databases/schemas, or different cookie names, a failure does not prove Spring Session is broken; it indicates inconsistent configuration. Conversely, if the test accidentally sends two different cookies, node B failing to read the session is an invalid test result.
 
-## 4. Cấu hình repository dùng chung
+## 4. Configuring the Shared Repository
 
-Ví dụ cấu hình Redis trong Spring Boot:
+Example Redis configuration in Spring Boot:
 
 ```yaml
 server:
@@ -76,9 +76,9 @@ app:
   instance-id: ${INSTANCE_ID:local}
 ```
 
-Hai process có thể dùng port khác nhau và `INSTANCE_ID` khác nhau, nhưng phải dùng cùng `REDIS_HOST`, `REDIS_PORT`, thông tin xác thực, namespace và timeout. Prefix property Redis có thể khác giữa các phiên bản Spring Boot; dùng cấu hình của phiên bản dự án. Nếu auto-configuration đã bật Spring Session Redis, không khai báo thêm `@EnableRedisHttpSession` chỉ để tạo một repository thứ hai.
+The two processes can use different ports and different `INSTANCE_ID` values, yet must use the same `REDIS_HOST`, `REDIS_PORT`, credentials, namespace, and timeout. Redis property prefixes can vary across Spring Boot versions; use your project version's properties. If auto-configuration already enables Spring Session Redis, do not add `@EnableRedisHttpSession` only to create a second repository.
 
-Với JDBC, hai node phải dùng cùng datasource writer, database/schema và table name. Nếu dùng schema Spring Session chuẩn, migration/schema initialization phải được thực hiện một lần theo quy trình triển khai; không để mỗi node tự tạo một schema khác. Ví dụ cấu hình khung:
+With JDBC, both nodes must use the same writer datasource, database/schema, and table name. If using the standard Spring Session schema, run migration/schema initialization once as part of deployment; do not let each node create a separate schema. Skeleton configuration example:
 
 ```yaml
 spring:
@@ -93,11 +93,11 @@ spring:
     timeout: 30m
 ```
 
-Tên property và khả năng auto-configuration phụ thuộc phiên bản Boot/Spring Session. Dùng cùng URL logic tới writer HA, table name, schema và serializer trên tất cả node. Với production, schema nên được quản lý bằng migration tool hoặc DBA; `initialize-schema: never` minh họa trường hợp schema đã được tạo trước.
+Property names and auto-configuration behavior depend on Boot/Spring Session versions. Use the same logical URL to the HA writer, table name, schema, and serializer across all nodes. In production, schemas should be managed via a migration tool or DBA; `initialize-schema: never` illustrates a pre-provisioned schema.
 
-## 5. Tạo endpoint kiểm tra session
+## 5. Creating a Session Probe Endpoint
 
-Để quan sát request đi qua node nào, cấu hình mỗi instance có một `app.instance-id`. Endpoint ghi tăng một counter trong session; endpoint đọc dùng `getSession(false)` để không vô tình tạo session mới khi cookie không hợp lệ.
+To observe which node handles each request, configure each instance with an `app.instance-id`. A write endpoint increments a counter in the session; a read endpoint uses `getSession(false)` so it does not accidentally create a new session when the cookie is invalid.
 
 ```java
 import java.util.Map;
@@ -145,41 +145,41 @@ class SessionProbeController {
 }
 ```
 
-Endpoint này dành cho môi trường kiểm thử. Không công khai endpoint probe trong production nếu chưa có xác thực và giới hạn truy cập. Không trả `session.getId()` hoặc cookie ra response/log vì session ID là bearer credential. `instance` chỉ giúp xác nhận node đã xử lý request; `counter` là thuộc tính kiểm chứng việc chia sẻ dữ liệu.
+This endpoint is meant for test environments. Do not expose probe endpoints in production without authentication and access restrictions. Never return `session.getId()` or cookies in responses or logs because a session ID is a bearer credential. `instance` only confirms which node served the request; `counter` is the attribute proving data sharing.
 
-Nếu ứng dụng dùng Spring Security, bảo vệ các endpoint probe bằng profile test hoặc quyền quản trị nội bộ. Nếu bật CSRF, POST cần gửi CSRF token hợp lệ hoặc dùng một test profile có cấu hình CSRF phù hợp. Không tắt CSRF toàn bộ ứng dụng chỉ để lệnh curl đơn giản hơn.
+If the application uses Spring Security, guard probe endpoints under a test profile or internal admin permissions. If CSRF is enabled, POST requests must send a valid CSRF token or run under a test profile with suitable CSRF settings. Never disable CSRF application-wide merely to make curl commands simpler.
 
-## 6. Khởi chạy hai instance
+## 6. Launching Two Instances
 
-Có thể chạy hai process trên hai port khác nhau. Ví dụ với một JAR Spring Boot đã build:
+You can launch two processes on two different ports. Example with a built Spring Boot JAR:
 
 ```bash
 java -jar app.jar --server.port=8081 --app.instance-id=node-a
 java -jar app.jar --server.port=8082 --app.instance-id=node-b
 ```
 
-Hai process phải nhận cùng biến môi trường hoặc cấu hình Redis/JDBC. Nếu chạy container, đưa cả hai container vào cùng network và trỏ tới cùng Redis/database service. Chỉ thay đổi port và instance ID; không tạo hai Redis namespace hay database schema riêng cho từng node.
+Both processes must receive identical environment variables or Redis/JDBC configuration. If running containers, place both containers on the same network and point them to the same Redis/database service. Change only the port and instance ID; never create separate Redis namespaces or database schemas per node.
 
-Kiểm tra log startup để xác nhận mỗi node khởi động thành công, kết nối được repository và không có lỗi tạo filter/repository trùng. Nếu ứng dụng tự động đăng ký `SessionRepositoryFilter`, không thêm một registration thủ công khác.
+Check startup logs to confirm each node boots cleanly, connects to the repository, and reports no duplicate filter/repository errors. If the application auto-registers `SessionRepositoryFilter`, do not add another manual registration.
 
-## 7. Chuyển cùng cookie từ node A sang node B
+## 7. Carrying the Same Cookie from Node A to Node B
 
-Đầu tiên, gửi request ghi tăng counter tới node A và lưu cookie vào cookie jar:
+First, send a request to increment the counter on node A and save the cookie in a cookie jar:
 
 ```bash
 curl -i -c cookies.txt -b cookies.txt \
   -X POST http://localhost:8081/probe/increment
 ```
 
-Kết quả mong đợi có `instance` là `node-a` và `counter` là `1`. Response có thể phát `Set-Cookie` cho session ID. Cookie jar lưu cookie để dùng lại; không copy hoặc in session ID vào báo cáo.
+The expected result has `instance` equal to `node-a` and `counter` equal to `1`. The response may include `Set-Cookie` for the session ID. The cookie jar stores the cookie for reuse; never copy or print the session ID into reports.
 
-Tiếp theo, gửi đúng cookie jar tới node B:
+Next, send that exact cookie jar to node B:
 
 ```bash
 curl -i -b cookies.txt http://localhost:8082/probe/read
 ```
 
-Kết quả mong đợi:
+Expected response:
 
 ```json
 {
@@ -189,145 +189,145 @@ Kết quả mong đợi:
 }
 ```
 
-Node B đã đọc được counter do node A lưu. Bây giờ tăng counter ở node B:
+Node B read the counter saved by node A. Now increment the counter on node B:
 
 ```bash
 curl -i -c cookies.txt -b cookies.txt \
   -X POST http://localhost:8082/probe/increment
 ```
 
-Kết quả mong đợi là `instance=node-b`, `counter=2`. Cuối cùng đọc lại từ node A:
+Expected result is `instance=node-b`, `counter=2`. Finally, read it back from node A:
 
 ```bash
 curl -i -b cookies.txt http://localhost:8081/probe/read
 ```
 
-Kết quả mong đợi là `instance=node-a`, `sessionPresent=true`, `counter=2`. Chuỗi A → B → A chứng minh cả hai node đang đọc và ghi cùng session state trong repository dùng chung.
+Expected result is `instance=node-a`, `sessionPresent=true`, `counter=2`. The A → B → A sequence proves both nodes are reading and writing the same session state in the shared repository.
 
-Các lệnh trên dùng cú pháp shell kiểu Bash. Trong PowerShell, có thể dùng `curl.exe` và giữ nguyên file cookie jar; nếu dùng alias `curl` của PowerShell cũ, cú pháp tham số có thể khác. Không gửi cookie jar lên hệ thống quản lý issue hoặc commit vào source control.
+The commands above use Bash-style shell syntax. In PowerShell, you can use `curl.exe` with the same cookie jar syntax; legacy PowerShell's `curl` alias uses different parameter syntax. Never upload cookie jars to issue trackers or commit them to source control.
 
-## 8. Chuyển node khi đi qua load balancer
+## 8. Node Switching Through a Load Balancer
 
-Sau khi kiểm tra trực tiếp từng node, kiểm tra đường đi qua load balancer. Đảm bảo cả hai node đều nằm trong pool và có health check hợp lệ. Tạo session qua load balancer, sau đó tạo nhiều request để xác nhận request thực sự được phân phối tới cả A và B.
+After testing each node directly, test routing through the load balancer. Verify both nodes are in the pool and pass health checks. Create a session through the load balancer, then issue multiple requests to confirm requests are genuinely distributed across both A and B.
 
-Nếu sticky session đang bật, load balancer có thể gắn client vào node A. Khi đó, các request tiếp theo không nhất thiết chuyển sang B dù B có thể đọc cùng session. Có thể tắt sticky routing trong môi trường test, dùng cơ chế chọn backend theo từng request, hoặc gọi trực tiếp node như bước trước.
+If sticky sessions are enabled, the load balancer may pin the client to node A. Subsequent requests will not necessarily switch to B even though B can read the same session. Disable sticky routing in the test environment, use per-request backend selection, or call nodes directly as in the previous step.
 
-Không tắt sticky session trong production nếu kiến trúc hoặc nghiệp vụ đang phụ thuộc vào nó mà chưa đánh giá. Mục tiêu của phép thử là chứng minh shared session repository có thể phục vụ node khác; việc bật/tắt affinity là một lựa chọn routing riêng.
+Do not turn off sticky sessions in production if your architecture or business logic depends on them without proper evaluation. The goal of this test is proving the shared session repository can serve another node; enabling or disabling affinity is a separate routing decision.
 
-Nếu dùng HTTP header để hiển thị instance, chỉ dùng giá trị chẩn đoán nội bộ và không đưa thông tin hạ tầng nhạy cảm ra endpoint công khai. Có thể trả `instanceId` trong test response thay vì thêm header toàn cục.
+If using an HTTP header to surface the instance ID, use only an internal diagnostic value and avoid exposing sensitive infrastructure details on public endpoints. You can return `instanceId` inside test responses instead of adding a global header.
 
-## 9. Dừng node A và tiếp tục ở node B
+## 9. Stopping Node A and Continuing on Node B
 
-Sau khi xác minh counter là `2` ở cả hai node, dừng process A một cách bình thường. Không dừng Redis/database dùng chung. Tiếp tục gọi node B bằng cùng cookie jar:
+After verifying the counter reads `2` on both nodes, stop process A gracefully. Leave the shared Redis/database running. Continue calling node B with the same cookie jar:
 
 ```bash
 curl -i -b cookies.txt http://localhost:8082/probe/read
 ```
 
-Kết quả mong đợi vẫn là `sessionPresent=true`, `counter=2`. Tăng tiếp ở B rồi đọc lại ở B để xác nhận ứng dụng tiếp tục hoạt động mà không cần JVM A.
+The expected result remains `sessionPresent=true`, `counter=2`. Increment again on B and read back on B to confirm the application keeps running without JVM A.
 
-Phép thử này chứng minh application node có thể được thay thế trong khi session vẫn còn ở repository. Nó không kiểm tra datastore failover. Muốn kiểm tra Redis primary failover hoặc database standby promotion, phải tạo một bài kiểm thử HA riêng với môi trường datastore tương ứng.
+This test proves an application node can be replaced while sessions remain intact in the repository. It does not test datastore failover. To test Redis primary failover or database standby promotion, run a separate HA test targeting the datastore environment.
 
-Nếu session mất sau khi dừng A, hãy kiểm tra xem A có thực sự ghi vào repository dùng chung hay chỉ lưu trong memory, cookie jar có đúng không, session có hết timeout không và B có dùng cùng namespace/schema không.
+If the session disappears after stopping A, check whether A actually wrote to the shared repository instead of local memory, whether the cookie jar was preserved, whether the session timed out, and whether B uses the same namespace/schema.
 
-## 10. Xác minh bằng Redis hoặc JDBC
+## 10. Verifying via Redis or JDBC
 
 ### Redis
 
-Hai node phải dùng cùng Redis logical primary/HA endpoint và namespace. Có thể quan sát keyspace/TTL bằng công cụ quản trị Redis theo quy trình vận hành, nhưng không phụ thuộc vào tên key nội bộ của Spring Session trong test ứng dụng. Cấu trúc key có thể thay đổi theo implementation/version và có các key phụ cho expiration/index.
+Both nodes must target the same Redis logical primary/HA endpoint and namespace. You can inspect keyspace/TTLs with Redis admin tools per operational procedures, without relying on Spring Session's internal key names in application tests. Key structures can change by implementation/version and include auxiliary keys for expiration/indexes.
 
-Không xóa key Redis bằng tay trong lúc kiểm thử A → B → A. Không đọc hoặc ghi session payload trực tiếp để kết luận Spring Session hoạt động; API HTTP qua repository mới là đường kiểm chứng hành vi ứng dụng. Khi cần chẩn đoán, dùng metrics/log repository và lệnh read-only phù hợp, không in session ID hoặc payload ra console chia sẻ.
+Do not manually delete Redis keys during the A → B → A test. Do not read or write raw session payloads directly to conclude Spring Session works; HTTP requests through the repository are what validate application behavior. When diagnosing, use repository metrics/logs and safe read-only commands without printing session IDs or payloads to shared consoles.
 
 ### JDBC
 
-Hai node phải dùng cùng database/schema và table name, thường là `SPRING_SESSION` cùng bảng attributes tương ứng nếu dùng schema chuẩn. Có thể quan sát số lượng hàng hoặc thời điểm cập nhật bằng truy vấn read-only, nhưng không sửa/xóa trực tiếp hàng trong lúc test. Cần bảo đảm bảng đã được tạo đúng phiên bản và có quyền SELECT/INSERT/UPDATE/DELETE cần thiết cho repository.
+Both nodes must use the same database/schema and table name, typically `SPRING_SESSION` alongside its corresponding attributes table when using the standard schema. You can inspect row counts or update timestamps with read-only queries, without editing or deleting rows directly during tests. Ensure tables match the right version and the account has required SELECT/INSERT/UPDATE/DELETE privileges for the repository.
 
-Nếu một node dùng schema mặc định còn node kia dùng schema khác, hoặc một node dùng table name tùy chỉnh, session sẽ không được chia sẻ dù cả hai cùng kết nối một database server.
+If one node uses the default schema while the other uses a different schema, or one uses a custom table name, sessions will not be shared even though both connect to the same database server.
 
-## 11. Kiểm thử tự động với hai application context
+## 11. Automated Testing with Two Application Contexts
 
-Ngoài kiểm thử thủ công, có thể khởi chạy hai application context với hai cổng ngẫu nhiên, cùng trỏ tới một Redis Testcontainers hoặc cùng database test. Test client giữ cookie từ context A và gửi cookie đó tới context B.
+Beyond manual checks, you can start two application contexts on random ports, both pointing to a shared Redis Testcontainer or test database. The test client captures the cookie from context A and sends it to context B.
 
-Một kịch bản integration test nên gồm:
+An integration test scenario should include:
 
-1. Khởi chạy Redis/database dùng chung.
-2. Khởi chạy node A và node B với `INSTANCE_ID` khác nhau nhưng repository config giống nhau.
-3. Gửi POST tới A và lấy cookie session.
-4. Gửi GET tới B với cookie vừa nhận; assert session tồn tại và counter đúng.
-5. Gửi POST tới B; assert counter tăng.
-6. Gửi GET tới A; assert counter mới đã được lưu.
-7. Dừng context A; gửi GET tới B; assert session vẫn tồn tại.
-8. Gửi logout hoặc hết hạn session; xác minh cả hai node đều không khôi phục phiên cũ.
+1. Start the shared Redis/database.
+2. Start node A and node B with different `INSTANCE_ID` values and identical repository configuration.
+3. Send a POST to A and capture the session cookie.
+4. Send a GET to B with that cookie; assert the session exists and the counter matches.
+5. Send a POST to B; assert the counter increments.
+6. Send a GET to A; assert the new counter was persisted.
+7. Stop context A; send a GET to B; assert the session still exists.
+8. Trigger logout or session expiration; verify neither node restores the old session.
 
-Nếu dùng `MockMvc`, có thể kiểm tra controller và filter behavior trong một context, nhưng để chứng minh hai JVM độc lập nên dùng hai process hoặc ít nhất hai application context với server/repository tách biệt. Một test chỉ tạo hai request trong cùng một context không đủ chứng minh session không phụ thuộc một JVM.
+`MockMvc` can verify controller and filter behavior within a single context, yet proving independence from one JVM requires two processes or at least two application contexts with separate servers/repositories. A test sending two requests within a single context does not prove sessions are independent of a single JVM.
 
-Với test tự động, tránh dùng `Thread.sleep` dài để chờ Redis hoặc server. Chờ readiness bằng health endpoint, retry có deadline và poll trạng thái có giới hạn. Dọn container/context sau test để không giữ session hoặc port giữa các lần chạy.
+In automated tests, avoid long `Thread.sleep` calls waiting for Redis or servers. Wait for readiness via health endpoints, bounded retries with deadlines, and bounded status polling. Clean up containers/contexts after tests so sessions or ports do not leak across test runs.
 
-## 12. Kiểm tra logout và timeout khi chuyển node
+## 12. Testing Logout and Timeout Across Node Switches
 
-Chia sẻ session phải hoạt động theo cả hai chiều: node B đọc được phiên do A tạo, và thao tác thu hồi ở một node phải được phản ánh khi node khác nhận request sau đó.
+Session sharing must work in both directions: node B reads sessions created by A, and revocation on one node must take effect when another node handles subsequent requests.
 
-Kịch bản logout:
+Logout scenario:
 
-1. Tạo session qua node A và giữ cookie.
-2. Gửi request logout tới node B với cùng cookie.
-3. Xác minh response logout xóa cookie theo đúng name/path/domain.
-4. Gửi lại cookie cũ tới node A.
-5. Kết quả mong đợi là session cũ không còn được khôi phục thành phiên hợp lệ.
+1. Create a session via node A and keep the cookie.
+2. Send a logout request to node B with the same cookie.
+3. Verify the logout response clears the cookie with matching name/path/domain.
+4. Send the old cookie back to node A.
+5. Expect the old session to no longer restore as a valid session.
 
-Kịch bản timeout:
+Timeout scenario:
 
-1. Tạo session với timeout ngắn trong test profile.
-2. Chờ quá idle timeout theo cơ chế đồng bộ test có deadline.
-3. Gửi cookie cũ tới node khác.
-4. Xác minh session đã hết hạn theo repository và ứng dụng xử lý như phiên không tồn tại.
+1. Create a session with a short timeout in a test profile.
+2. Wait past the idle timeout using test synchronization with a deadline.
+3. Send the old cookie to the other node.
+4. Verify the session expired in the repository and the application treats it as nonexistent.
 
-Không nhầm việc cookie vẫn còn trong cookie jar với việc session còn hợp lệ. Cookie là định danh client giữ; timeout và expiration ở repository quyết định session có thể được khôi phục hay không.
+Do not confuse a cookie still sitting in the cookie jar with an active session. The cookie is a client-held identifier; timeout and expiration in the repository govern whether a session can be restored.
 
-## 13. Các nguyên nhân làm phép thử thất bại
+## 13. Reasons the Test Can Fail
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Node B trả `sessionPresent=false` | Cookie không được gửi, session chưa được lưu hoặc repository khác | Kiểm tra cookie jar, response `Set-Cookie`, namespace/schema và repository bean |
-| Node B thấy counter bằng 0 | Node B tạo session mới hoặc đọc dữ liệu khác | Kiểm tra cùng cookie, cùng repository và filter registration |
-| Node B đọc được nhưng node A không thấy cập nhật mới | Hai node ghi/đọc hai kho khác nhau, replica read stale hoặc cập nhật chưa flush | Kiểm tra endpoint, namespace, primary/read routing và save mode |
-| Request luôn tới node A qua load balancer | Sticky session/affinity | Kiểm tra backend instance ID; bypass LB hoặc tắt affinity trong test |
-| Node B lỗi deserialize | Serializer/class version không tương thích | So sánh dependency, classpath và phiên bản DTO/session attributes |
-| Session mất sau khi restart node A | Session chỉ ở local memory hoặc datastore không bền | Kiểm tra Spring Session filter/repository và datastore persistence |
-| Logout ở B nhưng cookie cũ còn dùng được ở A | Invalidate không tới repository chung hoặc request đọc stale replica | Kiểm tra logout handler, primary routing và repository state |
-| Cả hai node tạo session mới mỗi request | Cookie name/path/domain/secure hoặc proxy không đúng | Kiểm tra `Set-Cookie` và cookie request |
+| Node B returns `sessionPresent=false` | Cookie not sent, session not saved, or different repository | Check cookie jar, `Set-Cookie` response, namespace/schema, and repository bean |
+| Node B sees counter equal to 0 | Node B created a new session or read different data | Verify identical cookie, identical repository, and filter registration |
+| Node B reads A's write, yet A misses B's update | Nodes read/write different stores, stale replica reads, or unflushed updates | Check endpoints, namespaces, primary/read routing, and save mode |
+| Requests always hit node A through load balancer | Sticky sessions/affinity | Check backend instance ID; bypass LB or disable affinity in tests |
+| Node B throws deserialization errors | Incompatible serializer/class versions | Compare dependencies, classpaths, and DTO/session attribute versions |
+| Session lost after restarting node A | Session lived in local memory or non-persistent datastore | Verify Spring Session filter/repository and datastore persistence |
+| Logout on B still leaves old cookie working on A | Invalidation missed shared store or A reads stale replica | Check logout handler, primary routing, and repository state |
+| Both nodes create a new session on every request | Incorrect cookie name/path/domain/secure or proxy headers | Inspect `Set-Cookie` and request cookie headers |
 
-Khi chẩn đoán, kiểm tra theo thứ tự: node thực tế xử lý request, cookie có được gửi đúng, session filter có chạy, repository bean là gì, endpoint/namespace/schema có giống nhau và datastore có nhận thay đổi không. Đừng bắt đầu bằng cách xóa toàn bộ Redis/database vì thao tác đó làm mất bằng chứng và có thể ảnh hưởng môi trường dùng chung.
+When diagnosing, check in order: which node actually served the request, whether the cookie was sent properly, whether the session filter ran, which repository bean is active, whether endpoint/namespace/schema match, and whether the datastore received changes. Never start by wiping Redis/the database, as that destroys evidence and disrupts shared environments.
 
-## 14. Những gì phép thử không chứng minh
+## 14. What This Test Does Not Prove
 
-Kết quả A → B → A thành công không chứng minh:
+A successful A → B → A test does not prove:
 
-- Redis/database không thể mất dữ liệu khi primary failover.
-- Hai request đồng thời cập nhật cùng thuộc tính không xảy ra lost update.
-- Serialization tương thích giữa mọi phiên bản ứng dụng tương lai.
-- Logout tự hủy các request đã xác thực và đang chạy.
-- Session được chia sẻ giữa hai ứng dụng độc lập có cookie/security policy khác nhau.
-- Mọi WebSocket hoặc background job gắn với session sẽ tự chuyển node.
+- Redis/databases cannot lose data during primary failover.
+- Concurrent requests updating the same attribute will not suffer lost updates.
+- Serialization remains compatible across all future application versions.
+- Logout automatically aborts already-authenticated in-flight requests.
+- Sessions are shared between two independent applications with different cookie/security policies.
+- WebSockets or background jobs bound to a session automatically migrate across nodes.
 
-Đây là các bài toán riêng cần kiểm thử riêng: datastore HA/RPO, concurrency control, rolling deployment compatibility, revocation, WebSocket lifecycle và job cancellation.
+Those are separate problems requiring dedicated testing: datastore HA/RPO, concurrency control, rolling deployment compatibility, revocation, WebSocket lifecycles, and job cancellation.
 
-## 15. Checklist trước khi xác nhận session không phụ thuộc một JVM
+## 15. Checklist Before Confirming Sessions Are JVM-Independent
 
-- Hai instance có định danh khác nhau và đã xác nhận request thực sự tới đúng node.
-- Hai instance dùng cùng Spring Session repository và endpoint logic.
-- Redis namespace hoặc JDBC schema/table name giống nhau.
-- Cùng cookie name/path/domain và cùng serializer/session timeout.
-- Tạo session ở A, đọc cùng thuộc tính ở B bằng đúng cookie.
-- Cập nhật tại B, đọc lại giá trị mới ở A.
-- Dừng A, tiếp tục đọc/ghi session ở B.
-- Kiểm tra logout và timeout ở node khác bằng cookie cũ.
-- Bypass sticky routing trong phần test trực tiếp từng node.
-- Không log hoặc đưa session ID vào báo cáo.
-- Phân biệt kết quả test application-node failover với datastore replication/failover.
+- Two instances carry distinct identifiers and requests are verified to reach each intended node.
+- Both instances use the same Spring Session repository and logical endpoint.
+- Redis namespace or JDBC schema/table name matches.
+- Identical cookie name/path/domain and identical serializer/session timeout.
+- Create session on A, read the exact attribute on B using the same cookie.
+- Update on B, read the updated value back on A.
+- Stop A, continue reading/writing the session on B.
+- Test logout and timeout on the other node using the old cookie.
+- Bypass sticky routing during direct node-to-node tests.
+- Never log or include session IDs in reports.
+- Distinguish application-node failover results from datastore replication/failover.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Phép thử đáng tin cậy nhất là dùng một cookie session xuyên suốt chuỗi request A → B → A, kiểm tra một thuộc tính được ghi ở node đầu, cập nhật ở node thứ hai và đọc lại ở node đầu. Sau đó dừng node A nhưng giữ nguyên Redis/JDBC repository, rồi xác minh node B vẫn khôi phục được phiên. Nếu mọi bước đều thành công, dữ liệu session đang được quản lý ngoài JVM và có thể dùng bởi nhiều application instance.
+The most reliable test carries a single session cookie across an A → B → A request sequence, checking that an attribute written on the first node is updated on the second node and read back on the first. Then stop node A while keeping the Redis/JDBC repository running, and verify node B still restores the session. If every step succeeds, session state is managed outside the JVM and usable across multiple application instances.
 
-Spring Session cung cấp lớp tích hợp để `HttpSession` làm việc với repository dùng chung; tính sẵn sàng khi node ứng dụng thay đổi còn phụ thuộc vào cấu hình repository, cookie, serializer, datastore và routing. Hãy kiểm tra trực tiếp từng node trước khi thử qua load balancer, giữ nguyên cookie, loại bỏ ảnh hưởng của sticky session và ghi nhận rõ giới hạn của phép thử. Điều đó giúp xác nhận đúng một điều quan trọng: phiên không bị gắn với bộ nhớ của một application JVM duy nhất.
+Spring Session provides the integration layer so `HttpSession` works against a shared repository; availability across application node changes still depends on repository, cookie, serializer, datastore, and routing configuration. Test each node directly before testing through the load balancer, preserve the exact cookie, eliminate sticky-session effects, and clearly document the scope of the test. Doing so confirms one critical guarantee: sessions are no longer tied to a single application JVM's memory.

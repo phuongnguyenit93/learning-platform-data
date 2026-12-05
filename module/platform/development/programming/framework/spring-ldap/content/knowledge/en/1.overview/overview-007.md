@@ -1,19 +1,19 @@
-# Ranh giới giữa Spring LDAP core, Spring Data LDAP và Spring Security LDAP
+# Boundaries Between Spring LDAP Core, Spring Data LDAP, and Spring Security LDAP
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt trách nhiệm của **Spring LDAP core**, **Spring Data LDAP** và **Spring Security LDAP** trong một ứng dụng Java/Spring.
-- Chọn `LdapTemplate`, `LdapClient`, LDAP repository hoặc LDAP authentication theo đúng nhu cầu.
-- Hiểu vì sao truy vấn thông tin người dùng và xác thực mật khẩu là hai luồng khác nhau, dù cùng truy cập một LDAP server.
-- Thiết kế cách dùng chung kết nối, DN, schema và nhóm quyền mà không làm lẫn trách nhiệm của các lớp.
+- Distinguish the responsibilities of **Spring LDAP core**, **Spring Data LDAP**, and **Spring Security LDAP** in a Java/Spring application.
+- Choose `LdapTemplate`, `LdapClient`, an LDAP repository, or LDAP authentication appropriately for the task.
+- Understand why querying user information and authenticating passwords are two distinct flows, even when both access the same LDAP server.
+- Design shared connections, DNs, schemas, and permission groups without blurring layer responsibilities.
 
-Đây là bài về **ranh giới công cụ** trong hệ sinh thái Spring LDAP. Các kiến thức nền như Distinguished Name (DN), schema, LDAP filter, bind và TLS được dùng để minh họa lựa chọn API.
+This lesson focuses on **tool boundaries** in the Spring LDAP ecosystem. Foundational concepts such as Distinguished Name (DN), schema, LDAP filters, bind, and TLS are used to illustrate API choices.
 
-## 1. Một thư mục LDAP, ba loại nhu cầu
+## 1. One LDAP Directory, Three Types of Needs
 
-Giả sử công ty lưu danh tính nhân viên trong LDAP:
+Suppose a company stores employee identities in LDAP:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -27,51 +27,51 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-Đây là **entry** có DN duy nhất. Phần `dc=example,dc=org` là **base DN** của thư mục; `ou=people` là nhánh người dùng; `uid=lan` nhận diện entry ở nhánh đó. Các thuộc tính có thể chịu ràng buộc của `objectClass` và schema máy chủ.
+This is an **entry** with a unique DN. The `dc=example,dc=org` portion is the directory's **base DN**; `ou=people` is the users branch; `uid=lan` identifies the entry within that branch. Attributes may be governed by `objectClass` and the server schema.
 
-Một ứng dụng quản trị nhân sự có thể phát sinh ba yêu cầu độc lập:
+An HR management application can have three independent requirements:
 
-1. **Đọc và cập nhật dữ liệu thư mục:** tìm nhân viên theo `uid`, đọc `mail`, sửa `telephoneNumber`, hoặc quản lý thành viên nhóm.
-2. **Làm việc với đối tượng nghiệp vụ:** định nghĩa `DirectoryPerson` và gọi `repository.findByUid("lan")`, `save(...)`, `delete(...)`.
-3. **Đăng nhập và bảo vệ API:** nhận username/password, yêu cầu máy chủ LDAP xác thực, xác định quyền từ nhóm, kiểm soát endpoint.
+1. **Reading and updating directory data:** searching employees by `uid`, reading `mail`, modifying `telephoneNumber`, or managing group memberships.
+2. **Working with domain objects:** defining `DirectoryPerson` and calling `repository.findByUid("lan")`, `save(...)`, `delete(...)`.
+3. **Logging in and protecting APIs:** accepting a username/password, asking the LDAP server to authenticate, resolving roles from groups, and securing endpoints.
 
-Ba yêu cầu này tương ứng với ba lớp khác nhau. Một ứng dụng có thể chỉ cần một lớp hoặc phối hợp cả ba.
+These three requirements correspond to three distinct layers. An application might need only one layer or combine all three.
 
-## 2. Bản đồ trách nhiệm
+## 2. Responsibility Map
 
-| Thành phần | Mục tiêu chính | API điển hình | Trả về hoặc tạo ra | Không tự đảm nhận |
+| Component | Primary Goal | Typical APIs | Returns or Produces | Does Not Handle by Itself |
 | --- | --- | --- | --- | --- |
-| **Spring LDAP core** (`spring-ldap-core`) | Làm việc trực tiếp với entry, DN, filter và thao tác LDAP | `ContextSource`, `LdapTemplate`, `LdapClient`, `LdapQuery`, ODM | Thuộc tính, entry, kết quả tìm kiếm; thao tác bind/search/modify/unbind | Quản lý phiên đăng nhập HTTP và luật truy cập endpoint |
-| **Spring Data LDAP** (`spring-data-ldap`) | Truy cập entry qua mô hình entity/repository | `@Entry`, `@Id`, `@Attribute`, `LdapRepository<T>`, `@EnableLdapRepositories` | Entity và các phương thức repository | Xác thực username/password cho Spring Security |
-| **Spring Security LDAP** (`spring-security-ldap`) | Tích hợp xác thực LDAP vào cơ chế bảo mật Spring | `LdapBindAuthenticationManagerFactory`, `LdapAuthenticator`, LDAP authorities | `Authentication` và quyền được Spring Security sử dụng | Cung cấp repository CRUD tổng quát để quản lý toàn bộ directory |
+| **Spring LDAP core** (`spring-ldap-core`) | Work directly with entries, DNs, filters, and LDAP operations | `ContextSource`, `LdapTemplate`, `LdapClient`, `LdapQuery`, ODM | Attributes, entries, search results; bind/search/modify/unbind operations | HTTP login session management and endpoint access rules |
+| **Spring Data LDAP** (`spring-data-ldap`) | Access entries via an entity/repository model | `@Entry`, `@Id`, `@Attribute`, `LdapRepository<T>`, `@EnableLdapRepositories` | Entities and repository methods | Username/password authentication for Spring Security |
+| **Spring Security LDAP** (`spring-security-ldap`) | Integrate LDAP authentication into Spring's security framework | `LdapBindAuthenticationManagerFactory`, `LdapAuthenticator`, LDAP authorities | `Authentication` and authorities consumed by Spring Security | Providing a general-purpose CRUD repository to manage the entire directory |
 
 ~~~mermaid
 flowchart TB
-    App["Ứng dụng Spring"]
+    App["Spring Application"]
     Core["Spring LDAP core<br/>ContextSource · LdapTemplate · LdapClient · ODM"]
     Data["Spring Data LDAP<br/>Entity · LdapRepository"]
     Security["Spring Security LDAP<br/>LDAP Authentication · Authorities"]
     Directory[("LDAP server<br/>Entries · Schema · Groups")]
-    App -->|"Tra cứu / cập nhật trực tiếp"| Core
-    App -->|"Làm việc với entity"| Data
-    App -->|"Đăng nhập / phân quyền"| Security
-    Data -->|"Sử dụng Spring LDAP"| Core
-    Security -->|"Tận dụng cơ sở Spring LDAP"| Core
+    App -->|"Direct lookup / update"| Core
+    App -->|"Work with entities"| Data
+    App -->|"Login / authorization"| Security
+    Data -->|"Uses Spring LDAP"| Core
+    Security -->|"Leverages Spring LDAP foundation"| Core
     Core -->|"LDAP protocol"| Directory
 ~~~
 
-**Hai điểm cần nhớ:**
+**Two points to remember:**
 
-- **ODM không thuộc riêng Spring Data LDAP.** Các annotation như `org.springframework.ldap.odm.annotations.Entry` và `Id` được cung cấp bởi Spring LDAP. Spring Data LDAP xây cơ chế repository trên mapping đó.
-- **Spring Security LDAP không phải Spring Data LDAP dành cho mật khẩu.** Nó xác thực và cung cấp danh tính/quyền cho bộ lọc bảo mật, không bắt buộc phải đi qua `LdapRepository`.
+- **ODM does not belong exclusively to Spring Data LDAP.** Annotations such as `org.springframework.ldap.odm.annotations.Entry` and `Id` are provided by Spring LDAP. Spring Data LDAP builds its repository mechanism on top of that mapping.
+- **Spring Security LDAP is not "Spring Data LDAP for passwords".** It authenticates and supplies identities/authorities to the security filter chain, and does not have to go through `LdapRepository`.
 
-## 3. Spring LDAP core: điều khiển thao tác trên directory
+## 3. Spring LDAP Core: Controlling Directory Operations
 
-Spring LDAP core bọc các chi tiết JNDI thường gây lặp mã: mở/đóng context, chạy tìm kiếm, ánh xạ thuộc tính và chuyển đổi ngoại lệ. Bạn vẫn tư duy theo **DN, filter, search base, attributes, entry và phép thay đổi**.
+Spring LDAP core wraps repetitive JNDI plumbing: opening/closing contexts, running searches, mapping attributes, and translating exceptions. You still think in terms of **DNs, filters, search bases, attributes, entries, and modifications**.
 
-### 3.1. ContextSource là điểm kết nối chung
+### 3.1. ContextSource Is the Shared Connection Point
 
-`ContextSource` đóng vai trò gần giống `DataSource` của JDBC: nó cung cấp context để thao tác với LDAP. Ví dụ cấu hình trong Spring Boot:
+`ContextSource` plays a role similar to JDBC's `DataSource`: it provides contexts for interacting with LDAP. Example configuration in Spring Boot:
 
 ~~~yaml
 spring:
@@ -79,16 +79,16 @@ spring:
     urls: ldaps://ldap.example.org:636
     base: dc=example,dc=org
     username: uid=directory-reader,ou=service,dc=example,dc=org
-    # Cấp spring.ldap.password qua secret manager hoặc biến môi trường.
+    # Provide spring.ldap.password via a secret manager or environment variable.
 ~~~
 
-Với cấu hình này, một thao tác tìm kiếm dưới `ou=people` được hiểu tương đối với base DN đã đặt, nghĩa là phạm vi thực tế là `ou=people,dc=example,dc=org`. DN dùng làm tài khoản bind thường phải là DN đầy đủ. Các thuộc tính cấu hình phải phản ánh đúng directory thực tế và quyền tài khoản dịch vụ.
+With this configuration, a search under `ou=people` is interpreted relative to the configured base DN, meaning the actual scope is `ou=people,dc=example,dc=org`. The DN used as the bind account normally must be a full DN. Configuration properties must match the actual directory and service account permissions.
 
-Spring Boot có thể tự cấu hình các bean tương ứng khi dependencies và cấu hình phù hợp. Với Spring thuần, có thể tự khai báo `LdapContextSource` và tạo `LdapTemplate` từ đó.
+Spring Boot can auto-configure the corresponding beans when dependencies and properties are present. In plain Spring, you can declare `LdapContextSource` yourself and construct `LdapTemplate` from it.
 
-### 3.2. LdapTemplate: khi cần nắm rõ câu truy vấn
+### 3.2. LdapTemplate: When You Need Explicit Query Control
 
-Ví dụ một dịch vụ tìm tên hiển thị từ `uid`:
+Example of a service looking up display names from `uid`:
 
 ~~~java
 import java.util.List;
@@ -117,15 +117,15 @@ public class DirectoryLookupService {
 }
 ~~~
 
-Ví dụ giả định entry khớp filter đều có thuộc tính `cn`. Trong ứng dụng thực, cần xử lý thuộc tính thiếu, số kết quả bất thường và giới hạn tìm kiếm.
+The example assumes matching entries have the `cn` attribute. In a real application, handle missing attributes, unexpected result counts, and search limits.
 
-Tại đây, **Spring LDAP core** chịu trách nhiệm thực hiện tìm kiếm và ánh xạ thuộc tính; nó không xác nhận người dùng hiện tại đã đăng nhập. `EqualsFilter` mã hóa giá trị theo cú pháp LDAP filter, tránh lỗi và nguy cơ filter injection do tự nối chuỗi như `"(uid=" + uid + ")"`.
+Here, **Spring LDAP core** is responsible for executing the search and mapping attributes; it does not confirm that the current user is logged in. `EqualsFilter` encodes the value according to LDAP filter syntax, avoiding bugs and filter injection risks from string concatenation like `"(uid=" + uid + ")"`.
 
-`LdapTemplate` còn phù hợp với thao tác thêm, sửa, xóa entry; truy vấn nhiều điều kiện; tùy biến search scope; cập nhật thuộc tính nhiều giá trị như `member`; hoặc tích hợp hệ thống có schema không thuận lợi cho entity.
+`LdapTemplate` is also well suited for adding, modifying, and deleting entries; multi-condition queries; customizing search scopes; updating multi-valued attributes like `member`; or integrating with schemas that do not map cleanly to entities.
 
-### 3.3. LdapClient: cú pháp fluent cho thao tác LDAP
+### 3.3. LdapClient: Fluent Syntax for LDAP Operations
 
-`LdapClient` là API fluent của Spring LDAP core, tập trung vào `bind`, `search`, `modify`, `unbind` và `authenticate`, đồng thời hỗ trợ xử lý kết quả dạng stream. Bạn có thể tạo nó từ cùng `ContextSource`:
+`LdapClient` is Spring LDAP core's fluent API, focused on `bind`, `search`, `modify`, `unbind`, and `authenticate`, while supporting stream-based result handling. You can create it from the same `ContextSource`:
 
 ~~~java
 @Bean
@@ -134,17 +134,17 @@ LdapClient ldapClient(ContextSource contextSource) {
 }
 ~~~
 
-**Ranh giới quan trọng:** `LdapClient` thuận tiện cho thao tác LDAP nhưng hiện không cung cấp ODM như `LdapTemplate`. Nếu cần ánh xạ entity bằng ODM, dùng `LdapTemplate` hoặc repository dựa trên Spring Data LDAP. Hai API core có thể cùng tồn tại.
+**Important boundary:** `LdapClient` is convenient for LDAP operations, but it does not currently provide ODM like `LdapTemplate` does. If you need entity mapping with ODM, use `LdapTemplate` or a Spring Data LDAP repository. Both core APIs can coexist.
 
-### 3.4. Core có thể xác thực, nhưng không thay vai trò của Security
+### 3.4. Core Can Authenticate, but Does Not Replace Security
 
-`LdapTemplate` và `LdapClient` có chức năng LDAP authentication/bind. Chúng hữu ích trong một số luồng nghiệp vụ đặc biệt, nhưng việc ứng dụng web quản lý `SecurityContext`, session, cấu hình truy cập URL/method, xử lý lỗi xác thực và chuyển nhóm thành quyền thường thuộc **Spring Security**.
+`LdapTemplate` and `LdapClient` provide LDAP authentication/bind methods. They are useful in specialized business flows, but managing `SecurityContext`, sessions, URL/method access rules, authentication failure handling, and mapping groups to authorities in a web application normally belongs to **Spring Security**.
 
-## 4. Spring Data LDAP: repository cho entry đã được ánh xạ
+## 4. Spring Data LDAP: Repositories for Mapped Entries
 
-Khi phần lớn tác vụ là thao tác với một kiểu entry ổn định, Spring Data LDAP giúp giảm mã lặp nhờ entity và repository.
+When most tasks operate on a stable entry type, Spring Data LDAP reduces boilerplate through entities and repositories.
 
-Ví dụ entity:
+Example entity:
 
 ~~~java
 import javax.naming.Name;
@@ -169,7 +169,7 @@ public class DirectoryPerson {
     @Attribute(name = "sn")
     private String surname;
 
-    // Constructor, getter và setter theo nhu cầu.
+    // Constructor, getters, and setters as needed.
 }
 ~~~
 
@@ -186,55 +186,55 @@ public interface DirectoryPersonRepository
 }
 ~~~
 
-Khi bật `@EnableLdapRepositories` cho package chứa interface trên, Spring Data tạo implementation và sử dụng hạ tầng Spring LDAP để truy cập directory. Ứng dụng có thể sử dụng:
+When `@EnableLdapRepositories` is enabled for the package containing the interface above, Spring Data generates an implementation and uses Spring LDAP infrastructure to access the directory. The application can call:
 
 ~~~java
 List<DirectoryPerson> matches = personRepository.findByUid("lan");
 ~~~
 
-Lưu ý để tránh áp dụng máy móc tư duy JPA:
+Keep these notes in mind to avoid mechanically applying a JPA mindset:
 
-- `@Id` là **DN kiểu `javax.naming.Name`**, không phải khóa số tự tăng. Phải nhập đúng `org.springframework.ldap.odm.annotations.Id`, không dùng `org.springframework.data.annotation.Id`.
-- `@Entry` chỉ định loại entry và base; `@Attribute` ánh xạ field với thuộc tính LDAP. `@DnAttribute` hỗ trợ ánh xạ thành phần DN khi cần.
-- `LdapRepository<DirectoryPerson>` chỉ cần một kiểu generic; ID là `Name` theo cơ chế LDAP repository.
-- LDAP không có cùng quan hệ, khóa ngoại, transaction và cơ chế query như RDBMS. Đừng mong `JpaRepository`, JPQL hoặc phép join hoạt động với LDAP.
-- LDAP repository **không hỗ trợ paging/sorting theo giao diện Spring Data thông thường**; với tập dữ liệu lớn, cần cân nhắc giới hạn phía server, cơ chế phân trang LDAP cụ thể và API thấp hơn.
-- Thao tác `save` hay thay đổi DN phải tôn trọng schema, thuộc tính bắt buộc, quyền ghi và quy tắc đặt tên của server; entity không làm mất các ràng buộc đó.
+- `@Id` is a **DN of type `javax.naming.Name`**, not an auto-incrementing numeric key. Be sure to import `org.springframework.ldap.odm.annotations.Id`, not `org.springframework.data.annotation.Id`.
+- `@Entry` specifies the entry type and base; `@Attribute` maps fields to LDAP attributes. `@DnAttribute` supports mapping DN components when needed.
+- `LdapRepository<DirectoryPerson>` takes only one generic type parameter; the ID is `Name` per the LDAP repository contract.
+- LDAP does not share the same relations, foreign keys, transactions, and query capabilities as an RDBMS. Do not expect `JpaRepository`, JPQL, or joins to work with LDAP.
+- LDAP repositories **do not support Spring Data's standard paging/sorting interfaces**; for large datasets, consider server-side limits, LDAP-specific paged results mechanisms, and lower-level APIs.
+- Calling `save` or changing a DN must respect the server's schema, required attributes, write permissions, and naming rules; the entity abstraction does not waive those constraints.
 
-Chọn Spring Data LDAP khi cần các repository rõ ràng cho `Person`, `Group` hoặc kiểu entry tự định nghĩa. Chọn core trực tiếp khi các truy vấn khó biểu diễn, cần kiểm soát thao tác mức LDAP hoặc dữ liệu thay đổi theo schema.
+Choose Spring Data LDAP when you want clean repositories for `Person`, `Group`, or custom entry types. Choose core directly when queries are hard to express, you need LDAP-level operation control, or data varies across schemas.
 
-## 5. Spring Security LDAP: xác thực và lấy quyền để bảo vệ ứng dụng
+## 5. Spring Security LDAP: Authenticating and Fetching Authorities to Protect the Application
 
-Đối với một request đăng nhập, câu hỏi chính là: **Máy chủ LDAP có chấp nhận thông tin đăng nhập không, và người dùng được cấp quyền gì trong ứng dụng?**
+For a login request, the core question is: **Does the LDAP server accept the credentials, and what permissions is the user granted in the application?**
 
-Luồng LDAP bind authentication thường diễn ra như sau:
+An LDAP bind authentication flow typically proceeds as follows:
 
-1. Ứng dụng nhận username/password qua cơ chế đăng nhập được bảo vệ bằng HTTPS.
-2. Spring Security LDAP tìm DN của người dùng (theo mẫu DN hoặc tìm kiếm với filter).
-3. LDAP server kiểm tra mật khẩu khi ứng dụng thử **bind bằng danh tính người dùng**.
-4. Nếu thành công, ứng dụng tra cứu/mapping nhóm hoặc quyền theo cấu hình.
-5. Spring Security tạo `Authentication` đã xác thực để áp dụng luật truy cập, chẳng hạn `hasRole("ADMIN")`.
+1. The application receives username/password through a login mechanism protected by HTTPS.
+2. Spring Security LDAP resolves the user's DN (by DN pattern or filter search).
+3. The LDAP server verifies the password when the application attempts to **bind as the user's identity**.
+4. If successful, the application queries/maps groups or authorities as configured.
+5. Spring Security creates an authenticated `Authentication` to enforce access rules such as `hasRole("ADMIN")`.
 
 ~~~mermaid
 sequenceDiagram
-    actor User as Người dùng
+    actor User as User
     participant Web as Spring Security
     participant LDAP as LDAP server
-    User->>Web: Username + password (qua HTTPS)
-    Web->>LDAP: Tìm DN theo uid (nếu cần)
-    LDAP-->>Web: DN của entry
-    Web->>LDAP: Bind với DN và password của người dùng
-    LDAP-->>Web: Chấp nhận hoặc từ chối
-    opt Bind thành công
-        Web->>LDAP: Tra cứu groups/roles theo cấu hình
-        LDAP-->>Web: Thông tin nhóm
+    User->>Web: Username + password (over HTTPS)
+    Web->>LDAP: Look up DN by uid (if needed)
+    LDAP-->>Web: Entry DN
+    Web->>LDAP: Bind with user's DN and password
+    LDAP-->>Web: Accept or reject
+    opt Bind succeeds
+        Web->>LDAP: Look up groups/roles per config
+        LDAP-->>Web: Group information
         Web-->>User: Authentication + authorities
     end
 ~~~
 
-### 5.1. Cấu hình bind authentication
+### 5.1. Configuring Bind Authentication
 
-Một cấu hình tiêu biểu, giả sử `ContextSource` có base là `dc=example,dc=org`:
+A typical configuration, assuming `ContextSource` has base `dc=example,dc=org`:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -256,41 +256,41 @@ AuthenticationManager ldapAuthenticationManager(
 }
 ~~~
 
-Đây là phần cấu hình authentication manager; ứng dụng còn cần tích hợp nó với cấu hình `SecurityFilterChain` thích hợp và xác định cách lấy/map authorities. Filter `(uid={0})` để factory thay giá trị username bằng cơ chế dành cho LDAP search; tránh tự ghép filter từ input không tin cậy.
+This configures the authentication manager; the application still needs to wire it into an appropriate `SecurityFilterChain` and define how authorities are retrieved/mapped. The `(uid={0})` filter lets the factory substitute the username safely for LDAP search; never manually concatenate filters from untrusted input.
 
-Nếu cấu trúc người dùng đồng nhất, có thể dùng `setUserDnPatterns("uid={0},ou=people")` thay cho tìm kiếm. Nếu người dùng nằm ở nhiều OU, dùng search base/filter thường linh hoạt hơn. Với Active Directory, thuộc tính nhận diện và cách bind có thể khác LDAP ví dụ; cần thiết kế theo schema thực tế.
+If the user tree structure is uniform, you can use `setUserDnPatterns("uid={0},ou=people")` instead of searching. If users live across multiple OUs, using search base/filter is usually more flexible. With Active Directory, identifying attributes and bind behavior may differ from the example; design according to the actual schema.
 
-### 5.2. Bind khác password comparison
+### 5.2. Bind vs. Password Comparison
 
-- **Bind authentication:** máy chủ LDAP trực tiếp kiểm tra thông tin đăng nhập khi client bind dưới DN của người dùng. Ứng dụng không cần lấy thuộc tính `userPassword`.
-- **Password comparison:** Spring Security so sánh mật khẩu theo cấu hình, có thể dùng LDAP compare hoặc đọc giá trị phù hợp để kiểm tra. Hành vi phụ thuộc cơ chế lưu mật khẩu, khả năng server và encoder.
+- **Bind authentication:** the LDAP server directly verifies credentials when the client binds under the user's DN. The application does not need to fetch the `userPassword` attribute.
+- **Password comparison:** Spring Security compares passwords according to configuration, either via an LDAP compare operation or by reading an appropriate value to verify. Behavior depends on password storage, server capabilities, and the encoder.
 
-Bind thường dễ phù hợp với directory doanh nghiệp. Không tự đọc `userPassword` để so sánh chuỗi, không lưu lại mật khẩu LDAP vào bảng người dùng nội bộ và không giả định server cho phép đọc hash mật khẩu.
+Bind generally integrates more naturally with enterprise directories. Never read `userPassword` yourself to compare strings, never cache LDAP passwords in an internal user table, and never assume the server permits reading password hashes.
 
-### 5.3. Nhóm LDAP không tự động thành quyền ứng dụng
+### 5.3. LDAP Groups Do Not Automatically Become Application Permissions
 
-LDAP có thể biểu diễn nhóm bằng `groupOfNames` với thuộc tính `member` chứa DN thành viên, hoặc bằng những cách khác (ví dụ `memberOf` trong một số directory). Để bảo vệ `/admin/**`, ứng dụng phải cấu hình quy tắc xác định membership và ánh xạ sang `GrantedAuthority`/role phù hợp.
+LDAP may represent groups via `groupOfNames` with `member` attributes holding member DNs, or via other mechanisms (such as `memberOf` in some directories). To protect `/admin/**`, the application must configure rules that resolve membership and map it to appropriate `GrantedAuthority`/roles.
 
-**Xác thực thành công không đồng nghĩa được quyền admin.** Kết quả bind trả lời “đúng danh tính hay không”; authorization trả lời “danh tính này được làm gì”. Spring Security quản lý quyết định truy cập theo authorities; LDAP là một nguồn có thể cấp dữ liệu cho quyết định đó.
+**Successful authentication does not imply admin privileges.** Bind answers "is this identity valid?"; authorization answers "what can this identity do?". Spring Security governs access decisions via authorities; LDAP is simply a source that can supply data for those decisions.
 
-### 5.4. Security không làm công cụ quản trị directory
+### 5.4. Security Is Not a Directory Administration Tool
 
-Spring Security LDAP không thay Spring Data LDAP hoặc `LdapTemplate` để tạo entry mới, sửa số điện thoại, đổi nhóm hàng loạt hoặc đồng bộ hồ sơ nhân viên. Những tác vụ này nằm ở lớp truy cập directory, phải được cấp quyền nghiệp vụ riêng.
+Spring Security LDAP does not replace Spring Data LDAP or `LdapTemplate` for creating new entries, updating phone numbers, bulk-changing groups, or syncing employee profiles. Those tasks belong to the directory-access layer and require separate business authorization.
 
-## 6. Khi ba lớp phối hợp trong một hệ thống
+## 6. When All Three Layers Work Together in One System
 
-Giả sử ứng dụng nhân sự có ba chức năng:
+Suppose an HR application has three features:
 
-| Chức năng | Chọn công cụ chính | Vì sao |
+| Feature | Primary Tool Choice | Why |
 | --- | --- | --- |
-| Nhân viên đăng nhập bằng tài khoản công ty | Spring Security LDAP | Cần xác thực và tích hợp với cơ chế bảo vệ request/method |
-| Trang hồ sơ đọc tên, email và số điện thoại | Spring Data LDAP nếu có entity ổn định; Spring LDAP core nếu truy vấn tùy biến | Đây là truy cập dữ liệu, không phải kiểm tra password |
-| Quản trị viên thêm người vào nhóm LDAP | Spring LDAP core hoặc Spring Data LDAP theo mô hình entry | Đây là thay đổi nội dung directory, cần ACL ghi cụ thể |
-| Tìm theo filter phức tạp, yêu cầu search scope/controls riêng | Spring LDAP core | Cần điều khiển chi tiết thao tác LDAP |
-| Kiểm tra người dùng có quyền truy cập endpoint | Spring Security | Cần authorization dựa trên `Authentication` và authorities |
-| Đọc danh sách người dùng từ LDAP cho báo cáo định kỳ | Spring Data LDAP hoặc core | Không cần tạo một phiên đăng nhập cho từng entry |
+| Employees log in with corporate accounts | Spring Security LDAP | Requires authentication and integration with request/method protection |
+| Profile page reads name, email, and phone number | Spring Data LDAP if entity is stable; Spring LDAP core if query is custom | This is data access, not password verification |
+| Administrators add users to an LDAP group | Spring LDAP core or Spring Data LDAP per entry model | This modifies directory contents and requires specific write ACLs |
+| Searching with complex filters, custom search scope/controls | Spring LDAP core | Requires fine-grained control over LDAP operations |
+| Checking whether a user has permission to call an endpoint | Spring Security | Requires authorization based on `Authentication` and authorities |
+| Reading a list of users from LDAP for periodic reports | Spring Data LDAP or core | Does not require creating a login session for every entry |
 
-Một thiết kế service có thể phân tách như sau:
+A service design can be separated as follows:
 
 ~~~text
 web/
@@ -299,69 +299,69 @@ directory/
   DirectoryPersonRepository    -> Spring Data LDAP
   DirectoryGroupService        -> Spring LDAP core
 application/
-  StaffProfileService          -> gọi repository/group service
+  StaffProfileService          -> calls repository/group service
 ~~~
 
-Các service có thể dùng chung địa chỉ server/base DN, nhưng **quyền của tài khoản bind** phải phù hợp từng mục đích. Chẳng hạn, tài khoản phục vụ tra cứu nên chỉ có quyền đọc cần thiết; tác vụ sửa nhóm cần một quyền ghi riêng. Đừng đưa tài khoản quản trị directory rộng quyền vào mọi request chỉ vì dùng chung `ContextSource` tiện hơn.
+Services can share the server URL/base DN, while **bind account permissions** must match each purpose. For example, a lookup account should have only read access; group-modification tasks require a separate write privilege. Never supply a broad directory-admin account to every request merely because sharing one `ContextSource` is convenient.
 
-### Cùng một người dùng, khác nhau ở câu hỏi
+### Same User, Different Questions
 
-Với `uid=lan`:
+For `uid=lan`:
 
-- `personRepository.findByUid("lan")` hỏi: “Entry có thuộc tính `uid=lan` là gì?” Kết quả có thể trả về ngay cả khi `lan` không đăng nhập hoặc tài khoản đang bị vô hiệu hóa theo chính sách directory.
-- LDAP bind authentication hỏi: “Thông tin đăng nhập hiện tại có được server chấp nhận không?”
-- `hasRole("HR")` hỏi: “Danh tính đã xác thực này có authority phù hợp với quyền HR trong ứng dụng không?”
+- `personRepository.findByUid("lan")` asks: "What is the entry with attribute `uid=lan`?" A result can be returned even if `lan` is not logged in or the account is disabled by directory policy.
+- LDAP bind authentication asks: "Are these login credentials accepted by the server?"
+- `hasRole("HR")` asks: "Does this authenticated identity hold an authority matching the HR role in the application?"
 
-Không dùng kết quả tồn tại entry làm bằng chứng xác thực. Cũng không dùng riêng kết quả bind làm bằng chứng người dùng được phép thực hiện mọi nghiệp vụ.
+Never treat entry existence as proof of authentication. Likewise, never treat a successful bind alone as proof that a user is allowed to perform every business action.
 
-## 7. Chọn cách làm theo tình huống
+## 7. Choosing an Approach by Scenario
 
-**Tình huống A — Dịch vụ danh bạ nội bộ.** REST API chỉ trả về `uid`, `cn` và `mail` theo điều kiện tìm kiếm. Bắt đầu bằng `LdapTemplate` hoặc `LdapClient`. Khi có nhiều entity dùng lặp lại và CRUD đơn giản, cân nhắc thêm Spring Data LDAP.
+**Scenario A — Internal directory lookup service.** A REST API only returns `uid`, `cn`, and `mail` by search criteria. Start with `LdapTemplate` or `LdapClient`. Once many repeated entities and simple CRUD operations appear, consider adding Spring Data LDAP.
 
-**Tình huống B — Ứng dụng dùng tài khoản công ty để đăng nhập.** Dùng Spring Security LDAP cho authentication và authorities. Chỉ thêm Spring Data LDAP nếu ứng dụng còn phải truy cập entity LDAP như dữ liệu nghiệp vụ. Một ứng dụng chỉ cần LDAP login không nhất thiết phải khai báo repository nào.
+**Scenario B — Application using corporate accounts to log in.** Use Spring Security LDAP for authentication and authorities. Add Spring Data LDAP only if the application also needs to access LDAP entries as business data. An application that only needs LDAP login does not have to declare any repository.
 
-**Tình huống C — Cổng quản trị tài khoản.** Sử dụng Spring Security để bảo vệ các thao tác quản trị; dùng core/repository để thao tác entry. Việc user quản trị đã đăng nhập không tự cấp quyền sửa LDAP: server vẫn kiểm tra ACL của kết nối đang thực hiện sửa đổi.
+**Scenario C — Account administration portal.** Use Spring Security to protect admin endpoints; use core/repositories to manipulate entries. The fact that an admin user is logged in does not automatically grant LDAP write privileges: the server still checks the ACLs of the connection performing the modification.
 
-**Tình huống D — Directory nhiều nhánh, schema đặc thù.** Bắt đầu từ core để kiểm soát search base, filter, mapper và lỗi. Có thể bọc phía ngoài bằng một interface nghiệp vụ, sau đó đưa những entry đủ ổn định sang repository nếu có lợi.
+**Scenario D — Multi-branch directory with custom schema.** Start with core to control search bases, filters, mappers, and error handling. You can wrap it behind a domain interface and later move sufficiently stable entries to repositories if beneficial.
 
-## 8. Những lỗi thiết kế và vận hành thường gặp
+## 8. Common Design and Operational Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Fix |
 | --- | --- | --- |
-| Dùng repository để “kiểm tra password” bằng cách đọc `userPassword` | Sai phân lớp, rủi ro lộ bí mật; nhiều server không cho đọc | Dùng Spring Security LDAP với bind hoặc cơ chế password comparison được cấu hình đúng |
-| Nối chuỗi filter trực tiếp từ username | Filter injection, truy vấn sai hoặc vượt phạm vi | Dùng `EqualsFilter`, builder/filter parameter binding; kiểm soát input |
-| Nhầm DN tương đối với DN đầy đủ | Tìm không ra entry hoặc bind sai DN | Ghi rõ base DN; phân biệt DN tìm kiếm và DN tài khoản bind |
-| Dùng `@Id` của Spring Data Commons hoặc ID kiểu `Long` | Mapping repository không đúng | Dùng ODM `@Id` của Spring LDAP và `javax.naming.Name` |
-| Mong paging/sorting của repository hoạt động giống JPA | Giới hạn API, hiệu năng không như kỳ vọng | Tìm kiếm có giới hạn, xem xét khả năng paged results của LDAP server với API phù hợp |
-| Coi LDAP group là role ứng dụng mà không mapping | Người dùng đăng nhập được nhưng quyền sai | Xác định search base, loại group, DN thành viên và `GrantedAuthority` mapping |
-| Dùng LDAP thường khi gửi mật khẩu | Mật khẩu và thông tin nhạy cảm có thể bị lộ trên đường truyền | Dùng LDAPS/StartTLS, xác thực chứng chỉ và quản lý truststore phù hợp |
-| Dùng một tài khoản LDAP quyền cao cho mọi chức năng | Gia tăng phạm vi thiệt hại nếu ứng dụng bị lạm dụng | Chia quyền đọc/ghi theo nhu cầu, bảo vệ secrets, kiểm toán thao tác |
-| Gộp lỗi mất kết nối với sai mật khẩu | Khó xử lý sự cố, trải nghiệm đăng nhập không chính xác | Phân biệt lỗi xác thực, kết nối/TLS, timeout và lỗi permission ở lớp vận hành, không để lộ dữ liệu nhạy cảm cho client |
+| Using a repository to "check passwords" by reading `userPassword` | Broken layering, secret-exposure risk; many servers forbid reading it | Use Spring Security LDAP with bind or a properly configured password comparison mechanism |
+| Concatenating username directly into a filter string | Filter injection, wrong queries, or scope bypass | Use `EqualsFilter`, builder/filter parameter binding; validate inputs |
+| Confusing relative DN with full DN | Entry not found or binding with wrong DN | Document base DN clearly; distinguish search DNs from bind account DNs |
+| Using Spring Data Commons `@Id` or a `Long` ID | Broken repository mapping | Use Spring LDAP ODM `@Id` and `javax.naming.Name` |
+| Expecting repository paging/sorting to behave like JPA | API limits, unexpected performance issues | Bound searches, evaluate LDAP server paged results support with appropriate APIs |
+| Treating LDAP groups as application roles without mapping | Users log in but receive wrong permissions | Define group search base, group type, member DN format, and `GrantedAuthority` mapping |
+| Using plain LDAP when sending passwords | Passwords and sensitive data may be exposed in transit | Use LDAPS/StartTLS, verify certificates, and manage truststores properly |
+| Using one high-privilege LDAP account for every feature | Larger blast radius if the application is compromised | Split read/write privileges by need, protect secrets, audit operations |
+| Conflating connection loss with invalid password | Hard-to-debug incidents and inaccurate login UX | Separate authentication errors, connection/TLS errors, timeouts, and permission errors operationally without leaking sensitive details to clients |
 
-**Lưu ý về TLS và pooling:** LDAPS hoặc StartTLS phải phù hợp cấu hình chứng chỉ và chính sách kết nối của server. Khi pooling, cần xét riêng kết nối tài khoản dịch vụ và những lần bind bằng danh tính người dùng, tránh tái sử dụng context không đúng danh tính. Không bật cơ chế pooling chỉ dựa vào giả định rằng mọi kết nối LDAP là tương đương.
+**Notes on TLS and pooling:** LDAPS or StartTLS must match the server's certificate configuration and connection policy. When pooling, handle service-account connections separately from end-user authentication binds so a context is never reused under the wrong identity. Do not enable pooling on the assumption that all LDAP connections are interchangeable.
 
-**Lưu ý về kiểm thử:** Với embedded LDAP (ví dụ UnboundID) hoặc môi trường LDAP thử nghiệm, nên có các ca thực sự kiểm tra DN đúng/sai, filter chứa ký tự đặc biệt, thuộc tính thiếu, bind đúng/sai password, quyền nhóm, ACL ghi và lỗi TLS/kết nối. Unit test mock repository không chứng minh được quy tắc schema và ACL của server.
+**Notes on testing:** With an embedded LDAP server (such as UnboundID) or a test LDAP environment, include real tests for valid/invalid DNs, filters containing special characters, missing attributes, valid/invalid bind passwords, group roles, write ACLs, and TLS/connection failures. Unit tests mocking a repository do not prove the server's schema rules and ACLs.
 
-## 9. Tự kiểm tra mức độ hiểu
+## 9. Self-Check Your Understanding
 
-1. Một API chỉ cần đọc `mail` theo `uid`, không tham gia đăng nhập. Bạn chọn core, Data hay Security? Tại sao?
-2. Có nên dùng `personRepository.findByUid(username) != null` làm bằng chứng người dùng đã xác thực? Hãy giải thích sự khác nhau giữa “tồn tại entry” và “bind thành công”.
-3. Ứng dụng đã xác thực qua LDAP nhưng nhóm `cn=admins,ou=groups,...` không cho truy cập `/admin`. Cần kiểm tra mapping nào?
-4. Vì sao lớp entity LDAP phải dùng `javax.naming.Name` làm ID, và điều gì xảy ra nếu cấu hình base DN bị nhân đôi?
-5. Nếu đội vận hành muốn đổi thuộc tính `telephoneNumber` cho một tập người dùng và lưu audit, lớp nào thực hiện thay đổi directory, lớp nào kiểm soát quyền người gọi?
+1. An API only needs to read `mail` by `uid` and does not handle login. Would you choose core, Data, or Security? Why?
+2. Should `personRepository.findByUid(username) != null` be used as proof that a user is authenticated? Explain the difference between "entry exists" and "bind succeeded".
+3. The application authenticated via LDAP, yet group `cn=admins,ou=groups,...` does not grant access to `/admin`. Which mapping should you check?
+4. Why must an LDAP entity class use `javax.naming.Name` as its ID, and what happens if the base DN configuration is duplicated?
+5. If an operations team wants to update `telephoneNumber` for a set of users and record an audit trail, which layer performs the directory update and which layer controls the caller's permissions?
 
-**Gợi ý đáp án:** (1) Core hoặc Data tùy mức cần mapping entity; (2) không, entry lookup không kiểm tra secret; (3) cách truy vấn group và chuyển sang authorities; (4) DN định danh entry theo cây, cấu hình đường dẫn sai sẽ dẫn đến tìm/bind sai; (5) core/Data thực hiện update với ACL phù hợp, Security kiểm soát authorization của API và cần bổ sung audit nghiệp vụ.
+**Suggested answers:** (1) Core or Data depending on how much entity mapping is needed; (2) no, entry lookup does not verify a secret; (3) how groups are queried and mapped to authorities; (4) the DN identifies the entry in the tree, and misconfigured base paths lead to failed lookups or binds; (5) core/Data executes the update under appropriate ACLs, Security enforces API authorization, and business audit logging should be added.
 
-## 10. Ghi nhớ để sử dụng đúng
+## 10. Takeaways for Proper Usage
 
-- **Spring LDAP core** = API xử lý LDAP theo DN, filter, entry, thuộc tính và phép thao tác; có cả ODM.
-- **Spring Data LDAP** = lớp repository dựa trên ODM để làm việc với entity thuận tiện hơn.
-- **Spring Security LDAP** = xác thực thông tin đăng nhập qua LDAP và chuyển kết quả thành danh tính/quyền trong ứng dụng Spring Security.
-- Một hệ thống có thể cần cả ba, nhưng lựa chọn được quyết định bởi **tác vụ cụ thể**: quản lý dữ liệu thư mục, truy cập entity, hay đăng nhập/phân quyền.
+- **Spring LDAP core** = API for working with LDAP via DNs, filters, entries, attributes, and operations; also includes ODM.
+- **Spring Data LDAP** = repository layer built on ODM for more convenient entity-style access.
+- **Spring Security LDAP** = authenticates login credentials via LDAP and turns results into identities/authorities in a Spring Security application.
+- A system may need all three, yet the choice is driven by **the specific task**: managing directory data, accessing mapped entities, or handling login and authorization.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Spring LDAP — Configuration, ContextSource, LdapClient và LdapTemplate](https://docs.spring.io/spring-ldap/reference/configuration.html)
+- [Spring LDAP — Configuration, ContextSource, LdapClient, and LdapTemplate](https://docs.spring.io/spring-ldap/reference/configuration.html)
 - [Spring LDAP — Object-Directory Mapping (ODM)](https://docs.spring.io/spring-ldap/reference/odm.html)
-- [Spring Data LDAP — Configuration và giới hạn của repository](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
+- [Spring Data LDAP — Configuration and Repository Limitations](https://docs.spring.io/spring-data/ldap/reference/ldap/configuration.html)
 - [Spring Security — LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html)

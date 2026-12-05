@@ -1,27 +1,27 @@
-# Khởi tạo Couchbase phục vụ học tập bằng Docker
+# Setting Up Couchbase for Learning with Docker
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Để học **Spring Data Couchbase**, bạn cần Couchbase Server có thể kết nối từ Java, có dữ liệu thử nghiệm và đủ dịch vụ để thực hành **document mapping**, **repository**, **CouchbaseTemplate** và **SQL++**. Sau đó mới mở rộng sang thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, durability và API reactive. Docker giúp tạo một môi trường riêng trên máy cá nhân, có thể dừng, khởi động lại và làm mới khi cần.
+To learn **Spring Data Couchbase**, you need a Couchbase Server reachable from Java, sample data, and sufficient services to practice **document mapping**, **repositories**, **CouchbaseTemplate**, and **SQL++**. Only then should you expand to designing buckets/scopes/collections, indexes, TTL, CAS, transactions, durability, and reactive APIs. Docker helps create an isolated environment on your local machine that can be stopped, restarted, and reset as needed.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chạy **Couchbase Server Community Edition một node** bằng image Docker có phiên bản cố định.
-- Ánh xạ đúng cổng Web Console, Query và KV; duy trì dữ liệu trong **Docker named volume**.
-- Khởi tạo cluster; tạo bucket `training`, scope `commerce` và collection `orders`.
-- Thêm dữ liệu mẫu, tạo chỉ mục và chạy truy vấn SQL++.
-- Kết nối từ ứng dụng Spring Boot/Spring Data, thử thao tác KV và hiểu cách kiểm tra lỗi.
-- Phân biệt dừng container, xóa container và xóa volume để tránh mất dữ liệu không chủ ý.
+- Run a **single-node Couchbase Server Community Edition** using a Docker image with a pinned version.
+- Map the Web Console, Query, and KV ports correctly; persist data in a **Docker named volume**.
+- Initialize the cluster; create the `training` bucket, `commerce` scope, and `orders` collection.
+- Insert sample data, create an index, and run SQL++ queries.
+- Connect from a Spring Boot/Spring Data application, test KV operations, and understand how to troubleshoot errors.
+- Distinguish between stopping a container, removing a container, and removing a volume to avoid accidental data loss.
 
-> **Phạm vi:** Đây là lab cục bộ, **một node**, không có khả năng chịu lỗi như production. Ví dụ dùng `couchbase/server:community-8.0.1`, một image tag có trên [Docker Hub chính thức](https://hub.docker.com/r/couchbase/server/tags). Tag giúp tái lập bài học; người học cần tự đánh giá bản vá, lifecycle và ma trận tương thích Server–Java SDK khi áp dụng về sau. Không suy rằng 8.0.1 luôn là bản mới nhất.
+> **Scope:** This is a local, **single-node** lab without production fault tolerance. The example uses `couchbase/server:community-8.0.1`, an image tag available on [official Docker Hub](https://hub.docker.com/r/couchbase/server/tags). Pinning the tag makes the lesson reproducible; learners should evaluate patches, lifecycle, and the Server–Java SDK compatibility matrix when applying this later. Do not assume 8.0.1 is always the latest release.
 
-## 1. Hình dung môi trường
+## 1. Visualizing the Environment
 
 ```mermaid
 flowchart LR
   IDE["Spring Boot + Spring Data Couchbase"]
-  BROWSER["Trình duyệt / Query Workbench"]
-  subgraph DOCKER["Docker trên máy học"]
+  BROWSER["Browser / Query Workbench"]
+  subgraph DOCKER["Docker on learning machine"]
     CB["Container couchbase-lab"]
     DATA["Bucket training / commerce.orders"]
     VOL["Named volume couchbase-lab-data"]
@@ -31,61 +31,61 @@ flowchart LR
   BROWSER -->|"http://127.0.0.1:8091"| CB
 ```
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| **Image** | Mẫu phần mềm Couchbase Server có phiên bản được chọn, ví dụ `community-8.0.1`. |
-| **Container** | Tiến trình Couchbase Server chạy từ image. Container khởi động chưa có nghĩa cluster đã thiết lập. |
-| **Named volume** | Dữ liệu và cấu hình Couchbase được giữ qua lần dừng hoặc thay container nếu mount lại đúng volume. |
-| **Cluster** | Nhóm node Couchbase; lab này một node nhưng vẫn cần bước **Setup New Cluster**. |
-| **Service** | Data phục vụ thao tác KV, Query xử lý SQL++, Index cung cấp index scan. |
-| **Bucket/scope/collection** | Ba cấp tổ chức document; `training.commerce.orders` là đường dẫn sử dụng xuyên suốt bài. |
-| **Couchbase Java SDK** | Client giao tiếp với Server; Spring Data Couchbase dùng SDK dưới tầng mapping/repository. |
+| **Image** | Couchbase Server software template at a chosen version, e.g. `community-8.0.1`. |
+| **Container** | Running Couchbase Server process started from the image. A started container does not mean the cluster is configured yet. |
+| **Named volume** | Couchbase data and configuration preserved across container stops or replacements if the same volume is remounted. |
+| **Cluster** | Group of Couchbase nodes; this lab has one node but still requires the **Setup New Cluster** step. |
+| **Services** | Data serves KV operations, Query processes SQL++, and Index provides index scans. |
+| **Bucket/scope/collection** | Three-level document organization; `training.commerce.orders` is the path used throughout this lesson. |
+| **Couchbase Java SDK** | Client communicating with the Server; Spring Data Couchbase uses the SDK beneath its mapping/repository layer. |
 
-### Chuẩn bị
+### Preparation
 
-1. Cài Docker Desktop (Windows/macOS) hoặc Docker Engine (Linux). Trên Windows hãy dùng **Linux containers**, thông thường qua WSL2.
-2. Kiểm tra Docker daemon đã chạy: `docker version` phải có cả thông tin Client và Server.
-3. Cấp đủ RAM/CPU/disk cho Docker. Với ba service Data + Query + Index, có thể **dành khoảng 6 GB RAM cho Docker** nếu máy cho phép, từ 2 CPU và vài GB đĩa trống; đây là gợi ý lab, **không phải** yêu cầu tối thiểu chính thức cho mọi hệ điều hành/phiên bản.
-4. Đảm bảo cổng 8091, 8093 và 11210 trên máy host chưa có tiến trình khác sử dụng.
-5. Chuẩn bị trình duyệt. Chưa cần Java/Gradle để tạo Server, nhưng cần JDK và project Spring Boot ở phần kết nối Java.
+1. Install Docker Desktop (Windows/macOS) or Docker Engine (Linux). On Windows, use **Linux containers**, typically via WSL2.
+2. Verify the Docker daemon is running: `docker version` must show both Client and Server sections.
+3. Allocate sufficient RAM/CPU/disk to Docker. With all three services (Data + Query + Index), you can **allocate around 6 GB RAM to Docker** if your machine allows, at least 2 CPUs, and a few GB of free disk; this is a lab suggestion, **not** an official minimum requirement for all OSes/versions.
+4. Ensure ports 8091, 8093, and 11210 on the host machine are not occupied by another process.
+5. Have a browser ready. You do not need Java/Gradle yet to start the Server, but you will need a JDK and Spring Boot project for the Java connection section.
 
 ```bash
 docker version
 docker info
 ```
 
-Nếu chỉ có `docker` CLI mà daemon không chạy, khởi động Docker Desktop/Engine trước khi làm tiếp. Xem yêu cầu chính thức: [Couchbase Server System Requirements](https://docs.couchbase.com/server/current/install/install-platforms.html).
+If only the `docker` CLI is present and the daemon is not running, start Docker Desktop/Engine before continuing. See official requirements: [Couchbase Server System Requirements](https://docs.couchbase.com/server/current/install/install-platforms.html).
 
-### Các cổng sử dụng trong bài
+### Ports Used in This Lesson
 
-| Cổng container | Chức năng | Có publish ra host? |
+| Container Port | Function | Published to Host? |
 | --- | --- | --- |
-| **8091/tcp** | Web Console, REST quản lý và bootstrap thông tin cluster | **Có** |
-| **8093/tcp** | Query Service cho SQL++ | **Có** |
-| **11210/tcp** | Data Service giao tiếp KV không TLS | **Có** |
-| 8094/tcp | Search Service | Chỉ khi học Search và đã bật service |
-| 8095/tcp | Analytics Service | Chỉ khi dùng Analytics và edition hỗ trợ |
-| 18091/18093/11207 | Các cổng tương ứng dùng TLS | Chỉ khi cấu hình TLS |
+| **8091/tcp** | Web Console, management REST API, and cluster bootstrap info | **Yes** |
+| **8093/tcp** | Query Service for SQL++ | **Yes** |
+| **11210/tcp** | Data Service for non-TLS KV communication | **Yes** |
+| 8094/tcp | Search Service | Only when learning Search and the service is enabled |
+| 8095/tcp | Analytics Service | Only when using Analytics and a supported edition |
+| 18091/18093/11207 | Corresponding TLS ports | Only when TLS is configured |
 
-Ở máy học, chỉ publish vào **`127.0.0.1`** để không mở Web Console trực tiếp ra LAN. Nếu học qua mạng từ máy khác, cần thiết kế mạng/TLS/quyền truy cập phù hợp; không dùng thông số loopback này cho production. Nguồn: [Couchbase Server Ports](https://docs.couchbase.com/server/current/install/install-ports.html).
+On a learning machine, publish only to **`127.0.0.1`** so you do not expose the Web Console directly to the LAN. If studying across a network from another machine, design proper networking/TLS/access controls; never use these loopback settings in production. Source: [Couchbase Server Ports](https://docs.couchbase.com/server/current/install/install-ports.html).
 
-## 2. Chạy Couchbase Server với Docker
+## 2. Running Couchbase Server with Docker
 
-Lệnh **một dòng** dưới đây dùng được với Bash, PowerShell và Command Prompt:
+The **single-line** command below works in Bash, PowerShell, and Command Prompt:
 
 ```bash
 docker run -d --name couchbase-lab -p 127.0.0.1:8091:8091 -p 127.0.0.1:8093:8093 -p 127.0.0.1:11210:11210 -v couchbase-lab-data:/opt/couchbase/var couchbase/server:community-8.0.1
 ```
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| `-d` | Chạy container ở chế độ nền. |
-| `--name couchbase-lab` | Đặt tên cố định để dùng với `logs`, `start`, `stop`. |
-| `-p 127.0.0.1:HOST:CONTAINER` | Xuất cổng container sang loopback của máy phát triển. |
-| `-v couchbase-lab-data:/opt/couchbase/var` | Tạo/tái sử dụng **named volume** cho dữ liệu, metadata và log Couchbase. |
-| `couchbase/server:community-8.0.1` | Chọn chính xác phiên bản Community Edition cho lab. |
+| `-d` | Run the container in detached/background mode. |
+| `--name couchbase-lab` | Assign a fixed name for use with `logs`, `start`, `stop`. |
+| `-p 127.0.0.1:HOST:CONTAINER` | Bind the container port to the development machine's loopback interface. |
+| `-v couchbase-lab-data:/opt/couchbase/var` | Create/reuse a **named volume** for Couchbase data, metadata, and logs. |
+| `couchbase/server:community-8.0.1` | Select the exact Community Edition version for the lab. |
 
-Lần đầu Docker phải tải image, có thể chiếm nhiều dung lượng. Chờ container khởi động rồi kiểm tra:
+The first time, Docker must pull the image, which can take significant disk space. Wait for the container to start, then verify:
 
 ```bash
 docker ps --filter name=couchbase-lab
@@ -94,50 +94,50 @@ docker inspect --format '{{.Config.Image}}' couchbase-lab
 docker volume inspect couchbase-lab-data
 ```
 
-Mở **http://127.0.0.1:8091** trong trình duyệt. Nếu Web Console chưa hiện, đọc `docker logs`, kiểm tra RAM/disk và khả năng bind port. **Container ở trạng thái Up không đồng nghĩa Couchbase cluster đã khởi tạo**; đó mới là bước tiếp theo.
+Open **http://127.0.0.1:8091** in your browser. If the Web Console does not appear, inspect `docker logs`, check available RAM/disk, and verify port bindings. **A container in the `Up` state does not mean the Couchbase cluster is initialized**; that is the next step.
 
-> Giữ image tag cố định để bài học có thể tái lập. Khi đổi image của một volume đã dùng, phải tra đường nâng cấp chính thức; **hạ cấp image trên dữ liệu đã được bản mới nâng format** có thể không được hỗ trợ.
+> Keep the image tag fixed so the lesson stays reproducible. When changing the image used with an existing volume, check the official upgrade path; **downgrading an image on data whose format was already upgraded by a newer release** may be unsupported.
 
-## 3. Khởi tạo cluster qua Web Console
+## 3. Initializing the Cluster via the Web Console
 
-Giao diện có thể thay đổi theo phiên bản; luồng cơ bản như sau:
+The UI may vary slightly by version; the basic flow is as follows:
 
-1. Ở `http://127.0.0.1:8091` chọn **Setup New Cluster**, không chọn **Join Existing Cluster**.
-2. Đặt **cluster name** là `learning-cluster`; đặt username quản trị `Administrator` và một mật khẩu mạnh **chỉ dùng cho lab**. Lưu trong trình quản lý mật khẩu, không commit vào mã nguồn.
-3. Tiếp tục theo trình thiết lập, chấp nhận điều khoản phù hợp. Chọn các service **Data**, **Query**, **Index**. Không cần Search, Analytics, Eventing ở bài đầu.
-4. Cấp memory quota cho Data và Index dựa trên RAM Docker có sẵn. Nếu UI báo tổng quota lớn hơn bộ nhớ, điều chỉnh quota hoặc tăng RAM Docker; không tắt Index nếu muốn chạy SQL++ có index.
-5. Hoàn thành wizard và chờ dashboard hiển thị node đã hoạt động. Vào mục **Servers** xác nhận một node, đúng Server version và có Data/Query/Index.
+1. At `http://127.0.0.1:8091`, choose **Setup New Cluster**, not **Join Existing Cluster**.
+2. Set the **cluster name** to `learning-cluster`; set the admin username to `Administrator` and a strong password **used only for the lab**. Store it in a password manager; do not commit it to source control.
+3. Continue through the setup wizard and accept the applicable terms. Select the **Data**, **Query**, and **Index** services. Search, Analytics, and Eventing are not needed for the initial lessons.
+4. Allocate memory quotas for Data and Index based on available Docker RAM. If the UI warns that total quotas exceed available memory, adjust the quotas or increase Docker RAM; do not disable Index if you want to run indexed SQL++ queries.
+5. Finish the wizard and wait for the dashboard to show the node as active. Open **Servers** to confirm one node, the expected Server version, and Data/Query/Index present.
 
-**Tại sao cần cả ba service?** Lệnh KV `collection.get(id)` sử dụng Data Service và không cần index. Repository derived query hoặc `@Query` dựa vào SQL++ cần Query Service và thường cần Index Service cùng chỉ mục phù hợp. Thiếu index không có nghĩa Java SDK bị sai version.
+**Why are all three services needed?** KV calls like `collection.get(id)` use the Data Service and do not require indexes. Repository derived queries or `@Query` rely on SQL++, which requires the Query Service and usually the Index Service with a suitable index. A missing index does not mean the Java SDK version is wrong.
 
-Nguồn: [Quick Install](https://docs.couchbase.com/server/current/getting-started/do-a-quick-install.html), [Install Couchbase Using Docker](https://docs.couchbase.com/server/current/install/getting-started-docker.html).
+Sources: [Quick Install](https://docs.couchbase.com/server/current/getting-started/do-a-quick-install.html), [Install Couchbase Using Docker](https://docs.couchbase.com/server/current/install/getting-started-docker.html).
 
-### 3.1. Tạo bucket
+### 3.1. Creating the Bucket
 
-Trong **Buckets → Add Bucket**, dùng cấu hình minh họa:
+Under **Buckets → Add Bucket**, use the sample settings:
 
-| Thuộc tính | Giá trị lab | Giải thích |
+| Property | Lab Value | Explanation |
 | --- | --- | --- |
-| Name | `training` | Tên bucket sẽ dùng trong Spring Boot. |
-| Bucket type | **Couchbase** | Lưu document Couchbase. |
-| Storage backend | **Couchstore** (Community Edition) | Chọn backend được edition hỗ trợ, không áp cấu hình Enterprise-only. |
-| Memory quota | **256 MiB**, nếu UI và tài nguyên cho phép | Đủ cho tập dữ liệu nhỏ; có thể tăng khi cần. |
-| Number of replicas | **0** trong lab một node | Không có node khác để giữ replica. |
-| Max TTL | **0** theo mặc định | Không áp thời hạn hết hạn mặc định toàn bucket. |
+| Name | `training` | Bucket name to be used in Spring Boot. |
+| Bucket type | **Couchbase** | Stores Couchbase documents. |
+| Storage backend | **Couchstore** (Community Edition) | Pick a backend supported by the edition; do not apply Enterprise-only settings. |
+| Memory quota | **256 MiB**, if UI and resources allow | Sufficient for a small dataset; can be increased as needed. |
+| Number of replicas | **0** in a single-node lab | No other nodes exist to hold replicas. |
+| Max TTL | **0** by default | No bucket-wide default expiration. |
 
-Chờ bucket sẵn sàng rồi mới tạo scope. Với Couchstore, tài liệu mô tả quota bucket tối thiểu **100 MiB**; 256 MiB chỉ là giá trị thực hành. **Replica 0 không đáp ứng các bài kiểm thử HA/failover**; khi học durability hoặc transaction có yêu cầu replica, phải tạo topology nhiều node tương ứng.
+Wait for the bucket to become ready before creating scopes. For Couchstore, the docs state a minimum bucket quota of **100 MiB**; 256 MiB is just a practical lab value. **Replica 0 does not support HA/failover testing**; when studying durability or transactions that require replicas, you must set up a matching multi-node topology.
 
-Nguồn: [Create a Bucket](https://docs.couchbase.com/server/current/manage/manage-buckets/create-bucket.html).
+Source: [Create a Bucket](https://docs.couchbase.com/server/current/manage/manage-buckets/create-bucket.html).
 
-### 3.2. Tạo scope và collection
+### 3.2. Creating the Scope and Collection
 
-Vào **Buckets → training → Scopes & Collections**:
+Open **Buckets → training → Scopes & Collections**:
 
-1. Xem scope `_default` và collection `_default` được tạo sẵn; không xóa chúng.
-2. Chọn **Add Scope**, tạo `commerce`.
-3. Trong scope `commerce`, chọn **Add Collection**, tạo `orders`.
-4. Có thể tạo thêm `sessions` trong `commerce` để thực hành TTL riêng, tránh trộn với order.
-5. Kiểm tra cấu trúc cuối:
+1. Observe the pre-created `_default` scope and `_default` collection; do not delete them.
+2. Click **Add Scope** and create `commerce`.
+3. Inside the `commerce` scope, click **Add Collection** and create `orders`.
+4. You can also create `sessions` inside `commerce` to practice separate TTL settings without mixing them with orders.
+5. Verify the final structure:
 
 ```text
 training                              (bucket)
@@ -145,16 +145,16 @@ training                              (bucket)
     _default                          (collection)
   commerce                            (scope)
     orders                            (collection)
-    sessions                          (collection - tùy chọn)
+    sessions                          (collection - optional)
 ```
 
-Đường dẫn thực hành là **`training.commerce.orders`**. Nếu repository hoặc SDK dùng nhầm `_default._default`, truy vấn sẽ không thấy document ở `commerce.orders`. Việc tạo scope/collection có thể **bất đồng bộ**; khi vừa tạo xong mà SDK chưa thấy, kiểm tra manifest trên UI và thử lại sau khi cluster cập nhật.
+The practice path is **`training.commerce.orders`**. If a repository or SDK mistakenly targets `_default._default`, queries will not see documents in `commerce.orders`. Scope/collection creation can be **asynchronous**; if the SDK does not see a newly created one right away, check the manifest in the UI and retry after the cluster updates.
 
-Nguồn: [Manage Scopes and Collections](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
+Source: [Manage Scopes and Collections](https://docs.couchbase.com/server/current/manage/manage-scopes-and-collections/manage-scopes-and-collections.html).
 
-## 4. Thêm dữ liệu mẫu và kiểm tra SQL++
+## 4. Inserting Sample Data and Testing SQL++
 
-Mở **Query Workbench** của Web Console. Chạy trên bucket **học tập**, không áp vào môi trường có dữ liệu thật. Hai câu `UPSERT` sau sẽ tạo hoặc **ghi đè** document nếu key đã tồn tại:
+Open the Web Console's **Query Workbench**. Run this on a **learning** bucket, not an environment containing real data. The two `UPSERT` statements below will insert or **overwrite** documents if the keys already exist:
 
 ```sql
 UPSERT INTO `training`.`commerce`.`orders` (KEY, VALUE)
@@ -172,7 +172,7 @@ VALUES (
 );
 ```
 
-Truy vấn trực tiếp theo document key có thể chạy **không cần index**:
+Querying directly by document key can run **without an index**:
 
 ```sql
 SELECT META(o).id AS documentId, o.status, o.total
@@ -180,14 +180,14 @@ FROM `training`.`commerce`.`orders` AS o
 USE KEYS "order::1001";
 ```
 
-Để truy vấn theo thuộc tính, tạo một **secondary index** có mục đích:
+To query by attribute, create a targeted **secondary index**:
 
 ```sql
 CREATE INDEX idx_orders_status
 ON `training`.`commerce`.`orders`(status);
 ```
 
-Đợi index chuyển trạng thái **online**, sau đó:
+Wait for the index state to become **online**, then run:
 
 ```sql
 EXPLAIN
@@ -200,15 +200,15 @@ FROM `training`.`commerce`.`orders` AS o
 WHERE o.status = "NEW";
 ```
 
-**Kỳ vọng:** kết quả có document `order::1001` và không có `order::1002`. `EXPLAIN` cho thấy kế hoạch truy vấn, giúp xác nhận index/Query Service hoạt động. Không tạo primary index rộng cho toàn bộ bucket chỉ để vượt lỗi thiếu index; hãy học thiết kế secondary index theo bộ lọc cần dùng.
+**Expected result:** returns document `order::1001` and not `order::1002`. `EXPLAIN` shows the query plan, confirming that the index and Query Service are working. Do not create a broad primary index across the whole bucket just to bypass missing-index errors; practice designing secondary indexes tailored to your filter predicates.
 
-Nguồn: [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html).
+Sources: [Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html), [CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html).
 
-## 5. Kết nối Spring Data Couchbase
+## 5. Connecting Spring Data Couchbase
 
-### 5.1. Dùng starter và biến môi trường
+### 5.1. Using the Starter and Environment Variables
 
-Trong ứng dụng Spring Boot có BOM/dependency management phù hợp, với repository và `CouchbaseTemplate` **đồng bộ**, khai báo:
+In a Spring Boot application with proper BOM/dependency management, for **synchronous** repositories and `CouchbaseTemplate`, declare:
 
 ```groovy
 dependencies {
@@ -216,9 +216,9 @@ dependencies {
 }
 ```
 
-Khi học API **reactive** có thể chọn `spring-boot-starter-data-couchbase-reactive` tương ứng. Không cần đổi Server chỉ vì dùng `Mono`/`Flux`; phải kiểm tra phiên bản Server theo **thao tác KV/SQL++/transaction cụ thể**.
+When learning **reactive** APIs, you can choose `spring-boot-starter-data-couchbase-reactive` instead. You do not need to change the Server just for using `Mono`/`Flux`; check Server versions based on the **specific KV/SQL++/transaction operations** used.
 
-Đặt trong `application.yml`:
+Add to `application.yml`:
 
 ```yaml
 spring:
@@ -231,15 +231,15 @@ spring:
       bucket-name: training
 ```
 
-Truyền `CB_USERNAME`, `CB_PASSWORD` từ cấu hình môi trường của IDE, shell hoặc secret manager; **không** ghi mật khẩu vào source hoặc file build. Dùng `couchbase://` qua loopback ở lab không TLS; khi triển khai server từ xa nên dùng `couchbases://`, TLS/chứng chỉ hợp lệ và cấu hình kết nối phù hợp.
+Supply `CB_USERNAME` and `CB_PASSWORD` from your IDE run configuration, shell environment, or secret manager; **never** write passwords into source code or build files. Use `couchbase://` over loopback for the non-TLS local lab; when deploying against remote servers, use `couchbases://`, valid TLS/certificates, and appropriate connection settings.
 
-Trong Web Console, **Security → Users**, tạo tài khoản ứng dụng riêng như `training-app`. Chỉ trao các quyền cần cho bài: ví dụ **Data Reader**, **Data Writer**, **Query Select** trong phạm vi `training.commerce.orders`. Quản trị viên tạo bucket/index trước; ứng dụng thông thường không cần quyền quản trị toàn cluster.
+In the Web Console under **Security → Users**, create a dedicated application user such as `training-app`. Grant only the permissions needed for the lesson: for example **Data Reader**, **Data Writer**, and **Query Select** scoped to `training.commerce.orders`. Administrators create buckets/indexes ahead of time; regular applications do not need cluster-wide admin privileges.
 
-Nguồn: [Spring Boot — Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html).
+Source: [Spring Boot — Couchbase Support](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 
-### 5.2. Smoke test KV từ ứng dụng Spring Boot
+### 5.2. KV Smoke Test from a Spring Boot Application
 
-Ví dụ Java sau sử dụng `Cluster` được Boot auto-configure và tự tạo/xóa document có key ngẫu nhiên. Đặt class trong package gốc của project Spring Boot, sau khi bucket/scope/collection đã tạo và tài khoản có quyền ghi/đọc:
+The Java example below uses the Boot auto-configured `Cluster` and creates/deletes a document with a random key. Place the class in the root package of your Spring Boot project after the bucket/scope/collection exist and the user has read/write permissions:
 
 ```java
 package com.example.couchbaselab;
@@ -283,17 +283,17 @@ public class CouchbaseLabApplication {
 }
 ```
 
-**Kết quả mong đợi:** console in `KV smoke test OK`; document `smoke::...` được đọc rồi xóa. Bài kiểm tra này chỉ chứng minh thao tác **KV và collection**. Để chứng minh repository query/SQL++ hoạt động, vẫn phải kiểm tra Query/Index ở mục 4. Sau này, hãy viết integration test bằng entity, repository và `CouchbaseTemplate` để xác minh document mapping, TTL/CAS và truy vấn thật.
+**Expected output:** the console prints `KV smoke test OK`; document `smoke::...` is read and then removed. This test only verifies **KV and collection** operations. To prove repository queries/SQL++ work, you still must verify Query/Index as in Section 4. Later, write integration tests using entities, repositories, and `CouchbaseTemplate` to verify document mapping, TTL/CAS, and real queries.
 
-### 5.3. Spring Boot chạy ở container khác?
+### 5.3. What If Spring Boot Runs in Another Container?
 
-Nếu Spring Boot chạy **trực tiếp trên máy host**, `couchbase://127.0.0.1` sử dụng các port đã publish. Nếu Spring Boot chạy **trong container khác**, `127.0.0.1` bên trong container chỉ trỏ tới **container Spring Boot đó**; trong cùng mạng Compose, cần dùng DNS tên service như `couchbase://couchbase`.
+If Spring Boot runs **directly on the host machine**, `couchbase://127.0.0.1` uses the published ports. If Spring Boot runs **inside another container**, `127.0.0.1` inside that container points only to **that Spring Boot container itself**; on the same Compose network, use the service DNS name such as `couchbase://couchbase`.
 
-Ngoài địa chỉ bootstrap, Couchbase SDK còn lấy các **địa chỉ node được Server quảng bá** trong topology. Khi đi qua Docker NAT, host/container khác hoặc port mapping phức tạp, cần kiểm tra port khả dụng, address translation và cơ chế **alternate network addresses** của Couchbase. Việc Web Console vào được không bảo đảm `11210` và `8093` đã kết nối được.
+Beyond the bootstrap address, the Couchbase SDK also retrieves **node addresses advertised by the Server** in the cluster topology. When crossing Docker NAT, separate hosts/containers, or complex port mappings, check port reachability, address translation, and Couchbase's **alternate network addresses** mechanism. Reaching the Web Console does not guarantee `11210` and `8093` are reachable.
 
-## 6. Phương án thay thế: dùng Docker Compose
+## 6. Alternative Approach: Using Docker Compose
 
-Để lưu cấu hình container thành file dễ dùng lại trong **project thực hành của người học**, có thể dùng `compose.yaml`:
+To store container configuration in a reusable file in the **learner's practice project**, you can use `compose.yaml`:
 
 ```yaml
 name: couchbase-training
@@ -312,7 +312,7 @@ volumes:
   couchbase-data:
 ```
 
-Chạy ở thư mục chứa file:
+Run in the directory containing the file:
 
 ```bash
 docker compose up -d
@@ -320,90 +320,90 @@ docker compose ps
 docker compose logs --tail 100 couchbase
 ```
 
-**Compose chỉ tạo container/network/volume.** Bạn vẫn phải khởi tạo cluster bằng Web Console rồi tạo bucket/scope/collection/index. Nếu cần tự động hóa toàn bộ, phải dùng REST/CLI provisioning có cơ chế chờ cluster sẵn sàng, lưu secret an toàn và idempotency.
+**Compose only creates the container/network/volume.** You still need to initialize the cluster via the Web Console and then create the bucket/scope/collection/index. If you need full automation, use REST/CLI provisioning with cluster readiness checks, secure secret handling, and idempotency.
 
-**Chọn một trong hai cách:** Nếu `couchbase-lab` của `docker run` đã chiếm port 8091/8093/11210, dừng nó trước khi chạy Compose. Compose volume có tên gắn với project (thường là `couchbase-training_couchbase-data`); nó **không tự động dùng chung** dữ liệu với `couchbase-lab-data`.
+**Pick one approach:** If `couchbase-lab` from `docker run` already occupies ports 8091/8093/11210, stop it before starting Compose. The Compose volume is named after the project (typically `couchbase-training_couchbase-data`); it **does not automatically share** data with `couchbase-lab-data`.
 
-### Dừng, khởi động lại và dọn dẹp
+### Stopping, Restarting, and Cleaning Up
 
-| Lệnh | Tác động |
+| Command | Effect |
 | --- | --- |
-| `docker stop couchbase-lab` | Dừng container của cách `docker run`, không xóa dữ liệu. |
-| `docker start couchbase-lab` | Chạy lại cùng container, dữ liệu vẫn nằm trong volume. |
-| `docker rm couchbase-lab` | Xóa container đã dừng; **named volume vẫn còn**. |
-| `docker volume ls` | Liệt kê volume hiện tại; thao tác đọc. |
-| `docker volume inspect couchbase-lab-data` | Xác minh thông tin volume đang dùng. |
-| `docker volume rm couchbase-lab-data` | **Xóa dữ liệu trong named volume** khi không còn container tham chiếu. |
-| `docker compose down` | Xóa container/network của Compose; giữ named volume. |
-| `docker compose down -v` | **Xóa cả volume Compose**; mất dữ liệu lab trong volume đó. |
+| `docker stop couchbase-lab` | Stops the `docker run` container without deleting data. |
+| `docker start couchbase-lab` | Starts the same container again; data remains in the volume. |
+| `docker rm couchbase-lab` | Removes the stopped container; **the named volume remains intact**. |
+| `docker volume ls` | Lists existing volumes; read-only operation. |
+| `docker volume inspect couchbase-lab-data` | Inspects details of the volume in use. |
+| `docker volume rm couchbase-lab-data` | **Deletes data in the named volume** once no container references it. |
+| `docker compose down` | Removes Compose containers/networks; keeps the named volume. |
+| `docker compose down -v` | **Also deletes the Compose volume**; lab data in that volume is lost. |
 
-Với bài tập restart, **không** dùng `docker volume rm` hay `docker compose down -v`. Nếu chủ động xóa volume để làm lại từ đầu, cần hiểu cluster, bucket và document sẽ không còn.
+For the restart exercise, **do not** run `docker volume rm` or `docker compose down -v`. If you intentionally delete the volume to start fresh, understand that the cluster setup, bucket, and documents will be gone.
 
-## 7. Xác minh toàn bộ lab
+## 7. Verifying the Entire Lab
 
-| Bước kiểm tra | Cách thực hiện | Kết quả đạt |
+| Check Step | How to Perform | Passing Result |
 | --- | --- | --- |
-| Docker/container | `docker ps` và `docker logs` | Container chạy ổn định, không bị restart liên tục. |
-| Web Console | Mở `http://127.0.0.1:8091` | Cluster đã cấu hình, không còn wizard setup. |
-| Cluster/services | Xem Servers/Cluster Settings | Một node và Data/Query/Index có mặt. |
-| Lưu trữ | Buckets / Scopes & Collections | Có `training.commerce.orders`. |
-| SQL++ | Chạy `EXPLAIN` và `SELECT` mục 4 | Index online và lọc ra `order::1001`. |
-| Client | Chạy Java smoke test mục 5 | Upsert/get/remove thành công bằng tài khoản ứng dụng. |
-| Persistence | Dừng/start lại container | `order::1001` và `order::1002` vẫn tồn tại. |
+| Docker/container | `docker ps` and `docker logs` | Container runs steadily without restarting repeatedly. |
+| Web Console | Open `http://127.0.0.1:8091` | Cluster is configured; setup wizard is gone. |
+| Cluster/services | Check Servers/Cluster Settings | Single node with Data/Query/Index present. |
+| Storage | Buckets / Scopes & Collections | `training.commerce.orders` exists. |
+| SQL++ | Run `EXPLAIN` and `SELECT` from Section 4 | Index is online and filters `order::1001`. |
+| Client | Run the Java smoke test from Section 5 | Upsert/get/remove succeeds using the application account. |
+| Persistence | Stop/start the container | `order::1001` and `order::1002` still exist. |
 
-Để kiểm tra **REST chỉ đọc** sau khi khởi tạo cluster:
+To run a **read-only REST** check after initializing the cluster:
 
 ```bash
-# -u Administrator khiến curl hỏi mật khẩu khi cần.
+# -u Administrator makes curl prompt for the password when needed.
 curl -u Administrator http://127.0.0.1:8091/pools/default
 curl -u Administrator http://127.0.0.1:8091/pools/default/buckets/training/scopes
 ```
 
-Trên **Windows PowerShell 5.1**, dùng `curl.exe` thay `curl` (vì `curl` có thể là alias của `Invoke-WebRequest`). Không chèn mật khẩu thật vào lịch sử lệnh hoặc log chia sẻ. Endpoint REST có thể trả nhiều metadata; hãy chỉ ghi những trường cần cho báo cáo lab.
+On **Windows PowerShell 5.1**, use `curl.exe` instead of `curl` (because `curl` can be an alias for `Invoke-WebRequest`). Never put real passwords in command history or shared logs. REST endpoints can return extensive metadata; record only the fields needed for your lab report.
 
-## 8. Xử lý lỗi thường gặp
+## 8. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng giải quyết |
+| Symptom | Cause to Check | How to Resolve |
 | --- | --- | --- |
-| Docker chỉ có thông tin Client, không có Server | Docker daemon/Desktop chưa khởi động. | Khởi động daemon, kiểm tra lại `docker version`. |
-| `port is already allocated` | Có service/container khác chiếm host port. | Dừng tiến trình cũ hoặc đổi host port và cấu hình client. |
-| Container `Exited` hoặc restart liên tục | Thiếu RAM/disk, cấu hình host hoặc lỗi khởi động. | `docker ps -a`, `docker logs couchbase-lab`, kiểm tra tài nguyên. |
-| Web Console mở nhưng chưa đăng nhập được | Cluster chưa setup hoặc sai admin password. | Hoàn tất Setup New Cluster và xác minh credentials. |
-| Không tạo được bucket | Quota không đủ, replica không phù hợp, backend không hỗ trợ edition. | Dùng giá trị hợp lệ theo UI; lab một node dùng replica = 0. |
-| KV đọc key được nhưng SQL++ báo lỗi index | Chưa bật Query/Index hoặc index chưa online. | Xem services, tạo index theo `status`, chạy `EXPLAIN`. |
-| SDK timeout sau khi bootstrap | Port 11210/8093, Docker NAT, advertised address hoặc service chưa sẵn sàng. | Kiểm tra network, SDK logs và topology; không chỉ tăng timeout. |
-| `AuthenticationFailureException` hoặc 403 | Sai user/password hoặc thiếu RBAC. | Kiểm tra app user và quyền Data Reader/Writer/Query Select. |
-| `CollectionNotFoundException` | Sai `commerce.orders` hoặc manifest chưa cập nhật. | Xác minh tên ba cấp và chờ cập nhật. |
-| Dữ liệu không còn sau khi thay container | Mount khác volume, hoặc đã xóa volume. | `docker volume ls`/`inspect` và mount lại volume đúng. |
-| Durable write/transaction không đạt quorum | Topology lab một node không có replica cần thiết. | Thử nghiệm trên cluster nhiều node/replica đúng yêu cầu. |
+| Docker shows only Client info, no Server | Docker daemon/Desktop is not running. | Start the daemon and re-run `docker version`. |
+| `port is already allocated` | Another service/container occupies the host port. | Stop the conflicting process or change host ports and client configuration. |
+| Container `Exited` or restarts repeatedly | Insufficient RAM/disk, host config, or startup error. | Run `docker ps -a`, `docker logs couchbase-lab`, and check resources. |
+| Web Console opens but login fails | Cluster not yet set up or wrong admin password. | Complete Setup New Cluster and verify credentials. |
+| Cannot create bucket | Insufficient quota, invalid replicas, or backend unsupported by edition. | Use UI-valid values; single-node lab uses replica = 0. |
+| KV reads keys fine, but SQL++ throws index error | Query/Index not enabled or index not yet online. | Check services, create index on `status`, run `EXPLAIN`. |
+| SDK times out after bootstrap | Ports 11210/8093, Docker NAT, advertised address, or service not ready. | Check network, SDK logs, and topology; do not merely raise timeouts. |
+| `AuthenticationFailureException` or 403 | Wrong username/password or missing RBAC permissions. | Check app user and Data Reader/Writer/Query Select roles. |
+| `CollectionNotFoundException` | Wrong `commerce.orders` name or manifest not yet propagated. | Verify three-part name and wait for update. |
+| Data missing after replacing container | Mounted a different volume or deleted the volume. | Run `docker volume ls`/`inspect` and remount the right volume. |
+| Durable write/transaction fails quorum | Single-node lab topology lacks required replicas. | Test on a multi-node/multi-replica cluster meeting requirements. |
 
-**Hai cách hiểu sai phổ biến:** (1) `docker ps` báo `Up` không đồng nghĩa SQL++/index đã sẵn sàng; (2) mở được Web Console tại 8091 không đồng nghĩa SDK có thể đến đúng Data/Query endpoint. Khi lỗi xảy ra, xác định rõ nó thuộc **Docker, cluster setup, service/index, RBAC, mạng hay phiên bản SDK/Server** trước khi chỉnh dependency Spring Boot.
+**Two common misconceptions:** (1) `docker ps` showing `Up` does not mean SQL++/indexes are ready; (2) opening the Web Console at 8091 does not mean the SDK can reach Data/Query endpoints. When an error occurs, pinpoint whether it belongs to **Docker, cluster setup, services/indexes, RBAC, networking, or SDK/Server versions** before modifying Spring Boot dependencies.
 
-## 9. Bài tập tự thực hành
+## 9. Practice Exercises
 
-**Bài tập A — Dữ liệu có tồn tại sau restart?** Tạo hai document bằng `UPSERT`, query thấy chúng. Dùng `docker stop couchbase-lab` và `docker start couchbase-lab`; chờ Server warm up và query lại. **Đáp án kỳ vọng:** hai document vẫn còn vì named volume giữ dữ liệu.
+**Exercise A — Does data survive a restart?** Insert two documents using `UPSERT` and query them. Run `docker stop couchbase-lab` and `docker start couchbase-lab`; wait for the Server to warm up and query again. **Expected answer:** both documents remain because the named volume preserves data.
 
-**Bài tập B — KV khác SQL++ như thế nào?** Dùng SDK `collection.get("order::1001")`, sau đó thử `SELECT ... WHERE status = "NEW"`. Giải thích vì sao query theo thuộc tính cần index mà KV get theo key không cần. **Đáp án:** thao tác KV và Query Service sử dụng đường thực thi khác nhau.
+**Exercise B — How does KV differ from SQL++?** Use the SDK's `collection.get("order::1001")`, then run `SELECT ... WHERE status = "NEW"`. Explain why querying by attribute requires an index while KV `get` by key does not. **Answer:** KV operations and the Query Service use different execution paths.
 
-**Bài tập C — TTL và CAS.** Tạo một document `session::001` trong collection `sessions` (nếu đã tạo), ghi kèm `upsertOptions().expiry(Duration.ofSeconds(60))` rồi thử đọc sau thời điểm hết hạn. Ở `orders`, lấy CAS của document, để một luồng khác cập nhật key rồi thử `replace` bằng CAS cũ. **Đáp án kỳ vọng:** document hết hạn và CAS cũ bị từ chối; đó là hành vi KV, không phải bằng chứng về transaction nhiều document.
+**Exercise C — TTL and CAS.** Create a `session::001` document in the `sessions` collection (if created) with `upsertOptions().expiry(Duration.ofSeconds(60))`, then try reading it after expiration. In `orders`, read a document's CAS, update the key from another thread, and try `replace` with the old CAS. **Expected answer:** the document expires and the stale CAS is rejected; that is KV behavior, not evidence of multi-document transactions.
 
-**Bài tập D — Lab có Web Console nhưng repository query lỗi.** Liệt kê điều kiện cần kiểm tra. **Đáp án gợi ý:** Data/Query/Index đã bật; bucket/scope/collection đúng tên; user có Query Select; index online; mapping của entity đúng collection; Spring Boot starter/BOM và Couchbase Java SDK tương thích với Server; Docker ports/topology truy cập được.
+**Exercise D — Lab has Web Console working, yet repository queries fail.** List the conditions to check. **Suggested answer:** Data/Query/Index enabled; bucket/scope/collection names match; user has Query Select; index is online; entity mapping targets the right collection; Spring Boot starter/BOM and Couchbase Java SDK are compatible with the Server; Docker ports/topology are reachable.
 
-## 10. Checklist trước khi chuyển sang bài Spring Data
+## 10. Checklist Before Moving to the Spring Data Lessons
 
-- [ ] Docker daemon hoạt động, có đủ RAM/disk.
-- [ ] Image/tag cụ thể, port chỉ publish về `127.0.0.1`.
-- [ ] Named volume mount đúng `/opt/couchbase/var`.
-- [ ] Cluster một node khởi tạo thành công, có Data + Query + Index.
-- [ ] Bucket `training`, scope `commerce` và collection `orders` tồn tại.
-- [ ] Có hai document mẫu và chỉ mục `idx_orders_status` online.
-- [ ] Query SQL++ theo `status` và `EXPLAIN` chạy được.
-- [ ] Đã tạo app user có quyền cần thiết, truyền secret qua biến môi trường.
-- [ ] Spring Boot kết nối và KV smoke test upsert/get/remove thành công.
-- [ ] Đã thử restart và hiểu lệnh nào giữ, lệnh nào xóa dữ liệu.
-- [ ] Đã ghi nhận rằng bài durability/transactions/failover đòi hỏi topology tương ứng, không lấy một-node lab làm bằng chứng production.
+- [ ] Docker daemon is running with enough RAM/disk.
+- [ ] Specific image/tag is used, and ports are published only to `127.0.0.1`.
+- [ ] Named volume is mounted at `/opt/couchbase/var`.
+- [ ] Single-node cluster initialized successfully with Data + Query + Index.
+- [ ] Bucket `training`, scope `commerce`, and collection `orders` exist.
+- [ ] Two sample documents exist and index `idx_orders_status` is online.
+- [ ] SQL++ query filtering on `status` and `EXPLAIN` work.
+- [ ] Created an app user with required permissions, passing secrets via environment variables.
+- [ ] Spring Boot connects and the KV smoke test (upsert/get/remove) succeeds.
+- [ ] Tested container restart and understand which commands keep vs. delete data.
+- [ ] Noted that durability/transactions/failover lessons require matching topology, and never treat a single-node lab as production proof.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 1. [Couchbase Server — Install with Docker](https://docs.couchbase.com/server/current/install/getting-started-docker.html).
 2. [Docker Hub — couchbase/server tags](https://hub.docker.com/r/couchbase/server/tags).
@@ -414,6 +414,6 @@ Trên **Windows PowerShell 5.1**, dùng `curl.exe` thay `curl` (vì `curl` có t
 7. [Couchbase Server — Query Data with SQL++](https://docs.couchbase.com/server/current/n1ql/query.html).
 8. [Spring Boot — Working with NoSQL/Couchbase](https://docs.spring.io/spring-boot/reference/data/nosql.html).
 9. [Couchbase Java SDK — Compatibility](https://docs.couchbase.com/java-sdk/current/project-docs/compatibility.html).
-10. [Docker — Volumes](https://docs.docker.com/engine/storage/volumes/) và [Docker Compose](https://docs.docker.com/compose/).
+10. [Docker — Volumes](https://docs.docker.com/engine/storage/volumes/) and [Docker Compose](https://docs.docker.com/compose/).
 
-**Kết quả cần đạt:** một Couchbase Server cục bộ chạy trong Docker, dữ liệu giữ trong named volume, có bucket/scope/collection và chỉ mục SQL++ thực tế, cùng kết nối KV kiểm chứng từ Spring Boot. Khi nền tảng này đã chạy ổn định, có thể tập trung học repository, `CouchbaseTemplate`, mapping, truy vấn và reactive; các tính năng phụ thuộc durability/HA cần thêm môi trường thử nghiệm đủ node/replica.
+**Target outcome:** a local Couchbase Server running in Docker with data persisted in a named volume, a real bucket/scope/collection and SQL++ index, and verified KV connectivity from Spring Boot. Once this foundation runs reliably, you can focus on learning repositories, `CouchbaseTemplate`, mapping, queries, and reactive APIs; features relying on durability/HA require an additional test environment with sufficient nodes and replicas.

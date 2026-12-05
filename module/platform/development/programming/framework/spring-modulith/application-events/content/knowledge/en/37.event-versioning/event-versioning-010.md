@@ -1,96 +1,96 @@
-# Kế hoạch bỏ version cũ
+# Old Version Deprecation Plan
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module giao tiếp qua hợp đồng nghiệp vụ ổn định. Khi hợp đồng thay đổi, producer và consumer có thể được triển khai ở những thời điểm khác nhau; message cũ còn nằm trong broker, retry queue, dead-letter queue hoặc kho lưu trữ để replay. Vì vậy, phát hành version mới chưa có nghĩa version cũ có thể bị xóa ngay.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events enable modules to communicate through stable business contracts. When a contract changes, producers and consumers may be deployed at different times; old messages can still reside in brokers, retry queues, dead-letter queues, or replay archives. Therefore, releasing a new version does not mean the old version can be deleted immediately.
 
-**Kế hoạch bỏ version cũ** xác định cách chuyển producer và consumer sang hợp đồng mới, đo mức sử dụng version cũ, xử lý message tồn đọng và chỉ loại bỏ code/schema cũ khi mọi đường giao nhận và phục hồi đã an toàn. Mục tiêu là ngừng phát version cũ mà không làm mất event, làm hỏng consumer đang chạy hoặc khiến lịch sử không thể replay.
+An **old version deprecation plan** defines how producers and consumers transition to the new contract, measures usage of the old version, handles remaining backlog messages, and removes legacy code/schemas only when every delivery and recovery path is safe. The goal is to stop emitting the old version without losing events, breaking running consumers, or rendering history un-replayable.
 
-## 1. Phân biệt event schema version và aggregate version
+## 1. Distinguishing Event Schema Version and Aggregate Version
 
-Hai loại version thường xuất hiện trong event-driven system nhưng giải quyết hai vấn đề khác nhau.
+Two types of versions frequently appear in event-driven systems yet solve different problems.
 
-| Version | Ý nghĩa | Ví dụ |
+| Version | Meaning | Example |
 |---|---|---|
-| Event schema version | Phiên bản cấu trúc và quy ước payload của hợp đồng event | OrderConfirmed v1 → v2 |
-| Aggregate version | Phiên bản trạng thái của một aggregate sau mỗi thay đổi nghiệp vụ | Order 123 ở version 17 |
+| Event schema version | Structural version and payload convention of the event contract | OrderConfirmed v1 → v2 |
+| Aggregate version | State version of an aggregate after each business change | Order 123 at version 17 |
 
-Schema version thay đổi khi cấu trúc hoặc cách diễn giải payload thay đổi. Aggregate version tăng khi trạng thái của một đơn hàng, tài khoản hoặc aggregate cụ thể thay đổi.
+The schema version changes when payload structure or interpretation changes. The aggregate version increments when the state of a specific order, account, or aggregate changes.
 
-Không dùng aggregate version để xác định schema version. Một event schema v2 có thể mang aggregate version 17; một event schema v1 khác cũng có thể mang aggregate version 17. Consumer cần biết cả hai nếu phải xử lý tương thích schema và thứ tự cập nhật domain.
+Never use aggregate version to identify schema version. An event of schema v2 can carry aggregate version 17; another event of schema v1 can also carry aggregate version 17. Consumers need to know both if they must handle schema compatibility and domain update ordering.
 
-## 2. Khi nào cần bỏ version cũ?
+## 2. When Should an Old Version Be Retired?
 
-Một version cũ có thể cần được loại bỏ khi:
+An old version can be considered for removal when:
 
-- Producer đã chuyển sang schema mới.
-- Tất cả consumer đã hỗ trợ schema mới.
-- Không còn consumer hợp lệ cần đọc schema cũ.
-- Các message cũ trong queue, retry và DLQ đã được xử lý hoặc có kế hoạch lưu trữ/replay.
-- Hợp đồng cũ không còn được dùng cho tích hợp mới.
-- Việc duy trì hai parser hoặc hai nhánh xử lý tạo chi phí và rủi ro không cần thiết.
-- Chính sách bảo mật hoặc dữ liệu yêu cầu loại bỏ field cũ.
+- Producers have switched to the new schema.
+- All consumers support the new schema.
+- No valid consumer still needs to read the old schema.
+- Old messages in queues, retries, and DLQs have been processed or covered by an archive/replay plan.
+- The old contract is no longer used for new integrations.
+- Maintaining two parsers or two processing branches incurs unnecessary cost and risk.
+- Security or data governance policies require removing old fields.
 
-Không nên bỏ version chỉ vì producer mới đã được deploy. Consumer có thể vẫn chạy phiên bản cũ, message cũ có thể đến muộn hoặc operator có thể replay dữ liệu lịch sử sau nhiều ngày.
+Do not retire a version merely because a new producer has deployed. Consumers may still be running older versions, stale messages may arrive late, or operators may replay historical data days later.
 
-Cần phân biệt ba mốc:
+Distinguish three milestones:
 
-1. **Deprecated:** công bố version cũ sắp ngừng hỗ trợ và cấm tích hợp mới.
-2. **Retired for production:** producer không còn phát version cũ và consumer không còn nhận nó trong luồng vận hành thường ngày.
-3. **Removed:** xóa parser, class, schema hoặc adapter cũ sau khi hết thời hạn phục hồi và replay được cam kết.
+1. **Deprecated:** announce that the old version will stop being supported and forbid new integrations.
+2. **Retired for production:** producers no longer emit the old version and consumers no longer receive it in normal operations.
+3. **Removed:** delete old parsers, classes, schemas, or adapters after committed recovery and replay windows expire.
 
-Ba mốc này có thể cách nhau đáng kể.
+These three milestones can be spaced significantly apart.
 
-## 3. Lập inventory trước khi thay đổi
+## 3. Building an Inventory Before Making Changes
 
-Bước đầu tiên là xác định toàn bộ producer, consumer và nơi lưu message của version cũ. Không thể lên lịch bỏ version nếu chưa biết ai còn sử dụng nó.
+The first step is identifying every producer, consumer, and storage location holding messages of the old version. You cannot schedule version removal without knowing who still uses it.
 
-Inventory nên ghi:
+The inventory should record:
 
-| Thành phần | Cần xác định |
+| Component | What to Identify |
 |---|---|
-| Producer | Module/service phát event, phiên bản ứng dụng và thời điểm dự kiến chuyển đổi |
-| Consumer | Module/service nhận event, owner và khả năng đọc schema |
-| Event contract | Event type, schema version, field bắt buộc/tùy chọn và semantics |
-| Transport | Application event nội bộ, RabbitMQ, Kafka hoặc adapter khác |
-| Queue/topic | Message đang chờ, retention và chính sách redelivery |
-| Retry/DLQ | Message lỗi còn giữ version cũ trong bao lâu |
-| Event archive | Lịch sử được lưu và thời gian có thể replay |
-| Schema Registry | Subject, compatibility policy và version đang được tham chiếu |
-| Publication Registry | Publication nội bộ chưa hoàn tất có thể cần deserialize hoặc resubmit |
-| Replay tooling | Job, script hoặc operator có thể phát lại event cũ |
+| Producer | Module/service emitting the event, application version, and target migration date |
+| Consumer | Module/service receiving the event, owner, and schema reading capability |
+| Event contract | Event type, schema version, required/optional fields, and semantics |
+| Transport | Internal application event, RabbitMQ, Kafka, or other adapters |
+| Queue/topic | Pending messages, retention, and redelivery policy |
+| Retry/DLQ | How long failed messages still retain the old version |
+| Event archive | Persisted history and replayable timeframe |
+| Schema Registry | Subject, compatibility policy, and referenced versions |
+| Publication Registry | Incomplete internal publications that may need deserialization or resubmission |
+| Replay tooling | Jobs, scripts, or operators capable of re-emitting old events |
 
-Mỗi thành phần phải có owner chịu trách nhiệm xác nhận readiness. Không dựa vào việc tìm kiếm tên class trong một repository duy nhất nếu event đã được externalize sang hệ thống khác hoặc có consumer do nhóm khác vận hành.
+Every component must have an owner accountable for confirming readiness. Do not rely on searching class names in a single repository if events are externalized to other systems or have consumers operated by other teams.
 
-## 4. Xác định phạm vi tương thích
+## 4. Defining Compatibility Scope
 
-Trước khi bỏ v1, hãy phân loại thay đổi giữa v1 và v2.
+Before retiring v1, classify the changes between v1 and v2.
 
-| Thay đổi | Khả năng tương thích thường gặp | Hướng xử lý |
+| Change | Typical Compatibility | Approach |
 |---|---|---|
-| Thêm field optional có default rõ | Consumer cũ thường có thể bỏ qua | Kiểm tra serializer và compatibility rule |
-| Thêm enum value | Có thể làm consumer cũ lỗi nếu enum parser strict | Cập nhật consumer trước khi producer gửi giá trị mới |
-| Thêm field bắt buộc | Consumer cũ có thể không hiểu hoặc không có dữ liệu | Dùng rollout có giai đoạn hoặc schema mới |
-| Đổi tên/xóa field | Thường phá backward compatibility | Duy trì alias/adapter hoặc phát version mới |
-| Đổi kiểu dữ liệu | Có thể phá parser và semantics | Dùng version mới và chuyển đổi có kiểm soát |
-| Đổi ý nghĩa nghiệp vụ | Không chỉ là thay đổi cấu trúc | Cân nhắc event type mới |
-| Đổi đơn vị/format | Parser có thể thành công nhưng hiểu sai dữ liệu | Định nghĩa contract mới và chuyển đổi tường minh |
+| Adding optional field with clear default | Old consumers can usually ignore it | Check serializer and compatibility rules |
+| Adding enum value | Can break old consumers if enum parser is strict | Update consumers before producers send the new value |
+| Adding required field | Old consumers may lack understanding or data | Use phased rollout or a new schema |
+| Renaming/removing field | Usually breaks backward compatibility | Keep alias/adapter or emit a new version |
+| Changing data type | Can break parsers and semantics | Use a new version and controlled conversion |
+| Changing business meaning | Not merely a structural change | Consider a new event type |
+| Changing units/format | Parser may succeed yet misinterpret data | Define a new contract and explicit conversion |
 
-Một thay đổi có thể tương thích ở mức cú pháp nhưng không tương thích về nghiệp vụ. Ví dụ field `amount` vẫn là số thập phân nhưng chuyển từ đơn vị đồng sang đơn vị nghìn đồng. Consumer cũ vẫn deserialize thành công nhưng tạo kết quả sai. Hợp đồng phải mô tả cả semantics, đơn vị, timezone, nullability và quy tắc diễn giải.
+A change can be syntactically compatible yet semantically incompatible. For example, `amount` remains a decimal number while shifting from VND units to thousands of VND. Old consumers still deserialize cleanly yet produce wrong outcomes. Contracts must document semantics, units, timezones, nullability, and interpretation rules.
 
-## 5. Chọn chiến lược chuyển đổi
+## 5. Choosing a Migration Strategy
 
-Có ba chiến lược phổ biến. Chọn theo khả năng triển khai producer/consumer và yêu cầu vận hành.
+There are three common strategies. Choose according to producer/consumer deployment capabilities and operational needs.
 
-**Consumer-first:** triển khai consumer hiểu cả v1 và v2 trước; sau đó chuyển producer sang v2. Đây thường là chiến lược đơn giản khi consumer có thể cập nhật độc lập và producer chưa phát v2.
+**Consumer-first:** deploy consumers that understand both v1 and v2 first; then switch producers to v2. This is usually the simplest strategy when consumers can update independently and producers are not yet emitting v2.
 
-**Adapter/upcaster:** giữ format cũ ở biên nhận, chuyển đổi v1 sang mô hình nội bộ chuẩn rồi xử lý bằng cùng một logic nghiệp vụ. Cách này giảm việc nhân đôi logic consumer, đặc biệt khi có nhiều version lịch sử.
+**Adapter/upcaster:** keep the old format at the ingestion boundary, convert v1 into a canonical internal model, and process everything through the same business logic. This reduces duplicated consumer logic, especially when multiple historical versions exist.
 
-**Dual publish có kiểm soát:** producer phát cả v1 và v2 trong giai đoạn chuyển tiếp khi có consumer chưa thể nâng cấp đồng thời. Cách này làm tăng số message và nguy cơ cùng một tác vụ bị thực hiện hai lần. Chỉ dùng khi có định danh business operation ổn định, consumer deduplicate được và có kế hoạch dừng một nhánh rõ ràng.
+**Controlled dual-publish:** producers emit both v1 and v2 during a transition period when some consumers cannot upgrade concurrently. This increases message volume and the risk of executing the same action twice. Use it only with a stable business operation ID, consumer deduplication, and an explicit shutdown plan for one branch.
 
-Không dùng dual publish theo mặc định. Nếu có thể nâng cấp consumer trước rồi chuyển producer một lần, quy trình thường dễ quan sát và ít rủi ro hơn.
+Do not use dual-publish by default. If you can upgrade consumers first and switch producers once, the workflow is usually easier to observe and carries lower risk.
 
-## 6. Kế hoạch expand-contract
+## 6. Expand-Contract Plan
 
-Mẫu expand-contract chia thay đổi thành hai giai đoạn lớn: mở rộng khả năng tương thích trước, sau đó thu hẹp và loại bỏ version cũ.
+The expand-contract pattern splits the change into two major phases: expanding compatibility first, then contracting and removing the old version.
 
 ~~~mermaid
 flowchart TD
@@ -105,33 +105,33 @@ flowchart TD
     H --> I[Archive or retire old schema]
 ~~~
 
-Các nguyên tắc:
+Principles:
 
-- Consumer mới phải được deploy trước khi producer bắt đầu gửi format mới.
-- Trong giai đoạn chuyển tiếp, consumer có thể đọc cả hai version nhưng chuyển về một mô hình nội bộ thống nhất.
-- Producer chỉ đổi sang v2 sau khi consumer readiness được xác nhận.
-- Version cũ tiếp tục được giữ cho message tồn đọng và replay trong thời gian đã cam kết.
-- Chỉ xóa nhánh v1 khi có số liệu chứng minh không còn traffic và không còn nhu cầu phục hồi.
+- New consumers must be deployed before producers begin sending the new format.
+- During the transition period, consumers read both versions while mapping them into a unified internal model.
+- Producers switch to v2 only after consumer readiness is confirmed.
+- The old version remains supported for backlogged messages and replays throughout the committed window.
+- Delete v1 branches only when metrics prove zero live traffic and no remaining recovery need.
 
-## 7. Giai đoạn 0 — Đóng băng và công bố kế hoạch
+## 7. Phase 0 — Freeze and Announce the Plan
 
-Trước rollout:
+Before rollout:
 
-1. Ghi rõ event type và version đang bị deprecate.
-2. Xác định version thay thế và ngày dự kiến ngừng phát.
-3. Chỉ định owner cho producer, từng consumer, broker topic/queue và schema.
-4. Thông báo cho nhóm tích hợp và người vận hành.
-5. Ngừng cho phép consumer mới tích hợp với v1.
-6. Ghi nhận baseline số lượng v1 event, consumer lag, retry và DLQ.
-7. Định nghĩa tiêu chí dừng rollout và rollback.
+1. Clearly document the event type and version being deprecated.
+2. Specify the replacement version and target stop-publish date.
+3. Assign owners for producers, each consumer, broker topics/queues, and schemas.
+4. Notify integration teams and operators.
+5. Disallow new consumers from integrating with v1.
+6. Record baseline metrics for v1 event counts, consumer lag, retries, and DLQs.
+7. Define rollout abort and rollback criteria.
 
-Thông báo deprecation cần nêu ngày bắt đầu ngừng phát, thời hạn consumer phải chuyển đổi, ngày dự kiến ngừng nhận và ngày xóa hỗ trợ. Nếu chưa thể cam kết ngày xóa vì còn phụ thuộc retention hoặc replay, hãy ghi rõ điều kiện thay thế cho ngày cố định.
+The deprecation notice must state the stop-publishing date, consumer migration deadline, stop-receiving date, and support-removal date. If an exact removal date cannot yet be committed due to retention or replay dependencies, state explicit conditions in place of a fixed date.
 
-## 8. Giai đoạn 1 — Phát hành consumer tương thích
+## 8. Phase 1 — Release Compatible Consumers
 
-Consumer cần hiểu v1 và v2 trước khi producer gửi v2. Có thể thực hiện việc này bằng parser theo schema version, adapter hoặc upcaster.
+Consumers must understand v1 and v2 before producers send v2. This can be achieved via schema-versioned parsers, adapters, or upcasters.
 
-Ví dụ mô hình nội bộ:
+Internal model example:
 
 ~~~java
 record OrderConfirmedV1(
@@ -154,285 +154,285 @@ record CanonicalOrderConfirmed(
 ) {}
 ~~~
 
-Ví dụ trên minh họa hai kiểu payload và mô hình nội bộ. Trong code thực tế, có thể dùng mapper riêng để chuyển cả hai version thành command hoặc value object thống nhất. Không nhất thiết phải để domain model phụ thuộc vào class DTO của transport.
+This example illustrates two payload types and an internal model. In production code, dedicated mappers can translate both versions into a unified command or value object. Avoid letting the domain model depend on transport DTO classes.
 
-Trước khi bật v2, kiểm tra:
+Before enabling v2, verify:
 
-- Consumer deserialize được v1 và v2.
-- Field mới có default hoặc quy tắc xử lý rõ.
-- Enum hoặc discriminator chưa biết được xử lý theo policy.
-- Event ID và business operation ID được giữ ổn định.
-- Logic nghiệp vụ không chạy hai lần khi message được gửi lại.
-- Consumer có thể quan sát số message theo version.
-- Test có fixture đại diện cho payload lịch sử.
+- Consumers deserialize both v1 and v2.
+- New fields have explicit defaults or handling rules.
+- Unknown enums or discriminators are handled per policy.
+- Event IDs and business operation IDs stay stable.
+- Business logic does not execute twice upon redelivery.
+- Consumers emit observable message counts by version.
+- Tests include fixtures representing historical payloads.
 
-## 9. Giai đoạn 2 — Kiểm tra readiness của consumer
+## 9. Phase 2 — Verify Consumer Readiness
 
-Không chỉ dựa vào trạng thái deploy thành công. Mỗi consumer cần cung cấp bằng chứng rằng phiên bản mới đã sẵn sàng.
+Do not rely solely on a successful deployment status. Every consumer must provide evidence that the new version is ready.
 
-Readiness có thể bao gồm:
+Readiness checks can include:
 
-- Tất cả instance đang chạy phiên bản hỗ trợ v2.
-- Consumer group/queue đã hoạt động ổn định.
-- Contract test với payload v2 thành công.
-- Không còn lỗi deserialize v1/v2.
-- Retry và DLQ không tăng bất thường.
-- Consumer xử lý được field mới và giá trị enum mới.
-- Metrics phân biệt được v1 và v2.
-- Rollback image/config vẫn có thể đọc dữ liệu đang được phát.
+- All instances are running a version supporting v2.
+- Consumer groups/queues are operating stably.
+- Contract tests with v2 payloads succeed.
+- Zero v1/v2 deserialization errors remain.
+- Retries and DLQs show no abnormal spikes.
+- Consumers handle new fields and new enum values accurately.
+- Metrics distinguish between v1 and v2.
+- Rollback images/configs can still read currently emitted data.
 
-Nếu có consumer do hệ thống ngoài tổ chức quản lý, cần xác nhận readiness từ owner của họ. Không coi việc gửi email thông báo là bằng chứng consumer đã nâng cấp.
+If external-organization consumers exist, obtain readiness confirmation from their owners. Never treat sending a notification email as proof that a consumer has upgraded.
 
-## 10. Giai đoạn 3 — Chuyển producer sang v2
+## 10. Phase 3 — Switch Producers to v2
 
-Sau khi consumer readiness đạt yêu cầu, chuyển producer sang v2 theo từng producer hoặc từng nhóm tenant nếu có thể.
+Once consumer readiness satisfies requirements, switch producers to v2 per producer or per tenant group where feasible.
 
-Producer nên có một điểm chuyển đổi rõ ràng:
-- Chọn schema version theo cấu hình đã được phê duyệt.
-- Tạo payload v2 từ domain data.
-- Giữ event ID, correlation ID và causation ID theo cùng semantics.
-- Không thay đổi business meaning trong lúc chỉ nâng schema.
-- Ghi metric số event phát theo version.
-- Có khả năng rollback về v1 trong thời gian consumer vẫn hỗ trợ v1.
+Producers should have a clean switch point:
+- Select schema version from approved configuration.
+- Construct v2 payloads from domain data.
+- Preserve event ID, correlation ID, and causation ID semantics.
+- Do not change business meaning while merely bumping the schema.
+- Emit metrics counting published events by version.
+- Maintain rollback capability to v1 while consumers still support v1.
 
-Nếu nhiều instance producer chạy song song, cần bảo đảm chúng không phát hai version không chủ ý trong cùng giai đoạn. Cấu hình rollout phải được quản lý tập trung hoặc có cơ chế version selection nhất quán.
+If multiple producer instances run concurrently, ensure they do not unintentionally emit two versions during the same phase. Rollout configuration must be centrally managed or use consistent version selection.
 
-Không thay đổi schema bằng cách sửa class cũ trong khi message cũ vẫn tồn tại mà không có chiến lược deserialize. Khi persisted publication, queue hoặc archive còn chứa payload v1, code mới cần tiếp tục hiểu payload đó hoặc chuyển đổi nó trước khi bỏ parser cũ.
+Never change a schema by mutating the old class while old messages still exist without a deserialization strategy. While persisted publications, queues, or archives still hold v1 payloads, new code must continue understanding those payloads or convert them before removing legacy parsers.
 
-## 11. Có nên dual publish v1 và v2?
+## 11. Should You Dual-Publish v1 and v2?
 
-Dual publish có thể giúp consumer nâng cấp theo tiến độ riêng, nhưng cần đánh giá kỹ tác dụng phụ.
+Dual-publishing can let consumers upgrade on their own schedules, yet its side effects must be evaluated carefully.
 
-Nếu một producer phát hai message đại diện cho cùng một nghiệp vụ:
-- Hai message có thể đến khác thứ tự.
-- Một consumer có thể nhận cả hai và xử lý hai lần.
-- Retry một version có thể xảy ra sau khi version kia đã hoàn tất.
-- Metrics event count tăng gấp đôi nếu không phân biệt logical event với physical message.
-- Việc rollback hoặc replay phức tạp hơn.
+When a producer emits two messages representing the same business event:
+- The two messages may arrive out of order.
+- A single consumer may receive both and process them twice.
+- A retry of one version may execute after the other version already completed.
+- Event count metrics double unless logical events are distinguished from physical messages.
+- Rollback and replay become more complex.
 
-Nếu buộc phải dual publish:
+If dual-publishing is unavoidable:
 
-1. Dùng business operation ID hoặc logical event ID chung để nhận diện cùng một sự thật nghiệp vụ.
-2. Xác định consumer nào đọc version nào.
-3. Consumer deduplicate xuyên version, không chỉ theo message ID khác nhau.
-4. Không cho hai nhánh cùng thực hiện side effect không idempotent.
-5. Theo dõi riêng số logical event và số message vật lý.
-6. Đặt ngày dừng dual publish và owner xác nhận.
+1. Share a business operation ID or logical event ID identifying the same business fact.
+2. Define which consumers read which version.
+3. Deduplicate across versions at the consumer, not solely by distinct message IDs.
+4. Prevent both branches from executing non-idempotent side effects.
+5. Track logical event counts separately from physical message counts.
+6. Set a dual-publish stop date with owner sign-off.
 
-Một lựa chọn khác là giữ một canonical domain event nội bộ rồi dùng adapter ở biên để chuyển thành schema v1 hoặc v2 cho từng destination. Cách này có thể tránh làm domain code phụ thuộc vào format vận chuyển, nhưng vẫn phải bảo vệ idempotency ở consumer.
+Another option is keeping one canonical internal domain event and using boundary adapters to translate it into schema v1 or v2 per destination. This keeps domain code free of transport format dependencies, though consumer idempotency must still be enforced.
 
-## 12. Giai đoạn 4 — Theo dõi traffic version cũ
+## 12. Phase 4 — Monitor Old Version Traffic
 
-Sau khi producer chuyển sang v2, chưa xóa v1 ngay. Theo dõi số message v1 theo producer, consumer và destination.
+After producers switch to v2, do not delete v1 immediately. Track v1 message counts by producer, consumer, and destination.
 
-Các metric hữu ích:
+Useful metrics:
 
-| Metric | Câu hỏi cần trả lời |
+| Metric | Question to Answer |
 |---|---|
-| Published count by schema version | Producer còn phát v1 không? |
-| Consumed count by schema version | Consumer còn nhận v1 không? |
-| Incomplete publication by event type/version | Listener nội bộ còn publication v1 chưa hoàn tất không? |
-| Oldest v1 message age | Message v1 cũ nhất đã chờ bao lâu? |
-| Retry/DLQ count by version | Có message v1 lỗi cần xử lý không? |
-| Replay count by version | Có job hoặc operator còn replay v1 không? |
-| Consumer error rate by version | Parser hoặc upcaster có lỗi không? |
+| Published count by schema version | Are producers still emitting v1? |
+| Consumed count by schema version | Are consumers still receiving v1? |
+| Incomplete publication by event type/version | Do internal listeners still have incomplete v1 publications? |
+| Oldest v1 message age | How long has the oldest v1 message been waiting? |
+| Retry/DLQ count by version | Are there failed v1 messages requiring handling? |
+| Replay count by version | Are jobs or operators still replaying v1? |
+| Consumer error rate by version | Are parsers or upcasters failing? |
 
-Không dùng schema version làm metric tag nếu tập version hoặc event type có cardinality không kiểm soát. Với một số lượng version hữu hạn, tag có thể phù hợp; event ID và business ID nên nằm trong log/trace thay vì metric label.
+Do not use schema version as a metric tag if the version or event type set has unbounded cardinality. With a finite set of versions, tagging can be appropriate; event IDs and business IDs belong in logs/traces rather than metric labels.
 
-Đặt cảnh báo nếu producer tiếp tục phát v1 sau thời điểm ngừng phát, hoặc nếu v1 message vẫn đến sau khi dự kiến đã drain.
+Set alerts if a producer continues emitting v1 after the stop-publish deadline, or if v1 messages still arrive after expected drain completion.
 
-## 13. Xác định thời gian drain và replay window
+## 13. Determining Drain Duration and the Replay Window
 
-Một message có thể còn tồn tại sau khi producer ngừng phát vì queue backlog, retry delay, DLQ retention hoặc archive policy. Do đó, cần tính thời gian drain dựa trên toàn bộ đường đi.
+Messages can survive after producers stop emitting them due to queue backlogs, retry delays, DLQ retention, or archive policies. Calculate drain time across the entire pipeline.
 
-Thời gian giữ v1 cần tính đến:
+The v1 retention duration must account for:
 
 - Queue/topic retention.
-- Consumer lag tối đa.
-- Retry policy và exponential backoff.
+- Maximum consumer lag.
+- Retry policies and exponential backoff.
 - Dead-letter retention.
-- Lịch xử lý thủ công.
-- Event archive và replay window.
-- Backup restore có thể đưa message cũ trở lại.
-- Publication nội bộ chưa hoàn tất có thể được resubmit.
-- Thời gian deploy và rollback các instance.
+- Manual processing schedules.
+- Event archives and replay windows.
+- Backup restores that might reintroduce old messages.
+- Incomplete internal publications eligible for resubmission.
+- Deployment and rollback windows across instances.
 
-Ví dụ, nếu message có thể nằm trong DLQ 14 ngày và operator được phép replay trong 30 ngày, xóa parser v1 sau 7 ngày không an toàn. Hỗ trợ v1 phải tồn tại ít nhất đến khi hết replay window hoặc có một bước chuyển đổi/archive được kiểm soát.
+For example, if messages can stay in a DLQ for 14 days and operators may replay for 30 days, removing the v1 parser after 7 days is unsafe. Support for v1 must persist at least until the replay window ends or a controlled migration/archive conversion exists.
 
-Với event lưu trữ dài hạn, có thể ngừng v1 trong luồng live nhưng vẫn giữ upcaster để đọc lịch sử. Retire khỏi production và xóa hoàn toàn khả năng đọc lịch sử là hai quyết định riêng.
+For long-term archived events, you can retire v1 from live streams while retaining an upcaster to read history. Retiring from production and removing historical read capability entirely are two separate decisions.
 
-## 14. Xử lý retry queue, DLQ và message tồn đọng
+## 14. Handling Retry Queues, DLQs, and Backlogged Messages
 
-Trước khi bỏ consumer v1, kiểm tra mọi nơi có thể giữ message cũ:
+Before removing v1 consumer support, inspect every location that could hold old messages:
 
-- Queue chính hoặc partition/topic chưa được consumer đọc.
-- Retry queue với TTL hoặc backoff.
-- Dead-letter exchange/queue.
-- Message parking lot hoặc quarantine.
-- Broker backup và snapshot.
-- Event archive hoặc object storage.
-- Công cụ replay của operator.
+- Main queues or partitions/topics not yet read by consumers.
+- Retry queues with TTLs or backoffs.
+- Dead-letter exchanges/queues.
+- Message parking lots or quarantines.
+- Broker backups and snapshots.
+- Event archives or object storage.
+- Operator replay tooling.
 
-Với mỗi nơi, chọn một phương án:
-- Drain bằng consumer còn hỗ trợ v1.
-- Chuyển đổi message sang v2 bằng migration job có audit.
-- Lưu archive và giữ upcaster cho replay.
-- Loại bỏ message chỉ khi owner nghiệp vụ xác nhận nó hết giá trị và chính sách retention cho phép.
+For each location, pick an option:
+- Drain using consumers that still support v1.
+- Convert messages to v2 via an audited migration job.
+- Archive and keep an upcaster for replay.
+- Discard messages only when business owners confirm they have no remaining value and retention policies permit.
 
-Không xóa DLQ chỉ để đạt tiêu chí “không còn v1 message”. DLQ có thể chứa nghiệp vụ chưa hoàn tất. Phải phân loại từng nhóm message và lưu kết quả quyết định.
+Never purge a DLQ merely to satisfy a "zero v1 messages remaining" criterion. DLQs can hold unfinished business work. Classify each message group and record the decision.
 
-## 15. Event Publication Registry và publication nội bộ
+## 15. Event Publication Registry and Internal Publications
 
-Trong Spring Modulith, Event Publication Registry theo dõi publication của application event đến từng listener trong ứng dụng. Khi bỏ version cũ, cần xem xét các publication nội bộ chưa hoàn tất và khả năng listener được resubmit.
+In Spring Modulith, the Event Publication Registry tracks publications of application events to listeners within the application. When retiring an old version, inspect incomplete internal publications and listener resubmission paths.
 
-Nếu ứng dụng lưu publication bền vững:
-- Xác định publication v1 còn chưa hoàn tất.
-- Kiểm tra implementation lưu event và cách deserialize khi ứng dụng nâng cấp.
-- Giữ class/adapter tương thích đến khi publication cũ được xử lý hoặc chuyển đổi.
-- Xác minh listener v2 có thể xử lý event đã được upcast.
-- Không xóa dữ liệu publication đang cần phục hồi.
-- Dùng API được Spring Modulith hỗ trợ thay vì phụ thuộc schema nội bộ.
+If the application persists publications durably:
+- Identify any incomplete v1 publications.
+- Check the event persistence implementation and deserialization behavior across upgrades.
+- Retain compatible classes/adapters until old publications finish processing or are converted.
+- Verify v2 listeners can process upcasted events.
+- Never delete publication data still needed for recovery.
+- Use Spring Modulith-supported APIs rather than depending on internal table schemas.
 
-Event Publication Registry không phải event store vô thời hạn. Nó theo dõi giao publication đến listener; lịch sử event và replay dài hạn cần cơ chế lưu trữ riêng nếu nghiệp vụ yêu cầu.
+The Event Publication Registry is not an unbounded event store. It tracks publication delivery to listeners; long-term event history and replay require dedicated storage if mandated by business rules.
 
-## 16. Upcasting và replay lịch sử
+## 16. Upcasting and Historical Replay
 
-Nếu event v1 phải được replay sau khi producer đã chuyển sang v2, cần một bước chuyển đổi có thể tái lập. **Upcaster** chuyển payload cũ thành representation mới trước khi consumer áp dụng logic.
+If v1 events must be replayed after producers have moved to v2, a reproducible conversion step is needed. An **upcaster** converts old payloads into the new representation before consumer logic runs.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 OrderConfirmedV2 upcast(OrderConfirmedV1 oldEvent) {
     return new OrderConfirmedV2(
         oldEvent.orderId(),
-        1L, // default/version policy phải được xác định từ domain
+        1L, // default/version policy must be defined by the domain
         oldEvent.confirmedAt(),
         "UNKNOWN"
     );
 }
 ~~~
 
-Các giá trị mặc định trong ví dụ chỉ mang tính minh họa. Không tự suy ra aggregate version hoặc sales channel nếu dữ liệu lịch sử không có căn cứ. Cần định nghĩa cách xử lý field không tồn tại dựa trên semantics domain.
+Default values in this example are purely illustrative. Never invent an aggregate version or sales channel if historical data provides no basis. Define how absent fields are handled from domain semantics.
 
-Upcaster nên:
-- Có version đầu vào và đầu ra rõ ràng.
-- Deterministic: cùng payload cũ luôn tạo cùng kết quả.
-- Không gọi dịch vụ ngoài hoặc tạo side effect.
-- Có test fixture cho từng version lịch sử.
-- Hỗ trợ chuỗi chuyển đổi nếu cần, ví dụ v1 → v2 → v3.
-- Không sửa nội dung archive gốc.
-- Ghi nhận lỗi khi payload không thể chuyển đổi.
+An upcaster should:
+- Have explicit input and output versions.
+- Be deterministic: the same old payload always produces the same result.
+- Avoid external service calls or side effects.
+- Have test fixtures for every historical version.
+- Support conversion chains if needed, e.g., v1 → v2 → v3.
+- Never mutate original archive contents.
+- Report errors when payloads cannot be converted.
 
-Replay nên chạy trong chế độ an toàn. Nếu event cũ có thể gây gửi email, thu tiền hoặc tạo reservation mới, cần tách projection rebuild khỏi side effect hoặc áp dụng idempotency key để tránh lặp tác dụng.
+Replays should run in safe mode. If old events could trigger emails, payment captures, or new reservations, separate projection rebuilds from side effects or enforce idempotency keys to avoid repeating actions.
 
-## 17. Kế hoạch rollback trong thời gian chuyển đổi
+## 17. Rollback Plan During the Transition
 
-Rollback cần được thiết kế trước khi bật producer v2. Trong giai đoạn consumer đã hỗ trợ cả v1 và v2, producer có thể quay lại phát v1 nếu v2 gặp lỗi và contract v1 vẫn được giữ.
+Rollbacks must be designed before enabling producer v2. During the phase when consumers already support both v1 and v2, producers can revert to emitting v1 if v2 encounters issues and the v1 contract is still intact.
 
-Cần chuẩn bị:
+Prepare:
 
-- Consumer release hỗ trợ cả hai version.
-- Producer có cấu hình chọn version có thể đảo ngược.
-- Schema v1 vẫn được đăng ký và broker ACL/routing còn hoạt động.
-- Không xóa parser, adapter hoặc fixture v1 trước khi hết rollback window.
-- Theo dõi message v2 đã phát để biết có cần replay hoặc chuyển đổi.
-- Có quy trình xử lý message v2 tồn đọng khi rollback producer.
+- Consumer releases supporting both versions.
+- Producers with reversible version-selection configuration.
+- V1 schemas still registered and broker ACLs/routing still active.
+- Do not delete v1 parsers, adapters, or fixtures before the rollback window closes.
+- Track emitted v2 messages to know whether replay or conversion is needed.
+- Have a procedure to handle in-flight v2 messages if the producer rolls back.
 
-Nếu v2 đã mang semantics nghiệp vụ mới, quay về v1 có thể làm mất thông tin hoặc thay đổi ý nghĩa. Khi đó không thể rollback đơn giản bằng cách đổi schema version; cần migration/compensation hoặc phát một event mới biểu đạt trạng thái phù hợp.
+If v2 already introduced new business semantics, reverting to v1 may lose information or distort meaning. In that case, you cannot roll back simply by flipping the schema version; you need migration/compensation or a new event expressing the right state.
 
-## 18. Tiêu chí cho phép ngừng phát v1
+## 18. Criteria for Stopping v1 Publication
 
-Định nghĩa một checklist gate trước khi tắt v1:
+Define a checklist gate before turning off v1:
 
-- Tất cả producer đã chuyển sang v2.
-- Không có instance cũ còn phát v1.
-- Tất cả consumer production hỗ trợ v2.
-- Không còn v1 message trong queue chính hoặc partition đang hoạt động.
-- Retry và DLQ v1 đã được xử lý, archive hoặc có quyết định owner.
-- Publication v1 nội bộ chưa hoàn tất đã được xử lý.
-- Không có replay job đang phát v1.
-- Contract/serialization tests của v2 thành công.
-- Metrics v1 bằng 0 trong một khoảng thời gian dài hơn retry và redelivery window.
-- Owner của producer và consumer xác nhận readiness.
-- Rollback plan và runbook đã được cập nhật.
+- All producers have switched to v2.
+- No legacy instances remain emitting v1.
+- All production consumers support v2.
+- No v1 messages remain in active main queues or partitions.
+- V1 retries and DLQs have been processed, archived, or signed off by owners.
+- Incomplete internal v1 publications have been resolved.
+- No replay jobs are emitting v1.
+- V2 contract/serialization tests pass.
+- V1 metrics have stayed at zero longer than the retry and redelivery window.
+- Producer and consumer owners confirm readiness.
+- Rollback plans and runbooks are updated.
 
-Chỉ dựa vào published count bằng 0 là chưa đủ. Producer có thể ngừng phát nhưng queue vẫn còn message cũ, consumer cũ vẫn đang chạy hoặc archive vẫn có thể replay v1.
+Relying solely on `published count == 0` is insufficient. Producers may stop emitting while queues still hold old messages, old consumers are still running, or archives can still replay v1.
 
-## 19. Giai đoạn 5 — Ngừng nhận và xóa hỗ trợ v1
+## 19. Phase 5 — Stop Receiving and Remove v1 Support
 
-Khi gate đã đạt:
+Once the gate is passed:
 
-1. Tắt cấu hình phát v1 ở tất cả producer.
-2. Theo dõi để xác nhận không còn v1 publication mới.
-3. Drain queue/retry và giải quyết DLQ.
-4. Đóng replay job hoặc chuyển sang upcaster/archive path.
-5. Chờ hết rollback window và replay window đã cam kết.
-6. Loại bỏ parser/handler v1 khỏi consumer live.
-7. Xóa adapter, feature flag và cấu hình không còn dùng.
-8. Cập nhật schema compatibility policy và tài liệu tích hợp.
-9. Giữ dữ liệu lịch sử hoặc upcaster theo retention policy.
-10. Ghi audit quyết định decommission và người phê duyệt.
+1. Disable v1 emission configuration across all producers.
+2. Monitor to confirm zero new v1 publications appear.
+3. Drain queues/retries and resolve DLQs.
+4. Close replay jobs or switch them to the upcaster/archive path.
+5. Wait out the committed rollback window and replay window.
+6. Remove v1 parsers/handlers from live consumers.
+7. Clean up unused adapters, feature flags, and configurations.
+8. Update schema compatibility policies and integration documentation.
+9. Retain historical data or upcasters according to retention policies.
+10. Record the decommissioning decision and approvers for audit.
 
-Nếu dùng Schema Registry, thay đổi compatibility mode hoặc xóa subject/version cần theo quy trình riêng của registry. Không xóa schema chỉ vì code consumer đã được deploy; message cũ và hệ thống replay có thể vẫn tham chiếu schema đó.
+If using a Schema Registry, changing compatibility modes or deleting subjects/versions must follow the registry's own procedures. Never delete a schema just because consumer code has deployed; old messages and replay systems may still reference that schema.
 
-## 20. Ví dụ timeline triển khai
+## 20. Sample Rollout Timeline
 
-Timeline dưới đây minh họa một lần chuyển từ v1 sang v2. Khoảng thời gian cần điều chỉnh theo tốc độ deploy, retention và replay policy thực tế.
+The timeline below illustrates a migration from v1 to v2. Durations must be adjusted to actual deployment cadence, retention, and replay policies.
 
-| Giai đoạn | Producer | Consumer | Điều kiện hoàn tất |
+| Phase | Producer | Consumer | Completion Criteria |
 |---|---|---|---|
-| Tuần 0: Inventory | Tiếp tục v1 | Tiếp tục v1 | Xác định owner, traffic và retention |
-| Tuần 1: Expand | Tiếp tục v1 | Deploy hỗ trợ v1 + v2 | Tất cả consumer xác nhận readiness |
-| Tuần 2: Switch | Bắt đầu phát v2 | Đọc v1 + v2 | Không có lỗi contract, backlog ổn định |
-| Tuần 3: Drain | Chỉ phát v2 | Tiếp tục đọc cả hai | Queue/retry/DLQ v1 được xử lý |
-| Sau replay window | Chỉ phát v2 | Có thể bỏ parser v1 | Traffic v1 bằng 0 và owner xác nhận |
-| Decommission | Xóa publisher v1 | Xóa live handler v1 | Archive/upcaster còn đáp ứng nhu cầu lịch sử |
+| Week 0: Inventory | Continue v1 | Continue v1 | Identify owners, traffic, and retention |
+| Week 1: Expand | Continue v1 | Deploy v1 + v2 support | All consumers confirm readiness |
+| Week 2: Switch | Start emitting v2 | Read v1 + v2 | Zero contract errors, stable backlog |
+| Week 3: Drain | Emit v2 only | Continue reading both | V1 queues/retries/DLQs cleared |
+| Post-replay window | Emit v2 only | Safe to drop v1 parser | V1 traffic at 0 and owners confirm |
+| Decommission | Remove v1 publisher | Remove v1 live handler | Archive/upcaster still covers historical needs |
 
-Không cố định lịch theo tuần nếu hệ thống có message retention dài hoặc consumer do bên thứ ba quản lý. Dùng điều kiện readiness và số liệu vận hành làm gate chính.
+Do not fix a weekly calendar if the system has long message retention or third-party consumers. Use readiness criteria and operational metrics as the primary gates.
 
-## 21. Rủi ro thường gặp khi bỏ version cũ
+## 21. Common Risks When Retiring Old Versions
 
-**Xóa class cũ quá sớm.** Publication hoặc message v1 đã lưu không còn deserialize được sau deploy.
+**Deleting old classes too early.** Stored v1 publications or messages fail to deserialize after deployment.
 
-**Chỉ kiểm tra producer.** Consumer hoặc replay tool vẫn có thể phát sinh v1.
+**Checking only producers.** Consumers or replay tools may still generate or re-emit v1.
 
-**Dual publish không có dedup xuyên version.** Cùng một nghiệp vụ được thực hiện hai lần.
+**Dual-publishing without cross-version deduplication.** The same business action executes twice.
 
-**Không drain DLQ.** Message lỗi v1 bị bỏ quên và không thể xử lý sau khi parser bị xóa.
+**Not draining DLQs.** Failed v1 messages are forgotten and become unprocessable once parsers are deleted.
 
-**Xóa schema trong registry quá sớm.** Consumer hoặc archive không thể đọc message lịch sử.
+**Deleting schemas in the registry too early.** Consumers or archives can no longer read historical messages.
 
-**Đổi semantics trong một lần nâng schema.** Consumer parse được nhưng diễn giải sai dữ liệu.
+**Changing semantics during a schema bump.** Consumers parse cleanly yet misinterpret data.
 
-**Không đo traffic theo version.** Không có bằng chứng để quyết định thời điểm decommission.
+**Not measuring traffic by version.** Lack of evidence to decide when decommissioning is safe.
 
-**Không tính backup restore.** Khôi phục broker/database có thể đưa message v1 trở lại sau khi code đã bị xóa.
+**Overlooking backup restores.** Broker/database restores can reintroduce v1 messages after code removal.
 
-**Không giữ rollback window.** Khi v2 lỗi, producer không còn khả năng quay lại v1 an toàn.
+**Dropping the rollback window.** When v2 fails, producers can no longer revert safely to v1.
 
-**Dùng migration job có side effect.** Replay hoặc upcast tạo lại hành động nghiệp vụ không mong muốn.
+**Using migration jobs with side effects.** Replays or upcasts re-trigger unwanted business actions.
 
-## 22. Checklist kế hoạch bỏ version cũ
+## 22. Old Version Deprecation Checklist
 
-- [ ] Đã phân biệt schema version và aggregate version.
-- [ ] Có inventory đầy đủ producer, consumer, broker, registry và replay tool.
-- [ ] Có owner cho từng consumer và destination.
-- [ ] Đã phân loại thay đổi tương thích và thay đổi semantics.
-- [ ] Đã định nghĩa v2 contract và fixture kiểm thử.
-- [ ] Consumer hỗ trợ v1/v2 trước khi producer phát v2.
-- [ ] Có kế hoạch upcast hoặc adapter cho message lịch sử.
-- [ ] Dual publish (nếu có) được bảo vệ bằng idempotency xuyên version.
-- [ ] Producer rollout có thể quan sát và rollback trong thời hạn cho phép.
-- [ ] Metrics phân biệt published/consumed/retried/DLQ theo version.
-- [ ] Đã drain queue, retry, DLQ và publication nội bộ chưa hoàn tất.
-- [ ] Replay window, backup restore và retention đã được tính.
-- [ ] Có tiêu chí traffic v1 bằng 0 đủ lâu trước khi xóa parser.
-- [ ] Schema Registry và archive được xử lý theo chính sách riêng.
-- [ ] Consumer v1 code chỉ bị xóa sau khi owner xác nhận gate.
-- [ ] Runbook, tài liệu và audit được cập nhật.
+- [ ] Distinguished schema version from aggregate version.
+- [ ] Complete inventory of producers, consumers, brokers, registries, and replay tools.
+- [ ] Assigned owners for every consumer and destination.
+- [ ] Classified compatibility and semantic changes.
+- [ ] Defined the v2 contract and test fixtures.
+- [ ] Consumers support v1/v2 before producers emit v2.
+- [ ] Upcast or adapter plan in place for historical messages.
+- [ ] Dual-publish (if used) protected by cross-version idempotency.
+- [ ] Producer rollout is observable and reversible within the allowed window.
+- [ ] Metrics distinguish published/consumed/retried/DLQ counts by version.
+- [ ] Drained queues, retries, DLQs, and incomplete internal publications.
+- [ ] Accounted for replay windows, backup restores, and retention.
+- [ ] Enforced a sustained zero-v1-traffic criterion before deleting parsers.
+- [ ] Schema Registry and archives handled under dedicated policies.
+- [ ] Consumer v1 code removed only after owners sign off on the gate.
+- [ ] Runbooks, documentation, and audit records updated.
 
-## 23. Nguyên tắc decommission version cũ
+## 23. Principles for Decommissioning Old Versions
 
-Bỏ một event version là một thay đổi vòng đời hợp đồng, không chỉ là xóa một class hoặc đổi serializer. Hãy kiểm kê mọi producer, consumer, queue, retry, DLQ, publication chưa hoàn tất, schema registry và công cụ replay; triển khai consumer tương thích trước, chuyển producer sau, rồi theo dõi traffic và drain message cũ.
+Retiring an event version is a contract lifecycle change, not merely deleting a class or swapping a serializer. Inventory every producer, consumer, queue, retry, DLQ, incomplete publication, schema registry, and replay tool; deploy compatible consumers first, switch producers next, then observe traffic and drain old messages.
 
-Chỉ loại bỏ parser, adapter và schema v1 khi không còn traffic live, không còn message cần xử lý, replay window đã kết thúc hoặc có upcaster được duy trì cho lịch sử, và các owner đã xác nhận. Trong Spring Modulith, cần giữ khả năng đọc các publication nội bộ chưa hoàn tất theo implementation đang dùng. Một kế hoạch expand-contract có metrics, idempotency, rollback và gate rõ ràng giúp chuyển version có kiểm soát mà không làm mất sự kiện hoặc lặp tác dụng nghiệp vụ.
+Remove v1 parsers, adapters, and schemas only when live traffic is zero, no messages remain pending, the replay window has closed or an upcaster is maintained for history, and all owners have signed off. In Spring Modulith, preserve readability for incomplete internal publications under your chosen persistence implementation. An expand-contract plan backed by metrics, idempotency, rollback capability, and explicit gates enables controlled version transitions without losing events or duplicating business effects.

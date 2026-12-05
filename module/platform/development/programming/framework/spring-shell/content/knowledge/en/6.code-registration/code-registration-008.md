@@ -1,75 +1,75 @@
-# CommandRegistry và đăng ký lệnh động trong 4.x
+# CommandRegistry and Dynamic Command Registration in 4.x
 
-Spring Shell 4 cho phép xây dựng command bằng mã Java rồi đưa command vào shell thông qua **CommandRegistry**. Cách này phù hợp khi tập lệnh thay đổi theo module được bật, tính năng được cấp phép, kết nối hiện tại hoặc cấu hình triển khai. Ứng dụng có thể thêm command khi một tính năng sẵn sàng và gỡ command khi tính năng không còn được cung cấp.
+Spring Shell 4 allows building commands in Java code and registering them into the shell through **CommandRegistry**. This approach fits when the command set changes based on enabled modules, licensed features, active connections, or deployment configuration. The application can add commands when a feature becomes ready and remove them when the feature is no longer offered.
 
-Trong Spring Shell 4.0.4, **CommandRegistry** là một lớp giữ tập command mà shell biết đến. Registry được tự động điền từ các bean kiểu **Command** trong Spring ApplicationContext và cũng hỗ trợ đăng ký hoặc hủy đăng ký command trong lúc ứng dụng đang chạy. Tên command là định danh duy nhất trong registry.
+In Spring Shell 4.0.4, **CommandRegistry** is a class holding the set of commands known to the shell. The registry is populated automatically from beans of type **Command** in the Spring ApplicationContext and also supports registering or unregistering commands while the application is running. A command name is a unique identifier in the registry.
 
-Bài này tập trung vào mô hình đăng ký bằng mã của Spring Shell 4.x. Các ví dụ dùng package **org.springframework.shell.core.command**. Không dùng lại **CommandRegistration** hoặc **CommandCatalog** của dòng 3.x trong mã 4.x.
+This article focuses on the programmatic registration model of Spring Shell 4.x. Examples use the **org.springframework.shell.core.command** package. Do not reuse **CommandRegistration** or **CommandCatalog** from the 3.x line in 4.x code.
 
 | Spring Shell 3.x | Spring Shell 4.x |
 |---|---|
-| **CommandRegistration** mô tả một command | **Command** là hợp đồng thực thi |
-| **CommandCatalog** lưu các registration | **CommandRegistry** lưu các command |
-| **CommandCatalog.register()** và **unregister()** | **CommandRegistry.registerCommand()** và **unregisterCommand()** |
-| API registration và target resolver | **Command.Builder** hoặc **AbstractCommand** |
+| **CommandRegistration** describes a command | **Command** is the execution contract |
+| **CommandCatalog** stores registrations | **CommandRegistry** stores commands |
+| **CommandCatalog.register()** and **unregister()** | **CommandRegistry.registerCommand()** and **unregisterCommand()** |
+| Registration and target resolver API | **Command.Builder** or **AbstractCommand** |
 
-## 1. Khi nào cần đăng ký command bằng mã?
+## 1. When Do You Need Programmatic Command Registration?
 
-Spring Shell có hai cách định nghĩa command:
+Spring Shell has two ways to define commands:
 
-| Cách định nghĩa | Cách hoạt động | Khi nên dùng |
+| Definition Style | How It Works | When to Use |
 |---|---|---|
-| Annotation model | Đặt **@Command** trên method của một Spring bean | Tập lệnh ổn định, được biết trước khi ứng dụng khởi động |
-| Programmatic model | Tạo đối tượng **Command** bằng builder hoặc lớp **AbstractCommand** | Command được tạo theo cấu hình, module hoặc trạng thái runtime |
+| Annotation model | Place **@Command** on a method of a Spring bean | Stable command set known before application startup |
+| Programmatic model | Create a **Command** object with a builder or **AbstractCommand** class | Commands created from configuration, modules, or runtime state |
 
-Ví dụ, một CLI quản lý hệ thống có các command cơ bản như **help**, **version** và **status**. Khi người dùng kích hoạt module báo cáo, ứng dụng mới đăng ký thêm **report-preview**. Khi module bị tắt, command đó được gỡ khỏi shell. Nếu danh sách command cố định, annotation hoặc bean **Command** là đủ. Nếu danh sách cần thay đổi trong lúc chạy, quản lý registry trực tiếp sẽ phù hợp hơn.
+For example, a system administration CLI has core commands such as **help**, **version**, and **status**. When the user enables the reporting module, the application registers **report-preview**. When the module is disabled, that command is removed from the shell. If the command list is fixed, annotations or **Command** beans suffice. If the list needs to change at runtime, managing the registry directly is a better fit.
 
-Một điểm cần phân biệt:
+One distinction to keep in mind:
 
-- **Đăng ký command** quyết định shell có biết và nhận diện lệnh đó hay không.
-- **Availability** quyết định command đã đăng ký có thể được thực thi trong trạng thái hiện tại hay không.
+- **Command registration** determines whether the shell knows about and recognizes the command.
+- **Availability** determines whether a registered command can execute in the current state.
 
-Nếu command nên xuất hiện trong help nhưng chỉ chạy được sau khi người dùng kết nối, giữ command trong registry và dùng **AvailabilityProvider**. Nếu command chỉ tồn tại khi một module được kích hoạt, có thể đăng ký và hủy đăng ký command theo vòng đời module.
+If a command should appear in help but only run after the user connects, keep the command in the registry and use **AvailabilityProvider**. If a command should only exist while a module is active, register and unregister it along with the module lifecycle.
 
-Với annotation model, method **@Command** phải nằm trong Spring bean được quản lý. Spring Boot 4 tự bật command scanning; nếu chạy Spring Framework mà không dùng Boot, cần bật discovery bằng **@EnableCommand**. Với programmatic model, bean kiểu **Command** được registry tự động thu thập từ ApplicationContext.
+With the annotation model, **@Command** methods must live in a managed Spring bean. Spring Boot 4 enables command scanning automatically; if running Spring Framework without Boot, enable discovery with **@EnableCommand**. With the programmatic model, beans of type **Command** are collected automatically by the registry from the ApplicationContext.
 
-## 2. Command và CommandRegistry trong kiến trúc 4.x
+## 2. Command and CommandRegistry in the 4.x Architecture
 
-**Command** là hợp đồng của một lệnh. Nó cung cấp tên, mô tả, help, nhóm, alias, option, argument, provider và phương thức thực thi. **Command.Builder** tạo một đối tượng command mà không cần tự cài đặt toàn bộ hợp đồng.
+**Command** is the contract of a command. It provides the name, description, help, group, aliases, options, arguments, providers, and execution method. **Command.Builder** builds a command object without requiring you to implement the full contract manually.
 
-**CommandRegistry** giữ các command đã đăng ký và cung cấp các thao tác tra cứu, thêm hoặc gỡ:
+**CommandRegistry** holds registered commands and provides lookup, addition, and removal operations:
 
-| Phương thức | Mục đích |
+| Method | Purpose |
 |---|---|
-| **getCommands()** | Lấy tập command hiện có |
-| **getCommandByName(name)** | Tìm command theo tên |
-| **getCommandByAlias(name)** | Tìm command qua alias |
-| **getCommandsByPrefix(prefix)** | Lấy các command có prefix tương ứng |
-| **registerCommand(command)** | Đăng ký một command |
-| **unregisterCommand(command)** | Hủy đăng ký một command |
-| **clearCommands()** | Xóa toàn bộ command trong registry |
+| **getCommands()** | Retrieves the current set of commands |
+| **getCommandByName(name)** | Finds a command by name |
+| **getCommandByAlias(name)** | Finds a command via alias |
+| **getCommandsByPrefix(prefix)** | Retrieves commands matching a prefix |
+| **registerCommand(command)** | Registers a command |
+| **unregisterCommand(command)** | Unregisters a command |
+| **clearCommands()** | Removes all commands from the registry |
 
-Tên command là duy nhất. Vì vậy, ứng dụng nên chọn tên ổn định, tránh trùng tên giữa command của ứng dụng, module mở rộng và command tích hợp sẵn. Trước khi đăng ký command động, có thể dùng **getCommandByName()** để kiểm tra tên đã được sử dụng hay chưa.
+Command names are unique. Therefore, applications should choose stable names and avoid collisions between application commands, extension modules, and built-in commands. Before registering a dynamic command, you can use **getCommandByName()** to check whether the name is already in use.
 
 ~~~mermaid
 flowchart TD
     A["Spring ApplicationContext"] --> B["Command bean"]
     B --> C["CommandRegistry"]
-    D["Module hoặc tính năng được bật"] --> E["Command.Builder"]
+    D["Module or feature enabled"] --> E["Command.Builder"]
     E --> F["Command object"]
     F --> G["registerCommand(command)"]
     G --> C
-    C --> H["CommandParser và CommandExecutor"]
-    H --> I["Shell thực thi command"]
-    J["Module hoặc tính năng bị tắt"] --> K["unregisterCommand(command)"]
+    C --> H["CommandParser and CommandExecutor"]
+    H --> I["Shell executes command"]
+    J["Module or feature disabled"] --> K["unregisterCommand(command)"]
     K --> C
 ~~~
 
-Registry là nguồn dữ liệu chung để shell tra cứu command. Các thành phần như parser, executor, help và completion sử dụng danh sách command này để phục vụ người dùng.
+The registry is the shared data source the shell uses to look up commands. Components such as the parser, executor, help, and completion use this command list to serve users.
 
-## 3. Tạo command bằng Command.Builder
+## 3. Creating Commands with Command.Builder
 
-Với command đơn giản, **Command.builder()** là cách ngắn gọn nhất. Có thể khai báo tên, mô tả, nhóm, help, alias, option, argument, availability provider, completion provider, exception mapper và logic thực thi.
+For simple commands, **Command.builder()** is the most concise approach. You can declare the name, description, group, help, aliases, options, arguments, availability provider, completion provider, exception mapper, and execution logic.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -83,7 +83,7 @@ class CliCommandConfiguration {
     Command pingCommand() {
         return Command.builder()
                 .name("ping")
-                .description("Kiểm tra CLI đang hoạt động.")
+                .description("Check if the CLI is active.")
                 .group("System")
                 .aliases("health-check")
                 .execute(context -> {
@@ -93,51 +93,51 @@ class CliCommandConfiguration {
 }
 ~~~
 
-Bean có kiểu **Command** được Spring Shell tự động đưa vào **CommandRegistry**. Vì vậy, khi định nghĩa command dưới dạng bean, không cần gọi **registerCommand()** lần nữa. Đăng ký cùng một command theo cả hai cách có thể gây xung đột tên hoặc đăng ký trùng.
+Beans of type **Command** are automatically added to **CommandRegistry** by Spring Shell. Therefore, when defining a command as a bean, do not call **registerCommand()** again. Registering the same command both ways can cause name collisions or duplicate registrations.
 
-Phương thức **execute()** của builder hỗ trợ hai dạng callback:
+The builder's **execute()** method supports two callback forms:
 
-- **Consumer<CommandContext>** khi command tự ghi kết quả bằng **context.outputWriter()**.
-- **Function<CommandContext, String>** khi command trả về chuỗi để hiển thị.
+- **Consumer<CommandContext>** when the command writes output itself via **context.outputWriter()**.
+- **Function<CommandContext, String>** when the command returns a string to display.
 
-Ví dụ trả về chuỗi:
+Example returning a string:
 
 ~~~java
 @Bean
 Command greetingCommand() {
     return Command.builder()
             .name("greeting")
-            .description("Hiển thị lời chào.")
-            .execute(context -> "Xin chào từ Spring Shell");
+            .description("Display a greeting.")
+            .execute(context -> "Hello from Spring Shell");
 }
 ~~~
 
-Nếu cần kiểm soát mã thoát hoặc xử lý trợ giúp ở mức thấp hơn, có thể kế thừa **AbstractCommand**. Lớp này cung cấp tiện ích cho help option **-h** và **--help**, ghi output và yêu cầu cài đặt **doExecute(CommandContext)** để trả về **ExitStatus**.
+If you need lower-level control over exit codes or help handling, you can extend **AbstractCommand**. This class provides utilities for the **-h** and **--help** help options, writes output, and requires implementing **doExecute(CommandContext)** to return an **ExitStatus**.
 
 ~~~java
 import org.springframework.shell.core.command.AbstractCommand;
 import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.ExitStatus;
 
-Command command = new AbstractCommand("sync", "Đồng bộ dữ liệu") {
+Command command = new AbstractCommand("sync", "Synchronize data") {
 
     @Override
     public ExitStatus doExecute(CommandContext context) {
-        println("Đã hoàn tất đồng bộ", context);
+        println("Synchronization complete", context);
         return ExitStatus.OK;
     }
 };
 ~~~
 
-Builder phù hợp với phần lớn command thông thường. Dùng **AbstractCommand** khi cần tùy chỉnh sâu hơn cách thực thi và mã thoát.
+The builder fits most ordinary commands. Use **AbstractCommand** when you need deeper customization of execution and exit codes.
 
-## 4. Khai báo option và argument trong programmatic model
+## 4. Declaring Options and Arguments in the Programmatic Model
 
-Trong annotation model, tham số Java và các annotation **@Option**, **@Argument** mô tả đầu vào. Với programmatic model, ứng dụng tạo metadata bằng **CommandOption** và **CommandArgument** rồi truyền chúng vào builder.
+In the annotation model, Java parameters and the **@Option** and **@Argument** annotations describe inputs. In the programmatic model, the application builds metadata with **CommandOption** and **CommandArgument** and passes them into the builder.
 
 ### 4.1. CommandOption
 
-**CommandOption.with()** tạo builder cho một option. Có thể khai báo tên ngắn, tên dài, mô tả, kiểu dữ liệu, tính bắt buộc và giá trị mặc định.
+**CommandOption.with()** creates a builder for an option. You can declare short name, long name, description, data type, required flag, and default value.
 
 ~~~java
 import org.springframework.shell.core.command.CommandOption;
@@ -145,19 +145,19 @@ import org.springframework.shell.core.command.CommandOption;
 CommandOption formatOption = CommandOption.with()
         .shortName('f')
         .longName("format")
-        .description("Định dạng báo cáo")
+        .description("Report format")
         .type(String.class)
         .required(false)
         .defaultValue("json")
         .build();
 ~~~
 
-Sau đó gắn option vào command:
+Then attach the option to the command:
 
 ~~~java
 Command command = Command.builder()
         .name("report-preview")
-        .description("Xem trước báo cáo.")
+        .description("Preview report.")
         .options(formatOption)
         .execute(context -> {
             CommandOption option = context.getOptionByLongName("format");
@@ -165,11 +165,11 @@ Command command = Command.builder()
                     ? "json"
                     : option.value();
 
-            context.outputWriter().println("Định dạng: " + format);
+            context.outputWriter().println("Format: " + format);
         });
 ~~~
 
-Người dùng có thể gọi:
+Users can invoke:
 
 ~~~text
 report-preview
@@ -177,43 +177,43 @@ report-preview --format=csv
 report-preview -f csv
 ~~~
 
-**CommandContext.getOptionByLongName()** lấy option đã phân tích trong lần gọi hiện tại. Giá trị runtime được đọc từ **CommandOption.value()**. Giá trị mặc định được khai báo trong metadata giúp shell xử lý trường hợp người dùng bỏ qua option.
+**CommandContext.getOptionByLongName()** retrieves the option parsed in the current invocation. The runtime value is read from **CommandOption.value()**. The default value declared in metadata lets the shell handle cases where the user omits the option.
 
 ### 4.2. CommandArgument
 
-Argument là dữ liệu vị trí trong command. **CommandArgument.Builder** cho phép khai báo index, mô tả, kiểu dữ liệu, giá trị mặc định và việc argument có nhận nhiều giá trị hay không.
+Arguments are positional inputs to a command. **CommandArgument.Builder** allows declaring the index, description, data type, default value, and whether the argument accepts multiple values.
 
 ~~~java
 import org.springframework.shell.core.command.CommandArgument;
 
 CommandArgument fileArgument = new CommandArgument.Builder()
         .index(0)
-        .description("Đường dẫn file đầu vào")
+        .description("Input file path")
         .type(String.class)
         .build();
 ~~~
 
-Gắn argument vào command và đọc giá trị trong context:
+Attach the argument to the command and read its value from the context:
 
 ~~~java
 Command command = Command.builder()
         .name("inspect-file")
-        .description("Đọc thông tin file.")
+        .description("Read file information.")
         .arguments(fileArgument)
         .execute(context -> {
             CommandArgument argument = context.getArgumentByIndex(0);
             String file = argument == null ? "" : argument.value();
-            context.outputWriter().println("File cần kiểm tra: " + file);
+            context.outputWriter().println("File to inspect: " + file);
         });
 ~~~
 
-Lệnh tương ứng có dạng **inspect-file README.md**. Dùng option khi người gọi cần truyền giá trị có tên rõ ràng; dùng argument khi vị trí của giá trị là một phần tự nhiên của cú pháp lệnh.
+The corresponding command looks like **inspect-file README.md**. Use options when callers need to pass explicitly named values; use arguments when the value's position is a natural part of the command syntax.
 
-## 5. Đăng ký command động trong lúc ứng dụng chạy
+## 5. Dynamic Command Registration at Runtime
 
-Khi command phụ thuộc vào trạng thái module hoặc tính năng, có thể inject **CommandRegistry** vào một Spring bean quản lý vòng đời command. Bean này tạo command, đăng ký khi tính năng được bật và gỡ command khi tính năng bị tắt.
+When commands depend on module or feature state, you can inject **CommandRegistry** into a Spring bean that manages command lifecycles. This bean creates the command, registers it when the feature is enabled, and unregisters it when the feature is disabled.
 
-Ví dụ sau đăng ký command xem trước báo cáo khi module báo cáo được kích hoạt:
+The following example registers a report preview command when the reporting module is activated:
 
 ~~~java
 import org.springframework.shell.core.command.Command;
@@ -254,7 +254,7 @@ public class ReportCommandManager {
         CommandOption formatOption = CommandOption.with()
                 .shortName('f')
                 .longName("format")
-                .description("Định dạng báo cáo")
+                .description("Report format")
                 .type(String.class)
                 .required(false)
                 .defaultValue("json")
@@ -262,7 +262,7 @@ public class ReportCommandManager {
 
         Command command = Command.builder()
                 .name(COMMAND_NAME)
-                .description("Xem trước báo cáo.")
+                .description("Preview report.")
                 .group("Reports")
                 .aliases("preview-report")
                 .options(formatOption)
@@ -292,26 +292,26 @@ public class ReportCommandManager {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. **ReportCommandManager** nhận registry và service nghiệp vụ qua constructor injection.
-2. **enableReportModule()** kiểm tra command đã được đăng ký trong manager chưa và kiểm tra tên đã tồn tại trong registry chưa.
-3. Manager tạo **CommandOption**, sau đó dùng **Command.builder()** để tạo command.
-4. **registerCommand(command)** đưa command vào registry.
-5. Manager giữ lại đúng đối tượng command vừa đăng ký.
-6. **disableReportModule()** dùng đối tượng đó để gọi **unregisterCommand()**, rồi xóa tham chiếu đang quản lý.
+1. **ReportCommandManager** receives the registry and business service via constructor injection.
+2. **enableReportModule()** checks whether the command is already registered by the manager and whether the name already exists in the registry.
+3. The manager builds **CommandOption**, then uses **Command.builder()** to build the command.
+4. **registerCommand(command)** adds the command to the registry.
+5. The manager retains the exact command object that was registered.
+6. **disableReportModule()** passes that object to **unregisterCommand()**, then clears the managed reference.
 
-Giữ tham chiếu đến command đã đăng ký rất quan trọng vì API **unregisterCommand()** nhận một đối tượng **Command**, không nhận tên command. Cách này cũng giúp manager biết chính xác command nào thuộc vòng đời của module mình quản lý.
+Keeping a reference to the registered command is essential because the **unregisterCommand()** API takes a **Command** object, not a command name. This also lets the manager know precisely which command belongs to the module lifecycle it manages.
 
-Các phương thức được đánh dấu **synchronized** để tuần tự hóa những lần bật/tắt thông qua cùng manager. Nếu ứng dụng có nhiều thành phần cùng đăng ký command, hãy tập trung thao tác qua một cơ chế quản lý chung để tránh hai nơi cùng kiểm tra một tên rồi đồng thời đăng ký.
+Methods are marked **synchronized** to serialize enable/disable calls through the same manager. If the application has multiple components registering commands, centralize operations through a shared management mechanism to avoid two places checking the same name and registering simultaneously.
 
-Trong ứng dụng thực tế, có thể gọi **enableReportModule()** sau khi module được tải, người dùng kích hoạt tính năng hoặc cấu hình cho phép báo cáo. Khi module dừng hoặc bị vô hiệu hóa, gọi **disableReportModule()** để gỡ command khỏi shell.
+In a real application, you can call **enableReportModule()** after a module loads, a user activates a feature, or configuration enables reporting. When the module stops or is disabled, call **disableReportModule()** to remove the command from the shell.
 
-## 6. Tùy chỉnh registry khi khởi tạo ứng dụng
+## 6. Customizing the Registry at Application Startup
 
-Không phải mọi command bổ sung đều cần đăng ký động sau khi ứng dụng đã chạy. Nếu muốn thêm command theo cấu hình ngay khi shell khởi tạo, dùng **CommandRegistryCustomizer**.
+Not every extra command needs dynamic registration after startup. If you want to add commands from configuration when the shell initializes, use **CommandRegistryCustomizer**.
 
-Đây là functional interface có phương thức **customize(CommandRegistry)**:
+This is a functional interface with the method **customize(CommandRegistry)**:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -328,11 +328,11 @@ class RegistryConfiguration {
             if (registry.getCommandByName("diagnostics") == null) {
                 Command command = Command.builder()
                         .name("diagnostics")
-                        .description("Hiển thị thông tin chẩn đoán.")
+                        .description("Display diagnostic information.")
                         .group("System")
                         .execute(context -> {
                             context.outputWriter()
-                                    .println("CLI đang hoạt động");
+                                    .println("CLI is active");
                         });
 
                 registry.registerCommand(command);
@@ -342,140 +342,140 @@ class RegistryConfiguration {
 }
 ~~~
 
-Có thể phân biệt hai trường hợp:
+You can distinguish two cases:
 
-| Nhu cầu | Cách triển khai |
+| Need | Implementation |
 |---|---|
-| Command cố định, tạo từ cấu hình Spring | Khai báo bean kiểu **Command** |
-| Bổ sung command khi registry được tùy chỉnh lúc khởi tạo | **CommandRegistryCustomizer** |
-| Bật/tắt command sau khi ứng dụng đã khởi động | Inject **CommandRegistry**, gọi **registerCommand()**/**unregisterCommand()** |
+| Fixed command created from Spring configuration | Declare a bean of type **Command** |
+| Add commands when the registry is customized at startup | **CommandRegistryCustomizer** |
+| Enable/disable commands after application startup | Inject **CommandRegistry**, call **registerCommand()**/**unregisterCommand()** |
 
-Registry mặc định tự nạp các command được định nghĩa trong ApplicationContext. Vì vậy, không tạo một bean **Command** rồi lại đăng ký chính command đó bằng customizer nếu không có lý do cụ thể. Chọn một cơ chế sở hữu vòng đời command để tránh trùng tên và khó theo dõi.
+The default registry automatically loads commands defined in the ApplicationContext. Therefore, do not create a **Command** bean and also register that same command via a customizer without a specific reason. Pick one lifecycle owner per command to avoid name collisions and confusion.
 
-## 7. Phân biệt đăng ký động và AvailabilityProvider
+## 7. Distinguishing Dynamic Registration and AvailabilityProvider
 
-Không phải lúc nào trạng thái tính năng thay đổi cũng cần thêm hoặc gỡ command. Hãy quyết định theo trải nghiệm mà CLI cần cung cấp:
+Not every feature state change requires adding or removing commands. Decide based on the experience the CLI should offer:
 
-| Tình huống | Cách xử lý |
+| Scenario | Approach |
 |---|---|
-| Module báo cáo không được cài hoặc không được cấp quyền sử dụng | Không đăng ký hoặc gỡ command của module |
-| Command tải dữ liệu luôn tồn tại, nhưng chỉ dùng được sau khi kết nối | Giữ command và gắn **AvailabilityProvider** |
-| Command cần gợi ý các định dạng có thể chọn | Gắn **CompletionProvider** |
-| Một command được bật theo cấu hình ngay khi khởi động | Dùng bean **Command** hoặc **CommandRegistryCustomizer** |
-| Một plugin được nạp hoặc tháo khi ứng dụng đang chạy | Đăng ký hoặc hủy đăng ký trực tiếp qua registry |
+| Reporting module is not installed or user is not licensed | Do not register or unregister the module's commands |
+| Data download command always exists, but only works after connecting | Keep the command and attach **AvailabilityProvider** |
+| Command needs to suggest selectable formats | Attach **CompletionProvider** |
+| A command is enabled by configuration right at startup | Use a **Command** bean or **CommandRegistryCustomizer** |
+| A plugin is loaded or unloaded while the application runs | Register or unregister directly via the registry |
 
-Ví dụ command vẫn xuất hiện trong help nhưng chỉ chạy khi kết nối:
+Example where the command remains in help but only runs when connected:
 
 ~~~java
 import org.springframework.shell.core.command.availability.Availability;
 
 Command downloadCommand = Command.builder()
         .name("download")
-        .description("Tải dữ liệu từ máy chủ.")
+        .description("Download data from server.")
         .availabilityProvider(() -> connectionService.isConnected()
                 ? Availability.available()
                 : Availability.unavailable("you are not connected"))
         .execute(context -> {
             downloadService.downloadLatest();
-            context.outputWriter().println("Đã tải dữ liệu");
+            context.outputWriter().println("Data downloaded");
         });
 ~~~
 
-Availability mô tả trạng thái hiện tại của command. Registry mô tả tập command shell đang quản lý. Dùng đúng cơ chế sẽ giúp help và trải nghiệm tương tác phản ánh đúng khả năng của ứng dụng.
+Availability describes the command's current state. The registry describes the set of commands managed by the shell. Using the right mechanism ensures help and interactive behavior accurately reflect application capabilities.
 
-## 8. Quản lý alias, nhóm lệnh và command ẩn
+## 8. Managing Aliases, Command Groups, and Hidden Commands
 
-**Command.Builder** hỗ trợ các metadata giúp tổ chức command:
+**Command.Builder** supports metadata that helps organize commands:
 
-- **name()** đặt tên command.
-- **description()** đặt mô tả ngắn xuất hiện trong danh sách help.
-- **help()** cung cấp hướng dẫn chi tiết.
-- **group()** gom command vào một nhóm.
-- **aliases()** khai báo tên gọi thay thế.
-- **hidden(true)** ẩn command khỏi danh sách lệnh thông thường.
-- **options()** và **arguments()** khai báo tham số.
-- **availabilityProvider()**, **completionProvider()** và **exitStatusExceptionMapper()** gắn các hành vi mở rộng.
+- **name()** sets the command name.
+- **description()** sets the short description appearing in help listings.
+- **help()** provides detailed instructions.
+- **group()** places the command into a group.
+- **aliases()** declares alternative names.
+- **hidden(true)** hides the command from standard command listings.
+- **options()** and **arguments()** declare parameters.
+- **availabilityProvider()**, **completionProvider()**, and **exitStatusExceptionMapper()** attach extension behaviors.
 
-Ví dụ:
+Example:
 
 ~~~java
 Command maintenanceCommand = Command.builder()
         .name("maintenance-check")
-        .description("Kiểm tra chế độ bảo trì.")
-        .help("Dùng lệnh này để xem trạng thái bảo trì của hệ thống.")
+        .description("Check maintenance mode.")
+        .help("Use this command to view the system maintenance status.")
         .group("Administration")
         .aliases("maintenance-status", "maint-check")
         .hidden(false)
         .execute(context -> {
-            context.outputWriter().println("Hệ thống đang hoạt động");
+            context.outputWriter().println("System is running");
         });
 ~~~
 
-Alias giúp giữ tương thích với cách gọi cũ hoặc tạo tên ngắn thuận tiện. Group giúp help được tổ chức theo chủ đề. Hidden phù hợp với command nội bộ hoặc command hỗ trợ, nhưng ẩn command không phải cơ chế phân quyền. Nếu một lệnh có thể thay đổi dữ liệu nhạy cảm, service vẫn phải xác minh quyền của người gọi.
+Aliases preserve compatibility with older invocations or provide convenient short names. Groups keep help organized by topic. Hidden suits internal or support commands, though hiding a command is not an authorization mechanism. If a command can alter sensitive data, the service must still verify caller permissions.
 
-Không đăng ký hai command có cùng tên; cũng nên kiểm tra alias để tránh làm người dùng gọi nhầm một lệnh. Khi hủy đăng ký, hãy kiểm tra cả tên command lẫn alias qua registry để xác nhận các đường gọi của command đã được gỡ khỏi tập lệnh đang hoạt động.
+Do not register two commands with the same name; also check aliases to prevent users from accidentally invoking the wrong command. When unregistering, check both command name and aliases in the registry to confirm all invocation paths for the command have been removed from the active set.
 
-## 9. CommandRegistry và vòng đời plugin
+## 9. CommandRegistry and Plugin Lifecycle
 
-Một ứng dụng CLI có thể chia command theo module:
+A CLI application can split commands by module:
 
 ~~~mermaid
 flowchart TD
-    A["Ứng dụng khởi động"] --> B["Core commands"]
+    A["Application starts"] --> B["Core commands"]
     B --> C["CommandRegistry"]
-    D["Plugin được nạp"] --> E["PluginCommandManager"]
-    E --> F["Tạo Command"]
+    D["Plugin loaded"] --> E["PluginCommandManager"]
+    E --> F["Build Command"]
     F --> G["registerCommand"]
     G --> C
-    H["Người dùng gọi command plugin"] --> I["Command thực thi"]
+    H["User runs plugin command"] --> I["Command executes"]
     I --> J["Plugin service"]
-    K["Plugin được tháo"] --> L["unregisterCommand"]
+    K["Plugin unloaded"] --> L["unregisterCommand"]
     L --> C
 ~~~
 
-Vòng đời điển hình:
+Typical lifecycle:
 
-1. Core command được tạo từ Spring bean khi ứng dụng khởi tạo.
-2. Module/plugin được nạp và khởi tạo service cần thiết.
-3. Manager tạo command dựa trên khả năng mà plugin cung cấp.
-4. Manager đăng ký command vào registry.
-5. Người dùng gọi command; command chuyển yêu cầu đến service của plugin.
-6. Khi plugin dừng, manager gỡ command trước khi giải phóng tài nguyên mà command sử dụng.
+1. Core commands are created from Spring beans at application startup.
+2. Modules/plugins are loaded and initialize required services.
+3. The manager creates commands based on capabilities provided by the plugin.
+4. The manager registers commands into the registry.
+5. Users invoke commands; commands forward requests to the plugin's services.
+6. When the plugin stops, the manager unregisters commands before releasing resources used by those commands.
 
-Thứ tự tháo gỡ rất quan trọng. Nếu service hoặc tài nguyên plugin đã bị đóng trong khi command vẫn còn đăng ký, người dùng có thể gọi command và gặp lỗi do dependency không còn hoạt động. Vì vậy, hãy gỡ command trước khi đóng service hoặc connection mà command cần.
+Teardown order matters. If plugin services or resources are closed while commands remain registered, users could invoke a command and hit errors due to inactive dependencies. Always unregister commands before closing services or connections they rely on.
 
-CommandRegistry quản lý khả năng nhận diện command. Nó không tự quản lý vòng đời plugin, không tự tải JAR, không tạo classloader và không tự đóng tài nguyên của module. Các trách nhiệm đó thuộc hệ thống plugin hoặc module manager của ứng dụng.
+CommandRegistry manages command discovery and lookup. It does not manage plugin lifecycles itself, load JARs, create classloaders, or close module resources. Those responsibilities belong to the application's plugin or module manager.
 
-## 10. Các lỗi thường gặp khi đăng ký bằng mã
+## 10. Common Pitfalls in Programmatic Registration
 
-| Vấn đề | Nguyên nhân | Cách xử lý |
+| Issue | Cause | Resolution |
 |---|---|---|
-| Command không xuất hiện trong help | Chưa đăng ký command hoặc bean chưa được đưa vào ApplicationContext | Kiểm tra bean kiểu **Command** hoặc lời gọi **registerCommand()** |
-| Command trùng tên | Nhiều module cùng sử dụng một tên | Quy hoạch namespace và kiểm tra **getCommandByName()** trước khi đăng ký |
-| Không gỡ được command | Gọi **unregisterCommand()** với một đối tượng khác thay vì đối tượng đã đăng ký | Lưu lại command object trong manager |
-| Command vẫn tồn tại sau khi plugin dừng | Quên gọi **unregisterCommand()** | Gắn đăng ký/hủy đăng ký với lifecycle của plugin |
-| Bean command bị đăng ký hai lần | Vừa khai báo bean kiểu **Command**, vừa gọi **registerCommand()** cho command đó | Chọn một cách quản lý vòng đời |
-| Alias gọi nhầm command | Alias bị trùng hoặc không được kiểm soát | Kiểm tra alias khi đăng ký và dùng tên có quy ước |
-| Command gọi vào service đã đóng | Gỡ tài nguyên plugin trước khi gỡ command | Hủy đăng ký command trước khi đóng dependency |
-| Help không phản ánh tính năng hiện tại | Command ẩn/hiện không đúng hoặc registry không được cập nhật | Kiểm tra vòng đời đăng ký và metadata hidden |
+| Command does not appear in help | Command not registered or bean not placed in ApplicationContext | Check **Command** bean or **registerCommand()** call |
+| Duplicate command name | Multiple modules use the same name | Plan namespaces and check **getCommandByName()** before registering |
+| Cannot unregister command | Calling **unregisterCommand()** with a different object than the one registered | Store the command object in the manager |
+| Command persists after plugin stops | Forgot to call **unregisterCommand()** | Tie registration/unregistration to plugin lifecycle |
+| Bean command registered twice | Both declared a **Command** bean and called **registerCommand()** for it | Pick a single lifecycle management approach |
+| Alias triggers wrong command | Duplicate or unmanaged alias | Check aliases on registration and follow naming conventions |
+| Command calls closed service | Unloaded plugin resources before removing command | Unregister command before closing dependencies |
+| Help does not reflect current features | Incorrect hidden state or stale registry | Verify registration lifecycle and hidden metadata |
 
-Không nên gọi **clearCommands()** chỉ để gỡ một plugin. Phương thức này xóa toàn bộ command trong registry, có thể bao gồm help, version, script và các command của module khác. Hãy dùng **unregisterCommand(command)** với từng command do module sở hữu.
+Do not call **clearCommands()** just to remove one plugin. That method clears every command in the registry, potentially including help, version, script, and commands from other modules. Use **unregisterCommand(command)** for each command owned by the module.
 
-## 11. Kiểm thử đăng ký và hủy đăng ký
+## 11. Testing Registration and Unregistration
 
-Kiểm thử command động nên tập trung vào vòng đời và kết quả quan sát được:
+Testing dynamic commands should focus on lifecycle and observable outcomes:
 
-1. Khi manager kích hoạt module, **getCommandByName()** tìm thấy command mới.
-2. Người dùng có thể gọi command qua shell test client hoặc parser/executor tương ứng và nhận output mong đợi.
-3. Alias trỏ đến đúng command.
-4. Option và argument được parse đúng kiểu, có giá trị mặc định đúng khi bỏ qua.
-5. Khi manager tắt module, **getCommandByName()** không còn trả về command đó.
-6. Gọi lệnh đã bị gỡ sẽ không còn thực thi command cũ.
-7. Bật module nhiều lần không tạo command trùng.
-8. Tắt module nhiều lần không làm phát sinh lỗi do hủy đăng ký lặp.
-9. Command core và command của plugin khác vẫn hoạt động sau khi một plugin bị gỡ.
+1. When the manager enables a module, **getCommandByName()** finds the new command.
+2. Users can invoke the command via the shell test client or corresponding parser/executor and receive the expected output.
+3. Aliases resolve to the right command.
+4. Options and arguments parse with the right types and default values when omitted.
+5. When the manager disables the module, **getCommandByName()** no longer returns that command.
+6. Invoking the removed command no longer executes the old command.
+7. Enabling the module multiple times does not create duplicate commands.
+8. Disabling the module multiple times does not raise errors from repeated unregistration.
+9. Core commands and other plugins' commands still work after one plugin is removed.
 
-Ví dụ kiểm thử đơn giản với registry:
+Simple registry test example:
 
 ~~~java
 @Test
@@ -492,31 +492,31 @@ void shouldRegisterAndUnregisterReportCommand() {
 }
 ~~~
 
-Đây là kiểm thử vòng đời registry. Ngoài ra, nên kiểm thử logic nghiệp vụ của **ReportService** độc lập để xác nhận command chỉ đóng vai trò adapter. Khi cần kiểm tra output và cách parse toàn bộ dòng lệnh, dùng **ShellTestClient** của Spring Shell để chạy command qua luồng thực thi thực tế.
+This tests the registry lifecycle. In addition, test **ReportService** business logic independently to confirm the command acts strictly as an adapter. When you need to verify output and full command-line parsing, use Spring Shell's **ShellTestClient** to run commands through the real execution pipeline.
 
-Nếu ứng dụng cho phép nhiều thread bật/tắt module, kiểm thử cả các yêu cầu đồng thời. Manager nên tuần tự hóa thay đổi registry và tránh để hai module cùng đăng ký một tên command.
+If the application permits multiple threads to toggle modules, test concurrent requests as well. The manager should serialize registry updates and prevent two modules from registering the same command name.
 
-## 12. Chọn cách đăng ký phù hợp
+## 12. Choosing the Right Registration Approach
 
-Có thể dùng các quy tắc sau khi thiết kế CLI:
+Use these guidelines when designing a CLI:
 
-- Tập command cố định và đơn giản: khai báo bằng **@Command**.
-- Command được định nghĩa bằng mã nhưng luôn có từ lúc khởi động: khai báo bean kiểu **Command**.
-- Command bổ sung ở thời điểm khởi tạo: dùng **CommandRegistryCustomizer**.
-- Command phụ thuộc module hoặc trạng thái runtime: inject **CommandRegistry** và quản lý **registerCommand()**/**unregisterCommand()**.
-- Command vẫn cần hiển thị nhưng chỉ chạy khi điều kiện thỏa mãn: dùng **AvailabilityProvider**.
-- Command cần option/argument được định nghĩa động: tạo **CommandOption** và **CommandArgument** rồi truyền vào **Command.Builder**.
+- Fixed, simple command set: declare with **@Command**.
+- Programmatically defined commands always present from startup: declare a bean of type **Command**.
+- Additional commands added during initialization: use **CommandRegistryCustomizer**.
+- Commands dependent on modules or runtime state: inject **CommandRegistry** and manage **registerCommand()**/**unregisterCommand()**.
+- Commands that stay visible but only run when conditions are met: use **AvailabilityProvider**.
+- Commands needing dynamically defined options/arguments: build **CommandOption** and **CommandArgument** and pass them to **Command.Builder**.
 
-Mỗi command nên có một nơi sở hữu vòng đời rõ ràng. Khi biết module nào tạo, đăng ký và hủy đăng ký command, ứng dụng sẽ tránh được command mồ côi, xung đột tên và dependency đã bị đóng.
+Every command should have a clear lifecycle owner. Knowing which module creates, registers, and unregisters each command prevents orphaned commands, name collisions, and calls to closed dependencies.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model, programmatic model và khả năng đăng ký/hủy đăng ký động.
-- [Spring Shell 4.0.4 API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) — các phương thức tra cứu, đăng ký và hủy đăng ký command.
-- [Spring Shell 4.0.4 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html) — hợp đồng thực thi và metadata của command.
-- [Spring Shell 4.0.4 API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html) — các thuộc tính builder, option, argument và callback thực thi.
-- [Spring Shell 4.0.4 API — CommandOption.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html) — khai báo option bằng mã.
-- [Spring Shell 4.0.4 API — CommandArgument.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandArgument.Builder.html) — khai báo argument bằng mã.
-- [Spring Shell 4.0.4 API — CommandRegistryCustomizer](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/CommandRegistryCustomizer.html) — tùy chỉnh registry.
-- [Spring Shell 4.0.4 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html) — lớp cơ sở cho command tùy chỉnh.
-- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — thay đổi từ CommandRegistration/CommandCatalog sang Command/CommandRegistry.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html) — annotation model, programmatic model, and dynamic registration/unregistration.
+- [Spring Shell 4.0.4 API — CommandRegistry](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandRegistry.html) — lookup, registration, and unregistration methods.
+- [Spring Shell 4.0.4 API — Command](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html) — execution contract and command metadata.
+- [Spring Shell 4.0.4 API — Command.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.Builder.html) — builder properties, options, arguments, and execution callbacks.
+- [Spring Shell 4.0.4 API — CommandOption.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandOption.Builder.html) — declaring options in code.
+- [Spring Shell 4.0.4 API — CommandArgument.Builder](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandArgument.Builder.html) — declaring arguments in code.
+- [Spring Shell 4.0.4 API — CommandRegistryCustomizer](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/autoconfigure/CommandRegistryCustomizer.html) — customizing the registry.
+- [Spring Shell 4.0.4 API — AbstractCommand](https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html) — base class for custom commands.
+- [Spring Shell v4 Migration Guide](https://github.com/spring-projects/spring-shell/wiki/v4-migration-guide) — changes from CommandRegistration/CommandCatalog to Command/CommandRegistry.

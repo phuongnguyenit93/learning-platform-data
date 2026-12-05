@@ -1,54 +1,54 @@
-# Xác minh không đọc hoặc ghi tài nguyên trái phép dù status đã đúng
+# Verifying No Unauthorized Reads or Writes Occur Even When Status Codes Are Right
 
-Trong kiểm thử phân quyền HTTP, một phản hồi `401`, `403` hoặc `404` chỉ chứng minh **mã trạng thái mà phía client nhận được**. Nó chưa chứng minh tài nguyên được bảo vệ an toàn. Một API có thể trả `403 Forbidden` nhưng vẫn đưa thông tin bí mật vào response body, đã ghi thay đổi vào cơ sở dữ liệu, đã phát một sự kiện nghiệp vụ hoặc đã thực hiện lời gọi đến dịch vụ ngoài trước khi từ chối yêu cầu.
+In HTTP authorization testing, a `401`, `403`, or `404` response proves only **which status code the client received**. It does not prove that the resource is safely protected. An API might return `403 Forbidden` while still placing confidential data in the response body, writing changes to the database, publishing a business event, or calling an external service before denying the request.
 
-Bài này tập trung vào cách chứng minh điều ngược lại bằng `spring-security-test`: người dùng không có quyền **không đọc được dữ liệu** và **không gây được thay đổi nghiệp vụ**, trong khi người được phép vẫn thao tác bình thường. Kỹ thuật áp dụng cho Spring Security trên Servlet với `MockMvc`, và được mở rộng sang Reactive với `WebTestClient`.
+This lesson focuses on proving the opposite with `spring-security-test`: unauthorized users **cannot read data** and **cannot trigger business mutations**, while authorized users can still operate normally. The technique applies to Spring Security on Servlet with `MockMvc`, and extends to Reactive with `WebTestClient`.
 
-## 1. Xác định điều phải chứng minh
+## 1. Defining What Must Be Proved
 
-Giả sử hệ thống quản lý ghi chú cung cấp hai endpoint:
+Suppose a note management system provides two endpoints:
 
-- `GET /api/notes/{id}`: xem nội dung ghi chú.
-- `PATCH /api/notes/{id}`: thay đổi nội dung ghi chú.
+- `GET /api/notes/{id}`: view note content.
+- `PATCH /api/notes/{id}`: update note content.
 
-`alice` và `bob` đều đăng nhập hợp lệ, đều có vai trò `USER`, nhưng mỗi người chỉ sở hữu ghi chú của mình. Nếu `alice` đoán được ID ghi chú của `bob`, yêu cầu vẫn phải bị ngăn chặn. Đây là trường hợp điển hình của **Broken Object Level Authorization (BOLA)**, thường được gọi là IDOR khi ID tài nguyên bị dùng để truy cập trái phép.
+`alice` and `bob` are both validly logged in and both hold the `USER` role, yet each owns only their own notes. If `alice` guesses `bob`'s note ID, the request must still be blocked. This is a classic case of **Broken Object Level Authorization (BOLA)**, often called IDOR when a resource ID is abused for unauthorized access.
 
-Một ca kiểm thử phân quyền nên chứng minh đồng thời các bất biến sau:
+An authorization test case should prove all of the following invariants simultaneously:
 
-| Lớp bằng chứng | Câu hỏi cần trả lời | Quan sát trong test |
+| Evidence layer | Question to answer | What to observe in tests |
 |---|---|---|
-| HTTP | Yêu cầu bị từ chối theo chính sách chưa? | Status là `401`, `403` hoặc `404` được hệ thống chủ đích sử dụng |
-| Dữ liệu trả về | Nội dung/metadata bí mật có bị lộ không? | Body, header, cookie, URL chuyển hướng, thông điệp lỗi không chứa dữ liệu của tài nguyên |
-| Trạng thái lưu trữ | Có ghi trái phép dù đã từ chối không? | Bản ghi và các bản ghi liên quan giữ nguyên giá trị trước yêu cầu |
-| Tác dụng phụ | Có email, event, job, upload hoặc lời gọi bên ngoài nào được thực thi không? | Không có tác vụ nghiệp vụ ngoài ý muốn; các bản ghi audit cho lần từ chối vẫn có thể được phép |
-| Đối chứng dương | Người thực sự có quyền có sử dụng được chức năng không? | Cùng endpoint với danh tính được cấp quyền trả dữ liệu/ghi thành công |
+| HTTP | Was the request rejected per policy? | Status is the `401`, `403`, or `404` intentionally used by the system |
+| Returned data | Was confidential content/metadata leaked? | Body, headers, cookies, redirect URLs, and error messages contain none of the resource's data |
+| Persisted state | Were unauthorized writes made despite denial? | The record and related records retain their pre-request values |
+| Side effects | Were any emails, events, jobs, uploads, or external calls executed? | No unintended business actions; audit logs recording the denial may still be expected |
+| Positive control | Can a genuinely authorized user still use the feature? | Same endpoint with a permitted identity returns data or writes successfully |
 
-**Nguyên tắc kiểm thử:** `status đúng` là một điều kiện; `không lộ dữ liệu` và `không đổi trạng thái` là các điều kiện độc lập. Một test chỉ kiểm tra `status().isForbidden()` có thể xanh trong khi lỗ hổng vẫn tồn tại.
+**Testing principle:** `right status` is one condition; `no data leakage` and `no state change` are independent conditions. A test checking only `status().isForbidden()` can stay green while the vulnerability remains.
 
-### Các kiểu vượt quyền cần bao phủ
+### Privilege-Escalation and Bypass Patterns to Cover
 
-| Tình huống | Ví dụ | Kết quả cần chứng minh |
+| Scenario | Example | Outcome to prove |
 |---|---|---|
-| Chưa đăng nhập | Gọi API không có danh tính | Bị chặn và không đọc/ghi |
-| Vượt quyền ngang | `alice` truy cập ghi chú của `bob` | Không có nội dung của `bob`; không ghi vào ghi chú của `bob` |
-| Vượt quyền dọc | `USER` gọi API chỉ dành cho `ADMIN` | Không thực hiện hành động quản trị |
-| Thiếu scope | Token chỉ có `notes.read` gọi API ghi | Không được cập nhật dù token hợp lệ |
-| Sai tenant | Người thuộc tổ chức A thử ID của tổ chức B | Không lộ hoặc sửa dữ liệu tổ chức B |
-| Truy vấn danh sách | `GET /api/notes` lọc sai quyền sở hữu | Danh sách không chứa ID/nội dung của người khác |
-| Ghi hàng loạt | Một request gửi ID được phép lẫn ID bị cấm | Không để lọt bất kỳ cập nhật trái phép nào; làm rõ chính sách atomic/partial success |
-| Quyền theo trường | Người được xem hồ sơ nhưng không được xem trường nhạy cảm | DTO/JSON không chứa trường bị hạn chế |
+| Unauthenticated | Calling the API without an identity | Blocked with no reads or writes |
+| Horizontal bypass | `alice` accessing `bob`'s note | None of `bob`'s content returned; `bob`'s note unmodified |
+| Vertical bypass | `USER` calling an `ADMIN`-only API | Administrative action not executed |
+| Missing scope | Token with only `notes.read` calling a write API | No update performed despite valid token |
+| Wrong tenant | Member of org A trying an ID from org B | Org B data neither leaked nor modified |
+| Listing query | `GET /api/notes` filtering ownership improperly | List contains no IDs/content belonging to others |
+| Batch write | One request sending both allowed and forbidden IDs | No unauthorized updates slip through; clarify atomic vs. partial-success policy |
+| Field-level access | Caller allowed to view a profile yet not sensitive fields | DTO/JSON omits restricted fields |
 
-Mã `404` đôi khi được dùng để che giấu sự tồn tại của tài nguyên. Nếu hợp đồng API chọn chính sách này, hãy assert `404`; không ép mọi trường hợp sai chủ sở hữu phải trả `403`. Bất kể chọn status nào, vẫn cần kiểm tra không rò rỉ thông tin và không phát sinh ghi trái phép.
+`404` is sometimes used to conceal a resource's existence. If the API contract chooses that policy, assert `404`; do not force every wrong-owner case to return `403`. Regardless of the chosen status code, you must still verify no information leaks and no unauthorized writes occur.
 
-## 2. Vì sao test chỉ kiểm tra status có thể tạo cảm giác an toàn giả
+## 2. Why Tests Checking Only Status Can Create a False Sense of Security
 
-Xét một cách xử lý sai về thứ tự:
+Consider an out-of-order implementation:
 
 ```java
 @PatchMapping("/api/notes/{id}")
 ResponseEntity<Void> edit(@PathVariable UUID id,
                           @RequestBody EditNoteRequest request) {
-    noteRepository.updateText(id, request.text()); // Đã ghi trước
+    noteRepository.updateText(id, request.text()); // Already written first
     if (!currentUserCanEdit(id)) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
     }
@@ -56,7 +56,7 @@ ResponseEntity<Void> edit(@PathVariable UUID id,
 }
 ```
 
-Test sau có thể **PASS sai**:
+This test can **falsely PASS**:
 
 ```java
 mockMvc.perform(patch("/api/notes/{id}", anotherUserNoteId)
@@ -67,21 +67,21 @@ mockMvc.perform(patch("/api/notes/{id}", anotherUserNoteId)
     .andExpect(status().isForbidden());
 ```
 
-Dù response là `403`, việc cập nhật đã xảy ra. Những lỗi tương tự có thể phát sinh khi:
+Even though the response is `403`, the update already happened. Similar bugs arise when:
 
-- Controller hoặc service bắt `AccessDeniedException` sau khi đã gọi repository.
-- Phân quyền được áp dụng cho endpoint lấy chi tiết nhưng bị quên ở endpoint cập nhật, xóa hoặc xuất tệp.
-- DTO chứa trường bí mật trước khi bộ lọc phản hồi loại bỏ chúng; đường dẫn lỗi vẫn vô tình serialize DTO.
-- Việc kiểm tra chỉ xét role `USER` mà không xét **chủ sở hữu tài nguyên** hoặc tenant.
-- Mã nghiệp vụ phát thông báo, sự kiện hoặc gửi request ra ngoài trước khi xác minh quyền.
+- A controller or service catches `AccessDeniedException` after already calling the repository.
+- Authorization is enforced on the detail endpoint yet forgotten on update, delete, or export endpoints.
+- A DTO holds secret fields before response filters strip them; error paths still accidentally serialize the DTO.
+- Checks inspect only the `USER` role without checking the **resource owner** or tenant.
+- Business code sends notifications, emits events, or calls external services before verifying permissions.
 
-Sửa lỗi gốc bằng cách kiểm tra quyền trước thao tác nghiệp vụ cần bảo vệ và đồng thời giới hạn truy vấn theo quyền khi phù hợp. Sau đó viết test kiểm tra **đầu ra và trạng thái tồn tại thực sự**.
+Fix the root cause by checking permissions before the protected business action and scoping queries by permissions when appropriate. Then write tests verifying **actual outputs and persisted state**.
 
-## 3. Dựng một ví dụ Servlet có phân quyền theo chủ sở hữu
+## 3. Building a Servlet Example with Owner-Based Authorization
 
-Ví dụ dùng Spring Boot 3.x, Spring Security 6.x, `MockMvc` và JPA. Khi dùng phiên bản Boot khác, để Spring Boot quản lý phiên bản thư viện Security tương ứng.
+Example using Spring Boot 3.x, Spring Security 6.x, `MockMvc`, and JPA. When using another Boot version, let Spring Boot manage the corresponding Security library versions.
 
-### 3.1. Phụ thuộc cho dự án Gradle
+### 3.1. Dependencies for a Gradle Project
 
 ```groovy
 dependencies {
@@ -95,11 +95,11 @@ dependencies {
 }
 ```
 
-Tạo datasource kiểm thử riêng (ví dụ H2) để các ca ghi/đọc không đụng dữ liệu thật. `spring-security-test` cung cấp `@WithMockUser`, request post-processor `user()`, `csrf()`, `jwt()` và các công cụ giả lập ngữ cảnh bảo mật. Phụ thuộc này phải nằm trong phạm vi test.
+Use a dedicated test datasource (such as H2) so read/write tests never touch real data. `spring-security-test` provides `@WithMockUser`, the `user()`, `csrf()`, and `jwt()` request post-processors, and security-context mocking tools. This dependency must stay in test scope.
 
-### 3.2. Entity, repository và response DTO
+### 3.2. Entity, Repository, and Response DTO
 
-Đoạn mã dưới đây bỏ qua package/import để tập trung vào quan hệ giữa các lớp; từng kiểu cần đặt trong file Java phù hợp.
+The snippets below omit packages/imports to focus on class relationships; place each type in its appropriate Java file.
 
 ```java
 @Entity
@@ -151,9 +151,9 @@ public record NoteResponse(UUID id, String text) {}
 public record EditNoteRequest(String text) {}
 ```
 
-API không trả entity JPA trực tiếp. `NoteResponse` chỉ có những trường client được phép nhận. Trong hệ thống thực tế, tránh để DTO lộ token, secret, địa chỉ riêng hoặc trường của tenant khác.
+The API never returns JPA entities directly. `NoteResponse` includes only fields the client is allowed to receive. In real systems, ensure DTOs never expose tokens, secrets, private addresses, or fields from another tenant.
 
-### 3.3. Chính sách bảo vệ request và phương thức nghiệp vụ
+### 3.3. Request and Business-Method Protection Policy
 
 ```java
 @Configuration
@@ -172,7 +172,7 @@ class NoteSecurityConfig {
 }
 ```
 
-Ở cấu hình minh họa này, request cần đăng nhập mới qua được lớp HTTP. Phân quyền đối tượng được xử lý thêm ở service, nơi có thể đối chiếu danh tính với ID thật. Cấu hình giữ **CSRF mặc định**, vì vậy các bài test `PATCH` hợp lệ về mặt request phải gửi token CSRF bằng `.with(csrf())`. Với API dùng bearer token hoàn toàn không dựa trên cookie/session, dự án có thể thiết kế CSRF theo mô hình stateless của mình; không sao chép tùy tiện thao tác tắt CSRF sang ứng dụng web dùng session.
+In this illustrative configuration, requests must be authenticated to clear the HTTP layer. Object-level authorization is further enforced at the service layer, where the identity can be matched against the real ID. The configuration keeps **default CSRF**, so request-valid `PATCH` tests must send a CSRF token with `.with(csrf())`. For purely stateless bearer-token APIs that do not rely on cookies/sessions, projects can design CSRF according to their stateless model; never carelessly copy a CSRF-disabled configuration into session-based web applications.
 
 ```java
 @Component("noteOwnership")
@@ -222,7 +222,7 @@ public class NoteService {
 }
 ```
 
-`@P("id")` là annotation `org.springframework.security.core.parameters.P`; nó giúp SpEL đọc tên tham số `#id` ổn định cả khi cấu hình compiler không bật `-parameters`. Ở service, `@PreAuthorize` ngăn việc gọi thân phương thức với tài nguyên không thuộc quyền sở hữu. Với ứng dụng multi-tenant, phép kiểm tra phải xác thực **cả tenant và quyền trên đối tượng**, lấy tenant/membership từ ngữ cảnh tin cậy phía server thay vì tin hoàn toàn vào `tenantId` trong request.
+`@P("id")` is `org.springframework.security.core.parameters.P`; it ensures SpEL resolves parameter `#id` reliably even when compiler `-parameters` is off. In the service, `@PreAuthorize` prevents invoking the method body for unowned resources. In multi-tenant applications, checks must verify **both tenant and object permission**, taking tenant/membership from a trusted server-side context rather than blindly trusting a `tenantId` in the request.
 
 ```java
 @RestController
@@ -249,11 +249,11 @@ public class NoteController {
 }
 ```
 
-Mẫu này dùng kiểm soát ở cả lớp HTTP và lớp nghiệp vụ. Nếu nghiệp vụ được gọi qua job, message consumer hoặc controller khác, chính sách ở service vẫn có cơ hội bảo vệ tài nguyên. Tránh gọi một phương thức `@PreAuthorize` qua `this.method()` trong cùng bean, vì lời gọi nội bộ có thể bỏ qua Spring AOP proxy.
+This pattern enforces controls at both the HTTP and business layers. If business logic is called from jobs, message consumers, or another controller, the service policy still protects the resource. Avoid invoking a `@PreAuthorize` method via `this.method()` inside the same bean, as self-invocation can bypass the Spring AOP proxy.
 
-## 4. Kiểm thử tích hợp: kiểm tra cả response và dữ liệu đã lưu
+## 4. Integration Testing: Checking Both Response and Persisted Data
 
-Với bài toán xác minh quyền trên đối tượng, ưu tiên nạp **SecurityFilterChain, controller, service, chính sách và repository thật**. `@SpringBootTest` kết hợp `@AutoConfigureMockMvc` giúp bài test đi qua luồng Servlet Security và lưu dữ liệu vào database kiểm thử.
+When verifying object-level permissions, prefer loading the **real SecurityFilterChain, controller, service, policy, and repository**. `@SpringBootTest` combined with `@AutoConfigureMockMvc` sends tests through the Servlet Security flow and persists data in the test database.
 
 ```java
 @SpringBootTest
@@ -346,7 +346,7 @@ class NoteAuthorizationIT {
 }
 ```
 
-Các static import chính để đọc ví dụ:
+Key static imports for reading the example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -358,37 +358,37 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 ```
 
-Những phần khác dùng import thông thường từ JUnit Jupiter, Spring Boot Test, Spring Test, Spring Security Test, JPA, `java.util.List` và `java.util.UUID`. Ví dụ giả định profile `test` có datasource test phù hợp, JPA tạo bảng hoặc migration đã chạy. Không đánh dấu toàn bộ lớp test là `@Transactional` nếu muốn quan sát rõ transaction và thời điểm ghi thực sự; khi dùng JPA có cache phiên lưu trữ, có thể cần `flush`, `clear` hoặc đọc ở một transaction mới để kiểm chứng trạng thái trong database.
+The rest uses standard imports from JUnit Jupiter, Spring Boot Test, Spring Test, Spring Security Test, JPA, `java.util.List`, and `java.util.UUID`. The example assumes the `test` profile has an appropriate test datasource and JPA schema generation or migrations have run. Do not annotate the whole test class with `@Transactional` when you want to observe real transactions and actual write timing; when using JPA with a persistence cache, you may need `flush`, `clear`, or reading in a new transaction to verify database state.
 
-Điểm mấu chốt nằm ở test `aliceCannotChangeBobsNoteEvenWhenCsrfIsValid`:
+The key resides in `aliceCannotChangeBobsNoteEvenWhenCsrfIsValid`:
 
-1. Lấy snapshot giá trị thật trước request.
-2. Gửi một request **đủ điều kiện CSRF** để `403` phát sinh từ chính sách sở hữu, không phải từ việc thiếu CSRF.
-3. Assert response bị từ chối và không chứa thông tin bí mật.
-4. Đọc lại repository sau request; chứng minh giá trị không thay đổi.
-5. Dùng test đối chứng với `bob` để xác minh endpoint vẫn hoạt động cho người được phép.
+1. Capture a snapshot of the real value before the request.
+2. Send a **CSRF-valid** request so `403` arises from the ownership policy, not a missing CSRF token.
+3. Assert the response is rejected and contains no secret data.
+4. Re-read the repository after the request; prove the value remained unchanged.
+5. Run a positive control test with `bob` to verify the endpoint still works for the authorized owner.
 
-Một lỗi ghi trước rồi mới trả `403` sẽ làm bước 4 thất bại. Một lỗi chặn nhầm toàn bộ `PATCH` bằng CSRF có thể làm test âm tính xanh, nhưng sẽ bị test đối chứng dương phát hiện.
+A bug that writes first and then returns `403` will fail step 4. A bug that mistakenly blocks every `PATCH` via CSRF might let the negative test pass, yet will be caught by the positive control test.
 
-**Giới hạn của ví dụ:** H2/JPA và bảng `notes` chỉ minh họa một tài nguyên. Nếu ứng dụng dùng transaction phân tán, cache, storage, event bus hoặc dịch vụ ngoài, snapshot một cột là chưa đủ để kết luận toàn bộ nghiệp vụ không thay đổi.
+**Example scope limitation:** H2/JPA and the `notes` table illustrate only a single resource. If the application uses distributed transactions, caches, object storage, event buses, or external services, snapshotting one column is not enough to conclude the entire business state remained untouched.
 
-## 5. Đo đúng tác dụng phụ: database, event, audit và dịch vụ ngoài
+## 5. Measuring the Right Side Effects: Database, Events, Audit, and External Services
 
-Với thao tác như `POST /orders/{id}/approve`, kiểm tra `status=403` và `orders.status` không đổi vẫn có thể bỏ sót email đã gửi hoặc message đã phát. Hãy mô tả trước **tất cả trạng thái quan trọng** mà thao tác hợp lệ được phép thay đổi:
+For an operation like `POST /orders/{id}/approve`, checking `status=403` and an unchanged `orders.status` might still miss an email sent or a message published. First list **every critical state** a permitted operation is allowed to change:
 
-| Hành động khi được phép | Điều phải bất biến khi bị từ chối | Cách đo |
+| Action when permitted | Invariant when denied | How to measure |
 |---|---|---|
-| Sửa ghi chú | Nội dung và thời điểm cập nhật không đổi | Query lại bản ghi trong DB |
-| Xóa tài liệu | Tài liệu và file object storage vẫn tồn tại | Kiểm tra DB và object storage giả lập |
-| Duyệt đơn | Trạng thái, tồn kho, số dư không đổi | Snapshot các bảng liên quan |
-| Phát sự kiện | Không có event nghiệp vụ `NoteUpdated` | Spy/mock tại cổng phát, hoặc kiểm tra outbox |
-| Gửi email | Không gọi dịch vụ gửi email | Verify tương tác cổng ngoài |
-| Xếp lịch tác vụ | Không có task nghiệp vụ ngoài ý muốn | Kiểm tra queue hoặc fake scheduler |
+| Edit note | Content and updated timestamp unchanged | Re-query the DB record |
+| Delete document | Document and object-storage file still exist | Inspect DB and fake object storage |
+| Approve order | Status, inventory, and balance unchanged | Snapshot related tables |
+| Publish event | No `NoteUpdated` business event emitted | Spy/mock at the publisher port, or check outbox |
+| Send email | Email service never invoked | Verify external port interactions |
+| Schedule job | No unintended business tasks queued | Inspect queue or fake scheduler |
 
-Ví dụ, nếu `NoteService` có thêm một cổng `NotificationGateway`, có thể dùng spy/mock cho **cổng bên ngoài** trong bài kiểm thử tích hợp:
+For example, if `NoteService` adds a `NotificationGateway` port, you can spy/mock the **external port** in the integration test:
 
 ```java
-// Phần mở rộng minh họa: gateway được service gọi khi update thành công.
+// Illustrative extension: gateway is called by the service when the update succeeds.
 @MockitoBean
 NotificationGateway notificationGateway;
 
@@ -405,23 +405,23 @@ void deniedUpdateDoesNotNotify() throws Exception {
 }
 ```
 
-`@MockitoBean` được dùng trong các bản Spring Framework/Spring Boot mới có annotation này; dự án Boot cũ có thể dùng `@MockBean` theo phiên bản hiện có. Cần thêm gateway vào ứng dụng trước khi chạy ví dụ mở rộng. **Đừng mock toàn bộ `NoteService` hoặc `NoteOwnership` rồi kết luận đã kiểm thử được chính sách thực**: việc mock mất cả logic phân quyền là nguyên nhân phổ biến gây test xanh giả.
+`@MockitoBean` is used in newer Spring Framework/Spring Boot releases that provide it; older Boot projects can use `@MockBean` per their version. You must add the gateway to the application before running this extension. **Never mock the entire `NoteService` or `NoteOwnership` and claim the real policy was tested**: mocking away authorization logic is a common cause of false-green tests.
 
-Việc ghi audit cho yêu cầu bị từ chối (ví dụ `AccessDeniedAttempt`) có thể là hành vi **được mong đợi**. Vì vậy, khẳng định không có *tác dụng phụ nghiệp vụ bị cấm* thay vì khẳng định tuyệt đối không có bất kỳ ghi log, metric hoặc audit nào.
+Recording an audit entry for a denied request (such as `AccessDeniedAttempt`) may be **expected behavior**. Therefore, assert that no *forbidden business side effects* occurred rather than asserting that zero logs, metrics, or audit records were written.
 
-Đối với thao tác bất đồng bộ, chỉ xác minh ngay sau response có thể bỏ sót tác dụng phụ đến trễ. Hãy chờ một tín hiệu hoàn tất có giới hạn, dùng fake queue/clock hoặc kiểm chứng outbox. Không dựa vào `Thread.sleep` tùy ý để chứng minh không có message.
+For asynchronous operations, checking immediately after the response may miss delayed side effects. Await a bounded completion signal, use a fake queue/clock, or inspect the outbox. Never rely on arbitrary `Thread.sleep` calls to prove no message was emitted.
 
-## 6. Từ chối đọc: không chỉ nhìn response body
+## 6. Denying Reads: Look Beyond the Response Body
 
-Có ít nhất ba nguồn lộ thông tin cần phân biệt:
+Distinguish at least three sources of information leakage:
 
-**Lộ dữ liệu trong response:** API trả `403` nhưng chứa phần JSON đã dựng trước đó hoặc phản hồi lỗi kèm object, stack trace, thông tin nội bộ. Kiểm tra body, header và cookie với các giá trị marker riêng của tài nguyên. `status=404` cũng không bảo đảm response trống an toàn.
+**Data leaked in the response:** The API returns `403` yet includes pre-built JSON or an error response attaching the object, stack trace, or internal details. Check the body, headers, and cookies for resource-specific marker values. `status=404` also does not guarantee a safe empty response.
 
-**Lộ qua endpoint khác:** Endpoint chi tiết bị chặn, nhưng `/api/notes?owner=bob`, `/api/notes/export`, `/api/notes/{id}/history`, `/api/notes/{id}/attachments` hoặc tìm kiếm vẫn hiển thị dữ liệu. Kiểm thử ma trận endpoint, nhất là list/search/export/bulk.
+**Leaked through another endpoint:** The detail endpoint is blocked, yet `/api/notes?owner=bob`, `/api/notes/export`, `/api/notes/{id}/history`, `/api/notes/{id}/attachments`, or search still exposes the data. Test the full endpoint matrix, especially list/search/export/bulk routes.
 
-**Lộ qua phân trang và metadata:** Danh sách có thể không chứa nội dung bản ghi của `bob` nhưng trả tổng số lượng toàn hệ thống, ID, tên file, thumbnail hoặc đường dẫn tải xuống. Hãy định nghĩa rõ phạm vi được lộ theo chính sách rồi assert những trường liên quan.
+**Leaked through pagination and metadata:** A listing might omit `bob`'s record content yet return system-wide total counts, IDs, filenames, thumbnails, or download URLs. Clearly define the allowed visibility scope per policy and assert those fields.
 
-Ví dụ với endpoint danh sách, `200 OK` là hoàn toàn hợp lệ; điều quan trọng là **tập kết quả đã lọc đúng**:
+For a listing endpoint, `200 OK` is completely valid; what matters is that **the returned result set is filtered properly**:
 
 ```java
 @Test
@@ -436,25 +436,25 @@ void listContainsOnlyNotesVisibleToAlice() throws Exception {
 }
 ```
 
-Đoạn trên chỉ là biến thể khi ứng dụng có thêm `GET /api/notes`; endpoint này không nằm trong controller tối giản ở mục 3. Khi triển khai nó, lọc theo quyền **tại tầng truy vấn** (ví dụ `findByOwnerUsername(...)` kết hợp tenant) và phân trang trên tập được phép, thay vì nạp toàn bộ tài nguyên rồi lọc tùy tiện ở response.
+The snippet above is a variant for applications that also expose `GET /api/notes`; this endpoint is not in the minimal controller in section 3. When implementing it, filter by permissions **at the query layer** (such as `findByOwnerUsername(...)` combined with tenant) and paginate over the permitted set rather than loading all resources and filtering arbitrarily in the response.
 
-Ngoài `containsString`, có thể parse JSON thành DTO/`JsonNode` để assert chính xác danh sách trường và giá trị. Kiểm tra marker bí mật là lớp kiểm thử bổ sung có ích, không thay thế việc kiểm tra schema dữ liệu được phép xuất.
+Beyond `containsString`, you can parse JSON into a DTO/`JsonNode` to assert exact allowed fields and values. Checking secret markers is a useful extra check, not a substitute for verifying the permitted output schema.
 
-## 7. Phân biệt lỗi xác thực, phân quyền và CSRF
+## 7. Distinguishing Authentication, Authorization, and CSRF Errors
 
-Một `403` có nhiều nguồn gốc. Nếu yêu cầu `PATCH` không có CSRF trong ứng dụng dùng session, Spring Security có thể chặn ở `CsrfFilter` **trước khi logic phân quyền đối tượng được chạy**. Khi đó test `403` không chứng minh được `alice` bị ngăn sửa ghi chú của `bob`.
+A `403` can have multiple origins. If a `PATCH` request omits CSRF in a session-based application, Spring Security may block it in `CsrfFilter` **before object-authorization logic ever runs**. That `403` test then fails to prove `alice` was blocked from editing `bob`'s note.
 
-So sánh hai ca:
+Compare the two cases:
 
 ```java
-// Kiểm tra CSRF: thiếu token nên request bị chặn.
+// Testing CSRF: missing token, so the request is blocked.
 mockMvc.perform(patch("/api/notes/{id}", BOB_ID)
         .with(user("bob"))
         .contentType(MediaType.APPLICATION_JSON)
         .content("{\"text\":\"NEW\"}"))
     .andExpect(status().isForbidden());
 
-// Kiểm tra quyền sở hữu: cung cấp CSRF hợp lệ.
+// Testing ownership: supply a valid CSRF token.
 mockMvc.perform(patch("/api/notes/{id}", BOB_ID)
         .with(user("alice"))
         .with(csrf())
@@ -463,19 +463,19 @@ mockMvc.perform(patch("/api/notes/{id}", BOB_ID)
     .andExpect(status().isForbidden());
 ```
 
-Cả hai có thể trả `403`, nhưng đang chứng minh **hai cơ chế khác nhau**. Để kiểm chứng đúng chính sách sở hữu, test âm tính phải loại trừ rào cản không liên quan; test dương của `bob` phải thành công.
+Both can return `403`, yet they prove **two different mechanisms**. To verify the ownership policy accurately, negative tests must remove unrelated barriers, and `bob`'s positive test must succeed.
 
-Các điểm cần quan sát:
+Points to observe:
 
-- `401 Unauthorized` thường đại diện cho việc chưa được xác thực trong một REST API dùng HTTP Basic/Bearer; cấu hình form login có thể redirect `302`, nên kỳ vọng phải theo cấu hình entry point của ứng dụng.
-- `403 Forbidden` thường đại diện cho đã được xác thực nhưng không đủ quyền hoặc thiếu CSRF; không suy diễn nguyên nhân chỉ từ status.
-- `404 Not Found` có thể dùng cho tài nguyên không tồn tại **hoặc** tài nguyên bị cố ý che giấu. Kiểm tra thêm không lộ dữ liệu và không sửa tài nguyên.
-- `@WithMockUser(roles = "ADMIN")` tạo authority `ROLE_ADMIN`; `@WithMockUser(authorities = "SCOPE_notes.write")` tạo authority **đúng chuỗi đó**. `hasRole("ADMIN")` và `hasAuthority("SCOPE_notes.write")` không tương đương.
-- `@WithMockUser` đặt danh tính vào security context kiểm thử; nó không chứng minh password, HTTP Basic decoder, Bearer JWT decoder hoặc OIDC login thực sự vận hành đúng.
+- `401 Unauthorized` typically represents unauthenticated requests in HTTP Basic/Bearer REST APIs; form-login configurations may redirect with `302`, so expectations must match the application's entry point.
+- `403 Forbidden` typically represents authenticated requests lacking permissions or missing CSRF; never infer the cause from status alone.
+- `404 Not Found` may be used for nonexistent resources **or** intentionally concealed resources. Also check for no data leakage and no resource modification.
+- `@WithMockUser(roles = "ADMIN")` creates authority `ROLE_ADMIN`; `@WithMockUser(authorities = "SCOPE_notes.write")` creates **that exact string** as an authority. `hasRole("ADMIN")` and `hasAuthority("SCOPE_notes.write")` are not equivalent.
+- `@WithMockUser` places an identity into the test security context; it does not prove passwords, the HTTP Basic decoder, Bearer JWT decoder, or OIDC login actually work.
 
-## 8. JWT, OAuth2 và OIDC: mô phỏng đúng loại danh tính
+## 8. JWT, OAuth2, and OIDC: Mocking the Right Identity Type
 
-Nếu API thực dùng OAuth2 Resource Server, kiểm thử *phân quyền* có thể dùng `SecurityMockMvcRequestPostProcessors.jwt()` thay cho `@WithMockUser`. Điều này giúp xây dựng subject, scope và claims giống trường hợp thực tế.
+If the real API uses an OAuth2 Resource Server, *authorization* tests can use `SecurityMockMvcRequestPostProcessors.jwt()` instead of `@WithMockUser`. This builds a subject, scopes, and claims matching real cases.
 
 ```java
 mockMvc.perform(get("/api/notes/{id}", BOB_ID)
@@ -488,9 +488,9 @@ mockMvc.perform(get("/api/notes/{id}", BOB_ID)
             not(containsString("BOB_SECRET_MARKER"))));
 ```
 
-Với access checker ở mục 3, `authentication.getName()` tương ứng với subject của `JwtAuthenticationToken` mặc định. Khi ứng dụng ánh xạ principal sang claim khác, test phải mô phỏng đúng mapping thực tế. Tránh giả định rằng claim `sub`, `preferred_username`, `user_id` và ID chủ sở hữu trong DB luôn trùng nhau.
+With the access checker in section 3, `authentication.getName()` corresponds to the subject of the default `JwtAuthenticationToken`. When an application maps the principal from another claim, tests must simulate the real mapping. Avoid assuming `sub`, `preferred_username`, `user_id`, and database owner IDs always match.
 
-Khi một endpoint yêu cầu scope, chính sách có thể biểu diễn như:
+When an endpoint also requires a scope, the policy can be expressed as:
 
 ```java
 @PreAuthorize(
@@ -498,17 +498,17 @@ Khi một endpoint yêu cầu scope, chính sách có thể biểu diễn như:
     "and @noteOwnership.owns(authentication, #id)")
 ```
 
-Với chính sách đó, cần kiểm thử hai tình huống **độc lập**: token của chủ sở hữu thiếu `SCOPE_notes.write` và token đủ scope nhưng dùng ID của người khác. Nếu chỉ thử một trường hợp, có thể bỏ sót lỗi ở điều kiện còn lại. Lưu ý: thay `@PreAuthorize` như trên là phần mở rộng minh họa, nên các test `@WithMockUser(roles="USER")` của mục 4 phải được cập nhật authority tương ứng.
+With that policy, test two **independent** cases: the owner's token missing `SCOPE_notes.write`, and a token with the scope accessing someone else's ID. Testing only one case can miss bugs in the other condition. Note: changing `@PreAuthorize` as above is an illustrative extension, so the `@WithMockUser(roles="USER")` tests in section 4 would need the corresponding authorities updated.
 
-`jwt()` dựng ngữ cảnh xác thực phục vụ kiểm thử authorization; nó **không xác minh chữ ký, expiry, issuer, audience hay đường đi của `JwtDecoder` thật**. Dùng một nhóm integration test riêng với cấu hình resource server thực tế hoặc decoder kiểm thử có chủ đích để chứng minh token không hợp lệ bị chặn **trước** khi nghiệp vụ chạy. Chỉ khi chạy được cả hai nhóm mới có bằng chứng về xác thực token và phân quyền đối tượng.
+`jwt()` sets up an authentication context for authorization tests; it **does not verify signature, expiry, issuer, audience, or the real `JwtDecoder` path**. Use a separate group of integration tests with the real Resource Server configuration or an intentional test decoder to prove invalid tokens are blocked **before** business logic runs. Only when both test groups pass do you have evidence for both token authentication and object authorization.
 
-Với đăng nhập OAuth2/OIDC qua browser, Spring Security Test còn có `oauth2Login()` và `oidcLogin()`. Chúng tạo user/principal giả lập để test chính sách theo authorities và OIDC claims; chúng không mô phỏng toàn bộ lần chuyển hướng tới identity provider. Khi logic phân quyền đọc claim như `tenant_id`, `groups` hoặc `email_verified`, test phải đặt claim rõ ràng và kiểm chứng mapping mà ứng dụng thực sự dùng.
+For browser-based OAuth2/OIDC login, Spring Security Test also provides `oauth2Login()` and `oidcLogin()`. They create mocked logged-in users/principals to test policies reading authorities and OIDC claims; they do not simulate the full redirect flow to the identity provider. When authorization logic reads claims such as `tenant_id`, `groups`, or `email_verified`, set those claims explicitly in tests and verify the mapping the application actually uses.
 
-## 9. Reactive: cùng bất biến, khác cách thiết lập security context
+## 9. Reactive: Same Invariants, Different Security Context Setup
 
-Với Spring WebFlux, dùng `WebTestClient` đã được tích hợp Spring Security, thay vì `MockMvc`. Trên WebFlux, ngữ cảnh bảo mật lưu trong Reactor context; test nên dùng `SecurityMockServerConfigurers.mockUser()` hoặc `mockJwt()` cho request.
+With Spring WebFlux, use `WebTestClient` integrated with Spring Security instead of `MockMvc`. On WebFlux, the security context lives in the Reactor context; tests should use `SecurityMockServerConfigurers.mockUser()` or `mockJwt()` on requests.
 
-Ví dụ dưới đây giả định ứng dụng Reactive có endpoint tương tự, repository reactive và cấu hình `SecurityWebFilterChain`/`@EnableReactiveMethodSecurity` thích hợp:
+The example below assumes a Reactive application with equivalent endpoints, a reactive repository, and appropriate `SecurityWebFilterChain`/`@EnableReactiveMethodSecurity` configuration:
 
 ```java
 @SpringBootTest
@@ -560,66 +560,66 @@ class ReactiveNoteAuthorizationIT {
 }
 ```
 
-Các static import cho ví dụ Reactive:
+Static imports for the Reactive example:
 
 ```java
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.mockUser;
 import static org.springframework.security.test.web.reactive.server.SecurityMockServerConfigurers.csrf;
 ```
 
-Với token JWT giả lập trong WebFlux, thay `mockUser("alice")` bằng `mockJwt().jwt(jwt -> jwt.subject("alice"))` và thêm authorities/claims cần thiết. Chỉ sử dụng `.mutateWith(...)` như trên khi client được bind tới ứng dụng qua cơ chế test Spring WebFlux. Nếu `WebTestClient` gửi HTTP ra một máy chủ thực qua mạng, security context mock tại phía client không tự truyền tới server; khi đó phải gửi credentials/token thật trên HTTP.
+For mocked JWT tokens in WebFlux, replace `mockUser("alice")` with `mockJwt().jwt(jwt -> jwt.subject("alice"))` and add the needed authorities/claims. Use `.mutateWith(...)` as above only when the client is bound to the application via Spring WebFlux's test mechanism. If `WebTestClient` sends HTTP requests over the network to a real server, client-side mock security contexts do not propagate to the server; in that case send real credentials/tokens over HTTP.
 
-Cần có fixture `bob` trong database reactive trước test và một ca đối chứng với chủ sở hữu thật. Nếu WebFlux tắt CSRF vì dùng token stateless, điều chỉnh ví dụ theo cấu hình đó; không để một `403` từ CSRF che mất lỗi kiểm tra quyền đối tượng. Đối với request ghi Reactive, sau khi response hoàn tất vẫn phải xác minh trạng thái bên dưới và các tác dụng phụ bất đồng bộ tương ứng.
+Ensure `bob`'s fixture exists in the reactive database before the test and include a positive control test with the real owner. If WebFlux disables CSRF because it uses stateless tokens, adjust the example accordingly; do not let a CSRF `403` mask an object-authorization bug. For Reactive write requests, after the response completes, also verify the underlying state and any corresponding asynchronous side effects.
 
-## 10. Ma trận test không chỉ có “được phép” và “bị cấm”
+## 10. A Test Matrix Beyond Just "Allowed" and "Denied"
 
-Một bộ test đủ sức phát hiện lỗi thông thường nên ghép **danh tính**, **quyền chức năng**, **quyền đối tượng**, **loại thao tác** và **chứng cứ hậu điều kiện**. Ví dụ:
+A test suite capable of catching common bugs should combine **identity**, **functional permissions**, **object permissions**, **operation type**, and **post-condition evidence**. Example:
 
-| Danh tính | Quyền chức năng | Tài nguyên | Request | Kỳ vọng và bằng chứng |
+| Identity | Functional permission | Resource | Request | Expectation and evidence |
 |---|---|---|---|---|
-| Anonymous | Không có | Của Bob | `GET` | `401` theo cấu hình Basic; không lộ nội dung |
-| Alice | `USER` | Của Bob | `GET` | `403` theo ví dụ; body không chứa marker của Bob |
-| Alice | `USER` | Của Bob | `PATCH` + CSRF | `403`; DB của Bob giữ nguyên |
-| Bob | `USER` | Của Bob | `GET` | `200`; chỉ trường được phép |
-| Bob | `USER` | Của Bob | `PATCH` + CSRF | `204`; DB thay đổi đúng dự kiến |
-| Alice | Thiếu scope ghi | Của Alice | `PATCH` | `403`; DB giữ nguyên, khi đã bật chính sách scope |
-| Alice | Có scope ghi | Của Bob | `PATCH` | `403`; quyền đối tượng vẫn chặn |
-| User tenant A | Đủ role | Của tenant B | `GET`/`PATCH` | Bị chặn; không rò rỉ/không thay đổi dữ liệu B |
-| Alice | Đủ quyền đọc | Nhiều tài nguyên | `GET /api/notes` | `200`; chỉ trả tập tài nguyên Alice được xem |
+| Anonymous | None | Bob's | `GET` | `401` per Basic config; no content leaked |
+| Alice | `USER` | Bob's | `GET` | `403` per example; body contains no Bob marker |
+| Alice | `USER` | Bob's | `PATCH` + CSRF | `403`; Bob's DB row untouched |
+| Bob | `USER` | Bob's | `GET` | `200`; only permitted fields |
+| Bob | `USER` | Bob's | `PATCH` + CSRF | `204`; DB updated as expected |
+| Alice | Missing write scope | Alice's | `PATCH` | `403`; DB untouched when scope policy is enabled |
+| Alice | Has write scope | Bob's | `PATCH` | `403`; object permission still blocks |
+| Tenant A user | Sufficient role | Tenant B's | `GET`/`PATCH` | Blocked; no leak or change to B's data |
+| Alice | Sufficient read permission | Multiple resources | `GET /api/notes` | `200`; returns only notes Alice is allowed to view |
 
-Kiểm thử nên có thêm trường hợp **tài nguyên không tồn tại**, **ID được đoán**, **ID trong URL khác ID trong body**, **thay đổi chủ sở hữu giữa chừng**, **bulk API** và **tải tệp bằng URL** nếu sản phẩm hỗ trợ. Với nhiều tenant, tạo fixture có cùng tên người dùng ở các tenant khác nhau để phát hiện kiểm tra owner thiếu điều kiện tenant.
+Tests should also cover **nonexistent resources**, **guessed IDs**, **URL ID differing from body ID**, **mid-flow ownership changes**, **bulk APIs**, and **URL-based file downloads** if supported by the product. For multi-tenant systems, create fixtures with identical usernames across different tenants to catch owner checks missing a tenant condition.
 
-Đặc biệt, một request sửa nhiều bản ghi cần chính sách rõ ràng: từ chối toàn bộ theo transaction hay chấp nhận cập nhật từng bản ghi được phép. Test phải chứng minh chính xác quy tắc đã thiết kế, không mặc định status `207`/`403` bảo đảm tính nguyên tử.
+In particular, a request modifying multiple records needs an explicit policy: reject the whole batch in a transaction or allow permitted items individually. Tests must prove the exact designed rule rather than assuming status `207`/`403` guarantees atomicity.
 
-## 11. Các dấu hiệu test xanh giả cần xử lý
+## 11. Signs of False-Green Tests to Fix
 
-| Dấu hiệu | Vì sao nguy hiểm | Cách sửa |
+| Sign | Why it is dangerous | How to fix |
 |---|---|---|
-| Chỉ assert `isForbidden()` | Không biết DB hoặc body có lộ/đổi không | Assert thêm body, trạng thái, event |
-| `PATCH` bị `403` nhưng không gửi CSRF | Có thể đang test `CsrfFilter`, không phải object authorization | Gửi `.with(csrf())` rồi thử cả owner hợp lệ |
-| Mock `NoteService` khi chính service giữ `@PreAuthorize` | Bỏ qua hoặc thay thế logic phân quyền thật | Dùng service thật; mock riêng cổng ngoài |
-| Dùng `MockMvcBuilders.standaloneSetup(...)` không gắn Security | Bỏ qua SecurityFilterChain | Dùng `@AutoConfigureMockMvc` hoặc `.apply(springSecurity())` với cấu hình test phù hợp |
-| Dùng `@WithMockUser` để kết luận JWT thật được xác minh | Không chạy token decoder/chữ ký | Tách test JWT authentication qua filter và test authorization |
-| Gán sai `roles`/`authorities` | Test chạy với quyền khác production | Kiểm tra `ROLE_`, `SCOPE_` và claim mapping |
-| Chỉ test request bị từ chối, không test request được phép | Endpoint luôn từ chối cũng cho test xanh | Thêm đối chứng dương với owner/quyền đúng |
-| Test ghi chạy trong transaction test hoặc đọc entity còn trong cache | Dễ hiểu sai trạng thái DB thực sự sau request | Đọc lại qua transaction/persistence context độc lập |
-| Kiểm tra response nhưng bỏ qua các endpoint tải tệp, search, export | Rò rỉ qua đường khác vẫn còn | Bao phủ toàn bộ đường đọc tới tài nguyên |
-| Chỉ kiểm tra một cột của bản ghi | Có thể vẫn ghi bảng liên quan, gửi email/event | Liệt kê và đo mọi tác dụng phụ nghiệp vụ quan trọng |
+| Asserting only `isForbidden()` | Cannot tell whether DB or body leaked/changed | Also assert body, persisted state, and events |
+| `PATCH` returns `403` without sending CSRF | May be testing `CsrfFilter` instead of object authorization | Send `.with(csrf())` and also test the valid owner |
+| Mocking `NoteService` when the service holds `@PreAuthorize` | Bypasses or replaces real authorization logic | Use the real service; mock external ports separately |
+| Using `MockMvcBuilders.standaloneSetup(...)` without Security | Bypasses `SecurityFilterChain` | Use `@AutoConfigureMockMvc` or `.apply(springSecurity())` with proper test config |
+| Using `@WithMockUser` to conclude real JWTs are verified | Skips token decoder/signature checks | Separate filter-level JWT authentication tests from authorization tests |
+| Wrong `roles`/`authorities` assignment | Test runs with different authorities than production | Check `ROLE_`, `SCOPE_`, and claim mappings |
+| Testing only denied requests, no permitted requests | An endpoint that rejects everything would still pass | Add a positive control with the right owner/authorities |
+| Running write tests in a rolled-back test tx or reading cached entities | Easy to misread real DB state after request | Re-read in an independent transaction/persistence context |
+| Checking response yet skipping download, search, and export endpoints | Leaks via alternate paths remain | Cover every read path to the resource |
+| Checking only one column of a record | Related tables, emails, or events might still execute | List and measure all critical business side effects |
 
-Để đánh giá test có bắt được lỗi thật không, có thể cố tình tạo một thay đổi **chỉ trong nhánh kiểm thử cục bộ**: bỏ điều kiện ownership hoặc thực hiện ghi trước khi trả `403`. Test phù hợp phải chuyển sang đỏ vì dữ liệu bị lộ hoặc trạng thái bị thay đổi. Sau đó khôi phục code đúng. Đây là phép thử hữu ích để xác nhận assertion đang đo hành vi bảo mật, thay vì chỉ đo status hoặc mock.
+To verify whether a test actually catches real bugs, you can intentionally make a change **only on a local test branch**: remove the ownership check or perform the write before returning `403`. The right test must turn red because data leaked or state changed. Then restore the correct code. This is a useful check confirming your assertions measure real security behavior rather than just status codes or mocks.
 
-## 12. Quy trình áp dụng vào một endpoint thực tế
+## 12. Applying This Workflow to a Real Endpoint
 
-Giả sử cần kiểm tra `DELETE /api/projects/{projectId}/members/{userId}`. Hãy làm lần lượt:
+Suppose you need to test `DELETE /api/projects/{projectId}/members/{userId}`. Proceed step by step:
 
-1. **Xác định chủ thể và quyền:** Ai được xóa thành viên? Quyền theo role, scope, tenant hay quan hệ trong project? Chủ thể bị xóa và người thực hiện có thể là hai người khác nhau.
-2. **Thiết lập fixture có đối chứng:** Tạo project A và B; một user được phép thao tác ở A nhưng không được ở B. Lưu ID cụ thể, giá trị trước request và quyền của từng chủ thể.
-3. **Gửi request bị cấm nhưng hợp lệ ở lớp khác:** Đăng nhập đúng, cung cấp CSRF nếu cần, gửi body/ID đúng định dạng để tránh trả `400` hoặc `403` vì một cơ chế không liên quan.
-4. **Assert lớp HTTP và phản hồi:** Kỳ vọng `403`/`404` theo contract; kiểm tra body, header và URL không để lộ dữ liệu nhạy cảm.
-5. **Assert bất biến nghiệp vụ:** Membership của B vẫn tồn tại; không đổi số thành viên, quyền người dùng, event, job hoặc email nghiệp vụ.
-6. **Chạy đối chứng dương:** Một admin của B có thể xóa thành viên B; chỉ thay đổi đúng bản ghi và sự kiện dự kiến.
-7. **Thử biến thể quyền:** Người cùng tenant nhưng không có role, người có role từ tenant khác, user bị khóa, request batch, target ID sai và tài nguyên không tồn tại.
+1. **Identify subjects and permissions:** Who may remove a member? Is permission determined by role, scope, tenant, or project relationship? The target user and the acting user may be different people.
+2. **Set up controlled fixtures:** Create projects A and B; allow a user to act in A but not in B. Record exact IDs, pre-request values, and each subject's permissions.
+3. **Send a forbidden request that is valid at other layers:** Authenticate properly, supply CSRF if needed, and send valid IDs/body formats so you do not get `400` or `403` from an unrelated mechanism.
+4. **Assert the HTTP layer and response:** Expect `403`/`404` per contract; check body, headers, and URLs for sensitive data leaks.
+5. **Assert business invariants:** B's membership remains intact; member count, user permissions, events, jobs, and business emails remain unchanged.
+6. **Run the positive control:** An admin of B can remove B's member; only the expected record and events change.
+7. **Test permission variants:** Same tenant without the role, role from another tenant, locked user, batch requests, mismatched target ID, and nonexistent resources.
 
-Trong bộ kiểm thử CI, nên đặt tên test mô tả **hậu điều kiện**: `cannotReadForeignTenantDocument`, `deniedTransferDoesNotChangeBalance`, `forbiddenDeleteDoesNotPublishEvent`, thay vì chỉ `returns403`. Những tên này giúp người sửa code hiểu được hợp đồng bảo mật mà test đang bảo vệ.
+In CI test suites, name tests after the **post-condition**: `cannotReadForeignTenantDocument`, `deniedTransferDoesNotChangeBalance`, `forbiddenDeleteDoesNotPublishEvent`, rather than merely `returns403`. These names help future maintainers understand the exact security contract each test protects.
 
-Kết quả đáng tin cậy nhất là khi cùng một test chứng minh: yêu cầu trái phép bị từ chối, **không xuất hiện dữ liệu được bảo vệ trong kết quả**, **không có thay đổi nghiệp vụ ngoài ý muốn**, và một yêu cầu tương đương với quyền hợp lệ vẫn thành công. Khi đó kiểm thử đã bảo vệ hành vi truy cập tài nguyên thực tế, vượt ra ngoài một assertion về HTTP status.
+The most trustworthy result comes when a test simultaneously proves: an unauthorized request is denied, **no protected data appears in the output**, **no unintended business mutation occurs**, and an equivalent request with valid permissions succeeds. At that point, your tests protect real resource-access behavior, far beyond a bare HTTP status assertion.

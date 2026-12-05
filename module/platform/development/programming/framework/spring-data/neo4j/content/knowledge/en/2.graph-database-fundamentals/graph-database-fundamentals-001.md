@@ -1,107 +1,107 @@
-# Mô hình đồ thị thuộc tính và cách biểu diễn dữ liệu liên kết
+# The Property Graph Model and Representing Connected Data
 
-Trong Neo4j, dữ liệu được tổ chức thành các **node** (nút) và **relationship** (mối quan hệ). Mỗi node và relationship có thể mang các thuộc tính dạng cặp khóa–giá trị. Cách tổ chức này được gọi là **đồ thị thuộc tính** (*property graph*). Nó phù hợp với những miền nghiệp vụ mà ý nghĩa của dữ liệu nằm nhiều ở cách các thực thể liên kết với nhau, chẳng hạn khách hàng mua sản phẩm, nhân viên làm việc trong phòng ban, hoặc tài khoản chuyển tiền cho tài khoản khác.
+In Neo4j, data is organized into **nodes** and **relationships**. Each node and relationship can carry properties as key–value pairs. This organization is called a **property graph**. It fits business domains where much of the data's meaning lies in how entities are connected to one another—such as customers buying products, employees working in departments, or accounts transferring money to other accounts.
 
-Spring Data Neo4j (SDN) ánh xạ mô hình đó vào các lớp Java: lớp được đánh dấu **@Node** đại diện cho node; trường được đánh dấu **@Relationship** biểu diễn liên kết; và lớp **@RelationshipProperties** mô tả những thuộc tính nằm trên chính mối quan hệ. Hiểu đúng mô hình đồ thị trước khi viết entity giúp thiết kế dữ liệu rõ nghĩa, tránh tạo các node dư thừa và giúp truy vấn Cypher đi theo đúng đường liên kết của nghiệp vụ.
+Spring Data Neo4j (SDN) maps that model to Java classes: a class annotated with **@Node** represents a node; a field annotated with **@Relationship** represents a connection; and a **@RelationshipProperties** class describes properties that live on the relationship itself. Understanding the graph model before writing entities helps you design clear data structures, avoid creating redundant nodes, and ensure Cypher queries follow the exact connection paths of the domain.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt node, label, property, relationship, hướng liên kết và path trong property graph.
-- Quyết định dữ liệu nào nên là node, property của node hay property của relationship.
-- Đọc một mô hình đồ thị và liên hệ nó với entity, relationship mapping trong Spring Data Neo4j.
-- Viết Cypher cơ bản để tạo và duyệt dữ liệu liên kết, đồng thời nhận biết các điểm cần chú ý về định danh và hiệu năng.
+- Distinguish between a node, label, property, relationship, relationship direction, and path in a property graph.
+- Decide which data should be modeled as a node, a node property, or a relationship property.
+- Read a graph model and relate it to entities and relationship mappings in Spring Data Neo4j.
+- Write basic Cypher to create and traverse connected data while recognizing key considerations around identity and performance.
 
-## 1. Vì sao cần mô hình dữ liệu dưới dạng đồ thị?
+## 1. Why model data as a graph?
 
-Một hệ thống quản lý bán hàng có thể lưu khách hàng, sản phẩm và đơn hàng. Trong mô hình quan hệ, các bảng thường liên kết với nhau bằng khóa ngoại. Khi cần tìm sản phẩm mà một khách hàng đã mua, truy vấn phải kết hợp các bảng khách hàng, đơn hàng và chi tiết đơn hàng.
+A sales management system might store customers, products, and orders. In a relational model, tables typically link to one another through foreign keys. When you need to find the products a customer has purchased, the query must join the customer, order, and order-detail tables.
 
-Trong mô hình đồ thị, các thực thể được biểu diễn trực tiếp bằng node và mối liên hệ được biểu diễn bằng relationship. Khi truy vấn, ứng dụng bắt đầu từ một node rồi đi theo các relationship phù hợp. Cấu trúc liên kết trở thành một phần của dữ liệu, thay vì chỉ là các giá trị khóa ngoại cần diễn giải qua nhiều phép nối.
+In a graph model, entities are represented directly as nodes, and connections between them are represented as relationships. When querying, the application starts from a node and follows the relevant relationships. The link structure becomes part of the data itself, rather than foreign-key values that must be interpreted through multiple joins.
 
-Điều này hữu ích khi câu hỏi nghiệp vụ thường xoay quanh các đường đi: khách hàng đã mua sản phẩm nào, người dùng có chung kết nối nào, tài khoản nào có thể liên quan đến một giao dịch, hoặc thiết bị nào thuộc cùng một mạng. Đồ thị không tự động làm mọi truy vấn nhanh hơn; lợi ích xuất hiện khi cấu trúc và kiểu truy vấn thực sự khai thác quan hệ giữa các thực thể.
+This is useful when business questions frequently center on paths: which products a customer has bought, what connections users share, which accounts may be involved in a transaction, or which devices belong to the same network. A graph does not automatically make every query faster; the benefit appears when the structure and query patterns genuinely exploit relationships among entities.
 
-## 2. Các thành phần của property graph
+## 2. Components of a property graph
 
-### Node và label
+### Nodes and labels
 
-Node biểu diễn một thực thể có thể nhận diện trong miền nghiệp vụ. Ví dụ: một khách hàng, sản phẩm, nhân viên hoặc thành phố. Node có thể mang một hay nhiều **label** để phân loại nó. Label thường dùng danh từ chỉ loại thực thể, như **Customer**, **Product** hoặc **City**.
+A node represents an identifiable entity in the business domain—for example, a customer, product, employee, or city. A node can carry one or more **labels** to classify it. Labels usually use nouns naming the entity type, such as **Customer**, **Product**, or **City**.
 
-Ví dụ:
+Example:
 
 ~~~cypher
 (:Customer {customerCode: 'C-100', name: 'An'})
 ~~~
 
-Biểu thức trên mô tả một node có label **Customer** và hai property là **customerCode** và **name**. Dấu ngoặc tròn biểu diễn node; phần sau label trong dấu ngoặc nhọn là các property.
+The expression above describes a node with the **Customer** label and two properties, **customerCode** and **name**. Parentheses represent a node; the part after the label inside curly braces contains the properties.
 
-Label giúp truy vấn giới hạn loại node cần tìm. Một node có thể mang nhiều label nếu nó đồng thời thuộc nhiều nhóm phân loại. Tuy nhiên, không nên tạo label chỉ để thay thế một thuộc tính thông thường, chẳng hạn không cần tạo label riêng cho từng trạng thái đơn hàng nếu trạng thái chỉ là một giá trị có thể thay đổi.
+Labels help queries narrow down the type of node to look up. A node can carry multiple labels if it belongs to multiple classifications at the same time. However, you should not create labels merely to replace an ordinary property—for example, there is no need to create a separate label for every order status if status is simply a mutable value.
 
-### Property
+### Properties
 
-Property là dữ liệu mô tả node hoặc relationship. Ví dụ, khách hàng có mã, tên và ngày đăng ký; sản phẩm có mã SKU, tên và giá niêm yết. Neo4j hỗ trợ các kiểu giá trị thuộc tính như chuỗi, số, boolean, ngày giờ và danh sách các giá trị được hỗ trợ.
+A property is data describing a node or a relationship. For instance, a customer has a code, name, and registration date; a product has a SKU, name, and list price. Neo4j supports property value types such as strings, numbers, booleans, date/time values, and lists of supported values.
 
-Hãy đặt property ở nơi thể hiện đúng ý nghĩa của nó. **name** của khách hàng thuộc node **Customer**; **sku** thuộc node **Product**; còn **quantity** của một lần khách hàng mua sản phẩm có thể thuộc relationship giữa khách hàng và sản phẩm nếu mô hình chỉ cần lưu thông tin tổng hợp của liên kết đó.
+Place each property where it reflects its true meaning. A customer's **name** belongs on the **Customer** node; **sku** belongs on the **Product** node; and the **quantity** of a customer's purchase of a product can belong on the relationship between the customer and the product if the model only needs to store aggregate information for that link.
 
-Property không phải là một node độc lập. Nếu một giá trị cần có định danh riêng, có vòng đời riêng hoặc tham gia nhiều quan hệ khác, hãy cân nhắc mô hình nó thành node.
+A property is not an independent node. If a value needs its own identity, has its own lifecycle, or participates in multiple other relationships, consider modeling it as a node.
 
-### Relationship, type và direction
+### Relationships, types, and direction
 
-Relationship kết nối hai node và luôn có một **type** mô tả ý nghĩa liên kết, thường dùng động từ hoặc cụm động từ như **PURCHASED**, **WORKS_IN**, **FOLLOWS**. Relationship có hướng từ node bắt đầu đến node đích. Trong Cypher, quan hệ có hướng được viết bằng mũi tên:
+A relationship connects two nodes and always has a **type** describing the meaning of the connection, typically using a verb or verb phrase such as **PURCHASED**, **WORKS_IN**, or **FOLLOWS**. A relationship has a direction from a start node to an end (target) node. In Cypher, a directed relationship is written with an arrow:
 
 ~~~cypher
 (customer:Customer)-[:PURCHASED]->(product:Product)
 ~~~
 
-Trong ví dụ này, **Customer** là node bắt đầu, **Product** là node đích và **PURCHASED** là type của relationship. Hướng giúp mô tả ý nghĩa nghiệp vụ nhất quán. Khi truy vấn, mẫu **(a)-[:TYPE]->(b)** chỉ khớp theo hướng từ **a** đến **b**; mẫu **(a)-[:TYPE]-(b)** có thể khớp theo cả hai hướng.
+In this example, **Customer** is the start node, **Product** is the target node, and **PURCHASED** is the relationship type. Direction helps express business meaning consistently. When querying, the pattern **(a)-[:TYPE]->(b)** matches only in the direction from **a** to **b**; the pattern **(a)-[:TYPE]-(b)** can match in either direction.
 
-Relationship cũng có thể mang property. Ví dụ **PURCHASED** có thể lưu **quantity** và **purchasedAt**. Các property này mô tả chính lần liên kết giữa khách hàng và sản phẩm, không phải thuộc tính cố định của riêng khách hàng hay sản phẩm.
+A relationship can also carry properties. For example, **PURCHASED** can store **quantity** and **purchasedAt**. These properties describe the specific connection between the customer and the product, rather than fixed attributes of the customer or product alone.
 
-### Path
+### Paths
 
-Path là một chuỗi node được nối với nhau bằng relationship. Ví dụ, từ khách hàng đi đến đơn hàng rồi đến sản phẩm tạo thành một path. Nhiều truy vấn đồ thị thực chất là tìm các path thỏa điều kiện về label, relationship type, hướng hoặc độ dài.
+A path is a sequence of nodes connected by relationships. For example, going from a customer to an order and then to a product forms a path. Many graph queries are essentially searches for paths that satisfy conditions on labels, relationship types, direction, or length.
 
-Mô hình đơn giản dưới đây biểu diễn một khách hàng đã mua một sản phẩm:
+The simple model below represents a customer who purchased a product:
 
 ~~~mermaid
 flowchart LR
     C["Customer<br/>customerCode: C-100<br/>name: An"]
-    P["Product<br/>sku: KB-01<br/>name: Bàn phím"]
+    P["Product<br/>sku: KB-01<br/>name: Keyboard"]
     C -->|PURCHASED, quantity=2| P
 ~~~
 
-Node **Customer** và **Product** có thể tham gia nhiều relationship khác nhau. Một sản phẩm không cần được sao chép thành nhiều node chỉ vì nhiều khách hàng cùng mua nó. Mỗi khách hàng có thể kết nối đến cùng node sản phẩm bằng relationship riêng.
+A **Customer** node and a **Product** node can participate in many different relationships. A product does not need to be duplicated into multiple nodes just because many customers buy it. Each customer can connect to the same product node with its own relationship.
 
-## 3. Chọn đúng cấu trúc để biểu diễn dữ liệu liên kết
+## 3. Choosing the right structure to represent connected data
 
-Khi thiết kế property graph, hãy bắt đầu từ danh từ và động từ trong nghiệp vụ. Danh từ thường gợi ý các thực thể có thể là node; động từ thường gợi ý relationship. Sau đó xem xét vòng đời, định danh và thuộc tính của từng thành phần.
+When designing a property graph, start from the nouns and verbs in the domain. Nouns often suggest entities that can become nodes; verbs often suggest relationships. Then examine the lifecycle, identity, and attributes of each element.
 
-**Dùng node cho thực thể có danh tính riêng.** Khách hàng và sản phẩm có thể được tham chiếu từ nhiều nơi, có thuộc tính thay đổi độc lập và thường có mã định danh riêng. Vì vậy chúng phù hợp làm node.
+**Use a node for an entity with its own identity.** Customers and products can be referenced from many places, have attributes that change independently, and usually have their own identifiers. Therefore, they are well suited to be nodes.
 
-**Dùng property cho giá trị mô tả một thực thể.** Tên sản phẩm, email khách hàng hoặc trạng thái hiện tại thường là property nếu chúng không cần được truy vấn như một thực thể độc lập.
+**Use a property for a value that describes an entity.** Product names, customer email addresses, or current statuses are usually properties if they do not need to be queried as independent entities.
 
-**Dùng relationship cho liên kết có ý nghĩa nghiệp vụ.** **PURCHASED** thể hiện quan hệ khách hàng mua sản phẩm; **WORKS_IN** thể hiện nhân viên làm việc trong phòng ban. Một relationship nên có type rõ ràng, dễ đọc từ cả truy vấn lẫn sơ đồ dữ liệu.
+**Use a relationship for a connection with business meaning.** **PURCHASED** expresses the relationship of a customer buying a product; **WORKS_IN** expresses an employee working in a department. A relationship should have a clear type that is easy to read in both queries and data diagrams.
 
-**Dùng property của relationship cho thông tin thuộc về liên kết.** Số lượng mua, điểm đánh giá của một người dành cho một bộ phim, hoặc thời điểm một người bắt đầu theo dõi người khác là ví dụ về dữ liệu gắn với mối quan hệ. Đặt chúng lên node nguồn hoặc node đích sẽ làm sai ý nghĩa nếu giá trị thay đổi theo từng liên kết.
+**Use relationship properties for information belonging to the connection.** Purchase quantity, a user's rating for a movie, or the timestamp when one person started following another are examples of data attached to a relationship. Putting them on the source or target node distorts the meaning if the value varies per connection.
 
-**Tạo node riêng khi sự kiện hoặc liên kết có vòng đời độc lập.** Ví dụ **PURCHASED** kèm **quantity** có thể phù hợp nếu hệ thống chỉ cần biểu diễn một quan hệ tổng hợp giữa khách hàng và sản phẩm. Nhưng nếu mỗi lần mua là một đơn hàng riêng, có mã đơn, thời điểm đặt, thanh toán, giao hàng và nhiều sản phẩm, nên mô hình **Order** thành node:
+**Create a separate node when an event or connection has an independent lifecycle.** For example, **PURCHASED** with **quantity** may fit if the system only needs to represent an aggregate relationship between a customer and a product. However, if each purchase is a separate order with an order code, placement timestamp, payment, delivery, and multiple products, you should model **Order** as a node:
 
 ~~~cypher
 (customer:Customer)-[:PLACED]->(order:Order)
 (order)-[:CONTAINS {quantity: 2}]->(product:Product)
 ~~~
 
-Như vậy mỗi đơn hàng có danh tính riêng, có thể mang trạng thái và liên kết với nhiều sản phẩm. Mô hình hóa theo sự kiện giúp tránh gộp nhiều lần mua khác nhau thành một relationship duy nhất.
+This way, each order has its own identity, can carry status, and links to multiple products. Event-based modeling helps avoid collapsing multiple distinct purchases into a single relationship.
 
-**Chọn hướng liên kết theo ý nghĩa nghiệp vụ.** Hướng của relationship không nhất thiết phản ánh một chiều duy nhất mà người dùng được phép điều hướng. Nó là cách lưu và diễn giải quan hệ. Cypher có thể truy vấn ngược hướng khi cần, nhưng entity mapping trong SDN nên khai báo hướng rõ ràng để người đọc hiểu quan hệ bắt đầu từ đâu.
+**Choose relationship direction based on business meaning.** A relationship's direction does not necessarily dictate the only direction users are allowed to navigate. It is how the relationship is stored and interpreted. Cypher can traverse in the reverse direction when needed, but entity mapping in SDN should declare a clear direction so readers understand where the relationship originates.
 
-Cuối cùng, xác định định danh ổn định cho từng loại node. Nếu mã khách hàng là duy nhất và không đổi, có thể dùng nó làm định danh. Nếu không có khóa nghiệp vụ phù hợp, dùng định danh được sinh trong tầng dữ liệu. Với dữ liệu nghiệp vụ quan trọng, nên thiết lập uniqueness constraint để cơ sở dữ liệu ngăn các node trùng mã.
+Finally, define a stable identifier for each node type. If a customer code is unique and immutable, it can serve as the identifier. If no suitable business key exists, use an identifier generated in the data layer. For important business data, establish a uniqueness constraint so the database prevents duplicate node codes.
 
-## 4. Ánh xạ property graph với Spring Data Neo4j
+## 4. Mapping a property graph with Spring Data Neo4j
 
-Spring Data Neo4j cung cấp annotation để mô tả cách lớp Java tương ứng với cấu trúc đồ thị. Một lớp entity thường đại diện cho node; các trường trong lớp chứa property hoặc các relationship được ánh xạ.
+Spring Data Neo4j provides annotations to describe how Java classes correspond to the graph structure. An entity class typically represents a node; fields in the class hold properties or mapped relationships.
 
-### Ánh xạ node bằng @Node
+### Mapping a node with @Node
 
-Ví dụ, **Customer** là node có label **Customer**. Mã khách hàng được dùng làm định danh:
+For example, **Customer** is a node with the **Customer** label. A generated identifier is used along with a business code:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -128,19 +128,19 @@ public class Customer {
     )
     private List<Purchase> purchases = new ArrayList<>();
 
-    // Constructor và getter/setter được lược bớt.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
-**@Node("Customer")** khai báo label chính của node. **@Id** đánh dấu property định danh mà SDN dùng để nhận diện entity; **@GeneratedValue** yêu cầu SDN sinh giá trị cho trường **id**. **customerCode** vẫn được lưu như mã nghiệp vụ để tìm kiếm và trao đổi với hệ thống khác, đồng thời có thể được bảo vệ bằng uniqueness constraint.
+**@Node("Customer")** declares the node's primary label. **@Id** marks the identifier property that SDN uses to identify the entity; **@GeneratedValue** instructs SDN to generate a value for the **id** field. **customerCode** is still stored as a business code for lookups and integration with external systems, and can also be protected with a uniqueness constraint.
 
-Định danh nội bộ được sinh cho mục đích mapping không nên được xem là mã nghiệp vụ ổn định để trao đổi với hệ thống bên ngoài. Nếu chọn mã nghiệp vụ làm ID được gán từ ứng dụng, cần cấu hình version/optimistic locking phù hợp với phiên bản SDN đang dùng.
+An internal identifier generated for mapping purposes should not be treated as a stable business code for exchanging with external systems. If you choose a business code as an application-assigned ID, configure version/optimistic locking appropriate for the version of SDN in use.
 
-Các property đơn giản như **name** được ánh xạ thành property của node. Trường **purchases** biểu diễn các relationship **PURCHASED** đi ra từ node khách hàng. Khai báo hướng tường minh giúp tránh hiểu nhầm khi đọc mô hình.
+Simple properties such as **name** are mapped as node properties. The **purchases** field represents outgoing **PURCHASED** relationships from the customer node. Declaring the direction explicitly helps prevent misunderstandings when reading the model.
 
-### Ánh xạ node đích
+### Mapping the target node
 
-Sản phẩm cũng là một node độc lập:
+A product is also an independent node:
 
 ~~~java
 import org.springframework.data.annotation.Id;
@@ -157,15 +157,15 @@ public class Product {
     private String sku;
     private String name;
 
-    // Constructor và getter/setter được lược bớt.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
-Một node **Product** có thể được kết nối với nhiều khách hàng. Mỗi relationship thể hiện một liên kết cụ thể, còn thông tin chung của sản phẩm chỉ lưu một lần trên node sản phẩm.
+A **Product** node can be connected to many customers. Each relationship represents a specific link, while shared product details are stored once on the product node.
 
-### Ánh xạ thuộc tính của relationship
+### Mapping relationship properties
 
-Khi relationship có property, SDN cho phép mô tả nó bằng một lớp riêng được đánh dấu **@RelationshipProperties**:
+When a relationship has properties, SDN lets you describe it with a separate class annotated with **@RelationshipProperties**:
 
 ~~~java
 import org.springframework.data.neo4j.core.schema.RelationshipProperties;
@@ -187,37 +187,37 @@ public class Purchase {
 
     private LocalDate purchasedAt;
 
-    // Constructor và getter/setter được lược bớt.
+    // Constructors and getters/setters omitted.
 }
 ~~~
 
-**Purchase** không phải node. Đây là lớp mô tả relationship **PURCHASED**. **@RelationshipId** giữ định danh nội bộ để SDN nhận diện relationship hiện có khi cập nhật; **@TargetNode** chỉ ra node đích của relationship; **quantity** và **purchasedAt** là property nằm trên relationship. Trong **Customer**, collection **List<Purchase>** vì thế chứa các đối tượng quan hệ, mỗi đối tượng trỏ đến một **Product**.
+**Purchase** is not a node. It is a class describing the **PURCHASED** relationship. **@RelationshipId** holds the internal identifier so SDN can recognize an existing relationship during updates; **@TargetNode** indicates the target node of the relationship; **quantity** and **purchasedAt** are properties stored on the relationship. In **Customer**, the **List<Purchase>** collection therefore holds relationship objects, each pointing to a **Product**.
 
-Nếu relationship không có property riêng, trường quan hệ có thể tham chiếu trực tiếp đến entity đích, chẳng hạn **List<Product>**. Khi cần thêm dữ liệu lên liên kết, dùng lớp **@RelationshipProperties** sẽ thể hiện mô hình chính xác hơn.
+If a relationship has no properties of its own, the relationship field can reference the target entity directly, such as **List<Product>**. When you need to attach data to the link, using a **@RelationshipProperties** class expresses the model more accurately.
 
-SDN ánh xạ cấu trúc đồ thị thành object graph để ứng dụng làm việc bằng Java. Object graph có thể có vòng lặp vì node có thể kết nối qua lại theo nhiều đường. Do đó, chỉ khai báo các hướng quan hệ mà ứng dụng thực sự cần, tránh mô hình hai chiều không cần thiết khiến việc đọc, cập nhật hoặc tuần tự hóa object graph trở nên khó kiểm soát.
+SDN maps the graph structure into an object graph so the application can work with it in Java. Object graphs can contain cycles because nodes can connect back and forth along multiple paths. Therefore, declare only the relationship directions the application actually needs, and avoid unnecessary bidirectional models that make reading, updating, or serializing the object graph hard to control.
 
-## 5. Biểu diễn và truy vấn dữ liệu bằng Cypher
+## 5. Representing and querying data with Cypher
 
-Cypher là ngôn ngữ truy vấn khai báo của Neo4j. Cú pháp của nó thể hiện trực quan node bằng dấu ngoặc tròn, relationship bằng dấu ngoặc vuông và hướng bằng mũi tên.
+Cypher is Neo4j's declarative query language. Its syntax visually represents nodes with parentheses, relationships with square brackets, and direction with arrows.
 
-Có thể tạo hoặc cập nhật ví dụ khách hàng và sản phẩm bằng **MERGE**:
+You can create or update the customer and product example using **MERGE**:
 
 ~~~cypher
 MERGE (c:Customer {customerCode: 'C-100'})
 SET c.name = 'An'
 
 MERGE (p:Product {sku: 'KB-01'})
-SET p.name = 'Bàn phím'
+SET p.name = 'Keyboard'
 
 MERGE (c)-[r:PURCHASED]->(p)
 SET r.quantity = 2,
     r.purchasedAt = date('2026-11-01')
 ~~~
 
-**MERGE** tìm một mẫu đã tồn tại hoặc tạo mẫu đó nếu chưa có. Trong ví dụ, nó giúp tránh tạo lại node có cùng mã và relationship cùng loại giữa đúng hai node. Tuy nhiên, mẫu **MERGE** relationship này phù hợp với quan hệ tổng hợp một khách hàng–một sản phẩm. Nếu một khách hàng có thể mua cùng sản phẩm trong nhiều đơn hàng khác nhau, hãy mô hình từng đơn hàng thành node riêng như phần trước; nếu không, nhiều sự kiện có thể bị gộp vào cùng một relationship.
+**MERGE** matches an existing pattern or creates it if it does not exist yet. In this example, it prevents recreating nodes with the same code or a relationship of the same type between those exact two nodes. However, this relationship **MERGE** pattern fits an aggregate one-customer–one-product relationship. If a customer can buy the same product across multiple different orders, model each order as its own node as shown earlier; otherwise, multiple events could be collapsed into the same relationship.
 
-Để tìm các sản phẩm khách hàng đã mua:
+To find the products a customer has purchased:
 
 ~~~cypher
 MATCH (c:Customer {customerCode: $customerCode})
@@ -228,9 +228,9 @@ RETURN p.sku AS sku,
        r.purchasedAt AS purchasedAt
 ~~~
 
-**$customerCode** là tham số truy vấn. Dùng tham số giúp tái sử dụng câu lệnh và tránh ghép trực tiếp dữ liệu đầu vào vào chuỗi Cypher. **MATCH** mô tả mẫu đồ thị cần tìm; **RETURN** chọn dữ liệu trả về.
+**$customerCode** is a query parameter. Using parameters enables statement reuse and avoids concatenating input data directly into Cypher strings. **MATCH** describes the graph pattern to find; **RETURN** selects the data to return.
 
-Trong repository, SDN hỗ trợ cả phương thức truy vấn dẫn xuất từ tên method và truy vấn Cypher tự viết bằng **@Query**. Khi trả về projection, các alias trong **RETURN** cần khớp với tên property hoặc getter của projection:
+In repositories, SDN supports both derived query methods from method names and custom Cypher queries using **@Query**. When returning a projection, the aliases in **RETURN** must match the property or getter names of the projection:
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -261,11 +261,11 @@ public interface CustomerRepository
 }
 ~~~
 
-Ví dụ trên minh họa truy vấn trả về dữ liệu đọc gọn qua projection. Khi truy vấn trả về entity thay vì projection, cần thiết kế phần **RETURN** phù hợp với quy tắc mapping của SDN và bảo đảm kết quả chứa các node, relationship cần thiết để dựng entity graph. Không nên giả định rằng chỉ trả về một node trong Cypher thì mọi quan hệ của node đó đều tự động được tải.
+The example above illustrates a query returning concise read data through a projection. When a query returns entities instead of projections, design the **RETURN** clause to match SDN's mapping rules and ensure the result includes the nodes and relationships needed to construct the entity graph. Do not assume that returning just a node in Cypher will automatically load all of that node's relationships.
 
-## 6. Ràng buộc dữ liệu và hiệu năng truy vấn
+## 6. Data constraints and query performance
 
-Property graph linh hoạt về cấu trúc, nhưng ứng dụng vẫn cần quy tắc dữ liệu rõ ràng. Với mã khách hàng duy nhất, có thể tạo uniqueness constraint:
+Property graphs are structurally flexible, yet applications still need clear data rules. For a unique customer code, you can create a uniqueness constraint:
 
 ~~~cypher
 CREATE CONSTRAINT customer_code_unique IF NOT EXISTS
@@ -273,39 +273,39 @@ FOR (c:Customer)
 REQUIRE c.customerCode IS UNIQUE
 ~~~
 
-Tương tự, có thể tạo constraint cho **Product.sku**. Constraint giúp cơ sở dữ liệu bảo vệ tính duy nhất ngay cả khi nhiều luồng hoặc nhiều ứng dụng cùng ghi dữ liệu. Index trên property thường dùng để tìm kiếm cũng có thể giúp Neo4j định vị node hiệu quả hơn; hãy chọn index theo điều kiện truy vấn thực tế và phiên bản Neo4j đang sử dụng.
+Similarly, you can create a constraint for **Product.sku**. Constraints let the database enforce uniqueness even when multiple threads or applications write data concurrently. Indexes on properties commonly used for lookups can also help Neo4j locate nodes more efficiently; choose indexes based on actual query predicates and the Neo4j version in use.
 
-Một số nguyên tắc khi viết truy vấn:
+Some guidelines when writing queries:
 
-- Bắt đầu từ label và property có điều kiện chọn lọc tốt, đặc biệt khi tìm node theo mã định danh.
-- Khai báo rõ relationship type và hướng nếu nghiệp vụ yêu cầu một hướng cụ thể.
-- Giới hạn độ dài đường đi và số lượng kết quả khi duyệt các mạng liên kết lớn.
-- Chỉ trả về các node hoặc property mà ứng dụng cần, thay vì trả toàn bộ đồ thị.
-- Dùng tham số cho dữ liệu đầu vào; dùng **EXPLAIN** để xem kế hoạch dự kiến và **PROFILE** để đo các bước thực thi khi tối ưu truy vấn.
+- Start from labels and properties with strong selectivity, especially when looking up nodes by an identifier.
+- Specify the relationship type and direction explicitly if the domain requires a particular direction.
+- Bound path length and result count when traversing large connected networks.
+- Return only the nodes or properties the application needs, rather than returning the entire graph.
+- Use parameters for input data; use **EXPLAIN** to inspect the planned execution plan and **PROFILE** to measure execution steps when tuning queries.
 
-Trong ứng dụng Spring, thao tác ghi nhiều node và relationship có liên quan cần được đặt trong ranh giới transaction phù hợp, thường ở tầng service. Transaction bảo đảm các thay đổi thuộc cùng một nghiệp vụ được commit hoặc rollback nhất quán; việc chọn đúng node và relationship vẫn là trách nhiệm của thiết kế mô hình.
+In a Spring application, writes across multiple related nodes and relationships should be placed within an appropriate transaction boundary, typically at the service layer. Transactions ensure that changes belonging to the same business operation commit or roll back consistently; choosing the right nodes and relationships remains the responsibility of model design.
 
-## 7. Những lỗi mô hình hóa thường gặp
+## 7. Common modeling mistakes
 
-**Tạo node cho mọi thuộc tính.** Nếu mỗi tên, màu sắc hoặc trạng thái đều thành node, đồ thị sẽ có nhiều thành phần không mang danh tính riêng. Chỉ tạo node khi dữ liệu cần được tham chiếu, quản lý hoặc kết nối độc lập.
+**Creating a node for every attribute.** If every name, color, or status becomes a node, the graph ends up with many elements that lack their own identity. Only create a node when the data needs to be referenced, managed, or connected independently.
 
-**Đặt thuộc tính của liên kết lên node.** Nếu **quantity** được lưu trên **Product**, hệ thống không thể biểu diễn số lượng khác nhau theo từng khách hàng hoặc từng đơn hàng. Hãy xác định property thuộc về thực thể hay relationship trước khi ánh xạ.
+**Placing link attributes on a node.** If **quantity** is stored on **Product**, the system cannot represent different quantities per customer or per order. Determine whether a property belongs to an entity or a relationship before mapping.
 
-**Dùng một relationship để đại diện nhiều sự kiện.** Một cặp khách hàng–sản phẩm có thể có nhiều lần mua. Nếu từng lần mua cần được lưu, truy vấn hoặc cập nhật riêng, hãy tạo node **Order** hoặc node sự kiện tương ứng.
+**Using a single relationship to represent multiple events.** A customer–product pair can have multiple purchases. If each purchase must be stored, queried, or updated separately, create an **Order** node or an appropriate event node.
 
-**Không thống nhất type và direction.** Các tên như **PURCHASED**, **BOUGHT** và **HAS_PURCHASE** có thể cùng diễn tả một ý nghĩa nhưng làm mô hình khó đọc và truy vấn thiếu nhất quán. Chọn một quy ước đặt tên và duy trì trong toàn bộ module.
+**Inconsistent relationship types and directions.** Names like **PURCHASED**, **BOUGHT**, and **HAS_PURCHASE** may express the same meaning, yet make the model harder to read and queries inconsistent. Pick one naming convention and maintain it across the entire module.
 
-**Dựa vào ID nội bộ như mã nghiệp vụ.** ID nội bộ phục vụ lưu trữ và mapping. Với tích hợp giữa các hệ thống, nên dùng mã nghiệp vụ ổn định và ràng buộc tính duy nhất cho mã đó.
+**Relying on internal IDs as business codes.** Internal IDs serve storage and mapping purposes. For integration across systems, use a stable business code and enforce uniqueness on it.
 
-**Khai báo quan hệ hai chiều chỉ vì object có thể tham chiếu ngược.** Relationship trong Neo4j đã có thể được duyệt theo cả hai chiều trong Cypher. Chỉ khai báo hai phía trong entity model khi ứng dụng cần truy cập object theo cả hai hướng và đã kiểm soát được phạm vi tải dữ liệu.
+**Declaring bidirectional relationships just because objects can cross-reference.** Relationships in Neo4j can already be traversed in either direction in Cypher. Declare both sides in the entity model only when the application needs object access in both directions and you have controlled the data-loading scope.
 
-## 8. Tự kiểm tra
+## 8. Self-check
 
-1. Trong biểu thức **(:Customer)-[:PURCHASED {quantity: 2}]->(:Product)**, thành phần nào là node, type và property của relationship?
-2. Nếu một khách hàng có thể mua cùng sản phẩm trong nhiều đơn hàng và mỗi đơn có trạng thái thanh toán riêng, vì sao nên cân nhắc tạo node **Order**?
-3. Trong SDN, annotation nào đánh dấu node entity, annotation nào mô tả relationship có property, và annotation nào chỉ node đích của relationship?
-4. Vì sao nên dùng uniqueness constraint cho **customerCode** thay vì chỉ kiểm tra trùng mã trong Java?
+1. In the expression **(:Customer)-[:PURCHASED {quantity: 2}]->(:Product)**, which parts are the nodes, the relationship type, and the relationship property?
+2. If a customer can buy the same product across multiple orders and each order has its own payment status, why should you consider creating an **Order** node?
+3. In SDN, which annotation marks a node entity, which describes a relationship with properties, and which indicates the target node of a relationship?
+4. Why should you use a uniqueness constraint for **customerCode** instead of only checking for duplicate codes in Java?
 
-**Bài tập thực hành:** Thiết kế đồ thị cho hệ thống học trực tuyến gồm **Student**, **Course** và việc đăng ký học. Xác định node, label, property và relationship type. Nếu mỗi lần đăng ký có ngày đăng ký, trạng thái và điểm cuối kỳ, hãy giải thích nên đặt các dữ liệu đó trên relationship hay tạo node **Enrollment**. Sau đó viết một mẫu Cypher để tìm các khóa học mà một học viên đã đăng ký và phác thảo các entity tương ứng bằng **@Node** và **@Relationship**.
+**Hands-on exercise:** Design a graph for an online learning system consisting of **Student**, **Course**, and course enrollments. Identify the nodes, labels, properties, and relationship types. If each enrollment has an enrollment date, status, and final grade, explain whether to place those data items on the relationship or create an **Enrollment** node. Then write a Cypher pattern to find the courses a student has enrolled in and sketch the corresponding entities using **@Node** and **@Relationship**.
 
-Khi hoàn thành mô hình, hãy đọc sơ đồ theo hai chiều: từ mỗi node, các relationship đi ra thể hiện nó liên kết với loại thực thể nào; từ mỗi relationship, type, hướng và property cho biết chính xác nghiệp vụ nào đang được biểu diễn. Nếu một người mới đọc sơ đồ có thể hiểu các liên kết mà không cần suy đoán, mô hình đã có nền tảng tốt để triển khai bằng Spring Data Neo4j.
+When you finish the model, read the diagram in both directions: from each node, outgoing relationships show which entity types it connects to; from each relationship, its type, direction, and properties show the exact business action being represented. If someone reading the diagram for the first time can understand the connections without guessing, the model provides a solid foundation for implementing with Spring Data Neo4j.

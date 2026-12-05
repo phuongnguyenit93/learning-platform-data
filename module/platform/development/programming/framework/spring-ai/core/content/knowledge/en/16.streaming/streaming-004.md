@@ -1,79 +1,79 @@
-# Hiểu từng phần dữ liệu trả về và ghép nội dung hoàn chỉnh
+# Understanding Partial Returned Data and Assembling Complete Content
 
-Streaming cho phép ứng dụng nhận nội dung do mô hình sinh ra theo từng phần thay vì chờ toàn bộ câu trả lời. Trong Spring AI, `ChatClient` cung cấp API `.stream()` để tiêu thụ các phần nội dung hoặc response qua Reactor `Flux`. Ứng dụng có thể chuyển từng phần đến giao diện để hiển thị dần, đồng thời tích lũy chúng khi cần lưu hoặc kiểm tra kết quả hoàn chỉnh.
+Streaming allows an application to receive model-generated content incrementally instead of waiting for the entire answer. In Spring AI, `ChatClient` provides the `.stream()` API to consume content chunks or responses via Reactor `Flux`. The application can forward each chunk to the UI for progressive display while also accumulating them when it needs to save or validate the complete result.
 
-Điểm quan trọng là một chunk chỉ là phần dữ liệu được truyền đến ở một thời điểm. Ranh giới chunk không nhất thiết trùng với ranh giới từ, câu hay token của mô hình. Muốn ghép lại văn bản, hãy nối các phần theo đúng thứ tự và không tự thêm dấu cách hoặc dấu xuống dòng nếu giao thức không quy định.
+The key point is that a chunk is simply a piece of data delivered at a given moment. Chunk boundaries do not necessarily align with word, sentence, or model token boundaries. To reassemble text, concatenate the parts in their exact order without inserting spaces or newlines unless the protocol specifies doing so.
 
-## 1. Streaming khác lời gọi đồng bộ như thế nào?
+## 1. How Streaming Differs from Synchronous Calls
 
-Với lời gọi đồng bộ, ứng dụng chờ model hoàn thành rồi mới nhận kết quả. Với streaming, response được phát thành nhiều phần:
+With a synchronous call, the application waits for the model to finish before receiving the result. With streaming, the response is emitted in multiple parts:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Spring Boot
+    participant App as Spring Boot Application
     participant AI as Spring AI
-    participant Model as Provider và model
-    App->>AI: Gửi prompt và yêu cầu stream
-    AI->>Model: Gửi request streaming
-    loop Khi model phát nội dung
-        Model-->>AI: Một phần response (delta/chunk)
-        AI-->>App: Flux phát chunk
+    participant Model as Provider and Model
+    App->>AI: Send prompt and request stream
+    AI->>Model: Send streaming request
+    loop While model emits content
+        Model-->>AI: Response part (delta/chunk)
+        AI-->>App: Flux emits chunk
     end
-    Model-->>AI: Tín hiệu hoàn tất hoặc metadata cuối
-    AI-->>App: Hoàn tất Flux
+    Model-->>AI: Completion signal or final metadata
+    AI-->>App: Complete Flux
 ```
 
-| Đặc điểm | Gọi đồng bộ (`call()`) | Streaming (`stream()`) |
+| Characteristic | Synchronous Call (`call()`) | Streaming (`stream()`) |
 | --- | --- | --- |
-| Thời điểm nhận nội dung | Sau khi response hoàn chỉnh | Nhận dần trong lúc model sinh |
-| Trải nghiệm giao diện | Hiển thị sau khi chờ | Có thể hiển thị phần đầu sớm hơn |
-| Kiểu tiêu thụ phổ biến | Giá trị hoàn chỉnh | `Flux` phát nhiều phần tử |
-| Xử lý lỗi | Thường xảy ra trước khi trả kết quả | Có thể xảy ra sau khi một số chunk đã được gửi |
-| Xác thực toàn bộ | Có thể thực hiện ngay trên response hoàn chỉnh | Thường cần chờ luồng kết thúc rồi mới xác thực toàn bộ |
+| When content is received | After the complete response | Incrementally while the model generates |
+| UI experience | Displayed after waiting | Can display the beginning earlier |
+| Common consumption model | Complete value | `Flux` emitting multiple elements |
+| Error handling | Usually occurs before returning a result | Can occur after some chunks have already been sent |
+| Full validation | Can be performed immediately on the complete response | Typically requires waiting for the stream to end before full validation |
 
-Streaming giảm thời gian chờ đến phần nội dung đầu tiên, nhưng không bảo đảm tổng thời gian hoàn tất ngắn hơn. Model vẫn cần thời gian để xử lý prompt và sinh toàn bộ câu trả lời.
+Streaming reduces wait time until the first content arrives, but it does not guarantee a shorter total completion time. The model still needs time to process the prompt and generate the entire answer.
 
-## 2. Chunk là gì và không phải là gì?
+## 2. What a Chunk Is and Is Not
 
-Một chunk là phần dữ liệu mà provider hoặc integration phát ra trong luồng. Chunk có thể chứa một phần từ, một từ, nhiều từ hoặc một đoạn nội dung dài hơn. Ranh giới này phụ thuộc giao thức streaming, cách provider đóng gói delta và implementation của integration.
+A chunk is a unit of data emitted by the provider or integration in a stream. A chunk may contain part of a word, a whole word, multiple words, or a longer text segment. Boundaries depend on the streaming protocol, how the provider packages deltas, and the integration implementation.
 
-Ví dụ, câu “Spring AI hỗ trợ streaming” có thể được phát thành các phần như:
+For example, the sentence “Spring AI supports streaming” might be emitted in parts such as:
 
 ```text
 "Spring"
 " AI"
-" hỗ trợ"
+" supports"
 " stream"
 "ing"
 ```
 
-Ví dụ chỉ minh họa cách chia dữ liệu; chunk thực tế không cố định theo mẫu này. Vì vậy:
+This example only illustrates how data can be split; actual chunks are not fixed to this pattern. Therefore:
 
-- Không giả định một chunk là một token hoặc một từ hoàn chỉnh.
-- Không tự thêm khoảng trắng giữa các chunk; khoảng trắng có thể đã nằm ở đầu hoặc cuối chunk.
-- Giữ nguyên thứ tự phát ra khi ghép nội dung.
-- Có thể gặp chunk không chứa text nhưng mang metadata hoặc thông tin điều khiển, tùy API/provider.
-- Không parse JSON hoặc thực thi lệnh dựa trên một chunk riêng lẻ nếu chưa có bộ phân tích luồng được thiết kế rõ ràng.
+- Do not assume a chunk is a single token or a complete word.
+- Do not insert whitespace between chunks yourself; spaces may already be at the beginning or end of a chunk.
+- Preserve emission order when combining content.
+- You may encounter chunks containing no text but carrying metadata or control info, depending on the API/provider.
+- Do not parse JSON or execute commands based on an individual chunk without a purpose-built streaming parser.
 
-Khi dùng `Flux<String>`, ứng dụng nhận các phần văn bản. Khi dùng `Flux<ChatResponse>`, mỗi phần tử có thể mang thêm generation hoặc metadata. Hãy chọn loại luồng theo thông tin mà use case cần.
+When using `Flux<String>`, the application receives text segments. When using `Flux<ChatResponse>`, each element can also carry generations or metadata. Choose the stream type based on the information your use case needs.
 
-## 3. Lấy từng phần nội dung bằng ChatClient
+## 3. Retrieving Content Parts with ChatClient
 
-Với nhu cầu hiển thị văn bản dần, `ChatClient` có thể trả `Flux<String>` qua `.stream().content()`:
+When you need to display text progressively, `ChatClient` can return `Flux<String>` via `.stream().content()`:
 
 ```java
 import reactor.core.publisher.Flux;
 
 Flux<String> answerChunks = chatClient.prompt()
-        .system("Bạn là trợ lý kỹ thuật. Trả lời ngắn gọn và rõ ràng.")
+        .system("You are a technical assistant. Answer concisely and clearly.")
         .user(question)
         .stream()
         .content();
 ```
 
-`stream()` bắt đầu chế độ streaming; `content()` chọn phần nội dung văn bản từ các response. `Flux` là publisher của Project Reactor, phát không hoặc nhiều chuỗi rồi kết thúc, hoặc phát lỗi.
+`stream()` starts streaming mode; `content()` selects the text content from the responses. `Flux` is a Project Reactor publisher that emits zero or more strings and then completes or emits an error.
 
-Service nên trả `Flux` cho tầng web hoặc tầng điều phối tiếp theo thay vì tự gọi `subscribe()` rồi quản lý vòng đời thủ công:
+A service should return the `Flux` to the web layer or downstream orchestrator instead of calling `subscribe()` itself and managing the lifecycle manually:
 
 ```java
 import reactor.core.publisher.Flux;
@@ -90,7 +90,7 @@ class StreamingAnswerService {
 
     Flux<String> streamAnswer(String question) {
         return chatClient.prompt()
-                .system("Trả lời bằng tiếng Việt. Nếu thiếu dữ kiện, hãy nói rõ.")
+                .system("Answer in English. If information is missing, state it clearly.")
                 .user(question)
                 .stream()
                 .content();
@@ -98,11 +98,11 @@ class StreamingAnswerService {
 }
 ```
 
-Publisher thường là lazy: request đến provider được thực hiện khi có subscriber. Mỗi lần subscribe có thể khởi tạo một lần gọi model mới. Không nên subscribe một lần để hiển thị và subscribe lần thứ hai chỉ để lấy nội dung đầy đủ, trừ khi đã chủ động thiết kế chia sẻ hoặc cache luồng.
+Publishers are typically lazy: the request to the provider is executed when there is a subscriber. Each subscription can initiate a new model call. Do not subscribe once to display and subscribe a second time just to get the full content, unless you have deliberately designed stream sharing or caching.
 
-## 4. Đọc response stream khi cần metadata
+## 4. Reading a Response Stream When Metadata Is Needed
 
-Nếu cần quan sát generation hoặc metadata thay vì chỉ nhận chuỗi, dùng API response của luồng:
+If you need to observe generations or metadata instead of only receiving strings, use the response stream API:
 
 ```java
 import org.springframework.ai.chat.model.ChatResponse;
@@ -114,19 +114,19 @@ Flux<ChatResponse> responseChunks = chatClient.prompt()
         .chatResponse();
 ```
 
-Hoặc gọi trực tiếp `ChatModel` với `Prompt`:
+Or call `ChatModel` directly with a `Prompt`:
 
 ```java
 Flux<ChatResponse> responseChunks = chatModel.stream(prompt);
 ```
 
-Luồng `ChatResponse` hữu ích khi ứng dụng cần xử lý delta, tool call hoặc metadata được provider phát trong quá trình streaming. Không phải mọi chunk đều chứa đủ metadata. Một số trường như usage hoặc finish reason có thể chỉ xuất hiện ở phần cuối, nếu provider và cấu hình hỗ trợ.
+A `ChatResponse` stream is useful when the application needs to process deltas, tool calls, or metadata emitted by the provider during streaming. Not every chunk contains complete metadata. Some fields such as usage or finish reason may only appear at the end, if supported by the provider and configuration.
 
-Nếu chỉ cần hiển thị văn bản, `Flux<String>` đơn giản hơn. Nếu cần usage, finish reason hoặc thông tin khác, kiểm tra API streaming của đúng starter và phiên bản đang dùng để biết metadata nào được chuyển tiếp.
+If you only need to display text, `Flux<String>` is simpler. If you need usage, finish reason, or other details, check the streaming API of your exact starter and version to see which metadata is forwarded.
 
-## 5. Ghép các chunk thành một chuỗi hoàn chỉnh
+## 5. Combining Chunks into a Complete String
 
-Khi cần lưu câu trả lời, kiểm tra toàn bộ văn bản hoặc chuyển sang bước xử lý tiếp theo sau khi model hoàn tất, có thể tích lũy các chunk bằng toán tử Reactor:
+When you need to save the answer, inspect the entire text, or pass it to the next processing step after the model completes, you can accumulate chunks using Reactor operators:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -139,23 +139,23 @@ Mono<String> completeAnswer = chatClient.prompt()
         .map(StringBuilder::toString);
 ```
 
-`collect(...)` nhận từng chunk theo thứ tự, nối vào `StringBuilder` và chỉ phát chuỗi cuối cùng khi nguồn hoàn tất thành công. Kết quả là `Mono<String>` vì mỗi lần gọi tạo ra tối đa một chuỗi hoàn chỉnh.
+`collect(...)` receives each chunk in order, appends it to `StringBuilder`, and emits the final string only when the source completes successfully. The result is a `Mono<String>` because each invocation produces at most one complete string.
 
-Không thêm dấu phân cách tùy ý khi nối. Nếu chunk đầu kết thúc bằng khoảng trắng hoặc chunk sau bắt đầu bằng khoảng trắng, việc tự thêm khoảng trắng sẽ làm nội dung sai. Hãy nối chính xác dữ liệu nhận được.
+Do not insert arbitrary delimiters when joining. If the first chunk ends with a space or the next chunk starts with a space, adding extra whitespace will corrupt the content. Join the received data verbatim.
 
-Nếu luồng phát lỗi trước khi hoàn tất, `collect(...)` cũng kết thúc bằng lỗi thay vì phát một chuỗi được xem là hoàn chỉnh. Đây là hành vi phù hợp khi ứng dụng cần phân biệt response hoàn tất với nội dung dở dang.
+If the stream emits an error before completing, `collect(...)` also terminates with an error instead of emitting a string treated as complete. This is appropriate when the application must distinguish complete responses from unfinished content.
 
-## 6. Hiển thị dần và vẫn cần bản hoàn chỉnh
+## 6. Displaying Progressively While Still Needing a Complete Copy
 
-Một giao diện chat có thể cần gửi từng chunk cho trình duyệt, trong khi backend cũng cần lưu nội dung cuối cùng. Hãy thiết kế một pipeline duy nhất cho mỗi request để tránh vô tình gọi model hai lần.
+A chat UI may need to send chunks to the browser while the backend also needs to save the final content. Design a single pipeline per request to avoid accidentally calling the model twice.
 
-Có thể tích lũy nội dung trong trạng thái gắn với subscription và chuyển chunk đến client trong cùng pipeline. Nếu làm vậy, trạng thái tích lũy phải thuộc về từng request/subscriber, không dùng một `StringBuilder` dùng chung giữa nhiều người dùng. Chỉ lưu bản hoàn chỉnh sau khi luồng kết thúc thành công; nếu luồng lỗi hoặc bị hủy, đánh dấu lần sinh chưa hoàn tất.
+You can accumulate content in state bound to the subscription and forward chunks to the client in the same pipeline. If you do this, the accumulation state must belong to each request/subscriber—never share a single `StringBuilder` across multiple users. Only save the complete copy after the stream ends successfully; if the stream errors or is cancelled, mark the generation attempt as incomplete.
 
-Một lựa chọn đơn giản hơn là chỉ stream cho giao diện, còn thao tác lưu nội dung cuối được thực hiện trong một tầng điều phối đã kiểm soát subscription và vòng đời. Tránh gọi `subscribe()` lồng nhau trong service để “chạy nền” vì điều đó làm mất khả năng quản lý lỗi, hủy và backpressure từ caller.
+A simpler option is to stream only to the UI while handling final content persistence in an orchestration layer that controls the subscription and lifecycle. Avoid nested `subscribe()` calls inside a service to “run in the background,” as that loses the caller's control over errors, cancellation, and backpressure.
 
-## 7. Trả streaming qua HTTP bằng Server-Sent Events
+## 7. Returning Streaming via HTTP with Server-Sent Events
 
-Với Spring WebFlux, controller có thể trả `Flux` trực tiếp và đặt content type là `text/event-stream`:
+With Spring WebFlux, a controller can return `Flux` directly and set the content type to `text/event-stream`:
 
 ```java
 import org.springframework.http.MediaType;
@@ -180,64 +180,64 @@ class AnswerController {
 }
 ```
 
-Spring WebFlux chuyển các phần tử của `Flux` thành các event gửi dần. Ứng dụng phía client đọc từng event và nối nội dung để hiển thị. Với API cần event type rõ ràng như `token`, `done` hoặc `error`, có thể dùng `Flux<ServerSentEvent<...>>` để biểu diễn sự kiện có cấu trúc.
+Spring WebFlux converts the elements of `Flux` into incrementally sent events. The client application reads each event and concatenates the content for display. For APIs requiring explicit event types such as `token`, `done`, or `error`, you can use `Flux<ServerSentEvent<...>>` to represent structured events.
 
-Nếu dùng Spring MVC, cần xác nhận cách streaming và kiểu return được hỗ trợ trong stack MVC đang cấu hình. Không trộn ví dụ WebFlux với controller MVC mà không kiểm tra runtime và converter tương ứng.
+If using Spring MVC, verify the supported streaming mechanisms and return types in your configured MVC stack. Do not mix WebFlux examples into an MVC controller without checking the corresponding runtime and converters.
 
-## 8. Backpressure và giới hạn tài nguyên
+## 8. Backpressure and Resource Limits
 
-`Flux` hỗ trợ backpressure ở phía ứng dụng, nhưng khả năng truyền ngược nhu cầu đến tận provider phụ thuộc HTTP client và integration. Provider có thể tiếp tục gửi dữ liệu trong khi tầng downstream xử lý chậm; các tầng trung gian có thể buffer.
+`Flux` supports backpressure on the application side, but propagating demand all the way back to the provider depends on the HTTP client and integration. The provider may continue sending data while downstream processes slowly; intermediate layers may buffer.
 
-Để tránh tiêu thụ tài nguyên không kiểm soát:
+To avoid unbounded resource consumption:
 
-- Giới hạn số request streaming đồng thời theo năng lực provider và ứng dụng.
-- Giới hạn kích thước prompt, số token đầu ra và thời gian tối đa.
-- Tránh dùng toán tử buffer không giới hạn hoặc tích lũy nội dung rất lớn trong bộ nhớ.
-- Xem xét giới hạn tổng số ký tự/token được giữ nếu cần lưu toàn bộ response.
-- Theo dõi thời gian đến chunk đầu tiên, thời gian giữa các chunk và tổng thời gian hoàn tất.
-- Không gọi `.block()` trên event-loop thread của ứng dụng reactive.
+- Limit concurrent streaming requests based on provider and application capacity.
+- Limit prompt size, output tokens, and maximum duration.
+- Avoid unbounded buffer operators or accumulating very large contents in memory.
+- Consider capping total retained characters/tokens if the full response must be saved.
+- Track time to first chunk, inter-chunk latency, and total completion time.
+- Do not call `.block()` on an event-loop thread of a reactive application.
 
-Nếu ứng dụng không cần lưu toàn bộ nội dung, hãy chuyển tiếp chunk và giữ bộ nhớ ở mức tối thiểu. Nếu cần tích lũy, đặt giới hạn kích thước và chính sách xử lý khi vượt giới hạn.
+If the application does not need to store the entire content, forward chunks and keep memory usage minimal. If accumulation is required, enforce size limits and an overflow handling policy.
 
-## 9. Xử lý lỗi khi luồng đã phát một phần nội dung
+## 9. Handling Errors After Partial Content Has Been Emitted
 
-Streaming có một đặc điểm quan trọng: lỗi có thể xảy ra sau khi người dùng đã nhìn thấy một phần câu trả lời. Ví dụ, provider ngắt kết nối sau vài chunk hoặc request timeout giữa chừng.
+Streaming has an important characteristic: errors can occur after the user has already seen part of the answer. For instance, the provider disconnects after a few chunks or the request times out mid-stream.
 
-Khi đó:
+In that situation:
 
-- `onError` kết thúc luồng; không có bảo đảm rằng phần văn bản đã nhận là câu trả lời đầy đủ.
-- Không lưu nội dung dở dang như response hoàn tất.
-- Nếu giao thức client hỗ trợ, gửi event lỗi riêng để giao diện hiển thị trạng thái phù hợp.
-- Không nối một lần retry vào phần nội dung cũ như thể model tiếp tục đúng từ vị trí đó; lần gọi mới có thể sinh nội dung khác.
-- Nếu cần retry, khởi tạo một lần sinh mới có giới hạn và thông báo rõ trạng thái cho client.
+- `onError` terminates the stream; there is no guarantee that the text received so far is a complete answer.
+- Do not save unfinished content as a complete response.
+- If the client protocol supports it, send a dedicated error event so the UI displays an appropriate state.
+- Do not append a retry onto old content as if the model continued from the exact spot; a new call may generate different content.
+- If retry is needed, start a bounded new generation and clearly communicate the state to the client.
 
-Ví dụ xử lý lỗi ở tầng controller có thể ánh xạ exception thành event có kiểu riêng. Hãy tránh để chi tiết provider, API key hoặc stack trace xuất hiện trong event gửi ra trình duyệt.
+Error handling at the controller layer can map exceptions to a typed event. Avoid exposing provider details, API keys, or stack traces in events sent to the browser.
 
-## 10. Hủy luồng khi client ngắt kết nối
+## 10. Cancelling the Stream When the Client Disconnects
 
-Khi người dùng rời trang hoặc đóng kết nối, subscription downstream có thể bị hủy. Reactor truyền tín hiệu cancellation về upstream; việc hủy request HTTP đến provider phụ thuộc integration và HTTP client có hỗ trợ truyền cancellation hay không.
+When a user leaves a page or closes the connection, the downstream subscription may be cancelled. Reactor propagates the cancellation signal upstream; cancelling the HTTP request to the provider depends on whether the integration and HTTP client support cancellation propagation.
 
-Ứng dụng nên:
+The application should:
 
-1. Không tạo subscription độc lập không cần thiết bên trong service.
-2. Giữ pipeline gắn với vòng đời HTTP request để cancellation có thể được truyền tiếp.
-3. Giải phóng tài nguyên và trạng thái tích lũy khi luồng bị hủy.
-4. Không ghi nhận response là hoàn tất khi cancellation xảy ra trước tín hiệu hoàn tất.
-5. Theo dõi số request bị hủy và thời gian tài nguyên được giải phóng.
+1. Avoid creating unnecessary independent subscriptions inside services.
+2. Keep the pipeline tied to the HTTP request lifecycle so cancellation can propagate.
+3. Release resources and accumulated state when the stream is cancelled.
+4. Never record a response as complete when cancellation happens before the completion signal.
+5. Track the number of cancelled requests and resource release duration.
 
-Hủy ở ứng dụng không nhất thiết đồng nghĩa provider đã ngừng tính phí ngay lập tức. Cần kiểm tra hành vi của provider và transport thực tế.
+Cancellation in the application does not necessarily mean the provider stops billing immediately. Check actual provider and transport behavior.
 
-## 11. Ghép streaming với structured output
+## 11. Combining Streaming with Structured Output
 
-Nếu model sinh JSON theo từng chunk, các phần đầu thường chưa tạo thành JSON hợp lệ. Không nên parse từng chunk độc lập bằng `ObjectMapper` rồi coi lỗi parse tạm thời là response lỗi.
+If a model generates JSON chunk by chunk, the early parts usually do not yet form valid JSON. Do not parse each chunk independently with `ObjectMapper` and treat temporary parse failures as response errors.
 
-Với nhu cầu đơn giản, hãy tích lũy toàn bộ nội dung, chờ luồng hoàn tất, sau đó parse và xác thực:
+For simple requirements, accumulate the entire content, wait for the stream to complete, and then parse and validate:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
 
 Mono<TicketSummary> summary = chatClient.prompt()
-        .system("Trả về JSON phù hợp với cấu trúc TicketSummary.")
+        .system("Return JSON matching the TicketSummary structure.")
         .user(ticketText)
         .stream()
         .content()
@@ -252,28 +252,28 @@ Mono<TicketSummary> summary = chatClient.prompt()
         });
 ```
 
-Ví dụ giả định `objectMapper` đã được cấu hình và `TicketSummary` là DTO của ứng dụng. Trong code thực tế, `readValue` có thể ném lỗi checked; hãy bọc hoặc ánh xạ lỗi theo chính sách của service. Cũng cần kiểm tra trạng thái kết thúc của model nếu metadata có sẵn trước khi coi JSON là hoàn chỉnh.
+This example assumes `objectMapper` is configured and `TicketSummary` is an application DTO. In real code, `readValue` can throw a checked exception; wrap or map errors according to the service policy. Also check the model's finish status if metadata is available before treating the JSON as complete.
 
-Nếu giao diện muốn hiển thị dần JSON, hãy coi phần đang hiển thị là bản nháp. Chỉ xác nhận dữ liệu hợp lệ và thực hiện hành động sau khi toàn bộ response đã kết thúc và qua validation.
+If the UI wants to progressively show JSON, treat the displayed part as a draft. Only confirm valid data and perform actions after the entire response finishes and passes validation.
 
-## 12. Đo lường chất lượng streaming
+## 12. Measuring Streaming Quality
 
-Ngoài tổng thời gian gọi model, streaming có các chỉ số riêng:
+Beyond total model call time, streaming has specific metrics:
 
-| Chỉ số | Ý nghĩa | Vì sao hữu ích |
+| Metric | Meaning | Why It Is Useful |
 | --- | --- | --- |
-| Time to first chunk | Thời gian từ lúc gửi request đến chunk đầu tiên | Đo thời gian người dùng bắt đầu thấy phản hồi |
-| Inter-chunk latency | Khoảng thời gian giữa các chunk | Phát hiện luồng bị khựng hoặc tốc độ phát không đều |
-| Total generation time | Thời gian đến khi luồng hoàn tất | Đo thời gian hoàn thành tác vụ |
-| Chunk count/bytes | Số lượng và kích thước dữ liệu phát | Phân tích lưu lượng và bộ nhớ |
-| Cancellation rate | Tỷ lệ luồng bị hủy | Hiểu người dùng rời đi hoặc request quá chậm |
-| Error rate | Tỷ lệ luồng lỗi giữa chừng | Đánh giá độ ổn định của provider và transport |
+| Time to first chunk | Time from sending the request to the first chunk | Measures when users begin seeing a response |
+| Inter-chunk latency | Time interval between chunks | Detects stalled streams or uneven emission rates |
+| Total generation time | Time until the stream completes | Measures task completion duration |
+| Chunk count/bytes | Count and size of emitted data | Analyzes traffic and memory usage |
+| Cancellation rate | Percentage of streams cancelled | Indicates user drop-off or slow requests |
+| Error rate | Percentage of mid-stream failures | Evaluates provider and transport stability |
 
-Gắn correlation ID với lần gọi và ghi nhận model/provider, trạng thái, thời gian cùng usage cuối nếu có. Không ghi toàn bộ nội dung prompt/response vào log nếu chứa dữ liệu nhạy cảm.
+Associate a correlation ID with each call and record the model/provider, status, duration, and final usage if available. Do not log full prompt/response contents if they contain sensitive data.
 
-## 13. Kiểm thử việc ghép chunk
+## 13. Testing Chunk Assembly
 
-Có thể kiểm thử phần xử lý luồng mà không cần gọi model thật bằng `Flux.just(...)` hoặc `Flux.error(...)`:
+You can test stream processing without calling a real model using `Flux.just(...)` or `Flux.error(...)`:
 
 ```java
 Flux<String> chunks = Flux.just("Spring", " AI", " streaming");
@@ -283,26 +283,26 @@ Mono<String> complete = chunks
         .map(StringBuilder::toString);
 ```
 
-Các trường hợp cần kiểm tra:
+Cases to test:
 
-1. Nhiều chunk được nối đúng thứ tự và không tự thêm dấu phân cách.
-2. Chunk rỗng được xử lý mà không làm sai nội dung.
-3. Luồng hoàn tất bình thường phát đúng một chuỗi tổng hợp.
-4. Luồng lỗi sau vài chunk không phát nội dung dở dang như kết quả hoàn chỉnh.
-5. Cancellation giải phóng tài nguyên và không ghi trạng thái hoàn tất.
-6. JSON chỉ được parse sau khi đã nhận đủ nội dung.
-7. Mỗi subscription không vô tình tạo thêm một request model ngoài dự kiến.
+1. Multiple chunks are joined in order without adding extra delimiters.
+2. Empty chunks are handled without corrupting the content.
+3. A normally completing stream emits exactly one combined string.
+4. A stream failing after several chunks does not emit partial content as a complete result.
+5. Cancellation frees resources and does not record a completed status.
+6. JSON is only parsed after receiving the full content.
+7. Each subscription does not accidentally trigger an extra unexpected model request.
 
-Integration test với provider thật nên kiểm tra event stream, cancellation, timeout và metadata cuối trong môi trường có giới hạn chi phí. Không nên khẳng định ranh giới chunk cố định hoặc so sánh cách chia chunk giữa các lần chạy.
+Integration tests with a real provider should test the event stream, cancellation, timeouts, and final metadata in a cost-bounded environment. Do not assert fixed chunk boundaries or compare chunk splits across runs.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao chunk không nhất thiết tương ứng với một token hoặc một từ?
-2. `.stream().content()` trả về kiểu dữ liệu nào và khác `.stream().chatResponse()` ra sao?
-3. Vì sao cần nối chunk theo đúng thứ tự mà không tự thêm dấu cách?
-4. `collect(...)` phát kết quả vào thời điểm nào và điều gì xảy ra nếu luồng lỗi?
-5. Vì sao không nên subscribe hai lần vào cùng publisher nếu mỗi subscription có thể tạo một lần gọi model?
-6. Cần xử lý ra sao khi client ngắt kết nối sau khi đã nhận một phần nội dung?
-7. Vì sao không nên parse JSON hoặc thực thi nghiệp vụ từ một chunk chưa hoàn chỉnh?
+1. Why does a chunk not necessarily correspond to a single token or word?
+2. What data type does `.stream().content()` return, and how does it differ from `.stream().chatResponse()`?
+3. Why should chunks be joined in exact order without manually inserting spaces?
+4. When does `collect(...)` emit its result, and what happens if the stream errors?
+5. Why should you avoid subscribing twice to the same publisher if each subscription can initiate a model call?
+6. How should you handle a client disconnect after receiving partial content?
+7. Why should you not parse JSON or execute business logic from an incomplete chunk?
 
-Streaming giúp ứng dụng nhận nội dung sớm và tạo trải nghiệm phản hồi liên tục. Để dùng an toàn, hãy hiểu chunk chỉ là phần dữ liệu truyền tải, nối chúng đúng thứ tự, quản lý một subscription cho mỗi lần gọi, xử lý lỗi và cancellation, rồi chỉ xác thực hoặc lưu kết quả sau khi luồng hoàn tất thành công.
+Streaming helps applications receive content early and create a continuous response experience. To use it safely, understand that chunks are merely transport segments, concatenate them in order, manage one subscription per call, handle errors and cancellation, and only validate or persist results after the stream completes successfully.

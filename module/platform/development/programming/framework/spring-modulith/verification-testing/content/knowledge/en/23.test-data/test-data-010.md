@@ -1,165 +1,165 @@
-# Ẩn thông tin nhạy cảm trong fixture
+# Hiding Sensitive Information in Fixtures
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — kiểm chứng ranh giới kiến trúc Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc module, kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và CI quality gate để ngăn phụ thuộc sai và hồi quy.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — verify Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules, combined with `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Bài toán thực sự: fixture an toàn ở máy cá nhân nhưng rò qua CI
+## 1. The Real Problem: A Fixture Safe Locally Yet Leaking Through CI
 
-Một lập trình viên cần kiểm chức năng đặt hàng có địa chỉ giao nhận. Để “thật hơn”, người đó sao chép một dòng đơn hàng từ môi trường production vào `OrderFixture.java`, giữ email, số điện thoại và địa chỉ rồi đổi mỗi `orderId`. Khi test lỗi, assertion tự in ra toàn bộ object; CI lưu JUnit XML, HTML report và log trong artifacts. Một thông tin từng chỉ có trong cơ sở dữ liệu bảo vệ nội bộ giờ nằm ở repository, pull request, local caches, báo cáo build và có thể cả hệ thống phân tích log.
+A developer needs to test order placement with a shipping address. To make it "more realistic", they copy an order row from production into `OrderFixture.java`, keeping the real email, phone number, and address while changing only `orderId`. When the test fails, the assertion prints the entire object; CI stores JUnit XML, HTML reports, and logs in artifacts. Information that once lived inside a protected internal database now sits in the repository, pull requests, local caches, build reports, and possibly log analytics systems.
 
-Đây là một sự cố **ở vòng đời của test data**, không phải chỉ là một bug trong chức năng đặt hàng. Thêm `@Transactional` hay chạy `ApplicationModules.verify()` không ngăn thông tin đó lọt vào nguồn dữ liệu fixture, log hoặc artifact.
+This is a failure **in the test-data lifecycle**, not merely a bug in order placement. Adding `@Transactional` or running `ApplicationModules.verify()` will not prevent that data from entering fixture sources, logs, or artifacts.
 
-Mục tiêu bài học là trả lời đúng câu hỏi: **Làm thế nào để ẩn và bảo vệ thông tin nhạy cảm trong fixture mà test vẫn có khả năng bắt lỗi?**
+This lesson answers the core question: **How do you hide and protect sensitive information in fixtures while keeping tests capable of catching bugs?**
 
-Đến cuối bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân loại thông tin cần **không xuất hiện trong fixture** và dữ liệu tổng hợp có thể sử dụng.
-2. Chọn giữa **tạo dữ liệu giả, masking/redaction, pseudonymization và encryption** theo đúng mục tiêu; không coi chúng tương đương.
-3. Thiết kế factory tạo fixture với email/domain giả, địa chỉ giả và test-only identifiers, có độ đa dạng cần cho kiểm thử.
-4. Kiểm rằng dữ liệu nhạy cảm **không bị ghi vào event công bố, thông báo lỗi, structured log, snapshot hoặc báo cáo CI**.
-5. Dùng `@ApplicationModuleTest`/`PublishedEvents` kiểm payload sự kiện chỉ chứa trường cần thiết mà không vượt qua module boundary.
-6. Tổ chức test database, outbox, files, secrets và CI artifacts theo chính sách xử lý dữ liệu có phạm vi và quyền truy cập rõ ràng.
+1. Classify data that must **never appear in fixtures** versus synthetic data that is safe to use.
+2. Choose intentionally among **synthetic generation, masking/redaction, pseudonymization, and encryption** rather than treating them as interchangeable.
+3. Design fixture factories with synthetic emails/domains, synthetic addresses, and test-only identifiers while retaining the variety needed for testing.
+4. Verify that sensitive data is **not written into published events, error messages, structured logs, snapshots, or CI reports**.
+5. Use `@ApplicationModuleTest`/`PublishedEvents` to verify event payloads carry only necessary fields without crossing module boundaries.
+6. Organize test databases, outboxes, files, secrets, and CI artifacts under scoped data-handling and access policies.
 
-**Nguyên tắc xuyên suốt:** Fixture càng dễ tái hiện càng tốt, nhưng **không** đạt tính “giống thật” bằng cách sao chép thông tin của người thật hoặc credentials thật. Khi kiểm quyền riêng tư, phải assert được dữ liệu nào **không được phép xuất hiện** ở đầu ra.
+**Guiding principle:** Make fixtures as reproducible as possible, yet **never** achieve "realism" by copying real people's data or real credentials. When verifying privacy, assert explicitly what data is **forbidden from appearing** in outputs.
 
-## 2. Vẽ đường đi của fixture: rủi ro không dừng ở source code
+## 2. Tracing the Fixture's Path: Risk Does Not Stop at Source Code
 
-Đừng chỉ hỏi “fixture đã che email chưa?”. Một scenario có thể làm dữ liệu di chuyển qua:
+Do not ask merely "did the fixture mask the email?". A single scenario can push data across:
 
 ```mermaid
 flowchart LR
     G["Test data factory"] --> S["Service/aggregate"]
     S --> E["Domain event / outbox"]
     S --> D["Test database"]
-    S --> L["Logs / exception"]
+    S --> L["Logs / exceptions"]
     E --> M["Message listener"]
     M --> L
-    D --> R["Assertion / snapshot"]
+    D --> R["Assertions / snapshots"]
     L --> A["JUnit XML / CI artifacts"]
     R --> A
     A --> H["Artifact viewers / retention"]
 ```
 
-Các đường rò thường thấy:
+Common leakage surfaces:
 
-| Bề mặt | Cách thông tin đi ra | Biện pháp chính |
+| Surface | How information escapes | Primary safeguard |
 | --- | --- | --- |
-| `src/test/java` và `src/test/resources` | Fixture/hardcoded token được commit | Dữ liệu tổng hợp; secret scanning; review |
-| Test report, assertion diff | `toString()` của command/entity chứa email/địa chỉ | Assert theo trường an toàn; thông báo lỗi đã redacted |
-| Application/SQL log | Log request payload, SQL parameters, exception | Log metadata tối thiểu, chặn raw body/PII |
-| Domain event / outbox | Event DTO lộ contact hoặc token sang module khác | Data minimization và contract allowlist |
-| Database test và snapshot | Seed từ dump thật, table export và failure attachment | DB riêng; dữ liệu giả; kiểm cleanup/TTL |
-| HTTP mock / broker | Body trong request journal, dead-letter queue | Payload giả; giới hạn ghi journal và quyền xem |
-| CI cache/artifacts | Lưu nguyên `target/`, `build/`, HAR, screenshot hoặc dump | Sanitize trước upload; quyền truy cập, retention |
-| Debug output thủ công | `System.out.println(command)` hoặc dump environment | Structured diagnostics, không in secret |
+| `src/test/java` and `src/test/resources` | Committed fixtures/hardcoded tokens | Synthetic data; secret scanning; review |
+| Test reports, assertion diffs | `toString()` on command/entity prints email/address | Assert safe fields; redacted error messages |
+| Application/SQL logs | Logging request payloads, SQL parameters, exceptions | Minimal metadata logs; block raw bodies/PII |
+| Domain events / outboxes | Event DTO exposes contact info or tokens to other modules | Data minimization and contract allowlists |
+| Test databases and snapshots | Seeded from real dumps, table exports, failure attachments | Dedicated DB; synthetic data; cleanup/TTL checks |
+| HTTP mocks / brokers | Bodies in request journals, dead-letter queues | Synthetic payloads; limit journal capture and viewer access |
+| CI caches/artifacts | Uploading raw `target/`, `build/`, HARs, screenshots, or dumps | Sanitize before upload; access controls, retention |
+| Manual debug output | `System.out.println(command)` or environment dumps | Structured diagnostics; never print secrets |
 
-Một test có thể chỉ xử lý **dữ liệu tổng hợp**, nhưng vẫn đáng có kiểm tra **không phát tán**. Lý do: ngày mai một dev có thể vô tình thêm `shippingAddress` vào `OrderPlaced`, rồi hành vi đó lộ thông tin thật khi production vận hành. Dữ liệu giả giúp chạy test an toàn; assertion hợp đồng giúp ngăn **lỗ hổng ở code production**.
+A test might process only **synthetic data**, yet still benefit from **anti-leak assertions**. Reason: tomorrow a developer could accidentally add `shippingAddress` to `OrderPlaced`, exposing real data in production. Synthetic data keeps tests safe; contract assertions catch **leaks in production code**.
 
-## 3. Phân loại trường dữ liệu trước khi quyết định “ẩn” thế nào
+## 3. Classify Data Fields Before Deciding How to "Hide" Them
 
-Không có một hàm `mask(...)` nào đúng cho mọi loại thông tin.
+No single `mask(...)` function fits every category of sensitive information.
 
-| Loại | Ví dụ | Mặc định trong fixture | Cần kiểm thêm |
+| Category | Examples | Default in fixtures | Extra checks needed |
 | --- | --- | --- | --- |
-| **Thông tin liên hệ/PII** | Email, số điện thoại, địa chỉ, họ tên | Tạo giá trị **hư cấu** có format phù hợp | Không lộ trong log/event không cần chúng |
-| **Bí mật xác thực** | Password, API key, session token, JWT, private key | Không copy thật; dùng stub/placeholder không dùng được | Không nằm trong source, exception, artifacts |
-| **Thanh toán** | PAN/CVV, tài khoản ngân hàng, thông tin ví | Test values chính thức của sandbox nếu được phép; không dùng thẻ thật | Không log thông tin thanh toán; PCI/sandbox policy |
-| **Định danh liên kết cá nhân** | Customer ID, device ID, IP, order ID gắn người | ID giả/synthetic; không trích bản ghi thật | Opaque ID vẫn có thể là dữ liệu cá nhân khi liên kết được |
-| **Sức khỏe/vị trí/quan hệ** | Hồ sơ bệnh án, GPS chính xác, lịch sử cá nhân | Không đưa dữ liệu người thật vào fixture | Kiểm data minimization theo contract |
-| **Tài sản nội bộ** | Endpoint riêng, tên tenant, hợp đồng đối tác, cấu hình hạ tầng | Dùng địa chỉ/tenant giả hoặc test endpoint | Không in URL có credentials/query secrets |
-| **Dữ liệu nghiệp vụ thông thường** | SKU mẫu, số lượng, trạng thái đơn | Có thể dùng synthetic constants | Kết hợp scenario để phát hiện edge cases |
+| **Contact info / PII** | Email, phone number, address, full name | Generate **fictional** format-valid values | Must not leak into logs/events that do not need them |
+| **Authentication secrets** | Passwords, API keys, session tokens, JWTs, private keys | Never copy real ones; use unusable stubs/placeholders | Must stay out of source, exceptions, artifacts |
+| **Payment data** | PAN/CVV, bank accounts, wallet details | Official sandbox test values if permitted; never real cards | Never log payment info; PCI/sandbox policies |
+| **Personal linkable IDs** | Customer ID, device ID, IP, person-linked order ID | Synthetic/test IDs; never extract real records | Opaque IDs can still be personal data when linkable |
+| **Health / location / relationships** | Medical records, exact GPS, personal history | Never place real personal data into fixtures | Verify contract data minimization |
+| **Internal assets** | Private endpoints, tenant names, partner contracts, infra configs | Use synthetic addresses/tenants or test endpoints | Never log URLs with credentials/query secrets |
+| **Ordinary business data** | Sample SKUs, quantities, order statuses | Synthetic constants are fine | Combine scenarios to catch edge cases |
 
-**ID ngẫu nhiên không có nghĩa dữ liệu đã ẩn danh.** Nếu còn bảng ánh xạ ID ↔ người thật hoặc có thể liên kết với nhật ký hệ thống, ID ấy vẫn có thể giúp nhận diện cá nhân. `orderId` từ production dù không có email cũng không nên được sao chép bừa vào fixture công khai.
+**A random ID does not mean data is anonymized.** If a lookup table maps ID ↔ real person or logs allow linkage, that ID can still identify someone. Even a production `orderId` without an email should not be copied carelessly into public fixtures.
 
-### 3.1. “Không dùng dữ liệu thật” là phương án ưu tiên
+### 3.1. "No Real Data" Is the Preferred Option
 
-Thứ tự lựa chọn thực dụng:
+Practical preference order:
 
-1. **Synthetic fixture:** tự tạo người, đơn hàng và thông tin liên hệ hư cấu; không có bản ghi gốc từ production.
-2. **Sandbox/test data chính thức:** dùng dữ liệu được provider công bố cho môi trường thử nghiệm, không hoạt động ở production.
-3. **Dữ liệu đã biến đổi và được phê duyệt:** chỉ khi thật sự cần kiểm distribution/compatibility mà synthetic không đủ; kiểm quy trình ẩn danh, quyền, retention và re-identification risk.
-4. **Raw production dump:** không phải nguồn fixture mặc định, ngay cả khi dùng trên máy nội bộ.
+1. **Synthetic fixtures:** generate fictional people, orders, and contact details with zero origin in production records.
+2. **Official sandbox/test data:** values published by providers specifically for testing that do not work in production.
+3. **Approved transformed data:** only when genuine distributions/compatibility cannot be modeled synthetically; audit anonymization processes, access, retention, and re-identification risk.
+4. **Raw production dumps:** never a default fixture source, even on local developer machines.
 
-Không coi việc xóa mỗi cột `email` khỏi một production dump là “đã an toàn”: tên người, địa chỉ, thời gian, mã đơn và các quasi-identifiers khác có thể kết hợp để tái nhận diện.
+Never assume dropping only the `email` column from a production dump makes it "safe": names, addresses, timestamps, order codes, and other quasi-identifiers can combine to re-identify individuals.
 
-## 4. Masking, redaction, pseudonymization và encryption khác nhau
+## 4. Masking, Redaction, Pseudonymization, and Encryption Differ
 
-| Kỹ thuật | Mục tiêu chính | Cần lưu ý |
+| Technique | Primary goal | Caveats |
 | --- | --- | --- |
-| **Redaction** | Bỏ hẳn giá trị không cần xuất hiện: `[REDACTED]` | Ưu tiên cho log/report/debug |
-| **Masking** | Che một phần, ví dụ email hiển thị dạng `a***@...` | Phần còn lại vẫn có thể nhận diện; không phù hợp mọi log |
-| **Synthetic generation** | Tạo dữ liệu **không bắt nguồn từ người thật** | Tốt nhất cho đa số fixtures có thể commit |
-| **Pseudonymization/tokenization** | Thay giá trị thật bằng ID/token có khả năng liên kết nội bộ | Còn rủi ro tái nhận diện; bảng ánh xạ và khóa phải được bảo vệ |
-| **Hashing/HMAC** | Biến đổi deterministically để so khớp/đối chiếu theo policy | Hash email dễ đoán không bảo đảm ẩn danh; HMAC cần khóa bí mật |
-| **Encryption** | Bảo vệ dữ liệu khi lưu/truyền, có thể giải mã bởi bên được phép | Không tự thay data minimization hay ngăn log plaintext |
-| **Anonymization thực sự** | Làm không thể hoặc không còn hợp lý để nhận diện lại theo ngữ cảnh | Khó đạt với dữ liệu giàu liên kết; phải đánh giá rủi ro |
+| **Redaction** | Remove unnecessary values completely: `[REDACTED]` | Preferred for logs/reports/debugging |
+| **Masking** | Partially obscure, e.g., displaying email as `a***@...` | Remaining characters may still identify; unsuitable for all logs |
+| **Synthetic generation** | Produce data **not derived from real people** | Best for most committable fixtures |
+| **Pseudonymization/tokenization** | Replace real values with internally linkable IDs/tokens | Re-identification risk remains; protect mapping tables and keys |
+| **Hashing/HMAC** | Deterministic transform for matching/reconciliation per policy | Unkeyed email hashes are guessable; HMAC requires protecting secret keys |
+| **Encryption** | Protect data at rest/in transit, decryptable by authorized parties | Does not replace data minimization or prevent plaintext logging |
+| **True anonymization** | Render re-identification impossible or unreasonable in context | Hard to achieve in richly linked datasets; requires risk assessment |
 
-### 4.1. Một ví dụ rõ ràng
+### 4.1. A Clear Example
 
-Giả sử người thật có địa chỉ email `REAL_USER_ADDRESS` (ký hiệu, **không đưa email thật vào ví dụ**):
+Suppose a real person has email address `REAL_USER_ADDRESS` (placeholder symbol — **never put a real email in examples**):
 
 ```text
 Raw:
-  REAL_USER_ADDRESS                   <- không đưa vào fixture
+  REAL_USER_ADDRESS                   <- never put into fixtures
 
 Redacted:
-  [REDACTED_EMAIL]                    <- thích hợp cho log
+  [REDACTED_EMAIL]                    <- suitable for logs
 
 Synthetic:
-  fixture.001@example.test            <- thích hợp cho test email format
+  fixture.001@example.test            <- suitable for email-format tests
 
 Pseudonymized:
-  customer-token-xyz                  <- có thể liên kết nếu giữ mapping
+  customer-token-xyz                  <- still linkable if mapping exists
 
 Encrypted:
-  ciphertext...                       <- vẫn có bản gốc sau khi giải mã
+  ciphertext...                       <- original value recoverable on decryption
 ```
 
-Ở đây `example.test` là domain dùng cho ví dụ/test, không phải hộp thư người thật. Không gửi email/SMS thực từ test chỉ vì địa chỉ có vẻ giả: phải dùng mail transport giả, mock provider hoặc sandbox được kiểm soát.
+Here `example.test` is a domain reserved for examples/testing, not a real inbox. Never send real emails/SMS from tests just because addresses look fake: use a fake mail transport, mock provider, or controlled sandbox.
 
-### 4.2. Vì sao `SHA-256(email)` chưa đủ?
+### 4.2. Why `SHA-256(email)` Is Not Enough
 
-Email và số điện thoại nằm trong một không gian có thể đoán/dò. Một hash không khóa của giá trị đã chuẩn hóa có thể bị thử bằng từ điển. Hash thường còn giữ tính liên kết: hai nơi dùng cùng giá trị sẽ ra cùng digest. Đừng tuyên bố một cột `sha256(email)` trong fixture **vô danh**.
+Emails and phone numbers come from guessable domains. An unkeyed hash of a normalized value can be dictionary-attacked. Hashes also preserve linkability: two datasets using the same value yield the same digest. Never claim a `sha256(email)` column in a fixture is **anonymous**.
 
-Khi mục tiêu test chỉ là “hai email giống nhau tạo cùng lookup key”, hãy **tạo email giả deterministic** rồi tính hash trong test. Nếu production dùng keyed HMAC để pseudonymize, test logic đó qua một **test key riêng**, không hardcode khóa production. Dữ liệu được pseudonymize vẫn có thể thuộc diện cần bảo vệ.
+When a test only checks "two identical emails yield the same lookup key", **generate a deterministic synthetic email** and hash it inside the test. If production uses keyed HMAC for pseudonymization, test that logic with a **dedicated test key**, never hardcoding the production key. Pseudonymized data can still fall under data-protection rules.
 
-### 4.3. Che dữ liệu không có nghĩa xóa nghĩa vụ bảo vệ
+### 4.3. Hiding Data Does Not Erase Operational Safeguards
 
-Ngay cả khi fixture có `[REDACTED]`, một test có thể kết nối tới production service bằng credentials thật rồi tạo rủi ro khác. Vì vậy cần **cả hai**: fixture không chứa thông tin thật **và** test infrastructure được cô lập để không gửi/ghi dữ liệu sang hệ thống thật.
+Even if a fixture says `[REDACTED]`, a test connecting to a production service with real credentials creates another breach vector. You need **both**: fixtures free of real data **and** isolated test infrastructure that cannot read from or write to live systems.
 
-## 5. Bộ quy tắc tạo fixture giả mà vẫn kiểm được nghiệp vụ
+## 5. Rules for Synthetic Fixtures That Still Catch Real Bugs
 
-Không phải cứ thay mọi trường bằng `"xxx"` là an toàn và hữu ích. Một fixture cần có đủ hình thức và giá trị để đi qua validation, nhưng không gắn với chủ thể thật.
+Replacing every field with `"xxx"` is neither safe nor useful. A fixture needs realistic enough structure and values to pass validation without belonging to real individuals.
 
-| Trường | Fixture nên dùng | Fixture nên tránh |
+| Field | Fixture to use | Fixture to avoid |
 | --- | --- | --- |
-| Email hợp lệ | `fixture.001@example.test` | Email sao chép từ tài khoản nhân viên/khách |
-| Email không hợp lệ | `missing-at-symbol` | Sửa bừa email thật để tạo negative case |
-| Người nhận | `"Test Customer 01"` | Họ tên thật từ ticket/CRM |
-| Địa chỉ | `"1 Example Lane, Fictional City"` | Địa chỉ cư trú thật, kể cả đã đổi tên |
-| Số điện thoại | Placeholder theo validator hoặc số test chính thức của nhà cung cấp | Số di động thật hoặc “số random” có thể thuộc ai đó |
-| Order ID | UUID chỉ sinh trong test | UUID lấy từ production log |
-| Tenant ID | Test tenant đã được cấp riêng | Tenant production mà test có quyền truy cập |
-| Token/secret | Stub marker `"TEST_ONLY_NOT_A_CREDENTIAL"` | Access token thực, private key, session cookie |
-| Payment | Sandbox test data do provider hướng dẫn | Số thẻ/CVV/thông tin ngân hàng thật |
+| Valid email | `fixture.001@example.test` | Email copied from employee/customer accounts |
+| Invalid email | `missing-at-symbol` | Tweaking a real email to create a negative case |
+| Recipient | `"Test Customer 01"` | Real full names from tickets/CRM |
+| Address | `"1 Example Lane, Fictional City"` | Real street addresses, even with altered names |
+| Phone number | Validator placeholder or official provider test numbers | Real mobile numbers or "random numbers" that could belong to someone |
+| Order ID | UUID minted inside tests | UUID pulled from production logs |
+| Tenant ID | Dedicated test tenant | Production tenant the test happens to reach |
+| Token/secret | Stub marker `"TEST_ONLY_NOT_A_CREDENTIAL"` | Real access tokens, private keys, session cookies |
+| Payment | Sandbox test values documented by provider | Real card numbers/CVVs/bank details |
 
-**Số điện thoại ngẫu nhiên có thể trùng số thật.** Nếu validator yêu cầu chuẩn E.164, hãy dùng dải số hư cấu được nhà mạng/nhà cung cấp công bố dành cho test hoặc stub validator/transport ở test scope; không tự coi mọi số `+84...` được random là an toàn để gọi/gửi SMS.
+**Random phone numbers can collide with real people's numbers.** When validators enforce E.164, use fictional ranges designated for testing by carriers/providers or stub the validator/transport in test scope; never assume any random `+84...` number is safe to call or SMS.
 
-### 5.1. Nên test cả hai bề mặt: dữ liệu giả và không gửi ra ngoài
+### 5.1. Test Both Surfaces: Synthetic Data and No External Transmission
 
-Một test với `fixture.001@example.test` có thể chạy đúng mà vẫn vô tình gọi SMTP thật. Mục tiêu kiểm là:
+A test using `fixture.001@example.test` can pass while still accidentally hitting a real SMTP server. Verify that:
 
-- Service gọi email gateway theo hợp đồng, **không** giao tiếp mạng thật.
-- Nội dung cần thiết được đưa tới mock/sandbox có kiểm soát.
-- Log/exception không in địa chỉ, token hoặc nội dung thư riêng tư.
+- Services invoke the email gateway contract **without** real network communication.
+- Necessary payloads reach only a controlled mock/sandbox.
+- Logs/exceptions never print addresses, tokens, or private message bodies.
 
-Đối với endpoint thực bên ngoài, chặn network egress của CI job khi không cần thiết, dùng test configuration và credentials **chỉ có quyền ở sandbox**.
+For real external endpoints, block unnecessary CI network egress and use test configurations and credentials **scoped strictly to sandbox environments**.
 
-## 6. Ví dụ xuyên suốt: đơn hàng có contact, event không cần contact
+## 6. End-to-End Example: Orders Receive Contact Info, Events Exclude It
 
-Giả sử ứng dụng `com.example.shop` có module `orders` và `billing`. Khách nhập email/địa chỉ để giao hàng, nhưng `billing` chỉ cần biết `orderId`, `sku` và `quantity` để tạo nghiệp vụ tương ứng. Nếu `orders` publish nguyên `PlaceOrderCommand` như event, module `billing` sẽ nhận dữ liệu liên hệ **không cần thiết**, và chúng có thể bị lưu vào outbox/log.
+Suppose `com.example.shop` has `orders` and `billing`. Customers submit email/address for delivery, yet `billing` only needs `orderId`, `sku`, and `quantity`. If `orders` publishes the entire `PlaceOrderCommand` as an event, `billing` receives **unnecessary** contact data that can leak into outboxes and logs.
 
-Thiết kế được kiểm:
+Design under test:
 
 ```text
 src/main/java/com/example/shop/
@@ -181,9 +181,9 @@ src/test/java/com/example/shop/
     └── OrderPrivacyDbIT.java
 ```
 
-Đây là mô hình dạy học, không phải package tree áp dụng bắt buộc. Theo Spring Modulith mặc định, `orders`/`billing` là application modules; `billing` dùng API công bố `orders.OrderPlaced`, không import repository hay contact entity nằm trong `orders.internal`.
+This is a teaching model, not a mandatory package layout. Under default Spring Modulith rules, `orders` and `billing` are application modules; `billing` uses the published `orders.OrderPlaced` API rather than importing repositories or contact entities from `orders.internal`.
 
-### 6.1. Command có contact là dữ liệu nhạy cảm **ở phía tiếp nhận**
+### 6.1. Command Carries Sensitive Contact Info **at the Intake Boundary**
 
 `src/main/java/com/example/shop/orders/PlaceOrderCommand.java`:
 
@@ -201,9 +201,9 @@ public record PlaceOrderCommand(
 ) {}
 ```
 
-Command tồn tại vì service cần nhận thông tin giao hàng. Không suy ra rằng mọi event/consumer phải có bản sao của cả command.
+The command exists because the service must accept delivery details. Never assume every downstream event or consumer needs a copy of the entire command.
 
-### 6.2. Domain event chỉ mang dữ liệu cần cho consumer
+### 6.2. Domain Event Carries Only What Consumers Need
 
 `src/main/java/com/example/shop/orders/OrderPlaced.java`:
 
@@ -219,9 +219,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event này **không** có `contactEmail` hay `shippingAddress`. `orderId` là opaque identifier trong ví dụ, nhưng vẫn có thể liên kết tới khách hàng ở nơi có quyền truy cập mapping; không mặc định coi nó là dữ liệu “vô danh”. Cần đánh giá nhu cầu chia sẻ orderId và chính sách retention của event.
+This event contains **no** `contactEmail` or `shippingAddress`. `orderId` is an opaque identifier here, yet can still link back to a customer where mapping access exists; never assume it is "completely anonymous". Evaluate `orderId` sharing needs and event retention policies accordingly.
 
-### 6.3. Port lưu dữ liệu của riêng `orders`
+### 6.3. Persistence Port Owned Strictly by `orders`
 
 `src/main/java/com/example/shop/orders/OrderStore.java`:
 
@@ -243,9 +243,9 @@ record StoredOrder(
 ) {}
 ```
 
-Hai kiểu package-private thuộc module `orders`. Chúng tồn tại để mô tả rằng có dữ liệu liên hệ trong storage thuộc quyền sở hữu module. Không để module `billing` import `StoredOrder` hoặc truy cập trực tiếp database/table nội bộ `orders`.
+Both package-private types belong to `orders`. They illustrate that contact data lives in module-owned storage. Never let `billing` import `StoredOrder` or touch `orders`'s internal database/tables directly.
 
-### 6.4. Service phát event **tối thiểu**
+### 6.4. Service Publishes a **Minimal** Event
 
 `src/main/java/com/example/shop/orders/OrderService.java`:
 
@@ -279,7 +279,7 @@ public class OrderService {
                 || command.sku() == null
                 || command.sku().isBlank()
                 || command.quantity() <= 0) {
-            // Không nối raw input vào exception message.
+            // Never concatenate raw input into exception messages.
             throw new IllegalArgumentException("ORDER_INPUT_INVALID");
         }
 
@@ -291,7 +291,7 @@ public class OrderService {
             command.quantity()
         ));
 
-        // Không publish PlaceOrderCommand nguyên vẹn.
+        // Do not publish PlaceOrderCommand verbatim.
         publisher.publishEvent(new OrderPlaced(
             command.orderId(), command.sku(), command.quantity()
         ));
@@ -299,9 +299,9 @@ public class OrderService {
 }
 ```
 
-**Giới hạn:** Service này chưa có transaction/outbox/reliable delivery, email format validator hoặc mã hóa dữ liệu lưu trữ. Những vấn đề đó phải theo hợp đồng production, không tự phát sinh chỉ từ bài về fixture. Ví dụ tập trung kiểm một đường **contact in → minimal event out**.
+**Limitations:** this service omits transactions/outboxes/reliable delivery, email format validation, and at-rest encryption. Those belong to production contracts, not this fixture lesson alone. The example focuses strictly on **contact in → minimal event out**.
 
-### 6.5. Fixture tổng hợp có giá trị phân biệt lỗi
+### 6.5. Synthetic Fixtures That Still Discriminate Bugs
 
 `src/test/java/com/example/shop/orders/SafeOrderFixtures.java`:
 
@@ -337,7 +337,7 @@ final class SafeOrderFixtures {
     static PlaceOrderCommand invalidEmail(UUID orderId) {
         return new PlaceOrderCommand(
             orderId,
-            "",  // Không phải email thật bị sửa.
+            "",  // Not a modified real email.
             SYNTHETIC_ADDRESS,
             SKU,
             2
@@ -346,21 +346,21 @@ final class SafeOrderFixtures {
 }
 ```
 
-`validCommand()` tạo fixture deterministic thuận tiện cho unit test chỉ dùng memory. `validCommand(UUID)` cho phép integration tests cấp ID riêng khi cùng database được chia sẻ. Email và địa chỉ là **giả**, nhưng có cấu trúc để khi ai đó lỡ đưa chúng vào event/log, test có thể phát hiện **giá trị sentinel cụ thể**.
+`validCommand()` provides deterministic fixtures convenient for in-memory unit tests. `validCommand(UUID)` lets integration tests supply distinct IDs on shared databases. The email and address are **synthetic**, yet structured enough so if someone accidentally leaks them into events or logs, tests can detect **specific sentinel values**.
 
-**Không dùng `toString()` của command làm diagnostic**: Java `record` mặc định có thể đưa `contactEmail` và `shippingAddress` vào chuỗi biểu diễn, kể cả khi đây là dữ liệu giả ở test. Trong production, cùng cách log đó sẽ chứa dữ liệu thật.
+**Never use a command's `toString()` as a diagnostic:** Java's default `record` `toString()` prints `contactEmail` and `shippingAddress`, even when synthetic in tests. In production, that same log statement prints real customer data.
 
-## 7. Unit test kiểm “contact được sử dụng đúng chỗ, không bị publish”
+## 7. Unit Tests Verifying "Contact Stored Where Owned, Never Published"
 
-Một privacy test tốt không chỉ xác minh `OrderPlaced` được tạo. Nó phải bắt được hồi quy khi developer sửa event từ:
+A solid privacy test does more than verify `OrderPlaced` was created. It catches regressions when a developer changes the event from:
 
 ```java
 new OrderPlaced(command.orderId(), command.sku(), command.quantity())
 ```
 
-thành một kiểu event vô tình thêm `contactEmail` hoặc `shippingAddress`.
+to an event type that accidentally adds `contactEmail` or `shippingAddress`.
 
-### 7.1. Assertion kiểm payload thực tế và danh sách field cho phép
+### 7.1. Assertions Checking Actual Payload and Allowed Field List
 
 `src/test/java/com/example/shop/orders/OrderPrivacyUnitTest.java`:
 
@@ -403,7 +403,7 @@ class OrderPrivacyUnitTest {
         assertEquals(command.sku(), event.sku());
         assertEquals(command.quantity(), event.quantity());
 
-        // Schema contract: chỉ những field tối thiểu được công bố.
+        // Schema contract: only minimal fields are published.
         Set<String> allowedFields = Set.of(
                 "orderId", "sku", "quantity");
         Set<String> actualFields = new HashSet<>(
@@ -413,8 +413,8 @@ class OrderPrivacyUnitTest {
         );
         assertEquals(allowedFields, actualFields);
 
-        // Canary: nếu dữ liệu contact lộ vào event.toString,
-        // test FAIL với synthetic values có thể nhận diện rõ.
+        // Canary: if contact data leaks into event.toString,
+        // test FAILS with clearly identifiable synthetic values.
         String eventRepresentation = event.toString();
         assertFalse(eventRepresentation.contains(command.contactEmail()));
         assertFalse(eventRepresentation.contains(command.shippingAddress()));
@@ -426,7 +426,7 @@ class OrderPrivacyUnitTest {
         PlaceOrderCommand invalidAddress = new PlaceOrderCommand(
                 valid.orderId(),
                 valid.contactEmail(),
-                "", // Chỉ trường address invalid.
+                "", // Only address field is invalid.
                 valid.sku(),
                 valid.quantity()
         );
@@ -448,16 +448,16 @@ class OrderPrivacyUnitTest {
 }
 ```
 
-Test đầu tiên **không khẳng định hệ thống không được lưu email ở mọi nơi**. Khi nghiệp vụ giao hàng thực sự cần email và địa chỉ, module sở hữu có thể phải lưu dữ liệu đó với quyền, retention và bảo vệ thích hợp. Điều đang được bảo vệ là **không đưa contact vào event công bố cho module khác chỉ vì nó có trong command**.
+The first test **does not claim emails may never be stored anywhere**. When shipping genuinely needs email and address, the owning module stores them with proper access, retention, and protection controls. What is guarded here is **not copying contact data into events published to other modules just because it arrived in the command**.
 
-Test thứ hai kiểm rằng lỗi validation trả về **error code**, không nối giá trị thô vào `getMessage()`. Nó không chứng minh toàn bộ logging middleware an toàn; cần kiểm logger/HTTP layer theo đường thực tế.
+The second test verifies validation errors return an **error code** without interpolating raw inputs into `getMessage()`. It does not prove all logging middleware is safe; test real logger/HTTP layers on their actual paths.
 
-### 7.2. Giới hạn của `event.toString()`
+### 7.2. Limits of `event.toString()`
 
-`event.toString()` là **một điểm quan sát**, không phải JSON serialization test. Nếu production publish event qua Jackson, Avro hoặc broker serializer, có thể thêm một test contract dành riêng serializer:
+`event.toString()` is **one observation point**, not a JSON serialization test. When production serializes events via Jackson, Avro, or broker serializers, add a serializer-specific contract test:
 
 ```java
-// Khi project dùng Jackson ObjectMapper:
+// When the project uses Jackson ObjectMapper:
 String serialized = objectMapper.writeValueAsString(event);
 
 assertThat(serialized)
@@ -465,44 +465,44 @@ assertThat(serialized)
         .doesNotContain(command.shippingAddress());
 ```
 
-Đoạn trên là **phần mở rộng minh họa trong test đã có `objectMapper`, `event` và `command`**, không phải class chạy độc lập. Với Jackson, cách mạnh hơn là đọc JSON như tree rồi assert **allowlist các field được phép**: `orderId`, `sku`, `quantity`. Chỉ tìm một sentinel string sẽ không phát hiện việc một bản sao biến đổi/encode của email bị rò.
+This snippet is an **illustrative extension inside a test that already has `objectMapper`, `event`, and `command`**, not a standalone class. With Jackson, an even stronger check parses JSON into a tree and asserts the **allowlist of permitted fields**: `orderId`, `sku`, `quantity`. Searching solely for a sentinel string misses encoded or transformed copies of an email leaking out.
 
-Không viết test `assertFalse(json.contains("@"))` cho mọi payload: có thể tạo false positive ở các dữ liệu hợp lệ không nhạy cảm. Hãy kiểm **schema contract**, các giá trị nhạy cảm cần cấm và bề mặt cụ thể mà hệ thống thực sự serialize.
+Avoid writing `assertFalse(json.contains("@"))` across every payload: it can trigger false positives on benign non-sensitive data. Verify **schema contracts**, forbidden sensitive values, and the exact serialized surfaces your system actually emits.
 
-### 7.3. Tạo một negative probe để chứng minh test bảo vệ được gì
+### 7.3. Running a Negative Probe to Prove What the Test Protects
 
-Trên nhánh thử nghiệm, thêm `contactEmail` vào event và thay producer truyền giá trị đó. Một test chỉ assert `orderId`/`sku`/`quantity` có thể vẫn PASS; test **allowlist record components** ở trên phải FAIL hoặc buộc cập nhật có chủ đích. Không giữ thay đổi làm lộ contact trong production branch.
+On a test branch, add `contactEmail` to the event and update the producer to populate it. A test asserting only `orderId`/`sku`/`quantity` may still PASS; the **record-component allowlist** test above must FAIL or force an intentional review. Never keep a contact-exposing change on a production branch.
 
-Sửa lại event tối thiểu rồi chạy cả test module và integration test. Đây là **negative privacy probe**, không phải negative architectural probe: `ApplicationModules.verify()` có thể vẫn PASS dù event công bố có thêm field PII.
+Restore the minimal event and run both module and integration tests. This is a **negative privacy probe**, not a negative architectural probe: `ApplicationModules.verify()` may still PASS even after a published event gains a PII field.
 
-## 8. Test diagnostics: không để assertion/log tự phá dữ liệu an toàn
+## 8. Test Diagnostics: Never Let Assertions/Logs Break Safe Data
 
-Nhiều rò rỉ xảy ra khi test thất bại, chứ không xảy ra trên đường success.
+Many leaks happen when tests fail, not on the happy path.
 
-### 8.1. Những cách log dễ lộ dữ liệu
+### 8.1. Logging Patterns That Leak Data
 
-Các ví dụ **không nên dùng** nếu object chứa PII/token:
+Avoid these patterns whenever objects carry PII/tokens:
 
 ```java
-// Anti-pattern: record.toString có thể in raw contact.
+// Anti-pattern: record.toString can print raw contact info.
 log.info("Incoming order: {}", command);
 
-// Anti-pattern: exception message kèm input thô.
+// Anti-pattern: exception message embeds raw input.
 throw new IllegalArgumentException(
     "Invalid email: " + command.contactEmail());
 
-// Anti-pattern: assertion diff in toàn bộ request.
+// Anti-pattern: assertion diff prints the entire request.
 assertEquals(expectedCommand, actualCommand);
 
-// Anti-pattern: dump raw variables để điều tra CI.
+// Anti-pattern: dumping raw env variables for CI debugging.
 System.out.println(System.getenv());
 ```
 
-Một số logging frameworks và SQL proxies còn có thể in HTTP headers, raw request bodies hoặc bound SQL parameters. Ngay cả khi test fixture giả, production dùng cùng code sẽ chứa email/token thật. Không dựa vào việc “log chỉ tồn tại ở CI” để hợp lý hóa dump.
+Some logging frameworks and SQL proxies also print HTTP headers, raw request bodies, or bound SQL parameters. Even when test fixtures are synthetic, production runs the exact same code with real emails and tokens. Never rationalize raw dumps by saying "logs only live in CI".
 
-### 8.2. Thay bằng diagnostic có allowlist
+### 8.2. Replace with Allowlisted Diagnostics
 
-Một lớp diagnostic an toàn theo nguyên tắc dữ liệu tối thiểu:
+A safe diagnostic class following data minimization:
 
 ```java
 package com.example.shop.orders;
@@ -516,7 +516,7 @@ public record OrderDiagnostic(
 ) {}
 ```
 
-Ví dụ:
+Usage:
 
 ```java
 OrderDiagnostic diagnostic = new OrderDiagnostic(
@@ -527,9 +527,9 @@ OrderDiagnostic diagnostic = new OrderDiagnostic(
 log.warn("{}", diagnostic);
 ```
 
-Đây là một đoạn sử dụng minh họa, giả sử có `log` và `command` trong method. `orderId` có thể vẫn liên kết tới người thật thông qua hệ thống khác; vì vậy log access, retention và masking policy vẫn cần áp dụng. Trong một số hệ thống, thay ID nghiệp vụ bằng request ID không liên kết hoặc correlation ID phạm vi ngắn có thể phù hợp hơn.
+This illustrative snippet assumes `log` and `command` are in scope. Because `orderId` can still link back to a real person via other systems, log access, retention, and masking policies still apply. In some systems, logging an unlinkable request ID or short-lived correlation ID is even safer than a persistent business ID.
 
-### 8.3. Một test kiểm nội dung diagnostic
+### 8.3. A Test Verifying Diagnostic Content
 
 ```java
 package com.example.shop.orders;
@@ -556,17 +556,17 @@ class OrderDiagnosticTest {
 }
 ```
 
-Trong unit test này, ta kiểm **object diagnostic được đưa tới logger**. Muốn chứng minh log thật không rò, phải có integration test bắt log ở appender/provider thực, gồm filters, exception formatting và HTTP access logs. Tương tự, privacy test của log nên dùng synthetic canary có chủ đích thay vì PII thật.
+In this unit test, we inspect the **diagnostic object passed to the logger**. To prove real logs do not leak, add an integration test capturing output at the real appender/provider, including filters, exception formatting, and HTTP access logs. Likewise, log-privacy tests should use intentional synthetic canaries rather than real PII.
 
-### 8.4. Log và metrics có hai vai trò khác nhau
+### 8.4. Logs and Metrics Serve Different Roles
 
-Một metric counter như `orders.validation.rejected=1` thường không cần email hoặc customer ID. Tránh gắn email, token hoặc order ID cardinality cao vào metric labels; vừa tăng rủi ro riêng tư vừa làm hệ thống metrics nặng.
+A metric counter like `orders.validation.rejected=1` rarely needs an email or customer ID. Avoid attaching emails, tokens, or high-cardinality order IDs to metric labels; doing so increases privacy risk and bloats metric cardinality.
 
-Nếu bắt buộc phải truy vết theo một request, dùng request/correlation ID có lifetime, access control và retention phù hợp, không đưa raw address/phone vào span attributes hay exception breadcrumbs mặc định.
+When request tracing is strictly required, use a request/correlation ID with governed lifetime, access control, and retention — never put raw addresses or phone numbers into default span attributes or exception breadcrumbs.
 
-## 9. Test có token/credential: mục tiêu là **không có secret thật trong fixture**
+## 9. Tests with Tokens/Credentials: Goal Is **Zero Real Secrets in Fixtures**
 
-Một unit test gọi payment adapter không cần tài khoản thật hay API key thật. Cách an toàn nhất là inject **stub gateway** và dùng một marker không thể xác thực:
+A unit test calling a payment adapter needs neither a real account nor a real API key. The safest pattern injects a **stub gateway** using an unauthenticatable marker:
 
 ```java
 interface PaymentGateway {
@@ -574,53 +574,53 @@ interface PaymentGateway {
 }
 
 PaymentGateway fake = (requestId, amount) -> true;
-// Không cần PAYMENT_API_KEY trong fixture hay test method.
+// No PAYMENT_API_KEY needed in fixtures or test methods.
 ```
 
-Đoạn này là ví dụ interface/test double gắn vào adapter tương ứng của project. Cả requestId lẫn số tiền đều là synthetic data; unit test chỉ cần phân biệt thành công/thất bại và side effect.
+This illustrates an interface/test double wired to the project's adapter. Both `requestId` and amount are synthetic data; unit tests need only distinguish success/failure and side effects.
 
-### 9.1. Khi integration test bắt buộc gọi sandbox có xác thực
+### 9.1. When Integration Tests Must Call an Authenticated Sandbox
 
-Cách tổ chức:
+How to organize it:
 
-1. **CI secret manager** cung cấp sandbox credential ngắn hạn, quyền thấp, chỉ cho môi trường thử nghiệm.
-2. Không viết key vào `application-test.yml`, Java constant, test snapshot hay Dockerfile.
-3. Test infrastructure đọc secret qua provider chuẩn khi chạy; không in giá trị và không gắn vào URL query.
-4. Phân biệt **missing configuration** với một test failure: job bắt buộc phải báo lỗi cấu hình rõ, không tự `@Disabled` rồi xanh giả.
-5. Giới hạn network egress tới sandbox endpoints, không để test có thể gọi production API bằng nhầm configuration.
-6. Rotate/revoke test credentials nếu chúng bị lộ; xóa khỏi Git HEAD **không** xóa lịch sử cũ.
+1. **CI secret manager** supplies short-lived, least-privilege sandbox credentials exclusively for test environments.
+2. Never put keys inside `application-test.yml`, Java constants, test snapshots, or Dockerfiles.
+3. Test infrastructure reads secrets through standard providers at runtime; never print values or append them to URL query strings.
+4. Distinguish **missing configuration** from a test pass: required jobs must fail loudly on missing config rather than auto-disabling with `@Disabled` for a fake green build.
+5. Restrict network egress to sandbox endpoints so misconfiguration can never hit production APIs.
+6. Rotate/revoke test credentials if ever exposed; deleting from Git HEAD **does not** scrub Git history.
 
-**Phân biệt rõ:** Marker `TEST_ONLY_NOT_A_CREDENTIAL` là một chuỗi giả có thể commit, không được dùng như một bearer token thật. Một “token giả” có cấu trúc trông giống production secret có thể gây false positives trong scanner hoặc bị người khác vô tình đưa vào môi trường thực; stub không cần token thường tốt hơn.
+**Clear distinction:** marker `TEST_ONLY_NOT_A_CREDENTIAL` is a committable dummy string, never a real bearer token. A "fake token" shaped like a production secret triggers false positives in scanners or risks accidental use in live environments; stubs needing no token are usually better.
 
-### 9.2. Kiểm secret không xuất hiện khi test FAIL
+### 9.2. Verify Secrets Never Appear When Tests FAIL
 
-Nếu test sandbox tạo lỗi, không được để HTTP client/server dump header `Authorization` hoặc response chứa token vào JUnit XML/stack trace. Cần cấu hình redaction trên:
+If a sandbox test fails, HTTP clients/servers must never dump `Authorization` headers or token-bearing responses into JUnit XML or stack traces. Configure redaction across:
 
 - HTTP client interceptors.
 - Request/response logging.
-- Exception handlers và retry wrappers.
-- Tracing spans, request journals của mock servers.
-- CI console và artifacts.
+- Exception handlers and retry wrappers.
+- Tracing spans and mock-server request journals.
+- CI console output and artifacts.
 
-Một test phù hợp dùng **synthetic sentinel** giả làm token trong fake request để xác nhận log sanitizer che đúng trường. Không đưa secret thật vào assertions vì nếu assertion thất bại nó có thể tự in lại secret.
+An effective test injects a **synthetic sentinel** posing as a token in a fake request to confirm the log sanitizer redacts the right field. Never place real secrets inside assertions, because failed assertions print expected/actual values.
 
-## 10. Test database và event: bảo vệ **đường phát tán** thay vì cấm lưu mọi dữ liệu
+## 10. Database and Event Tests: Guard **Leakage Paths** Rather Than Banning Storage
 
-Đối với đơn hàng, module `orders` có thể có căn cứ nghiệp vụ để lưu email/địa chỉ giao hàng. Điều không phù hợp là copy thông tin đó vào outbox event công bố cho module khác nếu không cần.
+For orders, `orders` may have a legitimate business basis to store delivery emails and addresses. What is improper is copying that contact info into an outbox event broadcast to other modules that do not need it.
 
-### 10.1. Ma trận storage và event ownership
+### 10.1. Storage and Event Ownership Matrix
 
-| Dữ liệu | Nơi có thể cần xuất hiện | Nơi cần cấm hoặc hạn chế |
+| Data | Where it may legitimately appear | Where it must be forbidden or restricted |
 | --- | --- | --- |
-| `contactEmail` | Bảng contact của `orders`/shipping theo contract | `OrderPlaced` broadcast tới `billing` không cần email |
-| `shippingAddress` | Kho dữ liệu giao nhận được kiểm soát | Structured logs, JUnit snapshots, billing event |
-| `orderId` | Order storage và event cần tham chiếu đơn | Không công bố vô hạn ở telemetry không cần thiết |
-| Payment credential | Provider secret store hoặc gateway runtime | Source/test fixture, outbox, query strings, CI report |
-| `sku`/`quantity` | Event nếu consumer cần | Không tự coi chúng là tuyệt đối phi nhạy cảm trong mọi domain |
+| `contactEmail` | `orders`/shipping contact tables per contract | `OrderPlaced` broadcast to `billing` needs no email |
+| `shippingAddress` | Controlled fulfillment storage | Structured logs, JUnit snapshots, billing events |
+| `orderId` | Order storage and events referencing the order | Avoid unbounded exposure in unnecessary telemetry |
+| Payment credentials | Provider secret store or gateway runtime | Source/test fixtures, outboxes, query strings, CI reports |
+| `sku`/`quantity` | Events when consumers need them | Never assume universally non-sensitive across every domain |
 
-**Data minimization là property của contract.** Không chỉ “che chuỗi email khi in” mà cần loại field không cần thiết khỏi event ngay từ producer.
+**Data minimization is a contract property.** Do not merely "mask the email string when printing" — strip unneeded fields from events right at the producer.
 
-### 10.2. SQL schema minh họa có storage riêng và outbox tối thiểu
+### 10.2. Illustrative SQL Schema with Owned Storage and Minimal Outbox
 
 ```sql
 CREATE TABLE customer_orders (
@@ -639,14 +639,14 @@ CREATE TABLE order_outbox (
 );
 ```
 
-Đây là schema ví dụ, không phải yêu cầu Spring Modulith tạo bảng này. `customer_orders` có dữ liệu contact vì domain giả định cần giao hàng; `order_outbox.payload` của `OrderPlaced` **không** cần những contact fields. Nếu project đã dùng Event Publication Registry hoặc outbox riêng, test storage event thực tế của project.
+This is an example schema, not a requirement imposed by Spring Modulith. `customer_orders` holds contact info because the illustrative domain handles shipping; `order_outbox.payload` for `OrderPlaced` needs **none** of those contact fields. If your project uses the Event Publication Registry or a custom outbox, test your project's real event storage.
 
-### 10.3. Test integration kiểm outbox payload
+### 10.3. Integration Test Inspecting Outbox Payloads
 
-Khi **production implementation thật** có transaction/outbox tương ứng, thêm một test kiểm:
+When a **real production implementation** has transactions/outboxes, add a test checking:
 
 ```java
-// Pseudocode trong một integration test có applicationService và jdbc.
+// Pseudocode inside an integration test with applicationService and jdbc.
 var command = SafeOrderFixtures.validCommand(UUID.randomUUID());
 applicationService.place(command);
 
@@ -663,27 +663,27 @@ assertThat(payloadJson).doesNotContain(command.contactEmail());
 assertThat(payloadJson).doesNotContain(command.shippingAddress());
 ```
 
-Đây là **pseudocode có các biến/hạ tầng chưa khai báo trong ví dụ**, không chạy nguyên khối vì service `OrderService` ở mục 6 chỉ gọi `ApplicationEventPublisher` và `OrderStore`, chưa viết outbox. Khi áp dụng vào project thật, phải thay bằng service/serializer/outbox thực, assert **payload field allowlist** và kiểm transaction state.
+This is **pseudocode referencing undeclared variables/infrastructure**, not runnable verbatim because `OrderService` in Section 6 calls only `ApplicationEventPublisher` and `OrderStore` without writing to an outbox. In a real project, use your actual service/serializer/outbox, assert the **payload field allowlist**, and verify transaction state.
 
-**Quan trọng:** Không dùng test này để chứng minh “mã hóa-at-rest” hay “DB đã tuân thủ mọi quy định dữ liệu cá nhân”. Nó chỉ xác minh một hợp đồng cụ thể: **contact không rò sang outbox payload**.
+**Important:** never use this test to claim "at-rest encryption" or "full personal-data compliance". It verifies one specific contract: **contact info does not leak into outbox payloads**.
 
-### 10.4. Snapshot và DB dump không tự trở nên an toàn vì có rollback
+### 10.4. Snapshots and DB Dumps Do Not Automatically Become Safe Because of Rollback
 
-`@Transactional` rollback cuối test có thể dọn rows trong DB, nhưng không gỡ thông tin đã được ghi vào:
+`@Transactional` rollback at test end deletes DB rows, yet never erases information already written into:
 
 - SQL parameter logs.
 - Testcontainers startup/driver logs.
-- Stack traces và JUnit XML.
-- Snapshot files tạo trong test.
+- Stack traces and JUnit XML.
+- Snapshot files generated during tests.
 - HTTP/broker artifacts.
 
-Nếu test chụp database dump để chẩn đoán, dump chỉ được dùng với **dữ liệu synthetic**, được giới hạn access/retention; không commit hoặc upload toàn bộ dump một cách mặc định.
+If diagnostic DB dumps are ever captured during tests, capture them solely with **synthetic data**, under strict access/retention limits; never commit or upload raw dumps by default.
 
-## 11. `@ApplicationModuleTest` kiểm contract sự kiện không phát tán contact
+## 11. `@ApplicationModuleTest` Verifying Event Contracts Never Leak Contact Info
 
-Trong Spring Modulith, test module `orders` có thể gọi `OrderService` thật qua Spring container, sau đó quan sát `OrderPlaced` được publish. Điều này giúp phát hiện một thay đổi ở service làm event mang thông tin liên hệ từ command.
+In Spring Modulith, `orders` module tests can invoke the real `OrderService` through the Spring container and observe published `OrderPlaced` events. This catches service edits that leak contact fields from commands into events.
 
-### 11.1. Test-only configuration không cần chứa dữ liệu nhạy cảm
+### 11.1. Test-Only Configuration Holding No Sensitive Data
 
 `src/test/java/com/example/shop/orders/OrderPrivacyModuleConfig.java`:
 
@@ -700,15 +700,15 @@ class OrderPrivacyModuleConfig {
     @Bean
     @Primary
     OrderStore noOpOrderStore() {
-        // Module test này chỉ kiểm event contract, không kiểm DB.
+        // This module test checks only event contracts, not DB persistence.
         return order -> {};
     }
 }
 ```
 
-Stub không lưu thông tin contact trong singleton bean hoặc static list. Nếu cần kiểm DB/persistence, dùng integration test riêng và chiến lược isolation. `@Primary` chỉ giúp lựa chọn bean trong một số cấu hình; khi dự án có tên bean trùng, custom configurations hoặc test bean replacement, cần điều chỉnh cho phiên bản Spring Boot đang chạy.
+The stub stores no contact data in singleton beans or static lists. When DB/persistence checks are needed, use a dedicated integration test with proper isolation. `@Primary` selects the bean in simple setups; when projects have colliding bean names, custom configurations, or bean replacement rules, adapt for your Spring Boot version.
 
-### 11.2. Module test gọi service và dùng `PublishedEvents`
+### 11.2. Module Test Invoking Service and Using `PublishedEvents`
 
 `src/test/java/com/example/shop/orders/OrderEventPrivacyModuleTest.java`:
 
@@ -740,7 +740,7 @@ class OrderEventPrivacyModuleTest {
 
         service.place(input);
 
-        // Một event do Spring thu thập, không phải object tự assert riêng.
+        // An event collected by Spring, not a manually constructed assertion object.
         assertThat(published.ofType(OrderPlaced.class))
                 .anySatisfy(event -> {
                     assertThat(event.orderId()).isEqualTo(input.orderId());
@@ -752,7 +752,7 @@ class OrderEventPrivacyModuleTest {
                             .doesNotContain(input.shippingAddress());
                 });
 
-        // Schema allowlist bảo vệ cả khi xuất hiện field PII mới.
+        // Schema allowlist protects even if a new PII field is introduced.
         Set<String> actualFields = Arrays.stream(
                 OrderPlaced.class.getRecordComponents())
             .map(RecordComponent::getName)
@@ -765,11 +765,11 @@ class OrderEventPrivacyModuleTest {
 }
 ```
 
-**Hai assertions có chức năng khác nhau:** `PublishedEvents` chứng minh service đã thực sự publish một event theo contract. Reflection/allowlist kiểm kiểu event chỉ có trường được phép. Một assertion kiểm mỗi `event.toString()` không thay thế việc kiểm JSON/protobuf serializer thực tế nếu event được gửi ra broker.
+**Two assertions with distinct jobs:** `PublishedEvents` proves the service actually published an event matching the contract. Reflection/allowlist verifies the event type exposes only approved fields. Asserting solely on `event.toString()` does not replace testing the real JSON/Protobuf serializer if events cross a broker.
 
-`anySatisfy` chỉ chứng minh **ít nhất một event phù hợp**, không chứng minh đúng một event hoặc mọi event khác của module đều an toàn. Nếu contract đòi hỏi đúng một event, thêm assertion đếm phù hợp API/version; kiểm các event types khác theo allowlist riêng.
+`anySatisfy` proves only **at least one matching event**, not that exactly one event occurred or that every other event in the module is safe. When the contract requires exactly one event, add a count assertion matching your Spring Modulith API/version; inspect other events
 
-### 11.3. Tách quyền riêng tư khỏi module dependency verification
+### 11.3. Separating Privacy from Module Dependency Verification
 
 Structural test:
 
@@ -788,29 +788,29 @@ class ModuleArchitectureTest {
 }
 ```
 
-`ApplicationModules.verify()` kiểm dependency/module API được Spring Modulith nhận diện, ví dụ `billing` không import `orders.internal` trái quy tắc. Nhưng nếu public `OrderPlaced` thêm `contactEmail`, dependency vẫn có thể hợp lệ và structural verification **PASS**. Vi phạm privacy cần test hợp đồng/serializer/logging/DB riêng.
+`ApplicationModules.verify()` checks dependencies/module APIs recognized by Spring Modulith — for example, `billing` does not illegally import `orders.internal`. Yet if public `OrderPlaced` adds `contactEmail`, dependencies remain valid and structural verification **PASSES**. Privacy violations require dedicated contract/serializer/logging/DB tests.
 
-**Không sửa privacy leak bằng cách mở rộng `@NamedInterface` hoặc `allowedDependencies`.** Làm thế có thể chỉ khiến thêm modules truy cập được dữ liệu, trái mục tiêu giới hạn phát tán. Sửa event schema/producer và quyền sở hữu dữ liệu ở đúng module.
+**Never "fix" a privacy leak by widening `@NamedInterface` or `allowedDependencies`.** That only grants more modules access to sensitive data, defeating containment. Fix the event schema/producer and data ownership inside the right module.
 
-### 11.4. Một workflow event an toàn
+### 11.4. A Safe Event Workflow
 
 ```mermaid
 flowchart TD
     IN["Command: orderId + synthetic contact + SKU"] --> O["orders service"]
-    O --> DB["orders-owned storage: contact nếu thật sự cần"]
+    O --> DB["orders-owned storage: contact only if truly needed"]
     O --> EV["OrderPlaced: orderId + SKU + quantity"]
     EV --> PUB["PublishedEvents assertion / event bus"]
-    PUB --> B["billing consumer: dữ liệu tối thiểu"]
-    EV --> CHECK{"PII field trong event?"}
-    CHECK -->|"Có"| FAIL["Privacy contract test FAIL"]
-    CHECK -->|"Không"| PASS["Privacy contract PASS"]
+    PUB --> B["billing consumer: minimal data"]
+    EV --> CHECK{"PII field in event?"}
+    CHECK -->|"Yes"| FAIL["Privacy contract test FAIL"]
+    CHECK -->|"No"| PASS["Privacy contract PASS"]
 ```
 
-Nếu module `billing` thực sự cần thông tin liên hệ cho một use case hợp lệ, không nên “lén” thêm toàn bộ contact vào broadcast event. Cần review hợp đồng data-sharing: có thể dùng API theo mục đích, token/capability có thời hạn hoặc một event chuyên biệt giới hạn subscribers với access control. Test vẫn cần minh chứng chỉ những bên được phép mới nhận dữ liệu.
+If `billing` genuinely needs contact info for a legitimate use case, never "sneak" full contact fields onto a broadcast event. Review the data-sharing contract: use a purpose-scoped API, time-limited token/capability, or a dedicated event restricted to authorized subscribers with access controls. Tests must still prove only authorized parties receive the data.
 
-## 12. Dùng sentinel trong fixture để kiểm leak có thể xảy ra
+## 12. Using Sentinels in Fixtures to Catch Potential Leaks
 
-Một fixture với giá trị `"x"` rất khó phân biệt trong log hoặc payload. Một **synthetic sentinel** nên đủ đặc trưng để tìm chính xác, nhưng không có giá trị ngoài test:
+A fixture value like `"x"` is hard to spot inside logs or payloads. A **synthetic sentinel** should be distinctive enough to search accurately while worthless outside tests:
 
 ```text
 contactEmail:     fixture.001@example.test
@@ -818,60 +818,60 @@ shippingAddress:  1 Example Lane, Fictional City
 secretMarker:     TEST_ONLY_NOT_A_CREDENTIAL
 ```
 
-**Không dùng token thật làm sentinel.** Một test báo lỗi có thể in thẳng giá trị nó phát hiện. Dùng marker hư cấu cho phép scanner kiểm mà không đưa dữ liệu nhạy cảm vào report.
+**Never use a real token as a sentinel.** A failing test can print the exact value it detects. Using a fictional marker lets scanners catch leaks without exposing real sensitive data in reports.
 
-### 12.1. Contract test ở nhiều “sink”
+### 12.1. Contract Testing Across Multiple "Sinks"
 
-| Sink | Cách test quan sát | Assertion chính |
+| Sink | How tests observe it | Key assertion |
 | --- | --- | --- |
-| Public event object | `PublishedEvents` | Event không có field contact |
-| Serialized event JSON | Serializer production | Field allowlist, không có raw synthetic contact |
-| Structured audit | Audit sink fake hoặc appender test | Chỉ reason code/ID được phép |
-| Validation exception | `assertThrows` và message | Không nối contact/token vào message |
-| Outbox payload | Query DB theo event/order ID | Payload không có field/value contact |
-| HTTP response error | Web test theo controller thực | Không trả raw request body/PII |
-| Broker/dead-letter | Test adapter với sandbox/test broker | Không gửi field nhạy cảm ngoài policy |
-| CI test report | Scan artifact sau khi build | Không có sentinel contact/secret trong report |
+| Public event object | `PublishedEvents` | Event has no contact fields |
+| Serialized event JSON | Production serializer | Field allowlist; no raw synthetic contact |
+| Structured audit | Fake audit sink or test appender | Only approved reason codes/IDs |
+| Validation exceptions | `assertThrows` and message | No contact/tokens interpolated in message |
+| Outbox payload | DB query by event/order ID | Payload has no contact fields/values |
+| HTTP error responses | Web test against real controller | Never returns raw request body/PII |
+| Broker/dead-letter | Adapter test with sandbox/test broker | Never emits sensitive fields outside policy |
+| CI test reports | Post-build artifact scan | No sentinel contact/secret in reports |
 
-Không dùng một regex “email-looking string” duy nhất để khẳng định mọi rò rỉ đã được chặn. Dữ liệu có thể bị URL-encode, Base64, JSON-escape, hash/tokenize hoặc nằm trong binary artifacts. Một privacy gate tốt kết hợp **allowlist schema**, **test từng đường phát tán thực**, và **scanning ở tầng CI**.
+Never rely on a single "email-looking string" regex to claim every leak is blocked. Data can be URL-encoded, Base64-encoded, JSON-escaped, hashed/tokenized, or embedded in binary artifacts. A strong privacy gate combines **schema allowlists**, **tests on each real emission sink**, and **CI-level scanning**.
 
-### 12.2. Negative leak test phải chứng minh sẽ chuyển đỏ
+### 12.2. Negative Leak Tests Must Prove They Turn Red
 
-Trên branch dùng để thử nghiệm, tạm tạo lỗi ở một đường:
+On an experimental branch, temporarily introduce a leak along one path:
 
 ```java
-// Anti-pattern cố ý trên branch thử:
+// Intentional anti-pattern on test branch:
 log.info("Placing order {}", command);
 ```
 
-Vì `command` có contact, appender/test output chứa sentinel phải bị gate phát hiện. Nếu vẫn PASS, phải kiểm logging level, appender đang capture đúng logger/thread hay không, CI scanner có nhìn đúng report/artifact không.
+Because `command` holds contact data, the appender/test output containing the sentinel must be caught by the gate. If it still PASSES, check logging levels, whether the appender captures the right logger/thread, and whether the CI scanner inspects the right reports/artifacts.
 
-**Không merge dòng log nhạy cảm.** Khôi phục diagnostic chỉ gồm code/ID được phép. Mục tiêu không phải sinh dữ liệu thật để “test scanner mạnh hơn”, mà chứng minh scanner kiểm được một trường hợp có thể tái hiện bằng **fixture giả**.
+**Never merge sensitive log lines.** Restore diagnostics to approved codes/IDs only. The goal is not generating real data to "stress-test the scanner harder", but proving the scanner catches reproducible leaks using **synthetic fixtures**.
 
-### 12.3. Các trường hợp cần thêm test
+### 12.3. Additional Cases Worth Testing
 
-- Exception handler tự log stack trace kèm `request.toString()`.
-- JDBC proxy bật log bound SQL parameters.
-- Retry wrapper ghi raw request mỗi lần attempt FAIL.
-- Broker adapter ghi payload ở dead-letter record.
-- Mock HTTP server lưu full request journal.
-- Snapshot matcher xuất toàn bộ expected/actual object vào diff.
+- Exception handlers logging stack traces alongside `request.toString()`.
+- JDBC proxies configured to log bound SQL parameters.
+- Retry wrappers logging raw requests on every failed attempt.
+- Broker adapters writing payloads into dead-letter records.
+- Mock HTTP servers retaining full request journals.
+- Snapshot matchers printing entire expected/actual objects in diffs.
 
-Chỉ test happy path event không đủ phát hiện các đường **failure-only** ở trên.
+Testing only happy-path events misses all of the **failure-only** leakage paths above.
 
-## 13. CI: chặn dữ liệu nhạy cảm ở nguồn và ở artifact
+## 13. CI: Block Sensitive Data at Both Source and Artifacts
 
-Có ba lớp bảo vệ bổ sung, không thay thế nhau:
+Three complementary layers of defense do not replace one another:
 
-1. **Trước khi commit:** kiểm fixture, resource files và credentials để tránh đưa dữ liệu thật vào Git.
-2. **Khi chạy test:** kiểm contract về log/event/DB/exceptions; không cho test liên lạc production service.
-3. **Trước khi chia sẻ artifacts:** giới hạn những gì upload, scan/sanitize đúng định dạng và ràng buộc truy cập/retention.
+1. **Pre-commit:** inspect fixtures, resource files, and credentials so real data never enters Git.
+2. **During test execution:** enforce log/event/DB/exception contracts; block tests from contacting production services.
+3. **Before sharing artifacts:** restrict uploads, scan/sanitize formats, and enforce access/retention controls.
 
-### 13.1. Đừng chỉ quét source code
+### 13.1. Do Not Scan Source Code Alone
 
-Quét source có thể phát hiện hardcoded key, private key hoặc chuỗi giống credentials, nhưng không phát hiện một service **tự in secret lấy từ environment khi chạy**. Quét runtime artifacts có thể thấy contact sentinel xuất hiện trong JUnit XML, nhưng không chắc phát hiện mọi encoding hoặc cấu trúc dữ liệu. Vì vậy cần **cả static secret scanning và runtime privacy assertions**.
+Source scanning catches hardcoded keys, private keys, or credential-shaped strings, yet misses a service **printing a secret loaded from the environment at runtime**. Runtime artifact scanning catches synthetic contact sentinels appearing in JUnit XML, yet may miss encodings or unprinted sinks. You need **both static secret scanning and runtime privacy assertions**.
 
-### 13.2. Mẫu quy trình CI theo mục đích
+### 13.2. Purpose-Driven CI Flow Pattern
 
 ```text
 Pull request:
@@ -885,38 +885,38 @@ Pull request:
   (8) Required checks must FAIL on any violated privacy gate
 ```
 
-Một công cụ chuyên dụng như secret scanner/DLP scanner có thể được cấu hình theo tổ chức; ví dụ quét loại token, private key, high-entropy string, policy của repo và allowlist các **synthetic fixtures** đã được review. Không “allowlist toàn bộ `src/test`” chỉ vì có test data. Allowlist nên hẹp, giải thích được và không che secrets thật.
+Dedicated secret/DLP scanners can be configured per organization — scanning token patterns, private keys, high-entropy strings, repository policies, and narrow allowlists for reviewed **synthetic fixtures**. Never "allowlist all of `src/test`" merely because test data lives there. Allowlists must be narrow, justified, and never mask real secrets.
 
-### 13.3. Ví dụ kiểm synthetic canary ở JUnit report
+### 13.3. Example Synthetic Canary Check on JUnit Reports
 
-Giả sử CI Linux chạy Maven và sau build có thư mục `target/surefire-reports`. Một kiểm tra **minh họa**, không phải DLP scanner hoàn chỉnh:
+Suppose Linux CI runs Maven and produces `target/surefire-reports`. An **illustrative check** (not a full DLP scanner):
 
 ```bash
 ./mvnw -B verify
 
-# FAIL nếu nội dung được coi là contact sentinel xuất hiện trong
-# báo cáo test, ví dụ do assertion/log dump chứa raw fixture.
+# FAIL if the contact sentinel string appears inside test reports,
+# e.g., from an assertion diff or log dump printing the raw fixture.
 if grep -R -F -q 'fixture.001@example.test' target/surefire-reports; then
   echo 'Privacy gate failed: contact fixture leaked into test reports.'
   exit 1
 fi
 ```
 
-Lệnh minh họa này có điều kiện: thư mục reports tồn tại; dự án có thể dùng Gradle, Failsafe hoặc custom report paths khác. Với Maven multi-module, phải quét **mọi module có reports**; với Gradle có thể quét `build/test-results`/report paths tương ứng. `grep` trên XML/HTML chỉ là canary check; không kiểm binary artifacts, biến thể encode hoặc đường log khác. Scanner phải có policy cho trường hợp **giá trị giả được in cố ý trong một unit test kiểm logging**: hãy tách logs kiểm thử nội bộ khỏi public upload và đưa assertions về redaction vào test.
+This illustrative command assumes the reports directory exists; projects may use Gradle, Failsafe, or custom report paths. On multi-module Maven builds, scan **every module's reports**; on Gradle, scan matching `build/test-results`/report paths. `grep` over XML/HTML is only a canary check; it misses binary artifacts, encoded variants, and other log streams. Scanners must also account for **synthetic values intentionally printed inside logging unit tests**: separate internal logger-test output from public uploads and assert redaction directly in tests.
 
-**Không upload báo cáo thô trước khi quét.** Nếu scanner phát hiện dữ liệu nhạy cảm thật, CI phải ngừng phát tán artifacts và kích hoạt quy trình xử lý rò rỉ; chỉ in thông điệp và file path cần thiết, không in lại chính secret đã tìm thấy.
+**Never upload raw reports before scanning.** If a scanner detects real sensitive data, CI must halt artifact publication and trigger leak-response procedures — printing only the message and file path needed, never echoing the discovered secret itself.
 
-### 13.4. Required check không được “xanh giả”
+### 13.4. Required Checks Must Never "Fake Green"
 
-Tránh:
+Avoid:
 
 ```bash
-# Không dùng trong quality gate:
+# Never use in a quality gate:
 ./mvnw verify || true
-./gradlew check --continue   # Không thay thế việc kiểm exit code.
+./gradlew check --continue   # Not a substitute for checking exit codes.
 ```
 
-`--continue` của Gradle vẫn có thể trả mã lỗi khi có task thất bại, nhưng **không** coi nó là cơ chế bỏ qua lỗi hoặc cách sửa flakiness. Các cấu hình thật sự nuốt failure như `ignoreFailures`, shell `|| true`, CI `continue-on-error: true` hoặc skip tests sẽ làm quality gate mất ý nghĩa.
+Gradle's `--continue` still exits non-zero when a task fails, yet **never** treat it as an error-ignoring mechanism or flakiness workaround. Options that actually swallow failures — `ignoreFailures`, shell `|| true`, CI `continue-on-error: true`, or skipping tests — strip quality gates of meaning.
 
 Maven/Gradle:
 
@@ -924,47 +924,47 @@ Maven/Gradle:
 # Maven build lifecycle:
 ./mvnw -B verify
 
-# Hoặc Gradle với JUnit Platform và custom tasks đã nối vào check:
+# Or Gradle with JUnit Platform and custom tasks wired into check:
 ./gradlew --no-daemon check
 ```
 
-Maven `verify` chỉ chạy integration tests `*IT` nếu Failsafe/lifecycle được cấu hình. Gradle `check` chỉ chạy custom `integrationTest` khi task đã được nối vào graph. Trong multi-project, phải dùng đúng module chứa structural/privacy tests và xem JUnit reports để tránh trường hợp test quan trọng không được discovery.
+Maven `verify` runs `*IT` integration tests only if Failsafe/lifecycle is configured. Gradle `check` runs custom `integrationTest` tasks only when wired into the task graph. In multi-project builds, target the subprojects containing structural/privacy tests and inspect JUnit reports so critical tests are never silently missed.
 
-### 13.5. Quyền truy cập và retention là một phần chất lượng test
+### 13.5. Access Control and Retention Are Part of Test Quality
 
-Ngay cả với synthetic data, artifacts có thể gồm stack traces với config hạ tầng nội bộ. CI nên:
+Even with synthetic data, artifacts can include stack traces exposing internal infrastructure configuration. CI should:
 
-- Giới hạn ai được xem/download logs và artifacts.
-- Không tự động đính kèm mọi file `target/` hoặc `build/` vào issue public.
-- Đặt thời hạn lưu phù hợp; tránh “giữ mãi” theo mặc định.
-- Không đưa secrets vào workflow outputs, cache keys, command-line arguments hiển thị trong logs.
-- Có quy trình revoke/rotate nếu một secret thật bị lộ.
+- Restrict who can view/download logs and artifacts.
+- Never auto-attach everything under `target/` or `build/` to public issues.
+- Enforce bounded retention; avoid "keep forever" defaults.
+- Never leak secrets into workflow outputs, cache keys, or command-line arguments visible in logs.
+- Maintain a revoke/rotate procedure if any real secret is ever exposed.
 
-**Mục tiêu:** Một bài test FAIL không được biến thành một kênh công bố dữ liệu nhạy cảm mới.
+**Goal:** a failing test must never become a new disclosure channel for sensitive data.
 
-## 14. Ma trận quyết định: ẩn ở đâu, giữ gì để test vẫn bắt lỗi?
+## 14. Decision Matrix: Where to Hide, What to Keep So Tests Still Catch Bugs?
 
-Một lỗi thường gặp là “ẩn hết” bằng cách thay các field thành `null` hoặc `"***"` ngay trong input fixture. Như vậy test không còn đi qua validation/hành vi thật, hoặc bỏ sót bug chỉ xuất hiện với định dạng đầu vào hợp lệ.
+A frequent mistake is "hiding everything" by setting fields to `null` or `"***"` right inside input fixtures. Tests then stop exercising real validation/behavior or miss bugs that occur only on format-valid inputs.
 
-| Mục tiêu kiểm | Given nên dùng | Không được làm | Assertion quan trọng |
+| Testing goal | Given to use | What NOT to do | Key assertion |
 | --- | --- | --- | --- |
-| Email validation | `fixture.001@example.test` và một chuỗi sai format | Email thật hoặc fake luôn `"x"` | Hợp lệ đi qua; sai bị reject |
-| Billing event contract | Command có synthetic email/địa chỉ | Xóa hết contact trước khi gọi service | Event **không** có contact dù command có |
-| Exception không lộ PII | Email giả có marker rõ, tạo input invalid | Dùng email thật để “thử log” | Error code không chứa sentinel |
-| Structured logs | Fake email/địa chỉ + audit appender riêng | In toàn command để dễ debug | Chỉ approved metadata được ghi |
-| Serialized event | Event được tạo bởi production service | Tự serialize object “đã sạch” ngoài service | JSON/Avro fields theo allowlist |
-| Outbox privacy | DB synthetic contact + event có ID riêng | Dùng production dump | Outbox payload không có contact |
-| Redacted failure artifact | Test được ép FAIL ở sink có kiểm soát | Đưa raw token vào test | CI không xuất sentinel ra artifacts |
-| Retry/duplicate event | Event có ID/payload ổn định, không chứa contact thừa | Sinh contact/token mới cho redelivery | Retry không phát tán thêm data |
-| Secret injection | Stub provider hoặc sandbox key từ secret manager | Commit secret vào resource file | Secret không vào logs/reports |
+| Email validation | `fixture.001@example.test` and one malformed string | Real emails or always faking `"x"` | Valid passes; invalid rejected |
+| Billing event contract | Command with synthetic email/address | Stripping contact before calling service | Event has **no** contact even though command did |
+| PII-free exceptions | Synthetic email with clear marker triggering invalid input | Using real email "to test logging" | Error code excludes sentinel |
+| Structured logs | Synthetic email/address + dedicated audit appender | Printing full command for easy debugging | Only approved metadata logged |
+| Serialized events | Event emitted by production service | Manually serializing a "clean" object outside service | JSON/Avro fields match allowlist |
+| Outbox privacy | Synthetic contact in DB + scoped event ID | Using production dumps | Outbox payload excludes contact |
+| Redacted failure artifacts | Test forced to FAIL on a controlled sink | Putting raw tokens into tests | CI emits no sentinels into artifacts |
+| Retry/duplicate events | Event with stable ID/payload, no extra contact info | Generating fresh contact/tokens per redelivery | Retries leak no extra data |
+| Secret injection | Stub provider or sandbox key from secret manager | Committing secrets into resource files | Secrets stay out of logs/reports |
 
-Ở các test “no leak”, **synthetic email là một canary có chủ đích**, không phải thứ phải xóa khỏi fixture trước khi chạy service. Nếu xóa nó từ đầu, test không còn chứng minh service biết bảo vệ contact khi nhận dữ liệu thật trong production.
+In "no leak" tests, **the synthetic email is an intentional canary**, not something to strip from fixtures before invoking the service. Stripping it upfront stops the test from proving the service protects contact info when receiving real production inputs.
 
-### 14.1. Masking khác redaction theo mục đích
+### 14.1. Masking vs. Redaction by Purpose
 
-Nếu mục tiêu sản phẩm là hiển thị email đã mask trên một màn hình có quyền truy cập, viết test **hàm masking** với giá trị giả và expected output rõ ràng. Nhưng nếu mục tiêu là **log nội bộ không có email**, ưu tiên redaction toàn bộ thay vì mask một ít.
+If a product requirement displays a masked email on an authorized screen, test the **masking function** with synthetic inputs and exact expected output. If the requirement is **internal logs containing no emails**, favor full redaction over partial masking.
 
-Ví dụ hàm redaction:
+Example redaction helper:
 
 ```java
 final class SafeRedaction {
@@ -990,138 +990,138 @@ void redactionNeverIncludesRawEmail() {
 }
 ```
 
-Đây là hai đoạn code minh họa cần đặt trong test-support classes cùng package và import JUnit assertions. Trong hệ thống có nhiều fields nhạy cảm, giải pháp tốt hơn là **log approved fields ngay từ đầu**, không gọi `toString()` toàn object rồi trông chờ một regex replace được mọi secret.
+These two snippets illustrate code placed in same-package test-support classes with JUnit assertion imports. In systems with many sensitive fields, **log approved fields explicitly from the start** rather than calling `toString()` on whole objects and hoping a regex catches every secret.
 
-### 14.2. Pseudonymization phải quản lý khả năng liên kết
+### 14.2. Pseudonymization Must Govern Linkability
 
-Đối với test analytics cần nhiều sự kiện của **cùng một người giả**, dùng synthetic customer ID nhất quán qua những events liên quan. Không cần copy một real customer ID rồi hash. Nếu dữ liệu biến đổi từ production là bắt buộc theo quy trình được duyệt, cần xác định:
+For analytics tests needing multiple events for the **same fictional person**, use a consistent synthetic customer ID across related events. There is no need to copy and hash a real customer ID. Whenever transformed production data is mandated under an approved process, verify:
 
-- Những quasi-identifiers nào còn lại sau biến đổi?
-- Có bảng ánh xạ để khôi phục không, ai giữ?
-- Có thể brute-force email/phone từ digest không?
-- HMAC/encryption keys được quản lý ngoài Git như thế nào?
-- Tập dữ liệu sau biến đổi có thể kết hợp với log/CRM để nhận diện lại không?
-- Ai phê duyệt purpose, scope, retention và quyền truy cập?
+- Which quasi-identifiers survive transformation?
+- Does a reversal mapping table exist, and who controls it?
+- Can emails/phones be brute-forced from digests?
+- How are HMAC/encryption keys managed outside Git?
+- Can the transformed dataset combine with logs/CRM to re-identify individuals?
+- Who approved the purpose, scope, retention, and access?
 
-Không coi một transformation deterministic là bằng chứng “đã ẩn danh tuyệt đối”.
+Never treat a deterministic transformation as proof of "absolute anonymization".
 
-## 15. Anti-pattern và cách xử lý đúng
+## 15. Anti-Patterns and Remedies
 
-| Anti-pattern | Rủi ro cụ thể | Cách sửa |
+| Anti-pattern | Specific risk | Fix |
 | --- | --- | --- |
-| Copy customer row production sang test fixture | PII xuất hiện trong Git/PR | Tạo synthetic row từ factory |
-| Đổi mỗi email, giữ địa chỉ/đơn cũ | Có thể tái nhận diện qua quasi-identifiers | Tạo liên hệ/ID giả độc lập |
-| Dùng `UUID` từ production và cho là vô danh | ID vẫn liên kết được qua hệ thống khác | Cấp ID trong test |
-| Log `PlaceOrderCommand` trực tiếp | Record `toString()` in contact | Approved structured diagnostic |
-| Exception `"Invalid: " + input` | Error/CI report lộ dữ liệu | Error code và safe context |
-| Snapshot toàn bộ HTTP request | Raw body/headers nằm trong artifacts | Snapshot allowlist, strip secrets |
-| Publish nguyên command làm event | Module không liên quan nhận PII | Event DTO tối thiểu |
-| Unit test chỉ dùng `"***"` ở email field | Không test đường nhận email hợp lệ | Canary synthetic email đúng format |
-| Dùng SHA-256 email thật rồi commit | Có thể dò/đối chiếu hash | Synthetic email hoặc governed scheme |
-| Hardcode sandbox key trong `application-test.yml` | Secret rò qua Git | CI secret manager, least privilege |
-| Đưa secret vào assertion expected/actual | JUnit diff in secret khi FAIL | Assert metadata/code, không chứa raw secret |
-| Tắt SQL log cục bộ nhưng CI vẫn bật full bindings | PII vào CI console | Kiểm cấu hình logging của CI |
-| Bật raw HTTP logging khi test lỗi | Header `Authorization` bị lưu | Sanitized logging, kiểm error paths |
-| `@Transactional` rồi tin rằng mọi log/dump biến mất | Rollback DB không thu hồi artifacts | Kiểm từng sink và retention |
-| `@DirtiesContext` để “xóa privacy leak” | Chỉ reset context, không xóa Git/report | Sửa fixture và đường phát tán |
-| Scanner allowlist toàn bộ test folder | Secrets thật lọt qua | Allowlist hẹp, có review |
-| CI upload toàn bộ `build/` trước khi scan | Báo cáo chứa dữ liệu đã phát tán | Scan/sanitize trước upload |
-| Chỉ chạy `ApplicationModules.verify()` | Không kiểm field payload/log | Thêm privacy unit/module/integration gates |
+| Copying production customer row into test fixtures | PII enters Git/PRs | Build synthetic rows from factories |
+| Changing only email while keeping real address/orders | Re-identification via quasi-identifiers | Generate independent synthetic contact/IDs |
+| Using a production `UUID` assuming it is anonymous | ID remains linkable across systems | Mint IDs inside tests |
+| Logging `PlaceOrderCommand` directly | `record` `toString()` prints contact info | Approved structured diagnostics |
+| Exception `"Invalid: " + input` | Error/CI reports expose data | Error codes and safe context |
+| Snapshotting whole HTTP requests | Raw bodies/headers enter artifacts | Allowlist snapshots; strip secrets |
+| Publishing entire command as an event | Unrelated modules receive PII | Minimal event DTOs |
+| Unit tests using only `"***"` in email fields | Fails to test valid email path | Format-valid synthetic canary email |
+| Committing SHA-256 of real emails | Hash brute-forcing/matching | Synthetic emails or governed schemes |
+| Hardcoding sandbox keys in `application-test.yml` | Secrets leak into Git | CI secret manager, least privilege |
+| Putting secrets in assertion expected/actual | JUnit diffs print secrets on FAIL | Assert metadata/codes without raw secrets |
+| Disabling SQL logs locally while CI logs full bindings | PII hits CI console | Audit CI logging configs |
+| Enabling raw HTTP logging on test errors | `Authorization` headers saved | Sanitized logging; test error paths |
+| Assuming `@Transactional` erases logs/dumps | DB rollback never scrubs artifacts | Check each sink and retention |
+| Using `@DirtiesContext` to "clear a privacy leak" | Resets context only, not Git/reports | Fix fixtures and leakage paths |
+| Scanner allowlists entire test folder | Real secrets slip through | Narrow, reviewed allowlists |
+| CI uploads raw `build/` before scanning | Reports contain leaked data | Scan/sanitize prior to upload |
+| Running only `ApplicationModules.verify()` | Misses payload/log leaks | Add privacy unit/module/integration gates |
 
-### 15.1. Nếu một secret thật từng bị commit
+### 15.1. If a Real Secret Was Ever Committed
 
-Không chỉ thay secret trong file rồi coi đã xử lý xong. Tùy quy trình tổ chức, cần **thu hồi/rotate secret**, đánh giá quyền truy cập, xem artifacts/logs đã phát tán, xử lý lịch sử Git và lưu lại incident. Việc rewrite Git history không làm các bản sao đã clone hoặc CI artifacts tự biến mất.
+Never simply overwrite the secret in a new commit and consider it resolved. Depending on organizational incident procedures, **revoke/rotate the secret**, audit access logs, inspect published artifacts/logs, address Git history, and document the incident. Rewriting Git history does not erase clones or already-uploaded CI artifacts.
 
-Tránh đưa chính secret thật vào tin nhắn báo lỗi hoặc ticket. Gửi **loại secret, phạm vi ảnh hưởng, path/commit và trạng thái revoke**, không paste plaintext.
+Never paste the real secret itself into incident tickets or chat messages. Share **secret type, blast radius, path/commit, and revocation status** instead of plaintext.
 
-## 16. Thực hành có trọng tâm: tạo một privacy regression gate
+## 16. Focused Exercise: Building a Privacy Regression Gate
 
-**Bối cảnh:** Ứng dụng `ShopApplication` có `orders` tiếp nhận contact và công bố `OrderPlaced` cho `billing`. Không dùng production dump, email thật, số điện thoại thật hoặc credentials thật.
+**Context:** `ShopApplication` where `orders` accepts contact info and publishes `OrderPlaced` to `billing`. Never use production dumps, real emails, real phone numbers, or real credentials.
 
-### Phần A — Chỉ rõ dữ liệu cần được che
+### Part A — Identify Data That Must Be Hidden
 
-1. Liệt kê fields của `PlaceOrderCommand` và đánh dấu `contactEmail`, `shippingAddress` là contact data.
-2. Giải thích vì sao `billing` không cần hai fields đó để xử lý `OrderPlaced` trong ví dụ.
-3. Viết event allowlist: chỉ `orderId`, `sku`, `quantity`.
-4. Xác định nơi contact có thể được giữ bởi module `orders` theo purpose, access và retention; nơi nào **không được** xuất hiện.
+1. List fields of `PlaceOrderCommand` and mark `contactEmail` and `shippingAddress` as contact data.
+2. Explain why `billing` does not need those two fields to process `OrderPlaced` in this example.
+3. Write the event allowlist: only `orderId`, `sku`, and `quantity`.
+4. Specify where `orders` may retain contact info by purpose, access, and retention, and where it is **forbidden** to appear.
 
-**Bằng chứng nộp:** Bảng source → sink → chính sách cho phép/cấm.
+**Submission evidence:** Source → sink → allow/deny policy table.
 
-### Phần B — Viết fixture giả có sentinel
+### Part B — Write Synthetic Fixtures with Sentinels
 
-1. Tạo `SafeOrderFixtures` với email `fixture.001@example.test` và địa chỉ `1 Example Lane, Fictional City`.
-2. Có một valid case và một invalid address/email case.
-3. Không cho fixture đọc PII từ production environment hoặc dump.
-4. Cấp order ID riêng cho integration scenario nếu DB được chia sẻ.
-5. Giải thích vì sao fixed synthetic email có thể tái sử dụng ở unit test nhưng raw customer ID production thì không.
+1. Create `SafeOrderFixtures` with email `fixture.001@example.test` and address `1 Example Lane, Fictional City`.
+2. Include one valid case and one invalid address/email case.
+3. Ensure fixtures never read PII from production environments or dumps.
+4. Allocate distinct order IDs for integration scenarios sharing a DB.
+5. Explain why fixed synthetic emails can be reused in unit tests while raw production customer IDs cannot.
 
-**Bằng chứng nộp:** Fixture class và một mô tả ngắn về các field được tổng hợp.
+**Submission evidence:** Fixture class and a brief note explaining synthetic fields.
 
-### Phần C — Bảo vệ service và event
+### Part C — Protect Services and Events
 
-1. Tạo `OrderService` nhận command có contact nhưng chỉ publish `OrderPlaced(orderId,sku,quantity)`.
-2. Viết `OrderPrivacyUnitTest` kiểm contact nằm ở owned store stub, không vào event.
-3. Dùng reflection hoặc serializer contract test để assert **event allowlist**.
-4. Kiểm invalid input không nối email/địa chỉ vào exception message.
-5. Trên nhánh thử, cố ý thêm contact field vào event; xác nhận privacy test chuyển đỏ rồi khôi phục.
+1. Implement `OrderService` accepting contact commands yet publishing only `OrderPlaced(orderId, sku, quantity)`.
+2. Write `OrderPrivacyUnitTest` verifying contact data stays in the owned store stub and never enters the event.
+3. Use reflection or a serializer contract test to assert the **event allowlist**.
+4. Verify invalid inputs never interpolate email/address into exception messages.
+5. On a test branch, intentionally add a contact field to the event; confirm the privacy test turns red, then revert.
 
-**Bằng chứng nộp:** Unit test PASS ở code đúng, FAIL khi event lộ contact.
+**Submission evidence:** Unit test PASSING on clean code and FAILING when the event leaks contact info.
 
-### Phần D — Kiểm Spring Modulith và runtime sinks
+### Part D — Verify Spring Modulith and Runtime Sinks
 
-1. Viết `@ApplicationModuleTest` gọi service thật và kiểm `PublishedEvents`.
-2. Nếu production có outbox, query payload đã serialize và assert không chứa contact/field ngoài allowlist.
-3. Nếu ứng dụng ghi audit/log thật, bắt output qua appender/test harness và kiểm không có raw sentinel.
-4. Nếu gọi payment/email provider, dùng fake/sandbox; bảo đảm không gửi ra production.
-5. Chạy `ApplicationModules.of(ShopApplication.class).verify()`, giải thích vì sao architectural test không thay privacy test.
+1. Write an `@ApplicationModuleTest` invoking the real service and asserting with `PublishedEvents`.
+2. If production uses an outbox, query serialized payloads and assert no contact data or non-allowlisted fields appear.
+3. If the app writes real audit/logs, capture output via an appender/test harness and verify no raw sentinels appear.
+4. If calling payment/email providers, use fakes/sandboxes and guarantee zero production traffic.
+5. Run `ApplicationModules.of(ShopApplication.class).verify()`, explaining why architectural tests do not replace privacy tests.
 
-**Bằng chứng nộp:** Module event contract test và ít nhất một test runtime sink có ý nghĩa.
+**Submission evidence:** Module event contract test and at least one meaningful runtime-sink test.
 
-### Phần E — Kiểm CI artifacts
+### Part E — Verify CI Artifacts
 
-1. Đưa static secret scanning/fixture review vào pull request workflow.
-2. Chạy full suite có privacy unit/module/integration tests.
-3. Kiểm JUnit report/log xem có synthetic sentinel raw contact xuất hiện không.
-4. Thử negative leak trên branch thử (log command) và chứng minh gate FAIL.
-5. Chỉ upload artifacts đã được xem xét/sanitize; xác định quyền xem và retention.
-6. Kiểm required checks thực thi, không bỏ test hoặc nuốt exit code.
+1. Add static secret scanning/fixture review to the pull-request workflow.
+2. Run the full suite including privacy unit/module/integration tests.
+3. Check JUnit reports/logs to confirm no raw synthetic contact sentinels leaked.
+4. Run a negative leak probe on a test branch (logging the command) and prove the gate FAILS.
+5. Upload only reviewed/sanitized artifacts with explicit viewer permissions and retention.
+6. Verify required checks execute without skipping tests or swallowing exit codes.
 
-**Bằng chứng nộp:** Test report/required check với file path và số test thực thi, không đưa raw secrets vào ảnh chụp hoặc báo cáo.
+**Submission evidence:** Test report/required-check evidence with file paths and executed test counts, without putting raw secrets into screenshots or reports.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Không có PII hoặc secret thật trong Java fixtures, YAML, SQL seed, JSON, snapshots.
-- [ ] Email/địa chỉ/ID test là synthetic, có dữ liệu positive/negative đủ phát hiện validation lỗi.
-- [ ] Không random số điện thoại có thể thuộc người thật để gửi SMS/call.
-- [ ] Redaction, masking, pseudonymization, encryption được dùng đúng mục tiêu.
-- [ ] Không coi hash email thật hoặc UUID production là dữ liệu đã ẩn danh.
-- [ ] Public event chỉ có field thuộc allowlist, không publish cả command/aggregate.
-- [ ] Unit test kiểm canary values không lọt vào event và exception.
-- [ ] `@ApplicationModuleTest` kiểm event thực sự được Spring publish.
-- [ ] Nếu có serializer/outbox, test kiểm payload thực tế chứ không chỉ `toString()`.
-- [ ] Logging/error paths không dump request, header, SQL bindings hoặc secrets.
-- [ ] DB/test infrastructure không trỏ tới production, test data có isolation/retention.
-- [ ] CI secret scanning và runtime artifact checks được cấu hình có chủ đích.
-- [ ] Artifacts không được upload thô nếu chứa thông tin cần bảo vệ.
-- [ ] `ApplicationModules.verify()` và privacy/integration tests đều chạy trong quality gate.
-- [ ] Negative probe chứng minh privacy gate chuyển đỏ khi event/log lộ contact.
+- [ ] Zero real PII or secrets in Java fixtures, YAML, SQL seeds, JSON, or snapshots.
+- [ ] Test emails/addresses/IDs are synthetic, with positive/negative cases able to catch validation bugs.
+- [ ] No random phone numbers that could belong to real people are used for SMS/calls.
+- [ ] Redaction, masking, pseudonymization, and encryption are applied appropriately for their purposes.
+- [ ] Real-email hashes or production UUIDs are never treated as anonymized data.
+- [ ] Public events contain only allowlisted fields, never publishing entire commands or aggregates.
+- [ ] Unit tests confirm canary values never leak into events or exceptions.
+- [ ] `@ApplicationModuleTest` verifies events really published by Spring.
+- [ ] When serializers/outboxes exist, tests inspect real payloads rather than `toString()` alone.
+- [ ] Logging/error paths never dump raw requests, headers, SQL bindings, or secrets.
+- [ ] DB/test infrastructure never targets production; test data has proper isolation/retention.
+- [ ] CI secret scanning and runtime artifact checks are deliberately configured.
+- [ ] Raw artifacts containing protected info are never uploaded.
+- [ ] Both `ApplicationModules.verify()` and privacy/integration tests run in the quality gate.
+- [ ] Negative probes confirm the privacy gate turns red when events/logs leak contact info.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Check Questions
 
-1. Vì sao thay email thật bằng UUID nhưng giữ địa chỉ và thời gian giao dịch vẫn có thể gây rủi ro tái nhận diện?
-2. Sự khác nhau giữa synthetic fixture và pseudonymized production data là gì?
-3. Tại sao `sha256(email)` chưa đủ để tuyên bố một bản ghi là vô danh?
-4. Vì sao test nên dùng `fixture.001@example.test` thay vì email thật hoặc chỉ `"***"`?
-5. Với `PlaceOrderCommand` có contact, tại sao không nên publish nguyên command thành `OrderPlaced`?
-6. Assertion `event.toString()` không có email đã đủ kiểm JSON serialization chưa?
-7. Vì sao structural `ApplicationModules.verify()` có thể PASS khi `OrderPlaced` đã thêm field `contactEmail`?
-8. Những đường nào có thể lộ secret ngay cả khi DB test rollback?
-9. Có thể hardcode một sandbox API key trong `application-test.yml` vì “không phải production key” không? Vì sao?
-10. Khi CI upload JUnit XML, dữ liệu nào có thể bị đưa vào assertion diff hoặc exception message?
-11. Một privacy test có synthetic email nhưng vẫn gửi SMTP ra ngoài có được coi là an toàn không?
-12. Vì sao một kiểm tra `grep` trên test reports không thay thế schema allowlist và secret scanning?
-13. Nếu `OrderStore` hợp lệ chứa contact nhưng event công bố không chứa contact, đâu là ranh giới data minimization đang kiểm?
-14. Khi tìm thấy secret thật trong repository history, vì sao chỉ xóa dòng secret ở commit mới chưa đủ?
-15. Bạn sẽ tổ chức negative probe nào để chứng minh event privacy gate FAIL khi developer thêm email vào DTO?
+1. Why does replacing a real email with a UUID while keeping real address and transaction timestamps still pose re-identification risks?
+2. What is the difference between synthetic fixtures and pseudonymized production data?
+3. Why is `sha256(email)` insufficient to declare a record anonymous?
+4. Why should tests use `fixture.001@example.test` instead of real emails or simply `"***"`?
+5. With `PlaceOrderCommand` carrying contact info, why shouldn't the entire command be published as `OrderPlaced`?
+6. Is asserting that `event.toString()` omits the email sufficient to verify JSON serialization?
+7. Why can structural `ApplicationModules.verify()` still PASS after `OrderPlaced` adds a `contactEmail` field?
+8. Through which paths can secrets leak even when a DB test rolls back?
+9. Is it acceptable to hardcode a sandbox API key in `application-test.yml` because it is "not a production key"? Why or why not?
+10. When CI uploads JUnit XML, what data can end up inside assertion diffs or exception messages?
+11. Is a privacy test using synthetic emails considered safe if it still sends real outbound SMTP messages?
+12. Why does `grep` on test reports not replace schema allowlists and secret scanning?
+13. If `OrderStore` legitimately stores contact info while published events exclude it, which data-minimization boundary is being verified?
+14. When a real secret is found in repository history, why is deleting the secret line in a new commit insufficient?
+15. What negative probe would you build to prove the event privacy gate FAILS when a developer adds an email field to a DTO?
 
-**Ghi nhớ:** “Ẩn thông tin nhạy cảm trong fixture” trước hết là **không đưa dữ liệu thật vào test**; tiếp theo là **không để dữ liệu contact/credential phát tán sang những sink không cần chúng**. Dùng synthetic fixtures có canary rõ, redaction cho log, event schema allowlist và kiểm thử riêng cho serializer/outbox/exception/CI artifacts. Trong Spring Modulith, `@ApplicationModuleTest` với `PublishedEvents` bảo vệ hợp đồng event, `ApplicationModules.verify()` bảo vệ module boundaries; cả hai cùng với runtime privacy tests và CI required checks mới tạo được hàng rào hữu ích chống hồi quy.
+**Key Takeaway:** "Hiding sensitive information in fixtures" begins with **keeping real data out of tests**, followed by **preventing contact/credential data from leaking into sinks that do not need them**. Use synthetic fixtures with clear canaries, redaction for logs, event schema allowlists, and dedicated tests across serializers, outboxes, exceptions, and CI artifacts. In Spring Modulith, `@ApplicationModuleTest` with `PublishedEvents` protects event contracts while `ApplicationModules.verify()` protects module boundaries; together with runtime privacy tests and CI required checks, they form an effective defense against regressions.

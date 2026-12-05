@@ -1,12 +1,12 @@
-# Kiểm thử strategy với package tree đại diện
+# Testing a Strategy with a Representative Package Tree
 
-Một `ApplicationModuleDetectionStrategy` chỉ hữu ích khi nó nhận diện đúng các package đại diện cho module trong cấu trúc ứng dụng thực tế. Vì vậy, bài kiểm thử cần kiểm tra cả package được chọn, package bị loại và những package lồng bên trong module. Chỉ xác nhận kết quả không rỗng sẽ không phát hiện được trường hợp strategy vô tình biến `shared`, `configuration` hoặc `internal` thành module độc lập.
+An `ApplicationModuleDetectionStrategy` is only useful when it accurately identifies the packages representing modules in the real application structure. Therefore, tests need to check included packages, excluded packages, and nested packages inside modules. Simply asserting a non-empty result will miss cases where a strategy accidentally turns `shared`, `configuration`, or `internal` into standalone modules.
 
-Spring Modulith gọi `getModuleBasePackages(JavaPackage rootPackage)` với package gốc của ứng dụng. Strategy trả về một `Stream<JavaPackage>` chứa các package gốc cần được xem là application module. Có thể kiểm tra thuật toán bằng một package tree nhỏ được tạo từ các fixture trong source test, sau đó kiểm tra thêm kết quả qua `ApplicationModules` để xác nhận cách Spring Modulith sử dụng strategy.
+Spring Modulith invokes `getModuleBasePackages(JavaPackage rootPackage)` with the application's root package. The strategy returns a `Stream<JavaPackage>` containing the root packages to be treated as application modules. You can test the algorithm against a small package tree built from fixtures in test sources, and then also verify the result through `ApplicationModules` to confirm how Spring Modulith uses the strategy.
 
-## 1. Xác định package tree cần kiểm thử
+## 1. Defining the package tree to test
 
-Giả sử ứng dụng bán hàng có package gốc `com.acme.shop`. Các module nghiệp vụ nằm ở những package con trực tiếp và được đánh dấu bằng annotation riêng `@DomainModule`:
+Suppose an e-commerce application has the root package `com.acme.shop`. Business modules reside in direct subpackages and are marked with a custom annotation `@DomainModule`:
 
 ```text
 com.acme.shop
@@ -31,21 +31,21 @@ com.acme.shop
     └── DomainModulesDetectionStrategyTests.java
 ```
 
-Trong cấu trúc này, `orders` và `catalog` là module. Các package `api` và `internal` nằm bên trong module tương ứng. `shared`, `bootstrap` và `architecture` là package hỗ trợ, không phải module nghiệp vụ.
+In this structure, `orders` and `catalog` are modules. The `api` and `internal` packages reside inside their respective modules. `shared`, `bootstrap`, and `architecture` are supporting packages, not business modules.
 
-| Package | Kết quả mong đợi | Lý do |
+| Package | Expected result | Reason |
 |---|---|---|
-| `com.acme.shop.orders` | Được chọn | Có annotation `@DomainModule` |
-| `com.acme.shop.catalog` | Được chọn | Có annotation `@DomainModule` |
-| `com.acme.shop.shared` | Bị loại | Không có annotation |
-| `com.acme.shop.bootstrap` | Bị loại | Không có annotation |
-| `com.acme.shop.orders.internal` | Không được chọn riêng | Đây là package lồng trong module `orders` |
+| `com.acme.shop.orders` | Selected | Annotated with `@DomainModule` |
+| `com.acme.shop.catalog` | Selected | Annotated with `@DomainModule` |
+| `com.acme.shop.shared` | Excluded | Missing annotation |
+| `com.acme.shop.bootstrap` | Excluded | Missing annotation |
+| `com.acme.shop.orders.internal` | Not selected separately | Nested package inside the `orders` module |
 
-Quy ước của ví dụ là chỉ xét package con trực tiếp của package gốc. Quy ước này giúp các package nội bộ như `orders.internal` không bị tách thành module ngoài ý muốn. Nếu kiến trúc cho phép module lồng nhau, cần thiết kế và kiểm thử quy tắc duyệt cây riêng.
+The convention in this example is to examine only direct subpackages of the root package. This convention prevents internal packages like `orders.internal` from being split into unintended modules. If the architecture allows nested modules, design and test a dedicated tree-traversal rule.
 
-## 2. Đánh dấu package module trong fixture
+## 2. Marking module packages in the fixture
 
-Tạo annotation dùng riêng cho quy ước phát hiện module:
+Create an annotation specifically for the module detection convention:
 
 ```java
 package com.acme.shop.architecture;
@@ -61,7 +61,7 @@ public @interface DomainModule {
 }
 ```
 
-Đặt annotation trên `package-info.java` của từng package module:
+Place the annotation on the `package-info.java` of each module package:
 
 ```java
 @com.acme.shop.architecture.DomainModule
@@ -73,11 +73,11 @@ package com.acme.shop.orders;
 package com.acme.shop.catalog;
 ```
 
-Không đặt annotation trên `shared`, `bootstrap` hoặc các package con như `orders.internal`. Khi biên dịch, annotation package được lưu trong `package-info.class`; package tree mà Spring Modulith phân tích có thể đọc metadata này.
+Do not place the annotation on `shared`, `bootstrap`, or subpackages such as `orders.internal`. When compiled, package annotations are stored in `package-info.class`; the package tree analyzed by Spring Modulith can read this metadata.
 
-## 3. Cài đặt strategy theo quy ước
+## 3. Implementing the strategy according to the convention
 
-`JavaPackage` trong API của Spring Modulith là kiểu đại diện cho một package cùng cấu trúc package liên quan. Dùng `getDirectSubPackages()` để chỉ lấy các package con trực tiếp, rồi kiểm tra annotation trên từng package:
+`JavaPackage` in Spring Modulith's API is the type representing a package and its associated package structure. Use `getDirectSubPackages()` to retrieve only direct subpackages, then check for the annotation on each package:
 
 ```java
 package com.acme.shop.architecture;
@@ -100,13 +100,13 @@ public class DomainModulesDetectionStrategy
 }
 ```
 
-Strategy trả về package object do Spring Modulith cung cấp, không trả về tên package dạng `String`. Kết quả cũng luôn là một stream hợp lệ. Nếu không có package con nào mang annotation, stream sẽ rỗng.
+The strategy returns package objects provided by Spring Modulith, not package names as `String`s. The result is also always a valid stream. If no subpackages carry the annotation, the stream is empty.
 
-Để thay đổi quy ước, có thể lọc theo tên package, marker class hoặc metadata khác. Mỗi quy tắc cần được thể hiện rõ trong fixture. Ví dụ, nếu chọn package theo tên `domain`, hãy thêm cả package hợp lệ và package có tên gần giống nhưng không hợp lệ để phát hiện lỗi lọc chuỗi.
+To change the convention, you can filter by package name, a marker class, or other metadata. Each rule should be clearly represented in the fixture. For example, if you select packages by the name `domain`, include both valid packages and similarly named invalid packages to catch string-filtering bugs.
 
-## 4. Kiểm thử trực tiếp trên package tree
+## 4. Testing directly against the package tree
 
-Với Spring Modulith từ phiên bản 1.4, `ApplicationModules.getRootPackages()` cung cấp package gốc đã được phân tích. Có thể lấy package tree này rồi gọi strategy trực tiếp để kiểm tra thuật toán mà không cần tự tạo đối tượng `JavaPackage`:
+Starting with Spring Modulith 1.4, `ApplicationModules.getRootPackages()` provides the analyzed root packages. You can obtain this package tree and invoke the strategy directly to test the algorithm without constructing `JavaPackage` instances manually:
 
 ```java
 package com.acme.shop.architecture;
@@ -146,13 +146,13 @@ class DomainModulesDetectionStrategyTests {
 }
 ```
 
-Đặt lớp `ShopApplication` thực tế ở package gốc `com.acme.shop` trong ứng dụng. Nếu ví dụ kiểm thử được đặt trong một project riêng, thay lớp này bằng lớp ứng dụng thật hoặc một lớp fixture nằm đúng package gốc. Các fixture `package-info.java` và lớp trong những package con phải được biên dịch và nằm trên test classpath.
+Place the actual `ShopApplication` class in the `com.acme.shop` root package of the application. If the test example lives in a separate project, replace this class with the real application class or a fixture class placed in the right root package. The `package-info.java` fixtures and classes in subpackages must be compiled and present on the test classpath.
 
-Phép kiểm tra dùng danh sách tên package đã sắp xếp để kết quả ổn định. Không phụ thuộc vào thứ tự duyệt của collection package, vì thứ tự đó không phải quy tắc phát hiện module.
+The assertion uses a sorted list of package names for deterministic results. Do not rely on the iteration order of a package collection, because iteration order is not part of the module detection rule.
 
-### Kiểm tra trường hợp không có module
+### Testing the no-modules case
 
-Tạo thêm một package gốc fixture, ví dụ `com.acme.empty`, chỉ có các package con không được đánh dấu:
+Create another fixture root package, such as `com.acme.empty`, containing only unmarked subpackages:
 
 ```text
 com.acme.empty
@@ -163,11 +163,11 @@ com.acme.empty
     └── Settings.java
 ```
 
-Với fixture này, gọi strategy trên package gốc và thu kết quả thành danh sách. Assertion cần xác nhận danh sách rỗng. Trường hợp này bảo vệ quy tắc rằng strategy không tự suy diễn mọi package con thành module khi không có marker.
+With this fixture, invoke the strategy on the root package and collect the result into a list. The assertion should confirm that the list is empty. This case guards the rule that the strategy does not infer every subpackage as a module when markers are absent.
 
-## 5. Kiểm tra kết quả qua ApplicationModules
+## 5. Verifying the result through `ApplicationModules`
 
-Kiểm thử trực tiếp xác nhận thuật toán lọc package. Cần thêm một kiểm thử tích hợp để chắc chắn strategy đã được đăng ký đúng và Spring Modulith thực sự tạo module từ những package mong đợi:
+Direct testing confirms the package filtering algorithm. Add an integration test to ensure the strategy is properly registered and Spring Modulith actually builds modules from the expected packages:
 
 ```java
 @Test
@@ -185,39 +185,39 @@ void applicationModulesUsesTheConfiguredDetectionStrategy() {
 }
 ```
 
-Kiểm thử này yêu cầu strategy được đăng ký trong test runtime. Với các phiên bản Spring Modulith hiện hành, có thể cấu hình tên lớp qua thuộc tính `spring.modulith.detection-strategy`:
+This test requires the strategy to be registered in the test runtime. In current Spring Modulith versions, you can configure the class name via the `spring.modulith.detection-strategy` property:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.shop.architecture.DomainModulesDetectionStrategy
 ```
 
-Đặt thuộc tính trong nguồn cấu hình mà phiên bản Spring Modulith của project sử dụng. Với những phiên bản cũ hơn, tài liệu 1.1 hướng dẫn đăng ký implementation trong `META-INF/spring.factories` bằng key `org.springframework.modulith.core.ApplicationModuleDetectionStrategy`. Hãy đối chiếu đúng phiên bản được quản lý bởi dependency management của ứng dụng.
+Place the property in the configuration source used by your project's version of Spring Modulith. For older versions, the 1.1 documentation instructed registering the implementation in `META-INF/spring.factories` under the key `org.springframework.modulith.core.ApplicationModuleDetectionStrategy`. Match the exact version managed by your application's dependency management.
 
-Sau khi xác nhận module được tạo đúng, có thể gọi `modules.verify()` trong một kiểm thử kiến trúc riêng để kiểm tra các quy tắc phụ thuộc giữa module. Kiểm tra phát hiện package và kiểm tra phụ thuộc trả lời hai câu hỏi khác nhau: strategy xác định ranh giới module, còn `verify()` kiểm tra code có tuân thủ các ranh giới đó hay không.
+After confirming that modules are constructed accurately, you can call `modules.verify()` in a separate architecture test to check inter-module dependency rules. Package detection tests and dependency tests answer two different questions: the strategy defines module boundaries, while `verify()` checks whether the code respects those boundaries.
 
-## 6. Những trường hợp cần đưa vào bộ kiểm thử
+## 6. Cases to include in the test suite
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Hai package module có marker | Cả hai xuất hiện đúng một lần trong kết quả |
-| Package hỗ trợ không có marker | Không xuất hiện trong kết quả |
-| Package con `api` hoặc `internal` | Không trở thành module riêng |
-| Package gốc không có package con được đánh dấu | Strategy trả về stream rỗng |
-| Thêm một package module mới có marker | Package mới được phát hiện mà không phải sửa danh sách tên trong strategy |
-| Thêm package mới không có marker | Kết quả không thay đổi |
-| Package-info không được đưa vào quá trình phân tích | Bài kiểm thử phải phát hiện metadata marker không còn được đọc |
+| Two module packages with markers | Both appear exactly once in the result |
+| Supporting packages without markers | Do not appear in the result |
+| Subpackages `api` or `internal` | Do not become standalone modules |
+| Root package with no annotated subpackages | Strategy returns an empty stream |
+| Adding a new module package with marker | New package is detected without editing a name list in the strategy |
+| Adding a new package without marker | Result remains unchanged |
+| `package-info` excluded from analysis | Tests must detect that marker metadata is no longer read |
 
-Một số lỗi thường gặp cần chú ý:
+Several common mistakes to watch out for:
 
-- Dùng toàn bộ package con trong cây thay vì package con trực tiếp, khiến `api` hoặc `internal` bị nhận diện thành module.
-- Chỉ kiểm tra số lượng module, nên một package sai vẫn có thể thay thế package đúng mà bài kiểm thử không phát hiện.
-- Dựa vào thứ tự của `Set` hoặc collection khi so sánh kết quả.
-- Đặt annotation trên package nhưng cấu hình bước import loại bỏ `package-info.class`, làm marker biến mất khỏi package tree.
-- Chỉ gọi trực tiếp strategy mà không kiểm tra cấu hình đăng ký; thuật toán đúng vẫn có thể không được Spring Modulith sử dụng khi chạy kiểm thử kiến trúc.
+- Using all subpackages in the tree instead of direct subpackages, causing `api` or `internal` to be detected as modules.
+- Checking only the module count, allowing an unintended package to replace a valid one without failing the test.
+- Relying on the iteration order of a `Set` or collection when comparing results.
+- Annotating a package while an import filter excludes `package-info.class`, causing markers to vanish from the package tree.
+- Calling the strategy directly without testing registration configuration; a working algorithm might still not be picked up by Spring Modulith when running architecture tests.
 
-Khi package tree đại diện bao phủ các trường hợp hợp lệ, trường hợp bị loại và package lồng nhau, bộ kiểm thử sẽ bảo vệ được quy ước phát hiện module trước những thay đổi cấu trúc package về sau.
+When a representative package tree covers valid cases, excluded cases, and nested packages, the test suite will protect the module detection convention against future package structure changes.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith – Fundamentals: Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

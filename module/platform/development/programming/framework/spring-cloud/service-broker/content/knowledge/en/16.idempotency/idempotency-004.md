@@ -1,72 +1,72 @@
-# Tính lặp an toàn cho cấp phát, tạo binding và thu hồi
+# Idempotency for Provisioning, Binding, and Revocation
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service broker nhận các request từ platform để cấp phát service instance, tạo binding cho ứng dụng và thu hồi tài nguyên khi không còn sử dụng. Trong môi trường phân tán, platform, gateway, broker hoặc provider có thể timeout sau khi một side effect đã xảy ra. Client không biết request đã thành công hay chưa nên gửi lại. Nếu broker thực hiện lại toàn bộ thao tác, hệ thống có thể tạo database trùng, tạo nhiều tài khoản cho cùng binding hoặc xóa nhầm tài nguyên còn được sử dụng.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the service broker receives requests from the platform to provision service instances, create bindings for applications, and revoke resources when they are no longer in use. In a distributed environment, the platform, gateway, broker, or provider can time out after a side effect has already occurred. Not knowing whether the request succeeded, the client resends it. If the broker executes the entire operation again, the system can create duplicate databases, create multiple accounts for the same binding, or accidentally delete resources that are still in use.
 
-**Idempotency** là khả năng nhận cùng một yêu cầu nhiều lần mà trạng thái cuối và tác động nghiệp vụ tương đương với việc thực hiện yêu cầu một lần. Đây là yêu cầu quan trọng đối với các endpoint vòng đời của Open Service Broker API (OSB API), đặc biệt là provision, bind, unbind và deprovision.
+**Idempotency** is the ability to receive the same request multiple times such that the final state and business impact are equivalent to executing the request once. This is a critical requirement for Open Service Broker API (OSB API) lifecycle endpoints, especially provision, bind, unbind, and deprovision.
 
-Idempotency không có nghĩa broker bỏ qua mọi request lặp. Broker phải phân biệt retry của cùng một ý định với request mới dùng lại cùng định danh nhưng có nội dung khác. Bài học này trình bày cách dùng instance ID và binding ID làm định danh tài nguyên, lưu dấu vết request, bảo vệ side effect tại provider, xử lý operation bất đồng bộ và triển khai các cơ chế đó trong Spring Cloud Service Broker.
+Idempotency does not mean the broker ignores every repeated request. The broker must distinguish retries of the same intent from new requests reusing the same identifier with different content. This lesson explains how to use instance IDs and binding IDs as resource identifiers, store request traces, protect provider-side side effects, handle asynchronous operations, and implement these mechanisms in Spring Cloud Service Broker.
 
-## 1. Vì sao service broker cần idempotency?
+## 1. Why Does a Service Broker Need Idempotency?
 
-HTTP request có thể bị gửi lại vì nhiều nguyên nhân:
+HTTP requests can be resent for many reasons:
 
-- Platform không nhận được response trước khi timeout.
-- Load balancer đóng kết nối trong khi broker vẫn tiếp tục xử lý.
-- Broker restart sau khi provider đã tạo tài nguyên nhưng trước khi ghi kết quả vào database.
-- Worker nhận lại một message do queue giao ít nhất một lần.
-- Platform retry sau lỗi mạng mà không biết request trước đã tới broker hay chưa.
-- Người vận hành hoặc controller gửi lại cùng thao tác khi trạng thái hiển thị chưa được cập nhật.
+- The platform does not receive a response before timing out.
+- A load balancer closes the connection while the broker continues processing.
+- The broker restarts after the provider has created the resource but before writing the result to the database.
+- A worker receives a message again due to at-least-once queue delivery.
+- The platform retries after a network error without knowing whether the previous request reached the broker.
+- An operator or controller resends the same operation when the displayed state has not updated yet.
 
-Ví dụ, platform gửi PUT provision cho một PostgreSQL instance. Provider đã tạo database thành công, nhưng broker mất kết nối trước khi nhận response. Platform gửi lại request. Nếu broker gọi provider tạo database lần nữa mà không kiểm tra trạng thái, có thể xuất hiện hai database cho cùng một service instance hoặc một tài nguyên mồ côi không được broker quản lý.
+For example, the platform sends a PUT provision for a PostgreSQL instance. The provider creates the database successfully, but the broker loses connection before receiving the response. The platform resends the request. If the broker calls the provider to create the database again without checking state, two databases can end up existing for the same service instance, or an orphaned resource unmanaged by the broker may remain.
 
-Tương tự, khi bind, provider đã tạo user và password nhưng response bị mất. Retry không được tạo thêm một user mới hoặc làm thay đổi password khiến ứng dụng đang dùng credential cũ bị mất kết nối.
+Similarly, during bind, the provider creates a user and password, but the response is lost. A retry must not create another new user or rotate the password, which would cause applications using the old credentials to lose connectivity.
 
-Idempotency giúp broker biến các lần retry thành một kết quả nhất quán. Nó giảm tài nguyên trùng, tránh side effect lặp và cho phép hệ thống phục hồi sau sự cố mà không cần giả định mạng luôn đáng tin cậy.
+Idempotency lets the broker turn retries into a consistent outcome. It reduces duplicate resources, avoids repeated side effects, and enables the system to recover from failures without assuming the network is always reliable.
 
-## 2. Idempotency trong hợp đồng OSB API
+## 2. Idempotency in the OSB API Contract
 
-OSB API dùng các resource identifier do platform cung cấp trong URL:
+The OSB API uses platform-supplied resource identifiers in the URL:
 
-| Thao tác | HTTP method và resource | Định danh ổn định |
+| Operation | HTTP Method and Resource | Stable Identifier |
 |---|---|---|
 | Provision service instance | PUT /v2/service_instances/{instance_id} | instance_id |
 | Deprovision service instance | DELETE /v2/service_instances/{instance_id} | instance_id |
 | Create service binding | PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id} | instance_id + binding_id |
 | Delete service binding | DELETE /v2/service_instances/{instance_id}/service_bindings/{binding_id} | instance_id + binding_id |
-| Poll operation | GET /v2/service_instances/{instance_id}/last_operation | instance_id + operation nếu được cung cấp |
+| Poll operation | GET /v2/service_instances/{instance_id}/last_operation | instance_id + operation if provided |
 
-Các ID này đại diện cho tài nguyên trong phạm vi platform. Platform giữ nguyên instance ID khi retry provision hoặc deprovision và giữ nguyên binding ID khi retry bind hoặc unbind. Broker nên sử dụng các định danh đó làm khóa nghiệp vụ.
+These IDs represent resources within the platform scope. The platform preserves the instance ID when retrying provision or deprovision and preserves the binding ID when retrying bind or unbind. The broker should use those identifiers as business keys.
 
-Cần phân biệt:
+You must distinguish between:
 
-- **Resource ID:** định danh instance hoặc binding tồn tại qua nhiều request.
-- **Request fingerprint:** dấu vết nội dung có ý nghĩa của một yêu cầu, dùng để nhận diện cùng ý định hoặc phát hiện xung đột.
-- **Operation token:** định danh một lần xử lý bất đồng bộ để platform poll.
-- **Provider resource ID:** định danh database, user, key hoặc tài nguyên thực tế ở nhà cung cấp.
-- **Correlation ID:** định danh dùng để nối log và trace.
+- **Resource ID:** the instance or binding identifier that persists across multiple requests.
+- **Request fingerprint:** a digest of the meaningful content of a request, used to recognize the same intent or detect conflicts.
+- **Operation token:** the identifier of an asynchronous execution for the platform to poll.
+- **Provider resource ID:** the identifier of the actual database, user, key, or resource on the provider.
+- **Correlation ID:** the identifier used to link logs and traces.
 
-Các giá trị này có thể được liên kết trong database nhưng không nên dùng thay thế lẫn nhau. Một instance có thể có nhiều operation và nhiều binding; mỗi binding cũng có thể tạo một hoặc nhiều provider-side object theo thiết kế của broker.
+These values can be linked in the database, but they should not be used interchangeably. One instance can have multiple operations and multiple bindings; each binding may also create one or more provider-side objects depending on broker design.
 
-OSB API sử dụng PUT và DELETE cho các thao tác vòng đời có semantics lặp an toàn. Tuy nhiên, chỉ dùng HTTP method đúng không tự làm cho implementation idempotent. Broker phải bảo đảm cả database transaction, provider adapter, worker và secret store cùng tuân theo quy tắc này.
+The OSB API uses PUT and DELETE for lifecycle operations with idempotent-friendly semantics. However, merely using the right HTTP method does not automatically make the implementation idempotent. The broker must ensure the database transactions, provider adapters, workers, and secret store all obey this rule together.
 
-## 3. Provision idempotent theo instance_id
+## 3. Idempotent Provisioning by `instance_id`
 
-Khi nhận PUT provision, broker cần kiểm tra instance ID trước khi tạo tài nguyên mới.
+When receiving a PUT provision, the broker needs to check the instance ID before creating a new resource.
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Xác thực platform client và kiểm tra phiên bản OSB API.
-2. Parse request và validate service ID, plan ID, context, parameters.
-3. Tìm service instance theo instance ID.
-4. Nếu chưa tồn tại, tạo một bản ghi reservation ở trạng thái PROVISIONING.
-5. Ghi fingerprint của yêu cầu và operation nếu cần xử lý bất đồng bộ.
-6. Gọi provider với idempotency key hoặc external resource name ổn định.
-7. Lưu provider resource ID và trạng thái đã xác nhận.
-8. Trả response theo trạng thái operation và hợp đồng OSB API.
+1. Authenticate the platform client and validate the OSB API version.
+2. Parse the request and validate service ID, plan ID, context, and parameters.
+3. Look up the service instance by instance ID.
+4. If it does not exist yet, create a reservation record in `PROVISIONING` state.
+5. Record the request fingerprint and operation if asynchronous processing is needed.
+6. Call the provider with a stable idempotency key or external resource name.
+7. Persist the provider resource ID and confirmed state.
+8. Return the response according to the operation state and OSB API contract.
 
-Nếu instance đã tồn tại và request lặp có cùng ý định, broker trả kết quả phù hợp với trạng thái hiện tại theo response contract của OSB API. Không tạo thêm tài nguyên. Nếu instance ID đã được dùng cho một yêu cầu khác có service, plan hoặc cấu hình không tương thích, broker phải phát hiện xung đột thay vì ghi đè bản ghi cũ.
+If the instance already exists and the repeated request carries the same intent, the broker returns a result appropriate for the current state per the OSB API response contract. Do not create additional resources. If the instance ID was already used for another request with an incompatible service, plan, or configuration, the broker must detect a conflict rather than overwriting the old record.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a?accepts_incomplete=true
@@ -89,7 +89,7 @@ Content-Type: application/json
 }
 ~~~
 
-Broker có thể lưu ý định provision đã chuẩn hóa:
+The broker can persist the normalized provision intent:
 
 ~~~json
 {
@@ -101,40 +101,40 @@ Broker có thể lưu ý định provision đã chuẩn hóa:
 }
 ~~~
 
-Fingerprint trong ví dụ chỉ là giá trị minh họa. Không ghi dữ liệu bí mật thô vào fingerprint hoặc log.
+The fingerprint in the example is an illustrative value only. Do not write raw secret data into fingerprints or logs.
 
-### 3.1. Cùng ID, cùng nội dung
+### 3.1. Same ID, Same Content
 
-Nếu request retry có cùng instance ID và cùng nội dung có ý nghĩa, broker phải tiếp tục hoặc trả lại kết quả của lần provision đã được chấp nhận. Tùy trạng thái:
+If the retry request has the same instance ID and the same meaningful content, the broker must continue or return the result of the already-accepted provision. Depending on state:
 
-- Instance đang PROVISIONING: trả thông tin async phù hợp và operation đang theo dõi, nếu workflow bất đồng bộ.
-- Instance đã ACTIVE: trả response thành công theo semantics của OSB API, không tạo tài nguyên thứ hai.
-- Instance đang FAILED: áp dụng chính sách retry hoặc recovery đã định nghĩa; không tự tạo tài nguyên mới khi chưa đối soát provider.
-- Instance đang DEPROVISIONING: từ chối hoặc tuần tự hóa provision mới theo policy; không để hai lifecycle operation chạy ngược chiều.
+- Instance is `PROVISIONING`: return appropriate async info and the tracked operation, if the workflow is asynchronous.
+- Instance is `ACTIVE`: return a success response per OSB API semantics; do not create a second resource.
+- Instance is `FAILED`: apply the defined retry or recovery policy; do not blindly create a new resource before reconciling with the provider.
+- Instance is `DEPROVISIONING`: reject or serialize the new provision per policy; do not let two opposing lifecycle operations run simultaneously.
 
-### 3.2. Cùng ID, khác nội dung
+### 3.2. Same ID, Different Content
 
-Nếu cùng instance ID nhưng request có plan ID hoặc parameters khác với ý định đã lưu, broker cần trả conflict phù hợp. Không được xem một request có nội dung khác là retry chỉ vì URL giống nhau.
+If the instance ID is the same but the request has a different plan ID or parameters from the stored intent, the broker must return an appropriate conflict. A request with different content must not be treated as a retry simply because the URL matches.
 
-Ví dụ, instance đã được tạo với plan standard và storage 100 GB. Một request mới cùng instance ID nhưng yêu cầu plan enterprise không phải retry của provision cũ; đó là yêu cầu thay đổi dịch vụ và phải đi qua endpoint update với policy tương ứng.
+For example, an instance was created with the standard plan and 100 GB storage. A new request with the same instance ID asking for the enterprise plan is not a retry of the old provision; it is a service modification request and must go through the update endpoint under the corresponding policy.
 
-## 4. Create binding idempotent theo instance_id và binding_id
+## 4. Idempotent Binding Creation by `instance_id` and `binding_id`
 
-Binding có khóa nghiệp vụ là cặp instance ID và binding ID. Cùng một binding ID trong hai service instance khác nhau là hai quan hệ khác nhau, còn cùng một cặp ID phải luôn tham chiếu một binding cụ thể.
+A binding's business key is the pair of instance ID and binding ID. The same binding ID across two different service instances represents two distinct relationships, whereas the same pair of IDs must always reference one specific binding.
 
-Khi nhận PUT binding, broker nên:
+When receiving a PUT binding, the broker should:
 
-1. Kiểm tra instance tồn tại và đã sẵn sàng.
-2. Kiểm tra service offering bindable và caller có quyền bind.
-3. Tra cứu binding theo cặp instance ID và binding ID.
-4. Nếu chưa có, tạo reservation PENDING/CREATING có unique constraint.
-5. Xác định permission profile và credential mode.
-6. Tạo principal, key hoặc ACL tại provider bằng tên ổn định hoặc idempotency key.
-7. Lưu principal ID và secret reference.
-8. Chuyển binding sang ACTIVE rồi trả credentials.
-9. Nếu retry cùng yêu cầu, trả lại binding đã có theo quy tắc response và khả năng truy xuất secret.
+1. Verify that the instance exists and is ready.
+2. Verify that the service offering is bindable and the caller has permission to bind.
+3. Look up the binding by the instance ID and binding ID pair.
+4. If absent, create a `PENDING`/`CREATING` reservation protected by a unique constraint.
+5. Determine the permission profile and credential mode.
+6. Create the principal, key, or ACL on the provider using a stable name or idempotency key.
+7. Save the principal ID and secret reference.
+8. Transition the binding to `ACTIVE` and return credentials.
+9. If the same request is retried, return the existing binding according to response rules and secret retrieval capabilities.
 
-Ví dụ request:
+Example request:
 
 ~~~http
 PUT /v2/service_instances/instance-7f3a/service_bindings/binding-billing
@@ -155,94 +155,94 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu provider đã tạo user billing_binding nhưng broker mất kết nối trước khi lưu binding record, lần retry phải tìm được principal đó bằng external name hoặc idempotency key. Tạo một user khác mỗi lần retry sẽ để lại principal mồ côi và có thể cấp nhiều credential cho cùng một consumer.
+If the provider created user `billing_binding` but the broker lost connection before saving the binding record, a retry must locate that principal by external name or idempotency key. Creating a different user on each retry leaves orphaned principals and can issue multiple credentials for the same consumer.
 
-### 4.1. Trả lại credentials nhất quán
+### 4.1. Returning Credentials Consistently
 
-Binding response có thể chứa username, password, hostname, port, database hoặc certificate. Nếu response đầu tiên bị mất, platform có thể retry create binding và cần nhận được credentials tương ứng với binding đã tạo.
+A binding response may contain a username, password, hostname, port, database, or certificate. If the first response is lost, the platform may retry create binding and needs to receive credentials corresponding to the created binding.
 
-Nhiều provider không cho đọc lại password sau khi tạo user. Vì vậy broker cần lưu secret an toàn trong secret manager hoặc encrypted store, liên kết bằng credential reference với binding record. Không log credentials hoặc lưu password rõ trong bảng binding.
+Many providers do not allow reading back a password after creating a user. Therefore, the broker must store secrets safely in a secret manager or encrypted store, linked via a credential reference to the binding record. Do not log credentials or store plaintext passwords in the binding table.
 
-Nếu broker không thể khôi phục credentials, nó phải có quy trình recovery được định nghĩa rõ, chẳng hạn rotation credential có kiểm soát và cập nhật secret reference. Không tạo thêm principal mới trong im lặng rồi bỏ lại credential cũ chưa được thu hồi.
+If the broker cannot recover credentials, it must have a clearly defined recovery workflow, such as controlled credential rotation and updating the secret reference. Do not silently create a new principal while leaving the old credentials unrevoked.
 
-## 5. Unbind idempotent theo binding ID
+## 5. Idempotent Unbinding by Binding ID
 
-Unbind dùng DELETE trên resource binding. Retry unbind không được tạo side effect mới hoặc làm ảnh hưởng binding khác.
+Unbind uses DELETE on the binding resource. Unbind retries must not create new side effects or affect other bindings.
 
-Một flow an toàn:
+A safe flow:
 
-1. Xác thực caller và kiểm tra quyền trên instance/binding.
-2. Tìm binding theo instance ID và binding ID.
-3. Nếu binding đã REVOKED hoặc không còn tồn tại, trả kết quả phù hợp với semantics của OSB API.
-4. Nếu đang ACTIVE, chuyển sang REVOKING để ngăn cấp phát hoặc thao tác cạnh tranh.
-5. Thu hồi principal, key, certificate hoặc ACL theo credential mode.
-6. Vô hiệu hóa secret reference hoặc quyền truy cập secret.
-7. Lưu trạng thái REVOKED và kết quả provider.
-8. Trả response thành công theo endpoint contract.
+1. Authenticate the caller and check permissions on the instance/binding.
+2. Look up the binding by instance ID and binding ID.
+3. If the binding is already `REVOKED` or no longer exists, return a result conforming to OSB API semantics.
+4. If `ACTIVE`, transition to `REVOKING` to prevent concurrent issuance or operations.
+5. Revoke the principal, key, certificate, or ACL per credential mode.
+6. Invalidate the secret reference or secret access permissions.
+7. Save the `REVOKED` state and provider result.
+8. Return a success response per the endpoint contract.
 
-Ví dụ, nếu một binding đã được revoke nhưng platform retry DELETE vì mất response, broker không được gọi provider xóa một principal khác hoặc làm giảm reference count shared credential lần thứ hai.
+For example, if a binding has already been revoked but the platform retries DELETE due to a lost response, the broker must not call the provider to delete another principal or decrement a shared credential's reference count a second time.
 
-### 5.1. Tài khoản riêng
+### 5.1. Dedicated Accounts
 
-Với credential riêng, broker có thể revoke đúng principal gắn với binding. Việc lặp lại thao tác revoke phải an toàn: nếu principal đã bị xóa, adapter có thể xác nhận trạng thái absent là kết quả mong muốn, miễn là xác minh đúng principal thuộc binding.
+For dedicated credentials, the broker can revoke the exact principal attached to the binding. Repeating the revoke operation must be safe: if the principal is already deleted, the adapter can confirm the absent state as the desired outcome, provided it verifies that the principal belongs to that binding.
 
-### 5.2. Credential dùng chung
+### 5.2. Shared Credentials
 
-Với shared credential, broker phải kiểm tra các binding còn tham chiếu principal đó. Retry unbind không được giảm reference count nhiều lần. Cần lưu một trạng thái revoke duy nhất cho binding và thực hiện cập nhật reference count trong transaction có điều kiện.
+For shared credentials, the broker must check remaining bindings referencing that principal. Unbind retries must not decrement the reference count multiple times. Store a single revoke state for the binding and perform reference-count updates within a conditional transaction.
 
-Chỉ revoke shared principal khi không còn binding active và policy cho phép. Một binding bị xóa không được làm gián đoạn các consumer khác đang dùng cùng credential.
+Only revoke the shared principal when no active bindings remain and policy allows. Deleting one binding must not disrupt other consumers using the same credential.
 
-## 6. Deprovision idempotent theo instance_id
+## 6. Idempotent Deprovisioning by `instance_id`
 
-Deprovision là thao tác thu hồi service instance. Platform có thể gửi DELETE nhiều lần do timeout hoặc controller retry.
+Deprovision is the operation that tears down a service instance. The platform may send DELETE multiple times due to timeouts or controller retries.
 
-Broker nên giữ một tombstone hoặc bản ghi lifecycle tối thiểu trong khi xử lý để có thể nhận diện request lặp và trả kết quả nhất quán.
+The broker should retain a tombstone or minimal lifecycle record during processing so it can recognize repeated requests and return consistent results.
 
-Một flow:
+A flow:
 
-1. Xác thực platform và quyền trên instance.
-2. Tra cứu instance theo ID.
-3. Nếu đã DEPROVISIONED, xử lý request lặp theo response contract; không gọi provider xóa lần nữa nếu không cần.
-4. Nếu chưa xóa, đánh dấu DEPROVISIONING và tạo operation nếu async.
-5. Thu hồi hoặc kiểm tra các binding còn tồn tại theo policy của broker và platform.
-6. Gọi provider xóa đúng tài nguyên đã liên kết.
-7. Xác nhận tài nguyên đã absent hoặc được giải phóng.
-8. Đánh dấu DEPROVISIONED, lưu tombstone và operation result.
-9. Dọn metadata sau thời gian retention thích hợp.
+1. Authenticate the platform and check permissions on the instance.
+2. Look up the instance by ID.
+3. If already `DEPROVISIONED`, handle the repeated request per the response contract; do not call the provider to delete again unnecessarily.
+4. If not yet deleted, mark as `DEPROVISIONING` and create an operation if async.
+5. Revoke or check remaining bindings according to broker and platform policy.
+6. Call the provider to delete the exact associated resource.
+7. Verify that the resource is absent or released.
+8. Mark as `DEPROVISIONED`, persist the tombstone and operation result.
+9. Clean up metadata after an appropriate retention period.
 
-Nếu provider đã xóa database nhưng broker crash trước khi cập nhật state, retry phải tra cứu resource ID hoặc external name để xác nhận tài nguyên đã biến mất. Nếu không còn tài nguyên, broker có thể hoàn tất trạng thái deprovision mà không cần gọi tạo hoặc xóa một resource khác.
+If the provider deleted the database but the broker crashed before updating state, a retry must look up by resource ID or external name to confirm the resource is gone. If the resource no longer exists, the broker can complete the deprovision state without attempting to create or delete another resource.
 
-Không xóa ngay toàn bộ bản ghi instance khi bắt đầu DELETE nếu broker còn cần dữ liệu để phục hồi operation hoặc trả last operation. Tombstone cần giữ định danh, provider reference đã làm sạch, trạng thái và thời điểm thu hồi theo chính sách retention.
+Do not immediately delete the entire instance record at the start of DELETE if the broker still needs data to recover the operation or answer `last_operation`. The tombstone needs to retain the identifier, sanitized provider reference, state, and deprovision timestamp according to the retention policy.
 
-## 7. Request fingerprint và cách so sánh nội dung
+## 7. Request Fingerprinting and Content Comparison
 
-Resource ID giúp nhận diện tài nguyên, nhưng broker còn cần xác định hai request cùng ID có cùng ý định hay không. Request fingerprint có thể hỗ trợ điều đó.
+The resource ID identifies the resource, but the broker also needs to determine whether two requests with the same ID share the same intent. A request fingerprint helps with that.
 
-Một fingerprint có thể được tạo từ các field có ý nghĩa:
+A fingerprint can be built from meaningful fields:
 
-- Operation type: provision, bind, unbind hoặc deprovision.
-- Instance ID và binding ID nếu có.
-- Service ID và plan ID.
-- Parameters sau khi chuẩn hóa.
-- Context có ảnh hưởng đến ownership hoặc routing.
-- Một số giá trị version/previous values theo semantics của request.
+- Operation type: provision, bind, unbind, or deprovision.
+- Instance ID and binding ID if present.
+- Service ID and plan ID.
+- Parameters after normalization.
+- Context affecting ownership or routing.
+- Certain version/previous values depending on request semantics.
 
-Không đưa vào fingerprint các field thay đổi qua từng lần truyền nhưng không làm thay đổi ý định, chẳng hạn request timestamp, trace ID hoặc header correlation. Nếu đưa các giá trị này vào, cùng một request retry sẽ có fingerprint khác nhau.
+Do not include fields that change across transmissions without altering intent, such as request timestamp, trace ID, or correlation headers. Including those values will cause retries of the same request to yield different fingerprints.
 
-### 7.1. Canonicalization trước khi hash
+### 7.1. Canonicalization Before Hashing
 
-JSON object có thể có thứ tự key khác nhau nhưng mang cùng dữ liệu. Trước khi hash, broker nên chuẩn hóa:
+JSON objects can have different key ordering while carrying the same data. Before hashing, the broker should normalize:
 
-1. Parse JSON thành cấu trúc dữ liệu.
-2. Chuẩn hóa key order theo quy tắc ổn định.
-3. Chuẩn hóa số và kiểu dữ liệu theo schema.
-4. Áp dụng default chỉ khi business contract quy định rõ.
-5. Phân biệt absent, null và empty nếu chúng có ý nghĩa khác nhau.
-6. Loại bỏ field không thuộc ý định nghiệp vụ.
-7. Serialize theo canonical representation.
-8. Tính hash bằng thuật toán phù hợp.
+1. Parse JSON into a data structure.
+2. Normalize key ordering according to a stable rule.
+3. Normalize numbers and data types per the schema.
+4. Apply defaults only when explicitly specified by the business contract.
+5. Distinguish absent, `null`, and empty when they carry different meanings.
+6. Strip fields not belonging to business intent.
+7. Serialize into a canonical representation.
+8. Compute the hash with an appropriate algorithm.
 
-Ví dụ hai JSON sau có thể mang cùng ý nghĩa:
+For example, the following two JSON payloads can carry the same meaning:
 
 ~~~json
 {
@@ -258,39 +258,39 @@ Ví dụ hai JSON sau có thể mang cùng ý nghĩa:
 }
 ~~~
 
-Nếu chỉ hash chuỗi JSON thô, hai payload có thể cho hash khác nhau vì thứ tự key. Canonicalization giúp nhận diện cùng nội dung logic.
+Merely hashing raw JSON strings can yield different hashes due to key ordering. Canonicalization enables recognizing identical logical content.
 
-Không nên tự động coi absent và null là tương đương. Với update parameters, absent có thể nghĩa là giữ nguyên, trong khi null có thể không hợp lệ hoặc có ý nghĩa xóa cấu hình. Fingerprint phải phản ánh đúng semantics của operation.
+Do not automatically treat absent and `null` as equivalent. For update parameters, absent may mean keep unchanged, whereas `null` may be invalid or mean clear the configuration. The fingerprint must accurately reflect operation semantics.
 
-### 7.2. Không dùng hash làm bằng chứng bảo mật
+### 7.2. Do Not Use Hashing as a Security Proof
 
-Fingerprint là công cụ so sánh, không phải cơ chế xác thực. Caller vẫn phải được authenticate và authorize. Nếu request chứa secret, tránh ghi raw fingerprint input hoặc secret vào log. Có thể dùng HMAC hoặc hash trên dữ liệu đã loại bỏ/che giá trị nhạy cảm, tùy mục đích đối chiếu.
+A fingerprint is a comparison tool, not an authentication mechanism. The caller must still be authenticated and authorized. If a request contains secrets, avoid writing raw fingerprint inputs or secrets to logs. You can use HMAC or hash over data with sensitive values stripped/masked, depending on comparison requirements.
 
-## 8. Bảo đảm idempotency ở database
+## 8. Guaranteeing Idempotency in the Database
 
-Kiểm tra "nếu chưa tồn tại thì insert" bằng hai câu lệnh riêng không an toàn khi có request đồng thời:
+Checking "if not exists then insert" using two separate statements is unsafe under concurrent requests:
 
 ~~~text
-Request A: SELECT -> không có instance
-Request B: SELECT -> không có instance
+Request A: SELECT -> no instance
+Request B: SELECT -> no instance
 Request A: INSERT
 Request B: INSERT
 ~~~
 
-Hai request cùng thấy chưa có dữ liệu rồi cùng tạo reservation. Cần dùng database constraint và transaction để bảo vệ invariant.
+Both requests see no data and both create a reservation. Database constraints and transactions must be used to protect the invariant.
 
-Các ràng buộc thường cần:
+Commonly needed constraints:
 
-| Bảng | Unique key gợi ý | Mục đích |
+| Table | Suggested Unique Key | Purpose |
 |---|---|---|
-| service_instance | instance_id | Một instance ID chỉ có một bản ghi |
-| service_binding | instance_id + binding_id | Một binding trong một instance chỉ có một bản ghi |
-| operation | operation_token | Operation token không trùng |
-| operation | instance_id + active-operation policy | Kiểm soát operation đồng thời theo instance |
-| provider_resource | provider + external_resource_key | Tránh liên kết cùng tài nguyên provider nhiều lần |
-| outbox | event_id hoặc aggregate_id + sequence | Chống phát event trùng theo invariant |
+| service_instance | instance_id | One instance ID has only one record |
+| service_binding | instance_id + binding_id | One binding within an instance has only one record |
+| operation | operation_token | Unique operation tokens |
+| operation | instance_id + active-operation policy | Control concurrent operations per instance |
+| provider_resource | provider + external_resource_key | Prevent linking the same provider resource multiple times |
+| outbox | event_id or aggregate_id + sequence | Prevent duplicate event emission per invariant |
 
-Ví dụ schema SQL minh họa:
+Illustrative SQL schema example:
 
 ~~~sql
 CREATE TABLE service_instance (
@@ -313,47 +313,47 @@ CREATE TABLE service_binding (
 );
 ~~~
 
-Đây là ví dụ cấu trúc rút gọn. Production schema cần foreign key, index, timestamp, encryption strategy và migration phù hợp.
+This is an abbreviated structural example. A production schema requires foreign keys, indexes, timestamps, an encryption strategy, and proper migrations.
 
-Khi hai request cạnh tranh insert cùng khóa, một transaction sẽ thắng. Request còn lại đọc lại bản ghi đã tồn tại rồi so sánh fingerprint và state. Nếu cùng ý định, trả kết quả hiện có; nếu khác, trả conflict theo policy.
+When two requests race to insert the same key, one transaction wins. The other request re-reads the existing record and compares the fingerprint and state. If the intent matches, return the existing result; if it differs, return a conflict per policy.
 
-Optimistic locking với version hoặc câu lệnh cập nhật có điều kiện giúp tránh hai worker cùng chuyển state từ một phiên bản cũ. Với thao tác provider kéo dài, có thể dùng lease/lock có thời hạn để worker khác tiếp tục khi worker trước chết.
+Optimistic locking with a version column or conditional update statements prevents two workers from transitioning state from a stale version simultaneously. For long-running provider operations, time-bounded leases/locks allow another worker to take over if the previous worker dies.
 
-## 9. Idempotency ở provider adapter
+## 9. Idempotency in the Provider Adapter
 
-Database broker chỉ kiểm soát trạng thái nội bộ. Side effect thật xảy ra ở provider: tạo database, user, key, queue, bucket hoặc xóa tài nguyên. Vì vậy adapter cũng cần idempotency.
+The broker database only controls internal state. Real side effects happen at the provider: creating databases, users, keys, queues, buckets, or deleting resources. Therefore, the adapter also needs idempotency.
 
-Các kỹ thuật có thể dùng:
+Techniques you can use:
 
-- Truyền idempotency key nếu provider API hỗ trợ.
-- Dùng external resource name ổn định được suy ra từ instance ID hoặc binding ID.
-- Thêm tag/label chứa broker instance ID và binding ID vào tài nguyên provider.
-- Trước khi tạo, tra cứu tài nguyên theo external key.
-- Sau timeout, truy vấn trạng thái provider trước khi gửi lệnh tạo lại.
-- Khi delete, xác nhận tài nguyên đã absent trước khi coi thao tác hoàn tất.
-- Lưu provider request ID để truy vấn operation phía provider.
+- Pass an idempotency key if the provider API supports it.
+- Use a stable external resource name derived from the instance ID or binding ID.
+- Attach tags/labels containing the broker instance ID and binding ID to the provider resource.
+- Look up the resource by external key before creating it.
+- After a timeout, query provider status before sending another creation command.
+- On delete, confirm the resource is absent before considering the operation complete.
+- Save the provider request ID to query provider-side operation status.
 
-Ví dụ tên resource ổn định:
+Example of stable resource names:
 
 ~~~text
 broker-pg-instance-7f3a
 broker-pg-instance-7f3a-binding-billing
 ~~~
 
-Tên thực tế cần tuân theo giới hạn ký tự, uniqueness và quy tắc đặt tên của provider. Không nhúng tenant secret hoặc dữ liệu nhạy cảm vào resource name.
+Actual names must obey provider character limits, uniqueness constraints, and naming rules. Do not embed tenant secrets or sensitive data in resource names.
 
-Nếu provider không có idempotency key, broker có thể dùng external name và reconciliation. Tuy nhiên, cần xử lý trường hợp provider tạo tài nguyên thành công nhưng response bị mất: adapter tìm resource theo tên/label, xác minh ownership rồi tiếp tục lưu mapping. Không được chỉ dựa vào timeout để kết luận provider chưa làm gì.
+If the provider lacks an idempotency key, the broker can use an external name and reconciliation. However, you must handle the case where the provider created the resource successfully but the response was lost: the adapter locates the resource by name/label, verifies ownership, and continues saving the mapping. Never conclude from a timeout alone that the provider did nothing.
 
-## 10. Transactional outbox và worker retry
+## 10. Transactional Outbox and Worker Retries
 
-Với operation bất đồng bộ, broker thường phải ghi operation vào database và gửi message cho worker. Hai việc này có thể thất bại độc lập.
+For asynchronous operations, the broker typically needs to write the operation to the database and send a message to a worker. These two actions can fail independently.
 
-Transactional outbox giải quyết khoảng trống bằng cách ghi operation và event trong cùng transaction:
+The transactional outbox closes this gap by writing the operation and the event in the same transaction:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận request OSB"] --> B["Transaction database"]
-    B --> C["Reserve instance hoặc binding"]
+    A["Receive OSB request"] --> B["Database transaction"]
+    B --> C["Reserve instance or binding"]
     B --> D["Insert operation"]
     B --> E["Insert outbox event"]
     C --> F["Commit"]
@@ -363,44 +363,44 @@ flowchart TD
     G --> H["Queue"]
     H --> I["Worker"]
     I --> J["Idempotent provider adapter"]
-    J --> K["Persist result và operation state"]
+    J --> K["Persist result and operation state"]
 ~~~
 
-Publisher có thể gửi event nhiều lần nếu không nhận được xác nhận. Worker phải kiểm tra operation state và thực hiện side effect theo idempotency key. Nếu operation đã terminal, worker không chạy lại tác động cũ.
+The publisher can emit an event multiple times if it does not receive an acknowledgment. The worker must check the operation state and execute side effects with an idempotency key. If the operation is already terminal, the worker must not re-run the old effect.
 
-Không giữ transaction database mở trong suốt thời gian gọi provider. Worker nên:
+Do not hold a database transaction open for the duration of a provider call. The worker should:
 
-1. Claim operation bằng lease hoặc compare-and-set.
-2. Kiểm tra state và attempt number.
-3. Gọi provider ngoài transaction.
-4. Xác minh kết quả provider.
-5. Mở transaction mới để cập nhật resource mapping, operation state và outbox event tiếp theo.
-6. Ack message sau khi commit.
+1. Claim the operation with a lease or compare-and-set.
+2. Check state and attempt number.
+3. Call the provider outside any transaction.
+4. Verify the provider result.
+5. Open a new transaction to update the resource mapping, operation state, and next outbox event.
+6. Ack the message after commit.
 
-Nếu worker crash sau provider success nhưng trước database commit, worker tiếp theo phải tra cứu provider bằng external key hoặc provider request ID để xác nhận kết quả trước khi retry.
+If the worker crashes after provider success but before database commit, the next worker must query the provider by external key or provider request ID to confirm the outcome before retrying.
 
-## 11. Idempotency với asynchronous operations
+## 11. Idempotency with Asynchronous Operations
 
-Một request có thể trả HTTP 202 và operation token. Khi platform retry request ban đầu, broker phải quyết định có tiếp tục operation cũ hay tạo operation mới.
+A request may return HTTP 202 and an operation token. When the platform retries the initial request, the broker must decide whether to continue the existing operation or create a new operation.
 
-Quy tắc gợi ý:
+Suggested rules:
 
-| Trạng thái hiện tại | Request retry cùng nội dung | Hành vi |
+| Current State | Retry Request with Same Content | Behavior |
 |---|---|---|
-| ACCEPTED / QUEUED | Cùng resource ID và fingerprint | Trả lại operation hiện có |
-| RUNNING | Cùng resource ID và fingerprint | Không tạo worker hoặc provider call thứ hai |
-| SUCCEEDED | Cùng resource ID và fingerprint | Trả kết quả đã hoàn tất theo OSB contract |
-| FAILED | Cùng fingerprint | Thực hiện retry/recovery theo policy; không tự tạo tài nguyên mới |
-| Có operation khác đang chạy | Request có nội dung khác | Conflict hoặc tuần tự hóa |
-| Terminal operation cũ, request mới hợp lệ | Ý định mới theo endpoint phù hợp | Tạo operation mới với token mới |
+| ACCEPTED / QUEUED | Same resource ID and fingerprint | Return the existing operation |
+| RUNNING | Same resource ID and fingerprint | Do not spawn a second worker or provider call |
+| SUCCEEDED | Same resource ID and fingerprint | Return the completed result per the OSB contract |
+| FAILED | Same fingerprint | Perform retry/recovery per policy; do not blindly create a new resource |
+| Another operation running | Request with different content | Conflict or serialize |
+| Old operation terminal, valid new request | New intent on appropriate endpoint | Create a new operation with a new token |
 
-Operation token định danh lần xử lý; nó không thay thế instance ID hoặc binding ID. Một instance có thể có nhiều operation theo thời gian, nhưng chỉ những operation được phép theo state machine mới có thể chạy tiếp.
+The operation token identifies a single execution; it does not replace the instance ID or binding ID. An instance can have multiple operations over time, but only operations permitted by the state machine may proceed.
 
-Endpoint last operation là GET chỉ đọc trạng thái. Gọi polling nhiều lần không được làm tăng attempt count, phát job mới hoặc gọi provider. Response nên được tạo từ operation store đã được worker cập nhật.
+The `last_operation` endpoint is a read-only GET. Polling repeatedly must never increment attempt counts, enqueue new jobs, or call the provider. The response should be built from the operation store updated by the worker.
 
-## 12. State machine ngăn side effect lặp
+## 12. State Machines Prevent Repeated Side Effects
 
-Mỗi resource nên có state machine rõ ràng. Ví dụ instance:
+Every resource should have a clear state machine. Instance example:
 
 ~~~mermaid
 stateDiagram-v2
@@ -411,13 +411,13 @@ stateDiagram-v2
     UPDATING --> ACTIVE
     UPDATING --> FAILED
     ACTIVE --> DEPROVISIONING
-    FAILED --> PROVISIONING: recovery theo policy
+    FAILED --> PROVISIONING: recovery per policy
     DEPROVISIONING --> DEPROVISIONED
     DEPROVISIONING --> FAILED
     DEPROVISIONED --> [*]
 ~~~
 
-Binding có thể dùng state riêng:
+Bindings can use their own states:
 
 ~~~mermaid
 stateDiagram-v2
@@ -430,28 +430,28 @@ stateDiagram-v2
     REVOKED --> [*]
 ~~~
 
-State transition cần có điều kiện:
+State transitions need guards:
 
-- Chỉ tạo binding khi instance ACTIVE.
-- Không deprovision đồng thời với update đang chạy nếu policy không cho phép.
-- Không chuyển instance về ACTIVE trước khi provider xác nhận thao tác hoàn tất.
-- Không chuyển binding sang REVOKED nếu credential vẫn còn khả năng truy cập.
-- Không cho worker retry một operation đã terminal.
-- Khi recovery, kiểm tra provider state trước khi lặp side effect.
+- Create a binding only when the instance is `ACTIVE`.
+- Do not deprovision concurrently with a running update unless policy permits.
+- Do not transition the instance to `ACTIVE` before the provider confirms the operation succeeded.
+- Do not transition a binding to `REVOKED` if the credentials still have access.
+- Do not allow workers to retry an operation that is already terminal.
+- During recovery, check provider state before repeating side effects.
 
-State machine là lớp bảo vệ nghiệp vụ. Database constraints bảo vệ uniqueness; provider idempotency bảo vệ side effect; cả ba cần phối hợp.
+The state machine is the business protection layer. Database constraints protect uniqueness; provider idempotency protects side effects; all three must work together.
 
-## 13. Xử lý conflict và lỗi khi request lặp
+## 13. Handling Conflicts and Errors on Repeated Requests
 
-Không phải request lặp nào cũng là retry hợp lệ. Broker cần phân biệt ít nhất ba tình huống:
+Not every repeated request is a valid retry. The broker needs to distinguish at least three situations:
 
-1. **Retry cùng ý định:** cùng resource ID, operation và nội dung có ý nghĩa. Tiếp tục hoặc trả kết quả hiện có.
-2. **Request xung đột:** cùng resource ID nhưng service, plan hoặc parameters không tương thích với bản ghi hiện tại. Trả conflict phù hợp.
-3. **Request stale:** caller gửi previous state hoặc context cũ trong khi instance đã được cập nhật. Kiểm tra version và policy trước khi xử lý.
+1. **Same-intent retry:** same resource ID, operation, and meaningful content. Continue or return the existing result.
+2. **Conflicting request:** same resource ID, but service, plan, or parameters are incompatible with the existing record. Return an appropriate conflict.
+3. **Stale request:** caller sends outdated previous state or context while the instance has already been updated. Check version and policy before processing.
 
-Một response lỗi nên đủ rõ để platform hoặc operator biết xung đột nằm ở đâu nhưng không tiết lộ dữ liệu nhạy cảm. Không chuyển mọi duplicate thành HTTP 500. Mã status cụ thể phải theo endpoint và phiên bản OSB API.
+An error response should be clear enough for the platform or operator to see where the conflict lies without exposing sensitive data. Do not turn every duplicate into an HTTP 500. Specific status codes must follow the endpoint and OSB API version.
 
-Ví dụ error body:
+Example error body:
 
 ~~~json
 {
@@ -459,28 +459,28 @@ Ví dụ error body:
 }
 ~~~
 
-Đối với request có thể retry, broker cần phân biệt lỗi tạm thời như timeout provider với lỗi vĩnh viễn như plan không tồn tại hoặc caller không có quyền. Retry vô hạn với lỗi vĩnh viễn sẽ tạo tải và làm operation bị kẹt.
+For retryable requests, the broker needs to distinguish transient errors like provider timeouts from permanent errors like a non-existent plan or an unauthorized caller. Retrying permanent errors indefinitely generates load and leaves operations stuck.
 
-## 14. Spring Cloud Service Broker: tổ chức idempotency ở các lớp
+## 14. Spring Cloud Service Broker: Organizing Idempotency Across Layers
 
-Spring Cloud Open Service Broker cung cấp abstraction để xử lý request OSB. Idempotency nên được triển khai ở application/domain layer và repository/provider adapter, không chỉ dựa vào controller.
+Spring Cloud Open Service Broker provides abstractions for handling OSB requests. Idempotency should be implemented in the application/domain layer and repository/provider adapters, rather than relying solely on controllers.
 
-Một cấu trúc trách nhiệm:
+A division of responsibilities:
 
-| Thành phần | Trách nhiệm idempotency |
+| Component | Idempotency Responsibility |
 |---|---|
-| OSB request handler | Parse request, xác thực, định tuyến đúng use case |
-| Request normalizer | Chuẩn hóa parameters/context và tạo fingerprint |
-| Lifecycle coordinator | Kiểm tra state, phân loại retry và conflict |
+| OSB request handler | Parse request, authenticate, route to the right use case |
+| Request normalizer | Canonicalize parameters/context and generate fingerprint |
+| Lifecycle coordinator | Check state, classify retries vs. conflicts |
 | Instance repository | Unique instance ID, optimistic locking |
 | Binding repository | Unique instance ID + binding ID |
-| Operation repository | Lưu operation token, state và request fingerprint |
-| Outbox publisher | Phát event có thể retry |
-| Worker | Claim operation và không chạy side effect terminal |
-| Provider adapter | Idempotency key, external name và reconciliation |
-| Secret store adapter | Lưu/truy xuất credential nhất quán cho binding |
+| Operation repository | Persist operation token, state, and request fingerprint |
+| Outbox publisher | Emit retryable events |
+| Worker | Claim operations and avoid executing side effects for terminal states |
+| Provider adapter | Idempotency keys, external names, and reconciliation |
+| Secret store adapter | Store/retrieve credentials consistently for bindings |
 
-Pseudocode provision:
+Provision pseudocode:
 
 ~~~java
 public ProvisionResult provision(ProvisionCommand command) {
@@ -509,9 +509,9 @@ public ProvisionResult provision(ProvisionCommand command) {
 }
 ~~~
 
-Pseudocode này mô tả ý tưởng; kiểu request/response và extension point cụ thể phụ thuộc phiên bản Spring Cloud Open Service Broker. Việc reserve cần được bảo vệ bằng unique constraint và transaction, không phải chỉ bằng một lần SELECT trước INSERT.
+This pseudocode illustrates the idea; exact request/response types and extension points depend on the Spring Cloud Open Service Broker version. Reserving must be protected by a unique constraint and transaction, not just a `SELECT` before `INSERT`.
 
-Pseudocode binding:
+Binding pseudocode:
 
 ~~~java
 public BindingResult bind(BindCommand command) {
@@ -539,111 +539,111 @@ public BindingResult bind(BindCommand command) {
 }
 ~~~
 
-Provider adapter cần dùng một idempotency key ổn định dựa trên resource identity. Nếu broker tạo credential trước khi lưu binding, recovery phải có thể tra cứu hoặc revoke principal đã tạo. Với shared credential, reference count phải được cập nhật nguyên tử theo binding state.
+The provider adapter needs a stable idempotency key based on resource identity. If the broker creates credentials before persisting the binding, recovery must be able to look up or revoke the created principal. For shared credentials, reference counts must be updated atomically with binding state.
 
-## 15. Ví dụ tình huống lỗi và cách phục hồi
+## 15. Failure Scenarios and Recovery Patterns
 
-### 15.1. Provider tạo database nhưng broker timeout
+### 15.1. Provider Creates Database but Broker Times Out
 
-- Broker đã reserve instance ID và lưu fingerprint.
-- Provider tạo database thành công.
-- Broker mất kết nối trước khi nhận response.
-- Platform retry PUT cùng instance ID.
-- Broker tìm reservation hiện có và không tạo reservation thứ hai.
-- Adapter tra cứu resource theo external name hoặc provider request ID.
-- Broker xác nhận resource đã tồn tại, lưu provider resource ID và tiếp tục operation.
+- The broker already reserved the instance ID and saved the fingerprint.
+- The provider creates the database successfully.
+- The broker loses connection before receiving the response.
+- The platform retries PUT with the same instance ID.
+- The broker finds the existing reservation and does not create a second reservation.
+- The adapter looks up the resource by external name or provider request ID.
+- The broker confirms the resource exists, saves the provider resource ID, and continues the operation.
 
-### 15.2. Binding đã tạo user nhưng response bị mất
+### 15.2. Binding Creates User but Response Is Lost
 
-- Broker tạo principal gắn với binding ID.
-- Secret được lưu trong vault và binding record được kích hoạt.
-- Response bị mất trên đường về platform.
-- Platform retry PUT cùng binding ID.
-- Broker tìm binding ACTIVE và cùng fingerprint.
-- Broker trả lại credentials từ secret reference đã lưu; không tạo user mới.
+- The broker creates the principal attached to the binding ID.
+- The secret is saved in the vault and the binding record is activated.
+- The response is lost on the way back to the platform.
+- The platform retries PUT with the same binding ID.
+- The broker finds the `ACTIVE` binding with the matching fingerprint.
+- The broker returns credentials from the stored secret reference; it does not create a new user.
 
-### 15.3. Unbind retry làm giảm shared reference count hai lần
+### 15.3. Unbind Retry Decrements Shared Reference Count Twice
 
-- Hai binding cùng dùng một shared principal.
-- Unbind binding A chuyển trạng thái ACTIVE sang REVOKING.
-- Transaction chỉ giảm reference count khi transition đó được commit lần đầu.
-- Retry DELETE thấy binding đã REVOKED và không giảm thêm.
-- Principal vẫn tồn tại vì binding B còn active.
+- Two bindings share one shared principal.
+- Unbinding binding A transitions state from `ACTIVE` to `REVOKING`.
+- The transaction decrements the reference count only when that transition commits for the first time.
+- A DELETE retry sees the binding is already `REVOKED` and does not decrement again.
+- The principal remains intact because binding B is still active.
 
-### 15.4. Deprovision provider thành công nhưng broker crash
+### 15.4. Provider Deprovision Succeeds but Broker Crashes
 
-- Broker đánh dấu instance DEPROVISIONING và lưu operation.
-- Provider xóa database.
-- Broker crash trước khi cập nhật DEPROVISIONED.
-- Worker được giao lại operation.
-- Adapter kiểm tra external resource đã absent.
-- Broker ghi operation succeeded và giữ tombstone theo retention.
+- The broker marks the instance `DEPROVISIONING` and persists the operation.
+- The provider deletes the database.
+- The broker crashes before updating to `DEPROVISIONED`.
+- A worker is reassigned the operation.
+- The adapter verifies the external resource is absent.
+- The broker records the operation as succeeded and keeps a tombstone per retention policy.
 
-Các tình huống này cho thấy idempotency cần được thiết kế qua toàn bộ chuỗi, không chỉ tại endpoint HTTP.
+These scenarios demonstrate that idempotency must be designed across the entire chain, not just at the HTTP endpoint.
 
-## 16. Kiểm thử idempotency
+## 16. Testing Idempotency
 
-Kiểm thử nên chạy cả tuần tự, đồng thời và qua failure injection.
+Tests should run sequentially, concurrently, and with failure injection.
 
-| Nhóm kiểm thử | Trường hợp | Kết quả mong đợi |
+| Test Group | Case | Expected Outcome |
 |---|---|---|
-| Provision retry | PUT cùng instance ID và payload hai lần | Một instance/provider resource |
-| Provision conflict | Cùng instance ID nhưng plan khác | Conflict, không ghi đè |
-| Concurrent provision | Hai request đồng thời cùng ID | Một reservation thắng |
-| Bind retry | PUT cùng instance ID + binding ID | Một binding/principal |
-| Bind conflict | Cùng binding ID nhưng parameters khác | Conflict |
-| Concurrent bind | Hai request đồng thời cùng binding ID | Không tạo hai credential |
-| Unbind retry | DELETE cùng binding nhiều lần | Revoke một lần về mặt nghiệp vụ |
-| Shared reference | Unbind cùng binding lặp | Reference count chỉ giảm một lần |
-| Deprovision retry | DELETE instance sau khi đã xóa | Không tạo side effect sai |
-| Provider timeout | Provider success nhưng response bị mất | Reconciliation tìm resource hiện có |
-| Worker redelivery | Queue giao message nhiều lần | Một kết quả nghiệp vụ |
-| Broker restart | Restart giữa provider side effect và DB commit | Operation phục hồi đúng |
-| Async polling | GET last operation lặp lại | Chỉ đọc state, không phát job |
-| Secret recovery | Bind retry sau khi response mất | Trả cùng credential hoặc recovery theo policy |
-| Version conflict | Optimistic lock phát hiện bản ghi stale | Không ghi đè state mới |
+| Provision retry | PUT same instance ID and payload twice | One instance/provider resource |
+| Provision conflict | Same instance ID but different plan | Conflict, no overwrite |
+| Concurrent provision | Two concurrent requests with same ID | One reservation wins |
+| Bind retry | PUT same instance ID + binding ID | One binding/principal |
+| Bind conflict | Same binding ID but different parameters | Conflict |
+| Concurrent bind | Two concurrent requests with same binding ID | Does not create two credentials |
+| Unbind retry | DELETE same binding multiple times | Revoked once in business terms |
+| Shared reference | Repeated unbind of same binding | Reference count decremented only once |
+| Deprovision retry | DELETE instance after already deleted | No erroneous side effects |
+| Provider timeout | Provider succeeds but response is lost | Reconciliation finds existing resource |
+| Worker redelivery | Queue delivers message multiple times | One business outcome |
+| Broker restart | Restart between provider side effect and DB commit | Operation recovers cleanly |
+| Async polling | Repeated GET last_operation | Read-only state, no job emitted |
+| Secret recovery | Bind retry after lost response | Returns same credentials or recovers per policy |
+| Version conflict | Optimistic lock detects stale record | Does not overwrite newer state |
 
-Một test quan trọng là chạy nhiều request đồng thời với cùng resource ID. Unit test tuần tự không phát hiện được race condition giữa SELECT và INSERT. Nên dùng integration test với database thực tế hoặc môi trường test có transaction isolation tương đương production.
+An important test is running multiple concurrent requests with the same resource ID and verifying the mock provider receives only one create command. A crash-recovery test should simulate the provider creating the resource before the broker records the result, then restart/retry and confirm the broker recovers the exact provider resource ID.
 
-Failure injection có thể mô phỏng timeout sau provider success, lỗi ghi database, worker restart và queue redelivery. Test cần kiểm tra số lượng tài nguyên thực tại provider, không chỉ số bản ghi trong database broker.
+Failure injection can simulate timeouts after provider success, database write errors, worker restarts, and queue redelivery. Tests must verify the actual resource count on the provider, not just the record count in the broker database.
 
-## 17. Những lỗi thiết kế thường gặp
+## 17. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra tồn tại bằng SELECT rồi INSERT | Hai request đồng thời tạo trùng | Unique constraint và transaction |
-| Dùng instance ID làm operation token | Không phân biệt nhiều operation | Tách resource ID và operation token |
-| Cùng binding ID nhưng tạo user mới mỗi retry | Principal mồ côi, credential không nhất quán | Reservation và provider idempotency |
-| Hash JSON thô | Key order khác làm fingerprint khác | Canonicalize trước khi hash |
-| Coi absent và null giống nhau | Update sai cấu hình | Định nghĩa semantics rõ |
-| Trả success trước khi provider side effect hoàn tất | Platform tin tài nguyên đã sẵn sàng | Chỉ xác nhận theo state đã kiểm chứng |
-| Gửi queue sau commit mà không có outbox | Operation mồ côi khi publish lỗi | Transactional outbox |
-| Worker không kiểm tra terminal state | Side effect chạy lại sau redelivery | State guard và idempotency key |
-| Xóa binding record trước khi revoke provider | Credential vẫn còn hiệu lực nhưng broker mất dấu | Revoke có kiểm soát và tombstone |
-| Giảm shared reference count mỗi lần DELETE | Principal bị xóa khi consumer khác còn dùng | Chỉ giảm khi state transition xảy ra lần đầu |
-| Không đối soát provider | Tài nguyên mồ côi sau crash | Reconciliation định kỳ |
+| Checking existence with SELECT then INSERT | Two concurrent requests create duplicates | Unique constraints and transactions |
+| Using instance ID as operation token | Cannot distinguish multiple operations | Separate resource ID and operation token |
+| Same binding ID creating a new user on each retry | Orphaned principals, inconsistent credentials | Reservations and provider idempotency |
+| Hashing raw JSON | Different key order yields different fingerprints | Canonicalize before hashing |
+| Treating absent and `null` the same | Incorrect configuration updates | Define explicit semantics |
+| Returning success before provider side effect finishes | Platform thinks resource is ready | Confirm only from verified state |
+| Publishing to queue after commit without outbox | Orphaned operation if publish fails | Transactional outbox |
+| Worker not checking terminal state | Side effect re-runs on redelivery | State guards and idempotency keys |
+| Deleting binding record before revoking at provider | Credentials remain active while broker loses track | Controlled revocation and tombstones |
+| Decrementing shared reference count on every DELETE | Principal deleted while other consumers still use it | Decrement only on the first state transition |
+| Not reconciling with provider | Orphaned resources after crashes | Periodic reconciliation |
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-Trước khi phát hành broker, hãy xác nhận:
+Before releasing the broker, verify:
 
-- [ ] Instance ID và binding ID được dùng làm resource identity ổn định.
-- [ ] Cùng resource ID và cùng request intent không tạo side effect trùng.
-- [ ] Cùng resource ID nhưng payload khác được phát hiện là conflict.
-- [ ] Request fingerprint được tạo từ dữ liệu đã canonicalize.
-- [ ] Absent, null, empty và default có semantics rõ ràng.
-- [ ] Database có unique constraint cho instance và binding.
-- [ ] Reservation và operation được ghi trong transaction phù hợp.
-- [ ] Provider adapter dùng idempotency key, external name hoặc reconciliation.
-- [ ] Binding retry có thể khôi phục credentials an toàn.
-- [ ] Unbind retry không revoke nhầm principal hoặc giảm reference count nhiều lần.
-- [ ] Deprovision retry xử lý được tài nguyên đã absent.
-- [ ] Async operation có token, state bền vững và worker retry an toàn.
-- [ ] Transactional outbox hoặc cơ chế tương đương ngăn mất job.
-- [ ] Optimistic locking/lease ngăn hai worker xử lý cùng resource đồng thời.
-- [ ] Terminal state không bị thay đổi bởi retry đến muộn.
-- [ ] Tombstone và retention cho phép recovery sau delete.
-- [ ] Có audit và correlation ID nhưng không log secret.
-- [ ] Có concurrency, integration và failure-injection tests.
+- [ ] Instance ID and binding ID are used as stable resource identities.
+- [ ] Same resource ID and same request intent do not create duplicate side effects.
+- [ ] Same resource ID with different payload is detected as a conflict.
+- [ ] Request fingerprints are generated from canonicalized data.
+- [ ] Absent, `null`, empty, and default have explicit semantics.
+- [ ] Database has unique constraints for instances and bindings.
+- [ ] Reservations and operations are written within appropriate transactions.
+- [ ] Provider adapter uses idempotency keys, external names, or reconciliation.
+- [ ] Binding retries can recover credentials safely.
+- [ ] Unbind retries do not revoke the wrong principal or decrement reference counts multiple times.
+- [ ] Deprovision retries handle already-absent resources.
+- [ ] Async operations have tokens, durable state, and safe worker retries.
+- [ ] Transactional outbox or an equivalent mechanism prevents lost jobs.
+- [ ] Optimistic locking/leases prevent two workers from processing the same resource concurrently.
+- [ ] Terminal states are not altered by late retries.
+- [ ] Tombstones and retention allow recovery after deletion.
+- [ ] Auditing and correlation IDs exist without logging secrets.
+- [ ] Concurrency, integration, and failure-injection tests exist.
 
-Idempotency là thuộc tính xuyên suốt của vòng đời service broker. Resource ID giúp nhận diện cùng tài nguyên; fingerprint giúp phân biệt retry với request xung đột; database constraint bảo vệ uniqueness; provider adapter và worker ngăn side effect lặp; operation store và outbox giúp phục hồi sau sự cố. Khi provision, binding, unbind và deprovision cùng tuân theo các nguyên tắc này, Spring Cloud Service Broker có thể xử lý retry và lỗi mạng mà vẫn duy trì trạng thái nhất quán giữa platform, broker và provider.
+Idempotency is a cross-cutting property of the service broker lifecycle. Resource IDs identify the same resource; fingerprints distinguish retries from conflicting requests; database constraints protect uniqueness; provider adapters and workers prevent repeated side effects; and the operation store and outbox enable crash recovery. When provisioning, binding, unbinding, and deprovisioning all follow these principles, Spring Cloud Service Broker can handle retries and network errors while keeping state consistent across the platform, broker, and provider.

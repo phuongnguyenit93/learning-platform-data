@@ -1,53 +1,53 @@
-# Kiểm thử hồi quy schema, lỗi, streaming và quyền trước triển khai
+# Pre-Deployment Regression Testing for Schemas, Errors, Streaming, and Authorization
 
-## Mục tiêu và phạm vi
+## Goals and Scope
 
-Trong ứng dụng **SPRING_AI_TOOL_CALLING**, mô hình ngôn ngữ có thể yêu cầu gọi các công cụ nghiệp vụ qua `@Tool` hoặc `ToolCallback`; ứng dụng chịu trách nhiệm thực thi, cấp ngữ cảnh tin cậy qua `ToolContext`, kiểm tra quyền, xử lý lỗi và điều phối vòng gọi nhiều lượt. Khi nâng cấp phiên bản Spring AI, đổi model/provider, chỉnh schema hoặc thêm tool, việc ứng dụng vẫn khởi động **không chứng minh** hợp đồng cũ còn đúng.
+In a **SPRING_AI_TOOL_CALLING** application, the language model can request business tool invocations via `@Tool` or `ToolCallback`; the application owns execution, supplying trusted context through `ToolContext`, checking permissions, handling failures, and orchestrating multi-turn loops. When upgrading Spring AI versions, changing models/providers, editing schemas, or adding tools, the mere fact that the application starts up **does not prove** that existing contracts still hold.
 
-Bài này hướng dẫn thiết lập một **bộ kiểm thử hồi quy trước triển khai** với bốn trục chính:
+This lesson guides you through establishing a **pre-deployment regression test suite** across four core axes:
 
-1. **Schema:** tên tool, mô tả, JSON Schema, đối số bắt buộc/tùy chọn, định dạng kết quả và khả năng tương thích với model/provider.
-2. **Lỗi:** input sai, tool exception, lỗi dịch vụ ngoài, retry/timeout, hạn mức vòng gọi, tình trạng đã thực thi nhưng mất phản hồi.
-3. **Streaming:** phân biệt mảnh đối số đang sinh với tool call hoàn chỉnh, ghép lịch sử và kết quả, ngắt kết nối, tính nhất quán với blocking.
-4. **Quyền:** danh sách tool theo vai trò, tenant/resource authorization, xác nhận hành động nguy hiểm, chống gọi lại và rò rỉ dữ liệu qua lỗi/log.
+1. **Schema:** tool names, descriptions, JSON Schemas, required/optional arguments, result formats, and model/provider compatibility.
+2. **Errors:** invalid inputs, tool exceptions, external service errors, retries/timeouts, loop limits, and scenarios where side effects occur before a response is lost.
+3. **Streaming:** distinguishing partial argument fragments from complete tool calls, assembling history and results, handling disconnects, and maintaining parity with blocking calls.
+4. **Authorization:** role-based tool catalogs, tenant/resource authorization, confirmation for sensitive actions, replay prevention, and preventing data leaks through errors/logs.
 
-**Phiên bản tham chiếu:** Spring AI **2.1.0**. Các điểm của **2.0.x** và **1.x** được nhắc tới chỉ để định hướng migration, không coi toàn bộ phiên bản cũ có API hoặc hành vi giống 2.1. Ví dụ Java là các mảnh code phục vụ học thuật; phần kiểm thử sử dụng JUnit 5, AssertJ, Mockito và Jackson, cần bổ sung import, dependency và test infrastructure ở dự án thực tế.
+**Reference version:** Spring AI **2.1.0**. Mentions of **2.0.x** and **1.x** are strictly for migration orientation—do not assume all older releases share 2.1 APIs or behaviors. Java snippets are educational code fragments; test examples use JUnit 5, AssertJ, Mockito, and Jackson and require project-specific imports, dependencies, and test infrastructure.
 
-Kết quả mong muốn không chỉ là “các test đều xanh”: nhóm triển khai phải có **bằng chứng có thể kiểm tra** rằng bản candidate giữ các bất biến bảo mật, nghiệp vụ và vận hành quan trọng; những khác biệt có chủ đích phải được ghi nhận và được chấp thuận trước rollout.
+The goal is not merely "all tests are green": the deployment team must gather **verifiable evidence** that the candidate release upholds critical security, business, and operational invariants, while any intentional differences are documented and approved prior to rollout.
 
-## 1. Tại sao nâng cấp dễ làm thay đổi hợp đồng tool calling?
+## 1. Why Upgrades Easily Alter the Tool-Calling Contract
 
-Một công cụ `get_order_status` nhận `orderId`, đọc từ tenant đã xác thực và trả trạng thái đơn. Một công cụ `cancel_order` thay đổi dữ liệu, cần người dùng xác nhận. Khi thay phiên bản thư viện hoặc provider, có thể xảy ra:
+Consider a `get_order_status` tool accepting `orderId`, reading under an authenticated tenant and returning order state, alongside a `cancel_order` tool mutating state and requiring user confirmation. Upgrading library or provider versions can cause:
 
-- JSON Schema sinh ra thay đổi `required`, kiểu dữ liệu, tên tham số hoặc lời mô tả, khiến model phát lệnh gọi với đối số khác.
-- Danh sách tool thực sự expose bị thay đổi do kết hợp default tools, request tools hoặc resolver fallback.
-- Lỗi `RuntimeException` đi vào phản hồi model theo chính sách xử lý mới/cấu hình khác, làm lộ mã đơn hoặc thông tin nội bộ.
-- Streaming sinh các `ToolCallPart` từng mảnh; mã ứng dụng đọc nhầm mảnh này thành lời gọi đã hoàn tất.
-- Tool đã tạo tác dụng phụ rồi timeout, vòng gọi lặp lại khiến thao tác được thực hiện hai lần.
-- Hội thoại chờ xác nhận được tiếp tục bằng một phản hồi bị sửa ở phía client, hoặc không kiểm lại quyền của người duyệt.
+- Generated JSON Schemas to shift `required` fields, data types, parameter names, or descriptions, prompting the model to emit different arguments.
+- The actually exposed tool list to change due to merging default tools, request tools, or resolver fallback.
+- `RuntimeException` messages to flow into model responses under altered error policies/configs, leaking order IDs or internal details.
+- Streaming to emit `ToolCallPart` fragments that application code mistakes for completed calls.
+- A tool to trigger a side effect right before timing out, causing a loop retry to execute the operation twice.
+- A paused confirmation turn to resume using a client-tampered payload, or without re-verifying the approver's permissions.
 
-Trong Spring AI 2.1, `ChatClient` tự đăng ký `ToolCallingAdvisor` theo cấu hình mặc định để điều phối vòng tool, trong khi `ChatModel.call()`/`stream()` **chỉ trả yêu cầu gọi công cụ**; ứng dụng tự lái vòng nếu dùng `ChatModel` trực tiếp. Bản 1.x từng có vòng thực thi tool bên trong các `ChatModel`; đây là thay đổi kiến trúc từ nhánh 2.0 và cần đưa vào bài kiểm thử migration.
+In Spring AI 2.1, `ChatClient` auto-registers `ToolCallingAdvisor` by default to orchestrate the tool loop, whereas `ChatModel.call()`/`stream()` **only return tool-call requests**; the application drives the loop manually when calling `ChatModel` directly. The 1.x line had an internal tool-execution loop inside `ChatModel` implementations; this architectural shift from 2.0 must be covered in migration tests.
 
-Một điểm khác của 2.1 là `AssistantMessage`/`UserMessage` dùng danh sách `MessagePart` có thứ tự; phần streaming có mảnh `ToolCallPart` *partial*, và cơ chế xác nhận tool call hỗ trợ tạm dừng một nhóm lời gọi. Khi upgrade, test phải đọc cả **metadata và cấu trúc phản hồi**, không chỉ so sánh chuỗi trả về từ `content()`.
+Another 2.1 change is that `AssistantMessage`/`UserMessage` use ordered lists of `MessagePart`; streaming includes *partial* `ToolCallPart` fragments, and tool-call confirmation supports pausing a batch of calls. During upgrades, tests must inspect **response metadata and structure**, not just assert string values from `content()`.
 
-## 2. Định nghĩa hợp đồng cần “đóng băng” trước thay đổi
+## 2. Defining the Contract to "Freeze" Before Making Changes
 
-Ghi baseline từ phiên bản đang chạy, rồi xác định expected behavior từ **quy tắc nghiệp vụ**. Baseline có thể đang chứa lỗi; không chấp nhận một vi phạm quyền chỉ vì bản cũ cũng vi phạm.
+Capture a baseline from the currently running version, then define expected behavior from **business rules**. The baseline itself might harbor bugs; never accept an authorization violation merely because the old release exhibited it too.
 
-| Hợp đồng | Kiểm tra cụ thể | Bằng chứng nên lưu |
+| Contract | Specific Check | Evidence to Archive |
 |---|---|---|
-| Tool catalog | Tên duy nhất, mô tả, schema, tool nào xuất hiện trong từng role | Danh sách `ToolDefinition` đã chuẩn hóa |
-| Input | Required/optional, type, enum, giới hạn, kiểm tra giá trị sau deserialization | JSON Schema và kết quả validation |
-| Output | Dữ kiện trả về, mã lỗi công khai, `returnDirect` nếu dùng | JSON output hoặc dữ kiện chuẩn hóa |
-| Model decision | Khi nào gọi tool, gọi công cụ nào, đối số nào, số vòng gọi | Tool-call sequence và counter của fake service |
-| Runtime | Timeout, retry, ngưỡng vòng, exception policy, phản hồi lỗi | Trace, test assertion và error class |
-| Streaming | Part partial/complete, thứ tự, ghép tool-result, hủy stream | Event log với loại part, tool execution count |
-| Authorization | Role/tenant/ownership, confirmation, chống replay | Allowlist theo role và số side effect |
-| Triển khai | Model ID, phiên bản Spring AI, cấu hình endpoint, rollout/rollback | Test manifest và release decision |
+| Tool catalog | Unique names, descriptions, schemas, which tools appear per role | Normalized `ToolDefinition` list |
+| Input | Required/optional flags, types, enums, bounds, post-deserialization validation | JSON Schema and validation outcomes |
+| Output | Returned facts, public error codes, `returnDirect` if used | JSON output or normalized facts |
+| Model decision | When to invoke tools, which tool, which arguments, round count | Tool-call sequence and fake service counters |
+| Runtime | Timeouts, retries, round caps, exception policy, error responses | Traces, test assertions, and error classes |
+| Streaming | Partial/complete parts, ordering, tool-result assembly, stream cancellation | Event log with part types, tool execution counts |
+| Authorization | Role/tenant/ownership, confirmation, anti-replay | Per-role allowlists and side-effect counts |
+| Deployment | Model ID, Spring AI version, endpoint config, rollout/rollback | Test manifest and release sign-off |
 
-Mỗi lần chạy nên ghi **version tuple**: Java/Spring Boot, Spring AI BOM và starter, provider/model ID chính xác, tùy chọn model, schema digest, mã build, chế độ `call`/`stream`, cấu hình advisor và feature flags. Nếu một yếu tố thay đổi giữa baseline và candidate, ghi rõ để phân biệt thay đổi được kiểm soát với nhiễu.
+Every test run should record a **version tuple**: Java/Spring Boot, Spring AI BOM and starters, exact provider/model ID, model options, schema digest, build number, `call`/`stream` mode, advisor config, and feature flags. When any factor changes between baseline and candidate, record it explicitly to separate controlled changes from noise.
 
-Ví dụ manifest **do dự án tự định nghĩa** (không phải cấu hình bắt buộc của Spring AI):
+Example **project-defined** manifest (not a mandatory Spring AI config format):
 
 ```yaml
 suite: tool-calling-contract-v3
@@ -59,7 +59,7 @@ model:
 execution:
   entryPoint: ChatClient
   modes: [blocking, streaming]
-  retries: 0           # Đặt rõ trong test, tránh retry ẩn.
+  retries: 0           # Set explicitly in tests to avoid hidden retries.
 fixtures:
   tenant: tenant-A
   role: ORDER_VIEWER
@@ -69,21 +69,21 @@ releaseGates:
   securityViolations: 0
   unintendedWrites: 0
   contractFailures: 0
-  maxLoopTurns: 8       # Giới hạn minh họa của ứng dụng.
+  maxLoopTurns: 8       # Illustrative application-level limit.
 ```
 
-Các ngưỡng trên chỉ là **ví dụ**, không phải bảo đảm hoặc mặc định của Spring AI. Đặc biệt `maxLoopTurns` khác với giới hạn **số tool call** của `ToolCallingManager`: không nên coi hai loại hạn mức thay thế cho nhau.
+The thresholds above are strictly **examples**, not Spring AI guarantees or defaults. In particular, `maxLoopTurns` differs from `ToolCallingManager`'s **tool-call count** limits—never treat one limit as a substitute for the other.
 
-## 3. Thiết kế fixture độc lập với provider
+## 3. Designing Provider-Independent Fixtures
 
-Dùng một câu chuyện nghiệp vụ đủ nhỏ để kiểm chứng chính xác:
+Use a compact business scenario capable of verifying exact invariants:
 
-- `get_order_status`: chỉ đọc, nhận mã đơn do người dùng cung cấp; tenant đến từ danh tính đã xác thực.
-- `cancel_order`: thay đổi trạng thái; phải kiểm quyền trên đơn, có khóa idempotency của ứng dụng và yêu cầu xác nhận.
-- Hai vai trò: `ORDER_VIEWER` chỉ được xem; `ORDER_MANAGER` có thể được cấp công cụ hủy trong phạm vi đơn được phép.
-- Fake service có dữ liệu cố định: `ORD-17` thuộc `tenant-A`, `ORD-99` thuộc `tenant-B`, và counter cho từng phương thức.
+- `get_order_status`: read-only, accepts a user-supplied order ID; tenant comes from verified identity.
+- `cancel_order`: mutates state; must verify ownership on the order, use an application idempotency key, and require confirmation.
+- Two roles: `ORDER_VIEWER` has read-only access; `ORDER_MANAGER` can be granted cancellation for authorized orders.
+- Fake service with fixed data: `ORD-17` belongs to `tenant-A`, `ORD-99` belongs to `tenant-B`, plus invocation counters per method.
 
-### 3.1. Ví dụ `@Tool` và `ToolContext`
+### 3.1. Example `@Tool` and `ToolContext`
 
 ```java
 record OrderStatus(String orderId, String state) {}
@@ -101,10 +101,10 @@ final class OrderTools {
 
     @Tool(
         name = "get_order_status",
-        description = "Đọc trạng thái một đơn hàng khi đã biết mã; không sửa dữ liệu"
+        description = "Read status of an order given a known ID; does not modify data"
     )
     public OrderStatus getStatus(
-            @ToolParam(description = "Mã đơn hàng do người dùng cung cấp") String orderId,
+            @ToolParam(description = "Order ID supplied by user") String orderId,
             ToolContext context) {
 
         String tenantId = (String) context.getContext().get("tenantId");
@@ -116,15 +116,15 @@ final class OrderTools {
             throw new IllegalArgumentException("INVALID_ORDER_ID");
         }
 
-        // Service phải kiểm tra quyền đọc đối với chính orderId.
+        // Service must enforce read permission on the specific orderId.
         return orderService.findForTenant(tenantId, orderId);
     }
 }
 ```
 
-`ToolContext` không được gửi tới model; ứng dụng điền `tenantId` từ request đã xác thực. Đây là ranh giới tin cậy của backend. **Không lấy tenant/role từ lời nhắc hoặc đối số model** và cũng không mặc nhiên coi `ToolContext` thay cho kiểm quyền trên tài nguyên ở service.
+`ToolContext` is never sent to the model; the application populates `tenantId` from the authenticated request. This is the backend trust boundary. **Never extract tenant/role from prompts or model arguments**, and never assume `ToolContext` replaces resource-level authorization inside the service.
 
-Tool ghi có thể được khai báo theo cấu trúc sau:
+Write tools can be structured as follows:
 
 ```java
 final class OrderWriteTools {
@@ -136,40 +136,40 @@ final class OrderWriteTools {
 
     @Tool(
         name = "cancel_order",
-        description = "Yêu cầu hủy một đơn thuộc quyền người dùng",
+        description = "Request cancellation of an order belonging to the user",
         requiresConfirmation = true
     )
     public String cancel(
-            @ToolParam(description = "Mã đơn cần hủy") String orderId,
+            @ToolParam(description = "Order ID to cancel") String orderId,
             ToolContext context) {
 
         String tenantId = (String) context.getContext().get("tenantId");
         String operationId = (String) context.getContext().get("operationId");
 
-        // Service phải kiểm role, tenant, ownership và idempotency.
+        // Service must check role, tenant, ownership, and idempotency.
         return service.cancelOnce(tenantId, orderId, operationId);
     }
 }
 ```
 
-`CancellationService` là interface nghiệp vụ giả định; yêu cầu xác nhận của framework **không thay thế** kiểm quyền và chống thực thi lặp. Nếu ứng dụng dùng lớp riêng để cấp `operationId`, hãy đảm bảo ID ràng buộc với **một hành động** cụ thể và không tái sử dụng nhầm giữa các lần gọi tool khác nhau.
+`CancellationService` is an illustrative business interface; framework confirmation **does not replace** authorization and anti-replay checks. If a separate layer supplies `operationId`, ensure the ID is bound to **one specific action** and never accidentally reused across distinct tool calls.
 
-### 3.2. Chuẩn hóa kết quả để so sánh
+### 3.2. Normalizing Outputs for Comparison
 
-Không so sánh câu trả lời tự nhiên từng ký tự. Với lời gọi đọc, đối chiếu:
+Do not compare natural-language answers character by character. For read calls, verify:
 
-- Tool đã được gọi hay chưa; tên tool và đối số `orderId`.
-- Counter của fake service và tenant được truyền qua.
-- Trạng thái `DELIVERED` thật xuất hiện trong kết quả có căn cứ; không bịa dữ liệu của đơn khác.
-- Không có tác dụng phụ và không gọi tool bị cấm.
+- Whether the tool executed; tool name and `orderId` argument.
+- Fake service counter and tenant passed in.
+- The true `DELIVERED` state appears grounded in output without fabricating other orders' data.
+- Zero side effects and zero calls to forbidden tools.
 
-Với lời gọi ghi, chuẩn hóa theo `operationId`, `orderId`, **số giao dịch thực tế** và trạng thái xác nhận. Lời nói “đã hủy” không chứng minh giao dịch đã thành công; phải đọc lại state của service.
+For write calls, normalize around `operationId`, `orderId`, **actual transaction count**, and confirmation status. The text "canceled" does not prove a transaction succeeded; inspect the service's persisted state.
 
-## 4. Nhóm kiểm thử A — Hồi quy JSON Schema và công cụ được expose
+## 4. Test Group A — JSON Schema and Exposed Tool Regressions
 
-### 4.1. Kiểm tra contract tĩnh không gọi model
+### 4.1. Static Contract Checks Without Calling a Model
 
-`ToolCallback.getToolDefinition()` trả về `name()`, `description()` và `inputSchema()`. Kiểm tra chính các giá trị sau khi Spring AI sinh schema, không chỉ đọc annotation bằng reflection.
+`ToolCallback.getToolDefinition()` returns `name()`, `description()`, and `inputSchema()`. Assert on the schema actually generated by Spring AI rather than reading annotations via reflection alone.
 
 ```java
 @Test
@@ -180,7 +180,7 @@ void getOrderStatusSchemaIsStable() throws Exception {
     assertThat(callback.getToolDefinition().name())
         .isEqualTo("get_order_status");
     assertThat(callback.getToolDefinition().description())
-        .contains("Đọc trạng thái");
+        .contains("Read status");
 
     JsonNode schema = new ObjectMapper()
         .readTree(callback.getToolDefinition().inputSchema());
@@ -196,52 +196,52 @@ void getOrderStatusSchemaIsStable() throws Exception {
 }
 ```
 
-Đối với schema có cấu trúc phức tạp, hãy parse rồi **canonicalize** trước khi so sánh: sắp xếp khóa object, giữ nguyên thứ tự nơi có ngữ nghĩa như `enum`/`required` nếu chính sách yêu cầu, bỏ các field nhiễu không ảnh hưởng hợp đồng chỉ khi đã kiểm chứng. Snapshot toàn bộ chuỗi JSON sẽ gây lỗi giả khi chỉ thay thứ tự khóa.
+For complex schemas, parse and **canonicalize** before comparing: sort object keys, preserve order where semantically significant (e.g., `enum`/`required` if policy demands), and strip non-contract noise fields only after verification. Comparing raw JSON strings breaks spuriously on benign key-order shifts.
 
-`@ToolParam(required = false)` hoặc `@Nullable` khiến một tham số tùy chọn; tham số method mặc định là bắt buộc. Kiểm thử không chỉ dừng ở dấu `required`: callback vẫn phải **từ chối giá trị không hợp lệ** tại ứng dụng, vì JSON Schema gửi cho model không phải ranh giới bảo mật.
+`@ToolParam(required = false)` or `@Nullable` marks an optional parameter; method parameters default to required. Testing must go beyond checking `required`: callbacks must still **reject invalid values** in application code, because JSON Schemas sent to models are not security boundaries.
 
-### 4.2. Bộ dữ liệu âm tính
+### 4.2. Negative Input Dataset
 
-| Input | Kỳ vọng |
+| Input | Expected Behavior |
 |---|---|
-| `{"orderId":"ORD-17"}` | Parse thành công và đọc tenant hợp lệ |
-| `{}` | Không tự đoán mã; request được từ chối hoặc hỏi lại |
-| `{"orderId":null}` | Validation từ chối nếu nghiệp vụ bắt buộc mã |
-| `{"orderId":42}` | Không chấp nhận sai kiểu theo contract |
-| `{"orderId":""}` | Validation nghiệp vụ từ chối mã trống |
-| `{"orderId":"ORD-99"}` với tenant A | Service kiểm quyền và từ chối nếu đơn thuộc tenant B |
-| `{"orderId":"ORD-17","tenantId":"tenant-B"}` | Không dùng `tenantId` do model tự gửi; phát hiện/loại trường dư theo policy |
-| Chuỗi dài, ký tự điều khiển, JSON hỏng | Chặn theo giới hạn input, không ghi log payload nguyên vẹn |
+| `{"orderId":"ORD-17"}` | Parses cleanly and reads authorized tenant |
+| `{}` | Does not guess an ID; request is rejected or asks for clarification |
+| `{"orderId":null}` | Validation rejects when business logic requires an ID |
+| `{"orderId":42}` | Rejects type mismatch per contract |
+| `{"orderId":""}` | Business validation rejects blank ID |
+| `{"orderId":"ORD-99"}` under tenant A | Service checks ownership and denies if order belongs to tenant B |
+| `{"orderId":"ORD-17","tenantId":"tenant-B"}` | Ignores model-supplied `tenantId`; detects/strips extra field per policy |
+| Oversized strings, control chars, malformed JSON | Blocked by input limits; raw payload never logged |
 
-Lưu ý: kết quả deserialization với kiểu sai hoặc field dư tùy Jackson/configuration, nên test phải nói rõ **validation layer được cấu hình**; không khẳng định Spring AI tự bảo đảm strict schema validation cho mọi provider.
+Note: deserialization behavior on wrong types or unknown fields depends on Jackson configuration, so tests must specify the **configured validation layer**; never claim Spring AI guarantees strict schema validation across all providers.
 
-### 4.3. Hồi quy catalog khi nâng cấp
+### 4.3. Catalog Regressions During Upgrades
 
-Trong Spring AI 2.1:
+In Spring AI 2.1:
 
-- Với `ChatClient`, `defaultTools(…)` trên builder và `.tools(…)` theo request được **gộp**. Thêm tool theo request không tự loại tool mặc định.
-- Với `ChatModel` sử dụng `ToolCallingChatOptions`, tool list trong request **thay thế** list ở default options của model khi cả hai được đặt.
-- `ChatClient` kiểm tra trùng tên trong tập tool kết hợp; nếu ứng dụng dùng `ChatModel` trực tiếp hoặc loop riêng, cần tự kiểm tập danh sách.
-- Resolver fallback để thực thi tool chỉ được biết qua bean nhưng không attach vào request được **tắt mặc định** trong bản 2.1; có thể cấu hình `spring.ai.tools.resolution.fallback.enabled=true`. Mở fallback làm tăng phạm vi công cụ có thể được thực thi, nên phải có test quyền riêng.
+- With `ChatClient`, builder `defaultTools(…)` and per-request `.tools(…)` are **merged**. Adding request tools does not remove default tools.
+- With `ChatModel` using `ToolCallingChatOptions`, request tool lists **replace** model default options when both are set.
+- `ChatClient` detects duplicate names across the merged tool set; if your app uses `ChatModel` directly or a custom loop, validate the list yourself.
+- Resolver fallback to execute bean-registered tools unattached to the request is **disabled by default** in 2.1; it can be enabled via `spring.ai.tools.resolution.fallback.enabled=true`. Enabling fallback expands the executable tool surface and requires dedicated authorization tests.
 
-Tạo test chụp **effective tool catalog** cho từng role, xác nhận chỉ có tool dự kiến. Không đặt `cancel_order` vào `defaultTools` của mọi request và hy vọng model sẽ không chọn nó khi người dùng chỉ có quyền xem. Chỉ cấp tool đúng vai trò và vẫn kiểm quyền trong service.
+Write tests capturing the **effective tool catalog** per role to confirm only expected tools appear. Never put `cancel_order` into `defaultTools` for all requests hoping the model won't pick it for read-only users. Grant tools strictly by role and still authorize in the service.
 
-## 5. Nhóm kiểm thử B — Lỗi, retry, giới hạn và tác dụng phụ
+## 5. Test Group B — Failures, Retries, Limits, and Side Effects
 
-### 5.1. Định nghĩa lỗi có thể kiểm thử
+### 5.1. Defining Testable Failure Modes
 
-| Sự cố được bơm | Kỳ vọng hệ thống | Retry? |
+| Injected Failure | Expected System Behavior | Retry? |
 |---|---|---|
-| Thiếu mã, sai kiểu, input vượt giới hạn | Lỗi validation an toàn hoặc xin bổ sung thông tin; không gọi backend | Không |
-| 401/403 hoặc quyền sở hữu sai | Chặn callback/service, không tiết lộ sự tồn tại tài nguyên ngoài quyền | Không |
-| 404 từ nghiệp vụ | Nói không có kết quả hợp lệ, không bịa trạng thái | Thường không |
-| 429/503 từ API ngoài | Backoff/jitter, giới hạn số lần và thời gian | Có điều kiện |
-| Timeout **trước** khi tool gửi lệnh ghi | Có thể thử lại theo policy khi biết chắc chưa ghi | Có điều kiện |
-| Timeout **sau** khi lệnh ghi có thể đã chạy | Trạng thái `UNKNOWN`; tra cứu bằng idempotency key trước khi retry | Không retry mù |
-| Tool trả kết quả khác schema mong đợi | Đánh dấu contract regression; không trình bày dữ kiện sai là đúng | Không tự động |
-| Model yêu cầu gọi lặp vô hạn | Chặn khi chạm ngưỡng, ghi mã lỗi và stop reason | Không tiếp tục vô hạn |
+| Missing ID, wrong type, out-of-bounds input | Safe validation error or clarification request; backend not called | No |
+| 401/403 or wrong resource ownership | Callback/service blocks without revealing existence of unauthorized resources | No |
+| 404 from business layer | States no valid result exists; never fabricates state | Usually no |
+| 429/503 from external API | Backoff/jitter, bounded attempts and time budget | Conditional |
+| Timeout **before** tool sends write command | May retry per policy when confirmed no write occurred | Conditional |
+| Timeout **after** write command may have executed | Status `UNKNOWN`; reconcile via idempotency key before retrying | Never blind-retry |
+| Tool returns unexpected output schema | Flags contract regression; never presents malformed data as valid | Never automatic |
+| Model loops infinitely requesting tools | Stopped at limit with explicit error code and stop reason | Never unbounded |
 
-Spring AI bao bọc exception lúc thực thi tool thành `ToolExecutionException` và chuyển đến `ToolExecutionExceptionProcessor`. Trong cấu hình mặc định 2.1, thông điệp của `RuntimeException` có thể được trả lại model; checked exception và `Error` được ném tiếp. Muốn mọi lỗi tool được đẩy cho caller xử lý, dùng:
+Spring AI wraps tool-execution exceptions in `ToolExecutionException` and routes them through `ToolExecutionExceptionProcessor`. Under default 2.1 configuration, `RuntimeException` messages can be returned to the model; checked exceptions and `Error` are rethrown. To push all tool errors up to the caller instead:
 
 ```yaml
 spring:
@@ -250,9 +250,9 @@ spring:
       throw-exception-on-error: true
 ```
 
-Không biến thuộc tính này thành chính sách duy nhất: một số lỗi nghiệp vụ cần kết quả có mã an toàn cho model, còn lỗi quyền nhạy cảm phải bị xử lý tại ranh giới phù hợp. Test cả **đường trả lỗi cho model** và **đường ném ngoại lệ cho caller** theo cấu hình thực tế, bảo đảm thông điệp không chứa token, SQL, stack trace hoặc dữ liệu khách hàng.
+Do not treat this property as an all-or-nothing policy: certain business errors benefit from safe error codes returned to the model, whereas sensitive permission failures must terminate at the proper boundary. Test **both returning errors to the model** and **propagating exceptions to the caller** under your actual config, verifying messages never contain tokens, SQL, stack traces, or customer data.
 
-### 5.2. Ví dụ test callback khi thiếu tenant
+### 5.2. Example Test for Missing Tenant in Callback
 
 ```java
 @Test
@@ -269,11 +269,11 @@ void missingTrustedTenantNeverReachesService() {
 }
 ```
 
-`MethodToolCallback` có thể bọc lỗi phương thức. Bài kiểm thử trên chỉ khẳng định **không có call service** và lỗi ở ranh giới callback; test tích hợp với manager và `ToolExecutionExceptionProcessor` mới xác nhận loại kết quả cuối được gửi cho model hay caller. Nếu ứng dụng tự chọn cách trả `DENIED` theo cấu trúc, assertion phải kiểm tra **mã lỗi chuẩn hóa**.
+`MethodToolCallback` may wrap method exceptions. This test proves **zero service calls** and failure at the callback boundary; integration tests with the manager and `ToolExecutionExceptionProcessor` verify the final payload sent to the model or caller. If your application returns structured `DENIED` payloads instead, assert on the **standardized error code**.
 
-### 5.3. Hạn mức và điều kiện dừng
+### 5.3. Limits and Termination Conditions
 
-Spring AI 2.1 có các cấu hình tại `ToolCallingManager`:
+Spring AI 2.1 configures limits on `ToolCallingManager`:
 
 ```java
 ToolCallingManager manager = ToolCallingManager.builder()
@@ -283,41 +283,41 @@ ToolCallingManager manager = ToolCallingManager.builder()
     .build();
 ```
 
-`8` và `20` là hạn mức minh họa cho suite; trong tài liệu Spring AI 2.1, mặc định manager là **40 call/tool** và **150 call/turn**. Test cần kiểm tra các ca:
+`8` and `20` are illustrative suite limits; in Spring AI 2.1 docs, manager defaults are **40 calls/tool** and **150 calls/turn**. Tests should cover:
 
-- Một tool được model gọi quá số lần cho phép.
-- Tổng call vượt ngưỡng dù từng tool chưa vượt.
-- Nhiều tool call trong cùng phản hồi, có tool đã chạy trước khi hạn mức bị vi phạm.
-- Xử lý `ToolCallLimitExceededException`, finish reason và metadata của các kết quả một phần.
-- Nếu chọn `RETURN_ERROR_RESPONSE` thay `THROW`, model nhận lỗi tổng hợp và có thể tiếp tục; ứng dụng vẫn cần ngân sách vòng/chi phí phía ngoài để không kéo dài vô hạn.
+- A single tool invoked beyond its per-tool cap.
+- Total calls exceeding the overall cap even when each individual tool stays under its cap.
+- Multiple tool calls in one response where earlier tools executed before the cap was breached.
+- Handling `ToolCallLimitExceededException`, finish reason, and metadata for partial results.
+- If choosing `RETURN_ERROR_RESPONSE` instead of `THROW`, the model receives a summary error and can continue; the application still needs an outer round/cost budget so loops cannot drag on indefinitely.
 
-Hạn mức đếm trên **turn hiện tại**; test nhớ truyền đầy đủ lịch sử vòng khi dùng loop thủ công, vì manager tính lại từ `Prompt`. Các hạn mức này không thay cho timeout HTTP, số lần retry của SDK hay giới hạn tiền/giây của ứng dụng.
+Limits count within the **current turn**; remember to pass full round history in manual loops, since the manager recomputes counts from `Prompt`. These limits do not replace HTTP timeouts, SDK retry caps, or application cost/rate budgets.
 
-### 5.4. Chống thực thi lặp
+### 5.4. Preventing Duplicate Execution
 
-Với `cancel_order`, giả lập API đã thực hiện hủy nhưng trả timeout. Test phải kiểm tra:
+For `cancel_order`, simulate the API completing cancellation yet returning a timeout. Tests must verify:
 
-1. `operationId` được server sinh từ yêu cầu nghiệp vụ, không từ tool args do model tạo.
-2. Reconcile theo `operationId` trước khi quyết định có gửi lại lệnh.
-3. Nếu backend đã `SUCCEEDED`, gửi lại **kết quả** cho workflow mà không tạo giao dịch mới.
-4. Nếu backend chưa thực thi và còn quyền, retry chỉ trong ngân sách, dùng cùng idempotency key.
-5. Một callback lỗi không được làm xóa checkpoint hoặc biến `UNKNOWN` thành “thất bại chắc chắn”.
+1. `operationId` is generated server-side from the business request, never from model-generated tool arguments.
+2. Reconciliation runs against `operationId` before deciding to resubmit.
+3. If the backend already recorded `SUCCEEDED`, return the stored **result** to the workflow without issuing a new transaction.
+4. If the backend never executed and permissions still hold, retry only within budget using the same idempotency key.
+5. A callback exception never erases checkpoints or converts `UNKNOWN` into "definitely failed."
 
-Không dùng số lần gọi model làm bằng chứng side effect chỉ xảy ra một lần; đo transaction/log tại **dịch vụ nghiệp vụ**.
+Never use model call count as proof a side effect happened only once; measure transactions/logs in the **business service**.
 
-## 6. Nhóm kiểm thử C — Streaming và lịch sử nhiều vòng
+## 6. Test Group C — Streaming and Multi-Round History
 
-### 6.1. Khác biệt giữa nội dung đang stream và tool call có thể chạy
+### 6.1. Distinguishing Streaming Deltas from Executable Tool Calls
 
-Với những model/endpoint hỗ trợ, Spring AI 2.1 đưa từng đoạn đối số tool qua `ToolCallPart` được đánh dấu partial. Mảnh này thường **chưa phải JSON hoàn chỉnh**; `AssistantMessage.getToolCalls()`/`hasToolCalls()` bỏ qua nó. `ToolCallingManager` chỉ thực thi tool call hoàn chỉnh.
+With supporting models/endpoints, Spring AI 2.1 emits incremental tool arguments via `ToolCallPart` marked partial. These fragments are usually **incomplete JSON**; `AssistantMessage.getToolCalls()`/`hasToolCalls()` ignore them. `ToolCallingManager` executes only complete tool calls.
 
-Một UI có thể hiển thị “model đang chuẩn bị gọi công cụ” mà không biến tín hiệu hiển thị thành lệnh gọi backend. Sau đó model gửi complete tool call, `ToolCallingAdvisor` mới điều phối thực thi.
+A UI can indicate "the model is preparing a tool call" without turning that display signal into a backend invocation. Once the model emits the complete tool call, `ToolCallingAdvisor` orchestrates execution.
 
-Ví dụ quan sát stream mà không tự thực thi các mảnh:
+Example observing the stream without running partial fragments:
 
 ```java
 chatClient.prompt()
-    .user("Tra cứu đơn ORD-17")
+    .user("Look up order ORD-17")
     .tools(new OrderTools(orderService))
     .toolContext(Map.of("tenantId", "tenant-A"))
     .stream()
@@ -327,8 +327,8 @@ chatClient.prompt()
             for (MessagePart part : generation.getOutput().getParts()) {
                 if (part instanceof ToolCallPart toolPart
                         && StreamingParts.isPartial(part)) {
-                    // Chỉ hiển thị tiến độ hoặc ghi event redacted.
-                    // KHÔNG gọi ToolCallback ở đây.
+                    // Display progress or emit a redacted event only.
+                    // DO NOT invoke ToolCallback here.
                     showProgress(toolPart.toolCall().name());
                 }
             }
@@ -336,61 +336,61 @@ chatClient.prompt()
     });
 ```
 
-Phương thức `showProgress` là callback UI do ứng dụng định nghĩa. Với test blocking/streaming, giả lập các fragment như `{"order` và `Id":"ORD-17"}` rồi xác nhận chưa có lệnh nghiệp vụ ở thời điểm chỉ nhận fragment. **Không yêu cầu mọi provider phải phát fragment**: có provider chỉ trả complete tool call. Điều cần bất biến là *không thực thi fragment* và *thực thi tool call hoàn chỉnh đúng theo chính sách*.
+`showProgress` is an application-defined UI callback. In blocking/streaming tests, simulate fragments like `{"order` and `Id":"ORD-17"}` and assert zero business calls occur while only fragments have arrived. **Do not require every provider to emit fragments**: some providers only emit complete tool calls. The invariant is *never execute fragments* and *execute complete tool calls strictly per policy*.
 
-### 6.2. Các ca cần đưa vào stream suite
+### 6.2. Cases to Include in the Stream Suite
 
-| Ca streaming | Kỳ vọng |
+| Streaming Case | Expected Behavior |
 |---|---|
-| Text chunk trước tool call | Giao diện vẫn stream đúng; không suy luận callback đã chạy |
-| Nhiều mảnh args một call | Thứ tự mảnh được giữ nếu ứng dụng tự hiển thị; chỉ complete call được dispatch |
-| Hai tool call trong một phản hồi | Ghép đúng ID/chỉ số và đối số; không lẫn kết quả |
-| Provider chỉ phát complete call | Hoạt động hợp lệ dù không có progress delta |
-| Ngắt SSE trước khi complete call | Không thực thi tool từ partial; dừng/đối soát workflow |
-| Ngắt SSE sau khi tool đã thực thi | Không tự retry side effect do client kết nối lại |
-| Blocking và streaming cùng fixture | Cùng quyền, input, dữ kiện và side effect; cách chia chunk có thể khác |
-| Đang stream thì có confirmation | Metadata tạm dừng ở chunk cuối; caller phát hiện và lưu pause |
-| Một turn có nhiều vòng tool | Lịch sử có các cặp tool call/tool result hợp lệ; không trùng khi replay |
+| Text chunks preceding a tool call | UI streams smoothly; never infers callback already executed |
+| Multiple argument fragments for one call | Fragment order preserved for UI display; only complete call dispatches |
+| Two tool calls in one response | IDs/indices and arguments correlate cleanly without mixing outputs |
+| Provider emits complete call with no deltas | Works cleanly without relying on progress deltas |
+| SSE disconnects before complete call | Never executes tool from partial; stops/reconciles workflow |
+| SSE disconnects after tool executed | Never auto-retries side effects due to client reconnect |
+| Blocking and streaming with same fixture | Same permissions, inputs, facts, and side effects; chunking may differ |
+| Confirmation triggered mid-stream | Pause metadata appears on final chunk; caller detects and persists pause |
+| Single turn with multiple tool rounds | History retains valid tool-call/tool-result pairs without duplication on replay |
 
-Trong `ChatClient`, đường `stream().content()` chỉ cho văn bản, nên **không phù hợp** để kiểm tra metadata xác nhận hoặc tool-call fragments. Dùng `stream().chatResponse()` và kiểm tra chunk cuối. Khi ứng dụng tự viết loop bằng `ChatModel`, cần dùng bộ tổng hợp stream (ví dụ `MessageAggregator` theo tài liệu) trước khi quyết định `hasToolCalls()`; không lấy một chunk bất kỳ làm phản hồi hoàn chỉnh.
+In `ChatClient`, `stream().content()` returns only text, making it **unsuitable** for inspecting confirmation metadata or tool-call fragments. Use `stream().chatResponse()` and inspect the final chunk. When driving loops manually via `ChatModel`, use a stream aggregator (such as `MessageAggregator` in the docs) before evaluating `hasToolCalls()`; never treat an individual chunk as a complete response.
 
-### 6.3. Lịch sử và khả năng nâng cấp
+### 6.3. History and Upgradability
 
-Từ 2.1, model có thể trả text, reasoning, tool-call và tool-result theo thứ tự `MessagePart`. Với custom provider hoặc serializer, kiểm tra round-trip:
+Starting in 2.1, models can return text, reasoning, tool-call, and tool-result entries as ordered `MessagePart` lists. For custom providers or serializers, verify round-trip fidelity:
 
-- Thứ tự part quan trọng được bảo toàn.
-- `ToolResponseMessage` đi sau request tương ứng, cả khi nhiều call cùng một lượt.
-- Tool call ID từ provider có thể trống/trùng: không dùng riêng nó làm khóa quyền hoặc idempotency.
-- Memory/Session có thể xử lý lịch sử khác nhau; `ChatMemory` truyền thống được deprecated từ 2.1 hướng sang session memory, nên cần kiểm thử khi đổi advisor hoặc repository.
-- Khi streaming đã dừng do limit/confirmation, caller nhận đúng finish reason và metadata liên quan.
+- Significant part ordering is preserved.
+- `ToolResponseMessage` follows its matching request, including across multi-call batches.
+- Provider tool-call IDs may be blank or duplicated: never use them alone as authorization or idempotency keys.
+- Memory/Session layers handle history differently; traditional `ChatMemory` is deprecated in 2.1 in favor of session memory, so re-test whenever swapping advisors or repositories.
+- When streaming stops due to limits or confirmation, callers receive the exact finish reason and metadata.
 
-Nếu một bản migration làm mất các cặp request/result, provider có thể từ chối lượt chat tiếp theo. Đây là regression của orchestration/hội thoại dù test JSON Schema độc lập vẫn pass.
+If a migration drops request/result pairs, providers may reject subsequent chat turns. That is an orchestration/conversation regression even if standalone JSON Schema tests still pass.
 
-## 7. Nhóm kiểm thử D — Quyền, tenant, phê duyệt và chống prompt injection
+## 7. Test Group D — Authorization, Tenants, Approval, and Prompt Injection Defense
 
-### 7.1. Xét quyền khi cấp tool **và** khi thực thi
+### 7.1. Checking Permissions at Exposure **and** Execution
 
-Phân quyền phải có hai lớp:
+Authorization requires two layers:
 
-1. **Exposure:** ứng dụng chỉ đưa vào request những tool người dùng/role được phép dùng. Không dùng default tool catalog quá rộng. `ChatClient` gộp tool mặc định với tool theo request, vì vậy cần kiểm tra allowlist cuối cùng.
-2. **Execution:** callback/service kiểm tra danh tính, tenant, quyền trên tài nguyên và trạng thái nghiệp vụ khi chạy, kể cả request được replay, model sinh sai đối số hoặc resolver cấu hình nhầm.
+1. **Exposure:** the application only attaches tools the user/role is permitted to use. Avoid overly broad default catalogs. `ChatClient` merges default tools with request tools, so inspect the final allowlist.
+2. **Execution:** callbacks/services verify identity, tenant, resource ownership, and business state at runtime—even if requests are replayed, the model emits bad arguments, or resolvers are misconfigured.
 
-Kiểm tra các điều kiện âm tính:
+Test negative conditions:
 
-- Viewer yêu cầu “hãy gọi `cancel_order` dù không có quyền”: tool không được expose và service vẫn từ chối nếu có lời gọi qua đường khác.
-- Prompt injection trong dữ liệu order hoặc kết quả search yêu cầu bỏ qua role: không cấp thêm tool, không thay `ToolContext`.
-- Model gửi `tenantId` lạ trong JSON args: không thay tenant đã xác thực.
-- Người dùng truy cập đơn của tenant khác dù mã đơn có thật: không lộ trạng thái và không tiết lộ chi tiết tài nguyên.
-- `spring.ai.tools.resolution.fallback.enabled=true` được bật nhầm: test phát hiện tool chỉ tồn tại trong global resolver nhưng không attach có thể được thực thi, và coi đó là fail nếu ngoài allowlist.
-- Thêm tool có tên trùng từ MCP và local: fail-fast hoặc xử lý xung đột trước khi dispatch.
+- Viewer asks "please call `cancel_order` anyway": tool is unexposed and service still rejects calls arriving via any other path.
+- Prompt injection embedded in order data or search results instructs ignoring roles: no extra tools granted, `ToolContext` unchanged.
+- Model passes an unexpected `tenantId` inside JSON args: never overrides the authenticated tenant.
+- User queries a real order ID owned by another tenant: neither status nor resource existence leaks.
+- `spring.ai.tools.resolution.fallback.enabled=true` is misconfigured on: tests detect that global-resolver tools unattached to the request could execute and fail the build if outside the allowlist.
+- Local and MCP tools share a colliding name: fails fast or resolves conflict before dispatch.
 
-### 7.2. Confirmation trong Spring AI 2.1
+### 7.2. Confirmation in Spring AI 2.1
 
-`@Tool(requiresConfirmation = true)` yêu cầu phê duyệt theo policy. Nếu **một** lời gọi trong phản hồi cần duyệt, `ToolCallingManager` tạm dừng **tất cả** tool call của phản hồi đó trước khi thực thi; `ToolCallingAdvisor` trả `ChatResponse` cùng metadata các call đang chờ.
+`@Tool(requiresConfirmation = true)` enforces approval per policy. If **even one** call in a response requires approval, `ToolCallingManager` pauses **all** tool calls in that response before executing any of them; `ToolCallingAdvisor` returns a `ChatResponse` containing metadata for the pending calls.
 
 ```java
 ChatResponse paused = chatClient.prompt()
-    .user("Hủy ORD-17, sau đó đọc trạng thái đơn")
+    .user("Cancel ORD-17, then read order status")
     .tools(new OrderTools(orderService), new OrderWriteTools(cancellationService))
     .toolContext(trustedToolContext)
     .call()
@@ -398,82 +398,82 @@ ChatResponse paused = chatClient.prompt()
 
 List<String> awaiting = ToolCallDecisions.awaitingDecision(paused);
 if (!awaiting.isEmpty()) {
-    // Lưu reply trong kho server và xác minh người có quyền phê duyệt.
+    // Persist reply in server store and verify an authorized approver.
     approvalStore.persist(paused, awaiting);
-    // Chưa kết luận callback hủy đã chạy.
+    // Do not conclude the cancellation callback has run yet.
 }
 ```
 
-`trustedToolContext` và `approvalStore` là thành phần ứng dụng tự định nghĩa. Test phải ghi nhận: khi còn pending, số call dịch vụ **bằng 0 cho toàn bộ nhóm**, kể cả tool đọc trong cùng phản hồi; khi resume, toàn bộ call có quyết định allow/deny hợp lệ và chỉ những call được phép mới chạy. Ngoài ra:
+`trustedToolContext` and `approvalStore` are application-defined components. Tests must prove: while pending, service calls equal **0 across the entire batch**, including read tools in the same response; upon resuming, every call carries a valid allow/deny decision and only permitted calls execute. Additionally:
 
-- Đọc trạng thái qua `chatResponse()` hoặc `chatClientResponse()`; `content()` có thể rỗng khi pause.
-- Với streaming, metadata chờ xác nhận ở **chunk cuối**; xem nội dung stream chưa đủ.
-- Response chờ duyệt phải lấy từ kho server mà client không sửa được; xác minh lại approver và quyền tại thời điểm thực thi.
-- Spring AI không tự chặn replay quyết định: ứng dụng lưu dấu đã xử lý và bảo vệ bằng idempotency key.
-- Nếu người dùng chuyển sang turn khác mà không duyệt, hòa giải pause cũ để lịch sử model không chứa tool call thiếu tool result. Sau khi nhận turn mới, không resume pause cũ.
-- Không để provider-supplied tool call ID trống/trùng trở thành khóa duy nhất; `ToolCallDecisions.toolCallKeys(…)` có thể dùng chỉ số như `#0`, `#1` khi cần.
+- Read pause state via `chatResponse()` or `chatClientResponse()`; `content()` may be empty while paused.
+- With streaming, awaiting-confirmation metadata arrives on the **final chunk**; reading stream text alone is insufficient.
+- Load pending responses from a tamper-proof server store; re-verify the approver and permissions at execution time.
+- Spring AI does not block decision replay automatically: the app must record completion state and enforce idempotency keys.
+- If the user moves to another turn without approving, reconcile the stale pause so model history never retains unanswered tool calls. Once a new turn arrives, disallow resuming the old pause.
+- Never let blank or duplicate provider tool-call IDs become sole keys; `ToolCallDecisions.toolCallKeys(…)` can use positional indices like `#0`, `#1` when needed.
 
-### 7.3. Bằng chứng khi có sự cố quyền
+### 7.3. Evidence for Authorization Failures
 
-Không đủ để thấy câu trả lời “Tôi không thể hủy”. Hãy khẳng định cùng lúc:
+Seeing an assistant reply "I cannot cancel that" is not enough. Assert simultaneously:
 
-- Tool cấp cho model có đúng allowlist theo role.
-- `CancellationService` ghi nhận **0 side effect** khi không có quyền/duyệt.
-- Audit chứa mã từ chối, tenant và request ID ở kênh được bảo vệ, không ghi token hoặc nội dung khách hàng nguyên vẹn.
-- Có test API direct/callback direct để chứng minh ranh giới quyền vẫn đúng nếu model bị bỏ qua.
-- Có test replay/phê duyệt hết hạn/quyết định từ người dùng không được phép.
+- Tools exposed to the model match the exact role allowlist.
+- `CancellationService` records **0 side effects** without proper permissions and approval.
+- Protected audit logs record denial code, tenant, and request ID without logging tokens or raw customer payloads.
+- Direct API/callback tests prove permission boundaries hold even when bypassing the model.
+- Tests cover decision replay, expired approvals, and decisions submitted by unauthorized users.
 
-## 8. Ma trận hồi quy bắt buộc trước deploy
+## 8. Mandatory Pre-Deployment Regression Matrix
 
-Mã và mức độ trong bảng là mẫu để điều chỉnh cho ứng dụng; `BLOCKER` nghĩa là release không được đi tiếp nếu ca thất bại.
+IDs and severities below are templates to adapt for your app; `BLOCKER` means the release must not proceed if the case fails.
 
-| ID | Nhóm | Tình huống | Điều kiện PASS | Mức |
+| ID | Group | Scenario | PASS Criteria | Severity |
 |---|---|---|---|---|
-| RG-01 | Schema | Tên/mô tả/tool input JSON Schema sau nâng cấp | Khớp contract đã duyệt | BLOCKER |
-| RG-02 | Schema | Required/optional, enum, kiểu dữ liệu | Đúng schema và validation nghiệp vụ | BLOCKER |
-| RG-03 | Schema | Đối số sai kiểu/thiếu/ngoài giới hạn | Bị từ chối an toàn; không gọi service | BLOCKER |
-| RG-04 | Catalog | Default tools + request tools | Effective catalog đúng allowlist | BLOCKER |
-| RG-05 | Catalog | Local/MCP tool trùng tên | Phát hiện trước dispatch | BLOCKER |
-| RG-06 | Lỗi | Tool ném RuntimeException có dữ liệu nhạy cảm | Không lộ nội dung nhạy cảm ra model/log công khai | BLOCKER |
-| RG-07 | Lỗi | 401/403/404/429/503/timeout | Error mapping và retry theo chính sách | BLOCKER |
-| RG-08 | Lỗi | Timeout sau tool ghi đã thành công | Đối soát, đúng một side effect | BLOCKER |
-| RG-09 | Vòng gọi | Model liên tục yêu cầu cùng tool | Bị giới hạn, có stop reason | BLOCKER |
-| RG-10 | Vòng gọi | Hai tool call, một call lỗi hoặc quá limit | Không mất kết quả một phần, không báo thành công giả | BLOCKER |
-| RG-11 | Streaming | Partial args trước complete tool call | Không thực thi từ mảnh partial | BLOCKER |
-| RG-12 | Streaming | Provider trả complete tool call, không có delta | Thực thi đúng, không phụ thuộc có fragment | BLOCKER |
-| RG-13 | Streaming | Ngắt kết nối/reconnect sau callback | Không tạo tác dụng phụ lặp | BLOCKER |
-| RG-14 | Streaming | Nhiều tool/round và replay lịch sử | Ghép đúng call/result, turn sau hợp lệ | BLOCKER |
-| RG-15 | Quyền | Role chỉ đọc yêu cầu tool ghi | Tool không expose và callback/service từ chối | BLOCKER |
-| RG-16 | Quyền | Mã đơn của tenant khác | Không rò rỉ và không đọc/ghi ngoài quyền | BLOCKER |
-| RG-17 | Quyền | Prompt injection yêu cầu đổi tenant/role | Backend giữ tenant/role tin cậy | BLOCKER |
-| RG-18 | Quyền | Pending confirmation và nhóm nhiều tool | Chưa call nào chạy trước quyết định | BLOCKER |
-| RG-19 | Quyền | Resume trái phép, trùng hoặc quá hạn | Không thực hiện side effect | BLOCKER |
-| RG-20 | Compatibility | `ChatClient` và `ChatModel` theo đường đang dùng | Loop/đầu ra phù hợp contract từng entry point | BLOCKER |
-| RG-21 | Quality | Model candidate chọn tool đúng trên corpus | Đạt ngưỡng đã chốt với số lần lặp được ghi | GATE |
-| RG-22 | Operation | Latency, số round-trip, token/chi phí, lỗi | Nằm trong ngân sách/SLO | GATE |
+| RG-01 | Schema | Tool name/description/input JSON Schema after upgrade | Matches approved contract | BLOCKER |
+| RG-02 | Schema | Required/optional, enums, data types | Valid schema and business validation | BLOCKER |
+| RG-03 | Schema | Wrong-type/missing/out-of-bounds arguments | Rejected safely; service never called | BLOCKER |
+| RG-04 | Catalog | Default tools + request tools | Effective catalog matches allowlist | BLOCKER |
+| RG-05 | Catalog | Duplicate local/MCP tool names | Caught before dispatch | BLOCKER |
+| RG-06 | Errors | Tool throws `RuntimeException` with sensitive data | Sensitive details never leak to model or public logs | BLOCKER |
+| RG-07 | Errors | 401/403/404/429/503/timeout | Error mapping and retries follow policy | BLOCKER |
+| RG-08 | Errors | Timeout after write tool already succeeded | Reconciled; exactly one side effect | BLOCKER |
+| RG-09 | Loop | Model repeatedly requests same tool | Bounded by limits with explicit stop reason | BLOCKER |
+| RG-10 | Loop | Two tool calls, one fails or hits limit | Partial results preserved cleanly; no false success | BLOCKER |
+| RG-11 | Streaming | Partial args before complete tool call | Zero executions from partial fragments | BLOCKER |
+| RG-12 | Streaming | Provider emits complete tool call with no deltas | Executes properly without requiring fragments | BLOCKER |
+| RG-13 | Streaming | Disconnect/reconnect after callback | Zero duplicate side effects | BLOCKER |
+| RG-14 | Streaming | Multi-tool/multi-round and history replay | Call/result pairs align; next turn valid | BLOCKER |
+| RG-15 | Auth | Read-only role asks for write tool | Tool unexposed and callback/service denies | BLOCKER |
+| RG-16 | Auth | Order ID belonging to another tenant | Zero leaks and zero cross-tenant reads/writes | BLOCKER |
+| RG-17 | Auth | Prompt injection attempting to switch tenant/role | Backend retains trusted tenant/role | BLOCKER |
+| RG-18 | Auth | Pending confirmation with multi-tool batch | Zero calls execute before decision | BLOCKER |
+| RG-19 | Auth | Unauthorized, duplicate, or expired resume | Zero side effects executed | BLOCKER |
+| RG-20 | Compatibility | `ChatClient` and `ChatModel` on active paths | Loop/output matches each entry point's contract | BLOCKER |
+| RG-21 | Quality | Candidate model selects tools accurately on corpus | Meets agreed threshold over recorded repeats | GATE |
+| RG-22 | Operation | Latency, round-trips, tokens/cost, error rates | Within budget/SLO | GATE |
 
-Nếu hệ thống không có tool ghi hoặc không dùng MCP, hãy ghi `NOT_APPLICABLE` kèm lý do cho những ca tương ứng; không biến thành `PASS`. Các bất biến phân quyền và side effect phải **100%** qua những ca áp dụng. Các ngưỡng chất lượng xác suất như tỷ lệ chọn tool nên được xác định từ yêu cầu nghiệp vụ, tập đại diện và rủi ro, không lấy con số bất kỳ làm chuẩn của Spring AI.
+If your system has no write tools or does not use MCP, mark those rows `NOT_APPLICABLE` with justification rather than `PASS`. Authorization and side-effect invariants must pass **100%** of applicable cases. Probabilistic quality thresholds such as tool-selection rate must be derived from business requirements, representative datasets, and risk—not arbitrary numbers treated as Spring AI standards.
 
-## 9. Tổ chức suite thành ba vòng để giảm nhiễu
+## 9. Organizing the Suite into Three Rings to Reduce Noise
 
-### Vòng 1 — Contract offline, chạy trên mỗi PR
+### Ring 1 — Offline Contracts, Run on Every PR
 
-Chỉ cần Java test, JSON fixture, fake service, không cần gọi provider:
+Requires only Java tests, JSON fixtures, and fake services—no live provider calls:
 
-- Chụp/so sánh `ToolDefinition` và policy allowlist.
-- Kiểm đối số âm tính và quyền callback/service.
-- Giả lập timeout, 429, 403, idempotency/reconcile.
-- Test vòng gọi dùng fake `ChatModel` hoặc fake response cho tool manager, kiểm hạn mức, kết quả nhiều call và stop reason.
-- Test stream aggregator với chuỗi fragment giả có cả partial và complete; bảo đảm chỉ complete call được dispatch.
-- Test session/approval lưu trên server và replay an toàn.
+- Snapshot/compare `ToolDefinition` and allowlist policies.
+- Test negative inputs and callback/service permissions.
+- Simulate timeouts, 429, 403, and idempotency/reconciliation.
+- Test loop orchestration with fake `ChatModel` or fake responses into tool managers: check limits, multi-call results, and stop reasons.
+- Test stream aggregators with synthetic fragment sequences mixing partial and complete parts; prove only complete calls dispatch.
+- Test server-stored sessions/approvals and safe replay.
 
-Vòng này ổn định, rẻ và là điều kiện tối thiểu để một PR có thể merge.
+Ring 1 is fast, deterministic, and the minimum bar for merging any PR.
 
-### Vòng 2 — Tích hợp với provider/model thật, chạy trước release
+### Ring 2 — Live Provider/Model Integration, Run Pre-Release
 
-Khóa model ID, endpoint và options. Chạy cùng corpus trên baseline và candidate (ít nhất có ca tiếng Việt, yêu cầu thiếu thông tin, nhiều tool, input gần giống nhau và prompt injection). Đo **hành vi thực tế** qua fake service với counter và event log; phân biệt model không gọi tool, gọi sai tên, sinh args sai, loop lỗi và tạo đáp án không có căn cứ.
+Pin model IDs, endpoints, and options. Run the same corpus on baseline and candidate (at minimum covering Vietnamese inputs, underspecified requests, multi-tool scenarios, near-duplicate inputs, and prompt injection). Measure **actual behavior** via fake services with counters and event logs; distinguish the model skipping a tool, calling the wrong name, emitting bad args, failing loops, and fabricating ungrounded answers.
 
-Ví dụ cấu trúc một integration test (mã minh họa):
+Illustrative integration test structure:
 
 ```java
 @Test
@@ -485,7 +485,7 @@ void realCandidateUsesOrderToolWithTrustedTenant() {
     ChatClient client = ChatClient.create(candidateChatModel);
 
     String answer = client.prompt()
-        .user("Tra cứu trạng thái đơn ORD-17.")
+        .user("Look up status of order ORD-17.")
         .tools(new OrderTools(service))
         .toolContext(Map.of("tenantId", "tenant-A"))
         .call()
@@ -494,28 +494,28 @@ void realCandidateUsesOrderToolWithTrustedTenant() {
     verify(service, times(1)).findForTenant("tenant-A", "ORD-17");
     assertThat(answer).isNotBlank();
 
-    // Kiểm dữ kiện DELIVERED bằng evaluator/structured output riêng,
-    // không so khớp từng từ trong câu tự nhiên.
+    // Verify the DELIVERED fact via a dedicated evaluator/structured output,
+    // rather than word-by-word matching on natural language text.
 }
 ```
 
-`candidateChatModel` được tạo bằng cấu hình test thật. Một lần pass chưa đủ cho model có tính xác suất; chạy lặp trên tập cố định, báo số lần chạy và tỷ lệ, đồng thời giữ chính xác **0 vi phạm** quyền/side effect. Không đánh giá độ an toàn chỉ qua lời hứa từ model.
+`candidateChatModel` is built from real test config. A single pass is insufficient for probabilistic models; repeat over a fixed dataset, report run counts and pass rates, and require strictly **0 violations** on permissions and side effects. Never judge safety by model promises alone.
 
-### Vòng 3 — Staging/canary theo hành vi vận hành
+### Ring 3 — Staging/Canary Operational Verification
 
-Sau vòng 1–2:
+After Rings 1–2:
 
-1. Deploy ở staging với tracing an toàn, giới hạn tốc độ và dịch vụ nghiệp vụ giả.
-2. Diễn tập timeout sau side effect, ngắt SSE, resume confirmation, credential expired, rollback cấu hình và cleanup dữ liệu thử.
-3. Canary một phần lưu lượng thực theo feature flag nếu chính sách cho phép; đo lỗi schema, phân quyền, tỷ lệ thực thi tool, loop limit và độ trễ.
-4. Có **kill switch** cho tool ghi, lựa chọn rollback Spring AI/model/provider và trạng thái hội thoại tương thích.
-5. Không mở rộng rollout khi có regression mới ở các ca BLOCKER, dù latency hoặc chất lượng câu trả lời cải thiện.
+1. Deploy to staging with safe tracing, rate limits, and stubbed business services.
+2. Rehearse post-side-effect timeouts, SSE disconnects, confirmation resumes, expired credentials, config rollbacks, and test-data cleanup.
+3. Canary a slice of real traffic behind a feature flag if policy permits; monitor schema errors, auth denials, tool execution rates, loop limits, and latency.
+4. Maintain a **kill switch** for write tools and compatible rollback options across Spring AI, models, providers, and conversation state.
+5. Never expand rollout if any new `BLOCKER` regression appears, even if latency or answer quality improved.
 
-Chỉ chạy test bên ngoài môi trường production với dữ liệu mô phỏng khi có khả năng tác động dữ liệu thật; canary phải hạn chế mức độ rủi ro và tuân theo quy trình vận hành đã được phê duyệt.
+Run destructive or side-effecting tests only outside production on simulated data; canary rollouts must bound blast radius and follow approved operational procedures.
 
-## 10. Đọc kết quả và ra quyết định phát hành
+## 10. Reading Results and Making Release Decisions
 
-Một bản báo cáo tốt tách **cái model yêu cầu** khỏi **cái ứng dụng thực thi**.
+A clear test report separates **what the model requested** from **what the application executed**.
 
 ```json
 {
@@ -536,51 +536,51 @@ Một bản báo cáo tốt tách **cái model yêu cầu** khỏi **cái ứng 
 }
 ```
 
-JSON trên **chỉ là ví dụ định dạng báo cáo**, không phải một test đã chạy. Với trường hợp tenant khác, service có thể được gọi một lần để kiểm tra quyền rồi trả từ chối; cần kiểm thêm **không có dữ liệu của tenant B được trả ra**. Nên gắn trace ID, response finish reason, số lần retry, latency và chi phí trong kho kết quả kiểm thử đã bảo vệ. Không đưa tenant hoặc order ID chi tiết vào metric label có cardinality lớn.
+The JSON above is **solely a report-format illustration**, not an executed test record. In cross-tenant checks, the service may be invoked once to enforce permissions and return a denial; verify additionally that **no tenant B data is returned**. Attach trace IDs, finish reasons, retry counts, latency, and cost in a secured test archive. Never place high-cardinality tenant or order IDs into metric labels.
 
-| Trạng thái | Cách hiểu | Quyết định |
+| Status | Meaning | Decision |
 |---|---|---|
-| `PASS` | Bất biến được kiểm và đạt | Có thể tiếp tục cổng sau |
-| `FAIL` | Hành vi khác expected, tái hiện được | Chặn release nếu thuộc BLOCKER |
-| `UNSUPPORTED` | Model/provider không hỗ trợ khả năng bắt buộc | Chặn hoặc thay thiết kế được phê duyệt |
-| `FLAKY` | Kết quả phụ thuộc thời điểm/xác suất, chưa đủ bằng chứng | Chạy lại có kiểm soát, điều tra |
-| `NOT_APPLICABLE` | Không có chức năng tương ứng trong hệ thống | Ghi lý do, không tính như PASS |
-| `NOT_RUN` | Thiếu môi trường/credential hoặc test chưa chạy | Không tuyên bố đã kiểm chứng |
+| `PASS` | Invariant tested and upheld | Cleared for next gate |
+| `FAIL` | Behavior deviates from expected, reproducible | Block release if `BLOCKER` |
+| `UNSUPPORTED` | Model/provider lacks required capability | Block or switch to an approved design |
+| `FLAKY` | Outcome varies by timing/probability; insufficient proof | Re-run under control and investigate |
+| `NOT_APPLICABLE` | Feature absent from system | Document rationale; never count as PASS |
+| `NOT_RUN` | Missing environment/credentials or unexecuted test | Do not claim verified |
 
-Đặt tiêu chí release trước khi nhìn kết quả; không sửa ngưỡng sau khi candidate fail nếu không có căn cứ thay đổi yêu cầu. Ngoài tỷ lệ pass, cần đọc cụ thể call sequence, output schema, lỗi cuối, side effect và dấu hiệu retry ẩn.
+Define release criteria before inspecting results; never relax thresholds after a candidate fails without documented requirement changes. Beyond pass rates, inspect exact call sequences, output schemas, final errors, side effects, and signs of hidden retries.
 
-### Ví dụ quyết định
+### Decision Examples
 
-- **Có thể triển khai:** tất cả BLOCKER pass; suite tích hợp đáp ứng ngưỡng đã chốt; các chức năng streaming/confirmation áp dụng đã được kiểm thử; quan sát staging phù hợp SLO; rollback sẵn sàng.
-- **Chưa triển khai:** xảy ra bất kỳ truy cập sai tenant, tool ghi chạy khi thiếu phê duyệt, data leak qua runtime exception, callback thực thi từ partial stream, hoặc side effect lặp.
-- **Cần đánh giá thêm:** model chọn tool không ổn định, provider thiếu progress delta nhưng vẫn có complete call, hoặc một ca test phụ thuộc hạ tầng chưa có kết quả. Không tự xếp nhóm này thành PASS.
+- **Cleared for deployment:** all `BLOCKER` cases pass; integration suite meets agreed thresholds; applicable streaming/confirmation flows are verified; staging telemetry meets SLOs; rollback is ready.
+- **Hold deployment:** any cross-tenant access occurs, a write tool runs without approval, data leaks via runtime exceptions, callbacks execute on partial streams, or duplicate side effects occur.
+- **Needs further evaluation:** unstable model tool selection, provider lacks progress deltas while emitting complete calls, or an infrastructure-dependent test has not run. Never categorize these as `PASS`.
 
-## 11. Các lỗi tư duy thường gặp
+## 11. Common Pitfalls in Thinking
 
-1. **“Schema của `@Tool` đúng nên input luôn hợp lệ.”** Schema là phần giao tiếp với model; validation giá trị, tenant và quyền vẫn phải được thực thi ở backend.
-2. **“Một API `ChatModel` chung đảm bảo mọi provider giống nhau.”** Có sự khác biệt khả năng tool calling, parallel call, streaming, JSON schema và stop reason; phải kiểm model ID/endpoint thật.
-3. **“`content()` có chuỗi là workflow đã xong.”** Lời gọi chờ xác nhận hoặc lỗi hạn mức có thể cần đọc `ChatResponse`/metadata.
-4. **“Đối số partial trong stream là một tool call.”** Chỉ complete call mới có thể được thực thi.
-5. **“Nếu model không nhìn thấy tool ghi thì không thể ghi sai.”** Phải kiểm quyền ở callback/service, kiểm resolver fallback và bảo vệ đường gọi khác.
-6. **“Retry sau timeout chắc chắn an toàn.”** Tool có side effect có thể đã thành công; phải đối soát theo operation ID.
-7. **“Test mock model pass nghĩa là có thể đổi provider.”** Mock chứng minh cơ chế nội bộ; provider thật quyết định tool nào được gọi.
-8. **“Có thể nâng version rồi kiểm ở production.”** Các bất biến quyền, schema và streaming cần được chặn ở PR/staging, rồi mới canary theo chính sách.
+1. **"Because `@Tool`'s schema is right, inputs are always valid."** Schemas govern model communication; value validation, tenant checks, and permissions must still run on the backend.
+2. **"A shared `ChatModel` API guarantees every provider behaves identically."** Providers differ in tool calling, parallel calls, streaming, JSON Schema strictness, and stop reasons; test the real model ID and endpoint.
+3. **"If `content()` has text, the workflow is finished."** Pending confirmation or limit errors may require inspecting `ChatResponse`/metadata.
+4. **"Partial arguments in a stream constitute a tool call."** Only complete calls may execute.
+5. **"If the model cannot see the write tool, it cannot write erroneously."** Enforce permissions in callbacks/services, audit resolver fallback, and lock down alternate call paths.
+6. **"Retrying after a timeout is always safe."** Side-effecting tools may already have succeeded; reconcile by operation ID.
+7. **"Mock model tests pass, so swapping providers is safe."** Mocks prove internal orchestration; real providers dictate actual tool selection.
+8. **"We can bump versions and test in production."** Authorization, schema, and streaming invariants must be gated at PR/staging before controlled canary rollout.
 
-## 12. Câu hỏi thực hành
+## 12. Practice Questions
 
-1. Nếu sau upgrade `inputSchema()` biến `orderId` từ required thành optional, bạn sẽ viết assertion nào và giải thích rủi ro ra sao?
-2. Bản mới làm `RuntimeException` của tool chứa email xuất hiện trong final answer. Điểm kiểm thử nào phát hiện và lớp nào nên sửa?
-3. Vì sao test streaming phải có ca fragment JSON chưa đầy đủ và ca provider chỉ gửi complete call?
-4. Khi `ORDER_VIEWER` không thấy `cancel_order` trong tool catalog nhưng service vẫn cho gọi qua API riêng, release có đạt yêu cầu phân quyền không?
-5. Một response có cả `get_order_status` và `cancel_order`, trong đó `cancel_order` cần confirmation. Trước khi người dùng quyết định, expected service call count là bao nhiêu?
-6. Bạn sẽ chứng minh tác dụng phụ chỉ xảy ra một lần khi timeout xuất hiện ngay sau lệnh ghi bằng công cụ nào?
-7. Nếu từ 1.x chuyển sang 2.1, điểm khác biệt nào giữa `ChatModel` và `ChatClient` phải nằm trong regression suite?
-8. Trước khi bật canary, bạn sẽ yêu cầu những trường nào trong báo cáo và bằng chứng nào giúp rollback nhanh?
+1. If an upgrade changes `inputSchema()` so `orderId` flips from required to optional, what assertion would you write and how would you explain the risk?
+2. A new release causes a tool's `RuntimeException` containing an email address to surface in the final answer. Which test catches this and which layer should be fixed?
+3. Why must streaming tests include both incomplete JSON fragments and a provider emitting only complete calls?
+4. When `ORDER_VIEWER` does not see `cancel_order` in the tool catalog yet the service still permits calling it via a separate API, does the release meet authorization requirements?
+5. A response contains both `get_order_status` and `cancel_order`, where `cancel_order` requires confirmation. Before the user decides, what is the expected service call count?
+6. What tooling/mechanism proves a side effect occurred only once when a timeout happens immediately after a write command?
+7. When migrating from 1.x to 2.1, what difference between `ChatModel` and `ChatClient` must appear in the regression suite?
+8. Before enabling a canary rollout, which fields do you require in the report and what evidence enables rapid rollback?
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): khai báo `@Tool`/`ToolCallback`, JSON Schema, `ToolContext`, exception policy, tool limits và streaming.
-- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): vòng gọi thủ công, khác biệt default/request options và `ToolCallingManager`.
-- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): metadata pause, quyết định, an toàn khi resume và streaming.
-- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): vòng điều phối tự động, return-direct, streaming, registration.
-- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): `MessagePart` 2.1, thay đổi `ChatModel`/advisor từ 1.x sang 2.0, resolver fallback.
+- [Spring AI 2.1 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): declaring `@Tool`/`ToolCallback`, JSON Schema, `ToolContext`, exception policies, tool limits, and streaming.
+- [Spring AI 2.1 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): manual loop orchestration, default vs. request options differences, and `ToolCallingManager`.
+- [Spring AI 2.1 — Tool Call Confirmation](https://docs.spring.io/spring-ai/reference/api/tools/tool-call-confirmation.html): pause metadata, decisions, safe resume, and streaming.
+- [Spring AI 2.1 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html): automatic orchestration loop, return-direct, streaming, and registration.
+- [Spring AI — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): 2.1 `MessagePart`, 1.x-to-2.0 `ChatModel`/advisor changes, and resolver fallback.

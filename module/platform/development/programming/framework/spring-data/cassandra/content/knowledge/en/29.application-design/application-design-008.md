@@ -1,26 +1,26 @@
-# Repository fragment sử dụng Template hoặc Driver
+# Repository Fragments Using Template or Driver
 
-Trong **Spring Data Cassandra**, `CassandraRepository` cung cấp các thao tác repository thông dụng như lưu, đọc theo khóa chính và xóa. Khi ứng dụng cần một truy vấn CQL đặc thù, cần kiểm soát các tùy chọn của driver hoặc cần gom logic truy cập dữ liệu thành một API có thể tái sử dụng, ta có thể mở rộng repository bằng **repository fragment**. Fragment là một giao diện nhỏ do ứng dụng định nghĩa, có lớp triển khai riêng, sau đó được ghép vào repository hiện có.
+In **Spring Data Cassandra**, `CassandraRepository` provides common repository operations such as save, find by primary key, and delete. When an application needs a custom CQL query, requires control over driver options, or wants to package data-access logic into a reusable API, it can extend the repository using a **repository fragment**. A fragment is a small application-defined interface with its own implementation class that is composed into an existing repository.
 
-Bài này tập trung vào hai cách triển khai fragment:
+This lesson focuses on two ways to implement fragments:
 
-- **`CassandraOperations` / `CassandraTemplate`**: sử dụng ánh xạ entity và API truy vấn của Spring Data Cassandra.
-- **`CqlSession` của Java Driver**: thực thi CQL trực tiếp, chủ động chọn câu lệnh, tham số, consistency và xử lý `Row`.
+- **`CassandraOperations` / `CassandraTemplate`**: leverages Spring Data Cassandra's entity mapping and query API.
+- **Java Driver `CqlSession`**: executes CQL directly, with explicit control over statements, parameters, consistency, and `Row` handling.
 
-Cả hai cách đều cần tuân thủ mô hình Cassandra: **thiết kế bảng theo truy vấn**, lọc đúng partition key, kiểm soát kích thước partition, giới hạn lượng dữ liệu đọc và sử dụng paging khi kết quả lớn.
+Both approaches must follow the Cassandra model: **query-driven table design**, filtering with proper partition keys, managing partition sizes, bounding read volume, and using paging for large results.
 
-## 1. Fragment giải quyết vấn đề gì?
+## 1. What Problem Do Fragments Solve?
 
-Giả sử một hệ thống quản lý đơn hàng cần lấy tối đa 50 đơn gần đây của một khách thuê (tenant), trong một trạng thái xác định, kể từ một mốc thời gian. Các thao tác `save`, `findById`, `deleteById` vẫn thuộc `CassandraRepository`. Riêng thao tác `findRecentByTenantAndStatus(...)` cần được kiểm soát chặt về CQL và hiệu năng.
+Suppose an order management system needs up to 50 recent orders for a tenant in a specific status since a given timestamp. Operations like `save`, `findById`, and `deleteById` still belong on `CassandraRepository`. Meanwhile, `findRecentByTenantAndStatus(...)` needs tight control over CQL and performance.
 
-Có thể viết phương thức suy diễn từ tên, khai báo `@Query` hoặc tạo fragment. Fragment phù hợp hơn khi:
+You can write derived query methods, declare `@Query`, or create a fragment. A fragment fits better when:
 
-1. Truy vấn cần kết hợp nhiều điều kiện, ánh xạ kết quả hoặc quy tắc kiểm tra tham số.
-2. Cần viết một triển khai bằng `CassandraTemplate` hay `CqlSession` thay vì phụ thuộc cách Spring Data suy diễn truy vấn.
-3. Cần chia sẻ cùng một hành vi cho nhiều repository hoặc dễ thay đổi cách truy cập dữ liệu.
-4. Cần kiểm tra độc lập logic truy vấn mà không mở rộng toàn bộ base repository.
+1. The query combines multiple conditions, result mapping, or parameter validation rules.
+2. You want an explicit `CassandraTemplate` or `CqlSession` implementation instead of relying on Spring Data query derivation.
+3. You want to share behavior across repositories or swap data-access implementations easily.
+4. You want to test custom query logic independently without extending the entire base repository.
 
-Sơ đồ ghép thành phần:
+Component composition diagram:
 
 ```text
 OrderService
@@ -34,19 +34,19 @@ OrderRepository
             |
             v
       OrderSearchFragmentImpl
-            |-- Cách A: CassandraOperations
-            |-- Cách B: CqlSession (Java Driver)
+            |-- Option A: CassandraOperations
+            |-- Option B: CqlSession (Java Driver)
 ```
 
-**Một repository có thể ghép nhiều fragment.** Mỗi fragment nên biểu diễn một nhóm hành vi nhỏ, có tên rõ nghĩa. Lớp triển khai không cần kế thừa `SimpleCassandraRepository`.
+**One repository can compose multiple fragments.** Each fragment should represent a small, clearly named group of behaviors. The implementation class does not need to extend `SimpleCassandraRepository`.
 
-## 2. Bắt đầu từ mô hình truy vấn Cassandra
+## 2. Start from the Cassandra Query Model
 
-Không nên thiết kế fragment trước rồi tìm cách ép Cassandra thực hiện truy vấn. Hãy xác định access pattern và bảng phục vụ truy vấn trước.
+Do not design the fragment first and then try to force Cassandra to execute the query. Define the access pattern and query-serving table first.
 
-**Access pattern:** với `tenant_id` và `status` đã biết, lấy các đơn có `created_at >= since`, theo thời gian mới nhất, tối đa `limit` bản ghi.
+**Access pattern:** given known `tenant_id` and `status`, retrieve orders with `created_at >= since`, newest first, up to `limit` records.
 
-Một bảng phù hợp là:
+A suitable table is:
 
 ```sql
 CREATE TABLE orders_by_tenant_status (
@@ -59,16 +59,16 @@ CREATE TABLE orders_by_tenant_status (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id ASC);
 ```
 
-Ý nghĩa các thành phần:
+Component meanings:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `(tenant_id, status)` | **Partition key tổng hợp**; cùng tenant và trạng thái được đặt vào cùng một logical partition. |
-| `created_at` | Clustering column cho truy vấn theo khoảng thời gian và thứ tự giảm dần. |
-| `order_id` | Clustering column bổ sung để phân biệt các đơn có cùng timestamp. |
-| `amount` | Dữ liệu trả về, không tham gia điều kiện lọc. |
+| `(tenant_id, status)` | **Composite partition key**; same tenant and status land in the same logical partition. |
+| `created_at` | Clustering column for time-range queries and descending sort order. |
+| `order_id` | Additional clustering column to disambiguate orders with identical timestamps. |
+| `amount` | Returned payload column, not used in filter predicates. |
 
-Truy vấn CQL dự kiến:
+Expected CQL query:
 
 ```sql
 SELECT order_id, created_at, amount
@@ -79,18 +79,18 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Tất cả thành phần partition key đều có điều kiện bằng; phạm vi trên clustering column phù hợp với thứ tự khóa. Không cần `ALLOW FILTERING`. Nếu yêu cầu mới chuyển thành “lọc mọi tenant theo status” thì đây là **access pattern khác** và thường cần một bảng đọc khác, không phải thêm `ALLOW FILTERING` vào truy vấn.
+All partition key components have equality predicates; the range on the clustering column aligns with key ordering. No `ALLOW FILTERING` is required. If a new requirement shifts to "filter all tenants by status," that is a **different access pattern** and usually warrants a dedicated read table rather than appending `ALLOW FILTERING`.
 
-**Cảnh báo về partition lớn:** nếu một tenant có hàng triệu đơn trong cùng một trạng thái, partition `(tenant_id, status)` có thể tăng quá lớn. Khi đó nên xem xét thêm time bucket (ví dụ `yyyymm`) vào partition key và thay đổi logic truy vấn để đọc các bucket cần thiết. Việc chọn bucket phải dựa trên tốc độ ghi, thời gian giữ dữ liệu và truy vấn thực tế; không có kích thước partition tối ưu cố định cho mọi hệ thống.
+**Large partition warning:** if one tenant accumulates millions of orders in a single status, the `(tenant_id, status)` partition can grow too large. Consider adding a time bucket (e.g., `yyyymm`) to the partition key and updating query logic to read the needed buckets. Bucket sizing depends on write rate, data retention, and actual query patterns; no single partition size fits every system.
 
-## 3. Định nghĩa entity và khóa chính
+## 3. Defining the Entity and Primary Key
 
-Để sử dụng Template và `CassandraRepository`, entity phải ánh xạ đúng khóa trong bảng. Với khóa tổng hợp, có thể dùng `@PrimaryKeyClass` và `@PrimaryKey`.
+To use Template and `CassandraRepository`, the entity must accurately map the table's key. For composite keys, use `@PrimaryKeyClass` and `@PrimaryKey`.
 
-Ví dụ rút gọn, giả sử dùng Java 17+, Spring Data Cassandra 4.x và đã cấu hình kết nối Cassandra:
+Condensed example assuming Java 17+, Spring Data Cassandra 4.x, and configured Cassandra connectivity:
 
 ```java
-// OrderKey.java (lược bỏ import)
+// OrderKey.java (imports omitted)
 @PrimaryKeyClass
 public class OrderKey implements java.io.Serializable {
 
@@ -113,14 +113,14 @@ public class OrderKey implements java.io.Serializable {
 
     public OrderKey() {}
 
-    // Bổ sung constructor, getters/setters, equals và hashCode.
+    // Add constructor, getters/setters, equals, and hashCode.
 }
 ```
 
-Các annotation trên đến từ `org.springframework.data.cassandra.core.mapping`; `Ordering` đến từ `org.springframework.data.cassandra.core.cql`. Trong mã sản xuất, **không bỏ qua** `equals`/`hashCode` của khóa và đảm bảo các getter/setter hoặc cơ chế ánh xạ tương ứng hoạt động đúng.
+These annotations come from `org.springframework.data.cassandra.core.mapping`; `Ordering` comes from `org.springframework.data.cassandra.core.cql`. In production code, **never omit** `equals`/`hashCode` on key classes and ensure getters/setters or mapping accessors work properly.
 
 ```java
-// OrderByStatus.java (lược bỏ import)
+// OrderByStatus.java (imports omitted)
 @Table("orders_by_tenant_status")
 public class OrderByStatus {
 
@@ -140,11 +140,11 @@ public class OrderByStatus {
 }
 ```
 
-Nếu dữ liệu đến từ một bảng tối ưu cho màn hình đọc, có thể coi `OrderByStatus` là **read model**. Một đơn hàng có thể được ghi sang nhiều bảng theo các access pattern khác nhau; ứng dụng phải xác định rõ cách duy trì dữ liệu nhất quán giữa chúng.
+When data comes from a table optimized for a read view, `OrderByStatus` can be treated as a **read model**. One order may be written to multiple tables for different access patterns; the application must explicitly define how consistency across them is maintained.
 
-## 4. Tạo contract của fragment và ghép vào repository
+## 4. Creating the Fragment Contract and Composing the Repository
 
-Fragment trả về DTO để phần service không phải biết chi tiết ánh xạ khóa Cassandra.
+The fragment returns a DTO so the service layer does not need to know Cassandra key-mapping details.
 
 ```java
 // OrderSummary.java
@@ -176,16 +176,16 @@ public interface OrderRepository
 }
 ```
 
-Khi Spring Data tạo `OrderRepository`, các phương thức thuộc `CassandraRepository` được cung cấp bởi phần base repository; phương thức `findRecent` được chuyển tới fragment implementation.
+When Spring Data builds `OrderRepository`, methods from `CassandraRepository` are backed by the base repository; `findRecent` delegates to the fragment implementation.
 
-**Quy ước nhận diện:** interface tên `OrderSearchFragment` đi với lớp `OrderSearchFragmentImpl` (hậu tố `Impl` mặc định). Đặt implementation trong package được Spring Data repository scanning tìm thấy, thường cùng package hoặc package con phù hợp. Nếu tùy biến hậu tố triển khai trong cấu hình repository, cần áp dụng nhất quán. Chỉ sử dụng **một** trong hai implementation dưới đây tại một thời điểm.
+**Discovery convention:** an interface named `OrderSearchFragment` pairs with `OrderSearchFragmentImpl` (default `Impl` suffix). Place the implementation in a package scanned by Spring Data repositories, typically the same package or an appropriate subpackage. If you customize the implementation suffix in repository configuration, apply it consistently. Keep **only one** of the two implementations below active at a time.
 
-## 5. Cách A — Fragment dùng CassandraOperations / CassandraTemplate
+## 5. Option A — Fragment Using CassandraOperations / CassandraTemplate
 
-`CassandraTemplate` triển khai `CassandraOperations`. Tiêm `CassandraOperations` qua constructor giúp code dễ kiểm thử và giảm phụ thuộc vào lớp cụ thể.
+`CassandraTemplate` implements `CassandraOperations`. Injecting `CassandraOperations` via constructor makes code easier to test and less coupled to a concrete class.
 
 ```java
-// OrderSearchFragmentImpl.java (lược bỏ import)
+// OrderSearchFragmentImpl.java (imports omitted)
 public class OrderSearchFragmentImpl implements OrderSearchFragment {
 
     private final CassandraOperations cassandra;
@@ -220,31 +220,31 @@ public class OrderSearchFragmentImpl implements OrderSearchFragment {
 
         if (tenantId == null || since == null ||
                 status == null || status.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tham số truy vấn");
+            throw new IllegalArgumentException("Missing query parameters");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải nằm trong [1, 100]");
+            throw new IllegalArgumentException("limit must be within [1, 100]");
         }
     }
 }
 ```
 
-Để đoạn ví dụ chạy được, cần thêm import Java/Spring phù hợp và các accessors trong `OrderKey`: `getOrderId()`, `getCreatedAt()`. `CassandraOperations.select(query, OrderByStatus.class)` dùng mapping metadata để chuyển kết quả thành entity; code không cần đọc `Row` bằng tay.
+To run this example, add the required Java/Spring imports and accessors on `OrderKey`: `getOrderId()`, `getCreatedAt()`. `CassandraOperations.select(query, OrderByStatus.class)` uses mapping metadata to convert results into entities; code does not manually read `Row`.
 
-**Ưu điểm của Template:**
+**Benefits of Template:**
 
-- Tận dụng mapping của `@Table`, `@PrimaryKey`, converter và các quy tắc ánh xạ kiểu dữ liệu.
-- Query API dễ kết hợp cùng DTO/domain code và viết unit test qua mock `CassandraOperations`.
-- Không phải viết toàn bộ CQL/row mapping cho truy vấn tương đối đơn giản.
+- Reuses `@Table`, `@PrimaryKey`, converters, and type-mapping rules.
+- Query API integrates cleanly with DTO/domain code and supports unit testing by mocking `CassandraOperations`.
+- Avoids writing full CQL and manual row mapping for relatively straightforward queries.
 
-**Giới hạn cần hiểu:** Query API không làm thay đổi cách Cassandra xử lý dữ liệu. Việc truy vấn được biểu diễn bằng `Criteria` không chứng minh rằng câu CQL phát ra là tối ưu. Cần kiểm tra CQL thực tế, partition key, kế hoạch paging và tải thử với dữ liệu đủ lớn. Cũng không nên coi Template là lựa chọn duy nhất cho các truy vấn đòi hỏi tùy chọn driver chuyên biệt.
+**Limitations to understand:** the Query API does not alter how Cassandra processes data. Expressing a query with `Criteria` does not prove the emitted CQL is optimal. Inspect actual generated CQL, partition keys, paging plans, and load tests with realistic data volumes. Nor should Template be treated as the sole option when queries need specialized driver options.
 
-## 6. Cách B — Fragment dùng trực tiếp CqlSession
+## 6. Option B — Fragment Using CqlSession Directly
 
-Khi cần kiểm soát CQL và tùy chọn của từng câu lệnh, có thể thay nội dung lớp `OrderSearchFragmentImpl` ở phần trên bằng triển khai sử dụng DataStax Java Driver 4 (`com.datastax.oss.driver.api.core.CqlSession`).
+When you need full control over CQL and per-statement options, replace `OrderSearchFragmentImpl` above with an implementation using DataStax Java Driver 4 (`com.datastax.oss.driver.api.core.CqlSession`).
 
 ```java
-// OrderSearchFragmentImpl.java — phương án thay thế (lược bỏ import)
+// OrderSearchFragmentImpl.java — alternative (imports omitted)
 public class OrderSearchFragmentImpl implements OrderSearchFragment {
 
     private static final String FIND_RECENT_CQL = """
@@ -291,97 +291,97 @@ public class OrderSearchFragmentImpl implements OrderSearchFragment {
 
         if (tenantId == null || since == null ||
                 status == null || status.isBlank()) {
-            throw new IllegalArgumentException("Thiếu tham số truy vấn");
+            throw new IllegalArgumentException("Missing query parameters");
         }
         if (limit < 1 || limit > 100) {
-            throw new IllegalArgumentException("limit phải nằm trong [1, 100]");
+            throw new IllegalArgumentException("limit must be within [1, 100]");
         }
     }
 }
 ```
 
-Các lớp driver cần import gồm `CqlSession`, `PreparedStatement`, `BoundStatement`, `ResultSet`, `Row` và `DefaultConsistencyLevel` trong package `com.datastax.oss.driver.api.core` / `...cql`. Trong cấu hình Spring Boot phù hợp, `CqlSession` có thể được inject vào fragment.
+Driver classes to import include `CqlSession`, `PreparedStatement`, `BoundStatement`, `ResultSet`, `Row`, and `DefaultConsistencyLevel` from `com.datastax.oss.driver.api.core` / `...cql`. In a properly configured Spring Boot app, `CqlSession` can be injected into the fragment.
 
-Điểm cần chú ý:
+Key points to note:
 
-- `session.prepare(...)` tạo **prepared statement** một lần lúc xây dựng fragment; giá trị lọc được truyền qua `bind(...)`, giúp tách tham số khỏi chuỗi CQL.
-- `LOCAL_QUORUM` là **ví dụ về consistency cho một request**, không phải cấu hình mặc định nên áp dụng đại trà. Chọn mức consistency theo replication factor từng data center, yêu cầu độ mới của dữ liệu, độ trễ và khả năng sẵn sàng.
-- `session.execute(...)` là API **blocking**. Nếu ứng dụng theo mô hình reactive, hãy dùng cơ chế truy cập bất đồng bộ/reactive tương ứng thay vì chặn event loop.
-- Khi ánh xạ `Row` thủ công, người viết phải kiểm soát tên cột, kiểu dữ liệu, giá trị nullable và các thay đổi schema.
+- `session.prepare(...)` creates a **prepared statement** once when constructing the fragment; filter values are passed via `bind(...)`, separating parameters from CQL strings.
+- `LOCAL_QUORUM` is an **example consistency level for one request**, not a blind universal default. Choose consistency based on per-DC replication factor, freshness requirements, latency, and availability.
+- `session.execute(...)` is a **blocking** API. In reactive applications, use the corresponding async/reactive access mechanisms instead of blocking event loops.
+- When mapping `Row` manually, the author must keep column names, types, nullability, and schema evolution in sync.
 
-**Tránh CQL nối chuỗi** từ đầu vào, chẳng hạn `"WHERE status = '" + status + "'"`. Prepared statement + bind markers vừa rõ kiểu dữ liệu vừa tránh lỗi injection từ giá trị lọc. Tên bảng/tên cột không thể thay bằng bind marker thông thường; nếu thực sự cần identifier động thì phải kiểm soát bằng danh sách cho phép.
+**Avoid string-concatenated CQL** from inputs, such as `"WHERE status = '" + status + "'"`. Prepared statements with bind markers ensure type safety and prevent injection from filter values. Table/column names cannot use ordinary bind markers; if dynamic identifiers are truly required, enforce a strict allowlist.
 
-## 7. Chọn Template hay Driver?
+## 7. Choosing Template or Driver?
 
-| Tiêu chí | `CassandraOperations` / `CassandraTemplate` | `CqlSession` |
+| Criterion | `CassandraOperations` / `CassandraTemplate` | `CqlSession` |
 | --- | --- | --- |
-| Ánh xạ dữ liệu | Dùng Spring Data entity mapping/converter. | Tự ánh xạ `Row` hoặc chủ động dùng converter phù hợp. |
-| Biểu diễn truy vấn | `Query`, `Criteria` và API của Template. | CQL rõ ràng, toàn quyền biểu diễn câu lệnh được driver hỗ trợ. |
-| Cấu hình riêng cho statement | Phụ thuộc API và cấu hình Spring Data đang dùng. | Trực tiếp đặt consistency, page size, timeout, idempotence… trên statement khi cần. |
-| Bảo trì theo schema | Thuận tiện khi entity mapping đã đúng. | Cần cập nhật SQL, tên cột và mapping thủ công khi schema đổi. |
-| Kiểm thử đơn vị | Mock `CassandraOperations` thuận tiện. | Có thể mock driver, nhưng integration test thường quan trọng hơn. |
-| Trường hợp thường chọn | Truy vấn custom vẫn chủ yếu dựa vào entity. | Truy vấn CQL chuyên biệt, tùy chọn driver chi tiết hoặc ánh xạ DTO tối ưu. |
+| Data mapping | Uses Spring Data entity mapping/converters. | Manual `Row` mapping or explicit converter usage. |
+| Query expression | `Query`, `Criteria`, and Template APIs. | Explicit CQL with full control over driver-supported statements. |
+| Per-statement configuration | Depends on Spring Data APIs and configuration in use. | Directly set consistency, page size, timeout, idempotence, etc. on the statement as needed. |
+| Schema maintenance | Convenient once entity mapping is accurate. | Requires updating CQL, column names, and manual mapping on schema changes. |
+| Unit testing | Convenient to mock `CassandraOperations`. | Driver can be mocked, though integration tests matter more. |
+| Typical choice | Custom queries still largely entity-based. | Specialized CQL queries, fine-grained driver options, or optimized DTO mapping. |
 
-Hai cách không đối lập về mặt kiến trúc: fragment là **hợp đồng và điểm mở rộng**; Template/Driver là **cách hiện thực hợp đồng**. Cùng một repository có thể sở hữu nhiều fragment khác nhau, mỗi fragment chọn công cụ thích hợp.
+Architecturally, the two approaches are not opposites: a fragment is the **contract and extension point**; Template/Driver is the **implementation choice**. A single repository can compose multiple fragments, each picking the most suitable tool.
 
-## 8. Consistency, paging và hiệu năng trong fragment
+## 8. Consistency, Paging, and Performance in Fragments
 
-### 8.1. Consistency không đồng nghĩa transaction quan hệ
+### 8.1. Consistency Does Not Mean Relational Transactions
 
-Cassandra là hệ thống phân tán. Consistency level của từng read/write quyết định số replica cần phản hồi cho thao tác tương ứng. Chẳng hạn, `LOCAL_QUORUM` yêu cầu quorum trong local data center; chi phí độ trễ và tính sẵn sàng khác với `LOCAL_ONE`. Việc đọc được kết quả mới nhất còn phụ thuộc mức nhất quán của cả quá trình ghi/đọc, replication factor và các tình huống lỗi.
+Cassandra is a distributed system. Each read/write's consistency level specifies how many replicas must respond for that operation. For example, `LOCAL_QUORUM` requires a quorum in the local datacenter; latency and availability trade-offs differ from `LOCAL_ONE`. Observing the latest write also depends on the consistency of both write and read paths, replication factors, and failure scenarios.
 
-Không nên mặc định rằng toàn bộ logic nghiệp vụ trong một fragment được bao bọc bởi transaction ACID nhiều hàng. Với luồng cần điều kiện cập nhật, phải đánh giá riêng cơ chế lightweight transaction (`IF` / Paxos) và chi phí của nó; fragment không tự mang lại tính nguyên tử đó.
+Never assume all business logic inside a fragment is wrapped in a multi-row ACID transaction. For flows needing conditional updates, evaluate lightweight transactions (`IF` / Paxos) and their overhead separately; fragments do not automatically grant such atomicity.
 
-### 8.2. Phân biệt LIMIT và page size
+### 8.2. Distinguishing LIMIT from Page Size
 
-- `LIMIT 50` (hoặc `Query.limit(50)`) giới hạn **số hàng tối đa** của kết quả CQL.
-- Driver page size điều chỉnh **số hàng trả theo mỗi đợt mạng**, không có nghĩa toàn bộ truy vấn chỉ trả một trang. `ResultSet` đồng bộ có thể tự tải các trang tiếp theo khi duyệt hết dữ liệu.
-- Với API “xem thêm”, hãy dùng paging state/cursor của Cassandra và buộc cursor vào cùng truy vấn + tham số. Không giả lập phân trang sâu bằng `OFFSET` kiểu SQL quan hệ; CQL không hỗ trợ offset phổ thông theo cách đó.
-- Khi API dùng Spring Data, cân nhắc hỗ trợ `Slice`/paging theo cơ chế Cassandra thay cho `Page` nếu việc đếm tổng số hàng là tốn kém hoặc không cần thiết.
+- `LIMIT 50` (or `Query.limit(50)`) caps **total maximum rows** returned by the CQL query.
+- Driver page size controls **how many rows are fetched per network round-trip**; it does not mean the whole query returns only one page. Synchronous `ResultSet` iteration automatically fetches subsequent pages as you consume rows.
+- For "load more" APIs, use Cassandra's paging state/cursor and bind the cursor to the exact same query and parameters. Do not fake deep pagination with SQL-style `OFFSET`; CQL does not support general offsets that way.
+- When using Spring Data APIs, consider `Slice`/Cassandra-native paging instead of `Page` when total row counting is expensive or unnecessary.
 
-Ví dụ sử dụng driver để đọc theo từng đợt có thể gọi `bound.setPageSize(50)` và quản lý paging state. Đây là vấn đề khác với `LIMIT`; cần thiết kế rõ API trả dữ liệu và cursor trước khi triển khai. **Không truyền trực tiếp paging state của khách hàng khác** hoặc của query khác mà không kiểm tra.
+Driver-level chunked reads can call `bound.setPageSize(50)` and manage paging state explicitly. That is distinct from `LIMIT`; design the response contract and cursor clearly before implementation. **Never pass another customer's or another query's paging state directly without validation.**
 
-### 8.3. Kiểm soát read path
+### 8.3. Controlling the Read Path
 
-- Điều kiện lọc phải gắn với khóa phân vùng; xác minh câu CQL không phát sinh `ALLOW FILTERING`.
-- Đặt giới hạn đầu vào: `limit` hợp lý, thời gian truy vấn có biên, định dạng `status` hợp lệ.
-- Theo dõi phân phối kích thước partition, tombstones, read latency và timeout dưới tải.
-- Chuẩn bị phương án thay đổi bảng khi access pattern khác xuất hiện; Cassandra thường dùng denormalization.
-- Chỉ sử dụng ordering mà khóa clustering hỗ trợ; không mong chờ sort tùy ý trên các partition.
+- Filter conditions must align with partition keys; verify emitted CQL does not trigger `ALLOW FILTERING`.
+- Enforce input bounds: reasonable `limit`, bounded time windows, valid `status` format.
+- Monitor partition size distribution, tombstones, read latency, and timeouts under load.
+- Plan table evolution when new access patterns emerge; Cassandra routinely uses denormalization.
+- Only rely on ordering supported by clustering keys; never expect arbitrary sorting across partitions.
 
-## 9. Kiểm thử và gỡ lỗi
+## 9. Testing and Debugging
 
-Một fragment cần được kiểm tra ở **hai tầng**:
+A fragment should be tested at **two levels**:
 
-**Unit test** tập trung vào logic của lớp triển khai: kiểm tra `limit`, tham số rỗng, DTO mapping và việc gọi đúng `CassandraOperations` hoặc driver. Ví dụ, mock `CassandraOperations.select(...)` để xác minh fragment trả `OrderSummary` theo dữ liệu entity giả lập.
+**Unit tests** focus on implementation logic: validating `limit`, null/blank arguments, DTO mapping, and proper calls to `CassandraOperations` or the driver. For instance, mock `CassandraOperations.select(...)` to verify the fragment returns expected `OrderSummary` objects from stub entities.
 
-**Integration test** chạy với Cassandra thực (có thể dùng Testcontainers), tạo đúng schema và dữ liệu đại diện. Ít nhất nên kiểm tra:
+**Integration tests** run against real Cassandra (e.g., via Testcontainers), creating matching schemas and representative data. At minimum verify:
 
-1. Hai tenant có cùng `status` không nhìn thấy dữ liệu của nhau.
-2. Biên `created_at >= since` được hiểu đúng; kết quả tuân thủ clustering order.
-3. `limit` cắt đúng số hàng; nhiều bản ghi cùng timestamp vẫn được phân biệt bằng `order_id`.
-4. Câu CQL chạy mà không cần `ALLOW FILTERING` và không phát sinh lỗi key restriction.
-5. Mức consistency đã chọn hoạt động với replication factor môi trường kiểm thử.
-6. Nếu có paging, tiếp tục bằng cursor không gây mất/trùng bản ghi trong điều kiện dữ liệu kiểm thử ổn định. Với dữ liệu cập nhật đồng thời, cần làm rõ tính nhất quán mà API cam kết.
+1. Two tenants sharing the same `status` never see each other's data.
+2. The `created_at >= since` boundary works accurately and respects clustering order.
+3. `limit` caps row counts properly; rows sharing identical timestamps are still disambiguated by `order_id`.
+4. CQL runs without `ALLOW FILTERING` and without key-restriction errors.
+5. Selected consistency levels work against the test environment's replication factor.
+6. If paging is used, cursor continuation neither drops nor duplicates rows on stable test data. Under concurrent updates, document the consistency guarantees promised by the API.
 
-Lỗi thường gặp:
+Common errors:
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Cause to Check | Resolution |
 | --- | --- | --- |
-| `No property ... found` khi tạo repository | Spring Data cố suy diễn phương thức vì chưa phát hiện fragment implementation. | Kiểm tra repository có `extends OrderSearchFragment`, tên `OrderSearchFragmentImpl`, package scanning và bean registration. |
-| Lỗi `InvalidQueryException` về partition/clustering key | Query chưa đủ partition key hoặc có điều kiện không phù hợp thứ tự clustering. | Đối chiếu CQL với DDL; thay bảng nếu access pattern khác. |
-| Đọc được qua driver nhưng ánh xạ Template lỗi | Entity/key mapping sai tên, kiểu cột hoặc converter. | Kiểm tra `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn` và getters/constructor. |
-| Latency cao, timeout dù có `LIMIT` | Partition lớn, nhiều tombstone, mức consistency không phù hợp hoặc paging/đọc nhiều trang. | Đo kích thước partition, trace/metrics, tối ưu data model và giới hạn phạm vi truy vấn. |
-| Kết quả thiếu hoặc không như kỳ vọng | Sai timestamp boundary, write/read consistency hoặc dữ liệu tại bảng đọc chưa đồng bộ. | Kiểm tra đường ghi, quy tắc denormalization, timezone và consistency. |
-| Trùng bean hoặc hành vi không xác định | Tồn tại đồng thời hai implementation của cùng fragment/method. | Chỉ giữ một `OrderSearchFragmentImpl` được chọn, cấu hình bean tường minh khi cần. |
+| `No property ... found` on repository startup | Spring Data tried deriving a query because it didn't detect the fragment implementation. | Check `extends OrderSearchFragment`, class name `OrderSearchFragmentImpl`, package scanning, and bean registration. |
+| `InvalidQueryException` on partition/clustering keys | Query lacks full partition key or uses conditions incompatible with clustering order. | Compare CQL against DDL; add/adjust read table if access pattern differs. |
+| Driver reads succeed but Template mapping fails | Entity/key mapping has mismatched names, column types, or converters. | Inspect `@Table`, `@PrimaryKeyClass`, `@PrimaryKeyColumn`, getters, and constructors. |
+| High latency or timeouts despite `LIMIT` | Large partitions, heavy tombstones, mismatched consistency, or multi-page scans. | Measure partition sizes, inspect traces/metrics, tune data model, and bound query scope. |
+| Missing or unexpected results | Wrong timestamp boundary, read/write consistency mismatch, or read-table sync lag. | Inspect write path, denormalization rules, timezones, and consistency levels. |
+| Duplicate bean or undefined behavior | Two implementations of the same fragment/method exist simultaneously. | Keep only one active `OrderSearchFragmentImpl`, configuring beans explicitly if needed. |
 
-## 10. Bài tập áp dụng
+## 10. Practice Exercises
 
-1. Triển khai phương thức `findRecent` bằng `CassandraOperations`, dùng bảng và entity của ví dụ. Thử dữ liệu từ nhiều tenant và nhiều trạng thái.
-2. Thay implementation bằng `CqlSession` với prepared statement và so sánh CQL phát ra, số hàng, thứ tự, kết quả DTO.
-3. Bổ sung `bucket_yyyymm` vào partition key để xử lý partition quá lớn. Mô tả cách API lấy các đơn gần đây qua nhiều bucket mà vẫn có giới hạn số request và số hàng.
-4. Thiết kế endpoint trả 50 kết quả mỗi lần và một cursor cho lần gọi sau. Giải thích vì sao dùng paging state phù hợp hơn kiểu “trang 1000” với offset tùy ý.
+1. Implement `findRecent` using `CassandraOperations`, using the example table and entity. Test with data across multiple tenants and statuses.
+2. Swap the implementation to `CqlSession` with a prepared statement and compare generated CQL, row counts, ordering, and DTO results.
+3. Add `bucket_yyyymm` to the partition key to avoid oversized partitions. Describe how an API fetches recent orders across multiple buckets while keeping request counts and row counts bounded.
+4. Design an endpoint returning 50 results per call and a cursor for subsequent calls. Explain why paging state fits better than a "page 1000" API with arbitrary offsets.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-**Repository fragment** cho phép mở rộng `CassandraRepository` theo từng nhóm hành vi mà không làm phình interface repository hoặc trộn chi tiết CQL vào service. Chọn `CassandraOperations` khi muốn tận dụng entity mapping và Query API; chọn `CqlSession` khi cần quyền kiểm soát CQL/driver chi tiết. Dù dùng cách nào, hiệu năng và độ đúng của truy vấn trước hết được quyết định bởi **partition key, clustering key, consistency, paging và cách tổ chức dữ liệu theo truy vấn**.
+**Repository fragments** let you extend `CassandraRepository` by cohesive behavior groups without bloating repository interfaces or leaking CQL details into services. Choose `CassandraOperations` when leveraging entity mapping and the Query API; choose `CqlSession` when fine-grained CQL or driver options are required. Either way, query correctness and performance are primarily governed by **partition keys, clustering keys, consistency, paging, and query-driven data modeling**.

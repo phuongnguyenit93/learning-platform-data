@@ -1,27 +1,27 @@
-# Thiết kế cache key, tên cache và tránh va chạm
+# Designing Cache Keys, Cache Names, and Avoiding Collisions
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **document ID nghiệp vụ**, **cache name**, **logical cache key** và **physical document ID** mà Couchbase dùng để lưu cache entry.
-2. Hiểu cách Spring Cache sinh key mặc định bằng `SimpleKeyGenerator`, khi nào dùng SpEL `key` hoặc `KeyGenerator` riêng.
-3. Đặt tên cache ổn định theo read model, loại giá trị và schema version; tránh các vùng cache không tương thích cùng dùng một tên.
-4. Tạo key phân biệt tenant, SKU, locale, currency, quyền và các chiều ảnh hưởng kết quả; phát hiện collision do dấu phân tách, canonicalization hoặc cách chuyển object sang String.
-5. Cấu hình prefix bằng `CouchbaseCacheConfiguration`, scope/collection bằng `CouchbaseClientFactory`, và tính cả giới hạn document ID theo **byte UTF-8**.
-6. Dùng cùng quy tắc key cho `@Cacheable`, `@CachePut`, `@CacheEvict` và `Cache.evict(key)` để invalidation không bỏ sót.
-7. Kiểm thử nhiều tenant, rolling deployment, cache stale, transaction, authorization và quan sát vận hành.
+1. Distinguish **business document ID**, **cache name**, **logical cache key**, and the **physical document ID** Couchbase uses to store a cache entry.
+2. Understand how Spring Cache generates default keys with `SimpleKeyGenerator`, and when to use SpEL `key` or a custom `KeyGenerator`.
+3. Name caches consistently by read model, value type, and schema version; avoid sharing a single cache name across incompatible regions.
+4. Construct keys distinguishing tenant, SKU, locale, currency, permissions, and other dimensions affecting output; detect collisions caused by delimiters, canonicalization, or `toString()`.
+5. Configure prefixes via `CouchbaseCacheConfiguration`, scopes/collections via `CouchbaseClientFactory`, and account for document ID limits in **UTF-8 bytes**.
+6. Apply the exact same key rules across `@Cacheable`, `@CachePut`, `@CacheEvict`, and `Cache.evict(key)` so invalidation never misses entries.
+7. Test multi-tenancy, rolling deployments, stale caches, transactions, authorization, and operational observability.
 
-**Ngữ cảnh:** Module `SPRING_DATA_COUCHBASE` xây dựng tầng truy cập Couchbase bằng Spring Data document mapping, repository, `CouchbaseTemplate` và SQL++. Người học cũng cần hiểu bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và reactive API. Trong chương **Bộ nhớ đệm**, một lỗi cache key có thể trả nhầm thông tin giữa hai tenant ngay cả khi truy vấn nguồn chính xác. Chủ đề này tập trung vào **danh tính của kết quả được cache**, không đánh đồng cache entry với document nguồn.
+**Context:** The `SPRING_DATA_COUCHBASE` module builds a Couchbase access layer using Spring Data document mapping, repositories, `CouchbaseTemplate`, and SQL++. Learners also cover buckets/scopes/collections, indexes, TTL, CAS, transactions, and reactive APIs. In the **Caching** chapter, a cache key bug can serve one tenant's data to another even when source queries are completely accurate. This topic focuses on the **identity of cached results**, without equating cache entries with source documents.
 
-> **Nguyên tắc cốt lõi:** Hai lời gọi được phép chia sẻ một key khi và chỉ khi chúng có thể nhận **cùng một giá trị và cùng quyền xem giá trị đó**. Khác tenant hoặc khác một thuộc tính ảnh hưởng kết quả thì cache identity cũng phải khác.
+> **Core principle:** Two calls may share a cache key if and only if they are entitled to receive the **exact same value and the same permission to view it**. Different tenants or different output-affecting attributes require distinct cache identities.
 
-## 1. Bốn loại định danh cần phân biệt
+## 1. Four Identifiers You Must Distinguish
 
-Giả sử ứng dụng có bucket `appdata`, scope `catalog`, collection `products` lưu sản phẩm của tenant `tenant-42` với SKU `P1001`. Một read model nhỏ `ProductCard` được cache trong scope `cache`, collection `entries`.
+Suppose an application has bucket `appdata`, scope `catalog`, and collection `products` storing products for tenant `tenant-42` with SKU `P1001`. A small read model `ProductCard` is cached in scope `cache`, collection `entries`.
 
 ```text
-Document nghiệp vụ:
+Business document:
   keyspace: appdata.catalog.products
   ID:       product::tenant-42::P1001
 
@@ -31,64 +31,64 @@ Spring Cache:
 
 Couchbase cache entry:
   keyspace: appdata.cache.entries
-  physical ID có thể là:
+  physical ID may be:
   prod:catalog:catalog.product-card.v2::v2.t.<...>.s.<...>
 ```
 
-| Thuật ngữ | Do đâu quyết định? | Vai trò |
+| Term | What Determines It? | Role |
 | --- | --- | --- |
-| Document ID nguồn | Thiết kế domain/persistence | Truy cập document bằng `findById` hoặc KV SDK |
-| Cache name | Kiến trúc read model, annotation | Phân vùng logic và chính sách cache |
-| Logical key | `SimpleKeyGenerator`, SpEL hoặc `KeyGenerator` | Xác định kết quả của một invocation |
-| Prefix và physical ID | `CouchbaseCacheConfiguration` + key converter | Phân biệt entry trong collection Couchbase |
-| Bucket, scope, collection | Cấu hình Couchbase client factory | Không gian lưu trữ vật lý, RBAC và TTL |
+| Source document ID | Domain/persistence design | Accessing documents via `findById` or KV SDK |
+| Cache name | Read model architecture, annotations | Logical partitioning and cache policy |
+| Logical key | `SimpleKeyGenerator`, SpEL, or `KeyGenerator` | Identifies the result of a specific invocation |
+| Prefix and physical ID | `CouchbaseCacheConfiguration` + key converter | Distinguishes entries inside the Couchbase collection |
+| Bucket, scope, collection | Couchbase client factory configuration | Physical storage space, RBAC, and TTL |
 
-Cache name không phải collection. `catalog.product-card.v2` có thể lưu entry ở collection `cache.entries` cùng một cache khác, nếu prefix tách chúng. `Cache.evict(key)` nhận **logical key** chứ không nhận document ID nguồn hoặc physical ID đã prefix.
+A cache name is not a collection. `catalog.product-card.v2` can store entries in `cache.entries` alongside another cache as long as prefixes keep them separate. `Cache.evict(key)` accepts a **logical key**, not the source document ID or a prefixed physical ID.
 
 ```mermaid
 flowchart TD
     A["Service call"] --> B["Spring Cache interceptor"]
     B --> C["Cache name"]
-    B --> D["Logical key theo input"]
+    B --> D["Logical key from input"]
     C --> E["CouchbaseCacheConfiguration"]
     D --> E
     E --> F["Prefix + key conversion"]
     F --> G["Couchbase cache collection"]
     G --> H{"Hit?"}
-    H -- "Có" --> I["Trả DTO đã lưu"]
-    H -- "Không" --> J["Chạy method + đọc nguồn"]
+    H -- "Yes" --> I["Return stored DTO"]
+    H -- "No" --> J["Execute method + read source"]
     J --> K["Repository / Template"]
-    J --> L["Put DTO có TTL"]
+    J --> L["Put DTO with TTL"]
     L --> G
 ```
 
-## 2. Collision khác stale cache ở đâu?
+## 2. How Does Collision Differ from a Stale Cache?
 
-**Collision** là hai lời gọi có ý nghĩa khác nhau nhưng bị gán cùng cache identity. **Stale** là entry đã đúng key nhưng giá trị của nó không còn mới so với dữ liệu nguồn.
+**Collision** occurs when two semantically different invocations are assigned the same cache identity. **Staleness** occurs when an entry has the right key, yet its value lags behind source data.
 
-| Hiện tượng | Ví dụ | Phải sửa gì? |
+| Phenomenon | Example | What Must Be Fixed? |
 | --- | --- | --- |
-| Collision giữa tenant | Cache key chỉ là SKU, tenant A/B cùng `P1` | Tenant phải có trong identity và được xác thực |
-| Collision do locale | Tên sản phẩm tiếng Việt và tiếng Anh cùng key | Thêm locale vào key hoặc tách cache |
-| Collision do currency | Giá VND và USD dùng cùng key | Thêm mã currency/price list |
-| Collision do schema | Method trả card và detail dùng cùng cache name + key | Cache name riêng theo loại read model |
-| Collision qua prefix | Hai cache dùng cùng collection nhưng prefix trùng | Prefix phân biệt cache name |
-| Collision qua hash | Hai String có `hashCode` bằng nhau | Không dùng `hashCode()` làm key duy nhất |
-| Stale đúng key | Giá nguồn đổi, cache vẫn còn TTL | Evict, TTL, versioning hoặc bỏ cache |
-| Race stale | Reader miss ghi bản cũ sau writer evict | Chiến lược consistency/invalidation bổ sung |
+| Cross-tenant collision | Key is only SKU; tenants A and B share `P1` | Tenant must be in identity and authorized |
+| Locale collision | Vietnamese and English product names share key | Add locale to key or split caches |
+| Currency collision | VND and USD prices share key | Add currency/price list code |
+| Schema collision | Methods returning card and detail share cache name + key | Separate cache names per read model |
+| Prefix collision | Two caches share a collection with overlapping prefixes | Distinct cache-name prefixes |
+| Hash collision | Two strings share the same `hashCode` | Never use `hashCode()` as sole key |
+| Key-matched staleness | Source price changes while cache TTL remains | Evict, shorten TTL, version, or skip cache |
+| Stale race | Miss writes old copy after writer evicts | Additional consistency/invalidation strategy |
 
-### 2.1. Va chạm do nối chuỗi không thoát ký tự
+### 2.1. Collisions from Unescaped String Concatenation
 
 ```text
 tenant = "a:b", sku = "P1"   -> "a:b:P1"
 tenant = "a",   sku = "b:P1" -> "a:b:P1"
 
-Hai cặp đầu vào khác nhau nhưng cùng key.
+Two distinct input pairs produce the same key.
 ```
 
-Nếu domain bảo đảm tenant ID và SKU không chứa dấu phân tách, phép nối `tenant + ":" + sku` có thể chấp nhận. Nếu không có bảo đảm đó, phải dùng encoding có ranh giới rõ, ví dụ Base64 URL-safe cho **từng** thành phần, hoặc length-prefix.
+If the domain guarantees tenant IDs and SKUs never contain the delimiter, `tenant + ":" + sku` may be acceptable. Without that guarantee, use unambiguous boundary encoding such as URL-safe Base64 per **individual** segment, or length-prefixing.
 
-### 2.2. Va chạm do hashCode
+### 2.2. Collisions from `hashCode`
 
 ```java
 String left = "FB";
@@ -98,12 +98,12 @@ System.out.println(left.equals(right));    // false
 System.out.println(left.hashCode() == right.hashCode()); // true
 ```
 
-`String.hashCode()` không bảo đảm ánh xạ duy nhất. Không dùng `key="#p0.hashCode()"`. Nếu cần digest để rút ngắn ID, dùng SHA-256 hoặc HMAC-SHA-256 với canonical input, phân tích rủi ro collision và bảo vệ dữ liệu nhạy cảm.
+`String.hashCode()` does not guarantee uniqueness. Never use `key="#p0.hashCode()"`. If you need a digest to shorten IDs, use SHA-256 or HMAC-SHA-256 over canonical input, evaluate collision risk, and protect sensitive identifiers.
 
-### 2.3. Va chạm ngữ nghĩa giữa hai method
+### 2.3. Semantic Collisions Between Two Methods
 
 ```java
-// KHÔNG NÊN: hai DTO khác schema cùng cache name và key.
+// NOT RECOMMENDED: two DTOs with different schemas sharing cache name and key.
 @Cacheable(cacheNames = "products", key = "#p0")
 public ProductCard card(String sku) { /* ... */ }
 
@@ -111,11 +111,11 @@ public ProductCard card(String sku) { /* ... */ }
 public ProductDetail detail(String sku) { /* ... */ }
 ```
 
-Khi một method đã put value, method còn lại có thể nhận nhầm kiểu hoặc dữ liệu không đủ trường. Vấn đề không được giải quyết bằng CAS của document nguồn. Tách cache name theo read model hoặc namespace/type một cách rõ ràng.
+Once one method populates a value, the other can receive the wrong type or missing fields. Source document CAS does not solve this. Separate cache names cleanly per read model or namespace/type.
 
-## 3. Quy tắc đặt tên cache
+## 3. Cache Naming Conventions
 
-Một format dễ quản lý là:
+A manageable format is:
 
 ```text
 <domain>.<read-model>.<version>
@@ -126,17 +126,17 @@ catalog.category-summary.v1
 pricing.public-quote.v4
 ```
 
-Cache name nên thể hiện **contract của value**. Đừng đặt theo controller method dễ đổi tên, cũng đừng tạo tên động cho mỗi user/request.
+Cache names should reflect the **value contract**. Do not name them after controller methods that are easy to rename, and never generate dynamic cache names per user or request.
 
-Các câu hỏi trước khi đặt tên:
+Questions to answer before naming:
 
-1. Value được serialize có cùng schema cho mọi caller không?
-2. Cache tồn tại giữa bao nhiêu ứng dụng/instance và deployment?
-3. Khi schema hoặc policy đổi, cách cô lập entry cũ như thế nào?
-4. Tên cache này chứa read model có TTL, bảo mật và invalidation nào?
-5. Có vùng cache khác chung collection có thể tạo cùng physical ID không?
+1. Does the serialized value share one schema across every caller?
+2. Across how many apps, instances, and deployments does this cache live?
+3. When the schema or policy changes, how are old entries isolated?
+4. Which TTL, security rules, and invalidation paths govern this read model?
+5. Could another cache sharing the same collection produce the same physical ID?
 
-Dùng constants để không viết sai tên:
+Use constants to avoid typos:
 
 ```java
 package com.example.catalog.cache;
@@ -153,36 +153,36 @@ public final class CacheNames {
 }
 ```
 
-Các giá trị `public static final String` này có thể dùng trong annotation và trong `CouchbaseCacheManager.withCacheConfiguration(…)`.
+These `public static final String` constants can be shared across annotations and `CouchbaseCacheManager.withCacheConfiguration(...)`.
 
-### 3.1. Cache name khác environment
+### 3.1. Environment-Specific Cache Names/Prefixes
 
-Nếu production và staging cùng dùng một cluster/keyspace thì một prefix như `prod:catalog:` có thể tránh trùng ID với `stg:catalog:`. Nhưng đây chỉ là namespace **kỹ thuật**, không phải hàng rào bảo mật. Với dữ liệu nhạy cảm, ưu tiên cô lập bằng bucket/collection, tài khoản và RBAC phù hợp.
+If production and staging share a cluster/keyspace, a prefix like `prod:catalog:` avoids colliding with `stg:catalog:`. However, this is purely a **technical** namespace, not a security boundary. For sensitive data, isolate via separate buckets/collections, accounts, and RBAC.
 
-### 3.2. Tại sao không tạo tên cache theo tenant?
+### 3.2. Why Not Create One Cache Name per Tenant?
 
 ```java
-// Thiết kế khó quản lý:
+// Hard-to-manage design:
 String cacheName = "productCards-" + tenantId;
 ```
 
-Cách này tạo tập cache name có thể tăng không giới hạn, phức tạp hóa TTL, metric, cấu hình và cleanup. Thông thường chọn một cache name cố định cho read model và đặt tenant trong **logical key**. Chỉ tách keyspace vật lý theo tenant khi kiến trúc isolation đã chủ động quyết định.
+This creates an unbounded set of cache names, complicating TTLs, metrics, configuration, and cleanup. Normally, pick one fixed cache name per read model and put the tenant inside the **logical key**. Only isolate physical keyspaces per tenant when your architecture explicitly requires tenant-level physical separation.
 
-### 3.3. Version theo schema
+### 3.3. Versioning by Schema
 
-Ví dụ `ProductCardV1(String sku, String title)` khác `ProductCardV2(String sku, String title, long priceCents)`. Nếu hai version cùng cache name/key, reader mới có thể nhận payload cũ thiếu giá hoặc lỗi deserialize. Dùng `catalog.product-card.v1` và `catalog.product-card.v2` để tránh payload conflict khi rolling deployment.
+For instance, `ProductCardV1(String sku, String title)` differs from `ProductCardV2(String sku, String title, long priceCents)`. If both versions share a cache name and key, new readers may receive old payloads lacking the price or fail deserialization. Use `catalog.product-card.v1` and `catalog.product-card.v2` to prevent payload conflicts during rolling deployments.
 
-## 4. SimpleKeyGenerator mặc định của Spring
+## 4. Spring's Default `SimpleKeyGenerator`
 
-Nếu annotation không chỉ định `key` hay `keyGenerator`, Spring Cache dùng `SimpleKeyGenerator`.
+When an annotation specifies neither `key` nor `keyGenerator`, Spring Cache uses `SimpleKeyGenerator`.
 
-| Tham số | Logical key được tạo |
+| Parameters | Generated Logical Key |
 | --- | --- |
-| Không có | `SimpleKey.EMPTY` |
-| Một tham số | Chính tham số đó |
-| Nhiều tham số | `SimpleKey` bao gồm các tham số |
+| None | `SimpleKey.EMPTY` |
+| One parameter | That parameter itself |
+| Multiple parameters | A `SimpleKey` containing the parameters |
 
-Ví dụ:
+Example:
 
 ```java
 @Cacheable(cacheNames = CacheNames.PRODUCT_CARD)
@@ -191,28 +191,28 @@ public ProductCard getCard(String tenantId, String sku) {
 }
 ```
 
-Logical key mặc định chứa cả tenant và SKU trong một `SimpleKey`. Nó là object Java có ngữ nghĩa equals/hashCode; Couchbase-backed cache còn phải chuyển object đó thành String/bytes để lưu ID vật lý.
+The default logical key wraps both tenant and SKU inside a `SimpleKey`. It is a Java object with `equals`/`hashCode` semantics; a Couchbase-backed cache still has to convert that object into a String/bytes to form a physical ID.
 
-**Chú ý:** `SimpleKeyGenerator` hiện đại không chỉ lấy tổng hash của các tham số. Tuy nhiên, custom key object, mutable input và converter tùy ý có thể làm mất tính ổn định.
+**Note:** Modern `SimpleKeyGenerator` does not simply sum parameter hashes. Nonetheless, custom key objects, mutable inputs, and arbitrary converters can break stability.
 
-### 4.1. Khi default key có thể sai?
+### 4.1. When Can the Default Key Go Wrong?
 
-- Method lấy tenant từ security context, trong khi tham số chỉ có SKU → cache không phân biệt tenant.
-- Method có tham số `traceId`, `requestId` không ảnh hưởng result → key bị phân mảnh, hit rate thấp.
-- Tham số phức tạp/mutable có `equals/hashCode` không ổn định.
-- Method dùng chung cache name với một method khác có cùng input nhưng trả kiểu khác.
-- Có thêm currency, locale, permission hoặc feature flag ảnh hưởng result nhưng không có trong tham số.
-- Provider chuyển một key object sang String bằng custom converter không nhất quán giữa các phiên bản.
+- The method reads the tenant from a security context while only accepting SKU as an argument → cache fails to isolate tenants.
+- The method accepts `traceId` or `requestId` that do not affect the result → fragmented keys and low hit rates.
+- Complex/mutable parameters have unstable `equals`/`hashCode`.
+- Two methods share a cache name with identical inputs yet return different types.
+- Currency, locale, permissions, or feature flags affect the output without being parameters.
+- The provider converts a key object to String via a custom converter that changes across versions.
 
-### 4.2. Không coi toString là serialization ổn định
+### 4.2. Never Treat `toString` as Stable Serialization
 
-`someObject.toString()` có thể chứa tên class, identity hash code, thứ tự field hoặc representation bị thay đổi khi deploy. Không dùng nó như ID bền vững trong một distributed cache trừ khi domain contract đã kiểm thử và ổn định.
+`someObject.toString()` may include class names, identity hash codes, field ordering, or representations that shift across releases. Never rely on it as a durable distributed cache ID unless a tested domain contract guarantees stability.
 
-Nếu dùng custom converter của `CouchbaseCacheConfiguration`, phải bảo đảm không có hai key Java khác nhau cùng được chuyển thành một physical String; kiểm thử việc conversion giống nhau ở mọi instance và qua nhiều lần deploy.
+If using a custom converter on `CouchbaseCacheConfiguration`, ensure two distinct Java keys never map to the same physical String, and test identical conversion across all instances and deployments.
 
-## 5. SpEL key: đơn giản, tường minh, có giới hạn
+## 5. SpEL Keys: Simple, Explicit, with Limits
 
-Các annotation hỗ trợ SpEL để xác định key:
+Annotations support SpEL for defining keys:
 
 ```java
 @Cacheable(cacheNames = CacheNames.PRODUCT_CARD,
@@ -222,56 +222,56 @@ public ProductCard getCard(String tenantId, String sku) {
 }
 ```
 
-Đây chỉ là ví dụ với **đầu vào đã được validate không có dấu phân tách**. Nếu tenant/SKU có thể chứa `:`, ví dụ này có collision phần 2.
+This applies only to **inputs validated to contain no delimiters**. If tenant or SKU can contain `:`, this suffers from the Section 2 collision.
 
-Spring hỗ trợ:
+Spring supports:
 
 ```text
-#p0, #a0, #root.args[0]  → tham số thứ nhất
-#p1, #a1, #root.args[1]  → tham số thứ hai
-#tenantId, #sku           → tên tham số khi metadata sẵn có
-#root.methodName          → tên method
-#root.targetClass         → class được proxy
+#p0, #a0, #root.args[0]  → first parameter
+#p1, #a1, #root.args[1]  → second parameter
+#tenantId, #sku           → parameter names when metadata is available
+#root.methodName          → method name
+#root.targetClass         → proxied target class
 ```
 
-`#p0`/`#p1` không phụ thuộc vào việc compiler có giữ parameter names; tên `#tenantId` có thể cần metadata từ `-parameters` hoặc cấu hình tương ứng.
+`#p0`/`#p1` do not depend on whether the compiler preserves Java parameter names; `#tenantId` may require `-parameters` metadata or framework configuration.
 
-Không đặt đồng thời `key` và `keyGenerator` trên cùng annotation: chúng là hai cách chỉ định loại trừ nhau.
+Never specify both `key` and `keyGenerator` on the same annotation: they are mutually exclusive.
 
-### 5.1. Chọn đúng những chiều ảnh hưởng kết quả
+### 5.1. Selecting Every Dimension That Affects Output
 
-| Dữ liệu | Nếu ảnh hưởng result | Quyết định key |
+| Data | If It Affects Output | Key Decision |
 | --- | --- | --- |
-| Tenant đã xác thực | Giá/danh mục/quyền khác | Luôn phân biệt tenant |
-| SKU | Định danh sản phẩm | Bắt buộc |
-| Currency/price list | Giá trị tiền khác | Có |
-| Locale | Tên và định dạng khác | Có |
-| Permission/visibility | Trường trả về khác | Tách read model/cache hoặc chiều quyền |
-| Time bucket | Giá/quota theo ngày | Key theo bucket đã định nghĩa rõ timezone |
-| Filter/sort/page | Danh sách khác nội dung hoặc thứ tự | Mã hóa đủ điều kiện, sort, page/cursor |
-| Feature flag/schema version | Format hay logic tính khác | Có hoặc tách cache name |
-| Request ID / trace ID | Chỉ phục vụ tracing | Thường không |
-| Input chứa PII/secret | Có ảnh hưởng result | Dùng định danh an toàn; không log/raw key |
+| Authenticated tenant | Different prices/catalogs/rights | Always isolate by tenant |
+| SKU | Product identifier | Mandatory |
+| Currency/price list | Different monetary amounts | Yes |
+| Locale | Different names and formatting | Yes |
+| Permissions/visibility | Different exposed fields | Separate read models/caches or add role dimension |
+| Time bucket | Daily pricing/quotas | Key by bucket with explicit timezone |
+| Filter/sort/page | Different list contents or ordering | Encode all filters, sort, page/cursor |
+| Feature flag/schema version | Different formatting or logic | Include or separate cache names |
+| Request ID / trace ID | Tracing only | Normally exclude |
+| Input containing PII/secrets | Affects output | Use safe identifiers; never log/expose raw keys |
 
-Nếu một method có `locale` nhưng luôn trả cùng một mã số bất kể ngôn ngữ, locale có thể không cần trong key. Ngược lại, nếu tên hiển thị thay đổi theo locale thì phải đưa vào key.
+If a method accepts `locale` yet always returns the same numeric code regardless of language, `locale` may be omitted from the key. Conversely, if display names vary by locale, it must be included.
 
-### 5.2. condition/unless không chữa thiếu key
+### 5.2. `condition` and `unless` Do Not Fix a Missing Key Dimension
 
-`@Cacheable(condition=…)` quyết định dùng cache trước method, `unless=…` quyết định có put kết quả sau method. Chúng không tự thêm tenant/currency vào key. Một key sai vẫn sai dù `unless="#result == null"` đã đúng.
+`@Cacheable(condition=...)` decides whether to use caching before the method runs; `unless=...` decides whether to store the result afterward. Neither adds tenant or currency to the key. A broken key stays broken even with `unless="#result == null"`.
 
-## 6. KeyGenerator có ranh giới rõ ràng
+## 6. A `KeyGenerator` with Unambiguous Boundaries
 
-Với hệ thống nhiều service dùng chung key, nên tạo một utility encode thành phần và một `KeyGenerator` bean. Mục tiêu: đầu vào khác nhau về mặt danh tính không thể có cùng key do phép nối mơ hồ.
+When multiple services share keys, create a segment-encoding utility and a `KeyGenerator` bean. Goal: distinct logical identities can never collapse into the same key through ambiguous concatenation.
 
-### 6.1. Chọn format logical key
+### 6.1. Choosing a Logical Key Format
 
 ```text
 v2.t.<base64url(tenant UTF-8)>.s.<base64url(sku UTF-8)>
 ```
 
-Base64 URL-safe không padding chỉ dùng chữ/số/`-`/`_`, **không có dấu chấm**. Vì vậy dùng dấu chấm làm ranh giới tách các segment sẽ không nhập nhằng. Đây là encoding, **không phải mã hóa bảo mật**: ai có key có thể decode lại tenant/SKU.
+Unpadded URL-safe Base64 uses only letters, digits, `-`, and `_`—**never a period**. Using `.` as the segment separator guarantees unambiguous boundaries. Note that this is encoding, **not encryption**: anyone with the key can decode tenant and SKU.
 
-### 6.2. Utility duy nhất cho tất cả cách truy cập
+### 6.2. A Single Utility Across All Access Paths
 
 ```java
 package com.example.catalog.cache;
@@ -291,7 +291,7 @@ public final class ProductCacheKeys {
     private static String encode(String component) {
         if (component == null || component.isBlank()) {
             throw new IllegalArgumentException(
-                    "Cache key component không được rỗng");
+                    "Cache key component must not be blank");
         }
         return Base64.getUrlEncoder()
                 .withoutPadding()
@@ -301,9 +301,9 @@ public final class ProductCacheKeys {
 }
 ```
 
-Với đầu vào là các Java String hợp lệ, cách tạo key này tách rõ mỗi thành phần. Nó **không** tự hiểu SKU `P1001` và `p1001` có giống nhau không; canonicalization là quy tắc nghiệp vụ riêng ở phần 9.
+For valid Java String inputs, this clearly separates every segment. It does **not** automatically know whether `P1001` and `p1001` are equivalent; canonicalization is a separate business rule covered in Section 9.
 
-### 6.3. Đăng ký bean KeyGenerator
+### 6.3. Registering the `KeyGenerator` Bean
 
 ```java
 package com.example.catalog.cache;
@@ -322,7 +322,7 @@ public class ProductCacheKeyConfiguration {
                     || !(args[0] instanceof String tenant)
                     || !(args[1] instanceof String sku)) {
                 throw new IllegalArgumentException(
-                        "Hai tham số đầu phải là tenantId và sku");
+                        "First two parameters must be tenantId and sku");
             }
             return ProductCacheKeys.forProduct(tenant, sku);
         };
@@ -330,11 +330,11 @@ public class ProductCacheKeyConfiguration {
 }
 ```
 
-**Hợp đồng:** Mọi method dùng generator này có hai tham số đầu lần lượt là `tenantId` và `sku`. Nếu method `changePrice(tenantId,sku,newPrice)` có tham số thứ ba để ghi, nó không được đưa vào key sản phẩm.
+**Contract:** Every method using this generator takes `tenantId` and `sku` as its first two arguments. When `changePrice(tenantId, sku, newPrice)` takes a third argument for writing, it is excluded from the product key.
 
-Đừng dùng generator này cho query theo `(tenantId, sku, locale, currency)` nếu locale/currency làm thay đổi DTO. Khi đó cần generator nhận đủ chiều hoặc cache name riêng.
+Do not reuse this generator for queries parameterized by `(tenantId, sku, locale, currency)` if locale or currency alters the DTO. Use a generator capturing all dimensions or a separate cache name.
 
-### 6.4. Dùng cùng key cho đọc, làm mới và xóa
+### 6.4. Using the Same Key for Read, Refresh, and Evict
 
 ```java
 import org.springframework.cache.annotation.Cacheable;
@@ -360,13 +360,13 @@ public ProductCard refreshCard(String tenantId, String sku) {
     keyGenerator = "productCacheKey")
 public void changePrice(String tenantId, String sku,
                         long newPriceCents) {
-    // Kiểm tra quyền, đọc entity có CAS, cập nhật source.
+    // Check permissions, load entity with CAS, update source.
 }
 ```
 
-Các method trên là các **mẫu method nằm trong Spring service** đã inject repository và khai báo helper `loadProductCardFromSource`. Cần gọi chúng qua Spring proxy. `@Cacheable` có thể bỏ qua body khi hit; `@CachePut` luôn chạy body; `@CacheEvict` mặc định thực hiện sau khi method hoàn thành bình thường.
+These are **method templates inside a Spring service** with an injected repository and a `loadProductCardFromSource` helper. Call them through the Spring proxy. `@Cacheable` skips the body on hits; `@CachePut` always runs the body; `@CacheEvict` defaults to running after normal method completion.
 
-### 6.5. Evict thủ công phải gọi utility, không dùng ID nguồn
+### 6.5. Manual Eviction Must Call the Utility, Not the Source ID
 
 ```java
 import org.springframework.cache.Cache;
@@ -378,20 +378,20 @@ public void invalidate(CacheManager manager,
     Cache cache = manager.getCache(CacheNames.PRODUCT_CARD);
     if (cache == null) {
         throw new IllegalStateException(
-                "Cache chưa được cấu hình");
+                "Cache is not configured");
     }
 
     cache.evict(ProductCacheKeys.forProduct(tenantId, sku));
 }
 ```
 
-`Cache.evict(key)` **không tự gọi KeyGenerator của annotation**. Nếu truyền `"P1001"`, `"product::tenant-42::P1001"` hoặc physical ID đã prefix, nó không khớp logical key của reader.
+`Cache.evict(key)` **does not automatically invoke the annotation's `KeyGenerator`**. Passing `"P1001"`, `"product::tenant-42::P1001"`, or a prefixed physical ID will fail to match the reader's logical key.
 
-## 7. Tiền tố cache key trong CouchbaseCacheConfiguration
+## 7. Cache Key Prefixes in `CouchbaseCacheConfiguration`
 
-Couchbase-backed Spring Cache cần chuyển logical key thành physical document ID. `CouchbaseCacheConfiguration` có `prefixCacheNameWith(String)` và `computePrefixWith(CacheKeyPrefix)` để tạo tiền tố.
+A Couchbase-backed Spring Cache converts logical keys into physical document IDs. `CouchbaseCacheConfiguration` offers `prefixCacheNameWith(String)` and `computePrefixWith(CacheKeyPrefix)` for prefix customization.
 
-Ví dụ dùng cache entries trong bucket `appdata`, scope `cache`, collection `entries`, khác với source ở `appdata.catalog.products`:
+Example storing cache entries in bucket `appdata`, scope `cache`, collection `entries`, separate from source documents in `appdata.catalog.products`:
 
 ```java
 package com.example.catalog.cache;
@@ -432,31 +432,31 @@ public class CacheBackendConfiguration {
 }
 ```
 
-Đây là **một cấu hình thủ công** thay vì bean do Spring Boot auto-configure. Không tạo thêm một `CacheManager` trùng mà không xác định cách Spring chọn bean. `withScope("cache")` chỉ chọn scope trong bucket của factory, không đổi bucket. Scope/collection phải tồn tại và account phải có RBAC phù hợp.
+This is a **manual configuration** instead of a Spring Boot auto-configured bean. Never register a duplicate `CacheManager` without verifying bean selection. `withScope("cache")` selects the scope inside the factory's bucket without changing the bucket. The scope/collection must pre-exist and the account must hold appropriate RBAC privileges.
 
-### 7.1. Prefix mặc định gồm cache name
+### 7.1. Default Prefixes Include the Cache Name
 
-Theo `CacheKeyPrefix.simple()`, prefix mặc định có dạng:
+Under `CacheKeyPrefix.simple()`, the default prefix has the form:
 
 ```text
 <cacheName>::
 ```
 
-Khi dùng `prefixCacheNameWith("prod:catalog:")`, prefix có dạng:
+With `prefixCacheNameWith("prod:catalog:")`, the prefix becomes:
 
 ```text
 prod:catalog:catalog.product-card.v2::
 ```
 
-Và physical key dự kiến:
+And the expected physical key becomes:
 
 ```text
 prod:catalog:catalog.product-card.v2::v2.t.<...>.s.<...>
 ```
 
-Format minh họa phụ thuộc phiên bản/cách chuyển key của provider. Caller dùng `Cache.get/put/evict` phải truyền **logical key**, không tự thêm prefix.
+Exact formatting depends on provider version and key conversion. Callers of `Cache.get/put/evict` must pass the **logical key** without prepending prefixes manually.
 
-### 7.2. computePrefixWith cho policy tùy biến
+### 7.2. `computePrefixWith` for Custom Policies
 
 ```java
 var config = CouchbaseCacheConfiguration.defaultCacheConfig()
@@ -465,20 +465,20 @@ var config = CouchbaseCacheConfiguration.defaultCacheConfig()
                 cacheName -> "prod:catalog:" + cacheName + "::");
 ```
 
-`computePrefixWith` nhận cache name và trả prefix. Nó không biết tenant/SKU của invocation, vì vậy tenant thuộc logical key. Nếu hai cache khác nhau ở cùng collection mà prefix cố tình bỏ cache name, nguy cơ physical collision tăng lên.
+`computePrefixWith` receives the cache name and returns the prefix. It knows nothing about invocation tenant/SKU, so the tenant belongs in the logical key. If two caches share a collection and a custom prefix omits the cache name, physical collision risk rises.
 
-### 7.3. Tách collection và prefix là hai cơ chế khác nhau
+### 7.3. Separating Collections and Prefixes Are Different Mechanisms
 
-- `collection("entries")` chọn collection vật lý của cache trong scope được cấu hình.
-- `prefixCacheNameWith(…)` quyết định namespace trong **document ID của collection đó**.
-- `cacheNames` xác định loại read model logic.
-- `KeyGenerator` quyết định danh tính invocation bên trong cache name.
+- `collection("entries")` selects the physical cache collection inside the configured scope.
+- `prefixCacheNameWith(...)` controls the namespace inside **that collection's document IDs**.
+- `cacheNames` identifies the logical read model type.
+- `KeyGenerator` identifies the invocation within that cache name.
 
-Các lớp này bổ sung cho nhau. Tách collection không làm hai tenant của cùng cache tự có key khác; prefix không thay RBAC của collection.
+These layers complement one another. Separating collections does not automatically separate two tenants within the same cache; prefixes do not replace collection-level RBAC.
 
-## 8. Chọn key theo tenant, locale, currency và quyền
+## 8. Designing Keys for Tenant, Locale, Currency, and Permissions
 
-Một sản phẩm có thể có nhiều bản hiển thị tùy tenant, ngôn ngữ, đơn vị tiền và role. Không có một tập tham số key cố định cho mọi domain.
+One product may have multiple representations depending on tenant, language, currency, and role. No single parameter tuple fits every domain.
 
 ```text
 getCard(tenant, sku)
@@ -488,71 +488,71 @@ getStockView(tenant, sku, warehouse)
 getPage(tenant, filter, sort, page, size)
 ```
 
-### 8.1. Tenant phải đến từ security context
+### 8.1. Tenants Must Come from the Security Context
 
-Nếu controller nhận `tenantId` do client gửi rồi gọi method cache mà không xác thực, người dùng có thể tra trúng key của tenant khác. `@Cacheable` có thể trả từ cache **mà không chạy body**, nên kiểm tra tenant chỉ nằm trong method body là không đủ.
+If a controller accepts a client-supplied `tenantId` and calls a cached method without verifying ownership, users can hit another tenant's keys. `@Cacheable` can return from the cache **without executing the method body**, so checking the tenant solely inside the body is insufficient.
 
 ```mermaid
 flowchart LR
     A["Caller"] --> B["Security guard"]
-    B --> C{"Tenant và quyền hợp lệ?"}
-    C -- "Không" --> D["401/403"]
-    C -- "Có" --> E["Bean @Cacheable"]
-    E --> F["Key từ tenant đã xác thực"]
+    B --> C{"Valid tenant and permissions?"}
+    C -- "No" --> D["401/403"]
+    C -- "Yes" --> E["@Cacheable bean"]
+    E --> F["Key from authenticated tenant"]
     F --> G["Couchbase cache"]
 ```
 
-### 8.2. Cùng tenant có thể khác quyền
+### 8.2. Users Within the Same Tenant Can Have Different Permissions
 
-Nếu nhân viên nội bộ được xem giá nhập còn khách chỉ được xem giá bán, không dùng chung `ProductCard` chứa dữ liệu nội bộ dưới một cache name public. Tách read model/cache name hoặc thêm security scope cần thiết vào identity, nhưng trong mọi trường hợp vẫn **xác thực trước cache hit**.
+If internal staff see cost prices while customers only see retail prices, do not share a `ProductCard` containing internal fields under a public cache name. Separate read models/cache names or include the required security scope in the identity—while always **authenticating/authorizing before cache hits**.
 
-### 8.3. Các list query cần key đầy đủ
+### 8.3. List Queries Require Complete Keys
 
-Một danh sách sản phẩm theo filter/sort/page khác với single SKU lookup. Key phải chứa đủ:
+A filtered, sorted, paginated product list differs from a single-SKU lookup. Its key must capture:
 
-- Filter values, điều kiện tenant/visibility và rule version.
-- Sort field, direction và tie-breaker nếu ảnh hưởng thứ tự.
-- Page number/size hoặc cursor.
-- Locale/currency khi hiển thị khác.
+- Filter values, tenant/visibility constraints, and rule versions.
+- Sort field, direction, and tie-breakers if order is affected.
+- Page number/size or cursor.
+- Locale/currency when presentation varies.
 - Schema/read model version.
 
-Nếu filter là một **set**, có thể sort/canonicalize để không tạo nhiều key tương đương vì thứ tự truyền tham số. Nếu thứ tự filter thực sự có nghĩa, phải giữ nó. Không cache một danh sách unbounded rồi trả nhầm page/cursor chỉ vì key chỉ có tenant.
+If filters form a **set**, sort/canonicalize them so parameter ordering does not fragment keys. If filter order is semantically significant, preserve it. Never cache an unbounded list or serve the wrong page/cursor because the key only included the tenant.
 
-## 9. Canonicalization: hai input nào được coi là tương đương?
+## 9. Canonicalization: Which Two Inputs Are Considered Equivalent?
 
-Encoding không hiểu quy tắc nghiệp vụ. Hai String khác byte có thể đại diện cùng một mã theo business rule hoặc là hai mã hoàn toàn khác nhau.
+Encoding does not understand business rules. Two bytewise-different strings might denote the same code by business rule, or completely different codes.
 
-Các câu hỏi cần quyết định **trước** khi xây key:
+Questions to settle **before** constructing keys:
 
-1. SKU có phân biệt hoa/thường không?
-2. Dấu cách đầu/cuối có hợp lệ hay cần loại bỏ?
-3. Hai chuỗi Unicode tương đương về mặt hiển thị có được coi là cùng identifier không?
-4. Currency đã chuẩn ISO 4217 uppercase chưa?
-5. Locale đã được chuyển về `Locale.toLanguageTag()` chưa?
-6. Filter set có được sắp thứ tự canonical hay thứ tự có nghĩa?
-7. Đối với ngày/giờ, có timezone và độ chính xác cố định không?
-8. Giá trị null, rỗng và default có thực sự tương đương theo nghiệp vụ không?
+1. Are SKUs case-sensitive?
+2. Is leading/trailing whitespace valid or should it be trimmed?
+3. Are two visually equivalent Unicode strings treated as the same identifier?
+4. Are currencies normalized to uppercase ISO 4217?
+5. Are locales normalized via `Locale.toLanguageTag()`?
+6. Are filter sets canonically sorted, or is input order meaningful?
+7. For dates/times, are timezones and precision fixed?
+8. Are null, empty, and default values genuinely equivalent in business semantics?
 
-### 9.1. Chuẩn hóa có chủ đích, không tự ép mọi thứ về chữ thường
+### 9.1. Normalize Intentionally, Never Force Lowercase/Uppercase Blindly
 
-Nếu domain định nghĩa SKU không phân biệt chữ hoa:
+If the domain defines SKUs as case-insensitive:
 
 ```java
 import java.util.Locale;
 
 public static String canonicalSku(String sku) {
     if (sku == null || sku.isBlank()) {
-        throw new IllegalArgumentException("SKU rỗng");
+        throw new IllegalArgumentException("SKU is blank");
     }
     return sku.trim().toUpperCase(Locale.ROOT);
 }
 ```
 
-Sau đó truyền SKU canonical vào `ProductCacheKeys.forProduct(…)`. Nhưng nếu SKU phân biệt hoa/thường, `p1001` và `P1001` phải là hai key khác nhau; ép uppercase sẽ **tạo collision**.
+Then pass the canonical SKU into `ProductCacheKeys.forProduct(...)`. However, if SKUs are case-sensitive, `p1001` and `P1001` must yield distinct keys; forcing uppercase would **cause a collision**.
 
-Unicode normalization cũng phải là quyết định của domain. Ví dụ `Normalizer.normalize(text, Normalizer.Form.NFC)` phù hợp với một số identifier có quy tắc Unicode rõ, nhưng không được làm biến đổi tùy tiện các ID mà database xem là riêng biệt.
+Unicode normalization is likewise a domain decision. For example, `Normalizer.normalize(text, Normalizer.Form.NFC)` suits identifiers with defined Unicode rules, but must not arbitrarily transform IDs that the database treats as distinct.
 
-### 9.2. Currency và locale
+### 9.2. Currency and Locale
 
 ```java
 import java.util.Currency;
@@ -566,11 +566,11 @@ String localeTag =
         Locale.forLanguageTag("vi-VN").toLanguageTag();
 ```
 
-Một method trả `ProductCard` gồm tên dịch và giá chuyển đổi cần key chứa hai thành phần này nếu result thực sự thay đổi. Trong luồng thanh toán, giá cached không được dùng thay dữ liệu nguồn được kiểm tra bằng CAS/transaction.
+A method returning `ProductCard` with translated names and converted prices needs both dimensions in its key whenever output varies. In checkout flows, cached prices must never substitute for source data verified with CAS/transactions.
 
-### 9.3. Tách identity khỏi representation
+### 9.3. Separating Identity from Representation
 
-Có thể có hai DTO trình bày khác nhau nhưng cùng source document:
+Multiple display DTOs can originate from the same source document:
 
 ```text
 ProductDocument (source) -> ProductCardViVn
@@ -578,29 +578,29 @@ ProductDocument (source) -> ProductCardViVn
                          -> InternalCostView
 ```
 
-Khi representation khác nghĩa, một trong hai cách:
+When representations differ semantically, choose one of two designs:
 
-- Dùng cache name tách biệt, ví dụ `catalog.product-card-i18n.v2` và `catalog.internal-cost.v1`.
-- Dùng cùng read model nhưng key chứa locale/visibility đủ để phân biệt.
+- Use separate cache names, e.g., `catalog.product-card-i18n.v2` and `catalog.internal-cost.v1`.
+- Use one read model whose key includes locale/visibility to keep entries distinct.
 
-Với dữ liệu phân quyền, tách cache name/read model thường dễ audit hơn một key rất phức tạp chứa mọi role.
+For authorization-sensitive data, separate cache names/read models are usually far easier to audit than an overly complex key encoding every role.
 
-## 10. Giới hạn key theo UTF-8 bytes, không phải độ dài Java String
+## 10. Key Size Limits in UTF-8 Bytes, Not Java String Length
 
-Couchbase document ID có giới hạn kích thước theo byte UTF-8. Tài liệu Couchbase Java SDK hiện hành nêu mức **246 byte** cho document ID. Cần đối chiếu phiên bản Server/SDK cụ thể khi triển khai.
+Couchbase document IDs have a maximum size measured in UTF-8 bytes. Current Couchbase Java SDK documentation specifies **246 bytes** for document IDs. Verify against your specific Server/SDK version before deploying.
 
-Khi dùng cache provider, physical ID gồm:
+With a cache provider, the physical ID consists of:
 
 ```text
 <environment/domain prefix>
 + <cache name>
 + "::"
-+ <logical key đã convert>
++ <converted logical key>
 ```
 
-Nếu utility tạo logical key dài 200 byte nhưng prefix/cache name chiếm 60 byte, physical ID có thể vượt giới hạn. Unicode cũng có thể dùng nhiều byte cho một ký tự; `String.length()` đo UTF-16 code units, không đo UTF-8 bytes.
+If your utility emits a 200-byte logical key while the prefix and cache name take 60 bytes, the physical ID exceeds the limit. Unicode characters can also occupy multiple bytes each; `String.length()` counts UTF-16 code units, not UTF-8 bytes.
 
-### 10.1. Kiểm tra kích thước physical ID dự kiến
+### 10.1. Checking Estimated Physical ID Size
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -617,18 +617,18 @@ int bytes = physicalIdEstimate
 
 if (bytes > 246) {
     throw new IllegalArgumentException(
-            "Cache key vượt giới hạn UTF-8: " + bytes);
+            "Cache key exceeds UTF-8 limit: " + bytes);
 }
 ```
 
-Đoạn code này kiểm tra một **ước tính theo prefix đang cấu hình**, không phải lấy physical ID trực tiếp từ implementation. Nếu thay `computePrefixWith`, conversion service hoặc naming strategy, cập nhật test. Nên có test thực tế với cache provider cho các key dài và Unicode.
+This checks an **estimate using the configured prefix**, rather than reading the internal physical ID directly from the provider. Update tests if you change `computePrefixWith`, conversion services, or naming strategies. Test long and Unicode keys directly against the real cache provider.
 
-### 10.2. Nếu key có thể dài, xử lý bằng digest có version
+### 10.2. Handling Potentially Long Keys with Versioned Digests
 
-Với tìm kiếm theo filter nhiều trường, query string dài hoặc tập ID lớn, có thể canonicalize các điều kiện rồi tạo digest ổn định:
+For multi-field search filters, long query strings, or large ID lists, canonicalize the criteria and compute a stable digest:
 
 ```text
-Input canonical:
+Canonical input:
   tenant=tenant-42
   filter=...
   sort=...
@@ -639,7 +639,7 @@ Logical key:
   v3.sha256.<base64url(SHA256(canonical-input))>
 ```
 
-Một đoạn Java minh họa:
+Java example:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -660,80 +660,80 @@ public static String sha256Key(String canonicalInput) {
                         .encodeToString(digest);
     } catch (NoSuchAlgorithmException e) {
         throw new IllegalStateException(
-                "Runtime không hỗ trợ SHA-256", e);
+                "Runtime does not support SHA-256", e);
     }
 }
 ```
 
-**Cảnh báo:** Hàm băm không tự tạo canonical input. Nếu input ghép bằng dấu phân tách mơ hồ, hai bộ tham số vẫn có thể tạo cùng canonical string rồi cùng digest. Hãy encode từng trường, dùng length-prefix hoặc serialization canonical có schema xác định.
+**Warning:** Hashing does not make raw inputs canonical. If inputs are joined with an ambiguous delimiter, two parameter sets can produce the same canonical string and thus the same digest. Encode individual fields, use length prefixes, or serialize canonically with a strict schema.
 
-SHA-256 có rủi ro collision cực nhỏ nhưng không phải phép ánh xạ tuyệt đối một-một; đánh giá hậu quả nếu xảy ra và cơ chế đối soát khi nghiệp vụ rất nhạy cảm. Không thay bằng `String.hashCode()`.
+SHA-256 carries an infinitesimally small collision probability rather than mathematical bijection; assess impact and reconciliation needs for highly sensitive domains. Never substitute `String.hashCode()`.
 
-### 10.3. Bảo mật của key: Base64 và SHA-256 không phải encryption
+### 10.3. Key Security: Base64 and SHA-256 Are Not Encryption
 
-- Base64 URL-safe có thể decode. Không coi nó là nơi che giấu email, số điện thoại, token, mật khẩu.
-- SHA-256 trần vẫn có thể bị dò lại nếu đầu vào có không gian nhỏ/đoán được.
-- Khi muốn key ổn định mà khó tiết lộ định danh nhạy cảm, cân nhắc HMAC-SHA-256 với secret được quản lý phù hợp và chiến lược rotation.
-- Hash/HMAC **không thay thế authentication, authorization hoặc RBAC** trước cache hit.
-- Đừng đưa raw cache key vào metric label: nó gây cardinality cao và có thể làm lộ dữ liệu. Log cache name, operation, nhóm lỗi và request ID an toàn thay vì value/key riêng tư.
+- URL-safe Base64 is trivially decoded. Never rely on it to hide emails, phone numbers, tokens, or passwords.
+- Unsalted SHA-256 can be brute-forced if the input domain is small or predictable.
+- When you need stable keys that obscure sensitive identifiers, consider HMAC-SHA-256 with managed secrets and a rotation plan.
+- Hashing/HMAC **never replaces authentication, authorization, or RBAC** prior to cache hits.
+- Never place raw cache keys in metric labels: doing so explodes cardinality and risks leaking data. Log safe attributes like cache name, operation, error category, and request ID instead of private keys or values.
 
-## 11. Versioning và rolling deployment không gây conflict schema
+## 11. Versioning and Rolling Deployments Without Schema Conflicts
 
-Một vùng cache có thể tồn tại sau khi ứng dụng đã deploy phiên bản mới. Nếu thay DTO, conversion hoặc canonicalization nhưng giữ nguyên tên/key, entry cũ có thể:
+A cache region survives across application deployments. If you alter a DTO, converter, or canonicalization rule while keeping the same cache name and key format, stale entries can:
 
-- Deserialization thất bại.
-- Chứa thiếu trường nhưng được coi là hợp lệ.
-- Mang meaning cũ của `priceCents`, trạng thái hoặc permission.
-- Được writer v1 put trở lại sau khi service v2 đã evict.
+- Fail deserialization.
+- Lack newly added fields while still appearing valid.
+- Carry outdated semantics for `priceCents`, status, or permissions.
+- Be re-populated by a v1 writer after a v2 service evicted them.
 
-### 11.1. Version cache name theo read-model schema
+### 11.1. Version Cache Names by Read-Model Schema
 
 ```text
 V1: catalog.product-card.v1
 V2: catalog.product-card.v2
 ```
 
-Với prefix có cache name, hai value có thể cùng tồn tại trong collection `entries` mà không đè physical ID. Cho phép reader v1/v2 coexist tạm thời trong rolling deployment. TTL hoặc quy trình cleanup dọn bản cũ.
+When prefixes include the cache name, both versions coexist in the `entries` collection without overwriting each other's physical IDs. This lets v1 and v2 readers coexist smoothly during rolling deployments until TTL or cleanup removes v1 entries.
 
-### 11.2. Version key khi đổi semantic identity
+### 11.2. Version Keys When Changing Semantic Identity
 
-Giả sử v2 key chỉ gồm tenant và SKU, còn v3 cần currency:
+Suppose v2 keys only contain tenant and SKU, whereas v3 requires currency:
 
 ```text
 v2.t.<tenant>.s.<sku>
 v3.t.<tenant>.s.<sku>.c.<currency>
 ```
 
-Nếu value schema thay đổi mạnh, version cả cache name và logical key để không dùng entry cũ sai nghĩa. Nếu chỉ code refactor không làm đổi data contract, không cần tăng version vô nghĩa làm giảm hit rate toàn hệ thống.
+When value schemas change significantly, version both the cache name and logical key so old entries are never misinterpreted. Conversely, do not bump versions needlessly for pure code refactors that preserve the data contract, as that hurts cluster-wide hit ratios.
 
-### 11.3. Quy trình rollout có kiểm soát
+### 11.3. Controlled Rollout Procedure
 
-1. Định nghĩa read model v2, cache name, logical key, TTL, prefix và quyền truy cập.
-2. Xác định tất cả reader, writer, admin job, event consumer dùng vùng cache cũ.
-3. Deploy code mới dùng namespace v2; không tự parse entry v1 như v2.
-4. Trong thời gian v1/v2 cùng hoạt động, invalidation từ source mutation phải xử lý những phiên bản còn reader, hoặc có SLA stale đã chấp nhận.
-5. Theo dõi hit/miss, lỗi deserialize, stale và cache traffic khi v2 warm up.
-6. Khi v1 không còn reader, để TTL dọn entry cũ hoặc cleanup có quy trình.
-7. Không xóa collection chứa nhiều vùng cache chỉ vì muốn dọn một cache version.
+1. Define the v2 read model, cache name, logical key, TTL, prefix, and permissions.
+2. Identify every reader, writer, admin job, and event consumer touching the old cache region.
+3. Deploy new code targeting namespace v2; never silently parse v1 entries as v2.
+4. While v1 and v2 run concurrently, source mutations must invalidate active reader versions or satisfy an accepted staleness SLA.
+5. Monitor hit/miss rates, deserialization errors, staleness, and cache traffic as v2 warms up.
+6. Once no v1 readers remain, let TTL expire old entries or run a controlled cleanup.
+7. Never drop a shared collection holding multiple cache regions just to clean up one version.
 
-### 11.4. Nhiều service chia sẻ cache
+### 11.4. Multiple Services Sharing a Cache
 
-Nếu service A/B cùng dùng `catalog.product-card.v2`, chúng phải thống nhất:
+If services A and B share `catalog.product-card.v2`, both must agree on:
 
-- Tên cache và nơi lưu.
-- Key normalization, encoding, version, converter, prefix.
-- Value schema/transcoder và cách xử lý cache null.
-- TTL và những mutation nguồn dẫn đến eviction.
-- Mọi giả định về tenant, quyền và business meaning.
+- Cache name and storage location.
+- Key normalization, encoding, version, converter, and prefix.
+- Value schema/transcoder and null-value handling.
+- TTLs and which source mutations trigger eviction.
+- All assumptions around tenants, permissions, and business semantics.
 
-Cùng tên cache nhưng một service trả **giá niêm yết** còn service kia trả **giá sau ưu đãi** là collision ngữ nghĩa ngay cả khi code encode key không có lỗi.
+Sharing a cache name where one service stores **list price** and another stores **discounted price** is a semantic collision even if key encoding is bug-free.
 
-## 12. Invalidation phải dùng đúng logical key
+## 12. Invalidation Must Use the Exact Same Logical Key
 
-Reader, refresher, writer phải cùng hợp đồng key. Một lỗi phổ biến:
+Readers, refreshers, and writers must obey one key contract. A frequent bug:
 
 ```java
-// Reader: key có tenant và SKU được encode.
+// Reader: key includes encoded tenant and SKU.
 @Cacheable(
     cacheNames = CacheNames.PRODUCT_CARD,
     keyGenerator = "productCacheKey")
@@ -741,7 +741,7 @@ public ProductCard getCard(String tenantId, String sku) {
     return loadProductCardFromSource(tenantId, sku);
 }
 
-// Writer SAI: chỉ evict theo SKU nguyên bản.
+// WRONG Writer: evicts only by raw SKU.
 @CacheEvict(
     cacheNames = CacheNames.PRODUCT_CARD,
     key = "#p1")
@@ -751,22 +751,22 @@ public void changePrice(
 }
 ```
 
-Document nguồn đã cập nhật nhưng cache entry do reader tạo ở key `v2.t.…s.…` không bị xóa, vì writer evict `"P1001"`. Cách đúng là dùng cùng `keyGenerator="productCacheKey"` hoặc utility `ProductCacheKeys.forProduct(…)` như phần 6.
+The source document updates, yet the cache entry created under `v2.t.…s.…` stays untouched because the writer evicted `"P1001"`. The fix is reusing `keyGenerator="productCacheKey"` or `ProductCacheKeys.forProduct(...)` as in Section 6.
 
-**Các đường cập nhật khác cũng phải được tính:**
+**Other update paths must also be accounted for:**
 
-- Repository `save/delete` của service chính.
-- Batch import hoặc job cleanup.
-- Couchbase Java SDK mutation trực tiếp.
-- Message consumer xử lý giá từ hệ thống khác.
-- Công cụ quản trị sản phẩm.
-- Service thứ hai dùng chung bucket nhưng không dùng Spring Cache annotations của ứng dụng hiện tại.
+- Primary service repository `save`/`delete` calls.
+- Batch imports or cleanup jobs.
+- Direct Couchbase Java SDK mutations.
+- Message consumers applying price feeds from external systems.
+- Product administration tools.
+- Secondary services sharing the bucket without running this app's Spring Cache annotations.
 
-Spring Cache không tự theo dõi mọi mutation của Couchbase. Nếu update phát sinh bên ngoài app, có thể dùng event/outbox/invalidation consumer, có retry và idempotency. TTL là lớp giảm thiểu chứ không thay event delivery.
+Spring Cache does not automatically observe all Couchbase mutations. When updates originate outside the app, use an event/outbox/invalidation consumer with retries and idempotency. TTL acts as a safety net, not a replacement for event delivery.
 
-### 12.1. Một source ảnh hưởng nhiều read model
+### 12.1. One Source Affecting Multiple Read Models
 
-Khi giá sản phẩm đổi, không chỉ product card bị ảnh hưởng mà category summary hoặc danh sách phân trang có thể cũng stale:
+When a product price changes, both product cards and category summaries or paginated lists can go stale:
 
 ```java
 import org.springframework.cache.annotation.CacheEvict;
@@ -783,21 +783,21 @@ import org.springframework.cache.annotation.Caching;
 public void updatePriceAndInvalidate(
         String tenantId, String sku, long newPriceCents,
         String categoryId) {
-    // Validation, tenant authorization và repository.save(...).
+    // Validation, tenant authorization, and repository.save(...).
 }
 ```
 
-Đây là ví dụ cho một category summary có key `tenant::category`. Trong dự án thật, category ID phải được xác thực từ dữ liệu nguồn, và khi sản phẩm chuyển category cần evict cả category cũ và mới. Không tin category do client tự gửi để quyết định key xóa.
+This illustrates a category summary keyed by `tenant::category`. In production, `categoryId` must be verified against source data, and when a product moves categories, both old and new categories need eviction. Never trust a client-supplied category to determine eviction keys.
 
-### 12.2. Evict programmatic không tự gọi KeyGenerator
+### 12.2. Programmatic Eviction Does Not Invoke `KeyGenerator`
 
-`Cache.evict(…)` nhận logical key trực tiếp. Nếu một job cần evict mà không đi qua method annotation, nó phải gọi đúng utility `ProductCacheKeys.forProduct(tenant, sku)`, **không** truyền physical ID đã prefix hoặc document ID nguồn.
+`Cache.evict(...)` accepts the logical key directly. Any background job evicting without an annotated method must invoke `ProductCacheKeys.forProduct(tenant, sku)` directly—**never** pass a prefixed physical ID or source document ID.
 
-## 13. Cache hit, authorization và giới hạn của tính nhất quán
+## 13. Cache Hits, Authorization, and Consistency Limits
 
-`@Cacheable` có thể trả value mà **không chạy method body**. Nếu validation/authorization chỉ nằm trong body, cache hit có thể bỏ qua nó. Dù cache key chứa tenant, người dùng vẫn có thể thử đọc key của tenant khác nếu đầu vào không được xác thực.
+`@Cacheable` can return values **without running the method body**. If validation/authorization resides solely inside the body, cache hits skip it. Even with tenant-scoped keys, callers could probe another tenant's key if inputs are not authenticated.
 
-Ví dụ ranh giới:
+Boundary example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -819,7 +819,7 @@ public class AuthorizedCatalogFacade {
         if (!hasCatalogReadPermission
                 || authenticatedTenant == null
                 || authenticatedTenant.isBlank()) {
-            throw new SecurityException("Không có quyền");
+            throw new SecurityException("Not authorized");
         }
 
         return reader.getCard(authenticatedTenant, sku);
@@ -827,32 +827,32 @@ public class AuthorizedCatalogFacade {
 }
 ```
 
-`authenticatedTenant` và quyền phải đến từ **security context server-side**, không từ Boolean hoặc tenant ID do client tùy ý cung cấp. `reader` là Spring bean riêng để đi qua cache proxy; không tự `new` hoặc self-invoke khi muốn annotation hoạt động.
+`authenticatedTenant` and permissions must come from a **server-side security context**, not client-supplied Booleans or tenant IDs. `reader` is a separate Spring bean so calls pass through the cache proxy; avoid `new` or self-invocation when annotations are expected to run.
 
-### 13.1. CAS không bảo đảm cache luôn mới
+### 13.1. CAS Does Not Keep Caches Fresh
 
-`@Version`/CAS bảo vệ optimistic locking khi sửa document nguồn; không xóa cache entry. SQL++ `REQUEST_PLUS` giúp query theo index theo kịp mutation khi query chạy, nhưng một cache hit có thể bỏ qua hoàn toàn query đó.
+`@Version`/CAS enforces optimistic locking on source document updates; it never clears cache entries. SQL++ `REQUEST_PLUS` waits for indexes to catch up when queries execute, yet a cache hit skips the query entirely.
 
-### 13.2. Key đúng vẫn có thể stale do race
+### 13.2. Even the Right Key Can Go Stale via Races
 
 ```text
-A: Cache miss, bắt đầu đọc source giá 159900
-B: Update source thành 149900, sau đó evict đúng key
-A: Đọc cũ hoàn tất, put 159900 sau eviction
-C: Cache hit nhận lại 159900
+A: Cache miss, starts reading source price 159900
+B: Updates source to 149900, then evicts the right key
+A: Stale read finishes, puts 159900 after eviction
+C: Cache hit receives 159900 again
 ```
 
-Đây là stale repopulation, **không phải key collision**. TTL ngắn, invalidation theo event, versioned key hoặc hạn chế cache ở thao tác quan trọng có thể giảm rủi ro. `@Cacheable(sync = true)` không mặc nhiên là distributed lock giữa mọi JVM.
+This is stale repopulation, **not a key collision**. Short TTLs, event-driven invalidation, versioned keys, or avoiding caching on critical paths mitigate this risk. `@Cacheable(sync = true)` is not automatically a distributed lock across all JVMs.
 
-### 13.3. Transaction-aware cache chưa phải atomic DB/cache
+### 13.3. Transaction-Aware Caches Are Not Atomic DB/Cache Transactions
 
-`CouchbaseCacheManager.builder(factory).transactionAware()` cho phép đồng bộ cache put/evict với transaction Spring phù hợp; nhưng nó không tự biến source mutation và cache entry thành một transaction commit nguyên tử. Eviction sau commit có thể lỗi và reader có thể repopulate bản cũ. Đường commit nghiệp vụ phải đọc dữ liệu nguồn theo CAS/transaction thích hợp nếu cần nhất quán mạnh.
+`CouchbaseCacheManager.builder(factory).transactionAware()` aligns cache puts/evicts with active Spring transactions, yet does not fuse source mutations and cache entries into one atomic commit. Post-commit evictions can fail and concurrent readers can repopulate stale entries. Critical commit paths must inspect source data under CAS/transactions whenever strong consistency is required.
 
-## 14. Test tránh va chạm key
+## 14. Testing Against Key Collisions
 
-Nên viết unit test cho **key identity** trước khi chạy integration test Couchbase.
+Write unit tests for **key identity** before running Couchbase integration tests.
 
-### 14.1. Unit test cho key utility
+### 14.1. Unit Tests for the Key Utility
 
 ```java
 package com.example.catalog.cache;
@@ -902,9 +902,9 @@ class ProductCacheKeysTest {
 }
 ```
 
-Nếu domain quyết định SKU case-insensitive, canonicalize trước và đổi test để chứng minh hai biến thể tạo **cùng** key theo hợp đồng. Không lẫn mục tiêu tránh collision với việc từ chối gom các giá trị thực sự tương đương.
+If your domain defines SKUs as case-insensitive, canonicalize beforehand and invert that final test to assert both variants map to the **same** key per contract. Never confuse collision avoidance with refusing to normalize genuinely equivalent inputs.
 
-### 14.2. Test prefix vật lý
+### 14.2. Testing Physical Prefixes
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -926,126 +926,126 @@ class CachePrefixTest {
 }
 ```
 
-Test này xác minh contract của configuration, **chưa** thay thế test thực sự ghi physical key trong collection. Nếu dùng custom `computePrefixWith`/converter, kiểm thử lại.
+This verifies configuration contract, **not** actual physical key writes inside a collection. Re-test whenever you introduce custom `computePrefixWith` or converters.
 
-### 14.3. Test End-to-end trên Spring proxy và Couchbase
+### 14.3. End-to-End Tests with Spring Proxies and Couchbase
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 | --- | --- |
-| Cache name được cấu hình | `CacheManager.getCache(CacheNames.PRODUCT_CARD)` không null |
-| Cache name typo | Với `disableCreateOnMissingCache()`, cache không bị tự tạo |
-| Miss → hit | Reader chạy repository ở miss, không chạy lại body khi hit |
-| Tenant A/B cùng SKU | Hai key độc lập, không lộ DTO tenant khác |
-| Input chứa dấu `:` | Hai cặp nhập nhằng theo nối chuỗi cũ vẫn khác key |
-| Reader/refresh/writer | Dùng cùng logical key dù method signature khác |
-| Programmatic eviction | Utility key xóa đúng entry do annotation ghi |
-| Schema v1/v2 | Không deserialize payload cũ vào DTO mới |
-| TTL | Cache entry hết hạn nhưng document nguồn còn |
-| Unicode/độ dài | Physical ID không vượt giới hạn UTF-8 |
-| Cache hit unauthorized | Guard từ chối **trước** proxy cache |
-| External writer | Có invalidation hoặc SLA stale đã được xác định |
-| Race miss/update | Có thể tái hiện stale repopulation và có phương án giảm thiểu |
-| Multi-instance | Cùng tên/prefix/converter giữa các pod trong rollout |
-| Cache clear | Không xóa nhầm namespace khác hoặc document nguồn |
+| Configured cache name | `CacheManager.getCache(CacheNames.PRODUCT_CARD)` is non-null |
+| Cache name typo | With `disableCreateOnMissingCache()`, unknown caches are not auto-created |
+| Miss → hit | Reader hits repository on miss, skips body on hit |
+| Tenants A/B same SKU | Independent keys, zero cross-tenant DTO leakage |
+| Input containing `:` | Pairs ambiguous under naive concatenation keep distinct keys |
+| Reader/refresher/writer | Share the exact logical key despite differing signatures |
+| Programmatic eviction | Key utility evicts entries created by annotations |
+| Schema v1/v2 | Old payloads are never deserialized into new DTOs |
+| TTL | Cache entry expires while source document remains |
+| Unicode/length | Physical IDs stay within UTF-8 byte limits |
+| Unauthorized cache hit | Guard rejects **before** reaching cache proxy |
+| External writer | Invalidation fires or documented staleness SLA holds |
+| Miss/update race | Reproduces stale repopulation and tests mitigation |
+| Multi-instance | Identical names/prefixes/converters across pods in rollout |
+| Cache clear | Never wipes unrelated namespaces or source documents |
 
-Không gọi `new ProductCardReader(...)` trong test cache annotation rồi kết luận Spring Cache không hoạt động; test phải gọi qua bean Spring được proxy. Những thao tác xóa tất cả cache entry chỉ được chạy trong collection thử nghiệm và cần kiểm tra index/quyền theo phiên bản provider.
+Never instantiate `new ProductCardReader(...)` in cache annotation tests and assume Spring Cache is broken; invoke via the Spring-proxied bean. Run whole-cache clear tests strictly in test collections after verifying index/permission requirements for your provider version.
 
-## 15. Vận hành và giám sát key contract
+## 15. Operating and Monitoring Key Contracts
 
-Một format key giống như một giao thức giữa mọi instance đọc/ghi cache. Nên có một **cache contract** trong code/review với:
+A key format acts like a wire protocol across all instances reading and writing the cache. Document a **cache contract** in code/reviews covering:
 
-- Cache name, schema/version và kiểu DTO.
-- Bộ input quyết định danh tính và quy tắc canonicalization.
-- Key generator/encoder và prefix vật lý.
-- Bucket/scope/collection, TTL, quyền truy cập.
-- Các đường invalidation và cách recovery khi evict thất bại.
-- Giới hạn key length, chính sách digest và thông tin nào không được lộ trong key.
-- Kế hoạch versioning/migration giữa các bản deploy.
-- Mức stale được chấp nhận và những nghiệp vụ không được dùng cache làm nguồn quyết định.
+- Cache name, schema/version, and DTO type.
+- Input dimensions determining identity and canonicalization rules.
+- Key generator/encoder and physical prefix.
+- Bucket/scope/collection, TTL, and access controls.
+- All invalidation paths and recovery steps when eviction fails.
+- Key length bounds, digest policy, and disallowed sensitive data.
+- Deployment versioning and migration plan.
+- Acceptable staleness bounds and operations forbidden from trusting cached decisions.
 
-### 15.1. Metric hữu ích
+### 15.1. Useful Metrics
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Hit/miss theo cache name | Nhận ra key phân mảnh hoặc cache không mang lợi ích |
-| Evict/put error | Phát hiện invalidation thất bại |
-| Deserialization error | Phát hiện version/schema không tương thích |
-| Key-too-long và conversion error | Phát hiện physical ID không hợp lệ |
-| TTL và tuổi dữ liệu | Đánh giá thời gian stale |
-| Query source khi miss | Đánh giá tác động khi cache cold/stampede |
-| Latency p95/p99 | So sánh có/không cache trên cùng workload |
-| Metric theo schema version | Theo dõi tiến độ rolling migration |
-| Security test cross-tenant | Bảo đảm không trả dữ liệu tenant khác |
+| Hit/miss per cache name | Spot fragmented keys or ineffective caches |
+| Evict/put errors | Detect failed invalidations |
+| Deserialization errors | Detect version/schema mismatches |
+| Key-too-long & conversion errors | Detect invalid physical IDs |
+| TTL and data age | Track staleness duration |
+| Source queries on misses | Measure cold-cache or stampede impact |
+| Latency p95/p99 | Compare cached vs. uncached workloads |
+| Metrics by schema version | Track rolling migration progress |
+| Cross-tenant security checks | Guarantee zero cross-tenant leaks |
 
-Không tạo metric label từ từng SKU, tenant ID hoặc raw cache key. Điều đó làm tăng cardinality mạnh và có thể lộ thông tin riêng tư.
+Never create metric labels from individual SKUs, tenant IDs, or raw cache keys. That causes high cardinality and risks exposing private data.
 
-### 15.2. Cache hit trên Couchbase cũng có chi phí
+### 15.2. Couchbase Cache Hits Still Carry a Cost
 
-Nếu nguồn là một lệnh KV `findById` nhanh, cache hit trong cùng Couchbase cluster vẫn cần một KV operation khác, thêm phí deserialize và quản lý invalidation. Cache thường mang lại giá trị rõ hơn khi tránh được truy vấn SQL++ nặng, phép tổng hợp nhiều nguồn hoặc gọi dịch vụ bên ngoài. Đo trước khi đặt cache ở mọi CRUD endpoint.
+When the source is a fast KV `findById`, a cache hit on the same Couchbase cluster still executes a KV round trip—plus deserialization and invalidation overhead. Caching yields clearer wins when avoiding heavy SQL++ queries, multi-source aggregations, or external service calls. Measure before caching every CRUD endpoint.
 
-## 16. Lỗi thường gặp và cách sửa
+## 16. Common Pitfalls and Fixes
 
-| Lỗi | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Key chỉ là SKU | Cache hit chéo tenant | Tenant xác thực vào key |
-| Nối chuỗi bằng dấu phân tách chưa escape | Hai cặp input sinh cùng key | Validate hoặc encode từng segment |
-| Dùng `hashCode()` làm key | Hash collision | Identity thực hoặc digest đáng tin cậy |
-| Hai DTO khác kiểu cùng cache name | Deserialize sai, thiếu trường | Tách cache theo read model/schema |
-| Dùng object mutable/toString không ổn định | Miss/evict sai sau mutation/deploy | Canonical key và converter ổn định |
-| Bỏ currency/locale khỏi key | Trả giá/bản dịch sai | Thêm dimension ảnh hưởng kết quả |
-| Đưa traceId vào key | Hit rate thấp | Không đưa input không ảnh hưởng result |
-| Case-folding SKU không đúng domain | Nhập hai SKU thành một | Canonicalization theo luật nghiệp vụ |
-| Prefix bỏ cache name ở cùng collection | Physical collision giữa các cache | Prefix phân biệt hoặc collection riêng |
-| Đổi schema không đổi cache name/version | Đọc payload cũ sai | Versioned name/key, rollout |
-| Evict bằng document ID nguồn | Không xóa entry annotated | Dùng logical key utility |
-| Reader và writer dùng key khác nhau | Stale sau source update | KeyGenerator dùng chung |
-| Coi Base64 là bí mật | Dễ decode tenant/identifier | Không đưa secret; HMAC nếu phù hợp |
-| Key dài hơn limit UTF-8 | KV lỗi khi cache get/put | Tính cả prefix, digest hoặc giới hạn input |
-| Kiểm tra quyền chỉ trong body cacheable | Hit bỏ qua authorization | Guard trước cache proxy |
-| Coi prefix là security boundary | Có thể rò môi trường | RBAC, bucket/scope/collection riêng |
-| Coi `REQUEST_PLUS` làm cache hit mới | Cache vẫn stale | TTL/evict/versioning riêng |
-| Clear toàn cache để xóa một entry | Stampede và tác động rộng | Evict đúng key, có quy trình |
+| Key contains only SKU | Cross-tenant cache hits | Include authenticated tenant in key |
+| Unescaped delimiter concatenation | Two input tuples map to one key | Validate or encode each segment |
+| Using `hashCode()` as key | Hash collisions | Use real identity or cryptographic digest |
+| Different DTOs sharing a cache name | Deserialization failures, missing fields | Split caches by read model/schema |
+| Mutable objects / unstable `toString` | Missed hits/evictions after mutation/deploy | Canonical keys and stable converters |
+| Omitting currency/locale from key | Wrong prices or translations served | Include every output-affecting dimension |
+| Putting `traceId` in key | Low hit rate | Exclude non-semantic inputs |
+| Domain-inconsistent SKU case folding | Collapses distinct SKUs into one | Canonicalize per business rules |
+| Prefix omits cache name in shared collection | Physical collisions across caches | Unique prefixes or separate collections |
+| Changing schema without versioning cache/key | Misreading old payloads | Versioned names/keys and controlled rollout |
+| Evicting with source document ID | Fails to drop annotated entries | Use the logical key utility |
+| Reader and writer use different keys | Stale data after updates | Shared `KeyGenerator` |
+| Treating Base64 as secrecy | Easy decoding of tenants/IDs | Omit secrets; use HMAC if appropriate |
+| Keys exceeding UTF-8 byte limit | KV errors on cache get/put | Budget prefix length, digest, or bound inputs |
+| Checking permissions only inside `@Cacheable` body | Hits bypass authorization | Place guards before the cache proxy |
+| Treating prefixes as security boundaries | Environment leakage | Enforce RBAC and separate buckets/scopes/collections |
+| Expecting `REQUEST_PLUS` to refresh cache hits | Cache stays stale | Separate TTL/evict/versioning |
+| Clearing whole cache to drop one entry | Stampedes and broad impact | Evict exact keys with controlled tooling |
 
-## 17. Bài thực hành
+## 17. Hands-On Lab
 
-Chỉ dùng môi trường thử nghiệm với bucket `appdata`, scope `catalog` và `cache`, collection `products` và `entries`.
+Use a test environment only with bucket `appdata`, scopes `catalog` and `cache`, and collections `products` and `entries`.
 
-1. **Phân loại:** Vẽ document ID nguồn, cache name, logical key, physical ID và bucket/scope/collection; giải thích tầng nào quyết định collision.
-2. **Tên cache:** Tạo constants cho `product-card.v2`, `product-detail.v3` và `category-summary.v1`. Chứng minh hai DTO không cần dùng chung cache name.
-3. **Default key:** Dùng `SimpleKeyGenerator` cho 0/1/nhiều tham số, quan sát vai trò `SimpleKey` và việc converter xử lý key.
-4. **Va chạm delimiter:** So sánh `("a:b","P1")` với `("a","b:P1")` ở key nối thô, sau đó chứng minh key encoder không collision.
-5. **Generator:** Tạo `productCacheKey`; dùng với `@Cacheable`, `@CachePut`, `@CacheEvict` và chữ ký writer có `newPriceCents`.
-6. **Manual eviction:** Dùng `Cache.evict(ProductCacheKeys.forProduct(tenant,sku))`; xác nhận không dùng ID nguồn hoặc physical ID.
-7. **Prefix:** Cấu hình `prefixCacheNameWith` và `computePrefixWith` trong hai test riêng, kiểm tra `getKeyPrefixFor` và collection.
-8. **Tenant:** Thêm hai sản phẩm cùng SKU ở hai tenant; đảm bảo cache hit không trả sai DTO.
-9. **Security:** Chuyển guard tenant/permission ra facade trước bean có `@Cacheable`; thử caller không đủ quyền với key đang hit.
-10. **Locale/currency:** Tạo DTO phụ thuộc ngôn ngữ và giá tiền, thiết kế key có đủ dimension, test không dùng chung kết quả không tương đương.
-11. **Canonicalization:** Quyết định SKU case-sensitive hay không; test khoảng trắng, Unicode và chữ hoa/thường theo contract.
-12. **Key length:** Sinh logical key dài, tính số byte của physical ID và chọn reject/digest theo chính sách.
-13. **Schema version:** Giữ cache name v1 và v2 cùng tồn tại; thử rolling deployment và cách cleanup v1 an toàn.
-14. **External writer:** Cập nhật document nguồn bằng SDK/batch, thiết kế event evict đúng key.
-15. **Race:** Mô phỏng reader miss, writer update/evict, reader put bản cũ; đề xuất SLA stale hoặc giải pháp versioning/invalidation.
-16. **Vận hành:** Đo hit/miss, lỗi conversion, cache get/put/evict, p95/p99 và kích thước entry; không ghi raw key chứa PII.
+1. **Classification:** Diagram source document ID, cache name, logical key, physical ID, and bucket/scope/collection; explain which layer governs each collision type.
+2. **Cache names:** Define constants for `product-card.v2`, `product-detail.v3`, and `category-summary.v1`. Demonstrate why two DTOs should not share a cache name.
+3. **Default keys:** Test `SimpleKeyGenerator` with 0, 1, and multiple parameters; observe `SimpleKey` and converter handling.
+4. **Delimiter collisions:** Compare `("a:b","P1")` vs. `("a","b:P1")` with raw concatenation, then prove the key encoder prevents collisions.
+5. **Generator:** Create `productCacheKey`; apply it to `@Cacheable`, `@CachePut`, `@CacheEvict`, and a writer signature carrying `newPriceCents`.
+6. **Manual eviction:** Call `Cache.evict(ProductCacheKeys.forProduct(tenant, sku))`; verify you do not pass the source ID or physical ID.
+7. **Prefixes:** Configure `prefixCacheNameWith` and `computePrefixWith` in separate tests; inspect `getKeyPrefixFor` and the target collection.
+8. **Tenants:** Seed two products sharing an SKU across two tenants; verify cache hits never cross tenants.
+9. **Security:** Move tenant/permission guards to a facade in front of the `@Cacheable` bean; test an unauthorized caller against a warmed key.
+10. **Locale/currency:** Build a DTO varying by language and currency, include both dimensions in keys, and verify non-equivalent results are isolated.
+11. **Canonicalization:** Decide whether SKUs are case-sensitive; test whitespace, Unicode, and letter casing per contract.
+12. **Key length:** Generate a long logical key, measure physical ID bytes in UTF-8, and implement rejection or digesting per policy.
+13. **Schema versioning:** Run v1 and v2 cache names concurrently; practice rolling deployment and safe v1 cleanup.
+14. **External writers:** Modify source documents via SDK/batch and design an event-driven eviction targeting exact keys.
+15. **Races:** Simulate reader miss, writer update/evict, and stale repopulation; propose a staleness SLA or versioning/invalidation mitigation.
+16. **Observability:** Measure hit/miss counts, conversion errors, cache get/put/evict latency, p95/p99, and entry sizes without logging raw PII keys.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Document ID nguồn khác cache name, logical key và physical cache document ID ra sao?
-- Vì sao hai DTO khác schema không nên dùng cùng cache name + key?
-- `SimpleKeyGenerator` sinh gì cho không/một/nhiều tham số?
-- Vì sao `"FB".hashCode() == "Ea".hashCode()` không làm hai String giống nhau?
-- Tại sao key nối `tenant + ":" + sku` có thể collision?
-- `KeyGenerator` và SpEL `key` được dùng cùng lúc trên một annotation không?
-- Khi writer có tham số `newPriceCents`, vì sao tham số đó không cần nằm trong key danh tính sản phẩm?
-- `Cache.evict(key)` có tự chạy annotation KeyGenerator không?
-- Tên cache có phải tên collection Couchbase không?
-- `prefixCacheNameWith` khác `withScope` và `collection` ở đâu?
-- Vì sao cache hit có thể bỏ qua authorization trong method body?
-- Base64, SHA-256 và HMAC khác nhau thế nào về ẩn thông tin key?
-- Vì sao phải tính giới hạn document ID theo UTF-8 bytes gồm cả prefix?
-- Khi rolling deployment đổi DTO hoặc key format, phải làm gì để không đọc nhầm entry cũ?
-- CAS, `REQUEST_PLUS` và transaction-aware cache có tự loại bỏ stale repopulation không?
+- How does a source document ID differ from a cache name, logical key, and physical cache document ID?
+- Why should two DTOs with different schemas not share a cache name and key?
+- What does `SimpleKeyGenerator` produce for zero, one, and multiple parameters?
+- Why does `"FB".hashCode() == "Ea".hashCode()` not make those two Strings equal?
+- Why can concatenating `tenant + ":" + sku` collide?
+- Can `KeyGenerator` and SpEL `key` be used together on one annotation?
+- When a writer takes `newPriceCents`, why should that parameter stay out of the product key?
+- Does `Cache.evict(key)` automatically invoke an annotation's `KeyGenerator`?
+- Is a cache name the same as a Couchbase collection name?
+- How does `prefixCacheNameWith` differ from `withScope` and `collection`?
+- Why can cache hits bypass authorization checks inside the method body?
+- How do Base64, SHA-256, and HMAC differ regarding hiding key contents?
+- Why must document ID limits be calculated in UTF-8 bytes including the prefix?
+- During a rolling deployment that changes a DTO or key format, what must be done to avoid misreading old entries?
+- Do CAS, `REQUEST_PLUS`, and transaction-aware caching eliminate stale repopulation on their own?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring Framework — Declarative Annotation-based Caching](https://docs.spring.io/spring-framework/reference/integration/cache/annotations.html).
 - [Spring Framework — Cache Abstraction](https://docs.spring.io/spring-framework/reference/integration/cache.html).
@@ -1057,4 +1057,4 @@ Chỉ dùng môi trường thử nghiệm với bucket `appdata`, scope `catalog
 - [Couchbase Java SDK — Document IDs and UTF-8 limits](https://docs.couchbase.com/java-sdk/current/concept-docs/documents.html).
 - [Couchbase Java SDK — Key/Value operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html).
 
-> **Lưu ý phiên bản:** Các ví dụ diễn đạt API phổ biến của Spring Framework, Spring Data Couchbase và Couchbase Java SDK hiện đại. Trước khi triển khai, kiểm tra đúng Javadoc của dependency đã khóa, key converter/prefix vật lý, giới hạn document ID, cache serialization và behavior transaction. Tài liệu này hoàn thành bước viết bài **STEP 4**, chưa thay thế Content QA chuyên môn ở **STEP 6** hoặc integration/security test trên môi trường đại diện.
+> **Version note:** Examples reflect common APIs of modern Spring Framework, Spring Data Couchbase, and the Couchbase Java SDK. Before deploying, verify exact Javadoc for pinned dependencies, physical key converters/prefixes, document ID limits, cache serialization, and transaction behavior. This document completes the **STEP 4** authoring phase and does not replace specialized Content QA in **STEP 6** or integration/security testing in a representative environment.

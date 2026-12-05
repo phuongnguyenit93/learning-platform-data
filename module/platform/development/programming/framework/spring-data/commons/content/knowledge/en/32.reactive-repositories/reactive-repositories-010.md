@@ -1,47 +1,47 @@
-# Ranh giới Reactor Context, bảo mật và giao dịch do store cung cấp
+# Reactor Context, Security, and Store-Provided Transaction Boundaries
 
-## 1. Mục tiêu và phạm vi
+## 1. Goals and Scope
 
-Trong chương **Repository reactive** của module **Spring Data Commons**, bài này giải thích cách ngữ cảnh subscriber, danh tính người dùng và tài nguyên transaction phối hợp khi gọi repository reactive.
+In the **Reactive Repositories** chapter of the **Spring Data Commons** module, this lesson explains how subscriber context, user identity, and transaction resources coordinate when calling reactive repositories.
 
-Sau bài học, bạn cần làm được các việc sau:
+After this lesson, you should be able to:
 
-- Đọc và ghi Reactor Context ở đúng phạm vi subscription.
-- Lấy danh tính qua hạ tầng bảo mật reactive phù hợp.
-- Phân biệt có danh tính với được phép truy cập dữ liệu.
-- Chọn transaction manager tương ứng với store.
-- Ghép các thao tác cần nguyên tử trong cùng một đường reactive.
-- Kiểm tra kết quả commit, rollback và cách ly ngữ cảnh giữa các subscriber.
+- Read and write Reactor Context at the proper subscription scope.
+- Retrieve user identity via compatible reactive security infrastructure.
+- Distinguish having an identity from being authorized to access data.
+- Select the transaction manager matching the store.
+- Compose operations requiring atomicity within a single reactive path.
+- Verify commit, rollback, and context isolation across subscribers.
 
-Ví dụ chính dùng R2DBC: chủ sở hữu sửa nội dung ghi chú và hệ thống ghi một dòng lịch sử trong cùng transaction. MongoDB được dùng để đối chiếu trách nhiệm của transaction manager theo store.
+The primary example uses R2DBC: an owner updates a note's body and the system records a history entry within the same transaction. MongoDB is used to contrast transaction manager responsibilities per store.
 
-## 2. Phân công trách nhiệm giữa các tầng
+## 2. Division of Responsibilities Across Layers
 
-| Tầng | Trách nhiệm chính | Điều không tự suy ra từ tầng đó |
+| Layer | Primary Responsibility | What Cannot Be Inferred Automatically from That Layer |
 | --- | --- | --- |
-| Spring Data Commons | Hợp đồng repository và abstraction dùng chung | Mọi store có cùng transaction hoặc isolation |
-| Reactor | Ghép publisher, truyền Context theo subscriber | Một giá trị trong Context đã được xác thực |
-| Spring Security reactive | Quản lý security context và thực thi quy tắc bảo mật được cấu hình | Mọi query đã có điều kiện chủ sở hữu hoặc tenant |
-| Transaction manager reactive | Quản lý transaction và tài nguyên tương ứng | Tự bao phủ mọi database hoặc lời gọi HTTP |
-| Mô-đun, driver và database | Thực thi thao tác lưu trữ | Có mọi khả năng chỉ vì kiểu trả về là Mono hoặc Flux |
+| Spring Data Commons | Repository contracts and shared abstractions | Every store having identical transactions or isolation |
+| Reactor | Composing publishers, propagating Context per subscriber | A value in Context has been authenticated |
+| Spring Security reactive | Managing security context and enforcing configured security rules | Every query already includes owner or tenant predicates |
+| Reactive transaction manager | Managing transactions and corresponding resources | Automatically spanning multiple databases or HTTP calls |
+| Module, driver, and database | Executing storage operations | Having every capability just because return types are Mono or Flux |
 
-Một `ReactiveCrudRepository` không tự tạo hợp đồng transaction nghiệp vụ cho một chuỗi nhiều repository call. Khả năng thực tế cần được xác định ở store, manager và đường thực thi.
+A `ReactiveCrudRepository` does not automatically create a business transaction contract for a chain of multiple repository calls. Actual guarantees must be determined at the store, manager, and execution path.
 
-Ba câu hỏi nên được trả lời riêng:
+Three questions should be answered independently:
 
-1. Ngữ cảnh nào có mặt khi subscriber thực thi?
-2. Danh tính nào được chấp nhận và được phép làm gì?
-3. Những tài nguyên nào thực sự tham gia transaction?
+1. Which context is present when the subscriber executes?
+2. Which identity is accepted and what is it permitted to do?
+3. Which resources genuinely participate in the transaction?
 
-## 3. Reactor Context thuộc subscriber, không thuộc thread
+## 3. Reactor Context Belongs to the Subscriber, Not the Thread
 
-Trong một luồng reactive, cùng một thread có thể phục vụ nhiều subscriber; một subscriber cũng có thể đi qua nhiều scheduler. Vì vậy, tên thread hoặc một `ThreadLocal` tự tạo không đủ để nhận diện request hiện tại.
+In a reactive flow, the same thread can serve multiple subscribers; a single subscriber can also hop across multiple schedulers. Therefore, thread names or a custom `ThreadLocal` are insufficient to identify the current request.
 
-Reactor Context gắn với subscriber. `contextWrite` làm dữ liệu có hiệu lực cho phần upstream tương ứng; `deferContextual` đọc Context khi được subscribe. Context bất biến: thao tác `put` tạo một Context mới.
+Reactor Context is attached to the subscriber. `contextWrite` makes data visible to the corresponding upstream portion; `deferContextual` reads Context when subscribed. Context is immutable: `put` produces a new Context.
 
-Xem [Reactor: Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
+See [Reactor: Adding a Context to a Reactive Sequence](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html).
 
-Một giá trị chỉ phục vụ theo dõi request:
+A value used strictly for request tracing:
 
 ~~~java
 package com.example.contextnotes;
@@ -63,7 +63,7 @@ public record RequestTrace(String correlationId) {
 }
 ~~~
 
-Một publisher đọc nó:
+A publisher reading it:
 
 ~~~java
 import reactor.core.publisher.Mono;
@@ -75,7 +75,7 @@ Mono<String> readTrace = Mono.deferContextual(context ->
             .map(RequestTrace::correlationId));
 ~~~
 
-Gán trace cho phần đọc:
+Attaching the trace to the read:
 
 ~~~java
 Mono<String> traced = readTrace
@@ -85,15 +85,15 @@ Mono<String> traced = readTrace
                         new RequestTrace("trace-a")));
 ~~~
 
-Khi subscribe vào `traced`, phần đọc nhìn thấy `trace-a`. Nếu subscribe vào `readTrace` mà không có Context bổ sung, nó hoàn tất rỗng theo implementation này.
+When subscribing to `traced`, the read observes `trace-a`. If subscribing to `readTrace` without an enclosing Context, it completes empty under this implementation.
 
-Các object được lưu trong Context vẫn cần có thiết kế phù hợp. Context bất biến không làm một `ArrayList` mutable chứa bên trong tự trở thành bất biến.
+Objects stored inside Context still need appropriate design. An immutable Context does not automatically make a mutable `ArrayList` placed inside it immutable.
 
-## 4. Vị trí operator và cách bảo toàn Context
+## 4. Operator Placement and Preserving Context
 
-### 4.1. Bao quanh đúng phần công việc
+### 4.1. Enclosing the Right Portion of Work
 
-Không có Context bổ sung từ bên ngoài, đoạn sau không cấp trace cho phần đọc phía sau `flatMap`:
+Without an external Context supplied from outside, the following snippet does not supply the trace to the read after `flatMap`:
 
 ~~~java
 Mono<String> wrongScope = Mono.just("start")
@@ -104,7 +104,7 @@ Mono<String> wrongScope = Mono.just("start")
         .flatMap(ignored -> readTrace);
 ~~~
 
-Đặt phần ghi Context sau đoạn công việc cần đọc nó:
+Place the context write downstream of the work that needs to read it:
 
 ~~~java
 Mono<String> covered = Mono.just("start")
@@ -115,11 +115,11 @@ Mono<String> covered = Mono.just("start")
                         new RequestTrace("trace-a")));
 ~~~
 
-Context truyền theo hướng subscription, từ downstream lên upstream. Chỉ nhìn thứ tự các giá trị dữ liệu được phát sẽ dễ hiểu sai phạm vi này.
+Context flows in the direction of subscription, from downstream to upstream. Looking solely at the order of emitted data values makes it easy to misunderstand this scope.
 
-### 4.2. Thêm dữ liệu thay vì thay toàn bộ Context
+### 4.2. Adding Data Instead of Replacing the Entire Context
 
-Một cách dễ gây mất thông tin:
+A pattern that easily drops information:
 
 ~~~java
 .contextWrite(ignored ->
@@ -128,30 +128,30 @@ Một cách dễ gây mất thông tin:
                 trace))
 ~~~
 
-Tại phạm vi bị thay thế, cách này có thể bỏ những entry từ hạ tầng khác, bao gồm thông tin bảo mật hoặc transaction đã có ở downstream.
+At the replaced scope, this can discard entries from other infrastructure, including security or transaction information already present downstream.
 
-Cách thêm trace và giữ các entry còn lại:
+How to add the trace while preserving remaining entries:
 
 ~~~java
 .contextWrite(context ->
         context.put(RequestTrace.class, trace))
 ~~~
 
-Không tự tìm, sao chép hoặc ghi đè các khóa transaction nội bộ. Đó là trách nhiệm của transaction infrastructure.
+Do not inspect, copy, or overwrite internal transaction keys yourself. That is the responsibility of the transaction infrastructure.
 
-### 4.3. Đổi scheduler và tạo subscription mới là hai việc khác nhau
+### 4.3. Switching Schedulers and Creating New Subscriptions Are Two Different Things
 
-Một `publishOn` trong pipeline Reactor được ghép đúng không tự đồng nghĩa Context bị mất. Ngược lại, gọi `subscribe()` thủ công để tách công việc tạo một ranh giới thực thi khác.
+A `publishOn` inside a properly composed Reactor pipeline does not automatically lose Context. Conversely, calling `subscribe()` manually to detach work creates a separate execution boundary.
 
-Khi thiếu Context, hãy kiểm tra phạm vi operator, subscription bị tách và ranh giới tích hợp trước khi thêm scheduler.
+When Context is missing, check operator scope, detached subscriptions, and integration boundaries before blaming schedulers.
 
-## 5. Security Context là ngữ cảnh do hạ tầng bảo mật quản lý
+## 5. Security Context Is Managed by Security Infrastructure
 
-Spring Security reactive có `ReactiveSecurityContextHolder` để đọc `Mono<SecurityContext>` từ Reactor Context. Nó khác cơ chế imperative thường gắn với `SecurityContextHolder` và thread.
+Spring Security reactive provides `ReactiveSecurityContextHolder` to read `Mono<SecurityContext>` from Reactor Context. It differs from the imperative mechanism typically bound to `SecurityContextHolder` and threads.
 
-Xem [ReactiveSecurityContextHolder API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html).
+See [ReactiveSecurityContextHolder API](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html).
 
-Một thành phần lấy actor:
+A component retrieving the actor:
 
 ~~~java
 package com.example.contextnotes;
@@ -185,68 +185,68 @@ public class CurrentActor {
 }
 ~~~
 
-Ví dụ giả định ứng dụng chọn `Authentication.getName()` làm định danh actor phù hợp. Nếu tên đăng nhập có thể đổi hoặc không phải mã tài khoản, cần ánh xạ principal sang định danh theo hợp đồng hệ thống.
+The example assumes the application chooses `Authentication.getName()` as a suitable actor identifier. If usernames can change or are not account IDs, map the principal to a stable identifier per system contract.
 
-Không suy từ `isAuthenticated()` rằng mọi token đều đại diện cho một người dùng nghiệp vụ đã được cấp quyền. Ví dụ chủ động loại anonymous token; mô hình authentication thực tế vẫn phải được cấu hình đúng.
+Do not infer from `isAuthenticated()` that every token represents an authorized business user. The example explicitly excludes anonymous tokens; the actual authentication model must still be configured properly.
 
-Trong ứng dụng HTTP, security filter chain phù hợp chịu trách nhiệm xác thực và thiết lập security context. Tự đặt một chuỗi `userId` lấy từ request vào Context không thực hiện các bước đó.
+In HTTP applications, an appropriate security filter chain handles authentication and establishes the security context. Manually placing a `userId` string from a request into Context does not perform those steps.
 
-## 6. Có danh tính chưa đủ quyền truy cập dữ liệu
+## 6. Having an Identity Is Not Enough for Data Access Authorization
 
-Có thể tách yêu cầu bảo mật của ví dụ thành hai lớp:
+The security requirements of the example can be split into two layers:
 
-| Quy tắc | Cách thể hiện trong ví dụ |
+| Rule | How It Is Expressed in the Example |
 | --- | --- |
-| Actor có quyền sửa ghi chú | Method security kiểm tra authority `note:write` |
-| Actor được sửa đúng ghi chú này | Query kèm điều kiện `ownerId` của actor |
+| Actor has permission to edit notes | Method security checks authority `note:write` |
+| Actor is allowed to edit this specific note | Query includes the actor's `ownerId` predicate |
 
-Cấu hình `@EnableReactiveMethodSecurity` kích hoạt hạ tầng method security reactive. Method được bảo vệ trả về `Mono` hoặc `Flux` phù hợp để tích hợp với Context.
+`@EnableReactiveMethodSecurity` enables reactive method security infrastructure. Protected methods return `Mono` or `Flux` so they integrate with Context.
 
-Xem [Spring Security: Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html).
+See [Spring Security: Reactive Method Security](https://docs.spring.io/spring-security/reference/reactive/authorization/method.html).
 
-Một query chỉ `findById(id)` không tự biết tenant hoặc chủ sở hữu vì Context có các giá trị đó. Phải có thành phần cụ thể áp dụng chúng vào điều kiện truy vấn hoặc kiểm tra quyền.
+A query with only `findById(id)` does not automatically know about tenant or owner merely because Context holds those values. A concrete component must apply them to query predicates or authorization checks.
 
-Tương tự, `@CreatedBy` hoặc `@LastModifiedBy` ghi danh tính audit không thay cho authorization.
+Similarly, `@CreatedBy` or `@LastModifiedBy` recording audit identity does not replace authorization.
 
-Nếu dùng tenant context, cần giải quyết cả nguồn tenant đã được kiểm tra và cách giới hạn dữ liệu. Một tenant id trong header không đủ để kết luận người gọi thuộc tenant đó.
+If using a tenant context, resolve both the verified tenant source and data isolation enforcement. A tenant ID in a header is insufficient to conclude the caller belongs to that tenant.
 
-Correlation id phục vụ theo dõi, actor id phục vụ nhận diện và tenant id phục vụ phân vùng dữ liệu. Không dùng một giá trị thay cho cả ba vai trò.
+Correlation ID serves tracing, actor ID serves identity, and tenant ID serves data partitioning. Never use one value to serve all three roles.
 
-## 7. Transaction reactive được gắn với tài nguyên của store
+## 7. Reactive Transactions Are Tied to Store Resources
 
 ### 7.1. R2DBC
 
-`R2dbcTransactionManager` quản lý transaction cho một `ConnectionFactory` và gắn connection vào subscriber context. Các thành phần Spring như `DatabaseClient` lấy connection theo cơ chế hỗ trợ transaction.
+`R2dbcTransactionManager` manages transactions for a `ConnectionFactory` and binds the connection to subscriber context. Spring components such as `DatabaseClient` acquire connections through transaction-aware mechanisms.
 
-Gọi trực tiếp `ConnectionFactory.create()` thông thường không mặc nhiên lấy connection đang tham gia transaction của Spring.
+Calling `ConnectionFactory.create()` directly does not normally obtain a connection participating in Spring's active transaction.
 
-Xem [R2dbcTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/r2dbc/connection/R2dbcTransactionManager.html).
+See [R2dbcTransactionManager API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/r2dbc/connection/R2dbcTransactionManager.html).
 
-Vì vậy, cần dùng cùng hạ tầng ConnectionFactory phù hợp giữa manager và các thao tác dữ liệu. Hai repository có kiểu trả về giống nhau nhưng trỏ hai tài nguyên khác nhau chưa tự có chung transaction.
+Therefore, the manager and data operations must share the same matching `ConnectionFactory` infrastructure. Two repositories with identical return types pointing to different resources do not automatically share a transaction.
 
-### 7.2. MongoDB reactive
+### 7.2. Reactive MongoDB
 
-`ReactiveMongoTransactionManager` gắn session phục vụ transaction vào Reactor Context. Template tương ứng cần dùng cùng `ReactiveMongoDatabaseFactory` để tham gia tài nguyên đó.
+`ReactiveMongoTransactionManager` binds a transactional session to Reactor Context. The corresponding template must use the same `ReactiveMongoDatabaseFactory` to participate in that resource.
 
-Việc tự dùng `ClientSession` qua API template và việc dùng manager là những cơ chế cần đọc đúng hợp đồng; không suy rằng mọi driver call tự tham gia session.
+Using `ClientSession` directly via template APIs versus using the transaction manager have distinct contracts to read carefully; do not assume every driver call automatically joins the session.
 
-Xem [Spring Data MongoDB: Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
+See [Spring Data MongoDB: Sessions & Transactions](https://docs.spring.io/spring-data/mongodb/reference/mongodb/client-session-transactions.html).
 
-Ngoài cấu hình Java, deployment database phải hỗ trợ transaction tương ứng. Thêm manager không bổ sung một khả năng mà server hoặc topology không có.
+Beyond Java configuration, the database deployment must support transactions accordingly. Adding a transaction manager does not add a capability the server or topology lacks.
 
-### 7.3. Giới hạn tài nguyên
+### 7.3. Resource Boundaries
 
-Một transaction R2DBC cục bộ không tự bao phủ việc ghi MongoDB, gọi HTTP hoặc gửi email. Reactor Context có thể hiện diện trong toàn workflow nhưng khả năng nguyên tử vẫn bị giới hạn bởi transaction manager và tài nguyên tham gia.
+A local R2DBC transaction does not automatically cover MongoDB writes, HTTP calls, or sending emails. Reactor Context may be present throughout the entire workflow, yet atomicity remains bounded by the transaction manager and participating resources.
 
-Nếu nghiệp vụ cần phối hợp nhiều hệ thống, phải thiết kế cơ chế phù hợp như lưu ý định gửi, xử lý bù hoặc điều phối riêng. Không coi một annotation là transaction phân tán mặc định.
+If business rules require coordinating multiple systems, design an appropriate mechanism such as persisting an outbox intent, compensation, or dedicated orchestration. Do not treat an annotation as a default distributed transaction.
 
-## 8. Ví dụ R2DBC: sửa ghi chú và ghi lịch sử
+## 8. R2DBC Example: Updating a Note and Writing History
 
-Các public type trong ví dụ đặt trong file Java riêng khi đưa vào project. Ví dụ giả định Java 17 trở lên, R2DBC ConnectionFactory, repository scanning, schema và driver đã được cấu hình.
+Public types in the example reside in separate Java files when placed in a project. The example assumes Java 17 or higher and pre-configured R2DBC `ConnectionFactory`, repository scanning, schema, and driver.
 
-Schema cần hỗ trợ hai bảng tương ứng, id sinh cho dòng lịch sử, cột version và kiểu thời gian phù hợp.
+The schema must support both corresponding tables, ID generation for history rows, a version column, and compatible temporal types.
 
-### 8.1. Model và repository
+### 8.1. Model and Repositories
 
 ~~~java
 package com.example.contextnotes;
@@ -269,7 +269,7 @@ public record Note(
 }
 ~~~
 
-Dòng lịch sử được ghi tường minh:
+History rows are written explicitly:
 
 ~~~java
 package com.example.contextnotes;
@@ -316,9 +316,9 @@ public interface NoteChangeRepository
 }
 ~~~
 
-`@Version` phục vụ optimistic locking ở đường lưu entity được hỗ trợ. Nó là lớp kiểm soát cạnh tranh riêng; transaction không tự ngăn mọi kiểu lost update chỉ vì có nhiều câu lệnh cùng transaction.
+`@Version` provides optimistic locking on supported entity save paths. It is a separate concurrency control layer; transactions do not automatically prevent every form of lost update merely because multiple statements share a transaction.
 
-### 8.2. Cấu hình manager, operator và method security
+### 8.2. Configuring Manager, Operator, and Method Security
 
 ~~~java
 package com.example.contextnotes;
@@ -362,11 +362,11 @@ public class NoteInfrastructureConfiguration {
 }
 ~~~
 
-Cấu hình giả định một ConnectionFactory phù hợp cho cả hai repository. Nếu có nhiều factory, cần chỉ rõ factory và phạm vi repository của từng store.
+The configuration assumes one matching `ConnectionFactory` for both repositories. If multiple factories exist, specify each store's factory and repository scope explicitly.
 
-Cấu hình method security không thay thế cấu hình xác thực HTTP của ứng dụng.
+Method security configuration does not replace the application's HTTP authentication configuration.
 
-### 8.3. Service ghép cả hai lần ghi
+### 8.3. Service Composing Both Writes
 
 ~~~java
 package com.example.contextnotes;
@@ -452,26 +452,26 @@ public class NoteService {
 }
 ~~~
 
-Service cần được gọi qua bean/proxy để method security có hiệu lực. Không tự tạo service bằng `new` trong luồng production rồi kỳ vọng annotation được áp dụng.
+The service must be invoked through a Spring bean/proxy for method security to take effect. Do not instantiate the service with `new` in production flows and expect annotations to apply.
 
-Các quyết định trong ví dụ:
+Decisions in the example:
 
-- Actor lấy từ security context, không từ trường `actorId` do client tự gửi.
-- Query giới hạn ghi chú theo actor, ngoài việc kiểm tra authority.
-- Trường hợp không thấy hoặc không sở hữu dùng chung thông báo `Note unavailable`.
-- Trace có fallback cho theo dõi; actor bắt buộc phải có.
-- Đọc, lưu ghi chú và lưu lịch sử nằm trong publisher được operator bao quanh.
-- Lưu lịch sử thất bại phải làm workflow lỗi để transaction có thể rollback.
+- Actor is obtained from the security context, not from a client-supplied `actorId` field.
+- The query scopes notes by actor in addition to checking the authority.
+- Both missing notes and unowned notes share the `Note unavailable` message.
+- Trace has a fallback for tracing; actor is mandatory.
+- Reading, saving the note, and saving history sit inside the publisher wrapped by the operator.
+- Failure while saving history fails the workflow so the transaction can roll back.
 
-`NoteChange` là lịch sử do ví dụ chủ động lưu. Nó không được tự sinh bởi Commons auditing hay chỉ vì có RequestTrace.
+`NoteChange` is history explicitly saved by the example. It is not automatically generated by Commons auditing or merely by having `RequestTrace`.
 
-## 9. Phạm vi TransactionalOperator và @Transactional
+## 9. Scope of TransactionalOperator and @Transactional
 
-### 9.1. Operator bao quanh publisher nào?
+### 9.1. Which Publisher Does the Operator Wrap?
 
-Trong ví dụ, `work` gồm cả hai lần ghi trước khi truyền vào `tx.transactional(work)`. Đây là ranh giới cần quan sát.
+In the example, `work` includes both writes before being passed to `tx.transactional(work)`. That is the boundary to observe.
 
-Một kiểu đặt thiếu phạm vi:
+An under-scoped placement:
 
 ~~~java
 notes.save(note)
@@ -481,15 +481,15 @@ notes.save(note)
                         .thenReturn(saved));
 ~~~
 
-Không có transaction bên ngoài bổ sung, lần lưu lịch sử phía sau không được bao bởi cùng operator đó. Việc các lệnh nằm trong một chuỗi không đủ để kết luận chúng cùng transaction.
+Without an enclosing outer transaction, the trailing history save is not covered by that same operator. Statements sitting in a single chain are not enough to conclude they share a transaction.
 
-`TransactionalOperator` quản lý vòng đời theo subscription; cần tiêu thụ đến kết thúc phù hợp để hoàn tất transaction. Cancellation cũng ảnh hưởng kết quả transaction theo hạ tầng Spring.
+`TransactionalOperator` manages lifecycle per subscription; the stream must be consumed to a proper terminal signal to complete the transaction. Cancellation also affects transaction outcomes per Spring infrastructure.
 
-Xem [Spring Framework: Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
+See [Spring Framework: Programmatic Transaction Management](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html).
 
-### 9.2. Dùng annotation là một phương án khác
+### 9.2. Using Annotations Is Another Option
 
-Có thể thiết kế một service dùng:
+A service could be designed using:
 
 ~~~java
 @Transactional(
@@ -497,67 +497,67 @@ Có thể thiết kế một service dùng:
 public Mono<Note> changeBody(
         Long noteId,
         String nextBody) {
-    // Trả lại publisher gồm toàn bộ công việc cần giao dịch.
+    // Return a publisher containing all the work requiring a transaction.
 }
 ~~~
 
-Đây là hình dạng phương án thay thế, không phải implementation đầy đủ hay một annotation cần thêm vào ví dụ operator.
+This shows the shape of the alternative approach, not a full implementation or an annotation to add on top of the operator example.
 
-Nó cần hạ tầng annotation transaction được bật, đúng manager và lời gọi đi qua proxy. Self-invocation thông thường không tạo một lần interception mới.
+It requires declarative transaction infrastructure to be enabled, the right manager, and calls passing through the proxy. Standard self-invocation does not trigger a new interception.
 
-Khi dùng `ReactiveTransactionManager`, công việc tham gia phải nằm trong cùng reactive pipeline phù hợp; không chọn manager imperative chỉ vì nó cũng có tên transaction manager.
+When using `ReactiveTransactionManager`, participating work must remain inside the same compatible reactive pipeline; do not pick an imperative manager merely because it is also named a transaction manager.
 
-Xem [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html) và [Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
+See [Transactional API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/annotation/Transactional.html) and [Using @Transactional](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html).
 
-Một method `void` tự gọi `subscribe()` bên trong không mô tả cùng hợp đồng vòng đời với một method trả publisher cho caller.
+A `void` method that calls `subscribe()` internally does not describe the same lifecycle contract as a method returning a publisher to the caller.
 
-## 10. Những ranh giới làm sai ngữ nghĩa
+## 10. Boundaries That Break Semantics
 
-### 10.1. Subscription bị tách
+### 10.1. Detached Subscriptions
 
 ~~~java
 notes.save(note).subscribe();
 return changes.save(change).then();
 ~~~
 
-Lần lưu ghi chú có subscription riêng, không được ghép với publisher được trả về. Không giả định nó tự nhận security context, transaction hoặc lỗi của caller.
+The note save has its own subscription and is not composed into the returned publisher. Do not assume it inherits the caller's security context, transaction, or error propagation.
 
-Hãy ghép bằng `flatMap`, `then` hoặc operator phù hợp và trả lại toàn bộ workflow.
+Compose with `flatMap`, `then`, or an appropriate operator and return the entire workflow.
 
-### 10.2. Nuốt lỗi ở trong transaction
+### 10.2. Swallowing Errors Inside a Transaction
 
 ~~~java
 work.onErrorResume(error -> Mono.empty())
         .as(tx::transactional);
 ~~~
 
-Operator có thể nhìn thấy hoàn tất bình thường thay vì lỗi ứng dụng ban đầu. Tùy lỗi và trạng thái database, một phần công việc trước đó có thể được commit hoặc transaction đã bị đánh dấu không thể commit.
+The operator may observe normal completion instead of the original application error. Depending on the error and database state, prior work might commit or the transaction might already be marked rollback-only.
 
-Đừng dùng fallback như cách mặc định để “giữ transaction chạy tiếp”. Nếu cần trả một phản hồi thay thế sau rollback, đặt việc ánh xạ lỗi ở ranh giới phù hợp sau publisher transaction và giữ rõ chính sách.
+Do not use fallbacks as a default trick to "keep the transaction going". If an alternative response is needed after rollback, place error mapping at an appropriate boundary outside the transactional publisher and keep the policy explicit.
 
-### 10.3. Hủy, timeout và tiêu thụ một phần
+### 10.3. Cancellation, Timeout, and Partial Consumption
 
-Các operator như `take`, `next` hoặc `timeout` có thể phát cancellation tới upstream. Với reactive transaction của Spring hiện đại, cancellation là một nguyên nhân rollback.
+Operators such as `take`, `next`, or `timeout` can emit cancellation upstream. In modern Spring reactive transactions, cancellation triggers rollback.
 
-Nếu một `Flux` giao dịch chỉ được đọc một phần rồi caller hủy, không kết luận các phần tử đã nhìn thấy tương đương transaction đã commit.
+If a transactional `Flux` is only partially read and then cancelled by the caller, do not conclude that already-observed elements mean the transaction committed.
 
-Chọn ranh giới transaction theo đơn vị công việc; tránh kéo một transaction database dài chỉ để streaming dữ liệu qua một client chậm.
+Choose transaction boundaries per unit of work; avoid keeping a database transaction open solely to stream data over a slow client.
 
-### 10.4. Song song trên tài nguyên có giới hạn
+### 10.4. Concurrency Over Limited Resources
 
-`Mono.zip` hoặc `flatMap` có concurrency không bổ sung transaction. Chúng cũng có thể tạo nhiều tác vụ đồng thời trên cùng connection hoặc session mà driver không hỗ trợ theo cách đó.
+`Mono.zip` or concurrent `flatMap` does not add transactions. They can also schedule concurrent tasks over the same connection or session when the driver does not support that mode.
 
-Ví dụ sửa ghi chú dùng các bước nối tiếp. Nếu muốn song song hóa, cần xét khả năng của tài nguyên và mục tiêu nhất quán trước.
+The note-editing example uses sequential steps. If parallelization is desired, check resource capabilities and consistency goals first.
 
-### 10.5. Cache hoặc tái sử dụng dữ liệu theo người dùng
+### 10.5. Caching or Reusing Data Across Users
 
-Cache kết quả của một publisher dùng chung có thể phát lại dữ liệu đã lấy dưới danh tính subscriber trước. Context theo subscriber không tự biến một cache kết quả dùng chung thành cache cách ly theo người dùng.
+Caching the result of a shared publisher can replay data fetched under a previous subscriber's identity. Per-subscriber context does not automatically turn a shared result cache into a per-user isolated cache.
 
-Phạm vi cache, khóa và quyền truy cập dữ liệu cần được thiết kế tường minh.
+Cache scope, keys, and data access permissions must be designed explicitly.
 
-## 11. Đặt trace ở biên của workflow
+## 11. Placing Trace at the Workflow Boundary
 
-Ở một thành phần đã có trace hợp lệ cho request, có thể bao quanh lời gọi service:
+In a component that already holds a valid request trace, you can wrap the service call:
 
 ~~~java
 return noteService.changeBody(noteId, nextBody)
@@ -567,19 +567,19 @@ return noteService.changeBody(noteId, nextBody)
                         trace));
 ~~~
 
-Không cần truyền correlation id vào mọi chữ ký repository chỉ để hỗ trợ theo dõi. Nhưng nếu cần lưu nó thành dữ liệu, như dòng lịch sử trong ví dụ, phải có mã chủ động đưa giá trị vào entity được ghi.
+You do not need to add correlation IDs to every repository signature just for tracing. However, if it must be persisted as data, like the history row in the example, code must explicitly place that value into the persisted entity.
 
-Trong job nền, không có HTTP request hoặc security context mặc định. Job cần được cấp danh tính hệ thống theo cơ chế đã thiết kế, thay vì tự động dùng một actor bất kỳ khi thiếu danh tính.
+In background jobs, there is no default HTTP request or security context. Jobs must be given a system identity according to a designed mechanism rather than falling back to an arbitrary actor when identity is absent.
 
-Nếu workflow đi sang HTTP, message broker, `CompletableFuture` hoặc thư viện reactive khác, không mặc định Reactor Context tự truyền qua mọi ranh giới. Cần một cầu nối có hợp đồng rõ cho dữ liệu được phép chuyển tiếp.
+If the workflow crosses into HTTP, a message broker, `CompletableFuture`, or another reactive library, do not assume Reactor Context propagates automatically across every boundary. Build an explicit bridge with a clear contract for data allowed to cross.
 
-Không log toàn bộ Context để chẩn đoán. Chọn các trường theo dõi cần thiết; security context có thể chứa thông tin không phù hợp để ghi vào log.
+Do not log the entire Context for diagnostics. Select only the tracing fields needed; security contexts may contain information unsuitable for logs.
 
-## 12. Kiểm tra từng tầng trước khi kết luận workflow đúng
+## 12. Testing Each Layer Before Concluding the Workflow Is Correct
 
-### 12.1. Cùng publisher, hai Context khác nhau
+### 12.1. Same Publisher, Two Different Contexts
 
-Với `readTrace` ở mục 3, dùng `reactor-test`:
+With `readTrace` from section 3, using `reactor-test`:
 
 ~~~java
 import reactor.test.StepVerifier;
@@ -604,9 +604,9 @@ StepVerifier.create(readTrace)
         .verifyComplete();
 ~~~
 
-Các phép kiểm tra xác minh dữ liệu được đọc theo subscription, không phải được chụp một lần cho mọi caller.
+These tests verify data is read per subscription, not captured once for all callers.
 
-### 12.2. Kiểm tra đọc actor bằng security context giả lập
+### 12.2. Testing Actor Retrieval with a Simulated Security Context
 
 ~~~java
 import java.util.List;
@@ -634,55 +634,55 @@ StepVerifier.create(
         .verifyComplete();
 ~~~
 
-Token ở đây phục vụ kiểm tra cách đọc Context. Nó không kiểm tra xác thực mật khẩu, JWT hoặc filter chain thật.
+This token serves to test Context reading. It does not test password authentication, JWT verification, or a real filter chain.
 
-Cũng cần kiểm tra thiếu security context, anonymous và actor không có quyền phù hợp. Kiểm tra riêng `CurrentActor` chưa chứng minh annotation trên service được proxy thực thi.
+Also test missing security context, anonymous users, and actors lacking required authorities. Testing `CurrentActor` in isolation does not prove method annotations on the service are enforced by a proxy.
 
-### 12.3. Kiểm tra transaction với database thật
+### 12.3. Testing Transactions Against a Real Database
 
-| Trường hợp | Kết quả cần xác minh sau khi workflow kết thúc |
+| Case | Outcome to Verify After Workflow Finishes |
 | --- | --- |
-| Actor có authority và sở hữu ghi chú | Nội dung mới và một dòng lịch sử được lưu |
-| Actor không sở hữu | Không thay đổi ghi chú hoặc lịch sử |
-| Thiếu authority | Method security từ chối theo cấu hình |
-| Lưu lịch sử phát sinh lỗi | Nội dung ghi chú không giữ thay đổi của transaction lỗi |
-| Hai request sửa cùng version | Chính sách optimistic locking hoạt động theo store |
-| Hai subscriber khác actor và trace | Không dùng lẫn danh tính hoặc correlation id |
-| Caller hủy workflow đang giao dịch | Quan sát rollback và hoàn tất dọn tài nguyên |
-| Repository dùng sai tài nguyên so với manager | Cấu hình được phát hiện, không giả định vẫn cùng transaction |
+| Actor has authority and owns the note | New body and one history row are persisted |
+| Actor does not own the note | Neither note nor history is modified |
+| Missing authority | Method security denies per configuration |
+| Saving history raises an error | Note body does not retain changes from the failed transaction |
+| Two requests edit the same version | Optimistic locking behaves per store policy |
+| Two subscribers with different actors and traces | Identities or correlation IDs are never mixed |
+| Caller cancels an active transactional workflow | Observe rollback and complete resource cleanup |
+| Repository uses a different resource than the manager | Misconfiguration is detected rather than assumed transactional |
 
-Để kiểm tra rollback, đọc lại bằng một thao tác truy cập mới sau khi quá trình rollback đã hoàn tất. Chỉ nhìn entity trong bộ nhớ hoặc một tín hiệu `onNext` bên trong workflow chưa chứng minh commit.
+To verify rollback, read back in a fresh access operation after rollback completes. Inspecting an in-memory entity or an `onNext` signal inside the workflow does not prove commit.
 
-Mock repository không chứng minh connection hoặc session thật đã được enlist vào transaction. Test Context và test quyền cần đi cùng test tích hợp tài nguyên ở mức phù hợp.
+Mocking repositories does not prove real connections or sessions were enlisted in a transaction. Context tests and authorization tests must be paired with resource integration tests at the appropriate level.
 
-## 13. Chẩn đoán theo dấu hiệu
+## 13. Diagnosing by Symptom
 
-| Dấu hiệu | Điểm cần kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Có dữ liệu trong Context nhưng query vẫn đọc sai người | Query có điều kiện chủ sở hữu/tenant và nguồn dữ liệu có đáng tin không |
-| Không đọc được authentication | Reactive security context, filter chain, vị trí subscription |
-| Thiếu trace sau một operator | Phạm vi contextWrite hoặc Context bị thay toàn bộ |
-| Đổi scheduler rồi nghĩ security context bị mất | Kiểm tra subscription và cầu nối trước khi kết luận do thread |
-| Một lần ghi rollback, lần khác vẫn tồn tại | Operator có bao cả hai, cùng factory và cùng đường truy cập không |
-| `@Transactional` không có tác dụng mong đợi | Bean/proxy, manager, kiểu trả về và hạ tầng transaction |
-| Service trả thành công trước khi lưu xong | Có tự subscribe và trả một publisher khác không |
-| Thiếu quyền nhưng vẫn sửa được | Method security đã bật, lời gọi có đi qua proxy không |
-| Request sau nhận dữ liệu người trước | Cache kết quả dùng chung hoặc field mutable giữ ngữ cảnh |
-| Phản hồi HTTP đã gửi nhưng database lỗi | Tác động ngoài store và thời điểm commit không nằm trong cùng bảo đảm |
+| Data is in Context yet query reads wrong user's rows | Does the query include owner/tenant predicates and is the data source trustworthy? |
+| Cannot read authentication | Reactive security context, filter chain, subscription placement |
+| Trace missing after an operator | `contextWrite` scope or Context replaced wholesale |
+| Switched scheduler and think security context disappeared | Check subscriptions and bridges before blaming threads |
+| One write rolls back while the other persists | Does the operator enclose both, using the same factory and access path? |
+| `@Transactional` has no expected effect | Bean/proxy, manager, return type, and transaction infrastructure |
+| Service returns success before saving completes | Self-subscribing and returning a different publisher? |
+| Missing permissions yet edit still succeeds | Is method security enabled and did the call pass through the proxy? |
+| Next request sees previous user's data | Shared result cache or mutable field holding context |
+| HTTP response sent yet database fails | External side effects and commit timing are not under the same guarantee |
 
-Các giá trị correlation id và actor id giúp lần theo thao tác. Chúng không thay thế bằng chứng về điều kiện query, tài nguyên transaction và kết quả cuối cùng.
+Correlation IDs and actor IDs help trace operations. They do not replace proof of query predicates, transaction resources, and final outcomes.
 
-## 14. Bài thực hành
+## 14. Practice Exercise
 
-Hoàn thiện luồng sửa ghi chú trên một store reactive đã chọn:
+Complete the note-editing flow on a chosen reactive store:
 
-1. Định nghĩa trace bất biến và thống nhất khóa Context.
-2. Lấy actor qua hạ tầng security reactive của ứng dụng.
-3. Áp dụng cả quyền thao tác và giới hạn dữ liệu theo chủ sở hữu hoặc tenant.
-4. Cấu hình đúng transaction manager của store.
-5. Ghép thay đổi nghiệp vụ với một bản ghi lịch sử trong cùng transaction phù hợp.
-6. Kiểm tra lỗi ở lần ghi thứ hai làm rollback lần ghi thứ nhất.
-7. Kiểm tra hai subscriber có actor và trace khác nhau.
-8. Giải thích ranh giới khi workflow gọi thêm một hệ thống khác.
+1. Define an immutable trace and standardize Context keys.
+2. Retrieve the actor via the application's reactive security infrastructure.
+3. Enforce both operation permissions and owner- or tenant-based data scoping.
+4. Configure the store's proper transaction manager.
+5. Compose the business update with a history record inside the same matching transaction.
+6. Verify that an error in the second write rolls back the first write.
+7. Test two subscribers with distinct actors and traces.
+8. Explain the boundaries when the workflow also calls another external system.
 
-Bài thực hành đạt yêu cầu khi bạn xác định được **ai thiết lập Context**, **ai xác thực và phân quyền**, **điều kiện nào giới hạn dữ liệu**, **manager nào quản lý tài nguyên** và **các thao tác nào thật sự commit hoặc rollback cùng nhau**.
+The exercise is complete when you can identify **who sets Context**, **who authenticates and authorizes**, **which predicates scope data**, **which manager owns the resources**, and **which operations truly commit or roll back together**.

@@ -1,49 +1,49 @@
-# Kiểu Cypher, kiểu Java và chuyển đổi mặc định của driver
+# Cypher Types, Java Types, and Default Driver Conversions
 
-Bài học này thuộc chương **Thuộc tính và kiểu** của module **SPRING_DATA_NEO4J**. Khi xây dựng tầng dữ liệu đồ thị với Spring Data Neo4j, dữ liệu đi qua nhiều lớp: thuộc tính của node và relationship được lưu trong Neo4j, câu lệnh Cypher xử lý các giá trị, Neo4j Java Driver chuyển đổi chúng thành kiểu Java, rồi Spring Data Neo4j ánh xạ vào entity. Hiểu rõ các lớp kiểu này giúp tránh mất độ chính xác, lỗi chuyển đổi và mô hình dữ liệu không thể lưu được.
+This lesson belongs to the **Properties and Types** chapter of the **SPRING_DATA_NEO4J** module. When building a graph data layer with Spring Data Neo4j, data passes through multiple layers: node and relationship properties stored in Neo4j, Cypher queries processing values, the Neo4j Java Driver converting them into Java types, and Spring Data Neo4j mapping them into entities. Understanding these type layers clearly helps prevent precision loss, conversion errors, and unpersistable data models.
 
-Điểm cần phân biệt đầu tiên là **kiểu giá trị Cypher** rộng hơn **kiểu thuộc tính có thể lưu trong đồ thị**. Một truy vấn có thể tạo và trả về map, list lồng nhau hoặc `null`, nhưng không phải mọi giá trị như vậy đều có thể gán trực tiếp thành property của node hay relationship. Driver cũng có quy tắc ánh xạ riêng: Cypher `INTEGER` được đọc thành Java `Long`, `FLOAT` thành `Double`, còn các kiểu thời gian và không gian có các kiểu Java chuyên biệt.
+The first distinction to make is that **Cypher value types** are broader than **property types that can be stored in the graph**. A query can construct and return maps, nested lists, or `null`, but not all such values can be assigned directly as properties of a node or relationship. The driver also has its own mapping rules: Cypher `INTEGER` is read as Java `Long`, `FLOAT` as `Double`, while temporal and spatial types have specialized Java types.
 
-## 1. Ba lớp kiểu dữ liệu
+## 1. Three Data Type Layers
 
-Trong một ứng dụng Spring Data Neo4j, cùng một giá trị có thể xuất hiện ở ba lớp khác nhau:
+In a Spring Data Neo4j application, the same value can appear across three different layers:
 
-1. **Kiểu trong Neo4j/Cypher:** định nghĩa giá trị mà truy vấn xử lý, ví dụ `INTEGER`, `FLOAT`, `STRING`, `LIST`, `MAP`, `DATE`, `POINT`.
-2. **Kiểu Java Driver:** định nghĩa cách driver biểu diễn giá trị khi gửi tham số hoặc đọc kết quả, ví dụ `Long`, `Double`, `String`, `List`, `Map`, `LocalDate`, `Point`.
-3. **Kiểu trong entity:** định nghĩa thuộc tính Java của domain model, ví dụ `long`, `String`, `LocalDate`, `List<String>` hoặc một kiểu nghiệp vụ riêng được chuyển đổi bằng converter.
+1. **Neo4j/Cypher types:** define the values processed by queries, such as `INTEGER`, `FLOAT`, `STRING`, `LIST`, `MAP`, `DATE`, and `POINT`.
+2. **Java Driver types:** define how the driver represents values when sending parameters or reading results, such as `Long`, `Double`, `String`, `List`, `Map`, `LocalDate`, and `Point`.
+3. **Entity types:** define the Java properties of the domain model, such as `long`, `String`, `LocalDate`, `List<String>`, or a custom business type converted using a converter.
 
-Các lớp này có quan hệ với nhau nhưng không đồng nhất. Ví dụ, một thuộc tính Java khai báo `int` vẫn có thể được lưu thành Cypher `INTEGER`; khi đọc bằng Driver, giá trị được biểu diễn mặc định bằng `Long`. Spring Data Neo4j có thể chuyển giá trị đó sang trường entity `int` nếu nằm trong phạm vi hợp lệ. Khi đọc trực tiếp bằng Driver, ứng dụng phải chủ động gọi phương thức chuyển đổi thích hợp.
+These layers are related to each other, yet they are not identical. For example, a Java property declared as `int` can still be stored as Cypher `INTEGER`; when read using the Driver, the value is represented by default as `Long`. Spring Data Neo4j can convert that value to an `int` entity field if it falls within the valid range. When reading directly via the Driver, the application must explicitly call the appropriate conversion method.
 
-## 2. Các kiểu giá trị cơ bản của Cypher
+## 2. Basic Cypher Value Types
 
-Cypher hỗ trợ các nhóm kiểu thường gặp sau:
+Cypher supports the following common type groups:
 
-| Nhóm | Kiểu Cypher | Ví dụ |
+| Group | Cypher Type | Examples |
 |---|---|---|
-| Logic | `BOOLEAN` | `true`, `false` |
-| Số nguyên | `INTEGER` | `0`, `42`, `-9000000000` |
-| Số thực | `FLOAT` | `3.14`, `-0.5` |
-| Chuỗi | `STRING` | `'Neo4j'`, `'Spring Data'` |
-| Danh sách | `LIST` | `[1, 2, 3]`, `['neo4j', 'java']` |
-| Bản đồ | `MAP` | `{name: 'Lan', active: true}` |
-| Thời gian | `DATE`, `TIME`, `LOCAL TIME`, `DATETIME`, `LOCAL DATETIME`, `DURATION` | `date('2026-11-26')`, `datetime()` |
-| Không gian | `POINT` | `point({longitude: 106.7, latitude: 10.8})` |
-| Giá trị đồ thị | `NODE`, `RELATIONSHIP`, `PATH` | node, relationship và đường đi được truy vấn trả về |
-| Giá trị đặc biệt | `NULL` | `null` |
+| Boolean | `BOOLEAN` | `true`, `false` |
+| Integer | `INTEGER` | `0`, `42`, `-9000000000` |
+| Floating-point | `FLOAT` | `3.14`, `-0.5` |
+| String | `STRING` | `'Neo4j'`, `'Spring Data'` |
+| List | `LIST` | `[1, 2, 3]`, `['neo4j', 'java']` |
+| Map | `MAP` | `{name: 'Lan', active: true}` |
+| Temporal | `DATE`, `TIME`, `LOCAL TIME`, `DATETIME`, `LOCAL DATETIME`, `DURATION` | `date('2026-11-26')`, `datetime()` |
+| Spatial | `POINT` | `point({longitude: 106.7, latitude: 10.8})` |
+| Graph values | `NODE`, `RELATIONSHIP`, `PATH` | nodes, relationships, and paths returned by queries |
+| Special value | `NULL` | `null` |
 
-`INTEGER` trong Neo4j là số nguyên có dấu 64 bit; `FLOAT` là số thực dấu phẩy động 64 bit. Đây là điểm quan trọng khi ánh xạ với Java: không nên giả định một giá trị `INTEGER` trong kết quả Driver luôn là `Integer` chỉ vì dữ liệu nhỏ.
+`INTEGER` in Neo4j is a 64-bit signed integer; `FLOAT` is a 64-bit floating-point number. This is an important point when mapping to Java: you should not assume an `INTEGER` value in Driver results is always an `Integer` simply because the data is small.
 
-### Giá trị trong truy vấn và property được lưu
+### Query Values vs. Stored Properties
 
-Cypher có thể tạo map và list để truyền tham số, xây dựng kết quả, gom nhóm hoặc xử lý trung gian. Tuy nhiên, property của node và relationship chỉ hỗ trợ một tập kiểu dữ liệu có thể lưu. Các kiểu scalar, temporal, spatial và list phù hợp của chúng có thể được lưu làm property. Một số giới hạn quan trọng:
+Cypher can create maps and lists to pass parameters, build results, group data, or perform intermediate processing. However, node and relationship properties only support a specific set of storable data types. Scalar, temporal, spatial types, and compatible lists of them can be stored as properties. Some important limitations include:
 
-- Property không thể lưu `null`. Gán `null` cho property bằng `SET` có nghĩa là xóa property đó.
-- Property không thể lưu một map như một giá trị đơn lẻ.
-- Property không thể lưu list lồng nhau hoặc list chứa các giá trị không thuộc nhóm property được hỗ trợ.
-- List được lưu làm property phải có các phần tử cùng kiểu tương thích; list hỗn hợp có thể dùng trong biểu thức Cypher nhưng không phải mọi list đều lưu được thành property.
-- Node, relationship và path là giá trị đồ thị trong truy vấn, không phải kiểu property để gán vào một property khác.
+- Properties cannot store `null`. Assigning `null` to a property via `SET` means deleting that property.
+- Properties cannot store a map as a single value.
+- Properties cannot store nested lists or lists containing values outside the supported property types.
+- A list stored as a property must have elements of compatible types; heterogeneous lists can be used in Cypher expressions, but not every list can be stored as a property.
+- Nodes, relationships, and paths are graph values in queries, not property types to be assigned to another property.
 
-Ví dụ, truy vấn dưới đây hợp lệ vì map được dùng làm tham số và các trường của map được gán riêng thành property:
+For example, the query below is valid because the map is used as a parameter and its fields are assigned individually as properties:
 
 ```cypher
 WITH {name: 'Lan', age: 28, active: true} AS input
@@ -54,13 +54,13 @@ SET c.name = input.name,
 RETURN c;
 ```
 
-Trong khi đó, không thể dùng `SET c.profile = input` để lưu toàn bộ map `input` thành một property. Nếu cần lưu cấu trúc lồng nhau, hãy cân nhắc tách thành các property phẳng, mô hình hóa thành node liên quan, hoặc serialize thành chuỗi theo một định dạng có phiên bản rõ ràng.
+Meanwhile, you cannot use `SET c.profile = input` to store the entire `input` map as a single property. If you need to store nested structures, consider splitting them into flat properties, modeling them as related nodes, or serializing them into a string following a clearly versioned format.
 
-## 3. Chuyển đổi mặc định của Neo4j Java Driver
+## 3. Default Conversions of the Neo4j Java Driver
 
-Khi đọc kết quả, Java Driver cung cấp `Value` để truy cập từng giá trị trong `Record`. Phương thức `asObject()` chuyển giá trị sang kiểu Java mặc định. Bảng sau tóm tắt các ánh xạ thường gặp:
+When reading results, the Java Driver provides `Value` to access each value in a `Record`. The `asObject()` method converts the value to its default Java type. The following table summarizes common mappings:
 
-| Kiểu Cypher | Kiểu Java mặc định khi đọc |
+| Cypher Type | Default Java Type When Read |
 |---|---|
 | `BOOLEAN` | `Boolean` |
 | `INTEGER` | `Long` |
@@ -80,28 +80,28 @@ Khi đọc kết quả, Java Driver cung cấp `Value` để truy cập từng g
 | `POINT` | `org.neo4j.driver.types.Point` |
 | `NULL` | `null` |
 
-Các kiểu trong bảng là cách Driver biểu diễn giá trị khi đọc trực tiếp. Spring Data Neo4j có thêm tầng mapping và conversion để chuyển kết quả thành thuộc tính entity. Không nên nhầm bảng chuyển đổi của Driver với kiểu field bắt buộc trong entity.
+The types in the table represent how the Driver represents values when read directly. Spring Data Neo4j adds a mapping and conversion layer to convert results into entity properties. You should not confuse the Driver's conversion table with required field types in an entity.
 
-### INTEGER luôn được đọc thành Long
+### INTEGER Is Always Read as Long
 
-Ví dụ truy vấn:
+Example query:
 
 ```cypher
 RETURN 42 AS quantity;
 ```
 
-Khi đọc bằng Driver:
+When reading with the Driver:
 
 ```java
 Record record = result.single();
 long quantity = record.get("quantity").asLong();
 ```
 
-`asLong()` là lựa chọn tự nhiên cho `INTEGER`. Nếu cần `int`, có thể gọi `asInt()` khi chắc chắn giá trị nằm trong phạm vi của Java `int`. Nếu giá trị vượt phạm vi, việc chuyển đổi sẽ thất bại. Với dữ liệu số lượng, bộ đếm hoặc ID dạng số, nên chọn kiểu Java theo miền giá trị thực tế.
+`asLong()` is the natural choice for `INTEGER`. If you need `int`, you can call `asInt()` when you are sure the value falls within the Java `int` range. If the value exceeds the range, the conversion will fail. For quantities, counters, or numeric IDs, choose the Java type based on the actual domain range.
 
-### FLOAT được đọc thành Double
+### FLOAT Is Read as Double
 
-Cypher `FLOAT` tương ứng với Java `Double`. Ví dụ:
+Cypher `FLOAT` corresponds to Java `Double`. Example:
 
 ```cypher
 RETURN 19.75 AS unitPrice;
@@ -111,13 +111,13 @@ RETURN 19.75 AS unitPrice;
 double unitPrice = record.get("unitPrice").asDouble();
 ```
 
-Không nên dùng số thực nhị phân để lưu số tiền cần độ chính xác thập phân tuyệt đối. Phép toán dấu phẩy động có thể tạo sai số làm tròn. Với tiền tệ, thường lưu số nguyên theo đơn vị nhỏ nhất (ví dụ xu) cùng mã tiền tệ; hoặc dùng converter để biểu diễn một kiểu tiền tệ thành chuỗi/giá trị có quy ước rõ ràng.
+You should not use binary floating-point numbers to store monetary amounts that require exact decimal precision. Floating-point arithmetic can introduce rounding errors. For currency, amounts are typically stored as integers in the smallest currency unit (such as cents) along with a currency code; or a converter is used to represent a monetary type as a string/value with a clear convention.
 
-Cypher không có kiểu property decimal chuyên biệt tương đương `BigDecimal`. Nếu domain dùng `BigDecimal`, hãy xác định quy tắc scale và rounding rồi chuyển sang số nguyên theo đơn vị nhỏ nhất hoặc định dạng chuỗi có quy ước. Không chuyển tùy tiện sang `double` nếu cần giữ chính xác thập phân.
+Cypher does not have a dedicated decimal property type equivalent to `BigDecimal`. If the domain uses `BigDecimal`, define scale and rounding rules and convert it to an integer in the smallest unit or a formatted string with a clear convention. Do not arbitrarily convert to `double` if decimal precision must be preserved.
 
-### LIST và MAP
+### LIST and MAP
 
-Driver trả list thành `List<Object>` và map thành `Map<String, Object>`. Có thể đọc kiểu phần tử cụ thể bằng các phương thức chuyển đổi:
+The Driver returns lists as `List<Object>` and maps as `Map<String, Object>`. You can read specific element types using conversion methods:
 
 ```cypher
 RETURN ['neo4j', 'spring', 'java'] AS tags,
@@ -131,11 +131,11 @@ List<String> tags = record.get("tags")
 Map<String, Object> profile = record.get("profile").asMap();
 ```
 
-Map và list rất hữu ích cho dữ liệu trung gian hoặc kết quả tổng hợp. Việc đọc được chúng qua Driver không có nghĩa có thể lưu nguyên cấu trúc đó thành một property trên node.
+Maps and lists are very useful for intermediate data or aggregated results. Being able to read them via the Driver does not mean that the entire structure can be stored as a single property on a node.
 
-## 4. Đọc kết quả bằng Value và Record
+## 4. Reading Results with Value and Record
 
-Một `Record` chứa các cột mà truy vấn trả về. Mỗi cột được truy cập bằng tên hoặc vị trí và trả về một `Value`. Hãy dùng phương thức chuyển đổi có kiểu rõ ràng để tránh ép kiểu không an toàn:
+A `Record` contains the columns returned by a query. Each column is accessed by name or position and returns a `Value`. Use strongly typed conversion methods to avoid unsafe casting:
 
 ```java
 import java.time.LocalDate;
@@ -152,9 +152,9 @@ LocalDate birthday = record.get("birthday").asLocalDate();
 List<String> tags = record.get("tags").asList(Value::asString);
 ```
 
-Tên cột phải khớp với alias trong `RETURN`. Ví dụ `RETURN c.name AS name` tạo cột `name`; nếu truy vấn đổi alias thành `customerName`, code đọc cũng phải đổi theo.
+Column names must match the aliases in `RETURN`. For example, `RETURN c.name AS name` produces the `name` column; if the query changes the alias to `customerName`, the reading code must change accordingly.
 
-Khi kiểu dữ liệu không chắc chắn, kiểm tra `Value` trước khi chuyển đổi:
+When the data type is uncertain, inspect `Value` before converting:
 
 ```java
 Value nicknameValue = record.get("nickname");
@@ -164,13 +164,13 @@ String nickname = nicknameValue.isNull()
     : nicknameValue.asString();
 ```
 
-Không gọi `asString()`, `asLong()` hoặc phương thức chuyển đổi khác trước khi xác định giá trị có thể null và có kiểu tương thích. Nếu truy vấn trả node hoặc relationship, dùng `asNode()` hoặc `asRelationship()` thay vì cố đọc nó như map property thông thường.
+Do not call `asString()`, `asLong()`, or other conversion methods before verifying whether the value can be null and has a compatible type. If the query returns a node or relationship, use `asNode()` or `asRelationship()` instead of trying to read it like a regular property map.
 
-## 5. Truyền tham số Java vào Cypher
+## 5. Passing Java Parameters to Cypher
 
-Driver cũng chuyển đổi giá trị Java thành tham số Cypher. Những kiểu thông dụng như `String`, `Boolean`, `Long`, `Double`, `Map`, `Iterable`, các kiểu `java.time` được hỗ trợ, `IsoDuration` và `Point` có thể được bind trực tiếp.
+The Driver also converts Java values into Cypher parameters. Common types such as `String`, `Boolean`, `Long`, `Double`, `Map`, `Iterable`, supported `java.time` types, `IsoDuration`, and `Point` can be bound directly.
 
-Ví dụ tạo khách hàng với ngày sinh và danh sách nhãn:
+Example creating a customer with a birthday and a list of tags:
 
 ```java
 import java.time.LocalDate;
@@ -194,24 +194,24 @@ session.run("""
     """, parameters);
 ```
 
-Tham số giúp tách dữ liệu khỏi câu Cypher và cho phép Driver xử lý kiểu dữ liệu. Không ghép chuỗi đầu vào vào câu lệnh truy vấn. Các tham số dạng map có thể chứa map hoặc list lồng nhau cho mục đích xử lý truy vấn; nhưng nếu cuối cùng gán một giá trị vào property, giá trị đó vẫn phải thuộc tập kiểu property Neo4j hỗ trợ.
+Parameters separate data from the Cypher query string and allow the Driver to handle data types. Do not concatenate input strings into query statements. Map parameters may contain nested maps or lists for query processing; however, if a value is ultimately assigned to a property, that value must still belong to the property types supported by Neo4j.
 
-Node, relationship và path trả về từ một truy vấn không phải là kiểu tham số để gửi ngược vào một truy vấn khác. Khi cần tham chiếu một node ở truy vấn tiếp theo, hãy dùng thuộc tính ID do ứng dụng quản lý hoặc một khóa nghiệp vụ duy nhất để tìm node lại. Tránh phụ thuộc vào ID nội bộ cho tham chiếu bền vững.
+Nodes, relationships, and paths returned from one query are not parameter types to be sent back into another query. When you need to reference a node in a subsequent query, use an application-managed ID property or a unique business key to look up the node again. Avoid relying on internal IDs for persistent references.
 
-## 6. Kiểu thời gian và cách chọn ngữ nghĩa
+## 6. Temporal Types and Semantic Selection
 
-Neo4j hỗ trợ nhiều kiểu temporal. Hãy chọn kiểu dựa trên ý nghĩa nghiệp vụ, đặc biệt là việc thời điểm có gắn với múi giờ hay không.
+Neo4j supports several temporal types. Choose the type based on business semantics, especially whether the point in time is associated with a time zone.
 
-| Kiểu Cypher | Kiểu Java Driver | Ý nghĩa thường dùng |
+| Cypher Type | Java Driver Type | Common Meaning |
 |---|---|---|
-| `DATE` | `LocalDate` | Ngày lịch, không có giờ hoặc múi giờ |
-| `LOCAL TIME` | `LocalTime` | Giờ trong ngày, không có ngày và múi giờ |
-| `TIME` | `OffsetTime` | Giờ trong ngày kèm UTC offset |
-| `LOCAL DATETIME` | `LocalDateTime` | Ngày giờ địa phương, không gắn múi giờ |
-| `DATETIME` | `ZonedDateTime` | Thời điểm có thông tin múi giờ/offset |
-| `DURATION` | `IsoDuration` | Khoảng thời gian theo thành phần tháng, ngày và thời lượng |
+| `DATE` | `LocalDate` | Calendar date, without time or time zone |
+| `LOCAL TIME` | `LocalTime` | Time of day, without date or time zone |
+| `TIME` | `OffsetTime` | Time of day with UTC offset |
+| `LOCAL DATETIME` | `LocalDateTime` | Local date and time, without time zone |
+| `DATETIME` | `ZonedDateTime` | Instant with time zone/offset information |
+| `DURATION` | `IsoDuration` | Duration in months, days, and time components |
 
-Ví dụ:
+Example:
 
 ```java
 import java.time.LocalDate;
@@ -224,13 +224,13 @@ LocalDateTime localAppointment = LocalDateTime.of(2026, 11, 26, 9, 30);
 ZonedDateTime createdAt = ZonedDateTime.now(ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-`LocalDateTime` không chứa múi giờ, do đó không thể tự xác định một thời điểm tuyệt đối nếu thiếu ngữ cảnh. Với thời điểm diễn ra trên toàn hệ thống như lúc tạo đơn hoặc nhận sự kiện, hãy dùng kiểu có offset/múi giờ hoặc quy ước UTC nhất quán. Với ngày sinh, ngày hết hạn theo lịch hoặc ngày nghỉ, `DATE` thường phù hợp hơn.
+`LocalDateTime` does not contain a time zone, so it cannot determine an absolute point in time on its own without context. For system-wide timestamps such as order creation or event reception, use a type with an offset/time zone or a consistent UTC convention. For birthdays, calendar expiration dates, or holidays, `DATE` is usually more appropriate.
 
-`DURATION` trong Cypher có thể biểu diễn tháng, ngày và thời lượng nhỏ hơn giây. Driver dùng `IsoDuration` để giữ được các thành phần này. `java.time.Duration` chỉ biểu diễn khoảng thời gian theo giây và nano giây, không biểu diễn được khái niệm tháng theo lịch; vì vậy không nên tự động thay thế `IsoDuration` bằng `Duration` nếu dữ liệu có thành phần tháng.
+`DURATION` in Cypher can represent months, days, and sub-second durations. The Driver uses `IsoDuration` to preserve these components. `java.time.Duration` only represents durations in seconds and nanoseconds and cannot represent the concept of calendar months; therefore, you should not automatically replace `IsoDuration` with `Duration` if the data includes a month component.
 
-## 7. Kiểu không gian POINT
+## 7. Spatial Type POINT
 
-Neo4j hỗ trợ `POINT` cho tọa độ địa lý và tọa độ Cartesian. Driver biểu diễn giá trị này bằng `org.neo4j.driver.types.Point`. Trong Cypher có thể tạo điểm địa lý như sau:
+Neo4j supports `POINT` for geographic and Cartesian coordinates. The Driver represents this value with `org.neo4j.driver.types.Point`. In Cypher, you can create a geographic point as follows:
 
 ```cypher
 CREATE (office:Office {
@@ -239,9 +239,9 @@ CREATE (office:Office {
 RETURN office.location AS location;
 ```
 
-Điểm địa lý WGS-84 dùng SRID `4326`; tọa độ được truyền theo thứ tự kinh độ rồi vĩ độ trong map dùng `longitude` và `latitude`. Với tọa độ Cartesian, ý nghĩa trục và hệ quy chiếu phải được xác định rõ theo miền nghiệp vụ.
+WGS-84 geographic points use SRID `4326`; coordinates are passed in longitude-then-latitude order in a map using `longitude` and `latitude`. For Cartesian coordinates, axis semantics and coordinate reference systems must be clearly defined by the business domain.
 
-Khi đọc `POINT` bằng Driver:
+When reading `POINT` with the Driver:
 
 ```java
 import org.neo4j.driver.types.Point;
@@ -251,18 +251,18 @@ double longitude = location.x();
 double latitude = location.y();
 ```
 
-Hãy kiểm tra hệ tọa độ/SRID trước khi diễn giải `x()` và `y()` thành kinh độ, vĩ độ. Không phải mọi `POINT` đều là tọa độ địa lý WGS-84.
+Check the coordinate system/SRID before interpreting `x()` and `y()` as longitude and latitude. Not every `POINT` is a WGS-84 geographic coordinate.
 
-## 8. Null và sự vắng mặt của property
+## 8. Null and Property Absence
 
-Trong Cypher, `null` biểu diễn giá trị không xác định hoặc không có. Với property của node và relationship, không có giá trị null được lưu trữ. Lệnh sau xóa property `nickname` khỏi node:
+In Cypher, `null` represents an unknown or missing value. For node and relationship properties, no null values are stored. The following statement removes the `nickname` property from the node:
 
 ```cypher
 MATCH (c:Customer {id: $id})
 SET c.nickname = null;
 ```
 
-Sau đó, biểu thức `c.nickname` trả về `null`. Có thể kiểm tra bằng `IS NULL` hoặc `IS NOT NULL`:
+Afterward, the expression `c.nickname` returns `null`. You can check for it using `IS NULL` or `IS NOT NULL`:
 
 ```cypher
 MATCH (c:Customer)
@@ -270,15 +270,15 @@ WHERE c.nickname IS NULL
 RETURN c;
 ```
 
-Không dùng phép so sánh `= null` để kiểm tra giá trị thiếu. Trong logic ba giá trị của Cypher, biểu thức như `c.nickname = null` cho kết quả `null`, không phải `true`. Dùng `IS NULL` sẽ diễn đạt đúng ý định.
+Do not use the `= null` comparison to check for missing values. In Cypher's three-valued logic, an expression like `c.nickname = null` evaluates to `null`, not `true`. Using `IS NULL` expresses the intended check properly.
 
-Khi đọc kết quả bằng Java Driver, giá trị null được biểu diễn thành `null` khi gọi `asObject()`, hoặc kiểm tra qua `Value.isNull()`. Trong entity, thuộc tính reference có thể nhận `null` nếu property không tồn tại; kiểu primitive như `int` hoặc `boolean` không thể biểu diễn null. Nếu cần phân biệt “không có dữ liệu” với giá trị mặc định `0` hoặc `false`, dùng kiểu wrapper (`Integer`, `Boolean`) hoặc kiểu reference phù hợp.
+When reading results with the Java Driver, a null value is represented as `null` when calling `asObject()`, or checked via `Value.isNull()`. In an entity, reference properties can receive `null` if the property does not exist; primitive types like `int` or `boolean` cannot represent null. If you need to distinguish "no data" from the default value `0` or `false`, use wrapper types (`Integer`, `Boolean`) or an appropriate reference type.
 
-## 9. Ánh xạ kiểu vào entity Spring Data Neo4j
+## 9. Mapping Types to Spring Data Neo4j Entities
 
-Spring Data Neo4j dùng metadata của entity để ánh xạ property. Các kiểu Java phổ biến như `String`, `Long`, `Double`, `Boolean`, `LocalDate`, `LocalDateTime`, `ZonedDateTime` và các collection phù hợp được hỗ trợ thông qua conversion mặc định.
+Spring Data Neo4j uses entity metadata to map properties. Common Java types such as `String`, `Long`, `Double`, `Boolean`, `LocalDate`, `LocalDateTime`, `ZonedDateTime`, and compatible collections are supported through default conversions.
 
-Ví dụ entity:
+Entity example:
 
 ```java
 import java.time.LocalDate;
@@ -305,18 +305,18 @@ public class Customer {
 }
 ```
 
-`@Property("full_name")` ánh xạ trường `name` vào property `full_name` trong Neo4j. Kiểu Java phải tương thích với giá trị có thể lưu trong property. Nếu cần map hoặc cấu trúc lồng nhau, hãy thiết kế rõ cách lưu thay vì giả định Spring Data Neo4j có thể lưu trực tiếp mọi kiểu Java.
+`@Property("full_name")` maps the `name` field to the `full_name` property in Neo4j. The Java type must be compatible with a value storable in a property. If you need a map or nested structure, design the storage approach explicitly instead of assuming Spring Data Neo4j can persist every Java type directly.
 
-### Kiểu nghiệp vụ riêng và custom converter
+### Custom Domain Types and Custom Converters
 
-Khi domain model có kiểu riêng như `Money`, `AddressCode` hoặc `EmailAddress`, có thể đăng ký converter đọc và ghi để chuyển kiểu đó sang một kiểu property Neo4j hỗ trợ. Ví dụ lưu `Money` dưới dạng chuỗi có quy ước `CURRENCY:minorUnits`:
+When a domain model has custom types such as `Money`, `AddressCode`, or `EmailAddress`, you can register reading and writing converters to translate that type into a Neo4j-supported property type. For example, storing `Money` as a string formatted as `CURRENCY:minorUnits`:
 
 ```java
 public record Money(String currency, long minorUnits) {
 }
 ```
 
-Converter ghi:
+Writing converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -332,7 +332,7 @@ public class MoneyWriteConverter implements Converter<Money, String> {
 }
 ```
 
-Converter đọc:
+Reading converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -349,7 +349,7 @@ public class MoneyReadConverter implements Converter<String, Money> {
 }
 ```
 
-Đăng ký các converter trong `Neo4jConversions`:
+Register the converters in `Neo4jConversions`:
 
 ```java
 import java.util.List;
@@ -371,30 +371,30 @@ public class Neo4jConversionConfiguration {
 }
 ```
 
-Converter ghi phải chuyển thành kiểu mà Neo4j có thể lưu làm property; converter đọc phải khôi phục được kiểu domain. Với dữ liệu tiền tệ, ví dụ này giữ số tiền dưới dạng số nguyên theo đơn vị nhỏ nhất trong chuỗi và tránh sai số dấu phẩy động. Trong hệ thống thực tế, cần xác thực mã tiền tệ, định dạng chuỗi và xử lý dữ liệu cũ trước khi thay đổi quy ước.
+A writing converter must convert to a type that Neo4j can store as a property; a reading converter must restore the domain type. For monetary data, this example keeps the amount as an integer in minor units inside a string and avoids floating-point errors. In a production system, validate currency codes, string formats, and handle legacy data before changing conventions.
 
-## 10. Những lỗi chuyển đổi thường gặp
+## 10. Common Conversion Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Ép `INTEGER` thành `Integer` thất bại | Driver biểu diễn mặc định thành `Long`, hoặc giá trị vượt giới hạn `int` | Dùng `Long`/`long`; chỉ dùng `asInt()` khi giới hạn được bảo đảm |
-| Giá trị tiền bị sai số | Dùng `FLOAT`/`Double` cho phép tính thập phân | Lưu đơn vị nhỏ nhất bằng integer hoặc dùng converter có quy ước rõ |
-| Lưu map thành property thất bại | Map không phải kiểu property Neo4j | Tách map thành property, node liên quan hoặc serialize thành chuỗi |
-| Lưu list lồng nhau thất bại | Cấu trúc list không thuộc tập property được hỗ trợ | Làm phẳng dữ liệu hoặc mô hình hóa thành node |
-| Đọc chuỗi từ giá trị null gây lỗi | Gọi `asString()` trước khi kiểm tra null | Kiểm tra `isNull()` và xử lý trường hợp thiếu |
-| Thời điểm lệch múi giờ | Dùng `LocalDateTime` cho một thời điểm tuyệt đối | Dùng `ZonedDateTime`/kiểu có offset hoặc quy ước UTC |
-| Không chuyển đổi được kiểu domain riêng | Chưa đăng ký converter đọc/ghi tương ứng | Đăng ký converter trong `Neo4jConversions` |
+| Casting `INTEGER` to `Integer` fails | The Driver represents it as `Long` by default, or the value exceeds `int` bounds | Use `Long`/`long`; only use `asInt()` when bounds are guaranteed |
+| Monetary values have rounding errors | Using `FLOAT`/`Double` for decimal calculations | Store minor units as integers or use a converter with a clear convention |
+| Storing a map as a property fails | Map is not a Neo4j property type | Split the map into properties, related nodes, or serialize to a string |
+| Storing a nested list fails | List structure is outside the supported property set | Flatten the data or model it as nodes |
+| Reading a string from a null value throws an error | Calling `asString()` before checking for null | Check `isNull()` and handle the missing case |
+| Timestamps have timezone offsets wrong | Using `LocalDateTime` for an absolute instant | Use `ZonedDateTime`/offset types or a UTC convention |
+| Cannot convert custom domain type | Corresponding reading/writing converter is not registered | Register converters in `Neo4jConversions` |
 
-## 11. Nguyên tắc thiết kế kiểu dữ liệu
+## 11. Data Type Design Principles
 
-- Chọn kiểu Cypher theo ý nghĩa dữ liệu và chọn kiểu Java tương ứng, không chỉ dựa trên giá trị mẫu đang nhỏ.
-- Ghi nhớ `INTEGER` được Driver đọc thành `Long` và `FLOAT` thành `Double`.
-- Phân biệt giá trị Cypher có thể dùng trong truy vấn với kiểu property có thể lưu trên node hoặc relationship.
-- Dùng kiểu temporal có hoặc không có múi giờ theo đúng ý nghĩa nghiệp vụ.
-- Dùng `IsoDuration` khi cần giữ đủ thành phần của Cypher `DURATION`.
-- Không dùng `Double` cho số tiền cần độ chính xác thập phân.
-- Kiểm tra null trước khi gọi phương thức chuyển đổi trên `Value`.
-- Dùng custom converter cho kiểu domain riêng và bảo đảm kiểu lưu cuối cùng thuộc tập property được Neo4j hỗ trợ.
-- Dùng tham số Cypher thay vì ghép chuỗi để truyền dữ liệu từ Java.
+- Choose Cypher types according to data semantics and choose corresponding Java types, not merely because sample values are currently small.
+- Remember that `INTEGER` is read by the Driver as `Long` and `FLOAT` as `Double`.
+- Distinguish Cypher values usable inside queries from property types storable on nodes or relationships.
+- Use temporal types with or without time zones according to business semantics.
+- Use `IsoDuration` when you need to preserve all components of Cypher `DURATION`.
+- Do not use `Double` for monetary amounts requiring decimal precision.
+- Check for null before calling conversion methods on `Value`.
+- Use custom converters for custom domain types and ensure the final stored type belongs to the property types supported by Neo4j.
+- Use Cypher parameters instead of string concatenation to pass data from Java.
 
-Khi dữ liệu đi từ Cypher qua Java Driver rồi vào entity, mỗi tầng có quy tắc kiểu riêng. Nắm được chuyển đổi mặc định và giới hạn property của Neo4j giúp mô hình dữ liệu rõ ràng, giảm lỗi runtime và giữ nguyên ý nghĩa của dữ liệu trong toàn bộ tầng persistence.
+When data flows from Cypher through the Java Driver and into entities, each layer has its own type rules. Understanding default conversions and Neo4j property limitations makes the data model clear, reduces runtime errors, and preserves data meaning across the entire persistence layer.

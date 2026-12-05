@@ -1,44 +1,44 @@
-# Vai trò của EntityCallback trong quy trình ánh xạ SDN
+# The Role of EntityCallback in the SDN Mapping Pipeline
 
-`EntityCallback` là điểm móc mà Spring Data Neo4j (SDN) cung cấp để ứng dụng can thiệp vào entity tại những thời điểm xác định của quy trình lưu và đọc graph. Callback có thể kiểm tra hoặc trả về một phiên bản entity đã được điều chỉnh trước khi lưu, hoặc bổ sung dữ liệu sau khi Neo4j record đã được ánh xạ thành entity Java.
+`EntityCallback` is a hook provided by Spring Data Neo4j (SDN) so an application can intervene in an entity at specific points in the graph save and read lifecycle. A callback can inspect or return an adjusted version of the entity before saving, or enrich data after a Neo4j record has been mapped into a Java entity.
 
-Trong `SPRING_DATA_NEO4J`, callback kết nối domain object với quy trình ánh xạ node và relationship. `BeforeBindCallback` chạy trước khi SDN chuyển entity thành dữ liệu để bind vào câu lệnh ghi; `AfterConvertCallback` chạy sau khi record cùng các association đã được hydrate. Đây là các hook hữu ích cho chuẩn hóa dữ liệu, thiết lập giá trị mặc định và tạo dữ liệu dẫn xuất không cần lưu trong graph.
+In `SPRING_DATA_NEO4J`, callbacks connect domain objects with the node and relationship mapping process. `BeforeBindCallback` runs before SDN converts an entity into data to bind to a write statement; `AfterConvertCallback` runs after the record and its associations have been hydrated. These hooks are useful for data normalization, setting default values, and generating derived data that does not need to be stored in the graph.
 
-## 1. EntityCallback nằm ở đâu trong mapping pipeline?
+## 1. Where does EntityCallback sit in the mapping pipeline?
 
-SDN không chỉ gửi một object Java thẳng xuống Neo4j. Framework đọc metadata từ `@Node`, `@Id`, `@Relationship` và các mapping annotation khác để chuyển entity thành dữ liệu phù hợp với Cypher. Khi đọc, framework chuyển record Neo4j thành entity và dựng các association theo mapping metadata.
+SDN does not simply send a Java object straight to Neo4j. The framework reads metadata from `@Node`, `@Id`, `@Relationship`, and other mapping annotations to convert an entity into data suitable for Cypher. When reading, the framework converts Neo4j records into entities and builds associations according to the mapping metadata.
 
-Hai điểm callback quan trọng trong quy trình này:
+Two key callback points in this process:
 
 ```mermaid
 flowchart TD
-    A[Repository hoặc Neo4jTemplate] --> B[Entity Java]
+    A[Repository or Neo4jTemplate] --> B[Java Entity]
     B --> C[BeforeBindCallback]
-    C --> D[SDN chuyển entity thành Map / record]
-    D --> E[Bind và thực thi Cypher]
+    C --> D[SDN converts entity to Map / record]
+    D --> E[Bind and execute Cypher]
     E --> F[(Neo4j graph)]
     F --> G[Neo4j record]
     G --> H[Neo4jEntityConverter]
-    H --> I[Hydrate entity và associations]
+    H --> I[Hydrate entity and associations]
     I --> J[AfterConvertCallback]
-    J --> K[Entity trả về ứng dụng]
+    J --> K[Entity returned to application]
 ```
 
-| Callback | Thời điểm | Đầu vào chính | Mục đích |
+| Callback | Timing | Primary input | Purpose |
 |---|---|---|---|
-| `BeforeBindCallback<T>` | Trước khi entity được chuyển thành record để ghi | Domain object sắp lưu | Chuẩn hóa hoặc bổ sung giá trị trước persistence |
-| `ReactiveBeforeBindCallback<T>` | Cùng điểm trước bind trong pipeline reactive | Domain object sắp lưu | Điều chỉnh entity bằng một `Publisher<T>` |
-| `AfterConvertCallback<T>` | Sau khi record và các association đã được ánh xạ thành entity | Entity đã hydrate, metadata entity và record nguồn | Bổ sung hoặc điều chỉnh dữ liệu sau mapping |
+| `BeforeBindCallback<T>` | Before the entity is converted into a record for writing | Domain object about to be saved | Normalize or populate values before persistence |
+| `ReactiveBeforeBindCallback<T>` | Same pre-bind point in the reactive pipeline | Domain object about to be saved | Adjust the entity using a `Publisher<T>` |
+| `AfterConvertCallback<T>` | After the record and associations have been mapped to an entity | Hydrated entity, entity metadata, and source record | Enrich or adjust data after mapping |
 
-Tên callback phản ánh chính xác vị trí của nó: `BeforeBind` là trước bước bind, còn `AfterConvert` là sau bước convert record thành entity. Không nên tự suy diễn rằng SDN có toàn bộ callback kiểu `BeforeConvert`, `BeforeSave` hay `AfterSave` giống một số Spring Data module khác; hãy dùng các API callback mà SDN thực sự cung cấp.
+The callback names accurately reflect their position: `BeforeBind` is before the bind step, and `AfterConvert` is after converting the record into an entity. Do not assume that SDN provides all callbacks such as `BeforeConvert`, `BeforeSave`, or `AfterSave` like some other Spring Data modules; use the callback APIs that SDN actually provides.
 
-## 2. BeforeBindCallback: chỉnh entity trước khi ghi
+## 2. BeforeBindCallback: modifying an entity before writing
 
-`BeforeBindCallback<T>` thuộc package `org.springframework.data.neo4j.core.mapping.callback`. Đây là callback imperative, được gọi trước khi domain object được lưu và trước khi SDN chuyển object thành `Map<String, Object>` để tạo record. Callback có thể trả về chính entity đầu vào hoặc một instance đã sửa đổi; instance được trả về sẽ tiếp tục đi qua quá trình mapping và được dùng để ghi.
+`BeforeBindCallback<T>` belongs to the `org.springframework.data.neo4j.core.mapping.callback` package. It is an imperative callback, invoked before a domain object is saved and before SDN converts the object into a `Map<String, Object>` to create a record. The callback can return the input entity itself or a modified instance; the returned instance continues through the mapping process and is used for writing.
 
-Generic type `T` gắn callback với domain type mà nó xử lý, ví dụ `BeforeBindCallback<Person>`. API này ổn định từ Spring Data Neo4j 6.0.2.
+The generic type `T` binds the callback to the domain type it handles, for example `BeforeBindCallback<Person>`. This API has been stable since Spring Data Neo4j 6.0.2.
 
-Ví dụ entity `Person`:
+Example `Person` entity:
 
 ```java
 import org.springframework.data.annotation.Transient;
@@ -97,7 +97,7 @@ public class Person {
 }
 ```
 
-Callback chuẩn hóa email trước khi SDN tạo dữ liệu ghi:
+A callback that normalizes the email before SDN creates the write data:
 
 ```java
 import java.util.Locale;
@@ -121,13 +121,13 @@ public class NormalizePersonBeforeBind
 }
 ```
 
-Khi ứng dụng gọi `personRepository.save(person)`, SDN gọi callback trước khi bind entity. Nếu email đầu vào là `" An@Example.com "`, callback đổi thành `"an@example.com"`; giá trị đã chuẩn hóa được đưa vào record ghi xuống Neo4j.
+When the application calls `personRepository.save(person)`, SDN invokes the callback before binding the entity. If the input email is `" An@Example.com "`, the callback changes it to `"an@example.com"`; the normalized value is placed into the record written to Neo4j.
 
-Callback này phù hợp với quy tắc chuẩn hóa nhất quán ở ranh giới persistence. Nếu email cần được chuẩn hóa ở mọi luồng nghiệp vụ, kể cả trước khi lưu hoặc khi xác thực, hãy đặt quy tắc cốt lõi trong domain/service và xem callback như một lớp bảo vệ bổ sung. Không dùng callback để thay thế validation nghiệp vụ ở API.
+This callback is well suited for consistent normalization rules at the persistence boundary. If the email needs to be normalized across all business flows, including before saving or during validation, put the core rule in the domain/service layer and treat the callback as an additional safeguard. Do not use callbacks to replace business validation at the API layer.
 
-## 3. Callback có thể trả về instance mới
+## 3. A callback can return a new instance
 
-Không bắt buộc phải sửa object đầu vào. Callback có thể tạo và trả về instance mới chứa dữ liệu đã điều chỉnh; cách này đặc biệt hữu ích với entity immutable:
+Mutating the input object is not mandatory. A callback can create and return a new instance containing the adjusted data; this approach is especially useful for immutable entities:
 
 ```java
 import java.util.Locale;
@@ -150,19 +150,19 @@ public class NormalizePersonBeforeBind
 }
 ```
 
-Ví dụ tạo object mới cần bảo toàn mọi property có ý nghĩa persistence, kể cả ID và association nếu entity có chúng. Đoạn minh họa trên chỉ phù hợp với entity mới đơn giản chưa có ID hoặc association. Trong ứng dụng thực tế, với immutable entity nhiều trường, hãy dùng constructor/factory đầy đủ để không vô tình làm mất dữ liệu.
+Examples that create a new object must preserve every persistence-relevant property, including the ID and associations if the entity has them. The illustration above is only suitable for a simple new entity without an ID or associations. In real applications with multi-field immutable entities, use a full constructor or factory so you do not accidentally lose data.
 
-Callback có thể trả về entity cùng kiểu hoặc một instance đã biến đổi. Hãy giữ kiểu trả về nhất quán với generic type `T` mà callback khai báo.
+The callback can return an entity of the same type or a transformed instance. Keep the return type consistent with the generic type `T` declared by the callback.
 
-## 4. AfterConvertCallback: điều chỉnh entity sau khi đọc
+## 4. AfterConvertCallback: adjusting an entity after reading
 
-`AfterConvertCallback<T>` được gọi sau khi SDN đã xử lý Neo4j record và hydrate entity cùng các association của entity đó. Callback nhận ba thông tin:
+`AfterConvertCallback<T>` is invoked after SDN has processed the Neo4j record and hydrated the entity along with its associations. The callback receives three arguments:
 
-- `instance`: entity Java đã được `Neo4jEntityConverter` ánh xạ.
-- `entity`: metadata `Neo4jPersistentEntity<T>` mô tả domain type.
-- `source`: record Neo4j nguồn dưới dạng `MapAccessor`.
+- `instance`: the Java entity already mapped by `Neo4jEntityConverter`.
+- `entity`: the `Neo4jPersistentEntity<T>` metadata describing the domain type.
+- `source`: the source Neo4j record as a `MapAccessor`.
 
-Ví dụ tạo `displayLabel` để giao diện sử dụng nhưng không lưu property này trong graph:
+Example creating `displayLabel` for UI use without storing this property in the graph:
 
 ```java
 import org.neo4j.driver.types.MapAccessor;
@@ -190,15 +190,15 @@ public class PersonDisplayLabelAfterConvert
 }
 ```
 
-`displayLabel` được đánh dấu `@Transient`, do đó nó không trở thành property persistence của node `Person`. Callback chỉ bổ sung giá trị cho object sau khi đọc. Khi cần tạo DTO hoặc response API, ứng dụng cũng có thể chuyển đổi ở service/mapper riêng; `AfterConvertCallback` phù hợp khi giá trị dẫn xuất này cần có nhất quán mỗi khi entity được hydrate.
+`displayLabel` is marked with `@Transient`, so it does not become a persistent property on the `Person` node. The callback only populates the value on the object after reading. When creating DTOs or API responses, the application can also perform transformations in a dedicated service or mapper; `AfterConvertCallback` is appropriate when this derived value is needed consistently every time the entity is hydrated.
 
-`AfterConvertCallback` đã ổn định từ Spring Data Neo4j 6.3.0. API này không có reactive variant riêng và có thể dùng cho cả workload imperative lẫn reactive.
+`AfterConvertCallback` has been stable since Spring Data Neo4j 6.3.0. This API does not have a separate reactive variant and can be used for both imperative and reactive workloads.
 
-## 5. ReactiveBeforeBindCallback trong ứng dụng reactive
+## 5. ReactiveBeforeBindCallback in reactive applications
 
-SDN tách callback trước bind cho imperative và reactive API. Khi lưu bằng `ReactiveNeo4jRepository` hoặc `ReactiveNeo4jTemplate`, hãy triển khai `ReactiveBeforeBindCallback<T>` thay cho `BeforeBindCallback<T>`.
+SDN separates the before-bind callback for imperative and reactive APIs. When saving with `ReactiveNeo4jRepository` or `ReactiveNeo4jTemplate`, implement `ReactiveBeforeBindCallback<T>` instead of `BeforeBindCallback<T>`.
 
-Reactive callback trả về `Publisher<T>` để thay đổi entity nằm trong pipeline reactive:
+A reactive callback returns a `Publisher<T>` so entity modifications remain inside the reactive pipeline:
 
 ```java
 import java.util.Locale;
@@ -225,21 +225,21 @@ public class NormalizePersonReactiveBeforeBind
 }
 ```
 
-Callback reactive được thực thi khi pipeline reactive được subscribe. Nó có thể trả `Mono.just(entity)` sau khi điều chỉnh hoặc compose thêm thao tác bất đồng bộ cần thiết. Không gọi `subscribe()` hoặc `block()` bên trong callback; hãy trả publisher để SDN điều phối thứ tự và transaction context.
+The reactive callback executes when the reactive pipeline is subscribed to. It can return `Mono.just(entity)` after adjustments or compose additional asynchronous operations as needed. Do not call `subscribe()` or `block()` inside the callback; return the publisher so SDN coordinates ordering and the transaction context.
 
-Quy tắc chọn callback:
+Callback selection rules:
 
-| Đường truy cập | Callback trước bind |
+| Access path | Before-bind callback |
 |---|---|
-| `Neo4jRepository` / `Neo4jTemplate` imperative | `BeforeBindCallback<T>` |
+| Imperative `Neo4jRepository` / `Neo4jTemplate` | `BeforeBindCallback<T>` |
 | `ReactiveNeo4jRepository` / `ReactiveNeo4jTemplate` | `ReactiveBeforeBindCallback<T>` |
-| Đọc và hydrate entity | `AfterConvertCallback<T>` dùng được cho cả hai |
+| Reading and hydrating entities | `AfterConvertCallback<T>` works for both |
 
-Spring Data tách callback theo API type: đường imperative xét callback imperative, đường reactive xét callback reactive. Không chỉ đăng ký callback đồng bộ rồi kỳ vọng nó tự chạy trong reactive save.
+Spring Data separates callbacks by API type: the imperative path checks imperative callbacks, and the reactive path checks reactive callbacks. Do not register only a synchronous callback and expect it to run automatically during a reactive save.
 
-## 6. Đăng ký callback trong ApplicationContext
+## 6. Registering callbacks in ApplicationContext
 
-SDN tự tìm các bean `EntityCallback` đã đăng ký trong Spring `ApplicationContext`. Cách đơn giản là dùng `@Component` như các ví dụ trên:
+SDN automatically discovers `EntityCallback` beans registered in the Spring `ApplicationContext`. The simplest approach is using `@Component` as in the examples above:
 
 ```java
 @Component
@@ -248,13 +248,13 @@ public class NormalizePersonBeforeBind
 
     @Override
     public Person onBeforeBind(Person person) {
-        // Chuẩn hóa entity
+        // Normalize entity
         return person;
     }
 }
 ```
 
-Hoặc đăng ký bằng `@Bean`:
+Or register via `@Bean`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -276,11 +276,11 @@ public class PersonCallbackConfiguration {
 }
 ```
 
-Không cần tự gọi callback từ service và cũng không cần tự tạo `EntityCallbacks` cho trường hợp cấu hình Spring thông thường. Khi callback là bean trong context, hạ tầng SDN sẽ gọi đúng callback tại checkpoint mapping tương ứng.
+There is no need to invoke callbacks manually from a service or create `EntityCallbacks` manually in standard Spring configurations. When a callback is a bean in the context, the SDN infrastructure invokes the appropriate callback at the corresponding mapping checkpoint.
 
-## 7. Thứ tự khi có nhiều callback
+## 7. Ordering when multiple callbacks exist
 
-Một domain type có thể có nhiều callback cùng loại. Ví dụ, ứng dụng có callback trim khoảng trắng và callback chuẩn hóa chữ thường. Khi thứ tự xử lý có ý nghĩa, hãy khai báo thứ tự rõ ràng bằng `@Order` hoặc triển khai `Ordered`:
+A domain type can have multiple callbacks of the same kind. For example, an application might have a whitespace-trimming callback and a lowercase-normalization callback. When processing order matters, declare the order explicitly using `@Order` or by implementing `Ordered`:
 
 ```java
 import org.springframework.core.annotation.Order;
@@ -322,34 +322,34 @@ public class LowercasePersonEmail implements BeforeBindCallback<Person> {
 }
 ```
 
-Giá trị order nhỏ hơn được ưu tiên trước theo quy tắc ordering của Spring. Trong ví dụ, trim chạy trước lowercase. Nếu callback phụ thuộc thứ tự, hãy ghi rõ order và kiểm thử kết quả tổng hợp; đừng dựa vào thứ tự khởi tạo bean không được khai báo.
+Lower order values take precedence according to Spring's ordering rules. In the example, trim runs before lowercase. If callbacks depend on ordering, declare the order explicitly and test the combined result; do not rely on undeclared bean initialization order.
 
-Callback dùng lambda qua `@Bean` vẫn hoạt động, nhưng class implementation thể hiện generic domain type rõ hơn cho cơ chế lọc callback. Với callback dùng chung cho nhiều entity type, hãy cân nhắc chi phí lọc và giữ logic đủ đơn giản để dễ dự đoán.
+Callbacks defined as lambdas via `@Bean` still work, but class implementations make the generic domain type clearer to the callback filtering mechanism. For callbacks shared across multiple entity types, consider the filtering cost and keep the logic simple enough to stay predictable.
 
-## 8. EntityCallback và ApplicationEvent khác nhau thế nào?
+## 8. How do EntityCallback and ApplicationEvent differ?
 
-`EntityCallback` và Spring `ApplicationEvent` đều cho phép phản ứng với một thời điểm trong vòng đời persistence, nhưng mục tiêu và bảo đảm thực thi khác nhau.
+Both `EntityCallback` and Spring `ApplicationEvent` allow reacting to a point in the persistence lifecycle, but their goals and execution guarantees are different.
 
-| Tiêu chí | `EntityCallback` | Spring `ApplicationEvent` |
+| Criterion | `EntityCallback` | Spring `ApplicationEvent` |
 |---|---|---|
-| Mục tiêu phù hợp | Kiểm tra hoặc sửa entity tại checkpoint mapping | Thông báo cho thành phần khác rằng một sự kiện đã xảy ra |
-| Thứ tự | Được gọi trong processing chain; có thể sắp xếp bằng `@Order` / `Ordered` | Phụ thuộc event multicaster và cấu hình listener |
-| Reactive | Có callback reactive tương ứng ở điểm before bind; callback chạy trong pipeline | Event listener không tự trở thành reactive chỉ vì publisher gọi nó |
-| Sửa entity trước khi lưu | Phù hợp, vì callback trả entity tiếp tục được persistence | Không nên dựa vào event listener để sửa entity trong luồng ghi |
-| Tác vụ phụ sau thay đổi | Không phải lựa chọn mặc định cho side effect bên ngoài | Phù hợp để phát thông báo hoặc kích hoạt xử lý tách biệt |
+| Suitable goal | Inspect or modify an entity at a mapping checkpoint | Notify other components that an event has occurred |
+| Ordering | Invoked in the processing chain; orderable via `@Order` / `Ordered` | Depends on the event multicaster and listener configuration |
+| Reactive | Has a corresponding reactive callback at the before-bind point; runs inside the pipeline | Event listeners do not automatically become reactive just because a publisher triggers them |
+| Modifying entity before saving | Suitable, because the callback returns the entity that continues to persistence | Should not rely on event listeners to modify an entity in the write flow |
+| Side effects after changes | Not the default choice for external side effects | Suitable for sending notifications or triggering decoupled processing |
 
-Spring ApplicationEvent có thể được dispatch bất đồng bộ thông qua `ApplicationEventMulticaster`. Điều đó khiến event listener không phù hợp để thực hiện thay đổi entity cần hoàn tất đồng bộ trong transaction persistence. Quy tắc thực hành của SDN: dùng EntityCallback để sửa entity trước khi lưu; dùng ApplicationEvent cho thông báo và phản ứng khác. Nếu cần phản ứng domain gắn với aggregate root và transaction, hãy xem xét Spring Data `@DomainEvents`.
+Spring `ApplicationEvent` instances can be dispatched asynchronously via `ApplicationEventMulticaster`. This makes event listeners unsuitable for performing entity modifications that must complete synchronously within the persistence transaction. SDN practice rule: use `EntityCallback` to modify entities before saving; use `ApplicationEvent` for notifications and other reactions. If you need domain reactions tied to an aggregate root and transaction, consider Spring Data `@DomainEvents`.
 
-## 9. Auditing là một ứng dụng thực tế của callback
+## 9. Auditing as a practical application of callbacks
 
-Auditing là trường hợp sử dụng có sẵn của callback. SDN hỗ trợ các annotation Spring Data như:
+Auditing is a built-in use case of callbacks. SDN supports Spring Data annotations such as:
 
-- `@CreatedBy`: người tạo entity.
-- `@CreatedDate`: thời điểm tạo.
-- `@LastModifiedBy`: người sửa gần nhất.
-- `@LastModifiedDate`: thời điểm sửa gần nhất.
+- `@CreatedBy`: the creator of the entity.
+- `@CreatedDate`: the creation timestamp.
+- `@LastModifiedBy`: the most recent modifier.
+- `@LastModifiedDate`: the most recent modification timestamp.
 
-Các field entity có thể khai báo như sau:
+Entity fields can be declared as follows:
 
 ```java
 import java.time.Instant;
@@ -372,9 +372,9 @@ private String lastModifiedBy;
 private Instant lastModifiedAt;
 ```
 
-Khi bật auditing bằng `@EnableNeo4jAuditing`, SDN đăng ký `AuditingBeforeBindCallback` để điền các trường tương ứng trước khi entity được bind. Với reactive workload, bật `@EnableReactiveNeo4jAuditing`; SDN có `ReactiveAuditingBeforeBindCallback` và ứng dụng cung cấp `ReactiveAuditorAware<T>` để việc lấy auditor nằm trong reactive flow. Các API auditing này sử dụng cùng điểm mở rộng before-bind đã trình bày ở trên.
+When auditing is enabled with `@EnableNeo4jAuditing`, SDN registers `AuditingBeforeBindCallback` to populate the corresponding fields before the entity is bound. For reactive workloads, enable `@EnableReactiveNeo4jAuditing`; SDN provides `ReactiveAuditingBeforeBindCallback`, and the application provides a `ReactiveAuditorAware<T>` so fetching the auditor stays within the reactive flow. These auditing APIs use the same before-bind extension point described above.
 
-Ví dụ cấu hình imperative:
+Imperative configuration example:
 
 ```java
 import java.util.Optional;
@@ -395,54 +395,54 @@ public class Neo4jAuditingConfiguration {
 }
 ```
 
-Giá trị `"system"` chỉ minh họa. Trong ứng dụng thực, auditor thường được lấy từ security context hoặc ngữ cảnh người dùng phù hợp. Không hard-code người thực hiện trong môi trường production.
+The value `"system"` is for illustration only. In real applications, the auditor is usually retrieved from the security context or an appropriate user context. Do not hard-code the actor in production environments.
 
-Auditing giúp theo dõi ai tạo/sửa và khi nào. Nó không thay thế audit log nghiệp vụ cần lưu lịch sử thay đổi chi tiết, giá trị trước/sau hoặc yêu cầu bất biến của hệ thống.
+Auditing helps track who created/modified an entity and when. It does not replace business audit logs that must record detailed change history, before/after values, or system immutability requirements.
 
-## 10. Những điều không nên đặt trong EntityCallback
+## 10. What should not be placed inside an EntityCallback
 
-Callback nằm ngay trong processing chain của persistence, do đó logic trong callback nên ngắn, xác định và tập trung vào entity. Tránh biến callback thành một service orchestration ẩn.
+A callback sits directly inside the persistence processing chain, so logic inside a callback should be short, deterministic, and focused on the entity. Avoid turning callbacks into hidden orchestration services.
 
-Không nên:
+Do not:
 
-- Gọi API bên ngoài hoặc gửi email đồng bộ trong callback.
-- Gọi repository để lưu lặp lại cùng entity từ chính callback, dễ tạo vòng lặp persistence.
-- Tự mở transaction hoặc tự quản lý session Neo4j bên trong callback.
-- Gọi `subscribe()` hoặc `block()` trong reactive callback.
-- Đặt quy tắc nghiệp vụ quan trọng chỉ trong callback mà không thể hiện ở domain/service.
-- Dựa vào `AfterConvertCallback` để ghi ngược entity trở lại Neo4j; callback này thuộc đường đọc và kết quả của nó được dùng tiếp trong ứng dụng.
+- Call external APIs or send emails synchronously inside a callback.
+- Call a repository to repeatedly save the same entity from within its own callback, which can easily cause a persistence loop.
+- Open transactions or manage Neo4j sessions manually inside a callback.
+- Call `subscribe()` or `block()` inside a reactive callback.
+- Put critical business rules only in a callback without expressing them in the domain/service layer.
+- Rely on `AfterConvertCallback` to write the entity back to Neo4j; this callback belongs to the read path and its result is passed onward to the application.
 
-Nếu callback ném exception, thao tác persistence hoặc mapping hiện tại sẽ thất bại. Trong một transaction, exception được xử lý theo quy tắc transaction đang áp dụng. Hãy validate đầu vào sớm ở service để lỗi nghiệp vụ được trả về rõ ràng và tránh phát sinh lỗi bất ngờ sâu trong mapping pipeline.
+If a callback throws an exception, the current persistence or mapping operation fails. Within a transaction, exceptions are handled according to the active transaction rules. Validate input early in the service layer so business errors are returned clearly and unexpected failures deep inside the mapping pipeline are avoided.
 
-## 11. Các lỗi thường gặp
+## 11. Common errors
 
-| Biểu hiện | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Callback không chạy khi save | Bean không nằm trong `ApplicationContext` hoặc dùng sai callback type | Đăng ký bằng `@Component` / `@Bean` và kiểm tra imperative hay reactive API |
-| Reactive save không gọi callback đồng bộ | SDN tách callback theo API type | Triển khai `ReactiveBeforeBindCallback<T>` |
-| Giá trị callback sửa không được lưu | Callback trả về instance cũ hoặc sửa nhầm instance khác | Trả về entity đã điều chỉnh và bảo toàn mọi field persistence |
-| Entity immutable bị mất dữ liệu sau callback | Instance mới không copy đầy đủ property/ID/association | Dùng constructor/factory đầy đủ khi tạo instance mới |
-| `AfterConvertCallback` không thấy association mong muốn | Query không trả đủ graph để SDN hydrate | Kiểm tra Cypher `RETURN` và mapping relationship trước callback |
-| `displayLabel` xuất hiện thành property trong Neo4j | Field dẫn xuất chưa được đánh dấu transient | Dùng `@Transient` hoặc DTO riêng |
-| Nhiều callback chạy sai thứ tự mong muốn | Không khai báo order tường minh | Dùng `@Order` hoặc `Ordered` và kiểm thử thứ tự |
-| Event listener sửa entity nhưng giá trị không được lưu | Event được phát sau hoặc xử lý bất đồng bộ | Dùng `BeforeBindCallback` cho sửa đổi trước persistence |
-| Callback làm request chậm | Thực hiện I/O hoặc xử lý nặng trong processing chain | Chuyển side effect sang event/outbox hoặc xử lý ngoài callback |
+| Callback does not run on save | Bean is not in `ApplicationContext` or wrong callback type is used | Register with `@Component` / `@Bean` and verify imperative vs. reactive API |
+| Reactive save does not invoke synchronous callback | SDN separates callbacks by API type | Implement `ReactiveBeforeBindCallback<T>` |
+| Modified values from callback are not saved | Callback returns the old instance or mutates a different instance | Return the adjusted entity and preserve all persistent fields |
+| Immutable entity loses data after callback | New instance does not copy all properties/IDs/associations | Use a full constructor/factory when creating a new instance |
+| `AfterConvertCallback` does not see expected associations | Query does not return enough of the graph for SDN to hydrate | Check the Cypher `RETURN` clause and relationship mapping before the callback |
+| `displayLabel` appears as a property in Neo4j | Derived field is not marked transient | Use `@Transient` or a separate DTO |
+| Multiple callbacks run in unexpected order | No explicit order declared | Use `@Order` or `Ordered` and test the execution order |
+| Event listener modifies entity but values are not saved | Event is published afterward or handled asynchronously | Use `BeforeBindCallback` for pre-persistence modifications |
+| Callback slows down requests | Performing I/O or heavy processing in the processing chain | Move side effects to events/outbox or process outside the callback |
 
-## 12. Tự kiểm tra
+## 12. Self-check
 
-1. `BeforeBindCallback` được gọi trước hay sau khi SDN chuyển entity thành `Map`?
-2. Vì sao callback cần trả về entity thay vì chỉ sửa một biến cục bộ?
-3. `AfterConvertCallback` nhận ba tham số nào và được gọi tại thời điểm nào?
-4. Vì sao reactive save cần `ReactiveBeforeBindCallback` thay cho `BeforeBindCallback`?
-5. `AfterConvertCallback` có reactive variant riêng không?
-6. SDN tìm các callback bean trong đâu và làm thế nào để quy định thứ tự khi có nhiều callback?
-7. Khi nào nên dùng EntityCallback thay cho ApplicationEvent?
-8. Vì sao không nên gọi repository hoặc API ngoài từ callback?
-9. Auditing của SDN sử dụng callback để làm nhiệm vụ gì?
+1. Is `BeforeBindCallback` invoked before or after SDN converts the entity into a `Map`?
+2. Why does a callback need to return the entity instead of only mutating a local variable?
+3. What three parameters does `AfterConvertCallback` receive, and when is it invoked?
+4. Why does a reactive save require `ReactiveBeforeBindCallback` instead of `BeforeBindCallback`?
+5. Does `AfterConvertCallback` have a separate reactive variant?
+6. Where does SDN discover callback beans, and how do you specify order when multiple callbacks exist?
+7. When should you use `EntityCallback` instead of `ApplicationEvent`?
+8. Why should you not call repositories or external APIs from a callback?
+9. What role does a callback play in SDN auditing?
 
-`EntityCallback` cung cấp các checkpoint có thứ tự trong mapping pipeline của Spring Data Neo4j. Dùng `BeforeBindCallback` để điều chỉnh entity trước khi ghi, `ReactiveBeforeBindCallback` cho đường reactive và `AfterConvertCallback` để bổ sung dữ liệu sau khi record cùng association đã được hydrate. Đăng ký callback như Spring bean, đặt thứ tự khi cần và giữ logic tập trung vào entity; dùng ApplicationEvent hoặc domain event cho các phản ứng tách biệt khỏi nhiệm vụ sửa entity trong quá trình mapping.
+`EntityCallback` provides ordered checkpoints in Spring Data Neo4j's mapping pipeline. Use `BeforeBindCallback` to adjust entities before writing, `ReactiveBeforeBindCallback` for the reactive path, and `AfterConvertCallback` to enrich data after the record and its associations have been hydrated. Register callbacks as Spring beans, define ordering when needed, and keep logic focused on the entity; use `ApplicationEvent` or domain events for reactions decoupled from modifying entities during mapping.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — FAQ: auditing and entity callbacks](https://docs.spring.io/spring-data/neo4j/reference/faq.html)
 - [Spring Data Neo4j — `BeforeBindCallback` API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/mapping/callback/BeforeBindCallback.html)

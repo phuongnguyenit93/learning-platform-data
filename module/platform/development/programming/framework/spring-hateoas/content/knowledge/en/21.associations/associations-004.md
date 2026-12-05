@@ -1,25 +1,25 @@
-# To-many association
+# To-Many Association
 
-**To-many association** là quan hệ trong đó một tài nguyên liên kết với không hoặc nhiều tài nguyên khác. Ví dụ, một đơn hàng có nhiều dòng hàng, một khách hàng có nhiều địa chỉ giao hàng, hoặc một bài viết có nhiều bình luận. Trong REST API dùng Spring HATEOAS, quan hệ này có thể được công bố bằng một link đến collection resource; client theo link để khám phá các phần tử liên quan.
+A **to-many association** is a relationship in which one resource is linked to zero or more other resources. For example, an order has many line items, a customer has many shipping addresses, or a blog post has many comments. In a REST API using Spring HATEOAS, this relationship can be exposed via a link to a collection resource; clients follow the link to discover the related items.
 
-Một response đơn hàng có thể cung cấp self link đến chính đơn hàng và relation `items` đến collection dòng hàng. Endpoint collection trả về `CollectionModel`, trong đó từng dòng hàng có thể có self link riêng. Nếu tập hợp lớn, API có thể trả `PagedModel` để bổ sung metadata và link phân trang.
+An order response can provide a self link to the order itself and an `items` relation pointing to the line-item collection. The collection endpoint returns a `CollectionModel`, in which each line item can have its own self link. If the collection is large, the API can return a `PagedModel` to include pagination metadata and navigation links.
 
-To-many association mô tả quan hệ ở cấp tài nguyên và hợp đồng HTTP. Nó không đồng nghĩa với việc phải serialize trực tiếp một collection JPA hoặc nhúng mọi phần tử vào response cha. API cần quyết định quan hệ nào được công bố, tài nguyên con có định danh riêng hay không, cách phân trang, và thao tác thêm hoặc gỡ quan hệ.
+A to-many association describes a relationship at the resource and HTTP contract level. It does not mean directly serializing a JPA collection or embedding every element in the parent response. The API needs to decide which relationships are exposed, whether child resources have independent identifiers, how pagination works, and how adding or removing associations behaves.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quan hệ to-many và cách biểu diễn nó trong REST API.
-- Thiết kế collection endpoint cho các tài nguyên liên quan.
-- Công bố association bằng link relation trong Spring HATEOAS.
-- Dùng `CollectionModel`, `EntityModel` và `PagedModel` cho collection và item.
-- Phân biệt tài nguyên con với tài nguyên liên kết có thuộc tính riêng.
-- Chọn giữa embedded data và link đến collection.
-- Thiết kế thao tác thêm, xóa và kiểm tra quyền trên association.
-- Kiểm thử relation, URI, collection rỗng, phân trang và quy tắc nghiệp vụ.
+- Explain to-many relationships and how to represent them in a REST API.
+- Design collection endpoints for related resources.
+- Expose associations using link relations in Spring HATEOAS.
+- Use `CollectionModel`, `EntityModel`, and `PagedModel` for collections and items.
+- Distinguish child resources from association resources that carry their own attributes.
+- Choose between embedded data and links to collections.
+- Design add, remove, and authorization checks for associations.
+- Test relations, URIs, empty collections, pagination, and business rules.
 
-## Quan hệ to-many là gì?
+## What Is a To-Many Relationship?
 
-Trong mô hình miền, quan hệ to-many cho biết một đối tượng có thể liên kết với nhiều đối tượng khác. Một đơn hàng có thể có nhiều dòng hàng:
+In a domain model, a to-many relationship indicates that one object can be associated with many other objects. An order can have many line items:
 
 ~~~text
 Order 42
@@ -29,11 +29,11 @@ Order 42
   +-- OrderItem 103
 ~~~
 
-Quan hệ này có thể có số phần tử bằng 0, 1 hoặc nhiều hơn. Ví dụ đơn hàng mới tạo có thể chưa có dòng hàng nào; đơn hàng đã xác nhận có thể có nhiều dòng.
+This relationship can have zero, one, or more elements. For instance, a newly created order may not have any items yet; a confirmed order may have many items.
 
-Một số ví dụ khác:
+Other examples:
 
-| Tài nguyên cha | Quan hệ to-many | Ví dụ collection |
+| Parent resource | To-many relationship | Example collection |
 | --- | --- | --- |
 | Customer | Addresses | /customers/7/addresses |
 | Order | Order items | /orders/42/items |
@@ -41,26 +41,26 @@ Một số ví dụ khác:
 | Project | Members | /projects/5/members |
 | Product | Reviews | /products/900/reviews |
 
-### To-many trong domain không quyết định cấu trúc JSON
+### To-Many in the Domain Does Not Dictate JSON Structure
 
-Một quan hệ `@OneToMany` trong JPA có thể được biểu diễn bằng nhiều cách trong API:
+A `@OneToMany` relationship in JPA can be represented in several ways in an API:
 
-- Một link đến collection resource.
-- Một collection response riêng với embedded items.
-- Một danh sách tóm tắt được nhúng trong representation cha.
-- Một association resource độc lập nếu quan hệ có dữ liệu hoặc vòng đời riêng.
+- A link to a collection resource.
+- A separate collection response with embedded items.
+- A summary list embedded inside the parent representation.
+- An independent association resource if the relationship has its own data or lifecycle.
 
-Không nên để cấu trúc persistence tự quyết định hợp đồng REST. API nên phản ánh ngữ nghĩa nghiệp vụ, nhu cầu của client và cách tài nguyên được quản lý.
+Do not let persistence structure dictate the REST contract. The API should reflect business semantics, client needs, and how resources are managed.
 
-### Quan hệ tài nguyên khác quan hệ bảng
+### Resource Relationships Differ from Table Relationships
 
-REST/HATEOAS mô tả quan hệ giữa các tài nguyên có thể khám phá qua URI và relation. JPA mô tả quan hệ lưu trữ và cách ORM tải dữ liệu. Hai mô hình có thể tương ứng nhưng không bắt buộc giống nhau.
+REST/HATEOAS describes relationships between resources discoverable via URIs and relations. JPA describes storage relationships and how the ORM loads data. The two models can correspond without having to be identical.
 
-Ví dụ, `Order` có thể lưu `OrderItem` trong cùng aggregate của domain, nhưng API vẫn công bố collection `/orders/{id}/items`. Ngược lại, API có thể tổng hợp nhiều bảng thành một collection resource mà không có một collection JPA tương ứng.
+For example, `Order` might store `OrderItem` within the same domain aggregate, while the API still exposes the `/orders/{id}/items` collection. Conversely, an API might aggregate multiple tables into a single collection resource without a corresponding JPA collection.
 
-## Biểu diễn to-many bằng collection resource
+## Representing To-Many with a Collection Resource
 
-Một cách phổ biến là cung cấp endpoint cho collection thuộc tài nguyên cha:
+A common approach is providing an endpoint for a collection belonging to the parent resource:
 
 ~~~text
 GET /orders/42
@@ -68,13 +68,13 @@ GET /orders/42/items
 GET /orders/42/items/101
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `/orders/42` biểu diễn đơn hàng.
-- `/orders/42/items` biểu diễn tập hợp dòng hàng thuộc đơn hàng 42.
-- `/orders/42/items/101` biểu diễn một dòng hàng trong ngữ cảnh đơn hàng 42.
+- `/orders/42` represents the order.
+- `/orders/42/items` represents the set of line items belonging to order 42.
+- `/orders/42/items/101` represents a single line item in the context of order 42.
 
-Response của đơn hàng công bố relation `items`:
+The order response exposes the `items` relation:
 
 ~~~json
 {
@@ -92,9 +92,9 @@ Response của đơn hàng công bố relation `items`:
 }
 ~~~
 
-Client không cần tự ghép `/orders/{id}/items`. Nó tìm relation `items` trong `_links` rồi theo `href`.
+Clients do not need to construct `/orders/{id}/items` themselves. They locate the `items` relation in `_links` and follow `href`.
 
-Response collection có thể chứa các item dưới `_embedded`:
+The collection response can contain items under `_embedded`:
 
 ~~~json
 {
@@ -133,24 +133,24 @@ Response collection có thể chứa các item dưới `_embedded`:
 }
 ~~~
 
-Collection resource có self link riêng; mỗi item có self link riêng; link `order` giúp client quay lại tài nguyên cha. Relation `items` là quan hệ từ đơn hàng đến collection, còn relation `order` là quan hệ từ collection về đơn hàng.
+The collection resource has its own self link; each item has its own self link; the `order` link helps clients return to the parent resource. The `items` relation navigates from the order to the collection, while the `order` relation navigates from the collection back to the order.
 
-## Chọn URI cho item trong association
+## Choosing URIs for Items in an Association
 
-Có hai cách phổ biến để đặt URI cho tài nguyên con:
+There are two common ways to assign URIs to child resources:
 
-| Kiểu URI | Ví dụ | Phù hợp khi |
+| URI style | Example | Best suited when |
 | --- | --- | --- |
-| URI lồng theo cha | /orders/42/items/101 | Item được quản lý trong ngữ cảnh một đơn hàng |
-| URI độc lập | /order-items/101 | Item có định danh và vòng đời độc lập |
+| Nested under parent | /orders/42/items/101 | The item is managed within the context of an order |
+| Standalone URI | /order-items/101 | The item has an independent identifier and lifecycle |
 
-URI lồng giúp thể hiện ngữ cảnh và ranh giới sở hữu. URI độc lập hữu ích khi client cần tham chiếu item từ nhiều nơi hoặc item có thể tồn tại độc lập với collection cha.
+Nested URIs express context and ownership boundaries. Standalone URIs are useful when clients need to reference an item from multiple places or when items can exist independently of the parent collection.
 
-Nếu dùng cả hai URI cho cùng một item, hãy xác định URI nào là self/canonical theo hợp đồng. Tránh để client phải đoán hai URI có cùng ý nghĩa hay không.
+If you support both URIs for the same item, specify which URI is self/canonical in the contract. Avoid making clients guess whether two URIs refer to the same resource.
 
-### Khi association có thuộc tính riêng
+### When an Association Has Its Own Attributes
 
-Một quan hệ có thể mang dữ liệu nghiệp vụ. Ví dụ dòng hàng trong đơn không chỉ là link đến sản phẩm mà còn có `quantity`, `unitPrice`, `discount` và `position`.
+A relationship can carry business data. For instance, an order line item is not just a link to a product, but also carries `quantity`, `unitPrice`, `discount`, and `position`.
 
 ~~~text
 Order 42
@@ -161,26 +161,26 @@ Order 42
         +-- unitPrice = 125000
 ~~~
 
-Trong trường hợp này, `OrderItem` là association resource có ý nghĩa riêng. Nó có thể có self link, các thuộc tính nghiệp vụ và link đến sản phẩm. Không nên chỉ biểu diễn quan hệ bằng một danh sách product ID vì như vậy sẽ làm mất dữ liệu của chính association.
+In this case, `OrderItem` is an association resource with its own semantics. It can have a self link, business attributes, and a link to the product. Do not represent the relationship merely as a list of product IDs, as that loses the attributes of the association itself.
 
-Nếu quan hệ chỉ là membership không có thuộc tính riêng, một link đến tài nguyên thành viên có thể đủ. Nếu quan hệ có thuộc tính hoặc vòng đời riêng, hãy xem xét tạo association resource tường minh.
+If a relationship is purely membership with no extra attributes, a link to the member resource may suffice. If the relationship has its own attributes or lifecycle, consider creating an explicit association resource.
 
-## Công bố to-many association bằng Spring HATEOAS
+## Exposing a To-Many Association with Spring HATEOAS
 
-Spring HATEOAS cung cấp các model để biểu diễn tài nguyên và collection:
+Spring HATEOAS provides models for representing resources and collections:
 
-| Kiểu | Vai trò trong association |
+| Type | Role in an association |
 | --- | --- |
-| `EntityModel<T>` | Một tài nguyên con cùng các link riêng |
-| `CollectionModel<T>` | Collection các tài nguyên con và link ở cấp collection |
-| `PagedModel<T>` | Collection phân trang, có metadata và link điều hướng |
-| `RepresentationModel<T>` | Model tùy chỉnh có thể mang links |
+| `EntityModel<T>` | A single child resource along with its own links |
+| `CollectionModel<T>` | A collection of child resources and collection-level links |
+| `PagedModel<T>` | A paginated collection with metadata and navigation links |
+| `RepresentationModel<T>` | A custom model capable of holding links |
 
-Trong response cha, thêm link đến collection endpoint. Trong endpoint collection, trả `CollectionModel` chứa item models.
+In the parent response, add a link to the collection endpoint. In the collection endpoint, return a `CollectionModel` containing item models.
 
-### Domain và DTO
+### Domain and DTOs
 
-Ví dụ domain model:
+Example domain model:
 
 ~~~java
 public record Order(Long id, String orderNumber, String status) {}
@@ -208,11 +208,11 @@ public record OrderItemResponse(
 ) {}
 ~~~
 
-Các kiểu trên chỉ minh họa dữ liệu cần cho bài học. Trong ứng dụng thực tế, domain entity có thể là class có hành vi và quan hệ; DTO được thiết kế riêng để công bố qua API.
+These types only illustrate the data needed for this lesson. In a real application, domain entities can be classes with behavior and relationships; DTOs are designed separately for API exposure.
 
-### Assembler cho tài nguyên cha
+### Assembler for the Parent Resource
 
-Assembler của đơn hàng tạo self link và link đến collection items:
+The order assembler creates the self link and the link to the items collection:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -239,11 +239,11 @@ class OrderModelAssembler
 }
 ~~~
 
-Link `items` trỏ đến collection endpoint. Việc tạo link không tải các dòng hàng; nó chỉ công bố nơi client có thể khám phá chúng.
+The `items` link points to the collection endpoint. Creating the link does not load the line items; it simply advertises where clients can discover them.
 
-### Assembler cho item
+### Assembler for Items
 
-Mỗi dòng hàng có thể có self link và link đến sản phẩm:
+Each line item can have a self link and a link to the product:
 
 ~~~java
 import org.springframework.hateoas.EntityModel;
@@ -273,9 +273,9 @@ class OrderItemModelAssembler
 }
 ~~~
 
-Ví dụ giả định `OrderItem` cung cấp `orderId()` và `productId()`, còn `ProductController.one(id)` là endpoint sản phẩm. Nếu item không cần link sản phẩm, có thể bỏ relation `product`.
+The example assumes `OrderItem` provides `orderId()` and `productId()`, and `ProductController.one(id)` is the product endpoint. If an item does not need a product link, you can omit the `product` relation.
 
-### Controller cho collection và item
+### Controller for the Collection and Items
 
 ~~~java
 import java.util.List;
@@ -342,17 +342,17 @@ class OrderController {
 }
 ~~~
 
-Ví dụ giả định `OrderService.requireOrder` kiểm tra đơn hàng tồn tại và `findItems` chỉ trả các item thuộc đơn hàng được chỉ định. `findItem(orderId, itemId)` cũng phải giới hạn theo cả hai ID để không cho truy cập item thuộc đơn hàng khác bằng cách thay path parameter.
+The example assumes `OrderService.requireOrder` verifies the order exists and `findItems` returns only items belonging to the specified order. `findItem(orderId, itemId)` must also scope by both IDs so clients cannot access an item from another order by swapping path parameters.
 
-Controller trả `CollectionModel<EntityModel<OrderItemResponse>>`. Khi serialize thành HAL, serializer đặt các item dưới `_embedded` theo collection relation và giữ link riêng của từng item.
+The controller returns `CollectionModel<EntityModel<OrderItemResponse>>`. When serialized to HAL, the serializer places items under `_embedded` using the collection relation and preserves each item's individual links.
 
-Tên relation trong `_embedded` phụ thuộc `LinkRelationProvider` và kiểu representation. Nếu muốn tên cố định là `items`, dùng model tùy chỉnh có `@Relation(collectionRelation = "items")` như ví dụ ở phần tiếp theo, hoặc cấu hình relation provider tương ứng cho kiểu representation đang dùng.
+The relation name in `_embedded` depends on `LinkRelationProvider` and the representation type. If you want a fixed name `items`, use a custom model annotated with `@Relation(collectionRelation = "items")` as shown in the next section, or configure an appropriate relation provider for your representation type.
 
-## Đặt tên relation cho collection
+## Naming Collection Relations
 
-Tên relation là một phần của hợp đồng hypermedia. Với link từ đơn hàng đến collection, ví dụ dùng `items`. Với response collection, relation nhúng có thể được suy ra từ kiểu model hoặc được cấu hình rõ.
+Relation names are part of the hypermedia contract. For the link from an order to its collection, the example uses `items`. For collection responses, the embedded relation can be inferred from the model type or explicitly configured.
 
-Nếu dùng model tùy chỉnh cho item:
+If using a custom model for items:
 
 ~~~java
 import org.springframework.hateoas.RepresentationModel;
@@ -385,20 +385,20 @@ public class OrderItemModel extends RepresentationModel<OrderItemModel> {
 }
 ~~~
 
-`@Relation` cho phép xác định relation của item bằng `value` và relation của collection bằng `collectionRelation`. `LinkRelationProvider` của Spring HATEOAS sử dụng metadata này khi xác định relation cho representation.
+`@Relation` lets you define the single-item relation with `value` and the collection relation with `collectionRelation`. Spring HATEOAS's `LinkRelationProvider` uses this metadata when resolving relations for representations.
 
-Chọn relation theo ngữ nghĩa API, không chỉ theo tên class Java. Nếu client đã phụ thuộc vào `items`, đổi relation thành `orderItems` có thể làm client không còn khám phá được association dù URI vẫn tồn tại.
+Choose relation names by API semantics, not just Java class names. If clients already depend on `items`, changing the relation to `orderItems` can prevent clients from discovering the association even though the URI still exists.
 
-## Collection rỗng và association không có phần tử
+## Empty Collections and Associations Without Elements
 
-Một association to-many có thể hợp lệ khi không có phần tử. Ví dụ đơn hàng nháp chưa có dòng hàng. Cần phân biệt:
+A to-many association is valid even when it has zero elements. For example, a draft order has no line items yet. Distinguish between:
 
-- Collection tồn tại nhưng hiện có 0 item.
-- Association không được công bố hoặc không áp dụng cho tài nguyên đó.
-- Tài nguyên cha không tồn tại.
-- Người dùng không có quyền xem collection.
+- The collection exists but currently has 0 items.
+- The association is not exposed or does not apply to that resource.
+- The parent resource does not exist.
+- The user lacks permission to view the collection.
 
-Nếu đơn hàng tồn tại nhưng chưa có dòng hàng, endpoint collection thường trả `200 OK` cùng collection rỗng và self link:
+If the order exists yet has no items, the collection endpoint typically returns `200 OK` with an empty collection and a self link:
 
 ~~~json
 {
@@ -409,9 +409,9 @@ Nếu đơn hàng tồn tại nhưng chưa có dòng hàng, endpoint collection 
 }
 ~~~
 
-Không nên trả `404 Not Found` chỉ vì collection không có phần tử. `404` phù hợp khi tài nguyên cha hoặc collection endpoint không tồn tại theo hợp đồng. Collection rỗng vẫn là một representation hợp lệ.
+Do not return `404 Not Found` just because a collection has no items. `404` is appropriate when the parent resource or collection endpoint does not exist according to the contract. An empty collection is still a valid representation.
 
-Với collection model rỗng, serializer có thể cần fallback type để xác định embedded relation. Có thể cung cấp fallback type:
+For an empty collection model, the serializer may need a fallback type to determine the embedded relation. You can provide a fallback type:
 
 ~~~java
 CollectionModel<OrderItemModel> empty =
@@ -420,13 +420,13 @@ CollectionModel<OrderItemModel> empty =
         .add(linkTo(methodOn(OrderController.class).items(orderId)).withSelfRel());
 ~~~
 
-Hãy kiểm thử response rỗng để bảo đảm relation và links vẫn ổn định.
+Test empty responses to ensure relations and links remain consistent.
 
-## Phân trang cho to-many association
+## Pagination for To-Many Associations
 
-Một association có thể chứa hàng nghìn phần tử. Không nên luôn tải toàn bộ collection chỉ vì quan hệ được mô hình hóa là to-many.
+An association can contain thousands of items. You should not always load the entire collection just because the relationship is modeled as to-many.
 
-Khi cần page-based pagination, thay method collection ở ví dụ controller phía trên bằng phiên bản nhận `Pageable` và dùng `PagedResourcesAssembler`:
+When page-based pagination is needed, replace the collection method in the controller example above with a version accepting `Pageable` and using `PagedResourcesAssembler`:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -445,23 +445,23 @@ PagedModel<EntityModel<OrderItemResponse>> items(
 }
 ~~~
 
-Ví dụ giả định `OrderItemModelAssembler` triển khai `RepresentationModelAssembler<OrderItem, EntityModel<OrderItemResponse>>` và service trả `Page<OrderItem>`. `PagedResourcesAssembler` chuyển page thành `PagedModel`, tạo metadata và links điều hướng.
+The example assumes `OrderItemModelAssembler` implements `RepresentationModelAssembler<OrderItem, EntityModel<OrderItemResponse>>` and the service returns `Page<OrderItem>`. `PagedResourcesAssembler` converts the page into a `PagedModel`, generating pagination metadata and navigation links.
 
-Khi thay chữ ký method collection bằng phiên bản phân trang, cập nhật lời gọi `methodOn(OrderController.class).items(...)` trong assembler của đơn hàng cho khớp chữ ký mới, hoặc dùng link builder phù hợp để tạo URI collection mặc định. Không giữ hai method có cùng `@GetMapping` và cùng path chỉ khác tham số Java vì chúng sẽ xung đột mapping ở runtime.
+When replacing the collection method signature with the paginated version, update the `methodOn(OrderController.class).items(...)` call inside the order assembler to match the new signature, or use an appropriate link builder to generate the default collection URI. Do not keep two methods with the same `@GetMapping` and same path differing only in Java parameters, as their mappings will collide at runtime.
 
-Client nên theo các relation `self`, `next`, `prev`, `first` hoặc `last` do server cung cấp thay vì tự ghép query parameter. Nếu không cần tổng số phần tử, có thể dùng `Slice` hoặc cursor-based collection với link `next`.
+Clients should follow the `self`, `next`, `prev`, `first`, or `last` relations provided by the server instead of constructing query parameters manually. If total item counts are unnecessary, you can use `Slice` or a cursor-based collection with a `next` link.
 
-## Embed association hay chỉ cung cấp link?
+## Embed the Association or Only Provide Links?
 
-To-many association không bắt buộc phải nhúng toàn bộ phần tử vào response cha. Có thể chọn:
+A to-many association does not have to embed all items inside the parent response. You can choose:
 
-| Cách | Response cha | Khi phù hợp |
+| Approach | Parent response | When appropriate |
 | --- | --- | --- |
-| Link đến collection | Có `_links.items` | Collection lớn, được tải riêng hoặc cần phân trang |
-| Embed summary | Có dữ liệu tóm tắt của các item | Client thường cần một số trường nhỏ ngay lập tức |
-| Embed full collection | Có toàn bộ biểu diễn các item | Collection nhỏ, giới hạn rõ và thường được đọc cùng cha |
+| Link to collection | Contains `_links.items` | Collection is large, loaded separately, or requires pagination |
+| Embed summary | Contains summary data of items | Clients typically need a few small fields immediately |
+| Embed full collection | Contains complete representations of items | Collection is small, tightly bounded, and usually read alongside the parent |
 
-Ví dụ link-first:
+Link-first example:
 
 ~~~json
 {
@@ -474,13 +474,13 @@ Ví dụ link-first:
 }
 ~~~
 
-Ví dụ một DTO có trường `items` dạng array không tự động trở thành HAL embedded resource. Đó có thể chỉ là dữ liệu JSON lồng nhau. Embedded resource theo HAL được serializer biểu diễn dưới `_embedded` theo relation. Nếu cần HAL embedded collection, hãy trả representation model phù hợp và kiểm tra cấu trúc HAL thực tế.
+For example, a DTO having an array field named `items` does not automatically become a HAL embedded resource. That may simply be nested JSON data. In HAL, embedded resources are rendered by the serializer under `_embedded` by relation. If you need a HAL embedded collection, return the appropriate representation model and inspect the actual HAL output.
 
-Link đến collection thường là lựa chọn linh hoạt cho quan hệ lớn hoặc cần phân trang. Embed giúp giảm request nhưng làm response cha lớn hơn và có thể làm dữ liệu nhúng cũ khi tài nguyên con thay đổi.
+Linking to the collection is usually the more flexible option for large or paginated relationships. Embedding saves requests, yet makes the parent response larger and can leave embedded data stale when child resources change.
 
-## Thêm phần tử vào association
+## Adding Elements to an Association
 
-Một collection resource thường cung cấp endpoint để thêm phần tử. Với order items, API có thể nhận lệnh thêm dòng hàng:
+A collection resource often provides an endpoint for adding elements. For order items, the API can accept a command to add a line item:
 
 ~~~java
 public record AddOrderItemRequest(
@@ -489,7 +489,7 @@ public record AddOrderItemRequest(
 ) {}
 ~~~
 
-Controller có thể khai báo:
+The controller can declare:
 
 ~~~java
 import java.net.URI;
@@ -511,65 +511,65 @@ ResponseEntity<EntityModel<OrderItemResponse>> addItem(
 }
 ~~~
 
-Ví dụ giả định service xác minh sản phẩm tồn tại, đơn hàng còn cho phép thay đổi, số lượng hợp lệ và người dùng có quyền chỉnh sửa. Các import `PostMapping`, `RequestBody`, `ResponseEntity` và `URI` cần được khai báo trong controller.
+The example assumes the service verifies the product exists, the order still allows modifications, the quantity is valid, and the user has edit permission. The `PostMapping`, `RequestBody`, `ResponseEntity`, and `URI` imports must be declared in the controller.
 
-Một response đơn hàng có thể công bố link `items` đến collection; client theo link và gửi POST đến collection endpoint nếu hợp đồng cho phép thêm item. Nếu muốn mô tả method và request fields cho client, có thể gắn affordance vào link và thương lượng media type hỗ trợ affordance.
+An order response can expose the `items` link to the collection; the client follows the link and sends a POST to the collection endpoint when the contract permits adding items. If you want to describe HTTP methods and request fields for clients, attach affordances to the link and negotiate an affordance-capable media type.
 
-## Xóa phần tử và phân biệt xóa item với gỡ association
+## Removing Elements and Distinguishing Item Deletion from Unlinking
 
-`DELETE` cần có semantics rõ ràng:
+`DELETE` requires clear semantics:
 
-- Xóa association có nghĩa là bỏ liên kết giữa tài nguyên cha và tài nguyên con.
-- Xóa tài nguyên con có nghĩa là tài nguyên đó không còn tồn tại.
+- Removing an association means severing the link between parent and child resources.
+- Deleting a child resource means the resource itself no longer exists.
 
-Hai hành động này không giống nhau. Nếu một sản phẩm được dùng trong nhiều đơn hàng, xóa dòng hàng khỏi một đơn hàng không được xóa sản phẩm.
+These two actions are not the same. If a product is used across many orders, removing a line item from one order must not delete the product.
 
-Với `OrderItem` là association resource thuộc đơn hàng, endpoint:
+With `OrderItem` as an association resource owned by an order, the endpoint:
 
 ~~~http
 DELETE /orders/42/items/101
 ~~~
 
-có thể mang nghĩa xóa dòng hàng 101 khỏi đơn hàng 42. Service phải kiểm tra item thực sự thuộc đơn hàng 42, đơn hàng còn cho phép chỉnh sửa và người dùng có quyền thực hiện.
+can mean removing line item 101 from order 42. The service must verify that the item actually belongs to order 42, the order still allows changes, and the user is authorized to perform the action.
 
-Nếu association chỉ là membership giữa hai tài nguyên độc lập, có thể dùng endpoint riêng cho quan hệ, ví dụ `/projects/5/members/12`, để semantics xóa chỉ gỡ membership. Hãy tài liệu hóa rõ điều gì bị xóa.
+If an association is purely a membership between two independent resources, you can use a dedicated relationship endpoint, such as `/projects/5/members/12`, so delete semantics only remove the membership. Document clearly what gets deleted.
 
-## Bảo mật và tính toàn vẹn của association
+## Security and Integrity of Associations
 
-Không nên dựa vào link đã công bố để kết luận client được quyền thao tác. Server cần kiểm tra:
+Never rely on published links to conclude a client is authorized to act. The server must check:
 
-- Người dùng có quyền truy cập tài nguyên cha không?
-- Tài nguyên con có thuộc tài nguyên cha không?
-- Người dùng có quyền xem hoặc thay đổi association không?
-- Trạng thái hiện tại có cho phép thêm hoặc gỡ phần tử không?
-- Thao tác có vi phạm giới hạn nghiệp vụ như số lượng tối đa hoặc trùng thành viên không?
-- Tenant hoặc chủ sở hữu của hai phía có phù hợp không?
+- Does the user have access to the parent resource?
+- Does the child resource belong to the parent resource?
+- Does the user have permission to view or modify the association?
+- Does the current state allow adding or removing elements?
+- Does the operation violate business limits such as maximum quantity or duplicate membership?
+- Do the tenants or owners of both sides match?
 
-Đặc biệt, endpoint dạng `/orders/{orderId}/items/{itemId}` phải kiểm tra cả hai định danh. Nếu chỉ tìm item theo `itemId` mà bỏ qua `orderId`, client có thể dùng path của đơn hàng này để truy cập item thuộc đơn hàng khác.
+In particular, endpoints like `/orders/{orderId}/items/{itemId}` must verify both identifiers. If you look up an item solely by `itemId` and ignore `orderId`, a client could use one order's path to access an item belonging to a different order.
 
-Với dữ liệu nhạy cảm, kiểm tra quyền ở cấp item trước khi đưa item vào collection. Việc không hiển thị link hoặc không embed không thay thế authorization.
+For sensitive data, enforce item-level permissions before including items in a collection. Omitting a link or skipping embedding does not replace authorization.
 
-## Hiệu năng và tính nhất quán
+## Performance and Consistency
 
-To-many association có thể tạo ra response lớn và truy vấn tốn kém. Hãy cân nhắc:
+To-many associations can produce large responses and expensive queries. Consider:
 
-- Dùng projection/DTO chỉ chứa trường client cần.
-- Tránh N+1 khi tải item và quan hệ liên quan; dùng batch query hoặc fetch strategy phù hợp.
-- Phân trang collection lớn.
-- Đặt giới hạn page size để client không yêu cầu quá nhiều dữ liệu.
-- Dùng sort ổn định, có tie-breaker duy nhất, để giảm việc item lặp hoặc mất khi dữ liệu thay đổi.
-- Xem xét cache và ETag nếu collection được đọc thường xuyên.
-- Xác định cách cập nhật collection khi tài nguyên cha hoặc item thay đổi.
+- Using projections/DTOs containing only fields clients need.
+- Avoiding N+1 queries when loading items and related entities; use batch queries or appropriate fetch strategies.
+- Paginating large collections.
+- Enforcing a maximum page size so clients cannot request excessive data.
+- Using stable sorting with a unique tie-breaker to reduce duplicate or missing items when data changes.
+- Considering caching and ETags if collections are read frequently.
+- Defining how collections update when parent resources or items change.
 
-Nếu collection thay đổi liên tục, client duyệt page theo offset có thể thấy phần tử dịch chuyển giữa các trang. Với dữ liệu lớn hoặc cập nhật liên tục, cursor pagination có thể phù hợp hơn.
+If a collection changes continuously, clients paging by offset can observe items shifting across pages. For large or rapidly changing datasets, cursor pagination may be a better fit.
 
-Nếu nhiều người cùng sửa association, cần xác định quy tắc xung đột. Có thể dùng ETag/If-Match cho tài nguyên cha hoặc association resource, transaction và ràng buộc ở tầng domain/database.
+If multiple users modify an association concurrently, define conflict rules. You can use ETag/If-Match on the parent or association resource, transactions, and domain/database constraints.
 
-## Kiểm thử to-many association
+## Testing To-Many Associations
 
-Kiểm thử nên bao phủ link từ tài nguyên cha, collection response, item links và các quy tắc nghiệp vụ.
+Tests should cover links from the parent resource, collection responses, item links, and business rules.
 
-Ví dụ với Spring MVC Test:
+Example with Spring MVC Test:
 
 ~~~java
 import static org.hamcrest.Matchers.endsWith;
@@ -614,43 +614,43 @@ class OrderAssociationTest {
 }
 ~~~
 
-Ví dụ giả định đơn hàng 42 tồn tại, có ít nhất một dòng hàng và relation collection được cấu hình là `items`. Nếu relation mặc định của ứng dụng khác, điều chỉnh JSONPath theo hợp đồng thực tế.
+The example assumes order 42 exists, has at least one line item, and the collection relation is configured as `items`. If your application's default relation differs, adjust the JSONPath to match the actual contract.
 
-Các trường hợp nên kiểm thử:
+Cases worth testing:
 
-1. Tài nguyên cha công bố relation đến collection đúng URI.
-2. Collection chứa đúng các item thuộc tài nguyên cha.
-3. Mỗi item có self link trỏ đến đúng endpoint.
-4. Collection rỗng trả response hợp lệ với self link.
-5. Collection lớn trả metadata và link phân trang đúng.
-6. Item không thuộc cha không thể truy cập qua endpoint lồng.
-7. Thêm item hợp lệ trả status và Location phù hợp.
-8. Gỡ association không vô tình xóa tài nguyên độc lập.
-9. Người dùng không có quyền không thể đọc hoặc sửa association.
-10. Relation và schema không thay đổi ngoài ý muốn khi refactor tên class hoặc controller.
+1. Parent resource exposes the relation to the collection with the right URI.
+2. Collection contains exactly the items belonging to the parent resource.
+3. Each item has a self link pointing to the right endpoint.
+4. Empty collections return a valid response with a self link.
+5. Large collections return proper pagination metadata and links.
+6. Items not belonging to the parent cannot be accessed via the nested endpoint.
+7. Adding a valid item returns the appropriate status and Location header.
+8. Removing an association does not accidentally delete an independent resource.
+9. Unauthorized users cannot read or modify the association.
+10. Relations and schemas do not change unintentionally when refactoring class or controller names.
 
-## Những sai lầm thường gặp
+## Common Pitfalls
 
-**Serialize trực tiếp collection JPA.** Cách này có thể làm lộ cấu trúc persistence, tạo vòng lặp serialization hoặc tải dữ liệu ngoài ý muốn. Hãy dùng DTO, assembler và model HATEOAS.
+**Directly serializing JPA collections.** This can leak persistence structure, trigger serialization cycles, or load unintended data. Use DTOs, assemblers, and HATEOAS models.
 
-**Nghĩ to-many luôn phải embed.** Quan hệ có nhiều phần tử thường phù hợp với collection endpoint riêng và link từ tài nguyên cha.
+**Assuming to-many must always be embedded.** Relationships with many elements usually fit a dedicated collection endpoint and a link from the parent resource.
 
-**Nhầm association với tài nguyên con.** Nếu quan hệ có thuộc tính như quantity hoặc role, chính association có thể cần là một resource độc lập.
+**Confusing an association with a child resource.** If the relationship has attributes such as quantity or role, the association itself may need to be a standalone resource.
 
-**Dùng ID để client tự ghép URI.** Công bố relation và href để client khám phá collection, item và thao tác.
+**Using IDs so clients assemble URIs themselves.** Expose relations and hrefs so clients discover collections, items, and operations.
 
-**Trả 404 khi collection rỗng.** Nếu cha tồn tại và collection hợp lệ nhưng chưa có phần tử, trả collection rỗng thay vì coi collection không tồn tại.
+**Returning 404 when a collection is empty.** If the parent exists and the collection is valid yet currently has zero items, return an empty collection instead of treating the collection as nonexistent.
 
-**Không kiểm tra item có thuộc cha.** Luôn xác minh cả parent ID và item ID ở endpoint lồng.
+**Failing to verify that an item belongs to its parent.** Always verify both the parent ID and the item ID on nested endpoints.
 
-**Nhầm gỡ association với xóa tài nguyên.** Xác định semantics của DELETE để tránh xóa nhầm tài nguyên được dùng ở nơi khác.
+**Confusing unlinking an association with deleting a resource.** Define DELETE semantics clearly to avoid accidentally deleting resources used elsewhere.
 
-**Không phân trang collection lớn.** Payload lớn và truy vấn sâu có thể làm API chậm. Dùng PagedModel, Slice hoặc cursor phù hợp.
+**Not paginating large collections.** Large payloads and deep queries can slow down the API. Use `PagedModel`, `Slice`, or a suitable cursor.
 
-**Coi link là quyền truy cập.** Server phải xác thực, phân quyền và kiểm tra trạng thái khi xử lý request.
+**Treating links as access permissions.** The server must authenticate, authorize, and validate state when handling requests.
 
-## Kết luận
+## Conclusion
 
-To-many association biểu diễn quan hệ từ một tài nguyên đến không hoặc nhiều tài nguyên liên quan. Trong REST/HATEOAS, cách linh hoạt là công bố link relation từ tài nguyên cha đến collection endpoint, trả collection bằng CollectionModel hoặc PagedModel, và cung cấp self link cho từng item. Khi association có dữ liệu hoặc vòng đời riêng, hãy xem nó như một association resource.
+A to-many association represents a relationship from one resource to zero or more related resources. In REST/HATEOAS, the flexible pattern is exposing a link relation from the parent resource to a collection endpoint, returning the collection via `CollectionModel` or `PagedModel`, and providing self links for each item. When an association carries its own data or lifecycle, treat it as an association resource.
 
-Hãy quyết định rõ URI của item, tên relation, chính sách embed/link, phân trang và semantics của thao tác thêm hoặc gỡ quan hệ. Dùng assembler để tạo representation, kiểm tra quyền ở cả parent và item, tránh N+1 và kiểm thử collection rỗng, item links cùng các trường hợp xung đột. Cách thiết kế này giúp client khám phá quan hệ mà không phụ thuộc vào cấu trúc JPA hay quy tắc URL tự ghép.
+Make explicit decisions about item URIs, relation names, embed/link policies, pagination, and add/remove semantics. Use assemblers to build representations, enforce permissions on both parent and item, avoid N+1 queries, and test empty collections, item links, and conflict cases. This design lets clients discover relationships without depending on JPA structures or hand-built URL rules.

@@ -1,26 +1,26 @@
-# Mã kết quả LDAP và thông tin lỗi trả về
+# LDAP Result Codes and Returned Error Information
 
-Khi ứng dụng Java làm việc với LDAP, mỗi thao tác như Bind, Search, Add, Modify, Delete hay Modify DN có thể **thành công, bị từ chối hoặc chỉ hoàn tất một phần**. Để xử lý đúng, ta phải phân biệt **mã kết quả LDAP do máy chủ gửi**, **thông tin chẩn đoán đi kèm** và **ngoại lệ mà thư viện Java đưa lên tầng ứng dụng**. Những thứ này có liên quan nhưng không phải một.
+When a Java application interacts with LDAP, every operation such as Bind, Search, Add, Modify, Delete, or Modify DN can **succeed, be rejected, or complete only partially**. To handle these correctly, you must distinguish **the LDAP result code sent by the server**, **accompanying diagnostic details**, and **exceptions raised by the Java library to the application layer**. These are related, yet they are not the same thing.
 
-Bài học thuộc chương **Thao tác LDAP** của mô-đun `SPRING_DATA_LDAP`. Bạn sẽ đọc các trường của `LDAPResult`, nhận diện các mã phổ biến, ánh xạ chúng sang cách xử lý phù hợp trong Spring Data LDAP/`LdapTemplate`, và kiểm chứng trên directory thật. Ví dụ gắn với DN, `objectClass`, schema, repository, filter an toàn, CRUD, TLS và kiểm thử tích hợp.
+This lesson belongs to the **LDAP Operations** chapter of the `SPRING_DATA_LDAP` module. You will read the fields of `LDAPResult`, recognize common codes, map them to appropriate handling in Spring Data LDAP/`LdapTemplate`, and verify against a real directory. Examples tie together DNs, `objectClass`, schema, repositories, safe filters, CRUD, TLS, and integration testing.
 
-> **Nguyên tắc cốt lõi:** mã LDAP cho biết **server xử lý thao tác như thế nào**; mã HTTP cho biết **API muốn thông báo gì với người gọi**; còn thông điệp chẩn đoán LDAP là **dữ liệu từ server**, không phải hợp đồng ổn định để client phân tích hoặc hiển thị nguyên văn.
+> **Core principle:** LDAP codes indicate **how the server processed the operation**; HTTP codes indicate **what the API wants to communicate to the caller**; and LDAP diagnostic messages are **server-supplied data**, not a stable contract for clients to parse or display verbatim.
 
-## 1. Kết quả mong đợi
+## 1. Expected Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc được `resultCode`, `matchedDN`, `diagnosticMessage` và `referral` của một kết quả LDAP.
-2. Giải thích khác biệt giữa **Search không có entry**, `noSuchObject (32)`, `invalidCredentials (49)`, `insufficientAccessRights (50)` và `entryAlreadyExists (68)`.
-3. Nhóm các mã lỗi theo tình huống: xác thực, cấu trúc DN/schema, thuộc tính, giới hạn truy vấn, trạng thái server và referral.
-4. Phân biệt các mã đặc biệt `compareFalse (5)`, `compareTrue (6)`, `saslBindInProgress (14)` với lỗi vận hành thông thường.
-5. Dự đoán các ngoại lệ JNDI/Spring LDAP thường thấy khi dùng `LdapTemplate` hoặc repository.
-6. Chọn cách phản hồi HTTP an toàn: không biến lỗi hạ tầng thành 404, không tiết lộ thông tin Bind và không tuyên bố Search đầy đủ khi thực tế bị giới hạn.
-7. Thiết kế test thực tế để kích hoạt những mã kết quả quan trọng mà không cần sửa dữ liệu production.
+1. Read `resultCode`, `matchedDN`, `diagnosticMessage`, and `referral` of an LDAP result.
+2. Explain the differences among **Search with no entries**, `noSuchObject (32)`, `invalidCredentials (49)`, `insufficientAccessRights (50)`, and `entryAlreadyExists (68)`.
+3. Group error codes by scenario: authentication, DN/schema structure, attributes, query limits, server state, and referrals.
+4. Distinguish special codes `compareFalse (5)`, `compareTrue (6)`, and `saslBindInProgress (14)` from normal operational errors.
+5. Anticipate common JNDI/Spring LDAP exceptions when using `LdapTemplate` or repositories.
+6. Choose safe HTTP responses: do not turn infrastructure errors into 404, do not leak Bind details, and do not report a limited Search as complete.
+7. Design realistic tests to trigger key result codes without modifying production data.
 
-## 2. Bối cảnh: một directory để làm ví dụ
+## 2. Context: A Directory for Examples
 
-Giả sử LDAP server có dữ liệu:
+Suppose the LDAP server contains the following data:
 
 ~~~text
 dc=example,dc=org
@@ -33,7 +33,7 @@ dc=example,dc=org
     └── cn=svc-reader
 ~~~
 
-Entry người dùng minh họa:
+Illustrative user entry:
 
 ~~~ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -47,179 +47,179 @@ sn: Nguyen
 mail: lan@example.org
 ~~~
 
-`inetOrgPerson` kế thừa `person`, nên `cn` và `sn` là thuộc tính bắt buộc. Tài khoản `cn=svc-reader,ou=service,dc=example,dc=org` có thể có quyền đọc nhánh `ou=people` nhưng không nhất thiết có quyền Add/Modify/Delete. Nhờ vậy, ta có thể quan sát cả mã liên quan schema lẫn ACL.
+`inetOrgPerson` inherits from `person`, so `cn` and `sn` are mandatory attributes. The `cn=svc-reader,ou=service,dc=example,dc=org` account may have permission to read the `ou=people` branch without necessarily having Add/Modify/Delete permissions. This allows observing both schema-related codes and ACLs.
 
-Trong bài, các domain, mật khẩu và hồ sơ chỉ là **giá trị giả lập**. Hãy dùng một LDAP test server có TLS và cấu hình ACL riêng; không thử gây lỗi trên tài khoản hoặc nhóm thực tế.
+In this lesson, domains, passwords, and profiles are **mock values** only. Use an LDAP test server with TLS and dedicated ACL configurations; never deliberately trigger errors against real accounts or groups.
 
-## 3. LDAPResult nằm ở đâu trong giao thức?
+## 3. Where Does `LDAPResult` Sit in the Protocol?
 
-Theo RFC 4511, nhiều response LDAP chứa một cấu trúc `LDAPResult`. Ở dạng giản lược:
+According to RFC 4511, many LDAP responses carry an `LDAPResult` structure. In simplified form:
 
 ~~~text
 LDAPResult
 ├── resultCode          ENUMERATED
 ├── matchedDN           LDAPDN
 ├── diagnosticMessage   LDAPString
-└── referral            LDAP URLs (tùy chọn)
+└── referral            LDAP URLs (optional)
 ~~~
 
-Một `LDAPMessage` còn có `messageID` để ghép response với request; vì vậy **`messageID` không phải mã lỗi**, còn `resultCode` mới là trường phân loại kết quả của thao tác.
+An `LDAPMessage` also has a `messageID` to correlate responses with requests; hence **`messageID` is not an error code**, whereas `resultCode` is the field classifying the outcome of the operation.
 
-Các response thường mang `LDAPResult`:
+Responses that commonly carry `LDAPResult`:
 
-| Request | Response hoàn tất | Điểm cần chú ý |
+| Request | Completion Response | Points to Note |
 | --- | --- | --- |
-| Bind | `BindResponse` | `invalidCredentials (49)` phổ biến khi xác thực thất bại. |
-| Search | `SearchResultDone` | Có thể có nhiều `SearchResultEntry` và `SearchResultReference` **trước** thông điệp kết thúc. |
-| Modify | `ModifyResponse` | Lỗi thuộc tính/schema/quyền thường thể hiện bằng resultCode. |
-| Add | `AddResponse` | Có thể trả `entryAlreadyExists (68)` hoặc `objectClassViolation (65)`. |
-| Delete | `DelResponse` | Có thể trả `noSuchObject (32)` hoặc `notAllowedOnNonLeaf (66)`. |
-| Modify DN | `ModifyDNResponse` | Phụ thuộc RDN, parent, quyền và giới hạn server. |
-| Compare | `CompareResponse` | `compareTrue (6)` và `compareFalse (5)` là kết quả hợp lệ của phép Compare. |
-| Extended operation | `ExtendedResponse` | Có thể chứa LDAPResult và trường mở rộng tùy operation. |
+| Bind | `BindResponse` | `invalidCredentials (49)` is common when authentication fails. |
+| Search | `SearchResultDone` | Multiple `SearchResultEntry` and `SearchResultReference` messages may arrive **before** the completion message. |
+| Modify | `ModifyResponse` | Attribute/schema/permission errors typically appear via `resultCode`. |
+| Add | `AddResponse` | May return `entryAlreadyExists (68)` or `objectClassViolation (65)`. |
+| Delete | `DelResponse` | May return `noSuchObject (32)` or `notAllowedOnNonLeaf (66)`. |
+| Modify DN | `ModifyDNResponse` | Depends on RDN, parent, permissions, and server limits. |
+| Compare | `CompareResponse` | `compareTrue (6)` and `compareFalse (5)` are valid Compare results. |
+| Extended operation | `ExtendedResponse` | May contain `LDAPResult` and extended fields depending on the operation. |
 
-**Ngoại lệ quan trọng:** `UnbindRequest` dùng để đóng phiên LDAP **không có response xác nhận thông thường**. `AbandonRequest` cũng không có response dành riêng. Do đó đừng đợi `resultCode` sau khi gửi Unbind hoặc Abandon.
+**Important exception:** `UnbindRequest` used to close an LDAP session **has no standard confirmation response**. `AbandonRequest` also has no dedicated response. Therefore, do not wait for a `resultCode` after sending Unbind or Abandon.
 
-### Dòng thời gian một LDAP Search
+### Timeline of an LDAP Search
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
+    participant App as Java Application
     participant Dir as LDAP server
     App->>Dir: SearchRequest(base, scope, filter)
     Dir-->>App: SearchResultEntry: uid=lan
     Dir-->>App: SearchResultEntry: uid=minh
-    opt Có phân vùng khác
+    opt Another partition exists
         Dir-->>App: SearchResultReference
     end
     Dir-->>App: SearchResultDone: resultCode + LDAPResult
-    Note over App: Chỉ biết kết quả Search đã hoàn tất như thế nào sau SearchResultDone
+    Note over App: Search completion outcome is only known after SearchResultDone
 ~~~
 
-Khi server trả `sizeLimitExceeded (4)` hoặc `timeLimitExceeded (3)`, client có thể đã nhận **một số entry trước đó**. Danh sách ấy không được coi là đầy đủ chỉ vì có dữ liệu.
+When the server returns `sizeLimitExceeded (4)` or `timeLimitExceeded (3)`, the client may have already received **some entries beforehand**. That list must not be treated as complete just because data arrived.
 
-## 4. Ý nghĩa từng trường LDAPResult
+## 4. Meaning of Each `LDAPResult` Field
 
-| Trường | Ý nghĩa | Cách dùng an toàn |
+| Field | Meaning | Safe Usage |
 | --- | --- | --- |
-| `resultCode` | Mã chuẩn hóa cho kết quả thao tác. | Dùng để phân loại tình huống; phải xét thêm loại request và ngữ cảnh. |
-| `matchedDN` | DN khớp gần nhất trong một số tình huống lỗi phân giải tên. | Hỗ trợ chẩn đoán base/DN; có thể rỗng và có thể bị chính sách server giới hạn. |
-| `diagnosticMessage` | Chuỗi mô tả bổ sung do server cung cấp. | Chỉ dùng để hỗ trợ vận hành; không phụ thuộc chuỗi/không trả nguyên văn ra API. |
-| `referral` | Danh sách LDAP URL dẫn tới server/nhánh khác, nếu có. | Áp chính sách đích, TLS, danh tính trước khi follow; không tự động chuyển credential. |
+| `resultCode` | Standardized code for the operation outcome. | Use to classify the situation; must also consider request type and context. |
+| `matchedDN` | Closest matching DN in certain name-resolution error situations. | Helps diagnose base/DN; may be empty and may be restricted by server policy. |
+| `diagnosticMessage` | Supplementary descriptive string provided by the server. | Use strictly for operations support; do not depend on exact wording or return verbatim via APIs. |
+| `referral` | List of LDAP URLs pointing to another server/branch, if any. | Apply target policy, TLS, and identity before following; do not forward credentials automatically. |
 
-### 4.1. `matchedDN` không phải “DN bị lỗi”
+### 4.1. `matchedDN` Is Not the "Faulty DN"
 
-Giả sử bạn Search ở:
+Suppose you Search under:
 
 ~~~text
 ou=unknown,dc=example,dc=org
 ~~~
 
-và chỉ `dc=example,dc=org` đang tồn tại. Một số server có thể trả:
+and only `dc=example,dc=org` exists. Some servers may return:
 
 ~~~text
 resultCode: 32 (noSuchObject)
 matchedDN: dc=example,dc=org
-diagnosticMessage: <mô tả của server>
+diagnosticMessage: <server description>
 ~~~
 
-`matchedDN` cho biết phần tên tồn tại/khớp gần nhất mà server có thể thông báo, **không phải tên entry mà client cần tạo hoặc cần xóa**. Không nên dựa vào nó để tự động tạo OU còn thiếu. Đừng coi giá trị trả về là bằng chứng người gọi có quyền đọc mọi entry trong nhánh đó.
+`matchedDN` indicates the closest existing/matching name portion the server can report, **not the entry name the client should create or delete**. You should not rely on it to automatically create missing OUs. Nor should you treat the returned value as proof that the caller has permission to read every entry in that branch.
 
-### 4.2. `diagnosticMessage` không có định dạng chuẩn cho từng nhà cung cấp
+### 4.2. `diagnosticMessage` Has No Standardized Vendor Format
 
-Thông điệp có thể là tiếng Anh hoặc ngôn ngữ khác, có thể chứa mã phụ, tên schema, thuộc tính, DN, chi tiết xác thực hay chính sách riêng của directory. Ví dụ Active Directory có thể đặt thông tin bổ sung trong chuỗi chẩn đoán. Chuỗi này có thể thay đổi sau bản nâng cấp server.
+The message may be in English or another language, and may include subcodes, schema names, attributes, DNs, authentication details, or directory-specific policies. For instance, Active Directory may place extra information inside the diagnostic string. This string can change across server upgrades.
 
-Vì thế:
+Therefore:
 
-- **Không** so khớp chuỗi kiểu `contains("Invalid credentials")` để quyết định phân quyền.
-- **Không** dựa vào subcode của một vendor như một phần của HTTP API công khai.
-- **Không** trả nguyên văn thông điệp trong response REST hoặc đưa vào log không kiểm soát.
-- Chỉ ghi mã/lớp lỗi chuẩn hóa, request ID và metadata được cho phép; giữ diagnostic chi tiết trong vùng vận hành bảo mật khi thật sự cần.
+- **Do not** string-match patterns like `contains("Invalid credentials")` to make authorization decisions.
+- **Do not** depend on a vendor-specific subcode as part of a public HTTP API.
+- **Do not** return the message verbatim in REST responses or write it into uncontrolled logs.
+- Log only standardized error codes/classes, request IDs, and permitted metadata; keep detailed diagnostics within a secure operations boundary when truly needed.
 
-### 4.3. `referral` không phải quyền truy cập
+### 4.3. `referral` Is Not Access Permission
 
-Một `resultCode=10` có thể kèm các URL LDAP khác. Đích được đề xuất **không tự được tin cậy** và có thể đòi hỏi danh tính/credential riêng. Search còn có `SearchResultReference` không nhất thiết là một `LDAPResult` kết thúc. Xử lý referral phải xét policy topology và tính đầy đủ của kết quả.
+A `resultCode=10` may carry alternative LDAP URLs. Suggested targets are **not automatically trusted** and may require separate identities/credentials. Search may also yield `SearchResultReference`, which is not necessarily a terminating `LDAPResult`. Referral handling must evaluate topology policies and result completeness.
 
-## 5. Bảng mã kết quả LDAP thường gặp
+## 5. Table of Common LDAP Result Codes
 
-Mã dưới đây thuộc tập resultCode của LDAPv3 (RFC 4511) và thường gặp trong môi trường OpenLDAP hoặc các directory tương thích. **Không phải mọi server đều hỗ trợ mọi extension hoặc có cùng chi tiết diagnostic**.
+The codes below belong to the LDAPv3 `resultCode` set (RFC 4511) and are commonly seen in OpenLDAP or compatible directories. **Not every server supports every extension or produces identical diagnostic details**.
 
-### 5.1. Thành công, kết quả đặc biệt và lỗi giao thức
+### 5.1. Success, Special Results, and Protocol Errors
 
-| Mã | Tên chuẩn | Ý nghĩa ngắn | Lưu ý |
+| Code | Standard Name | Brief Meaning | Notes |
 | ---: | --- | --- | --- |
-| **0** | `success` | Thao tác hoàn tất theo semantics của operation. | Search có thể trả **0 entry**; thành công không đồng nghĩa “tìm thấy người”. |
-| **1** | `operationsError` | Lỗi vận hành phía server. | Cần kiểm tra logs/giới hạn server; không tự kết luận input sai. |
-| **2** | `protocolError` | Dữ liệu giao thức/yêu cầu không hợp lệ. | Kiểm tra client, version, control và kết nối. |
-| **5** | `compareFalse` | Phép Compare đã thực hiện và kết quả FALSE. | Không đồng nghĩa lỗi server. |
-| **6** | `compareTrue` | Phép Compare đã thực hiện và kết quả TRUE. | Không đồng nghĩa `success (0)` của Search. |
-| **7** | `authMethodNotSupported` | Cơ chế xác thực không được hỗ trợ. | Cân nhắc cơ chế Bind phù hợp. |
-| **8** | `strongerAuthRequired` | Server yêu cầu cơ chế xác thực mạnh hơn. | Không tắt bảo mật để vượt lỗi. |
-| **10** | `referral` | Có thể chuyển yêu cầu đến đích khác. | Kiểm tra topology, TLS, credential trước khi theo. |
-| **12** | `unavailableCriticalExtension` | Server không hỗ trợ control/extension bắt buộc. | Kiểm tra criticality và khả năng tương thích. |
-| **13** | `confidentialityRequired` | Cần mức bảo mật đường truyền thích hợp. | Dùng LDAPS hoặc StartTLS được xác minh. |
-| **14** | `saslBindInProgress` | Một bước trung gian của SASL Bind nhiều lượt. | Không coi là authentication cuối cùng thành công. |
+| **0** | `success` | Operation completed per its semantics. | Search may return **0 entries**; success does not mean "person found". |
+| **1** | `operationsError` | Server-side operational error. | Inspect server logs/limits; do not assume invalid input. |
+| **2** | `protocolError` | Invalid protocol data/request. | Check client, version, controls, and connection. |
+| **5** | `compareFalse` | Compare executed and evaluated to FALSE. | Does not mean a server error. |
+| **6** | `compareTrue` | Compare executed and evaluated to TRUE. | Not equivalent to Search's `success (0)`. |
+| **7** | `authMethodNotSupported` | Requested authentication mechanism is unsupported. | Choose a supported Bind mechanism. |
+| **8** | `strongerAuthRequired` | Server requires a stronger authentication mechanism. | Never disable security to bypass this error. |
+| **10** | `referral` | Request can be referred to another target. | Verify topology, TLS, and credentials before following. |
+| **12** | `unavailableCriticalExtension` | Server does not support a required critical control/extension. | Check criticality and compatibility. |
+| **13** | `confidentialityRequired` | Adequate transport security level is required. | Use LDAPS or verified StartTLS. |
+| **14** | `saslBindInProgress` | An intermediate step of a multi-round SASL Bind. | Do not treat as final authentication success. |
 
-**So sánh kết quả Compare:** `5` hoặc `6` có thể là kết quả **hợp lệ** của `CompareRequest`. Không nên viết logic “mọi mã khác 0 là lỗi ứng dụng” mà bỏ qua loại operation.
+**Interpreting Compare results:** `5` or `6` can be a **valid** outcome of `CompareRequest`. Do not write logic assuming "any code other than 0 is an application error" while ignoring the operation type.
 
-### 5.2. Giới hạn Search, tải và trạng thái server
+### 5.2. Search Limits, Load, and Server State
 
-| Mã | Tên chuẩn | Ý nghĩa | Cách xử lý |
+| Code | Standard Name | Meaning | Handling |
 | ---: | --- | --- | --- |
-| **3** | `timeLimitExceeded` | Search vượt giới hạn thời gian. | Xem kết quả là **có thể chưa đầy đủ**; thu hẹp scope/filter, điều chỉnh timeout hợp lý. |
-| **4** | `sizeLimitExceeded` | Search vượt giới hạn kích thước kết quả. | Không tuyên bố danh sách đầy đủ; thiết kế giới hạn hoặc phân trang. |
-| **11** | `adminLimitExceeded` | Vượt một giới hạn quản trị khác. | Kiểm tra chính sách directory, index và mô hình truy vấn. |
-| **51** | `busy` | Server đang bận. | Retry có giới hạn/backoff nếu operation an toàn để retry. |
-| **52** | `unavailable` | Dịch vụ LDAP không sẵn sàng. | Cân nhắc HTTP 503, health check và circuit breaker. |
-| **53** | `unwillingToPerform` | Server từ chối thực hiện operation theo chính sách/trạng thái. | Không tự suy luận là credential sai. |
-| **54** | `loopDetect` | Server phát hiện vòng lặp trong quá trình xử lý. | Kiểm tra alias/referral/topology. |
-| **80** | `other` | Lỗi khác không phân loại được ở các mã trên. | Kiểm tra diagnostic an toàn và server logs. |
+| **3** | `timeLimitExceeded` | Search exceeded the time limit. | Treat results as **potentially incomplete**; narrow scope/filter and tune timeouts reasonably. |
+| **4** | `sizeLimitExceeded` | Search exceeded the result size limit. | Do not claim the list is complete; design limits or paging. |
+| **11** | `adminLimitExceeded` | Exceeded another administrative limit. | Check directory policies, indexes, and query patterns. |
+| **51** | `busy` | Server is currently busy. | Retry with bounded attempts/backoff if the operation is safe to retry. |
+| **52** | `unavailable` | LDAP service is unavailable. | Consider HTTP 503, health checks, and circuit breakers. |
+| **53** | `unwillingToPerform` | Server refuses the operation per policy/state. | Do not assume invalid credentials. |
+| **54** | `loopDetect` | Server detected a loop during processing. | Inspect aliases/referrals/topology. |
+| **80** | `other` | Other error not classified under the codes above. | Check safe diagnostics and server logs. |
 
-**Phân biệt limit của client và server:** `LdapQueryBuilder.countLimit(...)` yêu cầu giới hạn tìm kiếm, còn server có thể áp limit chặt hơn. `sizeLimitExceeded` không đồng nghĩa server đã trả đúng bằng số entry mà application mong muốn. LDAP không mặc định trả thứ tự ổn định hay phân trang tự động.
+**Distinguishing client vs. server limits:** `LdapQueryBuilder.countLimit(...)` requests a search limit, while the server may enforce a stricter limit. `sizeLimitExceeded` does not mean the server returned the exact number of entries the application wanted. LDAP does not guarantee stable ordering or automatic pagination by default.
 
-### 5.3. Thuộc tính, schema và so khớp
+### 5.3. Attributes, Schema, and Matching
 
-| Mã | Tên chuẩn | Ví dụ thường gặp |
+| Code | Standard Name | Common Example |
 | ---: | --- | --- |
-| **16** | `noSuchAttribute` | Thử xóa một giá trị thuộc tính không tồn tại. |
-| **17** | `undefinedAttributeType` | Thuộc tính trong request không được schema server biết đến. |
-| **18** | `inappropriateMatching` | Dùng matching rule không phù hợp cho thuộc tính. |
-| **19** | `constraintViolation` | Vi phạm giới hạn giá trị hoặc quy tắc schema/chính sách. |
-| **20** | `attributeOrValueExists` | Thêm giá trị đã tồn tại vào thuộc tính. |
-| **21** | `invalidAttributeSyntax` | Giá trị thuộc tính sai cú pháp LDAP được khai báo. |
-| **65** | `objectClassViolation` | Thiếu `cn` hoặc `sn` khi tạo `inetOrgPerson`; thuộc tính không được class cho phép. |
-| **69** | `objectClassModsProhibited` | Thao tác thay `objectClass` bị server cấm. |
+| **16** | `noSuchAttribute` | Attempting to remove a non-existent attribute value. |
+| **17** | `undefinedAttributeType` | An attribute in the request is unknown to the server's schema. |
+| **18** | `inappropriateMatching` | Using an unsuitable matching rule for the attribute. |
+| **19** | `constraintViolation` | Violating a value constraint or schema/policy rule. |
+| **20** | `attributeOrValueExists` | Adding a value that already exists in the attribute. |
+| **21** | `invalidAttributeSyntax` | Attribute value violates declared LDAP syntax. |
+| **65** | `objectClassViolation` | Missing `cn` or `sn` when creating `inetOrgPerson`; attribute disallowed by class. |
+| **69** | `objectClassModsProhibited` | Modifying `objectClass` is prohibited by the server. |
 
-Ví dụ, `groupOfNames` yêu cầu `cn` và tối thiểu một `member`. Một lệnh Modify xóa **giá trị cuối cùng** của `member` có thể bị server từ chối vì vi phạm schema. Trái lại, thêm lại một giá trị `member` đã có có thể bị từ chối với mã `20`.
+For example, `groupOfNames` requires `cn` and at least one `member`. A Modify removing the **last value** of `member` can be rejected by the server for violating the schema. Conversely, adding an already-present `member` value can be rejected with code `20`.
 
-**Đừng hardcode “mã X chắc chắn chỉ có một nguyên nhân”.** Server có thể dùng mã khác tùy loại thao tác, ACL, schema và extension. Cần đối chiếu loại operation, trạng thái entry và response thực tế.
+**Do not hardcode "code X always has only one cause."** Servers may emit different codes depending on operation type, ACLs, schema, and extensions. Always correlate operation type, entry state, and actual response.
 
-### 5.4. Tên, cấu trúc cây và quyền
+### 5.4. Naming, Tree Structure, and Permissions
 
-| Mã | Tên chuẩn | Tình huống |
+| Code | Standard Name | Situation |
 | ---: | --- | --- |
-| **32** | `noSuchObject` | DN đích hoặc search base không tồn tại. |
-| **33** | `aliasProblem` | Có vấn đề xử lý alias. |
-| **34** | `invalidDNSyntax` | DN sai cú pháp. |
-| **36** | `aliasDereferencingProblem` | Không thể dereference alias theo yêu cầu. |
-| **48** | `inappropriateAuthentication` | Kiểu xác thực không phù hợp với operation/chính sách. |
-| **49** | `invalidCredentials` | Xác thực thất bại; không mặc định biết chính xác sai username hay password. |
-| **50** | `insufficientAccessRights` | Bind account không đủ quyền thao tác/thuộc tính. |
-| **64** | `namingViolation` | Vị trí/RDN/đặt tên vi phạm quy tắc schema hoặc server. |
-| **66** | `notAllowedOnNonLeaf` | Xóa một entry vẫn có entry con, khi server không cho phép. |
-| **67** | `notAllowedOnRDN` | Cố sửa/xóa thuộc tính làm thành phần RDN theo cách bị cấm. |
-| **68** | `entryAlreadyExists` | DN được Add/Rename tới đã tồn tại. |
-| **71** | `affectsMultipleDSAs` | Thao tác ảnh hưởng nhiều directory system agents, ví dụ Move qua biên giới server không được hỗ trợ. |
+| **32** | `noSuchObject` | Target DN or search base does not exist. |
+| **33** | `aliasProblem` | Problem resolving an alias. |
+| **34** | `invalidDNSyntax` | DN has invalid syntax. |
+| **36** | `aliasDereferencingProblem` | Unable to dereference alias as requested. |
+| **48** | `inappropriateAuthentication` | Authentication type is inappropriate for the operation/policy. |
+| **49** | `invalidCredentials` | Authentication failed; does not inherently tell whether username or password was wrong. |
+| **50** | `insufficientAccessRights` | Bind account lacks permission for the operation/attribute. |
+| **64** | `namingViolation` | Placement/RDN/naming violates schema or server rules. |
+| **66** | `notAllowedOnNonLeaf` | Deleting an entry that still has child entries, when disallowed by server. |
+| **67** | `notAllowedOnRDN` | Attempting to modify/delete an RDN component attribute in a forbidden way. |
+| **68** | `entryAlreadyExists` | Target DN for Add/Rename already exists. |
+| **71** | `affectsMultipleDSAs` | Operation affects multiple directory system agents, e.g., an unsupported cross-server Move. |
 
-Một DN có thể **hợp lệ về cú pháp** nhưng **không tồn tại** hoặc **không được phép ghi**. Vì thế `invalidDNSyntax (34)`, `noSuchObject (32)` và `insufficientAccessRights (50)` là ba loại tình huống khác nhau.
+A DN can be **syntactically valid** yet **non-existent** or **not writable**. Thus `invalidDNSyntax (34)`, `noSuchObject (32)`, and `insufficientAccessRights (50)` are three distinct categories of situations.
 
-## 6. Những cặp tình huống dễ nhầm
+## 6. Easily Confused Scenario Pairs
 
-### 6.1. Search rỗng với `success (0)` khác `noSuchObject (32)`
+### 6.1. Empty Search with `success (0)` vs. `noSuchObject (32)`
 
-Giả sử `ou=people,dc=example,dc=org` tồn tại.
+Suppose `ou=people,dc=example,dc=org` exists.
 
-**Truy vấn A:** tìm `uid=khongton tai` theo một filter hợp lệ nhưng không có entry khớp.
+**Query A:** search for `uid=khongtontai` with a valid filter that matches no entries.
 
 ~~~text
 Search base: ou=people,dc=example,dc=org
@@ -228,50 +228,50 @@ Response:    SearchResultDone, resultCode=success (0)
 Entries:     []
 ~~~
 
-**Truy vấn B:** tìm dưới OU không tồn tại.
+**Query B:** search under a non-existent OU.
 
 ~~~text
 Search base: ou=khongtontai,dc=example,dc=org
 Filter:      (uid=lan)
 Response:    SearchResultDone, resultCode=noSuchObject (32)
-Entries:     Không phải một Search thành công với 0 kết quả
+Entries:     Not a successful Search with 0 results
 ~~~
 
-Hậu quả đối với API:
+Implications for APIs:
 
-- Nếu Search thành công nhưng không khớp, API có thể trả `200 []` (với endpoint danh sách).
-- Nếu service yêu cầu một DN cụ thể nhưng entry đó không tồn tại, API có thể trả `404`.
-- Nếu `noSuchObject` do **cấu hình sai base OU**, đó là lỗi ứng dụng/hạ tầng, **không phải “người dùng không tồn tại”**. Không ánh xạ mọi 32 thành 404 một cách mù quáng.
+- If Search succeeds with no matches, the API can return `200 []` (for a list endpoint).
+- If a service requests a specific DN and that entry does not exist, the API can return `404`.
+- If `noSuchObject` stems from a **misconfigured base OU**, that is an application/infrastructure error, **not "user not found"**. Never blindly map every 32 to 404.
 
-### 6.2. `invalidCredentials (49)` khác `insufficientAccessRights (50)`
+### 6.2. `invalidCredentials (49)` vs. `insufficientAccessRights (50)`
 
-- `49` liên quan việc **Bind/xác thực** thất bại.
-- `50` liên quan một **operation đã được gửi trong context hiện tại** nhưng không đủ quyền để thực hiện.
+- `49` relates to a failed **Bind/authentication**.
+- `50` relates to an **operation sent within the current context** lacking sufficient permissions to execute.
 
-Dù service account Bind thành công, nó vẫn có thể chỉ được Search và không được Modify. Ngược lại, khi Bind lỗi 49, không nên tiếp tục thực hiện thao tác nhạy cảm dưới giả định “đã đăng nhập”.
+Even if a service account's Bind succeeds, it may still be allowed only to Search and not to Modify. Conversely, when Bind fails with 49, never proceed with sensitive operations assuming "logged in".
 
-Trong hệ thống xác thực người dùng cuối, mã 49 có thể trả về HTTP **401** với thông báo chung. Nhưng nếu **mật khẩu tài khoản dịch vụ của ứng dụng** bị sai, trả 401 cho người gọi HTTP là gây hiểu nhầm; đây là lỗi cấu hình/tích hợp cần được báo về hệ thống vận hành mà không lộ secret.
+In an end-user authentication flow, code 49 may return HTTP **401** with a generic message. However, if **the application's service account password** is wrong, returning 401 to the HTTP caller is misleading; that is a configuration/integration error that must be reported to operations without exposing secrets.
 
-### 6.3. `attributeOrValueExists (20)` khác `entryAlreadyExists (68)`
+### 6.3. `attributeOrValueExists (20)` vs. `entryAlreadyExists (68)`
 
 ~~~text
-ADD entry uid=lan,ou=people,... đã có       -> thường là 68
-MODIFY thêm mail=lan@example.org đã có       -> có thể là 20
+ADD existing entry uid=lan,ou=people,...      -> typically 68
+MODIFY adding existing mail=lan@example.org   -> may be 20
 ~~~
 
-`entryAlreadyExists` liên quan **DN của entry**. `attributeOrValueExists` liên quan **giá trị thuộc tính** trong một entry.
+`entryAlreadyExists` concerns **the entry's DN**. `attributeOrValueExists` concerns **an attribute value** inside an entry.
 
-### 6.4. Giới hạn Search không phải “không có dữ liệu”
+### 6.4. Search Limits Do Not Mean "No More Data"
 
-Khi Search bị dừng do `3`, `4` hoặc `11`, server có thể đã gửi một phần entry. Nếu ứng dụng bỏ qua trạng thái cuối, người dùng có thể tưởng rằng danh bạ chỉ có những entry đã nhận được.
+When a Search stops due to `3`, `4`, or `11`, the server may have already sent partial entries. If the application ignores the completion status, users may think the directory contains only the entries received so far.
 
-Trong báo cáo hay phân trang, cần thể hiện kết quả chưa đầy đủ hoặc báo lỗi có kiểm soát. **Không** dùng `sizeLimitExceeded` để tuyên bố “đủ N bản ghi” mà không có cơ chế phân trang đúng và kiểm chứng server.
+In reporting or pagination, indicate incomplete results or return a controlled error. **Do not** use `sizeLimitExceeded` to claim "all N records fetched" without proper paging mechanisms and server verification.
 
-## 7. Thử nghiệm mã kết quả bằng công cụ LDAP CLI
+## 7. Testing Result Codes with LDAP CLI Tools
 
-Có thể kiểm tra các tình huống trên bằng `ldapsearch`, `ldapadd` và `ldapmodify`. Ví dụ dùng server thử nghiệm ở `ldaps://ldap.example.org:636` và nhập mật khẩu qua `-W` để không đưa secret vào command line.
+You can verify these scenarios using `ldapsearch`, `ldapadd`, and `ldapmodify`. The examples target a test server at `ldaps://ldap.example.org:636` and prompt for passwords with `-W` to keep secrets off the command line.
 
-### 7.1. Search thành công, có entry
+### 7.1. Successful Search Returning an Entry
 
 ~~~bash
 ldapsearch -LLL -x \
@@ -282,9 +282,9 @@ ldapsearch -LLL -x \
   dn uid cn sn mail
 ~~~
 
-Dự kiến thấy entry `uid=lan`. Tùy tùy chọn của CLI, bản tóm tắt result code có thể không hiện khi không có lỗi; đó không phải bằng chứng giao thức không có `SearchResultDone`.
+Expected to see entry `uid=lan`. Depending on CLI options, the result code summary may not print when there is no error; that does not mean `SearchResultDone` was absent in the protocol.
 
-### 7.2. Search thành công, không có entry
+### 7.2. Successful Search Returning No Entries
 
 ~~~bash
 ldapsearch -x \
@@ -294,9 +294,9 @@ ldapsearch -x \
   "(uid=khongtontai)" dn uid
 ~~~
 
-Kỳ vọng `result: 0 Success` hoặc biểu diễn tương đương, nhưng **không có SearchResultEntry**.
+Expected `result: 0 Success` or equivalent output, with **no `SearchResultEntry`**.
 
-### 7.3. Search base không tồn tại
+### 7.3. Searching a Non-Existent Base
 
 ~~~bash
 ldapsearch -x \
@@ -306,9 +306,9 @@ ldapsearch -x \
   "(objectClass=*)" dn
 ~~~
 
-Trong directory test và với ACL cho phép thấy sự khác biệt, dự kiến gặp `No such object (32)`. Một số server có thể kèm `matchedDN` cho tổ tiên gần nhất. **Lưu ý:** server có ACL đặc thù có thể che sự tồn tại của entry; không suy luận tuyệt đối từ kết quả của một tài khoản không đủ quyền.
+In a test directory with ACLs permitting visibility of the difference, expect `No such object (32)`. Some servers may include `matchedDN` for the closest ancestor. **Note:** servers with specific ACLs can conceal entry existence; do not draw absolute conclusions from results of an under-privileged account.
 
-### 7.4. Bind sai credential
+### 7.4. Binding with Wrong Credentials
 
 ~~~bash
 ldapwhoami -x \
@@ -316,11 +316,11 @@ ldapwhoami -x \
   -D "cn=svc-reader,ou=service,dc=example,dc=org" -W
 ~~~
 
-Để thử lỗi, nhập **mật khẩu sai có chủ đích** trong môi trường test, không làm lộ mật khẩu thật. Kỳ vọng một lỗi xác thực, thường là `Invalid credentials (49)`. Chính sách khóa tài khoản có thể giới hạn số lần thử; không brute-force hoặc lặp nhiều lần trên directory dùng chung.
+To test the failure, enter an **intentionally wrong password** in the test environment without exposing real passwords. Expect an authentication error, typically `Invalid credentials (49)`. Account lockout policies may restrict failed attempts; never brute-force or repeat excessively against shared directories.
 
-### 7.5. Gây lỗi schema trong directory test
+### 7.5. Triggering a Schema Error in a Test Directory
 
-Thử thêm một `inetOrgPerson` thiếu `sn` qua `ldapadd` bằng **tài khoản ghi test**:
+Try adding an `inetOrgPerson` missing `sn` via `ldapadd` using a **test write account**:
 
 ~~~ldif
 dn: uid=broken,ou=people,dc=example,dc=org
@@ -332,77 +332,77 @@ uid: broken
 cn: Broken Example
 ~~~
 
-Nếu schema và quyền Add được thiết lập đúng, server thường từ chối vì `objectClassViolation (65)`. Đừng thử một LDIF lỗi với tài khoản chỉ đọc rồi kết luận mã 65 không tồn tại: server có thể từ chối sớm hơn bằng **`insufficientAccessRights (50)`**.
+If schema and Add permissions are configured properly, the server typically rejects with `objectClassViolation (65)`. Do not test a malformed LDIF with a read-only account and conclude code 65 does not exist: the server may reject earlier with **`insufficientAccessRights (50)`**.
 
-### 7.6. Kịch bản entry trùng
+### 7.6. Duplicate Entry Scenario
 
-Sau khi có `uid=lan`, thử Add lại **cùng DN** trong directory test. Kết quả thường là `Already exists (68)`. Không dùng lệnh này như cách “cập nhật” entry; thao tác cập nhật phải dùng Modify với chính sách thuộc tính rõ ràng.
+After `uid=lan` exists, try adding **the same DN** again in the test directory. The result is typically `Already exists (68)`. Never use this command as a way to "update" an entry; updates must use Modify with clear attribute policies.
 
-## 8. Đọc lỗi trong Java: JNDI và Spring LDAP
+## 8. Reading Errors in Java: JNDI and Spring LDAP
 
-Hai tầng thư viện có cách trình bày lỗi khác nhau.
+The two library layers present errors differently.
 
-### 8.1. JNDI ở tầng thấp
+### 8.1. Low-Level JNDI
 
-JNDI sử dụng các lớp checked exception thuộc `javax.naming`, ví dụ:
+JNDI uses checked exception classes under `javax.naming`, for example:
 
-- `javax.naming.AuthenticationException`: lỗi xác thực, thường liên quan Bind.
-- `javax.naming.NameNotFoundException`: tên đối tượng không được phân giải.
-- `javax.naming.NameAlreadyBoundException`: tên đã gắn với một đối tượng.
-- `javax.naming.directory.SchemaViolationException`: vi phạm schema.
-- `javax.naming.CommunicationException`: lỗi giao tiếp, có thể không nhận được LDAPResult từ server.
-- `javax.naming.PartialResultException` hoặc `SizeLimitExceededException`: tình huống Search chưa đầy đủ.
+- `javax.naming.AuthenticationException`: authentication error, typically Bind-related.
+- `javax.naming.NameNotFoundException`: object name could not be resolved.
+- `javax.naming.NameAlreadyBoundException`: name is already bound to an object.
+- `javax.naming.directory.SchemaViolationException`: schema violation.
+- `javax.naming.CommunicationException`: communication error; an `LDAPResult` may not have arrived from the server.
+- `javax.naming.PartialResultException` or `SizeLimitExceededException`: incomplete Search situations.
 
-Các exception này **không phải chính các số resultCode**. JNDI LDAP provider chuyển đổi kết quả giao thức thành các lớp exception và message theo triển khai; một loại exception cũng có thể xuất hiện do nhiều nguyên nhân.
+These exceptions **are not the raw numeric resultCodes themselves**. The JNDI LDAP provider translates protocol results into exception classes and messages according to its implementation; one exception type may also arise from multiple causes.
 
-Ví dụ tại tầng JNDI:
+Example at the JNDI layer:
 
 ~~~java
 try {
-    // Một lời gọi JNDI DirContext, ví dụ ctx.lookup(dn)
+    // A JNDI DirContext call, e.g., ctx.lookup(dn)
 } catch (javax.naming.AuthenticationException ex) {
-    // Xác thực/Bind thất bại; không lộ message cho end user.
+    // Authentication/Bind failed; do not expose message to end users.
 } catch (javax.naming.NameNotFoundException ex) {
-    // DN không được tìm thấy hoặc không thể phân giải.
+    // DN was not found or could not be resolved.
 } catch (javax.naming.NamingException ex) {
-    // Kiểm tra lớp lỗi và root cause theo log nội bộ an toàn.
+    // Inspect error class and root cause in safe internal logs.
 }
 ~~~
 
-Trong `javax.naming.NamingException`, các phương thức như `getExplanation()`, `getResolvedName()`, `getRemainingName()` và `getRootCause()` có thể hữu ích cho chẩn đoán. Chúng không được mặc định đưa ra ngoài HTTP response hoặc log đại trà vì có thể chứa cấu trúc directory, host hoặc chi tiết Bind.
+On `javax.naming.NamingException`, methods such as `getExplanation()`, `getResolvedName()`, `getRemainingName()`, and `getRootCause()` can be useful for diagnostics. They must not be exposed by default in HTTP responses or broad logs because they may reveal directory structure, hostnames, or Bind details.
 
-### 8.2. Spring LDAP chuyển lỗi thành unchecked exception
+### 8.2. Spring LDAP Translates Errors into Unchecked Exceptions
 
-`LdapTemplate` xử lý JNDI và chuyển những exception thành hierarchy `org.springframework.ldap.*`, ví dụ:
+`LdapTemplate` wraps JNDI and translates exceptions into the `org.springframework.ldap.*` hierarchy, for example:
 
 ~~~text
 org.springframework.ldap.NamingException (unchecked)
 ├── org.springframework.ldap.AuthenticationException
 ├── org.springframework.ldap.NameNotFoundException
 ├── org.springframework.ldap.NameAlreadyBoundException
-└── ... các exception LDAP khác
+└── ... other LDAP exceptions
 ~~~
 
-Đây là **sơ đồ khái niệm**, không phải danh sách đầy đủ mọi lớp và mối quan hệ kế thừa. Những loại cụ thể phụ thuộc phiên bản Spring LDAP.
+This is a **conceptual diagram**, not an exhaustive list of every class and inheritance relationship. Specific types depend on the Spring LDAP version.
 
-Một điểm dễ nhầm là có **hai lớp tên gần giống nhau**:
+One common point of confusion is **two nearly identically named classes**:
 
 ~~~java
 javax.naming.NameNotFoundException        // JNDI, checked
 org.springframework.ldap.NameNotFoundException // Spring LDAP, unchecked
 ~~~
 
-Khi gọi `LdapTemplate`, mã ở tầng service thường xử lý lớp exception của **Spring LDAP** thay vì mặc định bắt lớp JNDI. Để biết thêm diagnostic từ provider, có thể kiểm tra `getCause()` một cách an toàn trong hệ thống observability.
+When calling `LdapTemplate`, service-layer code typically handles **Spring LDAP** exception classes rather than catching JNDI classes by default. For extra provider diagnostics, you can safely inspect `getCause()` in observability systems.
 
-### 8.3. Đừng kỳ vọng lấy được raw resultCode từ mọi Spring exception
+### 8.3. Do Not Expect to Extract Raw `resultCode` from Every Spring Exception
 
-Thư viện có thể phân loại lỗi dưới dạng exception class và thông tin cause; mã số LDAP gốc **không được bảo đảm luôn lộ ra qua một API thống nhất** của `LdapTemplate`. Tránh viết logic phân tích một chuỗi exception cố định bằng regex như `"LDAP: error code 49"` — nhiều provider và phiên bản khác nhau dùng cách hiển thị khác nhau.
+The library classifies errors via exception classes and cause information; the raw numeric LDAP code **is not guaranteed to always be exposed through a uniform `LdapTemplate` API**. Avoid writing logic that parses fixed exception text with regexes like `"LDAP: error code 49"`—different providers and versions format messages differently.
 
-Khi cần quan sát mã số chính xác để điều tra, dùng LDAP CLI, log phía server hoặc một lớp client thấp hơn có cơ chế cung cấp raw protocol response rõ ràng. Đừng giả định error message của thư viện là một protocol API ổn định.
+When exact numeric codes are needed for investigation, use LDAP CLI tools, server-side logs, or a lower-level client offering explicit raw protocol responses. Never treat a library's error message string as a stable protocol API.
 
-## 9. Ví dụ service phân biệt Search rỗng và lookup thiếu DN
+## 9. Service Example Distinguishing Empty Search vs. Missing Lookup DN
 
-Giả định Spring Boot đã cấu hình `spring.ldap.base=dc=example,dc=org`, `LdapTemplate` kết nối qua LDAPS bằng tài khoản chỉ đọc.
+Assume Spring Boot is configured with `spring.ldap.base=dc=example,dc=org`, and `LdapTemplate` connects over LDAPS with a read-only account.
 
 `DirectoryPersonView.java`:
 
@@ -445,7 +445,7 @@ public class DirectoryLookupService {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // SEARCH: không khớp filter là danh sách rỗng, không phải 32.
+    // SEARCH: no filter match yields an empty list, not 32.
     public List<DirectoryPersonView> searchByUid(String uid) {
         validateUid(uid);
 
@@ -463,8 +463,8 @@ public class DirectoryLookupService {
         );
     }
 
-    // LOOKUP: truy cập một DN cụ thể; DN không có có thể dẫn
-    // đến NameNotFoundException của Spring LDAP.
+    // LOOKUP: accesses a specific DN; a missing DN can raise
+    // Spring LDAP's NameNotFoundException.
     public DirectoryPersonView getByDn(String uid) {
         validateUid(uid);
         Name dn = LdapNameBuilder.newInstance("ou=people")
@@ -503,40 +503,40 @@ public class DirectoryLookupService {
 }
 ~~~
 
-### Vì sao có hai phương thức?
+### Why Are There Two Methods?
 
-| Phương thức | Operation | Khi không có người dùng |
+| Method | Operation | When User Does Not Exist |
 | --- | --- | --- |
-| `searchByUid("khongtontai")` | Search ở `ou=people` với filter `(uid=...)`. | Search có thể thành công với danh sách rỗng. |
-| `getByDn("khongtontai")` | Lookup DN cụ thể `uid=...,ou=people`. | Có thể phát sinh `org.springframework.ldap.NameNotFoundException`. |
+| `searchByUid("khongtontai")` | Search under `ou=people` with filter `(uid=...)`. | Search can succeed with an empty list. |
+| `getByDn("khongtontai")` | Lookup specific DN `uid=...,ou=people`. | Can throw `org.springframework.ldap.NameNotFoundException`. |
 
-**Chú ý scope và ACL:** Search có thể trả rỗng vì filter không khớp, vì tài khoản Bind không được thấy entry hoặc vì cấu hình search base/scope không đúng. Với API cần khẳng định người dùng không tồn tại, nên phân tích quyền và ngữ cảnh thay vì chỉ suy luận từ một lần tìm rỗng.
+**Watch scope and ACLs:** Search can return empty because the filter did not match, because the Bind account cannot see the entry, or because the search base/scope configuration is wrong. For an API asserting that a user does not exist, analyze permissions and context instead of inferring solely from one empty search.
 
-Các thao tác filter trong `LdapQueryBuilder` encode giá trị an toàn. Còn `LdapNameBuilder` xây DN theo RFC 4514; hai cơ chế escaping này khác nhau.
+Filter operations in `LdapQueryBuilder` safely encode filter values, while `LdapNameBuilder` constructs DNs per RFC 4514; these two escaping mechanisms are distinct.
 
-## 10. Chuyển lỗi LDAP thành HTTP response có chủ đích
+## 10. Deliberately Translating LDAP Errors into HTTP Responses
 
-Một REST API có thể đưa cùng lỗi LDAP tới những HTTP code **khác nhau tùy use case**. Không có bản ánh xạ một-một chuẩn từ LDAP resultCode sang HTTP status.
+A REST API may map the same LDAP error to **different HTTP status codes depending on the use case**. There is no universal one-to-one mapping from LDAP `resultCode` to HTTP status.
 
-### 10.1. Bảng quy tắc gợi ý
+### 10.1. Suggested Mapping Guidelines
 
-| Tình huống ứng dụng | LDAP/JNDI thường gặp | HTTP gợi ý | Ghi chú |
+| Application Scenario | Common LDAP/JNDI Outcome | Suggested HTTP | Notes |
 | --- | --- | ---: | --- |
-| Tìm danh sách không có người khớp | `Search success (0)`, 0 entry | 200 + `[]` | Không phải lỗi. |
-| Truy cập một người theo DN mà không tồn tại | `noSuchObject (32)`/NameNotFound | 404 | Chỉ khi base/config đã được xác nhận hợp lệ. |
-| Request tạo entry trùng DN | `entryAlreadyExists (68)` | 409 | Có thể có race giữa check và Add; xử lý tại server. |
-| Client gửi dữ liệu vi phạm quy tắc nghiệp vụ | `constraintViolation (19)`/schema | 400 hoặc 422 | Không trả nguyên schema details; còn phải phân biệt lỗi mapping của server. |
-| Login người dùng thất bại | `invalidCredentials (49)` | 401 | Trả thông báo chung, tránh tiết lộ sự tồn tại của username. |
-| Người gọi HTTP không có quyền thao tác | Authorization ở tầng API | 403 | Không cần thực hiện LDAP Modify. |
-| Service account thiếu quyền LDAP | `insufficientAccessRights (50)` | 500 hoặc 503 tùy chính sách | Là lỗi tích hợp/cấu hình, không mặc định là 403 của người gọi. |
-| Server bận/không sẵn sàng | `busy (51)`/`unavailable (52)` | 503 | Có thể retry theo chính sách nếu operation idempotent. |
-| LDAP timeout | `timeLimitExceeded (3)`/network timeout | 503 hoặc 504 | Không trả danh sách Search một phần như đầy đủ. |
-| Referral chưa được phép | `referral (10)` | 502/503 hoặc partial rõ ràng | Đích ngoài allowlist không được tự động theo. |
-| Lỗi giao thức/Mapping không mong đợi | `protocolError (2)`/`other (80)` | 500/502 | Lưu thông tin kiểm toán nội bộ, response chung. |
+| List search finds no matching people | `Search success (0)`, 0 entries | 200 + `[]` | Not an error. |
+| Accessing a specific person by DN that does not exist | `noSuchObject (32)` / NameNotFound | 404 | Only when base/config is confirmed valid. |
+| Request creating an entry with a duplicate DN | `entryAlreadyExists (68)` | 409 | A race may exist between check and Add; handle at the server. |
+| Client sends data violating business rules | `constraintViolation (19)` / schema | 400 or 422 | Do not leak raw schema details; also distinguish server-side mapping bugs. |
+| End-user login fails | `invalidCredentials (49)` | 401 | Return a generic message, avoiding revealing whether username exists. |
+| HTTP caller lacks permission for action | API-layer authorization | 403 | No need to attempt LDAP Modify. |
+| Service account lacks LDAP permission | `insufficientAccessRights (50)` | 500 or 503 depending on policy | Integration/configuration error; do not default to caller 403. |
+| Server busy/unavailable | `busy (51)` / `unavailable (52)` | 503 | Can retry per policy if the operation is idempotent. |
+| LDAP timeout | `timeLimitExceeded (3)` / network timeout | 503 or 504 | Never return a partial Search list as complete. |
+| Disallowed referral | `referral (10)` | 502/503 or explicit partial | Targets outside allowlist must not be followed automatically. |
+| Unexpected protocol/mapping error | `protocolError (2)` / `other (80)` | 500/502 | Record internal audit info, return generic response. |
 
-`HTTP 403` thể hiện **người gọi không được phép**; `LDAP 50` thể hiện **LDAP Bind account đang dùng không đủ quyền**. Trong một API dùng service account cố định, đây không phải luôn là cùng người/danh tính.
+`HTTP 403` expresses **the caller is unauthorized**; `LDAP 50` expresses **the active LDAP Bind account lacks permissions**. In an API using a fixed service account, these are not always the same person/identity.
 
-### 10.2. Ví dụ handler ở tầng Spring MVC
+### 10.2. Example Handler at the Spring MVC Layer
 
 `DirectoryErrorHandler.java`:
 
@@ -581,15 +581,15 @@ public class DirectoryErrorHandler {
 }
 ~~~
 
-**Giới hạn của ví dụ:** handler trên minh họa cách **không tiết lộ `ex.getMessage()`** và phân biệt lỗi tên cụ thể. `NamingException` là nhóm rộng; triển khai production phải phân loại chi tiết các exception về lỗi cấu hình, schema, authorization, timeout và network; không trả 503 cho **mọi** loại lỗi một cách máy móc. Nếu 404 do cấu hình search base sai, cũng không nên coi là lỗi dữ liệu do client.
+**Limitations of the example:** the handler above shows how to **avoid leaking `ex.getMessage()`** and distinguish specific naming errors. `NamingException` is a broad category; production implementations must classify configuration, schema, authorization, timeout, and network exceptions in detail rather than mechanically returning 503 for **every** error. Likewise, if a 404 arises from a wrong search base configuration, it should not be treated as a client data error.
 
-Không dùng `@ExceptionHandler` để che lỗi mà không ghi log/metrics trong phạm vi nội bộ; response công khai và telemetry vận hành là hai kênh khác nhau.
+Never use `@ExceptionHandler` to swallow errors without recording internal logs/metrics; public responses and operational telemetry are separate channels.
 
-## 11. Xử lý mã lỗi khi thực hiện CRUD
+## 11. Handling Error Codes During CRUD
 
 ### 11.1. Create/Add
 
-Khi tạo entry `inetOrgPerson`:
+When creating an `inetOrgPerson` entry:
 
 ~~~java
 import javax.naming.Name;
@@ -621,11 +621,11 @@ public void addPerson(LdapTemplate template) {
 }
 ~~~
 
-Trong `LdapTemplate`, `bind(dn, null, attrs)` là **Add entry** (khác LDAP BindRequest dùng để xác thực). Những lỗi cần xét: `entryAlreadyExists (68)`, `noSuchObject (32)` nếu parent thiếu, `objectClassViolation (65)` nếu attributes không hợp schema và `insufficientAccessRights (50)` nếu tài khoản không có quyền tạo.
+In `LdapTemplate`, `bind(dn, null, attrs)` is **Add entry** (distinct from an LDAP `BindRequest` used for authentication). Errors to account for: `entryAlreadyExists (68)`, `noSuchObject (32)` if the parent is missing, `objectClassViolation (65)` if attributes violate the schema, and `insufficientAccessRights (50)` if the account lacks creation rights.
 
 ### 11.2. Modify
 
-Một yêu cầu thay đúng thuộc tính `title`:
+A request replacing solely the `title` attribute:
 
 ~~~java
 import javax.naming.directory.BasicAttribute;
@@ -641,78 +641,78 @@ ldapTemplate.modifyAttributes(
         dn, new ModificationItem[] { change });
 ~~~
 
-Khi xóa một giá trị thuộc tính đa trị, hãy dùng `REMOVE_ATTRIBUTE` chỉ định **giá trị cần xóa**; đừng thay cả danh sách chỉ để xóa một phần tử. Các mã có thể gặp: `noSuchAttribute (16)`, `attributeOrValueExists (20)`, `constraintViolation (19)`, `invalidAttributeSyntax (21)`, `objectClassViolation (65)` hoặc `insufficientAccessRights (50)`.
+When removing a single value from a multi-valued attribute, use `REMOVE_ATTRIBUTE` specifying **the value to remove**; do not replace the whole list just to drop one element. Possible codes: `noSuchAttribute (16)`, `attributeOrValueExists (20)`, `constraintViolation (19)`, `invalidAttributeSyntax (21)`, `objectClassViolation (65)`, or `insufficientAccessRights (50)`.
 
-### 11.3. Delete và Modify DN
+### 11.3. Delete and Modify DN
 
-Nếu Delete một OU vẫn còn người dùng con, server có thể báo `notAllowedOnNonLeaf (66)`. Nếu Rename đưa entry tới một DN đang tồn tại, có thể báo `entryAlreadyExists (68)`; nếu thay một phần tên vi phạm quy tắc schema hoặc quyền, có thể gặp `namingViolation (64)`, `notAllowedOnRDN (67)` hoặc `insufficientAccessRights (50)`.
+If deleting an OU that still has child users, the server may report `notAllowedOnNonLeaf (66)`. If Rename moves an entry to an already-existing DN, it may report `entryAlreadyExists (68)`; if changing a name part violates schema or permission rules, you may encounter `namingViolation (64)`, `notAllowedOnRDN (67)`, or `insufficientAccessRights (50)`.
 
-**Lưu ý:** một operation LDAP được server chấp nhận không tạo ra transaction nhiều lệnh cho cả workflow Java. Khi thao tác qua nhiều entry, cần thiết kế idempotency, kiểm thử cạnh tranh và phương án đối soát. Cơ chế compensating transaction của Spring LDAP (nếu dùng) cũng **không đảm bảo ACID hoặc rollback trong mọi tình huống lỗi mạng**.
+**Note:** an LDAP operation accepted by the server does not create a multi-command transaction across an entire Java workflow. When operating across multiple entries, design idempotency, concurrency testing, and reconciliation. Spring LDAP's compensating transaction mechanism (if used) also **does not guarantee ACID or rollback in all network failure scenarios**.
 
-## 12. Khi lỗi xảy ra trước khi nhận LDAPResult
+## 12. When Errors Occur Before Receiving `LDAPResult`
 
-Không phải mọi lỗi mà Spring LDAP ném ra đều có mã `resultCode` từ server.
+Not every error thrown by Spring LDAP carries a `resultCode` from the server.
 
-Ví dụ:
+Examples:
 
-- Không phân giải được hostname LDAP.
-- Kết nối TCP bị từ chối hoặc timeout trước khi có response.
-- TLS handshake thất bại do CA chưa được tin cậy hoặc hostname không khớp.
-- Kết nối bị đóng giữa khi request đang gửi.
-- Hệ thống hết tài nguyên hoặc lỗi trong client/provider.
+- LDAP hostname resolution fails.
+- TCP connection is refused or times out before any response arrives.
+- TLS handshake fails due to an untrusted CA or hostname mismatch.
+- Connection closes mid-request while sending.
+- System runs out of resources or encounters a client/provider bug.
 
-Trong các tình huống này, ứng dụng có thể nhận `CommunicationException`, lỗi SSL, timeout hoặc exception tầng thấp khác. **Không tự gán** chúng thành `LDAP 52` hay `LDAP 49` nếu server chưa thực sự gửi mã đó.
+In these cases, the application may receive `CommunicationException`, SSL errors, timeouts, or other low-level exceptions. **Never fabricate** `LDAP 52` or `LDAP 49` from them when the server never actually sent such a code.
 
 ~~~mermaid
 flowchart TD
-    A["Gửi operation LDAP"] --> B{"Đã có LDAPResult hợp lệ?"}
-    B -->|"Không"| C["Transport/TLS/DNS/client error"]
-    B -->|"Có"| D["Đọc resultCode theo loại operation"]
-    D --> E{"success / kết quả đặc biệt?"}
-    E -->|"Có"| F["Xử lý dữ liệu hoặc Compare/SASL state"]
-    E -->|"Không"| G["Phân loại schema, auth, ACL, limit, server"]
-    C --> H["Không bịa mã LDAP; log loại lỗi kết nối"]
-    G --> I["Xử lý an toàn, retry hoặc fail"]
+    A["Send LDAP operation"] --> B{"Valid LDAPResult received?"}
+    B -->|"No"| C["Transport/TLS/DNS/client error"]
+    B -->|"Yes"| D["Read resultCode per operation type"]
+    D --> E{"success / special outcome?"}
+    E -->|"Yes"| F["Process data or Compare/SASL state"]
+    E -->|"No"| G["Classify schema, auth, ACL, limit, server"]
+    C --> H["Do not fabricate LDAP code; log connection error type"]
+    G --> I["Handle safely, retry or fail"]
 ~~~
 
-### Timeout có nhiều lớp
+### Timeouts Have Multiple Layers
 
-- **Connection timeout:** thời gian kết nối ban đầu.
-- **Read/socket timeout:** thời gian chờ dữ liệu trên kết nối.
-- **LDAP server time limit:** giới hạn xử lý Search mà server áp dụng; có thể trả resultCode `3`.
-- **Application deadline:** thời gian tối đa cho một yêu cầu HTTP/luồng nghiệp vụ.
+- **Connection timeout:** initial connection establishment time.
+- **Read/socket timeout:** wait time for data on the connection.
+- **LDAP server time limit:** search processing limit enforced by the server; may return resultCode `3`.
+- **Application deadline:** maximum duration for an HTTP request/business flow.
 
-Chúng không phải một thứ. Nếu người học chỉ cấu hình `LdapQueryBuilder.timeLimit(...)` mà không giới hạn connect/read timeout, API vẫn có nguy cơ treo trong một số lỗi mạng.
+These are not the same thing. If you only configure `LdapQueryBuilder.timeLimit(...)` without bounding connect/read timeouts, the API still risks hanging on certain network failures.
 
-## 13. Retry an toàn và idempotency
+## 13. Safe Retries and Idempotency
 
-Một chính sách “cứ gặp lỗi thì retry” đặc biệt nguy hiểm với thao tác ghi LDAP. Nếu kết nối mất **sau khi server đã Add thành công nhưng trước khi client nhận response**, lần retry thứ hai có thể nhận `entryAlreadyExists (68)`. Mã đó **không chứng minh** yêu cầu đầu thất bại; nó có thể là bằng chứng entry đã được tạo.
+A "retry on any error" policy is especially dangerous for LDAP write operations. If the connection drops **after the server succeeded in adding an entry but before the client received the response**, the second retry attempt may receive `entryAlreadyExists (68)`. That code **does not prove** the first request failed; it may be evidence that the entry was already created.
 
-| Operation | Khi nào retry tương đối an toàn? | Bẫy cần tránh |
+| Operation | When Is Retrying Relatively Safe? | Pitfalls to Avoid |
 | --- | --- | --- |
-| Search | Thường có thể retry khi gặp lỗi tạm thời, với limit và timeout. | Không coi kết quả partial là đầy đủ; thay đổi dữ liệu giữa các lần Search. |
-| Compare | Có thể retry nếu chỉ đọc, không có side effect của hệ thống xung quanh. | Kết quả có thể đổi khi attribute được cập nhật. |
-| Add | Chỉ retry có kiểm soát bằng request ID/idempotency hoặc kiểm tra trạng thái thực tế. | Lặp Add có thể trả mã 68. |
-| Modify | Tùy thao tác và điều kiện; `REPLACE_ATTRIBUTE` đặt cùng giá trị có thể gần idempotent hơn `ADD_ATTRIBUTE`. | Thêm lặp có thể mã 20; thay đổi đồng thời có thể ghi đè dữ liệu khác. |
-| Delete | Xem semantics nghiệp vụ: “đảm bảo không tồn tại” có thể xem 32 là trạng thái đã đạt. | Không mặc định mọi `noSuchObject` đều là thành công nếu base sai. |
-| Modify DN | Cần kiểm tra tên nguồn/đích và tham chiếu. | Retry mù có thể chuyển/xung đột với DN khác. |
+| Search | Usually safe to retry on transient errors, with limits and timeouts. | Do not treat partial results as complete; data may change between searches. |
+| Compare | Safe to retry if read-only with no surrounding side effects. | Outcome may change if the attribute is updated. |
+| Add | Retry only under control with a request ID/idempotency check or after checking actual state. | Repeated Add may return code 68. |
+| Modify | Depends on operation and condition; `REPLACE_ATTRIBUTE` setting the same value is closer to idempotent than `ADD_ATTRIBUTE`. | Repeated add may yield code 20; concurrent changes can overwrite other updates. |
+| Delete | Depends on business semantics: "ensure absent" may treat 32 as already achieved. | Never assume every `noSuchObject` is success if the base DN is wrong. |
+| Modify DN | Must check source/target names and references. | Blind retries may move or collide with another DN. |
 
-Với `busy (51)` hoặc `unavailable (52)`, có thể cân nhắc retry **giới hạn số lần**, exponential backoff và jitter. Không retry liên tục trên lỗi `invalidCredentials (49)`, `insufficientAccessRights (50)` hoặc schema violation (65): đó thường là vấn đề cần sửa cấu hình/dữ liệu, không tự hết sau một khoảng chờ.
+For `busy (51)` or `unavailable (52)`, consider retrying with **bounded attempts**, exponential backoff, and jitter. Do not continuously retry on `invalidCredentials (49)`, `insufficientAccessRights (50)`, or schema violations (65): those usually indicate configuration/data issues that will not resolve after waiting.
 
-## 14. Quy tắc bảo mật khi ghi và trả thông tin lỗi
+## 14. Security Rules When Logging and Returning Error Information
 
-Thông báo lỗi LDAP có thể chứa dữ liệu nhạy cảm. Khi phục vụ REST API, cần áp dụng ranh giới:
+LDAP error messages can contain sensitive data. When serving a REST API, enforce strict boundaries:
 
-1. **Không lộ Bind DN, mật khẩu, địa chỉ nội bộ và diagnostic gốc** trong JSON công khai.
-2. Dùng thông báo chung cho đăng nhập thất bại; tránh trả “tài khoản không tồn tại” khác biệt rõ với “mật khẩu sai”.
-3. Với `LDAP 49`, không phản hồi các mã phụ của directory để người gọi suy ra trạng thái tài khoản.
-4. Với `LDAP 50`, kiểm tra ACL bằng chính tài khoản dịch vụ; không nâng quyền admin chỉ để một API hoạt động.
-5. Kết nối qua **LDAPS hoặc StartTLS hoàn tất trước Simple Bind**, xác minh chứng chỉ và hostname. Nếu server báo `strongerAuthRequired (8)` hoặc `confidentialityRequired (13)`, sửa cấu hình bảo mật thay vì hạ cấp.
-6. Dùng `LdapQueryBuilder` hoặc filter class để encode **giá trị filter**; dùng `LdapNameBuilder` để escape **DN**. Hai chuẩn escaping khác nhau.
-7. Với `referral (10)`, chỉ theo đích nằm trong chính sách cho phép, sử dụng credential riêng; không gửi secret hiện tại sang bất kỳ URL được trả về.
-8. Hạn chế logging: có request ID, operation, mã/lớp lỗi, thời điểm và vùng dữ liệu; không ghi nguyên payload, mật khẩu, diagnostic hoặc thông tin định danh không cần thiết.
+1. **Never expose Bind DN, passwords, internal addresses, or raw diagnostics** in public JSON.
+2. Use a generic message for failed logins; avoid distinguishing "account does not exist" from "wrong password".
+3. For `LDAP 49`, do not return directory subcodes that let callers infer account status.
+4. For `LDAP 50`, audit ACLs for the service account itself; never grant admin privileges just to make an API work.
+5. Connect over **LDAPS or StartTLS completed before Simple Bind**, verifying certificates and hostnames. If the server reports `strongerAuthRequired (8)` or `confidentialityRequired (13)`, fix the security configuration instead of downgrading.
+6. Use `LdapQueryBuilder` or filter classes to encode **filter values**; use `LdapNameBuilder` to escape **DNs**. These follow two different escaping standards.
+7. For `referral (10)`, follow only targets permitted by policy using dedicated credentials; never forward current secrets to arbitrary returned URLs.
+8. Restrict logging: log request ID, operation, error code/class, timestamp, and data region; omit raw payloads, passwords, diagnostics, or unnecessary PII.
 
-Ví dụ phản hồi công khai phù hợp:
+Example of a suitable public response:
 
 ~~~json
 {
@@ -722,88 +722,88 @@ Ví dụ phản hồi công khai phù hợp:
 }
 ~~~
 
-`requestId` là mã do ứng dụng tạo để đối chiếu với log nội bộ, **không chứa DN/secret**. Người vận hành có thể tra mã đó để tìm exception class và các chi tiết được phép lưu.
+`requestId` is an application-generated identifier for correlating with internal logs, **containing no DN/secret**. Operators can look up that ID to inspect the exception class and permitted details.
 
-## 15. Ma trận kiểm thử thực tế
+## 15. Practical Testing Matrix
 
-Dành riêng một LDAP test server có schema `inetOrgPerson`, tài khoản đọc/ghi thử nghiệm, fixture `ou=people` và entry mẫu. Không tạo lỗi trên directory đang phục vụ đăng nhập của người dùng thật.
+Dedicate an LDAP test server with the `inetOrgPerson` schema, test read/write accounts, an `ou=people` fixture, and sample entries. Never induce errors on a directory serving real user logins.
 
-| Tình huống | Cách tạo | Mã/biểu hiện mong đợi | Điều phải assert |
+| Scenario | How to Trigger | Expected Code/Behavior | What to Assert |
 | --- | --- | --- | --- |
-| Search tìm thấy Lan | Filter `(uid=lan)` dưới OU đúng. | `success (0)`, có entry. | Mapping đúng thuộc tính. |
-| Search không khớp | Filter `(uid=khongtontai)` dưới OU đúng. | `success (0)`, 0 entry. | Trả `[]`, không ném 404. |
-| Search dưới OU không có | Base `ou=missing,...`. | Thường `noSuchObject (32)`. | Không coi là kết quả rỗng bình thường. |
-| Sai mật khẩu Bind | Nhập mật khẩu sai ở test account. | Thường `invalidCredentials (49)`. | Không log secret; không brute force. |
-| Account chỉ đọc cố Add | `ldapadd` hoặc `LdapTemplate.bind`. | Thường `insufficientAccessRights (50)`. | Không tăng quyền để test pass. |
-| Tạo entry trùng | Add cùng DN đã tồn tại. | `entryAlreadyExists (68)`. | API trả conflict đúng ngữ cảnh. |
-| Tạo `inetOrgPerson` thiếu `sn` | LDIF sai schema. | Thường `objectClassViolation (65)`. | Bắt lỗi schema, không retry. |
-| Thêm thuộc tính chưa khai báo | Add/Modify loại thuộc tính lạ. | `undefinedAttributeType (17)`. | Phân biệt với input sai format. |
-| Thêm giá trị đã có | Modify `ADD_ATTRIBUTE` giá trị trùng. | `attributeOrValueExists (20)`. | Xử lý idempotency phù hợp. |
-| Xóa giá trị không tồn tại | Modify `REMOVE_ATTRIBUTE` sai giá trị. | `noSuchAttribute (16)` hoặc response server tương ứng. | Không thay cả thuộc tính đa trị. |
-| Xóa OU có entry con | Delete `ou=people` còn người dùng. | `notAllowedOnNonLeaf (66)`. | Không xóa đệ quy ngoài ý định. |
-| Search vượt giới hạn | Nạp đủ fixture, giới hạn size/time. | `sizeLimitExceeded (4)` hoặc `timeLimitExceeded (3)`. | Không tuyên bố kết quả đầy đủ. |
-| Server dừng trước request | Tắt test directory tạm thời. | Lỗi kết nối; có thể không có LDAPResult. | Không bịa mã LDAP từ lỗi TCP. |
-| Sai truststore | Dùng CA không tin cậy trên test server. | TLS handshake lỗi, có thể không có LDAPResult. | Không fallback plaintext. |
-| Referral sang server khác | Thiết lập referral test. | `referral (10)` hoặc SearchResultReference. | Không tự chuyển secret. |
-| Compare thuộc tính | Compare đúng/sai một giá trị. | `compareTrue (6)` hoặc `compareFalse (5)`. | Không coi 5/6 là lỗi hạ tầng. |
+| Search finds Lan | Filter `(uid=lan)` under valid OU. | `success (0)`, entry returned. | Attributes mapped accurately. |
+| Search matches nothing | Filter `(uid=khongtontai)` under valid OU. | `success (0)`, 0 entries. | Returns `[]`, does not throw 404. |
+| Search under missing OU | Base `ou=missing,...`. | Typically `noSuchObject (32)`. | Not treated as a normal empty result. |
+| Wrong Bind password | Enter wrong password for test account. | Typically `invalidCredentials (49)`. | No secret logged; no brute-forcing. |
+| Read-only account attempts Add | `ldapadd` or `LdapTemplate.bind`. | Typically `insufficientAccessRights (50)`. | Do not elevate privileges to make test pass. |
+| Create duplicate entry | Add the same already-existing DN. | `entryAlreadyExists (68)`. | API returns context-appropriate conflict. |
+| Create `inetOrgPerson` missing `sn` | Schema-invalid LDIF. | Typically `objectClassViolation (65)`. | Catch schema error, do not retry. |
+| Add undeclared attribute | Add/Modify with unknown attribute type. | `undefinedAttributeType (17)`. | Distinguish from malformed input. |
+| Add existing value | Modify `ADD_ATTRIBUTE` with duplicate value. | `attributeOrValueExists (20)`. | Handle idempotency appropriately. |
+| Remove non-existent value | Modify `REMOVE_ATTRIBUTE` with wrong value. | `noSuchAttribute (16)` or corresponding server response. | Do not replace entire multi-valued attribute. |
+| Delete OU with child entries | Delete `ou=people` while users remain. | `notAllowedOnNonLeaf (66)`. | No unintended recursive deletion. |
+| Search exceeds limits | Populate enough fixtures, constrain size/time. | `sizeLimitExceeded (4)` or `timeLimitExceeded (3)`. | Never claim results are complete. |
+| Server stopped before request | Temporarily stop test directory. | Connection error; may lack `LDAPResult`. | Do not invent an LDAP code from a TCP error. |
+| Wrong truststore | Use untrusted CA on test server. | TLS handshake failure, may lack `LDAPResult`. | Never fall back to plaintext. |
+| Referral to another server | Configure test referral. | `referral (10)` or `SearchResultReference`. | Never forward secrets automatically. |
+| Compare attribute | Compare matching/non-matching value. | `compareTrue (6)` or `compareFalse (5)`. | Do not treat 5/6 as infrastructure errors. |
 
-### 15.1. Unit test tầng service
+### 15.1. Service-Layer Unit Tests
 
-Dùng mock `LdapTemplate` để kiểm tra:
+Use a mocked `LdapTemplate` to verify:
 
-- Search trả danh sách rỗng thì service giữ trạng thái “không khớp”.
-- `NameNotFoundException` ở lookup được chuyển 404 **đúng use case**, không áp dụng cho mọi lỗi base.
-- `NameAlreadyBoundException` ở create được chuyển 409.
-- Exception LDAP không mong đợi được chuyển thành response chung không chứa `getMessage()`.
-- Không gọi retry sau authentication/schema/ACL failure.
+- When Search returns an empty list, the service preserves the "no match" state.
+- `NameNotFoundException` on lookup maps to 404 **for the right use case**, not for every base error.
+- `NameAlreadyBoundException` on create maps to 409.
+- Unexpected LDAP exceptions translate to a generic response without `getMessage()`.
+- No retries are triggered after authentication/schema/ACL failures.
 
-Unit test **không chứng minh** mã LDAP server sẽ trả ra, vì mock không thực thi schema, ACL hoặc giao thức. Cần thêm test tích hợp.
+Unit tests **do not prove** which codes an LDAP server will return, because mocks do not enforce schema, ACLs, or the protocol. Integration tests are also required.
 
-### 15.2. Kiểm thử tích hợp với directory
+### 15.2. Integration Testing Against a Directory
 
-Dùng Docker/container hoặc server LDAP dành riêng cho test. Fixture tạo OU/người dùng/nhóm với thuộc tính hợp lệ; một tài khoản chỉ đọc và một tài khoản ghi giới hạn. Với các ca gây lỗi, dùng đúng Bind DN, lệnh/operation và trạng thái fixture để tránh nhận mã **khác do lỗi xảy ra sớm hơn**.
+Use Docker/containers or a dedicated test LDAP server. Fixtures should create OUs/users/groups with valid attributes, one read-only account, and one restricted write account. For error cases, use the exact Bind DN, operation, and fixture state to avoid receiving **a different code from an earlier failure**.
 
-Ví dụ, để xác minh `objectClassViolation (65)`, account test phải **có quyền Add** vào OU. Nếu dùng account readonly, có thể chỉ nhận `insufficientAccessRights (50)`; đó là kết quả đúng nhưng không kiểm chứng được lỗi schema.
+For example, to verify `objectClassViolation (65)`, the test account must **have Add permission** in the OU. Using a read-only account may only yield `insufficientAccessRights (50)`; that is valid server behavior, yet fails to verify the schema error.
 
-### 15.3. Kiểm tra tính nhất quán khi gặp lỗi giới hạn
+### 15.3. Consistency Checks When Encountering Limit Errors
 
-Khi Search bị `sizeLimitExceeded` hoặc `timeLimitExceeded`, ứng dụng không được:
+When a Search encounters `sizeLimitExceeded` or `timeLimitExceeded`, the application must never:
 
-- Tự động coi danh sách vừa nhận là toàn bộ directory.
-- Lưu danh sách đó vào cache với nhãn “đã đồng bộ xong”.
-- Chuyển thành HTTP 200 không có cờ partial nếu sản phẩm cam kết đầy đủ.
-- Tự tăng giới hạn vô hạn để “hết lỗi” khi chưa đánh giá index và resource server.
+- Automatically treat the received list as the entire directory.
+- Store that list in cache labeled "fully synced".
+- Return HTTP 200 without a partial flag if the product promises completeness.
+- Increase limits indefinitely to "silence the error" without evaluating indexes and server resources.
 
-Nếu cần duyệt tập entry lớn, hãy nghiên cứu **Simple Paged Results Control** (nếu directory hỗ trợ), giới hạn scope/filter và cơ chế đồng bộ phù hợp; không tự giả định sizeLimit là phân trang.
+If traversing large entry sets is needed, examine **Simple Paged Results Control** (if supported by the directory), scope/filter tightening, and proper sync mechanisms; never assume `sizeLimit` acts as pagination.
 
-## 16. Checklist vận hành để chẩn đoán lỗi
+## 16. Operational Checklist for Diagnosing Errors
 
-Khi nhận lỗi LDAP trong Spring Data LDAP, đi theo thứ tự:
+When receiving an LDAP error in Spring Data LDAP, proceed in order:
 
-1. **Operation nào thất bại?** Bind, Search, Add, Modify, Delete hay Modify DN?
-2. **Có LDAPResult thực sự không?** Nếu chỉ là DNS/TLS/timeout, phân loại lỗi transport trước.
-3. **Kết quả là thành công, special result hay failure?** Nhớ `5/6` của Compare và `14` của SASL Bind.
-4. **DN gốc/đích có đúng?** Kiểm tra `spring.ldap.base`, `@Entry(base)`, `@Id`, search base/scope.
-5. **Schema có phù hợp?** `objectClass`, `cn`/`sn`, attribute type, matching rule, giá trị đa trị.
-6. **Danh tính Bind nào đang dùng?** Quyền Search khác quyền Modify; kiểm tra ACL bằng cùng account.
-7. **Có referral hoặc partial result không?** Không bỏ qua đích khác hoặc dữ liệu thiếu.
-8. **Có retry an toàn không?** Kiểm tra operation idempotent và trạng thái server trước khi thử lại.
-9. **Thông tin lỗi có nhạy cảm không?** Chỉ log dữ liệu được phép, không trả diagnostic nguyên văn.
-10. **Có test tái hiện được không?** Nếu là lỗi cấu hình, thêm test integration để ngăn tái xuất hiện.
+1. **Which operation failed?** Bind, Search, Add, Modify, Delete, or Modify DN?
+2. **Is there an actual `LDAPResult`?** If it is only DNS/TLS/timeout, classify transport errors first.
+3. **Is the outcome success, special result, or failure?** Remember `5/6` for Compare and `14` for SASL Bind.
+4. **Are source/target DNs correct?** Verify `spring.ldap.base`, `@Entry(base)`, `@Id`, and search base/scope.
+5. **Does the schema match?** `objectClass`, `cn`/`sn`, attribute types, matching rules, multi-valued fields.
+6. **Which Bind identity is active?** Search rights differ from Modify rights; test ACLs with that exact account.
+7. **Is there a referral or partial result?** Do not ignore alternate targets or incomplete data.
+8. **Is retrying safe?** Verify operation idempotency and server state before retrying.
+9. **Is error data sensitive?** Log only allowed fields and never return raw diagnostics.
+10. **Is there a reproducible test?** For configuration bugs, add an integration test to prevent regressions.
 
 ~~~mermaid
 flowchart TD
-    A["Có lỗi khi gọi LDAP"] --> B{"Server đã trả LDAPResult?"}
-    B -->|"Không"| C["Điều tra DNS, TCP, TLS, timeout"]
-    B -->|"Có"| D{"Operation và resultCode?"}
-    D -->|"success / compare / SASL step"| E["Xử lý theo semantics của operation"]
-    D -->|"49 / 50"| F["Kiểm tra Bind identity, ACL"]
-    D -->|"16–21 / 64–69"| G["Kiểm tra schema, DN, thuộc tính, trạng thái entry"]
-    D -->|"3 / 4 / 11"| H["Đánh dấu partial, tối ưu Search"]
-    D -->|"51 / 52"| I["Health/retry có giới hạn"]
-    D -->|"10"| J["Chính sách referral / credential"]
-    D -->|"Khác"| K["Log an toàn và điều tra server"]
-    C --> L["HTTP response được chuẩn hóa"]
+    A["Error calling LDAP"] --> B{"Server returned LDAPResult?"}
+    B -->|"No"| C["Investigate DNS, TCP, TLS, timeout"]
+    B -->|"Yes"| D{"Operation and resultCode?"}
+    D -->|"success / compare / SASL step"| E["Handle per operation semantics"]
+    D -->|"49 / 50"| F["Check Bind identity, ACLs"]
+    D -->|"16–21 / 64–69"| G["Check schema, DN, attributes, entry state"]
+    D -->|"3 / 4 / 11"| H["Mark partial, optimize Search"]
+    D -->|"51 / 52"| I["Health check / bounded retry"]
+    D -->|"10"| J["Referral / credential policy"]
+    D -->|"Other"| K["Log safely and inspect server"]
+    C --> L["Standardized HTTP response"]
     E --> L
     F --> L
     G --> L
@@ -813,34 +813,34 @@ flowchart TD
     K --> L
 ~~~
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-Assessment Questions
 
-1. `resultCode` khác `messageID` trong LDAPMessage ra sao?
-2. Vì sao `SearchResultDone` với mã 0 vẫn có thể đi kèm danh sách kết quả rỗng?
-3. Khi nào `noSuchObject (32)` phản ánh cấu hình search base sai thay vì “không có người dùng”?
-4. `matchedDN` mang ý nghĩa gì và tại sao không nên đưa trực tiếp vào HTTP error?
-5. `diagnosticMessage` có thể được parse bằng các chuỗi cố định để xác định nguyên nhân không?
-6. Vì sao `compareFalse (5)` không nên coi như lỗi LDAP server?
-7. `saslBindInProgress (14)` có nghĩa authentication đã thành công chưa?
-8. `invalidCredentials (49)` khác `insufficientAccessRights (50)` ở điểm nào?
-9. Tại sao Add cùng DN bị `68` nhưng Add một giá trị thuộc tính đã có có thể bị `20`?
-10. Khi LDAP trả `sizeLimitExceeded (4)` sau vài `SearchResultEntry`, kết quả đó có hoàn chỉnh không?
-11. Vì sao lỗi TLS handshake có thể không có `LDAPResult`?
-12. Trong Spring LDAP, khi nào nên bắt `org.springframework.ldap.NameNotFoundException` thay vì JNDI checked exception?
-13. Có nên chuyển mọi `LDAP 50` thành HTTP 403 không? Vì sao?
-14. Nếu retry Add nhận `entryAlreadyExists (68)`, có thể kết luận thao tác trước chắc chắn thất bại không?
-15. Vì sao một referral không được coi là đích đáng tin cậy để chuyển tiếp mật khẩu?
+1. How does `resultCode` differ from `messageID` in an `LDAPMessage`?
+2. Why can `SearchResultDone` with code 0 still accompany an empty result list?
+3. When does `noSuchObject (32)` reflect a misconfigured search base rather than "user does not exist"?
+4. What does `matchedDN` mean, and why should it not be exposed directly in an HTTP error?
+5. Can `diagnosticMessage` be reliably parsed with fixed strings to determine root cause?
+6. Why should `compareFalse (5)` not be treated as an LDAP server error?
+7. Does `saslBindInProgress (14)` mean authentication has already succeeded?
+8. How does `invalidCredentials (49)` differ from `insufficientAccessRights (50)`?
+9. Why does adding the same DN fail with `68`, whereas adding an already-present attribute value can fail with `20`?
+10. When LDAP returns `sizeLimitExceeded (4)` after several `SearchResultEntry` items, is that result set complete?
+11. Why might a TLS handshake failure have no `LDAPResult`?
+12. In Spring LDAP, when should you catch `org.springframework.ldap.NameNotFoundException` instead of a JNDI checked exception?
+13. Should every `LDAP 50` be mapped to HTTP 403? Why or why not?
+14. If retrying an Add receives `entryAlreadyExists (68)`, can you conclude the prior attempt definitely failed?
+15. Why must a referral not be treated as a trusted destination to forward passwords to?
 
-**Ghi nhớ:** `LDAPResult` cung cấp **`resultCode`**, `matchedDN`, `diagnosticMessage` và đôi khi `referral`; cách xử lý luôn phụ thuộc **loại thao tác**. Phân biệt Search rỗng với DN không tồn tại, xác thực với phân quyền, lỗi server với lỗi transport; trong Java, Spring LDAP thường đưa lỗi qua exception thay vì lộ raw mã số. HTTP API phải có hợp đồng lỗi riêng, không rò rỉ thông tin directory và không che giấu kết quả Search chưa đầy đủ.
+**Remember:** `LDAPResult` provides **`resultCode`**, `matchedDN`, `diagnosticMessage`, and occasionally `referral`; handling always depends on **the operation type**. Distinguish empty Searches from non-existent DNs, authentication from authorization, and server errors from transport errors; in Java, Spring LDAP generally surfaces errors via exceptions rather than exposing raw numeric codes. HTTP APIs must maintain their own error contract, avoid leaking directory internals, and never disguise partial Search results as complete.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): cấu trúc LDAPResult, các resultCode và phản hồi của Bind/Search/Add/Modify/Delete/Compare.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DIT, DN, objectClass và schema.
-- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Bind, xác thực và bảo vệ kết nối.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filter, đặc biệt việc escape giá trị tìm kiếm.
-- [RFC 4516 — LDAP: Uniform Resource Locator](https://www.rfc-editor.org/rfc/rfc4516): URL trong referral.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): LdapTemplate, error translation và cấu hình ContextSource.
-- [Spring LDAP – LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): Search, Bind/Modify và hoạt động của template.
-- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repository và ODM mapping.
-- [Java SE – NamingException](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/NamingException.html): JNDI exception, root cause, resolved/remaining name và explanation.
+- [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `LDAPResult` structure, `resultCode` values, and Bind/Search/Add/Modify/Delete/Compare responses.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): DIT, DN, `objectClass`, and schema.
+- [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): Bind, authentication, and connection protection.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515): filters, especially escaping search values.
+- [RFC 4516 — LDAP: Uniform Resource Locator](https://www.rfc-editor.org/rfc/rfc4516): URLs in referrals.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `LdapTemplate`, error translation, and `ContextSource` configuration.
+- [Spring LDAP – LdapTemplate API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html): Search, Bind/Modify, and template operations.
+- [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/): repositories and ODM mapping.
+- [Java SE – NamingException](https://docs.oracle.com/en/java/javase/21/docs/api/java.naming/javax/naming/NamingException.html): JNDI exceptions, root cause, resolved/remaining name, and explanation.

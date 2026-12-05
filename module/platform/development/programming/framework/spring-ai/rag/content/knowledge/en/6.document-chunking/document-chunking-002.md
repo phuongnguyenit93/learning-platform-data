@@ -1,136 +1,136 @@
-# Token khác ký tự và ảnh hưởng của ngôn ngữ tài liệu
+# Tokens Differ from Characters and the Impact of Document Language
 
-Khi chia tài liệu cho hệ thống Retrieval-Augmented Generation (RAG), một câu hỏi quan trọng là mỗi chunk nên chứa bao nhiêu token. Token không đồng nghĩa với ký tự, byte, từ hay âm tiết. Mô hình ngôn ngữ xử lý văn bản theo chuỗi token do tokenizer của nó tạo ra; cùng một đoạn văn có thể được biểu diễn bằng số token khác nhau tùy mô hình, tokenizer và ngôn ngữ. Vì vậy, chia tài liệu theo một số ký tự cố định không bảo đảm chunk nằm trong giới hạn đầu vào của embedding model hoặc vừa với ngữ cảnh mà chat model có thể xử lý.
+When splitting documents for a Retrieval-Augmented Generation (RAG) system, a key question is how many tokens each chunk should contain. A token is not synonymous with a character, byte, word, or syllable. Language models process text as a sequence of tokens produced by their tokenizer; the same passage can be represented by different numbers of tokens depending on the model, tokenizer, and language. Therefore, splitting documents by a fixed character count does not guarantee that a chunk stays within the embedding model's input limit or fits within the context the chat model can handle.
 
-Trong **SPRING_AI_RAG**, pipeline thường đọc tài liệu, chuẩn hóa nội dung, chia thành chunk, tạo embedding, lưu vào vector store và truy xuất các chunk để bổ sung vào prompt. Chất lượng chia chunk ảnh hưởng trực tiếp đến khả năng tìm đúng đoạn, lượng ngữ cảnh đưa vào mô hình, độ trễ và chi phí. Ngôn ngữ tài liệu cũng ảnh hưởng đến số token, vì tokenizer được huấn luyện trên phân bố dữ liệu và cách viết khác nhau. Bài này giải thích cách hiểu token, cách ngôn ngữ làm thay đổi độ dài token và cách chọn, đo, kiểm thử kích thước chunk cho dữ liệu đa ngôn ngữ.
+In **SPRING_AI_RAG**, the pipeline typically reads documents, normalizes content, splits into chunks, generates embeddings, stores them in a vector store, and retrieves chunks to augment the prompt. Chunking quality directly affects the ability to find the right passage, the amount of context passed to the model, latency, and cost. Document language also affects token counts, because tokenizers are trained on different data distributions and writing systems. This lesson explains how to understand tokens, how language changes token length, and how to choose, measure, and test chunk sizes for multilingual data.
 
-## 1. Token là đơn vị của tokenizer
+## 1. Tokens Are the Units of a Tokenizer
 
-Tokenizer chuyển văn bản thành một dãy đơn vị mà mô hình có thể xử lý. Tùy thiết kế, một token có thể tương ứng với một ký tự, một phần của từ, một từ ngắn, dấu câu, khoảng trắng gắn với từ hoặc một chuỗi ký tự thường gặp. Tokenizer không nhất thiết cắt văn bản theo ranh giới từ mà con người nhìn thấy.
+A tokenizer converts text into a sequence of units that a model can process. Depending on its design, a token can correspond to a single character, part of a word, a short word, punctuation, whitespace attached to a word, or a common character sequence. Tokenizers do not necessarily split text along human-perceived word boundaries.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
-Văn bản:  Retrieval-Augmented Generation giúp tìm tài liệu.
+Text:       Retrieval-Augmented Generation helps find documents.
 
-Ký tự:    Đếm các ký tự hiển thị trong chuỗi.
-Từ:       Đếm các đơn vị theo quy ước ngôn ngữ.
-Token:    Chia theo vocabulary và quy tắc của tokenizer cụ thể.
+Characters: Counts visible characters in the string.
+Words:      Counts units according to linguistic convention.
+Tokens:     Splits according to the specific tokenizer's vocabulary and rules.
 ```
 
-Một từ dài hoặc hiếm có thể bị tách thành nhiều token. Một cụm từ xuất hiện thường xuyên có thể được biểu diễn bằng ít token hơn. Dấu câu, số, URL, mã nguồn, emoji và chuỗi định danh cũng có thể được tách theo cách khác với dự đoán bằng mắt.
+A long or rare word may be split into multiple tokens. A frequently occurring phrase may be represented by fewer tokens. Punctuation, numbers, URLs, source code, emoji, and identifier strings may also be split differently than expected by eye.
 
-Vì vậy, không có công thức cố định như “một token bằng bốn ký tự” đúng cho mọi văn bản và mọi model. Những tỷ lệ gần đúng đôi khi hữu ích để ước lượng sơ bộ, nhưng không thể thay thế phép đếm bằng tokenizer phù hợp khi cần bảo đảm giới hạn đầu vào hoặc dự toán chi phí.
+Therefore, there is no fixed rule like "one token equals four characters" that holds across all texts and all models. Approximate ratios can sometimes be useful for rough estimates, but they cannot replace counting with the appropriate tokenizer when you need to guarantee input limits or estimate costs.
 
-## 2. Vì sao cùng văn bản có số token khác nhau?
+## 2. Why Does the Same Text Have Different Token Counts?
 
-Tokenizer có vocabulary và thuật toán riêng. Các tokenizer khác nhau có thể chia cùng một từ thành các mảnh khác nhau. Một tokenizer có thể giữ nguyên một từ phổ biến thành một token, trong khi tokenizer khác chia nó thành nhiều phần. Việc cập nhật model hoặc chuyển provider cũng có thể làm thay đổi cách đếm.
+Tokenizers have their own vocabularies and algorithms. Different tokenizers can split the same word into different pieces. One tokenizer may keep a common word as a single token, while another splits it into several parts. Updating a model or switching providers can also change how tokens are counted.
 
-Một số yếu tố thường làm số token thay đổi:
+Several factors commonly change token counts:
 
-- **Độ phổ biến của từ và cụm từ:** chuỗi thường gặp trong dữ liệu huấn luyện có thể có biểu diễn ngắn hơn chuỗi hiếm.
-- **Độ dài và cấu tạo từ:** từ ghép, từ chuyên ngành, tên riêng và từ viết tắt có thể bị chia thành nhiều mảnh.
-- **Dấu câu và định dạng:** Markdown, bảng, JSON, XML, URL và mã nguồn có phân bố token khác văn xuôi thông thường.
-- **Chữ số và mã định danh:** số serial, UUID, mã đơn hàng hoặc chuỗi ký tự ngẫu nhiên thường không được nén thành một token duy nhất.
-- **Unicode và cách chuẩn hóa:** ký tự có dấu có thể được biểu diễn bằng một code point dựng sẵn hoặc một ký tự cơ sở kết hợp dấu; tokenizer và bước chuẩn hóa có thể xử lý hai dạng khác nhau.
-- **Ngôn ngữ và hệ chữ:** ngôn ngữ có cách viết, khoảng trắng và phân bố ký tự khác nhau sẽ có đặc tính tokenization khác nhau.
+- **Word and phrase frequency:** sequences common in training data often have shorter representations than rare sequences.
+- **Word length and morphology:** compound words, technical jargon, proper nouns, and abbreviations may be split into multiple pieces.
+- **Punctuation and formatting:** Markdown, tables, JSON, XML, URLs, and source code have different token distributions than ordinary prose.
+- **Digits and identifiers:** serial numbers, UUIDs, order IDs, or random character strings are usually not compressed into a single token.
+- **Unicode and normalization:** accented characters can be represented as a single precomposed code point or a base character combined with a diacritic; tokenizers and normalization steps may treat the two forms differently.
+- **Language and script:** languages with different writing systems, spacing, and character distributions exhibit different tokenization characteristics.
 
-Điều cần ghi nhớ là token count thuộc về cặp văn bản và tokenizer cụ thể. Khi thay chat model hoặc embedding model, hãy đo lại bằng tokenizer tương ứng thay vì tái sử dụng một hệ số quy đổi cũ.
+Keep in mind that a token count belongs to a specific text-and-tokenizer pair. When changing the chat model or embedding model, re-measure with the corresponding tokenizer instead of reusing an old conversion factor.
 
-## 3. Ngôn ngữ tài liệu ảnh hưởng đến token như thế nào?
+## 3. How Does Document Language Affect Tokens?
 
-### Tiếng Anh và các ngôn ngữ dùng khoảng trắng giữa từ
+### English and Space-Delimited Languages
 
-Trong tiếng Anh, khoảng trắng thường phân tách từ, nhưng tokenizer vẫn có thể chia một từ thành nhiều token. Từ ghép, biến thể ít gặp, tên kỹ thuật và từ có hậu tố có thể tạo nhiều token hơn một từ ngắn, phổ biến. Mã nguồn hoặc tài liệu API xen trong văn bản cũng làm thay đổi mật độ token.
+In English, spaces generally separate words, yet a tokenizer can still split a word into multiple tokens. Compound words, uncommon inflections, technical names, and suffixed words can produce more tokens than short, common words. Source code or API documentation mixed into prose also changes token density.
 
-Do đó, đếm từ bằng cách tách theo khoảng trắng chỉ là một thống kê văn bản. Nó không cho biết chính xác số token mà model sẽ nhận.
+Consequently, counting words by splitting on spaces is only a text statistic. It does not tell you the exact number of tokens the model will receive.
 
-### Tiếng Việt
+### Vietnamese
 
-Tiếng Việt thường viết các âm tiết cách nhau bằng khoảng trắng, trong khi một từ có thể gồm nhiều âm tiết. Ví dụ, cụm “hệ thống quản lý dữ liệu” có năm đơn vị tách bằng khoảng trắng, nhưng cách đếm từ theo ngữ nghĩa có thể khác. Tokenizer không nhất thiết coi mỗi âm tiết có khoảng trắng là một token; một âm tiết có dấu có thể được biểu diễn thành một hoặc nhiều token tùy vocabulary.
+Vietnamese typically writes syllables separated by spaces, while a single word may consist of multiple syllables. For example, the phrase "hệ thống quản lý dữ liệu" has five space-separated units, though semantic word counts may differ. A tokenizer does not necessarily treat each space-separated syllable as one token; an accented syllable may be represented as one or multiple tokens depending on the vocabulary.
 
-Tiếng Việt còn sử dụng nhiều dấu thanh và dấu phụ. Cần bảo đảm pipeline đọc và chuẩn hóa Unicode nhất quán, giữ nguyên dấu tiếng Việt và không vô tình biến văn bản thành dạng lỗi mã hóa. Hai chuỗi hiển thị giống nhau có thể có biểu diễn Unicode khác nhau, chẳng hạn ký tự dựng sẵn và ký tự cơ sở kèm combining mark. Chuẩn hóa Unicode có thể giúp dữ liệu nhất quán, nhưng phải kiểm tra để không làm thay đổi nội dung hoặc định danh cần giữ nguyên.
+Vietnamese also uses many tone marks and diacritics. You must ensure the pipeline reads and normalizes Unicode consistently, preserving Vietnamese diacritics without accidentally corrupting text encoding. Two strings that render identically may have different Unicode representations, such as precomposed characters versus base characters with combining marks. Unicode normalization can make data consistent, but you must verify it does not alter content or identifiers that need to remain exact.
 
-Ví dụ, các chuỗi “tài liệu”, “tai lieu” và một chuỗi bị mất dấu không phải là cùng một văn bản đối với tokenizer. Việc bỏ dấu để giảm token có thể làm thay đổi nghĩa, gây nhầm tên riêng hoặc làm giảm chất lượng truy xuất. Không nên bỏ dấu tiếng Việt như một thủ thuật tối ưu chunk.
+For instance, the strings "tài liệu", "tai lieu", and an encoding-corrupted string are not the same text to a tokenizer. Stripping diacritics to reduce tokens can change meaning, cause proper-noun confusion, or degrade retrieval quality. Do not strip Vietnamese diacritics as a chunk optimization trick.
 
-### Ngôn ngữ không dùng khoảng trắng để phân tách từ theo cùng cách
+### Languages That Do Not Delimit Words With Spaces in the Same Way
 
-Tiếng Trung và tiếng Nhật có cách biểu diễn văn bản khác với tiếng Anh. Khoảng trắng có thể không xuất hiện giữa các đơn vị từ theo cách quen thuộc, và một chuỗi ký tự có thể mang nhiều thông tin ngữ nghĩa. Đếm số từ bằng khoảng trắng vì thế càng không đáng tin cậy. Tokenizer được huấn luyện cho những ngôn ngữ này có thể chia văn bản theo đơn vị ký tự, cụm ký tự hoặc mảnh từ tùy vocabulary.
+Chinese and Japanese represent text differently from English. Spaces may not appear between word units in the familiar way, and a short sequence of characters can carry dense semantic information. Counting words by whitespace is therefore even less reliable. Tokenizers trained for these languages may split text by character, character cluster, or subword unit depending on the vocabulary.
 
-Các ngôn ngữ dùng hệ chữ khác, văn bản pha trộn nhiều ngôn ngữ và nội dung có emoji cũng có thể có tỷ lệ token trên ký tự khác đáng kể. Không nên lấy kết quả đo của một tập tài liệu tiếng Anh để suy ra kích thước chunk phù hợp cho kho tài liệu tiếng Việt, Nhật hoặc Trung.
+Languages using other scripts, mixed-language text, and content containing emoji can also have markedly different token-to-character ratios. Do not take measurement results from an English corpus and extrapolate an appropriate chunk size for a Vietnamese, Japanese, or Chinese corpus.
 
-### Tài liệu đa ngôn ngữ và nội dung pha trộn
+### Multilingual Documents and Mixed Content
 
-Một tài liệu kỹ thuật có thể trộn tiếng Việt, tiếng Anh, tên class Java, câu SQL, URL và bảng Markdown. Những đoạn này có phân bố token khác nhau. Nếu dùng kích thước ký tự cố định, chunk chứa nhiều mã nguồn hoặc URL có thể vượt giới hạn token dù có số ký tự tương đương một đoạn văn xuôi.
+A technical document might mix Vietnamese, English, Java class names, SQL statements, URLs, and Markdown tables. These segments have different token distributions. If you use a fixed character limit, a chunk containing heavy source code or URLs may exceed the token limit despite having the same character count as a prose paragraph.
 
-Với kho tri thức đa ngôn ngữ, nên đo token count theo từng ngôn ngữ và loại tài liệu. Ít nhất cần phân nhóm văn xuôi, mã nguồn, bảng, dữ liệu có cấu trúc và tài liệu pha trộn để hiểu phân bố thực tế.
+For multilingual knowledge bases, measure token counts by language and document type. At a minimum, group prose, source code, tables, structured data, and mixed-content documents to understand the real distribution.
 
-## 4. Token ảnh hưởng đến chunk size và giới hạn model
+## 4. Tokens Affect Chunk Size and Model Limits
 
-Chunk cần thỏa nhiều giới hạn cùng lúc:
+Chunks must satisfy multiple constraints simultaneously:
 
-1. **Giới hạn đầu vào của embedding model:** văn bản của một chunk phải nằm trong giới hạn token mà model embedding chấp nhận.
-2. **Ngân sách ngữ cảnh của chat model:** các chunk được truy xuất, system prompt, câu hỏi, hướng dẫn, lịch sử hội thoại và phần trả lời dự kiến phải vừa với context window.
-3. **Chất lượng retrieval:** chunk phải đủ nội dung để biểu diễn một ý hoàn chỉnh, nhưng không quá dài khiến nhiều chủ đề không liên quan bị trộn vào nhau.
-4. **Chi phí và độ trễ:** chunk lớn làm tăng token embedding và token đưa vào prompt; chunk nhỏ làm tăng số vector, metadata và số kết quả cần xếp hạng.
+1. **Embedding model input limit:** a chunk's text must fit within the token limit accepted by the embedding model.
+2. **Chat model context budget:** retrieved chunks, system prompt, user question, instructions, conversation history, and expected response must all fit within the context window.
+3. **Retrieval quality:** a chunk must contain enough content to express a complete idea, yet not be so long that unrelated topics get mixed together.
+4. **Cost and latency:** large chunks increase embedding tokens and prompt tokens; small chunks increase the number of vectors, metadata entries, and candidates to rank.
 
-Giới hạn context window không phải ngân sách dành riêng cho tài liệu RAG. Ví dụ, nếu model có context window 16.000 token, không thể mặc định đưa 16.000 token tài liệu vào prompt. Cần dành chỗ cho system prompt, câu hỏi, lịch sử, hướng dẫn, metadata nguồn và câu trả lời. Ngoài ra, embedding model có giới hạn đầu vào riêng, có thể thấp hơn nhiều so với context window của chat model.
+The context window limit is not a budget dedicated exclusively to RAG documents. For example, if a model has a 16,000-token context window, you cannot simply put 16,000 tokens of documents into the prompt. You must reserve space for the system prompt, question, history, instructions, source metadata, and answer. Furthermore, the embedding model has its own input limit, which may be much lower than the chat model's context window.
 
-Một cách tính ngân sách đơn giản:
+A simple budgeting formula:
 
 \[
 T_{docs} = T_{context} - T_{system} - T_{history} - T_{question} - T_{instructions} - T_{answer} - T_{margin}
 \]
 
-Trong đó:
+Where:
 
-- (T_{docs}) là tổng token tối đa dành cho các chunk được truy xuất.
-- (T_{context}) là giới hạn ngữ cảnh của chat model đang dùng.
-- Các thành phần còn lại là ngân sách cho prompt, câu hỏi, lịch sử, câu trả lời và phần dự phòng.
+- (T_{docs}) is the maximum total tokens allocated to retrieved chunks.
+- (T_{context}) is the context limit of the chat model in use.
+- The remaining terms are the budgets for prompts, questions, history, answers, and safety margin.
 
-Nếu truy xuất (k) chunk có kích thước gần bằng nhau, có thể ước lượng ngân sách trung bình mỗi chunk là (T_{docs}/k). Đây chỉ là ước lượng; số token thực tế cần đo trên prompt đã dựng hoàn chỉnh vì metadata, dấu phân cách và nguồn dẫn cũng tiêu thụ token.
+If you retrieve (k) chunks of roughly equal size, you can estimate the average budget per chunk as (T_{docs}/k). This is only an estimate; the actual token count must be measured on the fully assembled prompt because metadata, delimiters, and citations also consume tokens.
 
-## 5. Không nhầm token của embedding model với token của chat model
+## 5. Do Not Confuse Embedding Model Tokens With Chat Model Tokens
 
-Một pipeline RAG thường dùng embedding model để mã hóa chunk và câu hỏi, sau đó dùng chat model để tạo câu trả lời. Hai model có thể dùng tokenizer khác nhau và có giới hạn đầu vào khác nhau.
+A RAG pipeline typically uses an embedding model to encode chunks and queries, then uses a chat model to generate answers. The two models may use different tokenizers and have different input limits.
 
-Điều đó tạo ra hai phép kiểm tra riêng:
+This creates two separate checks:
 
-- Khi ingest, chunk phải phù hợp với tokenizer và giới hạn đầu vào của embedding model.
-- Khi generation, tập chunk được chọn phải phù hợp với tokenizer và ngân sách context của chat model.
+- During ingestion, chunks must fit the embedding model's tokenizer and input limit.
+- During generation, the selected set of chunks must fit the chat model's tokenizer and context budget.
 
-Ví dụ, một chunk có thể nằm trong giới hạn của embedding model nhưng khi ghép với system prompt, lịch sử và các chunk khác lại làm prompt vượt giới hạn chat model. Ngược lại, một đoạn văn có thể vừa với context window của chat model nhưng vượt giới hạn đầu vào embedding model khi ingest.
+For example, a chunk may fit within the embedding model's limit, yet when combined with the system prompt, history, and other chunks, push the prompt past the chat model's limit. Conversely, a passage might fit within the chat model's context window while exceeding the embedding model's input limit during ingestion.
 
-Vì vậy, không nên lưu một trường `token_count` duy nhất rồi coi nó chính xác cho mọi model. Nếu cần theo dõi, hãy lưu rõ model/tokenizer hoặc phiên bản dùng để tính, chẳng hạn `embedding_token_count` cùng tên model embedding. Token count của prompt generation nên được đo tại thời điểm dựng prompt bằng tokenizer của chat model tương ứng.
+Therefore, do not store a single `token_count` field and treat it as exact for every model. If you need to track it, explicitly record the model/tokenizer or version used for the calculation, such as `embedding_token_count` alongside the embedding model name. Generation prompt token counts should be measured at prompt-assembly time using the corresponding chat model's tokenizer.
 
-## 6. Chọn kích thước chunk theo dữ liệu thực tế
+## 6. Choosing Chunk Size Based on Real Data
 
-Không có một chunk size tối ưu cho mọi kho tài liệu. Chunk quá nhỏ có thể tách tiêu đề khỏi phần giải thích, tách điều kiện khỏi ngoại lệ hoặc làm mất tham chiếu trong bảng. Chunk quá lớn có thể chứa nhiều ý không liên quan, giảm độ chính xác của truy xuất và tiêu tốn nhiều token khi đưa vào prompt.
+There is no single optimal chunk size for every document corpus. Chunks that are too small can detach headings from explanations, separate conditions from exceptions, or break references in tables. Chunks that are too large can include unrelated ideas, lower retrieval precision, and waste prompt tokens.
 
-Hãy bắt đầu từ đặc điểm tài liệu và câu hỏi dự kiến:
+Start from the characteristics of your documents and expected questions:
 
-| Loại nội dung | Rủi ro khi chunk quá nhỏ | Rủi ro khi chunk quá lớn |
+| Content Type | Risk When Chunks Are Too Small | Risk When Chunks Are Too Large |
 |---|---|---|
-| Chính sách, quy trình | Tách điều kiện, ngoại lệ khỏi quy tắc | Trộn nhiều điều khoản không liên quan |
-| Tài liệu kỹ thuật | Mất quan hệ giữa mô tả và ví dụ | Đưa quá nhiều chủ đề vào một kết quả |
-| Mã nguồn | Tách hàm khỏi chữ ký hoặc ngữ cảnh class | Trộn nhiều hàm và trách nhiệm |
-| Bảng | Mất header hoặc đơn vị của cột | Gộp nhiều bảng hoặc hàng không liên quan |
-| FAQ | Tách câu hỏi khỏi câu trả lời | Gộp nhiều câu hỏi khác nhau |
-| Văn bản đa ngôn ngữ | Cắt giữa cụm từ hoặc câu | Dồn nhiều ngôn ngữ và chủ đề vào cùng chunk |
+| Policies, procedures | Separates conditions and exceptions from rules | Mixes multiple unrelated clauses |
+| Technical docs | Breaks relationship between description and example | Packs too many topics into one result |
+| Source code | Separates a function from its signature or class context | Mixes multiple functions and responsibilities |
+| Tables | Loses column headers or units | Combines unrelated tables or rows |
+| FAQ | Separates question from answer | Combines multiple distinct questions |
+| Multilingual text | Cuts mid-phrase or mid-sentence | Crowds multiple languages and topics into the same chunk |
 
-Nên giữ cấu trúc tài liệu trước khi áp dụng giới hạn token: chia theo heading, mục, đoạn, hàng bảng hoặc ranh giới hàm; sau đó mới gộp các đơn vị nhỏ hoặc tách đơn vị quá dài. Cách này giúp chunk có ý nghĩa hơn so với cắt văn bản tại một vị trí ký tự bất kỳ.
+Preserve document structure before applying token limits: split by headings, sections, paragraphs, table rows, or function boundaries first; only then merge overly small units or split overly long ones. This yields more meaningful chunks than slicing text at an arbitrary character offset.
 
-### Overlap có vai trò gì?
+### What Role Does Overlap Play?
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liền kề. Nó có thể giữ ngữ cảnh khi ranh giới chunk rơi vào giữa một đoạn giải thích. Tuy nhiên, overlap quá lớn làm tăng số token được embed, dung lượng vector store và nguy cơ truy xuất nhiều chunk gần như trùng nhau.
+Overlap is content repeated between two adjacent chunks. It can preserve context when a chunk boundary falls in the middle of an explanatory passage. However, excessive overlap increases the number of tokens embedded, vector store size, and the risk of retrieving multiple near-duplicate chunks.
 
-Ví dụ, nếu một mục có 900 token và chia thành hai chunk, có thể giữ một phần cuối của chunk đầu trong chunk sau. Mức overlap cần được đánh giá trên tập câu hỏi thực tế; không nên mặc định tỷ lệ cố định cho mọi ngôn ngữ và loại tài liệu. Với tài liệu có heading hoặc ranh giới mục rõ ràng, giữ metadata heading và cấu trúc thường hữu ích hơn việc tăng overlap thật lớn.
+For example, if a section is 900 tokens and split into two chunks, you can retain the tail of the first chunk at the start of the second. Overlap levels should be evaluated on a real question set; do not assume a fixed percentage fits every language and document type. For documents with clear headings or section boundaries, preserving heading metadata and structure is often more helpful than increasing overlap significantly.
 
-## 7. Dùng TokenTextSplitter trong Spring AI
+## 7. Using TokenTextSplitter in Spring AI
 
-Spring AI cung cấp `TokenTextSplitter` như một lựa chọn để chia tài liệu theo chiến lược dựa trên token. Thành phần này có thể được đưa vào bước transform giữa reader và vector store. API và tham số cấu hình có thể thay đổi theo phiên bản Spring AI, do đó cần đối chiếu tài liệu/Javadoc của đúng phiên bản đang khai báo trong dự án.
+Spring AI provides `TokenTextSplitter` as an option for splitting documents using a token-based strategy. This component can be placed in the transform step between a reader and a vector store. APIs and configuration parameters may change across Spring AI versions, so consult the documentation/Javadoc for the exact version declared in your project.
 
-Ví dụ sử dụng ở mức cơ bản:
+Basic usage example:
 
 ```java
 import java.util.List;
@@ -155,92 +155,92 @@ class IngestionService {
 }
 ```
 
-Đoạn mã minh họa luồng reader → splitter → vector store. Cần kiểm tra implementation của `TokenTextSplitter` trong phiên bản Spring AI được khóa để hiểu chính xác cách ước lượng token, giới hạn chunk, xử lý dấu phân cách và metadata. Không mặc định rằng mọi phiên bản hoặc mọi splitter đều gọi đúng tokenizer của provider đang dùng. Nếu yêu cầu phải bảo đảm chặt chẽ giới hạn token theo một model cụ thể, hãy dùng tokenizer tương ứng hoặc một bộ đếm đã được xác minh, rồi kiểm tra lại chunk sau khi tạo.
+This snippet illustrates the reader → splitter → vector store flow. Inspect the `TokenTextSplitter` implementation in your pinned Spring AI version to understand exactly how it estimates tokens, caps chunk sizes, handles separators, and manages metadata. Do not assume every version or every splitter invokes the exact tokenizer of your active provider. If you must strictly guarantee token limits for a specific model, use the matching tokenizer or a verified counter and validate chunks after creation.
 
-Một bước ingest có kiểm soát nên ghi nhận số chunk, phân bố token count, chunk rỗng, chunk vượt giới hạn và metadata nguồn. Nếu splitter chỉ cung cấp cách ước lượng gần đúng, có thể chạy bộ đếm model-specific ở bước kiểm tra trước khi gửi dữ liệu đến embedding API.
+A controlled ingestion step should log chunk counts, token count distributions, empty chunks, oversized chunks, and source metadata. If the splitter only provides an approximate estimate, you can run a model-specific counter as a validation step before sending data to the embedding API.
 
-## 8. Đo token cho dữ liệu đa ngôn ngữ
+## 8. Measuring Tokens for Multilingual Data
 
-Để chọn chunk size đáng tin cậy, hãy lấy một mẫu đại diện từ kho dữ liệu thực tế. Mẫu nên bao gồm nhiều ngôn ngữ, định dạng và loại nội dung; không chỉ lấy các đoạn văn xuôi dễ đọc.
+To choose a reliable chunk size, take a representative sample from your actual corpus. The sample should span multiple languages, formats, and content types—not just easy-to-read prose paragraphs.
 
-Quy trình đo đề xuất:
+Recommended measurement workflow:
 
-1. **Lấy mẫu có phân tầng:** chọn tài liệu tiếng Việt, tiếng Anh, ngôn ngữ khác, tài liệu song ngữ, mã nguồn, bảng và PDF đã trích xuất.
-2. **Giữ nguyên cách xử lý văn bản dự kiến:** áp dụng cùng bước giải mã, chuẩn hóa Unicode, bỏ header/footer và xử lý OCR như pipeline thật.
-3. **Đo bằng tokenizer của embedding model:** tính token count của các đơn vị tài liệu sẽ được embed.
-4. **Đo bằng tokenizer của chat model:** dựng prompt mẫu gồm system prompt, câu hỏi, chunk và nguồn dẫn rồi tính tổng token.
-5. **Xem phân bố thay vì chỉ xem trung bình:** theo dõi median, p90, p95 và giá trị cực đại để phát hiện nhóm văn bản có mật độ token cao.
-6. **Thử nhiều cấu hình chunk:** so sánh kích thước, overlap và chiến lược giữ cấu trúc trên cùng tập tài liệu.
-7. **Đánh giá chất lượng:** đo khả năng tìm đúng chunk, mức đầy đủ của ngữ cảnh, tỷ lệ câu trả lời có dẫn nguồn và số lần vượt giới hạn.
+1. **Stratified sampling:** pick Vietnamese documents, English documents, other languages, bilingual docs, source code, tables, and extracted PDFs.
+2. **Keep planned text processing intact:** apply the same decoding, Unicode normalization, header/footer removal, and OCR cleanup as the production pipeline.
+3. **Measure with the embedding model's tokenizer:** compute token counts for the document units to be embedded.
+4. **Measure with the chat model's tokenizer:** construct sample prompts containing system prompt, question, chunks, and citations, then calculate total tokens.
+5. **Inspect distributions rather than averages alone:** track median, p90, p95, and maximum values to spot high-token-density text groups.
+6. **Test multiple chunk configurations:** compare sizes, overlaps, and structure-preservation strategies on the same document set.
+7. **Evaluate quality:** measure ability to retrieve the right chunk, context completeness, citation rate, and limit-exceeded errors.
 
-Ví dụ bảng theo dõi có thể có dạng:
+An example tracking table might look like:
 
-| Nhóm tài liệu | Ký tự trung bình/chunk | Token embedding p50 | Token embedding p95 | Token chat p95 | Ghi chú |
+| Document Group | Avg Characters / Chunk | Embedding Tokens p50 | Embedding Tokens p95 | Chat Tokens p95 | Notes |
 |---|---:|---:|---:|---:|---|
-| Tiếng Việt | Đo thực tế | Đo thực tế | Đo thực tế | Đo prompt thực tế | Chú ý dấu và cách tách âm tiết |
-| Tiếng Anh | Đo thực tế | Đo thực tế | Đo thực tế | Đo prompt thực tế | Có thể trộn từ kỹ thuật và mã |
-| Mã nguồn | Đo thực tế | Đo thực tế | Đo thực tế | Đo prompt thực tế | Ký hiệu và identifier |
-| Bảng/JSON | Đo thực tế | Đo thực tế | Đo thực tế | Đo prompt thực tế | Key, dấu phân cách, số và giá trị |
-| Song ngữ | Đo thực tế | Đo thực tế | Đo thực tế | Đo prompt thực tế | Phân bố token hỗn hợp |
+| Vietnamese | Measure on corpus | Measure on corpus | Measure on corpus | Measure on actual prompt | Watch diacritics and syllable spacing |
+| English | Measure on corpus | Measure on corpus | Measure on corpus | Measure on actual prompt | May mix technical terms and code |
+| Source code | Measure on corpus | Measure on corpus | Measure on corpus | Measure on actual prompt | Symbols and identifiers |
+| Tables/JSON | Measure on corpus | Measure on corpus | Measure on corpus | Measure on actual prompt | Keys, delimiters, numbers, and values |
+| Bilingual | Measure on corpus | Measure on corpus | Measure on corpus | Measure on actual prompt | Mixed token distribution |
 
-Không điền số ước lượng vào bảng rồi dùng như giới hạn cố định. Giá trị cần lấy từ tokenizer và tập dữ liệu đang triển khai. Nếu không thể truy cập tokenizer của provider, hãy dùng bộ đếm được provider khuyến nghị hoặc cách ước lượng bảo thủ, sau đó xác minh bằng phản hồi API và theo dõi lỗi input-too-long.
+Do not fill the table with guessed estimates and treat them as hard limits. Values must come from your active tokenizer and production dataset. If you cannot access the provider's tokenizer, use a provider-recommended counter or a conservative estimate, then verify via API responses and monitor for input-too-long errors.
 
-## 9. Ví dụ: cùng giới hạn ký tự nhưng chunk có số token khác nhau
+## 9. Example: Same Character Limit, Different Chunk Token Counts
 
-Giả sử pipeline cắt mọi tài liệu thành đoạn tối đa 1.000 ký tự. Một chunk tiếng Anh có nhiều từ phổ biến và câu ngắn có thể tạo ra số token thấp hơn một chunk cùng số ký tự chứa tên class, URL, JSON hoặc nhiều thuật ngữ hiếm. Một chunk tiếng Việt có dấu, một đoạn tiếng Nhật hoặc một đoạn mã nguồn cũng có thể có tỷ lệ token/ký tự khác nhau. Kết quả chính xác phụ thuộc tokenizer nên không thể kết luận chỉ dựa trên số ký tự.
+Suppose a pipeline cuts every document into segments of at most 1,000 characters. An English chunk with common words and short sentences may produce fewer tokens than a chunk of the same character length containing class names, URLs, JSON, or rare terminology. An accented Vietnamese chunk, a Japanese passage, or a code snippet can also have different token-to-character ratios. Exact counts depend on the tokenizer, so you cannot draw conclusions from character count alone.
 
-Điều này dẫn đến hai tình huống:
+This leads to two scenarios:
 
-- **Chunk vượt giới hạn dù không dài theo ký tự:** embedding request bị từ chối hoặc phải cắt cụt đầu vào. Nếu cắt cụt âm thầm, phần cuối có thể mất mà pipeline vẫn tưởng đã ingest đủ.
-- **Chunk quá ngắn theo token dù dài theo ký tự:** chunk có thể chứa nhiều ký tự Unicode hoặc chuỗi biểu diễn dài nhưng ít nội dung ngữ nghĩa; chia tiếp theo ký tự có thể làm mất cấu trúc mà không cải thiện retrieval.
+- **Chunk exceeds token limit despite short character length:** the embedding request is rejected or the input gets truncated. If truncated silently, the trailing content may vanish while the pipeline assumes full ingestion succeeded.
+- **Chunk is very short in tokens despite long character length:** the chunk may contain many Unicode characters or long serialized strings with sparse semantic content; splitting further by characters can destroy structure without helping retrieval.
 
-Vì vậy, giới hạn ký tự có thể được dùng như một giới hạn phụ để tránh văn bản bất thường, nhưng giới hạn token phải được đo riêng. Hãy kiểm tra cả chunk lớn nhất và phân bố toàn bộ chunk thay vì chỉ xem một ví dụ.
+Thus, a character cap can act as a secondary guardrail against pathological text, but token limits must be measured independently. Inspect both the largest chunk and the full chunk distribution rather than checking a single example.
 
-## 10. Tác động đến chi phí và chất lượng truy xuất
+## 10. Impact on Cost and Retrieval Quality
 
-Chunk size ảnh hưởng đến chi phí ở nhiều giai đoạn:
+Chunk size impacts cost across multiple stages:
 
-- **Embedding:** số token được gửi để tạo vector ảnh hưởng đến chi phí hoặc quota của dịch vụ embedding. Overlap làm tăng lượng văn bản lặp cần embed.
-- **Lưu trữ:** chunk nhỏ thường làm tăng số vector, ID và metadata; chunk lớn có thể giảm số bản ghi nhưng mỗi bản ghi chứa nhiều nội dung.
-- **Retrieval:** chunk lớn có thể đưa nhiều thông tin không liên quan vào top-k; chunk nhỏ có thể khiến cần truy xuất nhiều kết quả để ghép đủ ngữ cảnh.
-- **Generation:** tổng token của các chunk, nguồn dẫn và prompt ảnh hưởng đến chi phí chat model và độ trễ.
-- **Đánh giá:** nhiều chunk trùng lặp có thể làm giảm độ đa dạng của kết quả và khiến reranker xử lý nhiều nội dung tương tự.
+- **Embedding:** the number of tokens sent to generate vectors affects embedding service cost or quota. Overlap increases repeated text that must be embedded.
+- **Storage:** smaller chunks typically increase vector counts, IDs, and metadata; larger chunks reduce record counts, though each record carries more content.
+- **Retrieval:** large chunks can bring unrelated information into top-k; small chunks may require retrieving more results to assemble sufficient context.
+- **Generation:** total tokens across chunks, citations, and prompts drive chat model cost and latency.
+- **Evaluation:** many overlapping chunks can reduce result diversity and force rerankers to process redundant content.
 
-Không tối ưu chi phí chỉ bằng cách giảm chunk size hoặc top-k. Hãy đánh giá đồng thời recall của nguồn liên quan, độ chính xác câu trả lời, tỷ lệ dẫn nguồn, độ trễ và token tiêu thụ. Một cấu hình rẻ hơn nhưng bỏ mất điều kiện quan trọng trong tài liệu có thể làm tăng chi phí xử lý lại hoặc gây sai lệch nghiệp vụ.
+Do not optimize cost solely by shrinking chunk size or top-k. Simultaneously evaluate recall of relevant sources, answer accuracy, citation rate, latency, and token consumption. A cheaper configuration that drops a critical condition from a document can increase rework costs or cause business errors.
 
-## 11. Những lỗi thường gặp khi xử lý token và ngôn ngữ
+## 11. Common Mistakes When Handling Tokens and Languages
 
-- **Coi token là ký tự hoặc từ:** dẫn đến ước lượng sai giới hạn model.
-- **Dùng tokenizer của chat model để kiểm tra embedding input:** hai model có thể có vocabulary và giới hạn khác nhau.
-- **Dùng một hệ số ký tự/token cho mọi ngôn ngữ:** bỏ qua khác biệt ngôn ngữ, hệ chữ, định dạng và nội dung kỹ thuật.
-- **Bỏ dấu tiếng Việt để giảm token:** làm thay đổi ý nghĩa, tên riêng và khả năng tìm kiếm.
-- **Chuẩn hóa Unicode không nhất quán:** tạo ra nội dung hoặc khóa định danh khác nhau giữa ingest và query.
-- **Chỉ đo token trung bình:** không phát hiện chunk cực dài hoặc nhóm tài liệu có mật độ token cao.
-- **Không dành ngân sách cho prompt và câu trả lời:** khiến tổng context vượt giới hạn dù từng chunk hợp lệ.
-- **Giả định splitter luôn dùng tokenizer của provider:** có thể dẫn tới sai khác giữa ước lượng và request thực tế.
-- **Tăng overlap quá mức:** làm tăng chi phí embedding và tạo nhiều kết quả gần trùng lặp.
+- **Treating tokens as characters or words:** leads to misestimating model limits.
+- **Using the chat model's tokenizer to check embedding input:** the two models may have different vocabularies and limits.
+- **Applying one character-to-token ratio across all languages:** ignores differences in language, script, formatting, and technical content.
+- **Stripping Vietnamese diacritics to save tokens:** alters meaning, proper nouns, and search accuracy.
+- **Inconsistent Unicode normalization:** creates mismatched content or identifier keys between ingestion and querying.
+- **Measuring only average tokens:** misses extreme outliers or high-token-density document groups.
+- **Failing to budget for prompts and answers:** causes total context to exceed limits even when individual chunks are valid.
+- **Assuming splitters always use the provider's tokenizer:** can cause discrepancies between estimates and actual requests.
+- **Increasing overlap excessively:** raises embedding costs and creates many near-duplicate results.
 
-## 12. Quy trình thực hành cho kho tài liệu nhiều ngôn ngữ
+## 12. Practical Workflow for Multilingual Document Repositories
 
-Khi thiết kế hoặc điều chỉnh document chunking, hãy thực hiện theo trình tự:
+When designing or tuning document chunking, follow this sequence:
 
-1. Xác định embedding model và chat model thực tế, bao gồm phiên bản, tokenizer và giới hạn đầu vào.
-2. Thu thập mẫu tài liệu đại diện cho từng ngôn ngữ, định dạng và loại nội dung.
-3. Chuẩn hóa encoding và Unicode một cách nhất quán, giữ nguyên dấu và nội dung có ý nghĩa.
-4. Chia theo cấu trúc tài liệu trước, sau đó áp dụng giới hạn token phù hợp với embedding model.
-5. Đo lại token count của chunk bằng tokenizer phù hợp; kiểm tra giá trị p95 và chunk cực đại.
-6. Dựng prompt mẫu để kiểm tra tổng token theo tokenizer của chat model, dành ngân sách cho lịch sử và câu trả lời.
-7. Thử các cấu hình chunk size và overlap trên bộ câu hỏi chuẩn, bao gồm câu hỏi tiếng Việt và câu hỏi đa ngôn ngữ.
-8. Đo retrieval, độ chính xác câu trả lời, dẫn nguồn, độ trễ và chi phí trước khi chọn cấu hình.
-9. Lưu phiên bản chiến lược chunking và model embedding cùng metadata để có thể tái tạo hoặc re-index khi thay đổi.
+1. Identify your actual embedding model and chat model, including versions, tokenizers, and input limits.
+2. Collect a representative document sample covering every language, format, and content type.
+3. Normalize encoding and Unicode consistently, preserving diacritics and meaningful content.
+4. Split by document structure first, then apply token limits tailored to the embedding model.
+5. Re-measure chunk token counts with the appropriate tokenizer; inspect p95 and maximum chunk sizes.
+6. Build sample prompts to verify total tokens under the chat model's tokenizer, reserving budget for history and answers.
+7. Test chunk size and overlap configurations on a benchmark question set, including Vietnamese and multilingual queries.
+8. Measure retrieval, answer accuracy, citations, latency, and cost before choosing a configuration.
+9. Store the chunking strategy version and embedding model in metadata so you can reproduce or re-index on changes.
 
-Với dữ liệu tiếng Việt, cần kiểm tra riêng các trường hợp có dấu, từ ghép nhiều âm tiết, tên riêng, thuật ngữ tiếng Anh xen kẽ và văn bản bị OCR. Với dữ liệu đa ngôn ngữ, hãy đánh giá theo từng nhóm thay vì chỉ dùng một bộ câu hỏi đơn ngữ. Một cấu hình tốt là cấu hình giữ được đơn vị ý nghĩa, nằm trong giới hạn token của model và cho kết quả truy xuất tốt trên dữ liệu thực tế.
+For Vietnamese data, specifically test cases with diacritics, multi-syllable compound words, proper nouns, interspersed English terms, and OCR-extracted text. For multilingual corpora, evaluate per group rather than relying on a single monolingual question set. A strong configuration is one that preserves meaningful units, stays within model token limits, and performs well on real retrieval data.
 
-## 13. Tự kiểm tra
+## 13. Self-Check
 
-1. Vì sao số ký tự hoặc số từ không thể thay thế token count của tokenizer cụ thể?
-2. Vì sao tiếng Việt có khoảng trắng giữa các âm tiết nhưng vẫn không thể đếm token bằng cách đếm từ tách theo khoảng trắng?
-3. Khi ingest, cần dùng giới hạn token của embedding model hay chat model? Khi dựng prompt, cần kiểm tra giới hạn nào?
-4. Vì sao không nên bỏ dấu tiếng Việt hoặc chuẩn hóa Unicode tùy tiện để giảm token?
-5. Những thành phần nào ngoài chunk được truy xuất cần được tính vào ngân sách context của chat model?
-6. Vì sao nên theo dõi p95 và chunk cực đại thay vì chỉ theo dõi token count trung bình?
+1. Why can character count or word count not replace the token count of a specific tokenizer?
+2. Why does Vietnamese, despite having spaces between syllables, still prevent counting tokens by splitting words on spaces?
+3. During ingestion, should you check the embedding model's or the chat model's token limit? When assembling the prompt, which limit should you check?
+4. Why should you not strip Vietnamese diacritics or apply arbitrary Unicode normalization just to reduce tokens?
+5. Besides retrieved chunks, what other components must be included in the chat model's context budget?
+6. Why should you monitor p95 and maximum chunk size rather than only average token counts?

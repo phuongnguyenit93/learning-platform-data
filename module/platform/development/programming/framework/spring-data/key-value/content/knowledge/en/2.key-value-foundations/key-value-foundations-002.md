@@ -1,34 +1,34 @@
-# Không gian khóa và phạm vi duy nhất của định danh
+# Keyspaces and Identifier Uniqueness Scope
 
-Trong một kho dữ liệu dạng khóa–giá trị, một bản ghi thường được tìm bằng một khóa. Tuy nhiên, khi ứng dụng lưu nhiều loại đối tượng, chỉ nói “bản ghi có khóa `42`” vẫn chưa đủ để xác định bản ghi nào. Khóa `42` thuộc nhóm dữ liệu nào? Nó là sản phẩm, khách hàng hay phiên làm việc? Spring Data KeyValue giải quyết phần phân vùng logic này bằng khái niệm **keyspace** (không gian khóa).
+In a key–value data store, a record is typically located by a key. However, when an application stores multiple types of objects, simply saying "the record with key `42`" is not enough to determine which record is meant. Which data group does key `42` belong to? Is it a product, a customer, or a session? Spring Data KeyValue addresses this logical partitioning with the concept of a **keyspace**.
 
-Khi thiết kế mô hình, hãy xem định danh của một bản ghi là cặp **(keyspace, id)**. `id` xác định một bản ghi bên trong keyspace; keyspace xác định phạm vi mà `id` có ý nghĩa. Vì vậy, hai đối tượng có thể dùng cùng giá trị `id` nếu chúng thuộc hai keyspace khác nhau. Ngược lại, hai đối tượng cùng keyspace phải có định danh khác nhau nếu chúng cần tồn tại độc lập.
+When designing a model, think of a record's identifier as the pair **(keyspace, id)**. `id` identifies a record within the keyspace; the keyspace defines the scope in which `id` has meaning. Therefore, two objects can share the same `id` value if they belong to different keyspaces. Conversely, two objects in the same keyspace must have different identifiers if they need to exist independently.
 
-## 1. Keyspace là gì?
+## 1. What Is a Keyspace?
 
-Keyspace là tên của một vùng lưu trữ logic chứa các bản ghi có cùng ngữ nghĩa hoặc cùng loại. Có thể hình dung kho dữ liệu gồm nhiều nhóm, mỗi nhóm ánh xạ một định danh tới một đối tượng:
+A keyspace is the name of a logical storage region containing records with the same semantics or type. You can picture the data store as consisting of multiple groups, each mapping an identifier to an object:
 
 ```text
-Kho KeyValue
+KeyValue Store
 ├── products
-│   ├── "42" -> Product(id="42", name="Bàn phím")
-│   └── "43" -> Product(id="43", name="Chuột")
+│   ├── "42" -> Product(id="42", name="Keyboard")
+│   └── "43" -> Product(id="43", name="Mouse")
 └── customers
     ├── "42" -> Customer(id="42", name="An")
-    └── "51" -> Customer(id="51", name="Bình")
+    └── "51" -> Customer(id="51", name="Binh")
 ```
 
-Ở ví dụ này, `products` và `customers` là hai keyspace. Cả hai đều có thể chứa khóa `42`, bởi vì hai khóa đó nằm trong hai phạm vi khác nhau. Khi đọc dữ liệu, ứng dụng phải xác định đúng cả keyspace lẫn định danh.
+In this example, `products` and `customers` are two keyspaces. Both can contain key `42`, because those two keys live in different scopes. When reading data, the application must specify both the keyspace and the identifier correctly.
 
-Keyspace là khái niệm logic của tầng KeyValue. Tùy adapter, nó có thể được triển khai bằng một map lồng nhau, một collection, một tiền tố trong tên khóa hoặc một cấu trúc lưu trữ tương đương. Không nên mặc định rằng keyspace luôn là schema, database hay bảng vật lý. Adapter quyết định cách ánh xạ khái niệm này xuống hệ thống lưu trữ cụ thể.
+A keyspace is a logical concept at the KeyValue layer. Depending on the adapter, it may be implemented as a nested map, a collection, a key-name prefix, or an equivalent storage structure. Do not assume that a keyspace is always a physical schema, database, or table. The adapter decides how to map this concept onto a specific storage system.
 
-Trong Spring Data KeyValue, `KeyValueTemplate` và repository làm việc với metadata của kiểu miền để xác định vùng dữ liệu cần truy cập. `KeyValueAdapter` đảm nhiệm các thao tác ở tầng lưu trữ. Với adapter dựa trên Map, mỗi keyspace có thể được hình dung như một map riêng, trong đó khóa là định danh và giá trị là đối tượng được lưu.
+In Spring Data KeyValue, `KeyValueTemplate` and repositories work with the domain type's metadata to determine which data region to access. `KeyValueAdapter` handles operations at the storage layer. With a Map-based adapter, each keyspace can be envisioned as its own map, where keys are identifiers and values are the stored objects.
 
-## 2. Định danh duy nhất trong phạm vi nào?
+## 2. Within What Scope Is an Identifier Unique?
 
-Định danh không nhất thiết phải duy nhất trên toàn bộ kho KeyValue. Điều quan trọng là nó duy nhất trong keyspace mà bản ghi thuộc về.
+An identifier does not need to be unique across the entire KeyValue store. What matters is that it is unique within the keyspace to which the record belongs.
 
-Giả sử hệ thống có hai kiểu miền:
+Suppose the system has two domain types:
 
 ```java
 @KeySpace("products")
@@ -50,31 +50,31 @@ public class Customer {
 }
 ```
 
-`@Id` đánh dấu thuộc tính dùng làm định danh của đối tượng. `@KeySpace` khai báo tên keyspace cho kiểu miền. Hai lớp có thể cùng có `id = "42"` mà không xung đột, vì một đối tượng thuộc `products`, đối tượng còn lại thuộc `customers`.
+`@Id` marks the property used as the object's identifier. `@KeySpace` declares the keyspace name for the domain type. The two classes can both have `id = "42"` without conflict because one object belongs to `products` and the other belongs to `customers`.
 
-Có thể mô tả phạm vi định danh bằng bảng sau:
+Identifier scope can be described by the following table:
 
-| Keyspace | ID | Đối tượng | Ý nghĩa |
+| Keyspace | ID | Object | Meaning |
 |---|---|---|---|
-| `products` | `42` | `Product` | Sản phẩm có mã 42 |
-| `customers` | `42` | `Customer` | Khách hàng có mã 42 |
-| `products` | `43` | `Product` | Sản phẩm có mã 43 |
+| `products` | `42` | `Product` | Product with code 42 |
+| `customers` | `42` | `Customer` | Customer with code 42 |
+| `products` | `43` | `Product` | Product with code 43 |
 
-Hai hàng đầu là hai bản ghi khác nhau. Nếu một đối tượng khác cũng được ghi vào `products` với ID `42`, nó sẽ tranh cùng một vị trí định danh trong keyspace đó. Adapter và thao tác ghi sẽ quyết định cách xử lý trường hợp ghi trùng, chẳng hạn cập nhật giá trị hiện có hoặc từ chối thao tác. Thiết kế ứng dụng nên bảo đảm tính duy nhất trước khi ghi, thay vì dựa vào hành vi tình cờ của adapter.
+The first two rows are two distinct records. If another object is also written to `products` with ID `42`, it competes for the same identifier slot in that keyspace. The adapter and write operation determine how duplicate writes are handled, such as updating the existing value or rejecting the operation. Application design should ensure uniqueness before writing rather than relying on incidental adapter behavior.
 
-Mô hình này có ba hệ quả thực tế:
+This model has three practical consequences:
 
-1. **Cùng ID, khác keyspace:** có thể là hai bản ghi độc lập.
-2. **Khác ID, cùng keyspace:** là hai vị trí bản ghi khác nhau.
-3. **Cùng ID, cùng keyspace:** cùng chỉ tới một vị trí định danh; không thể coi chúng là hai bản ghi độc lập trong cùng phạm vi.
+1. **Same ID, different keyspaces:** they can be two independent records.
+2. **Different IDs, same keyspace:** they occupy two distinct record locations.
+3. **Same ID, same keyspace:** they point to the same identifier slot; they cannot be treated as two independent records in the same scope.
 
-Vì thế, phát biểu “ID phải duy nhất” cần được hiểu đầy đủ là “ID phải duy nhất trong keyspace tương ứng”.
+Therefore, the statement "the ID must be unique" should be understood in full as "the ID must be unique within its corresponding keyspace".
 
-## 3. Khai báo keyspace trong mô hình miền
+## 3. Declaring a Keyspace in the Domain Model
 
-Spring Data cung cấp annotation `@KeySpace` trong gói `org.springframework.data.keyvalue.annotation` để gắn tên keyspace với một kiểu miền. Annotation `@Id` thuộc hệ thống mapping chung của Spring Data, nằm trong gói `org.springframework.data.annotation`.
+Spring Data provides the `@KeySpace` annotation in the `org.springframework.data.keyvalue.annotation` package to associate a keyspace name with a domain type. The `@Id` annotation belongs to Spring Data's common mapping system, located in the `org.springframework.data.annotation` package.
 
-Ví dụ khai báo hai kiểu miền:
+Example of declaring two domain types:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -136,15 +136,15 @@ public class Customer {
 }
 ```
 
-Tên keyspace nên ổn định và phản ánh mục đích lưu trữ. Ví dụ `catalog-products` dễ hiểu hơn một tên phụ thuộc vào màn hình giao diện hoặc tên biến trong code. Khi nhiều nhóm cùng sử dụng một kho, có thể thêm tiền tố theo bounded context như `catalog-`, `crm-` hoặc `session-` để giảm nguy cơ đặt trùng tên.
+Keyspace names should be stable and reflect their storage purpose. For example, `catalog-products` is easier to understand than a name tied to a UI screen or a variable name in code. When multiple teams share one store, you can add a bounded-context prefix such as `catalog-`, `crm-`, or `session-` to reduce naming collisions.
 
-Nếu kiểu miền không khai báo `@KeySpace`, keyspace được xác định theo cơ chế phân giải keyspace của cấu hình mapping đang sử dụng. Cơ chế mặc định và khả năng tùy biến có thể phụ thuộc phiên bản Spring Data và cấu hình adapter. Khi keyspace là một phần quan trọng của hợp đồng dữ liệu, hãy khai báo rõ ràng hoặc kiểm tra `KeySpaceResolver` đang được cấu hình; không nên tự giả định tên vật lý mà framework sẽ tạo ra.
+If a domain type does not declare `@KeySpace`, the keyspace is determined by the keyspace resolution mechanism of the mapping configuration in use. The default mechanism and customization options may depend on the Spring Data version and adapter configuration. When the keyspace is an important part of the data contract, declare it explicitly or check the configured `KeySpaceResolver`; do not assume the physical name the framework will generate.
 
-`@KeySpace` gắn keyspace với kiểu miền. Nó không tự tạo một keyspace riêng cho từng đối tượng, cũng không biến một thuộc tính bất kỳ thành phạm vi tenant. Nếu cần phân vùng theo tenant hoặc theo từng bản ghi, ứng dụng phải thiết kế chiến lược định danh và phân vùng tương ứng.
+`@KeySpace` binds a keyspace to a domain type. It does not automatically create a separate keyspace per object instance, nor does it turn an arbitrary property into a tenant scope. If partitioning by tenant or per record is needed, the application must design an appropriate identifier and partitioning strategy.
 
-## 4. Keyspace được dùng khi thao tác với repository
+## 4. How Keyspaces Are Used in Repository Operations
 
-Repository của Spring Data KeyValue làm việc với một kiểu miền và kiểu định danh cụ thể. Ví dụ:
+A Spring Data KeyValue repository works with a specific domain type and identifier type. For example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -158,29 +158,29 @@ public interface CustomerRepository
 }
 ```
 
-Khi repository lưu hoặc tìm một đối tượng, metadata của kiểu miền giúp Spring Data xác định keyspace; thuộc tính `@Id` cung cấp định danh. Do đó, hai repository có thể xử lý cùng chuỗi ID mà vẫn truy cập hai vùng dữ liệu khác nhau:
+When a repository saves or looks up an object, the domain type's metadata helps Spring Data determine the keyspace; the `@Id` property provides the identifier. As a result, two repositories can handle the same ID string while still accessing two separate data regions:
 
 ```java
-productRepository.save(new Product("42", "Bàn phím"));
+productRepository.save(new Product("42", "Keyboard"));
 customerRepository.save(new Customer("42", "An"));
 
 Product product = productRepository.findById("42").orElseThrow();
 Customer customer = customerRepository.findById("42").orElseThrow();
 ```
 
-Ví dụ giả định hai repository đã được cấu hình và đưa vào ứng dụng. Lời gọi `findById("42")` ở repository sản phẩm tìm trong phạm vi của `Product`; lời gọi tương tự ở repository khách hàng tìm trong phạm vi của `Customer`. Kiểu miền và mapping metadata là một phần của ngữ cảnh truy cập, không chỉ riêng chuỗi ID.
+The example assumes both repositories have been configured and wired into the application. Calling `findById("42")` on the product repository searches within the scope of `Product`; the corresponding call on the customer repository searches within the scope of `Customer`. The domain type and mapping metadata are part of the access context, not just the ID string alone.
 
-Điều này cũng giải thích vì sao không nên xem `findById(id)` là một phép tìm kiếm toàn cục trên mọi kiểu dữ liệu. Phương thức thuộc một repository cụ thể nên phạm vi tìm kiếm của nó gắn với kiểu miền mà repository quản lý.
+This also explains why `findById(id)` should not be viewed as a global search across all data types. The method belongs to a specific repository, so its search scope is bound to the domain type that the repository manages.
 
-## 5. Keyspace trong adapter dựa trên Map
+## 5. Keyspaces in a Map-Based Adapter
 
-Adapter dựa trên Map giúp quan sát rõ mối quan hệ giữa keyspace và ID. Có thể hình dung cấu trúc nội bộ ở mức khái niệm như sau:
+A Map-based adapter makes it easy to observe the relationship between keyspace and ID. Conceptually, its internal structure can be pictured as:
 
 ```java
 Map<String, Map<Object, Object>> store;
 ```
 
-Map bên ngoài được tra cứu bằng tên keyspace. Map bên trong được tra cứu bằng ID. Đây là mô hình minh họa cho cách tổ chức dữ liệu; không nên phụ thuộc vào cấu trúc triển khai nội bộ cụ thể của một phiên bản adapter.
+The outer map is looked up by keyspace name. The inner map is looked up by ID. This is an illustrative model of how data is organized; do not depend on the specific internal implementation structure of a particular adapter version.
 
 ```text
 store
@@ -191,94 +191,94 @@ store
         └── "42" -> Customer
 ```
 
-Khi truy cập sản phẩm `42`, tầng lưu trữ cần cả hai thông tin `catalog-products` và `42`. Nếu chỉ đưa ID `42` mà không xác định keyspace, hệ thống không có đủ ngữ cảnh để biết cần lấy sản phẩm hay khách hàng.
+When accessing product `42`, the storage layer needs both `catalog-products` and `42`. If only the ID `42` is supplied without specifying a keyspace, the system lacks sufficient context to know whether to fetch a product or a customer.
 
-Adapter là thành phần hiện thực hóa hợp đồng lưu trữ. Các adapter khác nhau có thể tổ chức keyspace khác nhau và có quy tắc khác nhau về so sánh khóa, ghi đè, xóa hoặc lưu trữ bền vững. Vì vậy, nên giữ logic nghiệp vụ ở mức keyspace và ID do mapping cung cấp, đồng thời kiểm tra hành vi cụ thể của adapter được chọn.
+The adapter is the component that implements the storage contract. Different adapters may organize keyspaces differently and have different rules for key comparison, overwriting, deletion, or durable storage. Therefore, keep business logic at the keyspace and ID level provided by mapping, while verifying the concrete behavior of the chosen adapter.
 
-Với Map adapter trong bộ nhớ, dữ liệu thường chỉ tồn tại trong vòng đời của tiến trình hoặc đối tượng adapter. Keyspace giúp chia nhóm dữ liệu trong bộ nhớ; nó không tự cung cấp sao lưu, đồng bộ giữa nhiều instance hay độ bền sau khi ứng dụng khởi động lại.
+With an in-memory Map adapter, data typically exists only for the lifetime of the process or adapter instance. Keyspaces organize data into groups in memory; they do not automatically provide backup, multi-instance synchronization, or durability across application restarts.
 
-## 6. Chọn phạm vi keyspace phù hợp
+## 6. Choosing an Appropriate Keyspace Scope
 
-Một keyspace tốt giúp người đọc nhận ra loại dữ liệu được lưu và giới hạn nơi một ID có ý nghĩa. Khi thiết kế, có thể áp dụng các nguyên tắc sau:
+A good keyspace helps readers recognize the kind of data stored and bounds where an ID has meaning. When designing, you can apply the following principles:
 
-- **Nhóm theo ngữ nghĩa lưu trữ:** sản phẩm, khách hàng, phiên làm việc và tác vụ nền thường nên có các keyspace riêng nếu chúng là các tập bản ghi độc lập.
-- **Đặt tên ổn định:** tên keyspace là một phần của cách dữ liệu được định vị. Tránh tên gắn với màn hình, ngôn ngữ hiển thị hoặc chi tiết triển khai dễ thay đổi.
-- **Giữ quy ước nhất quán:** thống nhất cách viết chữ thường, dấu phân cách và tiền tố giữa các nhóm.
-- **Chọn ID ổn định:** ID không nên thay đổi trong thời gian bản ghi tồn tại. Với Map, khóa còn chịu ảnh hưởng của quy tắc `equals` và `hashCode` của đối tượng được dùng làm khóa; kiểu ID bất biến như `String`, `UUID` hoặc kiểu số thường dễ kiểm soát hơn các đối tượng mutable.
-- **Xác định chính sách ghi trùng:** quyết định rõ thao tác ghi trùng ID sẽ cập nhật, từ chối hay được xử lý theo quy tắc nào của adapter. Không để hai luồng nghiệp vụ vô tình ghi vào cùng một vị trí.
-- **Tránh dùng keyspace như cơ chế phân quyền:** tên keyspace chỉ tổ chức dữ liệu. Nó không thay thế xác thực, kiểm tra quyền truy cập hoặc cô lập dữ liệu giữa các khách hàng.
+- **Group by storage semantics:** products, customers, sessions, and background jobs should generally have separate keyspaces if they are independent record sets.
+- **Choose stable names:** the keyspace name is part of how data is addressed. Avoid names tied to UI screens, display languages, or volatile implementation details.
+- **Maintain consistent conventions:** standardize casing, separators, and prefixes across groups.
+- **Choose stable IDs:** an ID should not change while a record exists. With a Map, keys are also affected by the `equals` and `hashCode` rules of the object used as the key; immutable ID types such as `String`, `UUID`, or numeric types are generally easier to control than mutable objects.
+- **Define duplicate-write policies:** clearly decide whether writing a duplicate ID should update, reject, or follow specific adapter rules. Do not let two business flows accidentally write to the same slot.
+- **Avoid using keyspaces as an access-control mechanism:** a keyspace name only organizes data. It does not replace authentication, authorization checks, or data isolation between customers.
 
-Không có một số lượng keyspace tối ưu cho mọi ứng dụng. Nếu mỗi loại miền độc lập có một keyspace riêng, phạm vi ID thường dễ hiểu. Nếu nhiều kiểu miền được cố ý lưu chung một keyspace, ứng dụng cần bảo đảm ID không va chạm và có quy tắc phân biệt kiểu dữ liệu rõ ràng. Quyết định này nên xuất phát từ cách truy cập và vòng đời dữ liệu, không chỉ từ số lượng lớp Java.
+There is no single optimal number of keyspaces for every application. When each independent domain type has its own keyspace, ID scoping is usually easy to reason about. If multiple domain types are intentionally stored in one shared keyspace, the application must ensure IDs do not collide and establish clear rules to distinguish types. This decision should stem from access patterns and data lifecycles, not merely from the number of Java classes.
 
-## 7. Các lỗi thiết kế thường gặp
+## 7. Common Design Pitfalls
 
-### Dùng một keyspace chung cho các loại dữ liệu không liên quan
+### Sharing One Keyspace for Unrelated Data Types
 
-Giả sử cả `Product` và `Customer` đều được ánh xạ vào keyspace `records`, đồng thời cả hai đều có ID `42`. Khi đó, hai đối tượng cùng tranh một vị trí. Tùy adapter và thao tác ghi, một bản ghi có thể thay thế hoặc làm mất khả năng truy cập bản ghi kia.
+Suppose both `Product` and `Customer` are mapped to the `records` keyspace, and both have ID `42`. In that case, the two objects compete for the same slot. Depending on the adapter and write operation, one record may replace the other or make it inaccessible.
 
-Hãy tách keyspace theo loại dữ liệu, hoặc thiết kế ID có tiền tố phân biệt nếu việc dùng chung keyspace là chủ ý. Ví dụ `product:42` và `customer:42` là hai ID khác nhau trong cùng một keyspace.
+Separate keyspaces by data type, or design IDs with distinguishing prefixes if sharing a keyspace is intentional. For example, `product:42` and `customer:42` are two distinct IDs within the same keyspace.
 
-### Nghĩ rằng ID tự động duy nhất trên toàn hệ thống
+### Assuming IDs Are Automatically System-Wide Unique
 
-Một ID do hệ thống bán hàng cấp có thể trùng với ID do hệ thống CRM cấp. Nếu hai nguồn dữ liệu cùng ghi vào một keyspace, ứng dụng cần tạo không gian ID chung hoặc thêm namespace nguồn vào ID. Việc hai hệ thống độc lập đều dùng UUID làm ID cũng không loại bỏ nhu cầu xác định keyspace; nó chỉ làm xác suất va chạm ID thấp hơn.
+An ID issued by a sales system may collide with an ID issued by a CRM system. If two data sources write into the same keyspace, the application must establish a shared ID space or add a source namespace to the ID. Even if two independent systems both use UUIDs as IDs, that does not eliminate the need to specify a keyspace; it only lowers the probability of ID collisions.
 
-### Đổi tên keyspace mà không chuyển dữ liệu
+### Renaming a Keyspace Without Migrating Data
 
-Đổi `products` thành `catalog-products` làm thay đổi vị trí logic mà mapping dùng để truy cập bản ghi. Dữ liệu đã ghi ở keyspace cũ không tự động chuyển sang keyspace mới. Nếu ứng dụng cần đổi tên, hãy lập kế hoạch đọc dữ liệu cũ, ghi sang vùng mới, xác minh số lượng và nội dung, rồi mới chuyển luồng đọc/ghi.
+Changing `products` to `catalog-products` changes the logical location that mapping uses to access records. Data previously written to the old keyspace does not automatically move to the new keyspace. If the application needs to rename a keyspace, plan to read the old data, write it to the new region, verify counts and contents, and only then switch read/write traffic.
 
-### Dùng keyspace như phân vùng tenant nhưng không kiểm soát ngữ cảnh
+### Using Keyspaces as Tenant Partitions Without Controlling Context
 
-Một tên keyspace cố định trên lớp miền không tự thay đổi theo người dùng đăng nhập. Nếu ứng dụng đa tenant, cần xác định tenant được đưa vào keyspace, ID hay một lớp phân vùng khác; đồng thời bảo đảm mọi thao tác đọc, ghi và xóa đều lấy tenant từ ngữ cảnh đã được xác thực. Không lấy tên tenant tùy ý từ request rồi ghép thành keyspace mà không kiểm tra quyền.
+A fixed keyspace name on a domain class does not automatically change per logged-in user. In a multi-tenant application, you must decide whether the tenant goes into the keyspace, the ID, or another partitioning layer, and ensure every read, write, and delete operation obtains the tenant from an authenticated context. Never take an arbitrary tenant name from a request and concatenate it into a keyspace without checking permissions.
 
-### Dùng ID mutable làm khóa Map
+### Using Mutable IDs as Map Keys
 
-Nếu một đối tượng được dùng trực tiếp làm khóa Map và các trường tham gia `equals`/`hashCode` thay đổi sau khi lưu, thao tác tìm hoặc xóa có thể không còn định vị được phần tử như mong đợi. Dùng ID bất biến giúp hành vi tra cứu ổn định hơn.
+If an object is used directly as a Map key and the fields participating in `equals`/`hashCode` change after saving, find or delete operations may no longer locate the element as expected. Using immutable IDs makes lookup behavior more reliable.
 
-## 8. Thay đổi keyspace và di chuyển dữ liệu
+## 8. Changing Keyspaces and Migrating Data
 
-Keyspace là một phần của địa chỉ bản ghi. Có thể xem địa chỉ logic là:
+The keyspace is part of a record's address. The logical address can be viewed as:
 
 ```text
 address = (keyspace, id)
 ```
 
-Thay đổi một trong hai thành phần đều có thể khiến ứng dụng truy cập một vị trí khác. Khi đổi tên keyspace hoặc chuyển một kiểu miền sang keyspace mới, hãy coi đó là một thay đổi dữ liệu cần migration.
+Changing either component can cause the application to access a different location. When renaming a keyspace or moving a domain type to a new keyspace, treat it as a data change that requires migration.
 
-Một quy trình chuyển đổi có kiểm soát thường gồm các bước:
+A controlled migration process typically includes these steps:
 
-1. Xác định keyspace cũ, keyspace mới và quy tắc giữ nguyên ID.
-2. Đọc các bản ghi từ keyspace cũ bằng adapter hoặc API phù hợp.
-3. Ghi bản ghi vào keyspace mới, kiểm tra chính sách khi ID đã tồn tại.
-4. Đối chiếu số lượng, ID và các trường quan trọng giữa hai vùng.
-5. Chuyển luồng đọc/ghi sang keyspace mới sau khi xác minh.
-6. Chỉ xóa dữ liệu cũ khi đã có kế hoạch khôi phục và không còn luồng ứng dụng phụ thuộc vào nó.
+1. Identify the old keyspace, the new keyspace, and the rules for preserving IDs.
+2. Read records from the old keyspace using the appropriate adapter or API.
+3. Write records to the new keyspace, checking the policy when an ID already exists.
+4. Reconcile counts, IDs, and important fields between both regions.
+5. Switch read/write flows to the new keyspace after verification.
+6. Delete the old data only after a rollback plan is in place and no application flows depend on it.
 
-Với kho Map trong bộ nhớ, cần nhớ rằng dữ liệu có thể mất khi tiến trình dừng. Một quy trình migration chỉ dựa vào dữ liệu đang nằm trong RAM không thay thế được cơ chế lưu trữ bền vững. Nếu dữ liệu cần được giữ qua lần khởi động, hãy chọn adapter hoặc hệ thống lưu trữ có bảo đảm độ bền phù hợp.
+With an in-memory Map store, remember that data can be lost when the process stops. A migration procedure relying solely on data in RAM cannot replace a durable storage mechanism. If data must survive restarts, choose an adapter or storage system with appropriate durability guarantees.
 
-## 9. Kiểm thử phạm vi định danh
+## 9. Testing Identifier Scope
 
-Kiểm thử nên chứng minh rằng ứng dụng định vị bản ghi bằng đúng cặp keyspace và ID. Với adapter Map, có thể viết kiểm thử tích hợp ở tầng repository để xác nhận các trường hợp quan trọng:
+Tests should prove that the application locates records using the right keyspace and ID pair. With the Map adapter, you can write integration tests at the repository layer to verify key scenarios:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Lưu `Product` ID `42`, lưu `Customer` ID `42` | Hai repository đọc lại đúng hai đối tượng độc lập |
-| Lưu hai `Product` có cùng ID `42` | Hành vi trùng ID đúng với chính sách đã chọn và được kiểm thử rõ ràng |
-| Tìm `Product` ID không tồn tại | Không trả về bản ghi thuộc keyspace khác chỉ vì trùng ID |
-| Đổi tên keyspace trong mapping | Kiểm thử phát hiện dữ liệu cũ không tự xuất hiện ở keyspace mới |
-| Xóa bản ghi trong một keyspace | Không làm mất bản ghi cùng ID ở keyspace khác |
+| Save `Product` ID `42`, save `Customer` ID `42` | Both repositories read back two independent objects correctly |
+| Save two `Product`s with the same ID `42` | Duplicate-ID behavior matches the chosen policy and is explicitly tested |
+| Look up a non-existent `Product` ID | Does not return a record from another keyspace merely because the ID matches |
+| Rename a keyspace in mapping | Test detects that old data does not automatically appear in the new keyspace |
+| Delete a record in one keyspace | Does not remove a record with the same ID in another keyspace |
 
-Ví dụ dưới đây mô tả ý tưởng kiểm thử repository; cách khởi tạo adapter và repository cụ thể phụ thuộc cấu hình của ứng dụng:
+The example below illustrates the repository test idea; how the adapter and repositories are initialized specifically depends on the application configuration:
 
 ```java
 @Test
 void sameIdCanExistInDifferentKeyspaces() {
-    productRepository.save(new Product("42", "Bàn phím"));
+    productRepository.save(new Product("42", "Keyboard"));
     customerRepository.save(new Customer("42", "An"));
 
     assertThat(productRepository.findById("42"))
             .get()
             .extracting(Product::getName)
-            .isEqualTo("Bàn phím");
+            .isEqualTo("Keyboard");
 
     assertThat(customerRepository.findById("42"))
             .get()
@@ -287,27 +287,27 @@ void sameIdCanExistInDifferentKeyspaces() {
 }
 ```
 
-Ngoài kiểm thử repository, hãy kiểm tra mapping metadata hoặc resolver nếu ứng dụng tùy biến cách xác định keyspace. Một bài kiểm thử chỉ xác nhận `findById` trả về đúng đối tượng trong trường hợp đơn giản có thể bỏ sót lỗi khi hai kiểu miền vô tình dùng chung keyspace.
+In addition to repository tests, test mapping metadata or the resolver if the application customizes how keyspaces are determined. A test that only verifies `findById` returns the right object in a simple case may miss bugs when two domain types accidentally share a keyspace.
 
-## 10. Phân biệt keyspace với các khái niệm gần giống
+## 10. Distinguishing Keyspaces from Related Concepts
 
-| Khái niệm | Vai trò | Quan hệ với keyspace |
+| Concept | Role | Relationship to keyspace |
 |---|---|---|
-| `@Id` | Đánh dấu thuộc tính định danh của đối tượng | Cung cấp thành phần ID bên trong keyspace |
-| `@KeySpace` | Khai báo vùng dữ liệu logic cho kiểu miền | Xác định phạm vi tra cứu ID |
-| Repository | Cung cấp API thao tác theo kiểu miền | Dùng mapping của kiểu miền để xác định vùng dữ liệu |
-| `KeyValueTemplate` | Cung cấp API thao tác KeyValue ở mức template | Phối hợp metadata và adapter để thực hiện thao tác |
-| `KeyValueAdapter` | Kết nối mô hình KeyValue với cách lưu trữ cụ thể | Hiện thực hóa việc lưu và truy xuất theo keyspace, ID |
-| Database/schema/table | Cấu trúc vật lý hoặc logic của một hệ quản trị cụ thể | Có thể là cách adapter ánh xạ keyspace, nhưng không đồng nghĩa với keyspace |
+| `@Id` | Marks the identifier property of an object | Provides the ID component inside the keyspace |
+| `@KeySpace` | Declares the logical data region for a domain type | Determines the ID lookup scope |
+| Repository | Provides a domain-type-specific operations API | Uses domain-type mapping to determine the data region |
+| `KeyValueTemplate` | Provides template-level KeyValue operations API | Coordinates metadata and adapter to execute operations |
+| `KeyValueAdapter` | Connects the KeyValue model to a concrete store | Implements storage and retrieval by keyspace and ID |
+| Database/schema/table | Physical or logical structure of a specific DBMS | May be how an adapter maps a keyspace, but is not synonymous with keyspace |
 
-Sự phân biệt này giúp tránh nhầm lẫn giữa định danh của đối tượng và vị trí lưu trữ của đối tượng. `@Id` trả lời “bản ghi nào trong phạm vi hiện tại?”, còn keyspace trả lời “phạm vi nào đang được truy cập?”.
+This distinction helps avoid confusing an object's identifier with its storage location. `@Id` answers "which record in the current scope?", whereas keyspace answers "which scope is being accessed?".
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-1. Hai lớp `Order` và `Invoice` đều có `@Id String id`. Trong trường hợp nào chúng có thể cùng dùng ID `100` mà không xung đột?
-2. Nếu hai kiểu miền được ánh xạ vào cùng keyspace và cùng ID, vì sao ứng dụng không nên mặc định rằng chúng là hai bản ghi độc lập?
-3. Khi đổi tên keyspace, vì sao việc đổi annotation chưa đủ để chuyển dữ liệu đã lưu?
-4. Với Map adapter, vì sao ID bất biến thường an toàn hơn một đối tượng mutable được dùng làm khóa?
-5. Keyspace có thể thay thế kiểm tra quyền truy cập dữ liệu đa tenant hay không? Hãy giải thích.
+1. Two classes `Order` and `Invoice` both have `@Id String id`. Under what condition can they both use ID `100` without conflict?
+2. If two domain types are mapped to the same keyspace and share the same ID, why should the application not assume they are two independent records?
+3. When renaming a keyspace, why is changing the annotation not enough to move already-stored data?
+4. With the Map adapter, why is an immutable ID generally safer than a mutable object used as a key?
+5. Can a keyspace replace multi-tenant data access-control checks? Explain.
 
-**Gợi ý:** Hãy trả lời bằng cách xác định cặp `(keyspace, id)` cho từng bản ghi, sau đó xét adapter đang dùng để hiểu cách cặp đó được ánh xạ vào kho lưu trữ.
+**Hint:** Answer by identifying the `(keyspace, id)` pair for each record, then examine the adapter in use to understand how that pair is mapped into the underlying store.

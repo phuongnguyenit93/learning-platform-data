@@ -1,14 +1,14 @@
-# Chi phí tra cứu theo ID so với quét dữ liệu theo thuộc tính
+# ID Lookup Cost vs. Property-Based Data Scanning
 
-Khi dùng Spring Data KeyValue, cách truy vấn ảnh hưởng trực tiếp đến thời gian xử lý và lượng bộ nhớ cần dùng. Tra cứu theo ID thường có thể đi thẳng tới khóa trong keyspace. Truy vấn theo một thuộc tính như email hoặc trạng thái thường cần kiểm tra nhiều entity nếu adapter không có secondary index tương ứng.
+When using Spring Data KeyValue, how you query directly affects processing time and memory usage. Looking up by ID can usually go straight to the key in the keyspace. Querying by a property such as email or status often needs to inspect many entities if the adapter does not have a corresponding secondary index.
 
-Sự khác biệt này đặc biệt rõ với `MapKeyValueAdapter`: mỗi keyspace được tổ chức bằng cấu trúc Map trong bộ nhớ. Tra cứu theo ID có thể tận dụng khả năng tìm khóa của Map; truy vấn theo thuộc tính thường phải duyệt các giá trị và đánh giá điều kiện. Tuy nhiên, độ phức tạp chính xác phụ thuộc cấu trúc dữ liệu, adapter và query engine. Hợp đồng KeyValueAdapter không bảo đảm mọi backend đều có cùng hiệu năng.
+This difference is especially clear with `MapKeyValueAdapter`: each keyspace is organized using an in-memory Map structure. ID lookup can leverage the Map's key lookup capability; property-based queries typically have to iterate over the values and evaluate conditions. However, exact complexity depends on the data structure, adapter, and query engine. The `KeyValueAdapter` contract does not guarantee that every backend has the same performance.
 
-Bài viết tập trung vào cách chọn truy vấn, ước lượng chi phí, nhận biết áp lực bộ nhớ và đo hiệu năng trong workload thực tế.
+This article focuses on how to choose queries, estimate costs, recognize memory pressure, and measure performance in real workloads.
 
-## 1. Hai cách tìm entity
+## 1. Two Ways to Find an Entity
 
-Giả sử ứng dụng lưu Customer vào keyspace customers:
+Suppose the application stores `Customer` in the `customers` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -52,7 +52,7 @@ public class Customer {
 }
 ```
 
-Repository khai báo truy vấn theo thuộc tính:
+The repository declares property-based queries:
 
 ```java
 import java.util.List;
@@ -67,59 +67,59 @@ public interface CustomerRepository
 }
 ```
 
-Entity có keyspace customers, ID id và các thuộc tính có thể dùng làm điều kiện tìm kiếm.
+The entity has the keyspace `customers`, ID `id`, and properties that can be used as search criteria.
 
-**Tra cứu theo ID** sử dụng định danh đã biết:
+**ID lookup** uses a known identifier:
 
 ```java
 Customer customer =
         operations.findById("cus-001", Customer.class);
 ```
 
-Hoặc dùng repository:
+Or using the repository:
 
 ```java
 Optional<Customer> customer =
         customerRepository.findById("cus-001");
 ```
 
-**Tra cứu theo thuộc tính** sử dụng một giá trị không phải ID, ví dụ email:
+**Property lookup** uses a non-ID value, such as email:
 
 ```java
 List<Customer> customers =
         customerRepository.findByEmail("an@example.com");
 ```
 
-Hai cách này có ý nghĩa khác nhau. ID xác định trực tiếp một entity trong keyspace; email là thuộc tính dữ liệu và có thể xuất hiện ở nhiều entity nếu mô hình không đặt ràng buộc duy nhất.
+These two approaches have different meanings. An ID directly identifies an entity within a keyspace; an email is a data property and may appear in multiple entities if the model does not enforce a uniqueness constraint.
 
-## 2. Chi phí tra cứu theo ID
+## 2. Cost of ID Lookup
 
-Với adapter dựa trên hash map, tra cứu theo khóa thường có độ phức tạp trung bình gần O(1). Adapter dùng cấu trúc khác có thể có độ phức tạp khác, chẳng hạn O(log n) với cấu trúc cây. Vì vậy, đây là đặc tính của cấu trúc lưu trữ cụ thể, không phải cam kết chung của mọi KeyValueAdapter.
+With a hash-map-based adapter, key lookup typically has an average time complexity close to O(1). Adapters using other structures may have different complexities, such as O(log n) for tree structures. Therefore, this is a characteristic of the specific storage structure, not a universal guarantee of every `KeyValueAdapter`.
 
-Nếu Map adapter dùng Map phù hợp để ánh xạ ID sang entity, luồng tra cứu khái quát là:
+If the Map adapter uses a suitable Map to map IDs to entities, the general lookup flow is:
 
-1. Xác định keyspace từ metadata của Customer.
-2. Lấy Map tương ứng với keyspace.
-3. Tìm entry bằng ID.
-4. Trả về entity nếu có.
+1. Determine the keyspace from `Customer` metadata.
+2. Retrieve the Map corresponding to the keyspace.
+3. Look up the entry by ID.
+4. Return the entity if present.
 
-Độ phức tạp kỳ vọng:
+Expected complexity:
 
 \[
 T_{\text{ID}}(n) \approx O(1)
 \]
 
-với cấu trúc hash map và điều kiện hash phân bố hợp lý. Ký hiệu n là số entity trong keyspace. Trong thực tế, thời gian vẫn chịu ảnh hưởng của việc tính hash, so sánh key, cache CPU, kích thước object và tải đồng thời.
+with a hash map structure and reasonably distributed hashes. Here `n` is the number of entities in the keyspace. In practice, execution time is still affected by hash computation, key comparison, CPU cache, object size, and concurrent load.
 
-Tra cứu theo ID phù hợp khi:
+ID lookup is appropriate when:
 
-- Client đã có ID từ URL hoặc kết quả của thao tác trước.
-- Một entity khác lưu tham chiếu tới ID.
-- Cần kiểm tra sự tồn tại của một bản ghi cụ thể.
-- Xử lý command nhắm đến một entity xác định.
-- Cần cập nhật hoặc xóa một entity đã biết ID.
+- The client already has the ID from a URL or the result of a previous operation.
+- Another entity stores a reference to the ID.
+- You need to check the existence of a specific record.
+- Handling a command targeting a specific entity.
+- You need to update or delete an entity whose ID is already known.
 
-Ví dụ service:
+Service example:
 
 ```java
 public Customer getRequiredCustomer(String id) {
@@ -130,20 +130,20 @@ public Customer getRequiredCustomer(String id) {
 }
 ```
 
-Đường đi theo ID thường tránh phải kiểm tra toàn bộ entity trong keyspace.
+The ID-based path usually avoids having to inspect every entity in the keyspace.
 
-## 3. Chi phí quét theo thuộc tính
+## 3. Cost of Property-Based Scanning
 
-Khi tìm theo email, status hoặc name, query engine cần xác định entity nào thỏa điều kiện. Nếu adapter không cung cấp index cho thuộc tính đó, cách thực hiện phổ biến là duyệt các entity trong keyspace và đánh giá predicate.
+When searching by `email`, `status`, or `name`, the query engine needs to determine which entities satisfy the condition. If the adapter does not provide an index for that property, the common approach is to iterate over entities in the keyspace and evaluate the predicate.
 
-Ví dụ:
+Example:
 
 ```java
 List<Customer> findByEmail(String email);
 List<Customer> findByStatus(String status);
 ```
 
-Hoặc dùng KeyValueTemplate với SpEL query:
+Or using `KeyValueTemplate` with a SpEL query:
 
 ```java
 KeyValueQuery<String> query =
@@ -153,68 +153,68 @@ Iterable<Customer> activeCustomers =
         operations.find(query, Customer.class);
 ```
 
-Với một lần quét tuần tự, nếu có n entity, query engine có thể cần kiểm tra tối đa n entity:
+With a sequential scan, if there are `n` entities, the query engine may need to check up to `n` entities:
 
 \[
 T_{\text{scan}}(n) \approx O(n)
 \]
 
-Nếu mỗi lần đánh giá predicate có chi phí C, tổng chi phí có thể mô tả là O(n × C). Predicate càng phức tạp, truy cập property càng tốn kém thì thời gian càng tăng.
+If each predicate evaluation has cost `C`, the total cost can be described as O(n × C). The more complex the predicate and the more expensive the property access, the longer the execution time.
 
-Khi kết quả có m entity, chi phí còn phụ thuộc việc tạo collection kết quả, chuyển đổi dữ liệu và xử lý tiếp theo. Nếu cần sắp xếp kết quả, có thể phát sinh thêm chi phí khoảng O(m log m) hoặc cao hơn tùy cách query engine thực hiện và tập dữ liệu được sắp xếp.
+When the result has `m` entities, the cost also depends on creating the result collection, data conversion, and subsequent processing. If the results need to be sorted, an additional cost of around O(m log m) or higher may be incurred depending on how the query engine implements it and the dataset being sorted.
 
-Điều quan trọng là giới hạn số kết quả trả về không nhất thiết làm giảm số entity phải kiểm tra. Một truy vấn lấy 10 kết quả đầu tiên vẫn có thể phải duyệt phần lớn hoặc toàn bộ keyspace nếu không có index và không thể dừng sớm một cách an toàn.
+Importantly, limiting the number of returned results does not necessarily reduce the number of entities that must be inspected. A query requesting the first 10 results may still have to scan most or all of the keyspace if there is no index and it cannot safely stop early.
 
-## 4. So sánh độ phức tạp
+## 4. Complexity Comparison
 
-Giả sử keyspace có n entity và truy vấn theo thuộc tính trả về m entity:
+Suppose a keyspace has `n` entities and a property-based query returns `m` entities:
 
-| Tiêu chí | Tra cứu theo ID | Quét theo thuộc tính |
+| Criterion | ID Lookup | Property-Based Scan |
 |---|---|---|
-| Điều kiện | Đã biết ID | Biết giá trị property |
-| Cấu trúc hỗ trợ điển hình | Map từ ID đến entity | Duyệt tập entity và đánh giá predicate |
-| Độ phức tạp thường gặp | O(1) trung bình với hash map | O(n) nếu không có index |
-| Phụ thuộc số entity n | Thấp hơn với hash lookup | Tăng tuyến tính theo n |
-| Kết quả | Tối đa một entity | Có thể có 0 đến n entity |
-| Bộ nhớ tạm | Thường nhỏ | Có thể tăng theo số kết quả và cách query engine xử lý |
-| Phù hợp | Đọc một bản ghi đã biết khóa | Tìm theo thuộc tính, lọc tập dữ liệu |
+| Condition | Known ID | Known property value |
+| Typical backing structure | Map from ID to entity | Iterate over entity set and evaluate predicate |
+| Typical complexity | O(1) average with hash map | O(n) if no index exists |
+| Dependence on entity count n | Lower with hash lookup | Scales linearly with n |
+| Result | At most one entity | Can have 0 to n entities |
+| Temporary memory | Usually small | May grow with result count and how the query engine processes |
+| Best suited for | Reading a record with a known key | Searching by property, filtering datasets |
 
-Các độ phức tạp trên là mô hình phân tích cho cấu trúc lưu trữ phổ biến. KeyValueAdapter là abstraction, không quy định tất cả implementation phải dùng hash map hay phải quét theo cùng một thuật toán. Hãy đo adapter thực tế trước khi đưa ra cam kết latency.
+The complexities above are analytical models for common storage structures. `KeyValueAdapter` is an abstraction and does not mandate that all implementations use a hash map or scan with the same algorithm. Measure your actual adapter before making latency commitments.
 
-## 5. Vì sao thuộc tính không tự động có index?
+## 5. Why Properties Are Not Automatically Indexed
 
-Annotation @Id xác định thuộc tính định danh mà adapter dùng để truy cập bản ghi. Các thuộc tính khác như email, status và name không tự động trở thành index chỉ vì repository có method findByEmail().
+The `@Id` annotation identifies the identifier property that the adapter uses to access records. Other properties such as `email`, `status`, and `name` do not automatically become indexed just because the repository has a `findByEmail()` method.
 
-Query derivation giúp Spring Data tạo điều kiện truy vấn từ tên method. Nó không đồng nghĩa module tự xây dựng một cấu trúc index vật lý cho mỗi property.
+Query derivation helps Spring Data generate query criteria from method names. It does not mean the module automatically builds a physical index structure for each property.
 
-Với Map adapter, truy vấn theo property thường cần query engine đánh giá điều kiện trên dữ liệu trong keyspace. Nếu workload yêu cầu tra cứu theo email ở quy mô lớn, cần cân nhắc:
+With the Map adapter, querying by property usually requires the query engine to evaluate conditions over the data in the keyspace. If your workload requires lookups by email at scale, consider:
 
-- Dùng backend có secondary index phù hợp.
-- Xây dựng index phụ trong ứng dụng hoặc adapter tùy chỉnh.
-- Thay đổi mô hình để dùng ID trực tiếp khi phù hợp với nghiệp vụ.
-- Dùng một kho dữ liệu được thiết kế cho các điều kiện truy vấn đó.
+- Using a backend with appropriate secondary indexes.
+- Building a secondary index in the application or a custom adapter.
+- Changing the model to use IDs directly when it fits the business logic.
+- Using a data store designed for those query predicates.
 
-Không nên giả định rằng thêm method findByEmail() sẽ làm truy vấn trở thành O(1).
+Do not assume that adding a `findByEmail()` method will make the query O(1).
 
-## 6. Tạo secondary index khi thật sự cần
+## 6. Building a Secondary Index Only When Needed
 
-Một secondary index ánh xạ giá trị thuộc tính sang tập ID. Ví dụ:
+A secondary index maps property values to sets of IDs. For example:
 
 ```text
 email -> {cus-001, cus-014, cus-027}
 status -> {cus-001, cus-003, cus-014, ...}
 ```
 
-Khi tìm theo email, hệ thống tra index để lấy các ID phù hợp, sau đó đọc entity theo từng ID.
+When searching by email, the system looks up the index to get matching IDs, then reads each entity by ID.
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```java
 Map<String, Set<String>> customerIdsByEmail =
         new HashMap<>();
 ```
 
-Khi ghi Customer, ứng dụng cần cập nhật cả kho entity và index:
+When writing a `Customer`, the application needs to update both the entity store and the index:
 
 ```java
 void addToEmailIndex(Customer customer) {
@@ -227,51 +227,51 @@ void addToEmailIndex(Customer customer) {
 }
 ```
 
-Khi email thay đổi, phải gỡ ID khỏi nhóm email cũ rồi thêm vào nhóm email mới. Khi xóa Customer, phải loại ID khỏi mọi index liên quan. Nếu bỏ qua một trong các bước này, index sẽ trỏ tới entity không còn tồn tại hoặc không tìm thấy entity hợp lệ.
+When the email changes, you must remove the ID from the old email group and add it to the new email group. When deleting a `Customer`, you must remove the ID from all related indexes. If any of these steps are skipped, the index will point to nonexistent entities or fail to find valid ones.
 
-Với index có nhiều giá trị trùng nhau, một property có thể ánh xạ tới nhiều ID. Không nên dùng Map<String, String> nếu email không được bảo đảm duy nhất.
+For indexes with duplicate values, a single property may map to multiple IDs. Do not use `Map<String, String>` if `email` is not guaranteed to be unique.
 
-Secondary index giúp giảm chi phí đọc khi tra cứu thường xuyên theo thuộc tính, nhưng làm tăng:
+A secondary index reduces read cost for frequent property lookups, but increases:
 
-- Bộ nhớ dùng để lưu index và tập ID.
-- Chi phí ghi và cập nhật.
-- Độ phức tạp khi xóa hoặc thay đổi property.
-- Rủi ro index và entity không đồng bộ.
-- Công việc phục hồi index sau restart nếu dữ liệu có độ bền.
+- Memory used to store the index and ID sets.
+- Write and update cost.
+- Complexity when deleting or changing properties.
+- Risk of the index and entities becoming out of sync.
+- Work to rebuild the index after a restart if the data is persisted.
 
-Index phụ chỉ hữu ích nếu workload đọc tiết kiệm được nhiều hơn chi phí cập nhật và duy trì nó.
+A secondary index is only worthwhile if the read workload saves more than the cost of updating and maintaining it.
 
-## 7. Giữ index nhất quán với dữ liệu
+## 7. Keeping the Index Consistent with Data
 
-Nếu entity và index được cập nhật bằng hai thao tác độc lập, có thể xảy ra trạng thái dở dang:
+If entities and indexes are updated via two independent operations, an inconsistent intermediate state can occur:
 
-1. Entity được ghi thành công.
-2. Cập nhật index thất bại.
-3. Tra cứu theo property không tìm thấy entity vừa ghi.
+1. The entity is written successfully.
+2. The index update fails.
+3. Property-based lookups fail to find the newly written entity.
 
-Hoặc chiều ngược lại:
+Or the reverse:
 
-1. Index được cập nhật.
-2. Ghi entity thất bại.
-3. Index chứa ID không có bản ghi tương ứng.
+1. The index is updated.
+2. Writing the entity fails.
+3. The index contains an ID with no corresponding record.
 
-Một số cách xử lý:
+Some ways to handle this:
 
-- Dùng transaction nếu backend hỗ trợ transaction bao trùm cả hai cập nhật.
-- Dùng một thao tác nguyên tử nếu backend cung cấp primitive phù hợp.
-- Thiết kế index có thể tái tạo từ entity.
-- Dùng background reconciliation để phát hiện và sửa lệch.
-- Đóng gói cập nhật entity và index trong cùng một component để giảm khả năng quên cập nhật.
+- Use transactions if the backend supports transactions spanning both updates.
+- Use a single atomic operation if the backend provides a suitable primitive.
+- Design the index so it can be rebuilt from entities.
+- Use background reconciliation to detect and repair drift.
+- Encapsulate entity and index updates in the same component to reduce the chance of forgetting an update.
 
-Map adapter không tự cung cấp transaction bền vững hoặc bảo đảm nguyên tử xuyên nhiều Map chỉ vì các Map cùng nằm trong một JVM. Nếu xây dựng index phụ trên Map, cần xác định hành vi khi nhiều luồng ghi đồng thời và khi tiến trình dừng giữa hai thao tác.
+The Map adapter does not automatically provide durable transactions or atomicity across multiple Maps just because those Maps live in the same JVM. If you build secondary indexes on top of Maps, define the behavior when multiple threads write concurrently and when the process stops between two operations.
 
-## 8. Ảnh hưởng của số lượng kết quả tới bộ nhớ
+## 8. Impact of Result Count on Memory
 
-Tra cứu theo ID thường chỉ trả về một entity. Truy vấn theo property có thể trả về hàng nghìn hoặc hàng triệu entity nếu điều kiện rộng.
+ID lookups usually return only one entity. Property-based queries can return thousands or millions of entities if the condition is broad.
 
-Nếu query engine tạo collection kết quả, bộ nhớ tạm có thể tăng theo m, tức số entity phù hợp. Bản thân entity đã nằm trong Map; collection kết quả có thể giữ thêm tham chiếu tới chúng. Một số đường xử lý còn tạo object tạm khi đánh giá expression, chuyển đổi hoặc sắp xếp.
+If the query engine creates a result collection, temporary memory can grow with `m`, the number of matching entities. The entities themselves already reside in the Map; the result collection may hold additional references to them. Some execution paths also allocate temporary objects when evaluating expressions, converting, or sorting.
 
-Có thể hình dung tổng bộ nhớ:
+You can visualize total memory as:
 
 \[
 M_{\text{total}} =
@@ -282,37 +282,37 @@ M_{\text{query-temp}} +
 M_{\text{application}}
 \]
 
-Trong đó:
+Where:
 
-- M_entities: object graph của entity và dữ liệu mà chúng tham chiếu.
-- M_keys/maps: cấu trúc Map, entry, key và reference.
-- M_indexes: secondary index nếu ứng dụng xây dựng.
-- M_query-temp: collection kết quả, sort buffer và object tạm.
-- M_application: các thành phần khác trong heap.
+- `M_entities`: the object graph of entities and the data they reference.
+- `M_keys/maps`: Map structures, entries, keys, and references.
+- `M_indexes`: secondary indexes if built by the application.
+- `M_query-temp`: result collections, sort buffers, and temporary objects.
+- `M_application`: other components in the heap.
 
-Đây là mô hình khái niệm; không phải công thức đo chính xác. Kích thước thực tế phụ thuộc JVM, object layout, cấu trúc adapter, số lượng field, chuỗi, collection lồng nhau và cách query engine materialize kết quả.
+This is a conceptual model, not an exact measurement formula. Actual size depends on the JVM, object layout, adapter structure, number of fields, strings, nested collections, and how the query engine materializes results.
 
-## 9. Quét dữ liệu rộng có thể làm tăng áp lực GC
+## 9. Broad Scans Can Increase GC Pressure
 
-Khi một truy vấn duyệt nhiều entity, nó có thể tạo nhiều object tạm hoặc collection kết quả. Các object ngắn hạn làm tăng allocation rate và có thể khiến garbage collector hoạt động thường xuyên hơn.
+When a query scans many entities, it can allocate many temporary objects or result collections. Short-lived objects increase the allocation rate and can cause the garbage collector to run more frequently.
 
-Một số dấu hiệu:
+Some signs:
 
-- Heap tăng trong lúc truy vấn lớn rồi giảm sau GC.
-- Tần suất young GC tăng.
-- Pause time tăng khi heap chịu áp lực.
-- Latency của request dao động mạnh theo kích thước keyspace.
-- Nhiều collection lớn được giữ tham chiếu lâu hơn dự kiến.
+- Heap rises during large queries and drops after GC.
+- Young GC frequency increases.
+- Pause times increase when the heap is under pressure.
+- Request latency fluctuates significantly with keyspace size.
+- Multiple large collections remain referenced longer than expected.
 
-Không phải mọi lần quét đều tạo một bản sao đầy đủ của dữ liệu. Hành vi allocation phụ thuộc query engine và adapter. Hãy dùng profiler hoặc Java Flight Recorder để xác định object nào thực sự được tạo và giữ lại.
+Not every scan creates a full copy of the data. Allocation behavior depends on the query engine and adapter. Use a profiler or Java Flight Recorder to identify which objects are actually allocated and retained.
 
-Nếu query kết quả lớn, có thể xử lý theo lô ở tầng ứng dụng khi API/adapter cho phép. Tuy nhiên, chia kết quả thành từng batch không tự làm giảm chi phí quét tổng thể nếu mỗi batch đều phải quét lại toàn bộ keyspace.
+If a query produces large results, you can process them in batches at the application layer when the API/adapter allows. However, splitting results into batches does not automatically reduce overall scan cost if every batch still has to scan the entire keyspace.
 
-## 10. Pagination không đồng nghĩa với index
+## 10. Pagination Is Not an Index
 
-Pagination giới hạn số kết quả gửi tới client, nhưng không nhất thiết giới hạn số entity phải kiểm tra.
+Pagination limits the number of results sent to the client, but does not necessarily limit the number of entities that must be inspected.
 
-Ví dụ yêu cầu page size 20:
+Example requesting a page size of 20:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -326,75 +326,75 @@ public interface CustomerRepository
     Page<Customer> findByStatus(String status, Pageable pageable);
 }
 
-// Tại nơi gọi:
+// At the call site:
 Pageable pageable = PageRequest.of(0, 20);
 
 Page<Customer> page =
         customerRepository.findByStatus("ACTIVE", pageable);
 ```
 
-Khả năng hỗ trợ kiểu trả về Page và Pageable phụ thuộc repository query implementation của module và phiên bản đang dùng. Hãy xác minh method signature được hỗ trợ trước khi dùng ví dụ này trong dự án.
+Support for `Page` and `Pageable` return types depends on the repository query implementation of the module and version in use. Verify supported method signatures before using this example in a project.
 
-Ngay cả khi backend trả page, một query theo property không có index vẫn có thể phải duyệt nhiều dữ liệu để xác định phần tử phù hợp. Offset pagination lớn còn có thể phải bỏ qua nhiều kết quả trước khi lấy trang yêu cầu.
+Even when the backend returns a page, a property query without an index may still have to scan a large amount of data to identify matching elements. Large offset pagination may also have to skip many results before retrieving the requested page.
 
-Nếu cần pagination ổn định ở quy mô lớn, hãy xem xét:
+If you need stable pagination at scale, consider:
 
-- Index phù hợp với filter và sort.
-- Cursor/keyset pagination nếu backend hỗ trợ.
-- Giới hạn page size.
-- Tránh offset rất lớn.
-- Sử dụng backend có query planner và index phù hợp.
+- Indexes matching your filters and sorts.
+- Cursor/keyset pagination if supported by the backend.
+- Limiting page size.
+- Avoiding very large offsets.
+- Using a backend with an appropriate query planner and indexes.
 
-Với Map adapter, không nên mặc định có pagination hiệu quả tương đương database có index.
+With the Map adapter, do not assume pagination performs comparably to an indexed database.
 
-## 11. Lựa chọn truy vấn theo tình huống
+## 11. Choosing Queries by Scenario
 
-| Tình huống | Cách tiếp cận |
+| Scenario | Approach |
 |---|---|
-| Đọc chi tiết một Customer từ ID trên URL | findById(id) |
-| Một entity tham chiếu tới Customer khác qua ID | Tra cứu theo ID |
-| Tìm tất cả Customer theo status | Query theo property; đánh giá chi phí quét |
-| Tìm email thường xuyên trên tập lớn | Secondary index hoặc backend có index |
-| Tìm theo nhiều điều kiện hiếm khi dùng | Query scan có thể chấp nhận được nếu dữ liệu nhỏ |
-| Tìm theo thuộc tính có nhiều giá trị trùng | Index ánh xạ property sang tập ID |
-| Xóa theo ID đã biết | Delete theo ID |
-| Báo cáo cần tổng hợp toàn bộ keyspace | Batch/streaming hoặc hệ thống phân tích phù hợp |
+| Reading a single Customer's details from an ID in a URL | `findById(id)` |
+| An entity references another Customer by ID | ID lookup |
+| Finding all Customers by status | Property query; evaluate scan cost |
+| Frequently looking up email on a large dataset | Secondary index or indexed backend |
+| Searching by multiple rarely used conditions | Scan query may be acceptable if data is small |
+| Searching by a property with many duplicate values | Index mapping property to a set of IDs |
+| Deleting by known ID | Delete by ID |
+| Reporting that aggregates the entire keyspace | Batch/streaming or a suitable analytics system |
 
-Không phải lúc nào cũng cần index. Nếu keyspace nhỏ, dữ liệu ít thay đổi và truy vấn theo property hiếm khi chạy, quét tuyến tính có thể đơn giản và đủ nhanh. Index chỉ nên thêm khi có số liệu cho thấy chi phí scan ảnh hưởng tới mục tiêu latency hoặc CPU.
+An index is not always necessary. If the keyspace is small, data changes infrequently, and property queries run rarely, linear scanning can be simple and fast enough. Indexes should only be added when metrics show that scan cost affects latency or CPU targets.
 
-## 12. Tối ưu query theo thuộc tính
+## 12. Optimizing Property Queries
 
-Trước khi thay đổi backend, có thể giảm công việc của truy vấn:
+Before changing backends, you can reduce query work:
 
-1. Chỉ truy vấn keyspace cần thiết bằng đúng entity type.
-2. Tránh gọi cùng một query nhiều lần trong một request.
-3. Tránh predicate có nhiều method call hoặc chuyển đổi không cần thiết.
-4. Thu hẹp điều kiện để giảm số kết quả phải xử lý tiếp.
-5. Giới hạn số entity đưa vào tầng API.
-6. Dùng ID đã có khi nghiệp vụ cho phép.
-7. Cache kết quả chỉ khi dữ liệu và invalidation policy phù hợp.
-8. Đo riêng chi phí query và chi phí serialize response.
+1. Only query the necessary keyspace using the right entity type.
+2. Avoid calling the same query multiple times within a single request.
+3. Avoid predicates with unnecessary method calls or conversions.
+4. Narrow conditions to reduce the number of results requiring further processing.
+5. Limit the number of entities returned to the API layer.
+6. Use existing IDs when business logic allows.
+7. Cache results only when data characteristics and invalidation policies are appropriate.
+8. Measure query cost separately from response serialization cost.
 
-Lọc thêm điều kiện có thể giảm số kết quả, nhưng nếu query engine vẫn phải duyệt toàn bộ keyspace thì số entity được kiểm tra vẫn là O(n). Đừng nhầm kết quả ít với công việc tìm kiếm ít.
+Adding filter conditions can reduce result count, but if the query engine still has to scan the entire keyspace, the number of inspected entities remains O(n). Do not confuse few results with little search work.
 
-## 13. Đo hiệu năng một cách có ý nghĩa
+## 13. Measuring Performance Meaningfully
 
-Không nên kết luận từ một lần gọi hoặc dùng System.nanoTime() quanh một thao tác đơn lẻ trong unit test rồi coi đó là benchmark đáng tin cậy. JVM cần warm-up; JIT compilation, GC, cache CPU và tải nền có thể làm số đo dao động.
+Do not draw conclusions from a single invocation or use `System.nanoTime()` around a single operation in a unit test and treat it as a reliable benchmark. The JVM needs warm-up; JIT compilation, GC, CPU caches, and background load can cause measurements to fluctuate.
 
-Khi so sánh findById và findByEmail, hãy giữ điều kiện thử nghiệm nhất quán:
+When comparing `findById` and `findByEmail`, keep test conditions consistent:
 
-- Dùng cùng dataset và số entity.
-- Tách thời gian setup khỏi thời gian đo.
-- Warm-up trước khi ghi kết quả.
-- Chạy nhiều iteration và nhiều fork nếu dùng JMH.
-- Thử cả hit, miss và tỷ lệ kết quả khác nhau.
-- Dùng ID/email phân bố thực tế.
-- Đo throughput, p50, p95 và allocation rate.
-- Ghi rõ phiên bản JDK, Spring Data, adapter và cấu hình heap.
+- Use the same dataset and entity count.
+- Separate setup time from measurement time.
+- Warm up before recording results.
+- Run multiple iterations and multiple forks if using JMH.
+- Test hits, misses, and varying result ratios.
+- Use realistic ID/email distributions.
+- Measure throughput, p50, p95, and allocation rate.
+- Document the JDK version, Spring Data version, adapter, and heap configuration.
 
-JMH là lựa chọn phù hợp để benchmark code JVM. Java Flight Recorder hoặc profiler có thể giúp xác định allocation, GC và hotspot.
+JMH is a suitable choice for benchmarking JVM code. Java Flight Recorder or a profiler can help identify allocations, GC activity, and hotspots.
 
-Ví dụ thiết kế benchmark (mã rút gọn):
+Example benchmark design (abbreviated code):
 
 ```java
 import java.util.List;
@@ -419,8 +419,8 @@ public class CustomerLookupBenchmark {
 
     @Setup(Level.Trial)
     public void setup() {
-        // Tạo repository và nạp dataset một lần trước khi đo.
-        // Chọn ID/email tồn tại trong dataset.
+        // Create repository and load dataset once before measuring.
+        // Pick an existing ID/email in the dataset.
     }
 
     @Benchmark
@@ -435,51 +435,51 @@ public class CustomerLookupBenchmark {
 }
 ```
 
-Đây là khung benchmark cần bổ sung fixture, import JMH và cấu hình build. Đảm bảo setup không nằm trong phần đo. Nếu email duy nhất, scan có thể phải kiểm tra toàn bộ tập dữ liệu mới tìm thấy một kết quả; nếu email xuất hiện nhiều lần, cần đo cả chi phí tạo danh sách kết quả.
+This is a benchmark skeleton that requires adding fixtures, JMH imports, and build configuration. Ensure setup is excluded from the measured section. If emails are unique, a scan may still have to inspect the entire dataset to find one match; if emails appear many times, also measure the cost of building the result list.
 
-## 14. Khi nào Map adapter không còn phù hợp?
+## 14. When Is the Map Adapter No Longer Suitable?
 
-Map adapter hữu ích cho học tập, prototype, test và dữ liệu nhỏ có thể tái tạo. Khi workload tăng, cần xem xét:
+The Map adapter is useful for learning, prototyping, testing, and small regenerable datasets. As workload grows, evaluate:
 
-- Tổng heap cần cho toàn bộ entity và index.
-- Thời gian scan khi số entity tăng.
-- Allocation và GC pause.
-- Nhu cầu chia sẻ dữ liệu giữa nhiều instance.
-- Nhu cầu persistence, backup và recovery.
-- Nhu cầu secondary index và query planner.
-- Yêu cầu transaction hoặc cập nhật nguyên tử.
+- Total heap required for all entities and indexes.
+- Scan time as entity count increases.
+- Allocations and GC pauses.
+- Need to share data across multiple instances.
+- Persistence, backup, and recovery requirements.
+- Need for secondary indexes and a query planner.
+- Transaction or atomic update requirements.
 
-Map adapter giữ dữ liệu trong bộ nhớ của tiến trình JVM. Dữ liệu mất khi tiến trình kết thúc; nhiều instance không tự chia sẻ cùng Map. Việc dùng KeyValueRepository hoặc KeyValueTemplate không biến Map thành database bền vững.
+The Map adapter holds data in the JVM process memory. Data is lost when the process terminates; multiple instances do not automatically share the same Map. Using `KeyValueRepository` or `KeyValueTemplate` does not turn a Map into a durable database.
 
-Nếu ứng dụng cần truy vấn theo nhiều thuộc tính, dữ liệu lớn hoặc index bền vững, hãy cân nhắc backend chuyên dụng và module Spring Data tương ứng. Chọn backend theo workload và yêu cầu vận hành thay vì chỉ dựa trên API repository giống nhau.
+If your application requires querying across many properties, large datasets, or persistent indexes, consider a dedicated backend and the corresponding Spring Data module. Choose a backend based on workload and operational requirements rather than just similar repository APIs.
 
-## 15. Những lỗi tối ưu thường gặp
+## 15. Common Optimization Mistakes
 
-| Cách làm | Vấn đề | Hướng xử lý |
+| Practice | Issue | Solution |
 |---|---|---|
-| Dùng findByEmail rồi giả định có index | Query derivation không tự tạo secondary index | Đo query và xác minh adapter/backend |
-| Quét keyspace nhiều lần trong cùng request | Lặp lại O(n) work | Tái sử dụng kết quả hoặc gom truy vấn |
-| Tăng page size để giảm số request | Có thể làm collection kết quả và heap tăng mạnh | Chọn page size theo latency và bộ nhớ |
-| Thêm index cho mọi property | Tăng bộ nhớ và chi phí ghi không cần thiết | Chỉ index thuộc tính có workload phù hợp |
-| Dùng index phụ nhưng không cập nhật khi đổi property | Index stale hoặc mất bản ghi | Cập nhật đồng bộ, atomic hoặc có reconciliation |
-| Dùng Map adapter cho dataset vượt heap | GC pressure hoặc OutOfMemoryError | Giới hạn dữ liệu hoặc chuyển backend |
-| Đo benchmark ngay sau startup | JIT và warm-up làm số đo sai lệch | Dùng JMH với warm-up và nhiều iteration |
-| Chỉ đo thời gian trung bình | Che giấu tail latency | Theo dõi p50/p95/p99 và allocation |
-| Nghĩ pagination luôn giảm chi phí scan | Có thể vẫn phải duyệt toàn bộ tập | Dùng index hoặc cursor/keyset nếu hỗ trợ |
+| Using `findByEmail` and assuming an index exists | Query derivation does not automatically create secondary indexes | Measure the query and verify the adapter/backend |
+| Scanning the keyspace multiple times in one request | Repeated O(n) work | Reuse results or consolidate queries |
+| Increasing page size to reduce request count | Can sharply increase result collections and heap usage | Choose page size based on latency and memory |
+| Adding indexes for every property | Increases memory and write overhead unnecessarily | Index only properties with suitable workloads |
+| Using a secondary index without updating it on property changes | Stale index or missing records | Update synchronously, atomically, or with reconciliation |
+| Using Map adapter for datasets exceeding heap | GC pressure or `OutOfMemoryError` | Limit data size or switch backends |
+| Running benchmarks right after startup | JIT and warm-up skew measurements | Use JMH with warm-up and multiple iterations |
+| Measuring only average time | Hides tail latency | Track p50/p95/p99 and allocations |
+| Thinking pagination always reduces scan cost | May still scan the entire dataset | Use indexes or cursor/keyset pagination if supported |
 
-## 16. Checklist lựa chọn giữa ID lookup và property scan
+## 16. Checklist for Choosing Between ID Lookup and Property Scan
 
-1. Đã biết ID của entity chưa? Nếu có, ưu tiên tra cứu theo ID.
-2. Property có thể trùng giá trị hay không?
-3. Adapter có secondary index thực sự cho property đó không?
-4. Nếu không có index, keyspace có bao nhiêu entity?
-5. Mỗi lần query trả về bao nhiêu kết quả?
-6. Query engine có phải materialize collection hoặc sort không?
-7. Có truy vấn lặp lại cùng điều kiện trong một request không?
-8. Index phụ có đáng với chi phí ghi và bộ nhớ không?
-9. Có cần pagination, cursor hoặc batch processing không?
-10. Heap, allocation rate và GC có nằm trong ngân sách không?
-11. Đã benchmark đúng adapter, JDK và workload chưa?
-12. Map adapter còn phù hợp với yêu cầu dữ liệu và độ bền không?
+1. Is the entity's ID already known? If yes, prefer ID lookup.
+2. Can the property have duplicate values?
+3. Does the adapter have a real secondary index for that property?
+4. If there is no index, how many entities are in the keyspace?
+5. How many results does each query return?
+6. Does the query engine have to materialize collections or sort?
+7. Is the same condition queried repeatedly within a single request?
+8. Is a secondary index worth its write and memory costs?
+9. Do you need pagination, cursors, or batch processing?
+10. Are heap, allocation rate, and GC within budget?
+11. Have you benchmarked the exact adapter, JDK, and workload?
+12. Is the Map adapter still suitable for your data and durability requirements?
 
-Tra cứu theo ID thường có chi phí thấp vì có thể truy cập trực tiếp entry trong keyspace. Truy vấn theo thuộc tính thường cần quét O(n) entity nếu không có index, đồng thời có thể tạo thêm collection và object tạm. Spring Data KeyValue cung cấp API thống nhất để thực hiện các thao tác này, nhưng độ phức tạp và giới hạn bộ nhớ do adapter, query engine, cấu trúc dữ liệu và workload quyết định. Hãy chọn cách truy vấn theo định danh sẵn có, xác minh index thực tế và đo trên dữ liệu đại diện trước khi tối ưu.
+ID lookup generally has low cost because it can directly access an entry in the keyspace. Property-based queries typically require scanning O(n) entities if no index exists, while potentially allocating additional collections and temporary objects. Spring Data KeyValue provides a unified API for performing these operations, but complexity and memory limits are determined by the adapter, query engine, data structures, and workload. Choose queries based on available identifiers, verify actual indexes, and measure on representative data before optimizing.

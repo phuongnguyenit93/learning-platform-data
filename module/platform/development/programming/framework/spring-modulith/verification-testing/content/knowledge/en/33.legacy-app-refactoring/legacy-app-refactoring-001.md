@@ -1,57 +1,57 @@
-# Khảo sát package và dependency trước khi thêm module test
+# Inspecting Packages and Dependencies Before Adding Module Tests
 
-Một dự án Spring Boot tồn tại nhiều năm có thể đang chạy ổn định với các package `controller`, `service`, `repository`, `domain`. Khi thêm `@ApplicationModuleTest` vào `OrderServiceTests`, người phát triển mong chỉ khởi động nghiệp vụ Ordering, nhưng Spring Modulith lại phát hiện `service`, `repository`, `domain` là những module ở cấp package khác với ý định. Ở dự án khác, `ordering` trông đã là một module độc lập, nhưng `PlaceOrderService` vẫn inject `inventory.internal.StockRepository`, dùng native SQL sửa bảng của Billing và đọc một static cache dùng chung.
+A Spring Boot project that has existed for several years may be running stably with `controller`, `service`, `repository`, and `domain` packages. When adding `@ApplicationModuleTest` to `OrderServiceTests`, developers expect only the Ordering business logic to start up, yet Spring Modulith detects `service`, `repository`, and `domain` as modules at a package level that differs from what was intended. In another project, `ordering` looks like an independent module, yet `PlaceOrderService` still injects `inventory.internal.StockRepository`, uses native SQL to update a Billing table, and reads a shared static cache.
 
-**Cần khảo sát package và dependency trước khi thêm module test** vì test được bootstrap theo **ranh giới module mà Spring Modulith thực sự nhận diện**, không theo sơ đồ mong muốn trong tài liệu. Nếu ranh giới sai, test có thể không tìm thấy bean; nếu dependency ngầm, test có thể xanh khi mock quá nhiều nhưng lỗi ở tích hợp. Chuyển package ngay khi chưa có bản đồ hành vi còn làm tăng nguy cơ hồi quy.
+**You need to inspect packages and dependencies before adding module tests** because tests are bootstrapped according to the **module boundaries that Spring Modulith actually detects**, not according to the desired diagram in documentation. If the boundaries are wrong, tests may fail to find beans; if there are hidden dependencies, tests may pass when over-mocked yet fail in integration. Moving packages immediately without a behavior map also increases regression risk.
 
-Bài học thuộc chương **Refactoring an existing app**, trong lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**: kiểm chứng ranh giới ứng dụng bằng `ApplicationModules`, quy tắc phụ thuộc, `@ApplicationModuleTest`, kiểm thử event/database/integration và quality gate CI. Trọng tâm ở đây là **cách khảo sát và thu được bằng chứng đủ để quyết định module test nào đáng viết trước**, không lặp lại phần nhập môn về annotation.
+This lesson belongs to the **Refactoring an existing app** chapter in the **SPRING_MODULITH_VERIFICATION_TESTING** learning path: verifying application boundaries with `ApplicationModules`, dependency rules, `@ApplicationModuleTest`, event/database/integration testing, and CI quality gates. The focus here is **how to inspect and gather enough evidence to decide which module tests are worth writing first**, without repeating the introductory coverage of annotations.
 
-> **Đầu ra của một cuộc khảo sát tốt:** (1) bản đồ package và application root; (2) dependency graph có phân loại trực tiếp/ẩn; (3) danh sách vi phạm ranh giới và vòng phụ thuộc; (4) bản đồ ownership của bảng, event, transaction; (5) kế hoạch characterization test và module test theo mức độ sẵn sàng, kèm tiêu chí kiểm chứng.
+> **Outputs of a good inspection:** (1) a package and application root map; (2) a dependency graph classifying direct/hidden edges; (3) a list of boundary violations and dependency cycles; (4) an ownership map of tables, events, and transactions; (5) a plan for characterization tests and module tests by readiness level, along with verification criteria.
 
-## 1. Chốt phạm vi khảo sát và baseline trước khi động vào mã
+## 1. Lock the inspection scope and baseline before touching code
 
-Đừng bắt đầu bằng thao tác đổi package hàng loạt. Hãy ghi lại **thực trạng có thể kiểm tra** trước khi dùng công cụ refactor của IDE.
+Do not start with bulk package renaming. Record the **verifiable current state** before using the IDE's refactoring tools.
 
-| Điều cần chốt | Câu hỏi khảo sát | Bằng chứng cần giữ |
+| Item to lock | Inspection question | Evidence to keep |
 | --- | --- | --- |
-| **Application root** | Class `@SpringBootApplication` nằm ở package nào? Có nhiều application contexts không? | FQCN ứng dụng, base package, cấu hình scan |
-| **Package topology** | Package cấp ngay dưới root biểu diễn feature hay kỹ thuật? | Cây thư mục/package hiện tại |
-| **Đường vào nghiệp vụ** | HTTP endpoint, scheduled job, message listener nào kích hoạt use case? | Class/method entrypoint và chức năng |
-| **Dependency Java** | Module nào import/inject/khởi tạo kiểu của module khác? | Bảng caller → callee có đường dẫn vị trí |
-| **Dependency runtime** | Native SQL, JPA mapping, event, transaction, topic/queue nào tạo coupling ngoài Java import? | Bản đồ table/topic/event và owner |
-| **Baseline behavior** | Luồng nào không được thay đổi khi refactor? | Test hiện hành, input/output, dữ liệu, side effect |
-| **Điểm rủi ro** | Chu trình, repository lộ ra ngoài, shared mutable state, listener nhạy thời điểm? | Danh sách rủi ro có mức ưu tiên |
+| **Application root** | Which package contains the `@SpringBootApplication` class? Are there multiple application contexts? | Application FQCN, base package, scan configuration |
+| **Package topology** | Do packages directly under root represent features or technical layers? | Current directory/package tree |
+| **Business entry points** | Which HTTP endpoints, scheduled jobs, or message listeners trigger use cases? | Entrypoint class/method and functionality |
+| **Java dependencies** | Which modules import/inject/instantiate types from other modules? | Caller → callee table with file locations |
+| **Runtime dependencies** | Which native SQL queries, JPA mappings, events, transactions, or topics/queues create coupling outside Java imports? | Table/topic/event map and owners |
+| **Baseline behavior** | Which flows must not change during refactoring? | Existing tests, input/output, data, side effects |
+| **Risk points** | Cycles, leaked repositories, shared mutable state, timing-sensitive listeners? | Prioritized risk list |
 
-### 1.1. Chọn một “lát cắt” nghiệp vụ để khảo sát
+### 1.1. Pick a single business "slice" to inspect
 
-Ví dụ sản phẩm bán hàng có ba luồng:
+Suppose an e-commerce product has three flows:
 
-1. **Place order:** nhận đơn, kiểm tra tồn, giữ hàng, tạo order.
-2. **Capture payment:** xử lý kết quả thanh toán, chuyển trạng thái order.
-3. **Prepare shipment:** phản ứng với sự kiện order/stock và tạo công việc kho.
+1. **Place order:** receive an order, check stock, reserve inventory, create the order.
+2. **Capture payment:** handle the payment outcome, transition order status.
+3. **Prepare shipment:** react to order/stock events and create warehouse tasks.
 
-Không cần vẽ toàn bộ 500 package trước khi làm bất kỳ test nào. Hãy chọn một luồng có ý nghĩa, truy vết **từ điểm vào qua tất cả dependency trực tiếp** và ghi các dependency ngoài phạm vi cần xử lý sau. Mục tiêu là có **bằng chứng đủ để cô lập một module**, không phải đổi toàn bộ kiến trúc trong một pull request.
+You do not need to map all 500 packages before writing any test. Pick one meaningful flow, trace **from the entry point through all direct dependencies**, and note out-of-scope dependencies to handle later. The goal is **sufficient evidence to isolate one module**, not changing the entire architecture in one pull request.
 
-### 1.2. Phân biệt dữ liệu thực với dự định kiến trúc
+### 1.2. Distinguish actual data from architectural intent
 
-Trong bảng khảo sát, nên có hai cột riêng:
+In the inspection table, keep two separate columns:
 
-- **AS-IS:** `ordering.application.PlaceOrderService` inject `inventory.internal.StockRepository`.
-- **TO-BE:** Ordering gọi `InventoryReservations` ở API package do Inventory công bố.
+- **AS-IS:** `ordering.application.PlaceOrderService` injects `inventory.internal.StockRepository`.
+- **TO-BE:** Ordering calls `InventoryReservations` in the API package exposed by Inventory.
 
-Không xóa dòng AS-IS chỉ vì đã thống nhất sẽ sửa. Một baseline trung thực giúp nhận diện được **thay đổi nào đã loại bỏ dependency nguy hiểm** và thay đổi nào mới chỉ đổi tên package.
+Do not delete the AS-IS row just because everyone agreed to fix it. An honest baseline helps identify **which changes eliminated dangerous dependencies** and which ones merely renamed packages.
 
-### 1.3. Một báo cáo khảo sát ngắn nhưng có thể hành động
+### 1.3. A short but actionable inspection report
 
 ```text
-Luồng: Place order
+Flow: Place order
 Entrypoint: web.OrderController.place(...)
-Owner ứng viên: ordering
-Đường gọi:
+Candidate owner: ordering
+Call path:
   OrderController
     -> PlaceOrderService
-    -> InventoryStockRepository (khác module)
-    -> PaymentGatewayClient (khác module)
+    -> InventoryStockRepository (cross-module)
+    -> PaymentGatewayClient (cross-module)
 Writes:
   sales_order, inventory_stock
 Events:
@@ -63,13 +63,13 @@ Next evidence:
   DB-integration characterization test + dependency check
 ```
 
-Đầu ra này vẫn là mô tả **một use case**, nhưng chỉ rõ câu hỏi cần trả lời **trước khi** kỳ vọng `@ApplicationModuleTest(STANDALONE)` chạy được.
+This output still describes **a single use case**, but it pinpoints the questions that need answers **before** expecting `@ApplicationModuleTest(STANDALONE)` to run.
 
-## 2. Quan sát package tree bằng đúng quy tắc nhận diện module
+## 2. Inspect the package tree using the actual module detection rules
 
-Spring Modulith thông thường nhận diện các **package cấp trực tiếp dưới root application package** như các application modules theo chiến lược phát hiện mặc định. Vì vậy, hai layout sau có ý nghĩa rất khác nhau.
+Spring Modulith typically detects **packages directly underneath the root application package** as application modules under the default detection strategy. Therefore, the following two layouts have very different meanings.
 
-### 2.1. AS-IS: package-by-layer của một hệ thống legacy
+### 2.1. AS-IS: package-by-layer of a legacy system
 
 ```text
 com.example.shop
@@ -93,11 +93,11 @@ com.example.shop
     └── JpaConfiguration.java
 ```
 
-Nếu không có tùy chỉnh phát hiện module, những package cấp trực tiếp như `web`, `service`, `repository`, `domain`, `config` có thể được xem là ứng viên module. Nhưng đó là **ranh giới kỹ thuật**, không phải ranh giới trách nhiệm “Ordering–Inventory–Payment” mà ta muốn kiểm tra.
+Without custom module detection, direct sub-packages like `web`, `service`, `repository`, `domain`, and `config` can be treated as module candidates. However, those are **technical boundaries**, not the "Ordering–Inventory–Payment" responsibility boundaries we want to test.
 
-**Hệ quả đối với test:** Đặt `@ApplicationModuleTest` dưới `com.example.shop.service` có thể khiến test bootstrap một nhóm `PlaceOrderService`, `InventoryService`, `PaymentService` cùng một module kỹ thuật, trong khi repository và domain nằm ở module khác. Cách bootstrap đó không phản ánh ownership nghiệp vụ.
+**Consequence for tests:** Placing `@ApplicationModuleTest` under `com.example.shop.service` can cause the test to bootstrap `PlaceOrderService`, `InventoryService`, and `PaymentService` together as a single technical module, while repositories and domain entities live in other modules. That bootstrap setup does not reflect business ownership.
 
-### 2.2. TO-BE: package theo năng lực nghiệp vụ
+### 2.2. TO-BE: packages organized by business capability
 
 ```text
 com.example.shop
@@ -132,38 +132,38 @@ com.example.shop
         └── OrderPlacedListener.java
 ```
 
-Ở layout này, các ứng viên module là `ordering`, `inventory`, `payments`, `fulfillment`. Package API công khai chứa contract mà consumer được phép biết; entity và repository thuộc `internal`.
+In this layout, the module candidates are `ordering`, `inventory`, `payments`, and `fulfillment`. The public API packages hold contracts that consumers are allowed to know about; entities and repositories belong in `internal`.
 
-Đây mới là **đề xuất đích**, chưa phải lời khuyên chuyển mọi file ngay. Phải khảo sát xem `PlaceOrderService` thực sự sở hữu trạng thái nào, hợp đồng nào có thể công bố, và dependency nào cần chuyển thành event hoặc API trước khi áp dụng.
+This is only a **target proposal**, not advice to move every file immediately. You must first inspect which state `PlaceOrderService` truly owns, which contracts can be exposed, and which dependencies should become events or APIs before applying changes.
 
-### 2.3. Đừng bỏ qua root và cấu hình scan
+### 2.3. Do not overlook the root and scan configurations
 
-Những trường hợp cần ghi rõ:
+Cases to document explicitly:
 
-- `@SpringBootApplication` không nằm ở common package cha của các feature.
-- `@ComponentScan`/`@EntityScan`/`@EnableJpaRepositories` có package tùy chỉnh.
-- Có nhiều Spring Boot applications trong cùng repository hoặc nhiều application contexts.
-- Có custom module detection strategy hoặc cấu hình nhận diện package không theo mặc định.
-- Có package `shared`, `common`, `config`, `infrastructure` ở root đang chứa beans công khai cho toàn hệ thống.
+- `@SpringBootApplication` is not located in a common parent package of the features.
+- `@ComponentScan`/`@EntityScan`/`@EnableJpaRepositories` specify custom packages.
+- There are multiple Spring Boot applications in the same repository or multiple application contexts.
+- A custom module detection strategy or non-default package detection configuration is used.
+- A `shared`, `common`, `config`, or `infrastructure` package at the root contains beans exposed to the whole system.
 
-Không giả định mọi `shared` package **tự động được miễn** kiểm tra module. Nếu package đó nằm ở vị trí Spring Modulith phát hiện, nó có thể là module và tạo dependency từ rất nhiều module khác. Cần xác định rõ vì sao code ở đó là shared kernel, configuration hay tiện ích thuần Java; **không** đặt logic nghiệp vụ chung ở `shared` chỉ để tránh vi phạm dependency.
+Do not assume every `shared` package is **automatically exempt** from module checks. If that package sits where Spring Modulith detects modules, it can become a module and attract dependencies from many other modules. Clarify whether code there is a shared kernel, configuration, or pure Java utilities; **never** place shared business logic in `shared` just to evade dependency violations.
 
-### 2.4. Quy tắc đặt test không thể bỏ qua
+### 2.4. An unbreakable rule for placing tests
 
-Khi dùng `@ApplicationModuleTest`, **package của test class** giúp xác định module đang test. Sau refactor, test Ordering nên nằm dưới `com.example.shop.ordering`:
+When using `@ApplicationModuleTest`, **the package of the test class** determines which module is being tested. After refactoring, Ordering tests should live under `com.example.shop.ordering`:
 
 ```text
 src/test/java/com/example/shop/ordering/
     OrderingModuleTests.java
 ```
 
-Đừng đặt `OrderingModuleTests` dưới `com.example.shop.test` hoặc `com.example.shop.service` rồi suy rằng tên class tự chọn module Ordering. Nếu test không được đặt ở package phù hợp với module, bootstrap có thể không xác định module như mong đợi.
+Do not place `OrderingModuleTests` under `com.example.shop.test` or `com.example.shop.service` and assume the class name alone selects the Ordering module. If a test is not placed in the package matching the module, bootstrapping may not resolve the expected module.
 
-## 3. Lập bảng dependency trực tiếp: ai dùng ai và để làm gì?
+## 3. Build a direct dependency ledger: who uses whom and why?
 
-Ở lượt đầu, ghi **những dependency có thể thấy trong source code**: import, kiểu field/constructor, method parameter, `new`, injection, repository, event type và các interfaces. Nên truy từ **entrypoint** để không bị lạc trong danh sách import lớn.
+On the first pass, record **dependencies visible in source code**: imports, field/constructor types, method parameters, `new` expressions, injections, repositories, event types, and interfaces. Trace from **entrypoints** so you do not get lost in massive import lists.
 
-### 3.1. Một đoạn legacy cần phân tích
+### 3.1. A legacy snippet to analyze
 
 ```java
 package com.example.shop.service;
@@ -192,7 +192,7 @@ public class PlaceOrderService {
 
     @Transactional
     public UUID place(String sku, int quantity, UUID customerId) {
-        // Rút gọn: không đầy đủ validation/locking/idempotency.
+        // Simplified: incomplete validation/locking/idempotency.
         stock.decrement(sku, quantity);
         var order = orders.save(new SalesOrder(
             UUID.randomUUID(), customerId, sku, quantity
@@ -203,57 +203,57 @@ public class PlaceOrderService {
 }
 ```
 
-Đây là **mã giả Java định hướng khảo sát**, không phải implementation sản xuất hoàn chỉnh. Điểm cần quan sát không phải cú pháp repository mà là `PlaceOrderService` đang giữ **quyền thao tác trực tiếp trên ba aggregate thuộc ba owner ứng viên**.
+This is **inspection-oriented Java pseudocode**, not a complete production implementation. What matters is not the repository syntax, but the fact that `PlaceOrderService` holds **direct write control over three aggregates belonging to three candidate owners**.
 
-### 3.2. Dependency ledger bắt buộc có mục đích
+### 3.2. Dependency ledger with a mandatory purpose column
 
-| Caller | Callee/đối tượng | Mục đích | Loại dependency | Đánh giá ban đầu |
+| Caller | Callee/target | Purpose | Dependency type | Initial assessment |
 | --- | --- | --- | --- | --- |
-| `PlaceOrderService` | `SalesOrderRepository` | Lưu đơn | Internal của Ordering | Giữ trong module owner |
-| `PlaceOrderService` | `StockRepository` | Trừ tồn | Repository chéo Inventory | **Vi phạm dự kiến**, cần API giữ hàng |
-| `PlaceOrderService` | `PaymentRepository` | Tạo payment pending | Repository chéo Payments | **Vi phạm dự kiến**, cần contract/event |
-| `OrderController` | `PlaceOrderService` | Chuyển HTTP request thành use case | Adapter → application service | Thường thuộc cùng Ordering |
-| `PaymentCallbackController` | `PaymentService` | Nhận callback cổng thanh toán | Adapter → payment owner | Cần kiểm tra cùng module |
-| `FulfillmentListener` | `OrderPlaced` | Lắng nghe sự kiện | Contract event | Chỉ hợp lệ nếu event được công bố |
+| `PlaceOrderService` | `SalesOrderRepository` | Save order | Internal to Ordering | Keep in owner module |
+| `PlaceOrderService` | `StockRepository` | Decrement stock | Cross-module Inventory repository | **Expected violation**, needs reservation API |
+| `PlaceOrderService` | `PaymentRepository` | Create pending payment | Cross-module Payments repository | **Expected violation**, needs contract/event |
+| `OrderController` | `PlaceOrderService` | Translate HTTP request to use case | Adapter → application service | Usually belongs in Ordering |
+| `PaymentCallbackController` | `PaymentService` | Receive payment gateway callback | Adapter → payment owner | Verify same module |
+| `FulfillmentListener` | `OrderPlaced` | Listen to event | Event contract | Valid only if event is exposed |
 
-**Tại sao thêm cột “mục đích”?** Hai dependency cùng trỏ Inventory không nhất thiết có cách sửa giống nhau. Một consumer có thể cần **query thông tin tồn**; một caller khác cần **thực hiện lệnh giữ**. Chúng có thể đòi hai contract khác nhau, không phải một façade khổng lồ có toàn bộ method repository.
+**Why add a "purpose" column?** Two dependencies pointing to Inventory do not necessarily have the same fix. One consumer may need to **query stock availability**; another caller may need to **execute a reservation command**. They may call for two distinct contracts rather than one giant façade mirroring every repository method.
 
-### 3.3. Công cụ quét chỉ hỗ trợ, không thay thế diễn giải
+### 3.3. Search tools assist, never replace interpretation
 
-Trên repository của chính dự án (đây là ví dụ lệnh cho người học, **không phải bước cần chạy để viết bài học này**), có thể bắt đầu với:
+In your project repository (these are example commands for learners, **not steps to run to author this lesson**), you can start with:
 
 ```bash
-# Tìm injection, dependency kiểu và event/listener.
+# Find injections, type dependencies, and events/listeners.
 rg -n '(@Autowired|private final|@EventListener|@ApplicationModuleListener)' src/main/java
 
-# Tìm đường truy cập persistence cross-feature.
+# Find cross-feature persistence access paths.
 rg -n '(Repository|EntityManager|JdbcTemplate|@Query|@ManyToOne)' src/main/java
 
-# Tìm vòng đời transaction và integration.
+# Find transaction boundaries and integrations.
 rg -n '(@Transactional|@Async|KafkaListener|RabbitListener|RestClient|WebClient)' src/main/java
 ```
 
-Kết quả grep chỉ chỉ ra **nơi đáng đọc**, không tự suy được module ownership. Static import của `java.time.Clock` hoặc một DTO thuần không có mức rủi ro tương đương việc inject repository module khác.
+Grep results only point out **places worth reading**; they cannot infer module ownership by themselves. A static import of `java.time.Clock` or a plain DTO does not carry the same risk as injecting another module's repository.
 
-### 3.4. Ghi cạnh dependency với hướng chính xác
+### 3.4. Record dependency edges with accurate direction
 
-Nếu `ordering.PlaceOrderService` import `inventory.reservations.InventoryReservations`, hướng dependency Java là:
+If `ordering.PlaceOrderService` imports `inventory.reservations.InventoryReservations`, the Java dependency direction is:
 
 ```text
 ordering ──(Java type dependency)──> inventory::reservations
 ```
 
-Nếu Inventory publish `StockReserved` và Fulfillment lắng nghe bằng kiểu đó, hướng dependency kiểu có thể là:
+If Inventory publishes `StockReserved` and Fulfillment listens using that type, the type dependency direction can be:
 
 ```text
 fulfillment ──(Java type dependency)──> inventory::events
 ```
 
-Luồng **event runtime** là Inventory → Fulfillment, nhưng hướng **Java dependency** của listener tới event type lại là Fulfillment → Inventory. Vẽ đúng cả hai giúp tránh hiểu sai `allowedDependencies` và gán module test bootstrap mode không phù hợp.
+The **runtime event** flow is Inventory → Fulfillment, whereas the listener's **Java dependency** direction on the event type is Fulfillment → Inventory. Drawing both accurately prevents misunderstanding `allowedDependencies` and choosing the wrong module test bootstrap mode.
 
-## 4. Đọc dependency graph để tìm vòng và vùng cần tách
+## 4. Read the dependency graph to find cycles and areas to split
 
-Sau khi lập ledger, nhóm cạnh theo owner ứng viên và vẽ một đồ thị. Ví dụ một hệ thống legacy:
+After building the ledger, group edges by candidate owner and draw a graph. Consider a legacy system example:
 
 ```mermaid
 flowchart LR
@@ -264,11 +264,11 @@ flowchart LR
     I -->|"Order status query"| O
 ```
 
-Đồ thị cho thấy **hai vòng** đáng điều tra: `ordering → payments → ordering` và `ordering → inventory → ordering`. Việc một nhóm đổi tên `PaymentService` thành `PaymentFacade` không tự cắt vòng nếu implementation vẫn import `SalesOrderRepository` của Ordering.
+The graph reveals **two cycles** worth investigating: `ordering → payments → ordering` and `ordering → inventory → ordering`. Renaming `PaymentService` to `PaymentFacade` does not break the cycle if the implementation still imports `SalesOrderRepository` from Ordering.
 
-### 4.1. Đừng sửa bằng cách cho tất cả module phụ thuộc nhau
+### 4.1. Do not fix it by letting every module depend on every other module
 
-Phản mẫu:
+Anti-pattern:
 
 ```java
 @ApplicationModule(
@@ -279,38 +279,38 @@ Phản mẫu:
 package com.example.shop.ordering;
 ```
 
-Việc mở toàn bộ dependency làm hạn chế giá trị của quality gate, và **không** giải quyết kiến trúc có chu trình. `allowedDependencies` phải phản ánh **quyền có chủ đích** sau khi đã xem loại contract, không phải một danh sách tạo cho `verify()` im lặng.
+Opening up all dependencies undermines the value of the quality gate and **does not** resolve a cyclic architecture. `allowedDependencies` must reflect **intentional permissions** after inspecting contract types, not a list written to silence `verify()`.
 
-### 4.2. Chọn một đường phá vòng có lý do nghiệp vụ
+### 4.2. Choose a cycle-breaking path with business justification
 
-Giả sử vòng Payments → Ordering chỉ tồn tại vì Payment muốn cập nhật trạng thái order sau khi nhận callback. Có các hướng cần so sánh:
+Suppose the Payments → Ordering cycle exists only because Payment wants to update order status after receiving a callback. Options to compare:
 
-- Payment công bố `PaymentCaptured`/`PaymentFailed`; Ordering lắng nghe và tự cập nhật order.
-- Ordering cung cấp API hẹp `OrderPaymentStatus` nếu Payment có nhu cầu đồng bộ đã được chấp nhận về ownership.
-- Một application orchestration rõ ràng ở module điều phối, thay vì hai module cùng ghi repository của nhau.
+- Payment publishes `PaymentCaptured`/`PaymentFailed`; Ordering listens and updates the order itself.
+- Ordering exposes a narrow `OrderPaymentStatus` API if Payment has an accepted synchronous ownership need.
+- An explicit application orchestration in a coordinating module, instead of two modules writing to each other's repositories.
 
-Không có một cách duy nhất tốt cho mọi hệ thống. Nếu thanh toán và đặt đơn phải nằm trong **một transaction vật lý** theo yêu cầu hiện tại, thay bằng sự kiện bất đồng bộ có thể làm thay đổi semantics và phải có reconciliation/saga/idempotency. Trước khi cắt vòng, cần bảo vệ hành vi cũ bằng characterization tests.
+There is no single best option for every system. If payment and order placement must currently run in **one physical transaction**, replacing it with an asynchronous event changes semantics and requires reconciliation/saga/idempotency. Before breaking a cycle, protect existing behavior with characterization tests.
 
-### 4.3. Phân loại cạnh để ưu tiên
+### 4.3. Classify edges to prioritize
 
-| Nhóm cạnh | Ví dụ | Mức ưu tiên khảo sát | Điều phải chứng minh |
+| Edge group | Example | Inspection priority | What must be proven |
 | --- | --- | --- | --- |
-| **Chéo repository/aggregate** | Ordering dùng `StockRepository` | Rất cao | Owner của invariant, transaction, write path |
-| **Vòng phụ thuộc kiểu** | Payments gọi Ordering và ngược lại | Rất cao | Cách cắt vòng không đổi hành vi |
-| **Sự kiện và consumer** | Fulfillment nghe `OrderPlaced` | Cao | Contract, commit phase, retry |
-| **Query/read-only API** | Ordering hỏi availability | Trung bình–cao | Hợp đồng, tính nhất quán dữ liệu |
-| **Utility thuần** | Converter, parser không chứa state nghiệp vụ | Thấp hơn | Nằm đúng common/shared package |
-| **Cấu hình/persistence hạ tầng** | Bean database client | Trung bình | Scope test, lifecycle, không tràn public API |
+| **Cross-repository/aggregate** | Ordering uses `StockRepository` | Very high | Owner of invariant, transaction, write path |
+| **Type dependency cycle** | Payments calls Ordering and vice versa | Very high | How to break the cycle without changing behavior |
+| **Events and consumers** | Fulfillment listens to `OrderPlaced` | High | Contract, commit phase, retry |
+| **Query/read-only API** | Ordering checks availability | Medium–high | Contract, data consistency |
+| **Pure utilities** | Converters, parsers without business state | Lower | Lives in the right common/shared package |
+| **Infrastructure config/persistence** | Database client beans | Medium | Test scope, lifecycle, no leak into public API |
 
-Hãy ghi số lượng và loại vi phạm theo từng **feature pair**, thay vì chỉ lưu một con số “38 dependency errors”. Con số không cho biết nên viết module test cho `ordering`, `inventory` hay `payments` trước.
+Record violation counts and types per **feature pair**, instead of keeping a single number like "38 dependency errors." A raw count does not tell you whether to write module tests for `ordering`, `inventory`, or `payments` first.
 
-## 5. Tìm dependency ẩn: SQL, JPA, bean configuration, event và transaction
+## 5. Find hidden dependencies: SQL, JPA, bean configuration, events, and transactions
 
-`ApplicationModules.verify()` kiểm chứng dependency có thể suy từ cấu trúc Java/module, nhưng **không thể thay người khảo sát hiểu mọi liên kết ở runtime**. Một ứng dụng legacy thường chứa những dependency có tác động lớn hơn một import.
+`ApplicationModules.verify()` validates dependencies derivable from Java/module structure, but **cannot replace the investigator's understanding of all runtime links**. A legacy application often contains dependencies with much greater impact than an import statement.
 
-### 5.1. Native SQL ghi bảng của module khác
+### 5.1. Native SQL writing to another module's tables
 
-Ví dụ Ordering không inject `InventoryStockRepository` mà thao tác trực tiếp:
+For example, Ordering does not inject `InventoryStockRepository` but operates directly:
 
 ```java
 package com.example.shop.ordering.internal;
@@ -331,30 +331,30 @@ class PlaceOrderService {
 }
 ```
 
-Trong Java dependency graph, class này chỉ phụ thuộc `JdbcTemplate`. Nhưng nó **ghi bảng do Inventory sở hữu**, bỏ qua invariant và logic giữ hàng có thể đang nằm trong Inventory.
+In the Java dependency graph, this class depends only on `JdbcTemplate`. Yet it **writes to a table owned by Inventory**, bypassing invariants and reservation logic that may live in Inventory.
 
-**Bằng chứng cần ghi:** package nguồn chứa SQL, bảng đọc/ghi, nhóm sở hữu bảng, transaction manager, khóa idempotency/concurrency và khả năng thay bằng API module. Một lớp test `ApplicationModules.verify()` **không thay thế** test concurrency/DB constraint và review những chuỗi SQL như vậy.
+**Evidence to record:** source package containing the SQL, tables read/written, table owner team, transaction manager, idempotency/concurrency locks, and feasibility of replacing with a module API. A single `ApplicationModules.verify()` test **does not replace** concurrency/DB constraint tests and reviews of such SQL strings.
 
-### 5.2. Quan hệ JPA xuyên ranh giới
+### 5.2. Cross-boundary JPA relationships
 
 ```java
-// Giả sử domain.OrderEntity là của Ordering.
+// Suppose domain.OrderEntity belongs to Ordering.
 @ManyToOne(fetch = FetchType.LAZY)
 private PaymentEntity payment;
 ```
 
-Nếu `PaymentEntity` được di chuyển vào `payments.internal`, Ordering đã có dependency cấp kiểu tới entity nội bộ. Những câu hỏi cần trả lời:
+If `PaymentEntity` is moved into `payments.internal`, Ordering now has a type-level dependency on an internal entity. Questions to answer:
 
-- Quan hệ này thực sự là invariant **cùng aggregate** hay chỉ là tham chiếu ID giữa bounded contexts?
-- Cần joint transaction hay chỉ cần một trạng thái read model?
-- Khi `PaymentEntity` thay schema, có bao nhiêu query của Ordering sẽ bị ảnh hưởng?
-- Nếu tách mapping, có cần giữ foreign key ở DB và làm gì để không mất referential integrity?
+- Is this relationship truly a **same-aggregate** invariant or just an ID reference between bounded contexts?
+- Is a joint transaction needed or only a status read model?
+- When `PaymentEntity`'s schema changes, how many Ordering queries are affected?
+- If the mapping is split, should the DB foreign key stay and how do we preserve referential integrity?
 
-Không **tự động** thay mọi association bằng UUID string nếu chưa xác định những ràng buộc nghiệp vụ và transaction phụ thuộc. Characterization test phải bảo vệ những đường dữ liệu quan trọng trước khi tách.
+Do not **automatically** replace every association with a UUID string without verifying the dependent business constraints and transactions. Characterization tests must protect critical data paths before splitting.
 
-### 5.3. Bean wiring và configuration
+### 5.3. Bean wiring and configuration
 
-Legacy system có thể dùng:
+A legacy system may use:
 
 ```java
 @Bean
@@ -366,24 +366,24 @@ StockService stockService(
 }
 ```
 
-Nếu bean được định nghĩa trong package `config` nằm ngoài Inventory, một module test Inventory có thể thiếu bean, hoặc khi nạp cấu hình lại kéo thêm repository/module khác. Ghi rõ **bean được định nghĩa ở đâu**, component scan/import thế nào, và vì sao có/không thuộc module.
+If the bean is defined in a `config` package outside Inventory, an Inventory module test may miss the bean, or loading the configuration may pull in other repositories/modules. Record explicitly **where beans are defined**, how component scan/import works, and why they do or do not belong to the module.
 
-Những cơ chế có thể ẩn dependency:
+Mechanisms that can hide dependencies:
 
-- `@Import`, `@Configuration`, `@ConditionalOn...` và bean qualifiers.
-- Repository/entity scan custom vượt package của module.
-- `ApplicationContext.getBean(...)`, reflection hoặc `Class.forName(...)`.
+- `@Import`, `@Configuration`, `@ConditionalOn...`, and bean qualifiers.
+- Custom repository/entity scans reaching outside the module package.
+- `ApplicationContext.getBean(...)`, reflection, or `Class.forName(...)`.
 - Spring AOP, interceptors, filters, scheduled beans, global exception handlers.
-- Nhiều datasource/transaction managers và cấu hình hạ tầng dùng chung.
+- Multiple datasources/transaction managers and shared infrastructure configurations.
 
-Một lớp test không load đủ bean **có thể là tín hiệu package boundary chưa hợp lý**, nhưng cũng có thể là configuration test thiếu dependency đã được công bố. Cần phân biệt trước khi đổi bootstrap mode sang `ALL_DEPENDENCIES`.
+A test failing to load enough beans **may indicate an improper package boundary**, or it may be a test configuration missing a declared dependency. Distinguish the two before switching the bootstrap mode to `ALL_DEPENDENCIES`.
 
-### 5.4. Event: dependency kiểu và coupling theo thời điểm
+### 5.4. Events: type dependencies and timing coupling
 
-Ví dụ Inventory publish `StockReserved`, Fulfillment lắng nghe:
+For example, Inventory publishes `StockReserved`, and Fulfillment listens:
 
 ```java
-// Một contract có thể được công bố bởi Inventory.
+// A contract that can be exposed by Inventory.
 public record StockReserved(
     UUID reservationId,
     String sku,
@@ -394,11 +394,11 @@ public record StockReserved(
 ```java
 @ApplicationModuleListener
 void whenStockReserved(StockReserved event) {
-    // Lưu picking task, có thể trong transaction riêng.
+    // Save picking task, possibly in a separate transaction.
 }
 ```
 
-Bản khảo sát cần **hai đường**:
+The inspection needs **two paths**:
 
 ```text
 Java type:
@@ -408,52 +408,52 @@ Runtime event:
   inventory --StockReserved--> fulfillment
 ```
 
-Thêm các thuộc tính của event vào ledger:
+Add event attributes to the ledger:
 
-| Thuộc tính | Câu hỏi bắt buộc |
+| Attribute | Mandatory questions |
 | --- | --- |
-| Producer | Event publish trong service nào, trước hay ngoài transaction? |
-| Consumer | Listener ở module nào, được bootstrap bằng cấu hình gì? |
-| Phase | `@EventListener`, `AFTER_COMMIT` hay `@ApplicationModuleListener`? |
-| Persistence | Có Event Publication Registry/outbox hoặc broker không? |
-| Retry | Listener lỗi có được chạy lại và xử lý lặp an toàn không? |
-| Contract | Event class nằm ở API được công bố hay package nội bộ? |
+| Producer | In which service is the event published—inside or outside a transaction? |
+| Consumer | Which module hosts the listener, and with what configuration is it bootstrapped? |
+| Phase | `@EventListener`, `AFTER_COMMIT`, or `@ApplicationModuleListener`? |
+| Persistence | Is there an Event Publication Registry/outbox or broker? |
+| Retry | If the listener fails, is it retried and is duplicate handling safe? |
+| Contract | Does the event class live in an exposed API or an internal package? |
 
-Nếu consumer async hoặc after-commit, việc mock nó thành một `void on(...)` đồng bộ trong module test có thể **xóa mất** các rủi ro quan trọng về transaction/commit mà hệ thống đang có.
+If a consumer is async or after-commit, mocking it as a synchronous `void on(...)` in a module test can **erase** critical transaction/commit risks present in the real system.
 
-### 5.5. Dependency transaction và dữ liệu
+### 5.5. Transaction and data dependencies
 
-Một use case chạy:
+Suppose a use case executes:
 
 ```text
 Ordering place order:
   UPDATE inventory_stock
   INSERT sales_order
   INSERT payment_request
-  COMMIT tất cả trên cùng datasource
+  COMMIT all on the same datasource
 ```
 
-Trước refactor, có thể hệ thống đang dựa vào **một transaction vật lý** cho cả ba bảng. Nếu thay đường ghi Payment bằng event `AFTER_COMMIT`, Payment có thể xử lý sau khi order đã commit — semantics không còn atomic theo cùng nghĩa. Đây có thể là tiến bộ kiến trúc **nhưng là thay đổi hành vi**.
+Before refactoring, the system may rely on **a single physical transaction** for all three tables. Replacing the Payment write with an `AFTER_COMMIT` event allows Payment to execute after the order has already committed—semantics are no longer atomic in the same sense. That may be an architectural improvement, **but it is a behavioral change**.
 
-Vì vậy ghi `transaction owner`, `datasource`, `rollback boundary`, `event phase` và `idempotency` trong dependency ledger. Một module test chỉ check bean injection mà bỏ qua những điểm này không bảo vệ được hợp đồng cũ.
+Therefore, record `transaction owner`, `datasource`, `rollback boundary`, `event phase`, and `idempotency` in the dependency ledger. A module test that only checks bean injection while ignoring these points does not protect the existing contract.
 
-### 5.6. Bảng owner dữ liệu cuối buổi khảo sát
+### 5.6. Data ownership table at the end of inspection
 
-| Dữ liệu/tài nguyên | Owner mong muốn | Đang được ai dùng | Loại truy cập | Rủi ro |
+| Data/resource | Target owner | Currently used by | Access type | Risk |
 | --- | --- | --- | --- | --- |
 | `sales_order` | Ordering | Ordering, Payments | Write + status lookup | Cross-write/cycle |
-| `inventory_stock` | Inventory | Inventory, Ordering | Update trực tiếp | Oversell/invariant bypass |
-| `stock_reservation` | Inventory | Inventory, Fulfillment | Read/consumer join | Leak schema, coupling |
+| `inventory_stock` | Inventory | Inventory, Ordering | Direct update | Oversell/invariant bypass |
+| `stock_reservation` | Inventory | Inventory, Fulfillment | Read/consumer join | Schema leak, coupling |
 | `payment_request` | Payments | Ordering, Payments | Insert/update | Transaction ownership |
 | `OrderPlaced` | Ordering | Fulfillment/Payments | Event type | Public contract/version |
 | `StockReserved` | Inventory | Fulfillment | Event type | After-commit/retry |
-| Event publication registry | Infrastructure | Các listener được quản lý | Read/write/replay | Test schema và delivery |
+| Event publication registry | Infrastructure | Managed listeners | Read/write/replay | Test schema and delivery |
 
-Đây là bảng **để lựa chọn test và refactor**, không phải phán quyết rằng mọi cross-table query đều phải loại bỏ ngay. Cần quyết định dựa vào owner và invariant; ít nhất mọi cross-write nên được review trước tiên.
+This table is **for selecting tests and refactoring steps**, not a decree that every cross-table query must be removed immediately. Decide based on owners and invariants; at minimum, all cross-writes should be reviewed first.
 
-## 6. Dùng `ApplicationModules.verify()` làm chẩn đoán baseline
+## 6. Use `ApplicationModules.verify()` as a baseline diagnostic
 
-Sau khi có package map, dùng Spring Modulith để kiểm tra **cách framework thực sự nhìn ứng dụng**. Một bài test kiến trúc tối thiểu:
+Once you have a package map, use Spring Modulith to inspect **how the framework actually sees the application**. A minimal architecture test:
 
 ```java
 package com.example.shop;
@@ -470,32 +470,32 @@ class ModularityBaselineTests {
 }
 ```
 
-`ApplicationModules.of(ShopApplication.class)` dựng mô hình các application modules từ cấu trúc package và cấu hình phát hiện; `verify()` kiểm tra ràng buộc kiến trúc, trong đó có **vòng phụ thuộc** và việc tham chiếu package không được công bố theo quy tắc áp dụng. Đối với một legacy app, lần chạy đầu **có thể thất bại** — đó là **bằng chứng cần triage**, không phải lý do bật toàn bộ `allowedDependencies`.
+`ApplicationModules.of(ShopApplication.class)` builds the application modules model from the package structure and detection configuration; `verify()` checks architectural constraints, including **dependency cycles** and references to non-exposed packages under the active rules. For a legacy app, the first run **will likely fail**—that is **evidence to triage**, not a reason to open up all `allowedDependencies`.
 
-### 6.1. Diễn giải lỗi theo nhóm
+### 6.1. Interpret errors by category
 
-| Nhóm lỗi/tín hiệu | Khả năng nguyên nhân | Việc nên làm trước khi thêm module test |
+| Error/signal group | Likely cause | What to do before adding module tests |
 | --- | --- | --- |
-| Module names thành `web`, `service`, `repository` | Package-by-layer ngay dưới application root | Xác định root/layout mục tiêu, tránh đặt test module theo layer |
-| Vòng `ordering ↔ payments` | Hai feature import chéo nhau | Truy ra cụ thể class/method và transaction semantics |
-| Ordering truy cập package nội bộ Inventory | Repository/entity leak | Xác định interface hẹp hoặc event/read model |
-| Dependency không nằm trong `allowedDependencies` | API chưa được công bố hoặc dependency trái chủ đích | Review owner, sửa contract/rule đúng nghĩa |
-| Không thấy dependency SQL trực tiếp | SQL string không thành Java type edge | Bổ sung review và test về data ownership |
-| Module test thiếu bean dù graph hợp lý | Bean config ở package ngoài scope/custom scan | Khảo sát wiring, không đổi mode mù quáng |
+| Module names become `web`, `service`, `repository` | Package-by-layer directly under application root | Define target root/layout, avoid placing module tests by layer |
+| Cycle `ordering ↔ payments` | Two features cross-import each other | Trace exact class/method and transaction semantics |
+| Ordering accesses Inventory internal package | Repository/entity leak | Define a narrow interface or event/read model |
+| Dependency not in `allowedDependencies` | API not yet exposed or unintended dependency | Review owner, fix contract/rule properly |
+| Direct SQL dependency not shown | SQL string does not become a Java type edge | Supplement with review and data ownership tests |
+| Module test missing bean despite valid graph | Bean config outside scope / custom scan | Inspect wiring, do not switch mode blindly |
 
-**Đừng biến baseline thất bại thành một test bị `@Disabled` vô thời hạn.** Có thể tách giai đoạn ghi nhận vi phạm và giai đoạn enforce; khi đã thống nhất module boundaries, quality gate kiến trúc phải chạy thật trong CI. Nếu một bước refactor vẫn còn vi phạm có chủ đích, ghi **owner và kế hoạch loại bỏ**; không tự cho phép phụ thuộc nguy hiểm vì “legacy vẫn đang chạy”.
+**Do not turn a failing baseline into a test that stays `@Disabled` indefinitely.** You can separate the phase of recording violations from the phase of enforcing; once module boundaries are agreed upon, the architectural quality gate must genuinely run in CI. If a refactoring step retains an intentional violation temporarily, record **an owner and a removal plan**; do not allow dangerous dependencies just because "legacy still works."
 
-### 6.2. Kết hợp model của công cụ với quan sát runtime
+### 6.2. Combine the tool's model with runtime observation
 
-Ba phép kiểm chứng bổ sung nhau:
+Three complementary checks:
 
-1. **Module model:** Package/module nào thực sự được framework phát hiện?
-2. **Static dependency:** Class nào import/call/construct class của module khác?
-3. **Runtime coupling:** SQL/event/transaction/external IO nào không biểu diễn hết qua import Java?
+1. **Module model:** Which packages/modules are actually detected by the framework?
+2. **Static dependencies:** Which classes import/call/construct classes of other modules?
+3. **Runtime coupling:** Which SQL/events/transactions/external IO are not fully represented by Java imports?
 
-Một `verify()` xanh chỉ là một lớp bằng chứng. Nó **không** chứng minh dữ liệu giữa module được sở hữu đúng, event async hoàn tất hay module test đã có fixture cần thiết. Không nên kết luận “module độc lập” chỉ từ một bài test kiến trúc xanh.
+A green `verify()` is only one layer of evidence. It **does not** prove inter-module data ownership is right, async events complete, or module tests have the required fixtures. Do not conclude "module is independent" solely from a passing architecture test.
 
-### 6.3. Baseline báo cáo bằng bảng thay vì chỉ screenshot lỗi
+### 6.3. Report the baseline in structured records instead of error screenshots
 
 ```text
 Finding ID: MOD-03
@@ -513,13 +513,13 @@ Verification after fix:
 Status: OPEN
 ```
 
-Lưu lại **một mô tả hành động** như vậy giúp reviewer kiểm tra refactor có giải quyết nguyên nhân thật không. Đây là nội dung trong tài liệu/issue của người học; bài Knowledge này không yêu cầu sinh bất kỳ file audit ngoài file được giao.
+Recording **an actionable description** like this helps reviewers verify whether the refactoring fixes the real root cause. This content lives in the learner's documentation/issues; this Knowledge lesson does not require generating any audit files outside the assigned files.
 
-## 7. Chốt module candidate và hợp đồng công khai có giới hạn
+## 7. Lock module candidates and narrow public contracts
 
-Khi đã biết ai sở hữu dữ liệu và dependency nào cần cắt, có thể đề xuất **công bố API hẹp**. Ví dụ Ordering cần giữ hàng, không cần toàn bộ repository Inventory.
+Once you know who owns which data and which dependencies must be cut, you can propose **exposing narrow APIs**. For example, Ordering needs to reserve stock, not access the entire Inventory repository.
 
-### 7.1. Contract của Inventory
+### 7.1. Inventory's contract
 
 ```java
 // inventory/reservations/package-info.java
@@ -549,9 +549,9 @@ import java.util.UUID;
 public record ReservationReceipt(UUID reservationId) {}
 ```
 
-Impl `InventoryReservationService` cùng entity/repository ở `inventory.internal`; Ordering chỉ cần depend on interface và record công khai. Nghiệp vụ thiếu tồn, timeout và idempotent retry cần được định nghĩa trong contract thật (ví dụ một public exception hoặc result type).
+The `InventoryReservationService` implementation along with entities/repositories live in `inventory.internal`; Ordering only needs to depend on the public interface and record. Insufficient stock, timeouts, and idempotent retries must be defined in the real contract (for instance, a public exception or result type).
 
-### 7.2. Quy tắc dependency ở Ordering
+### 7.2. Dependency rules in Ordering
 
 ```java
 // ordering/package-info.java
@@ -561,18 +561,18 @@ Impl `InventoryReservationService` cùng entity/repository ở `inventory.intern
 package com.example.shop.ordering;
 ```
 
-Nếu Ordering còn phụ thuộc API hẹp của Payments để thu tiền đồng bộ, cần quyết định có bổ sung `payments::collection` hoặc loại bỏ dependency bằng event/điều phối. **Không** coi `allowedDependencies` là một cơ chế tự động chuyển transaction hay làm nhiệm vụ Mockito mock.
+If Ordering also depends on a narrow Payments API for synchronous payment collection, decide whether to add `payments::collection` or remove the dependency via events/orchestration. **Do not** treat `allowedDependencies` as a mechanism that automatically manages transactions or acts like a Mockito mock.
 
-### 7.3. Các tiêu chí để một API thật sự “hẹp”
+### 7.3. Criteria for a genuinely "narrow" API
 
-- DTO thuộc API không chứa JPA entity hay `EntityManager`.
-- Consumer không được sửa đối tượng persistence của module owner.
-- Contract được đặt tên theo **lệnh/query nghiệp vụ**, không theo tên bảng/CRUD repository.
-- Lỗi và kết quả đủ rõ để module gọi xử lý mà không biết internal exception tree.
-- Idempotency/transaction/correlation ID được định nghĩa nếu workflow cần.
-- Những dependency chưa được loại bỏ phải có lý do và thời hạn xử lý.
+- API DTOs contain no JPA entities or `EntityManager`.
+- Consumers cannot mutate the owner module's persistence objects.
+- Contracts are named after **business commands/queries**, not table/CRUD repository names.
+- Errors and results are clear enough for callers to handle without knowing the internal exception tree.
+- Idempotency/transaction/correlation IDs are defined when the workflow requires them.
+- Dependencies not yet removed have a documented reason and target timeline.
 
-Phản mẫu façade:
+Façade anti-pattern:
 
 ```java
 public interface InventoryFacade {
@@ -582,34 +582,34 @@ public interface InventoryFacade {
 }
 ```
 
-Đây chỉ là **repository lộ ra dưới một tên khác**. Một module test có thể dễ bootstrap hơn, nhưng boundary nghiệp vụ vẫn không được bảo vệ.
+This is merely **the repository exposed under another name**. A module test might bootstrap more easily, but the business boundary remains unprotected.
 
-### 7.4. Không đẩy implementation detail sang `shared`
+### 7.4. Do not push implementation details into `shared`
 
-Một lỗi refactor thường gặp là chuyển `SalesOrderEntity`, `StockRepository` và `PaymentTransaction` vào `common` để tránh cycle. Việc đó làm mờ ownership và mở rộng dependency xuyên module. `shared` chỉ nên chứa những khái niệm thực sự ổn định, không mang quyền cập nhật aggregate của một owner.
+A common refactoring mistake is moving `SalesOrderEntity`, `StockRepository`, and `PaymentTransaction` into `common` to avoid cycles. Doing so blurs ownership and widens cross-module dependencies. `shared` should contain only truly stable concepts, never write authority over an owner's aggregate.
 
-**Kết luận bước khảo sát:** Nếu không thể giải thích tại sao một API được phép công bố và module nào sở hữu invariant, **chưa nên thêm module test giả định boundary đó đã đúng**.
+**Conclusion of the inspection step:** If you cannot explain why an API is allowed to be exposed and which module owns an invariant, **you are not ready to add module tests assuming that boundary is already right**.
 
-## 8. Characterization tests: khóa hành vi legacy trước khi tách module
+## 8. Characterization tests: lock legacy behavior before splitting modules
 
-Một cuộc khảo sát dependency chỉ mô tả cấu trúc. Refactor sẽ an toàn hơn nếu ta có **bằng chứng hành vi ban đầu** cho những luồng quan trọng, đặc biệt khi di chuyển transaction và event giữa modules.
+A dependency inspection only describes structure. Refactoring is much safer when you have **baseline behavioral evidence** for critical flows, especially when moving transactions and events between modules.
 
-### 8.1. Chọn đúng những đường cần khóa
+### 8.1. Choose the right paths to lock
 
-| Luồng legacy | Input có kiểm soát | Kết quả/side effect cần giữ |
+| Legacy flow | Controlled input | Output/side effects to preserve |
 | --- | --- | --- |
-| Đặt hàng thành công | SKU có tồn, quantity hợp lệ, request ID | Order được tạo, tồn giảm đúng, payment request theo policy |
-| Thiếu hàng | Quantity lớn hơn tồn | Không tạo order/payment bất hợp lệ, tồn không âm |
-| Payment callback thành công | Callback/event thuộc đơn hợp lệ | Trạng thái payment/order thay đổi đúng, idempotent |
-| Callback lặp lại | Cùng transaction/provider reference | Không charge/ghi nhận hai lần |
-| Rollback sau giảm tồn | Lỗi có chủ đích khi ghi order/payment | DB khôi phục invariant theo transaction hiện tại |
-| Order event | Order commit thành công/rollback | Listener xử lý đúng phase, không công bố thành công sai |
+| Successful order placement | In-stock SKU, valid quantity, request ID | Order created, stock decremented accurately, payment request per policy |
+| Out of stock | Quantity exceeds available stock | No invalid order/payment created, stock never negative |
+| Successful payment callback | Callback/event for valid order | Payment/order state transitions properly, idempotent |
+| Duplicate callback | Same transaction/provider reference | No double charge or duplicate recording |
+| Rollback after stock decrement | Intentional error writing order/payment | DB restores invariant per current transaction |
+| Order event | Order commits successfully / rolls back | Listener runs in the right phase, no false success published |
 
-Mục đích là **khóa nghĩa nghiệp vụ đang cần giữ**. Nếu phát hiện hành vi legacy rõ ràng sai (ví dụ oversell), ghi thành defect/risk và định nghĩa expectation mục tiêu rõ, không viết test khẳng định lỗi đó là “hợp đồng chuẩn” mãi mãi.
+The goal is to **lock the business semantics that must be preserved**. If you discover clearly buggy legacy behavior (e.g., overselling), log it as a defect/risk and define clear target expectations rather than writing tests cementing that bug as the "canonical contract" forever.
 
-### 8.2. Test tích hợp ở baseline, trước khi có module boundary tốt
+### 8.2. Baseline integration test before good module boundaries exist
 
-Ví dụ rút gọn trên PostgreSQL/Testcontainers:
+Simplified example on PostgreSQL/Testcontainers:
 
 ```java
 package com.example.shop;
@@ -650,7 +650,7 @@ class LegacyPlaceOrderCharacterizationIT {
             sku
         );
 
-        // Call service qua Spring bean, không có @Transactional trên test.
+        // Call service via Spring bean, with no @Transactional on the test.
         UUID orderId = orders.place(sku, 2, customerId);
 
         Integer remaining = jdbc.queryForObject(
@@ -670,37 +670,37 @@ class LegacyPlaceOrderCharacterizationIT {
         assertThat(ordersCount).isEqualTo(1);
         assertThat(paymentsCount).isEqualTo(1);
 
-        // Một scenario dùng container của riêng class;
-        // DB được bỏ theo lifecycle container, không dùng lại cho test khác.
+        // Single scenario uses this class's dedicated container;
+        // DB is discarded with the container lifecycle, not reused by other tests.
     }
 }
 ```
 
-**Đây là test định hướng dựa trên mô hình dữ liệu ví dụ**, cần điều chỉnh theo tên bảng/khóa/constructor và migration thực. Nó giả định `PlaceOrderService.place(...)` hiện đang đồng bộ tạo `payment_request`, và các bảng được tạo từ Flyway/Liquibase production. Spring Boot cần dependency tích hợp Testcontainers tương thích nếu dùng `@ServiceConnection`.
+**This is an illustrative test based on the example data model**, which must be adapted to actual table/column/constructor names and migrations. It assumes `PlaceOrderService.place(...)` currently creates `payment_request` synchronously, and that tables are created by production Flyway/Liquibase migrations. Spring Boot requires a compatible Testcontainers integration dependency when using `@ServiceConnection`.
 
-Ví dụ dành **một container cho class chỉ có một scenario**; Testcontainers thu hồi môi trường sau vòng đời class, còn `@DirtiesContext` tránh để Spring cache tái sử dụng context với datasource trỏ về container đã dừng. Nó không phải mẫu để dùng trên database chia sẻ. Nếu thêm nhiều scenario vào cùng class hoặc dùng container singleton, phải có cleanup theo khóa scenario trong `finally`/`@AfterEach`, hoặc cấp database/schema riêng. Nếu có event listener/registry async, phải chờ completion hoặc dừng/hủy tài nguyên riêng sau test; không xóa bảng khi worker còn chạy.
+The example dedicates **one container to a class with a single scenario**; Testcontainers tears down the environment after the class lifecycle, while `@DirtiesContext` prevents Spring's context cache from reusing a datasource pointing to a stopped container. It is not a pattern for shared databases. If you add multiple scenarios to the same class or use a singleton container, clean up by scenario key in `finally`/`@AfterEach`, or provision separate databases/schemas. If async event listeners/registries are involved, await completion or stop/cancel dedicated resources after the test; do not delete tables while workers are still running.
 
-### 8.3. Vì sao test baseline chưa dùng `@ApplicationModuleTest`?
+### 8.3. Why doesn't the baseline test use `@ApplicationModuleTest` yet?
 
-Trước khi dời package, boundary theo feature **có thể chưa tồn tại**. Một `@SpringBootTest` chạy luồng legacy đầy đủ giúp bảo vệ output/transaction đã có. Khi ranh giới feature đã được xác định và di chuyển từng lát cắt, thêm `@ApplicationModuleTest` có scope đúng để kiểm tra module riêng.
+Before moving packages, feature boundaries **may not exist yet**. A `@SpringBootTest` running the full legacy flow protects existing outputs and transactions. Once feature boundaries are defined and migrated slice by slice, add appropriately scoped `@ApplicationModuleTest` tests to verify individual modules.
 
-Đây là cách giảm rủi ro: **characterization trước, module isolation sau**, không phải ngừng viết module tests cho đến khi toàn bộ legacy được refactor.
+This reduces risk: **characterization first, module isolation second**—not postponing module tests until the entire legacy codebase is refactored.
 
-## 9. Từ bản đồ dependency đến `@ApplicationModuleTest` đúng scope
+## 9. From the dependency map to properly scoped `@ApplicationModuleTest`
 
-Sau khi một module candidate có root package và API rõ ràng, mới quyết định **bootstrap mode nào thực sự kiểm tra được ranh giới**. Mỗi mode trả lời một câu hỏi khác nhau.
+Only after a module candidate has a clear root package and API should you decide **which bootstrap mode actually tests the boundary**. Each mode answers a different question.
 
-| Mục tiêu kiểm chứng | Mode/loại test đề xuất | Điều phải chuẩn bị |
+| Verification goal | Suggested mode/test type | What must be prepared |
 | --- | --- | --- |
-| Inventory chạy được với những bean do chính nó sở hữu | `@ApplicationModuleTest` `STANDALONE` | Bean, persistence config, database/migration, fixture Inventory |
-| Ordering cần Inventory vì có dependency trực tiếp đã công bố | `DIRECT_DEPENDENCIES` | Inventory contract/implementation trong phạm vi phù hợp; fixture của các module tham gia |
-| Use case cần cả dependency bắc cầu theo module graph | `ALL_DEPENDENCIES` có lý do | Hiểu vì sao dependency bắc cầu cần nạp; tránh che một boundary sai |
-| Cả hệ thống và event consumer sau commit | Full `@SpringBootTest`/integration test | Async workers, Event Publication Registry, PostgreSQL, cleanup |
-| Vi phạm dependency Java hoặc vòng module | `ApplicationModules.verify()` | Cấu trúc package và module metadata đúng |
+| Inventory runs with only the beans it owns | `@ApplicationModuleTest` `STANDALONE` | Beans, persistence config, database/migrations, Inventory fixtures |
+| Ordering needs Inventory due to a declared direct dependency | `DIRECT_DEPENDENCIES` | Inventory contract/implementation within scope; fixtures for participating modules |
+| Use case needs transitive dependencies per module graph | `ALL_DEPENDENCIES` with justification | Understand why transitive dependencies must load; avoid masking a broken boundary |
+| Whole system and after-commit event consumers | Full `@SpringBootTest`/integration test | Async workers, Event Publication Registry, PostgreSQL, cleanup |
+| Java dependency violations or module cycles | `ApplicationModules.verify()` | Proper package structure and module metadata |
 
-**Điểm cần nhớ:** `@ApplicationModuleTest` xác định **phạm vi bean theo module**, **không** mặc định tạo schema/database riêng cho mỗi module. Flyway/JPA có thể bootstrap datasource dùng chung và cần migration của toàn ứng dụng.
+**Remember:** `@ApplicationModuleTest` scopes **beans by module**, it **does not** create a separate schema/database per module by default. Flyway/JPA may bootstrap a shared datasource and require migrations for the entire application.
 
-### 9.1. Bài test Inventory cô lập sau khi đã có contract
+### 9.1. Isolated Inventory test after a contract exists
 
 ```java
 package com.example.shop.inventory;
@@ -756,17 +756,17 @@ class InventoryModuleTests {
 }
 ```
 
-**Điều kiện để test có ý nghĩa:**
+**Conditions for this test to be meaningful:**
 
-- `inventory` đã là package module ứng viên theo layout target.
-- `InventoryReservations` có implementation Spring bean trong Inventory và transaction/persistence đúng.
-- Các migration production tạo `inventory_stock`, `stock_reservation` và constraint liên quan; database test không bị một test khác dọn toàn bảng.
-- Test không bọc trong `@Transactional`; nếu service tự commit, truy vấn JDBC kiểm tra state đã lưu.
-- Cleanup chỉ chạm key của scenario; nếu service có async listener/registry hoặc side effect ngoài module, cần integration test riêng và cleanup/drain an toàn.
+- `inventory` is already a candidate module package matching the target layout.
+- `InventoryReservations` has a Spring bean implementation inside Inventory with proper transactions/persistence.
+- Production migrations create `inventory_stock`, `stock_reservation`, and related constraints; the test database is not wiped by another test.
+- The test is not wrapped in `@Transactional`; because the service commits on its own, JDBC queries inspect the persisted state.
+- Cleanup touches only the scenario's keys; if the service triggers async listeners/registry entries or out-of-module side effects, a separate integration test and safe cleanup/draining are needed.
 
-Nếu test Inventory standalone vẫn cần mock `PaymentRepository` hoặc bootstrap `OrderController`, có thể nó đang còn dependency trực tiếp hoặc configuration lẫn module. **Đừng lập tức đổi sang `ALL_DEPENDENCIES`**; quay lại ledger để xem vì sao.
+If an isolated Inventory test still needs to mock `PaymentRepository` or bootstrap `OrderController`, it likely still has a direct dependency or mixed-module configuration. **Do not immediately switch to `ALL_DEPENDENCIES`**; go back to the ledger to see why.
 
-### 9.2. Ordering cần direct dependency đúng chiều
+### 9.2. Ordering requires direct dependencies in the right direction
 
 ```java
 package com.example.shop.ordering;
@@ -783,82 +783,82 @@ class OrderingWithInventoryTests {
     @Test
     void placingOrderUsesPublicInventoryContract() {
         // Given:
-        //   seed Inventory stock và Ordering input của scenario.
+        //   seed Inventory stock and Ordering input for the scenario.
         // When:
-        //   gọi Ordering API thay vì StockRepository.
+        //   call Ordering API instead of StockRepository.
         // Then:
-        //   order + reservation đúng, không ghi thiếu/oversell.
+        //   order + reservation are accurate, without under-writing/overselling.
     }
 }
 ```
 
-Đây là **khung test mục tiêu**, cần bổ sung Spring beans, fixture và assertions tương ứng. Với `DIRECT_DEPENDENCIES`, module khác được nạp dựa trên dependency graph đã xác định; nó **không tự chọn** những module listener chạy theo hướng event runtime.
+This is a **target test skeleton**, requiring corresponding Spring beans, fixtures, and assertions. With `DIRECT_DEPENDENCIES`, other modules are loaded based on the resolved dependency graph; it **does not automatically include** listener modules running along the runtime event direction.
 
-### 9.3. Thất bại đầu tiên của module test là dữ liệu khảo sát bổ sung
+### 9.3. First module test failures are additional inspection data
 
-| Test symptom | Câu hỏi truy ngược |
+| Test symptom | Backtrack question |
 | --- | --- |
-| Không tìm thấy service bean Inventory | Bean ở package/module khác? `@Configuration` nằm ở đâu? |
-| Không tìm thấy repository/JPA entity | Repository/entity scan tùy chỉnh hay mapping ngoài root? |
-| Module test nạp nhiều bean bất ngờ | Module root sai? `ALL_DEPENDENCIES` quá rộng? |
-| Ordering test gọi được StockRepository nội bộ | Dependency rule/API chưa được khóa? Test đang full context? |
-| Test DB thiếu bảng dù bean nạp được | Flyway/Liquibase migration location và datasource test đúng chưa? |
-| Producer publish event nhưng consumer không chạy | Listener module ngoài bootstrap scope hoặc transaction chưa commit? |
-| Test xanh nhưng `verify()` vẫn fail | Hành vi use case đúng không đồng nghĩa dependency architecture hợp lệ |
+| Inventory service bean not found | Is the bean in another package/module? Where does `@Configuration` live? |
+| Repository/JPA entity not found | Custom repository/entity scan or mapping outside root? |
+| Module test loads unexpected beans | Wrong module root? `ALL_DEPENDENCIES` too broad? |
+| Ordering test can call internal StockRepository | Dependency rule/API not locked yet? Test running full context? |
+| Test DB missing tables despite beans loading | Are Flyway/Liquibase migration locations and test datasource right? |
+| Producer publishes event but consumer does not run | Is listener module outside bootstrap scope or transaction uncommitted? |
+| Test passes yet `verify()` still fails | Correct use case behavior does not imply valid dependency architecture |
 
-**Không sửa theo triệu chứng bằng cách nạp toàn application cho mọi module test.** Nếu cần full context để kiểm tra workflow, viết một integration test rõ tên và mục tiêu; giữ module test cho phép kiểm tra ranh giới thực sự.
+**Do not treat symptoms by loading the full application for every module test.** If you need full context to test a workflow, write a clearly named integration test with that explicit goal; keep module tests focused on verifying real boundaries.
 
-## 10. Refactor theo lát cắt: mỗi bước đều có bằng chứng “trước/sau”
+## 10. Refactor by slices: every step has "before/after" evidence
 
-Sau khảo sát, một chuỗi thay đổi có thể review được thường an toàn hơn một commit di chuyển hàng trăm class.
+After inspection, a sequence of reviewable changes is usually safer than a single commit moving hundreds of classes.
 
-### 10.1. Lộ trình khuyến nghị
+### 10.1. Recommended roadmap
 
-<escape>1.</escape> **Đóng băng baseline hành vi có ý nghĩa.** Giữ characterization test cho đặt hàng, thiếu hàng, rollback, payment callback và event quan trọng. Lưu các vi phạm kiến trúc AS-IS để so sánh.
+<escape>1.</escape> **Freeze a meaningful behavioral baseline.** Keep characterization tests for order placement, out-of-stock, rollback, payment callbacks, and key events. Store AS-IS architectural violations for comparison.
 
-<escape>2.</escape> **Chốt owner của một aggregate.** Ví dụ Inventory sở hữu `inventory_stock` và reservation; quyết định đường ghi nào phải đi qua Inventory.
+<escape>2.</escape> **Lock the owner of one aggregate.** For example, Inventory owns `inventory_stock` and reservations; decide which write paths must go through Inventory.
 
-<escape>3.</escape> **Tạo package feature đúng scope.** Di chuyển class thuộc một lát cắt cùng cấu hình cần thiết. Không đổi nghiệp vụ và event semantics đồng thời nếu có thể tránh.
+<escape>3.</escape> **Create the properly scoped feature package.** Move classes belonging to one slice along with required configuration. Avoid changing business rules and event semantics simultaneously when possible.
 
-<escape>4.</escape> **Công bố API hẹp.** Tạo `inventory::reservations`; chuyển Ordering từ repository trực tiếp sang `InventoryReservations`. Định nghĩa transaction/error/idempotency contract trước khi đổi cách gọi.
+<escape>4.</escape> **Expose a narrow API.** Create `inventory::reservations`; migrate Ordering from direct repository use to `InventoryReservations`. Define transaction/error/idempotency contracts before changing callers.
 
-<escape>5.</escape> **Chạy lại characterization test.** So sánh state DB, kết quả lỗi, event phase và transaction boundary.
+<escape>5.</escape> **Re-run characterization tests.** Compare DB state, error outcomes, event phases, and transaction boundaries.
 
-<escape>6.</escape> **Viết module test tối thiểu.** Inventory `STANDALONE`; Ordering `DIRECT_DEPENDENCIES` khi cần Inventory. Không mở rộng context để tránh đối diện một vi phạm cần sửa.
+<escape>6.</escape> **Write minimal module tests.** Inventory `STANDALONE`; Ordering `DIRECT_DEPENDENCIES` when Inventory is needed. Do not broaden context to avoid confronting a violation that needs fixing.
 
-<escape>7.</escape> **Chạy `ApplicationModules.verify()`.** Giảm số vi phạm ở dependency graph, không thêm danh sách `allowedDependencies` quá rộng để che chu trình.
+<escape>7.</escape> **Run `ApplicationModules.verify()`.** Reduce violations in the dependency graph without adding overly broad `allowedDependencies` lists to mask cycles.
 
-<escape>8.</escape> **Thêm integration/event/database gates.** Dùng PostgreSQL production-type cho constraint/transaction; kiểm tra listener `AFTER_COMMIT`, registry và idempotency khi chúng thuộc luồng.
+<escape>8.</escape> **Add integration/event/database gates.** Use production-type PostgreSQL for constraints/transactions; verify `AFTER_COMMIT` listeners, registry, and idempotency when part of the flow.
 
-<escape>9.</escape> **Chỉ khi bằng chứng đạt, tiếp tục module khác.** Ưu tiên các vòng hoặc cross-write có rủi ro cao; không chuyển mọi package cùng lúc.
+<escape>9.</escape> **Only when evidence passes, proceed to another module.** Prioritize high-risk cycles or cross-writes; do not move every package at once.
 
-### 10.2. Cách chứng minh một lát cắt đã tốt hơn
+### 10.2. How to prove a slice improved
 
-| Bằng chứng | Trước | Sau một lát cắt |
+| Evidence | Before | After one slice |
 | --- | --- | --- |
-| Package tree | `service/repository/domain` trộn feature | Inventory entity/repository ở `inventory.internal` |
-| Đường giữ hàng | Ordering inject `StockRepository` | Ordering dùng `inventory::reservations` |
-| Graph | Ordering → Inventory internal | Ordering → named interface hợp lệ |
-| Transaction | Chưa rõ owner/commit | Service owner/rollback policy được test rõ |
-| Module test | Không xác định scope nghiệp vụ | Inventory `STANDALONE` chạy được |
-| Integration | Chưa khóa tồn/order/payment | Characterization/integration vẫn giữ kết quả |
-| CI gate | Không kiểm tra phụ thuộc | `ApplicationModules.verify()` chạy và chặn regression |
+| Package tree | `service/repository/domain` mix features | Inventory entities/repositories in `inventory.internal` |
+| Reservation path | Ordering injects `StockRepository` | Ordering uses `inventory::reservations` |
+| Graph | Ordering → Inventory internal | Ordering → valid named interface |
+| Transaction | Unclear owner/commit | Owner service/rollback policy tested explicitly |
+| Module test | Business scope undefined | Inventory `STANDALONE` runs |
+| Integration | Stock/order/payment unlocked | Characterization/integration preserve results |
+| CI gate | No dependency check | `ApplicationModules.verify()` runs and blocks regressions |
 
-**Tiêu chí dừng:** Nếu việc tách package khiến use case không còn atomic trong trường hợp bắt buộc, consumer phát event trước commit hoặc test phải mock quá nhiều implementation để xanh, chưa đủ bằng chứng để kết luận slice hoàn thành.
+**Stopping criteria:** If splitting packages makes a mandatory atomic use case non-atomic, causes a consumer to handle events before commit, or forces tests to mock excessive implementations to pass, you do not have enough evidence to mark the slice complete.
 
-### 10.3. Tránh ba kiểu “refactor” không làm ranh giới tốt hơn
+### 10.3. Avoid three "refactorings" that do not improve boundaries
 
-- **Chỉ đổi tên package:** `service.InventoryService` → `inventory.InventoryService` nhưng Ordering vẫn import `inventory.internal.StockRepository`.
-- **Façade giả:** API mới trả entity/repository ra ngoài, caller vẫn điều khiển invariant trực tiếp.
-- **Module test toàn hệ thống:** Gắn `@ApplicationModuleTest(mode=ALL_DEPENDENCIES)` khắp nơi và cho phép dependency bất kỳ để tránh lỗi bootstrap.
+- **Package renaming only:** `service.InventoryService` → `inventory.InventoryService` while Ordering still imports `inventory.internal.StockRepository`.
+- **Fake façade:** New API returns entities/repositories externally, leaving callers controlling invariants directly.
+- **Full-system module tests:** Putting `@ApplicationModuleTest(mode=ALL_DEPENDENCIES)` everywhere and allowing arbitrary dependencies to avoid bootstrap failures.
 
-Một dependency graph tốt hơn là graph có **quyền rõ và ít đường chéo trái ownership**, không nhất thiết là graph có ít module nhất hoặc ít interface nhất.
+A better dependency graph is one with **clear permissions and fewer ownership-violating shortcuts**, not necessarily the graph with the fewest modules or fewest interfaces.
 
-## 11. Bài thực hành khảo sát và checklist trước module test đầu tiên
+## 11. Inspection exercise and checklist before the first module test
 
-### 11.1. Đề bài
+### 11.1. Scenario
 
-Nhóm nhận một ứng dụng bán hàng có package tree:
+The team inherits a retail application with the following package tree:
 
 ```text
 com.example.shop
@@ -886,7 +886,7 @@ com.example.shop
     └── EventsConfiguration.java
 ```
 
-Phát hiện thêm:
+Additional findings:
 
 ```text
 PlaceOrderService:
@@ -909,55 +909,55 @@ One native query in OrderRepository:
   UPDATE inventory_stock SET available = available - :qty
 ```
 
-### 11.2. Nhiệm vụ có thể đánh giá
+### 11.2. Assessable tasks
 
-1. Vẽ AS-IS package tree và xác định module names có thể bị Spring Modulith phát hiện theo root hiện tại. Nêu lý do chúng **chưa** trùng feature.
-2. Viết **dependency ledger** ít nhất tám cạnh: caller, callee, mục đích, owner, rủi ro, hướng refactor.
-3. Phân biệt **Java dependency** của Shipment tới `OrderPlaced` với **runtime event direction** từ Ordering tới Shipment.
-4. Chỉ ra ít nhất một dependency **ẩn trong SQL string** mà `verify()` không tự nhận diện như một dependency package.
-5. Ghi dữ liệu owner cho `sales_order`, `inventory_stock`, `payment_request`, `shipment`.
-6. Xác định hai vòng nghiệp vụ tiềm ẩn và những transaction đang gắn với nhau.
-7. Đề xuất TO-BE package tree có `ordering`, `inventory`, `payments`, `fulfillment` và API hẹp ở mỗi module cần thiết.
-8. Viết một characterization test đặt hàng thành công và một case thiếu tồn trên DB test đúng engine; giải thích cách cleanup.
-9. Viết `ApplicationModules.of(ShopApplication.class).verify()`; phân loại lỗi baseline theo package/layout và dependency thay vì chỉ sửa để pass.
-10. Sau khi tách Inventory, viết một `@ApplicationModuleTest(STANDALONE)` gọi contract giữ hàng; chứng minh không cần `PaymentRepository`.
-11. Viết một Ordering test `DIRECT_DEPENDENCIES` và giải thích vì sao nó cần Inventory.
-12. Bổ sung CI gate: compile/unit + architecture + module DB tests + integration/event tests cho luồng đặt hàng.
+1. Draw the AS-IS package tree and identify the module names Spring Modulith may detect under the current root. State why they do **not** match features yet.
+2. Write a **dependency ledger** with at least eight edges: caller, callee, purpose, owner, risk, refactoring direction.
+3. Distinguish Shipment's **Java dependency** on `OrderPlaced` from the **runtime event direction** from Ordering to Shipment.
+4. Point out at least one dependency **hidden in a SQL string** that `verify()` does not automatically detect as a package dependency.
+5. Document data owners for `sales_order`, `inventory_stock`, `payment_request`, and `shipment`.
+6. Identify two potential business cycles and the transactions tied together.
+7. Propose a TO-BE package tree with `ordering`, `inventory`, `payments`, and `fulfillment`, plus narrow APIs on each module where needed.
+8. Write a characterization test for successful order placement and an out-of-stock case on a test DB matching the production engine; explain cleanup.
+9. Write `ApplicationModules.of(ShopApplication.class).verify()`; categorize baseline errors by package/layout vs. dependency rather than just fixing to pass.
+10. After extracting Inventory, write an `@ApplicationModuleTest(STANDALONE)` calling the reservation contract; prove `PaymentRepository` is not needed.
+11. Write a `DIRECT_DEPENDENCIES` Ordering test and explain why it needs Inventory.
+12. Add CI gates: compile/unit + architecture + module DB tests + integration/event tests for the order placement flow.
 
-### 11.3. Đáp án định hướng cho vài điểm mấu chốt
+### 11.3. Reference guidance for key checkpoints
 
-| Dấu hiệu | Diễn giải | Quyết định tối thiểu |
+| Signal | Interpretation | Minimum decision |
 | --- | --- | --- |
-| Root chứa `controller/service/repository/domain` | Default detection có thể nhận chúng làm modules kỹ thuật | Đề xuất feature packages, xác minh bằng `ApplicationModules` |
-| `PlaceOrderService` gọi `StockRepository` | Ordering vượt owner của Inventory | Công bố `InventoryReservations` |
-| Native SQL update tồn trong `OrderRepository` | Rò ownership không nhất thiết lộ qua import Java | Review SQL; chuyển lệnh sang Inventory |
-| `PaymentService` gọi `OrderRepository` | Vòng nếu Ordering đang gọi Payments | Đánh giá event/API/orchestration cùng semantics |
-| Shipment nghe `OrderPlaced` | Dependency typed event và runtime direction khác nhau | Công bố `ordering::events` |
-| Bean events config ở `config` | Scope/config detection có thể không đúng feature | Xác định hạ tầng common vs module-specific |
-| Module test bị thiếu `PaymentRepository` | Inventory còn dependency hay test chọn sai scope? | Truy ngược ledger, không tự bật `ALL_DEPENDENCIES` |
+| Root contains `controller/service/repository/domain` | Default detection may recognize them as technical modules | Propose feature packages, verify with `ApplicationModules` |
+| `PlaceOrderService` calls `StockRepository` | Ordering crosses into Inventory's ownership | Expose `InventoryReservations` |
+| Native SQL updates stock in `OrderRepository` | Ownership leak not necessarily visible via Java imports | Review SQL; move command to Inventory |
+| `PaymentService` calls `OrderRepository` | Cycle if Ordering also calls Payments | Evaluate event/API/orchestration alongside semantics |
+| Shipment listens to `OrderPlaced` | Typed event dependency vs. runtime direction differ | Expose `ordering::events` |
+| Event config beans in `config` | Scope/config detection may not align with features | Distinguish common infrastructure vs. module-specific config |
+| Module test missing `PaymentRepository` | Does Inventory still depend on it, or is test scope wrong? | Trace ledger; do not blindly enable `ALL_DEPENDENCIES` |
 
-### 11.4. Checklist nghiệm thu khảo sát
+### 11.4. Inspection acceptance checklist
 
-- [ ] Xác nhận `@SpringBootApplication` root, scan configurations và cách nhận diện module thực tế.
-- [ ] Có AS-IS package tree; phân biệt package theo layer với theo business capability.
-- [ ] Đã chọn luồng nghiệp vụ và entrypoints cần khảo sát, không chỉ chạy grep toàn repo.
-- [ ] Dependency ledger ghi **caller → callee**, purpose, type và owner.
-- [ ] Đã phân loại injection/import, JPA mapping, native SQL, event, transaction, external client.
-- [ ] Không gọi mọi dependency là lỗi: phân biệt API hợp lệ với truy cập internal và shared utility.
-- [ ] Nhận diện vòng phụ thuộc và chuỗi cross-write nguy hiểm.
-- [ ] Có bảng ownership cho aggregate, table, event và state hạ tầng.
-- [ ] Có bằng chứng commit/rollback, listener phase và retry cho use case liên module quan trọng.
-- [ ] Đã chạy `ApplicationModules.verify()` để biết model/vi phạm AS-IS, không chỉ đoán từ folder.
-- [ ] Vi phạm baseline được ghi thành việc có owner và tiêu chí sửa; không bị disable vô thời hạn.
-- [ ] TO-BE module candidate có trách nhiệm rõ và API công khai hẹp.
-- [ ] Không chuyển repository/entity thuộc owner sang `shared` chỉ để né cycle.
-- [ ] Không mở rộng `allowedDependencies` vô tội vạ để test xanh.
-- [ ] Characterization test bảo vệ behavior đang cần giữ trước khi di chuyển package.
-- [ ] Module test class đặt trong đúng package module ứng viên.
-- [ ] Chọn `STANDALONE`, `DIRECT_DEPENDENCIES` hoặc integration test theo dependency thực.
-- [ ] Module test dùng database/schema/migration đúng scope, không cho rằng mỗi module có DB riêng.
-- [ ] Failure “missing bean” được truy ngược đến package/wiring thay vì bật toàn bộ dependencies.
-- [ ] Kết quả refactor được so bằng graph, tests, invariant và CI gates, không chỉ số file đã di chuyển.
-- [ ] `ApplicationModules.verify()` thực sự chạy như quality gate khi boundary đã được chốt.
+- [ ] Confirm `@SpringBootApplication` root, scan configurations, and actual module detection behavior.
+- [ ] Produce an AS-IS package tree; distinguish package-by-layer from package-by-business-capability.
+- [ ] Select business flows and entrypoints to inspect rather than only grepping the whole repo.
+- [ ] Dependency ledger records **caller → callee**, purpose, type, and owner.
+- [ ] Classify injections/imports, JPA mappings, native SQL, events, transactions, and external clients.
+- [ ] Do not label every dependency an error: distinguish valid APIs from internal access and shared utilities.
+- [ ] Identify dependency cycles and dangerous cross-write chains.
+- [ ] Create an ownership table for aggregates, tables, events, and infrastructure state.
+- [ ] Gather commit/rollback, listener phase, and retry evidence for key cross-module use cases.
+- [ ] Run `ApplicationModules.verify()` to see the AS-IS model and violations rather than guessing from folders.
+- [ ] Record baseline violations as tasks with owners and fix criteria; do not disable indefinitely.
+- [ ] TO-BE module candidates have clear responsibilities and narrow public APIs.
+- [ ] Do not move owner repositories/entities to `shared` just to dodge cycles.
+- [ ] Do not indiscriminately expand `allowedDependencies` to make tests pass.
+- [ ] Characterization tests protect behavior to be preserved before moving packages.
+- [ ] Module test classes are placed in the exact candidate module package.
+- [ ] Choose `STANDALONE`, `DIRECT_DEPENDENCIES`, or integration tests according to real dependencies.
+- [ ] Module tests use appropriately scoped databases/schemas/migrations, not assuming each module has its own DB.
+- [ ] "Missing bean" failures are traced back to package/wiring rather than enabling all dependencies.
+- [ ] Refactoring outcomes are compared via graphs, tests, invariants, and CI gates—not just moved file counts.
+- [ ] `ApplicationModules.verify()` actually runs as a quality gate once boundaries are locked.
 
-**Kết luận:** Trước khi thêm `@ApplicationModuleTest` cho một ứng dụng legacy, hãy xác định **Spring Modulith đang nhìn những package nào là module**, những dependency nào tồn tại dưới dạng Java type và những coupling nào bị ẩn trong SQL, JPA, transaction hoặc event. Một module test đáng tin được sinh ra từ **bản đồ ownership và contract có bằng chứng**, không từ việc tùy chọn annotation. Sau khi có characterization tests và dependency ledger, refactor từng lát cắt rồi dùng `ApplicationModules.verify()`, module tests và integration/CI gates để chứng minh ranh giới mới **thực sự giảm coupling mà không làm đổi sai hành vi nghiệp vụ**.
+**Conclusion:** Before adding `@ApplicationModuleTest` to a legacy application, identify **which packages Spring Modulith sees as modules**, which dependencies exist as Java types, and which couplings are hidden in SQL, JPA, transactions, or events. A trustworthy module test grows out of an **evidence-backed map of ownership and contracts**, not trial-and-error annotation choices. Once you have characterization tests and a dependency ledger, refactor slice by slice, then use `ApplicationModules.verify()`, module tests, and integration/CI gates to prove the new boundaries **genuinely reduce coupling without altering business behavior**.

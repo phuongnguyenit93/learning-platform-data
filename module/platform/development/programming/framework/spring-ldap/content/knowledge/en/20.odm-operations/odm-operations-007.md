@@ -1,32 +1,32 @@
-# Xử lý object class khi domain type có kế thừa
+# Handling Object Classes When Domain Types Use Inheritance
 
-## Mục tiêu bài học
+## Learning Objectives
 
-Trong **SPRING_LDAP**, Object-Directory Mapping (**ODM**) giúp ánh xạ một LDAP entry thành đối tượng Java. Khi các object class của LDAP có **kế thừa theo schema** hoặc các **domain type Java** được tổ chức thành lớp cha–lớp con, việc chọn `@Entry(objectClasses = ...)` rất dễ gây nhầm lẫn. Chẳng hạn, `inetOrgPerson` là một loại `person` ở tầng LDAP, nhưng điều đó **không có nghĩa** Spring LDAP sẽ tự tạo một instance của subclass Java tương ứng, tự suy toàn bộ annotation `@Entry`, hoặc tự tìm ra mọi attribute cần ghi khi `create()`.
+In **SPRING_LDAP**, Object-Directory Mapping (**ODM**) maps an LDAP entry into a Java object. When LDAP object classes have **schema-level inheritance** or **Java domain types** are organized into parent–child classes, choosing `@Entry(objectClasses = ...)` can easily cause confusion. For example, `inetOrgPerson` is a type of `person` at the LDAP layer, yet that **does not mean** Spring LDAP will automatically instantiate a corresponding Java subclass, infer all `@Entry` annotations, or discover every required attribute on `create()`.
 
-Bài nằm trong chương **ODM operations**, gắn với các thao tác `LdapTemplate.find()`, `findByDn()`, `create()`, `update()`, `delete()` và mối quan hệ với `ContextSource`, DN, schema, LDAP filters, `LdapClient` hoặc `DirContextAdapter`. Người học sẽ thực hành mô hình hóa đối tượng có kế thừa, đọc đúng tập object class, thêm entry hợp lệ, tránh ghi sai attribute và kiểm tra an toàn với TLS, LDAP ACL, unit/integration test.
+This lesson belongs to the **ODM operations** chapter and connects to `LdapTemplate.find()`, `findByDn()`, `create()`, `update()`, `delete()`, and their relationship with `ContextSource`, DNs, schema, LDAP filters, `LdapClient`, or `DirContextAdapter`. Learners will practice modeling objects with inheritance, reading the right set of object classes, adding valid entries, avoiding writing unintended attributes, and testing safely with TLS, LDAP ACLs, and unit/integration tests.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kế thừa LDAP object class** với **kế thừa kiểu Java**.
-2. Giải thích `@Entry(objectClasses=...)`, `@Id`, `@Attribute`, `@DnAttribute` và `@Transient` trong ODM.
-3. Chọn danh sách object class phù hợp khi đọc entry thuộc lớp con và khi **tạo** entry mới.
-4. Thiết kế entity cho `inetOrgPerson` mà không bỏ sót thuộc tính `MUST` của lớp cha.
-5. Nhận diện nguy cơ khi dùng Java inheritance nhưng trông đợi ODM tự chọn subclass hoặc tự hợp nhất annotation.
-6. Phân biệt **structural** và **auxiliary object class**, phân tích trường hợp server có schema tùy biến.
-7. Kiểm tra CRUD, lọc theo object class, ACL/TLS và những trường hợp cập nhật có thể ảnh hưởng dữ liệu không liên quan.
+1. Distinguish **LDAP object class inheritance** from **Java class inheritance**.
+2. Explain `@Entry(objectClasses=...)`, `@Id`, `@Attribute`, `@DnAttribute`, and `@Transient` in ODM.
+3. Choose the appropriate object class list when reading subclass entries and when **creating** new entries.
+4. Design an entity for `inetOrgPerson` without omitting parent `MUST` attributes.
+5. Identify the risks of using Java inheritance while expecting ODM to auto-select subclasses or merge annotations.
+6. Distinguish **structural** and **auxiliary object classes**, and analyze servers with custom schemas.
+7. Verify CRUD, filtering by object class, ACL/TLS, and update cases that could affect unrelated data.
 
-## 1. Cần phân biệt ba kiểu kế thừa
+## 1. Three Kinds of Inheritance to Distinguish
 
-| Kế thừa/quan hệ | Nằm ở đâu? | Ý nghĩa |
+| Inheritance/Relationship | Where Does It Live? | Meaning |
 | --- | --- | --- |
-| **LDAP object class inheritance** | Schema của directory server | Object class con kế thừa các thuộc tính được phép/bắt buộc từ lớp cha (`SUP`) |
-| **Java class inheritance** | Mã nguồn `extends` / `implements` | Class con thừa hưởng member/method Java theo quy tắc ngôn ngữ |
-| **ODM mapping metadata** | Spring LDAP annotation và mapper | `@Entry` khai báo các object class mà **một class được quản lý** đại diện; field được ánh xạ theo quy tắc ODM |
+| **LDAP object class inheritance** | Directory server schema | A child object class inherits allowed/required attributes from its parent class (`SUP`) |
+| **Java class inheritance** | Source code `extends` / `implements` | Subclasses inherit Java members/methods according to language rules |
+| **ODM mapping metadata** | Spring LDAP annotations and mapper | `@Entry` declares the object classes represented by **a managed class**; fields map according to ODM rules |
 
-Ba quan hệ này **không hoàn toàn tương ứng**. Một class Java có thể đại diện cho LDAP entry thuộc nhiều object class; một LDAP entry có thể phù hợp với nhiều phép chiếu Java; và hai subclass Java không tự trở thành hai structural object classes của LDAP.
+These three relationships **do not correspond one-to-one**. One Java class can represent an LDAP entry belonging to multiple object classes; one LDAP entry can fit multiple Java projections; and two Java subclasses do not automatically become two LDAP structural object classes.
 
-### 1.1. Ví dụ schema LDAP thường gặp
+### 1.1. Common LDAP Schema Example
 
 ```mermaid
 flowchart TB
@@ -34,18 +34,18 @@ flowchart TB
     B --> C["organizationalPerson (STRUCTURAL)"]
     C --> D["inetOrgPerson (STRUCTURAL)"]
     B --> E["MUST: cn, sn"]
-    C --> F["Thêm thuộc tính MAY"]
-    D --> G["Thêm thuộc tính MAY, ví dụ uid, mail"]
+    C --> F["Adds MAY attributes"]
+    D --> G["Adds MAY attributes, e.g. uid, mail"]
 ```
 
-Trong schema dùng phổ biến theo RFC 4519 và RFC 2798:
+In schemas commonly used per RFC 4519 and RFC 2798:
 
-- `person` kế thừa `top`, có **MUST `cn` và `sn`**.
-- `organizationalPerson` kế thừa `person` và cho phép thêm những thuộc tính liên quan tổ chức.
-- `inetOrgPerson` kế thừa `organizationalPerson` và cho phép thêm các thuộc tính như `uid` và `mail`.
-- `uid` có thể là MAY theo schema, nhưng khi entry mang RDN `uid=lan`, giá trị này còn cần phù hợp với **quy tắc đặt tên entry**.
+- `person` inherits from `top` and has **MUST `cn` and `sn`**.
+- `organizationalPerson` inherits from `person` and allows additional organization-related attributes.
+- `inetOrgPerson` inherits from `organizationalPerson` and allows attributes such as `uid` and `mail`.
+- `uid` may be MAY in the schema, yet when an entry carries the RDN `uid=lan`, that value must also satisfy **entry naming rules**.
 
-Tập object class của một người trong fixture thử nghiệm có thể là:
+The object class set for a person in a test fixture might be:
 
 ```ldif
 dn: uid=lan,ou=People,dc=example,dc=org
@@ -59,31 +59,31 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-**Không hiểu “LDAP có objectClass=inetOrgPerson” là server có một Java subclass tên `InetOrgPerson`.** LDAP chỉ lưu dữ liệu theo schema. Java class nào được tạo là do **API mapping và kiểu đích** mà code chọn.
+**Do not interpret "LDAP has `objectClass=inetOrgPerson`" as the server having a Java subclass named `InetOrgPerson`.** LDAP merely stores data according to its schema. Which Java class gets created is determined by **the mapping API and target type** chosen by the code.
 
-### 1.2. Sơ đồ đối chiếu hai thế giới
+### 1.2. Mapping Between the Two Worlds
 
 ```text
 LDAP schema:
   top -> person -> organizationalPerson -> inetOrgPerson
                   (SUP + MUST/MAY)
 
-Java domain (một khả năng thiết kế):
+Java domain (one design option):
   PersonView -> EmployeeView
-                  (extends hoặc composition)
+                  (extends or composition)
 
 Spring LDAP ODM:
   @Entry(objectClasses={"top","person",
                         "organizationalPerson","inetOrgPerson"})
   class EmployeeEntry
-                  (metadata ánh xạ, KHÔNG phải extends Java)
+                  (mapping metadata, NOT Java extends)
 ```
 
-Một lớp như `EmployeeEntry` **không cần** `extends PersonEntry` chỉ để ODM nhận diện LDAP `person` trong chuỗi kế thừa. Trong nhiều dự án, một **entity cụ thể và các DTO độc lập** đơn giản, an toàn hơn một cây Java inheritance lớn.
+A class like `EmployeeEntry` **does not need** to `extends PersonEntry` just for ODM to recognize LDAP `person` in the inheritance chain. In many projects, a **concrete entity and independent DTOs** are simpler and safer than a large Java inheritance hierarchy.
 
-## 2. @Entry(objectClasses): khai báo class ánh xạ, không tự khám phá schema
+## 2. `@Entry(objectClasses)`: Declaring the Mapped Class, Not Auto-Discovering Schema
 
-Spring LDAP yêu cầu entity ODM có `@Entry` ở cấp class và một field `@Id` kiểu `javax.naming.Name`. Một annotation ví dụ:
+Spring LDAP requires an ODM entity to have `@Entry` at the class level and an `@Id` field of type `javax.naming.Name`. Example annotation:
 
 ```java
 import org.springframework.ldap.odm.annotations.Entry;
@@ -98,61 +98,61 @@ import org.springframework.ldap.odm.annotations.Entry;
     base = "ou=People"
 )
 public class EmployeeEntry {
-    // Các field sẽ được định nghĩa ở phần tiếp theo.
+    // Fields will be defined in the next section.
 }
 ```
 
-**Đây là cấu trúc minh họa chưa hoàn chỉnh**: cần thêm `@Id` và các trường được map trong ví dụ đầy đủ. `base="ou=People"` được tính **tương đối với base DN của `ContextSource`**. Nếu `ContextSource.base=dc=example,dc=org`, entry thực nằm dưới `ou=People,dc=example,dc=org`. Không lặp `dc=example,dc=org` vào cả hai lớp cấu hình.
+**This is an incomplete illustrative skeleton**: `@Id` and mapped fields must be added in the full example. `base="ou=People"` is resolved **relative to `ContextSource`'s base DN**. If `ContextSource.base=dc=example,dc=org`, the actual entry sits under `ou=People,dc=example,dc=org`. Never duplicate `dc=example,dc=org` across both configuration layers.
 
-### 2.1. Khi đọc entry sẵn có
+### 2.1. Reading an Existing Entry
 
-Theo tài liệu Spring LDAP ODM, nếu bạn chỉ muốn quản lý các thuộc tính thuộc phạm vi `person`, một mapping `@Entry(objectClasses={"person","top"})` **có thể dùng để đọc một entry thực tế thuộc `inetOrgPerson`**. Lý do: entry ở lớp con có các object class tổ tiên; mapper đang chọn tập thuộc tính/lớp có liên quan đến model được yêu cầu.
+According to Spring LDAP ODM documentation, if you only need to manage attributes within the scope of `person`, an `@Entry(objectClasses={"person","top"})` mapping **can be used to read an actual `inetOrgPerson` entry**. Reason: the subclass entry carries its ancestor object classes; the mapper selects attributes/classes relevant to the requested model.
 
-Nhưng nếu code muốn quản lý field của `inetOrgPerson` như `mail` hoặc `uid`, tài liệu Spring LDAP hướng dẫn khai báo **đầy đủ chuỗi** trong `@Entry`:
+However, if code needs to manage `inetOrgPerson` fields such as `mail` or `uid`, Spring LDAP documentation instructs declaring the **full chain** in `@Entry`:
 
 ```java
 @Entry(objectClasses = {
     "inetOrgPerson", "organizationalPerson", "person", "top"
 })
 public class FullPersonEntry {
-    // Các field tương ứng với schema, DN và annotation.
+    // Fields matching schema, DN, and annotations.
 }
 ```
 
-**Không suy rằng `@Entry(objectClasses={"person","top"})` tự “nâng cấp” thành `inetOrgPerson` chỉ vì entry trên server có class đó.** Metadata là thứ ứng dụng công bố; phép đọc một lớp cha cũng không nhất thiết tạo object Java thuộc lớp con.
+**Do not assume `@Entry(objectClasses={"person","top"})` automatically "upgrades" to `inetOrgPerson` just because the server entry has that class.** Metadata is what the application declares; reading via a parent class also does not instantiate a child Java object.
 
-### 2.2. Khi tạo entry mới
+### 2.2. Creating a New Entry
 
-Tài liệu Spring LDAP nêu rõ: **khi `create()` entity ODM mới, chỉ những object class đã khai báo trong `@Entry` được dùng để tạo entry**. Vì vậy:
+Spring LDAP documentation explicitly notes: **when calling `create()` on a new ODM entity, only the object classes declared in `@Entry` are used to create the entry**. Therefore:
 
 ```java
-// KHÔNG PHÙ HỢP nếu muốn tạo một entry inetOrgPerson có uid/mail:
+// UNSUITABLE if you want to create an inetOrgPerson entry with uid/mail:
 @Entry(objectClasses = {"person", "top"})
 public class PartialPersonEntry {
     // ...
 }
 ```
 
-Đây có thể là một **phép chiếu đọc** hợp lệ trong một ngữ cảnh, nhưng không phải lựa chọn an toàn cho thao tác tạo `inetOrgPerson`. Với entity ghi đầy đủ, khai báo chuỗi `top/person/organizationalPerson/inetOrgPerson`, thiết lập `cn`, `sn`, RDN attribute và những field nghiệp vụ hợp lệ **trước khi `create()`**.
+This may serve as a valid **read projection** in some context, but it is not a safe choice for creating an `inetOrgPerson`. For a full write entity, declare the `top/person/organizationalPerson/inetOrgPerson` chain and set `cn`, `sn`, the RDN attribute, and valid business fields **before calling `create()`**.
 
-Không có quy tắc rằng Spring LDAP sẽ phân tích `extends SomeJavaClass` rồi tự thêm LDAP object class tương ứng vào annotation. Metadata object class là **cấu hình ODM tường minh** và schema thực sự do server quyết định.
+There is no rule that Spring LDAP inspects `extends SomeJavaClass` and automatically injects the corresponding LDAP object classes into annotations. Object class metadata is **explicit ODM configuration**, and actual schema is enforced by the server.
 
-### 2.3. Metadata và điều kiện tìm kiếm
+### 2.3. Metadata and Search Conditions
 
-`ObjectDirectoryMapper` của Spring LDAP biết các object class đã khai báo. Nó có API `filterFor(Class<?>, Filter)` để bổ sung điều kiện object class vào bộ lọc cho kiểu được quản lý. Khi dùng `ldapTemplate.find(..., EmployeeEntry.class)`, nên hiểu kết quả chịu ảnh hưởng của:
+Spring LDAP's `ObjectDirectoryMapper` is aware of declared object classes. It provides a `filterFor(Class<?>, Filter)` API to add object class conditions to the filter for a managed type. When calling `ldapTemplate.find(..., EmployeeEntry.class)`, keep in mind that results depend on:
 
-- Object class được khai báo trên **kiểu Java chỉ định**.
-- Base DN, search scope và điều kiện truy vấn thực tế.
-- Danh sách attribute trả về, LDAP ACL và schema.
-- Cách `ObjectDirectoryMapper` ánh xạ đúng target class đã được yêu cầu.
+- Object classes declared on the **specified Java type**.
+- Base DN, search scope, and actual query conditions.
+- Returned attribute list, LDAP ACLs, and schema.
+- How `ObjectDirectoryMapper` maps the exact requested target class.
 
-**Không mặc định query kiểu cha sẽ tự khởi tạo mọi subclass Java**, hoặc query một type không đúng scope sẽ nhận đủ field của mọi subtype. Kiểm thử theo từng class cụ thể và lọc rõ object class cần thiết.
+**Do not assume querying a parent type automatically instantiates every Java subclass**, or that querying a type without the right scope retrieves all fields of every subtype. Test each concrete class and filter explicitly for required object classes.
 
-## 3. Entity ODM đầy đủ cho inetOrgPerson
+## 3. Complete ODM Entity for `inetOrgPerson`
 
-Để tránh nhầm lẫn giữa ba loại kế thừa, trước hết hãy xây một **entity Java cụ thể**, không dùng `extends`, nhưng khai báo đủ chuỗi LDAP object class.
+To avoid confusing the three kinds of inheritance, start by building a **concrete Java entity** without `extends`, declaring the full LDAP object class chain.
 
-### 3.1. Khai báo entity
+### 3.1. Declaring the Entity
 
 ```java
 import javax.naming.Name;
@@ -214,20 +214,20 @@ public class EmployeeEntry {
 }
 ```
 
-**Điểm cần đọc đúng:**
+**Points to read carefully:**
 
-1. `@Entry(objectClasses=...)` mô tả **schema LDAP của entry**, không có quan hệ `extends` ở Java.
-2. `@Id` định danh DN và phải đặt trên field tương thích `javax.naming.Name`, không phải `String uid`. `uid` có thể nằm trong RDN, nhưng **không thay thế DN**.
-3. `@Attribute(name="cn")` đổi tên field Java `fullName` sang attribute LDAP `cn`; tương tự với `surname → sn`.
-4. `@Transient` giữ `displaySummary` ngoài persistence ODM. **Tất cả field không được đánh dấu `@Transient` đều có thể được ODM map theo tên field**, nên cần kiểm soát chặt những field thêm mới sau này.
-5. `cn` và `sn` phải được cung cấp khi tạo entry vì là **MUST của `person`** trong chuỗi schema.
-6. `email` và `description` là trường nghiệp vụ/tùy chọn theo schema phổ biến; validation application có thể yêu cầu thêm nhưng không được gọi chúng là MUST LDAP chung.
+1. `@Entry(objectClasses=...)` describes the **LDAP schema of the entry**, with no Java `extends` relationship.
+2. `@Id` identifies the DN and must sit on a field compatible with `javax.naming.Name`, not `String uid`. `uid` may appear inside the RDN, but **does not replace the DN**.
+3. `@Attribute(name="cn")` maps Java field `fullName` to LDAP attribute `cn`; similarly `surname → sn`.
+4. `@Transient` keeps `displaySummary` out of ODM persistence. **Every field not marked `@Transient` may be mapped by ODM by field name**, so tightly control any fields added later.
+5. `cn` and `sn` must be supplied when creating an entry because they are **MUST attributes of `person`** in the schema chain.
+6. `email` and `description` are business/optional fields in common schemas; application validation may require them, but they should not be called universal LDAP MUST attributes.
 
-Trong ví dụ trên, `@Entry` **không có `base`**, nên DN được set tường minh theo quy ước `ContextSource.base`. Một dự án cũng có thể dùng `@Entry(base="ou=People")` và DN được tính theo metadata; hãy chọn **một quy ước DN** được xác minh bằng test, không gắn suffix OU hai lần.
+In the example above, `@Entry` **omits `base`**, so the DN is explicitly set relative to `ContextSource.base`. A project may alternatively use `@Entry(base="ou=People")` and compute the DN from metadata; choose **one DN convention** verified by tests, and never attach the OU suffix twice.
 
-### 3.2. Xây DN tương đối với ContextSource và tạo entry
+### 3.2. Building a DN Relative to `ContextSource` and Creating an Entry
 
-Giả định `ContextSource.base = dc=example,dc=org`, nhánh `ou=People` tồn tại, account có quyền Add và TLS được xác minh.
+Assume `ContextSource.base = dc=example,dc=org`, branch `ou=People` exists, the account has Add permission, and TLS is verified.
 
 ```java
 import javax.naming.Name;
@@ -248,7 +248,7 @@ final class EmployeeRepository {
         requireText(fullName, "cn");
         requireText(surname, "sn");
 
-        // Dùng giá trị RDN thô; builder xử lý cú pháp DN.
+        // Pass raw RDN values; the builder handles DN syntax.
         Name relativeDn = LdapNameBuilder.newInstance()
                 .add("ou", "People")
                 .add("uid", uid)
@@ -280,13 +280,13 @@ final class EmployeeRepository {
 }
 ```
 
-`ldapTemplate.create(person)` là **tạo LDAP entry bằng ODM**, không phải xác thực người dùng. Nó khác với giao thức **LDAP Bind** để thiết lập authentication. Đường tạo thông thường cần một entry chưa tồn tại, object class hợp lệ, các attribute MUST và DN có parent đã tồn tại.
+`ldapTemplate.create(person)` is **creating an LDAP entry via ODM**, not authenticating a user. It differs from the **LDAP Bind** protocol operation used to establish authentication. The normal creation path requires a non-existent entry, valid object classes, MUST attributes, and a DN whose parent already exists.
 
-**Không dùng `create()` để cập nhật entry đã có**, cũng không tự chuyển sang `rebind()` khi gặp trùng DN. Gặp xung đột thì trả trạng thái conflict theo hợp đồng; không ghi đè dữ liệu hiện tại.
+**Do not use `create()` to update an existing entry**, and do not automatically fall back to `rebind()` on duplicate DNs. On collision, return a conflict status per contract instead of overwriting existing data.
 
-### 3.3. Đọc và cập nhật entity đã có
+### 3.3. Reading and Updating an Existing Entity
 
-Với entity được **load đầy đủ trong phạm vi attribute/quyền cần thiết**, một quy trình cập nhật bằng ODM có thể là:
+With an entity **fully loaded within the required attribute/permission scope**, an ODM update workflow can be:
 
 ```java
 EmployeeEntry person =
@@ -296,13 +296,13 @@ if (person == null) {
     throw new IllegalStateException("Person not found");
 }
 
-person.setDescription("Đã xác minh hồ sơ");
+person.setDescription("Profile verified");
 ldapTemplate.update(person);
 ```
 
-**Không tự suy** `update()` hoạt động như một JPA `EntityManager.merge()` trong mọi trường hợp. LDAP ODM sử dụng mapping metadata và thao tác directory, chứ không cung cấp đầy đủ transaction, lazy loading, optimistic locking hoặc inheritance strategy kiểu ORM.
+**Do not assume** `update()` behaves like JPA's `EntityManager.merge()` in all cases. LDAP ODM uses mapping metadata and directory operations; it does not provide full transactions, lazy loading, optimistic locking, or ORM-style inheritance strategies.
 
-Nếu entity Java được ánh xạ **chỉ một phần** hoặc server ẩn field do ACL, một quy trình update toàn object có thể mang rủi ro với các attribute không nằm trong snapshot. Khi chỉ muốn thay **một** field, cân nhắc đường ghi tường minh:
+If the Java entity is **only partially mapped** or the server hides fields due to ACLs, a full-object update flow carries risks for attributes absent from the snapshot. When only **one** field needs changing, consider an explicit write path:
 
 ```java
 import org.springframework.ldap.core.DirContextOperations;
@@ -310,31 +310,31 @@ import org.springframework.ldap.core.DirContextOperations;
 DirContextOperations current =
         ldapTemplate.lookupContext(relativeDn);
 current.setAttributeValue(
-        "description", "Đã xác minh hồ sơ");
+        "description", "Profile verified");
 ldapTemplate.modifyAttributes(current);
 ```
 
-Cách này gửi thay đổi được adapter tính theo snapshot và phù hợp với hợp đồng **partial update**. Không thay đổi field `objectClass` hoặc `uid` chỉ vì một request đổi `description`. Nếu cần đổi RDN, dùng workflow rename/move chuyên trách.
+This sends changes computed by the adapter from the snapshot and fits a **partial update** contract. Do not touch `objectClass` or `uid` just because a request changes `description`. If an RDN change is needed, use a dedicated rename/move workflow.
 
-### 3.4. Bảng đối chiếu CRUD của ODM
+### 3.4. ODM CRUD Reference Table
 
-| Mục tiêu | API ODM thường gặp | Điều phải kiểm tra |
+| Goal | Common ODM API | What Must Be Checked |
 | --- | --- | --- |
-| Tìm theo DN | `findByDn(dn, EmployeeEntry.class)` | DN tương đối/base, class mapping, quyền đọc |
-| Tìm bằng filter | `find(query, EmployeeEntry.class)` | Filter escaping, object class và scope |
-| Tìm một entry | `findOne(query, EmployeeEntry.class)` | Có thực sự duy nhất hay không |
-| Tạo entry | `create(person)` | Chuỗi objectClass, các MUST, RDN, parent, ACL |
-| Cập nhật entry | `update(person)` | Mapping đầy đủ, attribute bị ẩn, dữ liệu đồng thời |
-| Xóa entry | `delete(person)` | Authorization, DN và tác động tham chiếu |
-| Chỉ sửa một attribute | `lookupContext()+modifyAttributes()` | Chỉ gửi field được phép |
+| Find by DN | `findByDn(dn, EmployeeEntry.class)` | Relative DN/base, class mapping, read permissions |
+| Find by filter | `find(query, EmployeeEntry.class)` | Filter escaping, object class, and scope |
+| Find single entry | `findOne(query, EmployeeEntry.class)` | Whether it is genuinely unique |
+| Create entry | `create(person)` | ObjectClass chain, MUSTs, RDN, parent, ACL |
+| Update entry | `update(person)` | Complete mapping, hidden attributes, concurrent data |
+| Delete entry | `delete(person)` | Authorization, DN, and reference impacts |
+| Edit only one attribute | `lookupContext()+modifyAttributes()` | Send only permitted fields |
 
-Tên method và overload theo tài liệu Spring LDAP hiện hành; hãy đối chiếu phiên bản thư viện của dự án. **Không gộp “ODM CRUD” với cơ chế transaction xuyên nhiều entry**: một Add, Modify hoặc Delete có thể thành công trong khi thao tác với entry khác thất bại.
+Method names and overloads follow current Spring LDAP documentation; cross-check your project's library version. **Do not equate "ODM CRUD" with cross-entry transactions**: one Add, Modify, or Delete can succeed while an operation on another entry fails.
 
-## 4. Java class có kế thừa: @Entry có tự đi theo extends không?
+## 4. Java Classes with Inheritance: Does `@Entry` Follow `extends` Automatically?
 
-**Không nên mặc định là có.** Javadoc của `@Entry` khai báo `@Target(TYPE)`, `@Retention(RUNTIME)`, `@Documented` nhưng **không khai báo `@Inherited`**. Theo cơ chế reflection chuẩn của Java, một subclass **không tự nhận annotation này** chỉ vì superclass có `@Entry`.
+**You must not assume it does.** `@Entry`'s Javadoc declares `@Target(TYPE)`, `@Retention(RUNTIME)`, and `@Documented`, but **does not declare `@Inherited`**. Under standard Java reflection, a subclass **does not automatically inherit this annotation** merely because its superclass has `@Entry`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.ldap.odm.annotations.Entry;
@@ -344,17 +344,17 @@ class BasePersonEntry {
     // ...
 }
 
-// Không có @Entry ngay trên class này.
+// No @Entry directly on this class.
 class EmployeeSubclass extends BasePersonEntry {
     // ...
 }
 ```
 
-Trong reflection Java chuẩn, `EmployeeSubclass.class.getAnnotation(Entry.class)` không trả annotation `@Entry` của `BasePersonEntry`. Một framework có thể có cơ chế duyệt annotation riêng, nhưng **không nên thiết kế dựa trên giả định chưa kiểm chứng** rằng ODM sẽ tự lấy/hợp nhất metadata của lớp cha.
+In standard Java reflection, `EmployeeSubclass.class.getAnnotation(Entry.class)` does not return `BasePersonEntry`'s `@Entry` annotation. A framework may implement custom annotation scanning, yet **never design around unverified assumptions** that ODM will automatically fetch or merge superclass metadata.
 
-### 4.1. Mô hình hóa lớp con có annotation tường minh
+### 4.1. Modeling a Subclass with Explicit Annotations
 
-Nếu dự án thực sự cần kế thừa Java để dùng lại field hoặc method, mỗi **concrete ODM managed type** nên khai báo `@Entry` với **đúng object class mà nó quản lý**:
+If a project genuinely needs Java inheritance to reuse fields or methods, each **concrete ODM managed type** should declare `@Entry` with the **exact object classes it manages**:
 
 ```java
 import javax.naming.Name;
@@ -383,47 +383,47 @@ class InheritedEmployeeEntry extends PersonFields {
     @Attribute(name = "mail")
     private String email;
 
-    // Constructor/getters/setters của entity tùy ứng dụng.
+    // Constructors/getters/setters per application needs.
 }
 ```
 
-**Đây là ví dụ về thiết kế class, không phải lời cam kết rằng mọi phiên bản ODM sẽ ánh xạ mọi field từ superclass đúng cách.** Khi dùng kế thừa Java, cần viết integration test **trên đúng phiên bản Spring LDAP** để chứng minh:
+**This is a class design example, not a guarantee that every ODM version maps all superclass fields accurately.** When using Java inheritance, write integration tests **on your exact Spring LDAP version** to prove:
 
-- Field `cn` và `sn` khai báo ở superclass được map khi đọc/ghi.
-- Field `uid` và `mail` ở subclass được map.
-- Chỉ có **một DN field `@Id`** hợp lệ trong toàn hierarchy.
-- Không có field ẩn tên, mapping trùng attribute hoặc hai annotation mâu thuẫn.
-- Tạo entry mới có đủ `objectClass`, `cn`, `sn` và giá trị RDN.
+- `cn` and `sn` fields declared in the superclass are mapped on both read and write.
+- `uid` and `mail` fields in the subclass are mapped.
+- Only **one valid `@Id` DN field** exists across the entire hierarchy.
+- No shadowed fields, duplicate attribute mappings, or conflicting annotations exist.
+- Creating a new entry populates full `objectClass`, `cn`, `sn`, and RDN values.
 
-Nếu có bất kỳ điểm nào không hoạt động đúng, dùng **entity phẳng, composition hoặc explicit mapper** thay vì tiếp tục dựa vào giả định về kế thừa.
+If anything does not behave properly, use **flat entities, composition, or explicit mappers** instead of continuing to rely on inheritance assumptions.
 
-### 4.2. Đừng truy vấn kiểu cha rồi đòi field kiểu con
+### 4.2. Do Not Query the Parent Type Expecting Subclass Fields
 
 ```java
-// Nếu query đúng kiểu BasePersonEntry, không mặc nhiên
-// có object InheritedEmployeeEntry và các field riêng của con.
+// Querying BasePersonEntry will not automatically return
+// InheritedEmployeeEntry instances or child-specific fields.
 List<BasePersonEntry> persons = ldapTemplate.find(
         query().where("cn").is("Lan Nguyen"),
         BasePersonEntry.class);
 ```
 
-Đây là **ví dụ cảnh báo ý tưởng**, không phải khuyến nghị dùng `BasePersonEntry` thiếu metadata/field cho production. Khi query ODM, target class được truyền rõ vào `find(..., clazz)`; đừng kỳ vọng nó tự dispatch từng entry thành subclass Java chỉ từ `objectClass` theo kiểu JPA inheritance.
+This is a **conceptual warning example**, not a recommendation to use a metadata/field-incomplete `BasePersonEntry` in production. In ODM queries, the target class is explicitly passed to `find(..., clazz)`; do not expect it to dispatch each entry to a Java subclass solely from `objectClass` like JPA inheritance.
 
-Nếu cần mô hình nhiều subtype, một chiến lược dễ kiểm soát là query kết quả LDAP ở mức `DirContextOperations` hoặc `AttributesMapper`, đọc `objectClass` rồi **tự chọn mapper/DTO** theo allowlist và schema thực tế; không đưa mọi unknown object class từ server thành class Java do người dùng tùy ý chỉ định.
+If modeling multiple subtypes is required, a controllable strategy is querying LDAP results at the `DirContextOperations` or `AttributesMapper` level, reading `objectClass`, and **explicitly selecting a mapper/DTO** based on an allowlist and actual schema—never resolving arbitrary unknown object classes from the server into user-specified Java classes.
 
-## 5. Structural object class và auxiliary object class
+## 5. Structural Object Classes and Auxiliary Object Classes
 
-Một LDAP entry có thể thuộc nhiều object class nhưng các class đó **không nhất thiết đều thuộc cùng loại**. Schema phân biệt:
+An LDAP entry can belong to multiple object classes, yet those classes **need not be of the same kind**. The schema distinguishes:
 
-| Loại | Vai trò | Ví dụ |
+| Kind | Role | Example |
 | --- | --- | --- |
-| **ABSTRACT** | Định nghĩa cơ sở để class khác kế thừa | `top` |
-| **STRUCTURAL** | Định nghĩa dạng entry chính trong DIT | `person`, `organizationalPerson`, `inetOrgPerson` |
-| **AUXILIARY** | Bổ sung các thuộc tính/khả năng cho entry | Lớp phụ do schema hỗ trợ, có thể là class riêng của tổ chức |
+| **ABSTRACT** | Base definition for other classes to inherit | `top` |
+| **STRUCTURAL** | Defines the primary entry type in the DIT | `person`, `organizationalPerson`, `inetOrgPerson` |
+| **AUXILIARY** | Supplements an entry with extra attributes/capabilities | Schema-supported auxiliary class, potentially organization-specific |
 
-Không thể chọn tùy ý hai structural object class thuộc **hai nhánh không tương thích** rồi đưa cả hai vào `@Entry` chỉ vì Java implements hai interface. LDAP server sẽ kiểm tra tính hợp lệ của structural object class chain và trả lỗi nếu entry không tuân thủ schema.
+You cannot arbitrarily pick two structural object classes from **incompatible branches** and put both into `@Entry` just because Java implements two interfaces. The LDAP server validates the structural object class chain and rejects entries violating the schema.
 
-### 5.1. Kế thừa structural theo một chuỗi hợp lệ
+### 5.1. Structural Inheritance Along a Valid Chain
 
 ```text
 top (ABSTRACT)
@@ -432,11 +432,11 @@ top (ABSTRACT)
             └─ inetOrgPerson (STRUCTURAL)
 ```
 
-Một entry thuộc `inetOrgPerson` vẫn tuân thủ các MUST của `person`. Việc khai báo `"inetOrgPerson"` trong `@Entry` **không miễn** cho ứng dụng kiểm tra `cn` và `sn`. Các attribute do cha định nghĩa vẫn có hiệu lực kể cả khi không có một Java class `PersonEntry` tồn tại.
+An `inetOrgPerson` entry still obeys `person`'s MUST attributes. Declaring `"inetOrgPerson"` in `@Entry` **does not exempt** the application from providing `cn` and `sn`. Parent-defined attributes remain enforced even when no `PersonEntry` Java class exists.
 
-### 5.2. Trường hợp auxiliary class riêng
+### 5.2. Custom Auxiliary Class Cases
 
-Giả sử tổ chức có **custom LDAP schema** định nghĩa một auxiliary object class giả định `corpEmployeeExtension`, cho phép dùng `corpCostCenter`. Ví dụ này **không thuộc schema chuẩn**; chỉ có thể chạy nếu server đã được provision schema phù hợp:
+Suppose an organization has a **custom LDAP schema** defining a hypothetical auxiliary object class `corpEmployeeExtension` allowing `corpCostCenter`. This example **is not part of standard schemas**; it can only run if the server has been provisioned with matching schema:
 
 ```java
 @Entry(objectClasses = {
@@ -452,55 +452,55 @@ public class CorporateEmployeeEntry {
     // @Attribute(name="sn") String surname;
     // @Attribute(name="uid") String uid;
     // @Attribute(name="corpCostCenter") String costCenter;
-    // Các trường khác tùy schema; đây là ví dụ cấu trúc.
+    // Other fields depend on schema; this is a structural illustration.
 }
 ```
 
-Đây **không phải entity hoàn chỉnh** dùng để gọi `create()`; phần code mô tả danh sách metadata cần thiết. Với schema doanh nghiệp thực:
+This is **not a complete entity** ready for `create()`; the snippet illustrates the required metadata list. For a real enterprise schema:
 
-1. Kiểm tra `corpEmployeeExtension` tồn tại, có loại `AUXILIARY` và được phép đi cùng structural chain đã chọn.
-2. Xác định các attribute `MUST` mới (nếu có) và `MAY` của extension.
-3. Xác định cú pháp/giới hạn giá trị `corpCostCenter` trước khi map sang Java.
-4. Khai báo đúng class phụ và field trên **entity concrete**, không chỉ thêm field Java rồi kỳ vọng server tự sinh object class.
-5. Kiểm thử LDAP Add/Modify thực, vì server policy/DIT content rule có thể áp hạn chế riêng.
+1. Verify `corpEmployeeExtension` exists, is of kind `AUXILIARY`, and is permitted alongside the chosen structural chain.
+2. Identify any new `MUST` attributes (if any) and `MAY` attributes on the extension.
+3. Determine syntax/value constraints for `corpCostCenter` before mapping to Java.
+4. Declare the exact auxiliary class and field on the **concrete entity**, rather than merely adding a Java field and expecting the server to auto-add the object class.
+5. Test real LDAP Add/Modify operations, since server policies or DIT content rules may impose additional restrictions.
 
-### 5.3. Thêm auxiliary class không giống đổi structural class
+### 5.3. Adding an Auxiliary Class Is Not Changing the Structural Class
 
-Thêm một auxiliary class được schema cho phép có thể là một **thao tác thay đổi objectClass và bổ sung attribute**. Nhưng “nâng cấp từ `person` sang `inetOrgPerson`” hoặc “hạ từ `inetOrgPerson` về `person`” có thể là **thay đổi structural object class**, thường bị server hạn chế hoặc từ chối với lỗi schema/`objectClassModsProhibited`.
+Adding a schema-permitted auxiliary class can be an **operation modifying `objectClass` and adding attributes**. By contrast, "upgrading from `person` to `inetOrgPerson`" or "downgrading from `inetOrgPerson` to `person`" can be a **structural object class change**, which servers commonly restrict or reject with schema errors/`objectClassModsProhibited`.
 
-**Không biến nhu cầu thay đổi kiểu domain Java thành lệnh Modify LDAP objectClass tự động.** Nếu nghiệp vụ thật sự cần chuyển loại entry, hãy:
+**Never turn a Java domain type change into an automatic LDAP `objectClass` Modify command.** If business logic genuinely needs to change an entry's type:
 
-- Kiểm tra khả năng hỗ trợ và chính sách của directory server cụ thể.
-- Phân tích các MUST/MAY và attribute hiện hữu sau thay đổi.
-- Kiểm tra ACL, schema, định danh DN, tham chiếu nhóm và dữ liệu nghiệp vụ.
-- Lập kế hoạch migration/provisioning riêng nếu server không cho đổi structural class.
-- Không xóa–tạo lại entry một cách tự động để “đổi class”, vì nguy cơ mất metadata và tham chiếu.
+- Verify capabilities and policies of the specific directory server.
+- Analyze resulting MUST/MAY rules and existing attributes after the change.
+- Verify ACLs, schema, DN identity, group references, and business data.
+- Plan a dedicated migration/provisioning workflow if the server forbids structural class changes.
+- Never automatically delete-and-recreate entries to "change class", as this risks losing metadata and references.
 
-### 5.4. Tên field Java giống nhau không nói lên cùng LDAP schema
+### 5.4. Matching Java Field Names Do Not Imply Identical LDAP Schema
 
-Ví dụ `cn` có thể xuất hiện ở nhiều object class, nhưng `employeeNumber` hay một attribute riêng của tổ chức có thể mang schema/semantics khác. Hai class Java đều có field `String id` **không có nghĩa** chúng phải map cùng attribute LDAP.
+For example, `cn` can appear in many object classes, while `employeeNumber` or an organization-specific attribute can carry different schema/semantics. Two Java classes both having a `String id` field **does not mean** they should map to the same LDAP attribute.
 
-Luôn định nghĩa một **bảng mapping theo loại entry**:
+Always define a **per-entry-type mapping table**:
 
-| Trường Java | LDAP attribute | Class/schema liên quan | Required? |
+| Java Field | LDAP Attribute | Related Class/Schema | Required? |
 | --- | --- | --- | --- |
 | `fullName` | `cn` | `person` | MUST |
 | `surname` | `sn` | `person` | MUST |
-| `uid` | `uid` | `inetOrgPerson` | MAY theo schema, cần cho RDN `uid=...` |
-| `email` | `mail` | `inetOrgPerson` trong schema ví dụ | MAY |
-| `costCenter` | `corpCostCenter` | Custom auxiliary giả định | Theo schema custom |
+| `uid` | `uid` | `inetOrgPerson` | MAY per schema; needed for `uid=...` RDN |
+| `email` | `mail` | `inetOrgPerson` in sample schema | MAY |
+| `costCenter` | `corpCostCenter` | Hypothetical custom auxiliary | Per custom schema |
 
-Chú ý `uid` không bắt buộc theo định nghĩa `inetOrgPerson` chung, nhưng **một entry có RDN `uid=lan` phải đặt tên hợp lệ**; đừng dùng từ MAY để bỏ trống RDN attribute.
+Note that `uid` is not mandatory in the generic `inetOrgPerson` definition, yet **an entry with RDN `uid=lan` must supply a valid naming value**; never use the word MAY as an excuse to omit the RDN attribute.
 
-## 6. Khi có nhiều domain subtype cần đọc từ cùng directory
+## 6. Reading Multiple Domain Subtypes from the Same Directory
 
-Một LDAP search có thể trả những entry thuộc lớp người nói chung lẫn những entry có thêm extension. Ở tầng Java có hai hướng chính:
+An LDAP search may return general person entries alongside entries carrying extensions. On the Java side there are two primary approaches:
 
-**Hướng A — entity theo target class tường minh.** Khi biết entry thuộc `inetOrgPerson`, dùng `ldapTemplate.find(..., EmployeeEntry.class)`, chọn mapping class cụ thể và query phù hợp.
+**Approach A — Explicit target-class entity.** When entries are known to be `inetOrgPerson`, use `ldapTemplate.find(..., EmployeeEntry.class)` with a concrete mapping class and matching query.
 
-**Hướng B — đọc dữ liệu trung lập rồi tự chọn DTO.** Nếu API cần danh sách hỗn hợp, truy vấn `objectClass` cùng những attribute cần thiết, rồi phân loại entry **theo schema và quy tắc ứng dụng** trong một mapper do developer kiểm soát.
+**Approach B — Read neutral data then select a DTO manually.** If an API needs a mixed list, query `objectClass` plus needed attributes, then classify each entry **according to schema and application rules** in a developer-controlled mapper.
 
-### 6.1. Ví dụ phân loại entry đọc được
+### 6.1. Example of Classifying Read Entries
 
 ```java
 import java.util.Arrays;
@@ -540,44 +540,44 @@ final class PersonKindClassifier {
 }
 ```
 
-Trong đoạn trên, logic xem **loại cụ thể nhất** trước, vì một entry `inetOrgPerson` còn có thể chứa `person` và `organizationalPerson`. Nếu code kiểm tra `"person"` trước, mọi `inetOrgPerson` có thể bị phân loại thành `BASIC_PERSON`.
+In this snippet, logic checks the **most specific kind** first, because an `inetOrgPerson` entry also contains `person` and `organizationalPerson`. Checking `"person"` first would classify every `inetOrgPerson` as `BASIC_PERSON`.
 
-**Giới hạn:** Đây chỉ là phân loại **các class đã được công nhận** trong hệ thống. Không dùng tên object class lấy từ LDAP để gọi `Class.forName()`, tạo class Java tùy ý hoặc tự cấp quyền. Dữ liệu `objectClass` không thay thế authorization của caller và LDAP ACL.
+**Limitation:** This only classifies **classes recognized** by the system. Never pass LDAP `objectClass` names to `Class.forName()`, instantiate arbitrary Java classes, or grant privileges. `objectClass` data does not replace caller authorization or LDAP ACLs.
 
-### 6.2. Phân loại không đồng nghĩa kết quả ODM polymorphic
+### 6.2. Classification Does Not Mean Polymorphic ODM Results
 
 ```text
 LDAP SearchResult
   -> ContextMapper / DirContextOperations
-  -> đọc objectClass theo tập tên đã cho phép
-  -> chọn DTO/mapper phù hợp (code ứng dụng)
+  -> read objectClass against allowed name set
+  -> select appropriate DTO/mapper (application code)
 
-KHÔNG mặc định:
+DO NOT assume:
   ldapTemplate.find(..., BasePerson.class)
-  -> runtime tự chọn EmployeeSubclass / ContractorSubclass
+  -> runtime auto-selects EmployeeSubclass / ContractorSubclass
 ```
 
-Nếu cần mapping polymorphic phức tạp, có thể thiết kế **một DTO chung** với trường loại dữ liệu, hoặc một dispatcher mapping tường minh theo rule. Chỉ tạo các loại DTO đã được ứng dụng phê duyệt; không thiết kế một API cho client tự chọn `@Entry` hoặc Java class muốn đọc.
+If complex polymorphic mapping is needed, design **a unified DTO** with a type discriminator field, or an explicit rule-based mapper dispatcher. Only construct DTO types approved by the application; never expose an API allowing clients to pick arbitrary `@Entry` or Java classes to read.
 
-### 6.3. Chọn projection cho việc phân loại
+### 6.3. Choosing Projections for Classification
 
-Nếu cần dựa vào `objectClass`, query phải trả field đó. Không tự kết luận type từ một `null` vì:
+If classification relies on `objectClass`, the query must request that field. Never infer a type from `null` because:
 
-- Search có thể **không yêu cầu** `objectClass`.
-- Server/ACL có thể không trả về attribute mong muốn.
-- Entry/schema có thể có đối tượng không thuộc tập model của ứng dụng.
+- The search may **not have requested** `objectClass`.
+- The server/ACL may withhold the attribute.
+- The entry/schema may represent an object outside the application's model set.
 
-Đối với một search API chỉ cần hiển thị tên/email của người dùng đã biết type, có thể dùng DTO hẹp hơn, không cần trả toàn bộ chuỗi objectClass cho browser. **Phân loại server-side filter và mapping** thường nên được quyết định ở repository, không đẩy cấu trúc LDAP ra API công khai.
+For a search API that only displays names/emails of a known user type, use a narrower DTO instead of sending full `objectClass` lists to the browser. **Server-side filter classification and mapping** generally belong in the repository rather than exposing LDAP structure on public APIs.
 
-## 7. @DnAttribute, @Id và inheritance: ba trách nhiệm khác nhau
+## 7. `@DnAttribute`, `@Id`, and Inheritance: Three Separate Responsibilities
 
-Trong Spring LDAP:
+In Spring LDAP:
 
-- `@Id` giữ **DN của entry** thông qua `javax.naming.Name`.
-- `@DnAttribute` có thể map thành phần của DN vào một field `String`.
-- `@Attribute` map một field Java vào LDAP attribute.
+- `@Id` holds **the entry's DN** via `javax.naming.Name`.
+- `@DnAttribute` can map a DN component into a `String` field.
+- `@Attribute` maps a Java field to an LDAP attribute.
 
-Ví dụ field:
+Field example:
 
 ```java
 @Id
@@ -588,18 +588,18 @@ private Name dn;
 private String uid;
 ```
 
-Đoạn trên mô tả mối quan hệ DN/attribute trong **một entity có các import và class thích hợp**. Theo tài liệu Spring LDAP, `@DnAttribute` **không tự làm field ngừng được map sang LDAP attribute**; muốn loại nó khỏi persistence attribute thì phải dùng `@Transient` theo hợp đồng.
+This snippet illustrates the DN/attribute relationship inside **an entity with proper imports and class structure**. Per Spring LDAP documentation, `@DnAttribute` **does not stop a field from being mapped to an LDAP attribute**; excluding it from attribute persistence requires `@Transient` per contract.
 
-Khi `@DnAttribute` có `index`, ODM có thể tính DN từ các thành phần và xử lý thay đổi DN ở một số thao tác update; đây là behavior cần **kiểm thử thật** theo schema và server. Không thay `@Id` bằng mỗi `@DnAttribute`, và không coi thay một field RDN trong DTO là rename thành công.
+When `@DnAttribute` includes `index`, ODM can compute the DN from components and process DN changes during some update operations; this behavior must be **tested against real schema and server**. Never replace `@Id` solely with `@DnAttribute`, and never treat changing an RDN field in a DTO as a successful rename.
 
-Nếu có kế thừa Java, cần xác minh chỉ có một field `@Id` hợp lệ được mapper nhận, tránh đặt `@Id` trùng ở superclass và subclass. Với DN tương đối/tuyệt đối, nhất quán `ContextSource.base` và `@Entry.base` là yêu cầu quan trọng.
+When using Java inheritance, verify that the mapper recognizes only one valid `@Id` field, avoiding duplicate `@Id` declarations in superclass and subclass. For relative vs. absolute DNs, consistency between `ContextSource.base` and `@Entry.base` is critical.
 
-## 8. Cập nhật entity: giữ object class và attribute không liên quan
+## 8. Updating Entities: Preserving Object Classes and Unrelated Attributes
 
-Khi domain có các loại cha/con, một lỗi phổ biến là **load bằng một kiểu đơn giản** nhưng **ghi lại toàn bộ object bằng một metadata khác**. Ví dụ:
+When domain models span parent/child types, a common mistake is **loading with a simplified type** yet **writing the whole object back with different metadata**. For example:
 
 ```text
-Entry thực tế:
+Actual entry:
   objectClass: top
   objectClass: person
   objectClass: organizationalPerson
@@ -609,32 +609,32 @@ Entry thực tế:
   uid: lan
   mail: lan@example.org
 
-Ứng dụng chỉ map:
+Application maps only:
   @Entry(objectClasses={"top","person"})
   fullName, surname
 
-Sau đó ứng dụng:
+Then application executes:
   ldapTemplate.update(partialPerson)
 ```
 
-Đừng kết luận thao tác trên **entity ánh xạ một phần** sẽ chắc chắn bảo toàn mọi attribute/object class bổ sung. Điều đó phải được kiểm thử theo **đúng Spring LDAP version, LDAP server và cấu hình ODM**. Một kiểu đọc dạng projection không nhất thiết là kiểu ghi an toàn.
+Do not assume operating on a **partially mapped entity** will preserve all extra attributes and object classes. That must be tested on your **exact Spring LDAP version, LDAP server, and ODM configuration**. A read-projection type is not automatically a safe write type.
 
-### 8.1. Tách read model và write model
+### 8.1. Separating Read Models and Write Models
 
-| Mục tiêu | Đề xuất |
+| Goal | Recommendation |
 | --- | --- |
-| Hiển thị tên và email | DTO hẹp/`AttributesMapper` hoặc ODM read model đã được test |
-| Chỉnh một `description` | `lookupContext()` rồi sửa **chỉ** attribute có trong command |
-| Tạo `inetOrgPerson` mới | Entity `@Entry` đủ class, MUST, RDN, và quyền Add |
-| Thay đổi group membership | `modifyAttributes` theo giá trị DN, không replace bừa tập member |
-| Chuyển loại entry/schema | Migration riêng có kiểm soát, không dùng `update()` như chuyển polymorphic type |
-| Đổi DN/RDN | Quy trình rename/move, không chỉ set `uid` trong DTO |
+| Display name and email | Narrow DTO/`AttributesMapper` or tested ODM read model |
+| Edit only `description` | `lookupContext()` then modify **only** the attribute in the command |
+| Create a new `inetOrgPerson` | `@Entry` entity with full classes, MUSTs, RDN, and Add permission |
+| Modify group membership | `modifyAttributes` by DN value; never blindly replace member sets |
+| Change entry type/schema | Controlled separate migration; never use `update()` as a polymorphic cast |
+| Change DN/RDN | Dedicated rename/move workflow, not just setting `uid` in a DTO |
 
-Không nên dùng một generic REST endpoint như `PATCH /people/{id}` rồi map **mọi field JSON** thành field của entity ODM. Nếu caller truyền objectClass, uid, dn hoặc những thuộc tính không được phép, ứng dụng phải **bỏ qua hoặc từ chối theo hợp đồng**, không dùng reflection để ghi tất cả.
+Avoid generic REST endpoints like `PATCH /people/{id}` that bind **every JSON field** onto ODM entity fields. If a caller submits `objectClass`, `uid`, `dn`, or unauthorized attributes, the application must **ignore or reject them per contract**, never using reflection to write everything.
 
-### 8.2. @Attribute(readonly=true) khác với ACL
+### 8.2. `@Attribute(readonly=true)` Differs from ACLs
 
-Nếu một attribute chỉ nên được đọc vào entity, `@Attribute(readonly=true)` có thể dùng trong ODM:
+If an attribute should only be read into an entity, `@Attribute(readonly=true)` can be used in ODM:
 
 ```java
 import org.springframework.ldap.odm.annotations.Attribute;
@@ -643,57 +643,57 @@ import org.springframework.ldap.odm.annotations.Attribute;
 private String modifiedAt;
 ```
 
-Đây là **chính sách mapping**, không phải quyền LDAP server. Attribute operational như `modifyTimestamp` thường do server quản lý và không được trả cùng user attributes mặc định; dùng annotation này không tự yêu cầu nó ở mọi search và không làm server thay đổi ACL.
+This is a **mapping policy**, not an LDAP server permission. Operational attributes such as `modifyTimestamp` are typically server-managed and omitted alongside regular user attributes by default; adding this annotation does not automatically request them in every search or alter server ACLs.
 
-Ngược lại, nếu `@Attribute(readonly=true)` trên field ứng dụng quản lý, code có thể không persist các thay đổi của field đó qua ODM, nhưng một đường `LdapTemplate.modifyAttributes()` khác vẫn chịu quyền thực của server. Không coi ODM readonly là giải pháp thay server ACL hoặc authorization ở HTTP service.
+Conversely, setting `@Attribute(readonly=true)` on an application-managed field prevents ODM from persisting changes to that field, yet another code path using `LdapTemplate.modifyAttributes()` remains subject to real server permissions. Never treat ODM `readonly` as a substitute for server ACLs or HTTP service authorization.
 
-### 8.3. Không tạo objectClass từ tên class Java
+### 8.3. Never Derive `objectClass` from Java Class Names
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
-// KHÔNG NÊN: mã hóa objectClass từ Java runtime class name.
+// DO NOT: derive objectClass from Java runtime class name.
 String objectClass = entity.getClass().getSimpleName();
-// Ví dụ EmployeeEntry không phải objectClass LDAP hợp lệ mặc định.
+// For example, EmployeeEntry is not a valid default LDAP objectClass.
 ```
 
-Tương tự, **không tạo objectClass mới trên server** chỉ vì developer thêm class Java `ContractorEntry extends EmployeeEntry`. Object class thuộc schema được quản trị, có OID/syntax/MUST/MAY và loại STRUCTURAL/AUXILIARY riêng; tên Java hoàn toàn không có thẩm quyền tạo schema.
+Similarly, **never create new objectClasses on the server** simply because a developer added `class ContractorEntry extends EmployeeEntry` in Java. Object classes belong to governed schemas with their own OIDs, syntax, MUST/MAY rules, and STRUCTURAL/AUXILIARY kinds; Java class names carry zero authority to create schema.
 
-### 8.4. Thay objectClass phải xét thêm/xóa các attribute
+### 8.4. Changing `objectClass` Requires Checking Attribute Additions/Removals
 
-Giả sử công ty có auxiliary class tùy biến `corpEmployeeExtension` với MUST `corpCostCenter`. Nếu muốn thêm auxiliary class, phải tính đến:
+Suppose the company has a custom auxiliary class `corpEmployeeExtension` with MUST `corpCostCenter`. To add that auxiliary class, account for:
 
-1. LDAP server có cho phép gắn class phụ với structural chain hiện tại?
-2. `corpCostCenter` có giá trị hợp lệ ngay trong transaction/Modify mong đợi không?
-3. Có attribute đang tồn tại mà class mới không cho phép không?
-4. ACL của account có quyền sửa cả `objectClass` và attribute cần thêm?
-5. Replica, hệ thống tích hợp và mapper cũ có hỗ trợ schema mới không?
+1. Does the LDAP server allow attaching the auxiliary class to the current structural chain?
+2. Does `corpCostCenter` have a valid value inside the expected transaction/Modify?
+3. Are there existing attributes forbidden by the new class?
+4. Does the account's ACL permit modifying both `objectClass` and the added attributes?
+5. Do replicas, downstream integrations, and legacy mappers support the new schema?
 
-Trong một số server, một LDAP Modify có thể mang nhiều `ModificationItem` cho cùng entry; nhưng LDAP operations qua **nhiều entry khác nhau** không tự thuộc một transaction chung. Nếu schema update cần migration lớn, không chỉ chạy `ldapTemplate.update(newJavaSubtype)` rồi xem như hoàn thành.
+On some servers, a single LDAP Modify can carry multiple `ModificationItem`s for the same entry; however, LDAP operations across **multiple distinct entries** do not automatically share a transaction. When schema updates require major migration, never just run `ldapTemplate.update(newJavaSubtype)` and call it done.
 
-## 9. Schema khác nhau giữa server: đừng lấy một mẫu làm chuẩn tuyệt đối
+## 9. Schemas Differ Across Servers: Never Treat One Template as Universal
 
-`inetOrgPerson` là class phổ biến trong LDAP, nhưng directory server và tổ chức có thể dùng:
+`inetOrgPerson` is widespread in LDAP, yet directory servers and organizations may use:
 
-- Các structural object class khác cho tài khoản người dùng.
-- Auxiliary schema để quản lý thuộc tính riêng.
-- Object class tên riêng của vendor, đặc biệt ở các directory như Active Directory.
-- DIT content rules/ACL và naming constraints khác nhau.
-- Operational attributes hoặc attribute có syntax/matching rule đặc thù.
+- Different structural object classes for user accounts.
+- Auxiliary schemas for organization-specific attributes.
+- Vendor-specific object class names, especially in directories like Active Directory.
+- Different DIT content rules/ACLs and naming constraints.
+- Operational attributes or attributes with specialized syntax/matching rules.
 
-**Đừng áp** một entity `@Entry(objectClasses={top,person,organizationalPerson,inetOrgPerson})` cho mọi LDAP server nếu object class thực tế của entry là khác. Đầu tiên hãy inspect schema và entry trong **môi trường được cấp quyền**, sau đó thiết kế mapping.
+**Do not force** an `@Entry(objectClasses={top,person,organizationalPerson,inetOrgPerson})` entity onto every LDAP server when actual entry object classes differ. First inspect the schema and entries in an **authorized environment**, then design the mapping.
 
-### 9.1. Ba bước kiểm tra schema đích
+### 9.1. Three Steps to Inspect Target Schema
 
-1. **Xác minh loại entry**: structural object class là gì; các lớp cha và auxiliary class nào có mặt; thuộc tính `objectClass` thực tế trả gì?
-2. **Xác minh field**: attribute thuộc MUST/MAY của class nào, syntax và single-valued/multi-valued; những trường nào do server tự quản lý?
-3. **Xác minh hành vi**: Spring LDAP tạo/read/update entity ra sao, với cùng version, schema, account và projection?
+1. **Verify entry type**: what is the structural object class; which parent and auxiliary classes are present; what does the `objectClass` attribute actually return?
+2. **Verify fields**: which class's MUST/MAY each attribute belongs to, its syntax and single-valued/multi-valued rules; which fields are server-managed?
+3. **Verify behavior**: how does Spring LDAP create/read/update the entity with the exact version, schema, account, and projection?
 
-Không nên dựa vào class Java có tên “Employee” hoặc vào một LDIF mẫu trên blog để kết luận mọi directory đều hỗ trợ `employeeNumber`, `mail`, `uid` hay custom class theo cùng cách.
+Do not rely on a Java class named "Employee" or a sample LDIF from a blog post to conclude every directory supports `employeeNumber`, `mail`, `uid`, or custom classes identically.
 
-### 9.2. Dùng ldapsearch để quan sát một entry
+### 9.2. Using `ldapsearch` to Inspect an Entry
 
-Trên LDAP server thử nghiệm có account được quyền đọc:
+On a test LDAP server with a read-authorized account:
 
 ```bash
 ldapsearch -LLL -x \
@@ -704,11 +704,11 @@ ldapsearch -LLL -x \
   objectClass uid cn sn mail description
 ```
 
-Lệnh dùng `-W` nhập password qua prompt, không nhúng secret trực tiếp vào shell history. Không bỏ certificate verification khi dùng `ldaps://`. Kết quả của account bị ACL hạn chế **không bảo đảm mọi attribute đều được hiển thị**, kể cả attribute có thực trên server.
+The `-W` flag prompts for the password instead of embedding secrets in shell history. Do not disable certificate verification when using `ldaps://`. Output from an ACL-restricted account **does not guarantee all attributes are shown**, even if they exist on the server.
 
-### 9.3. LDIF thử nghiệm cho hai mức entity
+### 9.3. Test LDIF for Two Entity Levels
 
-Để đối chiếu class cha/con, có thể chuẩn bị **hai entry khác nhau** trong OU test:
+To contrast parent/child classes, prepare **two distinct entries** in a test OU:
 
 ```ldif
 dn: cn=Basic Person,ou=People,dc=example,dc=org
@@ -728,15 +728,15 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Ở đây, **RDN của entry `person` dùng `cn`**, còn entry `inetOrgPerson` dùng `uid`. Bài học là kiểu domain và tên DN không nhất thiết giống nhau; ODM phải có `@Id` tương ứng, và nếu dùng `@DnAttribute` thì phải kiểm thử quy tắc DN cho mỗi kiểu.
+Here, **the `person` entry's RDN uses `cn`**, while the `inetOrgPerson` entry uses `uid`. The lesson is that domain type and DN naming need not match; ODM must have matching `@Id`, and if `@DnAttribute` is used, DN rules must be tested for each type.
 
-Không tạo fixture `uid=basic` chỉ có object class `person` nếu server không cho attribute `uid` dưới schema đó. Đây là một ví dụ tại sao **không lẫn thiết kế định danh của lớp con với schema của lớp cha**.
+Do not create a `uid=basic` fixture with only object class `person` if the server does not allow the `uid` attribute under that schema. This illustrates why you **never mix a subclass's naming design with a parent class's schema**.
 
-### 9.4. Search theo objectClass có phải bộ phân loại toàn năng?
+### 9.4. Is Searching by `objectClass` a Universal Classifier?
 
-Không. Filter `(objectClass=person)` thường khớp cả `inetOrgPerson` trong schema tổ tiên, nên nó không thể tự phân biệt mọi subtype. Nếu cần đúng loại, dùng thêm điều kiện và dữ liệu trả về, tùy chính sách/khả năng server. Các objectClass là **một tập không có thứ tự nghiệp vụ**, không được lấy phần tử đầu làm loại entry “chính”.
+No. The filter `(objectClass=person)` normally matches `inetOrgPerson` too via schema ancestry, so it cannot isolate every subtype on its own. When an exact type is needed, combine conditions and inspect returned data per server capabilities/policies. `objectClass` values form **an unordered set without business priority**; never treat the first element as the "primary" entry type.
 
-Một ví dụ filter dành cho class cụ thể:
+Example filter targeting a specific class:
 
 ```java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
@@ -747,109 +747,109 @@ var request = query()
         .and("uid").is(validatedUid);
 ```
 
-`where(...).is(...)` đưa giá trị theo filter builder thay vì nối input thô vào chuỗi LDAP filter. Tuy nhiên, nếu API chỉ muốn tìm đúng UID có đặc quyền, vẫn phải kiểm tra authorization theo actor/tenant; filter escape **không** thay thế kiểm tra quyền.
+`where(...).is(...)` passes values via the filter builder rather than concatenating raw input into an LDAP filter string. Even so, if an API should only look up privileged UIDs, still enforce actor/tenant authorization; filter escaping **does not** replace permission checks.
 
-## 10. Bảo mật và vận hành khi ODM quản lý nhiều class
+## 10. Security and Operations When ODM Manages Multiple Classes
 
-### 10.1. Phân quyền theo thao tác và schema
+### 10.1. Authorization by Operation and Schema
 
-| Tác vụ | Quyền server cần được xét | Quyền ứng dụng cần kiểm tra |
+| Task | Server Permissions to Consider | Application Permissions to Check |
 | --- | --- | --- |
-| `find()` người dùng | Đọc nhánh/attribute liên quan | Caller được xem những entry/field nào |
-| `create()` `inetOrgPerson` | Add entry vào parent OU, schema hợp lệ | Ai được tạo nhân viên mới, dưới OU nào |
-| `update()` | Modify entry và từng attribute | Ai được thay trường nào |
-| Sửa `objectClass` | Quyền Modify objectClass và thuộc tính liên quan | Có phê duyệt thay schema/loại entry không |
-| `delete()` | Quyền xóa entry | Có quyền xóa và được kiểm tra tham chiếu không |
-| Rename DN | Quyền rename/move theo server | Actor được đổi RDN/OU nào |
+| `find()` users | Read branch/related attributes | Which entries/fields the caller may view |
+| `create()` `inetOrgPerson` | Add entry to parent OU, valid schema | Who may create new employees, under which OU |
+| `update()` | Modify entry and individual attributes | Who may change which fields |
+| Edit `objectClass` | Permission to Modify `objectClass` and related attributes | Whether schema/type changes are approved |
+| `delete()` | Permission to delete entry | Whether authorized and references checked |
+| Rename DN | Server rename/move permissions | Which RDN/OU changes the actor may perform |
 
-`@Entry` chỉ khai báo schema **cho mapper**. Nó không cấp quyền. Ngay cả một entity có class đúng và tất cả MUST vẫn có thể bị LDAP server từ chối vì ACL.
+`@Entry` only declares schema **for the mapper**. It grants zero permissions. Even an entity with exact classes and all MUST attributes can still be rejected by the LDAP server due to ACLs.
 
-### 10.2. Reader và writer nên tách vai trò
+### 10.2. Separating Reader and Writer Roles
 
-Một thiết kế có thể dùng hai account:
+One design uses two separate accounts:
 
 ```text
 readContextSource:
-  svc-reader -> chỉ đọc entry/attribute trong phạm vi được phép
+  svc-reader -> read-only access to permitted entries/attributes
 
 writeContextSource:
-  svc-editor -> Add/Modify theo nhánh và attribute cho phép
-                KHÔNG phải toàn quyền quản trị schema
+  svc-editor -> Add/Modify within permitted branches and attributes
+                NOT full schema administration privileges
 ```
 
-Điều này **không tự tạo ACL** trên directory server; administrator phải cấp quyền đúng. Application service còn phải kiểm tra actor trước khi dùng writer `LdapTemplate`. Các quyền khác nhau giữa các class cha/con không có nghĩa bạn được dùng một account rộng hơn để bỏ qua ACL của class con.
+This **does not automatically create ACLs** on the directory server; administrators must grant proper permissions. The application service must also authorize the actor before invoking the writer `LdapTemplate`. Different permissions across parent/child classes never justify using an overly broad account to bypass child-class ACLs.
 
-### 10.3. TLS, pooling, timeouts và DTO công khai
+### 10.3. TLS, Pooling, Timeouts, and Public DTOs
 
-- Kết nối LDAP bằng **LDAPS** hoặc StartTLS có xác minh certificate/hostname; không tắt kiểm tra TLS để sửa lỗi ODM mapping.
-- Credential bind qua secret manager/nguồn cấu hình bảo vệ, không ghi vào source control hoặc log.
-- Khi dùng connection pooling, kiểm tra tương thích với TLS, danh tính bind và vòng đời context; không tái sử dụng connection của principal này cho principal khác.
-- Đặt connect/read timeout và phân loại lỗi directory thực sự; một schema error **khác** với TLS failure hoặc network timeout.
-- Không serialize trực tiếp entity ODM có nhiều field nội bộ vào HTTP response. Chuyển sang **DTO hẹp** sau authorization và attribute projection.
-- Giới hạn returned attributes, base, scope và filter theo yêu cầu; đừng đọc toàn bộ schema hoặc userPassword chỉ vì ORM/ODM có thể map tất cả field.
-- Giới hạn số entry, phân trang/sorting theo khả năng server và kiểm thử khi kết quả rất lớn.
+- Connect to LDAP using **LDAPS** or StartTLS with certificate/hostname verification; never disable TLS checks to debug ODM mapping errors.
+- Load bind credentials via a secret manager or protected configuration source, never committing them to source control or logs.
+- When using connection pooling, verify compatibility with TLS, bind identity, and context lifecycle; never reuse a connection authenticated as one principal for another principal.
+- Set connect/read timeouts and classify actual directory errors; a schema error **differs** from a TLS failure or network timeout.
+- Never serialize ODM entities containing internal fields directly into HTTP responses. Map to **narrow DTOs** after authorization and attribute projection.
+- Restrict returned attributes, base, scope, and filters per requirements; do not read the entire schema or `userPassword` just because ORM/ODM can map all fields.
+- Cap entry counts, apply paging/sorting per server capabilities, and test with large result sets.
 
-### 10.4. Kế thừa Java không phải mô hình phân quyền
+### 10.4. Java Inheritance Is Not an Authorization Model
 
-Không dùng `person instanceof AdminEmployee` làm bằng chứng actor có quyền LDAP hay HTTP role. Những phân loại kiểu domain chỉ là dữ liệu ứng dụng; permission phải dựa trên policy đã được xác minh và ACL server, chứ không phải tên subclass.
+Never use `person instanceof AdminEmployee` as proof that an actor holds LDAP privileges or an HTTP role. Domain type classifications are application data; permissions must rely on verified policies and server ACLs, not subclass names.
 
-**Không tự cho client HTTP gửi tên `@Entry.objectClasses` hoặc class Java để thực hiện CRUD.** Những metadata này phải đến từ code/configuration đáng tin cậy, còn input chỉ được dùng làm dữ liệu đã validate và escape đúng DN/filter.
+**Never let HTTP clients supply `@Entry.objectClasses` or Java class names to execute CRUD.** That metadata must come from trusted code/configuration, while input may only serve as validated data properly escaped for DNs/filters.
 
-## 11. Lỗi thường gặp khi object class và domain type không khớp
+## 11. Common Errors When Object Class and Domain Type Mismatch
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `create()` bị `objectClassViolation` (LDAP 65) | Thiếu MUST, sai structural class chain, attribute không được phép | Xem schema `SUP/MUST/MAY` và tập `@Entry` |
-| `create()` bị `entryAlreadyExists` (68) | DN đã có entry | Báo xung đột, không `rebind` ghi đè |
-| `create()` bị `noSuchObject` (32) | Parent DN chưa tồn tại hoặc sai base | Xác minh `@Entry.base`/`ContextSource.base` |
-| `create()` bị `undefinedAttributeType` (17) | Custom class/attribute chưa được provision trong schema | Kiểm tra đăng ký schema trên server |
-| `create()/update()` bị `invalidAttributeSyntax` (21) | Field Java được convert sang giá trị không hợp lệ | Đối chiếu LDAP syntax và converter |
-| `create()/update()` bị `constraintViolation` (19) | Vi phạm single-valued/constraint hoặc policy khác | Kiểm tra quy tắc attribute, server policy |
-| `update()` bị `objectClassModsProhibited` (69) | Cố thay đổi structural object class không cho phép | Không dùng update để “cast” loại entry; dùng migration được phê duyệt |
-| Field `mail` null sau `find()` | Type đích chỉ map lớp cha, projection thiếu, hoặc ACL che | Chọn class đúng, kiểm tra projection/ACL |
-| Field subclass null khi query parent class | Mapper nhận target type là class cha, không tự tạo subclass | Query đúng concrete type hoặc dispatcher tường minh |
-| `@Id` không được tìm thấy/hai ID | Java inheritance có metadata/field trùng | Chỉ một DN field; kiểm tra mapper theo version |
-| Mapping được nhưng field custom không persist | `@Transient`, `@Attribute(readonly=true)` hoặc schema/ACL | Đối chiếu annotation, attribute và server |
-| Đổi `uid` rồi không tìm thấy DN cũ | RDN đã đổi hoặc object có metadata DN sai | Dùng workflow rename, ID ổn định và đối soát |
-| Service account đọc được nhưng không sửa được | LDAP ACL khác nhau cho search/modify | Phân loại permission, không nâng quyền tùy tiện |
-| TLS failure bị coi là “không có entry” | Exception bị catch và trả `null` | Phân biệt lỗi hạ tầng với kết quả search rỗng |
+| `create()` fails with `objectClassViolation` (LDAP 65) | Missing MUST, invalid structural class chain, disallowed attribute | Review schema `SUP/MUST/MAY` and `@Entry` set |
+| `create()` fails with `entryAlreadyExists` (68) | DN already has an entry | Report conflict; do not `rebind` to overwrite |
+| `create()` fails with `noSuchObject` (32) | Parent DN missing or wrong base | Verify `@Entry.base`/`ContextSource.base` |
+| `create()` fails with `undefinedAttributeType` (17) | Custom class/attribute not provisioned in schema | Check schema registration on server |
+| `create()/update()` fails with `invalidAttributeSyntax` (21) | Java field converted to invalid syntax value | Check LDAP syntax and converters |
+| `create()/update()` fails with `constraintViolation` (19) | Violated single-valued/constraint or other policy | Check attribute rules and server policy |
+| `update()` fails with `objectClassModsProhibited` (69) | Attempted disallowed structural object class change | Do not use update to "cast" entry type; use approved migration |
+| `mail` field `null` after `find()` | Target type maps parent only, missing projection, or ACL hides it | Pick right class, check projection/ACL |
+| Subclass fields `null` when querying parent class | Mapper received parent target type, does not auto-instantiate subclass | Query concrete type or use explicit dispatcher |
+| `@Id` not found / duplicate IDs | Java inheritance has duplicate metadata/fields | Keep single DN field; verify mapper behavior for your version |
+| Mapping succeeds but custom field not persisted | `@Transient`, `@Attribute(readonly=true)`, or schema/ACL | Cross-check annotations, attributes, and server |
+| Changing `uid` breaks old DN lookup | RDN changed or object holds stale DN metadata | Use rename workflow, stable ID, and reconciliation |
+| Service account can read but cannot edit | Different LDAP ACLs for search vs. modify | Separate permissions; do not escalate privileges arbitrarily |
+| TLS failure reported as "entry not found" | Exception caught and turned into `null` | Distinguish infrastructure failures from empty search results |
 
-### 11.1. Không tự sửa objectClass khi thấy mapper lỗi
+### 11.1. Do Not Hack `objectClass` When Mapper Fails
 
-Đôi khi developer thấy `find(..., EmployeeEntry.class)` không trả dữ liệu và muốn “sửa cho khớp” bằng cách thêm `objectClass: inetOrgPerson` vào entry thật. Đây là hướng rủi ro:
+Sometimes a developer sees `find(..., EmployeeEntry.class)` return nothing and tries to "fix the match" by adding `objectClass: inetOrgPerson` to a real entry. This is risky:
 
-- Có thể entry là một loại structural khác, không thể đổi hợp lệ bằng Modify.
-- Entry có thể chứa thuộc tính/syntax không phù hợp với class mới.
-- Thao tác trên dữ liệu thật có thể thay đổi authorization, index, tích hợp và hành vi ứng dụng khác.
+- The entry may belong to a different structural type that cannot validly change via Modify.
+- The entry may lack attributes or have syntax incompatible with the new class.
+- Altering real data can affect authorization, indexing, integrations, and other applications.
 
-Trước tiên cần kiểm tra **kiểu mapping có đúng không**, filter có đang ép điều kiện object class không, base DN và ACL có khớp không. Chỉ thực hiện migration schema/objectClass nếu có nhu cầu nghiệp vụ và được quản trị phê duyệt.
+First check whether **the mapping type is right**, whether filters force an object class condition, and whether base DN and ACLs match. Only migrate schema/objectClass when there is a real business need approved by administrators.
 
-### 11.2. Thiếu một attribute không có nghĩa schema không cho phép
+### 11.2. A Missing Attribute Does Not Mean Schema Forbids It
 
-Một entry `inetOrgPerson` có thể có `mail` nhưng account dùng `ContextSource` không được đọc. Hoặc search chỉ yêu cầu `uid, cn` nên mapper nhận `mail=null`. Không ghi `mail=""` hoặc xóa mail chỉ để “đồng bộ” object với một snapshot thiếu dữ liệu.
+An `inetOrgPerson` entry may have `mail` while the `ContextSource` account lacks read access. Or a search only requests `uid, cn`, causing the mapper to receive `mail=null`. Never write `mail=""` or delete `mail` just to "sync" an object with an incomplete snapshot.
 
-Nếu một field bắt buộc theo nghiệp vụ bị thiếu khi đọc, báo lỗi mapping/cấu hình có ý nghĩa; nếu cần update field khác, chọn đường Modify tường minh mà không làm thay đổi field không liên quan.
+If a business-required field is missing on read, report a meaningful mapping/configuration error; if updating another field, use an explicit Modify path without touching unrelated fields.
 
-### 11.3. Các giá trị objectClass không có thứ tự ưu tiên
+### 11.3. `objectClass` Values Have No Priority Order
 
-Không viết:
+Do not write:
 
 ```java
-// KHÔNG NÊN: thứ tự attribute đa trị không phải discriminator.
+// DO NOT: multi-valued attribute order is not a discriminator.
 String role = entry.getStringAttributes("objectClass")[0];
 ```
 
-Một entry có `person` và `inetOrgPerson` có thể trả các giá trị theo thứ tự khác nhau. Nếu code cần xác định loại cụ thể, kiểm tra **tập tên** trong một danh sách allowlist như phần 6, không lấy giá trị ở index đầu làm type hoặc role.
+An entry with `person` and `inetOrgPerson` can return values in varying order. If code needs to determine a specific kind, check the **set of names** against an allowlist as shown in section 6, never treating index zero as the type or role.
 
-### 11.4. Exception chuyển đổi không phải luôn là schema error
+### 11.4. Conversion Exceptions Are Not Always Schema Errors
 
-Một field `jpegPhoto` có kiểu binary nhưng entity định nghĩa `String jpegPhoto` có thể dẫn tới lỗi conversion; `member` là DN-valued attribute mà mapper dùng kiểu `String` tùy tiện cũng có thể tạo lỗi hoặc so sánh không đúng. Kiểm tra annotation `@Attribute`, LDAP syntax, conversion service và version Spring LDAP. Không gộp mọi `NamingException`/mapping exception thành “objectClass chưa khai báo”.
+A binary `jpegPhoto` mapped to `String jpegPhoto` can throw conversion errors; a DN-valued `member` attribute arbitrarily mapped to `String` can also fail or compare inaccurately. Inspect `@Attribute` annotations, LDAP syntax, the conversion service, and Spring LDAP version. Do not lump every `NamingException`/mapping exception into "undeclared objectClass".
 
-## 12. Unit test: kiểm tra contract của metadata
+## 12. Unit Testing: Verifying the Metadata Contract
 
-Unit test không cần LDAP server có thể kiểm tra **Java annotation và quy tắc xây DN**, giúp phát hiện lỗi sớm trước khi chạy CRUD thực.
+Unit tests without an LDAP server can verify **Java annotations and DN building rules**, catching mistakes early before running real CRUD operations.
 
-### 12.1. Kiểm tra chuỗi object class khai báo trên entity
+### 12.1. Checking the Declared Object Class Chain on an Entity
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -876,20 +876,20 @@ class EmployeeEntryMetadataTest {
     @Test
     void entryAnnotationIsNotJavaInherited() {
         assertFalse(Entry.class.isAnnotationPresent(Inherited.class));
-        // Phép kiểm tra này nói về Java annotation @Inherited,
-        // không thay thế test Spring LDAP metadata mapper thực tế.
+        // This check tests Java's @Inherited annotation only;
+        // it does not replace testing Spring LDAP's actual metadata mapper.
     }
 }
 ```
 
-Test này có hai ý:
+This test serves two purposes:
 
-1. **Metadata của concrete entity** có đúng tập class cần thiết cho mô hình được định nghĩa không?
-2. `@Entry` không phải một annotation Java mang `@Inherited`; nếu cần subclass được ODM quản lý, phải xác minh cách framework xử lý metadata của subclass.
+1. Does **the concrete entity's metadata** contain the exact class set required by the defined model?
+2. `@Entry` is not a Java `@Inherited` annotation; if subclasses must be managed by ODM, verify how the framework processes subclass metadata.
 
-Vì tập object class **không có thứ tự mang ngữ nghĩa**, test so `Set` thay vì giả định thứ tự trong array hay response LDAP. Nếu server có custom auxiliary class, test này phải phản ánh **schema đã được phê duyệt**.
+Because the object class set **has no semantic ordering**, the test compares `Set`s rather than assuming order in an array or LDAP response. If the server has custom auxiliary classes, this test must reflect the **approved schema**.
 
-### 12.2. Kiểm tra @Id và tên field mapping
+### 12.2. Checking `@Id` and Field Mapping Names
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -927,9 +927,9 @@ class EmployeeEntryFieldMetadataTest {
 }
 ```
 
-Đây chỉ là kiểm thử **reflection của class Java**. Nó không chứng minh `ObjectDirectoryMapper` của phiên bản đang chạy đã quét superclass field như thế nào, hoặc LDAP server cho phép ghi entry. Khi có Java inheritance, thêm **integration test** kiểm chứng kết quả đọc/ghi các field ở cả lớp cha và lớp con.
+This only tests **Java class reflection**. It does not prove how your runtime version's `ObjectDirectoryMapper` scans superclass fields or whether the LDAP server permits writing entries. When using Java inheritance, add **integration tests** verifying reads and writes for fields in both parent and child classes.
 
-### 12.3. Test DN builder không tạo nhánh ngoài ý định
+### 12.3. Testing the DN Builder Does Not Create Unintended Branches
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -953,9 +953,9 @@ class EmployeeDnTest {
 }
 ```
 
-`LdapName.getRdn(index)` đánh số từ RDN phía gốc tới lá. Test so **giá trị RDN đã parse**, không so raw string escape theo cảm tính. Validation nghiệp vụ có thể cấm UID chứa dấu phẩy dù DN builder có thể biểu diễn hợp lệ.
+`LdapName.getRdn(index)` indexes RDNs from root toward leaf. The test compares **the parsed RDN value**, not guessed raw escaped strings. Business validation may forbid commas in UIDs even though the DN builder can represent them validly.
 
-### 12.4. Unit test loại entry từ tập objectClass
+### 12.4. Unit Testing Entry Classification from `objectClass` Set
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -985,90 +985,90 @@ class DirectoryPersonKindTest {
 }
 ```
 
-Trong ví dụ này, `classify()` là helper static thuộc `PersonKindClassifier` ở phần 6. Test kiểm tra code phân loại theo **tập** object class, không phụ thuộc thứ tự do server trả.
+In this example, `classify()` is the static helper on `PersonKindClassifier` from section 6. The test verifies classification by **set** of object classes, independent of server return order.
 
-### 12.5. Các unit test chưa thể kết luận điều gì?
+### 12.5. What Can Unit Tests Not Conclude?
 
-Chúng chưa thể chứng minh:
+They cannot prove:
 
-- Server đã có schema `inetOrgPerson` và các custom class.
-- Parent OU tồn tại, LDAP ACL cho phép Add/Modify hoặc chứng chỉ TLS được tin.
-- ODM thực sự đọc/ghi field ở superclass của Java type như mong muốn.
-- `ldapTemplate.update()` không ảnh hưởng attribute ngoài request.
-- Một cơ chế kiểm soát cạnh tranh/transaction tự động tồn tại.
+- That the server already has the `inetOrgPerson` and custom class schemas.
+- That the parent OU exists, LDAP ACLs allow Add/Modify, or TLS certificates are trusted.
+- That ODM actually reads/writes Java superclass fields as expected.
+- That `ldapTemplate.update()` leaves out-of-request attributes untouched.
+- That an automatic concurrency/transaction mechanism exists.
 
-Những kết luận này phải dựa vào integration test với một LDAP server được cấp quyền và đúng Spring LDAP version.
+These conclusions must rely on integration tests against an authorized LDAP server on the exact Spring LDAP version.
 
-## 13. Integration test: chứng minh trên LDAP server thật
+## 13. Integration Testing: Proving Behavior on a Real LDAP Server
 
-Chuẩn bị server thử nghiệm với base `dc=example,dc=org`, `ou=People`, identity chỉ đọc và identity ghi được cấp quyền tối thiểu. Test trên **phiên bản Spring LDAP và loại directory server thực tế**, vì behavior mapping/kế thừa và hỗ trợ schema có thể khác nhau.
+Prepare a test server with base `dc=example,dc=org`, `ou=People`, a read-only identity, and a least-privilege write identity. Test against the **actual Spring LDAP version and directory server type**, as mapping/inheritance behavior and schema support can vary.
 
-### 13.1. Ma trận kiểm thử theo tình huống
+### 13.1. Scenario-Based Test Matrix
 
-| Mã ca | Tình huống | Kết quả cần xác minh |
+| Case ID | Scenario | Expected Verification |
 | --- | --- | --- |
-| **ODM-OC-01** | Đọc entry `inetOrgPerson` vào `EmployeeEntry` | Tất cả field được yêu cầu có giá trị đúng |
-| **ODM-OC-02** | Đọc entry `inetOrgPerson` bằng read model chỉ khai báo `top/person` | Chỉ dựa vào các field được model quản lý; không tự tạo subclass |
-| **ODM-OC-03** | Query `find(..., EmployeeEntry.class)` với filter phù hợp | Điều kiện object class và base/scope đúng |
-| **ODM-OC-04** | Tạo `EmployeeEntry` đủ `cn/sn/uid` | Entry được Add với đủ objectClass và attribute bắt buộc |
-| **ODM-OC-05** | Tạo entry thiếu `sn` (chỉ test) | Server từ chối schema, không sinh entry hỏng |
-| **ODM-OC-06** | Tạo entry thiếu `cn` (chỉ test) | Server từ chối schema |
-| **ODM-OC-07** | Chỉ khai báo `top/person` khi cố tạo `inetOrgPerson` | Không giả định ODM tự thêm lớp con; kiểm tra behavior/lỗi |
-| **ODM-OC-08** | Dùng DN `uid=lan` trong schema chỉ có `person` | Server xử lý naming/attribute theo schema, không lách bằng Java type |
-| **ODM-OC-09** | `@Entry.base` và `ContextSource.base` | Không tạo DN lặp suffix, đọc đúng entry |
-| **ODM-OC-10** | Entity concrete có field từ superclass Java | Xác minh cả field cha và con được map đúng |
-| **ODM-OC-11** | `@Entry` chỉ nằm ở Java superclass | Phát hiện sự thiếu annotation Java kế thừa và behavior mapper thực tế |
-| **ODM-OC-12** | Query class cha rồi kiểm tra subclass | Không mặc định instantiate subclass Java |
-| **ODM-OC-13** | Tạo entry với custom auxiliary class đã provision | Đúng tập class và các MUST theo schema custom |
-| **ODM-OC-14** | Custom auxiliary chưa được cài trên server | Server từ chối theo schema, không âm thầm bỏ qua |
-| **ODM-OC-15** | Cố thêm hai structural object classes không tương thích | Server từ chối |
-| **ODM-OC-16** | Cố đổi structural object class bằng `update()` | Không coi migration tự động là thành công; quan sát lỗi và không hỏng dữ liệu |
-| **ODM-OC-17** | Update một `description` sau full read | Giá trị đổi và objectClass/attribute khác giữ đúng |
-| **ODM-OC-18** | Update từ model chỉ chứa ít field | Phát hiện rủi ro field thiếu/ACL/projection |
-| **ODM-OC-19** | Direct `modifyAttributes()` chỉ sửa mô tả | Những attribute không yêu cầu vẫn giữ nguyên |
-| **ODM-OC-20** | `mail` bị ACL che | Không nhầm null với “server không có mail” |
-| **ODM-OC-21** | `@Attribute(readonly=true)` | Không persist ngược qua ODM, server policy vẫn độc lập |
-| **ODM-OC-22** | `@Transient` field nội bộ | Field không tạo LDAP attribute khi CRUD |
-| **ODM-OC-23** | DN chứa dấu phẩy trong giá trị UID | Builder tạo tên đúng cấu trúc, policy vẫn được áp |
-| **ODM-OC-24** | Writer account không có quyền sửa `objectClass` | LDAP ACL từ chối, không tự nâng quyền |
-| **ODM-OC-25** | TLS certificate không tin cậy | Kết nối bị từ chối, không downgrade |
-| **ODM-OC-26** | Mất kết nối sau `create()/update()` | Không retry mù; đọc và đối soát trạng thái |
-| **ODM-OC-27** | Hai writer update cùng attribute đồng thời | Quan sát lost update và cơ chế xử lý của ứng dụng |
-| **ODM-OC-28** | Dùng Spring LDAP version mới so với version cũ | Xác minh metadata/constructor field inheritance không đổi bất ngờ |
+| **ODM-OC-01** | Read `inetOrgPerson` entry into `EmployeeEntry` | All requested fields hold accurate values |
+| **ODM-OC-02** | Read `inetOrgPerson` entry using read model declaring only `top/person` | Relies only on model-managed fields; does not auto-create subclass |
+| **ODM-OC-03** | Query `find(..., EmployeeEntry.class)` with valid filter | Object class condition and base/scope are accurate |
+| **ODM-OC-04** | Create `EmployeeEntry` with full `cn/sn/uid` | Entry is added with full objectClass and required attributes |
+| **ODM-OC-05** | Create entry missing `sn` (test only) | Server rejects schema; no broken entry created |
+| **ODM-OC-06** | Create entry missing `cn` (test only) | Server rejects schema |
+| **ODM-OC-07** | Declare only `top/person` when attempting to create `inetOrgPerson` | Do not assume ODM auto-adds child classes; verify behavior/error |
+| **ODM-OC-08** | Use DN `uid=lan` in schema with only `person` | Server enforces naming/attributes per schema, not bypassed by Java type |
+| **ODM-OC-09** | `@Entry.base` and `ContextSource.base` | Does not duplicate DN suffix; reads right entry |
+| **ODM-OC-10** | Concrete entity has fields from Java superclass | Verify both parent and child fields map accurately |
+| **ODM-OC-11** | `@Entry` placed only on Java superclass | Observe lack of Java annotation inheritance and actual mapper behavior |
+| **ODM-OC-12** | Query parent class then inspect subclass | Does not instantiate Java subclass by default |
+| **ODM-OC-13** | Create entry with provisioned custom auxiliary class | Exact class set and MUSTs per custom schema |
+| **ODM-OC-14** | Custom auxiliary not yet installed on server | Server rejects per schema; does not silently ignore |
+| **ODM-OC-15** | Attempt adding two incompatible structural object classes | Server rejects |
+| **ODM-OC-16** | Attempt changing structural object class via `update()` | Never treat automatic migration as success; observe error and intact data |
+| **ODM-OC-17** | Update `description` after full read | Value changes while other objectClasses/attributes remain intact |
+| **ODM-OC-18** | Update from model containing only a few fields | Detect risk of missing fields/ACLs/projection |
+| **ODM-OC-19** | Direct `modifyAttributes()` editing only description | Unrequested attributes remain unchanged |
+| **ODM-OC-20** | `mail` hidden by ACL | Do not confuse null with "server has no mail" |
+| **ODM-OC-21** | `@Attribute(readonly=true)` | Does not persist back via ODM; server policy remains independent |
+| **ODM-OC-22** | Internal `@Transient` field | Field creates no LDAP attribute during CRUD |
+| **ODM-OC-23** | DN containing comma in UID value | Builder creates valid structure; policy still enforced |
+| **ODM-OC-24** | Writer account lacks permission to modify `objectClass` | LDAP ACL denies; no privilege escalation |
+| **ODM-OC-25** | Untrusted TLS certificate | Connection rejected; no downgrade |
+| **ODM-OC-26** | Connection lost after `create()/update()` | Do not retry blindly; read and reconcile state |
+| **ODM-OC-27** | Two writers update same attribute concurrently | Observe lost update and application handling |
+| **ODM-OC-28** | Upgrading Spring LDAP version | Verify metadata/constructor/field inheritance does not change unexpectedly |
 
-**Lưu ý:** Một số ca kiểm thử lỗi có thể gây thay đổi directory, nên chỉ chạy trong **OU test cô lập**. Nếu LDAP server đích không hỗ trợ một custom object class, không coi đó là lỗi của ODM. Test phải tách **sự tồn tại schema/feature** khỏi **tính đúng của implementation**.
+**Note:** Some error test cases may alter directory state, so run only inside an **isolated test OU**. If the target LDAP server does not support a custom object class, do not treat that as an ODM bug. Tests must separate **schema/feature availability** from **implementation correctness**.
 
-### 13.2. Một integration test đọc, tạo và kiểm chứng
+### 13.2. An Integration Test to Read, Create, and Verify
 
-Với fixture riêng, có thể dùng JUnit 5 cùng Spring Test context. Pseudocode mô tả kịch bản:
+With a dedicated fixture, JUnit 5 and Spring Test context can be used. Pseudocode describing the scenario:
 
 ```java
-// Pseudocode kịch bản integration test trên LDAP fixture riêng:
-// 1. Provision OU + schema cần thiết.
-// 2. Tạo một EmployeeEntry với DN duy nhất trong OU test.
+// Integration test pseudocode on an isolated LDAP fixture:
+// 1. Provision OU + required schema.
+// 2. Create an EmployeeEntry with a unique DN in the test OU.
 EmployeeEntry created = repo.create(
         "lan-test", "Lan Test", "Test", "lan-test@example.org");
 
-// 3. Đọc bằng ODM concrete type.
+// 3. Read via concrete ODM type.
 EmployeeEntry loaded = repo.findByDn(created.getDn());
 assertNotNull(loaded);
 assertEquals("Lan Test", loaded.getFullName());
 assertEquals("Test", loaded.getSurname());
 assertEquals("lan-test", loaded.getUid());
 
-// 4. Đọc lại entry như Attributes/DirContextOperations
-//    và so tập objectClass thật trên server:
+// 4. Read entry back as Attributes/DirContextOperations
+//    and compare the real objectClass set on the server:
 //    top, person, organizationalPerson, inetOrgPerson.
 //
-// 5. Cleanup theo đúng DN/ID của fixture đã được tạo,
-//    không xóa entry khác chỉ vì có cùng uid.
+// 5. Clean up using the exact created fixture DN/ID,
+//    never deleting another entry just because it shares uid.
 ```
 
-Đây là **đoạn kiểm thử minh họa**, không phải một class JUnit hoàn chỉnh: `repo` và các assertion/import/test setup cần được đưa vào fixture đúng dự án. Không tự tạo/xóa entry tại nhánh production và không dùng DN có thể trùng với tài khoản thật.
+This is an **illustrative test snippet**, not a complete JUnit class: `repo`, assertions, imports, and test setup must fit your project's test fixture. Never create/delete entries in production branches or use DNs that could collide with real accounts.
 
-### 13.3. Kiểm tra objectClass bằng ldapsearch
+### 13.3. Inspecting `objectClass` with `ldapsearch`
 
-Nếu server được cấp phép và tool phù hợp, đọc lại entry sau `create()`:
+With an authorized server and tools, read the entry back after `create()`:
 
 ```bash
 ldapsearch -LLL -x \
@@ -1079,7 +1079,7 @@ ldapsearch -LLL -x \
   objectClass uid cn sn mail description
 ```
 
-Kết quả mong đợi trong fixture:
+Expected output in the fixture:
 
 ```ldif
 dn: uid=lan-test,ou=People,dc=example,dc=org
@@ -1093,72 +1093,72 @@ sn: Test
 mail: lan-test@example.org
 ```
 
-Thứ tự các giá trị `objectClass` **không phải thứ tự object class ưu tiên**. Dùng so sánh tập tên, không so thứ tự dòng. LDAP server có thể hiển thị thêm các operational attributes hoặc biến thể formatting; không giả định response sẽ trùng 100% thứ tự/cách viết của LDIF mẫu.
+The order of `objectClass` values **is not a priority order**. Compare sets of names rather than line order. LDAP servers may also display operational attributes or formatting variations; do not assume the response matches the sample LDIF line-for-line.
 
-**Đọc bằng account khác có thể cho kết quả khác** do ACL. Để chứng minh một attribute còn nguyên sau update, cần có account được cấp quyền đọc phù hợp trong môi trường test; không dùng việc trường bị ẩn làm bằng chứng rằng field đã mất.
+**Reading with a different account may yield different results** due to ACLs. To prove an attribute survived an update, use an account granted appropriate read permissions in the test environment; never treat a hidden field as evidence that the field was lost.
 
-### 13.4. Tiêu chí PASS cho bài toán inheritance
+### 13.4. PASS Criteria for Inheritance Handling
 
-Để kết luận mapping với kế thừa hoạt động, cần đồng thời:
+To conclude that mapping with inheritance works properly, all of the following must hold:
 
-1. Metadata `@Entry` của concrete type đúng object class trong directory đích.
-2. `@Id` và DN đúng, không lặp base/OU.
-3. Field từ superclass và subclass Java (nếu dùng `extends`) được map đúng cả hai chiều đọc/ghi.
-4. Entry được tạo có đủ class, MUST, RDN và không có attribute trái schema.
-5. Entity read model không vô tình làm mất thuộc tính khi thực hiện update.
-6. Quyền ứng dụng, LDAP ACL và TLS đúng; lỗi kết nối/schema được báo rõ.
-7. Test không dựa vào thứ tự objectClass, không nhầm polymorphic mapping với inheritance Java.
+1. The concrete type's `@Entry` metadata matches the object classes in the target directory.
+2. `@Id` and DN are accurate, without duplicated base/OU suffixes.
+3. Fields from Java superclass and subclass (if `extends` is used) map properly in both read and write directions.
+4. Created entries carry full classes, MUST attributes, RDN, and no schema-violating attributes.
+5. Read-model entities do not inadvertently drop attributes when updating.
+6. Application authorization, LDAP ACLs, and TLS are correct; connection/schema errors are reported clearly.
+7. Tests do not depend on `objectClass` ordering and do not confuse polymorphic mapping with Java inheritance.
 
-Nếu chỉ một unit test kiểm tra annotation `getAnnotation(Entry.class)` PASS thì **chưa đủ** để chứng minh server sẽ chấp nhận entry hoặc ODM sẽ tự map superclass fields.
+A passing unit test on `getAnnotation(Entry.class)` alone is **not sufficient** to prove the server accepts the entry or that ODM automatically maps superclass fields.
 
-## 14. Checklist triển khai ODM khi domain type có kế thừa
+## 14. Deployment Checklist When Domain Types Use Inheritance
 
-Trước khi đưa mapping vào production, hãy đối chiếu lần lượt:
+Before deploying mappings to production, review each category in turn:
 
-| Nhóm kiểm tra | Câu hỏi cần trả lời |
+| Check Group | Questions to Answer |
 | --- | --- |
-| **Schema** | Structural chain cụ thể là gì? Lớp nào ABSTRACT/STRUCTURAL/AUXILIARY? |
-| **MUST/MAY** | Các attribute từ lớp cha và lớp phụ có đầy đủ không? |
-| **Entity type** | Concrete Java class có `@Entry` đúng các object class cần quản lý không? |
-| **Java inheritance** | Field ở superclass có thật sự được ODM mapper của phiên bản đang dùng đọc/ghi không? |
-| **DN** | Có đúng một `@Id Name`, base DN thống nhất và RDN attribute đúng không? |
-| **Projection** | ODM đọc dữ liệu đầy đủ để ghi hay chỉ đang dùng một read model thiếu field? |
-| **Create** | `create()` chỉ dùng declared object classes; đã chuẩn bị MUST/parent chưa? |
-| **Update** | Có nguy cơ sửa objectClass hoặc xóa attribute ngoài ý định không? |
-| **Polymorphism** | Có kỳ vọng nhầm `find(Base.class)` tự chọn subclass Java không? |
-| **Custom schema** | Auxiliary class có được cài trên server và được phép kết hợp không? |
-| **Security** | Caller được phép sửa field/entry nào; LDAP service identity có ACL nào? |
-| **Transport** | TLS/certificate/hostname và timeout đã kiểm tra chưa? |
-| **Concurrency** | Có lost update, duplicate DN, retry after timeout không? |
-| **Testing** | Unit test metadata và integration test Add/Read/Modify/ACL đầy đủ chưa? |
+| **Schema** | What is the exact structural chain? Which classes are ABSTRACT/STRUCTURAL/AUXILIARY? |
+| **MUST/MAY** | Are attributes from parent and auxiliary classes complete? |
+| **Entity type** | Does the concrete Java class have `@Entry` matching the object classes to manage? |
+| **Java inheritance** | Are superclass fields actually read/written by the ODM mapper in your version? |
+| **DN** | Is there exactly one `@Id Name`, consistent base DN, and valid RDN attribute? |
+| **Projection** | Does ODM read full data before writing, or is it using an incomplete read model? |
+| **Create** | Does `create()` use declared object classes only; are MUSTs and parent ready? |
+| **Update** | Is there any risk of altering `objectClass` or wiping attributes unintentionally? |
+| **Polymorphism** | Is anything mistakenly expecting `find(Base.class)` to auto-select a Java subclass? |
+| **Custom schema** | Is the auxiliary class installed on the server and allowed in combination? |
+| **Security** | Which fields/entries may callers edit; what ACLs does the LDAP service identity have? |
+| **Transport** | Are TLS/certificates/hostnames and timeouts verified? |
+| **Concurrency** | Are lost updates, duplicate DNs, and retries after timeout handled? |
+| **Testing** | Are metadata unit tests and real-version Add/Read/Modify/ACL integration tests complete? |
 
-### 14.1. Quy trình quyết định một entity nên có bao nhiêu objectClass
+### 14.1. Decision Flow for How Many `objectClass` Values an Entity Should Have
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu: loại entry thực tế"] --> B["Đọc schema LDAP server được phép"]
-    B --> C["Xác định structural class + tổ tiên"]
-    C --> D{"Có auxiliary class?"}
-    D -->|Có| E["Xác định AUXILIARY + MUST/MAY bổ sung"]
-    D -->|Không| F["Danh sách class hợp lệ"]
+    A["Start: actual entry type"] --> B["Read authorized LDAP server schema"]
+    B --> C["Identify structural class + ancestors"]
+    C --> D{"Auxiliary class present?"}
+    D -->|Yes| E["Identify AUXILIARY + extra MUST/MAY"]
+    D -->|No| F["Valid class list"]
     E --> F
-    F --> G["Khai báo @Entry trên concrete managed type"]
+    F --> G["Declare @Entry on concrete managed type"]
     G --> H["@Id Name, @Attribute, @Transient"]
-    H --> I{"Chỉ đọc hay có tạo/ghi?"}
-    I -->|Chỉ đọc| J["Map projection + quyền đọc"]
-    I -->|Có ghi| K["Khẳng định MUST, RDN, ACL, full mapping"]
-    J --> L["Test với server thực"]
+    H --> I{"Read-only or create/write?"}
+    I -->|Read-only| J["Map projection + read permissions"]
+    I -->|Write| K["Confirm MUST, RDN, ACL, full mapping"]
+    J --> L["Test against real server"]
     K --> L
     L --> M{"PASS?"}
-    M -->|Không| N["Sửa schema/mapping hoặc chọn adapter/DTO"]
-    M -->|Có| O["Triển khai với audit và giám sát"]
+    M -->|No| N["Fix schema/mapping or pick adapter/DTO"]
+    M -->|Yes| O["Deploy with audit and monitoring"]
 ```
 
-Nếu một Java domain type có quan hệ kế thừa phức tạp, trước tiên hãy đặt câu hỏi: **có thật sự cần kế thừa Java ở entity ODM không?** Nếu chỉ muốn dùng lại logic hiển thị, domain service hoặc DTO, có thể dùng composition/helper/mapper và giữ **ODM entity phẳng**. Đây thường là lựa chọn dễ kiểm chứng hơn, nhất là khi LDAP server có các class auxiliary và quy tắc schema riêng.
+If a Java domain type has complex inheritance relationships, first ask: **do ODM entities genuinely need Java inheritance?** If you only want to reuse display logic, domain services, or DTOs, use composition/helpers/mappers and keep **ODM entities flat**. That is usually easier to verify, especially when the LDAP server has auxiliary classes and custom schema rules.
 
-## 15. Bài tập tổng hợp: mô hình person và inetOrgPerson
+## 15. Comprehensive Exercise: Modeling `person` and `inetOrgPerson`
 
-**Bối cảnh:** Một hệ thống nhân sự dùng Spring LDAP để đọc và tạo người dùng. Directory thử nghiệm có hai loại entry:
+**Context:** An HR system uses Spring LDAP to read and create users. The test directory contains two entry types:
 
 ```text
 dc=example,dc=org
@@ -1168,143 +1168,143 @@ dc=example,dc=org
                             organizationalPerson + inetOrgPerson)
 ```
 
-Yêu cầu nghiệp vụ: giao diện có một trang danh bạ chung hiển thị tên; trang chi tiết của `inetOrgPerson` có thêm UID và email. Chức năng quản trị tạo `inetOrgPerson` mới, còn tác vụ sửa mô tả chỉ được thay `description`. Một số entry sau này có thể được mở rộng bằng một **custom auxiliary class** theo chính sách.
+Business requirements: the UI has a shared directory page showing names; the detail page for `inetOrgPerson` also displays UID and email. An admin function creates new `inetOrgPerson` entries, while a description-editing task may only update `description`. Later, some entries may be extended with a **custom auxiliary class** per policy.
 
-### Phần A — Phân tích schema
+### Part A — Schema Analysis
 
-1. Vẽ chuỗi `top → person → organizationalPerson → inetOrgPerson` và ghi loại ABSTRACT/STRUCTURAL.
-2. Liệt kê attribute MUST của `person`, phân biệt với MAY của `inetOrgPerson`.
-3. Giải thích tại sao entry `uid=lan` nên có `uid` tương ứng dù `uid` không phải MUST phổ quát của `inetOrgPerson`.
-4. Tạo bảng mapping Java field ↔ LDAP attribute, nguồn object class và chính sách required của ứng dụng.
-5. Tìm hiểu schema server thực tế; ghi rõ khác biệt nếu không dùng `inetOrgPerson`.
+1. Draw the `top → person → organizationalPerson → inetOrgPerson` chain and label ABSTRACT/STRUCTURAL kinds.
+2. List `person`'s MUST attributes, distinguishing them from `inetOrgPerson`'s MAY attributes.
+3. Explain why entry `uid=lan` should carry a matching `uid` even though `uid` is not a universal MUST on `inetOrgPerson`.
+4. Build a mapping table of Java fields ↔ LDAP attributes, object class origin, and application required policy.
+5. Inspect a real server schema; note differences if `inetOrgPerson` is not used.
 
-### Phần B — Thiết kế entity
+### Part B — Entity Design
 
-6. Tạo một `EmployeeEntry` với `@Entry(objectClasses={top,person,organizationalPerson,inetOrgPerson})`, `@Id Name dn`, các field `cn`, `sn`, `uid`, `mail`.
-7. Dùng `@Attribute(name=...)` khi tên Java khác tên LDAP; dùng `@Transient` cho field chỉ phục vụ UI.
-8. Viết read model cho `person` chỉ cần `cn/sn`, phân biệt nó với entity **đủ để tạo** `inetOrgPerson`.
-9. Thử cho một concrete class Java `extends` một base class chứa `cn/sn`. Khai báo `@Entry` trên concrete class; **integration test** để xác nhận mapper có đọc/ghi inherited fields không.
-10. Viết unit test kiểm tra `@Entry` metadata và chỉ có một `@Id` hợp lệ trong hierarchy.
+6. Create an `EmployeeEntry` with `@Entry(objectClasses={top,person,organizationalPerson,inetOrgPerson})`, `@Id Name dn`, and fields `cn`, `sn`, `uid`, `mail`.
+7. Use `@Attribute(name=...)` where Java names differ from LDAP names; use `@Transient` for UI-only fields.
+8. Write a read model for `person` needing only `cn/sn`, distinguishing it from an entity **complete enough to create** `inetOrgPerson`.
+9. Try having a concrete Java class `extends` a base class containing `cn/sn`. Declare `@Entry` on the concrete class; write an **integration test** to verify whether the mapper reads/writes inherited fields.
+10. Write unit tests checking `@Entry` metadata and ensuring only one valid `@Id` exists in the hierarchy.
 
-### Phần C — ODM operations
+### Part C — ODM Operations
 
-11. Dùng `LdapNameBuilder` tạo DN tương đối với `ContextSource.base`; không nối chuỗi input.
-12. Gọi `LdapTemplate.create()` tạo entry mới trên server test; đọc lại bằng `findByDn()` và `ldapsearch`.
-13. Thử tạo entry thiếu `sn` trong test cố ý; ghi nhận lỗi schema, xác nhận entry không được tạo.
-14. Thử query `find(..., EmployeeEntry.class)`, đối chiếu filter/objectClass/ACL và trường dữ liệu.
-15. Dùng `lookupContext()`/`modifyAttributes()` cập nhật riêng `description` rồi xác minh `objectClass`, `uid`, `cn`, `sn` vẫn giữ nguyên.
-16. Thử một read model thiếu field rồi đánh giá rủi ro nếu dùng `update()`. Không chạy thử nghiệm nguy hiểm trên entry thật.
+11. Use `LdapNameBuilder` to construct a DN relative to `ContextSource.base`; never concatenate input strings.
+12. Call `LdapTemplate.create()` to add a new entry on the test server; read it back via `findByDn()` and `ldapsearch`.
+13. Deliberately try creating an entry missing `sn` in a test; record the schema error and confirm no entry was created.
+14. Test `find(..., EmployeeEntry.class)` and cross-check filters/objectClass/ACLs and returned fields.
+15. Use `lookupContext()`/`modifyAttributes()` to update only `description`, then verify `objectClass`, `uid`, `cn`, and `sn` stay unchanged.
+16. Evaluate a read model missing fields and assess the risk if passed to `update()`. Do not run destructive experiments on real entries.
 
-### Phần D — Kế thừa Java và auxiliary schema
+### Part D — Java Inheritance and Auxiliary Schemas
 
-17. So sánh việc query class cha và query subclass, ghi nhận Spring LDAP thực sự instantiate loại Java nào.
-18. Giải thích vì sao `@Entry` trên superclass không đủ để khẳng định subclass tự mang metadata.
-19. Thiết kế custom auxiliary class **trên giấy** gồm một field tùy biến; chỉ provision và thử trên server được quản trị cho phép.
-20. Mô tả tại sao không thể tự động đổi hai structural class không tương thích bằng `update()`.
-21. Thiết kế DTO chung cho màn hình danh bạ và một dispatcher theo allowlist objectClass cho chi tiết nâng cao, không dùng class name đến từ input.
+17. Compare querying the parent class vs. querying the subclass, noting which Java type Spring LDAP actually instantiates.
+18. Explain why `@Entry` on a superclass is insufficient to assume a subclass automatically carries the metadata.
+19. Design a custom auxiliary class **on paper** with one custom field; only provision and test on a server where admins permit it.
+20. Describe why two incompatible structural classes cannot be swapped automatically via `update()`.
+21. Design a common DTO for the directory screen and an `objectClass`-allowlist dispatcher for advanced details, never accepting class names from input.
 
-### Phần E — An toàn và kiểm thử
+### Part E — Safety and Testing
 
-22. Dùng account reader và writer có ACL tối thiểu. Xác nhận reader không có quyền Add/Modify và writer không sửa được ngoài nhánh được cấp.
-23. Kiểm tra TLS, truststore và hostname verification; kết nối lỗi certificate phải thất bại.
-24. Khi `create()` hoặc `update()` timeout, đối soát bằng DN và identity phù hợp, không retry mù hoặc ghi đè entry khác.
-25. Hoàn thành các tình huống trong ma trận `ODM-OC-01` đến `ODM-OC-28` tương ứng với môi trường được phép.
+22. Use least-privilege reader and writer accounts. Confirm the reader lacks Add/Modify rights and the writer cannot edit outside its granted branch.
+23. Verify TLS, truststore, and hostname verification; connections with invalid certificates must fail.
+24. When `create()` or `update()` times out, reconcile using DN and appropriate identity rather than blindly retrying or overwriting another entry.
+25. Complete the applicable cases in matrix `ODM-OC-01` through `ODM-OC-28` in an authorized environment.
 
-### Tiêu chí nghiệm thu
+### Acceptance Criteria
 
-| Tiêu chí | Bằng chứng |
+| Criterion | Evidence |
 | --- | --- |
-| **Phân biệt inheritance** | Mô tả đúng LDAP SUP và Java extends không phải một quan hệ |
-| **Metadata đúng** | Concrete `@Entry` khai báo class cần thiết khi tạo/ghi |
-| **Schema hợp lệ** | Có MUST, MAY, RDN và auxiliary class (nếu dùng) đúng server |
-| **ODM đúng** | `findByDn/find/create/update` theo target class và DN |
-| **Giữ dữ liệu** | Update một field không làm mất attribute/objectClass khác |
-| **Không tự polymorphic** | Không giả định `find(Base.class)` tạo subclass |
-| **Bảo mật** | Authorization ứng dụng + LDAP ACL + TLS đều được kiểm tra |
-| **Kiểm thử** | Unit test annotation và integration test LDAP version thật |
-| **Không làm hỏng dữ liệu** | Chỉ dùng fixture test, xử lý conflict và timeout rõ |
+| **Distinguish inheritance** | Accurately explains that LDAP SUP and Java extends are not the same relationship |
+| **Valid metadata** | Concrete `@Entry` declares classes needed for creation/writes |
+| **Schema compliance** | MUST, MAY, RDN, and auxiliary classes (if used) match server |
+| **Proper ODM** | `findByDn/find/create/update` align with target class and DN |
+| **Data preservation** | Updating one field does not lose other attributes or objectClasses |
+| **No false polymorphism** | Does not assume `find(Base.class)` instantiates subclasses |
+| **Security** | Application authorization + LDAP ACLs + TLS are all verified |
+| **Testing** | Annotation unit tests and real-version LDAP integration tests |
+| **No data corruption** | Uses test fixtures only; handles conflicts and timeouts explicitly |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**1. `inetOrgPerson` kế thừa `person` trong LDAP có đồng nghĩa `class InetOrgPerson extends Person` ở Java không?**
+**1. Does `inetOrgPerson` inheriting from `person` in LDAP mean `class InetOrgPerson extends Person` in Java?**
 
-Không. Đây là hai cơ chế khác nhau. LDAP `SUP` xác định schema/attribute; Java `extends` xác định quan hệ class trong source code.
+No. These are two separate mechanisms. LDAP `SUP` defines schema/attributes; Java `extends` defines class relationships in source code.
 
-**2. Vì sao `@Entry(objectClasses={"top","person"})` đôi khi đọc được entry thực tế có thêm `inetOrgPerson`?**
+**2. Why can `@Entry(objectClasses={"top","person"})` sometimes read an entry that also has `inetOrgPerson`?**
 
-Vì entry con chứa các object class tổ tiên. Spring LDAP hướng dẫn có thể dùng phép chiếu `person/top` khi chỉ quản lý thuộc tính thuộc lớp đó. Không suy ra mapping ấy đủ để tạo `inetOrgPerson`.
+Because child entries contain ancestor object classes. Spring LDAP documents that a `person/top` projection works when managing only attributes belonging to those classes. Do not infer that this mapping suffices to create an `inetOrgPerson`.
 
-**3. Khi `create()` một entity ODM, Spring LDAP có tự bổ sung các class con không khai báo không?**
+**3. When calling `create()` on an ODM entity, does Spring LDAP automatically add undeclared child classes?**
 
-Không nên trông đợi. Tài liệu nêu khi tạo entry mới, **chỉ các object class được khai báo trong `@Entry` được dùng**.
+Do not expect that. Documentation states that when creating a new entry, **only the object classes declared in `@Entry` are used**.
 
-**4. `person` có các attribute MUST nào trong schema chuẩn thường gặp?**
+**4. What are `person`'s MUST attributes in standard schemas?**
 
-`cn` và `sn`. `inetOrgPerson` kế thừa những yêu cầu đó.
+`cn` and `sn`. `inetOrgPerson` inherits those requirements.
 
-**5. `@Entry` của Spring LDAP có `@Inherited` theo Java reflection chuẩn không?**
+**5. Does Spring LDAP's `@Entry` carry `@Inherited` under standard Java reflection?**
 
-Không. Không nên để một subclass không có metadata riêng rồi trông đợi annotation trên superclass tự được kế thừa; cần kiểm tra cách ODM xử lý class hierarchy.
+No. Do not leave a subclass without its own metadata expecting superclass annotations to be inherited automatically; verify how ODM handles class hierarchies.
 
-**6. Query `find(..., BasePersonEntry.class)` có tự tạo `EmployeeSubclass` nếu LDAP entry chứa `inetOrgPerson` không?**
+**6. Does `find(..., BasePersonEntry.class)` automatically instantiate `EmployeeSubclass` if the LDAP entry has `inetOrgPerson`?**
 
-Không được giả định. Target class do code chỉ định; nếu cần polymorphic DTO, thiết kế mapper/dispatcher tường minh và kiểm thử.
+Never assume so. The target class is specified by code; if polymorphic DTOs are needed, design and test an explicit mapper/dispatcher.
 
-**7. Tại sao chỉ sửa `description` lại không nên dùng một entity ODM ánh xạ thiếu các field khác để gọi `update()`?**
+**7. When editing only `description`, why should you avoid calling `update()` on an ODM entity missing other fields?**
 
-Vì snapshot/mapping có thể không bao gồm những attribute đang tồn tại; cần kiểm chứng behavior để tránh thay đổi không liên quan. Với partial update, `lookupContext()` và Modify chỉ field được yêu cầu thường rõ hơn.
+Because the snapshot/mapping may omit existing attributes; behavior must be verified to avoid unintended changes. For partial updates, `lookupContext()` and modifying only the requested field is usually clearer.
 
-**8. Thêm auxiliary class có giống đổi structural object class không?**
+**8. Is adding an auxiliary class the same as changing a structural object class?**
 
-Không. Auxiliary class bổ sung thuộc tính theo schema khi được cho phép; thay structural class có thể bị server cấm và yêu cầu migration riêng.
+No. An auxiliary class adds schema-permitted attributes; changing a structural class may be forbidden by the server and require a dedicated migration.
 
-**9. Vì sao không lấy `objectClass[0]` làm loại người dùng?**
+**9. Why not read `objectClass[0]` as the user type?**
 
-Vì `objectClass` là attribute đa trị không bảo đảm thứ tự ưu tiên. Cần kiểm tra tập giá trị và quy tắc chọn loại cụ thể nhất.
+Because `objectClass` is a multi-valued attribute with no guaranteed priority order. Check the set of values and apply rules picking the most specific type.
 
-**10. Một field Java nằm ở superclass thì ODM chắc chắn sẽ lưu nó khi ghi subclass không?**
+**10. If a Java field sits in a superclass, will ODM definitely persist it when writing a subclass?**
 
-Không nên kết luận nếu chưa test Spring LDAP version/mapper đang dùng. Khi dùng inheritance Java, phải xác minh các field inherited, annotation và `@Id` cả hai chiều.
+Do not conclude this without testing your Spring LDAP version/mapper. When using Java inheritance, verify inherited fields, annotations, and `@Id` in both directions.
 
-**11. `@Attribute(readonly=true)` có thay quyền LDAP ACL không?**
+**11. Does `@Attribute(readonly=true)` replace LDAP ACL permissions?**
 
-Không. Nó giới hạn persistence qua ODM mapping; LDAP server vẫn quyết định các thao tác theo schema và ACL.
+No. It limits persistence through ODM mapping; the LDAP server still governs operations by schema and ACLs.
 
-**12. Vì sao `@Id` phải là `Name` chứ không chỉ `String uid`?**
+**12. Why must `@Id` be a `Name` rather than just `String uid`?**
 
-Vì entry được định danh bằng DN, gồm RDN và các thành phần cha. UID riêng lẻ có thể trùng ở các nhánh khác nhau.
+Because an entry is identified by its DN, consisting of the RDN and parent components. A standalone UID can repeat across different branches.
 
-**13. Khi server từ chối `objectClassModsProhibited`, nên sửa bằng cách xóa rồi tạo entry mới tự động không?**
+**13. When the server rejects `objectClassModsProhibited`, should you fix it by automatically deleting and recreating the entry?**
 
-Không. Xóa–tạo lại có thể làm mất metadata, ACL, tham chiếu nhóm và identity. Cần chiến lược migration được kiểm soát.
+No. Delete-and-recreate can lose metadata, ACLs, group references, and identity. A controlled migration strategy is required.
 
-**14. Nếu `mail` null trong entity Java, có chắc entry không có mail không?**
+**14. If `mail` is `null` in the Java entity, is it certain the entry has no mail?**
 
-Không. Có thể do projection, ACL, schema, converter hoặc target mapping không có field phù hợp. Đối chiếu LDAP server và query trước khi kết luận.
+No. It could be due to projection, ACLs, schema, converters, or a target mapping missing the field. Check the LDAP server and query before concluding.
 
-**15. Một unit test kiểm tra `@Entry` có đủ chứng minh `create()` thành công không?**
+**15. Is a unit test checking `@Entry` enough to prove `create()` will succeed?**
 
-Không. Server còn kiểm tra DN/parent, schema, MUST/MAY, ACL, syntax và kết nối; cần integration test.
+No. The server also checks DN/parent, schema, MUST/MAY, ACLs, syntax, and connection; integration tests are required.
 
-## Tổng kết
+## Summary
 
-**Xử lý object class khi domain type có kế thừa** là bài toán phân biệt đúng ba tầng: LDAP schema với `SUP/MUST/MAY`, Java inheritance với `extends`, và Spring LDAP ODM metadata với `@Entry`, `@Id`, `@Attribute`. Một entity `inetOrgPerson` không cần có superclass Java tương ứng, nhưng phải thỏa những thuộc tính bắt buộc của `person` và khai báo object class cần thiết khi tạo/ghi.
+**Handling object classes when domain types use inheritance** comes down to separating three layers properly: LDAP schema with `SUP/MUST/MAY`, Java inheritance with `extends`, and Spring LDAP ODM metadata with `@Entry`, `@Id`, and `@Attribute`. An `inetOrgPerson` entity does not need a corresponding Java superclass, yet it must satisfy `person`'s required attributes and declare needed object classes when creating/writing.
 
-**Quy tắc quan trọng nhất:** Với ODM concrete entity, khai báo `@Entry(objectClasses=...)` một cách tường minh theo schema thực; khi `create()`, không mong Spring LDAP tự thêm object class con chưa khai báo. Nếu dùng Java inheritance, xác minh mapping field của lớp cha/con và metadata bằng integration test đúng phiên bản, không tự coi `find(Base.class)` là polymorphic query.
+**The most important rule:** On a concrete ODM entity, declare `@Entry(objectClasses=...)` explicitly according to the real schema; on `create()`, never expect Spring LDAP to auto-add undeclared child object classes. If using Java inheritance, verify parent/child field mapping and metadata with version-accurate integration tests, and never treat `find(Base.class)` as a polymorphic query.
 
-Khi chỉ đọc một phần, dùng read model/DTO phù hợp. Khi ghi, kiểm soát full mapping và dùng Modify tường minh cho partial update. Mọi thao tác vẫn phải tuân thủ **LDAP schema, DN, authorization của ứng dụng, ACL server, TLS, timeout, xử lý cạnh tranh và test dữ liệu thật**.
+When reading only a subset, use an appropriate read model/DTO. When writing, enforce full mappings and use explicit Modify for partial updates. All operations must still respect **LDAP schema, DNs, application authorization, server ACLs, TLS, timeouts, concurrency handling, and real-data testing**.
 
-### Tài liệu tham khảo
+### References
 
-- **Spring LDAP Reference — Object-Directory Mapping (ODM)**, annotation, objectClass và `LdapTemplate.find/create/update/delete`: https://docs.spring.io/spring-ldap/reference/odm.html.
+- **Spring LDAP Reference — Object-Directory Mapping (ODM)**, annotations, objectClass, and `LdapTemplate.find/create/update/delete`: https://docs.spring.io/spring-ldap/reference/odm.html.
 - **Spring LDAP Javadoc — @Entry**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Entry.html.
 - **Spring LDAP Javadoc — @Id**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/annotations/Id.html.
 - **Spring LDAP Javadoc — ObjectDirectoryMapper**: https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/odm/core/ObjectDirectoryMapper.html.
 - **Spring LDAP Reference — DirContextAdapter**: https://docs.spring.io/spring-ldap/reference/dirobjectfactory.html.
 - **Spring LDAP Reference — LDAP Query Builder**: https://docs.spring.io/spring-ldap/reference/query-builder-advanced.html.
-- **RFC 4512 — LDAP: Directory Information Models**, structural/auxiliary object classes và schema: https://www.rfc-editor.org/rfc/rfc4512.
-- **RFC 4519 — LDAP: Schema for User Applications**, `person` và `organizationalPerson`: https://www.rfc-editor.org/rfc/rfc4519.
+- **RFC 4512 — LDAP: Directory Information Models**, structural/auxiliary object classes and schema: https://www.rfc-editor.org/rfc/rfc4512.
+- **RFC 4519 — LDAP: Schema for User Applications**, `person` and `organizationalPerson`: https://www.rfc-editor.org/rfc/rfc4519.
 - **RFC 2798 — Definition of the inetOrgPerson LDAP Object Class**: https://www.rfc-editor.org/rfc/rfc2798.
-- **RFC 4511 — LDAP: The Protocol**, Add, Modify và result codes: https://www.rfc-editor.org/rfc/rfc4511.
+- **RFC 4511 — LDAP: The Protocol**, Add, Modify, and result codes: https://www.rfc-editor.org/rfc/rfc4511.
 - **RFC 4514 — String Representation of Distinguished Names**: https://www.rfc-editor.org/rfc/rfc4514.
 - **RFC 4515 — String Representation of Search Filters**: https://www.rfc-editor.org/rfc/rfc4515.

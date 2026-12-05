@@ -1,70 +1,70 @@
-# Phân tích kết quả sai do nguồn dữ liệu, chia đoạn, mô hình hoặc bộ lọc
+# Analyzing Bad Results Caused by Data Sources, Chunking, Models, or Filters
 
-Khi một câu hỏi trả về tài liệu sai, thiếu tài liệu đúng hoặc không có kết quả, nguyên nhân thường nằm ở một trong nhiều tầng của retrieval pipeline. Tài liệu nguồn có thể chưa được ingest hoặc đã lỗi thời; parser có thể làm mất nội dung; chunking có thể tách rời điều kiện khỏi câu trả lời; embedding model có thể biểu diễn kém thuật ngữ chuyên ngành; metadata filter có thể loại nhầm tài liệu; hoặc approximate nearest neighbor index có thể bỏ lỡ ứng viên phù hợp.
+When a question returns wrong documents, misses the right document, or yields zero results, the cause usually lies in one of several layers of the retrieval pipeline. The source document may not have been ingested or may be outdated; the parser may have dropped content; chunking may have separated conditions from the answer; the embedding model may represent domain terminology poorly; a metadata filter may have excluded valid documents; or an approximate nearest neighbor index may have missed relevant candidates.
 
-Nếu thay nhiều cấu hình cùng lúc, nhóm phát triển khó biết thay đổi nào đã sửa lỗi. Cách xử lý đáng tin cậy là bắt đầu từ một truy vấn có kết quả sai đã được xác nhận, lần theo từng tầng bằng dữ liệu và phép kiểm tra độc lập, rồi thay đổi một biến trong mỗi thử nghiệm. Với Spring AI, `EmbeddingModel` và `VectorStore` cung cấp các abstraction chính; ứng dụng cần bổ sung khả năng truy vết nguồn, chunk, model, filter và cấu hình index để giải thích vì sao một kết quả được trả về hoặc bị bỏ sót.
+If multiple settings change at once, the development team cannot tell which change fixed the issue. A reliable approach starts from a confirmed failing query, traces each layer using data and independent checks, and changes one variable per experiment. With Spring AI, `EmbeddingModel` and `VectorStore` provide the core abstractions; the application must add traceability across sources, chunks, models, filters, and index configurations to explain why a result was returned or omitted.
 
-Bài này đưa ra quy trình chẩn đoán có bằng chứng, giúp phân biệt lỗi nguồn dữ liệu, lỗi parse/chunking, lỗi embedding model, lỗi filter và lỗi index/ranking. Mục tiêu là sửa đúng nguyên nhân và xác nhận kết quả bằng một truy vấn tái lập được.
+This lesson presents an evidence-based diagnostic workflow to distinguish data source errors, parse/chunking errors, embedding model errors, filter errors, and index/ranking errors. The goal is to fix the true root cause and verify the outcome with a reproducible query.
 
-## 1. Xác định chính xác lỗi retrieval
+## 1. Defining the retrieval failure precisely
 
-Trước khi điều tra, cần mô tả lỗi bằng một trường hợp cụ thể. Câu “search không tốt” chưa đủ để chẩn đoán. Hãy ghi lại:
+Before investigating, describe the failure with a concrete case. Saying “search is bad” is insufficient for diagnosis. Record:
 
-- Query nguyên văn mà hệ thống nhận được.
-- Người dùng, tenant, quyền truy cập và thời điểm truy vấn (dùng định danh đã được bảo vệ phù hợp).
-- Bộ lọc metadata, `topK`, similarity threshold và các tham số retrieval.
-- Corpus snapshot hoặc generation đang được truy vấn.
-- Embedding model ID/revision dùng cho document và query.
-- Danh sách document/chunk trả về theo thứ hạng.
-- Tài liệu hoặc bằng chứng mà chuyên gia xác nhận lẽ ra phải xuất hiện.
-- Kỳ vọng cụ thể: thiếu tài liệu đúng, trả tài liệu sai, sai phiên bản, sai tenant hay thứ hạng không phù hợp.
+- The verbatim query received by the system.
+- User, tenant, access permissions, and query timestamp (using appropriately protected identifiers).
+- Metadata filters, `topK`, similarity threshold, and retrieval parameters.
+- The corpus snapshot or generation being queried.
+- Embedding model ID/revision used for documents and queries.
+- Ranked list of returned documents/chunks.
+- Documents or evidence that domain experts confirm should have appeared.
+- Specific expectation: missing right document, wrong document returned, wrong version, wrong tenant, or poor ranking.
 
-Phân loại biểu hiện trước khi tìm nguyên nhân:
+Classify the symptom before hunting for root causes:
 
-| Biểu hiện | Câu hỏi chẩn đoán đầu tiên |
+| Symptom | First diagnostic question |
 |---|---|
-| Không có kết quả | Corpus có tài liệu phù hợp không? Filter hoặc threshold có loại hết kết quả không? |
-| Có kết quả nhưng thiếu tài liệu đúng | Tài liệu đã được ingest và chunk đúng chưa? Model/index có tìm được nó không? |
-| Tài liệu đúng có trong topK nhưng xếp quá thấp | Ranking/model/chunk context có vấn đề không? |
-| Tài liệu cũ được ưu tiên | Nguồn, version, status hoặc effective date có được cập nhật không? |
-| Tài liệu của tenant khác xuất hiện | Filter và authorization boundary có bị thiếu hoặc áp dụng sai không? |
-| Câu trả lời RAG sai dù retrieval có vẻ đúng | Context có đủ, thứ tự và nội dung chunk có bị cắt hoặc mâu thuẫn không? |
+| No results | Does the corpus contain eligible documents? Did filters or threshold drop everything? |
+| Results returned but right document missing | Was the document ingested and chunked properly? Did the model/index retrieve it? |
+| Right document is in `topK` but ranked too low | Is there an issue with ranking, model, or chunk context? |
+| Outdated document prioritized | Were source, version, status, or effective date updated properly? |
+| Another tenant's document appears | Is a filter or authorization boundary missing or misapplied? |
+| RAG answer is wrong despite good retrieval | Is context complete, or were chunks truncated, disordered, or contradictory? |
 
-Phân biệt retrieval error với generation error. Nếu tài liệu đúng đã được trả về đầy đủ nhưng mô hình sinh bỏ qua hoặc diễn giải sai, cần điều tra bước prompt/context/generation. Bài này tập trung vào phần tìm và xếp hạng tài liệu trước khi chúng được đưa vào context.
+Distinguish retrieval errors from generation errors. If all right documents were returned properly yet the generative model ignored or misinterpreted them, investigate prompts, context assembly, and generation. This lesson focuses on finding and ranking documents before they enter the context.
 
-## 2. Mô hình hóa pipeline để khoanh vùng
+## 2. Modeling the pipeline to isolate layers
 
-Một luồng retrieval điển hình có thể chia thành các tầng:
+A typical retrieval flow can be broken into layers:
 
 ```mermaid
 flowchart TD
-    A["Nguồn tài liệu"] --> B["Đọc, parse, OCR và chuẩn hóa"]
-    B --> C["Chunking và gắn metadata"]
-    C --> D["EmbeddingModel tạo document vectors"]
-    D --> E["VectorStore và vector index"]
-    Q["Query người dùng"] --> Q1["Chuẩn hóa / query rewrite nếu có"]
-    Q1 --> Q2["EmbeddingModel tạo query vector"]
+    A["Document source"] --> B["Read, parse, OCR, and normalize"]
+    B --> C["Chunking and metadata attachment"]
+    C --> D["EmbeddingModel generates document vectors"]
+    D --> E["VectorStore and vector index"]
+    Q["User query"] --> Q1["Normalization / query rewrite if any"]
+    Q1 --> Q2["EmbeddingModel generates query vector"]
     Q2 --> F["Search + metadata filter"]
     E --> F
     F --> G["Ranking / reranking / post-processing"]
-    G --> H["Context cho RAG"]
+    G --> H["Context for RAG"]
 ```
 
-Lỗi ở một tầng có thể tạo ra triệu chứng giống tầng khác. Ví dụ, không tìm thấy tài liệu có thể do tài liệu chưa được ingest, do filter sai, do threshold quá cao hoặc do model không xếp tài liệu đó vào topK. Vì vậy, hãy kiểm tra từ dữ liệu nguồn tiến dần tới kết quả search; không bắt đầu bằng cách đổi model ngay.
+A defect in one layer can mimic symptoms of another. For instance, failing to find a document might stem from failed ingestion, a broken filter, an overly high threshold, or a model failing to rank it into `topK`. Therefore, inspect from the data source forward toward search results rather than immediately swapping models.
 
-Một nguyên tắc hữu ích là phân biệt hai câu hỏi:
+A helpful rule separates two questions:
 
-1. **Tài liệu có tồn tại trong tập dữ liệu mà request được phép tìm không?** Đây là câu hỏi về nguồn, ingest, version và quyền.
-2. **Nếu tồn tại và được phép tìm, retrieval có đưa nó vào candidate set và xếp hạng đủ cao không?** Đây là câu hỏi về chunk, embedding, filter, index và ranking.
+1. **Does the document exist within the dataset this request is permitted to search?** This checks source, ingestion, version, and permissions.
+2. **If it exists and is permitted, does retrieval include it in the candidate set and rank it high enough?** This checks chunking, embeddings, filters, index, and ranking.
 
-## 3. Thu thập bằng chứng trước khi thay cấu hình
+## 3. Gathering evidence before changing configurations
 
-Mỗi lần điều tra nên có một diagnostic record. Ví dụ:
+Every investigation should produce a diagnostic record. Example:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative value |
 |---|---|
 | `queryId` | `q-credential-rotation-01` |
-| Query | “Dịch vụ không kết nối database sau khi đổi mật khẩu, cần làm gì?” |
+| Query | “Service cannot connect to database after password change, what should be done?” |
 | Corpus generation | `knowledge-v12` |
 | Model | `embedding-model-a@revision-3` |
 | Chunking config | `chunk-v4` |
@@ -74,236 +74,236 @@ Mỗi lần điều tra nên có một diagnostic record. Ví dụ:
 | Expected document | `doc-credential-rotation` |
 | Observed result | `doc-postgresql-installation`, `doc-connection-pool` |
 
-Các giá trị chỉ minh họa. Khi ghi query và metadata thật, cần tuân thủ chính sách bảo vệ dữ liệu; có thể lưu query đã giả danh hóa hoặc dùng `queryId` để tham chiếu tới dữ liệu được bảo vệ.
+Values are illustrative only. When recording real queries and metadata, follow data protection policies; store pseudonymized queries or use `queryId` references to protected records.
 
-Giữ nguyên cấu hình và corpus snapshot ban đầu để tạo baseline. Mỗi lần thử chỉ thay một yếu tố, ví dụ bỏ threshold trong một lần chạy chẩn đoán, rồi bật lại và thử thay `topK` trong một lần khác. Không đồng thời đổi chunk size, model, filter và index vì sẽ mất khả năng quy kết nguyên nhân.
+Hold the original configuration and corpus snapshot steady to establish a baseline. Change only one factor per test run—for example, remove the threshold in one diagnostic run, then re-enable it and test a different `topK` in another. Never alter chunk size, model, filters, and index simultaneously, as you will lose causal attribution.
 
-## 4. Kiểm tra nguồn dữ liệu trước tiên
+## 4. Checking the data source first
 
-Nếu tài liệu đúng không có trong kết quả, hãy xác minh nó có trong corpus trước khi điều tra embedding.
+If the right document is absent from results, verify it exists in the corpus before investigating embeddings.
 
-### 4.1. Xác minh tài liệu đã được ingest
+### 4.1. Verifying the document was ingested
 
-Kiểm tra bằng ID nguồn hoặc ID document ổn định:
+Check using the stable source ID or document ID:
 
-- Nguồn có được phát hiện bởi ingestion job không?
-- Job có hoàn tất hay đang ở `PENDING`, `FAILED` hoặc `DEAD_LETTER`?
-- Document có được ghi vào đúng vector store, schema, collection và generation không?
-- Bản ghi có bị xóa, archive hoặc đánh dấu inactive không?
-- Ingestion có ghi vào tenant hoặc namespace khác với nơi query đang tìm không?
+- Was the source discovered by the ingestion job?
+- Did the job complete, or is it `PENDING`, `FAILED`, or `DEAD_LETTER`?
+- Was the document written to the right vector store, schema, collection, and generation?
+- Was the record deleted, archived, or marked inactive?
+- Did ingestion write into a different tenant or namespace than the query searches?
 
-Đừng chỉ dựa vào log “ingestion completed” ở cấp job. Cần xác nhận bản ghi hoặc chunk thực sự tồn tại trong backend và thuộc đúng generation.
+Do not rely solely on job-level “ingestion completed” logs. Confirm that the record or chunks actually exist in the backend under the active generation.
 
-### 4.2. Kiểm tra phiên bản và độ mới
+### 4.2. Checking version and freshness
 
-Một nguồn có thể tồn tại nhưng vector store vẫn giữ nội dung cũ. Đối chiếu:
+A source may exist while the vector store still holds stale content. Cross-check:
 
-- `sourceVersion` hoặc revision từ hệ thống nguồn.
-- `documentVersion`/`chunkVersion` được lưu cùng record.
-- `contentHash` hoặc fingerprint của text đã embed.
-- `ingestedAt`, `publishedAt`, `effectiveFrom` và `effectiveTo` nếu nghiệp vụ có thời hạn.
-- Trạng thái xóa hoặc thu hồi của nguồn.
+- `sourceVersion` or revision from the origin system.
+- `documentVersion`/`chunkVersion` stored alongside the record.
+- `contentHash` or fingerprint of the embedded text.
+- `ingestedAt`, `publishedAt`, `effectiveFrom`, and `effectiveTo` when business data is time-bounded.
+- Deletion or deprecation status of the source.
 
-Ví dụ, tài liệu hướng dẫn phiên bản 3.2 đã thay bằng 3.3. Nếu cả hai cùng được index và query không lọc version, kết quả cũ có thể đứng trên kết quả mới. Đây là lỗi quản lý dữ liệu hoặc filter, không nhất thiết là lỗi embedding model.
+For example, guide version 3.2 was replaced by 3.3. If both are indexed and the query does not filter versions, the older version may outrank the newer one. That is a data lifecycle or filter issue, not necessarily an embedding model defect.
 
-### 4.3. Kiểm tra nội dung trích xuất
+### 4.3. Checking extracted content
 
-Đọc text sau parser/OCR, không chỉ mở file nguồn. Parser có thể:
+Inspect the text produced after parsing/OCR, not just the raw source file. Parsers can:
 
-- Bỏ mất nội dung trong bảng, header/footer hoặc hình ảnh.
-- Đảo thứ tự cột và dòng.
-- Ghép các đoạn không liên quan.
-- Làm mất dấu tiếng Việt hoặc ký tự đặc biệt.
-- Cắt code block, số hiệu phiên bản hoặc mã lỗi.
-- Đưa watermark, số trang hoặc navigation text vào nội dung.
+- Drop content inside tables, headers/footers, or images.
+- Scramble column and row order.
+- Merge unrelated paragraphs.
+- Strip Vietnamese diacritics or special characters.
+- Truncate code blocks, version numbers, or error codes.
+- Inject watermarks, page numbers, or navigation text into body content.
 
-Nếu câu trả lời không xuất hiện trong extracted text, embedding model không thể tìm thấy bằng chứng đã bị mất trước đó. Sửa parser hoặc nguồn rồi ingest lại phần bị ảnh hưởng.
+If the answer is missing from extracted text, the embedding model cannot find evidence already lost upstream. Fix the parser or source and re-ingest the affected records.
 
-## 5. Kiểm tra chất lượng parse và chuẩn hóa
+## 5. Inspecting parse and normalization quality
 
-Tạo một bản kiểm tra gồm ba phiên bản:
+Create a three-way comparison sample:
 
-1. Nội dung nguồn (file hoặc record ban đầu).
-2. Text sau parse/OCR.
-3. Text cuối cùng được đưa vào chunker/embedding.
+1. Source content (original file or record).
+2. Text after parse/OCR.
+3. Final text sent to the chunker/embedding model.
 
-So sánh chúng để tìm nội dung bị mất, lặp hoặc biến dạng. Có thể kiểm tra hash, số ký tự, số trang, số bảng, số heading và các marker quan trọng như mã lỗi hoặc version.
+Compare them to detect dropped, duplicated, or distorted content. Check hashes, character counts, page counts, table counts, heading counts, and key markers like error codes or versions.
 
-Ví dụ một bảng nguồn:
+Example source table:
 
-| Phiên bản | Trạng thái | Ngày hiệu lực |
+| Version | Status | Effective date |
 |---|---|---|
 | 3.2 | Archived | 2025-01-01 |
 | 3.3 | Published | 2025-09-01 |
 
-Nếu parser chỉ trích xuất “3.2 3.3 Archived Published” mà không giữ quan hệ cột/dòng, chunk có thể không còn biểu diễn được phiên bản nào đang hiệu lực. Cần chuyển bảng thành văn bản có cấu trúc rõ ràng trước khi chunk.
+If the parser extracts only “3.2 3.3 Archived Published” without preserving row/column relationships, the resulting chunk can no longer indicate which version is active. Convert tables into clearly structured text before chunking.
 
-Chuẩn hóa cũng cần thận trọng. Xóa toàn bộ dấu câu có thể làm hỏng code, version hoặc mã lỗi; chuyển tất cả về chữ thường có thể không phù hợp với identifier phân biệt hoa/thường. Chỉ chuẩn hóa theo quy tắc đã kiểm thử cho loại dữ liệu đó.
+Normalization also demands care. Stripping all punctuation can break code, versions, or error codes; lowercasing everything can break case-sensitive identifiers. Apply only normalization rules tested for that data type.
 
-## 6. Kiểm tra metadata của tài liệu
+## 6. Inspecting document metadata
 
-Metadata thường quyết định tài liệu có nằm trong phạm vi tìm kiếm hay không. Với mỗi tài liệu kỳ vọng, kiểm tra các trường:
+Metadata often dictates whether a document falls within search scope. For each expected document, verify:
 
 - `sourceId`, `documentId`, `chunkId`.
 - `tenantId`, `visibility`, `accessScope`.
 - `status`, `publishedAt`, `effectiveFrom`, `effectiveTo`.
 - `language`, `category`, `product`, `version`.
-- `generationId` hoặc index namespace.
+- `generationId` or index namespace.
 
-Đối chiếu metadata ở ba vị trí: nguồn có thẩm quyền, trạng thái ingestion và record thực tế trong vector store. Một lỗi mapping kiểu dữ liệu có thể khiến filter `status=PUBLISHED` không khớp nếu database lưu giá trị khác kiểu hoặc khác cách viết.
+Compare metadata in three places: the authoritative source, ingestion state, and the actual record in the vector store. A type-mapping mismatch can prevent `status=PUBLISHED` from matching if the database stored a different type or casing.
 
-Không sửa metadata phân quyền chỉ để làm query trả về kết quả. Quyền truy cập phải lấy từ nguồn có thẩm quyền và luôn được giữ đúng trong mọi thử nghiệm. Khi kiểm tra filter, chỉ dùng tài khoản và tenant được phép xem dữ liệu đó.
+Never alter authorization metadata just to make a query return results. Access permissions must come from the authoritative source and remain enforced across all tests. When testing filters, use only accounts and tenants permitted to view that data.
 
-## 7. Chẩn đoán lỗi chunking
+## 7. Diagnosing chunking errors
 
-Chunking quyết định đơn vị ngữ cảnh được embedding và trả về. Một chunk có thể chứa đúng từ khóa nhưng thiếu điều kiện làm thay đổi ý nghĩa.
+Chunking defines the unit of context embedded and returned. A chunk may contain the right keywords while missing a condition that reverses or alters its meaning.
 
-Ví dụ nguồn:
+Example source text:
 
 ```text
-Đối với PostgreSQL 16, dùng connection pool HikariCP.
-Sau khi thay đổi mật khẩu database, cập nhật secret và tạo lại connection pool.
-Không áp dụng bước tạo lại pool nếu ứng dụng dùng cơ chế refresh credential động.
+For PostgreSQL 16, use the HikariCP connection pool.
+After changing the database password, update the secret and recreate the connection pool.
+Skip recreating the pool if the application uses dynamic credential refresh.
 ```
 
-Nếu chunker tách câu cuối khỏi hai câu đầu, hệ thống có thể trả hướng dẫn “tạo lại pool” mà không kèm ngoại lệ. Nếu chunk quá nhỏ, câu trả lời và điều kiện có thể nằm ở hai chunk khác nhau.
+If the chunker separates the last sentence from the first two, the system may return the instruction “recreate the pool” without its exception. If chunks are too small, the answer and its qualifying condition can land in two separate chunks.
 
-### 7.1. Kiểm tra ranh giới chunk
+### 7.1. Checking chunk boundaries
 
-Với mỗi query sai, xem các chunk liên quan và hỏi:
+For each failing query, inspect relevant chunks and ask:
 
-- Chunk có chứa đủ chủ ngữ, đối tượng và điều kiện không?
-- Heading hoặc section title có được giữ cùng nội dung không?
-- Bảng có bị chia giữa header và row không?
-- Code block có bị cắt giữa câu lệnh và phần giải thích không?
-- Các câu phủ định, ngoại lệ hoặc điều kiện áp dụng có bị tách khỏi hướng dẫn chính không?
-- Overlap có đủ để giữ ngữ cảnh qua ranh giới không?
+- Does the chunk contain complete subject, object, and conditions?
+- Are headings or section titles kept together with their body content?
+- Are tables split between headers and rows?
+- Are code blocks cut between statements and explanations?
+- Are negations, exceptions, or applicability conditions separated from the main procedure?
+- Is overlap sufficient to preserve context across boundaries?
 
-### 7.2. Kiểm tra kích thước và overlap
+### 7.2. Checking size and overlap
 
-Chunk quá nhỏ thường làm mất ngữ cảnh; chunk quá lớn có thể trộn nhiều chủ đề và làm giảm độ chính xác của vector. Overlap quá thấp có thể cắt đứt tham chiếu; overlap quá cao tạo nhiều chunk gần giống nhau và làm kết quả topK bị lặp.
+Chunks that are too small lose context; chunks that are too large blend multiple topics and dilute vector precision. Overlap that is too small severs references; overlap that is too high produces near-duplicate chunks that fill `topK` with repetition.
 
-Đừng thay chunk size theo cảm giác. Tạo một nhóm query đại diện, lưu chunk hiện tại, thử cấu hình mới trên cùng corpus snapshot và so sánh:
+Do not adjust chunk size by guesswork. Build a representative query group, preserve current chunks, test new settings on the exact same corpus snapshot, and compare:
 
-- Recall@k của tài liệu/chunk cần tìm.
-- Precision@k và tỷ lệ chunk trùng lặp.
-- Mức độ đầy đủ của ngữ cảnh được trả về.
-- Số token đưa vào context.
-- Latency và chi phí embedding/indexing.
+- Recall@k for target documents/chunks.
+- Precision@k and duplicate chunk rate.
+- Completeness of returned context.
+- Token count entering context.
+- Embedding/indexing latency and cost.
 
-### 7.3. Kiểm tra parent-child và mapping về tài liệu gốc
+### 7.3. Checking parent-child expansion and source mapping
 
-Một số hệ thống embed chunk nhỏ nhưng khi retrieval cần lấy thêm parent section hoặc các chunk lân cận. Nếu mapping `chunkId → parentDocumentId/sectionId` sai, hệ thống có thể trả nội dung không thuộc tài liệu gốc hoặc không lấy được ngữ cảnh bổ sung.
+Some systems embed small chunks while retrieving parent sections or neighboring chunks at query time. If the `chunkId → parentDocumentId/sectionId` mapping is broken, the system can return content from the wrong document or fail to fetch surrounding context.
 
-Kiểm tra ID, `chunkIndex`, section path, parent ID và document version. Đảm bảo chunk được lấy thêm thuộc cùng tài liệu, cùng version và cùng quyền truy cập.
+Verify IDs, `chunkIndex`, section paths, parent IDs, and document versions. Ensure expanded chunks belong to the exact same document, version, and access scope.
 
-## 8. Kiểm tra embedding model và không gian vector
+## 8. Checking the embedding model and vector space
 
-Nếu tài liệu đã parse và chunk đúng nhưng vẫn không xuất hiện trong candidate set, cần kiểm tra embedding.
+If documents are parsed and chunked cleanly yet still fail to appear in the candidate set, inspect embeddings.
 
-### 8.1. Model dùng cho document và query có tương thích không?
+### 8.1. Are document and query models compatible?
 
-Document vectors và query vectors phải được tạo trong không gian embedding tương thích. Kiểm tra:
+Document vectors and query vectors must be produced in compatible embedding spaces. Verify:
 
-- Provider, model ID và revision.
-- Dimension của vector.
-- Task type hoặc prefix dành cho document/query nếu model yêu cầu.
-- Quy tắc normalization và preprocessing.
-- Ngôn ngữ và giới hạn token.
-- Model có thay đổi trong lúc index mà không re-embed corpus không.
+- Provider, model ID, and revision.
+- Vector dimensions.
+- Task type or prefix for documents versus queries if required by the model.
+- Normalization and preprocessing rules.
+- Supported languages and token limits.
+- Whether the model changed while indexing without re-embedding the corpus.
 
-Dimension giống nhau không có nghĩa hai model tạo ra vector có thể so sánh trực tiếp. Nếu document được embed bằng model A nhưng query bằng model B, similarity score có thể không còn ý nghĩa.
+Matching dimensions does not mean two models produce directly comparable vectors. If documents were embedded with model A and queries with model B, similarity scores lose meaning.
 
-### 8.2. Kiểm tra model có hiểu ngôn ngữ và thuật ngữ không
+### 8.2. Checking language and terminology coverage
 
-Với corpus kỹ thuật, query có thể chứa tên API, class Java, mã lỗi, version, từ viết tắt hoặc thuật ngữ tiếng Anh trong câu tiếng Việt. Một model tổng quát có thể hiểu ý nghĩa câu nhưng không phân biệt chính xác identifier hoặc ký hiệu.
+In technical corpora, queries often contain API names, Java classes, error codes, versions, abbreviations, or English terms embedded in Vietnamese sentences. A general-purpose model may grasp overall sentence meaning while failing to distinguish exact identifiers or symbols.
 
-Tạo nhóm truy vấn kiểm tra riêng:
+Build dedicated test query slices:
 
-- Câu hỏi tiếng Việt về tài liệu tiếng Việt.
-- Câu hỏi tiếng Việt về tài liệu tiếng Anh.
-- Query pha trộn tiếng Việt và identifier.
-- Tên class, method, property và package chính xác.
-- Mã lỗi, version, model ID hoặc tên index.
-- Từ đồng nghĩa và cách diễn đạt của người dùng.
+- Vietnamese questions on Vietnamese docs.
+- Vietnamese questions on English docs.
+- Mixed Vietnamese and identifier queries.
+- Exact class, method, property, and package names.
+- Error codes, versions, model IDs, or index names.
+- Synonyms and user phrasing variants.
 
-Nếu model yếu ở identifier, có thể kết hợp keyword/full-text retrieval hoặc exact-match signal thay vì kỳ vọng semantic embedding xử lý tốt mọi loại chuỗi.
+If the model struggles with exact identifiers, combine keyword/full-text retrieval or exact-match signals rather than expecting semantic embeddings to handle every string type well.
 
-### 8.3. Kiểm tra truncation và input cuối cùng
+### 8.3. Checking truncation and final input
 
-Nếu chunk vượt giới hạn input của model, provider hoặc adapter có thể từ chối, cắt ngắn hoặc yêu cầu xử lý khác tùy implementation. Hãy ghi nhận số token đầu vào và xác minh nội dung thực tế đã được embed. Đừng chỉ xem text trước khi gọi model.
+If a chunk exceeds the model's input limit, the provider or adapter may reject, truncate, or handle it differently depending on the implementation. Log input token counts and verify the actual content embedded—do not inspect text only prior to calling the model.
 
-Kiểm tra prefix, title hoặc metadata có được ghép vào input không. Nếu query path và document path dùng template không tương thích, chất lượng có thể giảm dù cùng model ID.
+Check whether prefixes, titles, or metadata are prepended to inputs. If the query path and document path use incompatible formatting templates, quality can suffer even with the exact same model ID.
 
-## 9. Kiểm tra filter metadata độc lập với semantic search
+## 9. Testing metadata filters independently of semantic search
 
-Filter sai có thể loại bỏ tài liệu đúng trước khi kết quả được trả về. Để chẩn đoán, cần tách khả năng tìm kiếm nội dung khỏi điều kiện metadata, nhưng mọi thử nghiệm phải giữ nguyên authorization boundary.
+Broken filters can discard valid documents before results ever return. To diagnose, isolate content matching from metadata predicates while preserving authorization boundaries in every test.
 
-Với một query và một tài khoản được phép truy cập:
+Using an authorized account and query:
 
-1. Xác minh document kỳ vọng tồn tại trong đúng tenant/generation.
-2. Kiểm tra từng filter field và kiểu dữ liệu của nó.
-3. Đối chiếu biểu thức filter với metadata thực tế.
-4. Kiểm tra toán tử AND/OR, null, giá trị enum và ngày hiệu lực.
-5. Kiểm tra filter có được áp dụng ở tất cả query path, kể cả reranker/fallback không.
+1. Verify the expected document exists in the right tenant/generation.
+2. Inspect each filter field and its data type.
+3. Compare filter expressions against actual stored metadata.
+4. Check AND/OR operators, nulls, enum values, and effective dates.
+5. Verify filters are applied across every query path, including rerankers and fallbacks.
 
-Ví dụ lỗi thường gặp:
+Common failure examples:
 
-| Metadata thực tế | Filter mong muốn | Vấn đề có thể xảy ra |
+| Actual metadata | Intended filter | Potential issue |
 |---|---|---|
-| `status="PUBLISHED"` | `status = 'published'` | Khác chữ hoa/thường nếu so sánh phân biệt case |
-| `tenantId` lưu kiểu string | Filter truyền UUID hoặc kiểu khác | Không khớp kiểu dữ liệu |
-| `publishedAt` lưu timestamp | Filter so sánh chuỗi | So sánh sai hoặc adapter từ chối |
-| `isActive=false` | Filter kiểm tra field tồn tại | Bản ghi vẫn có thể được chọn |
-| `generationId=gen-12` | Query không giới hạn generation | Kết quả từ generation cũ xuất hiện |
+| `status="PUBLISHED"` | `status = 'published'` | Case mismatch under case-sensitive comparison |
+| `tenantId` stored as string | Filter passes UUID or other type | Data type mismatch |
+| `publishedAt` stored as timestamp | Filter compares as string | Wrong comparison or adapter rejection |
+| `isActive=false` | Filter checks only field existence | Inactive records still selected |
+| `generationId=gen-12` | Query omits generation filter | Results from stale generations leak in |
 
-Không tắt filter tenant hoặc ACL trong môi trường production để “thử xem có kết quả không”. Nếu cần kiểm tra dữ liệu không filter, thực hiện trong môi trường cô lập với corpus thử nghiệm và quyền được phê duyệt.
+Never disable tenant or ACL filters in production just to “see if results come back.” If unfiltered inspection is needed, perform it in an isolated environment with test data and approved permissions.
 
-## 10. Phân biệt filter lỗi với threshold quá cao
+## 10. Distinguishing filter errors from overly high thresholds
 
-`topK` và similarity threshold có thể tạo ra triệu chứng không có kết quả dù candidate tồn tại.
+`topK` and similarity thresholds can produce empty-result symptoms even when valid candidates exist.
 
-- `topK` nhỏ có thể khiến tài liệu đúng nằm ngoài danh sách trả về.
-- Threshold quá cao có thể loại tài liệu đúng có score thấp hơn ngưỡng.
-- Filter quá hẹp có thể loại toàn bộ candidate trước hoặc sau bước vector search, tùy backend.
+- Small `topK` can push the right document outside the returned slice.
+- Overly high threshold can discard a valid document whose score falls just below the cutoff.
+- Overly narrow filters can eliminate all candidates before or after vector search, depending on the backend.
 
-Thực hiện các phép thử có kiểm soát:
+Run controlled tests:
 
-1. Giữ filter và tăng `topK` để kiểm tra tài liệu đúng có nằm sâu hơn không.
-2. Giữ `topK`, tạm bỏ threshold trong môi trường chẩn đoán an toàn để xem candidate score/rank.
-3. Kiểm tra từng filter clause bằng dữ liệu thử nghiệm có kiểm soát.
-4. Khôi phục cấu hình chính sách và xác nhận kết quả cuối cùng vẫn tuân thủ quyền truy cập.
+1. Keep filters fixed and increase `topK` to see whether the right document sits deeper in the ranking.
+2. Keep `topK` fixed and temporarily disable the threshold in a safe diagnostic environment to inspect candidate scores/ranks.
+3. Test individual filter clauses against controlled test data.
+4. Restore policy configuration and confirm final outputs still honor access controls.
 
-Nếu tài liệu xuất hiện khi bỏ threshold nhưng không xuất hiện với threshold hiện tại, nguyên nhân có thể là ngưỡng được hiệu chỉnh không phù hợp. Nếu tài liệu không xuất hiện ngay cả khi tăng `topK` và threshold không giới hạn, tiếp tục điều tra corpus, model, filter hoặc index.
+If the document appears when the threshold is removed but disappears under the active threshold, the threshold is miscalibrated. If it still fails to appear even with higher `topK` and no threshold, continue investigating corpus, model, filters, or index.
 
-## 11. Kiểm tra approximate nearest neighbor index
+## 11. Checking the approximate nearest neighbor index
 
-Một vector index như HNSW hoặc IVFFlat có thể đánh đổi recall lấy latency. Nếu tài liệu đúng tồn tại và vector tương thích nhưng không xuất hiện trong kết quả ANN, cần xác định index có bỏ lỡ ứng viên hay không.
+A vector index like HNSW or IVFFlat trades recall for latency. If the right document exists and vectors are compatible yet it disappears from ANN results, check whether the index is dropping candidates.
 
-Với backend hỗ trợ exact search hoặc chế độ scan chính xác, so sánh kết quả exact với ANN trên cùng query, corpus, filter và metric. Nếu exact search tìm thấy tài liệu nhưng ANN không tìm thấy, nguyên nhân có thể nằm ở index type, build parameters, query-time search effort hoặc tương tác giữa filter và ANN.
+On backends supporting exact search or exact scan mode, compare exact results against ANN on the exact same query, corpus, filters, and metric. If exact search finds the document while ANN misses it, the cause likely lies in index type, build parameters, query-time search effort, or filter-ANN interaction.
 
-Với PGvector, có thể dùng các thiết lập query-time như `hnsw.ef_search` hoặc `ivfflat.probes` để thay đổi mức độ tìm kiếm. Tăng search effort thường cải thiện recall nhưng làm tăng latency. Tên tham số và cách áp dụng phải phù hợp với index type và phiên bản pgvector đang chạy.
+With PGvector, query-time settings such as `hnsw.ef_search` or `ivfflat.probes` adjust search breadth. Raising search effort generally improves recall at the cost of latency. Parameter names and usage must match your index type and pgvector version.
 
-Đừng kết luận index lỗi chỉ vì planner chọn sequential scan trên bảng nhỏ. Cần kiểm tra `EXPLAIN`, kích thước corpus, operator class, metric, statistics và query thực tế. Nếu exact/ANN khác biệt, đo recall trên evaluation set trước khi thay đổi tham số.
+Do not conclude the index is broken merely because the planner chose a sequential scan on a small table. Inspect `EXPLAIN`, corpus size, operator class, metric, statistics, and the actual query. When exact and ANN diverge, measure recall across the evaluation set before modifying parameters.
 
-## 12. Kiểm tra ranking và kết quả trùng lặp
+## 12. Checking ranking and duplicate results
 
-Khi tài liệu đúng có trong candidate set nhưng xếp hạng thấp, cần xem xét:
+When the right document enters the candidate set yet ranks poorly, inspect:
 
-- Các chunk cạnh tranh có chứa từ ngữ trùng query nhiều hơn nhưng không trả lời đúng không?
-- Chunk đúng có quá dài và trộn nhiều chủ đề không?
-- Nhiều chunk gần giống nhau của cùng tài liệu chiếm hết topK không?
-- Score giữa các model/index có bị so sánh sai không?
-- Reranker có nhận đủ nội dung và metadata cần thiết không?
-- Post-processing có loại nhầm chunk theo ID, version hoặc deduplication key không?
+- Do competing chunks share more surface words with the query without actually answering it?
+- Is the right chunk overly long and diluted across multiple topics?
+- Are near-duplicate chunks from a single document crowding `topK`?
+- Are scores across different models or indexes being compared improperly?
+- Does the reranker receive sufficient text and metadata?
+- Does post-processing mistakenly drop the chunk by ID, version, or deduplication key?
 
-Có thể dùng deduplication theo `documentId` hoặc giới hạn số chunk mỗi tài liệu nếu nghiệp vụ phù hợp. Tuy nhiên, không loại các chunk khác nhau nhưng cùng tài liệu một cách máy móc; đôi khi nhiều đoạn là cần thiết để trả lời query phức tạp.
+Apply deduplication by `documentId` or per-document chunk caps if suitable for the business case. However, do not mechanically strip distinct chunks from the same document; complex queries sometimes need multiple passages from one source.
 
-Nếu dùng reranker, lưu candidate list trước và sau reranking. Điều đó giúp xác định tài liệu đã bị bỏ sót ở vector retrieval hay bị xếp thấp ở reranking.
+When using a reranker, log the candidate list both before and after reranking. That shows whether a document was missed in vector retrieval or demoted during reranking.
 
-## 13. Dùng Spring AI để tái lập truy vấn
+## 13. Using Spring AI to reproduce queries
 
-Hãy tạo một diagnostic harness gọi cùng `VectorStore` với query, `topK` và filter đã ghi lại. Ví dụ cơ bản không filter:
+Build a diagnostic harness that calls the same `VectorStore` with the recorded query, `topK`, and filters. Basic unfiltered example:
 
 ```java
 import java.util.List;
@@ -331,146 +331,146 @@ class RetrievalDiagnostic {
 }
 ```
 
-Đây là ví dụ tái lập vector search ở mức abstraction. API cụ thể của `SearchRequest` và filter builder có thể thay đổi theo release Spring AI. Khi cần thử filter, tạo request bằng biểu thức được adapter hỗ trợ và ghi rõ filter đó trong diagnostic record.
+This illustrates reproducing vector search at the abstraction layer. Exact `SearchRequest` and filter-builder APIs may vary by Spring AI release. When testing filters, construct requests using expressions supported by your adapter and record those filters in the diagnostic log.
 
-Sau khi nhận `List<Document>`, ghi lại ID, metadata đã được phép hiển thị, thứ hạng và thông tin score nếu adapter cung cấp. Không giả định mọi `VectorStore` đều đặt score trong cùng một metadata key hoặc trả cùng định dạng score.
+Upon receiving `List<Document>`, log IDs, permitted metadata, ranks, and score details if provided by the adapter. Do not assume every `VectorStore` stores scores under the same metadata key or returns identical score formats.
 
-Nếu cần kiểm tra query embedding riêng, có thể gọi `EmbeddingModel` trong một công cụ chẩn đoán được kiểm soát. Không log vector đầy đủ theo mặc định; vector thường không hữu ích cho log vận hành và có thể làm tăng dung lượng telemetry.
+If you need to inspect query embeddings separately, invoke `EmbeddingModel` in a controlled diagnostic tool. Never log full vectors by default; raw vectors rarely help operational debugging and bloat telemetry storage.
 
-## 14. So sánh các cấu hình bằng controlled experiment
+## 14. Comparing configurations via controlled experiments
 
-Một lần thử tốt giữ nguyên các yếu tố không liên quan và thay đổi đúng một biến.
+A sound test holds unrelated factors fixed and varies exactly one variable.
 
-| Thử nghiệm | Giữ nguyên | Thay đổi | Kết luận có thể rút ra |
+| Test | Held constant | Changed | Conclusion enabled |
 |---|---|---|---|
-| Source check | Query và cấu hình retrieval | Sửa/đồng bộ nguồn | Xác định lỗi ingest hoặc version |
-| Parser check | Nguồn, model, filter | Parser/normalization | Xác định mất hoặc biến dạng nội dung |
-| Chunking check | Corpus text, model, filter | Chunk size/overlap/boundary | Xác định lỗi ngữ cảnh chunk |
-| Model check | Corpus/chunk/filter/index policy | Embedding model/revision | So sánh chất lượng biểu diễn |
-| Filter check | Query/model/index | Một filter clause | Xác định điều kiện loại candidate |
-| ANN check | Vector, query, filter, metric | Exact vs ANN hoặc search effort | Xác định recall của index |
-| Ranking check | Candidate pool | Reranker/dedup policy | Xác định lỗi xếp hạng/hậu xử lý |
+| Source check | Query and retrieval config | Fix/sync source | Identifies ingest or version errors |
+| Parser check | Source, model, filters | Parser/normalization | Identifies lost or distorted text |
+| Chunking check | Corpus text, model, filters | Chunk size/overlap/boundaries | Identifies chunk context errors |
+| Model check | Corpus/chunk/filter/index policy | Embedding model/revision | Compares representation quality |
+| Filter check | Query/model/index | One filter clause | Identifies candidate-dropping predicates |
+| ANN check | Vectors, query, filters, metric | Exact vs. ANN or search effort | Measures index recall |
+| Ranking check | Candidate pool | Reranker/dedup policy | Identifies ranking/post-processing errors |
 
-Mỗi thử nghiệm cần lưu run ID, corpus snapshot, model/config fingerprint và kết quả. Nếu thay model, phải tạo lại document embeddings tương ứng; không so query vector từ model mới với document vectors của model cũ.
+Every test must record run ID, corpus snapshot, model/config fingerprint, and results. Whenever changing models, regenerate document embeddings accordingly; never query old document vectors with a new model's query vector.
 
-## 15. Ví dụ chẩn đoán một query không tìm thấy runbook đúng
+## 15. Example diagnosis of a query missing the right runbook
 
-Giả sử query là:
+Suppose the query is:
 
 ```text
-Dịch vụ không kết nối PostgreSQL sau khi nhóm vận hành đổi mật khẩu. Cần làm gì?
+The service cannot connect to PostgreSQL after operations changed the password. What should be done?
 ```
 
-Tài liệu kỳ vọng `doc-credential-rotation-v3` chứa hướng dẫn cập nhật secret và refresh connection pool. Kết quả chỉ trả `doc-postgresql-installation` và `doc-db-monitoring`.
+The expected document `doc-credential-rotation-v3` describes updating secrets and refreshing the connection pool. Results return only `doc-postgresql-installation` and `doc-db-monitoring`.
 
-Điều tra theo thứ tự:
+Investigate in sequence:
 
-1. **Nguồn:** kiểm tra `doc-credential-rotation-v3` có trong generation đang active không. Nếu chỉ có version cũ, sửa ingestion/version selection.
-2. **Extracted text:** xác nhận đoạn “sau khi đổi mật khẩu” và bước cập nhật secret còn nguyên sau parser.
-3. **Chunk:** kiểm tra hướng dẫn cập nhật secret có cùng chunk với heading và điều kiện áp dụng không.
-4. **Metadata:** kiểm tra `tenantId`, `status`, `language`, `version` và `generationId` của chunk có khớp request không.
-5. **Filter:** xác nhận filter không yêu cầu nhầm category hoặc trạng thái.
-6. **Embedding:** kiểm tra document và query dùng cùng model revision; thử query diễn đạt khác và identifier liên quan.
-7. **ANN/index:** so exact với ANN nếu backend hỗ trợ; xem tài liệu đúng có xuất hiện khi tăng search effort không.
-8. **Ranking:** nếu tài liệu đúng đã nằm trong candidate set, kiểm tra reranker, dedup và `topK`.
+1. **Source:** verify `doc-credential-rotation-v3` exists in the active generation. If only an older version is present, fix ingestion/version selection.
+2. **Extracted text:** confirm the passage “after changing the password” and secret-update steps survived parsing intact.
+3. **Chunk:** verify the secret-update steps sit in the same chunk as their heading and applicability conditions.
+4. **Metadata:** verify the chunk's `tenantId`, `status`, `language`, `version`, and `generationId` match the request.
+5. **Filter:** confirm filters do not mistakenly require the wrong category or status.
+6. **Embedding:** verify documents and query share the same model revision; try paraphrased queries and related identifiers.
+7. **ANN/index:** compare exact vs. ANN if supported by the backend; see if the document appears when increasing search effort.
+8. **Ranking:** if the right document already enters the candidate set, check reranker, deduplication, and `topK`.
 
-Giả sử bước 1 phát hiện tài liệu đúng chưa được ingest vì event cập nhật nguồn bị dead-letter. Khi đó nguyên nhân gốc là ingestion/source lifecycle. Tăng `topK`, đổi model hoặc tăng `ef_search` sẽ không sửa được dữ liệu đang thiếu.
+Suppose step 1 uncovers that the document was never ingested because the source-update event hit a dead-letter queue. The root cause is ingestion/source lifecycle. Increasing `topK`, swapping models, or raising `ef_search` cannot fix missing data.
 
-## 16. Diagnostic matrix theo triệu chứng
+## 16. Symptom-based diagnostic matrix
 
-| Triệu chứng | Nguồn/ingest | Chunking | Model | Filter/index |
+| Symptom | Source/ingest | Chunking | Model | Filter/index |
 |---|---|---|---|---|
-| Không có tài liệu đúng | Kiểm tra tồn tại/version trước | Kiểm tra text có bị mất | Kiểm tra model chỉ sau khi corpus đúng | Kiểm tra filter, threshold, ANN |
-| Có tài liệu nhưng thiếu đoạn trả lời | Kiểm tra extracted text | Ưu tiên kiểm tra boundary/size | Kiểm tra embedding input | Kiểm tra topK/ranking |
-| Trả tài liệu cũ | Kiểm tra version và trạng thái | Thường không phải nguyên nhân đầu tiên | Không nhất thiết | Kiểm tra effective date/generation filter |
-| Tài liệu tenant khác | Kiểm tra metadata nguồn | Kiểm tra metadata được copy sang chunk | Không phải nguyên nhân chính | Kiểm tra ACL/filter ở mọi path |
-| Query tiếng Việt, tài liệu tiếng Anh không tìm thấy | Xác nhận corpus có nội dung | Kiểm tra ngữ cảnh song ngữ | Kiểm tra multilingual capability | So sánh keyword/hybrid baseline |
-| Mã lỗi hoặc class name tìm sai | Xác nhận identifier được parse nguyên vẹn | Tránh tách identifier | Đánh giá exact-match capability | Bổ sung keyword retrieval nếu cần |
-| Exact search đúng, ANN sai | Xác nhận vector/corpus giống nhau | Không đổi chunk trước | Không đổi model trước | Tập trung index/search parameters |
-| Candidate đúng nhưng xếp hạng thấp | Xác nhận version/authority | Kiểm tra chunk trùng và context | So score/model | Kiểm tra reranker/dedup/topK |
+| Right document missing | Check existence/version first | Check for dropped text | Check model only after corpus is verified | Check filters, threshold, ANN |
+| Document found but answer passage missing | Check extracted text | Check boundaries/size first | Check embedding input | Check `topK`/ranking |
+| Outdated document returned | Check version and status | Rarely the primary cause | Not necessarily | Check effective date/generation filter |
+| Wrong tenant's document | Check source metadata | Check metadata copy to chunks | Not the primary cause | Check ACL/filters on all paths |
+| Vietnamese query misses English doc | Confirm corpus contains content | Check bilingual context | Check multilingual capability | Compare keyword/hybrid baseline |
+| Error code or class name fails | Confirm identifier parsed intact | Avoid splitting identifiers | Assess exact-match capability | Add keyword retrieval if needed |
+| Exact search succeeds, ANN fails | Confirm identical vectors/corpus | Hold chunking fixed first | Hold model fixed first | Focus on index/search parameters |
+| Valid candidate ranked too low | Confirm version/authority | Check duplicate chunks and context | Compare scores/models | Check reranker/dedup/`topK` |
 
-Matrix giúp chọn điểm bắt đầu; không thay thế bằng chứng thực tế. Một lỗi có thể có nhiều nguyên nhân liên quan, nhưng cần xác định nguyên nhân đầu tiên khiến tài liệu đúng biến mất khỏi pipeline.
+The matrix helps select a starting point; it does not replace empirical evidence. A failure can have interacting causes, yet you must pinpoint the earliest stage where the right document drops out of the pipeline.
 
-## 17. Đo chất lượng trước và sau khi sửa
+## 17. Measuring quality before and after fixes
 
-Một query đơn lẻ giúp tái hiện lỗi nhưng chưa đủ chứng minh thay đổi cải thiện hệ thống nói chung. Dùng evaluation set có query và relevance judgments để đo:
+A single query reproduces a bug, not overall system health. Use an evaluation set with queries and relevance judgments to measure:
 
-- **Recall@k:** tài liệu liên quan có xuất hiện trong top k không.
-- **Precision@k:** bao nhiêu kết quả đầu là liên quan.
-- **MRR:** thứ hạng của kết quả liên quan đầu tiên.
-- **nDCG@k:** chất lượng thứ hạng khi có nhiều mức relevance.
-- **Empty-result rate:** tỷ lệ query không có kết quả.
-- **Stale-result rate:** tỷ lệ kết quả đã hết hiệu lực.
-- **Cross-tenant leakage:** số kết quả không thuộc phạm vi được phép; mục tiêu phải là zero.
+- **Recall@k:** whether relevant documents appear in the top k.
+- **Precision@k:** how many top results are relevant.
+- **MRR:** rank of the first relevant result.
+- **nDCG@k:** ranking quality across graded relevance levels.
+- **Empty-result rate:** fraction of queries returning nothing.
+- **Stale-result rate:** fraction of results that are expired.
+- **Cross-tenant leakage:** count of unauthorized results; target must be zero.
 
-Đo theo từng nhóm query như câu hỏi tự nhiên, identifier, đa ngôn ngữ, version-specific và query cần filter. Điểm trung bình toàn tập có thể che giấu một nhóm quan trọng đang giảm chất lượng.
+Slice metrics by query type—natural language, identifiers, multilingual, version-specific, and filtered queries. Overall averages can hide regressions in a critical segment.
 
-Khi thay parser hoặc chunking, chạy lại các query bị ảnh hưởng và toàn bộ regression set liên quan. Khi thay model, tạo embedding mới trên cùng corpus snapshot trước khi so sánh. Khi thay filter/ACL, kiểm tra cả chất lượng retrieval lẫn không rò rỉ dữ liệu.
+When modifying parsers or chunking, rerun affected queries and the relevant regression suite. When modifying models, re-embed on the same corpus snapshot before comparing. When modifying filters/ACLs, test both retrieval quality and absence of data leakage.
 
-## 18. Quan sát pipeline để điều tra trong production
+## 18. Instrumenting the pipeline for production diagnostics
 
-Để rút ngắn thời gian điều tra, nên ghi nhận telemetry theo từng tầng:
+To shorten investigation time, log per-layer telemetry:
 
-| Tầng | Thuộc tính vận hành nên theo dõi |
+| Layer | Operational attributes to track |
 |---|---|
-| Ingestion/source | source version, ingest status, content hash, generation |
-| Parse/chunk | parser version, chunking config, số chunk, token count, chunk IDs |
+| Ingestion/source | `source version`, ingest status, `content hash`, generation |
+| Parse/chunk | `parser version`, chunking config, chunk count, token count, chunk IDs |
 | Embedding | model alias/revision, dimension, latency, provider error category |
 | Vector store | backend, index generation, operation latency, result count |
-| Filter | filter profile/version, số candidate trước/sau filter nếu backend cung cấp |
-| Ranking | topK, threshold, reranker version, candidate/result count |
+| Filter | filter profile/version, candidate count before/after filter if backend exposes it |
+| Ranking | `topK`, threshold, reranker version, candidate/result count |
 
-Liên kết các bước bằng trace ID hoặc run ID. Không dùng query text, document content, token, user ID hoặc chunk ID có cardinality cao làm metric tags. Không ghi nội dung nhạy cảm vào trace/log nếu chưa có chính sách và kiểm soát truy cập phù hợp.
+Correlate steps with a trace ID or run ID. Never use query text, document content, tokens, user IDs, or high-cardinality chunk IDs as metric tags. Never log sensitive content into traces/logs without proper policies and access controls.
 
-Nếu backend không cung cấp số candidate trước filter hoặc ANN internals, có thể cần một diagnostic query riêng trong môi trường kiểm soát. Không suy ra số candidate đã bị loại chỉ từ danh sách cuối cùng.
+If the backend does not expose pre-filter candidate counts or ANN internals, you may need a dedicated diagnostic query in a controlled environment. Never infer dropped candidate counts solely from the final list.
 
-## 19. Những lỗi điều tra thường gặp
+## 19. Common diagnostic mistakes
 
-- **Đổi embedding model đầu tiên:** có thể che lấp lỗi nguồn hoặc filter và làm tăng chi phí re-embedding.
-- **Tăng `topK` vô hạn:** tăng context và latency nhưng không sửa tài liệu bị thiếu hoặc filter sai.
-- **Tắt filter để kiểm tra trong production:** có nguy cơ làm lộ dữ liệu ngoài phạm vi quyền.
-- **Đổi chunk size và model cùng lúc:** không biết yếu tố nào tạo ra cải thiện.
-- **Chỉ xem tiêu đề/snippet:** không xác định được parser hoặc chunk có giữ đủ bằng chứng không.
-- **Không cố định corpus snapshot:** so sánh hai run trên dữ liệu khác nhau.
-- **Nhầm score giữa các model:** similarity score không nhất thiết cùng thang đo.
-- **Đổ lỗi cho ANN khi tài liệu chưa được ingest:** index không thể tìm bản ghi không tồn tại.
-- **Không kiểm tra query path sau reranking:** tài liệu có thể bị loại ở bước hậu xử lý.
-- **Không kiểm tra quyền ở fallback path:** query phụ có thể bỏ sót filter bảo mật.
+- **Swapping the embedding model first:** masks source or filter defects and incurs needless re-embedding cost.
+- **Increasing `topK` indefinitely:** bloats context and latency without fixing missing data or broken filters.
+- **Disabling filters in production to test:** risks exposing unauthorized data.
+- **Changing chunk size and model together:** makes it impossible to tell what drove improvements.
+- **Inspecting only titles/snippets:** misses whether parsers or chunks kept complete evidence.
+- **Failing to freeze corpus snapshots:** compares two runs on shifting data.
+- **Comparing raw scores across models:** similarity scores do not share a universal scale.
+- **Blaming ANN for uningested documents:** an index cannot retrieve records that do not exist.
+- **Skipping post-reranking path checks:** documents can be dropped in post-processing.
+- **Skipping permission checks on fallback paths:** secondary queries can omit security filters.
 
-## 20. Checklist chẩn đoán có bằng chứng
+## 20. Evidence-based diagnostic checklist
 
-- [ ] Đã lưu query, query ID, thời điểm, tenant/scope và cấu hình retrieval.
-- [ ] Đã xác định tài liệu đúng hoặc relevance judgment làm chuẩn đối chiếu.
-- [ ] Đã cố định corpus generation và model/config fingerprint.
-- [ ] Đã xác nhận document và chunk tồn tại trong đúng vector store.
-- [ ] Đã kiểm tra version, status và effective date của nguồn.
-- [ ] Đã so sánh file nguồn, extracted text và embedding input.
-- [ ] Đã kiểm tra chunk boundary, heading, table, code và overlap.
-- [ ] Đã xác nhận document/query dùng embedding space tương thích.
-- [ ] Đã kiểm tra dimension, truncation, prefix và ngôn ngữ.
-- [ ] Đã kiểm tra metadata field, kiểu dữ liệu và filter expression.
-- [ ] Đã kiểm tra `topK`, threshold và điều kiện generation.
-- [ ] Đã so exact với ANN nếu backend hỗ trợ.
-- [ ] Đã kiểm tra candidate trước/sau reranking hoặc dedup.
-- [ ] Mỗi thử nghiệm chỉ thay một biến và có run ID.
-- [ ] Đã chạy evaluation/regression set sau khi sửa.
-- [ ] Đã xác nhận quyền truy cập và không có cross-tenant leakage.
-- [ ] Đã lưu nguyên nhân gốc, bằng chứng và thay đổi được áp dụng.
+- [ ] Recorded query, query ID, timestamp, tenant/scope, and retrieval config.
+- [ ] Identified target document or relevance judgment as ground truth.
+- [ ] Frozen corpus generation and model/config fingerprint.
+- [ ] Confirmed document and chunks exist in the target vector store.
+- [ ] Verified source version, status, and effective dates.
+- [ ] Compared source file, extracted text, and embedding input.
+- [ ] Inspected chunk boundaries, headings, tables, code, and overlap.
+- [ ] Confirmed document and query use compatible embedding spaces.
+- [ ] Verified dimensions, truncation, prefixes, and language handling.
+- [ ] Verified metadata fields, data types, and filter expressions.
+- [ ] Checked `topK`, threshold, and generation predicates.
+- [ ] Compared exact search vs. ANN when supported by backend.
+- [ ] Inspected candidates before and after reranking or deduplication.
+- [ ] Changed only one variable per experiment with a distinct run ID.
+- [ ] Executed the evaluation/regression suite after applying the fix.
+- [ ] Verified access controls and zero cross-tenant leakage.
+- [ ] Documented root cause, evidence, and applied changes.
 
-## 21. Quy trình xử lý một retrieval error
+## 21. Step-by-step workflow to resolve a retrieval error
 
-1. Tái hiện query sai trên corpus generation và cấu hình đã ghi nhận.
-2. Xác định tài liệu/chunk đúng bằng nguồn có thẩm quyền hoặc relevance judgment.
-3. Kiểm tra tài liệu đã được ingest vào đúng generation và còn hiệu lực.
-4. So sánh nội dung nguồn, extracted text và chunk thực tế.
-5. Xác minh metadata, tenant, version và filter expression.
-6. Kiểm tra model/revision, dimension, preprocessing và query/document embedding compatibility.
-7. So sánh exact search với ANN hoặc tăng search effort trong môi trường kiểm soát.
-8. Kiểm tra ranking, threshold, reranker và post-processing.
-9. Thay đổi một yếu tố, chạy lại query và evaluation set.
-10. Ghi nguyên nhân gốc, bằng chứng, tác động và cách phòng ngừa regression.
+1. Reproduce the failing query on the recorded corpus generation and configuration.
+2. Identify the right document/chunk using authoritative sources or relevance judgments.
+3. Verify the document was ingested into the active generation and remains valid.
+4. Compare source content, extracted text, and the actual chunk.
+5. Verify metadata, tenant, version, and filter expressions.
+6. Check model/revision, dimensions, preprocessing, and query/document embedding compatibility.
+7. Compare exact search against ANN or raise search effort in a controlled environment.
+8. Inspect ranking, threshold, reranker, and post-processing.
+9. Change one variable, rerun the query, and run the evaluation suite.
+10. Document root cause, evidence, impact, and regression prevention steps.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
 - [Spring AI – Embeddings](https://docs.spring.io/spring-ai/reference/api/embeddings.html)

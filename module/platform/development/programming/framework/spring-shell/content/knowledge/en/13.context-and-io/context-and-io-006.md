@@ -1,34 +1,34 @@
-# Trả về kết quả từ phương thức xử lý so với ghi đầu ra trực tiếp
+# Returning a Result from the Handler Method vs. Writing Output Directly
 
-Một command Spring Shell có thể tạo nội dung hiển thị theo hai cách. Cách thứ nhất là trả về một giá trị từ phương thức xử lý để Spring Shell chuyển giá trị đó qua cơ chế xử lý kết quả. Cách thứ hai là ghi nội dung trực tiếp vào terminal bằng writer của JLine. Hai cách đều có thể đưa thông tin tới người dùng, nhưng chúng khác nhau về luồng thực thi, khả năng định dạng, kiểm thử và cách xử lý kết quả.
+A Spring Shell command can produce displayed content in two ways. The first is returning a value from the handler method so Spring Shell passes it through the result-handling mechanism. The second is writing content directly to the terminal using JLine's writer. Both approaches can deliver information to the user, but they differ in execution flow, formatting capabilities, testability, and how results are processed.
 
-Nếu command chỉ cần hiển thị một kết quả cuối cùng như tên khách hàng, tổng tiền hoặc danh sách đã định dạng, trả về giá trị thường là cách đơn giản nhất. Nếu command cần hiển thị nhiều thông báo theo tiến trình, cập nhật trạng thái hoặc điều khiển thời điểm ghi và flush, ghi trực tiếp vào terminal phù hợp hơn.
+If a command only needs to display a final result such as a customer name, a total amount, or a formatted list, returning a value is usually the simplest approach. If a command needs to display multiple progress messages, status updates, or control when output is written and flushed, writing directly to the terminal is more suitable.
 
-Spring Shell 3.3 có cơ chế ResultHandler để xử lý giá trị trả về. Với kiểu dữ liệu thông thường, DefaultResultHandler là handler dự phòng và sử dụng Object.toString(). Với kiểu dữ liệu đặc biệt, Spring Shell có các handler riêng, ví dụ cho AttributedCharSequence, TerminalSizeAware và lỗi. Nếu cần giao diện riêng cho một kiểu kết quả nghiệp vụ, ứng dụng có thể đăng ký ResultHandler<T> tương ứng.
+Spring Shell 3.3 has a ResultHandler mechanism to process return values. For ordinary data types, DefaultResultHandler acts as the fallback handler and uses Object.toString(). For special types, Spring Shell provides dedicated handlers, such as for AttributedCharSequence, TerminalSizeAware, and errors. If you need custom rendering for a domain result type, the application can register a corresponding ResultHandler<T>.
 
-Bài này giúp bạn:
+This lesson helps you:
 
-- Mô tả luồng xử lý một giá trị trả về trong Spring Shell.
-- Phân biệt kết quả trả về với nội dung ghi trực tiếp vào terminal.
-- Chọn kiểu trả về phù hợp cho command chỉ có một kết quả cuối.
-- Dùng Terminal.writer() hoặc CommandContext.getTerminal() để ghi output.
-- Dùng PrintWriter.flush() đúng lúc khi cần hiển thị nội dung ngay.
-- Tránh in trùng khi vừa ghi trực tiếp vừa trả về một giá trị.
-- Tùy chỉnh cách hiển thị một kiểu kết quả bằng ResultHandler.
-- Kiểm thử kết quả đã render và output được ghi trực tiếp.
-- Phân biệt thông báo hiển thị với exit code của command.
+- Describe the processing flow of a return value in Spring Shell.
+- Distinguish return values from content written directly to the terminal.
+- Choose an appropriate return type for commands that produce a single final result.
+- Use Terminal.writer() or CommandContext.getTerminal() to write output.
+- Use PrintWriter.flush() at the right moment when content must appear immediately.
+- Avoid duplicate printing caused by both writing directly and returning a value.
+- Customize how a result type is displayed using ResultHandler.
+- Test rendered results and directly written output.
+- Distinguish displayed messages from the command's exit code.
 
-> Ví dụ dùng Spring Shell 3.3.x và JLine 3.x. Các API CommandContext, ResultHandler, DefaultResultHandler và ResultHandlerService được tham chiếu theo Javadoc Spring Shell 3.3.0; phần ghi output theo tài liệu Spring Shell 3.3.4.
+> Examples use Spring Shell 3.3.x and JLine 3.x. The CommandContext, ResultHandler, DefaultResultHandler, and ResultHandlerService APIs follow the Spring Shell 3.3.0 Javadoc; output writing follows the Spring Shell 3.3.4 documentation.
 
-## 1. Hai cách tạo output của một command
+## 1. Two Ways for a Command to Produce Output
 
-Giả sử người dùng chạy:
+Suppose the user runs:
 
 ~~~text
 orders total --id 1024
 ~~~
 
-Command cần hiển thị tổng tiền của đơn hàng. Có thể trả về một chuỗi:
+The command needs to display the order total. It can return a string:
 
 ~~~java
 @ShellComponent
@@ -40,17 +40,17 @@ public class OrderCommands {
         this.orderService = orderService;
     }
 
-    @ShellMethod(key = "orders total", value = "Hiển thị tổng tiền đơn hàng.")
+    @ShellMethod(key = "orders total", value = "Display order total.")
     public String total(@ShellOption("--id") long orderId) {
         BigDecimal total = orderService.totalOf(orderId);
-        return "Tổng tiền: " + total.toPlainString();
+        return "Total amount: " + total.toPlainString();
     }
 }
 ~~~
 
-Phương thức không tự gọi println. Nó trả về chuỗi. Spring Shell nhận giá trị trả về và chuyển nó tới cơ chế xử lý kết quả để hiển thị.
+The method does not call println itself. It returns a string. Spring Shell receives the return value and passes it to the result-handling mechanism for display.
 
-Một command khác có thể ghi trực tiếp:
+Another command might write directly:
 
 ~~~java
 @ShellComponent
@@ -64,90 +64,90 @@ public class ExportCommands {
         this.terminal = terminal;
     }
 
-    @ShellMethod(key = "orders export", value = "Xuất đơn hàng ra file.")
+    @ShellMethod(key = "orders export", value = "Export orders to a file.")
     public void export(@ShellOption("--file") Path file) throws IOException {
         PrintWriter writer = terminal.writer();
-        writer.println("Đang chuẩn bị dữ liệu...");
+        writer.println("Preparing data...");
         writer.flush();
 
         exportService.exportTo(file);
 
-        writer.println("Đã xuất dữ liệu vào " + file);
+        writer.println("Exported data to " + file);
         writer.flush();
     }
 }
 ~~~
 
-Phương thức có kiểu trả về void. Nó dùng writer của terminal để ghi từng thông báo vào phiên shell. Vì không trả về một kết quả cuối, Spring Shell không cần render thêm giá trị từ phương thức này.
+This method has a void return type. It uses the terminal's writer to print each message to the shell session. Because no final result is returned, Spring Shell does not need to render an additional value from this method.
 
-## 2. Luồng xử lý khi phương thức trả về giá trị
+## 2. Processing Flow When a Method Returns a Value
 
-Với command trả về một giá trị, luồng xử lý có thể hình dung như sau:
+For a command returning a value, the processing flow can be visualized as follows:
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng gọi command] --> B[Spring Shell parse input và bind tham số]
-    B --> C[Gọi method của command]
-    C --> D[Method trả về object]
+    A[User invokes command] --> B[Spring Shell parses input and binds parameters]
+    B --> C[Invoke command method]
+    C --> D[Method returns object]
     D --> E[ResultHandlerService]
-    E --> F{Tìm ResultHandler phù hợp}
-    F -->|Có handler chuyên biệt| G[Handler render theo kiểu kết quả]
-    F -->|Không có handler chuyên biệt| H[DefaultResultHandler]
+    E --> F{Find matching ResultHandler}
+    F -->|Dedicated handler exists| G[Handler renders by result type]
+    F -->|No dedicated handler| H[DefaultResultHandler]
     G --> I[Terminal output]
     H --> I
 ~~~
 
-ResultHandler<T> là hợp đồng để xử lý kết quả từ lời gọi method. ResultHandlerService nhận kết quả và chọn handler phù hợp. Spring Shell 3.3 cung cấp các handler mặc định trong ResultHandlerConfig.
+ResultHandler<T> is the contract for handling results from a method invocation. ResultHandlerService receives the result and selects an appropriate handler. Spring Shell 3.3 provides default handlers in ResultHandlerConfig.
 
-Một số handler tiêu biểu:
+Representative handlers:
 
-| Kiểu kết quả | Handler | Vai trò |
+| Result Type | Handler | Role |
 |---|---|---|
-| AttributedCharSequence | AttributedCharSequenceResultHandler | Render nội dung có style của JLine |
-| TerminalSizeAware | TerminalSizeAwareResultHandler | Render kết quả có khả năng thích ứng với kích thước terminal |
-| Throwable | ThrowableResultHandler | Hiển thị thông báo lỗi |
-| Lỗi validation tham số | ParameterValidationExceptionResultHandler | Hiển thị lỗi validation |
-| Object thông thường | DefaultResultHandler | Dùng Object.toString() như handler dự phòng |
+| AttributedCharSequence | AttributedCharSequenceResultHandler | Renders JLine styled content |
+| TerminalSizeAware | TerminalSizeAwareResultHandler | Renders results that adapt to terminal dimensions |
+| Throwable | ThrowableResultHandler | Displays error messages |
+| Parameter validation error | ParameterValidationExceptionResultHandler | Displays validation errors |
+| General Object | DefaultResultHandler | Uses Object.toString() as fallback handler |
 
-DefaultResultHandler là lựa chọn cuối cho các object chưa có handler chuyên biệt. Điều đó có nghĩa là nếu trả về một object nghiệp vụ như Order, người dùng có thể thấy chuỗi toString() của object. Chuỗi này thường phục vụ debug hơn là giao diện CLI.
+DefaultResultHandler is the fallback choice for objects without a dedicated handler. That means if you return a business object such as Order, the user may see the object's toString() string. That string is usually meant for debugging rather than a CLI interface.
 
-Vì vậy, với một kết quả đơn giản, hãy trả về chuỗi đã định dạng. Với kiểu dữ liệu nghiệp vụ cần hiển thị nhất quán ở nhiều command, hãy cân nhắc một ResultHandler chuyên biệt.
+Therefore, for simple results, return a formatted string. For domain data types that require consistent presentation across multiple commands, consider a dedicated ResultHandler.
 
-## 3. Khi nào nên trả về kết quả?
+## 3. When Should You Return a Result?
 
-Trả về kết quả phù hợp khi command tạo ra một giá trị cuối cùng, có thể biểu diễn như một object:
+Returning a result fits when a command produces a final value that can be represented as an object:
 
-- Một thông báo xác nhận đã lưu thành công.
-- Một số liệu như tổng tiền, số lượng bản ghi hoặc trạng thái.
-- Một dòng hoặc bảng đã được định dạng.
-- Một object có kiểu mà ứng dụng đã đăng ký result handler.
-- Một nội dung có thể được kiểm thử độc lập trước khi render.
+- A confirmation message indicating a successful save.
+- A metric such as a total amount, record count, or status.
+- A formatted line or table.
+- An object whose type has a registered result handler in the application.
+- Content that can be tested independently prior to rendering.
 
-Ví dụ service trả về một object kết quả:
+Example service returning a result object:
 
 ~~~java
 public record OrderTotal(long orderId, BigDecimal amount, String currency) {
 }
 ~~~
 
-Command có thể chuyển object đó thành chuỗi dễ đọc:
+The command can format that object into a human-readable string:
 
 ~~~java
 @ShellMethod(key = "orders total")
 public String total(@ShellOption("--id") long orderId) {
     OrderTotal result = orderService.calculateTotal(orderId);
-    return "Đơn hàng %d: %s %s".formatted(
+    return "Order %d: %s %s".formatted(
             result.orderId(),
             result.amount().toPlainString(),
             result.currency());
 }
 ~~~
 
-Việc định dạng nằm trong command hoặc một formatter riêng. Service chỉ chịu trách nhiệm nghiệp vụ và trả dữ liệu có cấu trúc.
+Formatting stays in the command or a dedicated formatter. The service is only responsible for business logic and returning structured data.
 
-### Không phụ thuộc vào Object.toString() cho output người dùng
+### Do Not Rely on Object.toString() for User Output
 
-Không nên mặc định rằng mọi object trả về đều được hiển thị theo định dạng phù hợp. Ví dụ:
+You should not assume that every returned object will render in a user-friendly format. For example:
 
 ~~~java
 public record Customer(String id, String name, String email) {
@@ -159,25 +159,25 @@ public Customer find(@ShellOption("--id") String id) {
 }
 ~~~
 
-Nếu không có handler riêng, handler dự phòng có thể in kết quả tương tự:
+Without a custom handler, the fallback handler may print something like:
 
 ~~~text
 Customer[id=C102, name=Nguyen An, email=an@example.test]
 ~~~
 
-Định dạng này bộc lộ cấu trúc Java và có thể thay đổi khi record hoặc class thay đổi. Nếu output là giao diện công khai của CLI, hãy định dạng rõ ràng hoặc viết result handler riêng.
+This format exposes Java structure and can change whenever the record or class changes. If output is part of the CLI's public interface, format it explicitly or write a dedicated result handler.
 
-## 4. Khi nào nên ghi trực tiếp vào terminal?
+## 4. When Should You Write Directly to the Terminal?
 
-Ghi trực tiếp phù hợp khi command cần kiểm soát thời điểm output xuất hiện:
+Writing directly fits when a command needs to control the timing of output:
 
-- Hiển thị thông báo trước khi bắt đầu một thao tác lâu.
-- In nhiều dòng theo từng giai đoạn.
-- Cập nhật tiến độ hoặc trạng thái khi command đang chạy.
-- Hiển thị nội dung mà không cần tạo một object kết quả cuối.
-- Dùng API terminal của JLine để ghi style hoặc tương tác với terminal.
+- Displaying a message before starting a long-running operation.
+- Printing multiple lines across stages.
+- Updating progress or status while the command is running.
+- Displaying content without creating a final result object.
+- Using the JLine terminal API to write styled output or interact with the terminal.
 
-Spring Shell 3.3 cho phép lấy terminal từ CommandContext:
+Spring Shell 3.3 lets you retrieve the terminal from CommandContext:
 
 ~~~java
 import java.io.PrintWriter;
@@ -195,20 +195,20 @@ public class MaintenanceCommands {
         Terminal terminal = context.getTerminal();
         PrintWriter writer = terminal.writer();
 
-        writer.println("Bắt đầu xây dựng lại chỉ mục...");
+        writer.println("Starting index rebuild...");
         writer.flush();
 
-        // Thực hiện công việc.
+        // Perform work.
 
-        writer.println("Đã xây dựng lại chỉ mục.");
+        writer.println("Index rebuild complete.");
         writer.flush();
     }
 }
 ~~~
 
-Với command dùng @ShellMethod, cũng có thể inject Terminal qua constructor như ví dụ ở phần đầu. Tài liệu Spring Shell 3.3 minh họa cả hai cách: lấy terminal từ CommandContext hoặc autowire Terminal.
+With @ShellMethod commands, you can also inject Terminal via the constructor as shown in the earlier example. Spring Shell 3.3 documentation illustrates both ways: retrieving the terminal from CommandContext or autowiring Terminal.
 
-Nếu dùng target kiểu Consumer<CommandContext> trong programmatic registration, consumer không trả về giá trị. Nó có thể lấy terminal từ context và ghi output:
+When using a Consumer<CommandContext> target in programmatic registration, the consumer returns no value. It can obtain the terminal from the context and write output:
 
 ~~~java
 CommandRegistration.builder()
@@ -216,91 +216,91 @@ CommandRegistration.builder()
         .withTarget()
             .consumer(context -> {
                 PrintWriter writer = context.getTerminal().writer();
-                writer.println("Đang xây dựng lại chỉ mục...");
+                writer.println("Rebuilding index...");
                 writer.flush();
             })
             .and()
         .build();
 ~~~
 
-Target kiểu Function<CommandContext, ?> thì trả về một giá trị để Spring Shell xử lý như kết quả command. Consumer không có giá trị trả về; nếu cần hiển thị nội dung, consumer tự ghi vào terminal.
+A Function<CommandContext, ?> target returns a value for Spring Shell to handle as the command result. A Consumer has no return value; if it needs to display content, the consumer writes to the terminal itself.
 
-## 5. Terminal.writer() và System.out
+## 5. Terminal.writer() and System.out
 
-Có thể ghi trực tiếp ra output của JVM bằng System.out. Tài liệu Spring Shell cũng ghi nhận cách này. Tuy nhiên, trong một command Spring Shell, Terminal.writer() thường là lựa chọn phù hợp hơn vì nó đi qua terminal mà shell đang sử dụng.
+You can write directly to the JVM's output using System.out. Spring Shell documentation notes this option as well. However, inside a Spring Shell command, Terminal.writer() is usually the better choice because it goes through the terminal used by the shell.
 
-| Tiêu chí | Terminal.writer() | System.out |
+| Criterion | Terminal.writer() | System.out |
 |---|---|---|
-| Gắn với terminal của shell | Có | Ghi vào standard output của JVM |
-| Dùng trong CommandContext | Có, qua getTerminal() | Không cần context |
-| Tích hợp với JLine terminal | Có | Không trực tiếp |
-| Phù hợp với output command | Được khuyến nghị trong tài liệu Spring Shell | Có thể dùng cho output đơn giản hoặc môi trường không cần terminal abstraction |
-| Kiểm thử qua terminal giả lập | Phù hợp khi ghi qua terminal được test cung cấp | Có thể đi ra luồng khác với màn hình giả lập |
+| Bound to the shell's terminal | Yes | Writes to JVM standard output |
+| Available in CommandContext | Yes, via getTerminal() | Does not require context |
+| Integrated with JLine terminal | Yes | Not directly |
+| Suitable for command output | Recommended in Spring Shell documentation | Usable for simple output or environments needing no terminal abstraction |
+| Testing with simulated terminal | Works well when writing to the test-provided terminal | May go to a stream different from the simulated screen |
 
-Nếu trộn System.out và Terminal.writer() trong cùng command, thứ tự hiển thị có thể khó dự đoán do hai writer có bộ đệm và đường đi khác nhau. Hãy chọn một kênh output chính cho command.
+If you mix System.out and Terminal.writer() in the same command, output ordering can become unpredictable because the two writers have separate buffers and paths. Pick one primary output channel per command.
 
-Không dùng System.out.println() để thay thế logger. Log vận hành, debug và diagnostic nên đi qua logging framework; output terminal dành cho người đang sử dụng CLI.
+Do not use System.out.println() as a replacement for a logger. Operational, debug, and diagnostic logs should go through a logging framework; terminal output is for the person using the CLI.
 
-## 6. Dùng PrintWriter và flush
+## 6. Using PrintWriter and flush
 
-Terminal.writer() trả về PrintWriter. Có thể dùng print, println, printf hoặc các phương thức ghi văn bản khác:
+Terminal.writer() returns a PrintWriter. You can use print, println, printf, or other text-writing methods:
 
 ~~~java
 PrintWriter writer = terminal.writer();
 
-writer.println("Đang kết nối...");
-writer.printf("Đã đọc %d bản ghi.%n", count);
+writer.println("Connecting...");
+writer.printf("Read %d records.%n", count);
 writer.flush();
 ~~~
 
-println ghi nội dung và ký tự xuống dòng. printf cho phép định dạng theo mẫu. flush() yêu cầu đẩy dữ liệu đang được buffer ra writer đích.
+println writes the content and a newline. printf allows template-based formatting. flush() pushes buffered data out to the underlying writer.
 
-### Khi nào cần flush?
+### When Should You Flush?
 
-Nếu command ghi thông báo rồi tiếp tục thực hiện một thao tác mất thời gian, hãy flush trước thao tác đó để người dùng nhìn thấy thông báo ngay:
+If a command prints a message and then performs a time-consuming operation, flush before that operation so the user sees the message immediately:
 
 ~~~java
-writer.println("Đang tải dữ liệu...");
+writer.println("Loading data...");
 writer.flush();
 
 List<Order> orders = orderService.loadAll();
 
-writer.printf("Đã tải %d đơn hàng.%n", orders.size());
+writer.printf("Loaded %d orders.%n", orders.size());
 writer.flush();
 ~~~
 
-Không nhất thiết flush sau từng ký tự hoặc từng trường trong một dòng. Với output ngắn, có thể ghi nhiều nội dung rồi flush một lần. Với tiến độ cần hiển thị liên tục, flush ở mỗi mốc tiến độ có ý nghĩa.
+You do not need to flush after every character or every field within a line. For short output, you can write multiple pieces and flush once. For continuous progress updates, flush at meaningful progress checkpoints.
 
-## 7. Không ghi trực tiếp rồi lại trả về cùng một thông báo
+## 7. Do Not Write Directly and Return the Same Message
 
-Một lỗi thường gặp là vừa ghi nội dung qua terminal, vừa trả về một chuỗi chứa chính nội dung đó:
+A common mistake is both writing content to the terminal and returning a string containing that exact same content:
 
 ~~~java
 @ShellMethod(key = "orders create")
 public String create() {
-    terminal.writer().println("Đang tạo đơn hàng...");
+    terminal.writer().println("Creating order...");
     terminal.writer().flush();
 
     Order order = orderService.create();
 
-    return "Đã tạo đơn hàng " + order.id();
+    return "Created order " + order.id();
 }
 ~~~
 
-Đây có thể là chủ đích nếu command muốn hiển thị tiến trình rồi hiển thị kết quả cuối. Nhưng nếu ghi trực tiếp và trả về cùng một nội dung, người dùng sẽ thấy thông báo lặp:
+This can be intentional if the command wants to show progress and then display a final result. But if you write directly and return the exact same content, the user will see duplicate messages:
 
 ~~~text
-Đã tạo đơn hàng 1024
-Đã tạo đơn hàng 1024
+Created order 1024
+Created order 1024
 ~~~
 
-Hãy xác định rõ output nào là tiến trình và output nào là kết quả cuối. Nếu chỉ cần một thông báo cuối, trả về chuỗi. Nếu cần nhiều thông báo trong lúc xử lý, ghi tiến trình trực tiếp và có thể trả về một kết quả cuối khác. Nếu toàn bộ nội dung đã được ghi trực tiếp, dùng void để không tạo thêm result.
+Clearly separate what is progress output from what is the final result. If only one final message is needed, return a string. If multiple messages are needed during execution, write progress directly and optionally return a distinct final result. If all content was written directly, use void so no extra result is rendered.
 
-## 8. Tùy chỉnh hiển thị bằng ResultHandler
+## 8. Customizing Display with ResultHandler
 
-Khi nhiều command trả về cùng một kiểu object và cần cùng một định dạng, có thể đăng ký ResultHandler<T> cho kiểu đó. Spring Shell 3.3 auto-configuration thu thập các bean ResultHandler<?> và đưa chúng vào ResultHandlerService.
+When multiple commands return the same object type and need the same formatting, you can register a ResultHandler<T> for that type. Spring Shell 3.3 auto-configuration collects ResultHandler<?> beans and registers them with ResultHandlerService.
 
-Ví dụ, command trả về OrderReport:
+For example, a command returning OrderReport:
 
 ~~~java
 public record OrderReport(
@@ -311,7 +311,7 @@ public record OrderReport(
 }
 ~~~
 
-Handler chịu trách nhiệm render:
+The handler responsible for rendering:
 
 ~~~java
 import java.io.PrintWriter;
@@ -332,16 +332,16 @@ public class OrderReportResultHandler implements ResultHandler<OrderReport> {
     @Override
     public void handleResult(OrderReport report) {
         PrintWriter writer = terminal.writer();
-        writer.println("Đơn hàng: " + report.orderId());
-        writer.println("Khách hàng: " + report.customerName());
-        writer.println("Tổng tiền: " + report.total().toPlainString());
-        writer.println("Trạng thái: " + report.status());
+        writer.println("Order: " + report.orderId());
+        writer.println("Customer: " + report.customerName());
+        writer.println("Total: " + report.total().toPlainString());
+        writer.println("Status: " + report.status());
         writer.flush();
     }
 }
 ~~~
 
-Command chỉ cần trả về object:
+The command simply returns the object:
 
 ~~~java
 @ShellMethod(key = "orders report")
@@ -350,17 +350,17 @@ public OrderReport report(@ShellOption("--id") long orderId) {
 }
 ~~~
 
-Lúc này method command trả về dữ liệu nghiệp vụ; OrderReportResultHandler đảm nhiệm cách trình bày. Các command khác trả về cùng kiểu OrderReport có thể dùng lại cùng quy tắc render.
+Now the command method returns business data, while OrderReportResultHandler handles presentation. Other commands returning OrderReport can reuse the same rendering rules.
 
-Chỉ tạo handler riêng khi kiểu kết quả có định dạng dùng chung hoặc cần xử lý đặc biệt. Với một thông báo đơn giản chỉ dùng một lần, trả về String thường dễ đọc và dễ bảo trì hơn.
+Only create a custom handler when the result type has a shared format or needs special handling. For a simple one-off message, returning a String is usually easier to read and maintain.
 
-## 9. Trả về kết quả và ghi trực tiếp ảnh hưởng đến kiểm thử thế nào?
+## 9. How Do Returning Results vs. Writing Directly Affect Testing?
 
-Với command trả về giá trị, có thể kiểm thử method bằng unit test để xác nhận dữ liệu hoặc chuỗi được tạo đúng. Tuy nhiên, unit test gọi method trực tiếp không chứng minh Spring Shell đã chọn đúng ResultHandler hoặc render đúng terminal.
+For commands returning a value, you can unit-test the method to verify the generated data or string. However, a direct Java unit test does not prove that Spring Shell selected the right ResultHandler or rendered properly to the terminal.
 
-Với command ghi trực tiếp, gọi method Java và kiểm tra giá trị trả về không có ích vì method có kiểu void. Cần kiểm thử qua terminal giả lập để xác nhận writer đã ghi nội dung đúng.
+For commands that write directly, calling the Java method and inspecting a return value is unhelpful because the method returns void. You must test through a simulated terminal to verify the writer emitted the expected content.
 
-Spring Shell cung cấp @ShellTest, ShellTestClient và ShellScreen để chạy command và đọc output hiển thị. Ví dụ:
+Spring Shell provides @ShellTest, ShellTestClient, and ShellScreen to run commands and inspect displayed output. For example:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -382,109 +382,109 @@ class OrderCommandsShellTest {
 
         assertThat(session.screen().lines())
                 .anySatisfy(line ->
-                        assertThat(line).contains("Tổng tiền:"));
+                        assertThat(line).contains("Total amount:"));
     }
 }
 ~~~
 
-Tên method nonInterative trong API Spring Shell 3.3.0 có cách viết như trên. Khi nâng lên phiên bản mới hơn, hãy kiểm tra API tương ứng vì tên method có thể đã được sửa hoặc deprecated.
+The method name nonInterative in the Spring Shell 3.3.0 API is spelled as shown above. When upgrading to a newer version, check the corresponding API because the method name may have been fixed or deprecated.
 
-Để kiểm tra command ghi trực tiếp, vẫn dùng ShellTestClient và kiểm tra session.screen() sau khi command chạy. Vì output đi qua terminal của shell, test có thể xác nhận thông báo được ghi bởi Terminal.writer().
+To test commands that write directly, continue using ShellTestClient and inspect session.screen() after the command finishes. Since output flows through the shell's terminal, the test can verify messages written by Terminal.writer().
 
-### Kiểm tra từng lớp riêng
+### Testing Each Layer Separately
 
-| Điều cần kiểm tra | Cách kiểm thử |
+| What to Verify | How to Test |
 |---|---|
-| Service tạo dữ liệu đúng | Unit test service |
-| Command trả về đúng object/string | Unit test command method |
-| Result handler định dạng đúng | Unit test handler với terminal/writer giả hoặc test hỗ trợ |
-| Spring Shell render kết quả đúng | @ShellTest và ShellTestClient |
-| Output trực tiếp xuất hiện đúng thứ tự | Test qua terminal giả lập |
-| Màu, cursor hoặc layout phức tạp | Test screen/terminal behavior và kiểm tra thủ công trên terminal mục tiêu khi cần |
+| Service produces accurate data | Unit-test the service |
+| Command returns the right object/string | Unit-test the command method |
+| Result handler formats properly | Unit-test the handler with a mock terminal/writer or test helper |
+| Spring Shell renders the result properly | @ShellTest and ShellTestClient |
+| Direct output appears in the right order | Test through simulated terminal |
+| Colors, cursor, or complex layout | Test screen/terminal behavior and manually verify on target terminal when needed |
 
-Không chỉ kiểm tra method trả về một chuỗi rồi kết luận output terminal đã đúng. Kết quả cuối còn phụ thuộc result handler, terminal và cách runner hiển thị.
+Do not merely test that a method returns a string and conclude terminal output is correct. Final output also depends on the result handler, terminal, and how the runner renders it.
 
-## 10. Output và exit code là hai vấn đề riêng
+## 10. Output and Exit Code Are Separate Concerns
 
-Một command có thể in thông báo lỗi nhưng vẫn kết thúc với exit code thành công nếu ứng dụng chỉ trả về một chuỗi thông thường:
+A command can print an error message and still terminate with a success exit code if the application simply returns an ordinary string:
 
 ~~~java
 @ShellMethod(key = "orders delete")
 public String delete(@ShellOption("--id") long orderId) {
     if (!orderService.exists(orderId)) {
-        return "Không tìm thấy đơn hàng " + orderId;
+        return "Order not found: " + orderId;
     }
     orderService.delete(orderId);
-    return "Đã xóa đơn hàng " + orderId;
+    return "Deleted order " + orderId;
 }
 ~~~
 
-Chuỗi Không tìm thấy... chỉ là nội dung kết quả. Nó không tự động có nghĩa là command thất bại đối với script hoặc CI.
+The string Order not found... is just result content. It does not automatically mean the command failed for scripts or CI.
 
-Nếu lỗi cần được biểu diễn như thất bại, hãy dùng exception handling hoặc cơ chế exit-code mapping của Spring Shell. Không dùng màu đỏ, tiền tố ERROR: hay việc ghi ra System.err làm tín hiệu duy nhất cho hệ thống gọi.
+If an error must be represented as a failure, use exception handling or Spring Shell's exit-code mapping mechanism. Do not rely on red text, an ERROR: prefix, or writing to System.err as the sole signal to calling systems.
 
-Tương tự, command ghi trực tiếp thông báo thành công không tự tạo ra exit code thành công hoặc thất bại theo nội dung thông báo. Output là giao diện cho người đọc; exit status là kết quả điều khiển cho shell script và tiến trình bên ngoài.
+Similarly, a command that directly writes a success message does not automatically produce a success or failure exit code based on the message text. Output is the interface for human readers; exit status is the control signal for shell scripts and external processes.
 
-## 11. Những lỗi thường gặp
+## 11. Common Pitfalls
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Object hiển thị thành chuỗi kiểu Java | Không có result handler riêng, DefaultResultHandler dùng toString() | Trả về chuỗi đã định dạng hoặc đăng ký ResultHandler<T> |
-| Thông báo xuất hiện hai lần | Vừa ghi qua terminal vừa trả về cùng nội dung | Chọn một cách cho mỗi phần output; dùng void nếu đã ghi toàn bộ |
-| Thông báo tiến trình chỉ xuất hiện sau khi command kết thúc | Writer còn giữ buffer | Gọi flush() sau mốc tiến độ cần hiển thị ngay |
-| Output không xuất hiện trong màn hình test | Ghi bằng System.out thay vì terminal giả lập | Dùng Terminal.writer() hoặc kiểm thử đúng luồng standard output |
-| Output và log xen lẫn nhau | Dùng nhiều kênh ghi không có quy ước | Dùng terminal cho thông báo người dùng, logger cho log vận hành |
-| Test method pass nhưng terminal hiển thị sai | Chỉ kiểm thử giá trị trả về, chưa kiểm thử result handler | Thêm @ShellTest và kiểm tra ShellScreen |
-| Bảng/object bị hiển thị bằng toString() | Dùng kiểu dữ liệu không có formatter | Viết formatter hoặc result handler chuyên biệt |
-| Thông báo lỗi nhưng CI nhận exit code 0 | Chỉ trả về một chuỗi báo lỗi | Dùng exception resolver hoặc exit-code mapping |
-| Thứ tự output không ổn định | Trộn System.out và Terminal.writer() | Dùng một writer chính cho command |
-| Tiến trình nền ghi ra terminal sau khi command đã kết thúc | Worker thread giữ writer và tiếp tục ghi | Quản lý vòng đời tác vụ; chỉ ghi khi phiên shell còn hợp lệ |
-| Output bị thiếu dòng cuối | Không flush trước khi luồng kết thúc hoặc context đóng | Flush sau nội dung cuối và kiểm tra vòng đời writer |
+| Object renders as a Java-style string | No custom result handler; DefaultResultHandler uses toString() | Return a formatted string or register a ResultHandler<T> |
+| Message appears twice | Writing to terminal and also returning the same content | Pick one approach per output piece; use void if everything was written |
+| Progress messages only appear after command finishes | Writer is still buffering | Call flush() after checkpoints that should appear immediately |
+| Output missing from test screen | Writing with System.out instead of simulated terminal | Use Terminal.writer() or test the proper standard output stream |
+| Output and logs interleaved | Using multiple output channels without convention | Use terminal for user messages, logger for operational logs |
+| Method test passes but terminal displays incorrectly | Tested return value only, not the result handler | Add @ShellTest and inspect ShellScreen |
+| Table/object rendered via toString() | Returning a data type without a formatter | Write a formatter or dedicated result handler |
+| Error message shown yet CI receives exit code 0 | Merely returning an error string | Use exception resolvers or exit-code mapping |
+| Unstable output ordering | Mixing System.out and Terminal.writer() | Use one primary writer for the command |
+| Background task writes to terminal after command finishes | Worker thread kept writer and keeps writing | Manage task lifecycle; only write while shell session is valid |
+| Final line missing from output | Not flushing before stream ends or context closes | Flush after final content and check writer lifecycle |
 
-## 12. Checklist chọn cách xuất output
+## 12. Checklist for Choosing Output Approach
 
-- Xác định command cần một kết quả cuối hay nhiều thông báo trong lúc xử lý.
-- Ưu tiên trả về String hoặc kiểu dữ liệu có formatter khi chỉ cần một kết quả.
-- Nhớ rằng Spring Shell chuyển giá trị trả về qua ResultHandlerService.
-- Không dựa vào Object.toString() làm giao diện công khai nếu định dạng cần ổn định.
-- Dùng ResultHandler<T> khi một kiểu kết quả cần cách render dùng chung.
-- Dùng Terminal.writer() hoặc terminal lấy từ CommandContext khi cần ghi trực tiếp.
-- Dùng void nếu command đã tự ghi toàn bộ nội dung.
-- Gọi flush() sau thông báo tiến trình cần hiển thị ngay.
-- Không ghi cùng một thông báo qua terminal rồi trả về lặp lại.
-- Không trộn System.out và Terminal.writer() nếu không có lý do rõ ràng.
-- Dùng logger cho log kỹ thuật, terminal cho thông tin hướng tới người dùng.
-- Kiểm thử output cuối qua @ShellTest và ShellTestClient.
-- Kiểm tra exit code riêng với nội dung thông báo.
-- Quản lý việc ghi output từ tác vụ bất đồng bộ để tránh ghi sau khi command kết thúc.
+- Determine whether the command needs one final result or multiple messages during execution.
+- Prefer returning String or a formatted type when only a single result is needed.
+- Remember that Spring Shell routes return values through ResultHandlerService.
+- Do not rely on Object.toString() as a public CLI contract if formatting must stay stable.
+- Use ResultHandler<T> when a result type needs shared rendering logic.
+- Use Terminal.writer() or the terminal from CommandContext when direct writing is needed.
+- Use void if the command already wrote all of its content directly.
+- Call flush() after progress messages that should appear right away.
+- Do not write the same message via the terminal and return it redundantly.
+- Do not mix System.out and Terminal.writer() without a clear reason.
+- Use a logger for technical logs and the terminal for user-facing information.
+- Test final output with @ShellTest and ShellTestClient.
+- Verify exit codes separately from message text.
+- Manage output writes from asynchronous tasks to avoid writing after the command ends.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercise
 
-Xây dựng hai command cho đơn hàng:
+Build two commands for orders:
 
-1. Tạo command orders total --id <id> trả về chuỗi tổng tiền.
-2. Tạo command orders export --file <path> ghi thông báo bắt đầu và hoàn tất qua Terminal.writer().
-3. Dùng PrintWriter.flush() sau thông báo bắt đầu để người dùng nhìn thấy trước khi export hoàn tất.
-4. Viết unit test cho service tính tổng tiền.
-5. Viết unit test cho method orders total để kiểm tra chuỗi trả về.
-6. Viết @ShellTest để xác nhận chuỗi kết quả được render trên shell screen.
-7. Viết test cho command export để xác nhận hai thông báo xuất hiện qua terminal giả lập.
-8. Thử bỏ flush() ở thông báo bắt đầu và quan sát khác biệt trong test hoặc terminal.
-9. Tạo record OrderReport và ResultHandler<OrderReport> để hiển thị báo cáo theo nhiều dòng.
-10. Cho command trả về OrderReport; xác nhận Spring Shell dùng handler đã đăng ký.
-11. Thử trả về object không có handler riêng và quan sát fallback toString().
-12. Tạo tình huống không tìm thấy đơn hàng; quyết định đây là kết quả nghiệp vụ bình thường hay lỗi command cần exit code khác.
-13. Xác nhận command không vừa ghi trực tiếp vừa trả về cùng một thông báo.
+1. Create the command orders total --id <id> returning a formatted total string.
+2. Create the command orders export --file <path> writing start and completion messages via Terminal.writer().
+3. Use PrintWriter.flush() after the start message so users see it before export completes.
+4. Write a unit test for the service that calculates totals.
+5. Write a unit test for the orders total method to check the returned string.
+6. Write a @ShellTest to confirm the result string is rendered on the shell screen.
+7. Write a test for the export command to confirm both messages appear through the simulated terminal.
+8. Try removing flush() on the start message and observe the difference in tests or the terminal.
+9. Create an OrderReport record and a ResultHandler<OrderReport> to render a multi-line report.
+10. Have the command return OrderReport; verify Spring Shell invokes the registered handler.
+11. Try returning an object without a custom handler and observe the toString() fallback.
+12. Create a missing-order scenario; decide whether it is a normal business result or a command failure requiring a non-zero exit code.
+13. Verify the command neither writes directly nor returns the same message twice.
 
-Khi hoàn thành, hãy giải thích vì sao return "Đã xuất file" và terminal.writer().println("Đã xuất file") có luồng xử lý khác nhau, và vì sao một chuỗi có nội dung lỗi không tự động làm command thất bại trong script.
+Once completed, explain why return "File exported" and terminal.writer().println("File exported") follow different processing paths, and why a string containing error text does not automatically fail a command in scripts.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Writing](https://docs.spring.io/spring-shell/reference/3.3/commands/writing.html): ghi output bằng System.out, Terminal.writer() và CommandContext.
-- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): command method trả về giá trị và kết quả được hiển thị trong shell.
-- [Spring Shell 3.3.0 – CommandContext API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): context của command và phương thức getTerminal().
-- [Spring Shell 3.3.0 – ResultHandler API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ResultHandler.html): hợp đồng xử lý kết quả của method invocation.
-- [Spring Shell 3.3.0 – DefaultResultHandler API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/DefaultResultHandler.html): handler dự phòng dùng Object.toString().
-- [Spring Shell 3.3.0 – ResultHandlerConfig API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/ResultHandlerConfig.html): các result handler mặc định.
-- [Spring Shell 3.3.0 – SpringShellAutoConfiguration API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellAutoConfiguration.html): đăng ký ResultHandlerService từ tập bean ResultHandler.
-- [Spring Shell 3.3 – Testing](https://docs.spring.io/spring-shell/reference/3.3/testing.html): kiểm thử command và output qua test support.
+- [Spring Shell 3.3 – Writing](https://docs.spring.io/spring-shell/reference/3.3/commands/writing.html): writing output using System.out, Terminal.writer(), and CommandContext.
+- [Spring Shell 3.3 – Getting Started](https://docs.spring.io/spring-shell/reference/3.3/getting-started.html): command methods returning values and results rendered in the shell.
+- [Spring Shell 3.3.0 – CommandContext API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/command/CommandContext.html): command context and the getTerminal() method.
+- [Spring Shell 3.3.0 – ResultHandler API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/ResultHandler.html): contract for handling method invocation results.
+- [Spring Shell 3.3.0 – DefaultResultHandler API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/DefaultResultHandler.html): fallback handler using Object.toString().
+- [Spring Shell 3.3.0 – ResultHandlerConfig API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/result/ResultHandlerConfig.html): default result handlers.
+- [Spring Shell 3.3.0 – SpringShellAutoConfiguration API](https://docs.spring.io/spring-shell/docs/3.3.0/api/org/springframework/shell/boot/SpringShellAutoConfiguration.html): registering ResultHandlerService from ResultHandler beans.
+- [Spring Shell 3.3 – Testing](https://docs.spring.io/spring-shell/reference/3.3/testing.html): testing commands and output via test support.

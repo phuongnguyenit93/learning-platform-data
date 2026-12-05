@@ -1,22 +1,22 @@
-# Quy định chuyển đổi đối tượng và tuần tự hóa cho kho lưu trữ đích
+# Defining Object Conversion and Serialization for the Target Store
 
-Một custom `KeyValueAdapter` phải xác định rõ cách biểu diễn dữ liệu mà kho đích có thể lưu và trả về. Entity trong ứng dụng thường chứa kiểu miền như `Money`, `UUID`, `Instant`, enum hoặc object lồng nhau; backend có thể chỉ hỗ trợ chuỗi, số, byte array, hash hoặc một cấu trúc value riêng. Vì vậy cần thiết kế quy tắc **ánh xạ**, **chuyển đổi kiểu** và **tuần tự hóa** trước khi triển khai adapter.
+A custom `KeyValueAdapter` must clearly define how data is represented so the target store can persist and return it. Application entities often contain domain types such as `Money`, `UUID`, `Instant`, enums, or nested objects; the backend may only support strings, numbers, byte arrays, hashes, or a proprietary value structure. Therefore, rules for **mapping**, **type conversion**, and **serialization** should be designed before implementing the adapter.
 
-Trong `SPRING_DATA_KEY_VALUE`, `KeyValueTemplate` cung cấp API thao tác chung, còn `KeyValueAdapter` kết nối tới backend. Adapter có thể lưu object trực tiếp, lưu từng thuộc tính dưới dạng field, hoặc mã hóa một representation thành JSON/binary. Không có một định dạng tuần tự hóa bắt buộc cho mọi adapter. Lựa chọn phải phù hợp với khả năng của kho đích, cách truy vấn, yêu cầu tương thích dữ liệu và vòng đời vận hành.
+In `SPRING_DATA_KEY_VALUE`, `KeyValueTemplate` provides the general operations API, while `KeyValueAdapter` connects to the backend. An adapter may store objects directly, store individual properties as fields, or encode a representation into JSON/binary. There is no single mandatory serialization format for every adapter. The choice must match the target store's capabilities, query patterns, data-compatibility requirements, and operational lifecycle.
 
-## 1. Phân biệt ánh xạ, chuyển đổi và tuần tự hóa
+## 1. Distinguishing Mapping, Conversion, and Serialization
 
-Ba khái niệm này liên quan nhưng giải quyết các câu hỏi khác nhau:
+These three concepts are related but answer different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Metadata/ánh xạ entity | Entity có những thuộc tính nào? ID và keyspace nằm ở đâu? Thuộc tính nào được lưu? | `@Id`, `@KeySpace`, `@Transient`, persistent property metadata |
-| Chuyển đổi kiểu | Giá trị miền được biểu diễn bằng kiểu mà tầng lưu trữ hiểu như thế nào? | `Money` thành `BigDecimal` hoặc chuỗi; `UUID` thành chuỗi |
-| Tuần tự hóa | Một object/representation được mã hóa thành định dạng nào để lưu hoặc truyền? | Object thành JSON bytes, CBOR, BSON hoặc binary payload |
+| Entity metadata/mapping | What properties does the entity have? Where are the ID and keyspace? Which properties are persisted? | `@Id`, `@KeySpace`, `@Transient`, persistent property metadata |
+| Type conversion | How is a domain value represented in a type the storage layer understands? | `Money` to `BigDecimal` or string; `UUID` to string |
+| Serialization | Which format is an object/representation encoded into for storage or transport? | Object to JSON bytes, CBOR, BSON, or binary payload |
 
-Metadata mô tả cấu trúc và ý nghĩa của entity. Converter thay đổi kiểu hoặc representation của một giá trị. Serializer mã hóa representation thành định dạng truyền/lưu trữ. Adapter sau đó dùng representation phù hợp với API của backend.
+Metadata describes the entity's structure and meaning. A converter changes the type or representation of a value. A serializer encodes that representation into a transport/storage format. The adapter then uses the representation appropriate for the backend's API.
 
-Ví dụ với entity `Customer`:
+Example with a `Customer` entity:
 
 ```text
 Customer domain object
@@ -26,68 +26,68 @@ Customer domain object
   updatedAt: Instant
 ```
 
-Một thiết kế có thể diễn ra như sau:
+One design might proceed as follows:
 
-1. Metadata nhận diện entity, ID và keyspace `customers`.
-2. Converter biểu diễn `Money` bằng một cấu trúc có `amount` và `currency`.
-3. Serializer mã hóa cấu trúc thành JSON bytes.
-4. Adapter ghi byte array vào key tương ứng trong backend.
+1. Metadata identifies the entity, ID, and keyspace `customers`.
+2. A converter represents `Money` as a structure containing `amount` and `currency`.
+3. A serializer encodes the structure into JSON bytes.
+4. The adapter writes the byte array to the corresponding key in the backend.
 
-Một adapter khác có thể ghi các field riêng vào hash và không cần serialize toàn entity. Với `MapKeyValueAdapter`, object có thể được giữ trực tiếp trong bộ nhớ nên không cần JSON hoặc byte array. Cần xác định rõ adapter đang dùng đường nào.
+Another adapter might write individual fields into a hash without serializing the whole entity. With `MapKeyValueAdapter`, objects can be held directly in memory, so JSON or byte arrays are not needed. Make it explicit which path your adapter uses.
 
-## 2. Chọn ranh giới chuyển đổi trong kiến trúc
+## 2. Choosing Conversion Boundaries in the Architecture
 
-Khi thiết kế adapter, hãy quyết định thành phần nào chịu trách nhiệm cho từng bước:
+When designing an adapter, decide which component is responsible for each step:
 
-| Thành phần | Trách nhiệm nên có |
+| Component | Expected responsibility |
 |---|---|
-| Domain model | Biểu diễn quy tắc và kiểu dữ liệu của nghiệp vụ |
-| Spring Data mapping metadata | Xác định entity, ID, keyspace và persistent properties |
-| Mapping converter/custom conversions | Chuyển kiểu thuộc tính theo quy tắc mapping được đăng ký |
-| Serializer/codec | Mã hóa và giải mã representation thành JSON, byte array hoặc định dạng khác |
-| Custom `KeyValueAdapter` | Chuyển keyspace/key/value thành thao tác cụ thể trên backend |
-| Backend | Lưu và trả dữ liệu theo primitive/structure mà backend hỗ trợ |
+| Domain model | Expresses business rules and domain data types |
+| Spring Data mapping metadata | Identifies entities, IDs, keyspaces, and persistent properties |
+| Mapping converter/custom conversions | Converts property types according to registered mapping rules |
+| Serializer/codec | Encodes and decodes representations to/from JSON, byte arrays, or other formats |
+| Custom `KeyValueAdapter` | Translates keyspace/key/value into concrete backend operations |
+| Backend | Stores and returns data using the primitives/structures supported by the backend |
 
-Không phải dự án nào cũng cần đủ các lớp riêng biệt. Nếu backend nhận object Java và adapter giữ object trực tiếp, serializer có thể không tồn tại. Nếu backend chỉ nhận bytes, adapter cần một codec hoặc một thành phần mapping/serialization được cấu hình rõ ràng.
+Not every project needs all of these as separate layers. If the backend accepts Java objects and the adapter holds objects directly, a serializer might not exist. If the backend accepts only bytes, the adapter needs a codec or a clearly configured mapping/serialization component.
 
-Điều quan trọng là không vô tình áp dụng cùng một bước hai lần. Ví dụ, nếu converter đã biến `Money` thành chuỗi, serializer nên mã hóa representation đó theo hợp đồng đã chọn; không nên lại serialize chuỗi thành một JSON string có thêm lớp escape ngoài ý muốn.
+It is important not to accidentally apply the same step twice. For example, if a converter already turned `Money` into a string, the serializer should encode that representation per the chosen contract; it should not re-serialize the string into a JSON string with unintended extra escaping.
 
-## 3. Quyết định backend lưu object, field hay payload
+## 3. Deciding Whether the Backend Stores Objects, Fields, or Payloads
 
-Ba kiểu tổ chức phổ biến có đặc điểm khác nhau:
+Three common storage models have distinct trade-offs:
 
-| Cách lưu | Representation | Ưu điểm | Đánh đổi |
+| Storage style | Representation | Advantages | Trade-offs |
 |---|---|---|---|
-| Object trực tiếp | Object Java trong bộ nhớ hoặc backend hỗ trợ object | Đơn giản, không cần codec riêng trong một số trường hợp | Phụ thuộc kiểu runtime, có thể giữ tham chiếu mutable, khó chia sẻ giữa tiến trình |
-| Field riêng | Hash/map/document với từng thuộc tính | Có thể truy vấn hoặc cập nhật từng field nếu backend hỗ trợ | Cần quy tắc tên field, chuyển đổi từng kiểu và xử lý cấu trúc lồng nhau |
-| Payload JSON/binary | Một chuỗi hoặc byte array đại diện cho toàn object | Dễ truyền, lưu, backup và quản lý format theo phiên bản | Truy vấn field phụ thuộc backend; thay đổi schema cần tương thích/migration |
+| Direct object | Java object in memory or an object-capable backend | Simple, no custom codec needed in some cases | Coupled to runtime types, may hold mutable references, hard to share across processes |
+| Individual fields | Hash/map/document with separate properties | Allows querying or updating individual fields if supported by the backend | Requires field naming rules, per-type conversion, and nested structure handling |
+| JSON/binary payload | A string or byte array representing the entire object | Easy to transmit, store, back up, and version formats | Field queries depend on backend capabilities; schema changes require compatibility/migration |
 
-Ví dụ, nếu nghiệp vụ thường xuyên lọc theo `status` và sắp xếp theo `updatedAt`, lưu field riêng có thể phù hợp hơn nếu backend có index cho các field đó. Nếu dữ liệu chỉ được đọc/ghi nguyên khối theo ID, payload JSON hoặc binary có thể đơn giản hơn.
+For example, if business logic frequently filters by `status` and sorts by `updatedAt`, storing individual fields may fit better when the backend indexes those fields. If data is only read/written whole by ID, a JSON or binary payload can be simpler.
 
-Hãy quyết định theo mẫu truy cập thực tế, không chỉ theo sự tiện lợi của thư viện serializer.
+Decide based on actual access patterns, not merely the convenience of a serialization library.
 
-## 4. Quy tắc chuyển đổi các kiểu miền
+## 4. Conversion Rules for Domain Types
 
-Converter cần có quy tắc rõ ràng cho từng kiểu đặc biệt. Một số lựa chọn thường gặp:
+Converters need clear rules for each specialized type. Common choices include:
 
-| Kiểu miền | Representation gợi ý | Điểm cần chú ý |
+| Domain type | Suggested representation | Key considerations |
 |---|---|---|
-| `UUID` | Chuỗi canonical hoặc 16 bytes | Dùng cùng một format khi ghi và đọc; không thay đổi cách viết giữa các phiên bản |
-| `BigDecimal` | Chuỗi thập phân hoặc kiểu decimal chính xác của backend | Tránh chuyển qua `double` nếu cần giữ độ chính xác tiền tệ |
-| `Money` | Object có `amount` và `currency` | Không chỉ lưu amount rồi làm mất đơn vị tiền tệ |
-| `Instant` | Epoch milliseconds/microseconds hoặc ISO-8601 UTC | Thống nhất độ chính xác và múi giờ |
-| `LocalDate` | ISO date `yyyy-MM-dd` hoặc kiểu date của backend | Không tự gắn múi giờ cho kiểu chỉ chứa ngày |
-| Enum | Tên/code ổn định | Tránh lưu ordinal vì đổi thứ tự enum có thể làm dữ liệu cũ đổi ý nghĩa |
-| Collection | Array/list hoặc cấu trúc riêng | Xác định thứ tự, phần tử trùng và cách biểu diễn rỗng |
-| Object lồng nhau | Nested document hoặc các field có đường dẫn | Xác định cách xử lý field thiếu, null và thay đổi cấu trúc |
+| `UUID` | Canonical string or 16 bytes | Use the exact same format on write and read; do not change formatting across versions |
+| `BigDecimal` | Decimal string or backend exact decimal type | Avoid converting through `double` when currency precision must be preserved |
+| `Money` | Object with `amount` and `currency` | Never store only the amount and lose the currency unit |
+| `Instant` | Epoch milliseconds/microseconds or ISO-8601 UTC | Standardize precision and time zone |
+| `LocalDate` | ISO date `yyyy-MM-dd` or backend date type | Do not attach a time zone to a date-only type |
+| Enum | Stable name/code | Avoid storing ordinals because reordering enum constants alters old data's meaning |
+| Collection | Array/list or dedicated structure | Define ordering, duplicates, and empty representation |
+| Nested object | Nested document or path-prefixed fields | Define handling for missing fields, nulls, and structural changes |
 
-Converter ghi và đọc phải đối xứng về mặt ý nghĩa. Nếu `Money` được ghi thành amount cùng currency, chiều đọc phải khôi phục cả hai trường. Nếu dùng code enum, phải có bảng ánh xạ ổn định và xử lý code không còn tồn tại.
+Write and read converters must be semantically symmetric. If `Money` is written as amount plus currency, reading must restore both fields. If enum codes are used, maintain a stable mapping table and handle codes that no longer exist.
 
-## 5. Ví dụ Spring Converter cho kiểu miền
+## 5. Example Spring Converters for Domain Types
 
-Spring Data có thể sử dụng `Converter<S, T>` để chuyển kiểu. `@WritingConverter` và `@ReadingConverter` giúp chỉ rõ chiều ghi/đọc khi converter được đăng ký trong mapping conversion infrastructure.
+Spring Data can use `Converter<S, T>` for type conversion. `@WritingConverter` and `@ReadingConverter` explicitly mark write/read direction when converters are registered in the mapping conversion infrastructure.
 
-Ví dụ `Money` được chuyển thành chuỗi có định dạng cố định:
+Example converting `Money` to a fixed-format string:
 
 ```java
 import java.math.BigDecimal;
@@ -96,7 +96,7 @@ public record Money(BigDecimal amount, String currency) {
 }
 ```
 
-Converter chiều ghi:
+Write-direction converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -112,7 +112,7 @@ public class MoneyToStringConverter implements Converter<Money, String> {
 }
 ```
 
-Converter chiều đọc:
+Read-direction converter:
 
 ```java
 import java.math.BigDecimal;
@@ -135,17 +135,17 @@ public class StringToMoneyConverter implements Converter<String, Money> {
 }
 ```
 
-Hai converter trên minh họa một format đơn giản. Trong ứng dụng thực tế, cần xác thực mã tiền tệ, giới hạn độ dài, quy tắc scale và lỗi dữ liệu. Dấu phân cách cũng phải được escape hoặc thay bằng representation có cấu trúc nếu giá trị có thể chứa ký tự đó.
+The two converters above illustrate a simple format. In a real application, validate currency codes, length limits, scale rules, and malformed data. The delimiter must also be escaped or replaced with a structured representation if values can contain that character.
 
-**Khai báo converter chưa đồng nghĩa converter được tự động sử dụng.** Phải đăng ký chúng với `CustomConversions`/mapping conversion infrastructure mà `KeyValueTemplate` hoặc adapter thực sự dùng. Nếu custom adapter tự nhận entity rồi tự serialize bằng Jackson, các converter Spring Data sẽ không tự chạy trừ khi adapter chủ động gọi mapping converter đã cấu hình.
+**Declaring converters does not mean they are used automatically.** They must be registered with `CustomConversions`/mapping conversion infrastructure that `KeyValueTemplate` or the adapter actually uses. If a custom adapter receives an entity and serializes it directly with Jackson, Spring Data converters will not run automatically unless the adapter explicitly invokes the configured mapping converter.
 
-Tên lớp cấu hình và cách tạo `CustomConversions` có thể khác theo phiên bản Spring Data. Hãy dùng API của phiên bản trong dự án và kiểm tra adapter đang dùng có nhận cùng converter registry hay không.
+Configuration class names and how `CustomConversions` is constructed may vary across Spring Data versions. Use the API for your project's version and verify that the active adapter shares the same converter registry.
 
-## 6. Tuần tự hóa JSON bằng Jackson
+## 6. JSON Serialization with Jackson
 
-Nếu backend nhận byte array, adapter có thể dùng serializer để mã hóa một storage document thành JSON bytes. Nên cân nhắc lưu một DTO dành cho persistence thay vì serialize trực tiếp domain aggregate.
+If the backend accepts byte arrays, an adapter can use a serializer to encode a storage document into JSON bytes. Consider storing a persistence-specific DTO rather than serializing domain aggregates directly.
 
-Ví dụ storage document:
+Example storage document:
 
 ```java
 import java.math.BigDecimal;
@@ -162,7 +162,7 @@ public record CustomerDocument(
 }
 ```
 
-Codec Jackson:
+Jackson codec:
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -188,13 +188,13 @@ public class CustomerDocumentCodec {
 }
 ```
 
-`JavaTimeModule` hỗ trợ các kiểu ngày giờ Java như `Instant`. Cấu hình `ObjectMapper` hoàn tất trước khi dùng và không thay đổi module sau khi đã bắt đầu serialize/deserialize.
+`JavaTimeModule` supports Java date/time types such as `Instant`. Finish configuring `ObjectMapper` before use and do not mutate modules once serialization/deserialization has begun.
 
-Codec trên dùng kiểu đích cố định `CustomerDocument`. Nếu một keyspace chứa nhiều loại entity, adapter cần một cơ chế xác định kiểu đích, ví dụ registry ánh xạ keyspace hoặc type alias ổn định. Không nên deserialize tùy ý theo tên class được lấy trực tiếp từ payload không đáng tin cậy.
+The codec above uses a fixed target type `CustomerDocument`. If a keyspace contains multiple entity types, the adapter needs a mechanism to resolve the target type, such as a keyspace-mapping registry or stable type aliases. Do not deserialize arbitrary class names taken directly from untrusted payloads.
 
-## 7. Tích hợp codec vào custom adapter
+## 7. Integrating the Codec into a Custom Adapter
 
-Custom adapter cần chuyển keyspace và ID thành địa chỉ backend, rồi encode/decode value theo hợp đồng đã chọn. Đoạn mã sau là **mã giả minh họa ranh giới**, không phải chữ ký API hoàn chỉnh của một backend cụ thể:
+A custom adapter must translate keyspace and ID into a backend address, then encode/decode the value per the chosen contract. The following snippet is **pseudocode illustrating the boundary**, not the complete API signature of a specific backend:
 
 ```java
 public Object get(Object id, String keyspace) {
@@ -225,64 +225,64 @@ public void put(Object value, Object id, String keyspace) {
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `targetStore` đại diện cho API của backend.
-- `keyCodec` chuẩn hóa ID thành dạng key mà backend chấp nhận.
-- `mappingConverter` là thành phần ánh xạ object và storage representation nếu adapter được cấu hình dùng nó.
-- `typeRegistry` dùng alias ổn định để xác định kiểu entity; không dựa vào tên class tùy ý trong payload.
-- `documentCodec` thực hiện JSON/binary serialization.
+- `targetStore` represents the backend's API.
+- `keyCodec` normalizes the ID into a key format accepted by the backend.
+- `mappingConverter` is the component mapping objects and storage representations if the adapter is configured to use one.
+- `typeRegistry` uses stable aliases to identify entity types rather than trusting arbitrary class names in payloads.
+- `documentCodec` performs JSON/binary serialization.
 
-Một custom adapter thực tế cần triển khai đầy đủ hợp đồng `KeyValueAdapter` của phiên bản Spring Data đang dùng. Đặc biệt, phải bảo đảm các phương thức ghi, đọc, lấy toàn bộ value, đếm và xóa sử dụng nhất quán cùng quy tắc keyspace/key/value.
+A real custom adapter must implement the full `KeyValueAdapter` contract for the Spring Data version in use. In particular, ensure that write, read, retrieve-all, count, and delete methods consistently apply the exact same keyspace/key/value rules.
 
-## 8. Key encoding tách biệt với value serialization
+## 8. Separating Key Encoding from Value Serialization
 
-Keyspace và ID tạo địa chỉ lưu trữ; value serializer chỉ mã hóa nội dung được lưu tại địa chỉ đó. Không nên trộn hai trách nhiệm này.
+Keyspace and ID form the storage address; the value serializer only encodes the content stored at that address. Do not mix these two responsibilities.
 
-Ví dụ:
+Example:
 
 ```text
 keyspace = customers
 id       = UUID("...")
 backend key = "customers:<canonical-uuid>"
-value        = JSON bytes của CustomerDocument
+value        = CustomerDocument JSON bytes
 ```
 
-Quy tắc key cần ổn định:
+Key rules must be stable:
 
-- Cùng một ID phải tạo ra cùng representation khi ghi và đọc.
-- Không bỏ mất keyspace nếu backend dùng chung một namespace vật lý cho nhiều entity.
-- Nếu keyspace có tenant, phải xác thực tenant context và dùng cùng quy tắc ở mọi thao tác.
-- Tránh ký tự phân cách không được escape nếu backend key được ghép từ nhiều phần.
-- Đánh giá giới hạn độ dài key và quy tắc encoding của backend.
+- The same ID must produce the exact same representation on write and read.
+- Never drop the keyspace if the backend shares a physical namespace across multiple entities.
+- If keyspaces are tenant-scoped, validate tenant context and apply the same rule across all operations.
+- Avoid unescaped delimiters if backend keys are concatenated from multiple parts.
+- Evaluate backend key length limits and encoding rules.
 
-Thay đổi key encoding có thể làm ứng dụng không tìm thấy dữ liệu cũ dù value payload không đổi. Đây là một migration riêng với migration schema của JSON/document.
+Changing key encoding can prevent the application from finding existing data even when value payloads have not changed. That is a separate migration from JSON/document schema migration.
 
-## 9. Quy tắc field, null và giá trị thiếu
+## 9. Rules for Fields, Nulls, and Missing Values
 
-Khi lưu object thành document hoặc hash, cần phân biệt ba trạng thái:
+When storing objects as documents or hashes, distinguish three states:
 
-1. Field không xuất hiện.
-2. Field xuất hiện với giá trị `null`.
-3. Field xuất hiện với giá trị mặc định như `0`, `false` hoặc chuỗi rỗng.
+1. Field absent.
+2. Field present with value `null`.
+3. Field present with a default value such as `0`, `false`, or an empty string.
 
-Ba trạng thái này có thể mang ý nghĩa khác nhau. Ví dụ, field `discount` không có có thể biểu thị dữ liệu được tạo từ schema cũ; `discount = null` có thể biểu thị chưa xác định; `discount = 0` có thể biểu thị không giảm giá.
+These three states can carry different meanings. For example, an absent `discount` field may indicate data created under an older schema; `discount = null` may indicate unspecified; `discount = 0` may indicate no discount.
 
-Hãy quy định rõ:
+Define explicitly:
 
-- Field nào bắt buộc và field nào có thể vắng mặt.
-- Null có được lưu hay được bỏ qua.
-- Giá trị mặc định được áp dụng khi đọc dữ liệu cũ như thế nào.
-- Unknown field có bị bỏ qua, giữ lại hay gây lỗi.
-- Collection rỗng khác collection không tồn tại như thế nào.
+- Which fields are required and which may be absent.
+- Whether nulls are stored or omitted.
+- How default values are applied when reading legacy data.
+- Whether unknown fields are ignored, preserved, or cause an error.
+- How an empty collection differs from an absent collection.
 
-Nếu backend lưu từng field riêng, các quy tắc này phải được áp dụng trong mapping layer hoặc adapter. Nếu lưu JSON, serializer/deserializer cần được cấu hình và kiểm thử theo cùng quy ước.
+If the backend stores individual fields, enforce these rules in the mapping layer or adapter. If storing JSON, configure and test the serializer/deserializer under the exact same conventions.
 
-## 10. Phiên bản schema và tương thích dữ liệu cũ
+## 10. Schema Versioning and Legacy Data Compatibility
 
-Định dạng lưu trữ tồn tại lâu hơn một lần triển khai ứng dụng. Khi đổi tên field, kiểu dữ liệu hoặc cấu trúc nested object, adapter cần đọc được dữ liệu đã ghi bằng phiên bản trước hoặc có migration.
+Storage formats outlive individual application deployments. When renaming fields, changing data types, or altering nested object structures, the adapter must either read data written by previous versions or run migrations.
 
-Một document có thể mang phiên bản schema:
+A document can carry a schema version:
 
 ```json
 {
@@ -294,7 +294,7 @@ Một document có thể mang phiên bản schema:
 }
 ```
 
-Khi đọc, ứng dụng kiểm tra `schemaVersion` và chuyển document cũ sang representation hiện tại:
+On read, the application checks `schemaVersion` and converts older documents to the current representation:
 
 ```java
 CustomerDocument migrate(StoredDocument stored) {
@@ -308,88 +308,87 @@ CustomerDocument migrate(StoredDocument stored) {
 }
 ```
 
-`StoredDocument`, `migrateV1ToV2`, `readV2` và `UnsupportedSchemaVersionException` là các kiểu/hàm do ứng dụng định nghĩa để minh họa chiến lược. Với dữ liệu quan trọng, nên có test fixture của từng schema cũ và quy trình migration có thể chạy lại an toàn.
+`StoredDocument`, `migrateV1ToV2`, `readV2`, and `UnsupportedSchemaVersionException` are application-defined types/methods illustrating the strategy. For critical data, maintain test fixtures for every legacy schema and an idempotent migration procedure that can be rerun safely.
 
-Các chiến lược phổ biến:
+Common strategies:
 
-- **Backward-compatible reader:** code mới đọc được format cũ và mới.
-- **Expand and contract:** thêm field mới, đọc cả hai format, chuyển dữ liệu, rồi mới bỏ field cũ.
-- **Batch migration:** đọc từng phần, chuyển đổi và ghi lại theo checkpoint.
-- **Versioned keyspace:** ghi dữ liệu mới vào namespace mới rồi chuyển luồng đọc sau khi xác minh.
+- **Backward-compatible reader:** new code reads both old and new formats.
+- **Expand and contract:** add new fields, support reading both formats, backfill data, and only then remove old fields.
+- **Batch migration:** read incrementally, transform, and rewrite with checkpoints.
+- **Versioned keyspace:** write new data to a new namespace and switch reads after verification.
 
-Không nên chỉ đổi DTO rồi giả định mọi payload đã lưu sẽ tự thay đổi theo schema mới.
+Never change a DTO alone and assume all previously persisted payloads will magically conform to the new schema.
 
-## 11. Định dạng enum, số và thời gian cần ổn định
+## 11. Keeping Enum, Numeric, and Time Formats Stable
 
-Một số lựa chọn representation có thể làm dữ liệu cũ mất ý nghĩa nếu không được quy định:
+Several representation choices can silently corrupt the meaning of legacy data if left unspecified:
 
-- **Enum:** lưu tên hoặc code ổn định như `ACTIVE`, không lưu ordinal `0`, `1`, `2` nếu thứ tự khai báo enum có thể thay đổi.
-- **Tiền tệ:** lưu amount bằng decimal chính xác và currency riêng; tránh chuyển qua floating-point nếu cần độ chính xác.
-- **Thời gian:** thống nhất UTC và độ chính xác. Nếu backend lưu epoch, xác định milliseconds hay microseconds; nếu lưu chuỗi, dùng format có timezone rõ ràng.
-- **Boolean:** không chuyển tùy tiện giữa `true/false`, `1/0` và chuỗi.
-- **Binary:** ghi rõ encoding, độ dài và version của payload.
-- **Collection:** quy định list có giữ thứ tự không, set có loại trùng không, map có chuẩn hóa key không.
+- **Enum:** store stable names or codes like `ACTIVE`, not ordinals `0`, `1`, `2`, since reordering enum declarations changes meaning.
+- **Money:** store amounts as exact decimals alongside a separate currency; avoid floating-point types whenever exact precision is needed.
+- **Time:** standardize on UTC and precision. If the backend stores epochs, specify milliseconds vs. microseconds; if storing strings, use a format with an explicit timezone.
+- **Boolean:** do not arbitrarily mix `true/false`, `1/0`, and strings.
+- **Binary:** explicitly document payload encoding, length, and version.
+- **Collection:** specify whether lists preserve order, sets deduplicate, and maps normalize keys.
 
-Converter đọc cần xử lý dữ liệu cũ hoặc dữ liệu sai format bằng lỗi có ngữ cảnh, thay vì âm thầm trả giá trị mặc định có thể làm sai nghiệp vụ.
+Read converters should surface contextual errors for obsolete or malformed data instead of silently returning default values that could corrupt business logic.
 
-## 12. An toàn khi giải mã dữ liệu
+## 12. Safety When Decoding Data
 
-Serializer là ranh giới nhận dữ liệu từ backend. Nếu dữ liệu có thể bị sửa bởi tiến trình khác, import ngoài hoặc người dùng có quyền ghi, cần coi payload là input không đáng tin cậy.
+The serializer is the boundary receiving data from the backend. If data can be modified by another process, external imports, or users with write access, treat payloads as untrusted input.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-- Chỉ giải mã về những kiểu đã biết hoặc được whitelist qua type registry.
-- Tránh bật polymorphic default typing rộng cho payload không đáng tin cậy.
-- Không dùng Java native deserialization cho dữ liệu không tin cậy.
-- Giới hạn kích thước payload, độ sâu object và kích thước collection để tránh tiêu thụ tài nguyên quá mức.
-- Xác thực schema version, field bắt buộc, enum code và phạm vi số trước khi tạo domain object.
-- Không ghi secret, token hoặc dữ liệu nhạy cảm vào payload nếu backend/log/backup không có kiểm soát tương ứng.
-- Nếu cần mã hóa, quản lý key mã hóa và version key riêng với schema version; có kế hoạch rotate key.
+- Deserialize only into known types or types whitelisted through a type registry.
+- Avoid enabling broad polymorphic default typing for untrusted payloads.
+- Never use Java native deserialization for untrusted data.
+- Bound payload size, object depth, and collection sizes to prevent excessive resource consumption.
+- Validate schema version, required fields, enum codes, and numeric bounds before constructing domain objects.
+- Do not write secrets, tokens, or sensitive data into payloads if backends/logs/backups lack corresponding controls.
+- If encryption is required, manage encryption keys and key versions separately from schema versions, with a key rotation plan.
 
-Mã hóa không thay thế validation. Một payload được giải mã thành công vẫn có thể chứa dữ liệu không hợp lệ về nghiệp vụ.
+Encoding does not replace validation. A payload that decodes cleanly may still contain business-invalid data.
 
-## 13. Xử lý lỗi conversion và serialization
+## 13. Handling Conversion and Serialization Errors
 
-Lỗi có thể phát sinh ở nhiều bước:
+Errors can occur at multiple stages:
 
-| Bước | Ví dụ lỗi | Hướng xử lý |
+| Step | Example error | Resolution |
 |---|---|---|
-| Key encoding | ID null hoặc không biểu diễn được | Kiểm tra ID trước khi gọi backend |
-| Mapping/conversion | Không có converter cho kiểu miền | Đăng ký converter đúng chiều và kiểm thử round-trip |
-| Serialization | JSON không hợp lệ, kiểu không được hỗ trợ, payload quá lớn | Kiểm tra codec, schema và giới hạn payload |
-| Deserialization | Field thiếu, type alias không biết, schema version lạ | Dùng migration hoặc báo lỗi dữ liệu có ngữ cảnh |
-| Backend write/read | Timeout, từ chối kiểu value hoặc lỗi kết nối | Xử lý exception theo translator và chính sách backend |
+| Key encoding | Null or unrepresentable ID | Validate IDs before calling the backend |
+| Mapping/conversion | Missing converter for a domain type | Register bidirectional converters and test round-trips |
+| Serialization | Invalid JSON, unsupported type, oversized payload | Check codec, schema, and payload limits |
+| Deserialization | Missing field, unknown type alias, unrecognized schema version | Run migration or report a contextual data error |
+| Backend write/read | Timeout, rejected value type, or connection failure | Handle exceptions per translator and backend policy |
 
-Không nên bắt mọi exception rồi trả `null`. `null` thường mang nghĩa không tìm thấy value; nếu deserialize thất bại mà trả `null`, ứng dụng sẽ nhầm dữ liệu hỏng với dữ liệu không tồn tại.
+Do not catch every exception and return `null`. `null` typically means value not found; if deserialization fails and returns `null`, the application mistakes corrupted data for non-existent data.
 
-Khi bọc lỗi, giữ exception gốc làm cause và thêm thông tin thao tác, keyspace cùng schema version nếu phù hợp. Tránh đưa toàn bộ payload có thể chứa dữ liệu nhạy cảm vào message hoặc log.
+When wrapping errors, preserve the original exception as the cause and attach the operation, keyspace, and schema version where appropriate. Avoid placing entire payloads that may contain sensitive data into messages or logs.
 
-## 14. Kiểm thử quy tắc lưu và đọc
+## 14. Testing Read and Write Rules
 
-Một adapter cần kiểm thử cả representation và hành vi round-trip. Các nhóm kiểm thử nên có:
+An adapter must test both its representations and round-trip behavior. Essential test categories:
 
-1. **Round-trip:** encode rồi decode trả lại giá trị tương đương về mặt domain.
-2. **Precision:** `BigDecimal`, tiền tệ và thời gian không mất độ chính xác.
-3. **Null/missing/default:** phân biệt field thiếu, null và giá trị mặc định.
-4. **Enum compatibility:** code enum cũ vẫn đọc đúng sau khi thêm hoặc đổi tên enum.
-5. **Nested objects/collections:** cấu trúc lồng nhau và thứ tự collection được bảo toàn theo hợp đồng.
-6. **Schema compatibility:** payload của các phiên bản cũ được đọc hoặc migration đúng.
-7. **Unknown type/version:** dữ liệu không nhận diện được bị từ chối có kiểm soát.
-8. **Malformed payload:** JSON/binary hỏng không bị biến thành kết quả “không tìm thấy”.
-9. **Key stability:** cùng keyspace/ID luôn tạo cùng backend key.
-10. **Adapter integration:** put/get/delete/count sử dụng cùng quy tắc mapping và codec trên backend thực tế.
+1. **Round-trip:** encode then decode returns a domain-equivalent value.
+2. **Precision:** `BigDecimal`, currency, and timestamps retain exact precision.
+3. **Null/missing/default:** distinguish absent fields, nulls, and default values.
+4. **Enum compatibility:** legacy enum codes still read cleanly after adding or renaming enum constants.
+5. **Nested objects/collections:** nested structures and collection ordering are preserved per contract.
+6. **Schema compatibility:** payloads from older versions are read or migrated properly.
+7. **Unknown type/version:** unrecognized data is rejected in a controlled way.
+8. **Malformed payload:** corrupted JSON/binary is never turned into a "not found" result.
+9. **Key stability:** identical keyspace/ID always produces the identical backend key.
+10. **Adapter integration:** put/get/delete/count apply the same mapping and codec rules on the real backend.
 
-Nên giữ một số payload mẫu đã phát hành như golden fixtures. Khi thay serializer hoặc converter, chạy lại các fixture này để phát hiện thay đổi format ngoài ý muốn.
+Keep sample payloads from released versions as golden fixtures. Whenever changing serializers or converters, re-run those fixtures to catch unintended format regressions.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- Metadata mô tả entity, ID và keyspace; converter thay đổi kiểu/representation; serializer mã hóa representation thành JSON hoặc binary.
-- `KeyValueAdapter` quyết định cách đưa value vào backend. Không có quy tắc rằng mọi adapter đều phải serialize JSON.
-- Converter Spring Data chỉ được dùng khi mapping infrastructure/adapter thực sự đăng ký và gọi chúng; custom adapter tự serialize object sẽ không tự động áp dụng converter.
-- Chọn lưu object, field riêng hay payload theo mẫu truy vấn, khả năng backend và yêu cầu tương thích dữ liệu.
-- Giữ riêng key encoding và value serialization; thay đổi một trong hai có thể cần migration riêng.
-- Quy định rõ null, field thiếu, enum, decimal, thời gian, collection và schema version.
-- Dữ liệu đã lưu cần tương thích qua nhiều phiên bản ứng dụng; dùng versioning, reader tương thích hoặc migration có checkpoint.
-- Giải mã dữ liệu không tin cậy bằng type registry/whitelist, giới hạn payload và validation; tránh polymorphic deserialization rộng.
-- Kiểm thử round-trip, dữ liệu cũ, lỗi payload và integration với backend đích trước khi dựa vào adapter trong production.
-
+- Metadata describes entity, ID, and keyspace; converters change types/representations; serializers encode representations into JSON or binary.
+- `KeyValueAdapter` decides how values enter the backend. There is no rule requiring every adapter to serialize JSON.
+- Spring Data converters only run when the mapping infrastructure/adapter registers and invokes them; a custom adapter that serializes objects directly will not apply converters automatically.
+- Choose between storing objects, individual fields, or payloads based on query patterns, backend capabilities, and data-compatibility requirements.
+- Keep key encoding separate from value serialization; changing either one may require its own migration.
+- Explicitly define rules for nulls, missing fields, enums, decimals, timestamps, collections, and schema versions.
+- Persisted data must stay compatible across application versions; use versioning, backward-compatible readers, or checkpointed migrations.
+- Decode untrusted data using a type registry/whitelist, payload limits, and validation; avoid broad polymorphic deserialization.
+- Test round-trips, legacy data, malformed payloads, and target backend integration before relying on the adapter in production.

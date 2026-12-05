@@ -1,59 +1,59 @@
-# Giới hạn tự động gắn ServiceAccount token khi không cần
+# Restricting Automatic ServiceAccount Token Mounting When Unneeded
 
-## 1. Bối cảnh: chạy trong Kubernetes chưa có nghĩa là cần gọi Kubernetes API
+## 1. Context: Running in Kubernetes Does Not Automatically Mean Calling the Kubernetes API
 
-Một ứng dụng Spring Boot có thể nhận HTTP, gọi cơ sở dữ liệu, đọc cấu hình từ volume và gọi một Service qua DNS mà không cần tự xác thực với Kubernetes API. Nếu ứng dụng vẫn được gắn ServiceAccount token, tiến trình có thêm một thông tin xác thực dù chức năng nghiệp vụ không sử dụng nó.
+A Spring Boot application can handle HTTP traffic, call databases, read configuration from volumes, and call a Service via DNS without authenticating to the Kubernetes API itself. If the application still receives a mounted ServiceAccount token, the process carries an extra credential even though its business logic never uses it.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài học này thuộc chương **Bảo mật tích hợp**. Mục tiêu là quyết định thành phần nào thật sự cần token khi dùng DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher và kiểm tra sức khỏe Pod.
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Integration Security** chapter. The goal is to decide which components actually need a token when using DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, and Pod health checks.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt danh tính ServiceAccount, token, quyền RBAC và khả năng kết nối API.
-- Tắt tự động gắn token ở đúng vị trí trong ServiceAccount và Pod template.
-- Giữ ứng dụng hoạt động bằng DNS và cấu hình đã được mount khi không cần API.
-- Cấp token ngắn hạn có chủ đích cho trường hợp ngoại lệ.
-- Kiểm chứng Pod thực tế, quyền truy cập và các luồng chức năng sau thay đổi.
+- Distinguish ServiceAccount identity, token, RBAC permissions, and API connectivity.
+- Disable automatic token mounting in the right places in ServiceAccount and Pod templates.
+- Keep the application working via DNS and mounted configuration when the API is not needed.
+- Provision short-lived tokens deliberately for exception cases.
+- Verify the actual Pod, access permissions, and functional flows after changes.
 
-Nguyên tắc triển khai là: **chỉ đưa thông tin xác thực vào tiến trình có nhu cầu sử dụng rõ ràng**. Việc này bổ sung cho phân quyền tối thiểu bằng RBAC.
+The deployment principle is: **only supply credentials to processes with a clear usage requirement**. This complements least-privilege RBAC authorization.
 
-## 2. ServiceAccount, token, RBAC và mạng là bốn vấn đề khác nhau
+## 2. ServiceAccount, Token, RBAC, and Network Are Four Separate Concerns
 
-Xét một Pod sử dụng ServiceAccount catalog-app:
+Consider a Pod using the ServiceAccount catalog-app:
 
 ~~~text
 Pod
   |
   +-- serviceAccountName: catalog-app
-  |      Danh tính được gán cho Pod
+  |      Identity assigned to the Pod
   |
-  +-- token được mount, nếu có
-  |      Thông tin xác thực mà tiến trình có thể sử dụng
+  +-- mounted token, if present
+  |      Credential that the process can use
   |
   +-- RoleBinding / ClusterRoleBinding
-  |      Những quyền được cấp cho danh tính và các nhóm liên quan
+  |      Permissions granted to the identity and associated groups
   |
-  +-- đường mạng tới Kubernetes API
-         Khả năng kết nối tới máy chủ API
+  +-- network path to the Kubernetes API
+         Ability to reach the API server
 ~~~
 
-Bốn lớp này cần được kiểm tra độc lập:
+These four layers must be checked independently:
 
-| Thành phần | Trả lời câu hỏi nào? | Không tự bảo đảm điều gì? |
+| Component | What Question Does It Answer? | What Does It Not Guarantee by Itself? |
 | --- | --- | --- |
-| serviceAccountName | Pod gắn với ServiceAccount nào? | Không chứng minh token có trong filesystem |
-| Token | Client có thể trình thông tin xác thực nào? | Không tự cấp quyền đọc tài nguyên |
-| RBAC | Danh tính được phép thực hiện hành động nào? | Không chứng minh client có token hoặc kết nối được |
-| Mạng và TLS | Client có thể liên lạc và xác minh máy chủ không? | Không thay thế xác thực hoặc phân quyền |
+| serviceAccountName | Which ServiceAccount is the Pod bound to? | Does not prove a token exists in the filesystem |
+| Token | Which credential can the client present? | Does not automatically grant permission to read resources |
+| RBAC | Which actions is the identity allowed to perform? | Does not prove the client has a token or can connect |
+| Network and TLS | Can the client reach and verify the server? | Does not replace authentication or authorization |
 
-Đặt automountServiceAccountToken thành false không xóa ServiceAccount, không sửa RoleBinding và không thu hồi mọi thông tin xác thực khác. Một client vẫn có thể được cấu hình bằng kubeconfig hoặc token do cơ chế khác cung cấp.
+Setting automountServiceAccountToken to false does not delete the ServiceAccount, does not modify RoleBindings, and does not revoke other credentials. A client could still be configured via kubeconfig or a token provided by another mechanism.
 
-Điều giảm được ở đây là việc Kubernetes tự đưa bộ thông tin xác thực mặc định vào container khi không cần. Nếu mã trong container bị chiếm quyền hoặc vô tình đọc được file, việc không có token sẵn sẽ loại bỏ một nguồn thông tin xác thực có thể bị sử dụng ngoài ý muốn.
+What this reduces is Kubernetes automatically placing default credentials into the container when unnecessary. If code inside the container is compromised or accidentally reads files, having no token present removes a credential source that could be misused.
 
-## 3. Kubernetes tự gắn những gì?
+## 3. What Does Kubernetes Mount Automatically?
 
-Ở Kubernetes hiện đại, cơ chế mặc định sử dụng token có thời hạn qua projected volume. Kubelet lấy và làm mới token; không nên hiểu rằng mỗi ServiceAccount luôn đi kèm một Secret token tồn tại lâu dài. [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
+In modern Kubernetes, the default mechanism uses time-bound tokens via projected volumes. Kubelet obtains and refreshes the token; you should not assume that every ServiceAccount always comes with a long-lived token Secret. [Service Accounts](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Bộ volume mặc định thường có:
+The default volume layout typically includes:
 
 ~~~text
 /var/run/secrets/kubernetes.io/serviceaccount/
@@ -62,53 +62,53 @@ Bộ volume mặc định thường có:
     namespace
 ~~~
 
-Token dùng để xác thực; ca.crt giúp xác minh Kubernetes API; namespace cho biết namespace của Pod. Ba nguồn dữ liệu này được ghép trong volume tự động. [Cấu trúc volume ServiceAccount](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
+Token is used for authentication; ca.crt helps verify the Kubernetes API; namespace provides the Pod's namespace. These three data sources are combined in the automatically mounted volume. [ServiceAccount volume structure](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/).
 
-Khi tắt automount, đừng mặc định rằng ca.crt và namespace tại đường dẫn trên vẫn còn. Nếu ứng dụng chỉ cần biết namespace, có thể cung cấp thông tin đó qua Downward API mà không cấp token.
+When disabling automount, do not assume ca.crt and namespace remain at that path. If the application only needs to know its namespace, that information can be provided via the Downward API without supplying a token.
 
-Một vài điểm cần nhớ:
+A few points to keep in mind:
 
-- Tên volume tự động thường bắt đầu bằng kube-api-access-, nhưng không nên chỉ kiểm tra tiền tố này.
-- Một projected volume được khai báo tường minh có thể chứa token ở đường dẫn khác.
-- Admission webhook hoặc cơ chế workload identity có thể bổ sung volume thông tin xác thực riêng.
-- Một Pod nhiều container có thể có nhu cầu token khác nhau giữa các container.
+- Automatic volume names typically start with kube-api-access-, though you should not check only this prefix.
+- An explicitly declared projected volume may place a token at a different path.
+- An admission webhook or workload identity mechanism may inject its own credential volume.
+- A multi-container Pod may have different token needs across containers.
 
-Do đó, “không thấy file ở đường dẫn quen thuộc” chỉ là một phần bằng chứng; cần xem cả PodSpec sau admission.
+Therefore, "not seeing a file at the familiar path" is only partial evidence; you also need to inspect the post-admission PodSpec.
 
-## 4. Khi nào ứng dụng Spring cần token?
+## 4. When Does a Spring Application Need a Token?
 
-Trước khi thay đổi manifest, lập danh sách các thành phần thực sự gọi Kubernetes API:
+Before changing manifests, list the components that actually call the Kubernetes API:
 
-| Nhu cầu | Tiến trình ứng dụng có cần token Kubernetes không? | Điều phải kiểm tra |
+| Requirement | Does the Application Process Need a Kubernetes Token? | What Must Be Checked |
 | --- | --- | --- |
-| Nhận HTTP, gọi database, xử lý nghiệp vụ | Không do các tác vụ này tự thân | Thư viện hoặc mã tùy biến có gọi API không? |
-| Gọi Service bằng DNS và cổng Service | Không do việc phân giải DNS/gọi Service tự thân | HTTP client có đang dùng đường discovery khác không? |
-| DiscoveryClient dùng Fabric8 hoặc Kubernetes Java Client để đọc API | Thường cần thông tin xác thực phù hợp | Tài nguyên, namespace và các động từ cần dùng |
-| DiscoveryClient gọi DiscoveryServer qua HTTP | Không nhất thiết cần token Kubernetes trong ứng dụng | Server discovery gọi API; phía HTTP có yêu cầu xác thực riêng |
-| Spring Cloud LoadBalancer lấy instance từ Kubernetes API | Phụ thuộc đường lấy danh sách instance | Không suy ra từ tên LoadBalancer hoặc một chế độ cấu hình |
-| Đọc ConfigMap/Secret đã được kubelet mount thành file | Không do thao tác đọc file tự thân | Quyền đọc file và cách Spring nạp cấu hình |
-| Nạp hoặc theo dõi ConfigMap/Secret bằng API trong ứng dụng | Thường cần | Quyền get/list/watch theo implementation |
-| Configuration Watcher chạy riêng | Watcher cần quyền cho công việc của nó | Ứng dụng nhận thông báo có tự đọc lại API không? |
-| Kubelet gọi readiness/liveness HTTP của ứng dụng | Không cần token trong ứng dụng chỉ để nhận probe | Health contributor có gọi API riêng không? |
-| Workload identity cho dịch vụ cloud bên ngoài | Phụ thuộc nhà cung cấp và audience | Có token projection riêng được inject hay không? |
+| Handling HTTP, calling a database, processing business logic | Not from these tasks themselves | Do any libraries or custom code call the API? |
+| Calling a Service by DNS name and Service port | Not from DNS resolution/Service calls themselves | Is the HTTP client using another discovery path? |
+| DiscoveryClient using Fabric8 or Kubernetes Java Client to read the API | Usually needs appropriate credentials | Resources, namespaces, and verbs required |
+| DiscoveryClient calling DiscoveryServer over HTTP | Does not necessarily need a Kubernetes token in the app | The discovery server calls the API; the HTTP side has its own auth requirements |
+| Spring Cloud LoadBalancer obtaining instances from the Kubernetes API | Depends on the instance-list retrieval path | Do not infer solely from the LoadBalancer name or a single config mode |
+| Reading ConfigMap/Secret mounted as files by kubelet | Not from file reading itself | File read permissions and how Spring loads configuration |
+| Loading or watching ConfigMap/Secret via API inside the application | Usually needed | get/list/watch permissions depending on implementation |
+| Configuration Watcher running separately | Watcher needs permissions for its own work | Does the notification-receiving app re-read the API itself? |
+| Kubelet calling application readiness/liveness HTTP probes | Application does not need a token just to receive probes | Does a health contributor make its own API queries? |
+| Workload identity for external cloud services | Depends on provider and audience | Is a separate token projection injected? |
 
-Spring Cloud Kubernetes cung cấp cả discovery qua Kubernetes client và discovery qua server HTTP. Cần xác định đúng implementation đang sử dụng. [Các loại DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes provides both discovery via a Kubernetes client and discovery via an HTTP server. You must identify the exact implementation in use. [DiscoveryClient types](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Ví dụ, một HTTP client thường gọi địa chỉ sau có thể dùng cơ chế Service của Kubernetes:
+For example, a standard HTTP client calling the following address can use Kubernetes' built-in Service mechanism:
 
 ~~~text
 http://inventory.sck-security-lab.svc:8080
 ~~~
 
-Tên này sử dụng DNS search domain phù hợp của Pod trong cụm thông thường. Với DNS tùy biến, phải xác nhận cách phân giải thực tế. Không cần lấy danh sách Pod chỉ để gọi một địa chỉ Service ổn định. [Discovery bằng tên Service](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-kubernetes-native.html).
+This name uses the Pod's standard DNS search domains in a typical cluster. With custom DNS, verify the actual resolution behavior. There is no need to list Pods just to call a stable Service address. [Discovery using Service names](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-kubernetes-native.html).
 
-Không thay đường discovery của một hệ thống đang chọn instance theo metadata mà chưa đánh giá lại hành vi định tuyến. Quyết định bỏ token phải đi cùng quyết định bỏ hoặc chuyển giao nhu cầu gọi API.
+Do not change the discovery path of a system that selects instances by metadata without re-evaluating routing behavior. The decision to remove the token must go hand in hand with removing or offloading the API-calling requirement.
 
-## 5. Đặt automountServiceAccountToken đúng vị trí
+## 5. Placing automountServiceAccountToken in the Right Spot
 
-### 5.1. Mặc định ở ServiceAccount
+### 5.1. Default on the ServiceAccount
 
-Ở tài nguyên ServiceAccount, trường này nằm ở cấp gốc:
+On a ServiceAccount resource, this field sits at the top level:
 
 ~~~yaml
 apiVersion: v1
@@ -119,11 +119,11 @@ metadata:
 automountServiceAccountToken: false
 ~~~
 
-Cấu hình này đặt mặc định không tự gắn token cho Pod dùng ServiceAccount đó, trừ khi Pod khai báo giá trị khác.
+This sets the default not to auto-mount a token for Pods using that ServiceAccount, unless a Pod declares otherwise.
 
-### 5.2. Quyết định ở Pod
+### 5.2. Decision on the Pod
 
-Đối với Pod, trường nằm trong spec:
+For a Pod, the field sits inside spec:
 
 ~~~yaml
 apiVersion: v1
@@ -139,23 +139,23 @@ spec:
       image: registry.example.com/training/catalog:1.0.0
 ~~~
 
-Image trong các ví dụ là địa chỉ minh họa; thay bằng image ứng dụng thực tế trước khi triển khai.
+The image in these examples is an illustrative address; replace it with the actual application image before deploying.
 
-Nếu cả ServiceAccount và Pod đều khai báo automountServiceAccountToken, giá trị ở Pod được ưu tiên. [Quy tắc ưu tiên cấu hình](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+If both the ServiceAccount and the Pod declare automountServiceAccountToken, the Pod's value takes precedence. [Configuration precedence rules](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
 
-| Giá trị ở ServiceAccount | Giá trị ở Pod | Tự động gắn token theo cơ chế mặc định |
+| ServiceAccount Value | Pod Value | Auto-mount Token via Default Mechanism |
 | --- | --- | --- |
-| Không khai báo | Không khai báo | Có |
-| false | Không khai báo | Không |
-| true | false | Không |
-| false | true | Có |
-| false | false | Không |
+| Not specified | Not specified | Yes |
+| false | Not specified | No |
+| true | false | No |
+| false | true | Yes |
+| false | false | No |
 
-Bảng này mô tả cơ chế automount chuẩn. Token được khai báo tường minh hoặc được một admission webhook khác bổ sung phải được kiểm tra riêng.
+This table describes the standard automount mechanism. Explicitly declared tokens or tokens added by another admission webhook must be inspected separately.
 
-### 5.3. Vị trí trong Deployment
+### 5.3. Location in a Deployment
 
-Deployment cần đặt trường ở spec.template.spec:
+In a Deployment, the field must be placed under spec.template.spec:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -180,22 +180,22 @@ spec:
           image: registry.example.com/training/catalog:1.0.0
 ~~~
 
-Đặt ở metadata hoặc trực tiếp dưới spec của Deployment là sai vị trí. Với StatefulSet, DaemonSet, Job và CronJob, cũng cần tìm đúng Pod template tương ứng thay vì sao chép vị trí một cách máy móc.
+Placing it under metadata or directly under the Deployment's spec is the wrong location. For StatefulSet, DaemonSet, Job, and CronJob, you also need to locate the corresponding Pod template instead of copying the indentation mechanically.
 
-Có thể khai báo false ở cả ServiceAccount và Pod template để thể hiện mặc định của danh tính và ý định của workload. Đây không phải rào cản bất biến: người có quyền sửa Pod template vẫn có thể yêu cầu true hoặc khai báo một token projection khác.
+You can set false in both the ServiceAccount and the Pod template to express both the identity's default and the workload's intent. This is not an immutable barrier: anyone with permission to edit the Pod template can still request true or declare another token projection.
 
-## 6. Ví dụ ứng dụng không gọi API: DNS và cấu hình từ volume
+## 6. Example Non-API Application: DNS and Volume Configuration
 
-Giả sử catalog:
+Suppose catalog:
 
-- Nhận HTTP trên cổng 8080.
-- Đọc catalog.message từ cấu hình.
-- Gọi inventory bằng URL DNS đã cấu hình.
-- Không dùng discovery trực tiếp, API property source, leader election hoặc client Kubernetes tùy biến.
+- Receives HTTP on port 8080.
+- Reads catalog.message from configuration.
+- Calls inventory using a configured DNS URL.
+- Does not use direct discovery, API property sources, leader election, or custom Kubernetes clients.
 
-### 6.1. Cấu hình ứng dụng
+### 6.1. Application Configuration
 
-Ưu tiên chỉ đưa các dependency cần thiết vào ứng dụng. Nếu dự án dùng chung dependency và vẫn chứa Spring Cloud Kubernetes, cấu hình tường minh những tích hợp không dùng, phù hợp với phiên bản đang triển khai:
+Prefer including only the dependencies the application needs. If the project uses shared dependencies and still includes Spring Cloud Kubernetes, explicitly configure unused integrations to match the deployed version:
 
 ~~~yaml
 spring:
@@ -215,13 +215,13 @@ spring:
         enabled: false
 ~~~
 
-Các thuộc tính trên điều khiển từng tính năng tương ứng. Chúng không phải bảo đảm rằng mọi thư viện hoặc mã tùy biến ngừng gọi API. [Danh mục thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The properties above control each respective feature. They do not guarantee that every library or custom piece of code stops calling the API. [Spring Cloud Kubernetes properties appendix](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Nếu cấu hình hiện tại có spring.config.import trỏ tới Kubernetes API, cần chuyển nó sang nguồn thực sự sử dụng. Đừng giữ đường nạp API rồi chỉ tắt fail-fast để che việc thiếu thông tin xác thực.
+If the current configuration has spring.config.import pointing to the Kubernetes API, switch it to the source actually used. Do not keep the API loading path and merely disable fail-fast to mask missing credentials.
 
-### 6.2. Bộ manifest minh họa
+### 6.2. Illustrative Manifest Set
 
-Manifest sau tạo namespace, ServiceAccount, ConfigMap và Deployment. Thay image minh họa bằng image có cấu hình ứng dụng ở trên. Service inventory được giả định đã tồn tại nếu kiểm thử luồng gọi dịch vụ:
+The following manifest creates a namespace, ServiceAccount, ConfigMap, and Deployment. Replace the example image with one containing the application configuration above. The inventory Service is assumed to already exist if testing the service-call flow:
 
 ~~~yaml
 apiVersion: v1
@@ -242,7 +242,7 @@ metadata:
   name: catalog-settings
   namespace: sck-security-lab
 data:
-  catalog.message: "Catalog dùng cấu hình từ volume"
+  catalog.message: "Catalog using configuration from volume"
   inventory.base-url: "http://inventory.sck-security-lab.svc:8080"
 ---
 apiVersion: apps/v1
@@ -285,36 +285,36 @@ spec:
             name: catalog-settings
 ~~~
 
-Spring Boot configtree biến tên file thành khóa cấu hình. Trong ví dụ, file catalog.message cung cấp thuộc tính catalog.message. Dùng nguồn bắt buộc giúp phát hiện thư mục cấu hình thiếu ở lúc khởi động. [Configuration trees của Spring Boot](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Spring Boot configtree turns file names into configuration keys. In this example, the catalog.message file supplies the catalog.message property. Using a required source helps detect a missing configuration directory at startup. [Spring Boot Configuration Trees](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-Luồng đọc cấu hình là:
+The configuration reading flow is:
 
 ~~~text
-Kubelet lấy ConfigMap theo cơ chế của Kubernetes
-    -> mount file vào /etc/catalog
-    -> Spring Boot đọc file
-    -> tiến trình không cần dùng token để gọi API lấy ConfigMap
+Kubelet fetches ConfigMap via Kubernetes mechanism
+    -> mounts files into /etc/catalog
+    -> Spring Boot reads files
+    -> process does not need a token to call the API to fetch the ConfigMap
 ~~~
 
-Không có RoleBinding đọc ConfigMap cho catalog-app trong ví dụ. Khi quản lý cụm thật, vẫn cần kiểm tra các quyền được cấp sẵn cho ServiceAccount hoặc nhóm của nó.
+There is no RoleBinding to read ConfigMaps for catalog-app in this example. When managing a real cluster, you still need to check pre-existing permissions granted to the ServiceAccount or its groups.
 
-POD_NAMESPACE đi qua Downward API, nên việc ứng dụng biết namespace không đòi hỏi phải giữ bộ volume token mặc định.
+POD_NAMESPACE is supplied via the Downward API, so the application knowing its namespace does not require keeping the default token volume.
 
-### 6.3. Trường hợp Secret và imagePullSecrets
+### 6.3. Secrets and imagePullSecrets
 
-Một Secret có thể được mount thành file theo cùng ý tưởng: kubelet chuẩn bị dữ liệu cho Pod, ứng dụng đọc file được cấp cho container. Image pull cũng do kubelet sử dụng thông tin xác thực registry qua imagePullSecrets. [Cách Kubernetes sử dụng Secret](https://kubernetes.io/docs/concepts/configuration/secret/).
+A Secret can be mounted as files following the same idea: kubelet prepares the data for the Pod, and the application reads the files provided to the container. Image pulls also have kubelet use registry credentials via imagePullSecrets. [How Kubernetes uses Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Tắt automount token không đồng nghĩa phải xóa ServiceAccount, bỏ imagePullSecrets hoặc cấp quyền get secrets cho ứng dụng. Đây là những đường sử dụng thông tin xác thực khác nhau.
+Disabling token automount does not mean deleting the ServiceAccount, removing imagePullSecrets, or granting get secrets to the application. Those are separate credential paths.
 
-Chỉ mount các khóa Secret cần thiết vào container cần dùng. Việc không có token API không làm mật khẩu trong Secret hết nhạy cảm hoặc ngăn mã của ứng dụng đọc file đã được mount.
+Mount only the Secret keys needed into the containers that need them. Lacking an API token does not make passwords in a Secret less sensitive or prevent application code from reading the mounted files.
 
-## 7. Nếu cần Kubernetes API, cấp ngoại lệ có chủ đích
+## 7. If the Kubernetes API Is Needed, Grant Explicit Exceptions
 
-Một ứng dụng sử dụng DiscoveryClient trực tiếp không thể được chuyển thành ứng dụng không cần thông tin xác thực chỉ bằng cách đặt automount thành false. Có hai hướng triển khai thường gặp.
+An application using DiscoveryClient directly cannot be turned into a credential-free application merely by setting automount to false. There are two common deployment approaches.
 
-### 7.1. Bật automount cho workload đã được xác định rõ
+### 7.1. Enabling Automount for a Well-Defined Workload
 
-Có thể giữ mặc định false ở ServiceAccount rồi bật true ở Pod template của workload cần API:
+You can keep false as the default on the ServiceAccount and set true in the Pod template of the workload that needs the API:
 
 ~~~yaml
 spec:
@@ -324,13 +324,13 @@ spec:
       automountServiceAccountToken: true
 ~~~
 
-Đây là trích đoạn Deployment. Tạo ServiceAccount catalog-discovery riêng và cấp đúng quyền cho chức năng discovery. Xem các container và init container thực tế nhận volume token sau admission.
+This is a Deployment snippet. Create a dedicated catalog-discovery ServiceAccount and grant only the permissions needed for discovery. Inspect which containers and init containers actually receive the token volume after admission.
 
-Ngoại lệ cần có lý do cụ thể, chẳng hạn “đọc Service và EndpointSlice trong namespace sck-security-lab để chọn instance”. Câu “ứng dụng dùng Spring Cloud” chưa đủ để mô tả nhu cầu.
+The exception must have a concrete justification, such as "read Services and EndpointSlices in namespace sck-security-lab to select instances." Saying "the app uses Spring Cloud" is not enough to describe the requirement.
 
-### 7.2. Giữ automount false và mount token tường minh
+### 7.2. Keeping Automount False and Explicitly Mounting a Token
 
-Khi chỉ một container cần API, có thể khai báo projected volume rồi chỉ mount vào container đó. Đoạn PodSpec sau minh họa cách đưa token, CA và namespace vào đường dẫn client thường dùng:
+When only one container needs the API, you can declare a projected volume and mount it only into that container. The PodSpec snippet below illustrates placing the token, CA, and namespace at the path clients commonly use:
 
 ~~~yaml
 spec:
@@ -363,19 +363,19 @@ spec:
                     fieldPath: metadata.namespace
 ~~~
 
-Đây là PodSpec để tích hợp vào template, không phải một Deployment hoàn chỉnh. Giả định namespace có ConfigMap kube-root-ca.crt và ứng dụng dùng client đọc đúng đường dẫn này.
+This is a PodSpec snippet to integrate into a template, not a complete Deployment. It assumes the namespace contains the kube-root-ca.crt ConfigMap and the application uses a client that reads this exact path.
 
-Audience được bỏ qua trong ví dụ để sử dụng audience mặc định của API server. Nếu token dành cho hệ thống khác, cần audience mà hệ thống nhận chấp nhận. expirationSeconds là thời hạn yêu cầu; cần đối chiếu chính sách API server và khả năng làm mới của client. [ServiceAccountTokenProjection](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
+Audience is omitted in the example to use the API server's default audience. If the token is intended for another system, specify an audience accepted by that receiving system. expirationSeconds is the requested lifetime; verify against API server policy and client refresh capabilities. [ServiceAccountTokenProjection](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/).
 
-Projected token được kubelet làm mới. Client phải sử dụng được token mới; mã tự đọc token một lần rồi lưu vĩnh viễn trong bộ nhớ có thể tiếp tục gửi token cũ sau khi nó hết hạn. Kiểm thử qua một chu kỳ thay token, không chỉ kiểm tra lần gọi API đầu tiên. [Vòng đời ServiceAccount token](https://kubernetes.io/docs/concepts/security/service-accounts/).
+Projected tokens are rotated by kubelet. The client must pick up the new token; code that reads the token once and caches it permanently in memory may keep sending the old token after expiration. Test across a token rotation cycle, not just the first API call. [ServiceAccount token lifecycle](https://kubernetes.io/docs/concepts/security/service-accounts/).
 
-Không dùng subPath để ghim một file token cần được cập nhật. Không chép token sang image, ConfigMap hoặc biến cấu hình tĩnh để né cơ chế làm mới. Projected volume có quy tắc cập nhật riêng cần được client tôn trọng. [Projected volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/).
+Do not use subPath to pin a token file that needs to be updated. Do not copy tokens into images, ConfigMaps, or static configuration variables to bypass refresh mechanisms. Projected volumes have specific update rules that clients must respect. [Projected volumes](https://kubernetes.io/docs/concepts/storage/projected-volumes/).
 
-Nếu Pod có container không cần token, bỏ volumeMount tương ứng khỏi container đó. Các container trong một Pod vẫn dùng cùng ServiceAccount; mount chọn lọc không tạo ra nhiều danh tính hoặc một ranh giới cô lập tuyệt đối. Khi hai thành phần cần quyền và mức tin cậy khác nhau, cân nhắc tách thành các Pod với ServiceAccount riêng.
+If a Pod has containers that do not need a token, omit the corresponding volumeMount from those containers. Containers in the same Pod still share the same ServiceAccount; selective mounting does not create multiple identities or an absolute isolation boundary. When two components need different permissions and trust levels, consider splitting them into separate Pods with separate ServiceAccounts.
 
-### 7.3. RBAC vẫn phải tối thiểu
+### 7.3. RBAC Must Still Be Minimal
 
-Giả sử client đã được cấu hình sử dụng Service và EndpointSlice cho discovery trong một namespace. Phần quy tắc của Role có thể giới hạn như sau:
+Suppose the client has been configured to use Services and EndpointSlices for discovery in one namespace. The Role's rules section can be restricted as follows:
 
 ~~~yaml
 rules:
@@ -387,163 +387,163 @@ rules:
     verbs: ["get", "list", "watch"]
 ~~~
 
-Đây chỉ là phần rules; cần Role và RoleBinding đầy đủ tới catalog-discovery trong đúng namespace. Nếu implementation dùng Endpoints hoặc một tài nguyên khác, phải điều chỉnh theo chức năng thực tế. [DiscoveryClient và quyền EndpointSlice](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+This is only the rules section; a complete Role and RoleBinding to catalog-discovery in the right namespace are required. If the implementation uses Endpoints or another resource, adjust according to actual functionality. [DiscoveryClient and EndpointSlice permissions](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Không thêm secrets, quyền ghi hoặc quyền toàn cụm chỉ để xử lý một lỗi thiếu token. Token hợp lệ giải quyết xác thực; quyền phù hợp giải quyết phân quyền. Hai thay đổi này cần lý do riêng.
+Do not add secrets, write permissions, or cluster-wide permissions just to fix a missing-token error. A valid token solves authentication; appropriate permissions solve authorization. These two changes require separate justifications.
 
-## 8. Configuration Watcher và ứng dụng nhận refresh có thể có nhu cầu khác nhau
+## 8. Configuration Watcher and Refresh-Receiving Apps May Have Different Needs
 
-Một kiến trúc có thể phân chia trách nhiệm như sau:
+An architecture can divide responsibilities as follows:
 
 ~~~text
 Configuration Watcher
-  ServiceAccount riêng, token và RBAC cần thiết
+  Dedicated ServiceAccount, token, and required RBAC
         |
-        | Theo dõi thay đổi ConfigMap/Secret
-        | Gửi thông báo refresh
+        | Watches ConfigMap/Secret changes
+        | Sends refresh notifications
         v
-Ứng dụng catalog
-  Cấu hình được mount vào filesystem
-  Không tự đọc Kubernetes API
-  Có thể tắt automount token
+Catalog application
+  Configuration mounted into the filesystem
+  Does not read Kubernetes API directly
+  Can disable token automount
 ~~~
 
-Configuration Watcher hỗ trợ thông báo qua HTTP tới actuator refresh hoặc qua Spring Cloud Bus. File được Kubernetes cập nhật không đồng nghĩa Spring tự cập nhật các đối tượng cấu hình đang chạy. [Cơ chế Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher supports notifications via HTTP to actuator refresh or via Spring Cloud Bus. Kubernetes updating a file does not mean Spring automatically updates running configuration objects. [Configuration Watcher mechanism](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Để ứng dụng nhận refresh vẫn không cần token, phải xác nhận **cả quá trình nạp lại** chỉ dùng các nguồn không gọi Kubernetes API. Nếu refresh kích hoạt lại một API property source còn tồn tại, nhu cầu token vẫn còn.
+For the refresh-receiving application to remain tokenless, you must confirm that **the entire reload process** uses only sources that do not call the Kubernetes API. If refresh triggers an API property source that is still present, the token requirement remains.
 
-Bài toán cần kiểm tra theo thứ tự:
+Verify the flow in order:
 
-1. Dữ liệu mới đã tới volume chưa?
-2. Thông báo refresh có tới đúng ứng dụng không?
-3. Property source và bean liên quan có thực sự được đọc lại/cập nhật không?
-4. Có đường xử lý nào sau refresh tự gọi Kubernetes API không?
+1. Has the new data reached the volume?
+2. Does the refresh notification reach the right application?
+3. Are the relevant property sources and beans actually reloaded/updated?
+4. Does any post-refresh execution path call the Kubernetes API on its own?
 
-Endpoint refresh cần cơ chế bảo vệ của ứng dụng và đường mạng phù hợp. Token ServiceAccount dùng cho Kubernetes API không tự trở thành thông tin xác thực của Spring Security.
+The refresh endpoint needs appropriate application protection and network paths. A ServiceAccount token intended for the Kubernetes API does not automatically become a Spring Security credential.
 
-Kubelet gọi readiness/liveness của ứng dụng cũng không đòi hỏi ứng dụng giữ token API. Nếu một health contributor tự truy vấn Pod hoặc API server, hãy đánh giá nhu cầu đó riêng với các probe thông thường.
+Kubelet calling the application's readiness/liveness probes also does not require the application to hold an API token. If a health contributor queries Pods or the API server itself, evaluate that requirement separately from standard probes.
 
-## 9. Kiểm chứng sau triển khai
+## 9. Post-Deployment Verification
 
-Các lệnh sau là hướng dẫn thực hành trên môi trường thử nghiệm. Chúng không cần đọc hoặc in nội dung token.
+The following commands are hands-on instructions for a test environment. They do not require reading or printing token contents.
 
-### 9.1. Xem cấu hình khai báo và Pod thực tế
+### 9.1. Checking Declared Configuration and Actual Pods
 
-Kiểm tra ServiceAccount và Deployment:
+Inspect the ServiceAccount and Deployment:
 
 ~~~bash
 kubectl get serviceaccount catalog-app -n sck-security-lab -o yaml
 kubectl get deployment catalog -n sck-security-lab -o yaml
 ~~~
 
-Sau đó kiểm tra các Pod đã tạo:
+Then inspect the created Pods:
 
 ~~~bash
 kubectl get pods -n sck-security-lab -l app=catalog -o 'custom-columns=POD:.metadata.name,SA:.spec.serviceAccountName,AUTOMOUNT:.spec.automountServiceAccountToken'
 kubectl get pods -n sck-security-lab -l app=catalog -o yaml
 ~~~
 
-Kết quả mong đợi cho ví dụ không cần API:
+Expected results for the non-API example:
 
-- Pod dùng catalog-app.
-- PodSpec có automountServiceAccountToken: false.
-- Container app không có volume token mặc định hoặc projection token khác.
-- Volume catalog-settings vẫn được mount đúng.
-- Không có webhook bổ sung thông tin xác thực ngoài dự kiến.
+- Pod uses catalog-app.
+- PodSpec has automountServiceAccountToken: false.
+- Container app has no default token volume or other token projection.
+- Volume catalog-settings is still mounted properly.
+- No webhook injected unexpected credentials.
 
-Xem cả volumes, volumeMounts, initContainers và các container được inject. Một trường false trong Deployment chưa chứng minh container thực tế không có token.
+Inspect volumes, volumeMounts, initContainers, and injected containers as well. A false field in the Deployment alone does not prove the running container has no token.
 
-### 9.2. Kiểm tra sự tồn tại của file
+### 9.2. Checking File Absence
 
-Nếu image thử nghiệm có sh và test:
+If the test image includes sh and test:
 
 ~~~bash
 kubectl exec -n sck-security-lab deployment/catalog -c app -- sh -c 'test ! -e /var/run/secrets/kubernetes.io/serviceaccount/token'
 ~~~
 
-Exit code 0 nghĩa là phép kiểm tra không thấy file ở đường dẫn đó trong điều kiện thực thi hiện tại. Lỗi exec, thiếu shell hoặc vấn đề quyền filesystem không được diễn giải thành bằng chứng thành công.
+Exit code 0 means the check did not find a file at that path under the current execution conditions. Exec failures, missing shell, or filesystem permission issues must not be interpreted as evidence of success.
 
-Image distroless có thể không chứa shell; dùng cách kiểm tra phù hợp với môi trường chẩn đoán được phép. Không cần cài shell vào image production chỉ để thực hiện bài này.
+Distroless images may not contain a shell; use an inspection method appropriate for the permitted diagnostic environment. Do not install a shell into production images just to perform this exercise.
 
-Kết hợp kết quả file với PodSpec. Không dùng cat token, bật shell tracing hoặc đưa Authorization header vào log để chứng minh token có hay không.
+Combine file check results with the PodSpec. Do not run cat on tokens, enable shell tracing, or log Authorization headers to prove whether a token exists.
 
-### 9.3. Kiểm tra quyền của danh tính
+### 9.3. Checking Identity Permissions
 
-Từ máy quản trị có quyền impersonation phù hợp, có thể kiểm tra một hành động nhạy cảm:
+From an admin machine with appropriate impersonation rights, you can test a sensitive action:
 
 ~~~bash
 kubectl auth can-i get secrets -n sck-security-lab --as=system:serviceaccount:sck-security-lab:catalog-app --as-group=system:serviceaccounts --as-group=system:serviceaccounts:sck-security-lab --as-group=system:authenticated
 ~~~
 
-Lệnh mô phỏng danh tính cùng các nhóm thông thường của ServiceAccount. Kết quả phụ thuộc toàn bộ chính sách cụm; nếu không cấp quyền đọc Secret cho workload, kết quả mong đợi là no. Lỗi thiếu quyền impersonation của người chạy cần được xử lý như một lỗi kiểm tra. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+The command simulates the identity along with typical ServiceAccount groups. Results depend on overall cluster policy; if no Secret read permission was granted to the workload, the expected output is no. Errors due to the runner lacking impersonation permission must be treated as a test failure. [kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-Phép kiểm tra này trả lời về **quyền**. Nó không sử dụng token bên trong container, không chứng minh volume đã bị loại bỏ và không chứng minh client kết nối được API.
+This check answers about **permissions**. It does not use a token inside the container, does not prove the volume was removed, and does not prove the client can reach the API.
 
-Ngay cả khi không có token trong ứng dụng, vẫn cần loại bỏ quyền thừa nếu phát hiện chúng. Một danh tính không cần quyền đọc Secret không nên giữ quyền đó chỉ vì token hiện chưa được mount.
+Even when there is no token in the application, excess permissions must still be removed if found. An identity that does not need Secret read access should not retain that permission just because the token is not currently mounted.
 
-### 9.4. Kiểm tra hành vi ứng dụng
+### 9.4. Checking Application Behavior
 
-Thực hiện đúng các luồng đã xác định ở đầu bài:
+Execute the exact flows identified at the beginning of the lesson:
 
-| Luồng | Kết quả cần chứng minh |
+| Flow | Result to Prove |
 | --- | --- |
-| Khởi động | Ứng dụng lên được, nạp đủ cấu hình bắt buộc |
-| Đọc cấu hình | Giá trị từ catalog-settings được ứng dụng sử dụng |
-| Gọi inventory | DNS, cổng và giao tiếp nghiệp vụ hoạt động |
-| Readiness/liveness | Không phát sinh lỗi do một tích hợp API ngoài dự kiến |
-| Cập nhật cấu hình, nếu có | Giá trị mới được sử dụng qua cơ chế đã chọn |
-| Quan sát log và request | Không có retry gọi Kubernetes API ngoài nhu cầu |
-| Ngoại lệ cần token | Đọc đúng tài nguyên và tiếp tục hoạt động khi token được làm mới |
+| Startup | Application starts up and loads all required configuration |
+| Configuration reading | Values from catalog-settings are used by the application |
+| Calling inventory | DNS, port, and business communication work |
+| Readiness/liveness | No errors triggered by an unexpected API integration |
+| Configuration update, if applicable | New values take effect via the chosen mechanism |
+| Log and request observation | No unnecessary Kubernetes API retries |
+| Token-requiring exception | Reads intended resources and continues working across token rotation |
 
-Ứng dụng khởi động thành công chưa đủ nếu discovery hoặc reload chỉ được gọi khi có request hay sự kiện. Kiểm tra cả chức năng được kích hoạt muộn.
+A successful application startup is not enough if discovery or reload is only invoked upon a request or event. Test late-triggered functionality as well.
 
-## 10. Triển khai thay đổi mà không bỏ sót Pod cũ
+## 10. Rolling Out Changes Without Missing Old Pods
 
-Cơ chế tự động gắn volume được quyết định khi Pod được tạo. Đổi mặc định trên ServiceAccount không tự tháo volume đang tồn tại trong Pod cũ.
+Automatic volume mounting is decided when a Pod is created. Changing the default on a ServiceAccount does not automatically detach volumes already mounted in existing Pods.
 
-Một quy trình cho workload cụ thể:
+A workflow for a specific workload:
 
-1. Xác định container và tính năng đang sử dụng API.
-2. Chuyển hoặc tắt nhu cầu API không cần thiết.
-3. Sửa ServiceAccount và Pod template được quản lý trong hệ thống triển khai.
-4. Tạo Pod mới qua rollout được kiểm soát.
-5. Kiểm tra Pod thực tế và các luồng chức năng.
-6. Hoàn thiện quyền RBAC theo nhu cầu còn lại.
+1. Identify containers and features currently using the API.
+2. Migrate or disable unnecessary API requirements.
+3. Update the ServiceAccount and Pod template managed in the deployment system.
+4. Create new Pods via a controlled rollout.
+5. Verify actual Pods and functional flows.
+6. Finalize RBAC permissions based on remaining needs.
 
-Thay đổi Pod template của Deployment sẽ dẫn tới rollout theo cơ chế của Deployment. Nếu chỉ thay ServiceAccount, cần chủ động tái tạo các Pod thuộc phạm vi thay đổi theo quy trình vận hành.
+Changing a Deployment's Pod template triggers a rollout via the Deployment mechanism. If only the ServiceAccount changed, proactively recreate Pods in the affected scope according to operational procedures.
 
-Không tắt automount trên ServiceAccount default của cả namespace rồi giả định mọi workload đều tương thích. Với ứng dụng cần mặc định khác nhau, dùng ServiceAccount riêng và triển khai từng phạm vi.
+Do not disable automount on the namespace-wide default ServiceAccount and assume every workload is compatible. For applications needing different defaults, use dedicated ServiceAccounts and roll out scope by scope.
 
-Nếu phát hiện chức năng cần API, quyết định rõ giữ nó ở ứng dụng hay chuyển sang thành phần khác. Khi giữ lại, khai báo ngoại lệ cụ thể và quyền tối thiểu; tránh bật token trên diện rộng chỉ để làm biến mất thông báo lỗi.
+If a feature is found to need the API, make a clear decision to keep it in the application or move it to another component. When keeping it, declare an explicit exception and minimal permissions; avoid enabling tokens broadly just to make error messages disappear.
 
-## 11. Chẩn đoán các lỗi thường gặp
+## 11. Diagnosing Common Errors
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý phù hợp |
+| Symptom | Possibilities to Check | Appropriate Fix |
 | --- | --- | --- |
-| Không tìm thấy token hoặc không tạo được in-cluster client | Một tính năng API vẫn bật | Tắt nhu cầu không dùng hoặc cấp token cho đúng thành phần |
-| Lỗi không xác định namespace sau khi tắt automount | Mã phụ thuộc file namespace trong volume mặc định | Dùng Downward API hoặc cấu hình namespace rõ ràng |
-| Lỗi xác minh chứng chỉ | Thiếu/sai CA hoặc cấu hình TLS | Cấp CA đúng; giữ xác minh TLS |
-| HTTP 401 từ API | Token thiếu, hết hạn, sai audience hoặc không được chấp nhận | Xác định nguồn token và cơ chế làm mới |
-| HTTP 403 từ API | Chủ thể được xử lý theo chính sách không có quyền phù hợp | Xem danh tính trong phản hồi/audit và RBAC |
-| Timeout hoặc DNS lỗi | Đường mạng, DNS, địa chỉ hoặc NetworkPolicy | Kiểm tra kết nối riêng với xác thực |
-| Lần đầu gọi API được, sau đó lỗi | Client có thể giữ token cũ | Kiểm tra token rotation và phiên bản client |
-| Pod vẫn có token dù automount false | Projection tường minh, webhook hoặc container được inject | Kiểm tra PodSpec và nguồn thông tin xác thực |
-| Ứng dụng chạy nhưng không refresh được | Đường refresh còn cần API, hoặc thông báo/file/bean chưa cập nhật | Kiểm tra toàn bộ chuỗi cập nhật cấu hình |
+| Token not found or in-cluster client creation fails | An API feature is still enabled | Disable unused features or provision a token for the right component |
+| Error determining namespace after disabling automount | Code relies on the namespace file in the default volume | Use the Downward API or configure namespace explicitly |
+| Certificate verification error | Missing/wrong CA or TLS configuration | Supply the proper CA; keep TLS verification enabled |
+| HTTP 401 from API | Token missing, expired, wrong audience, or rejected | Identify token source and refresh mechanism |
+| HTTP 403 from API | Subject evaluated by policy lacks sufficient permissions | Inspect identity in response/audit logs and RBAC |
+| Timeout or DNS error | Network path, DNS, address, or NetworkPolicy | Check connectivity separately from authentication |
+| First API call succeeds, subsequent ones fail | Client may be caching an old token | Check token rotation and client version |
+| Pod still has a token despite automount false | Explicit projection, webhook, or injected container | Inspect PodSpec and credential sources |
+| App runs but fails to refresh | Refresh path still needs API, or notification/file/bean not updated | Check the entire configuration update chain |
 
-Không khẳng định mọi 403 đều có nghĩa token ServiceAccount hợp lệ. Một yêu cầu thiếu token có thể được xử lý như anonymous rồi bị từ chối, tùy cấu hình máy chủ. Dựa vào chủ thể thực tế thay vì chỉ mã trạng thái.
+Do not claim every 403 means the ServiceAccount token is valid. A request missing a token can be treated as anonymous and then denied, depending on server configuration. Rely on the actual subject rather than just the status code.
 
-Cũng không sửa lỗi thiếu token bằng cách tắt xác minh TLS, nhúng token tĩnh hoặc cấp cluster-admin. Mỗi triệu chứng cần được giải quyết đúng ở lớp cấu hình, xác thực, phân quyền hoặc mạng tương ứng.
+Also do not fix missing-token errors by disabling TLS verification, embedding static tokens, or granting cluster-admin. Each symptom must be resolved at the appropriate configuration, authentication, authorization, or networking layer.
 
-## 12. Điều kiện hoàn thành bài thực hành
+## 12. Exercise Completion Criteria
 
-Một workload được coi là đã giới hạn automount đúng khi có đủ bằng chứng sau:
+A workload is considered to have properly restricted automount when all of the following evidence is present:
 
-- Nhu cầu gọi Kubernetes API của từng thành phần đã được xác định.
-- Workload không cần API có cấu hình false ở Pod template và ServiceAccount theo thiết kế.
-- Pod mới sau admission không có token ngoài dự kiến trong container cần loại bỏ token.
-- Cấu hình từ volume, giao tiếp DNS, sức khỏe và luồng cập nhật liên quan vẫn hoạt động.
-- Những ngoại lệ cần API có ServiceAccount, quyền và cơ chế token được giải thích rõ.
-- Không ghi token vào log hoặc dùng thông tin xác thực dài hạn để thay thế tùy tiện.
-- Quyền RBAC được kiểm tra riêng với sự tồn tại của token.
+- Kubernetes API call requirements for each component have been identified.
+- Workloads not needing the API have false configured in both Pod template and ServiceAccount as designed.
+- Newly created post-admission Pods contain no unexpected tokens in containers where tokens were removed.
+- Volume configuration, DNS communication, health checks, and related update flows remain functional.
+- Exceptions requiring the API have clearly justified ServiceAccounts, permissions, and token mechanisms.
+- No tokens are logged or replaced arbitrarily with long-lived credentials.
+- RBAC permissions are verified independently of token presence.
 
-Kết quả cần đạt là một quyết định có thể kiểm chứng: ứng dụng nào không cần nhận token, thành phần nào cần token, token được đưa vào đâu và quyền nào cho phép chức năng đó hoạt động.
+The target outcome is a verifiable decision: which applications do not need a token, which components need one, where the token is mounted, and which permissions allow that feature to function.

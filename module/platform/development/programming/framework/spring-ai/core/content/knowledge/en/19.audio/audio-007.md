@@ -1,42 +1,42 @@
-# Nhận và lưu dữ liệu âm thanh hoặc xử lý theo luồng
+# Receiving and Storing Audio Data or Processing via Streams
 
-Ứng dụng Spring Boot có thể nhận âm thanh từ trình duyệt hoặc thiết bị, lưu file để xử lý sau, hoặc chuyển dữ liệu qua một pipeline streaming. Với Spring AI, âm thanh đã được lưu có thể trở thành đầu vào cho mô hình chuyển giọng nói thành văn bản (speech-to-text) thông qua abstraction như **AudioTranscriptionModel**. Tuy nhiên, cần phân biệt **streaming dữ liệu upload** với **streaming suy luận âm thanh**: nhận file theo từng phần rồi lưu xong mới gọi mô hình vẫn là xử lý file theo request/response; xử lý âm thanh thời gian thực cần API streaming hoặc realtime mà provider/runtime hỗ trợ.
+A Spring Boot application can receive audio from a browser or device, store the file for later processing, or pass the data through a streaming pipeline. With Spring AI, stored audio can serve as input to a speech-to-text model through abstractions such as **AudioTranscriptionModel**. However, you must distinguish **streaming upload data** from **streaming audio inference**: receiving a file in parts, saving it completely, and only then calling the model is still request/response file processing; real-time audio processing requires streaming or realtime APIs supported by the provider/runtime.
 
-Bài học này trình bày đường đi của dữ liệu từ HTTP upload đến storage, metadata, xử lý bất đồng bộ và tích hợp transcription. Các ví dụ tập trung vào file audio hoàn chỉnh và cách tiếp nhận luồng lớn mà không tải toàn bộ nội dung vào bộ nhớ. API cụ thể của Spring AI và provider cần được đối chiếu với phiên bản dependency đang dùng.
+This lesson walks through the data path from HTTP upload to storage, metadata, asynchronous processing, and transcription integration. Examples focus on complete audio files and receiving large streams without loading the entire content into memory. Concrete Spring AI and provider APIs must be verified against the dependency version in use.
 
-## 1. Chọn luồng xử lý phù hợp
+## 1. Choosing the Right Processing Flow
 
-Trước khi triển khai, hãy xác định yêu cầu của chức năng:
+Before implementing, determine the feature's requirements:
 
-| Nhu cầu | Cách tiếp cận | Đặc điểm |
+| Need | Approach | Characteristics |
 |---|---|---|
-| Người dùng gửi bản ghi âm | Multipart upload rồi lưu file | Dễ tích hợp với form và REST API |
-| File lớn, không muốn giữ toàn bộ bytes trong heap | Ghi stream upload trực tiếp ra file hoặc object storage | Giảm áp lực bộ nhớ; vẫn cần giới hạn kích thước |
-| Cần phiên âm sau khi upload | Lưu file, tạo job, gọi AudioTranscriptionModel | Phù hợp xử lý nền và retry có kiểm soát |
-| Muốn hiển thị transcript từng phần khi file đã được nhận | Xử lý theo các segment/chunk nếu provider hỗ trợ | Cần giữ thứ tự, trạng thái và ranh giới chunk |
-| Hội thoại âm thanh hai chiều theo thời gian thực | WebSocket/WebRTC hoặc realtime API của provider | Cần quản lý session, frame, độ trễ và giao thức riêng |
+| User submits a voice recording | Multipart upload followed by saving the file | Easy to integrate with forms and REST APIs |
+| Large file, do not hold all bytes in heap | Stream upload directly to a file or object storage | Reduces memory pressure; still requires size limits |
+| Transcription needed after upload | Store file, create job, call `AudioTranscriptionModel` | Fits background processing and controlled retries |
+| Show partial transcripts as audio is received | Process by segments/chunks if supported by the provider | Requires preserving ordering, state, and chunk boundaries |
+| Real-time bidirectional voice conversation | WebSocket/WebRTC or provider realtime API | Requires dedicated session, frame, latency, and protocol management |
 
-Một file upload hoàn chỉnh không tự trở thành một luồng nhận dạng realtime. API transcription dạng request/response thường nhận một Resource đại diện cho file đã có. Nếu muốn gửi các frame âm thanh liên tục và nhận transcript trong lúc người dùng đang nói, cần kiểm tra khả năng realtime/streaming cụ thể của provider; không nên giả định mọi AudioTranscriptionModel đều nhận Flux<DataBuffer>.
+A complete uploaded file does not automatically become a real-time recognition stream. Request/response transcription APIs typically take a `Resource` representing an existing file. If you want to send continuous audio frames and receive transcripts while the user is speaking, verify the provider's specific realtime/streaming capabilities; never assume every `AudioTranscriptionModel` accepts `Flux<DataBuffer>`.
 
-## 2. Hiểu định dạng và metadata của audio
+## 2. Understanding Audio Formats and Metadata
 
-Audio thường được truyền dưới dạng một file container như WAV, MP3, M4A hoặc WebM. Container có thể chứa một codec và các thông số âm thanh khác nhau. Những thông tin thường cần quan tâm:
+Audio is usually transmitted as a container file such as WAV, MP3, M4A, or WebM. A container can hold different codecs and audio parameters. Key properties to track include:
 
-- **MIME type:** loại nội dung khai báo trong HTTP, ví dụ audio/wav, audio/mpeg, audio/mp4 hoặc audio/webm.
-- **Codec:** cách dữ liệu âm thanh được mã hóa, ví dụ PCM, AAC, MP3 hoặc Opus.
-- **Sample rate:** số mẫu mỗi giây, ví dụ 16 kHz hoặc 48 kHz.
-- **Channels:** số kênh, ví dụ mono hoặc stereo.
-- **Bit depth/bitrate:** độ phân giải hoặc tốc độ bit tùy định dạng.
-- **Duration:** thời lượng file.
-- **File size:** dung lượng dữ liệu được upload.
+- **MIME type:** content type declared over HTTP, e.g., `audio/wav`, `audio/mpeg`, `audio/mp4`, or `audio/webm`.
+- **Codec:** how audio data is encoded, e.g., PCM, AAC, MP3, or Opus.
+- **Sample rate:** samples per second, e.g., 16 kHz or 48 kHz.
+- **Channels:** channel count, e.g., mono or stereo.
+- **Bit depth/bitrate:** resolution or bit rate depending on format.
+- **Duration:** file duration.
+- **File size:** uploaded data size.
 
-Không phải provider transcription nào cũng hỗ trợ mọi container, codec, sample rate hoặc giới hạn thời lượng. Hãy kiểm tra yêu cầu của model đang dùng trước khi nhận file. Nếu cần chuyển đổi, lưu bản gốc và tạo bản dẫn xuất theo chính sách rõ ràng; không đổi đuôi file để giả vờ chuyển codec.
+Not every transcription provider supports every container, codec, sample rate, or duration limit. Check the requirements of the model in use before accepting files. If conversion is required, keep the original and generate a derivative according to a clear policy; never rename a file extension to fake codec conversion.
 
-Content-Type và tên file do client gửi lên đều không đáng tin cậy. Server nên kiểm tra allowlist MIME type, chữ ký/đặc trưng file (magic bytes) hoặc dùng thư viện phân tích media để xác nhận định dạng thực. Việc kiểm tra phần mở rộng chỉ là một lớp hỗ trợ, không đủ để xác minh file.
+Client-sent `Content-Type` and filenames are untrustworthy. The server should enforce a MIME-type allowlist, check file signatures (magic bytes), or use a media inspection library to confirm the actual format. Extension checks are only a supporting layer and are insufficient to verify a file.
 
-## 3. Cấu hình giới hạn multipart upload
+## 3. Configuring Multipart Upload Limits
 
-Với Spring MVC, client có thể gửi file bằng multipart/form-data. Cấu hình giới hạn kích thước request ngay ở tầng ứng dụng:
+With Spring MVC, clients can submit files via `multipart/form-data`. Configure request size limits right at the application layer:
 
 ~~~yaml
 spring:
@@ -47,13 +47,13 @@ spring:
       file-size-threshold: 1MB
 ~~~
 
-Các giá trị trên chỉ là ví dụ. Hãy đặt giới hạn theo nhu cầu sản phẩm, giới hạn của reverse proxy và provider. max-file-size giới hạn một file; max-request-size giới hạn toàn bộ multipart request. file-size-threshold ảnh hưởng ngưỡng mà multipart resolver dùng để chuyển dữ liệu tạm từ bộ nhớ sang đĩa, không phải giới hạn tổng dung lượng.
+These values are examples only. Set limits based on product requirements, reverse proxy limits, and provider constraints. `max-file-size` limits a single file; `max-request-size` limits the entire multipart request. `file-size-threshold` controls the threshold at which the multipart resolver spills temporary data from memory to disk, not the total size limit.
 
-Ngoài cấu hình Spring, cần giới hạn kích thước ở API gateway/reverse proxy, quota theo người dùng hoặc tenant, số request đồng thời và thời gian upload. Nếu ứng dụng nhận file lớn, hãy cân nhắc upload trực tiếp lên object storage bằng URL ký có thời hạn rồi gửi metadata/key về backend để tạo job xử lý.
+Beyond Spring configuration, enforce size limits at the API gateway/reverse proxy, quotas per user or tenant, concurrent request limits, and upload timeouts. If the application accepts large files, consider direct uploads to object storage using time-limited signed URLs and sending metadata/keys to the backend to create processing jobs.
 
-## 4. Nhận file bằng MultipartFile
+## 4. Receiving Files with `MultipartFile`
 
-Controller MVC có thể nhận MultipartFile từ một form upload:
+An MVC controller can receive `MultipartFile` from a form upload:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -97,9 +97,9 @@ public class AudioUploadController {
 }
 ~~~
 
-MultipartFile cung cấp getInputStream() để đọc nội dung mà không cần gọi getBytes() và tạo thêm một mảng byte lớn trong heap. Multipart resolver có thể đã lưu file tạm vào bộ nhớ hoặc đĩa theo cấu hình; do đó, với file lớn cần kiểm tra cả giới hạn multipart và cách triển khai storage.
+`MultipartFile` provides `getInputStream()` to read content without calling `getBytes()` and allocating another large byte array on the heap. The multipart resolver may already buffer temporary files in memory or on disk depending on configuration; therefore, for large files, check both multipart limits and the storage implementation.
 
-Response nên trả mã định danh tài nguyên và trạng thái xử lý, không trả đường dẫn nội bộ hoặc nội dung file:
+Responses should return a resource identifier and processing status, never internal paths or file contents:
 
 ~~~java
 public record AudioUploadResponse(
@@ -109,18 +109,18 @@ public record AudioUploadResponse(
 }
 ~~~
 
-## 5. Xác thực file trước khi lưu
+## 5. Validating Files Before Saving
 
-Nên kiểm tra tối thiểu:
+At minimum, validate:
 
-1. File không rỗng và không vượt giới hạn kích thước.
-2. MIME type nằm trong allowlist mà ứng dụng chấp nhận.
-3. Nội dung thực tế phù hợp với định dạng khai báo.
-4. File có thể được parser/decoder hỗ trợ đọc.
-5. Thời lượng, số kênh và sample rate nằm trong giới hạn use case.
-6. Người dùng có quyền tải lên và quota của họ chưa bị vượt.
+1. The file is non-empty and does not exceed size limits.
+2. The MIME type is in the application's accepted allowlist.
+3. Actual content matches the declared format.
+4. The file can be read by a supported parser/decoder.
+5. Duration, channel count, and sample rate are within use-case limits.
+6. The user is authorized to upload and has not exceeded quota.
 
-Ví dụ validator ở mức cơ bản:
+Example basic validator:
 
 ~~~java
 import java.util.Set;
@@ -152,36 +152,36 @@ public class AudioFileValidator {
             throw new InvalidAudioException("Unsupported content type");
         }
 
-        // Cần kiểm tra signature/container bằng parser hoặc thư viện phù hợp.
-        // Content-Type do client gửi lên không chứng minh nội dung là audio.
+        // Must validate signature/container using a parser or suitable library.
+        // Client-sent Content-Type does not prove the content is audio.
     }
 }
 ~~~
 
-Allowlist ở trên chỉ minh họa. Hãy điều chỉnh theo định dạng được hỗ trợ thực tế. Kiểm tra signature và metadata media cần thư viện phù hợp; không tự suy luận định dạng chỉ từ tên file. Khi dùng thư viện parser, cập nhật phiên bản và giới hạn tài nguyên để tránh file được tạo có chủ đích làm parser tiêu thụ CPU/RAM quá mức.
+The allowlist above is illustrative. Adjust it to your actually supported formats. Checking signatures and media metadata requires an appropriate library; never infer format solely from the filename. When using parser libraries, keep versions updated and cap resource usage to prevent crafted files from exhausting CPU/RAM.
 
-## 6. Lưu file và metadata riêng biệt
+## 6. Storing Files and Metadata Separately
 
-Thông thường, nên lưu binary audio trong filesystem/object storage và lưu metadata trong database. Cách này giúp database không phải chứa blob lớn, dễ áp dụng lifecycle/retention cho file và dễ mở rộng dung lượng.
+Typically, store binary audio in a filesystem/object storage and store metadata in a database. This keeps large blobs out of the database, makes file lifecycle/retention policies easier to apply, and scales storage independently.
 
-Một metadata record có thể gồm:
+A metadata record may include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| id | Mã định danh audio do server tạo |
-| ownerId / tenantId | Chủ sở hữu và phạm vi truy cập |
-| objectKey | Key trong storage, không phải URL công khai |
-| contentType | MIME type đã xác minh |
-| sizeBytes | Dung lượng file |
-| durationMillis | Thời lượng nếu parser đọc được |
-| sampleRate / channels | Thông số audio nếu cần |
-| checksum | Hash để kiểm tra toàn vẹn hoặc phát hiện trùng |
-| status | UPLOADED, PROCESSING, COMPLETED, FAILED |
-| createdAt | Thời điểm nhận file |
+| `id` | Server-generated audio identifier |
+| `ownerId` / `tenantId` | Owner and access scope |
+| `objectKey` | Key inside storage, not a public URL |
+| `contentType` | Verified MIME type |
+| `sizeBytes` | File size |
+| `durationMillis` | Duration if readable by parser |
+| `sampleRate` / `channels` | Audio parameters if needed |
+| `checksum` | Hash for integrity verification or deduplication |
+| `status` | `UPLOADED`, `PROCESSING`, `COMPLETED`, `FAILED` |
+| `createdAt` | Timestamp when file was received |
 
-Không dùng tên file do client cung cấp làm object key hoặc đường dẫn đích. Hãy tạo ID ngẫu nhiên ở server và lưu tên gốc dưới dạng metadata đã làm sạch nếu nghiệp vụ cần hiển thị.
+Never use the client-supplied filename as an object key or target path. Generate a random ID on the server and store the sanitized original name as display metadata if needed by the UI.
 
-Một abstraction storage đơn giản:
+A simple storage abstraction:
 
 ~~~java
 import java.io.InputStream;
@@ -196,7 +196,7 @@ public interface AudioStorage {
 }
 ~~~
 
-Record kết quả:
+Result record:
 
 ~~~java
 public record StoredAudio(
@@ -208,7 +208,7 @@ public record StoredAudio(
 }
 ~~~
 
-Ví dụ triển khai filesystem ghi theo stream:
+Example streaming filesystem implementation:
 
 ~~~java
 import java.io.IOException;
@@ -260,7 +260,7 @@ public class FileSystemAudioStorage implements AudioStorage {
                     Files.deleteIfExists(temporary);
                 }
                 catch (IOException ignored) {
-                    // Ghi log cleanup failure ở tầng vận hành.
+                    // Log cleanup failure at the operations layer.
                 }
             }
             throw new AudioStorageException("Could not write audio file", ex);
@@ -269,9 +269,9 @@ public class FileSystemAudioStorage implements AudioStorage {
 }
 ~~~
 
-Đây là ví dụ filesystem tối giản. Trong môi trường phân tán, local disk có thể không bền vững khi container được thay thế hoặc nhiều instance không dùng chung volume. Khi đó nên triển khai AudioStorage bằng object storage. Cũng cần xử lý trường hợp filesystem không hỗ trợ atomic move, quyền truy cập thư mục, dung lượng đĩa và cleanup file tạm.
+This is a minimal filesystem example. In distributed environments, local disk may not be durable across container replacements or when multiple instances do not share a volume. In those cases, implement `AudioStorage` backed by object storage. Also handle filesystems that do not support atomic moves, directory permissions, disk capacity, and temporary file cleanup.
 
-Service điều phối validate và lưu:
+Service orchestrating validation and storage:
 
 ~~~java
 import org.springframework.stereotype.Service;
@@ -319,11 +319,11 @@ public class AudioUploadService {
 }
 ~~~
 
-AudioAssetRepository, AudioAsset và exception là các thành phần thuộc ứng dụng cần triển khai theo persistence layer của dự án. Trong hệ thống thật, cần xử lý nhất quán giữa việc lưu object và ghi metadata: nếu lưu object thành công nhưng database thất bại, cần xóa object mồ côi hoặc ghi nhận để một job reconciliation xử lý. Với object storage và database, thường không có transaction ACID chung.
+`AudioAssetRepository`, `AudioAsset`, and exceptions are application components to implement according to your project's persistence layer. In production systems, maintain consistency between object writes and metadata writes: if saving the object succeeds but the database write fails, delete the orphaned object or record it for a reconciliation job. Object storage and databases usually do not share an ACID transaction.
 
-## 7. Gọi Spring AI để phiên âm file đã lưu
+## 7. Calling Spring AI to Transcribe Stored Files
 
-Sau khi file được lưu, ứng dụng có thể đưa nó vào abstraction AudioTranscriptionModel. Mô hình transcription nhận một prompt chứa resource audio và trả về transcript. Ví dụ theo API phổ biến của Spring AI:
+Once the file is stored, the application can pass it to the `AudioTranscriptionModel` abstraction. The transcription model accepts a prompt containing the audio resource and returns a transcript. Example using the standard Spring AI API:
 
 ~~~java
 import org.springframework.ai.audio.transcription.AudioTranscriptionModel;
@@ -360,13 +360,13 @@ public class AudioTranscriptionService {
 }
 ~~~
 
-Trong ví dụ, FileSystemResource trỏ tới file đã lưu. Với object storage, có thể tải file về vùng tạm an toàn hoặc dùng một Resource/adapter tương thích nếu provider integration hỗ trợ. Không nên giả định mọi provider đều nhận URL object storage hoặc InputStream trực tiếp.
+In this example, `FileSystemResource` points to the stored file. For object storage, download the file to a secure temporary staging area or use a compatible `Resource`/adapter if supported by the provider integration. Never assume every provider accepts an object-storage URL or raw `InputStream` directly.
 
-AudioTranscriptionModel là abstraction chuyên cho transcription; nó khác với ChatModel. Sau khi có transcript, ứng dụng có thể gửi văn bản sang ChatClient để tóm tắt, phân loại hoặc trích xuất thông tin. Cần giữ nguồn gốc và quyền truy cập của transcript giống như file audio gốc.
+`AudioTranscriptionModel` is a dedicated abstraction for transcription; it differs from `ChatModel`. After obtaining the transcript, the application can send the text to `ChatClient` for summarization, classification, or extraction. Preserve provenance and access permissions for the transcript just like the original audio file.
 
-## 8. Xử lý bất đồng bộ sau upload
+## 8. Asynchronous Processing After Upload
 
-Transcription có thể mất nhiều thời gian hơn giới hạn request HTTP hoặc tiêu thụ quota. Với file upload, một thiết kế phổ biến là lưu file trước, tạo job và trả 202 Accepted. Worker nền lấy job rồi thực hiện transcription:
+Transcription can take longer than HTTP request timeouts or consume quota. For uploaded files, a common design is to store the file first, create a job, and return `202 Accepted`. A background worker picks up the job and runs transcription:
 
 ~~~mermaid
 flowchart TD
@@ -380,23 +380,23 @@ flowchart TD
     R --> C[Mark job COMPLETED]
 ~~~
 
-Trạng thái job có thể gồm:
+Job states can include:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 |---|---|
-| UPLOADED | File đã được lưu và metadata đã được tạo |
-| QUEUED | Đã tạo job chờ xử lý |
-| PROCESSING | Worker đang gọi transcription |
-| COMPLETED | Transcript đã được lưu |
-| FAILED | Xử lý thất bại; có thể có mã lỗi và chính sách retry |
+| `UPLOADED` | File has been stored and metadata created |
+| `QUEUED` | Job created and awaiting processing |
+| `PROCESSING` | Worker is invoking transcription |
+| `COMPLETED` | Transcript has been saved |
+| `FAILED` | Processing failed; may include error code and retry policy |
 
-Controller có thể trả audioId và trạng thái QUEUED. Client dùng endpoint trạng thái để kiểm tra tiến độ hoặc nhận callback/event nếu hệ thống hỗ trợ. Job cần idempotency để retry không tạo nhiều transcript hoặc ghi đè kết quả không đúng.
+The controller can return `audioId` and status `QUEUED`. Clients poll a status endpoint or receive callbacks/events if supported by the system. Jobs must be idempotent so retries do not create duplicate transcripts or overwrite valid results.
 
-Không nên giữ request HTTP mở trong suốt thời gian phiên âm một file dài nếu sản phẩm không yêu cầu tương tác đồng bộ. Hãy tách thời gian upload khỏi thời gian xử lý model, đặt timeout và giới hạn số job chạy đồng thời.
+Do not hold an HTTP request open for the entire duration of transcribing a long file unless the product strictly requires synchronous interaction. Decouple upload time from model processing time, set timeouts, and cap concurrent jobs.
 
-## 9. Nhận upload theo luồng với WebFlux
+## 9. Receiving Streaming Uploads with WebFlux
 
-Với ứng dụng WebFlux, FilePart cho phép ghi nội dung upload ra file mà không cần gom toàn bộ dữ liệu vào một byte[]:
+In WebFlux applications, `FilePart` lets you write upload content to a file without collecting all data into a `byte[]`:
 
 ~~~java
 import java.nio.file.Path;
@@ -436,78 +436,78 @@ public class ReactiveAudioUploadController {
 }
 ~~~
 
-FilePart.transferTo(Path) trả về Mono<Void> và ghi file theo cơ chế của WebFlux. Ví dụ này tập trung vào đường ghi file; triển khai thực tế vẫn phải validate MIME type, kích thước, nội dung file, quyền người dùng và metadata trước khi đánh dấu upload thành công. ReactiveAudioStorage.pathFor(...) phải tạo đường dẫn từ ID do server sinh và kiểm tra nó nằm trong thư mục storage đã cấu hình.
+`FilePart.transferTo(Path)` returns a `Mono<Void>` and writes the file using WebFlux's mechanism. This example focuses on the file-writing path; real implementations must still validate MIME type, size, file contents, user permissions, and metadata before marking the upload successful. `ReactiveAudioStorage.pathFor(...)` must build paths from server-generated IDs and verify they remain inside the configured storage directory.
 
-Nếu cần tự xử lý Flux<DataBuffer>, có thể dùng DataBufferUtils.write(...) với Path/AsynchronousFileChannel phù hợp. Tránh gọi DataBufferUtils.join(...) cho file lớn vì thao tác đó gom toàn bộ buffer vào một vùng nhớ. Khi tự xử lý DataBuffer, phải giải phóng buffer đúng cách trong các nhánh lỗi/hủy theo contract của Spring Framework để tránh rò rỉ bộ nhớ native.
+If you need to process `Flux<DataBuffer>` directly, use `DataBufferUtils.write(...)` with a suitable `Path`/`AsynchronousFileChannel`. Avoid calling `DataBufferUtils.join(...)` for large files since it buffers everything into a single memory region. When handling `DataBuffer` manually, release buffers properly on error/cancel paths per Spring Framework's contract to prevent native memory leaks.
 
-Không trộn WebFlux non-blocking với thao tác filesystem blocking tùy tiện trên event-loop. Dùng API reactive thích hợp hoặc chuyển thao tác blocking sang scheduler phù hợp. Với object storage, ưu tiên SDK reactive/asynchronous nếu ứng dụng cần giữ pipeline non-blocking.
+Never mix non-blocking WebFlux event loops with arbitrary blocking filesystem calls. Use reactive APIs or offload blocking operations to an appropriate scheduler. For object storage, prefer reactive/asynchronous SDKs when keeping the pipeline non-blocking.
 
-## 10. Streaming upload không đồng nghĩa realtime transcription
+## 10. Streaming Upload Does Not Mean Realtime Transcription
 
-Có ba mức khác nhau cần phân biệt:
+Distinguish three levels:
 
-1. **Streaming upload:** dữ liệu file đi từ client đến server theo nhiều buffer/chunk. Server ghi dần vào storage; chỉ sau khi upload hoàn tất mới có một file đầy đủ.
-2. **Segmented transcription:** ứng dụng chia bản ghi thành các đoạn có thứ tự rồi gửi từng đoạn đến dịch vụ transcription. Cần xử lý timestamp, overlap, thứ tự, ghép câu và ngữ cảnh giữa các đoạn.
-3. **Realtime audio session:** client gửi frame audio liên tục qua WebSocket/WebRTC hoặc giao thức riêng; provider xử lý trong phiên và có thể trả transcript/audio theo thời gian thực.
+1. **Streaming upload:** file data travels from client to server across multiple buffers/chunks. The server writes progressively to storage; only after upload completes does a full file exist.
+2. **Segmented transcription:** the application splits a recording into ordered segments and sends each segment to the transcription service. You must manage timestamps, overlaps, ordering, sentence stitching, and cross-segment context.
+3. **Realtime audio session:** the client streams continuous audio frames over WebSocket/WebRTC or a dedicated protocol; the provider processes them within the session and can return transcripts/audio in real time.
 
-AudioTranscriptionModel.call(AudioTranscriptionPrompt) là ví dụ request/response với một resource audio hoàn chỉnh. Việc controller nhận FilePart theo stream không biến lời gọi này thành realtime API. Với realtime, hãy dùng API chuyên dụng của provider/runtime và kiểm tra các yêu cầu về sample rate, codec, frame size, session lifecycle, authentication và backpressure.
+`AudioTranscriptionModel.call(AudioTranscriptionPrompt)` is a request/response interaction on a complete audio resource. Receiving a `FilePart` stream in a controller does not turn that call into a realtime API. For realtime, use the provider/runtime's dedicated API and check requirements for sample rate, codec, frame size, session lifecycle, authentication, and backpressure.
 
-Nếu tự chia file thành segment, không nên chia tùy ý theo số byte. Cần dùng parser/media tool để tìm ranh giới thời gian phù hợp, bảo toàn định dạng và metadata. Một số model yêu cầu file có thời lượng tối thiểu/tối đa hoặc giới hạn dung lượng cho mỗi request. Khi ghép transcript, giữ timestamp và thứ tự segment để tránh câu bị đảo hoặc lặp.
+If splitting files into segments yourself, never split blindly by byte offsets. Use a parser/media tool to find clean time boundaries while preserving format and metadata. Some models enforce minimum/maximum durations or per-request payload limits. When merging transcripts, preserve timestamps and segment order to prevent out-of-order or duplicated sentences.
 
-## 11. Bảo mật và quản lý vòng đời audio
+## 11. Security and Audio Lifecycle Management
 
-Audio có thể chứa giọng nói, thông tin cá nhân, dữ liệu sức khỏe hoặc nội dung nội bộ. Cần bảo vệ từ lúc upload đến lúc xóa:
+Audio may contain voices, personal details, health data, or internal content. Protect it from upload through deletion:
 
-- Xác thực người dùng và kiểm tra quyền tải lên, nghe lại, tải xuống và xem transcript.
-- Kiểm tra quota theo người dùng/tenant, kích thước, thời lượng và số file.
-- Xác minh định dạng bằng nội dung thực, giới hạn parser và quét malware khi phù hợp.
-- Sinh object key ở server; không dùng đường dẫn hoặc tên file do client cung cấp.
-- Mã hóa khi truyền và khi lưu; giới hạn quyền truy cập bucket/thư mục.
-- Dùng URL ký có thời hạn nếu cần cho client truy cập object storage; không công khai bucket.
-- Quy định retention, xóa file gốc, file dẫn xuất và transcript theo chính sách sản phẩm.
-- Không ghi audio bytes, transcript đầy đủ hoặc URL ký vào log thông thường.
+- Authenticate users and enforce permissions for uploading, listening, downloading, and viewing transcripts.
+- Enforce quotas per user/tenant for size, duration, and file count.
+- Verify format via actual content, bound parsers, and scan for malware where appropriate.
+- Generate object keys on the server; never use client-supplied paths or filenames.
+- Encrypt in transit and at rest; restrict bucket/directory permissions.
+- Use time-limited signed URLs if clients must access object storage; never make buckets public.
+- Define retention policies and delete original files, derivatives, and transcripts per product policy.
+- Never write audio bytes, full transcripts, or signed URLs to regular logs.
 
-Transcript cũng là dữ liệu không đáng tin cậy. Người nói có thể đọc câu lệnh giống prompt injection hoặc yêu cầu hệ thống tiết lộ dữ liệu. Nếu transcript được đưa vào ChatClient, hãy coi nó là nội dung đầu vào, giữ ranh giới giữa system instruction và dữ liệu, đồng thời kiểm tra mọi tool call ở backend.
+Transcripts are also untrusted input. A speaker might utter prompt-injection phrases or ask the system to leak data. If a transcript is fed to `ChatClient`, treat it as untrusted user data, preserve the boundary between system instructions and data, and enforce authorization on every backend tool call.
 
-## 12. Xử lý lỗi và phục hồi
+## 12. Error Handling and Recovery
 
-| Lỗi | Nguyên nhân có thể | Cách xử lý |
+| Error | Possible Cause | Resolution |
 |---|---|---|
-| Multipart request bị từ chối | Vượt giới hạn file/request hoặc cấu hình proxy | Kiểm tra giới hạn tại Spring và gateway |
-| MIME type không hỗ trợ | Client gửi định dạng ngoài allowlist | Trả lỗi 415 và thông báo định dạng được chấp nhận |
-| File hỏng hoặc không đọc được | Container/codec không hợp lệ hoặc upload bị ngắt | Không đưa file vào job; xóa file tạm và ghi trạng thái lỗi |
-| Storage thất bại | Hết dung lượng, quyền ghi, mạng object storage | Retry có điều kiện; dọn file tạm và không tạo metadata thành công giả |
-| Database thất bại sau khi lưu object | Không có transaction chung giữa storage và DB | Dùng cleanup/reconciliation hoặc outbox workflow |
-| Provider transcription timeout | Mạng, quota hoặc provider quá tải | Retry có giới hạn với backoff; giữ job ở trạng thái có thể phục hồi |
-| Transcript rỗng | File không có tiếng nói, ngôn ngữ không hỗ trợ hoặc model không nhận diện được | Trả trạng thái rõ ràng; không tự tạo nội dung thay thế |
-| Worker xử lý trùng job | Retry hoặc message được giao lại | Dùng idempotency key và kiểm soát trạng thái job |
+| Multipart request rejected | File/request size limit exceeded or proxy configuration | Check limits in both Spring and the gateway |
+| Unsupported MIME type | Client sent a format outside the allowlist | Return HTTP 415 and state accepted formats |
+| Corrupted or unreadable file | Invalid container/codec or interrupted upload | Do not enqueue a job; delete temp file and record error state |
+| Storage failure | Out of disk space, write permissions, or object storage network issue | Retry conditionally; clean up temp files and never record false success metadata |
+| Database failure after saving object | No shared transaction between storage and DB | Use cleanup/reconciliation or an outbox workflow |
+| Provider transcription timeout | Network, quota, or provider overload | Retry with bounded backoff; keep job in a recoverable state |
+| Empty transcript | Audio has no speech, unsupported language, or model failed to recognize | Return clear status; never fabricate placeholder content |
+| Worker processes duplicate job | Retries or message redelivery | Use idempotency keys and enforce job state transitions |
 
-Không retry vô hạn các lỗi định dạng hoặc lỗi xác thực. Lưu mã lỗi đã chuẩn hóa, provider/model, số lần thử và correlation ID; tránh lưu secret hoặc toàn bộ nội dung audio vào log.
+Do not retry format or authentication errors indefinitely. Record standardized error codes, provider/model, attempt count, and correlation ID; avoid logging secrets or full audio contents.
 
-## 13. Kiểm thử pipeline audio
+## 13. Testing the Audio Pipeline
 
-Nên kiểm thử riêng từng ranh giới:
+Test each boundary independently:
 
-1. **Upload validation:** file rỗng, vượt kích thước, MIME type sai, chữ ký file không khớp và file hợp lệ.
-2. **Storage:** file được ghi đầy đủ, checksum đúng, đường dẫn không thể bị điều khiển qua filename, file tạm được dọn khi lỗi.
-3. **Metadata:** owner/tenant, object key, content type, size và trạng thái được lưu đúng.
-4. **Job processing:** job được tạo một lần, retry không nhân đôi kết quả, trạng thái chuyển đúng.
-5. **Transcription adapter:** mock AudioTranscriptionModel cho unit test; integration test riêng với provider thật.
-6. **Reactive upload:** upload theo nhiều buffer, hủy giữa chừng và kiểm tra cleanup.
-7. **Bảo mật:** người dùng không thể truy cập audio của tenant khác; URL ký hết hạn; log không chứa nội dung nhạy cảm.
+1. **Upload validation:** empty file, oversized file, invalid MIME type, mismatched file signature, and valid file.
+2. **Storage:** file written completely, checksum verified, path cannot be manipulated via filename, temporary files cleaned up on error.
+3. **Metadata:** owner/tenant, object key, content type, size, and status persisted accurately.
+4. **Job processing:** job created once, retries do not duplicate results, state transitions work properly.
+5. **Transcription adapter:** mock `AudioTranscriptionModel` for unit tests; run separate integration tests with a live provider.
+6. **Reactive upload:** multi-buffer upload, mid-upload cancellation, and cleanup verification.
+7. **Security:** users cannot access another tenant's audio; signed URLs expire; logs contain no sensitive data.
 
-Với integration test transcription, dùng một file test có quyền sử dụng và không chứa thông tin cá nhân thật. Ghi lại provider, model và cấu hình; transcript có thể thay đổi giữa các phiên bản model nên không nhất thiết so sánh nguyên văn toàn bộ chuỗi.
+For transcription integration tests, use an authorized test file containing no real personal data. Record provider, model, and configuration; transcripts may vary across model versions, so avoid brittle exact string matching across the entire output.
 
-## 14. Quy trình triển khai khuyến nghị
+## 14. Recommended Implementation Workflow
 
-1. Chọn định dạng audio được chấp nhận và giới hạn kích thước/thời lượng.
-2. Nhận multipart hoặc stream upload, xác thực người dùng và nội dung file.
-3. Sinh ID/object key ở server và ghi file vào storage bền vững.
-4. Lưu metadata và trạng thái UPLOADED.
-5. Tạo job bất đồng bộ nếu cần transcription hoặc phân tích.
-6. Worker đọc file dưới dạng Resource và gọi AudioTranscriptionModel hoặc adapter provider phù hợp.
-7. Lưu transcript, metadata xử lý và trạng thái hoàn tất.
-8. Cho client truy vấn kết quả theo quyền truy cập; áp dụng retention và cleanup.
-9. Theo dõi thời gian upload, thời gian chờ job, thời gian transcription, lỗi và chi phí.
+1. Choose accepted audio formats and size/duration limits.
+2. Receive multipart or streaming uploads, authenticating the user and validating file contents.
+3. Generate server-side IDs/object keys and write the file to durable storage.
+4. Persist metadata and `UPLOADED` status.
+5. Create an asynchronous job if transcription or analysis is required.
+6. Have workers read the file as a `Resource` and invoke `AudioTranscriptionModel` or the appropriate provider adapter.
+7. Save the transcript, processing metadata, and completion status.
+8. Let clients query results according to access control; enforce retention and cleanup.
+9. Monitor upload duration, job queue wait time, transcription latency, errors, and cost.
 
-Nhận file audio theo luồng giúp ứng dụng kiểm soát bộ nhớ và hỗ trợ file lớn. Lưu binary riêng với metadata giúp quản lý vòng đời và quyền truy cập. Spring AI cung cấp abstraction để đưa resource audio vào bước transcription, còn xử lý realtime cần giao thức và năng lực chuyên biệt của provider. Khi phân chia rõ các bước này, ứng dụng Spring Boot có thể tiếp nhận âm thanh an toàn, lưu bền vững và mở rộng sang transcription hoặc phân tích nội dung theo nhu cầu.
+Receiving audio via streams helps applications control memory and support large files. Storing binaries separately from metadata simplifies lifecycle and access management. Spring AI provides the abstractions to feed audio resources into transcription, while real-time processing requires dedicated provider protocols and capabilities. Separating these steps cleanly lets a Spring Boot application ingest audio safely, store it durably, and scale to transcription or content analysis as needed.

@@ -1,25 +1,25 @@
-# Mất kết nối trong lúc ghi và kết quả cập nhật chưa xác định
+# Disconnection During Writes and Ambiguous Update Outcomes
 
-Khi Spring Session ghi session vào Redis hoặc JDBC, ứng dụng gửi thao tác tới datastore và chờ xác nhận. Nếu kết nối bị ngắt hoặc timeout sau khi lệnh đã được gửi nhưng trước khi ứng dụng nhận được phản hồi, ứng dụng không thể kết luận thao tác đã thất bại. Datastore có thể chưa nhận lệnh, đã nhận nhưng chưa thực thi, đã thực thi và commit, hoặc đã thực thi nhưng phản hồi bị mất trên đường về. Đây là trạng thái **kết quả chưa xác định** (ambiguous outcome/ambiguous commit).
+When Spring Session writes a session to Redis or JDBC, the application sends an operation to the datastore and waits for confirmation. If the connection drops or times out after the command was sent but before the application receives a reply, the application cannot conclude that the operation failed. The datastore may never have received the command, may have received it without executing, may have executed and committed it, or may have executed it while the reply was lost in transit. This is an **ambiguous outcome** (ambiguous commit) state.
 
-Vấn đề này khác với lỗi validation hoặc lỗi kết nối xảy ra chắc chắn trước khi gửi lệnh. Nếu tự động retry mọi exception, một thao tác không idempotent có thể được thực hiện hai lần. Nếu coi mọi timeout là thất bại, ứng dụng có thể báo lỗi trong khi session hoặc nghiệp vụ đã được cập nhật. Nếu coi mọi timeout là thành công, ứng dụng có thể tiếp tục dựa trên trạng thái chưa từng được lưu.
+This problem differs from validation errors or connection errors guaranteed to occur before sending any command. Blindly retrying every exception can execute a non-idempotent operation twice. Treating every timeout as a failure can report an error even though the session or business state actually updated. Treating every timeout as a success can let the application proceed based on state that was never saved.
 
-Trong `SPRING_SESSION`, cần phân biệt việc ghi session với việc commit nghiệp vụ. Session là trạng thái phục vụ trải nghiệm và xác thực; nó không nên là nguồn dữ liệu duy nhất cho đơn hàng, thanh toán hoặc giao dịch. Bài học này trình bày cách phân loại kết quả ghi Redis/JDBC, thiết kế retry an toàn, xử lý session và cookie khi response bị gián đoạn, kiểm soát thao tác nghiệp vụ lặp, quan sát sự cố và kiểm thử lỗi mạng.
+In `SPRING_SESSION`, session writes must be separated from business commits. A session holds experience and authentication state; it should not serve as the sole source of truth for orders, payments, or transactions. This lesson covers classifying Redis/JDBC write outcomes, designing safe retries, handling sessions and cookies when responses fail mid-flight, preventing duplicate business mutations, observing incidents, and testing network faults.
 
-## 1. Điều gì xảy ra khi mất kết nối trong lúc ghi?
+## 1. What Happens When a Connection Drops During a Write?
 
-Một thao tác ghi qua mạng có nhiều giai đoạn:
+A network write operation passes through several stages:
 
-1. Ứng dụng chuẩn bị dữ liệu và lấy connection.
-2. Client mã hóa và gửi command hoặc SQL statement.
-3. Network chuyển dữ liệu tới Redis/database.
-4. Datastore nhận và thực thi thao tác.
-5. Datastore commit hoặc áp dụng thay đổi.
-6. Datastore gửi acknowledgement/response.
-7. Client nhận response và trả kết quả cho code Spring Session.
-8. Ứng dụng hoàn tất response HTTP; cookie session có thể được gửi về browser.
+1. The application prepares data and acquires a connection.
+2. The client encodes and transmits a command or SQL statement.
+3. The network delivers the payload to Redis/database.
+4. The datastore receives and executes the operation.
+5. The datastore commits or applies the change.
+6. The datastore sends an acknowledgement/response.
+7. The client receives the response and returns the result to Spring Session code.
+8. The application completes the HTTP response; the session cookie may be sent to the browser.
 
-Mất kết nối ở mỗi giai đoạn có ý nghĩa khác nhau. Nếu client biết chắc không lấy được connection và chưa gửi dữ liệu, thao tác chưa thể được thực thi qua connection đó. Nhưng nếu request đã được gửi và connection rơi trước khi nhận acknowledgement, ứng dụng thường không biết datastore đã áp dụng thay đổi hay chưa.
+Disconnection at each stage carries a different meaning. If the client knows for certain it could not acquire a connection and sent no bytes, the operation could not have executed over that connection. Yet if the request was sent and the connection dropped before receiving acknowledgement, the application generally does not know whether the datastore applied the change.
 
 ```mermaid
 sequenceDiagram
@@ -31,80 +31,80 @@ sequenceDiagram
     D->>D: apply change or commit
     D--xC: acknowledgement lost / connection closed
     C-->>A: timeout or connection exception
-    Note over A,D: Ứng dụng không biết chắc thay đổi đã được áp dụng chưa
-    A->>A: Phân loại lỗi và chọn recovery policy
+    Note over A,D: Application cannot be sure whether change was applied
+    A->>A: Classify error and choose recovery policy
 ```
 
-Timeout chỉ cho biết client không nhận được kết quả trong thời gian cho phép. Nó không chứng minh datastore chưa thực thi. Đây là điểm cốt lõi khi xử lý `RedisConnectionFailureException`, timeout của Lettuce/JDBC, `DataAccessException` hoặc lỗi connection reset.
+A timeout only indicates the client did not receive a result within the allowed window. It does not prove the datastore failed to execute. This is the central point when handling `RedisConnectionFailureException`, Lettuce/JDBC timeouts, `DataAccessException`, or connection reset errors.
 
-## 2. Phân biệt ba trạng thái của thao tác ghi
+## 2. Distinguishing Three States of a Write Operation
 
-| Trạng thái | Ví dụ | Điều có thể kết luận |
+| State | Example | What can be concluded |
 |---|---|---|
-| Chắc chắn chưa gửi | Không lấy được connection trước khi gửi command; validation thất bại trước persistence | Thao tác ghi chưa được gửi qua connection đó |
-| Kết quả chưa xác định | Client gửi command/SQL rồi timeout, socket đóng hoặc mất acknowledgement | Datastore có thể đã áp dụng hoặc chưa áp dụng thay đổi |
-| Đã xác nhận | Client nhận response thành công hoặc transaction manager xác nhận commit | Client có bằng chứng thao tác hoàn tất theo contract của datastore |
+| Definitely not sent | Failed to acquire connection before sending command; validation failed before persistence | The write operation was not sent over that connection |
+| Ambiguous outcome | Client sent command/SQL then timed out, socket closed, or lost acknowledgement | The datastore may or may not have applied the change |
+| Confirmed | Client received success response or transaction manager confirmed commit | Client has evidence the operation completed per datastore contract |
 
-Trong thực tế, exception không phải lúc nào cũng cho biết chính xác giai đoạn. Một lỗi có vẻ là connection failure có thể xảy ra sau khi bytes đã được gửi. Không suy luận trạng thái commit chỉ từ tên exception; xem driver, protocol, logs và timing. Nếu không có bằng chứng chắc chắn, xử lý theo hướng kết quả chưa xác định.
+In practice, exceptions do not always reveal the exact stage. An apparent connection failure may happen after bytes were transmitted. Never deduce commit status from an exception class name alone; inspect the driver, protocol, logs, and timing. Without definitive proof, treat the state as an ambiguous outcome.
 
-### 2.1. Timeout không phải rollback
+### 2.1. A Timeout Is Not a Rollback
 
-Rollback chỉ có ý nghĩa khi transaction manager/datastore thực sự thực hiện rollback và client nhận được trạng thái tương ứng. Nếu kết nối mất trong lúc commit, client có thể không biết transaction đã commit hay chưa. Một transaction timeout ở phía ứng dụng không tự động đảo ngược thay đổi đã commit ở server.
+Rollback is only meaningful when the transaction manager/datastore actually rolls back and the client receives confirmation. If the connection drops during commit, the client may not know whether the transaction committed. An application-side transaction timeout does not automatically undo changes already committed on the server.
 
-Với Redis, command đơn lẻ thường được thực thi nguyên tử tại server, nhưng client vẫn có thể mất response sau khi command đã chạy. Với JDBC, database có thể commit transaction rồi connection bị ngắt trước khi client nhận acknowledgement. Cả hai trường hợp đều có thể tạo ambiguous outcome.
+With Redis, a single command usually executes atomically on the server, yet the client can still lose the reply after execution. With JDBC, the database can commit the transaction and then lose the connection before the client receives acknowledgement. Both cases can produce an ambiguous outcome.
 
-### 2.2. Không biến lỗi datastore thành session không tồn tại
+### 2.2. Do Not Turn Datastore Errors into Missing Sessions
 
-Nếu repository đọc session bị timeout, không được bắt exception rồi trả `null` như thể session đã hết hạn. `session not found` và `datastore unavailable` có ý nghĩa khác nhau:
+If a repository session read times out, never catch the exception and return `null` as though the session expired. `session not found` and `datastore unavailable` mean entirely different things:
 
-- Session không tồn tại/hết hạn: có thể xử lý theo luồng unauthenticated hoặc tạo session mới theo policy.
-- Redis/JDBC không truy cập được: trạng thái xác thực chưa xác minh được; request cần session phải được xử lý như lỗi hạ tầng.
+- Session missing/expired: can follow unauthenticated flow or mint a new session per policy.
+- Redis/JDBC unreachable: authentication state cannot be verified; requests requiring sessions must be handled as infrastructure errors.
 
-Nếu biến outage thành session rỗng, người dùng có thể bị logout hàng loạt, ứng dụng có thể ghi đè session mới lên trạng thái cũ và dashboard mất khả năng phân biệt lỗi kho dữ liệu với session hết hạn.
+Turning outages into empty sessions logs users out en masse, lets applications overwrite newer state with fresh sessions, and blinds dashboards from distinguishing store failures from expired sessions.
 
-## 3. Ambiguous write trong Spring Session
+## 3. Ambiguous Writes in Spring Session
 
-Spring Session có thể lưu session khi request hoàn tất, tùy stack và repository. Trong Servlet stack, `SessionRepositoryFilter` điều phối việc lưu `HttpSession` trước khi response được commit. Trong WebFlux, `WebSessionManager` và reactive repository tham gia lifecycle của `WebSession`. Nếu thao tác save lỗi, response có thể thất bại trước khi browser nhận cookie hoặc dữ liệu response hoàn chỉnh.
+Spring Session may save the session at request completion depending on stack and repository. In the Servlet stack, `SessionRepositoryFilter` coordinates saving `HttpSession` before the response commits. In WebFlux, `WebSessionManager` and reactive repositories participate in `WebSession` lifecycle. If saving fails, the response may fail before the browser receives the cookie or full response body.
 
-Tuy nhiên, trạng thái datastore và trạng thái browser là hai chuyện khác nhau:
+However, datastore state and browser state are two separate things:
 
-- Session mới có thể đã được ghi vào Redis/JDBC nhưng response bị lỗi trước khi cookie tới browser. Session đó có thể trở thành session mồ côi và được dọn theo TTL.
-- Session hiện có có thể đã được cập nhật trong datastore nhưng browser không nhận response. Browser vẫn giữ cookie cũ, nhưng lần request tiếp theo có thể đọc trạng thái mới.
-- Session ID có thể được rotate sau đăng nhập/session fixation protection; nếu save thành công nhưng cookie mới không tới browser, browser tiếp tục gửi ID cũ và có thể bị yêu cầu xác thực lại.
-- Logout có thể đã xóa session trong datastore nhưng response cookie expiration không tới browser. Browser vẫn gửi cookie cũ; server phải coi ID đã invalid là không còn session hợp lệ.
+- A new session may have been written to Redis/JDBC while the response failed before the cookie reached the browser. That session may become orphaned and expire by TTL.
+- An existing session may have updated in the datastore while the browser never received the response. The browser still holds the old cookie, yet its next request may read the new state.
+- A session ID may have rotated after login/session fixation protection; if saving succeeded yet the new cookie never reached the browser, the browser keeps sending the old ID and may have to re-authenticate.
+- Logout may have deleted the session in the datastore while the cookie-expiration header failed to reach the browser. The browser still sends the old cookie; the server must treat the invalidated ID as having no valid session.
 
-Không giả định response thất bại đồng nghĩa session save thất bại, hoặc cookie cũ còn tồn tại đồng nghĩa session cũ còn hợp lệ.
+Never assume a failed response means the session save failed, or that an existing cookie means the old session remains valid.
 
-## 4. Redis: command đã chạy nhưng acknowledgement bị mất
+## 4. Redis: Command Executed but Acknowledgement Was Lost
 
-Với Redis, client gửi command qua TCP. Server có thể thực thi command và gửi reply; nếu connection bị đóng sau khi server thực thi nhưng trước khi client nhận reply, client chỉ thấy timeout/connection error. Ví dụ:
+With Redis, the client sends commands over TCP. The server may execute the command and send a reply; if the connection closes after server execution yet before client receipt, the client sees only a timeout/connection error. For example:
 
 ```text
 Client                         Redis
   |                              |
   |--- HSET session key ... ---->|
-  |                              | áp dụng HSET
-  |<--- response bị mất --------X
+  |                              | apply HSET
+  |<--- lost response -----------X
   |                              |
   |--- client timeout -----------|
 ```
 
-Nếu retry cùng một lệnh `HSET field value` với cùng field và cùng value, kết quả cuối thường giống nhau đối với field đó. Nhưng điều này không bảo đảm toàn bộ session repository save là idempotent: repository có thể thực hiện nhiều command để lưu session, cập nhật expiration key/index hoặc phát notification. Cấu trúc command thay đổi theo repository và phiên bản Spring Session.
+If you retry the exact same `HSET field value` with the same field and value, the final state for that field is usually identical. However, that does not guarantee the entire session repository `save` is idempotent: the repository may execute multiple commands to save the session, update expiration keys/indexes, or publish notifications. Command sequences vary by repository and Spring Session version.
 
-Các điểm cần kiểm tra:
+Checkpoints to verify:
 
-- Command nào đã được gửi và có thể đã thực thi?
-- Repository save có gồm nhiều command hay script/transaction không?
-- TTL có được đặt lại hay cập nhật cùng lúc với attributes không?
-- Key phụ/index có thể bị cập nhật một phần không?
-- Client có tự retry command ở tầng driver không?
-- Đọc lại đang đi tới primary hay replica có replication lag?
+- Which commands were sent and may already have executed?
+- Does repository `save` involve multiple commands, scripts, or transactions?
+- Is TTL reset or updated alongside attributes?
+- Could auxiliary keys/indexes be partially updated?
+- Does the client auto-retry commands at the driver layer?
+- Do subsequent reads hit the primary or a lagging replica?
 
-Không giả định một lần gọi `sessionRepository.save(session)` tương ứng đúng một Redis command nguyên tử. Hãy xem contract/version và đo behavior thực tế trước khi đưa ra recovery guarantee.
+Never assume one `sessionRepository.save(session)` call maps to a single atomic Redis command. Check the contract/version and measure actual behavior before making recovery guarantees.
 
-## 5. JDBC: mất kết nối quanh thời điểm commit
+## 5. JDBC: Disconnection Around Commit Time
 
-Với JDBC, một thao tác lưu có thể nằm trong transaction. Nếu connection bị mất trước khi transaction gửi commit, database có thể rollback khi phát hiện connection đóng. Nhưng nếu database đã commit và acknowledgement bị mất, ứng dụng không biết transaction đã thành công.
+With JDBC, a save operation may run inside a transaction. If the connection drops before sending `COMMIT`, the database generally rolls back upon detecting the closed socket. Yet if the database committed and the acknowledgement was lost, the application does not know the transaction succeeded.
 
 ```mermaid
 sequenceDiagram
@@ -118,41 +118,41 @@ sequenceDiagram
     DB->>DB: Commit transaction
     DB--xT: Commit acknowledgement lost
     T-->>A: connection exception
-    Note over A,DB: Transaction có thể đã commit dù client báo lỗi
+    Note over A,DB: Transaction may have committed despite client error
 ```
 
-Nếu retry một transaction cập nhật cùng giá trị tuyệt đối, kết quả có thể idempotent tùy SQL và các trigger/side effect. Nếu transaction tăng counter, tạo row mới không có unique key hoặc phát side effect ngoài database, retry có thể tạo kết quả trùng.
+Retrying a transaction that sets identical absolute values may be idempotent depending on SQL, triggers, and side effects. If the transaction increments counters, inserts rows without unique keys, or emits external side effects, retrying can produce duplicate results.
 
-Với Spring Session JDBC, việc ghi session có thể liên quan đến row session và row attributes. Transaction boundary cụ thể phụ thuộc repository implementation, transaction manager và cách repository được gọi. Không suy ra toàn bộ request business transaction và session save luôn cùng một transaction hoặc luôn atomic với nhau.
+With Spring Session JDBC, writing a session can touch both the session row and attribute rows. Exact transaction boundaries depend on repository implementation, transaction manager, and how the repository is invoked. Never assume the entire request's business transaction and session save always share one transaction or commit atomically together.
 
-## 6. Session save không đồng nghĩa business transaction đã commit
+## 6. Session Save Does Not Equal Business Transaction Commit
 
-Một request có thể làm hai việc:
+A single request may perform two tasks:
 
-1. Cập nhật dữ liệu nghiệp vụ trong database, ví dụ tạo đơn hàng.
-2. Cập nhật session, ví dụ lưu `lastOrderId` hoặc trạng thái wizard.
+1. Update business data in a database, e.g., creating an order.
+2. Update the session, e.g., storing `lastOrderId` or wizard step.
 
-Hai việc này có thể dùng hai resource hoặc hai transaction boundary khác nhau. Ví dụ database nghiệp vụ commit thành công nhưng Redis session save timeout; hoặc session save thành công nhưng business transaction rollback. Không nên giả định Spring tự tạo distributed transaction giữa Redis và JDBC.
+These two operations may span separate resources or transaction boundaries. For instance, the business database commits while Redis session save times out; or the session save succeeds while the business transaction rolls back. Never assume Spring automatically creates a distributed transaction across Redis and JDBC.
 
-| Business DB | Session store | Kết quả cần xử lý |
+| Business DB | Session store | Resulting state to handle |
 |---|---|---|
-| Commit thành công | Save thành công | Cả nghiệp vụ và session được cập nhật |
-| Commit thành công | Save lỗi chắc chắn | Nghiệp vụ đã hoàn tất; session có thể chưa phản ánh trạng thái mới |
-| Commit thành công | Save chưa xác định | Nghiệp vụ đã hoàn tất; không retry business action chỉ vì session save timeout |
-| Rollback | Save thành công | Session có thể tham chiếu trạng thái nghiệp vụ chưa tồn tại |
-| Kết quả business DB chưa xác định | Session save bất kỳ | Phải xác định business outcome bằng idempotency/transaction record trước khi thử lại |
+| Commit succeeded | Save succeeded | Both business state and session updated |
+| Commit succeeded | Save definitely failed | Business work completed; session may not reflect new state |
+| Commit succeeded | Save ambiguous | Business work completed; never retry business action just because session save timed out |
+| Rollback | Save succeeded | Session may reference business state that does not exist |
+| Business DB outcome ambiguous | Any session save outcome | Must resolve business outcome via idempotency/transaction record before retrying |
 
-Session chỉ nên lưu thông tin hỗ trợ trải nghiệm như bước hiện tại, lựa chọn tạm thời hoặc ID tham chiếu. Dữ liệu nghiệp vụ quan trọng phải có nguồn sự thật riêng. Nếu session ghi `orderCreated=true` nhưng order transaction chưa commit, state đó không được dùng làm bằng chứng đơn hàng đã tồn tại.
+Sessions should hold only UX-supporting state such as current step, temporary selections, or reference IDs. Critical business data needs its own source of truth. If the session records `orderCreated=true` while the order transaction never committed, that flag must never serve as proof the order exists.
 
-## 7. Retry an toàn cần idempotency
+## 7. Safe Retries Require Idempotency
 
-Một thao tác idempotent có thể được thực hiện nhiều lần với cùng input mà trạng thái cuối tương đương thực hiện một lần. Ví dụ đặt một thuộc tính session thành giá trị xác định:
+An idempotent operation can be executed multiple times with the same input yielding the same final state as executing once. For example, setting a session attribute to a deterministic value:
 
 ```java
 session.setAttribute("ui.locale", "vi-VN");
 ```
 
-Nếu retry cùng giá trị, trạng thái cuối của attribute không thay đổi thêm. Ngược lại, các thao tác sau không tự idempotent:
+Retrying with the same value leaves the attribute's final state unchanged. By contrast, the following operations are not naturally idempotent:
 
 ```java
 session.setAttribute("cart.item.count",
@@ -165,23 +165,23 @@ SET balance = balance - :amount
 WHERE account_id = :id;
 ```
 
-Nếu cùng lệnh được thực thi hai lần, quantity hoặc balance có thể thay đổi hai lần. Đặt một attribute mới có giá trị tăng dần, append vào danh sách hoặc phát email cũng có thể lặp side effect.
+Executing the same command twice changes quantity or balance twice. Setting a new attribute with an incrementing value, appending to a list, or sending an email can likewise duplicate side effects.
 
-Trước khi retry, hãy phân loại thao tác:
+Before retrying, classify the operation:
 
-- **Ghi giá trị tuyệt đối:** có thể idempotent nếu cùng key, cùng value và không có side effect khác.
-- **Tăng/giảm hoặc append:** thường không idempotent nếu không có operation ID/deduplication.
-- **Tạo bản ghi:** cần unique key hoặc idempotency record để tránh tạo trùng.
-- **Gửi sự kiện/thanh toán/email:** cần deduplication hoặc transactional outbox/inbox.
-- **Lưu toàn bộ session snapshot:** có thể ghi đè thay đổi mới hơn của request khác dù cùng retry một snapshot.
+- **Writing an absolute value:** may be idempotent given the same key, same value, and no extra side effects.
+- **Increment/decrement or append:** usually not idempotent without an operation ID/deduplication.
+- **Creating records:** requires a unique key or idempotency record to avoid duplicates.
+- **Sending events/payments/emails:** requires deduplication or a transactional outbox/inbox.
+- **Saving an entire session snapshot:** may overwrite newer updates from concurrent requests even when retrying the same snapshot.
 
-Không gắn nhãn idempotent chỉ vì HTTP method là PUT hoặc vì repository method tên `save`. Tính idempotent phụ thuộc semantics dữ liệu và side effects.
+Never label an operation idempotent merely because its HTTP method is `PUT` or the repository method is named `save`. Idempotency depends on data semantics and side effects.
 
-## 8. Idempotency key cho thao tác nghiệp vụ
+## 8. Idempotency Keys for Business Operations
 
-Với endpoint có side effect, client có thể gửi một idempotency key ổn định cho cùng một ý định nghiệp vụ. Server lưu key này trong database với unique constraint và kết quả xử lý. Khi client retry do timeout, server tìm thấy key đã xử lý và trả lại kết quả trước đó thay vì thực hiện side effect lần nữa.
+For endpoints with side effects, clients can send a stable idempotency key per business intent. The server stores this key in the database with a unique constraint and the execution result. When the client retries after a timeout, the server finds the processed key and returns the prior result instead of re-executing side effects.
 
-Ví dụ bảng lưu request idempotency:
+Example idempotency tracking table:
 
 ```sql
 CREATE TABLE operation_deduplication (
@@ -193,23 +193,23 @@ CREATE TABLE operation_deduplication (
 );
 ```
 
-Mô hình xử lý khái quát:
+High-level processing flow:
 
-1. Nhận idempotency key và chuẩn hóa request.
-2. Tính request hash để phát hiện cùng key nhưng payload khác.
-3. Trong transaction, tạo record với unique key hoặc đọc record đã tồn tại.
-4. Nếu đã hoàn tất, trả lại kết quả đã lưu.
-5. Nếu chưa xử lý, thực hiện business mutation và lưu kết quả trong cùng transaction phù hợp.
-6. Commit transaction.
-7. Nếu connection mất quanh commit, lần retry tra cứu key để biết operation đã được ghi nhận hay chưa.
+1. Receive the idempotency key and canonicalize the request.
+2. Compute a request hash to detect key reuse with a different payload.
+3. Inside a transaction, insert the unique-key record or read the existing record.
+4. If already completed, return the stored result.
+5. If unprocessed, perform the business mutation and record the outcome in the same transaction.
+6. Commit the transaction.
+7. If connection drops around commit, the retry looks up the key to learn whether the operation was recorded.
 
-Nếu cùng idempotency key nhưng request hash khác, trả lỗi conflict; không tái sử dụng key cho ý định khác. Cần chính sách retention cho idempotency records dài hơn cửa sổ retry của client và phù hợp thời gian đối soát.
+If the same idempotency key arrives with a different request hash, return a conflict error; never reuse a key for a different intent. Keep idempotency records longer than the client retry window and aligned with reconciliation windows.
 
-Idempotency key không phải session ID. Session ID định danh phiên browser; idempotency key định danh một ý định nghiệp vụ. Không dùng cookie session làm khóa deduplication cho thanh toán hoặc tạo đơn.
+An idempotency key is not a session ID. A session ID identifies a browser session; an idempotency key identifies one business intent. Never use the session cookie as a deduplication key for payments or order creation.
 
-## 9. Đảm bảo business update và deduplication cùng transaction
+## 9. Keeping Business Updates and Deduplication in the Same Transaction
 
-Để tránh trường hợp business mutation commit nhưng idempotency record không commit, hoặc ngược lại, lưu cả hai trong cùng database transaction nếu cùng một database hỗ trợ:
+To avoid committing a business mutation without the idempotency record—or vice versa—store both inside the same database transaction when backed by one database:
 
 ```java
 @Transactional
@@ -235,120 +235,120 @@ public OrderResult createOrder(
 }
 ```
 
-Đây là phác thảo logic; triển khai đồng thời phải dựa vào unique constraint và xử lý race khi hai request cùng insert key. Chỉ kiểm tra `findByKey` trước rồi insert mà không xử lý unique violation là chưa đủ. Cần bắt conflict trong transaction thích hợp, đọc record đã tồn tại bằng transaction mới nếu cần và trả lại kết quả đã commit.
+This is a logical sketch; concurrent execution must rely on the unique constraint and handle races when two requests insert the same key simultaneously. Checking `findByKey` first and inserting without handling unique violations is insufficient. Catch the conflict appropriately, read the existing record in a fresh transaction if needed, and return the committed result.
 
-Nếu side effect nằm ở hệ thống khác, như gửi message hoặc gọi payment provider, dùng idempotency key của provider và/hoặc transactional outbox. Không giữ database transaction mở trong khi chờ mạng bên ngoài nếu có thể tránh.
+When side effects hit external systems—such as publishing messages or calling payment providers—use the provider's idempotency key and/or a transactional outbox. Avoid holding database transactions open while waiting on external network calls whenever possible.
 
-## 10. Retry thao tác session: khi nào có thể, khi nào không?
+## 10. Retrying Session Operations: When Safe and When Not
 
-Retry cho session store cần thận trọng hơn retry cho một lệnh đọc thuần:
+Retrying session store operations requires more care than retrying pure reads:
 
-| Thao tác | Retry policy gợi ý |
+| Operation | Suggested retry policy |
 |---|---|
-| Đọc session sau lỗi kết nối | Retry giới hạn nếu lỗi transient và đọc từ nguồn phù hợp; nếu vẫn lỗi, trả lỗi hạ tầng |
-| Set attribute thành giá trị tuyệt đối cố định | Có thể retry có giới hạn nếu repository operation an toàn và không ghi đè snapshot mới hơn |
-| Tăng counter/append list trong session | Không retry mù; cần operation ID hoặc chuyển state quan trọng sang store có atomic update |
-| Tạo session mới | Retry có thể tạo orphan session; cần chấp nhận TTL cleanup và xác minh cookie lifecycle |
-| Invalidate/delete session | Delete thường có tính idempotent theo key, nhưng event/side effects và kết quả response vẫn cần kiểm tra |
-| Rotate session ID | Không retry mù; có thể tạo ID mới khác hoặc làm browser và server lệch trạng thái |
-| Business operation + session save | Retry business theo idempotency key riêng; xử lý session state như bước độc lập |
+| Reading session after connection error | Bounded retry if error is transient and reading from the right source; if still failing, return infrastructure error |
+| Setting attribute to a fixed absolute value | Bounded retry possible if repository operation is safe and will not overwrite a newer snapshot |
+| Incrementing counters/appending lists in session | Do not retry blindly; require operation ID or move critical state to a store with atomic updates |
+| Creating a new session | Retries may create orphan sessions; accept TTL cleanup and verify cookie lifecycle |
+| Invalidating/deleting a session | Deletes are usually idempotent by key, though events/side effects and response outcomes still require checks |
+| Rotating session ID | Do not retry blindly; may mint another new ID or desynchronize browser and server |
+| Business operation + session save | Retry business via its own idempotency key; handle session state as an independent step |
 
-Một retry có thể làm giảm lỗi transient nhưng cũng tăng tải khi datastore đang outage. Chỉ retry lỗi có khả năng phục hồi, giới hạn số lần, dùng exponential backoff với jitter và tổng deadline nhỏ hơn request timeout. Không retry authentication/ACL, serialization incompatibility, schema error hoặc invalid data.
+Retries can absorb brief transient glitches yet worsen load during an outage. Retry only recoverable errors, cap attempts, use exponential backoff with jitter, and enforce a total deadline shorter than the request timeout. Never retry authentication/ACL failures, serialization incompatibilities, schema errors, or invalid data.
 
-## 11. Retry toàn bộ request có thể lặp nghiệp vụ
+## 11. Retrying an Entire Request Can Duplicate Business Work
 
-Một anti-pattern là tự động gửi lại toàn bộ HTTP request khi session save timeout. Request có thể đã thực hiện business side effect trước khi lỗi xuất hiện ở giai đoạn commit session.
+An anti-pattern is automatically replaying the entire HTTP request when session save times out. The request may already have executed business side effects before failing at session commit.
 
-Ví dụ:
+Example:
 
-1. Controller gọi `orderService.createOrder()`.
-2. Database commit đơn hàng thành công.
-3. Response kết thúc và Spring Session cố lưu session.
-4. Redis connection timeout.
-5. Server trả lỗi hoặc connection đóng.
-6. Browser/client retry POST.
-7. Đơn hàng thứ hai được tạo nếu business endpoint không idempotent.
+1. Controller calls `orderService.createOrder()`.
+2. Database commits the order successfully.
+3. Response finishes and Spring Session attempts to save the session.
+4. Redis connection times out.
+5. Server returns an error or closes the connection.
+6. Browser/client retries the `POST`.
+7. A second order is created if the business endpoint is not idempotent.
 
-Giải pháp là bảo vệ business operation bằng idempotency key/unique business reference, không chỉ retry ở session repository. Một session save failure không được làm cho request retry tạo ra một đơn hàng mới.
+The solution is protecting the business operation with an idempotency key/unique business reference, not merely retrying the session repository. A session save failure must never cause a retried request to create a second order.
 
-Nếu endpoint có side effect, hãy xác định điểm commit nghiệp vụ và cách client truy vấn kết quả bằng request ID. Trạng thái session có thể được cập nhật lại sau đó bằng một thao tác riêng, nhưng không nên là căn cứ duy nhất để quyết định nghiệp vụ đã thực hiện hay chưa.
+If an endpoint has side effects, define the business commit point and how clients query outcomes by request ID. Session state can be refreshed afterward via a separate action, rather than serving as the sole proof of whether business work ran.
 
-## 12. Session snapshot cũ và lost update sau retry
+## 12. Stale Session Snapshots and Lost Updates After Retry
 
-Ngay cả khi một thao tác set attribute là idempotent trên cùng snapshot, retry save toàn bộ session snapshot cũ có thể ghi đè dữ liệu mới được request khác cập nhật.
+Even when setting an attribute is idempotent on a single snapshot, retrying a full save of a stale session snapshot can overwrite newer data updated by another request.
 
-Ví dụ:
+Example:
 
-1. Request A đọc session version V1 với `cartStep=1`.
-2. Request B đọc V1, cập nhật `cartStep=2` và save thành công.
-3. Request A timeout khi save snapshot V1 đã sửa một phần.
-4. A retry snapshot cũ.
-5. Giá trị `cartStep=2` của B có thể bị ghi đè bởi dữ liệu cũ của A, tùy repository/save semantics.
+1. Request A reads session version V1 with `cartStep=1`.
+2. Request B reads V1, updates `cartStep=2`, and saves successfully.
+3. Request A times out while saving a partially modified V1 snapshot.
+4. A retries the stale snapshot.
+5. B's `cartStep=2` may be overwritten by A's older data, depending on repository/save semantics.
 
-Vì vậy, retry không chỉ cần xem command có idempotent với chính nó hay không; còn phải xét concurrency và freshness của snapshot. Các biện pháp:
+Therefore, retrying cannot just examine whether a command is idempotent with itself; it must consider concurrency and snapshot freshness. Mitigations:
 
-- Giữ session attributes nhỏ, chỉ lưu dữ liệu tạm.
-- Tránh cập nhật cùng attribute từ nhiều request đồng thời.
-- Dùng immutable value và thay toàn bộ attribute có chủ đích.
-- Dùng version/compare-and-set ở kho nghiệp vụ nếu cần kiểm soát optimistic concurrency.
-- Chuyển counter hoặc workflow quan trọng sang repository có atomic update.
-- Không retry một snapshot cũ sau khi đã biết có request mới hơn nếu không có cơ chế version check.
+- Keep session attributes small, storing temporary state only.
+- Avoid updating the same attribute from concurrent requests.
+- Use immutable values and replace entire attributes intentionally.
+- Use versioning/compare-and-set in the business store when optimistic concurrency control is required.
+- Move critical counters or workflows to a repository supporting atomic updates.
+- Never retry an old snapshot after learning a newer request ran unless version checks exist.
 
-## 13. Không coi Redis và JDBC có cùng semantics
+## 13. Do Not Assume Redis and JDBC Share Identical Semantics
 
-Redis và JDBC có failure modes chung ở lớp network nhưng cách thực thi và quan sát khác nhau:
+Redis and JDBC share network failure modes, yet execution and observation differ:
 
-| Khía cạnh | Redis | JDBC |
+| Aspect | Redis | JDBC |
 |---|---|---|
-| Đơn vị ghi | Command, script hoặc chuỗi command repository | SQL statement/transaction |
-| Ambiguous outcome | Command có thể đã chạy, reply bị mất | Transaction có thể đã commit, acknowledgement bị mất |
-| Atomicity | Command đơn lẻ atomic; chuỗi nhiều command không tự atomic | Atomicity trong transaction theo database/transaction manager |
-| Retry | Phụ thuộc semantics command, script và repository save | Phụ thuộc SQL, transaction boundary, unique constraints và side effects |
-| Kiểm tra trạng thái | Đọc key/session từ primary phù hợp; chú ý replica lag | Query từ database/transaction mới; chú ý isolation/replica lag |
-| Dọn dữ liệu | TTL/expiration và eviction | Expiration cleanup query/job và delete batch |
+| Write unit | Command, script, or repository command sequence | SQL statement/transaction |
+| Ambiguous outcome | Command may have run, reply lost | Transaction may have committed, acknowledgement lost |
+| Atomicity | Single command atomic; multi-command sequences not automatically atomic | Atomicity inside transaction per database/transaction manager |
+| Retry | Depends on command, script, and repository `save` semantics | Depends on SQL, transaction boundaries, unique constraints, and side effects |
+| Checking state | Read key/session from proper primary; watch replica lag | Query from fresh DB connection/transaction; watch isolation/replica lag |
+| Data cleanup | TTL/expiration and eviction | Expiration cleanup queries/jobs and batch deletes |
 
-Không áp dụng một recovery policy chung cho mọi repository. Hãy kiểm tra phiên bản Spring Session, Redis client, JDBC driver, transaction manager và datastore topology đang triển khai.
+Do not apply one blanket recovery policy to all repositories. Inspect your exact deployed Spring Session version, Redis client, JDBC driver, transaction manager, and datastore topology.
 
-## 14. Đọc lại sau timeout có thể giúp, nhưng không phải lúc nào cũng chứng minh được kết quả
+## 14. Reading Back After a Timeout Helps, but Does Not Always Prove Outcomes
 
-Sau ambiguous write, một cách điều tra là đọc lại session từ primary hoặc database primary:
+After an ambiguous write, one diagnostic technique is reading the session back from the Redis primary or database primary:
 
-- Nếu đọc thấy giá trị mới, có bằng chứng thao tác đã được áp dụng tại thời điểm đọc.
-- Nếu đọc thấy giá trị cũ, chưa chắc thao tác chưa từng chạy: có thể command chưa tới, bị rollback, bị ghi đè bởi request khác hoặc đọc từ replica lag.
-- Nếu đọc lại cũng timeout, kết quả vẫn chưa xác định.
+- Seeing the new value provides evidence the operation had been applied by read time.
+- Seeing the old value does not prove the operation never ran: the command may still be in flight, rolled back, overwritten by another request, or read from a lagging replica.
+- If the read-back also times out, the outcome remains unknown.
 
-Đọc lại phải tránh vô tình tạo session mới hoặc refresh TTL nếu điều đó làm thay đổi trạng thái. Dùng repository/API phù hợp để đọc theo ID đã biết; không dùng một request browser mới thiếu cookie làm phép xác minh.
+Read-backs must avoid accidentally creating a new session or refreshing TTL if doing so alters state. Use an appropriate repository/API lookup by known ID; never test with a fresh cookie-less browser request.
 
-Với JDBC, đọc qua một connection/transaction mới sau khi kết thúc transaction lỗi có thể giúp xác định record hiện tại. Nhưng nếu đọc từ replica bất đồng bộ, kết quả có thể cũ. Với Redis replication, đọc replica có thể trả trạng thái trước lần ghi. Cần biết routing của client trước khi dùng read-after-write để kết luận.
+With JDBC, reading on a new connection/transaction after the failed transaction closes can reveal committed state. Yet reading from an asynchronous replica can return stale data. With Redis replication, replica reads can return pre-write state. Know your client routing before drawing conclusions from read-after-write.
 
-Read-after-write là công cụ điều tra/reconciliation, không thay thế idempotency. Khi concurrent updates xảy ra, giá trị hiện tại không nhất thiết cho biết chính xác request nào đã commit.
+Read-after-write is an investigation/reconciliation tool, not a replacement for idempotency. Under concurrent updates, the current value does not necessarily reveal which exact request committed.
 
-## 15. Xử lý cookie và response khi session save chưa xác định
+## 15. Handling Cookies and Responses When Session Save Is Ambiguous
 
-Session ID cookie là bằng chứng browser gửi lại một định danh, không phải bằng chứng rằng session record vẫn tồn tại hoặc save mới nhất đã commit.
+A session ID cookie proves the browser sent back an identifier, not that the session record still exists or the latest save committed.
 
-Các tình huống:
+Scenarios:
 
-| Tình huống | Browser có thể giữ gì? | Hành vi an toàn |
+| Scenario | What might the browser hold? | Safe behavior |
 |---|---|---|
-| Tạo session mới, save lỗi trước khi xác nhận | Có thể chưa nhận cookie | Trả lỗi phù hợp; session mồ côi nếu đã ghi sẽ hết hạn theo TTL |
-| Update session hiện có, save đã commit nhưng reply mất | Cookie ID cũ vẫn còn | Request sau đọc trạng thái hiện tại; không lặp business side effect |
-| Update session chưa commit | Cookie ID cũ vẫn còn | Request sau có thể đọc snapshot cũ; xử lý như state chưa cập nhật |
-| Rotate ID, response cookie mới không tới browser | Browser còn ID cũ | Có thể cần đăng nhập lại; không chấp nhận ID cũ nếu đã invalidate |
-| Logout đã xóa session nhưng cookie expiration mất | Browser gửi cookie cũ | Server coi ID không tồn tại là unauthenticated; có thể phát cookie expiration lại |
+| Create new session, save fails before confirmation | May not have received cookie | Return appropriate error; any orphaned written session expires by TTL |
+| Update existing session, save committed but reply lost | Old ID cookie remains | Next request reads current state; do not repeat business side effects |
+| Update session not committed | Old ID cookie remains | Next request may read older snapshot; treat as un-updated state |
+| Rotate ID, new cookie never reached browser | Browser holds old ID | May require re-login; never accept invalidated old ID |
+| Logout deleted session, cookie expiration lost | Browser sends old cookie | Server treats non-existent ID as unauthenticated; may re-send cookie expiration |
 
-Không trả thành công giả chỉ để giữ UX khi session store lỗi. Với endpoint cần session để xác thực hoặc bảo vệ state, nếu không thể xác minh session thì fail closed theo security policy. Có thể cho phép endpoint public không cần session tiếp tục hoạt động nếu nó không phụ thuộc vào trạng thái đó.
+Never return fake success just to preserve UX when the session store fails. For endpoints requiring sessions to authenticate or guard state, if the session cannot be verified, fail closed per security policy. Sessionless public endpoints may continue operating if they do not depend on that state.
 
-## 16. Error handling ở tầng web và service
+## 16. Error Handling at the Web and Service Layers
 
-Phân biệt lỗi nghiệp vụ, lỗi validation và lỗi hạ tầng:
+Distinguish business errors, validation errors, and infrastructure errors:
 
-- Validation/domain error: trả 4xx theo contract.
-- Session không tồn tại/hết hạn: xử lý như unauthenticated hoặc tạo session mới theo luồng bình thường.
-- Datastore timeout/unavailable: trả lỗi hạ tầng phù hợp, thường 5xx/503 tùy API contract; không giả thành 404 hoặc anonymous.
-- Ambiguous business commit: yêu cầu client dùng lại idempotency key hoặc cung cấp endpoint tra cứu operation status.
+- Validation/domain error: return 4xx per contract.
+- Session missing/expired: treat as unauthenticated or create new session per normal flow.
+- Datastore timeout/unavailable: return appropriate infrastructure error, typically 5xx/`503` per API contract; never pretend it is 404 or anonymous.
+- Ambiguous business commit: instruct client to reuse idempotency key or provide an operation status lookup endpoint.
 
-Ví dụ xử lý exception ở boundary có thể ghi nhận correlation ID và trả response ổn định:
+An example boundary exception handler that preserves correlation IDs and returns a stable response:
 
 ```java
 @RestControllerAdvice
@@ -363,119 +363,119 @@ class InfrastructureExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatus(
                 HttpStatus.SERVICE_UNAVAILABLE);
-        problem.setTitle("Session store tạm thời không khả dụng");
+        problem.setTitle("Session store temporarily unavailable");
         problem.setDetail(
-                "Không thể xác nhận trạng thái lưu. Hãy thử lại bằng cùng request key nếu endpoint hỗ trợ.");
+                "Unable to confirm save state. Please retry with the same request key if the endpoint supports it.");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                 .body(problem);
     }
 }
 ```
 
-Đây là ví dụ khái niệm; exception class cụ thể phụ thuộc Redis client, Spring Data Redis, JDBC driver và transaction manager. Không bắt mọi `DataAccessException` rồi luôn trả 503 nếu một số lỗi là schema/serialization không thể tự phục hồi. Cần phân loại exception theo nguyên nhân và ghi log nội bộ an toàn.
+This is a conceptual example; exact exception classes depend on your Redis client, Spring Data Redis, JDBC driver, and transaction manager. Do not catch all `DataAccessException` instances and always return `503` if some are unrecoverable schema/serialization errors. Classify exceptions by cause and log safely internally.
 
-Response nên tránh tiết lộ hostname Redis, SQL, credentials hoặc stack trace. Nếu API hỗ trợ retry, trả correlation/operation ID và hướng dẫn client giữ nguyên idempotency key; không yêu cầu tạo key mới cho cùng ý định.
+Responses should avoid leaking Redis hostnames, SQL, credentials, or stack traces. If an API supports retries, return correlation/operation IDs and instruct clients to preserve the same idempotency key rather than minting a new key for the same intent.
 
-## 17. Bounded retry, backoff và circuit breaker
+## 17. Bounded Retries, Backoff, and Circuit Breakers
 
-Retry policy nên có:
+A retry policy should include:
 
-- Danh sách lỗi transient được phép retry.
-- Số lần thử tối đa thấp và tổng thời gian giới hạn.
-- Exponential backoff với jitter để các instance không retry cùng lúc.
-- Deadline tổng nhỏ hơn request deadline hoặc được điều phối theo policy.
-- Cancellation khi request đã bị client hủy.
-- Metrics retry count và final outcome.
-- Circuit breaker/bulkhead khi datastore outage kéo dài.
+- An allowlist of transient errors eligible for retry.
+- Low maximum retry attempts and bounded total duration.
+- Exponential backoff with jitter so instances do not retry in lockstep.
+- Total deadline smaller than the request deadline or coordinated by policy.
+- Cancellation if the client already aborted the request.
+- Metrics for retry counts and final outcomes.
+- Circuit breakers/bulkheads when datastore outages persist.
 
-Ví dụ khoảng backoff có thể tăng dần như 50 ms, 100 ms, 200 ms với jitter và tối đa 2–3 lần, nhưng giá trị phải dựa trên latency/SLO thực tế. Không dùng con số cố định cho mọi hệ thống.
+For instance, backoff intervals might step like 50 ms, 100 ms, 200 ms with jitter and at most 2–3 attempts, though exact figures must reflect real latency/SLOs. Never hardcode one set of numbers for all systems.
 
-Circuit breaker ngăn request tiếp tục dồn vào datastore đang lỗi. Khi breaker mở, endpoint cần session có thể trả 503 nhanh thay vì chờ timeout nhiều lần. Health/readiness policy phải phản ánh datastore dependency; tuy nhiên, không để liveness probe thực hiện một chuỗi truy vấn nặng.
+A circuit breaker stops requests from piling into a failing datastore. When open, session-requiring endpoints can fail fast with `503` instead of waiting through repeated timeouts. Health/readiness policies must reflect datastore dependencies; however, never let liveness probes execute heavy query chains.
 
-Retry ở client library, Spring Retry, Resilience4j và service code có thể chồng lên nhau. Hãy tính tổng số lần thử trên toàn stack. Ba lớp mỗi lớp retry ba lần có thể tạo tới nhiều lần gửi lệnh hơn dự kiến.
+Retries in client libraries, Spring Retry, Resilience4j, and service code can stack multiplicatively. Calculate total attempts across the whole stack: three layers each retrying three times can generate far more sends than intended.
 
-## 18. Không fallback sang local session store tùy tiện
+## 18. Do Not Arbitrarily Fall Back to a Local Session Store
 
-Khi Redis/JDBC không khả dụng, việc tự chuyển một instance sang in-memory session store có thể tạo hai phiên bản trạng thái:
+When Redis/JDBC is unavailable, switching an instance to an in-memory session store creates divergent state:
 
-- Request tới instance A đọc session từ Redis.
-- Redis lỗi, A lưu tạm session local.
-- Request tiếp theo tới instance B không thấy session local của A.
-- Khi Redis hồi phục, dữ liệu local có thể không được merge hoặc có thể ghi đè trạng thái mới hơn.
+- Request to instance A reads session from Redis.
+- Redis fails; A temporarily stores session locally.
+- Next request hits instance B, which cannot see A's local session.
+- Once Redis recovers, local data may never merge or may overwrite newer state.
 
-Đây là split-brain session state. Không tự fallback sang local memory trừ khi kiến trúc có thiết kế rõ về consistency, affinity, recovery và security. Với session xác thực, fail closed/503 thường an toàn hơn việc tạo một kho phiên tạm không đồng bộ.
+This is split-brain session state. Never silently fall back to local memory unless the architecture explicitly designs consistency, affinity, recovery, and security. For authenticated sessions, failing closed/`503` is usually far safer than spinning up unsynchronized temporary stores.
 
-Nếu sản phẩm cần chế độ degraded, hãy định nghĩa trước endpoint nào có thể hoạt động không cần session, dữ liệu nào chỉ mang tính tạm, thời hạn degraded mode và cách khôi phục. Không âm thầm thay repository trong lúc outage.
+If a product requires degraded mode, define upfront which endpoints work sessionless, which data is ephemeral, how long degraded mode lasts, and how recovery works. Never swap repositories silently during an outage.
 
-## 19. Quan sát và log mà không làm lộ session
+## 19. Observing and Logging Without Exposing Sessions
 
-Khi ghi nhận ambiguous write, log các metadata sau:
+When recording ambiguous writes, log this metadata:
 
-- Correlation/request ID và operation ID nghiệp vụ.
-- Application instance, deployment version và repository type.
-- Operation class: find/save/delete/rotate, không cần session ID đầy đủ.
-- Thời gian bắt đầu, duration và timeout stage nếu biết.
-- Exception class/cause, retry count và circuit breaker state.
-- Kết quả phân loại: known-not-sent, confirmed, ambiguous hoặc reconciled.
-- Redis primary/cluster shard hoặc JDBC datasource name ở mức an toàn.
+- Correlation/request ID and business operation ID.
+- Application instance, deployment version, and repository type.
+- Operation class: find/save/delete/rotate, without full session IDs.
+- Start timestamp, duration, and timeout stage if known.
+- Exception class/cause, retry count, and circuit breaker state.
+- Classification outcome: known-not-sent, confirmed, ambiguous, or reconciled.
+- Redis primary/cluster shard or JDBC datasource name at a safe abstraction level.
 
-Không log:
+Do not log:
 
-- Session cookie hoặc session ID đầy đủ.
-- Serialized session attributes, `SecurityContext`, access/refresh token.
-- Password, secret hoặc raw SQL bind values có dữ liệu nhạy cảm.
-- Principal/email/user ID dưới dạng metric label cardinality cao.
+- Session cookies or full session IDs.
+- Serialized session attributes, `SecurityContext`, or access/refresh tokens.
+- Passwords, secrets, or raw SQL bind values holding sensitive data.
+- Principals/emails/user IDs as high-cardinality metric labels.
 
-Metrics nên theo dõi session save timeout rate, repository error rate, unknown outcome count, retry attempts, duplicate operation prevented, recovery duration và datastore latency. Đặt alert khi unknown outcomes tăng đột biến, nhưng không đếm mọi connection exception là ambiguous nếu biết chắc chưa gửi lệnh.
+Metrics should track session save timeout rate, repository error rate, unknown outcome counts, retry attempts, prevented duplicate operations, recovery duration, and datastore latency. Alert when unknown outcomes spike, while avoiding counting connection failures that definitely never sent commands as ambiguous.
 
-## 20. Kiểm thử mất kết nối đúng thời điểm
+## 20. Testing Disconnections at the Exact Moment
 
-Một unit test mock ném `TimeoutException` chỉ kiểm tra code xử lý exception. Nó không chứng minh datastore đã hay chưa thực thi command trước khi mất kết nối. Để kiểm tra ambiguous outcome, cần fault injection gần với protocol thực tế.
+A unit test mocking a `TimeoutException` only tests exception handling code. It does not prove whether the datastore executed the command before dropping the connection. Testing ambiguous outcomes requires fault injection close to the wire protocol.
 
-### 20.1. Kiểm thử Redis
+### 20.1. Testing Redis
 
-Có thể dùng Redis Testcontainers cùng proxy/fault injector như Toxiproxy trong môi trường test:
+Use Redis Testcontainers with a proxy/fault injector such as Toxiproxy in test environments:
 
-1. Khởi chạy Redis và ứng dụng dùng Spring Session Redis.
-2. Tạo session và lưu marker baseline.
-3. Thiết lập proxy để cho command đi tới Redis nhưng cắt response/connection trước khi client nhận acknowledgement.
-4. Gửi request cập nhật session qua ứng dụng.
-5. Xác minh ứng dụng nhận timeout/connection error.
-6. Dùng một connection quản trị riêng đọc key từ primary để xác định server đã áp dụng update hay chưa.
-7. Khôi phục network và gửi request tiếp theo bằng cookie hợp lệ.
-8. Xác minh behavior không lặp side effect và không ghi đè một cập nhật mới hơn.
+1. Start Redis and the application using Spring Session Redis.
+2. Create a session and save a baseline marker.
+3. Configure the proxy to forward the command to Redis yet sever the response/connection before the client receives acknowledgement.
+4. Send a session-updating request through the application.
+5. Verify the application receives a timeout/connection error.
+6. Use a separate admin connection to read the key from the primary to verify whether the server applied the update.
+7. Restore the network and send the next request with the valid cookie.
+8. Verify behavior neither duplicates side effects nor overwrites newer updates.
 
-Để mô phỏng “server đã áp dụng nhưng reply bị mất”, cần bảo đảm proxy cắt phản hồi sau khi Redis xử lý command; chỉ ngắt network trước khi command tới server không tạo ra cùng tình huống.
+To simulate "server applied but reply lost", ensure the proxy cuts the reply after Redis processes the command; cutting the network before the command reaches the server tests a different scenario.
 
-### 20.2. Kiểm thử JDBC
+### 20.2. Testing JDBC
 
-Với JDBC, có thể dùng database container và proxy/fault injection ở network layer:
+With JDBC, use a database container and network-layer proxy/fault injection:
 
-1. Tạo operation record và session baseline.
-2. Gửi transaction update.
-3. Làm mất kết nối ở giai đoạn quanh commit acknowledgement.
-4. Xác minh client nhận lỗi.
-5. Mở connection mới và kiểm tra trạng thái đã commit hay chưa.
-6. Retry cùng idempotency key.
-7. Xác minh business row chỉ tồn tại một lần và operation result ổn định.
+1. Create an operation record and baseline session.
+2. Send an update transaction.
+3. Sever connectivity right around commit acknowledgement.
+4. Verify the client receives an error.
+5. Open a fresh connection and verify whether state committed.
+6. Retry with the same idempotency key.
+7. Verify the business row exists only once and the operation result remains stable.
 
-Điểm khó là xác định chính xác thời điểm database commit so với network cut. Dùng proxy logs, database logs hoặc transaction instrumentation trong test để biết fault được chèn ở đâu. Một test chỉ kill connection trước khi gửi COMMIT không kiểm tra được mất acknowledgement sau commit.
+The tricky part is pinpointing exact database commit timing versus network cut timing. Use proxy logs, database logs, or test transaction instrumentation to verify where the fault landed. A test that kills the connection before `COMMIT` is sent does not test post-commit acknowledgement loss.
 
-### 20.3. Ma trận lỗi cần kiểm tra
+### 20.3. Failure Matrix to Test
 
-| Fault point | Trạng thái có thể | Assertion chính |
+| Fault point | Possible state | Key assertion |
 |---|---|---|
-| Không lấy được connection | Chắc chắn chưa gửi qua connection đó | Không có side effect; lỗi được phân loại transient |
-| Ngắt trước khi command tới server | Chưa thực thi | Retry theo policy không tạo duplicate |
-| Server thực thi, response bị mất | Ambiguous | Read/reconcile xác định trạng thái; không lặp nghiệp vụ |
-| JDBC commit xong, acknowledgement mất | Ambiguous | Cùng idempotency key trả kết quả đã commit |
-| Save session lỗi ở response commit | Session có thể đã lưu hoặc chưa | Cookie/response behavior được kiểm tra; business operation không bị lặp |
-| Redis/JDBC outage kéo dài | Store unavailable | Circuit breaker/503; không fallback local âm thầm |
-| Retry đồng thời từ nhiều client | Duplicate attempts | Unique key/atomic dedupe bảo đảm một kết quả |
+| Cannot acquire connection | Definitely not sent via that connection | No side effect; error classified transient |
+| Cut before command reaches server | Not executed | Policy-bounded retry creates no duplicate |
+| Server executed, reply lost | Ambiguous | Read/reconcile resolves state; business work not repeated |
+| JDBC commit finished, ack lost | Ambiguous | Same idempotency key returns committed result |
+| Session save fails at response commit | Session may or may not be saved | Cookie/response behavior verified; business operation not repeated |
+| Extended Redis/JDBC outage | Store unavailable | Circuit breaker/`503`; no silent local fallback |
+| Concurrent retries from multiple clients | Duplicate attempts | Unique key/atomic dedupe guarantees one outcome |
 
-## 21. Ví dụ kiểm thử idempotency khi client retry
+## 21. Example Idempotency Test on Client Retry
 
-Test service nên gửi hai lần cùng key và xác minh chỉ một order được tạo. Pseudocode minh họa:
+Service tests should send the same key twice and verify only one order is created. Illustrative pseudocode:
 
 ```java
 @Test
@@ -491,57 +491,57 @@ void repeatedRequestWithSameKeyReturnsSameOrder() {
 }
 ```
 
-Test trên là unit-level behavior; cần thêm database integration test để xác minh unique constraint, transaction và hai request đồng thời. Một test concurrent phải chạy hai invocation cùng idempotency key và chứng minh một transaction thắng, request còn lại đọc lại kết quả đã lưu. Nếu payload khác nhưng key giống nhau, test phải xác minh conflict.
+The test above covers unit-level behavior; add database integration tests to verify unique constraints, transactions, and concurrent requests. A concurrent test should run two invocations with the same idempotency key and prove one transaction wins while the other reads the stored result. If payload differs under the same key, tests must verify conflict rejection.
 
-Session update cũng cần test riêng: retry set một giá trị tuyệt đối có thể giữ cùng trạng thái; retry increment phải được bảo vệ bằng operation ID/atomic operation hoặc không được retry. Không dùng test business idempotency thay cho test session repository semantics.
+Session updates also require dedicated tests: retrying an absolute-value write can preserve identical state; retrying increments must be guarded by operation IDs/atomic operations or disallowed from retrying. Never substitute business idempotency tests for session repository semantics tests.
 
-## 22. Recovery sau khi datastore phục hồi
+## 22. Recovery After the Datastore Returns
 
-Khi Redis/JDBC hoạt động lại:
+Once Redis/JDBC is healthy again:
 
-1. Khôi phục connection pool/client và xác minh primary/topology.
-2. Không phát lại hàng loạt request đã timeout nếu chưa có idempotency key.
-3. Với business operations có operation ID, tra cứu trạng thái và trả kết quả đã commit hoặc tiếp tục theo policy.
-4. Với session, cho request tiếp theo đọc từ repository chính; session chưa tồn tại/hết hạn được xử lý theo authentication policy.
-5. Xác minh cookie rotation/logout không để ID cũ được chấp nhận ngoài ý muốn.
-6. Kiểm tra session mồ côi được dọn theo TTL/cleanup policy.
-7. Đối chiếu error rate, retry rate, queue backlog và datastore latency.
-8. Giảm retry/backoff dần khi hệ thống ổn định; tránh dồn tải sau outage.
+1. Restore connection pools/clients and verify primary/topology.
+2. Do not blindly replay timed-out requests lacking idempotency keys.
+3. For business operations carrying operation IDs, look up state and return committed results or proceed per policy.
+4. For sessions, let subsequent requests read from the primary repository; missing/expired sessions follow authentication policy.
+5. Verify cookie rotation/logout prevents accidental acceptance of old IDs.
+6. Confirm orphaned sessions expire via TTL/cleanup policy.
+7. Cross-check error rates, retry rates, queue backlogs, and datastore latency.
+8. Ease retry/backoff pressure as the system stabilizes; avoid post-outage stampedes.
 
-Không cần khôi phục mọi session mồ côi nếu chúng chỉ là trạng thái tạm và TTL đã giới hạn vòng đời. Không chạy full scan ngay sau outage chỉ để tìm mọi key đáng ngờ; ưu tiên metrics, sampling và cleanup mechanism sẵn có.
+You do not need to recover every orphaned session if they hold temporary state bounded by TTL. Avoid running immediate full scans post-outage solely to hunt suspicious keys; rely on metrics, sampling, and existing cleanup mechanisms.
 
-## 23. Lỗi thường gặp và cách xử lý
+## 23. Common Issues and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution direction |
 |---|---|---|
-| Timeout được coi là chắc chắn thất bại | Mất acknowledgement sau khi server đã commit | Đánh dấu outcome unknown và reconcile bằng operation ID/read phù hợp |
-| Retry POST tạo hai đơn hàng | Business operation không idempotent | Dùng idempotency key và unique constraint trong database |
-| Retry session save làm mất update mới | Retry snapshot cũ ghi đè request khác | Tránh shared mutable state; dùng version/CAS cho state quan trọng |
-| User bị logout khi Redis timeout | Exception bị đổi thành session-not-found | Phân biệt datastore outage với session expired; fail closed/503 theo policy |
-| Cookie mới không tới browser sau login | Save/response lỗi quanh session ID rotation | Yêu cầu đăng nhập lại an toàn; không chấp nhận ID cũ đã invalidate |
-| Logout response lỗi nhưng session đã xóa | Delete commit thành công, cookie expiration bị mất | Request sau phải coi ID cũ là invalid; có thể gửi expiration lại |
-| Retry storm khi Redis hồi phục | Mọi instance retry đồng thời | Backoff+jitter, giới hạn concurrency và circuit breaker |
-| Local fallback tạo session khác nhau ở từng node | Split-brain state | Không fallback âm thầm; định nghĩa degraded mode trước |
-| JDBC transaction timeout bị hiểu là rollback | Commit acknowledgement bị mất | Tra cứu operation record bằng connection/transaction mới |
-| Đọc lại trả trạng thái cũ | Đọc replica lag hoặc request khác ghi đè | Đọc primary phù hợp; xét concurrency và topology |
-| Event/side effect bị lặp | Retry hoặc event delivery lặp | Listener/consumer idempotent và deduplicate |
+| Timeout treated as definite failure | Lost acknowledgement after server commit | Mark outcome unknown and reconcile via operation ID/appropriate read |
+| Retrying `POST` creates two orders | Non-idempotent business operation | Use idempotency key and database unique constraint |
+| Retrying session save loses newer updates | Stale snapshot retry overwrites another request | Avoid shared mutable state; use version/CAS for critical state |
+| Users logged out on Redis timeout | Exception converted to session-not-found | Distinguish datastore outage from expired session; fail closed/`503` per policy |
+| New cookie never reached browser after login | Save/response failed around session ID rotation | Require safe re-login; never accept invalidated old ID |
+| Logout response failed yet session deleted | Delete committed, cookie expiration lost | Subsequent requests must reject old ID; may re-issue cookie expiration |
+| Retry storm when Redis recovers | All instances retry simultaneously | Backoff+jitter, concurrency limits, and circuit breakers |
+| Local fallback creates divergent node sessions | Split-brain state | Never silently fall back; define degraded mode upfront |
+| JDBC transaction timeout misread as rollback | Commit acknowledgement lost | Look up operation record via fresh connection/transaction |
+| Read-back returns stale state | Reading lagging replica or overwritten by concurrent request | Read appropriate primary; account for concurrency and topology |
+| Duplicated events/side effects | Retries or duplicate event delivery | Make listeners/consumers idempotent and deduplicated |
 
-## 24. Checklist thiết kế và vận hành
+## 24. Design and Operations Checklist
 
-- [ ] Phân biệt known-not-sent, confirmed và ambiguous outcome.
-- [ ] Không coi timeout là bằng chứng rollback.
-- [ ] Phân loại lỗi theo giai đoạn và driver/repository behavior.
-- [ ] Không biến datastore outage thành session-not-found hoặc anonymous.
-- [ ] Không retry toàn bộ request có side effect nếu thiếu idempotency.
-- [ ] Dùng idempotency key riêng cho business operation; không dùng session ID.
-- [ ] Đặt unique constraint và lưu kết quả operation trong transaction phù hợp.
-- [ ] Chỉ retry thao tác session khi semantics và concurrency cho phép.
-- [ ] Không retry snapshot session cũ có thể ghi đè update mới.
-- [ ] Giới hạn retry, backoff, jitter, deadline và concurrency.
-- [ ] Theo dõi cookie issuance, session ID rotation và logout behavior khi response lỗi.
-- [ ] Không fallback local session store âm thầm khi Redis/JDBC unavailable.
-- [ ] Log correlation/operation ID và exception metadata; không log cookie/session payload.
-- [ ] Kiểm thử response loss sau khi Redis command hoặc JDBC commit đã được áp dụng.
-- [ ] Kiểm thử retry đồng thời, duplicate prevention và recovery sau outage.
+- [ ] Distinguish known-not-sent, confirmed, and ambiguous outcomes.
+- [ ] Never treat timeouts as proof of rollback.
+- [ ] Classify errors by stage and driver/repository behavior.
+- [ ] Never turn datastore outages into session-not-found or anonymous state.
+- [ ] Never retry entire requests with side effects without idempotency.
+- [ ] Use dedicated idempotency keys for business operations; never use session IDs.
+- [ ] Enforce unique constraints and persist operation outcomes inside matching transactions.
+- [ ] Retry session operations only when semantics and concurrency permit.
+- [ ] Never retry stale session snapshots that can overwrite newer updates.
+- [ ] Bound retries, backoff, jitter, deadlines, and concurrency.
+- [ ] Track cookie issuance, session ID rotation, and logout behavior when responses fail.
+- [ ] Never fall back silently to local session stores when Redis/JDBC is unavailable.
+- [ ] Log correlation/operation IDs and exception metadata; never log cookies/session payloads.
+- [ ] Test reply loss after a Redis command or JDBC commit has already been applied.
+- [ ] Test concurrent retries, duplicate prevention, and post-outage recovery.
 
-Mất kết nối trong lúc ghi không cho biết chắc session hoặc transaction đã thất bại. Redis có thể đã thực thi command nhưng reply bị mất; JDBC có thể đã commit nhưng acknowledgement không tới client. Vì vậy, cần phân loại trạng thái chưa xác định, tránh retry mù và tách session persistence khỏi business transaction. Với nghiệp vụ có side effect, idempotency key cùng unique constraint/transaction record giúp client retry an toàn. Với session, chỉ retry thao tác có semantics phù hợp, tránh ghi đè snapshot cũ và xử lý cookie theo trạng thái thực tế. Khi datastore không thể xác minh session, hãy coi đó là lỗi hạ tầng thay vì session hết hạn; kết hợp backoff, circuit breaker, observability và fault-injection tests để phục hồi có kiểm soát.
+A disconnection during a write does not tell you for certain whether the session or transaction failed. Redis may have executed the command while the reply was lost; JDBC may have committed while the acknowledgement never reached the client. Therefore, classify ambiguous outcomes explicitly, avoid blind retries, and decouple session persistence from business transactions. For business actions with side effects, idempotency keys paired with unique constraints/transaction records make client retries safe. For sessions, retry only operations with safe semantics, avoid overwriting newer state with stale snapshots, and handle cookies according to actual state. When the datastore cannot verify sessions, treat it as an infrastructure error rather than an expired session; combine backoff, circuit breakers, observability, and fault-injection tests to recover predictably.

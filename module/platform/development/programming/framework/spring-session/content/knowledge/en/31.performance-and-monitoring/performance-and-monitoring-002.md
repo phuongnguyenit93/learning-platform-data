@@ -1,71 +1,71 @@
-# Số phiên hoạt động, số phiên tạo mới và tốc độ hết hạn
+# Active Sessions, Session Creation, and Expiration Rate
 
-Khi vận hành Spring Session trên nhiều instance, số lượng session và tốc độ thay đổi của chúng là những tín hiệu quan trọng để đánh giá tải, dung lượng Redis/JDBC, hiệu quả timeout và trải nghiệm đăng nhập. Tuy nhiên, ba số liệu thường bị nhầm lẫn: số session còn hiệu lực, số session được tạo trong một khoảng thời gian và số session hết hạn trong khoảng thời gian đó. Chúng đo những khía cạnh khác nhau và cần được thu thập bằng cách phù hợp.
+When operating Spring Session across multiple instances, the number of sessions and their rate of change are important signals for assessing load, Redis/JDBC capacity, timeout effectiveness, and login experience. However, three metrics are frequently confused: the number of still-valid sessions, the number of sessions created within a time window, and the number of sessions that expired within that window. They measure different aspects and must be collected appropriately.
 
-Một session còn bản ghi trong Redis hoặc bảng JDBC chưa chắc còn hiệu lực. Session có thể đã vượt quá max inactive interval nhưng bản ghi vật lý vẫn chờ cleanup. Ngược lại, một người dùng có thể có nhiều session trên nhiều browser hoặc thiết bị. Vì vậy, số session hoạt động không đồng nghĩa số người dùng đang online.
+A session still having a record in Redis or a JDBC table does not necessarily mean it is still valid. The session may have exceeded its max inactive interval while the physical record is still waiting for cleanup. Conversely, a single user can have multiple sessions across multiple browsers or devices. Therefore, the number of active sessions is not synonymous with the number of online users.
 
-Spring Session cung cấp repository và các sự kiện vòng đời để tích hợp với hệ thống giám sát. Để có số liệu đáng tin cậy, cần kết hợp bộ đếm sự kiện, phép đo định kỳ từ kho dữ liệu, metric thao tác repository và hiểu biết về cách từng backend xử lý TTL/cleanup. Không nên dùng một bộ đếm cục bộ trên một node làm số liệu toàn cụm.
+Spring Session provides repositories and lifecycle events to integrate with monitoring systems. To obtain reliable numbers, combine event counters, periodic measurements from the data store, repository operation metrics, and an understanding of how each backend handles TTL/cleanup. Avoid using a local counter on one node as a cluster-wide figure.
 
-## 1. Định nghĩa rõ từng chỉ số
+## 1. Clearly define each metric
 
-Trước khi tạo dashboard, hãy thống nhất cách định nghĩa:
+Before building a dashboard, agree on definitions:
 
-| Chỉ số | Ý nghĩa | Loại metric |
+| Metric | Meaning | Metric type |
 |---|---|---|
-| Active sessions | Số session chưa hết hạn tại thời điểm đo | Gauge |
-| Sessions created | Số session mới được tạo trong một khoảng thời gian | Counter |
-| Creation rate | Tốc độ tạo session, ví dụ session/giây hoặc session/phút | Rate từ counter |
-| Sessions expired | Số session chuyển sang trạng thái hết hạn trong khoảng thời gian | Counter |
-| Expiration rate | Tốc độ hết hạn session | Rate từ counter |
-| Sessions deleted | Số session bị xóa chủ động, ví dụ logout hoặc revoke | Counter |
-| Expired record backlog | Số bản ghi đã hết hạn nhưng còn tồn tại vật lý trong storage | Gauge |
-| Unique active principals | Số principal khác nhau có ít nhất một session còn hiệu lực | Gauge hoặc phép đo định kỳ |
+| Active sessions | Number of non-expired sessions at measurement time | Gauge |
+| Sessions created | Number of new sessions created in a time window | Counter |
+| Creation rate | Rate of session creation, e.g., sessions/second or sessions/minute | Rate from counter |
+| Sessions expired | Number of sessions transitioning to expired state in a time window | Counter |
+| Expiration rate | Rate of session expiration | Rate from counter |
+| Sessions deleted | Number of sessions proactively deleted, e.g., logout or revocation | Counter |
+| Expired record backlog | Number of expired records still physically present in storage | Gauge |
+| Unique active principals | Number of distinct principals with at least one valid session | Gauge or periodic measurement |
 
-Các chỉ số này không thay thế nhau. Active sessions cho biết quy mô trạng thái hiện tại; creation/expiration rate cho biết tốc độ biến động; expired backlog cho biết công việc dọn dữ liệu còn tồn đọng.
+These metrics do not replace one another. Active sessions reflect the current state size; creation/expiration rates show the rate of churn; expired backlog indicates pending cleanup work.
 
-## 2. Session hoạt động không phải là người dùng online
+## 2. Active sessions are not online users
 
-Một session được xem là còn hiệu lực tại thời điểm t nếu repository vẫn có thể khôi phục nó và thời điểm hết hạn chưa đến. Trong mô hình timeout không hoạt động, thời điểm hết hạn thường được tính từ lần truy cập gần nhất cộng với max inactive interval.
+A session is considered valid at time t if the repository can still restore it and its expiration timestamp has not been reached. Under the inactivity timeout model, the expiration timestamp is typically computed from the last access time plus the max inactive interval.
 
-Ví dụ:
+For example:
 
-- Một người dùng đăng nhập trên laptop và điện thoại: có thể tạo hai session.
-- Một browser có nhiều tab: thường các tab chia sẻ cùng cookie/session, không nhất thiết tạo nhiều session.
-- Người dùng đóng browser mà không logout: session có thể còn hiệu lực cho đến khi timeout.
-- Người dùng logout: session bị invalidate/xóa, dù trước đó vẫn chưa hết timeout.
-- Session hết hạn logic nhưng bản ghi JDBC chưa được cleanup: bản ghi còn trong bảng nhưng không còn là session hợp lệ.
+- One user logs in on a laptop and a phone: this can create two sessions.
+- One browser has multiple tabs: tabs typically share the same cookie/session rather than creating multiple sessions.
+- A user closes the browser without logging out: the session can remain valid until timeout.
+- A user logs out: the session is invalidated/deleted even if the timeout has not elapsed.
+- A session is logically expired, but the JDBC record has not been cleaned up yet: the row remains in the table, yet it is no longer a valid session.
 
-Vì vậy, dashboard nên đặt tên chính xác là Active sessions thay vì Online users. Nếu sản phẩm cần số người dùng online, phải định nghĩa riêng “online”, chẳng hạn principal có hoạt động trong N phút gần nhất và có ít nhất một session còn hiệu lực. Đó là một phép đo nghiệp vụ, không phải thuộc tính tự động của Spring Session.
+Therefore, dashboards should be labeled accurately as Active sessions rather than Online users. If the product needs an online user count, define "online" separately—such as a principal with activity in the last N minutes and at least one valid session. That is a business metric, not an automatic property of Spring Session.
 
-## 3. Hết hạn logic và xóa vật lý
+## 3. Logical expiration vs. physical deletion
 
-Spring Session phân biệt thời điểm một session không còn được chấp nhận với thời điểm dữ liệu của nó được thu hồi khỏi storage:
+Spring Session separates when a session is no longer accepted from when its data is reclaimed from storage:
 
-1. Session có last access time và max inactive interval.
-2. Khi khoảng không hoạt động vượt giới hạn, session hết hạn logic.
-3. Khi request tìm session theo ID, repository phải kiểm tra expiration và không trả session đã hết hạn.
-4. Dữ liệu vật lý có thể được xóa ngay trong luồng truy cập, bởi TTL backend hoặc bởi cleanup job định kỳ, tùy implementation.
+1. A session has a last access time and a max inactive interval.
+2. When inactivity exceeds the limit, the session expires logically.
+3. When a request looks up a session by ID, the repository must check expiration and must not return an expired session.
+4. Physical data may be deleted immediately on the access path, by backend TTL, or by a periodic cleanup job, depending on the implementation.
 
-Với JDBC, bảng SPRING_SESSION có cột EXPIRY_TIME. Bản ghi đã hết hạn có thể còn tồn tại cho đến khi cleanup job chạy. Với Redis, key TTL và các cấu trúc index/expiration phụ thuộc implementation; keyspace notification cũng có thể đến sau thời điểm logic hết hạn.
+For JDBC, the SPRING_SESSION table has an EXPIRY_TIME column. Expired records may remain until the cleanup job runs. For Redis, key TTLs and index/expiration structures depend on the implementation; keyspace notifications can also arrive after the logical expiration timestamp.
 
-Do đó:
+Consequently:
 
-- Active sessions phải dựa trên trạng thái còn hiệu lực, không chỉ đếm mọi bản ghi hoặc mọi key.
-- Expired record backlog đo dữ liệu đã hết hạn nhưng chưa được dọn.
-- Expiration rate đo số phiên hết hạn theo thời gian, không phải số hàng đã bị xóa trong một lần cleanup.
+- Active sessions must be based on valid state, not just counting every row or every key.
+- Expired record backlog measures data that has expired but has not yet been cleaned up.
+- Expiration rate measures sessions expiring over time, not the number of rows deleted in a single cleanup run.
 
-## 4. Quan hệ giữa tạo mới, hết hạn và xóa
+## 4. Relationship between creation, expiration, and deletion
 
-Quy mô active sessions thay đổi theo nhiều luồng:
+Active session volume changes through several flows:
 
-- session mới được tạo và lưu;
-- session hết hạn theo timeout;
-- người dùng logout chủ động;
-- quản trị viên thu hồi session;
-- session bị xóa bởi chính sách bảo mật hoặc thao tác vận hành;
-- dữ liệu bị mất do sự cố hoặc thao tác storage.
+- new sessions created and saved;
+- sessions expiring due to timeout;
+- users proactively logging out;
+- administrators revoking sessions;
+- sessions removed by security policy or operational actions;
+- data lost due to outages or storage operations.
 
-Một mô hình cân bằng gần đúng:
+An approximate balance model:
 
 ~~~text
 Active(t2) = Active(t1)
@@ -75,21 +75,21 @@ Active(t2) = Active(t1)
           - OtherRevoked(t1..t2)
 ~~~
 
-Đây là mô hình giải thích, không phải đẳng thức luôn đúng giữa các metric thô. Có thể có event bị mất, event trùng, session được tạo nhưng chưa được lưu thành công, hoặc phép đo active được chụp trong lúc có request đang thay đổi dữ liệu. Dùng phép đo định kỳ từ repository/backend để đối chiếu và phát hiện drift.
+This is an explanatory model, not an equality that always holds strictly between raw metrics. Events may be dropped or duplicated, a session may be created without being saved successfully, or an active measurement may be taken while requests are mutating data. Use periodic measurements from the repository/backend to reconcile and detect drift.
 
-Không cộng Sessions created vào active sessions rồi giữ mãi. Session có thể hết hạn hoặc bị xóa; active sessions là gauge hiện tại, còn created/expired/deleted là counter tích lũy.
+Do not add Sessions created to active sessions and keep them forever. Sessions can expire or be deleted; active sessions is a current gauge, whereas created/expired/deleted are cumulative counters.
 
-## 5. Sự kiện vòng đời của Spring Session
+## 5. Spring Session lifecycle events
 
-Spring Session có các event vòng đời như:
+Spring Session provides lifecycle events such as:
 
-- SessionCreatedEvent: session được tạo.
-- SessionDeletedEvent: session bị xóa chủ động.
-- SessionExpiredEvent: session hết hạn.
+- SessionCreatedEvent: a session is created.
+- SessionDeletedEvent: a session is explicitly deleted.
+- SessionExpiredEvent: a session expires.
 
-Các event được phát theo hành vi và implementation repository cụ thể. Redis và JDBC có cách phát hiện/xử lý expiration khác nhau; cần xác minh phiên bản Spring Session và backend đang dùng trước khi coi một event là nguồn thống kê đầy đủ.
+Events are emitted according to specific repository behavior and implementation. Redis and JDBC detect and handle expiration differently; verify the Spring Session version and backend in use before treating an event as a complete statistical source.
 
-Có thể lắng nghe event trong ứng dụng Spring:
+You can listen for events in a Spring application:
 
 ~~~java
 import org.springframework.context.event.EventListener;
@@ -103,44 +103,44 @@ class SessionLifecycleListener {
 
     @EventListener
     void onCreated(SessionCreatedEvent event) {
-        // Ghi nhận một tín hiệu tạo session.
+        // Record a session creation signal.
     }
 
     @EventListener
     void onDeleted(SessionDeletedEvent event) {
-        // Ghi nhận một tín hiệu xóa chủ động.
+        // Record an explicit deletion signal.
     }
 
     @EventListener
     void onExpired(SessionExpiredEvent event) {
-        // Ghi nhận một tín hiệu hết hạn.
+        // Record an expiration signal.
     }
 }
 ~~~
 
-Listener chỉ nên cập nhật metric hoặc đẩy một sự kiện gọn sang hệ thống giám sát. Không log session ID, cookie, principal nhạy cảm hoặc toàn bộ session attributes. Nếu cần phân loại theo loại ứng dụng, dùng tag có cardinality thấp như backend=redis/jdbc hoặc application=web.
+The listener should only update a metric or emit a compact event to the monitoring system. Do not log session IDs, cookies, sensitive principals, or full session attributes. If you need to classify by application type, use low-cardinality tags such as backend=redis/jdbc or application=web.
 
-Không giả định event là một message bền vững được giao đúng một lần. Event có thể phụ thuộc keyspace notification, pub/sub hoặc cơ chế nội bộ của repository. Một node có thể bỏ lỡ event khi đang ngừng hoạt động; nhiều node có thể cùng nhận một thông báo backend tùy cơ chế phân phối. Bộ đếm event vì vậy cần được đối chiếu bằng phép đo storage và không nên là nguồn duy nhất cho số liệu kiểm toán.
+Do not assume events are durable messages delivered exactly once. Events may rely on keyspace notifications, pub/sub, or repository-internal mechanisms. A node can miss events while down; multiple nodes may receive the same backend notification depending on the delivery mechanism. Event counters must therefore be reconciled against storage measurements and should not be the sole source for audit figures.
 
-## 6. Đếm số session hoạt động bằng phép đo định kỳ
+## 6. Counting active sessions with periodic measurements
 
-Một cách chắc chắn là lấy snapshot định kỳ từ storage bằng truy vấn hoặc API phù hợp. Không chạy phép đếm toàn bộ ở mỗi request hoặc mỗi lần Prometheus scrape; việc đó có thể tạo tải đáng kể lên Redis/JDBC.
+A reliable approach is taking periodic snapshots from storage via an appropriate query or API. Do not run a full count on every request or on every Prometheus scrape; doing so can put significant load on Redis/JDBC.
 
-Mẫu triển khai:
+Implementation pattern:
 
-1. Một scheduled task chạy theo chu kỳ, ví dụ mỗi 30 hoặc 60 giây.
-2. Task đếm session còn hiệu lực theo backend.
-3. Lưu kết quả vào AtomicLong hoặc một gauge state.
-4. Prometheus/Micrometer đọc gauge đã lấy mẫu, không tự quét storage.
-5. Ghi thời điểm snapshot cuối để phát hiện dữ liệu đã cũ.
+1. A scheduled task runs periodically, e.g., every 30 or 60 seconds.
+2. The task counts valid sessions according to the backend.
+3. Store the result in an AtomicLong or a gauge state holder.
+4. Prometheus/Micrometer reads the sampled gauge without scanning storage itself.
+5. Record the last snapshot timestamp to detect stale data.
 
-Đối với cụm nhiều instance, chọn một tiến trình reconciliation duy nhất hoặc dùng cơ chế điều phối/leader election. Nếu mọi node đều quét toàn bộ kho chung và cùng publish cùng một số tổng, dashboard có thể cộng lặp các gauge. Nếu mỗi node chỉ đo phần dữ liệu riêng, cần tag và tổng hợp đúng phạm vi.
+For multi-instance clusters, elect a single reconciliation process or use coordination/leader election. If every node scans the entire shared store and publishes the same total, dashboards may double-count the gauges. If each node measures only its own slice of data, tag and aggregate with the right scope.
 
-## 7. Đếm active sessions trong Spring Session JDBC
+## 7. Counting active sessions in Spring Session JDBC
 
-Schema JDBC mặc định có cột EXPIRY_TIME lưu mốc hết hạn dưới dạng epoch milliseconds. Tại thời điểm đo, session còn hiệu lực theo mốc này khi EXPIRY_TIME lớn hơn thời gian hiện tại.
+The default JDBC schema has an EXPIRY_TIME column storing the expiration timestamp as epoch milliseconds. At measurement time, a session is valid by this timestamp when EXPIRY_TIME is greater than the current time.
 
-Truy vấn đếm session chưa hết hạn:
+Query to count non-expired sessions:
 
 ~~~sql
 SELECT COUNT(*)
@@ -148,9 +148,9 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME > ?;
 ~~~
 
-Truyền tham số là epoch milliseconds tại thời điểm snapshot. Nếu schema được đặt trong schema/database khác hoặc đổi table name, cập nhật tên bảng tương ứng. Không dùng câu lệnh này trên một bảng có cấu trúc khác mà không xác minh đơn vị và ý nghĩa cột.
+Pass the epoch milliseconds at snapshot time as the parameter. If the schema resides in a different schema/database or uses a custom table name, update the table name accordingly. Do not run this statement against a table with a different structure without verifying column units and semantics.
 
-Ví dụ dùng JdbcTemplate:
+Example using JdbcTemplate:
 
 ~~~java
 long countActiveSessions(JdbcTemplate jdbc, Clock clock) {
@@ -166,13 +166,13 @@ long countActiveSessions(JdbcTemplate jdbc, Clock clock) {
 }
 ~~~
 
-Clock được tiêm giúp test điều khiển thời gian và tránh rải System.currentTimeMillis() trong code. Trong production, đồng hồ của các application node cần được đồng bộ. Truy vấn đếm là snapshot tại một thời điểm; session có thể được tạo, gia hạn hoặc xóa ngay sau đó.
+An injected Clock helps tests control time and avoids scattering System.currentTimeMillis() across code. In production, clocks across application nodes should be synchronized. The count query is a point-in-time snapshot; sessions may be created, extended, or deleted immediately afterward.
 
-Schema mặc định tạo index trên EXPIRY_TIME để hỗ trợ truy vấn expiration/cleanup. Với bảng lớn, kiểm tra execution plan và thống kê optimizer. Dù có index, COUNT(*) vẫn phải xử lý các entry phù hợp; không chạy quá thường xuyên nếu số lượng session rất lớn.
+The default schema creates an index on EXPIRY_TIME to support expiration/cleanup queries. For large tables, inspect the execution plan and optimizer statistics. Even with an index, COUNT(*) still has to process matching entries; do not run it too frequently if the session count is very large.
 
-## 8. Đếm expired record backlog trong JDBC
+## 8. Counting expired record backlog in JDBC
 
-Số bản ghi đã hết hạn nhưng còn nằm trong bảng:
+Number of records that have expired but still remain in the table:
 
 ~~~sql
 SELECT COUNT(*)
@@ -180,15 +180,15 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME <= ?;
 ~~~
 
-Đây là backlog vật lý, không phải số session còn hoạt động. Nếu cleanup job chạy đều, backlog thường tăng giữa các lần chạy và giảm sau cleanup. Nếu backlog tăng liên tục, kiểm tra cleanup schedule, lỗi SQL, quyền DELETE, index và tải database.
+This is the physical backlog, not the number of active sessions. If the cleanup job runs regularly, the backlog typically rises between runs and drops after cleanup. If the backlog grows continuously, check the cleanup schedule, SQL errors, DELETE permissions, indexes, and database load.
 
-Bảng SPRING_SESSION_ATTRIBUTES có dữ liệu liên quan đến session. Với schema chuẩn, foreign key cascade giúp xóa attributes khi hàng session bị xóa. Nếu schema tùy chỉnh bỏ cascade, phải đo và dọn dữ liệu mồ côi riêng. Không cộng số hàng attributes vào số session.
+The SPRING_SESSION_ATTRIBUTES table holds session-related data. With the standard schema, cascading foreign keys delete attributes when the session row is deleted. If a custom schema omits cascade, orphan data must be measured and cleaned separately. Do not add attribute row counts to the session count.
 
-Truy vấn backlog cũng cần chạy theo chu kỳ hợp lý. Với hệ thống lớn, có thể lấy snapshot chậm hơn active gauge, hoặc theo dõi số hàng xóa mỗi lần cleanup và dung lượng bảng/index thay vì liên tục đếm toàn bộ.
+The backlog query also needs a reasonable cadence. In large systems, you can sample it less frequently than the active gauge, or track rows deleted per cleanup run and table/index sizes instead of continually counting everything.
 
-## 9. Đếm active sessions và unique principals
+## 9. Counting active sessions and unique principals
 
-Một người dùng có thể có nhiều session. Nếu cần số principal có ít nhất một session chưa hết hạn, JDBC có thể dùng principal index nếu schema và repository thực sự populate PRINCIPAL_NAME:
+A user can have multiple sessions. If you need the number of principals with at least one non-expired session, JDBC can use the principal index if the schema and repository actually populate PRINCIPAL_NAME:
 
 ~~~sql
 SELECT COUNT(DISTINCT PRINCIPAL_NAME)
@@ -197,60 +197,60 @@ WHERE EXPIRY_TIME > ?
   AND PRINCIPAL_NAME IS NOT NULL;
 ~~~
 
-Truy vấn này đo principal khác nhau, không phải session. Nó chỉ đáng tin khi principal name được lưu nhất quán cho các session liên quan. Nếu ứng dụng không dùng indexed repository hoặc không ghi principal index, kết quả có thể thấp hơn thực tế.
+This query measures distinct principals, not sessions. It is only trustworthy when principal names are stored consistently for the relevant sessions. If the application does not use an indexed repository or does not write the principal index, the result can undercount reality.
 
-Đối với Redis indexed repository, việc tra cứu theo principal phụ thuộc index được populate và cấu hình repository. Không quét index theo từng principal ở mỗi request. Nếu sản phẩm cần số người online, xác định cửa sổ hoạt động và định nghĩa danh tính trước khi xây metric.
+For the Redis indexed repository, lookup by principal depends on populated indexes and repository configuration. Do not scan indexes per principal on every request. If the product needs an online user count, define the activity window and identity semantics before building the metric.
 
-Không dùng principal ID làm tag metric vì số lượng giá trị rất lớn và có thể là dữ liệu cá nhân. Nếu cần phân tích theo tenant, chỉ dùng tenant class/segment có cardinality được kiểm soát và chính sách dữ liệu phù hợp.
+Do not use principal ID as a metric tag because cardinality is very high and it may constitute personal data. If tenant-level breakdown is needed, only use controlled tenant classes/segments with bounded cardinality and appropriate data policies.
 
-## 10. Đếm session trong Redis
+## 10. Counting sessions in Redis
 
-Redis repository có thể lưu nhiều loại key phục vụ session, expiration, principal index và metadata. Vì vậy, DBSIZE của Redis database không phải số session; nó đếm mọi key trong logical database.
+A Redis repository may store multiple key types for sessions, expiration, principal indexes, and metadata. Therefore, DBSIZE of a Redis database is not the session count; it counts every key in the logical database.
 
-Không dùng lệnh KEYS với pattern rộng trên production để đếm session. KEYS có thể chặn Redis trong lúc duyệt lượng key lớn. SCAN là lựa chọn ít gây chặn hơn cho một phép kiểm kê định kỳ, nhưng vẫn tiêu tốn tài nguyên và không tạo snapshot nhất quán tuyệt đối khi key thay đổi liên tục.
+Do not run the KEYS command with a broad pattern in production to count sessions. KEYS can block Redis while scanning a large keyspace. SCAN is a less blocking choice for a periodic inventory, though it still consumes resources and does not produce a strictly consistent snapshot while keys are changing continuously.
 
-Nếu cần scan để đối chiếu:
+If scanning is needed for reconciliation:
 
-- giới hạn pattern vào namespace session của ứng dụng;
-- chỉ đếm key session chính theo cấu trúc của đúng repository/version;
-- không đếm key expiration/index như thể chúng là session độc lập;
-- dùng cursor và batch size phù hợp;
-- chạy ở tần suất thấp và đo thời gian scan;
-- chấp nhận kết quả gần đúng trong lúc key thay đổi;
-- không dùng scan như phép đo mỗi lần scrape.
+- restrict the pattern to the application's session namespace;
+- count only primary session keys according to the exact repository/version structure;
+- do not count expiration/index keys as if they were independent sessions;
+- use a cursor and an appropriate batch size;
+- run at low frequency and measure scan duration;
+- accept approximate results while keys are changing;
+- do not use scan as a per-scrape measurement.
 
-Không hard-code cấu trúc key nội bộ nếu có API/metric chính thức hoặc một adapter được quản lý. Cấu trúc key có thể thay đổi theo phiên bản Spring Session. Nếu buộc phải dựa vào key pattern, pin phiên bản, viết integration test xác nhận pattern và kiểm tra lại khi nâng cấp.
+Do not hard-code internal key structures if an official API/metric or managed adapter is available. Key structures can change across Spring Session versions. If you must rely on key patterns, pin the version, write integration tests verifying the pattern, and re-check on upgrades.
 
-## 11. Redis TTL và expiration notifications
+## 11. Redis TTL and expiration notifications
 
-Redis có thể tự xóa key khi TTL hết hạn. Thời điểm key được xóa vật lý không nhất thiết trùng chính xác với thời điểm timeout logic được tính. Redis xử lý expiration bằng các cơ chế chủ động và thụ động; notification có thể được phát khi key thực sự hết hạn.
+Redis can delete keys automatically when their TTL expires. The time a key is physically deleted does not necessarily coincide exactly with when logical timeout is computed. Redis handles expiration via active and passive mechanisms; notifications may be emitted when a key actually expires.
 
-Spring Session Redis có thể sử dụng keyspace notifications để nhận biết session key hết hạn và phát event/cleanup index liên quan. Cấu hình Redis phải bật đúng loại notification theo tài liệu của phiên bản đang dùng. Một cấu hình thường gặp cho keyevent expiration và generic event là:
+Spring Session Redis can use keyspace notifications to detect expired session keys and emit events/clean up related indexes. Redis configuration must enable the right notification types per your version's documentation. A common configuration for expired keyevents and generic events is:
 
 ~~~text
 notify-keyspace-events Egx
 ~~~
 
-Ý nghĩa các flag và yêu cầu chính xác cần được kiểm tra theo Spring Session/Redis version. Không áp dụng cấu hình này mù quáng lên Redis dùng chung; thay đổi notify-keyspace-events có thể ảnh hưởng các ứng dụng khác.
+Exact flag meanings and requirements must be checked against your Spring Session/Redis version. Do not apply this setting blindly on a shared Redis instance; changing notify-keyspace-events can affect other applications.
 
-Redis keyspace notification dùng cơ chế pub/sub, không phải hàng đợi bền vững. Subscriber đang ngắt kết nối có thể bỏ lỡ thông báo. Vì vậy:
+Redis keyspace notifications use pub/sub, not a durable queue. A disconnected subscriber can miss notifications. Therefore:
 
-- Event expiration hữu ích để cập nhật metric và dọn index.
-- Không coi event là bằng chứng duy nhất rằng mọi session đã hết hạn đều được ghi nhận.
-- Đối chiếu với phép đo key/repository định kỳ.
-- Kiểm thử notification trong Redis container có cấu hình tương ứng.
-- Quan sát subscriber và tình trạng kết nối tới Redis.
+- Expiration events are useful for updating metrics and cleaning indexes.
+- Do not treat events as sole proof that every expired session was recorded.
+- Reconcile with periodic key/repository measurements.
+- Test notifications in a Redis container configured to match production.
+- Monitor subscribers and connection health to Redis.
 
-## 12. Tốc độ tạo session
+## 12. Session creation rate
 
-Creation rate thường được đo bằng số session mới trong một cửa sổ thời gian:
+Creation rate is typically measured as the number of new sessions in a time window:
 
-- session tạo mới mỗi giây;
-- session tạo mới mỗi phút;
-- session tạo mới theo application hoặc backend;
-- tỷ lệ tạo session so với request hoặc lượt đăng nhập, nếu có định nghĩa rõ.
+- new sessions created per second;
+- new sessions created per minute;
+- new sessions created by application or backend;
+- ratio of session creations to requests or logins, if clearly defined.
 
-Spring Session có SessionCreatedEvent. Có thể tăng Micrometer Counter khi nhận event:
+Spring Session provides SessionCreatedEvent. You can increment a Micrometer Counter when receiving the event:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -277,26 +277,26 @@ class SessionCreationMetrics {
 }
 ~~~
 
-Đây là bộ đếm sự kiện trong một application process. Nếu backend/event mechanism phát cùng một event tới nhiều node, tổng các counter cục bộ có thể đếm lặp. Hãy xác minh event delivery semantics và chọn một nơi tổng hợp có kiểm soát.
+This is an event counter inside a single application process. If the backend/event mechanism broadcasts the same event to multiple nodes, summing local counters may double-count. Verify event delivery semantics and choose a controlled aggregation point.
 
-Ngoài ra, event tạo session không nhất thiết đồng nghĩa với một phiên đã được lưu bền vững thành công trong mọi implementation. Nếu cần đo persisted sessions, instrument thao tác save thành công hoặc đối chiếu bằng snapshot storage. Đặt tên metric theo điều thực sự được đếm, ví dụ session creation events thay vì successful persisted sessions nếu chưa chứng minh được quan hệ đó.
+Additionally, a session creation event does not necessarily guarantee that a session was durably saved in every implementation. If you need to measure persisted sessions, instrument successful save operations or reconcile via storage snapshots. Name the metric after what is actually counted—for example, session creation events rather than successful persisted sessions unless that relationship is proven.
 
-## 13. Tốc độ hết hạn và tốc độ xóa
+## 13. Expiration rate and deletion rate
 
-Expiration rate là số session hết hạn trong một khoảng thời gian. Delete rate là số session bị xóa khỏi repository, có thể bao gồm logout, revoke, cleanup hoặc thao tác khác tùy implementation. Hai chỉ số này không nhất thiết bằng nhau.
+Expiration rate is the number of sessions expiring in a time window. Delete rate is the number of sessions removed from the repository, which can include logouts, revocations, cleanup, or other operations depending on the implementation. These two metrics are not necessarily equal.
 
-Có thể dùng SessionExpiredEvent để tăng counter expiration và SessionDeletedEvent để tăng counter deletion. Nhưng phải hiểu semantics backend:
+You can use SessionExpiredEvent to increment an expiration counter and SessionDeletedEvent to increment a deletion counter. However, you must understand backend semantics:
 
-- JDBC cleanup job có thể xóa nhiều bản ghi hết hạn theo một câu lệnh; không nên mặc định mỗi hàng bị xóa đều tạo một application event.
-- Redis expiration notification có thể phát event khi key hết hạn vật lý, không đúng ngay mili giây logic timeout.
-- Event có thể bị mất khi subscriber không hoạt động.
-- Các node có thể nhận cùng thông báo backend; không cộng mù quáng counter của mọi node.
+- A JDBC cleanup job may delete many expired records in a single statement; do not assume every deleted row emits an application event.
+- Redis expiration notifications may fire when keys physically expire, not to the exact millisecond of logical timeout.
+- Events can be lost when subscribers are inactive.
+- Multiple nodes may receive the same backend notification; do not blindly sum counters across all nodes.
 
-Nếu cần đo chính xác số hàng cleanup, instrument job hoặc ghi nhận số hàng mà câu lệnh cleanup xóa được. Nếu cần đo session hết hạn logic, dùng event/repository logic và reconciliation. Ghi rõ định nghĩa metric để dashboard không trộn hai ý nghĩa.
+If you need an exact cleanup row count, instrument the job or record the number of rows deleted by the cleanup statement. If you need logical session expirations, use event/repository logic plus reconciliation. Document metric definitions clearly so dashboards do not conflate the two meanings.
 
-## 14. Dùng Micrometer cho counter và gauge
+## 14. Using Micrometer for counters and gauges
 
-Micrometer cung cấp Counter cho số lần sự kiện xảy ra và Gauge cho giá trị hiện tại. Ví dụ tạo metric active sessions bằng một AtomicLong được cập nhật bởi scheduled reconciliation:
+Micrometer provides Counter for event counts and Gauge for current values. Example of creating an active sessions metric backed by an AtomicLong updated by scheduled reconciliation:
 
 ~~~java
 import io.micrometer.core.instrument.Gauge;
@@ -318,229 +318,229 @@ class ActiveSessionGauge {
 
     @Scheduled(fixedDelay = 60000)
     void reconcile() {
-        // Đếm từ repository/backend theo chiến lược đã chọn.
-        // Chỉ cập nhật active sau khi phép đo thành công.
+        // Count from the repository/backend using the chosen strategy.
+        // Only update active after the measurement succeeds.
     }
 }
 ~~~
 
-Bật scheduling bằng @EnableScheduling trong cấu hình phù hợp. Trong ví dụ, phần truy vấn được tách khỏi metric để có thể chọn JDBC, Redis hoặc một dịch vụ reconciliation riêng.
+Enable scheduling with @EnableScheduling in the appropriate configuration. In the example, the query logic is separated from the metric so you can plug in JDBC, Redis, or a dedicated reconciliation service.
 
-Không đặt active về 0 khi backend query thất bại. Giá trị 0 sẽ gây hiểu nhầm rằng toàn bộ người dùng đã logout. Giữ snapshot cuối cùng và phát metric riêng cho thời điểm snapshot, trạng thái đo hoặc lỗi reconciliation. Dashboard nên hiển thị tuổi của snapshot để người vận hành biết số liệu đã cũ.
+Do not reset active to 0 when the backend query fails. A value of 0 misleads operators into thinking all users logged out. Retain the last snapshot and emit separate metrics for snapshot timestamp, measurement status, or reconciliation errors. Dashboards should display snapshot age so operators know when data is stale.
 
-## 15. Tên metric và Prometheus
+## 15. Metric names and Prometheus
 
-Nên dùng tên metric ổn định và định nghĩa rõ:
+Use stable metric names and clear definitions:
 
-| Metric logic | Loại | Ví dụ ý nghĩa |
+| Logical metric | Type | Example meaning |
 |---|---|---|
-| app.session.active | Gauge | Số session còn hiệu lực tại snapshot gần nhất |
-| app.session.created | Counter | Tổng event tạo session đã quan sát |
-| app.session.expired | Counter | Tổng event hết hạn đã quan sát |
-| app.session.deleted | Counter | Tổng event xóa đã quan sát |
-| app.session.expired.backlog | Gauge | Số bản ghi hết hạn còn trong storage |
-| app.session.reconcile.duration | Timer | Thời gian lấy snapshot |
-| app.session.reconcile.errors | Counter | Số lần snapshot thất bại |
+| app.session.active | Gauge | Number of valid sessions at the latest snapshot |
+| app.session.created | Counter | Total observed session creation events |
+| app.session.expired | Counter | Total observed expiration events |
+| app.session.deleted | Counter | Total observed deletion events |
+| app.session.expired.backlog | Gauge | Number of expired records remaining in storage |
+| app.session.reconcile.duration | Timer | Duration to capture a snapshot |
+| app.session.reconcile.errors | Counter | Number of failed snapshot attempts |
 
-Prometheus thường chuyển metric name/tag theo quy tắc exporter. Với counter, dùng rate hoặc increase trong cửa sổ thời gian thay vì đọc giá trị tích lũy:
+Prometheus typically translates metric names/tags according to exporter conventions. For counters, use rate or increase over a time window instead of reading the cumulative value directly:
 
 ~~~promql
 sum(rate(app_session_created_total[5m]))
 ~~~
 
-Tốc độ hết hạn:
+Expiration rate:
 
 ~~~promql
 sum(rate(app_session_expired_total[5m]))
 ~~~
 
-Gauge active sessions:
+Active sessions gauge:
 
 ~~~promql
 sum(app_session_active)
 ~~~
 
-Các biểu thức này chỉ đúng khi metric đã được chuẩn hóa để mỗi session/event chỉ được tính một lần trong phạm vi tổng hợp. Nếu mọi node đều publish cùng một snapshot toàn cụm, không dùng sum; chọn một nguồn authoritative hoặc dùng max/leader metric theo kiến trúc.
+These expressions are only accurate when metrics are normalized so each session/event is counted once within the aggregation scope. If every node publishes the same cluster-wide snapshot, do not use sum; pick an authoritative source or use max/leader metrics according to your architecture.
 
-## 16. Cardinality và quyền riêng tư
+## 16. Cardinality and privacy
 
-Không thêm các giá trị sau làm metric tag:
+Do not add the following values as metric tags:
 
 - session ID;
 - cookie value;
 - username/email;
 - principal ID;
-- IP đầy đủ nếu tạo số lượng series lớn hoặc có rủi ro riêng tư;
-- URL có ID tài nguyên hoặc query string.
+- full IP address if it creates high series counts or privacy risk;
+- URLs containing resource IDs or query strings.
 
-Các tag này tạo cardinality cao, làm tăng bộ nhớ/time series và có thể làm lộ thông tin cá nhân hoặc bearer credential. Chỉ dùng tag có tập giá trị giới hạn như backend, application, environment, region hoặc kết quả operation.
+These tags create high cardinality, inflate memory/time series, and can leak personal information or bearer credentials. Only use tags with bounded value sets such as backend, application, environment, region, or operation outcome.
 
-Nếu cần phân tích theo tenant, dùng nhóm tenant đã được kiểm soát hoặc hệ thống analytics riêng có chính sách dữ liệu phù hợp; không mặc định đưa tenant ID của hàng triệu khách hàng vào metric.
+If tenant-level analysis is needed, use controlled tenant groups or a dedicated analytics pipeline with proper data governance; do not put millions of customer tenant IDs into metrics by default.
 
-## 17. Đo theo từng instance và toàn cụm
+## 17. Per-instance vs. cluster-wide measurement
 
-Có hai phạm vi metric:
+There are two metric scopes:
 
 **Per-instance**
 
-- số request/session operation do node xử lý;
-- số event node đó quan sát;
-- trạng thái kết nối Redis/JDBC của node;
-- lỗi và latency cục bộ.
+- number of requests/session operations handled by that node;
+- number of events observed by that node;
+- node's Redis/JDBC connection status;
+- local errors and latencies.
 
 **Cluster-wide**
 
-- tổng session active trong shared store;
-- tổng session tạo mới/hết hạn theo event duy nhất;
-- expired backlog toàn kho;
-- tổng dung lượng và tải backend.
+- total active sessions in the shared store;
+- total sessions created/expired by unique events;
+- store-wide expired backlog;
+- total backend capacity and load.
 
-Không cộng các gauge toàn cụm được lặp trên từng node. Không giả định counter event là duy nhất nếu backend phát pub/sub tới tất cả node. Đặt tên và tag rõ phạm vi, ví dụ scope=instance hoặc scope=cluster.
+Do not sum cluster-wide gauges that are duplicated per node. Do not assume event counters are unique if the backend broadcasts pub/sub notifications to all nodes. Name and tag scopes explicitly, e.g., scope=instance or scope=cluster.
 
-Với active sessions toàn cụm, có thể chạy một reconciler leader, một scheduled job riêng hoặc một metric exporter chuyên dụng. Nếu dùng leader election, theo dõi leader và xử lý chuyển quyền; snapshot phải có timestamp để phát hiện khi không còn node nào cập nhật.
+For cluster-wide active sessions, you can run a leader reconciler, a separate scheduled job, or a dedicated metric exporter. If using leader election, monitor the leader and handle leadership handoff; snapshots must carry a timestamp to detect when no node is updating them.
 
-## 18. Diễn giải creation/expiration rate
+## 18. Interpreting creation/expiration rates
 
-Một số tình huống:
+Some common scenarios:
 
-| Quan sát | Diễn giải có thể | Điều cần kiểm tra |
+| Observation | Possible interpretation | What to check |
 |---|---|---|
-| Created tăng đột biến | Login burst, session regeneration, bot hoặc client tạo session ở endpoint công khai | Tỷ lệ login, request anonymous, session cookie và traffic bất thường |
-| Active tăng nhanh, expiration thấp | Lượng người dùng tăng hoặc timeout dài | Backlog, max inactive interval, session creation path |
-| Created ổn định, active giảm mạnh | Logout/revoke tăng, timeout giảm hoặc backend mất dữ liệu | Delete events, expiration, Redis/JDBC errors |
-| Expired rate tăng cao theo giờ | Traffic trước đó tạo nhiều session có timeout tương tự | Login peak, timeout distribution và job cleanup |
-| Expired backlog tăng liên tục | Cleanup không chạy hoặc xóa không theo kịp | JDBC cleanup logs, Redis TTL, quyền và index |
-| Created cao nhưng active không tăng | Session ngắn hạn, bot, session bị xóa ngay hoặc event bị đếm lặp | Endpoint tạo session, logout/delete, event semantics |
-| Active gauge đứng yên lâu | Reconciliation task lỗi hoặc metric exporter không cập nhật | Snapshot timestamp, scheduler và backend connectivity |
-| Mỗi node báo cùng một active total | Gauge cluster bị lặp theo instance | Cách publish/tổng hợp metric |
+| Created spikes suddenly | Login burst, session regeneration, bots, or clients creating sessions on public endpoints | Login rate, anonymous requests, session cookies, and traffic anomalies |
+| Active rises quickly, expiration is low | Growing user base or long timeouts | Backlog, max inactive interval, session creation paths |
+| Created is steady, active drops sharply | Rising logouts/revocations, shortened timeouts, or backend data loss | Delete events, expirations, Redis/JDBC errors |
+| Expired rate surges periodically by hour | Earlier traffic created many sessions with similar timeouts | Login peaks, timeout distribution, and cleanup jobs |
+| Expired backlog grows steadily | Cleanup is not running or deletions cannot keep up | JDBC cleanup logs, Redis TTL, permissions, and indexes |
+| Created is high but active does not grow | Short-lived sessions, bots, immediate deletion, or double-counted events | Session-creating endpoints, logout/delete, event semantics |
+| Active gauge stays flat for a long time | Reconciliation task failing or metric exporter not updating | Snapshot timestamp, scheduler, and backend connectivity |
+| Every node reports the same active total | Cluster gauge duplicated per instance | Metric publishing/aggregation setup |
 
-Không kết luận người dùng tăng/giảm chỉ từ một metric. Đối chiếu login success, request rate, authentication failure, backend latency và event/delete counts.
+Do not conclude user growth or decline from a single metric. Cross-reference login successes, request rate, authentication failures, backend latency, and event/delete counts.
 
-## 19. Dung lượng và kích thước session
+## 19. Storage capacity and session size
 
-Số session chỉ là một phần chi phí storage. Hai hệ thống có cùng 100.000 session nhưng dung lượng khác nhau nếu số attributes và kích thước payload khác nhau.
+Session count is only part of storage cost. Two systems with the same 100,000 sessions can use very different capacity if attribute counts and payload sizes differ.
 
-Theo dõi thêm:
+Also monitor:
 
-- kích thước Redis memory/keyspace;
-- kích thước bảng SPRING_SESSION và SPRING_SESSION_ATTRIBUTES;
-- số attributes trung bình và phân vị payload nếu có thể đo an toàn;
-- tốc độ ghi/đọc session;
-- Redis evictions, memory fragmentation và replication lag;
-- JDBC index size, transaction log/WAL, lock wait và thời gian cleanup.
+- Redis memory/keyspace size;
+- SPRING_SESSION and SPRING_SESSION_ATTRIBUTES table sizes;
+- average attribute count and payload percentiles if safely measurable;
+- session read/write rates;
+- Redis evictions, memory fragmentation, and replication lag;
+- JDBC index sizes, transaction logs/WAL, lock waits, and cleanup duration.
 
-Không ghi toàn bộ session payload vào metric hoặc log để tính kích thước. Có thể đo kích thước serialize trước khi lưu trong một decorator nếu overhead được chấp nhận, hoặc dùng thống kê backend theo cách phù hợp.
+Do not write full session payloads into metrics or logs just to measure size. You can measure serialized byte length before saving in a decorator if the overhead is acceptable, or use backend statistics appropriately.
 
-## 20. Tần suất lấy snapshot
+## 20. Snapshot frequency
 
-Snapshot càng thường xuyên thì gauge càng mới nhưng chi phí truy vấn càng lớn. Chọn chu kỳ theo quy mô và nhu cầu vận hành:
+More frequent snapshots yield fresher gauges at higher query cost. Pick the interval based on scale and operational needs:
 
-| Chu kỳ ví dụ | Dùng khi | Lưu ý |
+| Example interval | Use when | Notes |
 |---|---|---|
-| 10–15 giây | Quy mô vừa, cần phát hiện thay đổi nhanh | Chỉ dùng nếu query rẻ và backend chịu được |
-| 30–60 giây | Dashboard vận hành thông thường | Thường là điểm bắt đầu hợp lý |
-| 5 phút | Kho rất lớn hoặc metric ít nhạy thời gian | Phải hiển thị snapshot age và alert khi quá cũ |
+| 10–15 seconds | Medium scale, fast change detection needed | Only use if the query is cheap and the backend can handle it |
+| 30–60 seconds | Standard operational dashboards | Usually a sensible starting point |
+| 5 minutes | Very large stores or less time-sensitive metrics | Must display snapshot age and alert when stale |
 
-Không chạy COUNT(*) toàn bảng mỗi giây chỉ vì Prometheus scrape mỗi 15 giây. Scrape metric nên đọc giá trị gauge đã lấy mẫu; scheduler reconciliation có chu kỳ riêng.
+Do not run a full-table COUNT(*) every second just because Prometheus scrapes every 15 seconds. Metric scrapes should read the already-sampled gauge value; scheduler reconciliation has its own cadence.
 
-## 21. Đồng hồ và tính nhất quán thời gian
+## 21. Clocks and time consistency
 
-Spring Session dựa vào thời điểm truy cập và max inactive interval. Nếu application nodes có clock skew, chúng có thể tính thời điểm hết hạn khác nhau. Khi query JDBC bằng epoch milliseconds, dùng một Clock được đồng bộ và thống nhất đơn vị.
+Spring Session relies on access timestamps and max inactive intervals. If application nodes have clock skew, they may compute expiration times differently. When querying JDBC with epoch milliseconds, use a synchronized Clock and consistent units.
 
-Redis TTL được backend quản lý, nhưng logic repository vẫn phải được hiểu theo thời điểm hết hạn. Không dùng múi giờ hiển thị hoặc local time string để so sánh với epoch milliseconds.
+Redis TTLs are managed by the backend, yet repository logic still needs to be understood in terms of expiration timestamps. Do not compare display timezones or local time strings against epoch milliseconds.
 
-Trong test, có thể inject Clock cố định hoặc điều khiển thời gian để kiểm tra timeout. Với integration test Redis/JDBC thật, cần kiểm tra cả logic expiration và thời điểm backend dọn dữ liệu vì hai việc không nhất thiết xảy ra đồng thời.
+In tests, you can inject a fixed or controllable Clock to test timeouts. With real Redis/JDBC integration tests, verify both expiration logic and when the backend reclaims data, as the two do not necessarily happen simultaneously.
 
-## 22. Kiểm thử các chỉ số
+## 22. Testing the metrics
 
-| Ca kiểm thử | Thao tác | Kết quả cần xác nhận |
+| Test case | Action | Expected verification |
 |---|---|---|
-| Tạo session | Tạo một session mới và lưu | Created counter tăng đúng theo semantics |
-| Khôi phục session | Gửi request tiếp theo với cookie | Active count không tăng thêm session mới |
-| Nhiều thiết bị | Tạo hai session cho cùng principal | Active sessions tăng hai; unique principal tăng một |
-| Logout | Invalidate một session | Deleted metric tăng theo event/operation được định nghĩa; active giảm sau reconciliation |
-| Expiration logic | Đợi quá max inactive interval | Repository không trả session hết hạn |
-| JDBC cleanup | Chạy cleanup sau expiration | Expired backlog giảm; không coi cleanup count là expiry rate |
-| Redis TTL | Đợi key hết hạn và quan sát notification | Event hoạt động theo cấu hình; đối chiếu bằng snapshot |
-| Event subscriber offline | Ngắt listener rồi tạo expiration | Phát hiện event có thể mất; reconciliation vẫn tìm đúng trạng thái |
-| Multi-instance | Tạo ở A, đọc ở B, logout ở B | Gauge toàn cụm không bị cộng lặp |
-| Backend outage | Làm Redis/JDBC unavailable | Snapshot lỗi được ghi nhận; gauge không bị đặt về 0 giả |
-| Namespace isolation | Chạy hai suite cùng backend | Mỗi suite chỉ đếm dữ liệu thuộc namespace của mình |
-| Clock skew | Dùng clock test khác nhau | Xác định tác động đến expiration và snapshot |
+| Create session | Create a new session and save | Created counter increments according to semantics |
+| Restore session | Send a follow-up request with cookie | Active count does not add another session |
+| Multiple devices | Create two sessions for the same principal | Active sessions increase by two; unique principals increase by one |
+| Logout | Invalidate a session | Deleted metric increments per defined event/operation; active decreases after reconciliation |
+| Logical expiration | Wait past max inactive interval | Repository does not return the expired session |
+| JDBC cleanup | Run cleanup after expiration | Expired backlog drops; cleanup count is not treated as expiry rate |
+| Redis TTL | Wait for key expiration and observe notification | Events work per config; reconcile via snapshot |
+| Event subscriber offline | Disconnect listener then trigger expiration | Observe that events can be lost; reconciliation still finds true state |
+| Multi-instance | Create on A, read on B, logout on B | Cluster-wide gauge is not double-counted |
+| Backend outage | Make Redis/JDBC unavailable | Snapshot failure is recorded; gauge is not falsely reset to 0 |
+| Namespace isolation | Run two suites on the same backend | Each suite counts only data in its own namespace |
+| Clock skew | Use differing test clocks | Verify impact on expiration and snapshots |
 
-Test counter phải phân biệt số event được phát với số session thực sự đã lưu. Test gauge phải xác minh phép đo storage, không chỉ kiểm tra AtomicLong được cập nhật. Với Redis, bật keyspace notifications trong container nếu test event expiration; với JDBC, kiểm tra EXPIRY_TIME và cleanup job theo schema thật.
+Counter tests must distinguish emitted events from actually persisted sessions. Gauge tests must verify storage measurement, not merely that an AtomicLong was updated. For Redis, enable keyspace notifications in the container if testing expiration events; for JDBC, verify EXPIRY_TIME and the cleanup job against the real schema.
 
-## 23. Cảnh báo vận hành
+## 23. Operational alerts
 
-Một số cảnh báo hữu ích:
+Useful alerts include:
 
-- Active sessions vượt ngưỡng dung lượng đã kiểm thử.
-- Creation rate tăng đột biến so với baseline.
-- Expiration rate hoặc delete rate thay đổi bất thường.
-- Expired backlog vượt ngưỡng hoặc tiếp tục tăng qua nhiều chu kỳ.
-- Snapshot active sessions quá cũ.
-- Reconciliation task lỗi liên tiếp.
-- Redis memory/eviction hoặc JDBC table/index growth vượt dự báo.
-- Event subscriber mất kết nối hoặc Redis notification không được cấu hình.
+- Active sessions exceed tested capacity thresholds.
+- Creation rate spikes sharply above baseline.
+- Expiration rate or delete rate changes abnormally.
+- Expired backlog exceeds threshold or grows continuously over multiple cycles.
+- Active sessions snapshot is too old.
+- Reconciliation task fails consecutively.
+- Redis memory/evictions or JDBC table/index growth exceed projections.
+- Event subscriber disconnected or Redis notifications misconfigured.
 
-Ngưỡng cần dựa trên baseline, giờ cao điểm và giới hạn backend. Một đợt login đầu giờ làm việc có thể khiến creation rate tăng bình thường; alert cần kết hợp tỷ lệ lỗi, active count và tài nguyên storage.
+Thresholds should reflect baselines, peak hours, and backend limits. A start-of-workday login wave can legitimately raise creation rate; alerts should combine error rates, active counts, and storage resources.
 
-## 24. Lỗi thường gặp
+## 24. Common mistakes
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đếm mọi hàng JDBC | Tính cả bản ghi đã hết hạn | Lọc EXPIRY_TIME theo thời điểm đo |
-| Dùng Redis DBSIZE | Tính cả key index, expiration và ứng dụng khác | Dùng metric/repository-specific count hoặc scan namespace có kiểm soát |
-| Dùng KEYS để đếm production | Có thể chặn Redis | Dùng SCAN định kỳ hoặc instrumentation |
-| Coi active sessions là online users | Đếm nhiều session cho cùng người | Định nghĩa unique principal/online riêng |
-| Chỉ dựa vào expiration events | Bỏ lỡ event khi subscriber ngắt | Reconcile với backend |
-| Cộng event của mọi node | Đếm trùng thông báo pub/sub | Xác định phạm vi và deduplicate/centralize |
-| Đặt gauge về 0 khi query lỗi | Dashboard báo toàn bộ session biến mất | Giữ snapshot cuối và metric lỗi/độ cũ |
-| Đếm mỗi request là một session mới | Phóng đại creation rate | Đếm sự kiện tạo session thực tế |
-| Coi cleanup rows là expiration rate | Trộn thời điểm hết hạn với thời điểm xóa vật lý | Tách hai metric |
-| Dùng session ID làm metric tag | Cardinality cao và lộ credential | Dùng tag có tập giá trị thấp |
+| Counting all JDBC rows | Includes already-expired records | Filter EXPIRY_TIME against measurement time |
+| Using Redis DBSIZE | Counts index, expiration, and other-app keys | Use metric/repository-specific counts or controlled namespace scan |
+| Using KEYS to count in production | Can block Redis | Use periodic SCAN or instrumentation |
+| Treating active sessions as online users | Counts multiple sessions for the same user | Define unique principal/online separately |
+| Relying solely on expiration events | Misses events when subscriber disconnects | Reconcile with backend |
+| Summing events across all nodes | Double-counts pub/sub notifications | Define scope and deduplicate/centralize |
+| Resetting gauge to 0 on query failure | Dashboard shows all sessions vanished | Keep last snapshot and emit error/staleness metrics |
+| Counting every request as a new session | Inflates creation rate | Count actual session creation events |
+| Treating cleanup rows as expiration rate | Mixes expiration time with physical deletion time | Separate the two metrics |
+| Using session ID as a metric tag | High cardinality and credential exposure | Use low-cardinality tags |
 
-## 25. Quy trình xây dashboard
+## 25. Dashboard implementation workflow
 
-1. Thống nhất định nghĩa active, created, expired, deleted và backlog.
-2. Chọn nguồn đo cho mỗi chỉ số: repository event, storage snapshot, cleanup result hoặc backend metric.
-3. Xác định phạm vi per-instance hay cluster-wide.
-4. Triển khai counter cho lifecycle events và gauge cho snapshot.
-5. Với JDBC, đo theo EXPIRY_TIME và kiểm tra index/query plan.
-6. Với Redis, tránh DBSIZE/KEYS; hiểu key namespace, TTL và notification.
-7. Thêm timestamp/age cho mỗi lần reconciliation.
-8. Đối chiếu cân bằng created-expired-deleted với active snapshot để phát hiện drift.
-9. Kiểm thử nhiều node, subscriber outage, backend outage và cleanup.
-10. Đặt alert theo baseline và capacity đã đo.
+1. Agree on definitions for active, created, expired, deleted, and backlog.
+2. Choose the measurement source for each metric: repository events, storage snapshots, cleanup results, or backend metrics.
+3. Determine per-instance vs. cluster-wide scope.
+4. Implement counters for lifecycle events and gauges for snapshots.
+5. For JDBC, measure via EXPIRY_TIME and inspect indexes/query plans.
+6. For Redis, avoid DBSIZE/KEYS; understand key namespaces, TTL, and notifications.
+7. Add timestamp/age to every reconciliation run.
+8. Reconcile the created-expired-deleted balance against active snapshots to detect drift.
+9. Test multi-node, subscriber outage, backend outage, and cleanup scenarios.
+10. Configure alerts based on measured baselines and capacity.
 
-Một dashboard cơ bản nên có:
+A basic dashboard should include:
 
-- Active sessions hiện tại và thời điểm snapshot.
-- Session creation rate theo 1 phút/5 phút.
-- Session expiration rate theo 1 phút/5 phút.
+- Current active sessions and snapshot timestamp.
+- Session creation rate over 1m/5m.
+- Session expiration rate over 1m/5m.
 - Session deletion/logout rate.
 - Expired record backlog.
 - Repository operation latency/error rate.
-- Redis memory hoặc JDBC table/index size.
+- Redis memory or JDBC table/index size.
 
-## 26. Nguyên tắc triển khai
+## 26. Implementation principles
 
-- Định nghĩa active session theo expiration logic, không theo số bản ghi vật lý đơn thuần.
-- Phân biệt session, principal và người dùng online.
-- Dùng gauge cho active count, counter cho lifecycle events và rate cho tốc độ.
-- Kết hợp event với reconciliation từ storage vì event có thể mất, trùng hoặc đến trễ.
-- Với JDBC, dùng EXPIRY_TIME và tính theo epoch milliseconds.
-- Với Redis, không dùng DBSIZE hoặc KEYS làm phép đếm session production.
-- Đo expired backlog riêng với expiration rate và cleanup delete count.
-- Đo toàn cụm ở một nguồn có thẩm quyền hoặc tổng hợp đúng phạm vi.
-- Không chạy truy vấn đếm nặng ở mỗi request hoặc mỗi lần scrape.
-- Không dùng session ID, cookie hoặc principal ID làm metric tag.
-- Khi snapshot thất bại, giữ giá trị cuối cùng và báo độ cũ/lỗi đo.
-- Kiểm thử session create, access, logout, expiration, multi-node và backend outage.
+- Define active sessions by logical expiration, not raw physical record counts.
+- Distinguish sessions, principals, and online users.
+- Use gauges for active counts, counters for lifecycle events, and rates for throughput.
+- Combine events with storage reconciliation because events can be dropped, duplicated, or delayed.
+- For JDBC, use EXPIRY_TIME and calculate in epoch milliseconds.
+- For Redis, never use DBSIZE or KEYS for production session counts.
+- Measure expired backlog separately from expiration rate and cleanup delete counts.
+- Measure cluster-wide totals from one authoritative source or aggregate with proper scope.
+- Never run heavy count queries on every request or every scrape.
+- Never use session IDs, cookies, or principal IDs as metric tags.
+- When a snapshot fails, retain the last value and report staleness/measurement errors.
+- Test session creation, access, logout, expiration, multi-node, and backend outages.
 
-Số phiên hoạt động cho biết quy mô trạng thái hiện tại; số phiên tạo mới và tốc độ hết hạn cho biết hệ thống đang thay đổi nhanh đến đâu. Để các số liệu này có ý nghĩa, cần tách expiration logic khỏi cleanup vật lý, tách session khỏi unique user, và kết hợp event với snapshot storage. Spring Session cung cấp các điểm tích hợp vòng đời, còn Micrometer/Prometheus giúp ghi nhận và tổng hợp. Một phép đo định kỳ được cô lập và đối chiếu sẽ giúp dashboard phản ánh đúng tình trạng toàn cụm mà không tạo thêm tải không cần thiết lên Redis hoặc JDBC.
+Active session counts show the current state scale; session creation and expiration rates show how fast the system is changing. To keep these numbers meaningful, separate logical expiration from physical cleanup, separate sessions from unique users, and combine events with storage snapshots. Spring Session provides the lifecycle integration points, while Micrometer/Prometheus handle recording and aggregation. An isolated, reconciled periodic measurement keeps dashboards accurate across the cluster without adding unnecessary load to Redis or JDBC.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Session – Core API and session events: https://docs.spring.io/spring-session/reference/
 - Spring Session – JDBC configuration and expired session cleanup: https://docs.spring.io/spring-session/reference/configuration/jdbc.html

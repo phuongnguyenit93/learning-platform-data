@@ -1,16 +1,16 @@
-# POST /actuator/busrefresh và phạm vi làm mới từ xa
+# POST /actuator/busrefresh and Remote Refresh Scope
 
-## 1. Vì sao cần busrefresh?
+## 1. Why Is busrefresh Needed?
 
-Khi một ứng dụng Spring Boot chạy nhiều instance, gọi `POST /actuator/refresh` trên một instance chỉ làm mới cấu hình của instance đó. Các instance còn lại vẫn giữ `Environment` và bean state hiện tại cho đến khi chúng được refresh hoặc restart riêng.
+When a Spring Boot application runs multiple instances, calling `POST /actuator/refresh` on one instance refreshes only that instance's configuration. Remaining instances keep their current `Environment` and bean state until they are individually refreshed or restarted.
 
-Spring Cloud Bus giải quyết việc phát tín hiệu refresh đến nhiều ứng dụng đang kết nối với cùng message broker. Endpoint `POST /actuator/busrefresh` phát một sự kiện refresh qua Bus. Các instance nhận sự kiện và phù hợp với phạm vi đích sẽ làm mới cấu hình của chính chúng.
+Spring Cloud Bus solves broadcasting refresh signals to multiple applications connected to the same message broker. The `POST /actuator/busrefresh` endpoint publishes a refresh event across the Bus. Instances that receive the event and match the target scope refresh their own configuration.
 
-Ví dụ, `payment-service` chạy ba instance sau load balancer. Sau khi Config Server đã nhận cấu hình mới, người vận hành có thể gửi một yêu cầu busrefresh để cả ba instance cùng nhận tín hiệu refresh, thay vì gọi từng endpoint riêng lẻ.
+For example, `payment-service` runs three instances behind a load balancer. After Config Server has picked up the new configuration, an operator can send one `busrefresh` request so all three instances receive the refresh signal, instead of calling each instance's endpoint separately.
 
-`busrefresh` là cơ chế thông báo và điều phối refresh. Nó không commit cấu hình vào Git, không tự làm Config Server fetch repository mới và không bảo đảm mọi bean trong ứng dụng được tạo lại an toàn.
+`busrefresh` is a notification and refresh orchestration mechanism. It does not commit configuration to Git, does not automatically make Config Server fetch a new repository revision, and does not guarantee every bean in the application can be safely recreated.
 
-## 2. Luồng xử lý từ yêu cầu HTTP đến các instance
+## 2. Processing Flow from HTTP Request to Instances
 
 ```mermaid
 flowchart LR
@@ -24,30 +24,30 @@ flowchart LR
     C3 -->|refresh local Environment| S
 ```
 
-Quy trình tổng quát:
+General flow:
 
-1. Người vận hành gọi endpoint `busrefresh` trên một ứng dụng tham gia Bus.
-2. Ứng dụng phát `RefreshRemoteApplicationEvent` lên message broker.
-3. Các ứng dụng đã đăng ký nhận sự kiện từ broker.
-4. Mỗi instance kiểm tra destination của sự kiện có khớp với Bus ID của nó không.
-5. Instance được nhắm đến làm mới cấu hình cục bộ: cập nhật Environment, rebind các bean `@ConfigurationProperties` và xóa cache `RefreshScope`.
-6. Các bean thuộc `@RefreshScope` được tạo lại khi có lời gọi tiếp theo qua proxy.
+1. The operator calls the `busrefresh` endpoint on an application participating in the Bus.
+2. The application publishes a `RefreshRemoteApplicationEvent` onto the message broker.
+3. Registered applications receive the event from the broker.
+4. Each instance checks whether the event's destination matches its Bus ID.
+5. Targeted instances refresh their local configuration: updating `Environment`, rebinding `@ConfigurationProperties` beans, and clearing the `RefreshScope` cache.
+6. `@RefreshScope` beans are recreated on the next invocation through their proxy.
 
-Bus giúp phân phối một sự kiện đến nhiều instance. Mỗi instance vẫn thực hiện thao tác refresh trong tiến trình riêng của nó.
+The Bus distributes one event to many instances. Each instance still executes the refresh operation within its own process.
 
-## 3. Chuẩn bị dependency và message broker
+## 3. Preparing Dependencies and the Message Broker
 
-Spring Cloud Bus sử dụng Spring Cloud Stream để giao tiếp với broker. Các starter phổ biến gồm RabbitMQ và Kafka:
+Spring Cloud Bus uses Spring Cloud Stream to communicate with the broker. Common starters include RabbitMQ and Kafka:
 
 ```xml
-<!-- Chọn một binder phù hợp với hạ tầng của hệ thống. -->
+<!-- Choose a binder matching your system's infrastructure. -->
 <dependency>
     <groupId>org.springframework.cloud</groupId>
     <artifactId>spring-cloud-starter-bus-amqp</artifactId>
 </dependency>
 ```
 
-Hoặc dùng Kafka:
+Or using Kafka:
 
 ```xml
 <dependency>
@@ -56,9 +56,9 @@ Hoặc dùng Kafka:
 </dependency>
 ```
 
-Quản lý phiên bản Spring Cloud bằng BOM tương thích với phiên bản Spring Boot của dự án. Không tự ghép các phiên bản starter, Spring Cloud Stream và Spring Boot khác release train.
+Manage the Spring Cloud version with the BOM compatible with your project's Spring Boot version. Do not mix starter, Spring Cloud Stream, and Spring Boot versions from different release trains.
 
-Ví dụ cấu hình RabbitMQ:
+RabbitMQ configuration example:
 
 ```yaml
 spring:
@@ -71,7 +71,7 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Nếu dùng Kafka, cấu hình bootstrap servers và thông tin xác thực theo chính sách của cluster Kafka:
+If using Kafka, configure bootstrap servers and authentication details according to the Kafka cluster policy:
 
 ```yaml
 spring:
@@ -79,11 +79,11 @@ spring:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS}
 ```
 
-Thông tin kết nối broker phải được cấp qua secret store hoặc biến môi trường được quản lý. Tất cả instance cần kết nối đến cùng hạ tầng Bus và dùng cấu hình channel/binder tương thích để nhận cùng loại sự kiện.
+Broker connection details must be provided via a secret store or managed environment variables. All instances must connect to the same Bus infrastructure and use compatible channel/binder configuration to receive the same events.
 
-## 4. Expose endpoint busrefresh
+## 4. Exposing the busrefresh Endpoint
 
-Ứng dụng cần có Spring Boot Actuator và dependency Spring Cloud Bus. Để công bố endpoint trên HTTP, khai báo:
+The application needs Spring Boot Actuator and the Spring Cloud Bus dependency. To expose the endpoint over HTTP, declare:
 
 ```yaml
 management:
@@ -93,59 +93,59 @@ management:
         include: health,info,busrefresh
 ```
 
-Sau đó gửi POST đến endpoint:
+Then send a POST to the endpoint:
 
 ```bash
 curl -X POST http://payment-service:8080/actuator/busrefresh
 ```
 
-Đường dẫn này là endpoint Bus trên ứng dụng phát sự kiện. Nó không phải endpoint trên Git provider hoặc endpoint cấu hình của Config Server. Tên endpoint hiện đại là `busrefresh`; một số release train cũ dùng cách viết có dấu gạch nối như `bus-refresh`, vì vậy cần đối chiếu tài liệu đúng phiên bản đang triển khai.
+This path is the Bus endpoint on the event-publishing application. It is not an endpoint on the Git provider or a Config Server configuration endpoint. The modern endpoint name is `busrefresh`; some older release trains used the hyphenated form `bus-refresh`, so check the documentation for the exact version deployed.
 
-`management.endpoints.web.exposure.include` chỉ quyết định endpoint nào được expose qua HTTP. Nó không tự cấu hình authentication hoặc authorization. Endpoint cần được bảo vệ bằng Spring Security, gateway hoặc mạng quản trị phù hợp.
+`management.endpoints.web.exposure.include` only controls which endpoints are exposed over HTTP. It does not configure authentication or authorization automatically. The endpoint must be protected via Spring Security, a gateway, or an appropriate administrative network.
 
-## 5. Phạm vi mặc định: refresh mọi instance trên Bus
+## 5. Default Scope: Refreshing Every Instance on the Bus
 
-Khi gọi:
+When calling:
 
 ```bash
 curl -X POST http://config-admin:8080/actuator/busrefresh
 ```
 
-không chỉ định destination, sự kiện được gửi đến toàn bộ các node phù hợp đang tham gia Bus. Mỗi instance nhận sự kiện sẽ xử lý refresh cục bộ.
+without specifying a destination, the event is sent to all eligible nodes participating in the Bus. Each instance receiving the event performs a local refresh.
 
-Phạm vi này hữu ích khi:
+This scope is useful when:
 
-- Một thay đổi cấu hình chung ảnh hưởng nhiều dịch vụ.
-- Nhiều ứng dụng cùng sử dụng một property source hoặc cấu hình nền tảng.
-- Người vận hành cần đồng bộ refresh trên toàn bộ cụm sau một lần phát hành.
+- A shared configuration change affects multiple services.
+- Multiple applications share a property source or platform-wide configuration.
+- Operators need to synchronize refreshes across the entire cluster after a release.
 
-Tuy nhiên, broadcast toàn Bus có thể làm nhiều ứng dụng cùng truy cập Config Server và khởi tạo lại bean trong một khoảng thời gian ngắn. Nếu chỉ một dịch vụ bị ảnh hưởng, nên nhắm destination hẹp hơn để giảm tải và phạm vi tác động.
+However, broadcasting across the entire Bus can cause many applications to query Config Server and reinitialize beans within a short window. If only one service is affected, target a narrower destination to reduce load and blast radius.
 
-## 6. Nhắm đến một service hoặc một instance bằng destination
+## 6. Targeting a Single Service or Instance via Destination
 
-Spring Cloud Bus cho phép thêm destination vào path của endpoint. Destination được so khớp với Bus ID của từng instance bằng `PathMatcher`, trong đó dấu `:` là dấu phân cách thành phần.
+Spring Cloud Bus allows appending a destination to the endpoint path. The destination is matched against each instance's Bus ID using a `PathMatcher`, where `:` is the segment delimiter.
 
-### Nhắm đến một instance cụ thể
+### Targeting a Specific Instance
 
-Ví dụ:
+Example:
 
 ```bash
 curl -X POST http://config-admin:8080/actuator/busrefresh/customers:9000
 ```
 
-Chỉ instance có Bus ID khớp `customers:9000` xử lý sự kiện; các instance khác nhận thông điệp nhưng bỏ qua vì destination không khớp.
+Only the instance whose Bus ID matches `customers:9000` processes the event; other instances receive the message but ignore it because the destination does not match.
 
-### Nhắm đến mọi instance của một service
+### Targeting All Instances of a Service
 
-Có thể dùng wildcard:
+You can use a wildcard:
 
 ```bash
 curl -X POST http://config-admin:8080/actuator/busrefresh/payment-service:**
 ```
 
-Mẫu `payment-service:**` nhắm đến mọi instance có service ID bắt đầu bằng `payment-service`, bất kể các thành phần định danh tiếp theo.
+The `payment-service:**` pattern targets every instance whose service ID starts with `payment-service`, regardless of subsequent identifier segments.
 
-Ví dụ, nếu một ứng dụng chạy ba instance với các Bus ID:
+For example, if an application runs three instances with Bus IDs:
 
 ```text
 payment-service:8080:instance-a
@@ -153,25 +153,25 @@ payment-service:8081:instance-b
 payment-service:8082:instance-c
 ```
 
-thì destination `payment-service:**` có thể chọn cả ba instance. Hãy kiểm tra Bus ID thực tế của hệ thống trước khi dùng pattern trong production.
+then the destination `payment-service:**` can match all three instances. Verify your system's actual Bus IDs before using patterns in production.
 
-## 7. Bus ID phải duy nhất
+## 7. Bus IDs Must Be Unique
 
-Mỗi instance trên Bus cần có một ID phân biệt để sự kiện được định tuyến và xử lý đúng. ID mặc định được tạo từ thông tin môi trường, thường có dạng:
+Each instance on the Bus needs a distinct ID so events are routed and processed properly. The default ID is generated from environment metadata, typically taking the form:
 
 ```text
 app:index:id
 ```
 
-Trong đó:
+Where:
 
-- `app` thường lấy từ `spring.application.name` hoặc tên ứng dụng do nền tảng cung cấp.
-- `index` có thể lấy từ instance index, `spring.application.index`, cổng server hoặc giá trị mặc định.
-- `id` có thể lấy từ instance ID của nền tảng hoặc một giá trị ngẫu nhiên.
+- `app` is usually taken from `spring.application.name` or the platform-provided application name.
+- `index` may come from the instance index, `spring.application.index`, server port, or a default value.
+- `id` may come from a platform instance ID or a random value.
 
-Có thể cấu hình `spring.cloud.bus.id` nếu cần kiểm soát định danh. Khi tự đặt ID, phải bảo đảm mỗi instance có giá trị duy nhất. Nếu nhiều instance dùng cùng một ID, cơ chế chống xử lý lặp của Bus có thể khiến một số instance không xử lý sự kiện như mong đợi.
+You can configure `spring.cloud.bus.id` when explicit control over the identifier is needed. When setting custom IDs, ensure every instance has a unique value. If multiple instances share the same ID, the Bus's duplicate-processing prevention mechanism may cause some instances to skip events unexpectedly.
 
-Ví dụ đặt index riêng cho từng instance:
+Example setting a distinct index per instance:
 
 ```yaml
 spring:
@@ -180,32 +180,32 @@ spring:
     index: ${INSTANCE_INDEX:0}
 ```
 
-Giá trị `INSTANCE_INDEX` phải khác nhau giữa các instance trong cùng service. Với Kubernetes, có thể dùng ordinal của StatefulSet hoặc một định danh instance được nền tảng cấp; tránh dùng một giá trị cố định cho mọi replica.
+The `INSTANCE_INDEX` value must differ across instances of the same service. In Kubernetes, you can use a StatefulSet ordinal or a platform-assigned instance identifier; avoid using a static value shared by all replicas.
 
-## 8. busrefresh làm gì trên mỗi instance?
+## 8. What Does busrefresh Do on Each Instance?
 
-Endpoint `/actuator/busrefresh` tương ứng với việc làm mới cấu hình trên nhiều instance. Theo Spring Cloud Bus, thao tác này:
+The `/actuator/busrefresh` endpoint corresponds to refreshing configuration across multiple instances. In Spring Cloud Bus, this operation:
 
-- Làm mới các property source từ nguồn cấu hình của client.
-- Cập nhật Spring `Environment` cục bộ.
-- Rebind các bean được quản lý bằng `@ConfigurationProperties`.
-- Xóa cache `RefreshScope`, để các target bean cũ bị hủy và target mới được tạo khi proxy được gọi lần tiếp theo.
+- Refreshes property sources from the client's configuration source.
+- Updates the local Spring `Environment`.
+- Rebinds beans managed with `@ConfigurationProperties`.
+- Clears the `RefreshScope` cache, destroying old target beans so new targets are created on the next call through their proxy.
 
-Điều này không có nghĩa mọi bean singleton đều được tạo lại. Bean không thuộc RefreshScope hoặc tài nguyên bên thứ ba không hỗ trợ reconfigure có thể vẫn giữ trạng thái cũ. Một số thay đổi vẫn cần restart.
+This does not mean every singleton bean is recreated. Beans outside `RefreshScope` or third-party resources that do not support reconfiguration may retain old state. Some changes still require a restart.
 
-Đối với bean `@RefreshScope`, invalidation và recreation là hai thời điểm riêng. Sau khi sự kiện refresh được xử lý, target cũ bị loại khỏi cache. Target mới thường được tạo lazy ở lần truy cập tiếp theo qua proxy.
+For `@RefreshScope` beans, invalidation and recreation happen at two separate times. After the refresh event is processed, the old target is evicted from the cache. The new target is typically created lazily on the next access via its proxy.
 
-## 9. Phân biệt refresh, busrefresh và busenv
+## 9. Distinguishing refresh, busrefresh, and busenv
 
-Ba endpoint có mục đích khác nhau:
+The three endpoints serve different purposes:
 
-| Endpoint | Phạm vi | Tác dụng chính |
+| Endpoint | Scope | Primary Effect |
 |---|---|---|
-| `POST /actuator/refresh` | Một instance client | Nạp lại cấu hình và làm mới bean ở instance đó. |
-| `POST /actuator/busrefresh` | Mọi instance hoặc destination được chọn | Phát sự kiện để các instance đích tự refresh cấu hình. |
-| `POST /actuator/busenv` | Mọi instance hoặc destination được chọn | Phát cập nhật key/value vào Environment của các node. |
+| `POST /actuator/refresh` | One client instance | Reloads configuration and refreshes beans on that single instance. |
+| `POST /actuator/busrefresh` | All instances or selected destination | Publishes an event so target instances refresh their configuration. |
+| `POST /actuator/busenv` | All instances or selected destination | Publishes a key/value update into target nodes' `Environment`. |
 
-`busenv` nhận payload dạng:
+`busenv` accepts a payload such as:
 
 ```json
 {
@@ -214,41 +214,41 @@ Ba endpoint có mục đích khác nhau:
 }
 ```
 
-`busenv` không tương đương với việc đọc lại một commit Git. Nếu mục tiêu là lấy các property source mới từ Config Server, dùng `busrefresh`. Nếu mục tiêu là phát một thay đổi key/value trực tiếp qua Bus, `busenv` là endpoint riêng và cần chính sách bảo vệ chặt chẽ.
+`busenv` is not equivalent to re-reading a Git commit. If the goal is to fetch updated property sources from Config Server, use `busrefresh`. If the goal is to push a direct key/value change over the Bus, `busenv` is a separate endpoint and requires strict protection policies.
 
-## 10. busrefresh không cập nhật Git hoặc cache Config Server
+## 10. busrefresh Does Not Update Git or Config Server's Cache
 
-Trước khi phát busrefresh, cần xác nhận Config Server đã thấy revision mới. Chuỗi đúng là:
+Before publishing `busrefresh`, confirm Config Server already sees the new revision. The proper sequence is:
 
-1. Commit và push cấu hình vào đúng repository/branch/tag.
-2. Chờ Config Server fetch Git theo `refresh-rate` hoặc thực hiện cơ chế đồng bộ đã cấu hình.
-3. Gọi endpoint Config Server theo application/profile/label để xác nhận giá trị mới.
-4. Gửi `POST /actuator/busrefresh` đến phạm vi instance mong muốn.
-5. Kiểm tra các client nhận sự kiện, lấy lại cấu hình và áp dụng thay đổi.
+1. Commit and push configuration to the right repository/branch/tag.
+2. Wait for Config Server to fetch Git per `refresh-rate` or run the configured sync mechanism.
+3. Query the Config Server endpoint by application/profile/label to confirm the new value.
+4. Send `POST /actuator/busrefresh` to the desired instance scope.
+5. Verify clients receive the event, reload configuration, and apply the change.
 
-Nếu Config Server vẫn trả giá trị cũ, các client dù nhận busrefresh cũng có thể nạp lại giá trị cũ. Vì vậy, không nên dùng busrefresh để xử lý một vấn đề thực chất nằm ở Git fetch hoặc label.
+If Config Server still returns old values, clients will receive `busrefresh` and simply reload the old values. Therefore, do not use `busrefresh` to fix an issue that actually lies in Git fetching or label resolution.
 
-Tương tự, nếu client dùng label là tag hoặc commit cố định, busrefresh tiếp tục lấy đúng label đó. Sự kiện Bus không tự đổi label sang release mới.
+Similarly, if a client pins its label to a fixed tag or commit, `busrefresh` continues fetching that exact label. Bus events do not switch labels to a new release automatically.
 
-## 11. Bus là bất đồng bộ: HTTP thành công chưa có nghĩa mọi node đã refresh xong
+## 11. The Bus Is Asynchronous: HTTP Success Does Not Mean Every Node Has Finished Refreshing
 
-Bus gửi sự kiện qua message broker. Việc publish thành công và việc mọi instance hoàn tất xử lý là hai trạng thái khác nhau.
+The Bus sends events through a message broker. A successful publish and all instances completing processing are two separate states.
 
-Một yêu cầu HTTP thành công cho biết endpoint đã tiếp nhận/xử lý yêu cầu phát sự kiện theo cơ chế của phiên bản. Nó không nhất thiết là xác nhận đồng bộ rằng tất cả client đã:
+A successful HTTP response indicates that the endpoint accepted/processed the request to emit the event according to the version's behavior. It is not a synchronous confirmation that every client has:
 
-- Nhận được thông điệp.
-- Gọi lại Config Server thành công.
-- Rebind cấu hình thành công.
-- Tạo được target mới khi target được truy cập.
-- Hoàn tất kiểm tra nghiệp vụ sau refresh.
+- Received the message.
+- Called Config Server successfully.
+- Rebound configuration successfully.
+- Instantiated a new target when accessed.
+- Completed post-refresh business verification.
 
-Instance đang tắt, mất kết nối broker, bị partition mạng hoặc không khớp destination sẽ không xử lý sự kiện như các instance đang hoạt động. Cần giám sát broker, trạng thái consumer và kết quả refresh ở phía client.
+Instances that are down, disconnected from the broker, network-partitioned, or excluded by destination will not process the event like healthy active instances. You must monitor the broker, consumer status, and client-side refresh outcomes.
 
-Đối với thay đổi quan trọng, hãy có bước xác nhận sau refresh, chẳng hạn kiểm tra metric, log, health indicator hoặc một request nghiệp vụ an toàn đến từng instance.
+For critical changes, include a post-refresh verification step, such as checking metrics, logs, health indicators, or a safe business request to each instance.
 
-## 12. Theo dõi sự kiện và xác nhận instance đã nhận
+## 12. Tracing Events and Confirming Instance Receipt
 
-Spring Cloud Bus hỗ trợ tracing sự kiện. Có thể bật:
+Spring Cloud Bus supports event tracing. You can enable:
 
 ```yaml
 spring:
@@ -258,121 +258,121 @@ spring:
         enabled: true
 ```
 
-Khi môi trường có `TraceRepository` phù hợp, các sự kiện gửi và acknowledgement có thể được quan sát để biết event được phát từ node nào, destination là gì và instance nào đã gửi ack. Trong một số phiên bản hoặc cấu hình Actuator, endpoint trace có thể không được cung cấp mặc định; cần kiểm tra khả năng quan sát đúng release train.
+When the environment provides a suitable `TraceRepository`, sent events and acknowledgements can be observed to see which node emitted an event, its destination, and which instances sent an ack. In some Actuator versions or configurations, the trace endpoint may not be enabled by default; check observability capabilities for your exact release train.
 
-Ngoài tracing, nên theo dõi:
+In addition to tracing, monitor:
 
-- Broker connection và consumer lag/queue depth.
-- Số lượng event được publish và nhận.
-- Bus ID và destination của từng event.
-- Lỗi khi client fetch Config Server hoặc rebind cấu hình.
-- Lỗi tạo lại bean `@RefreshScope` trong lần truy cập sau refresh.
-- Thời gian từ lúc phát sự kiện đến khi tất cả instance xác nhận trạng thái mới.
+- Broker connections and consumer lag/queue depth.
+- Counts of published and received events.
+- Bus ID and destination of each event.
+- Errors when clients fetch from Config Server or rebind configuration.
+- Errors recreating `@RefreshScope` beans on the first access after refresh.
+- Time elapsed from event publication until all instances report the new state.
 
-Có thể lắng nghe các event như `AckRemoteApplicationEvent` hoặc `SentApplicationEvent` để tích hợp acknowledgement vào hệ thống giám sát. Ack chứng minh node đã xử lý hoặc xác nhận sự kiện theo cơ chế Bus; vẫn cần health check nghiệp vụ để xác nhận ứng dụng thực sự hoạt động với cấu hình mới.
+You can listen for events such as `AckRemoteApplicationEvent` or `SentApplicationEvent` to integrate acknowledgements into your monitoring system. An ack proves a node processed or acknowledged the event at the Bus level; business health checks are still needed to confirm the application actually works with the new configuration.
 
-## 13. Bảo vệ endpoint busrefresh và broker
+## 13. Securing the busrefresh Endpoint and Broker
 
-`busrefresh` có thể làm thay đổi hành vi của nhiều ứng dụng trong cùng một lần gọi. Nếu endpoint bị lộ, người không có quyền có thể kích hoạt refresh liên tục hoặc làm các client cùng truy cập Config Server và tạo lại tài nguyên.
+`busrefresh` can alter the behavior of many applications in a single call. If the endpoint is exposed, unauthorized callers could repeatedly trigger refreshes or force all clients to hit Config Server and recreate resources simultaneously.
 
-Áp dụng các biện pháp:
+Apply these safeguards:
 
-- Chỉ expose `busrefresh` trên các ứng dụng cần phát sự kiện.
-- Bảo vệ endpoint bằng xác thực và phân quyền; chỉ service account hoặc người vận hành được phép mới được gọi.
-- Giới hạn truy cập trong mạng quản trị hoặc qua gateway có policy phù hợp.
-- Bảo vệ RabbitMQ/Kafka bằng TLS, authentication, ACL và quyền publish/consume tối thiểu.
-- Không để mọi ứng dụng có quyền publish mọi loại event nếu kiến trúc có thể giới hạn quyền theo channel/topic.
-- Theo dõi tần suất refresh, người gọi, destination và kết quả.
-- Không ghi secret hoặc toàn bộ payload cấu hình vào log.
+- Expose `busrefresh` only on applications that need to publish events.
+- Protect the endpoint with authentication and authorization; allow only authorized service accounts or operators.
+- Restrict access to the administrative network or through a gateway with appropriate policies.
+- Protect RabbitMQ/Kafka with TLS, authentication, ACLs, and least-privilege publish/consume permissions.
+- Do not allow every application to publish every event type if the architecture can restrict permissions by channel/topic.
+- Audit refresh frequency, caller, destination, and outcome.
+- Do not log secrets or full configuration payloads.
 
-Với thay đổi chỉ ảnh hưởng một service, dùng destination hẹp thay vì broadcast toàn Bus. Điều này giảm phạm vi tác động và tải đồng thời.
+For changes affecting a single service, target a narrow destination instead of broadcasting across the entire Bus. This reduces blast radius and concurrent load.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to Check | Resolution |
 |---|---|---|
-| `POST /actuator/busrefresh` trả 404 | Endpoint chưa được expose, thiếu Actuator/Bus dependency hoặc path khác theo phiên bản. | Kiểm tra dependency, exposure config và tên endpoint của release train. |
-| HTTP trả thành công nhưng client không đổi cấu hình | Broker không truyền event đến client, client không tham gia Bus hoặc Config Server vẫn trả giá trị cũ. | Kiểm tra broker, Bus connectivity, trace và endpoint Config Server. |
-| Chỉ một vài instance refresh | Destination không khớp, instance mất kết nối broker, hoặc Bus ID bị trùng. | Kiểm tra Bus ID, destination, consumer và trạng thái từng replica. |
-| Gọi destination service nhưng không instance nào nhận | Pattern sai hoặc service ID thực tế khác dự kiến. | Xem Bus ID thực tế và dùng đúng path matcher. |
-| Client refresh nhưng bean vẫn dùng giá trị cũ | Bean không thuộc RefreshScope, singleton đã copy giá trị hoặc thư viện giữ tài nguyên cũ. | Kiểm tra rebind, proxy, cache nội bộ và khả năng restart/reconfigure. |
-| Bean lỗi ở request đầu sau refresh | Target mới được tạo lazy và constructor/`@PostConstruct` thất bại. | Kiểm tra log khởi tạo target, rollback cấu hình hoặc khôi phục dependency. |
-| Tất cả client cùng tải Config Server quá mạnh | Broadcast toàn Bus làm nhiều node fetch đồng thời. | Nhắm destination theo service, giãn rollout hoặc điều chỉnh cache/fetch policy. |
-| Broker có message nhưng client không xử lý | Consumer lỗi, security ACL, sai binder hoặc message destination không khớp. | Kiểm tra broker logs, binder configuration, permissions và event tracing. |
+| `POST /actuator/busrefresh` returns 404 | Endpoint not exposed, missing Actuator/Bus dependency, or path differs by version. | Check dependencies, exposure configuration, and release train endpoint name. |
+| HTTP succeeds but client config does not change | Broker did not deliver event to client, client not on Bus, or Config Server still serves old value. | Check broker, Bus connectivity, tracing, and Config Server endpoint. |
+| Only a few instances refresh | Destination mismatch, instance disconnected from broker, or duplicate Bus IDs. | Inspect Bus IDs, destinations, consumers, and per-replica health. |
+| Service destination called but no instance receives | Pattern error or actual service ID differs from expected. | Check actual Bus IDs and use the matching path matcher pattern. |
+| Client refreshes but bean still uses old value | Bean is not `@RefreshScope`, singleton copied the value, or library holds old resources. | Check rebinding, proxies, internal caches, and whether restart/reconfigure is needed. |
+| Bean fails on first request after refresh | New target is created lazily and constructor/`@PostConstruct` fails. | Inspect target initialization logs, roll back config, or restore dependencies. |
+| All clients overload Config Server simultaneously | Full Bus broadcast causes many nodes to fetch at once. | Target service destinations, stagger rollouts, or tune cache/fetch policies. |
+| Broker has message but client does not process | Consumer error, security ACL, wrong binder, or mismatched message destination. | Check broker logs, binder configuration, permissions, and event tracing. |
 
-Khi điều tra, kiểm tra theo thứ tự: Config Server trả đúng giá trị chưa, endpoint Bus đã publish chưa, broker có message không, instance có Bus ID/destination khớp không, client refresh có thành công không, và bean mới có được tạo thành công không.
+When investigating, verify in order: whether Config Server returns the right value, whether the Bus endpoint published, whether the broker received the message, whether instances have matching Bus IDs/destinations, whether client refresh succeeded, and whether new beans were instantiated cleanly.
 
-## 15. Quy trình vận hành đề xuất
+## 15. Recommended Operational Workflow
 
-1. Review và merge thay đổi cấu hình; ghi lại repository, commit, application, profile và label.
-2. Xác nhận Config Server đã fetch revision mới bằng endpoint cấu hình.
-3. Chọn phạm vi refresh: toàn Bus, một service hoặc một instance.
-4. Kiểm tra các instance mục tiêu đang online và Bus ID duy nhất.
-5. Gửi `POST /actuator/busrefresh` với destination phù hợp.
-6. Theo dõi broker event, ack/tracing và log refresh của client.
-7. Kiểm tra các property đã rebind, bean refresh-scoped và health nghiệp vụ.
-8. Nếu instance không nhận event hoặc target mới lỗi, xử lý riêng instance đó hoặc restart theo kế hoạch.
-9. Lưu dấu vết người gọi, thời điểm, destination, commit/label và kết quả xác nhận.
+1. Review and merge configuration changes; record repository, commit, application, profile, and label.
+2. Confirm Config Server fetched the new revision via its configuration endpoint.
+3. Choose the refresh scope: entire Bus, one service, or one instance.
+4. Verify target instances are online and have unique Bus IDs.
+5. Send `POST /actuator/busrefresh` with the appropriate destination.
+6. Monitor broker events, acks/tracing, and client refresh logs.
+7. Verify rebound properties, refresh-scoped beans, and business health.
+8. If an instance missed the event or a new target fails, handle that instance individually or perform a planned restart.
+9. Record caller, timestamp, destination, commit/label, and verification outcome for auditing.
 
-Với thay đổi có rủi ro cao, nên refresh một instance hoặc một service thử nghiệm trước, xác nhận hành vi rồi mới mở rộng phạm vi.
+For high-risk changes, refresh one test instance or service first, verify behavior, and then expand the scope.
 
-## 16. Bài thực hành
+## 16. Hands-On Lab
 
-### Bước 1: Kết nối hai instance vào Bus
+### Step 1: Connect Two Instances to the Bus
 
-Chạy hai instance của `payment-service`, thêm `spring-cloud-starter-bus-amqp` hoặc `spring-cloud-starter-bus-kafka`, cấu hình broker và bảo đảm hai instance có Bus ID khác nhau.
+Run two instances of `payment-service`, add `spring-cloud-starter-bus-amqp` or `spring-cloud-starter-bus-kafka`, configure the broker, and ensure both instances have distinct Bus IDs.
 
-**Kết quả cần đạt:** cả hai instance kết nối broker và có thể nhận sự kiện Bus.
+**Expected result:** both instances connect to the broker and can receive Bus events.
 
-### Bước 2: Expose busrefresh
+### Step 2: Expose busrefresh
 
-Thêm Actuator và cấu hình `management.endpoints.web.exposure.include` có `busrefresh`. Bảo vệ endpoint bằng security policy của môi trường thử nghiệm.
+Add Actuator and configure `management.endpoints.web.exposure.include` to include `busrefresh`. Protect the endpoint with your test environment's security policy.
 
-**Kết quả cần đạt:** endpoint `POST /actuator/busrefresh` được expose và chỉ danh tính được phép mới gọi được.
+**Expected result:** `POST /actuator/busrefresh` is exposed and only authorized identities can invoke it.
 
-### Bước 3: Broadcast toàn Bus
+### Step 3: Broadcast Across the Entire Bus
 
-Thay đổi một property trong Git, xác nhận Config Server trả giá trị mới rồi gọi busrefresh không có destination.
+Change a property in Git, verify Config Server returns the new value, and invoke `busrefresh` without a destination.
 
-**Kết quả cần đạt:** cả hai instance nhận sự kiện và refresh Environment.
+**Expected result:** both instances receive the event and refresh `Environment`.
 
-### Bước 4: Nhắm một service hoặc instance
+### Step 4: Target One Service or Instance
 
-Chạy thêm một service khác, sau đó gọi destination `payment-service:**`. Kiểm tra chỉ các instance payment được chọn xử lý sự kiện. Tiếp tục thử destination của một instance cụ thể.
+Start another service as well, then call destination `payment-service:**`. Verify that only the selected payment instances process the event. Next, test targeting a specific instance destination.
 
-**Kết quả cần đạt:** hiểu sự khác nhau giữa broadcast, service-level targeting và instance-level targeting.
+**Expected result:** understand the difference between broadcast, service-level targeting, and instance-level targeting.
 
-### Bước 5: Kiểm tra target bean và acknowledgement
+### Step 5: Verify Target Beans and Acknowledgements
 
-Đặt một bean `@RefreshScope` có instance ID, bật Bus trace nếu môi trường hỗ trợ, phát busrefresh và gọi bean trên từng instance.
+Create a `@RefreshScope` bean exposing an instance ID, enable Bus trace if supported in your environment, trigger `busrefresh`, and invoke the bean on each instance.
 
-**Kết quả cần đạt:** xác nhận target cũ bị invalidate, target mới được tạo khi truy cập, và theo dõi được event/ack ở mức Bus.
+**Expected result:** confirm old targets are invalidated, new targets are created upon access, and events/acks are observable at the Bus level.
 
-### Bước 6: Diễn tập lỗi
+### Step 6: Failure Drill
 
-Tắt một consumer hoặc dùng destination không khớp trong môi trường thử nghiệm. Quan sát khác biệt giữa HTTP response, broker delivery và trạng thái refresh thực tế.
+Stop one consumer or use a mismatched destination in the test environment. Observe the difference between the HTTP response, broker delivery, and actual refresh state.
 
-**Kết quả cần đạt:** biết cách phân biệt publish thành công với tất cả instance đã áp dụng cấu hình.
+**Expected result:** know how to distinguish a successful publish from all instances having applied the configuration.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-1. `POST /actuator/busrefresh` khác `POST /actuator/refresh` ở phạm vi nào?
-2. Bus dùng thành phần nào để phân phối sự kiện giữa các instance?
-3. Khi không có destination, sự kiện busrefresh được gửi đến phạm vi nào?
-4. Cách nhắm đến mọi instance của một service là gì?
-5. Bus ID có vai trò gì và vì sao cần duy nhất?
-6. busrefresh làm gì với RefreshScope cache và `@ConfigurationProperties`?
-7. Vì sao busrefresh không tự cập nhật Git hoặc Config Server cache?
-8. HTTP success có chứng minh mọi client đã refresh xong không?
-9. Làm sao quan sát event và acknowledgement?
-10. `busenv` khác `busrefresh` ở điểm nào?
-11. Khi nào nên nhắm một service thay vì broadcast toàn Bus?
+1. How does `POST /actuator/busrefresh` differ from `POST /actuator/refresh` in scope?
+2. Which component does the Bus use to distribute events between instances?
+3. When no destination is specified, to what scope is a `busrefresh` event sent?
+4. How do you target all instances of a single service?
+5. What is the role of Bus ID and why must it be unique?
+6. What does `busrefresh` do to the `RefreshScope` cache and `@ConfigurationProperties`?
+7. Why doesn't `busrefresh` automatically update Git or Config Server's cache?
+8. Does HTTP success prove all clients have finished refreshing?
+9. How can you observe events and acknowledgements?
+10. How does `busenv` differ from `busrefresh`?
+11. When should you target one service instead of broadcasting to the entire Bus?
 
-Khi hoàn thành bài thực hành, người học có thể sử dụng `POST /actuator/busrefresh` để làm mới cấu hình từ xa, chọn đúng phạm vi toàn Bus/service/instance, kiểm tra Bus ID và theo dõi kết quả xử lý sự kiện trên từng node.
+After completing this lab, you can use `POST /actuator/busrefresh` to refresh configuration remotely, choose the right scope across the whole Bus/service/instance, verify Bus IDs, and track event processing results on each node.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Bus – Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html): `busrefresh`, `busenv` và tác động lên RefreshScope/ConfigurationProperties.
-- [Spring Cloud Bus – Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html): destination, Bus ID và định tuyến đến service/instance.
-- [Spring Cloud Bus – Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html): binder RabbitMQ/Kafka và cách kích hoạt Bus.
-- [Spring Cloud Bus – Configuration and Tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html): tracing sự kiện và acknowledgement.
+- [Spring Cloud Bus – Bus Endpoints](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/bus-endpoints.html): `busrefresh`, `busenv`, and effects on `RefreshScope`/`ConfigurationProperties`.
+- [Spring Cloud Bus – Addressing Instances](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/addressing.html): destination, Bus ID, and routing to services/instances.
+- [Spring Cloud Bus – Quickstart](https://docs.spring.io/spring-cloud-bus/reference/quickstart.html): RabbitMQ/Kafka binders and how to enable the Bus.
+- [Spring Cloud Bus – Configuration and Tracing](https://docs.spring.io/spring-cloud-bus/reference/spring-cloud-bus/configuration.html): event tracing and acknowledgements.

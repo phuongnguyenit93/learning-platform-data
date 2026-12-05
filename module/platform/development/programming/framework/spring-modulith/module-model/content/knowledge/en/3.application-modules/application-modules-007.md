@@ -1,12 +1,12 @@
-# withinRootPackages và nhận diện type thuộc root package
+# withinRootPackages and Identifying Types in a Root Package
 
-Khi kiểm tra một Java type trong ứng dụng Spring Modulith, ta thường cần trả lời hai câu hỏi khác nhau: type đó có nằm trực tiếp trong package gốc của một application module hay không, và application module nào đang sở hữu type đó? Hai câu hỏi này có vẻ giống nhau nhưng không có cùng ý nghĩa.
+When inspecting a Java type in a Spring Modulith application, you often need to answer two different questions: does that type reside directly in the root package of an application module, and which application module owns that type? These two questions look similar, but they do not have the same meaning.
 
-`ApplicationModules` cung cấp các API để truy vấn mô hình module đã được phát hiện. Trong đó, `withinRootPackages(String className)` kiểm tra type có nằm trực tiếp trong root package của một module hay không; còn `getModuleByType(…)` tìm module chứa type đó. Hiểu rõ sự khác biệt giúp tránh nhầm lẫn giữa vị trí của type, quyền truy cập API và quyền sở hữu module.
+`ApplicationModules` provides APIs to query the discovered module model. Among them, `withinRootPackages(String className)` checks whether a type resides directly in one of the modules' root packages, while `getModuleByType(…)` finds the module containing that type. Understanding the distinction clearly helps avoid confusing a type's package location, API accessibility, and module ownership.
 
-## 1. Tạo mô hình ApplicationModules
+## 1. Creating the ApplicationModules Model
 
-`ApplicationModules` là mô hình trong bộ nhớ mô tả các application module mà Spring Modulith phát hiện từ cấu trúc package và cấu hình của ứng dụng. Ta thường khởi tạo mô hình bằng lớp Spring Boot application:
+`ApplicationModules` is an in-memory model describing the application modules that Spring Modulith detects from the application's package structure and configuration. You typically initialize the model using the Spring Boot application class:
 
 ```java
 package com.acme.shop;
@@ -18,7 +18,7 @@ public class ShopApplication {
 }
 ```
 
-Trong test hoặc công cụ kiểm tra kiến trúc, tạo mô hình như sau:
+In a test or architectural verification tool, create the model as follows:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -26,10 +26,10 @@ import org.springframework.modulith.core.ApplicationModules;
 ApplicationModules modules = ApplicationModules.of(ShopApplication.class);
 ```
 
-Theo chiến lược phát hiện mặc định, mỗi package con trực tiếp của package chứa `ShopApplication` được xem là một application module. Ví dụ:
+Under the default detection strategy, each direct sub-package of the package containing `ShopApplication` is treated as an application module. For example:
 
 ```text
-com.acme.shop                         // package của ShopApplication
+com.acme.shop                         // package of ShopApplication
 ├── ShopApplication.java
 ├── order                             // application module: order
 │   ├── OrderManagement.java
@@ -44,41 +44,41 @@ com.acme.shop                         // package của ShopApplication
     └── CustomerManagement.java
 ```
 
-Trong ví dụ này, `com.acme.shop` là package gốc của ứng dụng. Các package `com.acme.shop.order`, `com.acme.shop.inventory` và `com.acme.shop.customer` là root package (hay base package) của từng module. `com.acme.shop.order.internal` là package con thuộc module `order`, không tự động trở thành một application module riêng.
+In this example, `com.acme.shop` is the application's base package. The packages `com.acme.shop.order`, `com.acme.shop.inventory`, and `com.acme.shop.customer` are the root packages (or base packages) of each module. `com.acme.shop.order.internal` is a sub-package belonging to the `order` module; it does not automatically become a separate application module.
 
-Có thể in mô hình để quan sát các module đã được phát hiện:
+You can print the model to inspect the discovered modules:
 
 ```java
 modules.forEach(System.out::println);
 ```
 
-Mô hình được tạo ra phụ thuộc vào package của lớp ứng dụng, chiến lược phát hiện module và các tùy chỉnh như `@Modulithic`. Vì vậy, các truy vấn tiếp theo phản ánh đúng mô hình mà ta đã tạo, không phải một phép quét mọi package bất kỳ trong classpath.
+The generated model depends on the application class's package, the module detection strategy, and customizations such as `@Modulithic`. Therefore, subsequent queries reflect the exact model you created, not an arbitrary scan of every package on the classpath.
 
-## 2. Phân biệt application root package và module root package
+## 2. Distinguishing the Application Root Package and Module Root Packages
 
-Từ “root package” thường gây nhầm lẫn vì có hai cấp khác nhau:
+The term "root package" often causes confusion because there are two different levels:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Package gốc của ứng dụng | `com.acme.shop` | Package chứa lớp `@SpringBootApplication`, làm điểm xuất phát cho phát hiện module mặc định |
-| Root package của module | `com.acme.shop.order` | Package nền của module `order`; các type công khai trong package này tạo thành API mặc định của module đóng |
-| Package con của module | `com.acme.shop.order.internal` | Chứa triển khai nội bộ theo mặc định |
+| Application base package | `com.acme.shop` | Package containing the `@SpringBootApplication` class, serving as the starting point for default module detection |
+| Module root package | `com.acme.shop.order` | Base package of the `order` module; public types in this package form the default API of a closed module |
+| Module sub-package | `com.acme.shop.order.internal` | Contains internal implementation by default |
 
-Vì vậy, khi nói một type nằm trong root package của module, ta đang nói đến package nền của module đó, chẳng hạn `com.acme.shop.order`. Ta không nói rằng type nằm trong package gốc của toàn bộ ứng dụng `com.acme.shop`.
+Therefore, when saying a type resides in a module's root package, you are referring to that module's base package, such as `com.acme.shop.order`. You are not saying that the type resides in the entire application's base package `com.acme.shop`.
 
-Với một module đóng, Spring Modulith xem các type công khai trong package nền của module là API mặc định. Các package con được xem là nội bộ, trừ khi được công bố rõ ràng qua Named Interface hoặc cấu hình module phù hợp. Java vẫn có thể cho phép import một lớp `public` từ package con, nhưng điều đó không làm cho việc truy cập ấy hợp lệ về mặt kiến trúc.
+For a closed module, Spring Modulith treats public types in the module's base package as the default API. Sub-packages are treated as internal unless explicitly exposed via a Named Interface or appropriate module configuration. Java may still allow importing a `public` class from a sub-package, but that does not make such access architecturally valid.
 
-## 3. `withinRootPackages(String className)` kiểm tra điều gì?
+## 3. What Does `withinRootPackages(String className)` Check?
 
-`withinRootPackages` là một phương thức instance của `ApplicationModules` với chữ ký:
+`withinRootPackages` is an instance method on `ApplicationModules` with the signature:
 
 ```java
 boolean withinRootPackages(String className)
 ```
 
-Phương thức nhận tên của một Java type và trả về `true` nếu type đó nằm trực tiếp trong một trong các root package của những module thuộc mô hình. Các package con không được tính.
+The method takes the name of a Java type and returns `true` if that type resides directly in one of the root packages of the modules in the model. Sub-packages are not counted.
 
-Giả sử có hai lớp:
+Suppose there are two classes:
 
 ```java
 package com.acme.shop.order;
@@ -94,7 +94,7 @@ public class OrderRepository {
 }
 ```
 
-Ta có thể kiểm tra bằng tên đầy đủ của type:
+You can check using the fully qualified name of each type:
 
 ```java
 boolean managementAtRoot = modules.withinRootPackages(
@@ -106,21 +106,21 @@ boolean repositoryAtRoot = modules.withinRootPackages(
 );
 ```
 
-Kết quả tương ứng:
+Corresponding results:
 
-| Type | Package của type | Kết quả | Lý do |
+| Type | Package of Type | Result | Reason |
 | --- | --- | --- | --- |
-| `OrderManagement` | `com.acme.shop.order` | `true` | Nằm trực tiếp trong root package của `order` |
-| `OrderRepository` | `com.acme.shop.order.internal` | `false` | Nằm trong package con `internal`, không nằm trực tiếp trong root package |
-| `InventoryManagement` | `com.acme.shop.inventory` | `true` | Nằm trực tiếp trong root package của `inventory` |
+| `OrderManagement` | `com.acme.shop.order` | `true` | Resides directly in the root package of `order` |
+| `OrderRepository` | `com.acme.shop.order.internal` | `false` | Resides in the `internal` sub-package, not directly in the root package |
+| `InventoryManagement` | `com.acme.shop.inventory` | `true` | Resides directly in the root package of `inventory` |
 
-Phương thức này là một phép kiểm tra vị trí package. Nó không nhận `Class<?>` mà nhận `String className`; dùng `SomeType.class.getName()` giúp tránh gõ sai tên đầy đủ. Đối số cần là tên type, không phải chỉ tên package như `com.acme.shop.order`.
+This method is a package location check. It does not accept `Class<?>` — it accepts `String className`; using `SomeType.class.getName()` helps avoid typos in the fully qualified name. The argument must be a type name, not just a package name like `com.acme.shop.order`.
 
-Điểm quan trọng là `false` không có nghĩa type không thuộc ứng dụng hoặc không thuộc module nào. Nó chỉ có nghĩa type không nằm trực tiếp trong root package của module.
+The key point is that `false` does not mean the type does not belong to the application or does not belong to any module. It only means the type does not reside directly in a module's root package.
 
-## 4. `getModuleByType(…)` nhận diện module sở hữu type
+## 4. `getModuleByType(…)` Identifies the Module Owning a Type
 
-Nếu câu hỏi là “Type này thuộc module nào?”, hãy dùng `getModuleByType(…)`. Phương thức có các dạng nhận `Class<?>`, ArchUnit `JavaClass` hoặc tên type:
+If the question is "Which module does this type belong to?", use `getModuleByType(…)`. The method has overloads accepting `Class<?>`, ArchUnit `JavaClass`, or a type name:
 
 ```java
 import java.util.Optional;
@@ -131,24 +131,24 @@ Optional<ApplicationModule> owner = modules.getModuleByType(
 );
 ```
 
-Trong ví dụ, `OrderRepository` nằm trong `com.acme.shop.order.internal`, nhưng module sở hữu nó vẫn là `order`. Vì thế, `getModuleByType(OrderRepository.class)` có thể trả về module `order` trong khi `withinRootPackages(OrderRepository.class.getName())` trả về `false`.
+In this example, `OrderRepository` resides in `com.acme.shop.order.internal`, yet the module owning it is still `order`. Thus, `getModuleByType(OrderRepository.class)` can return the `order` module while `withinRootPackages(OrderRepository.class.getName())` returns `false`.
 
-Có thể so sánh hai API như sau:
+You can compare the APIs as follows:
 
-| API | Câu hỏi được trả lời | Type trong `order.internal` |
+| API | Question Answered | Type in `order.internal` |
 | --- | --- | --- |
-| `withinRootPackages(className)` | Type có nằm trực tiếp trong root package của module không? | `false` |
-| `getModuleByType(type)` | Module nào chứa type này? | Module `order` |
-| `contains(type)` | Type có nằm trong mô hình `ApplicationModules` này không? | `true` nếu type được mô hình bao gồm |
+| `withinRootPackages(className)` | Does the type reside directly in a module's root package? | `false` |
+| `getModuleByType(type)` | Which module contains this type? | Module `order` |
+| `contains(type)` | Is the type included in this `ApplicationModules` model? | `true` if the type is included in the model |
 
-`getModuleByType` trả về `Optional<ApplicationModule>` vì có thể không tìm thấy module chứa type được hỏi. Hãy xử lý trường hợp không có kết quả thay vì giả định mọi type trong classpath đều thuộc một application module:
+`getModuleByType` returns `Optional<ApplicationModule>` because no module containing the queried type may be found. Handle the absent case rather than assuming every type on the classpath belongs to an application module:
 
 ```java
 modules.getModuleByType(OrderManagement.class)
         .ifPresent(module -> System.out.println(module));
 ```
 
-Khi chỉ có tên type, có thể dùng overload nhận `String`. Tên đầy đủ thường rõ ràng hơn tên đơn giản, đặc biệt khi ứng dụng có nhiều lớp trùng tên:
+When you only have a type name, you can use the overload accepting a `String`. A fully qualified name is usually clearer than a simple name, especially when an application has multiple classes with the same simple name:
 
 ```java
 Optional<ApplicationModule> owner = modules.getModuleByType(
@@ -156,7 +156,7 @@ Optional<ApplicationModule> owner = modules.getModuleByType(
 );
 ```
 
-Nếu muốn tìm module từ package thay vì type, dùng `getModuleForPackage(String name)`:
+If you want to look up a module from a package instead of a type, use `getModuleForPackage(String name)`:
 
 ```java
 Optional<ApplicationModule> owner = modules.getModuleForPackage(
@@ -164,36 +164,36 @@ Optional<ApplicationModule> owner = modules.getModuleForPackage(
 );
 ```
 
-## 5. Root package không đồng nghĩa với toàn bộ API công khai
+## 5. The Root Package Is Not Equivalent to the Entire Public API
 
-Trong mô hình module đóng mặc định, package nền của module là API package. Tuy nhiên, một module có thể công bố thêm các package con bằng Named Interface.
+In the default closed module model, the module's base package is the API package. However, a module can expose additional sub-packages using a Named Interface.
 
-Ví dụ, `order` muốn công bố event để module khác sử dụng:
+For example, `order` wants to expose events for other modules to consume:
 
 ```java
 @org.springframework.modulith.NamedInterface("events")
 package com.acme.shop.order.events;
 ```
 
-Type `OrderPlaced` trong `com.acme.shop.order.events` có thể là một phần API được công bố của module `order`. Nhưng nó vẫn nằm trong package con `events`, không nằm trực tiếp trong root package `com.acme.shop.order`.
+The `OrderPlaced` type in `com.acme.shop.order.events` can be part of the exposed API of the `order` module. However, it still resides in the `events` sub-package, not directly in the `com.acme.shop.order` root package.
 
-Do đó:
+Therefore:
 
 ```java
 modules.withinRootPackages(OrderManagement.class.getName());
-// true: OrderManagement nằm trong com.acme.shop.order
+// true: OrderManagement resides in com.acme.shop.order
 
 modules.withinRootPackages(OrderPlaced.class.getName());
-// false: OrderPlaced nằm trong com.acme.shop.order.events
+// false: OrderPlaced resides in com.acme.shop.order.events
 ```
 
-Đây là điểm cần nhớ khi dùng phương thức này để phân loại type: **`withinRootPackages` không phải phép kiểm tra đầy đủ xem một type có thuộc API công khai hay không.** Nó chỉ kiểm tra type có nằm trực tiếp trong root package hay không. Một type thuộc Named Interface vẫn có thể là API công khai dù kết quả là `false`.
+This is important to remember when using this method to classify types: **`withinRootPackages` is not a complete check of whether a type belongs to the public API.** It only checks whether the type resides directly in a root package. A type belonging to a Named Interface can still be part of the public API even when the result is `false`.
 
-Tương tự, kết quả `true` không kiểm tra modifier `public` của lớp. Một lớp package-private cũng có thể được đặt trực tiếp trong root package; Java visibility và vị trí package là hai thuộc tính riêng. Muốn xác định khả năng truy cập thực tế, cần xem xét cả visibility của type và quy tắc kiến trúc mà Spring Modulith áp dụng.
+Similarly, a `true` result does not check the class's `public` modifier. A package-private class can also be placed directly in a root package; Java visibility and package location are two separate properties. To determine actual accessibility, you need to consider both the type's visibility and the architectural rules enforced by Spring Modulith.
 
-## 6. Kết hợp các truy vấn để kiểm tra cấu trúc
+## 6. Combining Queries to Verify Structure
 
-Trong một bài test kiến trúc, ta có thể kết hợp `withinRootPackages`, `getModuleByType` và `contains` để diễn đạt các giả định rõ ràng:
+In an architecture test, you can combine `withinRootPackages`, `getModuleByType`, and `contains` to express clear assertions:
 
 ```java
 package com.acme.shop;
@@ -227,53 +227,53 @@ class ApplicationModuleLookupTests {
 }
 ```
 
-Bài test trên thể hiện một điểm quan trọng: `OrderRepository` không nằm trực tiếp trong root package, nhưng vẫn thuộc module `order`. Nếu chỉ dùng `withinRootPackages` để kết luận một type có nằm trong module hay không, ta sẽ phân loại sai các lớp triển khai trong package con.
+The test above demonstrates an important point: `OrderRepository` does not reside directly in the root package, yet it still belongs to the `order` module. If you rely solely on `withinRootPackages` to conclude whether a type belongs to a module, you will misclassify implementation classes in sub-packages.
 
-Khi cần quan sát tất cả root package mà mô hình đã nhận diện, API hiện tại còn cung cấp `getRootPackages()`:
+When you need to inspect all root packages recognized by the model, the current API also provides `getRootPackages()`:
 
 ```java
 modules.getRootPackages().forEach(System.out::println);
 ```
 
-Kết quả giúp đối chiếu các package nền thực tế với cấu trúc dự kiến. Trong ứng dụng có cấu hình module nâng cao hoặc nhiều package gốc, đây là cách hữu ích để hiểu phạm vi mà mô hình đang kiểm tra.
+The result helps compare the actual base packages against the expected structure. In applications with advanced module configurations or multiple root packages, this is a useful way to understand the scope the model is inspecting.
 
-## 7. Khi nào nên dùng từng API?
+## 7. When Should Each API Be Used?
 
-Chọn API theo đúng câu hỏi kiến trúc cần trả lời:
+Choose the API that matches the architectural question you need to answer:
 
-| Mục tiêu | API phù hợp |
+| Goal | Appropriate API |
 | --- | --- |
-| Xác định type có nằm trực tiếp trong root package của một module | `withinRootPackages(type.getName())` |
-| Xác định module chứa một type | `getModuleByType(type)` |
-| Kiểm tra type có nằm trong mô hình module đã tạo | `contains(type)` |
-| Xác định module chứa một package | `getModuleForPackage(packageName)` |
-| Liệt kê các root package của mô hình | `getRootPackages()` |
-| Kiểm tra các quy tắc kiến trúc của toàn bộ mô hình | `verify()` |
+| Determine whether a type resides directly in a module's root package | `withinRootPackages(type.getName())` |
+| Determine which module contains a type | `getModuleByType(type)` |
+| Check whether a type is in the created module model | `contains(type)` |
+| Determine which module contains a package | `getModuleForPackage(packageName)` |
+| List the root packages of the model | `getRootPackages()` |
+| Check architectural rules across the entire model | `verify()` |
 
-`withinRootPackages` phù hợp khi ta cần phân biệt type khai báo ngay trong package API mặc định với type nằm trong package con. `getModuleByType` phù hợp khi cần tra cứu module sở hữu type, kể cả type nằm trong package triển khai nội bộ. `verify()` phù hợp khi muốn Spring Modulith thực thi các quy tắc phụ thuộc và đóng gói đã cấu hình.
+`withinRootPackages` is appropriate when you need to distinguish types declared directly in the default API package from types in sub-packages. `getModuleByType` is appropriate when you need to look up the module owning a type, including types in internal implementation packages. `verify()` is appropriate when you want Spring Modulith to enforce configured dependency and encapsulation rules.
 
-Đừng dùng `withinRootPackages` như một bộ lọc để chọn module khi khởi tạo `ApplicationModules`. Phương thức này không thay đổi chiến lược phát hiện module và không giới hạn việc quét package; nó chỉ trả lời câu hỏi về vị trí của một type trong mô hình đã được tạo. Việc chọn package gốc ứng dụng, bổ sung package phát hiện hoặc thay đổi detection strategy là một phần cấu hình khác.
+Do not use `withinRootPackages` as a filter to select modules when initializing `ApplicationModules`. This method does not change the module detection strategy and does not restrict package scanning; it only answers a question about a type's location within an already created model. Selecting the application base package, adding detection packages, or changing the detection strategy belongs to other configuration APIs.
 
-## 8. Các nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Root package của module là package chứa `@SpringBootApplication`. | Package chứa lớp ứng dụng là application root; mỗi module có root/base package riêng, thường là package con trực tiếp của application root. |
-| `withinRootPackages` nhận tên package. | Tham số là tên type (`className`); nên truyền `SomeType.class.getName()`. |
-| Kết quả `false` nghĩa type không thuộc module nào. | Type trong package con có thể vẫn thuộc module; dùng `getModuleByType` để tra cứu module sở hữu. |
-| Kết quả `false` nghĩa type không phải API. | Named Interface có thể công bố type trong package con, dù `withinRootPackages` trả về `false`. |
-| Kết quả `true` bảo đảm type là `public`. | Phương thức kiểm tra vị trí package, không kiểm tra Java visibility. |
-| `withinRootPackages` thay đổi phạm vi phát hiện module. | Đây là truy vấn boolean trên mô hình đã tạo; cấu hình phát hiện module nằm ở API và cấu hình khác. |
+| A module's root package is the package containing `@SpringBootApplication`. | The package containing the application class is the application root; each module has its own root/base package, usually a direct sub-package of the application root. |
+| `withinRootPackages` accepts a package name. | The parameter is a type name (`className`); pass `SomeType.class.getName()`. |
+| A `false` result means the type does not belong to any module. | A type in a sub-package can still belong to a module; use `getModuleByType` to look up the owning module. |
+| A `false` result means the type is not part of the API. | A Named Interface can expose types in a sub-package even though `withinRootPackages` returns `false`. |
+| A `true` result guarantees the type is `public`. | The method checks package location, not Java visibility. |
+| `withinRootPackages` changes the module detection scope. | It is a boolean query on an already built model; module detection configuration lives in other APIs and settings. |
 
-## 9. Ghi nhớ
+## 9. Takeaways
 
-`ApplicationModules` cho phép nhìn ứng dụng như một mô hình các module thay vì chỉ là một tập hợp package. Trong mô hình đó, root package của mỗi module là package nền, nơi đặt API mặc định; các package con chứa phần triển khai nội bộ hoặc Named Interface được công bố riêng.
+`ApplicationModules` lets you view an application as a model of modules rather than just a collection of packages. In that model, each module's root package is its base package, where the default API lives; sub-packages contain internal implementations or separately exposed Named Interfaces.
 
-`withinRootPackages(String className)` chỉ xác định type có nằm trực tiếp trong một root package hay không. `getModuleByType(…)` trả lời câu hỏi type thuộc module nào, kể cả khi type nằm trong package con. Hai phương thức bổ sung cho nhau và không nên được dùng thay thế nhau.
+`withinRootPackages(String className)` only determines whether a type resides directly in a root package. `getModuleByType(…)` answers which module a type belongs to, even when the type resides in a sub-package. The two methods complement each other and should not be used interchangeably.
 
-Khi đọc một type, hãy tách bạch ba điều: type nằm ở package nào, module nào sở hữu nó và type có được công bố như một API hay không. Phân biệt được ba câu hỏi này giúp thiết kế test kiến trúc chính xác và giữ ranh giới của modular monolith rõ ràng.
+When reading a type, keep three things separate: which package the type resides in, which module owns it, and whether the type is exposed as an API. Distinguishing these three questions helps design accurate architecture tests and keep modular monolith boundaries clear.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith API — `ApplicationModules`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)
 - [Spring Modulith Reference — Fundamentals](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

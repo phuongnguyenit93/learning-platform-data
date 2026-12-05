@@ -1,70 +1,70 @@
-# Kiểm tra phân quyền tại lớp thực thi có thẩm quyền
+# Enforcing Authorization at the Authoritative Execution Layer
 
-Một command có thể ẩn lựa chọn, kiểm tra role hoặc từ chối thao tác ngay trên terminal. Tuy nhiên, command chỉ là một điểm tiếp nhận yêu cầu. Cùng một nghiệp vụ có thể được gọi từ command khác, REST API, tác vụ nền hoặc một bean Spring khác. Nếu chỉ kiểm tra quyền trong command, các đường gọi còn lại có thể bỏ qua quy tắc đó.
+A command can hide options, check roles, or reject an operation right at the terminal. However, a command is only one entry point for receiving requests. The same business operation may be invoked from another command, a REST API, a background task, or another Spring bean. If permissions are checked only in the command, the remaining call paths can bypass that rule.
 
-Với Spring Shell, lớp thực thi có thẩm quyền nên là service hoặc application service thực hiện thao tác được bảo vệ. Spring Security Method Security cho phép đặt quy tắc ngay trên method của Spring bean bằng `@PreAuthorize`. Mỗi lần có thành phần gọi method qua Spring proxy, quy tắc được kiểm tra trước khi phần nghiệp vụ chạy.
+With Spring Shell, the authoritative execution layer should be the service or application service that performs the protected operation. Spring Security Method Security lets you place rules directly on Spring bean methods using `@PreAuthorize`. Every time any component calls the method through the Spring proxy, the rule is evaluated before the business logic runs.
 
-Bài học thuộc chương **Bảo mật và an toàn**. Nội dung giải thích cách đặt authorization ở service layer, phân biệt authentication với authorization, kiểm tra quyền theo authority và tài nguyên, bảo đảm method security thực sự được kích hoạt, cùng cách kiểm thử cả đường gọi qua command và gọi service trực tiếp.
+This lesson belongs to the **Security and Safety** chapter. It explains how to place authorization in the service layer, distinguish authentication from authorization, verify permissions by authority and resource, ensure method security is genuinely active, and test both command-based calls and direct service calls.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao kiểm tra quyền ở command chưa đủ.
-- Đặt quy tắc authorization trên service method bằng `@PreAuthorize`.
-- Bật Spring Security Method Security bằng `@EnableMethodSecurity`.
-- Phân biệt role, authority và quyền trên từng tài nguyên.
-- Dùng principal hiện tại thay vì tin username/role do người gọi truyền vào.
-- Nhận biết các giới hạn của Spring AOP proxy và self-invocation.
-- Xử lý `AccessDeniedException` trong ứng dụng CLI không có HTTP request.
-- Kiểm thử người được phép, người bị từ chối và quyền sở hữu tài nguyên.
+- Explain why checking permissions in the command alone is insufficient.
+- Define authorization rules on service methods using `@PreAuthorize`.
+- Enable Spring Security Method Security with `@EnableMethodSecurity`.
+- Distinguish roles, authorities, and per-resource permissions.
+- Use the current principal instead of trusting a caller-supplied username or role.
+- Recognize the limitations of Spring AOP proxies and self-invocation.
+- Handle `AccessDeniedException` in a CLI application without an HTTP request.
+- Test authorized callers, denied callers, and resource ownership.
 
-## Command là điểm vào, service là nơi quyết định quyền
+## A command is an entry point; the service is where authorization decisions belong
 
-Một ứng dụng CLI có thể có nhiều command và nhiều cách gọi tới cùng nghiệp vụ. Ví dụ, thao tác triển khai có thể được gọi từ:
+A CLI application can have multiple commands and multiple ways to invoke the same business operation. For example, a deployment operation might be triggered from:
 
-- Command `deploy start` trong Spring Shell.
-- Một command tự động chạy trong script.
-- REST API hoặc một adapter tích hợp khác.
-- Một tác vụ nội bộ do Spring scheduler gọi.
+- The `deploy start` command in Spring Shell.
+- An automated command running in a script.
+- A REST API or another integration adapter.
+- An internal task invoked by the Spring scheduler.
 
-Nếu quy tắc quyền chỉ nằm trong command, một caller khác có thể gọi service trực tiếp mà không chạy qua đoạn kiểm tra đó. Hãy đặt quy tắc tại method thực hiện thao tác có tác động, ví dụ `DeploymentService.deploy(...)`.
+If the permission rule lives only in the command, another caller can invoke the service directly without going through that check. Place the rule on the method that executes the impactful operation, such as `DeploymentService.deploy(...)`.
 
 ```mermaid
 flowchart TD
     A[Spring Shell command] --> D[DeploymentService proxy]
     B[REST controller] --> D
     C[Background job] --> D
-    D --> E{Method Security kiểm tra quyền}
-    E -->|Cho phép| F[Thực thi nghiệp vụ]
-    E -->|Từ chối| G[AccessDeniedException]
-    F --> H[Repository / API / tài nguyên]
+    D --> E{Method Security checks permission}
+    E -->|Allowed| F[Execute business logic]
+    E -->|Denied| G[AccessDeniedException]
+    F --> H[Repository / API / resource]
 ```
 
-Command vẫn có thể kiểm tra đầu vào hoặc ẩn thao tác mà người dùng không được dùng để cải thiện trải nghiệm. Kiểm tra ở command không thay thế kiểm tra tại service. Mọi đường gọi tới thao tác được bảo vệ phải đi qua bean có áp dụng authorization.
+A command can still validate input or hide operations the user cannot run to improve the user experience. Checks in the command do not replace checks in the service. Every call path to a protected operation must pass through a bean that enforces authorization.
 
-## Phân biệt authentication và authorization
+## Distinguishing authentication and authorization
 
-Hai khái niệm này giải quyết hai câu hỏi khác nhau:
+These two concepts answer two different questions:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| Authentication | Người đang thực hiện thao tác là ai? | Người dùng `alice` đã xác thực bằng cơ chế đăng nhập của ứng dụng. |
-| Authorization | Người đó được phép thực hiện thao tác nào trên tài nguyên nào? | `alice` có quyền `deployment:execute` và là thành viên dự án `project-42`. |
+| Authentication | Who is performing the operation? | User `alice` has authenticated via the application's login mechanism. |
+| Authorization | Which operations on which resources is that person allowed to perform? | `alice` holds the `deployment:execute` authority and is a member of `project-42`. |
 
-Spring Security lưu danh tính đã xác thực trong `SecurityContext`, được truy cập qua `SecurityContextHolder`. Đối tượng `Authentication` chứa principal và các `GrantedAuthority` được cấp cho principal đó.
+Spring Security stores the authenticated identity in `SecurityContext`, accessed via `SecurityContextHolder`. The `Authentication` object contains the principal and the `GrantedAuthority` instances granted to that principal.
 
-`GrantedAuthority` có thể biểu diễn role hoặc permission. Ví dụ:
+A `GrantedAuthority` can represent a role or a permission. For example:
 
-- `ROLE_ADMIN`: role quản trị.
-- `deployment:execute`: quyền thực hiện triển khai.
-- `project:read`: quyền đọc thông tin dự án.
+- `ROLE_ADMIN`: an administrative role.
+- `deployment:execute`: permission to execute deployments.
+- `project:read`: permission to read project information.
 
-Theo quy ước mặc định, `hasRole('ADMIN')` tìm authority `ROLE_ADMIN`. `hasAuthority('deployment:execute')` kiểm tra chính xác authority được chỉ định và không tự thêm tiền tố `ROLE_`.
+By default convention, `hasRole('ADMIN')` looks for the authority `ROLE_ADMIN`. `hasAuthority('deployment:execute')` checks the exact specified authority without automatically prepending `ROLE_`.
 
-Không lấy danh tính hoặc quyền từ option do người gọi tự khai báo, chẳng hạn `--username admin` hoặc `--role ADMIN`, rồi xem đó là bằng chứng xác thực. Các giá trị đó chỉ là input. Quyền phải đến từ `Authentication` được tạo sau một cơ chế xác thực đáng tin cậy.
+Never read identity or permissions from caller-supplied options such as `--username admin` or `--role ADMIN` and treat them as authentication proof. Those values are merely input. Permissions must come from an `Authentication` created after a trusted authentication mechanism.
 
-## Bật Spring Security Method Security
+## Enabling Spring Security Method Security
 
-Thêm Spring Security vào ứng dụng, ví dụ dùng Spring Boot starter:
+Add Spring Security to the application, for example using the Spring Boot starter:
 
 ```xml
 <dependency>
@@ -73,7 +73,7 @@ Thêm Spring Security vào ứng dụng, ví dụ dùng Spring Boot starter:
 </dependency>
 ```
 
-Sau đó bật method security trên một lớp cấu hình:
+Then enable method security on a configuration class:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -85,15 +85,15 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-`@EnableMethodSecurity` đăng ký các interceptor cho `@PreAuthorize`, `@PostAuthorize`, `@PreFilter` và `@PostFilter` theo mặc định. Chỉ thêm `spring-boot-starter-security` chưa đủ để bật authorization ở cấp method; ứng dụng phải bật method security rõ ràng.
+`@EnableMethodSecurity` registers interceptors for `@PreAuthorize`, `@PostAuthorize`, `@PreFilter`, and `@PostFilter` by default. Adding `spring-boot-starter-security` alone is not enough to enable method-level authorization; the application must explicitly enable method security.
 
-Method Security không tự động bảo vệ mọi method trong ứng dụng. Các method không có annotation bảo vệ vẫn có thể được gọi bình thường. Hãy rà soát các thao tác nhạy cảm và đặt quy tắc trên từng method hoặc nhóm method phù hợp; không xem việc bật `@EnableMethodSecurity` là chính sách deny-all.
+Method Security does not automatically protect every method in the application. Methods without security annotations can still be called normally. Review sensitive operations and place rules on each appropriate method or method group; do not treat enabling `@EnableMethodSecurity` as a deny-all policy.
 
-Với ứng dụng cũ sử dụng `@EnableGlobalMethodSecurity`, nên chuyển sang `@EnableMethodSecurity`. Annotation mới dùng `AuthorizationManager` và bật các annotation pre/post authorization mặc định.
+For older applications using `@EnableGlobalMethodSecurity`, migrate to `@EnableMethodSecurity`. The newer annotation uses `AuthorizationManager` and enables pre/post authorization annotations by default.
 
-## Bảo vệ service method bằng authority
+## Protecting service methods by authority
 
-Ví dụ, service chỉ cho phép principal có quyền `deployment:execute` bắt đầu triển khai:
+For example, a service only allows principals with the `deployment:execute` authority to start a deployment:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -104,14 +104,14 @@ public class DeploymentService {
 
     @PreAuthorize("hasAuthority('deployment:execute')")
     public void deploy(String projectId, String environment) {
-        // Kiểm tra trạng thái dự án và thực hiện triển khai.
+        // Check project state and perform deployment.
     }
 }
 ```
 
-Spring Security kiểm tra authority trước khi gọi phần thân method. Nếu người dùng không có quyền, method không được thực thi và Spring Security ném `AccessDeniedException`.
+Spring Security evaluates the authority before invoking the method body. If the user lacks permission, the method is not executed and Spring Security throws `AccessDeniedException`.
 
-Command Spring Shell 4.x chỉ cần gọi service đã được inject:
+A Spring Shell 4.x command simply calls the injected service:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -127,24 +127,24 @@ public class DeploymentCommands {
         this.deploymentService = deploymentService;
     }
 
-    @Command(name = "deploy start", description = "Bắt đầu triển khai")
+    @Command(name = "deploy start", description = "Start a deployment")
     public String deploy(
             @Option(longName = "project-id") String projectId,
             @Option(longName = "environment") String environment) {
 
         deploymentService.deploy(projectId, environment);
-        return "Đã gửi yêu cầu triển khai";
+        return "Deployment request submitted";
     }
 }
 ```
 
-Command không tự quyết định người gọi có quyền hay không. Khi gọi `deploymentService.deploy(...)`, lời gọi đi qua Spring proxy và quy tắc `@PreAuthorize` trên service được kiểm tra. Nếu một REST controller hoặc job khác gọi cùng service bean, quy tắc vẫn được áp dụng.
+The command does not decide on its own whether the caller is authorized. When `deploymentService.deploy(...)` is called, the call passes through the Spring proxy and the `@PreAuthorize` rule on the service is enforced. If a REST controller or another job calls the same service bean, the same rule still applies.
 
-## Kiểm tra quyền trên từng tài nguyên
+## Enforcing permissions per resource
 
-Một authority chung như `deployment:execute` có thể chưa đủ. Người dùng có thể được triển khai một số dự án nhưng không được triển khai dự án của nhóm khác. Khi đó, quyết định cần kết hợp quyền tổng quát với quan hệ giữa principal và tài nguyên.
+A general authority like `deployment:execute` may not be enough. A user might be allowed to deploy certain projects but not another team's projects. In that case, the decision must combine general permissions with the relationship between the principal and the resource.
 
-Spring Security cho phép gọi bean kiểm tra quyền từ biểu thức SpEL của `@PreAuthorize`. Ví dụ:
+Spring Security allows calling a permission-checking bean from a `@PreAuthorize` SpEL expression. For example:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -168,7 +168,7 @@ public class DeploymentAuthorization {
 }
 ```
 
-Service sử dụng cả authority và kiểm tra membership:
+The service uses both the authority and the membership check:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -181,32 +181,32 @@ public class DeploymentService {
     @PreAuthorize("hasAuthority('deployment:execute') "
         + "and @deploymentAuthorization.canDeploy(authentication, #projectId)")
     public void deploy(@P("projectId") String projectId, String environment) {
-        // Thực hiện triển khai sau khi cả hai điều kiện được đáp ứng.
+        // Execute deployment after both conditions are satisfied.
     }
 }
 ```
 
-Trong ví dụ, cả hai điều kiện phải đúng:
+In this example, both conditions must hold:
 
-1. Principal có authority `deployment:execute`.
-2. Principal hiện tại có permission `DEPLOY` trên đúng `projectId`.
+1. The principal has the `deployment:execute` authority.
+2. The current principal has the `DEPLOY` permission on the exact `projectId`.
 
-`@P("projectId")` đặt tên rõ ràng cho tham số dùng trong biểu thức `#projectId`. Một cách khác là biên dịch ứng dụng với metadata tên tham số bằng tùy chọn `-parameters` và dùng tên tham số được phát hiện.
+`@P("projectId")` explicitly names the parameter used in the `#projectId` expression. Another option is compiling the application with parameter name metadata using the `-parameters` compiler flag and relying on discovered parameter names.
 
-`ProjectMembershipRepository` là interface truy cập dữ liệu do ứng dụng định nghĩa. Nó cần truy vấn quan hệ từ nguồn dữ liệu có thẩm quyền, chẳng hạn bảng thành viên dự án hoặc policy store. Không nhận `ownerId`, `tenantId` hay `isAdmin` từ command rồi tự tin vào các giá trị đó; hãy lấy principal từ `Authentication` và kiểm tra quan hệ tài nguyên ở phía server.
+`ProjectMembershipRepository` is an application-defined data access interface. It must query the relationship from an authoritative data source, such as a project membership table or policy store. Do not accept `ownerId`, `tenantId`, or `isAdmin` from the command and trust those values; retrieve the principal from `Authentication` and verify resource relationships on the server side.
 
-Với dữ liệu đa tenant, kiểm tra tenant/resource nên được thực hiện cùng thao tác đọc hoặc ghi trong service. Tránh tải tài nguyên bằng ID do người dùng cung cấp rồi thực hiện side effect trước khi kiểm tra người dùng có quyền trên tài nguyên đó.
+For multi-tenant data, tenant/resource checks should be performed together with the read or write operation inside the service. Avoid loading a resource by a user-supplied ID and executing side effects before checking whether the user has permission on that resource.
 
-## @PreAuthorize và @PostAuthorize
+## @PreAuthorize and @PostAuthorize
 
-Hai annotation có thời điểm kiểm tra khác nhau:
+These two annotations differ in when they evaluate:
 
-| Annotation | Thời điểm | Phù hợp với |
+| Annotation | Timing | Best suited for |
 | --- | --- | --- |
-| `@PreAuthorize` | Trước khi method chạy | Chặn thao tác ghi, triển khai, xóa hoặc đọc tài nguyên cần quyền. |
-| `@PostAuthorize` | Sau khi method trả về | Kiểm tra kết quả trả về, ví dụ chủ sở hữu của object. |
+| `@PreAuthorize` | Before the method runs | Blocking writes, deployments, deletions, or reading restricted resources. |
+| `@PostAuthorize` | After the method returns | Inspecting the returned result, such as an object's owner. |
 
-Ví dụ `@PostAuthorize`:
+Example of `@PostAuthorize`:
 
 ```java
 @PostAuthorize("returnObject.ownerUsername == authentication.name")
@@ -215,22 +215,22 @@ public ProjectDetails getProjectDetails(String projectId) {
 }
 ```
 
-Nếu kết quả không thuộc người dùng hiện tại, Spring Security từ chối trả kết quả cho caller. Tuy nhiên, method đã chạy và có thể đã tạo side effect. Vì vậy, không dùng `@PostAuthorize` làm lớp bảo vệ duy nhất cho thao tác ghi hoặc triển khai. Với những thao tác đó, kiểm tra quyền trước bằng `@PreAuthorize` và kiểm tra domain trong service.
+If the result does not belong to the current user, Spring Security refuses to return the result to the caller. However, the method has already run and may have produced side effects. Therefore, do not use `@PostAuthorize` as the sole protection for write or deployment operations. For those operations, check permissions beforehand with `@PreAuthorize` and enforce domain checks in the service.
 
-## Lớp command không tự tạo danh tính
+## The command layer does not establish identity on its own
 
-Spring Shell là giao diện dòng lệnh. Việc một command được đăng ký hoặc người dùng nhìn thấy command trong `help` không có nghĩa người đó đã được xác thực.
+Spring Shell is a command-line interface. Having a command registered or visible to a user in `help` does not mean that user is authenticated.
 
-Trong ứng dụng Spring Shell chạy độc lập, cần xác định rõ cách tạo `Authentication`, ví dụ:
+In a standalone Spring Shell application, you must explicitly define how `Authentication` is created, for example:
 
-- Một command đăng nhập sử dụng `AuthenticationManager` và `AuthenticationProvider` đã cấu hình.
-- Token do hệ thống đăng nhập hoặc secret store cung cấp.
-- Danh tính service account được xác thực khi chạy tác vụ tự động.
-- Một cơ chế xác thực bên ngoài được ứng dụng tích hợp.
+- A login command using a configured `AuthenticationManager` and `AuthenticationProvider`.
+- A token provided by an identity system or secret store.
+- An authenticated service account identity when running automated tasks.
+- An external authentication mechanism integrated into the application.
 
-Sau khi xác thực thành công, ứng dụng đặt `Authentication` vào `SecurityContextHolder` cho phạm vi thực thi phù hợp. Spring Security sử dụng context này để đánh giá `@PreAuthorize`.
+After successful authentication, the application places the `Authentication` into `SecurityContextHolder` for the appropriate execution scope. Spring Security uses this context to evaluate `@PreAuthorize`.
 
-Ví dụ khái quát về việc thiết lập context sau khi đã xác thực:
+General example of establishing the context after authentication:
 
 ```java
 import org.springframework.security.authentication.AuthenticationManager;
@@ -254,24 +254,24 @@ finally {
 }
 ```
 
-Đoạn code minh họa một lần chạy non-interactive: chỉ gọi service sau khi `AuthenticationManager` xác thực credential bằng provider thật, rồi xóa context trong `finally`. Không tự tạo `TestingAuthenticationToken` hoặc `UsernamePasswordAuthenticationToken` với authority tùy ý trong luồng production để giả lập người dùng đã đăng nhập.
+This snippet illustrates a non-interactive run: it only calls the service after `AuthenticationManager` verifies credentials through a real provider, then clears the context in `finally`. Never manually construct a `TestingAuthenticationToken` or a `UsernamePasswordAuthenticationToken` with arbitrary authorities in production flows to simulate a logged-in user.
 
-Với CLI tương tác, không truyền password hoặc token bí mật qua argument dễ xuất hiện trong shell history hoặc danh sách process. Dùng prompt bảo mật hoặc nguồn credential phù hợp. Với command one-shot, xác thực trước khi gọi service và dọn `SecurityContext` sau khi xử lý. Với REPL có đăng nhập theo phiên, cần định nghĩa rõ thời điểm login, logout, hết hạn và xóa context.
+For interactive CLIs, never pass passwords or secret tokens via command arguments that easily appear in shell history or process lists. Use a secure prompt or an appropriate credential source. For one-shot commands, authenticate before calling the service and clean up `SecurityContext` afterward. For a REPL with session-based login, clearly define login, logout, expiration, and context cleanup boundaries.
 
-Mặc định `SecurityContextHolder` dùng `ThreadLocal`. Context có sẵn trên cùng thread, nhưng không tự động được truyền sang mọi thread nền. Nếu service gửi công việc qua executor hoặc scheduler, cần dùng cơ chế truyền `SecurityContext` phù hợp như `DelegatingSecurityContextExecutor` hoặc thiết kế tác vụ nhận danh tính một cách tường minh. Không chia sẻ context giữa các phiên người dùng.
+By default, `SecurityContextHolder` uses `ThreadLocal`. The context is available on the same thread, but does not automatically propagate to every background thread. If a service submits work to an executor or scheduler, use an appropriate `SecurityContext` propagation mechanism such as `DelegatingSecurityContextExecutor`, or design tasks to receive identity explicitly. Never share contexts across user sessions.
 
-## Spring AOP proxy phải được đi qua
+## The Spring AOP proxy must be traversed
 
-Method Security hoạt động dựa trên Spring AOP. Spring tạo proxy cho bean và đặt interceptor authorization trên lời gọi method. Vì vậy, cần bảo đảm:
+Method Security relies on Spring AOP. Spring creates a proxy around the bean and attaches the authorization interceptor to method calls. You must therefore ensure:
 
-- Service được tạo và quản lý bởi Spring, ví dụ bằng `@Service`.
-- Caller inject bean từ Spring container, không tự tạo service bằng `new`.
-- Method được bảo vệ được gọi thông qua proxy.
-- Method có visibility và hình dạng tương thích với loại proxy đang dùng.
+- The service is created and managed by Spring, e.g., via `@Service`.
+- Callers inject the bean from the Spring container rather than instantiating it with `new`.
+- Protected methods are invoked through the proxy.
+- Methods have visibility and signatures compatible with the active proxy type.
 
-### Tránh self-invocation
+### Avoid self-invocation
 
-Ví dụ sau có thể bỏ qua interceptor của method security:
+The following example can bypass the method security interceptor:
 
 ```java
 @Service
@@ -283,12 +283,12 @@ public class DeploymentService {
 
     @PreAuthorize("hasAuthority('deployment:execute')")
     public void deploy(String projectId) {
-        // Thao tác triển khai.
+        // Deployment operation.
     }
 }
 ```
 
-`this.deploy(...)` là lời gọi nội bộ trên target object, không đi qua proxy. Vì thế, advice của `@PreAuthorize` có thể không chạy. Cách thiết kế rõ ràng hơn là tách method được bảo vệ sang một service bean khác rồi inject bean đó:
+`this.deploy(...)` is an internal call on the target object and does not pass through the proxy. As a result, the `@PreAuthorize` advice may not run. A cleaner design is to move the protected method into a separate service bean and inject that bean:
 
 ```java
 @Service
@@ -296,7 +296,7 @@ public class DeploymentExecutionService {
 
     @PreAuthorize("hasAuthority('deployment:execute')")
     public void deploy(String projectId) {
-        // Thao tác triển khai.
+        // Deployment operation.
     }
 }
 
@@ -315,28 +315,28 @@ public class DeploymentWorkflowService {
 }
 ```
 
-Lời gọi giữa hai bean đi qua proxy của `DeploymentExecutionService`, do đó method security được áp dụng. Tránh tự gọi proxy qua `AopContext.currentProxy()` trừ khi thật sự cần thiết; cách đó làm class phụ thuộc trực tiếp vào Spring AOP.
+Calls between the two beans pass through the proxy of `DeploymentExecutionService`, so method security is enforced. Avoid calling the proxy via `AopContext.currentProxy()` unless strictly necessary, as it couples the class directly to Spring AOP.
 
-Với class-based CGLIB proxy, class `final` không thể được kế thừa để tạo proxy; method `final` hoặc `private` không thể được override để gắn advice. Dùng method public có thể được proxy và gọi thông qua bean Spring. Nếu dùng JDK dynamic proxy, caller nên phụ thuộc vào interface được proxy.
+With class-based CGLIB proxies, `final` classes cannot be subclassed to create a proxy; `final` or `private` methods cannot be overridden to attach advice. Use public, proxiable methods and invoke them through the Spring bean. When using JDK dynamic proxies, callers should depend on the proxied interface.
 
-## Xử lý quyền bị từ chối trong CLI
+## Handling authorization denial in a CLI
 
-Khi method security từ chối, Spring ném `AccessDeniedException`. Trong HTTP request, Spring Security có filter xử lý exception và chuyển thành phản hồi 403. Nhưng command Spring Shell không chạy trong HTTP request, nên không có `ExceptionTranslationFilter` tự chuyển exception thành trang hoặc status HTTP.
+When method security denies a call, Spring throws `AccessDeniedException`. In an HTTP request, Spring Security filters catch the exception and translate it into a 403 response. However, Spring Shell commands do not execute inside an HTTP request, so there is no `ExceptionTranslationFilter` automatically converting the exception into an HTTP page or status.
 
-Ứng dụng CLI cần xử lý lỗi ở ranh giới command hoặc exception handler của shell để:
+A CLI application must handle the error at the command boundary or shell exception handler to:
 
-- Hiển thị thông báo ngắn, không tiết lộ chi tiết policy hoặc dữ liệu nội bộ.
-- Không thực hiện phần nghiệp vụ tiếp theo sau khi bị từ chối.
-- Trả trạng thái thất bại phù hợp cho script/CI nếu command chạy non-interactive.
-- Ghi log đủ thông tin kiểm toán, nhưng không ghi password, token hoặc secret.
+- Display a concise message without leaking policy details or internal data.
+- Prevent any subsequent business logic from running after denial.
+- Return an appropriate failure status for scripts/CI when running non-interactively.
+- Log enough audit information without logging passwords, tokens, or secrets.
 
-Không bắt `AccessDeniedException` rồi in “thành công” hoặc tiếp tục tác vụ. Nếu cần thông báo chung, có thể trả câu “Bạn không có quyền thực hiện thao tác này” ở lớp command, đồng thời giữ kết quả thực thi ở trạng thái thất bại.
+Never catch `AccessDeniedException` and then print “success” or continue the task. If a generic message is needed, you can return a message such as “You do not have permission to perform this operation” at the command layer while keeping the execution result in a failure state.
 
-## Kiểm thử phân quyền tại service layer
+## Testing authorization at the service layer
 
-Kiểm thử cần gọi service bean lấy từ Spring context để đi qua proxy. Nếu test tự tạo service bằng `new DeploymentService(...)`, interceptor method security sẽ không được áp dụng.
+Tests must invoke the service bean obtained from the Spring context so calls pass through the proxy. If a test manually instantiates `new DeploymentService(...)`, the method security interceptor will not apply.
 
-Thêm Spring Security Test vào test scope:
+Add Spring Security Test to test scope:
 
 ```xml
 <dependency>
@@ -346,7 +346,7 @@ Thêm Spring Security Test vào test scope:
 </dependency>
 ```
 
-Ví dụ kiểm thử authority:
+Example authority test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -380,61 +380,61 @@ class DeploymentAuthorizationTests {
 }
 ```
 
-Trong test thực tế, repository và các service phụ thuộc cần được cấu hình hoặc mock để test chỉ tập trung vào authorization. Nếu method có kiểm tra membership theo dự án, bổ sung test cho thành viên được phép, người dùng không thuộc dự án và project ID không tồn tại.
+In real tests, repositories and collaborating services should be configured or mocked so tests focus solely on authorization. If the method checks project membership, add tests for an authorized member, a non-member user, and a non-existent project ID.
 
-`@WithMockUser(authorities = ...)` tạo `Authentication` giả trong `SecurityContext` cho test. Thuộc tính `roles = "ADMIN"` sẽ tạo authority `ROLE_ADMIN`; thuộc tính `authorities` dùng đúng chuỗi đã truyền. Đây là test support, không phải cách tạo danh tính production.
+`@WithMockUser(authorities = ...)` creates a mock `Authentication` in `SecurityContext` for testing. `roles = "ADMIN"` creates the `ROLE_ADMIN` authority, whereas `authorities` uses the exact strings provided. This is test support, not a way to create production identities.
 
-Các trường hợp nên kiểm thử:
+Cases you should test:
 
-1. Không có authentication: thao tác bị từ chối.
-2. Đã xác thực nhưng thiếu authority: thao tác bị từ chối.
-3. Có authority nhưng không có quyền trên project/tenant cụ thể: thao tác bị từ chối.
-4. Có cả authority và quyền tài nguyên: thao tác được phép.
-5. Gọi service trực tiếp qua bean Spring: quy tắc vẫn được áp dụng.
-6. Gọi command Spring Shell: command không thể bỏ qua quy tắc service.
-7. Gọi từ bean khác hoặc job: quy tắc vẫn được áp dụng qua cùng service proxy.
-8. Xác nhận khi bị từ chối, repository không ghi dữ liệu và service không tạo side effect.
+1. Unauthenticated caller: operation is denied.
+2. Authenticated caller missing the required authority: operation is denied.
+3. Caller has the authority but lacks permission on the specific project/tenant: operation is denied.
+4. Caller has both the authority and resource permission: operation is allowed.
+5. Direct call to the Spring service bean: rule still applies.
+6. Call via the Spring Shell command: the command cannot bypass the service rule.
+7. Call from another bean or job: rule still applies through the same service proxy.
+8. Verify that when denied, the repository writes no data and the service produces no side effects.
 
-## Lỗi thường gặp
+## Common mistakes
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `@PreAuthorize` không có tác dụng | Chưa bật `@EnableMethodSecurity`. | Thêm cấu hình method security và kiểm tra application context. |
-| Chỉ command kiểm tra quyền, service gọi trực tiếp vẫn chạy | Quy tắc nằm ở entry point thay vì service method. | Đưa authorization vào service/application service có thẩm quyền. |
-| Người dùng truyền `--role ADMIN` và được phép | Ứng dụng tin input của caller thay vì `Authentication`. | Lấy principal và authority từ `SecurityContext`. |
-| `hasRole('ADMIN')` không khớp authority | Authority thực tế không có tiền tố `ROLE_` hoặc role được đặt sai. | Dùng `hasAuthority(...)` cho permission chính xác hoặc cấp `ROLE_ADMIN`. |
-| Method security hoạt động ở controller nhưng không ở CLI | CLI không có HTTP filter hoặc không có authentication context. | Xác thực người dùng cho phiên CLI và bật method security tại service. |
-| `AccessDeniedException` xuất hiện thay vì HTTP 403 | Method được gọi ngoài HTTP request. | Xử lý exception tại command/CLI boundary và giữ trạng thái thất bại. |
-| Annotation có nhưng không bị chặn khi gọi từ cùng class | Self-invocation qua `this` bỏ qua proxy. | Tách secured method sang bean khác và gọi qua dependency injection. |
-| Test không phát hiện quyền bị từ chối | Test tự tạo service bằng `new` hoặc không bật method security. | Dùng Spring context và inject bean proxy; thêm `@WithMockUser`. |
-| Người dùng có role nhưng truy cập được dự án không thuộc tenant | Chỉ kiểm tra role tổng quát, không kiểm tra quyền tài nguyên. | Kết hợp authority với ownership/membership/tenant check. |
-| Tác vụ nền không thấy principal | `SecurityContextHolder` mặc định dùng ThreadLocal và context không tự truyền sang thread khác. | Dùng cơ chế truyền context cho executor hoặc truyền danh tính rõ ràng. |
-| Method được bảo vệ không bị proxy | Bean tự tạo, method private/final hoặc class final khi dùng CGLIB. | Gọi bean Spring qua proxy và dùng method có thể được advise. |
+| `@PreAuthorize` has no effect | `@EnableMethodSecurity` is not enabled. | Add the method security configuration and inspect the application context. |
+| Only the command checks permissions; direct service calls still run | Rule was placed at the entry point instead of the service method. | Move authorization to the authoritative service/application service. |
+| User passes `--role ADMIN` and gains access | Application trusted caller input instead of `Authentication`. | Read principal and authorities from `SecurityContext`. |
+| `hasRole('ADMIN')` does not match authority | Actual authority lacks `ROLE_` prefix or role name is mismatched. | Use `hasAuthority(...)` for exact permissions or grant `ROLE_ADMIN`. |
+| Method security works in controllers but not in the CLI | CLI has no HTTP filter or no authentication context. | Authenticate the user for the CLI session and enable method security on services. |
+| `AccessDeniedException` appears instead of HTTP 403 | Method was called outside an HTTP request. | Handle the exception at the command/CLI boundary and preserve failure status. |
+| Annotation is present but not enforced when called within the same class | Self-invocation via `this` bypasses the proxy. | Move the secured method to another bean and call it via dependency injection. |
+| Tests do not detect permission denial | Test instantiated the service with `new` or did not enable method security. | Use Spring context, inject the proxied bean, and add `@WithMockUser`. |
+| User with a role can access another tenant's project | Checked only a general role without resource checks. | Combine authorities with ownership/membership/tenant checks. |
+| Background tasks do not see the principal | `SecurityContextHolder` defaults to `ThreadLocal`, which does not auto-propagate across threads. | Use context propagation for executors or pass identity explicitly. |
+| Protected method is not proxied | Manually constructed bean, private/final method, or final class under CGLIB. | Invoke Spring beans through proxies and use adviseable methods. |
 
-## Checklist trước khi phát hành command có tác động
+## Pre-release checklist for impactful commands
 
-- [ ] Đã xác định service method thực hiện thao tác có tác động.
-- [ ] Method security được bật bằng `@EnableMethodSecurity`.
-- [ ] Quy tắc quyền nằm tại service/application layer.
-- [ ] Principal và authority lấy từ `Authentication`, không lấy từ option tự khai báo.
-- [ ] Đã phân biệt role với permission authority.
-- [ ] Đã kiểm tra quyền trên tài nguyên và tenant cụ thể.
-- [ ] Secured method được gọi qua Spring proxy, không bị self-invocation bỏ qua.
-- [ ] CLI có cơ chế authentication rõ ràng và quản lý vòng đời SecurityContext.
-- [ ] Tác vụ async có cơ chế truyền SecurityContext phù hợp.
-- [ ] `AccessDeniedException` được xử lý an toàn ngoài HTTP request.
-- [ ] Test có trường hợp được phép, thiếu quyền, sai chủ sở hữu và gọi service trực tiếp.
-- [ ] Khi bị từ chối, không có side effect và script nhận trạng thái thất bại.
+- [ ] Identify the service method that executes the impactful operation.
+- [ ] Enable method security with `@EnableMethodSecurity`.
+- [ ] Place permission rules at the service/application layer.
+- [ ] Read principal and authorities from `Authentication`, never from self-declared options.
+- [ ] Distinguish roles from permission authorities.
+- [ ] Verify permissions per specific resource and tenant.
+- [ ] Invoke secured methods through Spring proxies, without self-invocation bypasses.
+- [ ] Give the CLI a clear authentication mechanism and manage the SecurityContext lifecycle.
+- [ ] Provide appropriate SecurityContext propagation for async tasks.
+- [ ] Handle `AccessDeniedException` safely outside HTTP requests.
+- [ ] Include tests for allowed, missing-permission, wrong-owner, and direct service call cases.
+- [ ] Ensure denials produce no side effects and scripts receive a failure status.
 
-## Ghi nhớ
+## Key takeaways
 
-Command là điểm tiếp nhận input; service method mới là nơi thực thi nghiệp vụ được bảo vệ. Bật `@EnableMethodSecurity` rồi đặt `@PreAuthorize` trên method của Spring bean. Dùng `hasAuthority` cho permission cụ thể và kiểm tra thêm membership/ownership khi tài nguyên thuộc từng người dùng hoặc tenant. Authorization dựa trên `Authentication` trong `SecurityContext`, không dựa trên role hoặc username do caller tự truyền. Vì Method Security dùng Spring AOP proxy, hãy gọi bean qua proxy, tránh self-invocation và kiểm thử bằng service bean trong application context. Với CLI không có HTTP request, ứng dụng phải tự quản lý authentication context và xử lý `AccessDeniedException` ở command boundary.
+Commands are input entry points; service methods are where protected business logic executes. Enable `@EnableMethodSecurity` and place `@PreAuthorize` on Spring bean methods. Use `hasAuthority` for specific permissions and add membership/ownership checks when resources belong to individual users or tenants. Authorization relies on `Authentication` in `SecurityContext`, not on caller-supplied roles or usernames. Because Method Security uses Spring AOP proxies, invoke beans through their proxies, avoid self-invocation, and test with service beans from the application context. For CLIs without HTTP requests, the application must manage its own authentication context and handle `AccessDeniedException` at the command boundary.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Security 7.2 — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, proxy và service-layer authorization.
-- [Spring Security 7.2 — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): `GrantedAuthority`, `AuthorizationManager` và cách đưa ra quyết định truy cập.
-- [Spring Security 7.2 — Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `SecurityContextHolder`, `Authentication`, principal và authorities.
-- [Spring Security 7.1 — Testing Method Security](https://docs.spring.io/spring-security/reference/7.1/servlet/test/method.html): `@WithMockUser` và kiểm thử method authorization.
-- [Spring Framework 7.1 — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): JDK/CGLIB proxy, self-invocation và giới hạn với final/private method.
-- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): command annotation trong `@Component` và programmatic command bean.
+- [Spring Security 7.2 — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html): `@EnableMethodSecurity`, `@PreAuthorize`, `@PostAuthorize`, proxies, and service-layer authorization.
+- [Spring Security 7.2 — Authorization Architecture](https://docs.spring.io/spring-security/reference/servlet/authorization/architecture.html): `GrantedAuthority`, `AuthorizationManager`, and how access decisions are made.
+- [Spring Security 7.2 — Authentication Architecture](https://docs.spring.io/spring-security/reference/servlet/authentication/architecture.html): `SecurityContextHolder`, `Authentication`, principals, and authorities.
+- [Spring Security 7.1 — Testing Method Security](https://docs.spring.io/spring-security/reference/7.1/servlet/test/method.html): `@WithMockUser` and testing method authorization.
+- [Spring Framework 7.1 — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html): JDK/CGLIB proxies, self-invocation, and limitations with final/private methods.
+- [Spring Shell 4.0.4 — Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html): command annotations on `@Component` and programmatic command beans.

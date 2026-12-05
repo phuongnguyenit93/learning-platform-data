@@ -1,28 +1,28 @@
-# Các giai đoạn chuyển đổi, đọc và ghi tài liệu trong Spring Data Couchbase
+# Document Conversion, Reading, and Writing Phases in Spring Data Couchbase
 
-Khi gọi `repository.save(order)` hay `repository.findById(id)`, Spring Data Couchbase không chỉ gửi một object Java thẳng đến Couchbase Server rồi nhận lại chính object đó. Ở giữa là quá trình **xác định keyspace**, **xử lý metadata entity**, **gọi lifecycle hook**, **chuyển đổi kiểu dữ liệu**, **thực hiện thao tác KV hoặc SQL++**, và **khôi phục object Java** từ kết quả.
+When calling `repository.save(order)` or `repository.findById(id)`, Spring Data Couchbase does not simply send a Java object straight to Couchbase Server and receive that same object back. In between is a pipeline of **keyspace resolution**, **entity metadata processing**, **lifecycle hook invocation**, **data type conversion**, **KV or SQL++ operation execution**, and **Java object materialization** from the result.
 
-Hiểu các giai đoạn này giúp giải thích vì sao `@CreatedDate` được cập nhật trước khi lưu, tại sao `@Version` mang giá trị CAS, vì sao một field đánh dấu `@Transient` không xuất hiện trong JSON, và tại sao hook mà bạn mong chờ có thể không chạy khi một job sử dụng Couchbase Java SDK trực tiếp.
+Understanding these phases explains why `@CreatedDate` is updated before saving, why `@Version` holds the CAS value, why a field annotated with `@Transient` does not appear in JSON, and why a hook you expect might not run when a job uses the Couchbase Java SDK directly.
 
-Bài thuộc chương **Vòng đời và auditing** của module `SPRING_DATA_COUCHBASE`. Phạm vi tập trung vào vòng đời document trong tầng truy cập Spring Data: document mapping, repository, `CouchbaseTemplate`, truy vấn SQL++, auditing, CAS, TTL, và biến thể reactive.
+This lesson belongs to the **Lifecycle and Auditing** chapter of the `SPRING_DATA_COUCHBASE` module. Its scope focuses on the document lifecycle in the Spring Data access layer: document mapping, repositories, `CouchbaseTemplate`, SQL++ queries, auditing, CAS, TTL, and reactive variants.
 
-## 1. Phân biệt ba đối tượng trong một vòng đời
+## 1. Distinguishing the three representations in a lifecycle
 
-Một thực thể nghiệp vụ thường đi qua ba cách biểu diễn:
+A business entity typically passes through three representations:
 
-| Biểu diễn | Ví dụ | Nơi tồn tại |
+| Representation | Example | Where it exists |
 | --- | --- | --- |
-| **Entity Java** | `OrderDocument` có `id`, `status`, `createdAt` | Bộ nhớ JVM, được tầng service hoặc repository xử lý |
-| **CouchbaseDocument / biểu diễn mapping** | Cấu trúc field/value được `CouchbaseConverter` tạo hoặc đọc | Bên trong Spring Data Couchbase |
-| **Document trên Couchbase Server** | Key `order::1001` cùng nội dung JSON, CAS và expiry | Một collection thuộc bucket/scope cụ thể |
+| **Java Entity** | `OrderDocument` with `id`, `status`, `createdAt` | JVM memory, handled by the service or repository layer |
+| **CouchbaseDocument / mapping representation** | Field/value structure created or read by `CouchbaseConverter` | Inside Spring Data Couchbase |
+| **Document on Couchbase Server** | Key `order::1001` along with JSON content, CAS, and expiry | A collection belonging to a specific bucket/scope |
 
-Ví dụ entity:
+Entity example:
 
 ```java
 OrderDocument order = new OrderDocument("order::1001", "NEW");
 ```
 
-Sau khi mapping, nội dung có thể tương đương:
+After mapping, the content may look equivalent to:
 
 ```json
 {
@@ -32,66 +32,66 @@ Sau khi mapping, nội dung có thể tương đương:
 }
 ```
 
-JSON này chỉ **minh họa hình dạng**. Tên type key, định dạng thời gian và tập field thực tế phụ thuộc cấu hình converter và các annotation. ID của Couchbase thường là **document key**, không bắt buộc có một field `id` lặp lại trong JSON. CAS và expiry là metadata của document, không nên coi là trường JSON nghiệp vụ mặc định.
+This JSON only **illustrates the shape**. The actual type key name, timestamp format, and field set depend on converter configuration and annotations. Couchbase's ID is usually the **document key**, and does not require a repeated `id` field in the JSON. CAS and expiry are document metadata and should not be treated as business JSON fields by default.
 
-### Chọn keyspace là bước độc lập với chuyển đổi
+### Keyspace selection is independent of conversion
 
-Giả sử document được lưu tại:
+Suppose the document is stored at:
 
 ```text
 shop.commerce.orders
 ```
 
-Spring Data phải biết đúng bucket, scope, collection để gửi request. Sau đó converter mới ánh xạ các property entity thành nội dung document. Cùng entity `OrderDocument` có thể được dùng trên collection khác, nhưng **converter không tự tạo collection hay chuyển dữ liệu cũ**.
+Spring Data must know the exact bucket, scope, and collection to send the request. Only then does the converter map entity properties into document content. The same `OrderDocument` entity can be used on another collection, but **the converter does not automatically create collections or migrate old data**.
 
-## 2. Sơ đồ tổng thể: chiều ghi và chiều đọc
+## 2. Overall diagrams: write path and read path
 
-### 2.1. Luồng ghi
+### 2.1. Write flow
 
 ```mermaid
 flowchart TD
-    A["Service: repository.save(entity)"] --> B["Xác định bucket / scope / collection"]
-    B --> C["Xác định entity mới hay hiện có; ID / version"]
-    C --> D["BeforeConvertEvent / BeforeConvertCallback (gồm auditing)"]
-    D --> E["Entity đã chuẩn hóa / cập nhật metadata"]
+    A["Service: repository.save(entity)"] --> B["Resolve bucket / scope / collection"]
+    B --> C["Determine new vs. existing entity; ID / version"]
+    C --> D["BeforeConvertEvent / BeforeConvertCallback (including auditing)"]
+    D --> E["Normalized entity / updated metadata"]
     E --> F["MappingCouchbaseConverter: Java -> CouchbaseDocument"]
-    F --> G["BeforeSaveEvent và các xử lý trước ghi"]
+    F --> G["BeforeSaveEvent and pre-write processing"]
     G --> H["SDK KV mutation: insert / replace / upsert"]
-    H --> I{"Ghi thành công?"}
-    I -->|Không| J["Exception: xung đột CAS, timeout, quyền..."]
-    I -->|Có| K["CAS / metadata mới, AfterSaveEvent nếu được phát"]
-    K --> L["Trả entity/kết quả về service"]
+    H --> I{"Write succeeded?"}
+    I -->|No| J["Exception: CAS conflict, timeout, permissions..."]
+    I -->|Yes| K["New CAS / metadata, AfterSaveEvent if published"]
+    K --> L["Return entity/result to service"]
 ```
 
-Sơ đồ là **mô hình khái niệm**, không phải trace chính xác cho mọi API, phiên bản hoặc trường hợp bulk operation. Đặc biệt, các application event và entity callback là hai cơ chế khác nhau; chúng không tạo một hàng đợi sự kiện đồng bộ duy nhất. Không dựa vào sơ đồ để khẳng định một listener bất đồng bộ chạy xong trước khi mutation bắt đầu.
+The diagram is a **conceptual model**, not an exact trace for every API, version, or bulk operation case. In particular, application events and entity callbacks are two distinct mechanisms; they do not form a single synchronous event queue. Do not rely on the diagram to assume an asynchronous listener finishes before the mutation begins.
 
-### 2.2. Luồng đọc
+### 2.2. Read flow
 
 ```mermaid
 flowchart TD
-    A["Repository.findById / findByStatus / Template"] --> B["Xác định keyspace và đường truy cập"]
-    B --> C{"KV theo ID hay SQL++?"}
-    C -->|KV| D["Đọc key + body + metadata từ collection"]
-    C -->|SQL++| E["Thực thi query; nhận rows/projection"]
-    D --> F["CouchbaseConverter: nội dung -> Java entity"]
+    A["Repository.findById / findByStatus / Template"] --> B["Resolve keyspace and access path"]
+    B --> C{"KV by ID or SQL++?"}
+    C -->|KV| D["Read key + body + metadata from collection"]
+    C -->|SQL++| E["Execute query; receive rows/projection"]
+    D --> F["CouchbaseConverter: content -> Java entity"]
     E --> F
-    F --> G["Gán ID, CAS / version nếu dữ liệu trả về đủ"]
+    F --> G["Assign ID, CAS / version if sufficient data returned"]
     G --> H["AfterConvertCallback"]
-    H --> I["Trả Optional/List hoặc Mono/Flux"]
+    H --> I["Return Optional/List or Mono/Flux"]
 ```
 
-Với SQL++ trả **projection/DTO** thay vì entity đầy đủ, cách materialize và callback thực tế có thể khác. Đừng mặc định một query chỉ chọn hai cột sẽ đi qua toàn bộ quá trình giống `findById(Entity.class)`.
+For SQL++ returning a **projection/DTO** instead of a full entity, actual materialization and callbacks may differ. Do not assume a query selecting only two columns will go through the exact same pipeline as `findById(Entity.class)`.
 
-## 3. Entity mẫu để quan sát lifecycle
+## 3. Sample entity for observing the lifecycle
 
-Dưới đây là entity được sử dụng trong các ví dụ. Các annotation quan trọng:
+Below is the entity used in the examples. Important annotations:
 
-- `@Document`: đánh dấu kiểu dùng cho Couchbase mapping.
-- `@Id`: nhận document key.
-- `@Field`: có thể đổi tên field khi lưu JSON.
-- `@Version`: gắn optimistic locking với CAS.
-- `@CreatedDate`, `@LastModifiedDate`: thời điểm tạo/sửa khi auditing được bật.
-- `@Transient`: field phục vụ hiển thị trong JVM, không ghi thành field dữ liệu thông thường.
+- `@Document`: marks the type for Couchbase mapping.
+- `@Id`: holds the document key.
+- `@Field`: can rename the field when stored as JSON.
+- `@Version`: binds optimistic locking to CAS.
+- `@CreatedDate`, `@LastModifiedDate`: creation/modification timestamps when auditing is enabled.
+- `@Transient`: field used for display in the JVM, not persisted as a regular data field.
 
 ```java
 package example.shop;
@@ -164,7 +164,7 @@ public class OrderDocument {
 }
 ```
 
-Chú ý package của hai annotation scope/collection: `org.springframework.data.couchbase.repository.Scope` và `org.springframework.data.couchbase.repository.Collection`. Không nhầm `@Scope` này với `org.springframework.context.annotation.Scope` của Spring bean.
+Pay attention to the package of the two scope/collection annotations: `org.springframework.data.couchbase.repository.Scope` and `org.springframework.data.couchbase.repository.Collection`. Do not confuse this `@Scope` with Spring bean's `org.springframework.context.annotation.Scope`.
 
 Repository:
 
@@ -182,11 +182,11 @@ public interface OrderRepository
 }
 ```
 
-Giả định bucket được cấu hình là `shop`, repository sẽ hướng các thao tác phù hợp đến `shop.commerce.orders`, trừ khi có override cao hơn ở repository/method hoặc runtime.
+Assuming the configured bucket is `shop`, the repository will direct matching operations to `shop.commerce.orders`, unless overridden at a higher level on the repository/method or at runtime.
 
-## 4. Giai đoạn ghi 1: service chuẩn bị dữ liệu và chọn nơi lưu
+## 4. Write phase 1: service prepares data and chooses storage target
 
-Ví dụ:
+Example:
 
 ```java
 OrderDocument order = new OrderDocument("order::1001", "NEW");
@@ -195,19 +195,19 @@ order.setCustomerId("customer::42");
 OrderDocument saved = orderRepository.save(order);
 ```
 
-Trước cả quá trình mapping, ứng dụng phải chịu trách nhiệm:
+Even before mapping begins, the application must be responsible for:
 
-1. Xác thực và phân quyền người gọi; không dùng lifecycle callback để thay thế authorization.
-2. Kiểm tra yêu cầu nghiệp vụ, ví dụ khách hàng có quyền tạo đơn hàng.
-3. Xây dựng ID hợp lệ hoặc dùng chiến lược sinh ID của Spring Data/Couchbase.
-4. Chọn repository hoặc Template đã được cấu hình đúng bucket/scope/collection.
-5. Xác định có cần optimistic locking, TTL, durability hoặc transaction hay không.
+1. Authenticating and authorizing the caller; do not use lifecycle callbacks to replace authorization.
+2. Validating business requirements, e.g., whether the customer has permission to create an order.
+3. Constructing a valid ID or using a Spring Data/Couchbase ID generation strategy.
+4. Selecting a repository or Template configured with the correct bucket/scope/collection.
+5. Determining whether optimistic locking, TTL, durability, or transactions are needed.
 
-Các quyết định này thuộc tầng nghiệp vụ/hạ tầng, không phải việc `MappingCouchbaseConverter` có thể suy ra từ JSON.
+These decisions belong to the business/infrastructure layer, not something `MappingCouchbaseConverter` can infer from JSON.
 
-### Save không phải luôn là insert
+### Save is not always an insert
 
-`save()` là API lưu entity. Spring Data cân nhắc trạng thái entity mới/cũ và cách ánh xạ version để chọn mutation phù hợp với phiên bản API. Khi yêu cầu **không được ghi đè document đã tồn tại**, một thao tác insert rõ ràng thường dễ hiểu hơn:
+`save()` is the entity-saving API. Spring Data considers the entity's new/existing state and version mapping to choose the appropriate mutation for the API version. When you require **not overwriting an existing document**, an explicit insert operation is usually clearer:
 
 ```java
 OrderDocument inserted = couchbaseTemplate
@@ -217,19 +217,19 @@ OrderDocument inserted = couchbaseTemplate
     .one(order);
 ```
 
-Nếu key đã tồn tại, insert có thể thất bại. Ngược lại, các biến thể upsert có thể thay thế nội dung của document đã có. Đừng gộp semantics insert, upsert và replace làm một khi thiết kế lifecycle và xử lý lỗi.
+If the key already exists, insert can fail. Conversely, upsert variants can replace the content of an existing document. Do not conflate insert, upsert, and replace semantics when designing lifecycle behavior and error handling.
 
-## 5. Giai đoạn ghi 2: BeforeConvertCallback
+## 5. Write phase 2: BeforeConvertCallback
 
-Trong Spring Data Couchbase hiện đại, `BeforeConvertCallback<T>` là một hook kiểu **EntityCallback** chạy khi entity chuẩn bị được chuyển đổi để lưu. Chữ ký được định nghĩa như sau:
+In modern Spring Data Couchbase, `BeforeConvertCallback<T>` is an **EntityCallback** hook that runs when an entity is about to be converted for saving. Its signature is defined as:
 
 ```java
 T onBeforeConvert(T entity, String collection);
 ```
 
-Nó nhận entity và **tên collection**, rồi trả lại entity có thể đã được chỉnh sửa. Nếu entity immutable, có thể trả về một bản sao mới thay vì thay đổi tại chỗ.
+It receives the entity and the **collection name**, and returns the potentially modified entity. If the entity is immutable, it can return a new copy instead of mutating in place.
 
-### Ví dụ chuẩn hóa trạng thái trước khi ghi
+### Example: normalizing status before writing
 
 ```java
 package example.shop;
@@ -264,27 +264,27 @@ public class NormalizeOrderStatus
 }
 ```
 
-Khi ghi `new OrderDocument("order::1001", " confirmed ")`, callback có thể biến `status` thành `CONFIRMED` trước khi converter ghi JSON.
+When writing `new OrderDocument("order::1001", " confirmed ")`, the callback can turn `status` into `CONFIRMED` before the converter writes JSON.
 
-**Dùng phù hợp:** chuẩn hóa dữ liệu nội bộ có tính quyết định, đặt các field kỹ thuật cần thiết trước khi chuyển đổi, hoặc kiểm tra một bất biến cơ bản.
+**Appropriate uses:** deterministic normalization of internal data, setting required technical fields before conversion, or checking a basic invariant.
 
-**Không nên dùng:** gửi email, gọi API thanh toán, thực hiện ghi chéo nhiều collection hoặc xử lý side effect không idempotent. Callback có thể được chạy lại khi ứng dụng retry; việc ghi chính có thể thất bại sau khi callback hoàn tất.
+**Inappropriate uses:** sending emails, calling payment APIs, performing cross-collection writes, or executing non-idempotent side effects. Callbacks may be re-executed when the application retries; the main write may fail after the callback completes.
 
-**Về thứ tự:** `@Order` hoặc `Ordered` có thể quyết định thứ tự của các callback cùng pha. Auditing cũng dùng callback, vì vậy nếu một quy tắc phụ thuộc vào thời điểm auditing cập nhật field, hãy thiết kế thứ tự rõ ràng và kiểm thử với phiên bản Spring Data hiện dùng.
+**Regarding ordering:** `@Order` or `Ordered` can determine the execution order of callbacks in the same phase. Auditing also uses a callback, so if a rule depends on when auditing updates fields, design the ordering explicitly and test with your current Spring Data version.
 
-## 6. Giai đoạn ghi 3: auditing và quyết định entity mới/cũ
+## 6. Write phase 3: auditing and deciding new vs. existing entity
 
-Spring Data có thể tự cập nhật metadata:
+Spring Data can automatically update metadata:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 | --- | --- |
-| `@CreatedDate` | Thời điểm tạo entity. |
-| `@LastModifiedDate` | Thời điểm entity được sửa/lưu. |
-| `@CreatedBy` | Actor được ghi nhận là người tạo. |
-| `@LastModifiedBy` | Actor được ghi nhận là người sửa gần nhất. |
-| `@Version` | Phiên bản/CAS phục vụ optimistic locking và nhận diện trạng thái mới trong Couchbase. |
+| `@CreatedDate` | Timestamp when the entity was created. |
+| `@LastModifiedDate` | Timestamp when the entity was modified/saved. |
+| `@CreatedBy` | Actor recorded as the creator. |
+| `@LastModifiedBy` | Actor recorded as the last modifier. |
+| `@Version` | Version/CAS used for optimistic locking and detecting new state in Couchbase. |
 
-### 6.1. Bật Couchbase auditing
+### 6.1. Enabling Couchbase auditing
 
 ```java
 package example.shop;
@@ -300,8 +300,8 @@ import org.springframework.data.couchbase.repository.auditing.EnableCouchbaseAud
 @EnableCouchbaseAuditing
 public class AuditConfiguration {
 
-    // Chỉ minh họa: production lấy actor từ
-    // security context đã xác thực, không cố định "system-demo".
+    // Illustration only: in production, obtain the actor from
+    // the authenticated security context, do not hardcode "system-demo".
     @Bean
     AuditorAware<String> auditorAware() {
         return () -> Optional.of("system-demo");
@@ -309,7 +309,7 @@ public class AuditConfiguration {
 }
 ```
 
-Nếu cần lưu actor, thêm các field:
+If you need to store the actor, add the fields:
 
 ```java
 import org.springframework.data.annotation.CreatedBy;
@@ -322,43 +322,43 @@ private String createdBy;
 private String updatedBy;
 ```
 
-Trong ví dụ này, hai field phải được thêm vào entity thực tế, kèm getter nếu cần. `AuditorAware<String>` trả về đúng kiểu `String` tương ứng với các annotation.
+In this example, the two fields must be added to the actual entity, along with getters if needed. `AuditorAware<String>` returns the exact `String` type matching the annotations.
 
-**Điểm đặc thù Couchbase:** tài liệu Spring Data Couchbase lưu ý entity cần có field `@Version` để phân biệt đáng tin cậy trạng thái tạo mới khi auditing. Nếu không, một lần tạo có thể bị diễn giải thành update, làm sai dữ liệu creation auditing.
+**Couchbase-specific note:** Spring Data Couchbase documentation notes that the entity needs a `@Version` field to reliably distinguish newly created state during auditing. Otherwise, a creation may be interpreted as an update, corrupting creation auditing data.
 
-Với timestamp, không nhất thiết phải có `AuditorAware` nếu chỉ dùng `@CreatedDate` và `@LastModifiedDate`. Nếu dùng `@CreatedBy`/`@LastModifiedBy`, nguồn actor phải có sẵn trong context phù hợp.
+For timestamps, `AuditorAware` is not strictly necessary if you only use `@CreatedDate` and `@LastModifiedDate`. If `@CreatedBy`/`@LastModifiedBy` are used, the actor source must be available in the appropriate context.
 
-### 6.2. Creation không phải lúc nào đồng nghĩa “chưa có ID”
+### 6.2. Creation does not always mean “no ID yet”
 
-Một entity mới có thể đã được cấp sẵn key trước khi lưu. `@Version` giúp cơ chế nhận diện trạng thái mới của Couchbase rõ ràng hơn. Đừng tự viết logic chỉ dựa trên `id == null` nếu ứng dụng đặt ID bằng UUID hay key nghiệp vụ từ trước.
+A new entity may already have a key assigned before saving. `@Version` makes Couchbase's new-state detection mechanism clearer. Do not write logic relying solely on `id == null` if the application assigns UUIDs or business keys upfront.
 
-Auditing được thực hiện trong lifecycle mapping, không có nghĩa Couchbase Server tự biết ai đăng nhập vào ứng dụng. Dùng Java SDK trực tiếp để upsert một JSON document **không tự kích hoạt** Couchbase auditing callback của Spring Data.
+Auditing happens in the mapping lifecycle, which does not mean Couchbase Server inherently knows who is logged into the application. Using the Java SDK directly to upsert a JSON document **does not automatically trigger** Spring Data's Couchbase auditing callbacks.
 
-### 6.3. Auditing không thay thế audit log nghiệp vụ
+### 6.3. Auditing does not replace a business audit log
 
-`createdBy`/`updatedBy` và timestamp cho biết metadata gần nhất. Chúng **không tạo lịch sử đầy đủ từng thay đổi**: ví dụ không tự lưu giá trị cũ/mới, quyết định phê duyệt hay toàn bộ event “đơn hàng đã xác nhận”.
+`createdBy`/`updatedBy` and timestamps only indicate the most recent metadata. They **do not create a full history of every change**: for example, they do not automatically store old/new values, approval decisions, or the complete “order confirmed” event.
 
-Nếu cần audit trail có độ tin cậy cao, thiết kế event/outbox hoặc cơ chế CDC riêng. Không phát event nghiệp vụ quan trọng chỉ từ callback trước mutation rồi coi chắc chắn mutation đã thành công.
+If you need a highly reliable audit trail, design a dedicated event/outbox or CDC mechanism. Do not publish critical business events solely from a pre-mutation callback and assume the mutation definitely succeeded.
 
-## 7. Giai đoạn ghi 4: MappingCouchbaseConverter tạo biểu diễn lưu trữ
+## 7. Write phase 4: MappingCouchbaseConverter creates the storage representation
 
-`MappingCouchbaseConverter` là thành phần ánh xạ object sang cấu trúc có thể lưu trong Couchbase và đọc ngược lại. Nó xét metadata của entity như:
+`MappingCouchbaseConverter` is the component that maps an object to a storable Couchbase structure and reads it back. It inspects entity metadata such as:
 
 - `@Id`: document key.
-- `@Field("customer_id")`: property `customerId` được biểu diễn bằng tên field JSON `customer_id`.
-- `@Transient`: không lưu field kỹ thuật chỉ dùng trong JVM.
-- Các kiểu được hỗ trợ và custom converters.
-- Type metadata, thường là `_class`, theo cấu hình type mapper.
-- `@Version`: tương tác với CAS khi load/save qua API Spring Data phù hợp.
+- `@Field("customer_id")`: property `customerId` is represented by the JSON field name `customer_id`.
+- `@Transient`: do not persist technical fields used only in the JVM.
+- Supported types and custom converters.
+- Type metadata, usually `_class`, depending on type mapper configuration.
+- `@Version`: interacts with CAS when loading/saving through appropriate Spring Data APIs.
 
-Ví dụ object:
+Example object:
 
 ```java
 OrderDocument order = new OrderDocument("order::1001", "CONFIRMED");
 order.setCustomerId("customer::42");
 ```
 
-Nội dung JSON tương ứng có thể trông như:
+The corresponding JSON content might look like:
 
 ```json
 {
@@ -370,23 +370,23 @@ Nội dung JSON tương ứng có thể trông như:
 }
 ```
 
-Ví dụ không giả định `_class` luôn có giá trị như trên: package thực, type alias và custom converter có thể thay đổi. Giá trị `@Version` không nên được ép gán thủ công vào một field JSON như số lần cập nhật.
+The example does not assume `_class` always has the value above: the actual package, type alias, and custom converter can change it. The `@Version` value should not be manually forced into a JSON field like an update counter.
 
-### Tại sao lifecycle callback khác custom converter?
+### Why are lifecycle callbacks different from custom converters?
 
-| Cơ chế | Phạm vi | Ví dụ |
+| Mechanism | Scope | Example |
 | --- | --- | --- |
-| `BeforeConvertCallback<OrderDocument>` | Entity ngay trước khi mapping để ghi | Chuẩn hóa status, tính field kỹ thuật. |
-| `AfterConvertCallback<OrderDocument>` | Entity sau khi đọc và materialize | Bổ sung nhãn hiển thị không lưu. |
-| `Converter<X, Y>` đăng ký qua `CouchbaseCustomConversions` | Chuyển biểu diễn cho kiểu/value object | `PriorityCode` ⇄ `String`. |
-| Mapping annotations | Quy tắc trường/property và metadata | `@Field`, `@Id`, `@Transient`. |
-| `AbstractCouchbaseEventListener` | Nhận application events tương ứng lifecycle | Log trước/sau save, trước/sau delete. |
+| `BeforeConvertCallback<OrderDocument>` | Entity right before mapping for write | Normalize status, compute technical fields. |
+| `AfterConvertCallback<OrderDocument>` | Entity after reading and materializing | Populate non-persisted display label. |
+| `Converter<X, Y>` registered via `CouchbaseCustomConversions` | Convert representation for a type/value object | `PriorityCode` ⇄ `String`. |
+| Mapping annotations | Field/property rules and metadata | `@Field`, `@Id`, `@Transient`. |
+| `AbstractCouchbaseEventListener` | Receive application events matching lifecycle | Log before/after save, before/after delete. |
 
-Callback là điểm can thiệp vào **entity**, trong khi converter tùy chỉnh phục vụ chuyển đổi **kiểu dữ liệu**. Không nên viết logic có side effect ở custom converter vì nó có thể được gọi nhiều lần và không phải một bước “save thành công”.
+Callbacks are interception points on the **entity**, whereas custom converters serve to transform **data types**. You should not put side-effect logic in a custom converter because it can be called multiple times and is not a “save succeeded” step.
 
-## 8. Custom conversions: biến đổi value object khi ghi và đọc
+## 8. Custom conversions: transforming value objects on write and read
 
-Giả sử domain có kiểu giá trị:
+Suppose the domain has a value type:
 
 ```java
 package example.shop;
@@ -400,7 +400,7 @@ public record PriorityCode(String value) {
 }
 ```
 
-Muốn lưu `PriorityCode("HIGH")` dưới dạng chuỗi `"HIGH"`, đăng ký hai converter đối xứng:
+To store `PriorityCode("HIGH")` as the string `"HIGH"`, register two symmetric converters:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -428,7 +428,7 @@ public class PriorityCodeReadConverter
 }
 ```
 
-Ví dụ cách tạo tập custom conversions:
+Example of creating a custom conversions set:
 
 ```java
 import java.util.List;
@@ -442,29 +442,29 @@ CouchbaseCustomConversions conversions =
     ));
 ```
 
-Đoạn này mô tả đối tượng cấu hình. Trong dự án thực phải **đăng ký** nó vào `MappingCouchbaseConverter` qua cơ chế cấu hình Spring Data/Couchbase của ứng dụng (chẳng hạn cấu hình Bean hoặc `AbstractCouchbaseConfiguration`), và kiểm tra không ghi đè những converter mặc định ngoài ý muốn.
+This snippet illustrates the configuration object. In a real project, you must **register** it with `MappingCouchbaseConverter` through the application's Spring Data/Couchbase configuration mechanism (such as a Bean configuration or `AbstractCouchbaseConfiguration`), and verify it does not unintentionally override default converters.
 
-Dùng `@WritingConverter` và `@ReadingConverter` giúp định hướng khi cả hai phía của conversion là kiểu có thể được engine hiểu. Tránh đăng ký converter toàn cục quá rộng như biến mọi `String` thành một kiểu domain không liên quan.
+Using `@WritingConverter` and `@ReadingConverter` helps clarify direction when both sides of the conversion are types the engine can understand. Avoid registering overly broad global converters such as turning every `String` into an unrelated domain type.
 
-**Kiểm thử cần có:** entity với priority được ghi qua repository phải ra JSON đúng, sau đó đọc lại từ SDK/repository phải khôi phục `PriorityCode` chính xác.
+**Required testing:** an entity with priority written through the repository must produce the expected JSON, and then reading it back via SDK/repository must accurately restore `PriorityCode`.
 
-## 9. Mapping events: BeforeConvert, BeforeSave, AfterSave và Delete
+## 9. Mapping events: BeforeConvert, BeforeSave, AfterSave, and Delete
 
-Ngoài `EntityCallback`, Spring Data Couchbase còn công bố các **application events** thông qua hệ thống sự kiện của Spring.
+In addition to `EntityCallback`, Spring Data Couchbase publishes **application events** through Spring's event system.
 
-Các loại đáng biết:
+Notable types:
 
-| Event | Vị trí ý nghĩa |
+| Event | Meaningful position |
 | --- | --- |
-| `BeforeConvertEvent` | Khi entity chuẩn bị đi vào quá trình chuyển đổi để lưu. |
-| `BeforeSaveEvent` | Sau khi đã có biểu diễn document, trước mutation lưu. |
-| `AfterSaveEvent` | Sau khi thao tác lưu thành công theo lifecycle tương ứng. |
-| `BeforeDeleteEvent` | Trước thao tác xóa tương ứng. |
-| `AfterDeleteEvent` | Sau thao tác xóa tương ứng. |
+| `BeforeConvertEvent` | When the entity is about to enter conversion for saving. |
+| `BeforeSaveEvent` | After the document representation is created, before the save mutation. |
+| `AfterSaveEvent` | After the save operation succeeds according to its lifecycle. |
+| `BeforeDeleteEvent` | Before the corresponding delete operation. |
+| `AfterDeleteEvent` | After the corresponding delete operation. |
 
-Các event có thể được nhận qua `AbstractCouchbaseEventListener<E>`.
+Events can be received via `AbstractCouchbaseEventListener<E>`.
 
-Ví dụ logging:
+Logging example:
 
 ```java
 package example.shop;
@@ -502,34 +502,34 @@ public class OrderLifecycleLogger
 }
 ```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-1. Application events dựa trên Spring `ApplicationEventMulticaster`; nếu cấu hình phát bất đồng bộ thì thứ tự và thời điểm xử lý listener **không bảo đảm** giống một callback đồng bộ.
-2. Spring Data Commons khuyến nghị **EntityCallback** cho các thao tác cần **thay đổi entity có thứ tự xác định**.
-3. Đừng coi `AfterSaveEvent` là một transaction hook đảm bảo event bên ngoài được giao đúng một lần. Thành công lưu dữ liệu và thành công gửi email/event tới hệ thống khác là hai điều kiện riêng.
-4. Không suy rằng mọi lệnh Java SDK trực tiếp, statement SQL++ UPDATE/DELETE hay các API bulk đều phát đầy đủ các event Spring Data.
-5. Phần code cho event chỉ log ID giả định; production cần tránh log nội dung cá nhân hoặc dữ liệu nhạy cảm trong payload.
+1. Application events rely on Spring's `ApplicationEventMulticaster`; if configured for asynchronous dispatch, listener execution order and timing are **not guaranteed** to behave like a synchronous callback.
+2. Spring Data Commons recommends **EntityCallback** for operations that need to **modify entities with deterministic ordering**.
+3. Do not treat `AfterSaveEvent` as a transaction hook guaranteeing an external event is delivered exactly once. Data persistence succeeding and sending an email/event to another system succeeding are two separate conditions.
+4. Do not assume every direct Java SDK call, SQL++ UPDATE/DELETE statement, or bulk API publishes the full set of Spring Data events.
+5. The event code snippet only logs a hypothetical ID; production code must avoid logging personal data or sensitive payload content.
 
-### Có BeforeSaveCallback và AfterSaveCallback trong Couchbase không?
+### Are there BeforeSaveCallback and AfterSaveCallback in Couchbase?
 
-Đừng sao chép API từ mô-đun Spring Data khác mà chưa kiểm tra package. Trong Spring Data Couchbase hiện nay, các callback riêng được tài liệu/Javadoc liệt kê rõ là **`BeforeConvertCallback` và `AfterConvertCallback`**, cùng phiên bản reactive tương ứng. `BeforeSaveEvent` và `AfterSaveEvent` là **application events**, không phải mặc nhiên là hai interface `BeforeSaveCallback`/`AfterSaveCallback` trong package Couchbase.
+Do not copy APIs from other Spring Data modules without checking the package. In current Spring Data Couchbase, the dedicated callbacks clearly listed in documentation/Javadoc are **`BeforeConvertCallback` and `AfterConvertCallback`**, along with their reactive counterparts. `BeforeSaveEvent` and `AfterSaveEvent` are **application events**, not automatically two `BeforeSaveCallback`/`AfterSaveCallback` interfaces in the Couchbase package.
 
-Đây là khác biệt dễ khiến code không compile khi chuyển ví dụ từ Spring Data MongoDB/JDBC sang Couchbase.
+This is a difference that easily causes compilation errors when porting examples from Spring Data MongoDB/JDBC to Couchbase.
 
-## 10. Giai đoạn ghi 5: thực thi mutation và xử lý CAS
+## 10. Write phase 5: executing the mutation and handling CAS
 
-Khi entity đã được chuyển thành biểu diễn lưu trữ, Spring Data sử dụng SDK để gửi thao tác tới collection mục tiêu.
+Once the entity has been converted into a storage representation, Spring Data uses the SDK to send the operation to the target collection.
 
-| Thao tác | Kỳ vọng |
+| Operation | Expectation |
 | --- | --- |
-| Insert | Tạo key mới, thất bại nếu đã tồn tại. |
-| Replace | Thay document đã có, có thể kèm điều kiện CAS. |
-| Upsert | Tạo hoặc thay document theo semantics API đang dùng. |
-| Remove | Xóa theo key/điều kiện yêu cầu. |
+| Insert | Create a new key, fail if it already exists. |
+| Replace | Replace an existing document, optionally with a CAS condition. |
+| Upsert | Create or replace a document according to the semantics of the API used. |
+| Remove | Delete by requested key/condition. |
 
-Một document có metadata **CAS** (*Compare-And-Swap*). Mỗi mutation có thể làm CAS thay đổi. Khi dùng entity `@Version` và đọc/ghi qua Spring Data, CAS được mang theo entity để hỗ trợ optimistic locking; **không tăng giá trị `version` như bộ đếm do ứng dụng tự quản lý**.
+A document has **CAS** (*Compare-And-Swap*) metadata. Every mutation can change the CAS. When using a `@Version` entity and reading/writing through Spring Data, CAS is carried with the entity to support optimistic locking; **do not increment the `version` value like an application-managed counter**.
 
-Ví dụ cập nhật:
+Update example:
 
 ```java
 OrderDocument order = orderRepository
@@ -538,44 +538,44 @@ OrderDocument order = orderRepository
 
 order.setStatus("CONFIRMED");
 
-// Save có thể kiểm tra version/CAS đã đọc.
+// Save can verify the previously read version/CAS.
 OrderDocument saved = orderRepository.save(order);
 ```
 
-Nếu một tiến trình khác đã cập nhật document và CAS đổi, lần lưu có thể gặp `OptimisticLockingFailureException` hoặc exception tương ứng được Spring Data chuyển đổi. Cách xử lý đúng là chọn một trong hai chính sách:
+If another process updated the document and the CAS changed, the save may encounter an `OptimisticLockingFailureException` or a corresponding exception translated by Spring Data. The proper handling is to choose one of two policies:
 
-- Báo xung đột cho tầng gọi, yêu cầu user nạp lại trạng thái.
-- Thực hiện **load → áp dụng lại lệnh nghiệp vụ → save** có retry giới hạn và idempotent.
+- Report the conflict to the caller, asking the user to reload the state.
+- Execute **load → reapply business command → save** with bounded, idempotent retries.
 
-Không đơn giản bắt lỗi CAS rồi retry liên tiếp cùng entity và version cũ. Retry không kiểm soát có thể gây vòng lặp hoặc ghi đè logic nghiệp vụ.
+Do not simply catch the CAS error and blindly retry with the same old entity and stale version. Uncontrolled retries can cause infinite loops or overwrite business logic.
 
-### Save thành công không đồng nghĩa đã gửi event nghiệp vụ
+### Save succeeding does not mean business events were sent
 
-Một lifecycle hook có thể chạy trước mutation nhưng mutation thất bại vì CAS, quyền, timeout hoặc tài nguyên không tồn tại. Vì vậy không tạo hóa đơn, trừ tiền hoặc phát thông điệp “đã thanh toán” chỉ trong `BeforeConvertCallback`.
+A lifecycle hook may run before the mutation, yet the mutation fails due to CAS, permissions, timeout, or a missing resource. Therefore, do not generate invoices, deduct funds, or publish a “paid” message solely inside `BeforeConvertCallback`.
 
-Ngay cả khi mutation đã thành công, việc gửi message ở `AfterSaveEvent` vẫn có thể thất bại độc lập. Với yêu cầu nhất quán cao, cần thiết kế outbox/transaction hoặc cơ chế CDC phù hợp, không chỉ dựa vào callback.
+Even when the mutation succeeds, sending a message in `AfterSaveEvent` can still fail independently. For strong consistency requirements, design an appropriate outbox/transaction or CDC mechanism rather than relying solely on callbacks.
 
-## 11. Giai đoạn đọc 1: KV theo ID và SQL++ theo thuộc tính
+## 11. Read phase 1: KV by ID and SQL++ by property
 
-### 11.1. Đọc KV theo key
+### 11.1. KV read by key
 
 ```java
 java.util.Optional<OrderDocument> order =
     orderRepository.findById("order::1001");
 ```
 
-Đường KV thường truy cập trực tiếp một document trong collection được chọn. Nó không cần secondary index SQL++ khi đã biết ID. Bản đọc có thể kèm CAS và thông tin metadata để mapper đưa vào field `@Version`.
+The KV path typically accesses a single document directly in the selected collection. It does not require a SQL++ secondary index when the ID is already known. The read can include CAS and metadata for the mapper to populate the `@Version` field.
 
-Nếu document không tồn tại trong **collection đang chọn**, kết quả rỗng không chứng minh document không tồn tại ở một collection khác.
+If the document does not exist in the **selected collection**, an empty result does not prove the document does not exist in another collection.
 
-### 11.2. Đọc theo thuộc tính thông qua SQL++
+### 11.2. Property-based read via SQL++
 
 ```java
 java.util.List<OrderDocument> orders =
     orderRepository.findByStatus("CONFIRMED");
 ```
 
-Finder này thường được Spring Data tạo thành SQL++ và cần index hoặc đường query phù hợp. Ví dụ truy vấn:
+This finder is typically translated by Spring Data into SQL++ and requires an appropriate index or query path. Example query:
 
 ```sql
 SELECT META(o).id AS id, o.status, o.customer_id
@@ -583,34 +583,34 @@ FROM `shop`.`commerce`.`orders` AS o
 WHERE o.status = "CONFIRMED";
 ```
 
-Câu trên chỉ nhằm minh họa SQL++; repository sẽ tự tạo query theo mapping, thông tin keyspace và field/alias cần thiết. Khi lấy **entity đầy đủ**, Spring Data có thể cần field metadata và type discriminator để khôi phục đúng kiểu, nhất là khi collection chứa nhiều loại document.
+The statement above is only for illustrating SQL++; the repository will generate the query based on mapping, keyspace information, and required fields/aliases. When fetching a **full entity**, Spring Data may need metadata fields and a type discriminator to restore the right type, especially when a collection holds multiple document types.
 
-Lấy 2 field trong SQL++ rồi ép kết quả thành entity đầy đủ có thể khiến field còn lại `null`, CAS không đủ thông tin, hoặc không phù hợp với converter. Nếu chỉ cần vài trường, hãy định nghĩa DTO/projection rõ ràng.
+Selecting 2 fields in SQL++ and forcing the result into a full entity can leave remaining fields `null`, omit CAS info, or fail to match the converter's expectations. If you only need a few fields, define an explicit DTO/projection.
 
-### 11.3. Đọc ngay sau ghi và độ trễ chỉ mục
+### 11.3. Read-your-own-writes and index lag
 
-Một lệnh KV upsert thành công có thể được `findById` nhìn thấy trước khi SQL++ query theo `status` nhìn thấy document đó, tùy scan consistency và thời điểm index cập nhật.
+A successful KV upsert may be visible to `findById` before a SQL++ query by `status` sees that document, depending on scan consistency and when the index updates.
 
-Đó là **độ trễ đồng bộ chỉ mục**, không tự chứng minh callback `BeforeConvert` bị bỏ qua hay mapping sai. Khi chẩn đoán:
+That is **index synchronization lag**, and does not by itself prove `BeforeConvert` callback was skipped or mapping is wrong. When diagnosing:
 
-1. Kiểm tra document bằng KV theo ID ở đúng collection.
-2. Kiểm tra JSON được ghi và metadata mapping.
-3. Kiểm tra chỉ mục Query Service.
-4. Kiểm tra scan consistency; `REQUEST_PLUS` có thể phù hợp với bài test đọc ngay sau ghi, nhưng làm tăng độ trễ.
+1. Check the document via KV by ID in the right collection.
+2. Inspect the written JSON and mapping metadata.
+3. Check the Query Service indexes.
+4. Check scan consistency; `REQUEST_PLUS` may suit read-after-write tests, though it increases latency.
 
-## 12. Giai đoạn đọc 2: converter khôi phục entity
+## 12. Read phase 2: converter restores the entity
 
-Khi nhận document, `MappingCouchbaseConverter` đọc các field theo metadata:
+Upon receiving a document, `MappingCouchbaseConverter` reads fields according to metadata:
 
-- Lấy document key và ánh xạ về property `@Id`.
-- Đọc `customer_id` thành `customerId` theo `@Field`.
-- Khôi phục các kiểu Java từ nội dung JSON.
-- Áp dụng custom reading converter nếu đã đăng ký.
-- Materialize object qua constructor/setter/field access được hỗ trợ.
-- Gán metadata version/CAS khi đường truy cập cung cấp đủ thông tin.
-- Xử lý type discriminator khi ứng dụng cần phân biệt loại entity.
+- Extract document key and map to the `@Id` property.
+- Read `customer_id` into `customerId` per `@Field`.
+- Restore Java types from JSON content.
+- Apply custom reading converters if registered.
+- Materialize the object via supported constructor/setter/field access.
+- Populate version/CAS metadata when the access path supplies sufficient information.
+- Handle type discriminator when the application needs to distinguish entity types.
 
-Hình minh họa:
+Illustration:
 
 ```text
 Couchbase:
@@ -629,16 +629,16 @@ OrderDocument:
   id = "order::1001"
   customerId = "customer::42"
   status = "CONFIRMED"
-  version = CAS tương ứng
+  version = corresponding CAS
 ```
 
-Khi document được tạo bằng Java SDK trực tiếp mà không có metadata Spring Data mong đợi, truy vấn repository theo entity có thể trả khác với SQL++ thuần. Vấn đề thường liên quan type discriminator, tên field, ID, projection và converter.
+When a document is created with the Java SDK directly without the metadata Spring Data expects, entity repository queries may return different results than raw SQL++. Issues usually involve type discriminators, field names, IDs, projections, and converters.
 
-**Đừng tự đặt `@Version` theo một giá trị từ JSON.** Trong Couchbase, version mang ngữ nghĩa CAS; nó khác với số version nghiệp vụ kiểu `schemaVersion`.
+**Do not manually set `@Version` from a JSON value.** In Couchbase, version carries CAS semantics; it differs from a business version number like `schemaVersion`.
 
-## 13. Giai đoạn đọc 3: AfterConvertCallback
+## 13. Read phase 3: AfterConvertCallback
 
-Hook được Spring Data Couchbase cung cấp:
+The hook provided by Spring Data Couchbase:
 
 ```java
 T onAfterConvert(
@@ -648,9 +648,9 @@ T onAfterConvert(
 );
 ```
 
-Nó chạy sau khi converter materialize entity từ document. Vì vậy, đây là nơi có thể tính dữ liệu **chỉ dùng khi đọc**, không cần lưu lại.
+It runs after the converter materializes the entity from the document. Thus, it is a suitable place to compute **read-only** derived data that does not need to be persisted.
 
-### Ví dụ tạo nhãn hiển thị
+### Example: generating a display label
 
 ```java
 package example.shop;
@@ -680,22 +680,22 @@ public class OrderDisplayLabelCallback
 }
 ```
 
-Vì `displayLabel` được gắn `@Transient`, converter không ghi field này vào JSON khi lưu. Nếu đọc lại entity bằng Spring Data thông qua đường đi có hỗ trợ callback, `displayLabel` có thể được tính lại.
+Because `displayLabel` is annotated with `@Transient`, the converter does not write this field to JSON on save. When reading the entity back with Spring Data via a path that supports callbacks, `displayLabel` can be recomputed.
 
-**Không dùng để lưu sự thay đổi:** callback chạy **sau khi đọc**; việc gọi `entity.setDisplayLabel(...)` không tự phát sinh mutation ở Couchbase. Nếu muốn sửa document ở server, cần thực hiện thao tác ghi có kiểm soát.
+**Do not use to persist changes:** the callback runs **after reading**; calling `entity.setDisplayLabel(...)` does not trigger a mutation in Couchbase. If you want to update the document on the server, perform a controlled write operation.
 
-**Không dùng làm authorization:** việc che một field sau đọc không thay thế chính sách giới hạn query/keyspace trước khi truy cập DB. Hơn nữa, callback nhận **tên collection**, không phải toàn bộ ngữ cảnh người dùng/tenant để xác thực.
+**Do not use for authorization:** masking a field after reading does not replace query/keyspace restriction policies before accessing the DB. Moreover, the callback receives the **collection name**, not the full user/tenant context required for authorization.
 
-## 14. Reactive lifecycle: callback được kích hoạt trong publisher
+## 14. Reactive lifecycle: callbacks triggered inside publishers
 
-Trong ứng dụng reactive, các bước ánh xạ tương tự nhưng sử dụng `ReactiveCouchbaseRepository` hoặc `ReactiveCouchbaseTemplate` và Reactor. Hai interface callback tương ứng:
+In reactive applications, the mapping steps are similar but use `ReactiveCouchbaseRepository` or `ReactiveCouchbaseTemplate` and Reactor. The two corresponding callback interfaces are:
 
 - `ReactiveBeforeConvertCallback<T>`
 - `ReactiveAfterConvertCallback<T>`
 
-Chúng trả về `org.reactivestreams.Publisher<T>`, không trả trực tiếp entity. Các callback đồng bộ và reactive thường được xem xét theo **loại API** đang sử dụng, nên không giả định đăng ký `BeforeConvertCallback<T>` đồng bộ sẽ tự áp dụng cho đường reactive.
+They return `org.reactivestreams.Publisher<T>` rather than the entity directly. Synchronous and reactive callbacks are typically resolved based on the **type of API** in use, so do not assume registering a synchronous `BeforeConvertCallback<T>` will automatically apply to the reactive path.
 
-Ví dụ:
+Example:
 
 ```java
 package example.shop;
@@ -730,7 +730,7 @@ public class ReactiveOrderNormalize
 }
 ```
 
-Ví dụ trên dùng `Mono` vì `Mono<T>` thực thi `Publisher<T>`. Không được gọi `block()` trong callback của luồng reactive để truy cập một service khác; hãy compose bất đồng bộ khi thực sự cần.
+The example above uses `Mono` because `Mono<T>` implements `Publisher<T>`. Do not call `block()` inside a reactive flow callback to access another service; compose asynchronously when truly needed.
 
 ### ReactiveAfterConvertCallback
 
@@ -757,16 +757,16 @@ public class ReactiveOrderLabel
 }
 ```
 
-Nếu muốn framework tự nhận callback, đăng ký bean bằng `@Component` hoặc `@Bean` trong Spring context. Đoạn class ở trên chưa có `@Component`, nên chỉ được sử dụng sau khi bạn **đăng ký bean** tường minh.
+To let the framework detect the callback automatically, register the bean with `@Component` or `@Bean` in the Spring context. The class snippet above does not have `@Component`, so it will only be used once you **explicitly register the bean**.
 
-### Subscription và thời điểm quan sát kết quả
+### Subscription and when results are observed
 
 ```java
 reactor.core.publisher.Mono<OrderDocument> saved =
     reactiveOrderRepository.save(order);
 ```
 
-Đoạn này tạo publisher. Trừ khi có subscriber, không nên coi thao tác đã hoàn tất hoặc `ReactiveBeforeConvertCallback` đã chạy xong. Trong integration test, dùng `StepVerifier`:
+This snippet creates a publisher. Without a subscriber, do not assume the operation has completed or `ReactiveBeforeConvertCallback` has finished running. In integration tests, use `StepVerifier`:
 
 ```java
 StepVerifier.create(
@@ -778,97 +778,97 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Ví dụ assertion Java `assert` phụ thuộc tùy chọn bật assertion của JVM; trong test thực tế nên dùng `Assertions.assertEquals("CONFIRMED", ...)` của JUnit để luôn kiểm tra điều kiện.
+The Java `assert` example depends on JVM assertion flags being enabled; in real tests, use JUnit's `Assertions.assertEquals("CONFIRMED", ...)` so the condition is always checked.
 
-### Auditing trong reactive
+### Auditing in reactive
 
-Cơ chế auditing reactive dùng các thành phần tương ứng như `ReactiveAuditingEntityCallback` và nguồn actor reactive khi cần. Nếu actor lấy từ Reactor context/security context, hãy sử dụng chiến lược phù hợp với Spring Security reactive thay vì giả định `ThreadLocal` sẽ luôn chứa đúng principal sau khi đổi thread.
+Reactive auditing uses corresponding components such as `ReactiveAuditingEntityCallback` and a reactive actor source when needed. If the actor comes from Reactor context/security context, use a strategy suited for reactive Spring Security rather than assuming `ThreadLocal` will always hold the right principal across thread switches.
 
-## 15. Trường hợp không đi qua Spring Data lifecycle
+## 15. Cases that bypass the Spring Data lifecycle
 
-Đây là nguyên nhân rất thường gặp khi developer thêm callback nhưng không thấy nó chạy.
+This is a very common cause when developers add a callback and never see it run.
 
-| Đường truy cập | Có mặc định đi qua Spring Data mapping/callback không? |
+| Access path | Passes through Spring Data mapping/callbacks by default? |
 | --- | --- |
-| `CouchbaseRepository.save(entity)` | Có, theo pipeline Spring Data của API và phiên bản tương ứng. |
-| `CouchbaseTemplate.insertById/upsertById(entity)` | Có, với entity mapping của Spring Data. |
-| `CouchbaseRepository.findById` | Có, khôi phục entity bằng converter. |
-| Finder repository qua SQL++ | Có khi kết quả được materialize thành entity; projections có thể khác. |
-| `ReactiveCouchbaseRepository.save` | Có theo reactive pipeline, với reactive callbacks. |
-| `Cluster.bucket(...).scope(...).collection(...).upsert(id, JsonObject)` | **Không**: Java SDK trực tiếp bypass Spring Data entity callbacks/auditing. |
-| SQL++ `UPDATE ... SET ...` chạy qua SDK Query Service | **Không tự đi qua** Spring Data entity callbacks cho từng document được cập nhật. |
-| Job ETL, import/export, XDCR | Không tự kích hoạt callback của Spring application. |
-| Document tự hết hạn do TTL | Không phải một lệnh delete Spring Data; không tự phát event xóa tương ứng trong JVM. |
+| `CouchbaseRepository.save(entity)` | Yes, via the Spring Data pipeline for the corresponding API and version. |
+| `CouchbaseTemplate.insertById/upsertById(entity)` | Yes, with Spring Data entity mapping. |
+| `CouchbaseRepository.findById` | Yes, restores entity via converter. |
+| Repository finder via SQL++ | Yes when results are materialized into entities; projections may differ. |
+| `ReactiveCouchbaseRepository.save` | Yes via the reactive pipeline, with reactive callbacks. |
+| `Cluster.bucket(...).scope(...).collection(...).upsert(id, JsonObject)` | **No**: direct Java SDK bypasses Spring Data entity callbacks/auditing. |
+| SQL++ `UPDATE ... SET ...` executed via SDK Query Service | **Does not automatically pass through** Spring Data entity callbacks per updated document. |
+| ETL jobs, import/export, XDCR | Do not automatically trigger Spring application callbacks. |
+| Document auto-expires due to TTL | Not a Spring Data delete command; does not automatically emit corresponding delete events in the JVM. |
 
-Không nên xây dựng cơ chế bảo mật hoặc audit compliance dựa duy nhất vào giả định rằng **mọi biến động document trong Couchbase** sẽ đi qua một `@Component` listener.
+Do not build security or audit compliance mechanisms solely on the assumption that **every document mutation in Couchbase** will pass through a `@Component` listener.
 
-Nếu nhiều ứng dụng cùng ghi vào một collection, cần quy ước schema và validation bên ngoài lifecycle của một service, hoặc kiểm tra ở tầng API/broker/pipeline phù hợp.
+If multiple applications write to the same collection, enforce schema conventions and validation outside a single service's lifecycle, or validate at the appropriate API/broker/pipeline layer.
 
-## 16. Delete lifecycle khác save lifecycle
+## 16. Delete lifecycle differs from save lifecycle
 
-Xóa theo ID:
+Deleting by ID:
 
 ```java
 orderRepository.deleteById("order::1001");
 ```
 
-khác với save. Không nên kỳ vọng `BeforeConvertCallback` sẽ luôn chạy chỉ vì một lệnh delete cần xóa một key; nhiều đường xóa không cần chuyển đổi entity hoàn chỉnh.
+differs from saving. Do not expect `BeforeConvertCallback` to always run just because a delete command needs to remove a key; many delete paths do not require full entity conversion.
 
-Couchbase có event:
+Couchbase has events:
 
 - `BeforeDeleteEvent`
 - `AfterDeleteEvent`
 
-nhưng sự kiện nào xuất hiện với một **API xóa cụ thể** cần được kiểm chứng trên đúng phiên bản Spring Data và đường truy cập. Không sao chép logic của save hook sang delete mà không test.
+but which event fires for a **specific delete API** must be verified against your exact Spring Data version and access path. Do not copy save-hook logic over to delete without testing.
 
-**Sai lầm thường gặp:** dùng `AfterDeleteEvent` để đảm bảo xóa dữ liệu ở hệ thống ngoài. Nếu event listener chạy bất đồng bộ hoặc hệ thống ngoài lỗi, thao tác xóa Couchbase có thể đã hoàn tất. Với yêu cầu phải đồng bộ nhiều hệ thống, cần workflow/transaction/outbox hoặc cơ chế phục hồi phù hợp.
+**Common mistake:** using `AfterDeleteEvent` to guarantee data deletion in an external system. If the event listener runs asynchronously or the external system fails, the Couchbase delete may already have completed. When synchronization across multiple systems is required, use an appropriate workflow/transaction/outbox or recovery mechanism.
 
-## 17. Ranh giới của TTL, durability và transaction
+## 17. Boundaries of TTL, durability, and transactions
 
 ### 17.1. TTL/expiry
 
-Expiry là chính sách vòng đời của document trên Couchbase Server. Nó có thể được đặt lúc ghi bằng API hoặc cấu hình collection/bucket. `@CreatedDate` là timestamp auditing nghiệp vụ, **không đồng nghĩa** với expiry.
+Expiry is a document lifecycle policy on Couchbase Server. It can be set on write via API or collection/bucket configuration. `@CreatedDate` is a business auditing timestamp, **not equivalent** to expiry.
 
-Hai câu hỏi khác nhau:
+Two different questions:
 
-- “Đơn hàng được tạo lúc nào?” → `@CreatedDate` / metadata nghiệp vụ.
-- “Khi nào document tự hết hạn?” → expiry/TTL của Couchbase.
+- “When was the order created?” → `@CreatedDate` / business metadata.
+- “When does the document auto-expire?” → Couchbase expiry/TTL.
 
-Đổi expiry không tự kích hoạt `BeforeConvertCallback`; và khi document hết hạn trên server, không có một save/delete lifecycle do Spring Data khởi xướng.
+Changing expiry does not automatically trigger `BeforeConvertCallback`; and when a document expires on the server, no save/delete lifecycle is initiated by Spring Data.
 
 ### 17.2. Durability
 
-Couchbase cho phép khai báo mức durability để đợi dữ liệu được xác nhận ở số node phù hợp. Đạt một mức durability không đồng nghĩa transaction nhiều document, và không tự đảm bảo side effect trong event listener cũng bền vững.
+Couchbase lets you specify durability levels to wait for data acknowledgment across an appropriate number of nodes. Achieving a durability level does not equal a multi-document transaction, and does not guarantee side effects inside an event listener are also durable.
 
-### 17.3. Transaction
+### 17.3. Transactions
 
-Ghi document A rồi B qua hai `save()` độc lập không tự tạo giao dịch nguyên tử. Nếu cần transaction, ứng dụng phải dùng API transaction phù hợp và xét cách callback/event sẽ được gọi trong các attempt/retry. Side effect không idempotent trong callback càng rủi ro khi transaction bị retry.
+Writing document A then B via two independent `save()` calls does not automatically create an atomic transaction. If transactions are required, the application must use the appropriate transaction API and consider how callbacks/events are invoked across attempts/retries. Non-idempotent side effects in callbacks are even riskier when transactions retry.
 
-**Nguyên tắc:** lifecycle hook không nên chứa thao tác ngoài DB mà chỉ được phép chạy đúng một lần, trừ khi có thiết kế idempotency/chống lặp rõ ràng.
+**Rule of thumb:** lifecycle hooks should not contain external non-DB operations that are only allowed to execute once, unless explicit idempotency/deduplication is designed.
 
-## 18. Chọn vị trí đặt business logic cho đúng
+## 18. Placing business logic in the right layer
 
-Bảng lựa chọn:
+Decision table:
 
-| Nhu cầu | Nên đặt ở đâu? | Vì sao? |
+| Requirement | Where should it go? | Why? |
 | --- | --- | --- |
-| Kiểm tra user có quyền cập nhật đơn hàng | Tầng service/authorization | Cần principal, tenant, hành động; phải kiểm tra **trước DB**. |
-| Chuẩn hóa status hoặc field phụ trước khi ghi entity | `BeforeConvertCallback` nếu áp dụng nhất quán | Hook xác định trước khi entity được chuyển đổi. |
-| Chuyển value object ⇄ JSON primitive | Custom converter | Đây là vấn đề biểu diễn dữ liệu, không phải nghiệp vụ. |
-| Tự cập nhật người tạo/sửa và thời điểm | Auditing annotations và cấu hình | Tránh lặp mã đặt timestamp/actor ở nhiều service. |
-| Tính nhãn hiển thị không cần persist | `AfterConvertCallback` hoặc DTO mapper | Chỉ xảy ra khi đọc và không thay DB. |
-| Quan sát/debug lifecycle | Application event listener/log/metrics | Không nên thay thế pipeline lưu chính. |
-| Gửi email/ghi event sau khi đơn hàng lưu | Workflow/outbox/event pipeline đáng tin cậy | Tránh side effect thất bại hoặc bị lặp khi retry. |
-| Kiểm soát cập nhật đồng thời | `@Version`/CAS và chính sách retry | Phát hiện stale write. |
-| Giữ nhiều document nhất quán | Transaction hoặc workflow thích hợp | Callback không tạo transaction. |
+| Check whether a user has permission to update an order | Service/authorization layer | Needs principal, tenant, action; must be checked **before DB**. |
+| Normalize status or auxiliary fields before writing an entity | `BeforeConvertCallback` if applied consistently | Deterministic hook before the entity is converted. |
+| Convert value object ⇄ JSON primitive | Custom converter | Data representation concern, not business logic. |
+| Automatically populate creator/modifier and timestamps | Auditing annotations and configuration | Avoids duplicating timestamp/actor logic across services. |
+| Compute non-persisted display labels | `AfterConvertCallback` or DTO mapper | Happens only on read and does not modify DB. |
+| Observe/debug lifecycle | Application event listener/logs/metrics | Should not replace the main save pipeline. |
+| Send email/publish event after order is saved | Reliable workflow/outbox/event pipeline | Prevents failed or duplicated side effects on retries. |
+| Control concurrent updates | `@Version`/CAS and retry policy | Detects stale writes. |
+| Keep multiple documents consistent | Transaction or appropriate workflow | Callbacks do not create transactions. |
 
-Không nên “dồn” mọi thứ vào một `BeforeConvertCallback` vì nó được gọi trước ghi. Việc làm đó làm ranh giới nghiệp vụ khó kiểm thử, tạo hidden side effect và có thể chạy lặp ngoài dự kiến.
+Do not “cram” everything into a `BeforeConvertCallback` just because it runs before writing. Doing so makes business boundaries hard to test, introduces hidden side effects, and can cause unexpected repeated execution.
 
-## 19. Kiểm thử lifecycle có thứ tự và oracle độc lập
+## 19. Testing lifecycle with ordering and independent oracles
 
-### 19.1. Unit test callback
+### 19.1. Unit testing a callback
 
-Ví dụ test trực tiếp logic normalization mà không cần Couchbase Server:
+Example directly testing normalization logic without needing Couchbase Server:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -890,25 +890,25 @@ class NormalizeOrderStatusTest {
 }
 ```
 
-Test này chứng minh **logic Java** của callback, nhưng **không chứng minh Spring đã đăng ký bean hoặc callback thực sự được gọi khi save**.
+This test proves the callback's **Java logic**, but **does not prove Spring registered the bean or that the callback actually runs during save**.
 
-### 19.2. Integration test Spring Data + Couchbase SDK
+### 19.2. Spring Data + Couchbase SDK integration test
 
-Một integration test có thể:
+An integration test can:
 
-1. Bật Spring context, repository và các callback cần kiểm tra.
-2. Tạo bucket/scope/collection test.
-3. Gọi `repository.save(new OrderDocument(id, " confirmed "))`.
-4. Đọc trực tiếp bằng Couchbase Java SDK tại đúng collection.
-5. Assert field JSON `status` là `CONFIRMED`, `customer_id` được mapping đúng, `displayLabel` không bị persist.
-6. Gọi `repository.findById(id)` và assert `displayLabel` đã được tính sau convert.
-7. Assert `createdAt`/`updatedAt` được điền khi auditing bật và `@Version` được quản lý đúng.
-8. Thử cập nhật stale entity để phát hiện CAS conflict.
+1. Start the Spring context, repository, and callbacks under test.
+2. Create the test bucket/scope/collection.
+3. Call `repository.save(new OrderDocument(id, " confirmed "))`.
+4. Read directly with the Couchbase Java SDK from the exact collection.
+5. Assert JSON field `status` is `CONFIRMED`, `customer_id` is mapped correctly, and `displayLabel` was not persisted.
+6. Call `repository.findById(id)` and assert `displayLabel` was computed after conversion.
+7. Assert `createdAt`/`updatedAt` are populated when auditing is enabled and `@Version` is managed properly.
+8. Attempt a stale entity update to detect a CAS conflict.
 
-Ví dụ pseudo-assertion:
+Pseudo-assertion example:
 
 ```java
-// SDK oracle: đọc JSON trực tiếp, tránh chỉ save rồi find cùng API.
+// SDK oracle: read JSON directly, avoid only saving and finding with the same API.
 var raw = sdk.bucket("shop")
     .scope("commerce")
     .collection("orders")
@@ -919,103 +919,102 @@ assertEquals("CONFIRMED", raw.getString("status"));
 assertFalse(raw.containsKey("displayLabel"));
 ```
 
-Đoạn kiểm tra này giả định test đã có `sdk` và `id`; `assertFalse` đến từ JUnit. Nó minh họa cách tách test mapping/persist khỏi test callback đọc.
+This check assumes the test already has `sdk` and `id`; `assertFalse` comes from JUnit. It illustrates separating mapping/persistence tests from read-callback tests.
 
-### 19.3. Kiểm thử auditing không dùng so sánh thời gian tuyệt đối
+### 19.3. Testing auditing without absolute time comparisons
 
-`createdAt` và `updatedAt` phụ thuộc đồng hồ được dùng bởi auditing. Đừng assert một timestamp cố định trừ khi bạn đã inject một `DateTimeProvider`/clock test xác định. Thay vào đó:
+`createdAt` and `updatedAt` depend on the clock used by auditing. Do not assert a fixed timestamp unless you injected a deterministic test `DateTimeProvider`/clock. Instead:
 
-- Assert giá trị không null.
-- Hoặc dùng clock được kiểm soát trong test.
-- Kiểm tra timestamp tạo không bị ghi đè tùy tiện khi update.
-- Kiểm tra actor đến từ `AuditorAware` đúng user.
-- Kiểm tra `@Version`/CAS thay đổi theo mutation và không bị tự đặt thủ công.
+- Assert values are non-null.
+- Or use a controlled clock in tests.
+- Verify the creation timestamp is not arbitrarily overwritten on update.
+- Verify the actor comes from `AuditorAware` with the expected user.
+- Verify `@Version`/CAS changes across mutations and is not manually assigned.
 
-### 19.4. Kiểm thử sự kiện một cách thận trọng
+### 19.4. Testing events carefully
 
-Nếu muốn đo thứ tự callback, dùng một recorder bean chỉ dành cho test để ghi nhận các callback đồng bộ trong cùng operation. Nhưng đừng bắt một thứ tự tuyệt đối giữa tất cả application events và callbacks nếu cấu hình event multicaster cho phép async.
+If you want to measure callback ordering, use a test-only recorder bean to capture synchronous callbacks within the same operation. However, do not enforce an absolute order across all application events and callbacks if the event multicaster configuration permits async execution.
 
-Với bài test after-save notification, phân biệt rõ:
+For after-save notification tests, clearly distinguish:
 
-- “Spring Data phát ra lifecycle event.”
-- “Listener nhận được event.”
-- “Message bên ngoài được gửi thành công.”
+- “Spring Data published the lifecycle event.”
+- “The listener received the event.”
+- “The external message was sent successfully.”
 
-Ba sự kiện trên không có nghĩa tương đương.
+These three events are not equivalent.
 
-## 20. Các lỗi thường gặp và cách chẩn đoán
+## 20. Common errors and how to diagnose them
 
-| Triệu chứng | Giải thích có thể | Cách kiểm tra |
+| Symptom | Possible explanation | How to check |
 | --- | --- | --- |
-| `BeforeConvertCallback` không chạy khi ghi bằng Java SDK. | SDK không đi qua converter Spring Data. | Xem đường truy cập thực tế; đưa logic cần thiết về application layer hoặc dùng Spring Data. |
-| Đặt `BeforeSaveCallback` nhưng IDE không tìm thấy trong package Couchbase. | Nhầm API từ mô-đun Spring Data khác. | Dùng callback được Couchbase hỗ trợ; xem `BeforeSaveEvent` nếu cần quan sát event. |
-| `@CreatedDate` null sau save. | Auditing chưa bật, entity thiếu `@Version`, hoặc ghi bypass framework. | Kiểm tra `@EnableCouchbaseAuditing`, `@Version`, callback registration và đường lưu. |
-| `createdBy` không được điền. | Không có `AuditorAware` phù hợp hoặc không có principal. | Kiểm tra type và bean `AuditorAware<T>`, security context. |
-| `displayLabel` không có trong JSON. | Có `@Transient`, được thiết kế không lưu. | Kiểm tra entity sau đọc; không kỳ vọng field trong Couchbase. |
-| Finder SQL++ trả entity thiếu dữ liệu. | Projection không chọn đủ field/metadata cần thiết. | Xem query, aliases, type filter và cách converter materialize entity. |
-| `@Version` không tăng như bộ đếm 1, 2, 3. | Couchbase dùng CAS opaque chứ không dùng counter app. | Không tự tăng version; kiểm thử optimistic locking. |
-| Callback gửi email hai lần. | Lệnh bị retry hoặc side effect không idempotent. | Dời side effect sang outbox/workflow, có deduplication. |
-| Event listener báo thành công trước khi ghi thực sự hoàn tất. | Event được xử lý async hoặc sự kiện bạn nghe không phải xác nhận transaction. | Tách trạng thái mutation và trạng thái listener. |
-| Sau ghi KV, finder SQL++ chưa thấy document. | Index/scan consistency chưa bắt kịp hoặc query sai keyspace. | Kiểm tra KV theo ID, index, query và consistency. |
-| Xóa TTL không gọi `AfterDeleteEvent`. | Expiry được Couchbase xử lý trên server, không qua Spring Data delete. | Thiết kế giám sát expiry/CDC riêng nếu cần. |
-| Entity thiếu `_class` khi ghi bằng SDK thô. | Type metadata không do Spring converter tạo. | Kiểm tra JSON và query filter/mapping của Spring Data. |
-| Callback chạy nhưng JSON không đổi. | Chỉ sửa field `@Transient` hoặc dùng callback ở chiều đọc. | Kiểm tra field nào được persist và hook nào được gọi. |
-| Tenant A nhận dữ liệu tenant B. | Routing/authorization lỗi, không phải vấn đề chỉ thuộc converter. | Kiểm tra bucket.scope.collection và policy trước khi đọc/ghi. |
+| `BeforeConvertCallback` does not run when writing with the Java SDK. | SDK bypasses the Spring Data converter. | Inspect the actual access path; move necessary logic to the application layer or use Spring Data. |
+| Tried `BeforeSaveCallback` but IDE cannot find it in the Couchbase package. | Confused API from another Spring Data module. | Use callbacks supported by Couchbase; see `BeforeSaveEvent` if you need to observe events. |
+| `@CreatedDate` is null after save. | Auditing not enabled, entity missing `@Version`, or write bypasses framework. | Check `@EnableCouchbaseAuditing`, `@Version`, callback registration, and save path. |
+| `createdBy` is not populated. | No matching `AuditorAware` or no principal present. | Check `AuditorAware<T>` type and bean, and security context. |
+| `displayLabel` is missing in JSON. | Has `@Transient`, designed not to be persisted. | Check entity after read; do not expect the field in Couchbase. |
+| SQL++ finder returns entity with missing data. | Projection does not select enough required fields/metadata. | Check query, aliases, type filter, and how converter materializes entities. |
+| `@Version` does not increment like a 1, 2, 3 counter. | Couchbase uses opaque CAS rather than an app counter. | Do not increment version manually; test optimistic locking. |
+| Callback sends email twice. | Command was retried or side effect is not idempotent. | Move side effect to outbox/workflow with deduplication. |
+| Event listener reports success before write actually finishes. | Event is handled asynchronously or the listened event is not transaction confirmation. | Separate mutation state from listener state. |
+| After KV write, SQL++ finder does not see the document yet. | Index/scan consistency has not caught up or query targets wrong keyspace. | Check KV by ID, indexes, query, and scan consistency. |
+| TTL expiration does not fire `AfterDeleteEvent`. | Expiry is handled by Couchbase on the server, not via Spring Data delete. | Design separate expiry monitoring/CDC if needed. |
+| Entity missing `_class` when written by raw SDK. | Type metadata was not generated by Spring converter. | Inspect JSON and Spring Data query filter/mapping. |
+| Callback runs but JSON does not change. | Only modified a `@Transient` field or used a read-side callback. | Check which fields are persisted and which hook is invoked. |
+| Tenant A receives Tenant B's data. | Routing/authorization bug, not purely a converter issue. | Verify `bucket.scope.collection` and pre-read/write policies. |
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-check exercises
 
-**Câu 1.** `OrderDocument` có field `@Transient String displayLabel`. Sau `repository.save(order)`, bạn không thấy `displayLabel` trong JSON. Có phải save lỗi?
+**Question 1.** `OrderDocument` has a `@Transient String displayLabel` field. After `repository.save(order)`, you do not see `displayLabel` in the JSON. Did the save fail?
 
-**Đáp án:** Không. `@Transient` khiến field này không được persist theo mapping thông thường. Có thể tính lại ở `AfterConvertCallback`.
+**Answer:** No. `@Transient` prevents the field from being persisted by normal mapping. It can be recomputed in `AfterConvertCallback`.
 
-**Câu 2.** Một job trực tiếp gọi Java SDK `collection.upsert(id, json)`. Nó có tự chạy `BeforeConvertCallback<OrderDocument>` và điền `@CreatedDate` không?
+**Question 2.** A job directly calls the Java SDK `collection.upsert(id, json)`. Will it automatically run `BeforeConvertCallback<OrderDocument>` and populate `@CreatedDate`?
 
-**Đáp án:** Không. Job đó không đi qua Spring Data mapping/auditing; cần đặt các quy tắc cần thiết tại nơi dùng SDK hoặc chuyển sang API Spring Data.
+**Answer:** No. That job bypasses Spring Data mapping/auditing; required rules must be applied where the SDK is used or switched to Spring Data APIs.
 
-**Câu 3.** Một listener `BeforeSaveEvent` gọi API thanh toán rồi mutation Couchbase bị CAS conflict. Giao dịch thanh toán có tự rollback không?
+**Question 3.** A `BeforeSaveEvent` listener calls a payment API, and then the Couchbase mutation hits a CAS conflict. Will the payment transaction automatically roll back?
 
-**Đáp án:** Không. Lifecycle event không tự tạo transaction giữa DB và hệ thống thanh toán. Cần thiết kế workflow/outbox phù hợp.
+**Answer:** No. Lifecycle events do not automatically create a transaction between the DB and the payment system. An appropriate workflow/outbox design is needed.
 
-**Câu 4.** Một repository có `@Version long version`. Sau hai lần save, `version` không bằng 2. Điều đó có chứng minh lỗi không?
+**Question 4.** A repository uses `@Version long version`. After two saves, `version` does not equal 2. Does that prove a bug?
 
-**Đáp án:** Không. `@Version` trong Couchbase liên quan CAS opaque; không phải counter do ứng dụng tự tăng.
+**Answer:** No. `@Version` in Couchbase is tied to opaque CAS, not an application-incremented counter.
 
-**Câu 5.** Gọi `findById` thấy document mới nhưng `findByStatus` ngay sau đó chưa thấy. Nên kiểm tra gì?
+**Question 5.** Calling `findById` sees the new document, but `findByStatus` immediately afterward does not. What should you check?
 
-**Đáp án:** Đúng keyspace, mapping/type discriminator, index và scan consistency; không kết luận ngay BeforeConvert đã thất bại.
+**Answer:** Verify the keyspace, mapping/type discriminator, index, and scan consistency; do not immediately conclude `BeforeConvert` failed.
 
-**Câu 6.** Có thể dùng `AfterConvertCallback` để sửa status rồi kỳ vọng Couchbase tự lưu status mới không?
+**Question 6.** Can you use `AfterConvertCallback` to modify `status` and expect Couchbase to automatically save the new status?
 
-**Đáp án:** Không. `AfterConvertCallback` chạy khi materialize entity trong JVM, không tự phát mutation. Muốn persist cần lệnh ghi riêng có kiểm soát.
+**Answer:** No. `AfterConvertCallback` runs when materializing the entity in the JVM and does not emit mutations. To persist changes, issue a separate controlled write command.
 
-**Câu 7.** Application sử dụng reactive repository nhưng chỉ đăng ký `BeforeConvertCallback` đồng bộ. Có chắc callback chạy trong pipeline `Mono` không?
+**Question 7.** The application uses a reactive repository but only registered a synchronous `BeforeConvertCallback`. Is the callback guaranteed to run in the `Mono` pipeline?
 
-**Đáp án:** Không. Reactive dùng các interface callback reactive tương ứng. Phải đăng ký đúng loại và có integration test theo publisher.
+**Answer:** No. Reactive uses the corresponding reactive callback interfaces. You must register the right type and have integration tests covering the publisher.
 
-**Câu 8.** Làm sao chứng minh field chuẩn hóa được **ghi thật** vào Couchbase?
+**Question 8.** How do you prove a normalized field was **actually written** to Couchbase?
 
-**Đáp án:** Tạo entity có input chưa chuẩn hóa, save qua Spring Data, sau đó đọc JSON bằng SDK trực tiếp tại đúng collection và assert giá trị đã chuẩn hóa. Test chỉ gọi lại repository.findById chưa hoàn toàn độc lập.
+**Answer:** Create an entity with unnormalized input, save it via Spring Data, then read the JSON directly with the SDK from the exact collection and assert the normalized value. A test that only calls `repository.findById` back is not completely independent.
 
-## Ghi nhớ
+## Takeaways
 
-- **Ghi:** ứng dụng chọn keyspace và thao tác → entity callback trước chuyển đổi/auditing → `MappingCouchbaseConverter` → KV mutation → kết quả/CAS và lifecycle event phù hợp.
-- **Đọc:** KV/SQL++ → converter khôi phục entity → `AfterConvertCallback` → object cho service.
-- **EntityCallback** thích hợp để biến đổi entity có thứ tự, còn **application events** thích hợp để quan sát; không nhầm giữa hai cơ chế.
-- **Auditing** tự điền metadata khi bật và đi qua Spring Data; với Couchbase, `@Version` quan trọng cho nhận diện creation.
-- **CustomConversions** thay đổi cách một kiểu dữ liệu được lưu/đọc; không nên chứa side effect nghiệp vụ.
-- **CAS** là metadata phiên bản opaque của document, **TTL** là cơ chế hết hạn của server; hai tính chất này không tương đương auditing timestamp.
-- **Java SDK trực tiếp, SQL++ UPDATE, import/ETL và expiry** không tự kích hoạt toàn bộ lifecycle của Spring Data.
-- **Reactive** cần callback reactive và subscriber; không sử dụng mutable thread context thiếu kiểm soát để quyết định tenant hoặc actor.
+- **Write:** application selects keyspace and operation → pre-conversion entity callbacks/auditing → `MappingCouchbaseConverter` → KV mutation → result/CAS and corresponding lifecycle events.
+- **Read:** KV/SQL++ → converter restores entity → `AfterConvertCallback` → object returned to service.
+- **EntityCallback** is suitable for ordered entity transformations, whereas **application events** are suitable for observation; do not confuse the two mechanisms.
+- **Auditing** automatically populates metadata when enabled and routed through Spring Data; in Couchbase, `@Version` is important for creation detection.
+- **CustomConversions** change how a data type is stored/read; they should not contain business side effects.
+- **CAS** is opaque document version metadata and **TTL** is a server expiration mechanism; neither is equivalent to auditing timestamps.
+- **Direct Java SDK calls, SQL++ UPDATE, import/ETL, and expiry** do not automatically trigger the full Spring Data lifecycle.
+- **Reactive** requires reactive callbacks and a subscriber; do not rely on uncontrolled mutable thread context to resolve tenant or actor.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, optimistic locking và auditing.
-2. [Spring Data Couchbase — MappingCouchbaseConverter Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): chuyển đổi giữa entity và `CouchbaseDocument`.
-3. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): hook trước chuyển đổi khi ghi.
-4. [Spring Data Couchbase — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): hook sau materialize khi đọc.
-5. [Spring Data Couchbase — Lifecycle Event Package](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): event và callback có trong module.
-6. [Spring Data Couchbase — EnableCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableCouchbaseAuditing.html): cấu hình auditing và tùy chọn.
-7. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): đăng ký callback, `@Order`, synchronous/reactive và khác biệt so với application events.
-8. [Spring Data Couchbase — CouchbaseCustomConversions Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): đăng ký chuyển đổi tùy chỉnh.
-9. [Spring Data Couchbase — Repository Reference](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, query derivation và SQL++.
-
+1. [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Document`, `@Id`, `@Field`, `@Version`, optimistic locking, and auditing.
+2. [Spring Data Couchbase — MappingCouchbaseConverter Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/MappingCouchbaseConverter.html): conversion between entities and `CouchbaseDocument`.
+3. [Spring Data Couchbase — BeforeConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/BeforeConvertCallback.html): pre-conversion hook on write.
+4. [Spring Data Couchbase — AfterConvertCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/AfterConvertCallback.html): post-materialization hook on read.
+5. [Spring Data Couchbase — Lifecycle Event Package](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/mapping/event/package-summary.html): events and callbacks available in the module.
+6. [Spring Data Couchbase — EnableCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/repository/auditing/EnableCouchbaseAuditing.html): auditing configuration and options.
+7. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): callback registration, `@Order`, synchronous/reactive, and differences from application events.
+8. [Spring Data Couchbase — CouchbaseCustomConversions Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/convert/CouchbaseCustomConversions.html): registering custom conversions.
+9. [Spring Data Couchbase — Repository Reference](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): CRUD, query derivation, and SQL++.

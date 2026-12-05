@@ -1,111 +1,111 @@
-# Redelivery chunk khi worker lỗi trong Spring Batch Remote Chunking
+# Chunk Redelivery When a Worker Fails in Spring Batch Remote Chunking
 
-> **Chương:** Middleware remote chunking  
-> **Mục tiêu:** Hiểu cách message middleware giao lại chunk khi worker gặp lỗi/crash, phân biệt ACK của broker với kết quả xử lý của Spring Batch, xây dựng writer idempotent, chọn retry/DLQ hợp lý và kiểm thử restart khi mở rộng workload lên nhiều JVM. Các ví dụ Spring Batch dùng **5.2.x**, Java 17 và Spring Integration.
+> **Chapter:** Remote Chunking Middleware  
+> **Goal:** Understand how messaging middleware redelivers chunks when a worker fails or crashes, distinguish broker ACKs from Spring Batch processing outcomes, build idempotent writers, choose sensible retry/DLQ policies, and test restarts when scaling workloads across multiple JVMs. Spring Batch examples use **5.2.x**, Java 17, and Spring Integration.
 
-## 1. Tình huống: Worker chết sau khi nhận chunk
+## 1. Scenario: A Worker Dies After Receiving a Chunk
 
-Một job nhập 10 triệu giao dịch có **manager** đọc dữ liệu và chia thành các chunk 100 item. Manager gửi chunk đến một message broker. Nhiều worker ở những JVM khác nhau cùng nhận chunk, chuẩn hóa giao dịch rồi ghi vào PostgreSQL.
+A job importing 10 million transactions has a **manager** reading records and splitting them into 100-item chunks. The manager sends chunks to a message broker. Multiple workers in separate JVMs consume chunks, normalize transactions, and write to PostgreSQL.
 
-Trong lúc worker B đang xử lý một chunk, process của B bị kill. Câu hỏi quan trọng không phải chỉ là “broker có phát lại message không?”, mà là:
+While Worker B is processing a chunk, B's process is killed. The critical questions are not just "does the broker redeliver the message?", but:
 
-- Broker có biết worker **chưa hoàn thành** hay không?
-- Chunk đã ghi thành công vào database **trước khi worker chết** chưa?
-- Reply đã tới manager chưa?
-- Nếu chunk được giao cho worker C, các bản ghi có **bị ghi trùng** không?
-- Job có được báo `COMPLETED` nếu reply bị mất không?
-- Khi restart JobInstance, manager có đọc/gửi lại các item đã được commit không?
+- Does the broker know the worker **did not finish**?
+- Was the chunk committed to the database **before the worker died**?
+- Did the reply reach the manager?
+- If the chunk is redelivered to Worker C, will records be **written twice**?
+- Will the job falsely report `COMPLETED` if a reply is lost?
+- On restarting the JobInstance, will the manager re-read/re-send already committed items?
 
-**Redelivery** là việc message middleware giao lại **cùng yêu cầu chunk** cho một consumer sau một tình huống như consumer mất kết nối, xử lý thất bại, transaction broker rollback hoặc yêu cầu chưa được ACK theo cấu hình. Redelivery là nền tảng để phục hồi, **không phải lời bảo đảm mỗi item chỉ được ghi đúng một lần**.
+**Redelivery** is the messaging middleware delivering **the same chunk request** again to a consumer after an event such as consumer disconnect, processing failure, broker transaction rollback, or missing ACK per configuration. Redelivery is the foundation for recovery, **not a guarantee that each item is written only once**.
 
-### Ví dụ minh họa
+### Illustrative Timeline
 
 ```text
-t0  manager          publish chunk #42 (100 giao dịch) vào request queue
-t1  broker           giao chunk #42 cho worker B
-t2  worker B         ghi dữ liệu xuống DB
-t3  worker B         chết trước khi hoàn tất ACK / reply
-t4  broker           giao lại chunk #42 cho worker C
-t5  worker C         xử lý lại những item của chunk #42
-t6  manager          nhận reply thành công / thất bại để quyết định step
+t0  manager          publishes chunk #42 (100 transactions) to request queue
+t1  broker           delivers chunk #42 to worker B
+t2  worker B         writes data to DB
+t3  worker B         dies before completing ACK / reply
+t4  broker           redelivers chunk #42 to worker C
+t5  worker C         reprocesses items of chunk #42
+t6  manager          receives success / failure reply to decide step outcome
 ```
 
-Tại `t3` có thể đã commit một phần hoặc toàn bộ hiệu ứng của chunk, tùy ranh giới transaction trong worker. Do đó worker C **phải xử lý an toàn khi nhận lại cùng request**, kể cả khi B thật ra đã ghi thành công.
+At `t3`, partial or full chunk effects may already have committed depending on worker transaction boundaries. Therefore Worker C **must handle receiving the same request safely**, even if B actually succeeded in writing.
 
-## 2. Vị trí của middleware trong kiến trúc remote chunking
+## 2. Where Middleware Sits in Remote Chunking Architecture
 
-Spring Batch remote chunking không giống remote partitioning:
+Spring Batch remote chunking differs from remote partitioning:
 
-- **Remote chunking:** Manager có `ItemReader`, đóng gói các item thành chunk rồi gửi đi. Worker nhận chunk và dùng `ItemProcessor`/`ItemWriter` để xử lý. Manager thu thập kết quả từ reply của workers.
-- **Remote partitioning:** Manager gửi mô tả partition; mỗi worker chạy **một Step độc lập**, thường có reader, processor, writer và `StepExecution` riêng.
+- **Remote chunking:** The manager owns the `ItemReader`, packages items into chunks, and sends them out. Workers receive chunks and run `ItemProcessor`/`ItemWriter`. The manager collects worker replies.
+- **Remote partitioning:** The manager sends partition descriptions; each worker runs **an independent Step**, typically with its own reader, processor, writer, and `StepExecution`.
 
-Trong remote chunking, công việc đọc vẫn tập trung ở manager. Mô hình phù hợp khi chi phí **process/write** đủ lớn để bù cho chi phí gửi message; không phù hợp nếu manager đọc source quá chậm, message quá lớn hoặc database đích đã bão hòa.
+In remote chunking, reading remains centralized on the manager. This model fits when **process/write** cost outweighs messaging overhead; it is a poor fit if the manager reads slowly, messages are huge, or the target database is already saturated.
 
 ```mermaid
 flowchart TD
     subgraph MANAGER["Manager JVM"]
-       R["ItemReader"] --> CH["Đóng gói ChunkRequest"]
+       R["ItemReader"] --> CH["Package ChunkRequest"]
        CH --> OUT["Request output channel"]
-       IN["Reply input channel"] --> AGG["Thu thập ChunkResponse<br/>cập nhật StepExecution"]
+       IN["Reply input channel"] --> AGG["Collect ChunkResponse<br/>update StepExecution"]
     end
     OUT --> Q[("Durable request queue")]
     Q --> W1["Worker A<br/>process + write"]
     Q --> W2["Worker B<br/>process + write"]
     Q --> W3["Worker C<br/>process + write"]
-    W1 --> DB[("Database đích")]
+    W1 --> DB[("Target database")]
     W2 --> DB
     W3 --> DB
     W1 --> REP[("Reply queue / channel")]
     W2 --> REP
     W3 --> REP
     REP --> IN
-    W2 -. "crash / chưa ACK" .-> Q
+    W2 -. "crash / unacked" .-> Q
 ```
 
-Các thành phần Spring Batch Integration **5.2.x** liên quan:
+Related Spring Batch Integration **5.2.x** components:
 
-| Thành phần | Ở đâu? | Trách nhiệm |
+| Component | Where? | Responsibility |
 | --- | --- | --- |
-| `RemoteChunkingManagerStepBuilder` | Manager | Tạo manager step với writer gửi request thay cho writer nghiệp vụ |
-| `ChunkMessageChannelItemWriter` | Manager | Gửi `ChunkRequest` và thu thập `ChunkResponse` để tích hợp vào step |
-| `RemoteChunkingWorkerBuilder` | Worker | Xây `IntegrationFlow` nhận chunk, dùng processor/writer, phát reply |
-| `ChunkProcessorChunkHandler` | Worker | Xử lý một request qua `ChunkProcessor` |
-| `ChunkRequest<T>` | Trên wire | Yêu cầu chứa items/metadata cần thiết của chunk |
-| `ChunkResponse` | Trên wire | Kết quả xử lý kèm thông tin đóng góp cho step |
-| JMS / AMQP + Spring Integration adapters | Middleware | Vận chuyển, queue, ACK/nack, redelivery, DLQ, routing |
+| `RemoteChunkingManagerStepBuilder` | Manager | Builds manager step with a request-sending writer instead of a business writer |
+| `ChunkMessageChannelItemWriter` | Manager | Sends `ChunkRequest`s and collects `ChunkResponse`s into step execution |
+| `RemoteChunkingWorkerBuilder` | Worker | Builds an `IntegrationFlow` receiving chunks, invoking processor/writer, emitting replies |
+| `ChunkProcessorChunkHandler` | Worker | Processes one request via `ChunkProcessor` |
+| `ChunkRequest<T>` | Over the wire | Request carrying items and required chunk metadata |
+| `ChunkResponse` | Over the wire | Processing result plus step contribution metadata |
+| JMS / AMQP + Spring Integration adapters | Middleware | Transport, queues, ACK/nack, redelivery, DLQ, routing |
 
-Theo kiến trúc remote chunking, middleware phải hỗ trợ vận chuyển **bền vững** và chỉ phân phối một bản sao của message cho **một consumer tại một thời điểm** trong trạng thái bình thường. Tuy nhiên, sau lỗi vẫn có thể **giao lặp theo thời gian**. Không diễn giải “single consumer” thành “không bao giờ có duplicate”.
+Per remote chunking architecture, middleware must support **durable** delivery and dispatch one message copy to **one consumer at a time** under normal operation. However, after failures it can still **deliver duplicates over time**. Never equate "single consumer" with "never duplicated".
 
-## 3. ACK của broker khác ChunkResponse của Spring Batch
+## 3. Broker ACK Differs from Spring Batch ChunkResponse
 
-Đây là điểm dễ nhầm nhất khi triển khai.
+This is the easiest point to misinterpret in implementation.
 
-| Tín hiệu | Ai phát ra? | Ý nghĩa |
+| Signal | Emitted by | Meaning |
 | --- | --- | --- |
-| **Broker delivery** | JMS/AMQP broker | Request đã được giao cho một consumer |
-| **ACK/commit nhận message** | Listener container / consumer theo cấu hình | Broker có thể loại request khỏi queue vì được coi là đã xử lý xong ở tầng messaging |
-| **DB commit** | Transaction manager của worker | Dữ liệu do writer ghi đã commit trong tài nguyên tương ứng |
-| **`ChunkResponse`** | Worker/Spring Batch Integration | Worker thông báo kết quả chunk để manager tổng hợp |
-| **Manager step `COMPLETED`** | Spring Batch manager | Step tổng hợp đã đáp ứng điều kiện hoàn tất của cơ chế xử lý và phản hồi |
+| **Broker delivery** | JMS/AMQP broker | Request was delivered to a consumer |
+| **Message ACK/commit** | Listener container / consumer per config | Broker can remove the request from the queue as handled at the messaging layer |
+| **DB commit** | Worker's transaction manager | Writer changes are committed in the target resource |
+| **`ChunkResponse`** | Worker / Spring Batch Integration | Worker reports chunk outcome for manager aggregation |
+| **Manager step `COMPLETED`** | Spring Batch manager | Aggregating step satisfied completion conditions for processing and replies |
 
-**Không được coi ACK và DB commit là một hành động nguyên tử** nếu không có cơ chế transaction phối hợp rõ ràng. Chúng thường thuộc **hai hệ thống khác nhau**.
+**Never treat ACK and DB commit as a single atomic action** without an explicit coordinated transaction mechanism. They usually belong to **two separate systems**.
 
-Một số cấu hình nguy hiểm:
+Dangerous configurations:
 
-- **ACK quá sớm:** Broker thấy request thành công trước khi DB commit. Worker crash sau ACK nhưng trước commit → broker có thể **không redeliver**; chunk nguy cơ mất.
-- **ACK sau commit:** DB đã ghi nhưng ACK chưa hoàn thành. Worker crash → broker redeliver; chunk có thể **bị xử lý lại**.
-- **Reply trước DB commit:** Manager có thể thấy thành công khi DB vẫn có thể rollback → kết quả sai.
-- **DB commit rồi reply thất lạc:** Worker đã hoàn thành nhưng manager chưa biết; manager phải có đường timeout/recovery và worker phải idempotent nếu request đến lần nữa.
+- **ACK too early:** Broker sees success before DB commit. Worker crashes after ACK before commit → broker **does not redeliver**; chunk is at risk of loss.
+- **ACK after commit:** DB committed while ACK has not completed. Worker crashes → broker redelivers; chunk may be **reprocessed**.
+- **Reply before DB commit:** Manager can observe success while DB may still roll back → corrupted outcome.
+- **DB commit then lost reply:** Worker finished while manager remains unaware; manager needs timeout/recovery paths and workers must be idempotent if redelivered.
 
-Thứ tự xử lý khuyến nghị về mặt logic:
+Logically recommended processing order:
 
 ```text
 receive request → validate → process → DB commit → prepare/publish reply → broker ACK
 ```
 
-Đây là **mục tiêu thiết kế**, không phải thứ tự được mọi JMS/AMQP adapter bảo đảm mặc định. Ngay cả khi theo thứ tự này vẫn tồn tại cửa sổ crash giữa DB commit và reply/ACK; do đó phải có dedup/idempotency và thử nghiệm mất kết nối.
+This is a **design target**, not an order guaranteed by default across every JMS/AMQP adapter. Even following this order leaves a crash window between DB commit and reply/ACK; therefore deduplication/idempotency and disconnect tests are mandatory.
 
-### Timeline sau DB commit nhưng trước ACK
+### Timeline After DB Commit Before ACK
 
 ```mermaid
 sequenceDiagram
@@ -116,90 +116,90 @@ sequenceDiagram
     participant B as Worker B
     M->>Q: ChunkRequest #42
     Q->>A: Deliver #42
-    A->>DB: Xử lý và COMMIT dữ liệu
-    Note over A: Crash trước reply/ACK
-    Q->>B: Redelivery #42
-    B->>DB: Ghi idempotent / dedup
-    DB-->>B: Không sinh side effect trùng
-    B->>Q: Reply thành công (theo transport)
+    A->>DB: Process and COMMIT data
+    Note over A: Crash before reply/ACK
+    Q->>B: Redeliver #42
+    B->>DB: Idempotent write / dedup
+    DB-->>B: No duplicate side effects
+    B->>Q: Success reply (per transport)
     B->>Q: ACK request
     Q-->>M: ChunkResponse #42
-    M->>M: Tổng hợp, chỉ kết thúc khi phù hợp
+    M->>M: Aggregate, complete only when appropriate
 ```
 
-Thứ tự gửi reply và ACK thực tế phải xét transaction của listener container, outbound adapter và broker, không chỉ nhìn sơ đồ.
+Actual reply sending and ACK ordering must account for listener container transactions, outbound adapters, and the broker—not just the diagram.
 
-## 4. Bảo đảm delivery nào là thực tế?
+## 4. Which Delivery Guarantee Is Realistic?
 
-Trong hệ phân tán, một worker không thể tự phân biệt mọi trường hợp “worker trước đã commit hay chưa” chỉ bằng việc nhận request. Hai kịch bản sau có thể trông giống nhau từ phía broker:
+In a distributed system, a worker cannot distinguish every case of "did the prior worker commit or not?" merely from receiving a request. These two scenarios look identical to the broker:
 
-- Worker A chết **trước khi commit DB**.
-- Worker A commit DB **thành công nhưng chết trước khi ACK**.
+- Worker A died **before DB commit**.
+- Worker A **committed DB successfully, then died before ACK**.
 
-Ở cả hai, broker có thể gửi lại request. Vì vậy một lựa chọn phổ biến là:
+In both, the broker may redeliver the request. Thus a common realistic choice is:
 
-**At-least-once delivery + xử lý idempotent + giám sát/đối soát.**
+**At-least-once delivery + idempotent processing + monitoring/reconciliation.**
 
-- **At-most-once:** Không cố giao lại sau một số kiểu lỗi; rủi ro mất công việc.
-- **At-least-once:** Request có thể được giao lại; cần chịu được duplicate.
-- **Exactly-once effect:** Là mục tiêu **nghiệp vụ end-to-end**, đạt được nhờ transaction, idempotency, khóa duy nhất và quy trình phục hồi; không phải thuộc tính tự động của `@Transactional` hay “durable queue”.
+- **At-most-once:** Does not attempt redelivery after certain failures; risks losing work.
+- **At-least-once:** Requests can be redelivered; must tolerate duplicates.
+- **Exactly-once effect:** An **end-to-end business** goal achieved through transactions, idempotency, unique keys, and recovery workflows; not an automatic property of `@Transactional` or "durable queues".
 
-Một broker có thể cung cấp transaction/ack semantics mạnh cho **chính broker**, nhưng không có nghĩa một DB khác được tự động tham gia cùng atomic commit. Distributed/XA transaction là lựa chọn hạ tầng riêng, có chi phí và giới hạn vận hành đáng kể; **không mặc định tồn tại** trong remote chunking.
+A broker can offer strong transactions/ack semantics for **the broker itself**, which does not mean an external DB automatically joins the same atomic commit. Distributed/XA transactions are a separate infrastructure choice with substantial operational cost and constraints; they **do not exist by default** in remote chunking.
 
-## 5. Những tình huống worker lỗi và tác động của redelivery
+## 5. Worker Failure Scenarios and Redelivery Impact
 
-| Sự cố | Request có thể được redeliver? | Rủi ro cần giải quyết |
+| Failure | Can request redeliver? | Risk to resolve |
 | --- | --- | --- |
-| Worker chết trước khi nhận request | Có, nếu request đã được publish bền vững | Request còn ở queue; worker khác tiếp tục |
-| Worker nhận rồi chết trước DB commit, chưa ACK | Có, khi broker requeue theo cấu hình | Xử lý lại an toàn; transaction chưa commit rollback |
-| Worker commit DB rồi chết trước ACK | Có | Duplicate write/side effect nếu writer không idempotent |
-| Consumer ACK trước DB commit rồi chết | **Có thể không** | Mất chunk: ACK sớm là lỗi thiết kế delivery |
-| DB ghi thành công, reply không tới manager | Có thể không tự redeliver nếu request đã ACK | Manager chờ/timeout; cần reconcile hoặc chủ động retry an toàn |
-| Manager chết trong lúc request còn in-flight | Phụ thuộc trạng thái queue, reply và checkpoint | Chunk có thể được xử lý khi manager vắng mặt |
-| Worker ném lỗi dữ liệu không thể sửa | Có thể redeliver lặp nếu cấu hình sai | Poison message, cần giới hạn redelivery/DLQ |
-| Broker restart | Chỉ khôi phục message được cấu hình lưu bền vững | Queue/message persistence và confirm của publisher |
-| Hai worker xử lý duplicate do sự cố mạng/lease | Có thể xảy ra trong mô hình custom | Concurrent dedup, unique key, tránh cùng side effect |
+| Worker dies before receiving request | Yes, if request was published durably | Request stays queued; another worker picks it up |
+| Worker receives then dies before DB commit, unacked | Yes, when broker requeues per config | Safe reprocessing; uncommitted transaction rolls back |
+| Worker commits DB then dies before ACK | Yes | Duplicate writes/side effects if writer is non-idempotent |
+| Consumer ACKs before DB commit then dies | **Likely not** | Lost chunk: premature ACK is a delivery design bug |
+| DB writes succeed, reply fails to reach manager | May not auto-redeliver if request was ACKed | Manager waits/times out; needs reconciliation or safe proactive retry |
+| Manager dies while requests are in flight | Depends on queue, reply, and checkpoint state | Chunks may finish while manager is absent |
+| Worker throws unfixable data error | May redeliver repeatedly if misconfigured | Poison message; requires redelivery cap / DLQ |
+| Broker restarts | Recovers only durably persisted messages | Queue/message persistence and publisher confirms |
+| Two workers process duplicates due to network/lease issue | Possible in custom setups | Concurrent deduplication, unique keys, prevent double side effects |
 
-**Không coi mọi broker đều mặc định requeue message chưa xử lý.** JMS và AMQP có cơ chế ACK/transaction/requeue riêng; kết quả phụ thuộc listener container, acknowledgment mode, channel transaction, policy broker và cấu hình queue durability.
+**Do not assume every broker requeues unhandled messages by default.** JMS and AMQP have distinct ACK/transaction/requeue rules; outcomes depend on listener containers, acknowledgment modes, channel transactions, broker policies, and queue durability settings.
 
-## 6. Thiết kế khóa idempotency cho chunk và từng item
+## 6. Designing Idempotency Keys for Chunks and Individual Items
 
-Có **hai tầng định danh** khác nhau.
+There are **two distinct identification layers**.
 
-### Tầng request/chunk
+### Request/Chunk Layer
 
-`ChunkRequest` của Spring Batch chứa thông tin tương quan như step execution và sequence. Với hệ thống lưu dedup tùy chỉnh, có thể định danh một **lần gửi request** bằng tuple:
+Spring Batch's `ChunkRequest` carries correlation data such as step execution and sequence. For custom deduplication tracking, a **request dispatch** can be identified by a tuple:
 
 ```text
 requestIdentity = service + jobExecutionId + stepExecutionId + chunkSequence
 ```
 
-Giữ nguyên identity khi **broker redeliver cùng request**. Nếu tạo message mới khi resend và thay sequence tùy ý, dedup theo request có thể không nhận ra yêu cầu cũ.
+Preserve the same identity when the **broker redelivers the same request**. Creating a brand-new message with an arbitrary sequence on resend breaks request-level deduplication.
 
-Nhưng **khóa request không đủ cho restart**: khi restart cùng JobInstance, một `JobExecution`/`StepExecution` mới có thể khiến request identity thay đổi dù item nghiệp vụ giống nhau.
+However, **request keys alone are insufficient across restarts**: restarting the same JobInstance creates a new `JobExecution`/`StepExecution`, changing request identity even for the same business items.
 
-### Tầng business item
+### Business Item Layer
 
-Cần thêm khóa ổn định độc lập với lần chạy:
+Add a stable key independent of execution attempts:
 
 ```text
 itemIdentity = sourceSystem + sourceRecordId + businessVersion
 ```
 
-Ví dụ `sourceSystem=accounting`, `sourceRecordId=INV-00127`, `businessVersion=3`. Tùy nghiệp vụ, khóa có thể đơn giản hơn (chỉ `sourceRecordId`) hoặc cần thêm version để không ghi đè sự kiện cập nhật hợp lệ.
+For example, `sourceSystem=accounting`, `sourceRecordId=INV-00127`, `businessVersion=3`. Depending on business rules, the key can be simpler (`sourceRecordId` alone) or include a version so valid updates are not overwritten.
 
-| Khóa | Bảo vệ tốt nhất ở đâu? | Giới hạn |
+| Key | Protects best against | Limitations |
 | --- | --- | --- |
-| Request/chunk ID | Cùng request được giao lại do broker/worker lỗi | Không chắc nhận ra item được đọc lại ở JobExecution mới |
-| Item business key | Ghi một bản ghi nghiệp vụ nhiều lần | Cần thiết kế version và nghĩa của conflict |
-| Event ID | Xử lý side effect/event tối đa một lần theo contract | Phải được duy trì từ source đến target |
-| Database unique constraint | Ngăn row trùng ở tầng lưu trữ | Không tự ngăn email/HTTP call trùng |
+| Request/chunk ID | Same request redelivered due to broker/worker error | May not recognize items re-read in a new JobExecution |
+| Item business key | Writing the same business record multiple times | Requires versioning and conflict semantics |
+| Event ID | Executing side effects/events at most once per contract | Must be preserved end-to-end from source to target |
+| Database unique constraint | Prevents duplicate rows at storage layer | Does not automatically block duplicate emails or HTTP calls |
 
-**Đừng đặt ID sinh ngẫu nhiên mỗi lần xử lý vào item để chống trùng.** Hai lần redelivery sẽ có ID khác nhau và mất tác dụng.
+**Never generate a random ID per processing attempt as a deduplication key.** Two redeliveries get two different IDs and defeat deduplication.
 
-## 7. Writer idempotent: Ví dụ PostgreSQL và Spring Batch worker
+## 7. Idempotent Writer: PostgreSQL and Spring Batch Worker Example
 
-Giả sử mỗi invoice đến từ nguồn có `source_record_id` **bất biến**. Một bảng có unique key:
+Suppose every invoice from the source has an **immutable** `source_record_id`. Table with a unique key:
 
 ```sql
 CREATE TABLE invoice_import (
@@ -209,7 +209,7 @@ CREATE TABLE invoice_import (
 );
 ```
 
-Với dữ liệu bất biến, chiến lược tối thiểu là `INSERT ... ON CONFLICT DO NOTHING`. Cùng một record gửi lại sẽ không tạo thêm hàng.
+With immutable data, the minimal strategy is `INSERT ... ON CONFLICT DO NOTHING`. Re-sending the same record will not insert another row.
 
 ```java
 package com.example.batch.remote;
@@ -253,22 +253,22 @@ public class IdempotentInvoiceWriterConfig {
 }
 ```
 
-**Những điều phải hiểu trước khi dùng mẫu:**
+**Things to understand before using this pattern:**
 
-1. `TransactionTemplate` mở/ghép transaction ở **worker thread đang chạy writer**. Nó đảm bảo các JDBC writes bên trong cùng transaction nếu `JdbcTemplate` dùng `DataSource` do transaction manager này quản lý.
-2. Khi broker redeliver sau DB commit, insert trùng key sẽ không tạo row mới. Tuy nhiên `DO NOTHING` **có thể che giấu sự khác nhau giữa hai payload có cùng ID**; phải bổ sung kiểm tra `source_hash` hoặc cơ chế reject/alert khi có conflict không tương đương.
-3. Với `ON CONFLICT DO NOTHING`, JDBC update count có thể bằng 0; nếu chuyển sang `JdbcBatchItemWriter`, cần hiểu cấu hình `assertUpdates` và chính sách business khi count=0.
-4. Mẫu này chỉ idempotent **đối với DB row**. Nếu trước hoặc sau writer còn gửi email, cập nhật cache không transactional hoặc gọi API thanh toán, những hành động ấy cần cơ chế idempotency/outbox riêng.
-5. `TransactionTemplate` **không tự tạo transaction broker bao trùm request ACK và reply**. Cấu hình listener JMS/AMQP, outbound adapter và broker là một lớp khác.
-6. Khi dùng worker với processor sinh output mới, hãy bảo đảm processor **stateless hoặc idempotent**; nếu processor tạo UUID/giá trị random/time-dependent ở mỗi lần xử lý, kết quả redelivery có thể không tương đương.
+1. `TransactionTemplate` starts/joins a transaction on the **worker thread executing the writer**. JDBC writes inside share one transaction provided `JdbcTemplate` uses a `DataSource` managed by that transaction manager.
+2. When the broker redelivers after DB commit, a duplicate-key insert creates no new row. However, `DO NOTHING` **can mask differences between two payloads sharing the same ID**; add a `source_hash` check or reject/alert on non-matching conflicts.
+3. With `ON CONFLICT DO NOTHING`, JDBC update counts can be 0; if switching to `JdbcBatchItemWriter`, verify `assertUpdates` settings and business policy when count is 0.
+4. This pattern is idempotent **only for DB rows**. If you also send emails, update non-transactional caches, or call payment APIs before or after the writer, those actions need their own idempotency/outbox mechanisms.
+5. `TransactionTemplate` **does not wrap broker request ACK and reply in a single transaction**. JMS/AMQP listeners, outbound adapters, and broker configs are a separate layer.
+6. When pairing with a worker processor that generates new outputs, keep the processor **stateless or deterministic**; generating UUIDs, random values, or current timestamps per attempt yields non-equivalent redelivery outputs.
 
-### Không được nhầm insert conflict với xử lý thành công nghiệp vụ
+### Never Confuse an Insert Conflict with Business Success
 
-Ví dụ một invoice có `sourceRecordId=INV-42`, lần đầu amount=100, lần redelivery amount=999. `ON CONFLICT DO NOTHING` sẽ giữ giá trị cũ và trả thành công về mặt SQL, nhưng nguồn dữ liệu đã **mâu thuẫn**. Production nên xác minh checksum/version khi detect conflict và báo lỗi/đưa quarantine, không âm thầm coi request nào cũng tương đương.
+Suppose invoice `sourceRecordId=INV-42` arrives first with `amount=100`, then on redelivery with `amount=999`. `ON CONFLICT DO NOTHING` preserves the old value and returns SQL success even though source data **contradicts itself**. Production systems should verify checksums/versions on conflict and raise errors/quarantine rather than silently treating conflicting requests as equivalent.
 
-## 8. Hai kiểu dedup: Item key và chunk ledger
+## 8. Two Deduplication Styles: Item Keys and Chunk Ledgers
 
-Nếu cần xác định chunk nào đã commit, có thể sử dụng một **chunk ledger** trong DB cùng transaction với ghi nghiệp vụ.
+If you need to track which chunks committed, you can maintain a **chunk ledger** in the same DB transaction as business writes.
 
 ```sql
 CREATE TABLE processed_chunk (
@@ -278,42 +278,42 @@ CREATE TABLE processed_chunk (
 );
 ```
 
-Quy trình khái niệm (đây là **pseudocode**, không phải API có sẵn trong `RemoteChunkingWorkerBuilder`):
+Conceptual flow (this is **pseudocode**, not a built-in API on `RemoteChunkingWorkerBuilder`):
 
 ```text
 BEGIN WORKER DB TRANSACTION
   INSERT processed_chunk(request_key, payload_checksum)
     ON CONFLICT DO NOTHING
 
-  IF request_key đã tồn tại:
-      kiểm tra payload_checksum giống request gốc
-      IF giống và bản ghi chunk đã commit: không ghi business lần nữa
-      ELSE: FAIL với lỗi xung đột/đang xử lý
+  IF request_key already existed:
+      verify payload_checksum matches original request
+      IF matches and chunk record already committed: skip business writes
+      ELSE: FAIL with conflict / in-progress error
   ELSE:
-      validate + write tất cả item bằng writer idempotent
+      validate + write all items using idempotent writer
 COMMIT WORKER DB TRANSACTION
 
-Publish ChunkResponse theo hợp đồng remote chunking
-ACK request theo semantics của broker/listener
+Publish ChunkResponse per remote chunking contract
+ACK request per broker/listener semantics
 ```
 
-Vì marker và writes cùng nằm trong transaction, nếu worker crash trước commit, **marker cũng rollback** và lần redelivery có thể xử lý lại. Nếu marker đã commit, lần giao trùng có thể nhận diện và bỏ qua việc ghi.
+Because the marker and writes share the same transaction, if the worker crashes before commit, **the marker also rolls back** and redelivery can reprocess it. Once committed, duplicate deliveries recognize the marker and skip rewriting.
 
-**Điểm quan trọng về race:** Hai consumer có thể nhận hai bản sao cùng request gần như đồng thời. Không dùng một `HashSet` trong RAM để quyết định “chunk này đã chạy”. Unique constraint và transaction/isolation/locking của DB phải tạo ra hành vi xác định khi insert cùng key. Với PostgreSQL, các thao tác unique conflict có thể chờ transaction khác kết thúc; cần xử lý timeout và lỗi phù hợp.
+**Important race point:** Two consumers may receive two copies of the same request nearly simultaneously. Never use an in-memory `HashSet` to decide "this chunk already ran." Database unique constraints and transaction isolation/locking must enforce deterministic behavior on concurrent same-key inserts. In PostgreSQL, unique-conflict inserts wait for the concurrent transaction to finish; handle timeouts and errors appropriately.
 
-Ledger theo chunk không thay thế item business key khi manager restart và **tạo chunk mới chứa lại item cũ** với request key mới. Để bảo đảm tính đúng đắn qua restart, cần cơ chế item-level idempotency hoặc snapshot/manifest phối hợp với metadata của manager.
+A chunk-level ledger does not replace item business keys when the manager restarts and **creates new chunks containing old items** under new request keys. End-to-end restart correctness requires item-level idempotency or snapshots/manifests coordinated with manager metadata.
 
-### Khi nào phải dùng outbox?
+### When Is an Outbox Required?
 
-Nếu vừa ghi DB vừa muốn đảm bảo **sự kiện kết quả** được phát đi cuối cùng, một thiết kế có thể ghi row `outbox` trong cùng DB transaction rồi có một publisher riêng phát message và đánh dấu đã gửi. Publisher cũng có thể phát trùng sau crash; consumer/reply handler phải chịu duplicate.
+If you need to write to the DB and guarantee a **result event** is eventually emitted, one pattern writes an `outbox` row inside the same DB transaction and uses a separate publisher to send messages and mark them sent. That publisher can also emit duplicates on crash, so consumers/reply handlers must handle duplicates.
 
-Khi tích hợp với Spring Batch remote chunking, không tự ý thay giao thức `ChunkResponse` bằng outbox mà không bảo toàn correlation, contribution/counters và trạng thái chờ của `ChunkMessageChannelItemWriter`. Outbox là lựa chọn kiến trúc cần tích hợp/test đầy đủ, **không phải cấu hình mặc định** của hai builder.
+When integrating with Spring Batch remote chunking, never blindly replace `ChunkResponse` with an outbox without preserving correlation, contributions/counters, and `ChunkMessageChannelItemWriter`'s waiting state. An outbox is an architectural choice requiring full integration testing, **not the default behavior** of the two builders.
 
-## 9. Ví dụ manager và worker bằng Spring Batch Integration 5.2
+## 9. Manager and Worker Example in Spring Batch Integration 5.2
 
-Phần dưới đây minh họa **wiring Batch Integration**, không gồm cấu hình JMS/AMQP adapter end-to-end. Channel beans phải được kết nối đến broker thật với request và reply destination bền vững.
+The snippets below illustrate **Batch Integration wiring**, excluding full end-to-end JMS/AMQP adapter configs. Channel beans must connect to a real broker with durable request and reply destinations.
 
-### Manager step
+### Manager Step
 
 ```java
 import org.springframework.batch.core.Step;
@@ -346,13 +346,13 @@ Step invoiceManagerStep(
 }
 ```
 
-- `Invoice` là kiểu item ứng dụng định nghĩa (ví dụ record ở phần 7).
-- Manager có `ItemReader`, **không cấu hình business `ItemWriter`**. Builder đặt writer gửi chunk và thu reply.
-- `incoming` phải là `PollableChannel` theo API Spring Batch 5.2 (ví dụ `QueueChannel` nối inbound broker adapter), không chỉ một `MessageChannel` bất kỳ.
-- `maxWaitTimeouts(20)` kiểm soát số lần manager chờ mà không nhận kết quả ở cuối step, theo messaging template/receive timeout đã cấu hình. **Không đồng nghĩa 20 lần broker redelivery** hay 20 lần retry business.
-- `transactionManager` điều phối ranh giới transaction **manager-side**, nhất là khi reader sử dụng tài nguyên transactional. Nó không bao trùm transaction DB ở remote worker.
+- `Invoice` is an application-defined item type (e.g., the record in Section 7).
+- The manager has an `ItemReader` and **configures no business `ItemWriter`**. The builder installs a writer that dispatches chunks and collects replies.
+- `incoming` must be a `PollableChannel` per the Spring Batch 5.2 API (such as a `QueueChannel` wired to an inbound broker adapter), not an arbitrary `MessageChannel`.
+- `maxWaitTimeouts(20)` bounds how many times the manager waits without progress at the end of the step, per configured messaging template/receive timeout. **It does not mean 20 broker redeliveries** or 20 business retries.
+- `transactionManager` governs **manager-side** transaction boundaries, especially if the reader uses transactional resources. It does not span remote worker DB transactions.
 
-### Worker integration flow
+### Worker Integration Flow
 
 ```java
 import org.springframework.batch.integration.chunk.RemoteChunkingWorkerBuilder;
@@ -379,130 +379,130 @@ IntegrationFlow invoiceWorkerFlow(
 }
 ```
 
-Builder tạo flow với `ChunkProcessorChunkHandler` ở worker. Cấu hình này không quyết định request broker được ACK lúc nào: đó là trách nhiệm của **listener container + Spring Integration adapter** được nối tới `incomingChunkRequests` và `outgoingChunkReplies`.
+The builder constructs a flow with `ChunkProcessorChunkHandler` on the worker. This config does not control when the broker request is ACKed: that belongs to the **listener container + Spring Integration adapters** wired to `incomingChunkRequests` and `outgoingChunkReplies`.
 
-**Ranh giới ứng dụng:** Hai đoạn mã chưa bao gồm dependency `spring-batch-integration`, broker client, serializer, reply adapter, xác thực TLS, retry/DLQ và Job tổng thể. Người học phải dùng đúng phiên bản Spring Integration/JMS/AMQP tương thích Batch 5.2 và kiểm thử trong môi trường chạy thật.
+**Application boundary:** these two snippets omit `spring-batch-integration` dependencies, broker clients, serializers, reply adapters, TLS/auth, retry/DLQ, and the overall `Job`. Use Spring Integration/JMS/AMQP versions compatible with Batch 5.2 and test in a real runtime environment.
 
-### Vì sao không tự gọi `.taskExecutor(...)` ở worker builder?
+### Why Not Call `.taskExecutor(...)` on the Worker Builder?
 
-`RemoteChunkingWorkerBuilder` tạo một `IntegrationFlow`; **số consumer thread đồng thời** được quyết định bởi inbound message listener container, executor, concurrency setting và số worker instance. Đó là cấu hình transport/integration, khác `StepBuilder.taskExecutor(...)` của multi-threaded chunk step cục bộ.
+`RemoteChunkingWorkerBuilder` builds an `IntegrationFlow`; **concurrent consumer thread count** is controlled by the inbound message listener container, executor, concurrency settings, and worker instance count. That is transport/integration configuration, distinct from `StepBuilder.taskExecutor(...)` in a local multi-threaded chunk step.
 
-## 10. Redelivery và dead-letter queue: Những điều cần cấu hình
+## 10. Redelivery and Dead-Letter Queues: What Must Be Configured
 
-Một hệ thống dùng JMS hoặc RabbitMQ/AMQP cần thiết kế chính sách ở **tầng message consumer**. Các tên setting cụ thể phụ thuộc broker/adapter/version; bảng dưới đây thể hiện nguyên tắc thay vì khẳng định một config chung áp dụng cho mọi middleware.
+A system using JMS or RabbitMQ/AMQP requires policies at the **message consumer layer**. Exact setting names depend on broker/adapter/version; the table below states principles rather than claiming one universal config across every middleware.
 
-| Chủ đề | Cần quyết định | Rủi ro nếu bỏ qua |
+| Topic | Decision needed | Risk if omitted |
 | --- | --- | --- |
-| Durable request queue | Queue và message được giữ qua broker restart | Mất request sau sự cố broker |
-| Publisher confirm | Manager biết broker đã nhận message | “Gửi thành công” ở client chưa chắc được lưu bền vững |
-| Manual/transacted acknowledgment | ACK sau khi việc xử lý và reply được bảo đảm theo protocol | ACK sớm làm mất request; ACK muộn gây duplicate |
-| Prefetch / consumer concurrency | Giới hạn chunk in-flight trên mỗi worker | Quá nhiều message bị giữ bởi một worker chết |
-| Redelivery delay/backoff | Chờ khi lỗi tạm thời (DB down, broker glitch) | Loop retry dồn dập làm hệ thống tệ hơn |
-| Max delivery attempts | Giới hạn lần thử theo loại lỗi | Poison message lặp vô hạn |
-| DLQ / parking queue | Lưu request không thể xử lý sau ngưỡng lỗi | Mất dấu vết, cần recovery thủ công |
-| Reply durability / correlation | Manager nhận hoặc khôi phục được kết quả | DB commit nhưng manager chờ vô hạn |
-| Message TTL / retention | Không xóa job đang chạy dài một cách vô tình | Message hết hạn trước khi worker nhận |
-| Serializer/schema version | Worker hiểu đúng kiểu item và request | Deserialize fail, không thể replay khi nâng cấp |
-| Security | Xác thực producer/consumer, mã hóa, giới hạn size | Message giả, lộ dữ liệu, quá tải |
+| Durable request queue | Queue and messages survive broker restarts | Request loss after broker outage |
+| Publisher confirms | Manager knows the broker accepted the message | Client "send succeeded" does not mean durable storage |
+| Manual/transacted acknowledgment | ACK only after processing and reply are secured per protocol | Early ACK loses requests; late ACK causes duplicates |
+| Prefetch / consumer concurrency | Bound in-flight chunks per worker | A dead worker pins too many unacked messages |
+| Redelivery delay/backoff | Pause on transient errors (DB down, broker glitch) | Tight retry loops worsen outages |
+| Max delivery attempts | Cap retries by error category | Poison messages loop forever |
+| DLQ / parking queue | Hold unprocessable requests after exceeding threshold | Lost audit trail; no manual recovery path |
+| Reply durability / correlation | Manager receives or recovers results | DB commits while manager waits forever |
+| Message TTL / retention | Do not expire long-running jobs prematurely | Messages expire before workers consume them |
+| Serializer/schema version | Workers understand item and request formats | Deserialization failures block replay across upgrades |
+| Security | Producer/consumer auth, encryption, size limits | Spoofed messages, data leaks, overload |
 
-**Không trộn các tầng retry:**
+**Never mix retry layers carelessly:**
 
-1. **Item retry** (Spring Batch fault tolerance) cho lỗi nghiệp vụ/DB của item, cấu hình theo nơi thực thi.
-2. **Listener/broker redelivery** cho request chunk khi transport/consumer chưa hoàn thành.
-3. **Job restart** chạy lại `JobInstance` theo metadata của manager.
+1. **Item retry** (Spring Batch fault tolerance) for item-level business/DB errors, configured where execution happens.
+2. **Listener/broker redelivery** for chunk requests when transport/consumer failed to complete.
+3. **Job restart** re-running the `JobInstance` from manager metadata.
 
-Tầng 2 có thể phát lại **cả chunk**, kể cả khi tầng 1 đã thử lại từng item. Việc đặt mỗi tầng 5 lần có thể dẫn tới số lời gọi writer rất lớn. Hãy đo và giới hạn **tổng tải retry**.
+Layer 2 can redeliver **the entire chunk**, even after Layer 1 already retried individual items. Setting 5 attempts at each layer can multiply writer invocations dramatically. Measure and cap **total retry amplification**.
 
-### Poison chunk: Dữ liệu không sửa được bằng redelivery
+### Poison Chunks: Data That Redelivery Cannot Fix
 
-Một chunk chứa dữ liệu malformed hoặc business rule violation sẽ thất bại ở mọi worker nếu không thay đổi dữ liệu/chính sách. Gửi đi gửi lại vô hạn:
+A chunk carrying malformed data or violating business rules fails on every worker unless data or policy changes. Infinite redelivery:
 
-- giữ worker bận,
-- làm backlog queue phình to,
-- tăng DB connection/lock/retry,
-- có thể ngăn manager kết thúc.
+- keeps workers busy,
+- inflates queue backlogs,
+- drives up DB connections/locks/retries,
+- can prevent the manager from finishing.
 
-Cần phân loại lỗi:
+Classify failures:
 
-- **Transient:** retry có backoff, số lần giới hạn.
-- **Permanent:** fail rõ ràng; đưa message sang DLQ/quarantine có payload reference và lỗi đã làm sạch.
-- **Unknown:** mặc định fail và điều tra; không tự skip `Exception.class`.
+- **Transient:** bounded retries with backoff.
+- **Permanent:** fail explicitly; route to DLQ/quarantine with payload reference and sanitized error details.
+- **Unknown:** default to fail and investigate; never blindly skip `Exception.class`.
 
-**DLQ không đồng nghĩa job thành công.** Nếu worker ném request vào DLQ, manager phải có tín hiệu thất bại hoặc lộ trình quyết định step; không được lặng lẽ coi chunk đã hoàn thành.
+**DLQ does not mean job success.** If a worker routes a request to a DLQ, the manager must receive a failure signal or step-decision path—never silently treat the chunk as completed.
 
-## 11. Timeout, reply trùng và trạng thái manager
+## 11. Timeouts, Duplicate Replies, and Manager State
 
-Manager không thể giả định “không nhận reply” có nghĩa “worker chưa commit”. Điều này tạo ra bài toán **outcome uncertain**.
+The manager cannot assume "no reply received" means "worker has not committed." This creates the **uncertain outcome** problem.
 
-Ba trạng thái thực tế cần phân biệt:
+Three real states to distinguish:
 
-| Manager quan sát | Worker thực tế có thể | Hành động có kiểm soát |
+| What manager observes | What worker may actually have done | Controlled action |
 | --- | --- | --- |
-| Đã nhận `ChunkResponse` thành công | Đã ghi/commit theo worker protocol | Tổng hợp contribution, kiểm tra không trùng response |
-| Nhận reply lỗi | Worker xử lý thất bại | Áp dụng chính sách fail/retry được thiết kế; không ẩn lỗi |
-| Hết thời gian chờ, không thấy reply | Chưa nhận, đang xử lý, đã commit hoặc reply bị mất | Điều tra correlation, queue, logs, DB ledger; chỉ resend khi idempotent |
+| Received success `ChunkResponse` | Committed per worker protocol | Aggregate contribution; guard against duplicate responses |
+| Received failure reply | Worker processing failed | Apply designed fail/retry policy; never hide errors |
+| Timed out with no reply | Unreceived, still running, committed, or reply lost | Inspect correlation, queues, logs, DB ledger; resend only if idempotent |
 
-Response tới muộn hoặc response trùng cũng là tình huống phải thử. Không tự lấy `requestId` mới cho cùng request rồi gửi reply mới như một chunk khác; correlation giữa `ChunkRequest` và `ChunkResponse` phải theo hợp đồng Spring Batch Integration.
+Late or duplicate responses must also be tested. Never invent a new `requestId` for the same request and send a fresh reply pretending it is another chunk; correlation between `ChunkRequest` and `ChunkResponse` must honor the Spring Batch Integration contract.
 
-**Không chỉnh tay `StepExecution` thành `COMPLETED` chỉ vì phát hiện row đã tồn tại trong bảng đích.** Manager còn phải thu thập kết quả đúng, các counter và trạng thái của những chunk khác. Cần recovery protocol hoặc Job restart có kiểm chứng.
+**Never manually update `StepExecution` to `COMPLETED` merely because rows exist in the target table.** The manager still needs accurate results, counters, and status for other chunks. Follow a verified recovery protocol or job restart.
 
-### Manager restart khi còn message in-flight
+### Manager Restart with In-Flight Messages
 
-Có thể đồng thời tồn tại:
+All of these can exist simultaneously:
 
-- message request của lượt chạy cũ trên broker;
-- worker đã/đang ghi output của chunk cũ;
-- reply chưa được manager cũ tiêu thụ;
-- JobExecution mới sau restart có metadata khác.
+- old-run request messages in the broker;
+- workers currently writing or having already written old-chunk outputs;
+- replies not yet consumed by the crashed manager;
+- a new `JobExecution` after restart with different metadata.
 
-Muốn restart an toàn, phải định danh **run/epoch**, tách channel/correlation hoặc fence message cũ, kiểm tra tất cả request tồn đọng, và giữ item business key ổn định. Tránh tiêu thụ reply của lượt chạy cũ như reply hợp lệ của lượt chạy mới chỉ vì số thứ tự chunk giống nhau.
+Safe restarts require **run/epoch identification**, isolating channels/correlation or fencing old messages, auditing all leftover requests, and keeping item business keys stable. Avoid consuming old-run replies as valid replies for the new run just because chunk sequence numbers match.
 
-Nếu chọn dọn request/reply queue sau một lần job fail, phải hiểu rằng việc xóa message **không hoàn tác** DB writes đã commit.
+If you choose to purge request/reply queues after a failed job, remember that deleting messages **does not roll back** already-committed DB writes.
 
-## 12. Nâng số worker: Tăng thông lượng nhưng cũng tăng khả năng redelivery
+## 12. Adding Workers: Higher Throughput Also Raises Redelivery Exposure
 
-Remote chunking giúp manager phân phối workload qua nhiều tiến trình. Nhưng tăng số worker có thể khuếch đại:
+Remote chunking lets the manager distribute work across processes. Yet scaling workers also amplifies:
 
-- áp lực connection pool/DB lock,
-- số chunk in-flight khi process chết,
-- memory chứa chunk và buffer serialization,
-- số bản reply đồng thời,
-- khả năng request timeout nếu processing duration có đuôi dài.
+- connection pool and DB lock pressure,
+- in-flight chunks exposed when a process dies,
+- chunk memory and serialization buffers,
+- concurrent reply volume,
+- request timeout risk if processing latency has a long tail.
 
-Các thông số cần tách bạch:
+Keep these parameters distinct:
 
-| Thông số | Điều khiển | Không tương đương |
+| Parameter | Controls | Not equivalent to |
 | --- | --- | --- |
-| Manager `chunkSize` | Số item trong một message request | Số worker |
-| Số worker JVM | Khả năng process/write độc lập | Số partition |
-| Listener concurrency | Số request xử lý đồng thời trên một JVM | Số lần retry |
-| Broker prefetch | Số message có thể được cấp trước cho consumer | Số request đã commit |
-| DB connection pool | Connection cho worker transactions | Message queue capacity |
-| Reply timeout | Thời gian manager chờ kết quả | Broker ACK timeout |
+| Manager `chunkSize` | Items per request message | Worker count |
+| Worker JVM count | Independent process/write capacity | Partition count |
+| Listener concurrency | Concurrent requests inside one JVM | Retry count |
+| Broker prefetch | Messages pre-dispatched to a consumer | Committed request count |
+| DB connection pool | Connections for worker transactions | Message queue capacity |
+| Reply timeout | How long manager awaits results | Broker ACK timeout |
 
-Ví dụ 10 workers × 4 consumers × prefetch 10 có thể khiến broker cấp trước tới **400 request** theo cấu hình/điều kiện thực tế, dù số chunk đang được xử lý bằng CPU nhỏ hơn. Nếu một worker chết, số request chưa ACK được cấp trước có thể nhiều, gây đợt redelivery lớn. Không dùng prefetch lớn chỉ để “tăng tốc” khi writer/DB đã là bottleneck.
+For example, 10 workers × 4 consumers × prefetch 10 can let the broker pre-deliver up to **400 requests** depending on config and conditions, even if far fewer chunks are actively on CPU. If one worker dies, many unacked prefetched requests trigger a wave of redeliveries. Never crank up prefetch just to "go faster" when the writer/DB is already the bottleneck.
 
 ```text
-Successful throughput = số business item ghi hợp lệ / thời gian toàn job
+Successful throughput = valid committed business items / total job duration
 
-Redelivery rate = request message redelivered / tổng lượt delivery
+Redelivery rate = redelivered request messages / total deliveries
 
-Duplicate-effect rate = số side effect nghiệp vụ bị lặp / số item đã xử lý
+Duplicate-effect rate = duplicated business side effects / total processed items
 ```
 
-Redelivery cao nhưng duplicate-effect rate bằng 0 có thể cho thấy idempotency đang bảo vệ đúng; tuy nhiên vẫn tốn CPU, DB và băng thông. Ngược lại, throughput nhìn cao vì manager bỏ qua reply lỗi hoặc dữ liệu bị skip không phải là scale thành công.
+High redelivery with a 0 duplicate-effect rate shows idempotency is protecting data, though it still burns CPU, DB, and bandwidth. Conversely, seemingly high throughput achieved by ignoring failed replies or skipping data is not successful scaling.
 
-## 13. Observability: Truy vết request qua manager, broker và worker
+## 13. Observability: Tracing Requests Across Manager, Broker, and Workers
 
-Một log hữu ích phải cho phép ghép:
+Useful logs must tie together:
 
-- `jobExecutionId`, `stepExecutionId` của manager;
-- `chunkSequence` hoặc correlation/request identity;
-- `messageId` của broker;
+- manager's `jobExecutionId` and `stepExecutionId`;
+- `chunkSequence` or correlation/request identity;
+- broker `messageId`;
 - `workerId`, consumer thread, process/host;
-- `deliveryAttempt`/redelivered flag (khi broker cung cấp);
-- thời gian nhận/gửi, thời gian DB transaction, trạng thái commit/reply/ack;
-- exception family, số lần retry, DLQ reason.
+- `deliveryAttempt`/redelivered flag (when provided by broker);
+- send/receive timestamps, DB transaction duration, commit/reply/ack status;
+- exception family, retry count, DLQ reason.
 
 ```text
 INFO  manager stepExecutionId=901 chunkSeq=42 event=publish brokerMessageId=m123
@@ -515,78 +515,78 @@ INFO  worker-B chunkSeq=42 delivery=2 event=reply_published
 INFO  manager stepExecutionId=901 chunkSeq=42 event=reply_received status=COMPLETED
 ```
 
-Các log là ví dụ, không phải key/field mặc định do Spring Batch tự sinh. Với JMS có thể có `JMSRedelivered` hoặc delivery count theo broker; với AMQP có cờ `redelivered` và metadata từ header/policy cụ thể. Không phụ thuộc tuyệt đối vào delivery count để chứng minh dữ liệu đã commit.
+These logs are illustrative, not keys/fields emitted automatically by Spring Batch. JMS may provide `JMSRedelivered` or broker-specific delivery counts; AMQP exposes a `redelivered` flag and policy/header metadata. Never rely solely on delivery counts to prove data committed.
 
-Nên tạo dashboard gồm:
+Build dashboards covering:
 
-| Chỉ số | Vì sao |
+| Metric | Why |
 | --- | --- |
-| Pending/unacked request count, DLQ depth | Phát hiện backlog, request kẹt và poison messages |
-| Redelivery count/rate theo loại lỗi | Phân biệt worker crash với lỗi dữ liệu |
-| Request latency p50/p95/p99 | Điều chỉnh timeout và năng lực worker |
-| Worker active consumers, DB pool pending | Xác định bottleneck CPU/DB/concurrency |
-| Manager outstanding chunks, reply wait time | Phát hiện reply mất hoặc worker thiếu |
-| Successful items/s và job duration | Hiệu năng thực |
-| Duplicate-key conflict / ledger hits | Biết mức độ replay được idempotency xử lý |
-| Restart/fail count, quarantine backlog | Theo dõi reliability và phục hồi |
+| Pending/unacked request count, DLQ depth | Spot backlogs, stuck requests, and poison messages |
+| Redelivery count/rate by error type | Distinguish worker crashes from data errors |
+| Request latency p50/p95/p99 | Tune timeouts and worker capacity |
+| Active worker consumers, DB pool pending | Isolate CPU/DB/concurrency bottlenecks |
+| Manager outstanding chunks, reply wait time | Detect lost replies or under-provisioned workers |
+| Successful items/s and job duration | Measure real throughput |
+| Duplicate-key conflicts / ledger hits | Quantify how often idempotency absorbs replays |
+| Restart/fail counts, quarantine backlog | Track reliability and recovery |
 
-Đừng đưa `stepExecutionId`, `chunkSeq`, `requestId` hay source record ID vào **Prometheus metric label** vì cardinality rất cao; giữ các ID này trong structured logs/traces. Cần bảo vệ dữ liệu nhạy cảm của payload và giảm logging per-item cho workload lớn.
+Never put `stepExecutionId`, `chunkSeq`, `requestId`, or source record IDs into **Prometheus metric labels** due to extreme cardinality; keep those IDs in structured logs/traces. Protect sensitive payload data and limit per-item logging on large workloads.
 
-## 14. Thực hành lỗi có kiểm soát
+## 14. Controlled Fault-Injection Exercises
 
-### Bài A — Worker crash trước commit
+### Exercise A — Worker Crash Before Commit
 
-Tạo manager và hai workers dùng broker bền vững, dữ liệu demo 1000 items, chunk size 100. Trong test, kill worker sau khi nhận chunk nhưng **trước DB commit**, khi message chưa ACK. Kiểm tra broker redeliver tới worker khác, không thiếu item và manager nhận kết quả đầy đủ.
+Run a manager and two workers against a durable broker with 1,000 test items and chunk size 100. Kill a worker after it receives a chunk but **before DB commit**, while the message is unacked. Verify the broker redelivers to the other worker, zero items are lost, and the manager receives complete results.
 
-### Bài B — Worker crash sau commit, trước ACK
+### Exercise B — Worker Crash After Commit, Before ACK
 
-Bật writer idempotent theo `source_record_id`. Dùng fault injection tại thời điểm DB commit vừa xong nhưng chưa gửi reply/ACK. Worker khác nhận lại chunk; xác nhận DB chỉ có **một row cho một business key**, dù số lời gọi writer lớn hơn một.
+Enable an idempotent writer keyed by `source_record_id`. Inject a fault right after DB commit but before sending reply/ACK. Another worker picks up the redelivered chunk; verify the DB has **one row per business key**, even though writer invocations exceeded one.
 
-### Bài C — Mất reply
+### Exercise C — Lost Reply
 
-Cho worker commit thành công và ACK request, nhưng chặn đường reply về manager. Quan sát manager timeout hoặc fail theo cấu hình. Kiểm tra ledger/DB thay vì resend mù; diễn tập recovery/restart có kiểm soát và đảm bảo dữ liệu không bị nhân đôi.
+Let a worker commit and ACK the request, while blocking the reply path back to the manager. Observe the manager timing out or failing per config. Inspect the ledger/DB instead of blindly resending; rehearse controlled recovery/restart and verify zero duplicate data.
 
-### Bài D — Poison message và DLQ
+### Exercise D — Poison Message and DLQ
 
-Tạo một chunk chứa dữ liệu không hợp lệ vĩnh viễn. Cấu hình max delivery attempts nhỏ và backoff. Kiểm tra sau ngưỡng, request được chuyển tới DLQ với correlation và lý do; manager **không** được báo COMPLETED lặng lẽ. Thử quy trình sửa dữ liệu và replay.
+Create a chunk with permanently invalid data. Configure a low max delivery attempts limit and backoff. Verify that after the threshold, the request routes to the DLQ with correlation and reason; the manager must **not** silently report `COMPLETED`. Practice fixing the data and replaying.
 
-### Bài E — Tái khởi động broker
+### Exercise E — Broker Restart
 
-Cho broker restart khi request còn đang chờ. So sánh cấu hình queue/message durable với non-durable, xác nhận số request còn tồn và khả năng hoàn tất job; không đánh đồng publisher send với broker persistent confirm.
+Restart the broker while requests are waiting. Compare durable queue/message settings against non-durable settings, verifying remaining requests and job completion; never equate publisher send with broker persistent confirm.
 
-### Bài F — Concurrent duplicate
+### Exercise F — Concurrent Duplicates
 
-Bắn hai request có cùng business key vào hai consumer gần đồng thời. Xác nhận unique constraint và transaction xử lý đúng race; kiểm tra DB không có side effect kép và worker không trả thành công khi payload cùng key khác checksum.
+Send two requests carrying the same business key to two consumers almost simultaneously. Verify unique constraints and transactions handle the race cleanly; verify zero double side effects in the DB and ensure workers do not return success if two payloads share a key but differ in checksum.
 
-### Bài G — Load test
+### Exercise G — Load Testing
 
-Thử các tổ hợp chunk size 50/100/500, listener concurrency 1/2/4, worker JVM 1/2/4, prefetch 1/10. Ghi throughput thực, DB wait, redelivery rate, reply latency và kích thước queue. Chọn cấu hình dựa trên cả hiệu năng lẫn tỷ lệ lỗi và độ dễ phục hồi.
+Test combinations of chunk size 50/100/500, listener concurrency 1/2/4, worker JVMs 1/2/4, and prefetch 1/10. Record real throughput, DB waits, redelivery rates, reply latency, and queue depths. Choose configuration based on throughput, error rate, and recoverability together.
 
-### Checklist triển khai production
+### Production Readiness Checklist
 
-- [ ] Broker request queue và message được lưu bền vững, có publisher confirm.
-- [ ] ACK/nack/redelivery thực tế đã được xác minh với **adapter và container cụ thể**.
-- [ ] DB commit và reply/ACK được sắp xếp theo protocol; không giả định chúng nguyên tử.
-- [ ] Writer idempotent theo **business item key**; có cơ chế phát hiện payload conflict.
-- [ ] Có giới hạn redelivery/backoff, DLQ và cảnh báo khi chunk không thể xử lý.
-- [ ] Manager có timeout và quy trình xử lý reply mất/trùng/đến muộn.
-- [ ] Đã diễn tập kill worker trước/sau DB commit và broker restart.
-- [ ] Restart cùng JobInstance không tạo duplicate/missing item; xử lý message cũ có fencing/correlation.
-- [ ] Giám sát queue depth, unacked, redelivery, outstanding chunks, DB waits và throughput.
-- [ ] Không log PII/secret hoặc đưa ID động làm metric tag.
+- [ ] Broker request queue and messages are durable, with publisher confirms enabled.
+- [ ] Actual ACK/nack/redelivery behavior verified on **your exact adapter and container**.
+- [ ] DB commit and reply/ACK are ordered per protocol; never assumed atomic.
+- [ ] Writer is idempotent by **business item key** with payload-conflict detection.
+- [ ] Bounded redelivery/backoff, DLQ, and alerts exist for unprocessable chunks.
+- [ ] Manager configures timeouts and procedures for lost/duplicate/late replies.
+- [ ] Worker kills before/after DB commit and broker restarts have been rehearsed.
+- [ ] Restarting the same JobInstance creates zero duplicates/missing items; stale messages are fenced/correlated.
+- [ ] Queue depth, unacked counts, redeliveries, outstanding chunks, DB waits, and throughput are monitored.
+- [ ] No PII/secrets logged and no dynamic IDs used as metric tags.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao broker redelivery một `ChunkRequest` không chứng minh worker trước chưa ghi database?
-2. ACK request và `ChunkResponse` khác nhau ra sao?
-3. Vì sao idempotency theo `stepExecutionId + chunkSequence` chưa đủ khi restart?
-4. Khi nào dùng `ON CONFLICT DO NOTHING` có thể che giấu sai lệch dữ liệu?
-5. Nếu reply mất sau DB commit, manager nên làm gì trước khi thử gửi lại?
-6. Poison chunk có nên được redeliver vô hạn không? DLQ ảnh hưởng trạng thái job thế nào?
-7. Vì sao `RemoteChunkingWorkerBuilder` không tự quyết định listener concurrency và thời điểm broker ACK?
-8. Khi nào remote partitioning phù hợp hơn remote chunking?
+1. Why does broker redelivery of a `ChunkRequest` not prove the prior worker failed to write to the database?
+2. How do a request ACK and a `ChunkResponse` differ?
+3. Why is idempotency by `stepExecutionId + chunkSequence` insufficient across restarts?
+4. When can `ON CONFLICT DO NOTHING` mask data inconsistencies?
+5. If a reply is lost after DB commit, what should the manager do before attempting to resend?
+6. Should poison chunks redeliver forever? How does a DLQ affect job status?
+7. Why does `RemoteChunkingWorkerBuilder` not control listener concurrency and broker ACK timing by itself?
+8. When is remote partitioning a better fit than remote chunking?
 
-## 16. Tài liệu chính thức
+## 16. Official Documentation
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing: Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/scalability.html)
 - [Spring Batch 5.2 — Spring Batch Integration: Remote Chunking](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/sub-elements.html)
@@ -597,6 +597,6 @@ Thử các tổ hợp chunk size 50/100/500, listener concurrency 1/2/4, worker 
 - [Spring Integration Reference — AMQP Support](https://docs.spring.io/spring-integration/reference/amqp.html)
 - [Spring Framework — TransactionTemplate](https://docs.spring.io/spring-framework/reference/data-access/transaction/programmatic.html)
 
-> **Lưu ý phiên bản và phạm vi:** Ví dụ code sử dụng builder của **Spring Batch 5.2.x**. Spring Batch 6 thay đổi một số package/builder API; không lấy snippet 5.2 áp nguyên vào 6.x. Pseudocode ledger và trình tự ACK/reply là **hợp đồng thiết kế** để kiểm thử, không phải một chức năng tự động đã được cấu hình chỉ nhờ gọi builder. Tính bền vững và redelivery thực tế phụ thuộc broker, inbound/outbound adapters và transaction configuration.
+> **Version and scope note:** Code examples use **Spring Batch 5.2.x** builders. Spring Batch 6 changes several package/builder APIs; do not copy 5.2 snippets verbatim into 6.x. The ledger pseudocode and ACK/reply ordering are **design contracts** to verify in tests, not automatic features enabled merely by calling the builders. Real durability and redelivery depend on the broker, inbound/outbound adapters, and transaction configuration.
 
-**Ghi nhớ:** Khi remote worker chết, middleware **có thể giao lại cùng chunk**, bất kể worker trước đã commit dữ liệu hay chưa. Muốn mở rộng Spring Batch an toàn, hãy tách rõ broker ACK, worker DB commit, `ChunkResponse` và trạng thái manager; dùng delivery bền vững, idempotency theo khóa nghiệp vụ, retry/DLQ có giới hạn, observability và kiểm thử các cửa sổ crash/restart.
+**Key takeaway:** When a remote worker dies, middleware **can redeliver the same chunk** regardless of whether the prior worker already committed data. To scale Spring Batch safely, keep broker ACK, worker DB commit, `ChunkResponse`, and manager state cleanly separated; combine durable delivery, business-key idempotency, bounded retries/DLQs, observability, and crash/restart testing.

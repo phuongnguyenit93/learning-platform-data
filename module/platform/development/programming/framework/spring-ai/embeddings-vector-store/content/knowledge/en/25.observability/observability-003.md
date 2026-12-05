@@ -1,52 +1,52 @@
-# Liên kết dấu vết từ yêu cầu tìm kiếm đến mô hình và kho vector
+# Linking Traces from Search Requests to Models and Vector Stores
 
-Một request tìm kiếm ngữ nghĩa trong ứng dụng Spring AI thường đi qua nhiều thành phần: HTTP controller, service điều phối retrieval, `EmbeddingModel`, `VectorStore`, database hoặc dịch vụ vector bên ngoài, rồi có thể tiếp tục sang bước contextual compression và mô hình sinh câu trả lời. Khi request chậm hoặc thất bại, chỉ xem log của controller thường không đủ để biết thời gian nằm ở bước embedding, truy vấn vector database, filter hay gọi LLM.
+A semantic search request in a Spring AI application typically passes through multiple components: an HTTP controller, a retrieval orchestration service, `EmbeddingModel`, `VectorStore`, an external database or vector service, and potentially contextual compression and an answer-generation model. When a request is slow or fails, inspecting only controller logs is usually insufficient to tell whether time was spent in embedding, vector database querying, filtering, or calling the LLM.
 
-Observability giúp nối các bước này thành một dấu vết có thể theo dõi. Distributed tracing cho biết request đã đi qua những thành phần nào và mất bao lâu ở mỗi bước; metrics cho biết xu hướng và tỷ lệ lỗi theo thời gian; logs cung cấp chi tiết sự kiện để điều tra. Spring AI sử dụng Micrometer Observation để instrument các thành phần như `EmbeddingModel` và `VectorStore`, còn Spring Boot có thể kết hợp Micrometer Tracing và OpenTelemetry để xuất trace tới hệ thống quan sát tập trung.
+Observability connects these steps into a traceable execution path. Distributed tracing shows which components a request passed through and how long each step took; metrics reveal trends and error rates over time; logs provide event details for investigation. Spring AI uses Micrometer Observation to instrument components such as `EmbeddingModel` and `VectorStore`, while Spring Boot can combine Micrometer Tracing and OpenTelemetry to export traces to a centralized observability platform.
 
-Mục tiêu của bài là thiết kế một trace xuyên suốt từ yêu cầu tìm kiếm đến embedding model và vector store, bổ sung observation cho logic nghiệp vụ, liên kết trace với log/metric, truyền context qua tác vụ bất đồng bộ và bảo vệ nội dung tài liệu khỏi bị ghi vào telemetry ngoài ý muốn.
+The goal of this lesson is to design an end-to-end trace from a search request to the embedding model and vector store, add observations for business logic, correlate traces with logs and metrics, propagate context across asynchronous tasks, and protect document content from unintended telemetry exposure.
 
-## 1. Vì sao cần trace xuyên suốt retrieval?
+## 1. Why End-to-End Retrieval Tracing Matters
 
-Giả sử người dùng gửi câu hỏi: “Làm thế nào khôi phục kết nối PostgreSQL sau khi đổi mật khẩu?”. Ứng dụng có thể thực hiện các bước:
+Suppose a user submits the question: "How do I restore a PostgreSQL connection after changing the password?". The application may perform the following steps:
 
-1. Nhận HTTP request và xác thực người dùng.
-2. Xây dựng `SearchRequest`, bao gồm query, `topK` và metadata filter.
-3. Gọi `VectorStore.similaritySearch(...)`.
-4. Vector store gọi `EmbeddingModel` để tạo query embedding.
-5. Vector store truy vấn PGvector hoặc vector database khác.
-6. Lọc và chuyển các kết quả thành `Document`.
-7. Có thể rerank hoặc contextual-compress kết quả.
-8. Gửi context tới mô hình sinh câu trả lời.
-9. Trả response về client.
+1. Receive the HTTP request and authenticate the user.
+2. Build a `SearchRequest`, including the query, `topK`, and metadata filter.
+3. Call `VectorStore.similaritySearch(...)`.
+4. The vector store calls `EmbeddingModel` to generate the query embedding.
+5. The vector store queries PGvector or another vector database.
+6. Filter and map the results into `Document` instances.
+7. Optionally rerank or contextually compress the results.
+8. Send the context to the answer-generation model.
+9. Return the response to the client.
 
-Nếu tổng thời gian là 2,4 giây, con số tổng không cho biết bước nào gây chậm. Một trace tốt có thể cho thấy embedding mất 1,1 giây, vector query mất 0,7 giây và phần orchestration còn lại mất 0,6 giây. Khi đó nhóm phát triển có thể xác định đúng tầng cần tối ưu.
+If total duration is 2.4 seconds, the aggregate number does not tell you which step caused the slowdown. A good trace might show that embedding took 1.1 seconds, the vector query took 0.7 seconds, and the remaining orchestration took 0.6 seconds. The engineering team can then target the exact layer that needs optimization.
 
-Trace còn giúp điều tra các lỗi xuyên thành phần, ví dụ:
+Traces also help investigate cross-component failures, such as:
 
-- Provider embedding timeout trước khi database được truy vấn.
-- Vector store trả lỗi dimension do model và schema không khớp.
-- Metadata filter khiến kết quả rỗng dù corpus có dữ liệu.
-- Một downstream LLM chậm dù retrieval đã hoàn thành nhanh.
-- Context bị mất khi service chuyển công việc sang executor hoặc message queue.
+- The embedding provider timing out before the database is ever queried.
+- The vector store returning a dimension mismatch error between the model and schema.
+- A metadata filter yielding empty results despite the corpus containing matching data.
+- A slow downstream LLM even though retrieval finished quickly.
+- Context being lost when the service hands work off to an executor or message queue.
 
-## 2. Phân biệt trace, span, observation, metric và log
+## 2. Distinguishing Traces, Spans, Observations, Metrics, and Logs
 
-Các khái niệm này liên quan nhưng có vai trò khác nhau:
+These concepts are related but serve different roles:
 
-| Khái niệm | Ý nghĩa | Ví dụ trong retrieval |
+| Concept | Meaning | Example in Retrieval |
 |---|---|---|
-| Trace | Toàn bộ hành trình của một request qua nhiều thành phần | Từ HTTP search tới embedding, vector database và LLM |
-| Span | Một đơn vị công việc có thời điểm bắt đầu/kết thúc nằm trong trace | `VectorStore.similaritySearch` hoặc gọi embedding provider |
-| Observation | Abstraction của Micrometer để instrument một thao tác và phát ra telemetry phù hợp | Observation của `EmbeddingModel` hoặc custom retrieval service |
-| Metric | Số liệu tổng hợp theo thời gian | p95 retrieval latency, số lỗi embedding, số kết quả trả về |
-| Log | Sự kiện có ngữ cảnh và nội dung chẩn đoán | “Vector query failed”, kèm trace ID và error category |
+| Trace | The entire journey of a request across multiple components | From HTTP search to embedding, vector database, and LLM |
+| Span | A unit of work with start and end timestamps inside a trace | `VectorStore.similaritySearch` or calling the embedding provider |
+| Observation | Micrometer's abstraction for instrumenting an operation and emitting appropriate telemetry | An `EmbeddingModel` observation or custom retrieval service observation |
+| Metric | Measurements aggregated over time | p95 retrieval latency, embedding error count, returned result count |
+| Log | Contextual events with diagnostic details | "Vector query failed", with trace ID and error category |
 
-Micrometer Observation là lớp instrument ở ứng dụng. Khi có handler phù hợp, một observation có thể tạo timer/metric và span tracing. Vì vậy, không cần tự tạo một hệ thống tracing độc lập cho từng thư viện; nên dùng chung `ObservationRegistry` và tracing bridge trong Spring Boot.
+Micrometer Observation is the application-level instrumentation layer. When appropriate handlers are configured, a single observation can produce both timers/metrics and tracing spans. Therefore, you do not need a separate tracing system per library; share the `ObservationRegistry` and tracing bridge in Spring Boot.
 
-## 3. Kiến trúc trace cho Spring AI Embeddings và VectorStore
+## 3. Trace Architecture for Spring AI Embeddings and VectorStore
 
-Một trace retrieval có thể có cấu trúc như sau:
+A retrieval trace can have the following structure:
 
 ```mermaid
 flowchart TD
@@ -61,28 +61,28 @@ flowchart TD
     I --> J["HTTP response"]
 ```
 
-Các span con phải giữ quan hệ parent-child với span của request. Khi mở trace trên giao diện quan sát, người vận hành có thể thấy các bước nằm trong cùng một trace và xác định bước nào chiếm nhiều thời gian.
+Child spans must maintain a parent-child relationship with the request span. When viewing a trace in an observability UI, operators can see all steps belonging to the same trace and identify where time is spent.
 
-Không phải mọi backend hoặc phiên bản adapter đều tạo đúng cùng một cây span. Spring AI cung cấp các observation ở tầng abstraction, còn việc instrument lời gọi HTTP/JDBC bên dưới phụ thuộc starter, client và tracing integration đang dùng. Hãy xác minh trace thực tế bằng một request thử nghiệm thay vì giả định tất cả thao tác database tự động tạo span chi tiết.
+Not every backend or adapter version produces the exact same span tree. Spring AI provides observations at the abstraction layer, while instrumentation of underlying HTTP/JDBC calls depends on the starter, client, and tracing integration in use. Verify the actual trace using a test request instead of assuming every database operation automatically generates detailed spans.
 
-## 4. Spring AI instrument EmbeddingModel và VectorStore như thế nào?
+## 4. How Spring AI Instruments EmbeddingModel and VectorStore
 
-Spring AI tích hợp Micrometer Observation cho nhiều abstraction chính, trong đó có `EmbeddingModel` và `VectorStore`. Khi implementation được cấu hình với `ObservationRegistry` phù hợp, các thao tác như tạo embedding, thêm/xóa document và similarity search có thể phát ra observation.
+Spring AI integrates Micrometer Observation for several core abstractions, including `EmbeddingModel` and `VectorStore`. When an implementation is configured with an appropriate `ObservationRegistry`, operations such as generating embeddings, adding/deleting documents, and similarity search can emit observations.
 
-Các điểm cần quan sát:
+Points to observe:
 
-- **EmbeddingModel:** thời gian tạo embedding, model/provider, loại thao tác và lỗi từ provider.
-- **VectorStore:** thao tác add/delete/search, loại vector store và thông tin truy vấn được phép ghi nhận.
-- **ChatModel/ChatClient:** nếu retrieval tiếp tục thành RAG, có thể quan sát phần sinh câu trả lời trong cùng trace.
-- **HTTP client/database instrumentation:** cung cấp chi tiết thấp hơn khi thư viện và driver có hỗ trợ Micrometer/OpenTelemetry instrumentation.
+- **EmbeddingModel:** embedding generation time, model/provider, operation type, and provider errors.
+- **VectorStore:** add/delete/search operations, vector store type, and permitted query details.
+- **ChatModel/ChatClient:** if retrieval continues into RAG, answer generation can be observed within the same trace.
+- **HTTP client/database instrumentation:** provides lower-level detail when the client library and driver support Micrometer/OpenTelemetry instrumentation.
 
-Các tên observation, key và thuộc tính có thể thay đổi theo phiên bản Spring AI. Không nên hard-code dashboard dựa trên tên span của một release mà chưa kiểm tra telemetry được xuất ra ở release đang chạy.
+Observation names, keys, and attributes may vary across Spring AI versions. Do not hard-code dashboards around span names from a single release without verifying the telemetry emitted by the release you are running.
 
-Điểm quan trọng là dùng cùng hệ sinh thái Micrometer trong ứng dụng. Nếu một thành phần dùng registry khác hoặc `ObservationRegistry.NOOP`, trace có thể bị đứt dù request vẫn hoạt động bình thường.
+The key requirement is using the same Micrometer ecosystem across the application. If a component uses a different registry or `ObservationRegistry.NOOP`, traces can break even while requests continue working normally.
 
-## 5. Thêm dependency cho tracing và metrics
+## 5. Adding Dependencies for Tracing and Metrics
 
-Trong ứng dụng Spring Boot, thường cần Actuator, tracing bridge và exporter tương ứng. Ví dụ dùng OpenTelemetry với OTLP:
+In a Spring Boot application, you typically need Actuator, a tracing bridge, and the corresponding exporter. Example using OpenTelemetry with OTLP:
 
 ```xml
 <dependencies>
@@ -103,9 +103,9 @@ Trong ứng dụng Spring Boot, thường cần Actuator, tracing bridge và exp
 </dependencies>
 ```
 
-Phiên bản các dependency được quản lý bởi Spring Boot dependency management. Không tự thêm phiên bản độc lập nếu BOM đã quản lý. Tùy stack triển khai, có thể dùng bridge Brave hoặc exporter khác; ví dụ trên chọn OpenTelemetry để minh họa.
+Dependency versions are managed by Spring Boot dependency management. Do not specify independent versions manually if the BOM already manages them. Depending on your deployment stack, you may use the Brave bridge or a different exporter; the example above uses OpenTelemetry for illustration.
 
-Nếu muốn xuất metrics qua Prometheus, thêm registry tương ứng:
+To export metrics to Prometheus, add the corresponding registry:
 
 ```xml
 <dependency>
@@ -114,11 +114,11 @@ Nếu muốn xuất metrics qua Prometheus, thêm registry tương ứng:
 </dependency>
 ```
 
-Các dependency này bổ sung đường xuất telemetry; chúng không thay thế việc cấu hình `EmbeddingModel`, `VectorStore` hoặc backend lưu trữ.
+These dependencies provide telemetry export paths; they do not replace configuring `EmbeddingModel`, `VectorStore`, or the storage backend.
 
-## 6. Cấu hình sampling và endpoint xuất trace
+## 6. Configuring Sampling and the Trace Export Endpoint
 
-Một cấu hình tối thiểu trong `application.yml` có thể như sau:
+A minimal configuration in `application.yml` might look like this:
 
 ```yaml
 spring:
@@ -142,17 +142,17 @@ management:
         enabled: true
 ```
 
-Endpoint OTLP phải trỏ tới OpenTelemetry Collector hoặc backend nhận OTLP phù hợp với giao thức đang cấu hình. Ví dụ dùng HTTP/protobuf ở cổng 4318. Nếu dùng gRPC, endpoint và exporter configuration sẽ khác.
+The OTLP endpoint must point to an OpenTelemetry Collector or an OTLP-compatible backend matching the configured protocol. The example uses HTTP/protobuf on port 4318. If using gRPC, the endpoint and exporter configuration will differ.
 
-`probability: 0.10` minh họa sampling 10% cho trace mới. Trong local development có thể tăng lên 1.0 để quan sát mọi request. Trong production, chọn sampling theo lưu lượng, chi phí và yêu cầu điều tra. Cần có chính sách giữ lại trace lỗi hoặc trace chậm nếu nền tảng hỗ trợ tail-based sampling; head-based sampling đơn giản có thể bỏ qua một request lỗi ngay từ đầu.
+`probability: 0.10` illustrates 10% sampling for new traces. In local development, you can raise it to 1.0 to observe every request. In production, choose a sampling rate based on traffic, cost, and diagnostic requirements. Maintain a policy to retain error or slow traces if your platform supports tail-based sampling; simple head-based sampling may drop an error request right at the start.
 
-Không nên công khai endpoint Actuator hoặc Prometheus ra Internet nếu không có lớp bảo vệ phù hợp. Chỉ expose những endpoint cần thiết trong mạng vận hành và áp dụng authentication/network policy theo môi trường.
+Do not expose Actuator or Prometheus endpoints to the public Internet without proper protection. Expose only required endpoints within the operations network and apply authentication and network policies per environment.
 
-## 7. Đảm bảo các thành phần dùng chung ObservationRegistry
+## 7. Ensuring Components Share the Same ObservationRegistry
 
-Trong Spring Boot, Micrometer thường tự cấu hình `ObservationRegistry` và tracing integration khi các dependency phù hợp có mặt. Spring AI auto-configuration có thể sử dụng registry do ứng dụng cung cấp.
+In Spring Boot, Micrometer typically auto-configures `ObservationRegistry` and tracing integration when the appropriate dependencies are present. Spring AI auto-configuration can use the application-provided registry.
 
-Với custom component, inject cùng registry:
+For custom components, inject the same registry:
 
 ```java
 import io.micrometer.observation.ObservationRegistry;
@@ -169,15 +169,15 @@ class RetrievalCoordinator {
 }
 ```
 
-Không tạo một `ObservationRegistry` mới cho mỗi service nếu mục tiêu là nối các observation vào cùng trace context. Cũng không thay registry đang được auto-configure bằng `ObservationRegistry.NOOP` trong một bean tùy chỉnh mà không có lý do rõ ràng.
+Do not instantiate a new `ObservationRegistry` per service if the goal is to connect observations under the same trace context. Likewise, do not replace the auto-configured registry with `ObservationRegistry.NOOP` in a custom bean without a clear reason.
 
-Nếu tự tạo `EmbeddingModel` hoặc `VectorStore` bằng constructor/builder thủ công, hãy kiểm tra API của phiên bản đang dùng để truyền registry nếu implementation yêu cầu. Khi dùng starter, ưu tiên auto-configuration để các thành phần được wiring với registry chung.
+If you manually instantiate `EmbeddingModel` or `VectorStore` via a constructor or builder, check your version's API to pass the registry if the implementation requires it. When using starters, prefer auto-configuration so components are wired with the shared registry.
 
-## 8. Tạo observation cho bước điều phối retrieval
+## 8. Creating an Observation for Retrieval Orchestration
 
-Các observation tự động của Spring AI mô tả thao tác bên trong model hoặc vector store. Ứng dụng vẫn nên tạo observation nghiệp vụ bao quanh quy trình retrieval, ví dụ `knowledge.search`, để ghi nhận mục tiêu và kết quả tổng thể.
+Spring AI's automatic observations describe operations inside the model or vector store. Applications should still create a business-level observation wrapping the retrieval workflow, such as `knowledge.search`, to capture overall intent and outcome.
 
-Ví dụ:
+Example:
 
 ```java
 import io.micrometer.observation.Observation;
@@ -212,13 +212,13 @@ class KnowledgeSearchService {
 }
 ```
 
-Tên observation và tag ở ví dụ là do ứng dụng định nghĩa. Các tag có số lượng giá trị hữu hạn như `pgvector` và `vector` phù hợp với low-cardinality dimensions. Không đưa query text, document ID duy nhất hoặc tenant ID tùy ý vào low-cardinality metric tags.
+The observation name and tags in this example are application-defined. Tags with a bounded set of values such as `pgvector` and `vector` are appropriate for low-cardinality dimensions. Do not place query text, unique document IDs, or arbitrary tenant IDs into low-cardinality metric tags.
 
-Không cần tạo custom span có cùng tên và cùng phạm vi với observation do Spring AI đã cung cấp nếu điều đó chỉ làm trace bị lặp. Hãy dùng observation nghiệp vụ cho phần điều phối, để các observation framework mô tả chi tiết thao tác bên trong.
+Do not create a custom span with the same name and exact scope as an observation already provided by Spring AI if it merely duplicates the trace. Use business-level observations for orchestration and let framework observations describe internal operations.
 
-## 9. Tạo observation cho từng giai đoạn nghiệp vụ
+## 9. Creating Observations for Individual Business Stages
 
-Với pipeline phức tạp, có thể quan sát riêng các bước trước và sau vector search:
+For complex pipelines, you can observe steps before and after vector search separately:
 
 ```java
 List<Document> retrieve(SearchRequest request) {
@@ -234,15 +234,15 @@ List<Document> retrieve(SearchRequest request) {
 }
 ```
 
-Ví dụ này tách vector search khỏi bước hậu xử lý. Nếu có reranker hoặc contextual compression, có thể thêm observation riêng để đo latency và lỗi của từng bước. Nếu reranker gọi model bên ngoài, tracing instrumentation của client/model nên tạo span con khi context được truyền đúng.
+This example separates vector search from post-processing. If you have a reranker or contextual compression step, you can add dedicated observations to measure per-step latency and errors. If the reranker calls an external model, the client/model tracing instrumentation should create a child span when context is propagated properly.
 
-Không chia thành quá nhiều span cho các thao tác rất nhỏ. Mục tiêu là làm trace dễ đọc và chỉ ra điểm nghẽn, không phải ghi lại từng dòng code.
+Avoid splitting very small operations into excessive spans. The objective is a readable trace that pinpoints bottlenecks, not recording every line of code.
 
-## 10. Liên kết trace với log
+## 10. Correlating Traces with Logs
 
-Khi một request thất bại, người vận hành thường bắt đầu từ log. Nếu log có `traceId` và `spanId`, có thể mở đúng trace trong hệ thống tracing để xem các bước liên quan.
+When a request fails, operators typically start from logs. If logs contain `traceId` and `spanId`, they can open the exact trace in the tracing UI to inspect related steps.
 
-Với Spring Boot và Micrometer Tracing, trace context có thể được đưa vào MDC để logging pattern hiển thị trace/span ID. Ví dụ cấu hình Logback có thể dùng các trường MDC do tracing integration cung cấp:
+With Spring Boot and Micrometer Tracing, trace context can be placed into MDC so the logging pattern outputs trace/span IDs. A Logback configuration can use MDC fields supplied by the tracing integration:
 
 ```xml
 <pattern>
@@ -252,44 +252,44 @@ Với Spring Boot và Micrometer Tracing, trace context có thể được đưa
 </pattern>
 ```
 
-Tên MDC key và cách format có thể khác theo bridge hoặc logging setup. Hãy kiểm tra log thực tế khi dùng OpenTelemetry hoặc Brave. Không tự tạo trace ID mới cho từng log line; ID phải đến từ tracing context của request hiện tại.
+Exact MDC key names and formatting may vary depending on the bridge or logging setup. Verify actual logs when using OpenTelemetry or Brave. Never generate a new trace ID per log line; IDs must come from the current request's tracing context.
 
-Log nên ghi các thông tin vận hành hữu ích như:
+Logs should include useful operational details such as:
 
 - `traceId`, `spanId`.
-- Tên thao tác: `vector_search`, `embedding`, `rerank`.
-- Backend và model alias đã được chuẩn hóa.
-- Số lượng document trả về.
-- Thời gian xử lý và error category.
-- Index generation hoặc schema version khi cần điều tra.
+- Operation name: `vector_search`, `embedding`, `rerank`.
+- Normalized backend and model alias.
+- Number of documents returned.
+- Processing duration and error category.
+- Index generation or schema version when needed for investigation.
 
-Tránh ghi raw query, nội dung chunk, API key, access token hoặc metadata chứa dữ liệu cá nhân vào log mặc định.
+Avoid writing raw queries, chunk content, API keys, access tokens, or metadata containing personal data to default logs.
 
-## 11. Thiết kế metrics cho retrieval
+## 11. Designing Metrics for Retrieval
 
-Trace hữu ích để điều tra một request. Metrics giúp theo dõi xu hướng trên nhiều request và thiết lập cảnh báo.
+Traces are useful for investigating a single request. Metrics track trends across many requests and power alerting.
 
-Các metrics nên cân nhắc:
+Metrics to consider:
 
-| Metric | Ý nghĩa | Dùng để phát hiện |
+| Metric | Meaning | Used to Detect |
 |---|---|---|
-| `knowledge.search.duration` | Thời gian retrieval tổng thể | p50/p95/p99 tăng |
-| `knowledge.search.requests` | Số request theo kết quả | Lưu lượng và tỷ lệ lỗi |
-| `knowledge.search.results` | Số document trả về | Kết quả rỗng bất thường hoặc số lượng giảm |
-| `embedding.operation.duration` | Thời gian embedding | Provider chậm hoặc timeout |
-| `vectorstore.operation.duration` | Thời gian thao tác vector store | Database/index chậm |
-| `retrieval.errors` | Số lỗi theo loại | Tăng lỗi provider, dimension hoặc database |
-| `retrieval.empty_results` | Số lần không có kết quả | Filter, threshold hoặc ingest có vấn đề |
+| `knowledge.search.duration` | Overall retrieval duration | Rising p50/p95/p99 |
+| `knowledge.search.requests` | Request count by outcome | Traffic volume and error rate |
+| `knowledge.search.results` | Number of documents returned | Abnormal empty results or shrinking counts |
+| `embedding.operation.duration` | Embedding duration | Slow provider or timeouts |
+| `vectorstore.operation.duration` | Vector store operation duration | Slow database/index |
+| `retrieval.errors` | Error counts by type | Spikes in provider, dimension, or database errors |
+| `retrieval.empty_results` | Count of zero-result queries | Issues with filters, thresholds, or ingestion |
 
-Tên metric cụ thể của Spring AI/Micrometer có thể thay đổi theo phiên bản và convention. Hãy khám phá registry tại `/actuator/metrics` trong môi trường được bảo vệ hoặc kiểm tra metrics được scrape thay vì giả định tên từ ví dụ.
+Exact Spring AI/Micrometer metric names may vary by version and convention. Inspect the registry at `/actuator/metrics` in a protected environment or check scraped metrics rather than assuming names from examples.
 
-### Cardinality của metric
+### Metric Cardinality
 
-Metric tag nên có số lượng giá trị giới hạn. Các tag như `backend=pgvector`, `operation=similarity_search`, `outcome=success|error` thường dễ kiểm soát. Tránh tag bằng query text, `traceId`, `documentId`, `userId` hoặc `tenantId` có số lượng lớn. Các giá trị riêng của request nên nằm trong span/log có kiểm soát, không dùng làm nhãn metric.
+Metric tags should have a bounded number of values. Tags like `backend=pgvector`, `operation=similarity_search`, and `outcome=success|error` are straightforward to control. Avoid tagging with query text, `traceId`, `documentId`, `userId`, or high-cardinality `tenantId`. Request-specific values belong in controlled spans/logs, not metric labels.
 
-## 12. Đo latency từng giai đoạn bằng Timer
+## 12. Measuring Per-Stage Latency with Timers
 
-Nếu cần metric riêng cho logic nghiệp vụ, có thể dùng `MeterRegistry` và `Timer`:
+If you need custom metrics for business logic, you can use `MeterRegistry` and `Timer`:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -314,97 +314,97 @@ class RetrievalMetrics {
 }
 ```
 
-`Supplier` cần được import từ `java.util.function.Supplier`. Backend tag phải lấy từ danh sách giá trị hữu hạn đã cấu hình, không lấy trực tiếp chuỗi tùy ý từ request. Nếu đã có observation tạo timer tự động, tránh ghi thêm timer trùng phạm vi khiến dashboard đếm hai lần cùng một thao tác.
+`Supplier` must be imported from `java.util.function.Supplier`. The `backend` tag must come from a configured bounded set of values, not directly from an arbitrary request string. If an observation already generates a timer automatically, avoid recording a second timer with the same scope that causes dashboards to double-count the same operation.
 
-## 13. Theo dõi lỗi từ EmbeddingModel và VectorStore
+## 13. Tracking Errors from EmbeddingModel and VectorStore
 
-Trace và metric nên phân biệt lỗi theo tầng thay vì gom tất cả thành `search_failed`.
+Traces and metrics should distinguish errors by layer instead of lumping everything under `search_failed`.
 
-| Tầng | Lỗi thường gặp | Thông tin cần ghi |
+| Layer | Common Errors | Information to Record |
 |---|---|---|
-| Embedding provider | Timeout, rate limit, credential invalid, input quá dài | Provider/model alias, loại lỗi, retry count |
-| VectorStore adapter | Lỗi serialize, filter không hỗ trợ, mapping document lỗi | Operation, backend, error category |
-| Vector database | Connection refused, query timeout, dimension mismatch, index unavailable | Database role, schema/index version, SQL state đã lọc |
-| Retrieval policy | Filter loại hết kết quả, threshold quá cao | Filter category, threshold profile, result count |
-| Post-processing | Reranker/compressor timeout hoặc lỗi | Stage, model alias, candidate count |
+| Embedding provider | Timeout, rate limit, invalid credentials, input too long | Provider/model alias, error category, retry count |
+| VectorStore adapter | Serialization error, unsupported filter, document mapping error | Operation, backend, error category |
+| Vector database | Connection refused, query timeout, dimension mismatch, index unavailable | Database role, schema/index version, sanitized SQL state |
+| Retrieval policy | Filter excludes all results, threshold too high | Filter category, threshold profile, result count |
+| Post-processing | Reranker/compressor timeout or error | Stage, model alias, candidate count |
 
-Không ghi secret hoặc nội dung nhạy cảm trong exception message nếu thư viện có thể đưa chúng vào. Khi cần debug chi tiết, dùng log mức phù hợp trong môi trường giới hạn quyền và thời gian lưu ngắn.
+Do not record secrets or sensitive content inside exception messages if a library might include them. When detailed debugging is needed, use appropriate log levels in an access-restricted environment with short retention.
 
-## 14. Truyền trace context qua async và background jobs
+## 14. Propagating Trace Context Across Async and Background Jobs
 
-Trace context thường được truyền tự động qua các lời gọi đồng bộ trong cùng execution context. Khi ứng dụng chuyển công việc sang thread pool, `CompletableFuture`, scheduler hoặc message queue, context có thể bị mất nếu executor không hỗ trợ propagation.
+Trace context is usually propagated automatically across synchronous calls within the same execution context. When an application offloads work to a thread pool, `CompletableFuture`, scheduler, or message queue, context can be lost if the executor does not support propagation.
 
-Hệ quả là trace bị chia thành hai phần: request ban đầu kết thúc, còn embedding/search chạy trong một trace mới hoặc không có trace.
+The consequence is a split trace: the initial request ends, while embedding or search runs in a new trace or with no trace at all.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng executor được cấu hình để propagate context theo Micrometer Context Propagation khi framework hỗ trợ.
-- Với message queue, truyền trace context qua header theo chuẩn W3C Trace Context hoặc instrumentation của messaging client.
-- Không tự nối trace bằng cách đưa `traceId` vào business payload rồi tạo span thủ công nếu tracing library đã hỗ trợ propagation.
-- Với tác vụ chạy lâu sau khi HTTP response đã kết thúc, có thể tạo trace mới và liên kết bằng span link hoặc correlation ID nghiệp vụ thay vì giữ parent span mở quá lâu.
-- Kiểm tra context propagation bằng integration test qua đúng executor/messaging stack đang dùng.
+- Use executors configured to propagate context via Micrometer Context Propagation where supported by the framework.
+- For message queues, propagate trace context via headers using the W3C Trace Context standard or messaging client instrumentation.
+- Do not stitch traces manually by embedding `traceId` in a business payload and fabricating spans if your tracing library already supports propagation.
+- For long-running tasks executing after the HTTP response finishes, start a new trace and link it via span links or a business correlation ID instead of keeping the parent span open too long.
+- Verify context propagation with integration tests running through the exact executor/messaging stack used in production.
 
-Spring Boot cung cấp các cơ chế tích hợp Micrometer Context Propagation cho một số executor. Cấu hình cụ thể phụ thuộc phiên bản và cách tạo executor; đừng giả định mọi `ExecutorService` tự động truyền MDC và observation context.
+Spring Boot provides Micrometer Context Propagation integrations for several executors. Exact configuration depends on the version and how executors are constructed; do not assume every `ExecutorService` automatically propagates MDC and observation context.
 
-## 15. Sampling và chi phí lưu trace
+## 15. Sampling and Trace Storage Cost
 
-Ghi 100% trace giúp điều tra dễ hơn nhưng có thể tăng chi phí ingest, lưu trữ và truy vấn telemetry. Với hệ thống có lưu lượng lớn, nên thiết kế sampling theo môi trường và mục tiêu vận hành.
+Recording 100% of traces makes investigation easier but can drive up telemetry ingest, storage, and query costs. For high-traffic systems, design sampling per environment and operational goal.
 
-Một chính sách thường gặp:
+A common policy:
 
-- Local/dev: sampling 100% để phát triển và debug.
-- Staging: sampling cao hơn production để kiểm tra trace path.
-- Production: sampling theo tỷ lệ phù hợp; ưu tiên giữ trace lỗi/chậm nếu dùng tail sampling ở collector.
-- Incident: có thể tạm tăng sampling theo quy trình vận hành, với giới hạn thời gian rõ ràng.
+- Local/dev: 100% sampling for development and debugging.
+- Staging: higher sampling than production to verify trace paths.
+- Production: proportional sampling; prioritize keeping error/slow traces if using tail-based sampling in the collector.
+- Incident: temporarily increase sampling following an operational runbook, with a clear expiration time.
 
-Head-based sampling quyết định ngay khi trace bắt đầu, nên các span con kế thừa quyết định đó. Tail-based sampling cần collector giữ trace đủ lâu để quyết định sau khi thấy kết quả; nó có thể giữ lại lỗi hoặc trace chậm hiệu quả hơn nhưng cần tài nguyên và cấu hình collector phù hợp.
+Head-based sampling decides as soon as the trace begins, so child spans inherit that decision. Tail-based sampling requires the collector to buffer traces long enough to decide after seeing the outcome; it retains error or slow traces more effectively, but requires sufficient collector resources and configuration.
 
-Không tăng sampling vô thời hạn chỉ để quan sát một vấn đề. Đặt thời gian kết thúc và theo dõi chi phí telemetry.
+Never raise sampling indefinitely just to observe one issue. Set an end time and monitor telemetry costs.
 
-## 16. Bảo vệ query, document và metadata trong telemetry
+## 16. Protecting Queries, Documents, and Metadata in Telemetry
 
-Trong hệ thống RAG, query và chunk có thể chứa dữ liệu cá nhân, bí mật nội bộ, mã khách hàng hoặc thông tin vận hành. Telemetry cần được thiết kế theo nguyên tắc thu thập tối thiểu.
+In RAG systems, queries and chunks may contain personal data, internal secrets, customer identifiers, or operational details. Telemetry should follow the principle of minimal collection.
 
-Không nên mặc định ghi các nội dung sau vào span attribute hoặc log:
+Avoid recording the following by default in span attributes or logs:
 
-- Query text đầy đủ.
-- Nội dung document/chunk.
-- Prompt và response của LLM.
-- API key, access token, connection string.
-- Email, số điện thoại, ID người dùng hoặc tenant nếu không có lý do được phê duyệt.
-- Metadata phân quyền hoặc thông tin nghiệp vụ nhạy cảm.
+- Full query text.
+- Document/chunk content.
+- LLM prompts and responses.
+- API keys, access tokens, connection strings.
+- Email addresses, phone numbers, user IDs, or tenant IDs without an approved justification.
+- Authorization metadata or sensitive business details.
 
-Thay vào đó, ghi các thuộc tính tổng hợp:
+Instead, record summary attributes:
 
-- `query.length_bucket` hoặc loại truy vấn đã phân loại.
-- `retrieval.backend` và model alias không chứa credential.
-- `retrieval.top_k` và threshold profile.
-- Số lượng candidate/result.
-- Hash hoặc ID đã giả danh hóa nếu cần đối chiếu, với chính sách quản lý key phù hợp.
-- Error category và latency.
+- `query.length_bucket` or classified query category.
+- `retrieval.backend` and credential-free model alias.
+- `retrieval.top_k` and threshold profile.
+- Candidate/result counts.
+- Pseudonymized hashes or IDs when correlation is needed, with proper key management policies.
+- Error category and latency.
 
-Nếu bật tính năng capture input/output của một integration, cần hiểu rõ property, phạm vi dữ liệu, retention và quyền truy cập. Tắt payload capture trong production trừ khi có mục đích, phê duyệt và biện pháp bảo vệ rõ ràng. Hash không thay thế việc ẩn danh nếu dữ liệu đầu vào có thể bị dò ngược.
+If you enable input/output capture for an integration, understand the exact property, data scope, retention, and access controls. Disable payload capture in production unless there is an explicit purpose, approval, and safeguards. Hashing does not replace anonymization if input values can be reversed.
 
-## 17. Kiểm tra trace end-to-end
+## 17. Verifying End-to-End Traces
 
-Sau khi cấu hình dependency và exporter, gửi một request tìm kiếm thử nghiệm rồi kiểm tra:
+After configuring dependencies and exporters, send a test search request and verify:
 
-1. HTTP server span xuất hiện ở backend tracing.
-2. Span/observation nghiệp vụ của retrieval nằm dưới request span.
-3. Observation `VectorStore` và `EmbeddingModel` xuất hiện nếu implementation hỗ trợ instrumentation.
-4. Các lời gọi HTTP tới embedding provider có cùng trace context nếu client đã instrument.
-5. Database span xuất hiện nếu JDBC/driver instrumentation đã được cấu hình.
-6. Trace ID trong log khớp trace hiển thị ở backend.
-7. Metrics tăng đúng số request và ghi nhận latency/error.
-8. Query text và document content không bị xuất ra telemetry ngoài chính sách.
+1. The HTTP server span appears in the tracing backend.
+2. The retrieval business observation/span appears under the request span.
+3. `VectorStore` and `EmbeddingModel` observations appear when supported by the implementation.
+4. HTTP calls to the embedding provider share the same trace context if the client is instrumented.
+5. Database spans appear if JDBC/driver instrumentation is configured.
+6. The trace ID in logs matches the trace shown in the backend.
+7. Metrics increment request counts and record latency/errors accurately.
+8. Query text and document content are not leaked into telemetry outside policy.
 
-Nếu trace chỉ có HTTP span, kiểm tra `ObservationRegistry`, auto-configuration và registry được truyền vào model/store. Nếu embedding span có nhưng database span không có, kiểm tra JDBC instrumentation và driver; `VectorStore` observation có thể chỉ bao trùm thao tác adapter mà không tạo span riêng cho SQL.
+If the trace contains only the HTTP span, check `ObservationRegistry`, auto-configuration, and the registry wired into the model/store. If the embedding span exists but the database span does not, check JDBC instrumentation and the driver; a `VectorStore` observation may wrap only the adapter operation without creating a separate SQL span.
 
-## 18. Ví dụ kiểm thử observation ở tầng service
+## 18. Example Service-Layer Observation Test
 
-Có thể kiểm thử logic nghiệp vụ bằng cách inject một registry dùng trong test và mock `VectorStore`. Mục tiêu là xác nhận thao tác được thực hiện và lỗi được truyền đúng; kiểm thử tên span/handler cụ thể cần dựa vào phiên bản Micrometer/Spring AI của dự án.
+You can test business logic by injecting a test registry and mocking `VectorStore`. The goal is to verify that the operation executes and errors propagate properly; testing exact span/handler names depends on your project's Micrometer/Spring AI versions.
 
-Ví dụ đơn giản kiểm tra kết quả và lỗi:
+Simple example verifying result and delegation:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -427,7 +427,7 @@ class KnowledgeSearchServiceTest {
         VectorStore vectorStore = mock(VectorStore.class);
         ObservationRegistry registry = ObservationRegistry.create();
         SearchRequest request = SearchRequest.builder()
-                .query("cách cấu hình PGvector")
+                .query("how to configure PGvector")
                 .topK(3)
                 .build();
         List<Document> expected = List.of(new Document("PGvector guide"));
@@ -443,40 +443,40 @@ class KnowledgeSearchServiceTest {
 }
 ```
 
-Đoạn mã là ví dụ minh họa; cần cấu hình constructor đúng với service của dự án. `ObservationRegistry.create()` tạo registry cho test nhưng không tự xuất span tới backend. Để xác nhận telemetry thực sự, cần thêm integration test với observation handler/tracing exporter hoặc kiểm tra trace nhận được trong môi trường test.
+This snippet is illustrative; match constructors to your project's service. `ObservationRegistry.create()` constructs a registry for testing but does not export spans to a backend on its own. To verify actual telemetry emission, add an integration test with an observation handler/tracing exporter or inspect traces received in a test environment.
 
-## 19. Những lỗi thường gặp khi instrument retrieval
+## 19. Common Mistakes When Instrumenting Retrieval
 
-- **Mỗi service tạo registry riêng:** các observation không nối vào trace context chung.
-- **Dùng `ObservationRegistry.NOOP`:** code chạy nhưng không có telemetry.
-- **Chỉ đo tổng request:** không xác định được embedding hay vector database gây chậm.
-- **Tạo span trùng lặp:** custom instrumentation bao quanh đúng thao tác đã được framework instrument mà không thêm ngữ cảnh mới.
-- **Tag metric bằng query hoặc document ID:** cardinality tăng mạnh và có thể làm lộ dữ liệu.
-- **Không truyền context qua executor:** trace bị đứt ở bước bất đồng bộ.
-- **Giả định JDBC luôn có span:** cần kiểm tra instrumentation thực tế của driver và datasource.
-- **Sampling quá thấp trong staging:** khó xác nhận toàn bộ trace path.
-- **Ghi payload mặc định:** query/chunk/prompt có thể chứa dữ liệu nhạy cảm.
-- **Không phân biệt lỗi provider và database:** mọi lỗi bị gộp thành một metric khó chẩn đoán.
-- **Không kiểm tra trace sau nâng cấp:** tên observation hoặc convention có thể thay đổi giữa release.
+- **Creating a separate registry per service:** observations fail to join the shared trace context.
+- **Using `ObservationRegistry.NOOP`:** code executes without emitting telemetry.
+- **Measuring only total request time:** impossible to tell whether embedding or the vector database is slow.
+- **Creating duplicate spans:** custom instrumentation wraps the exact operation already instrumented by the framework without adding new context.
+- **Tagging metrics with queries or document IDs:** cardinality spikes and data may leak.
+- **Not propagating context across executors:** traces break at asynchronous boundaries.
+- **Assuming JDBC always produces spans:** inspect actual driver and datasource instrumentation.
+- **Setting sampling too low in staging:** hard to verify the full trace path.
+- **Logging payloads by default:** queries/chunks/prompts can contain sensitive data.
+- **Failing to distinguish provider vs. database errors:** all failures collapse into a single hard-to-diagnose metric.
+- **Skipping trace verification after upgrades:** observation names or conventions may change between releases.
 
-## 20. Quy trình triển khai đề xuất
+## 20. Recommended Implementation Workflow
 
-1. Xác định các giai đoạn cần quan sát từ HTTP request tới embedding, vector store và LLM.
-2. Thêm Actuator, Micrometer Tracing bridge và exporter phù hợp.
-3. Cấu hình một `ObservationRegistry` dùng chung cho Spring AI và custom services.
-4. Xác nhận observation tự động của `EmbeddingModel` và `VectorStore` trong đúng phiên bản.
-5. Thêm custom observation cho bước orchestration, reranking hoặc compression khi cần.
-6. Cấu hình trace sampling, OTLP endpoint và nơi lưu trace.
-7. Liên kết trace ID với log và thiết kế metric có cardinality thấp.
-8. Bảo đảm context propagation qua async executor và messaging.
-9. Thiết lập chính sách không ghi raw query/document/prompt nếu chưa được phê duyệt.
-10. Gửi request thử nghiệm và xác nhận trace, log, metric xuyên suốt.
-11. Đặt dashboard/cảnh báo cho latency, lỗi embedding, lỗi vector store và tỷ lệ kết quả rỗng.
-12. Kiểm tra lại instrumentation và convention sau mỗi lần nâng cấp Spring AI/Spring Boot.
+1. Identify the stages to observe from HTTP request through embedding, vector store, and LLM.
+2. Add Actuator, a Micrometer Tracing bridge, and the appropriate exporter.
+3. Configure a shared `ObservationRegistry` for Spring AI and custom services.
+4. Verify automatic `EmbeddingModel` and `VectorStore` observations for your exact version.
+5. Add custom observations for orchestration, reranking, or compression as needed.
+6. Configure trace sampling, the OTLP endpoint, and trace storage.
+7. Correlate trace IDs with logs and design low-cardinality metrics.
+8. Ensure context propagation across async executors and messaging.
+9. Establish a policy prohibiting raw query/document/prompt capture unless approved.
+10. Send a test request and verify end-to-end traces, logs, and metrics.
+11. Build dashboards and alerts for latency, embedding errors, vector store errors, and empty result rates.
+12. Re-verify instrumentation and conventions after every Spring AI/Spring Boot upgrade.
 
-Khi các observation được liên kết bằng cùng trace context, nhóm phát triển có thể đi từ một request tìm kiếm tới đúng thao tác `EmbeddingModel` và `VectorStore`, xem latency và lỗi ở từng tầng, rồi đối chiếu với log và metrics. Hãy dùng instrumentation có sẵn của Spring AI, bổ sung observation nghiệp vụ ở những ranh giới cần thiết, truyền context qua tác vụ bất đồng bộ và chỉ thu thập telemetry đủ phục vụ vận hành. Cách làm này giúp điều tra retrieval có căn cứ mà vẫn kiểm soát chi phí và bảo vệ nội dung dữ liệu.
+When observations are linked by a shared trace context, the engineering team can follow a search request all the way to the exact `EmbeddingModel` and `VectorStore` operations, inspect latency and errors at each layer, and cross-reference logs and metrics. Use Spring AI's built-in instrumentation, add business observations at meaningful boundaries, propagate context across async tasks, and collect only the telemetry needed for operations. This approach enables evidence-based retrieval troubleshooting while controlling costs and protecting data content.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html)
 - [Spring Boot – Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html)

@@ -1,47 +1,47 @@
-# Audit restart và operator action trong Spring Batch
+# Auditing Restarts and Operator Actions in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Một Spring Batch job xử lý 35 triệu giao dịch gặp lỗi ở partition thứ 19. Lúc 03:15, operator nhấn **Restart** trên dashboard. Giao diện báo “đã gửi lệnh”, nhưng vài phút sau xuất hiện hai `JobExecution` mới, worker cũ còn chạy và downstream có message trùng. Sau sự cố, đội kỹ thuật cần biết: **ai ra lệnh, với quyền nào, nhắm đúng execution nào, lệnh đã thật sự thực hiện hay chưa, và dữ liệu có bị ghi hai lần không?**
+A Spring Batch job processing 35 million transactions fails on partition 19. At 03:15, an operator clicks **Restart** on the dashboard. The UI reports “command sent,” yet minutes later two new `JobExecution`s appear, an old worker is still running, and downstream receives duplicate messages. After the incident, the engineering team needs to know: **who issued the command, under what permissions, targeting which execution, whether the command actually took effect, and whether data was written twice?**
 
-Một dòng log `Restart requested` hay trạng thái cuối `COMPLETED` không đủ trả lời. Có thể dashboard nhận HTTP 202, `JobOperator.restart` trả execution ID hoặc timeout sau khi JobRepository đã ghi nhận execution mới. Worker từ xa có thể tiếp tục xử lý sau khi manager mất kết nối. Vì vậy cần **audit trail bền vững, có cấu trúc, liên kết được ý định điều khiển với JobRepository, worker progress và business effects**.
+A single `Restart requested` log line or a final `COMPLETED` status cannot answer these questions. The dashboard may have returned HTTP 202, or `JobOperator.restart` may have returned an execution ID—or timed out after `JobRepository` already persisted a new execution. Remote workers may keep processing after losing manager connectivity. You therefore need a **durable, structured audit trail linking control intent to `JobRepository`, worker progress, and business effects**.
 
-**Audit restart và operator action** là việc lưu vết các thao tác quản trị batch theo vòng đời **yêu cầu → xác thực/cho phép → lưu durable intent → dispatch → framework response → observed outcome → business reconciliation**.
+**Auditing restarts and operator actions** means recording batch management operations across their full lifecycle: **request → authn/authz → durable intent persistence → dispatch → framework response → observed outcome → business reconciliation**.
 
-Bài thuộc chương **Observability**, module **SPRING_BATCH_SCALING_OPERATIONS**: mở rộng Spring Batch qua multi-threaded step, parallel steps, partitioning và xử lý phân tán; đo bottleneck, bảo đảm thread safety, retry/restart và vận hành job theo tài nguyên thực tế.
+This lesson belongs to the **Observability** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module: scaling Spring Batch via multi-threaded steps, parallel steps, partitioning, and distributed processing; measuring bottlenecks, ensuring thread safety, handling retry/restart, and operating jobs according to real resources.
 
-Sau bài, bạn sẽ:
+After this lesson, you will be able to:
 
-- Phân biệt audit events, application logs, traces, metrics, JobRepository và business ledger.
-- Định nghĩa audit cho `start`, `stop`, `restart`, `abandon`, replay, backfill, checkpoint repair và thay đổi chính sách.
-- Ghi đúng `actor`, `approvalId`, `actionId`, `idempotencyKey`, `jobInstanceId`, `jobExecutionId` và business period.
-- Không đánh đồng **command accepted**, **dispatch**, **JobExecution COMPLETED** và **business correctness**.
-- Thiết kế bảng command state và append-only audit events trong PostgreSQL.
-- Minh họa Java Spring Batch 5.x gọi `JobOperator` với durable policy/audit boundary.
-- Xử lý race giữa controller, JobRepository, remote workers và message broker.
-- Bảo vệ audit bằng IAM, retention, tamper evidence, schema và quy định dữ liệu nhạy cảm.
-- Kiểm thử crash windows, triển khai metrics/trace correlation và runbook điều tra sự cố.
+- Distinguish audit events, application logs, traces, metrics, `JobRepository`, and the business ledger.
+- Define audits for `start`, `stop`, `restart`, `abandon`, replay, backfill, checkpoint repair, and policy changes.
+- Record `actor`, `approvalId`, `actionId`, `idempotencyKey`, `jobInstanceId`, `jobExecutionId`, and business period accurately.
+- Avoid conflating **command accepted**, **dispatch**, **`JobExecution` `COMPLETED`**, and **business correctness**.
+- Design command state tables and append-only audit events in PostgreSQL.
+- Illustrate Spring Batch 5.x Java code invoking `JobOperator` with a durable policy/audit boundary.
+- Handle races across controllers, `JobRepository`, remote workers, and message brokers.
+- Protect audits with IAM, retention, tamper evidence, schema versioning, and sensitive-data rules.
+- Test crash windows, implement metrics/trace correlation, and run incident investigation runbooks.
 
-## 1. Audit operator action là gì?
+## 1. What Is Operator Action Auditing?
 
-**Operator action** là thao tác của con người hoặc automation nhằm thay đổi vòng đời batch: khởi chạy, stop, restart, abandon, replay hoặc thay đổi một policy điều phối.
+An **operator action** is any human or automated action that alters batch lifecycle state: starting, stopping, restarting, abandoning, replaying, or modifying a coordination policy.
 
-Audit cần trả lời sáu câu hỏi:
+Audits must answer six questions:
 
-| Câu hỏi | Thông tin tối thiểu |
+| Question | Minimum information |
 | --- | --- |
-| **Ai?** | Principal/service identity, actor type, on-behalf-of |
-| **Làm gì?** | Command type, target job/instance/execution |
-| **Khi nào?** | UTC timestamp, action sequence, source system |
-| **Vì sao?** | Reason, incident/ticket và business justification |
-| **Được phép?** | Authz decision, policy version, approval reference |
-| **Kết quả?** | Dispatch result, JobRepository observation, business reconciliation |
+| **Who?** | Principal/service identity, actor type, on-behalf-of |
+| **What?** | Command type, target job/instance/execution |
+| **When?** | UTC timestamp, action sequence, source system |
+| **Why?** | Reason, incident/ticket, and business justification |
+| **Authorized?** | Authz decision, policy version, approval reference |
+| **Outcome?** | Dispatch result, `JobRepository` observation, business reconciliation |
 
-Ví dụ một audit record chỉ có `operator=alice, action=restart, time=03:15` còn thiếu: restart **execution nào**, kỳ dữ liệu nào, có được approved không, và JobOperator có tạo execution mới hay không.
+For instance, an audit record containing only `operator=alice, action=restart, time=03:15` misses: **which execution** was restarted, which business period, whether it was approved, and whether `JobOperator` created a new execution.
 
-### Audit là lịch sử, không phải một status hiện tại
+### Audit Is History, Not a Single Current Status
 
-Một command có thể sinh nhiều sự kiện:
+One command can emit multiple events:
 
 ~~~text
 ACTION_REQUESTED
@@ -55,45 +55,45 @@ BUSINESS_RECONCILIATION_PASSED
 ACTION_FINALIZED
 ~~~
 
-Nếu response timeout, cần thêm `DISPATCH_OUTCOME_UNKNOWN`. Không sửa sự kiện REQUESTED thành COMPLETED và xoá mất lịch sử.
+If the response times out, append `DISPATCH_OUTCOME_UNKNOWN`. Never overwrite the `REQUESTED` event with `COMPLETED` and erase history.
 
-## 2. Audit khác log, trace, metric và JobRepository
+## 2. How Audits Differ from Logs, Traces, Metrics, and `JobRepository`
 
-| Nguồn | Mục đích | Không đủ để chứng minh |
+| Source | Purpose | Insufficient to prove |
 | --- | --- | --- |
-| **Audit ledger** | Ai/được phép/đã yêu cầu và kết quả điều khiển | Toàn bộ DB locks/worker details |
-| **Application logs** | Debug và execution diagnostics | Durable, đầy đủ mọi action, không bị sửa |
-| **Distributed tracing** | Liên kết spans qua services | Cất giữ mọi action nếu sampling/retention |
-| **Metrics** | Rate/latency/error ratio/SLO | Actor, reason, approval của action cụ thể |
-| **Spring Batch JobRepository** | Job/Step status, checkpoint, metadata | Operator identity, quyền và lý do |
-| **Business ledger/outbox** | Transaction commit, idempotent event effects | Chính sách bảo mật/approval |
-| **Scheduler logs** | Trigger/misfire/dispatch | Restart checkpoint và business correctness |
+| **Audit ledger** | Who/authorized/requested and control outcomes | Full DB locks/worker execution internals |
+| **Application logs** | Debugging and execution diagnostics | Durability, completeness of every action, immutability |
+| **Distributed tracing** | Linking spans across services | Retaining every action under sampling/retention |
+| **Metrics** | Rates/latencies/error ratios/SLOs | Actor, reason, and approval of a specific action |
+| **Spring Batch `JobRepository`** | Job/Step statuses, checkpoints, metadata | Operator identity, authorization, and justification |
+| **Business ledger/outbox** | Transaction commits, idempotent event effects | Security policies/approvals |
+| **Scheduler logs** | Triggers/misfires/dispatches | Restart checkpoints and business correctness |
 
-Một câu query `BATCH_JOB_EXECUTION.STATUS='COMPLETED'` không cho biết operator nào đã bấm restart. Audit `COMMAND_ACCEPTED` không cho biết job đã hoàn thành. Cần **liên kết nguồn sự thật phù hợp**, không coi một bảng là toàn bộ bằng chứng.
+Querying `BATCH_JOB_EXECUTION.STATUS='COMPLETED'` does not tell you which operator clicked restart. Auditing `COMMAND_ACCEPTED` does not tell you the job finished. Always **correlate the appropriate sources of truth**, never treating one table as complete proof.
 
-## 3. Những operation cần audit
+## 3. Operations Requiring Audit
 
-| Operation | Đích | Rủi ro |
+| Operation | Target | Risk |
 | --- | --- | --- |
-| `START_JOB` | Job + identifying params | Nhầm businessDate, tạo trùng instance |
-| `RESTART_EXECUTION` | Failed/Stopped JobExecution | Replay chunks/side effects |
-| `REQUEST_STOP` | Running JobExecution | Inflight chunks/remote worker vẫn commit |
-| `ABANDON_EXECUTION` | Một execution theo runbook | Không còn đường restart bình thường |
-| `BACKFILL_PERIOD` | Business period cũ | Trộn nguồn, sửa dữ liệu đã publish |
+| `START_JOB` | Job + identifying params | Wrong `businessDate`, duplicate instance creation |
+| `RESTART_EXECUTION` | Failed/Stopped `JobExecution` | Replaying chunks/side effects |
+| `REQUEST_STOP` | Running `JobExecution` | In-flight chunks/remote workers may still commit |
+| `ABANDON_EXECUTION` | An execution per runbook | Cuts off normal restart path |
+| `BACKFILL_PERIOD` | Past business period | Mixing sources, mutating published data |
 | `REPLAY_MESSAGE` | DLQ/request/event | Duplicate downstream side effects |
-| `RELEASE_QUARANTINE` | Business run/data | Publish dữ liệu chưa chuẩn |
-| `PUBLISH_OUTPUT` | Output manifest | Consumer thấy partial dataset |
-| `CHANGE_CONCURRENCY` | Thread/pool/partition count | DB saturation, mapping thay đổi |
-| `CHANGE_RETRY_POLICY` | Retry/skip/backoff | Retry storm, silently missing records |
-| `CHANGE_SCHEDULE` | Cron/cutoff/recovery window | Mất hoặc nhân đôi kỳ xử lý |
-| `REPAIR_CHECKPOINT` | JobRepository/ItemStream state | Tác động dữ liệu lớn, quyền đặc biệt |
-| `OVERRIDE_POLICY` | Approval/cutoff business rule | Compliance và audit risk |
+| `RELEASE_QUARANTINE` | Business run/data | Publishing unvalidated data |
+| `PUBLISH_OUTPUT` | Output manifest | Consumers seeing a partial dataset |
+| `CHANGE_CONCURRENCY` | Thread/pool/partition count | DB saturation, changed mapping |
+| `CHANGE_RETRY_POLICY` | Retry/skip/backoff | Retry storms, silently missing records |
+| `CHANGE_SCHEDULE` | Cron/cutoff/recovery window | Dropped or duplicated processing cycles |
+| `REPAIR_CHECKPOINT` | `JobRepository`/`ItemStream` state | Large data impact, privileged operation |
+| `OVERRIDE_POLICY` | Approval/cutoff business rule | Compliance and audit exposure |
 
-Các tên là **operation catalog của ứng dụng**, không phải toàn bộ API của Spring Batch.
+These names form an **application operation catalog**, not the Spring Batch API itself.
 
-Automation cũng là actor: auto-restart daemon, Cron controller, Kubernetes operator hoặc system recovery bot. Ghi service identity và policy version cụ thể, không chỉ `actor=SYSTEM`.
+Automation is also an actor: auto-restart daemons, cron controllers, Kubernetes operators, or system recovery bots. Record the specific service identity and policy version, never just `actor=SYSTEM`.
 
-## 4. Vòng đời: request không đồng nghĩa job hoàn thành
+## 4. Lifecycle: Request Does Not Equal Job Completion
 
 ~~~mermaid
 flowchart TD
@@ -112,19 +112,19 @@ flowchart TD
     VALID --> FIN["Append FINAL OUTCOME"]
 ~~~
 
-Những mốc **khác nhau**:
+These milestones are **distinct**:
 
-1. **REQUESTED:** actor gửi ý định.
-2. **APPROVED/DENIED:** policy, authorization và approval.
-3. **ACCEPTED:** durable command intent đã được lưu.
-4. **DISPATCHING:** chuẩn bị/gửi lệnh tới framework.
-5. **FRAMEWORK_RESPONSE:** method trả execution ID, boolean hoặc exception.
-6. **EXECUTION_OBSERVED:** JobRepository có execution/step state cụ thể.
-7. **BUSINESS_VERIFIED:** output, event, side effects được đối soát.
+1. **REQUESTED:** actor submits intent.
+2. **APPROVED/DENIED:** policy, authorization, and approval checks.
+3. **ACCEPTED:** durable command intent is persisted.
+4. **DISPATCHING:** preparing/invoking the framework command.
+5. **FRAMEWORK_RESPONSE:** method returns an execution ID, boolean, or exception.
+6. **EXECUTION_OBSERVED:** `JobRepository` shows a concrete execution/step state.
+7. **BUSINESS_VERIFIED:** outputs, events, and side effects are reconciled.
 
-HTTP `202 Accepted` thường chỉ xác nhận request đã được nhận/queued. Không dùng nó làm bằng chứng `JobExecution COMPLETED`.
+HTTP `202 Accepted` typically confirms only that the request was accepted/queued. Never treat it as evidence of `JobExecution` `COMPLETED`.
 
-## 5. State machine cho một command
+## 5. State Machine for a Command
 
 ~~~mermaid
 stateDiagram-v2
@@ -145,60 +145,60 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Đây là state machine **ứng dụng**, không phải enum Spring Batch. Điều quan trọng:
+This is an **application** state machine, not a Spring Batch enum. Key points:
 
-- `UNKNOWN` nghĩa là **chưa biết lệnh đã có tác dụng hay chưa**, không phải “chắc chắn chưa”.
-- `DISPATCHED` khác `RUNNING`; `RUNNING` khác `COMPLETED`.
-- JobExecution có thể COMPLETED nhưng business validation/file publication vẫn FAIL.
-- DENIED do quyền/policy khác REJECTED do framework từ chối.
-- Dispatch retry khi UNKNOWN phải có **reconciliation** trước để không tạo duplicate action.
+- `UNKNOWN` means **we do not yet know whether the command took effect**, not “definitely did not.”
+- `DISPATCHED` differs from `RUNNING`; `RUNNING` differs from `COMPLETED`.
+- A `JobExecution` can be `COMPLETED` while business validation or file publication still `FAIL`s.
+- `DENIED` by permissions/policy differs from `REJECTED` by the framework.
+- Retrying dispatch from `UNKNOWN` requires **reconciliation** first to avoid duplicate actions.
 
-## 6. Identity và correlation: dùng đúng loại ID
+## 6. Identity and Correlation: Using the Right ID Type
 
-| ID | Vai trò |
+| ID | Role |
 | --- | --- |
-| `actionId` | Identity ổn định của một logical operator command |
-| `idempotencyKey` | Chống gửi lại cùng command do HTTP/network retries |
-| `requestId` | Identity một HTTP/API attempt, có thể đổi qua retry |
-| `traceId` | Liên kết spans, có thể thiếu nếu sampling |
-| `approvalId` | Approval có target, scope và expiry |
-| `actorId` | Principal/service identity được xác thực |
-| `jobName` | Định nghĩa Job |
-| `jobInstanceId` | Logical instance theo job name + identifying params |
-| `oldJobExecutionId` | Attempt đang được restart/stop |
-| `newJobExecutionId` | Attempt mới được framework tạo nếu restart |
-| `stepExecutionId` | Worker Step attempt cụ thể |
-| `businessRunId` | Domain identity xuyên các executions |
-| `partitionName` | Logical input scope, không phải hostname |
-| `sourceVersion` | Snapshot đầu vào bất biến |
-| `messageCorrelationId` | Ghép request/reply; không mặc định là business idempotency |
+| `actionId` | Stable identity of a logical operator command |
+| `idempotencyKey` | Prevents re-submitting the same command on HTTP/network retries |
+| `requestId` | Identity of one HTTP/API attempt; may change across retries |
+| `traceId` | Links spans; may be missing under sampling |
+| `approvalId` | Scoped and time-bound approval |
+| `actorId` | Verified principal/service identity |
+| `jobName` | Job definition |
+| `jobInstanceId` | Logical instance by job name + identifying params |
+| `oldJobExecutionId` | Attempt being restarted/stopped |
+| `newJobExecutionId` | New attempt created by the framework upon restart |
+| `stepExecutionId` | Specific worker step attempt |
+| `businessRunId` | Domain identity spanning executions |
+| `partitionName` | Logical input scope, not hostname |
+| `sourceVersion` | Immutable input snapshot |
+| `messageCorrelationId` | Matches requests/replies; not business idempotency by default |
 
-**Không dùng JobExecution ID làm idempotency key của business event** vì nó đổi khi restart. Không dùng trace ID làm action ID nếu trace có thể sampled hoặc bị thay đổi giữa retries.
+**Never use `JobExecution` ID as a business event idempotency key** because it changes on restart. Never use `traceId` as `actionId` if traces can be sampled out or replaced across retries.
 
-## 7. Authentication, authorization và phê duyệt
+## 7. Authentication, Authorization, and Approvals
 
-Một lệnh restart production cần:
+A production restart command requires:
 
-- SSO/OIDC/mTLS/service account identity đáng tin.
-- RBAC/ABAC theo environment, job name, business period, operation.
-- Reason và incident/ticket reference khi rủi ro cao.
-- Approval có scope và thời hạn; two-person rule cho abandon, bypass cutoff, checkpoint repair hoặc replay tiền.
-- Audit DENIED theo chính sách bảo mật, tránh làm lộ thông tin nhạy cảm.
-- Recheck JobRepository và ownership **ngay trước dispatch**, không dùng trạng thái cũ tại thời điểm approve.
+- Trustworthy SSO/OIDC/mTLS/service-account identity.
+- RBAC/ABAC scoped by environment, job name, business period, and operation.
+- Reason and incident/ticket reference for high-risk actions.
+- Scoped, expiring approvals; two-person rule for abandon, cutoff bypass, checkpoint repair, or financial replay.
+- Auditing `DENIED` attempts per security policy without leaking sensitive details.
+- Re-checking `JobRepository` and ownership **right before dispatch**, rather than relying on stale state from approval time.
 
-### Quyền minh họa
+### Illustrative Permissions
 
 | Role | Start nonprod | Restart prod failed | Stop prod | Abandon/repair |
 | --- | --- | --- | --- | --- |
-| Developer | Theo scope | Không mặc định | Không mặc định | Không |
-| Operator | Theo scope | Có điều kiện | Theo policy | Approval cao |
-| Incident commander | Theo incident | Theo incident | Theo incident | Có thể cần two-person |
-| Recovery bot | Job allow-list | Transient trong window | Giới hạn | Không mặc định |
-| Auditor | Chỉ đọc | Không | Không | Không |
+| Developer | By scope | No by default | No by default | No |
+| Operator | By scope | Conditional | Per policy | High-level approval |
+| Incident commander | Per incident | Per incident | Per incident | May require two-person |
+| Recovery bot | Job allow-list | Transient within window | Limited | No by default |
+| Auditor | Read-only | No | No | No |
 
-**Không tin `X-User` do client tự nhập**. Actor identity phải lấy từ security context/verified gateway. Approval `APR-123` cho restart execution #8100 không được dùng lại để abandon execution #9100.
+**Never trust a client-supplied `X-User` header**. Actor identity must come from the security context or verified gateway. Approval `APR-123` for restarting execution #8100 must never be reused to abandon execution #9100.
 
-## 8. Event schema có cấu trúc
+## 8. Structured Event Schema
 
 ~~~json
 {
@@ -230,16 +230,16 @@ Một lệnh restart production cần:
 }
 ~~~
 
-IDs chỉ **minh họa**. Production nên dùng UUID đúng chuẩn và actor ID theo định danh tổ chức, không lưu raw token/PII.
+IDs are **illustrative only**. Production systems should use standard UUIDs and organizational actor IDs without storing raw tokens or PII.
 
-Event `ACTION_REQUESTED` chứa **ý định ban đầu**. Khi JobRepository xác nhận execution mới, hãy append event `EXECUTION_OBSERVED`, **không ghi đè** REQUESTED.
+`ACTION_REQUESTED` captures the **initial intent**. When `JobRepository` confirms a new execution, append `EXECUTION_OBSERVED`—**never overwrite** `REQUESTED`.
 
-## 9. Current command state và append-only event history
+## 9. Current Command State vs. Append-Only Event History
 
-Một hệ thống audit có thể tách:
+An audit system can split:
 
-1. `operator_action` lưu **state hiện tại** để dispatcher/reconciler truy vấn nhanh.
-2. `operator_audit_event` lưu toàn bộ **sự kiện bất biến** để kiểm toán.
+1. `operator_action` holding **current state** for fast queries by dispatchers and reconcilers.
+2. `operator_audit_event` holding all **immutable events** for auditing.
 
 ~~~mermaid
 flowchart LR
@@ -253,9 +253,9 @@ flowchart LR
     E --> SIEM["Archive / SIEM"]
 ~~~
 
-Nếu chỉ UPDATE một hàng từ REQUESTED sang COMPLETED, bạn mất lịch sử DENIED/timeout/dispatch retries. Nếu chỉ lưu events mà không có projection/index, dispatcher có thể khó tìm các action UNKNOWN cần phục hồi. Hai cấu trúc bổ sung nhau.
+If you only `UPDATE` one row from `REQUESTED` to `COMPLETED`, you lose history of `DENIED`, timeouts, and dispatch retries. If you store only raw events without a projection/index, the dispatcher struggles to find `UNKNOWN` actions needing recovery. The two structures complement each other.
 
-## 10. PostgreSQL schema cho command và event
+## 10. PostgreSQL Schema for Commands and Events
 
 ~~~sql
 CREATE TABLE operator_action (
@@ -313,17 +313,17 @@ CREATE INDEX idx_operator_audit_time
     ON operator_audit_event (occurred_at, audit_event_id);
 ~~~
 
-### Quy tắc
+### Rules
 
-- `operator_action` có thể UPDATE state/version qua optimistic locking.
-- `operator_audit_event` chỉ INSERT theo quyền ứng dụng; audit/account này không được phép UPDATE/DELETE lịch sử.
-- Cột hash chỉ là chỗ chứa dữ liệu; **chưa có hash chain** nếu chưa thực hiện canonical hashing, verification và external anchoring.
-- `new_execution_id` NULL cho đến khi có evidence framework/reconciler.
-- Một action có thể có nhiều dispatch attempts và observed events.
+- `operator_action` can `UPDATE` `state`/`version` via optimistic locking.
+- `operator_audit_event` permits `INSERT` only for the application role; this account must not have `UPDATE`/`DELETE` privileges on history.
+- Hash columns are placeholders; **you do not have a hash chain** until canonical hashing, verification, and external anchoring are implemented.
+- `new_execution_id` stays `NULL` until framework/reconciler evidence confirms it.
+- One action can have multiple dispatch attempts and observed events.
 
-## 11. Durable request và audit event trong cùng transaction
+## 11. Durable Request and Audit Event in the Same Transaction
 
-Khi nhận request mới, ghi command intent và REQUESTED audit event trong cùng database transaction:
+Upon receiving a new request, persist command intent and the `REQUESTED` audit event in the same database transaction:
 
 ~~~sql
 BEGIN;
@@ -356,26 +356,26 @@ VALUES (
 COMMIT;
 ~~~
 
-Đây là **SQL minh họa có bind parameters**; cần thực hiện bằng JDBC/Spring transaction manager thật.
+This is **illustrative SQL with bind parameters**; execute it via real JDBC/Spring transaction management.
 
-Nếu `idempotencyKey` đã tồn tại trong cùng scope, tra action cũ và so **request fingerprint**. Nếu key trùng nhưng target/payload khác, trả conflict, không tự coi là cùng action.
+If `idempotencyKey` already exists in the same scope, look up the existing action and compare the **request fingerprint**. If the key matches while target/payload differ, return a conflict rather than treating it as the same action.
 
-Ghi durable intent **trước** khi gọi JobOperator giúp không mất toàn bộ bằng chứng khi JVM chết ngay sau dispatch. Nhưng vẫn có **dual-system gap** giữa audit DB và JobRepository nếu hai resource managers không commit atomically; cần reconciler.
+Persisting durable intent **before** calling `JobOperator` prevents losing all evidence if the JVM dies right after dispatch. Still, a **dual-system gap** remains between the audit DB and `JobRepository` when two resource managers do not commit atomically; a reconciler is still needed.
 
-## 12. Audit integrity, retention và timestamps
+## 12. Audit Integrity, Retention, and Timestamps
 
-Append-only là chính sách lưu sự kiện, không phải claim rằng DBA không bao giờ sửa được dữ liệu. Các lớp bảo vệ:
+Append-only is an event-storage policy, not a guarantee that a DBA could never tamper with rows. Defense layers include:
 
-- DB account chỉ có quyền INSERT/SELECT audit events, không UPDATE/DELETE.
-- Backup, access log và tách quyền operator khỏi quyền sửa audit storage.
-- Retention theo luật/hợp đồng; không cho operator xóa lịch sử hành động của chính mình.
-- Với mức integrity cao, hash chain có **canonical encoding**, periodic verification và external signed/WORM anchor.
-- Archive có manifest/checksum và có thể truy lại incident từ đầu đến cuối.
-- Không lưu password, access token, full JobParameters hoặc PII không cần thiết.
-- Timestamp từ DB để phản ánh thời điểm lưu bền; kèm client/request time khi hữu ích.
-- `event_seq` phân biệt thứ tự causal trong **một action**; không dựa chỉ vào milliseconds giữa nhiều JVM.
+- Application DB role restricted to `INSERT`/`SELECT` on audit events—no `UPDATE`/`DELETE`.
+- Backups, access logging, and separating operator privileges from audit-storage administration.
+- Legal/contractual retention policies; never allow operators to delete their own action history.
+- For high integrity, a hash chain with **canonical encoding**, periodic verification, and an external signed/WORM anchor.
+- Archives with manifests/checksums enabling end-to-end incident replay.
+- Never store passwords, access tokens, full `JobParameters`, or unnecessary PII.
+- DB-assigned timestamps for durable persistence time, supplemented with client/request timestamps when helpful.
+- `event_seq` to guarantee causal order within **one action**, rather than relying solely on millisecond clocks across multiple JVMs.
 
-Với hash chain giả định:
+For a hypothetical hash chain:
 
 \[
 h_i=\mathrm{SHA256}
@@ -383,43 +383,43 @@ h_i=\mathrm{SHA256}
    \mathrm{canonicalEventBytes}_i)
 \]
 
-Nếu admin quyền cao có thể sửa chain rồi tính lại hashes, chain **không chống giả mạo tuyệt đối** nếu không có anchor độc lập. Chọn khả năng bảo vệ theo threat model.
+If a privileged admin can edit the chain and recompute hashes, the chain **is not tamper-proof** without an external anchor. Size protections to your threat model.
 
-### Khi nào cần redaction?
+### When Is Redaction Needed?
 
-Nếu event chứa business key/parameters nhạy cảm, dùng allow-list và sanitized payload trước lưu. Một fingerprint SHA-256 của input có entropy thấp cũng có thể bị đoán; cân nhắc HMAC theo threat model và tránh coi hash thông thường là ẩn danh hóa hoàn toàn.
+If events involve sensitive business keys/parameters, apply an allowlist and sanitize payloads before saving. A SHA-256 fingerprint over low-entropy inputs can still be brute-forced; consider HMAC per threat model and never treat a plain hash as full anonymization.
 
-## 13. Audit database và JobRepository không tự commit cùng nhau
+## 13. Audit Database and `JobRepository` Do Not Commit Together
 
-Giả sử audit store ở DB A, JobRepository của Spring Batch ở DB B:
+Suppose the audit store lives in DB A and Spring Batch's `JobRepository` lives in DB B:
 
 ~~~text
-T0  Audit DB A commit command ACCEPTED
-T1  Dispatcher claim DISPATCHING
+T0  Audit DB A commits command ACCEPTED
+T1  Dispatcher claims DISPATCHING
 T2  JobOperator.restart(#8100)
-T3  JobRepository B tạo JobExecution #8155
-T4  Response network bị mất
-T5  Dispatcher chưa ghi DISPATCHED vào DB A
+T3  JobRepository B creates JobExecution #8155
+T4  Response network lost
+T5  Dispatcher has not written DISPATCHED to DB A yet
 ~~~
 
-Nếu chỉ nhìn audit DB A thấy DISPATCHING rồi gọi restart tiếp, bạn có thể gửi lệnh trùng. Không có transaction JDBC đơn giản nào tự bảo đảm atomicity giữa DB A, DB B, broker và external API.
+Seeing `DISPATCHING` in DB A and blindly firing another restart causes duplicate commands. No simple JDBC transaction provides atomicity across DB A, DB B, a broker, and external APIs.
 
-### Giao thức xử lý
+### Handling Protocol
 
-1. Ghi **durable command intent** trước dispatch.
-2. Durable claim/conditional transition để chỉ một dispatcher sở hữu lệnh.
-3. Ghi audit event DISPATCH_STARTED.
-4. Gọi JobOperator **ngoài transaction audit DB**.
-5. Ghi framework response nếu nhận; timeout thì chuyển `UNKNOWN`.
-6. Reconciler truy vấn JobRepository và worker/side effects.
-7. Chỉ thử lại dispatch nếu đã chứng minh an toàn; không dựa riêng vào thời gian chờ.
-8. Gắn execution mới tìm được vào **action cũ**, không tạo action mới do response mất.
+1. Persist **durable command intent** before dispatching.
+2. Execute a durable claim/conditional transition so only one dispatcher owns the command.
+3. Persist audit event `DISPATCH_STARTED`.
+4. Call `JobOperator` **outside the audit DB transaction**.
+5. Persist the framework response if received; on timeout, transition to `UNKNOWN`.
+6. Reconciler queries `JobRepository` and worker/side effects.
+7. Retry dispatch only when proven safe, never solely because a timer elapsed.
+8. Attach the newly discovered execution to the **original action** instead of spawning a new action due to the lost response.
 
-**`@Transactional` của audit store không tự bao phủ JobOperator lẫn business resources**. Nếu phân phối command qua queue/outbox, chính queue cũng có khả năng redelivery; idempotency và reconciliation vẫn cần.
+**`@Transactional` on the audit store does not cover `JobOperator` or business resources**. If commands dispatch through a queue/outbox, the queue itself can redeliver; idempotency and reconciliation remain required.
 
-## 14. Idempotency của operator action
+## 14. Operator Action Idempotency
 
-HTTP client có thể gửi lại request do timeout, double-click hoặc retry ở gateway:
+HTTP clients can resend requests on timeouts, double-clicks, or gateway retries:
 
 ~~~text
 POST /batch/operator-actions/restart
@@ -432,18 +432,18 @@ Idempotency-Key: ops-incident-123-attempt-1
 }
 ~~~
 
-Một **idempotency key** đại diện cho **một logical command**, ổn định khi cùng request được gửi lại. Cặp environment + operation + scope + key có thể có unique constraint.
+An **idempotency key** represents **one logical command**, staying identical across retries of the same request. `(environment, operation, idempotency_scope, idempotency_key)` can carry a unique constraint.
 
-- Nếu key đã tồn tại với **cùng normalized request**, trả lại actionId/status cũ.
-- Nếu key đã tồn tại với **target/payload khác**, trả conflict và ghi audit security event.
-- Một yêu cầu restart mới hợp lệ sau FAILED cần actionId/ticket/approval riêng, không recycle key để làm mất lịch sử.
-- Retention của key phải đủ để ngăn retry muộn tạo lại destructive command.
+- If the key already exists with the **same normalized request**, return the existing `actionId`/status.
+- If the key already exists with a **different target/payload**, return conflict and log a security audit event.
+- A new valid restart request after a subsequent `FAILED` run needs its own `actionId`/ticket/approval—never recycle keys and erase history.
+- Retain keys long enough to block delayed retries from re-triggering destructive commands.
 
-**Idempotency của command không phải idempotency của business writer**. API chống double-click không ngăn worker ghi tiền hai lần khi chunk replay. Business operation cần ledger/unique event identity riêng.
+**Command idempotency is not business writer idempotency**. Double-click protection on the API does not stop workers from double-writing during chunk replay. Business operations need their own ledger and unique event identities.
 
-## 15. Conditional state transition để chỉ một dispatcher claim
+## 15. Conditional State Transitions So Only One Dispatcher Claims
 
-Một controller chỉ được dispatch sau khi thắng compare-and-set ở database:
+A controller may dispatch only after winning a database compare-and-set:
 
 ~~~sql
 UPDATE operator_action
@@ -456,17 +456,17 @@ WHERE action_id = :actionId
 RETURNING action_id, target_execution_id, version;
 ~~~
 
-Nếu trả 0 rows, state đã đổi hoặc dispatcher khác claim. **Không gọi JobOperator** dựa vào kết quả `SELECT state` cũ.
+If 0 rows return, the state changed or another dispatcher claimed it. **Never call `JobOperator`** based on a stale `SELECT state`.
 
-Trong cùng DB transaction, append sự kiện `DISPATCH_CLAIMED` với eventSeq được cấp theo serializing rule. Đừng commit state rồi mới thử INSERT audit event ở transaction khác nếu invariant yêu cầu không bao giờ thiếu audit.
+In the same DB transaction, append `DISPATCH_CLAIMED` with `eventSeq` assigned under a serializing rule. Never commit state first and try to `INSERT` the audit event in a separate transaction if your invariant forbids missing audit events.
 
-### Fencing cũ/mới
+### Old vs. New Fencing
 
-Khi controller A claim rồi GC pause, lease hết hạn và controller B reclaim, A không được UPDATE status của B. Dùng `claimToken` hoặc `recoveryGeneration` trong điều kiện cập nhật. Tuy nhiên fencing DB không thể thu hồi một lần gọi JobOperator đã đến framework, vì vậy **cần reconcile thực tế**.
+If Controller A claims an action and then hits a GC pause, its lease expires and Controller B reclaims it; A must never overwrite B's status afterward. Include a `claimToken` or `recoveryGeneration` in update predicates. Still, DB fencing cannot cancel a `JobOperator` call that already reached the framework, so **real reconciliation remains mandatory**.
 
-## 16. Java: dispatcher dùng JobOperator và durable audit store
+## 16. Java: Dispatcher Using `JobOperator` and a Durable Audit Store
 
-Ví dụ Java 17, Spring Batch 5.x. Các thành phần `OperatorActionStore` là interface ứng dụng, chưa có implementation; transaction và policy là trách nhiệm triển khai.
+Java 17 / Spring Batch 5.x example. `OperatorActionStore` is an application interface without a concrete implementation here; transactions and policies are the application's responsibility.
 
 ~~~java
 import java.util.UUID;
@@ -525,21 +525,21 @@ public final class AuditedRestartDispatcher {
 }
 ~~~
 
-### Những giới hạn cần nhớ
+### Limitations to Keep in Mind
 
-- Code **không** tự triển khai authentication, approval, policy, SQL, JobRepository lookup hay reconciler.
-- `claimApprovedAction` phải là durable CAS, không chỉ đọc state rồi ghi lại.
-- Cách `catch (Exception)` đánh UNKNOWN bảo thủ: exception có thể do framework chắc chắn từ chối hoặc do response/audit DB lỗi; production nên phân loại theo exception và evidence.
-- Nếu `recordOutcomeUnknown` cũng lỗi, action có thể còn DISPATCHING. Reconciler cần quét command stale.
-- Nếu JobOperator trả ID nhưng audit update lỗi, câu `catch` vẫn đánh UNKNOWN; đây là trạng thái **không được nói chắc restart thất bại**.
-- Return `DISPATCHED` không phải `JobExecution COMPLETED`.
-- API của các phiên bản Spring Batch có thể thay đổi; kiểm tra dependencies/JobOperator configuration thực tế trước khi dùng.
+- This code **does not** implement authentication, approval, policy, SQL, `JobRepository` lookups, or reconciliation.
+- `claimApprovedAction` must be a durable CAS, not a read-then-write.
+- Catching `Exception` conservatively marks `UNKNOWN`: an exception might be a clean framework rejection or a response/audit-DB failure; production code should classify by exception type and evidence.
+- If `recordOutcomeUnknown` also fails, the action may stay stuck in `DISPATCHING`. The reconciler must scan stale commands.
+- If `JobOperator` returned an ID while the audit update threw, the `catch` still marks `UNKNOWN`; under that state you **must never claim the restart failed**.
+- Returning `DISPATCHED` is not `JobExecution` `COMPLETED`.
+- Spring Batch APIs can evolve across versions; check your actual dependencies and `JobOperator` configuration before use.
 
-**Không giữ audit row lock xuyên suốt quá trình JobExecution kéo dài.** DB transaction của command claim phải đóng trước call bên ngoài.
+**Never hold an audit row lock across a long-running `JobExecution`.** The command-claim DB transaction must close before invoking external calls.
 
-## 17. API dashboard nên hiển thị điều gì?
+## 17. What Should the Dashboard API Return?
 
-Một API bất đồng bộ trả action identity thay vì khẳng định job hoàn tất:
+An asynchronous API returns the action identity instead of claiming the job finished:
 
 ~~~json
 {
@@ -551,20 +551,20 @@ Một API bất đồng bộ trả action identity thay vì khẳng định job 
 }
 ~~~
 
-UI cần tách:
+The UI should separate:
 
-- `ACCEPTED`: durable request có trong audit store.
-- `APPROVED`: policy/authorization cho phép.
-- `DISPATCHED`: framework response đã được quan sát.
-- `RUNNING`: JobRepository có new JobExecution đang chạy.
-- `EXECUTION_COMPLETED`: framework execution hoàn tất.
-- `BUSINESS_VERIFIED`: output/side effects qua quality gate.
+- `ACCEPTED`: durable request persisted in the audit store.
+- `APPROVED`: policy/authorization granted.
+- `DISPATCHED`: framework response observed.
+- `RUNNING`: `JobRepository` shows the new `JobExecution` running.
+- `EXECUTION_COMPLETED`: framework execution finished.
+- `BUSINESS_VERIFIED`: outputs/side effects passed quality gates.
 
-Với `UNKNOWN`, hiển thị **“Đang đối soát — không tự gửi lại”**. Một HTTP 202 không phải kết quả cuối và mất HTTP response không chứng minh lệnh chưa được lưu.
+For `UNKNOWN`, display **“Reconciling — do not auto-resubmit”**. An HTTP 202 is not a final outcome, and a lost HTTP response does not prove the command wasn't saved.
 
-## 18. JobOperator.restart và JobInstance identity
+## 18. `JobOperator.restart` and `JobInstance` Identity
 
-`JobOperator.restart(oldExecutionId)` tạo JobExecution mới cho **cùng JobInstance** nếu restart hợp lệ:
+`JobOperator.restart(oldExecutionId)` creates a new `JobExecution` for the **same `JobInstance`** when restart is permitted:
 
 ~~~text
 jobName=settlementJob
@@ -576,23 +576,23 @@ JobInstance 7021
   JobExecution 8155 STARTED -> COMPLETED
 ~~~
 
-Audit lưu old execution ID, new execution ID, JobInstance ID và identifying parameter fingerprint. Nếu operator đổi `run.id=now` để ép launch, một **JobInstance mới** có thể được tạo; phải audit operation mới như `START_JOB`/`REPROCESS_REVISION` chứ không ngụy trang thành restart.
+Audit records store old execution ID, new execution ID, `JobInstance` ID, and the identifying parameter fingerprint. If an operator changes `run.id=now` to force a launch, a **new `JobInstance`** may be created; audit that new operation as `START_JOB`/`REPROCESS_REVISION` instead of disguising it as a restart.
 
-Business event identity không được dùng JobExecution ID vì nó thay đổi theo attempts. Khi cần replay-safe, dựa vào stable business event ID/source version và idempotent writer.
+Business event identities must never use `JobExecution` ID because it changes across attempts. To stay replay-safe, rely on stable business event IDs/source versions and idempotent writers.
 
-## 19. Stop request không có nghĩa worker đã dừng
+## 19. Stop Request Does Not Mean Workers Have Stopped
 
-Với Spring Batch, `stop` thường là yêu cầu dừng có kiểm soát:
+In Spring Batch, `stop` is typically a cooperative, controlled stop request:
 
 ~~~text
 03:15 STOP_REQUESTED execution 8100
-03:15 JobOperator xử lý stop request
-03:16 StepExecution vẫn đang xử lý chunk dài
-03:17 Chunk commit/rollback
-03:17 JobExecution STOPPED (nếu stop hoàn tất)
+03:15 JobOperator processes stop request
+03:16 StepExecution still processing a long chunk
+03:17 Chunk commits/rolls back
+03:17 JobExecution STOPPED (if stop completes)
 ~~~
 
-Audit cần lưu các mốc:
+Audits should record:
 
 - `STOP_REQUESTED`.
 - `STOP_DISPATCHED`.
@@ -600,60 +600,60 @@ Audit cần lưu các mốc:
 - `STOPPED_OBSERVED`.
 - `INFLIGHT_WORK_RECONCILED`.
 
-Giá trị trả về của `JobOperator.stop` (theo API/version) **không chứng minh mọi worker JVM đã ngừng** hoặc mọi transaction đã rollback.
+The return value of `JobOperator.stop` (per API/version) **does not prove every worker JVM stopped** or every transaction rolled back.
 
-Kubernetes kill/SIGKILL khác graceful stop: audit phải lưu mechanism thật, không đánh `STOPPED_CLEANLY` chỉ vì pod biến mất. Khi worker còn STARTED stale, cần recovery/ownership runbook trước khi restart.
+A Kubernetes kill/`SIGKILL` differs from a graceful stop: audits must record the actual mechanism rather than marking `STOPPED_CLEANLY` just because a pod vanished. If a worker remains stale `STARTED`, follow recovery/ownership runbooks before restarting.
 
-## 20. Abandon và checkpoint repair là thao tác rủi ro cao
+## 20. Abandon and Checkpoint Repair Are High-Risk Operations
 
-`ABANDON_EXECUTION` thường thể hiện quyết định không tiếp tục execution qua restart bình thường. Nó không phải cách mặc định chữa transient failure.
+`ABANDON_EXECUTION` typically represents a decision not to resume an execution via normal restart. It is not the default fix for transient failures.
 
-Audit tối thiểu:
+Minimum audit fields:
 
-- Lý do không thể/không nên restart.
-- Dữ liệu/StepExecution/checkpoint đã đối soát.
-- Approval cấp cao/two-person nếu policy yêu cầu.
-- Bản snapshot trước/sau và đường recovery thay thế.
-- Phạm vi JobInstance/business period và downstream effect.
+- Reason the execution cannot or should not be restarted.
+- Reconciled data/`StepExecution`/checkpoint evidence.
+- Senior/two-person approval if required by policy.
+- Before/after snapshots and alternative recovery path.
+- Affected `JobInstance`/business period scope and downstream impact.
 
-**Không sửa trực tiếp các bảng `BATCH_JOB_EXECUTION` hay `BATCH_STEP_EXECUTION` bằng SQL ad hoc để mở khóa**. Nếu phải repair, cần runbook, backup, scope lock, dry-run, audit before/after (sanitized), approval và independent verification.
+**Never run ad hoc SQL directly against `BATCH_JOB_EXECUTION` or `BATCH_STEP_EXECUTION` to unlock a job**. Whenever repair is truly unavoidable, require a runbook, backup, scope lock, dry-run, sanitized before/after audit, approval, and independent verification.
 
-## 21. Reconcile JobRepository khi dispatch UNKNOWN
+## 21. Reconciling `JobRepository` When Dispatch Is `UNKNOWN`
 
-Một reconciler có thể:
+A reconciler can:
 
-1. Lấy old JobExecution và JobInstance từ JobRepository/JobExplorer.
-2. Tìm new JobExecutions của cùng JobInstance.
-3. So framework timestamps, trạng thái, action ownership và command correlation.
-4. Xác minh remote worker/StepExecution còn chạy không.
-5. Đối soát checkpoint và business side effects khi kết quả commit chưa rõ.
-6. Append `EXECUTION_OBSERVED` kèm evidence source.
-7. Chuyển action sang DISPATCHED/REJECTED nếu đủ chứng cứ, hoặc giữ UNKNOWN.
-8. Với lệnh rủi ro cao, escalates nếu chưa phân giải thay vì auto-dispatch lại.
+1. Fetch the old `JobExecution` and `JobInstance` from `JobRepository`/`JobExplorer`.
+2. Query new `JobExecution`s belonging to the same `JobInstance`.
+3. Compare framework timestamps, status, action ownership, and command correlation.
+4. Check whether remote workers/`StepExecution`s are still running.
+5. Reconcile checkpoints and business side effects when commit outcomes are unclear.
+6. Append `EXECUTION_OBSERVED` along with the evidence source.
+7. Transition the action to `DISPATCHED`/`REJECTED` given sufficient proof, or keep `UNKNOWN`.
+8. For high-risk commands, escalate if unresolved instead of auto-re-dispatching.
 
-### Cẩn trọng khi quy kết execution cho một action
+### Be Careful Attributing an Execution to an Action
 
-Việc thấy một execution start gần thời điểm command **không tự chứng minh** command đó tạo execution, nếu có automation khác cùng nhắm JobInstance. Cần target-level ownership, durable action correlation và framework log/ledger liên quan.
+Seeing an execution start near the command timestamp **does not prove** that command created it if other automation targets the same `JobInstance`. You need target-level ownership, durable action correlation, and linked framework logs/ledgers.
 
-Một execution đã COMPLETED vẫn có thể cần business reconciliation, vì file output/outbox hoặc external API có thể chưa hoàn tất đúng contract.
+Even a `COMPLETED` execution may still need business reconciliation, since file outputs, outboxes, or external APIs might not yet satisfy the contract.
 
-## 22. Action-level idempotency khác target-level exclusion
+## 22. Action-Level Idempotency Differs from Target-Level Exclusion
 
-Hai operators có thể gửi **hai idempotency keys hợp lệ khác nhau** cùng restart execution #8100:
+Two operators can submit **two distinct valid idempotency keys** both trying to restart execution #8100:
 
 ~~~text
 Operator A: action A1, key incident-900-retry-1
 Recovery bot: action B7, key auto-recover-900
-Cả hai thấy JobExecution 8100 FAILED
+Both see JobExecution 8100 FAILED
 ~~~
 
-Unique key theo action chỉ chống **retry cùng request**, không ngăn hai command cạnh tranh trên **cùng target**. Cần thêm admission/ownership theo logical key như `environment + jobName + jobInstanceId + operation risk`, tùy policy.
+Per-action unique keys only block **retries of the same request**, not two competing commands targeting **the same target**. Add admission/ownership locking on a logical key such as `environment + jobName + jobInstanceId + operation risk` per policy.
 
-### Durable lock không phải Java synchronized
+### Durable Locks Are Not Java `synchronized`
 
-Các controller có thể chạy nhiều JVM/pods. `synchronized` trong một instance không bảo vệ instance khác. Dùng database conditional claim, advisory lock được quản lý đúng, distributed lease/fencing hoặc cơ chế coordination phù hợp.
+Controllers can run across multiple JVMs/pods. `synchronized` in one instance does not protect another. Use database conditional claims, properly managed advisory locks, distributed leases/fencing, or an appropriate coordination mechanism.
 
-Một mẫu schema phụ trợ:
+Sample auxiliary schema:
 
 ~~~sql
 CREATE TABLE operator_target_claim (
@@ -669,15 +669,15 @@ CREATE TABLE operator_target_claim (
 );
 ~~~
 
-Bảng do ứng dụng tự tạo, **không phải schema Spring Batch**. Tính an toàn phụ thuộc protocol update/reclaim và state reconciliation, không chỉ câu `CREATE TABLE`.
+This is an application-created table, **not a Spring Batch schema**. Safety depends on the update/reclaim protocol and state reconciliation, not merely the `CREATE TABLE` statement.
 
-### Lease hết hạn chưa chứng minh JobOperator call cũ không tồn tại
+### Lease Expiration Does Not Prove the Old `JobOperator` Call Vanished
 
-Controller cũ có thể bị pause sau khi đã gửi restart. Khi lease expire, controller mới phải tra JobRepository và worker ownership trước khi retry command; database fencing chỉ chặn ghi status cũ, **không hủy external action đã phát**.
+The old controller may have paused right after calling restart. When a lease expires, the new controller must query `JobRepository` and worker ownership before retrying the command; database fencing only blocks stale status writes—it **cannot undo an external call already sent**.
 
-## 23. Local/remote partitioning: audit logical work identity
+## 23. Local/Remote Partitioning: Auditing Logical Work Identity
 
-Với partitioning, operator có thể stop/restart manager JobExecution trong khi nhiều worker StepExecutions đang xử lý các ranges khác nhau.
+With partitioning, an operator may stop/restart a manager `JobExecution` while multiple worker `StepExecution`s process separate ranges.
 
 ~~~mermaid
 flowchart TB
@@ -691,29 +691,29 @@ flowchart TB
     REC --> ACT
 ~~~
 
-Audit/evidence nên gắn:
+Audit/evidence should record:
 
 - `jobInstanceId`, `jobExecutionId`, `stepExecutionId`.
-- Stable `partitionName` và input range/shard identity.
-- `workerInstanceId` ở từng observation, không dùng làm logical partition identity.
+- Stable `partitionName` and input range/shard identity.
+- `workerInstanceId` per observation, never used as the logical partition identity.
 - `sourceVersion`/`inputManifestId`.
-- Last confirmed checkpoint/committed business key nếu contract cho phép log.
-- Worker status/progress, broker request/reply evidence.
-- Kết quả stop/restart của từng StepExecution khi cần.
+- Last confirmed checkpoint/committed business key if contract permits logging.
+- Worker status/progress and broker request/reply evidence.
+- Stop/restart outcome for each `StepExecution` as needed.
 
-### Điều cần phân biệt
+### Key Distinctions
 
-- Manager nhận stop request **không** chứng minh worker đang xử lý partition đã rollback.
-- Worker báo COMPLETED **không** chứng minh reply đã tới manager.
-- StepExecution status **không** thay kiểm tra business side effects.
-- Khi worker đổi JVM sau restart, partition logic phải giữ nguyên để trace theo kỳ.
-- Với file output, audit nên trỏ tới **validated attempt manifest** được finalizer chọn, không chỉ host path.
+- Manager receiving a stop request **does not** prove an active partition worker rolled back.
+- Worker reporting `COMPLETED` **does not** prove the reply reached the manager.
+- `StepExecution` status **does not** replace checking business side effects.
+- When a worker switches JVMs after restart, logical partition identity must stay constant to trace across the period.
+- For file outputs, audits should reference the **validated attempt manifest** chosen by the finalizer, not just a host file path.
 
-Một report về operator restart phải ghi lại **những partitions thực sự re-executed**, không suy từ “toàn job restart” rằng mọi partition đã chạy lại.
+An operator restart report must list **which partitions actually re-executed**, rather than assuming from “whole job restarted” that every partition ran again.
 
-## 24. Remote chunking: correlation và ACK khác business idempotency
+## 24. Remote Chunking: Correlation and ACKs Differ from Business Idempotency
 
-Remote chunking có nhiều loại identity:
+Remote chunking involves multiple distinct identities:
 
 ~~~text
 managerJobExecutionId = 8100
@@ -724,7 +724,7 @@ businessEventId        = payment-event-123
 operatorActionId       = operator-a1
 ~~~
 
-Các ID có mục đích riêng. Reply timeout có thể xảy ra **sau khi worker DB commit**:
+Each ID serves a separate purpose. A reply timeout can occur **after worker DB commit**:
 
 ~~~text
 Manager sends chunk C51
@@ -735,13 +735,13 @@ Operator requests restart
 Chunk/business event may be processed again
 ~~~
 
-Audit event nên ghi `CHUNK_REPLY_OUTCOME_UNKNOWN` với references; sau đó reconciler tra JobRepository, business ledger và broker status. Không khẳng định `worker_failed` chỉ vì manager không nhận reply.
+The audit should emit `CHUNK_REPLY_OUTCOME_UNKNOWN` with references; the reconciler then checks `JobRepository`, the business ledger, and broker state. Never claim `worker_failed` merely because the manager missed a reply.
 
-**Message correlation ID không phải business idempotency key mặc định**. Sau restart, cùng business event có thể nằm trong chunk khác, correlation mới và broker delivery mới.
+**Message correlation ID is not a business idempotency key by default**. After a restart, the same business event may land in a different chunk with a new correlation ID and broker delivery.
 
-## 25. Audit identifying JobParameters và source snapshot
+## 25. Auditing Identifying `JobParameters` and Source Snapshots
 
-Một JobInstance có identity theo Job name và **identifying JobParameters**. Ví dụ:
+A `JobInstance` is identified by job name and **identifying `JobParameters`**. Example:
 
 ~~~text
 jobName=settlementJob
@@ -751,25 +751,25 @@ cutoffUtc=2026-11-25T17:00Z   [IDENTIFYING]
 scheduledAtUtc=...            [NON-IDENTIFYING]
 ~~~
 
-Operator restart **cùng JobInstance** không được âm thầm thay `businessDate`/sourceGeneration. Nếu tạo `run.id=now` identifying để “ép launch”, rất có thể đó là `START_JOB`/`REPROCESS_REVISION` mới, phải có audit operation và approval khác.
+An operator restart on **the same `JobInstance`** must never silently alter `businessDate` or `sourceGeneration`. Adding an identifying `run.id=now` to “force a launch” usually creates a new `START_JOB`/`REPROCESS_REVISION`, requiring a different audit operation and approval.
 
-### Fingerprint có version
+### Versioned Fingerprinting
 
-Không hash chuỗi `JobParameters.toString()` không ổn định. Hãy:
+Never hash an unstable `JobParameters.toString()` string. Instead:
 
-1. Allow-list identifying keys ảnh hưởng dữ liệu, không đưa secrets.
-2. Chốt thứ tự keys và type representation.
-3. Canonicalize dates/UTC, boolean, number và null.
-4. Length-prefix hoặc serialize bằng canonical format không mơ hồ.
-5. Gắn `parameterFingerprintVersion`.
-6. Lưu fingerprint SHA-256 hoặc HMAC nếu threat model cần.
-7. Khi JobOperator tạo execution mới, so identifying subset với original instance.
+1. Allowlist data-affecting identifying keys, excluding secrets.
+2. Fix key ordering and type representation.
+3. Canonicalize dates/UTC, booleans, numbers, and nulls.
+4. Length-prefix or serialize in an unambiguous canonical format.
+5. Attach `parameterFingerprintVersion`.
+6. Store a SHA-256 fingerprint, or HMAC if your threat model requires it.
+7. When `JobOperator` creates a new execution, compare the identifying subset against the original instance.
 
-Hash giúp phát hiện drift; nó **không chứng minh source bytes còn nguyên**. Với file input, còn cần immutable URI/object generation và checksum; với DB source cần cutoff/watermark/query contract.
+A hash detects parameter drift; it **does not prove source bytes stayed unchanged**. For file inputs, also require immutable URIs/object generations and checksums; for DB sources, enforce cutoff/watermark/query contracts.
 
-## 26. Trace context và structured logs xuyên dịch vụ
+## 26. Trace Context and Structured Logs Across Services
 
-Một hành động từ dashboard có thể đi qua:
+A dashboard action can flow through:
 
 ~~~mermaid
 sequenceDiagram
@@ -794,20 +794,20 @@ sequenceDiagram
     D->>A: Observed execution/reconciliation
 ~~~
 
-### Gợi ý context fields
+### Suggested Context Fields
 
-- `actionId`: xuyên API, dispatcher, reconciler.
-- `traceId`/`spanId`: từng request/interaction, sampling có thể khiến thiếu spans.
-- `jobInstanceId`, `jobExecutionId`, `stepExecutionId`: context của framework.
-- `businessRunId`, `sourceVersion`, `partitionName`: context nghiệp vụ.
-- `operatorPrincipal`: lưu ở audit; khi propagate vào logs phải giảm thiểu dữ liệu nhạy cảm.
+- `actionId`: spans API, dispatcher, and reconciler.
+- `traceId`/`spanId`: per request/interaction; sampling may omit spans.
+- `jobInstanceId`, `jobExecutionId`, `stepExecutionId`: framework context.
+- `businessRunId`, `sourceVersion`, `partitionName`: business context.
+- `operatorPrincipal`: stored in audits; minimize sensitive data when propagating to logs.
 - `requestId`/`messageCorrelationId`: technical transport correlation.
 
-**MDC/ThreadLocal không tự qua executor threads, broker messages hoặc remote JVM**. Muốn trace xuyên worker cần chủ động propagate context qua headers/ExecutionContext/request metadata phù hợp, tuân security and size limits. Không serialise security principal hay JWT raw để “tiện truy vết”.
+**MDC/`ThreadLocal` does not automatically cross executor threads, broker messages, or remote JVMs**. To trace across workers, explicitly propagate context in headers/`ExecutionContext`/request metadata within security and size limits. Never serialize raw security principals or JWTs for “easier tracing.”
 
-## 27. Ví dụ structured log và phân biệt phase
+## 27. Structured Log Examples and Phase Separation
 
-Một log từ control API:
+Control API log:
 
 ~~~text
 event=operator_action_requested
@@ -821,7 +821,7 @@ businessRunId=settlement-2026-11-25-v1
 policyDecision=PENDING
 ~~~
 
-Một log từ dispatcher:
+Dispatcher log:
 
 ~~~text
 event=operator_action_dispatch_finished
@@ -832,7 +832,7 @@ dispatchOutcome=RESPONSE_OBSERVED
 durationMs=147
 ~~~
 
-Một log từ reconciler:
+Reconciler log:
 
 ~~~text
 event=operator_action_business_verified
@@ -845,185 +845,185 @@ businessKeyMismatch=0
 publishedOutputVersion=manifest-v3
 ~~~
 
-Ba log trên giải thích các **phase khác nhau**. Audit events trong database vẫn là durable record; logs chỉ hỗ trợ vận hành/search.
+These three logs capture **distinct phases**. Database audit events remain the durable record; logs support operations and search.
 
-### Giới hạn logging
+### Logging Boundaries
 
-Không log full JobParameters/payload, customer IDs, passwords, broker credentials. Không đưa raw SQL có bind values nhạy cảm vào audit. Dùng sanitized IDs/hashed references theo chính sách.
+Never log full `JobParameters`/payloads, customer IDs, passwords, or broker credentials. Never store raw SQL containing sensitive bind values in audits. Use sanitized IDs or hashed references per policy.
 
-## 28. Metrics: đo command và outcome riêng
+## 28. Metrics: Measuring Commands and Outcomes Separately
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested metric | Meaning |
 | --- | --- |
-| `batch_operator_actions_requested_total` | Yêu cầu điều hành đã nhận |
-| `batch_operator_actions_denied_total` | Từ chối authorization/policy |
-| `batch_operator_actions_approved_total` | Qua policy gate |
-| `batch_operator_dispatch_attempts_total` | Số lần dispatcher gọi framework |
-| `batch_operator_dispatch_unknown_total` | Response không chắc chắn |
-| `batch_operator_restarts_observed_total` | Restart execution mới có evidence |
-| `batch_operator_stops_observed_total` | Stop state được JobRepository xác nhận |
-| `batch_operator_actions_reconciled_total` | Actions có kết luận cuối |
-| `batch_operator_actions_stale_total` | Command kẹt UNKNOWN/DISPATCHING |
-| `batch_operator_command_latency_seconds` | Request→dispatch latency |
-| `batch_operator_reconcile_latency_seconds` | UNKNOWN→evidence latency |
-| `batch_operator_business_verify_seconds` | Dispatch→business PASS latency |
-| `batch_audit_append_failures_total` | Không ghi audit durable được |
-| `batch_audit_integrity_check_failures_total` | Hash/sequence/archive check fail |
+| `batch_operator_actions_requested_total` | Operator requests received |
+| `batch_operator_actions_denied_total` | Authorization/policy denials |
+| `batch_operator_actions_approved_total` | Passed policy gate |
+| `batch_operator_dispatch_attempts_total` | Dispatcher framework invocations |
+| `batch_operator_dispatch_unknown_total` | Uncertain responses |
+| `batch_operator_restarts_observed_total` | New restart executions confirmed by evidence |
+| `batch_operator_stops_observed_total` | Stop states confirmed by `JobRepository` |
+| `batch_operator_actions_reconciled_total` | Actions reaching a final determination |
+| `batch_operator_actions_stale_total` | Commands stuck in `UNKNOWN`/`DISPATCHING` |
+| `batch_operator_command_latency_seconds` | Request → dispatch latency |
+| `batch_operator_reconcile_latency_seconds` | `UNKNOWN` → evidence latency |
+| `batch_operator_business_verify_seconds` | Dispatch → business PASS latency |
+| `batch_audit_append_failures_total` | Durable audit write failures |
+| `batch_audit_integrity_check_failures_total` | Hash/sequence/archive verification failures |
 | `batch_operator_policy_override_total` | High-risk override requests |
 
-Các tên chỉ **minh họa**, không tự có từ Spring Batch/Actuator. Nhóm metric `outcome` cần phân biệt ACCEPTED, UNKNOWN, DENIED và business VERIFIED.
+Names are **illustrative**, not auto-emitted by Spring Batch/Actuator. Outcome metrics should distinguish `ACCEPTED`, `UNKNOWN`, `DENIED`, and business `VERIFIED`.
 
-### Tránh high cardinality
+### Avoiding High Cardinality
 
-Dùng labels ổn định như `operation`, `jobName`, `environment`, `outcome`, `errorCategory`. Không đặt `actorId`, `actionId`, `jobExecutionId`, `requestId` hoặc `businessRunId` thành Prometheus labels tăng vô hạn. Đặt exact identifiers trong structured logs/audit.
+Use stable labels like `operation`, `jobName`, `environment`, `outcome`, and `errorCategory`. Never put unbounded `actorId`, `actionId`, `jobExecutionId`, `requestId`, or `businessRunId` into Prometheus labels. Keep exact identifiers in structured logs and audits.
 
-## 29. Dashboard: từ câu hỏi vận hành tới drill-down
+## 29. Dashboard: From Operational Questions to Drill-Down
 
-Một dashboard tốt trả lời theo thứ tự:
+A well-designed dashboard answers in order:
 
-1. Bao nhiêu operator actions đang `REQUESTED/APPROVED/DISPATCHING/UNKNOWN`?
-2. Có action nào đã quá `maxUnknownAge` mà chưa reconcile không?
-3. Ai đã override restart policy trong production?
-4. JobInstance nào có nhiều restart attempts trong một khoảng thời gian?
-5. Sau operator restart, bao nhiêu executions COMPLETED nhưng output validation FAIL?
-6. Có JobExecution mới không có matching approved action/scheduler trigger?
-7. Có command STOP được chấp nhận nhưng worker còn active quá grace period?
-8. Các late restarts có gây trễ `publishSLA` hoặc backlog kỳ kế tiếp không?
+1. How many operator actions are currently `REQUESTED`/`APPROVED`/`DISPATCHING`/`UNKNOWN`?
+2. Are any actions past `maxUnknownAge` without reconciliation?
+3. Who overrode restart policies in production?
+4. Which `JobInstance`s had multiple restart attempts within a time window?
+5. After operator restarts, how many executions reached `COMPLETED` yet failed output validation?
+6. Did any new `JobExecution` appear without a matching approved action or scheduler trigger?
+7. Did any `STOP` command succeed while workers remained active past the grace period?
+8. Did late restarts delay `publishSLA` or create backlog for the next cycle?
 
-Mỗi datapoint drill-down đến **audit action timeline**, JobRepository, StepExecutions, logs/traces, business reconciliation và downstream manifest/outbox evidence.
+Every data point should drill down to the **audit action timeline**, `JobRepository`, `StepExecution`s, logs/traces, business reconciliation, and downstream manifest/outbox evidence.
 
-**Không thiết kế nút Restart nổi bật trong cùng màn hình trước khi hiển thị target identity, risk, approval và action status**; một click nhầm ở production có thể tạo side effects không đảo ngược được.
+**Never place a prominent Restart button on the same screen before showing target identity, risk, approval, and action status**; a single accidental click in production can trigger irreversible side effects.
 
-## 30. Alert security và anomaly detection
+## 30. Security Alerts and Anomaly Detection
 
-Các cảnh báo hữu ích:
+Useful alerts:
 
-- Operator attempt `ABANDON_EXECUTION` ngoài incident/approval.
-- Tài khoản không đúng role gọi restart production.
-- Nhiều denied actions liên tiếp từ cùng principal/source.
-- Two-person approval bị tái dùng cho target không khớp.
-- Nhiều actions trên cùng JobInstance trong thời gian ngắn.
-- JobExecution restart xuất hiện **không có action/scheduler evidence**.
-- Audit append failures hoặc audit DB read-only/outage.
-- UNKNOWN commands quá hạn reconciliation.
-- Stop accepted nhưng worker vẫn tạo business commits quá deadline.
-- Audit integrity verification fail, archive missing hoặc có chỉnh sửa trái phép.
+- Operator attempts `ABANDON_EXECUTION` outside an incident/approval.
+- An unauthorized role invokes a production restart.
+- Repeated denied actions from the same principal/source.
+- Two-person approval reused for a mismatched target.
+- Multiple actions targeting the same `JobInstance` in a short burst.
+- A `JobExecution` restart appears **without matching action or scheduler evidence**.
+- Audit append failures or audit DB going read-only/offline.
+- `UNKNOWN` commands overdue for reconciliation.
+- `Stop` accepted while workers continue producing business commits past deadline.
+- Audit integrity check failure, missing archive, or unauthorized modification.
 
-Bảo mật và vận hành phải phối hợp: một alert có thể là auto-recovery hợp lệ hoặc tài khoản automation bị compromise. Cần bằng chứng scope, actor identity, policy version và asset impact trước khi kết luận.
+Security and operations must collaborate: an alert might reflect legitimate auto-recovery or a compromised automation account. Gather scope, actor identity, policy version, and asset impact before concluding.
 
-## 31. Audit volume và throughput scaling
+## 31. Audit Volume and Throughput Scaling
 
-Một job 30 triệu items không nhất thiết cần **30 triệu audit operator events**. Audit operator action khác per-item processing telemetry.
+A 30-million-item job does not require **30 million operator audit events**. Operator action auditing differs from per-item processing telemetry.
 
-- Audit có một event cho REQUESTED/APPROVED/DISPATCHED/OBSERVED/FINAL của mỗi **operator command**.
-- Step/chunk/item progress thường dùng metrics và sampled/structured logs.
-- Business effects đáng kiểm toán có **business ledger/outbox** riêng.
-- Khi có nhiều partitions, ghi summary + references thay vì mọi heartbeat là audit event.
-- Cần lưu **mọi high-risk operator action** theo policy, không sampling audit bừa bãi.
+- Audits record one event for `REQUESTED`/`APPROVED`/`DISPATCHED`/`OBSERVED`/`FINAL` per **operator command**.
+- Step/chunk/item progress belongs in metrics and sampled/structured logs.
+- Auditable business effects belong in a dedicated **business ledger/outbox**.
+- Across many partitions, record summaries and references rather than logging every heartbeat as an audit event.
+- Retain **every high-risk operator action** per policy—never sample operator audits arbitrarily.
 
-### Capacity của audit DB
+### Audit DB Capacity
 
-Audit writes tăng khi automation liên tục restart, khi JobRepository có nhiều job hoặc khi ghi detailed events. Cần:
+Audit writes increase when automation restarts repeatedly, `JobRepository` hosts many jobs, or detailed events accumulate. Plan for:
 
-- Index theo actor/job/actionId/time nhưng tránh quá nhiều indexes khiến INSERT chậm.
-- Partition/archival theo thời gian cho audit table lớn.
-- Backup và retention theo compliance.
-- Theo dõi latency và transaction pool của audit DB.
-- Có retention riêng cho command state và immutable event history.
-- Thiết kế ingestion backpressure khi SIEM/archive down; **không xóa durable events** chỉ để giảm hàng đợi.
+- Indexes on actor/job/`actionId`/time without over-indexing and slowing `INSERT`s.
+- Time-based partitioning/archival for large audit tables.
+- Compliance-driven backups and retention.
+- Monitoring latency and connection pools on the audit DB.
+- Separate retention for mutable command state vs. immutable event history.
+- Ingestion backpressure when SIEM/archive is down; **never drop durable events** merely to shrink a queue.
 
-**Không đưa mọi business record vào operator audit**: tăng I/O, chi phí và rủi ro dữ liệu nhạy cảm mà không cải thiện accountability của action điều hành.
+**Never dump every business record into operator audits**: doing so inflates I/O, cost, and sensitive-data risk without improving operator accountability.
 
-## 32. Khi audit storage bị lỗi: fail closed hay degraded?
+## 32. When Audit Storage Fails: Fail Closed or Degraded?
 
-Một câu hỏi policy quan trọng: operator có được restart production khi audit DB không ghi được sự kiện REQUESTED không?
+A critical policy question: should operators be allowed to restart production when the audit DB cannot persist `REQUESTED`?
 
-Các lựa chọn:
+Options:
 
-| Chính sách | Phù hợp | Rủi ro |
+| Policy | Fits | Risk |
 | --- | --- | --- |
-| **Fail closed** cho high-risk commands | Stop/restart/abandon/replay tài chính yêu cầu accountability | Recovery chậm khi audit DB outage |
-| **Durable local/secondary queue** | Có hạ tầng bảo đảm intent không mất | Cần replay/backup/duplicate handling |
-| **Break-glass** theo incident policy | Sự cố nghiêm trọng cần khôi phục ngay | Phải có approval độc lập và hậu kiểm bắt buộc |
-| **Best-effort logging only** | Thao tác low-risk theo policy | Không đủ cho critical compliance |
+| **Fail closed** for high-risk commands | Financial stop/restart/abandon/replay demanding accountability | Slower recovery during an audit DB outage |
+| **Durable local/secondary queue** | Infrastructure guaranteeing intent is not lost | Needs replay/backup/dedup handling |
+| **Break-glass** per incident policy | Severe incidents needing immediate recovery | Requires independent approval and mandatory post-audit |
+| **Best-effort logging only** | Low-risk operations per policy | Insufficient for critical compliance |
 
-**Không tuyên bố đã audit chỉ vì `logger.info` chạy thành công**: logs có thể không durable hoặc SIEM mất kết nối. Nếu policy đòi durable audit trước hành động, thiếu audit DB phải **chặn hành động** hoặc dùng break-glass protocol đã được chấp thuận.
+**Never claim something was audited just because `logger.info` succeeded**: logs may not be durable or SIEM may be disconnected. If policy mandates durable auditing prior to action, audit DB failure must **block the action** or invoke an approved break-glass protocol.
 
-### Break-glass không phải bỏ qua lịch sử
+### Break-Glass Is Not Skipping History
 
-Nếu tổ chức cho phép cứu sự cố khi audit DB down, ghi sự kiện vào một **durable, independently controlled emergency ledger** kèm incident/actor/approval và sau đó reconcile/import vào audit chính, giữ provenance. Không để “khẩn cấp” thành nút tắt audit thường xuyên.
+If your organization permits emergency recovery while the audit DB is down, record the event in a **durable, independently controlled emergency ledger** with incident/actor/approval details, then reconcile/import into the primary audit store preserving provenance. Never let “emergency” become a routine audit bypass.
 
-## 33. Quyền đọc audit và quyền thực hiện hành động
+## 33. Separating Audit Read Access from Execution Privileges
 
-Đừng dùng cùng một role có quyền:
+Never grant one role permissions to:
 
-- Restart job production.
-- Thay đổi policy phê duyệt.
-- Sửa/xóa audit events.
-- Xóa logs/traces.
-- Chỉnh JobRepository metadata.
+- Restart production jobs.
+- Modify approval policies.
+- Edit or delete audit events.
+- Purge logs or traces.
+- Edit `JobRepository` metadata.
 
-Tách quyền:
+Separate duties:
 
-- **Operator:** gửi action trong scope được cấp, xem kết quả cần thiết.
-- **Approver:** phê duyệt risk/target cụ thể, không tự động execute.
-- **Auditor:** read-only toàn bộ lịch sử được phép, không dispatch.
-- **Audit writer service:** append events/update current state theo contract, không DELETE history.
-- **DB administrator:** quản trị storage qua break-glass và database audit.
-- **Automated recovery:** quyền hẹp theo allow-list, retry budget và business window.
+- **Operator:** submits actions within granted scope and views necessary outcomes.
+- **Approver:** approves specific risk/targets without auto-executing.
+- **Auditor:** read-only across authorized history, zero dispatch access.
+- **Audit writer service:** appends events/updates current state per contract, never `DELETE`s history.
+- **DB administrator:** administers storage under break-glass and database auditing.
+- **Automated recovery:** narrow permissions bound by allowlists, retry budgets, and business windows.
 
-### Đọc audit cũng là hoạt động nhạy cảm
+### Reading Audits Is Also Sensitive
 
-Audit có thể tiết lộ operator identity, tên khách hàng, business volume và system architecture. Áp dụng row-level/tenant isolation, encryption, access logging và data minimization theo policy. Với yêu cầu pháp lý, người xem records nhạy cảm cũng có thể cần được audit.
+Audits can expose operator identities, customer names, business volumes, and system architecture. Enforce row-level/tenant isolation, encryption, access logging, and data minimization per policy. Under regulatory rules, viewing sensitive audit records may itself need auditing.
 
-## 34. Schema evolution và các event types
+## 34. Schema Evolution and Event Types
 
-Audit phải sống lâu hơn vòng đời một service release. Ví dụ một sự kiện năm trước dùng `restartRequested` và hệ thống mới dùng `ACTION_REQUESTED`.
+Audits must outlive individual service releases. For example, an event from last year used `restartRequested` while the new system uses `ACTION_REQUESTED`.
 
-Cần:
+Ensure:
 
-- `auditSchemaVersion` rõ ràng.
-- Định nghĩa event type stable và schema registry/documentation tương ứng.
-- Additive changes + defaults hoặc migration/replay strategy.
-- Không đổi ý nghĩa `COMPLETED` từ “framework completed” sang “business verified” mà giữ cùng event name.
-- Tránh custom payload tùy ý khiến auditor không parse được.
-- Test old events vẫn hiển thị trong dashboard phiên bản mới.
-- Khi đổi canonical hash method, pin `hashAlgorithmVersion`/`canonicalizerVersion`.
-- Báo cáo truy vấn audit phải chỉ ra timeline với source schema, không tự bỏ unknown event types.
+- Explicit `auditSchemaVersion`.
+- Stable event type definitions and matching schema registry/documentation.
+- Additive changes with defaults, or a migration/replay strategy.
+- Never change the meaning of `COMPLETED` from “framework completed” to “business verified” under the same event name.
+- Avoid arbitrary custom payloads that auditors cannot parse.
+- Test that legacy events still render in newer dashboard versions.
+- When changing canonical hashing, pin `hashAlgorithmVersion`/`canonicalizerVersion`.
+- Audit query reports must show timelines alongside source schema versions, never silently dropping unknown event types.
 
-**Một audit event không parse được sau deploy cũng là sự cố observability**, vì không thể khôi phục lịch sử trách nhiệm khi cần điều tra.
+**An audit event that fails to parse after a deploy is an observability incident**, because accountability history cannot be reconstructed during an investigation.
 
-## 35. Forensic timeline: restart thành công nhưng response thất lạc
+## 35. Forensic Timeline: Restart Succeeded While Response Vanished
 
-Một tình huống cụ thể:
+Concrete scenario:
 
 ~~~text
-03:15:00.100  Operator A gửi action A1, restart #8100
-03:15:00.120  Audit DB commit ACTION_REQUESTED
-03:15:00.170  Policy APPROVED, claim DISPATCHING
-03:15:00.220  Dispatcher gọi JobOperator.restart(8100)
-03:15:00.310  JobRepository tạo JobExecution #8155
-03:15:00.330  Dispatcher mất kết nối trước khi nhận response
-03:15:02.000  Dashboard thấy DISPATCH_OUTCOME_UNKNOWN
-03:15:04.000  Reconciler tìm thấy #8155 của JobInstance #7021
-03:15:04.100  Audit append EXECUTION_OBSERVED
+03:15:00.100  Operator A submits action A1, restart #8100
+03:15:00.120  Audit DB commits ACTION_REQUESTED
+03:15:00.170  Policy APPROVED, claimed DISPATCHING
+03:15:00.220  Dispatcher calls JobOperator.restart(8100)
+03:15:00.310  JobRepository creates JobExecution #8155
+03:15:00.330  Dispatcher loses connection before receiving response
+03:15:02.000  Dashboard shows DISPATCH_OUTCOME_UNKNOWN
+03:15:04.000  Reconciler finds #8155 on JobInstance #7021
+03:15:04.100  Audit appends EXECUTION_OBSERVED
 03:50:00.000  JobExecution #8155 COMPLETED
 03:55:00.000  Business reconciliation PASS
 03:56:00.000  Output manifest COMMITTED
 03:56:00.100  Action A1 FINALIZED (BUSINESS_VERIFIED)
 ~~~
 
-**Cách xử lý sai:** UI báo “restart thất bại, thử lại”, operator gửi `JobOperator.restart(8100)` thêm lần nữa trước khi re-query. Có thể tạo competing actions hoặc hiểu nhầm exception khi instance đang chạy.
+**Wrong response:** UI says “restart failed, try again,” and the operator calls `JobOperator.restart(8100)` a second time before re-querying. That can spawn competing actions or confuse operators with an exception because the instance is already running.
 
-**Cách xử lý đúng:** giữ action A1 ở `UNKNOWN`, đọc JobRepository, tìm execution #8155 có bằng chứng liên kết; update audit timeline rồi theo dõi tới business outcome cuối. Không xóa dấu vết timeout; đó là một phần rất quan trọng của forensic history.
+**Right response:** leave action A1 in `UNKNOWN`, query `JobRepository`, locate execution #8155 with linking evidence, update the audit timeline, and track to the final business outcome. Never erase the timeout record; it is vital forensic history.
 
-### Nếu không chứng minh được #8155 do action A1?
+### What If #8155 Cannot Be Proven to Come from Action A1?
 
-Giữ **uncertainty** hoặc escalates theo runbook, không tự gắn sai mối quan hệ. Có thể có automation B gửi restart cùng lúc; target-level ownership/trace cần đủ để phân biệt.
+Preserve **uncertainty** or escalate per runbook rather than fabricating attribution. Automation B may have fired a restart concurrently; target-level ownership and traces must be strong enough to distinguish them.
 
-## 36. SQL truy vết action, events và JobRepository
+## 36. SQL to Trace Actions, Events, and `JobRepository`
 
-Với schema ở phần 10, truy vấn timeline của một action:
+Using section 10's schema, query an action's timeline:
 
 ~~~sql
 SELECT
@@ -1046,7 +1046,7 @@ WHERE a.action_id = :actionId
 ORDER BY e.event_seq;
 ~~~
 
-Tìm các action UNKNOWN hoặc DISPATCHING bị kẹt:
+Find stuck `UNKNOWN` or `DISPATCHING` actions:
 
 ~~~sql
 SELECT
@@ -1063,41 +1063,41 @@ WHERE state IN ('UNKNOWN', 'DISPATCHING')
 ORDER BY updated_at;
 ~~~
 
-`5 minutes` là ngưỡng **minh họa**; production căn cứ p99 dispatch/reconcile latency và incident policy.
+`5 minutes` is an **illustrative** threshold; tune to P99 dispatch/reconcile latency and incident policy.
 
-### Kết nối với JobRepository
+### Connecting to `JobRepository`
 
-Bảng Spring Batch thường có tên dạng `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` với schema theo version. Có thể đọc qua `JobExplorer`/repository APIs thay vì join thẳng các tables, nhất là khi JobRepository ở database khác.
+Spring Batch tables typically follow `BATCH_JOB_INSTANCE`, `BATCH_JOB_EXECUTION`, `BATCH_STEP_EXECUTION` per version schema. Prefer reading via `JobExplorer`/repository APIs instead of direct cross-table joins, especially when `JobRepository` lives in another database.
 
-Nếu thực hiện read-only SQL phục vụ điều tra:
+When running read-only SQL for investigation:
 
-- Dùng đúng schema/version của Spring Batch đang triển khai.
-- Không UPDATE metadata để “sửa trạng thái”.
-- Không suy output đúng chỉ vì `STATUS=COMPLETED`.
-- Nếu JobRepository và audit ở DB khác, query liên kết nhiều nguồn là **logical join**, không phải một transaction snapshot cross-DB mặc định.
+- Match the exact schema/version of your Spring Batch deployment.
+- Never `UPDATE` metadata to “fix status.”
+- Never assume outputs are right solely because `STATUS=COMPLETED`.
+- When `JobRepository` and audits reside in separate DBs, cross-source queries are a **logical join**, not a cross-DB transactional snapshot.
 
-### Vì sao cần thời gian và event sequence?
+### Why Keep Both Timestamps and Event Sequence?
 
-`ORDER BY occurred_at` có thể không phản ánh đúng thứ tự các sự kiện đến từ nhiều JVM lệch clock. `event_seq` cấp trong cùng action bảo vệ thứ tự causal của audit timeline; timestamp dùng để đo lag và cross-system correlation.
+`ORDER BY occurred_at` can misorder events arriving from multiple JVMs with clock skew. `event_seq` assigned within each action preserves causal audit order; timestamps measure lag and cross-system correlation.
 
-## 37. Unit test: policy deny, allow và idempotency
+## 37. Unit Tests: Policy Deny, Allow, and Idempotency
 
-Các unit tests nên kiểm tra:
+Unit tests should verify:
 
-1. Người không có quyền restart production → DENIED, không dispatch.
-2. Approval cho execution #8100 không dùng cho #8101.
-3. Approval hết hạn, revoked hoặc sai business period → DENIED.
-4. Action đã publish output muốn restart destructive → yêu cầu revision/approval.
-5. Idempotency key cùng payload → trả existing action.
-6. Cùng key khác payload → CONFLICT.
-7. `claimApprovedAction` trả false → không gọi JobOperator.
-8. `JobOperator.restart` trả ID → state DISPATCHED, **không** business VERIFIED.
-9. `JobOperator` timeout → state UNKNOWN, không auto retry.
-10. Ghi audit response lỗi sau framework success → vẫn UNKNOWN và cần reconcile.
+1. User lacking production restart privileges → `DENIED`, never dispatched.
+2. Approval for execution #8100 cannot be used for #8101.
+3. Expired, revoked, or wrong-period approval → `DENIED`.
+4. Destructive restart after output publication → requires revision/approval.
+5. Idempotency key with same payload → returns existing action.
+6. Same key with different payload → `CONFLICT`.
+7. `claimApprovedAction` returning `false` → `JobOperator` never invoked.
+8. `JobOperator.restart` returning an ID → state `DISPATCHED`, **not** `BUSINESS_VERIFIED`.
+9. `JobOperator` timeout → state `UNKNOWN`, no automatic retry.
+10. Audit response write failure after framework success → stays `UNKNOWN` and requires reconciliation.
 
-### Ví dụ JUnit 5 + Mockito
+### JUnit 5 + Mockito Example
 
-Test đơn vị tối giản cho skeleton phần 16:
+Minimal unit test for section 16's skeleton:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -1161,355 +1161,355 @@ class AuditedRestartDispatcherTest {
 }
 ~~~
 
-Code dùng Mockito/JUnit 5; không tự cấu hình Maven/Gradle dependencies hoặc Spring context. Test chỉ chứng minh invocation-level policy; **không chứng minh database transaction, JobRepository restart hay remote workers thực tế**.
+Uses Mockito/JUnit 5; does not include Maven/Gradle configuration or a Spring context. This test verifies only invocation-level policy; it **does not prove real database transactions, `JobRepository` restarts, or remote workers**.
 
-## 38. Integration test với JobRepository thật
+## 38. Integration Tests with a Real `JobRepository`
 
-Một integration test có thể dùng Spring Batch test support cùng database thật (ví dụ PostgreSQL Testcontainers khi schema tương thích):
+An integration test can use Spring Batch test support with a real database (such as PostgreSQL Testcontainers with compatible schema):
 
-1. Tạo business run với immutable input V17, identifying JobParameters ổn định.
-2. Chạy job và cố ý làm một Step/chunk FAILED sau khi vài giao dịch commit.
-3. Assert JobExecution #1 FAILED và JobInstance ID được lưu.
-4. Tạo operator action APPROVED, lưu audit REQUESTED trước dispatch.
-5. Gọi `JobOperator.restart(oldExecutionId)`.
-6. Assert JobExecution mới có **cùng JobInstance ID** và trạng thái phù hợp.
-7. Assert action ledger có DISPATCH/OBSERVED events theo sequence.
-8. Assert JobExecution COMPLETED **chưa tự** chuyển business verification nếu output chưa kiểm tra.
-9. Chạy business reconciliation, assert không missing/duplicate, append BUSINESS_VERIFIED.
-10. Thử đổi identifying params tạo instance mới → không gắn nhãn đó là restart cũ.
+1. Create a business run with immutable input `V17` and stable identifying `JobParameters`.
+2. Run the job and intentionally fail a step/chunk `FAILED` after committing several transactions.
+3. Assert `JobExecution` #1 is `FAILED` and `JobInstance` ID is saved.
+4. Create an `APPROVED` operator action, persisting audit `REQUESTED` before dispatch.
+5. Invoke `JobOperator.restart(oldExecutionId)`.
+6. Assert the new `JobExecution` shares the **same `JobInstance` ID** and valid status.
+7. Assert the action ledger holds `DISPATCH`/`OBSERVED` events in sequence.
+8. Assert `JobExecution` `COMPLETED` **does not automatically** mark business verification before outputs are checked.
+9. Run business reconciliation, assert zero missing/duplicate items, and append `BUSINESS_VERIFIED`.
+10. Test changing identifying params to create a new instance → verify it is not mislabeled as a restart of the old instance.
 
-### Một lưu ý khi test
+### Testing Note
 
-Mock `JobOperator` được gọi một lần không chứng minh framework restart đúng checkpoint. Cần test **JobRepository/StepExecutions thực** và side effects. Với JobRepository nằm ở DB khác business DB, inject crash ở khoảng commit để chứng minh idempotency.
+Mocking `JobOperator` and asserting one call does not prove the framework restarts from the right checkpoint. Test against a **real `JobRepository`/`StepExecution`s** and side effects. When `JobRepository` and the business DB are separate, inject crashes around commit boundaries to verify idempotency.
 
-## 39. Fault injection: ma trận cửa sổ lỗi
+## 39. Fault Injection: Failure Window Matrix
 
-| Inject lỗi | Kết quả audit kỳ vọng | Kiểm tra bổ sung |
+| Injected fault | Expected audit outcome | Additional checks |
 | --- | --- | --- |
-| API chết trước durable intent | Không ACCEPTED, không dispatch | UI có thể gửi lại key |
-| API chết sau durable intent trước response | Action tồn tại | GET action theo idempotency key |
-| Dispatcher chết trước claim | APPROVED còn pending | Re-dispatch policy |
-| Dispatcher chết sau claim trước call | DISPATCHING stale | Reconcile/có thể retry an toàn |
-| JobRepository tạo execution, response mất | UNKNOWN → OBSERVED | Không restart thêm |
-| Audit DB mất khi ghi response | UNKNOWN/stale | Reconciler tìm JobExecution |
-| Hai controllers claim cùng action | Một CAS thắng | Không hai calls |
-| Hai actions khác key cùng target | Target exclusion | Không simultaneous restart |
-| Stop request accepted, worker còn chạy | STOPPING/UNKNOWN | Không gắn STOPPED sớm |
-| Remote chunk reply mất sau DB commit | Outcome UNKNOWN | Ledger chống duplicate |
-| Worker JVM chết sau business commit | Execution/recovery evidence | Checkpoint vs DB reconcile |
-| JobRepository outage khi operator action | Không false success | Pause/reconcile |
-| Outbox publish ACK mất | Có thể duplicate delivery | Consumer inbox |
-| Approval bị revoke trước dispatch | DENIED hoặc cancel | Không dùng approval cũ |
-| Audit event append failure | Alert/fail closed theo policy | Không drop event lặng lẽ |
-| Archive hash chain bị sửa | Integrity alert | External anchor/backup |
-| Policy/config deploy giữa approval và call | Revalidate với version | Scope/expiry |
-| Operator force-restart sau SLA | Audit late approval | SLA breach vẫn được ghi |
+| API dies before durable intent | Not `ACCEPTED`, not dispatched | UI can retry with key |
+| API dies after durable intent before response | Action exists | `GET` action by idempotency key |
+| Dispatcher dies before claim | `APPROVED` stays pending | Re-dispatch policy |
+| Dispatcher dies after claim before call | `DISPATCHING` stale | Reconcile / safe retry |
+| `JobRepository` creates execution, response lost | `UNKNOWN` → `OBSERVED` | No extra restart |
+| Audit DB fails recording response | `UNKNOWN`/stale | Reconciler discovers `JobExecution` |
+| Two controllers claim same action | One CAS wins | No duplicate calls |
+| Two actions with different keys hit same target | Target exclusion | No simultaneous restarts |
+| Stop request accepted while worker keeps running | `STOPPING`/`UNKNOWN` | Never mark `STOPPED` prematurely |
+| Remote chunk reply lost after DB commit | Outcome `UNKNOWN` | Ledger blocks duplicates |
+| Worker JVM dies after business commit | Execution/recovery evidence | Checkpoint vs. DB reconcile |
+| `JobRepository` outage during operator action | No false success | Pause/reconcile |
+| Outbox publish ACK lost | Possible duplicate delivery | Consumer inbox |
+| Approval revoked before dispatch | `DENIED` or canceled | Old approval rejected |
+| Audit event append failure | Alert/fail closed per policy | Never drop events silently |
+| Archive hash chain tampered | Integrity alert | External anchor/backup |
+| Policy/config deployed between approval and call | Revalidate against version | Scope/expiry |
+| Operator force-restarts after SLA | Audit late approval | SLA breach still recorded |
 
-**Fault injection phải assert audit history, framework state và business data**, không chỉ HTTP response. Trạng thái UNKNOWN không được coi là testcase FAIL nếu đó là **trạng thái đúng cho thông tin còn thiếu**; test phải xem có reconciler giải quyết về sau.
+**Fault injection must assert audit history, framework state, and business data**, not just HTTP responses. An `UNKNOWN` state must not fail a test when it is the **accurate representation of incomplete information**; test that the reconciler resolves it afterward.
 
-## 40. Load testing audit trong môi trường nhiều partitions
+## 40. Load Testing Audits in Multi-Partition Environments
 
-Mục tiêu module là scaling workload dữ liệu lớn; audit subsystem không nên trở thành bottleneck chung cho mọi chunk.
+The module focuses on scaling large-data workloads; the audit subsystem must never become a bottleneck across every chunk.
 
-Một giả định:
+Example scale profile:
 
 ~~~text
 24 remote partitions
-4 manager JobExecutions active
+4 active manager JobExecutions
 100 operator/recovery actions per hour
 Audit events per action: 5–12
-Worker metrics frequency: per 10 seconds
+Worker metrics frequency: every 10 seconds
 Business ledger events: millions, stored separately
 ~~~
 
-Không đẩy heartbeat của từng item vào operator audit table. Các thao tác operator rủi ro cao vẫn cần durable records đầy đủ, nhưng per-item progress có thể dùng metrics/logs được kiểm soát.
+Never push per-item heartbeats into the operator audit table. High-risk operator actions still need complete durable records, while per-item progress belongs in controlled metrics and logs.
 
-### Đo các chi phí sau
+### Metrics to Benchmark
 
-- p95/p99 durable action INSERT latency.
-- Audit database pool wait và write failure rate.
-- Query latency theo actionId/jobInstanceId.
-- Reconciler scan time cho UNKNOWN commands.
-- Event archive lag và integrity verification lag.
-- JobRepository read load do quá nhiều status polls.
-- Số concurrent operator actions đang chờ ownership.
-- Chi phí SIEM export/PII filtering.
+- p95/p99 durable action `INSERT` latency.
+- Audit database pool waits and write failure rates.
+- Query latency by `actionId`/`jobInstanceId`.
+- Reconciler scan time for `UNKNOWN` commands.
+- Event archive lag and integrity verification lag.
+- `JobRepository` read load from frequent status polls.
+- Concurrent operator actions awaiting ownership.
+- SIEM export and PII-filtering overhead.
 
-**Đừng thêm một query JobRepository mỗi 10 ms cho từng partition chỉ để UI “real time”**. Sử dụng bounded polling, event notifications, caching với stale marker và rate limits theo SLA.
+**Never add a `JobRepository` query every 10 ms per partition just for a “real-time” UI**. Use bounded polling, event notifications, caching with stale markers, and SLA-aligned rate limits.
 
-## 41. Case study: 35 triệu giao dịch và hai lần restart
+## 41. Case Study: 35 Million Transactions and Two Restarts
 
-Giả sử hệ thống thanh toán xử lý **35.000.000 giao dịch** qua 24 remote partitions và 8 worker JVM. Đầu vào bất biến `payments-V17`, output đích là ledger PostgreSQL và event outbox cho downstream.
+Suppose a payment system processes **35,000,000 transactions** across 24 remote partitions and 8 worker JVMs. Input `payments-V17` is immutable; target outputs are a PostgreSQL ledger and a downstream event outbox.
 
-### Lỗi ban đầu
+### Initial Failure
 
 ~~~text
 02:00 JobInstance 7021, JobExecution 8100 STARTED
-03:01 DB deadlocks tăng ở partition 19
-03:08 JobExecution 8100 FAILED, 26M events đã commit
-03:15 Operator A gửi restart action A1 với approval APR-123
-03:15 JobOperator tạo JobExecution 8155
-03:15 Response mất, dashboard thấy UNKNOWN
-03:16 Recovery bot phát hiện FAILED cũ, định restart tiếp
-03:17 Reconciler tìm thấy 8155, ngăn bot dispatch
+03:01 DB deadlocks spike on partition 19
+03:08 JobExecution 8100 FAILED, 26M events committed
+03:15 Operator A submits restart action A1 with approval APR-123
+03:15 JobOperator creates JobExecution 8155
+03:15 Response lost, dashboard shows UNKNOWN
+03:16 Recovery bot detects old FAILED, tries to restart again
+03:17 Reconciler finds 8155, blocks bot dispatch
 04:00 JobExecution 8155 COMPLETED
-04:08 Reconciliation xác nhận 35M business records hợp lệ
-04:10 Outbox/manifest publication đạt policy
+04:08 Reconciliation confirms 35M business records valid
+04:10 Outbox/manifest publication passes policy
 ~~~
 
-### Nếu audit chỉ là một log dòng
+### If Auditing Were Just a Log Line
 
-Team không biết restart A1 đã tạo execution hay chưa. Một operator B có thể bấm Restart lần hai, làm StepExecutions chồng lấn hoặc phát side effects trùng; các logs ở nhiều workers có thể không đủ evidence do rotation hoặc sampling.
+The team would not know whether restart A1 created an execution. Operator B could click Restart a second time, causing overlapping `StepExecution`s or duplicate side effects; worker logs across nodes might miss evidence due to rotation or sampling.
 
-### Thiết kế có audit
+### With Proper Auditing
 
-- Actor A được xác thực, approval target bind execution 8100.
-- API lưu ACTION_REQUESTED/APPROVED durable và cấp actionId A1.
-- Dispatcher claim action, gọi JobOperator.
-- Response mất → audit UNKNOWN thay vì FAILED.
-- Reconciler tra JobRepository, tìm `8155` cùng JobInstance và worker evidence.
-- Target-level claim chặn bot cố restart JobInstance 7021 khi 8155 STARTED.
-- Action final chỉ là BUSINESS_VERIFIED sau khi ledger/outbox reconciliation PASS.
-- Những side effects bị dedup vẫn được business ledger ghi lại với stable event IDs.
+- Actor A is authenticated, and approval targets execution 8100.
+- API persists `ACTION_REQUESTED`/`APPROVED` durably and assigns `actionId` A1.
+- Dispatcher claims the action and calls `JobOperator`.
+- Lost response → audited as `UNKNOWN` instead of `FAILED`.
+- Reconciler queries `JobRepository`, finds `8155` under the same `JobInstance` plus worker evidence.
+- Target-level claim blocks the bot trying to restart `JobInstance` 7021 while 8155 is `STARTED`.
+- Final action transitions to `BUSINESS_VERIFIED` only after ledger/outbox reconciliation `PASS`es.
+- Deduplicated side effects stay recorded in the business ledger with stable event IDs.
 
-### Thước đo minh họa
+### Illustrative Scorecard
 
-| Chỉ số | Giá trị giả định | Ý nghĩa |
+| Indicator | Hypothetical value | Meaning |
 | --- | ---: | --- |
-| Input unique events | 35.000.000 | Kỳ nghiệp vụ |
-| Đã commit trước lỗi | 26.000.000 | Không được xử lý lại thành effect trùng |
-| Chưa hoàn thành theo snapshot | 9.000.000 | Phải phục hồi |
-| Operator actions requested | 2 | A1 và bot proposal |
-| Actions dispatched thực sự | 1 | Target exclusion PASS |
-| UNKNOWN outcomes được reconcile | 1 | Response mất được xử lý |
-| Duplicate business effects | 0 | Ledger/idempotency PASS |
-| Output key mismatches | 0 | Business reconciliation PASS |
+| Input unique events | 35,000,000 | Business cycle |
+| Committed before failure | 26,000,000 | Must not reapply as duplicate effects |
+| Remaining per snapshot | 9,000,000 | Must recover |
+| Operator actions requested | 2 | A1 and bot proposal |
+| Actions actually dispatched | 1 | Target exclusion `PASS` |
+| `UNKNOWN` outcomes reconciled | 1 | Lost response resolved |
+| Duplicate business effects | 0 | Ledger/idempotency `PASS` |
+| Output key mismatches | 0 | Business reconciliation `PASS` |
 
-Các số đều **giả định**, không phải benchmark thực hay default của Spring Batch. Nếu bot bị chặn trước durable command creation, số “requested” còn tùy semantics event catalog; dashboard phải định nghĩa rõ.
+Numbers are **hypothetical**, not real benchmarks or Spring Batch defaults. If the bot was blocked before durable command creation, “requested” counts depend on your event catalog semantics; dashboards must define that clearly.
 
-**Bài học:** audit tốt giúp ngăn quyết định lặp khi outcome chưa rõ, nhưng chỉ correctness gate mới chứng minh **không thiếu/trùng dữ liệu**.
+**Lesson:** strong auditing prevents duplicate commands while outcomes are uncertain, yet only correctness gates prove **zero missing or duplicated data**.
 
-## 42. Runbook điều tra operator restart bất thường
+## 42. Runbook: Investigating an Abnormal Operator Restart
 
-**Bước 1 — Khoanh vùng action.** Xác định actionId, actor, operation, environment, target execution/JobInstance và business period.
+**Step 1 — Scope the action.** Identify `actionId`, actor, operation, environment, target execution/`JobInstance`, and business period.
 
-**Bước 2 — Kiểm tra quyền.** Xác minh principal, role, policy version, approval scope/expiry, incident ticket và dấu vết impersonation.
+**Step 2 — Verify permissions.** Inspect principal, role, policy version, approval scope/expiry, incident ticket, and any impersonation trail.
 
-**Bước 3 — Dựng timeline.** Sắp events theo `eventSeq`; ghi REQUESTED, APPROVED, DISPATCHING, RESPONSE/UNKNOWN, JOB_OBSERVED, FINAL.
+**Step 3 — Reconstruct the timeline.** Sort events by `eventSeq`; check `REQUESTED`, `APPROVED`, `DISPATCHING`, `RESPONSE`/`UNKNOWN`, `JOB_OBSERVED`, and `FINAL`.
 
-**Bước 4 — Xác minh JobRepository.** Old/new JobExecution IDs, JobInstance ID, StepExecutions, timestamps và checkpoint. Không chỉ xem một status cuối.
+**Step 4 — Verify `JobRepository`.** Check old/new `JobExecution` IDs, `JobInstance` ID, `StepExecution`s, timestamps, and checkpoints. Never look only at one final status.
 
-**Bước 5 — Xác định concurrency.** Có controller/automation nào khác nhắm cùng business run? Target claim và lease/fencing có đúng không?
+**Step 5 — Check concurrency.** Did another controller or automation target the same business run? Were target claims and leases/fencing intact?
 
-**Bước 6 — Kiểm tra remote workers/broker.** Manager timeout, chunk replies, active worker instances, unfinished partitions và JobRepository progress.
+**Step 6 — Inspect remote workers/broker.** Check manager timeouts, chunk replies, active worker instances, unfinished partitions, and `JobRepository` progress.
 
-**Bước 7 — Kiểm tra business effects.** Ledger/unique event IDs, outbox, files/manifest, DLQ và downstream API outcomes. Phân biệt committed vs unknown.
+**Step 7 — Inspect business effects.** Check ledger/unique event IDs, outbox, files/manifests, DLQs, and downstream API outcomes. Separate committed from unknown.
 
-**Bước 8 — Chọn remediation.** Nếu UNKNOWN, reconcile trước khi dispatch. Nếu unauthorized, chặn quyền/rotating credentials/incident response. Nếu duplication, dùng business compensation/reprocess revision.
+**Step 8 — Choose remediation.** If `UNKNOWN`, reconcile before dispatching. If unauthorized, revoke access/rotate credentials/trigger incident response. If duplicated, run business compensation or reprocess a new revision.
 
-**Bước 9 — Bảo toàn chứng cứ.** Export audit timeline, signed archive references, logs/traces, DB snapshot ở mức policy cho phép; không xóa failed attempts quá sớm.
+**Step 9 — Preserve evidence.** Export audit timelines, signed archive references, logs/traces, and DB snapshots within policy; never purge failed attempts prematurely.
 
-**Bước 10 — Đóng incident.** Chỉ khi action outcome, business data, publication và security scope có evidence, ghi root cause và follow-up tests.
+**Step 10 — Close the incident.** Only once action outcome, business data, publication, and security scope have verified evidence; record root cause and follow-up tests.
 
-### Hành động không nên làm
+### Things Not to Do
 
-- Tạo JobInstance mới với `run.id=now` để “thử lại” khi response timeout.
-- Đánh dấu action SUCCESS chỉ vì UI HTTP 200.
-- Xóa UNKNOWN events để dashboard gọn.
-- Sửa JobRepository trực tiếp không có runbook.
-- Giảm audit retention để tiết kiệm disk giữa incident.
-- Gửi lại payment/email/API khi chưa biết commit outcome.
-- Public raw JobParameters hoặc principal tokens trong incident report.
+- Creating a new `JobInstance` with `run.id=now` to “retry” after a response timeout.
+- Marking an action `SUCCESS` merely because the UI received HTTP 200.
+- Deleting `UNKNOWN` events to tidy up a dashboard.
+- Editing `JobRepository` directly without a runbook.
+- Reducing audit retention to save disk mid-incident.
+- Re-sending payments/emails/APIs before knowing commit outcomes.
+- Exposing raw `JobParameters` or principal tokens in incident reports.
 
-## 43. Các ngộ nhận phổ biến
+## 43. Common Misconceptions
 
-| Ngộ nhận | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Log Restart requested đủ làm audit.” | Log có thể mất và thiếu actor, approval, outcome. |
-| “HTTP 202 nghĩa restart đã chạy xong.” | Chỉ có thể là command accepted. |
-| “JobOperator trả execution ID nghĩa business đúng.” | Cần JobRepository completion và reconciliation. |
-| “Timeout nghĩa lệnh chưa được thực hiện.” | Có thể JobExecution mới đã được tạo. |
-| “JobExecution COMPLETED nghĩa operator action toàn bộ thành công.” | File/outbox/consumer vẫn có thể FAIL. |
-| “Dùng traceId làm unique action ID luôn ổn.” | Trace có sampling/propagation khác command identity. |
-| “JobExecutionId là business event idempotency key.” | ID đổi qua restart, không chống duplicate domain. |
-| “Idempotency-Key chặn mọi operator race.” | Hai keys khác nhau vẫn nhắm cùng target. |
-| “@Transactional bao trùm audit DB, JobRepository và broker.” | Không atomic cross-resource nếu không có protocol tương ứng. |
-| “Stop() trả true nghĩa mọi worker đã dừng.” | Stop cần observation, remote workers còn inflight. |
-| “Abandon là cách restart nhanh hơn.” | Thường cắt đường restart bình thường, cần policy cao. |
-| “@StepScope đảm bảo audit per-thread.” | Scope theo StepExecution, context propagation là vấn đề khác. |
-| “PartitionName bằng hostname.” | Partition logical identity phải ổn định qua worker chuyển JVM. |
-| “Kafka correlationId là business eventId.” | Hai ID phục vụ mục tiêu khác nhau. |
-| “Hash chain bất khả sửa với DB admin.” | Có thể tính lại nếu không có external anchor. |
-| “Metrics chi tiết actorId tốt hơn.” | High-cardinality/PII risk; dùng audit/logs. |
-| “Audit storage down vẫn có thể chỉ log best-effort.” | High-risk actions có thể yêu cầu fail-closed/break-glass. |
-| “Operator có quyền restart thì nên có quyền sửa audit.” | Vi phạm separation of duties. |
-| “Sửa JobRepository bằng SQL để bỏ stale STARTED luôn ổn.” | Cần ownership/reconciliation/repair runbook. |
-| “Audit mọi item vào cùng table là observability tốt.” | Gây bottleneck, lẫn business ledger và operator audit. |
+| “Logging `Restart requested` is enough audit.” | Logs can drop/rotate and lack actor, approval, and outcome. |
+| “HTTP 202 means the restart finished running.” | It only means the command was accepted. |
+| “`JobOperator` returning an execution ID means business data is right.” | Requires `JobRepository` completion and reconciliation. |
+| “Timeout means the command never took effect.” | A new `JobExecution` may already have been created. |
+| “`JobExecution` `COMPLETED` means the operator action fully succeeded.” | File/outbox/consumer stages can still `FAIL`. |
+| “Using `traceId` as unique action ID always works.” | Traces have sampling/propagation rules distinct from command identity. |
+| “`JobExecutionId` is a business event idempotency key.” | IDs change on restart and do not prevent domain duplicates. |
+| “`Idempotency-Key` stops every operator race.” | Two different keys can still target the same execution. |
+| “`@Transactional` spans audit DB, `JobRepository`, and broker.” | Not atomic across resources without a supporting protocol. |
+| “`stop()` returning true means every worker stopped.” | Stop requires observation; remote workers may stay in-flight. |
+| “`Abandon` is a faster way to restart.” | It usually cuts off normal restartability and requires strict policy. |
+| “`@StepScope` guarantees per-thread auditing.” | Scopes to `StepExecution`; context propagation is separate. |
+| “`PartitionName` equals hostname.” | Logical partition identity must stay stable across worker JVMs. |
+| “Kafka `correlationId` is a business `eventId`.” | The two IDs serve different purposes. |
+| “A hash chain in the audit DB cannot be altered by DB admins.” | Admins can rewrite events and recompute hashes without external anchors. |
+| “Putting `actorId` in detailed metrics is better.” | High cardinality and PII risk; keep in audits/logs. |
+| “When audit storage is down, best-effort logging is always fine.” | High-risk actions may demand fail-closed or break-glass. |
+| “Operators allowed to restart should be allowed to edit audits.” | Violates separation of duties. |
+| “Patching `JobRepository` via SQL to clear stale `STARTED` is always safe.” | Requires ownership/reconciliation/repair runbooks. |
+| “Auditing every item into the same table is great observability.” | Creates bottlenecks and mixes business ledgers with operator audits. |
 
-## 44. Checklist triển khai audit operator action production
+## 44. Production Operator Action Audit Checklist
 
-### Identity, quyền và phê duyệt
+### Identity, Permissions, and Approvals
 
-- [ ] Có actor identity đáng tin từ SSO/OIDC/mTLS/gateway đã xác thực.
-- [ ] Phân biệt HUMAN và AUTOMATION, ghi `onBehalfOf` khi cần.
-- [ ] RBAC/ABAC giới hạn environment, job, business period và operation.
-- [ ] High-risk actions yêu cầu reason, incident/ticket và approval đúng scope.
-- [ ] Approval có người duyệt, target, thời hạn, policy version và trạng thái revoke.
-- [ ] Two-person approval cho các thao tác đặc biệt nếu tổ chức yêu cầu.
-- [ ] Operator không có quyền xóa/sửa chính audit events của mình.
-- [ ] Các lệnh DENIED cũng được audit theo chính sách bảo mật.
-- [ ] Break-glass có independent durable record và hậu kiểm bắt buộc.
+- [ ] Trustworthy actor identity from verified SSO/OIDC/mTLS/gateway.
+- [ ] Separate `HUMAN` vs. `AUTOMATION`, recording `onBehalfOf` when applicable.
+- [ ] RBAC/ABAC restricts environment, job, business period, and operation.
+- [ ] High-risk actions require reason, incident/ticket, and scoped approval.
+- [ ] Approvals include approver, target, expiry, policy version, and revocation status.
+- [ ] Two-person approval enforced for special operations if mandated by org policy.
+- [ ] Operators cannot edit or delete their own audit events.
+- [ ] `DENIED` commands are audited per security policy.
+- [ ] Break-glass uses an independent durable record and mandatory post-incident review.
 
-### Command identity và lifecycle
+### Command Identity and Lifecycle
 
-- [ ] `actionId` độc lập với HTTP requestId, traceId và JobExecutionId.
-- [ ] Idempotency key có scope rõ và payload fingerprint/check conflict.
-- [ ] Command intent được ghi durable **trước** JobOperator dispatch.
-- [ ] Audit REQUESTED và command state được commit atomically cùng DB resource.
-- [ ] State transitions dùng conditional update/optimistic version.
-- [ ] Có target-level exclusion cho hai commands khác keys cùng JobInstance.
-- [ ] Dispatch timeout dẫn tới UNKNOWN, không tự nhận FAILED.
-- [ ] UNKNOWN/DISPATCHING stale được reconciler theo dõi với deadline.
-- [ ] Reconciler tra JobRepository và business side effects trước retry.
-- [ ] Framework response và observed execution được audit thành events riêng.
-- [ ] JobExecution COMPLETED khác BUSINESS_VERIFIED/PUBLISHED.
-- [ ] Không đưa `run.id=now` vào identifying parameters chỉ để ép restart.
-- [ ] Action `stop`/`abandon` có state/evidence và policy riêng, không dùng chung boolean success.
+- [ ] `actionId` independent of HTTP `requestId`, `traceId`, and `JobExecutionId`.
+- [ ] Idempotency key clearly scoped with payload fingerprinting/conflict detection.
+- [ ] Command intent persisted durably **before** `JobOperator` dispatch.
+- [ ] Audit `REQUESTED` and command state commit atomically within the same DB resource.
+- [ ] State transitions use conditional updates/optimistic versioning.
+- [ ] Target-level exclusion blocks two commands with different keys targeting the same `JobInstance`.
+- [ ] Dispatch timeouts move to `UNKNOWN`, never assuming `FAILED`.
+- [ ] Stale `UNKNOWN`/`DISPATCHING` commands tracked by a reconciler with deadlines.
+- [ ] Reconciler inspects `JobRepository` and business side effects before retrying.
+- [ ] Framework responses and observed executions audited as distinct events.
+- [ ] `JobExecution` `COMPLETED` separated from `BUSINESS_VERIFIED`/`PUBLISHED`.
+- [ ] Never inject `run.id=now` into identifying parameters just to force a restart.
+- [ ] `stop`/`abandon` actions have dedicated states/evidence and policies, not a shared boolean flag.
 
-### Metadata và phân tán
+### Metadata and Distribution
 
-- [ ] Lưu old/new JobExecution IDs, JobInstance ID, businessRunId và source version.
-- [ ] Identifying JobParameters có canonical fingerprint/version, không lộ secrets.
-- [ ] Source snapshot, cutoff và partition ranges giữ ổn định qua restart.
-- [ ] Có `stepExecutionId`, partitionName và workerInstance trong evidence phù hợp.
-- [ ] Worker reply lost được ghi UNKNOWN thay vì chắc chắn worker failed.
-- [ ] Remote worker ownership/recovery/fencing được kiểm tra trước redispatch.
-- [ ] Business event ID bền qua restart, không đồng nhất với correlation ID.
-- [ ] Outbox/inbox/idempotency và file manifest có references trong audit.
-- [ ] JobRepository và audit DB cross-resource gap có runbook/reconciler.
+- [ ] Stores old/new `JobExecution` IDs, `JobInstance` ID, `businessRunId`, and source version.
+- [ ] Identifying `JobParameters` have a canonical versioned fingerprint without exposing secrets.
+- [ ] Source snapshots, cutoffs, and partition ranges remain stable across restarts.
+- [ ] `stepExecutionId`, `partitionName`, and `workerInstance` recorded where relevant.
+- [ ] Lost worker replies recorded as `UNKNOWN` rather than asserting worker failure.
+- [ ] Remote worker ownership/recovery/fencing verified before re-dispatching.
+- [ ] Business event IDs remain durable across restarts, distinct from correlation IDs.
+- [ ] Audits reference outbox/inbox/idempotency and file manifests.
+- [ ] Runbook/reconciler handles cross-resource gaps between `JobRepository` and audit DB.
 
-### Lưu trữ, observability và vận hành
+### Storage, Observability, and Operations
 
-- [ ] Audit events append-only theo DB permissions và policy backup/retention.
-- [ ] Hash chain/anchor chỉ được tuyên bố khi đã triển khai và kiểm tra.
-- [ ] Audit schema có version và old events vẫn đọc được sau deploy.
-- [ ] Không lưu raw tokens, passwords, PII hay full JobParameters tùy tiện.
-- [ ] Audit read access cũng được kiểm soát và log khi cần.
-- [ ] Structured logs có actionId/phase/old-new execution IDs.
-- [ ] Distributed trace propagation không phụ thuộc ThreadLocal qua broker.
-- [ ] Metrics có accepted, denied, unknown, reconciliation latency riêng.
-- [ ] High-cardinality IDs nằm trong logs/audit, không trong metric labels.
-- [ ] Audit DB failure policy rõ: fail-closed hoặc break-glass.
-- [ ] Có alert cho unauthorized actions, repeated restarts và audit integrity failures.
-- [ ] Có backup/archive, kế hoạch legal hold và retention/test restore.
-- [ ] Dispatcher/reconciler có resource budgets, bounded polling, no retry storm.
-- [ ] Runbook giữ chứng cứ, xác minh business reconciliation trước đóng incident.
+- [ ] Audit events are append-only via DB permissions, backups, and retention policies.
+- [ ] Hash chains/anchors claimed only once implemented and verified.
+- [ ] Audit schemas are versioned and legacy events remain readable after deploys.
+- [ ] No raw tokens, passwords, PII, or arbitrary full `JobParameters` stored.
+- [ ] Audit read access controlled and logged when required.
+- [ ] Structured logs carry `actionId`/phase/old-new execution IDs.
+- [ ] Distributed trace propagation does not depend on `ThreadLocal` across brokers.
+- [ ] Metrics separate accepted, denied, unknown, and reconciliation latency.
+- [ ] High-cardinality IDs stay in logs/audits, never metric labels.
+- [ ] Explicit audit DB failure policy: fail-closed or break-glass.
+- [ ] Alerts exist for unauthorized actions, repeated restarts, and audit integrity failures.
+- [ ] Backups/archives, legal holds, retention, and restore tests in place.
+- [ ] Dispatchers/reconcilers enforce resource budgets, bounded polling, and no retry storms.
+- [ ] Runbook preserves evidence and verifies business reconciliation before closing incidents.
 
-### Kiểm thử
+### Testing
 
-- [ ] Unit test DENIED/APPROVED, expired/revoked approval, scope mismatch.
-- [ ] Unit test idempotency key duplicate/conflicting payload.
-- [ ] Unit test conditional claim chỉ một dispatcher thắng.
-- [ ] Unit test JobOperator response và timeout UNKNOWN.
-- [ ] Integration test JobRepository thật, restart cùng JobInstance.
-- [ ] Integration test audit transaction và event sequence.
-- [ ] Fault injection khi JobRepository tạo execution nhưng response mất.
-- [ ] Fault injection audit DB outage và post-dispatch event append failure.
-- [ ] Fault injection hai operators cùng restart một execution.
-- [ ] Fault injection remote worker còn commit sau manager timeout.
-- [ ] Kiểm tra side effects không trùng trên business DB/outbox/file.
-- [ ] Kiểm tra SIEM/archive/retention và tamper-evidence theo risk policy.
+- [ ] Unit tests cover `DENIED`/`APPROVED`, expired/revoked approvals, and scope mismatches.
+- [ ] Unit tests cover duplicate vs. conflicting idempotency-key payloads.
+- [ ] Unit tests verify conditional claims allow only one dispatcher to win.
+- [ ] Unit tests cover `JobOperator` responses and `UNKNOWN` timeouts.
+- [ ] Integration tests use a real `JobRepository` restarting the same `JobInstance`.
+- [ ] Integration tests verify audit transactions and event sequences.
+- [ ] Fault injection covers `JobRepository` creating an execution while the response is lost.
+- [ ] Fault injection covers audit DB outages and post-dispatch event append failures.
+- [ ] Fault injection covers two operators restarting the same execution concurrently.
+- [ ] Fault injection covers a remote worker still committing after a manager timeout.
+- [ ] Verified zero duplicate side effects across business DB, outbox, and files.
+- [ ] Verified SIEM/archive/retention and tamper-evidence per risk policy.
 
-## 45. Câu hỏi tự kiểm tra
+## 45. Self-Check Questions
 
-**1. Audit restart cần chứng minh những thông tin nào ngoài JobExecutionId?**
+**1. Besides `JobExecutionId`, what must a restart audit prove?**
 
-Actor đã xác thực, operation, target JobInstance/business period, reason, approval, policy decision, thời điểm, dispatch attempts, framework outcome và business reconciliation. Một execution ID không cho biết ai yêu cầu và lệnh có được phép không.
+Authenticated actor, operation, target `JobInstance`/business period, reason, approval, policy decision, timestamps, dispatch attempts, framework outcome, and business reconciliation. A bare execution ID never tells you who requested it or whether it was authorized.
 
-**2. Vì sao log dòng “Restart requested” chưa đủ?**
+**2. Why is logging “Restart requested” insufficient?**
 
-Log có thể rotate/mất, thiếu durable authorization và không liên kết chắc với framework/external side effects. Audit phải có lifecycle bền vững và lịch sử không bị ghi đè.
+Logs can rotate or drop, lack durable authorization checks, and do not reliably link to framework or external side effects. Audits require a durable lifecycle and non-overwritable history.
 
-**3. HTTP 202 Accepted chứng minh job đã restart thành công chưa?**
+**3. Does HTTP `202 Accepted` prove the job restarted successfully?**
 
-Chưa. Nó chỉ có thể biểu thị request đã được nhận/queued; cần JobRepository observation và sau đó business verification.
+No. It only indicates the request was accepted/queued; you still need `JobRepository` observation followed by business verification.
 
-**4. JobOperator.restart trả newExecutionId có chứng minh business output đúng?**
+**4. Does `JobOperator.restart` returning `newExecutionId` prove business outputs are correct?**
 
-Không. ID chỉ phản ánh framework response tạo/nhận execution. JobExecution có thể fail, file output partial hoặc side effects chưa đối soát.
+No. That ID only reflects the framework creating/accepting an execution. The `JobExecution` can still fail, outputs can be partial, or side effects can remain unreconciled.
 
-**5. Dispatcher bị timeout sau khi JobRepository đã tạo execution. Có nên gửi lại restart ngay?**
+**5. The dispatcher timed out after `JobRepository` already created an execution. Should it immediately resend the restart?**
 
-Không. Ghi UNKNOWN và tra JobRepository/worker/side effects, tránh tạo competing attempts hoặc ghi trùng nghiệp vụ.
+No. Mark `UNKNOWN` and inspect `JobRepository`/workers/side effects to avoid spawning competing attempts or double-writing business data.
 
-**6. Vì sao actionId, requestId và traceId không nên dùng thay nhau?**
+**6. Why shouldn't `actionId`, `requestId`, and `traceId` be used interchangeably?**
 
-Một action có thể có nhiều HTTP attempts/traces; actionId phải bền giữa retries. Trace có thể sampled và requestId có thể đổi.
+One action can span multiple HTTP attempts/traces; `actionId` must remain stable across retries. Traces may be sampled out, and `requestId` can change per attempt.
 
-**7. JobExecutionId có nên dùng làm khóa chống duplicate giao dịch?**
+**7. Should `JobExecutionId` be used as a transaction deduplication key?**
 
-Không mặc định. ID thay qua restart; business event/operation ID phải ổn định xuyên attempts.
+Not by default. The ID changes on restart; business event/operation IDs must stay stable across attempts.
 
-**8. Hai operators gửi hai idempotency keys khác nhau cho cùng JobInstance thì API idempotency có ngăn race không?**
+**8. If two operators submit two different idempotency keys for the same `JobInstance`, does API idempotency prevent the race?**
 
-Không. Cần **target-level durable exclusion/claim** ngoài dedup từng action.
+No. You need **target-level durable exclusion/claiming** on top of per-action deduplication.
 
-**9. Tại sao append-only audit table và mutable operator_action table cùng cần thiết?**
+**9. Why are both an append-only audit table and a mutable `operator_action` table needed?**
 
-Mutable state giúp dispatcher/reconciler tìm hành động cần xử lý; append-only history giữ toàn bộ sequence và bằng chứng phục vụ điều tra.
+Mutable state lets dispatchers and reconcilers quickly query commands needing work; append-only history preserves the complete sequence and forensic proof for investigations.
 
-**10. Có thể gọi toàn bộ action FAILED nếu audit DB update status sau JobOperator.restart bị lỗi không?**
+**10. Can we mark an entire action `FAILED` if updating audit status fails right after `JobOperator.restart`?**
 
-Không. JobOperator có thể đã tạo execution. Cần UNKNOWN và reconciliation.
+No. `JobOperator` may already have started an execution. Mark `UNKNOWN` and reconcile.
 
-**11. Stop request đã được JobOperator nhận có nghĩa remote partitions dừng hết không?**
+**11. Does `JobOperator` accepting a stop request mean all remote partitions stopped?**
 
-Không. Inflight chunks có thể đang commit, worker cũ có thể không nhận signal; cần observed STOPPED/StepExecution và business state.
+No. In-flight chunks may still be committing, or stale workers may miss the signal; verify observed `STOPPED`/`StepExecution` and business state.
 
-**12. Khi nào hành động abandon cần approval cao?**
+**12. When does `abandon` require senior approval?**
 
-Khi nó cắt đường restart thông thường hoặc ảnh hưởng checkpoint/recovery data. Mức approval theo risk policy tổ chức, thường không nên tự động hoá như transient retry.
+Whenever it cuts off normal restartability or affects checkpoints/recovery data. Approval tiers follow organizational risk policy and should rarely be automated like transient retries.
 
-**13. Vì sao audit cần lưu sourceVersion và businessDate?**
+**13. Why must audits record `sourceVersion` and `businessDate`?**
 
-Để chứng minh restart đang xử lý đúng immutable input/business period. Nếu đổi source giữa attempts, checkpoint có thể sai dù JobInstance ID giống.
+To prove restarts process the exact same immutable input and business period. Changing sources between attempts can break checkpoints even with the same `JobInstance` ID.
 
-**14. Remote chunk correlationId có phải khóa idempotency ổn định của business event không?**
+**14. Is a remote chunk `correlationId` a stable idempotency key for business events?**
 
-Không mặc định. Cùng event có thể nằm trong chunk khác sau restart. Cần stable domain event ID và ledger/inbox.
+Not by default. The same event may land in a different chunk after restart. Use a stable domain event ID and a ledger/inbox.
 
-**15. Vì sao hash chain trên audit DB chưa đủ chống admin có quyền cao sửa lịch sử?**
+**15. Why isn't a hash chain in the audit DB enough to stop a privileged admin from altering history?**
 
-Admin có thể chỉnh events rồi tính lại hashes. Cần external signed anchor/WORM/independent evidence nếu threat model đòi tamper evidence mạnh.
+An admin can edit events and recompute hashes. You need an external signed anchor/WORM/independent evidence when your threat model demands strong tamper-evidence.
 
-**16. Có nên gắn actorId/actionId/jobExecutionId làm Prometheus labels?**
+**16. Should `actorId`/`actionId`/`jobExecutionId` be used as Prometheus labels?**
 
-Không mặc định, vì high cardinality và rủi ro PII. Dùng low-cardinality labels, exact IDs trong structured logs/audit.
+Not by default, due to high cardinality and PII risks. Use low-cardinality labels and keep exact IDs in structured logs/audits.
 
-**17. Nếu audit DB down, nên cho phép restart production không?**
+**17. If the audit DB is down, should production restarts be allowed?**
 
-Phụ thuộc policy. Với high-risk commands, fail-closed hoặc break-glass có durable independent record; không gọi best-effort logger là đầy đủ audit.
+Depends on policy. For high-risk commands, fail closed or use a break-glass protocol with an independent durable record—never treat a best-effort logger as sufficient audit.
 
-**18. Khi operator restart lệnh được approve nhưng JobExecution CREATED trong cùng incident bởi bot khác, có thể gắn execution đó cho action operator không?**
+**18. When an operator restart is approved while another bot creates a `JobExecution` during the same incident, can we attribute that execution to the operator action?**
 
-Chỉ khi có evidence liên kết đủ mạnh. Timestamp gần nhau không chứng minh causal attribution; cần ownership và correlation.
+Only with strong linking evidence. Close timestamps alone do not prove causality; require ownership and correlation.
 
-**19. Một job có BatchStatus COMPLETED nhưng đối soát file FAIL. Audit action cuối là gì?**
+**19. A job finishes with `BatchStatus` `COMPLETED`, yet file reconciliation `FAIL`s. What is the final action audit state?**
 
-Không được kết luận BUSINESS_VERIFIED. Ghi framework completion và kết quả reconciliation FAIL riêng, có thể chuyển incident remediation theo policy.
+Never mark `BUSINESS_VERIFIED`. Record framework completion and reconciliation `FAIL` separately, triggering incident remediation per policy.
 
-**20. Test nào chứng minh tốt nhất hệ thống xử lý response lost?**
+**20. Which test best proves the system handles lost responses?**
 
-Tạo JobExecution trong JobRepository rồi làm mất response trước khi audit ghi DISPATCHED; xác nhận action UNKNOWN, reconciler tìm execution đã có và không dispatch thêm.
+Create a `JobExecution` in `JobRepository` and drop the response before the audit writes `DISPATCHED`; verify the action enters `UNKNOWN`, the reconciler discovers the existing execution, and no second dispatch occurs.
 
-**21. Vì sao không audit mọi bản ghi item vào operator_audit_event?**
+**21. Why shouldn't every single item record be audited in `operator_audit_event`?**
 
-Đây là audit điều hành, không phải per-item business ledger. Hàng triệu item events có thể gây bottleneck, chi phí và rủi ro dữ liệu; lưu per-item correctness ở domain ledger và metrics phù hợp.
+This is an operational control audit, not a per-item business ledger. Millions of item events cause bottlenecks, storage costs, and data-exposure risks; track per-item correctness in domain ledgers and appropriate metrics.
 
-**22. Khi nào có thể đóng operator action/incident là hoàn tất?**
+**22. When can an operator action/incident be closed as complete?**
 
-Khi có evidence về request/approval, framework execution, các worker liên quan, business side effects và publication/reconciliation đúng contract; đồng thời outcome UNKNOWN đã được phân giải hoặc lưu escalation rõ ràng.
+Once evidence covers the request/approval, framework execution, involved workers, business side effects, and publication/reconciliation per contract—and every `UNKNOWN` outcome is resolved or explicitly escalated.
 
 ---
 
-**Ghi nhớ:** Audit restart và operator action là **chuỗi bằng chứng có cấu trúc**, không phải vài dòng log hoặc một cờ success. Hãy lưu **ai yêu cầu, quyền và lý do, target chính xác, durable command identity, từng bước dispatch và trạng thái JobRepository thực tế**. Trong môi trường Spring Batch phân tán, response timeout thường mang nghĩa **UNKNOWN**, không chứng minh lệnh chưa được thực thi. Durable idempotency, target-level ownership, append-only history và reconciler giúp tránh restart trùng; business ledger, outbox, file manifest và output validation mới chứng minh dữ liệu đúng. Chỉ gọi hành động hoàn tất khi **đã phân biệt kết quả điều khiển framework với tác động nghiệp vụ và giữ được bằng chứng có thể kiểm toán**.
+**Key takeaway:** Auditing restarts and operator actions is a **structured chain of evidence**, not a few log lines or a success flag. Persist **who requested it, permissions and justification, exact target, durable command identity, each dispatch step, and actual `JobRepository` state**. In distributed Spring Batch, a response timeout usually means **`UNKNOWN`**, never proving the command failed to execute. Durable idempotency, target-level ownership, append-only history, and reconcilers prevent duplicate restarts; business ledgers, outboxes, file manifests, and output validation prove data correctness. Close an action as complete only once you have **separated framework control outcomes from business impact and preserved auditable proof**.

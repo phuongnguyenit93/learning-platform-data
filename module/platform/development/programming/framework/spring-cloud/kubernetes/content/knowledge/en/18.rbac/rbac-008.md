@@ -1,144 +1,144 @@
-# Quyền ghi cần thiết cho cơ chế leader election
+# Write Permissions Required for Leader Election
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Trong chương **Phân quyền RBAC** của module **SPRING_CLOUD_KUBERNETES**, leader election là một trường hợp cần quyền ghi Kubernetes API dù chức năng chính của ứng dụng có thể chỉ là đọc cấu hình hoặc phát thông báo refresh. Các replica cần một nơi lưu trạng thái phối hợp để quyết định replica nào được thực hiện công việc dành cho leader.
+In the **RBAC Authorization** chapter of the **SPRING_CLOUD_KUBERNETES** module, leader election is a case that requires Kubernetes API write permissions even when the application's primary job may only be reading configuration or emitting refresh notifications. Replicas need a place to store coordination state to decide which replica may execute leader-only work.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định implementation đang dùng khóa `Lease` hay `ConfigMap` trước khi cấp quyền.
-- Phân biệt quyền đọc khóa, tạo khóa lần đầu, chiếm khóa và gia hạn quyền lãnh đạo.
-- Viết Role/RoleBinding theo namespace và giới hạn tên đối tượng cho các thao tác phù hợp.
-- Chọn giữa ứng dụng tự tạo khóa và pipeline tạo sẵn khóa.
-- Kiểm tra cả quyền được cấp lẫn quyền phải bị từ chối, đồng thời kiểm chứng failover thực tế.
+- Determine whether the implementation uses a `Lease` or `ConfigMap` lock before granting permissions.
+- Distinguish permissions for reading the lock, initial creation, acquiring the lock, and renewing leadership.
+- Write namespace-scoped Roles/RoleBindings with object-name restrictions for compatible operations.
+- Choose between runtime self-creation of the lock and pipeline pre-creation of the lock.
+- Verify both granted permissions and required denials, as well as test real failover.
 
-Ví dụ chính có hai replica Configuration Watcher dùng ServiceAccount `config-watcher` trong namespace `watcher-system`. Hai replica dùng chung một `Lease` tên `config-watcher-lock` tại namespace riêng `watcher-locks`. Các ConfigMap nghiệp vụ nằm ở `shop-apps`.
+The main example has two Configuration Watcher replicas using ServiceAccount `config-watcher` in the `watcher-system` namespace. The two replicas share a single `Lease` named `config-watcher-lock` in a dedicated `watcher-locks` namespace. Business ConfigMaps reside in `shop-apps`.
 
-Bài chỉ thiết kế phần quyền phục vụ leader election. Quyền đọc nguồn cấu hình, discovery, theo dõi trạng thái Pod, gọi HTTP refresh và truy cập broker được đánh giá riêng theo các tính năng đã bật. Việc dùng DiscoveryClient, Spring Cloud LoadBalancer hoặc đọc ConfigMap không tự động có nghĩa mọi ứng dụng đều cần bật leader election.
+This lesson designs only the permission portion serving leader election. Permissions to read config sources, discovery, watch Pod status, call HTTP refresh, and access a broker are evaluated separately based on enabled features. Using DiscoveryClient, Spring Cloud LoadBalancer, or reading ConfigMaps does not automatically mean every application needs leader election enabled.
 
-## 1. Vì sao quyền chỉ đọc chưa đủ?
+## 1. Why Are Read-Only Permissions Not Enough?
 
-Giả sử hai replica A và B cùng đọc một bản ghi cho biết chưa có leader. Nếu chúng chỉ đọc mà không có bước ghi có kiểm soát cạnh tranh, cả hai đều có thể tự cho rằng mình được chạy công việc.
+Suppose two replicas A and B both read a record indicating there is no current leader. If they only read without a contention-controlled write step, both could assume they are allowed to run the work.
 
-Một luồng khóa dựa trên Lease thường gồm:
+A Lease-based lock flow typically includes:
 
-1. Đọc bản ghi hiện tại.
-2. Nếu chưa có đối tượng khóa, thử tạo đối tượng.
-3. Nếu có thể chiếm khóa, ghi danh tính holder và trạng thái liên quan bằng cơ chế kiểm soát phiên của API.
-4. Khi đang làm leader, tiếp tục ghi để gia hạn.
-5. Khi không gia hạn được theo điều kiện của client, dừng công việc leader và để một candidate khác tham gia tranh quyền.
+1. Read the current record.
+2. If the lock object does not exist yet, attempt to create it.
+3. If the lock can be claimed, write the holder identity and related state using the API's version control mechanism.
+4. While acting as leader, keep writing to renew.
+5. When renewal fails under client conditions, stop leader work and let another candidate compete for leadership.
 
 ```mermaid
 sequenceDiagram
     participant A as Replica A
     participant K as Kubernetes API
     participant B as Replica B
-    A->>K: GET Lease theo namespace/name
-    B->>K: GET cùng Lease
-    Note over A,B: Nếu chưa có khóa, các candidate có thể cùng thử tạo
-    A->>K: POST tạo Lease
-    K-->>A: Tạo thành công
-    B->>K: POST cùng tên
-    K-->>B: 409 Conflict do đối tượng đã tồn tại
-    B->>K: Đọc lại trạng thái khóa
-    A->>K: PUT cập nhật để gia hạn
-    K-->>A: Cập nhật thành công
-    Note over A,B: Candidate chưa thắng không được thực hiện công việc chỉ dành cho leader
+    A->>K: GET Lease by namespace/name
+    B->>K: GET same Lease
+    Note over A,B: If no lock exists yet, candidates may both try creating
+    A->>K: POST create Lease
+    K-->>A: Creation succeeds
+    B->>K: POST same name
+    K-->>B: 409 Conflict because object already exists
+    B->>K: Re-read lock state
+    A->>K: PUT update to renew
+    K-->>A: Update succeeds
+    Note over A,B: Losing candidate must not perform leader-only work
 ```
 
-Sơ đồ minh họa một tình huống khởi động; client có thể tổ chức retry và bước đọc khác nhau. Điều cần rút ra về RBAC là quyền ghi phục vụ **trạng thái phối hợp**, không phải quyền sửa cấu hình nghiệp vụ hoặc thay đổi Deployment.
+The diagram illustrates a startup scenario; clients may structure retries and read steps differently. The RBAC takeaway is that write permissions serve **coordination state**, not modifying business configuration or changing Deployments.
 
-Kubernetes biểu diễn Lease bằng tài nguyên thuộc API group `coordination.k8s.io`. Lease được dùng cho các nhu cầu phối hợp, bao gồm leader election. [Kubernetes: Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
+Kubernetes represents Leases as resources in the `coordination.k8s.io` API group. Leases are used for coordination needs, including leader election. [Kubernetes: Leases](https://kubernetes.io/docs/concepts/architecture/leases/).
 
-## 2. Chốt implementation và loại khóa trước
+## 2. Lock Down Implementation and Lock Type First
 
-Không lấy một Role từ bài hướng dẫn của một phiên bản khác rồi giả định mọi cơ chế Spring Cloud Kubernetes leader election dùng cùng API.
+Do not take a Role from a guide for another version and assume every Spring Cloud Kubernetes leader election mechanism uses the same API.
 
-| Trường hợp | Đối tượng khóa cần xác định | Hệ quả về quyền ghi |
+| Case | Lock Object to Identify | Write Permission Implication |
 | --- | --- | --- |
-| Implementation Fabric8 kiểu cũ qua `spring-cloud-kubernetes-fabric8-leader` | ConfigMap | Quyền ghi áp dụng cho core resource `configmaps` |
-| Native leader election được bật trong phiên bản có hỗ trợ | Lease hoặc ConfigMap theo client/cấu hình/khả năng cụm | Cấp quyền đúng loại khóa thực sự được sử dụng |
-| Configuration Watcher HA trong phiên bản có tính năng này | Kiểm tra native election và loại khóa của image | Quyền khóa bổ sung cho quyền đọc nguồn và discovery |
-| Tính năng không sử dụng leader election | Không có khóa cho tính năng đó | Không cấp thêm quyền ghi vì một khả năng chưa dùng |
+| Legacy Fabric8 implementation via `spring-cloud-kubernetes-fabric8-leader` | ConfigMap | Write permissions apply to core resource `configmaps` |
+| Native leader election enabled in a supported version | Lease or ConfigMap depending on client/config/cluster capability | Grant permissions for the lock type actually used |
+| Configuration Watcher HA in a version with this feature | Check native election and the image's lock type | Lock permissions supplement source-read and discovery permissions |
+| Feature not using leader election | No lock for that feature | Do not grant write permissions for an unused capability |
 
-Tài liệu Spring phân biệt implementation ConfigMap cũ với native leader election, cùng các thuộc tính chọn khóa và namespace. Kiểm tra tài liệu tương ứng với release train/image đang triển khai. [Spring Cloud Kubernetes: Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
+Spring documentation distinguishes the legacy ConfigMap implementation from native leader election, along with properties selecting the lock and namespace. Check the documentation matching your deployed release train/image. [Spring Cloud Kubernetes: Leader Election](https://docs.spring.io/spring-cloud-kubernetes/reference/leader-election.html).
 
-Trước khi viết Role, ghi lại một hợp đồng triển khai:
+Before writing a Role, record a deployment contract:
 
 ```text
-implementation: native election, dùng Lease
+implementation: native election, using Lease
 lock API: coordination.k8s.io/v1
 lock namespace: watcher-locks
 lock name: config-watcher-lock
 runtime identity: system:serviceaccount:watcher-system:config-watcher
-bootstrap policy: runtime tự tạo nếu khóa chưa tồn tại
-write operation: create khi thiếu; update khi chiếm/gia hạn
+bootstrap policy: runtime creates if the lock does not exist yet
+write operation: create when missing; update when acquiring/renewing
 ```
 
-Đây là profile của ví dụ, không phải metadata mặc định do framework sinh ra. Đối chiếu nó với dependency, cấu hình hiệu lực và request API của phiên bản thực tế. Đặc biệt, không cấp cả quyền ghi ConfigMap lẫn Lease chỉ để tránh tìm hiểu implementation.
+This is an example profile, not default metadata generated by the framework. Cross-check it against dependencies, effective configuration, and API requests of the actual version. In particular, do not grant write permissions to both ConfigMaps and Leases just to avoid checking the implementation.
 
-## 3. Ánh xạ thao tác API sang verb RBAC
+## 3. Map API Operations to RBAC Verbs
 
-Bảng dưới mô tả profile Lease đọc theo tên và cập nhật bằng PUT:
+The table below describes a Lease profile read by name and updated via PUT:
 
-| Hành động | Request API điển hình | Verb RBAC | Vai trò trong vòng đời |
+| Action | Typical API Request | RBAC Verb | Role in Lifecycle |
 | --- | --- | --- | --- |
-| Đọc khóa hiện có | GET đối tượng Lease theo tên | `get` | Nhận diện holder và trạng thái hiện tại |
-| Tạo khóa khi chưa có | POST tới collection Lease của namespace | `create` | Khởi tạo khóa lúc bootstrap hoặc phục hồi khi khóa bị mất |
-| Chiếm/gia hạn khóa đã có | PUT đối tượng Lease theo tên | `update` | Ghi trạng thái cạnh tranh và gia hạn |
-| Sửa một phần bằng PATCH | PATCH đối tượng Lease | `patch` | Chỉ cần nếu client thực sự dùng đường PATCH |
-| Liệt kê hoặc theo dõi collection | GET collection hoặc watch | `list`, `watch` | Chỉ cần nếu implementation thực hiện các request này |
-| Xóa khóa | DELETE đối tượng Lease | `delete` | Không thuộc profile đọc/tạo/cập nhật đang xét |
+| Read existing lock | GET Lease object by name | `get` | Identify holder and current state |
+| Create lock when absent | POST to namespace's Lease collection | `create` | Initialize lock at bootstrap or recover if lock is lost |
+| Acquire/renew existing lock | PUT Lease object by name | `update` | Write contention state and renew |
+| Partial edit via PATCH | PATCH Lease object | `patch` | Needed only if the client actually uses the PATCH path |
+| List or watch collection | GET collection or watch | `list`, `watch` | Needed only if the implementation issues these requests |
+| Delete lock | DELETE Lease object | `delete` | Not part of the read/create/update profile under consideration |
 
-Một ví dụ cụ thể là `LeaseLock` của Kubernetes Java client: đọc qua `readNamespacedLease`, tạo qua `createNamespacedLease`, cập nhật qua `replaceNamespacedLease`. Đây là căn cứ cho ba verb `get`, `create`, `update` của profile, không phải lý do cấp `patch` theo thói quen. [Mã nguồn Kubernetes Java client: LeaseLock](https://github.com/kubernetes-client/java/blob/master/extended/src/main/java/io/kubernetes/client/extended/leaderelection/resourcelock/LeaseLock.java).
+A concrete example is `LeaseLock` in the Kubernetes Java client: reads via `readNamespacedLease`, creates via `createNamespacedLease`, updates via `replaceNamespacedLease`. This is the basis for the three verbs `get`, `create`, `update` in the profile, not a reason to grant `patch` out of habit. [Kubernetes Java client source: LeaseLock](https://github.com/kubernetes-client/java/blob/master/extended/src/main/java/io/kubernetes/client/extended/leaderelection/resourcelock/LeaseLock.java).
 
-Cần đọc đúng ba chi tiết:
+Three details must be read accurately:
 
-- `update` và `patch` là hai quyền độc lập. Cấp một quyền không tự cấp quyền còn lại.
-- `watch` không phải thao tác gia hạn khóa. Gia hạn có ghi thay đổi, nên chỉ `get/list/watch` không đủ.
-- Dữ liệu Lease thông thường nằm trong `spec`; không suy ra cần quyền trên `leases/status` chỉ vì đang cập nhật trạng thái lãnh đạo theo nghĩa nghiệp vụ.
+- `update` and `patch` are two independent permissions. Granting one does not automatically grant the other.
+- `watch` is not a lock renewal operation. Renewal writes changes, so `get/list/watch` alone is insufficient.
+- Standard Lease data lives in `spec`; do not infer needing permissions on `leases/status` just because leadership status is being updated in a business sense.
 
-Đối tượng Lease còn tồn tại không có nghĩa holder vẫn giữ quyền hợp lệ. Hết thời hạn của một lượt giữ khóa không có nghĩa Kubernetes tự xóa đối tượng Lease. Vì vậy, không thêm `delete` chỉ để candidate khác có thể tranh quyền sau khi leader ngừng gia hạn.
+The continued existence of a Lease object does not mean the holder still holds a valid lease. Expiration of a lock tenure does not mean Kubernetes deletes the Lease object automatically. Therefore, do not add `delete` just so another candidate can compete after a leader stops renewing.
 
-## 4. Tách quyền đọc nghiệp vụ khỏi quyền ghi khóa
+## 4. Separate Business Read Permissions from Lock Write Permissions
 
-Trong ví dụ có ba phạm vi:
+There are three scopes in the example:
 
 ```text
 watcher-system
-  ServiceAccount và các Pod Configuration Watcher
+  ServiceAccount and Configuration Watcher Pods
 
 watcher-locks
   Lease config-watcher-lock
-  Role/RoleBinding phục vụ leader election
+  Role/RoleBinding serving leader election
 
 shop-apps
-  ConfigMap/Secret và tài nguyên discovery của ứng dụng
-  Các Role/RoleBinding đọc tương ứng với tính năng được bật
+  Application ConfigMaps/Secrets and discovery resources
+  Read Roles/RoleBindings matching enabled features
 ```
 
-Danh tính của một Pod không thay đổi chỉ vì nó đọc hoặc ghi sang namespace khác. RoleBinding phải nằm tại nơi cấp quyền đối với tài nguyên đích; subject vẫn trỏ tới ServiceAccount thật của Pod.
+A Pod's identity does not change just because it reads or writes in another namespace. The RoleBinding must sit where permissions are granted on the target resource; the subject still points to the Pod's actual ServiceAccount.
 
-Thiết kế mong đợi:
+Expected design:
 
-| Nhóm tài nguyên | Quyền liên quan đến bài này |
+| Resource Group | Permissions Relevant to This Lesson |
 | --- | --- |
-| Lease khóa trong `watcher-locks` | Được đọc/tạo/cập nhật theo phương án đã chọn |
-| Lease khác đã tồn tại trong `watcher-locks` | Không được cập nhật bằng rule giới hạn tên |
-| ConfigMap nghiệp vụ trong `shop-apps` | Có thể cần đọc theo chức năng Watcher; không được ghi vì leader election |
-| Secret nghiệp vụ | Không cấp quyền ghi; quyền đọc chỉ khi tính năng thực sự cần |
-| Deployment, Pod và RBAC object | Không cấp quyền ghi vì leader election |
-| Khóa của controller hệ thống ở namespace khác | Không được tác động |
+| Lock Lease in `watcher-locks` | Read/create/update according to chosen option |
+| Other existing Leases in `watcher-locks` | Cannot be updated due to name-restricted rule |
+| Business ConfigMaps in `shop-apps` | May need read access for Watcher function; no write access for leader election |
+| Business Secrets | No write permission; read permission only when feature truly requires it |
+| Deployments, Pods, and RBAC objects | No write permission for leader election |
+| System controller locks in other namespaces | Untouched |
 
-Quyền tối thiểu nên được giới hạn theo tài nguyên, namespace và danh tính; tránh wildcard và các binding quản trị rộng. [Kubernetes: RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Least privilege should be scoped by resource, namespace, and identity; avoid wildcards and broad admin bindings. [Kubernetes: RBAC good practices](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
 
-Nếu không cần namespace khóa riêng, có thể đặt Lease trong `watcher-system`. Khi đó phải đổi đồng bộ namespace trong cấu hình khóa, Role, RoleBinding và các phép kiểm tra; không để chúng lệch nhau.
+If a separate lock namespace is not needed, the Lease can be placed in `watcher-system`. In that case, update the namespace synchronously across lock configuration, Role, RoleBinding, and verification checks; do not let them drift out of sync.
 
-## 5. Phương án A: runtime tự tạo Lease
+## 5. Option A: Runtime Self-Creates the Lease
 
-Giả định `watcher-system` và `watcher-locks` đã được bộ phận nền tảng tạo sẵn. Runtime không cần quyền tạo Namespace.
+Assume `watcher-system` and `watcher-locks` are pre-created by the platform team. Runtime does not need permission to create Namespaces.
 
-### 5.1. ServiceAccount riêng
+### 5.1. Dedicated ServiceAccount
 
 ```yaml
 apiVersion: v1
@@ -148,16 +148,16 @@ metadata:
   namespace: watcher-system
 ```
 
-Pod phải thực sự dùng:
+The Pod must actually use:
 
 ```yaml
 spec:
   serviceAccountName: config-watcher
 ```
 
-Đoạn trên là phần trích Pod specification, không phải manifest hoàn chỉnh. Client cần credential hợp lệ để gọi API; Role không thay thế token, CA hoặc cấu hình kết nối.
+The snippet above is an excerpt of the Pod specification, not a complete manifest. The client needs valid credentials to call the API; a Role does not replace tokens, CA, or connection configuration.
 
-### 5.2. Role giới hạn các lần đọc/cập nhật theo tên
+### 5.2. Role Restricting Reads/Updates by Name
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -175,13 +175,13 @@ rules:
     verbs: ["create"]
 ```
 
-Tại sao tách hai rule? Đường đọc/cập nhật có tên đối tượng nên có thể giới hạn bằng `resourceNames`; top-level `create` không thể được giới hạn theo tên bằng cơ chế này. Không gắn `resourceNames` vào rule `create` rồi coi đó là giới hạn tên có hiệu lực. [Kubernetes RBAC: giới hạn theo tên tài nguyên](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
+Why split into two rules? The read/update path carries an object name so it can be restricted with `resourceNames`; top-level `create` cannot be restricted by name using this mechanism. Do not attach `resourceNames` to a `create` rule and assume it acts as a valid name restriction. [Kubernetes RBAC: Referring to resources](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#referring-to-resources).
 
-Hệ quả phải được chấp nhận rõ: ServiceAccount có thể tạo Lease với tên khác trong `watcher-locks`, dù không được rule này cấp quyền đọc/cập nhật những Lease khác đó. Namespace riêng giúp thu hẹp ảnh hưởng của quyền tạo; nó không biến `create` thành quyền chỉ tạo một tên.
+Consequence to accept explicitly: the ServiceAccount can create Leases with other names in `watcher-locks`, even though this rule grants no permission to read or update those other Leases. A dedicated namespace narrows the blast radius of `create`; it does not turn `create` into a single-name creation permission.
 
-Nếu yêu cầu bảo mật bắt buộc chỉ được tạo đúng một tên, cần phương án tạo sẵn hoặc chính sách admission phù hợp do nền tảng quản lý. Không mô tả một Role RBAC thuần túy như thể nó có điều kiện lọc `metadata.name` của request tạo.
+If security policy strictly allows creating only one exact name, use pre-creation or an appropriate platform-managed admission policy. Do not describe a pure RBAC Role as if it filters `metadata.name` on create requests.
 
-### 5.3. RoleBinding đúng nơi đặt khóa
+### 5.3. RoleBinding in the Lock's Namespace
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -199,11 +199,11 @@ roleRef:
   name: config-watcher-lock-writer
 ```
 
-Role và RoleBinding cùng nằm trong `watcher-locks`; ServiceAccount nằm trong `watcher-system`. Nếu bỏ sai namespace của subject hoặc chỉ tạo binding ở namespace Pod, quyền với Lease đích có thể không được cấp như mong đợi.
+The Role and RoleBinding both reside in `watcher-locks`; the ServiceAccount resides in `watcher-system`. Specifying the wrong subject namespace or creating the binding only in the Pod's namespace will prevent permissions on the target Lease from taking effect as expected.
 
-### 5.4. Cấu hình native election khớp quyền
+### 5.4. Native Election Configuration Matching Permissions
 
-Ở phiên bản có hỗ trợ các thuộc tính này, cấu hình phần leader election của profile:
+In a version supporting these properties, configure the leader election portion of the profile:
 
 ```properties
 spring.cloud.kubernetes.leader.election.enabled=true
@@ -212,25 +212,25 @@ spring.cloud.kubernetes.leader.election.lock-namespace=watcher-locks
 spring.cloud.kubernetes.leader.election.use-config-map-as-lock=false
 ```
 
-Ví dụ giả định cụm và client hỗ trợ Lease và đường khóa thực tế được xác nhận là Lease. Đối chiếu tên thuộc tính với phiên bản đang dùng, không trộn `leader.config-map-name` của implementation cũ với `leader.election.lock-name` của native implementation.
+The example assumes the cluster and client support Leases and the actual lock path is confirmed to be Lease. Cross-check property names against your version; do not mix `leader.config-map-name` from the legacy implementation with `leader.election.lock-name` from the native implementation.
 
-Đối với Configuration Watcher, bật riêng chế độ HA trong phiên bản có hỗ trợ:
+For Configuration Watcher, separately enable HA mode in a version that supports it:
 
 ```properties
 spring.cloud.kubernetes.configuration.watcher.ha.enabled=true
 ```
 
-Tài liệu Watcher nêu rằng HA bật native leader election; chỉ bật native election mà chưa bật Watcher HA không tự chuyển Watcher sang chế độ HA. Quyền Lease được hướng dẫn cho HA gồm `get`, `create`, `update`. [Configuration Watcher: High Availability](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#high-availability).
+Watcher documentation notes that HA enables native leader election; enabling native election alone without enabling Watcher HA does not automatically switch Watcher into HA mode. Lease permissions documented for HA include `get`, `create`, and `update`. [Configuration Watcher: High Availability](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html#high-availability).
 
-Hai replica phải dùng cùng namespace, cùng loại và cùng tên khóa để thuộc một nhóm bầu chọn. Các nhóm công việc độc lập cần tên khóa riêng; không tái dùng tên khóa giữa các môi trường chỉ vì cùng ServiceAccount.
+Both replicas must use the same namespace, same lock type, and same lock name to belong to one election group. Independent workgroups need separate lock names; do not reuse lock names across environments just because they share a ServiceAccount.
 
-## 6. Phương án B: pipeline tạo sẵn khóa, runtime không được tạo
+## 6. Option B: Pipeline Pre-Creates the Lock, Runtime Cannot Create
 
-Khi cần bỏ quyền tạo Lease khỏi runtime, pipeline hoặc quản trị viên tạo khóa trước khi chạy các candidate. Role runtime chỉ cho đọc/cập nhật đúng đối tượng.
+When `create` permission on Leases must be removed from runtime, the pipeline or administrator creates the lock before running candidates. The runtime Role only allows reading/updating that exact object.
 
-### 6.1. Khởi tạo đối tượng bằng danh tính triển khai
+### 6.1. Initialize the Object with a Deployment Identity
 
-Ví dụ một Lease chưa có bản ghi leader:
+Example of a Lease with no leader record yet:
 
 ```yaml
 apiVersion: coordination.k8s.io/v1
@@ -241,11 +241,11 @@ metadata:
 spec: {}
 ```
 
-Manifest rỗng phần `spec` là đối tượng ban đầu cho client hỗ trợ chiếm khóa bằng cập nhật. `LeaderElector` của Kubernetes Java client có đường xử lý bản ghi khóa rỗng bằng thao tác update. Phải kiểm chứng hành vi tương ứng ở client/version triển khai. [Mã nguồn Kubernetes Java client: LeaderElector](https://github.com/kubernetes-client/java/blob/master/extended/src/main/java/io/kubernetes/client/extended/leaderelection/LeaderElector.java).
+A manifest with an empty `spec` serves as the initial object for clients supporting lock acquisition via update. Kubernetes Java client's `LeaderElector` has a path handling empty lock records with an update operation. You must verify corresponding behavior on your deployed client/version. [Kubernetes Java client source: LeaderElector](https://github.com/kubernetes-client/java/blob/master/extended/src/main/java/io/kubernetes/client/extended/leaderelection/LeaderElector.java).
 
-Chỉ khởi tạo khi chưa có đối tượng. Pipeline không liên tục áp lại `spec: {}` lên khóa đang hoạt động; trạng thái holder và gia hạn phải do client election quản lý. Cũng cần kiểm tra cơ chế dọn dẹp/owner reference để khóa không vô tình biến mất khi một Pod hoặc một release bị xóa.
+Initialize only when the object does not exist yet. The pipeline must not repeatedly re-apply `spec: {}` onto an active lock; holder state and renewals must be managed by the election client. Also check cleanup/owner references so the lock does not accidentally vanish when a Pod or release is deleted.
 
-### 6.2. Role runtime thay thế phương án A
+### 6.2. Runtime Role Replacing Option A
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -260,21 +260,21 @@ rules:
     verbs: ["get", "update"]
 ```
 
-Giữ RoleBinding như phương án A. Đây là **Role thay thế**; không giữ một binding khác vẫn cấp `create` rồi cho rằng runtime đã mất quyền tạo.
+Keep the RoleBinding from Option A. This is a **replacement Role**; do not leave another binding active that still grants `create` and assume runtime lost create rights.
 
-Phân chia trách nhiệm:
+Responsibility split:
 
-| Danh tính | Trách nhiệm |
+| Identity | Responsibility |
 | --- | --- |
-| Pipeline/nền tảng | Bảo đảm namespace, khóa ban đầu và RBAC có trước khi ứng dụng tham gia election |
-| Runtime candidate | Đọc khóa và ghi cập nhật cạnh tranh/gia hạn vào đúng tên |
-| Quy trình phục hồi | Tạo lại khóa nếu mất, hoặc phục hồi theo thiết kế đã được duyệt |
+| Pipeline/platform | Ensure namespace, initial lock, and RBAC exist before the app joins election |
+| Runtime candidate | Read the lock and write contention/renewal updates to that exact name |
+| Recovery workflow | Recreate the lock if lost, or recover per approved design |
 
-Phương án B đánh đổi khả năng tự phục hồi khi khóa bị xóa. Nếu khóa không tồn tại, client có thể nhận `404` khi đọc rồi `403` khi thử tạo. Đó là hệ quả dự kiến của chính sách, không phải lý do âm thầm thêm quyền quản trị cho runtime.
+Option B trades off automatic self-recovery if the lock is deleted. If the lock does not exist, the client can get `404` on read followed by `403` when trying to create. That is the intended consequence of the policy, not a reason to quietly grant admin rights to runtime.
 
-## 7. Nếu implementation dùng ConfigMap
+## 7. If the Implementation Uses ConfigMap
 
-Core ConfigMap dùng API group rỗng `""`, không phải `coordination.k8s.io`. Một rule cho profile ConfigMap đã tạo sẵn và client cập nhật bằng PUT có thể là:
+Core ConfigMap uses the empty API group `""`, not `coordination.k8s.io`. A rule for a pre-created ConfigMap profile where the client updates via PUT can be:
 
 ```yaml
 rules:
@@ -284,33 +284,33 @@ rules:
     verbs: ["get", "update"]
 ```
 
-Đây chỉ là phần `rules` minh họa cho Role ở namespace khóa tương ứng, không thay thế Role Lease của luồng chính. Nếu client phải tự tạo ConfigMap, đánh giá riêng quyền `create` và giới hạn của nó. Nếu client dùng PATCH, xác minh và cấp `patch` đúng đối tượng.
+This is only an illustrative `rules` snippet for the Role in the corresponding lock namespace; it does not replace the Lease Role of the main flow. If the client must self-create the ConfigMap, evaluate `create` and its limitations separately. If the client uses PATCH, verify and grant `patch` on the right object.
 
-Trong implementation Fabric8 kiểu cũ được tham chiếu, controller đọc ConfigMap theo tên, tạo khi cần, cập nhật với `resourceVersion`, đồng thời kiểm tra trạng thái Pod. Vì vậy, phần quyền khóa không nhất thiết là toàn bộ quyền để implementation hoạt động. [Mã nguồn Spring Cloud Kubernetes: Fabric8LeadershipController](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
+In the referenced legacy Fabric8 implementation, the controller reads a ConfigMap by name, creates it when needed, updates with `resourceVersion`, and also checks Pod status. Therefore, lock permissions alone are not necessarily the full set of permissions required for the implementation to work. [Spring Cloud Kubernetes source: Fabric8LeadershipController](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/main/spring-cloud-kubernetes-fabric8-leader/src/main/java/org/springframework/cloud/kubernetes/fabric8/leader/Fabric8LeadershipController.java).
 
-Các điều cần giữ:
+Points to maintain:
 
-- Dùng ConfigMap dành riêng cho khóa; không dùng ConfigMap chứa `application.yaml` hoặc thông số nghiệp vụ làm nơi ghi trạng thái election.
-- Nếu nhiều vai trò cùng lưu dưới các key trong một ConfigMap, `resourceNames` chỉ giới hạn đối tượng, không giới hạn từng key `data`. Những vai trò đó vẫn chung một phạm vi quyền ghi.
-- Phân biệt namespace của khóa với nơi client tra Pod readiness. Không suy ra chỉ cần quyền đọc Pod trong namespace khóa nếu Pod thực sự chạy ở namespace khác.
-- Quyền `list/watch` bổ sung phải xuất phát từ request của client/informer, không phải từ tên chức năng leader election. Khi giới hạn `list/watch` theo `resourceNames`, request cần field selector tương thích; label selector không thay thế điều kiện này.
+- Use a dedicated ConfigMap for the lock; do not use a ConfigMap holding `application.yaml` or business parameters to store election state.
+- If multiple roles store data under different keys in one ConfigMap, `resourceNames` only restricts the object, not individual `data` keys. Those roles still share the same write permission scope.
+- Distinguish the lock's namespace from where the client checks Pod readiness. Do not infer you only need Pod read permissions in the lock namespace if Pods actually run in another namespace.
+- Additional `list/watch` permissions must come from actual client/informer requests, not from the name "leader election." When restricting `list/watch` via `resourceNames`, requests need a compatible field selector; label selectors do not substitute for this condition.
 
-Như vậy, lựa chọn Lease hay ConfigMap không chỉ là đổi một tên resource trong YAML; nó có thể đi cùng implementation, thuộc tính cấu hình và các thao tác hỗ trợ khác nhau.
+Thus, choosing Lease or ConfigMap is not just swapping a resource name in YAML; it can come with different implementations, configuration properties, and supporting operations.
 
-## 8. Kiểm tra authorization cho đúng danh tính
+## 8. Verify Authorization for the Exact Identity
 
-Các lệnh bên dưới dùng cú pháp Bash, dành cho người vận hành được phép kiểm tra trong môi trường thực hành. Chúng kiểm tra quyết định authorization, không sửa dữ liệu khóa.
+The commands below use Bash syntax and are meant for an operator authorized to run checks in the lab environment. They check authorization decisions without altering lock data.
 
-### 8.1. Kiểm tra ServiceAccount gắn vào Pod
+### 8.1. Check the ServiceAccount Attached to the Pod
 
 ```bash
 kubectl -n watcher-system get pod <watcher-pod-name> \
   -o jsonpath='{.spec.serviceAccountName}{"\n"}'
 ```
 
-Kết quả mong đợi là `config-watcher`. Kiểm tra cấu hình hiệu lực và log để xác nhận khóa thật sự nằm tại `watcher-locks/config-watcher-lock` và dùng Lease.
+Expected output is `config-watcher`. Inspect effective configuration and logs to confirm the lock truly resides at `watcher-locks/config-watcher-lock` and uses a Lease.
 
-### 8.2. Mô phỏng danh tính cùng các nhóm ServiceAccount thông thường
+### 8.2. Impersonate the Identity with Typical ServiceAccount Groups
 
 ```bash
 leader_identity=(
@@ -321,9 +321,9 @@ leader_identity=(
 )
 ```
 
-Người chạy cần quyền impersonate danh tính và các nhóm này. Nếu chính lệnh impersonation bị từ chối, chưa thể kết luận ServiceAccount thiếu quyền Lease. Với hệ thống có nhóm/danh tính bổ sung, đối chiếu credential runtime thật để có kết quả đầy đủ.
+The runner needs permission to impersonate this identity and these groups. If the impersonation command itself is denied, you cannot conclude the ServiceAccount lacks Lease permissions. For systems with additional groups/identities, compare against real runtime credentials for complete results.
 
-Các phép kiểm tra dương tính cho cả hai phương án:
+Positive checks for both options:
 
 ```bash
 kubectl auth can-i get leases.coordination.k8s.io/config-watcher-lock \
@@ -333,18 +333,18 @@ kubectl auth can-i update leases.coordination.k8s.io/config-watcher-lock \
   -n watcher-locks "${leader_identity[@]}"
 ```
 
-Mong đợi `yes`. Kiểm tra riêng quyền tạo collection:
+Expect `yes`. Separately check collection creation permission:
 
 ```bash
 kubectl auth can-i create leases.coordination.k8s.io \
   -n watcher-locks "${leader_identity[@]}"
 ```
 
-Phương án A mong đợi `yes`, phương án B mong đợi `no`. Không dùng phép kiểm tra tạo theo tên để chứng minh một giới hạn top-level `create` mà RBAC không hỗ trợ.
+Option A expects `yes`; Option B expects `no`. Do not use a named create test to prove a top-level `create` restriction that RBAC does not support.
 
-`kubectl auth can-i` hỗ trợ kiểm tra verb/resource và impersonation; nó không thực hiện toàn bộ đường xử lý admission hoặc thử thuật toán election. [Tài liệu kubectl auth can-i](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
+`kubectl auth can-i` supports checking verbs/resources and impersonation; it does not run full admission pipelines or test the election algorithm. [kubectl auth can-i documentation](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_auth/kubectl_auth_can-i/).
 
-### 8.3. Kiểm tra quyền không nên có
+### 8.3. Check Permissions That Must Be Absent
 
 ```bash
 kubectl auth can-i update leases.coordination.k8s.io/another-lock \
@@ -363,45 +363,45 @@ kubectl auth can-i patch deployments.apps/pricing-service \
   -n shop-apps "${leader_identity[@]}"
 ```
 
-Trong profile chỉ có các quyền đã thiết kế, tất cả mong đợi `no`. Nếu kiểm tra ra `yes`, tìm các quyền hiệu lực khác đang được cấp; một Role hẹp không thu hồi quyền đến từ binding rộng hơn. RBAC cộng dồn các quyền được cho phép, không có rule deny để Role này phủ định Role khác. [Kubernetes RBAC: Role và ClusterRole](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#role-and-clusterrole).
+In a profile containing only the designed permissions, all expect `no`. If any check returns `yes`, search for other effective permissions granted; a narrow Role does not revoke permissions from a broader binding. RBAC adds allowed permissions together and has no `deny` rule for one Role to negate another. [Kubernetes RBAC: Role and ClusterRole](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#role-and-clusterrole).
 
-Không dùng tài khoản quản trị của người vận hành gọi `kubectl get lease` rồi kết luận ứng dụng đọc được Lease. Đó là hai danh tính khác nhau.
+Do not run `kubectl get lease` using an operator's admin account and conclude the application can read the Lease. Those are two different identities.
 
-## 9. Kiểm chứng vòng đời, không chỉ kiểm tra can-i
+## 9. Verify the Lifecycle, Not Just can-i
 
-`yes` với authorization là điều kiện cần, nhưng chưa chứng minh credential đúng, admission chấp nhận request, kết nối API ổn định hoặc callback leader điều khiển công việc đúng.
+`yes` from authorization is a necessary condition, yet it does not prove credentials are valid, admission accepts the request, API connectivity is stable, or leader callbacks drive work properly.
 
-### 9.1. Quan sát khóa bằng danh tính vận hành
+### 9.1. Observe the Lock Using an Operator Identity
 
 ```bash
 kubectl -n watcher-locks get lease config-watcher-lock \
   -o jsonpath='{.spec.holderIdentity}{"\t"}{.spec.renewTime}{"\t"}{.spec.leaseTransitions}{"\n"}'
 ```
 
-Lấy nhiều mẫu hoặc dùng công cụ theo dõi được cấp quyền. Danh tính dùng để quan sát có thể cần thêm `watch`; điều đó không chứng minh runtime phải có `watch` nếu runtime chỉ đọc theo tên.
+Take multiple samples or use an authorized watch tool. An identity used for observation may need `watch`; that does not prove runtime needs `watch` if runtime only reads by name.
 
-Đối chiếu holder với log và danh tính candidate của đúng client; không giả định mọi implementation luôn dùng nguyên tên Pod làm `holderIdentity`. Xác nhận gia hạn tiến triển trong nhiều chu kỳ, không chỉ chụp một đối tượng vừa được tạo.
+Compare the holder with logs and the candidate identity of that exact client; do not assume every implementation always uses the raw Pod name as `holderIdentity`. Confirm renewals advance over multiple cycles, not just a snapshot of a freshly created object.
 
-### 9.2. Ma trận thực hành
+### 9.2. Practice Matrix
 
-| Tình huống trong môi trường cô lập | Bằng chứng mong đợi |
+| Scenario in an Isolated Environment | Expected Evidence |
 | --- | --- |
-| Hai candidate, chưa có Lease, phương án A | Một candidate tạo/chiếm được khóa; candidate còn lại theo dõi/tranh quyền đúng thuật toán |
-| Hai candidate, Lease đã được tạo sẵn, phương án B | Chiếm và gia hạn qua update; runtime không cần create để chạy đường này |
-| Chỉ có `get`, thiếu quyền ghi | Không hoàn thành chiếm/gia hạn; log chỉ rõ thao tác bị từ chối |
-| Có `create` nhưng thiếu `update` | Có thể vượt qua tạo khóa ban đầu nhưng không duy trì được vòng cập nhật |
-| Khóa vắng mặt, phương án B | Không tự tạo; quy trình phục hồi chịu trách nhiệm bổ sung khóa |
-| Leader ngừng hoạt động có kiểm soát | Candidate còn lại có cơ hội tiếp quản theo điều kiện thời gian và thuật toán |
-| API có độ trễ hoặc bị gián đoạn | Theo dõi mất/gia hạn leadership và việc dừng công việc, không chỉ Pod còn chạy |
-| Hai replica cấu hình khác tên/namespace khóa | Có thể thành hai nhóm bầu chọn riêng; sửa cấu hình, không mở rộng quyền |
+| Two candidates, no Lease yet, Option A | One candidate creates/acquires the lock; the other watches/contends per algorithm |
+| Two candidates, Lease pre-created, Option B | Acquires and renews via update; runtime needs no `create` for this path |
+| Has only `get`, missing write permissions | Fails to acquire/renew; logs state the exact denied operation |
+| Has `create` yet missing `update` | May pass initial lock creation yet cannot sustain the renewal loop |
+| Lock absent, Option B | Does not self-create; recovery workflow is responsible for restoring the lock |
+| Controlled leader stop | Remaining candidate has a chance to take over per timing and algorithm conditions |
+| API latency or interruption | Monitor leadership loss/renewal and work cessation, not just Pod running status |
+| Two replicas configured with different lock names/namespaces | Can split into two separate election groups; fix config, do not widen permissions |
 
-Để thử failover, chỉ tác động lên leader của môi trường thực hành đã được phép và ghi lại Pod/UID, thời điểm ngừng gia hạn, thời điểm candidate khác bắt đầu công việc. Không thử bằng cách xóa Lease đang hoạt động trên hệ thống dùng chung: xóa khóa thay đổi điều kiện phối hợp và không tương đương với việc leader chết.
+To test failover, act only on the leader in an approved lab environment and record Pod/UID, timestamp when renewal stopped, and timestamp when the other candidate started work. Do not test by deleting an active Lease in a shared system: deleting the lock changes coordination conditions and is not equivalent to leader failure.
 
-Nếu muốn chứng minh phương án B xử lý mất khóa thế nào, làm phép thử riêng trong môi trường cô lập và có sẵn quy trình khôi phục. Không trộn việc vận hành bình thường với thử nghiệm phá trạng thái khóa.
+If you want to prove how Option B handles a missing lock, run a dedicated test in an isolated environment with a recovery procedure ready. Do not mix normal operations with destructive lock-state experiments.
 
-## 10. Chẩn đoán lỗi mà không cấp quyền dư
+## 10. Diagnose Errors Without Granting Excess Permissions
 
-Một thông báo cần được đọc theo đủ thành phần:
+A message must be read across all its components:
 
 ```text
 user: system:serviceaccount:watcher-system:config-watcher
@@ -412,61 +412,61 @@ namespace: watcher-locks
 name: config-watcher-lock
 ```
 
-Đây là bản ghi minh họa các trường cần thu thập, không phải định dạng log mặc định. Khi có audit log, dùng nó để kiểm tra request thực tế; không ghi token ServiceAccount vào log chẩn đoán.
+This is an illustrative record of fields to collect, not a default log format. When audit logs are available, use them to inspect actual requests; never print ServiceAccount tokens into diagnostic logs.
 
-| Triệu chứng | Khả năng cần phân biệt | Bước xử lý |
+| Symptom | Possibilities to Distinguish | Remediation Step |
 | --- | --- | --- |
-| 401 Unauthorized | Credential không được xác thực | Kiểm tra token, audience, CA và cách client nạp credential |
-| 403 khi `get leases` | Sai subject, namespace, loại khóa hoặc thiếu quyền đọc | So request thực với Role/RoleBinding |
-| 404 khi đọc rồi 403 khi tạo | Khóa chưa có, runtime không được create | Đối chiếu phương án bootstrap đã chọn |
-| Tạo khóa được nhưng renew bị 403 | Thiếu `update` hoặc client dùng `patch` | Xác nhận HTTP method/verb thật trước khi sửa Role |
-| 403 khi đọc Pod | Quyền hỗ trợ readiness hoặc implementation khác với giả định | Đánh giá quyền Pod riêng, không thêm quyền ghi Pod |
-| 409 Conflict khi tạo | Candidate khác đã tạo cùng tên | Client đọc lại/retry theo thuật toán; không chữa bằng quyền rộng hơn |
-| 409 Conflict khi cập nhật | Phiên đối tượng đã thay đổi do cạnh tranh | Kiểm tra logic retry và kiểm soát phiên; không tắt kiểm soát cạnh tranh |
-| `can-i` cho phép nhưng request vẫn bị từ chối | Credential khác, admission, chính sách bổ sung | Đối chiếu người gọi, lý do từ chối và request thật |
-| Timeout hoặc lỗi TLS | Kết nối hoặc xác thực kênh API | Kiểm tra mạng, chứng thư và độ trễ; RBAC không sửa lỗi đường truyền |
-| Không thấy request election | Tính năng chưa bật hoặc sai implementation | Kiểm tra cấu hình hiệu lực và lifecycle của thành phần |
-| Hai luồng công việc cùng chạy | Sai nhóm khóa, công việc chưa gắn leadership hoặc mất quyền chưa dừng tác vụ | Kiểm tra khóa và hành vi ứng dụng; không mặc định do thiếu RBAC |
+| 401 Unauthorized | Credentials not authenticated | Check token, audience, CA, and how client loads credentials |
+| 403 on `get leases` | Wrong subject, namespace, lock type, or missing read access | Compare actual request with Role/RoleBinding |
+| 404 on read then 403 on create | Lock does not exist yet; runtime cannot `create` | Cross-check chosen bootstrap option |
+| Creates lock yet renew gets 403 | Missing `update` or client uses `patch` | Confirm real HTTP method/verb before editing Role |
+| 403 reading Pods | Readiness support permissions or implementation differs from assumption | Evaluate Pod permissions separately; do not add Pod write permissions |
+| 409 Conflict on create | Another candidate already created the same name | Client re-reads/retries per algorithm; do not fix with broader permissions |
+| 409 Conflict on update | Object version changed due to contention | Check retry logic and version control; do not disable concurrency control |
+| `can-i` allows yet request still denied | Different credential, admission, additional policy | Cross-check caller, denial reason, and actual request |
+| Timeout or TLS error | Connectivity or API channel authentication | Check network, certificates, and latency; RBAC does not fix transport errors |
+| No election requests observed | Feature not enabled or wrong implementation | Check effective configuration and component lifecycle |
+| Two workers running simultaneously | Wrong lock group, work not tied to leadership, or loss of lock did not stop task | Check lock and application behavior; do not assume missing RBAC |
 
-Không cấp wildcard `verbs: ["*"]`, `resources: ["*"]` để bỏ qua chẩn đoán. Cũng không dùng ClusterRoleBinding toàn cụm chỉ vì ServiceAccount và Lease nằm ở hai namespace khác nhau.
+Do not grant wildcards `verbs: ["*"]`, `resources: ["*"]` to skip diagnostics. Nor should you use a cluster-wide ClusterRoleBinding just because the ServiceAccount and Lease reside in two different namespaces.
 
-Một lưu ý với việc thử thu hồi quyền: nếu mọi candidate dùng chung ServiceAccount, đổi Role hoặc binding sẽ ảnh hưởng tất cả chúng. Đừng kỳ vọng replica còn lại vẫn có thể failover nếu chính nó cũng vừa mất quyền ghi khóa.
+One note when testing permission revocation: if all candidates share a ServiceAccount, changing the Role or binding affects all of them. Do not expect the remaining replica to fail over if it also just lost lock write permissions.
 
-## 11. Quyền khóa không bảo đảm mọi tác vụ chỉ chạy một lần
+## 11. Lock Permissions Do Not Guarantee Every Task Runs Once
 
-RBAC trả lời ai được gọi API để đọc/ghi khóa; thuật toán election trả lời candidate nào đang được xem là leader. Cả hai không tự bảo đảm một request nghiệp vụ đã chạy sẽ được hủy ngay khi leader mất kết nối hoặc dừng gia hạn.
+RBAC answers who may call the API to read/write the lock; the election algorithm answers which candidate is currently considered leader. Neither guarantees that an already-dispatched business request is immediately aborted when the leader loses connectivity or stops renewing.
 
-Ví dụ: A đã gửi một tác vụ ra dịch vụ ngoài rồi bị treo; B được bầu và gửi lại cùng tác vụ. Cần cơ chế ứng dụng như idempotency key, kiểm soát cạnh tranh ở nơi lưu dữ liệu hoặc fencing phù hợp để bảo vệ tác dụng phụ. Tài liệu client-go cũng phân biệt leader election với bảo đảm fencing; đây là nguyên tắc thiết kế phân tán, không phải chỉ thị thay Java client bằng Go. [Kubernetes client-go: leader election và fencing](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
+Example: A sent a task to an external service and then froze; B got elected and sent the same task again. Application-level mechanisms such as idempotency keys, optimistic concurrency at the data store, or appropriate fencing are needed to protect side effects. Client-go documentation also distinguishes leader election from fencing guarantees; that is a distributed systems principle, not an instruction to replace the Java client with Go. [Kubernetes client-go: leader election and fencing](https://pkg.go.dev/k8s.io/client-go/tools/leaderelection).
 
-Từ đó có ba yêu cầu triển khai:
+From this follow three implementation requirements:
 
-- Chỉ khởi động công việc dành riêng cho leader khi thực sự nhận quyền lãnh đạo theo API của implementation đang dùng.
-- Khi mất quyền, dừng nhận công việc mới và xử lý tác vụ đang chạy theo chính sách đã thiết kế.
-- Xem các candidate được cấp quyền ghi cùng khóa là cùng một miền tin cậy. Quyền `update` cho phép sửa đối tượng khóa, không phải chỉ sửa duy nhất `renewTime` bằng một quy tắc tự hiểu trong RBAC.
+- Start leader-only work only after actually receiving leadership per the active implementation's API.
+- Upon losing leadership, stop accepting new work and handle in-flight tasks according to the designed policy.
+- Treat candidates granted write access to the same lock as one trust domain. `update` permission allows modifying the lock object, not exclusively modifying `renewTime` via some implicit RBAC rule.
 
-Với Configuration Watcher, ngoài chuyện replica nào đang chủ động theo dõi, vẫn phải kiểm chứng thông báo tới đúng ứng dụng và cấu hình thực sự có hiệu lực. Một Lease được gia hạn đều không chứng minh refresh của ứng dụng đích thành công.
+For Configuration Watcher, beyond which replica is actively watching, you must still verify notifications reach the right applications and configurations actually take effect. A steadily renewed Lease does not prove target application refreshes succeeded.
 
-## 12. Bài luyện tập và tiêu chí hoàn thành
+## 12. Practice Exercise and Completion Criteria
 
-Trong môi trường thực hành, thiết kế hai bộ quyền ứng với phương án A và B. Với mỗi bộ:
+In a lab environment, design two permission sets corresponding to Options A and B. For each set:
 
-1. Ghi rõ implementation, phiên bản, loại khóa, namespace, tên khóa và danh tính runtime.
-2. Giải thích từng verb được cấp bằng request API cụ thể.
-3. Chạy các phép kiểm tra dương tính và âm tính bằng danh tính phù hợp.
-4. Quan sát nhiều vòng gia hạn và một lần chuyển leader có kiểm soát.
-5. Giải thích hệ thống làm gì khi khóa không tồn tại.
-6. Chứng minh runtime không được ghi ConfigMap/Secret nghiệp vụ hoặc sửa Deployment chỉ nhờ quyền leader election.
+1. State the exact implementation, version, lock type, namespace, lock name, and runtime identity.
+2. Explain each granted verb using concrete API requests.
+3. Run positive and negative checks with the appropriate identity.
+4. Observe multiple renewal cycles and one controlled leader transition.
+5. Explain what the system does when the lock does not exist.
+6. Prove runtime cannot write business ConfigMaps/Secrets or modify Deployments via leader election permissions alone.
 
-Một bản thiết kế đạt yêu cầu phải trả lời được:
+A satisfactory design must answer:
 
-| Câu hỏi | Điều cần có trong câu trả lời |
+| Question | What the Answer Must Include |
 | --- | --- |
-| Ai tạo khóa lần đầu? | Runtime hoặc pipeline, được chọn rõ |
-| Ai khôi phục khi khóa mất? | Quy trình có người chịu trách nhiệm và quyền tương ứng |
-| Vì sao có `update`? | Chiếm/gia hạn hoặc giải phóng theo đúng client |
-| Có cần `patch`, `list`, `watch`, `delete` không? | Bằng chứng request của phiên bản đang chạy, không suy từ tên tính năng |
-| `resourceNames` bảo vệ được gì? | Giới hạn các thao tác theo tên phù hợp; không hạn chế top-level create |
-| Quyền ghi áp dụng tới đâu? | Đúng namespace và đối tượng khóa; không kéo sang cấu hình nghiệp vụ |
-| Thế nào là failover thành công? | Leader mới bắt đầu đúng công việc, leader cũ dừng theo chính sách, có bằng chứng thời gian và danh tính |
+| Who creates the lock initially? | Runtime or pipeline, explicitly chosen |
+| Who recovers if the lock is lost? | Workflow with an accountable owner and matching permissions |
+| Why is `update` present? | Acquire/renew or release per the exact client |
+| Are `patch`, `list`, `watch`, `delete` needed? | Request evidence from the running version, not guessed from feature names |
+| What does `resourceNames` protect? | Restricts compatible named operations; does not restrict top-level `create` |
+| How far do write permissions reach? | Exact namespace and lock object; does not extend to business configuration |
+| What constitutes a successful failover? | New leader starts work correctly, old leader stops per policy, backed by timestamp and identity evidence |
 
-Điểm cốt lõi là cấp quyền ghi cho đúng trạng thái phối hợp mà client thực sự sử dụng, đồng thời giữ quyền ghi cấu hình và workload ở ngoài phạm vi runtime. Từ hợp đồng đó mới quyết định cần `create`, chỉ `get/update`, hay thêm một verb cụ thể đã được chứng minh bởi implementation.
+The core point is granting write permissions only for the coordination state the client actually uses, while keeping configuration and workload write rights outside runtime's scope. From that contract you decide whether `create` is needed, only `get/update`, or an additional verb proven by the implementation.

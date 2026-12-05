@@ -1,12 +1,12 @@
-# Cấu hình PgVectorStore bằng starter hoặc builder
+# Configuring PgVectorStore via Starter or Builder
 
-Spring AI có thể dùng PostgreSQL cùng extension PGvector để lưu embedding, nội dung document và metadata trong một hệ quản trị cơ sở dữ liệu quen thuộc. `PgVectorStore` kết nối `EmbeddingModel` với bảng vector: khi ingest, nó tạo embedding cho document rồi ghi vào PostgreSQL; khi tìm kiếm, nó tạo embedding cho câu hỏi và thực hiện truy vấn tương đồng trên cột vector.
+Spring AI can use PostgreSQL together with the PGvector extension to store embeddings, document content, and metadata in a familiar database management system. `PgVectorStore` connects an `EmbeddingModel` with a vector table: on ingestion, it generates embeddings for documents and writes them into PostgreSQL; on search, it generates an embedding for the query and runs a similarity query on the vector column.
 
-Có hai cách cấu hình thường dùng. **Starter và auto-configuration** phù hợp khi ứng dụng dùng một cấu hình PGvector tiêu chuẩn và muốn khai báo phần lớn thiết lập bằng `application.yml`. **Builder** phù hợp khi cần tạo bean tường minh, đặt tên schema/bảng, cấu hình riêng cho nhiều vector store hoặc kiểm soát các tùy chọn ngay trong Java. Cả hai cách đều cần một `DataSource` PostgreSQL và một `EmbeddingModel` tương thích với số chiều của cột vector.
+There are two common configuration approaches. **Starter and auto-configuration** fit when the application uses a standard PGvector setup and wants to declare most settings in `application.yml`. **Builder** fits when you need explicit bean creation, custom schema/table names, separate configurations for multiple vector stores, or programmatic control in Java. Both approaches require a PostgreSQL `DataSource` and an `EmbeddingModel` compatible with the vector column's dimensionality.
 
-## 1. PGvector nằm ở đâu trong kiến trúc Spring AI?
+## 1. Where does PGvector sit in the Spring AI architecture?
 
-PGvector là extension của PostgreSQL bổ sung kiểu dữ liệu vector, toán tử khoảng cách và các loại index phục vụ nearest-neighbor search. Spring AI cung cấp `PgVectorStore` để ứng dụng làm việc với PGvector thông qua abstraction `VectorStore`.
+PGvector is a PostgreSQL extension that adds the vector data type, distance operators, and index types for nearest-neighbor search. Spring AI provides `PgVectorStore` so applications work with PGvector through the `VectorStore` abstraction.
 
 ```mermaid
 flowchart TD
@@ -19,16 +19,16 @@ flowchart TD
     G --> C
     C --> D
     E --> C
-    C --> H["Các Document gần nhất"]
+    C --> H["Nearest Documents"]
 ```
 
-Ứng dụng thường chỉ cần inject `VectorStore`. `PgVectorStore` chịu trách nhiệm gọi `EmbeddingModel` đã được cấu hình, chuyển thao tác sang PostgreSQL và ánh xạ kết quả thành `Document`. Nhờ vậy, service nghiệp vụ không cần tự viết SQL vector cho các thao tác ingest và similarity search thông thường.
+Applications typically only need to inject `VectorStore`. `PgVectorStore` is responsible for calling the configured `EmbeddingModel`, translating operations to PostgreSQL, and mapping results back to `Document` instances. As a result, business services do not need to write vector SQL manually for standard ingestion and similarity search operations.
 
-## 2. Chuẩn bị PostgreSQL và extension PGvector
+## 2. Preparing PostgreSQL and the PGvector extension
 
-Trước khi cấu hình Spring AI, cần một PostgreSQL instance có cài PGvector. Phiên bản extension phải tương thích với PostgreSQL và các tính năng mà ứng dụng định sử dụng.
+Before configuring Spring AI, you need a PostgreSQL instance with PGvector installed. The extension version must be compatible with PostgreSQL and the features the application plans to use.
 
-Có thể chạy môi trường phát triển bằng image PostgreSQL đã tích hợp PGvector:
+You can run a development environment using a PostgreSQL image bundled with PGvector:
 
 ```bash
 docker run --name pgvector-dev \
@@ -39,9 +39,9 @@ docker run --name pgvector-dev \
   -d pgvector/pgvector:pg16
 ```
 
-Tên image tag cần chọn theo phiên bản PostgreSQL và pgvector đã được kiểm thử trong dự án. Không dùng mật khẩu minh họa trong môi trường dùng chung hoặc production.
+Choose an image tag matching the PostgreSQL and pgvector versions tested in your project. Do not use illustrative passwords in shared or production environments.
 
-Kết nối vào database và kiểm tra extension:
+Connect to the database and check the extensions:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -53,23 +53,23 @@ FROM pg_extension
 WHERE extname IN ('vector', 'hstore', 'uuid-ossp');
 ```
 
-Các extension cần thiết có thể thay đổi theo phiên bản Spring AI và schema được chọn. Tài liệu PGvector của Spring AI hiện hướng dẫn chuẩn bị `vector`, `hstore` và `uuid-ossp`; hãy đối chiếu đúng release của dự án. Tài khoản database cần quyền tạo extension khi dùng schema initialization tự động. Với môi trường production, DBA hoặc migration account có thể cài extension trước và cấp cho ứng dụng quyền tối thiểu cần thiết.
+Required extensions may vary by Spring AI version and chosen schema. Spring AI's PGvector documentation currently instructs preparing `vector`, `hstore`, and `uuid-ossp`; verify against your project's release. The database account needs permission to create extensions when using automatic schema initialization. For production environments, a DBA or migration account can install extensions beforehand and grant the application least-privilege access.
 
-## 3. Chọn EmbeddingModel và xác định số chiều
+## 3. Choosing an EmbeddingModel and determining dimensions
 
-`PgVectorStore` cần một `EmbeddingModel` để tạo vector. Số chiều đầu ra của model phải khớp với số chiều khai báo trong cột vector. Ví dụ, nếu model trả về vector 1.536 chiều, bảng cần cột `vector(1536)`.
+`PgVectorStore` requires an `EmbeddingModel` to generate vectors. The model's output dimensionality must match the dimensions declared on the vector column. For example, if the model returns 1,536-dimensional vectors, the table needs a `vector(1536)` column.
 
-Khi chọn model, cần ghi nhận:
+When selecting a model, record:
 
-- Provider và model ID, ví dụ một model embedding của OpenAI hoặc Ollama.
-- Revision hoặc model tag cụ thể nếu provider hỗ trợ versioning.
-- Số chiều thực tế của vector đầu ra.
-- Cách chuẩn hóa và tiền xử lý văn bản.
-- Ngôn ngữ và loại nội dung đã dùng để đánh giá model.
+- Provider and model ID, such as an OpenAI or Ollama embedding model.
+- Specific revision or model tag if the provider supports versioning.
+- Actual output vector dimensionality.
+- Text normalization and preprocessing rules.
+- Language and content types the model was evaluated on.
 
-Không suy ra số chiều chỉ từ tên model. Một số provider cho phép yêu cầu số chiều tùy chỉnh; cấu hình đó phải được áp dụng nhất quán khi ingest và query. Hai model có cùng số chiều cũng chưa chắc tạo vector trong cùng không gian biểu diễn.
+Do not infer dimensions solely from the model name. Some providers allow requesting custom dimensions; that configuration must be applied consistently at both ingestion and query time. Even two models with the same dimensionality do not necessarily produce vectors in the same representation space.
 
-Ví dụ, khi dùng OpenAI embedding starter, có thể khai báo model trong cấu hình provider:
+For example, when using the OpenAI embedding starter, you can declare the model in provider configuration:
 
 ```yaml
 spring:
@@ -81,15 +81,15 @@ spring:
           model: text-embedding-3-small
 ```
 
-Đây là ví dụ cấu hình provider; model ID và số chiều cần được xác minh theo lựa chọn thực tế. Nếu dùng Ollama hoặc provider khác, thêm starter tương ứng và cấu hình `EmbeddingModel` theo tài liệu của provider đó.
+This is an illustrative provider configuration; verify the model ID and dimensions according to your actual choice. If using Ollama or another provider, add the corresponding starter and configure `EmbeddingModel` according to that provider's documentation.
 
-## 4. Cách thứ nhất: cấu hình bằng Spring Boot starter
+## 4. First approach: configuring with a Spring Boot starter
 
-Starter giúp Spring Boot tự cấu hình `PgVectorStore` từ `DataSource`, `JdbcTemplate`, `EmbeddingModel` và các property. Đây thường là cách đơn giản nhất khi ứng dụng chỉ cần một vector store theo cấu hình chung.
+The starter enables Spring Boot to auto-configure `PgVectorStore` from `DataSource`, `JdbcTemplate`, `EmbeddingModel`, and properties. This is usually the simplest approach when the application needs a single vector store with standard settings.
 
-### 4.1. Khai báo dependency
+### 4.1. Declaring dependencies
 
-Với Maven, thêm PGvector starter và một embedding model starter. Ví dụ dùng OpenAI:
+With Maven, add the PGvector starter and an embedding model starter. Example using OpenAI:
 
 ```xml
 <dependencies>
@@ -111,11 +111,11 @@ Với Maven, thêm PGvector starter và một embedding model starter. Ví dụ 
 </dependencies>
 ```
 
-Quản lý phiên bản Spring AI bằng BOM tương ứng với release Spring Boot của dự án. Không tự gán các phiên bản khác nhau cho từng starter vì các module Spring AI cần được đồng bộ. Nếu dùng Ollama, thay embedding starter bằng starter Ollama phù hợp.
+Manage Spring AI versions with the BOM matching your project's Spring Boot release. Do not assign different versions individually to each starter because Spring AI modules must stay aligned. If using Ollama, replace the embedding starter with the appropriate Ollama starter.
 
-### 4.2. Cấu hình datasource và PgVectorStore
+### 4.2. Configuring datasource and PgVectorStore
 
-Khai báo kết nối PostgreSQL cùng các tùy chọn vector store trong `application.yml`:
+Declare PostgreSQL connectivity along with vector store options in `application.yml`:
 
 ```yaml
 spring:
@@ -136,26 +136,26 @@ spring:
         max-document-batch-size: 500
 ```
 
-Các giá trị trên là ví dụ cho môi trường phát triển với embedding model có đầu ra 1.536 chiều. `initialize-schema: true` yêu cầu Spring AI khởi tạo schema cần thiết nếu chưa có. Với release hiện tại, schema initialization là tùy chọn phải bật rõ ràng; mặc định là `false`. Các release cũ có thể có hành vi mặc định khác, vì vậy cần kiểm tra upgrade notes khi nâng cấp.
+These values are development examples for an embedding model outputting 1,536 dimensions. `initialize-schema: true` tells Spring AI to initialize the required schema if it does not exist. In current releases, schema initialization is opt-in; the default is `false`. Older releases may have different defaults, so check upgrade notes when upgrading.
 
-Một số property quan trọng:
+Important properties:
 
-| Property | Mục đích |
+| Property | Purpose |
 |---|---|
-| `initialize-schema` | Cho phép `PgVectorStore` tạo extension/schema/bảng cần thiết theo implementation |
-| `schema-name` | Schema PostgreSQL chứa bảng vector |
-| `table-name` | Tên bảng lưu document, metadata và embedding |
-| `dimensions` | Số chiều của embedding column |
-| `distance-type` | Metric dùng khi tìm kiếm, ví dụ `COSINE_DISTANCE` |
-| `index-type` | Kiểu index nearest-neighbor: `HNSW`, `IVFFlat` hoặc `NONE` |
-| `max-document-batch-size` | Số document tối đa xử lý trong một batch |
-| `remove-existing-vector-store-table` | Tùy chọn xóa bảng hiện tại khi khởi động; cần đặc biệt thận trọng |
+| `initialize-schema` | Allows `PgVectorStore` to create required extensions/schema/table according to implementation |
+| `schema-name` | PostgreSQL schema containing the vector table |
+| `table-name` | Name of the table storing documents, metadata, and embeddings |
+| `dimensions` | Dimensionality of the embedding column |
+| `distance-type` | Metric used during search, such as `COSINE_DISTANCE` |
+| `index-type` | Nearest-neighbor index type: `HNSW`, `IVFFlat`, or `NONE` |
+| `max-document-batch-size` | Maximum number of documents processed in a single batch |
+| `remove-existing-vector-store-table` | Option to drop the existing table on startup; use with extreme caution |
 
-Tên property và giá trị mặc định có thể thay đổi theo release. Đọc danh sách configuration properties của đúng phiên bản Spring AI thay vì sao chép cấu hình từ một ví dụ cũ.
+Property names and default values may change across releases. Consult the configuration properties list for your exact Spring AI version rather than copying configuration from an old example.
 
-### 4.3. Inject VectorStore và sử dụng
+### 4.3. Injecting and using VectorStore
 
-Khi auto-configuration thành công, có thể inject `VectorStore` vào service:
+Once auto-configuration succeeds, you can inject `VectorStore` into a service:
 
 ```java
 import java.util.List;
@@ -177,8 +177,8 @@ class KnowledgeService {
 
     void index() {
         Document document = new Document(
-                "Spring AI có thể lưu document embedding trong PostgreSQL bằng PGvector.",
-                Map.of("source", "spring-ai-guide", "language", "vi"));
+                "Spring AI can store document embeddings in PostgreSQL using PGvector.",
+                Map.of("source", "spring-ai-guide", "language", "en"));
 
         vectorStore.add(List.of(document));
     }
@@ -194,15 +194,15 @@ class KnowledgeService {
 }
 ```
 
-Khi gọi `add`, vector store tạo embedding cho nội dung document rồi lưu vào PGvector. Khi gọi `similaritySearch`, vector store tạo embedding cho query bằng cùng model đã được cấu hình và tìm các document gần nhất. Các thao tác này cần database và embedding provider hoạt động.
+When `add` is called, the vector store generates embeddings for the document content and persists them to PGvector. When `similaritySearch` is called, it generates an embedding for the query using the same configured model and retrieves the closest documents. These operations require both the database and the embedding provider to be available.
 
-## 5. Cách thứ hai: cấu hình tường minh bằng PgVectorStore builder
+## 5. Second approach: explicit configuration via PgVectorStore builder
 
-Builder phù hợp khi cần kiểm soát cách tạo `PgVectorStore` trong Java, chẳng hạn chọn schema/bảng riêng, đặt batch size, dùng nhiều vector store hoặc muốn cấu hình rõ ràng thay vì dựa hoàn toàn vào auto-configuration.
+The builder fits when you want programmatic control over creating `PgVectorStore` in Java—for example, choosing custom schemas/tables, setting batch sizes, managing multiple vector stores, or keeping configuration explicit rather than relying solely on auto-configuration.
 
-### 5.1. Dependency cho manual configuration
+### 5.1. Dependencies for manual configuration
 
-Khi không dùng PGvector starter, cần khai báo các thành phần phục vụ JDBC và implementation PGvector:
+When not using the PGvector starter, declare the dependencies for JDBC and the PGvector implementation:
 
 ```xml
 <dependencies>
@@ -224,11 +224,11 @@ Khi không dùng PGvector starter, cần khai báo các thành phần phục v�
 </dependencies>
 ```
 
-Ứng dụng vẫn cần một embedding model bean, được cung cấp bởi starter provider hoặc cấu hình thủ công. BOM phải quản lý đồng bộ Spring AI modules.
+The application still needs an embedding model bean, supplied either by a provider starter or manual configuration. The BOM must keep Spring AI modules aligned.
 
-### 5.2. Tạo bean bằng builder
+### 5.2. Creating a bean with the builder
 
-Ví dụ cấu hình một vector store:
+Example configuring a vector store:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -259,22 +259,22 @@ class PgVectorConfiguration {
 }
 ```
 
-Builder nhận `JdbcTemplate` và `EmbeddingModel`. Các tùy chọn thường dùng:
+The builder accepts `JdbcTemplate` and `EmbeddingModel`. Common options include:
 
-- `dimensions(...)`: khai báo số chiều của cột vector.
-- `distanceType(...)`: chọn phép đo khoảng cách.
-- `indexType(...)`: chọn index nearest-neighbor.
-- `initializeSchema(...)`: bật/tắt việc tự khởi tạo schema.
-- `schemaName(...)`, `vectorTableName(...)`: xác định schema và bảng.
-- `maxDocumentBatchSize(...)`: giới hạn batch khi thêm document.
+- `dimensions(...)`: declares the vector column dimensionality.
+- `distanceType(...)`: selects the distance metric.
+- `indexType(...)`: selects the nearest-neighbor index.
+- `initializeSchema(...)`: enables or disables automatic schema initialization.
+- `schemaName(...)`, `vectorTableName(...)`: specifies the schema and table.
+- `maxDocumentBatchSize(...)`: caps batch size when adding documents.
 
-Một số release còn cung cấp tùy chọn đổi tên các field/cột hoặc bật schema validation. Hãy xem Javadoc của builder đúng phiên bản trước khi sử dụng các method này. Các enum trong ví dụ là `PgVectorStore.PgDistanceType` và `PgVectorStore.PgIndexType` của các release hiện hành; package cũ có thể khác.
+Some releases also provide options to rename fields/columns or enable schema validation. Check the builder Javadoc for your exact release before using those methods. The enums in the example are `PgVectorStore.PgDistanceType` and `PgVectorStore.PgIndexType` from current releases; older packages may differ.
 
-### 5.3. Khi có nhiều vector store
+### 5.3. When using multiple vector stores
 
-Nếu ứng dụng có nhiều miền dữ liệu, có thể tạo các bean riêng với bảng và embedding model tương ứng:
+If an application has multiple data domains, you can define separate beans with their corresponding tables and embedding models:
 
-Đặt các phương thức `@Bean` sau trong một lớp được đánh dấu `@Configuration`:
+Place the following `@Bean` methods inside a class annotated with `@Configuration`:
 
 ```java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -316,28 +316,28 @@ VectorStore catalogVectorStore(
 }
 ```
 
-Ví dụ minh họa hai bảng có số chiều khác nhau; số chiều phải được thay bằng kết quả thực tế của từng model. Khi inject các bean vào service, dùng `@Qualifier` để bảo đảm đúng nghiệp vụ. Nếu mỗi store dùng datasource khác nhau, hãy đặt tên và inject đúng `JdbcTemplate` tương ứng.
+The example illustrates two tables with different dimensions; replace dimensions with the actual output of each model. When injecting these beans into services, use `@Qualifier` to ensure the right domain store is wired. If each store uses a different datasource, name and inject the corresponding `JdbcTemplate`.
 
-Không cấu hình starter auto-configured store và một manual store cùng tên/kiểu mà không có chủ đích. Việc khai báo đồng thời có thể tạo nhiều bean `VectorStore` và khiến injection trở nên mơ hồ. Chọn một cách quản lý bean rõ ràng cho từng store.
+Do not unintentionally combine a starter auto-configured store and a manual store of the same name/type. Declaring both can create multiple `VectorStore` beans and make injection ambiguous. Choose one clear bean management strategy per store.
 
-## 6. So sánh starter và builder
+## 6. Comparing starter and builder
 
-| Tiêu chí | Starter / auto-configuration | Manual builder |
+| Criterion | Starter / auto-configuration | Manual builder |
 |---|---|---|
-| Khai báo | Dependency và `application.yml` | Java `@Configuration` và `@Bean` |
-| Số lượng store | Thuận tiện với một store tiêu chuẩn | Linh hoạt khi có nhiều store |
-| Tùy chỉnh | Các property mà auto-configuration công bố | Các tùy chọn builder được release hỗ trợ |
-| Tích hợp Spring Boot | Tận dụng auto-config và `DataSource` | Vẫn tận dụng DI nhưng tự tạo store |
-| Kiểm soát bean | Theo điều kiện auto-configuration | Chủ động tên bean và cách wiring |
-| Phù hợp | Ứng dụng đơn giản, cấu hình theo môi trường | Nhiều schema/bảng, nhiều model hoặc cấu hình đặc thù |
+| Declaration | Dependencies and `application.yml` | Java `@Configuration` and `@Bean` |
+| Number of stores | Convenient for one standard store | Flexible when managing multiple stores |
+| Customization | Properties exposed by auto-configuration | Builder options supported by the release |
+| Spring Boot integration | Uses auto-config and `DataSource` | Still uses DI while constructing the store explicitly |
+| Bean control | Governed by auto-configuration conditions | Explicit bean names and wiring |
+| Best suited for | Simple apps configured per environment | Multiple schemas/tables, multiple models, or custom setups |
 
-Có thể bắt đầu với starter để giảm cấu hình. Khi cần nhiều store hoặc yêu cầu cấu hình riêng, builder cho phép thể hiện mối quan hệ giữa `EmbeddingModel`, `JdbcTemplate` và từng bảng rõ ràng hơn.
+You can start with the starter to minimize configuration. When you need multiple stores or specialized settings, the builder expresses the relationship between `EmbeddingModel`, `JdbcTemplate`, and each table more explicitly.
 
-## 7. Schema initialization và quản lý migration
+## 7. Schema initialization and migration management
 
-`PgVectorStore` có thể tạo extension và bảng cần thiết khi bật schema initialization. Đây là lựa chọn tiện cho local development, demo hoặc integration test. Trong production, schema thường nên được quản lý qua Flyway, Liquibase hoặc quy trình DBA để thay đổi có thể review, version hóa và triển khai có kiểm soát.
+`PgVectorStore` can create required extensions and tables when schema initialization is enabled. This is convenient for local development, demos, or integration tests. In production, schemas should typically be managed via Flyway, Liquibase, or DBA workflows so changes are reviewed, versioned, and rolled out in a controlled manner.
 
-Ví dụ schema đơn giản cho một bảng vector:
+Simple illustrative schema for a vector table:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -356,63 +356,63 @@ CREATE INDEX IF NOT EXISTS knowledge_vectors_embedding_hnsw_idx
     USING hnsw (embedding vector_cosine_ops);
 ```
 
-Đây là schema minh họa. Tên cột, kiểu metadata, ID generation và các index phải khớp với schema mà phiên bản `PgVectorStore` đang dùng mong đợi. Nếu tự quản lý migration, hãy đối chiếu DDL của đúng release thay vì giả định mọi phiên bản có cùng schema.
+This is an illustrative schema. Column names, metadata type, ID generation, and indexes must match what your `PgVectorStore` version expects. When managing migrations yourself, check the DDL for your exact release rather than assuming every version shares the same schema.
 
-Khi dùng migration, cấu hình `initialize-schema: false` hoặc `.initializeSchema(false)` để ứng dụng không tự thay đổi schema khi khởi động. Không bật tùy chọn xóa bảng hiện có trong môi trường chứa dữ liệu cần giữ. `remove-existing-vector-store-table` chỉ nên được dùng trong tình huống test có thể tái tạo dữ liệu và đã hiểu rõ hậu quả.
+When using migrations, set `initialize-schema: false` or `.initializeSchema(false)` so the application does not attempt schema changes on startup. Never enable the option to drop existing tables in environments with data that must be retained. `remove-existing-vector-store-table` should only be used in test scenarios where data can be regenerated and the impact is clearly understood.
 
-### Thay đổi số chiều
+### Changing dimensions
 
-Số chiều của cột vector được cố định khi tạo bảng, ví dụ `vector(1536)`. Nếu chuyển sang model có số chiều khác, chỉ sửa property trong `application.yml` không đủ để thay đổi cột hiện hữu. Cần tạo schema/bảng hoặc index generation mới, tạo lại embedding cho toàn bộ tài liệu, kiểm thử retrieval và chuyển ứng dụng sang bảng mới sau khi xác nhận.
+The vector column's dimensionality is fixed when the table is created, e.g., `vector(1536)`. If switching to a model with a different dimensionality, changing a property in `application.yml` is not enough to alter the existing column. You must create a new schema/table or index generation, re-embed all documents, test retrieval, and switch the application to the new table after validation.
 
-Không trộn vector từ hai model khác embedding space trong cùng index chỉ vì chúng có cùng số chiều. Nên lưu model ID/revision và phiên bản pipeline trong metadata hoặc thông tin quản trị để truy vết nguồn gốc vector.
+Do not mix vectors from two models with different embedding spaces in the same index merely because they share the same dimensionality. Store the model ID/revision and pipeline version in metadata or governance records to trace vector provenance.
 
-## 8. Chọn distance type phù hợp
+## 8. Choosing the right distance type
 
-Distance type xác định cách đo khoảng cách giữa query vector và document vector. Spring AI PGvector thường cung cấp các lựa chọn:
+The distance type defines how distance between the query vector and document vectors is measured. Spring AI PGvector typically offers these options:
 
-| Distance type | Ý nghĩa | Khi cân nhắc |
+| Distance type | Meaning | When to consider |
 |---|---|---|
-| `COSINE_DISTANCE` | Khoảng cách cosine, dựa trên góc giữa hai vector | Lựa chọn phổ biến cho embedding văn bản |
-| `EUCLIDEAN_DISTANCE` | Khoảng cách L2 giữa hai điểm vector | Khi model hoặc quy trình đánh giá được thiết kế cho L2 |
-| `NEGATIVE_INNER_PRODUCT` | Khoảng cách dựa trên âm của inner product | Khi dùng inner product và vector có quy tắc chuẩn hóa phù hợp |
+| `COSINE_DISTANCE` | Cosine distance, based on the angle between two vectors | Common choice for text embeddings |
+| `EUCLIDEAN_DISTANCE` | L2 distance between two vector points | When the model or evaluation pipeline is designed for L2 |
+| `NEGATIVE_INNER_PRODUCT` | Distance based on the negative inner product | When using inner product and vectors follow appropriate normalization rules |
 
-Không nên chọn metric chỉ vì một metric nghe có vẻ phổ biến. Hãy dùng metric phù hợp với model, cách chuẩn hóa vector và cách đánh giá retrieval. Khi đổi metric, cần bảo đảm index operator class tương ứng và đo lại chất lượng truy xuất.
+Do not choose a metric just because it sounds popular. Use the metric suited to the model, vector normalization, and retrieval evaluation. When changing metrics, ensure the matching index operator class is used and re-measure retrieval quality.
 
-Với PGvector, các toán tử và operator class thường tương ứng như sau:
+With PGvector, operators and operator classes typically correspond as follows:
 
-| Phép đo | Toán tử PostgreSQL | Operator class |
+| Metric | PostgreSQL operator | Operator class |
 |---|---|---|
 | L2 / Euclidean | `<->` | `vector_l2_ops` |
 | Cosine distance | `<=>` | `vector_cosine_ops` |
 | Negative inner product | `<#>` | `vector_ip_ops` |
 
-Nếu tạo index thủ công, operator class phải khớp với phép đo mà truy vấn sử dụng. Index không khớp metric có thể không được planner sử dụng như mong muốn.
+When creating indexes manually, the operator class must match the metric used by queries. An index mismatched with the metric may not be used by the planner as intended.
 
-## 9. Chọn index type: NONE, HNSW hay IVFFlat
+## 9. Choosing an index type: NONE, HNSW, or IVFFlat
 
-PGvector hỗ trợ exact nearest-neighbor search khi không dùng approximate index, cùng các index xấp xỉ HNSW và IVFFlat.
+PGvector supports exact nearest-neighbor search when no approximate index is used, alongside HNSW and IVFFlat approximate indexes.
 
-| Index type | Cách hoạt động | Ưu điểm | Đánh đổi |
+| Index type | How it works | Pros | Tradeoffs |
 |---|---|---|---|
-| `NONE` | Quét và tính khoảng cách trên các vector phù hợp | Kết quả exact, recall đầy đủ | Có thể chậm khi số vector lớn |
-| `HNSW` | Tổ chức vector thành đồ thị nhiều tầng để tìm láng giềng | Thường có tradeoff speed/recall tốt, không cần bước train index | Tốn RAM, thời gian build và chi phí cập nhật cao hơn |
-| `IVFFlat` | Chia vector thành các cụm và chỉ tìm trong một số cụm gần query | Build nhanh hơn và dùng ít bộ nhớ hơn HNSW | Cần dữ liệu để huấn luyện cụm; recall phụ thuộc lists/probes |
+| `NONE` | Scans and computes distances across matching vectors | Exact results, full recall | Can be slow when vector count is large |
+| `HNSW` | Organizes vectors into a multi-layer graph for neighbor lookup | Generally good speed/recall tradeoff, no index training step | Higher RAM usage, build time, and update cost |
+| `IVFFlat` | Partitions vectors into clusters and searches only nearby clusters | Builds faster and uses less memory than HNSW | Needs data to train clusters; recall depends on lists/probes |
 
-### Khi bắt đầu với NONE
+### Starting with NONE
 
-Với dữ liệu nhỏ hoặc khi cần kết quả exact làm baseline, có thể bắt đầu không tạo approximate index. Quét chính xác giúp đánh giá chất lượng retrieval mà không bị ảnh hưởng bởi việc bỏ sót do index xấp xỉ. Chỉ thêm index khi đo được độ trễ thực tế cần cải thiện.
+For small datasets or when exact results are needed as a baseline, you can start without creating an approximate index. Exact scans evaluate retrieval quality without approximate-index misses. Add an index only when measured latency needs improvement.
 
-### Khi chọn HNSW
+### Choosing HNSW
 
-HNSW phù hợp khi cần truy vấn nhanh và recall tốt, đặc biệt khi dữ liệu thường xuyên được truy vấn và ngân sách bộ nhớ cho phép. HNSW không cần bước huấn luyện theo cụm, nên có thể tạo index khi bảng chưa có dữ liệu.
+HNSW fits when fast queries and strong recall are needed, especially when data is queried frequently and memory budget allows. HNSW does not require a cluster-training step, so the index can be created even when the table is empty.
 
-Các tham số HNSW quan trọng ở phía PostgreSQL gồm:
+Key HNSW parameters on the PostgreSQL side include:
 
-- `m`: số kết nối tối đa của mỗi node ở một tầng; tăng `m` có thể cải thiện khả năng tìm kiếm nhưng làm index lớn hơn.
-- `ef_construction`: số ứng viên được xét trong lúc xây graph; tăng giá trị có thể cải thiện recall nhưng làm index build chậm hơn.
-- `hnsw.ef_search`: số ứng viên động được xét khi truy vấn; tăng giá trị thường cải thiện recall nhưng tăng latency.
+- `m`: maximum connections per node per layer; increasing `m` can improve searchability at the cost of a larger index.
+- `ef_construction`: number of candidates evaluated during graph construction; higher values can improve recall but slow index builds.
+- `hnsw.ef_search`: dynamic candidate list size at query time; higher values typically improve recall at the cost of higher latency.
 
-Ví dụ tạo HNSW index cho cosine distance:
+Example creating an HNSW index for cosine distance:
 
 ```sql
 CREATE INDEX knowledge_vectors_embedding_hnsw_idx
@@ -421,15 +421,15 @@ CREATE INDEX knowledge_vectors_embedding_hnsw_idx
     WITH (m = 16, ef_construction = 64);
 ```
 
-Các giá trị trong ví dụ là mức mặc định phổ biến của pgvector, không phải cấu hình tối ưu cho mọi workload.
+The values in the example are common pgvector defaults, not optimal settings for every workload.
 
-### Khi chọn IVFFlat
+### Choosing IVFFlat
 
-IVFFlat phù hợp khi muốn giảm chi phí bộ nhớ hoặc thời gian build index và có thể chấp nhận tradeoff recall. Index này phân chia vector thành các list; truy vấn chỉ tìm trong một số list gần query.
+IVFFlat fits when you want lower memory overhead or faster index builds and can accept a recall tradeoff. It partitions vectors into lists; queries search only a subset of lists close to the query vector.
 
-Khác HNSW, IVFFlat cần dữ liệu đại diện để xây dựng các cụm. Nên nạp một lượng dữ liệu đủ lớn trước khi tạo index. Chất lượng truy xuất phụ thuộc số `lists` khi tạo index và số `probes` khi truy vấn.
+Unlike HNSW, IVFFlat needs representative data to construct clusters. Load a sufficient volume of data before creating the index. Retrieval quality depends on `lists` at index creation and `probes` at query time.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE INDEX knowledge_vectors_embedding_ivfflat_idx
@@ -438,13 +438,13 @@ CREATE INDEX knowledge_vectors_embedding_ivfflat_idx
     WITH (lists = 100);
 ```
 
-Giá trị `lists` cần dựa trên số lượng và phân bố vector. Sau khi tạo index, có thể điều chỉnh `ivfflat.probes` để thay đổi tradeoff giữa tốc độ và recall.
+The `lists` value should reflect vector count and distribution. After creating the index, adjust `ivfflat.probes` to tune the speed-recall tradeoff.
 
-## 10. Tối ưu truy vấn và kiểm tra index có được sử dụng
+## 10. Optimizing queries and verifying index usage
 
-Không nên mặc định rằng tạo index đồng nghĩa mọi truy vấn sẽ dùng index. PostgreSQL planner quyết định kế hoạch dựa trên thống kê, kích thước bảng, điều kiện lọc, toán tử và cấu hình. Dùng `EXPLAIN (ANALYZE, BUFFERS)` với truy vấn tương tự workload thật để kiểm tra kế hoạch.
+Do not assume that creating an index guarantees every query will use it. The PostgreSQL planner chooses plans based on statistics, table size, filter predicates, operators, and configuration. Run `EXPLAIN (ANALYZE, BUFFERS)` on queries resembling real workloads to inspect the plan.
 
-Ví dụ truy vấn cosine distance trực tiếp:
+Example direct cosine distance query:
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -454,9 +454,9 @@ ORDER BY embedding <=> '[0.01, 0.02, 0.03]'::vector
 LIMIT 5;
 ```
 
-Vector minh họa trên có ba chiều; truy vấn thật phải dùng đúng số chiều của index. Khi có index, toán tử trong `ORDER BY` phải tương thích với operator class. Việc bọc khoảng cách trong biểu thức khác hoặc sắp xếp theo score đã biến đổi có thể khiến planner không sử dụng index.
+The illustrative vector above has three dimensions; real queries must use the index's exact dimensionality. When an index exists, the operator in `ORDER BY` must be compatible with the operator class. Wrapping the distance in another expression or sorting by a transformed score can prevent the planner from using the index.
 
-Với HNSW, có thể tăng `hnsw.ef_search` để cải thiện recall. Với IVFFlat, có thể tăng `ivfflat.probes`. Các tham số này có thể được đặt theo session hoặc transaction; dùng `SET LOCAL` trong transaction giúp giới hạn ảnh hưởng cho một lần truy vấn:
+With HNSW, you can increase `hnsw.ef_search` to improve recall. With IVFFlat, you can increase `ivfflat.probes`. These settings can be scoped to a session or transaction; using `SET LOCAL` inside a transaction limits the effect to that single query:
 
 ```sql
 BEGIN;
@@ -470,15 +470,15 @@ LIMIT 5;
 COMMIT;
 ```
 
-Giá trị lớn hơn có thể tăng độ bao phủ nhưng cũng tăng thời gian tìm kiếm. Hãy đo latency và recall trên tập truy vấn đánh giá trước khi áp dụng rộng rãi.
+Higher values can increase coverage but also increase search latency. Measure both latency and recall on an evaluation query set before rolling out broadly.
 
-## 11. Metadata filtering và approximate index
+## 11. Metadata filtering and approximate indexes
 
-`PgVectorStore` có thể lưu metadata cùng document và chuyển filter expression sang điều kiện truy vấn PostgreSQL theo khả năng của release. Ví dụ, ứng dụng chỉ muốn tìm tài liệu của một tenant hoặc một loại nội dung.
+`PgVectorStore` can store metadata alongside documents and translate filter expressions into PostgreSQL query predicates according to release capabilities. For example, an application may want to search only documents belonging to a specific tenant or content type.
 
 ```java
 SearchRequest request = SearchRequest.builder()
-        .query("Cách xử lý lỗi kết nối database")
+        .query("How to handle database connection errors")
         .topK(5)
         .filterExpression("tenantId == 'tenant-a' && status == 'PUBLISHED'")
         .build();
@@ -486,48 +486,48 @@ SearchRequest request = SearchRequest.builder()
 List<Document> results = vectorStore.similaritySearch(request);
 ```
 
-Với approximate index, một điểm quan trọng là filter có thể được áp dụng sau khi index đã chọn các ứng viên gần nhất. Nếu filter chỉ giữ lại một tỷ lệ nhỏ bản ghi, số kết quả cuối cùng có thể ít hơn `topK`, dù trong toàn bảng vẫn có nhiều document phù hợp. Điều này thường thấy ở truy vấn có điều kiện tenant, category hoặc status.
+With approximate indexes, an important detail is that filters may be applied after the index has already selected the nearest candidates. If a filter retains only a small fraction of records, the final result count may be smaller than `topK`, even when many matching documents exist in the table. This commonly happens in queries filtering by tenant, category, or status.
 
-Các hướng xử lý cần đánh giá:
+Mitigations to evaluate:
 
-- Tạo index PostgreSQL cho các metadata field thường dùng để lọc, nếu kiểu dữ liệu và câu SQL sinh ra phù hợp.
-- Tăng `hnsw.ef_search` hoặc `ivfflat.probes` để xét nhiều ứng viên hơn.
-- Với pgvector có hỗ trợ, cân nhắc iterative index scans để tiếp tục quét khi filter làm số kết quả chưa đủ.
-- Dùng partial index cho một nhóm giá trị cố định có workload riêng.
-- Partition bảng theo tenant hoặc phạm vi dữ liệu khi quy mô và yêu cầu cách ly phù hợp.
-- Đo recall và latency với filter thực tế, không chỉ đo truy vấn không có filter.
+- Create PostgreSQL indexes on frequently filtered metadata fields when the data type and generated SQL allow it.
+- Increase `hnsw.ef_search` or `ivfflat.probes` to inspect more candidates.
+- On supported pgvector versions, consider iterative index scans to continue scanning when filtering yields too few results.
+- Use partial indexes for fixed value subsets with dedicated workloads.
+- Partition tables by tenant or data scope when scale and isolation requirements fit.
+- Measure recall and latency with realistic filters, not only unfiltered queries.
 
-Không nên bỏ filter tenant hoặc quyền truy cập để tăng số kết quả. Tối ưu index phải giữ nguyên điều kiện bảo mật và phạm vi nghiệp vụ.
+Do not remove tenant or access-control filters to boost result counts. Index optimization must preserve security and business-scope constraints.
 
-## 12. Batch insert và vận hành ingest
+## 12. Batch inserts and ingestion operations
 
-`max-document-batch-size` hoặc `.maxDocumentBatchSize(...)` giới hạn số document mà vector store xử lý trong một batch theo cấu hình. Giá trị lớn có thể tăng throughput nhưng cũng làm tăng bộ nhớ, kích thước request embedding và thời gian một batch hoàn tất. Giá trị nhỏ hơn giúp giới hạn tài nguyên và phạm vi retry nhưng có thể tăng overhead.
+`max-document-batch-size` or `.maxDocumentBatchSize(...)` limits the number of documents processed by the vector store in one configured batch. Larger values can improve throughput but also increase memory usage, embedding request size, and per-batch duration. Smaller values bound resource usage and retry scope but can add overhead.
 
-Khi chọn batch size, cần cân nhắc:
+When choosing a batch size, consider:
 
-- Giới hạn input/batch của embedding provider.
-- Độ dài trung bình của chunk và tổng token trong batch.
-- RAM của ứng dụng và database.
-- Thời gian timeout của provider và JDBC.
-- Khả năng retry, checkpoint và idempotency của ingestion pipeline.
+- Embedding provider input/batch limits.
+- Average chunk length and total tokens per batch.
+- Application and database RAM.
+- Provider and JDBC timeouts.
+- Ingestion pipeline retry, checkpointing, and idempotency capabilities.
 
-Nên theo dõi số document được gửi, số vector ghi thành công, thời gian embedding, thời gian database insert và tỷ lệ lỗi. Khi ingest khối lượng lớn, chia nguồn thành batch có checkpoint để có thể tiếp tục sau lỗi mà không phải đọc và tạo embedding lại toàn bộ dữ liệu.
+Monitor submitted document counts, successfully written vectors, embedding latency, database insert latency, and error rates. For large-scale ingestion, split sources into checkpointed batches so processing can resume after failures without re-reading and re-embedding everything.
 
-## 13. Nhiều model hoặc nhiều bảng vector
+## 13. Multiple models or multiple vector tables
 
-Một ứng dụng có thể lưu các miền dữ liệu khác nhau trong nhiều bảng PGvector. Mỗi bảng cần cấu hình dimension, metric và embedding model tương ứng. Khi dùng manual builder, có thể tạo nhiều bean `VectorStore` và inject theo qualifier.
+An application can store different data domains across multiple PGvector tables. Each table needs its corresponding dimensions, metric, and embedding model configuration. With the manual builder, you can declare multiple `VectorStore` beans and inject them with qualifiers.
 
-Ví dụ, bảng hỗ trợ có thể dùng model 768 chiều, còn bảng catalog dùng model 1.536 chiều. Hai store cần bảng riêng vì schema vector có số chiều khác nhau. Nếu cùng số chiều nhưng model khác embedding space, vẫn nên tách index hoặc quản lý model-space riêng.
+For instance, a support table might use a 768-dimensional model, while a catalog table uses a 1,536-dimensional model. The two stores require separate tables because their vector schemas have different dimensions. Even with identical dimensions, models from different embedding spaces should still use separate indexes or dedicated model-space management.
 
-Lưu ý thêm về giới hạn index: với kiểu `vector` tiêu chuẩn, pgvector hiện giới hạn số chiều có thể lập chỉ mục HNSW/IVFFlat ở mức 2.000. Nếu model tạo vector nhiều chiều hơn, cần kiểm tra khả năng của phiên bản pgvector và Spring AI đang dùng, cân nhắc giảm số chiều theo khả năng model hoặc chọn kiểu lưu trữ khác được cả backend lẫn adapter hỗ trợ. Việc cột có thể lưu một vector không đồng nghĩa mọi loại index đều có thể lập chỉ mục vector đó.
+Also note index limits: for the standard `vector` type, pgvector currently caps HNSW/IVFFlat indexing at 2,000 dimensions. If a model outputs higher dimensions, check the capabilities of your pgvector and Spring AI versions, consider reducing dimensions if the model supports it, or choose another storage type supported by both the backend and the adapter. A column being able to store a vector does not mean every index type can index it.
 
-Ghi lại model ID/revision và phiên bản tiền xử lý giúp xác định vector nào được tạo từ cấu hình nào. Khi đổi model, tạo lại embedding và chuyển sang bảng/index mới sau khi đánh giá; không trộn vector cũ và mới chỉ vì cột có cùng dimension.
+Recording the model ID/revision and preprocessing version helps identify which configuration produced each vector. When changing models, re-embed and cut over to a new table/index after evaluation; never mix old and new vectors just because the column has the same dimensionality.
 
-## 14. Kiểm tra cấu hình sau khi khởi động
+## 14. Post-startup configuration verification
 
-Sau khi cấu hình starter hoặc builder, cần kiểm tra kết nối và luồng dữ liệu thực tế.
+After configuring the starter or builder, verify connectivity and the actual data flow.
 
-### Kiểm tra bảng và index
+### Checking tables and indexes
 
 ```sql
 SELECT table_schema, table_name
@@ -539,9 +539,9 @@ FROM pg_indexes
 WHERE tablename = 'knowledge_vectors';
 ```
 
-Xác nhận bảng ở đúng schema, cột embedding có số chiều đúng và index sử dụng đúng operator class.
+Confirm the table resides in the right schema, the embedding column has the right dimensions, and the index uses the expected operator class.
 
-### Kiểm tra dimension
+### Checking dimensions
 
 ```sql
 SELECT vector_dims(embedding) AS dimensions, count(*)
@@ -549,58 +549,58 @@ FROM knowledge_vectors
 GROUP BY vector_dims(embedding);
 ```
 
-Truy vấn này giúp phát hiện dữ liệu có số chiều khác nhau nếu schema cho phép lưu vector không cố định chiều. Với cột `vector(n)`, database thường đã ràng buộc số chiều ở schema.
+This query detects vectors of differing dimensions if the schema permits variable-length vectors. With a `vector(n)` column, the database normally enforces dimensionality at the schema level.
 
-### Kiểm tra ingest và search từ Spring AI
+### Verifying ingestion and search from Spring AI
 
 ```java
 Document sample = new Document(
-        "PGvector lưu embedding và hỗ trợ tìm kiếm vector trong PostgreSQL.");
+        "PGvector stores embeddings and supports vector search in PostgreSQL.");
 
 vectorStore.add(List.of(sample));
 
 List<Document> results = vectorStore.similaritySearch(
         SearchRequest.builder()
-                .query("Cơ sở dữ liệu nào hỗ trợ lưu vector bằng extension?")
+                .query("Which database supports storing vectors via an extension?")
                 .topK(3)
                 .build());
 ```
 
-Kiểm tra document đã được lưu và có thể truy xuất bằng câu hỏi gần nghĩa. Trong test tự động, dùng database/schema riêng và dọn dữ liệu sau test để tránh kết quả từ lần chạy trước ảnh hưởng.
+Verify that the document is persisted and retrievable via a semantically related query. In automated tests, use an isolated database/schema and clean up data afterward so prior runs do not affect subsequent assertions.
 
-## 15. Những lỗi cấu hình thường gặp
+## 15. Common configuration mistakes
 
-- **Thiếu extension `vector`:** PostgreSQL không nhận kiểu vector hoặc toán tử PGvector.
-- **Thiếu quyền tạo extension/schema:** `initialize-schema: true` thất bại khi tài khoản không có quyền phù hợp.
-- **Không bật schema initialization:** ứng dụng dùng bảng chưa được tạo; cần chạy migration hoặc bật initialization trong môi trường phù hợp.
-- **Sai số chiều:** model trả vector khác với `dimensions` hoặc cột `vector(n)`.
-- **Sai distance type và operator class:** index không phục vụ đúng truy vấn hoặc planner không sử dụng index.
-- **IVFFlat được tạo khi chưa có dữ liệu:** các cụm không đại diện cho phân bố vector thực tế.
-- **HNSW thiếu tài nguyên:** build index hoặc truy vấn tốn RAM và thời gian hơn dự kiến.
-- **Filter làm thiếu kết quả:** approximate scan lấy ít ứng viên trước khi metadata filter được áp dụng.
-- **Trộn embedding model:** vector tài liệu và query thuộc không gian khác nhau, khiến thứ hạng không có ý nghĩa.
-- **Vô tình xóa bảng:** bật `remove-existing-vector-store-table` trong môi trường có dữ liệu cần giữ.
-- **Dùng đồng thời starter và builder không rõ ràng:** tạo nhiều bean `VectorStore` hoặc injection mơ hồ.
-- **Không đo query plan:** index tồn tại nhưng PostgreSQL vẫn chọn sequential scan do thống kê hoặc truy vấn không khớp operator class.
+- **Missing `vector` extension:** PostgreSQL does not recognize the vector type or PGvector operators.
+- **Missing permissions to create extensions/schemas:** `initialize-schema: true` fails when the account lacks sufficient privileges.
+- **Schema initialization not enabled:** The application targets an uncreated table; run migrations or enable initialization in an appropriate environment.
+- **Dimension mismatch:** The model outputs vectors whose length differs from `dimensions` or the `vector(n)` column.
+- **Mismatched distance type and operator class:** The index does not serve the query properly or the planner skips the index.
+- **IVFFlat created before data exists:** Clusters fail to represent the actual vector distribution.
+- **Insufficient resources for HNSW:** Index builds or queries consume more RAM and time than anticipated.
+- **Filters reducing result count:** Approximate scans retrieve too few candidates before metadata filters are applied.
+- **Mixing embedding models:** Document vectors and query vectors live in different spaces, making rankings meaningless.
+- **Accidental table deletion:** Enabling `remove-existing-vector-store-table` in an environment holding data that must be retained.
+- **Combining starter and builder ambiguously:** Produces multiple `VectorStore` beans or ambiguous injection.
+- **Skipping query plan inspection:** An index exists, yet PostgreSQL still chooses a sequential scan due to statistics or an operator-class mismatch.
 
-## 16. Checklist triển khai
+## 16. Implementation checklist
 
-1. Chọn PostgreSQL và phiên bản PGvector phù hợp với môi trường.
-2. Cài extension cần thiết và xác nhận quyền database.
-3. Chọn embedding model, ghi nhận model ID và dimension.
-4. Thêm PGvector starter nếu dùng auto-configuration, hoặc module `spring-ai-pgvector-store` nếu dùng builder.
-5. Cấu hình datasource và `EmbeddingModel`.
-6. Chọn schema initialization hoặc quản lý schema bằng migration.
-7. Chọn dimension, distance type, index type và batch size.
-8. Tạo bean `VectorStore` và xác nhận wiring đúng model.
-9. Ingest dữ liệu mẫu, kiểm tra bảng, dimension, index và metadata.
-10. Đánh giá retrieval với query thực tế, filter thực tế và `EXPLAIN ANALYZE`.
-11. Theo dõi latency, recall, dung lượng index, batch throughput và lỗi vận hành.
-12. Khi đổi model hoặc dimension, tạo lại index có kiểm soát và chuyển đổi sau khi kiểm thử.
+1. Choose PostgreSQL and PGvector versions suited to your environment.
+2. Install required extensions and verify database privileges.
+3. Select the embedding model, recording model ID and dimensions.
+4. Add the PGvector starter for auto-configuration, or `spring-ai-pgvector-store` for the builder.
+5. Configure the datasource and `EmbeddingModel`.
+6. Choose schema initialization or manage schemas via migrations.
+7. Select dimensions, distance type, index type, and batch size.
+8. Create the `VectorStore` bean and confirm wiring with the right model.
+9. Ingest sample data and verify the table, dimensions, index, and metadata.
+10. Evaluate retrieval with realistic queries, realistic filters, and `EXPLAIN ANALYZE`.
+11. Monitor latency, recall, index size, batch throughput, and operational errors.
+12. When changing models or dimensions, rebuild indexes in a controlled manner and cut over after testing.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – PGvector Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [Spring AI 2.0 – PGvector Vector Store](https://docs.spring.io/spring-ai/reference/2.0/api/vectordbs/pgvector.html)
 - [Spring AI – Vector Databases](https://docs.spring.io/spring-ai/reference/api/vectordbs.html)
-- [pgvector – Indexing, operators và query options](https://github.com/pgvector/pgvector#indexing)
+- [pgvector – Indexing, operators, and query options](https://github.com/pgvector/pgvector#indexing)

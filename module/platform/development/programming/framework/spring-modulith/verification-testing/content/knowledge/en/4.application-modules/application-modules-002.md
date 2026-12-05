@@ -1,40 +1,40 @@
-# Khám phá module bằng `ApplicationModules.of`
+# Discovering Modules with `ApplicationModules.of`
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Dùng `ApplicationModules.of(...)` để tạo mô hình các application module trong một ứng dụng Spring Modulith.
-2. Liệt kê module đã phát hiện, đọc định danh, tên hiển thị, package nền và phụ thuộc trực tiếp.
-3. Tra cứu module theo **tên**, **kiểu Java** hoặc **package** để xác định chính xác thành phần đang thuộc ranh giới nào.
-4. Phân biệt việc **khám phá cấu trúc** với việc **xác minh ranh giới kiến trúc** bằng `verify()`.
-5. Viết kiểm thử JUnit để phát hiện sớm sai lệch trong cấu trúc module và tích hợp vào quality gate của CI.
+1. Use `ApplicationModules.of(...)` to create a model of application modules in a Spring Modulith application.
+2. List detected modules, read their identifiers, display names, base packages, and direct dependencies.
+3. Look up a module by **name**, **Java type**, or **package** to determine exactly which boundary a component belongs to.
+4. Distinguish between **structural discovery** and **architectural boundary verification** using `verify()`.
+5. Write JUnit tests to catch discrepancies in module structure early and integrate them into the CI quality gate.
 
-Bài này thuộc phần **ApplicationModules** của lộ trình **SPRING_MODULITH_VERIFICATION_TESTING**. Trong một hệ thống có nhiều phần nghiệp vụ, việc mô hình hóa và quan sát các module là tiền đề để kiểm tra quy tắc phụ thuộc, sau đó mới đi sâu vào `@ApplicationModuleTest`, sự kiện và kiểm thử tích hợp.
+This lesson belongs to the **ApplicationModules** section of the **SPRING_MODULITH_VERIFICATION_TESTING** track. In a system with multiple business areas, modeling and inspecting modules is the prerequisite for checking dependency rules before moving deeper into `@ApplicationModuleTest`, events, and integration testing.
 
-## 1. Khám phá module nghĩa là gì?
+## 1. What Does Module Discovery Mean?
 
-Spring Modulith sử dụng cách tổ chức package và metadata cấu hình để xác định các **application module** của ứng dụng. Lớp `org.springframework.modulith.core.ApplicationModules` cung cấp giao diện lập trình để khám phá cấu trúc đó.
+Spring Modulith uses package organization and configuration metadata to identify an application's **application modules**. The `org.springframework.modulith.core.ApplicationModules` class provides a programmatic interface for exploring that structure.
 
 ```java
 ApplicationModules modules = ApplicationModules.of(CampusApplication.class);
 ```
 
-Lệnh trên yêu cầu Spring Modulith phân tích các kiểu Java trong phạm vi ứng dụng và dựng một mô hình gồm các module và quan hệ giữa chúng. Nó **không khởi động ứng dụng Spring Boot**, không mở kết nối database và không gửi sự kiện.
+This call instructs Spring Modulith to analyze the Java types within the application's scope and build a model of modules and the relationships between them. It **does not start the Spring Boot application**, open a database connection, or publish events.
 
-Ba câu hỏi cần trả lời khi khám phá:
+Three questions to answer during discovery:
 
-| Câu hỏi | Thao tác tương ứng |
+| Question | Corresponding Operation |
 | --- | --- |
-| Ứng dụng có những module nào? | Duyệt `ApplicationModules` bằng `forEach` hoặc `stream()` |
-| Một lớp hoặc package thuộc module nào? | `getModuleByType(...)` và `getModuleForPackage(...)` |
-| Module phụ thuộc vào những module nào? | Lấy một `ApplicationModule`, rồi đọc `getDirectDependencies(modules)` |
+| Which modules does the application have? | Iterate over `ApplicationModules` using `forEach` or `stream()` |
+| Which module does a class or package belong to? | `getModuleByType(...)` and `getModuleForPackage(...)` |
+| Which modules does a module depend on? | Obtain an `ApplicationModule`, then read `getDirectDependencies(modules)` |
 
-Kết quả khám phá phản ánh **cấu trúc mã nguồn đã biên dịch trong classpath**. Nó không bảo đảm mọi quy tắc kiến trúc đều đúng: muốn phát hiện vi phạm, cần bước `verify()` riêng.
+The discovery result reflects **the compiled source structure on the classpath**. It does not guarantee that all architectural rules are satisfied: detecting violations requires a separate `verify()` step.
 
-## 2. Ví dụ xuyên suốt: nền tảng quản lý khóa học
+## 2. Running Example: Course Management Platform
 
-Giả sử dự án có package gốc `com.example.campus` và ba nhóm nghiệp vụ:
+Suppose a project has the root package `com.example.campus` and three business areas:
 
 ```text
 src/main/java/com/example/campus/
@@ -54,7 +54,7 @@ src/main/java/com/example/campus/
         └── EmailNotificationService.java
 ```
 
-`CampusApplication` nằm ở package gốc:
+`CampusApplication` resides in the root package:
 
 ```java
 package com.example.campus;
@@ -71,7 +71,7 @@ public class CampusApplication {
 }
 ```
 
-Với cơ chế phát hiện module mặc định, các package con trực tiếp `courses`, `enrollment` và `notifications` được xem là ba module. Package `courses.internal` là phần nội bộ của `courses`, không phải một module ngang cấp.
+With the default module detection mechanism, the direct sub-packages `courses`, `enrollment`, and `notifications` are treated as three modules. The `courses.internal` package is internal to `courses`, not a sibling module.
 
 ```mermaid
 flowchart TD
@@ -83,15 +83,15 @@ flowchart TD
     N --> NI["notifications.internal"]
 ```
 
-Những kiểu đặt trực tiếp trong package module như `CourseCatalog` thường thuộc API công khai mặc định; các kiểu trong `internal` là chi tiết cài đặt. Nếu muốn đưa một package con ra giao diện công khai, dự án phải cấu hình *named interface* có chủ đích.
+Types placed directly in a module package such as `CourseCatalog` typically belong to the default public API; types in `internal` are implementation details. If you want to expose a sub-package to the public surface, the project must intentionally configure a *named interface*.
 
-**Lưu ý:** Giữ phần nghiệp vụ ở các package cấp một theo cấu trúc này. Nếu đặt cả ba dưới `com.example.campus.business` thì cơ chế phát hiện mặc định có thể nhận diện `business` thành một module lớn; nếu chọn lớp đầu vào nằm sâu trong `courses` thì phạm vi khám phá có thể bị thu hẹp.
+**Note:** Keep business areas in top-level packages following this structure. If you place all three under `com.example.campus.business`, the default detection mechanism may recognize `business` as one large module; if you choose an entry-point class nested deep inside `courses`, the discovery scope may be narrowed.
 
-## 3. Tạo mô hình bằng `ApplicationModules.of(...)`
+## 3. Creating the Model with `ApplicationModules.of(...)`
 
-### Cách 1: Đi từ lớp ứng dụng
+### Approach 1: Starting from the Application Class
 
-Đây là cách thường dùng trong bài kiểm thử kiến trúc:
+This is the approach commonly used in architecture tests:
 
 ```java
 package com.example.campus;
@@ -111,26 +111,26 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Spring Modulith xác định điểm bắt đầu từ package của `CampusApplication`. Khi lớp này mang metadata cấu hình modulith tương ứng, cách khởi tạo bằng `Class` còn cho phép thư viện xem xét cấu hình đó.
+Spring Modulith determines the starting point from `CampusApplication`'s package. When this class carries corresponding modulith configuration metadata, initializing with `Class` also allows the library to inspect that configuration.
 
-Kết quả `System.out::println` thường biểu diễn thông tin như định danh module, package, các interface được công bố và phụ thuộc. **Định dạng `toString()` là chi tiết thư viện**; không nên viết kiểm thử so khớp toàn bộ chuỗi đầu ra.
+The `System.out::println` output typically displays information such as module identifiers, packages, exposed interfaces, and dependencies. **The `toString()` format is a library detail**; you should not write tests that assert against the full string output.
 
-### Cách 2: Đi từ tên package
+### Approach 2: Starting from a Package Name
 
-Khi không muốn tham chiếu trực tiếp đến lớp ứng dụng, có thể dùng:
+When you do not want to reference the application class directly, you can use:
 
 ```java
 ApplicationModules modules =
         ApplicationModules.of("com.example.campus");
 ```
 
-Phiên bản `of(String)` lấy một tên package để bắt đầu khám phá. Hai cách có thể cho kết quả tương đương trong cấu hình mặc định, nhưng **không nên mặc định coi chúng tương đương trong mọi dự án**: cách dùng lớp ứng dụng có thể đọc cấu hình modulith đặt trên lớp đó.
+The `of(String)` overload takes a package name to begin discovery. Both approaches may produce equivalent results under default configuration, but **you should not assume they are equivalent in every project**: passing the application class allows reading modulith configuration placed on that class.
 
-**Khuyến nghị thực hành:** Trong cùng một bộ kiểm thử kiến trúc, chọn một điểm vào nhất quán và luôn kiểm tra danh sách module thực tế trước khi đưa ra kết luận.
+**Practical recommendation:** Within the same architecture test suite, choose one consistent entry point and always inspect the actual module list before drawing conclusions.
 
-## 4. Duyệt danh sách module và đọc metadata
+## 4. Iterating Over the Module List and Reading Metadata
 
-`ApplicationModules` hỗ trợ `Iterable<ApplicationModule>` và có phương thức `stream()`. Một ví dụ JUnit để in thông tin cốt lõi:
+`ApplicationModules` implements `Iterable<ApplicationModule>` and provides a `stream()` method. A JUnit example to print core details:
 
 ```java
 package com.example.campus;
@@ -155,15 +155,15 @@ class ModuleDiscoveryTests {
 }
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `getIdentifier()`: định danh logic của module, dùng cho tra cứu và quan hệ giữa các module.
-- `getDisplayName()`: tên hiển thị, có thể được tùy chỉnh qua cấu hình module.
-- `getBasePackage()`: package nền mà module sở hữu.
+- `getIdentifier()`: the logical identifier of the module, used for lookups and inter-module relationships.
+- `getDisplayName()`: the display name, which can be customized via module configuration.
+- `getBasePackage()`: the base package owned by the module.
 
-`getIdentifier()` có từ **Spring Modulith 1.3**; nếu dự án dùng bản cũ hơn, cần đối chiếu API theo phiên bản thay vì chép nguyên ví dụ. Không nên sử dụng tên hiển thị thay cho định danh trong các lời gọi tra cứu.
+`getIdentifier()` has been available since **Spring Modulith 1.3**; if the project uses an older version, consult the version-specific API instead of copying the example verbatim. Do not use the display name in place of the identifier in lookup calls.
 
-Có thể dùng `stream()` để lấy một danh sách định danh ổn định hơn chuỗi `toString()`:
+You can use `stream()` to obtain a list of identifiers that is more stable than the `toString()` string:
 
 ```java
 import java.util.List;
@@ -180,13 +180,13 @@ List<String> moduleIds = modules.stream()
 System.out.println(moduleIds);
 ```
 
-Ví dụ với cây package đang xét, danh sách dự kiến là `[courses, enrollment, notifications]` khi dự án không có tùy chỉnh cách phát hiện hoặc đổi định danh.
+For example, with the package tree under consideration, the expected list is `[courses, enrollment, notifications]` when the project has no custom detection or identifier overrides.
 
-## 5. Tra cứu một module cụ thể
+## 5. Looking Up a Specific Module
 
-Trong dự án lớn, chỉ in tất cả các module chưa đủ. API tra cứu giúp lần ngược một kiểu hoặc package về ranh giới nghiệp vụ chứa nó.
+In a large project, simply printing all modules is not enough. Lookup APIs help trace a type or package back to the business boundary that contains it.
 
-### Tra cứu theo tên logic
+### Lookup by Logical Name
 
 ```java
 ApplicationModules modules =
@@ -194,16 +194,16 @@ ApplicationModules modules =
 
 var enrollment = modules.getModuleByName("enrollment")
         .orElseThrow(() ->
-                new IllegalStateException("Không tìm thấy module enrollment"));
+                new IllegalStateException("Module enrollment not found"));
 
 System.out.println(enrollment.getBasePackage());
 ```
 
-`getModuleByName(String)` trả về `Optional<ApplicationModule>`. Tên truyền vào phải là định danh logic mà Spring Modulith đã nhận diện, không nhất thiết trùng với `getDisplayName()`. Vì thế `orElseThrow` hữu ích cho kiểm thử yêu cầu module đó bắt buộc phải có.
+`getModuleByName(String)` returns `Optional<ApplicationModule>`. The name passed in must be the logical identifier recognized by Spring Modulith, which does not necessarily match `getDisplayName()`. Therefore, `orElseThrow` is useful for tests requiring that the module must exist.
 
-### Tra cứu theo kiểu Java
+### Lookup by Java Type
 
-Giả sử `CourseCatalog` là một interface công khai nằm trực tiếp trong `com.example.campus.courses`:
+Suppose `CourseCatalog` is a public interface located directly in `com.example.campus.courses`:
 
 ```java
 package com.example.campus.courses;
@@ -213,7 +213,7 @@ public interface CourseCatalog {
 }
 ```
 
-Có thể tìm module sở hữu interface này:
+You can find the module that owns this interface:
 
 ```java
 import com.example.campus.courses.CourseCatalog;
@@ -224,9 +224,9 @@ var owner = modules.getModuleByType(CourseCatalog.class)
 System.out.println(owner.getIdentifier()); // courses
 ```
 
-Tra cứu theo kiểu trả lời câu hỏi: “**Class/interface này đang được Spring Modulith gán cho module nào?**”. Nó phù hợp khi refactor code hoặc điều tra vì sao một phụ thuộc bị xem là đi qua ranh giới module.
+Lookup by type answers the question: "**Which module is Spring Modulith currently assigning this class/interface to?**". It is useful when refactoring code or investigating why a dependency is considered to cross a module boundary.
 
-### Tra cứu theo package
+### Lookup by Package
 
 ```java
 var owner = modules.getModuleForPackage(
@@ -236,20 +236,20 @@ var owner = modules.getModuleForPackage(
 System.out.println(owner.getIdentifier()); // enrollment
 ```
 
-Package `enrollment.internal` nằm bên trong `enrollment`, vì vậy kết quả mong đợi là module `enrollment`, không phải một module `internal` mới.
+The `enrollment.internal` package sits inside `enrollment`, so the expected result is the `enrollment` module, not a new `internal` module.
 
-| API | Đầu vào | Kết quả |
+| API | Input | Result |
 | --- | --- | --- |
-| `getModuleByName("courses")` | Định danh logic của module | `Optional<ApplicationModule>` |
-| `getModuleByType(CourseCatalog.class)` | Kiểu Java cụ thể | Module đang sở hữu kiểu đó, nếu được phát hiện |
-| `getModuleForPackage("com.example.campus.enrollment.internal")` | Tên package | Module chứa package đó, nếu thuộc phạm vi mô hình |
-| `stream()` / `forEach(...)` | Không cần khóa tra cứu | Duyệt tất cả module đã phát hiện |
+| `getModuleByName("courses")` | Logical identifier of the module | `Optional<ApplicationModule>` |
+| `getModuleByType(CourseCatalog.class)` | Specific Java type | The module owning that type, if detected |
+| `getModuleForPackage("com.example.campus.enrollment.internal")` | Package name | The module containing that package, if within model scope |
+| `stream()` / `forEach(...)` | No lookup key needed | Iterate over all detected modules |
 
-Nếu một phương thức trả `Optional.empty()`, đừng tự suy ngay rằng mã nguồn không tồn tại. Hãy kiểm tra lớp đã được biên dịch chưa, có nằm trong phạm vi package đang phân tích không và cấu hình phát hiện module có loại trừ hoặc thay đổi ranh giới không.
+If a method returns `Optional.empty()`, do not immediately assume the source code does not exist. Check whether the class has been compiled, whether it is within the analyzed package scope, and whether module detection configuration excludes or alters boundaries.
 
-## 6. Quan sát quan hệ phụ thuộc giữa các module
+## 6. Inspecting Dependencies Between Modules
 
-Giả sử `enrollment.internal.EnrollmentService` sử dụng `courses.CourseCatalog`. Khi đó mã của module `enrollment` có một **phụ thuộc tĩnh** vào API của `courses`.
+Suppose `enrollment.internal.EnrollmentService` uses `courses.CourseCatalog`. Then code in the `enrollment` module has a **static dependency** on `courses`'s API.
 
 ```java
 package com.example.campus.enrollment.internal;
@@ -270,7 +270,7 @@ class EnrollmentService {
 }
 ```
 
-Sau khi `ApplicationModules.of(...)` phân tích mã, có thể đọc phụ thuộc trực tiếp của `enrollment`:
+After `ApplicationModules.of(...)` analyzes the code, you can read the direct dependencies of `enrollment`:
 
 ```java
 ApplicationModules modules =
@@ -282,25 +282,25 @@ var enrollment = modules.getModuleByName("enrollment")
 System.out.println(enrollment.getDirectDependencies(modules));
 ```
 
-Trong phiên bản Spring Modulith có API `getDirectDependencies(...)`, kết quả mô tả các phụ thuộc được phát hiện từ `enrollment` tới module khác, trong đó có `courses` nếu tồn tại tham chiếu nói trên. Không nên dựa vào định dạng chuỗi của đối tượng trả về để thực hiện so sánh tự động.
+In Spring Modulith versions providing the `getDirectDependencies(...)` API, the result describes dependencies detected from `enrollment` to other modules, including `courses` if the reference above exists. You should not rely on the string formatting of the returned object for automated comparisons.
 
 ```mermaid
 flowchart LR
-    EN["enrollment"] -->|"sử dụng CourseCatalog"| CO["courses"]
+    EN["enrollment"] -->|"uses CourseCatalog"| CO["courses"]
     NO["notifications"]
 ```
 
-Cần phân biệt:
+You should distinguish between:
 
-- **Phụ thuộc trực tiếp:** mã trong module A tham chiếu đến kiểu ở module B.
-- **Phụ thuộc gián tiếp:** A phụ thuộc vào B, còn B phụ thuộc vào C, nên có đường đi A → B → C dù A không nhất thiết tham chiếu trực tiếp tới C.
-- **Tương tác runtime:** hai module trao đổi qua sự kiện hoặc cơ chế tích hợp khi chạy. Việc quan sát phụ thuộc tĩnh không chứng minh luồng tương tác runtime hoạt động đúng.
+- **Direct dependency:** code in module A references a type in module B.
+- **Indirect (transitive) dependency:** A depends on B, and B depends on C, so there is a path A → B → C even though A does not necessarily reference C directly.
+- **Runtime interaction:** two modules communicate via events or integration mechanisms at runtime. Observing static dependencies does not prove that runtime interaction flows work properly.
 
-Mỗi mũi tên trong sơ đồ phụ thuộc giúp đánh giá chiều giao tiếp nghiệp vụ. Khi module `enrollment` bắt đầu import `courses.internal.CourseRepository`, mũi tên vẫn chỉ đến `courses`, nhưng quan hệ này đã đi vào **phần nội bộ**, nên cần được phát hiện ở bước xác minh kiến trúc.
+Each arrow in the dependency diagram helps evaluate the direction of business communication. When the `enrollment` module starts importing `courses.internal.CourseRepository`, the arrow still points to `courses`, but that relationship now enters an **internal part**, so it must be caught during the architectural verification step.
 
-## 7. Chuyển kết quả khám phá thành kiểm thử có thể lặp lại
+## 7. Turning Discovery Results into Repeatable Tests
 
-Việc in danh sách module giúp quan sát thủ công; một kiểm thử có assertion rõ ràng sẽ phát hiện khi refactor vô tình làm đổi cấu trúc.
+Printing the module list supports manual inspection; a test with explicit assertions catches when refactoring accidentally alters the structure.
 
 ```java
 package com.example.campus;
@@ -335,9 +335,9 @@ class ModuleInventoryTests {
 }
 ```
 
-Trong ví dụ, bộ test yêu cầu ứng dụng hiện có **đúng ba module**. Assertion đó hữu ích khi ranh giới module là một hợp đồng kiến trúc được nhóm chấp thuận. Nếu dự án thường xuyên thêm module mới, có thể chỉ assert những module bắt buộc và kiểm tra điều kiện phù hợp, tránh tạo kiểm thử quá cứng nhắc.
+In this example, the test requires the application to currently have **exactly three modules**. That assertion is useful when module boundaries are a team-agreed architectural contract. If the project frequently adds new modules, you can assert only mandatory modules and check appropriate conditions to avoid overly brittle tests.
 
-### Đưa kiểm tra ranh giới vào cùng quality gate
+### Putting Boundary Checks into the Same Quality Gate
 
 ```java
 package com.example.campus;
@@ -354,72 +354,72 @@ class ModuleArchitectureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc như phụ thuộc vòng, truy cập từ module này sang kiểu nội bộ của module khác và các hạn chế `allowedDependencies` đã được khai báo. Nếu vi phạm được tìm thấy, bài test thất bại. Đây là bước **kiểm chứng**, còn `of(...)`, `stream()` và các phương thức `getModule...` trong các mục trước chủ yếu là bước **khám phá**.
+`verify()` checks rules such as cyclic dependencies, access from one module to another module's internal types, and declared `allowedDependencies` constraints. If a violation is found, the test fails. This is the **verification** step, whereas `of(...)`, `stream()`, and the `getModule...` methods in earlier sections are primarily the **discovery** step.
 
-Không cần `@SpringBootTest` để chạy bài kiểm thử cấu trúc trên. Nó không thay thế cho `@ApplicationModuleTest` (kiểm thử Spring context theo phạm vi module), kiểm thử sự kiện, tích hợp database hay kiểm thử đầu cuối.
+`@SpringBootTest` is not required to run the structural test above. It does not replace `@ApplicationModuleTest` (module-scoped Spring context testing), event testing, database integration testing, or end-to-end testing.
 
-Với dự án đã cấu hình phụ thuộc kiểm thử JUnit và Spring Modulith, có thể cho CI chạy lệnh:
+For a project with JUnit and Spring Modulith test dependencies configured, CI can run:
 
 ```bash
 ./gradlew test
 ```
 
-hoặc với Maven:
+or with Maven:
 
 ```bash
 ./mvnw test
 ```
 
-Không có lệnh nào cần chạy khi chỉ đọc bài này; chúng là hướng dẫn để người học thực hành trong dự án đã thiết lập môi trường.
+No commands need to be executed when merely reading this lesson; they are instructions for learners to practice in a configured project environment.
 
-## 8. Chẩn đoán khi kết quả khám phá không như kỳ vọng
+## 8. Diagnosing Unexpected Discovery Results
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| Thiếu module `notifications` | Package nằm ngoài phạm vi được phân tích hoặc cách tổ chức không đúng cấp | Kiểm tra package gốc, vị trí lớp truyền vào `of(...)` và cấu hình phát hiện |
-| Chỉ có một module `business` | `courses`, `enrollment`, `notifications` nằm sâu dưới `business` | Kiểm tra cách ánh xạ package cấp một sang module |
-| `getModuleByName("Courses")` trả rỗng | Dùng sai định danh hoặc nhầm với tên hiển thị | In `getIdentifier()` để xác định tên logic thực tế |
-| Không tìm được module của một class | Kiểu nằm ngoài vùng quét, chưa có trong classpath hoặc bị loại trừ | Đối chiếu đường dẫn package và phạm vi nhập class |
-| Test inventory đột nhiên thất bại sau refactor | Một package bị chuyển sang cấp khác, tạo/xóa module | In lại danh sách ID và xem thay đổi cây package |
-| Inventory đúng nhưng `verify()` báo lỗi | Các module tồn tại đúng tên nhưng có phụ thuộc sai | Đọc quan hệ phụ thuộc và các import đi vào `internal` |
-| `verify()` xanh nhưng xử lý sự kiện vẫn sai | Kiểm tra kiến trúc tĩnh không xác nhận runtime | Bổ sung `@ApplicationModuleTest` và test tích hợp phù hợp |
+| Missing `notifications` module | Package is outside the analyzed scope or organized at the wrong level | Check the root package, the location of the class passed to `of(...)`, and detection configuration |
+| Only one `business` module exists | `courses`, `enrollment`, `notifications` are nested under `business` | Check how top-level packages map to modules |
+| `getModuleByName("Courses")` returns empty | Wrong identifier used or confused with display name | Print `getIdentifier()` to determine the actual logical name |
+| Cannot find the module for a class | Type is outside the scan area, not on the classpath, or excluded | Verify package path and class import scope |
+| Inventory test suddenly fails after refactoring | A package was moved to another level, creating/removing a module | Reprint the ID list and inspect package tree changes |
+| Inventory is correct, but `verify()` fails | Modules exist with expected names but have invalid dependencies | Inspect dependency relationships and imports targeting `internal` |
+| `verify()` passes, but event handling still fails | Static architecture checks do not verify runtime behavior | Add `@ApplicationModuleTest` and appropriate integration tests |
 
-**Thực hành tốt:** Tách bước in/khám phá mô hình khỏi bước assert và `verify()` khi cần chẩn đoán. Chỉ đưa assertion tên module vào CI nếu cấu trúc module là yêu cầu có chủ ý của kiến trúc; nếu không, ưu tiên kiểm tra các ràng buộc có ý nghĩa nghiệp vụ.
+**Best practice:** Separate the model printing/discovery step from assertions and `verify()` when diagnosing issues. Only include module name assertions in CI if the module structure is an intentional architectural requirement; otherwise, prioritize checking constraints with business meaning.
 
-## 9. Bài thực hành
+## 9. Hands-On Exercise
 
-**Bối cảnh:** Bạn đang đưa quality gate kiến trúc vào ứng dụng quản lý khóa học. Nhóm muốn bảo đảm `courses`, `enrollment`, `notifications` được nhận diện đúng và giảm nguy cơ truy cập nhầm phần nội bộ.
+**Context:** You are introducing an architectural quality gate to the course management application. The team wants to ensure `courses`, `enrollment`, and `notifications` are recognized properly and reduce the risk of accidentally accessing internal parts.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Tạo ba package module đúng như cây thư mục ở mục 2, mỗi module có ít nhất một kiểu Java.
-2. Viết `ModuleDiscoveryTests` sử dụng `ApplicationModules.of(CampusApplication.class)`; in ID, tên hiển thị, package nền của từng module.
-3. Tra cứu `courses` bằng `getModuleByName` và `CourseCatalog.class` bằng `getModuleByType`; xác nhận hai cách trỏ đến cùng module.
-4. Tra cứu `com.example.campus.enrollment.internal` bằng `getModuleForPackage`; giải thích vì sao kết quả không phải một module riêng.
-5. Thêm một tham chiếu từ `EnrollmentService` tới `CourseCatalog`, quan sát phụ thuộc bằng `getDirectDependencies(modules)`.
-6. Viết một bài test `verify()`. Trong nhánh thực hành, thử thay tham chiếu bằng một kiểu thuộc `courses.internal`, đọc vi phạm rồi sửa bằng API công khai.
-7. Bổ sung test vào lệnh kiểm thử của dự án và kiểm tra trạng thái build khi có vi phạm.
+1. Create the three module packages matching the directory tree in section 2, each containing at least one Java type.
+2. Write `ModuleDiscoveryTests` using `ApplicationModules.of(CampusApplication.class)`; print each module's ID, display name, and base package.
+3. Look up `courses` with `getModuleByName` and `CourseCatalog.class` with `getModuleByType`; confirm both point to the same module.
+4. Look up `com.example.campus.enrollment.internal` with `getModuleForPackage`; explain why the result is not a separate module.
+5. Add a reference from `EnrollmentService` to `CourseCatalog`, and inspect the dependency using `getDirectDependencies(modules)`.
+6. Write a `verify()` test. On a practice branch, try replacing the reference with a type in `courses.internal`, read the violation, and then fix it using the public API.
+7. Add the test to the project's test command and observe the build status when a violation exists.
 
-**Tiêu chí hoàn thành:**
+**Completion Criteria:**
 
-- Giải thích được hai cách khởi tạo `ApplicationModules.of(Class)` và `ApplicationModules.of(String)`.
-- Tìm được module sở hữu một kiểu hoặc package cụ thể.
-- Phân biệt được định danh module, tên hiển thị, package nền và phụ thuộc trực tiếp.
-- Biết **inventory test** kiểm tra kết quả khám phá, còn **architecture test** với `verify()` kiểm tra các ràng buộc kiến trúc.
+- Be able to explain both ways of initializing `ApplicationModules.of(Class)` and `ApplicationModules.of(String)`.
+- Be able to find the module owning a specific type or package.
+- Distinguish between module identifier, display name, base package, and direct dependencies.
+- Know that an **inventory test** checks discovery results, while an **architecture test** with `verify()` checks architectural constraints.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao không nên chọn một lớp trong `courses.internal` làm đầu vào mặc định cho `ApplicationModules.of(...)` khi muốn khám phá toàn bộ ứng dụng?
-2. Khi `getModuleByType(CourseCatalog.class)` trả về `courses`, thông tin đó có xác nhận `enrollment` được phép truy cập mọi kiểu trong `courses.internal` không? Vì sao?
-3. Khác biệt giữa tên hiển thị từ `getDisplayName()` và định danh logic từ `getIdentifier()` có tác động gì đến `getModuleByName(...)`?
-4. Một bài kiểm thử chỉ gọi `modules.forEach(System.out::println)` có bắt buộc thất bại khi xuất hiện phụ thuộc vòng không?
-5. Vì sao kiểm thử kiến trúc bằng `verify()` vẫn cần được bổ sung bằng `@ApplicationModuleTest` và test database/sự kiện khi hệ thống phát triển?
+1. Why should you not choose a class in `courses.internal` as the default input for `ApplicationModules.of(...)` when you want to discover the entire application?
+2. When `getModuleByType(CourseCatalog.class)` returns `courses`, does that confirm `enrollment` is allowed to access every type in `courses.internal`? Why or why not?
+3. How does the difference between the display name from `getDisplayName()` and the logical identifier from `getIdentifier()` affect `getModuleByName(...)`?
+4. Is a test that only calls `modules.forEach(System.out::println)` guaranteed to fail when a cyclic dependency appears?
+5. Why does architectural verification with `verify()` still need to be complemented by `@ApplicationModuleTest` and database/event tests as the system grows?
 
-## Tóm tắt
+## Summary
 
-`ApplicationModules.of(...)` là điểm khởi đầu để **khám phá** bản đồ module mà Spring Modulith nhận diện từ mã nguồn. Dùng `forEach` hoặc `stream()` để lập inventory; dùng `getModuleByName`, `getModuleByType`, `getModuleForPackage` để tìm nơi sở hữu từng thành phần; dùng `getDirectDependencies(modules)` để xem quan hệ trực tiếp. Sau khi xác nhận mô hình khám phá đúng với thiết kế, gọi `verify()` trong JUnit/CI để ngăn các phụ thuộc sai và hồi quy về ranh giới kiến trúc.
+`ApplicationModules.of(...)` is the starting point for **discovering** the module map that Spring Modulith recognizes from source code. Use `forEach` or `stream()` to build an inventory; use `getModuleByName`, `getModuleByType`, and `getModuleForPackage` to find where each component belongs; use `getDirectDependencies(modules)` to inspect direct relationships. Once you confirm that the discovered model matches the design, call `verify()` in JUnit/CI to prevent invalid dependencies and architectural boundary regressions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)
 - [Spring Modulith — ApplicationModule API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModule.html)

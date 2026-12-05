@@ -1,16 +1,16 @@
-# Node, nhiều label và ý nghĩa của label trong truy vấn
+# Nodes, Multiple Labels, and the Role of Labels in Queries
 
-Trong Neo4j, node biểu diễn một thực thể trong miền nghiệp vụ, còn label cho biết node thuộc những nhóm thực thể nào. Một node có thể mang nhiều label cùng lúc. Hiểu đúng quan hệ giữa node và label giúp ta mô hình hóa dữ liệu rõ ràng, viết truy vấn Cypher chính xác và ánh xạ entity phù hợp bằng Spring Data Neo4j.
+In Neo4j, a node represents an entity in the business domain, while labels indicate which entity groups the node belongs to. A single node can carry multiple labels at the same time. Understanding the relationship between nodes and labels helps you model data clearly, write accurate Cypher queries, and map entities appropriately with Spring Data Neo4j.
 
-## 1. Node lưu thực thể và thuộc tính
+## 1. Nodes store entities and properties
 
-Neo4j là cơ sở dữ liệu đồ thị thuộc mô hình property graph. Một đồ thị thường gồm ba thành phần:
+Neo4j is a graph database based on the property graph model. A graph typically consists of three components:
 
-- **Node** biểu diễn một thực thể, chẳng hạn nhân viên, phòng ban, sản phẩm hoặc cơ sở dữ liệu.
-- **Relationship** biểu diễn liên kết có hướng giữa hai node, chẳng hạn nhân viên `WORKS_IN` phòng ban.
-- **Property** là cặp khóa–giá trị gắn với node hoặc relationship, chẳng hạn `employeeId`, `name` hay `createdAt`.
+- **Node**: represents an entity, such as an employee, department, product, or database.
+- **Relationship**: represents a directed link between two nodes, such as an employee `WORKS_IN` a department.
+- **Property**: a key–value pair attached to a node or relationship, such as `employeeId`, `name`, or `createdAt`.
 
-Ví dụ, node sau biểu diễn một nhân viên:
+For example, the following node represents an employee:
 
 ```cypher
 CREATE (p:Person {
@@ -21,13 +21,13 @@ CREATE (p:Person {
 RETURN p;
 ```
 
-Trong ví dụ này, `Person` là label; `employeeId`, `name` và `department` là property. Label phân loại node, còn property mô tả dữ liệu của một node cụ thể. Vì vậy, `Person` không phải property và `name: 'Lan'` cũng không phải label.
+In this example, `Person` is the label; `employeeId`, `name`, and `department` are properties. Labels classify the node, whereas properties describe the data of a specific node. Therefore, `Person` is not a property, and `name: 'Lan'` is not a label.
 
-Một node có thể tồn tại mà chưa có label hoặc property. Tuy nhiên, trong mô hình ứng dụng, ta thường gắn ít nhất một label để xác định loại thực thể và giúp truy vấn bắt đầu từ một tập node phù hợp.
+A node can exist without any labels or properties. However, in application models, we usually attach at least one label to identify the entity type and help queries start from an appropriate set of nodes.
 
-## 2. Một node có thể có nhiều label
+## 2. A node can have multiple labels
 
-Label là tập các nhãn phân loại gắn với node. Một node có thể có nhiều label đồng thời, ví dụ một người vừa là `Person`, vừa là `Employee`:
+Labels are a set of classification tags attached to a node. A node can carry multiple labels simultaneously—for instance, a person who is both a `Person` and an `Employee`:
 
 ```cypher
 CREATE (p:Person:Employee {
@@ -38,40 +38,40 @@ CREATE (p:Person:Employee {
 RETURN p, labels(p) AS nodeLabels;
 ```
 
-Node trên có hai label là `Person` và `Employee`. Hai label cùng mô tả một node; chúng không tạo ra hai node riêng biệt và cũng không tạo relationship giữa hai loại dữ liệu.
+The node above has two labels: `Person` and `Employee`. Both labels describe the same node; they do not create two separate nodes and do not create a relationship between two data types.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Label có tính phân loại. `Person` có thể mô tả nhóm người, còn `Employee` mô tả nhóm người có vai trò nhân viên.
-- Nhiều label có thể cùng tồn tại trên một node. Một node có thể mang `Person`, `Employee` và `Manager` nếu các phân loại đó phù hợp với miền nghiệp vụ.
-- Label không tạo ra cơ chế kế thừa kiểu dữ liệu. Gắn `Employee` lên node không tự động làm node có các property bắt buộc của một lớp `Employee` trong Java.
-- Label không quy định schema property. Hai node cùng mang `Person` vẫn có thể có các tập property khác nhau, trừ khi ứng dụng hoặc constraint kiểm soát điều đó.
-- Tên label phân biệt chữ hoa và chữ thường. Nên thống nhất quy ước đặt tên, ví dụ dùng `Person` thay vì lúc thì `person`, lúc thì `PERSON`.
+- Labels are for classification. `Person` can describe the group of people, while `Employee` describes the group of people who hold an employee role.
+- Multiple labels can coexist on one node. A node can carry `Person`, `Employee`, and `Manager` if those classifications fit the domain.
+- Labels do not create a data-type inheritance mechanism. Attaching `Employee` to a node does not automatically give the node the required properties of an `Employee` class in Java.
+- Labels do not enforce a property schema. Two nodes both carrying `Person` can still have different sets of properties, unless the application or constraints enforce otherwise.
+- Label names are case-sensitive. Maintain a consistent naming convention—for example, using `Person` rather than mixing `person` and `PERSON`.
 
-Label cũng khác relationship type. `Employee` có thể là label của node, trong khi `WORKS_IN` là relationship type nối node nhân viên với node phòng ban:
+Labels are also distinct from relationship types. `Employee` can be a node label, whereas `WORKS_IN` is a relationship type connecting an employee node to a department node:
 
 ```cypher
 MATCH (p:Person:Employee), (d:Department)
 CREATE (p)-[:WORKS_IN]->(d);
 ```
 
-## 3. Label quyết định điều kiện khớp trong Cypher
+## 3. Labels determine match conditions in Cypher
 
-Khi đặt label trong pattern của `MATCH`, Cypher chỉ trả về node có label được yêu cầu. Với nhiều label viết liền nhau, node phải có **tất cả** các label đó.
+When you place a label in a `MATCH` pattern, Cypher returns only nodes that have the requested label. When multiple labels are written together, the node must have **all** of those labels.
 
 ```cypher
-// Mọi node được phân loại là Person
+// Every node classified as Person
 MATCH (p:Person)
 RETURN p;
 
-// Chỉ node đồng thời có cả Person và Employee
+// Only nodes that have both Person and Employee
 MATCH (p:Person:Employee)
 RETURN p;
 ```
 
-Nếu node chỉ có `Person`, truy vấn thứ nhất có thể tìm thấy node đó, còn truy vấn thứ hai sẽ không khớp. Thứ tự các label trong pattern không làm thay đổi ý nghĩa điều kiện: `:Person:Employee` yêu cầu cùng lúc hai label.
+If a node only has `Person`, the first query will find it, whereas the second query will not match it. The order of labels in the pattern does not change the condition's meaning: `:Person:Employee` requires both labels simultaneously.
 
-Ta cũng có thể kiểm tra label trong mệnh đề `WHERE`:
+You can also check labels in the `WHERE` clause:
 
 ```cypher
 MATCH (n:Person)
@@ -79,7 +79,7 @@ WHERE n:Employee
 RETURN n;
 ```
 
-Truy vấn trên tương đương về ý nghĩa với `MATCH (n:Person:Employee)`. Cách viết điều kiện trong `WHERE` hữu ích khi điều kiện label cần kết hợp với các điều kiện khác:
+The query above is semantically equivalent to `MATCH (n:Person:Employee)`. Writing the label check in `WHERE` is useful when the label condition needs to be combined with other predicates:
 
 ```cypher
 MATCH (p:Person)
@@ -88,9 +88,9 @@ WHERE p:Employee
 RETURN p.employeeId, p.name;
 ```
 
-### Tìm node có một trong nhiều label
+### Finding nodes with one of several labels
 
-Nếu mục tiêu là lấy node thuộc nhóm `Person` **hoặc** `Organization`, không viết hai label liền nhau vì cách đó mang nghĩa AND. Có thể dùng điều kiện OR:
+If the goal is to retrieve nodes belonging to `Person` **or** `Organization`, do not write the two labels consecutively because that means AND. You can use an OR condition:
 
 ```cypher
 MATCH (n)
@@ -98,7 +98,7 @@ WHERE n:Person OR n:Organization
 RETURN n;
 ```
 
-Tương tự, có thể loại một nhóm node bằng `NOT`:
+Similarly, you can exclude a group of nodes using `NOT`:
 
 ```cypher
 MATCH (p:Person)
@@ -106,11 +106,11 @@ WHERE NOT p:Employee
 RETURN p;
 ```
 
-Truy vấn cuối trả về các node có label `Person` nhưng không có label `Employee`.
+The final query returns nodes that have the `Person` label but do not have the `Employee` label.
 
-### Đọc danh sách label của node
+### Reading a node's list of labels
 
-Hàm `labels()` trả về danh sách label đang gắn với một node:
+The `labels()` function returns the list of labels currently attached to a node:
 
 ```cypher
 MATCH (n)
@@ -118,31 +118,31 @@ WHERE n.employeeId = 'E-104'
 RETURN labels(n) AS labels;
 ```
 
-Kết quả là một danh sách. Không nên dựa vào thứ tự phần tử trong danh sách để suy ra label nào là chính hay phụ; hãy kiểm tra sự hiện diện của label theo đúng nhu cầu.
+The result is a list. You should not rely on element order in the list to infer which label is primary or secondary; instead, check for label presence according to your exact needs.
 
-## 4. Thêm và gỡ label
+## 4. Adding and removing labels
 
-Cypher cung cấp `SET` để thêm label và `REMOVE` để gỡ label. Các thao tác này cập nhật chính node đang được khớp:
+Cypher provides `SET` to add labels and `REMOVE` to remove labels. These operations update the matched node in place:
 
 ```cypher
-// Thêm label Employee cho một Person
+// Add the Employee label to a Person
 MATCH (p:Person {employeeId: 'E-104'})
 SET p:Employee
 RETURN p;
 
-// Gỡ label Employee, vẫn giữ node và các property
+// Remove the Employee label while keeping the node and its properties
 MATCH (p:Person {employeeId: 'E-104'})
 REMOVE p:Employee
 RETURN p;
 ```
 
-`REMOVE p:Employee` chỉ gỡ label được chỉ định; nó không xóa node và không xóa các property. Ngược lại, `DELETE p` xóa node, và chỉ thực hiện được khi node không còn relationship; `DETACH DELETE p` xóa cả các relationship gắn với node. Hãy chọn đúng thao tác theo mục đích nghiệp vụ.
+`REMOVE p:Employee` only removes the specified label; it does not delete the node or its properties. By contrast, `DELETE p` deletes the node and only succeeds when the node has no remaining relationships; `DETACH DELETE p` also deletes any relationships attached to the node. Choose the operation that matches your business intent.
 
-Khi thêm label, cần đảm bảo điều kiện tìm node đủ chính xác. Nếu dùng một thuộc tính định danh nghiệp vụ như `employeeId`, hãy bảo đảm giá trị đó là duy nhất trong phạm vi label tương ứng bằng constraint phù hợp. Điều này giúp tránh cập nhật nhầm nhiều node và hỗ trợ truy vấn ổn định.
+When adding labels, make sure the node lookup condition is sufficiently precise. If you use a business identifier property such as `employeeId`, ensure that its value is unique within the corresponding label using an appropriate constraint. This prevents accidentally updating multiple nodes and supports reliable queries.
 
-## 5. Ánh xạ node và label với Spring Data Neo4j
+## 5. Mapping nodes and labels with Spring Data Neo4j
 
-Spring Data Neo4j (SDN) ánh xạ node trong Neo4j thành các đối tượng Java. Annotation `@Node` xác định label chính dùng cho entity:
+Spring Data Neo4j (SDN) maps nodes in Neo4j into Java objects. The `@Node` annotation specifies the primary label used for the entity:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -166,13 +166,13 @@ public class Person {
         this.department = department;
     }
 
-    // Getter và setter được lược bỏ để tập trung vào ánh xạ node.
+    // Getters and setters omitted to focus on node mapping.
 }
 ```
 
-Khi lưu một `Person`, SDN ánh xạ đối tượng thành node mang label `Person` và các property tương ứng. Trường `employeeId` ở ví dụ này là định danh do ứng dụng cung cấp; vì vậy ứng dụng phải bảo đảm nó có giá trị và tính duy nhất theo quy tắc dữ liệu của mình. Trong dự án dùng định danh do Neo4j sinh, hãy chọn cách khai báo `@Id` và `@GeneratedValue` tương ứng với phiên bản SDN đang sử dụng.
+When saving a `Person`, SDN maps the object to a node carrying the `Person` label and the corresponding properties. The `employeeId` field in this example is an application-assigned identifier; therefore, the application must ensure it is populated and unique according to its data rules. In a project using Neo4j-generated identifiers, choose the `@Id` and `@GeneratedValue` declarations appropriate for your SDN version.
 
-Một repository có thể khai báo truy vấn Cypher để lọc đồng thời nhiều label:
+A repository can declare a Cypher query to filter across multiple labels simultaneously:
 
 ```java
 import java.util.List;
@@ -191,11 +191,11 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Phương thức trên trả về các node có cả `Person` và `Employee`, đồng thời có `department` bằng giá trị tham số. Tham số được truyền riêng thay vì nối chuỗi đầu vào vào Cypher, giúp truy vấn rõ ràng và tránh lỗi do dữ liệu đầu vào chứa ký tự đặc biệt.
+The method above returns nodes that have both `Person` and `Employee` and whose `department` equals the parameter value. The parameter is passed separately rather than concatenating input into the Cypher string, keeping the query clear and preventing errors when input contains special characters.
 
-Nếu ứng dụng cần label bổ sung thay đổi theo nghiệp vụ, hãy xác định rõ nơi quản lý chúng. Có thể cập nhật label bằng truy vấn Cypher trong repository, hoặc ánh xạ các label động bằng cơ chế `@DynamicLabels` của SDN khi mô hình entity cần đọc/ghi tập label đó. Không nên giả định mọi label bổ sung trên node đều tương ứng với một lớp Java riêng.
+If the application needs additional labels that change according to business logic, define clearly where they are managed. You can update labels via Cypher queries in a repository, or map dynamic labels using SDN's `@DynamicLabels` mechanism when the entity model needs to read and write that set of labels. Do not assume every additional label on a node corresponds to a separate Java class.
 
-Ví dụ repository cập nhật label trong một câu lệnh:
+Example repository method updating a label in a single statement:
 
 ```java
 @Query("""
@@ -206,11 +206,11 @@ Ví dụ repository cập nhật label trong một câu lệnh:
 Person markAsEmployee(String employeeId);
 ```
 
-Khi thao tác cập nhật label là một phần của quy trình ghi gồm nhiều bước, đặt các thao tác liên quan trong cùng transaction bằng cơ chế transaction của Spring, chẳng hạn `@Transactional` ở service. Nhờ đó, các thay đổi dữ liệu cần đi cùng nhau được commit hoặc rollback cùng nhau.
+When updating a label is part of a multi-step write flow, wrap the related operations in the same transaction using Spring's transaction mechanism, such as `@Transactional` in the service layer. This ensures that data changes belonging together commit or roll back together.
 
-## 6. Dùng label để viết truy vấn dễ tối ưu
+## 6. Using labels to write optimization-friendly queries
 
-Label không chỉ giúp đọc truy vấn dễ hơn. Neo4j có thể dùng label để giới hạn tập node cần xét và chọn các index gắn với label cùng property. Ví dụ, nếu ứng dụng thường tìm nhân viên theo mã định danh, hãy tạo constraint hoặc index trên property đó:
+Labels do more than make queries easier to read. Neo4j can use labels to narrow the set of nodes to inspect and select indexes bound to a label and property pair. For instance, if the application frequently looks up employees by identifier code, create a constraint or index on that property:
 
 ```cypher
 CREATE CONSTRAINT person_employee_id_unique IF NOT EXISTS
@@ -218,24 +218,24 @@ FOR (p:Person)
 REQUIRE p.employeeId IS UNIQUE;
 ```
 
-Sau đó truy vấn có thể chỉ rõ label và property:
+Queries can then specify both the label and property:
 
 ```cypher
 MATCH (p:Person {employeeId: $employeeId})
 RETURN p;
 ```
 
-Constraint duy nhất vừa bảo vệ tính toàn vẹn của dữ liệu vừa tạo backing index để hỗ trợ tra cứu. Cú pháp constraint ở trên dành cho các phiên bản Neo4j hỗ trợ cú pháp hiện đại; hãy đối chiếu phiên bản máy chủ nếu dự án đang dùng bản cũ hơn.
+A uniqueness constraint both protects data integrity and creates a backing index to speed up lookups. The constraint syntax above is for Neo4j versions that support modern syntax; check your server version if the project runs an older release.
 
-Một số nguyên tắc thực tế:
+Practical guidelines:
 
-1. Đặt label theo khái niệm miền nghiệp vụ ổn định, ví dụ `Person`, `Product`, `Department`.
-2. Dùng nhiều label khi một node thực sự thuộc nhiều nhóm có ý nghĩa độc lập, ví dụ `Person` và `Employee`.
-3. Trong truy vấn, nêu label càng cụ thể càng tốt để giới hạn tập node và thể hiện rõ ý định.
-4. Tạo index hoặc constraint cho các property thường dùng để tìm kiếm, kết hợp với label tương ứng.
-5. Tránh tạo label tùy tiện từ dữ liệu người dùng hoặc dùng label thay cho mọi loại phân loại linh hoạt. Với dữ liệu biến động cao, property hoặc node phân loại liên kết bằng relationship có thể phù hợp hơn.
+1. Name labels after stable business domain concepts, such as `Person`, `Product`, and `Department`.
+2. Use multiple labels when a node genuinely belongs to multiple groups with independent meaning, such as `Person` and `Employee`.
+3. In queries, specify the most selective label possible to limit the node set and express intent clearly.
+4. Create indexes or constraints on properties commonly used for lookups, paired with the corresponding label.
+5. Avoid creating arbitrary labels from user input or using labels for every kind of flexible categorization. For highly volatile data, properties or category nodes connected via relationships may fit better.
 
-Để kiểm tra kế hoạch thực thi, dùng `EXPLAIN` để xem kế hoạch mà không chạy truy vấn, hoặc `PROFILE` để chạy truy vấn và thu thập số liệu thực tế:
+To inspect the execution plan, use `EXPLAIN` to view the plan without executing the query, or `PROFILE` to run the query and collect actual execution metrics:
 
 ```cypher
 EXPLAIN
@@ -243,22 +243,22 @@ MATCH (p:Person {employeeId: 'E-104'})
 RETURN p;
 ```
 
-Kế hoạch có thể thay đổi theo phiên bản Neo4j, index hiện có, thống kê dữ liệu và độ chọn lọc của điều kiện. Vì vậy, hãy đánh giá bằng truy vấn và dữ liệu gần với tải thực tế của ứng dụng.
+Plans can vary based on Neo4j version, existing indexes, data statistics, and predicate selectivity. Therefore, evaluate with queries and datasets representative of your application's actual workload.
 
-## 7. Những lỗi thường gặp
+## 7. Common mistakes
 
-| Cách viết hoặc giả định | Vấn đề | Cách xử lý |
+| Pattern or assumption | Issue | How to handle it |
 |---|---|---|
-| `MATCH (n:Person:Employee)` với ý định OR | Cypher yêu cầu node có cả hai label | Dùng `WHERE n:Person OR n:Employee` |
-| Xem label như property | Label và property có vai trò khác nhau | Dùng `labels(n)` để kiểm tra label; truy cập `n.name` để đọc property |
-| Cho rằng label tạo kế thừa Java | Neo4j không tự tạo cấu trúc lớp hay property bắt buộc từ label | Thiết kế mapping và kiểm tra dữ liệu ở tầng ứng dụng hoặc constraint |
-| Dùng `REMOVE` khi muốn xóa node | `REMOVE` chỉ gỡ label hoặc property được chỉ định | Dùng `DELETE` hoặc `DETACH DELETE` khi thực sự muốn xóa node |
-| Truy vấn `MATCH (n)` rồi lọc sau dù đã biết loại node | Có thể phải xét tập node rộng và làm ý định truy vấn khó đọc | Bổ sung label phù hợp ngay trong pattern |
-| Dùng tên hiển thị làm định danh duy nhất | Nhiều thực thể có thể trùng tên hoặc đổi tên | Dùng khóa nghiệp vụ ổn định và constraint duy nhất |
+| `MATCH (n:Person:Employee)` intending OR | Cypher requires the node to have both labels | Use `WHERE n:Person OR n:Employee` |
+| Treating labels like properties | Labels and properties serve different roles | Use `labels(n)` to inspect labels; access `n.name` to read a property |
+| Assuming labels create Java inheritance | Neo4j does not automatically create class structure or required properties from labels | Design mappings and validate data in the application layer or constraints |
+| Using `REMOVE` to delete a node | `REMOVE` only detaches the specified label or property | Use `DELETE` or `DETACH DELETE` when you actually want to delete the node |
+| Querying `MATCH (n)` and filtering later when node type is known | May scan a broad set of nodes and obscure query intent | Add the appropriate label directly in the pattern |
+| Using display names as unique identifiers | Multiple entities can share a name or change names | Use a stable business key and a uniqueness constraint |
 
-## 8. Thực hành tổng hợp
+## 8. Putting it together
 
-Tạo một vài node có label khác nhau:
+Create a few nodes with different labels:
 
 ```cypher
 CREATE
@@ -267,29 +267,29 @@ CREATE
   (:Organization {organizationId: 'ORG-01', name: 'Rental App'});
 ```
 
-Thử lần lượt các truy vấn sau và giải thích sự khác nhau:
+Try each of the following queries in turn and explain the differences:
 
 ```cypher
-// A. Tất cả node là Person
+// A. All nodes that are Person
 MATCH (n:Person)
 RETURN n;
 
-// B. Chỉ Person đồng thời là Employee
+// B. Only Person nodes that are also Employee
 MATCH (n:Person:Employee)
 RETURN n;
 
-// C. Person hoặc Organization
+// C. Person or Organization
 MATCH (n)
 WHERE n:Person OR n:Organization
 RETURN n;
 
-// D. Xem label của từng node
+// D. View labels of each node
 MATCH (n)
 RETURN n.name, labels(n);
 ```
 
-Kết quả cần nhận ra: truy vấn A trả về Lan và Minh; truy vấn B chỉ trả về Lan; truy vấn C trả về cả hai node Person và node Organization. Truy vấn D cho thấy mỗi node có thể có một hoặc nhiều label. Từ đó, hãy chọn label phù hợp cho từng entity trong SDN và viết repository query dựa trên đúng điều kiện phân loại của dữ liệu.
+Expected takeaway: query A returns Lan and Minh; query B returns only Lan; query C returns both `Person` nodes and the `Organization` node. Query D shows that each node can carry one or multiple labels. From there, choose appropriate labels for each entity in SDN and write repository queries based on the exact classification rules of your data.
 
-## Kết luận
+## Conclusion
 
-Node là thực thể, property mô tả thực thể, còn label phân loại node. Một node có thể mang nhiều label và truy vấn Cypher với nhiều label liền nhau yêu cầu node thỏa mãn tất cả các label đó. Khi dùng Spring Data Neo4j, hãy ánh xạ label chính bằng `@Node`, quản lý label bổ sung có chủ đích và viết repository query thể hiện đúng ngữ nghĩa AND/OR. Cách mô hình hóa này giúp dữ liệu đồ thị dễ hiểu, truy vấn chính xác và có cơ hội tận dụng index hiệu quả.
+Nodes are entities, properties describe entities, and labels classify nodes. A single node can carry multiple labels, and a Cypher query with multiple consecutive labels requires the node to match all of them. When using Spring Data Neo4j, map the primary label with `@Node`, manage additional labels deliberately, and write repository queries that accurately reflect AND/OR semantics. This modeling approach keeps graph data clear, queries accurate, and indexes effective.

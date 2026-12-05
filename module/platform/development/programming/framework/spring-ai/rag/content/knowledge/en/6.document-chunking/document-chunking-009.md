@@ -1,147 +1,147 @@
-# Xử lý đoạn quá ngắn, quá dài hoặc chỉ chứa nội dung lặp
+# Handling Chunks That Are Too Short, Too Long, or Contain Only Duplicate Content
 
-Chia tài liệu thành chunk là bước quan trọng trong ứng dụng Retrieval-Augmented Generation (RAG). Chunk quá dài có thể chứa nhiều chủ đề và làm retrieval đưa nhiều nội dung nhiễu vào context. Chunk quá ngắn có thể mất chủ thể hoặc điều kiện cần để hiểu một dữ kiện. Chunk lặp lại làm tăng số vector, chi phí embedding và nguy cơ một nội dung chiếm nhiều vị trí trong kết quả tìm kiếm.
+Splitting documents into chunks is a critical step in a Retrieval-Augmented Generation (RAG) application. Chunks that are too long can span multiple topics and push noisy content into the context. Chunks that are too short can lose the subject or conditions needed to understand a fact. Duplicate chunks increase vector counts, embedding costs, and the risk of the same content occupying multiple slots in search results.
 
-Trong Spring AI, TokenTextSplitter cung cấp cách chia tài liệu theo kích thước token, còn DocumentTransformer cho phép bổ sung các quy tắc riêng để kiểm tra, gộp, loại bỏ hoặc làm giàu chunk. Không có một kích thước chunk tối ưu cho mọi loại tài liệu. Cần xem cấu trúc nguồn, kiểu câu hỏi, giới hạn embedding model và kết quả đánh giá retrieval để chọn cách xử lý.
+In Spring AI, `TokenTextSplitter` provides token-based document splitting, while `DocumentTransformer` lets you add custom rules to validate, merge, filter out, or enrich chunks. There is no single optimal chunk size for every document type. Look at source structure, query patterns, embedding model limits, and retrieval evaluation results to decide how to handle them.
 
-Bài học này tập trung vào ba vấn đề thường gặp: chunk quá ngắn, chunk quá dài và chunk trùng lặp. Mục tiêu là tạo tập Document vừa đủ ngữ cảnh, không làm mất dữ kiện, giữ được nguồn và có thể kiểm chứng trước khi ghi vào vector store của SPRING_AI_RAG.
+This lesson focuses on three recurring problems: chunks that are too short, chunks that are too long, and duplicate chunks. The goal is to produce a set of `Document`s with just enough context, zero lost facts, intact provenance, and verifiability before writing to the `SPRING_AI_RAG` vector store.
 
-## 1. Vì sao chất lượng chunk ảnh hưởng đến RAG?
+## 1. Why Does Chunk Quality Affect RAG?
 
-Pipeline RAG thường tìm các đoạn tài liệu gần với câu hỏi rồi đưa chúng vào prompt cho LLM. Vector store không hiểu toàn bộ cấu trúc tài liệu gốc; nó tìm trên từng Document hoặc chunk đã được embedding. Vì vậy, cách chia đoạn quyết định nội dung nào được biểu diễn và tìm thấy.
+A RAG pipeline typically searches for document segments close to the query and places them into the LLM prompt. The vector store does not understand the original document's full structure; it searches over individual embedded `Document`s or chunks. Thus, splitting determines what content gets represented and discovered.
 
-Một chunk tốt cần đáp ứng các yêu cầu:
+A good chunk should satisfy these requirements:
 
-- Tập trung vào một chủ đề hoặc một ý có thể truy xuất.
-- Có đủ chủ thể, điều kiện, đơn vị và mốc thời gian để hiểu độc lập.
-- Không vượt giới hạn đầu vào của embedding model và ngân sách context.
-- Giữ metadata để truy ngược đến tài liệu, trang, mục và phiên bản.
-- Không lặp lại quá nhiều nội dung đã có trong các chunk khác.
-- Giữ nguyên dữ kiện quan trọng như phủ định, ngoại lệ, con số và quan hệ giữa các ô bảng.
+- Focus on a single searchable topic or idea.
+- Include enough subject, conditions, units, and timeframes to be understood independently.
+- Stay within the embedding model's input limit and the context budget.
+- Retain metadata to trace back to document, page, section, and version.
+- Avoid heavily repeating content already present in other chunks.
+- Preserve critical facts such as negations, exceptions, numbers, and relationships across table cells.
 
-Hãy xem một đoạn chính sách:
+Consider a policy passage:
 
 ~~~text
-Thời hạn yêu cầu hoàn tiền
-Khách hàng có thể gửi yêu cầu trong vòng 30 ngày kể từ ngày nhận hàng.
-Sản phẩm phải chưa qua sử dụng và còn bao bì gốc.
-Thẻ quà tặng kỹ thuật số không được hoàn tiền.
+Refund Request Deadline
+Customers may submit a request within 30 days from the delivery date.
+Products must be unused and in their original packaging.
+Digital gift cards are non-refundable.
 ~~~
 
-Nếu tách mỗi dòng thành một chunk độc lập, câu “trong vòng 30 ngày kể từ ngày nhận hàng” có thể không còn biết đó là thời hạn của yêu cầu hoàn tiền. Nếu gom cả chương dài thành một chunk, truy vấn về điều kiện hoàn tiền có thể nhận cả nội dung không liên quan. Nếu cùng đoạn được nạp nhiều lần, kết quả top-k có thể chứa các bản sao thay vì nhiều bằng chứng khác nhau.
+If each line is split into an independent chunk, the sentence "within 30 days from the delivery date" loses sight of the fact that it refers to refund requests. If an entire long chapter is packed into one chunk, a query about refund eligibility may pull in unrelated content. If the same passage is ingested multiple times, top-k results may fill with duplicates instead of distinct evidence.
 
-### Ba dạng vấn đề
+### Three Problem Categories
 
-| Dạng chunk | Dấu hiệu | Tác động đến RAG |
+| Chunk Issue | Symptoms | Impact on RAG |
 |---|---|---|
-| Quá ngắn | Chỉ có tiêu đề, một cụm từ, một dòng rời hoặc thiếu chủ thể | Embedding thiếu ngữ cảnh; retrieval có thể không tìm đúng hoặc đưa đoạn khó diễn giải |
-| Quá dài | Chứa nhiều mục/chủ đề, vượt ngân sách token hoặc có nhiều ý không liên quan | Vector đại diện cho nhiều chủ đề; context tốn token và câu trả lời khó gắn với bằng chứng |
-| Trùng lặp | Nội dung giống hệt, gần giống, header/footer lặp hoặc overlap tạo bản sao | Tốn lưu trữ và embedding; top-k bị chiếm bởi cùng một nội dung |
+| Too short | Only a heading, a phrase, a stray line, or missing subject | Embeddings lack context; retrieval may miss or return hard-to-interpret snippets |
+| Too long | Spans multiple sections/topics, exceeds token budget, or includes unrelated ideas | Vectors blend multiple topics; context wastes tokens and answers struggle to cite evidence |
+| Duplicate | Identical or near-identical text, repeated headers/footers, or overlap-induced copies | Wastes storage and embedding calls; top-k gets crowded by the same content |
 
-Một chunk không được đánh giá chỉ bằng số ký tự. Một dòng ngắn như “Không được hoàn tiền” có thể là điều kiện quan trọng và cần giữ nguyên. Một đoạn dài có thể vẫn hợp lý nếu nó là một mục quy định duy nhất. Cần kết hợp kích thước, cấu trúc và ý nghĩa.
+A chunk cannot be judged by character count alone. A short line like "Non-refundable" can be a crucial condition that must be preserved. A long passage can still be valid if it constitutes a single cohesive regulatory clause. Combine size, structure, and meaning.
 
-## 2. Đo lường trước khi điều chỉnh
+## 2. Measure Before Tuning
 
-Trước khi đổi cấu hình splitter, hãy đo tập chunk hiện tại. Nếu không có baseline, khó biết thay đổi có cải thiện retrieval hay chỉ làm thay đổi số lượng bản ghi.
+Before changing splitter settings, measure the current chunk set. Without a baseline, it is hard to tell whether a change improved retrieval or merely altered record counts.
 
-Nên thu thập các thông tin sau:
+Collect the following metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số chunk | Tổng số Document sau khi chia |
-| Kích thước token | Số token từng chunk theo tokenizer phù hợp |
-| Phân vị p50/p95 | Kích thước điển hình và nhóm chunk lớn |
-| Chunk rỗng | Document không có nội dung hữu ích sau chuẩn hóa |
-| Chunk rất ngắn | Đoạn dưới ngưỡng sàng lọc đã chọn |
-| Chunk quá dài | Đoạn vượt giới hạn mục tiêu hoặc ngân sách model |
-| Tỷ lệ trùng lặp chính xác | Số chunk có hash giống nhau trong cùng phạm vi tài liệu/phiên bản |
-| Tỷ lệ gần trùng | Số cặp chunk có nội dung gần giống theo phép đo đã chọn |
-| Metadata thiếu | Chunk không có docId, source, version hoặc vị trí cần thiết |
+| Chunk count | Total `Document`s after splitting |
+| Token size | Token count per chunk using the matching tokenizer |
+| p50/p95 percentiles | Typical chunk size and upper-tail large chunks |
+| Empty chunks | `Document`s with no useful content after normalization |
+| Very short chunks | Segments below a chosen screening threshold |
+| Oversized chunks | Segments exceeding target limits or model budgets |
+| Exact duplicate rate | Chunks with identical hashes within the same document/version scope |
+| Near-duplicate rate | Pairs of chunks with near-identical text per a chosen similarity metric |
+| Missing metadata | Chunks lacking required `docId`, `source`, `version`, or location fields |
 
-Kích thước cần được đo bằng tokenizer phù hợp với model. Số ký tự chỉ là phép sàng lọc nhanh vì tiếng Việt, mã nguồn, số liệu và ngôn ngữ khác nhau có tỷ lệ ký tự/token khác nhau. Nếu embedding model có giới hạn token riêng, hãy dùng giới hạn đó khi xác định chunk tối đa.
+Measure sizes with a tokenizer matching the target model. Character count is only a quick screen because Vietnamese text, source code, numeric tables, and other languages have different character-to-token ratios. If the embedding model enforces its own token limit, use that limit when capping maximum chunk size.
 
-Không chọn ngưỡng chỉ dựa trên một ví dụ. Tạo một tập tài liệu đại diện gồm văn xuôi, tiêu đề, bảng, danh sách, đoạn mã và tài liệu nhiều trang. Đo phân bố kích thước trước và sau mỗi thay đổi.
+Never choose thresholds from a single example. Build a representative sample spanning prose, headings, tables, lists, code snippets, and multi-page documents. Measure the size distribution before and after every change.
 
-## 3. Xử lý chunk quá ngắn
+## 3. Handling Chunks That Are Too Short
 
-Chunk quá ngắn thường xuất hiện khi chia theo dòng hoặc dấu phân cách đơn giản, khi tiêu đề bị tách khỏi phần nội dung, hoặc khi parser tạo nhiều Document nhỏ. Một chunk ngắn có thể thiếu chủ thể, điều kiện hoặc quan hệ với câu trước.
+Overly short chunks commonly appear when splitting by line or naive delimiters, when headings get detached from their bodies, or when parsers emit many tiny `Document`s. A short chunk can lack its subject, conditions, or link to the preceding sentence.
 
-### Dấu hiệu thường gặp
+### Common Warning Signs
 
-- Chunk chỉ chứa tiêu đề như “Điều kiện” hoặc “Ngoại lệ”.
-- Chunk chỉ chứa một con số hoặc một đơn vị.
-- Một câu bị tách thành nhiều phần làm mất chủ thể.
-- Chunk chỉ chứa header/footer hoặc số trang.
-- Chunk quá ngắn sau khi loại bỏ nội dung lặp hoặc ký tự không hữu ích.
+- A chunk contains only a heading such as "Conditions" or "Exceptions."
+- A chunk contains only a number or a unit.
+- A sentence is split into fragments, losing its subject.
+- A chunk contains only headers/footers or page numbers.
+- A chunk becomes tiny after stripping repeated content or junk characters.
 
-Ví dụ, hai chunk sau khó dùng độc lập:
+For example, these two chunks are hard to use independently:
 
 ~~~text
 Chunk A:
-Thời hạn xử lý
+Processing Time
 
 Chunk B:
-5 đến 7 ngày làm việc sau khi yêu cầu được phê duyệt.
+5 to 7 business days after the request is approved.
 ~~~
 
-Chunk B không cho biết đang nói về việc xử lý nào. Có thể gộp tiêu đề với câu mô tả:
+Chunk B does not say what is being processed. You can merge the heading with the explanatory sentence:
 
 ~~~text
-Thời hạn xử lý hoàn tiền
-Sau khi yêu cầu hoàn tiền được phê duyệt, khoản tiền được xử lý trong 5 đến 7 ngày làm việc.
+Refund Processing Time
+Once a refund request is approved, the funds are processed within 5 to 7 business days.
 ~~~
 
-### Cách xử lý
+### How to Handle Them
 
-**Gộp với chunk liền kề cùng ngữ cảnh.** Nếu một chunk chỉ có tiêu đề hoặc một câu ngắn, có thể ghép với đoạn tiếp theo thuộc cùng mục. Chỉ gộp khi chúng cùng tài liệu, phiên bản, section và phạm vi quyền. Không gộp qua ranh giới chương hoặc điều khoản chỉ vì chunk nhỏ.
+**Merge with an adjacent chunk sharing the same context.** If a chunk holds only a heading or a short sentence, merge it into the following paragraph in the same section. Merge only when both share the same document, version, section, and permission scope. Never merge across chapter or clause boundaries merely because a chunk is small.
 
-**Giữ tiêu đề cùng nội dung.** Khi chia theo heading, đưa tiêu đề cha hoặc breadcrumb vào nội dung chunk. Ví dụ “Chính sách hoàn tiền > Thời gian xử lý” giúp đoạn văn ngắn có ngữ cảnh mà không cần ghép với toàn bộ chương.
+**Keep headings with body content.** When splitting by heading, embed the parent heading or breadcrumb into the chunk text. For example, `Refund Policy > Processing Time` gives a short passage context without merging an entire chapter.
 
-**Giữ chunk ngắn nhưng có ý nghĩa.** Một cảnh báo, điều kiện phủ định hoặc định nghĩa ngắn có thể cần tồn tại riêng. Không loại bỏ chỉ vì nó dưới ngưỡng ký tự. Có thể bổ sung tên mục và nguồn để đoạn có thể hiểu được.
+**Keep short yet meaningful chunks.** A warning, negative condition, or brief definition may need to exist on its own. Do not discard it merely because it falls below a character threshold. Attach the section name and source so the passage remains intelligible.
 
-**Loại bỏ chunk không có thông tin.** Các đoạn chỉ chứa số trang, ký tự điều khiển, đường kẻ hoặc header/footer không có giá trị có thể được loại bỏ sau khi đã xác nhận không mang ý nghĩa nghiệp vụ.
+**Discard uninformative chunks.** Segments containing only page numbers, control characters, divider lines, or decorative headers/footers can be dropped after verifying they carry no business meaning.
 
-**Xử lý bảng theo cấu trúc.** Một hàng bảng có thể ngắn nhưng mang một cặp khóa/giá trị quan trọng. Hãy giữ tên cột hoặc tiêu đề bảng cùng hàng dữ liệu thay vì gộp tùy tiện nhiều hàng.
+**Handle tables structurally.** A table row may be short while carrying a critical key/value pair. Keep column names or table titles with the row instead of arbitrarily merging multiple rows.
 
-### Quy tắc gộp cần bảo toàn ranh giới
+### Merging Rules Must Respect Boundaries
 
-Trước khi gộp, kiểm tra tối thiểu:
+Before merging, check at minimum:
 
-1. Hai chunk có cùng docId và version không?
-2. Chúng có cùng section hoặc nằm liền nhau trong cùng mục không?
-3. Có khác tenant, accessGroup hoặc phạm vi quyền không?
-4. Gộp có làm vượt giới hạn token của embedding model không?
-5. Kết quả có giữ tiêu đề, số điều khoản và thứ tự nguồn không?
+1. Do both chunks share the same `docId` and `version`?
+2. Are they in the same section or directly adjacent within the same subsection?
+3. Do they share the same `tenant`, `accessGroup`, and permission scope?
+4. Will merging exceed the embedding model's token limit?
+5. Does the merged result preserve headings, clause numbers, and source ordering?
 
-Nếu câu trả lời cho các điều kiện về nguồn hoặc quyền là không, không gộp. Nếu gộp sẽ làm chunk quá dài, hãy giữ chunk ngắn nhưng bổ sung tiêu đề/ngữ cảnh cần thiết.
+If the answer to any source or permission check is no, do not merge. If merging would make the chunk too long, keep the chunk short and attach the required heading/context instead.
 
-## 4. Xử lý chunk quá dài
+## 4. Handling Chunks That Are Too Long
 
-Chunk quá dài thường xuất hiện khi mỗi file hoặc mỗi trang được lưu thành một Document duy nhất, parser không giữ ranh giới mục, hoặc splitter dùng kích thước lớn hơn nhu cầu truy xuất.
+Overly long chunks typically appear when an entire file or page is stored as one `Document`, parsers drop section boundaries, or splitters use sizes larger than retrieval requires.
 
-Chunk dài có một số vấn đề:
+Long chunks introduce several problems:
 
-- Embedding phải biểu diễn nhiều ý trong cùng một vector.
-- Truy vấn một chủ đề có thể khớp với nội dung phụ trong chunk.
-- Prompt nhận nhiều nội dung không liên quan và tiêu tốn token.
-- Câu trả lời khó chỉ ra câu hoặc đoạn nào thực sự hỗ trợ nhận định.
-- Một phần bằng chứng có thể bị cắt khi context vượt giới hạn.
+- Embeddings must compress multiple ideas into a single vector.
+- A query on one topic may match incidental content inside the chunk.
+- Prompts pull in irrelevant text and waste tokens.
+- Answers struggle to pinpoint which sentence or passage actually supports a claim.
+- Part of the evidence may get truncated when context exceeds limits.
 
-### Chọn điểm chia theo cấu trúc
+### Choose Split Points by Structure
 
-Nên ưu tiên các ranh giới có ý nghĩa:
+Prioritize meaningful boundaries:
 
-1. Chương hoặc heading.
-2. Mục và tiểu mục.
-3. Đoạn văn.
-4. Câu.
-5. Token hoặc ký tự, dùng như giới hạn cuối cùng.
+1. Chapter or heading.
+2. Section and subsection.
+3. Paragraph.
+4. Sentence.
+5. Token or character limit, as a last resort.
 
-Nếu một mục dài, có thể chia nhỏ theo đoạn hoặc câu nhưng giữ heading cha trong từng chunk. Với bảng, giữ tiêu đề cột và các hàng có quan hệ. Với mã nguồn, ưu tiên chia theo class, method hoặc khối logic thay vì cắt giữa biểu thức.
+If a section is long, split by paragraphs or sentences while keeping the parent heading in every chunk. For tables, keep column headers and related rows together. For source code, prefer splitting by class, method, or logical block rather than cutting mid-expression.
 
-### Dùng TokenTextSplitter trong Spring AI
+### Using TokenTextSplitter in Spring AI
 
-TokenTextSplitter là DocumentTransformer có thể chia danh sách Document theo kích thước token. Ví dụ:
+`TokenTextSplitter` is a `DocumentTransformer` that splits a list of `Document`s by token size. Example:
 
 ~~~java
 TokenTextSplitter splitter = TokenTextSplitter.builder()
@@ -155,59 +155,59 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.transform(sourceDocuments);
 ~~~
 
-Các giá trị trong ví dụ chỉ là điểm bắt đầu để thử nghiệm. Cần đo bằng tokenizer và đánh giá với tập câu hỏi đại diện.
+The values in this example are starting points for testing. Measure with a tokenizer and evaluate against a representative question set.
 
-- withChunkSize đặt kích thước chunk mục tiêu theo token.
-- withMinChunkSizeChars giúp kiểm soát đoạn nhỏ khi splitter tìm điểm ngắt.
-- withMinChunkLengthToEmbed đặt ngưỡng ký tự tối thiểu cho đoạn được giữ để embedding.
-- withMaxNumChunks giới hạn số chunk được tạo trong một lần xử lý.
-- withKeepSeparator quyết định giữ dấu phân cách trong nội dung chunk hay không.
+- `withChunkSize` sets the target chunk size in tokens.
+- `withMinChunkSizeChars` helps control small fragments when the splitter looks for break points.
+- `withMinChunkLengthToEmbed` sets the minimum character threshold for a segment to be retained for embedding.
+- `withMaxNumChunks` caps the number of chunks produced in one pass.
+- `withKeepSeparator` controls whether separators remain in chunk content.
 
-Tên và khả năng cấu hình cụ thể cần đối chiếu với phiên bản Spring AI đang dùng. Không giả định mọi phiên bản đều có cùng builder option.
+Verify exact names and configuration options against your active Spring AI version. Never assume every version exposes identical builder options.
 
-### Không chia chỉ bằng số ký tự
+### Never Split Purely by Character Count
 
-Cắt sau mỗi N ký tự có thể chia đôi câu, mã định danh, URL, biểu thức hoặc số liệu. Nếu phải dùng giới hạn ký tự vì hệ thống nguồn không có tokenizer, hãy tìm điểm ngắt gần nhất là dấu câu, xuống dòng hoặc ranh giới từ. Sau đó kiểm tra lại chunk với tokenizer của embedding model.
+Cutting every N characters can bisect sentences, identifiers, URLs, expressions, or numeric values. If you must fall back to a character limit because the source environment lacks a tokenizer, look for the nearest punctuation, newline, or word boundary. Then re-check the chunk with the embedding model's tokenizer.
 
-### Kích thước mục tiêu và giới hạn tối đa
+### Target Size and Hard Maximum
 
-Kích thước mục tiêu giúp phần lớn chunk có độ dài tương đối ổn định. Giới hạn tối đa bảo vệ pipeline khỏi các mục bất thường quá dài. Có thể dùng quy tắc:
+Target size keeps most chunks reasonably uniform in length. A hard maximum protects the pipeline from abnormally long sections. You can apply these rules:
 
-- Chunk trong vùng mục tiêu: giữ nguyên nếu cấu trúc tốt.
-- Chunk hơi dài: chia theo đoạn/câu gần nhất.
-- Chunk vượt giới hạn model: bắt buộc chia nhỏ hoặc từ chối xử lý.
-- Chunk ngắn nhưng có ý nghĩa: giữ lại và bổ sung ngữ cảnh.
+- Chunk within target range: keep intact if well-structured.
+- Slightly long chunk: split at the nearest paragraph/sentence boundary.
+- Chunk exceeding model limit: must split further or reject processing.
+- Short yet meaningful chunk: retain and enrich with context.
 
-Đừng tăng chunk size chỉ để giảm số vector. Điều đó có thể giảm chi phí lưu trữ nhưng làm retrieval kém chính xác và tăng token cho mỗi câu trả lời.
+Never increase chunk size just to lower vector counts. Doing so may trim storage costs while hurting retrieval precision and inflating tokens per answer.
 
-## 5. Xử lý chunk trùng lặp
+## 5. Handling Duplicate Chunks
 
-Trùng lặp có thể đến từ nhiều nguồn:
+Duplicates can arise from several sources:
 
-- Tài liệu được ingestion nhiều lần.
-- Nhiều file chứa cùng một nội dung.
-- Header/footer hoặc điều khoản mẫu lặp trên mỗi trang.
-- Chunk overlap cố ý giữ lại câu ở ranh giới.
-- Hai phiên bản tài liệu có nội dung gần giống.
-- Parser trích xuất một vùng nội dung nhiều lần.
+- Documents ingested multiple times.
+- Multiple files containing identical content.
+- Headers/footers or boilerplate clauses repeated on every page.
+- Chunk overlap intentionally repeating boundary sentences.
+- Two document versions sharing nearly identical text.
+- Parsers extracting a content region multiple times.
 
-Cần xác định loại trùng lặp trước khi loại bỏ. Không phải hai đoạn giống nhau luôn là một bản ghi có thể xóa.
+Identify the type of duplication before removing anything. Two identical passages are not always safe to delete.
 
-### Phân biệt các dạng trùng
+### Distinguishing Types of Duplication
 
-| Dạng | Ví dụ | Hướng xử lý |
+| Type | Example | Handling |
 |---|---|---|
-| Trùng chính xác trong cùng tài liệu/phiên bản | Cùng một đoạn xuất hiện hai lần do ingestion retry | Dedupe theo định danh và hash |
-| Header/footer lặp | Tên công ty và số trang lặp ở mọi trang | Phát hiện dòng lặp theo tần suất, chuyển thông tin cần giữ vào metadata |
-| Overlap giữa chunk kề nhau | Một vài câu cuối chunk trước xuất hiện đầu chunk sau | Giữ overlap vừa đủ; loại phần lặp khi ghép context |
-| Gần trùng | Hai đoạn khác vài từ hoặc khác định dạng | Dùng so sánh văn bản hoặc thuật toán near-duplicate có kiểm chứng |
-| Cùng nội dung từ nhiều nguồn | Hai tài liệu độc lập trích cùng quy định | Giữ provenance; chỉ hợp nhất nếu chính sách nguồn cho phép |
+| Exact duplicate in same doc/version | Same passage appears twice due to ingestion retry | Deduplicate by identifier and hash |
+| Repeated header/footer | Company name and page number repeated on every page | Detect high-frequency boundary lines; move useful info to metadata |
+| Overlap between adjacent chunks | Trailing sentences of one chunk appear at start of next | Keep overlap modest; strip overlap when assembling context |
+| Near-duplicate | Two passages differ by a few words or formatting | Use text comparison or validated near-duplicate algorithms |
+| Identical text from different sources | Two independent docs cite the same regulation | Preserve provenance; merge only if source policy permits |
 
-### Khử trùng lặp chính xác bằng hash
+### Exact Deduplication Using Hashes
 
-Một cách đơn giản là chuẩn hóa Unicode và khoảng trắng, sau đó tạo SHA-256. Chỉ so sánh trong cùng tenant, phạm vi truy cập, tài liệu, section và phiên bản để tránh xóa nhầm nội dung có cùng câu chữ nhưng đến từ các nguồn độc lập hoặc các phần có ngữ cảnh khác nhau.
+A straightforward approach normalizes Unicode and whitespace, then computes a SHA-256 hash. Compare only within the same tenant, access scope, document, section, and version to avoid deleting distinct content that happens to share wording across independent sources or contexts.
 
-Ví dụ helper Java:
+Example Java helper:
 
 ~~~java
 static String normalizedText(String text) {
@@ -236,7 +236,7 @@ static List<Document> deduplicateExact(List<Document> documents)
         String accessGroup = Objects.toString(metadata.get("accessGroup"), "");
         String section = Objects.toString(metadata.get("section"), "");
 
-        // Thiếu định danh nguồn: giữ nguyên, không gom vào một nhóm "unknown".
+        // Missing source identifier: keep intact, do not lump into an "unknown" group.
         String identity = !docId.isBlank() ? docId : source;
         if (identity.isBlank()) {
             unique.put("unidentified-" + index++, document);
@@ -253,61 +253,61 @@ static List<Document> deduplicateExact(List<Document> documents)
 }
 ~~~
 
-Các import cần có gồm Normalizer, StandardCharsets, MessageDigest, NoSuchAlgorithmException, HexFormat, Map, Objects, LinkedHashMap, ArrayList và List. Ví dụ dùng các API Java hiện đại; nếu dự án dùng Java cũ hơn, thay HexFormat bằng bộ mã hóa hexadecimal phù hợp.
+Required imports include `Normalizer`, `StandardCharsets`, `MessageDigest`, `NoSuchAlgorithmException`, `HexFormat`, `Map`, `Objects`, `LinkedHashMap`, `ArrayList`, and `List`. The example uses modern Java APIs; on older Java versions, replace `HexFormat` with an appropriate hex encoder.
 
-Hash chỉ phát hiện nội dung giống nhau sau bước chuẩn hóa đã chọn. Không nên lowercase hoặc bỏ dấu câu một cách máy móc vì chữ hoa/chữ thường, dấu câu và ký hiệu có thể làm thay đổi mã sản phẩm, điều khoản hoặc ý nghĩa. Nếu bỏ một bản sao, hãy lưu báo cáo dedupe ghi lại chunk giữ lại, chunk bị bỏ, docId, version và vị trí nguồn để không mất khả năng kiểm toán.
+Hashing detects identical content only after the chosen normalization step. Never blindly lowercase or strip punctuation, as casing, punctuation, and symbols can alter product codes, clauses, or meaning. Whenever discarding a duplicate, write a dedupe report recording the retained chunk, dropped chunk, `docId`, `version`, and source location to preserve auditability.
 
-### Phát hiện gần trùng
+### Detecting Near-Duplicates
 
-Hai đoạn có thể khác vài ký tự nhưng vẫn gần như cùng nội dung, ví dụ một đoạn có thêm ngày cập nhật hoặc cách viết khác. Có thể dùng:
+Two passages may differ by a few characters while conveying nearly identical content—for instance, one includes an updated date or minor rewording. You can use:
 
-- Similarity trên tập n-gram ký tự/từ.
-- MinHash hoặc locality-sensitive hashing để tìm ứng viên.
-- So sánh cosine giữa embedding như tín hiệu phát hiện ứng viên.
-- So sánh cấu trúc và metadata nguồn trước khi quyết định hợp nhất.
+- Similarity over character or word n-gram sets.
+- MinHash or locality-sensitive hashing to surface candidates.
+- Cosine similarity between embeddings as a candidate-detection signal.
+- Structural and source metadata comparisons before deciding to merge.
 
-Embedding similarity cao không đủ để kết luận hai chunk là bản sao. Hai đoạn có thể nói về cùng chủ đề nhưng chứa các điều kiện, ngày hiệu lực hoặc con số khác nhau. Với chính sách và tài liệu pháp lý, phải giữ các khác biệt này và đánh giá tính thẩm quyền/phiên bản.
+High embedding similarity alone is not enough to declare two chunks duplicates. Two passages on the same topic may differ in conditions, effective dates, or numeric values. For policies and legal documents, preserve these differences and evaluate authority/versioning.
 
-Một quy trình an toàn là tìm ứng viên gần trùng, so sánh nội dung và metadata, sau đó chỉ gộp khi xác nhận cùng nguồn logic và cùng phiên bản. Giữ bản đồ provenance của mọi chunk được hợp nhất.
+A safe workflow finds near-duplicate candidates, compares text and metadata, and merges only after confirming identical logical source and version. Keep a provenance map of all merged chunks.
 
-### Loại bỏ header/footer lặp
+### Stripping Repeated Headers and Footers
 
-Nếu một dòng xuất hiện ở hầu hết trang, có thể là header/footer. Đếm tần suất dòng theo tài liệu, chuẩn hóa khoảng trắng và nhận diện dòng lặp ở vị trí đầu/cuối trang. Tuy nhiên, không loại bỏ tiêu đề chương, số điều khoản hoặc ngày hiệu lực chỉ vì chúng xuất hiện nhiều lần.
+If a line appears on nearly every page, it is likely a header or footer. Count line frequencies per document, normalize whitespace, and detect repeated lines at page tops/bottoms. However, never strip chapter titles, clause numbers, or effective dates solely because they repeat frequently.
 
-Một lựa chọn là chuyển tên tài liệu, trang và ngày phát hành vào metadata, rồi loại phần trang trí khỏi nội dung chunk. Điều này giảm nhiễu mà vẫn giữ thông tin truy vết.
+One option is moving document title, page number, and publication date into metadata, then stripping decorative boilerplate from chunk text. This cuts noise while retaining traceability.
 
-## 6. Overlap: giữ ngữ cảnh mà không nhân bản quá nhiều
+## 6. Overlap: Preserving Context Without Over-Duplication
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liền kề. Ví dụ, chunk thứ nhất kết thúc bằng hai câu và chunk tiếp theo bắt đầu bằng chính hai câu đó. Mục tiêu là tránh mất ngữ cảnh khi ranh giới chia cắt một ý.
+Overlap is content repeated between two adjacent chunks. For example, the first chunk ends with two sentences and the next chunk begins with those same two sentences. The goal is avoiding lost context when a boundary splits an idea.
 
-Overlap quá nhỏ có thể làm câu bị tách rời. Overlap quá lớn khiến nhiều chunk chứa cùng nội dung, làm tăng số vector và khiến top-k bị chiếm bởi các đoạn gần như giống nhau.
+Too little overlap can leave sentences disconnected. Too much overlap causes many chunks to share identical content, inflating vector counts and causing top-k results to fill with near-identical hits.
 
-Khi chọn overlap:
+When choosing overlap:
 
-- Bắt đầu với overlap nhỏ so với chunk size.
-- Ưu tiên giữ trọn câu hoặc đoạn có quan hệ thay vì chọn một tỷ lệ cố định.
-- Đánh giá số câu bị lặp giữa các chunk kề nhau.
-- Kiểm tra top-k có trả về nhiều chunk kề nhau chỉ khác một phần nhỏ không.
-- Khi tạo context, có thể loại phần overlap đã xuất hiện trong chunk trước nếu bảo đảm thứ tự và nguồn.
+- Start with a small overlap relative to chunk size.
+- Prefer keeping whole related sentences or paragraphs intact rather than enforcing a rigid percentage.
+- Track how many sentences repeat across adjacent chunks.
+- Check whether top-k returns multiple neighboring chunks differing only slightly.
+- During context assembly, strip overlapping text already present in a prior chunk when ordering and provenance are verified.
 
-Overlap không phải là cách sửa mọi chunk quá ngắn. Nếu một chunk chỉ chứa tiêu đề, hãy gắn tiêu đề với nội dung của mục. Nếu một chunk quá dài, hãy chia theo cấu trúc. Đừng tăng overlap để che giấu vấn đề ranh giới.
+Overlap is not a cure-all for tiny chunks. If a chunk contains only a heading, attach the heading to its section content. If a chunk is too long, split by structure. Never increase overlap just to mask broken boundary handling.
 
-## 7. Tạo một DocumentTransformer cho quy tắc riêng
+## 7. Building a DocumentTransformer for Custom Rules
 
-TokenTextSplitter xử lý việc chia theo kích thước. Các quy tắc nghiệp vụ như loại bỏ đoạn rỗng, phát hiện hash trùng, gắn breadcrumb hoặc ghi báo cáo dedupe có thể đặt trong một transformer của ứng dụng.
+`TokenTextSplitter` handles size-based splitting. Business rules such as dropping empty segments, detecting hash duplicates, attaching breadcrumbs, or recording dedupe reports can live in an application transformer.
 
-Một transformer có thể thực hiện các bước theo thứ tự:
+A transformer can execute these steps in order:
 
-1. Chuẩn hóa newline và Unicode mà không thay đổi dữ kiện.
-2. Loại Document rỗng hoặc chỉ chứa ký tự không có ý nghĩa.
-3. Kiểm tra metadata bắt buộc.
-4. Chạy splitter cho tài liệu dài.
-5. Đánh dấu chunk ngắn để gộp hoặc review.
-6. Phát hiện trùng chính xác trong cùng docId/version.
-7. Ghi báo cáo về chunk bị gộp hoặc loại bỏ.
-8. Trả danh sách Document đạt tiêu chí cho bước embedding.
+1. Normalize newlines and Unicode without altering facts.
+2. Drop empty `Document`s or segments containing only meaningless characters.
+3. Validate required metadata.
+4. Run the splitter on long documents.
+5. Flag short chunks for merging or review.
+6. Detect exact duplicates within the same `docId`/`version`.
+7. Record reports on merged or dropped chunks.
+8. Return qualifying `Document`s to the embedding step.
 
-Ví dụ cách ghép các bước trong service:
+Example service orchestration:
 
 ~~~java
 List<Document> extracted = reader.read();
@@ -323,166 +323,165 @@ List<Document> accepted = chunkQualityGate.apply(deduplicated);
 vectorStore.write(accepted);
 ~~~
 
-Trong ví dụ, normalizer và chunkQualityGate là thành phần do ứng dụng định nghĩa; deduplicateExact là helper minh họa ở phần trước. Với dữ liệu thực tế, quality gate không nên tự động xóa mọi chunk ngắn. Nó cần có ít nhất ba kết quả: ACCEPT, MERGE_OR_REVIEW và REJECT, cùng lý do cụ thể.
+In this example, `normalizer` and `chunkQualityGate` are application-defined components; `deduplicateExact` is the helper shown earlier. With real data, a quality gate should not automatically delete every short chunk. It should support at least three outcomes—`ACCEPT`, `MERGE_OR_REVIEW`, and `REJECT`—along with explicit reasons.
 
-### Phân loại chunk theo quyết định
+### Classifying Chunks by Action
 
-| Quyết định | Điều kiện ví dụ | Hành động |
+| Decision | Example Condition | Action |
 |---|---|---|
-| ACCEPT | Đủ ngữ cảnh, trong giới hạn token, metadata hợp lệ | Cho phép embedding |
-| MERGE | Quá ngắn và có chunk cùng mục liền kề | Gộp rồi đo lại kích thước |
-| SPLIT | Quá dài hoặc chứa nhiều chủ đề | Chia theo heading/đoạn/câu |
-| DEDUPLICATE | Hash trùng trong cùng nguồn và phiên bản | Giữ bản chuẩn, lưu provenance |
-| REVIEW | Gần trùng, thiếu metadata hoặc cấu trúc không rõ | Chuyển người kiểm tra |
-| REJECT | Rỗng, chỉ có boilerplate hoặc nguồn không hợp lệ | Loại khỏi index, ghi lý do |
+| ACCEPT | Sufficient context, within token limit, valid metadata | Allow embedding |
+| MERGE | Too short with an adjacent chunk in the same section | Merge and re-measure size |
+| SPLIT | Too long or spans multiple topics | Split by heading/paragraph/sentence |
+| DEDUPLICATE | Duplicate hash within same source and version | Keep canonical copy; record provenance |
+| REVIEW | Near-duplicate, missing metadata, or unclear structure | Route to human review |
+| REJECT | Empty, pure boilerplate, or invalid source | Exclude from index; log reason |
 
-Nên giữ trạng thái và lý do trong báo cáo ingestion. Khi một chunk bị loại, cần biết vì sao và có thể tái tạo quyết định đó sau này.
+Persist statuses and reasons in ingestion reports. Whenever a chunk is excluded, you should know why and be able to reproduce that decision later.
 
-## 8. Bảo toàn metadata và nguồn khi gộp/chia
+## 8. Preserving Metadata and Provenance When Merging or Splitting
 
-Khi chia một Document thành nhiều chunk, mỗi chunk cần giữ các metadata nguồn như docId, source, version, page hoặc section. Khi gộp nhiều chunk, cần xác định metadata nào giống nhau và metadata nào phải biểu diễn thành tập giá trị.
+When splitting one `Document` into multiple chunks, each chunk must retain source metadata such as `docId`, `source`, `version`, `page`, or `section`. When merging multiple chunks, identify which metadata is shared and which must be represented as a collection of values.
 
-Không gộp hai chunk khác tenant hoặc khác phạm vi quyền. Không gộp hai phiên bản tài liệu chỉ vì nội dung gần giống. Nếu gộp các đoạn từ nhiều trang, hãy giữ danh sách trang nguồn hoặc liên kết đến registry lưu provenance.
+Never merge two chunks from different tenants or permission scopes. Never merge two versions of a document solely because their text looks similar. When merging segments across pages, retain the list of source pages or link to a provenance registry.
 
-Các trường nên cân nhắc:
+Fields to consider:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| docId | Tài liệu gốc |
-| version | Phiên bản nội dung |
-| source | Đường dẫn hoặc định danh nguồn |
-| section | Heading/mục chứa chunk |
-| pageStart/pageEnd | Khoảng trang nếu chunk đi qua nhiều trang |
-| chunkIndex | Thứ tự chunk trong tài liệu |
-| chunkId | Định danh ổn định của chunk |
-| contentHash | Hash sau chuẩn hóa |
-| transformVersion | Phiên bản quy tắc chuẩn hóa/chunking |
+| docId | Original document |
+| version | Content version |
+| source | Source path or identifier |
+| section | Heading/section containing the chunk |
+| pageStart/pageEnd | Page range if chunk spans multiple pages |
+| chunkIndex | Chunk order within the document |
+| chunkId | Stable identifier of the chunk |
+| contentHash | Hash after normalization |
+| transformVersion | Version of normalization/chunking rules |
 
-Chunk ID ổn định giúp ingestion có thể chạy lại mà không tạo bản sao. Có thể tạo ID từ docId, version, section và chunkIndex hoặc từ một khóa nghiệp vụ ổn định khác. Nếu cách chunking thay đổi, transformVersion giúp phân biệt index được tạo bởi cấu hình nào.
+Stable chunk IDs make ingestion idempotent across retries without creating duplicates. Construct IDs from `docId`, `version`, `section`, and `chunkIndex`, or another stable business key. If chunking rules change, `transformVersion` distinguishes which configuration built which index.
 
-## 9. Kiểm tra kết quả sau khi điều chỉnh
+## 9. Verifying Results After Tuning
 
-Không kết luận cấu hình tốt chỉ vì số chunk giảm hoặc kích thước đồng đều hơn. Phải kiểm tra xem retrieval và câu trả lời có cải thiện không.
+Do not conclude a configuration is better simply because chunk counts fell or sizes look uniform. Verify whether retrieval and answer quality actually improved.
 
-### Kiểm tra ở cấp chunk
+### Chunk-Level Checks
 
-- Không còn chunk rỗng hoặc chỉ chứa boilerplate.
-- Chunk ngắn có ý nghĩa độc lập hoặc đã được gắn heading/context.
-- Chunk dài nằm trong giới hạn embedding và ngân sách prompt.
-- Chunk không cắt rời phủ định, điều kiện, số liệu và đơn vị.
-- Chunk trùng chính xác được xử lý theo đúng phạm vi nguồn/phiên bản.
-- Metadata và thứ tự nguồn còn nguyên.
+- No empty chunks or boilerplate-only chunks remain.
+- Short chunks are self-explanatory or enriched with headings/context.
+- Long chunks stay within embedding limits and prompt budgets.
+- Chunks never slice apart negations, conditions, numbers, and units.
+- Exact duplicates are handled strictly within source/version scope.
+- Metadata and source ordering remain intact.
 
-### Kiểm tra ở cấp retrieval
+### Retrieval-Level Checks
 
-Dùng bộ câu hỏi có đáp án kiểm chứng. Với mỗi câu hỏi, ghi tài liệu và chunk kỳ vọng. Sau khi thay chunk size, overlap hoặc dedupe, so sánh:
+Use a benchmark question set with verified answers. For each question, record expected documents and chunks. After changing chunk size, overlap, or deduplication, compare:
 
-- Recall@k: bằng chứng cần thiết có xuất hiện trong top-k không?
-- Precision@k: có bao nhiêu kết quả đầu thực sự liên quan?
-- MRR hoặc nDCG: bằng chứng quan trọng được xếp hạng ở vị trí nào?
-- Unique-source ratio: top-k có đến từ nhiều nguồn/đoạn độc lập hay chủ yếu là bản lặp?
-- Context token count: tổng token được đưa vào prompt có giảm không?
-- Answer correctness và citation accuracy: câu trả lời có đúng và dẫn đúng nguồn không?
+- `Recall@k`: does the required evidence appear in top-k?
+- `Precision@k`: how many top results are genuinely relevant?
+- `MRR` or `nDCG`: how highly is key evidence ranked?
+- Unique-source ratio: do top-k results come from diverse independent sources/segments or mostly duplicates?
+- Context token count: did total prompt tokens drop?
+- Answer correctness and citation accuracy: are answers accurate and properly cited?
 
-Một chỉ số dedupe cao chưa chắc là tốt. Nếu hệ thống loại nhầm các điều khoản khác phiên bản, retrieval có thể mất bằng chứng cần thiết. Cần đánh giá cả độ chính xác lẫn khả năng truy vết.
+A high deduplication rate is not automatically good. If the system accidentally strips clauses across different versions, retrieval may lose essential evidence. Evaluate both accuracy and traceability.
 
-### Kiểm tra các trường hợp biên
+### Testing Edge Cases
 
-Tập kiểm thử nên có:
+Your test suite should cover:
 
-1. Tiêu đề ngắn theo sau bởi đoạn giải thích.
-2. Câu phủ định ngắn nhưng quan trọng.
-3. Bảng có hàng ngắn và tên cột.
-4. Một mục dài hơn giới hạn chunk.
-5. Header/footer lặp ở nhiều trang.
-6. Hai đoạn gần giống nhưng khác ngày hiệu lực.
-7. Nội dung overlap giữa hai chunk liền kề.
-8. Hai tài liệu độc lập có câu chữ giống nhau.
-9. Tài liệu có nhiều tenant hoặc accessGroup.
-10. Tài liệu được ingestion lại sau retry.
+1. Short heading followed by an explanatory paragraph.
+2. Short yet critical negative statement.
+3. Table with short rows and column headers.
+4. Section longer than the chunk limit.
+5. Repeated headers/footers across multiple pages.
+6. Two near-identical passages with different effective dates.
+7. Overlap content between two adjacent chunks.
+8. Two independent documents containing identical wording.
+9. Documents spanning multiple tenants or `accessGroup`s.
+10. Document re-ingested after a retry.
 
-## 10. Ví dụ thực hành với chính sách hoàn tiền
+## 10. Practical Example With a Refund Policy
 
-Giả sử nguồn có nội dung:
+Suppose a source document reads:
 
 ~~~text
-Chính sách hoàn tiền
+Refund Policy
 
-1. Thời hạn
-Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 30 ngày kể từ ngày nhận hàng.
+1. Deadline
+Customers may submit a refund request within 30 days from the delivery date.
 
-2. Điều kiện
-Sản phẩm phải chưa qua sử dụng và còn bao bì gốc.
+2. Eligibility Conditions
+Products must be unused and in their original packaging.
 
-3. Ngoại lệ
-Thẻ quà tặng kỹ thuật số không được hoàn tiền.
+3. Exceptions
+Digital gift cards are non-refundable.
 ~~~
 
-Một cách chia sai có thể tạo ra:
+A flawed split might yield:
 
-| Chunk | Nội dung | Vấn đề |
+| Chunk | Content | Problem |
 |---|---|---|
-| C01 | Chính sách hoàn tiền | Chỉ có tiêu đề |
-| C02 | 1. Thời hạn | Quá ngắn, thiếu dữ kiện |
-| C03 | Khách hàng có thể gửi yêu cầu hoàn tiền trong vòng 30 ngày... | Có thể hợp lệ nếu giữ đủ câu |
-| C04 | 2. Điều kiện | Tiêu đề đứng riêng |
-| C05 | Sản phẩm phải chưa qua sử dụng... | Cần giữ tên mục để hiểu điều kiện |
-| C06 | 3. Ngoại lệ | Tiêu đề đứng riêng |
-| C07 | Thẻ quà tặng kỹ thuật số không được hoàn tiền. | Câu ngắn nhưng có ý nghĩa quan trọng |
+| C01 | Refund Policy | Title only |
+| C02 | 1. Deadline | Too short, lacks facts |
+| C03 | Customers may submit a refund request within 30 days... | Valid if full sentence is preserved |
+| C04 | 2. Eligibility Conditions | Standalone heading |
+| C05 | Products must be unused... | Needs section name to understand condition |
+| C06 | 3. Exceptions | Standalone heading |
+| C07 | Digital gift cards are non-refundable. | Short sentence, yet critical fact |
 
-Cách xử lý đề xuất:
+Recommended handling:
 
-- Gộp C01 và C02 vào breadcrumb hoặc heading cho C03.
-- Giữ C03 với nội dung đầy đủ và metadata section=refund-period.
-- Gắn tiêu đề “Điều kiện hoàn tiền” vào C05.
-- Giữ C07 vì đó là ngoại lệ quan trọng; gắn tiêu đề “Ngoại lệ hoàn tiền”.
-- Không gộp C07 với một mục không liên quan chỉ để tăng kích thước.
+- Merge C01 and C02 into a breadcrumb or heading for C03.
+- Keep C03 with full text and metadata `section=refund-period`.
+- Attach the heading "Refund Eligibility Conditions" to C05.
+- Retain C07 because it is a crucial exception; attach the heading "Refund Exceptions."
+- Never merge C07 into an unrelated section merely to pad size.
 
-Nếu tài liệu có thêm nhiều điều khoản, dùng splitter để chia mục dài thành các chunk nhỏ hơn. Nếu hai trang có cùng footer, loại footer khỏi nội dung nhưng giữ số trang trong metadata.
+If the document contains additional clauses, use a splitter to break long sections into smaller chunks. If two pages share the same footer, strip the footer from text while retaining page numbers in metadata.
 
-Tạo các câu hỏi kiểm chứng:
+Create verification questions:
 
-| Câu hỏi | Bằng chứng kỳ vọng |
+| Question | Expected Evidence |
 |---|---|
-| Tôi có bao lâu để yêu cầu hoàn tiền? | C03, mục thời hạn |
-| Sản phẩm phải đáp ứng điều kiện gì? | C05, mục điều kiện |
-| Thẻ quà tặng kỹ thuật số có được hoàn tiền không? | C07, mục ngoại lệ |
-| Chính sách hoàn tiền có hiệu lực từ ngày nào? | Chỉ trả lời nếu nguồn có metadata/ngày hiệu lực được cung cấp |
+| How long do I have to request a refund? | C03, deadline section |
+| What condition must the product meet? | C05, eligibility section |
+| Are digital gift cards refundable? | C07, exceptions section |
+| When did the refund policy take effect? | Answer only if source provides effective-date metadata |
 
-Sau khi ghi vào VectorStore, kiểm tra kết quả top-k và citation. Đặc biệt, câu hỏi về ngoại lệ cần tìm được C07 dù chunk này ngắn. Nếu quality gate loại mọi chunk dưới 100 ký tự, hệ thống có thể mất chính điều khoản quan trọng này.
+After writing to `VectorStore`, verify top-k results and citations. Specifically, the exception question must retrieve C07 even though that chunk is short. If a quality gate drops every chunk under 100 characters, the system risks losing this critical clause.
 
-## 11. Bài thực hành hoàn thành
+## 11. Hands-On Exercise
 
-1. Chọn một tài liệu có tiêu đề, nhiều mục, bảng và header/footer.
-2. Chạy reader và lưu danh sách Document gốc cùng metadata.
-3. Dùng TokenTextSplitter tạo baseline; ghi số chunk và phân bố token.
-4. Tìm chunk chỉ chứa tiêu đề, số trang hoặc một câu thiếu chủ thể.
-5. Gộp các chunk ngắn cùng section; giữ riêng điều kiện ngắn nhưng quan trọng.
-6. Tìm chunk vượt giới hạn; chia theo heading, đoạn hoặc câu.
-7. Tính hash để phát hiện bản trùng chính xác trong cùng docId/version.
-8. Phát hiện header/footer lặp và kiểm tra nội dung gần trùng.
-9. Giữ provenance cho mọi chunk được gộp hoặc loại bỏ.
-10. Ghi tập chunk mới vào index thử nghiệm và chạy bộ câu hỏi kiểm chứng.
-11. So sánh Recall@k, Precision@k, số token context, citation và chi phí embedding.
-12. Chọn cấu hình có chất lượng retrieval phù hợp và ghi lại transformVersion.
+1. Select a document containing headings, multiple sections, tables, and headers/footers.
+2. Run the reader and save the original `Document` list along with metadata.
+3. Run `TokenTextSplitter` to establish a baseline; record chunk counts and token distribution.
+4. Identify chunks containing only headings, page numbers, or subjectless sentences.
+5. Merge short chunks within the same section; keep short yet critical conditions separate.
+6. Find oversized chunks; split by heading, paragraph, or sentence.
+7. Compute hashes to detect exact duplicates within the same `docId`/`version`.
+8. Detect repeated headers/footers and inspect near-duplicate content.
+9. Preserve provenance for every merged or discarded chunk.
+10. Write the updated chunk set to a test index and run the verification question set.
+11. Compare `Recall@k`, `Precision@k`, context token count, citations, and embedding cost.
+12. Pick the configuration with strong retrieval quality and record `transformVersion`.
 
-Bài thực hành đạt khi người học giải thích được vì sao một chunk được giữ, gộp, chia, khử trùng hoặc chuyển review; chứng minh các dữ kiện quan trọng vẫn truy xuất được; và xác định được nguồn của từng chunk sau khi biến đổi.
+The exercise succeeds when you can explain why each chunk was kept, merged, split, deduplicated, or routed to review; demonstrate that critical facts remain retrievable; and trace every chunk back to its source after transformation.
 
-## 12. Checklist trước khi ghi chunk vào VectorStore
+## 12. Checklist Before Writing Chunks to VectorStore
 
-- [ ] Đã đo kích thước bằng tokenizer phù hợp với embedding model.
-- [ ] Chunk rỗng hoặc chỉ chứa boilerplate đã được xử lý.
-- [ ] Chunk ngắn có ý nghĩa hoặc được bổ sung heading/context.
-- [ ] Không gộp qua ranh giới section, version, tenant hoặc quyền truy cập.
-- [ ] Chunk dài đã được chia theo cấu trúc và không cắt rời dữ kiện.
-- [ ] Overlap đủ giữ ngữ cảnh nhưng không nhân bản quá mức.
-- [ ] Trùng chính xác được kiểm tra trong cùng phạm vi nguồn và phiên bản.
-- [ ] Near-duplicate được review, không xóa chỉ dựa trên embedding similarity.
-- [ ] Header/footer lặp được xử lý nhưng metadata nguồn vẫn còn.
-- [ ] Mọi chunk giữ docId, source, version và vị trí cần thiết.
-- [ ] Chunk bị gộp hoặc loại có báo cáo provenance và lý do.
-- [ ] Đã chạy đánh giá retrieval và câu trả lời trên bộ câu hỏi chuẩn.
-- [ ] Đã ghi lại cấu hình splitter, dedupe và transformVersion.
+- [ ] Sizes measured using a tokenizer matching the embedding model.
+- [ ] Empty or boilerplate-only chunks handled.
+- [ ] Short chunks are meaningful or enriched with headings/context.
+- [ ] No merging across section, version, tenant, or permission boundaries.
+- [ ] Long chunks split by structure without breaking facts apart.
+- [ ] Overlap preserves context without excessive duplication.
+- [ ] Exact duplicates checked within source and version scope.
+- [ ] Near-duplicates reviewed rather than deleted on embedding similarity alone.
+- [ ] Repeated headers/footers handled while preserving source metadata.
+- [ ] Every chunk retains required `docId`, `source`, `version`, and location.
+- [ ] Merged or dropped chunks have provenance and reason logs.
+- [ ] Retrieval and answer evaluation run against a benchmark question set.
+- [ ] Splitter, dedupe configuration, and `transformVersion` recorded.
 
-Xử lý chunk ngắn, dài và trùng lặp là quá trình cân bằng giữa ngữ cảnh, độ chính xác retrieval, khả năng truy vết và chi phí. Khi có tiêu chí đo lường, quy tắc biến đổi rõ ràng và bộ câu hỏi kiểm chứng, pipeline SPRING_AI_RAG có thể tạo các đoạn dữ liệu hữu ích cho embedding và cung cấp bằng chứng tốt hơn cho bước generation.
-
+Handling short, long, and duplicate chunks is a balancing act among context, retrieval precision, traceability, and cost. With measurable criteria, clear transformation rules, and verification questions, a `SPRING_AI_RAG` pipeline can produce clean units for embedding and supply stronger evidence to generation.

@@ -1,24 +1,24 @@
-# Optimistic locking, retry và yêu cầu idempotency theo store
+# Optimistic Locking, Retries, and Store-Specific Idempotency Requirements
 
-## 1. Ba cơ chế giải quyết ba vấn đề khác nhau
+## 1. Three Mechanisms Solving Three Different Problems
 
-Một dịch vụ nhận yêu cầu giữ một suất học cuối cùng. Hai request cùng đọc số suất còn lại bằng 1, rồi cùng ghi kết quả bằng 0. Nếu cả hai đều báo thành công, ứng dụng đã bán hai suất dù dữ liệu cuối cùng vẫn trông hợp lệ.
+A service receives a request to reserve the last remaining spot in a course. Both requests read the remaining spots as 1, and both write the result as 0. If both report success, the application has sold two spots even though the final data still looks valid.
 
-Optimistic locking giúp phát hiện việc dữ liệu đã thay đổi kể từ lúc đọc. Retry cho phép thực hiện lại một lần thử khi loại lỗi đó có thể phục hồi. Idempotency giúp một yêu cầu logic bị gửi lặp không tạo tác dụng nghiệp vụ lặp. Ba cơ chế cần phối hợp nhưng không thay thế nhau.
+Optimistic locking detects that data has changed since it was read. Retries allow re-executing an attempt when that type of error is recoverable. Idempotency ensures a retried logical request does not produce duplicate business effects. The three mechanisms must work together, not substitute for one another.
 
-| Cơ chế | Câu hỏi chính | Không tự bảo đảm |
+| Mechanism | Main question | Does not guarantee on its own |
 | --- | --- | --- |
-| Optimistic locking | Bản ghi có còn ở phiên bản tôi đã đọc không? | Cùng một request chỉ được xử lý một lần |
-| Retry | Có thể thực hiện lại công việc sau lỗi tạm thời không? | Lần trước chắc chắn chưa commit |
-| Idempotency | Gửi lại cùng yêu cầu có tạo thêm tác dụng nghiệp vụ không? | Hai yêu cầu khác nhau không tranh chấp cùng dữ liệu |
+| Optimistic locking | Is the record still at the version I read? | That the same request is processed only once |
+| Retry | Can the work be re-executed after a transient error? | That the previous attempt definitely did not commit |
+| Idempotency | Does resending the same request create extra business effects? | That two different requests do not contend over the same data |
 
-Trong Spring Data Commons, repository, CRUD và metadata cung cấp cách tổ chức truy cập dữ liệu dùng chung. Semantics của version, transaction, ghi có điều kiện và thông báo lỗi vẫn phụ thuộc Spring Data module cùng datastore thực tế. Không nên suy ra rằng một annotation hoặc một phương thức `save()` sẽ có cùng bảo đảm trên mọi kho.
+In Spring Data Commons, repositories, CRUD, and metadata provide a shared way to organize data access. The semantics of versioning, transactions, conditional writes, and error reporting still depend on the specific Spring Data module and datastore. Never infer that an annotation or a `save()` method carries the same guarantees across every store.
 
-## 2. Optimistic locking dựa trên phiên bản như thế nào?
+## 2. How Does Version-Based Optimistic Locking Work?
 
-### 2.1. Từ đọc đến ghi có điều kiện
+### 2.1. From Read to Conditional Write
 
-Giả sử bản ghi tồn kho có trạng thái:
+Suppose an inventory record has the state:
 
 ```text
 id = 42
@@ -26,10 +26,10 @@ available = 1
 version = 7
 ```
 
-Hai tiến trình cùng đọc phiên bản 7. Khi ghi, điều kiện không chỉ là đúng ID mà còn phải đúng phiên bản đã đọc:
+Two processes both read version 7. On write, the condition is not just matching the ID, but also matching the version that was read:
 
 ```sql
--- Minh họa compare-and-set cho một cơ sở dữ liệu quan hệ.
+-- Illustrating compare-and-set for a relational database.
 UPDATE stock
 SET available = :new_available,
     version = version + 1
@@ -37,35 +37,35 @@ WHERE id = :id
   AND version = :expected_version;
 ```
 
-Luồng cạnh tranh có thể diễn ra như sau:
+A contention flow can unfold as follows:
 
 ```text
-A đọc: available=1, version=7
-B đọc: available=1, version=7
-A ghi với điều kiện version=7 -> thành công, version thành 8
-B ghi với điều kiện version=7 -> không còn khớp
+A reads: available=1, version=7
+B reads: available=1, version=7
+A writes with condition version=7 -> succeeds, version becomes 8
+B writes with condition version=7 -> no longer matches
 ```
 
-Trong đường ghi có hỗ trợ optimistic locking, kết quả không khớp được diễn giải thành xung đột, thường thông qua một exception thuộc họ `OptimisticLockingFailureException` sau khi được tầng tích hợp dịch exception phù hợp.
+In a write path supporting optimistic locking, the mismatch is interpreted as a conflict, typically via an exception in the `OptimisticLockingFailureException` hierarchy after appropriate exception translation by the integration layer.
 
-Câu SQL chỉ minh họa cơ chế. Tên cột, cách cập nhật version và đường phát hiện lỗi do provider hoặc module quyết định. Không tự viết SQL tương tự rồi mặc định nó sẽ tạo đúng exception của repository.
+The SQL only illustrates the mechanism. Column names, how versions are updated, and how errors are detected are determined by the provider or module. Do not write similar SQL manually and assume it automatically produces the repository's exact exception.
 
-### 2.2. Xung đột bảo vệ dữ liệu, không quyết định nghiệp vụ thay ứng dụng
+### 2.2. Conflicts Protect Data; They Do Not Make Business Decisions for the Application
 
-Khi B gặp xung đột, ứng dụng cần đọc lại trạng thái mới. Nếu suất đã hết, kết quả nghiệp vụ hợp lệ là từ chối đăng ký, không phải tiếp tục ghi bằng mọi giá.
+When B encounters a conflict, the application must re-read the new state. If no spots remain, the valid business outcome is rejecting the registration, not forcing the write at all costs.
 
-Với thông tin cá nhân được sửa trên màn hình, retry tự động còn có thể không phù hợp. Người dùng sửa từ một bản dữ liệu cũ cần biết có thay đổi khác để quyết định hợp nhất. Việc âm thầm đọc lại rồi ghi toàn bộ dữ liệu từ form cũ có thể ghi đè thay đổi mới mà optimistic locking vừa phát hiện.
+For profile details edited on a screen, automatic retries can even be inappropriate. A user editing from stale data needs to know another change occurred in order to decide how to merge. Silently re-reading and overwriting with the entire payload from an old form can clobber the newer change that optimistic locking just detected.
 
-Do đó, cần phân biệt:
+Therefore, distinguish:
 
-- **Lệnh có thể tính lại:** giữ một suất nếu vẫn còn, cộng một lượng vào bộ đếm, chuyển trạng thái khi điều kiện còn đúng.
-- **Bản cập nhật dựa trên snapshot của người dùng:** thay nội dung bằng giá trị từ biểu mẫu đã mở trước đó; thường cần trả xung đột hoặc cơ chế hợp nhất có chủ đích.
+- **Recomputable commands:** reserve a spot if still available, add an amount to a counter, transition state while a condition still holds.
+- **Updates based on a user's snapshot:** replace content with values from a previously opened form; usually must return a conflict or use an explicit merge policy.
 
-## 3. Version phải được ánh xạ và quản lý đúng theo module
+## 3. Versions Must Be Mapped and Managed Per Module
 
-### 3.1. Ví dụ riêng cho Spring Data JPA
+### 3.1. Spring Data JPA-Specific Example
 
-Với JPA hiện đại dùng Jakarta Persistence, trường version sử dụng `jakarta.persistence.Version`:
+In modern JPA using Jakarta Persistence, the version field uses `jakarta.persistence.Version`:
 
 ```java
 import jakarta.persistence.Entity;
@@ -88,10 +88,10 @@ class Stock {
 
     void decrease(int quantity) {
         if (quantity <= 0) {
-            throw new IllegalArgumentException("Số lượng phải lớn hơn 0");
+            throw new IllegalArgumentException("Quantity must be greater than 0");
         }
         if (available < quantity) {
-            throw new IllegalStateException("Không đủ tồn kho");
+            throw new IllegalStateException("Insufficient inventory");
         }
         available -= quantity;
     }
@@ -107,74 +107,74 @@ interface StockRepository extends CrudRepository<Stock, Long> {
 }
 ```
 
-Các đoạn mã lược bỏ import của repository và cấu hình ứng dụng. Provider JPA quản lý version cho entity đã được mapping. Không tự tăng version trong phương thức `decrease()` để mô phỏng công việc của provider.
+These snippets omit repository imports and application configuration. The JPA provider manages the version for the mapped entity. Do not manually increment version inside `decrease()` to mimic the provider's job.
 
-Trong đường cập nhật JPA, xung đột có thể chỉ xuất hiện khi flush hoặc commit. Vì vậy, một lời gọi `save()` trả về chưa chứng minh lần thử đã thành công. Phạm vi bắt lỗi để retry phải bao gồm cả việc hoàn tất transaction.
+In JPA's update path, a conflict may only surface at flush or commit time. Thus, a `save()` call returning does not prove the attempt succeeded. The error-catching scope for retries must include transaction completion.
 
-### 3.2. So sánh các store thường gặp
+### 3.2. Comparing Common Stores
 
-| Module hoặc kiểu truy cập | Cơ chế cần hiểu | Hệ quả khi thiết kế retry |
+| Module or access style | Mechanism to understand | Impact on retry design |
 | --- | --- | --- |
-| Spring Data JPA | Version do JPA provider quản lý với annotation JPA; kiểm tra có thể xảy ra khi flush/commit | Bỏ lần thử thất bại, dùng persistence context và transaction phù hợp cho lần thử mới |
-| Spring Data MongoDB | Các đường thao tác có hỗ trợ `org.springframework.data.annotation.Version` dùng version trong điều kiện ghi | Xác nhận thao tác cụ thể có kiểm tra version và dùng write concern có xác nhận phù hợp |
-| Spring Data JDBC | Version trên aggregate root được hỗ trợ trong đường ghi aggregate tương ứng | Đọc lại aggregate và tính lại lệnh; không giả định mọi SQL tùy biến đều kiểm tra version |
-| Spring Data R2DBC | Có hỗ trợ version trong đường cập nhật entity tương ứng; kết quả và lỗi đi qua publisher | Retry phải đăng ký lại một lần thử có đọc mới và ranh giới reactive transaction phù hợp |
-| Truy cập key-value như Redis | Không suy ra hỗ trợ optimistic locking của repository chỉ từ annotation dùng chung; có thể cần primitive có điều kiện riêng | Nếu dùng WATCH/MULTI/EXEC hoặc cơ chế tương đương, phải hiểu điều kiện hủy, phạm vi connection và cách chạy lại |
+| Spring Data JPA | Version managed by JPA provider via JPA annotation; checks can happen at flush/commit | Discard failed attempt; use a fresh persistence context and transaction for the next attempt |
+| Spring Data MongoDB | Write paths supporting `org.springframework.data.annotation.Version` include version in the write condition | Verify the specific operation checks version and use an acknowledged write concern |
+| Spring Data JDBC | Version on aggregate root is supported in the corresponding aggregate write path | Re-read aggregate and recompute command; do not assume custom SQL checks version |
+| Spring Data R2DBC | Version supported in corresponding entity update path; results and errors flow through publishers | Retry must re-subscribe to an attempt with a fresh read and proper reactive transaction boundary |
+| Key-value access like Redis | Do not infer repository optimistic locking solely from a shared annotation; may need store-specific conditional primitives | If using WATCH/MULTI/EXEC or equivalent, understand abort conditions, connection scope, and re-execution |
 
-Bảng không có nghĩa mọi phiên bản, mọi API và mọi kiểu thao tác trong một module đều có cùng hành vi. Trước khi chọn chiến lược, xác định đúng đường ghi: repository tiêu chuẩn, template, custom query, bulk operation hay driver trực tiếp.
+This table does not mean every version, API, or operation type in a module behaves identically. Before choosing a strategy, identify the exact write path: standard repository, template, custom query, bulk operation, or direct driver.
 
-Một số điểm cần chú ý:
+Key points to watch:
 
-- Với MongoDB, ghi không được xác nhận có thể khiến lỗi optimistic locking không được quan sát đáng tin cậy. Cần write concern có xác nhận và mức bảo đảm phù hợp yêu cầu hệ thống.
-- Với MongoDB, tính nguyên tử của một thao tác trên một document không tự bao phủ một tập document hoặc một collection idempotency riêng.
-- Với JPA, bulk update hoặc SQL trực tiếp có thể bỏ qua cơ chế version và lifecycle của từng entity nếu câu lệnh không chủ động xử lý chúng.
-- Với JDBC/R2DBC, custom statement cũng cần điều kiện version và cách đánh giá số dòng ảnh hưởng nếu thiết kế dựa vào compare-and-set.
-- Giá trị version ban đầu và cách nhận biết entity mới phụ thuộc module, kiểu field và mapping. Không gán một giá trị khởi đầu tùy ý để dùng chung cho mọi kho.
+- With MongoDB, unacknowledged writes can prevent optimistic locking errors from being reliably observed. An acknowledged write concern and guarantees matching system requirements are needed.
+- With MongoDB, single-document operation atomicity does not automatically cover multiple documents or a separate idempotency collection.
+- With JPA, bulk updates or direct SQL can bypass per-entity versioning and lifecycle hooks if the statement does not handle them explicitly.
+- With JDBC/R2DBC, custom statements also need a version condition and affected-row-count check if the design relies on compare-and-set.
+- Initial version values and new-entity detection depend on the module, field type, and mapping. Do not assign an arbitrary initial value expecting it to work uniformly across all stores.
 
-Đối tượng trả về từ `save()` cũng cần được sử dụng đúng. Một số đường lưu có thể trả đối tượng khác hoặc đối tượng đã cập nhật metadata; không mặc định bản tham chiếu đầu vào luôn phản ánh version mới nhất.
+The object returned by `save()` must also be used properly. Some save paths may return a different instance or an instance with updated metadata; do not assume the input reference always reflects the latest version.
 
-## 4. Retry đúng phạm vi: thực hiện lại một đơn vị công việc
+## 4. Scoped Retries: Re-Executing a Unit of Work
 
-### 4.1. Vì sao chỉ gọi lại `save()` thường sai?
+### 4.1. Why Simply Calling `save()` Again Is Usually Wrong
 
-Mẫu sau giữ nguyên dữ liệu đã đọc cũ:
+The following pattern keeps stale read data:
 
 ```text
-đọc Stock phiên bản 7
-trừ 1 trên đối tượng đó
-save thất bại do phiên bản hiện tại là 8
-gọi lại save trên chính đối tượng phiên bản 7
+read Stock version 7
+subtract 1 on that object
+save fails because current version is 8
+call save again on that same version-7 object
 ```
 
-Việc gọi lại không tạo ra một quyết định nghiệp vụ mới. Nó có thể tiếp tục thất bại hoặc, nếu người viết cố sửa version bằng tay, ghi đè trạng thái mới bằng dữ liệu tính từ snapshot cũ.
+Calling save again does not make a fresh business decision. It can keep failing or, if the author manually patches the version, overwrite the new state with data computed from an old snapshot.
 
-Một lần thử đúng thường bao gồm:
+A proper attempt typically includes:
 
-1. Bắt đầu transaction mới nếu đơn vị công việc cần transaction.
-2. Đọc trạng thái hiện tại từ nguồn có độ nhất quán phù hợp.
-3. Kiểm tra lại điều kiện nghiệp vụ.
-4. Tính thay đổi từ trạng thái vừa đọc.
-5. Ghi và hoàn tất transaction.
-6. Khi có xung đột thuộc loại được phép retry, bỏ lần thử đó rồi thực hiện lại từ đầu.
+1. Starting a new transaction if the unit of work needs a transaction.
+2. Reading current state from a source with appropriate consistency.
+3. Re-checking business conditions.
+4. Computing changes from the newly read state.
+5. Writing and completing the transaction.
+6. Upon a retryable conflict, discarding that attempt and restarting from the beginning.
 
-Với đường ghi nguyên tử trên một document, không nhất thiết phải mở transaction nhiều document chỉ để có optimistic locking. Tuy nhiên, vẫn cần đọc lại hoặc tính lại lệnh đúng cách khi điều kiện ghi thất bại.
+With an atomic write path on a single document, you do not necessarily have to open a multi-document transaction just to have optimistic locking. However, you still must re-read or recompute the command properly when the conditional write fails.
 
-### 4.2. Vòng retry nên bao ngoài ranh giới transaction
+### 4.2. The Retry Loop Should Sit Outside the Transaction Boundary
 
 ```text
 Retry orchestration
-    -> lần thử 1: begin -> read -> validate -> write -> commit/rollback
-    -> nếu lỗi được phép retry: đợi theo chính sách
-    -> lần thử 2: begin -> read mới -> validate lại -> write -> commit/rollback
+    -> attempt 1: begin -> read -> validate -> write -> commit/rollback
+    -> if error is retryable: wait per policy
+    -> attempt 2: begin -> fresh read -> re-validate -> write -> commit/rollback
 ```
 
-Nếu vòng retry nằm bên trong cùng một transaction đã thất bại, transaction đó có thể đã bị đánh dấu rollback-only hoặc persistence context không còn phù hợp để tiếp tục. Bắt exception rồi tiếp tục ghi không biến nó thành transaction mới.
+If the retry loop sits inside the same failed transaction, that transaction may already be marked rollback-only or the persistence context may no longer be fit to continue. Catching an exception and continuing to write does not turn it into a new transaction.
 
-Nếu dùng annotation retry cùng `@Transactional`, cần hiểu thứ tự interceptor, lời gọi qua proxy và propagation. Hai annotation đặt cạnh nhau không tự chứng minh rằng mỗi lần thử có transaction mới.
+If combining retry annotations with `@Transactional`, understand interceptor ordering, proxy invocation, and propagation. Two annotations placed next to each other do not by themselves prove each attempt gets a new transaction.
 
-### 4.3. Ví dụ imperative với `TransactionTemplate`
+### 4.3. Imperative Example with `TransactionTemplate`
 
-Ví dụ sau dành cho một **đơn vị nghiệp vụ độc lập dùng JPA**. Vòng retry ở ngoài `TransactionTemplate.execute()`, nên có thể bắt cả xung đột xuất hiện lúc commit. Mã lược bỏ import; transaction manager được truyền vào phải đúng với repository.
+The example below is for an **independent business unit using JPA**. The retry loop sits outside `TransactionTemplate.execute()`, so it can also catch conflicts surfacing at commit time. Imports are omitted; the passed transaction manager must match the repository.
 
 ```java
 @Service
@@ -201,7 +201,7 @@ class StockAdjustmentService {
                 Integer remaining = transactions.execute(status -> {
                     Stock stock = stocks.findById(stockId)
                         .orElseThrow(() ->
-                            new IllegalArgumentException("Không có tồn kho"));
+                            new IllegalArgumentException("Inventory not found"));
 
                     stock.decrease(quantity);
                     Stock saved = stocks.save(stock);
@@ -216,57 +216,57 @@ class StockAdjustmentService {
             }
         }
 
-        throw new IllegalStateException("Không thể đi tới nhánh này");
+        throw new IllegalStateException("Should not reach this branch");
     }
 }
 ```
 
-`REQUIRES_NEW` ở đây thể hiện mỗi lần thử là một transaction độc lập. Nó cũng có nghĩa transaction ngoài, nếu có, bị tạm ngưng và kết quả lần thử có thể commit trước transaction ngoài. Không dùng mẫu này để vô tình tách việc trừ tồn kho khỏi một giao dịch lớn hơn vốn cần nguyên tử với các thay đổi khác. Khi nghiệp vụ gồm nhiều bước phải cùng thành công, toàn bộ đơn vị đó cần nằm trong phạm vi được thực hiện lại.
+`REQUIRES_NEW` here ensures each attempt is an independent transaction. It also means an outer transaction, if present, is suspended and the attempt's result can commit before the outer transaction. Do not use this pattern to accidentally split inventory decrement out of a larger transaction that needs to be atomic with other changes. When a multi-step operation must succeed together, the entire unit must reside inside the retried scope.
 
-Ví dụ giới hạn ba lần thử và chỉ bắt xung đột optimistic locking. Mã chưa thêm backoff, observability hay idempotency cho request bên ngoài. Một lần gọi mới sau khi lần gọi trước đã thành công vẫn trừ thêm tồn kho; đây là điều phải giải quyết riêng ở thiết kế API.
+The example limits attempts to three and catches only optimistic locking conflicts. It does not yet add backoff, observability, or idempotency for external requests. A fresh call after a previous call succeeded will still decrement inventory again; that must be solved separately in API design.
 
-## 5. Phân loại lỗi trước khi quyết định retry
+## 5. Classify Errors Before Deciding to Retry
 
-| Tình huống | Có thể retry tự động không? | Điều kiện cần |
+| Scenario | Safe to auto-retry? | Required conditions |
 | --- | --- | --- |
-| Xung đột version, lần thử đã được rollback | Thường có thể với lệnh tính lại được | Đọc lại dữ liệu và kiểm tra lại nghiệp vụ |
-| Không đủ tồn kho sau khi đọc lại | Thường không | Trả kết quả nghiệp vụ phù hợp |
-| Dữ liệu đầu vào không hợp lệ | Không nên | Sửa yêu cầu trước khi gửi lại |
-| Deadlock hoặc lỗi serialization được store xác nhận đã hủy transaction | Có thể theo phân loại lỗi cụ thể | Transaction mới, giới hạn lần thử và xem xét toàn bộ đơn vị công việc |
-| Timeout hoặc mất kết nối lúc commit | Không được mặc định chạy lại mù | Kết quả có thể chưa biết; cần tra cứu bằng định danh thao tác hoặc idempotency key |
-| Xung đột khi sửa biểu mẫu từ snapshot cũ | Không nên tự retry bằng cách ghi đè | Cho phép người dùng tải lại/hợp nhất theo chính sách |
-| Lỗi mapping, sai schema hoặc thiếu quyền | Thường không | Sửa nguyên nhân cấu hình hoặc dữ liệu |
+| Version conflict, attempt already rolled back | Usually yes for recomputable commands | Re-read data and re-check business rules |
+| Insufficient stock after re-reading | Usually no | Return appropriate business outcome |
+| Invalid input data | Should not | Fix request before resubmitting |
+| Deadlock or serialization failure confirmed by store to have aborted transaction | Possibly, per specific error classification | New transaction, bounded attempts, and re-running the whole unit of work |
+| Timeout or connection loss at commit | Must not blindly re-run by default | Outcome may be unknown; look up via operation ID or idempotency key |
+| Conflict when editing a form from a stale snapshot | Should not auto-retry by overwriting | Let the user reload/merge per policy |
+| Mapping error, bad schema, or missing permissions | Usually no | Fix configuration or data root cause |
 
-Retry tất cả `Exception` làm tăng tải và che lỗi vĩnh viễn. Lỗi trùng khóa cũng không luôn có cùng ý nghĩa: nó có thể là request lặp theo idempotency key hoặc là vi phạm một khóa nghiệp vụ khác. Cần phân loại đúng ràng buộc và thao tác gây lỗi.
+Retrying all `Exception` types increases load and masks permanent errors. Duplicate-key errors also do not always mean the same thing: they could indicate a retried request by idempotency key or a violation of another business key. Classify the exact constraint and failing operation properly.
 
-Đặc biệt, **không nhận được phản hồi** khác với **chưa có tác dụng nghiệp vụ**. Khi server đã commit rồi mất kết nối trước khi trả response, client chỉ nhìn thấy lỗi mạng. Retry an toàn cần một cách nhận diện rằng cùng yêu cầu đã được thực hiện.
+In particular, **not receiving a response** differs from **no business effect having occurred**. When the server committed and lost the connection before sending the response, the client only sees a network error. Safe retries require a way to recognize that the same request has already been executed.
 
-## 6. Chính sách retry có giới hạn
+## 6. Bounded Retry Policies
 
-Một chính sách nên xác định:
+A policy should specify:
 
-- Những loại lỗi cụ thể được retry.
-- Số lần thử tối đa, phân biệt rõ lần đầu và số lần retry.
-- Tổng thời gian cho phép, deadline và cách dừng khi request bị hủy.
-- Backoff cùng jitter để các tiến trình cạnh tranh không đồng loạt thử lại.
-- Phạm vi transaction và dữ liệu phải đọc lại.
-- Cách quan sát tỷ lệ xung đột, số lần thử và kết quả cuối.
+- Which specific error types are retryable.
+- Maximum attempts, clearly distinguishing the initial attempt and retry count.
+- Total time budget, deadlines, and how to stop when the request is canceled.
+- Backoff with jitter so contending processes do not retry in lockstep.
+- Transaction scope and data that must be re-read.
+- How conflict rate, attempt counts, and final outcomes are observed.
 
-Không nên giữ transaction hoặc connection trong lúc ngủ chờ backoff. Hoàn tất rollback và giải phóng phạm vi lần thử trước rồi mới chờ.
+Do not hold a transaction or connection open while sleeping during backoff. Complete the rollback and release the previous attempt's scope before waiting.
 
-Khi một bản ghi trở thành điểm tranh chấp nóng, tăng số lần retry có thể làm tình hình nặng hơn. Cần xem xét thay đổi cách mô hình hóa aggregate, dùng cập nhật nguyên tử có điều kiện, giảm cạnh tranh hoặc chọn cơ chế khóa/isolation phù hợp với datastore.
+When a record becomes a hot contention point, increasing retry counts can worsen the situation. Consider changing aggregate modeling, using conditional atomic updates, reducing contention, or picking locking/isolation mechanisms appropriate for the datastore.
 
-Nếu lỗi xảy ra liên tục vì đọc từ một nguồn replica bị trễ, retry ngay trên cùng nguồn cũ có thể tiếp tục tạo xung đột. Chiến lược đọc của lần thử mới phải phù hợp với yêu cầu nhất quán và cơ chế đọc/ghi của store.
+If failures keep occurring because reads hit a lagging replica, retrying immediately against the same stale source can keep causing conflicts. The read strategy for new attempts must match consistency requirements and the store's read/write mechanics.
 
-## 7. Idempotency: nhận diện cùng một yêu cầu logic
+## 7. Idempotency: Identifying the Same Logical Request
 
-### 7.1. Version không phải idempotency key
+### 7.1. A Version Is Not an Idempotency Key
 
-Giả sử client gửi lệnh `reserve(42, 1)`. Server xử lý thành công, nhưng response bị mất. Client gửi lại và server đọc được version mới. Lệnh thứ hai có thể hoàn toàn hợp lệ về optimistic locking, rồi trừ thêm một suất.
+Suppose a client sends `reserve(42, 1)`. The server processes it successfully, but the response is lost. The client retries and the server reads the new version. The second command can pass optimistic locking cleanly and decrement another spot.
 
-Version nhận diện trạng thái của dữ liệu. Idempotency key nhận diện một yêu cầu nghiệp vụ. Hai loại định danh này có mục đích khác nhau.
+A version identifies the state of data. An idempotency key identifies a business request. These two identifiers serve different purposes.
 
-Đối với API giữ suất, client có thể gửi:
+For a reservation API, the client might send:
 
 ```http
 POST /reservations
@@ -279,79 +279,79 @@ Content-Type: application/json
 }
 ```
 
-Giá trị key chỉ là minh họa. Server cần đặt phạm vi key rõ ràng, chẳng hạn theo tenant, loại thao tác và client đã được xác thực. Một key trùng giữa hai tenant không được làm lộ hoặc trả nhầm kết quả của tenant khác.
+The key value is illustrative. The server must scope the key clearly, such as by tenant, operation type, and authenticated client. A colliding key between two tenants must never leak or return another tenant's result.
 
-Nếu cùng key nhưng payload khác, không nên im lặng dùng kết quả cũ. Cần từ chối theo hợp đồng API. Có thể lưu dấu vân tay payload đã chuẩn hóa các trường nghiệp vụ liên quan; hash của chuỗi JSON thô có thể khác chỉ vì thứ tự field hoặc khoảng trắng.
+If the same key arrives with a different payload, do not silently return the old result. Reject it per the API contract. You can store a normalized payload fingerprint covering relevant business fields; hashing raw JSON strings can differ merely due to field ordering or whitespace.
 
-### 7.2. Lưu kết quả và thay đổi nghiệp vụ trong cùng phạm vi nguyên tử
+### 7.2. Storing the Result and Business Changes in the Same Atomic Scope
 
-Với cơ sở dữ liệu quan hệ hỗ trợ transaction phù hợp, một thiết kế có thể dùng bản ghi yêu cầu với các thông tin:
+With a relational database supporting suitable transactions, a design can use a request record containing:
 
-| Field | Vai trò |
+| Field | Role |
 | --- | --- |
-| `tenant_id`, `operation`, `request_key` | Định danh yêu cầu với ràng buộc duy nhất phù hợp |
-| `payload_fingerprint` | Phát hiện dùng lại key cho nội dung khác |
-| `result_reference` hoặc response cần lưu | Trả lại kết quả của lần xử lý đã thành công |
-| Thời điểm tạo/hoàn tất | Theo dõi và quản lý vòng đời |
+| `tenant_id`, `operation`, `request_key` | Identifies the request with an appropriate unique constraint |
+| `payload_fingerprint` | Detects key reuse with different content |
+| `result_reference` or stored response | Returns the outcome of a previously successful execution |
+| Creation/completion timestamps | Tracking and lifecycle management |
 
-Luồng khái quát cho một lần thử:
+General flow for one attempt:
 
 ```text
 Begin transaction
-    -> chiếm quyền xử lý key bằng thao tác được bảo vệ bởi uniqueness
-    -> đọc lại dữ liệu nghiệp vụ
-    -> kiểm tra điều kiện và thực hiện thay đổi
-    -> lưu kết quả gắn với key
-    -> lưu outbox nếu có thông báo cần phát lại
+    -> claim key processing via uniqueness-protected operation
+    -> re-read business data
+    -> check conditions and apply changes
+    -> save result linked to the key
+    -> save outbox if there are notifications to deliver reliably
 Commit
 ```
 
-Nếu optimistic locking làm transaction rollback, bản ghi key trong cùng transaction cũng rollback. Lần thử mới có thể thực hiện lại toàn bộ công việc. Nếu commit thành công nhưng response bị mất, lần gọi sau tìm thấy kết quả đã lưu và trả lại mà không thực hiện tác dụng nghiệp vụ lần nữa.
+If optimistic locking rolls back the transaction, the key record in the same transaction also rolls back. A new attempt can re-run the entire unit of work. If commit succeeds but the response is lost, a subsequent call finds the saved result and returns it without repeating the business effect.
 
-Hai request cùng key có thể cạnh tranh tại ràng buộc duy nhất. Nếu một request đang xử lý, request còn lại có thể phải chờ hoặc nhận trạng thái đang xử lý theo hợp đồng. Không được thấy chưa có bản ghi đã commit rồi tự kết luận rằng request đầu chưa bắt đầu.
+Two requests with the same key can contend on the unique constraint. While one request is in progress, the other may need to wait or receive an in-progress status per contract. Never see no committed record yet and conclude the first request has not started.
 
-Sau lỗi trùng khóa, một số hệ quản trị hoặc cơ chế transaction không cho phép tiếp tục dùng transaction đó. Việc đọc kết quả đã tồn tại cần thực hiện sau khi hoàn tất rollback, trong phạm vi phù hợp, thay vì bắt lỗi rồi tiếp tục truy vấn ngay một cách mặc định.
+After a duplicate-key error, some databases or transaction mechanisms do not allow continuing to use that transaction. Reading the existing result should occur after completing rollback, in an appropriate scope, rather than catching the error and immediately continuing to query inside the same transaction by default.
 
-Mô hình trên mô tả lưu kết quả thành công. Chính sách lưu lỗi nghiệp vụ, thời gian giữ key và cách xử lý key đã hết hạn cần được quyết định riêng. Nếu key bị xóa quá sớm, một request gửi lại muộn có thể bị thực hiện lần nữa.
+The model above describes storing successful outcomes. Policies for storing business errors, key retention periods, and handling expired keys must be decided separately. If keys are purged too early, a late retry may be executed again.
 
-### 7.3. Không giả định log idempotency luôn nguyên tử với dữ liệu
+### 7.3. Do Not Assume Idempotency Logs Are Automatically Atomic with Business Data
 
-Nếu lưu key vào Redis nhưng giữ suất ở một cơ sở dữ liệu khác, hai thao tác không tự thành một transaction chung. Có thể xảy ra:
+If you store keys in Redis while reserving spots in another database, the two operations do not automatically form a shared transaction. Two failure modes can occur:
 
-- Đã lưu key nhưng chưa thay đổi nghiệp vụ, khiến request bị chặn dù công việc chưa hoàn tất.
-- Đã thay đổi nghiệp vụ nhưng chưa lưu kết quả, khiến request lặp tạo thêm tác dụng.
+- Key saved without applying the business change, blocking the request even though work never completed.
+- Business change applied without saving the result, causing a retried request to repeat the effect.
 
-Cần thiết kế trạng thái, lease, phục hồi và đối soát nếu chọn cơ chế phối hợp riêng. Một bản ghi `IN_PROGRESS` được commit trước công việc cũng cần quy tắc xử lý khi tiến trình chết; nó không tương đương với thiết kế mọi thay đổi cùng nằm trong một transaction.
+State transitions, leases, recovery, and reconciliation must be designed if choosing a separate coordination mechanism. An `IN_PROGRESS` record committed before the work also needs cleanup/timeout rules if the process dies; it is not equivalent to placing all changes inside one transaction.
 
-Trong MongoDB, nếu thông tin chống lặp và dữ liệu nghiệp vụ có thể nằm trong một document và được sửa bằng một thao tác nguyên tử phù hợp, thiết kế có thể tận dụng phạm vi đó. Nếu nằm ở nhiều document/collection, phải xét transaction hoặc cơ chế phối hợp thực tế mà deployment hỗ trợ.
+In MongoDB, if deduplication info and business data can reside in the same document and be modified by one atomic operation, the design can leverage that scope. If they span multiple documents/collections, evaluate actual transaction or coordination support provided by the deployment.
 
-## 8. Không đưa tác dụng phụ bên ngoài vào vòng retry một cách vô điều kiện
+## 8. Do Not Put External Side Effects Unconditionally Inside a Retry Loop
 
-Ví dụ sai về mặt thiết kế:
+A flawed design example:
 
 ```text
-lần thử:
-    đọc tồn kho
-    gửi email xác nhận
-    lưu thay đổi
-    commit gặp optimistic conflict
+attempt:
+    read stock
+    send confirmation email
+    save changes
+    commit hits optimistic conflict
 retry:
-    gửi email lần nữa
+    send email again
 ```
 
-Transaction của datastore không tự thu hồi email, HTTP request hay message đã gửi. Đổi thứ tự thành gửi ngay sau `save()` cũng chưa đủ, vì commit có thể xảy ra sau đó.
+The datastore transaction does not automatically recall an already-sent email, HTTP request, or message. Moving the send immediately after `save()` is also not enough, because commit can happen afterward.
 
-Nếu cần gửi thông báo bền vững, có thể lưu outbox cùng thay đổi nghiệp vụ trong một transaction có khả năng bao phủ cả hai. Worker đọc outbox, gửi thông báo và retry theo cơ chế riêng. Worker có thể gửi lặp khi dừng sau gửi nhưng trước khi đánh dấu đã gửi, nên phía nhận hoặc tác vụ gửi vẫn cần định danh và chính sách chống lặp.
+If reliable notification delivery is needed, write an outbox record alongside the business change in a transaction capable of covering both. A worker reads the outbox, sends notifications, and retries via its own mechanism. A worker can send duplicates if it crashes after sending but before marking sent, so the receiver or sender still needs an identifier and deduplication policy.
 
-Nếu cổng thanh toán hoặc dịch vụ ngoài hỗ trợ idempotency key, nên truyền một định danh ổn định cho cùng tác vụ logic qua các lần thử. Không sinh key mới ở mỗi lần retry, vì như vậy phía ngoài sẽ hiểu là các tác vụ khác nhau.
+If a payment gateway or external service supports idempotency keys, pass a stable identifier for the same logical task across retries. Do not generate a new key on every retry, because the external system will treat them as different operations.
 
-Không nên hứa hẹn xử lý đúng một lần trên toàn hệ thống chỉ từ một vòng retry hoặc một unique key cục bộ. Cần mô tả rõ phạm vi bảo đảm: một datastore, một aggregate, một API hay cả chuỗi tích hợp.
+Never promise system-wide exactly-once processing solely from a retry loop or a local unique key. Explicitly document the guarantee scope: one datastore, one aggregate, one API, or the full integration chain.
 
-## 9. Reactive retry phải bao quanh pipeline của lần thử mới
+## 9. Reactive Retries Must Enclose a Fresh Attempt's Pipeline
 
-Với Spring Data R2DBC hoặc đường reactive khác, retry là việc đăng ký lại vào publisher. Publisher được đăng ký lại phải thực sự đọc mới, tính lại và có ranh giới transaction phù hợp.
+With Spring Data R2DBC or other reactive paths, retrying means re-subscribing to a publisher. The re-subscribed publisher must genuinely perform a fresh read, recompute, and have an appropriate transaction boundary.
 
-Ví dụ dạng cấu trúc, lược bỏ phần cài đặt `reserveOnce()`:
+Structural example, omitting the implementation of `reserveOnce()`:
 
 ```java
 return Mono.defer(() ->
@@ -363,36 +363,36 @@ return Mono.defer(() ->
     );
 ```
 
-Ví dụ giả định `reserveOnce(command)` tạo toàn bộ luồng đọc, kiểm tra và ghi; operator dùng reactive transaction manager đúng; không có transaction bao ngoài làm các lần thử vô tình tham gia cùng một phạm vi đã thất bại. Hai lần retry ở đây tương ứng tối đa ba lần đăng ký thực hiện, tính cả lần đầu.
+This assumes `reserveOnce(command)` constructs the entire read, check, and write flow; the operator uses the right reactive transaction manager; and there is no outer transaction causing attempts to accidentally join the same failed scope. Two retries here correspond to at most three execution subscriptions, including the first attempt.
 
-`Mono.defer` giúp xây dựng công việc cho mỗi subscription. Nó không tự làm dữ liệu an toàn nếu `reserveOnce()` vẫn sử dụng một entity đã đọc và sửa từ bên ngoài. Cần tránh tái dùng mutable state hoặc publisher đã cache kết quả đọc cũ giữa các lần thử.
+`Mono.defer` constructs the work per subscription. It does not make data safe if `reserveOnce()` still uses an entity already read and mutated outside. Avoid reusing mutable state or publishers that cached stale read results across attempts.
 
-Không gọi `subscribe()` thủ công bên trong `reserveOnce()` để chạy một phần công việc tách rời. Khi đó, transaction, lỗi và retry của pipeline ngoài có thể không còn bao phủ phần đã tách. Các tác dụng phụ bên ngoài trong pipeline cũng cần chính sách idempotency như mô hình imperative.
+Do not manually call `subscribe()` inside `reserveOnce()` to run a detached portion of work. Doing so can cause the outer pipeline's transaction, errors, and retries to no longer cover the detached work. External side effects in the pipeline also require idempotency policies just like in the imperative model.
 
-## 10. Giới hạn của optimistic locking đối với bất biến nghiệp vụ
+## 10. Limits of Optimistic Locking for Business Invariants
 
-### 10.1. Version thường bảo vệ đơn vị được ghi
+### 10.1. Versions Usually Protect the Written Unit
 
-Hai giao dịch cập nhật hai bản ghi khác nhau có thể đều qua kiểm tra version, nhưng cùng vi phạm một điều kiện tổng hợp trên nhiều bản ghi. Ví dụ, mỗi giao dịch đọc tổng số suất của nhiều nhóm rồi tăng một nhóm khác nhau, làm tổng vượt giới hạn chung.
+Two transactions updating two different records can both pass version checks yet together violate an aggregate condition across multiple records. For example, each transaction reads the total spots across several groups and increments a different group, pushing the total past a shared limit.
 
-Đây không đơn thuần là mất cập nhật trên cùng một hàng. Có thể cần:
+This is not merely a lost update on a single row. You may need:
 
-- Mô hình aggregate hoặc bản ghi điều phối chung cho bất biến.
-- Ràng buộc tại datastore khi biểu diễn được.
-- Cập nhật nguyên tử có điều kiện hoặc khóa phù hợp.
-- Isolation mạnh hơn và xử lý lỗi tương ứng nếu store hỗ trợ.
+- An aggregate model or shared coordinator record for the invariant.
+- Datastore constraints where expressible.
+- Conditional atomic updates or appropriate locking.
+- Stronger isolation and corresponding error handling if supported by the store.
 
-Chọn biện pháp phải dựa trên truy cập thực tế, không chỉ thêm version vào mọi entity.
+The choice of safeguard must be based on actual access patterns, not just adding a version field to every entity.
 
-### 10.2. Uniqueness cần cơ chế riêng
+### 10.2. Uniqueness Needs Its Own Mechanism
 
-Derived query như `existsByEmail()` rồi `save()` vẫn có khoảng cạnh tranh giữa kiểm tra và ghi. Hai entity mới chưa có cùng version để xung đột với nhau. Ràng buộc hoặc unique index đúng phạm vi vẫn cần thiết nếu yêu cầu là không trùng email.
+A derived query like `existsByEmail()` followed by `save()` still has a race window between check and write. Two new entities do not share an existing version to conflict on. A properly scoped constraint or unique index is still required if duplicate emails must be prevented.
 
-Query by example, projection và thao tác đọc theo repository không tự biến chuỗi kiểm tra rồi ghi thành một thao tác nguyên tử. Phân trang hoặc sắp xếp cũng không tạo khóa hay snapshot nhất quán cho toàn bộ tập dữ liệu nếu store không cung cấp bảo đảm đó.
+Query by example, projections, and repository read operations do not automatically turn a check-then-write sequence into an atomic operation. Pagination or sorting also does not create locks or a consistent snapshot across the entire dataset if the store does not provide that guarantee.
 
-### 10.3. Cập nhật trực tiếp phải duy trì cùng quy ước
+### 10.3. Direct Updates Must Uphold the Same Convention
 
-Một lệnh SQL tùy biến có thể kết hợp điều kiện nghiệp vụ với version:
+A custom SQL statement can combine business conditions with version checking:
 
 ```sql
 UPDATE stock
@@ -403,58 +403,58 @@ WHERE id = :id
   AND available >= :quantity;
 ```
 
-Nếu không có dòng được cập nhật, nguyên nhân có thể là không tồn tại ID, version đã đổi hoặc không đủ tồn kho. Cần phân loại theo hợp đồng nghiệp vụ; không mặc định mọi kết quả 0 đều là cùng một lỗi để retry.
+If zero rows are updated, the cause could be a nonexistent ID, a changed version, or insufficient stock. Classify outcomes per the business contract; do not assume every zero-row result is the same retryable error.
 
-Đường ghi trực tiếp này cũng cần xử lý audit field và trạng thái entity đã tải nếu có persistence context. Không giả định callback/auditing của repository tự chạy cho SQL tùy biến. Khi nhiều đường ghi cùng tồn tại, tất cả phải tuân thủ quy ước version và các bất biến mà hệ thống dựa vào.
+This direct write path must also handle audit fields and loaded entity state if a persistence context exists. Do not assume repository callbacks/auditing automatically run for custom SQL. When multiple write paths coexist, all must uphold the version convention and invariants the system relies on.
 
-## 11. Phân tích tình huống giữ suất có request lặp
+## 11. Analyzing a Reservation Scenario with Duplicate Requests
 
-Giả sử khóa học còn một suất và có hai yêu cầu **khác nhau**: `R-A` và `R-B`.
+Suppose a course has one remaining spot and two **different** requests arrive: `R-A` and `R-B`.
 
-1. Cả hai lần thử đọc cùng version.
-2. `R-A` ghi và commit thành công, lưu kết quả idempotency của chính nó.
-3. `R-B` gặp xung đột; lần thử đó rollback.
-4. `R-B` đọc lại trong lần thử mới và thấy không còn suất, nên trả kết quả hết suất.
-5. Client của `R-A` mất response rồi gửi lại cùng key.
-6. Server trả kết quả đã lưu của `R-A`, không giữ thêm suất.
+1. Both attempts read the same version.
+2. `R-A` writes and commits successfully, saving its own idempotency outcome.
+3. `R-B` hits a conflict; that attempt rolls back.
+4. `R-B` re-reads in a new attempt, sees no spots remain, and returns a sold-out outcome.
+5. `R-A`'s client loses the response and retries with the same key.
+6. The server returns `R-A`'s saved result without reserving another spot.
 
-Optimistic locking bảo vệ cạnh tranh giữa hai yêu cầu khác nhau. Idempotency bảo vệ khi cùng yêu cầu bị gửi lại. Retry giúp `R-B` đưa ra quyết định từ trạng thái mới, nhưng không bắt buộc biến quyết định đó thành thành công.
+Optimistic locking protects against contention between two different requests. Idempotency protects when the same request is resent. Retries let `R-B` make a decision from fresh state, rather than forcing that decision to be success.
 
-Nếu phiên bản ứng dụng cho phép request `R-A` gửi lại với số lượng khác nhưng cùng key, server cần từ chối xung đột nội dung. Nếu thời gian lưu key đã hết, hợp đồng API phải làm rõ giới hạn chống lặp và cách tra cứu giao dịch cũ.
+If the client resends `R-A` with a different quantity under the same key, the server must reject the payload mismatch. If the key retention window has expired, the API contract must make deduplication limits and old-transaction lookup clear.
 
-## 12. Câu hỏi kiểm chứng thiết kế
+## 12. Design Verification Questions
 
-Trước khi đưa phương án vào sử dụng, cần mô tả kết quả mong đợi cho các tình huống:
+Before adopting a design, document expected outcomes for these scenarios:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Hai tiến trình cập nhật cùng version | Chỉ thao tác khớp điều kiện được chấp nhận; xung đột được nhận biết |
-| Retry sau xung đột | Dữ liệu được đọc lại, nghiệp vụ được kiểm tra lại, transaction trước đã kết thúc |
-| Lỗi chỉ xuất hiện khi commit | Vòng retry bắt được lỗi ở đúng ranh giới |
-| Cùng key gửi đồng thời | Một tác dụng nghiệp vụ trong phạm vi bảo đảm; các caller nhận kết quả nhất quán theo hợp đồng |
-| Cùng key nhưng payload khác | Bị từ chối, không âm thầm tái sử dụng kết quả |
-| Response mất sau commit | Gửi lại cùng key tra được kết quả đã hoàn tất |
-| Dừng tiến trình trước/sau gửi thông báo | Có cách phục hồi và xử lý khả năng gửi lặp |
-| Custom hoặc bulk update | Quy ước version, audit và ràng buộc không bị bỏ qua ngoài ý muốn |
+| Two processes update the same version | Only the condition-matching operation succeeds; conflict is detected |
+| Retry after conflict | Data is re-read, business rules are re-evaluated, previous transaction has ended |
+| Error only surfaces at commit | Retry loop catches the error at the right boundary |
+| Same key sent concurrently | One business effect within the guaranteed scope; callers receive consistent results per contract |
+| Same key with different payload | Rejected rather than silently reusing the old result |
+| Response lost after commit | Resending with the same key retrieves the completed result |
+| Process crashes before/after sending notification | Recovery mechanism and duplicate-delivery handling exist |
+| Custom or bulk update | Version conventions, auditing, and constraints are not accidentally bypassed |
 
-Thông tin vận hành hữu ích gồm tên thao tác, định danh request an toàn, số lần thử, loại lỗi, thời gian thực hiện và kết quả cuối. Tránh ghi payload nhạy cảm hoặc thông tin xác thực vào log. Tỷ lệ retry tăng cao có thể là dấu hiệu điểm nóng dữ liệu, không chỉ là một lỗi cần tăng giới hạn.
+Useful operational telemetry includes operation name, safe request identifier, attempt count, error type, duration, and final outcome. Avoid logging sensitive payloads or credentials. Rising retry rates can signal data hotspots rather than merely a bug requiring higher retry limits.
 
-## 13. Bài tập vận dụng
+## 13. Applied Exercise
 
-Một API đặt chỗ dùng repository với version và tối đa ba lần thử. Khi gặp bất kỳ exception nào, hệ thống gửi lại toàn bộ công việc, bao gồm gọi cổng thanh toán. Mỗi lần thử sinh một idempotency key mới. Bản ghi chống lặp được lưu ở một store khác sau khi đặt chỗ đã commit.
+A reservation API uses a repository with versioning and up to three attempts. On any exception, the system retries the entire job, including calling a payment gateway. Each attempt generates a new idempotency key. The deduplication record is stored in a different datastore after the reservation commits.
 
-Hãy chỉ ra:
+Identify:
 
-1. Những loại lỗi nào không nên retry tự động.
-2. Vì sao cần bắt được lỗi ở commit và đọc lại dữ liệu trong lần thử mới.
-3. Vì sao key mới mỗi lần thử không chống được tác dụng lặp ở dịch vụ ngoài.
-4. Khoảng hở giữa commit đặt chỗ và ghi bản ghi chống lặp.
-5. Cách chọn phạm vi nguyên tử, kết quả idempotency và cơ chế outbox hoặc đối soát phù hợp với store.
+1. Which error types should not be auto-retried.
+2. Why commit-time errors must be caught and data re-read on new attempts.
+3. Why generating a new key on each attempt fails to prevent duplicate effects in the external service.
+4. The gap between committing the reservation and writing the deduplication record.
+5. How to choose an atomic scope, idempotency result storage, and an outbox or reconciliation mechanism suited to the store.
 
-Một phương án hợp lý phải làm rõ cả hai chiều: hai yêu cầu khác nhau tranh cùng tài nguyên và cùng một yêu cầu được gửi lại nhiều lần. Nó cũng phải mô tả cách xử lý khi không biết lần trước đã commit hay chưa.
+A sound solution must address both dimensions: two distinct requests contending for the same resource, and the same request being sent multiple times. It must also describe how to handle uncertainty when it is unknown whether the previous attempt committed.
 
-## 14. Điểm cần nhớ
+## 14. Key Points to Remember
 
-Optimistic locking phát hiện xung đột trạng thái; retry thực hiện lại một đơn vị công việc có thể phục hồi; idempotency kiểm soát tác dụng của một yêu cầu bị lặp. Lần retry nên dùng trạng thái mới, ranh giới giao dịch mới khi cần và một chính sách giới hạn rõ ràng.
+Optimistic locking detects state conflicts; retries re-run a recoverable unit of work; idempotency controls the effects of a repeated request. Retries should use fresh state, fresh transaction boundaries when needed, and explicit bounded policies.
 
-Trong Spring Data, version annotation, thời điểm phát hiện lỗi, transaction và ghi có điều kiện phải được hiểu theo module cùng datastore. Bảo đảm cuối cùng chỉ có giá trị khi mọi đường ghi, tác dụng phụ và cơ chế chống lặp cùng tuân thủ phạm vi mà thiết kế đã xác định.
+In Spring Data, version annotations, error-detection timing, transactions, and conditional writes must be understood per module and datastore. End-to-end guarantees hold only when every write path, side effect, and deduplication mechanism adheres to the boundaries defined by the design.

@@ -1,14 +1,14 @@
-# Xử lý null, kiểu nguyên thủy và bỏ qua thuộc tính
+# Handling Nulls, Primitive Types, and Ignoring Properties
 
-Query by Example (QBE) trong Spring Data Neo4j cho phép tạo điều kiện tìm kiếm từ một entity mẫu (probe) thay vì viết riêng một truy vấn cho mọi tổ hợp bộ lọc. Tuy nhiên, kết quả phụ thuộc trực tiếp vào giá trị của từng thuộc tính trong probe. Thuộc tính `null`, thuộc tính kiểu nguyên thủy và thuộc tính được khai báo bỏ qua có ý nghĩa khác nhau khi Spring Data tạo truy vấn.
+Query by Example (QBE) in Spring Data Neo4j lets you create search conditions from a sample entity (probe) instead of writing a separate query for every filter combination. However, the results depend directly on the value of each property in the probe. `null` properties, primitive properties, and explicitly ignored properties carry different meanings when Spring Data generates the query.
 
-Nắm rõ các quy tắc này giúp tránh những lỗi thường gặp như vô tình lọc theo `0`, `false`, tìm các node có property null ngoài ý muốn hoặc khiến điều kiện tìm kiếm quá chặt. Trong ứng dụng dùng Spring Data Neo4j (SDN), ta cấu hình các quy tắc đó bằng `ExampleMatcher` rồi truyền `Example` vào repository.
+Understanding these rules helps avoid common pitfalls such as unintentionally filtering by `0`, `false`, matching nodes with unexpected null properties, or making the search criteria overly strict. In an application using Spring Data Neo4j (SDN), you configure these rules with `ExampleMatcher` and pass the `Example` to the repository.
 
-## 1. Probe và ExampleMatcher
+## 1. Probe and ExampleMatcher
 
-Probe là một instance của entity chứa các giá trị muốn dùng làm điều kiện tìm kiếm. `ExampleMatcher` mô tả cách xử lý những giá trị đó: kết hợp điều kiện theo AND hay OR, xử lý chuỗi, bao gồm null và bỏ qua thuộc tính nào.
+A probe is an entity instance containing the values to use as search criteria. `ExampleMatcher` describes how to process those values: combining conditions with AND or OR, string handling, null inclusion, and which properties to ignore.
 
-Ví dụ entity `Person`:
+Example `Person` entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -44,7 +44,7 @@ public class Person {
 }
 ```
 
-Repository cần kế thừa `Neo4jRepository` để làm việc với entity và hỗ trợ các thao tác QBE:
+The repository needs to extend `Neo4jRepository` to work with the entity and support QBE operations:
 
 ```java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -53,7 +53,7 @@ public interface PersonRepository extends Neo4jRepository<Person, String> {
 }
 ```
 
-Tạo probe và Example:
+Creating the probe and Example:
 
 ```java
 import java.util.List;
@@ -72,13 +72,13 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> people = personRepository.findAll(example);
 ```
 
-Trong ví dụ, `city` và `active` là các điều kiện tìm kiếm. `personId` và `score` được bỏ qua. Các thuộc tính tham chiếu khác đang là `null` cũng được bỏ qua theo mặc định.
+In this example, `city` and `active` are the search criteria. `personId` and `score` are ignored. Other reference properties that are `null` are also ignored by default.
 
-## 2. Null được xử lý thế nào?
+## 2. How Are Nulls Handled?
 
-Mặc định, QBE bỏ qua các thuộc tính tham chiếu có giá trị `null` trong probe. Vì vậy, một field không được gán không tự động trở thành điều kiện `IS NULL`.
+By default, QBE ignores reference properties with a `null` value in the probe. Therefore, an unset field does not automatically become an `IS NULL` condition.
 
-Ví dụ:
+For example:
 
 ```java
 import java.util.List;
@@ -93,13 +93,13 @@ Example<Person> example = Example.of(probe);
 List<Person> people = personRepository.findAll(example);
 ```
 
-Các điều kiện có hiệu lực là `city = 'Da Nang'` và `age = 30`. Các thuộc tính tham chiếu `name` và `active` đang null được bỏ qua. Do đó, kết quả có thể chứa người ở Đà Nẵng, 30 tuổi với nhiều giá trị `name` và `active` khác nhau.
+The active conditions are `city = 'Da Nang'` and `age = 30`. The `name` and `active` reference properties are null and ignored. Thus, results can include people in Da Nang aged 30 with various `name` and `active` values.
 
-Đây là hành vi hữu ích cho form tìm kiếm: người dùng chỉ nhập những trường muốn lọc, các trường để trống không tham gia truy vấn.
+This is useful behavior for search forms: users only enter the fields they want to filter on, and blank fields do not participate in the query.
 
-### Bao gồm null bằng withIncludeNullValues()
+### Including Nulls with withIncludeNullValues()
 
-Nếu nghiệp vụ cần tìm node mà một property thực sự chưa có giá trị, có thể yêu cầu matcher bao gồm null:
+If business logic needs to find nodes where a property genuinely has no value, you can tell the matcher to include nulls:
 
 ```java
 import java.util.List;
@@ -119,39 +119,39 @@ Example<Person> example = Example.of(probe, matcher);
 List<Person> people = personRepository.findAll(example);
 ```
 
-Với cấu hình này, `city` được so khớp với giá trị đã cho và `name` được dùng làm điều kiện null. Các thuộc tính còn lại được bỏ qua tường minh để tránh vô tình đưa null của chúng vào điều kiện.
+With this configuration, `city` is matched against the provided value and `name` is used as a null condition. The remaining properties are explicitly ignored to avoid accidentally including their null values in the condition.
 
-Trong graph, property không tồn tại và property được gỡ bằng `REMOVE` đều được xem là không có giá trị khi kiểm tra null. Vì vậy, điều kiện null trong QBE phù hợp để tìm node chưa có property tương ứng.
+In a graph, both a missing property and a property removed via `REMOVE` are treated as having no value when checking for null. Therefore, null conditions in QBE are suitable for finding nodes that do not yet have the corresponding property.
 
-`withIncludeNullValues()` tác động đến tất cả thuộc tính tham chiếu null không bị bỏ qua trong probe. Nếu bật tùy chọn này mà không kiểm tra các field khác, điều kiện tìm kiếm có thể trở nên quá chặt. Hãy dùng `withIgnorePaths(...)` cho những thuộc tính null chỉ đơn giản là không được người dùng cung cấp.
+`withIncludeNullValues()` affects all non-ignored null reference properties in the probe. If you enable this option without checking other fields, the search condition can become overly strict. Use `withIgnorePaths(...)` for null properties that were simply not supplied by the user.
 
-## 3. Phân biệt null, chuỗi rỗng và giá trị mặc định
+## 3. Distinguishing Null, Empty String, and Default Values
 
-Null không giống chuỗi rỗng hoặc số 0. Với mặc định bỏ qua null, một thuộc tính `String` có giá trị `null` không tham gia điều kiện; nhưng `""` là một giá trị chuỗi có thật và có thể được dùng làm điều kiện so khớp.
+Null is not the same as an empty string or zero. With default null-ignoring behavior, a `String` property with value `null` does not participate in the condition; however, `""` is a real string value and can be used as a matching criterion.
 
-Tương tự:
+Similarly:
 
-| Giá trị trong probe | Kiểu thuộc tính | Hành vi mặc định |
+| Value in probe | Property type | Default behavior |
 |---|---|---|
-| `null` | `String`, `Integer`, `Boolean` | Bỏ qua thuộc tính |
-| `""` | `String` | Là giá trị chuỗi, được so khớp |
-| `0` | `Integer` hoặc `int` | Là giá trị, được so khớp |
-| `false` | `Boolean` hoặc `boolean` | Là giá trị, được so khớp |
+| `null` | `String`, `Integer`, `Boolean` | Property is ignored |
+| `""` | `String` | Treated as a string value and matched |
+| `0` | `Integer` or `int` | Treated as a value and matched |
+| `false` | `Boolean` or `boolean` | Treated as a value and matched |
 
-Nếu form web dùng chuỗi rỗng để biểu diễn “không nhập”, tầng chuyển đổi request nên chuẩn hóa chuỗi rỗng thành null trước khi tạo probe, hoặc chủ động bỏ qua field đó trong matcher. Không nên kỳ vọng QBE tự hiểu `""` là null.
+If a web form uses an empty string to represent "not entered", the request conversion layer should normalize empty strings to null before creating the probe, or proactively ignore that field in the matcher. Do not expect QBE to automatically treat `""` as null.
 
-## 4. Kiểu nguyên thủy luôn có giá trị mặc định
+## 4. Primitive Types Always Have Default Values
 
-Java primitive không thể chứa null. Khi tạo object mới, các field nguyên thủy được gán giá trị mặc định:
+Java primitives cannot hold null. When a new object is created, primitive fields are assigned default values:
 
-- `int`, `long`, `short`, `byte` có giá trị `0`.
-- `boolean` có giá trị `false`.
-- `double` và `float` có giá trị `0.0`.
-- `char` có giá trị ký tự `\u0000`.
+- `int`, `long`, `short`, `byte` have value `0`.
+- `boolean` has value `false`.
+- `double` and `float` have value `0.0`.
+- `char` has value `\u0000`.
 
-QBE nhìn thấy những giá trị này như giá trị thực trong probe, không thể biết chúng là do người dùng nhập hay do Java tự khởi tạo. Vì vậy, một field `int age` chưa được gán vẫn có thể tạo điều kiện tìm `age = 0`.
+QBE sees these values as real values in the probe and cannot tell whether they were entered by the user or initialized automatically by Java. Therefore, an unset `int age` field can still generate a condition searching for `age = 0`.
 
-Ví dụ dễ gây kết quả sai:
+An example that easily produces incorrect results:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -186,53 +186,53 @@ Example<LegacyPerson> example = Example.of(probe);
 List<LegacyPerson> people = legacyPersonRepository.findAll(example);
 ```
 
-Nếu dùng một entity có các field primitive tương tự làm probe, `age` mặc định bằng `0` và `active` mặc định bằng `false`. Hai giá trị này có thể được đưa vào điều kiện dù người dùng chưa chọn tuổi hoặc trạng thái.
+If an entity with similar primitive fields is used as a probe, `age` defaults to `0` and `active` defaults to `false`. Both values can be included in the condition even though the user has not chosen an age or status.
 
-### Ưu tiên wrapper cho bộ lọc tùy chọn
+### Prefer Wrapper Types for Optional Filters
 
-Nếu một thuộc tính có thể không được cung cấp trong form tìm kiếm, hãy dùng wrapper như `Integer`, `Long`, `Boolean` thay vì primitive:
+If a property may be omitted in a search form, use wrappers such as `Integer`, `Long`, or `Boolean` instead of primitives:
 
 ```java
 private Integer age;
 private Boolean active;
 ```
 
-Wrapper có thể giữ null, nên mặc định QBE bỏ qua field chưa được gán. Khi người dùng thực sự chọn `age = 0` hoặc `active = false`, ứng dụng có thể gán giá trị đó rõ ràng vào probe.
+Wrappers can hold null, so QBE ignores unset fields by default. When a user actually selects `age = 0` or `active = false`, the application can explicitly set that value on the probe.
 
-Không nhất thiết phải đổi kiểu của entity miền nghiệp vụ chỉ vì QBE. Nếu thuộc tính bắt buộc trong domain và cần giữ primitive, có thể giữ nguyên entity và cấu hình `withIgnorePaths("age", "active")` cho các trường hợp không muốn dùng giá trị mặc định làm điều kiện. Một DTO tìm kiếm riêng với wrapper types cũng là lựa chọn phù hợp khi form có nhiều trạng thái đầu vào.
+It is not always necessary to change the domain entity types solely for QBE. If a property is mandatory in the domain and must remain a primitive, you can keep the entity as is and configure `withIgnorePaths("age", "active")` in cases where default values should not be used as conditions. A dedicated search DTO with wrapper types is also a good choice when the form has multiple input states.
 
-## 5. Bỏ qua thuộc tính bằng withIgnorePaths()
+## 5. Ignoring Properties with withIgnorePaths()
 
-`withIgnorePaths(...)` yêu cầu matcher không sử dụng các thuộc tính được chỉ định khi tạo điều kiện từ probe. Tên truyền vào là tên property của entity Java, không phải tên label hoặc relationship type trong Neo4j.
+`withIgnorePaths(...)` instructs the matcher not to use the specified properties when building conditions from the probe. The names passed are the Java entity property names, not Neo4j label or relationship type names.
 
-Ví dụ, bỏ qua định danh và điểm số:
+For example, ignoring identifier and score:
 
 ```java
 ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("personId", "score");
 ```
 
-Khi đó, dù probe có `personId` hoặc `score` được gán giá trị, các field này không tham gia điều kiện QBE.
+Then, even if `personId` or `score` has a value set on the probe, those fields do not participate in the QBE condition.
 
-Điều này hữu ích trong các trường hợp:
+This is useful in the following cases:
 
-1. Bỏ qua ID vì ID của probe không phải điều kiện tìm kiếm.
-2. Bỏ qua field primitive có giá trị mặc định nhưng không được người dùng chọn.
-3. Bỏ qua field kỹ thuật hoặc field chỉ phục vụ ứng dụng.
-4. Dùng một probe chung cho nhiều use case nhưng mỗi use case có tập điều kiện khác nhau.
+1. Ignoring the ID because the probe's ID is not a search criterion.
+2. Ignoring primitive fields that have default values but were not selected by the user.
+3. Ignoring technical or application-internal fields.
+4. Reusing a shared probe across multiple use cases where each use case has a different set of criteria.
 
-Matcher có tính bất biến: các phương thức `with...` trả về một matcher mới. Hãy giữ kết quả trả về thay vì gọi phương thức rồi bỏ qua giá trị:
+Matchers are immutable: `with...` methods return a new matcher. Retain the returned result rather than calling the method and discarding the return value:
 
 ```java
 ExampleMatcher base = ExampleMatcher.matchingAll();
 ExampleMatcher withoutScore = base.withIgnorePaths("score");
 ```
 
-Trong ví dụ, `base` không bị thay đổi; `withoutScore` là matcher mới có thêm quy tắc bỏ qua `score`.
+In this example, `base` is unchanged; `withoutScore` is a new matcher with the additional rule to ignore `score`.
 
-## 6. Kết hợp include-null và ignore-paths
+## 6. Combining Include-Null and Ignore-Paths
 
-Hai tùy chọn có thể được dùng cùng nhau. `withIncludeNullValues()` đưa các field tham chiếu null vào điều kiện; `withIgnorePaths(...)` loại bỏ những field không muốn xét, kể cả khi chúng có giá trị.
+Both options can be used together. `withIncludeNullValues()` brings null reference fields into the condition; `withIgnorePaths(...)` excludes fields you do not want evaluated, even if they have values.
 
 ```java
 import java.util.List;
@@ -252,27 +252,27 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
 Example<Person> example = Example.of(probe, matcher);
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `city` phải bằng `Da Nang`.
-- `name` phải null hoặc không có property.
-- `active` phải bằng `false`; đây là giá trị Boolean được gán tường minh, không phải null.
-- `personId`, `age` và `score` không tham gia điều kiện.
+- `city` must equal `Da Nang`.
+- `name` must be null or lack the property.
+- `active` must equal `false`; this is an explicitly assigned Boolean value, not null.
+- `personId`, `age`, and `score` do not participate in the condition.
 
-Hãy đọc probe và matcher như một bộ lọc hoàn chỉnh. Không chỉ nhìn vào giá trị field; cần xét cả null handler và ignore paths để biết điều kiện cuối cùng.
+Read the probe and matcher together as a complete filter. Do not look only at field values; consider both the null handler and ignore paths to understand the final condition.
 
-## 7. Bỏ qua thuộc tính theo từng use case
+## 7. Ignoring Properties per Use Case
 
-Có thể định nghĩa các matcher khác nhau cho các loại tìm kiếm khác nhau mà không phải thay đổi entity.
+You can define different matchers for different search types without modifying the entity.
 
-Ví dụ tìm kiếm danh bạ chỉ theo tên và thành phố:
+Example searching contacts only by name and city:
 
 ```java
 ExampleMatcher contactMatcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("personId", "age", "active", "score");
 ```
 
-Ví dụ tìm người đang hoạt động theo thành phố, nhưng không lọc tuổi:
+Example finding active people by city without filtering by age:
 
 ```java
 Person probe = new Person();
@@ -284,7 +284,7 @@ ExampleMatcher activeMatcher = ExampleMatcher.matchingAll()
 Example<Person> activeExample = Example.of(probe, activeMatcher);
 ```
 
-Ví dụ tìm người có `active = false`:
+Example finding people with `active = false`:
 
 ```java
 Person probe = new Person();
@@ -294,13 +294,13 @@ ExampleMatcher inactiveMatcher = ExampleMatcher.matchingAll()
         .withIgnorePaths("personId", "name", "city", "age", "score");
 ```
 
-Trong ví dụ cuối, `active` là điều kiện duy nhất. Vì `Boolean` được gán `false`, matcher so khớp với giá trị false thay vì bỏ qua field.
+In the last example, `active` is the only condition. Because `Boolean` is set to `false`, the matcher matches against the false value rather than ignoring the field.
 
-Nếu cần kết hợp các điều kiện theo OR, có thể dùng `ExampleMatcher.matchingAny()`. Null và ignore paths vẫn cần được xem xét theo cùng nguyên tắc; việc đổi AND sang OR không biến null thành giá trị tự động.
+If you need to combine conditions with OR, you can use `ExampleMatcher.matchingAny()`. Nulls and ignore paths must still be evaluated under the same principles; switching from AND to OR does not automatically turn null into a value.
 
-## 8. Kết hợp quy tắc chuỗi với null và ignore paths
+## 8. Combining String Rules with Nulls and Ignore Paths
 
-Ngoài null handler, matcher có thể cấu hình cách so khớp chuỗi. Ví dụ tìm tên chứa từ khóa, không phân biệt chữ hoa chữ thường, đồng thời bỏ qua các field khác:
+Besides the null handler, the matcher can configure string matching behavior. For example, finding names containing a keyword case-insensitively while ignoring other fields:
 
 ```java
 import static org.springframework.data.domain.ExampleMatcher.GenericPropertyMatchers.contains;
@@ -310,39 +310,39 @@ ExampleMatcher matcher = ExampleMatcher.matchingAll()
         .withMatcher("name", contains().ignoreCase());
 ```
 
-`withMatcher("name", ...)` chỉ áp dụng quy tắc chuỗi cho property `name`. Các field null khác tiếp tục bị bỏ qua theo mặc định. Nếu bật `withIncludeNullValues()`, các field null không bị ignore cũng được đưa vào điều kiện, nên cần kết hợp ignore paths có chủ đích.
+`withMatcher("name", ...)` applies the string rule only to the `name` property. Other null fields continue to be ignored by default. If `withIncludeNullValues()` is enabled, non-ignored null fields are also included in the condition, so ignore paths must be combined intentionally.
 
-QBE phù hợp với những bộ lọc tương đối đơn giản được tạo từ property của một probe. Nếu use case cần nhóm điều kiện phức tạp, traversal qua nhiều loại relationship, biểu thức OR lồng nhau hoặc logic Cypher chuyên biệt, hãy cân nhắc repository `@Query` hay `Neo4jClient` thay vì cố ép toàn bộ yêu cầu vào `ExampleMatcher`.
+QBE fits relatively simple filters built from properties of a probe. If a use case needs complex condition groups, traversals across multiple relationship types, nested OR expressions, or specialized Cypher logic, consider repository `@Query` or `Neo4jClient` instead of forcing every requirement into `ExampleMatcher`.
 
-## 9. Các lỗi thường gặp
+## 9. Common Errors
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Error | Consequence | Resolution |
 |---|---|---|
-| Nghĩ null mặc định có nghĩa tìm property null | QBE bỏ qua field null nên kết quả rộng hơn mong đợi | Dùng `withIncludeNullValues()` khi thật sự cần điều kiện null |
-| Bật include-null mà không ignore field chưa nhập | Nhiều điều kiện `IS NULL` được thêm ngoài ý muốn | Bỏ qua các field null không phải tiêu chí tìm kiếm |
-| Dùng primitive cho filter tùy chọn | `0` hoặc `false` mặc định trở thành điều kiện | Dùng wrapper type hoặc `withIgnorePaths()` |
-| Nghĩ chuỗi rỗng giống null | `""` vẫn là một giá trị được so khớp | Chuẩn hóa đầu vào hoặc ignore field khi rỗng |
-| Quên bỏ qua ID | Probe có ID được dùng làm điều kiện ngoài ý muốn | Thêm ID vào `withIgnorePaths()` khi không cần tìm theo ID |
-| Gọi `withIgnorePaths()` nhưng không giữ matcher mới | Quy tắc bỏ qua không được áp dụng | Gán kết quả trả về cho biến matcher |
-| Dùng QBE cho điều kiện graph quá phức tạp | Khó diễn đạt hoặc không phù hợp với khả năng QBE | Viết Cypher tùy chỉnh bằng `@Query` hoặc `Neo4jClient` |
+| Assuming null defaults to searching for null properties | QBE ignores null fields, returning broader results than expected | Use `withIncludeNullValues()` when a null condition is genuinely needed |
+| Enabling include-null without ignoring unset fields | Multiple unintended `IS NULL` conditions are added | Ignore null fields that are not search criteria |
+| Using primitives for optional filters | Default `0` or `false` becomes a condition | Use wrapper types or `withIgnorePaths()` |
+| Assuming empty string equals null | `""` is still a value that gets matched | Normalize input or ignore the field when empty |
+| Forgetting to ignore ID | Probe with an ID is used as an unintended condition | Add ID to `withIgnorePaths()` when not searching by ID |
+| Calling `withIgnorePaths()` without keeping the new matcher | Ignore rule is not applied | Assign the returned result to the matcher variable |
+| Using QBE for overly complex graph conditions | Hard to express or incompatible with QBE capabilities | Write custom Cypher using `@Query` or `Neo4jClient` |
 
-## 10. Quy trình tạo probe an toàn
+## 10. Safe Probe Construction Workflow
 
-Khi xây dựng form tìm kiếm, hãy thực hiện theo trình tự:
+When building a search form, follow this sequence:
 
-1. Xác định field nào là bộ lọc tùy chọn và dùng wrapper type cho các giá trị có thể chưa được cung cấp.
-2. Chuẩn hóa dữ liệu đầu vào; quyết định chuỗi rỗng có nghĩa là bỏ qua hay tìm chuỗi rỗng.
-3. Tạo probe mới cho mỗi lần tìm kiếm, tránh tái sử dụng object có thể còn giá trị từ request trước.
-4. Xác định field nào phải được ignore, đặc biệt là ID, field primitive mặc định và field kỹ thuật.
-5. Chỉ bật include-null khi use case thực sự muốn tìm property null; bỏ qua tường minh các field null không liên quan.
-6. Chọn `matchingAll()` hay `matchingAny()` theo logic AND/OR của nghiệp vụ.
-7. Kiểm tra kết quả với các trường hợp null, `0`, `false`, chuỗi rỗng và field bị bỏ qua.
+1. Identify which fields are optional filters and use wrapper types for values that may be omitted.
+2. Normalize input data; decide whether an empty string means ignore or search for an empty string.
+3. Create a fresh probe for each search, avoiding reusing objects that may retain values from a previous request.
+4. Identify which fields must be ignored, especially IDs, default primitive fields, and technical fields.
+5. Enable include-null only when the use case truly wants to match null properties; explicitly ignore unrelated null fields.
+6. Choose `matchingAll()` or `matchingAny()` according to business AND/OR logic.
+7. Verify results with cases for null, `0`, `false`, empty string, and ignored fields.
 
-Tách bước chuẩn hóa đầu vào khỏi bước tạo `Example` giúp quy tắc tìm kiếm dễ kiểm thử. Nếu bộ lọc có nhiều trạng thái như “không quan tâm”, “bằng null”, “bằng giá trị cụ thể”, DTO filter riêng sẽ thể hiện ý định rõ hơn một entity probe đơn thuần.
+Separating input normalization from `Example` creation makes search rules easier to test. If a filter has multiple states such as "don't care", "is null", and "equals specific value", a dedicated filter DTO expresses intent more clearly than a plain entity probe.
 
-## 11. Bài tập thực hành
+## 11. Practice Exercise
 
-Tạo một số node `Person` có dữ liệu khác nhau:
+Create several `Person` nodes with different data:
 
 ```cypher
 CREATE
@@ -352,19 +352,19 @@ CREATE
   (:Person {personId: 'P-04', city: 'Da Nang', age: 30, active: true, score: 5});
 ```
 
-Thực hiện các yêu cầu:
+Complete the following tasks:
 
-1. Tạo probe chỉ có `city = "Da Nang"` và xác nhận các field null được bỏ qua theo mặc định.
-2. Tạo probe có `active = false` và dùng wrapper `Boolean`; xác nhận kết quả chỉ gồm node có giá trị false.
-3. Tạo probe với field `int age` chưa gán để quan sát giá trị mặc định `0` có thể trở thành điều kiện.
-4. Thêm `withIgnorePaths("age")` và so sánh kết quả.
-5. Dùng `withIncludeNullValues()` để tìm người chưa có `name`, đồng thời ignore các field null khác.
-6. Thử `name = ""` và giải thích vì sao nó khác với `name = null`.
-7. Tạo matcher tìm tên chứa chuỗi không phân biệt hoa thường.
-8. Viết test cho các trường hợp `null`, `0`, `false`, chuỗi rỗng và ignore paths.
+1. Create a probe with only `city = "Da Nang"` and confirm that null fields are ignored by default.
+2. Create a probe with `active = false` using the `Boolean` wrapper; confirm that results only include nodes with value false.
+3. Create a probe with an unset `int age` field to observe how the default value `0` can become a condition.
+4. Add `withIgnorePaths("age")` and compare the results.
+5. Use `withIncludeNullValues()` to find people without a `name`, while ignoring other null fields.
+6. Try `name = ""` and explain why it differs from `name = null`.
+7. Create a matcher searching for names containing a string case-insensitively.
+8. Write tests for `null`, `0`, `false`, empty string, and ignore paths.
 
-Sau bài tập, hãy giải thích được tại sao wrapper type phù hợp với filter tùy chọn, khi nào cần include-null và vì sao ignore paths là cách kiểm soát rõ ràng các thuộc tính không nên tham gia QBE.
+After the exercise, you should be able to explain why wrapper types fit optional filters, when include-null is needed, and why ignore paths provide explicit control over properties that should not participate in QBE.
 
-## Kết luận
+## Conclusion
 
-QBE mặc định bỏ qua thuộc tính tham chiếu null trong probe. `withIncludeNullValues()` đưa null vào điều kiện so khớp, còn `withIgnorePaths()` loại các thuộc tính được chỉ định khỏi truy vấn. Primitive luôn có giá trị mặc định như `0` hoặc `false`, vì vậy có thể tạo điều kiện ngoài ý muốn; dùng wrapper type cho filter tùy chọn hoặc ignore field primitive khi cần. Hãy phân biệt null với chuỗi rỗng, cấu hình matcher theo từng use case và kiểm thử các giá trị biên để truy vấn Neo4j phản ánh đúng ý định tìm kiếm.
+QBE ignores null reference properties in the probe by default. `withIncludeNullValues()` includes nulls in the matching criteria, while `withIgnorePaths()` excludes specified properties from the query. Primitives always have default values such as `0` or `false`, which can create unintended conditions; use wrapper types for optional filters or ignore primitive fields when needed. Distinguish null from empty strings, configure matchers per use case, and test edge cases so that Neo4j queries accurately reflect search intent.

@@ -1,25 +1,25 @@
-# Vai trò của dc, ou, cn, uid và cách tránh hiểu chúng như từ khóa cố định
+# The role of dc, ou, cn, uid and how to avoid treating them as fixed keywords
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Khi nhìn vào một distinguished name (DN) như **uid=an,ou=people,dc=example,dc=org**, người mới học LDAP thường nghĩ **dc**, **ou**, **cn**, **uid** là bốn từ khóa đặc biệt bắt buộc phải xuất hiện theo một thứ tự cố định. Cách hiểu đó dễ dẫn tới sai mô hình dữ liệu, ghép DN bằng chuỗi, chọn sai search base và tạo entry vi phạm schema.
+When looking at a distinguished name (DN) like **uid=an,ou=people,dc=example,dc=org**, LDAP beginners often think **dc**, **ou**, **cn**, and **uid** are four special keywords that must appear in a fixed order. That misconception easily leads to flawed data modeling, string-concatenated DNs, wrong search bases, and schema-violating entries.
 
-Thực tế, **dc**, **ou**, **cn** và **uid** là **tên các loại thuộc tính (LDAP attribute types)** đã được định nghĩa trong schema. Chúng thường được chọn làm thành phần tên của entry vì thuận tiện cho một quy ước tổ chức directory. Quy ước thông dụng không có nghĩa mọi LDAP directory bắt buộc dùng chính các tên đó hoặc có đúng một dạng cây cố định.
+In reality, **dc**, **ou**, **cn**, and **uid** are **names of attribute types (LDAP attribute types)** defined in the schema. They are commonly chosen as entry naming components because they fit a convenient directory organization convention. A common convention does not mean every LDAP directory must use those exact names or follow one fixed tree shape.
 
-Trong module **SPRING_DATA_LDAP**, hiểu bản chất của các thành phần tên giúp bạn ánh xạ entry phân cấp sang đối tượng Java, xây DN đúng bằng Spring LDAP, tìm kiếm qua repository hoặc **LdapTemplate**, thực hiện CRUD an toàn và kiểm thử trên một LDAP directory.
+In the **SPRING_DATA_LDAP** module, understanding the true nature of these naming components helps you map hierarchical entries to Java objects, construct valid DNs with Spring LDAP, search via repositories or **LdapTemplate**, perform safe CRUD operations, and test against an LDAP directory.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích ý nghĩa thông dụng của **dc**, **ou**, **cn**, **uid** và phân biệt chúng với **objectClass**.
-- Đọc đúng **attribute=value**, **RDN**, **DN**, **base DN** và **DN tương đối**.
-- Hiểu tại sao tên thuộc tính được chọn để đặt tên entry không tự quyết định loại entry hoặc vị trí cha.
-- Thiết kế cây LDAP nhất quán mà không mặc định **ou=people** hay **uid=...** là quy tắc của giao thức.
-- Sử dụng **LdapNameBuilder**, **LdapQueryBuilder**, **LdapTemplate** và ánh xạ Spring Data LDAP một cách phù hợp.
-- Phát hiện các lỗi naming, schema, tìm kiếm và bảo mật trước khi đưa dữ liệu vào môi trường thật.
+- Explain the common meanings of **dc**, **ou**, **cn**, and **uid** and distinguish them from **objectClass**.
+- Correctly read **attribute=value**, **RDN**, **DN**, **base DN**, and **relative DN**.
+- Understand why the attribute name chosen to name an entry does not by itself determine the entry type or parent position.
+- Design a consistent LDAP tree without assuming **ou=people** or **uid=...** is a protocol rule.
+- Use **LdapNameBuilder**, **LdapQueryBuilder**, **LdapTemplate**, and Spring Data LDAP mapping appropriately.
+- Spot naming, schema, search, and security issues before putting data into production.
 
-## 1. Nhìn vào cây: DN là tên có cấu trúc
+## 1. Looking at the tree: a DN is a structured name
 
-Ví dụ directory của một tổ chức:
+Example directory of an organization:
 
 ~~~text
 dc=example,dc=org
@@ -30,64 +30,64 @@ dc=example,dc=org
     └── cn=reviewers
 ~~~
 
-DN đầy đủ của người dùng An là:
+The full DN of user An is:
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-LDAP viết DN từ **entry cụ thể nhất ở bên trái** đến **các entry cha ở bên phải**:
+LDAP writes a DN from the **most specific entry on the left** to the **parent entries on the right**:
 
-| Thành phần trong DN | Đọc theo ngữ cảnh ví dụ | Quan hệ |
+| Component in DN | Reading in the example context | Relationship |
 | --- | --- | --- |
-| **uid=an** | Tên tương đối của entry người dùng An | Entry cần truy cập |
-| **ou=people** | Tên entry cha dùng gom các hồ sơ người dùng | Cha trực tiếp |
-| **dc=example** | Thành phần được chọn cho một nhánh tên miền | Một cấp cao hơn |
-| **dc=org** | Thành phần tên ở cấp trên cùng trong suffix ví dụ | Cấp gốc của suffix đang dùng |
+| **uid=an** | Relative name of An's user entry | Target entry |
+| **ou=people** | Name of the parent entry grouping user profiles | Direct parent |
+| **dc=example** | Component chosen for a domain branch | One level higher |
+| **dc=org** | Top-level naming component in the example suffix | Root level of the active suffix |
 
-Trong ví dụ, **uid=an** là một **relative distinguished name (RDN)**; toàn bộ **uid=an,ou=people,dc=example,dc=org** là một **DN**. DN xác định **vị trí duy nhất của entry trong cây** mà directory đang quản lý. RDN chỉ xác định tên của entry **trong phạm vi entry cha**.
+In the example, **uid=an** is a **relative distinguished name (RDN)**; the whole **uid=an,ou=people,dc=example,dc=org** is a **DN**. The DN identifies **the unique position of the entry in the tree** managed by the directory. The RDN only identifies the entry's name **within its parent entry**.
 
-Đừng nhầm “tên giống DNS” với “đường dẫn mạng”: **dc=example,dc=org** chỉ là một cách biểu diễn naming context thường gặp. Nó **không tự tạo DNS record**, không xác định địa chỉ IP của LDAP server và không ngụ ý ứng dụng phải kết nối tới hostname **example.org**.
+Do not confuse a "DNS-like name" with a "network path": **dc=example,dc=org** is just a common representation of a naming context. It **does not automatically create DNS records**, does not specify the LDAP server's IP address, and does not imply the application must connect to the hostname **example.org**.
 
-### 1.1. Tại sao gọi là các attribute type?
+### 1.1. Why are they called attribute types?
 
-Một thành phần RDN có dạng **loại thuộc tính = giá trị**, ví dụ **uid=an**:
+An RDN component has the form **attribute type = value**, for example **uid=an**:
 
-- **uid** là **attribute type** được directory schema nhận biết.
-- **an** là **giá trị thuộc tính** được dùng làm thành phần tên của entry.
-- Dấu bằng **=** là ký hiệu của cú pháp DN, không phải một câu lệnh gán biến của Java.
+- **uid** is an **attribute type** recognized by the directory schema.
+- **an** is the **attribute value** used as the entry's naming component.
+- The equals sign **=** is part of DN syntax, not a Java variable assignment.
 
-Thuộc tính được dùng trong RDN còn xuất hiện trong entry theo quy tắc đặt tên và schema tương ứng. Nhưng một entry còn có nhiều thuộc tính khác không nằm trong DN, chẳng hạn **mail**, **sn**, **description**.
+The attribute used in the RDN also appears inside the entry according to the corresponding naming rules and schema. However, an entry also holds many other attributes that are not in the DN, such as **mail**, **sn**, and **description**.
 
-RDN có thể gồm **nhiều thành phần thuộc tính** (multi-valued RDN), viết bằng dấu **+**, mặc dù các ví dụ nhập môn thường dùng một thành phần. Vì vậy ngay cả cách diễn đạt “một RDN luôn chỉ có một attribute=value” cũng không hoàn toàn chính xác.
+An RDN can consist of **multiple attribute components** (a multi-valued RDN), written with a **+** sign, although introductory examples usually use a single component. Thus even the statement "an RDN always has only one attribute=value" is not strictly accurate.
 
 ~~~text
-uid=an,ou=people,dc=example,dc=org        # RDN một thành phần
-cn=An Tran+uid=an,ou=people,dc=example,dc=org  # RDN nhiều thành phần (minh họa cú pháp)
+uid=an,ou=people,dc=example,dc=org        # Single-valued RDN
+cn=An Tran+uid=an,ou=people,dc=example,dc=org  # Multi-valued RDN (syntax illustration)
 ~~~
 
-RDN nhiều thành phần chỉ hợp lệ khi schema, quy tắc đặt tên và LDAP server hỗ trợ tổ hợp đó. Không nên tự thay đổi DN người dùng thành multi-valued RDN chỉ vì giao thức cho phép cú pháp.
+A multi-valued RDN is only valid when the schema, naming rules, and LDAP server support that combination. Do not arbitrarily switch user DNs to multi-valued RDNs just because the protocol allows the syntax.
 
-## 2. Vai trò thông dụng của dc, ou, cn và uid
+## 2. Common roles of dc, ou, cn, and uid
 
-| Attribute type | Tên đầy đủ | Thường biểu diễn | Thường thấy ở |
+| Attribute type | Full name | Commonly represents | Commonly seen in |
 | --- | --- | --- | --- |
-| **dc** | **domainComponent** | Một thành phần tên kiểu domain | Suffix dạng **dc=example,dc=org** |
-| **ou** | **organizationalUnit** | Đơn vị tổ chức hoặc nhánh phân loại dữ liệu | **ou=people**, **ou=groups**, **ou=Engineering** |
-| **cn** | **commonName** | Tên chung/để hiển thị của người, nhóm hoặc đối tượng | **cn=An Tran**, **cn=reviewers** |
-| **uid** | **userId** | Mã định danh người dùng theo quy ước directory | **uid=an**, **uid=account123** |
+| **dc** | **domainComponent** | A domain-style naming component | Suffixes like **dc=example,dc=org** |
+| **ou** | **organizationalUnit** | An organizational unit or data categorization branch | **ou=people**, **ou=groups**, **ou=Engineering** |
+| **cn** | **commonName** | Common/display name of a person, group, or object | **cn=An Tran**, **cn=reviewers** |
+| **uid** | **userId** | User identifier per directory convention | **uid=an**, **uid=account123** |
 
-Đây là ý nghĩa phổ biến của **attribute types** trong schema LDAP, không phải danh sách “từ khóa dành riêng” của một ngôn ngữ lập trình. Các ví dụ lựa chọn vị trí và cách đặt tên chỉ là **quy ước thiết kế**.
+These are the common meanings of **attribute types** in LDAP schemas, not a list of "reserved keywords" in a programming language. The example choices of placement and naming are purely **design conventions**.
 
-### 2.1. dc: thành phần tên miền
+### 2.1. dc: domain component
 
-Một tổ chức có DNS domain **example.org** thường chọn directory suffix:
+An organization with the DNS domain **example.org** often chooses the directory suffix:
 
 ~~~text
 dc=example,dc=org
 ~~~
 
-Entry ở gốc suffix có thể dùng object class **domain**:
+The entry at the root of the suffix may use the **domain** object class:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -96,13 +96,13 @@ objectClass: domain
 dc: example
 ~~~
 
-Ở đây, **dc** đóng vai trò **thuộc tính** và một giá trị **dc=example** được chọn làm RDN của entry. Suffix **dc=example,dc=org** là một DN hoàn chỉnh đối với directory đang phục vụ nhánh đó, dù có thành phần **dc=org** ở bên phải.
+Here, **dc** acts as an **attribute**, and a value **dc=example** is chosen as the entry's RDN. The suffix **dc=example,dc=org** is a complete DN for the directory serving that branch, even though it has the **dc=org** component on the right.
 
-Không phải mọi LDAP server bắt buộc có suffix dạng **dc=...**. Một directory có thể dùng suffix kiểu **o=Example Corporation** hoặc một naming context khác nếu server/schema cho phép. Đặc biệt, ứng dụng không được tự suy suffix từ email domain mà bỏ qua cấu hình thực tế của directory.
+Not every LDAP server is required to have a **dc=...** suffix. A directory can use a suffix like **o=Example Corporation** or another naming context if the server/schema allows it. In particular, an application must never infer a suffix from an email domain while ignoring the directory's actual configuration.
 
-### 2.2. ou: đơn vị tổ chức hoặc nhánh phân loại
+### 2.2. ou: organizational unit or categorization branch
 
-Object class **organizationalUnit** thường được dùng để biểu diễn một đơn vị hoặc container logic. Ví dụ:
+The **organizationalUnit** object class is commonly used to represent a unit or logical container. Example:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -111,15 +111,15 @@ objectClass: organizationalUnit
 ou: people
 ~~~
 
-**ou=people** ở đây là entry có RDN sử dụng thuộc tính **ou**. Bạn cũng có thể thấy **ou=Finance**, **ou=Operations** hoặc **ou=Applications** nếu tổ chức phân nhóm theo đơn vị hay chức năng.
+**ou=people** here is an entry whose RDN uses the **ou** attribute. You may also see **ou=Finance**, **ou=Operations**, or **ou=Applications** when an organization groups entries by unit or function.
 
-Nhưng giao thức LDAP **không quy định phải có ou=people** mới lưu được người dùng; không có quy tắc nói mọi nhóm nhất thiết nằm dưới **ou=groups**. Đây là những lựa chọn thiết kế giúp quản trị quyền, tìm kiếm theo subtree và đồng bộ dữ liệu thuận tiện hơn.
+However, the LDAP protocol **does not mandate having ou=people** in order to store users; nor is there any rule saying every group must sit under **ou=groups**. Those are design choices that make permission management, subtree searches, and data synchronization more convenient.
 
-Một entry có object class **organizationalUnit** có thể cần tuân theo các thuộc tính bắt buộc của schema; tên **ou** một mình trong DN không thay thế những quy tắc đó. Ngược lại, một thuộc tính **ou** xuất hiện trong một entry người dùng có thể mô tả phòng ban của người đó mà **không** biến entry thành một đơn vị tổ chức.
+An entry with the **organizationalUnit** object class may still need to satisfy schema-required attributes; having **ou** in the DN alone does not replace those rules. Conversely, an **ou** attribute inside a user entry can describe that person's department **without** turning the entry into an organizational unit.
 
-### 2.3. cn: tên chung
+### 2.3. cn: common name
 
-**cn (commonName)** thường là tên hiển thị của một người, tên nhóm hoặc một đối tượng cần được đặt tên. Ví dụ:
+**cn (commonName)** is typically a person's display name, a group's name, or the name of an object that needs one. Example:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -129,9 +129,9 @@ cn: reviewers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Ở entry nhóm, **cn** là thuộc tính tên nhóm và được chọn làm RDN. Với người dùng thuộc schema **person** hoặc **inetOrgPerson**, **cn** cũng là một thuộc tính bắt buộc qua kế thừa class **person**.
+On the group entry, **cn** is the group name attribute and is chosen as the RDN. For users conforming to the **person** or **inetOrgPerson** schema, **cn** is also a required attribute inherited from the **person** class.
 
-Điều này **không** có nghĩa entry người dùng bắt buộc phải đặt RDN bằng **cn**. Một người dùng có thể đặt RDN bằng **uid**, đồng thời vẫn có **cn** trong thuộc tính của entry:
+This does **not** mean a user entry must use **cn** as its RDN. A user can use **uid** as the RDN while still holding **cn** in the entry's attributes:
 
 ~~~ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -145,43 +145,43 @@ sn: Tran
 mail: an@example.org
 ~~~
 
-Ngược lại, một số directory lại chọn cách đặt DN người dùng bằng **cn=An Tran,ou=people,...**, trong khi **uid=an** chỉ nằm ở thuộc tính. Đó có thể là một mô hình hợp lệ nếu schema, quy tắc đặt tên và chính sách định danh phù hợp.
+Conversely, some directories choose to form user DNs with **cn=An Tran,ou=people,...**, while **uid=an** appears only as an attribute. That can also be a valid model if the schema, naming rules, and identity policy fit.
 
-### 2.4. uid: mã định danh người dùng
+### 2.4. uid: user identifier
 
-**uid** thường dùng cho mã người dùng: **an**, **an.tran**, **user-1042**. Trên entry **inetOrgPerson**, nó là một thuộc tính phù hợp để lưu ID đăng nhập theo quy ước ứng dụng.
+**uid** is commonly used for user IDs: **an**, **an.tran**, **user-1042**. On an **inetOrgPerson** entry, it is a suitable attribute for storing a login ID by application convention.
 
 ~~~text
 uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Tuy nhiên:
+However:
 
-- **uid không nhất thiết là khóa đăng nhập thực tế** của mọi sản phẩm LDAP.
-- **uid không tự được bảo đảm duy nhất trên toàn directory** trừ khi thiết kế, quy tắc đặt tên hoặc cấu hình kiểm soát tính duy nhất có quy định.
-- **uid không phải lúc nào cũng xuất hiện trong DN**; DN có thể dùng **cn** hoặc một attribute type khác.
-- **uid không đồng nghĩa với RDN, DN, LDAP bind DN, UUID** hay khóa chính của cơ sở dữ liệu quan hệ.
+- **uid is not necessarily the actual login key** in every LDAP product.
+- **uid is not automatically guaranteed unique across the entire directory** unless the design, naming rules, or uniqueness-enforcement configuration mandates it.
+- **uid does not always appear in the DN**; the DN may use **cn** or another attribute type.
+- **uid is not synonymous with RDN, DN, LDAP bind DN, UUID**, or a relational database primary key.
 
-Trong Active Directory, ứng dụng thường gặp thêm **sAMAccountName**, **userPrincipalName**, **objectGUID**. Các thuộc tính này có mục đích và quy tắc khác **uid**, vì vậy không thể giả định cách đặt tên của OpenLDAP dùng **uid** cũng áp dụng y nguyên cho mọi Active Directory deployment.
+In Active Directory, applications frequently encounter **sAMAccountName**, **userPrincipalName**, and **objectGUID**. These attributes have different purposes and rules from **uid**, so you cannot assume OpenLDAP's **uid**-based naming conventions apply identically to every Active Directory deployment.
 
-## 3. Không nhầm tên thuộc tính với loại entry (objectClass)
+## 3. Do not confuse attribute names with entry type (objectClass)
 
-**objectClass** mô tả entry được phép có loại dữ liệu nào theo schema. Các attribute types như **dc**, **ou**, **cn**, **uid** là những trường dữ liệu mà objectClass cho phép hoặc yêu cầu.
+**objectClass** describes what kinds of data an entry is allowed to hold according to the schema. Attribute types such as **dc**, **ou**, **cn**, and **uid** are the data fields that the objectClass allows or requires.
 
-| Object class | Loại đối tượng điển hình | Ví dụ thuộc tính bắt buộc |
+| Object class | Typical object kind | Example required attributes |
 | --- | --- | --- |
-| **domain** | Entry đại diện cho domain component | **dc** |
-| **organizationalUnit** | Đơn vị tổ chức | **ou** |
-| **person** | Người | **cn**, **sn** |
-| **organizationalPerson** | Mở rộng person trong tổ chức | Kế thừa yêu cầu từ **person** |
-| **inetOrgPerson** | Hồ sơ người dùng dạng Internet | Kế thừa **cn**, **sn**; có thể dùng **uid**, **mail** theo schema |
-| **groupOfNames** | Nhóm chứa các DN thành viên | **cn**, **member** |
+| **domain** | Entry representing a domain component | **dc** |
+| **organizationalUnit** | Organizational unit | **ou** |
+| **person** | Person | **cn**, **sn** |
+| **organizationalPerson** | Extension of person in an organization | Inherits requirements from **person** |
+| **inetOrgPerson** | Internet-style user profile | Inherits **cn**, **sn**; may use **uid**, **mail** per schema |
+| **groupOfNames** | Group containing member DNs | **cn**, **member** |
 
-Các object class trên thuộc **STRUCTURAL** (trừ lớp nền **top**, thuộc ABSTRACT), và không thể thay thế tùy ý cho nhau. Ví dụ, một entry groupOfNames **không trở thành người dùng** chỉ vì có một thuộc tính hoặc RDN kiểu **uid**.
+The object classes above are **STRUCTURAL** (except the base class **top**, which is ABSTRACT), and they cannot be substituted for one another arbitrarily. For instance, a groupOfNames entry **does not become a user** merely because it has a **uid**-like attribute or RDN.
 
-**RDN không quyết định objectClass.** Để xác định liệu một entry là người, nhóm hay đơn vị tổ chức, hãy đọc **objectClass** và schema. Tên RDN chỉ mô tả cách entry được định danh trong cây.
+**The RDN does not determine the objectClass.** To determine whether an entry is a person, group, or organizational unit, inspect **objectClass** and the schema. The RDN only describes how the entry is named in the tree.
 
-Ví dụ:
+Example:
 
 ~~~text
 dn: uid=an,ou=people,dc=example,dc=org
@@ -191,13 +191,13 @@ cn: An Tran
 sn: Tran
 ~~~
 
-Nếu bỏ **cn** hoặc **sn** khỏi entry này khi tạo mới, server có thể từ chối vì schema **person/inetOrgPerson** yêu cầu chúng, dù **uid=an** trong DN hoàn toàn hợp lệ về mặt cú pháp.
+If you omit **cn** or **sn** from this entry when creating it, the server may reject it because the **person/inetOrgPerson** schema requires them, even though **uid=an** in the DN is completely valid syntactically.
 
-## 4. DN, RDN, base DN và DN tương đối
+## 4. DN, RDN, base DN, and relative DN
 
-Một trong những nguồn lỗi phổ biến với Spring LDAP là nhầm phần DN của entry với **base DN** đã cấu hình cho ContextSource.
+One common source of errors in Spring LDAP is confusing an entry's DN parts with the **base DN** configured on the ContextSource.
 
-Giả sử ứng dụng kết nối LDAP với:
+Suppose the application connects to LDAP with:
 
 ~~~yaml
 spring:
@@ -208,20 +208,20 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ~~~
 
-Khi đó:
+Then:
 
-| Khái niệm | Ví dụ |
+| Concept | Example |
 | --- | --- |
-| LDAP base DN của ContextSource | **dc=example,dc=org** |
-| DN đầy đủ của An | **uid=an,ou=people,dc=example,dc=org** |
-| DN tương đối so với base | **uid=an,ou=people** |
-| DN nhánh cần tìm | **ou=people** |
-| RDN của entry An | **uid=an** |
-| Bind DN của tài khoản dịch vụ | **uid=svc-app,ou=service-accounts,dc=example,dc=org** |
+| LDAP base DN of ContextSource | **dc=example,dc=org** |
+| Full DN of An | **uid=an,ou=people,dc=example,dc=org** |
+| DN relative to base | **uid=an,ou=people** |
+| Search branch DN | **ou=people** |
+| RDN of An's entry | **uid=an** |
+| Bind DN of the service account | **uid=svc-app,ou=service-accounts,dc=example,dc=org** |
 
-**Bind DN** dùng để xác thực tài khoản ứng dụng; **base DN** xác định phạm vi tên mà ContextSource thường dùng khi thực hiện các lệnh LDAP. Hai cấu hình này không cùng vai trò và không bắt buộc có cùng nhánh cha.
+The **bind DN** authenticates the application's account; the **base DN** defines the naming scope that ContextSource generally uses when executing LDAP commands. These two settings do not serve the same role and do not have to share the same parent branch.
 
-Ví dụ, gọi **LdapTemplate.lookup** với DN tương đối:
+For example, calling **LdapTemplate.lookup** with a relative DN:
 
 ~~~java
 import javax.naming.Name;
@@ -233,9 +233,9 @@ Name relativeDn = LdapNameBuilder.newInstance("ou=people")
 // relativeDn: uid=an,ou=people
 ~~~
 
-LdapTemplate áp dụng ContextSource có base đã cấu hình để truy cập entry tương ứng với DN đầy đủ. Nếu đưa cả **dc=example,dc=org** vào DN tương đối rồi vẫn dùng cùng base, bạn có nguy cơ **ghép base hai lần**.
+LdapTemplate applies the ContextSource's configured base to access the entry corresponding to the full DN. If you also include **dc=example,dc=org** inside the relative DN while keeping the same base, you risk **appending the base twice**.
 
-Ngược lại, giá trị DN tham chiếu trong các thuộc tính kiểu **member** của nhóm thường là **DN đầy đủ**:
+Conversely, DN reference values in attributes like a group's **member** are typically **full DNs**:
 
 ~~~ldif
 dn: cn=reviewers,ou=groups,dc=example,dc=org
@@ -245,88 +245,88 @@ cn: reviewers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-Tức là **DN của entry đang thao tác** với LdapTemplate và **giá trị thuộc tính có kiểu DN** có ngữ nghĩa khác nhau. Không tự cắt phần base khỏi **member** chỉ vì ContextSource đã đặt base.
+That means **the DN of the entry being operated on** by LdapTemplate and **an attribute value of type DN** have different semantics. Do not strip the base from **member** just because ContextSource has a base configured.
 
-### 4.1. RDN chỉ cần duy nhất trong phạm vi cha
+### 4.1. An RDN only needs to be unique within its parent
 
-Có thể đồng thời tồn tại hai entry với cùng **uid=an** ở hai nhánh:
+Two entries with the same **uid=an** can exist simultaneously in two branches:
 
 ~~~text
 uid=an,ou=employees,dc=example,dc=org
 uid=an,ou=contractors,dc=example,dc=org
 ~~~
 
-Đây là **hai DN khác nhau**. Nếu nghiệp vụ muốn **uid** duy nhất toàn tổ chức, phải thiết kế thêm cơ chế đảm bảo: quy tắc cấp phát ID, tính duy nhất trong ứng dụng, overlay/constraint của directory nếu hỗ trợ và kiểm thử cạnh tranh khi ghi.
+These are **two distinct DNs**. If business logic requires **uid** to be unique across the whole organization, you must design additional safeguards: ID allocation rules, application-level uniqueness checks, directory overlays/constraints if supported, and concurrency testing on writes.
 
-Một DN cũng có thể thay đổi khi di chuyển entry sang nhánh khác hoặc đổi RDN. Thay đổi **uid**, **cn** hay thuộc tính được chọn làm RDN không đơn giản tương đương cập nhật một field Java; thường phải cân nhắc thao tác **rename/modDN**, quy tắc naming và những DN tham chiếu từ các nhóm/dịch vụ khác.
+A DN can also change when moving an entry to another branch or changing its RDN. Changing **uid**, **cn**, or whichever attribute is used as the RDN is not simply equivalent to updating a Java field; you generally have to consider **rename/modDN** operations, naming rules, and DN references from other groups or services.
 
-## 5. Cách chọn tên RDN khi thiết kế thư mục
+## 5. How to choose RDN names when designing a directory
 
-Không có một lựa chọn đúng cho mọi hệ thống. Cần đặt câu hỏi: **entry này thuộc loại gì, ai quản lý tên của nó, tên có ổn định không, có cần dùng như khóa nghiệp vụ không, dữ liệu có di chuyển giữa các nhánh không?**
+There is no single right choice for every system. Ask: **what kind of entry is this, who manages its name, is the name stable, will it be used as a business key, and does data move across branches?**
 
-### 5.1. Người dùng: dùng cn hay uid?
+### 5.1. Users: use cn or uid?
 
-Hai phương án có thể hợp lệ với entry người dùng:
+Both options can be valid for user entries:
 
 ~~~text
-# Phương án A: RDN dựa trên mã người dùng
+# Option A: RDN based on user ID
 uid=an,ou=people,dc=example,dc=org
 
-# Phương án B: RDN dựa trên tên hiển thị
+# Option B: RDN based on display name
 cn=An Tran,ou=people,dc=example,dc=org
 ~~~
 
-**Dùng uid làm RDN** thường thuận tiện khi uid ít thay đổi và có chính sách cấp phát rõ ràng. **Dùng cn làm RDN** có thể phù hợp khi directory chọn hiển thị tên người trong cây, nhưng tên có khả năng thay đổi, trùng nhau hoặc chứa ký tự cần escape. **Cả hai cách đều cần quản lý uniqueness của RDN trong cùng parent**.
+**Using uid as the RDN** is often convenient when `uid` rarely changes and has a clear provisioning policy. **Using cn as the RDN** can suit directories that prefer displaying people's names in the tree, though names are more likely to change, collide, or contain characters requiring escaping. **Both approaches require managing RDN uniqueness under the same parent**.
 
-| Tiêu chí | uid làm RDN | cn làm RDN |
+| Criterion | uid as RDN | cn as RDN |
 | --- | --- | --- |
-| Thường dùng | Mã định danh người dùng | Tên chung/hiển thị |
-| Dễ bị ảnh hưởng khi đổi họ tên | Ít hơn nếu uid ổn định | Có thể phải đổi DN nếu cn trong RDN đổi |
-| Nguy cơ trùng | Phụ thuộc chính sách uid | Tên người có thể trùng nhiều hơn |
-| Bắt buộc theo LDAP? | Không | Không |
-| Thuộc tính cn/sn trên inetOrgPerson có còn bắt buộc? | Có | Có |
+| Typical usage | User identifier | Common/display name |
+| Impact of name changes | Lower if uid is stable | May require changing the DN if cn in the RDN changes |
+| Collision risk | Depends on uid policy | Personal names are more prone to collisions |
+| Required by LDAP? | No | No |
+| Are cn/sn attributes on inetOrgPerson still required? | Yes | Yes |
 
-Không chọn **uid** chỉ vì thấy từ **user** trong tên nó. Một hệ thống có thể sử dụng UUID/ID ổn định khác để đồng bộ danh tính, tùy schema và loại directory. Không cho phép người dùng cuối tự chọn bất kỳ RDN hoặc parent DN nào mà không có giới hạn nghiệp vụ.
+Do not pick **uid** merely because it has the word **user** in its name. A system might use a UUID or another stable ID for identity synchronization, depending on the schema and directory type. Never allow end users to choose arbitrary RDNs or parent DNs without business constraints.
 
-### 5.2. Đơn vị và nhóm: không đồng nhất ou với “thư mục”
+### 5.2. Units and groups: do not equate ou with a "folder"
 
-Một nhánh **ou=groups** có thể chứa nhóm **cn=reviewers**; một nhánh **ou=people** có thể chứa người dùng **uid=an**. Đây là quy ước hợp lý, nhưng **ou** không phải từ khóa “tạo thư mục” giống đường dẫn filesystem.
+An **ou=groups** branch can hold group **cn=reviewers**; an **ou=people** branch can hold user **uid=an**. This is a sensible convention, but **ou** is not a "create folder" keyword like a filesystem path.
 
-Một entry được phân loại là đơn vị tổ chức có schema và thuộc tính **organizationalUnit**, còn một entry nhóm **groupOfNames** có schema **cn/member**. Cây LDAP là cấu trúc **entry có schema**, không phải tập các folder tùy ý.
+An entry classified as an organizational unit has the **organizationalUnit** schema and attributes, while a **groupOfNames** group entry has the **cn/member** schema. An LDAP tree is a structure of **schema-governed entries**, not a collection of arbitrary folders.
 
-Người dùng cũng có thể nằm trực tiếp dưới một suffix hoặc một nhánh có RDN khác, miễn server cho phép và cấu trúc đáp ứng nghiệp vụ.
+Users can also reside directly under a suffix or under a branch with a different RDN, provided the server permits it and the structure fits business needs.
 
-### 5.3. Tên trong DN phải phù hợp với quy tắc server
+### 5.3. Names in a DN must obey server rules
 
-LDAP syntax cho phép các loại RDN khác nhau, nhưng directory thực tế còn có thể áp dụng:
+LDAP syntax allows various RDN types, but a real directory may also enforce:
 
-- **Schema**: thuộc tính trong entry phải hợp lệ theo objectClass.
-- **Name form / DIT structure rules** nếu directory triển khai.
-- **ACL**: tài khoản phải có quyền tạo/move/rename dưới parent.
-- **Quy tắc uniqueness** và quy trình cấp ID của tổ chức.
-- **Quy tắc sản phẩm**: Active Directory, OpenLDAP và các LDAP server khác không nhất thiết chấp nhận cùng cấu trúc dữ liệu/định danh.
+- **Schema**: attributes in the entry must be valid for its objectClass.
+- **Name forms / DIT structure rules** if implemented by the directory.
+- **ACLs**: the account must have permission to create/move/rename under the parent.
+- **Uniqueness rules** and organizational ID-provisioning workflows.
+- **Product rules**: Active Directory, OpenLDAP, and other LDAP servers do not necessarily accept identical data or identity structures.
 
-Đây là lý do không thể suy ra cú pháp và tính hợp lệ chỉ từ việc DN “trông giống” **uid=...** hay **cn=...**.
+That is why you cannot deduce syntax and validity solely from whether a DN "looks like" **uid=...** or **cn=...**.
 
-## 6. Định dạng DN và escaping: đừng ghép chuỗi thủ công
+## 6. DN formatting and escaping: do not concatenate strings manually
 
-LDAP DN theo RFC 4514 có cú pháp riêng. Một giá trị có dấu phẩy, dấu cộng, dấu bằng, dấu gạch chéo ngược, dấu # ở đầu hoặc khoảng trắng ở vị trí đặc biệt cần xử lý đúng.
+LDAP DNs under RFC 4514 have strict syntax. Values containing commas, plus signs, equals signs, backslashes, leading `#`, or spaces in special positions must be handled properly.
 
-Ví dụ họ tên có dấu phẩy:
+Example of a full name containing a comma:
 
 ~~~text
 cn=Tran\, An,ou=people,dc=example,dc=org
 ~~~
 
-Trong DN, dấu phẩy **sau ký tự escape** thuộc về giá trị **cn**; các dấu phẩy còn lại phân tách các RDN. Nếu code viết:
+In the DN, the comma **after the escape character** belongs to the **cn** value; the remaining commas separate RDNs. If code is written as:
 
 ~~~java
 String dn = "cn=" + nameFromRequest + ",ou=people,dc=example,dc=org";
 ~~~
 
-thì giá trị **nameFromRequest** có thể làm thay đổi cấu trúc DN, làm kết nối sai entry hoặc trở thành một đường LDAP injection.
+then **nameFromRequest** can alter the DN structure, resolve to the wrong entry, or become an LDAP injection vector.
 
-Trong Spring LDAP, ưu tiên API cấu trúc:
+In Spring LDAP, prefer structured APIs:
 
 ~~~java
 import javax.naming.Name;
@@ -337,21 +337,21 @@ String nameFromRequest = "Tran, An";
 Name dn = LdapNameBuilder.newInstance("ou=people")
         .add("cn", nameFromRequest)
         .build();
-// Được tạo bằng RDN và có escaping theo cú pháp DN.
+// Built with an RDN and escaped according to DN syntax.
 ~~~
 
-Giữ riêng hai khái niệm:
+Keep two concepts separate:
 
-1. **DN escaping** dùng khi xây DN/RDN.
-2. **LDAP filter escaping** dùng khi đặt giá trị trong điều kiện tìm kiếm.
+1. **DN escaping** is used when building DNs/RDNs.
+2. **LDAP filter escaping** is used when placing values inside search conditions.
 
-Hai cú pháp **khác nhau**. Nếu đang tìm theo cn, hãy để **LdapQueryBuilder** xử lý escaping giá trị bộ lọc, thay vì escape bằng quy tắc DN rồi đưa vào filter.
+These two syntaxes are **different**. When searching by `cn`, let **LdapQueryBuilder** handle filter value escaping instead of escaping with DN rules and inserting into a filter.
 
 ~~~java
 import static org.springframework.ldap.query.LdapQueryBuilder.query;
 
-// cn là attribute type được ứng dụng chọn cố định.
-// Giá trị có thể chứa ký tự đặc biệt nhưng được query builder xử lý.
+// cn is a fixed attribute type chosen by the application.
+// The value may contain special characters, which are handled by the query builder.
 ldapTemplate.search(
         query().base("ou=people").where("cn").is(nameFromRequest),
         (org.springframework.ldap.core.AttributesMapper<String>)
@@ -359,13 +359,13 @@ ldapTemplate.search(
 );
 ~~~
 
-**Không nhận trực tiếp tên attribute/filter operator từ request**. Giá trị được escape không làm một attribute type lạ trở nên an toàn hoặc có quyền sử dụng. Ứng dụng nên dùng danh sách thuộc tính được phép truy vấn như **uid**, **cn**, **mail**, và giới hạn search base/scope theo nhu cầu.
+**Never accept raw attribute names or filter operators from a request**. Escaping values does not make an arbitrary attribute type safe or authorized. Applications should allowlist queryable attributes such as **uid**, **cn**, and **mail**, and restrict search base and scope as needed.
 
-## 7. Làm việc với dc, ou, cn, uid bằng Spring LDAP
+## 7. Working with dc, ou, cn, uid in Spring LDAP
 
-### 7.1. Dữ liệu mẫu
+### 7.1. Sample data
 
-Giả sử các entry dưới đây tồn tại trên một LDAP server có schema chuẩn tương ứng:
+Assume the entries below exist on an LDAP server with the corresponding standard schema:
 
 ~~~ldif
 dn: dc=example,dc=org
@@ -400,11 +400,11 @@ cn: reviewers
 member: uid=an,ou=people,dc=example,dc=org
 ~~~
 
-LDIF trình bày thứ tự cha trước con để dễ hiểu. Trên server thực tế, suffix **dc=example,dc=org** có thể đã được tạo hoặc quản lý qua cơ chế bootstrap; không import trùng những entry đã tồn tại.
+The LDIF shows parent entries before child entries for clarity. On a real server, the **dc=example,dc=org** suffix may already exist or be managed via a bootstrap process; avoid importing duplicate entries that already exist.
 
-### 7.2. Service đọc và tìm người dùng
+### 7.2. Service for reading and searching users
 
-Sử dụng Spring Boot với **spring-boot-starter-data-ldap** hoặc cấu hình Spring LDAP tương đương. Dưới đây là service dùng Java 17+ và LdapTemplate:
+Use Spring Boot with **spring-boot-starter-data-ldap** or an equivalent Spring LDAP configuration. Below is a service using Java 17+ and LdapTemplate:
 
 ~~~java
 package org.example.directory;
@@ -434,7 +434,7 @@ public class PersonDirectoryReader {
         this.ldapTemplate = ldapTemplate;
     }
 
-    // Khi đã biết RDN uid, tạo DN tương đối an toàn.
+    // When the uid RDN is known, build a safe relative DN.
     public PersonView lookupByUid(String uid) {
         validateUid(uid);
         Name relativeDn = LdapNameBuilder.newInstance(PEOPLE_BASE)
@@ -442,7 +442,7 @@ public class PersonDirectoryReader {
         return ldapTemplate.lookup(relativeDn, PERSON_MAPPER);
     }
 
-    // Khi chưa biết DN, tìm theo giá trị thuộc tính.
+    // When the DN is not yet known, search by attribute value.
     public List<PersonView> searchByUid(String uid) {
         validateUid(uid);
         return ldapTemplate.search(
@@ -452,10 +452,10 @@ public class PersonDirectoryReader {
                 PERSON_MAPPER);
     }
 
-    // Tên chung cn không bắt buộc duy nhất: trả List.
+    // Common name cn is not guaranteed unique: return List.
     public List<PersonView> searchByCommonName(String cn) {
         if (cn == null || cn.isBlank() || cn.length() > 256) {
-            throw new IllegalArgumentException("cn không hợp lệ");
+            throw new IllegalArgumentException("Invalid cn");
         }
         return ldapTemplate.search(
                 query().base(PEOPLE_BASE)
@@ -475,7 +475,7 @@ public class PersonDirectoryReader {
         String value = optional(attrs, name);
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu thuộc tính: " + name);
+                    "Missing attribute: " + name);
         }
         return value;
     }
@@ -488,32 +488,32 @@ public class PersonDirectoryReader {
         }
         Object raw = attribute.get();
         if (!(raw instanceof String value)) {
-            throw new IllegalArgumentException("Sai kiểu: " + name);
+            throw new IllegalArgumentException("Invalid type: " + name);
         }
         return value;
     }
 
     private static void validateUid(String uid) {
         if (uid == null || !uid.matches("[A-Za-z0-9._-]{1,64}")) {
-            throw new IllegalArgumentException("uid không hợp lệ");
+            throw new IllegalArgumentException("Invalid uid");
         }
     }
 }
 ~~~
 
-Các điểm cần nhận ra:
+Key takeaways:
 
-- **lookupByUid** giả định mô hình đặt RDN người dùng bằng **uid** trong **ou=people**. Nếu directory thực tế dùng **cn** làm RDN, lookup theo UID xây sẵn như vậy sẽ không truy cập đúng entry; hãy **search theo uid để lấy DN thật**.
-- **searchByUid** tìm thuộc tính **uid** trong entry theo filter; không yêu cầu RDN phải dùng uid.
-- **searchByCommonName** trả **List**, vì **cn** không phải khóa duy nhất.
-- **LdapQueryBuilder** xử lý escaping giá trị filter và **LdapNameBuilder** xử lý cú pháp DN.
-- **AttributesMapper** chỉ ánh xạ những thuộc tính được dùng trong model Java. Không suy kiểu entry từ tiền tố DN.
+- **lookupByUid** assumes a model where user RDNs use **uid** inside **ou=people**. If the actual directory uses **cn** as the RDN, such a prebuilt UID lookup will not reach the right entry; instead, **search by uid to obtain the real DN**.
+- **searchByUid** queries the **uid** attribute in entries via a filter; it does not require the RDN to use `uid`.
+- **searchByCommonName** returns a **List**, because **cn** is not a unique key.
+- **LdapQueryBuilder** handles filter value escaping and **LdapNameBuilder** handles DN syntax.
+- **AttributesMapper** maps only the attributes used in the Java model. Never infer entry type from a DN prefix.
 
-**Ghi chú kỹ thuật:** đoạn code giả định thuộc tính đang đọc có một giá trị chuỗi. LDAP attribute có thể đa giá trị hoặc kiểu nhị phân; trong ứng dụng thật nên kiểm tra số lượng/kiểu giá trị và giới hạn dữ liệu phù hợp với schema.
+**Technical note:** this snippet assumes the attributes being read hold a single string value. LDAP attributes can be multi-valued or binary; in a real application, check value counts/types and validate data against the schema.
 
-### 7.3. Tạo entry cần objectClass và thuộc tính hợp lệ
+### 7.3. Creating an entry requires valid objectClass and attributes
 
-Khi muốn tạo entry **inetOrgPerson** bằng LdapTemplate, ngoài RDN **uid** cần đưa vào objectClass và các thuộc tính bắt buộc **cn**, **sn**:
+When creating an **inetOrgPerson** entry with LdapTemplate, in addition to the **uid** RDN, you must include `objectClass` and the required attributes **cn** and **sn**:
 
 ~~~java
 import javax.naming.Name;
@@ -541,13 +541,13 @@ attrs.put("mail", "binh@example.org");
 ldapTemplate.bind(relativeDn, null, attrs);
 ~~~
 
-Đoạn code này nằm trong service đã có biến **ldapTemplate**, và giả định nhánh **ou=people** đã tồn tại. Thao tác **bind** ở đây tạo entry; nó không tự động tạo các parent còn thiếu. Server vẫn kiểm tra schema, ACL, cú pháp các giá trị và tính hợp lệ của DN.
+This snippet lives inside a service that already has **ldapTemplate**, and assumes the **ou=people** branch already exists. The **bind** operation here creates the entry; it does not automatically create missing parent entries. The server still validates the schema, ACLs, attribute syntax, and DN validity.
 
-Nếu **uid=binh,ou=people** đã có, tạo lại cùng DN thường bị từ chối. Đừng dùng kết quả **search** làm bảo đảm tuyệt đối rằng thao tác tạo sẽ không trùng trong trường hợp đồng thời; hãy xử lý lỗi từ chính thao tác ghi.
+If **uid=binh,ou=people** already exists, creating the same DN again will generally be rejected. Do not rely on a prior **search** result as an absolute guarantee against duplicates under concurrency; handle errors from the write operation itself.
 
-### 7.4. Spring Data LDAP repository và annotation
+### 7.4. Spring Data LDAP repositories and annotations
 
-Khi muốn dùng mô hình repository, có thể ánh xạ một entry với class Java cố định:
+When using the repository model, you can map an entry with a dedicated Java class:
 
 ~~~java
 package org.example.directory;
@@ -579,7 +579,7 @@ public class PersonEntry {
     private String email;
 
     public PersonEntry() {}
-    // Bổ sung getters/setters hoặc cách truy cập trường phù hợp.
+    // Add appropriate getters/setters or field accessors.
 }
 ~~~
 
@@ -592,13 +592,13 @@ public interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ~~~
 
-**@Entry** chỉ định object class dùng cho ánh xạ; **@Id** giữ DN; **@Attribute** kết nối trường Java với thuộc tính LDAP. Spring Data LDAP **không tạo ra dc/ou/cn/uid như các từ khóa của Java** và không tự định nghĩa schema trên directory. Nếu class Java có tên **PersonEntry** nhưng LDAP entry thiếu **sn**, server vẫn có thể từ chối thao tác lưu.
+**@Entry** specifies the object classes used for mapping; **@Id** holds the DN; **@Attribute** connects the Java field to the LDAP attribute. Spring Data LDAP **does not create dc/ou/cn/uid as Java keywords** and does not define schemas on the directory. If the Java class is named **PersonEntry** but the LDAP entry lacks **sn**, the server can still reject the save operation.
 
-Với một directory đang đặt RDN người dùng bằng **cn** thay cho **uid**, cần thiết kế cách xác định DN tương ứng trong **@Id**, mapper hoặc quy trình đọc. Không dùng code lookup theo uid-RDN của ví dụ trên mà giả định mọi repository sẽ tự sửa DN.
+For a directory that uses **cn** instead of **uid** for user RDNs, design how the corresponding DN is resolved in **@Id**, mappers, or read workflows. Do not reuse the `uid`-RDN lookup code from the earlier example while assuming every repository will fix the DN automatically.
 
-## 8. Tìm kiếm: tên attribute không phải một đường dẫn cố định
+## 8. Searching: attribute names are not fixed paths
 
-LDAP filter có thể tham chiếu trực tiếp các thuộc tính mà server/schema hỗ trợ:
+LDAP filters can directly reference any attributes supported by the server/schema:
 
 ~~~ldap
 (uid=an)
@@ -606,9 +606,9 @@ LDAP filter có thể tham chiếu trực tiếp các thuộc tính mà server/s
 (&(objectClass=inetOrgPerson)(mail=an@example.org))
 ~~~
 
-Từng biểu thức đặt điều kiện trên **giá trị thuộc tính**, không bắt buộc thuộc tính phải là một thành phần trong DN.
+Each expression tests an **attribute value**; the attribute does not need to be a component of the DN.
 
-Ví dụ, người dùng sau:
+For example, the following user:
 
 ~~~text
 DN: cn=An Tran,ou=employees,dc=example,dc=org
@@ -617,63 +617,63 @@ cn: An Tran
 sn: Tran
 ~~~
 
-có thể vẫn khớp **(uid=an)** dù DN bắt đầu bằng **cn=...**, miễn entry có thuộc tính **uid** và truy vấn bao phủ entry đó.
+can still match **(uid=an)** even though the DN starts with **cn=...**, as long as the entry has the **uid** attribute and the query scope covers that entry.
 
-**Search base** quyết định cây con được tìm. Nếu chỉ tìm dưới **ou=people**, một người dùng ở **ou=employees** không nằm trong phạm vi tìm. Điều này không phụ thuộc chuyện filter dùng **cn** hay **uid**.
+**Search base** determines which subtree is searched. If you only search under **ou=people**, a user in **ou=employees** is outside the search scope. This does not depend on whether the filter uses **cn** or **uid**.
 
-Các lựa chọn **object**, **one-level** và **subtree** cũng ảnh hưởng phạm vi kết quả; số kết quả tối đa, timeout, phân trang và ACL phụ thuộc server/cấu hình. Đừng suy rằng một truy vấn theo **uid** mặc nhiên trả đúng một entry trên toàn tổ chức.
+The **object**, **one-level**, and **subtree** choices also affect result scope; maximum result counts, timeouts, paging, and ACLs depend on the server and its configuration. Do not assume a query by **uid** implicitly returns a single entry across the entire organization.
 
-### 8.1. Giá trị và tên thuộc tính có những quy tắc khác nhau
+### 8.1. Values and attribute names follow different rules
 
-Giá trị như **an** hoặc **An Tran** có thể đến từ người dùng, nhưng tên thuộc tính như **uid**, **cn**, **mail** nên được chọn từ code/cấu hình tin cậy. Truy vấn an toàn phải:
+Values such as **an** or **An Tran** may come from users, whereas attribute names like **uid**, **cn**, and **mail** must come from trusted code or configuration. Safe querying must:
 
-1. Cố định hoặc allowlist attribute types được phép.
-2. Escape giá trị filter qua builder.
-3. Cố định/giới hạn search base và scope.
-4. Giới hạn dữ liệu được trả về, thực thi kiểm tra quyền và xử lý dữ liệu đa giá trị.
+1. Fix or allowlist permitted attribute types.
+2. Escape filter values via a builder.
+3. Fix/constrain the search base and scope.
+4. Limit returned data, enforce authorization checks, and handle multi-valued data.
 
-Không xây filter bằng chuỗi kiểu **"(cn=" + requestValue + ")"**, cũng không cho request tùy ý chọn **attributeType**, **baseDn** và **searchScope** có khả năng đọc mọi nhánh.
+Never construct filters by string concatenation such as **"(cn=" + requestValue + ")"**, and never let requests arbitrarily choose **attributeType**, **baseDn**, and **searchScope** that could read any branch.
 
-## 9. Đặc điểm của từng loại LDAP directory
+## 9. Characteristics of different LDAP directory types
 
-**dc**, **ou**, **cn**, **uid** là những tên phổ biến trong schema LDAP, nhưng quy tắc cụ thể phụ thuộc directory:
+**dc**, **ou**, **cn**, and **uid** are common names in LDAP schemas, but exact rules depend on the directory:
 
-| Khía cạnh | Điểm cần kiểm tra |
+| Aspect | What to verify |
 | --- | --- |
-| **Suffix / base DN** | Server dùng **dc=...**, **o=...** hay naming context khác? |
-| **Tên RDN của người dùng** | **uid**, **cn** hay thuộc tính khác? |
-| **objectClass thực tế** | **inetOrgPerson**, loại riêng của nhà cung cấp, hoặc class mở rộng? |
-| **Thuộc tính định danh đăng nhập** | **uid**, **userPrincipalName**, **sAMAccountName** hoặc một quy tắc riêng? |
-| **Tính duy nhất** | Chỉ duy nhất DN dưới một parent hay có constraint cho thuộc tính? |
-| **Tổ chức OU** | Có nhánh **ou=people**, **ou=groups** hay cấu trúc nhiều tầng? |
-| **Schema và ACL** | Attribute type nào tồn tại, MUST/MAY ra sao, tài khoản có thể đọc/ghi ở đâu? |
+| **Suffix / base DN** | Does the server use **dc=...**, **o=...**, or another naming context? |
+| **User RDN attribute** | **uid**, **cn**, or another attribute? |
+| **Actual objectClass** | **inetOrgPerson**, a vendor-specific class, or an extended class? |
+| **Login identifier attribute** | **uid**, **userPrincipalName**, **sAMAccountName**, or a custom rule? |
+| **Uniqueness** | Only DN uniqueness under one parent, or an attribute uniqueness constraint? |
+| **OU organization** | Are there **ou=people**, **ou=groups** branches, or a multi-level hierarchy? |
+| **Schema and ACLs** | Which attribute types exist, what are MUST/MAY rules, and where can the account read/write? |
 
-Ví dụ **Active Directory** thường sử dụng các thuộc tính và object class riêng. Thực hành với OpenLDAP hoặc LDAP server nhúng không có nghĩa mọi câu lệnh tạo entry sẽ chạy y nguyên trên AD DS. Mẫu DN và base phải lấy từ cấu hình directory thật, không suy luận theo tên thư mục của dự án Java.
+For example, **Active Directory** commonly uses its own attributes and object classes. Practicing with OpenLDAP or an embedded LDAP server does not mean every entry-creation command will work unchanged on AD DS. DN patterns and bases must come from the real directory's configuration, not be guessed from Java package names.
 
-## 10. Lỗi phổ biến và cách chẩn đoán
+## 10. Common errors and how to diagnose them
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to resolve |
 | --- | --- | --- |
-| **No such object (32)** khi lookup | Xây sai DN hoặc ghép base hai lần; parent không tồn tại | Kiểm tra DN đầy đủ, base DN và naming context |
-| Search theo **uid** không ra kết quả | uid là thuộc tính có nhưng search base không bao phủ, hoặc không có giá trị đó | Mở rộng đúng subtree, kiểm tra thuộc tính entry và filter |
-| Search theo **cn** ra nhiều kết quả | cn không phải khóa duy nhất | Trả danh sách, dùng DN/ID ổn định để phân biệt |
-| **Object class violation (65)** khi thêm person | Thiếu **cn/sn**, hoặc tổ hợp class/thuộc tính sai schema | Tra **MUST/MAY** của objectClass |
-| **Undefined attribute type (17)** | Ứng dụng dùng tên thuộc tính không có trên schema server | Kiểm tra attributeTypes/schema thực tế |
-| **Invalid DN syntax (34)** | Giá trị chứa ký tự đặc biệt nhưng DN ghép chuỗi sai | Dùng LdapNameBuilder/JNDI Rdn |
-| **Entry already exists (68)** | Trùng DN dưới cùng parent | Xử lý xung đột khi ghi; không chỉ dựa vào search trước đó |
-| **Insufficient access rights (50)** | Bind account không đủ quyền | Kiểm tra ACL của nhánh và thuộc tính |
-| Người dùng đổi họ tên làm hỏng tham chiếu | RDN chứa cn, DN đã được rename nhưng dữ liệu tham chiếu không cập nhật | Định nghĩa quy trình rename và đồng bộ membership |
-| Kết quả khác nhau giữa hai LDAP server | Schema, ACL, naming context, replication hoặc chính sách sản phẩm khác nhau | Kiểm tra từng server và giảm giả định trong mã |
+| **No such object (32)** on lookup | Wrong DN construction or base appended twice; parent does not exist | Check full DN, base DN, and naming context |
+| Searching by **uid** returns nothing | `uid` exists as an attribute, but search base does not cover it, or value does not exist | Expand to the proper subtree; verify entry attributes and filter |
+| Searching by **cn** returns multiple results | `cn` is not a unique key | Return a list; use a stable DN/ID to disambiguate |
+| **Object class violation (65)** when adding a person | Missing **cn/sn**, or invalid class/attribute combination per schema | Check **MUST/MAY** on the objectClass |
+| **Undefined attribute type (17)** | Application uses an attribute name absent from the server schema | Inspect actual attributeTypes/schema |
+| **Invalid DN syntax (34)** | Value has special characters, and DN was concatenated incorrectly | Use LdapNameBuilder/JNDI Rdn |
+| **Entry already exists (68)** | Duplicate DN under the same parent | Handle write conflicts; do not rely solely on a prior search |
+| **Insufficient access rights (50)** | Bind account lacks permission | Check ACLs on the branch and attributes |
+| User name change breaks references | RDN contains `cn`, DN was renamed, but references were not updated | Define a rename workflow and synchronize memberships |
+| Results differ between two LDAP servers | Different schemas, ACLs, naming contexts, replication, or product policies | Inspect each server and reduce hardcoded assumptions |
 
-Cùng một dữ liệu có nhiều vấn đề, server có thể báo lỗi ở bước kiểm tra đầu tiên. Vì vậy đọc kết quả LDAP cùng DN, base, objectClass và attributes đã gửi (không ghi mật khẩu/thuộc tính nhạy cảm vào log) sẽ giúp chẩn đoán tốt hơn việc chỉ nhìn tên exception Spring.
+When the same input has multiple issues, the server may fail on the very first check. Therefore, reading the LDAP result alongside the submitted DN, base, objectClass, and attributes (without logging passwords or sensitive attributes) aids diagnosis far better than looking solely at the Spring exception class name.
 
-## 11. Thực hành kiểm thử với directory
+## 11. Practice testing against a directory
 
-Chuẩn bị directory thử nghiệm có suffix **dc=example,dc=org**, nhánh **ou=people**, **ou=groups** và một tài khoản thử nghiệm có quyền đọc/ghi. Tạo dữ liệu seed theo LDIF ở phần 7 bằng công cụ phù hợp; không chạy các ca tạo/xóa trên directory sản xuất.
+Prepare a test directory with suffix **dc=example,dc=org**, branches **ou=people** and **ou=groups**, and a test account with read/write permissions. Seed data using the LDIF from section 7 with an appropriate tool; never run create/delete test cases against a production directory.
 
-### 11.1. Quan sát DN và attribute types
+### 11.1. Observing DNs and attribute types
 
-Ví dụ dùng LDAP client:
+Example using an LDAP client:
 
 ~~~bash
 ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
@@ -682,71 +682,71 @@ ldapsearch -LLL -x -H ldaps://ldap.example.org:636 \
   "(objectClass=inetOrgPerson)" dn objectClass uid cn sn mail
 ~~~
 
-Ở đây:
+Here:
 
-- **-b** là search base, **không phải giá trị uid**.
-- **objectClass** xác định loại entry được tìm.
-- **uid/cn/sn/mail** là những thuộc tính yêu cầu server trả về.
-- **dn** cho biết đường đi đầy đủ tới entry, giúp quan sát RDN thực sự dùng **uid** hay **cn**.
+- **-b** is the search base, **not a uid value**.
+- **objectClass** specifies the kind of entry being searched.
+- **uid/cn/sn/mail** are the attributes requested from the server.
+- **dn** shows the full path to the entry, letting you see whether the RDN actually uses **uid** or **cn**.
 
-Client phải kiểm tra chứng chỉ server/hostname theo cấu hình TLS; **-W** yêu cầu nhập password tương tác. Đừng đặt mật khẩu thật trên dòng lệnh hay bỏ qua chứng chỉ chỉ để test chạy.
+The client must verify the server certificate/hostname per TLS configuration; **-W** prompts interactively for the password. Never place real passwords on the command line or disable certificate verification just to get a test running.
 
-### 11.2. Ma trận kiểm thử
+### 11.2. Test matrix
 
-| Ca | Hành động | Kết quả mong đợi |
+| Case | Action | Expected result |
 | --- | --- | --- |
-| **Đọc người theo DN** | Lookup **uid=an,ou=people** | Thành công nếu entry đặt RDN theo uid và base đúng |
-| **Tìm bằng thuộc tính** | Search **(uid=an)** dưới **ou=people** | Trả entry có uid tương ứng, không phụ thuộc tên RDN |
-| **Đổi cách đặt RDN** | Tạo entry test có RDN **cn=...** và thuộc tính **uid** (nếu server cho phép) | Search uid vẫn tìm được; lookup dựng sẵn uid-RDN có thể không tìm được |
-| **Hai uid ở hai nhánh** | Tạo cùng uid ở hai parent khác nhau | Hai DN khác nhau; search rộng có thể trả hai entry |
-| **Thiếu MUST** | Tạo inetOrgPerson không có sn | Directory từ chối |
-| **Tên có dấu phẩy** | Tạo DN bằng LdapNameBuilder | DN đúng cú pháp, không chia nhầm RDN |
-| **Sai base DN** | Truy vấn ngoài subtree được cấu hình | Không tìm ra hoặc báo noSuchObject tùy thao tác |
-| **Nhóm tham chiếu người dùng** | Tạo groupOfNames với member là DN đầy đủ | Thuộc tính member chứa đúng DN, không bị cắt base |
-| **UID/cn không hợp lệ theo nghiệp vụ** | Gửi dữ liệu quá dài hoặc sai định dạng | Validation từ chối trước khi ghi |
-| **Thiếu quyền ghi** | Tạo entry bằng bind account read-only | LDAP từ chối ghi |
-| **Ký tự filter đặc biệt** | Search với input có dấu sao, ngoặc | Builder escape giá trị, không biến thành filter mở rộng ngoài ý muốn |
+| **Read person by DN** | Lookup **uid=an,ou=people** | Succeeds if the entry uses `uid` as RDN and base is right |
+| **Search by attribute** | Search **(uid=an)** under **ou=people** | Returns the matching entry regardless of RDN attribute |
+| **Change RDN convention** | Create a test entry with RDN **cn=...** and attribute **uid** (if server allows) | `uid` search still finds it; prebuilt `uid`-RDN lookup may fail |
+| **Same uid in two branches** | Create the same `uid` under two different parents | Two distinct DNs; a broad search may return both entries |
+| **Missing MUST attribute** | Create an `inetOrgPerson` without `sn` | Directory rejects it |
+| **Name with comma** | Build DN with `LdapNameBuilder` | Syntactically valid DN without splitting RDNs |
+| **Wrong base DN** | Query outside the configured subtree | Not found or `noSuchObject` depending on operation |
+| **Group referencing users** | Create `groupOfNames` with `member` set to full DNs | `member` holds exact full DNs without stripped base |
+| **Business-invalid UID/cn** | Submit overly long or malformed data | Validation rejects before writing |
+| **Missing write permission** | Create entry with a read-only bind account | LDAP rejects the write |
+| **Special filter characters** | Search with input containing asterisks or parentheses | Builder escapes the value without broadening the filter |
 
-Trong JUnit, nên dùng test integration với directory thật hoặc LDAP nhúng có schema phù hợp, seed/cleanup dữ liệu độc lập và assertions so sánh **DN đầy đủ**, **RDN**, **objectClass**, **uid/cn/sn**. Mock LdapTemplate không xác nhận được server thực sự chấp nhận schema, DN hoặc ACL.
+In JUnit, write integration tests against a real directory or an embedded LDAP server with an appropriate schema, seed/clean up data independently, and assert against **full DN**, **RDN**, **objectClass**, and **uid/cn/sn**. Mocking LdapTemplate cannot prove the server actually accepts your schema, DNs, or ACLs.
 
-## 12. Những hiểu nhầm thường gặp
+## 12. Common misconceptions
 
-**“dc, ou, cn, uid là những thư mục/từ khóa cố định của LDAP.”** Không. Chúng là **attribute types** thuộc LDAP schema; cách dùng làm RDN hay cách tổ chức cây là quy ước cần phù hợp với server và ứng dụng.
+**"dc, ou, cn, uid are fixed LDAP folders/keywords."** No. They are **attribute types** belonging to the LDAP schema; using them as RDNs or tree structure is a convention that must match the server and application.
 
-**“Entry có ou trong DN thì chắc chắn là organizationalUnit.”** Không. DN có thể chứa RDN **ou** của một entry cha; loại của entry con phải xem objectClass của chính entry con.
+**"An entry with ou in its DN must be an organizationalUnit."** No. A DN can contain the **ou** RDN of a parent entry; a child entry's type must be read from the child's own `objectClass`.
 
-**“Mọi người dùng đều có DN bắt đầu bằng uid.”** Không. Người dùng có thể dùng **cn** hoặc tên phù hợp khác làm RDN. Thuộc tính **uid** có thể nằm trong entry mà không nằm trong DN.
+**"Every user has a DN starting with uid."** No. A user can use **cn** or another suitable name as the RDN. The **uid** attribute can exist in the entry without appearing in the DN.
 
-**“cn chỉ dành cho người dùng.”** Không. **cn** cũng được dùng cho nhóm và nhiều loại entry khác.
+**"cn is only for users."** No. **cn** is also used for groups and many other entry types.
 
-**“uid là ID duy nhất trong mọi hệ thống LDAP.”** Không. DN định danh entry theo cây; mức duy nhất của **uid** phụ thuộc chính sách/schema và cơ chế kiểm soát của directory.
+**"uid is a unique ID in every LDAP system."** No. The DN identifies an entry in the tree; the uniqueness scope of **uid** depends on policy/schema and directory enforcement mechanisms.
 
-**“Đặt base DN trong Spring LDAP nghĩa là mọi giá trị member phải viết tương đối.”** Không. Tham chiếu thuộc tính kiểu DN thường chứa **DN đầy đủ**; base DN chủ yếu liên quan đến cách các thao tác tìm/lookup địa chỉ hóa entry.
+**"Setting a base DN in Spring LDAP means all member values must be written relatively."** No. DN-typed attribute references normally store **full DNs**; the base DN primarily governs how search/lookup operations address entries.
 
-**“Một entry có RDN hợp lệ thì dữ liệu bên trong sẽ hợp lệ.”** Không. LDAP server còn kiểm tra **objectClass**, các thuộc tính MUST/MAY, cú pháp, ACL và naming constraints.
+**"If an entry has a valid RDN, its internal data is valid."** No. The LDAP server also checks **objectClass**, MUST/MAY attributes, syntax, ACLs, and naming constraints.
 
-## 13. Tổng kết và bài tập tự luyện
+## 13. Summary and practice exercises
 
-**dc**, **ou**, **cn** và **uid** đều là những **tên thuộc tính được định nghĩa trong LDAP schema**. Người quản trị directory thường chọn chúng để đặt tên cho entry qua RDN, nhưng LDAP không áp đặt một cây duy nhất như **uid → ou → dc** và không gán vai trò “folder” cố định cho từng tên. Để hiểu một entry, hãy kết hợp **DN/RDN**, **objectClass**, **thuộc tính thực tế**, **schema**, **base DN**, **ACL** và cấu hình của server.
+**dc**, **ou**, **cn**, and **uid** are all **attribute names defined in the LDAP schema**. Directory administrators often choose them to name entries via RDNs, but LDAP does not enforce a single fixed tree like **uid → ou → dc** and does not assign a fixed "folder" role to each name. To understand an entry, combine **DN/RDN**, **objectClass**, **actual attributes**, **schema**, **base DN**, **ACLs**, and server configuration.
 
-Trong **Spring Data LDAP**, lựa chọn **DN an toàn**, tìm kiếm **theo thuộc tính thay vì đoán RDN** và ánh xạ entity theo schema giúp ứng dụng linh hoạt giữa các directory. Khi làm CRUD, tạo DN qua **LdapNameBuilder**, tạo filter qua **LdapQueryBuilder**, kết nối TLS được xác minh và kiểm thử hành vi trên directory mục tiêu.
+In **Spring Data LDAP**, choosing **safe DNs**, searching **by attributes instead of guessing RDNs**, and mapping entities according to the schema keep applications flexible across directories. For CRUD, build DNs with **LdapNameBuilder**, build filters with **LdapQueryBuilder**, verify TLS connections, and test behavior against the target directory.
 
-**Bài tập:**
+**Exercises:**
 
-1. Trong DN **uid=an,ou=people,dc=example,dc=org**, đâu là RDN, parent DN và base DN nếu Spring LDAP cấu hình **base=dc=example,dc=org**?
-2. Vì sao **(uid=an)** vẫn có thể tìm thấy entry có DN bắt đầu bằng **cn=An Tran**? Nêu điều kiện về search base và thuộc tính.
-3. Thiết kế hai cây: một cây có người dùng dưới **ou=people**, một cây dưới **ou=employees** và đặt RDN bằng **cn**. So sánh phương thức lookupByUid với searchByUid.
-4. Một tổ chức có hai người trùng **cn**. Hãy trình bày vì sao dùng **cn** để tìm kiếm phải kiểm tra nhiều kết quả, và khi nào dùng uid cũng có thể trùng.
-5. Tạo một entry **inetOrgPerson** với RDN **uid** nhưng cố ý bỏ **sn**. Giải thích vì sao lỗi schema không bắt nguồn từ **uid**.
-6. Tại sao phải tạo DN đầy đủ khi ghi **member** của groupOfNames, dù LdapTemplate đang dùng base DN?
-7. Chỉ ra cách xử lý một tên **Tran, An** khi dùng làm RDN **cn**, và giải thích sự khác biệt giữa escaping DN và filter.
-8. Kiểm tra schema của directory thực tế để xác định **dc**, **ou**, **cn**, **uid** là các attribute types nào; xác minh objectClass và naming convention của người dùng trước khi viết repository.
+1. In the DN **uid=an,ou=people,dc=example,dc=org**, what are the RDN, parent DN, and base DN if Spring LDAP configures **base=dc=example,dc=org**?
+2. Why can **(uid=an)** still match an entry whose DN begins with **cn=An Tran**? State the conditions on search base and attributes.
+3. Design two trees: one with users under **ou=people**, and one under **ou=employees** using **cn** as the RDN. Compare `lookupByUid` with `searchByUid`.
+4. An organization has two people with the same **cn**. Explain why searching by **cn** must check for multiple results, and when **uid** can also collide.
+5. Create an **inetOrgPerson** entry with a **uid** RDN while intentionally omitting **sn**. Explain why the schema error does not originate from **uid**.
+6. Why must you construct full DNs when writing **member** on `groupOfNames`, even though LdapTemplate uses a base DN?
+7. Show how to handle the name **Tran, An** when used as the **cn** RDN, and explain the difference between DN escaping and filter escaping.
+8. Inspect a real directory's schema to verify what attribute types **dc**, **ou**, **cn**, and **uid** are; confirm user `objectClass` and naming conventions before writing a repository.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entry, naming, attribute types, objectClasses và schema.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) — DN, RDN và escaping.
-- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — cú pháp bộ lọc tìm kiếm và escaping.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — thuộc tính và lớp phổ biến như **cn**, **uid**, **organizationalUnit**, **person**.
-- [RFC 2247 — Using Domains in LDAP/X.500 Distinguished Names](https://www.rfc-editor.org/rfc/rfc2247) — quy ước mô hình hóa các domain component bằng **dc**.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) và [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — DN builders, LdapTemplate, ODM và repository.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512) — entries, naming, attribute types, objectClasses, and schema.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514) — DN, RDN, and escaping.
+- [RFC 4515 — LDAP: String Representation of Search Filters](https://www.rfc-editor.org/rfc/rfc4515) — search filter syntax and escaping.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519) — common attributes and classes such as **cn**, **uid**, **organizationalUnit**, and **person**.
+- [RFC 2247 — Using Domains in LDAP/X.500 Distinguished Names](https://www.rfc-editor.org/rfc/rfc2247) — convention for modeling domain components with **dc**.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/) and [Spring Data LDAP Reference](https://docs.spring.io/spring-data/ldap/reference/) — DN builders, LdapTemplate, ODM, and repositories.

@@ -1,126 +1,126 @@
-# Test data cho rollback và retry
+# Test Data for Rollback and Retry
 
-> **Chương:** Test data  
-> **Module học:** `SPRING_MODULITH_VERIFICATION_TESTING` — rèn kỹ năng kiểm chứng ranh giới kiến trúc ứng dụng Spring Modulith bằng `ApplicationModules` và quy tắc phụ thuộc module; thực hành `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu, tích hợp và quality gate trong CI nhằm ngăn phụ thuộc sai và hồi quy.
+> **Chapter:** Test data  
+> **Learning Module:** `SPRING_MODULITH_VERIFICATION_TESTING` — hone skills for verifying Spring Modulith architectural boundaries with `ApplicationModules` and module dependency rules; practice `@ApplicationModuleTest`, event testing, database testing, integration testing, and CI quality gates to prevent illegal dependencies and regressions.
 
-## 1. Vì sao rollback và retry đòi hỏi test data có lịch sử?
+## 1. Why Do Rollback and Retry Require Test Data with History?
 
-Module `orders` nhận yêu cầu đặt hàng. Trong một transaction, nó ghi đơn rồi ghi một sự kiện `OrderPlaced` vào outbox. Nếu ghi outbox thất bại, trạng thái đúng là **cả đơn và outbox đều không được commit**. Khi lỗi tạm thời qua đi, retry có thể tạo **một** đơn và **một** outbox record.
+The `orders` module receives an order placement request. Inside one transaction, it inserts the order and inserts an `OrderPlaced` event into an outbox. If the outbox insert fails, the valid state is **neither the order nor the outbox record is committed**. Once the transient failure clears, a retry can create **one** order and **one** outbox record.
 
-Nhưng khi đơn đã commit và response bị mất, client retry cùng command có thể tạo hiệu ứng kép nếu thiếu idempotency. Ở tầng sự kiện, broker giao cùng `OrderPlaced` hai lần thì consumer `billing` cũng phải tránh ghi hai khoản phí.
+However, when the order already committed and the response was lost, a client retrying the same command can create duplicate effects if idempotency is missing. At the event layer, when the broker delivers the same `OrderPlaced` twice, the `billing` consumer must also avoid recording two charges.
 
-Ba tình huống đều có chữ “retry”, nhưng test data khác nhau:
+All three scenarios mention "retry", yet their test data differs:
 
-- **Rollback của attempt đang chạy:** kiểm không còn partial state đã commit.
-- **Retry một command:** phân biệt attempt chưa commit với yêu cầu đã commit nhưng response bị mất.
-- **Redelivery một event:** giữ cùng `eventId` và payload, kiểm consumer áp dụng side effect theo chính sách chống trùng.
+- **Rollback of an in-flight attempt:** verify zero partial state committed.
+- **Retry of a command:** distinguish an uncommitted attempt from an already-committed request whose response was lost.
+- **Redelivery of an event:** preserve the same `eventId` and payload, verifying the consumer applies side effects per deduplication policy.
 
-Một test chỉ gọi service hai lần rồi assert “không throw” là yếu. Cần chỉ ra **trạng thái ban đầu**, **điểm gây lỗi**, **trạng thái sau rollback**, **định danh giữ nguyên khi retry** và **số side effects cuối cùng**.
+A test that merely calls a service twice and asserts "does not throw" is weak. You must explicitly specify **initial state**, **fault point**, **state after rollback**, **identifiers preserved across retries**, and **final side-effect counts**.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Lập ma trận `Given–When–Then` cho rollback, retry thành công, retry hết lần và event redelivery.
-2. Tạo fixture với `orderId`, `requestId/idempotencyKey`, `eventId`, outbox và receipt rõ semantics.
-3. Kiểm atomic rollback của **hai thao tác ghi cùng transaction** bằng database integration test, không chỉ assert exception.
-4. Dùng fault injection xác định để một attempt FAIL và attempt sau PASS mà không phụ thuộc mạng hay `Thread.sleep`.
-5. Phân biệt retry sau rollback với retry sau command **đã commit**.
-6. Thiết kế consumer receipt + side effect chung transaction, kiểm duplicate và crash recovery.
-7. Kết hợp `@ApplicationModuleTest`, `PublishedEvents`, `ApplicationModules.verify()` và CI quality gate đúng phạm vi.
+1. Build a `Given–When–Then` matrix covering rollback, successful retry, retry exhaustion, and event redelivery.
+2. Create fixtures with clear semantics for `orderId`, `requestId`/`idempotencyKey`, `eventId`, outbox, and receipts.
+3. Verify atomic rollback of **two writes within one transaction** using database integration tests rather than merely asserting an exception.
+4. Use deterministic fault injection so one attempt FAILS and the next PASSES without relying on real networks or `Thread.sleep`.
+5. Distinguish retry after rollback from retry after an **already-committed** command.
+6. Design consumer receipts + side effects inside the same transaction, testing duplicates and crash recovery.
+7. Combine `@ApplicationModuleTest`, `PublishedEvents`, `ApplicationModules.verify()`, and CI quality gates at the right scope.
 
-## 2. Phân biệt các ranh giới lỗi trước khi chuẩn bị dữ liệu
+## 2. Distinguish Failure Boundaries Before Preparing Data
 
-| Tình huống | Ranh giới | ID giữ nguyên và thay đổi | Bằng chứng cần assert |
+| Scenario | Boundary | IDs kept vs. changed | Evidence to assert |
 | --- | --- | --- | --- |
-| DB rollback | Những ghi trong **một transaction** | Giữ identity của attempt để đối chiếu | Không có partial rows sau lỗi |
-| Retry sau rollback | Một logical command, transaction mới | Giữ `orderId`/`requestId`; event chưa commit có thể cấp lại | Sau retry chỉ một order/outbox |
-| Retry sau commit | Cùng command đã thành công nhưng mất response | Cùng idempotency key và payload | Không tạo order/event thứ hai |
-| Outbox relay retry | Cùng sự kiện **đã lưu** | **Cùng eventId và semantic payload** | Relay không biến thành event mới |
-| Consumer redelivery | Một logical event được giao nhiều lần | Cùng eventId theo consumer scope | Một committed business effect |
-| Listener rollback | Receipt và business effect | Retry **cùng event ID** | Receipt không bị commit trước effect |
-| Retry quá giới hạn | Lỗi vẫn tồn tại | Giữ identity theo contract | Terminal outcome; không partial commit |
+| DB rollback | Writes inside **one transaction** | Keep attempt identity for lookup | Zero partial rows after failure |
+| Retry after rollback | One logical command, new transaction | Keep `orderId`/`requestId`; uncommitted event ID may be re-minted | Exactly one order/outbox after retry |
+| Retry after commit | Same command already succeeded, response lost | Same idempotency key and payload | No second order/event created |
+| Outbox relay retry | Same **already-persisted** event | **Same `eventId` and semantic payload** | Relay does not turn it into a new event |
+| Consumer redelivery | One logical event delivered multiple times | Same `eventId` per consumer scope | One committed business effect |
+| Listener rollback | Receipt and business effect | Retry **same event ID** | Receipt is not committed ahead of effect |
+| Retry exhaustion | Persistent failure | Keep identity per contract | Terminal outcome; no partial commit |
 
-### 2.1. Lỗi nào nên và không nên retry?
+### 2.1. Which Errors Should and Should Not Be Retried?
 
-| Loại lỗi | Chính sách cần cân nhắc | Lý do |
+| Error type | Policy to consider | Reason |
 | --- | --- | --- |
-| Deadlock, serialization conflict, mất kết nối thật sự tạm thời | Retry **có giới hạn** nếu thao tác an toàn | Điều kiện bên ngoài có thể thay đổi |
-| Timeout, chưa rõ lần trước đã commit hay chưa | Cần idempotency/reconciliation trước retry an toàn | Không thể mặc định rollback |
-| Quantity = 0, SKU rỗng | Không retry tự động | Đầu vào không đổi vẫn sai |
-| Unique/foreign-key conflict permanent | Xử lý theo contract, không blind retry | Retry không giải quyết mâu thuẫn dữ liệu |
-| Event schema lỗi hoặc payload hỏng | Reject/quarantine/dead-letter theo policy | Tránh poison-message loop |
-| Listener lỗi mạng tạm thời | Retry có timeout/backoff theo hạ tầng | Cần chống side effect kép |
+| Deadlock, serialization conflict, genuine transient connection drop | **Bounded** retry if operation is safe | External conditions can clear |
+| Timeout, unknown whether prior attempt committed | Requires idempotency/reconciliation before safe retry | Cannot assume rollback |
+| Quantity = 0, blank SKU | Do not auto-retry | Same invalid input stays invalid |
+| Permanent unique/foreign-key conflict | Handle per contract; no blind retry | Retrying does not resolve data conflicts |
+| Malformed event schema or corrupt payload | Reject/quarantine/dead-letter per policy | Avoid poison-message loops |
+| Transient listener network failure | Retry with timeout/backoff per infrastructure | Must guard against duplicate side effects |
 
-`@Transactional` của Spring chỉ bảo vệ các thao tác tham gia transaction khi lời gọi **đi qua Spring proxy hoặc cơ chế transaction tương ứng**. Test tự `new` service có annotation rồi gọi method không chứng minh DB đã rollback. Một test tự throw bên ngoài service cũng chưa đủ chứng minh transaction của service đúng.
+Spring's `@Transactional` only protects operations joining the transaction when calls **go through a Spring proxy or matching transaction mechanism**. A test that instantiates a `@Transactional` service with `new` and calls its method does not prove DB rollback. A test that throws outside the service also fails to prove the service's own transaction works.
 
-## 3. Ma trận test data trước và sau lỗi
+## 3. Before-and-After Test Data Matrix
 
-| ID | Given tối thiểu | Fault/When | Then |
+| ID | Minimal Given | Fault / When | Then |
 | --- | --- | --- | --- |
-| R-01 | `O1` chưa tồn tại | Insert order lỗi | Không có `O1` hoặc outbox |
-| R-02 | `O2` chưa tồn tại | Lỗi sau order insert, trước outbox | Rollback `O2`, 0 outbox |
-| R-03 | Outbox có `E_USED` của đơn khác | Insert order `O3` rồi outbox trùng `E_USED` | Rollback `O3`; event cũ không đổi |
-| R-04 | `O4` chưa có, fault xảy ra đúng lần 1 | Attempt 1 FAIL, attempt 2 PASS | 1 order, 1 outbox cho `O4` |
-| R-05 | `K5`/payload đã commit | Client retry `K5` và cùng payload | Không sinh effect mới, trả kết quả cũ |
-| R-06 | `K5` gắn payload `P1` | Gửi `K5` với `P2 != P1` | Conflict, không âm thầm dùng kết quả cũ |
-| R-07 | Event `E7` đã xử lý, receipt tồn tại | Broker giao lại `E7` | 1 receipt, 1 effect |
-| R-08 | Receipt `E8` chưa có | Lỗi sau receipt insert, trước commit effect | Receipt/effect cùng rollback, retry có thể xử lý |
-| R-09 | Một event `E9` | Hai consumers nhận đồng thời | Unique + transaction giữ một effect |
-| R-10 | Fault tồn tại | Đạt max attempts | Terminal failure, không partial commit |
+| R-01 | `O1` does not exist | Order insert fails | Neither `O1` nor outbox exists |
+| R-02 | `O2` does not exist | Failure after order insert, before outbox | `O2` rolls back; 0 outbox |
+| R-03 | Outbox already holds `E_USED` from another order | Insert order `O3`, then outbox colliding on `E_USED` | `O3` rolls back; prior event unchanged |
+| R-04 | `O4` absent; fault triggers on attempt 1 only | Attempt 1 FAILS, attempt 2 PASSES | 1 order, 1 outbox for `O4` |
+| R-05 | `K5`/payload already committed | Client retries `K5` with identical payload | No new effect; returns prior outcome |
+| R-06 | `K5` tied to payload `P1` | Send `K5` with `P2 != P1` | Conflict; never silently reuse old outcome |
+| R-07 | Event `E7` already processed, receipt exists | Broker redelivers `E7` | 1 receipt, 1 effect |
+| R-08 | Receipt `E8` absent | Fault after receipt insert, before effect commit | Receipt/effect both roll back; retry succeeds |
+| R-09 | One event `E9` | Two consumers receive concurrently | Unique + transaction keeps single effect |
+| R-10 | Persistent fault | Max attempts reached | Terminal failure; no partial commit |
 
-Một scenario nên có **một điểm fault chính** và một bộ dữ liệu sở hữu riêng, không gom cả R-01 đến R-10 vào một integration test khó chẩn đoán.
+Each scenario should have **one primary fault point** and its own owned dataset rather than packing R-01 through R-10 into a single hard-to-diagnose integration test.
 
-### 3.1. Ba trạng thái của R-04
+### 3.1. Three States of R-04
 
 ```text
-Trước attempt 1:
+Before attempt 1:
   customer_orders[O4] = absent
   order_outbox[orderId=O4] = empty
 
-Sau attempt 1 FAIL và rollback:
+After attempt 1 FAILS and rolls back:
   customer_orders[O4] = absent
   order_outbox[orderId=O4] = empty
 
-Sau attempt 2 COMMIT:
-  customer_orders[O4] = một order đã đặt
-  order_outbox[orderId=O4] = đúng một OrderPlaced
+After attempt 2 COMMITS:
+  customer_orders[O4] = one placed order
+  order_outbox[orderId=O4] = exactly one OrderPlaced
 ```
 
 ```mermaid
 flowchart TD
-    G["Given: chưa có O4"] --> T1["Attempt 1: BEGIN"]
+    G["Given: O4 absent"] --> T1["Attempt 1: BEGIN"]
     T1 --> W1["Insert order O4"]
     W1 --> X["Fault"]
     X --> RB["ROLLBACK"]
-    RB --> CHECK["Assert: 0 order + 0 outbox"]
-    CHECK --> T2["Attempt 2: BEGIN transaction mới"]
+    RB --> CHECK["Assert: 0 orders + 0 outbox"]
+    CHECK --> T2["Attempt 2: BEGIN new transaction"]
     T2 --> W2["Insert order + outbox"]
     W2 --> CM["COMMIT"]
     CM --> LAST["Assert: 1 order + 1 outbox"]
 ```
 
-Nếu test chỉ kiểm attempt thứ hai PASS mà không xem state ngay **sau rollback**, một row partial từ attempt trước có thể bị bỏ sót hoặc gây duplicate ở những scenario khác.
+If a test checks only that the second attempt PASSES without inspecting state right **after rollback**, a partial row from the first attempt can slip by or cause duplicates in other scenarios.
 
-## 4. Bộ ba định danh: request, aggregate, event
+## 4. The Identifier Triad: Request, Aggregate, Event
 
-- `orderId`: identity của `Order`; một logical command đặt đơn nên dùng ID theo hợp đồng nghiệp vụ.
-- `requestId`: định danh logical request; chỉ trở thành **idempotency key** khi có cơ chế bền vững, unique constraint và contract tương ứng.
-- `eventId`: identity của **một sự kiện nghiệp vụ**. Một event đã commit phải giữ eventId khi relay gửi lại.
+- `orderId`: identity of `Order`; a logical order-placement command should use an ID per the business contract.
+- `requestId`: identifier of a logical request; becomes an **idempotency key** only when backed by durable storage, a unique constraint, and matching contract.
+- `eventId`: identity of **one business event occurrence**. A committed event must retain its `eventId` when relayed again.
 
-| Hai thao tác | `orderId` | `requestId` | `eventId` |
+| Two operations | `orderId` | `requestId` | `eventId` |
 | --- | --- | --- | --- |
-| Attempt rollback rồi retry cùng command | Giữ | Giữ | Có thể tạo mới nếu event attempt đầu **chưa commit/chưa ra ngoài** |
-| Client retry sau khi command đã commit | Giữ theo contract | Giữ | Không tạo logical event mới |
-| Relay giao lại outbox event | Giữ | Giữ | **Giữ** |
-| Tạo một đơn mới | ID mới | Key mới | ID mới |
-| Event `OrderCancelled` của cùng đơn | Giữ | Theo luồng nghiệp vụ | **ID mới** |
+| Attempt rolls back, then retry same command | Keep | Keep | May be newly minted if first attempt's event **never committed/escaped** |
+| Client retries after command already committed | Keep per contract | Keep | Never mint a new logical event |
+| Relay redelivers outbox event | Keep | Keep | **Keep** |
+| Create a brand-new order | New ID | New key | New ID |
+| `OrderCancelled` event for the same order | Keep | Per business flow | **New ID** |
 
-**Sai lầm quan trọng:** test redelivery dùng `UUID.randomUUID()` ở mỗi lần tạo event sẽ mô phỏng **hai logical events khác nhau**, không phải một sự kiện được giao hai lần.
+**Critical mistake:** a redelivery test calling `UUID.randomUUID()` each time it builds an event simulates **two distinct logical events**, not one event delivered twice.
 
-## 5. Ví dụ ứng dụng và phạm vi module
+## 5. Sample Application and Module Scope
 
-Giả sử Spring Boot application tại `com.example.shop`:
+Suppose a Spring Boot application at `com.example.shop`:
 
 ```text
 src/main/java/com/example/shop/
@@ -148,11 +148,11 @@ src/test/java/com/example/shop/
     └── BillingRedeliveryIntegrationTest.java
 ```
 
-Theo cách phát hiện module mặc định của Spring Modulith, `orders`, `inventory`, `billing` là các application modules trực tiếp dưới package gốc. `orders` sở hữu đơn và outbox; `inventory` sở hữu dữ liệu tồn kho; `billing` sở hữu receipt và bút toán. Module `orders` nên dùng API `inventory.StockQuery`, không import `inventory.internal.StockJpaRepository` để chuẩn bị fixture.
+Under Spring Modulith's default module detection, `orders`, `inventory`, and `billing` are direct application modules under the root package. `orders` owns orders and outbox; `inventory` owns stock data; `billing` owns receipts and ledger entries. `orders` should use the `inventory.StockQuery` API rather than importing `inventory.internal.StockJpaRepository` to prepare fixtures.
 
-**Phạm vi ví dụ:** Các class và bảng dưới đây chỉ minh họa kỹ thuật, không phải cấu trúc bắt buộc hay schema do Spring Modulith tự tạo. Nếu dự án sử dụng Spring Modulith Event Publication Registry, outbox framework hoặc event store, test chính cơ chế đó thay vì tạo một outbox thứ hai để giống bài học.
+**Scope of the example:** the classes and tables below only illustrate techniques — they are neither mandatory structures nor schemas auto-generated by Spring Modulith. If your project uses Spring Modulith's Event Publication Registry, an outbox framework, or an event store, test that exact mechanism instead of building a second outbox just to mirror this lesson.
 
-### 5.1. Public API của `inventory`
+### 5.1. Public API of `inventory`
 
 ```java
 package com.example.shop.inventory;
@@ -162,9 +162,9 @@ public interface StockQuery {
 }
 ```
 
-`StockQuery` là truy vấn, **không phải** thao tác reservation. Khi kiểm concurrency/overselling thật, cần integration test trên transaction/reservation của `inventory`; fake luôn trả `true` không chứng minh tồn kho được bảo toàn.
+`StockQuery` is a query, **not** a reservation operation. When testing real concurrency/overselling, write integration tests against `inventory`'s reservation transactions; a fake always returning `true` never proves stock integrity.
 
-### 5.2. Command và event của `orders`
+### 5.2. Command and Event in `orders`
 
 ```java
 package com.example.shop.orders;
@@ -192,9 +192,9 @@ public record OrderPlaced(
 ) {}
 ```
 
-Event record dùng để minh họa identity/payload. Luồng chuẩn sẽ validate trước khi tạo event; consumer của một payload không đáng tin cần có validation theo contract riêng.
+The event record illustrates identity/payload. The normal flow validates before building the event; consumers receiving untrusted payloads need validation per their own contract.
 
-### 5.3. Injectable event ID generator
+### 5.3. Injectable Event ID Generator
 
 ```java
 package com.example.shop.orders;
@@ -207,11 +207,11 @@ interface EventIdGenerator {
 }
 ```
 
-Generator được inject giúp test gán event ID có chủ đích và tạo fault sau bước insert order. Production generator chỉ cấp ID mới khi tạo **logical event mới**; relay retry sự kiện đã commit sẽ dùng ID từ bản ghi lưu trữ.
+An injectable generator lets tests assign predictable event IDs and inject a fault right after inserting the order. Production generators mint new IDs only for **new logical events**; relaying a committed event reuses the ID stored in the persisted record.
 
-## 6. Schema database đủ nhỏ để kiểm rollback hai bảng
+## 6. Minimal Database Schema to Test Two-Table Rollback
 
-Ví dụ PostgreSQL, được tạo qua migration trong test database:
+PostgreSQL example created via migrations in the test database:
 
 ```sql
 CREATE TABLE customer_orders (
@@ -233,18 +233,18 @@ CREATE TABLE order_outbox (
 );
 ```
 
-Hai bảng thuộc **module `orders`** và dùng **cùng DataSource/transaction manager**. Nếu transaction ghi order commit nhưng outbox không được commit, hệ thống có nguy cơ “đơn đã đặt nhưng không có sự kiện bền vững”.
+Both tables belong to the **`orders` module** and share **the same `DataSource`/transaction manager**. If an order insert commits without the outbox row committing, the system risks an "order placed with no durable event".
 
-| Trạng thái outbox | Ý nghĩa |
+| Outbox state | Meaning |
 | --- | --- |
-| Không có row | Chưa ghi hoặc transaction rollback |
-| Có row, `published_at = NULL` | Event đã commit, relay có thể cần giao |
-| Có row, `published_at != NULL` | Được đánh dấu đã gửi theo relay contract; không chứng minh consumer đã commit |
-| Giao lại row đó | Vẫn **cùng `event_id` và payload** |
+| No row | Never written or transaction rolled back |
+| Row present, `published_at = NULL` | Event committed; relay may need to deliver it |
+| Row present, `published_at != NULL` | Marked sent per relay contract; does not prove consumer committed |
+| Redelivering that row | Still carries **the same `event_id` and payload** |
 
-Không đồng nhất “outbox marked delivered” với “mọi listener đã xử lý xong”. Relay có thể gửi rồi crash trước khi cập nhật trạng thái, sau đó cần gửi lại cùng event.
+Never equate "outbox marked delivered" with "every listener finished processing". A relay can send a message and crash before updating the timestamp, needing to re-send that same event afterward.
 
-## 7. Service có transaction thật ở module `orders`
+## 7. Service with Real Transactions in `orders`
 
 `src/main/java/com/example/shop/orders/OrderPlacementService.java`:
 
@@ -300,7 +300,7 @@ public class OrderPlacementService {
             command.quantity(), Timestamp.from(at)
         );
 
-        // Sau insert order: lỗi ở đây phải rollback cả row order.
+        // After order insert: failing here must roll back the order row too.
         UUID eventId = eventIds.nextEventId();
         OrderPlaced event = new OrderPlaced(
             eventId, command.orderId(), command.requestId(),
@@ -319,9 +319,9 @@ public class OrderPlacementService {
 }
 ```
 
-Nếu `nextEventId()` hoặc insert outbox ném unchecked exception, Spring-managed transaction của `place()` phải rollback **cả order insert** khi các thao tác JDBC cùng transaction. Đây là demo tập trung vào **atomic rollback**, không bắt buộc production phải đặt SQL trực tiếp trong service; repository/outbox writer có thể được tách và vẫn tham gia chung transaction.
+If `nextEventId()` or the outbox insert throws an unchecked exception, the Spring-managed transaction of `place()` must roll back **the order insert as well** when both JDBC operations share the transaction. This demo focuses on **atomic rollback** — production code does not have to inline SQL inside the service; repositories/outbox writers can be extracted and still participate in the same transaction.
 
-### 7.1. Runtime configuration
+### 7.1. Runtime Configuration
 
 ```java
 package com.example.shop.orders;
@@ -346,16 +346,16 @@ class OrdersRuntimeConfig {
 }
 ```
 
-### 7.2. Giới hạn của service mẫu
+### 7.2. Limitations of This Sample Service
 
-- `request_id` chưa có unique constraint và **không tự cung cấp idempotency**.
-- Chưa có relay/broker, retry policy/backoff, publication registry.
-- Chưa có stock reservation, concurrency protection.
-- `@Transactional` không rollback một HTTP call/payment gateway ngoài database.
+- `request_id` has no unique constraint yet and **does not provide idempotency on its own**.
+- No relay/broker, retry/backoff policy, or publication registry yet.
+- No stock reservation or concurrency protection yet.
+- `@Transactional` never rolls back an HTTP call/payment gateway outside the database.
 
-Do đó test tiếp theo chứng minh rollback của order/outbox khi một lần gọi service lỗi, và có thể gọi lại sau rollback; nó **chưa** chứng minh retry command sau commit hoặc đảm bảo delivery toàn hệ thống.
+Consequently, the upcoming test proves order/outbox rollback when a service call fails and can be retried after rollback; it does **not** yet prove post-commit command retries or system-wide delivery guarantees.
 
-## 8. Fault injection: lỗi đúng lần thứ nhất, không cần mất mạng thật
+## 8. Fault Injection: Fail Exactly on the First Attempt Without Dropping Real Networks
 
 `src/test/java/com/example/shop/orders/FailOnceEventIds.java`:
 
@@ -388,11 +388,11 @@ final class FailOnceEventIds implements EventIdGenerator {
 }
 ```
 
-Đây là test double giả lỗi tại **một điểm đã biết** sau order insert. Nó không mô phỏng đầy đủ lỗi network/driver và không biến mọi `TransientDataAccessResourceException` thành lỗi luôn retry an toàn. Test phải reset `startScenario(...)`, không chia sẻ cùng instance qua các test chạy song song; ví dụ sau chỉ có một test method sử dụng bean có state này.
+This is a test double injecting a fault at **one known point** after the order insert. It does not simulate full network/driver failures or turn every `TransientDataAccessResourceException` into an unconditionally safe retry. Tests must reset `startScenario(...)` and never share this stateful bean across parallel tests; the example below has only a single test method using this stateful bean.
 
-## 9. Integration test: một transaction rollback, transaction sau commit
+## 9. Integration Test: One Transaction Rolls Back, the Next Commits
 
-Muốn kiểm `@Transactional`, phải gọi Spring-managed service với transaction manager và database thật. `src/test/java/com/example/shop/orders/RollbackRetryIntegrationTest.java`:
+To test `@Transactional`, invoke the Spring-managed service through its proxy with a real transaction manager and real database. `src/test/java/com/example/shop/orders/RollbackRetryIntegrationTest.java`:
 
 ```java
 package com.example.shop.orders;
@@ -475,11 +475,11 @@ class RollbackRetryIntegrationTest {
             assertThrows(TransientDataAccessResourceException.class,
                 () -> service.place(command));
 
-            // Sau khi Spring service transaction đã rollback.
+            // After the Spring service transaction rolled back.
             assertEquals(0, orderCount(orderId));
             assertEquals(0, outboxCount(orderId));
 
-            // Lời gọi MỚI qua proxy: transaction mới.
+            // NEW invocation through proxy: fresh transaction.
             OrderPlaced result = service.place(command);
             assertEquals(orderId, result.orderId());
             assertEquals(requestId, result.requestId());
@@ -496,52 +496,52 @@ class RollbackRetryIntegrationTest {
 }
 ```
 
-### 9.1. Điều kiện để test có giá trị
+### 9.1. Conditions for This Test to Be Meaningful
 
-- Project có `DataSource`, JDBC, Spring-managed transaction manager, migrations và DB hỗ trợ schema.
-- Service được gọi **qua Spring proxy**, không tự khởi tạo bằng `new`.
-- **Không gắn `@Transactional` trên test method** ở ví dụ này: hai lần gọi service phải có transactions riêng để quan sát rollback/commit.
-- Các writes cùng DataSource/transaction manager; lỗi unchecked làm rollback theo Spring default rules.
-- Event ID generator giả chỉ được dùng cho scenario hiện tại; không chạy những tests cùng bean mutable song song.
-- Test method cần được runner phát hiện. Tên `*IntegrationTest` thường được Surefire nhận vì kết thúc bằng `Test`, nhưng build tùy cấu hình vẫn phải xác minh report.
+- The project has a `DataSource`, JDBC, a Spring-managed transaction manager, migrations, and a DB supporting the schema.
+- The service is invoked **through its Spring proxy**, never constructed manually with `new`.
+- **Do not put `@Transactional` on the test method** in this example: the two service calls need separate transactions to observe rollback vs. commit.
+- Writes share the same `DataSource`/transaction manager; unchecked exceptions trigger rollback per Spring's default rules.
+- The fake event ID generator is used only for this scenario; do not run parallel tests sharing this mutable bean.
+- The test method must be discovered by the runner. Names ending in `*IntegrationTest` are usually picked up by Surefire because they end with `Test`, yet always verify custom build reports.
 
-Đây là **manual retry trong test harness**, chưa kiểm retry policy tự động. Để test Spring Retry/Resilience4j/broker policy cần thêm tests về số attempts, backoff, exception classification và thứ tự transaction interceptors.
+This is a **manual retry inside the test harness**, not a test of an automated retry policy. To verify Spring Retry/Resilience4j/broker policies, add tests for attempt counts, backoff, exception classification, and transaction interceptor ordering.
 
-### 9.2. Vì sao phải assert **giữa** hai lần gọi?
+### 9.2. Why Assert **Between** the Two Calls?
 
-Nếu order của attempt đầu vẫn tồn tại, lần hai có thể đụng primary key; nếu test chỉ kiểm exception rồi không query DB, lỗi partial commit có thể bị che. Ngược lại, test bọc cả hai attempts trong một transaction ngoài có thể tạo cảm giác rollback đúng dù production service transaction thực sự sai.
+If the first attempt's order survived, the second attempt might hit a primary-key error; if the test merely checks the exception without querying the DB, a partial-commit bug slips past. Conversely, wrapping both attempts inside an outer test transaction can create the illusion of proper rollback even when the production service's transaction setup is broken.
 
-## 10. Lỗi ngay khi ghi outbox: test cần một row đối chứng
+## 10. Failure Right at Outbox Write: Tests Need a Contrast Row
 
-R-03 kiểm điểm lỗi **sau order insert**, khi `INSERT INTO order_outbox` gặp event ID đã được sử dụng. Dataset:
+R-03 checks failure **after order insert**, when `INSERT INTO order_outbox` collides with an already-used event ID. Dataset:
 
 ```text
 Given:
-  EXISTING_ORDER và outbox E_USED đã tồn tại
-  NEW_ORDER chưa tồn tại
-  Test EventIdGenerator trả E_USED khi tạo event cho NEW_ORDER
+  EXISTING_ORDER and outbox E_USED already exist
+  NEW_ORDER does not yet exist
+  Test EventIdGenerator returns E_USED when creating event for NEW_ORDER
 
 When:
-  service.place(command với NEW_ORDER)
+  service.place(command with NEW_ORDER)
 
 Then:
-  Outbox unique key từ chối E_USED
-  customer_orders[NEW_ORDER] = absent (rollback)
+  Outbox unique key rejects E_USED
+  customer_orders[NEW_ORDER] = absent (rolled back)
   order_outbox[NEW_ORDER] = empty
-  outbox row E_USED của EXISTING_ORDER không đổi
+  EXISTING_ORDER's outbox row E_USED remains untouched
 ```
 
-`NEW_ORDER` phải **khác ID** với `EXISTING_ORDER`. Nếu vô tình dùng trùng order ID, insert order có thể FAIL **trước** khi đến outbox, và test không kiểm đúng điểm lỗi cần chứng minh.
+`NEW_ORDER` must have a **different ID** from `EXISTING_ORDER`. If you accidentally reuse the order ID, the order insert FAILS **before** reaching the outbox, so the test never exercises the intended failure point.
 
-Đây là cách thử atomicity bằng **database constraint thật**. Nhưng unique conflict thường là permanent integrity error, **không phải** lỗi nên blind retry vô hạn. R-03 kiểm rollback, R-04 ở mục 9 kiểm recovery sau fault một lần.
+This tests atomicity via a **real database constraint**. Note that unique conflicts are typically permanent integrity errors, **not** errors to blindly retry forever. R-03 checks rollback; R-04 in Section 9 checks recovery after a one-time transient fault.
 
-### 10.1. Đảm bảo exception đến từ đúng constraint
+### 10.1. Confirm the Exception Comes from the Intended Constraint
 
-`DataIntegrityViolationException` có thể bao gồm lỗi NOT NULL, FK hoặc unique không liên quan. Preseed `E_USED` hợp lệ, dùng order ID riêng và khi cần kiểm root cause/constraint name/SQLState theo database driver. Trên PostgreSQL, một statement lỗi có thể khiến transaction hiện tại ở trạng thái abort: phải để transaction của service rollback rồi mới query DB ở transaction khác.
+`DataIntegrityViolationException` can include unrelated NOT NULL, FK, or unique errors. Pre-seed a valid `E_USED`, use a distinct order ID, and inspect the root cause/constraint name/SQLState per your database driver when needed. On PostgreSQL, a failing statement puts the active transaction in an aborted state: let the service's transaction roll back before querying the DB in a fresh transaction.
 
-## 11. Retry policy nên mở transaction **mới** cho mỗi attempt
+## 11. Retry Policies Must Open a **Fresh** Transaction per Attempt
 
-Một cấu hình mong muốn về mặt kiến trúc:
+An architecturally sound configuration:
 
 ```text
 Retry wrapper / caller
@@ -551,39 +551,39 @@ Retry wrapper / caller
     ROLLBACK on retryable error
 
   Attempt 2:
-    BEGIN TX MỚI
+    BEGIN NEW TX
       service.place(command)
     COMMIT
 ```
 
-Nếu vòng lặp retry nằm **trong cùng transaction đã bị đánh dấu rollback-only**, lần thử sau cũng có thể không commit được. Với Spring AOP, thứ tự các interceptor retry và transaction phải được kiểm chứng theo cấu hình thực; không suy rằng thêm `@Retryable` và `@Transactional` lên một method bất kỳ luôn cho ra đúng transaction boundaries.
+If the retry loop sits **inside a transaction already marked rollback-only**, the next attempt cannot commit either. With Spring AOP, verify the ordering of retry and transaction interceptors under your real configuration; never assume adding `@Retryable` and `@Transactional` to any method always yields the right transaction boundaries.
 
-### 11.1. Test chính sách retry khác test rollback
+### 11.1. Testing Retry Policies Differs from Testing Rollback
 
-R-04 ở mục 9 chỉ gọi thủ công hai lần để kiểm state. Để xác minh **policy tự động**, cần test riêng số lần gọi, loại lỗi được retry và scheduling/backoff:
+R-04 in Section 9 only calls the service manually twice to inspect state. To verify an **automated policy**, write dedicated tests for attempt counts, retryable exception types, and scheduling/backoff:
 
-| Test policy | Fault giả lập | Kỳ vọng |
+| Policy test | Simulated fault | Expectation |
 | --- | --- | --- |
-| Một lỗi transient | Lần 1 FAIL, lần 2 PASS | Hai attempts; chỉ một kết quả cuối |
-| Lỗi vẫn còn | Lần 1..`maxAttempts` FAIL | Không vượt giới hạn, terminal failure rõ |
-| Validation error | Quantity 0 | Chỉ một attempt, không retry |
-| Permanent integrity error | Unique conflict thực | Không thử lại vô ích |
-| Backoff | Lỗi retryable liên tiếp | Kiểm scheduler/duration theo policy, không dùng sleep ngẫu nhiên |
-| Outcome không rõ | Connection đứt sau khi server có thể commit | Idempotency/reconciliation, không tự tạo command mới |
+| Single transient fault | Attempt 1 FAILS, attempt 2 PASSES | Two attempts; one final outcome |
+| Persistent failure | Attempts 1..`maxAttempts` FAIL | Bounded attempts; clear terminal failure |
+| Validation error | Quantity 0 | Single attempt only; no retry |
+| Permanent integrity error | Real unique conflict | No futile retries |
+| Backoff | Consecutive retryable faults | Verify scheduler/delays per policy; avoid arbitrary sleep |
+| Unknown outcome | Connection drops after server might have committed | Idempotency/reconciliation; never mint a new command |
 
-Tùy dự án có thể dùng Spring Retry, Resilience4j hoặc retry hạ tầng messaging. Các thư viện và cấu hình có version/behavior khác nhau, nên test phải dùng **API của thư viện đang có**, không chỉ kiểm đường manual retry như mục 9.
+Depending on the project, teams may use Spring Retry, Resilience4j, or messaging retries. Libraries and versions behave differently, so tests must exercise **the actual configured library API** rather than only manual retries as in Section 9.
 
-### 11.2. Inject clock/scheduler thay vì đợi thời gian thật
+### 11.2. Inject Clocks/Schedulers Instead of Waiting Real Wall-Clock Time
 
-Nếu policy backoff 500 ms, test không nhất thiết phải thực sự `Thread.sleep(500)`. Có thể inject một scheduler/sleeper giả hoặc virtual-time test support rồi assert **số lần và lịch trì hoãn**. Timeouts cho integration tests phải hữu hạn, nhưng không nên dùng delay cố định làm bằng chứng listener đã chạy.
+If a backoff policy waits 500 ms, tests do not have to physically call `Thread.sleep(500)`. Inject a fake scheduler/sleeper or virtual-time test support and assert **attempt counts and delay schedules**. Integration test timeouts must be finite, yet never rely on fixed delays as proof a listener ran.
 
-### 11.3. Retry không thể bù cho idempotency bị thiếu
+### 11.3. Retries Cannot Compensate for Missing Idempotency
 
-Khi request timeout, client **không nhất thiết biết** transaction phía server đã rollback. Nếu server đã commit, retry mù quáng có thể tạo effect mới. Một lớp retry an toàn cần biết cách phân biệt **attempt rollback chắc chắn** với **commit outcome không rõ** và dùng idempotency contract phù hợp.
+When a request times out, the client **cannot necessarily tell** whether the server transaction rolled back. If the server committed, blind retries create duplicate effects. A safe retry layer must distinguish **certain rollback** from **unknown commit outcome** and pair with an explicit idempotency contract.
 
-## 12. Retry sau COMMIT: test data cho command idempotency
+## 12. Retry After COMMIT: Test Data for Command Idempotency
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```text
 requestId = K1
@@ -592,13 +592,13 @@ sku       = SKU-001
 quantity  = 2
 ```
 
-Server commit đơn `O1` và outbox `E1`, nhưng response bị mất. Client gửi lại **cùng `K1` và cùng payload**. Khi hỗ trợ idempotency, hệ thống cần trả lại/khôi phục kết quả theo contract mà không sinh thêm đơn hoặc event.
+The server commits order `O1` and outbox `E1`, but the response is lost. The client re-sends **the same `K1` and same payload**. When idempotency is supported, the system must return/recover the outcome per contract without creating another order or event.
 
-**Giới hạn rõ ràng:** Service `OrderPlacementService` ở mục 7 chỉ lưu `request_id`; nó **chưa hỗ trợ idempotency**. Thêm test R-05 mà không bổ sung cơ chế bền vững sẽ không tự nhiên PASS. Không chữa bằng việc bắt tất cả `duplicate key` rồi trả “thành công” vì có thể che lỗi payload khác hoặc một transaction trước chưa hoàn tất.
+**Explicit limitation:** `OrderPlacementService` in Section 7 merely stores `request_id`; it **does not yet implement idempotency**. Adding test R-05 without durable deduplication logic will not magically PASS. Never "fix" it by catching every `duplicate key` and returning "success", which masks payload conflicts or incomplete prior transactions.
 
-### 12.1. Mô hình lưu kết quả command để replay
+### 12.1. Model for Persisting Command Outcomes for Replay
 
-Một schema tham khảo:
+A reference schema:
 
 ```sql
 CREATE TABLE order_requests (
@@ -610,37 +610,37 @@ CREATE TABLE order_requests (
 );
 ```
 
-Mô hình có thể lưu `IN_PROGRESS`, `COMPLETED`, kết quả hoặc error classification. Dự án phải thiết kế transaction và xử lý hai requests đồng thời dùng một key, tình huống process crash giữa chừng và thời hạn giữ key. Schema này **không phải** migration bắt buộc hoặc implementation hoàn chỉnh.
+This model can record `IN_PROGRESS`, `COMPLETED`, outcomes, or error classifications. Projects must design transactions and handle two concurrent requests sharing a key, mid-flight crashes, and key retention windows. This schema is **not** a mandatory migration or complete implementation.
 
-### 12.2. Ma trận request replay
+### 12.2. Request Replay Matrix
 
-| Scenario | Request key | Nội dung | Kỳ vọng |
+| Scenario | Request key | Content | Expectation |
 | --- | --- | --- | --- |
-| Gửi lần đầu | `K1` | `P1` | Tạo kết quả cho `O1` và `E1` |
-| Retry sau commit | **`K1`** | **`P1`** | Dùng lại kết quả, không tạo effect mới |
-| Cùng key, payload khác | **`K1`** | `P2 != P1` | Conflict theo policy |
-| Command mới | `K2 != K1` | `P1` hoặc payload mới | Xử lý như request mới nếu hợp lệ |
-| Hai callers đồng thời | Cùng `K3` | Cùng `P3` | Unique/locking ngăn hai commits |
+| First submission | `K1` | `P1` | Creates outcome for `O1` and `E1` |
+| Retry after commit | **`K1`** | **`P1`** | Reuses stored outcome; creates no new effect |
+| Same key, different payload | **`K1`** | `P2 != P1` | Conflict per policy |
+| New command | `K2 != K1` | `P1` or new payload | Handled as a new request if valid |
+| Two concurrent callers | Same `K3` | Same `P3` | Unique key/locking prevents two commits |
 
-Giữ `requestId` trong **hai attempts** không có nghĩa hệ thống đã có idempotency. Cần unique index/receipt bền vững, payload fingerprint và logic trả kết quả cũ. Nếu dùng `orderId` primary key duy nhất, hệ thống có thể từ chối duplicate row nhưng chưa đáp ứng contract “retry trả kết quả trước” hay xử lý key conflict.
+Passing `requestId` across **two attempts** does not mean idempotency exists. You need a durable unique index/receipt, payload fingerprinting, and logic returning the prior outcome. Using only `orderId` as a primary key may reject duplicate rows, yet fails to fulfill "return the prior outcome on retry" or detect key conflicts.
 
-### 12.3. Khi nào cấp event ID mới?
+### 12.3. When Should a New Event ID Be Minted?
 
-- Nếu attempt trước **rollback** và không có event đã commit/publish bên ngoài, transaction mới có thể tạo event ID mới theo thiết kế vì logical event thành công thực sự mới xuất hiện.
-- Nếu event `E1` **đã commit trong outbox**, việc relay thử gửi lại phải giữ **`E1` và payload**, không gọi generator để cấp `E2`.
-- Nếu command `K1` **đã commit thành công**, replay idempotent không được vô tình tạo thêm `OrderPlaced(E2, O1)`.
+- If the prior attempt **rolled back** and no event committed/escaped externally, a fresh transaction may mint a new event ID per design because the successful logical event is occurring for the first time.
+- If event `E1` **already committed in the outbox**, relay retries must preserve **`E1` and its payload**, never calling the generator to mint `E2`.
+- If command `K1` **already committed successfully**, an idempotent replay must never accidentally produce an extra `OrderPlaced(E2, O1)`.
 
-Khi hệ thống đã publish trực tiếp tới broker trước DB commit, rollback DB không thể “rút lại” event từ broker. Test phải phát hiện và buộc thay đổi thiết kế publication/transaction phù hợp, thay vì giả định mọi external side effect sẽ rollback tự động.
+If a system publishes straight to a broker before DB commit, a DB rollback cannot "unpublish" the broker message. Tests should expose this and drive proper publication/transaction design rather than assuming external side effects roll back automatically.
 
-## 13. Outbox retry và event redelivery giữ nguyên logical identity
+## 13. Outbox Retries and Event Redelivery Preserve Logical Identity
 
-Sau khi `OrderPlaced(eventId=E1)` được commit trong outbox:
+Once `OrderPlaced(eventId=E1)` commits in the outbox:
 
-1. Relay đọc `E1` và gửi tới broker/consumer.
-2. Relay có thể crash trước khi cập nhật `published_at`.
-3. Khi chạy lại, relay đọc cùng row `E1`.
-4. Relay gửi lại **`E1`**, không tạo event ID mới.
-5. Consumer nhận diện duplicate theo receipt/processing state.
+1. Relay reads `E1` and sends it to the broker/consumer.
+2. Relay may crash before updating `published_at`.
+3. On restart, relay reads the same row `E1`.
+4. Relay re-sends **`E1`**, never minting a new event ID.
+5. Consumer recognizes the duplicate via receipt/processing state.
 
 ```mermaid
 sequenceDiagram
@@ -658,30 +658,30 @@ sequenceDiagram
     B->>B: Receipt exists: no second effect
 ```
 
-Nếu ứng dụng dùng **Spring Modulith Event Publication Registry**, framework có metadata và cơ chế resubmission riêng. **Không mặc định** ID publication nội bộ của registry giống `eventId` nghiệp vụ; chỉ đưa ra assertions theo hợp đồng identity mà dự án đã công bố.
+If an application uses **Spring Modulith's Event Publication Registry**, the framework maintains its own metadata and resubmission mechanics. **Do not assume** the registry's internal publication ID matches your business `eventId`; assert strictly against the identity contracts published by your project.
 
-### 13.1. Test data theo mục tiêu event retry
+### 13.1. Test Data by Event Retry Goal
 
-| Mục tiêu | Given | When | Then |
+| Goal | Given | When | Then |
 | --- | --- | --- | --- |
-| Relay lần đầu | Một outbox row `E1` pending | Relay xử lý | Gửi event `E1` |
-| Relay gửi lại | Vẫn một row `E1`, ack bị mất | Relay chạy tiếp | Event vẫn mang `E1` |
-| Consumer dedup | Chưa có receipt `E1` | Deliver `E1` hai lần | Một receipt, một effect |
-| Payload conflict | Đã xử lý `E1` với `P1` | Nhận `E1` nhưng payload `P2` | Policy conflict/quarantine rõ |
-| Sự kiện khác | `E1 != E2`, có thể cùng order | Giao cả hai | Không gộp sai vì trùng orderId |
+| First relay pass | One pending outbox row `E1` | Relay processes | Emits event `E1` |
+| Relay retry | Still one row `E1`, ack lost | Relay runs again | Emitted event still carries `E1` |
+| Consumer dedup | No receipt for `E1` yet | Deliver `E1` twice | One receipt, one effect |
+| Payload conflict | Already processed `E1` with `P1` | Receive `E1` with payload `P2` | Explicit conflict/quarantine policy |
+| Distinct event | `E1 != E2`, may share `orderId` | Deliver both | Never wrongly merged due to matching `orderId` |
 
-Một duplicate-event test phải dùng **cùng eventId và cùng semantic payload** qua hai lần giao. Dùng hai event IDs random khác nhau chỉ kiểm hai events mới. Ngược lại, dedup theo `orderId` cho mọi loại event có thể làm bỏ nhầm `OrderCancelled` sau `OrderPlaced` của cùng aggregate.
+A duplicate-event test must pass **the same `eventId` and same semantic payload** across both deliveries. Passing two random event IDs only tests two new events. Conversely, deduping by `orderId` across all event types can wrongly drop `OrderCancelled` after `OrderPlaced` for the same aggregate.
 
-## 14. Consumer retry: receipt và business effect phải chung transaction
+## 14. Consumer Retry: Receipts and Business Effects Must Share One Transaction
 
-Module `billing` nhận `orders.OrderPlaced` và ghi một bút toán. Nếu nó:
+The `billing` module receives `orders.OrderPlaced` and records a ledger entry. If it:
 
-1. Commit receipt “`E1` đã xử lý”.
-2. Sau đó mới ghi bút toán và bị lỗi.
+1. Commits receipt "`E1` processed".
+2. Only then writes the ledger entry and fails.
 
-thì lần retry thấy receipt tồn tại và **bỏ qua event**, dù hiệu ứng nghiệp vụ chưa có. Nếu ghi bút toán trước rồi crash trước receipt, lần giao lại có thể ghi hai lần. Khi cả hai state nằm trong **cùng database**, thiết kế thường dùng receipt và effect trong **cùng transaction**.
+then the retry sees the existing receipt and **skips the event**, even though the business effect never happened. Writing the ledger entry first and crashing before the receipt risks double-charging on redelivery. When both states reside in the **same database**, standard design places the receipt and effect inside **the same transaction**.
 
-### 14.1. Schema của `billing`
+### 14.1. `billing` Schema
 
 ```sql
 CREATE TABLE processed_events (
@@ -698,9 +698,9 @@ CREATE TABLE billing_entries (
 );
 ```
 
-Các bảng này do `billing` sở hữu. `orders` không ghi trực tiếp vào `billing.internal`. `order_id` là giá trị identity từ hợp đồng `OrderPlaced`, không đòi `billing` import JPA entity/repository nội bộ của `orders`. Primary key `(consumer_name, event_id)` cũng cho phép nhiều consumers có receipt riêng đối với cùng một event.
+These tables are owned by `billing`. `orders` never writes straight into `billing.internal`. `order_id` is an identity value from the `OrderPlaced` contract, requiring no import of `orders`'s internal JPA entities or repositories. The composite primary key `(consumer_name, event_id)` also lets multiple consumers track separate receipts for the same event.
 
-### 14.2. Consumer transaction minh họa
+### 14.2. Illustrative Consumer Transaction
 
 `src/main/java/com/example/shop/billing/BillingOrderListener.java`:
 
@@ -753,16 +753,16 @@ public class BillingOrderListener {
 }
 ```
 
-**Điều kiện:** `processed_events` và `billing_entries` cùng database/transaction manager; lời gọi `handle` qua Spring-managed proxy. PostgreSQL `ON CONFLICT` và unique key xử lý cạnh tranh claim receipt. Nếu bút toán throw unchecked sau receipt insert, **cả hai phải rollback**. Không commit receipt trước business effect khi mục tiêu là atomicity.
+**Conditions:** `processed_events` and `billing_entries` share the same database/transaction manager; calls to `handle` go through the Spring-managed proxy. PostgreSQL `ON CONFLICT` and the unique key handle concurrent receipt claims. If the entry insert throws an unchecked exception after the receipt insert, **both must roll back**. Never commit the receipt ahead of the business effect when atomicity is the goal.
 
-**Giới hạn ví dụ:**
+**Limitations of the example:**
 
-- `handle` chỉ là service method; việc nối với `@ApplicationModuleListener`/broker listener là một bước riêng.
-- Chưa kiểm payload cùng `eventId` nhưng bị thay đổi. Nếu contract yêu cầu, bổ sung payload digest/version và chính sách xử lý xung đột.
-- Nếu side effect là HTTP payment gateway ngoài DB, DB transaction không làm remote call atomic. Cần idempotency key ở gateway, saga/outbox hoặc cơ chế tin cậy khác.
-- `UUID.randomUUID()` ở `billing_entries.id` phù hợp minh họa vì duplicate bị chặn trước insert; test nên đối chiếu số bản ghi theo `source_event_id`.
+- `handle` is just a service method; wiring it to `@ApplicationModuleListener`/a broker listener is a separate step.
+- Does not yet check altered payloads sharing the same `eventId`. Add payload digests/versions and conflict policy if required by contract.
+- If the side effect is an external HTTP payment gateway call outside the DB, a DB transaction does not make the remote call atomic. You need a gateway idempotency key, saga/outbox, or another durable mechanism.
+- `UUID.randomUUID()` for `billing_entries.id` works here because duplicates are blocked before insert; tests should query counts by `source_event_id`.
 
-### 14.3. Một test redelivery phải kiểm receipt và effect
+### 14.3. A Redelivery Test Must Check Both Receipt and Effect
 
 ```text
 Given:
@@ -771,18 +771,18 @@ Given:
 
 When:
   listener.handle(E1)
-  listener.handle(E1) lần nữa với CÙNG payload
+  listener.handle(E1) again with the SAME payload
 
 Then:
   COUNT(processed_events for billing,E1) = 1
   COUNT(billing_entries for E1) = 1
 ```
 
-Test này không dùng event ID khác ở lần hai. Nếu hai events mới có ID khác nhau nhưng cùng `orderId`, khả năng chấp nhận hai effects phụ thuộc **business contract**, không chỉ event-level dedup.
+This test never changes the event ID on the second call. If two new events carry distinct IDs yet share `orderId`, whether two effects are acceptable depends on the **business contract**, not event-level dedup alone.
 
-### 14.4. Integration test redelivery qua Spring transaction
+### 14.4. Redelivery Integration Test Through Spring Transactions
 
-Giả định Boot context có JDBC, migrations và các beans cho những application modules được khởi động. Một `@TestConfiguration` thêm API `StockQuery` của module `inventory` và Clock cố định nếu môi trường test chưa có collaborators phù hợp.
+Assume the Boot context configures JDBC, migrations, and beans for the started application modules. A `@TestConfiguration` supplies `inventory`'s `StockQuery` API and a fixed `Clock` if the test environment lacks matching collaborators.
 
 ```java
 package com.example.shop.billing;
@@ -865,17 +865,17 @@ class BillingRedeliveryIntegrationTest {
 }
 ```
 
-Ở đây **không đặt `@Transactional` lên test method**, để mỗi `listener.handle(...)` chạy với transaction service riêng. Test này chỉ kiểm **gọi consumer hai lần**, chưa chứng minh broker delivery/ack hoặc retry scheduler. Nếu project khác package/component scanning, bean replacement hoặc multi-DataSource, điều chỉnh context theo kiến trúc thật trước khi chạy.
+Here **do not place `@Transactional` on the test method**, so each `listener.handle(...)` runs in its own service transaction. This test only checks **invoking the consumer twice**; it does not yet prove broker delivery/acks or retry schedulers. Adjust context setup for real package scanning, bean replacement, or multi-`DataSource` architectures before running.
 
-## 15. Khi listener FAIL ở giữa, receipt cũng phải rollback
+## 15. When a Listener FAILS Mid-Way, the Receipt Must Roll Back Too
 
-R-08 cần fault **sau receipt insert, trước commit business effect**. Có thể dùng một port ghi bút toán có fault injection hoặc một database constraint cụ thể tại bước insert `billing_entries`:
+R-08 needs a fault **after receipt insert, before business-effect commit**. Use an entry-writing port with fault injection or a specific database constraint during the `billing_entries` insert:
 
 ```text
 Given:
-  receipt E8 chưa có
-  billing entry E8 chưa có
-  Một fault được cấu hình xảy ra khi ghi billing entry
+  receipt E8 absent
+  billing entry E8 absent
+  A fault is configured to trigger when writing the billing entry
 
 When:
   listener.handle(E8) -> exception
@@ -885,37 +885,37 @@ Then:
   billing_entries[E8] = absent
 
 When:
-  Loại bỏ fault và deliver lại CHÍNH event E8
+  Clear the fault and redeliver the EXACT SAME event E8
 
 Then:
   receipt E8 = 1
   billing entry E8 = 1
 ```
 
-Nếu test chỉ kiểm “listener ném exception” thì chưa phát hiện bug **receipt đã commit nhưng effect không có**. Dữ liệu phải đủ để query cả hai bảng sau rollback. Nên tạo fault đúng tại write thứ hai, thay vì để validation chặn event ngay ở đầu method.
+If a test checks only "listener throws an exception", it misses the bug where **the receipt committed without the effect**. Data must allow querying both tables after rollback. Inject the fault right at the second write rather than letting upfront validation reject the event at method entry.
 
-### 15.1. Kiểm tranh chấp hai consumer instances
+### 15.1. Testing Contention Between Two Consumer Instances
 
-Khi hai transactions cùng claim event `E9`:
+When two transactions race to claim event `E9`:
 
 ```text
 TX A: INSERT receipt (billing, E9)
 TX B: INSERT receipt (billing, E9)
 
-Unique constraint và isolation của DB:
-  Chỉ một transaction được claim E9 mới và commit effect.
+DB unique constraint and isolation:
+  Only one transaction claims E9 anew and commits the effect.
 
 Expected:
-  1 receipt + 1 billing entry cho E9.
+  1 receipt + 1 billing entry for E9.
 ```
 
-Hai lần gọi tuần tự với một `HashSet` local không chứng minh race-safety. Muốn kiểm concurrency cần DB/transaction thực, cơ chế đồng bộ hai workers và timeout hữu hạn. Với nhiều consumer instances, receipt trong RAM của từng instance không thể thay thế storage bền vững.
+Two sequential calls against a local `HashSet` prove nothing about race safety. To test concurrency, use a real DB/transactions, synchronized coordination across two workers, and a finite timeout. Across multiple consumer instances, in-memory receipts in one instance cannot substitute for durable storage.
 
-## 16. `@ApplicationModuleTest`: kiểm publication nhưng không đánh đồng với commit
+## 16. `@ApplicationModuleTest`: Verifies Publication, Not Commit
 
-Spring Modulith hỗ trợ `@ApplicationModuleTest` và `PublishedEvents` để kiểm hợp đồng event đã được publish trong module. Công cụ này phù hợp để xác nhận identity/payload, nhưng **không đủ** để kết luận order/outbox đã commit hoặc listener bất đồng bộ đã hoàn tất.
+Spring Modulith provides `@ApplicationModuleTest` and `PublishedEvents` to verify event contracts published inside a module. This tool excels at checking identity/payloads, yet **is not enough** to conclude orders/outbox committed or asynchronous listeners finished.
 
-### 16.1. Event emitter minh họa trong module `orders`
+### 16.1. Illustrative Event Emitter in `orders`
 
 ```java
 package com.example.shop.orders;
@@ -938,9 +938,9 @@ public class OrderEventEmitter {
 }
 ```
 
-Adapter này không thay outbox relay thực tế và không tự cung cấp transaction/retry. Nó chỉ minh họa một component production publish event qua Spring.
+This adapter does not replace a real outbox relay or provide transactions/retries. It merely illustrates a production component publishing events via Spring.
 
-### 16.2. Quan sát event thật bằng `PublishedEvents`
+### 16.2. Observing Real Events with `PublishedEvents`
 
 `src/test/java/com/example/shop/orders/OrderEventModuleTest.java`:
 
@@ -983,32 +983,32 @@ class OrderEventModuleTest {
 }
 ```
 
-Test gọi component thật, không chỉ tự tạo một `OrderPlaced` rồi assert getter. `anySatisfy` chứng minh có **ít nhất một event** phù hợp, chưa chứng minh chỉ có đúng một event; thêm kiểm số lượng nếu contract đòi hỏi. Module test phải có Spring context và test collaborators phù hợp (DB/StockQuery nếu service khác cần), không mặc định chỉ annotation là đủ boot một ứng dụng bất kỳ.
+The test invokes a real component instead of merely instantiating an `OrderPlaced` and checking getters. `anySatisfy` proves **at least one matching event**, not exactly one; add a count check when the contract requires it. Module tests require a valid Spring context and test collaborators (DB/`StockQuery` if other services need them); never assume the annotation alone suffices to boot an arbitrary app.
 
-### 16.3. AFTER_COMMIT listener và rollback: ba kết quả không giống nhau
+### 16.3. `AFTER_COMMIT` Listeners and Rollback: Three Distinct Outcomes
 
-Với `@TransactionalEventListener(phase = AFTER_COMMIT)` hoặc Spring Modulith `@ApplicationModuleListener` theo semantics/configuration tương ứng:
+With `@TransactionalEventListener(phase = AFTER_COMMIT)` or Spring Modulith `@ApplicationModuleListener` per matching semantics/configuration:
 
-1. Một event có thể đã được **publish tới Spring ApplicationEventPublisher** trong transaction.
-2. Transaction nguồn **rollback**, nên callback after-commit **không** chạy.
-3. Không có side effect consumer đã **commit**.
+1. An event may have been **published to Spring's `ApplicationEventPublisher`** during the transaction.
+2. The source transaction **rolled back**, so the after-commit callback **never** ran.
+3. Zero consumer side effects **committed**.
 
-Đừng viết assertion “không có event nào được publish” chỉ vì transaction rollback, nếu hệ thống có listener synchronous quan sát event trước commit. Hãy kiểm **điều đúng theo ranh giới**:
+Never assert "no event was published" solely because the transaction rolled back if synchronous listeners observe pre-commit publications. Verify **the right property at the right boundary**:
 
-| Test | Điều xác nhận được | Điều chưa xác nhận |
+| Test | What it proves | What it does NOT prove |
 | --- | --- | --- |
-| `PublishedEvents` module test | Event được publish qua Spring, ID/payload đúng | Order/outbox đã commit, listener đã xử lý |
-| DB rollback integration test | Không có committed order/outbox sau lỗi | Không có synchronous callback nào từng chạy |
-| AFTER_COMMIT listener test | Callback chỉ chạy theo transaction phase | Mọi broker/consumer bên ngoài đều exactly-once |
-| Consumer redelivery integration test | Receipt/side effect không trùng trong DB được kiểm | Network không bao giờ gửi trùng |
+| `PublishedEvents` module test | Event published via Spring; right ID/payload | Order/outbox committed; listener processed |
+| DB rollback integration test | Zero committed orders/outbox after failure | No synchronous callback ever ran |
+| `AFTER_COMMIT` listener test | Callback runs only per transaction phase | All external brokers/consumers are exactly-once |
+| Consumer redelivery integration test | DB receipts/side effects do not duplicate | Network never delivers duplicates |
 
-Nếu test đang ở trong transaction do framework mở và cuối test rollback, listener after-commit có thể chưa bao giờ được gọi. Khi cần kiểm after-commit, hãy thiết kế commit thật ở test harness rồi quan sát side effect theo ID với timeout.
+If a test runs inside a framework-managed transaction that rolls back at test end, after-commit listeners may never fire. When testing after-commit behavior, let the test harness commit explicitly and observe side effects by ID with a timeout.
 
-## 17. Isolation giữa rollback/retry scenarios
+## 17. Isolation Between Rollback/Retry Scenarios
 
-Các tests có nhiều attempts dễ rò state sang scenario khác hơn happy-path tests:
+Multi-attempt tests leak state across scenarios more easily than happy-path tests:
 
-### 17.1. ID ổn định **trong một scenario**, khác nhau **giữa scenarios**
+### 17.1. Stable IDs **Within a Scenario**, Distinct **Between Scenarios**
 
 ```java
 import java.util.UUID;
@@ -1016,43 +1016,43 @@ import java.util.UUID;
 UUID orderId = UUID.randomUUID();
 UUID requestId = UUID.randomUUID();
 UUID eventId = UUID.randomUUID();
-// Giữ các biến xuyên Given, When, Then và retry theo hợp đồng.
+// Reuse these variables across Given, When, Then, and contracted retries.
 ```
 
-`UUID.randomUUID()` giúp giảm collision ở DB dùng chung, nhưng không thay cleanup. Với test duplicate command, cố ý giữ `requestId` qua attempts; với redelivery, cố ý giữ `eventId`. Không thay ID tại phần assertion vì nó không còn trùng dữ liệu đã tạo.
+`UUID.randomUUID()` reduces collisions in shared DBs, yet never replaces cleanup. For duplicate-command tests, intentionally keep `requestId` across attempts; for redelivery tests, intentionally keep `eventId`. Never regenerate an ID in the assertion phase, or it will no longer match the created records.
 
-### 17.2. Cleanup đúng bảng/ID và theo thứ tự foreign key
+### 17.2. Scoped Cleanup by Table/ID in Foreign-Key Order
 
 ```sql
 DELETE FROM order_outbox WHERE order_id = :scenario_order_id;
 DELETE FROM customer_orders WHERE id = :scenario_order_id;
 ```
 
-Đây là SQL bind-placeholder minh họa: test runner/JDBC phải truyền tham số tương ứng. Không xóa toàn bảng trên database dùng chung. Với `billing`, cleanup receipt và billing entries phải lọc `eventId`/consumer name của scenario. Nếu transaction đã bị abort, cần rollback hoàn toàn trước khi cleanup trên connection/transaction hợp lệ.
+This is illustrative bind-placeholder SQL: the test runner/JDBC must supply matching parameters. Never wipe whole tables on a shared database. For `billing`, cleanup of receipts and billing entries must filter by the scenario's `eventId`/consumer name. If a transaction aborted, roll back fully before running cleanup on a healthy connection/transaction.
 
-### 17.3. `@Transactional` trên test method không phải phép màu
+### 17.3. `@Transactional` on Test Methods Is Not Magic
 
-Một test Spring `@Transactional` thường rollback cuối method, rất tiện cho repository tests. Nhưng:
+A `@Transactional` Spring test usually rolls back at method end, which is convenient for repository tests. However:
 
-- Nó có thể bao **cả hai attempts** trong một transaction ngoài, che transaction boundaries của production.
-- Code `REQUIRES_NEW` có thể commit độc lập.
-- Async listener ở thread khác không nhất thiết tham gia transaction test.
-- Broker, HTTP, Redis, filesystem không rollback theo DB transaction.
-- Test kiểm after-commit cần commit thật thay vì rollback mặc định.
+- It can wrap **both attempts** inside one outer transaction, hiding production transaction boundaries.
+- `REQUIRES_NEW` code commits independently.
+- Async listeners on other threads do not join the test transaction.
+- Brokers, HTTP, Redis, and filesystems do not roll back with DB transactions.
+- After-commit tests need real commits rather than default rollback.
 
-Nếu dùng `TestTransaction`/`TransactionTemplate`, chỉ rõ lúc bắt đầu/kết thúc từng transaction. Không gắn `@Transactional` vào mọi integration tests theo quán tính.
+When using `TestTransaction`/`TransactionTemplate`, mark explicitly where each transaction begins and ends. Never reflexively annotate every integration test with `@Transactional`.
 
-### 17.4. Testcontainers cung cấp DB, không tự dọn data
+### 17.4. Testcontainers Supplies a DB, Not Automatic Data Cleanup
 
-Dù cả suite dùng một Testcontainers PostgreSQL instance để tiết kiệm thời gian, state trong database vẫn mutable. Dùng IDs riêng, rollback/cleanup theo scope hoặc schema/container tách biệt khi tests chạy song song. Khi kiểm locking, constraint và transaction semantics, nên dùng database engine phù hợp production thay vì mặc định H2 tương đương PostgreSQL.
+Even if the whole suite shares one Testcontainers PostgreSQL instance to save time, database state remains mutable. Use unique IDs, scoped rollback/cleanup, or isolated schemas/containers for parallel runs. When testing locking, constraints, and transaction semantics, match the production DB engine rather than assuming H2 behaves identically to PostgreSQL.
 
-### 17.5. Async completion và backoff deterministic
+### 17.5. Deterministic Async Completion and Backoff
 
-Không dùng `Thread.sleep(100)` để “đảm bảo” listener đã xong. Chờ điều kiện quan sát được theo `eventId` hoặc `orderId` với timeout hữu hạn (polling/test utility như Awaitility nếu project có dependency). Với retry policy tests, inject scheduler/clock giả để assertions không phụ thuộc tải CPU CI.
+Never use `Thread.sleep(100)` to "ensure" a listener finished. Wait on an observable condition keyed by `eventId` or `orderId` with a finite timeout (bounded polling or a utility like Awaitility if available). For retry policy tests, inject fake schedulers/clocks so assertions never depend on CI CPU load.
 
-## 18. CI quality gate: bảo vệ cả structural và runtime guarantees
+## 18. CI Quality Gate: Guarding Both Structural and Runtime Guarantees
 
-### 18.1. Architectural verification độc lập với DB seed
+### 18.1. Architectural Verification Independent of DB Seeds
 
 `src/test/java/com/example/shop/ModuleArchitectureTest.java`:
 
@@ -1071,15 +1071,15 @@ class ModuleArchitectureTest {
 }
 ```
 
-`ApplicationModules.verify()` kiểm các dependency/module API mà Spring Modulith nhận diện: `orders` không import `inventory.internal` trái policy; `billing` nên dùng hợp đồng `orders.OrderPlaced` thay vì repository nội bộ của `orders`. **Không cần seed order/outbox/receipt** cho architectural test.
+`ApplicationModules.verify()` checks static dependencies/module APIs recognized by Spring Modulith: `orders` does not import `inventory.internal` against policy; `billing` uses the `orders.OrderPlaced` contract instead of `orders`'s internal repository. **No seeded orders, outbox rows, or receipts are needed** for the architectural test.
 
-Ngược lại, `verify()` PASS **không chứng minh rollback, retry hoặc consumer idempotency**. Những guarantee này cần unit/module/event/database/integration tests.
+Conversely, `verify()` PASSING **does not prove rollback, retry, or consumer idempotency**. Those guarantees require unit/module/event/database/integration tests.
 
-### 18.2. Hai hàng rào chất lượng
+### 18.2. Two Quality Safeguards
 
 ```mermaid
 flowchart TD
-    PR["Pull request"] --> C["Compile code và tests"]
+    PR["Pull request"] --> C["Compile code and tests"]
     C --> ARCH["ApplicationModules.verify()"]
     ARCH -->|"FAIL"| RED["CI FAIL"]
     ARCH --> U["Unit: identity, invalid data, retry policy"]
@@ -1095,150 +1095,150 @@ flowchart TD
     INT -->|"FAIL"| RED
 ```
 
-### 18.3. Maven và Gradle commands
+### 18.3. Maven and Gradle Commands
 
-Với Maven Wrapper đã cấu hình Surefire/JUnit Jupiter:
+With Maven Wrapper configured for Surefire/JUnit Jupiter:
 
 ```bash
-# Xác nhận structural test được khám phá và chạy.
+# Confirm structural test is discovered and executed.
 ./mvnw -B -Dtest=ModuleArchitectureTest test
 
-# Chạy bộ test tương ứng lifecycle đã cấu hình.
+# Run test suite per configured lifecycle.
 ./mvnw -B verify
 ```
 
-Với Gradle Wrapper, task `test` có `useJUnitPlatform()`:
+With Gradle Wrapper where `test` uses `useJUnitPlatform()`:
 
 ```bash
 ./gradlew test --tests 'com.example.shop.ModuleArchitectureTest'
 ./gradlew check
 ```
 
-Đây là **hai lựa chọn theo build tool**. Maven `verify` chỉ chạy test `*IT` khi Failsafe/lifecycle tương ứng được cấu hình; Gradle `check` chỉ chạy custom `integrationTest` khi task được nối vào graph. Dự án nhiều build modules cần gọi đúng project chứa tests.
+These are **two build-tool options**. Maven `verify` runs `*IT` tests only when Failsafe/matching lifecycles are configured; Gradle `check` runs custom `integrationTest` tasks only when wired into the task graph. Multi-module builds must target the subprojects containing the tests.
 
-### 18.4. Đọc report thay vì chỉ đọc `BUILD SUCCESS`
+### 18.4. Read Reports Instead of Only `BUILD SUCCESS`
 
-Xác nhận:
+Confirm:
 
-- `ModuleArchitectureTest` thực sự chạy và nhận diện đúng module.
-- `RollbackRetryIntegrationTest` chạy trên DB có transaction manager; asserts sau rollback không bị bỏ qua.
-- `OrderEventModuleTest` thực thi và quan sát event thật.
-- `BillingRedeliveryIntegrationTest` hoặc tests tương đương nằm trong build task bắt buộc.
-- Có tests cho attempt exhaustion, non-retryable lỗi, idempotent replay khi production hỗ trợ.
-- Không dùng `-DskipTests`, `-x test`, `ignoreFailures`, `continue-on-error: true` hoặc shell nuốt exit code.
-- Required checks trên branch protection/ruleset phản ánh failure và chặn merge.
+- `ModuleArchitectureTest` actually executed and detected the right modules.
+- `RollbackRetryIntegrationTest` ran against a DB with a transaction manager; post-rollback assertions were not skipped.
+- `OrderEventModuleTest` ran and observed real published events.
+- `BillingRedeliveryIntegrationTest` or equivalent tests belong to a required build task.
+- Tests exist for attempt exhaustion, non-retryable failures, and idempotent replay when supported by production.
+- No `-DskipTests`, `-x test`, `ignoreFailures`, `continue-on-error: true`, or shell commands swallowing exit codes.
+- Required checks in branch protection/rulesets reflect failures and block merges.
 
-Một build xanh khi không có fault injection hay test discovery đúng không đủ chứng minh các nhánh rollback/retry đã được kiểm.
+A green build without fault injection or proper test discovery cannot prove rollback/retry branches were verified.
 
-## 19. Anti-pattern và cách chẩn đoán
+## 19. Anti-Patterns and Diagnosis
 
-| Triệu chứng | Sai lầm | Hướng xử lý |
+| Symptom | Mistake | Remedy |
 | --- | --- | --- |
-| Service throw nhưng order vẫn tồn tại | Không đi qua transactional proxy hoặc writes khác transaction | Xem proxy, DataSource, transaction manager |
-| Rollback test chỉ assert exception | Không thấy partial commit | Query từng bảng theo scenario ID sau rollback |
-| Test bọc hai attempts trong một transaction ngoài | Transaction mới không thực sự hình thành | Tách boundaries, test không `@Transactional` mặc định |
-| Lỗi duplicate xảy ra ngay khi insert order | Hai order IDs trùng trước khi đến outbox | Dùng order ID mới, trùng riêng event ID |
-| Retry permanent unique conflict nhiều lần | Sai exception classification | Chặn retry không phù hợp |
-| Retry command sau commit tạo event mới | Không dùng durable idempotency key | Lưu/reuse outcome và payload fingerprint |
-| “Duplicate” test dùng 2 event IDs khác | Không phải redelivery | Giữ eventId/payload giữa deliveries |
-| Receipt có nhưng effect không | Receipt đã commit sớm | Atomic receipt + effect |
-| Dedup chỉ dùng `HashSet` | Không bền vững/multi-instance | Unique receipt DB + transaction |
-| Listener chưa chạy khi assert | Chưa commit hoặc async | Test after-commit và chờ theo ID |
-| `PublishedEvents` có event trong rollback test | Nhầm publication với commit | Phân biệt publisher/DB/after-commit assertions |
-| Test chạy trên H2 nên nghĩ PostgreSQL giống hệt | SQL/locking semantics khác | Dùng engine tương thích |
-| Cleanup xóa mọi row outbox | Đụng scenario khác | Xóa đúng ID, đúng thứ tự |
-| Retry dựa vào `Thread.sleep` | Flaky | Fake fault + scheduler/clock deterministic |
-| CI chỉ chạy architectural test | Bỏ sót lỗi runtime | Nối tests rollback/replay/integration vào required gate |
+| Service throws yet order remains in DB | Bypassed transactional proxy or writes on separate transactions | Inspect proxy, `DataSource`, transaction manager |
+| Rollback test asserts only the exception | Misses partial commits | Query each table by scenario ID after rollback |
+| Test wraps both attempts inside one outer transaction | Second attempt never opens a fresh transaction | Separate boundaries; avoid default `@Transactional` on the test |
+| Duplicate error occurs during order insert | Two order IDs collide before reaching outbox | Use a fresh order ID; collide strictly on event ID |
+| Permanent unique conflict retried repeatedly | Misclassified exception | Exclude permanent errors from retries |
+| Post-commit command retry emits a new event | Missing durable idempotency key | Persist/reuse outcome and payload fingerprint |
+| "Duplicate" test uses two distinct event IDs | Not actually redelivery | Reuse exact `eventId` and payload across deliveries |
+| Receipt exists while effect is missing | Receipt committed early | Make receipt + effect atomic |
+| Dedup uses only a `HashSet` | Not durable / unsafe across instances | DB unique receipt + transaction |
+| Listener has not run when asserting | Uncommitted or async execution | Test after-commit and wait by ID |
+| `PublishedEvents` sees event during rollback test | Conflates publication with commit | Separate publisher/DB/after-commit assertions |
+| Tests pass on H2 so PostgreSQL assumed identical | Different SQL/locking semantics | Use a compatible DB engine |
+| Cleanup deletes all outbox rows | Interferes with other scenarios | Delete exact IDs in FK order |
+| Retry tests rely on `Thread.sleep` | Flaky | Deterministic fault injection + scheduler/clock |
+| CI runs only architectural tests | Misses runtime bugs | Wire rollback/replay/integration tests into required gates |
 
-### 19.1. Quy trình khoanh vùng
+### 19.1. Triage Workflow
 
-1. Xác nhận JUnit/test task có chạy.
-2. Ghi scenario ID, `orderId`, `requestId`, `eventId`, attempt number và điểm fault.
-3. Kiểm lỗi xảy ra **trước hay sau** order insert, outbox insert, commit, consumer receipt hoặc broker ack.
-4. Query rows **theo ID scenario**, không đếm toàn bảng dùng chung.
-5. Xác nhận rollback thật; không suy từ exception type đơn lẻ.
-6. Kiểm retry giữ đúng identity và không tạo effect kép.
-7. Kiểm asynchronous completion, DB locks, concurrent attempts và cleanup.
-8. Sửa đúng tầng rồi chạy lại relevant tests và full CI suite.
+1. Confirm the JUnit/test task actually ran.
+2. Record scenario ID, `orderId`, `requestId`, `eventId`, attempt number, and fault point.
+3. Check whether failure happened **before or after** order insert, outbox insert, commit, consumer receipt, or broker ack.
+4. Query rows **by scenario ID**, never counting shared tables globally.
+5. Verify actual rollback rather than inferring from exception types alone.
+6. Verify retries preserve exact identities without duplicating effects.
+7. Check async completion, DB locks, concurrent attempts, and cleanup.
+8. Fix at the right layer, then re-run relevant tests and the full CI suite.
 
-## 20. Bài thực hành: bộ test data rollback và retry
+## 20. Hands-On Exercise: Rollback and Retry Test-Data Suite
 
-**Bối cảnh:** `ShopApplication` có `orders`, `inventory`, `billing`; `orders` lưu đơn/outbox trong một transaction; `billing` dedup bằng receipt trong cùng transaction với bút toán.
+**Context:** `ShopApplication` with `orders`, `inventory`, and `billing`; `orders` persists order/outbox in one transaction; `billing` dedups via receipts in the same transaction as ledger entries.
 
-### Phần A — Thiết kế Before/After
+### Part A — Before/After Design
 
-1. Tạo các định danh order, request, event và ghi rõ ID nào giữ qua retry.
-2. Lập `Given–When–Then` cho R-02, R-03, R-04, R-05, R-07, R-08.
-3. Vẽ state bảng `customer_orders`, `order_outbox`, `processed_events`, `billing_entries` trước hành động.
-4. Ghi một điểm fault chính và state phải assert **ngay sau rollback**.
-5. Phân biệt event chưa commit với event đã ghi outbox và đang được relay.
+1. Create identifiers for order, request, and event, marking which IDs persist across retries.
+2. Write `Given–When–Then` for R-02, R-03, R-04, R-05, R-07, and R-08.
+3. Map initial states for `customer_orders`, `order_outbox`, `processed_events`, and `billing_entries`.
+4. Define a single primary fault point and the state to assert **right after rollback**.
+5. Distinguish uncommitted events from events persisted in the outbox awaiting relay.
 
-### Phần B — Atomic rollback trong `orders`
+### Part B — Atomic Rollback in `orders`
 
-1. Dùng migration tạo `customer_orders`, `order_outbox` trên một DB test thực.
-2. Tạo `OrderPlacementService.place(...)` có `@Transactional`, hai writes cùng transaction.
-3. Inject `FailOnceEventIds` để attempt đầu throw sau order insert.
-4. Assert **0 order, 0 outbox** sau lỗi.
-5. Gọi lại qua Spring proxy, assert **1 order, 1 outbox** sau commit.
-6. Tạo event ID collision ở outbox bằng hai order IDs khác nhau, assert rollback và đúng constraint.
+1. Use migrations to create `customer_orders` and `order_outbox` on a real test DB.
+2. Implement `@Transactional` `OrderPlacementService.place(...)` with both writes in one transaction.
+3. Inject `FailOnceEventIds` so the first attempt throws after inserting the order.
+4. Assert **0 orders, 0 outbox rows** after the error.
+5. Re-invoke via the Spring proxy and assert **1 order, 1 outbox row** after commit.
+6. Trigger an outbox event-ID collision using two distinct order IDs; assert rollback and exact constraint.
 
-### Phần C — Retry sau commit và request key
+### Part C — Post-Commit Retry and Request Keys
 
-1. Tạo scenario “response lost after success” với cùng `requestId` và payload cho hai calls.
-2. Định nghĩa idempotency contract và trạng thái bền vững cần lưu.
-3. Bổ sung receipt/unique key và payload fingerprint nếu service chưa hỗ trợ.
-4. Assert không sinh order/event thứ hai.
-5. Giữ key nhưng đổi payload, assert conflict thay vì trả success giả.
+1. Build a "response lost after success" scenario with identical `requestId` and payload across two calls.
+2. Define the idempotency contract and durable state to store.
+3. Add a receipt/unique key and payload fingerprint if the service lacks them.
+4. Assert no second order/event is created.
+5. Reuse the key with a modified payload and assert conflict instead of a fake success.
 
-### Phần D — Consumer redelivery
+### Part D — Consumer Redelivery
 
-1. Tạo `OrderPlaced(E1, O1)` với ID/payload cố định trong một scenario.
-2. Gọi `BillingOrderListener.handle(E1)` hai lần qua Spring proxy.
-3. Assert một receipt và một billing entry cho `E1`.
-4. Gây fault tại write billing sau khi ghi receipt; assert cả receipt và effect rollback.
-5. Retry chính `E1` rồi kiểm đúng một effect.
-6. Nếu có nhiều instances, bổ sung test cạnh tranh hai transactions với cùng `E1`.
+1. Build `OrderPlaced(E1, O1)` with fixed ID/payload within one scenario.
+2. Invoke `BillingOrderListener.handle(E1)` twice through the Spring proxy.
+3. Assert one receipt and one billing entry for `E1`.
+4. Inject a fault during the billing write after inserting the receipt; assert both receipt and effect roll back.
+5. Retry the exact same `E1` and assert a single effect.
+6. For multi-instance deployments, add a concurrency test with two transactions racing on `E1`.
 
-### Phần E — Spring Modulith và CI
+### Part E — Spring Modulith and CI
 
-1. Dùng `@ApplicationModuleTest`/`PublishedEvents` kiểm event ID, order ID, request ID của event thực sự publish.
-2. Tách integration test kiểm listener after-commit và side effect đã commit.
-3. Chạy `ApplicationModules.of(ShopApplication.class).verify()` và xác nhận `orders` không import `inventory.internal`.
-4. Tạo một dependency production trái ranh giới trên nhánh thử; xác nhận CI FAIL rồi sửa qua public API.
-5. Chạy full unit/module/event/DB/integration suites; đọc reports/required checks.
+1. Use `@ApplicationModuleTest`/`PublishedEvents` to verify `eventId`, `orderId`, and `requestId` on really published events.
+2. Separate integration tests verifying after-commit listeners and committed side effects.
+3. Run `ApplicationModules.of(ShopApplication.class).verify()` and confirm `orders` never imports `inventory.internal`.
+4. Introduce a cross-boundary production dependency on a test branch; confirm CI FAILS, then fix via public APIs.
+5. Run full unit/module/event/DB/integration suites; inspect reports and required checks.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Mỗi scenario xác định loại retry, transaction owner, initial state và fault point.
-- [ ] Assert **trước attempt, sau rollback, sau commit/retry**.
-- [ ] Order/outbox cùng transaction khi yêu cầu atomicity.
-- [ ] Test gọi Spring-managed proxy và không có test transaction ngoài che kết quả.
-- [ ] Fault injection deterministic, có lifecycle riêng.
-- [ ] Phân biệt chắc chắn rollback với unknown commit outcome.
-- [ ] Retry command sau commit được bảo vệ bằng durable idempotency khi contract yêu cầu.
-- [ ] Event redelivery giữ eventId/payload cũ.
-- [ ] Receipt + business effect cùng transaction cho cùng DB.
-- [ ] DB uniqueness, concurrent claims và retry exhaustion có test phù hợp.
-- [ ] `PublishedEvents` không bị dùng thay thế DB commit proof.
-- [ ] Cleanup chỉ xóa IDs của scenario, không phá tests song song.
-- [ ] `ApplicationModules.verify()` và runtime suites được CI thực thi, lỗi trả nonzero.
+- [ ] Every scenario specifies retry type, transaction owner, initial state, and fault point.
+- [ ] Assertions check **before attempt, after rollback, and after commit/retry**.
+- [ ] Order and outbox share one transaction when atomicity is required.
+- [ ] Tests invoke Spring-managed proxies with no outer test transaction masking results.
+- [ ] Fault injection is deterministic with isolated lifecycle.
+- [ ] Certain rollbacks are strictly distinguished from unknown commit outcomes.
+- [ ] Post-commit command retries are protected by durable idempotency when required by contract.
+- [ ] Event redelivery preserves original `eventId` and payload.
+- [ ] Receipt + business effect share one transaction in the same DB.
+- [ ] DB uniqueness, concurrent claims, and retry exhaustion have dedicated tests.
+- [ ] `PublishedEvents` is never used as proof of DB commit.
+- [ ] Cleanup deletes only scenario-owned IDs without breaking parallel tests.
+- [ ] Both `ApplicationModules.verify()` and runtime suites run on CI with non-zero exit codes on failure.
 
-## 21. Câu hỏi tự đánh giá
+## 21. Self-Check Questions
 
-1. Tại sao chỉ assert exception chưa chứng minh một transaction rollback?
-2. Dữ liệu nào cho phép phân biệt lỗi ở bước outbox insert với lỗi ở bước order insert?
-3. Vì sao retry sau rollback chắc chắn khác retry sau khi client mất response?
-4. Tại sao R-04 phải query order và outbox **giữa hai attempts**?
-5. Nếu tạo service bằng `new`, `@Transactional` có tự có hiệu lực không?
-6. Tại sao vòng lặp retry trong cùng một rollback-only transaction nguy hiểm?
-7. Có field `requestId` đã đủ chống trùng command chưa? Còn cần gì?
-8. Vì sao outbox relay phải giữ eventId cũ khi giao lại?
-9. Nếu receipt commit trước billing entry, retry có thể làm mất effect thế nào?
-10. Vì sao receipt unique theo `(consumer_name, event_id)` quan trọng với nhiều instances?
-11. `PublishedEvents` chứng minh gì, và điều gì cần database/listener integration test?
-12. Test method có `@Transactional` có thể che rollback behavior của service thế nào?
-13. Khi nào scenario cần hai transactions concurrent chứ không chỉ hai rows?
-14. Vì sao `ApplicationModules.verify()` PASS không chứng minh retry/idempotency đúng?
-15. CI báo success nhưng thiếu integration tests trong report: cần kiểm những gì?
+1. Why does merely asserting an exception fail to prove a transaction rolled back?
+2. Which data lets you distinguish a failure at the outbox insert from a failure at the order insert?
+3. Why does a retry after guaranteed rollback differ fundamentally from a retry after a lost client response?
+4. Why must R-04 query orders and outbox **between the two attempts**?
+5. If a service is instantiated via `new`, does `@Transactional` take effect automatically?
+6. Why is placing a retry loop inside a transaction already marked rollback-only dangerous?
+7. Is having a `requestId` field enough to prevent duplicate commands? What else is needed?
+8. Why must an outbox relay preserve the original `eventId` on redelivery?
+9. If a receipt commits ahead of the billing entry, how can a retry silently lose the effect?
+10. Why is a unique receipt key on `(consumer_name, event_id)` vital across multiple instances?
+11. What does `PublishedEvents` prove, and what requires database/listener integration tests?
+12. How can `@Transactional` on a test method mask a service's real rollback behavior?
+13. When does a scenario require two concurrent transactions rather than just two rows?
+14. Why does `ApplicationModules.verify()` PASSING not prove retry/idempotency logic is right?
+15. CI reports success while integration tests are absent from the report: what must you check?
 
-**Ghi nhớ:** Test data cho **rollback** phải chứng minh không có partial state sau failure; test data cho **retry** phải phân biệt attempt chưa commit, command đã commit và event redelivery. Giữ đúng ID theo logical request/event, gây fault có kiểm soát, kiểm số order/outbox/receipt/effect đã commit và cô lập từng scenario. Với Spring Modulith, dùng `@ApplicationModuleTest` cho hợp đồng sự kiện, DB/integration tests cho transaction/retry, và `ApplicationModules.verify()` cùng CI quality gate cho ranh giới kiến trúc lẫn hành vi runtime.
+**Key Takeaway:** Test data for **rollback** must prove zero partial state survives failure; test data for **retry** must distinguish uncommitted attempts, already-committed commands, and event redeliveries. Preserve exact IDs per logical request/event, inject faults deterministically, verify committed counts of orders/outbox/receipts/effects, and isolate each scenario. With Spring Modulith, use `@ApplicationModuleTest` for event contracts, DB/integration tests for transactions/retries, and `ApplicationModules.verify()` alongside CI quality gates for both architectural boundaries and runtime behavior.

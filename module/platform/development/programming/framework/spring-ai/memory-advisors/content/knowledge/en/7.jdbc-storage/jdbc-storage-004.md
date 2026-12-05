@@ -1,73 +1,73 @@
-# Khởi tạo schema trong môi trường phát triển và quản lý migration
+# Schema Initialization in Development and Managing Migrations
 
-Một ứng dụng Spring AI có thể ghi thông điệp xuống PostgreSQL qua `JdbcChatMemoryRepository` nhưng vẫn thất bại khi khởi động vì bảng chưa tồn tại, hoặc chạy được trên máy phát triển nhưng lỗi khi nâng phiên bản do cấu trúc bảng đã thay đổi. **Khởi tạo schema** giải quyết việc tạo bảng cho môi trường mới; **database migration** giải quyết việc đưa cấu trúc và dữ liệu của database đang tồn tại sang phiên bản mà ứng dụng kỳ vọng.
+A Spring AI application can write messages to PostgreSQL via `JdbcChatMemoryRepository` and still fail at startup because the table does not exist, or run smoothly on a developer machine yet break during an upgrade because the table structure changed. **Schema initialization** handles creating tables for fresh environments; **database migration** handles evolving an existing database's structure and data to the version the application expects.
 
-Bài học thuộc phần **Lưu trữ JDBC** của module **SPRING_AI_MEMORY_ADVISORS**. Phạm vi gồm lưu và đọc hội thoại với `ChatMemory`/`ChatMemoryRepository`, gắn vào `ChatClient` qua `MessageChatMemoryAdvisor`, cũng như lựa chọn khởi tạo tự động hay giao toàn bộ thay đổi schema cho Flyway/Liquibase. Khi lựa chọn cách lưu, cần nhớ rằng bộ nhớ hội thoại có giới hạn cửa sổ, trong khi bộ nhớ ngữ nghĩa dùng `VectorStore` có vòng đời schema riêng.
+This lesson belongs to the **JDBC Storage** section of the **SPRING_AI_MEMORY_ADVISORS** module. Its scope covers saving and reading conversations with `ChatMemory`/`ChatMemoryRepository`, wiring into `ChatClient` via `MessageChatMemoryAdvisor`, and choosing between automatic initialization or handing full schema ownership to Flyway/Liquibase. When choosing how to persist data, remember that conversation memory has a window limit, whereas semantic memory backed by `VectorStore` has its own separate schema lifecycle.
 
-> **Lưu ý phiên bản:** `JdbcChatMemoryRepository` là API của Spring AI 1.x và 2.0, vẫn có trong **2.1.0** nhưng thuộc nhóm `ChatMemory` đã được đánh dấu *deprecated*, dự kiến loại bỏ ở **3.0.0**. Tài liệu Spring AI 2.1 khuyến nghị **Session Memory**, với JDBC repository và bộ bảng khác. Bài học giải thích cả hai hướng; các ví dụ dùng bảng `SPRING_AI_CHAT_MEMORY` phục vụ nhánh Chat Memory và có ghi chú chuyển sang Session JDBC. Trước khi áp dụng migration, xác nhận đúng bản Spring AI trong ứng dụng.
+> **Version note:** `JdbcChatMemoryRepository` is an API from Spring AI 1.x and 2.0, still present in **2.1.0** but part of the `ChatMemory` group marked *deprecated*, scheduled for removal in **3.0.0**. Spring AI 2.1 documentation recommends **Session Memory**, which uses a different JDBC repository and table set. This lesson explains both paths; examples using `SPRING_AI_CHAT_MEMORY` serve the Chat Memory line and include notes on moving to Session JDBC. Confirm the exact Spring AI version in your application before applying any migration.
 
-## 1. Schema thuộc lớp nào trong hệ thống?
+## 1. Which Layer Does the Schema Belong To?
 
-`MessageWindowChatMemory` chỉ quyết định **thông điệp nào còn nằm trong cửa sổ hội thoại**; `ChatMemoryRepository` chịu trách nhiệm **đọc và ghi các thông điệp đã được chọn**. Với JDBC, repository này làm việc với một `DataSource` và các bảng trong database. Khi kết hợp với `ChatClient`, memory advisor tự lấy lịch sử theo conversation ID rồi cập nhật nó sau khi tương tác.
+`MessageWindowChatMemory` only decides **which messages remain in the conversation window**; `ChatMemoryRepository` is responsible for **reading and writing the selected messages**. With JDBC, this repository works with a `DataSource` and tables in the database. When paired with `ChatClient`, the memory advisor automatically retrieves history by conversation ID and updates it after the interaction.
 
 ```mermaid
 flowchart LR
     C["ChatClient + MessageChatMemoryAdvisor"] --> M["MessageWindowChatMemory"]
     M --> R["JdbcChatMemoryRepository"]
     R --> DB[("SPRING_AI_CHAT_MEMORY")]
-    A["Schema initializer hoặc Flyway/Liquibase"] --> DB
-    V["VectorStore / RAG (nếu có)"] --> VD[("Bảng và chỉ mục vector riêng")]
+    A["Schema initializer or Flyway/Liquibase"] --> DB
+    V["VectorStore / RAG (if present)"] --> VD[("Separate vector tables and indexes")]
 ```
 
-Bảng do JDBC Chat Memory quản lý có tên mặc định **`SPRING_AI_CHAT_MEMORY`**. Một số trường quan trọng trong schema Spring AI 2.0+:
+The default table managed by JDBC Chat Memory is **`SPRING_AI_CHAT_MEMORY`**. Key fields in the Spring AI 2.0+ schema:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `conversation_id` | Nhóm các message thuộc cùng cuộc hội thoại; bản PostgreSQL chuẩn thường khai báo `VARCHAR(36)`, vì vậy phải kiểm tra độ dài ID. |
-| `content` | Nội dung được repository ghi lại; có thể là thông tin riêng tư. |
-| `type` | Vai trò message như `USER`, `ASSISTANT`, `SYSTEM` hoặc giá trị mà schema hỗ trợ. |
-| `"timestamp"` | Thời điểm tạo message; giá trị được trả về trong metadata theo API JDBC mới. |
-| `sequence_id` | Vị trí của message trong một conversation; được bổ sung ở Spring AI **2.0** để bảo đảm thứ tự ổn định. |
-| Chỉ mục theo `conversation_id` và thứ tự | Tăng hiệu quả đọc lịch sử đúng trình tự; tên và cú pháp index tùy script/DB vendor. |
+| `conversation_id` | Groups messages belonging to the same conversation; the standard PostgreSQL script typically declares `VARCHAR(36)`, so check ID length. |
+| `content` | Content recorded by the repository; may contain private information. |
+| `type` | Message role such as `USER`, `ASSISTANT`, `SYSTEM`, or values supported by the schema. |
+| `"timestamp"` | Message creation time; returned in metadata by newer JDBC APIs. |
+| `sequence_id` | Position of the message within a conversation; introduced in Spring AI **2.0** to guarantee deterministic ordering. |
+| Index on `conversation_id` and ordering | Improves efficiency when reading history in sequence; index names and syntax vary by script/DB vendor. |
 
-**Tạo bảng thành công không bảo đảm đã dùng đúng repository.** Nếu cấu hình bean vẫn trỏ đến `InMemoryChatMemoryRepository` thì hệ thống có thể tiếp tục mất lịch sử sau restart, dù database đã có bảng. Ngược lại, dùng JDBC mà không tạo bảng/schema cần thiết thì lần đọc/ghi đầu tiên có thể phát sinh lỗi SQL.
+**Successfully creating the table does not guarantee the right repository is in use.** If bean configuration still points to `InMemoryChatMemoryRepository`, the system will keep losing history on restart even though the database table exists. Conversely, using JDBC without creating the required table/schema causes SQL errors on the first read or write.
 
-**JDBC Chat Memory không phải kho lưu toàn bộ lịch sử.** `MessageWindowChatMemory` loại bớt message ngoài cửa sổ, rồi `ChatMemoryRepository.saveAll` lưu lại danh sách đã chọn. Database bền vững giúp giữ phần bộ nhớ còn lại qua restart, nhưng các lượt đã bị loại khỏi cửa sổ có thể không còn trong bảng. Nếu cần nhật ký hội thoại đầy đủ, hãy thiết kế hệ thống lưu history riêng hoặc cân nhắc Session Memory.
+**JDBC Chat Memory is not a full-history archive.** `MessageWindowChatMemory` evicts messages outside the window, and `ChatMemoryRepository.saveAll` saves the remaining list. A persistent database keeps the retained memory across restarts, but turns evicted from the window may no longer exist in the table. If you need a complete conversation log, design a dedicated history store or consider Session Memory.
 
-## 2. Hai chiến lược tạo schema và thời điểm dùng
+## 2. Two Schema Creation Strategies and When to Use Each
 
-Có hai cách cơ bản:
+There are two fundamental approaches:
 
-1. **Schema initializer của Spring AI:** cho framework chạy script SQL đóng gói theo database khi ứng dụng khởi động. Hữu ích cho bài lab, database nhúng, hoặc database mới dùng riêng cho phát triển.
-2. **Migration có phiên bản:** tạo các file SQL/changeset có thứ tự, được Flyway hoặc Liquibase áp dụng một lần có kiểm soát. Đây là hướng phù hợp cho staging/production và cho cả môi trường phát triển khi muốn mọi môi trường tuân theo một lịch sử schema.
+1. **Spring AI's schema initializer:** lets the framework execute its bundled database-specific SQL script at startup. Useful for labs, embedded databases, or fresh development-only databases.
+2. **Versioned migrations:** create ordered SQL/changeset files applied once in a controlled manner by Flyway or Liquibase. This is the right approach for staging/production, and also for development when you want every environment to follow one consistent schema history.
 
-| Tiêu chí | Spring AI tự khởi tạo | Flyway/Liquibase |
+| Criterion | Spring AI auto-init | Flyway/Liquibase |
 | --- | --- | --- |
-| Nguồn SQL | `schema-@@platform@@.sql` trong thư viện, hoặc script tùy chỉnh. | File migration được version control và review. |
-| Quản lý lần chạy | Dựa vào thuộc tính `initialize-schema` và hành vi script. | Ghi nhận lịch sử version/checksum trong database. |
-| Thay đổi bảng đã có | Không thay thế quy trình nâng cấp có backfill dữ liệu. | Có thể bổ sung cột, backfill, index, đổi constraint theo từng version. |
-| Phát hiện drift | Hạn chế; dễ phụ thuộc nội dung script trong bản thư viện. | Theo dõi migration đã áp dụng và kiểm tra checksum/drift. |
-| Dùng ở đâu | Local/sandbox mới tạo. | Staging, production, môi trường chia sẻ; rất nên áp dụng cho local khi đã chọn migration. |
+| SQL source | `schema-@@platform@@.sql` inside the library, or a custom script. | Version-controlled and reviewed migration files. |
+| Execution tracking | Relies on `initialize-schema` property and script behavior. | Tracks applied version/checksum history in the database. |
+| Modifying existing tables | Does not replace an upgrade process with data backfill. | Can add columns, backfill, add indexes, and alter constraints per version. |
+| Drift detection | Limited; tightly tied to the script bundled with the library version. | Tracks applied migrations and validates checksums/drift. |
+| Where to use | Fresh local/sandbox environments. | Staging, production, shared environments; strongly recommended for local once migrations are adopted. |
 
-Không để hai công cụ cùng “sở hữu” một bảng: nếu Flyway/Liquibase là chủ sở hữu schema, hãy đặt `spring.ai.chat.memory.repository.jdbc.initialize-schema=never`. Nếu dùng schema initializer cho một lab tạm thời, đừng đồng thời đưa cùng lệnh `CREATE TABLE` vào Flyway của lab đó.
+Never let two tools "own" the same table: if Flyway/Liquibase owns the schema, set `spring.ai.chat.memory.repository.jdbc.initialize-schema=never`. If you use the schema initializer for a temporary lab, do not also include the same `CREATE TABLE` statement in Flyway for that lab.
 
-## 3. Ba chế độ initialize-schema của JDBC Chat Memory
+## 3. Three initialize-schema Modes of JDBC Chat Memory
 
-Spring AI cung cấp nhóm thuộc tính sau (dành cho nhánh Chat Memory):
+Spring AI provides the following properties (for the Chat Memory line):
 
-| Thuộc tính | Ý nghĩa | Giá trị mặc định |
+| Property | Meaning | Default value |
 | --- | --- | --- |
-| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | Quyết định có chạy script DDL khi khởi động. | `embedded` |
-| `spring.ai.chat.memory.repository.jdbc.schema` | Đường dẫn script SQL, có thể chứa placeholder database. | `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql` |
-| `spring.ai.chat.memory.repository.jdbc.platform` | Chỉ định tên nền tảng để giải quyết `@@platform@@` khi cần. | Tự phát hiện |
+| `spring.ai.chat.memory.repository.jdbc.initialize-schema` | Determines whether DDL scripts run on startup. | `embedded` |
+| `spring.ai.chat.memory.repository.jdbc.schema` | SQL script path; may contain a database placeholder. | `classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql` |
+| `spring.ai.chat.memory.repository.jdbc.platform` | Explicitly specifies the platform name to resolve `@@platform@@` when needed. | Auto-detected |
 
-Các chế độ:
+Modes:
 
-- **`embedded` (mặc định):** chỉ tự tạo bảng khi DataSource là loại database nhúng được nhận diện. Với PostgreSQL/MySQL bên ngoài, chế độ này **không tự tạo bảng**.
-- **`always`:** chạy initializer mỗi lần startup trong môi trường đã bật. Dùng cho một DB phát triển mới nếu muốn tiện thử nhanh; cần biết script có an toàn khi chạy lại hay không và không dùng làm cách upgrade schema cũ.
-- **`never`:** không chạy initializer của JDBC Chat Memory. Dùng khi Flyway/Liquibase hoặc DBA quản lý schema.
+- **`embedded` (default):** creates the table automatically only when the DataSource is a recognized embedded database. For external PostgreSQL/MySQL, this mode **does not create tables automatically**.
+- **`always`:** runs the initializer on every startup in environments where enabled. Useful for a fresh development DB for quick experiments; verify whether the script is safe to re-run and never use it to upgrade an older schema.
+- **`never`:** disables JDBC Chat Memory's initializer. Use when Flyway/Liquibase or a DBA manages the schema.
 
-Ví dụ khai báo trong YAML:
+Example declaration in YAML:
 
 ```yaml
 spring:
@@ -79,17 +79,17 @@ spring:
             initialize-schema: embedded
 ```
 
-**Đừng nhầm** `spring.ai.chat.memory.repository.jdbc.initialize-schema` với `spring.sql.init.mode` (initializer SQL chung của Spring Boot) hoặc `spring.jpa.hibernate.ddl-auto` (Hibernate/JPA). Đây là các cơ chế riêng, có thể tương tác hoặc va chạm nếu cùng tạo một bảng. `SPRING_AI_CHAT_MEMORY` không phải entity JPA của ứng dụng.
+**Do not confuse** `spring.ai.chat.memory.repository.jdbc.initialize-schema` with `spring.sql.init.mode` (Spring Boot's general SQL initializer) or `spring.jpa.hibernate.ddl-auto` (Hibernate/JPA). These are separate mechanisms that can interact or collide if they target the same table. `SPRING_AI_CHAT_MEMORY` is not an application JPA entity.
 
-Placeholder `@@platform@@` thuộc đường dẫn **tài nguyên SQL của Spring AI**, không phải biến môi trường `${...}` do Spring Boot giải quyết. Nếu auto-detect nền tảng sai, kiểm tra driver/JDBC metadata trước khi cân nhắc đặt `platform` thủ công.
+The `@@platform@@` placeholder belongs to **Spring AI's SQL resource path**, not a `${...}` environment variable resolved by Spring Boot. If platform auto-detection picks the wrong value, check driver/JDBC metadata before setting `platform` manually.
 
-## 4. Thiết lập một lab phát triển với H2
+## 4. Setting Up a Development Lab with H2
 
-Để thử nhanh quá trình tự tạo bảng, H2 là lựa chọn nhẹ. Ví dụ dưới đây giả định dự án Spring Boot sử dụng **một bản Spring AI đồng nhất**, có BOM/dependency management tương ứng, và chọn thư viện Chat Memory JDBC.
+To quickly test automatic table creation, H2 is a lightweight option. The example below assumes a Spring Boot project using a **consistent Spring AI version**, with matching BOM/dependency management, selecting the JDBC Chat Memory library.
 
-### 4.1. Khai báo dependencies
+### 4.1. Declaring dependencies
 
-Ví dụ Gradle (Groovy DSL):
+Gradle example (Groovy DSL):
 
 ```groovy
 dependencies {
@@ -98,7 +98,7 @@ dependencies {
 }
 ```
 
-Spring AI starter cần được quản lý phiên bản qua BOM tương ứng với Spring Boot và bản Spring AI của dự án. Với Maven, artifact tương ứng là:
+The Spring AI starter must be version-managed through the BOM matching your project's Spring Boot and Spring AI versions. For Maven, the corresponding artifacts are:
 
 ```xml
 <dependency>
@@ -112,9 +112,9 @@ Spring AI starter cần được quản lý phiên bản qua BOM tương ứng v
 </dependency>
 ```
 
-Không thêm provider mô hình hay API key nếu mục tiêu bài lab chỉ là kiểm tra `ChatMemory.add`/`get`: thao tác repository có thể chạy độc lập với LLM. Nếu tích hợp thêm `ChatClient` thật, cần model/provider hợp lệ và chi phí phát sinh từ các lời gọi AI.
+Do not add a model provider or API key if the lab's sole objective is testing `ChatMemory.add`/`get`: repository operations run independently of an LLM. If you also wire a real `ChatClient`, a valid model/provider and AI call costs apply.
 
-### 4.2. Cấu hình profile local
+### 4.2. Configuring the local profile
 
 ```yaml
 # src/main/resources/application-local.yml
@@ -132,11 +132,11 @@ spring:
             initialize-schema: embedded
 ```
 
-Chạy ứng dụng với profile `local` được cấp từ môi trường chạy, ví dụ `SPRING_PROFILES_ACTIVE=local`. Dấu `;DB_CLOSE_DELAY=-1` chỉ giữ cơ sở dữ liệu H2 trong vòng đời JVM khi connection tạm đóng; **không** giúp dữ liệu sống qua lần dừng JVM.
+Run the application with the `local` profile supplied from the runtime environment, e.g. `SPRING_PROFILES_ACTIVE=local`. `;DB_CLOSE_DELAY=-1` only keeps the H2 database alive within the JVM lifecycle when connections temporarily close; it does **not** preserve data across JVM restarts.
 
-Ở lần startup, initializer có thể tạo bảng `SPRING_AI_CHAT_MEMORY`. Để kiểm tra, dùng database console hoặc JDBC metadata của H2 trong môi trường thử. Không cần mở H2 web console công khai; nếu bật console trong local, giới hạn truy cập vào máy phát triển.
+On startup, the initializer creates the `SPRING_AI_CHAT_MEMORY` table. To verify, use H2's database console or JDBC metadata in your test environment. There is no need to expose the H2 web console publicly; if enabled locally, restrict access to the development machine.
 
-### 4.3. Thực hiện thao tác ghi và đọc không cần gọi model
+### 4.3. Reading and writing without calling a model
 
 ```java
 import java.util.List;
@@ -157,8 +157,8 @@ class JdbcMemoryLab {
         return args -> {
             String id = "9b5aac96-6c73-4dfc-a4db-5bc2b734a914";
 
-            memory.add(id, new UserMessage("Đây là dữ liệu thử cho JDBC."));
-            memory.add(id, new AssistantMessage("Đã ghi nhận."));
+            memory.add(id, new UserMessage("This is test data for JDBC."));
+            memory.add(id, new AssistantMessage("Acknowledged."));
 
             List<Message> messages = memory.get(id);
             if (messages.size() != 2) {
@@ -171,17 +171,17 @@ class JdbcMemoryLab {
 }
 ```
 
-ID minh họa theo dạng UUID dài 36 ký tự, phù hợp schema `VARCHAR(36)` của JDBC Chat Memory phổ biến. Ví dụ giả định auto-configuration đã tạo bean `ChatMemory` dựa trên repository JDBC và không có bean tùy chỉnh khác ghi đè. Nếu cần tự tạo memory, truyền `JdbcChatMemoryRepository` vào `MessageWindowChatMemory.builder().chatMemoryRepository(repository)`.
+The sample ID follows a 36-character UUID format, matching the common `VARCHAR(36)` schema of JDBC Chat Memory. The example assumes auto-configuration created a `ChatMemory` bean backed by the JDBC repository without another custom bean overriding it. If constructing memory manually, pass `JdbcChatMemoryRepository` to `MessageWindowChatMemory.builder().chatMemoryRepository(repository)`.
 
-Đoạn `CommandLineRunner` chỉ nên bật trong bài lab/profiles thử nghiệm. Không đưa nó vào production, vì mỗi lần khởi động sẽ ghi lại dữ liệu. Khi chạy thật, ứng dụng cần chọn conversation ID riêng theo người dùng đã xác thực.
+This `CommandLineRunner` should only be enabled in lab/test profiles. Do not include it in production, because every startup would write data again. In real operation, the application must select a dedicated conversation ID scoped to the authenticated user.
 
-### 4.4. Nếu cần kiểm tra khả năng lưu qua restart
+### 4.4. When you need to test persistence across restarts
 
-H2 in-memory mất dữ liệu khi JVM dừng. Muốn kiểm tra **lưu bền** ở local, dùng PostgreSQL phát triển, hoặc H2 file database với JDBC URL phù hợp (ví dụ `jdbc:h2:file:./.local/ai-memory-db`). Với H2 file, không dùng cùng một file DB cho nhiều tiến trình cạnh tranh và không commit file dữ liệu vào Git. Việc “readback trong cùng tiến trình” chỉ chứng minh thao tác read/write, chưa chứng minh persistence sau restart.
+In-memory H2 loses data when the JVM stops. To test **durability** locally, use a development PostgreSQL instance, or a file-backed H2 database with an appropriate JDBC URL (for example `jdbc:h2:file:./.local/ai-memory-db`). With file-backed H2, do not share the same DB file across competing processes and never commit database files to Git. "Readback in the same process" only proves read/write mechanics, not persistence across restarts.
 
-## 5. Dùng PostgreSQL phát triển với initialize-schema: always
+## 5. Using Development PostgreSQL with initialize-schema: always
 
-Khi muốn thử đúng loại database dự kiến dùng ở production, cấu hình PostgreSQL local có tài khoản, database và quyền riêng. Ví dụ:
+When you want to test against the same database engine planned for production, configure local PostgreSQL with a dedicated account, database, and privileges. Example:
 
 ```yaml
 # src/main/resources/application-local-postgres.yml
@@ -198,7 +198,7 @@ spring:
             initialize-schema: always
 ```
 
-Cần có PostgreSQL JDBC driver:
+You need the PostgreSQL JDBC driver:
 
 ```groovy
 dependencies {
@@ -207,32 +207,32 @@ dependencies {
 }
 ```
 
-Trong ví dụ, `CHAT_DB_USER`/`CHAT_DB_PASSWORD` phải được cấp ngoài repository. Không ghi giá trị thật vào YAML hoặc log. Tài khoản lab được phép tạo bảng/index trong database riêng; tài khoản ứng dụng production không nhất thiết phải có quyền DDL.
+In this example, `CHAT_DB_USER`/`CHAT_DB_PASSWORD` must be supplied outside the repository. Never put real credentials in YAML or logs. The lab account is allowed to create tables/indexes in its dedicated database; the production application account does not necessarily need DDL privileges.
 
-**`always` không có nghĩa là schema migration tự động.** Nếu bảng đã tồn tại từ Spring AI 1.x và bản 2.x yêu cầu thêm `sequence_id`, việc chạy lại script `CREATE TABLE IF NOT EXISTS` sẽ không thêm cột còn thiếu. Khi nâng phiên bản, phải tạo migration bổ sung và backfill dữ liệu, hoặc quyết định xóa toàn bộ bộ nhớ thử nghiệm nếu thật sự có thể mất dữ liệu.
+**`always` does not mean automatic schema migration.** If a table already exists from Spring AI 1.x and 2.x requires `sequence_id`, re-running `CREATE TABLE IF NOT EXISTS` will not add the missing column. When upgrading versions, you must write an additive migration with data backfill—or decide to wipe all test memory if losing that data is truly acceptable.
 
-Khi database staging/production đã có dữ liệu, không dùng cách “xóa bảng cho chạy được”. Xóa sẽ làm mất lịch sử đang còn trong chat memory; cần quyết định retention, backup và migration có kiểm soát.
+Once a staging/production database holds real data, never resort to "drop the table so it runs." Dropping destroys active chat memory history; decide on retention, backups, and controlled migrations instead.
 
-## 6. Chuyển sang Flyway: một chủ sở hữu schema
+## 6. Moving to Flyway: Single Schema Owner
 
-Trong môi trường chia sẻ, nên đưa cấu trúc database vào source control bằng **migration có phiên bản**. Ví dụ với Flyway và PostgreSQL:
+In shared environments, put database structure under source control using **versioned migrations**. Example with Flyway and PostgreSQL:
 
-### 6.1. Dependencies và cấu hình
+### 6.1. Dependencies and configuration
 
 ```groovy
 dependencies {
     implementation 'org.springframework.ai:spring-ai-starter-model-chat-memory-repository-jdbc'
     runtimeOnly 'org.postgresql:postgresql'
     implementation 'org.flywaydb:flyway-core'
-    // Với Flyway đời mới, PostgreSQL có thể cần module database riêng:
+    // For newer Flyway versions, PostgreSQL may require its dedicated database module:
     runtimeOnly 'org.flywaydb:flyway-database-postgresql'
 }
 ```
 
-Các version phải đồng bộ với dependency management của dự án; đừng tùy tiện trộn Spring Boot, Flyway và driver khác đời.
+Versions must align with the project's dependency management; never mix mismatched Spring Boot, Flyway, and driver generations arbitrarily.
 
 ```yaml
-# application-staging.yml hoặc application-prod.yml
+# application-staging.yml or application-prod.yml
 spring:
   datasource:
     url: ${CHAT_DB_URL}
@@ -249,9 +249,9 @@ spring:
             initialize-schema: never
 ```
 
-Spring Boot sẽ tích hợp Flyway vào quá trình khởi tạo database theo cơ chế của Boot. Lịch sử migration được theo dõi trong bảng `flyway_schema_history`. Lần khởi động sau, Flyway biết migration nào đã chạy và kiểm tra checksum; không cần chạy lại thủ công từng lệnh `CREATE TABLE`.
+Spring Boot integrates Flyway into database initialization via Boot's lifecycle. Migration history is tracked in `flyway_schema_history`. On subsequent startups, Flyway knows which migrations already ran and verifies checksums; no manual re-execution of `CREATE TABLE` is needed.
 
-### 6.2. Tổ chức thư mục migration
+### 6.2. Organizing the migration directory
 
 ```text
 src/main/resources/
@@ -265,20 +265,20 @@ src/main/resources/
       V3__future_change.sql
 ```
 
-Tên `V1`, `V2` chỉ minh họa **thứ tự version của schema cho một database mới**. Không tạo file `V2` chỉ vì bản Spring AI là 2.0: version Flyway của dự án và version thư viện là hai thứ khác nhau. Nếu V1 được tạo ngay từ schema Spring AI 2.x thì nó **đã phải có `sequence_id`**, không cần migration thêm cột lần nữa.
+`V1` and `V2` only illustrate **the project's schema version sequence for a new database**. Do not create a `V2` file merely because the Spring AI version is 2.0: your project's Flyway version and the library version are two different things. If V1 is created from a Spring AI 2.x schema from the start, it **should already include `sequence_id`**, with no need for a second migration to add the column.
 
-Với một ứng dụng mới, cách an toàn nhất là lấy **script DDL PostgreSQL đúng với artifact Spring AI đã chốt phiên bản**, đặt nội dung đã review vào `V1__create_chat_memory_schema.sql`, rồi để Flyway áp dụng. Trong jar Spring AI, template script thông thường là:
+For a new application, the safest approach is taking the **exact PostgreSQL DDL script from your pinned Spring AI artifact**, putting the reviewed content into `V1__create_chat_memory_schema.sql`, and letting Flyway apply it. Inside the Spring AI jar, the typical template script is:
 
 ```text
 classpath:org/springframework/ai/chat/memory/repository/jdbc/schema-postgresql.sql
 ```
 
-Có thể lấy từ dependency jar hoặc source tag tương ứng và rà soát độ dài cột, kiểu dữ liệu, check constraints và các index. **Đừng viết một DDL “tương tự” rồi mặc định tương thích vĩnh viễn với bản Spring AI mới hơn.**
+You can extract it from the dependency jar or matching source tag and review column lengths, data types, check constraints, and indexes. **Do not write a "similar-looking" DDL and assume permanent compatibility with newer Spring AI versions.**
 
-Để thấy cấu trúc SQL cần hiểu, đây là **bản minh họa PostgreSQL cho một schema mới kiểu Spring AI 2.0+**; trước khi dùng thực tế, hãy đối chiếu với SQL gốc của artifact:
+To see the SQL structure to understand, below is a **PostgreSQL illustration for a fresh Spring AI 2.0+ style schema**; before real use, verify against your artifact's original SQL:
 
 ```sql
--- V1__create_chat_memory_schema.sql (minh họa cho database mới)
+-- V1__create_chat_memory_schema.sql (illustration for a new database)
 CREATE TABLE IF NOT EXISTS spring_ai_chat_memory (
     conversation_id VARCHAR(36) NOT NULL,
     sequence_id BIGINT NOT NULL,
@@ -296,13 +296,13 @@ CREATE INDEX IF NOT EXISTS chat_memory_lookup_by_time
     ON spring_ai_chat_memory (conversation_id, "timestamp");
 ```
 
-Các tên constraint/index ở ví dụ mang tính minh họa; script chuẩn của Spring AI đặt tên index riêng. Khi triển khai thật, nên dùng script đã chốt và **không đổi tên index giữa chừng**, đặc biệt nếu migration ở các bước sau tham chiếu tên đó.
+Constraint/index names in this example are illustrative; Spring AI's standard script assigns its own index names. In real deployments, stick with the finalized script and **do not rename indexes midstream**, especially if later migrations reference those names.
 
-### 6.3. Chọn một thời điểm thực thi migration
+### 6.3. Choosing one execution point for migrations
 
-Có thể để Flyway chạy khi Spring Boot startup hoặc trong một job/pipeline riêng trước khi triển khai application. Với production, một bước migrate chuyên trách có quyền DDL còn tiến trình ứng dụng chỉ có quyền DML thường dễ kiểm soát hơn. Nếu ứng dụng tự migrate khi startup, cần xét đến trường hợp nhiều instance khởi chạy cùng lúc, rollback deploy và khóa migration theo cơ chế của Flyway.
+You can let Flyway run at Spring Boot startup or in a dedicated job/pipeline step before deploying the application. In production, a dedicated migration step holding DDL privileges while the application process holds only DML privileges is often easier to govern. If the application self-migrates on startup, account for multiple instances starting simultaneously, deployment rollbacks, and Flyway's locking mechanism.
 
-Không nên cùng lúc bật cả:
+Never enable both at the same time:
 
 ```yaml
 spring:
@@ -313,28 +313,28 @@ spring:
       memory:
         repository:
           jdbc:
-            initialize-schema: always # Không phù hợp khi Flyway sở hữu bảng.
+            initialize-schema: always # Inappropriate when Flyway owns the table.
 ```
 
-Thay dòng cuối bằng `never`, rồi xác minh migration chạy **trước** khi có lời gọi JDBC memory đầu tiên.
+Change the last line to `never`, and verify that migrations run **before** the first JDBC memory call.
 
-## 7. Nâng schema Spring AI 1.x lên 2.0+: cột sequence_id
+## 7. Upgrading Spring AI 1.x Schema to 2.0+: The sequence_id Column
 
-Một thay đổi quan trọng khi nâng từ Spring AI 1.x lên **2.0** là việc bổ sung `sequence_id` để sắp thứ tự message ổn định. Trước đó, một số database dựa vào `timestamp`; độ chính xác thời gian có thể khiến nhiều message ghi gần nhau có cùng mốc giờ và kết quả đọc không nhất quán.
+A major change when upgrading from Spring AI 1.x to **2.0** is adding `sequence_id` for stable message ordering. Previously, some databases relied on `timestamp`; timestamp precision could cause multiple messages written close together to share the same timestamp and return in inconsistent order.
 
-Với **database PostgreSQL đã có bảng Chat Memory từ 1.x**, kế hoạch migration cần:
+For a **PostgreSQL database that already has a 1.x Chat Memory table**, the migration plan needs to:
 
-1. Sao lưu hoặc có phương án phục hồi dữ liệu cần giữ, xác nhận schema hiện tại.
-2. Thêm cột `sequence_id` ở trạng thái cho phép NULL tạm thời.
-3. Đánh số message theo từng `conversation_id`, dùng thời điểm cũ để suy ra thứ tự; nếu timestamp trùng nhau, cần quy tắc phụ và thừa nhận không thể khôi phục chính xác thứ tự ban đầu nếu dữ liệu không có khóa phân biệt.
-4. Backfill tất cả hàng, chuyển cột sang `NOT NULL`, tạo index theo conversation và sequence.
-5. Kiểm tra dữ liệu cũ vẫn đọc đúng thứ tự, sau đó mới chạy ứng dụng Spring AI bản mới.
+1. Back up or establish recovery for data to be retained, and verify the current schema.
+2. Add `sequence_id` initially as nullable.
+3. Number messages within each `conversation_id`, using the existing timestamp to infer order; if timestamps collide, apply a tie-breaking rule while acknowledging that true original order cannot be recovered if no distinguishing key was stored.
+4. Backfill all rows, alter the column to `NOT NULL`, and create the conversation-and-sequence index.
+5. Verify existing data reads back in the right order before launching the newer Spring AI application.
 
-Ví dụ **migration PostgreSQL cho bảng đang tồn tại** (tham khảo ý tưởng từ Spring AI 2.0 Upgrade Notes, cần rà soát trước khi chạy trên dữ liệu thật):
+Example **PostgreSQL migration for an existing table** (inspired by Spring AI 2.0 Upgrade Notes; review thoroughly before running on real data):
 
 ```sql
 -- V_next__chat_memory_sequence_id.sql
--- Chỉ dùng khi bảng 1.x đã tồn tại và chưa có sequence_id.
+-- Use only when the 1.x table already exists and lacks sequence_id.
 ALTER TABLE spring_ai_chat_memory
     ADD COLUMN sequence_id BIGINT;
 
@@ -359,43 +359,43 @@ CREATE INDEX spring_ai_chat_memory_conversation_id_sequence_id_idx
     ON spring_ai_chat_memory (conversation_id, sequence_id);
 ```
 
-**Giới hạn của ví dụ:** `ctid` là locator nội bộ của **PostgreSQL**, không dùng trên MySQL, SQL Server hay Oracle; câu lệnh chỉ có ý nghĩa khi bảng chưa có cột/index đó. Với bản gốc có nhiều message cùng timestamp, thứ tự lịch sử có thể vốn đã không xác định được; `ctid` chỉ tạo một thứ tự phụ trong lần migration, không phục hồi tri thức đã mất. Nếu file migration của dự án đã tạo index tương ứng, không tạo lại.
+**Limits of this example:** `ctid` is an internal **PostgreSQL** row locator and does not work on MySQL, SQL Server, or Oracle; these statements only apply when the table does not yet have that column or index. When original data has multiple messages with identical timestamps, historical order may already be indeterminate; `ctid` only imposes a secondary tie-breaker during migration rather than recovering lost ordering knowledge. If an earlier project migration already created the matching index, do not recreate it.
 
-Trong một số môi trường local không chứa dữ liệu cần giữ, lựa chọn đơn giản hơn là xóa và tạo lại **database thử nghiệm** theo script mới. Chỉ dùng khi đã chắc chắn đây là dữ liệu có thể bỏ, tuyệt đối không tự động áp dụng cách này với staging/production.
+In local environments holding no data worth keeping, a simpler choice is recreating the **test database** using the new script. Only do this when you are certain the data is disposable; never apply this casually to staging or production.
 
-### Vì sao phải backfill trước khi đặt NOT NULL?
+### Why backfill before setting NOT NULL?
 
-Nếu thêm thẳng cột `sequence_id BIGINT NOT NULL` vào bảng đang có hàng, các dòng cũ không có giá trị sẽ vi phạm ràng buộc. Trình tự `ADD COLUMN nullable → UPDATE → SET NOT NULL → CREATE INDEX` giúp migration có thể hoàn tất với dữ liệu hiện có.
+If you directly add `sequence_id BIGINT NOT NULL` to a table that already contains rows, existing rows lacking values will violate the constraint. The `ADD COLUMN nullable → UPDATE → SET NOT NULL → CREATE INDEX` sequence allows the migration to succeed with existing data.
 
-Kiểm tra sau migration, ví dụ PostgreSQL:
+Post-migration verification, PostgreSQL example:
 
 ```sql
--- Tất cả message đều đã được gán vị trí:
+-- Every message has been assigned a position:
 SELECT COUNT(*) AS missing_sequence
 FROM spring_ai_chat_memory
 WHERE sequence_id IS NULL;
 
--- Không có hai message cùng vị trí trong cùng conversation:
+-- No two messages share the same position within a conversation:
 SELECT conversation_id, sequence_id, COUNT(*) AS duplicated
 FROM spring_ai_chat_memory
 GROUP BY conversation_id, sequence_id
 HAVING COUNT(*) > 1;
 
--- Kiểm tra vài conversation giả ở môi trường thử:
+-- Inspect a few sample conversations in a test environment:
 SELECT conversation_id, sequence_id, type, "timestamp"
 FROM spring_ai_chat_memory
 WHERE conversation_id = '9b5aac96-6c73-4dfc-a4db-5bc2b734a914'
 ORDER BY sequence_id;
 ```
 
-Nếu database đã có dữ liệu, kiểm tra cả tổng số hàng trước/sau, quyền truy cập, khóa/index và khả năng đọc bằng repository bản mới. Không cần in `content` để đối chiếu thứ tự, tránh đưa thông tin hội thoại vào log hoặc báo cáo.
+If the database already contained data, verify total row counts before and after, access permissions, constraints/indexes, and readback through the new repository version. You do not need to print `content` to verify ordering—avoid putting conversation contents into logs or reports.
 
-## 8. Liquibase là phương án thay thế Flyway
+## 8. Liquibase as an Alternative to Flyway
 
-Nếu dự án đã dùng **Liquibase**, có thể quản lý schema bằng changelog có ID, author, checksum và thứ tự phụ thuộc thay vì dùng file `V1__...sql` của Flyway.
+If your project already uses **Liquibase**, you can manage schemas with changelogs carrying IDs, authors, checksums, and dependency ordering instead of Flyway's `V1__...sql` files.
 
 ```yaml
-# application-prod.yml - phần liên quan
+# application-prod.yml - relevant excerpt
 spring:
   liquibase:
     enabled: true
@@ -408,32 +408,32 @@ spring:
             initialize-schema: never
 ```
 
-Luồng triển khai tương tự:
+The deployment workflow is similar:
 
-- Changelog đầu tiên tạo bảng từ DDL tương thích với JDBC repository đang sử dụng.
-- Changeset tiếp theo thực hiện thay đổi như bổ sung `sequence_id` và backfill nếu đang nâng schema cũ.
-- Mỗi thay đổi được review và version control; không chỉnh sửa tùy tiện changeset đã chạy ở môi trường khác.
-- Ứng dụng sử dụng tài khoản có quyền phù hợp, không cần tự tạo bảng sau mỗi lần startup.
+- The initial changelog creates the table from DDL compatible with the active JDBC repository.
+- Subsequent changesets apply evolutions such as adding `sequence_id` and backfilling if upgrading a legacy schema.
+- Every change is reviewed and version-controlled; never arbitrarily edit a changeset that has already run in another environment.
+- The application runs with an account holding appropriate privileges, without creating tables on every startup.
 
-**Chỉ chọn một công cụ làm chủ sở hữu schema cho một database.** Nếu đang có Flyway, không tự thêm Liquibase chạy cùng lúc trên các bảng đó mà thiếu kế hoạch chuyển quyền sở hữu và baseline.
+**Pick only one schema owner tool per database.** If Flyway is already in use, do not add Liquibase concurrently over the same tables without an explicit ownership transfer and baseline plan.
 
-## 9. Schema của Session Memory 2.1 là hệ thống khác
+## 9. Spring AI 2.1 Session Memory Schema Is a Separate System
 
-Trong Spring AI **2.1**, triển khai mới được khuyến nghị sử dụng `SessionService` và `JdbcSessionRepository`. Đây là hệ thống lưu **event log** của session, có compaction và chính sách chọn active view. Starter, property và bảng hoàn toàn khác với JDBC Chat Memory.
+In Spring AI **2.1**, new implementations are recommended to use `SessionService` and `JdbcSessionRepository`. This system stores a session's **event log** with compaction and active-view selection policies. Its starter, properties, and tables are completely distinct from JDBC Chat Memory.
 
-| Chat Memory JDBC (API cũ) | Session Memory JDBC (hướng mới) |
+| Chat Memory JDBC (Legacy API) | Session Memory JDBC (New Direction) |
 | --- | --- |
 | Starter: `spring-ai-starter-model-chat-memory-repository-jdbc` | Starter: `spring-ai-starter-model-session-jdbc` |
 | Repository: `JdbcChatMemoryRepository` | Repository: `JdbcSessionRepository` |
-| Bảng: `SPRING_AI_CHAT_MEMORY` | `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT` |
+| Table: `SPRING_AI_CHAT_MEMORY` | `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT` |
 | Property: `spring.ai.chat.memory.repository.jdbc.initialize-schema` | `spring.ai.session.repository.jdbc.initialize-schema` |
 | Script: `org/springframework/ai/chat/memory/repository/jdbc/schema-@@platform@@.sql` | `org/springframework/ai/session/jdbc/schema-@@platform@@.sql` |
-| Dữ liệu: các message đang được memory window giữ | Event log theo session; view/compaction quyết định phần dùng trong prompt |
-| Tool messages: JDBC Chat Memory cũ có giới hạn hỗ trợ | Session JDBC lưu được các dạng event, tool calls và tool results theo hợp đồng session |
+| Data: messages currently kept by the memory window | Per-session event log; view/compaction determines what enters the prompt |
+| Tool messages: legacy JDBC Chat Memory has support limitations | Session JDBC persists event types, tool calls, and tool results per the session contract |
 
-**Không đổi property Chat Memory sang property Session rồi kỳ vọng dữ liệu tự chuyển.** Bảng `SPRING_AI_CHAT_MEMORY` không được `JdbcSessionRepository` tự nhận là một session; cần migration/nhập dữ liệu nghiệp vụ riêng nếu muốn bảo tồn các cuộc hội thoại cũ. Session JDBC 2.1 hiện hỗ trợ PostgreSQL, MySQL/MariaDB, SQL Server và H2 theo tài liệu chính thức; kiểm tra version vì danh sách dialect có thể thay đổi.
+**Do not swap Chat Memory properties for Session properties and expect existing data to migrate automatically.** `SPRING_AI_CHAT_MEMORY` is not recognized by `JdbcSessionRepository` as a session; a dedicated domain migration/import is required if you want to preserve prior conversations. Session JDBC 2.1 currently supports PostgreSQL, MySQL/MariaDB, SQL Server, and H2 per official documentation; check your version because dialect lists may change.
 
-### Khởi tạo Session JDBC trên database phát triển
+### Initializing Session JDBC on a development database
 
 ```groovy
 dependencies {
@@ -443,7 +443,7 @@ dependencies {
 ```
 
 ```yaml
-# application-local-postgres.yml (khi dùng Session Memory 2.1)
+# application-local-postgres.yml (when using Session Memory 2.1)
 spring:
   datasource:
     url: jdbc:postgresql://localhost:5432/ai_memory_lab
@@ -456,126 +456,125 @@ spring:
           initialize-schema: always
 ```
 
-Khi chuyển sang Flyway/Liquibase, đặt property session ở `never` rồi lấy **schema-session PostgreSQL chính xác theo version** (ví dụ `org/springframework/ai/session/jdbc/schema-postgresql.sql`) đưa vào migration đầu tiên cho session. Không chép script Chat Memory sang migration Session JDBC.
+When moving to Flyway/Liquibase, set the session property to `never` and place the **exact version-matched Session PostgreSQL schema** (e.g. `org/springframework/ai/session/jdbc/schema-postgresql.sql`) into your initial session migration. Never copy Chat Memory scripts into Session JDBC migrations.
 
-Session JDBC có các bảng liên kết bằng khóa ngoại và event log có thứ tự. Bởi vậy, việc khởi tạo thiếu một bảng như `AI_SESSION_INDEX` hoặc `AI_SESSION_EVENT` vẫn có thể khiến repository không hoạt động dù bảng `AI_SESSION` đã tồn tại.
+Session JDBC has foreign-key-linked tables and an ordered event log. Therefore, missing even one table such as `AI_SESSION_INDEX` or `AI_SESSION_EVENT` can break the repository even if `AI_SESSION` exists.
 
-## 10. Vòng đời migration: từ phát triển đến production
+## 10. Migration Lifecycle: From Development to Production
 
-Một quy trình minh họa:
+An illustrative workflow:
 
 ```mermaid
 flowchart TD
-    A["Chốt phiên bản Spring AI và database"] --> B["Lấy DDL gốc đúng version"]
-    B --> C["Tạo / review migration trong Git"]
-    C --> D["Chạy trên DB trống ở môi trường dev"]
-    D --> E["Thử nâng DB mẫu có dữ liệu cũ"]
-    E --> F["Kiểm tra schema + readback + quyền truy cập"]
-    F --> G{"Đạt yêu cầu?"}
-    G -- "Chưa" --> C
-    G -- "Đạt" --> H["Backup và triển khai migration ở staging"]
-    H --> I["Đánh giá rollout, monitoring, rollback"]
-    I --> J["Chạy production bằng quy trình có quyền DDL riêng"]
+    A["Lock Spring AI and database versions"] --> B["Obtain original version-matched DDL"]
+    B --> C["Create / review migration in Git"]
+    C --> D["Run on empty DB in dev"]
+    D --> E["Test upgrading sample DB with legacy data"]
+    E --> F["Verify schema + readback + permissions"]
+    F --> G{"Meets requirements?"}
+    G -- "No" --> C
+    G -- "Yes" --> H["Back up and deploy migration to staging"]
+    H --> I["Evaluate rollout, monitoring, rollback"]
+    I --> J["Run in production via process with dedicated DDL privileges"]
 ```
 
-Trước khi áp dụng migration vào một database đã sử dụng, cần trả lời:
+Before applying a migration to a database already in use, answer:
 
-- Bản schema trước là gì và có cần giữ dữ liệu chat memory không?
-- Migration mới là **tạo bảng mới** hay **nâng bảng cũ**? Có index/constraint nào đã tồn tại?
-- Khi chuyển từ Spring AI 1.x sang 2.0+, cột `sequence_id` đã có chưa?
-- Nếu chuyển sang Session JDBC, cần nhập dữ liệu cũ như thế nào? Có giữ lại dữ liệu thô hay chỉ những cuộc hội thoại còn hoạt động?
-- Người chạy migration có quyền DDL, còn ứng dụng có thể hoạt động bằng quyền DML hạn chế không?
-- Có thể rollback code khi schema đã thay đổi? Nếu thay đổi không tương thích, có cần chiến lược expand/contract để hai version chạy song song?
-- Bản backup có kiểm thử phục hồi không, nhất là khi backfill hoặc tái tạo index trên bảng lớn?
+- What is the previous schema version and does existing chat memory data need to be retained?
+- Is the new migration **creating new tables** or **upgrading old tables**? Which indexes/constraints already exist?
+- When moving from Spring AI 1.x to 2.0+, is the `sequence_id` column present yet?
+- If migrating to Session JDBC, how should legacy data be imported? Keep raw history or only active conversations?
+- Does the migration runner hold DDL privileges while the application operates with restricted DML privileges?
+- Can application code roll back after the schema changes? If a change is incompatible, is an expand/contract strategy needed so two versions can run side by side?
+- Has backup restoration been tested, especially when backfilling or rebuilding indexes on large tables?
 
-Không sửa file migration đã được áp dụng ở staging/production chỉ để “sửa cho chạy” nếu có lịch sử checksum; hãy tạo một migration kế tiếp. Không bật `baselineOnMigrate` bừa bãi với database lạ chỉ để bỏ qua cảnh báo: baseline sai có thể khiến hệ thống tin rằng DDL đã được tạo đầy đủ dù thực tế thiếu bảng.
+Never edit a migration file already applied in staging/production just to "make it pass" when checksum history exists; create a subsequent migration instead. Never blindly turn on `baselineOnMigrate` on an unfamiliar database just to silence warnings: a wrong baseline can make the system assume DDL is complete when tables are actually missing.
 
-## 11. Kiểm tra và xử lý lỗi khi khởi tạo schema
+## 11. Verifying and Troubleshooting Schema Initialization
 
-### 11.1. Kiểm tra bảng và cột
+### 11.1. Inspecting tables and columns
 
-Với PostgreSQL, có thể truy vấn metadata mà không xem nội dung nhạy cảm:
+With PostgreSQL, you can query metadata without viewing sensitive content:
 
 ```sql
--- Bảng đã tồn tại trong schema ứng dụng chưa?
+-- Does the table exist in the application schema?
 SELECT table_schema, table_name
 FROM information_schema.tables
 WHERE lower(table_name) = 'spring_ai_chat_memory';
 
--- Có những cột nào và constraint NULL ra sao?
+-- Which columns exist and what are their NULL constraints?
 SELECT column_name, data_type, is_nullable
 FROM information_schema.columns
 WHERE lower(table_name) = 'spring_ai_chat_memory'
 ORDER BY ordinal_position;
 
--- Với Flyway: migration nào đã chạy?
+-- For Flyway: which migrations have run?
 SELECT installed_rank, version, description, success
 FROM flyway_schema_history
 ORDER BY installed_rank;
 ```
 
-Nếu ứng dụng dùng schema PostgreSQL ngoài `public`, cần kiểm tra `search_path` và `current_schema()`. Một bảng có thể tồn tại trong schema khác mà JDBC repository không thấy do search path hoặc quyền. Việc nhìn thấy bảng trong công cụ quản trị không đồng nghĩa user kết nối của ứng dụng có quyền `SELECT`/`INSERT`/`DELETE`.
+If the application uses a PostgreSQL schema other than `public`, verify `search_path` and `current_schema()`. A table may exist in another schema that the JDBC repository cannot see due to search path or permissions. Seeing the table in an admin tool does not prove the application's connection user has `SELECT`/`INSERT`/`DELETE` privileges.
 
-### 11.2. Những lỗi phổ biến
+### 11.2. Common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| `relation "spring_ai_chat_memory" does not exist` | Đang dùng PostgreSQL nhưng `initialize-schema=embedded`; Flyway chưa chạy; sai schema/search path | Kiểm tra profile, DataSource, Flyway history và `information_schema.tables`. |
-| `permission denied for table/schema` | User ứng dụng thiếu quyền tạo hoặc truy vấn | Xác nhận tài khoản kết nối; tách quyền migration DDL và runtime DML. |
-| `column sequence_id does not exist` | Bảng tạo từ Spring AI 1.x, code đã chuyển 2.x | Tạo migration bổ sung cột, backfill, index; không chỉ chạy initializer. |
-| `duplicate relation / table already exists` | Cùng schema được tạo bằng hai cơ chế hoặc script không hỗ trợ rerun | Chọn một owner: initializer hoặc Flyway/Liquibase; review script gốc. |
-| `No suitable driver / dialect` | Driver chưa có, JDBC URL sai hoặc database chưa được hỗ trợ | Kiểm tra dependency driver, metadata và dialect của bản Spring AI. |
-| `value too long for type character varying(36)` | Conversation ID vượt kích thước cột mặc định | Dùng UUID/ID phù hợp; hoặc thiết kế migration thay cột có kiểm soát. |
-| Flyway báo checksum mismatch | File migration đã chạy bị sửa sau đó | Giữ lịch sử; tạo migration mới hoặc thực hiện quy trình repair có review nếu thực sự cần. |
-| App khởi động nhưng memory vẫn mất sau restart | Đang inject in-memory bean, hoặc chạy với H2 in-memory | Xác nhận type `ChatMemoryRepository` thực tế và DataSource đang dùng. |
-| Session app báo thiếu `AI_SESSION_EVENT` | Chỉ tạo bảng Chat Memory hoặc chạy sai script Session | Kiểm tra starter, property và toàn bộ bảng session. |
-| Tool response biến mất khi đọc JDBC chat memory | Repository cũ không lưu được tool-call messages | Xem xét Session JDBC nếu cần giữ toàn bộ chuỗi tool. |
+| `relation "spring_ai_chat_memory" does not exist` | Using PostgreSQL with `initialize-schema=embedded`; Flyway has not run; wrong schema/search path | Check active profile, DataSource, Flyway history, and `information_schema.tables`. |
+| `permission denied for table/schema` | Application user lacks create or query privileges | Verify connection user; separate migration DDL privileges from runtime DML. |
+| `column sequence_id does not exist` | Table created from Spring AI 1.x while code moved to 2.x | Create migration to add column, backfill, and index; do not rely on initializer alone. |
+| `duplicate relation / table already exists` | Same schema created by two mechanisms or script is not idempotent | Pick a single owner: initializer or Flyway/Liquibase; review original script. |
+| `No suitable driver / dialect` | Missing driver, wrong JDBC URL, or unsupported database | Check driver dependency, metadata, and Spring AI supported dialects. |
+| `value too long for type character varying(36)` | Conversation ID exceeds default column size | Use matching UUID/ID length, or design a controlled column migration. |
+| Flyway reports checksum mismatch | An already-applied migration file was modified afterward | Preserve history; create a new migration or perform a reviewed repair if genuinely required. |
+| App starts, yet memory still disappears on restart | Injecting an in-memory bean or running with in-memory H2 | Verify the actual `ChatMemoryRepository` bean type and DataSource in use. |
+| Session app reports missing `AI_SESSION_EVENT` | Only Chat Memory table created or wrong Session script ran | Check starter, properties, and all session tables. |
+| Tool responses disappear when reading JDBC chat memory | Legacy repository cannot persist tool-call messages | Evaluate Session JDBC if full tool chains must be retained. |
 
-### 11.3. Smoke test sau migration
+### 11.3. Post-migration smoke test
 
-Kiểm tra khả năng **ghi và đọc lại**, không chỉ kiểm tra table tồn tại:
+Verify **write and readback behavior**, not merely table existence:
 
-1. Khởi động ứng dụng bằng profile dự kiến và version Spring AI đã chốt.
-2. Xác nhận bean JDBC repository thực sự được sử dụng.
-3. Tạo conversation ID riêng trong môi trường thử; thêm `UserMessage`/`AssistantMessage` qua `ChatMemory.add`.
-4. Dùng `ChatMemory.get` kiểm tra số lượng, thứ tự và nội dung *trong môi trường thử*.
-5. Khởi động lại nếu dùng PostgreSQL hoặc H2 file database, đọc lại với cùng ID.
-6. Thử conversation ID khác và xác minh không lẫn dữ liệu.
-7. Nếu dùng `MessageWindowChatMemory`, ghi đủ lượt để kiểm tra eviction; đừng nhầm dữ liệu bị loại bởi cửa sổ với lỗi migration.
+1. Start the application with the target profile and pinned Spring AI version.
+2. Confirm the JDBC repository bean is genuinely in use.
+3. Generate an isolated conversation ID in the test environment; add `UserMessage`/`AssistantMessage` via `ChatMemory.add`.
+4. Call `ChatMemory.get` to verify count, order, and content *in the test environment*.
+5. Restart if using PostgreSQL or file-backed H2, then read back using the same ID.
+6. Test a second conversation ID and confirm no cross-contamination.
+7. If using `MessageWindowChatMemory`, write enough turns to verify eviction; do not mistake window-evicted data for a migration bug.
 
-**Không log toàn bộ nội dung hội thoại production để kiểm tra migration.** Có thể dùng conversation giả, kiểm tra metadata, số message, ID thử nghiệm và mã trạng thái. Database chat memory cần được bảo vệ bằng TLS khi truy cập từ xa, quyền đọc tối thiểu, retention và cơ chế xóa theo chủ sở hữu.
+**Do not log full production conversation contents to validate a migration.** Use synthetic conversations, check metadata, message counts, test IDs, and status codes. The chat memory database should be protected with TLS for remote access, least-privilege read access, retention limits, and owner-scoped deletion.
 
-## 12. Quyền riêng tư, chi phí và tính nhất quán khi thay schema
+## 12. Privacy, Cost, and Consistency During Schema Changes
 
-**Quyền riêng tư:** dữ liệu message có thể chứa thông tin cá nhân hoặc bí mật do người dùng nhập. Backup, dump, snapshot dùng để thử migration cũng cần quyền truy cập, thời hạn lưu và chính sách xóa tương ứng. Không copy dữ liệu production vào local chỉ để test một câu lệnh DDL; dùng dữ liệu giả hoặc bản đã được xử lý phù hợp.
+**Privacy:** message data may contain personal details or user-entered secrets. Backups, dumps, and snapshots used to test migrations also require matching access controls, retention limits, and deletion policies. Never copy production data locally just to test a DDL statement; use synthetic or properly sanitized data.
 
-**Chi phí:** migration tạo index, backfill cột hoặc kiểm tra dữ liệu trên bảng lớn có thể tốn CPU, I/O, lock và thời gian triển khai. Bộ nhớ `maxMessages` giới hạn số message được lưu trong cửa sổ, nhưng không giới hạn token của một message hoặc số lượng conversation; dung lượng bảng có thể vẫn tăng đáng kể theo số người dùng.
+**Cost:** migrations creating indexes, backfilling columns, or scanning large tables consume CPU, I/O, locks, and deployment time. `maxMessages` caps the number of messages stored in the window, but does not cap tokens per message or the number of conversations; table storage can still grow substantially with user count.
 
-**Tính nhất quán:** `JdbcChatMemoryRepository.saveAll` ghi danh sách message đã chọn theo conversation. Khi hai request cập nhật cùng ID đồng thời, cơ chế đọc–sửa–ghi ở tầng memory có thể gây mất lượt nếu không được điều phối. Migration làm đúng schema không tự giải quyết tranh chấp này; cần kiểm soát concurrency, transaction hoặc xử lý tuần tự theo conversation nếu hệ thống yêu cầu.
+**Consistency:** `JdbcChatMemoryRepository.saveAll` writes the selected list of messages per conversation. When two requests update the same ID concurrently, read–modify–write at the memory layer can drop turns if uncoordinated. A correct schema migration does not solve this contention on its own; apply concurrency control, transactions, or per-conversation serialization if required.
 
-**RAG/Vector Store:** nếu hệ thống sử dụng PostgreSQL/pgvector để lưu embedding cho bộ nhớ ngữ nghĩa, đây là **schema và migration khác**. Đừng giả định tạo bảng `SPRING_AI_CHAT_MEMORY` sẽ tạo extension `vector` hoặc bảng embedding. Cấu hình RAG phải có metadata và lọc quyền theo user/tenant trước khi đưa dữ liệu vào prompt.
+**RAG/Vector Store:** if the system uses PostgreSQL/pgvector to store embeddings for semantic memory, that is a **separate schema and migration**. Do not assume creating `SPRING_AI_CHAT_MEMORY` installs the `vector` extension or creates embedding tables. RAG configurations must enforce metadata and user/tenant filtering before injecting retrieved data into prompts.
 
-## 13. Bài thực hành: từ auto-init đến Flyway
+## 13. Hands-on Lab: From Auto-Init to Flyway
 
-**Mục tiêu:** có một database phát triển chạy được với JDBC Chat Memory và quy trình tạo schema có thể lặp lại ở môi trường mới.
+**Goal:** build a working development database for JDBC Chat Memory and a repeatable schema creation workflow for new environments.
 
-1. Tạo ứng dụng demo với `spring-ai-starter-model-chat-memory-repository-jdbc`, H2 driver và `application-local.yml` sử dụng `initialize-schema: embedded`. Chạy smoke test `ChatMemory.add/get` với conversation ID dạng UUID; kiểm tra có bảng `SPRING_AI_CHAT_MEMORY`.
-2. Chuyển sang một PostgreSQL lab riêng. Đặt `initialize-schema: always` và cấp thông tin kết nối từ biến môi trường; kiểm tra schema tạo trên database mới.
-3. Lấy script vendor `schema-postgresql.sql` **đúng bản Spring AI đang dùng**, đưa vào `db/migration/V1__create_chat_memory_schema.sql`. Bật Flyway và chuyển `initialize-schema: never`; dùng **database lab mới trống** để chứng minh Flyway thực sự tạo schema.
-4. Thêm hai lượt hội thoại, đọc lại sau restart và so sánh khi dùng H2 RAM với PostgreSQL. Kiểm tra thứ tự `sequence_id`, quyền đọc của tài khoản ứng dụng và kích thước cửa sổ.
-5. Chuẩn bị một database thử có schema Spring AI 1.x, tạo migration bổ sung `sequence_id` theo `Upgrade Notes` rồi xác minh dữ liệu trước/sau. Không áp dụng migration này vào DB đã có cột.
-6. Thử đổi một file Flyway đã chạy và quan sát lỗi checksum, sau đó khôi phục file gốc và bổ sung migration mới. Không dùng `clean` để “sửa lỗi” trên database đang chứa dữ liệu cần giữ.
-7. (Mở rộng) Thử Session Memory 2.1 bằng starter và schema của `AI_SESSION`, `AI_SESSION_INDEX`, `AI_SESSION_EVENT` trên một database lab khác; kiểm chứng rằng session không tự đọc bảng Chat Memory cũ.
+1. Create a demo app with `spring-ai-starter-model-chat-memory-repository-jdbc`, the H2 driver, and `application-local.yml` using `initialize-schema: embedded`. Run a `ChatMemory.add/get` smoke test with a UUID conversation ID; confirm the `SPRING_AI_CHAT_MEMORY` table exists.
+2. Switch to a dedicated PostgreSQL lab. Set `initialize-schema: always` and provide connection details via environment variables; verify schema creation on the fresh database.
+3. Extract the vendor `schema-postgresql.sql` script **matching your exact Spring AI version** and place it in `db/migration/V1__create_chat_memory_schema.sql`. Enable Flyway and switch to `initialize-schema: never`; use a **brand-new empty lab database** to prove Flyway creates the schema itself.
+4. Add two conversation turns, read them back after a restart, and compare in-memory H2 against PostgreSQL. Check `sequence_id` ordering, application account read permissions, and window size.
+5. Prepare a test database with a Spring AI 1.x schema, create the `sequence_id` migration per `Upgrade Notes`, and verify data before and after. Do not apply this migration to a DB that already has the column.
+6. Try modifying an already-executed Flyway file to observe the checksum error, then restore the original file and add a new migration instead. Never use `clean` to "fix errors" on a database containing data you need to keep.
+7. (Extension) Try Session Memory 2.1 using its starter and the `AI_SESSION`, `AI_SESSION_INDEX`, and `AI_SESSION_EVENT` schema on a separate lab database; verify that Session does not automatically read the legacy Chat Memory table.
 
-**Kết quả mong đợi:** chứng minh được chế độ `embedded`, `always` và `never`; áp dụng Flyway trên database mới; kiểm tra readback đúng thứ tự; nhận diện migration `sequence_id`; giải thích rõ quyền sở hữu schema giữa Spring AI initializer và migration tool.
+**Expected outcome:** successfully demonstrate `embedded`, `always`, and `never` modes; apply Flyway on a fresh database; verify ordered readback; recognize the `sequence_id` migration; and clearly explain schema ownership boundaries between Spring AI's initializer and migration tools.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `JdbcChatMemoryRepository`, thuộc tính `initialize-schema`, schema, dialect và giới hạn lưu tool messages.
-- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): thay đổi cột `sequence_id` và hướng migration từ schema 1.x.
-- [Spring AI 2.1 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): starter, bộ bảng `AI_SESSION*`, script theo vendor và tính nhất quán event log.
-- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, các Advisor và active view.
-- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/howto/data-initialization.html): SQL init, tương tác JPA và migration tool.
-- [Spring Boot — Flyway](https://docs.spring.io/spring-boot/reference/howto/data-initialization.html#howto.data-initialization.migration-tool.flyway): cách tích hợp Flyway vào vòng đời khởi tạo database.
-- [Flyway — Versioned Migrations](https://documentation.red-gate.com/fd/versioned-migrations-184127470.html): cách đặt tên và quản lý migration theo version.
-
+- [Spring AI 2.1 — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `JdbcChatMemoryRepository`, `initialize-schema` properties, schemas, dialects, and tool message persistence limits.
+- [Spring AI 2.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/2.0/upgrade-notes.html): `sequence_id` column change and migration guidance from 1.x schemas.
+- [Spring AI 2.1 — JDBC Session Repository](https://docs.spring.io/spring-ai/reference/api/session/jdbc.html): starter, `AI_SESSION*` tables, vendor scripts, and event log consistency.
+- [Spring AI 2.1 — Session Memory](https://docs.spring.io/spring-ai/reference/api/session.html): `SessionService`, Advisors, and active view.
+- [Spring Boot — Database Initialization](https://docs.spring.io/spring-boot/reference/howto/data-initialization.html): SQL init, JPA interaction, and migration tools.
+- [Spring Boot — Flyway](https://docs.spring.io/spring-boot/reference/howto/data-initialization.html#howto.data-initialization.migration-tool.flyway): integrating Flyway into the database initialization lifecycle.
+- [Flyway — Versioned Migrations](https://documentation.red-gate.com/fd/versioned-migrations-184127470.html): naming and managing migrations by version.

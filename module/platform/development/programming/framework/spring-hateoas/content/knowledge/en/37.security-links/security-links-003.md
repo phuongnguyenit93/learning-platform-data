@@ -1,14 +1,14 @@
-# Link cho anonymous user
+# Links for Anonymous Users
 
-Một REST API có thể cho phép người chưa đăng nhập khám phá một phần tài nguyên, đọc tài liệu công khai hoặc tìm hiểu cách xác thực. Representation dành cho anonymous user vì vậy vẫn có thể chứa hypermedia link. Tuy nhiên, các thao tác yêu cầu danh tính hoặc quyền cụ thể chỉ nên được công bố khi caller đáp ứng điều kiện tương ứng.
+A REST API may allow unauthenticated users to explore part of its resources, read public documentation, or learn how to authenticate. A representation for an anonymous user can therefore still contain hypermedia links. However, operations that require an identity or specific permissions should only be advertised when the caller meets the corresponding conditions.
 
-Spring HATEOAS giúp xây dựng representation có link theo ngữ cảnh caller; Spring Security cung cấp thông tin xác thực và cơ chế kiểm soát truy cập. Hai phần này cần phối hợp: link phản ánh những khả năng API muốn client khám phá, còn security filter và service vẫn thực thi quyền ở mỗi request. Việc ẩn một link không thay thế authorization ở server.
+Spring HATEOAS helps build representations with links tailored to the caller's context; Spring Security provides authentication details and access control mechanisms. These two parts must work together: links reflect the capabilities the API wants the client to discover, while security filters and services still enforce permissions on every request. Hiding a link does not replace server-side authorization.
 
-## 1. Anonymous user trong Spring Security
+## 1. Anonymous users in Spring Security
 
-Anonymous user là caller chưa được xác thực nhưng vẫn được phép truy cập một số endpoint công khai. Khi bật anonymous authentication, Spring Security thường đặt một `AnonymousAuthenticationToken` vào `SecurityContext`, thay vì để `Authentication` luôn là `null`.
+An anonymous user is an unauthenticated caller who is still allowed to access certain public endpoints. When anonymous authentication is enabled, Spring Security usually places an `AnonymousAuthenticationToken` into the `SecurityContext`, rather than leaving `Authentication` always `null`.
 
-Một chi tiết dễ gây lỗi là `AnonymousAuthenticationToken.isAuthenticated()` có thể trả về `true`. Vì vậy, không thể chỉ gọi `authentication.isAuthenticated()` để kết luận người dùng đã đăng nhập. Dùng `AuthenticationTrustResolver` để phân biệt anonymous, remember-me và fully authenticated:
+An easy-to-miss detail is that `AnonymousAuthenticationToken.isAuthenticated()` can return `true`. Therefore, you cannot simply call `authentication.isAuthenticated()` to conclude that the user is logged in. Use `AuthenticationTrustResolver` to distinguish anonymous, remember-me, and fully authenticated states:
 
 ```java
 import org.springframework.security.authentication.AuthenticationTrustResolver;
@@ -33,13 +33,13 @@ class AuthenticationState {
 }
 ```
 
-`isAnonymous(...)` nhận diện cả trường hợp không có authentication và anonymous token. `isFullyAuthenticated(...)` hữu ích khi thao tác nhạy cảm không chấp nhận remember-me authentication. Chọn mức xác thực theo yêu cầu nghiệp vụ thay vì coi mọi trạng thái khác anonymous là tương đương.
+`isAnonymous(...)` detects both missing authentication and anonymous tokens. `isFullyAuthenticated(...)` is useful when sensitive operations do not accept remember-me authentication. Choose the authentication level required by your business rules rather than treating every non-anonymous state as equivalent.
 
-## 2. API root vẫn có thể phục vụ anonymous user
+## 2. The API root can still serve anonymous users
 
-Một API root công khai có thể trả về thông tin dịch vụ, link tài liệu và link mô tả cách xác thực. Client chưa đăng nhập vẫn khám phá được entry point mà không cần biết trước route nội bộ.
+A public API root can return service information, documentation links, and links describing how to authenticate. An unauthenticated client can still discover the entry point without knowing internal routes in advance.
 
-Với relation riêng của API, nên dùng extension relation URI ổn định. Ví dụ vocabulary:
+For custom API relations, use stable extension relation URIs. Example vocabulary:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -60,7 +60,7 @@ public final class SecurityRelations {
 }
 ```
 
-Vì các relation trên là extension relation URI, HAL nên công bố chúng qua CURIE. Cấu hình namespace một lần:
+Because these relations are extension relation URIs, HAL should advertise them via CURIEs. Configure the namespace once:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -81,11 +81,11 @@ class HalRelationConfiguration {
 }
 ```
 
-Với cấu hình này, HAL serialize các relation trên thành `acme:authentication`, `acme:registration` và `acme:cancel`. Client có thể mở rộng prefix `acme` qua link `curies` để lấy URI relation đầy đủ.
+With this configuration, HAL serializes these relations as `acme:authentication`, `acme:registration`, and `acme:cancel`. Clients can expand the `acme` prefix via the `curies` link to obtain the full relation URI.
 
-Relation `authentication` chỉ đến tài nguyên mô tả cách xác thực. Resource đó có thể công bố các cơ chế được hỗ trợ, URI của authorization server hoặc hướng dẫn cho client. Nó không nhất thiết là form đăng nhập HTML và cũng không nên chứa username, password hay access token.
+The `authentication` relation points to a resource describing how to authenticate. That resource can advertise supported mechanisms, the authorization server URI, or instructions for the client. It does not have to be an HTML login form, and it should not contain a username, password, or access token.
 
-Controller API root:
+API root controller:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -121,20 +121,20 @@ class ApiRootController {
 }
 ```
 
-DTO dùng trong ví dụ:
+DTO used in the example:
 
 ```java
 public record ApiRootRepresentation(String name) {
 }
 ```
 
-API root được phép truy cập công khai, luôn có link mô tả authentication và chỉ công bố registration khi chính sách cho phép đăng ký mở. Controller lấy authentication hiện tại từ `SecurityContextHolder`, không đưa nó vào chữ ký handler để tránh coi thông tin bảo mật là một tham số URL khi xây dựng link.
+The API root is publicly accessible, always includes the link describing authentication, and only advertises registration when policy allows open sign-up. The controller obtains the current authentication from `SecurityContextHolder`, avoiding putting it in the handler signature so security information is not treated as a URL parameter when building links.
 
-Đường dẫn `/auth` cần trỏ đến endpoint hoặc tài liệu xác thực thật sự của ứng dụng. Với OAuth 2.0/OIDC, resource này có thể dẫn client đến authorization server hoặc metadata discovery. Với browser form login, link có thể dẫn đến trang login. Với machine-to-machine bearer token, client thường lấy token qua cơ chế cấp token đã thỏa thuận ngoài resource API. Hãy mô tả đúng flow mà hệ thống hỗ trợ.
+The `/auth` path should point to the application's actual authentication endpoint or documentation. With OAuth 2.0/OIDC, this resource can guide the client to the authorization server or discovery metadata. With browser form login, the link can lead to the login page. With machine-to-machine bearer tokens, clients usually obtain tokens through an agreed token issuance mechanism outside the resource API. Describe the exact flow your system supports.
 
-## 3. Cấu hình security cho endpoint công khai và endpoint bảo vệ
+## 3. Security configuration for public and protected endpoints
 
-Spring Security quyết định endpoint nào anonymous user được truy cập. Ví dụ cấu hình API stateless:
+Spring Security decides which endpoints anonymous users can access. Example stateless API configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -167,13 +167,13 @@ class ApiSecurityConfiguration {
 }
 ```
 
-Đây là ví dụ API dùng HTTP Basic để minh họa xác thực stateless; production có thể dùng OAuth 2.0 Resource Server với bearer token. HTTP Basic vẫn có thể được browser tự động gửi kèm request, vì vậy không nên suy luận rằng stateless đồng nghĩa với không có rủi ro CSRF. Ví dụ giữ CSRF protection mặc định. `permitAll()` chỉ cho phép request đến endpoint công khai; nó không tự quyết định representation nào nên trả về hoặc link nào nên xuất hiện.
+This is an example API using HTTP Basic to demonstrate stateless authentication; production systems can use an OAuth 2.0 Resource Server with bearer tokens. HTTP Basic credentials can still be sent automatically by browsers on subsequent requests, so do not infer that stateless means free of CSRF risk. The example keeps default CSRF protection enabled. `permitAll()` only permits requests to reach public endpoints; it does not decide which representation should be returned or which links should appear.
 
-Nếu ứng dụng dùng cookie/session authentication, cần xem xét CSRF protection cho các request thay đổi trạng thái. Không tắt CSRF chỉ vì endpoint có dạng REST. Với bearer token stateless được gửi qua `Authorization` header và không tự động gắn bởi browser, chính sách CSRF có thể khác; hãy cấu hình theo cơ chế credential thực tế.
+If the application uses cookie/session authentication, CSRF protection must be considered for state-changing requests. Do not disable CSRF simply because an endpoint looks RESTful. With stateless bearer tokens sent in the `Authorization` header and not automatically attached by browsers, the CSRF policy may differ; configure it according to your actual credential mechanism.
 
-## 4. Chỉ công bố link hành động khi caller được phép
+## 4. Advertising action links only when the caller is permitted
 
-Giả sử anonymous user có thể xem một bản tóm tắt công khai của đơn hàng, nhưng chỉ người dùng được phép mới có thể hủy đơn. Một policy dùng chung có thể quyết định khả năng hủy:
+Suppose anonymous users can view a public summary of an order, while only permitted users can cancel the order. A shared policy can decide cancellability:
 
 ```java
 import java.util.UUID;
@@ -224,9 +224,9 @@ class OrderAccessPolicy {
 }
 ```
 
-Policy kiểm tra bốn điều kiện: caller đã xác thực, có authority `ORDER_CANCEL`, là chủ sở hữu đơn hàng và đơn hàng còn ở trạng thái `PENDING`. Hệ thống thực tế có thể có quyền của nhân viên hỗ trợ hoặc quy tắc phân quyền theo tenant; hãy đặt các quy tắc đó trong policy nghiệp vụ có thể tái sử dụng.
+The policy checks four conditions: the caller is authenticated, has the `ORDER_CANCEL` authority, is the owner of the order, and the order is still in `PENDING` state. A real system might include support staff permissions or tenant-scoped rules; place those rules in a reusable business policy.
 
-Assembler dùng cùng policy để tạo representation:
+The assembler uses the same policy to build the representation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -266,13 +266,13 @@ class OrderModelAssembler {
 }
 ```
 
-Khi anonymous user đọc được public summary, representation chỉ có link `self` và các link công khai. Khi chủ sở hữu đã xác thực và có authority phù hợp, representation có thêm `cancel` cùng affordance của command. Việc dùng chung `OrderAccessPolicy` giúp logic tạo link và logic thực thi hành động nhất quán hơn.
+When an anonymous user reads the public summary, the representation contains only the `self` link and public links. When an authenticated owner with the right authority reads it, the representation adds `cancel` together with the command affordance. Sharing `OrderAccessPolicy` keeps link-generation logic and action-execution logic consistent.
 
-Client nhận `application/hal+json` sẽ thấy link; client nhận `application/prs.hal-forms+json` có thể đọc thêm metadata của affordance. Hãy thương lượng HAL-FORMS khi client cần biết method và input của thao tác `POST`.
+A client accepting `application/hal+json` sees the link; a client accepting `application/prs.hal-forms+json` can also read the affordance metadata. Negotiate HAL-FORMS when clients need to learn the HTTP method and input fields of the `POST` operation.
 
-`Order`, `OrderStatus`, `OrderRepresentation.from(...)`, `OrderController` và `OrderCommandController` là các kiểu domain/ứng dụng giả định. Ví dụ tập trung vào cách truyền `Authentication` vào assembler và áp dụng policy; thay bằng model thật của ứng dụng.
+`Order`, `OrderStatus`, `OrderRepresentation.from(...)`, `OrderController`, and `OrderCommandController` are illustrative domain/application types. The example focuses on passing `Authentication` into the assembler and applying the policy; substitute your application's real models.
 
-Service contract tối thiểu cho các ví dụ:
+Minimal service contract for the examples:
 
 ```java
 import java.util.UUID;
@@ -287,7 +287,7 @@ interface OrderService {
 }
 ```
 
-Controller đọc resource có thể lấy authentication từ `SecurityContextHolder` rồi truyền cả hai vào service và assembler:
+The controller reading the resource can retrieve authentication from `SecurityContextHolder` and pass both to the service and assembler:
 
 ```java
 import java.util.UUID;
@@ -321,50 +321,50 @@ class OrderController {
 }
 ```
 
-## 5. Không để link làm lộ sự tồn tại của resource
+## 5. Do not let links reveal the existence of resources
 
-Ẩn link hành động không đủ nếu chính representation đã tiết lộ dữ liệu nhạy cảm. Trước khi tạo `EntityModel`, service phải quyết định caller có quyền đọc resource hay chỉ được xem public projection.
+Hiding action links is not enough if the representation itself leaks sensitive data. Before creating an `EntityModel`, the service must decide whether the caller is allowed to read the full resource or only view a public projection.
 
-Một cách tách rõ là có hai truy vấn hoặc projection:
+A clean separation is to have two queries or projections:
 
-- `findPublicSummary(id)` chỉ trả các field được phép công khai cho mọi người.
-- `findVisibleTo(id, authentication)` kiểm tra quyền và trả representation chi tiết cho caller được phép.
+- `findPublicSummary(id)` returns only fields allowed to be public to everyone.
+- `findVisibleTo(id, authentication)` checks permissions and returns a detailed representation for authorized callers.
 
-Nếu API không muốn tiết lộ một resource riêng tư có tồn tại hay không, có thể trả `404 Not Found` cho cả trường hợp không tồn tại và không được phép xem, theo chính sách bảo mật nhất quán. Nếu resource được công khai nhưng một hành động bị cấm, `403 Forbidden` có thể phù hợp hơn.
+If the API does not want to disclose whether a private resource exists, it can return `404 Not Found` for both nonexistent resources and unauthorized views, following a consistent security policy. If a resource is public but a particular action is forbidden, `403 Forbidden` may be more appropriate.
 
-Không tạo representation đầy đủ rồi chỉ xóa link nhạy cảm ở cuối. Dữ liệu trong body, embedded resource, error message và metadata cũng phải tuân theo chính sách truy cập.
+Do not build a full representation and simply strip sensitive links at the end. Data in the body, embedded resources, error messages, and metadata must also follow access policies.
 
-## 6. Link authentication không phải token hay quyền truy cập
+## 6. Authentication links are not tokens or access grants
 
-Một link `authentication` chỉ giúp client khám phá nơi hoặc cách xác thực. Nó không cấp quyền, không chứng minh danh tính và không nên mang credential trong query string.
+An `authentication` link only helps the client discover where or how to authenticate. It does not grant permissions, prove identity, or belong with credentials in a query string.
 
-Không thiết kế link dạng:
+Do not design links like:
 
 ```text
 /login?username=alice&password=secret
 ```
 
-URL có thể bị ghi vào browser history, access log, proxy log, analytics và referrer. Gửi credential qua cơ chế xác thực phù hợp, ví dụ OAuth 2.0/OIDC authorization flow hoặc `Authorization` header theo hợp đồng API.
+URLs can be recorded in browser history, access logs, proxy logs, analytics, and referrers. Send credentials via appropriate authentication mechanisms, such as an OAuth 2.0/OIDC authorization flow or an `Authorization` header according to the API contract.
 
-Không đưa access token vào `href`, URI template hoặc relation metadata. Nếu response có link đến authorization server, client vẫn phải thực hiện flow và kiểm tra issuer, audience, redirect URI, state/nonce theo giao thức tương ứng.
+Do not place access tokens into `href`, URI templates, or relation metadata. If a response includes a link to an authorization server, the client must still execute the flow and validate issuer, audience, redirect URI, and state/nonce per the protocol.
 
-## 7. Anonymous, remember-me và fully authenticated
+## 7. Anonymous, remember-me, and fully authenticated
 
-Không phải mọi authentication không anonymous đều có cùng mức tin cậy. Spring Security có thể phân biệt:
+Not all non-anonymous authentications carry the same level of trust. Spring Security can distinguish:
 
-| Trạng thái | Ý nghĩa | Ví dụ chính sách |
+| State | Meaning | Policy example |
 | --- | --- | --- |
-| Anonymous | Chưa xác thực danh tính | Chỉ public resource và authentication discovery |
-| Remember-me | Đăng nhập được khôi phục bằng remember-me token | Cho phép đọc thông thường, yêu cầu xác thực mạnh hơn cho thao tác nhạy cảm |
-| Fully authenticated | Caller đã xác thực đầy đủ theo cơ chế hiện tại | Có thể đủ điều kiện cho thao tác cần đăng nhập đầy đủ, nếu authority và domain policy cũng cho phép |
+| Anonymous | Identity not authenticated | Public resources and authentication discovery only |
+| Remember-me | Login restored via remember-me token | Allow normal reads, require stronger authentication for sensitive actions |
+| Fully authenticated | Caller authenticated fully via the current mechanism | Eligible for operations requiring full login, if authority and domain policy also allow |
 
-`AuthenticationTrustResolver.isFullyAuthenticated(...)` trả về false cho anonymous và remember-me authentication. Tuy nhiên, fully authenticated không tự đồng nghĩa với có quyền nghiệp vụ. Vẫn phải kiểm tra authority, ownership, tenant và trạng thái resource.
+`AuthenticationTrustResolver.isFullyAuthenticated(...)` returns false for both anonymous and remember-me authentication. However, being fully authenticated does not automatically imply business permission. You must still check authority, ownership, tenant, and resource state.
 
-Ví dụ, một thao tác thay đổi địa chỉ thanh toán có thể yêu cầu fully authenticated; còn đọc thông tin đơn hàng có thể chấp nhận remember-me. Đừng dùng một điều kiện đăng nhập chung cho mọi hành động.
+For example, changing a billing address might require full authentication, whereas reading order information might accept remember-me. Do not use a single login condition for every action.
 
-## 8. Bảo vệ command endpoint độc lập với link
+## 8. Protecting command endpoints independently of links
 
-Command endpoint phải tự kiểm tra authorization. Có thể dùng method security cho authority tổng quát và kiểm tra điều kiện resource trong service:
+Command endpoints must enforce authorization on their own. You can use method security for general authorities and verify resource-level conditions in the service:
 
 ```java
 import java.util.UUID;
@@ -406,28 +406,28 @@ class OrderCommandController {
 }
 ```
 
-`@EnableMethodSecurity` đã được bật trong cấu hình ở phần trước. `OrderService.cancelIfAllowed(...)` nên dùng lại `OrderAccessPolicy.canCancel(...)` để kiểm tra authority, chủ sở hữu và trạng thái; đồng thời kiểm tra điều kiện đồng thời trước khi ghi dữ liệu. Nếu client đã nhận link `cancel` nhưng trạng thái thay đổi trước khi gửi request, endpoint phải từ chối thao tác theo trạng thái mới.
+`@EnableMethodSecurity` was already enabled in the configuration earlier. `OrderService.cancelIfAllowed(...)` should reuse `OrderAccessPolicy.canCancel(...)` to check authority, owner, and state, while also checking concurrency conditions before writing data. If the client received the `cancel` link earlier but the state changed before the request was sent, the endpoint must reject the operation based on the new state.
 
-Không coi URL là capability token. Bất kỳ ai cũng có thể sao chép một `href`; server phải xác thực và phân quyền lại ở mỗi request.
+Do not treat URLs as capability tokens. Anyone can copy an `href`; the server must re-authenticate and re-authorize on every request.
 
-## 9. Cache representation phụ thuộc caller
+## 9. Caching caller-dependent representations
 
-Nếu representation của anonymous user khác representation của người đã đăng nhập, response có thể chứa link khác nhau theo caller. Shared cache không được trả representation của người này cho người khác.
+If an anonymous user's representation differs from a logged-in user's representation, responses may contain different links per caller. Shared caches must not serve one user's representation to another.
 
-Với representation cá nhân hóa, cân nhắc:
+For personalized representations, consider:
 
 ```http
 Cache-Control: private
 Vary: Authorization, Cookie
 ```
 
-`private` ngăn shared cache lưu response như một representation dùng chung; `Vary` giúp cache phân biệt request theo các header liên quan khi chính sách cache cho phép. Với dữ liệu nhạy cảm, có thể dùng `Cache-Control: no-store`. `Vary` không thay thế authorization và không biến response riêng tư thành an toàn để cache công khai.
+`private` prevents shared caches from storing the response as a shared representation; `Vary` helps caches distinguish requests by the relevant headers when caching policy allows. For sensitive data, you can use `Cache-Control: no-store`. `Vary` does not replace authorization and does not make a private response safe to cache publicly.
 
-Representation công khai, giống nhau cho mọi caller, có thể có cache policy riêng. Không đánh dấu response chứa link cá nhân hóa là `public` chỉ vì body DTO không có dữ liệu nhạy cảm; chính link cũng tiết lộ khả năng và ngữ cảnh quyền của caller.
+Public representations that are identical for all callers can have their own cache policy. Do not mark a response containing personalized links as `public` merely because the DTO body holds no sensitive data; the links themselves disclose the caller's capabilities and permission context.
 
-## 10. Kiểm thử anonymous và authenticated user
+## 10. Testing anonymous and authenticated users
 
-Spring Security Test cung cấp `@WithAnonymousUser` và `@WithMockUser` để đặt security context cho MockMvc test. Ví dụ kiểm tra API root công khai:
+Spring Security Test provides `@WithAnonymousUser` and `@WithMockUser` to populate the security context in MockMvc tests. Example testing the public API root:
 
 ```java
 import java.util.UUID;
@@ -483,11 +483,11 @@ class AnonymousLinksTest {
 }
 ```
 
-JSONPath ở trên kiểm tra tên relation đã được rút gọn bằng CURIE prefix `acme` theo cấu hình ở phần trước.
+The JSONPath expressions above verify the relation names shortened with the `acme` CURIE prefix configured earlier.
 
-Kiểm tra link hành động chỉ xuất hiện với user có quyền:
+Testing that action links appear only for authorized users:
 
-Thêm hai method sau vào `AnonymousLinksTest` ở phần trước:
+Add the following two methods to `AnonymousLinksTest` from earlier:
 
 ```java
 @Test
@@ -516,13 +516,13 @@ void authorizedOwnerReceivesCancelLink() throws Exception {
 }
 ```
 
-Hai test giả định `ORDER_ID` thuộc sở hữu của `alice`, service trả đơn hàng `PENDING` và endpoint cho phép anonymous đọc public summary. Nếu API không công khai resource đó, test anonymous phải mong đợi `401` hoặc `404` theo chính sách, thay vì mong đợi một representation.
+Both tests assume `ORDER_ID` is owned by `alice`, the service returns a `PENDING` order, and the endpoint allows anonymous users to read the public summary. If the API does not expose that resource publicly, the anonymous test should expect `401` or `404` per policy rather than expecting a representation.
 
-`@MockitoBean` có từ Spring Framework 6.2. Với phiên bản Spring Boot/Spring Framework cũ hơn, thay bằng `@MockBean` nếu dự án đang sử dụng annotation đó.
+`@MockitoBean` was introduced in Spring Framework 6.2. For older Spring Boot/Spring Framework versions, replace it with `@MockBean` if the project uses that annotation.
 
-## 11. Kiểm thử endpoint vẫn từ chối request trái phép
+## 11. Testing that endpoints still reject unauthorized requests
 
-Ẩn link chỉ là một phần của contract. Cần test trực tiếp command endpoint để bảo đảm anonymous user không thể thực hiện hành động bằng cách tự tạo URL:
+Hiding links is only part of the contract. You must test the command endpoint directly to ensure anonymous users cannot perform actions by constructing URLs themselves:
 
 ```java
 @Test
@@ -536,9 +536,9 @@ void anonymousCannotCancelOrderDirectly() throws Exception {
 }
 ```
 
-Status code phụ thuộc `AuthenticationEntryPoint` và cấu hình security. REST API stateless thường trả `401 Unauthorized`; form-login application có thể redirect đến trang đăng nhập (`302`). Hãy kiểm tra response đúng với hợp đồng API đang triển khai.
+The status code depends on `AuthenticationEntryPoint` and security configuration. Stateless REST APIs typically return `401 Unauthorized`; form-login applications may redirect to the login page (`302`). Verify the response matches the implemented API contract.
 
-User đã xác thực nhưng thiếu authority thường nhận `403 Forbidden`:
+An authenticated user lacking the required authority usually receives `403 Forbidden`:
 
 ```java
 @Test
@@ -552,56 +552,56 @@ void authenticatedUserWithoutCancelAuthorityIsForbidden() throws Exception {
 }
 ```
 
-Nếu CSRF được bật và request dùng cookie/session authentication, thêm `.with(csrf())` cho test POST hợp lệ hoặc test quyền tương ứng. Một request thiếu CSRF token có thể bị từ chối trước khi đi đến authorization logic. Với API bearer token stateless, cấu hình CSRF theo đúng threat model của ứng dụng.
+If CSRF is enabled and the request uses cookie/session authentication, include `.with(csrf())` for valid POST tests or corresponding authorization tests. A request missing a CSRF token can be rejected before reaching authorization logic. For stateless bearer-token APIs, configure CSRF according to your application's actual threat model.
 
-## 12. Anonymous link và content negotiation
+## 12. Anonymous links and content negotiation
 
-API root có thể công khai HAL cho anonymous user, nhưng trang login HTML và representation API có thể dùng media type khác nhau. Không giả định mọi link xác thực đều dẫn đến một response HAL.
+The API root may expose HAL to anonymous users, whereas an HTML login page and API representations may use different media types. Do not assume every authentication link leads to a HAL response.
 
-- Link tới authentication metadata có thể trả `application/hal+json`.
-- Trang đăng nhập cho browser có thể trả `text/html`.
-- OAuth2 authorization endpoint thường thực hiện redirect theo giao thức.
-- Token endpoint nhận request theo hợp đồng OAuth2, không phải form tùy ý của resource API.
+- A link to authentication metadata may return `application/hal+json`.
+- A browser login page may return `text/html`.
+- An OAuth2 authorization endpoint typically performs protocol redirects.
+- A token endpoint accepts requests per the OAuth2 contract, not an arbitrary resource API form.
 
-Client nên đọc relation và theo link với `Accept` phù hợp cho tài nguyên đích. Nếu link dẫn đến một origin hoặc media type khác, client cần áp dụng quy tắc giao thức tương ứng.
+Clients should read the relation and follow the link with an `Accept` header appropriate for the target resource. If a link leads to another origin or media type, the client must follow the corresponding protocol rules.
 
-## 13. Lỗi thường gặp
+## 13. Common pitfalls
 
-**Dùng `isAuthenticated()` để nhận diện user đã đăng nhập:** anonymous token cũng có thể trả true. Dùng `AuthenticationTrustResolver`.
+**Using `isAuthenticated()` to identify logged-in users:** anonymous tokens can also return true. Use `AuthenticationTrustResolver`.
 
-**Công bố mọi action cho anonymous user:** client nhìn thấy khả năng không được phép. Dùng policy để tạo link theo caller và trạng thái domain.
+**Advertising all actions to anonymous users:** clients see unauthorized capabilities. Use a policy to build links based on caller and domain state.
 
-**Tin rằng ẩn link là đủ bảo mật:** client có thể gọi URL trực tiếp. Bảo vệ endpoint và service bằng authorization thực sự.
+**Assuming hiding links is enough security:** clients can call URLs directly. Protect endpoints and services with real authorization.
 
-**Đưa password hoặc token vào query string:** URL có thể bị lưu trong log và history. Dùng giao thức xác thực và header phù hợp.
+**Putting passwords or tokens in query strings:** URLs can be saved in logs and history. Use proper authentication protocols and headers.
 
-**Trả toàn bộ resource rồi chỉ bỏ link nhạy cảm:** body hoặc embedded resource vẫn có thể làm lộ dữ liệu. Tạo public projection riêng và kiểm tra quyền đọc trước khi serialize.
+**Returning the full resource and only stripping sensitive links:** the body or embedded resources can still leak data. Build a separate public projection and check read permissions before serialization.
 
-**Dùng relation không có semantics rõ ràng:** client khó khám phá authentication flow. Dùng relation được tài liệu hóa và URI ổn định cho custom relation.
+**Using relations without clear semantics:** clients struggle to discover authentication flows. Use documented relations and stable URIs for custom relations.
 
-**Cache chung representation cá nhân hóa:** link của một user có thể bị trả cho caller khác. Dùng private/no-store và cấu hình cache variation phù hợp.
+**Shared caching of personalized representations:** one user's links may be served to another caller. Use private/no-store and configure appropriate cache variations.
 
-**Chỉ test representation mà không test command endpoint:** link bị ẩn nhưng server vẫn có thể cho phép request trái phép. Test cả link lẫn request trực tiếp.
+**Testing only representations without testing command endpoints:** links are hidden, yet the server may still allow unauthorized requests. Test both links and direct requests.
 
-## 14. Checklist thiết kế link cho anonymous user
+## 14. Design checklist for anonymous user links
 
-- Xác định endpoint nào thực sự công khai.
-- Phân biệt anonymous, remember-me và fully authenticated.
-- Dùng `AuthenticationTrustResolver`, không chỉ dựa vào `isAuthenticated()`.
-- Công bố link authentication hoặc registration có ý nghĩa và đích hợp lệ.
-- Không đưa credential vào `href` hoặc query parameter.
-- Tạo public projection riêng khi anonymous chỉ được xem một phần dữ liệu.
-- Chỉ thêm action link khi caller có quyền và trạng thái domain cho phép.
-- Dùng cùng policy giữa link assembler và service authorization.
-- Bảo vệ command endpoint kể cả khi link không được công bố.
-- Kiểm thử anonymous, user có quyền và user thiếu quyền.
-- Kiểm thử response status theo AuthenticationEntryPoint thực tế.
-- Bảo vệ representation cá nhân hóa khỏi shared cache.
-- Kiểm tra content negotiation của authentication resource và API resource.
+- Identify which endpoints are truly public.
+- Distinguish anonymous, remember-me, and fully authenticated callers.
+- Use `AuthenticationTrustResolver`, not `isAuthenticated()` alone.
+- Advertise meaningful authentication or registration links with valid targets.
+- Never put credentials into `href` or query parameters.
+- Create a separate public projection when anonymous users may see only a subset of data.
+- Add action links only when the caller has permission and domain state allows it.
+- Share the same policy between link assemblers and service authorization.
+- Protect command endpoints even when links are not advertised.
+- Test anonymous users, authorized users, and users lacking permission.
+- Test response status codes against the actual `AuthenticationEntryPoint`.
+- Protect personalized representations from shared caches.
+- Verify content negotiation for authentication resources and API resources.
 
-Link cho anonymous user giúp API vẫn có thể khám phá được từ điểm bắt đầu công khai, đồng thời biểu diễn đúng những khả năng mà caller hiện tại được phép thấy. Khi Spring HATEOAS tạo link theo `Authentication` và policy domain, còn Spring Security bảo vệ mọi endpoint độc lập, client có thể điều hướng phù hợp mà không biến hypermedia thành một lỗ hổng phân quyền.
+Links for anonymous users keep an API discoverable from a public starting point while accurately expressing the capabilities the current caller is allowed to see. When Spring HATEOAS generates links from `Authentication` and domain policies, and Spring Security protects every endpoint independently, clients can navigate appropriately without turning hypermedia into an authorization vulnerability.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Security Reference – Anonymous Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/anonymous.html)
 - [Spring Security Reference – Authorization](https://docs.spring.io/spring-security/reference/servlet/authorization/index.html)

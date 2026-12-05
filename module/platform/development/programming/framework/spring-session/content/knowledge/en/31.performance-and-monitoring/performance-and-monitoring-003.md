@@ -1,26 +1,26 @@
-# Kích thước thuộc tính, chi phí serializer và lưu lượng truyền dữ liệu
+# Attribute Size, Serializer Overhead, and Data Transfer Traffic
 
-Spring Session lưu trạng thái phiên ngoài bộ nhớ của một instance, thường trong Redis hoặc JDBC. Mỗi attribute được đưa vào `HttpSession` hoặc `WebSession` có thể làm tăng dung lượng lưu trữ, chi phí serialize/deserialize, số byte truyền giữa ứng dụng và kho dữ liệu, cũng như thời gian xử lý request. Một session chứa vài ID và cờ trạng thái có đặc tính hiệu năng rất khác session chứa cả object graph lớn, danh sách hàng nghìn phần tử hoặc ảnh được mã hóa Base64.
+Spring Session stores session state outside an individual instance's memory, typically in Redis or JDBC. Every attribute placed into `HttpSession` or `WebSession` can increase storage footprint, serialization/deserialization cost, bytes transferred between the application and the data store, and request processing time. A session holding a few IDs and status flags has very different performance characteristics from one holding a large object graph, a list of thousands of items, or Base64-encoded images.
 
-Tối ưu hiệu năng vì vậy bắt đầu bằng việc đo kích thước dữ liệu thực tế và tần suất đọc/ghi. Cần phân biệt dữ liệu session được truyền giữa ứng dụng và Redis/JDBC với cookie session ID được gửi giữa browser và ứng dụng: thông thường browser chỉ gửi session ID, không gửi toàn bộ attributes. Giảm kích thước attributes chủ yếu giảm chi phí ở server và session store; nó không tự động làm request HTTP từ browser nhỏ đi ngoài phần cookie/metadata.
+Performance optimization therefore starts by measuring actual data sizes and read/write frequencies. Distinguish between session data transferred between the application and Redis/JDBC versus the session ID cookie sent between the browser and the application: normally the browser sends only the session ID, not all attributes. Reducing attribute size mainly reduces server and session-store overhead; it does not automatically shrink HTTP requests from the browser beyond the cookie/metadata portion.
 
-## 1. Những loại chi phí do session attributes tạo ra
+## 1. Types of overhead caused by session attributes
 
-Một attribute có thể phát sinh nhiều chi phí trong suốt vòng đời request:
+An attribute can incur several costs across a request lifecycle:
 
-1. **Bộ nhớ heap:** object và các object được tham chiếu nằm trong JVM khi session được tải.
-2. **Serialization:** chuyển object graph thành byte hoặc dạng lưu trữ của repository.
-3. **Deserialization:** dựng lại object khi session được tải ở request tiếp theo hoặc instance khác.
-4. **Lưu trữ:** Redis giữ key/hash và metadata; JDBC lưu hàng session cùng các hàng attributes.
-5. **Network I/O:** ứng dụng truyền dữ liệu đã serialize qua mạng tới Redis/database và nhận dữ liệu khi đọc.
-6. **CPU và GC:** object lớn làm tăng cấp phát, copy buffer, thời gian xử lý và áp lực garbage collector.
-7. **Replication/backup:** dữ liệu lớn có thể làm tăng lưu lượng replica, snapshot, backup và thời gian phục hồi.
+1. **Heap memory:** objects and referenced objects resident in the JVM while the session is loaded.
+2. **Serialization:** converting the object graph into bytes or the repository's storage representation.
+3. **Deserialization:** reconstructing objects when the session is loaded on the next request or another instance.
+4. **Storage:** Redis holds keys/hashes and metadata; JDBC stores session rows along with attribute rows.
+5. **Network I/O:** the application sends serialized data over the network to Redis/database and receives it back on reads.
+6. **CPU and GC:** large objects increase allocations, buffer copying, processing time, and garbage collector pressure.
+7. **Replication/backup:** large payloads increase replica traffic, snapshots, backups, and recovery time.
 
-Kích thước không phải yếu tố duy nhất. Một attribute nhỏ nhưng bị serialize lại ở mọi request có thể đắt hơn một attribute lớn nhưng hiếm khi thay đổi. Một session trung bình nhỏ nhưng p99 rất lớn cũng có thể tạo spike latency và memory pressure.
+Size is not the only factor. A small attribute re-serialized on every request can cost more than a large attribute that rarely changes. A small average session with a very large p99 can also cause latency spikes and memory pressure.
 
-## 2. Browser thường chỉ gửi session ID
+## 2. The browser typically sends only the session ID
 
-Với mô hình server-side session, cookie thường chứa một session ID opaque. Khi request tới ứng dụng, `SessionRepositoryFilter` dùng ID đó để tải session từ repository. Các attributes nằm ở Redis/JDBC, không được nhúng toàn bộ vào cookie.
+In a server-side session model, the cookie typically holds an opaque session ID. When a request reaches the application, `SessionRepositoryFilter` uses that ID to load the session from the repository. Attributes live in Redis/JDBC and are not embedded in full inside the cookie.
 
 ```mermaid
 sequenceDiagram
@@ -30,49 +30,49 @@ sequenceDiagram
     B->>A: Cookie: APP_SESSION=opaque-id
     A->>R: Load session by id
     R-->>A: Session metadata + serialized attributes
-    A->>A: Deserialize và xử lý request
-    A->>R: Save attributes thay đổi
-    R-->>A: Save hoàn tất
+    A->>A: Deserialize and process request
+    A->>R: Save changed attributes
+    R-->>A: Save completed
     A-->>B: HTTP response + session cookie
 ```
 
-Do đó, một session có 200 KB attributes không nhất thiết làm mọi request browser gửi thêm 200 KB. Nhưng nếu mỗi request cần tải và deserialize toàn bộ session, dữ liệu lớn vẫn làm tăng chi phí phía server và lưu lượng nội bộ. Cookie vẫn có giới hạn kích thước riêng; không nên đưa dữ liệu session vào cookie như một cách thay thế repository nếu chưa đánh giá lại toàn bộ mô hình bảo mật và kích thước header.
+Thus, a session with 200 KB of attributes does not necessarily make every browser request send an extra 200 KB. However, if every request must load and deserialize the entire session, large payloads still drive up server-side cost and internal network traffic. Cookies also have their own size limits; do not move session data into cookies as a repository replacement without re-evaluating the entire security model and header size limits.
 
-## 3. Mô hình chi phí gần đúng
+## 3. Approximate cost model
 
-Có thể dùng một mô hình đơn giản để xác định yếu tố cần đo:
+You can use a simple model to identify what needs to be measured:
 
 ```text
-Dung lượng session store
-  ≈ số session đang hoạt động
-    × (bytes attributes đã serialize + metadata + index overhead)
+Session store capacity
+  ≈ active sessions
+    × (serialized attribute bytes + metadata + index overhead)
 
-Lưu lượng session store mỗi giây
-  ≈ request/giây
-    × (bytes đọc trung bình/request + bytes ghi trung bình/request)
+Session store bandwidth per second
+  ≈ requests/second
+    × (average bytes read/request + average bytes written/request)
 
-CPU serialization mỗi giây
-  ≈ số lần serialize/deserialize mỗi giây
-    × CPU time trung bình mỗi lần
+Serialization CPU per second
+  ≈ serializations/deserializations per second
+    × average CPU time per operation
 ```
 
-Đây là mô hình ước lượng, không phải công thức dung lượng chính xác. Redis encoding, key/hash metadata, JDBC row/page overhead, index, replication và batching tạo thêm chi phí. Một request cũng có thể không đọc session, chỉ đọc một phần theo implementation, hoặc lưu nhiều lần tùy `FlushMode` và cách code truy cập session.
+This is an estimation model, not an exact sizing formula. Redis encoding, key/hash metadata, JDBC row/page overhead, indexes, replication, and batching add extra cost. A request may also skip reading the session, read only partially depending on the implementation, or save multiple times depending on `FlushMode` and how code accesses the session.
 
-Để so sánh hai phiên bản, đo cùng một workload, cùng repository, cùng số session và cùng phân bố kích thước. Không kết luận serializer mới nhanh hơn chỉ từ kích thước file JSON mẫu.
+To compare two versions, measure the same workload, same repository, same session count, and same size distribution. Do not conclude a new serializer is faster solely from the size of a sample JSON file.
 
-## 4. Attribute lớn thường đến từ object graph không cần thiết
+## 4. Oversized attributes often come from unnecessary object graphs
 
-Các nguồn làm session phình to thường gặp:
+Common sources of session bloat include:
 
-- Lưu toàn bộ JPA entity thay vì ID hoặc DTO nhỏ.
-- Lưu danh sách kết quả tìm kiếm hoặc hàng nghìn dòng dữ liệu.
-- Lưu ảnh, file, PDF hoặc chuỗi Base64.
-- Lưu toàn bộ giỏ hàng thay vì `cartId`.
-- Lưu principal chứa hồ sơ người dùng, quyền và quan hệ lồng nhau không cần thiết.
-- Lưu object có tham chiếu vòng, cache nội bộ hoặc collection lớn.
-- Lưu nhiều bản sao cùng dữ liệu dưới các attribute khác nhau.
+- Storing full JPA entities instead of IDs or small DTOs.
+- Storing search result lists or thousands of data rows.
+- Storing images, files, PDFs, or Base64 strings.
+- Storing the entire shopping cart instead of `cartId`.
+- Storing a principal containing full user profile, permissions, and unnecessary nested relationships.
+- Storing objects with circular references, internal caches, or large collections.
+- Storing multiple copies of the same data under different attributes.
 
-Ví dụ, thay vì:
+For example, instead of:
 
 ```java
 session.setAttribute("customer", customerEntity);
@@ -80,7 +80,7 @@ session.setAttribute("cart", fullCartWithProductDetails);
 session.setAttribute("searchResults", allSearchResults);
 ```
 
-hãy lưu các tham chiếu nhỏ:
+store small references:
 
 ```java
 session.setAttribute("customerId", customerId);
@@ -88,41 +88,41 @@ session.setAttribute("cartId", cartId);
 session.setAttribute("searchContextId", searchContextId);
 ```
 
-Khi cần dữ liệu, tải từ service hoặc database nghiệp vụ với kiểm tra quyền. Cách này có thể thêm một truy vấn nghiệp vụ, nhưng tránh serialize và truyền lặp lại một object graph lớn ở mọi lần lưu session. Cần đo tổng chi phí; không nên chuyển mọi attribute thành một truy vấn riêng nếu việc đó tạo N+1 query hoặc làm request chậm hơn.
+When data is needed, load it from the business service or database with authorization checks. This may add a business query, but avoids repeatedly serializing and transferring a large object graph on every session save. Measure total cost; do not turn every attribute into a separate query if doing so creates N+1 queries or slows down requests.
 
-## 5. Chọn dữ liệu phù hợp để đưa vào session
+## 5. Choosing appropriate data to store in the session
 
-Session nên chứa trạng thái nhỏ, cần thiết để điều phối request kế tiếp:
+Sessions should contain small state needed to coordinate the next request:
 
-| Dữ liệu | Khuyến nghị | Lý do |
+| Data | Recommendation | Reason |
 |---|---|---|
-| `userId` hoặc subject | Thường phù hợp | Nhỏ, dùng để tra cứu dữ liệu nguồn |
-| `SecurityContext` | Theo mô hình xác thực | Cần cho session-based authentication, nhưng principal nên gọn |
-| `cartId`/`checkoutId` | Thường phù hợp | Tham chiếu tới dữ liệu nghiệp vụ |
-| Ngôn ngữ/giao diện | Phù hợp nếu cần | Dữ liệu nhỏ và ít thay đổi |
-| Danh sách hàng nghìn sản phẩm | Tránh | Tăng heap, serialize và lưu lượng |
-| Entity ORM có quan hệ | Tránh | Proxy, lazy loading và schema coupling |
-| Ảnh/file/Base64 | Không phù hợp | Dữ liệu lớn; lưu ở object storage và giữ ID |
-| Cache kết quả API lớn | Thường không | Dùng cache chuyên dụng với TTL và giới hạn kích thước |
-| Password/OTP/token thô | Tránh | Tăng rủi ro bảo mật, không phải tối ưu hóa hiệu năng |
+| `userId` or subject | Usually suitable | Small, used to look up source data |
+| `SecurityContext` | Per authentication model | Needed for session-based auth, but principal should stay lean |
+| `cartId`/`checkoutId` | Usually suitable | Reference to business data |
+| Locale/theme | Suitable if needed | Small data that changes infrequently |
+| List of thousands of products | Avoid | Increases heap, serialization, and network traffic |
+| ORM entities with relationships | Avoid | Proxies, lazy loading, and schema coupling |
+| Images/files/Base64 | Unsuitable | Large payloads; store in object storage and keep ID |
+| Large API result cache | Usually no | Use a dedicated cache with TTL and size bounds |
+| Passwords/OTPs/raw tokens | Avoid | Increases security risk, not a performance optimization |
 
-Một attribute có thể nhỏ ở dạng object nhưng tạo object graph lớn qua các tham chiếu. Hãy đo kích thước serialized bytes và xem xét nội dung tham chiếu, không chỉ nhìn số field trong class.
+An attribute may look small as a single object yet pull in a large object graph through references. Measure serialized bytes and inspect referenced contents rather than just counting fields on a class.
 
-## 6. Kích thước object không bằng kích thước serialized
+## 6. Object size does not equal serialized size
 
-`Object` trong heap có overhead riêng: header, alignment, reference, collection capacity và các object được tham chiếu. Kích thước serialized phụ thuộc serializer và cách biểu diễn dữ liệu. Ví dụ:
+An `Object` on the heap has its own overhead: header, alignment, references, collection capacity, and referenced objects. Serialized size depends on the serializer and data representation. For example:
 
-- Một `ArrayList` có thể giữ capacity lớn hơn số phần tử thực tế.
-- Một object có nhiều reference có thể kéo theo cả graph lớn.
-- JSON có thể lặp tên field và biểu diễn số/chuỗi dưới dạng text.
-- Java serialization có metadata về class và object handle.
-- Một serializer có thể nén hoặc mã hóa, làm byte size thay đổi.
+- An `ArrayList` may hold a capacity larger than its actual element count.
+- An object with many references can pull along an entire large graph.
+- JSON may repeat field names and represent numbers/strings as text.
+- Java serialization includes class metadata and object handles.
+- A serializer may compress or encode data, changing byte size.
 
-Vì vậy, không dùng `Instrumentation.getObjectSize()` trên object gốc làm số byte truyền qua Redis/JDBC. Phép đo đó không bao gồm toàn bộ object graph và không phản ánh serializer thực tế. Hãy đo bằng chính serializer hoặc conversion mechanism đang cấu hình cho repository.
+Therefore, do not use `Instrumentation.getObjectSize()` on the root object as the byte count sent over Redis/JDBC. That measurement excludes the full object graph and does not reflect the actual serializer. Measure using the exact serializer or conversion mechanism configured for the repository.
 
-## 7. Đo kích thước bằng serializer thực tế
+## 7. Measuring size with the actual serializer
 
-Với Spring Session Redis, có thể dùng bean `RedisSerializer<Object>` mà ứng dụng cấu hình cho Spring Session để đo byte của từng attribute. Ví dụ minh họa:
+With Spring Session Redis, you can use the `RedisSerializer<Object>` bean configured for Spring Session to measure bytes per attribute. Illustrative example:
 
 ```java
 @Component
@@ -143,9 +143,9 @@ class SessionAttributeSizer {
 }
 ```
 
-Bean name và cách cấu hình serializer cần khớp phiên bản Spring Session Redis đang dùng. Đừng tạo một serializer riêng chỉ để benchmark nếu repository dùng serializer khác; kết quả khi đó không phản ánh bytes thực tế.
+The bean name and serializer configuration must match the Spring Session Redis version in use. Do not create a separate serializer just for benchmarking if the repository uses a different one; results will not reflect real byte counts.
 
-Có thể đo từng attribute trong test hoặc môi trường profiling:
+You can measure each attribute in tests or a profiling environment:
 
 ```java
 for (Map.Entry<String, Object> entry : session.getAttributeNames().stream()
@@ -157,28 +157,28 @@ for (Map.Entry<String, Object> entry : session.getAttributeNames().stream()
 }
 ```
 
-Đoạn mã chỉ minh họa trong test; việc đọc tất cả attributes có thể đánh dấu chúng là đã truy cập tùy `SaveMode` và implementation. Không ghi tên attribute nhạy cảm hoặc nội dung value ra log production. Trong production, ưu tiên metric tổng hợp theo nhóm attribute đã cho phép, hoặc thực hiện sampling có kiểm soát.
+This snippet is for test illustration; reading all attributes can mark them as accessed depending on `SaveMode` and the implementation. Do not log sensitive attribute names or values in production logs. In production, prefer aggregated metrics by approved attribute group, or perform controlled sampling.
 
-Tổng kích thước từng attribute không nhất thiết bằng tổng payload lưu thực tế: repository còn metadata, session ID, timestamps, expiry, index và encoding của Redis/JDBC. Hãy đo thêm tổng bytes theo key/session hoặc row khi môi trường test cho phép.
+The sum of individual attribute sizes does not necessarily equal total stored payload: the repository also stores metadata, session ID, timestamps, expiry, indexes, and Redis/JDBC encoding overhead. Measure total bytes per key/session or row as well when the test environment allows.
 
-## 8. Serializer ảnh hưởng CPU, kích thước và tương thích
+## 8. Serializer impact on CPU, size, and compatibility
 
-Serializer quyết định cách object được chuyển thành dữ liệu lưu trữ. Một số lựa chọn phổ biến có đặc tính khác nhau:
+The serializer determines how objects are converted into stored data. Common choices have different characteristics:
 
-| Lựa chọn | Ưu điểm | Đánh đổi |
+| Option | Pros | Trade-offs |
 |---|---|---|
-| Java native serialization | Có thể serialize object Java `Serializable`; ít cấu hình ban đầu | Coupling class/version, payload khó quan sát, rủi ro khi deserialize dữ liệu không tin cậy |
-| JSON serializer | Dễ quan sát và trao đổi giữa ngôn ngữ; schema có thể rõ ràng | Có thể verbose hơn, cần quản lý type/schema và cấu hình polymorphism an toàn |
-| Serializer nhị phân theo schema | Payload gọn và schema có thể kiểm soát | Cần quản lý schema/version và công cụ debug |
-| Serializer có nén | Giảm bytes lưu/truyền khi dữ liệu có thể nén | Tốn CPU, tăng latency và phức tạp tương thích |
+| Java native serialization | Can serialize Java `Serializable` objects; minimal initial setup | Class/version coupling, opaque payloads, risk when deserializing untrusted data |
+| JSON serializer | Easy to inspect and cross-language; explicit schema possible | Can be more verbose, requires type/schema management and safe polymorphism config |
+| Schema-based binary serializer | Compact payloads and controllable schemas | Requires schema/version management and debugging tooling |
+| Compressing serializer | Reduces stored/transferred bytes on compressible data | Costs CPU, adds latency, and complicates compatibility |
 
-Không có serializer nhanh nhất cho mọi dữ liệu. JSON có thể lớn hơn nhưng giảm coupling; định dạng nhị phân có thể nhỏ hơn nhưng cần schema; nén có lợi với text lặp lại nhưng ít lợi với dữ liệu đã nén như JPEG/ZIP.
+There is no fastest serializer for all data. JSON may be larger yet reduce coupling; binary formats may be smaller yet require schemas; compression helps repetitive text but offers little gain on already compressed data like JPEG/ZIP.
 
-Khi đổi serializer, mọi instance cùng đọc/ghi repository phải tương thích trong giai đoạn rolling deployment. Không triển khai một node ghi format mới trong khi node khác chỉ đọc được format cũ nếu cả hai cùng namespace. Có thể cần dual-read migration hoặc namespace version mới.
+When changing serializers, every instance reading/writing the repository must remain compatible during a rolling deployment. Do not deploy a node writing a new format while another node can only read the old format if both share a namespace. You may need dual-read migration or a new versioned namespace.
 
-## 9. Cấu hình serializer cho Redis Session
+## 9. Configuring a serializer for Redis Session
 
-Spring Session Redis cho phép ứng dụng cung cấp serializer mặc định qua bean có tên theo contract của phiên bản, thường là `springSessionDefaultRedisSerializer`. Ví dụ minh họa với JSON serializer:
+Spring Session Redis lets the application provide the default serializer via a bean named per the version's contract, typically `springSessionDefaultRedisSerializer`. Illustrative example using a JSON serializer:
 
 ```java
 @Configuration
@@ -191,104 +191,104 @@ class SessionSerializationConfiguration {
 }
 ```
 
-Đây là ví dụ khởi đầu. Trong ứng dụng thực tế, cần cấu hình Jackson modules, type metadata và allowlist type theo yêu cầu của các attributes đang lưu. Không bật default typing rộng cho dữ liệu lấy từ Redis nếu không có kiểm soát type an toàn. Cần kiểm thử `serialize` rồi `deserialize` cho principal, SecurityContext và DTO của ứng dụng.
+This is a starting example. In a real application, configure Jackson modules, type metadata, and type allowlists according to the attributes being stored. Do not enable broad default typing for data retrieved from Redis without safe type controls. Test `serialize` followed by `deserialize` for your principal, `SecurityContext`, and application DTOs.
 
-Với JDBC, cách chuyển attributes sang cột lưu trữ phụ thuộc `JdbcIndexedSessionRepository`, `ConversionService` và phiên bản Spring Session. Đừng giả định bean Redis serializer cũng được JDBC repository sử dụng. Hãy kiểm tra contract serialization của JDBC implementation và cấu hình riêng theo API được hỗ trợ.
+For JDBC, how attributes are converted into storage columns depends on `JdbcIndexedSessionRepository`, `ConversionService`, and the Spring Session version. Do not assume the Redis serializer bean is also used by the JDBC repository. Check the serialization contract of the JDBC implementation and configure it separately using supported APIs.
 
-## 10. SaveMode và số lượng attributes được ghi
+## 10. SaveMode and the number of attributes written
 
-`SaveMode` ảnh hưởng attributes nào được lưu khi session được save. Các chế độ thường gặp:
+`SaveMode` affects which attributes are saved when the session is persisted. Common modes:
 
-- `ON_SET_ATTRIBUTE`: ghi những attributes được đặt bằng API session trong request.
-- `ON_GET_ATTRIBUTE`: có thể ghi cả attributes đã được truy cập, tùy semantics implementation.
-- `ALWAYS`: ghi toàn bộ attributes.
+- `ON_SET_ATTRIBUTE`: writes attributes set via the session API during the request.
+- `ON_GET_ATTRIBUTE`: may also write attributes that were accessed, depending on implementation semantics.
+- `ALWAYS`: writes all attributes.
 
-Tên và chi tiết hành vi cần đối chiếu phiên bản Spring Session đang dùng. Điều quan trọng là `ON_SET_ATTRIBUTE` có thể giảm lượng serialization/ghi khi session chứa nhiều attributes nhưng request chỉ sửa một phần nhỏ. Tuy nhiên, nếu code sửa trực tiếp một object mutable lấy từ session mà không gọi `setAttribute` lại, repository có thể không nhận biết thay đổi.
+Exact names and behavioral details must be verified against your Spring Session version. Importantly, `ON_SET_ATTRIBUTE` can reduce serialization/writes when a session holds many attributes and a request modifies only a small subset. However, if code mutates a mutable object retrieved from the session directly without calling `setAttribute` again, the repository may not detect the change.
 
-Ví dụ:
+For example:
 
 ```java
 CartState cart = (CartState) session.getAttribute("cart");
 cart.add(item);
-// Không nhất thiết được nhận diện là attribute đã thay đổi.
+// Not necessarily detected as a modified attribute.
 
 session.setAttribute("cart", cart);
-// Đánh dấu lại attribute theo API session.
+// Explicitly marks the attribute via the session API.
 ```
 
-Nếu `cart` lớn, mỗi lần set lại có thể serialize toàn bộ object graph. Tốt hơn là lưu `cartId` trong session và cập nhật giỏ hàng ở service/database riêng nếu nghiệp vụ cần dữ liệu lớn hoặc cập nhật thường xuyên.
+If `cart` is large, re-setting it each time can serialize the entire object graph. It is better to store `cartId` in the session and update cart contents in a dedicated service/database if business logic requires large data or frequent updates.
 
-## 11. FlushMode và thời điểm truyền dữ liệu
+## 11. FlushMode and when data is transferred
 
-`FlushMode` điều khiển khi nào thay đổi session được flush xuống repository. Tùy repository và phiên bản, `ON_SAVE` thường gom thay đổi đến lúc save ở cuối request; `IMMEDIATE` có thể đẩy thay đổi ngay khi chúng xảy ra.
+`FlushMode` controls when session changes are flushed to the repository. Depending on the repository and version, `ON_SAVE` generally batches changes until save at request end; `IMMEDIATE` may push changes as they occur.
 
-| Chế độ | Hành vi tổng quát | Ảnh hưởng hiệu năng |
+| Mode | General behavior | Performance impact |
 |---|---|---|
-| `ON_SAVE` | Ghi khi session được save ở điểm lifecycle | Có cơ hội gom thay đổi và giảm round trip |
-| `IMMEDIATE` | Ghi ngay khi thay đổi được thực hiện | Có thể tăng số lệnh/round trip nếu request sửa nhiều lần |
+| `ON_SAVE` | Writes when session is saved at lifecycle point | Opportunity to batch changes and reduce round trips |
+| `IMMEDIATE` | Writes immediately as changes are made | Can increase command/round-trip count if request mutates multiple times |
 
-`ON_SAVE` có thể giảm số lần ghi nhưng dữ liệu chỉ được lưu khi request hoàn tất theo lifecycle. `IMMEDIATE` có thể phù hợp khi cần flush sớm, nhưng không có nghĩa toàn bộ nghiệp vụ được transaction nguyên tử. Hãy đo số lệnh Redis hoặc số câu SQL, thời gian response và hành vi khi request lỗi giữa chừng.
+`ON_SAVE` can reduce write count, though data is only persisted when the request reaches the lifecycle save point. `IMMEDIATE` may suit cases needing early flush, but does not make the overall business flow atomically transactional. Measure Redis command or SQL statement counts, response times, and behavior when requests fail mid-way.
 
-Đừng đổi FlushMode chỉ để giảm latency mà không kiểm tra semantics. Nếu request thay đổi một attribute nhiều lần, batch cuối request có thể chỉ ghi trạng thái cuối; immediate flush có thể gửi nhiều phiên bản trung gian.
+Do not change `FlushMode` solely to lower latency without checking semantics. If a request updates an attribute multiple times, batching at request end may write only the final state; immediate flush may send multiple intermediate versions.
 
-## 12. Redis: payload, hash fields và round trips
+## 12. Redis: payloads, hash fields, and round trips
 
-Redis repository thường lưu session dưới dạng cấu trúc key/hash cùng các key/index phụ trợ. Các attributes được serialize thành value; metadata như creation time, last access time và max inactive interval cũng được lưu để quản lý expiry.
+A Redis repository typically stores sessions as key/hash structures along with auxiliary keys/indexes. Attributes are serialized into values; metadata such as creation time, last access time, and max inactive interval are also stored to manage expiration.
 
-Chi phí thực tế gồm:
+Actual costs include:
 
-- Kích thước serialized value của mỗi attribute.
-- Số lượng attributes và số lần thay đổi.
-- Số lệnh Redis/round trips trong request.
-- TTL và metadata/index key phụ trợ.
-- Replication traffic và persistence/AOF/RDB overhead.
-- Latency mạng giữa application và Redis.
+- Serialized value size of each attribute.
+- Number of attributes and mutation frequency.
+- Number of Redis commands/round trips per request.
+- TTL and auxiliary metadata/index keys.
+- Replication traffic and persistence/AOF/RDB overhead.
+- Network latency between the application and Redis.
 
-Một attribute 100 KB được ghi ở mọi request có thể tạo lưu lượng lớn hơn một attribute 500 KB chỉ được ghi một lần khi tạo session. Cần đo bytes/request và write frequency, không chỉ đo kích thước session tại một thời điểm.
+A 100 KB attribute written on every request can generate more traffic than a 500 KB attribute written once at session creation. Measure bytes/request and write frequency, not just session size at a single point in time.
 
-Không tự thao tác trực tiếp cấu trúc key nội bộ của Spring Session bằng Redis command trong code nghiệp vụ. Format key, hash field, expiration marker và index có thể thay đổi theo repository/version. Dùng `SessionRepository` và API hỗ trợ.
+Do not manipulate Spring Session's internal key structure directly with Redis commands in business code. Key formats, hash fields, expiration markers, and indexes can change across repository implementations and versions. Use `SessionRepository` and supported APIs.
 
-## 13. JDBC: attributes table và chi phí truy vấn
+## 13. JDBC: attributes table and query cost
 
-Spring Session JDBC thường tách metadata session và attributes thành các bảng. Một session có thể tương ứng một hàng metadata và nhiều hàng attributes. Kích thước attributes ảnh hưởng dung lượng BLOB/serialized column, I/O, buffer, transaction log và backup.
+Spring Session JDBC typically separates session metadata and attributes into tables. One session can correspond to one metadata row and multiple attribute rows. Attribute sizes affect BLOB/serialized column storage, I/O, buffers, transaction logs, and backups.
 
-Các yếu tố cần đo:
+Factors to measure:
 
-- Số hàng attributes trung bình mỗi session.
-- Tổng bytes serialized trong các cột attribute.
-- Kích thước hàng metadata và index.
-- Số truy vấn load/save/delete trong mỗi request.
-- Lock duration, transaction time và connection pool wait.
-- Chi phí cleanup hàng hết hạn và index liên quan.
+- Average number of attribute rows per session.
+- Total serialized bytes in attribute columns.
+- Metadata row and index sizes.
+- Number of load/save/delete queries per request.
+- Lock duration, transaction time, and connection pool wait.
+- Cost of cleaning up expired rows and related indexes.
 
-Nếu session có nhiều attributes, repository có thể phải đọc nhiều hàng để dựng session. Nếu mỗi request chỉ thay đổi một attribute nhưng save policy khiến toàn bộ attributes được ghi lại, lượng I/O có thể tăng. Kiểm tra SQL thực tế và execution plan thay vì giả định chỉ có một câu lệnh cập nhật nhỏ.
+If a session has many attributes, the repository may have to read many rows to reconstruct the session. If a request changes only one attribute yet the save policy causes all attributes to be rewritten, I/O can grow. Inspect actual SQL and execution plans rather than assuming only a single small update runs.
 
-Không tối ưu bằng cách tự sửa bảng session ngoài repository nếu không nắm đầy đủ quan hệ attributes, expiry và index. Các thao tác SQL thủ công có thể làm dữ liệu không nhất quán hoặc bỏ qua event.
+Do not optimize by modifying session tables directly outside the repository unless you fully understand attribute, expiry, and index relationships. Manual SQL operations can leave inconsistent data or bypass events.
 
-## 14. Tính tổng lưu lượng theo tần suất request
+## 14. Calculating total bandwidth by request rate
 
-Giả sử một session có 40 KB serialized attributes. Nếu 100 request/giây đều tải toàn bộ session, lượng đọc lý thuyết có thể xấp xỉ 4 MB/s trước overhead. Nếu mỗi request cũng ghi lại toàn bộ 40 KB, lượng ghi có thể tương tự. Con số thật phụ thuộc implementation, compression, caching, `SaveMode`, `FlushMode` và số attributes thực sự được tải/ghi.
+Suppose a session has 40 KB of serialized attributes. If 100 requests/second all load the entire session, theoretical read throughput is roughly 4 MB/s before overhead. If each request also writes back all 40 KB, write throughput can be similar. Real numbers depend on the implementation, compression, caching, `SaveMode`, `FlushMode`, and how many attributes are actually loaded/written.
 
-Đây là lý do cần đo:
+This is why you should measure:
 
-- Bytes đọc mỗi request.
-- Bytes ghi mỗi request.
-- Tỷ lệ request có session và tỷ lệ request thay đổi session.
-- Số lần serialize/deserialize.
-- Số command/SQL statement và round trip.
-- Phân bố kích thước p50/p95/p99.
+- Bytes read per request.
+- Bytes written per request.
+- Share of requests with a session and share of requests mutating the session.
+- Number of serializations/deserializations.
+- Number of commands/SQL statements and round trips.
+- p50/p95/p99 size distribution.
 
-Một session lớn không phải lúc nào cũng gây vấn đề nếu rất ít request truy cập nó. Một session vừa phải nhưng được đọc/ghi trên mọi API request có thể tạo tải đáng kể.
+A large session does not always cause problems if very few requests access it. A moderate session read/written on every API request can create substantial load.
 
-## 15. Đo kích thước và thời gian serialization
+## 15. Measuring serialization size and duration
 
-Benchmark nên tách ít nhất ba thao tác:
+Benchmarks should isolate at least three operations:
 
-1. Serialize object/attribute sang byte.
-2. Deserialize byte về object.
-3. Lưu và tải session qua repository thật.
+1. Serializing an object/attribute to bytes.
+2. Deserializing bytes back to an object.
+3. Saving and loading a session via the real repository.
 
-Ví dụ đo trong test/profiling:
+Measurement example in tests/profiling:
 
 ```java
 long start = System.nanoTime();
@@ -303,75 +303,75 @@ System.out.printf("bytes=%d serializeNs=%d deserializeNs=%d%n",
         payload.length, serializeNanos, deserializeNanos);
 ```
 
-Đây là micro-measurement đơn giản để minh họa. Không dùng một lần chạy làm benchmark kết luận. Cần warmup, nhiều lần lặp, cùng JVM/config, nhiều kích thước dữ liệu, đo phân vị và dùng JMH nếu cần benchmark serializer cô lập. Sau đó vẫn phải đo end-to-end với Redis/JDBC vì network, connection pool và repository lifecycle có thể chiếm phần lớn thời gian.
+This is a simple micro-measurement for illustration. Do not treat a single run as a conclusive benchmark. Use warmups, multiple iterations, identical JVM/config, varied payload sizes, percentile reporting, and JMH if benchmarking the serializer in isolation. Afterward, still measure end-to-end with Redis/JDBC because network, connection pools, and repository lifecycle can dominate total time.
 
-## 16. Compression: khi nào có ích?
+## 16. Compression: when does it help?
 
-Nén có thể giảm bytes nếu attributes chứa nhiều text lặp lại hoặc JSON có tính dư thừa. Tuy nhiên, nén làm tăng CPU và có thể tăng latency, đặc biệt khi request phải giải nén trước khi dùng session. Dữ liệu ảnh, ZIP hoặc payload đã nén thường không giảm đáng kể.
+Compression can reduce bytes if attributes contain repetitive text or verbose JSON. However, compression consumes CPU and can increase latency, especially when requests must decompress before using the session. Images, ZIPs, or already-compressed payloads usually do not shrink meaningfully.
 
-Nếu cân nhắc nén:
+If considering compression:
 
-- Đo tỷ lệ nén trên dữ liệu production-like, không chỉ dữ liệu nhân tạo.
-- Đo CPU serialize/compress và decompress.
-- Chọn ngưỡng kích thước để chỉ nén payload lớn nếu implementation cho phép.
-- Gắn version/format marker để đọc dữ liệu cũ trong rolling deployment.
-- Kiểm tra memory spike do buffer nén/giải nén.
-- Đánh giá replication/backup và chi phí CPU ở Redis/JDBC client.
+- Measure compression ratio on production-like data, not synthetic strings.
+- Measure serialize/compress and decompress CPU.
+- Pick a size threshold to compress only large payloads if the implementation allows.
+- Attach a version/format marker to read old data during rolling deployments.
+- Watch for memory spikes from compression/decompression buffers.
+- Evaluate replication/backup gains versus CPU cost on Redis/JDBC clients.
 
-Không nén trước rồi lưu một chuỗi Base64 của dữ liệu nén; Base64 làm tăng kích thước khoảng một phần ba so với byte gốc. Nếu serializer hỗ trợ byte array trực tiếp, tránh chuyển vòng qua Base64 không cần thiết.
+Do not compress first and then store a Base64 string of the compressed data; Base64 inflates size by roughly one-third over raw bytes. If the serializer supports byte arrays directly, avoid unnecessary Base64 round-trips.
 
-## 17. Đừng dùng session làm cache dữ liệu lớn
+## 17. Do not use the session as a large data cache
 
-Session có vòng đời và semantics gắn với người dùng/trình duyệt. Cache dữ liệu lớn thường cần eviction, TTL, keying, invalidation và chia sẻ giữa nhiều người dùng khác nhau. Đưa cache vào session có thể nhân bản cùng một payload cho mỗi người dùng và khiến mỗi request tải dữ liệu không cần thiết.
+A session has a lifecycle and semantics tied to a user/browser. Large data caches usually need eviction, TTL, keying, invalidation, and sharing across users. Putting a cache in the session can duplicate the same payload per user and force every request to load unnecessary data.
 
-Ví dụ, thay vì lưu kết quả tìm kiếm 500 sản phẩm trong session, có thể lưu:
+For example, instead of storing 500 search result products in the session, store:
 
 ```java
 session.setAttribute("searchResultId", resultSetId);
 ```
 
-Kết quả thực tế nằm trong cache/service có TTL và giới hạn dung lượng. Cần xác minh quyền sở hữu `resultSetId` trước khi trả dữ liệu để người dùng không đọc kết quả của người khác.
+The actual results live in a cache/service with TTL and capacity bounds. Verify ownership of `resultSetId` before returning data so users cannot read another user's results.
 
-Với giỏ hàng, lưu `cartId` trong session và giữ nội dung trong kho nghiệp vụ. Điều này cũng giúp nhiều thiết bị hoặc service cùng cập nhật cart theo transaction phù hợp.
+For shopping carts, store `cartId` in the session and keep contents in a business store. This also allows multiple devices or services to update the cart under proper transactions.
 
-## 18. Kích thước principal và SecurityContext
+## 18. Principal and SecurityContext size
 
-Spring Security có thể lưu SecurityContext trong session. Nếu principal là object lớn chứa toàn bộ profile, permissions chi tiết, danh sách tenant hoặc các entity quan hệ, mỗi lần session được serialize có thể kéo theo payload lớn.
+Spring Security can store `SecurityContext` in the session. If the principal is a large object containing a full profile, granular permissions, tenant lists, or entity relationships, every session serialization may drag along a heavy payload.
 
-Thiết kế principal nên giữ thông tin cần cho authentication và authorization:
+Design the principal to keep only what is needed for authentication and authorization:
 
-- Subject/user ID ổn định.
-- Authorities/scopes cần thiết và có kích thước kiểm soát.
-- Tenant hoặc security context tối thiểu nếu cần.
-- Không lưu password, token bí mật hoặc hồ sơ đầy đủ.
-- Không giữ entity ORM, lazy collection hoặc object phụ thuộc service.
+- Stable subject/user ID.
+- Required authorities/scopes with bounded size.
+- Minimal tenant or security context if needed.
+- Never store passwords, secret tokens, or full profiles.
+- Never hold ORM entities, lazy collections, or service-dependent objects.
 
-Nếu quyền thay đổi thường xuyên, cân nhắc tải authorization từ service/cache có TTL ngắn hoặc dùng version để phát hiện context cũ. Giảm kích thước principal không được làm mất thông tin cần để xác thực đúng; phải kiểm thử cả authorization và serialization.
+If permissions change frequently, consider loading authorization from a short-TTL service/cache or using a version marker to detect stale contexts. Shrinking the principal must not drop data required for proper authentication; test both authorization and serialization.
 
-## 19. Session attributes mutable và dirty tracking
+## 19. Mutable session attributes and dirty tracking
 
-Một lỗi hiệu năng và correctness có thể xuất hiện khi attribute là object mutable:
+A performance and correctness bug can appear when an attribute is a mutable object:
 
 ```java
 List<String> filters = (List<String>) session.getAttribute("filters");
 filters.add("active");
 ```
 
-Repository có thể không biết attribute đã thay đổi nếu ứng dụng không gọi lại `setAttribute`, tùy `SaveMode` và cách implementation theo dõi truy cập/thay đổi. Nếu dùng `ON_SET_ATTRIBUTE`, hãy đặt lại attribute sau khi sửa:
+The repository may not know the attribute changed if the application does not call `setAttribute` again, depending on `SaveMode` and how the implementation tracks reads/writes. If using `ON_SET_ATTRIBUTE`, re-set the attribute after mutating it:
 
 ```java
 session.setAttribute("filters", filters);
 ```
 
-Tuy nhiên, đặt lại một collection lớn có thể làm toàn bộ collection được serialize. Nếu filters có thể được biểu diễn bằng một vài tham số nhỏ, lưu cấu trúc nhỏ hơn. Nếu cần cập nhật collection lớn thường xuyên, cân nhắc kho dữ liệu nghiệp vụ riêng.
+However, re-setting a large collection can serialize the entire collection. If filters can be represented as a few small parameters, store a smaller structure. If a large collection must be updated frequently, consider a separate business store.
 
-Không giả định chỉ một phần tử thay đổi thì serializer chỉ gửi phần tử đó. Nhiều serializer serialize toàn bộ object graph của attribute.
+Do not assume that changing one element causes the serializer to send only that element. Many serializers serialize the attribute's entire object graph.
 
-## 20. Giảm số lần ghi bằng cách chỉ lưu khi thay đổi
+## 20. Reducing writes by saving only on actual change
 
-Một request có thể đọc session nhưng không thay đổi attributes. Nếu code gọi `setAttribute` với cùng giá trị một cách vô điều kiện, repository có thể đánh dấu attribute cần ghi dù giá trị không đổi.
+A request may read the session without modifying attributes. If code unconditionally calls `setAttribute` with the same value, the repository may mark the attribute for writing even though the value did not change.
 
-Trước khi đặt lại attribute, có thể so sánh giá trị mới với giá trị hiện tại:
+Before re-setting an attribute, you can compare the new value with the current value:
 
 ```java
 Object current = session.getAttribute("locale");
@@ -380,108 +380,108 @@ if (!Objects.equals(current, requestedLocale)) {
 }
 ```
 
-Không nên thêm so sánh sâu cho object graph lớn nếu chi phí `equals()` cao hơn việc ghi. Tốt nhất là lưu dữ liệu nhỏ, immutable và chỉ thay đổi khi thực sự cần. Đo write frequency và bytes ghi để xác định có lợi hay không.
+Do not add deep equality checks for large object graphs if `equals()` costs more than writing. Better yet, store small, immutable data and mutate only when truly necessary. Measure write frequency and bytes written to confirm whether it helps.
 
-## 21. Giới hạn kích thước session và bảo vệ trước payload bất thường
+## 21. Session size limits and guarding against abnormal payloads
 
-Spring Session không phải lúc nào cũng áp một giới hạn byte tổng quát cho toàn bộ attributes. Ứng dụng nên đặt giới hạn ở tầng nghiệp vụ:
+Spring Session does not always enforce a global byte limit across all attributes. Applications should enforce limits at the business layer:
 
-- Giới hạn số phần tử của collection được đưa vào session.
-- Giới hạn độ dài chuỗi và kích thước DTO.
-- Không nhận object tùy ý từ client rồi serialize thẳng vào session.
-- Từ chối file, ảnh hoặc payload lớn; lưu ở object storage.
-- Đặt ngưỡng cảnh báo cho session size p95/p99.
-- Kiểm tra session size trước khi lưu nếu yêu cầu ứng dụng cần hard limit.
+- Cap element counts of collections placed in the session.
+- Limit string lengths and DTO sizes.
+- Never accept arbitrary objects from clients and serialize them straight into the session.
+- Reject files, images, or large payloads; store them in object storage.
+- Set alert thresholds for p95/p99 session size.
+- Check session size before saving if the application requires a hard limit.
 
-Nếu tự xây `SessionRepository` wrapper để áp giới hạn, phải xử lý cả create/save và không làm mất semantics của expiration/index. Khi vượt giới hạn, trả lỗi nghiệp vụ rõ ràng hoặc loại bỏ dữ liệu không thiết yếu; không âm thầm truncate serialized bytes vì sẽ làm payload không đọc được.
+If building a custom `SessionRepository` wrapper to enforce limits, handle both create and save without breaking expiration/index semantics. When exceeding the limit, return a clear business error or drop non-essential data; never silently truncate serialized bytes, as that renders the payload unreadable.
 
-## 22. Theo dõi metrics hiệu năng
+## 22. Monitoring performance metrics
 
-Không nên log toàn bộ attributes để đo kích thước. Có thể thu thập metric tổng hợp:
+Do not log full attributes to measure size. Collect aggregated metrics instead:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Session size bytes p50/p95/p99 | Phân bố payload session |
-| Attribute size theo nhóm cho phép | Tìm nguồn làm session phình to |
-| Serialize/deserialize duration | CPU cost của serializer |
-| Repository load/save latency | Thời gian đọc/ghi Redis/JDBC |
-| Bytes read/write | Lưu lượng mạng session store |
-| Commands/SQL per request | Round trips và số thao tác |
-| Active sessions | Quy mô dữ liệu sống |
-| Session attributes count | Số lượng object cần quản lý |
-| Error rate serialize/deserialize | Tương thích schema và dữ liệu lỗi |
-| Connection pool wait/Redis latency | Áp lực hạ tầng |
+| Session size bytes p50/p95/p99 | Session payload distribution |
+| Attribute size by approved group | Pinpoints sources of session bloat |
+| Serialize/deserialize duration | CPU cost of the serializer |
+| Repository load/save latency | Redis/JDBC read/write time |
+| Bytes read/write | Session store network traffic |
+| Commands/SQL per request | Round trips and operation counts |
+| Active sessions | Scale of live data |
+| Session attributes count | Number of objects managed |
+| Serialize/deserialize error rate | Schema compatibility and corrupt data |
+| Connection pool wait/Redis latency | Infrastructure pressure |
 
-Theo dõi p95/p99 và phân bố, không chỉ average. Gắn nhãn metric bằng application/instance/repository type; tránh gắn username, email, session ID hoặc cart ID vì tạo cardinality cao và có thể chứa dữ liệu cá nhân.
+Track p95/p99 and distributions, not just averages. Tag metrics with application/instance/repository type; avoid tagging with username, email, session ID, or cart ID because they create high cardinality and can contain personal data.
 
-## 23. Kiểm thử hiệu năng có kiểm soát
+## 23. Controlled performance testing
 
-Một benchmark hữu ích cần nhiều nhóm session:
+A useful benchmark needs multiple session groups:
 
-| Nhóm | Dữ liệu mẫu | Mục tiêu |
+| Group | Sample data | Goal |
 |---|---|---|
-| Nhỏ | Một vài ID và cờ trạng thái | Baseline |
-| Vừa | Principal gọn, preference, workflow DTO | Workload thường gặp |
-| Lớn | Collection có hàng trăm phần tử | Xác định điểm bắt đầu tăng latency |
-| Rất lớn | Payload gần ngưỡng ứng dụng cho phép | Kiểm tra memory, timeout và bảo vệ |
-| Mutable | Collection thay đổi một phần tử | Kiểm tra dirty tracking và serialization |
-| Không đổi | Request đọc session nhưng không sửa | Đo write amplification |
+| Small | A few IDs and status flags | Baseline |
+| Medium | Lean principal, preferences, workflow DTO | Typical workload |
+| Large | Collection with hundreds of items | Identify where latency starts climbing |
+| Very large | Payload near the application limit | Test memory, timeouts, and guards |
+| Mutable | Collection with one item modified | Test dirty tracking and serialization |
+| Unchanged | Request reads session without modifying | Measure write amplification |
 
-Chạy cùng workload trên Redis và JDBC nếu ứng dụng hỗ trợ cả hai. Đo throughput, latency p50/p95/p99, CPU, heap, GC, bytes mạng, repository commands/SQL và session size. Thực hiện warmup và đủ thời gian để TTL/cleanup/replication thể hiện hành vi thực.
+Run the same workload on both Redis and JDBC if the application supports both. Measure throughput, p50/p95/p99 latency, CPU, heap, GC, network bytes, repository commands/SQL, and session size. Warm up properly and run long enough for TTL/cleanup/replication to show real behavior.
 
-Không benchmark chỉ bằng serializer trong bộ nhớ rồi suy ra hiệu năng end-to-end. Cũng không chạy stress test trên kho production có session thật nếu chưa có kế hoạch tải và cách ly.
+Do not benchmark solely with an in-memory serializer and extrapolate end-to-end performance. Also do not run stress tests against a production store holding real sessions without load planning and isolation.
 
-## 24. Chẩn đoán vấn đề kích thước và lưu lượng
+## 24. Diagnosing size and traffic issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to inspect |
 |---|---|---|
-| Request tăng latency khi đăng nhập | Principal/SecurityContext lớn hoặc serialization đắt | Đo serialized bytes và thời gian serialize |
-| Redis network throughput tăng | Session lớn hoặc ghi lại nhiều lần | Đo bytes/request, SaveMode và FlushMode |
-| JDBC write amplification | Nhiều attributes bị ghi lại hoặc nhiều hàng attribute | Kiểm tra SQL và row count |
-| Heap/GC tăng khi session load | Object graph lớn, collection capacity hoặc deserialize nhiều | Heap profile và attribute inventory |
-| P99 cao nhưng average ổn | Một số session có payload rất lớn | Phân bố p95/p99 và top size trong test |
-| Session save chậm sau thay đổi nhỏ | Attribute mutable lớn bị serialize toàn bộ | Đo từng attribute và cân nhắc ID reference |
-| Backup/replication tăng dung lượng | Session payload lớn và TTL dài | Kiểm tra active session count, bytes và retention |
-| Deserialize lỗi sau rolling deploy | Serializer/class/schema không tương thích | Kiểm tra version marker và compatibility tests |
+| Request latency spikes on login | Large Principal/SecurityContext or expensive serialization | Measure serialized bytes and serialization time |
+| Redis network throughput increases | Large session or repeated re-writes | Measure bytes/request, SaveMode, and FlushMode |
+| JDBC write amplification | Many attributes rewritten or many attribute rows | Inspect SQL and row counts |
+| Heap/GC spikes on session load | Large object graphs, collection capacities, or heavy deserialization | Heap profile and attribute inventory |
+| High p99 with stable average | A few sessions have very large payloads | Check p95/p99 distribution and top sizes in tests |
+| Session save slow after minor edit | Large mutable attribute serialized in full | Measure per-attribute sizes and consider ID references |
+| Backup/replication storage grows | Large session payloads and long TTLs | Check active session count, bytes, and retention |
+| Deserialization errors after rolling deploy | Incompatible serializer/class/schema | Check version markers and compatibility tests |
 
-Không ghi payload vào log để tìm attribute lớn. Dùng test/profiling có dữ liệu giả, metric tổng hợp hoặc instrumentation chỉ ghi kích thước và tên nhóm attribute đã được duyệt.
+Do not dump payloads into logs to find large attributes. Use tests/profiling with synthetic data, aggregated metrics, or instrumentation that logs only byte sizes and approved attribute group names.
 
-## 25. Quy trình tối ưu theo thứ tự ưu tiên
+## 25. Prioritized optimization workflow
 
-1. Đo session size p50/p95/p99 và bytes đọc/ghi trên repository thật.
-2. Xác định attribute lớn nhất và tần suất nó được đọc/ghi.
-3. Loại bỏ dữ liệu dư thừa, entity lớn, file và cache khỏi session.
-4. Thay object graph bằng ID hoặc DTO tối thiểu.
-5. Giữ principal và SecurityContext gọn nhưng vẫn đủ cho authorization.
-6. Kiểm tra mutable attributes và bảo đảm dirty tracking đúng.
-7. Chọn SaveMode/FlushMode theo pattern đọc/ghi thực tế.
-8. Benchmark serializer với dữ liệu production-like và kiểm thử tương thích giữa instance.
-9. Chỉ thêm compression nếu tiết kiệm bytes lớn hơn chi phí CPU/latency.
-10. Theo dõi Redis/JDBC network, query/command count, heap, GC và p99 sau triển khai.
+1. Measure session size p50/p95/p99 and bytes read/written against the real repository.
+2. Identify the largest attributes and how often they are read/written.
+3. Remove redundant data, large entities, files, and caches from the session.
+4. Replace object graphs with IDs or minimal DTOs.
+5. Keep principal and SecurityContext lean while still sufficient for authorization.
+6. Audit mutable attributes and ensure dirty tracking works correctly.
+7. Choose SaveMode/FlushMode according to real read/write patterns.
+8. Benchmark serializers with production-like data and test cross-instance compatibility.
+9. Add compression only if byte savings outweigh CPU/latency cost.
+10. Monitor Redis/JDBC network, query/command counts, heap, GC, and p99 after deployment.
 
-## 26. Checklist trước khi phát hành
+## 26. Pre-release checklist
 
-| Kiểm tra | Điều kiện đạt |
+| Check | Passing condition |
 |---|---|
-| Attribute inventory | Mỗi attribute có mục đích và owner rõ ràng |
-| Session size | Có số đo p50/p95/p99, không chỉ average |
-| Object graph | Không chứa entity/proxy/file/cache lớn không cần thiết |
-| Serializer | Đo bằng serializer thực tế của repository |
-| Compatibility | Các instance đang chạy đọc được dữ liệu do nhau ghi |
-| SaveMode | Chỉ ghi attributes cần thiết theo semantics đã kiểm thử |
-| FlushMode | Số round trip và thời điểm lưu phù hợp yêu cầu |
-| Network | Đo bytes read/write và repository latency |
-| Security | Không log payload, cookie hoặc token |
-| Limits | Có giới hạn cho collection/string/payload bất thường |
-| Regression | Có test cho session nhỏ, lớn, mutable và không thay đổi |
+| Attribute inventory | Every attribute has a clear purpose and owner |
+| Session size | p50/p95/p99 measured, not just average |
+| Object graph | Free of unnecessary entities/proxies/files/large caches |
+| Serializer | Measured with the repository's actual serializer |
+| Compatibility | Running instances can read data written by one another |
+| SaveMode | Writes only necessary attributes per tested semantics |
+| FlushMode | Round-trip count and save timing meet requirements |
+| Network | Bytes read/write and repository latency measured |
+| Security | No payloads, cookies, or tokens logged |
+| Limits | Bounds enforced on abnormal collections/strings/payloads |
+| Regression | Tests cover small, large, mutable, and unchanged sessions |
 
-## 27. Tài liệu chính thức để đối chiếu
+## 27. Official documentation references
 
-Tên property, serializer bean và hành vi repository phụ thuộc phiên bản. Khi triển khai, đối chiếu tài liệu của đúng dòng Spring Session/Spring Boot:
+Property names, serializer beans, and repository behavior depend on version. When implementing, verify against the documentation for your exact Spring Session/Spring Boot line:
 
 - [Spring Session — Redis configuration](https://docs.spring.io/spring-session/reference/configuration/redis.html)
 - [Spring Session — JDBC configuration](https://docs.spring.io/spring-session/reference/configuration/jdbc.html)
 - [Spring Session — API reference](https://docs.spring.io/spring-session/reference/api.html)
 - [Spring Data Redis — Serialization](https://docs.spring.io/spring-data/redis/reference/redis/template.html)
 
-Kích thước session attributes ảnh hưởng trực tiếp tới heap, serialization, dung lượng Redis/JDBC và lưu lượng giữa ứng dụng với kho dữ liệu. Hãy đo bằng serializer thật, phân tích từng attribute và tần suất ghi, rồi thay object graph lớn bằng ID hoặc DTO nhỏ. `SaveMode` và `FlushMode` có thể giảm write amplification nhưng không thay thế thiết kế dữ liệu gọn. Tối ưu cần giữ tương thích giữa các instance và đo end-to-end, bao gồm p95/p99, CPU, GC, network và repository latency.
+Session attribute size directly affects heap usage, serialization, Redis/JDBC capacity, and traffic between the application and data store. Measure with the real serializer, analyze each attribute and write frequency, and replace large object graphs with IDs or small DTOs. `SaveMode` and `FlushMode` can reduce write amplification but do not replace lean data design. Optimizations must preserve cross-instance compatibility and be measured end-to-end, including p95/p99, CPU, GC, network, and repository latency.

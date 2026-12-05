@@ -1,14 +1,14 @@
-# Tích hợp xác thực và ánh xạ quyền từ nhóm
+# Integrating Authentication and Mapping Authorities from Groups
 
-Trong **SPRING_DATA_LDAP**, chúng ta dùng Java, Spring Data LDAP repository và `LdapTemplate` để truy cập một LDAP directory gồm các entry có DN (*Distinguished Name*), `objectClass`, schema và thuộc tính phân cấp. Bên cạnh thao tác CRUD và tìm kiếm, một ứng dụng doanh nghiệp thường cần **cho người dùng đăng nhập bằng tài khoản LDAP** rồi xác định **người đó được sử dụng chức năng nào** dựa trên membership trong các nhóm của directory.
+In **SPRING_DATA_LDAP**, we use Java, Spring Data LDAP repositories, and `LdapTemplate` to access an LDAP directory containing entries with DNs (*Distinguished Names*), `objectClass` values, schemas, and hierarchical attributes. Beyond CRUD and search, an enterprise application often needs to **authenticate users against LDAP accounts** and determine **which features each user can access** based on directory group memberships.
 
-Đây là một bài **thực hành tích hợp**: dùng **Spring Security LDAP** để thực hiện xác thực và tải quyền; dùng **Spring Data LDAP/Spring LDAP** cho phần truy vấn dữ liệu nghiệp vụ. Hai tầng cùng nói chuyện với directory nhưng **không cùng nhiệm vụ**. Bài xây dựng một ứng dụng danh bạ nội bộ có hai quyền `PEOPLE_READ` và `PEOPLE_EDIT`, được ánh xạ từ hai nhóm `app_readers` và `app_editors`.
+This is an **integration lab**: using **Spring Security LDAP** for authentication and authority loading, and **Spring Data LDAP / Spring LDAP** for business data queries. Both layers talk to the directory, yet they have **distinct responsibilities**. This lesson builds an internal directory application with two authorities, `PEOPLE_READ` and `PEOPLE_EDIT`, mapped from two groups, `app_readers` and `app_editors`.
 
-**Điều người học cần làm được:** cấu hình kết nối LDAPS, tạo dữ liệu LDIF mẫu, xác thực bằng LDAP Bind, tìm nhóm bằng giá trị `member` chứa **DN đầy đủ** của người dùng, chỉ cho phép các nhóm đã được phê duyệt cấp quyền ứng dụng, bảo vệ HTTP endpoint, kiểm thử các trường hợp đúng/sai và hiểu thời điểm quyền thay đổi có hiệu lực.
+**What you will achieve:** configure an LDAPS connection, prepare sample LDIF data, authenticate via LDAP Bind, look up groups by a `member` attribute containing the user's **full DN**, allow only approved groups to grant application authorities, protect HTTP endpoints, test valid/invalid scenarios, and understand when membership changes take effect.
 
-## 1. Bài toán và kết quả mong đợi
+## 1. Problem Statement and Expected Outcomes
 
-Giả sử tổ chức dùng LDAP với nhánh:
+Suppose an organization uses LDAP with this structure:
 
 ```text
 dc=example,dc=org
@@ -22,16 +22,16 @@ dc=example,dc=org
     └── cn=ldap-reader
 ```
 
-Quy ước của ứng dụng:
+Application rules:
 
-| Tài khoản | Nhóm LDAP | Quyền ứng dụng | Kỳ vọng |
+| Account | LDAP Group | Application Authorities | Expectation |
 |---|---|---|---|
-| `lan` | `app_readers` | `PEOPLE_READ` | Được xem hồ sơ, không được chỉnh sửa |
-| `binh` | `app_editors` | `PEOPLE_READ`, `PEOPLE_EDIT` | Được xem và chỉnh sửa |
-| Tài khoản hợp lệ nhưng không thuộc hai nhóm | Nhóm khác hoặc không có nhóm | Không có quyền nghiệp vụ | Đăng nhập có thể thành công nhưng bị từ chối khi vào API |
-| Sai mật khẩu / DN không tồn tại | Không xác thực được | Không cấp quyền | Không tạo phiên đăng nhập hợp lệ |
+| `lan` | `app_readers` | `PEOPLE_READ` | Can view profiles; cannot edit |
+| `binh` | `app_editors` | `PEOPLE_READ`, `PEOPLE_EDIT` | Can view and edit |
+| Valid account outside both groups | Other group or no group | No business authorities | Login may succeed, but API calls are denied |
+| Wrong password / nonexistent DN | Authentication fails | No authorities granted | No valid authenticated session created |
 
-Khi đó:
+Flow:
 
 ```text
                      LOGIN (uid + password)
@@ -39,20 +39,20 @@ Khi đó:
                                v
                          Spring Security
                                |
-                  Tìm DN người dùng qua LDAP
+                  Search user DN via LDAP
                                |
                                v
-                     Bind bằng mật khẩu user
+                     Bind with user password
                        /                \
                      FAIL              SUCCESS
                       |                   |
-                 Không đăng nhập      Tìm nhóm theo DN
+                 Login denied      Search groups by DN
                                           |
                                           v
                            cn=app_readers / app_editors
                                           |
                                           v
-                           Allowlist ánh xạ authority
+                           Allowlist authority mapping
                                           |
                                           v
                              SecurityContext / Session
@@ -60,47 +60,47 @@ Khi đó:
                        +------------------+------------------+
                        |                                     |
               GET /api/people/...                     POST /api/people/...
-              cần PEOPLE_READ                        cần PEOPLE_EDIT
+              requires PEOPLE_READ                    requires PEOPLE_EDIT
                        |                                     |
                        +------------------+------------------+
                                           |
                                           v
                           Spring Data LDAP / LdapTemplate
-                             (dịch vụ truy vấn dữ liệu)
+                             (data query service)
 ```
 
-**Đặc biệt:** membership trong LDAP không nhất thiết là authority của Spring Security. Nhóm có thể được tên là `app_editors`, nhưng Spring Security kiểm soát HTTP bằng `GrantedAuthority`. Ứng dụng cần **một quy tắc ánh xạ rõ ràng, có kiểm soát**, không gán quyền admin chỉ vì LDAP trả về một tên nhóm giống `admins`.
+**Important:** LDAP group membership is not automatically a Spring Security authority. A group may be named `app_editors`, while Spring Security guards HTTP endpoints using `GrantedAuthority`. The application needs **an explicit, controlled mapping rule**—never grant admin rights merely because LDAP returns a group named something like `admins`.
 
-## 2. Phân biệt Authentication và Authorization
+## 2. Distinguishing Authentication and Authorization
 
-**Authentication (xác thực):** người dùng có đúng là `lan` và có credential hợp lệ theo LDAP server không?
+**Authentication:** Is the user really `lan` with valid credentials according to the LDAP server?
 
-**Authorization (phân quyền):** sau khi xác thực, `lan` có được mở API xem danh bạ, sửa hồ sơ hoặc quản lý nhóm không?
+**Authorization:** Once authenticated, is `lan` allowed to call APIs to view the directory, edit profiles, or manage groups?
 
-Trong Spring Security:
+In Spring Security:
 
-| Thành phần | Nhiệm vụ |
+| Component | Responsibility |
 |---|---|
-| `AuthenticationManager` | Nhận yêu cầu đăng nhập và điều phối xác thực |
-| `LdapBindAuthenticationManagerFactory` | Cấu hình luồng LDAP Bind authentication |
-| `BindAuthenticator` (do factory tạo) | Tìm DN người dùng rồi thực hiện Bind bằng password được cung cấp |
-| `DefaultLdapAuthoritiesPopulator` | Tìm các entry nhóm chứa người dùng, đọc tên nhóm |
-| `LdapAuthoritiesPopulator` tùy biến | Chỉ chuyển nhóm được tin cậy thành authority ứng dụng |
-| `GrantedAuthority` | Quyền đã được gắn vào `Authentication` |
-| `SecurityFilterChain` | Quy định endpoint nào yêu cầu authority nào |
-| `LdapTemplate` hoặc `LdapRepository` | Đọc/ghi các entry LDAP cho chức năng nghiệp vụ; không tự động xác thực người dùng |
+| `AuthenticationManager` | Receives login requests and coordinates authentication |
+| `LdapBindAuthenticationManagerFactory` | Configures the LDAP Bind authentication flow |
+| `BindAuthenticator` (created by factory) | Searches for the user's DN and performs Bind with the supplied password |
+| `DefaultLdapAuthoritiesPopulator` | Finds group entries containing the user and reads group names |
+| Custom `LdapAuthoritiesPopulator` | Converts only trusted groups into application authorities |
+| `GrantedAuthority` | Permission attached to `Authentication` |
+| `SecurityFilterChain` | Specifies which endpoints require which authorities |
+| `LdapTemplate` or `LdapRepository` | Reads/writes LDAP entries for business features; does not authenticate users automatically |
 
-Spring Data LDAP repository cung cấp cách truy cập và ánh xạ dữ liệu. Nó **không tự tạo một cơ chế đăng nhập hay gán Spring Security roles** khi bạn chỉ khai báo `LdapRepository<PersonEntry>`. Tương tự, một phép `ldapTemplate.lookup(...)` chạy bằng service account đọc được user **không chứng minh user đã cung cấp đúng password**.
+A Spring Data LDAP repository provides data access and mapping. It **does not create a login mechanism or assign Spring Security roles** simply because you declare `LdapRepository<PersonEntry>`. Likewise, a successful `ldapTemplate.lookup(...)` executed with a service account **does not prove that a user provided the correct password**.
 
-Spring Security LDAP sử dụng **LDAP Bind** thay vì yêu cầu tải thuộc tính `userPassword` về Java rồi tự so sánh. Trong Bind authentication, mật khẩu được LDAP server xác thực; ứng dụng phải truyền credential trên kênh TLS hợp lệ và tránh ghi thông tin đó vào log.
+Spring Security LDAP uses **LDAP Bind** instead of downloading the `userPassword` attribute into Java and comparing it locally. In Bind authentication, the password is verified by the LDAP server; the application must transmit credentials over a valid TLS channel and avoid logging them.
 
-## 3. Thiết kế directory và dữ liệu LDIF thực hành
+## 3. Designing the Directory and Sample LDIF Data
 
-Ví dụ này dùng **OpenLDAP hoặc LDAP server test tương thích** với `inetOrgPerson` và `groupOfNames`. Bạn cần một naming context `dc=example,dc=org`. Thay tên host, bind account, password và schema cho môi trường thực.
+This example uses **OpenLDAP or a compatible test LDAP server** supporting `inetOrgPerson` and `groupOfNames`. You need a naming context `dc=example,dc=org`. Adjust hostnames, bind accounts, passwords, and schemas for real environments.
 
-### 3.1. Hai người dùng và hai nhóm
+### 3.1. Two Users and Two Groups
 
-**`sample-people-groups.ldif` — dữ liệu cho directory thử nghiệm**
+**`sample-people-groups.ldif` — data for a test directory**
 
 ```ldif
 dn: dc=example,dc=org
@@ -158,13 +158,13 @@ cn: app_editors
 member: uid=binh,ou=people,dc=example,dc=org
 ```
 
-**Cảnh báo bảo mật:** hai giá trị `userPassword` là **mật khẩu giả chỉ dành cho directory test**, được ghi dạng rõ để người học quan sát cấu trúc LDIF. Không đưa ví dụ này lên directory production, không lưu mật khẩu thật trong Git và không cho rằng mọi server đều chấp nhận mật khẩu dạng rõ trong LDIF. Môi trường thực cần dùng cơ chế cấp phát/hash/lưu trữ password do directory và tổ chức quy định.
+**Security warning:** the two `userPassword` values are **dummy test-only passwords**, written in plaintext here so learners can see the LDIF structure. Never load this example into a production directory, never store real passwords in Git, and do not assume every server accepts plaintext passwords in LDIF. Real environments must follow organizational password provisioning, hashing, and storage policies.
 
-Entry `cn=ldap-reader,ou=service,dc=example,dc=org` không được định nghĩa trong LDIF trên vì cách tạo service account và cấp ACL phụ thuộc sản phẩm LDAP. **Hãy tạo riêng tài khoản tra cứu chỉ có quyền cần thiết**, rồi cung cấp DN/password của nó qua secret configuration.
+The entry `cn=ldap-reader,ou=service,dc=example,dc=org` is not defined in the LDIF above because creating service accounts and granting ACLs depends on the LDAP product. **Create a dedicated lookup account with least-privilege permissions**, then provide its DN and password via secret configuration.
 
-### 3.2. Vì sao `member` chứa DN?
+### 3.2. Why Does `member` Contain a DN?
 
-`groupOfNames` thường dùng thuộc tính `member` mang giá trị **DN của entry thành viên**:
+`groupOfNames` uses the `member` attribute holding the **DN of each member entry**:
 
 ```text
 group DN:
@@ -174,22 +174,22 @@ member:
   uid=lan,ou=people,dc=example,dc=org
 ```
 
-Không được ghi nhầm:
+Do not mistakenly write:
 
 ```text
 member: lan
 ```
 
-vì `member` không phải thuộc tính chứa tên đăng nhập thông thường. Bộ ánh xạ quyền trong bài sẽ tìm:
+because `member` is not an attribute for bare login names. The authority mapper in this lesson searches with:
 
 ```text
 (&(objectClass=groupOfNames)
   (member=uid=lan,ou=people,dc=example,dc=org))
 ```
 
-Đây là **hình thức filter để giải thích ý nghĩa**, không phải yêu cầu tự nối chuỗi trong Java. Spring Security thay tham số `{0}` bằng DN của người dùng đã xác thực và thực hiện escape cho filter theo cơ chế nội bộ.
+This is an **illustrative filter form to explain the semantics**, not an instruction to concatenate strings in Java. Spring Security substitutes `{0}` with the authenticated user's DN and escapes the filter using its internal mechanism.
 
-Để kiểm tra mẫu bằng LDAP CLI trên môi trường test:
+To verify the sample via LDAP CLI in a test environment:
 
 ```bash
 ldapsearch -LLL -H ldaps://ldap.example.org:636 \
@@ -199,13 +199,13 @@ ldapsearch -LLL -H ldaps://ldap.example.org:636 \
   dn cn
 ```
 
-Lệnh chỉ có ý nghĩa khi endpoint LDAPS tin cậy, account tra cứu đã được tạo và có ACL đọc nhóm. Tùy directory, lọc theo `member` có thể yêu cầu index/matching rule và chịu giới hạn của server.
+This command only works when the LDAPS endpoint is trusted and the lookup account exists with ACLs to read groups. Depending on the directory, filtering by `member` may require an index or matching rule and is subject to server limits.
 
-## 4. Chuẩn bị dependencies và cấu hình bí mật
+## 4. Dependencies and Secret Configuration
 
-Ứng dụng minh họa dùng Java 17+ và họ Spring Boot/Spring Security tương thích. Các nhóm dependency chính:
+The example application uses Java 17+ and compatible Spring Boot/Spring Security versions. Core dependency groups:
 
-**`build.gradle` — minh họa với Spring Boot dependency management**
+**`build.gradle` — illustrated with Spring Boot dependency management**
 
 ```groovy
 dependencies {
@@ -219,9 +219,9 @@ dependencies {
 }
 ```
 
-Version Spring Security, Spring LDAP và Spring Data LDAP phải do BOM/dependency management tương thích quản lý. Không chốt phiên bản tùy ý hoặc trộn artifact Spring Security 6 và 7 trong cùng ứng dụng.
+Spring Security, Spring LDAP, and Spring Data LDAP versions should be managed by a compatible BOM/dependency management setup. Never pin arbitrary versions or mix Spring Security 6 and 7 artifacts in the same application.
 
-**`application.yml` — dùng biến môi trường/secret store**
+**`application.yml` — using environment variables / secret store**
 
 ```yaml
 app:
@@ -232,15 +232,15 @@ app:
     lookup-password: ${LDAP_LOOKUP_PASSWORD}
 ```
 
-Ở đây **lookup account** chỉ dùng để tìm DN của user và tìm nhóm. Password của chính người dùng được gửi đến LDAP server trong bước **Bind thử bằng user identity**, không lưu thành cấu hình và không gắn vào `LdapTemplate` dùng chung.
+Here, the **lookup account** is used only to locate the user's DN and query groups. The end user's own password is sent to the LDAP server during the **user-identity Bind step**, never saved in configuration and never attached to a shared `LdapTemplate`.
 
-Trước khi thử đăng nhập, phải xác nhận ứng dụng tin tưởng CA của LDAP server, kiểm tra hostname/SAN, sử dụng TLS an toàn và LDAP server không cho phép một fallback sang SIMPLE Bind trên kết nối rõ dữ liệu khi LDAPS lỗi. Nếu test dùng CA nội bộ, cấp truststore JVM có cấu hình rõ ràng; không dùng trust-all `TrustManager`.
+Before attempting login, verify that the application trusts the LDAP server's CA, checks hostname/SANs, enforces secure TLS, and that the LDAP server does not allow fallback to plaintext Simple Bind if LDAPS fails. When testing with an internal CA, configure a proper JVM truststore; never use a trust-all `TrustManager`.
 
-## 5. Cấu hình ContextSource chuyên dùng cho xác thực
+## 5. Configuring a Dedicated ContextSource for Authentication
 
-Spring Security LDAP có `DefaultSpringSecurityContextSource` — một triển khai `ContextSource` thích hợp với luồng tìm user và bind xác thực. Dùng constructor nhận **danh sách LDAP URLs** và **base DN**:
+Spring Security LDAP provides `DefaultSpringSecurityContextSource`—a `ContextSource` implementation tailored for user lookup and Bind authentication. Use the constructor accepting a **list of LDAP URLs** and a **base DN**:
 
-**`LdapSecurityConfiguration.java` — phần ContextSource**
+**`LdapSecurityConfiguration.java` — ContextSource part**
 
 ```java
 package com.example.ldap.security;
@@ -266,43 +266,43 @@ public class LdapSecurityConfiguration {
 
         contextSource.setUserDn(lookupDn);
         contextSource.setPassword(password);
-        contextSource.setPooled(false); // Cấu hình rõ vòng đời bind user.
+        contextSource.setPooled(false); // Explicitly control user bind lifecycle.
         return contextSource;
     }
 }
 ```
 
-Đây là **phần đầu của class cấu hình**, sẽ được bổ sung các bean khác ở mục tiếp theo. Các URL trong `List.of(url)` **không chứa base DN** vì constructor đã nhận `base` riêng; đừng dùng `ldaps://host:636/dc=example,dc=org` ở đây rồi lại truyền thêm base một lần nữa.
+This is the **first part of the configuration class**; additional beans will be added in the next sections. URLs in `List.of(url)` **must not include the base DN** because the constructor already takes `base` separately; do not pass `ldaps://host:636/dc=example,dc=org` here and then pass `base` again.
 
-`setPooled(false)` giúp minh họa tách bạch context tra cứu và context bind người dùng, thay vì trông chờ pooling của provider trong một luồng credential thay đổi. Spring Security có các xử lý riêng cho bind identity, nhưng không nên tự tạo một pool chung trộn credential của nhiều người dùng.
+`setPooled(false)` clearly separates the lookup context from per-user bind contexts instead of relying on provider pooling in a flow where credentials change per login. Spring Security handles bind identities cleanly, and you should never pool contexts across varying end-user credentials.
 
-Trong production, nếu có nhiều LDAP servers, phải phân tích **đường đi failover, replication lag, trust chain** và khả năng các node trả cùng group membership trước khi truyền nhiều URL cho context source.
+In production, if multiple LDAP servers are configured, analyze **failover paths, replication lag, certificate trust chains**, and whether all nodes return consistent group memberships before passing multiple URLs to the context source.
 
-## 6. Tải quyền từ `groupOfNames` và ánh xạ vào authority ứng dụng
+## 6. Loading Authorities from `groupOfNames` and Mapping to Application Authorities
 
-`DefaultLdapAuthoritiesPopulator` tìm các entry nhóm mà người dùng là thành viên. Với `groupOfNames`:
+`DefaultLdapAuthoritiesPopulator` searches for group entries in which the user is a member. For `groupOfNames`:
 
-| Tham số / thuộc tính | Giá trị minh họa | Ý nghĩa |
+| Parameter / attribute | Illustrative value | Meaning |
 |---|---|---|
-| Group search base | `ou=groups` | Nhánh nhóm, tương đối với `dc=example,dc=org` |
-| Group search filter | `(&(objectClass=groupOfNames)(member={0}))` | Nhóm có member bằng DN đầy đủ của người dùng |
-| `{0}` | `uid=lan,ou=people,dc=example,dc=org` | DN người dùng được xác thực |
-| `{1}` | `lan` | Tên đăng nhập, phù hợp schema dùng `memberUid` |
-| Group role attribute | `cn` | Tên nhóm, ví dụ `app_readers` |
-| Role prefix trung gian | `LDAP_` | Phân biệt nhóm LDAP với quyền ứng dụng |
-| Case conversion | Uppercase | `app_readers` trở thành `LDAP_APP_READERS` |
+| Group search base | `ou=groups` | Group branch, relative to `dc=example,dc=org` |
+| Group search filter | `(&(objectClass=groupOfNames)(member={0}))` | Groups whose `member` equals the user's full DN |
+| `{0}` | `uid=lan,ou=people,dc=example,dc=org` | Authenticated user's DN |
+| `{1}` | `lan` | Login username, suitable for schemas using `memberUid` |
+| Group role attribute | `cn` | Group name, e.g., `app_readers` |
+| Intermediate role prefix | `LDAP_` | Distinguishes raw LDAP groups from application authorities |
+| Case conversion | Uppercase | `app_readers` becomes `LDAP_APP_READERS` |
 
-Trong một ứng dụng nhỏ, có thể dùng `ROLE_` theo mặc định và `hasRole(...)`. Nhưng đó không phải lúc nào cũng an toàn: nhóm `cn=admins` ở directory không nên tự cấp quyền quản trị hệ thống chỉ vì trùng tên. Ví dụ này dùng **allowlist tường minh**:
+In a small app, you might use the default `ROLE_` prefix with `hasRole(...)`. However, that is not always safe: a directory group `cn=admins` must not automatically grant system admin privileges simply by name match. This example uses an **explicit allowlist**:
 
 ```text
 LDAP_APP_READERS -> PEOPLE_READ
 LDAP_APP_EDITORS -> PEOPLE_READ + PEOPLE_EDIT
-Mọi nhóm khác   -> không cấp authority ứng dụng
+Any other group  -> grant no application authority
 ```
 
-### 6.1. Bean LdapAuthoritiesPopulator
+### 6.1. The LdapAuthoritiesPopulator Bean
 
-**Thêm vào class `LdapSecurityConfiguration` ở mục 5:**
+**Add to `LdapSecurityConfiguration` from Section 5:**
 
 ```java
 import java.util.HashSet;
@@ -345,7 +345,7 @@ LdapAuthoritiesPopulator applicationAuthorities(
                 }
 
                 default -> {
-                    // Nhóm không nằm trong allowlist: không cấp quyền.
+                    // Group not on allowlist: grant no authority.
                 }
             }
         }
@@ -354,21 +354,21 @@ LdapAuthoritiesPopulator applicationAuthorities(
 }
 ```
 
-Đoạn này là **một method đặt bên trong class cấu hình**; các import bổ sung nằm ở đầu file Java thực tế. Không copy method cùng `import` vào giữa thân class.
+This snippet is **a method inside the configuration class**; place the additional imports at the top of the actual Java file. Do not paste `import` statements inside the class body.
 
-Để hoạt động an toàn, cần bảo đảm:
+To operate safely, ensure:
 
-1. Người dùng không có khả năng tự ý sửa membership của `app_readers`/`app_editors`.
-2. `ou=groups` là nhánh **được tin cậy**; không mở rộng search base đến nhóm do người dùng tự tạo.
-3. `cn` của nhóm được quản lý theo quy ước ổn định, không cho role trùng/đổi tên tùy tiện.
-4. Các trường hợp filter trả về nhiều nhóm hợp lệ được kết hợp bằng tập `Set` để tránh trùng authority.
-5. Một lỗi LDAP khi tìm nhóm không được tự chuyển thành quyền mặc định rộng hơn. Không `catch Exception` rồi cấp `PEOPLE_EDIT`.
+1. Users cannot modify the membership of `app_readers`/`app_editors` themselves.
+2. `ou=groups` is a **trusted** branch; never widen the search base to user-created groups.
+3. Group `cn` names follow a stable naming convention and cannot be arbitrarily renamed or duplicated.
+4. When multiple valid groups match, results are combined into a `Set` to avoid duplicate authorities.
+5. An LDAP failure during group lookup never degrades into granting broader default permissions. Never `catch Exception` and fall back to granting `PEOPLE_EDIT`.
 
-**Lưu ý:** `searchSubtree(false)` chỉ xét nhóm ngay dưới `ou=groups`, phù hợp cấu trúc LDIF ở trên. Nếu nhóm nằm trong nhánh con, có thể cần subtree search, nhưng điều đó mở rộng phạm vi quyền; phải kiểm soát lại allowlist và ACL.
+**Note:** `searchSubtree(false)` examines only groups directly under `ou=groups`, matching the LDIF layout above. If groups live in nested sub-OUs, subtree search may be needed, but that widens the authority scope—re-verify the allowlist and ACLs accordingly.
 
-### 6.2. Tại sao tách `LDAP_` khỏi `PEOPLE_`?
+### 6.2. Why Separate `LDAP_` from `PEOPLE_`?
 
-Không nên gán thẳng mọi group CN thành Spring authority:
+Avoid blindly promoting every group CN to a Spring authority:
 
 ```text
 LDAP group cn=app_readers  ---> LDAP_APP_READERS (metadata)
@@ -380,15 +380,15 @@ LDAP group cn=app_readers  ---> LDAP_APP_READERS (metadata)
                                 PEOPLE_READ
 ```
 
-Như vậy, thay đổi tên nhóm hoặc di chuyển nhóm LDAP không tự tạo quyền ứng dụng mới nếu không có một quyết định mapping cụ thể. Hệ thống còn có thể thêm các quyền chi tiết như `PEOPLE_EXPORT`, `GROUP_MANAGE` hoặc `AUDIT_READ` mà không gắn trực tiếp chúng với tên group tùy ý.
+That way, renaming or moving an LDAP group cannot silently invent new application permissions without an explicit mapping decision. The system can also introduce granular authorities such as `PEOPLE_EXPORT`, `GROUP_MANAGE`, or `AUDIT_READ` without tying them directly to arbitrary group names.
 
-**Giới hạn còn lại:** nếu ai đó có quyền tạo/đổi tên/move nhóm **trong chính `ou=groups` được tin cậy** và gắn `member`, họ có thể tác động đến authorization. Vì thế directory ACL và quy trình quản trị nhóm là một phần của ranh giới bảo mật, không chỉ đoạn `switch` ở Java.
+**Remaining boundary:** if someone has privileges to create, rename, or move groups **inside the trusted `ou=groups` branch** and add `member` values, they can still affect authorization. Therefore, directory ACLs and group governance procedures are part of the security boundary, not just the Java `switch` statement.
 
-## 7. Tích hợp LDAP Bind với AuthenticationManager
+## 7. Integrating LDAP Bind with AuthenticationManager
 
-Spring Security 6.5+ cung cấp `LdapBindAuthenticationManagerFactory`. Nó dùng `ContextSource` để tìm người dùng và xác thực thông qua LDAP Bind, rồi gọi `LdapAuthoritiesPopulator` vừa cấu hình.
+Spring Security 6.5+ provides `LdapBindAuthenticationManagerFactory`. It uses `ContextSource` to locate the user, authenticates via LDAP Bind, and then calls the configured `LdapAuthoritiesPopulator`.
 
-**Tiếp tục thêm vào `LdapSecurityConfiguration`:**
+**Continue adding to `LdapSecurityConfiguration`:**
 
 ```java
 import org.springframework.ldap.core.support.BaseLdapPathContextSource;
@@ -413,31 +413,31 @@ AuthenticationManager ldapAuthenticationManager(
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-- `factory.setUserSearchBase("ou=people")`: tìm account trong nhánh con, **tương đối với base DN** của context source.
-- `(uid={0})`: điều kiện tìm theo **login name** mà người dùng nhập. Đây không phải DN; bộ tìm kiếm sẽ lấy DN của entry khớp.
-- `BindAuthenticator` thực hiện Bind với **DN tìm được** và password mà người dùng vừa gửi; không đọc `userPassword` để so sánh tại Java.
-- Sau xác thực thành công, `applicationAuthorities` tìm group membership và trả authority đã qua allowlist.
-- Nếu có nhiều entry cùng `uid` ở vùng tìm kiếm, không được coi kết quả là một định danh duy nhất. Directory cần quy tắc uniqueness/tenant rõ ràng.
+- `factory.setUserSearchBase("ou=people")`: searches for accounts in the branch **relative to the context source's base DN**.
+- `(uid={0})`: filters by the **login username** entered by the user. This is not a DN; the search locates the matching entry's DN.
+- `BindAuthenticator` performs an LDAP Bind using the **discovered DN** and the password submitted by the user; it never reads `userPassword` into Java for comparison.
+- After successful authentication, `applicationAuthorities` queries group memberships and returns allowlisted authorities.
+- If multiple entries share the same `uid` within the search scope, never treat the match as an unambiguous identity. The directory must enforce uniqueness or tenant scoping.
 
-**Tuyệt đối không** thay `setUserSearchFilter(...)` bằng chuỗi nối từ HTTP input, ví dụ `"(uid=" + username + ")"`. Bộ lọc được cấu hình cố định với placeholder `{0}`, Spring Security sẽ xử lý giá trị tìm kiếm qua cơ chế của nó. Cũng không nhận một `userDn` hoàn chỉnh từ frontend rồi tự chọn container ngoài phạm vi cho phép.
+**Never** replace `setUserSearchFilter(...)` with a string concatenated from HTTP input such as `"(uid=" + username + ")"`. Keep the fixed filter with placeholder `{0}` so Spring Security escapes the search value internally. Also never accept a complete `userDn` from the frontend or let clients select containers outside the permitted scope.
 
-### 7.1. Trường hợp có quy tắc DN cố định
+### 7.1. When DN Patterns Are Fixed
 
-Spring Security cũng cho phép:
+Spring Security also supports:
 
 ```java
 factory.setUserDnPatterns("uid={0},ou=people");
 ```
 
-Nhưng chỉ dùng khi **mọi user** thật sự được đặt tên theo quy tắc đó và ranh giới container cố định. Trong directory có `cn=Lan Nguyen,ou=employees,...` hoặc nhiều OU, nên **user search** có thể phù hợp hơn vì ứng dụng cần tìm DN thực. Đừng đồng thời bật nhiều cách tìm user mà không hiểu thứ tự thử và phạm vi tìm kiếm.
+Use this only when **every user** genuinely follows that exact DN pattern within a fixed container boundary. In directories with entries like `cn=Lan Nguyen,ou=employees,...` or multiple OUs, **user search** is more appropriate because the app must discover the actual DN. Do not enable multiple user-lookup strategies simultaneously without understanding their evaluation order and search scope.
 
-## 8. Bảo vệ HTTP endpoint bằng authorities
+## 8. Protecting HTTP Endpoints with Authorities
 
-Sau khi xác thực, Spring Security có một `Authentication` chứa danh tính và `GrantedAuthority`. Một `SecurityFilterChain` có thể dùng authority để bảo vệ thao tác xem/chỉnh sửa.
+After authentication, Spring Security produces an `Authentication` holding the principal and `GrantedAuthority` collection. A `SecurityFilterChain` uses those authorities to guard read and write operations.
 
-**Thêm vào `LdapSecurityConfiguration`:**
+**Add to `LdapSecurityConfiguration`:**
 
 ```java
 import org.springframework.http.HttpMethod;
@@ -463,51 +463,51 @@ SecurityFilterChain securityFilterChain(
                 .hasAuthority("PEOPLE_EDIT")
             .anyRequest().authenticated());
 
-    // Demo sử dụng login form + session, giữ CSRF protection mặc định.
+    // Demo uses form login + session; keep default CSRF protection.
     http.formLogin(Customizer.withDefaults());
 
     return http.build();
 }
 ```
 
-Đoạn mã kiểm soát **GET** và **POST** trong vùng `/api/people`. Trong ứng dụng thực phải xác định thêm chính sách cho `PUT`, `PATCH`, `DELETE` và các API quản trị; `anyRequest().authenticated()` chỉ yêu cầu có tài khoản hợp lệ, **không** đồng nghĩa mọi endpoint còn lại đã được phân quyền chức năng chặt chẽ.
+This snippet governs **GET** and **POST** under `/api/people`. Production apps must also define rules for `PUT`, `PATCH`, `DELETE`, and admin endpoints; `anyRequest().authenticated()` only requires a valid account and **does not** mean other endpoints have fine-grained functional authorization.
 
-Ví dụ kỳ vọng:
+Expected behavior:
 
 | HTTP request | Lan: `PEOPLE_READ` | Binh: `PEOPLE_READ` + `PEOPLE_EDIT` |
 |---|---|---|
-| `GET /api/people/lan` | Cho phép | Cho phép |
-| `POST /api/people/lan` | Từ chối vì thiếu `PEOPLE_EDIT` | Cho phép **nếu** CSRF token và điều kiện nghiệp vụ hợp lệ |
-| `GET /api/unknown` | Có thể qua lớp authentication | Có thể qua lớp authentication; controller còn có thể trả 404 |
+| `GET /api/people/lan` | Allowed | Allowed |
+| `POST /api/people/lan` | Denied because `PEOPLE_EDIT` is missing | Allowed **if** CSRF token and business rules are valid |
+| `GET /api/unknown` | May pass authentication | May pass authentication; controller may return 404 |
 
-**Về CSRF:** ví dụ dùng form login và cookie session nên giữ CSRF protection. Một POST có quyền `PEOPLE_EDIT` nhưng thiếu CSRF token vẫn có thể nhận **403**. Đừng tắt CSRF chỉ để bài test POST dễ chạy; nếu xây stateless API dùng bearer token thì đó là thiết kế authentication khác cần cấu hình và đánh giá riêng.
+**About CSRF:** this example uses form login and session cookies, so keep CSRF protection enabled. A POST with `PEOPLE_EDIT` but no CSRF token will still receive **403**. Never disable CSRF just to make a POST test pass easily; if building a stateless API with bearer tokens, that is a separate authentication design requiring its own configuration and review.
 
-**Về HTTP status:** với form login, unauthenticated browser request thường bị chuyển hướng đến trang đăng nhập; request đã authenticated nhưng thiếu quyền thường bị từ chối (thường 403). Không mặc định mọi request chưa đăng nhập đều trả 401 nếu application đang dùng form login.
+**About HTTP status codes:** with form login, unauthenticated browser requests typically redirect to the login page; authenticated requests lacking the required authority are denied (typically 403). Do not assume every unauthenticated request returns 401 when form login is active.
 
-## 9. Kết nối chức năng nghiệp vụ với Spring Data LDAP
+## 9. Connecting Business Features with Spring Data LDAP
 
-Tầng bảo vệ HTTP và tầng truy cập LDAP có mục đích tách biệt:
+The HTTP security layer and the LDAP data-access layer serve separate purposes:
 
 ```text
                  Spring Security
                        |
-            Xác thực + ánh xạ quyền
+            Authentication + authority mapping
                        |
                        v
                SecurityFilterChain
                        |
                    Controller
                        |
-              Service nghiệp vụ
+               Business service
                        |
             LdapTemplate / Repository
                        |
-                LDAP directory
+                 LDAP directory
 ```
 
-Một phương thức nghiệp vụ có thể cần đọc thông tin người dùng sau khi đăng nhập. Dùng một bean `LdapTemplate` được cấu hình rõ, chạy bằng **service identity được cấp quyền tối thiểu**, không giả định nó tự sử dụng credential của người đang đăng nhập.
+A business method may need to read user profile details after login. Use an explicitly configured `LdapTemplate` bean running with a **least-privilege service identity**—do not assume it automatically reuses the logged-in user's credentials.
 
-### 9.1. DTO chỉ đọc và lookup bằng DN an toàn
+### 9.1. Read-Only DTO and Safe DN Lookup
 
 **`PersonCard.java`**
 
@@ -545,7 +545,7 @@ public class PersonDirectoryReader {
 
     public PersonCard findByUid(String uid) {
         if (uid == null || uid.isBlank()) {
-            throw new IllegalArgumentException("uid không được rỗng");
+            throw new IllegalArgumentException("uid must not be blank");
         }
 
         Name relativeDn = LdapNameBuilder.newInstance("ou=people")
@@ -565,7 +565,7 @@ public class PersonDirectoryReader {
             throws NamingException {
         Attribute attribute = attrs.get(key);
         if (attribute == null || attribute.size() == 0) {
-            throw new IllegalStateException("Thiếu thuộc tính: " + key);
+            throw new IllegalStateException("Missing attribute: " + key);
         }
         return (String) attribute.get();
     }
@@ -579,7 +579,7 @@ public class PersonDirectoryReader {
 }
 ```
 
-Bean tương ứng, bổ sung vào `LdapSecurityConfiguration`:
+Corresponding bean, added to `LdapSecurityConfiguration`:
 
 ```java
 import org.springframework.ldap.core.LdapTemplate;
@@ -592,13 +592,13 @@ LdapTemplate directoryLdapTemplate(
 }
 ```
 
-Trong ví dụ nhỏ này, `directoryLdapTemplate` dùng **service lookup identity** đã cấu hình trong `DefaultSpringSecurityContextSource`. Nó không dùng Bind của người dùng cuối để đọc entry; Spring Security đã xác thực user **trước** khi controller chạy. Nếu ứng dụng có một service account riêng để truy cập dữ liệu, hãy tạo `ContextSource` và `LdapTemplate` riêng cùng qualifier, rồi gán ACL phù hợp.
+In this small example, `directoryLdapTemplate` reuses the **service lookup identity** configured in `DefaultSpringSecurityContextSource`. It does not bind as the end user to read entries; Spring Security has already authenticated the user **before** the controller executes. If your application uses a separate service account for data access, define a separate `ContextSource` and `LdapTemplate` with qualifiers and assign appropriate ACLs.
 
-**Lưu ý về DN:** ví dụ `findByUid` chỉ đúng nếu naming convention thật là `uid=<login>,ou=people`. Trong directory có DN khác quy tắc, cần tìm `uid` bằng `LdapQueryBuilder` với filter an toàn, không đoán DN bằng cách ghép chuỗi.
+**Note on DNs:** the `findByUid` example only holds if your naming convention really is `uid=<login>,ou=people`. In directories with different DN layouts, search by `uid` using `LdapQueryBuilder` with a safe filter rather than guessing DNs via string assembly.
 
-### 9.2. Gắn HTTP controller vào quyền
+### 9.2. Wiring the HTTP Controller to Authorities
 
-**`PersonController.java` — minh họa GET**
+**`PersonController.java` — GET example**
 
 ```java
 package com.example.ldap.api;
@@ -627,61 +627,61 @@ public class PersonController {
 }
 ```
 
-Khi trình duyệt gửi request đã đăng nhập đến `GET /api/people/lan`, Spring Security sẽ kiểm tra `PEOPLE_READ` **trước khi** vào controller; controller mới truy vấn directory. Ví dụ không có method POST nên request POST có thể bị từ chối hoặc không có handler ngay cả nếu quyền ứng dụng đã được cấp — cần xây thêm nghiệp vụ ghi và validation riêng nếu muốn thử POST thật.
+When an authenticated browser sends `GET /api/people/lan`, Spring Security checks `PEOPLE_READ` **before** invoking the controller; the controller then queries the directory. This example omits a POST handler, so POST requests will fail or have no handler even with the authority granted—add dedicated write logic and validation if you want to test real POST updates.
 
-Nếu dùng `LdapRepository<PersonEntry>` của Spring Data LDAP thay cho `LdapTemplate`, cách bảo vệ HTTP **không thay đổi**. Chỉ cần bảo đảm repository dùng **đúng ContextSource/LdapTemplate** đã được cấu hình, tránh khi ứng dụng có nhiều bean service và security cùng truy cập các LDAP endpoint khác nhau.
+If you use a Spring Data LDAP `LdapRepository<PersonEntry>` instead of `LdapTemplate`, HTTP protection works **identically**. Just ensure the repository uses the **intended `ContextSource`/`LdapTemplate`** when multiple service and security beans target different LDAP endpoints.
 
-## 10. Phân biệt quyền ứng dụng và ACL trên LDAP server
+## 10. Distinguishing Application Authorities from LDAP Server ACLs
 
-Ngay cả khi Spring Security cấp `PEOPLE_EDIT`, LDAP server có thể từ chối ghi vì bind identity của `LdapTemplate` không có quyền sửa `mail` hoặc DN đích. Đây **không phải lỗi mapping nhóm**, mà là **ACL ở tầng directory**.
+Even when Spring Security grants `PEOPLE_EDIT`, the LDAP server can reject a write if the `LdapTemplate` bind identity lacks permission to modify `mail` or the target DN. That is **not a group-mapping bug**, but a **directory-layer ACL enforcement**.
 
 ```text
-Lan đăng nhập -> PEOPLE_READ
+Lan logs in -> PEOPLE_READ
                    |
                    v
-            GET /api/people/lan -> Security cho phép
+            GET /api/people/lan -> Security allows
                    |
                    v
               LDAP service account
                    |
                    v
-          LDAP ACL: được đọc uid/cn/mail
+          LDAP ACL: allowed to read uid/cn/mail
 
-Binh đăng nhập -> PEOPLE_EDIT
+Binh logs in -> PEOPLE_EDIT
                    |
                    v
-            POST /api/people/lan -> Security cho phép
+            POST /api/people/lan -> Security allows
                    |
                    v
               LDAP service account
                    |
                    v
-          LDAP ACL: chỉ đọc -> MODIFY BỊ TỪ CHỐI
+          LDAP ACL: read-only -> MODIFY DENIED
 ```
 
-Thiết kế production phải quyết định rõ **identity ghi LDAP**: tài khoản riêng có quyền sửa những thuộc tính và nhánh được phép, hoặc cơ chế delegation được server hỗ trợ. Không tự cấp quyền ghi admin cho lookup account chỉ vì cần demo POST.
+Production architecture must explicitly define the **LDAP write identity**: either a dedicated account permitted to modify approved attributes and branches, or a server-supported delegation mechanism. Never grant admin write rights to the lookup account simply to make a POST demo work.
 
-| Lớp | Người chịu trách nhiệm | Nếu bị bỏ qua |
+| Layer | Responsible component | If bypassed |
 |---|---|---|
-| HTTP authentication | Spring Security | Request chưa xác thực có thể vào API |
-| App authorities | Spring Security mapping + authorization | Người có tài khoản nhưng không có quyền vẫn có thể gọi chức năng nhạy cảm |
-| Business rules | Service nghiệp vụ | Có thể sửa sai entry/tenant dù có role hợp lệ |
-| LDAP ACL/schema | LDAP server | Service account có thể vượt phạm vi cần thiết hoặc ghi dữ liệu sai |
-| Audit, logging, monitoring | Ứng dụng và directory | Khó điều tra việc cấp quyền, thay đổi nhóm và lỗi xác thực |
+| HTTP authentication | Spring Security | Unauthenticated requests can reach the API |
+| App authorities | Spring Security mapping + authorization | Authenticated users without privileges can call sensitive features |
+| Business rules | Business service | Valid roles can modify the wrong entry or tenant |
+| LDAP ACL/schema | LDAP server | Service account can exceed its scope or write invalid data |
+| Audit, logging, monitoring | Application and directory | Difficult to investigate role grants, group edits, and auth failures |
 
-Khi một API cho phép cập nhật entry, quyền `PEOPLE_EDIT` cũng **không đủ** nếu có giới hạn tenant, ownership, yêu cầu phê duyệt hoặc optimistic concurrency. Những điều kiện đó phải được kiểm tra thêm ở tầng service và, khi cần, bằng thao tác ghi có điều kiện tại LDAP server.
+When an API permits updating entries, `PEOPLE_EDIT` alone is also **insufficient** if tenant limits, ownership rules, approval workflows, or optimistic concurrency apply. Enforce those conditions in the service layer and, where needed, via conditional writes on the LDAP server.
 
-## 11. Nếu directory dùng `posixGroup.memberUid` thì sao?
+## 11. What If the Directory Uses `posixGroup.memberUid`?
 
-Không phải mọi directory đều lưu thành viên nhóm bằng DN. Có hai mô hình tiêu biểu:
+Not every directory stores group members as DNs. There are two common models:
 
-| ObjectClass nhóm | Thuộc tính thành viên | Kiểu giá trị |
+| Group ObjectClass | Member Attribute | Value Type |
 |---|---|---|
-| `groupOfNames` | `member` | DN đầy đủ của người dùng |
-| `groupOfUniqueNames` | `uniqueMember` | Name and Optional UID, thường biểu diễn DN |
-| `posixGroup` | `memberUid` | Tên đăng nhập, ví dụ `lan` |
+| `groupOfNames` | `member` | Full DN of the user |
+| `groupOfUniqueNames` | `uniqueMember` | Name and Optional UID, typically representing a DN |
+| `posixGroup` | `memberUid` | Login username, e.g., `lan` |
 
-Với `posixGroup`, filter của populator phải dùng **`{1}`** (login), không dùng `{0}` (DN):
+With `posixGroup`, the populator filter must use **`{1}`** (login), not `{0}` (DN):
 
 ```java
 DefaultLdapAuthoritiesPopulator posixGroups =
@@ -691,19 +691,19 @@ posixGroups.setGroupSearchFilter(
 posixGroups.setGroupRoleAttribute("cn");
 ```
 
-Trường hợp `posixGroup` còn có membership **primary group** thể hiện qua `gidNumber` của user; nhóm chính đó **không bắt buộc xuất hiện trong `memberUid`**. Vì vậy filter `(memberUid={1})` có thể không trả toàn bộ membership POSIX. Nếu quyền ứng dụng phụ thuộc primary group, cần giải quyết riêng `gidNumber` → group và uniqueness, không mặc định `DefaultLdapAuthoritiesPopulator` đã xử lý.
+`posixGroup` can also have **primary group** membership indicated by the user's `gidNumber`; that primary group **does not necessarily appear in `memberUid`**. Therefore, `(memberUid={1})` may miss POSIX primary-group memberships. If application permissions depend on primary groups, resolve `gidNumber` → group and uniqueness explicitly rather than assuming `DefaultLdapAuthoritiesPopulator` handles it.
 
-Không tự trộn `member` và `memberUid` trong cùng filter nếu schema/ACL thực tế chưa được xác nhận. Mỗi backend có thể cần populator hoặc custom strategy riêng.
+Do not mix `member` and `memberUid` in the same filter without verifying actual server schemas and ACLs. Each directory backend may need its own populator or custom strategy.
 
-## 12. Nhóm lồng nhau, memberOf và các giới hạn
+## 12. Nested Groups, `memberOf`, and Limitations
 
-Với membership trực tiếp:
+For direct membership:
 
 ```text
 uid=lan  -->  cn=app_readers
 ```
 
-`DefaultLdapAuthoritiesPopulator` tìm nhóm có `member` trùng DN của Lan. Nếu LDAP dùng **nhóm lồng nhau**:
+`DefaultLdapAuthoritiesPopulator` finds groups whose `member` matches Lan's DN. If LDAP uses **nested groups**:
 
 ```text
 uid=lan
@@ -715,45 +715,45 @@ cn=team_a (member=uid=lan,...)
 cn=app_editors (member=cn=team_a,...)
 ```
 
-thì phép lọc `(member=uid=lan,...)` trên `app_editors` **không tự mở rộng quan hệ bắc cầu**. Spring Security còn có `NestedLdapAuthoritiesPopulator` trong một số phiên bản, hoặc directory cung cấp matching rule đặc thù; phải kiểm tra cách giải quyết vòng lặp, quyền và chi phí truy vấn trước khi sử dụng.
+then `(member=uid=lan,...)` on `app_editors` **does not expand transitive memberships automatically**. Spring Security includes `NestedLdapAuthoritiesPopulator` in some versions, or specific directories offer specialized matching rules; evaluate cycle handling, permissions, and query cost before enabling them.
 
-Với **Active Directory**, thuộc tính backlink `memberOf` hoặc matching rule `1.2.840.113556.1.4.1941` có thể hỗ trợ truy vấn kiểu lồng nhau trong một số điều kiện, nhưng đây là hành vi đặc thù AD, **không** phải tính năng chung của mọi LDAP server. Các thuộc tính/giới hạn như `tokenGroups` và range retrieval của `member` cũng cần xử lý theo docs của AD.
+With **Active Directory**, the `memberOf` backlink attribute or matching rule `1.2.840.113556.1.4.1941` can support nested queries under certain conditions, but that is AD-specific behavior, **not** a universal LDAP standard. Features and limits like `tokenGroups` and `member` range retrieval also require following AD documentation.
 
-**Đừng phân quyền chỉ dựa vào việc một thuộc tính `memberOf` xuất hiện trong DTO** nếu chưa biết nó là thuộc tính được server duy trì, có đồng bộ và đầy đủ hay không. Một số OpenLDAP deployment cần plugin/overlay riêng để có backlink; một số quyền có thể đến từ primary group hoặc nested membership không thể đọc qua một filter đơn giản.
+**Do not authorize purely based on a `memberOf` attribute appearing in a DTO** unless you have verified that it is server-maintained, synchronized, and complete. Some OpenLDAP deployments require specific plugins/overlays for backlinks, and some memberships come from primary groups or nesting that a simple filter will miss.
 
-## 13. Cập nhật membership và hiệu lực của quyền
+## 13. Membership Updates and Authority Freshness
 
-Một câu hỏi quan trọng: “Nếu admin xóa Lan khỏi `app_readers`, Lan lập tức mất quyền `PEOPLE_READ` chưa?”
+An important question: "If an admin removes Lan from `app_readers`, does Lan immediately lose `PEOPLE_READ`?"
 
-Không nhất thiết. Quy trình thường là:
+Not necessarily. A typical timeline looks like this:
 
 ```text
-09:00 Lan đăng nhập
+09:00 Lan logs in
       LDAP groups -> PEOPLE_READ
-      Spring Security lưu Authentication vào session
+      Spring Security stores Authentication in session
 
-09:15 Admin xóa member=uid=lan khỏi cn=app_readers
+09:15 Admin removes member=uid=lan from cn=app_readers
 
-09:16 Lan dùng session cũ
-      Authorities trong SecurityContext có thể vẫn chứa PEOPLE_READ
+09:16 Lan uses existing session
+      Authorities in SecurityContext may still contain PEOPLE_READ
 
-10:00 Lan đăng xuất/đăng nhập lại
-      Tra cứu nhóm mới -> không còn PEOPLE_READ
+10:00 Lan logs out / logs back in
+      Fresh group lookup -> no longer has PEOPLE_READ
 ```
 
-Spring Security không mặc nhiên requery LDAP groups **trước mọi request** chỉ vì một group trong directory thay đổi. Với hệ thống nhạy cảm, thiết kế chính sách:
+Spring Security does not automatically requery LDAP groups **before every request** just because a directory group changed. For sensitive systems, define clear policies:
 
-1. Thời hạn session và cơ chế reauthentication phù hợp.
-2. Hủy hoặc làm mới session khi có sự kiện thu hồi quyền quan trọng.
-3. Nếu cache authorities, đặt TTL và eviction rõ ràng; không vô tình kéo dài quyền đã bị thu hồi.
-4. Xác định consistency giữa LDAP writable server và read replicas.
-5. Audit ai thêm/xóa member, thời điểm thay đổi được chấp nhận và người dùng chịu ảnh hưởng.
+1. Appropriate session lifetimes and reauthentication requirements.
+2. Session invalidation or refresh on critical permission-revocation events.
+3. Explicit TTLs and eviction when caching authorities; never accidentally prolong revoked permissions.
+4. Consistency expectations between writable LDAP primaries and read replicas.
+5. Auditing who added/removed members, when changes took effect, and which users were affected.
 
-**Không dùng mỗi `exists(member)` như một phép “khóa” quyền**; membership có thể đổi sau khi kiểm tra. Với thao tác đặc quyền cao, cân nhắc xác minh lại ở điểm thực thi bằng nguồn dữ liệu/quy trình nhất quán thích hợp, không chỉ dựa trên session lâu dài.
+**Never rely solely on `exists(member)` as a permission "lock"**; membership can change right after the check. For high-privilege actions, consider re-verifying at execution time against an authoritative source/workflow rather than trusting long-lived sessions alone.
 
-### 13.1. Thay đổi nhóm an toàn
+### 13.1. Safe Group Membership Modification
 
-Khi nghiệp vụ cần thêm một user vào `groupOfNames`, có thể dùng `LdapTemplate.modifyAttributes` với `ADD_ATTRIBUTE` để **thêm một giá trị** thay vì đọc và `REPLACE_ATTRIBUTE` toàn bộ danh sách:
+When business logic needs to add a user to `groupOfNames`, use `LdapTemplate.modifyAttributes` with `ADD_ATTRIBUTE` to **append one value** instead of reading and calling `REPLACE_ATTRIBUTE` on the entire list:
 
 ```java
 import javax.naming.Name;
@@ -774,15 +774,15 @@ void addMember(LdapTemplate ldapTemplate,
 }
 ```
 
-Ở đây, **group DN** truyền vào template là **tương đối với `ContextSource.base`**, còn **member DN** trong thuộc tính `groupOfNames.member` là **DN đầy đủ**. Hai loại DN không được đánh tráo.
+Here, the **group DN** passed to the template is **relative to `ContextSource.base`**, whereas the **member DN** inside `groupOfNames.member` is the **full DN**. Never swap the two.
 
-Việc cập nhật membership cần service account có ACL phù hợp, kiểm tra user/group tồn tại và xử lý cạnh tranh. Không đưa chức năng thêm quyền vào cùng một endpoint cho người dùng chỉ có `PEOPLE_EDIT` nếu nghiệp vụ không cho phép họ quản lý quyền.
+Updating membership requires a service account with appropriate ACLs, existence checks for the user and group, and concurrency handling. Do not expose role-granting operations on the same endpoint to users who only hold `PEOPLE_EDIT` unless they are explicitly authorized to manage permissions.
 
-## 14. Kiểm thử xác thực và ánh xạ quyền
+## 14. Testing Authentication and Authority Mapping
 
-### 14.1. Integration test với LDAP test directory
+### 14.1. Integration Test with a Test LDAP Directory
 
-Khi có server test chứa LDIF mẫu và người dùng có mật khẩu test, có thể gọi trực tiếp `AuthenticationManager` để xác minh cả hai bước **Bind + group mapping**.
+Once you have a test server loaded with the sample LDIF and test user passwords, invoke `AuthenticationManager` directly to verify both **Bind + group mapping**.
 
 **`LdapAuthenticationIT.java`**
 
@@ -845,87 +845,87 @@ class LdapAuthenticationIT {
 }
 ```
 
-**Điều kiện chạy:** test server phải hỗ trợ LDAPS với trust chain hợp lệ; fixtures được nạp đầy đủ; service lookup DN/password chính xác và chỉ có dữ liệu test; Spring có bean manager đúng như phần cấu hình. Đây là **integration test**, không phải test độc lập có thể chạy khi không có LDAP server.
+**Prerequisites:** the test server must support LDAPS with a valid trust chain; fixtures must be fully loaded; the service lookup DN/password must match test-only data; and Spring must define the manager bean as configured. This is an **integration test**, not a standalone unit test that can run without an LDAP server.
 
-Không cố chứng minh password đúng bằng cách gọi `ldapTemplate.lookup("userPassword")`. Nếu server trả hashed value, ứng dụng cũng không được phép suy luận cách xác thực theo logic riêng; Bind là cơ chế được server xác thực.
+Never try to verify passwords by calling `ldapTemplate.lookup("userPassword")`. Even if the server returns a hashed value, the application must not reimplement password verification logic locally; Bind is the server-side authentication mechanism.
 
-### 14.2. Ma trận kiểm thử quyền và ranh giới tin cậy
+### 14.2. Authority and Trust-Boundary Test Matrix
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 |---|---|
-| `lan` + đúng password | Xác thực thành công, có `PEOPLE_READ` |
-| `lan` + sai password | Xác thực thất bại, không có session hợp lệ |
-| `binh` + đúng password | Có `PEOPLE_READ` và `PEOPLE_EDIT` |
-| User hợp lệ không ở nhóm được allowlist | Xác thực có thể thành công nhưng không có quyền nghiệp vụ |
-| Tồn tại group `cn=admins` ngoài allowlist | Không tự thành `PEOPLE_EDIT` hoặc quyền admin |
-| Nhóm có `member` là DN khác dù cùng `uid` | Không nhầm là thành viên của group |
-| Đổi nhóm từ `app_readers` sang `app_editors` | Sau reauthentication, authorities phản ánh group mới |
-| User bị xóa khỏi group trong lúc session còn sống | Kiểm tra chính sách session/refresh/revocation đã thiết kế |
-| LDAP group search thiếu quyền | Không cấp quyền cao hơn; log/metric phân loại sự cố |
-| Server LDAP không kết nối được | Không fallback sang bypass authentication |
-| Filter có login chứa `*`/`(`/`)` | Không cho LDAP filter injection/đăng nhập nhầm account |
-| Group schema chuyển sang `posixGroup.memberUid` | Cần thay filter `{1}` và kiểm tra primary group |
-| HTTP GET có authority READ | Cho phép vào handler khi đã authenticated |
-| HTTP POST thiếu EDIT hoặc CSRF token | Bị từ chối bởi lớp thích hợp |
-| LDAP ACL từ chối thao tác ghi | App authority không vượt được ACL phía directory |
+| `lan` + valid password | Authentication succeeds with `PEOPLE_READ` |
+| `lan` + wrong password | Authentication fails; no valid session created |
+| `binh` + valid password | Granted `PEOPLE_READ` and `PEOPLE_EDIT` |
+| Valid user not in any allowlisted group | Authentication may succeed, but no business authorities granted |
+| Group `cn=admins` exists outside allowlist | Does not become `PEOPLE_EDIT` or admin privilege |
+| Group has `member` with a different DN sharing the same `uid` | Not mistakenly matched as a group member |
+| User moved from `app_readers` to `app_editors` | After reauthentication, authorities reflect the new group |
+| User removed from group while session is active | Verify designed session/refresh/revocation policy |
+| LDAP group search lacks permissions | Never grants elevated authorities; logs/metrics classify the failure |
+| LDAP server unreachable | Never falls back to bypassing authentication |
+| Login input contains `*`/`(`/`)` | Prevents LDAP filter injection or logging into the wrong account |
+| Group schema switched to `posixGroup.memberUid` | Must switch filter to `{1}` and verify primary group handling |
+| HTTP GET with READ authority | Reaches handler once authenticated |
+| HTTP POST missing EDIT or CSRF token | Rejected by the appropriate layer |
+| LDAP ACL denies write operation | App authority cannot bypass directory-side ACLs |
 
-### 14.3. Test HTTP không thay thế test LDAP
+### 14.3. HTTP Tests Do Not Replace LDAP Tests
 
-Với `spring-security-test`, test dùng `@WithMockUser(authorities = "PEOPLE_READ")` giúp kiểm tra `SecurityFilterChain` nhưng **bỏ qua LDAP Bind và group loading**. Ví dụ:
+With `spring-security-test`, tests using `@WithMockUser(authorities = "PEOPLE_READ")` verify the `SecurityFilterChain` but **bypass LDAP Bind and group loading**. For example:
 
 ```java
 @Test
 @WithMockUser(authorities = "PEOPLE_READ")
 void readAuthorityCanAccessGet() throws Exception {
-    // Với MockMvc đã cấu hình controller và dữ liệu test:
+    // With MockMvc configured with controller and test data:
     mockMvc.perform(get("/api/people/lan"))
             .andExpect(status().isOk());
 }
 ```
 
-Các import JUnit/MockMvc/`WithMockUser` và fixture cho controller được lược bớt vì đây là khung minh họa. Nếu controller gọi LDAP trực tiếp, test còn cần mock `PersonDirectoryReader` hoặc test directory. Bài test này chỉ chứng minh **quy tắc HTTP authorization**, không chứng minh `member={0}` đã trả đúng group.
+JUnit/MockMvc/`WithMockUser` imports and controller fixtures are omitted in this illustrative snippet. If the controller calls LDAP directly, the test also needs a mocked `PersonDirectoryReader` or a test directory. This test only verifies **HTTP authorization rules**—it does not verify that `member={0}` returns the right groups.
 
-Một bộ test hoàn chỉnh cần **cả hai tầng**: authentication manager integration test với directory thật và web authorization test với principal/authority giả lập. Đừng dùng một loại test để suy ra toàn bộ hệ thống an toàn.
+A complete test suite needs **both layers**: `AuthenticationManager` integration tests against a real directory and web authorization tests with mocked principals/authorities. Never infer whole-system security from only one layer of tests.
 
-## 15. Những lỗi dễ gặp khi tích hợp thực tế
+## 15. Common Integration Mistakes
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Sai password nhưng vẫn đọc được user qua `LdapTemplate` | Nhầm service lookup với xác thực | Dùng LDAP Bind qua `AuthenticationManager` |
-| Đăng nhập thành công nhưng authority rỗng | Group search base/filter sai, thiếu quyền đọc hoặc user chưa thuộc group | Kiểm tra `member={0}`, ACL, container |
-| `groupOfNames.member` dùng `lan` | Sai schema: cần DN, không phải login | Lưu đúng DN đầy đủ của user |
-| `posixGroup.memberUid` không khớp | Dùng filter `member={0}` thay vì `memberUid={1}` | Chọn filter đúng kiểu membership |
-| Tên nhóm `app_editors` không thành `PEOPLE_EDIT` | Prefix/case mapping hoặc allowlist sai | Xem `LDAP_APP_EDITORS` và đường mapping rõ ràng |
-| User thuộc nhóm trong nested group nhưng thiếu quyền | Populator chỉ tìm direct membership | Dùng strategy nested group đặc thù và kiểm thử |
-| Spring Security bảo vệ HTTP nhưng LDAP modify bị từ chối | Service account không có ACL sửa | Thiết kế write identity/ACL riêng |
-| User bị rút khỏi nhóm nhưng vẫn có quyền | SecurityContext/session hoặc cache chưa được cập nhật | Reauthentication, session revocation, TTL phù hợp |
-| Hai user cùng `uid` trong nhiều OU | User search không bảo đảm uniqueness | Cố định tenant/base và uniqueness |
-| Lỗi `PKIX path building failed` | Java không tin server certificate | Sửa CA/truststore, không tắt TLS verify |
-| Endpoint POST trả 403 cho editor | Có thể thiếu CSRF token dù đúng authority | Kiểm tra CSRF + role trước khi kết luận mapping sai |
-| `@WithMockUser` test pass nhưng login thật lỗi | Test HTTP không thực hiện LDAP Bind | Chạy integration test AuthenticationManager |
-| App cho phép group tự tạo cấp quyền admin | Không giới hạn group search và mapping | Dùng group OU đáng tin + allowlist + LDAP ACL |
-| Repository dùng context sai/khác môi trường | Nhiều bean `ContextSource`/`LdapTemplate` thiếu qualifier | Cấu hình rõ bean/endpoint và kiểm thử |
+| Wrong password still reads user via `LdapTemplate` | Confusing service lookup with authentication | Use LDAP Bind via `AuthenticationManager` |
+| Login succeeds with empty authorities | Wrong group search base/filter, missing read ACL, or user not in group | Check `member={0}`, ACLs, and container |
+| `groupOfNames.member` stores `lan` | Schema mismatch: requires DN, not login | Store the user's full DN |
+| `posixGroup.memberUid` fails to match | Using `member={0}` instead of `memberUid={1}` | Choose the filter matching the membership schema |
+| Group `app_editors` does not become `PEOPLE_EDIT` | Wrong prefix/case mapping or allowlist | Verify `LDAP_APP_EDITORS` and explicit mapping path |
+| User belongs to a nested group but lacks authority | Populator only searches direct membership | Use a dedicated nested-group strategy and test thoroughly |
+| Spring Security guards HTTP, yet LDAP modify is denied | Service account lacks write ACL | Design a dedicated write identity/ACL |
+| User removed from group still retains permissions | `SecurityContext`/session or cache is stale | Apply reauthentication, session revocation, and proper TTLs |
+| Two users share the same `uid` across multiple OUs | User search does not guarantee uniqueness | Enforce tenant/base boundaries and uniqueness |
+| `PKIX path building failed` | Java does not trust the server certificate | Fix CA/truststore; never disable TLS verification |
+| POST endpoint returns 403 for an editor | May be missing CSRF token despite right authority | Check CSRF + role before blaming group mapping |
+| `@WithMockUser` tests pass while real login fails | HTTP tests skip LDAP Bind | Run `AuthenticationManager` integration tests |
+| App lets self-created groups grant admin rights | Unrestricted group search and mapping | Restrict to trusted group OU + allowlist + LDAP ACLs |
+| Repository uses wrong/different environment context | Multiple `ContextSource`/`LdapTemplate` beans lack qualifiers | Qualify beans/endpoints explicitly and test |
 
-Một lỗi đáng lưu ý khác là **bắt mọi ngoại lệ LDAP rồi trả “không có role”**. Trong một số bài toán, thiếu quyền đọc nhóm hoặc network lỗi có thể tạo trạng thái quyền rỗng; đó là *fail closed* về chức năng, nhưng ứng dụng vẫn nên báo **sự cố dịch vụ xác thực/phân quyền**, không gán là một tài khoản “không có nhóm” hợp lệ nếu cần điều tra vận hành.
+Another notable pitfall is **catching all LDAP exceptions and returning "no roles"**. In some cases, lacking group-read permissions or hitting network failures produces an empty authority set; while functionally *fail closed*, the application should still report an **authentication/authorization service failure** rather than treating the user as a valid "no-group" account when operational investigation is needed.
 
-## 16. Bảo mật và vận hành production
+## 16. Production Security and Operations
 
-### 16.1. Checklist triển khai
+### 16.1. Deployment Checklist
 
-1. **Kết nối qua TLS hợp lệ:** LDAPS hoặc StartTLS với certificate trust, hostname verification và timeout rõ ràng; không gửi password user trên cleartext.
-2. **Lookup account quyền tối thiểu:** đủ đọc các thuộc tính cần tìm user và nhóm, không được sửa group quản trị.
-3. **Tìm user có ranh giới:** `ou=people`/tenant xác định, filter tham số hóa, không tin DN do client gửi; cần uniqueness.
-4. **Bind người dùng thực sự:** để LDAP server xác minh password; không truy vấn `userPassword` về Java.
-5. **Lấy membership đúng schema:** `member`/`uniqueMember` dạng DN hoặc `memberUid` dạng login; kiểm tra nested/primary groups.
-6. **Allowlist group → authority:** chỉ cho phép nhóm được tin cậy tạo quyền; tránh tự cấp `ROLE_ADMIN` từ tên bất kỳ.
-7. **Phân quyền toàn bộ endpoint:** GET/POST/PUT/PATCH/DELETE, tenant/ownership, CSRF hoặc token policy phù hợp với cách login.
-8. **ACL phía LDAP server:** không coi một `GrantedAuthority` của web là quyền sửa mọi DN/attribute trong directory.
-9. **Quản lý hiệu lực quyền:** session, caching, revocation, replication lag và reauthentication khi membership thay đổi.
-10. **Audit và theo dõi:** login success/failure, group-lookup failure, denied request, thay đổi membership; không log password, raw filter hay dữ liệu nhạy cảm.
+1. **Connect over valid TLS:** LDAPS or StartTLS with certificate trust, hostname verification, and explicit timeouts; never send user passwords in cleartext.
+2. **Least-privilege lookup account:** sufficient to read attributes needed for user lookup and group search, unable to modify admin groups.
+3. **Bounded user search:** explicit `ou=people`/tenant, parameterized filters, never trust client-supplied DNs; enforce uniqueness.
+4. **True user Bind:** let the LDAP server verify passwords; never fetch `userPassword` into Java.
+5. **Schema-accurate membership:** `member`/`uniqueMember` as DNs or `memberUid` as login IDs; account for nested/primary groups.
+6. **Group → authority allowlist:** allow only trusted groups to mint authorities; never auto-grant `ROLE_ADMIN` from arbitrary names.
+7. **Full endpoint authorization:** GET/POST/PUT/PATCH/DELETE, tenant/ownership checks, CSRF or token policy matching your auth mechanism.
+8. **LDAP-side ACLs:** never treat a web `GrantedAuthority` as permission to modify arbitrary DNs/attributes in the directory.
+9. **Authority lifecycle management:** sessions, caching, revocation, replication lag, and reauthentication when memberships change.
+10. **Auditing and monitoring:** login successes/failures, group-lookup failures, denied requests, membership edits; never log passwords, raw filters, or sensitive data.
 
-### 16.2. Quan sát luồng login mà không lộ thông tin
+### 16.2. Observing the Login Flow Without Leaking Information
 
-Một trace có thể gồm:
+A trace might look like:
 
 ```text
 authentication.login
@@ -936,46 +936,46 @@ authentication.login
   web.authorization           [allowed / denied]
 ```
 
-Đây là tên span/sự kiện **minh họa**, không mặc định Spring Security hoặc Spring LDAP tự xuất đủ các span này. Khi thêm instrumentation, đừng đưa username, full DN, email, mật khẩu, session ID hay raw LDAP filter vào metric tag có cardinality cao hoặc log không kiểm soát.
+These are **illustrative** span/event names—Spring Security and Spring LDAP do not emit all of these spans by default. When adding instrumentation, never place usernames, full DNs, emails, passwords, session IDs, or raw LDAP filters in high-cardinality metric tags or unredacted logs.
 
-**Định nghĩa lỗi rõ ràng:** một mật khẩu sai khác với LDAP server mất kết nối; user không thuộc group khác với group search bị ACL từ chối. Phân loại đúng giúp vận hành mà không lộ chi tiết nhạy cảm tới người đăng nhập.
+**Classify errors cleanly:** a bad password differs from an unreachable LDAP server; a user belonging to no groups differs from a group search denied by ACLs. Accurate internal classification aids operations without leaking sensitive details to callers.
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-1. Thêm `uid=mai` vào `ou=people` nhưng không cho vào nhóm nào; xác minh **đăng nhập đúng nhưng GET bị từ chối**.
-2. Thêm Lan vào `app_editors`; đăng xuất/đăng nhập lại và xác nhận Lan được cấp `PEOPLE_EDIT`. Sau đó xóa membership, thử với session cũ và giải thích lý do cần chính sách revocation.
-3. Chuyển mô hình nhóm sang `posixGroup` với `memberUid=lan`; đổi filter thành `memberUid={1}` và xác minh kết quả. Nêu sự khác nhau khi quyền được xác định từ `gidNumber` của nhóm chính.
-4. Thêm nhóm `cn=admins` trong `ou=groups` rồi đưa Lan vào. Chứng minh **allowlist hiện tại không cấp quyền admin**.
-5. Giới hạn lookup account chỉ đọc `uid`/`cn` của `ou=people` và `cn`/`member` của `ou=groups`; xác nhận password check hoạt động và thử một thao tác sửa nhóm bị LDAP ACL từ chối.
-6. Đo thời gian tìm user, Bind và tải nhóm trên test directory. So sánh số lượng nhóm, search scope và tác động của index đối với thời gian đăng nhập.
-7. Thêm endpoint `DELETE /api/people/{uid}` nhưng **không cấp quyền mặc định**; xác định authority chuyên biệt, business rules, conditional write và ACL trước khi triển khai.
+1. Add `uid=mai` under `ou=people` without assigning any group; verify **login succeeds while GET is denied**.
+2. Add Lan to `app_editors`; log out and back in, and confirm Lan receives `PEOPLE_EDIT`. Then remove the membership, test with the existing session, and explain why a revocation policy is necessary.
+3. Switch the group model to `posixGroup` with `memberUid=lan`; change the filter to `memberUid={1}` and verify results. Explain the difference when permissions derive from a primary group's `gidNumber`.
+4. Add `cn=admins` under `ou=groups` and add Lan to it. Prove that the **current allowlist does not grant admin privileges**.
+5. Restrict the lookup account to read only `uid`/`cn` under `ou=people` and `cn`/`member` under `ou=groups`; verify password authentication works while an attempted group modification is rejected by LDAP ACLs.
+6. Measure user search, Bind, and group-loading latency on a test directory. Compare group counts, search scopes, and index impact on login time.
+7. Add a `DELETE /api/people/{uid}` endpoint with **no default permission**; define its dedicated authority, business rules, conditional writes, and ACLs before implementing.
 
-## 18. Câu hỏi tự đánh giá
+## 18. Self-Assessment Questions
 
-1. Spring Data LDAP repository và Spring Security LDAP khác nhau ở bước nào của luồng đăng nhập?
-2. Tại sao một lần `LdapTemplate.lookup("uid=lan,...")` thành công không chứng minh mật khẩu Lan đúng?
-3. Với `groupOfNames`, thuộc tính nào chứa thành viên và có kiểu giá trị gì?
-4. `{0}` và `{1}` trong `DefaultLdapAuthoritiesPopulator.setGroupSearchFilter(...)` khác nhau ra sao?
-5. Vì sao nên dùng allowlist `LDAP_APP_EDITORS → PEOPLE_EDIT` thay vì biến mọi group name thành authority tương ứng?
-6. Sau khi Bind thành công nhưng user không thuộc nhóm nào, ứng dụng nên đối xử với authentication và authorization như thế nào?
-7. Tại sao `PEOPLE_EDIT` không tự cho phép `LdapTemplate.modifyAttributes` nếu LDAP service account thiếu ACL?
-8. Khi người dùng bị xóa khỏi group, session Spring Security có tự đổi authority ngay không?
-9. Vì sao `memberUid={1}` có thể bỏ sót primary group trong schema POSIX?
-10. `@WithMockUser` giúp kiểm thử điều gì và không kiểm thử được điều gì?
-11. Vì sao không được tắt CSRF tùy tiện khi dùng form login/session?
-12. Làm sao kiểm tra người dùng không thể tự tạo group để nhận quyền admin?
+1. At which step in the login flow do Spring Data LDAP repositories and Spring Security LDAP differ?
+2. Why does a successful `LdapTemplate.lookup("uid=lan,...")` not prove that Lan's password is correct?
+3. For `groupOfNames`, which attribute holds members and what value format does it require?
+4. How do `{0}` and `{1}` differ in `DefaultLdapAuthoritiesPopulator.setGroupSearchFilter(...)`?
+5. Why should you use an allowlist `LDAP_APP_EDITORS → PEOPLE_EDIT` instead of turning every group name into an authority?
+6. After Bind succeeds for a user with no groups, how should the application treat authentication versus authorization?
+7. Why does `PEOPLE_EDIT` not automatically allow `LdapTemplate.modifyAttributes` if the LDAP service account lacks ACLs?
+8. When a user is removed from a group, do active Spring Security sessions update their authorities immediately?
+9. Why can `memberUid={1}` miss primary-group memberships in POSIX schemas?
+10. What does `@WithMockUser` test, and what does it fail to test?
+11. Why must CSRF not be disabled casually when using form login/sessions?
+12. How do you verify that users cannot create their own groups to obtain admin privileges?
 
-**Ghi nhớ:** xây luồng **LDAP Bind để xác thực**, **tìm nhóm theo đúng schema**, **allowlist ánh xạ nhóm thành GrantedAuthority**, rồi **bảo vệ endpoint và dữ liệu** bằng Spring Security kết hợp ACL của LDAP server. Dùng `LdapTemplate`/Spring Data LDAP repository cho CRUD theo DN/schema, không lấy việc đọc được entry làm bằng chứng đăng nhập. Luôn phân biệt DN nhóm với login, kiểm soát nhóm lồng nhau và độ trễ thu hồi quyền, giữ kết nối TLS hợp lệ, kiểm thử cả Bind + HTTP authorization và không tự biến một tên nhóm tùy ý thành quyền đặc biệt.
+**Key takeaway:** build a flow that uses **LDAP Bind for authentication**, **schema-accurate group lookup**, **allowlisted group-to-GrantedAuthority mapping**, and **Spring Security plus LDAP ACL enforcement** for endpoints and data. Use `LdapTemplate`/Spring Data LDAP repositories for DN/schema-driven CRUD, never treating entry lookup as proof of login. Always distinguish group member DNs from login usernames, account for nested groups and revocation lag, enforce valid TLS, test both Bind and HTTP authorization, and never promote arbitrary group names into privileged roles.
 
-### Tài liệu tham khảo
+### References
 
-- Spring Security — [LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): Bind authentication, user search và group authorities.
-- Spring Security API — [`LdapBindAuthenticationManagerFactory`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapBindAuthenticationManagerFactory.html): tạo AuthenticationManager dùng LDAP Bind.
+- Spring Security — [LDAP Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/passwords/ldap.html): Bind authentication, user search, and group authorities.
+- Spring Security API — [`LdapBindAuthenticationManagerFactory`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/config/ldap/LdapBindAuthenticationManagerFactory.html): creating an `AuthenticationManager` using LDAP Bind.
 - Spring Security API — [`DefaultLdapAuthoritiesPopulator`](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/ldap/userdetails/DefaultLdapAuthoritiesPopulator.html): group search base, `{0}` DN, `{1}` username, role attribute/prefix.
-- Spring Security API — [`DefaultSpringSecurityContextSource`](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/ldap/DefaultSpringSecurityContextSource.html): context source cho LDAP Security, URL/base DN và Bind authentication.
+- Spring Security API — [`DefaultSpringSecurityContextSource`](https://docs.spring.io/spring-security/site/docs/6.5.x/api/org/springframework/security/ldap/DefaultSpringSecurityContextSource.html): context source for LDAP security, URL/base DN, and Bind authentication.
 - Spring Security — [Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): `SecurityFilterChain`, `hasAuthority`, request matchers.
-- Spring LDAP — [Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): `LdapTemplate` và `ContextSource`.
-- Spring Data LDAP — [Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): entity ODM, `LdapRepository` và cách truy cập LDAP.
-- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): LDAP Bind, các cơ chế xác thực và bảo vệ thông tin xác thực.
-- IETF [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515) và [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): filter an toàn, `groupOfNames`/`member`.
-- IETF [RFC 2307 — LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): `posixGroup`, `memberUid`, `gidNumber` và nhóm POSIX.
+- Spring LDAP — [Basic Usage](https://docs.spring.io/spring-ldap/reference/spring-ldap-basic-usage.html): `LdapTemplate` and `ContextSource`.
+- Spring Data LDAP — [Repositories](https://docs.spring.io/spring-data/ldap/reference/ldap/repositories.html): ODM entities, `LdapRepository`, and LDAP access.
+- IETF [RFC 4513 — LDAP Authentication Methods and Security Mechanisms](https://www.rfc-editor.org/rfc/rfc4513): LDAP Bind, authentication mechanisms, and credential protection.
+- IETF [RFC 4515 — LDAP Search Filter String Representation](https://www.rfc-editor.org/rfc/rfc4515) and [RFC 4519 — LDAP Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): safe filters, `groupOfNames`/`member`.
+- IETF [RFC 2307 — LDAP as a Network Information Service](https://www.rfc-editor.org/rfc/rfc2307): `posixGroup`, `memberUid`, `gidNumber`, and POSIX groups.

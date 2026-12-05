@@ -1,8 +1,8 @@
-# Phân biệt listener trả `Mono` với toàn bộ RabbitMQ client không chặn
+# Distinguishing a `Mono`-Returning Listener from a Fully Non-Blocking RabbitMQ Client
 
-## 1. Vấn đề: một chữ “async” có nhiều nghĩa
+## 1. The Problem: One Word "Async" Has Multiple Meanings
 
-Khi xây dựng hệ thống xử lý bất đồng bộ bằng **Spring AMQP** và RabbitMQ, lập trình viên có thể viết:
+When building asynchronous processing systems with **Spring AMQP** and RabbitMQ, developers might write:
 
 ```java
 @RabbitListener(queues = "orders.async")
@@ -11,76 +11,76 @@ public Mono<Void> handle(String orderId) {
 }
 ```
 
-Do phương thức trả về `Mono` của Project Reactor, rất dễ kết luận rằng **toàn bộ kết nối RabbitMQ và ứng dụng đã chuyển sang mô hình không chặn (non-blocking)**. Kết luận này **không đúng**. `Mono` nói lên cách biểu diễn **kết quả xử lý của listener**; nó không tự động đổi API, thread model hoặc cơ chế I/O của RabbitMQ client ở tầng dưới.
+Because the method returns Project Reactor's `Mono`, it is tempting to conclude that **the entire RabbitMQ connection and application have switched to a non-blocking model**. That conclusion is **incorrect**. `Mono` describes how **the listener's processing result** is represented; it does not automatically change the API, thread model, or I/O mechanics of the underlying RabbitMQ client.
 
-Mục tiêu bài học:
+Lesson objectives:
 
-- Phân biệt **broker giao message bất đồng bộ**, **listener hoàn thành bất đồng bộ** và **client có API reactive/non-blocking**.
-- Hiểu Spring AMQP xử lý `Mono<T>`/`Mono<Void>` trả về từ `@RabbitListener`, đặc biệt là **ack/nack, requeue và reply**.
-- Nhận diện lời gọi blocking ẩn trong một chuỗi Reactor và biết cách phối hợp `WebClient` hoặc dịch vụ có API reactive.
-- So sánh hướng dùng `RabbitTemplate`/listener container với **Reactor RabbitMQ** (`Sender`/`Receiver`) khi muốn reactive từ lớp tương tác với broker.
-- Điều chỉnh prefetch, concurrency, retry và giám sát để bảo đảm hệ thống tin cậy.
+- Distinguish **asynchronous broker delivery**, **asynchronous listener completion**, and **clients with reactive/non-blocking APIs**.
+- Understand how Spring AMQP handles `Mono<T>`/`Mono<Void>` returned from `@RabbitListener`, especially **ack/nack, requeue, and replies**.
+- Spot hidden blocking calls inside a Reactor chain and know how to coordinate `WebClient` or services with reactive APIs.
+- Compare using `RabbitTemplate`/listener containers against **Reactor RabbitMQ** (`Sender`/`Receiver`) when you want reactivity down to the broker-interaction layer.
+- Tune prefetch, concurrency, retries, and monitoring to ensure system reliability.
 
-Phạm vi ví dụ: dịch vụ nhận yêu cầu đặt hàng từ queue `orders.async`, gọi một HTTP service đặt chỗ và quyết định ack/nack sau khi xử lý. Đây là mô hình thực hành trong module **SPRING_AMQP**; các phần về DLX, retry và request/reply được nhắc ở mức cần thiết để hiểu vòng đời message.
+Example scope: a service receives reservation requests from queue `orders.async`, calls an HTTP reservation service, and decides ack/nack after processing. This is a practical pattern in the **SPRING_AMQP** module; DLX, retries, and request/reply are referenced as needed to understand the message lifecycle.
 
-## 2. Ba lớp cần phân biệt
+## 2. Three Layers to Distinguish
 
-| Lớp | Câu hỏi | Spring AMQP điển hình | Điều `Mono` thay đổi |
+| Layer | Question | Typical Spring AMQP | What `Mono` changes |
 | --- | --- | --- | --- |
-| **Broker → consumer** | Message đến ứng dụng như thế nào? | RabbitMQ push delivery tới consumer, listener container điều phối callback/thread. | **Không** thay giao thức hay cơ chế nhận message. |
-| **Xử lý listener** | Khi nào một message được xem là xử lý xong? | `@RabbitListener` trả `void` hoặc kết quả đồng bộ; container xử lý ack theo cấu hình. | Framework có thể chờ **terminal signal** từ `Mono` để ack/nack và gửi reply. |
-| **API tương tác RabbitMQ** | Publish/consume/ack được biểu diễn bằng API nào? | `RabbitTemplate`, `AsyncRabbitTemplate`, listener container dựa trên RabbitMQ Java client. | **Không** biến `RabbitTemplate` thành reactive client; muốn Flux/Mono trực tiếp ở lớp broker cần chọn API thích hợp. |
+| **Broker → consumer** | How does the message reach the app? | RabbitMQ pushes deliveries to consumers; listener containers coordinate callbacks/threads. | **Does not** change the protocol or message-receiving mechanism. |
+| **Listener processing** | When is a message considered processed? | `@RabbitListener` returns `void` or a synchronous result; container handles ack per configuration. | Framework can wait for a **terminal signal** from `Mono` to ack/nack and send replies. |
+| **RabbitMQ interaction API** | Which API expresses publish/consume/ack? | `RabbitTemplate`, `AsyncRabbitTemplate`, listener containers built on the RabbitMQ Java client. | **Does not** turn `RabbitTemplate` into a reactive client; getting Flux/Mono directly at the broker layer requires choosing a suitable API. |
 
-Một hệ thống có thể bất đồng bộ theo nghĩa **producer và consumer được tách qua queue**, nhưng vẫn có đoạn code blocking trong producer hoặc consumer. Ngược lại, một listener trả `Mono` có thể thực hiện I/O nghiệp vụ bằng `WebClient` không chặn, trong khi tầng nhận message vẫn do Spring AMQP listener container quản lý.
+A system can be asynchronous in the sense that **producer and consumer are decoupled via a queue**, while still having blocking code in the producer or consumer. Conversely, a `Mono`-returning listener can execute business I/O with non-blocking `WebClient`, while message reception remains managed by the Spring AMQP listener container.
 
-### Sơ đồ đường đi của message
+### Message Path Diagram
 
 ```mermaid
 flowchart TD
-    P["Producer: RabbitTemplate"] -->|"Gửi message"| B["RabbitMQ broker<br/>orders.async"]
+    P["Producer: RabbitTemplate"] -->|"Send message"| B["RabbitMQ broker<br/>orders.async"]
     B -->|"AMQP delivery"| C["Spring AMQP listener container"]
-    C --> L["@RabbitListener trả Mono"]
-    L -->|"Đăng ký xử lý kết quả async"| M["Reactive HTTP / DB operation"]
-    M -->|"onComplete"| A["Container ack message"]
-    M -->|"onError"| N["Container nack/reject<br/>theo chính sách"]
+    C --> L["@RabbitListener returns Mono"]
+    L -->|"Register async result handling"| M["Reactive HTTP / DB operation"]
+    M -->|"onComplete"| A["Container acks message"]
+    M -->|"onError"| N["Container nacks/rejects<br/>per policy"]
     A --> B
     N --> B
-    C -.-> T["Tầng RabbitMQ vẫn là<br/>Spring AMQP / Java client"]
+    C -.-> T["RabbitMQ layer is still<br/>Spring AMQP / Java client"]
 ```
 
-Điểm thay đổi thực chất là **thời điểm hoàn tất message** và **khả năng không giữ thread listener trong lúc chờ tác vụ downstream**. Không thể từ chữ `Mono` trong chữ ký phương thức suy ra tất cả các thao tác mạng của ứng dụng không chặn.
+What genuinely changes is **when the message completes** and **the ability not to hold the listener thread while awaiting downstream work**. You cannot infer from `Mono` in the method signature alone that every network operation in the application is non-blocking.
 
-## 3. Spring AMQP xử lý listener trả `Mono` như thế nào?
+## 3. How Does Spring AMQP Handle a `Mono`-Returning Listener?
 
-Spring AMQP hỗ trợ kiểu trả về bất đồng bộ như `CompletableFuture<?>` và `Mono<?>` trong `@RabbitListener`. Vòng đời điển hình:
+Spring AMQP supports asynchronous return types such as `CompletableFuture<?>` and `Mono<?>` in `@RabbitListener`. Typical lifecycle:
 
-1. RabbitMQ giao một message tới listener container (ví dụ `SimpleMessageListenerContainer` hoặc `DirectMessageListenerContainer`).
-2. Container gọi phương thức `@RabbitListener` và nhận một đối tượng `Mono` đại diện cho công việc chưa chắc đã kết thúc.
-3. Framework theo dõi kết quả bất đồng bộ. **Message chưa được ack ngay chỉ vì phương thức đã trả về `Mono`**.
-4. Khi `Mono` **hoàn thành thành công** (bao gồm `Mono<Void>` hoàn thành rỗng), Spring AMQP ack message; nếu có giá trị kết quả và giao thức request/reply phù hợp, framework có thể gửi reply.
-5. Khi `Mono` **kết thúc bằng lỗi**, framework nack/reject theo exception, cấu hình container và error handler. Message có thể requeue hoặc đi vào dead-letter flow khi broker được cấu hình.
+1. RabbitMQ delivers a message to the listener container (such as `SimpleMessageListenerContainer` or `DirectMessageListenerContainer`).
+2. The container invokes the `@RabbitListener` method and receives a `Mono` representing work that may not have finished yet.
+3. The framework tracks the asynchronous result. **The message is not acked immediately just because the method returned a `Mono`**.
+4. When `Mono` **completes successfully** (including `Mono<Void>` completing empty), Spring AMQP acks the message; if there is a result value and an applicable request/reply contract, the framework can send a reply.
+5. When `Mono` **terminates with an error**, the framework nacks/rejects according to the exception, container settings, and error handler. The message may requeue or enter a dead-letter flow when the broker is configured.
 
-Với **async return**, acknowledgment cần được xử lý ở chế độ `AcknowledgeMode.MANUAL` để tránh ack sớm trên consumer thread. Từ Spring AMQP **2.2.21, 2.3.13 và 2.4.1**, framework có thể tự nhận diện async return để chuyển sang MANUAL. Khi cần diễn đạt ý định rõ ràng và để dễ kiểm tra, ví dụ sau đặt `ackMode = "MANUAL"` ngay trên annotation.
+With **async returns**, acknowledgement must be handled under `AcknowledgeMode.MANUAL` semantics to avoid early ack on the consumer thread. Starting from Spring AMQP **2.2.21, 2.3.13, and 2.4.1**, the framework can auto-detect async returns and switch to MANUAL. To express intent clearly and simplify verification, the example below sets `ackMode = "MANUAL"` right on the annotation.
 
-**Lưu ý:** `MANUAL` ở đây **không có nghĩa bạn phải tự gọi** `Channel.basicAck(...)` trong phương thức trả `Mono`. Với cơ chế async return chuẩn, **Spring AMQP điều phối ack/nack theo kết quả bất đồng bộ**. Chỉ tự ack/nack khi bạn đang triển khai một chiến lược acknowledgment thủ công riêng và hiểu cách tránh double ack.
+**Note:** `MANUAL` here **does not mean you must manually call** `Channel.basicAck(...)` inside the `Mono`-returning method. With the standard async return mechanism, **Spring AMQP coordinates ack/nack based on the asynchronous outcome**. Only call ack/nack manually if you are implementing a custom manual acknowledgement strategy and understand how to avoid double acks.
 
-### So sánh ba trạng thái
+### Comparing Three States
 
-| Reactive signal của listener | Hành động thông thường | Tác động |
+| Listener reactive signal | Typical action | Effect |
 | --- | --- | --- |
-| `onComplete` với `Mono<Void>` | Ack khi công việc hoàn tất. | Broker có thể loại message khỏi danh sách chưa ack. |
-| `onNext` rồi `onComplete` với `Mono<Result>` | Hoàn tất xử lý, gửi reply nếu có đích reply phù hợp, và ack theo luồng async. | Hữu ích cho request/reply; giá trị trả về **không tự gửi về producer** nếu không thiết lập reply. |
-| `onError` | Nack/reject theo chính sách. | Có thể requeue, dead-letter hoặc loại bỏ tùy cấu hình. |
-| `Mono.never()` | Không có terminal signal. | Message có thể tiếp tục ở trạng thái **unacked**; đây là lỗi cần giám sát/timeout. |
+| `onComplete` with `Mono<Void>` | Ack when work finishes. | Broker can remove the message from the unacked list. |
+| `onNext` then `onComplete` with `Mono<Result>` | Finish processing, send reply if a matching reply target exists, and ack on the async path. | Useful for request/reply; return values **are not sent back to the producer automatically** without reply setup. |
+| `onError` | Nack/reject per policy. | May requeue, dead-letter, or discard depending on configuration. |
+| `Mono.never()` | No terminal signal. | Message may remain **unacked**; this is a bug requiring monitoring/timeouts. |
 
-Mặc định, `defaultRequeueRejected` của listener container thường là `true`. Với lỗi không thể phục hồi, có thể phát `AmqpRejectAndDontRequeueException`; khi async result kết thúc bằng lỗi này, message sẽ không requeue. Nếu queue có DLX hợp lệ, broker có thể chuyển message sang DLQ.
+By default, a listener container's `defaultRequeueRejected` is typically `true`. For unrecoverable errors, you can emit `AmqpRejectAndDontRequeueException`; when the async result terminates with this error, the message will not requeue. If the queue has a valid DLX, the broker can route the message to the DLQ.
 
-## 4. Ví dụ hoàn chỉnh về listener trả `Mono<Void>`
+## 4. Complete Example of a Listener Returning `Mono<Void>`
 
-Giả sử ứng dụng Spring Boot kết nối RabbitMQ và có HTTP service nhận yêu cầu đặt chỗ tại `http://localhost:8081`. Phần phụ thuộc cần thiết:
+Suppose a Spring Boot application connects to RabbitMQ and an HTTP service handles reservation requests at `http://localhost:8081`. Required dependencies:
 
 ```xml
-<!-- Version do Spring Boot dependency management quản lý. -->
+<!-- Versions managed by Spring Boot dependency management. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-amqp</artifactId>
@@ -91,9 +91,9 @@ Giả sử ứng dụng Spring Boot kết nối RabbitMQ và có HTTP service nh
 </dependency>
 ```
 
-`spring-boot-starter-amqp` cung cấp Spring AMQP, RabbitMQ connection/listener và `RabbitTemplate`. `spring-boot-starter-webflux` cung cấp `WebClient`/Reactor; ứng dụng **không bắt buộc phải đổi toàn bộ HTTP server sang WebFlux** chỉ để dùng `WebClient`.
+`spring-boot-starter-amqp` provides Spring AMQP, RabbitMQ connections/listeners, and `RabbitTemplate`. `spring-boot-starter-webflux` provides `WebClient`/Reactor; the application **does not have to switch its entire HTTP server to WebFlux** just to use `WebClient`.
 
-### 4.1. Khai báo queue
+### 4.1. Declaring the Queue
 
 ```java
 import org.springframework.amqp.core.Queue;
@@ -111,9 +111,9 @@ public class RabbitTopology {
 }
 ```
 
-Queue sẽ được khai báo khi có `RabbitAdmin`/cơ chế auto-declaration phù hợp; với Spring Boot AMQP starter, đây là cấu hình phổ biến. Ví dụ dùng **default exchange** của RabbitMQ, có routing key chính là tên queue `orders.async`, nên không cần tự tạo thêm exchange/binding.
+The queue is declared when a `RabbitAdmin` / auto-declaration mechanism is active; with the Spring Boot AMQP starter, this is standard setup. The example uses RabbitMQ's **default exchange**, whose routing key is the queue name `orders.async`, so no extra exchange/binding needs to be created manually.
 
-### 4.2. HTTP client reactive
+### 4.2. Reactive HTTP Client
 
 ```java
 import org.springframework.stereotype.Service;
@@ -139,9 +139,9 @@ public class ReservationClient {
 }
 ```
 
-`WebClient` có API reactive. Khi chưa subscribe, phần lớn thao tác I/O trong chain này **chưa được thực hiện**. HTTP 4xx/5xx sẽ phát lỗi từ `retrieve()` theo xử lý mặc định; trong hệ thống thực tế cần phân loại lỗi nghiệp vụ cụ thể hơn.
+`WebClient` has a reactive API. Before subscription, most of the I/O work in this chain **has not yet executed**. HTTP 4xx/5xx responses emit errors from `retrieve()` under default handling; real systems should classify business errors more specifically.
 
-### 4.3. Listener chỉ hoàn tất khi HTTP call hoàn tất
+### 4.3. Listener Completes Only When the HTTP Call Completes
 
 ```java
 import org.springframework.amqp.AmqpRejectAndDontRequeueException;
@@ -160,28 +160,28 @@ public class OrderListener {
 
     @RabbitListener(queues = "orders.async", ackMode = "MANUAL")
     public Mono<Void> handle(String orderId) {
-        // Tạo tác vụ theo kiểu deferred, để lỗi đồng bộ trong lúc tạo
-        // publisher (nếu có) được chuyển thành error signal.
+        // Create the task in deferred style so synchronous errors during
+        // publisher creation (if any) are converted into an error signal.
         return Mono.defer(() -> reservationClient.reserve(orderId))
                 .onErrorMap(
                         WebClientResponseException.BadRequest.class,
                         ex -> new AmqpRejectAndDontRequeueException(
-                                "Dữ liệu đặt chỗ không hợp lệ: " + orderId, ex)
+                                "Invalid reservation data: " + orderId, ex)
                 );
     }
 }
 ```
 
-Hành vi:
+Behavior:
 
-- **HTTP 2xx**: publisher hoàn thành; listener container ack message.
-- **HTTP 400**: chuyển lỗi thành `AmqpRejectAndDontRequeueException`; broker sẽ không requeue. Nếu có DLX/binding, message có thể tới DLQ.
-- **Lỗi HTTP 5xx, timeout hoặc mất mạng**: lỗi còn lại đi theo chính sách container; nếu dùng mặc định requeue, message có thể được giao lại nhiều lần. Production cần thiết kế **retry có giới hạn** trước khi đưa vào DLQ.
+- **HTTP 2xx**: the publisher completes; the listener container acks the message.
+- **HTTP 400**: maps the error to `AmqpRejectAndDontRequeueException`; the broker will not requeue. If a DLX/binding exists, the message can move to the DLQ.
+- **HTTP 5xx, timeout, or network loss**: remaining errors follow container policy; under default requeue, the message may be redelivered repeatedly. Production needs **bounded retries** before routing to a DLQ.
 
-Không gọi `subscribe()` bên trong `handle`, cũng không trả `Mono.empty()` trước khi công việc thật xong:
+Do not call `subscribe()` inside `handle`, and do not return `Mono.empty()` before the real work finishes:
 
 ```java
-// SAI: fire-and-forget; framework có thể ack sớm.
+// WRONG: fire-and-forget; framework may ack early.
 @RabbitListener(queues = "orders.async", ackMode = "MANUAL")
 public Mono<Void> incorrect(String orderId) {
     reservationClient.reserve(orderId).subscribe();
@@ -189,47 +189,47 @@ public Mono<Void> incorrect(String orderId) {
 }
 ```
 
-Đoạn `incorrect` chỉ minh họa lỗi thiết kế, **không đăng ký cùng lúc** với listener `handle` trong ví dụ chạy thật. Việc tự `subscribe()` làm công việc tách khỏi kết quả listener: lỗi có thể xảy ra **sau khi message đã ack**, phá vỡ đảm bảo xử lý thành công rồi mới ack.
+The `incorrect` snippet only illustrates the design mistake; **do not register it concurrently** with `handle` in a live example. Calling `subscribe()` yourself decouples the work from the listener outcome: errors can happen **after the message is already acked**, breaking the guarantee of acking only after successful processing.
 
-### 4.4. Producer vẫn có thể dùng `RabbitTemplate`
+### 4.4. The Producer Can Still Use `RabbitTemplate`
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 
-// Được inject vào service/command runner để gửi một đơn hàng.
+// Injected into a service/command runner to send an order.
 rabbitTemplate.convertAndSend("", "orders.async", "ORDER-1001");
 ```
 
-Với default exchange `""`, routing key `orders.async` đưa message vào queue cùng tên. **Dù consumer trả `Mono`, API producer ở đây vẫn là `RabbitTemplate.convertAndSend(...)`**. Nó không tự trở thành một `Mono<Void>` hoặc cơ chế producer reactive; nếu cần bảo đảm message được broker nhận/route, cấu hình thêm **publisher confirms/returns** phù hợp.
+With the default exchange `""`, routing key `orders.async` delivers the message to the queue of the same name. **Even though the consumer returns `Mono`, the producer API here is still `RabbitTemplate.convertAndSend(...)`**. It does not automatically become a `Mono<Void>` or a reactive producer mechanism; if you need delivery/routing guarantees from the broker, additionally configure **publisher confirms/returns** accordingly.
 
-## 5. Vì sao trả `Mono` chưa bảo đảm không chặn?
+## 5. Why Returning `Mono` Does Not Guarantee Non-Blocking Execution
 
-`Mono` là một kiểu Publisher mô tả việc phát tối đa một giá trị rồi hoàn thành/lỗi. Bản thân kiểu trả về **không xác nhận mã bên trong đang dùng non-blocking I/O**.
+`Mono` is a Publisher type describing emitting at most one value and then completing or erroring. The return type itself **does not verify that the code inside uses non-blocking I/O**.
 
-### 5.1. Cách viết có blocking ẩn
+### 5.1. Hidden Blocking Patterns
 
 ```java
 public Mono<String> bad(String orderId) {
-    // findByIdBlocking chạy NGAY khi gọi phương thức, trước khi trả Mono.
+    // findByIdBlocking runs IMMEDIATELY on method call, before returning Mono.
     String data = jdbcRepository.findByIdBlocking(orderId);
     return Mono.just(data);
 }
 ```
 
-`Mono.just(...)` không làm đoạn JDBC ở trước nó trở nên bất đồng bộ. Tương tự, đoạn sau vẫn **block** thread gọi listener:
+`Mono.just(...)` does not make the preceding JDBC call asynchronous. Similarly, the snippet below still **blocks** the thread calling the listener:
 
 ```java
 public Mono<Void> alsoBad(String orderId) {
-    reservationClient.reserve(orderId).block(); // chờ đồng bộ
+    reservationClient.reserve(orderId).block(); // waits synchronously
     return Mono.empty();
 }
 ```
 
-Điều này có thể giữ thread listener không cần thiết, làm giảm throughput và tăng nguy cơ nghẽn khi nhiều message đến cùng lúc.
+This unnecessarily holds the listener thread, reducing throughput and raising congestion risk when many messages arrive concurrently.
 
-### 5.2. Cách tương thích với một thư viện blocking cũ
+### 5.2. Adapting Legacy Blocking Libraries
 
-Khi chưa thể đổi JDBC/thư viện blocking, có thể chuyển đoạn đó sang một scheduler chuyên dụng có giới hạn:
+When you cannot yet replace JDBC or a blocking library, you can offload that segment to a dedicated bounded scheduler:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -242,33 +242,33 @@ public Mono<Void> reserveWithLegacyClient(String orderId) {
 }
 ```
 
-Lúc này callback của listener có thể trả `Mono` sớm hơn, và blocking call được thực hiện trên pool khác. **Phần I/O bên trong `reserveBlocking` vẫn blocking**; chỉ có thread thực thi được di chuyển. Cần giới hạn số tác vụ in-flight, timeout và tài nguyên pool. Không dùng `Schedulers.parallel()` để chạy I/O blocking lâu.
+Now the listener callback can return `Mono` earlier, and the blocking call runs on another pool. **The I/O inside `reserveBlocking` is still blocking**; only the execution thread moved. You must bound in-flight tasks, timeouts, and pool resources. Do not use `Schedulers.parallel()` for long blocking I/O.
 
-### 5.3. Sự khác nhau giữa ba kiểu publish/reply
+### 5.3. Differences Among Publish/Reply Models
 
-| API | Giao diện gọi | Có làm toàn bộ RabbitMQ client reactive không? |
+| API | Invocation interface | Does it make the entire RabbitMQ client reactive? |
 | --- | --- | --- |
-| `RabbitTemplate.convertAndSend(...)` | Phương thức Java thông thường; không trả `Mono`. | Không. |
-| `RabbitTemplate.convertSendAndReceive(...)` | Request/reply đồng bộ; thread gọi chờ kết quả hoặc timeout. | Không. |
-| `AsyncRabbitTemplate` | Trả future cho request/reply bất đồng bộ. | Không tự chuyển listener container/client sang Reactive Streams. |
-| `Reactor RabbitMQ Sender/Receiver` | Publish/consume bằng `Mono`/`Flux` ở lớp tích hợp broker. | Cung cấp API reactive và khả năng phối hợp backpressure; vẫn dựa trên RabbitMQ Java client ở tầng thấp. |
+| `RabbitTemplate.convertAndSend(...)` | Regular Java method; does not return `Mono`. | No. |
+| `RabbitTemplate.convertSendAndReceive(...)` | Synchronous request/reply; calling thread waits for result or timeout. | No. |
+| `AsyncRabbitTemplate` | Returns a future for async request/reply. | Does not convert listener containers/clients to Reactive Streams. |
+| `Reactor RabbitMQ Sender/Receiver` | Publish/consume with `Mono`/`Flux` at the broker integration layer. | Provides reactive APIs and backpressure coordination; still built over the RabbitMQ Java client at the lower layer. |
 
-**Không nên gộp “trả future/Mono” với “mọi thao tác I/O đều non-blocking”**: đây là hai tiêu chí kỹ thuật khác nhau.
+**Do not conflate "returns future/Mono" with "all I/O operations are non-blocking"**: these are two distinct engineering criteria.
 
-## 6. Khi cần API reactive ngay tại lớp RabbitMQ
+## 6. When You Need a Reactive API Right at the RabbitMQ Layer
 
-**Reactor RabbitMQ** là một lựa chọn riêng với Spring AMQP, cung cấp `Sender` và `Receiver` dựa trên Project Reactor. Mô hình cơ bản:
+**Reactor RabbitMQ** is an alternative separate from Spring AMQP, providing `Sender` and `Receiver` built on Project Reactor. Basic model:
 
 ```mermaid
 flowchart LR
-    A["Flux / Mono nguồn"] --> S["Reactor RabbitMQ Sender"]
+    A["Source Flux / Mono"] --> S["Reactor RabbitMQ Sender"]
     S --> Q[("RabbitMQ")]
     Q --> R["Reactor RabbitMQ Receiver<br/>Flux<Delivery>"]
     R --> W["Reactive business pipeline"]
-    W --> K["Ack / nack có kiểm soát"]
+    W --> K["Controlled ack / nack"]
 ```
 
-Ví dụ đọc message dưới dạng `Flux` (cần dependency `io.projectreactor.rabbitmq:reactor-rabbitmq`, broker/queue đã tồn tại và phương thức `processReactive(String)` của ứng dụng):
+Example reading messages as a `Flux` (requires `io.projectreactor.rabbitmq:reactor-rabbitmq`, an existing broker/queue, and the application's `processReactive(String)` method):
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -285,20 +285,20 @@ Disposable subscription = receiver.consumeManualAck("orders.async")
                     delivery.getBody(), StandardCharsets.UTF_8);
 
             return processReactive(orderId)
-                    // Chỉ ack khi nghiệp vụ hoàn tất thành công.
+                    // Ack only after business work completes successfully.
                     .then(Mono.fromRunnable(delivery::ack))
-                    // Minh họa nack không requeue khi xử lý lỗi.
+                    // Illustrates nack without requeue on processing error.
                     .onErrorResume(error ->
                             Mono.fromRunnable(() -> delivery.nack(false)));
-        }, 8) // Giới hạn tối đa 8 tác vụ inner đang xử lý.
+        }, 8) // Limits to at most 8 concurrent inner tasks.
         .subscribe();
 
-// Khi ứng dụng dừng: subscription.dispose(); receiver.close();
+// On application shutdown: subscription.dispose(); receiver.close();
 ```
 
-Đoạn này cho thấy **bạn tự quản lý ack/nack** bằng `AcknowledgableDelivery`; `nack(false)` có thể kích hoạt DLX nếu queue đã cấu hình. Trong ứng dụng thật, cần phân loại lỗi tạm thời với lỗi không thể phục hồi, log/cảnh báo failure, đóng `Receiver` theo lifecycle và có chiến lược cho các trường hợp ack/nack hoặc kết nối broker thất bại.
+This snippet shows **you manage ack/nack yourself** using `AcknowledgableDelivery`; `nack(false)` can trigger a DLX if the queue is configured. In a real application, classify transient vs. unrecoverable errors, log/alert on failures, close `Receiver` with the lifecycle, and handle ack/nack or broker-connection failures.
 
-Ở chiều gửi, `Sender` nhận luồng các `OutboundMessage`:
+On the sending side, `Sender` consumes a stream of `OutboundMessage`:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -315,23 +315,23 @@ Mono<Void> publishing = sender.send(Mono.just(
                 "ORDER-1002".getBytes(StandardCharsets.UTF_8))
 ));
 
-// Tích hợp publishing vào lifecycle reactive để thực sự subscribe;
-// nhớ đóng sender khi ứng dụng dừng.
+// Integrate publishing into the reactive lifecycle to actually subscribe;
+// remember to close sender on application shutdown.
 ```
 
-`send(...)` trả Publisher và chỉ bắt đầu khi được subscribe. **Hoàn tất luồng gửi không đồng nghĩa message đã được broker xác nhận lưu/định tuyến thành công**; nếu cần đảm bảo cao hơn, sử dụng API publisher confirms như `sendWithPublishConfirms(...)` và theo dõi kết quả.
+`send(...)` returns a Publisher and starts only when subscribed. **Completing the send stream does not guarantee the broker confirmed storing/routing the message**; for stronger guarantees, use publisher-confirm APIs such as `sendWithPublishConfirms(...)` and inspect the results.
 
-Reactor RabbitMQ phù hợp khi bạn chủ động thiết kế pipeline reactive ở **cả chiều gửi lẫn nhận** và các dependency downstream cũng hỗ trợ non-blocking. Nó không phải điều kiện bắt buộc để sử dụng `Mono` ở một listener Spring AMQP; lựa chọn phụ thuộc kiến trúc, kỹ năng vận hành và mức độ hỗ trợ của các thư viện đang dùng.
+Reactor RabbitMQ fits when you intentionally design reactive pipelines on **both send and receive sides** and downstream dependencies are also non-blocking. It is not required in order to use `Mono` in a Spring AMQP listener; the choice depends on architecture, operational skills, and library support.
 
-## 7. Backpressure, prefetch và concurrency: ba khái niệm khác nhau
+## 7. Backpressure, Prefetch, and Concurrency: Three Distinct Concepts
 
-Việc `@RabbitListener` trả `Mono` làm giảm nhu cầu giữ thread trong lúc chờ công việc downstream, nhưng **không tự biến độ trễ xử lý thành khả năng xử lý vô hạn**.
+Having `@RabbitListener` return `Mono` reduces the need to hold threads while waiting on downstream work, yet **it does not turn processing latency into infinite capacity**.
 
-- **Prefetch** (`basic.qos`): RabbitMQ giới hạn số message được giao nhưng còn **unacked** cho consumer. Với listener trả `Mono` đang chạy, message vẫn chiếm một slot unacked đến khi hoàn tất.
-- **Concurrency của listener container**: số consumer hoạt động đồng thời. Tăng consumer có thể tăng throughput nhưng cũng làm tăng tải HTTP/DB và số message đang xử lý.
-- **Reactive backpressure**: cơ chế điều tiết demand trong `Flux`/`Mono`. `Flux.request(n)` không tự động thay thế mọi giới hạn prefetch tại RabbitMQ broker; phải hiểu cầu nối của thư viện nhận message, bộ đệm và cách ack.
+- **Prefetch** (`basic.qos`): RabbitMQ limits how many delivered-but-**unacked** messages a consumer may hold. With an active `Mono`-returning listener, the message occupies an unacked slot until completion.
+- **Listener container concurrency**: number of simultaneously active consumers. Increasing consumers can boost throughput, while also increasing HTTP/DB load and concurrent in-flight messages.
+- **Reactive backpressure**: demand throttling inside `Flux`/`Mono`. `Flux.request(n)` does not automatically replace RabbitMQ broker prefetch limits; you must understand the receiving library's bridge, buffers, and ack behavior.
 
-Ví dụ cấu hình Spring Boot cho `SimpleRabbitListenerContainer`:
+Example Spring Boot configuration for `SimpleRabbitListenerContainer`:
 
 ```yaml
 spring:
@@ -343,22 +343,22 @@ spring:
         max-concurrency: 4
 ```
 
-Các giá trị là **ví dụ để thử tải**, không phải khuyến nghị phổ quát. Prefetch 16 với 2 consumer có thể cho phép khoảng 32 message chưa ack cùng lúc ở trạng thái vận hành 2 consumer; khi scale đến 4 consumer, giới hạn này có thể tăng. Cần cân bằng latency downstream, bộ nhớ, số kết nối, timeout và nhu cầu ordering.
+These values are **examples for load testing**, not universal recommendations. Prefetch 16 with 2 consumers allows roughly 32 simultaneously unacked messages at 2 consumers; scaling to 4 consumers increases that ceiling. Balance downstream latency, memory, connection counts, timeouts, and ordering requirements.
 
-Với Reactor RabbitMQ, API nhận có `ConsumeOptions.qos` để điều chỉnh prefetch; các operator như `flatMap(..., concurrency)` hạn chế tác vụ nghiệp vụ đồng thời. Muốn kiểm soát thực sự phải phối hợp **prefetch + concurrency + khả năng downstream + ack**.
+With Reactor RabbitMQ, the receive API exposes `ConsumeOptions.qos` to tune prefetch; operators such as `flatMap(..., concurrency)` bound concurrent business tasks. Real load control requires coordinating **prefetch + concurrency + downstream capacity + acks**.
 
-## 8. Đảm bảo tin cậy khi listener xử lý bất đồng bộ
+## 8. Ensuring Reliability When Listeners Process Asynchronously
 
-RabbitMQ có thể giao lại message nếu consumer/kết nối dừng trước khi broker nhận được ack. Vì vậy, dù dùng `Mono`, vẫn cần thiết kế **at-least-once processing**:
+RabbitMQ can redeliver a message if the consumer/connection drops before the broker receives the ack. Therefore, even with `Mono`, you must still design for **at-least-once processing**:
 
-1. **Ack sau thành công**: trả chính `Mono` đại diện cho toàn bộ công việc. Nếu nghiệp vụ gồm ghi DB và gọi HTTP, chỉ hoàn thành khi các bước cần thiết hoàn tất.
-2. **Idempotency**: dùng message ID/business key để tránh tạo hai đơn hàng, hai khoản thanh toán... khi bị redelivery.
-3. **Retry phân loại**: lỗi hạ tầng tạm thời có thể retry giới hạn; lỗi dữ liệu không hợp lệ nên được reject không requeue và chuyển DLQ nếu đã thiết lập DLX.
-4. **Timeout**: tránh `Mono.never()` hoặc HTTP call treo vô hạn, vì message giữ trạng thái unacked và làm cạn prefetch.
-5. **Quan sát**: theo dõi `messages_unacknowledged`, message ready, consumer count, tốc độ ack/nack, latency xử lý, số retry và DLQ depth.
-6. **Kết quả reply**: với listener trả `Mono<T>` trong luồng request/reply, kiểm tra reply-to, correlation ID và timeout phía caller; **reply thành công** không phải là bằng chứng một transaction xuyên HTTP/DB/RabbitMQ đã atomic.
+1. **Ack after success**: return the `Mono` representing the complete unit of work. If business logic involves DB writes and HTTP calls, complete only after all required steps finish.
+2. **Idempotency**: use message IDs/business keys to avoid creating duplicate orders, duplicate payments, etc., upon redelivery.
+3. **Classified retries**: transient infrastructure errors can use bounded retries; invalid-data errors should be rejected without requeue and routed to a DLQ if a DLX is configured.
+4. **Timeouts**: avoid `Mono.never()` or hanging HTTP calls, as messages remain unacked and exhaust prefetch.
+5. **Observability**: track `messages_unacknowledged`, ready messages, consumer count, ack/nack rate, processing latency, retry count, and DLQ depth.
+6. **Reply results**: for `Mono<T>` listeners in request/reply flows, verify reply-to, correlation ID, and caller timeouts; **a successful reply** is not proof that a transaction spanning HTTP/DB/RabbitMQ was atomic.
 
-Một đoạn reactive có retry/timeout có thể viết ở lớp nghiệp vụ như sau:
+A reactive snippet with retry/timeout can be written in the business layer like this:
 
 ```java
 import java.time.Duration;
@@ -371,53 +371,53 @@ Mono<Void> processing = reservationClient.reserve(orderId)
                 .filter(this::isTransientError));
 ```
 
-`isTransientError` là logic ứng dụng cần cài đặt để xác định lỗi thực sự tạm thời; **không retry vô điều kiện** mọi lỗi, đặc biệt là lỗi dữ liệu 4xx. Nếu một bước có tác dụng phụ đã thành công rồi lỗi xảy ra ở bước sau, retry có thể lặp tác dụng phụ — cần idempotency/transactional outbox hoặc chiến lược nhất quán phù hợp.
+`isTransientError` is application logic to implement so only genuinely transient failures are retried; **never unconditionally retry** every error, especially 4xx data errors. If a step with side effects succeeded and a later step fails, retrying can repeat the side effect—requiring idempotency, a transactional outbox, or an appropriate consistency strategy.
 
-## 9. Các hiểu lầm và hướng xử lý
+## 9. Common Misconceptions and Remedies
 
-| Nhận định hoặc hiện tượng | Giải thích và cách xử lý |
+| Claim or symptom | Explanation and how to handle |
 | --- | --- |
-| “Method trả `Mono` thì `RabbitTemplate` cũng non-blocking.” | Sai. `RabbitTemplate` vẫn có API truyền thống; cần xem từng thao tác publish/request-reply. |
-| “Listener trả về đối tượng `Mono` là message đã xử lý xong.” | Sai. Với async return, **terminal signal** mới quyết định hoàn tất ack/nack. |
-| “`Mono.just(blockingCall())` đã đưa I/O vào background.” | Sai. `blockingCall()` được thực hiện trước khi tạo `Mono`. Chuyển sang API reactive hoặc offload bằng `fromCallable`/`fromRunnable` và scheduler phù hợp. |
-| “Tự `subscribe()` rồi trả `Mono.empty()` là fire-and-forget an toàn.” | Sai. Framework có thể ack trước khi tác vụ thật hoàn thành; hãy **return chain**. |
-| “`ackMode=MANUAL` nghĩa là luôn gọi `basicAck` bằng tay trong listener `Mono`.” | Không đúng với cơ chế async return chuẩn của Spring AMQP; framework xử lý kết quả để ack/nack. |
-| “Tăng prefetch sẽ luôn tăng throughput.” | Không chắc. Prefetch cao làm tăng unacked/in-flight và có thể gây quá tải downstream. |
-| “Lỗi trong `Mono` mặc định sẽ tới DLQ.” | Không chắc. Mặc định có thể requeue; DLQ cần DLX và routing hợp lệ, cùng chính sách reject thích hợp. |
-| “Reactor RabbitMQ làm mọi thư viện bên trong thành non-blocking.” | Sai. Nếu pipeline gọi JDBC/HTTP client blocking, đoạn đó vẫn blocking. |
+| "If the method returns `Mono`, `RabbitTemplate` is non-blocking too." | False. `RabbitTemplate` keeps its traditional API; evaluate each publish/request-reply operation individually. |
+| "Once the listener returns a `Mono` object, the message is done." | False. With async returns, the **terminal signal** determines ack/nack completion. |
+| "`Mono.just(blockingCall())` moved I/O to the background." | False. `blockingCall()` executes before `Mono` is created. Switch to a reactive API or offload with `fromCallable`/`fromRunnable` and an appropriate scheduler. |
+| "Calling `subscribe()` manually and returning `Mono.empty()` is safe fire-and-forget." | False. The framework may ack before the real task completes; **return the chain**. |
+| "`ackMode=MANUAL` means always calling `basicAck` manually in a `Mono` listener." | Incorrect for Spring AMQP's standard async return support; the framework uses the result to ack/nack. |
+| "Raising prefetch always increases throughput." | Not guaranteed. High prefetch inflates unacked/in-flight counts and can overload downstream services. |
+| "Errors in `Mono` automatically go to the DLQ." | Not guaranteed. Default behavior may requeue; DLQs require a DLX, valid routing, and an appropriate reject policy. |
+| "Reactor RabbitMQ makes every library inside non-blocking." | False. If the pipeline calls blocking JDBC or HTTP clients, those segments still block. |
 
-## 10. Thực hành và câu hỏi tự đánh giá
+## 10. Practice and Self-Assessment
 
-### Bài thực hành
+### Hands-On Exercises
 
-1. Khai báo `orders.async` và chạy listener `handle` ở mục 4.
-2. Gửi `ORDER-1001` bằng `RabbitTemplate`; dùng một HTTP service trả **200/204 sau khoảng 500 ms**. Quan sát message ở trạng thái **unacked trong lúc chờ** và được ack khi HTTP hoàn tất.
-3. Thay service trả **400**. Nếu muốn lưu message lỗi, hãy cấu hình DLX/DLQ cho queue trước; xác minh xử lý `AmqpRejectAndDontRequeueException`.
-4. Giả lập service **timeout/500**. Quan sát sự khác biệt giữa requeue mặc định và retry giới hạn. Không lặp vô hạn trên broker đang phục vụ dữ liệu thật.
-5. Thay phần HTTP không chặn bằng hàm dùng `Thread.sleep(...)` hoặc `block()` để thấy listener thread có thể bị giữ lại. Thử `boundedElastic`, so sánh thời gian hoàn thành và số tác vụ in-flight.
-6. Xem RabbitMQ Management UI để đối chiếu `messages_ready`, `messages_unacknowledged`, tốc độ ack, concurrency và prefetch.
+1. Declare `orders.async` and run the `handle` listener from section 4.
+2. Send `ORDER-1001` via `RabbitTemplate`; use an HTTP service returning **200/204 after ~500 ms**. Observe the message staying **unacked while waiting** and being acked when HTTP finishes.
+3. Change the service to return **400**. To retain failed messages, configure a DLX/DLQ on the queue first; verify `AmqpRejectAndDontRequeueException` handling.
+4. Simulate service **timeout/500**. Observe the difference between default requeue and bounded retries. Do not loop endlessly on a broker serving real data.
+5. Replace the non-blocking HTTP call with `Thread.sleep(...)` or `block()` to see the listener thread held up. Try `boundedElastic`, comparing completion times and in-flight task counts.
+6. Inspect the RabbitMQ Management UI to compare `messages_ready`, `messages_unacknowledged`, ack rate, concurrency, and prefetch.
 
-### Câu hỏi nhanh
+### Quick Questions
 
-**Câu 1.** Một listener trả `Mono<Void>` nhưng bên trong gọi `Thread.sleep(5000)` trước khi return. Thread listener có bị chặn không?
+**Question 1.** A listener returns `Mono<Void>` but calls `Thread.sleep(5000)` before returning. Is the listener thread blocked?
 
-**Câu 2.** Tại sao không nên gọi `reserve(...).subscribe()` rồi trả `Mono.empty()`?
+**Question 2.** Why should you not call `reserve(...).subscribe()` and return `Mono.empty()`?
 
-**Câu 3.** `Mono` kết thúc bằng `AmqpRejectAndDontRequeueException`. Điều kiện nào cần có để message vào DLQ?
+**Question 3.** A `Mono` terminates with `AmqpRejectAndDontRequeueException`. What conditions are needed for the message to enter the DLQ?
 
-**Câu 4.** Sự khác nhau về API giữa `@RabbitListener` trả `Mono` và `Receiver.consumeManualAck(...)` là gì?
+**Question 4.** What is the API difference between `@RabbitListener` returning `Mono` and `Receiver.consumeManualAck(...)`?
 
-**Câu 5.** Khi thấy `messages_unacknowledged` tăng liên tục, nên kiểm tra những thành phần nào?
+**Question 5.** When `messages_unacknowledged` keeps climbing, which components should you inspect?
 
-**Đáp án gợi ý:** (1) Có, blocking xảy ra trước khi trả publisher; (2) vì ack có thể xảy ra sớm và lỗi thật không được phản ánh vào kết quả listener; (3) queue nguồn phải cấu hình DLX, exchange/binding/queue đích phải route hợp lệ; (4) cái đầu vẫn dùng Spring AMQP listener container, cái sau trả `Flux` tại API tích hợp RabbitMQ và bạn chủ động ack; (5) timeout/kẹt `Mono`, prefetch, concurrency, độ trễ dịch vụ downstream, retry và kết nối.
+**Suggested answers:** (1) Yes, blocking happens before returning the publisher; (2) because ack can occur early and real failures are not reflected in the listener outcome; (3) the source queue must configure a DLX, and the target exchange/binding/queue must route properly; (4) the former still uses the Spring AMQP listener container, whereas the latter exposes `Flux` at the RabbitMQ integration API and you ack explicitly; (5) timeouts/stuck `Mono`, prefetch, concurrency, downstream latency, retries, and connections.
 
-## 11. Kết luận
+## 11. Conclusion
 
-**Listener trả `Mono` là bất đồng bộ ở ranh giới xử lý message:** Spring AMQP có thể đợi tác vụ hoàn tất rồi ack/nack hoặc gửi reply. **Toàn bộ RabbitMQ client không tự trở thành non-blocking chỉ vì một listener trả `Mono`.** Muốn xây pipeline reactive ở tầng broker, cần xem xét API như Reactor RabbitMQ; muốn non-blocking từ đầu đến cuối, phải kiểm tra mọi đoạn I/O và phối hợp giới hạn tải, ack/retry, DLQ và quan sát hệ thống.
+**A `Mono`-returning listener is asynchronous at the message-processing boundary:** Spring AMQP can wait for work to complete before ACKing/NACKing or sending a reply. **The RabbitMQ client as a whole does not automatically become non-blocking just because a listener returns `Mono`.** To build reactive pipelines at the broker layer, evaluate APIs such as Reactor RabbitMQ; to achieve end-to-end non-blocking behavior, audit every I/O boundary and combine load limits, ack/retry policies, DLQs, and observability.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `Mono`/`CompletableFuture`, async ack/nack, requeue và các mốc hỗ trợ.
-- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): listener container và cơ chế `@RabbitListener`.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): acknowledge mode, prefetch, concurrency, requeue và container.
-- [Reactor RabbitMQ — Reference Guide](https://projectreactor.io/docs/rabbitmq/milestone/reference/): `Sender`/`Receiver`, manual ack, reactive API và backpressure.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): `Mono`/`CompletableFuture`, async ack/nack, requeue, and version milestones.
+- [Spring AMQP — Annotation-driven Listener Endpoints](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven.html): listener containers and `@RabbitListener` mechanics.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): acknowledge modes, prefetch, concurrency, requeue, and containers.
+- [Reactor RabbitMQ — Reference Guide](https://projectreactor.io/docs/rabbitmq/milestone/reference/): `Sender`/`Receiver`, manual ack, reactive APIs, and backpressure.

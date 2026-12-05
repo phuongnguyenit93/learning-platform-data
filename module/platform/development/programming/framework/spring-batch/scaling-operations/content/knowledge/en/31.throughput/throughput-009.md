@@ -1,33 +1,33 @@
-# Queue depth như chỉ báo bottleneck trong Spring Batch: đo đúng backlog, phân biệt nguyên nhân và điều chỉnh thông lượng
+# Queue Depth as a Bottleneck Indicator in Spring Batch: Measuring Backlog Properly, Isolating Causes, and Tuning Throughput
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Thông lượng** của module **SPRING_BATCH_SCALING_OPERATIONS**, mục tiêu là mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình xử lý phân tán phù hợp. Muốn tăng thông lượng mà vẫn giữ thread safety, retry/restart và độ tin cậy, ta phải biết **công việc đang chờ ở đâu và tại sao nó chưa được hoàn tất**.
+In the **Throughput** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, the goal is scaling Spring Batch for large data workloads through multi-threaded steps, parallel steps, partitioning, and appropriate distributed architectures. To increase throughput while preserving thread safety, retries/restarts, and reliability, you must know **where work is waiting and why it has not completed**.
 
-**Queue depth** — số work units đang đợi tại một hàng đợi — là chỉ báo hữu ích để phát hiện mất cân bằng giữa tốc độ tạo và tiêu thụ công việc. Nhưng **queue depth không tự chứng minh consumer là bottleneck**, không trực tiếp đo được business throughput, và trong một số mô hình Spring Batch thậm chí **không có queue tách biệt giữa reader và processor**.
+**Queue depth**—the number of work units waiting in a queue—is a useful indicator for spotting imbalances between work generation and consumption. Yet **queue depth alone does not prove consumers are the bottleneck**, does not directly measure business throughput, and in several Spring Batch setups there is **no separate queue between reader and processor at all**.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định chính xác queue nằm ở **TaskExecutor**, message broker, client buffer, database pool, manager in-flight hay một hệ thống điều phối bên ngoài.
-- Phân biệt queue **ready**, **unacked**, **in-flight**, **retry/delayed**, Kafka **consumer lag** và backlog của business work order.
-- Kết hợp queue depth với arrival rate, **committed completion rate**, oldest work age, latency, worker utilization và retry rate.
-- Dùng công thức backlog tăng/giảm, time-to-fill, time-to-drain và Little's Law đúng phạm vi, đúng đơn vị.
-- Chẩn đoán được queue depth tăng do processor chậm, database lock/pool nghẽn, thiếu consumer, broker routing sai hay **poison message**.
-- Hiểu khác biệt khi đo multi-threaded step, parallel steps, local/remote partitioning và remote chunking trong Spring Batch 5.2.x.
-- Tạo metric queue depth bằng Micrometer cho `ThreadPoolTaskExecutor` và dựng biểu đồ Prometheus mà không gây bùng nổ cardinality.
-- Thiết kế bounded queue/admission control, giới hạn concurrency, retry/backoff và idempotency để tăng throughput **mà không đánh đổi restartability**.
-- Kiểm thử áp lực, crash, redelivery và sự đầy đủ của output trước khi thay đổi cấu hình production.
+- Locate precisely where queues sit: `TaskExecutor`, message brokers, client buffers, database pools, manager in-flight tracking, or external orchestrators.
+- Distinguish **ready**, **unacked**, **in-flight**, **retry/delayed** queues, Kafka **consumer lag**, and business work-order backlogs.
+- Combine queue depth with arrival rate, **committed completion rate**, oldest work age, latency, worker utilization, and retry rate.
+- Apply backlog growth/drain, time-to-fill, time-to-drain, and Little's Law formulas within their valid scopes and units.
+- Diagnose whether rising queue depth stems from slow processors, DB locks/pool starvation, missing consumers, bad broker routing, or **poison messages**.
+- Understand measurement differences across multi-threaded steps, parallel steps, local/remote partitioning, and remote chunking in Spring Batch 5.2.x.
+- Expose `ThreadPoolTaskExecutor` queue depth via Micrometer and plot Prometheus charts without cardinality explosions.
+- Design bounded queues/admission control, concurrency caps, retry/backoff, and idempotency to raise throughput **without sacrificing restartability**.
+- Run load tests, crash/redelivery tests, and output completeness checks before changing production settings.
 
-> **Phiên bản minh họa:** Spring Batch **5.2.x**, Java 17+, Spring Framework 6, Spring Integration/Micrometer và broker như RabbitMQ hoặc Kafka. Ví dụ Java/SQL là thành phần tham khảo cần thêm imports, beans, datasource, schema và hạ tầng test. Không coi các metric do ứng dụng tự định nghĩa là metric có sẵn của Spring Batch.
+> **Illustrative versions:** Spring Batch **5.2.x**, Java 17+, Spring Framework 6, Spring Integration/Micrometer, and brokers like RabbitMQ or Kafka. Java/SQL snippets are reference building blocks requiring imports, beans, datasources, schemas, and test infrastructure. Do not assume application-defined metrics are built-in Spring Batch metrics.
 
-## 2. Queue depth trả lời câu hỏi nào?
+## 2. What Questions Does Queue Depth Answer?
 
-Với một pipeline có producer và consumer thực sự độc lập:
+In a pipeline with genuinely independent producers and consumers:
 
 ```mermaid
 flowchart LR
     I[("Input / work order")] --> P["Producer / manager"]
-    P --> Q[("Queue có capacity hữu hạn<br/>depth = số work chờ")]
+    P --> Q[("Bounded-capacity queue<br/>depth = waiting work")]
     Q --> C1["Consumer 1"]
     Q --> C2["Consumer 2"]
     Q --> C3["Consumer 3"]
@@ -37,23 +37,23 @@ flowchart LR
     D --> A["Commit + acknowledgment"]
 ```
 
-**Queue depth** cho biết công việc đang **xếp hàng ở một boundary được xác định**. Nó không trả lời trực tiếp:
+**Queue depth** tells you work is **queuing at a specific boundary**. It does not directly answer:
 
-- Work này đã được reader lấy khỏi nguồn hay chưa?
-- Có item nào đang xử lý trong worker mà chưa ack không?
-- Processor có chậm hơn reader hay không?
-- Writer đã commit bao nhiêu **business keys**?
-- Một item đã được retry/redeliver bao nhiêu lần?
-- Công việc cũ nhất đã chờ bao lâu?
-- JobInstance/StepExecution nào sẽ tiếp tục khi restart?
+- Has this work already been read from the source?
+- Are items sitting inside a worker without an ACK yet?
+- Is the processor slower than the reader?
+- How many **business keys** has the writer committed?
+- How many times has an item been retried or redelivered?
+- How long has the oldest item been waiting?
+- Which `JobInstance`/`StepExecution` will resume on restart?
 
-Ví dụ broker báo **2.000 messages ready**. Nếu mỗi message là một `ChunkRequest` chứa 500 items thì lượng việc danh nghĩa là khoảng **1.000.000 item attempts**, không phải 2.000 business items. Nếu 20% messages đã từng retry, số unique items còn khác.
+For instance, a broker reports **2,000 ready messages**. If each message is a `ChunkRequest` carrying 500 items, nominal queued work is roughly **1,000,000 item attempts**—not 2,000 business items. If 20% of messages are retries, unique items differ even further.
 
-**Kết luận ban đầu:** Queue depth là **triệu chứng quan sát**, không phải chẩn đoán hoàn chỉnh. Muốn tìm bottleneck cần đặt nó cạnh **rate, latency, resource utilization và committed output**.
+**Initial takeaway:** Queue depth is an **observable symptom**, not a complete diagnosis. Pinpointing the bottleneck requires pairing it with **rates, latencies, resource utilization, and committed outputs**.
 
-## 3. Trước tiên phải xác định queue đang được đo
+## 3. Identify Which Queue You Are Measuring First
 
-Một hệ Spring Batch có thể có nhiều hàng đợi ở các tầng khác nhau:
+A Spring Batch system can contain queues across multiple layers:
 
 ```mermaid
 flowchart TB
@@ -70,19 +70,19 @@ flowchart TB
     R -. "reply" .-> M
 ```
 
-| Vị trí | Đơn vị đếm thông thường | Trạng thái không được phản ánh |
+| Location | Typical Counted Unit | State Not Reflected |
 | --- | --- | --- |
-| **Work-order queue** | Job hoặc yêu cầu nghiệp vụ chưa được nhận | Chunk đang chạy trong JobExecution |
-| **ThreadPoolTaskExecutor queue** | `Runnable`/task đợi thread | Tasks đang chạy, item/chunk bên trong từng task |
-| **Partition manager waiting work** | Partition/worker StepExecution chờ dispatch hoặc execution | Số item thực trong partition |
-| **Broker ready** | Message sẵn sàng giao | Messages đã giao nhưng chưa ack |
-| **Broker unacked / client prefetch** | Message đã giao đang chờ ack | Commit thành công nhưng reply/ack chưa ghi nhận |
-| **Manager in-flight chunks** | `ChunkRequest` chưa nhận kết quả terminal | Số item duy nhất đã commit trong các chunks |
-| **Kafka consumer lag** | Khoảng cách offset theo partition/group | Số business operations chưa hoàn thành chính xác |
-| **JDBC pool pending** | Thread/request đợi DB connection | Số message broker còn ready |
-| **DLQ/delayed retry** | Work đã chuyển luồng phục hồi | Không nhất thiết nằm ở queue ready ban đầu |
+| **Work-order queue** | Unadmitted jobs or business requests | Chunks running inside a `JobExecution` |
+| **`ThreadPoolTaskExecutor` queue** | `Runnable`/tasks waiting for a thread | Running tasks, or items/chunks inside each task |
+| **Partition manager waiting work** | Partition/worker `StepExecution`s waiting for dispatch or execution | Actual item counts inside partitions |
+| **Broker ready** | Messages ready for delivery | Messages already delivered but unacknowledged |
+| **Broker unacked / client prefetch** | Delivered messages awaiting ACK | Successful commits whose reply/ACK is not yet recorded |
+| **Manager in-flight chunks** | `ChunkRequest`s awaiting terminal outcome | Unique items committed inside chunks |
+| **Kafka consumer lag** | Offset distance per partition/group | Exact incomplete business operations |
+| **JDBC pool pending** | Threads/requests waiting for a DB connection | Ready messages still sitting in the broker |
+| **DLQ / delayed retry** | Work routed to recovery paths | Usually absent from the initial ready queue |
 
-Một dashboard ghi nhãn `queue_depth=500` mà không nêu **đơn vị** và **boundary** có rất ít giá trị vận hành. Phải ghi rõ, chẳng hạn:
+A dashboard showing `queue_depth=500` without **unit** and **boundary** has little operational value. Be explicit, such as:
 
 ```text
 batch.executor.queue.depth{pool="file-partitions"} = 4 tasks
@@ -91,17 +91,17 @@ batch.remote.inflight.chunks                       = 24 chunk requests
 kafka.consumer.lag{topic="payments",partition="3"} = 10000 offsets
 ```
 
-Các tên metric trên **mang tính logic minh họa**; tên series Prometheus thực tế phụ thuộc exporter/registry. Không khẳng định chúng là tên mặc định của framework.
+These metric names are **illustrative logical examples**; actual Prometheus series names depend on your exporter and registry. Do not claim they are framework defaults.
 
-### Không cộng các tập có thể chồng lấn
+### Never Sum Overlapping Sets
 
-Nếu broker `unacked=80`, trong đó 40 delivery đang ở client prefetch buffer, 30 đang chạy và 10 đang chờ commit, thì **80 đã bao gồm ba tập con này**. Cộng `80+40+30+10=160` sẽ **đếm đôi**.
+If a broker reports `unacked=80`, of which 40 deliveries sit in client prefetch buffers, 30 are actively executing, and 10 await commit, **80 already includes those three subsets**. Summing `80+40+30+10=160` **double-counts**.
 
-Hãy định nghĩa một work unit từ lúc admission tới lúc terminal completion, rồi dùng **state machine** hoặc correlation ID để biết nó ở trạng thái nào. Nếu báo cáo nhiều queue liên tiếp, cần biết messages có thể đồng thời xuất hiện ở những nơi nào và tránh cộng trùng.
+Model each work unit from admission to terminal completion using a **state machine** or correlation IDs to know which state it occupies. When reporting multiple consecutive queues, know where items can overlap and avoid double-counting.
 
-## 4. Spring Batch tuần tự không tự có queue reader → processor
+## 4. Sequential Spring Batch Has No Automatic Reader → Processor Queue
 
-Trong chunk-oriented step **tuần tự**, reader và processor thường chạy nối tiếp trong cùng vòng chunk:
+In a **sequential** chunk-oriented step, reader and processor execute serially inside the same chunk loop:
 
 ```mermaid
 sequenceDiagram
@@ -122,34 +122,34 @@ sequenceDiagram
     W->>D: write + commit
 ```
 
-Reader không được mặc nhiên chạy độc lập để đổ hàng triệu item vào một queue trong khi processor vẫn xử lý item đầu. Vì vậy:
+The reader does not run independently dumping millions of items into a queue while the processor works on item #1. Thus:
 
 ```text
 observed_read_rate ≈ observed_process_attempt_rate
 ```
 
-là điều bình thường trong step không filter/retry đáng kể. **Hai rate gần bằng nhau không chứng minh hai stage có cùng năng lực**. Nếu processor mất 20 ms/item, reader dù đọc rất nhanh vẫn phải chờ processor hoàn tất trước khi pipeline nhận item tiếp theo.
+is completely normal in a step without heavy filtering or retries. **Nearly equal rates do not prove both stages have equal capacity.** Even if the reader is blazingly fast while the processor takes 20 ms/item, the reader must wait for the processor before advancing to the next item.
 
-Ở trường hợp này, hãy đo **thời gian `read()`, `process()`, `write(Chunk)`, commit và wait I/O**. Đừng cố “tăng queue depth” giữa reader và processor bằng một queue vô hạn, vì sẽ tạo memory pressure và làm checkpoint khó đúng hơn.
+Here, measure **`read()`, `process()`, `write(Chunk)`, commit, and I/O wait durations**. Never try to "increase queue depth" between reader and processor with an unbounded queue—that creates memory pressure and complicates checkpoint correctness.
 
-### Khi thêm TaskExecutor cho chunk step
+### When Adding a `TaskExecutor` to a Chunk Step
 
-Một multi-threaded step cho phép **nhiều chunk thực thi trên nhiều thread**, nhưng không tự tạo ba stage producer–queue–consumer riêng giữa reader, processor và writer. Queue trong `TaskExecutor` là **task scheduling queue**, không phải `ItemReader` input item queue.
+A multi-threaded step lets **multiple chunks run on multiple threads**, yet does not turn reader, processor, and writer into three independent producer–queue–consumer stages. The `TaskExecutor` queue is a **task scheduling queue**, not an `ItemReader` input item queue.
 
-Nếu reader có mutable state, nhiều chunk threads có thể cùng truy cập một `ItemReader` thuộc cùng `StepExecution`. `@StepScope` là **theo StepExecution, không phải theo thread**. Giới hạn queue/executor không giải quyết thread safety hoặc checkpoint commit ngoài thứ tự.
+If the reader holds mutable state, multiple chunk threads can hit the same `ItemReader` within a single `StepExecution`. `@StepScope` is **per `StepExecution`, not per thread**. Bounding the executor queue does not solve thread safety or out-of-order checkpoint commits.
 
-## 5. Định nghĩa arrival, completion và backlog thống nhất
+## 5. Defining Arrival, Completion, and Backlog Consistently
 
-Chọn một boundary rõ ràng, ví dụ **broker request queue** và mỗi đơn vị là **một chunk request**:
+Pick one clear boundary—for example, **a broker request queue** with **one chunk request** as the unit:
 
-- `A(t)`: số request mới được **admit** vào queue tính đến thời điểm `t`.
-- `D(t)`: số request rời khỏi **ready queue** vì được delivery, tính đến `t`.
-- `C(t)`: số request có **terminal completion** được xác nhận đến `t`.
-- `R(t)`: số request được đưa trở lại ready do retry/redelivery, tính đến `t`.
-- `Q_ready(t)`: số request currently ready, chưa giao.
-- `I(t)`: số request đang in-flight/unacked theo hợp đồng.
+- `A(t)`: new requests **admitted** into the queue up to time `t`.
+- `D(t)`: requests leaving the **ready queue** via delivery up to `t`.
+- `C(t)`: requests with confirmed **terminal completion** up to `t`.
+- `R(t)`: requests returned to ready via retry/redelivery up to `t`.
+- `Q_ready(t)`: requests currently ready, undelivered.
+- `I(t)`: requests currently in-flight/unacked per contract.
 
-Nếu mô hình đơn giản và không expire/drop:
+In a simple model without expirations or drops:
 
 ```text
 Delta(Q_ready)
@@ -158,13 +158,13 @@ Delta(Q_ready)
 Delta(Q_outstanding)
   ≈ logical_new_work - terminal_completions
 
-Q_outstanding có thể gồm ready + in-flight + retry-delayed + trạng thái khác
-theo một partition state rõ ràng, không đếm chồng.
+Q_outstanding can cover ready + in-flight + retry-delayed + other states
+per an explicit partitioned state model without double-counting.
 ```
 
-**Phép tính quan trọng:** Lấy `new_admissions` trừ `business commits` **không trực tiếp là biến thiên của broker ready** khi còn in-flight/retries. Chỉ dùng công thức `dQ/dt ≈ λ−μ` cho một backlog được định nghĩa để chứa **toàn bộ work chưa terminal** với accounting không drop/replay trùng.
+**Important calculation:** Subtracting `business commits` from `new_admissions` **does not directly equal changes in broker ready count** when in-flight work and retries exist. Apply `dQ/dt ≈ λ−μ` only to a backlog defined to encompass **all non-terminal work** with non-dropping, non-double-counting accounting.
 
-### Rate theo cùng cửa sổ
+### Rates Over the Same Window
 
 ```text
 lambda_new = Delta(unique_work_admitted) / Delta(seconds)
@@ -172,18 +172,18 @@ mu_done    = Delta(unique_work_terminal) / Delta(seconds)
 
 backlog_growth_rate ~= lambda_new - mu_done
 
-Đơn vị: unique work units/giây
+Unit: unique work units/second
 ```
 
-Nếu một message chứa 200 items, không trừ `messages/s` từ `items/s`. Phải quy đổi tất cả về **same unit** hoặc trình bày hai biểu đồ riêng.
+If one message holds 200 items, never subtract `messages/s` from `items/s`. Convert everything to the **same unit** or plot two separate charts.
 
-### Không lấy raw `StepExecution.readCount` làm arrival rate
+### Do Not Treat Raw `StepExecution.readCount` as Arrival Rate
 
-`StepExecution.readCount` là metadata của một execution. Nó không nhất thiết là số messages đã gửi, cũng không phải số business items đã commit. Với retries, rollback, filter hoặc writer UPSERT, `readCount`/`writeCount` và business output có semantics khác.
+`StepExecution.readCount` is execution metadata. It is neither the number of messages sent nor the number of business items committed. With retries, rollbacks, filters, or writer UPSERTs, `readCount`/`writeCount` and business outcomes carry distinct semantics.
 
-## 6. Tính thời gian tăng backlog và xả backlog
+## 6. Calculating Backlog Growth and Drain Time
 
-Giả sử trong một cửa sổ tương đối ổn định:
+Suppose over a relatively steady window:
 
 ```text
 lambda = 900 business items/s
@@ -192,137 +192,137 @@ mu     = 600 business items/s
 Net backlog growth = 900 - 600 = 300 items/s
 ```
 
-Nếu backlog ban đầu là 5.000 items:
+Starting with an initial backlog of 5,000 items:
 
 ```text
-Q sau 2 phút ≈ 5000 + 300 × 120
-              ≈ 41.000 items
+Q after 2 minutes ≈ 5,000 + 300 × 120
+                  ≈ 41,000 items
 ```
 
-Nếu ngân sách outstanding là 50.000 items, thời gian đến ngưỡng (từ hiện tại):
+With an outstanding budget of 50,000 items, time remaining until hitting the cap:
 
 ```text
-T_to_capacity ≈ (50.000 - 5.000) / 300
-              ≈ 150 giây
+T_to_capacity ≈ (50,000 - 5,000) / 300
+              ≈ 150 seconds
 ```
 
-Sau sự kiện, arrival giảm còn 300 items/s, consumer vẫn hoàn tất 600 items/s:
+After the event, arrivals drop to 300 items/s while consumers still complete 600 items/s:
 
 ```text
 Net drain rate = 600 - 300 = 300 items/s
-T_to_drain_from_41k ≈ 41.000 / 300
-                    ≈ 136,7 giây
+T_to_drain_from_41k ≈ 41,000 / 300
+                    ≈ 136.7 seconds
 ```
 
-Nếu nguồn vẫn tạo 900 items/s thì **không có thời gian xả backlog hữu hạn** trong mô hình này. Thêm buffer chỉ kéo dài lúc quá tải, không tăng capacity của consumer.
+If the source keeps emitting 900 items/s, **there is no finite drain time** in this model. Adding buffer space only delays exhaustion under overload; it adds zero consumer capacity.
 
-**Giới hạn mô hình:** Các công thức là ước tính fluid, không dự đoán chính xác khi arrival burst, worker service time lệch, retry storm, error handling hoặc quota thay đổi theo tải. Khi broker giới hạn queue, producer có thể bị block/reject nên `λ` quan sát sẽ đổi sau khi chạm ngưỡng.
+**Model limitations:** These fluid approximations do not predict exact behavior under bursty arrivals, skewed service times, retry storms, error handling, or load-dependent quotas. When brokers bound queues, blocked/rejected producers alter observed `λ` once thresholds hit.
 
-### Queue size theo bytes
+### Queue Size in Bytes
 
-Nếu 41.000 items có payload trung bình 4 KiB:
+If 41,000 items average a 4 KiB payload:
 
 ```text
-payload_bytes ≈ 41.000 × 4 KiB
-              ≈ 160,2 MiB
+payload_bytes ≈ 41,000 × 4 KiB
+              ≈ 160.2 MiB
 ```
 
-Con số chỉ tính payload. Envelope, metadata, replication, persistence, serialization, unacked deliveries, retry queues và client prefetch có thể làm tiêu thụ RAM/disk lớn hơn. Với queue chứa các `ChunkRequest`, phải đo **chunk payload bytes**, không chỉ số chunks.
+That covers payload alone. Envelopes, metadata, replication, persistence, serialization, unacked deliveries, retry queues, and client prefetch consume additional RAM and disk. For queues holding `ChunkRequest`s, measure **chunk payload bytes**, not just chunk counts.
 
-## 7. Little's Law: queue depth liên hệ thời gian chờ thế nào?
+## 7. Little's Law: How Queue Depth Relates to Wait Time
 
-Trong hệ thống **ổn định**, với một tập work units không bị mất, cùng arrival/departure boundary:
+In a **steady** system with zero lost work units and matching arrival/departure boundaries:
 
 ```text
 L = lambda × W
 
-L      = số work units trung bình đang trong phạm vi
-lambda = throughput hoàn tất ổn định (units/s)
-W      = thời gian trung bình work unit ở phạm vi (seconds)
+L      = average work units inside the scope
+lambda = steady-state completion throughput (units/s)
+W      = average residence time in scope (seconds)
 ```
 
-Nếu **chỉ xét queue đang chờ**: `L_q = λ × W_q`. Nếu xét cả waiting và service/in-flight: `L_system = λ × W_system`. Không lấy system-wide throughput để tính queue latency khi sample không cùng population.
+For **waiting queue alone**: `L_q = λ × W_q`. Including waiting plus active service/in-flight: `L_system = λ × W_system`. Never plug system-wide throughput into a queue-latency calculation if populations differ.
 
-Ví dụ:
+Example:
 
 ```text
-Queue depth trung bình (ready, cùng work units) = 4.000 items
-Throughput ổn định                             =   800 items/s
+Average queue depth (ready, same work units) = 4,000 items
+Steady-state throughput                      =   800 items/s
 
-Average wait time ước lượng = 4.000 / 800 = 5 giây
+Estimated average wait time = 4,000 / 800 = 5 seconds
 ```
 
-**Không dùng Little's Law để kết luận p95/p99**: đó là quan hệ trung bình, không phải phân phối đuôi. Trong quá tải liên tục, `L` không ổn định; lấy queue depth hiện tại chia throughput hiện tại chỉ là phép ước lượng thô không thay thế observed age/latency.
+**Never use Little's Law to infer p95/p99**: it relates averages, not tail distributions. Under continuous overload, `L` is non-stationary; dividing current queue depth by current throughput is only a rough heuristic, never a substitute for observed age/latency.
 
-### Queue age mới cho thấy nguy cơ SLA
+### Queue Age Reveals SLA Risk
 
-Một queue có depth 50 nhưng message cũ nhất chờ 45 phút có thể nguy hiểm hơn queue depth 10.000 vừa nhận burst 10 giây trước. Vì vậy dashboard phải có **queue age** hoặc **oldest unprocessed work age**:
+A queue of depth 50 whose oldest message has waited 45 minutes can be far more dangerous than a queue of depth 10,000 from a 10-second-old burst. Dashboards must track **queue age** or **oldest unprocessed work age**:
 
-- Age của message ready cũ nhất.
-- Age của request in-flight lâu nhất.
-- Time từ business work order được tạo tới terminal completion.
-- p50/p95/p99 end-to-end wait+service.
-- Deadline/SLA của từng loại công việc.
+- Age of the oldest ready message.
+- Age of the longest-running in-flight request.
+- Time from business work-order creation to terminal completion.
+- p50/p95/p99 end-to-end wait + service time.
+- Per-work-type deadlines and SLAs.
 
-Chú ý requeue/redelivery có thể đổi metadata timestamp, nên **broker message age có thể thấp hơn business work age**. Khi nghiệp vụ quan trọng, lưu `firstSeenAt` hoặc canonical work-order creation timestamp ở kho bền vững.
+Remember that requeuing/redelivery can reset broker metadata timestamps, making **broker message age younger than business work age**. When SLAs matter, persist `firstSeenAt` or a canonical work-order creation timestamp durably.
 
-## 8. Bảy mẫu tín hiệu thường gặp khi nhìn queue depth
+## 8. Seven Common Patterns When Inspecting Queue Depth
 
-| Quan sát | Điều có thể xảy ra | Bằng chứng cần bổ sung |
+| Observation | Likely Cause | Corroborating Evidence Needed |
 | --- | --- | --- |
-| **Depth tăng đều**, workers busy | Arrival vượt service capacity | Arrival/completion rates, CPU, process/write latency |
-| **Depth cao nhưng ổn định** | Cân bằng ở backlog lớn; vẫn có queueing delay cao | Oldest age, p95 wait, SLA, steady-state duration |
-| **Depth thấp và throughput thấp** | Producer bị nghẽn, worker idle, hoặc in-flight đã giới hạn | Producer/manager read time, dispatch wait, unacked |
-| **Ready thấp nhưng unacked rất cao** | Prefetch giao trước, worker/DB còn đang xử lý hoặc kẹt | Ack/s, commit/s, worker active, prefetch |
-| **Depth tăng theo đợt** | Burst schedule, chunk batches, autoscale, retry wave | Timeline, job trigger cadence, broker redelivery |
-| **Depth chỉ tăng ở một partition/group** | Data skew, consumer kẹt, hot key, routing | Per-partition lag, assignment, service time |
-| **Depth giảm nhưng business output không tăng** | Drop/expire, DLQ, ack sớm, requeue khác queue | Committed keys, DLQ, TTL, ack/offset metrics |
+| **Depth climbing steadily**, workers busy | Arrivals exceed service capacity | Arrival/completion rates, CPU, process/write latency |
+| **Depth high yet flat** | Equilibrium at large backlog; high queuing delay persists | Oldest age, p95 wait, SLA, steady-state duration |
+| **Depth low and throughput low** | Producer blocked, workers idle, or in-flight cap reached | Producer/manager read times, dispatch waits, unacked count |
+| **Ready low while unacked very high** | Prefetch delivered ahead; workers/DB busy or stuck | ACK/s, commit/s, active workers, prefetch |
+| **Depth spikes in waves** | Scheduled bursts, chunk batches, autoscale, retry waves | Timeline, job triggers, broker redeliveries |
+| **Depth climbs on a single partition/group** | Data skew, wedged consumer, hot key, routing | Per-partition lag, assignments, service times |
+| **Depth drops yet business output stays flat** | Drops/TTL expiry, DLQ routing, premature ACKs, wrong queue | Committed keys, DLQ, TTL, ACK/offset metrics |
 
-**Quy tắc thực hành:** Queue depth một mình chỉ trả lời *có hàng đợi ở boundary này hay không*. Để kết luận bottleneck nằm ở worker, phải xác nhận worker thực sự bận, backlog tăng do **completed rate thấp hơn arrival rate**, và không có lỗi instrumentation/routing.
+**Practical rule:** Queue depth alone answers only *whether work is queuing at this boundary*. To prove workers are the bottleneck, confirm workers are genuinely busy, backlog grows because **completion rate trails arrival rate**, and instrumentation/routing are intact.
 
-### Queue luôn bằng 0 có phải hệ thống khỏe?
+### Does Queue Always Equal to 0 Mean a Healthy System?
 
-Không nhất thiết. Queue có thể luôn trống vì producer chỉ tạo 20 items/s trong khi worker đáp ứng 100/s; **hoặc** producer bị DB/source chặn nên không tạo được work. Queue trống khi consumer đang chờ reply dài ở một in-flight request cũng không chứng minh throughput cao.
+Not necessarily. A queue stays empty if the producer emits only 20 items/s while workers handle 100/s—**or** if the producer is blocked on its source DB and fails to enqueue work. An empty queue while consumers block on a slow in-flight reply also fails to prove high throughput.
 
-Một job đọc file tuần tự với processor chậm có thể **không có queue hữu hình**, nhưng SLA vẫn bị vi phạm.
+A sequential file-reading job with a slow processor can have **zero visible queues** and still breach its SLA.
 
-## 9. Queue của `ThreadPoolTaskExecutor`: đo gì và hiểu sao?
+## 9. `ThreadPoolTaskExecutor` Queue: What to Measure and How to Interpret It
 
-Một local partition manager có thể sử dụng `ThreadPoolTaskExecutor` để chạy nhiều worker `StepExecution`. Executor có:
+A local partition manager often uses `ThreadPoolTaskExecutor` to run worker `StepExecution`s. Key executor attributes:
 
-- `corePoolSize`: số core worker threads.
-- `maxPoolSize`: tối đa threads theo cấu hình.
-- `queueCapacity`: sức chứa hàng đợi các tasks đang chờ.
-- `activeCount`: số tasks/threads đang hoạt động ở thời điểm đo.
-- `poolSize`: số threads hiện có.
-- `queue.size()`: số `Runnable` đang chờ được lấy khỏi executor queue.
-- `completedTaskCount`: tasks đã hoàn tất theo executor, **không phải số business items đã commit**.
+- `corePoolSize`: core worker threads.
+- `maxPoolSize`: configured maximum threads.
+- `queueCapacity`: capacity for waiting tasks.
+- `activeCount`: tasks/threads actively executing at sample time.
+- `poolSize`: current live threads.
+- `queue.size()`: `Runnable` tasks waiting in the executor queue.
+- `completedTaskCount`: tasks completed per the executor—**not committed business items**.
 
-**Lưu ý quan trọng về `ThreadPoolExecutor`:** Với một bounded queue, pool thường sử dụng core threads trước, rồi **enqueue** tasks; chỉ khi queue không thể nhận thêm thì mới cân nhắc mở rộng threads tới max. Do đó đặt `corePoolSize=2, maxPoolSize=16, queueCapacity=10000` có thể khiến pool giữ gần 2 active workers trong thời gian dài dù backlog queue rất lớn. Không suy “maxPoolSize=16 thì đã chạy 16 threads”.
+**Important `ThreadPoolExecutor` behavior:** With a bounded queue, the pool uses core threads first, then **enqueues** tasks; only when the queue rejects new tasks does it grow threads toward `maxPoolSize`. Setting `corePoolSize=2, maxPoolSize=16, queueCapacity=10000` can keep active workers stuck near 2 for a long time despite a huge backlog. Never assume "`maxPoolSize=16` means 16 threads are running."
 
 ```text
-Ví dụ executor:
+Example executor:
 corePoolSize = 2
 maxPoolSize  = 8
 queueCapacity = 100
 
-Ở tải vừa:
+Under moderate load:
   active threads ≈ 2
-  queue có thể tăng
-  pool chưa chắc mở rộng đến 8 vì queue chưa đầy.
+  queue can grow
+  pool may not expand toward 8 while the queue still has room.
 ```
 
-### Phân biệt executor queue và business backlog
+### Distinguish Executor Queue from Business Backlog
 
-Một queued task có thể đại diện:
+A single queued task can represent:
 
-- Một partition gồm **3 triệu records**.
-- Một callback nhỏ xử lý một reply.
-- Một `Runnable` không chứa item dữ liệu nào.
+- A partition of **3 million records**.
+- A tiny callback processing one reply.
+- A `Runnable` carrying zero data items.
 
-Do đó `queue.size()=20` **không phải 20 items**, và việc 20 partitions cùng chờ không cho biết business backlog thực khi mỗi partition khác độ lớn.
+Hence `queue.size()=20` **is not 20 items**, and 20 waiting partitions reveal little about remaining business volume when partition sizes vary.
 
-Với partitioning, dùng đồng thời:
+For partitioning, monitor together:
 
 ```text
 queued_partition_tasks
@@ -333,11 +333,11 @@ slowest_partition_elapsed_seconds
 business_committed_items_per_second
 ```
 
-Nếu các partitions bị skew, số queue tasks thấp nhưng một partition cuối chứa 90% dữ liệu vẫn kéo dài job.
+If partitions are skewed, queued task counts drop to zero while one final partition with 90% of the data drags out the job.
 
-## 10. Java Spring Batch 5.2: cấu hình executor bounded
+## 10. Java Spring Batch 5.2: Configuring a Bounded Executor
 
-Ví dụ local partitioning:
+Local partitioning example:
 
 ```java
 @Bean("partitionExecutor")
@@ -355,9 +355,9 @@ ThreadPoolTaskExecutor partitionExecutor() {
 }
 ```
 
-**Vì sao core = max trong baseline?** Chọn mức concurrency cố định dễ benchmark và điều phối database pool. Đây không phải cấu hình tối ưu cho mọi hệ thống. `queueCapacity=16` giới hạn số partition tasks chờ, nhưng không tự giới hạn số item nằm trong input file/database của từng partition.
+**Why `core = max` in the baseline?** Fixed concurrency simplifies benchmarking and sizing database pools. This is not an optimal configuration for every system. `queueCapacity=16` bounds waiting partition tasks, not the item counts inside each partition's input file or database range.
 
-### Manager PartitionStep
+### Manager `PartitionStep`
 
 ```java
 @Bean("paymentManager")
@@ -376,28 +376,28 @@ Step paymentManager(
 }
 ```
 
-Ví dụ giả định các beans `paymentWorker` và `paymentPartitioner` đã được triển khai đúng với `ExecutionContext` riêng và input partition bounds bất biến.
+This assumes `paymentWorker` and `paymentPartitioner` are configured properly with isolated `ExecutionContext`s and immutable partition bounds.
 
-**Không hiểu sai `gridSize`:**
+**Do not misunderstand `gridSize`:**
 
-- Là gợi ý/điều tiết số phần việc do partition strategy/handler xử lý, **không luôn đồng nghĩa với đúng bốn tasks nằm trong executor queue**.
-- Custom partitioner có thể tạo số partition khác gridSize, và handler có cơ chế dispatch/await riêng.
-- Queue capacity nhỏ có thể gây task rejection nếu số dispatch vượt capacity. Không tự động coi rejection là xử lý thành công.
-- Nếu process đang có JobInstance khác dùng chung executor, queue/active metrics là **tổng qua nhiều jobs**, trừ khi chủ động cô lập pool.
+- It is a hint/tuning parameter for the partition strategy/handler, **not a guarantee that exactly four tasks sit in the executor queue**.
+- Custom partitioners may create more or fewer than `gridSize` partitions, and handlers have their own dispatch/await logic.
+- Small queue capacities can reject tasks if dispatched partitions exceed capacity. Never treat rejection as successful completion.
+- If another `JobInstance` shares the same executor in the JVM, queue/active metrics reflect **the sum across jobs** unless pools are isolated.
 
-### Rejection policy phải đi cùng correctness
+### Rejection Policies Must Preserve Correctness
 
-Với `AbortPolicy`, executor từ chối task khi pool và queue đã đầy. Trong Spring, caller có thể nhận `TaskRejectedException`. Đó là **tín hiệu quá tải**, không phải lý do xóa task hoặc tự đánh dấu partition COMPLETED.
+With `AbortPolicy`, the executor rejects tasks once pool and queue fill. In Spring, callers receive `TaskRejectedException`. That is an **overload signal**, never a reason to drop tasks or mark partitions `COMPLETED`.
 
-`CallerRunsPolicy` khiến thread gọi `execute` thực hiện task khi queue đầy, tạo áp lực ngược lên producer/manager. Tuy nhiên nó có thể **chặn manager lâu**, thay đổi scheduling/timeout/transaction boundary và gây khó shutdown; chỉ dùng sau khi kiểm thử `PartitionHandler` lifecycle và các deadlock/reentrancy liên quan.
+`CallerRunsPolicy` forces the thread calling `execute` to run the task when the queue is full, creating synchronous backpressure on the producer/manager. However, it can **block the manager thread indefinitely**, shift scheduling/timeout/transaction boundaries, and complicate shutdown; use it only after testing `PartitionHandler` lifecycles, deadlocks, and reentrancy.
 
-Không tự thay bộ điều phối worker của Spring Batch bằng một queue custom nếu không giữ được `StepExecution` state và restart behavior.
+Never replace Spring Batch's worker coordination with a custom queue unless you preserve `StepExecution` state and restart semantics.
 
-## 11. Micrometer: đo executor queue depth bằng Gauge
+## 11. Micrometer: Measuring Executor Queue Depth with a `Gauge`
 
-Spring Batch 5.2 cung cấp timer mặc định cho job/step và các bước `item.read`, `item.process`, `chunk.write`, nhưng **không có một queue-depth metric chung cho mọi local executor, Kafka group và RabbitMQ queue**. Queue depth thuộc tài nguyên sở hữu queue; dùng executor gauge hoặc metric exporter của broker.
+Spring Batch 5.2 provides built-in timers for jobs/steps and `item.read`, `item.process`, and `chunk.write`, yet **no single queue-depth metric spans local executors, Kafka groups, and RabbitMQ queues**. Queue depth belongs to the resource owning the queue; use executor gauges or broker metric exporters.
 
-### 11.1. Một `MeterBinder` theo dõi executor
+### 11.1. A `MeterBinder` Monitoring the Executor
 
 ```java
 @Bean
@@ -437,36 +437,36 @@ MeterBinder partitionExecutorMetrics(
 }
 ```
 
-Code giả định `partitionExecutor` đã được khởi tạo bằng `initialize()` trước khi gauge quan sát queue. Nếu lifecycle thay đổi, chỉ đọc queue sau khi executor sẵn sàng. `getThreadPoolExecutor()` có thể ném lỗi nếu pool chưa được initialize; test cấu hình Spring context trước khi deploy.
+This assumes `partitionExecutor` has already been initialized via `initialize()` before gauges inspect the queue. If lifecycle order differs, read the queue only once the executor is ready. `getThreadPoolExecutor()` can throw if the pool is not initialized; test Spring context startup before deploying.
 
-**Điểm cần nhớ:**
+**Points to remember:**
 
-- Gauge phản ánh **giá trị hiện tại**, không phải counter tăng mãi.
-- `queue.depth` là số **tasks waiting**, không phải item/chunk/partition count theo nghiệp vụ.
-- `active` và `pool.size` khác nhau, không dùng thay thế.
-- `remainingCapacity` chỉ hữu ích khi queue có capacity hữu hạn phù hợp; với queue dạng khác, semantics có thể khác.
-- Khi executor dùng shared pool cho nhiều jobs, metric không có per-JobExecution breakdown.
-- Đừng tạo meter mới mỗi JobExecution với tag `jobExecutionId`; dùng tags hữu hạn như `pool`, `job.name` nếu số lượng tên nhỏ và metric thật có partitioning tương ứng.
+- A `Gauge` reports **instantaneous current value**, not a monotonically increasing counter.
+- `queue.depth` counts **waiting tasks**, not business items, chunks, or partitions.
+- `active` and `pool.size` differ—do not use them interchangeably.
+- `remainingCapacity` is meaningful only for queues enforcing a matching capacity cap; other queue implementations may differ.
+- When an executor serves multiple jobs, metrics lack per-`JobExecution` breakdowns.
+- Never register fresh meters per `JobExecution` with a `jobExecutionId` tag; use bounded tags like `pool` or `job.name` when job counts are small and pools are partitioned accordingly.
 
-### 11.2. Spring Batch built-in timers
+### 11.2. Built-In Spring Batch Timers
 
-Các metric Spring Batch 5.2 tham khảo gồm:
+Reference Spring Batch 5.2 metrics include:
 
-| Metric | Loại | Diễn giải |
+| Metric | Type | Interpretation |
 | --- | --- | --- |
-| `spring.batch.job` | Timer | Thời gian JobExecution |
-| `spring.batch.job.active` | Long-task timer | Job đang hoạt động |
-| `spring.batch.step` | Timer | Thời gian StepExecution |
-| `spring.batch.step.active` | Long-task timer | Step đang hoạt động |
-| `spring.batch.item.read` | Timer | Thời gian gọi read |
-| `spring.batch.item.process` | Timer | Thời gian xử lý item |
-| `spring.batch.chunk.write` | Timer | Thời gian writer chunk |
+| `spring.batch.job` | Timer | `JobExecution` duration |
+| `spring.batch.job.active` | Long-task timer | Currently active jobs |
+| `spring.batch.step` | Timer | `StepExecution` duration |
+| `spring.batch.step.active` | Long-task timer | Currently active steps |
+| `spring.batch.item.read` | Timer | `read()` call duration |
+| `spring.batch.item.process` | Timer | Item processing duration |
+| `spring.batch.chunk.write` | Timer | Chunk writer duration |
 
-Các timer giúp xác định **service time**, nhưng không tự báo số message ready/unacked. Micrometer exporter có thể đổi tên/dấu/suffix series khi xuất sang Prometheus, vì vậy cần kiểm tra endpoint thực thay vì copy metric names một cách mù.
+These timers measure **service time**, not ready/unacked message counts. Micrometer exporters may rename characters or add suffixes when exporting to Prometheus, so verify your live endpoint rather than copying metric names blindly.
 
-### 11.3. Business completion rate phải có metric riêng
+### 11.3. Business Completion Rate Needs Its Own Metric
 
-Ví dụ đo unique work terminal được xác nhận sau commit/business reconciliation:
+Example tracking confirmed terminal work after commit or business reconciliation:
 
 ```java
 public final class BusinessCompletionMetrics {
@@ -494,60 +494,60 @@ public final class BusinessCompletionMetrics {
 }
 ```
 
-**Cảnh báo:** Tên phương thức `onVerifiedCommittedBatch` là hợp đồng quan trọng: **không** gọi nó trực tiếp sau `ItemWriter.write` nếu DB transaction còn có thể rollback. Việc xác nhận commit cần đến từ callback/lifecycle phù hợp hoặc bền vững hơn là từ business sink/outbox audit. Counter trong JVM không bảo đảm exactly-once qua crash/restart; khi cần KPI authoritative, tính từ database/inbox business keys.
+**Warning:** The method name `onVerifiedCommittedBatch` is a strict contract: **never** call it directly after `ItemWriter.write` while the DB transaction can still roll back. Commit confirmation must come from an appropriate post-commit lifecycle callback or, more durably, from business sink/outbox audits. In-JVM counters are not exactly-once across crashes and restarts; for authoritative KPIs, query database/inbox business keys.
 
-## 12. Prometheus: đọc queue depth cùng rate và utilization
+## 12. Prometheus: Reading Queue Depth Alongside Rates and Utilization
 
-Giả sử exporter tạo những series **application-defined** dưới đây; hãy kiểm tra tên thực tế tại `/actuator/prometheus` hoặc nguồn exporter.
+Suppose the exporter emits the **application-defined** series below; verify exact names at `/actuator/prometheus` or your exporter config.
 
 ```promql
-# Gauge: queue tasks đang chờ tại executor cụ thể
+# Gauge: tasks waiting in a specific executor queue
 batch_executor_queue_depth{pool="payment-partitions"}
 
-# Active workers và pool size
+# Active workers and pool size
 batch_executor_active{pool="payment-partitions"}
 batch_executor_pool_size{pool="payment-partitions"}
 
-# Tốc độ work admission theo cửa sổ 5 phút
+# Work admission rate over a 5-minute window
 sum(rate(batch_work_admitted_total[5m]))
 
-# Tốc độ unique business completion
+# Unique business completion rate
 sum(rate(batch_business_completed_total[5m]))
 
-# Chênh lệch admission - completion
+# Gap between admission and completion
 sum(rate(batch_work_admitted_total[5m]))
 -
 sum(rate(batch_business_completed_total[5m]))
 ```
 
-Hai counter cuối chỉ được trừ nếu **cùng logical work unit**, cùng boundary scope, không tính retries vào admissions mới và terminal completion thật sự được xác nhận. Không dùng `sum(rate(...))` để cộng lẫn messages/s với records/s.
+You may subtract the last two counters only when both count **the exact same logical work unit** across the same boundary, exclude retries from new admissions, and measure verified terminal completions. Never use `sum(rate(...))` to mix `messages/s` with `records/s`.
 
-### Trend của queue gauge
+### Queue Gauge Trend
 
 ```promql
-# Xu hướng tăng/giảm tuyến tính của queue depth trong 5 phút
+# Linear growth/decline trend of queue depth over 5 minutes
 deriv(batch_executor_queue_depth{pool="payment-partitions"}[5m])
 ```
 
-`deriv` trên gauge mô tả slope **xấp xỉ task/s**, không phải exact arrival-minus-completion khi tác vụ có các kích thước khác nhau. Nếu queue nhanh đầy/xả theo burst, dùng kèm biểu đồ raw depth, active threads, task acceptance/rejection counters và oldest age.
+`deriv` over a gauge estimates slope in **approximate tasks/s**, not exact arrivals minus completions when tasks vary in size. For bursty/sawtooth queues, pair it with raw depth charts, active thread counts, task acceptance/rejection counters, and oldest age.
 
-### Dự báo thời gian tới full
+### Estimating Time to Full
 
-Có thể lấy chiều tăng quan sát được để **ước tính gần đúng**:
+You can use observed growth slope as a **rough estimate**:
 
 ```text
 capacity = 16 waiting tasks
 current_depth = 12
-observed_positive_slope = 0,5 task/s
+observed_positive_slope = 0.5 task/s
 
-time_to_full ≈ (16 - 12) / 0,5 = 8 giây
+time_to_full ≈ (16 - 12) / 0.5 = 8 seconds
 ```
 
-Không alert chỉ theo forecast khi queue có burst/sawtooth và `CallerRunsPolicy`; nên alert trên **queue utilization liên tục + rejection + oldest wait + committed throughput**.
+Do not alert purely on linear forecasts when queues exhibit bursts/sawtooth patterns or `CallerRunsPolicy`; alert on **sustained queue utilization + rejections + oldest wait + committed throughput**.
 
-### Cardinality cần tránh
+### Cardinality to Avoid
 
-Không gắn `paymentId`, `JobExecutionId`, `traceId`, `requestCorrelationId` hoặc `runKey` động vào mỗi time series. Dùng:
+Never attach dynamic `paymentId`, `JobExecutionId`, `traceId`, `requestCorrelationId`, or `runKey` labels to time series. Stick to:
 
 ```text
 pool
@@ -559,83 +559,83 @@ outcome
 error_family
 ```
 
-Chi tiết per-run/partition nên vào structured logs/traces và JobRepository/audit. Nếu cần per-partition metrics, giới hạn tập partition và retention để không tạo hàng triệu time series.
+Put per-run/partition details in structured logs, traces, `JobRepository`, and audit tables. If per-partition metrics are needed, bound partition counts and retention so you do not spawn millions of time series.
 
-## 13. RabbitMQ: ready và unacked là hai trạng thái khác nhau
+## 13. RabbitMQ: `ready` and `unacked` Are Two Different States
 
-RabbitMQ phân biệt messages:
+RabbitMQ separates messages into:
 
-- **Ready**: chờ giao đến consumer.
-- **Unacknowledged**: đã giao nhưng chưa được consumer xác nhận theo acknowledgment policy.
+- **Ready**: waiting to be delivered to a consumer.
+- **Unacknowledged**: delivered to a consumer, awaiting acknowledgment per policy.
 
-`messages_ready` **không bao gồm** `messages_unacknowledged`. Management UI và exporter có thể cho thấy tổng số messages theo các trạng thái, nhưng **khái niệm queue length của một số API chỉ đếm ready**. Cần đọc tên field/source cụ thể.
+`messages_ready` **excludes** `messages_unacknowledged`. Management UIs and exporters may display totals across states, yet **some APIs' "queue length" counts ready messages only**. Always verify the exact field name and source.
 
 ```text
-Case A: ready = 10.000, unacked = 50
-  -> broker còn nhiều messages chưa giao.
+Case A: ready = 10,000, unacked = 50
+  -> broker holds many undelivered messages.
 
-Case B: ready = 50, unacked = 10.000
-  -> đã delivery nhiều, nhưng chưa ack; cần xem prefetch/worker/DB.
+Case B: ready = 50, unacked = 10,000
+  -> many delivered, yet unacked; inspect prefetch/workers/DB.
 
 Case C: ready = 0, unacked = 0
-  -> queue này rỗng tại snapshot, KHÔNG chứng minh toàn bộ job đúng.
+  -> this queue is empty at snapshot time; DOES NOT prove the whole job succeeded.
 ```
 
-### Prefetch làm “di chuyển” backlog, không làm nó biến mất
+### Prefetch "Moves" Backlog Rather Than Eliminating It
 
-Với consumer prefetch quá lớn, broker có thể giao nhiều messages cho worker/client buffer, làm ready giảm mạnh. Nếu worker xử lý chậm, unacked tăng và memory pressure chuyển sang client.
+With an overly large consumer prefetch, the broker pushes many messages into worker/client buffers, making `ready` plummet. When workers slow down, `unacked` climbs and memory pressure shifts onto clients.
 
-Ví dụ cấu hình giả định:
+Hypothetical configuration:
 
 ```text
-4 consumers × 100 deliveries prefetch
-≈ tối đa 400 outstanding deliveries do QoS này
+4 consumers × 100 prefetch deliveries
+≈ up to 400 outstanding deliveries from this QoS
 ```
 
-Con số chỉ mang ý nghĩa trong giới hạn cấu hình/adapter thực tế; số connections/channels và semantics prefetch có thể thay đổi. **Unacked không có nghĩa đã commit, cũng không nhất thiết đang chạy**.
+Actual limits depend on real adapter settings, connections/channels, and prefetch semantics. **Unacked does not mean committed, nor does it mean actively executing.**
 
-### Queue max length không phải bảo vệ mọi trạng thái
+### Queue Max-Length Does Not Guard Every State
 
-RabbitMQ hỗ trợ queue length limits theo messages/bytes, nhưng semantics khác nhau giữa queue types và delayed/retry policies. Ví dụ giới hạn length có thể tập trung vào ready messages, trong khi unacked deliveries không tính vào length limit. Vì vậy **max-length không thay thế prefetch/concurrency limit**.
+RabbitMQ supports queue length limits by messages or bytes, with semantics varying by queue type and delayed/retry policies. For instance, length limits may apply primarily to ready messages while excluding unacked deliveries. Therefore, **max-length does not replace prefetch and concurrency limits**.
 
-Nếu queue overflow policy làm drop hoặc dead-letter messages, **không được coi các business operations đó là đã hoàn tất**. Phải quan sát drop/dead-letter counters và đối soát committed keys.
+If a queue overflow policy drops or dead-letters messages, **never count those business operations as completed**. Track drop/DLQ counters and reconcile committed keys.
 
-## 14. Kafka lag: không đồng nghĩa RabbitMQ queue depth
+## 14. Kafka Lag Is Not Equivalent to RabbitMQ Queue Depth
 
-Kafka tổ chức records theo **topic partitions** trong append-only log. Consumer group có vị trí/offset riêng. Lag thường đo khoảng cách giữa log end và committed/observed consumer offset theo partition.
+Kafka organizes records into **topic partitions** inside append-only logs. Consumer groups track per-partition offsets. Lag typically measures the gap between log-end offset and committed/observed consumer offset per partition.
 
 ```text
-Lag ở partition p, đơn giản hóa:
+Lag on partition p, simplified:
   lag_p = end_offset_p - committed_offset_p
 
 Total group lag ≈ SUM(lag_p)
 ```
 
-**Cần phân biệt:**
+**Important distinctions:**
 
-- Record đã được poll nhưng **chưa commit offset** vẫn có thể góp vào lag theo loại metric.
-- Nếu commit offset trước DB transaction rồi crash, có thể mất xử lý.
-- Nếu DB commit rồi crash trước offset commit, record có thể được xử lý lại.
-- Thêm consumers vượt số topic partitions hữu ích không tăng song song tương ứng.
-- Một partition hot có thể kéo chậm cả SLA dù tổng consumers nhiều.
-- Rebalance/poll interval/consumer pause có thể khiến lag tăng dù worker CPU không bão hòa.
+- Records already polled yet **not offset-committed** still contribute to lag depending on the metric.
+- Committing offsets before the DB transaction and crashing can lose processing.
+- Committing the DB and crashing before committing offsets can replay processing.
+- Adding consumers beyond useful topic partitions yields no extra parallelism.
+- A single hot partition can bottleneck SLAs even with plenty of consumers.
+- Rebalances, poll intervals, or consumer pauses can spike lag even when worker CPU is idle.
 
-Do đó, không so trực tiếp:
+Never equate directly:
 
 ```text
 RabbitMQ ready messages = 2000
 Kafka consumer lag       = 2000
 ```
 
-như hai tình trạng tương đương. Chúng có **delivery/retention/ack semantics khác nhau**. Hãy đo **lag theo partition**, log-end offsets, committed offsets, process/poll latency, retries và business committed rate.
+as identical conditions. They have **different delivery, retention, and ACK semantics**. Measure **per-partition lag**, log-end offsets, committed offsets, process/poll latency, retries, and committed business rates.
 
-### Đánh giá nguy cơ retention
+### Evaluating Retention Risk
 
-Với Kafka, lag kéo dài có thể khiến consumer đến gần hạn retention của records. Cần xem **time lag**, tốc độ producer/consumer và retention window — không chỉ số offset lag. Một message có kích thước nhỏ và một message chứa JSON rất lớn cũng khác service cost.
+In Kafka, prolonged lag can push consumers close to record retention limits. Track **time lag**, producer/consumer rates, and retention windows—not offset lag alone. A tiny message and a huge JSON message also carry very different service costs.
 
-## 15. Remote chunking: queue depth phải ghép với manager in-flight
+## 15. Remote Chunking: Pair Queue Depth with Manager In-Flight Tracking
 
-Trong **remote chunking**, manager giữ reader, xây `ChunkRequest` rồi gửi tới workers. Worker xử lý/ghi và trả `ChunkResponse`. Queue depth ở broker chỉ nhìn được một phần của flow:
+In **remote chunking**, the manager owns the reader, builds `ChunkRequest`s, and dispatches them to workers. Workers process/write and send `ChunkResponse`s. Broker queue depth captures only part of the flow:
 
 ```mermaid
 flowchart LR
@@ -648,172 +648,172 @@ flowchart LR
     P --> DB[("Business sink")]
 ```
 
-Một worker xử lý chunk xong nhưng mất reply có thể làm manager vẫn coi request pending. **Queue ready = 0** không chứng minh chunk đã được manager xác nhận terminal. Ngược lại, manager bị giới hạn số request đang chờ reply có thể tự **chậm dispatch**, vì thế queue ready thấp dù processor/DB là nút thắt.
+If a worker finishes a chunk yet loses its reply, the manager still considers that request pending. **`Queue ready = 0`** does not prove the manager received terminal confirmation. Conversely, a manager capping unresolved replies will **throttle dispatch**, keeping `ready` low even while processor/DB is the bottleneck.
 
-### Bộ metric cần có
+### Required Metric Set
 
-| Boundary | Metric nên đo |
+| Boundary | Metrics to Capture |
 | --- | --- |
 | Manager read | Items/s, read latency, source I/O |
-| Dispatch | Chunk requests/s, payload bytes, publish latency, rejects |
-| In-flight manager | Chunk requests chưa confirmed terminal, oldest request age |
+| Dispatch | Chunk requests/s, payload bytes, publish latency, rejections |
+| Manager in-flight | Unconfirmed chunk requests, oldest request age |
 | Broker | Ready, unacked, retry/delayed, redeliveries, queue age |
 | Worker | Process attempts, active workers, write/commit duration |
-| Business sink | Unique committed items/s, duplicate/upsert conflicts, checksum |
-| Reply | Reply latency, timeout, late/duplicate replies |
-| JobRepository | StepExecution status, commit/rollback counts, checkpoint |
+| Business sink | Unique committed items/s, duplicate/upsert conflicts, checksums |
+| Reply | Reply latency, timeouts, late/duplicate replies |
+| `JobRepository` | `StepExecution` status, commit/rollback counts, checkpoints |
 
-**Đừng đo in-flight chỉ bằng số message ready.** Khi manager giới hạn số chunk requests pending, backlog có thể chuyển lên **source chưa được đọc**. Đây là **backpressure có ích** nếu upstream vẫn bền vững và reader/checkpoint được giữ đúng.
+**Do not measure in-flight work solely by ready messages.** When the manager caps pending chunk requests, backlog shifts back to the **unread source**. That is **healthy backpressure** as long as upstream remains durable and reader checkpoints stay accurate.
 
-## 16. Remote partitioning: queue chứa StepExecution requests, không phải input items
+## 16. Remote Partitioning: Queues Hold `StepExecution` Requests, Not Items
 
-Trong **remote partitioning**, manager gửi yêu cầu thực thi **worker `StepExecution`**, mỗi worker tự đọc một vùng input dựa trên `ExecutionContext`. Broker queue depth có thể đếm **số partition requests**, không phải `payment`.
+In **remote partitioning**, the manager dispatches worker **`StepExecution` requests**, and each worker independently reads an input slice via its `ExecutionContext`. Broker queue depth counts **partition requests**, not individual `payment` records.
 
 ```text
 Queue depth = 4 partition requests
 
 Partition A: 500 records
-Partition B: 2.000.000 records
+Partition B: 2,000,000 records
 Partition C: 100 records
-Partition D: 800.000 records
+Partition D: 800,000 records
 ```
 
-Queue depth 4 ở đây không cho biết workload remaining chính xác. Sau khi C hoàn tất, A và D vẫn chạy, một partition B khổng lồ có thể là bottleneck. Cần:
+A queue depth of 4 reveals little about true remaining workload. After C finishes and A and D proceed, massive partition B becomes the bottleneck. Track:
 
-- Per-partition `readCount`, `writeCount`, elapsed time.
-- Estimated remaining records/bytes theo plan.
-- Phân phối/hot key và DB query latency.
-- Worker active count, task queue và status.
-- Time-to-completion của partition chậm nhất.
+- Per-partition `readCount`, `writeCount`, and elapsed duration.
+- Planned estimated remaining records/bytes.
+- Key distribution/hot keys and DB query latency.
+- Active worker count, task queues, and statuses.
+- Time-to-completion of the slowest partition.
 
-**Không tự thay đổi partition names/bounds giữa restart** để chia lại B nếu JobInstance cũ còn checkpoint; cần kế hoạch migration/reprocess có kiểm chứng. Tên partition và snapshot phải ổn định để Spring Batch biết worker nào đã COMPLETED và worker nào FAILED.
+**Never alter partition names/bounds mid-restart** to split B when the old `JobInstance` holds checkpoints; use a verified migration/reprocessing plan instead. Stable partition names and snapshots let Spring Batch know which workers are `COMPLETED` and which are `FAILED`.
 
-## 17. Parallel steps và multi-threaded steps: chỗ đo depth khác nhau
+## 17. Parallel Steps and Multi-Threaded Steps: Depth Lives in Different Places
 
-| Mô hình | Queue/buffer có thể quan sát | Ý nghĩa |
+| Model | Observable Queue / Buffer | Meaning |
 | --- | --- | --- |
-| **Chunk step tuần tự** | Thường không có queue giữa read/process | Phải đo stage latency hơn là đòi queue depth |
-| **Multi-threaded step** | TaskExecutor waiting tasks/chunks | Queue tăng do chunk tasks chờ thread, không chứng minh reader riêng |
-| **Parallel flows** | Executor tasks của từng flow | Queue là scheduling pressure; các flows khác nhau về workload |
-| **Local partitioning** | Partition tasks chờ executor | Số tasks khác số items; cần per-partition weights |
-| **Remote partitioning** | Broker requests + worker StepExecutions | Một request có thể đại diện nhiều triệu records |
-| **Remote chunking** | Broker ChunkRequests, unacked, manager in-flight | Phân biệt dispatch, commit và reply |
-| **Custom async staging** | Bounded queue thật sự giữa producer/consumer | Có thể dùng `λ−μ` khi cùng work unit và boundary |
+| **Sequential chunk step** | Usually no queue between read/process | Measure stage latencies rather than expecting queue depth |
+| **Multi-threaded step** | `TaskExecutor` waiting tasks/chunks | Queue grows as chunk tasks wait for threads; does not imply a separate reader stage |
+| **Parallel flows** | Executor tasks per flow | Queue reflects scheduling pressure; flows differ in workload |
+| **Local partitioning** | Partition tasks awaiting executor | Task count differs from item count; track per-partition weights |
+| **Remote partitioning** | Broker requests + worker `StepExecution`s | One request may represent millions of records |
+| **Remote chunking** | Broker `ChunkRequest`s, unacked, manager in-flight | Separate dispatch, commit, and reply stages |
+| **Custom async staging** | True bounded queue between producer/consumer | `λ−μ` applies when unit and boundary match |
 
-Một hệ thống có thể có **nhiều queues nối tiếp**. Chỉ queue đầu tiên tăng không có nghĩa bottleneck nằm ngay ở consumer đầu tiên; downstream DB pool có thể chặn tất cả workers. Muốn xác định nguyên nhân, vẽ **queue topology** và đặt latency/active metrics tại từng service boundary.
+Systems often have **multiple queues in series**. Growth in the first queue alone does not prove its direct consumer is slow; a downstream DB pool can stall every worker. Draw the **queue topology** and place latency/active metrics at each service boundary.
 
-## 18. Khi depth tăng: phân biệt thiếu workers và database bottleneck
+## 18. When Depth Climbs: Distinguish Worker Shortage from Database Bottlenecks
 
-Giả sử broker ready tăng và worker active gần 100%. Bạn chưa biết bottleneck nằm ở CPU, API hay DB. Phải xem:
+Suppose broker `ready` climbs and active workers sit near 100%. You still do not know whether the bottleneck is CPU, API, or DB. Inspect:
 
-### Case A — Processor CPU-bound
+### Case A — CPU-Bound Processor
 
 ```text
-Broker ready                tăng
+Broker ready                climbing
 Worker CPU                  90-100%
-Process latency p95         cao
-DB pool pending             thấp
-Writer commit latency       thấp
-Business committed/s        giảm so với arrival/s
+Process latency p95         high
+DB pool pending             low
+Writer commit latency       low
+Business committed/s        trailing arrival/s
 ```
 
-**Nên thử:** Profiling thuật toán, giảm serialization/allocations, tăng worker tương ứng số CPU cores thực còn dư. Thêm threads vượt CPU quota chỉ gây context switches và GC.
+**Try:** Profile algorithms, cut serialization/allocations, and add workers up to genuinely available CPU cores. Adding threads past CPU quotas only increases context switches and GC.
 
-### Case B — DB pool hoặc locks nghẽn
+### Case B — DB Pool or Lock Contention
 
 ```text
-Broker ready                tăng
-Worker CPU                  thấp đến trung bình
-DB pool pending             cao
-Transaction/commit p95      cao
-DB lock waits               cao
-Worker active               gần max, nhưng chủ yếu đang chờ
+Broker ready                climbing
+Worker CPU                  low to moderate
+DB pool pending             high
+Transaction/commit p95      high
+DB lock waits               high
+Worker active               near max, mostly waiting
 ```
 
-**Nên thử:** Giảm concurrency, điều chỉnh JDBC batching/chunk size, index và query plan, chia hot rows, kiểm tra transaction hold time. Tăng worker có thể làm backlog **tăng nhanh hơn** vì DB càng contention.
+**Try:** Lower concurrency, tune JDBC batching/chunk size, check indexes and query plans, partition hot rows, and shorten transaction hold times. Adding workers can make backlog **grow faster** by intensifying DB contention.
 
-### Case C — Không có consumer hoặc routing sai
+### Case C — Missing Consumers or Broken Routing
 
 ```text
-Broker ready                tăng
-Consumer count              0 hoặc active rất thấp
-Worker CPU                  rảnh
-Business committed/s        gần 0
+Broker ready                climbing
+Consumer count              0 or very low active
+Worker CPU                  idle
+Business committed/s        near 0
 ```
 
-**Nên thử:** Kiểm tra listener containers, subscriptions, routing keys, auth/ACL, broker health, deployment/scheduler. Tăng `maxPoolSize` trong code không giúp nếu consumer không nhận được message.
+**Try:** Check listener containers, subscriptions, routing keys, auth/ACLs, broker health, and deployment/scheduler state. Raising `maxPoolSize` in code does nothing if consumers never receive messages.
 
-### Case D — Poison messages và retry storm
+### Case D — Poison Messages and Retry Storms
 
 ```text
-Broker ready/retry queue    dao động mạnh
-Attempts/s                  cao
-Business committed/s        thấp
-Redelivery/DLQ              tăng
-Same business key           xuất hiện nhiều lần
+Broker ready/retry queue    oscillating wildly
+Attempts/s                  high
+Business committed/s        low
+Redelivery/DLQ              climbing
+Same business key           reappearing repeatedly
 ```
 
-**Nên thử:** Phân loại transient/permanent, max attempts, exponential backoff + jitter, quarantine/DLQ, kiểm tra payload và nguồn lỗi. Không dùng `skip(Exception.class)` để che lỗi database.
+**Try:** Classify transient vs. permanent errors, cap attempts, apply exponential backoff + jitter, route to quarantine/DLQ, and inspect payloads/error sources. Never use `skip(Exception.class)` to mask database errors.
 
-### Case E — Skew hoặc bottleneck ở partition cuối
+### Case E — Skew or Straggler in Final Partition
 
 ```text
-Broker queue                gần trống
-Nhiều partitions           COMPLETED
-Một worker partition        vẫn chạy rất lâu
-Job duration                kéo dài
+Broker queue                nearly empty
+Most partitions             COMPLETED
+One worker partition        running far longer
+Job duration                stretched out
 ```
 
-**Nên thử:** Đo input/bytes và elapsed per-partition, cải thiện partition plan cho **lần chạy mới hoặc migration phù hợp**, tối ưu query, tránh sửa mapping giữa restart của JobInstance đang FAILED.
+**Try:** Measure per-partition input/bytes and elapsed times, improve partition planning for **new runs or proper migrations**, optimize queries, and avoid mutating mappings when restarting a `FAILED` `JobInstance`.
 
-## 19. Queue depth cao chưa chắc là lỗi nếu SLA vẫn đạt
+## 19. High Queue Depth Is Not Necessarily a Bug If SLAs Still Hold
 
-Một hệ thống batch có thể chủ động xử lý theo **window**: đêm nhận 10 triệu items trong vài phút rồi xả trong 2 giờ. Queue depth cao trong thời gian đầu không nhất thiết bất thường nếu:
+A batch system can intentionally process in **windows**: ingesting 10 million items overnight in minutes and draining them over 2 hours. High early queue depth is normal provided:
 
-- Work order dự kiến cho phép backlog theo lịch.
-- Dung lượng broker/queue và retention được tính toán trước.
-- Time-to-drain có headroom và vẫn nằm trong SLA.
-- Oldest age và committed output tiến triển đúng.
-- Failure/restart có thể diễn ra trước deadline.
-- Người vận hành biết lúc nào phải hạn chế nguồn vào.
+- Scheduled work orders anticipate planned backlogs.
+- Broker/queue capacity and retention are sized upfront.
+- Time-to-drain retains headroom inside the SLA.
+- Oldest age and committed output progress steadily.
+- Failure/restart recovery can complete before the deadline.
+- Operators know when to throttle intake.
 
-Ngược lại, với hệ thống near-real-time yêu cầu 30 giây, queue depth chỉ vài trăm có thể là cảnh báo. **Ngưỡng queue depth phải gắn với arrival patterns, capacity và SLA, không dùng cùng một con số cho mọi job**.
+Conversely, for a 30-second near-real-time SLA, a queue depth of a few hundred may be critical. **Anchor queue-depth thresholds to arrival patterns, capacity, and SLAs—never apply one number to every job.**
 
-### Alert theo rủi ro hơn là chỉ ngưỡng depth
+### Alert on Risk Rather Than Raw Depth Alone
 
-Ví dụ policy minh họa:
+Illustrative alert policy:
 
-| Cảnh báo | Điều kiện dự kiến | Tác vụ |
+| Alert | Trigger Condition | Action |
 | --- | --- | --- |
-| Queue growth warning | Positive growth slope 10 phút liên tiếp | Xem producer/consumer rates, worker/DB health |
-| Oldest work warning | Age vượt 50% SLA | Tăng điều tra, giảm admission |
-| Near-capacity | Queue depth + bytes đạt 80% budget | Bật backpressure/giảm scheduling |
-| Rejection critical | Executor/task rejection > 0 liên tục | Xác minh tasks không bị mất, capacity và restart |
-| Completion stall | Committed/s ≈ 0 khi outstanding > 0 | Điều tra worker, DB và poison |
-| Retry storm | Attempt/unique-completion ratio tăng mạnh | Backoff/DLQ/quarantine |
-| Unknown in-flight | Timeout/late reply tăng | Reconcile trước khi replay |
-| SLA breach | Oldest unprocessed work age > deadline | Kích hoạt runbook |
+| Queue growth warning | Positive growth slope for 10 consecutive min | Inspect producer/consumer rates and worker/DB health |
+| Oldest work warning | Age exceeds 50% of SLA | Escalate investigation, throttle admission |
+| Near capacity | Queue depth + bytes hit 80% of budget | Engage backpressure / slow scheduling |
+| Rejection critical | Executor/task rejections > 0 continuously | Verify no tasks lost, check capacity and restarts |
+| Completion stall | Committed/s ≈ 0 while outstanding > 0 | Inspect workers, DB, and poison items |
+| Retry storm | Attempt / unique-completion ratio spikes | Engage backoff / DLQ / quarantine |
+| Unknown in-flight | Rising timeouts / late replies | Reconcile before replaying |
+| SLA breach | Oldest unprocessed work age > deadline | Execute runbook |
 
-Các ngưỡng là **ví dụ**, không phải default khuyến nghị. Với queues có burst ngắn, nên dùng nhiều cửa sổ và alert duration thay vì báo động mỗi spike.
+These thresholds are **examples**, not recommended defaults. For queues with brief bursts, require multiple windows and alert durations rather than paging on every spike.
 
-## 20. Bounded queue và admission control
+## 20. Bounded Queues and Admission Control
 
-Một queue bounded chỉ bảo vệ memory/chi phí **nếu overflow behavior được quy định**. Khi queue đầy, có bốn lựa chọn:
+A bounded queue protects memory and cost **only when overflow behavior is explicitly defined**. When full, choose one of four options:
 
-1. **Block producer** cho đến khi có capacity (nếu upstream chịu được chờ).
-2. **Reject có kiểm soát** và giữ work ở nguồn bền vững để retry sau.
-3. **Defer** bằng work-order table/durable scheduler; không đưa thêm tasks vào pool đang bão hòa.
-4. **Shed low-priority work** chỉ khi hợp đồng nghiệp vụ cho phép bỏ, có audit và không đánh dấu completed sai.
+1. **Block producers** until capacity opens (if upstream tolerates waiting).
+2. **Reject cleanly** and keep work in durable source storage for later retry.
+3. **Defer** via a work-order table or durable scheduler without stuffing saturated pools.
+4. **Shed low-priority work** only when business contracts explicitly allow dropping with auditing—never falsely marking completed.
 
-**Không được silently drop** dữ liệu tài chính hoặc một chunk đã được tính là dispatched. Nếu queue đầy mà adapter báo publish thành công giả, manager có thể checkpoint vượt qua item chưa xử lý.
+**Never silently drop** financial data or chunks already counted as dispatched. If a full queue falsely reports publish success, managers may checkpoint right past unprocessed items.
 
-### Bounded task executor không làm queue message bền vững
+### Bounded `TaskExecutor`s Do Not Make Message Queues Durable
 
-`ThreadPoolTaskExecutor` lưu `Runnable` chờ trong RAM. Nếu process chết, tasks chờ biến mất. Trong local partitioning, **JobRepository StepExecution metadata và partition plan** phải cho phép xác định và khôi phục phần chưa hoàn tất; executor queue không phải durable work ledger.
+`ThreadPoolTaskExecutor` holds waiting `Runnable`s in RAM. If the process dies, queued tasks vanish. In local partitioning, **`JobRepository` `StepExecution` metadata and the partition plan** must identify and recover incomplete work; the executor queue is not a durable ledger.
 
-Trong remote chunking, broker durable và manager checkpoint/correlation lại là các thành phần khác. Cần đối chiếu ownership của work **trước và sau acknowledgment** chứ không dựa vào độ dài queue.
+In remote chunking, durable brokers and manager checkpoints/correlation are separate pieces. Reconcile work ownership **before and after acknowledgment** rather than trusting queue length.
 
-### Một ví dụ admission guard
+### Example Admission Guard
 
 ```java
 public final class PartitionAdmission {
@@ -840,32 +840,32 @@ public final class PartitionAdmission {
 }
 ```
 
-**Đây là ví dụ giới hạn process-local**, chưa phải coordinator production. `onConfirmedTerminal` chỉ được gọi sau một acquisition tương ứng và phải được bảo vệ chống **release hai lần**, crash/restart và duplicate callback; một implementation thật nên gắn permit với ID bền vững và state machine. **Không** dùng class này để thay thế `JobRepository` hoặc broker acknowledgment protocol.
+**This is a process-local guard example**, not a production coordinator. `onConfirmedTerminal` must run only after a matching acquisition and be guarded against **double release**, crashes/restarts, and duplicate callbacks; production implementations tie permits to durable IDs and state machines. **Never** use this class to replace `JobRepository` or broker acknowledgment protocols.
 
-## 21. Ack, transaction và restart: queue depth không chứng minh exactly-once
+## 21. ACKs, Transactions, and Restarts: Queue Depth Does Not Prove Exactly-Once
 
-Giả sử một chunk chứa 500 payments:
+Suppose a chunk contains 500 payments:
 
-1. Manager gửi `ChunkRequest`.
-2. Worker nhận và bắt đầu processor/writer.
-3. Worker commit dữ liệu vào DB nghiệp vụ.
-4. Worker ack message hoặc gửi `ChunkResponse`.
-5. Manager ghi nhận completion/checkpoint.
+1. Manager sends `ChunkRequest`.
+2. Worker receives it and runs processor/writer.
+3. Worker commits data to the business DB.
+4. Worker ACKs the message or sends `ChunkResponse`.
+5. Manager records completion/checkpoint.
 
-Các bước này **không mặc định** thuộc một distributed transaction. Có những failure windows:
+These steps **do not share a distributed transaction by default**. Failure windows exist:
 
-| Sự cố | Queue/metadata có thể thể hiện | Business sink có thể đã có | Recovery |
+| Failure | Queue/Metadata May Show | Business Sink May Contain | Recovery |
 | --- | --- | --- | --- |
-| Worker chết trước commit | Ready/unacked có thể thay đổi do redelivery | Chưa có output chunk lỗi | Retry theo policy |
-| Worker commit rồi chết trước ack | Unacked/ready lại khi redelivery | **Đã có** output | Idempotency per business key |
-| Ack trước commit rồi crash | Queue giảm, ack thành công | Có thể **chưa có** output | Không ack sớm; durable ownership |
-| Reply worker mất sau commit | Manager in-flight/timeout | Có thể đã commit hết | Correlation và reconciliation |
-| Manager chết khi worker còn chạy | JobRepository có thể còn STARTED | Worker vẫn ghi | Drain/fencing trước restart |
-| DLQ/TTL xử lý poison item | Main ready queue giảm | Business item có thể chưa hoàn thành | Policy quarantine, alert, không fake COMPLETED |
+| Worker dies before commit | Ready/unacked shifts on redelivery | No output from failed chunk | Retry per policy |
+| Worker commits, then dies before ACK | Reappears in unacked/ready on redelivery | Output **already exists** | Business-key idempotency |
+| ACK before commit, then crash | Queue drops, ACK succeeded | Output may be **missing** | Never ACK early; durable ownership |
+| Worker reply lost after commit | Manager in-flight / timeout | Likely committed fully | Correlation and reconciliation |
+| Manager dies while workers run | `JobRepository` still `STARTED` | Workers still writing | Drain/fence before restart |
+| DLQ/TTL catches poison item | Main ready queue drops | Business item incomplete | Quarantine policy, alert, never fake `COMPLETED` |
 
-### Writer idempotent cho business keys
+### Idempotent Writer for Business Keys
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE normalized_payment (
@@ -886,41 +886,41 @@ VALUES
 ON CONFLICT (run_key, payment_id, rule_version) DO NOTHING;
 ```
 
-Khóa dùng **business run identity ổn định** qua JobExecutions. Không dùng `JobExecutionId`/delivery tag/HTTP request ID ngẫu nhiên làm idempotency key duy nhất.
+Keys use a **stable business run identity** across `JobExecution`s. Never use `JobExecutionId`, delivery tags, or random HTTP request IDs as the sole idempotency key.
 
-`DO NOTHING` chống duplicate rows nhưng có thể **che payload mismatch**. Nếu cùng key được xử lý lại với net amount/hash khác, phải có cơ chế detect/conflict audit thay vì coi đã đúng. Với external APIs, dùng idempotency key và status lookup/compensation tương ứng.
+`DO NOTHING` blocks duplicate rows yet can **mask payload mismatches**. If the same key arrives with a different `net_amount` or hash, enforce conflict detection/auditing rather than silently accepting it. For external APIs, pair idempotency keys with status lookups or compensation.
 
-### Không tăng throughput bằng cách ack sớm
+### Never Boost Throughput by ACKing Early
 
-Nếu ack ngay khi task được enqueue trong một queue RAM để làm `unacked` giảm, crash có thể gây mất item. Một dashboard đẹp không có giá trị nếu business output thiếu dữ liệu.
+ACKing as soon as a task enters an in-memory queue makes `unacked` look low, yet crashes lose items. A pretty dashboard is worthless if business outputs lose data.
 
-## 22. Xây dashboard tối thiểu cho bottleneck
+## 22. Building a Minimal Bottleneck Dashboard
 
-Một bảng quan sát có ích:
+A useful observation table:
 
-| Tầng | Metric | Câu hỏi |
+| Layer | Metric | Question Answered |
 | --- | --- | --- |
-| Producer | New work admissions/s | Nguồn tạo bao nhiêu việc logic mới? |
-| Executor | Queue waiting tasks | Có bao nhiêu tasks đợi thread? |
-| Executor | Active threads / pool size | Pool có đang bão hòa? |
-| Broker | Ready, unacked, redelivery | Work đang chờ giao hay đã giao? |
-| Remote manager | In-flight chunks, oldest reply age | Đang chờ worker hoàn tất/correlation? |
-| Worker | Process attempts/s, CPU, latency p95 | Work chậm vì xử lý hay chờ? |
-| DB | Connection pending, lock wait, commit p95 | Sink có là giới hạn? |
-| Business | Unique committed keys/s | Công việc hữu ích hoàn tất bao nhiêu? |
-| Data quality | Skip/filter/error/DLQ counts | Có work bị bỏ qua hoặc kẹt? |
-| SLA | Oldest work age, end-to-end p95 | Có sắp trễ hạn không? |
-| Recovery | Failed/unknown StepExecution, replay | Có an toàn khi restart không? |
+| Producer | New work admissions/s | How much new logical work enters? |
+| Executor | Queue waiting tasks | How many tasks wait for threads? |
+| Executor | Active threads / pool size | Is the pool saturated? |
+| Broker | Ready, unacked, redeliveries | Is work waiting for delivery or already delivered? |
+| Remote manager | In-flight chunks, oldest reply age | Waiting on worker completion / correlation? |
+| Worker | Process attempts/s, CPU, p95 latency | Slow due to compute or waiting? |
+| DB | Connection pending, lock waits, commit p95 | Is the sink the bottleneck? |
+| Business | Unique committed keys/s | How much useful work actually completed? |
+| Data quality | Skip/filter/error/DLQ counts | Is work being skipped or stuck? |
+| SLA | Oldest work age, end-to-end p95 | Are deadlines approaching? |
+| Recovery | Failed/unknown `StepExecution`s, replays | Is restart state clean? |
 
-**Xếp đồ thị cùng trục thời gian**, phân biệt đơn vị. Ví dụ khi queue tăng và DB connection pending cũng tăng trước đó 30 giây, khả năng DB là nút thắt có cơ sở hơn khi chỉ nhìn một biểu đồ queue.
+**Align charts on the same time axis** and distinguish units. For example, if queues climb 30 seconds after DB connection pending waits spike, blaming the DB has solid evidence compared to inspecting a queue chart alone.
 
-### Không lấy aggregate che skew
+### Do Not Hide Skew Behind Aggregates
 
-Với Kafka hoặc partitioned steps, total lag/depth có thể trông ổn nhưng một shard/tenant bị chậm nghiêm trọng. Xem percentiles và top-N per-partition/queue; tránh tag high-cardinality dài hạn lên mọi business record.
+In Kafka or partitioned steps, total lag/depth can look fine while one shard/tenant stalls badly. Inspect percentiles and top-N per partition/queue while keeping high-cardinality business IDs off long-lived time series.
 
-## 23. Một bài toán chẩn đoán có số liệu
+## 23. Numerical Diagnostic Exercise
 
-Giả sử công việc chia thành chunks 200 items. Monitoring ghi:
+Suppose work splits into 200-item chunks. Monitoring reports:
 
 ```text
 Manager chunk request rate      = 18 chunks/s
@@ -928,46 +928,46 @@ Worker terminal chunk rate      = 12 chunks/s
 Broker messages ready           = 300
 Broker messages unacked         = 48
 Worker processes                = 6
-Business committed item rate    = 2.300 items/s
+Business committed item rate    = 2,300 items/s
 Worker error/retry rate         = 3 chunks/s
 ```
 
-**Bước 1 — Chuẩn hóa đơn vị:**
+**Step 1 — Normalize units:**
 
 ```text
-Nominal request items/s = 18 × 200 = 3.600 items/s
-Nominal terminal items/s = 12 × 200 = 2.400 items/s
-Business committed/s measured = 2.300 items/s
+Nominal request items/s = 18 × 200 = 3,600 items/s
+Nominal terminal items/s = 12 × 200 = 2,400 items/s
+Business committed/s measured = 2,300 items/s
 ```
 
-Không kết luận 100 items/s “đã mất”: chunk có thể chưa đầy, filter, skip, retries hoặc counter đo khác boundary.
+Do not conclude 100 items/s "vanished": partial chunks, filters, skips, retries, or differing measurement boundaries explain the gap.
 
-**Bước 2 — Xem queue growth:**
+**Step 2 — Check queue growth:**
 
 ```text
-Nếu 18 request/s thực sự là new admissions
-và 12 terminal/s là unique logical completions:
+Assuming 18 requests/s are true new admissions
+and 12 terminal/s are unique logical completions:
 
 outstanding growth ≈ 6 chunk requests/s
-                   ≈ 1.200 nominal items/s
+                   ≈ 1,200 nominal items/s
 ```
 
-Broker ready tăng có thể lệch 6/s nếu deliveries/unacked và requeues cùng đổi. Phải đo slope thực từ queue gauge và in-flight states.
+Broker `ready` growth may differ from 6/s if deliveries/unacked and requeues shift simultaneously. Measure actual slope from the queue gauge and in-flight states.
 
-**Bước 3 — Truy nguyên nhân:**
+**Step 3 — Trace root cause:**
 
-- Worker CPU, p95 process và DB commit?
-- Tại sao retry 3 chunks/s?
-- Queue unacked 48 phân bố ra sao giữa sáu workers?
-- Manager có pending replies/timeout?
-- Committed/s có giảm sau khi tăng workers?
-- Chunks đã có output nhưng late reply không?
+- What are worker CPU, p95 process latency, and DB commit latency?
+- Why are 3 chunks/s retrying?
+- How are the 48 unacked messages distributed across the six workers?
+- Does the manager have pending replies or timeouts?
+- Did committed/s drop after scaling workers?
+- Did chunks write outputs yet suffer late replies?
 
-**Bước 4 — Chọn hành động:** Nếu DB p95 commit rất cao và pending connections tăng, giảm worker concurrency/optimize writer trước; nếu CPU bão hòa mà DB dư, tăng worker/core có thể hợp lý. Nếu phần lớn là poison, backoff + quarantine thay vì scale mù.
+**Step 4 — Pick action:** If DB commit p95 and pending connections are high, cut worker concurrency and optimize the writer first; if CPU is saturated while the DB has headroom, adding workers/cores makes sense. If most failures are poison records, apply backoff + quarantine instead of scaling blindly.
 
-## 24. Test queue depth bằng Java/JUnit: tính quan sát của executor
+## 24. Testing Queue Depth with Java/JUnit: Executor Observability
 
-Một test dùng latch để cố định số active tasks, rồi kiểm tra queue đầy và rejection:
+A test using latches to hold active tasks steady and verify queue saturation and rejection:
 
 ```java
 @Test
@@ -1016,13 +1016,13 @@ void boundedExecutorQueueShowsWaitingTasks() throws Exception {
 }
 ```
 
-Test minh họa rằng queue depth = 2 là **hai tasks chờ**, không nói chúng chứa bao nhiêu business items. Trong thực tế, timeout/assertion phải phù hợp CI; nếu assertions thất bại trước khi latch được setup, cleanup cần được thiết kế cẩn thận. `TaskRejectedException` do Spring wrapper ném trong cấu hình này phải được xác minh trên Spring Framework version của test.
+This test proves `queue depth = 2` means **two waiting tasks**, regardless of how many business items they hold. In CI, tune timeouts/assertions appropriately and design cleanup carefully if assertions fail before latches release. Verify `TaskRejectedException` behavior on your exact Spring Framework version.
 
-**Không** dùng test này làm bằng chứng local partitioning tự restart đúng: nó chưa có JobRepository, StepExecution hay output DB.
+**Never** use this unit test as proof that local partitioning restarts cleanly—it includes no `JobRepository`, `StepExecution`, or output DB.
 
-## 25. Test tính toán rate và xu hướng
+## 25. Testing Rate and Trend Calculations
 
-Một helper nhận **counters ở hai snapshot** và trả tốc độ, với giả định đây là cumulative counters cùng logical work unit:
+A helper taking **counters at two snapshots** and returning rate, assuming cumulative counters for the same logical work unit:
 
 ```java
 public record QueueWindow(
@@ -1068,9 +1068,9 @@ void positiveBacklogGrowthMeansNewWorkOutpacesTerminal() {
 }
 ```
 
-Ở đây arrivals tăng 900 và terminal completions tăng 600 trong một giây, cho growth +300 work/s. Nếu nguồn metric là **JVM counter reset sau restart**, helper cố ý từ chối delta âm; Prometheus `rate()` xử lý counter resets theo cơ chế của nó. Không áp dụng trực tiếp cumulative counter từ hai processes không cùng scope.
+Here arrivals grew by 900 and terminal completions grew by 600 in one second, yielding +300 work/s. When metrics come from **in-JVM counters that reset on restart**, this helper intentionally rejects negative deltas; Prometheus `rate()` handles resets per its rules. Never subtract cumulative counters across different scopes or processes.
 
-### Test trạng thái ready thấp nhưng in-flight cao
+### Testing Low Ready with High In-Flight
 
 ```java
 @Test
@@ -1079,8 +1079,8 @@ void lowReadyDoesNotMeanNoOutstandingWork() {
     long unacked = 250;
     long delayedRetry = 30;
 
-    // Giả định ba trạng thái này là các tập rời nhau
-    // trong model của test; không đếm lại client prefetch.
+    // Assume these three states are disjoint sets
+    // in this test model; do not double-count client prefetch.
     long outstanding = ready + unacked + delayedRetry;
 
     assertEquals(285L, outstanding);
@@ -1088,164 +1088,164 @@ void lowReadyDoesNotMeanNoOutstandingWork() {
 }
 ```
 
-Đây là test **model/accounting**, không phải broker integration test. Production phải xác nhận những metrics mà broker cung cấp thực sự phân tách nhau theo đúng cách này.
+This is a **model/accounting test**, not a broker integration test. In production, verify your broker metrics truly partition these states cleanly.
 
-## 26. Test fault injection để chứng minh tính đúng khi backlog cao
+## 26. Fault-Injection Tests to Prove Correctness Under High Backlog
 
-| Kịch bản | Tạo lỗi/tải | Phải xác minh |
+| Scenario | Fault / Load Injected | What Must Be Verified |
 | --- | --- | --- |
-| Producer nhanh, consumer chậm | Fake writer chờ latch | Queue tăng đến giới hạn; backpressure hoạt động |
-| Pool đầy | `core=max=1`, queue 2 | Rejection không làm mất partition/work |
-| DB connection starvation | Giảm pool trong test | Active workers tăng nhưng commit/s không tăng |
-| Writer fail trước commit | Throw trong chunk | Rollback, retry/restart đúng checkpoint |
-| Worker commit rồi crash trước ack | Broker thật + DB test | Redelivery không tạo duplicate business output |
-| Manager mất reply | Chặn reply sau worker commit | In-flight/timeout phản ánh trạng thái chưa chắc chắn |
-| Poison item | Item luôn throw | Retry giới hạn, DLQ/quarantine, không starve |
-| Queue TTL/overflow | Đặt retention/capacity test | Không silently drop công việc bắt buộc |
-| Kafka skew | Một partition nhiều records | Per-partition lag/age không bị tổng che |
-| Remote partition restart | Một worker FAILED, các worker khác COMPLETED | Tên partition/context ổn định, chỉ work chưa hoàn tất được xử lý lại theo policy |
-| Autoscaling | Tăng 2 → 4 → 8 workers | Committed throughput cải thiện, DB chưa nghẽn, queue age giảm |
-| Metrics reset/restart | Restart exporter/process | Rate không bị đọc thành giá trị âm vô lý |
+| Fast producer, slow consumer | Fake writer blocking on a latch | Queue fills to limit; backpressure engages |
+| Full executor pool | `core=max=1`, queue 2 | Rejections never silently drop partitions/work |
+| DB connection starvation | Shrink pool in test | Active workers climb while commits/s stay flat |
+| Writer fails before commit | Throw inside chunk | Clean rollback and retry/restart from checkpoint |
+| Worker commits then crashes before ACK | Real broker + test DB | Redelivery produces zero duplicate business output |
+| Manager loses reply | Drop reply after worker commit | In-flight/timeouts reflect uncertain state |
+| Poison item | Item always throws | Bounded retries, DLQ/quarantine, zero worker starvation |
+| Queue TTL/overflow | Test tight retention/capacity | Zero silent loss of mandatory work |
+| Kafka skew | One partition holds heavy volume | Per-partition lag/age not masked by totals |
+| Remote partition restart | One worker `FAILED`, others `COMPLETED` | Stable partition names/contexts; only incomplete work reruns per policy |
+| Autoscaling | Scale 2 → 4 → 8 workers | Committed throughput rises, DB unchoked, queue age falls |
+| Metrics reset/restart | Restart exporter/process | Rates never report absurd negative values |
 
-### Integration test cần gì?
+### What Integration Tests Need
 
-Dùng `@SpringBatchTest` cùng database và broker test theo transport thực tế (ví dụ Testcontainers), tạo snapshot bất biến và JobRepository metadata giữ nguyên giữa attempts. Khi kiểm thử restart:
+Use `@SpringBatchTest` with realistic test databases and brokers (e.g., Testcontainers), an immutable snapshot, and `JobRepository` metadata preserved across attempts. When testing restarts:
 
-1. Tạo một JobInstance với identifying JobParameters cố định.
-2. Để một worker/chunk commit một phần rồi fail.
-3. Đo queue/StepExecution trạng thái trước restart.
-4. Xác nhận worker/process cũ đã dừng trước khi launch attempt mới.
-5. Restart **cùng JobInstance**, không thêm `run.id` mới.
-6. Đối soát `expected business keys = committed unique business keys` và payload/version.
-7. Kiểm tra pending/DLQ/late replies đã được giải quyết theo policy.
+1. Launch a `JobInstance` with fixed identifying `JobParameters`.
+2. Let some workers/chunks commit, then fail mid-run.
+3. Inspect queue and `StepExecution` states before restarting.
+4. Confirm old workers/processes stopped before launching the next attempt.
+5. Restart **the same `JobInstance`**, without adding a fresh `run.id`.
+6. Reconcile `expected business keys = committed unique business keys` plus payloads/versions.
+7. Verify pending items, DLQs, and late replies resolved per policy.
 
-**Không xóa JobRepository giữa hai attempts trong cùng test**: nếu làm vậy, lần sau là một job mới, không chứng minh checkpoint/restart.
+**Never wipe `JobRepository` between attempts in a restart test**: doing so starts a brand-new job rather than testing checkpoint recovery.
 
-## 27. Benchmark trước khi scale workers
+## 27. Benchmark Before Scaling Workers
 
-Lập bảng benchmark **trên cùng snapshot và business output contract**:
+Run a benchmark matrix **over the same snapshot and business output contract**:
 
-| Run | Workers | Executor queue capacity | Chunk size | Metric cần thu |
+| Run | Workers | Executor Queue Capacity | Chunk Size | Metrics to Capture |
 | --- | ---: | ---: | ---: | --- |
 | B0 | 1 | 4 | 200 | Baseline committed/s, queue age, DB p95 |
-| B1 | 2 | 8 | 200 | Worker utilization và throughput |
-| B2 | 4 | 16 | 200 | Queue slope, DB connection pending |
+| B1 | 2 | 8 | 200 | Worker utilization and throughput |
+| B2 | 4 | 16 | 200 | Queue slope, DB pending connections |
 | B3 | 8 | 16 | 200 | Lock contention, retries, throughput |
-| B4 | 4 | 16 | 500 | Chunk batching vs rollback cost |
-| B5 | 4 | Broker prefetch tuned | 200 | Ready vs unacked, late reply |
-| B6 | 4 partition workers | Stable partition plan | 200 | Skew và time-to-completion |
+| B4 | 4 | 16 | 500 | Chunk batching vs. rollback cost |
+| B5 | 4 | Broker prefetch tuned | 200 | Ready vs. unacked, late replies |
+| B6 | 4 partition workers | Stable partition plan | 200 | Skew and time-to-completion |
 
-**Bảng chỉ là phương án thí nghiệm**, không phải cấu hình khuyên dùng. Mỗi run cần giữ ổn định input snapshot, indexes, writer, error policy, hardware và quota.
+**This table is an experiment plan**, not recommended production values. Hold input snapshot, indexes, writer, error policy, hardware, and quotas fixed across runs.
 
-### Một bảng kết quả giả định
+### Hypothetical Results Table
 
-| Workers | Ready peak | Active workers | DB p95 commit | Committed items/s | Nhận xét |
+| Workers | Ready Peak | Active Workers | DB p95 Commit | Committed items/s | Notes |
 | --- | ---: | ---: | ---: | ---: | --- |
-| 1 | 30.000 | 1 | 40 ms | 400 | Baseline |
-| 2 | 18.000 | 2 | 55 ms | 760 | Tăng khá tốt |
-| 4 | 7.500 | 4 | 90 ms | 1.300 | Còn headroom |
-| 8 | 3.000 | 8 | 480 ms | 1.250 | DB contention tăng |
-| 16 | 300 | 16 | 1.200 ms | 900 | Ready thấp nhưng throughput tệ |
+| 1 | 30,000 | 1 | 40 ms | 400 | Baseline |
+| 2 | 18,000 | 2 | 55 ms | 760 | Solid scaling |
+| 4 | 7,500 | 4 | 90 ms | 1,300 | Headroom remains |
+| 8 | 3,000 | 8 | 480 ms | 1,250 | Rising DB contention |
+| 16 | 300 | 16 | 1,200 ms | 900 | Low ready, terrible throughput |
 
-Đây là **số liệu minh họa**. 16 workers có ready thấp nhất nhưng là lựa chọn tệ khi business committed throughput giảm và DB commit latency tăng mạnh. Chỉ ưu tiên giải pháp **PASS correctness/restart tests**, không dùng depth thấp làm tiêu chuẩn thắng duy nhất.
+These are **illustrative figures**. 16 workers shows the lowest ready count yet is the worst choice because committed business throughput plunged and DB commit latency exploded. Pick only configurations that **PASS correctness/restart tests**—never optimize for lowest queue depth alone.
 
-## 28. Runbook khi queue depth bất thường
+## 28. Runbook When Queue Depth Spikes Abnormally
 
-1. **Khoanh phạm vi:** Job/step, manager/worker, queue name, consumer group, tenant/runKey, snapshot, SLA và thời gian bắt đầu incident.
-2. **Xác nhận đơn vị metric:** Task, message, chunk, partition, item hay offset? Có metric reset, exporter lỗi hoặc sampling lệch không?
-3. **Vẽ flow boundary:** Work đi qua executor queue, broker ready/unacked, client buffer, in-flight, retry/DLQ và DB pool ở đâu?
-4. **Đo cùng cửa sổ:** Arrivals/s, terminal commits/s, queue depth trend, oldest work age, active workers và retry/redelivery.
-5. **Kiểm tra producer:** Đang phát burst đúng lịch hay lỗi duplicate scheduling? Có tạo JobInstance mới ngoài ý muốn không?
-6. **Kiểm tra workers:** CPU, GC, thread dumps, read/process/write p95, task rejection, queue wait, API quota.
-7. **Kiểm tra downstream:** JDBC pool pending, lock wait, slow query/index, transaction time và JobRepository overhead.
-8. **Kiểm tra broker:** RabbitMQ ready/unacked/prefetch; Kafka lag per-partition/offset policy; routing/subscription/rebalance.
-9. **Phân loại root cause:** Thiếu worker thật, source bị block, poison/retry storm, transport vấn đề, data skew hoặc downstream bottleneck.
-10. **Giảm áp lực có kiểm soát:** Pause scheduler/admission hoặc giảm concurrency nếu DB nghẽn; giữ work trong nguồn bền vững, không drop.
-11. **Giải quyết in-flight:** Reconcile worker đã commit nhưng reply/ack chưa đến; không giả định timeout nghĩa chưa xử lý.
-12. **Chọn biện pháp scale:** Tăng workers khi resource có headroom; tuning chunk, batching, index, prefetch, backpressure và retries có kiểm chứng.
-13. **Restart hợp lệ:** Với FAILED/STOPPED, dùng cùng JobInstance/identifying params; xác minh worker cũ đã dừng và StepExecution contexts phù hợp.
-14. **Đối soát business data:** Expected vs committed keys, payload mismatch, duplicates, skip/DLQ, downstream publish một lần theo hợp đồng.
-15. **Theo dõi thời gian xả backlog:** Depth, oldest age và committed throughput phải cải thiện bền vững, không chỉ giảm trong một phút.
-16. **Ghi postmortem:** Điểm nghẽn, guardrail, thời điểm queue đạt đỉnh, SLA, time-to-recovery và fault-injection test bổ sung.
+1. **Scope the incident:** job/step, manager/worker, queue name, consumer group, tenant/`runKey`, snapshot, SLA, and onset time.
+2. **Verify metric units:** tasks, messages, chunks, partitions, items, or offsets? Any metric resets, exporter failures, or sampling skew?
+3. **Map the flow boundaries:** where does work pass through executor queues, broker ready/unacked, client buffers, in-flight tracking, retry/DLQ, and DB pools?
+4. **Measure in the same window:** arrivals/s, terminal commits/s, queue depth trend, oldest work age, active workers, and retries/redeliveries.
+5. **Check producers:** scheduled burst or duplicate scheduling bug? Unexpected new `JobInstance`s?
+6. **Check workers:** CPU, GC, thread dumps, read/process/write p95, task rejections, queue waits, API quotas.
+7. **Check downstreams:** JDBC pool pending waits, lock waits, slow queries/indexes, transaction times, and `JobRepository` overhead.
+8. **Check the broker:** RabbitMQ ready/unacked/prefetch; Kafka per-partition lag/offset policies; routing/subscriptions/rebalances.
+9. **Classify root cause:** true worker shortage, blocked source, poison/retry storm, transport issue, data skew, or downstream bottleneck.
+10. **Relieve pressure safely:** pause schedulers/admission or lower concurrency if DB is choked; retain work durably at the source, never drop.
+11. **Resolve in-flight items:** reconcile workers that committed before reply/ACK arrived; never assume a timeout meant nothing happened.
+12. **Apply scaling fixes:** add workers only when resources have headroom; tune chunks, batching, indexes, prefetch, backpressure, and retries with verification.
+13. **Restart properly:** for `FAILED`/`STOPPED`, reuse the same `JobInstance`/identifying params; confirm old workers stopped and `StepExecution` contexts match.
+14. **Reconcile business data:** expected vs. committed keys, payload mismatches, duplicates, skips/DLQs, and once-per-contract downstream publishing.
+15. **Track drain duration:** confirm depth, oldest age, and committed throughput improve sustainably, not just for one minute.
+16. **Write postmortem:** bottleneck, guardrails, peak queue time, SLA impact, time-to-recovery, and new fault-injection tests.
 
-### Khi queue depth cao không nên làm gì?
+### What NOT to Do When Queue Depth Is High
 
-- Không tăng queue capacity vô hạn như một cách tăng service capacity.
-- Không tăng `maxPoolSize` mà không kiểm tra `corePoolSize`/queue behavior và DB pool.
-- Không đưa mọi errors vào hot retry loop.
-- Không ack message trước khi công việc được bảo vệ bền vững.
-- Không tạo identifying `run.id` mới để “retry” một JobInstance đang FAILED.
-- Không sửa trực tiếp `BATCH_JOB_EXECUTION.STATUS` để cho phép launch chồng.
-- Không dựa vào `queue depth = 0` để tuyên bố dữ liệu không thiếu/trùng.
-- Không xóa DLQ hoặc quarantine trước khi có quyết định nghiệp vụ.
+- Do not raise queue capacity indefinitely as a substitute for service capacity.
+- Do not raise `maxPoolSize` without checking `corePoolSize`/queue behavior and DB pools.
+- Do not put all errors into tight retry loops.
+- Do not ACK messages before work is durably protected.
+- Do not mint a fresh identifying `run.id` to "retry" a `FAILED` `JobInstance`.
+- Do not edit `BATCH_JOB_EXECUTION.STATUS` directly to force overlapping launches.
+- Do not declare zero missing or duplicate records based solely on `queue depth = 0`.
+- Do not purge DLQs or quarantine queues without explicit business approval.
 
-## 29. Checklist trước khi dùng queue depth để quyết định scaling
+## 29. Checklist Before Using Queue Depth for Scaling Decisions
 
-- [ ] Mỗi metric queue được gắn **location, unit, scope và owner**.
-- [ ] Đã phân biệt ready/unacked/in-flight/delayed/DLQ hoặc Kafka committed-offset lag.
-- [ ] Không cộng double-count client prefetch với unacked broker.
-- [ ] Arrival và completion counters đếm cùng logical work unit trong cùng cửa sổ.
-- [ ] Có business **committed unique items/s**, không chỉ attempts/readCount/writeCount.
-- [ ] Có queue depth trend và **oldest unprocessed work age**.
-- [ ] Có worker active/pool size/queue capacity/task rejection metrics.
-- [ ] Đã hiểu `ThreadPoolExecutor` core → queue → max behavior.
-- [ ] Có read/process/write/commit timers và downstream DB pool/lock metrics.
-- [ ] Biết khi nào sequential chunk step không có async queue cần đo.
-- [ ] Với local partitioning, đo queue tasks và estimated workload **theo partition**.
-- [ ] Với remote chunking, đo manager in-flight, broker, worker commit và late replies.
-- [ ] Với remote partitioning, không quy partition requests trực tiếp thành item counts.
-- [ ] Với RabbitMQ, theo dõi cả ready lẫn unacked và prefetch.
-- [ ] Với Kafka, xem lag theo partition/group, rebalance và offset commit policy.
-- [ ] Có bounded buffer, admission/backpressure rõ, không silently drop business work.
-- [ ] Retry có attempt cap, backoff, DLQ và audit.
-- [ ] Writer idempotent; duplicate/late delivery không gây duplicate business effects.
-- [ ] JobRepository, snapshot và partition names hỗ trợ restart cùng JobInstance.
-- [ ] Đã test crash ở các ranh giới commit/ack/reply và không mất item.
-- [ ] Benchmark workers/queue size trên cùng input, so throughput **kèm correctness**.
-- [ ] Cảnh báo theo SLA/age/growth, không chỉ một queue depth threshold.
-- [ ] Có runbook drain, fencing/reconciliation và điều kiện restart production.
+- [ ] Every queue metric specifies **location, unit, scope, and owner**.
+- [ ] Separated ready/unacked/in-flight/delayed/DLQ states or Kafka committed-offset lag.
+- [ ] Avoided double-counting client prefetch alongside broker unacked counts.
+- [ ] Arrival and completion counters count the same logical work unit in the same window.
+- [ ] Tracked **committed unique business items/s**, not just attempts/`readCount`/`writeCount`.
+- [ ] Tracked queue depth trends and **oldest unprocessed work age**.
+- [ ] Monitored active workers, pool sizes, queue capacities, and task rejections.
+- [ ] Understood `ThreadPoolExecutor` core → queue → max scaling behavior.
+- [ ] Added read/process/write/commit timers and downstream DB pool/lock metrics.
+- [ ] Recognized when sequential chunk steps have no async queue to measure.
+- [ ] For local partitioning, tracked queued tasks and estimated workload **per partition**.
+- [ ] For remote chunking, measured manager in-flight, broker state, worker commits, and late replies.
+- [ ] For remote partitioning, avoided treating partition requests directly as item counts.
+- [ ] For RabbitMQ, monitored both ready and unacked counts alongside prefetch.
+- [ ] For Kafka, monitored per-partition/group lag, rebalances, and offset commit policies.
+- [ ] Enforced bounded buffers and clear admission/backpressure without silently dropping business work.
+- [ ] Configured bounded retries, backoff, DLQs, and auditing.
+- [ ] Verified idempotent writers so duplicate/late deliveries cause zero duplicate business effects.
+- [ ] Kept `JobRepository`, snapshots, and partition names stable for restarting the same `JobInstance`.
+- [ ] Tested crashes across commit/ACK/reply boundaries with zero dropped items.
+- [ ] Benchmarked worker/queue sizes on identical inputs, pairing throughput **with correctness**.
+- [ ] Alerted on SLA/age/growth rather than a single static queue-depth number.
+- [ ] Prepared runbooks for draining, fencing/reconciliation, and production restarts.
 
-## 30. Câu hỏi tự kiểm tra
+## 30. Self-Check Questions
 
-**1. Queue depth tăng có chứng minh consumer thiếu CPU không?** Không. Worker có thể đang đợi database connection, API quota, đang retry item lỗi hoặc bị routing/ack lỗi; cần thêm active, latency và committed throughput.
+**1. Does rising queue depth prove consumers lack CPU?** No. Workers may be waiting on DB connections, API quotas, retrying failing items, or suffering routing/ACK issues; inspect active workers, latencies, and committed throughput.
 
-**2. Vì sao queue ready thấp nhưng unacked cao không phải dấu hiệu chắc chắn hệ thống khỏe?** Vì broker có thể đã giao nhiều messages cho consumer prefetch buffer hoặc worker đang chờ commit; chưa có business completion.
+**2. Why is low `ready` combined with high `unacked` not proof of a healthy system?** Because the broker may have pushed messages into consumer prefetch buffers or workers may be stalled waiting to commit; business completion has not occurred yet.
 
-**3. Trong chunk step tuần tự, queue depth giữa reader/processor thường bằng bao nhiêu?** Không mặc định tồn tại queue đó. Reader/processor được gọi trong cùng vòng xử lý; cần đo stage latency và transaction.
+**3. In a sequential chunk step, what is the queue depth between reader and processor?** Typically no such queue exists by default. Reader and processor run in the same processing loop; measure stage latencies and transactions instead.
 
-**4. `ThreadPoolTaskExecutor.queue.size()=10` có nghĩa 10 payment items chờ không?** Không. Đó là 10 executor tasks, mỗi task có thể là một partition hoặc callback với lượng business work khác nhau.
+**4. Does `ThreadPoolTaskExecutor.queue.size()=10` mean 10 payment items are waiting?** No. It means 10 executor tasks, each potentially representing a partition or callback with vastly different business workloads.
 
-**5. Tại sao `maxPoolSize=16` nhưng active threads vẫn khoảng 2 khi queue rất lớn?** Vì executor thường sử dụng core threads trước, rồi enqueue; chỉ khi queue không nhận thêm mới thử mở rộng tới max.
+**5. Why can `maxPoolSize=16` still keep active threads near 2 despite a huge queue?** Because `ThreadPoolExecutor` uses core threads first and enqueues tasks; it grows past core toward max only when the queue cannot accept more tasks.
 
-**6. Queue depth tăng 300 items/s, capacity còn 45.000 items. Bao lâu sẽ đầy nếu rates không đổi?** Khoảng 150 giây trong mô hình fluid và cùng units.
+**6. Queue depth grows at 300 items/s with 45,000 items of remaining capacity. How long until full at constant rates?** About 150 seconds under a fluid model with matching units.
 
-**7. Little's Law dùng để tính p99 từ queue depth được không?** Không. `L=λW` là quan hệ trung bình trong steady state; p99 phải dựa trên phân phối time/age thật.
+**7. Can Little's Law compute p99 latency from queue depth?** No. `L = λW` relates steady-state averages; p99 requires observing the actual wait/age distribution.
 
-**8. Remote partitioning queue depth 5 có nghĩa chỉ 5 payments đang chờ?** Không. Đó có thể là năm StepExecution requests, mỗi partition chứa nhiều triệu payments.
+**8. Does a remote partitioning queue depth of 5 mean only 5 payments are waiting?** No. Those could be five `StepExecution` requests, each covering millions of payments.
 
-**9. Vì sao broker queue về 0 sau ack không chứng minh output đã commit đúng?** Ack có thể diễn ra sớm, hoặc worker commit nhưng reply/metadata chưa xác nhận; cần business sink reconciliation.
+**9. Why does a broker queue hitting 0 after ACKs not prove outputs committed accurately?** ACKs can happen prematurely, or workers may commit before replies/metadata register; reconcile the business sink directly.
 
-**10. Khi nào tăng số consumers là hướng hợp lý?** Khi workers thực sự là giới hạn, công việc chia song song được, downstream còn headroom và benchmark cho thấy committed throughput tăng mà không phá retry/restart/idempotency.
+**10. When is adding consumers the right move?** When workers are truly the limit, work parallelizes cleanly, downstreams retain headroom, and benchmarks prove committed throughput rises without breaking retries, restarts, or idempotency.
 
-**11. Nếu timeout sau worker commit nhưng trước reply thì có thể replay không?** Có. Cần correlation và idempotency per business key; timeout không chứng minh side effect chưa xảy ra.
+**11. If a timeout occurs after worker commit yet before reply, can replays happen?** Yes. Enforce correlation and business-key idempotency; a timeout does not prove the side effect never happened.
 
-**12. Vì sao cùng một ngưỡng queue depth không dùng cho mọi job?** Vì item size, SLA, arrival bursts, service-time distribution, retention và capacity khác nhau; phải tính ngưỡng theo business workload.
+**12. Why cannot one queue-depth threshold fit every job?** Because item sizes, SLAs, arrival bursts, service-time distributions, retention limits, and capacities differ; derive thresholds from each business workload.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, remote chunking, partitioning và `TaskExecutorPartitionHandler`.
-- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): các metric built-in của Spring Batch và Micrometer.
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): reader, processor, writer, chunk transaction.
-- [Spring Batch 5.2 — Domain Language](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `JobInstance`, `JobExecution`, `StepExecution`, `ExecutionContext`.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): restart, checkpoint và trạng thái step.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): thread pools, `ThreadPoolTaskExecutor` và scheduling.
-- [Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): đo giá trị hiện tại và lifecycle của gauge.
-- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counters/rates theo thời gian.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate` cho counter, `deriv` cho gauge.
-- [RabbitMQ — Queues and Message States](https://www.rabbitmq.com/docs/queues): phân biệt ready/unacked và ý nghĩa queue length.
-- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): giới hạn delivery chưa xác nhận.
-- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): giới hạn queue messages/bytes và semantics overflow.
-- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): consumer lag, poll/commit và metrics.
-- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): poll interval, offset và consumer behavior.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded steps, remote chunking, partitioning, and `TaskExecutorPartitionHandler`.
+- [Spring Batch 5.2 — Monitoring and Metrics](https://docs.spring.io/spring-batch/reference/5.2/monitoring-and-metrics.html): built-in Spring Batch and Micrometer metrics.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): reader, processor, writer, and chunk transactions.
+- [Spring Batch 5.2 — Domain Language](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `JobInstance`, `JobExecution`, `StepExecution`, and `ExecutionContext`.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): restarts, checkpoints, and step state.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): thread pools, `ThreadPoolTaskExecutor`, and scheduling.
+- [Micrometer — Gauges](https://docs.micrometer.io/micrometer/reference/concepts/gauges.html): measuring current values and gauge lifecycles.
+- [Micrometer — Counters](https://docs.micrometer.io/micrometer/reference/concepts/counters.html): counters and rates over time.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate` for counters, `deriv` for gauges.
+- [RabbitMQ — Queues and Message States](https://www.rabbitmq.com/docs/queues): ready vs. unacked and queue-length semantics.
+- [RabbitMQ — Consumer Prefetch](https://www.rabbitmq.com/docs/consumer-prefetch): bounding unacknowledged deliveries.
+- [RabbitMQ — Queue Length Limit](https://www.rabbitmq.com/docs/maxlength): message/byte limits and overflow semantics.
+- [Apache Kafka — Monitoring](https://kafka.apache.org/documentation/#monitoring): consumer lag, poll/commit, and metrics.
+- [Apache Kafka — Consumer Configuration](https://kafka.apache.org/documentation/#consumerconfigs): poll intervals, offsets, and consumer behavior.
 
-**Điều cần nhớ:** **Queue depth là chỉ báo có backlog tại một boundary, không phải bằng chứng trực tiếp về bottleneck hay độ đúng của dữ liệu.** Hãy đo **arrival rate, business completion rate, queue/oldest age, active workers, DB/API latency và retry/redelivery** trong cùng scope; xác định queue đang giữ **task, message, chunk, partition hay item**. Với Spring Batch, phải phân biệt local executor, remote chunking và remote partitioning để đặt metric đúng vị trí. Tối ưu thành công là khi **thông lượng nghiệp vụ đã commit tăng, backlog/SLA cải thiện và retry/restart vẫn đúng**, chứ không chỉ khi số queue messages giảm.
+**Takeaway:** **Queue depth indicates backlog at one boundary—not direct proof of the bottleneck or data correctness.** Measure **arrival rates, business completion rates, queue/oldest age, active workers, DB/API latencies, and retries/redeliveries** within the same scope; identify whether the queue holds **tasks, messages, chunks, partitions, or items**. In Spring Batch, distinguish local executors, remote chunking, and remote partitioning so metrics sit at the right layer. Optimization succeeds when **committed business throughput rises, backlogs/SLAs improve, and retry/restart semantics remain intact**—not merely when queued message counts fall.

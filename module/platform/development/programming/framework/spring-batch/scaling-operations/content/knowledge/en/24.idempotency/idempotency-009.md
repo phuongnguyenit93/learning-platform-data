@@ -1,88 +1,88 @@
-# Idempotency key theo partition
+# Partition-Scoped Idempotency Keys
 
-## 1. Bài toán: cùng partition có thể được thực thi nhiều lần
+## 1. The problem: the same partition can execute multiple times
 
-Trong chương **Idempotency** của module **SPRING_BATCH_SCALING_OPERATIONS**, chúng ta mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning và các mô hình phân tán. Khi chạy tuần tự một lần, ta dễ nghĩ mỗi bản ghi chỉ được xử lý một lần. Nhưng ở quy mô lớn, **retry, rollback, process crash, restart, timeout và broker redelivery** đều có thể khiến cùng đơn vị công việc được thử lại.
+In the **Idempotency** chapter of the **SPRING_BATCH_SCALING_OPERATIONS** module, we scale Spring Batch for high-volume workloads using multi-threaded steps, parallel steps, partitioning, and distributed models. When running sequentially once, it is easy to assume each record is processed once. At scale, however, **retries, rollbacks, process crashes, restarts, timeouts, and broker redeliveries** can all cause the same unit of work to be retried.
 
-Giả sử manager chia 8 triệu hóa đơn thành 16 partition. Worker A xử lý `partition07`, đã commit 120 chunk rồi mất kết nối ngay trước khi gửi kết quả. Manager chỉ thấy reply chưa về; broker có thể giao lại request cho worker B. Nếu worker B chạy lại từ đầu hoặc từ checkpoint cũ, hệ thống có thể:
+Suppose a manager splits 8 million invoices into 16 partitions. Worker A processes `partition07`, commits 120 chunks, and loses connectivity right before sending back its result. The manager only sees a missing reply; the broker may redeliver the request to Worker B. If Worker B starts over or resumes from a stale checkpoint, the system can:
 
-- Ghi cùng hóa đơn vào bảng đích hai lần.
-- Cộng số dư hai lần khi logic dùng `UPDATE balance = balance + amount`.
-- Gửi hai email hoặc tạo hai khoản thanh toán dù cùng một event.
-- Đánh dấu partition `COMPLETED` nhầm từ reply cũ khi một attempt mới đang chạy.
-- Bỏ sót record nếu đánh dấu partition “đã xử lý” **trước** khi business transaction commit.
+- Write the same invoice into the target table twice.
+- Credit a balance twice when logic executes `UPDATE balance = balance + amount`.
+- Send two emails or initiate two payments for a single event.
+- Falsely mark a partition `COMPLETED` from an old reply while a new attempt is running.
+- Drop records if a partition is marked "processed" **before** business transactions commit.
 
-**Idempotency key theo partition** là khóa ổn định giúp nhận diện **cùng một phần việc logic** xuyên các lần gửi lại hoặc thử lại. Tuy nhiên, **một khóa partition không tự bảo vệ mọi item bên trong partition**. Muốn an toàn khi worker có thể crash sau khi đã commit một phần, cần phân biệt ít nhất **ba lớp danh tính**:
+A **partition-scoped idempotency key** is a stable key identifying **the same logical slice of work** across redeliveries or retries. However, **a partition key alone does not protect every item inside the partition**. To stay safe when a worker can crash after partial commits, distinguish at least **three identity layers**:
 
-1. **Partition identity**: phần việc logic nào đang được giao?
-2. **Attempt/owner identity**: tiến trình nào đang được phép xử lý phần việc tại thời điểm này?
-3. **Business effect identity**: tác dụng phụ nào chỉ được thực hiện một lần theo ý nghĩa nghiệp vụ?
+1. **Partition identity**: which logical slice of work is being assigned?
+2. **Attempt/owner identity**: which process is currently authorized to work on this slice?
+3. **Business effect identity**: which side effect must happen only once in domain terms?
 
-> **Quy tắc chính:** Khóa partition cần **giữ nguyên qua retry/restart của cùng công việc**, còn token attempt/lease phải **thay đổi khi chuyển owner**. Khóa business item lại phải chặn cùng tác dụng phụ kể cả khi item vô tình được giao cho partition khác.
+> **Core rule:** The partition key must **remain unchanged across retries/restarts of the same work**, whereas attempt/lease tokens must **change when ownership transfers**. Meanwhile, business item keys must block duplicate side effects even if an item is accidentally routed to another partition.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định phạm vi và cấu trúc của `partitionKey` ổn định, không dùng nhầm ID theo lần thực thi.
-- Phân biệt `JobInstance`, `JobExecution`, `StepExecution`, message ID và business idempotency key.
-- Thiết kế partition manifest, tên partition và `ExecutionContext` có khả năng restart.
-- Dùng bảng deduplication/ledger có unique constraint để chống áp dụng lại business effect.
-- Giải thích transaction atomic giữa **ledger insert** và **business write**.
-- Thiết kế claim/lease/fencing cho partition chạy trên nhiều JVM, hiểu giới hạn của heartbeat.
-- Cấu hình local partitioning Spring Batch 5.x và writer JDBC idempotent.
-- Phân tích crash trước/sau commit, reply thất lạc, overlapping partitions và duplicate launch.
-- Đo độ trùng, contention, throughput, retry/restart và xác minh tính đúng đắn bằng fault injection.
+- Define the scope and structure of a stable `partitionKey`, avoiding per-execution IDs.
+- Distinguish `JobInstance`, `JobExecution`, `StepExecution`, message IDs, and business idempotency keys.
+- Design restartable partition manifests, partition names, and `ExecutionContext`s.
+- Use unique-constrained deduplication/ledger tables to prevent re-applying business effects.
+- Explain atomic transactions pairing **ledger inserts** and **business writes**.
+- Design claim/lease/fencing for multi-JVM partitions, understanding heartbeat limitations.
+- Configure Spring Batch 5.x local partitioning alongside an idempotent JDBC writer.
+- Analyze pre/post-commit crashes, lost replies, overlapping partitions, and duplicate launches.
+- Measure duplicate rates, contention, throughput, and retries/restarts, and verify correctness via fault injection.
 
-## 2. Idempotency là gì và “đúng một lần” phải hiểu ở tầng nào?
+## 2. What is idempotency, and at which layer does "once" apply?
 
-Một phép xử lý `F` là idempotent khi cùng yêu cầu được áp dụng nhiều lần vẫn tạo **trạng thái hiệu lực tương đương áp dụng một lần**:
+An operation `F` is idempotent when applying the same request multiple times yields **an effective state equivalent to applying it once**:
 
 \[
 F(F(x)) = F(x).
 \]
 
-Ví dụ `SET invoice.status = 'VALIDATED'` thường dễ làm idempotent hơn `UPDATE account SET balance = balance + 100`: lệnh cộng dồn nếu chạy lại sẽ cộng lần nữa. Nhưng kể cả `SET` cũng có thể phát sinh audit trigger hoặc notification lặp nếu không kiểm soát side effect.
+For example, `SET invoice.status = 'VALIDATED'` is easier to make idempotent than `UPDATE account SET balance = balance + 100`: an incremental update adds again if re-run. Yet even `SET` can trigger duplicate audit rows or notifications if side effects are uncontrolled.
 
-Trong batch, cần phân biệt:
+In batch processing, distinguish these layers:
 
-| Tầng | “Một lần” được đếm theo | Công cụ bảo vệ | Giới hạn |
+| Layer | "Once" is counted per | Protection tools | Limitation |
 | --- | --- | --- | --- |
-| **Message transport** | Một delivery/ACK | Broker ack, correlation, DLQ | ACK không chứng minh business transaction đã commit |
-| **Partition dispatch** | Một partition logic | `partitionKey`, claim, lease | Không tự chặn item đã commit bị chạy lại |
-| **Step execution** | Một `StepExecution` | `JobRepository`, status, checkpoint | Execution ID có thể đổi khi restart |
-| **Chunk transaction** | Một nhóm item trong transaction | Transaction manager, `ItemStream` | Side effect HTTP/queue ngoài transaction có thể lặp |
-| **Business effect** | Một sự kiện/hóa đơn/thao tác nghiệp vụ | Unique key, idempotency ledger, conditional write | Phải chọn đúng phạm vi khóa và hiệu lực |
-| **Publish output** | Một phiên bản kết quả được công bố | Manifest/versioned pointer, atomic CAS | Không có transaction chung mặc định trên nhiều hệ thống |
+| **Message transport** | One delivery/ACK | Broker ACK, correlation, DLQ | ACK does not prove business transaction committed |
+| **Partition dispatch** | One logical partition | `partitionKey`, claims, leases | Does not automatically block committed items from rerunning |
+| **Step execution** | One `StepExecution` | `JobRepository`, status, checkpoints | Execution IDs can change on restart |
+| **Chunk transaction** | One item batch inside a transaction | Transaction manager, `ItemStream` | Out-of-transaction HTTP/queue side effects can repeat |
+| **Business effect** | One event/invoice/domain operation | Unique keys, idempotency ledger, conditional writes | Must choose proper key scope and retention |
+| **Publish output** | One published result version | Manifests/versioned pointers, atomic CAS | No default shared transaction across heterogeneous systems |
 
-Mục tiêu thực tế thường là **at-least-once execution + idempotent business effects**, không phải hứa rằng worker code chỉ được gọi đúng một lần. `JobRepository` hỗ trợ checkpoint/restart; **không thay thế** unique business key hay deduplication ở database đích.
+The practical target is **at-least-once execution + idempotent business effects**, rather than promising worker code runs literally once. `JobRepository` provides checkpoints and restarts; it **never replaces** unique business keys or target-side deduplication.
 
-### 2.1. Ví dụ “processed” khác “committed”
+### 2.1. Example: "processed" vs. "committed"
 
 ```text
 Worker A:
   read invoice #101
   call processor(invoice #101)
-  write(invoice #101) vào JDBC transaction
-  JVM crash ngay trước COMMIT
+  write(invoice #101) inside JDBC transaction
+  JVM crashes right before COMMIT
 
-Worker B sau restart:
-  đọc lại invoice #101
-  processor() chạy lại
-  write() chạy lại
+Worker B after restart:
+  re-reads invoice #101
+  processor() runs again
+  write() runs again
 
-Nếu transaction đầu rollback:
-  hiệu lực business có thể chỉ được commit một lần,
-  dù processor và writer đã được gọi hai lần.
+If the first transaction rolled back:
+  the business effect commits only once,
+  even though processor and writer ran twice.
 ```
 
-Ngược lại, nếu writer gọi HTTP POST ngoài transaction, HTTP server **có thể đã thực hiện tác vụ** trước khi JVM crash. Khi retry, cần **idempotency key được server kiểm tra** hoặc cơ chế truy vấn trạng thái nghiệp vụ, không thể dựa vào checkpoint JDBC.
+Conversely, if the writer issues an out-of-transaction HTTP POST, the HTTP server **may have executed the action** before the JVM crashed. On retry, you need a **server-enforced idempotency key** or business status inquiry—JDBC checkpoints alone cannot help.
 
-## 3. Partition key, attempt key và item key: ba khóa phục vụ ba mục đích
+## 3. Partition key, attempt key, and item key: three keys for three purposes
 
-### 3.1. Partition key phải biểu diễn công việc logic bất biến
+### 3.1. Partition key must represent immutable logical work
 
-Một partition hợp lệ cần mô tả phạm vi dữ liệu đủ chính xác:
+A valid partition key describes the data slice unambiguously:
 
 ```text
 logicalJob  = invoice-normalization/v1
@@ -95,71 +95,71 @@ partitionKey =
   |invoices:ids:00000001-00025000
 ```
 
-Trong sản xuất, lưu các trường tách biệt trong registry hoặc tạo một chuỗi canonical rồi hash nếu độ dài cần giới hạn. Điều quan trọng là:
+In production, store fields separately in a registry or hash a canonical string when length limits apply. Key properties:
 
-- Cùng **job logic + dataset version + miền dữ liệu** luôn sinh **cùng partition key**.
-- Hai phạm vi dữ liệu khác nhau **không** được vô tình dùng cùng key.
-- Key không phụ thuộc thứ tự thread, hostname, delivery ID, timestamp ngẫu nhiên hoặc số lần thử.
-- Thuật toán chia partition phải giữ ổn định cho cùng `JobInstance` cần restart.
+- Identical **logical job + dataset version + data slice** always yields **the same partition key**.
+- Distinct data slices **never** collide on the same key.
+- Keys never depend on thread order, hostnames, delivery IDs, random timestamps, or attempt counts.
+- Partitioning logic must stay deterministic for restarting the same `JobInstance`.
 
-Một key như `partition0` **không đủ để làm khóa idempotency toàn hệ thống**: nhiều job, nhiều snapshot và nhiều lần chạy khác nhau đều có thể có `partition0`.
+A generic name like `partition0` **is insufficient as a system-wide idempotency key**: different jobs, snapshots, and runs can all produce `partition0`.
 
-### 3.2. Những ID nào ổn định qua restart?
+### 3.2. Which IDs remain stable across restarts?
 
-| Trường | Ổn định trong phạm vi nào? | Dùng làm idempotency key? |
+| Field | Scope of stability | Use as idempotency key? |
 | --- | --- | --- |
-| `JobInstanceId` | Cùng `JobInstance` trong một `JobRepository` | Có thể làm namespace **nội bộ**, nhưng không tự là business key xuyên repository |
-| Identifying `JobParameters` | Định nghĩa `JobInstance` nếu giữ nguyên | Tốt khi chúng chứa snapshot/business identity đúng nghĩa |
-| `JobExecutionId` | Một lần thực thi job | **Không** dùng làm logical partition key xuyên restart |
-| `StepExecutionId` | Một lần thực thi step/partition | **Không** dùng làm key xuyên nhiều attempts |
-| `StepExecution.getStepName()` | Tên step hoặc `workerStep:partitionName` | Cần kết hợp namespace job/dataset và ổn định partition plan |
-| `gridSize` | Gợi ý cho `Partitioner` | **Không** phải identity; đổi grid size có thể đổi mapping |
-| JMS/Kafka delivery/message ID | Một delivery hoặc publish theo transport | Không bảo đảm giữ nguyên khi phát lại logic |
-| `attemptToken` / `generation` | Một owner/attempt | Dùng quản lý quyền và fencing, **không** thay logical key |
-| `datasetVersion + sourceRecordId + operation` | Tác dụng phụ theo hợp đồng nghiệp vụ | Thích hợp làm **item idempotency key** |
+| `JobInstanceId` | Same `JobInstance` in one `JobRepository` | Usable as an **internal** namespace, not a cross-repository business key |
+| Identifying `JobParameters` | Defines `JobInstance` if preserved | Good when carrying genuine snapshot/business identity |
+| `JobExecutionId` | One job execution attempt | **Never** use as a logical partition key across restarts |
+| `StepExecutionId` | One step/partition execution attempt | **Never** use as a key across attempts |
+| `StepExecution.getStepName()` | Step name or `workerStep:partitionName` | Combine with job/dataset namespace and stable partition plan |
+| `gridSize` | Hint to `Partitioner` | **Not** an identity; changing grid size changes mapping |
+| JMS/Kafka delivery/message ID | One transport delivery or publish | Not guaranteed preserved across logical replays |
+| `attemptToken` / `generation` | One owner/attempt | Used for ownership and fencing, **not** replacing logical keys |
+| `datasetVersion + sourceRecordId + operation` | Side effect per domain contract | Suitable as an **item idempotency key** |
 
-`JobInstance` được xác định bởi tên job và identifying job parameters. Khi restart, Spring Batch thường tạo **`JobExecution` mới** cho cùng instance, cùng các worker `StepExecution` mới nếu cần. Vì vậy đưa `JobExecutionId` hoặc `StepExecutionId` vào logical idempotency key sẽ làm mỗi lần restart bị coi như công việc hoàn toàn mới.
+A `JobInstance` is identified by job name and identifying job parameters. On restart, Spring Batch creates a **new `JobExecution`** for the same instance along with new worker `StepExecution`s as needed. Putting `JobExecutionId` or `StepExecutionId` inside a logical idempotency key makes every restart look like brand-new work.
 
-### 3.3. Phân biệt partition key và item key
+### 3.3. Partition keys vs. item keys
 
-Giả sử partition A chứa hóa đơn #100 đến #199. Nếu idempotency ledger chỉ có:
+Suppose partition A covers invoices #100 to #199. If the idempotency ledger stores only:
 
 ```text
 key = "invoice-normalization|snapshot-v3|partitionA"
 status = DONE
 ```
 
-thì có thể chặn phát lại **toàn partition sau khi DONE**. Nhưng nếu worker crash sau khi commit hóa đơn #100–#149 mà chưa DONE, worker tiếp theo cần xử lý lại phần việc. Nếu từng hóa đơn không idempotent, #100–#149 có thể bị ghi trùng.
+then it blocks replaying the **entire partition after DONE**. Yet if a worker crashes after committing invoices #100–#149 before reaching `DONE`, the next worker must resume. Without per-item idempotency, #100–#149 can be written twice.
 
-Vì vậy:
+Therefore:
 
 ```text
 Partition key:
   normalize|snapshot-v3|ids:100-199
-  -> Giao việc, claim, ownership, trạng thái hoàn tất
+  -> Assignment, claims, ownership, completion status
 
 Item effect key:
   normalize|snapshot-v3|invoice:100
   normalize|snapshot-v3|invoice:101
   ...
-  -> Chặn cùng side effect được áp dụng lại
+  -> Prevents re-applying the same side effect
 ```
 
-**Một partition key không thay thế per-item key** khi chunk có nhiều transaction. Ngược lại, item key giúp tránh trùng effect nhưng **không ngăn hai worker cùng chiếm tài nguyên, cùng đọc nguồn hoặc tranh chấp file output**. Hai cơ chế bổ sung cho nhau.
+**A partition key does not replace per-item keys** when chunks span multiple transactions. Conversely, item keys stop duplicate effects yet **do not stop two workers from wasting resources reading the same source or clobbering output files**. The two complement each other.
 
-## 4. Thiết kế partition identity từ manifest bất biến
+## 4. Designing partition identity from an immutable manifest
 
-### 4.1. Vì sao phải chốt manifest?
+### 4.1. Why lock down a manifest?
 
-Một partitioner không nên quét lại danh sách file hoặc lấy `MIN/MAX` hiện tại rồi tùy tiện chia lại khi cùng `JobInstance` đang restart. Ví dụ:
+A partitioner should never rescan files or recompute live `MIN/MAX` bounds arbitrarily when restarting the same `JobInstance`. Example:
 
-| Lần chạy | `partition2` nghĩa là gì? | Rủi ro |
+| Run | What does `partition2` mean? | Risk |
 | --- | --- | --- |
-| Lần đầu | ID 50.001–75.000 | Checkpoint ghi vị trí trong dải này |
-| Restart sau đổi `gridSize` | ID 25.001–37.500 | Tên cũ nhưng phạm vi mới, checkpoint có thể sai |
-| Restart sau file mới xuất hiện | `orders-C.csv` thay cho `orders-B.csv` | Một file hoàn thành bị bỏ qua, file mới thiếu dữ liệu |
+| Initial run | IDs 50,001–75,000 | Checkpoints record positions within this range |
+| Restart after changing `gridSize` | IDs 25,001–37,500 | Same name, shifted range; checkpoints misalign |
+| Restart after new file arrives | `orders-C.csv` instead of `orders-B.csv` | Completed file skipped or new data missed |
 
-**Nên chốt bản kế hoạch phân vùng** như một manifest gắn với identifying parameters:
+**Persist the partition plan** as a manifest bound to identifying parameters:
 
 ```json
 {
@@ -175,17 +175,17 @@ Một partitioner không nên quét lại danh sách file hoặc lấy `MIN/MAX`
 }
 ```
 
-Đây là contract ví dụ của ứng dụng, không phải format chuẩn `ExecutionContext` của Spring Batch. Trong production, manifest có thể được lưu trong bảng riêng hoặc object version bất biến; `ExecutionContext` chỉ giữ `manifestId`, `partitionKey` và ranh giới cần thiết.
+This is an illustrative application contract, not Spring Batch's built-in `ExecutionContext` format. In production, store manifests in a dedicated table or immutable versioned object; let `ExecutionContext` carry `manifestId`, `partitionKey`, and required bounds.
 
-### 4.2. Đừng đổi nội dung key sau khi đã phát hành
+### 4.2. Never mutate key semantics after issuance
 
-Nếu key chỉ chứa `startId-endId` nhưng input snapshot thay đổi, cùng key có thể đại diện dữ liệu khác. Vì vậy nên có **dataset version/checksum/source snapshot identity**.
+If a key encodes only `startId-endId` while the input snapshot changes, the same key ends up representing different data. Include **dataset version, checksum, or source snapshot identity**.
 
-Nếu một file CSV được thay nội dung nhưng giữ nguyên URI `file:/input/orders.csv`, checkpoint theo dòng cũ không còn đúng. Với nguồn DB, `maxId` chưa chắc là snapshot nếu row cũ được cập nhật hoặc xóa. Cần chọn snapshot/isolation phù hợp nghiệp vụ.
+If a CSV file's contents are overwritten at the same URI `file:/input/orders.csv`, line-based checkpoints break. On DB sources, `maxId` does not form a snapshot if older rows are updated or deleted. Pick snapshot and isolation semantics fitting your domain.
 
-### 4.3. Khi cần hash một khóa canonical
+### 4.3. Hashing a canonical key when needed
 
-Với key quá dài, có thể hash:
+For overly long keys, hash them deterministically:
 
 \[
 K_p=\operatorname{SHA256}(
@@ -193,67 +193,67 @@ K_p=\operatorname{SHA256}(
 \parallel \text{partitionType}\parallel\text{stableRange}).
 \]
 
-Đặt quy tắc canonical rõ: version của thuật toán, UTF-8, thứ tự trường, length-prefix hoặc encoding không nhập nhằng, normalizing ID và separator được escape. **Không dùng `Object.hashCode()` hoặc thứ tự iteration của một `HashMap` bất định** để tạo khóa bền vững.
+Specify strict canonical rules: algorithm version, UTF-8, field order, unambiguous length-prefixing or escaped delimiters, and normalized IDs. **Never use `Object.hashCode()` or nondeterministic `HashMap` iteration order** to derive persistent keys.
 
-Giữ lại các trường nguồn bên cạnh hash để audit va chạm và debug. SHA-256 có xác suất va chạm cực thấp khi dùng đúng, nhưng **hash không thay thế validation miền dữ liệu** hoặc bảo vệ khỏi cùng item bị đưa vào hai partition khác nhau.
+Keep raw source fields alongside hashes for collision auditing and debugging. SHA-256 collisions are negligible when used properly, yet **hashing does not replace domain validation** or stop the same item from landing in two different partitions.
 
-## 5. Luồng partition idempotent có những trạng thái nào?
+## 5. State machine of an idempotent partition workflow
 
-Một registry ngoài `JobRepository` có thể hỗ trợ ownership và deduplication ở mức partition:
+An external registry outside `JobRepository` can manage partition ownership and deduplication:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> READY: Manifest đã chốt
-    READY --> CLAIMED: Claim thành công
-    CLAIMED --> RUNNING: Worker bắt đầu
-    RUNNING --> COMPLETED: Commit + verify hoàn tất
-    RUNNING --> RETRYABLE: Crash / lỗi có thể khôi phục
-    RUNNING --> FAILED: Lỗi nghiêm trọng
-    RETRYABLE --> CLAIMED: Owner mới có quyền
-    FAILED --> CLAIMED: Chỉ sau quyết định recovery
-    COMPLETED --> PUBLISHED: Reconciliation đạt
+    [*] --> READY: Manifest locked
+    READY --> CLAIMED: Claim succeeded
+    CLAIMED --> RUNNING: Worker started
+    RUNNING --> COMPLETED: Commit + verification done
+    RUNNING --> RETRYABLE: Crash / recoverable error
+    RUNNING --> FAILED: Fatal error
+    RETRYABLE --> CLAIMED: New owner authorized
+    FAILED --> CLAIMED: Only after recovery decision
+    COMPLETED --> PUBLISHED: Reconciliation passed
     PUBLISHED --> [*]
 ```
 
-Đây là **state machine nghiệp vụ đề xuất**, không phải giá trị mặc định của `BatchStatus`. Có thể có hai nguồn trạng thái:
+This is a **recommended business state machine**, not built-in `BatchStatus` values. Two state sources may coexist:
 
-- `JobRepository` quản lý lifecycle `JobExecution`/`StepExecution`, checkpoint, counters.
-- Partition registry/manifest quản lý claim, owner token, generation, business completion/publish.
+- `JobRepository` tracks `JobExecution`/`StepExecution` lifecycle, checkpoints, and counters.
+- The partition registry/manifest tracks claims, owner tokens, generations, and business completion/publication.
 
-**Không cho phép registry tự khai `COMPLETED` rồi ép `BATCH_STEP_EXECUTION.STATUS='COMPLETED'` bằng SQL.** Hai nguồn cần được đối chiếu qua lifecycle và transaction của ứng dụng.
+**Never let the registry mark `COMPLETED` and force `BATCH_STEP_EXECUTION.STATUS='COMPLETED'` via raw SQL.** Reconcile both layers through application lifecycle and transactions.
 
-### 5.1. Quá sớm hoặc quá muộn đều có cửa sổ lỗi
+### 5.1. Both too early and too late open failure windows
 
-Nếu làm:
+If you do:
 
 ```text
 mark partition DONE
--> ghi 100.000 record
--> crash ở record #50.000
+-> write 100,000 records
+-> crash at record #50,000
 ```
 
-thì lần sau thấy DONE và bỏ qua 50.000 record chưa ghi: **mất dữ liệu**.
+the next run sees `DONE` and skips 50,000 unwritten records: **data loss**.
 
-Nếu làm:
+If you do:
 
 ```text
-ghi 100.000 record theo nhiều chunk commit
--> crash trước mark DONE
--> lần sau xử lý lại từ một checkpoint cũ
+write 100,000 records across multiple committed chunks
+-> crash before marking DONE
+-> next run reprocesses from an earlier checkpoint
 ```
 
-thì record đã commit có thể bị xử lý lại: **ghi trùng nếu writer không idempotent**.
+already-committed records run again: **duplicate writes unless the writer is idempotent**.
 
-Vì một partition thường chứa nhiều chunk/transaction, không thể biến toàn partition thành một transaction ngắn chỉ bằng việc đổi thứ tự hai lệnh trên. Cần **chunk checkpoint + business idempotency**; trạng thái DONE chỉ được ghi sau khi step và đầu ra được xác minh.
+Because a partition spans many chunk transactions, you cannot collapse an entire partition into one tiny transaction simply by reordering those two steps. You need **chunk checkpoints + business idempotency**; mark `DONE` only after step completion and output verification.
 
-## 6. PostgreSQL: hai ledger với hai mục đích khác nhau
+## 6. PostgreSQL: two ledgers serving two distinct purposes
 
-### 6.1. Bảng phân công partition
+### 6.1. Partition ownership table
 
-Ví dụ schema PostgreSQL:
+Illustrative PostgreSQL schema:
 
 ```sql
--- Registry ứng dụng, KHÔNG phải bảng BATCH_* của Spring Batch.
+-- Application registry, NOT Spring Batch's BATCH_* tables.
 CREATE TABLE batch_partition_owner (
     job_key         TEXT NOT NULL,
     partition_key   TEXT NOT NULL,
@@ -275,9 +275,9 @@ CREATE INDEX idx_partition_owner_lease
     ON batch_partition_owner (state, lease_until);
 ```
 
-Các dòng READY được nạp từ manifest **một lần cho logical job/dataset**; khi restart phải đối chiếu key và ranh giới chứ không chèn một plan mới cùng tên nhưng dữ liệu khác.
+`READY` rows are seeded from the manifest **once per logical job/dataset**; restarts reconcile keys and bounds instead of inserting a new plan with colliding names and different data.
 
-### 6.2. Claim nguyên tử
+### 6.2. Atomic claim
 
 ```sql
 UPDATE batch_partition_owner
@@ -296,11 +296,11 @@ WHERE job_key = :jobKey
 RETURNING generation, dataset_version, from_id, to_id;
 ```
 
-Trong một transaction PostgreSQL, cập nhật có điều kiện trên cùng row được database điều phối. Worker chỉ được bắt đầu khi nhận được một row, xác minh dataset/range đúng manifest và lưu `generation` được cấp. Nếu không có row trả về, không được tự coi mình có quyền xử lý.
+Inside a PostgreSQL transaction, conditional row updates serialize safely. A worker may start only if it receives one row, verifies dataset/range against the manifest, and retains the issued `generation`. Receiving zero rows means it has zero authority to process.
 
-**Không kết luận worker cũ đã chết chỉ vì lease hết hạn.** Worker có thể bị network partition tới claim store nhưng vẫn đang ghi database đích.
+**Never conclude an old worker died simply because its lease expired.** It might merely be partitioned from the claim store while still writing to the target database.
 
-### 6.3. Gia hạn quyền sở hữu
+### 6.3. Lease renewal
 
 ```sql
 UPDATE batch_partition_owner
@@ -314,9 +314,9 @@ WHERE job_key = :jobKey
   AND lease_until >= CURRENT_TIMESTAMP;
 ```
 
-Nếu `rowsAffected=0`, worker không được giả định mình vẫn giữ quyền. Cần báo mất ownership, dừng nhận side effect mới theo giao thức và kiểm tra liệu task đang blocking có thể còn hoàn thành muộn không.
+If `rowsAffected=0`, the worker must stop assuming ownership. Report lost ownership, cease accepting new side effects per protocol, and check whether an in-flight blocking operation might still finish late.
 
-### 6.4. Đánh dấu partition đã hoàn tất
+### 6.4. Marking a partition completed
 
 ```sql
 UPDATE batch_partition_owner
@@ -330,9 +330,9 @@ WHERE job_key = :jobKey
   AND generation = :generation;
 ```
 
-Chỉ cập nhật sau khi **worker thực sự hoàn thành, output đã đối soát và owner còn hợp lệ**. Nếu giao dịch business writer nằm ở database khác, thao tác này không atomic với toàn bộ lịch sử chunk; cần checkpoint và item ledger bên dưới để restart an toàn.
+Update only after **the worker genuinely finishes, outputs pass reconciliation, and ownership remains valid**. If business writers live in a separate database, this statement is not atomic with chunk history; rely on checkpoints and the item ledger below for safe restarts.
 
-### 6.5. Bảng deduplication theo item/business effect
+### 6.5. Per-item / business-effect deduplication table
 
 ```sql
 CREATE TABLE batch_item_dedup (
@@ -353,39 +353,39 @@ CREATE TABLE normalized_invoice (
 );
 ```
 
-**Vì sao unique key của `batch_item_dedup` không chứa `partition_key`?** Vì một item có thể bị đưa nhầm sang partition khác sau khi plan thay đổi. Nếu dedup key là `(partition_key, source_id)`, cùng item ở partition A và B vẫn tạo **hai key khác nhau**. Business effect key phải được chọn **độc lập với cách tổ chức worker**.
+**Why does `batch_item_dedup`'s unique key omit `partition_key`?** Because an item could be reassigned to another partition if a plan ever changes. Keying by `(partition_key, source_id)` would create **two distinct keys** for the same item across partitions A and B. Business effect keys must stay **independent of worker organization**.
 
-`first_partition_key` lưu để audit/điều tra. Nó không được dùng làm điều kiện duy nhất để biết effect đã áp dụng hay chưa.
+`first_partition_key` is stored for audit/investigation only—never use it alone to decide whether an effect applied.
 
-### 6.6. Lưu ledger và effect trong cùng transaction
+### 6.6. Persisting ledger and effect in the same transaction
 
-Quy tắc trong một transaction JDBC dùng **cùng DataSource và transaction manager**:
+Rule inside one JDBC transaction using **the same DataSource and transaction manager**:
 
 ```text
 BEGIN TRANSACTION
 
   1. INSERT dedup(effectKey, payloadHash) ON CONFLICT DO NOTHING
-  2. Nếu insert được:
-        áp dụng business effect
-     Nếu đã tồn tại:
-        đọc payloadHash cũ
-        nếu giống -> no-op/replay thành công
-        nếu khác -> fail "same key, different meaning"
+  2. If inserted:
+        apply business effect
+     If already present:
+        read existing payloadHash
+        if identical -> no-op / replay succeeds
+        if different -> fail "same key, different meaning"
 
 COMMIT
 ```
 
-Đối với PostgreSQL, unique constraint giúp điều phối hai transaction đang tranh cùng effect key. Khi transaction đầu rollback, ledger và business write của nó rollback cùng nhau; transaction sau có thể thử lại. Khi transaction đầu commit, transaction sau thấy key đã tồn tại, xác minh hash và **không áp dụng effect lần nữa**.
+In PostgreSQL, the unique constraint arbitrates two transactions racing on the same effect key. If the first rolls back, both its ledger row and business write revert together, letting the second proceed. Once the first commits, the second observes the existing key, verifies the hash, and **skips re-applying the effect**.
 
-Nếu ledger và business write nằm ở **hai database/transaction manager độc lập**, quy trình trên không còn atomic. Nếu ledger commit trước nhưng effect chưa commit, retry có thể bỏ qua effect gây mất dữ liệu. Nếu effect commit trước ledger, retry có thể thực hiện effect hai lần. Cần chuyển cùng transaction, transactional outbox, idempotent API ở bên nhận hoặc reconciliation/compensation theo nghiệp vụ.
+If the ledger and business write span **two independent databases/transaction managers**, atomicity breaks. If the ledger commits while the effect fails, retries drop data; if the effect commits before the ledger, retries double-apply. Move them into one transaction, use a transactional outbox, rely on receiver-side idempotent APIs, or implement domain reconciliation/compensation.
 
-## 7. Ví dụ Spring Batch 5.x: partition cố định và writer có item ledger
+## 7. Spring Batch 5.x example: fixed partitions and item-ledger writer
 
-Phần này minh họa một **local partitioning job** bằng Java 17+, Spring Batch 5.x và PostgreSQL. Dữ liệu nguồn `invoice_source(id, amount)` được đóng băng theo snapshot trong kỳ chạy. Mỗi partition có reader `@StepScope` riêng. Writer áp dụng effect theo `(datasetVersion, sourceId, operation)` **trong cùng JDBC chunk transaction**.
+This section illustrates a **local partitioning job** with Java 17+, Spring Batch 5.x, and PostgreSQL. Source data `invoice_source(id, amount)` is frozen as a snapshot for the run. Each partition gets a `@StepScope` reader. The writer applies effects keyed by `(datasetVersion, sourceId, operation)` **inside the same JDBC chunk transaction**.
 
-Ví dụ dùng bốn partition cố định trên ID 1–1.000, executor tối đa bốn thread. **Trong production**, partitioner lấy plan từ manifest bất biến gắn với `JobInstance`; mã cố định chỉ để dễ kiểm thử.
+The example fixes four partitions across IDs 1–1,000 with up to four executor threads. **In production**, the partitioner reads from an immutable manifest tied to `JobInstance`; hardcoded ranges here simplify testing.
 
-### 7.1. Định nghĩa item và partitioner
+### 7.1. Item types and partitioner
 
 ```java
 import java.math.BigDecimal;
@@ -403,7 +403,7 @@ record FrozenRange(long fromId, long toId) {}
 
 @Bean
 Partitioner fixedInvoicePartitioner() {
-    // Production: nạp từ frozen manifest theo identifying params.
+    // Production: load from frozen manifest by identifying params.
     List<FrozenRange> frozenRanges = List.of(
         new FrozenRange(1, 250),
         new FrozenRange(251, 500),
@@ -412,7 +412,7 @@ Partitioner fixedInvoicePartitioner() {
     );
 
     return gridSize -> {
-        // gridSize chỉ là hint. Plan của cùng JobInstance phải ổn định.
+        // gridSize is only a hint. Plan for a JobInstance must stay stable.
         Map<String, ExecutionContext> result = new LinkedHashMap<>();
         for (FrozenRange range : frozenRanges) {
             String name = "range_" + range.fromId() + "_" + range.toId();
@@ -427,9 +427,9 @@ Partitioner fixedInvoicePartitioner() {
 }
 ```
 
-Với `gridSize(8)` nhưng frozenRanges chứa bốn vùng, partitioner trả bốn entries; số worker thực tế do **map trả về**, handler và executor quyết định, không phải do `gridSize` đơn lẻ.
+Even with `gridSize(8)`, if `frozenRanges` contains four ranges, the partitioner returns four entries; actual worker count depends on **the returned map**, handler, and executor, not `gridSize` alone.
 
-### 7.2. Reader step-scoped và checkpoint
+### 7.2. Step-scoped reader and checkpoints
 
 ```java
 import javax.sql.DataSource;
@@ -466,11 +466,11 @@ JdbcCursorItemReader<Invoice> partitionReader(
 }
 ```
 
-`@StepScope` tạo một reader target theo **worker `StepExecution`**, tránh dùng chung mutable cursor giữa các partition. `saveState(true)` cho phép reader lưu trạng thái trong `ExecutionContext`, nhưng checkpoint chỉ đáng tin khi source snapshot, query order và ranh giới partition không đổi. `@StepScope` **không tự cho một reader riêng mỗi chunk thread** nếu worker step lại bật multi-threaded chunks.
+`@StepScope` creates one reader instance per **worker `StepExecution`**, avoiding shared mutable cursors across partitions. `saveState(true)` persists reader position in `ExecutionContext`, yet checkpoints remain trustworthy only when source snapshots, sort order, and partition bounds stay fixed. `@StepScope` **does not give each chunk thread a separate reader** if a worker step also enables multi-threaded chunks.
 
-### 7.3. Processor canonical hóa output và payload hash
+### 7.3. Processor canonicalizing output and payload hash
 
-Hash dùng để phát hiện **cùng idempotency key nhưng payload khác**. Không dùng `BigDecimal.toString()` thiếu chuẩn hóa scale hay giá trị hash phụ thuộc thứ tự map:
+Hashes detect **same idempotency key with differing payloads**. Never call `BigDecimal.toString()` without normalizing scale or hash maps with unstable key ordering:
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -486,7 +486,7 @@ ItemProcessor<Invoice, NormalizedInvoice> normalizeInvoice() {
         var normalized = item.amount().setScale(
             2, java.math.RoundingMode.HALF_UP);
 
-        // Contract: input ID + output amount chuẩn hóa, có version.
+        // Contract: versioned canonical input ID + normalized amount.
         String canonical = "NORMALIZE_V1|" + item.id()
             + "|" + normalized.toPlainString();
         byte[] bytes = canonical.getBytes(StandardCharsets.UTF_8);
@@ -502,9 +502,9 @@ ItemProcessor<Invoice, NormalizedInvoice> normalizeInvoice() {
 }
 ```
 
-Đây là phép chuẩn hóa **đơn giản theo dữ liệu ví dụ**. Nếu nghiệp vụ có currency, timezone, tax rules hoặc mapping version, phải đưa các yếu tố ảnh hưởng hiệu lực vào canonical payload/operation version. `payloadHash` là kiểm tra xung đột **sau khi chọn đúng effect key**, không phải cách thay thế cho khóa record.
+This normalization is **simplified for the example**. If your domain includes currency, timezone, tax rules, or mapping versions, include every effect-bearing factor in the canonical payload or operation version. `payloadHash` is a conflict check **after choosing the right effect key**, never a substitute for record identity.
 
-### 7.4. Writer JDBC: ledger trước, effect sau, một transaction
+### 7.4. JDBC writer: ledger first, effect second, single transaction
 
 ```java
 import org.springframework.batch.core.configuration.annotation.StepScope;
@@ -542,7 +542,7 @@ ItemWriter<NormalizedInvoice> idempotentInvoiceWriter(
                 item.payloadHash(), partitionName);
 
             if (inserted == 1) {
-                // Cùng JDBC transaction với INSERT dedup.
+                // Shares the same JDBC transaction as the dedup INSERT.
                 jdbc.update("""
                     INSERT INTO normalized_invoice (
                         dataset_version, source_id, amount
@@ -564,7 +564,7 @@ ItemWriter<NormalizedInvoice> idempotentInvoiceWriter(
                         "Same idempotency key, different payload: "
                         + item.id());
                 }
-                // Đã áp dụng hiệu lực tương đương: không ghi lần nữa.
+                // Equivalent effect already applied: do not write again.
             } else {
                 throw new IllegalStateException(
                     "Unexpected dedup affected rows: " + inserted);
@@ -574,17 +574,17 @@ ItemWriter<NormalizedInvoice> idempotentInvoiceWriter(
 }
 ```
 
-**Điều kiện bắt buộc của ví dụ:** `JdbcTemplate`, `batch_item_dedup` và `normalized_invoice` phải dùng **cùng PostgreSQL DataSource + transaction manager** do chunk step quản lý. Không dùng `REQUIRES_NEW` cho ledger. Khi transaction của chunk rollback, **cả ledger row mới lẫn business row mới đều rollback**.
+**Mandatory requirements for this example:** `JdbcTemplate`, `batch_item_dedup`, and `normalized_invoice` must use **the same PostgreSQL DataSource + transaction manager** governing the chunk step. Never use `REQUIRES_NEW` for the ledger. When the chunk transaction rolls back, **both the new ledger row and the new business row roll back**.
 
-Một số đánh đổi:
+Trade-offs to note:
 
-- Ví dụ ghi **từng item** để dễ quan sát logic; workload lớn nên benchmark batch insert/staging/SQL set-based để giảm round-trip.
-- Khi key đã tồn tại và hash trùng, writer **không chạy business INSERT nữa**. Với operation có tác dụng phụ không nằm trong cùng DB transaction, mẫu này **không đủ**.
-- Trường `first_partition_key` dùng tên partition cho audit; business effect key vẫn dựa vào `datasetVersion, sourceId, operation`.
-- Nếu một key cũ có cùng hash nhưng bảng business bị sửa/xóa ngoài hệ thống ledger, query dedup sẽ coi effect đã làm. Do đó cần **cấm bypass ledger, có reconciliation và quản lý retention/sửa dữ liệu**.
-- `IllegalStateException` khi payload khác phải khiến step **FAILED**, không cấu hình skip nó một cách tùy tiện.
+- The example writes **per item** for clarity; large workloads should benchmark batch inserts, staging tables, or set-based SQL to cut round trips.
+- When a key exists with a matching hash, the writer **skips the business INSERT**. For operations emitting side effects outside this DB transaction, this pattern alone is **insufficient**.
+- `first_partition_key` stores the partition name for audit; the business effect key remains `(datasetVersion, sourceId, operation)`.
+- If an existing key has a matching hash while the business row was manually deleted/altered outside the ledger, the dedup query assumes the effect occurred. Therefore **forbid bypassing the ledger, add reconciliation, and govern retention/manual edits**.
+- `IllegalStateException` on differing payloads must transition the step to `FAILED`—never configure it to skip blindly.
 
-### 7.5. Worker step, manager step và job
+### 7.5. Worker step, manager step, and job
 
 ```java
 import org.springframework.batch.core.Job;
@@ -654,214 +654,214 @@ Job normalizeInvoicesJob(
 }
 ```
 
-Các `@Bean` đặt trong một hoặc nhiều `@Configuration` hợp lệ, các record DTO được chia sẻ trong package ứng dụng. Cần cung cấp `DataSource`, `JdbcTemplate`, Spring Batch metadata schema, bảng nguồn và identifying `JobParameters` (trong đó `datasetVersion` là một tham số định danh khi nó xác định kỳ snapshot).
+These `@Bean` definitions belong in valid `@Configuration` class(es), with DTO records shared in the application package. Supply `DataSource`, `JdbcTemplate`, Spring Batch metadata schema, source tables, and identifying `JobParameters` (with `datasetVersion` as an identifying parameter defining the snapshot period).
 
-Đây là ví dụ **local partitioning**. Nó không tự chạy remote worker; khi chuyển sang remote phải bổ sung `PartitionHandler`, request/reply adapter, shared repository và cơ chế chống duplicate ownership.
+This is a **local partitioning** example. It does not dispatch remote workers on its own; scaling to remote requires adding a `PartitionHandler`, request/reply adapters, a shared repository, and duplicate-ownership guards.
 
-### 7.6. Vì sao có cả checkpoint lẫn ledger?
+### 7.6. Why keep both checkpoints and a ledger?
 
-**Checkpoint** giúp giảm lượng công việc cần đọc lại: worker có thể resume sau chunk đã commit. **Ledger** bảo vệ tác dụng phụ khi checkpoint cũ, message bị gửi lại, transaction metadata và business dùng tài nguyên khác nhau hoặc item bị phân công nhầm. Không nên chỉ dùng ledger mà bỏ checkpoint: vẫn đúng dữ liệu trong điều kiện lý tưởng nhưng tốn nhiều I/O/CPU khi replay và có thể gây tải lớn.
+**Checkpoints** reduce how much data must be re-read: workers resume after committed chunks. **Ledgers** protect side effects when checkpoints are stale, messages redeliver, metadata and business data live in separate resources, or items get misrouted. Never drop checkpoints relying solely on the ledger: data stays correct under ideal conditions, yet replays waste heavy I/O and CPU and spike load.
 
-## 8. Remote partitioning: request trùng và owner cũ còn chạy
+## 8. Remote partitioning: duplicate requests and lingering old owners
 
-Với remote partitioning, manager giao `StepExecutionRequest` cho worker qua middleware. Broker có thể có **at-least-once delivery**, worker có thể crash sau commit nhưng trước reply/ACK hoặc manager timeout rồi gửi request lại.
+In remote partitioning, the manager dispatches `StepExecutionRequest`s to workers over middleware. The broker may deliver **at-least-once**, workers can crash after commit before reply/ACK, or the manager may time out and resend.
 
 ```mermaid
 sequenceDiagram
     participant M as Manager
     participant B as Broker
     participant A as Worker A
-    participant D as DB nghiệp vụ
+    participant D as Business DB
     participant W as Worker B
     participant JR as JobRepository
     M->>B: Request partition P
     B->>A: Deliver P
-    A->>D: Commit các item của P
-    A->>JR: Cập nhật checkpoint
-    Note over A: Crash trước reply
-    A-xM: Không có final reply
+    A->>D: Commit items of P
+    A->>JR: Update checkpoint
+    Note over A: Crash before reply
+    A-xM: No final reply
     B->>W: Redeliver request P
-    W->>D: Item ledger chặn effect đã commit
-    W->>JR: Theo lifecycle/recovery hợp lệ
-    W-->>M: Báo kết quả theo protocol
+    W->>D: Item ledger blocks already-committed effects
+    W->>JR: Follow valid lifecycle/recovery
+    W-->>M: Report outcome per protocol
 ```
 
-Sơ đồ mô tả **rủi ro và trách nhiệm**, không khẳng định Spring Batch sẽ tự chạy lại một `StepExecution` chỉ vì broker redeliver. `StepExecutionRequestHandler`, trạng thái repository, remote `PartitionHandler`, broker ACK/transaction và quy trình restart quyết định liệu request đó có được thực thi hay bị từ chối.
+This diagram illustrates **risks and responsibilities**, not a claim that Spring Batch automatically reruns a `StepExecution` solely on broker redelivery. `StepExecutionRequestHandler`, repository state, remote `PartitionHandler`, broker ACKs/transactions, and restart rules determine whether the request executes or is rejected.
 
-### 8.1. Partition key không phải quyền sở hữu
+### 8.1. A partition key is not ownership
 
-Hai worker có thể cùng biết `partitionKey=P`, nhưng **không vì thế cả hai đều được phép ghi**. Nếu heartbeat của worker A quá hạn do mạng, manager có thể giao việc cho worker B trong khi A vẫn đang chạy và có kết nối database đích.
+Two workers may both know `partitionKey=P`, yet **that does not authorize both to write**. If Worker A's heartbeat times out over the network, the manager may assign the work to Worker B while A is still running with an active connection to the target DB.
 
-Đây là bài toán **zombie worker/split brain**. Một claim store chỉ ghi `generation=5` cũng **không tự chặn** A mang `generation=4` tiếp tục ghi.
+This is the **zombie worker / split-brain** problem. A claim store merely recording `generation=5` **cannot stop** A carrying `generation=4` from continuing to write.
 
-**Fencing thực sự** yêu cầu tài nguyên đích kiểm tra thế hệ ownership hoặc cơ chế từ chối ghi của owner cũ tương đương. Ví dụ khi claim store và business DB cùng PostgreSQL, có thể kiểm tra/giữ row ownership bằng `SELECT ... FOR UPDATE` trong transaction ghi nghiệp vụ; claim chuyển owner cũng phải khóa/cập nhật cùng row đó. Nếu dùng database khác, API không hỗ trợ fencing hoặc object storage không có conditional write, không được tuyên bố tự động failover là an toàn tuyệt đối.
+**True fencing** requires the target resource to check ownership generation or enforce an equivalent rejection of stale owners. For instance, if the claim store and business DB share the same PostgreSQL instance, you can check/lock the ownership row via `SELECT ... FOR UPDATE` inside the business write transaction while ownership transfers lock/update that same row. On separate databases, APIs without fencing, or object stores lacking conditional writes, never declare automatic failover completely safe.
 
-### 8.2. Ngữ nghĩa của ba giá trị trong message
+### 8.2. Semantics of three message fields
 
-| Trường | Có giữ khi redelivery cùng logic? | Mục đích |
+| Field | Preserved on logical redelivery? | Purpose |
 | --- | --- | --- |
-| Logical `partitionKey` | **Có** | Dedupe request theo công việc |
-| `stepExecutionId` | Có thể cùng ID khi giao lại cùng request, **có thể mới khi restart** | Tải đúng metadata execution |
-| `attemptGeneration` | Thay đổi khi coordinator chuyển owner | Fencing/loại response cũ |
+| Logical `partitionKey` | **Yes** | Deduplicate requests by work slice |
+| `stepExecutionId` | May match on same-request redelivery, **may change on restart** | Load exact execution metadata |
+| `attemptGeneration` | Changes when coordinator transfers ownership | Fencing / rejecting stale responses |
 
-`StepExecutionId` không thay thế `partitionKey`. Một message transport ID lại càng không nên quyết định business uniqueness.
+`StepExecutionId` does not replace `partitionKey`. And a transport message ID must never dictate business uniqueness.
 
-### 8.3. Reply đến muộn
+### 8.3. Late replies
 
-Worker A (generation 4) có thể gửi reply sau khi worker B (generation 5) đã claim. Manager cần kiểm tra:
+Worker A (generation 4) might send a reply after Worker B (generation 5) claimed the partition. The manager should verify:
 
 ```text
 jobKey + partitionKey:
   expected generation = 5
 
-reply A: generation = 4 -> stale; không tự công bố DONE
-reply B: generation = 5 -> tiếp tục xác minh StepExecution + business data
+reply A: generation = 4 -> stale; do not declare DONE
+reply B: generation = 5 -> proceed to verify StepExecution + business data
 ```
 
-Trong Spring Batch Integration, các message class/protocol của framework có cấu trúc riêng; không tùy tiện thay thế payload nội bộ. Generation hoặc correlation bổ sung phải được tích hợp qua **header/registry/handler được kiểm chứng theo phiên bản**, và không phá contract `StepExecutionRequest`.
+In Spring Batch Integration, framework message classes and protocols have specific structures; never arbitrarily alter internal payloads. Attach extra generation or correlation metadata through **version-verified headers, registries, or handlers** without breaking the `StepExecutionRequest` contract.
 
-## 9. Partition idempotency trong local, remote và remote chunking
+## 9. Partition idempotency across local, remote, and remote chunking
 
-| Kiến trúc | Đơn vị giao việc | Identity cần ổn định | Nguồn duplicate phổ biến |
+| Architecture | Dispatch unit | Identity to stabilize | Common duplicate source |
 | --- | --- | --- | --- |
-| Local `TaskExecutorPartitionHandler` | `StepExecution` của partition | Dataset + partitionName/range | Restart sau chunk commit chưa rõ |
-| Remote partitioning | `StepExecutionRequest` cho partition | Dataset + partitionName/range + ownership | Redelivery, mất reply, zombie worker |
-| Remote chunking | `ChunkRequest` chứa item, reader tại manager | Chunk correlation + **item effect key** | Worker commit rồi mất `ChunkResponse` |
-| Multi-threaded step | Chunk threads chia sẻ `StepExecution` | Business item key, checkpoint phù hợp | Chunk hoàn tất/commit không theo thứ tự |
-| Parallel steps | Nhiều logical steps trong một flow | Namespace theo step/operation nếu side effect khác nhau | Hai steps vô tình áp dụng cùng business effect |
-| Remote step (Spring Batch 6.x) | Một whole-step execution được ủy quyền | Step/job logic + business effect keys | Remote step mất kết nối hoặc restart |
+| Local `TaskExecutorPartitionHandler` | Partition `StepExecution` | Dataset + partitionName/range | Restart after uncertain chunk commit |
+| Remote partitioning | Partition `StepExecutionRequest` | Dataset + partitionName/range + ownership | Redelivery, lost reply, zombie worker |
+| Remote chunking | `ChunkRequest` carrying items; reader on manager | Chunk correlation + **item effect key** | Worker commits then loses `ChunkResponse` |
+| Multi-threaded step | Chunk threads sharing `StepExecution` | Business item key, thread-safe checkpointing | Out-of-order chunk completion/commits |
+| Parallel steps | Multiple logical steps in one flow | Step/operation namespace when effects differ | Two steps accidentally applying same effect |
+| Remote step (Spring Batch 6.x) | Delegated whole-step execution | Logical step/job + business effect keys | Remote step disconnect or restart |
 
-**Remote chunking không mặc định có một `StepExecution` riêng cho từng chunk**. Do đó dùng `partitionKey` từ partitioning để dedupe mỗi `ChunkRequest` là sai đơn vị. Với remote chunking, cần correlation/sequence của chunk theo protocol, kết hợp item-level idempotency và checkpoint của manager.
+**Remote chunking does not create a separate `StepExecution` per chunk by default.** Using a partitioning `partitionKey` to deduplicate every `ChunkRequest` targets the wrong granularity. In remote chunking, pair protocol-level chunk correlation/sequences with item-level idempotency and manager checkpoints.
 
-Đối với multi-threaded chunk step, `@StepScope` vẫn theo **StepExecution**, không tự tạo reader/writer mới theo từng thread. Nếu chỉ khóa `read()` mà các chunk commit ngoài thứ tự, checkpoint có thể phức tạp; phải kiểm thử restart và thread safety thay vì tin item ledger giải quyết mọi vấn đề.
+In a multi-threaded chunk step, `@StepScope` remains scoped per **`StepExecution`**, not per thread. Synchronizing `read()` alone while chunks commit out of order complicates checkpoints; test restarts and thread safety directly rather than assuming an item ledger fixes everything.
 
-## 10. Các cửa sổ lỗi và điều gì thực sự được bảo vệ
+## 10. Failure windows and what is actually protected
 
-Giả sử worker xử lý partition P gồm 1.000 item, commit interval 100.
+Suppose a worker processes partition P with 1,000 items at commit interval 100.
 
-| Sự cố | Checkpoint có thể ở đâu? | Ledger/business state | Khi phát lại |
+| Failure | Where might the checkpoint be? | Ledger/business state | On replay |
 | --- | --- | --- | --- |
-| Crash trước khi ghi chunk 3 | Sau chunk 2 | Chunk 3 chưa commit | Có thể xử lý lại chunk 3 |
-| Crash sau ledger INSERT nhưng trước business INSERT, cùng transaction | Sau chunk 2 nếu transaction rollback | Cả ledger và business rollback | Không bỏ sót effect của chunk 3 |
-| Crash sau business INSERT trước commit, cùng transaction | Sau chunk 2 nếu rollback | Cả ledger và business rollback | Replay an toàn |
-| Crash sau commit ledger + business nhưng trước reply | Có thể đã ghi checkpoint mới hoặc chưa, tùy repository transaction | Effect đã tồn tại | Ledger nhận ra duplicate, không ghi thêm |
-| Ledger và business dùng DB/transaction độc lập | Có thể bất kỳ | Hai phía có thể lệch | **Không an toàn** nếu thiếu outbox/reconciliation |
-| Hai worker cùng xử lý P | Cả hai có thể cùng chạy | Unique ledger chặn duplicate item ở cùng DB | Vẫn tốn tài nguyên, cần claim/fencing |
-| `payloadHash` khác trên cùng effect key | Checkpoint tùy lần chạy | Conflict về ý nghĩa nghiệp vụ | **Fail**, không silently skip hay overwrite |
-| HTTP POST thành công trước JDBC rollback | JDBC chưa ghi checkpoint | Side effect HTTP có thể đã tồn tại | API cần key idempotent và status lookup |
-| Claim lease hết hạn, worker cũ chưa dừng | Manager có thể dispatch lại | Effect cần ledger, file/API cần fencing | Không coi hết lease là bằng chứng dừng |
-| Partition DONE được ghi trước khi mọi item commit | Có thể chưa hoàn tất | Dữ liệu thiếu | Có thể **bỏ sót** vì dedup sai cấp |
+| Crash before writing chunk 3 | After chunk 2 | Chunk 3 uncommitted | Can reprocess chunk 3 |
+| Crash after ledger INSERT, before business INSERT (same tx) | After chunk 2 if tx rolls back | Both ledger and business roll back | Chunk 3 effects not lost |
+| Crash after business INSERT before commit (same tx) | After chunk 2 if tx rolls back | Both ledger and business roll back | Safe replay |
+| Crash after ledger + business commit, before reply | Checkpoint may or may not advance depending on repo tx | Effect already exists | Ledger detects duplicate; skips extra write |
+| Ledger and business use separate DBs/transactions | Arbitrary | Two sides can diverge | **Unsafe** without outbox/reconciliation |
+| Two workers process P concurrently | Both may execute | Unique ledger blocks duplicate items in same DB | Still wastes resources; claims/fencing needed |
+| Different `payloadHash` on same effect key | Checkpoint depends on run | Business meaning conflict | **Fail**; never silently skip or overwrite |
+| HTTP POST succeeds before JDBC rollback | JDBC checkpoint unrecorded | HTTP side effect may already exist | API needs idempotency key and status lookup |
+| Claim lease expires; old worker still running | Manager may re-dispatch | DB effects need ledger; files/APIs need fencing | Never treat lease expiry as proof of termination |
+| Partition marked DONE before all items commit | Incomplete | Missing data | Can **drop items** due to wrong-level dedup |
 
-### 10.1. Tại sao “mark partition DONE trước” nguy hiểm?
+### 10.1. Why marking a partition DONE early is dangerous
 
-Nếu registry đánh dấu DONE tại lúc manager **gửi request**, nó đang đo “đã dispatch”, không phải “đã xử lý thành công”. Khi worker crash, controller không thể dùng trạng thái đó để skip phần việc còn thiếu.
+If a registry marks `DONE` when the manager **dispatches the request**, it tracks "dispatched", not "completed successfully". On worker crash, controllers cannot safely skip unfinished work using that status.
 
-Một thiết kế tốt tách:
+A sound design separates:
 
-- `DISPATCHED/CLAIMED`: yêu cầu đã được giao hoặc worker sở hữu.
-- `STEP_COMPLETED`: worker step kết thúc theo framework.
-- `BUSINESS_VERIFIED`: đối soát dữ liệu và side effect đạt yêu cầu.
-- `PUBLISHED`: kết quả cuối đã được công bố theo manifest/version.
+- `DISPATCHED/CLAIMED`: request dispatched or owned by a worker.
+- `STEP_COMPLETED`: worker step finished per framework.
+- `BUSINESS_VERIFIED`: data and side effects passed reconciliation.
+- `PUBLISHED`: final output published per manifest/version.
 
-Không đồng nhất bốn mốc này với một boolean `processed=true`.
+Never collapse these four milestones into one `processed=true` boolean.
 
-### 10.2. Tại sao “ghi ledger trước” chỉ an toàn trong cùng transaction?
+### 10.2. Why "write ledger first" is safe only inside the same transaction
 
-`INSERT ledger` trước `business write` chỉ an toàn khi **cả hai thay đổi cùng commit hoặc rollback**. Nếu ledger được lưu vào DB A còn business action ở HTTP API, crash giữa hai thao tác có thể để lại ledger “DONE” trong khi API chưa từng được gọi. Với external side effect, cần các lựa chọn khác:
+`INSERT ledger` before `business write` is safe only when **both changes commit or roll back together**. If the ledger sits in DB A while the business action calls an HTTP API, crashing in between leaves a `DONE` ledger entry while the API was never called. For external side effects, use other designs:
 
-- API đích nhận và áp dụng idempotency key, trả lại kết quả trước đó nếu yêu cầu lặp.
-- Transactional outbox lưu **ý định phát request** trong DB cùng transaction với dữ liệu nguồn/ledger, relay phát at-least-once, endpoint dedup theo key.
-- Có bảng trạng thái `PENDING/CONFIRMED`, status inquiry và reconciliation cho trường hợp kết quả không rõ.
-- Nếu không có cách đồng bộ trạng thái hoặc bù, không quảng cáo exactly-once.
+- Target API accepts an idempotency key, returning prior outcomes on repeat calls.
+- Transactional outbox records **intent to send** in the same DB transaction as source data/ledger; a relay delivers at-least-once and the endpoint deduplicates by key.
+- State table tracks `PENDING/CONFIRMED`, with status inquiry and reconciliation for ambiguous outcomes.
+- If no synchronization or compensation exists, never advertise exactly-once.
 
-## 11. Idempotency key cho HTTP, message và file output
+## 11. Idempotency keys for HTTP, messages, and file outputs
 
-### 11.1. HTTP POST có side effect
+### 11.1. HTTP POST with side effects
 
-Giả sử worker cần gọi API thanh toán cho mỗi invoice. Không gửi cùng POST với **idempotency key mới mỗi lần retry**:
+Suppose a worker calls a payment API per invoice. Never send a POST with a **new idempotency key on every retry**:
 
 ```text
-Không an toàn:
+Unsafe:
   request attempt 1 -> Idempotency-Key: random-A
   request attempt 2 -> Idempotency-Key: random-B
-  => endpoint có thể tạo hai giao dịch
+  => endpoint may create two transactions
 
-Đúng mục đích:
+Intended:
   request attempt 1 -> Idempotency-Key: pay|invoice-501|operation-v1
   request attempt 2 -> Idempotency-Key: pay|invoice-501|operation-v1
-  => endpoint dedup theo key + kiểm tra payload
+  => endpoint deduplicates by key + verifies payload
 ```
 
-**Điều kiện:** API bên nhận **phải thực sự hỗ trợ** key, có retention đủ dài, lưu status/result atomically với effect và từ chối cùng key nhưng payload khác. Header tự đặt tên `Idempotency-Key` ở client **không tạo idempotency** nếu server không triển khai giao thức tương ứng.
+**Preconditions:** the receiving API **must genuinely implement** the key, retain it long enough, store status/results atomically with the effect, and reject identical keys carrying differing payloads. Sending an `Idempotency-Key` header from the client **creates zero idempotency** unless the server implements the contract.
 
-Không dùng `partitionKey` duy nhất cho từng POST hóa đơn: cả nghìn invoice trong một partition sẽ cùng key và có thể bị server coi là một giao dịch. Hãy dùng **operation + business entity/action key**.
+Never reuse a single `partitionKey` across individual invoice POSTs: thousands of invoices in one partition would share one key and collide as a single transaction on the server. Use **operation + business entity/action keys**.
 
-### 11.2. Message publish và consumer
+### 11.2. Publishing and consuming messages
 
-Nếu worker publish event `InvoiceNormalized` vào Kafka/JMS:
+When a worker publishes `InvoiceNormalized` events to Kafka/JMS:
 
-- Event có **business event ID** ổn định khi phát lại.
-- Consumer dedupe theo event ID với unique key và transaction phù hợp.
-- Producer có thể dùng **transactional outbox** để không mất event khi DB đã commit.
-- Broker ACK không đồng nghĩa consumer đã commit business result; một message có thể được giao lại.
-- Kafka partition/offset hoặc JMSMessageID không phải lúc nào cũng biểu diễn cùng logical event sau republish.
+- Give events a **business event ID** stable across replays.
+- Consumers deduplicate by event ID with unique keys and proper transactions.
+- Producers can use a **transactional outbox** so committed DB state never loses events.
+- Broker ACKs do not mean consumers committed business results; messages can be redelivered.
+- Kafka partitions/offsets or `JMSMessageID`s do not always preserve logical event identity across republishes.
 
-### 11.3. File output và công bố kết quả
+### 11.3. File outputs and publishing results
 
-Một partition ghi file `output/partition7.csv`. Nếu worker A và B cùng mở đường dẫn này, một idempotency ledger trong DB **không ngăn hai file writer ghi đè**.
+Suppose a partition writes `output/partition7.csv`. If Workers A and B both open that path, a DB idempotency ledger **does not stop two file writers from clobbering the file**.
 
-Nên:
+Instead:
 
 ```text
 staging/jobKey/partitionKey/generation-4.part.tmp
 staging/jobKey/partitionKey/generation-5.part.tmp
 
 finalizer:
-  kiểm tra đúng generation thắng
-  kiểm tra checksum/record count
-  publish manifest chứa đúng một version của partition
+  verify winning generation
+  verify checksum/record count
+  publish manifest referencing exactly one version per partition
 ```
 
-Với filesystem hỗ trợ, atomic move cùng filesystem có thể hữu ích; với object storage, rename không nên mặc định coi là atomic. Dùng **immutable output keys + versioned manifest/pointer với conditional write** phù hợp provider. Nếu manager crash trước publish, có thể retry publish theo key ổn định mà không cần ghi lại toàn file.
+On filesystems supporting it, same-filesystem atomic moves help; on object storage, never assume renames are atomic. Use **immutable output keys + versioned manifests/pointers with provider conditional writes**. If the manager crashes before publishing, it can retry publication using stable keys without rewriting the entire file.
 
-## 12. Retry/restart cùng JobInstance và sự khác nhau của rerun
+## 12. Restarting the same JobInstance vs. intentional reruns
 
-### 12.1. Restart công việc bị lỗi
+### 12.1. Restarting a failed job
 
-Spring Batch `JobRepository` lưu `JobInstance` theo tên job và identifying `JobParameters`. Khi job bị `FAILED`/`STOPPED` và restart hợp lệ, framework có thể tạo `JobExecution` mới cho cùng instance; những worker partition đã `COMPLETED` thường được bỏ qua theo chính sách mặc định.
+Spring Batch's `JobRepository` identifies `JobInstance`s by job name and identifying `JobParameters`. On valid restarts after `FAILED`/`STOPPED`, the framework creates a new `JobExecution` for the same instance; already-`COMPLETED` worker partitions are normally skipped by default.
 
-Khi restart:
+On restart:
 
-- Giữ `datasetVersion`, `manifestId` và các identifying parameters gắn với input.
-- Giữ partition keys/names/ranges tương ứng manifest.
-- Mỗi worker `@StepScope` có reader/checkpoint riêng.
-- Idempotency ledger được giữ qua restart, **không dọn chỉ vì JobExecution mới**.
-- Nếu metadata còn `STARTED` sau process crash, dùng quy trình recovery quản trị an toàn, không sửa `VERSION`/`STATUS` bằng SQL mù.
-- Nếu worker remote cũ có thể còn ghi, xác minh đã dừng hoặc có fencing trước khi giao lại.
+- Preserve `datasetVersion`, `manifestId`, and identifying parameters tied to inputs.
+- Preserve partition keys, names, and ranges matching the manifest.
+- Let each `@StepScope` worker hold its own reader/checkpoint.
+- Keep the idempotency ledger across restarts—**never purge it just because a new `JobExecution` started**.
+- If metadata stays `STARTED` after a process crash, use safe administrative recovery rather than blindly editing `VERSION`/`STATUS` via SQL.
+- If a stale remote worker could still write, verify termination or enforce fencing before re-dispatching.
 
-### 12.2. Rerun có chủ đích khác restart
+### 12.2. Intentional reruns differ from restarts
 
-Một lần xử lý lại kỳ dữ liệu vì business correction có thể dùng **operation version** hoặc **dataset version** mới. Phạm vi key phải được thiết kế có chủ ý:
+Reprocessing a period for a business correction can introduce a new **operation version** or **dataset version**. Scope keys intentionally:
 
-| Ý định | Key phù hợp | Điều cần xác minh |
+| Intent | Suitable key | What to verify |
 | --- | --- | --- |
-| Retry cùng request | Giữ nguyên logical key | Payload phải có cùng ý nghĩa |
-| Restart cùng JobInstance | Giữ manifest + partition/item key | Checkpoint và output cũ còn hợp lệ |
-| New JobInstance nhưng cùng dataset/effect | Có thể giữ business effect key | Tránh áp dụng trùng chỉ vì job ID mới |
-| Reprocessing sau sửa rule | Cân nhắc `operationVersion` mới | Phải quyết định update/replace/compensate, không cộng effect hai lần |
-| Kỳ nghiệp vụ mới | Namespace theo business period/version mới | Không xung đột với kỳ cũ |
+| Retry same request | Keep same logical key | Payload retains identical meaning |
+| Restart same `JobInstance` | Keep manifest + partition/item keys | Prior checkpoints and outputs stay valid |
+| New `JobInstance` on same dataset/effect | May keep business effect key | Avoid duplicate effects just because job ID changed |
+| Reprocessing after rule change | Consider new `operationVersion` | Decide update/replace/compensate—never double-add effects |
+| New business period | Namespace by new business period/version | Avoid colliding with prior period |
 
-**Không tự thêm `run.id=System.currentTimeMillis()` làm identifying parameter để “chữa” job stuck**. Nó có thể tạo JobInstance mới, còn ledger nếu scope theo JobInstance ID sẽ không chặn duplicate business effect.
+**Never inject `run.id=System.currentTimeMillis()` as an identifying parameter to "unstick" a failed job.** That creates a new `JobInstance`, and any ledger scoped by `JobInstanceId` will fail to block duplicate business effects.
 
-### 12.3. Retention của ledger là một phần hợp đồng
+### 12.3. Ledger retention is part of the contract
 
-Nếu ledger bị xóa sau 7 ngày nhưng broker có thể redeliver event sau 30 ngày, một request cũ sẽ bị coi là mới. Cần chọn retention **ít nhất bao phủ thời gian replay/retry hợp lệ**, hoặc dựa vào business unique key bền vững hơn.
+If the ledger is purged after 7 days while a broker can redeliver events after 30 days, an old request looks brand new. Size retention to **cover at least the full valid replay/retry window**, or back it with durable business unique keys.
 
-Không giữ raw payload/PII mãi mãi chỉ vì muốn dedup. Có thể lưu tối thiểu effect key, hash, operation version, state và timestamps theo policy; đồng thời có cơ chế archive/purge không làm mất an toàn replay.
+Do not store raw payloads/PII indefinitely solely for deduplication. Store minimal effect keys, hashes, operation versions, states, and timestamps per policy, with archival/purge routines preserving replay safety.
 
-## 13. Phân biệt partition identity với checkpoint
+## 13. Distinguishing partition identity from checkpoints
 
-`StepExecutionContext` có thể lưu:
+`StepExecutionContext` can hold:
 
 ```text
 partitionName: range_1_250
@@ -870,19 +870,19 @@ toId: 250
 reader state: position / count / cursor checkpoint
 ```
 
-`partitionName/fromId/toId` mô tả **đơn vị công việc**. Reader state mô tả **tiến độ bên trong đơn vị đó**.
+`partitionName/fromId/toId` describes **the unit of work**. Reader state describes **progress inside that unit**.
 
-**Không dùng checkpoint vị trí như một idempotency key**, vì:
+**Never use positional checkpoints as idempotency keys**, because:
 
-- Vị trí có thể thay đổi theo reader implementation, skip/filter hoặc dữ liệu nguồn.
-- Cùng item ở partition khác có thể có vị trí khác.
-- Hai processing attempts có thể checkpoint tại các mốc khác nhau dù cùng business effect.
+- Positions shift with reader implementations, skips/filters, or source changes.
+- The same item in a different partition has a different position.
+- Two attempts may checkpoint at different points while triggering the same business effect.
 
-Checkpoint dùng để **tiếp tục hiệu quả**; business effect key dùng để **chặn hiệu lực trùng**. Cả hai cần thiết khi transaction không thể bao trùm toàn bộ pipeline.
+Checkpoints enable **efficient resumption**; business effect keys **prevent duplicate effects**. Both are necessary whenever transactions cannot span the entire pipeline.
 
-## 14. Giám sát JobRepository và ledger
+## 14. Monitoring JobRepository and ledgers
 
-### 14.1. Quan sát các partition StepExecution
+### 14.1. Inspecting partition StepExecutions
 
 ```sql
 SELECT
@@ -903,11 +903,11 @@ WHERE JOB_EXECUTION_ID = ?
 ORDER BY STEP_EXECUTION_ID;
 ```
 
-Trong partitioning, manager step và các worker `normalizeWorker:range_1_250`... đều có metadata. Manager có thể đã tổng hợp counters của worker, vì vậy **không cộng manager count với toàn bộ worker count** để suy số record duy nhất.
+In partitioning, both the manager step and worker steps (`normalizeWorker:range_1_250`...) have rows. The manager may aggregate worker counters, so **never add manager counts to worker counts** to estimate unique records.
 
-`LAST_UPDATED` không phải heartbeat đều đặn. Một worker có thể đang block I/O trong chunk chưa commit mà metadata chưa thay đổi.
+`LAST_UPDATED` is not a steady heartbeat. A worker blocked on I/O mid-chunk shows unchanged metadata until commit/update.
 
-### 14.2. Quan sát partition registry
+### 14.2. Inspecting the partition registry
 
 ```sql
 SELECT
@@ -924,9 +924,9 @@ WHERE job_key = :jobKey
 ORDER BY partition_key;
 ```
 
-Nếu một row `CLAIMED` với lease quá hạn, **đánh dấu SUSPECT**, không tự sửa trạng thái Batch hay giao lại khi chưa kiểm tra worker cũ và fencing/side effects.
+If a `CLAIMED` row has an expired lease, **flag it `SUSPECT`**—do not blindly overwrite Batch states or re-dispatch before verifying old workers and fencing/side effects.
 
-### 14.3. Đếm item effect duy nhất
+### 14.3. Counting unique item effects
 
 ```sql
 SELECT
@@ -938,7 +938,7 @@ WHERE dataset_version = :datasetVersion
 GROUP BY dataset_version, operation;
 ```
 
-`applied_effect_keys` là số effect keys ledger đã commit, **không tự là số invoice đầu vào hợp lệ** nếu một item không có effect, bị filter, hoặc nhiều operations khác nhau. Hãy đối chiếu với bảng business và manifest:
+`applied_effect_keys` counts committed ledger effect keys—**not necessarily valid input invoices** if items produced no effect, were filtered, or triggered multiple operations. Reconcile against the business table and manifest:
 
 ```sql
 SELECT COUNT(*) AS normalized_rows
@@ -946,9 +946,9 @@ FROM normalized_invoice
 WHERE dataset_version = :datasetVersion;
 ```
 
-Với mẫu 1 operation/1 row này, sau khi xử lý thành công, hai count nên khớp khi không có sửa/bỏ sót ngoài hệ thống. Nếu khác, cần điều tra transaction wiring, thao tác bypass ledger, rollback hoặc corruption, **không chỉ sửa số đếm**.
+In this 1-operation/1-row pattern, after successful execution both counts should match unless external edits or omissions occurred. Any mismatch warrants investigating transaction wiring, ledger bypasses, rollbacks, or corruption—**never just patch the counters**.
 
-### 14.4. Phát hiện source ID được gán sai partition
+### 14.4. Detecting source IDs assigned to the wrong partition
 
 ```sql
 SELECT
@@ -960,133 +960,133 @@ GROUP BY first_partition_key
 ORDER BY first_partition_key;
 ```
 
-Kết hợp manifest/range để kiểm tra mỗi `source_id` thuộc đúng partition. Không suy từ một count tổng rằng mọi ranh giới đã được xử lý đúng.
+Cross-check with the manifest/ranges to confirm every `source_id` landed in its intended partition. Never assume from a global total that all boundaries behaved cleanly.
 
-### 14.5. Các metric cần quan sát
+### 14.5. Metrics to monitor
 
-| Metric | Nguồn | Mục đích |
+| Metric | Source | Purpose |
 | --- | --- | --- |
-| Ledger inserts/s và dedup hits/s | Item writer/DB | Có nhiều replay hoặc item phân công trùng? |
-| Payload conflict count | Writer validation | Phát hiện cùng key nhưng nội dung khác |
-| Duplicate claim/failed renew | Claim store | Phát hiện owner cạnh tranh hoặc lease lỗi |
-| Stale generation write rejects | Business sink | Phát hiện zombie worker/fencing |
-| Partition start/finish age | Manager/JobRepository | Có partition bị treo/straggler? |
-| Broker redelivery, queue age | Middleware | Request có phát lại, worker có theo kịp? |
-| JDBC pending, lock wait, deadlocks | DB/connection pool | Ledger unique index có thành bottleneck? |
-| Read/write/commit/rollback count | `StepExecution` | Theo dõi chunk progress |
-| Unique business rows, checksum/số tiền | Data reconciliation | Chống thiếu/trùng tác dụng nghiệp vụ |
-| Throughput items/s, P95/P99 chunk latency | Metrics/APM | Cân bằng an toàn và hiệu năng |
+| Ledger inserts/s and dedup hits/s | Item writer/DB | Are replays or overlapping assignments occurring? |
+| Payload conflict count | Writer validation | Detect identical keys with differing content |
+| Duplicate claims / failed renewals | Claim store | Detect owner contention or lease bugs |
+| Stale generation write rejects | Business sink | Detect zombie workers / fencing hits |
+| Partition start/finish age | Manager / `JobRepository` | Spot stalled partitions / stragglers |
+| Broker redeliveries, queue age | Middleware | Track request replays and worker lag |
+| JDBC pending, lock waits, deadlocks | DB / connection pool | Check if ledger unique index is bottlenecking |
+| Read/write/commit/rollback counts | `StepExecution` | Track chunk progress |
+| Unique business rows, checksum/totals | Data reconciliation | Prevent missing or duplicate business effects |
+| Throughput items/s, P95/P99 chunk latency | Metrics / APM | Balance safety and performance |
 
-Không dùng `partitionKey` hoặc `sourceId` có cardinality cực lớn làm nhãn Prometheus không giới hạn; đưa chúng vào log/tracing có kiểm soát, còn metrics nên aggregate theo operation/result/worker pool.
+Never attach high-cardinality `partitionKey` or `sourceId` values as unbounded Prometheus labels; put them in access-controlled logs/traces while aggregating metrics by operation, outcome, and worker pool.
 
-## 15. Hiệu năng: idempotency ledger có chi phí
+## 15. Performance: idempotency ledgers have overhead
 
-Nếu có 20 triệu items, một insert ledger và một insert business mỗi item có thể tạo hàng chục triệu thao tác index/transaction. Chạy thêm worker sẽ cải thiện thông lượng tới khi **database đích, unique index, WAL/redo, connection pool hoặc lock** trở thành nút thắt.
+At 20 million items, one ledger insert plus one business insert per item generates tens of millions of index/transaction operations. Adding workers improves throughput until **the target database, unique index, WAL/redo log, connection pool, or locks** become the bottleneck.
 
-### 15.1. Những hướng tối ưu có điều kiện
+### 15.1. Conditional optimization strategies
 
-1. **Đo baseline** trước: chunk size 100–500, concurrency từ thấp lên cao, ghi P95/P99 chunk duration và lock wait.
-2. **Giữ transaction ngắn:** ledger và effect phải atomic, nhưng không cần giữ DB transaction mở xuyên HTTP request chậm nếu thiết kế có thể tách giai đoạn.
-3. **Batch/set-based operations:** staging cùng transaction, UPSERT/conditional insert theo tập, output effect có unique key; benchmark plan với dữ liệu thật.
-4. **Chọn khóa đúng:** unique index có kích thước hợp lý, không nhét payload JSON lớn vào khóa.
-5. **Giảm hot key:** tránh mọi worker cập nhật một counter `processed_count` trên cùng row; dùng partition-local counters rồi aggregate.
-6. **Partition registry nhẹ:** heartbeat/renew mỗi vài giây, đừng ghi `BATCH_STEP_EXECUTION` từ background thread để giả lập lease.
-7. **Retention/partition table:** nếu ledger rất lớn, thiết kế theo business period/dataset và điều kiện replay; không xóa dữ liệu quá sớm.
-8. **Bounded concurrency:** executor, broker consumers, HTTP pool, JDBC pool và DB capacity phải cân bằng.
+1. **Measure baseline first:** chunk sizes 100–500, scale concurrency from low to high, log P95/P99 chunk duration and lock waits.
+2. **Keep transactions short:** ledger and effect must stay atomic, yet never hold DB transactions open across slow HTTP calls when stages can be decoupled.
+3. **Batch/set-based operations:** staging tables in the same transaction, set-based UPSERTs/conditional inserts, unique-keyed outputs; benchmark with realistic data.
+4. **Right-size keys:** keep unique indexes compact—never embed large JSON payloads inside keys.
+5. **Avoid hot keys:** avoid all workers updating a single `processed_count` row; use partition-local counters aggregated later.
+6. **Lightweight partition registry:** renew leases every few seconds rather than hammering `BATCH_STEP_EXECUTION` from background threads to simulate leases.
+7. **Retention/partitioned tables:** for massive ledgers, partition by business period/dataset aligned with replay windows without deleting data early.
+8. **Bounded concurrency:** balance executor threads, broker consumers, HTTP pools, JDBC pools, and DB capacity.
 
-### 15.2. Bảng thử nghiệm gợi ý
+### 15.2. Suggested benchmark matrix
 
-| Thử nghiệm | Số partition | Worker thread | Chunk size | Kiểm tra |
+| Trial | Partitions | Worker threads | Chunk size | What to check |
 | --- | ---: | ---: | ---: | --- |
 | A | 4 | 1 | 100 | Baseline transaction/ledger latency |
-| B | 4 | 4 | 100 | Hiệu quả che I/O và DB contention |
-| C | 16 | 4 | 100 | Overhead metadata khi nhiều partition |
-| D | 16 | 8 | 250 | Throughput vs lock wait |
-| E | 32 | 16 | 500 | DB pool/unique index bão hòa? |
-| F | 16 | 8 | 250 | Gửi request trùng 5% để đo dedup hits |
+| B | 4 | 4 | 100 | I/O overlap and DB contention |
+| C | 16 | 4 | 100 | Metadata overhead with more partitions |
+| D | 16 | 8 | 250 | Throughput vs. lock waits |
+| E | 32 | 16 | 500 | DB pool / unique index saturation? |
+| F | 16 | 8 | 250 | Inject 5% duplicates to measure dedup hits |
 
-Không dùng một con số “tăng 16 thread thì nhanh gấp 16”. Nếu database là bottleneck, tăng worker có thể làm **throughput giảm, rollback/deadlock tăng**. Kết quả tối ưu cần được xác nhận cùng fault-injection và so sánh business output, không chỉ tổng thời gian.
+Never extrapolate "16 threads means 16× faster". If the database is the bottleneck, adding workers can **lower throughput while increasing rollbacks and deadlocks**. Validate optimizations alongside fault injection and output reconciliation, not elapsed time alone.
 
-## 16. Những sai lầm điển hình
+## 16. Classic misconceptions
 
-| Ngộ nhận | Hậu quả | Cách làm đúng |
+| Misconception | Consequence | Correct practice |
 | --- | --- | --- |
-| “`partition0` đủ làm khóa toàn hệ thống.” | Collision giữa nhiều job/snapshot | Namespace bằng logical job + dataset + stable range |
-| “Dùng `JobExecutionId` để chống trùng qua restart.” | ID đổi khi restart, effect được coi là mới | Business idempotency key ổn định |
-| “Dùng `StepExecutionId` làm item key.” | Mỗi attempt có thể tạo key khác | Source/business ID + operation |
-| “`gridSize` chính là partition identity.” | Khi đổi grid plan, mapping sai | Frozen manifest + stable partition names |
-| “Có partition key thì không cần item ledger.” | Crash giữa chunk đã commit gây replay trùng | Checkpoint + per-item idempotency |
-| “Có item ledger thì không cần claim/lease.” | Hai worker vẫn đồng thời ghi file/API, tăng contention | Ownership/fencing khi cần |
-| “Lease hết hạn là worker đã dừng.” | Zombie worker có thể ghi | Fencing tại sink hoặc xác minh dừng |
-| “UUID attempt token là fencing token.” | Không có thứ tự và sink không chặn owner cũ | Monotonic generation + conditional write |
-| “Ghi ledger trước rồi commit riêng là an toàn.” | Ledger tồn tại nhưng effect chưa áp dụng | Ledger + effect chung transaction |
-| “HTTP POST có header idempotency thì tự an toàn.” | Server có thể không hỗ trợ hoặc retention ngắn | Kiểm tra contract server và status lookup |
-| “Duplicate response nghĩa là có duplicate business effect.” | Reply có thể được phát lại dù effect chỉ commit một lần | Correlation + idempotent aggregator |
-| “`ON CONFLICT DO NOTHING` giải quyết mọi sai khác.” | Cùng key nhưng payload khác bị bỏ qua | So sánh canonical payload hash và fail |
-| “Job COMPLETED nghĩa mọi business effect đúng.” | Logic có thể skip/filter hoặc write bypass ledger | Reconciliation business keys/checksum |
-| “Dọn ledger ngay khi job xanh.” | Reply/replay đến muộn được coi là yêu cầu mới | Retention phủ replay window |
-| “Chia nhiều partition làm database metadata vô hạn.” | JobRepository/unique index thành bottleneck | Quan sát throughput, lock wait, pool |
-| “@StepScope cho mỗi chunk thread một bean riêng.” | Shared mutable state và checkpoint không an toàn | Scope theo StepExecution; cân nhắc partitioning |
+| "`partition0` works as a global key." | Collisions across jobs and snapshots | Namespace by logical job + dataset + stable range |
+| "Use `JobExecutionId` to dedup across restarts." | ID changes on restart; effects treated as new | Stable business idempotency keys |
+| "Use `StepExecutionId` as an item key." | Each attempt can mint a new key | Source/business ID + operation |
+| "`gridSize` defines partition identity." | Changing grid plan breaks mapping | Frozen manifest + stable partition names |
+| "With a partition key, no item ledger is needed." | Crash mid-partition replays committed chunks | Checkpoints + per-item idempotency |
+| "With an item ledger, no claim/lease is needed." | Two workers still race on files/APIs and add contention | Ownership/fencing where required |
+| "Expired lease proves the worker stopped." | Zombie worker may still write | Target-side fencing or verified shutdown |
+| "A UUID attempt token acts as a fencing token." | Unordered and sink cannot reject stale owners | Monotonic generation + conditional writes |
+| "Writing ledger first in a separate commit is safe." | Ledger exists while effect never applied | Ledger + effect in same transaction |
+| "Adding an HTTP `Idempotency-Key` header is automatically safe." | Server may ignore it or expire keys early | Verify server contract and status lookup |
+| "Duplicate response means duplicate business effect." | Reply may replay even though effect committed once | Correlation + idempotent aggregator |
+| "`ON CONFLICT DO NOTHING` handles all mismatches." | Same key with differing payload silently ignored | Compare canonical payload hashes and fail |
+| "Job COMPLETED proves all business effects are right." | Logic may skip/filter or bypass the ledger | Reconcile business keys and checksums |
+| "Purge ledger immediately when job turns green." | Late replies/replays treated as brand-new requests | Retention covering the full replay window |
+| "More partitions scale metadata infinitely." | `JobRepository`/unique index becomes bottleneck | Measure throughput, lock waits, and pools |
+| "`@StepScope` gives every chunk thread its own bean." | Shared mutable state and unsafe checkpoints | Scoped per `StepExecution`; design thread safety explicitly |
 
-## 17. Runbook khi nghi có partition bị xử lý trùng
+## 17. Runbook when suspecting duplicate partition processing
 
-1. **Xác định công việc:** `logicalJob`, `datasetVersion`, `manifestId`, `partitionKey` và expected range/file version.
-2. **Đối chiếu execution:** lấy `JobInstanceId`, các `JobExecutionId` và `StepExecutionId` liên quan; phân biệt restart với rerun.
-3. **Kiểm tra process còn sống:** worker cũ, worker mới, broker redelivery, heartbeat và owner generation.
-4. **Đóng đường phát lại ngoài kiểm soát:** không giao thêm cùng partition cho tới khi ownership rõ ràng.
-5. **Kiểm tra transaction:** ledger và business sink có chung DB/transaction không? Có side effect HTTP/file/message ngoài transaction không?
-6. **Đối chiếu ledger:** unique keys, hash mismatches, first partition, business output count và dữ liệu nguồn.
-7. **Kiểm tra checkpoint:** trạng thái `ExecutionContext` và StepExecution; đừng tự sửa `VERSION`/`STATUS` để ép job chạy.
-8. **Ngăn zombie writer:** xác minh worker cũ đã dừng hoặc đã bị fencing theo hệ thống đích.
-9. **Khôi phục có kiểm soát:** restart cùng `JobInstance` khi được phép, giữ plan; chỉ replay effect khi có idempotency contract.
-10. **Publish an toàn:** chỉ công bố khi mọi partition được xác nhận và reconciliation business đạt yêu cầu.
-11. **Phòng tái phát:** sửa key scope, broker ACK, transaction wiring, lease/fencing hoặc throughput bottleneck tùy root cause.
+1. **Identify the work:** `logicalJob`, `datasetVersion`, `manifestId`, `partitionKey`, and expected range/file version.
+2. **Trace executions:** gather `JobInstanceId`, related `JobExecutionId`s, and `StepExecutionId`s; separate restarts from reruns.
+3. **Check live processes:** stale workers, new workers, broker redeliveries, heartbeats, and owner generations.
+4. **Halt uncontrolled replays:** stop dispatching the same partition until ownership is clear.
+5. **Inspect transactions:** do the ledger and business sink share one DB/transaction? Are out-of-transaction HTTP/file/message effects involved?
+6. **Reconcile ledgers:** unique keys, hash mismatches, `first_partition_key`, business output counts, and source data.
+7. **Inspect checkpoints:** `ExecutionContext` and `StepExecution` states; never manually patch `VERSION`/`STATUS` to force runs.
+8. **Stop zombie writers:** confirm stale workers exited or are fenced at the destination.
+9. **Recover controllably:** restart the same `JobInstance` when safe, keeping the plan fixed; replay effects only under clear idempotency contracts.
+10. **Publish safely:** publish only after all partitions verify and business reconciliation passes.
+11. **Prevent recurrence:** fix key scoping, broker ACKs, transaction wiring, leases/fencing, or bottlenecks based on root cause.
 
-Một runbook tốt phải chỉ ra **điều kiện dừng khẩn cấp**: khi thấy cùng key nhưng payload hash khác, hai owner đồng thời hoặc sink không bảo vệ side effect quan trọng, nên **fail/hold và điều tra**, không tiếp tục retry cho đến khi trạng thái được hiểu rõ.
+A sound runbook specifies **emergency stop conditions**: whenever the same key shows differing payload hashes, two simultaneous owners appear, or a sink fails to protect critical side effects, **fail/hold and investigate**—never keep retrying until state is understood.
 
-## 18. Bài thực hành: crash và phát lại cùng partition
+## 18. Practice lab: crash and replay of the same partition
 
-**Tình huống:** Job chuẩn hóa 2 triệu hóa đơn trong snapshot `snapshot-2026-11-26-v3`, chia 16 partition. Mỗi worker xử lý chunk 250 và ghi PostgreSQL. Một số request có thể được giao lại khi worker crash hoặc mất reply. Hệ thống yêu cầu không ghi trùng business effect và vẫn restart được từ checkpoint.
+**Scenario:** A job normalizes 2 million invoices in snapshot `snapshot-2026-11-26-v3`, split across 16 partitions. Workers process chunks of 250 and write to PostgreSQL. Requests may be redelivered when workers crash or replies drop. Requirements: zero duplicate business effects and restartable checkpoints.
 
-Các bước:
+Steps:
 
-1. **Xác định key:** tạo contract `logicalJob + datasetVersion + partitionName/range` và `datasetVersion + invoiceId + NORMALIZE_V1`. Giải thích vì sao hai key không thể thay nhau.
-2. **Manifest:** chốt 16 range không chồng lấn, lưu partition keys. Restart phải nhận cùng plan, không tạo range theo dữ liệu thay đổi.
-3. **DB:** tạo hai bảng `batch_item_dedup` và `normalized_invoice` với unique keys như mục 6; xác minh writer dùng chung transaction manager.
-4. **Reader:** dùng `@StepScope` để nhận `fromId/toId`, bật `saveState(true)` và `ORDER BY id` trên snapshot bất biến.
-5. **Replay giống payload:** cố chạy lại cùng hóa đơn sau commit, đo `dedup hit` và xác nhận business effect không tăng.
-6. **Replay khác payload:** dùng cùng key nhưng amount khác, xác nhận worker **FAILED** với thông báo conflict thay vì silently overwrite.
-7. **Crash trước commit:** kill process khi ledger đã insert nhưng chunk chưa commit; xác nhận cả ledger và business write rollback trong cùng transaction.
-8. **Crash sau commit trước reply:** để worker commit rồi chặn reply; khi request được phát lại, xác nhận ledger chặn thêm effect.
-9. **Duplicate partition:** cố ý dispatch cùng `partitionKey` cho hai worker; đo claim conflict và xác minh unique index chống trùng item.
-10. **Zombie worker:** làm owner cũ mất lease nhưng vẫn còn kết nối DB; kiểm thử cách sink từ chối generation cũ **hoặc** xác định giới hạn khiến không thể bật auto-failover.
-11. **Đổi `gridSize`:** thử cho `partition3` nhận range khác ở lần restart; giải thích vì sao phải từ chối thay đổi manifest.
-12. **Thêm JobInstance mới:** dùng identifying `run.id` khác nhưng giữ cùng dataset; quan sát business ledger vẫn chống trùng nếu key theo dataset/effect, trong khi ledger theo JobExecutionId sẽ không chống được.
-13. **External API:** mô phỏng HTTP POST đã xử lý nhưng response timeout; server phải dedupe bằng effect key và có cách tra cứu trạng thái.
-14. **So sánh hiệu năng:** chạy pool 2, 4, 8, 16 và chunk 100/250/500; đo throughput, ledger latency, DB pool pending, deadlock, rollback và duplicate hit ratio.
-15. **Đối soát:** kiểm tra set business keys đầu vào, ledger, bảng đích và các partition `COMPLETED`; không cộng manager counters với worker counters.
-16. **Viết runbook:** mô tả quy trình nghi duplicate, ngưỡng dừng, quyền restart và cách kiểm soát ledger retention.
+1. **Define keys:** specify `logicalJob + datasetVersion + partitionName/range` and `datasetVersion + invoiceId + NORMALIZE_V1`. Explain why the two keys are not interchangeable.
+2. **Manifest:** lock 16 non-overlapping ranges and persist partition keys. Restarts must reuse the exact plan rather than recomputing ranges over shifting data.
+3. **DB:** create `batch_item_dedup` and `normalized_invoice` with unique keys as in Section 6; verify the writer shares the transaction manager.
+4. **Reader:** inject `fromId/toId` via `@StepScope`, enable `saveState(true)`, and sort `ORDER BY id` over an immutable snapshot.
+5. **Replay same payload:** re-run the same invoices post-commit, measure `dedup hit` metrics, and confirm business effects do not grow.
+6. **Replay differing payload:** send the same key with a different amount; confirm the worker becomes `FAILED` with a conflict error instead of silently overwriting.
+7. **Crash before commit:** kill the process after ledger insert before chunk commit; confirm both ledger and business writes roll back together.
+8. **Crash after commit before reply:** let the worker commit and drop the reply; on redelivery, verify the ledger blocks extra effects.
+9. **Duplicate partition:** deliberately dispatch the same `partitionKey` to two workers; measure claim conflicts and confirm the unique index stops item duplicates.
+10. **Zombie worker:** expire the old owner's lease while keeping its DB connection open; test sink rejection of the stale generation **or** document why auto-failover cannot be enabled safely.
+11. **Change `gridSize`:** attempt to give `partition3` a different range on restart; explain why manifest mutations must be rejected.
+12. **New `JobInstance`:** pass a different identifying `run.id` on the same dataset; observe that a dataset/effect-keyed ledger still deduplicates while a `JobExecutionId`-keyed ledger fails.
+13. **External API:** simulate a processed HTTP POST whose response timed out; server must deduplicate by effect key and expose status inquiry.
+14. **Benchmark:** test pool sizes 2, 4, 8, 16 and chunk sizes 100/250/500; record throughput, ledger latency, DB pool pending count, deadlocks, rollbacks, and duplicate hit ratio.
+15. **Reconcile:** verify source business keys, ledger, target table, and `COMPLETED` partitions; never sum manager and worker counters.
+16. **Write runbook:** document suspected-duplicate triage, stop thresholds, restart authority, and ledger retention rules.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. Vì sao `partitionKey` không nên được tạo từ `JobExecutionId` hoặc `StepExecutionId`?
-2. Khi nào phải đưa dataset version và operation version vào key?
-3. Vì sao chỉ có `partitionKey` không đủ chống ghi trùng sau crash giữa nhiều chunk?
-4. Vì sao unique key của `batch_item_dedup` cố ý **không chứa partition key**?
-5. Nếu ledger được commit nhưng business effect chưa commit, có nguy cơ gì khi retry?
-6. Một worker gửi reply muộn sau khi owner generation đổi, manager cần xử lý thế nào?
-7. Claim/lease khác idempotency ở điểm nào? Fencing bảo vệ thêm điều gì?
-8. Vì sao broker at-least-once delivery không có nghĩa business effect exactly once?
-9. Khi nào `ON CONFLICT DO NOTHING` là không đủ và phải so sánh payload hash?
-10. Vì sao `saveState(true)` của reader không thay cho business idempotency ledger?
-11. Multi-threaded step có dùng một `StepExecution` cho nhiều chunk threads không? `@StepScope` có tự tách bean theo thread không?
-12. Với remote chunking, đơn vị công việc cần correlation khác remote partitioning như thế nào?
-13. Vì sao không nên dọn idempotency ledger trước khi hết cửa sổ replay?
-14. Điều kiện nào để một HTTP `Idempotency-Key` thật sự có tác dụng?
-15. Nếu một partition được đánh dấu DONE trước business commit, loại lỗi dữ liệu nào có thể xảy ra?
-16. Những metric nào giúp phân biệt replay bình thường với partition key collision hoặc bug phân vùng?
+1. Why should `partitionKey` never be derived from `JobExecutionId` or `StepExecutionId`?
+2. When must dataset version and operation version be included in keys?
+3. Why is `partitionKey` alone insufficient to stop duplicate writes after a crash mid-way through multiple chunks?
+4. Why does `batch_item_dedup`'s unique key intentionally **exclude the partition key**?
+5. If a ledger commits while the business effect did not, what risk occurs on retry?
+6. When a worker delivers a late reply after owner generation advanced, how must the manager handle it?
+7. How do claims/leases differ from idempotency? What extra protection does fencing add?
+8. Why does broker at-least-once delivery not imply once-only business effects?
+9. When is `ON CONFLICT DO NOTHING` insufficient, requiring payload hash comparison?
+10. Why does reader `saveState(true)` not replace a business idempotency ledger?
+11. Does a multi-threaded step share one `StepExecution` across chunk threads? Does `@StepScope` automatically create one bean per thread?
+12. In remote chunking, how does work-unit correlation differ from remote partitioning?
+13. Why should idempotency ledgers never be purged before the replay window closes?
+14. What conditions are required for an HTTP `Idempotency-Key` to genuinely work?
+15. If a partition is marked `DONE` before business commits, what type of data corruption happens?
+16. Which metrics distinguish normal replays from partition key collisions or partitioning bugs?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
 - [Spring Batch 5.2 — Scaling and Parallel Processing / Partitioning](https://docs.spring.io/spring-batch/reference/5.2/scalability.html).
 - [Spring Batch 5.2 — Domain Language of Batch](https://docs.spring.io/spring-batch/reference/5.2/domain.html).
@@ -1095,7 +1095,7 @@ Các bước:
 - [Spring Batch 5.2 — Late Binding / Step Scope](https://docs.spring.io/spring-batch/reference/5.2/step/late-binding.html).
 - [Spring Batch 5.2 — Batch Meta-Data Schema](https://docs.spring.io/spring-batch/reference/5.2/schema-appendix.html).
 - [Spring Batch 5.2 — Externalizing Batch Process Execution](https://docs.spring.io/spring-batch/reference/5.2/spring-batch-integration/externalizing-execution.html).
-- [PostgreSQL — INSERT và ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html).
+- [PostgreSQL — INSERT and ON CONFLICT](https://www.postgresql.org/docs/current/sql-insert.html).
 - [PostgreSQL — Transaction Isolation](https://www.postgresql.org/docs/current/transaction-iso.html).
 
-**Ghi nhớ:** Idempotency key theo partition phải nhận diện **phần việc logic bất biến** xuyên các lần giao lại, trong khi `attemptGeneration` đại diện **quyền sở hữu hiện tại** và business item key đại diện **tác dụng phụ cần chống trùng**. `JobRepository` cung cấp lifecycle/checkpoint, nhưng không tự bảo vệ mọi side effect ngoài transaction. Với batch song song hoặc phân tán, hãy giữ partition manifest ổn định, ghi ledger và business effect trong cùng transaction khi có thể, kiểm tra payload conflict, dùng claim/fencing nếu chuyển owner và đối soát dữ liệu thật trước khi publish kết quả.
+**Takeaway:** A partition-scoped idempotency key must identify **an immutable logical unit of work** across redeliveries, while `attemptGeneration` tracks **current ownership** and business item keys guard **side effects against duplication**. `JobRepository` provides lifecycle and checkpointing, not automatic protection for out-of-transaction side effects. In parallel or distributed batch jobs, keep partition manifests stable, commit ledgers and business effects in the same transaction whenever possible, check payload conflicts, use claims/fencing across ownership transfers, and reconcile actual data before publishing results.

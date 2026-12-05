@@ -1,191 +1,191 @@
-# Host được phép theo nhu cầu triển khai
+# Allowed Hosts Based on Deployment Needs
 
-## 1. Vì sao phải kiểm soát hostname ở Servlet firewall?
+## 1. Why must hostnames be controlled at the Servlet firewall?
 
-Trong chương **Firewall trên Servlet** của module **SPRING_SECURITY_HTTP_PROTECTION**, người học làm việc với các lớp phòng vệ HTTP và trình duyệt của Spring Security: kiểm tra request qua `HttpFirewall`, định tuyến `SecurityFilterChain`, authentication, authorization, CSRF, CORS, response security headers, CSP, HSTS và quản lý session. Mỗi lớp bảo vệ một ranh giới khác nhau. Kiểm soát hostname là một phần quan trọng của **ranh giới giữa địa chỉ mà client yêu cầu và địa chỉ mà ứng dụng được phép phục vụ**.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, learners work with Spring Security's HTTP and browser defense layers: request checking via `HttpFirewall`, `SecurityFilterChain` routing, authentication, authorization, CSRF, CORS, response security headers, CSP, HSTS, and session management. Each layer guards a different boundary. Hostname control is an important part of the **boundary between the address a client requests and the address an application is permitted to serve**.
 
-Ví dụ hệ thống công bố một ứng dụng tại:
+For example, a system publishes an application at:
 
 ```text
 https://app.example.test
 ```
 
-Client hợp lệ gửi:
+A valid client sends:
 
 ```http
 GET /account HTTP/1.1
 Host: app.example.test
 ```
 
-Nhưng có thể có request với Host khác:
+Yet another request may arrive with a different Host:
 
 ```http
 GET /account HTTP/1.1
 Host: attacker.example
 ```
 
-Nếu backend chấp nhận Host do client tùy ý đưa vào và sử dụng Host đó để tạo **đường dẫn tuyệt đối** trong email khôi phục mật khẩu, redirect đăng nhập, OAuth callback hoặc cache key, kết quả có thể vượt ngoài ý định triển khai. Tên host chứa các ký tự thông thường vẫn có thể là **host không đáng tin**.
+If the backend accepts an arbitrary client-supplied Host and uses that Host to build **absolute URLs** in password-recovery emails, login redirects, OAuth callbacks, or cache keys, outcomes can go far beyond deployment intent. A hostname containing ordinary characters can still be an **untrusted host**.
 
-`StrictHttpFirewall` trên Servlet cung cấp:
+`StrictHttpFirewall` on Servlet provides:
 
 ```java
 void setAllowedHostnames(Predicate<String> allowedHostnames)
 ```
 
-Đây là một cách bổ sung chính sách chấp nhận hostname tại cửa vào `FilterChainProxy`. Theo Javadoc Spring Security, **mặc định cho phép mọi hostname**. Điều này không có nghĩa framework coi mọi host là an toàn cho mọi mục đích; ứng dụng hoặc hạ tầng phải đặt chính sách khi deployment có yêu cầu giới hạn host.
+This adds a hostname acceptance policy at the entrance of `FilterChainProxy`. According to Spring Security Javadoc, **all hostnames are allowed by default**. That does not mean the framework treats every host as safe for every purpose; the application or infrastructure must define a policy whenever deployment requires restricting hosts.
 
-**Điểm mấu chốt:** predicate này đánh giá giá trị `HttpServletRequest.getServerName()` do Servlet request cung cấp, **không phải tự đọc và phân tích mọi biến thể thô của header `Host`, HTTP/2 `:authority` hoặc `X-Forwarded-Host`**. Hostname mà Spring Security nhìn thấy đã chịu ảnh hưởng từ HTTP parser, reverse proxy và các wrappers/filter liên quan.
+**Key takeaway:** this predicate evaluates `HttpServletRequest.getServerName()` exposed by the Servlet request, **not directly reading and parsing every raw variant of the `Host` header, HTTP/2 `:authority`, or `X-Forwarded-Host`**. The hostname Spring Security sees has already been shaped by the HTTP parser, reverse proxy, and relevant wrappers/filters.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vì sao host allowlist giảm rủi ro Host header poisoning, redirect poisoning, cache poisoning và nhầm tenant.
-2. Phân biệt `Host`, HTTP/2 `:authority`, `request.getServerName()`, `getServerPort()`, `getScheme()` và forwarded headers.
-3. Hiểu default `setAllowedHostnames` và vị trí kiểm tra host trong `StrictHttpFirewall`.
-4. Chọn chính sách hostname phù hợp với root domain, subdomain, development, staging, production và internal services.
-5. Viết predicate exact-match, suffix có ranh giới nhãn rõ ràng, case-insensitive khi phù hợp và kiểm soát IDN/IPv6 mà không tạo bypass.
-6. Biết vì sao không thể chỉ dựa vào firewall để xác minh host, TLS SNI, port hoặc nguồn gốc forwarded headers.
-7. Viết unit test và MockMvc test, kiểm tra request qua HTTP server/gateway, phân biệt HTTP parser rejection với `RequestRejectedException`.
-8. Gắn kiểm soát host với CORS, CSRF, HSTS, CSP, session và phân quyền đa tenant mà không trộn trách nhiệm.
-9. Đối chiếu với Reactive/WebFlux để sử dụng đúng firewall API và request abstraction.
+1. Explain why a host allowlist reduces risks of Host header poisoning, redirect poisoning, cache poisoning, and tenant confusion.
+2. Distinguish `Host`, HTTP/2 `:authority`, `request.getServerName()`, `getServerPort()`, `getScheme()`, and forwarded headers.
+3. Understand the default `setAllowedHostnames` and where host checking happens in `StrictHttpFirewall`.
+4. Choose hostname policies matching root domains, subdomains, development, staging, production, and internal services.
+5. Write exact-match predicates, label-boundary suffix checks, case-insensitive checks where appropriate, and IDN/IPv6 controls without creating bypasses.
+6. Recognize why you cannot rely solely on the firewall to verify host, TLS SNI, port, or forwarded-header provenance.
+7. Write unit tests and MockMvc tests, test requests through an HTTP server/gateway, and distinguish HTTP parser rejections from `RequestRejectedException`.
+8. Integrate host control with CORS, CSRF, HSTS, CSP, sessions, and multi-tenant authorization without conflating responsibilities.
+9. Compare with Reactive/WebFlux to use the right firewall API and request abstraction.
 
-## 2. Hostname thuộc ranh giới nào trong HTTP?
+## 2. Which boundary does hostname belong to in HTTP?
 
-Một URL công khai có thể bao gồm:
+A public URL may include:
 
 ```text
 https://app.example.test:8443/portal/admin/reports?format=pdf
 │     │                │    │                     │
 │     │                │    │                     └─ query
-│     │                │    └─ path (có thể gồm context path)
+│     │                │    └─ path (may include context path)
 │     │                └─ port
 │     └─ hostname
 └─ scheme
 ```
 
-Đường dẫn và hostname phục vụ hai câu hỏi khác nhau:
+Path and hostname answer two different questions:
 
-- **Hostname**: request hướng đến authority/site nào? Ứng dụng này có được phục vụ host ấy không?
-- **Path**: request hướng đến route/resource nào **trong** ứng dụng được chọn?
+- **Hostname**: which authority/site is the request targeting? Is this application supposed to serve that host?
+- **Path**: which route/resource **inside** the selected application is the request targeting?
 
-Một rule `/admin/**` của Spring Security thường kiểm tra đường dẫn bên trong ứng dụng, không mặc nhiên kiểm tra host. Một hostname allowlist cũng không biết người dùng có được xem `/admin/reports` hay không.
+A Spring Security `/admin/**` rule typically checks the path inside the application, not the host. Likewise, a hostname allowlist does not know whether a user may view `/admin/reports`.
 
-### 2.1. `Host` trong HTTP/1.1
+### 2.1. `Host` in HTTP/1.1
 
-Client gửi field `Host` để báo host/authority của request:
+Clients send the `Host` field to indicate the request's host/authority:
 
 ```http
 GET /api/orders HTTP/1.1
 Host: api.example.test:443
 ```
 
-Host field có thể kèm port. Tuy nhiên `request.getServerName()` trả phần **server name** theo Servlet API; `request.getServerPort()` là giá trị riêng. **Đừng viết allowlist `app.example.test:443` rồi mặc định nó khớp `getServerName()`.**
+The Host field may include a port. However, `request.getServerName()` returns the **server name** per the Servlet API; `request.getServerPort()` is a separate value. **Never put `app.example.test:443` in the allowlist assuming it matches `getServerName()`.**
 
-HTTP/1.1 có các yêu cầu về sự hiện diện và tính hợp lệ của Host. Một HTTP server chuẩn có thể reject Host thiếu, không hợp lệ hoặc trùng mâu thuẫn **trước khi** request tới Java. Tầng HTTP parser vẫn cần cấu hình đúng; `StrictHttpFirewall` không phải bộ phân tích HTTP/1.1 thay thế.
+HTTP/1.1 specifies requirements for Host presence and validity. A compliant HTTP server can reject missing, invalid, or conflicting duplicate Host fields **before** the request reaches Java. The HTTP parser layer still needs proper configuration; `StrictHttpFirewall` is not a substitute HTTP/1.1 parser.
 
-### 2.2. `:authority` trong HTTP/2 và HTTP/3
+### 2.2. `:authority` in HTTP/2 and HTTP/3
 
-HTTP/2 và HTTP/3 dùng các pseudo-headers/metadata phù hợp với giao thức, trong đó `:authority` tham gia biểu diễn authority. Tầng HTTP server hoặc gateway chuyển thông tin đó thành các thuộc tính request mà Servlet API cung cấp.
+HTTP/2 and HTTP/3 use protocol-appropriate pseudo-headers/metadata, where `:authority` represents the authority. The HTTP server or gateway translates that information into the request properties exposed by the Servlet API.
 
-Không viết:
+Do not write:
 
 ```java
 request.getHeader(":authority")
 ```
 
-rồi xem đây là cách chuẩn để xác định host khi làm việc với Servlet. Pseudo-headers là cấu trúc của HTTP protocol layer, **không phải header nghiệp vụ thông thường**. `request.getServerName()` mới là giá trị `StrictHttpFirewall` xét khi kiểm tra allowed hostname ở implementation tương ứng.
+and treat it as the standard way to determine host in Servlet. Pseudo-headers are HTTP protocol-layer structures, **not ordinary business headers**. `request.getServerName()` is what `StrictHttpFirewall` inspects when checking allowed hostnames in the corresponding implementation.
 
-### 2.3. Hostname, port, scheme và TLS SNI khác nhau
+### 2.3. Hostname, port, scheme, and TLS SNI differ
 
-| Thuộc tính | Nguồn/ý nghĩa thường gặp | Đối chiếu với `setAllowedHostnames` |
+| Property | Common source/meaning | Comparison with `setAllowedHostnames` |
 | --- | --- | --- |
-| `Host` / authority | Host/port client yêu cầu ở tầng HTTP. | Có thể ảnh hưởng server name sau parsing. |
-| `getServerName()` | Server name được Servlet request trình bày. | **Input trực tiếp cho predicate** trong `StrictHttpFirewall`. |
-| `getServerPort()` | Port của request theo Servlet view. | **Không phải** input của `Predicate<String>` này. |
-| `getScheme()` | `http`/`https` theo Servlet view hoặc wrapper. | Không nằm trong predicate hostname. |
-| TLS SNI | Hostname client nêu trong bước bắt tay TLS. | Tầng TLS/ingress quyết định; firewall không trực tiếp xác minh SNI. |
-| `X-Forwarded-Host` | Header do proxy có thể dùng để mô tả host bên ngoài. | Chỉ ảnh hưởng nếu hạ tầng/framework xử lý thành server name trước điểm kiểm tra. |
-| `Forwarded: host=...` | Field chuẩn hóa mô tả thông tin forwarded. | Phụ thuộc trusted proxy và cách áp wrapper/filter. |
+| `Host` / authority | Host/port requested by client at HTTP layer. | Can influence server name after parsing. |
+| `getServerName()` | Server name exposed by the Servlet request. | **Direct input to the predicate** in `StrictHttpFirewall`. |
+| `getServerPort()` | Request port in Servlet view. | **Not** an input to this `Predicate<String>`. |
+| `getScheme()` | `http`/`https` per Servlet view or wrapper. | Not included in the hostname predicate. |
+| TLS SNI | Hostname indicated by client during TLS handshake. | Decided at TLS/ingress layer; firewall does not directly verify SNI. |
+| `X-Forwarded-Host` | Header a proxy may use to describe external host. | Affects server name only if infra/framework resolves it before this checkpoint. |
+| `Forwarded: host=...` | Standardized field describing forwarded info. | Depends on trusted proxies and wrapper/filter application. |
 
-Không khẳng định rằng `setAllowedHostnames` tự xác minh **Host == SNI**, scheme HTTPS, port công khai hoặc Host/Forwarded consistency. Những điều ấy thuộc nhiều tầng khác nhau.
+Never claim `setAllowedHostnames` automatically verifies **Host == SNI**, HTTPS scheme, public port, or Host/Forwarded consistency. Those span multiple layers.
 
-## 3. Vì sao Host header injection/poisoning có thể nguy hiểm?
+## 3. Why can Host header injection/poisoning be dangerous?
 
 ### 3.1. Password-reset link poisoning
 
-Một web app tạo email khôi phục mật khẩu bằng cách xây URL tuyệt đối từ `request.getServerName()`:
+A web app builds a password-recovery email by constructing an absolute URL from `request.getServerName()`:
 
 ```java
-// ANTI-PATTERN: dùng host không xác thực từ request để dựng security link.
+// ANTI-PATTERN: using an unverified request host to build a security link.
 String resetLink = request.getScheme() + "://"
     + request.getServerName()
     + "/reset?token=" + token;
 ```
 
-Nếu endpoint nhận một host giả mạo và chấp nhận nó làm domain public, liên kết có thể trỏ tới domain do bên khác kiểm soát. Tùy flow và cách chuyển phát, đây là rủi ro rò rỉ token hoặc đánh lừa người dùng.
+If the endpoint receives a spoofed host and treats it as the public domain, the link may point to a third-party-controlled domain. Depending on the flow and delivery, this risks leaking tokens or misleading users.
 
-**Giải pháp đáng tin cậy hơn:** sử dụng một **canonical public base URL** do server configuration quản lý để tạo link nhạy cảm. Host allowlist giúp giảm bề mặt rủi ro nhưng không nên được dùng làm nguồn duy nhất cho địa chỉ trong email bảo mật.
+**More reliable solution:** use a server-configured **canonical public base URL** to construct sensitive links. A host allowlist shrinks the risk surface yet should not be the sole source for addresses in security emails.
 
-### 3.2. Open redirect và callback URL
+### 3.2. Open redirects and callback URLs
 
-Nếu một app xây redirect dựa trên Host hoặc `X-Forwarded-Host` không đáng tin:
+If an app constructs redirects from an untrusted Host or `X-Forwarded-Host`:
 
 ```text
 Location: https://attacker.example/login/complete
 ```
 
-một luồng đăng nhập, logout hoặc callback có thể điều hướng sai domain. Đối với OAuth/OIDC, `redirect_uri` phải được xác minh theo client registration/protocol; Host allowlist **không tự thay exact redirect URI checking**.
+a login, logout, or callback flow can redirect to the wrong domain. For OAuth/OIDC, `redirect_uri` must be verified against client registration/protocol rules; a Host allowlist **does not replace exact redirect URI checking**.
 
 ### 3.3. Cache poisoning
 
-Một proxy/cache có thể dùng Host, scheme và path để tạo cache key. Nếu edge cache key và origin routing không thống nhất về host, phản hồi của một host có thể bị trả lại dưới host khác hoặc lưu với khóa không mong đợi.
+A proxy/cache may use Host, scheme, and path to build cache keys. If edge cache keys and origin routing disagree on host, responses for one host can be served under another host or cached under unexpected keys.
 
-Rủi ro cao hơn nếu response chứa URL tuyệt đối, session-specific content hoặc thông tin phụ thuộc tenant. Cần thiết kế cache isolation theo authority, tránh shared caching cho response riêng tư, và test đúng public edge.
+Risk increases when responses contain absolute URLs, session-specific content, or tenant-dependent data. Design cache isolation by authority, avoid shared caching for private responses, and test against the real public edge.
 
 ### 3.4. Multi-tenant domain confusion
 
-Trong nền tảng đa tenant, các tên sau có thể trỏ về cùng backend:
+In a multi-tenant platform, these names might point to the same backend:
 
 ```text
 tenant-a.example.test
 tenant-b.example.test
 ```
 
-Host hợp lệ về cú pháp và cùng thuộc `example.test` **không tự chứng minh** principal có quyền đối với cả hai tenant. Host allowlist chỉ quyết định host **được phép phục vụ**, còn ứng dụng vẫn phải:
+A syntactically valid host under `example.test` **does not prove** the principal has access to both tenants. The host allowlist only decides which hosts **may be served**; the application still must:
 
-- Ánh xạ hostname tới tenant record được quản lý phía server.
-- Xác minh tenant đang active và domain ownership đã được duyệt.
-- Ràng buộc authenticated principal với tenant/resource thực.
-- Ngăn cross-tenant cache/session/cookie leakage.
-- Kiểm tra chuyển tenant qua header, path, token hoặc custom domain.
+- Map the hostname to a server-managed tenant record.
+- Verify the tenant is active and domain ownership is approved.
+- Bind the authenticated principal to the real tenant/resource.
+- Prevent cross-tenant cache/session/cookie leakage.
+- Guard against tenant switching via headers, paths, tokens, or custom domains.
 
-### 3.5. DNS rebinding và internal host exposure
+### 3.5. DNS rebinding and internal host exposure
 
-Một internal web app chỉ nghe trên mạng nội bộ nhưng bị client từ vùng mạng khác gửi `Host` bất ngờ có thể gặp rủi ro tùy network/browser/proxy architecture. Host allowlist có thể là **một lớp giảm thiểu**, nhưng không thay network ACL, authentication, CSRF/Origin protections hoặc bảo vệ DNS rebinding ở hạ tầng.
+An internal web app listening only on an internal network yet receiving an unexpected `Host` from another network zone can face risks depending on network/browser/proxy architecture. A host allowlist can serve as **one mitigation layer**, yet does not replace network ACLs, authentication, CSRF/Origin protections, or infrastructure DNS-rebinding defenses.
 
-Không đưa `localhost` hay toàn bộ IP private ranges vào production allowlist chỉ vì test local cần chúng. Các host/IP nội bộ có thể mở bề mặt truy cập khác với public domain.
+Never place `localhost` or entire private IP ranges into a production allowlist merely because local tests need them. Internal hosts/IPs can expose a different access surface than public domains.
 
-## 4. Cơ chế `StrictHttpFirewall#setAllowedHostnames` thực tế
+## 4. How `StrictHttpFirewall#setAllowedHostnames` works in practice
 
-Theo Spring Security Javadoc và source hiện hành:
+Per current Spring Security Javadoc and source:
 
 ```java
 public void setAllowedHostnames(
     Predicate<String> allowedHostnames)
 ```
 
-Mặc định:
+Default:
 
 ```java
-// Minh họa ý nghĩa default:
+// Illustrates the meaning of default:
 Predicate<String> allowedHostnames = hostname -> true;
 ```
 
-Ở implementation `StrictHttpFirewall` hiện hành, logic kiểm tra host tương ứng:
+In current `StrictHttpFirewall` implementations, the host-checking logic corresponds to:
 
 ```java
-// Pseudocode gần với source, không phải mã đầy đủ của class.
+// Pseudocode close to source, not the full class code.
 String serverName = request.getServerName();
 
 if (serverName != null && !allowedHostnames.test(serverName)) {
@@ -194,74 +194,74 @@ if (serverName != null && !allowedHostnames.test(serverName)) {
 }
 ```
 
-Những điểm cần ghi nhớ:
+Points to remember:
 
-1. **Input là `request.getServerName()`**, không trực tiếp là `getHeader("Host")`.
-2. **`null` được bỏ qua bởi riêng nhánh kiểm tra hostname** ở source tương ứng; đừng dùng setter này làm bằng chứng Host field bắt buộc hiện diện.
-3. Một hostname không nằm trong allowlist có thể gây **`RequestRejectedException` ngay khi `getFirewalledRequest(...)` chạy**, trước chain selection.
-4. Default predicate cho phép mọi host — nếu cần allowlist phải chủ động cấu hình.
-5. Predicate nhận **hostname String**, không có port, scheme, principal, route hoặc tenant context.
-6. Các phiên bản Spring Security có thể thay đổi implementation details; đối chiếu Javadoc/source đúng dependency đang chạy.
+1. **The input is `request.getServerName()`**, not directly `getHeader("Host")`.
+2. **`null` is skipped by that specific hostname-check branch** in the corresponding source; do not use this setter as proof that a Host field is mandatory.
+3. A hostname outside the allowlist can throw **`RequestRejectedException` as soon as `getFirewalledRequest(...)` runs**, before chain selection.
+4. The default predicate allows all hosts — if an allowlist is needed, configure it explicitly.
+5. The predicate receives a **hostname String**, without port, scheme, principal, route, or tenant context.
+6. Spring Security versions may alter implementation details; consult Javadoc/source for the exact dependency in use.
 
-### 4.1. Thứ tự xử lý ở Servlet security
+### 4.1. Processing order in Servlet security
 
 ```mermaid
 flowchart TD
     A["Client: Host / :authority"] --> B["TLS termination / edge / reverse proxy"]
-    B --> C["Servlet container tạo HttpServletRequest"]
-    C --> D["Optional forwarded-header processing theo trust boundary"]
+    B --> C["Servlet container creates HttpServletRequest"]
+    C --> D["Optional forwarded-header processing per trust boundary"]
     D --> E["DelegatingFilterProxy → FilterChainProxy"]
-    E --> F["StrictHttpFirewall kiểm tra HTTP method, path, serverName..."]
-    F --> G{"Host được predicate chấp nhận?"}
-    G -->|Không| R["RequestRejectedException / rejected handler"]
-    G -->|Có| H["FirewalledRequest"]
-    H --> I["SecurityFilterChain matcher và filters"]
+    E --> F["StrictHttpFirewall checks HTTP method, path, serverName..."]
+    F --> G{"Host accepted by predicate?"}
+    G -->|No| R["RequestRejectedException / rejected handler"]
+    G -->|Yes| H["FirewalledRequest"]
+    H --> I["SecurityFilterChain matchers and filters"]
     I --> J["Authentication / CSRF / authorization"]
     J --> K["Controller / service / resource-level authorization"]
     K --> L["Response headers, CSP, HSTS, session policy"]
-    R --> M["Response lỗi tùy handler/tầng"]
+    R --> M["Error response per handler/layer"]
 ```
 
-**Chú ý:** forwarded-header processing không mặc định phải có trước firewall. Thứ tự và cách nó thay `getServerName()` phụ thuộc Spring Boot config, Servlet filter registration hoặc native container/proxy support. Điều cần kiểm chứng là **server name thật sự được Spring Security kiểm tra trong runtime**.
+**Note:** forwarded-header processing is not guaranteed to run before the firewall by default. Ordering and how it alters `getServerName()` depend on Spring Boot config, Servlet filter registration, or native container/proxy support. Always verify the **actual server name inspected by Spring Security at runtime**.
 
-### 4.2. Host check khác với header-name/value check
+### 4.2. Host checks differ from header-name/value checks
 
-Bài trước của chương đã xem `setAllowedHeaderNames` và `setAllowedHeaderValues`. Đây là hai predicates về **ký tự** trong headers được truy cập qua wrapper. Host allowlist kiểm tra **hostname mà Servlet request cung cấp**.
+The previous lesson in this chapter covered `setAllowedHeaderNames` and `setAllowedHeaderValues`. Those are predicates over **characters** in headers accessed via the wrapper. The host allowlist checks the **hostname supplied by the Servlet request**.
 
-Một host `attacker.example` toàn chữ ASCII có thể qua default header character validation nhưng không thuộc host allowlist; đó là hai trách nhiệm khác nhau.
+An ASCII-only host like `attacker.example` passes default header character validation yet fails the host allowlist; those are two separate responsibilities.
 
-### 4.3. Host check không thay các HTTP parser checks
+### 4.3. Host checks do not replace HTTP parser checks
 
-HTTP/1.1 thiếu Host, nhiều Host fields không hợp lệ, cú pháp port sai hoặc HTTP/2 authority mâu thuẫn có thể bị proxy/container từ chối trước Spring Security. Đặc biệt nhánh `serverName != null` trong source chứng minh **chỉ riêng allowed-host predicate không phải bộ xác minh bắt buộc Host header**.
+Missing Host in HTTP/1.1, invalid duplicate Host fields, malformed port syntax, or conflicting HTTP/2 authorities can be rejected by the proxy/container before Spring Security. In particular, the `serverName != null` branch in source proves **the allowed-host predicate alone does not enforce Host header presence**.
 
-## 5. Chọn allowlist theo deployment thay vì sao chép cấu hình máy khác
+## 5. Choose an allowlist per deployment rather than copying another machine's config
 
-Hostname policy phải xuất phát từ **topology thực tế**.
+Hostname policy must derive from **actual topology**.
 
-| Deployment | Host public hợp lệ (minh họa) | Cần cân nhắc |
+| Deployment | Valid public hosts (illustrative) | Considerations |
 | --- | --- | --- |
-| Dev local | `localhost`, `127.0.0.1` | Chỉ dùng trong dev/test, khác production. |
-| Staging | `staging.example.test` | Test hostname và HTTPS/SNI staging. |
-| Production single domain | `app.example.test` | Exact-match, alias và redirect canonical domain. |
-| Production nhiều service | `app.example.test`, `api.example.test` | Service nào thực sự nhận host nào? |
-| Admin riêng | `admin.example.test` | Không phải chỉ cho domain admin là đủ; còn auth/MFA/authorization/network control. |
-| Multi-tenant subdomain | `tenant-a.example.test`, `tenant-b.example.test` | Registry active tenants, domain verification, tenant isolation. |
-| Custom domains | `customer-owned.example` | Xác minh quyền sở hữu và lifecycle khi domain đổi chủ. |
-| Backend behind ingress | Có thể thấy `backend.local` thay vì host public | Phải xác định host được Servlet nhìn thấy theo routing/proxy. |
-| Blue/green/canary | Host canary có thể khác | Review alias và cutover; tránh whitelist rộng lâu dài. |
-| Internal health check | `localhost`, pod/service DNS, hostname health riêng | Giới hạn môi trường, authentication/network và health endpoint. |
+| Local dev | `localhost`, `127.0.0.1` | Use only in dev/test, distinct from production. |
+| Staging | `staging.example.test` | Test staging hostname and HTTPS/SNI. |
+| Single-domain production | `app.example.test` | Exact-match, aliases, and canonical domain redirects. |
+| Multi-service production | `app.example.test`, `api.example.test` | Which service truly serves which host? |
+| Dedicated admin | `admin.example.test` | Domain alone is insufficient; also auth/MFA/authorization/network controls. |
+| Multi-tenant subdomains | `tenant-a.example.test`, `tenant-b.example.test` | Active tenant registry, domain verification, tenant isolation. |
+| Custom domains | `customer-owned.example` | Ownership verification and lifecycle when domains change hands. |
+| Backend behind ingress | May see `backend.local` instead of public host | Identify the host Servlet sees per routing/proxy. |
+| Blue/green/canary | Canary host may differ | Review aliases and cutover; avoid permanent broad whitelists. |
+| Internal health check | `localhost`, pod/service DNS, dedicated health hostname | Restrict by environment, auth/network, and health endpoints. |
 
-**Không lấy danh sách trên làm cấu hình production.** Tên miền trong ví dụ chỉ mang tính minh họa. Cần lập danh sách host mà backend thật sự phải phục vụ tại điểm `StrictHttpFirewall` xét `getServerName()`.
+**Do not copy the list above directly as production config.** Domain names in examples are illustrative. Compile the list of hosts your backend actually serves at the point `StrictHttpFirewall` reads `getServerName()`.
 
-### 5.1. Root domain và subdomain khác nhau
+### 5.1. Root domains and subdomains differ
 
-`example.test` không đồng nhất với `app.example.test`. Nếu app chỉ phục vụ `app.example.test`, không nên tự cho phép mọi subdomain hoặc root domain chỉ để "phòng trường hợp cần".
+`example.test` is not the same as `app.example.test`. If an app serves only `app.example.test`, do not allow all subdomains or the root domain "just in case".
 
-Đối với các tên liên quan web login, `www.example.test` và `example.test` có thể cần xử lý alias/redirect. Chọn **một canonical public URL** và thiết kế redirect từ alias ở ingress nếu có thể, thay vì để ứng dụng phát link tùy biến theo Host nhận được.
+For web-login names, `www.example.test` and `example.test` may need alias/redirect handling. Pick **one canonical public URL** and configure redirects from aliases at ingress if possible, rather than letting the app generate arbitrary links from incoming Host headers.
 
-### 5.2. Đừng đưa host thuộc môi trường khác vào cùng allowlist vô điều kiện
+### 5.2. Do not unconditionally mix hosts from different environments in one allowlist
 
-Ví dụ một production service nhận mọi host:
+For example, a production service accepting all of:
 
 ```text
 localhost
@@ -271,17 +271,17 @@ app.example.test
 *.example.test
 ```
 
-sẽ khó audit và có thể làm lộ các route nội bộ, thử nghiệm hoặc tenant chưa được xác thực. Tách allowlist theo **environment configuration**, với test và review khi deploy.
+is hard to audit and can expose internal routes, test hosts, or unverified tenants. Separate allowlists by **environment configuration**, with tests and review on deploy.
 
 ### 5.3. Blue/green deployments
 
-Trong lúc chuyển traffic, có thể cần alias tạm thời. Đặt thời hạn loại bỏ alias, bảo đảm TLS certificate và ingress routing tương thích. Không giữ một wildcard vô hạn chỉ vì từng có một buổi canary deployment.
+During traffic shifts, temporary aliases may be needed. Set an expiration to remove aliases and ensure TLS certificates and ingress routing align. Never leave an open-ended wildcard just because of one past canary deployment.
 
-## 6. Cấu hình exact-match theo host rõ ràng
+## 6. Configuring explicit exact-match hosts
 
-Cách dễ review nhất thường là **tập tên host chính xác**, so sánh không phân biệt hoa/thường đối với DNS names.
+The easiest approach to audit is usually an **exact set of hostnames**, compared case-insensitively for DNS names.
 
-Ví dụ Spring Security Servlet 6.x/7.x:
+Spring Security Servlet 6.x/7.x example:
 
 ```java
 import java.util.Locale;
@@ -317,19 +317,19 @@ class AllowedHostsFirewallConfig {
 }
 ```
 
-Điều quan trọng trong ví dụ:
+Key points in this example:
 
-- Host được đối chiếu với tập **cố định do server quản lý**.
-- DNS hostname không phân biệt hoa/thường, nên dùng `Locale.ROOT` thay vì locale người dùng.
-- Không dùng `contains`/`startsWith`/suffix chưa có ranh giới nhãn.
-- Không mở host `localhost` hoặc staging trong production nếu không có nhu cầu.
-- Chỉ thay host policy, **không nới** kiểm tra URL encoded slash, semicolon, HTTP method hoặc header characters.
+- Hosts are matched against a **fixed server-managed set**.
+- DNS hostnames are case-insensitive, so use `Locale.ROOT` rather than user locale.
+- Do not use `contains`/`startsWith`/suffixes without label boundaries.
+- Do not open `localhost` or staging in production without a real need.
+- Only changes host policy, **without relaxing** URL encoded slashes, semicolons, HTTP methods, or header characters.
 
-**Giới hạn:** đoạn minh họa thực hiện lower-case đơn giản, không tự xác minh toàn bộ DNS grammar, IDNA, trailing-dot, IPv6 hoặc proxy trust. Nếu hệ thống hỗ trợ các dạng đó, cần định nghĩa và test chính sách canonical host riêng.
+**Limitation:** the snippet performs simple lowercasing without validating full DNS grammar, IDNA, trailing dots, IPv6, or proxy trust. If your system supports those forms, define and test dedicated canonical-host policies.
 
-### 6.1. Đặt firewall vào `WebSecurityCustomizer`
+### 6.1. Placing the firewall in `WebSecurityCustomizer`
 
-Một cách cấu hình khác:
+Another configuration approach:
 
 ```java
 import java.util.Locale;
@@ -361,37 +361,37 @@ class AllowedHostsWebCustomizerConfig {
 }
 ```
 
-**Không kích hoạt đồng thời hai class cấu hình firewall của mục 6 và 6.1** rồi đoán bean/customizer nào thắng. Chọn **một** điểm cấu hình thống nhất theo version/project và xác nhận `FilterChainProxy` thực sự dùng predicate đó.
+**Do not enable both firewall configuration classes from sections 6 and 6.1 simultaneously** and guess which bean/customizer wins. Pick **one** unified configuration point per version/project and verify `FilterChainProxy` actually uses that predicate.
 
-### 6.2. Mặc định không cần thay tất cả các rule khác
+### 6.2. Default does not require changing all other rules
 
-Đừng viết:
+Do not write:
 
 ```java
-// ANTI-PATTERN: host allowlist không đòi hỏi nới các rule khác.
+// ANTI-PATTERN: a host allowlist does not require relaxing other rules.
 firewall.setAllowSemicolon(true);
 firewall.setAllowUrlEncodedSlash(true);
 firewall.setUnsafeAllowAnyHttpMethod(true);
 ```
 
-Không có quan hệ bắt buộc giữa host allowlist và việc mở URL normalization/HTTP methods. Nới đồng thời nhiều quy tắc sẽ làm khó xác định chính sách nào thực sự gây lỗi.
+There is no mandatory link between a host allowlist and opening URL normalization/HTTP methods. Relaxing multiple rules together makes it harder to tell which policy actually caused an issue.
 
-### 6.3. Vì sao host predicate không có request context?
+### 6.3. Why does the host predicate lack request context?
 
-Chữ ký là `Predicate<String>`, không phải `BiPredicate<HttpServletRequest, String>`. Nó không tự có principal, route hoặc request scheme/port. Không dùng biến toàn cục hoặc `ThreadLocal` để “nhét” tenant ID vào predicate rồi tạo behavior khó dự đoán.
+The signature is `Predicate<String>`, not `BiPredicate<HttpServletRequest, String>`. It carries no principal, route, or request scheme/port. Never use global variables or `ThreadLocal` to "smuggle" tenant IDs into the predicate and create unpredictable behavior.
 
-Nếu chính sách cần tenant, user, path hay client certificate, hãy xử lý ở tầng phù hợp sau bước xác định host hợp lệ, với một contract và tests riêng.
+If a policy depends on tenant, user, path, or client certificates, enforce it at the appropriate layer after host validation, with a clear contract and dedicated tests.
 
-## 7. So sánh hostname: tránh những cách kiểm tra dễ bypass
+## 7. Hostname comparison: avoid bypass-prone checks
 
-### 7.1. Sai lầm `endsWith("example.test")`
+### 7.1. The `endsWith("example.test")` mistake
 
 ```java
 // ANTI-PATTERN.
 return host.endsWith("example.test");
 ```
 
-Predicate này có thể cho phép:
+This predicate can permit:
 
 ```text
 notexample.test
@@ -399,13 +399,13 @@ attackerexample.test
 other-example.test
 ```
 
-vì chúng kết thúc bằng cùng chuỗi ký tự mà không có **ranh giới DNS label**.
+because they end with the same character sequence without a **DNS label boundary**.
 
-Nếu business muốn chấp nhận root domain và các subdomains thật, cần phân biệt root và dấu chấm trước suffix.
+If business logic intends to accept a root domain and genuine subdomains, distinguish the root from a dot preceding the suffix.
 
-### 7.2. Suffix check có ranh giới nhãn
+### 7.2. Label-bounded suffix check
 
-Ví dụ **chỉ phù hợp khi toàn bộ subdomains đã thuộc phạm vi tin cậy**:
+Example **suitable only when all subdomains are within the trusted scope**:
 
 ```java
 import java.util.Locale;
@@ -422,55 +422,55 @@ boolean isUnderApprovedZone(String hostname) {
 }
 ```
 
-Đoạn này **khắc phục lỗi `notexample.test`** nhưng **không tự bảo vệ** khỏi subdomain takeover, tenant không active hoặc user tự tạo `evil.example.test` bên dưới zone bạn cho phép. Suffix check chỉ xác minh **phạm vi tên** chứ không chứng minh host được triển khai hợp lệ.
+This **fixes `notexample.test`** yet **does not protect** against subdomain takeover, inactive tenants, or users registering `evil.example.test` under an allowed zone. Suffix checks only verify **name scope**, not that a host is legitimately provisioned.
 
-Nếu bạn chỉ muốn các host đã đăng ký, **ưu tiên exact-match registry**. Một wildcard là lựa chọn chính sách rộng, cần chứng minh rằng mọi hostname dưới domain đều do tổ chức kiểm soát và được app phục vụ an toàn.
+If you only want registered hosts, **prefer an exact-match registry**. A wildcard is a broad policy choice requiring proof that every hostname under that domain is controlled by the organization and safely served by the app.
 
-### 7.3. Sai lầm `startsWith("app.")`
+### 7.3. The `startsWith("app.")` mistake
 
-`app.attacker.example` cũng bắt đầu bằng `app.`. Phải biết **đầy đủ DNS suffix**, không chỉ prefix thân thiện. Tương tự, `host.contains("example.test")` có thể khớp những chuỗi không thuộc domain bạn quản lý.
+`app.attacker.example` also starts with `app.`. You must verify the **full DNS suffix**, not just a friendly prefix. Similarly, `host.contains("example.test")` can match strings outside domains you control.
 
 ### 7.4. Trailing dot
 
-Trong DNS, hostname có thể được biểu diễn dạng fully qualified với dấu chấm cuối:
+In DNS, hostnames can be written in fully qualified form with a trailing dot:
 
 ```text
 app.example.test
 app.example.test.
 ```
 
-Một số hệ thống coi hai dạng trỏ cùng tên DNS, nhưng browser, cookie scope, origin comparison, TLS validation và proxy routing có thể khác biệt theo thực tế. Bạn cần **quyết định chính sách rõ ràng**:
+Some systems treat both as the same DNS name, yet browsers, cookie scopes, origin comparisons, TLS validation, and proxy routing can behave differently in practice. Make an **explicit policy decision**:
 
-- **Fail closed** và chỉ chấp nhận dạng canonical không có trailing dot.
-- Hoặc canonicalize theo hợp đồng đã review, rồi test redirects, cookies, origin và TLS trên toàn pipeline.
+- **Fail closed** and accept only the canonical form without a trailing dot.
+- Or canonicalize under a reviewed contract, then test redirects, cookies, origins, and TLS end-to-end.
 
-Đừng mặc định bỏ trailing dot trong tất cả môi trường vì có thể tạo alias bất ngờ.
+Never strip trailing dots across all environments by default, as it can create unexpected aliases.
 
-### 7.5. Port không nằm trong tên host của predicate
+### 7.5. Port is not part of the predicate's hostname
 
-`Host: app.example.test:8443` không đồng nghĩa `request.getServerName() == "app.example.test:8443"`. Port được Servlet trình bày riêng qua `getServerPort()` theo parser/wrapper.
+`Host: app.example.test:8443` does not make `request.getServerName() == "app.example.test:8443"`. Port is exposed separately by Servlet via `getServerPort()` per parser/wrapper.
 
-Nếu policy yêu cầu chỉ HTTPS port 443 công khai, hãy đặt **listener/ingress/route policy** tương ứng, kiểm tra scheme/port và forwarded trust ở tầng phù hợp. Predicate `Predicate<String>` này không thể tự xác minh port hoặc TLS.
+If policy mandates only public HTTPS port 443, configure the corresponding **listener/ingress/route policy**, checking scheme/port and forwarded trust at the appropriate layer. This `Predicate<String>` cannot verify ports or TLS on its own.
 
-## 8. Internationalized Domain Names (IDN), Unicode và Punycode
+## 8. Internationalized Domain Names (IDN), Unicode, and Punycode
 
-Tên miền quốc tế hóa có thể được biểu diễn bằng Unicode ở mức giao diện hoặc **ASCII Compatible Encoding** (A-label, thường có tiền tố `xn--`) khi đi qua DNS/protocol.
+Internationalized domain names can be represented in Unicode at the UI level or **ASCII Compatible Encoding** (A-label, typically prefixed with `xn--`) across DNS/protocols.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
-Tên hiển thị Unicode  → IDNA conversion → A-label xn--...
+Unicode display name  → IDNA conversion → A-label xn--...
 ```
 
-### 8.1. Không so Unicode host tùy tiện
+### 8.1. Do not compare Unicode hosts arbitrarily
 
-Một Java `String` chứa ký tự Unicode được định nghĩa **không tự là tên DNS hợp lệ hoặc đáng tin**. Mã hóa IDNA có quy tắc riêng; những ký tự confusable có thể làm người xem nhầm tên.
+A Java `String` containing assigned Unicode characters **is not automatically a valid or trusted DNS name**. IDNA encoding has specific rules; confusable characters can mislead users.
 
-Nếu ứng dụng cần IDN, cần một **canonicalization policy được chỉ định rõ** và áp dụng nhất quán từ DNS/certificate registration tới ingress, Servlet và tenant registry.
+If an application needs IDNs, define an **explicitly specified canonicalization policy** and apply it consistently from DNS/certificate registration through ingress, Servlet, and the tenant registry.
 
-### 8.2. Ví dụ chuẩn hóa IDN có kiểm soát
+### 8.2. Controlled IDN normalization example
 
-Một helper minh họa cho **DNS hostname**, không dành cho IPv6 literal:
+An illustrative helper for **DNS hostnames**, not intended for IPv6 literals:
 
 ```java
 import java.net.IDN;
@@ -486,15 +486,15 @@ String canonicalDnsName(String host) {
 }
 ```
 
-**Không áp dụng helper này mù quáng cho mọi giá trị `getServerName()`.** Cần tách IPv4/IPv6, kiểm tra label lengths, empty labels, trailing dot, tên đã được parse/validated bởi server và IDNA profile được hạ tầng sử dụng. `java.net.IDN` cũng có giới hạn/phân kỳ với những phiên bản Unicode/IDNA khác; nếu doanh nghiệp cần hỗ trợ domain quốc tế hóa, phải có test case từ registry thực và kiểm chứng trên edge.
+**Never apply this helper blindly to every `getServerName()` value.** Separate IPv4/IPv6, check label lengths, empty labels, trailing dots, server-parsed/validated names, and the IDNA profile used by your infrastructure. `java.net.IDN` also has version/profile differences across Unicode/IDNA specs; if your business supports internationalized domains, include test cases from real registries and verify at the edge.
 
-### 8.3. Không dùng Unicode normalization để bỏ qua domain ownership
+### 8.3. Do not use Unicode normalization to bypass domain ownership
 
-Không chấp nhận một tên chỉ vì nó *trông giống* host hợp lệ. Một hostname muốn được đưa vào production allowlist phải qua DNS/domain ownership và TLS/ingress provisioning hợp lệ; tên hiển thị người dùng không phải bằng chứng.
+Never accept a name simply because it *looks like* a valid host. Any hostname placed into a production allowlist must pass DNS/domain ownership and valid TLS/ingress provisioning; display names are not proof.
 
-## 9. IPv4, IPv6, localhost và internal hostnames
+## 9. IPv4, IPv6, localhost, and internal hostnames
 
-Một backend có thể được truy cập qua:
+A backend may be reached via:
 
 ```text
 localhost
@@ -504,32 +504,32 @@ service.namespace.svc.cluster.local
 app.example.test
 ```
 
-Điểm cần cẩn thận là **`getServerName()` có thể trình bày IP literal theo cách tùy Servlet parser/connector**; riêng IPv6 có dấu ngoặc trong URI authority nhưng server name API có thể có representation khác.
+Be careful: **`getServerName()` may represent IP literals differently depending on the Servlet parser/connector**; in particular, IPv6 uses brackets in URI authorities while server-name APIs may use another representation.
 
-### 9.1. Localhost chỉ nên cho đúng môi trường
+### 9.1. Allow localhost only in the right environment
 
-Nếu app production phục vụ web public tại `app.example.test`, việc cho phép `localhost` thường không cần thiết. Nếu health checks chạy nội bộ theo `localhost`, hãy cân nhắc:
+If a production app serves public web traffic at `app.example.test`, allowing `localhost` publicly is usually unnecessary. If internal health checks use `localhost`, consider:
 
-- Cấu hình health listener/management port riêng.
-- Internal network authentication/ACL.
-- Dùng hostname health được chỉ định rõ nếu phù hợp.
-- Tách production external policy khỏi test/dev policy.
+- Configuring a separate health listener/management port.
+- Internal network authentication/ACLs.
+- Using an explicitly designated health hostname if appropriate.
+- Separating production external policies from test/dev policies.
 
-Không “chữa” một health check đang lỗi bằng wildcard tất cả hosts nếu có thể sửa chính Host mà health checker dùng.
+Never "fix" a failing health check by wildcarding all hosts when you can fix the exact Host sent by the health checker.
 
-### 9.2. IPv6 và dấu ngoặc
+### 9.2. IPv6 and brackets
 
-Đừng so raw `Host: [::1]:8080` với `getServerName()` rồi kết luận framework sai khi chuỗi khác nhau; HTTP authority có bracket/port, còn Servlet request cung cấp các trường đã được parser xử lý.
+Do not compare raw `Host: [::1]:8080` to `getServerName()` and assume the framework is broken when strings differ; HTTP authorities include brackets/ports, while Servlet requests expose parser-processed fields.
 
-Nếu IP literal là yêu cầu thật, tạo testcase cho chính connector/version, và dùng exact entries theo representation thực. Không viết một regex quá rộng có thể vô tình cho phép những dạng authority malformed.
+If IP literals are a genuine requirement, write test cases against your exact connector/version and use exact entries matching the real representation. Never write an overly broad regex that accidentally permits malformed authorities.
 
-### 9.3. DNS/IP allowlist không thay IP source ACL
+### 9.3. DNS/IP allowlist does not replace IP source ACLs
 
-Hostname là **địa chỉ đích** mà request hướng tới; client IP hoặc mạng nguồn là điều khác. Một host allowlist **không chứng minh** request đến từ internal network. Sử dụng network ACL/firewall, mTLS, VPN, authentication hoặc proxy trust policy phù hợp nếu chỉ những callers nhất định được phép truy cập.
+Hostname is the **target address** requested; client IP or source network is something else. A host allowlist **does not prove** a request came from the internal network. Use network ACLs/firewalls, mTLS, VPNs, authentication, or proper proxy trust policies when only specific callers may connect.
 
-## 10. Reverse proxy, Ingress và forwarded headers
+## 10. Reverse proxy, Ingress, and forwarded headers
 
-Deployment thực thường có topology:
+Real deployments typically have a topology like:
 
 ```text
 Browser HTTPS
@@ -544,82 +544,82 @@ Ingress / NGINX / Envoy
 Spring Boot Servlet application (Tomcat / Jetty / Undertow)
 ```
 
-Mỗi tầng có thể dùng một hostname khác nhau:
+Each layer may use a different hostname:
 
 ```text
 Public Host:        app.example.test
 Gateway upstream:   protection-service.internal
-Backend serverName: app.example.test   hoặc protection-service.internal
+Backend serverName: app.example.test   or protection-service.internal
 ```
 
-Kết quả thực phụ thuộc gateway có **preserve/overwrite Host**, dùng Forwarded/`X-Forwarded-Host`, và Servlet request có được wrapped bởi một cơ chế forwarded-header processing hay không.
+Actual outcomes depend on whether the gateway **preserves/overwrites Host**, sets `Forwarded`/`X-Forwarded-Host`, and whether Servlet requests are wrapped by forwarded-header processing.
 
-### 10.1. Host header và `X-Forwarded-Host` khác nguồn tin cậy
+### 10.1. Host header and `X-Forwarded-Host` differ in trust provenance
 
-Client có thể tự gửi:
+A client can send on its own:
 
 ```http
 X-Forwarded-Host: attacker.example
 X-Forwarded-Proto: https
 ```
 
-Nếu backend tin bất kỳ forwarded header nào do Internet gửi, host allowlist có thể kiểm tra hoặc tạo URL dựa trên **dữ liệu không đáng tin**. Các headers này chỉ nên được chấp nhận từ **trusted proxy**.
+If the backend trusts arbitrary Internet-sent forwarded headers, the host allowlist or URL builders can operate on **untrusted data**. These headers must only be accepted from **trusted proxies**.
 
-Thông thường ingress cần **loại bỏ hoặc ghi đè** các forwarded headers do client tự khai báo trước khi chuyển vào internal network. Sau đó backend mới có thể tin những headers được proxy đáng tin bổ sung theo một hợp đồng cấu hình.
+Typically, ingress must **strip or overwrite** client-supplied forwarded headers before forwarding into the internal network. Only then can the backend trust headers added by the trusted proxy under a configured contract.
 
-### 10.2. `ForwardedHeaderFilter` và native server support
+### 10.2. `ForwardedHeaderFilter` and native server support
 
-Trong Spring Framework Servlet, `ForwardedHeaderFilter` có thể làm các API request như `getServerName()`, `getServerPort()`, `getScheme()` phản ánh thông tin forwarded theo cấu hình và vị trí của filter.
+In Spring Framework Servlet, `ForwardedHeaderFilter` can make request APIs like `getServerName()`, `getServerPort()`, and `getScheme()` reflect forwarded info depending on configuration and filter position.
 
-Spring Boot có các chiến lược xử lý forwarded headers, tùy version/deployment; một số setup dùng filter của Spring, một số dùng native server support như Tomcat `RemoteIpValve`. Cấu hình và filter order **quyết định Spring Security thấy hostname nào**.
+Spring Boot offers forwarded-header strategies depending on version/deployment; some setups use Spring's filter, while others use native server support like Tomcat's `RemoteIpValve`. Configuration and filter ordering **determine which hostname Spring Security sees**.
 
-Đừng kết luận “`setAllowedHostnames` sẽ kiểm tra public host” khi chưa kiểm tra:
+Do not assume "`setAllowedHostnames` checks the public host" without verifying:
 
-1. Proxy có giữ Host public khi gọi backend không?
-2. Trusted headers do ai tạo, và client có thể spoof không?
-3. Forwarded handling xảy ra **trước hay sau** `FilterChainProxy`?
-4. `getServerName()` ở điểm firewall trả gì?
-5. `getServerPort()` và scheme có phù hợp public HTTPS không?
-6. Ingress có direct-to-backend bypass route nào không?
+1. Does the proxy preserve the public Host when calling the backend?
+2. Who creates trusted headers, and can clients spoof them?
+3. Does forwarded handling run **before or after** `FilterChainProxy`?
+4. What does `getServerName()` return at the firewall checkpoint?
+5. Do `getServerPort()` and scheme match public HTTPS?
+6. Does ingress have any direct-to-backend bypass routes?
 
-### 10.3. Ví dụ cấu hình Spring Boot chỉ để định hướng
+### 10.3. Spring Boot configuration example for guidance only
 
-Trong một ứng dụng được triển khai sau trusted proxy, có thể cần:
+In an application deployed behind a trusted proxy, you might need:
 
 ```properties
-# Ví dụ một chiến lược framework-level.
-# Chỉ bật khi hạ tầng có hợp đồng forwarded headers được bảo vệ.
+# Example of a framework-level strategy.
+# Enable only when infrastructure enforces a protected forwarded-headers contract.
 server.forward-headers-strategy=framework
 ```
 
-Đây không phải chỉ thị bật cho tất cả dự án. Một số môi trường dùng `native` hoặc không xử lý forwarded headers, và các option có thể khác theo Boot version. Nếu forwarded headers không được sanitize ở edge, bật processing có thể **làm tăng nguy cơ host/scheme spoofing**.
+This is not a directive to enable on every project. Some environments use `native` or no forwarded-header processing, and options can differ across Boot versions. If forwarded headers are not sanitized at the edge, enabling processing **increases host/scheme spoofing risk**.
 
-### 10.4. Ghi log public host và backend host an toàn
+### 10.4. Safely logging public host and backend host
 
-Để chẩn đoán, nên dùng correlation ID và ghi lại **giá trị đã escape/giới hạn độ dài** của:
+For diagnostics, use a correlation ID and log **escaped/length-capped values** of:
 
-- Host field sau parser, nếu có quyền và nhu cầu.
-- `request.getServerName()` trước/sau wrapper theo điểm kiểm tra.
-- `getServerPort()`/`getScheme()` khi cần.
-- Ingress route hoặc virtual host được chọn.
-- Origin service identity và HTTP status.
-- Nguồn forwarded headers: trusted proxy hay client request.
+- Host field after parsing, when authorized and needed.
+- `request.getServerName()` before/after wrappers at the checkpoint.
+- `getServerPort()`/`getScheme()` when needed.
+- Selected ingress route or virtual host.
+- Origin service identity and HTTP status.
+- Provenance of forwarded headers: trusted proxy vs. client request.
 
-Không ghi `Authorization`, session Cookie hoặc reset tokens chỉ để tìm lỗi host. Raw Host có thể chứa dữ liệu không đáng tin; log phải escape control chars.
+Never log `Authorization`, session Cookies, or reset tokens just to debug host errors. Raw Host values can hold untrusted data; logs must escape control chars.
 
-### 10.5. Direct-to-backend access phải được kiểm soát
+### 10.5. Direct-to-backend access must be controlled
 
-Nếu backend public được gọi trực tiếp, request có thể bypass host/SNI/canonical URL checks ở ingress. **Host allowlist ở Spring Security là defense in depth**, nhưng không thay firewall/network policy chặn đường trực tiếp không mong đợi.
+If a public backend can be reached directly, requests can bypass ingress host/SNI/canonical URL checks. **A host allowlist in Spring Security is defense in depth**, not a replacement for firewall/network policies blocking unintended direct paths.
 
-Một lỗi phổ biến: public gateway chỉ forward host tốt, nhưng backend vẫn nghe trên một network address mà bất kỳ client nào cũng gọi được. Cần giới hạn network exposure và xác minh đường đi của health/management endpoints.
+A common mistake: the public gateway forwards only good hosts, yet the backend listens on a network address reachable by any client. Restrict network exposure and verify paths to health/management endpoints.
 
-## 11. Ví dụ NGINX/Ingress: xác định owner của host validation
+## 11. NGINX/Ingress example: defining ownership of host validation
 
-Đây là một ví dụ định hướng để hiểu **sự khác nhau giữa edge và backend**, không phải file NGINX production hoàn chỉnh:
+This is a conceptual example to understand **the difference between edge and backend**, not a complete production NGINX config:
 
 ```nginx
-# Ví dụ cấu trúc minh họa, xem thêm TLS/certificate,
-# upstream, forwarded-header sanitation và route policies.
+# Illustrative structural example; also configure TLS/certificates,
+# upstream, forwarded-header sanitation, and route policies.
 server {
     listen 443 ssl;
     server_name app.example.test;
@@ -636,44 +636,44 @@ server {
 }
 ```
 
-**Không sao chép block này nguyên xi để deploy**: nó thiếu certificate paths, upstream health/retries, request limits và fallback/default-server handling. Trong một ứng dụng multi-domain, việc hardcode `app.example.test` cũng không phù hợp; phải dùng routing map/trusted values theo những host đã được virtual host match.
+**Do not copy this block verbatim for deployment**: it omits certificate paths, upstream health/retries, request limits, and fallback/default-server handling. In a multi-domain app, hardcoding `app.example.test` is also inappropriate; use routing maps/trusted values matching the matched virtual host.
 
-Mục tiêu của ví dụ là **ngăn client tự quyết định forwarded host** sau khi đã đi qua edge. Nhưng NGINX vẫn cần virtual host/default server reject policy cho những Host không được phục vụ. Một `server_name` match không tự chứng minh mọi server block khác trên cùng listener đều từ chối host lạ.
+The example's goal is **preventing clients from dictating the forwarded host** once past the edge. Yet NGINX still needs a virtual-host/default-server rejection policy for unserved Hosts. One `server_name` match does not prove every other server block on the same listener rejects unknown hosts.
 
-### 11.1. Cấu hình edge và app cần nhất quán
+### 11.1. Edge and app configs must align
 
-Giả sử edge chấp nhận `app.example.test` nhưng backend allowlist chỉ có `backend.internal`. Nếu gateway giữ Host public, Spring Security sẽ từ chối. Nếu gateway rewrite Host thành backend.internal, Spring Security có thể chấp nhận nhưng **không tự kiểm tra public Host**.
+Suppose the edge accepts `app.example.test` while the backend allowlist contains only `backend.internal`. If the gateway preserves the public Host, Spring Security will reject it. If the gateway rewrites Host to `backend.internal`, Spring Security accepts it yet **does not verify the public Host itself**.
 
-Cần quyết định rõ:
+Decide explicitly:
 
-- Edge là nơi **kiểm tra public host** và backend tin một upstream identity đã được bảo vệ?
-- Hay backend nhận **host public đã được proxy xác nhận** và kiểm tra exact allowlist lần nữa?
-- Nếu phải hỗ trợ custom domain, registry nào tạo cả ingress routes và backend allowed hosts?
-- Ai là owner khi thêm/xóa hostname?
+- Is the edge the **verifier of public hosts** while the backend trusts a protected upstream identity?
+- Or does the backend receive the **proxy-verified public host** and re-check an exact allowlist?
+- If custom domains must be supported, which registry generates both ingress routes and backend allowed hosts?
+- Who owns adding/removing hostnames?
 
-Không trộn hai mô hình rồi hy vọng defaults tự hoạt động.
+Never mix the two models hoping defaults work out.
 
-### 11.2. Host allowlist và TLS certificate
+### 11.2. Host allowlist and TLS certificates
 
-Một domain có certificate TLS hợp lệ không chứng minh backend nên phục vụ nó, và một domain có trong allowlist Spring Security không chứng minh TLS certificate đã được cấp/đúng hostname.
+A domain having a valid TLS certificate does not prove the backend should serve it, and a domain being in Spring Security's allowlist does not prove a valid TLS certificate was issued for that hostname.
 
-Kiểm tra đồng thời: DNS ownership → TLS certificate/SNI → ingress virtual host → upstream routing → Servlet `getServerName()` → firewall predicate → app authorization.
+Verify the full chain: DNS ownership → TLS certificate/SNI → ingress virtual host → upstream routing → Servlet `getServerName()` → firewall predicate → app authorization.
 
-## 12. Single-domain, multi-domain và multi-tenant: chọn chiến lược đúng
+## 12. Single-domain, multi-domain, and multi-tenant: choosing the right strategy
 
 ### 12.1. Single-domain
 
-Nếu chỉ có:
+If there is only:
 
 ```text
 app.example.test
 ```
 
-thì exact-match allowlist thường dễ audit và test nhất. Public base URL cho email/redirect cũng có thể được cấu hình cứng.
+an exact-match allowlist is usually easiest to audit and test. The public base URL for emails/redirects can also be configured explicitly.
 
-### 12.2. Nhiều domain cố định
+### 12.2. Multiple fixed domains
 
-Nếu service phục vụ:
+If the service serves:
 
 ```text
 app.example.test
@@ -681,19 +681,19 @@ api.example.test
 partner.example.test
 ```
 
-dùng một tập whitelist từ cấu hình và kiểm thử cả three domains. Với mỗi host, quyết định:
+use a configured whitelist and test all three domains. For each host, decide:
 
-- Có cùng authentication/session scope không?
-- Cookie domain/path có cần tách không?
-- CORS origins nào được cấp quyền?
-- Rate limits/cache keys có phải phân biệt host không?
-- HSTS policy có áp includeSubDomains không?
+- Do they share the same authentication/session scope?
+- Must cookie domain/path be separated?
+- Which CORS origins are authorized?
+- Must rate limits/cache keys distinguish hosts?
+- Does the HSTS policy apply `includeSubDomains`?
 
-Cho phép cả ba host ở firewall **không đồng nghĩa cho phép share session** hoặc cross-origin access giữa chúng.
+Allowing all three hosts at the firewall **does not mean allowing shared sessions** or cross-origin access among them.
 
-### 12.3. Subdomain theo tenant
+### 12.3. Tenant subdomains
 
-Với `{tenant}.example.test`, có thể cân nhắc suffix check, nhưng tốt hơn khi có **tenant/domain registry**:
+With `{tenant}.example.test`, a suffix check may be considered, yet a **tenant/domain registry** is far better:
 
 ```text
 tenant-a.example.test -> tenant A, ACTIVE
@@ -701,32 +701,32 @@ tenant-b.example.test -> tenant B, ACTIVE
 tenant-x.example.test -> tenant X, DISABLED
 ```
 
-Một host đúng suffix nhưng chưa đăng ký hoặc bị disabled **không nên được ứng dụng phục vụ như tenant hợp lệ**. Registry cần có lifecycle quản lý, xác minh ownership, và cache an toàn.
+A host matching the suffix yet unregistered or disabled **must not be served as a valid tenant**. The registry needs lifecycle management, ownership verification, and safe caching.
 
-### 12.4. Custom domains do khách hàng sở hữu
+### 12.4. Customer-owned custom domains
 
-Ví dụ:
+Examples:
 
 ```text
 shop.customer-a.example
 portal.customer-b.example
 ```
 
-Allowlist chỉ là một bước. Trước khi thêm:
+The allowlist is only one step. Before adding:
 
-1. Khách hàng chứng minh quyền sở hữu domain.
-2. DNS trỏ tới ingress theo thiết kế.
-3. TLS certificate được cấp/duy trì hợp lệ.
-4. Domain được ánh xạ tới tenant record đúng.
-5. Cookie, CORS, CSP và redirect policies được review cho custom domain.
-6. Xác định cách thu hồi khi khách hàng xóa domain hoặc đổi ownership.
-7. Tránh domain takeover/claim nhầm lại domain cũ.
+1. Customer proves domain ownership.
+2. DNS points to ingress per design.
+3. TLS certificate is validly issued/maintained.
+4. Domain maps to the right tenant record.
+5. Cookie, CORS, CSP, and redirect policies are reviewed for the custom domain.
+6. Define revocation when a customer deletes a domain or changes ownership.
+7. Prevent domain takeover/accidental re-claim of stale domains.
 
-Nếu dùng dynamic predicate đọc registry, cần xác định **hiệu năng, cache invalidation, failure mode và transaction consistency**. Không gọi database chậm hoặc phụ thuộc network trực tiếp trên mọi request nếu điều đó gây mất ổn định; cân nhắc precomputed in-memory allowlist có cập nhật an toàn và deny-by-default khi không có dữ liệu đáng tin.
+If using a dynamic predicate reading a registry, address **performance, cache invalidation, failure modes, and transaction consistency**. Avoid slow database or network calls on every request if that harms stability; consider a safely updated precomputed in-memory allowlist that denies by default when reliable data is unavailable.
 
-## 13. Hostname không phải bằng chứng tenant authorization
+## 13. Hostname is not proof of tenant authorization
 
-Giả sử user đã đăng nhập vào tenant A nhưng gửi request tới host tenant B:
+Suppose a user is logged into tenant A yet sends a request to tenant B's host:
 
 ```http
 GET /reports/42 HTTP/1.1
@@ -734,92 +734,92 @@ Host: tenant-b.example.test
 Cookie: JSESSIONID=...
 ```
 
-Dù `tenant-b.example.test` nằm trong host allowlist, business service vẫn phải kiểm tra:
+Even when `tenant-b.example.test` is in the host allowlist, the business service must still verify:
 
-- Session/principal thuộc tenant nào.
-- Resource `report 42` thuộc tenant nào.
-- Principal có quyền truy cập resource ấy không.
-- Cookie scope có bị share qua subdomains hay không.
-- Cache của proxy/backend có tách theo tenant/host không.
+- Which tenant the session/principal belongs to.
+- Which tenant owns `report 42`.
+- Whether the principal has permission to access that resource.
+- Whether cookie scope is shared across subdomains.
+- Whether proxy/backend caches are isolated by tenant/host.
 
 Anti-pattern:
 
 ```java
-// Không coi chuỗi Host là bằng chứng có quyền với tenant đó.
+// Never treat the Host string as proof of permission for that tenant.
 String tenant = request.getServerName().split("\\.")[0];
 return repository.findAllForTenant(tenant);
 ```
 
-Tách prefix để quyết định tenant có thể là một phần **routing** nhưng không phải authorization. Hostname nên được ánh xạ qua registry đáng tin, và quyền phải dựa trên principal/resource. Nếu có custom domain, parse tenant từ prefix càng không phù hợp.
+Splitting a prefix to determine a tenant may be part of **routing**, not authorization. Hostnames must map through a trusted registry, and permissions must depend on the principal/resource. With custom domains, parsing tenants from prefixes breaks down even further.
 
-### 13.1. Session cookies và subdomain isolation
+### 13.1. Session cookies and subdomain isolation
 
-Cookie với `Domain=.example.test` có thể được gửi đến nhiều subdomains thuộc phạm vi cookie, còn host-only cookie chỉ áp cho host phù hợp. Chọn cookie scope cần dựa trên architecture/threat model, không tự mở `Domain` toàn zone chỉ vì firewall cho phép nhiều subdomains.
+A cookie with `Domain=.example.test` can be sent to many subdomains in scope, whereas a host-only cookie applies only to the exact host. Choose cookie scope based on architecture/threat model rather than widening `Domain` zone-wide just because the firewall allows multiple subdomains.
 
-`SameSite` và `Secure`, `HttpOnly` bảo vệ các khía cạnh khác nhau. Chúng **không thay** kiểm tra tenant/resource khi request đến backend.
+`SameSite`, `Secure`, and `HttpOnly` protect different aspects. They **do not replace** tenant/resource checks when requests reach the backend.
 
-## 14. CORS, CSRF, HSTS, CSP và security headers có vai trò gì?
+## 14. What roles do CORS, CSRF, HSTS, CSP, and security headers play?
 
-### 14.1. Host allowlist và CORS Origin allowlist không tương đương
+### 14.1. Host allowlists and CORS Origin allowlists are not equivalent
 
-Ví dụ frontend:
+Frontend example:
 
 ```http
 Origin: https://ui.example.test
 Host: api.example.test
 ```
 
-`Host` nói **request gửi tới server nào**; `Origin` nói **nguồn của browser context** trong những request có Origin. Host allowlist và CORS allowed origins là hai chính sách khác nhau:
+`Host` states **which server the request targets**; `Origin` states the **source of the browser context** on requests carrying Origin. Host allowlists and CORS allowed origins are two distinct policies:
 
-- Host allowlist: backend có được phục vụ `api.example.test` không?
-- CORS: `https://ui.example.test` có được browser cho phép đọc response từ API này theo cấu hình không?
-- Authorization: principal có quyền gọi API/resource không?
+- Host allowlist: is the backend allowed to serve `api.example.test`?
+- CORS: is `https://ui.example.test` permitted by the browser to read responses from this API per config?
+- Authorization: does the principal have permission to call the API/resource?
 
-Một `Origin` hợp lệ vẫn có thể bị CORS từ chối; một Host hợp lệ **không tự mở cross-origin credentials**.
+A valid `Origin` can still be rejected by CORS; a valid Host **does not enable cross-origin credentials**.
 
-### 14.2. CSRF không được thay bằng host allowlist
+### 14.2. CSRF is not replaced by a host allowlist
 
-CSRF khai thác việc browser có thể tự đính kèm cookies/session credentials trong request. Nếu request đến đúng host hợp lệ, nó **vẫn có thể là một request CSRF**. Với session-cookie authentication, giữ CSRF protection cho các state-changing methods theo policy.
+CSRF exploits browsers automatically attaching cookies/session credentials to requests. Even when a request targets a valid host, it **can still be a CSRF request**. With session-cookie authentication, preserve CSRF protection on state-changing methods per policy.
 
-Đừng cấu hình:
+Never configure:
 
 ```java
-// ANTI-PATTERN: host allowlist không làm CSRF trở nên vô nghĩa.
+// ANTI-PATTERN: a host allowlist does not make CSRF unnecessary.
 // http.csrf(csrf -> csrf.disable());
 ```
 
-Cũng không nên lấy `Origin` hoặc `Referer` làm biện pháp CSRF duy nhất trong mọi tình huống nếu framework có CSRF token mechanism phù hợp.
+Nor should `Origin` or `Referer` be relied on as the sole CSRF defense in all cases when the framework provides a proper CSRF token mechanism.
 
-### 14.3. HSTS bảo vệ scheme trên hostname, không xác thực host request
+### 14.3. HSTS protects the scheme on a hostname, not request host validation
 
-`Strict-Transport-Security` hướng browser dùng HTTPS cho hostname đã ghi nhận. Nó không tự biết backend có được phục vụ host đó không. Nếu bật `includeSubDomains`, cần xem **mọi subdomain** đã sẵn sàng HTTPS hay chưa; đừng đồng nhất HSTS scope với firewall host allowlist.
+`Strict-Transport-Security` instructs browsers to use HTTPS for the recorded hostname. It does not check whether the backend should serve that host. If enabling `includeSubDomains`, verify whether **every subdomain** is HTTPS-ready; do not equate HSTS scope with the firewall host allowlist.
 
-Một gateway có thể phát HSTS, trong khi Spring Security backend chỉ phát header khi request được xem là HTTPS. Host/scheme forwarding không tin cậy có thể khiến HSTS behavior sai. Vì vậy trusted forwarded-header configuration và TLS termination cần được review cùng nhau.
+A gateway may emit HSTS, while a Spring Security backend only emits the header when the request is seen as HTTPS. Untrusted host/scheme forwarding can cause wrong HSTS behavior. Therefore trusted forwarded-header configuration and TLS termination must be reviewed together.
 
-### 14.4. CSP và response headers khác Host validation
+### 14.4. CSP and response headers differ from Host validation
 
-CSP, `X-Frame-Options`, `X-Content-Type-Options` và `Referrer-Policy` là response-side browser protections. Chúng không làm Host từ client trở nên đáng tin và không xác thực tenant.
+CSP, `X-Frame-Options`, `X-Content-Type-Options`, and `Referrer-Policy` are response-side browser protections. They do not make a client-supplied Host trustworthy and do not verify tenants.
 
-Khi `StrictHttpFirewall` từ chối host trước chain selection, response lỗi có thể **không đi qua `HeaderWriterFilter`**. Nếu cần CSP/HSTS trên mọi public error response, edge/container cũng cần policy phù hợp. Tránh phát nhiều CSP/HSTS mâu thuẫn giữa gateway và backend.
+When `StrictHttpFirewall` rejects a host before chain selection, the error response may **bypass `HeaderWriterFilter`**. If CSP/HSTS are required on all public error responses, the edge/container also needs matching policies. Avoid emitting conflicting CSP/HSTS across gateway and backend.
 
-### 14.5. Password reset, OAuth redirect và canonical URL
+### 14.5. Password reset, OAuth redirects, and canonical URLs
 
-Cấu hình một biến deployment-controlled:
+Configure a deployment-controlled property:
 
 ```properties
-# Minh họa: địa chỉ public do vận hành kiểm soát.
+# Illustrative: public address controlled by operations.
 application.public-base-url=https://app.example.test
 ```
 
-Dùng nó để xây security-sensitive URLs thay vì ghép `getScheme()+getServerName()` từ request không được xác minh. Nếu có nhiều host/tenant, tra từ **domain registry đã được xác thực** rồi chọn base URL tương ứng, không tự tin bất kỳ `Host` nào chỉ vì có trong wildcard.
+Use it to build security-sensitive URLs instead of concatenating `getScheme()+getServerName()` from unverified requests. If serving multiple hosts/tenants, look up the **verified domain registry** and pick the matching base URL rather than trusting any `Host` just because it matched a wildcard.
 
-## 15. Unit test `StrictHttpFirewall` với `MockHttpServletRequest`
+## 15. Unit testing `StrictHttpFirewall` with `MockHttpServletRequest`
 
-Để chứng minh predicate host của firewall, hãy tạo request mock có method, path và **server name rõ ràng**. `MockHttpServletRequest` không chạy HTTP parser hay proxy; vì vậy test trực tiếp có giá trị xác minh **contract của `StrictHttpFirewall` với request object**.
+To verify the firewall's host predicate, construct mock requests with explicit method, path, and **server name**. `MockHttpServletRequest` does not run an HTTP parser or proxy; direct tests verify **`StrictHttpFirewall`'s contract against request objects**.
 
-### 15.1. Test mặc định, exact allowlist và host không tin cậy
+### 15.1. Testing defaults, exact allowlists, and untrusted hosts
 
-Ví dụ JUnit 5 / Spring Security Servlet 6.x:
+JUnit 5 / Spring Security Servlet 6.x example:
 
 ```java
 import java.util.Locale;
@@ -897,16 +897,16 @@ class AllowedHostFirewallUnitTest {
 }
 ```
 
-**Giải thích test:**
+**Test explanation:**
 
-- Default `StrictHttpFirewall` chấp nhận hostname bất kỳ **theo riêng rule allowed hostnames**, nếu request không vi phạm rule khác.
-- Custom predicate cho đúng hai host được duyệt.
-- Request không thuộc allowlist ném `RequestRejectedException` ngay khi `getFirewalledRequest(...)` chạy.
-- Host DNS có case variant được chấp nhận vì predicate tự lower-case bằng `Locale.ROOT`.
+- Default `StrictHttpFirewall` accepts any hostname **with respect to the allowed-hostnames rule alone**, provided the request violates no other rule.
+- The custom predicate admits only the two approved hosts.
+- Requests outside the allowlist throw `RequestRejectedException` immediately when `getFirewalledRequest(...)` runs.
+- DNS host case variants are accepted because the predicate lowercases with `Locale.ROOT`.
 
-Không coi ví dụ này là bằng chứng raw `Host` HTTP header đã được parser xử lý ra `getServerName()` giống hệt trong production. Test tự gọi `setServerName`.
+Do not treat this example as proof that raw `Host` HTTP headers parse to identical `getServerName()` values in production. The test explicitly calls `setServerName`.
 
-### 15.2. Test subdomain suffix tránh `notexample.test`
+### 15.2. Testing subdomain suffixes to avoid `notexample.test`
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -933,9 +933,9 @@ void suffixRequiresDnsLabelBoundary() {
 }
 ```
 
-Đây là một **bài test helper logic**, không phải kết luận wildcard luôn an toàn. Nếu `unknown.example.test` không có tenant đăng ký, suffix check vẫn trả true. Có thể cần registry allowlist chính xác thay vì suffix wildcard.
+This is a **helper logic test**, not a claim that wildcards are always safe. If `unknown.example.test` has no registered tenant, the suffix check still returns true. An exact registry allowlist may be preferable to a suffix wildcard.
 
-### 15.3. Test Host và port phải tách biệt
+### 15.3. Testing that Host and port remain separate
 
 ```java
 @Test
@@ -952,20 +952,20 @@ void hostnamePredicateDoesNotReceivePort() {
 }
 ```
 
-Test này chứng minh predicate đánh giá **server name**, không phải chuỗi Host có `:8443`. Nếu port khác nhau có ý nghĩa bảo mật, kiểm soát listener/ingress hoặc thêm một rule có request context ở tầng phù hợp.
+This test proves the predicate evaluates **server name**, not a Host string containing `:8443`. When ports have security significance, enforce listener/ingress policies or add a request-context rule at the appropriate layer.
 
-### 15.4. Không dùng method rỗng trong mock
+### 15.4. Do not use empty methods in mocks
 
 ```java
-// Dễ làm test fail vì HTTP method không nằm trong default allowlist.
+// Easily causes tests to fail because empty HTTP method is not in default allowlist.
 MockHttpServletRequest badSetup = new MockHttpServletRequest();
 ```
 
-Trong những version Spring Test, constructor không tham số có thể tạo method không hợp lệ với `StrictHttpFirewall`. Khi kiểm thử host, **luôn đặt method và servlet path hợp lệ** để không nhầm lỗi HTTP method với lỗi hostname.
+In Spring Test versions, the no-arg constructor can produce a method invalid for `StrictHttpFirewall`. When testing hosts, **always set a valid method and servlet path** so HTTP method errors are not confused with hostname errors.
 
-## 16. MockMvc: kiểm tra host qua Spring Security filters
+## 16. MockMvc: testing hosts through Spring Security filters
 
-Một ứng dụng Spring MVC mẫu:
+A sample Spring MVC application:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -1011,7 +1011,7 @@ class AllowedHostDemoSecurityConfig {
 }
 ```
 
-### 16.1. MockMvc test host được phép
+### 16.1. MockMvc test for an allowed host
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -1042,37 +1042,37 @@ class AllowedHostMockMvcTest {
 }
 ```
 
-Test giả định **chỉ một host firewall policy tương ứng được nạp** và không có test configuration khác cạnh tranh. Spring Boot 3.x thường cung cấp các imports trên; với version mới hơn, đối chiếu package auto-config test.
+The test assumes **only one matching host firewall policy is loaded** without competing test configurations. Spring Boot 3.x commonly provides the imports above; for newer versions, verify test auto-config packages.
 
-### 16.2. Vì sao không chỉ set `Host` header trong MockMvc?
+### 16.2. Why not only set the `Host` header in MockMvc?
 
-`MockHttpServletRequest` là object do test framework dựng, không phải kết quả của HTTP parser. Việc gọi:
+`MockHttpServletRequest` is constructed by the test framework, not produced by an HTTP parser. Calling:
 
 ```java
 mvc.perform(get("/health")
     .header("Host", "attacker.example"));
 ```
 
-**không được mặc định coi là thay đổi `getServerName()` đúng như connector thật**. Phụ thuộc MockMvc request builder và code path, serverName có thể còn là mặc định của mock.
+**must not be assumed to update `getServerName()` like a real connector**. Depending on the MockMvc request builder and code path, `serverName` may remain at the mock's default.
 
-Khi test chính `setAllowedHostnames`, phải kiểm tra hoặc đặt **`serverName`** rõ ràng. Khi test raw Host/parsing, cần HTTP server thật.
+When testing `setAllowedHostnames` itself, inspect or set **`serverName`** explicitly. When testing raw Host/parsing, use a real HTTP server.
 
-### 16.3. Test host bị từ chối ở integration layer
+### 16.3. Testing rejected hosts at the integration layer
 
-Một request với `setServerName("attacker.example")` có thể bị `RequestRejectedException` từ `FilterChainProxy`. Tùy `RequestRejectedHandler`/MockMvc setup, exception có thể bị ném ra harness hoặc chuyển thành status lỗi.
+A request with `setServerName("attacker.example")` can trigger `RequestRejectedException` from `FilterChainProxy`. Depending on `RequestRejectedHandler`/MockMvc setup, the exception may bubble into the test harness or turn into an error status.
 
-Đừng hardcode:
+Do not hardcode:
 
 ```java
-// Chưa chắc đúng trong mọi test context:
+// Not guaranteed to hold across every test context:
 // .andExpect(status().isBadRequest())
 ```
 
-để làm bằng chứng host rule hoạt động. Unit test `assertThrows` ở mục 15 phù hợp cho **rule firewall**; integration test phù hợp cho **handler, selected security chain và response status** của version/deployment thực.
+as proof the host rule works. Unit tests with `assertThrows` in section 15 fit **firewall rules**; integration tests fit **handlers, selected security chains, and response statuses** for your real version/deployment.
 
-### 16.4. Host được phép vẫn phải qua authorization
+### 16.4. Allowed hosts still must pass authorization
 
-Trong ví dụ, một user thường không được đọc `/admin/reports` chỉ vì request có Host `app.example.test`.
+In the example, an ordinary user cannot read `/admin/reports` merely because the request carries Host `app.example.test`.
 
 ```java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
@@ -1089,38 +1089,38 @@ void approvedHostDoesNotGrantAdminRole() throws Exception {
 }
 ```
 
-Đây là method bổ sung vào class có `MockMvc mvc` được inject và `spring-security-test`. Nó nhấn mạnh **host allowlist không thay authentication/authorization**.
+This method supplements a class with `MockMvc mvc` injected and `spring-security-test`. It underscores that **host allowlists do not replace authentication/authorization**.
 
-## 17. HTTP integration test qua public hostname, proxy và backend
+## 17. HTTP integration testing through public hostname, proxy, and backend
 
-Vì `getServerName()` đến từ HTTP parser/wrappers, cần test trên **Servlet HTTP server thật** và edge nếu rủi ro liên quan Host forwarding.
+Because `getServerName()` comes from HTTP parsers/wrappers, test on a **real Servlet HTTP server** and edge when risks involve Host forwarding.
 
-### 17.1. Test host chuẩn trên staging
+### 17.1. Testing standard host on staging
 
 ```bash
-# Chỉ dùng môi trường bạn sở hữu hoặc được phép kiểm thử.
+# Use only environments you own or are authorized to test.
 curl -sS -D - -o /dev/null \
   'https://app.staging.example.test/health'
 ```
 
-Một lần gọi thành công không chứng minh host allowlist đúng; còn phải xác minh **host không được phép** bị từ chối ở tầng dự kiến, đồng thời các route nhạy cảm vẫn yêu cầu quyền.
+One successful call does not prove the host allowlist is right; also verify **disallowed hosts** are rejected at the intended layer, while sensitive routes still require authorization.
 
-### 17.2. `--resolve` giúp kiểm tra host/certificate routing
+### 17.2. `--resolve` helps test host/certificate routing
 
-Nếu staging có một IP được cấp cho bạn, có thể dùng:
+If staging has an IP assigned to you, you can use:
 
 ```bash
-# 203.0.113.10 là địa chỉ ví dụ trong TEST-NET-3.
+# 203.0.113.10 is an example address from TEST-NET-3.
 curl --resolve 'app.staging.example.test:443:203.0.113.10' \
   -sS -D - -o /dev/null \
   'https://app.staging.example.test/health'
 ```
 
-Lệnh giữ URL hostname cho Host/SNI/TLS verification trong khi chỉ định IP đích. Nó phù hợp kiểm tra một virtual host cụ thể tại endpoint được phép test. Không dùng `-k` để bỏ qua TLS verification rồi kết luận certificate/hostname validation đã đúng.
+The command preserves the URL hostname for Host/SNI/TLS verification while targeting a specific IP. It suits testing a specific virtual host on an authorized endpoint. Never use `-k` to skip TLS verification and conclude certificate/hostname validation works.
 
-### 17.3. Kiểm tra request với Host khác
+### 17.3. Testing requests with a different Host
 
-Trong **môi trường được cho phép** và có kiểm soát, thử một request có Host khác để xác minh hạ tầng từ chối đúng cách:
+In an **authorized** and controlled environment, test a request with a different Host to verify infrastructure rejects properly:
 
 ```bash
 curl --http1.1 -sS -D - -o /dev/null \
@@ -1128,198 +1128,198 @@ curl --http1.1 -sS -D - -o /dev/null \
   -H 'Host: unexpected.staging.example.test'
 ```
 
-**Quan trọng:** TLS SNI vẫn có thể phản ánh hostname URL, không trùng Host header bạn ghi đè. Gateway có thể reject mismatch **trước backend**, và điều đó có thể là đúng thiết kế. Không diễn giải status đơn lẻ là bằng chứng `StrictHttpFirewall` đã chạy.
+**Important:** TLS SNI still reflects the URL's hostname, differing from your overridden Host header. The gateway may reject the mismatch **before the backend**, which may be by design. Do not interpret a lone status as proof `StrictHttpFirewall` ran.
 
-Không gửi các Host spoofing probes vào hệ thống bên thứ ba hoặc production chưa được phép. Dùng staging, một số ít ca có chủ đích và bảo đảm không tạo request nhạy cảm.
+Never send Host spoofing probes to third-party systems or unauthorized production. Use staging with a few targeted cases and avoid sensitive requests.
 
-### 17.4. So public và backend direct khi có quyền
+### 17.4. Comparing public vs. direct backend when authorized
 
-Nếu backend có một listener nội bộ được phép kiểm thử, so:
+If the backend has an internal listener you are authorized to test, compare:
 
 ```bash
-# Backend direct chỉ khi được phép truy cập và đúng upstream routing.
+# Direct backend only when permitted and matching upstream routing.
 curl --http1.1 -sS -D - -o /dev/null \
   'http://127.0.0.1:8080/health' \
   -H 'Host: app.staging.example.test'
 ```
 
-Kết quả cần được giải thích cùng context: backend local nhận Host public, trong khi request public qua ingress có thể thêm forwarded headers hoặc wrap request khác. Đừng suy hai đường luôn tương đương, đặc biệt khi gateway quản lý TLS, mTLS, authentication hoặc context prefix.
+Interpret results with full context: a local backend sees the public Host directly, whereas public requests via ingress may add forwarded headers or wrap requests differently. Never assume both paths are always equivalent, especially when the gateway handles TLS, mTLS, authentication, or context prefixes.
 
-### 17.5. Xác định layer từ chối
+### 17.5. Identifying the rejecting layer
 
-| Quan sát | Khả năng | Hướng kiểm tra |
+| Observation | Possibility | Investigation step |
 | --- | --- | --- |
-| Public `400` nhưng không có backend request log | HTTP parser/gateway từ chối Host hoặc SNI mismatch. | Kiểm tra ingress logs và routing. |
-| Backend ném `RequestRejectedException` “domain untrusted” | Predicate `setAllowedHostnames` loại `getServerName()`. | Kiểm tra serverName thực, trusted forwarding, cấu hình allowlist. |
-| HTTP `404` cho Host phụ | Virtual host/default server route không nhận domain. | Kiểm tra ingress routing và backend path. |
-| HTTP `421 Misdirected Request` | HTTP authority/SNI/connection routing không phù hợp ở một tầng. | Xem HTTP/2/3 server và TLS configuration. |
-| HTTP `401`/`403` | Authentication, authorization hoặc CSRF. | Xem principal/CSRF token và security chain. |
-| HTTP `301`/`302` sang host không mong đợi | Canonical URL hoặc forwarded host bị xử lý sai. | Xác minh nguồn tạo Location. |
-| CORS error dù Host được phép | Origin/method/credentials policy riêng. | Kiểm tra preflight và CORS response. |
-| CSP/HSTS thiếu trên lỗi `400` từ edge | Response được tạo trước header writers của app. | Xác định tầng phát response. |
-| Backend trả URL với domain attacker | Link-building lấy host không đáng tin. | Chuyển sang canonical base URL/tenant registry. |
+| Public `400` without backend request logs | HTTP parser/gateway rejected Host or SNI mismatch. | Check ingress logs and routing. |
+| Backend throws `RequestRejectedException` "domain untrusted" | `setAllowedHostnames` predicate rejected `getServerName()`. | Check actual serverName, trusted forwarding, allowlist config. |
+| HTTP `404` for secondary Host | Virtual host/default server route does not recognize domain. | Check ingress routing and backend path. |
+| HTTP `421 Misdirected Request` | HTTP authority/SNI/connection routing mismatch at some layer. | Inspect HTTP/2/3 server and TLS configuration. |
+| HTTP `401`/`403` | Authentication, authorization, or CSRF. | Check principal/CSRF token and security chain. |
+| HTTP `301`/`302` to unexpected host | Canonical URL or forwarded host mishandled. | Verify what generated `Location`. |
+| CORS error despite allowed Host | Separate Origin/method/credentials policy. | Check preflight and CORS response. |
+| CSP/HSTS missing on edge `400` errors | Response created before app header writers. | Identify response-emitting layer. |
+| Backend returns URL with attacker domain | Link-building read untrusted host. | Switch to canonical base URL/tenant registry. |
 
-Không kết luận HTTP status cụ thể là **bằng chứng duy nhất**. Cần correlation ID, public/inner host và layer handling.
+Never treat a specific HTTP status as the **sole proof**. Use correlation IDs, public/inner hosts, and layer handling.
 
-## 18. Các bẫy khi kiểm thử và nâng phiên bản
+## 18. Pitfalls when testing and upgrading versions
 
-### 18.1. `MockHttpServletRequest.setServerName` khác raw Host
+### 18.1. `MockHttpServletRequest.setServerName` differs from raw Host
 
-Mock lập trực tiếp serverName. HTTP server thật phân tích `Host` và có thể trích port, từ chối duplicate Host hoặc chuẩn hóa authority. Vì vậy phải có **unit tests** cho predicate và **HTTP integration tests** cho parser.
+Mocks set `serverName` directly. Real HTTP servers parse `Host` and can extract ports, reject duplicate Hosts, or normalize authorities. Thus you need **unit tests** for predicates and **HTTP integration tests** for parsers.
 
-### 18.2. Tên host có chữ hoa hoặc dấu chấm cuối
+### 18.2. Hostnames with uppercase or trailing dots
 
-DNS names thường không phân biệt hoa/thường, nhưng trailing-dot và IDN có corner cases. Test đúng policy canonicalization được duyệt, không tự normalize thêm sau khi đã quyết định host hợp lệ.
+DNS names are generally case-insensitive, yet trailing dots and IDNs have corner cases. Test the exact approved canonicalization policy, without normalizing further after a host has been accepted.
 
-### 18.3. `X-Forwarded-Host` bị client giả mạo
+### 18.3. `X-Forwarded-Host` spoofed by clients
 
-Nếu public ingress chưa sanitize forwarded headers mà Spring Boot đã bật forwarded processing, backend có thể thấy `getServerName()` từ nguồn không đáng tin. Test với trusted/non-trusted requests trong staging để xác minh pipeline. Không thêm toàn bộ host bên ngoài vào allowlist chỉ để che một trust-boundary bug.
+If public ingress fails to sanitize forwarded headers while Spring Boot has forwarded processing enabled, the backend can see `getServerName()` from an untrusted source. Test trusted/untrusted requests on staging to verify the pipeline. Never add external hosts to the allowlist to mask a trust-boundary bug.
 
-### 18.4. Host hợp lệ nhưng port/scheme sai
+### 18.4. Valid Host yet wrong port/scheme
 
-Predicate host chỉ thấy name. `getServerPort()` hoặc `getScheme()` có thể khác kỳ vọng khi TLS terminate ở edge. Đặt scheme/port policy ở listener/ingress hoặc một rule phù hợp, đừng cố viết `"app.example.test:443"` vào allowedHostnames.
+The host predicate sees only the name. `getServerPort()` or `getScheme()` can differ from expectations when TLS terminates at the edge. Enforce scheme/port policies at the listener/ingress or an appropriate rule, rather than writing `"app.example.test:443"` into allowedHostnames.
 
-### 18.5. Host hợp lệ nhưng tenant sai
+### 18.5. Valid Host yet wrong tenant
 
-Registry domain → tenant có thể được cập nhật trong lúc deploy. Cần cache invalidation, TTL và tests với tenant disabled/reassigned. Không chỉ kiểm tra `endsWith(".example.test")`.
+Domain → tenant registries can change during deployments. Implement cache invalidation, TTLs, and tests for disabled/reassigned tenants. Do not rely solely on `endsWith(".example.test")`.
 
-### 18.6. Host alias tạo redirect loop
+### 18.6. Host aliases causing redirect loops
 
-Một gateway redirect `www.example.test` sang `example.test` nhưng backend lại redirect ngược có thể tạo loop. Host allowlist có thể cho cả hai để tương thích nhưng **canonical URL** phải thống nhất ở một tầng và được test end-to-end.
+A gateway redirecting `www.example.test` to `example.test` while the backend redirects back can create a loop. The host allowlist may admit both for compatibility, yet the **canonical URL** must be unified at one layer and tested end-to-end.
 
-### 18.7. Sự khác biệt version và filter ordering
+### 18.7. Version and filter-ordering differences
 
-Spring Security, Spring Framework, Spring Boot, Tomcat/Jetty/Undertow và reverse proxy có thể thay đổi handling sau upgrade. Ghi lại framework versions, host predicate, forwarded-header strategy, ingress rules và selected chain để chạy regression khi thay môi trường.
+Spring Security, Spring Framework, Spring Boot, Tomcat/Jetty/Undertow, and reverse proxies can change behavior after upgrades. Record framework versions, host predicates, forwarded-header strategies, ingress rules, and selected chains to run regressions across environment changes.
 
-## 19. Ma trận regression theo deployment
+## 19. Regression matrix by deployment
 
-| Tình huống | Kiểm tra ở firewall | Kiểm tra ngoài firewall |
+| Scenario | Check at firewall | Check outside firewall |
 | --- | --- | --- |
-| `app.example.test` | Chấp nhận exact host. | TLS/certificate, routing, authentication. |
-| `APP.EXAMPLE.TEST` | Case-normalization theo policy. | SNI/ingress/canonical redirects. |
-| `api.example.test` | Chấp nhận chỉ khi thực sự deploy. | API authorization/CORS/session. |
-| `attacker.example` | Từ chối. | Edge cũng nên reject unknown virtual host. |
-| `notexample.test` | Không được suffix-match sai. | DNS ownership. |
-| `tenant-a.example.test` | Tùy registry hoặc suffix policy. | Tenant A active, user có quyền. |
-| `unknown.example.test` | Từ chối nếu không đăng ký. | Ingress không route wildcard vô kiểm soát. |
-| `app.example.test.` | Theo trailing-dot policy rõ ràng. | Cookies, TLS, redirects. |
-| `localhost` trong production | Thường không nằm trong public allowlist. | Internal health/management access. |
-| IPv4/IPv6 literal | Theo explicit policy. | HTTP parser representation và network ACL. |
-| Host chứa port | Name được kiểm tra tách port. | Listener/port/scheme policy. |
-| SNI khác Host | Servlet predicate có thể chỉ thấy serverName. | TLS termination/edge authority consistency. |
-| `X-Forwarded-Host` từ client | Không tự tin/áp trực tiếp. | Edge strip/overwrite. |
-| Forwarded host từ trusted proxy | Phụ thuộc strategy/order. | Verify actual serverName tại firewall. |
-| Public HTTPS → HTTP backend | Host policy độc lập scheme. | Secure cookies, HSTS, trusted forwarding. |
-| `OPTIONS` preflight | Host hợp lệ chưa đủ. | CORS Origin/credentials policy. |
-| `POST` với cookie session | Host hợp lệ chưa đủ. | CSRF token và authorization. |
-| `GET /admin` từ USER | Host hợp lệ chưa đủ. | Role ADMIN hoặc resource-level policy. |
-| Reset-password URL generation | Host hợp lệ không là base URL duy nhất. | Canonical public URL/domain registry. |
-| CDN cache theo host | Host allowlist không sửa cache key. | Cache isolation và private/no-store. |
-| HTTP parser từ chối malformed Host | App firewall chưa chạy. | Edge/container logs. |
+| `app.example.test` | Accept exact host. | TLS/certificate, routing, authentication. |
+| `APP.EXAMPLE.TEST` | Case-normalization per policy. | SNI/ingress/canonical redirects. |
+| `api.example.test` | Accept only if truly deployed. | API authorization/CORS/session. |
+| `attacker.example` | Reject. | Edge should also reject unknown virtual hosts. |
+| `notexample.test` | Must not suffix-match wrongly. | DNS ownership. |
+| `tenant-a.example.test` | Per registry or suffix policy. | Tenant A active, user authorized. |
+| `unknown.example.test` | Reject if unregistered. | Ingress must not wildcard-route uncontrolled. |
+| `app.example.test.` | Per explicit trailing-dot policy. | Cookies, TLS, redirects. |
+| `localhost` in production | Usually excluded from public allowlist. | Internal health/management access. |
+| IPv4/IPv6 literals | Per explicit policy. | HTTP parser representation and network ACLs. |
+| Host containing port | Name checked separately from port. | Listener/port/scheme policy. |
+| SNI differs from Host | Servlet predicate may see only serverName. | TLS termination/edge authority consistency. |
+| `X-Forwarded-Host` from client | Never trust/apply directly. | Edge strip/overwrite. |
+| Forwarded host from trusted proxy | Depends on strategy/ordering. | Verify actual serverName at firewall. |
+| Public HTTPS → HTTP backend | Host policy independent of scheme. | Secure cookies, HSTS, trusted forwarding. |
+| `OPTIONS` preflight | Valid Host is insufficient. | CORS Origin/credentials policy. |
+| `POST` with cookie session | Valid Host is insufficient. | CSRF token and authorization. |
+| `GET /admin` from USER | Valid Host is insufficient. | ADMIN role or resource-level policy. |
+| Reset-password URL generation | Valid Host is not the sole base URL. | Canonical public URL/domain registry. |
+| CDN cache by host | Host allowlist does not fix cache keys. | Cache isolation and private/no-store. |
+| HTTP parser rejects malformed Host | App firewall never ran. | Edge/container logs. |
 
-### 19.1. Negative tests quan trọng hơn chỉ thấy `200`
+### 19.1. Negative tests matter more than just seeing `200`
 
-Một cấu hình an toàn cần chứng minh:
+A secure configuration must prove:
 
-- Host không được phép không đến handler nhạy cảm.
-- Người dùng không đủ quyền không thể vào admin route **dù Host được phép**.
-- Tenant A không đọc dữ liệu tenant B dù cả hai host đều thuộc domain allowlist.
-- Forwarded host giả mạo không làm backend tạo reset link/redirect sang domain lạ.
-- Request qua gateway và direct backend không tạo đường bypass đáng ngạc nhiên.
-- Các alias/temporary hosts được dọn dẹp sau deployment.
+- Disallowed hosts never reach sensitive handlers.
+- Under-privileged users cannot enter admin routes **even when the Host is permitted**.
+- Tenant A cannot read Tenant B's data even though both hosts are in the domain allowlist.
+- Spoofed forwarded hosts do not make the backend generate reset links/redirects to foreign domains.
+- Requests through the gateway vs. direct backend do not expose unexpected bypass paths.
+- Temporary aliases/hosts are cleaned up after deployment.
 
-### 19.2. Khi nào nên deny ở edge thay vì ở Spring Security?
+### 19.2. When should you deny at the edge rather than in Spring Security?
 
-**Ưu tiên chặn host không được phục vụ càng sớm càng tốt** ở HTTP server/ingress để giảm request đi đến backend. Spring Security allowlist là defense in depth, có ích khi backend có nhiều virtual hosts hoặc ingress rules có thể thay đổi. Nhưng nếu backend không thấy public Host (do proxy rewrite), **edge vẫn là chủ sở hữu kiểm tra public Host**, còn app chỉ xác minh upstream hostname theo trust model đã thiết kế.
+**Prefer blocking unserved hosts as early as possible** at the HTTP server/ingress to reduce requests reaching the backend. Spring Security's allowlist acts as defense in depth, useful when backends host multiple virtual hosts or ingress rules may shift. Yet if the backend does not see the public Host (due to proxy rewrites), **the edge remains the owner of public Host validation**, while the app verifies upstream hostnames per the designed trust model.
 
-## 20. Những lỗi thiết kế thường gặp
+## 20. Common design mistakes
 
-### Lỗi A — Cho phép mọi host vì “backend có authentication”
+### Mistake A — Allowing all hosts because "the backend has authentication"
 
-Authentication không làm Host trong reset links, redirects hoặc cache keys trở nên đáng tin. Nếu chỉ có một hostname public, exact-match thường rõ ràng hơn default allow-all.
+Authentication does not make Host values trustworthy in reset links, redirects, or cache keys. When serving a single public hostname, exact-match is usually clearer than the allow-all default.
 
-### Lỗi B — Dùng `endsWith("example.test")`
+### Mistake B — Using `endsWith("example.test")`
 
-Nó có thể cho phép `notexample.test`. Dùng exact-match hoặc suffix có dấu chấm trước boundary, và vẫn cần registry với dynamic tenants.
+That can admit `notexample.test`. Use exact-match or suffixes with a dot before the boundary, and still use a registry for dynamic tenants.
 
-### Lỗi C — Dùng Host của request để tạo email reset-password
+### Mistake C — Using request Host to build password-reset emails
 
-Dùng canonical base URL do server quản lý hoặc tenant domain record đã verify. Không xây security-sensitive link từ arbitrary Host.
+Use a server-managed canonical base URL or verified tenant domain record. Never build security-sensitive links from an arbitrary Host.
 
-### Lỗi D — Tin `X-Forwarded-Host` của mọi client
+### Mistake D — Trusting `X-Forwarded-Host` from any client
 
-Forwarded headers cần được sanitize và chỉ tin trusted proxies. Một hostname hợp lệ trong forwarded header không chứng minh nguồn của nó đáng tin.
+Forwarded headers must be sanitized and trusted only from trusted proxies. A valid-looking hostname in a forwarded header does not prove its source is trusted.
 
-### Lỗi E — Chỉ test raw `Host` header trong MockMvc
+### Mistake E — Only testing raw `Host` headers in MockMvc
 
-Firewall kiểm tra `getServerName()`. Nếu mock header không cập nhật serverName, test có thể không kiểm tra chính điều cần chứng minh. Dùng `setServerName` cho unit/MockMvc và server thật cho on-wire behavior.
+The firewall inspects `getServerName()`. If a mock header does not update `serverName`, the test may miss what it meant to prove. Use `setServerName` for unit/MockMvc tests and a real server for on-wire behavior.
 
-### Lỗi F — Tưởng predicate kiểm tra `https://host:443`
+### Mistake F — Thinking the predicate checks `https://host:443`
 
-Predicate nhận hostname String. Scheme/port/TLS SNI phải xử lý riêng.
+The predicate receives a hostname String. Scheme/port/TLS SNI must be handled separately.
 
-### Lỗi G — Cho toàn bộ subdomain mà không quản lý tenant
+### Mistake G — Allowing all subdomains without managing tenants
 
-Suffix check có thể cho phép host chưa đăng ký hoặc bị takeover. Dùng tenant/domain registry với lifecycle/ownership.
+Suffix checks can admit unregistered or taken-over hosts. Use a tenant/domain registry with lifecycle and ownership checks.
 
-### Lỗi H — Cho phép `localhost` trong production để health check chạy
+### Mistake H — Allowing `localhost` in production for health checks
 
-Sửa health probe Host ở ingress, hoặc tách management listener/network; đừng nới toàn bộ public hostname policy.
+Fix the health probe's Host at ingress, or isolate a management listener/network; do not relax the entire public hostname policy.
 
-### Lỗi I — Tắt CSRF vì Host đã được allow
+### Mistake I — Disabling CSRF because Host is allowlisted
 
-Request CSRF vẫn có thể gửi tới host hợp lệ. Giữ CSRF đúng với cookie-session model.
+CSRF requests can still target valid hosts. Keep CSRF aligned with the cookie-session model.
 
-### Lỗi J — Xem CSP/HSTS là host validation
+### Mistake J — Treating CSP/HSTS as host validation
 
-CSP/HSTS là browser/response policies, không kiểm tra HTTP Host ở `FilterChainProxy`. Cần từng lớp đúng trách nhiệm.
+CSP/HSTS are browser/response policies, not HTTP Host checks in `FilterChainProxy`. Keep each layer on its own duty.
 
-### Lỗi K — Xem status `400` là bằng chứng Spring Security chặn
+### Mistake K — Treating status `400` as proof Spring Security blocked it
 
-Proxy/container có thể từ chối trước Java. Phân biệt từ logs và test từng hop.
+The proxy/container may reject before Java. Distinguish via logs and per-hop tests.
 
-### Lỗi L — Gắn nhiều firewall beans hoặc customizers mâu thuẫn
+### Mistake L — Attaching multiple conflicting firewall beans or customizers
 
-Chọn một chính sách có owner, xác nhận runtime và test sau upgrade. Tránh config được copy rải rác khiến nơi này allow, nơi kia deny.
+Pick one owned policy, verify at runtime, and test after upgrades. Avoid scattered copy-pasted configs where one allows and another denies.
 
-## 21. Quy trình chẩn đoán hostname bị từ chối
+## 21. Diagnostic process for a rejected hostname
 
-Một quy trình thực dụng:
+A practical workflow:
 
-1. **Xác định public URL:** scheme, hostname, port, path và HTTP version.
-2. **Xác định TLS/ingress:** certificate/SNI, virtual host và default server behavior.
-3. **Xác định upstream request:** proxy có giữ Host hay thay bằng internal host?
-4. **Xác định trusted forwarding:** `Forwarded`/`X-Forwarded-Host` do ai tạo, đã strip từ client chưa?
-5. **Ghi nhận `request.getServerName()` tại điểm Spring Security thực nhận** trong môi trường kiểm thử.
-6. **Đọc cấu hình `setAllowedHostnames` thực tế:** exact-match, lower-case, aliases, IDN/trailing-dot/IP policy.
-7. **Kiểm tra `RequestRejectedException`:** host bị từ chối ở firewall hay error đến từ parser/edge?
-8. **Kiểm tra selected security chain** khi host được phép.
-9. **Kiểm tra CORS/CSRF/auth/resource authorization**, vì host allowed không đồng nghĩa request allowed.
-10. **Kiểm tra response links, redirects, cookies, CSP/HSTS và cache-key** để bảo đảm host không bị dùng sai mục đích.
-11. **Sửa nhỏ nhất tại đúng tầng**, thêm negative tests và chạy lại qua public gateway.
-12. **Ghi owner/rollback plan** cho mọi host được thêm hoặc wildcard được nới.
+1. **Identify the public URL:** scheme, hostname, port, path, and HTTP version.
+2. **Identify TLS/ingress:** certificate/SNI, virtual host, and default-server behavior.
+3. **Identify the upstream request:** did the proxy preserve Host or replace it with an internal host?
+4. **Identify trusted forwarding:** who created `Forwarded`/`X-Forwarded-Host`, and were client ones stripped?
+5. **Observe `request.getServerName()` where Spring Security actually receives it** in a test environment.
+6. **Inspect actual `setAllowedHostnames` config:** exact-match, lowercasing, aliases, IDN/trailing-dot/IP policy.
+7. **Check `RequestRejectedException`:** was the host rejected at the firewall or did the error come from the parser/edge?
+8. **Check the selected security chain** when the host is permitted.
+9. **Check CORS/CSRF/auth/resource authorization**, as an allowed host does not mean an allowed request.
+10. **Inspect response links, redirects, cookies, CSP/HSTS, and cache keys** to ensure host is never misused.
+11. **Apply the smallest fix at the right layer**, add negative tests, and re-run through the public gateway.
+12. **Record owner/rollback plan** for every added host or relaxed wildcard.
 
-Không bật wildcard `host -> true` để “sửa nhanh” mọi lỗi Host mà chưa biết hostname thực từ Servlet request là gì.
+Never turn on a `host -> true` wildcard to "quick-fix" Host errors before knowing what actual hostname the Servlet request carries.
 
-## 22. Servlet so với Reactive/WebFlux
+## 22. Servlet compared to Reactive/WebFlux
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** gồm cả Servlet lẫn Reactive. Tuy vậy, `StrictHttpFirewall` hoạt động với **`HttpServletRequest`**, không phải `ServerWebExchange`.
+The **SPRING_SECURITY_HTTP_PROTECTION** service covers both Servlet and Reactive. However, `StrictHttpFirewall` operates on **`HttpServletRequest`**, not `ServerWebExchange`.
 
-| Thành phần | Servlet | Reactive/WebFlux |
+| Component | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
 | Firewall API | `HttpFirewall` | `ServerWebExchangeFirewall` |
 | Strict implementation | `StrictHttpFirewall` | `StrictServerWebExchangeFirewall` |
-| Host allowlist | `setAllowedHostnames(Predicate<String>)` | API tương ứng theo Reactive implementation/version |
-| Host representation | `request.getServerName()` | Reactive URI/headers/connection information theo API tương ứng |
+| Host allowlist | `setAllowedHostnames(Predicate<String>)` | Corresponding API per Reactive implementation/version |
+| Host representation | `request.getServerName()` | Reactive URI/headers/connection info per corresponding API |
 | Chain | `SecurityFilterChain` / `FilterChainProxy` | `SecurityWebFilterChain` / `WebFilterChainProxy` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
-| Test | MockMvc, `MockHttpServletRequest`, Servlet server | WebTestClient, Reactive HTTP server |
-| Public edge | TLS/ingress/proxy trust vẫn quan trọng | Tương tự, không được bỏ qua Reactor Netty/Reactive parser |
+| Tests | MockMvc, `MockHttpServletRequest`, Servlet server | WebTestClient, Reactive HTTP server |
+| Public edge | TLS/ingress/proxy trust still matters | Similarly, never bypass Reactor Netty/Reactive parsers |
 
-Spring Security có `StrictServerWebExchangeFirewall#setAllowedHostnames(...)` trong những bản Reactive hiện đại, nhưng không copy mã Servlet `getServerName()`/`MockHttpServletRequest` sang WebFlux. Reactive server request có cách biểu diễn authority/URI khác; kiểm tra Javadoc đúng version, thực hiện test qua WebTestClient và HTTP server thật.
+Spring Security provides `StrictServerWebExchangeFirewall#setAllowedHostnames(...)` in modern Reactive releases, yet do not copy Servlet `getServerName()`/`MockHttpServletRequest` code into WebFlux. Reactive server requests represent authority/URIs differently; check Javadoc for your exact version and test with `WebTestClient` and a real HTTP server.
 
-### 22.1. Ví dụ minh họa Reactive
+### 22.1. Illustrative Reactive example
 
 ```java
 import org.springframework.security.web.server.firewall.StrictServerWebExchangeFirewall;
@@ -1327,135 +1327,135 @@ import org.springframework.security.web.server.firewall.StrictServerWebExchangeF
 StrictServerWebExchangeFirewall firewall =
     new StrictServerWebExchangeFirewall();
 
-// Mặc định cho phép mọi hostname theo API tương ứng.
-// Chỉ thêm policy nếu phù hợp deployment và version.
+// Default allows all hostnames per the corresponding API.
+// Add policy only when fitting deployment and version.
 firewall.setAllowedHostnames(host ->
     host != null && host.equalsIgnoreCase("app.example.test"));
 ```
 
-Đoạn code **chỉ tạo/cấu hình object**, không phải một Spring Security WebFlux application configuration hoàn chỉnh. Hãy tích hợp firewall bằng API Reactive được version dự án hỗ trợ và xác nhận behavior ở runtime.
+This snippet **only instantiates/configures the object**, not a complete Spring Security WebFlux application config. Integrate the firewall using the Reactive API supported by your project version and verify behavior at runtime.
 
-## 23. Bài tập tình huống
+## 23. Practice scenarios
 
-### Bài A — Host header poisoning trong email
+### Scenario A — Host header poisoning in email
 
-Application lấy `request.getServerName()` để tạo reset-password link. Một request tới public IP với Host lạ vẫn được xử lý.
+An app reads `request.getServerName()` to build a reset-password link. A request to the public IP with an unfamiliar Host still gets processed.
 
-**Định hướng:** dùng canonical public base URL từ config; exact-match host ở ingress/app khi phù hợp; kiểm tra link generation và không log reset token.
+**Guidance:** use a canonical public base URL from config; enforce exact-match hosts at ingress/app where appropriate; verify link generation and never log reset tokens.
 
-### Bài B — Suffix check sai
+### Scenario B — Wrong suffix check
 
-Predicate `host.endsWith("example.test")` chấp nhận `notexample.test`.
+Predicate `host.endsWith("example.test")` accepts `notexample.test`.
 
-**Định hướng:** dùng exact-match hoặc check `host.equals("example.test") || host.endsWith(".example.test")`, sau đó vẫn xét domain ownership/tenant registry.
+**Guidance:** use exact-match or check `host.equals("example.test") || host.endsWith(".example.test")`, while still checking domain ownership/tenant registry.
 
-### Bài C — Gateway rewrite Host
+### Scenario C — Gateway rewrites Host
 
-Public URL là `app.example.test`, nhưng backend luôn thấy `service.internal` và bị firewall từ chối.
+Public URL is `app.example.test`, yet the backend always sees `service.internal` and rejects at the firewall.
 
-**Định hướng:** xác định contract edge/backend: giữ public Host đã được edge xác nhận, hay kiểm tra internal upstream host tại backend và để edge kiểm tra public domain. Không thêm wildcard cho qua mọi host.
+**Guidance:** clarify the edge/backend contract: either preserve the edge-verified public Host, or allow the internal upstream host at backend while the edge validates the public domain. Never add a wildcard allowing all hosts.
 
-### Bài D — Header forwarded giả mạo
+### Scenario D — Spoofed forwarded header
 
-Client gửi `X-Forwarded-Host: attacker.example`, backend dùng forwarded host để tạo redirect.
+Client sends `X-Forwarded-Host: attacker.example`, and backend uses the forwarded host to build a redirect.
 
-**Định hướng:** strip/overwrite forwarded headers ở trusted edge; cấu hình forwarded handling an toàn và tạo redirect từ trusted canonical source.
+**Guidance:** strip/overwrite forwarded headers at the trusted edge; configure safe forwarded handling and generate redirects from a trusted canonical source.
 
-### Bài E — Port 8443
+### Scenario E — Port 8443
 
-Firewall allowlist có `app.example.test:8443` nhưng request.getServerName() là `app.example.test`.
+Firewall allowlist has `app.example.test:8443` yet `request.getServerName()` is `app.example.test`.
 
-**Định hướng:** hostname và port tách biệt; sửa allowed hostname, kiểm soát port/HTTPS tại ingress hoặc một rule request-context phù hợp.
+**Guidance:** hostname and port are separate; fix the allowed hostname and enforce port/HTTPS at ingress or via an appropriate request-context rule.
 
-### Bài F — Uppercase DNS name
+### Scenario F — Uppercase DNS name
 
-Client dùng `APP.EXAMPLE.TEST`, predicate exact case-sensitive chặn dù đây là cùng DNS name.
+Client uses `APP.EXAMPLE.TEST`, and a case-sensitive exact predicate blocks it despite being the same DNS name.
 
-**Định hướng:** so DNS hostname không phân biệt hoa/thường bằng `Locale.ROOT` hoặc `equalsIgnoreCase` theo allowlist. Không thay đổi semantics case của path/resource.
+**Guidance:** compare DNS hostnames case-insensitively with `Locale.ROOT` or `equalsIgnoreCase` against the allowlist. Do not alter case semantics of paths/resources.
 
-### Bài G — Localhost trong production
+### Scenario G — Localhost in production
 
-Health checker dùng Host `localhost`; team mở mọi host để probe pass.
+A health checker uses Host `localhost`; the team opens all hosts to make the probe pass.
 
-**Định hướng:** cấu hình probe Host chính xác hoặc management listener riêng; không mở toàn cục trừ khi có policy thật sự.
+**Guidance:** configure the exact probe Host or a separate management listener; never open globally without a genuine policy.
 
-### Bài H — Tenant B đọc được file tenant A
+### Scenario H — Tenant B reads Tenant A's file
 
-Cả `tenant-a.example.test` và `tenant-b.example.test` có trong allowlist; principal thuộc B truy cập resource A.
+Both `tenant-a.example.test` and `tenant-b.example.test` are in the allowlist; a principal in B accesses A's resource.
 
-**Định hướng:** host allowlist không thay object-level authorization. Ràng buộc user/tenant/resource và kiểm tra cache/session isolation.
+**Guidance:** a host allowlist does not replace object-level authorization. Bind user/tenant/resource and audit cache/session isolation.
 
-### Bài I — MockMvc giả mạo Host không tạo rejection
+### Scenario I — MockMvc spoofed Host fails to trigger rejection
 
-Test dùng `.header("Host", "attacker.example")` nhưng `getServerName()` trong mock vẫn mặc định.
+A test uses `.header("Host", "attacker.example")`, yet `getServerName()` in the mock stays at its default.
 
-**Định hướng:** đặt `setServerName` rõ ràng cho unit/MockMvc firewall tests; dùng HTTP server thật cho parsing Host.
+**Guidance:** set `setServerName` explicitly for unit/MockMvc firewall tests; use a real HTTP server to test Host header parsing.
 
-### Bài J — TLS SNI khác Host
+### Scenario J — TLS SNI differs from Host
 
-Request HTTPS gửi SNI `app.example.test` nhưng Host `other.example.test`.
+An HTTPS request sends SNI `app.example.test` yet Host `other.example.test`.
 
-**Định hướng:** firewall chỉ nhìn Servlet serverName; TLS/edge phải xử lý sự không nhất quán authority/SNI phù hợp. Không suy host predicate tự xác minh TLS.
+**Guidance:** the firewall sees only Servlet `serverName`; TLS/edge must handle authority/SNI mismatches properly. Do not assume the host predicate verifies TLS.
 
-### Bài K — Trailing-dot alias
+### Scenario K — Trailing-dot alias
 
-`app.example.test.` bị từ chối trong khi `app.example.test` được cho phép.
+`app.example.test.` is rejected while `app.example.test` is allowed.
 
-**Định hướng:** quyết định canonicalization policy rõ ràng, test TLS/cookies/redirect; không tự bỏ dấu chấm cuối mọi nơi.
+**Guidance:** define an explicit canonicalization policy and test TLS/cookies/redirects; never strip trailing dots blindly everywhere.
 
-### Bài L — Custom domain bị thu hồi
+### Scenario L — Revoked custom domain
 
-Khách hàng từng đăng ký `shop.customer.example`, sau đó xóa domain nhưng registry/backend vẫn allow.
+A customer previously registered `shop.customer.example`, later deleted the domain, yet the registry/backend still allows it.
 
-**Định hướng:** thu hồi route/certificate/cache entry/allowlist, xác minh domain ownership lifecycle để ngăn stale custom-domain mappings.
+**Guidance:** revoke route/certificate/cache entries/allowlist entries and enforce a domain-ownership lifecycle to prevent stale custom-domain mappings.
 
-### Bài M — CORS từ host hợp lệ
+### Scenario M — CORS from a valid host
 
-Backend cho phép `api.example.test`, browser origin `https://evil.example` bị CORS chặn.
+Backend allows `api.example.test`, and browser origin `https://evil.example` is blocked by CORS.
 
-**Định hướng:** đây là hai quyết định độc lập: Host accepted và Origin allowed. Không nới CORS wildcard chỉ vì Host hợp lệ.
+**Guidance:** these are two independent decisions: Host accepted and Origin allowed. Never relax CORS to a wildcard just because the Host is valid.
 
-### Bài N — POST session được host allow nhưng CSRF 403
+### Scenario N — Session POST allowed by host yet CSRF 403
 
-`POST /settings` dùng Host `app.example.test` và session cookie, nhưng thiếu CSRF token.
+`POST /settings` uses Host `app.example.test` and a session cookie, yet lacks a CSRF token.
 
-**Định hướng:** host allowlist không miễn CSRF. Kiểm tra token repository/handler và auth, không tắt protection.
+**Guidance:** a host allowlist does not waive CSRF. Inspect token repository/handler and auth without disabling protection.
 
-### Bài O — Reset URL dùng Host alias cũ
+### Scenario O — Reset URL uses an old Host alias
 
-Sau migration, app vẫn gửi email chứa `old.example.test` dù user truy cập `app.example.test`.
+After migration, the app still sends emails containing `old.example.test` even though users visit `app.example.test`.
 
-**Định hướng:** public base URL config hoặc tenant domain registry phải là nguồn chính, không tự chọn host từ arbitrary request hoặc stale alias.
+**Guidance:** a public base URL config or tenant domain registry must be the primary source, rather than picking hosts from arbitrary requests or stale aliases.
 
-## 24. Checklist triển khai production
+## 24. Production deployment checklist
 
-1. **Ghi rõ hostname(s) mà ứng dụng được phép phục vụ** ở mỗi môi trường.
-2. **Nhớ default `StrictHttpFirewall` cho phép mọi hostname**, không tự coi đó là host hardening.
-3. **Hiểu input của `setAllowedHostnames` là `request.getServerName()`**, không phải raw Host string có port.
-4. **Đặt exact-match allowlist khi có thể**, tránh wildcard và suffix không có ranh giới nhãn.
-5. **Không dùng `contains`/`startsWith`/`endsWith("example.test")`** để kiểm tra thuộc domain.
-6. **So sánh DNS hostname không phân biệt hoa/thường** theo canonicalization policy rõ ràng.
-7. **Xác định trailing-dot, IDN/Punycode, IPv4/IPv6 policy** nếu hệ thống có hỗ trợ.
-8. **Không nhầm port, scheme và TLS SNI với hostname predicate**.
-9. **Sanitize forwarded headers ở trusted proxy**, không tin `X-Forwarded-Host` từ client Internet.
-10. **Kiểm tra thứ tự forwarded-header processing với `FilterChainProxy`**, đo `getServerName()` thực tế.
-11. **Chặn unknown virtual hosts ở ingress/HTTP server**, dùng Spring Security host allowlist làm defense in depth.
-12. **Không mở localhost/internal DNS trong production** chỉ vì health checks gặp lỗi Host.
-13. **Không tạo reset links, OAuth redirects hay callbacks từ Host chưa được xác minh**.
-14. **Quản lý custom-domain/tenant registry và lifecycle**; host đúng suffix chưa chắc active/owned.
-15. **Giữ authentication và resource-level authorization** kể cả với approved hostname.
-16. **Kiểm soát cookie domain, session, CSRF, CORS Origin** độc lập với host policy.
-17. **Kiểm tra HSTS/CSP/security headers** ở tầng tạo response, bao gồm lỗi edge nếu tổ chức yêu cầu.
-18. **Tách unit test predicate với HTTP parser/ingress tests**; MockMvc Host header chưa chắc đổi serverName.
-19. **Test rejected host, uppercase, alias, subdomain giả và SNI mismatch** ở môi trường được cấp quyền.
-20. **Đảm bảo cache key tách biệt theo authority/tenant**, không cache nội dung riêng tư như public.
-21. **Không nới URL/HTTP method firewall rules** chỉ để sửa host rejection.
-22. **Không log credentials, Cookie/session hoặc reset tokens** khi debug Host/forwarding.
-23. **Đối chiếu Servlet và Reactive APIs**, không chuyển nguyên `StrictHttpFirewall` sang WebFlux.
-24. **Ghi rõ owner, thay đổi allowlist, ngày hết hạn alias, tests và rollback plan**.
-25. **Chạy regression sau mỗi thay đổi proxy, TLS, container, Spring Boot hoặc Spring Security**.
+1. **Explicitly document which hostname(s) the app is allowed to serve** in each environment.
+2. **Remember default `StrictHttpFirewall` allows all hostnames**; do not treat default as host hardening.
+3. **Understand `setAllowedHostnames`'s input is `request.getServerName()`**, not a raw Host string with port.
+4. **Use exact-match allowlists whenever possible**, avoiding wildcards and suffixes lacking label boundaries.
+5. **Never use `contains`/`startsWith`/`endsWith("example.test")`** to check domain membership.
+6. **Compare DNS hostnames case-insensitively** under an explicit canonicalization policy.
+7. **Define trailing-dot, IDN/Punycode, and IPv4/IPv6 policies** if the system supports them.
+8. **Do not confuse port, scheme, and TLS SNI with the hostname predicate**.
+9. **Sanitize forwarded headers at trusted proxies**, never trusting `X-Forwarded-Host` from Internet clients.
+10. **Verify ordering of forwarded-header processing relative to `FilterChainProxy`**, measuring actual `getServerName()`.
+11. **Block unknown virtual hosts at ingress/HTTP server**, using Spring Security's host allowlist as defense in depth.
+12. **Do not open localhost/internal DNS in production** just because health checks fail Host checks.
+13. **Never construct reset links, OAuth redirects, or callbacks from unverified Hosts**.
+14. **Manage custom-domain/tenant registries and lifecycles**; matching a suffix does not guarantee active/owned.
+15. **Keep authentication and resource-level authorization** even for approved hostnames.
+16. **Control cookie domains, sessions, CSRF, and CORS Origins** independently of host policy.
+17. **Verify HSTS/CSP/security headers** at response-emitting layers, including edge errors if required.
+18. **Separate predicate unit tests from HTTP parser/ingress tests**; MockMvc Host headers may not change `serverName`.
+19. **Test rejected hosts, uppercase, aliases, lookalike subdomains, and SNI mismatches** in authorized environments.
+20. **Ensure cache keys are isolated by authority/tenant**, never caching private content as public.
+21. **Do not relax URL/HTTP method firewall rules** just to fix host rejections.
+22. **Never log credentials, Cookies/sessions, or reset tokens** when debugging Host/forwarding.
+23. **Distinguish Servlet and Reactive APIs**, never porting `StrictHttpFirewall` verbatim to WebFlux.
+24. **Record owner, allowlist changes, alias expiration dates, tests, and rollback plan**.
+25. **Run regressions after every proxy, TLS, container, Spring Boot, or Spring Security change**.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
 - [Spring Security API — StrictHttpFirewall](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/firewall/StrictHttpFirewall.html)
@@ -1477,4 +1477,3 @@ Sau migration, app vẫn gửi email chứa `old.example.test` dù user truy c�
 - [OWASP — HTTP Host header attacks](https://portswigger.net/web-security/host-header)
 - [OWASP — Unvalidated Redirects and Forwards Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html)
 - [NGINX — How nginx processes a request](https://nginx.org/en/docs/http/request_processing.html)
-

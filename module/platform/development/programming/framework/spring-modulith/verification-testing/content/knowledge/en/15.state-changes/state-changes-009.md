@@ -1,61 +1,61 @@
-# Không truy cập trực tiếp trường nội bộ để assertion trong Spring Modulith
+# Avoiding Direct Internal Field Access for Assertions in Spring Modulith
 
-## 1. Vấn đề: test đúng dữ liệu nhưng sai ranh giới
+## 1. The Problem: Right Data, Wrong Boundary
 
-Giả sử module `payments` phát sự kiện `PaymentCaptured`, module `orders` tiếp nhận và cập nhật đơn hàng từ `AWAITING_PAYMENT` sang `PAID`. Khi viết bài kiểm thử, ta có thể bị cám dỗ truy cập một field như `OrderEntity.paymentStatus` hoặc `orders.internal.OrderRepository` rồi khẳng định giá trị trong database đã thay đổi.
+Suppose the `payments` module publishes a `PaymentCaptured` event, and the `orders` module receives it and updates the order from `AWAITING_PAYMENT` to `PAID`. When writing a test, it can be tempting to access a field like `OrderEntity.paymentStatus` or `orders.internal.OrderRepository` and assert that the value changed in the database.
 
-Cách này có thể trả về kết quả đúng ở một phiên bản ứng dụng, nhưng nó tạo ra **phụ thuộc vào biểu diễn nội bộ**. Khi module `orders` đổi cấu trúc entity, tách bảng, chuyển sang aggregate khác hoặc thay đổi cơ chế persistence mà vẫn giữ hợp đồng công khai, bài test của module khác bị vỡ không cần thiết. Tệ hơn, việc đọc field từ một entity Java đã load trước khi event chạy có thể đưa ra kết luận sai vì **trạng thái trong object không chắc là trạng thái đã commit**.
+This approach may return the right result in one version of the application, yet it creates a **dependency on internal representation**. When the `orders` module changes its entity structure, splits tables, switches to another aggregate, or changes persistence mechanisms while preserving its public contract, tests in other modules break unnecessarily. Worse, reading a field from a Java entity loaded before the event ran can yield misleading conclusions because **in-memory object state is not guaranteed to be committed state**.
 
-Trong chương *State change* của học phần `SPRING_MODULITH_VERIFICATION_TESTING`, mục tiêu là kiểm chứng kết quả hành vi qua `@ApplicationModuleTest`, event, database và tích hợp, đồng thời dùng `ApplicationModules` và quy tắc phụ thuộc để giữ chất lượng kiến trúc trong CI.
+In the *State change* chapter of `SPRING_MODULITH_VERIFICATION_TESTING`, the goal is to verify behavioral outcomes via `@ApplicationModuleTest`, events, databases, and integration, while using `ApplicationModules` and dependency rules to preserve architectural quality in CI.
 
-**Nguyên tắc cốt lõi:** một bài test ở **ranh giới module** nên khẳng định **kết quả nghiệp vụ có thể quan sát qua API được cho phép**, thay vì kiểm tra trực tiếp field/private state hoặc repository thuộc implementation của module khác.
+**Core principle:** a test at a **module boundary** should assert **business outcomes observable through a permitted API**, rather than directly inspecting private fields/state or repositories belonging to another module's implementation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt assertion về **hợp đồng nghiệp vụ** và assertion về **chi tiết triển khai**.
-- Giải thích vì sao truy cập field riêng, dùng reflection hoặc import package `internal` là không phù hợp cho contract test xuyên module.
-- Thiết kế public query API/DTO và method domain để kiểm chứng đúng trạng thái mong đợi.
-- Viết `Scenario.andWaitForStateChange(...)` với nguồn đọc và predicate rõ ràng.
-- Nhận diện trường hợp được phép kiểm tra nội bộ trong unit test của chính module và trường hợp phải giữ tính black-box.
-- Kết hợp kiểm thử hành vi với `ApplicationModules.verify()` và quality gate CI.
+- Distinguish assertions about **business contracts** from assertions about **implementation details**.
+- Explain why accessing private fields, using reflection, or importing `internal` packages is unsuitable for cross-module contract tests.
+- Design public query APIs/DTOs and domain methods to verify the exact expected state.
+- Write `Scenario.andWaitForStateChange(...)` with a clear read source and predicate.
+- Identify when internal inspection is permitted in a module's own unit tests versus when black-box boundaries must be kept.
+- Combine behavioral testing with `ApplicationModules.verify()` and CI quality gates.
 
-## 2. “Trường nội bộ” là gì và vì sao cần tránh?
+## 2. What Is an "Internal Field" and Why Should It Be Avoided?
 
-Trong ngữ cảnh này, *trường nội bộ* gồm những thành phần biểu diễn trạng thái mà module sở hữu chưa hề cam kết công khai:
+In this context, *internal fields* include state representations that the owning module has never publicly committed to exposing:
 
-- Field `private` hoặc package-private của aggregate/entity, ví dụ `OrderJpaEntity.statusCode`.
-- Getter hoặc method nằm trên class được đặt trong package `orders.internal`, dù method đó có modifier `public`.
-- Repository, `EntityManager`, bảng SQL hoặc tên cột chỉ thuộc implementation của module.
-- Biến mutable/cache của listener, ví dụ `listener.lastProcessedOrderId`, nếu không phải hợp đồng nghiệp vụ chính thức.
-- Dữ liệu nội bộ lấy bằng `ReflectionTestUtils.getField(...)` hoặc Java Reflection.
+- `private` or package-private fields of an aggregate/entity, such as `OrderJpaEntity.statusCode`.
+- Getters or methods on classes placed inside an `orders.internal` package, even if the method carries a `public` modifier.
+- Repositories, `EntityManager`, SQL tables, or column names belonging solely to the module's implementation.
+- Mutable listener fields or caches, such as `listener.lastProcessedOrderId`, when not part of a formal business contract.
+- Internal data extracted via `ReflectionTestUtils.getField(...)` or Java Reflection.
 
-Không phải mọi API Java mang từ khóa `public` đều có nghĩa là **public API của một application module**. Trong cách tổ chức Spring Modulith theo package, kiểu trong package gốc của module thường là bề mặt API, còn kiểu trong package con mặc định là nội bộ, trừ khi được công khai có chủ đích bằng named interface.
+Not every Java API marked `public` constitutes the **public API of an application module**. In Spring Modulith's package-based organization, types in a module's root package normally form the API surface, while types in subpackages are internal by default unless intentionally exposed via a named interface.
 
-| Đối tượng test đọc | Thông điệp mà assertion thực sự xác nhận | Hạn chế |
+| Target read by test | What the assertion actually proves | Limitations |
 | --- | --- | --- |
-| `order.statusCode` qua reflection | Một field nội bộ hiện mang giá trị cụ thể. | Dễ vỡ khi refactor, có thể đọc entity stale; bỏ qua hợp đồng. |
-| `orders.internal.OrderRepository.findById(id)` từ module khác | Dữ liệu trong persistence nội bộ thỏa điều kiện. | Phụ thuộc sai ranh giới; chưa chắc query public phản ánh đúng. |
-| `orders.OrderQueries.paymentOf(id)` | Consumer được phép đọc một DTO trạng thái. | Phải kiểm chứng điều kiện nghiệp vụ trên DTO, không chỉ `isPresent`. |
-| `OrderPaymentView.completedSuccessfully()` | Hợp đồng hoàn tất thanh toán đã được thỏa. | Cần xây dựng method đúng bất biến nghiệp vụ. |
-| Listener mock nhận lời gọi `on(event)` | Một handler được gọi. | Không chứng minh database đã commit hoặc state mới quan sát được. |
+| `order.statusCode` via reflection | One internal field currently holds a specific value. | Fragile across refactors; may read a stale entity; bypasses the contract. |
+| `orders.internal.OrderRepository.findById(id)` from another module | Data in internal persistence meets a condition. | Crosses module boundary; does not guarantee public queries reflect it. |
+| `orders.OrderQueries.paymentOf(id)` | Consumer is permitted to read a status DTO. | Must check business conditions on the DTO, not just `isPresent`. |
+| `OrderPaymentView.completedSuccessfully()` | Payment completion contract is satisfied. | Requires a method accurately capturing domain invariants. |
+| Mock listener received `on(event)` | A handler was invoked. | Does not prove database committed or new state is observable. |
 
-**Không tuyệt đối cấm mọi kiểm tra nội bộ.** Unit test đặt *bên trong chính module sở hữu* có thể kiểm tra aggregate, entity và repository để bắt lỗi thuật toán hoặc mapping. Điều cần tránh là dùng các chi tiết đó làm **hợp đồng assertion cho bài test ở phía ngoài module**, đặc biệt đối với luồng event-driven xuyên module.
+**Not all internal checks are strictly forbidden.** Unit tests placed *inside the owning module itself* may inspect aggregates, entities, and repositories to catch algorithmic or mapping bugs. What must be avoided is treating those details as the **assertion contract for tests outside the module**, especially in cross-module event-driven flows.
 
-## 3. Phân biệt ba cấp kiểm thử và loại assertion phù hợp
+## 3. Distinguishing Three Test Levels and Appropriate Assertions
 
-| Cấp độ | Mục tiêu | Phép đọc/assertion nên chọn |
+| Level | Goal | Recommended read/assertion |
 | --- | --- | --- |
-| **Unit test domain** của module `orders` | Kiểm tra quy tắc chuyển trạng thái trong aggregate. | Method nghiệp vụ, getter/domain invariant; có thể kiểm tra chi tiết cần thiết của chính module. |
-| **`@ApplicationModuleTest`** của module `orders` | Event, listener, repository/transaction và query API phối hợp đúng. | Phát event rồi quan sát state qua API công khai hoặc một cổng được module sở hữu. |
-| **Integration test giữa các module** | Consumer hợp lệ nhìn thấy kết quả nghiệp vụ sau event/use case. | Public query API, read model hoặc giao diện chính thức của module đích; không import repository `internal`. |
+| **Domain unit test** of `orders` | Verify state-transition rules inside the aggregate. | Business methods, getters/domain invariants; may inspect necessary details of the same module. |
+| **`@ApplicationModuleTest`** of `orders` | Events, listeners, repository/transactions, and query API work together properly. | Publish events and observe state via public API or a module-owned port. |
+| **Cross-module integration test** | Legitimate consumer sees business outcomes after an event/use case. | Public query API, read model, or official interface of the target module; never import `internal` repositories. |
 
-Một lớp test không tốt chỉ vì sử dụng repository. Repository vẫn có vai trò trong **fixture, adapter và kiểm thử nội bộ của module**. Sự khác biệt là **bài test này đang bảo vệ hợp đồng gì, đứng ở ranh giới nào và có quyền phụ thuộc vào gì**.
+A test class is not bad merely because it uses a repository. Repositories still have roles in **fixtures, adapters, and module-internal tests**. The distinction is **what contract this test protects, which boundary it stands at, and what it is allowed to depend on**.
 
-Ví dụ, `orders` có thể test riêng `Order.markPaid()` để kiểm chứng việc nhập mã thanh toán và điều kiện trạng thái. Nhưng bài test của module `shipping` không nên lấy `OrderJpaEntity` về rồi đọc `statusCode` bằng reflection chỉ để quyết định có thể giao hàng.
+For example, `orders` may unit-test `Order.markPaid()` directly to verify payment reference handling and status guards. Yet a `shipping` module test should not grab `OrderJpaEntity` and read `statusCode` via reflection just to decide whether shipping can proceed.
 
-## 4. Thiết kế ví dụ: từ `PaymentCaptured` đến `OrderPaymentView`
+## 4. Example Design: From `PaymentCaptured` to `OrderPaymentView`
 
-Giả định cấu trúc package sau:
+Assume the following package structure:
 
 ```text
 com.example.shop
@@ -79,9 +79,9 @@ com.example.shop
         └── OrderJpaEntity.java
 ```
 
-Đây là bố cục minh họa, không phải cấu trúc duy nhất của Spring Modulith. `orders` chỉ phụ thuộc vào contract `payments.events.PaymentCaptured` đã được công khai, thay vì truy cập cơ sở dữ liệu riêng của `payments`.
+This is an illustrative layout, not the only Spring Modulith structure. `orders` depends solely on the exposed `payments.events.PaymentCaptured` contract instead of accessing `payments`'s private database.
 
-### 4.1. Công khai event qua named interface
+### 4.1. Exposing Events via a Named Interface
 
 ```java
 // File: com/example/shop/payments/events/package-info.java
@@ -98,7 +98,7 @@ import java.util.UUID;
 public record PaymentCaptured(UUID orderId, String transactionId) {}
 ```
 
-Nếu module `orders` chỉ được phép phụ thuộc vào named interface này, khai báo minh họa:
+If the `orders` module is only permitted to depend on this named interface, an illustrative declaration is:
 
 ```java
 // File: com/example/shop/orders/package-info.java
@@ -107,11 +107,11 @@ Nếu module `orders` chỉ được phép phụ thuộc vào named interface n�
 package com.example.shop.orders;
 ```
 
-Các tên `payments`, `orders` và `events` phải trùng với tên module/interface được Spring Modulith khám phá trong ứng dụng thực. Không phải mọi dự án đều cần cấu hình `allowedDependencies`; khi giới hạn được khai báo, chúng giúp xác định rõ contract module nhận được phép sử dụng.
+The names `payments`, `orders`, and `events` must match the module/interface names discovered by Spring Modulith in the actual application. Not every project needs `allowedDependencies`; when constraints are declared, they explicitly define which contracts the receiving module may use.
 
-### 4.2. API query trả snapshot thay vì JPA entity
+### 4.2. Query API Returning a Snapshot Instead of a JPA Entity
 
-Các khai báo `public` sau nằm trong **những file Java riêng**:
+The following `public` declarations live in **separate Java files**:
 
 ```java
 // File: com/example/shop/orders/OrderStatus.java
@@ -156,15 +156,15 @@ public interface OrderQueries {
 }
 ```
 
-`OrderPaymentView` là **DTO bất biến dùng cho truy vấn**. Nó biểu diễn điều mà bên ngoài được phép biết, không phơi bày entity đang được JPA quản lý, version column, quan hệ lazy, phương thức mutate hay mã trạng thái lưu trong bảng.
+`OrderPaymentView` is an **immutable query DTO**. It represents what external callers are allowed to know without exposing JPA-managed entities, version columns, lazy associations, mutating methods, or internal table status codes.
 
-Điểm quan trọng: assertion có thể đọc các *thành phần công khai của DTO* như `status()`, `transactionId()`, `paidAt()`, hoặc gọi `completedSuccessfully()`. Việc này **không đồng nghĩa** truy cập trực tiếp trường nội bộ: dữ liệu đó đã được module chủ động đưa vào hợp đồng.
+Important point: assertions may read the *public components of the DTO* such as `status()`, `transactionId()`, `paidAt()`, or invoke `completedSuccessfully()`. That **does not constitute** direct internal field access: the module intentionally promoted those values into its contract.
 
-Một hợp đồng tốt chỉ công khai những trường consumer thật sự cần. Nếu tên cột, trạng thái trung gian hoặc thông tin nhạy cảm không cần thiết, đừng đưa chúng vào DTO chỉ để phục vụ test.
+A clean contract exposes only the fields consumers genuinely need. If column names, intermediate statuses, or sensitive details are unnecessary, do not add them to the DTO solely to serve tests.
 
-## 5. Triển khai adapter bên trong module sở hữu
+## 5. Implementing the Adapter Inside the Owning Module
 
-`OrderQueries` có thể được triển khai bằng một adapter nằm trong `orders.internal`. Ví dụ với JPA:
+`OrderQueries` can be implemented by an adapter in `orders.internal`. Example with JPA:
 
 ```java
 // File: com/example/shop/orders/internal/JpaOrderQueries.java
@@ -200,49 +200,49 @@ class JpaOrderQueries implements OrderQueries {
 }
 ```
 
-`OrderRepository` và `OrderJpaEntity` là **thành phần nghiệp vụ/persistence giả định** do ứng dụng triển khai. Adapter được phép biết chúng vì cùng thuộc module `orders`; consumer chỉ thấy interface và DTO.
+`OrderRepository` and `OrderJpaEntity` are **hypothetical domain/persistence components** implemented by the application. The adapter is allowed to know them because it resides inside the `orders` module; consumers see only the interface and DTO.
 
-Đây là vị trí hợp lý để:
+This is the proper place to:
 
-- Chuyển enum/value object nội bộ sang giá trị hợp đồng.
-- Giữ mapping JPA, schema và kỹ thuật transaction bên trong module.
-- Trả một snapshot trạng thái có đủ trường cho predicate nghiệp vụ.
-- Chọn query projection nhẹ nếu không cần tải toàn bộ entity.
+- Translate internal enums/value objects into contract values.
+- Keep JPA mappings, schemas, and transaction mechanics inside the module.
+- Return a state snapshot containing enough fields for business predicates.
+- Pick a lightweight query projection when loading the full entity is unnecessary.
 
-Nếu một test truy cập trực tiếp entity thay vì `OrderQueries`, lỗi mapping trong `JpaOrderQueries` có thể lọt qua. Kiểm thử qua public API phát hiện cả lỗi đọc state, không chỉ lỗi ghi state.
+If a test touches the entity directly instead of `OrderQueries`, mapping bugs inside `JpaOrderQueries` can slip past. Testing through the public API catches state-reading bugs as well, not just state-writing bugs.
 
-### 5.1. Tại sao assertion trên getter nội bộ vẫn có thể sai?
+### 5.1. Why Can Asserting on an Internal Getter Still Be Wrong?
 
-Đoạn sau không truy cập field `private` trực tiếp, nhưng vẫn phụ thuộc implementation của module đích:
+The snippet below does not access a `private` field directly, yet still depends on the target module's implementation:
 
 ```java
-// Anti-pattern nếu đây là test ở một module KHÁC:
+// Anti-pattern if this test belongs to ANOTHER module:
 OrderJpaEntity entity = internalRepository.findById(orderId).orElseThrow();
 assertThat(entity.getStatus()).isEqualTo(OrderStatus.PAID);
 ```
 
-`getStatus()` có thể là `public`, nhưng class `OrderJpaEntity` vẫn ở `orders.internal`. Modifier Java không xóa bỏ ranh giới module của Spring Modulith. Vì vậy, “thay `field` bằng getter” **chưa đủ** để có một contract test hợp lệ.
+`getStatus()` may be `public`, yet `OrderJpaEntity` still lives in `orders.internal`. Java visibility modifiers do not erase Spring Modulith's module boundaries. Thus, "replacing a `field` with a getter" is **not enough** for a valid contract test.
 
-## 6. Các anti-pattern assertion dễ gặp
+## 6. Common Assertion Anti-Patterns
 
-### 6.1. Dùng reflection để lấy field riêng
+### 6.1. Using Reflection to Extract Private Fields
 
 ```java
 import org.springframework.test.util.ReflectionTestUtils;
 
-// Không phù hợp cho kiểm thử hợp đồng xuyên module.
+// Unsuitable for cross-module contract testing.
 Object rawStatus = ReflectionTestUtils.getField(orderEntity, "statusCode");
 assertThat(rawStatus).isEqualTo("PAID");
 ```
 
-Có ba điểm yếu: test phụ thuộc tên field, bỏ qua API của module, và có thể đọc object cũ. Nếu module chuyển từ `String statusCode` sang enum hoặc value object mà hợp đồng `OrderQueries` giữ nguyên, test sẽ vỡ vì chi tiết không còn liên quan đến consumer.
+There are three weaknesses: the test depends on a field name, bypasses the module's API, and may read a stale object. If the module refactors `String statusCode` into an enum or value object while keeping `OrderQueries` unchanged, the test breaks over an irrelevant internal detail.
 
-Đặc biệt, reflection có thể **né** một số kiểm tra phụ thuộc tĩnh vì class/field được tìm bằng chuỗi ở runtime. Đừng dựa vào `ApplicationModules.verify()` để phát hiện mọi trường hợp sử dụng reflection; code review và quy ước test vẫn cần thiết.
+Specifically, reflection can **evade** static dependency checks because class/field names are resolved from strings at runtime. Do not rely on `ApplicationModules.verify()` to catch all reflection usage; code review and test conventions remain necessary.
 
-### 6.2. Đọc repository nội bộ của module khác
+### 6.2. Reading Another Module's Internal Repository
 
 ```java
-// Anti-pattern trong test đặt ở ngoài module orders.
+// Anti-pattern in a test placed outside the orders module.
 import com.example.shop.orders.internal.OrderRepository;
 
 @Autowired OrderRepository orders;
@@ -250,18 +250,18 @@ import com.example.shop.orders.internal.OrderRepository;
 assertThat(orders.findById(orderId)).isPresent();
 ```
 
-Ngoài phụ thuộc sai ranh giới, test chỉ xác nhận *bản ghi tồn tại*. Nó chưa chứng minh `PAID` hoặc mã giao dịch đúng. Nếu test cần đọc repository để thiết lập fixture nội bộ, hãy làm ở test của chính module hoặc dùng helper chuyên biệt có quyền truy cập theo thiết kế.
+Beyond violating module boundaries, the test only confirms *the record exists*. It does not prove `PAID` or a valid transaction ID. If a test needs a repository to prepare internal fixtures, keep it inside the owning module's tests or use a dedicated helper authorized by design.
 
-### 6.3. Đọc state qua biến mutable của listener
+### 6.3. Reading State from Mutable Listener Variables
 
 ```java
-// Anti-pattern: đây không phải nguồn state đã commit.
+// Anti-pattern: this is not a committed state source.
 assertThat(listener.getLastProcessedOrderId()).isEqualTo(orderId);
 ```
 
-Listener có thể đã ghi một biến khi bắt đầu nhưng transaction ghi database lại rollback. Biến cũng có thể bị thay đổi bởi event khác chạy song song. Một test hợp đồng nên đọc kết quả từ API truy vấn ổn định thay vì kiểm tra trạng thái chẩn đoán tạm thời của bean.
+The listener may have set a field upon entry while its database transaction rolled back. The variable could also be overwritten by a concurrent event. Contract tests should read outcomes from a stable query API rather than inspecting transient diagnostic fields on a bean.
 
-### 6.4. Giữ entity từ trước khi event được xử lý
+### 6.4. Retaining an Entity From Before the Event Was Processed
 
 ```java
 OrderJpaEntity cached = repository.findById(orderId).orElseThrow();
@@ -272,24 +272,24 @@ scenario.publish(new PaymentCaptured(orderId, "TX-410"))
                 status -> status == OrderStatus.PAID);
 ```
 
-Dù ở test nội bộ cùng module, supplier này có thể mãi đọc cùng entity trong memory. Khi listener chạy ở thread/transaction khác và commit, `cached` không tự được refresh. Nếu cần đợi state bất đồng bộ, supplier phải đọc lại trạng thái đã commit qua cổng phù hợp.
+Even in an internal test within the same module, this supplier keeps reading the same in-memory entity. When the listener runs on another thread/transaction and commits, `cached` does not refresh automatically. When waiting for async state, the supplier must re-read committed state through an appropriate port.
 
-### 6.5. Assertion chỉ kiểm tra DTO tồn tại
+### 6.5. Asserting Only That the DTO Exists
 
 ```java
-// Chưa đủ: Optional.of(AWAITING_PAYMENT) cũng isPresent().
+// Insufficient: Optional.of(AWAITING_PAYMENT) also satisfies isPresent().
 snapshot -> snapshot.isPresent()
 
-// Đúng hơn: snapshot biểu diễn nghiệp vụ thanh toán hoàn tất.
+// Better: snapshot reflects completed payment business semantics.
 snapshot -> snapshot.filter(OrderPaymentView::completedSuccessfully)
                     .isPresent()
 ```
 
-`andVerify(...)` là assertion cuối, **không sửa được predicate đã dừng quá sớm**. Cần chờ đúng trạng thái nghiệp vụ chứ không chỉ chờ một record xuất hiện.
+`andVerify(...)` is the final assertion and **cannot fix a predicate that exited too early**. Wait for the exact business state rather than merely waiting for a record to appear.
 
-## 7. Test đúng bằng `Scenario.andWaitForStateChange(...)`
+## 7. Proper Testing with `Scenario.andWaitForStateChange(...)`
 
-Giả sử listener bên trong `orders` nhận `PaymentCaptured` và ghi trạng thái. Test của module `orders` có thể phát event rồi quan sát state qua `OrderQueries`, tránh dựa vào `OrderJpaEntity` hoặc tên field persistence.
+Suppose a listener inside `orders` receives `PaymentCaptured` and updates state. A test for the `orders` module can publish the event and observe state via `OrderQueries`, avoiding reliance on `OrderJpaEntity` or persistence field names.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -336,41 +336,41 @@ class OrderPaymentContractTests {
 }
 ```
 
-Đây là ví dụ dựa trên các kiểu hợp đồng giả định:
+This example relies on hypothetical contract types:
 
-- `OrderFixture` là helper của dự án; `createAwaitingPaymentAndCommit()` phải thực sự tạo và commit trạng thái ban đầu.
-- `PaymentCaptured` là contract event đã được khai báo ở package công khai của `payments`.
-- `OrderQueries` là public API thuộc module `orders`.
-- Listener xử lý event, repository và hạ tầng transaction phải hiện diện trong test context. `@ApplicationModuleTest` không mặc nhiên khởi tạo mọi module khác.
-- `Duration.ofSeconds(5)` chỉ minh họa thời hạn; ngưỡng hợp lý tùy ứng dụng và môi trường CI.
+- `OrderFixture` is a project helper; `createAwaitingPaymentAndCommit()` must genuinely create and commit the initial state.
+- `PaymentCaptured` is an event contract declared in `payments`'s public package.
+- `OrderQueries` is a public API belonging to the `orders` module.
+- The event listener, repository, and transaction infrastructure must be present in the test context. `@ApplicationModuleTest` does not automatically start every other module.
+- `Duration.ofSeconds(5)` is only an illustrative deadline; pick a threshold matching your application and CI environment.
 
-**Điều gì được bảo vệ?** Bài test đi từ event đến kết quả nghiệp vụ `PAID`, xác minh mapping của public query API, định danh `orderId` và các giá trị quan trọng. Thay đổi entity/schema nội bộ mà không đổi contract sẽ không làm test phải sửa chỉ vì tên field bị thay đổi.
+**What is protected?** The test runs from event to the `PAID` domain outcome, verifying the public query API's mapping, `orderId` correlation, and key values. Internal entity/schema changes that preserve the contract will not force test updates merely because a field was renamed.
 
-### 7.1. Từng bước của state assertion
+### 7.1. Step-by-Step State Assertion Flow
 
 ```mermaid
 flowchart TD
-    A["Fixture commit: AWAITING_PAYMENT"] --> B["Scenario.publish(PaymentCaptured)"]
-    B --> C["Listener orders xử lý và commit"]
+    A["Fixture commits: AWAITING_PAYMENT"] --> B["Scenario.publish(PaymentCaptured)"]
+    B --> C["orders listener processes and commits"]
     B --> D["OrderQueries.paymentOf(orderId)"]
-    C --> E[("Persistence orders")]
+    C --> E[("orders persistence")]
     D --> E
     E --> F{"Snapshot.completedSuccessfully()?"}
-    F -->|"false, còn thời gian"| D
-    F -->|"true"| G["andVerify các trường public DTO"]
-    F -->|"hết timeout"| H["Test thất bại"]
+    F -->|"false, time left"| D
+    F -->|"true"| G["andVerify public DTO fields"]
+    F -->|"timeout expires"| H["Test fails"]
 ```
 
-Bài test có hai tầng điều kiện:
+The test has two layers of conditions:
 
-1. **Predicate để chờ:** `completedSuccessfully()` quyết định khi nào trạng thái đã đạt.
-2. **Assertion để mô tả kết quả:** `status()`, `transactionId()` và `paidAt()` cung cấp thông báo lỗi cụ thể nếu contract không đáp ứng.
+1. **Wait predicate:** `completedSuccessfully()` decides when the state has been reached.
+2. **Result assertions:** `status()`, `transactionId()`, and `paidAt()` provide clear diagnostic failures if the contract is violated.
 
-Cả hai đều dựa trên **DTO thuộc public API**, không phụ thuộc JPA entity.
+Both operate strictly on **public-API DTOs**, with zero coupling to JPA entities.
 
-### 7.2. Khi trạng thái đích phức tạp hơn một enum
+### 7.2. When the Target State Is More Complex Than One Enum
 
-Chỉ chờ `status == PAID` có thể là false positive nếu nghiệp vụ đòi mã giao dịch và thời điểm thanh toán. Predicate `completedSuccessfully()` gói điều kiện:
+Waiting solely for `status == PAID` can yield a false positive if business rules require a transaction ID and payment timestamp. The `completedSuccessfully()` predicate encapsulates the condition:
 
 ```java
 public boolean completedSuccessfully() {
@@ -381,15 +381,15 @@ public boolean completedSuccessfully() {
 }
 ```
 
-Không nhất thiết mọi ứng dụng đều công khai method này trên DTO. Có thể viết predicate ở test dựa trên các trường công khai nếu đó là hợp đồng tiêu thụ. Tuy nhiên, một method rõ ngữ nghĩa tránh lặp quy tắc ở nhiều consumer; khi thay đổi invariant, hãy cập nhật API/test theo tiến hóa hợp đồng.
+Not every application must expose this helper method on the DTO. Tests can write the predicate against public fields if that matches the consumer contract. However, a semantically named method prevents duplicating rules across multiple consumers; when invariants evolve, update the API and tests together with the contract.
 
-Lưu ý: method của DTO chỉ đánh giá những dữ liệu snapshot chứa. Nếu nghiệp vụ cần bất biến không thể biểu lộ qua DTO, nên tạo API cấp cao phù hợp hoặc bổ sung test domain nội bộ, thay vì ép consumer đọc các field private.
+Note: a DTO method can only evaluate data contained in the snapshot. If business rules require invariants that cannot be surfaced in the DTO, design an appropriate higher-level API or add internal domain tests instead of forcing consumers to read private fields.
 
-## 8. Kiểm thử nội bộ: được phép biết gì?
+## 8. Internal Testing: What Is It Allowed to Know?
 
-Phân biệt hai ví dụ.
+Distinguish these two examples.
 
-**Unit test của aggregate ở trong module `orders`:**
+**Aggregate unit test inside the `orders` module:**
 
 ```java
 @Test
@@ -403,9 +403,9 @@ void markPaidSetsDomainState() {
 }
 ```
 
-`Order`, `markPaid(...)` và `paymentReference()` ở đây là domain API minh họa. Một test cùng module có thể kiểm tra chi tiết triển khai khi cần bắt lỗi domain; nhưng vẫn nên ưu tiên **hành vi và invariant** thay vì reflection vào field private. Việc đổi tên field nội bộ không nên làm test domain hỏng nếu hành vi giữ nguyên.
+`Order`, `markPaid(...)`, and `paymentReference()` are illustrative domain APIs. A test inside the same module can check implementation details when needed to catch domain bugs; yet it should still favor **behavior and invariants** over reflecting into private fields. Renaming an internal field should not break domain tests when behavior is unchanged.
 
-**Module contract test từ bên ngoài `orders`:**
+**Module contract test from outside `orders`:**
 
 ```java
 OrderPaymentView view = queries.paymentOf(orderId).orElseThrow();
@@ -414,54 +414,54 @@ assertThat(view.completedSuccessfully()).isTrue();
 assertThat(view.transactionId()).isEqualTo("TX-412");
 ```
 
-Test thứ hai chỉ cần nhìn thấy phần mà module `orders` cam kết. Nó không phải biết `OrderJpaEntity` hay thuật toán map status trong DB. Nếu test nằm ở module consumer, việc import `OrderQueries` cũng phải hợp lệ theo hướng dependency. Với kiến trúc không cho phép consumer phụ thuộc trực tiếp `orders`, đặt test hợp đồng ở integration scope hoặc module được phép dùng API.
+The second test only needs to see what `orders` promised. It has no need to know `OrderJpaEntity` or how statuses map to database columns. If the test resides in a consumer module, importing `OrderQueries` must also be allowed by the dependency direction. In architectures where consumers cannot depend directly on `orders`, place the contract test at an integration scope or inside a module authorized to use the API.
 
-### 8.1. Khi nào cần kiểm tra repository/DB trực tiếp?
+### 8.1. When Is Direct Repository/DB Inspection Necessary?
 
-Có trường hợp cần thiết trong phạm vi **test của chính module sở hữu**:
+It is sometimes necessary within **tests of the owning module itself**:
 
-- Kiểm tra mapping JPA, unique constraint và migration.
-- Kiểm tra transaction rollback hoặc concurrency của persistence layer.
-- Kiểm tra một query adapter tạo đúng DTO trong các tình huống dữ liệu đặc biệt.
-- Kiểm tra cleanup, fixture và index/truy vấn cho hoạt động kỹ thuật.
+- Verifying JPA mappings, unique constraints, and migrations.
+- Verifying transaction rollbacks or persistence-layer concurrency.
+- Verifying that a query adapter builds the right DTO for edge-case data.
+- Verifying cleanup, fixtures, and indexes/queries for technical operations.
 
-Những bài test này là **white-box persistence tests**, khác với hợp đồng liên module. Không biến một test DB riêng thành đường phụ thuộc production giữa hai module. Cũng không lấy tên field private làm bằng chứng duy nhất cho nghiệp vụ đã hoàn thành.
+These are **white-box persistence tests**, distinct from cross-module contracts. Never turn a private DB test into a production dependency path between two modules. Nor should private field names serve as the sole proof of business completion.
 
-## 9. Đọc state đúng sau transaction và event bất đồng bộ
+## 9. Reading Accurate State After Transactions and Async Events
 
-Không truy cập field nội bộ mới giải quyết **vấn đề kiến trúc**. Bài test còn phải đọc đúng state sau khi listener đã commit.
+Avoiding internal field access solves only the **architectural issue**. Tests must still read accurate state after the listener commits.
 
-Các tình huống cần phòng tránh:
+Situations to guard against:
 
-| Nguy cơ | Biểu hiện | Cách tiếp cận |
+| Risk | Symptom | Approach |
 | --- | --- | --- |
-| Listener chạy `@Async`. | Assertion ngay sau publish thấy trạng thái ban đầu. | Dùng `Scenario.andWaitForStateChange(...)` với predicate rõ ràng. |
-| Listener `AFTER_COMMIT`. | Event chưa kích hoạt handler vì transaction gốc chưa commit. | Tổ chức stimulus trong transaction thực sự commit. |
-| Fixture mới `saveAndFlush`, chưa commit. | Listener ở thread khác không thấy record. | Chuẩn bị state ban đầu đã commit trước khi phát event. |
-| Reader giữ JPA entity cũ. | Database `PAID` nhưng supplier mãi thấy state cũ. | Query snapshot/projection mới qua read API. |
-| Transaction đọc giữ snapshot cũ. | Query lại vẫn nhận giá trị ban đầu. | Xem isolation/transaction boundary; tránh giữ transaction dài xuyên quá trình chờ. |
-| Read model hoặc replica cập nhật chậm. | Public API phản ánh state muộn hơn DB chính. | Chờ kết quả consumer-visible và chọn timeout theo hợp đồng. |
-| Predicate chỉ kiểm tra `isPresent()`. | Test dừng trước khi trạng thái đạt. | Kiểm tra điều kiện đích `completedSuccessfully()`. |
+| Listener runs `@Async`. | Immediate assertion after publish sees initial state. | Use `Scenario.andWaitForStateChange(...)` with an explicit predicate. |
+| Listener uses `AFTER_COMMIT`. | Event hasn't triggered handler because originating transaction hasn't committed. | Place stimulus inside a transaction that actually commits. |
+| Fixture only called `saveAndFlush`, without commit. | Listener on another thread cannot see the record. | Prepare committed initial state before publishing the event. |
+| Reader retains stale JPA entity. | Database is `PAID` yet supplier keeps seeing old state. | Query fresh snapshot/projection via the read API. |
+| Read transaction holds old snapshot. | Repeated queries keep returning initial value. | Inspect isolation/transaction boundaries; avoid holding a long transaction across the wait. |
+| Read model or replica updates slowly. | Public API reflects state later than primary DB. | Wait for consumer-visible state and pick timeout per contract. |
+| Predicate only checks `isPresent()`. | Test exits before state is reached. | Check target condition `completedSuccessfully()`. |
 
-Một public query adapter thường dùng transaction đọc ngắn để tạo DTO. Nếu test bị bao bởi transaction lâu và gọi lại reader trong cùng persistence context/snapshot, `@Transactional(readOnly = true)` mặc định có thể tham gia transaction đang tồn tại. Khi cần transaction đọc mới, thiết kế adapter hoặc test boundary với propagation phù hợp và kiểm chứng trên database thật; không rải `REQUIRES_NEW` vô điều kiện cho mọi query.
+A public query adapter usually uses a short read transaction to build the DTO. If a test is wrapped in a long-running transaction and calls the reader inside the same persistence context/snapshot, `@Transactional(readOnly = true)` joins the active transaction by default. When a fresh read transaction is required, design the adapter or test boundary with appropriate propagation and verify against the real database; do not blindly sprinkle `REQUIRES_NEW` on every query.
 
-### 9.1. Chẩn đoán bằng bằng chứng, không bằng reflection
+### 9.1. Diagnosing by Evidence, Not Reflection
 
-Khi test timeout, nên kiểm tra:
+When a test times out, check:
 
-1. `orderId` và event type đã phát có khớp listener không?
-2. Listener có được bootstrap trong `@ApplicationModuleTest` không?
-3. Transaction của listener có commit hay rollback?
-4. Query public trả `Optional.empty()`, trạng thái cũ hay DTO `PAID` thiếu field?
-5. Primary DB đã có dữ liệu mới mà adapter không thấy, hay chính writer không cập nhật?
-6. Predicate có sai invariant hoặc chờ trạng thái không thể đạt?
-7. Timeout có đủ theo độ trễ hợp lệ của môi trường CI?
+1. Do `orderId` and the published event type match the listener?
+2. Was the listener bootstrapped in `@ApplicationModuleTest`?
+3. Did the listener's transaction commit or roll back?
+4. Does the public query return `Optional.empty()`, old state, or a `PAID` DTO missing fields?
+5. Does the primary DB already hold new data while the adapter misses it, or did the writer fail to update?
+6. Does the predicate enforce a wrong invariant or wait for an unreachable state?
+7. Is the timeout sufficient for legitimate latency in the CI environment?
 
-Có thể log `orderId`, trạng thái cuối từ query API và thời điểm commit, nhưng không cần đọc private field bằng reflection để điều tra. Khi phải chẩn đoán sâu persistence, làm ở môi trường test nội bộ hoặc công cụ quan sát phù hợp, tránh đưa truy cập implementation vào hợp đồng test xuyên module.
+Log `orderId`, last state from the query API, and commit timestamps, without reading private fields via reflection to investigate. When deep persistence diagnosis is needed, do it in internal module tests or proper observability tools rather than leaking implementation access into cross-module contract tests.
 
-## 10. Kiểm tra cấu trúc bằng `ApplicationModules.verify()`
+## 10. Structural Verification with `ApplicationModules.verify()`
 
-Một test trạng thái pass không đồng nghĩa code tôn trọng ranh giới. Spring Modulith cho phép xác minh cấu trúc và phụ thuộc:
+A passing state test does not guarantee code respects boundaries. Spring Modulith enables verifying structure and dependencies:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -476,91 +476,91 @@ class ModuleArchitectureTests {
 }
 ```
 
-`ShopApplication` là Spring Boot application class giả định. Với `@NamedInterface("events")` và `@ApplicationModule(allowedDependencies = ...)`, phép xác minh có thể phát hiện dependency từ module khác tới package/API không được công khai hoặc không được cho phép.
+`ShopApplication` is a hypothetical Spring Boot application class. With `@NamedInterface("events")` and `@ApplicationModule(allowedDependencies = ...)`, verification catches dependencies from other modules reaching unexposed or disallowed packages/APIs.
 
-Tuy nhiên:
+However:
 
-- `verify()` phân tích cấu trúc phụ thuộc mà Spring Modulith nhận diện; nó không phải công cụ tự kiểm chứng mọi assertion có ý nghĩa nghiệp vụ.
-- Truy cập trường qua string/reflection có thể không xuất hiện như dependency tĩnh mà kiểm tra kiến trúc nhìn thấy.
-- Một truy cập repository từ **chính module sở hữu** có thể hợp lệ về kiến trúc nhưng vẫn không phù hợp với mục tiêu kiểm tra public contract.
+- `verify()` analyzes the dependency structure discovered by Spring Modulith; it does not automatically validate whether assertions are business-meaningful.
+- String-based/reflection field access may not appear as a static dependency visible to architecture checks.
+- Accessing a repository from **the owning module itself** may be architecturally valid yet still unsuitable when testing the public contract.
 
-Vì vậy, **kiểm thử hành vi**, **kiểm chứng cấu trúc**, quy ước package và **code review** bổ trợ cho nhau; không phép nào thay hoàn toàn các phép còn lại.
+Therefore, **behavioral testing**, **structural verification**, package conventions, and **code review** complement one another; none completely replaces the others.
 
-## 11. CI quality gate để ngăn hồi quy hành vi và ranh giới
+## 11. CI Quality Gate to Prevent Behavioral and Boundary Regressions
 
-Một quality gate hiệu quả nên bảo vệ cả ba điều:
+An effective quality gate protects all three aspects:
 
-1. **Module graph đúng:** chạy test sử dụng `ApplicationModules.of(...).verify()` để kiểm chứng phụ thuộc.
-2. **State contract đúng:** chạy `@ApplicationModuleTest` với `Scenario` và predicate trên public query API; timeout hoặc assertion sai phải làm test thất bại.
-3. **Persistence/integration đúng:** chạy những test cần database, transaction, async executor, read model hoặc broker trong phạm vi phù hợp.
+1. **Valid module graph:** run tests using `ApplicationModules.of(...).verify()` to check dependencies.
+2. **Valid state contracts:** run `@ApplicationModuleTest` with `Scenario` and predicates on public query APIs; timeouts or failed assertions must fail the test.
+3. **Valid persistence/integration:** run tests requiring databases, transactions, async executors, read models, or brokers at the appropriate scope.
 
-Ví dụ với dự án Gradle đã cấu hình JUnit test trong task `test`:
+For a Gradle project with JUnit tests configured in the `test` task, for example:
 
 ```bash
 ./gradlew test
 ```
 
-Nếu dự án có task/test suite riêng cho integration tests, CI phải chạy thêm task đó. Không giả định tất cả integration tests nằm trong `test`.
+If the project has a separate task or test suite for integration tests, CI must run that task too. Do not assume all integration tests live inside `test`.
 
-Các tiêu chí để test tránh flaky:
+Criteria to avoid flaky tests:
 
-- Fixture tạo dữ liệu với ID riêng, có state ban đầu đã commit.
-- Listener và dependency cần thiết hiện diện trong test context.
-- Supplier đọc state qua API ổn định với khả năng nhìn thấy commit mới.
-- Predicate có nghĩa nghiệp vụ và timeout hữu hạn, có căn cứ.
-- Assertion xác minh đúng ID và dữ liệu tương quan, tránh pass nhầm từ test khác.
-- Báo cáo lỗi giữ state cuối và correlation ID, không lộ dữ liệu thanh toán nhạy cảm.
-- Reviewer có thể xác nhận test consumer **không import package `internal` hoặc đọc private field bằng reflection**.
+- Fixtures create data with unique IDs and committed initial state.
+- Listeners and required dependencies are present in the test context.
+- Suppliers read state via a stable API capable of observing fresh commits.
+- Predicates carry domain meaning, and timeouts are finite and evidence-based.
+- Assertions verify exact correlation IDs and related fields to prevent cross-test false passes.
+- Failure reports retain final state and correlation ID without exposing sensitive payment details.
+- Reviewers can confirm consumer tests **never import `internal` packages or read private fields via reflection**.
 
 ```mermaid
 flowchart TD
     A["Pull request"] --> B["ApplicationModules.verify()"]
     B -->|"PASS"| C["Contract test: Scenario + public query"]
     C -->|"PASS"| D["Integration/persistence tests"]
-    D -->|"PASS"| E["Quality gate đạt"]
-    B -->|"FAIL"| F["Vi phạm dependency"]
-    C -->|"FAIL"| G["State / API contract sai"]
-    D -->|"FAIL"| H["Ghi/đọc/transaction sai"]
+    D -->|"PASS"| E["Quality gate passes"]
+    B -->|"FAIL"| F["Dependency violation"]
+    C -->|"FAIL"| G["Broken state / API contract"]
+    D -->|"FAIL"| H["Write / read / transaction failure"]
 ```
 
-## 12. Tình huống so sánh: thay đổi implementation không đổi contract
+## 12. Comparison Scenario: Changing Implementation Without Changing Contract
 
-Giả sử ban đầu dữ liệu đơn hàng lưu dưới dạng `status_code VARCHAR` trong một bảng. Sau refactor, module `orders` chuyển sang một value object và bảng thanh toán riêng. Hai cách test phản ứng khác nhau:
+Suppose order data is initially stored as `status_code VARCHAR` in a single table. After refactoring, the `orders` module moves to a value object and a separate payments table. The two testing styles respond differently:
 
-| Thay đổi nội bộ | Test truy cập field/repository nội bộ | Test qua public query API |
+| Internal change | Test accessing internal field/repository | Test via public query API |
 | --- | --- | --- |
-| Đổi `statusCode` thành `paymentState`. | Reflection `getField("statusCode")` thất bại. | Không cần đổi nếu `OrderPaymentView` giữ nguyên. |
-| Đổi schema từ một bảng sang nhiều bảng. | SQL/ORM test consumer hỏng. | Adapter chịu trách nhiệm mapping, consumer vẫn đọc DTO. |
-| Chuyển từ JPA sang JDBC. | Test consumer phụ thuộc JPA không dùng được. | API giữ hợp đồng; adapter thay đổi. |
-| Thêm trạng thái nội bộ `CAPTURE_CONFIRMED` trước `PAID`. | Assertion cứng vào field trung gian dễ vỡ. | Predicate chờ trạng thái công khai `PAID`. |
-| Adapter trả sai `paidAt` dù DB đúng. | Test repository có thể vẫn pass. | Public contract test phát hiện hồi quy. |
+| Rename `statusCode` to `paymentState`. | Reflection `getField("statusCode")` fails. | No change needed if `OrderPaymentView` stays unchanged. |
+| Change schema from one table to multiple tables. | SQL/ORM consumer test breaks. | Adapter handles mapping; consumer still reads DTO. |
+| Migrate from JPA to JDBC. | JPA-coupled consumer test breaks. | API keeps contract; adapter changes. |
+| Add intermediate internal status `CAPTURE_CONFIRMED` before `PAID`. | Brittle assertion on intermediate field fails. | Predicate waits for public `PAID` status. |
+| Adapter returns wrong `paidAt` even though DB is right. | Repository test may still pass. | Public contract test catches the regression. |
 
-Điểm lợi không chỉ là ít sửa test, mà là test thất bại **đúng lúc consumer bị ảnh hưởng**. Khi public API thay đổi có chủ đích, test consumer nên được cập nhật cùng hợp đồng mới; tránh cố giữ cấu trúc cũ vô hạn.
+The advantage is not merely fewer test edits—it is that tests fail **precisely when consumers are impacted**. When the public API intentionally changes, consumer tests should be updated alongside the new contract rather than clinging to legacy shapes indefinitely.
 
-## 13. Bài thực hành
+## 13. Practice Exercises
 
-**Bài A — phát hiện test phụ thuộc field:** cho một bài test đọc `OrderJpaEntity.statusCode` bằng `ReflectionTestUtils`. Liệt kê các phụ thuộc ngầm về tên field, kiểu dữ liệu và transaction. Viết lại để đọc `OrderQueries.paymentOf(orderId)`.
+**Exercise A — Spotting field-coupled tests:** take a test reading `OrderJpaEntity.statusCode` via `ReflectionTestUtils`. List its hidden couplings to field names, data types, and transactions. Rewrite it to read `OrderQueries.paymentOf(orderId)`.
 
-**Bài B — predicate chính xác:** tạo đơn hàng `AWAITING_PAYMENT` rồi publish `PaymentCaptured`. So sánh điều kiện chờ `Optional::isPresent` và `OrderPaymentView::completedSuccessfully`; giải thích vì sao điều kiện đầu có thể dừng sớm.
+**Exercise B — Accurate predicates:** create an `AWAITING_PAYMENT` order and publish `PaymentCaptured`. Compare waiting on `Optional::isPresent` versus `OrderPaymentView::completedSuccessfully`; explain why the first can exit early.
 
-**Bài C — mapping sai:** cố ý để adapter trả `paidAt = null` dù entity đã ghi `PAID`. Xác minh test chỉ kiểm tra status có thể pass nhưng contract test dựa trên `completedSuccessfully()` thất bại. Hoàn nguyên mapping.
+**Exercise C — Broken mapping:** intentionally make the adapter return `paidAt = null` even though the entity recorded `PAID`. Confirm a status-only test might pass while a contract test relying on `completedSuccessfully()` fails. Revert the mapping.
 
-**Bài D — kiểm thử nội bộ vs xuyên module:** viết một unit test cho `Order.markPaid()` trong chính module và một `@ApplicationModuleTest` phát event rồi đọc DTO. Chỉ ra trách nhiệm của mỗi test và loại lỗi mỗi test phát hiện.
+**Exercise D — Internal vs. cross-module testing:** write a unit test for `Order.markPaid()` inside the module and an `@ApplicationModuleTest` publishing an event and reading the DTO. Point out each test's responsibility and the bugs each catches.
 
-**Bài E — kiến trúc:** tạo thử một import `orders.internal.OrderRepository` từ module `shipping`; chạy `ApplicationModules.verify()` và phân tích vi phạm. Chuyển sang dùng bề mặt công khai được cho phép hoặc bố trí test tích hợp toàn ứng dụng đúng phạm vi; hoàn nguyên thay đổi thử nghiệm.
+**Exercise E — Architecture:** experimentally import `orders.internal.OrderRepository` from the `shipping` module; run `ApplicationModules.verify()` and analyze the violation. Switch to an allowed public surface or place a properly scoped application-wide integration test; revert the experimental change.
 
-**Bài F — state stale:** lấy entity một lần trước event rồi dùng getter trong supplier. So sánh với query service đọc snapshot đã commit mỗi lượt poll, giải thích tác động của JPA cache và transaction isolation.
+**Exercise F — Stale state:** fetch the entity once before the event and use a getter inside the supplier. Compare with a query service reading a committed snapshot on each poll, explaining the effects of JPA caching and transaction isolation.
 
-**Tiêu chí hoàn thành:** một bài test ở ranh giới module không dùng reflection/private field hoặc repository nội bộ của module khác; predicate chờ đúng kết quả nghiệp vụ; nguồn đọc thấy commit; và CI có kiểm chứng state contract lẫn module dependency.
+**Completion criteria:** tests at module boundaries never use reflection, private fields, or another module's internal repositories; predicates wait for accurate business outcomes; read sources see commits; and CI verifies both state contracts and module dependencies.
 
-## 14. Tổng kết và tham khảo
+## 14. Summary and References
 
-Không truy cập trực tiếp trường nội bộ để assertion **không có nghĩa ngừng kiểm tra dữ liệu**. Nó có nghĩa là kiểm chứng **đúng tầng trừu tượng và đúng quyền sở hữu**: unit test nội bộ kiểm tra chi tiết domain khi cần, còn contract/integration test ngoài module đọc dữ liệu qua API chính thức. Kết hợp snapshot DTO, predicate rõ ràng, `Scenario.andWaitForStateChange(...)` và `ApplicationModules.verify()` giúp bảo vệ cả kết quả nghiệp vụ lẫn kiến trúc.
+Avoiding direct internal field access for assertions **does not mean stopping data verification**. It means verifying at the **right abstraction level and ownership boundary**: internal unit tests inspect domain details when needed, while cross-module contract/integration tests read data through official APIs. Combining snapshot DTOs, clear predicates, `Scenario.andWaitForStateChange(...)`, and `ApplicationModules.verify()` protects both domain outcomes and architecture.
 
-Tài liệu tham khảo:
+References:
 
-- [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): tổ chức module và bề mặt API.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng phụ thuộc, named interfaces và quy tắc module.
-- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario` và state change.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): phối hợp giữa module qua event.
-- [Spring Framework — Testing Utilities](https://docs.spring.io/spring-framework/reference/testing.html): công cụ test, bao gồm reflection utility và phạm vi sử dụng.
+- [Spring Modulith — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html): module organization and API surface.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): verifying dependencies, named interfaces, and module rules.
+- [Spring Modulith — Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, and state changes.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): inter-module coordination via events.
+- [Spring Framework — Testing Utilities](https://docs.spring.io/spring-framework/reference/testing.html): testing utilities, including reflection helpers and their intended scope.

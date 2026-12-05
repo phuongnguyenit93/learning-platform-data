@@ -1,75 +1,75 @@
-# Thiết kế resource template và kiểm tra biến URI
+# Designing Resource Templates and Validating URI Variables
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Bài học thuộc chương **Cung cấp và quản lý MCP Resources** của **SPRING_AI_MCP**, nơi Spring AI hỗ trợ ứng dụng AI sử dụng Model Context Protocol (MCP) để truy cập **tools, resources và prompts** qua một hợp đồng chung. Nội dung tập trung vào **resource template**: công bố một họ tài nguyên bằng một mẫu URI và xử lý an toàn các giá trị được thay vào mẫu trước khi đọc dữ liệu.
+This lesson belongs to the **Providing and Managing MCP Resources** chapter of **SPRING_AI_MCP**, where Spring AI enables AI applications to use the Model Context Protocol (MCP) to access **tools, resources, and prompts** through a unified contract. The focus is on **resource templates**: exposing a family of resources with a URI pattern and safely validating values substituted into that pattern before reading data.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **resource cụ thể** và **resource template** trong MCP, và nhận biết cách client khám phá, chọn rồi đọc tài nguyên.
-- Thiết kế trường `uriTemplate` có các biến định danh rõ nghĩa, tránh đặt dữ liệu nhạy cảm hoặc chuỗi không giới hạn vào URI.
-- Mô tả vai trò của `resources/list`, `resources/templates/list` và `resources/read` trong một phiên MCP.
-- Thực hiện kiểm tra **cú pháp, số đoạn, kiểu ký tự, miền giá trị, quan hệ giữa biến và quyền truy cập** của URI đã được mở rộng.
-- Tích hợp ý tưởng đăng ký resource template với Spring AI MCP Server hoặc MCP Java SDK, tách lớp giao thức khỏi dịch vụ nghiệp vụ.
-- Kiểm thử các trường hợp URI hợp lệ, sai định dạng, percent encoding, path traversal, tenant khác, thay đổi tài liệu và lỗi đọc.
+- Distinguish a **concrete resource** from a **resource template** in MCP, and understand how clients discover, select, and read resources.
+- Design `uriTemplate` fields with meaningful identifier variables, avoiding placing sensitive data or unbounded strings into URIs.
+- Describe the roles of `resources/list`, `resources/templates/list`, and `resources/read` in an MCP session.
+- Implement validation of **syntax, segment count, character set, value domain, cross-variable relationships, and access permissions** on an expanded URI.
+- Integrate resource template registration concepts with Spring AI MCP Server or the MCP Java SDK, separating the protocol layer from the business service.
+- Test valid URIs, malformed formats, percent encoding, path traversal, cross-tenant access, document updates, and read errors.
 
-Ví dụ xuyên suốt là một MCP Server cung cấp **tài liệu chính sách** theo khu vực, ngôn ngữ và mã tài liệu. Ứng dụng host dùng MCP Client để đọc tài liệu phù hợp, sau đó có thể đưa phần nội dung được phép vào ngữ cảnh của `ChatClient`. Dù resource chủ yếu phục vụ đọc, **quyền truy cập và tính toàn vẹn của tài liệu** vẫn cần được kiểm soát như đối với một API dữ liệu.
+The running example is an MCP Server providing **policy documents** by region, language, and document ID. The host application uses an MCP Client to read the appropriate document and may inject permitted content into `ChatClient` context. Even though resources are primarily for reading, **access permissions and document integrity** still need the same controls as a data API.
 
-> Phạm vi phiên bản: tên method MCP và hình dạng thông điệp dưới đây dựa trên hợp đồng resources phổ biến. Tên class, builder và cách đăng ký resource template qua Spring AI/MCP Java SDK có thể khác giữa các phiên bản; cần kiểm tra API và khả năng mà phiên bản đang chạy thực sự hỗ trợ. Những đoạn Java về validation là mã nghiệp vụ minh họa, độc lập với cách SDK tạo resource response.
+> Version scope: MCP method names and message shapes below are based on the standard resources contract. Class names, builders, and how resource templates are registered via Spring AI / MCP Java SDK may differ between versions; verify the APIs and capabilities actually supported by your running version. The Java validation snippets are illustrative domain code, independent of how the SDK constructs resource responses.
 
-## 1. Resource khác resource template ở đâu?
+## 1. Where Does a Resource Differ from a Resource Template?
 
-Một **MCP Resource** là dữ liệu được server cung cấp cho client đọc bằng một **URI**. Dữ liệu có thể là văn bản, tài liệu, cấu hình, bản ghi hoặc nội dung khác mà ứng dụng có quyền sử dụng.
+An **MCP Resource** is data provided by a server for a client to read via a **URI**. The data can be text, documents, configurations, records, or other content the application is authorized to use.
 
-Một **resource cụ thể** thường có URI đầy đủ, ví dụ:
+A **concrete resource** usually has a full URI, for example:
 
 ```text
 kb://policies/vn/vi-VN/refund-policy
 ```
 
-Một **resource template** mô tả **nhiều URI theo cùng một quy luật**, ví dụ:
+A **resource template** describes **many URIs following a shared pattern**, for example:
 
 ```text
 kb://policies/{region}/{locale}/{documentId}
 ```
 
-Ở đây ba phần trong dấu ngoặc nhọn là **biến**. Khi client muốn đọc chính sách hoàn tiền tiếng Việt ở Việt Nam, giá trị có thể là:
+Here the three parts in curly braces are **variables**. When a client wants to read the Vietnamese refund policy in Vietnam, the values can be:
 
-| Biến | Giá trị | Ý nghĩa |
+| Variable | Value | Meaning |
 | --- | --- | --- |
-| `region` | `vn` | Khu vực nghiệp vụ được quản lý. |
-| `locale` | `vi-VN` | Ngôn ngữ và biến thể vùng. |
-| `documentId` | `refund-policy` | Định danh tài liệu ổn định. |
+| `region` | `vn` | Managed business region. |
+| `locale` | `vi-VN` | Language and regional variant. |
+| `documentId` | `refund-policy` | Stable document identifier. |
 
-Kết quả mở rộng là URI cụ thể `kb://policies/vn/vi-VN/refund-policy`. Khi dùng `resources/read`, client gửi **URI cụ thể**, không gửi nguyên mẫu còn dấu ngoặc nhọn rồi yêu cầu server tự đoán giá trị.
+The expanded result is the concrete URI `kb://policies/vn/vi-VN/refund-policy`. When calling `resources/read`, the client sends the **concrete URI**, not the raw template with curly braces asking the server to guess values.
 
-### So sánh resource, template và tool
+### Comparing Resource, Template, and Tool
 
-| Loại | Vai trò | Ví dụ | Hành vi phía client |
+| Type | Role | Example | Client Behavior |
 | --- | --- | --- | --- |
-| **Resource** | Đọc một tài nguyên đã có URI xác định. | `kb://policies/vn/vi-VN/refund-policy`. | Đọc URI cụ thể qua `resources/read`. |
-| **Resource template** | Công bố một họ URI được tham số hóa. | `kb://policies/{region}/{locale}/{documentId}`. | Khám phá mẫu, chọn giá trị rồi đọc một URI được mở rộng. |
-| **Tool** | Gọi một hành động có đối số và kết quả. | `search_policies(query, region)`. | Gọi `tools/call` theo schema. |
+| **Resource** | Read a resource that already has a fixed URI. | `kb://policies/vn/vi-VN/refund-policy`. | Read the concrete URI via `resources/read`. |
+| **Resource template** | Expose a family of parameterized URIs. | `kb://policies/{region}/{locale}/{documentId}`. | Discover template, choose values, then read an expanded URI. |
+| **Tool** | Invoke an action with arguments and a result. | `search_policies(query, region)`. | Call `tools/call` per schema. |
 
-Một resource template **không phải tool nhận parameters**. Đối với tool, input được mô tả bằng `inputSchema`. Đối với template, các biến xuất hiện trong `uriTemplate`; điều này giúp client biết cách dựng URI nhưng **không thay thế validation nghiệp vụ**.
+A resource template is **not a tool that accepts parameters**. For tools, inputs are described by `inputSchema`. For templates, variables appear in `uriTemplate`; this tells the client how to build a URI, but **does not replace business validation**.
 
-### Tại sao dùng template thay vì công bố hàng nghìn resources?
+### Why Use Templates Instead of Exposing Thousands of Resources?
 
-Giả sử hệ thống có 100 khu vực, 12 ngôn ngữ và 5.000 tài liệu. Công bố mọi tài liệu dưới dạng danh sách tĩnh sẽ tốn tài nguyên và khó duy trì. Một template có thể thể hiện quy tắc định danh và cho phép client chỉ đọc tài liệu cần thiết.
+Suppose a system has 100 regions, 12 languages, and 5,000 documents. Exposing every document as a static list would waste resources and be hard to maintain. A template expresses the identification rule and allows clients to read only the needed document.
 
-Tuy vậy, **template không chứng minh tài nguyên cụ thể tồn tại**. URI mở rộng đúng cú pháp vẫn có thể trỏ đến tài liệu chưa được phát hành hoặc không thuộc quyền của người gọi.
+However, **a template does not prove a concrete resource exists**. A syntactically valid expanded URI may still point to an unpublished document or one outside the caller's permissions.
 
-## 2. Cách MCP công bố và đọc template
+## 2. How MCP Exposes and Reads Templates
 
-MCP phân biệt các thao tác khám phá và đọc:
+MCP separates discovery and read operations:
 
-- `resources/list`: liệt kê những resource cụ thể mà server chọn công bố.
-- `resources/templates/list`: liệt kê những **resource template** mà server hỗ trợ.
-- `resources/read`: đọc một resource theo URI cụ thể.
+- `resources/list`: lists concrete resources that the server chooses to expose.
+- `resources/templates/list`: lists **resource templates** supported by the server.
+- `resources/read`: reads a resource by concrete URI.
 
-Một server có thể chỉ công bố resources, chỉ công bố templates hoặc cả hai tùy cách triển khai và capabilities. **Không suy ra template nào cũng tự động xuất hiện trong `resources/list`**; danh sách template có phương thức riêng.
+A server may expose only resources, only templates, or both depending on implementation and capabilities. **Do not assume templates automatically appear in `resources/list`**; the template list has its own method.
 
-### Sơ đồ trao đổi
+### Exchange Diagram
 
 ```mermaid
 sequenceDiagram
@@ -77,27 +77,27 @@ sequenceDiagram
     participant C as MCP Client
     participant S as MCP Server
     participant B as PolicyService
-    H->>C: Kết nối tới server đã được phê duyệt
+    H->>C: Connect to approved server
     C->>S: initialize
     S-->>C: protocolVersion + resources capability
     C->>S: resources/templates/list
     S-->>C: uriTemplate, name, mimeType, description
-    H->>H: Chọn region/locale/documentId hợp lệ
-    H->>C: Đọc URI cụ thể
+    H->>H: Select valid region/locale/documentId
+    H->>C: Read concrete URI
     C->>S: resources/read(uri)
-    S->>S: Parse URI, kiểm các biến và danh tính
-    S->>B: Tìm tài liệu trong phạm vi được phép
-    B-->>S: Nội dung tài liệu
+    S->>S: Parse URI, validate variables and identity
+    S->>B: Look up document within permitted scope
+    B-->>S: Document content
     S-->>C: resource contents
-    C-->>H: Nội dung cùng URI/MIME type
-    H->>H: Lọc dữ liệu và đưa vào ngữ cảnh khi cần
+    C-->>H: Content with URI/MIME type
+    H->>H: Filter data and inject into context when needed
 ```
 
-Trong các luồng thực tế, host có thể lấy resource theo hành động của người dùng hoặc logic ứng dụng. Việc resource được MCP Server công bố **không có nghĩa mô hình tự được cấp quyền đọc mọi tài nguyên**. Host kiểm soát nội dung nào chuyển tới `ChatClient`, và MCP Server/dịch vụ nghiệp vụ vẫn phải kiểm tra quyền.
+In real workflows, the host may fetch resources based on user actions or application logic. Exposing a resource on the MCP Server **does not automatically grant the model permission to read everything**. The host controls what content reaches `ChatClient`, and the MCP Server / business service must still enforce authorization.
 
-### Ví dụ response từ `resources/templates/list`
+### Example Response from `resources/templates/list`
 
-Yêu cầu JSON-RPC sau khi hoàn tất khởi tạo:
+JSON-RPC request after initialization completes:
 
 ```json
 {
@@ -108,7 +108,7 @@ Yêu cầu JSON-RPC sau khi hoàn tất khởi tạo:
 }
 ```
 
-Một phần phản hồi minh họa:
+Illustrative response payload:
 
 ```json
 {
@@ -119,7 +119,7 @@ Một phần phản hồi minh họa:
       {
         "uriTemplate": "kb://policies/{region}/{locale}/{documentId}",
         "name": "policy-document",
-        "description": "Đọc chính sách theo khu vực, ngôn ngữ và mã tài liệu",
+        "description": "Read policy by region, language, and document ID",
         "mimeType": "text/markdown"
       }
     ]
@@ -127,94 +127,94 @@ Một phần phản hồi minh họa:
 }
 ```
 
-Các trường quan trọng:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `uriTemplate` | Mẫu URI để dựng địa chỉ tài nguyên cụ thể. |
-| `name` | Tên dễ nhận biết của template; không phải tài liệu cụ thể. |
-| `description` | Giải thích loại dữ liệu và quy tắc sử dụng cho client/host. |
-| `mimeType` | Kiểu nội dung dự kiến, ví dụ `text/markdown`. |
+| `uriTemplate` | URI pattern used to construct concrete resource addresses. |
+| `name` | Recognizable name of the template; not a concrete document. |
+| `description` | Explains the data type and usage rules for the client/host. |
+| `mimeType` | Expected content type, e.g., `text/markdown`. |
 
-Danh mục có thể được phân trang hoặc chứa metadata bổ sung theo phiên bản MCP; khi có `nextCursor`, client phải tiếp tục đúng cơ chế phân trang nếu cần lấy hết kết quả. Không giả định phản hồi minh họa là toàn bộ metadata của mọi SDK.
+The catalog may be paginated or include extra metadata depending on MCP version; if `nextCursor` is present, the client must follow pagination rules if it needs all results. Do not assume this illustrative response shows all metadata fields of every SDK.
 
-## 3. Thiết kế `uriTemplate` rõ nghĩa
+## 3. Designing a Meaningful `uriTemplate`
 
-### 3.1. Quy ước tên biến
+### 3.1. Variable Naming Conventions
 
-Một template tốt giúp người đọc hiểu **URI định danh cái gì** ngay từ cấu trúc. Với ví dụ:
+A good template lets readers understand **what the URI identifies** directly from its structure. In this example:
 
 ```text
 kb://policies/{region}/{locale}/{documentId}
 ```
 
-- `kb` là **URI scheme** do ứng dụng định nghĩa, dùng để nhận diện nhóm tài nguyên nội bộ.
-- `policies` là **authority/host logic** của URI minh họa; nó không ngụ ý client phải truy cập HTTP tới host có tên đó.
-- `region` là phạm vi khu vực nghiệp vụ.
-- `locale` xác định phiên bản ngôn ngữ.
-- `documentId` là định danh một tài liệu.
+- `kb` is an application-defined **URI scheme** used to identify an internal resource group.
+- `policies` is the **logical authority/host** of the illustrative URI; it does not imply the client must make an HTTP request to a host with that name.
+- `region` is the business region scope.
+- `locale` identifies the language variant.
+- `documentId` is the identifier of a document.
 
-MCP không yêu cầu mọi resource phải dùng HTTPS. Một scheme nội bộ có thể hợp lệ, miễn server/client hỗ trợ và việc phân giải URI do server thực hiện. Tuy nhiên, dùng custom scheme phải đảm bảo **không vô tình chuyển URI này thành URL mạng để HTTP client tự tải**.
+MCP does not require every resource to use HTTPS. An internal scheme is completely valid as long as server/client support it and URI resolution happens on the server. However, when using custom schemes, ensure you **never accidentally turn this URI into a network URL for an HTTP client to fetch**.
 
-### 3.2. URI template và URI đã mở rộng khác nhau
+### 3.2. URI Templates vs. Expanded URIs
 
 ```text
 Template: kb://policies/{region}/{locale}/{documentId}
 Concrete: kb://policies/vn/vi-VN/refund-policy
 ```
 
-Trong template, các biểu thức trong ngoặc nhọn dùng cú pháp URI Template (thường theo RFC 6570). Khi mở rộng, các giá trị cần được mã hóa theo quy tắc URI tương ứng. Một chuỗi thô như `../../private` không thể tự do thay vào `documentId` chỉ vì nó là một giá trị string.
+In a template, expressions inside curly braces follow URI Template syntax (typically RFC 6570). When expanding, values must be encoded according to the corresponding URI rules. A raw string like `../../private` cannot be freely substituted into `documentId` just because it is a string value.
 
-Để giữ ví dụ đơn giản và dễ bảo vệ, hệ thống chọn **định danh ASCII dạng slug** cho tất cả biến. Tên hiển thị có dấu tiếng Việt nằm trong metadata/nội dung, không nằm trong path. Cách này tránh nhiều tình huống giải mã không nhất quán qua client, gateway và server.
+To keep the example simple and easy to harden, the system uses **unencoded ASCII slug identifiers** for all variables. Display names with Vietnamese diacritics belong in metadata/content, not in the path. This avoids inconsistent decoding across clients, gateways, and servers.
 
-### 3.3. Tránh dùng biến quá tổng quát
+### 3.3. Avoid Overly Broad Variables
 
-Template sau dễ gây vấn đề:
+A template like the following invites trouble:
 
 ```text
 file:///{path}
 ```
 
-Nếu `path` nhận chuỗi tùy ý, client có thể cố đọc các vị trí không dự kiến trên filesystem. Một template như `https://{host}/{path}` cũng có thể mở đường cho SSRF nếu server thực hiện HTTP request tới host do client chọn.
+If `path` accepts arbitrary strings, clients could attempt to read unexpected filesystem locations. A template like `https://{host}/{path}` can also open up SSRF if the server performs HTTP requests to a client-chosen host.
 
-Thiết kế tốt hơn là dùng **định danh miền nghiệp vụ** rồi truy vấn bản ghi qua service đã kiểm quyền, ví dụ `documentId`. Server ánh xạ định danh đến tài liệu theo bảng dữ liệu được kiểm soát; client không được tự chọn đường dẫn file, bucket hay hostname tùy ý.
+A better design uses **business domain identifiers** and queries records through an authorized service, such as `documentId`. The server maps the identifier to a document via a controlled data table; clients cannot pick arbitrary file paths, buckets, or hostnames.
 
-## 4. Kiểm biến URI theo nhiều tầng
+## 4. Validating URI Variables Across Multiple Layers
 
-**Biến URI là đầu vào không đáng tin**, bất kể client đọc được template từ chính server. Một MCP Client hoặc caller bị thay đổi có thể gửi bất kỳ chuỗi nào trong `resources/read`.
+**URI variables are untrusted input**, regardless of whether the client read the template from the server itself. A modified MCP Client or caller can send any string in `resources/read`.
 
-Hệ thống cần kiểm tra theo thứ tự:
+The system must validate in order:
 
-1. **URI tổng thể:** scheme, authority/host logic, path, query, fragment có đúng hợp đồng?
-2. **Cấu trúc path:** có đúng ba biến ở đúng vị trí? Có đoạn rỗng, quá dài hoặc dấu phân cách lạ?
-3. **Kiểu ký tự:** slug chỉ chứa các ký tự được cho phép, tránh dấu `/`, `\`, ký tự điều khiển hoặc percent encoding không được quy ước.
-4. **Giá trị miền:** `region` thuộc danh sách cho phép, `locale` là mã hỗ trợ, `documentId` theo regex ổn định.
-5. **Quan hệ giữa các biến:** tổ hợp khu vực/ngôn ngữ có được phát hành không?
-6. **Phân quyền:** tài liệu này có thuộc tenant/khu vực mà danh tính đang truy cập được xem không?
-7. **Dữ liệu thực:** tài liệu có tồn tại, đang được phép công bố và có định dạng/kích thước phù hợp không?
+1. **Overall URI:** do scheme, logical authority/host, path, query, and fragment match the contract?
+2. **Path structure:** are there exactly three variables in the right positions? Are there empty segments, overly long values, or unexpected delimiters?
+3. **Character set:** slugs must contain only allowed characters, avoiding `/`, `\`, control characters, or unexpected percent-encoding.
+4. **Domain values:** `region` belongs to the allowlist, `locale` is a supported code, and `documentId` matches a strict regex.
+5. **Cross-variable relationships:** is the region/locale combination actually published?
+6. **Authorization:** does the document belong to a tenant/region the authenticated identity is allowed to view?
+7. **Actual data:** does the document exist, is it published, and does it have an acceptable format and size?
 
-### Bảng ràng buộc đề xuất
+### Recommended Constraint Table
 
-| Biến | Hợp đồng ví dụ | Điều cần từ chối |
+| Variable | Example Contract | What to Reject |
 | --- | --- | --- |
-| `region` | `vn` hoặc `sg` | `us` nếu chưa hỗ trợ, chuỗi trống, giá trị thay đổi chữ hoa không được quy ước. |
-| `locale` | `vi-VN` hoặc `en-SG`, đúng cặp region. | `fr-FR`, `vn/vi-VN`, locale không khớp khu vực. |
-| `documentId` | `[a-z0-9][a-z0-9-]{0,63}` | `..`, `../private`, ký tự `%`, dấu `/`, ID dài bất thường. |
-| Toàn bộ URI | Scheme `kb`, authority `policies`, đúng ba segment. | Query hoặc fragment bất ngờ, URI nhúng user info, port hoặc host khác. |
+| `region` | `vn` or `sg` | `us` if unsupported, empty string, non-canonical casing variants. |
+| `locale` | `vi-VN` or `en-SG`, paired with region. | `fr-FR`, `vn/vi-VN`, locale mismatching region. |
+| `documentId` | `[a-z0-9][a-z0-9-]{0,63}` | `..`, `../private`, `%` characters, `/`, unusually long IDs. |
+| Whole URI | Scheme `kb`, authority `policies`, exactly three segments. | Unexpected query or fragment, embedded userinfo, port, or different host. |
 
-Đây là **chính sách riêng của bài lab**, không phải tập giá trị cố định do MCP quy định. Một hệ thống đa ngôn ngữ thực tế có thể dùng danh mục locale lớn hơn hoặc chấp nhận Unicode; khi đó cần chuẩn hóa và mã hóa có kiểm soát theo cùng một quy tắc ở hai phía.
+This is a **lab-specific policy**, not a fixed value set mandated by MCP. A real multilingual system might have a larger locale catalog or accept Unicode; in that case, standardize normalization and encoding identically on both sides.
 
-### Đúng cú pháp vẫn có thể sai quyền
+### Syntactically Valid Can Still Be Unauthorized
 
 ```text
 kb://policies/vn/vi-VN/refund-policy
 ```
 
-URI này hợp lệ về định dạng. Nhưng nếu tài liệu thuộc một tenant nội bộ mà người gọi không có quyền, service phải từ chối. **Kiểm tra regex không phải kiểm tra quyền.** Ngược lại, một người dùng đã đăng nhập cũng không được phép đi vòng cấu trúc URI để trỏ đến file hoặc dữ liệu ngoài phạm vi.
+This URI is valid in format. Yet if the document belongs to an internal tenant that the caller cannot access, the service must deny it. **Regex validation is not authorization.** Conversely, an authenticated user must never be allowed to bypass URI structure to point to out-of-scope files or data.
 
-## 5. Ví dụ Java: parse và validate URI cụ thể
+## 5. Java Example: Parsing and Validating a Concrete URI
 
-Đoạn dưới đây minh họa **lớp kiểm tra URI**, có thể tái sử dụng trong handler resource của Spring AI MCP Server hoặc MCP Java SDK. Nó cố ý chấp nhận **chỉ các segment ASCII không mã hóa** để tránh mơ hồ giữa cách xử lý dấu `%` của nhiều tầng.
+The snippet below demonstrates a **URI validation class**, reusable in a Spring AI MCP Server or MCP Java SDK resource handler. It intentionally accepts **unencoded ASCII segments only** to avoid ambiguity in how different layers handle `%`.
 
 ```java
 import java.net.URI;
@@ -237,14 +237,14 @@ public final class PolicyResourceUri {
 
     public static PolicyResourceUri parse(String rawUri) {
         if (rawUri == null || rawUri.length() > 200) {
-            throw new IllegalArgumentException("URI không hợp lệ");
+            throw new IllegalArgumentException("Invalid URI");
         }
 
         final URI uri;
         try {
             uri = URI.create(rawUri);
         } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("URI sai cú pháp");
+            throw new IllegalArgumentException("Malformed URI syntax");
         }
 
         if (!"kb".equalsIgnoreCase(uri.getScheme())
@@ -253,18 +253,18 @@ public final class PolicyResourceUri {
                 || uri.getRawUserInfo() != null
                 || uri.getRawQuery() != null
                 || uri.getRawFragment() != null) {
-            throw new IllegalArgumentException("Sai nguồn tài nguyên");
+            throw new IllegalArgumentException("Invalid resource source");
         }
 
-        // Sử dụng RAW path: không tự giải mã %2F hay %2E thành '/' hoặc '.'.
+        // Use RAW path: do not decode %2F or %2E into '/' or '.'.
         String rawPath = uri.getRawPath();
         if (rawPath == null || rawPath.indexOf('%') >= 0) {
-            throw new IllegalArgumentException("Path không được mã hóa");
+            throw new IllegalArgumentException("Path must not be percent-encoded");
         }
 
         String[] parts = rawPath.split("/", -1);
         if (parts.length != 4 || !parts[0].isEmpty()) {
-            throw new IllegalArgumentException("Sai số đoạn của URI");
+            throw new IllegalArgumentException("Invalid URI segment count");
         }
 
         String region = parts[1];
@@ -272,7 +272,7 @@ public final class PolicyResourceUri {
         String documentId = parts[3];
 
         if (!REGIONS.contains(region)) {
-            throw new IllegalArgumentException("Khu vực không hỗ trợ");
+            throw new IllegalArgumentException("Unsupported region");
         }
 
         boolean localeMatch =
@@ -280,11 +280,11 @@ public final class PolicyResourceUri {
                 || ("sg".equals(region) && "en-SG".equals(locale));
 
         if (!localeMatch) {
-            throw new IllegalArgumentException("Ngôn ngữ không hợp lệ");
+            throw new IllegalArgumentException("Invalid locale");
         }
 
         if (!documentId.matches("[a-z0-9][a-z0-9-]{0,63}")) {
-            throw new IllegalArgumentException("Mã tài liệu không hợp lệ");
+            throw new IllegalArgumentException("Invalid document ID");
         }
 
         return new PolicyResourceUri(region, locale, documentId);
@@ -304,35 +304,35 @@ public final class PolicyResourceUri {
 }
 ```
 
-### Vì sao kiểm `getRawPath()`?
+### Why Check `getRawPath()`?
 
-`URI#getRawPath()` trả path chưa percent-decode. Nếu một tầng đã giải mã `%2F` thành `/` còn tầng khác chưa, dữ liệu có thể bị chia thành số segment khác dự kiến. Ví dụ:
+`URI#getRawPath()` returns the path prior to percent-decoding. If one layer decodes `%2F` into `/` while another has not, the data may split into an unexpected number of segments. For example:
 
 ```text
 kb://policies/vn/vi-VN/%2e%2e%2fsecret
 ```
 
-Trong thiết kế của bài lab, ký tự `%` bị từ chối nên chuỗi trên không thể đi qua validator. Cách xử lý này **chủ động thu hẹp tập URI được phép**; nó không có nghĩa RFC 6570 cấm percent encoding. Nếu ứng dụng cần Unicode hoặc ký tự đặc biệt, phải thiết kế một bộ quy tắc encode/decode thống nhất, **chỉ decode một lần**, kiểm soát dạng chuẩn hóa và tránh double decoding.
+In this lab's design, `%` is rejected so the string above cannot pass the validator. This approach **deliberately narrows the allowed URI set**; it does not mean RFC 6570 forbids percent-encoding. If your application needs Unicode or special characters, define a consistent encode/decode rule, **decode exactly once**, canonicalize, and re-check delimiters and values.
 
-### Vì sao dùng allowlist ở từng cấp?
+### Why Use Allowlists at Every Level?
 
-- `REGIONS` giới hạn phạm vi khu vực.
-- `localeMatch` kiểm quan hệ vùng và ngôn ngữ.
-- Regex `documentId` giữ định danh ở dạng slug có thể tra cứu an toàn.
-- `URI#getHost()` xác nhận authority logic; nếu URI trỏ tới host khác, server không nhận nó làm resource của catalog này.
-- Không cho query/fragment bất ngờ vì template không định nghĩa chúng; tránh trường hợp client tự thêm `?tenant=other` để yêu cầu dữ liệu khác.
+- `REGIONS` bounds the region scope.
+- `localeMatch` checks the region-and-language pairing.
+- The `documentId` regex keeps identifiers as safe, queryable slugs.
+- `URI#getHost()` confirms the logical authority; if the URI points to another host, the server refuses to treat it as a resource of this catalog.
+- Rejecting unexpected queries/fragments prevents clients from appending `?tenant=other` to request different data since the template defines none.
 
-Lớp này **chưa xác thực người dùng và chưa đọc tài liệu**. Đó là chủ ý: URI parser chỉ chịu trách nhiệm **đúng cấu trúc**, còn quyền truy cập và việc lấy nội dung thuộc service nghiệp vụ.
+This class **does not authenticate users or read documents yet**. That is intentional: the URI parser is solely responsible for **structural correctness**, while access rights and data retrieval belong to the business service.
 
-## 6. Handler đọc resource: kiểm quyền sau khi parse
+## 6. Resource Read Handler: Check Permissions After Parsing
 
-Một dịch vụ đọc tài liệu có thể có API nghiệp vụ như sau:
+A document-reading service might expose a business API like this:
 
 ```java
 public interface PolicyService {
 
-    // Principal đã được hạ tầng xác thực cung cấp.
-    // Phương thức phải lọc theo tenant/quyền và chỉ trả tài liệu được phát hành.
+    // Principal is supplied by authentication infrastructure.
+    // Must filter by tenant/permissions and return only published documents.
     PolicyDocument findVisibleTo(
             TrustedPrincipal principal,
             String region,
@@ -347,9 +347,9 @@ public record PolicyDocument(
         String revision) {}
 ```
 
-Các kiểu `TrustedPrincipal` và `PolicyDocument` là thành phần của ứng dụng ví dụ, không phải kiểu do MCP định nghĩa.
+`TrustedPrincipal` and `PolicyDocument` are application-specific types for this example, not MCP-defined types.
 
-Cách xử lý ở lớp adapter:
+Adapter-layer handling:
 
 ```java
 public final class PolicyResourceHandler {
@@ -367,8 +367,8 @@ public final class PolicyResourceHandler {
     public PolicyDocument read(String requestedUri, Object requestContext) {
         PolicyResourceUri parsed = PolicyResourceUri.parse(requestedUri);
 
-        // Resolver kiểm chứng danh tính từ transport/security context;
-        // không lấy userId/tenantId tự khai trong URI hoặc prompt.
+        // Resolver verifies identity from transport/security context;
+        // never read self-declared userId/tenantId from URI or prompt.
         TrustedPrincipal principal =
                 identities.requireAuthenticated(requestContext);
 
@@ -379,18 +379,18 @@ public final class PolicyResourceHandler {
                 parsed.documentId());
 
         if (result == null) {
-            // Tránh tiết lộ tài liệu ngoài quyền có tồn tại hay không.
+            // Avoid leaking whether an unauthorized document exists.
             throw new ResourceNotVisibleException(
-                    "Không tìm thấy tài nguyên có thể truy cập");
+                    "No accessible resource found");
         }
 
         if (!"text/markdown".equals(result.mimeType())) {
-            throw new IllegalStateException("MIME type không được hỗ trợ");
+            throw new IllegalStateException("Unsupported MIME type");
         }
 
         if (result.markdown() == null
                 || result.markdown().length() > 200_000) {
-            throw new IllegalStateException("Nội dung vượt giới hạn");
+            throw new IllegalStateException("Content exceeds limit");
         }
 
         return result;
@@ -398,36 +398,36 @@ public final class PolicyResourceHandler {
 }
 ```
 
-`PrincipalResolver` và `ResourceNotVisibleException` cũng là các kiểu giả định để chỉ ra ranh giới trách nhiệm. Trong hệ thống thật, cách lấy danh tính phụ thuộc **transport, Spring Security, session và cơ chế ủy quyền**. Đặc biệt, với **STDIO**, server có thể chỉ biết tài khoản hệ điều hành chạy tiến trình; nó không tự biết người dùng cuối của ChatClient. Cần cơ chế quyền rõ ràng hoặc giới hạn server trong phạm vi được cấp.
+`PrincipalResolver` and `ResourceNotVisibleException` are likewise illustrative types showing responsibility boundaries. In real systems, obtaining identity depends on **transport, Spring Security, sessions, and authorization mechanisms**. With **STDIO** in particular, the server may only know the OS account running the process, not the end user of `ChatClient`. You need an explicit permission mechanism or must restrict the server to its authorized scope.
 
-### Không ghép URI thẳng thành đường dẫn file
+### Never Concatenate URIs Directly into File Paths
 
-Đoạn mã như:
+Code such as:
 
 ```java
-// Ví dụ không an toàn nếu documentId chưa được kiểm soát.
+// Unsafe example if documentId is not strictly controlled.
 Path path = Path.of("/srv/policies/" + documentId);
 String text = Files.readString(path);
 ```
 
-có thể tạo rủi ro path traversal khi đầu vào không được kiểm tra. Tốt hơn, ánh xạ `documentId` sang khóa tài liệu trong repository đã phân quyền. Nếu bắt buộc đọc file, cần cả validation, đường dẫn chuẩn hóa, kiểm giới hạn thư mục gốc, xử lý symbolic link và quyền filesystem đúng mức. Không xem việc bỏ chuỗi `".."` là đủ để giải quyết mọi trường hợp.
+can create path-traversal risks when input is unchecked. Prefer mapping `documentId` to a document key inside an authorized repository. If reading files is unavoidable, combine validation, canonical path normalization, root-directory containment checks, symlink handling, and proper OS filesystem permissions. Do not rely on simply stripping `".."` to cover all cases.
 
-## 7. Đăng ký resource template với Spring AI/MCP Java SDK
+## 7. Registering a Resource Template with Spring AI / MCP Java SDK
 
-Một MCP Server có thể được tạo bằng Spring AI MCP Server starter hoặc trực tiếp bằng MCP Java SDK. Khi chọn cấu hình, cần đảm bảo **resource capability** và **template handler** thực sự được đăng ký; chỉ tạo bean Spring hay khai báo một chuỗi `uriTemplate` không tự động công bố template cho MCP Client.
+An MCP Server can be built with the Spring AI MCP Server starter or directly with the MCP Java SDK. When configuring it, verify that both the **resource capability** and the **template handler** are actually registered; merely creating a Spring bean or declaring a `uriTemplate` string does not automatically expose the template to MCP Clients.
 
-Ở mức khái niệm, đăng ký gồm hai phần:
+Conceptually, registration has two parts:
 
-1. **Metadata template**: `uriTemplate`, `name`, `description`, `mimeType`.
-2. **Read handler**: nhận URI cụ thể từ `resources/read`, gọi `PolicyResourceUri.parse`, kiểm quyền, đọc dữ liệu và chuyển sang kết quả resource đúng hợp đồng MCP.
+1. **Template metadata**: `uriTemplate`, `name`, `description`, `mimeType`.
+2. **Read handler**: receives concrete URIs from `resources/read`, calls `PolicyResourceUri.parse`, checks permissions, reads data, and maps it to a contract-compliant resource result.
 
-Pseudocode dưới đây thể hiện luồng đăng ký, **không phải tên phương thức được cam kết ở mọi bản SDK**:
+The pseudocode below illustrates the registration flow, **not guaranteed method names across every SDK version**:
 
 ```text
 template = ResourceTemplate(
     uriTemplate = "kb://policies/{region}/{locale}/{documentId}",
     name = "policy-document",
-    description = "Đọc chính sách theo khu vực và ngôn ngữ",
+    description = "Read policy by region and language",
     mimeType = "text/markdown"
 )
 
@@ -451,25 +451,25 @@ mcpServer = createServer(transport)
     .start()
 ```
 
-Tên lớp thực tế thường liên quan đến `McpSchema.ResourceTemplate`, `McpSchema.ReadResourceRequest`, `McpSchema.ReadResourceResult` và các resource specification của SDK. **Hãy xem chữ ký đúng phiên bản** của `McpServer.sync(...)`/`McpServer.async(...)` hoặc tích hợp Spring AI MCP Server starter đang dùng để biết cách đưa handler vào server.
+Actual class names usually involve `McpSchema.ResourceTemplate`, `McpSchema.ReadResourceRequest`, `McpSchema.ReadResourceResult`, and the SDK's resource specifications. **Check the exact signatures for your version** of `McpServer.sync(...)`/`McpServer.async(...)` or your Spring AI MCP Server starter integration to see how handlers are wired in.
 
-Khi server chạy trong Spring Boot, thông thường các lớp `PolicyService`, `PolicyResourceHandler` được quản lý bằng dependency injection. Nếu starter đã tự tạo MCP Server, đừng tùy tiện tạo một server SDK thứ hai cùng dùng một endpoint/STDIO pipe; chọn một cơ chế đăng ký nhất quán.
+When running inside Spring Boot, `PolicyService` and `PolicyResourceHandler` are normally managed by dependency injection. If the starter already auto-configures an MCP Server, do not spin up a second SDK server sharing the same endpoint/STDIO pipe; use one consistent registration mechanism.
 
-### Kiểm tra mức công bố
+### Verifying Exposure
 
-Một quy trình đơn giản:
+A simple check workflow:
 
-- Khởi tạo MCP Client qua STDIO hoặc Streamable HTTP theo cấu hình.
-- Xác minh server công bố resources capability phù hợp.
-- Gọi `resources/templates/list`; kiểm tra xuất hiện template `kb://policies/{region}/{locale}/{documentId}`.
-- Mở rộng URI thành một địa chỉ cụ thể và gọi `resources/read`.
-- Kiểm tra response gồm URI, `mimeType` và nội dung đúng với quyền caller.
+- Initialize the MCP Client over STDIO or Streamable HTTP per configuration.
+- Verify the server advertises the appropriate resources capability.
+- Call `resources/templates/list`; verify `kb://policies/{region}/{locale}/{documentId}` appears.
+- Expand the URI into a concrete address and call `resources/read`.
+- Verify the response includes the URI, `mimeType`, and content matching the caller's permissions.
 
-Một server có thể trả danh sách template thành công nhưng từ chối đọc một URI cụ thể vì biến URI không hợp lệ hoặc tài liệu chưa tồn tại. Đó là hành vi cần có, **không phải bằng chứng rằng template bị đăng ký sai**.
+A server may successfully return the template list while rejecting a specific URI read because a variable is invalid or the document does not exist. That is expected behavior, **not evidence that the template was registered improperly**.
 
-## 8. Đọc URI cụ thể bằng `resources/read`
+## 8. Reading a Concrete URI with `resources/read`
 
-Client gửi URI đã mở rộng:
+The client sends the expanded URI:
 
 ```json
 {
@@ -482,7 +482,7 @@ Client gửi URI đã mở rộng:
 }
 ```
 
-Một response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -493,167 +493,167 @@ Một response minh họa:
       {
         "uri": "kb://policies/vn/vi-VN/refund-policy",
         "mimeType": "text/markdown",
-        "text": "# Chính sách hoàn tiền\n\nÁp dụng cho đơn hàng đủ điều kiện."
+        "text": "# Refund Policy\n\nApplies to eligible orders."
       }
     ]
   }
 }
 ```
 
-Với resource văn bản, `contents` có thể chứa mục text và metadata tương ứng. Đối với dữ liệu nhị phân, MCP hỗ trợ các dạng contents khác theo phiên bản/khả năng, cần xác định MIME và cách biểu diễn đúng. Ví dụ của bài chỉ dùng **Markdown**, không pha trộn bytes của file PDF hoặc ảnh vào trường `text`.
+For text resources, `contents` includes text entries and matching metadata. For binary data, MCP supports other content shapes depending on version/capabilities, requiring proper MIME types and encoding. This lesson's example uses **Markdown** only, without mixing PDF or image bytes into the `text` field.
 
-### URI trả về phải nhất quán
+### Returned URI Must Be Consistent
 
-Giả sử client yêu cầu `kb://policies/vn/vi-VN/refund-policy` nhưng server trả về contents với một URI khác. Client có thể nhầm nguồn hoặc cache sai. Handler cần bảo đảm **URI định danh tài nguyên và nội dung trả về khớp nhau**, hoặc công bố quy tắc canonicalization rõ ràng.
+Suppose the client requests `kb://policies/vn/vi-VN/refund-policy` yet the server returns contents with a different URI. The client may misattribute the source or mis-cache it. The handler must ensure **the requested resource identifier and returned content URI match**, or publish clear canonicalization rules.
 
-Nếu có chuyển hướng hoặc alias, cần có chiến lược nhất quán; không tự ý đổi region, locale hoặc tài liệu khi người dùng yêu cầu resource cụ thể. Một yêu cầu `locale=vi-VN` không nên âm thầm trả tài liệu tiếng Anh mà không ghi rõ cơ chế fallback.
+If redirects or aliases exist, follow a consistent policy; never silently swap region, locale, or document when a user asks for a specific resource. A request for `locale=vi-VN` should not quietly return an English document without documenting the fallback behavior.
 
-### Trường hợp không tìm thấy
+### Not-Found Handling
 
-Khi `documentId` không tồn tại, tài liệu chưa được công bố hoặc caller không có quyền, server nên trả lỗi theo cơ chế MCP/SDK với thông điệp an toàn. Tránh trả văn bản “đây là tài liệu bí mật nên bạn không được xem” vì thông báo như vậy có thể tiết lộ sự tồn tại của dữ liệu.
+When `documentId` does not exist, the document is unpublished, or the caller lacks permission, the server should return an error via the MCP/SDK mechanism with a safe message. Avoid returning text such as “this is a confidential document so you cannot view it”, which leaks the existence of the data.
 
-Đối với kết quả được host dùng làm ngữ cảnh cho ChatClient, lỗi đọc phải được phân biệt với **tài liệu rỗng có chủ đích**; không tạo ra câu trả lời chắc chắn dựa trên dữ liệu chưa đọc thành công.
+When the host uses results as context for `ChatClient`, read errors must be distinguished from **an intentionally empty document**; never generate confident answers from unread data.
 
-## 9. URI encoding, canonicalization và các rủi ro phổ biến
+## 9. URI Encoding, Canonicalization, and Common Risks
 
-### 9.1. Dấu gạch chéo và path traversal
+### 9.1. Slashes and Path Traversal
 
-Giá trị `documentId=../private` có thể khiến server đọc ngoài thư mục dự kiến nếu dùng phép nối chuỗi thành đường dẫn. Việc mở rộng URI đúng cách không tự bảo đảm phần backend không bị path traversal; vẫn phải xác thực từng biến và xử lý bằng service được kiểm soát.
+A value like `documentId=../private` can cause a server to read outside its intended directory if concatenated into a path. Correctly expanding a URI template does not guarantee the backend is immune to path traversal; you must still validate every variable and resolve through a controlled service.
 
-### 9.2. Percent encoding và double decoding
+### 9.2. Percent-Encoding and Double Decoding
 
-Một attacker có thể thử biểu diễn dấu `/` hoặc dấu chấm thông qua `%2F`, `%2e` hay nhiều tầng mã hóa. Nếu gateway decode một lần, SDK decode lần nữa, kết quả có thể khác so với chuỗi ban đầu. Vì vậy cần quy tắc nhất quán:
+An attacker may try to represent `/` or dots using `%2F`, `%2e`, or nested encoding layers. If a gateway decodes once and the SDK decodes again, the resulting string differs from the original. Enforce consistent rules:
 
-- Quy định dạng ký tự hợp lệ của biến trước khi cho client mở rộng URI.
-- Parse URI tại server và kiểm tra **dạng raw** khi chính sách không cho percent encoding.
-- Nếu có cho mã hóa, chỉ giải mã **một lần theo quy tắc định nghĩa trước**, chuẩn hóa rồi kiểm tra lại các dấu phân cách và giá trị.
-- Không gửi giá trị chưa kiểm tra vào filesystem, SQL query string hay HTTP URL bên ngoài.
+- Define valid character formats for variables before allowing clients to expand URIs.
+- Parse the URI on the server and inspect the **raw form** when policy forbids percent-encoding.
+- If encoding is permitted, decode **strictly once according to predefined rules**, normalize, and re-verify delimiters and values.
+- Never pass unvalidated values into a filesystem path, SQL query string, or external HTTP URL.
 
-### 9.3. Unicode và chữ hoa/chữ thường
+### 9.3. Unicode and Case Sensitivity
 
-Tên hiển thị tài liệu có thể là `“Chính sách đổi trả”`, trong khi `documentId` dùng `refund-policy`. Nếu dùng Unicode trong URI, có thể xuất hiện nhiều cách biểu diễn văn bản tương đương; ứng dụng phải quy định normalize, case sensitivity và encoding rõ ràng. Không để hai URI có ý nghĩa cùng một tài liệu nhưng có chính sách quyền/cache khác nhau ngoài dự kiến.
+A document's display title might be `“Return Policy”`, while `documentId` uses `refund-policy`. If Unicode is allowed in URIs, multiple equivalent representations can exist; the application must define explicit normalization, case sensitivity, and encoding rules. Never allow two URIs referring to the same logical document to end up with unintended differences in permissions or caching.
 
-### 9.4. SSRF do dùng URI làm URL ngoài
+### 9.4. SSRF from Treating URIs as External URLs
 
-Một custom resource URI có thể được server nội bộ ánh xạ tới backend; nó không được mặc nhiên chuyển thành:
+An internal server may map a custom resource URI to a backend service; it must never blindly convert it into:
 
 ```java
-// Không an toàn nếu caller có thể chọn host tùy ý.
+// Unsafe if callers can choose arbitrary hosts.
 httpClient.get().uri(userSuppliedUri);
 ```
 
-Nếu template chứa `{host}` hoặc `{url}`, một caller có thể cố trỏ server tới địa chỉ mạng nội bộ nhạy cảm. Với resource thuộc kho chính sách, nên tra cứu qua khóa tài liệu trong service; hostname thực tế của backend phải đến từ **cấu hình server được tin cậy**.
+If a template contains `{host}` or `{url}`, a caller could try to aim the server at sensitive internal network addresses. For policy catalog resources, look up by document key in the service; the actual backend hostname must come from **trusted server configuration**.
 
-### 9.5. Cache và phân quyền
+### 9.5. Caching and Authorization
 
-URI giống nhau không có nghĩa mọi caller được nhận cùng dữ liệu: một server có thể phân quyền theo tenant hoặc vai trò. Nếu tài liệu phụ thuộc danh tính, cache phải có khóa/ranh giới quyền thích hợp và quy tắc vô hiệu hóa tương ứng. Tránh cache tài liệu riêng tư ở tầng chia sẻ chỉ dựa trên URI.
+Identical URIs do not mean every caller receives the same data: a server may authorize by tenant or role. If a document depends on identity, caches must include appropriate permission keys/boundaries and invalidation rules. Avoid caching private documents in a shared layer keyed solely by URI.
 
-Đối với tài liệu công khai, cân nhắc đưa revision/version vào metadata hoặc URI nếu cần tính bất biến; nếu URI “current” thay đổi nội dung, client cần hiểu quy tắc cập nhật.
+For public documents, consider placing revision/version in metadata or the URI if immutability is needed; if a “current” URI changes content, clients must understand the refresh rules.
 
-## 10. Versioning, thay đổi template và client cũ
+## 10. Versioning, Template Evolution, and Legacy Clients
 
-Resource template là một phần của **hợp đồng công khai**. Một client cũ có thể lưu `uriTemplate`, quy tắc tạo URI hoặc URI tài liệu đã dùng trước đó.
+A resource template is part of your **public contract**. Older clients may cache `uriTemplate`, URI-construction rules, or previously used document URIs.
 
-| Thay đổi | Nguy cơ | Cách xử lý |
+| Change | Risk | Handling |
 | --- | --- | --- |
-| Thêm template mới cùng tồn tại với template cũ. | Thường thấp. | Giữ template cũ và kiểm quyền rõ. |
-| Thêm tài liệu mới có `documentId` hợp lệ. | Thường thấp. | Kiểm tra dữ liệu và quyền trước khi công bố. |
-| Đổi tên biến `documentId` thành `id` trong template đã dùng. | Có thể ảnh hưởng client tạo URI theo tên biến. | Giữ alias/adapter hoặc phát hành template mới. |
-| Đổi thứ tự `{region}/{locale}`. | Phá vỡ URI cụ thể cũ. | Duy trì đường đọc cũ trong thời gian chuyển đổi. |
-| Chuyển `mimeType` từ `text/markdown` sang `application/pdf`. | Có thể làm client cũ không đọc được. | Công bố resource/template khác hoặc phương án tương thích. |
-| Thay ý nghĩa `region` từ thị trường kinh doanh sang tenant nội bộ. | Phá vỡ ngữ nghĩa và quyền. | Định nghĩa hợp đồng mới, không tái sử dụng trường cũ. |
-| Thay tài liệu dưới cùng URI “current”. | Client có thể cache nội dung cũ. | Thiết kế revision, TTL, thông báo cập nhật khi được hỗ trợ. |
-| Xóa template khi client còn dùng. | Client cũ không khám phá hoặc đọc URI cũ. | Theo dõi mức sử dụng và thông báo lộ trình ngừng hỗ trợ. |
+| Add a new template alongside the old one. | Usually low. | Keep the old template and enforce permissions clearly. |
+| Add a new document with a valid `documentId`. | Usually low. | Verify data and permissions before publishing. |
+| Rename variable `documentId` to `id` in an active template. | May break clients building URIs by variable name. | Keep an alias/adapter or publish a new template. |
+| Reorder `{region}/{locale}`. | Breaks previously built concrete URIs. | Maintain the old read path during transition. |
+| Switch `mimeType` from `text/markdown` to `application/pdf`. | May break older clients unable to parse it. | Expose a separate resource/template or compatibility option. |
+| Repurpose `region` from business market to internal tenant. | Breaks semantics and authorization. | Define a new contract; never repurpose an existing field. |
+| Replace document under the same “current” URI. | Clients may hold stale cached content. | Design revisions, TTLs, and update notifications when supported. |
+| Remove a template still used by clients. | Older clients fail to discover or read old URIs. | Monitor usage and announce a deprecation schedule. |
 
-MCP có các cơ chế thông báo thay đổi resources trong những tình huống và capabilities được hỗ trợ, chẳng hạn danh sách thay đổi hoặc tài nguyên được cập nhật. **Không giả định mọi SDK/client hỗ trợ tự động cập nhật cache**. Hãy xác định rõ phiên bản giao thức, cấu hình capabilities, notification và cách host refresh dữ liệu.
+MCP provides resource change notification mechanisms in supported scenarios and capabilities, such as list changes or resource updates. **Do not assume every SDK/client automatically refreshes caches.** Explicitly determine protocol version, capability configuration, notifications, and host refresh logic.
 
-Khi cần thay đổi đáng kể, có thể công bố template mới, ví dụ:
+When breaking changes are needed, publish a new template, for example:
 
 ```text
 kb://policies/v2/{region}/{locale}/{documentId}
 ```
 
-Sau đó giữ cách đọc v1 trong thời gian các client cũ còn được hỗ trợ. Việc đặt `v2` trong URI là **lựa chọn thiết kế ứng dụng**, không phải cơ chế đánh số phiên bản bắt buộc của MCP.
+Then keep v1 readable for as long as older clients remain supported. Putting `v2` in the URI is an **application design choice**, not a mandatory MCP versioning mechanism.
 
-## 11. Ma trận kiểm thử resource template
+## 11. Resource Template Test Matrix
 
-Cần kiểm tra cả **khám phá template**, **mở rộng URI**, **xác thực/ủy quyền**, **nội dung phản hồi** và **tương thích client**. Unit test của parser là cần thiết nhưng chưa đủ; ít nhất một integration test nên đi qua MCP Client thật.
+You need to test **template discovery**, **URI expansion**, **authentication/authorization**, **response content**, and **client compatibility**. Unit tests for the parser are necessary but insufficient; at least one integration test should go through a real MCP Client.
 
-| Ca kiểm thử | URI hoặc thao tác | Kết quả mong đợi |
+| Test Case | URI or Action | Expected Result |
 | --- | --- | --- |
-| Khám phá template | `resources/templates/list`. | Có đúng `uriTemplate`, tên, description, MIME type. |
-| Đọc tài liệu hợp lệ | `kb://policies/vn/vi-VN/refund-policy`. | Trả `text/markdown` và nội dung đúng, được phép đọc. |
-| Sai region | `kb://policies/us/vi-VN/refund-policy`. | Từ chối theo allowlist. |
-| Sai cặp region/locale | `kb://policies/vn/en-SG/refund-policy`. | Từ chối theo quan hệ biến. |
-| Thiếu segment | `kb://policies/vn/vi-VN`. | Từ chối vì URI không khớp template. |
-| Thừa segment | `kb://policies/vn/vi-VN/x/y`. | Từ chối vì cấu trúc path sai. |
-| Segment rỗng | `kb://policies/vn//refund-policy`. | Từ chối. |
-| Query lạ | `kb://policies/vn/vi-VN/refund-policy?tenant=other`. | Từ chối nếu template không định nghĩa query. |
-| Host khác | `kb://attacker/vn/vi-VN/refund-policy`. | Từ chối authority không hợp lệ. |
-| Ký tự đặc biệt | `documentId=../secret`. | Từ chối, không đọc file ngoài phạm vi. |
-| Encoded slash/dot | URI chứa `%2F` hoặc `%2e` trong segment. | Từ chối theo chính sách raw path của ví dụ. |
-| ID rất dài | `documentId` vượt 64 ký tự. | Từ chối trước khi truy vấn backend. |
-| ID đúng nhưng không tồn tại | `documentId` chưa có tài liệu. | Báo không tìm thấy an toàn; không tạo nội dung giả. |
-| URI đúng nhưng caller ngoài quyền | Tài liệu tenant khác. | Từ chối tại service. |
-| MIME sai | Backend trả nội dung không phải Markdown. | Không phát phản hồi với MIME type sai/giả. |
-| Nội dung quá lớn | Backend trả tài liệu vượt giới hạn. | Báo lỗi hoặc chia nội dung theo thiết kế được hỗ trợ. |
-| Client cũ | Client dùng URI/template v1 khi server thêm v2. | Đường v1 còn hoạt động trong thời gian cam kết. |
-| Resource bị sửa | Cùng URI nhưng revision thay đổi. | Host xử lý cập nhật/cache theo chính sách. |
+| Discover template | `resources/templates/list`. | Exact `uriTemplate`, name, description, and MIME type present. |
+| Read valid document | `kb://policies/vn/vi-VN/refund-policy`. | Returns `text/markdown` and accurate, authorized content. |
+| Invalid region | `kb://policies/us/vi-VN/refund-policy`. | Rejected by allowlist. |
+| Invalid region/locale pair | `kb://policies/vn/en-SG/refund-policy`. | Rejected by cross-variable check. |
+| Missing segment | `kb://policies/vn/vi-VN`. | Rejected because URI does not match template. |
+| Extra segment | `kb://policies/vn/vi-VN/x/y`. | Rejected due to wrong path structure. |
+| Empty segment | `kb://policies/vn//refund-policy`. | Rejected. |
+| Unexpected query | `kb://policies/vn/vi-VN/refund-policy?tenant=other`. | Rejected when template defines no query. |
+| Different host | `kb://attacker/vn/vi-VN/refund-policy`. | Reject invalid authority. |
+| Special characters | `documentId=../secret`. | Rejected; never reads out-of-scope files. |
+| Encoded slash/dot | URI containing `%2F` or `%2e` in a segment. | Rejected per the example's raw-path policy. |
+| Very long ID | `documentId` exceeding 64 characters. | Rejected before querying backend. |
+| Valid ID but non-existent | `documentId` without a document. | Safely reports not found; no fabricated content. |
+| Valid URI but unauthorized caller | Another tenant's document. | Rejected at service layer. |
+| Wrong MIME | Backend returns non-Markdown content. | Do not emit response with wrong/spoofed MIME type. |
+| Oversized content | Backend returns document exceeding limit. | Return error or chunk per supported design. |
+| Legacy client | Client uses v1 URI/template after server adds v2. | v1 path continues working during support window. |
+| Modified resource | Same URI but revision changed. | Host handles refresh/cache per policy. |
 
-### Ví dụ kịch bản tích hợp
+### Example Integration Scenario
 
 ```text
-Given: MCP Server công bố template
+Given: MCP Server exposes template
        "kb://policies/{region}/{locale}/{documentId}"
-And:   MCP Client đã hoàn tất initialize
+And:   MCP Client has completed initialize
 
-When:  Client gọi resources/templates/list
-Then:  tìm được template trên với mimeType = text/markdown
+When:  Client calls resources/templates/list
+Then:  the template above is found with mimeType = text/markdown
 
-When:  Client gọi resources/read cho
+When:  Client calls resources/read for
        "kb://policies/vn/vi-VN/refund-policy"
-Then:  server kiểm parse URI và quyền đọc của caller
-And:   response contents có URI và MIME phù hợp
-And:   phần text là tài liệu được phép công bố
+Then:  server parses URI and verifies caller read permission
+And:   response contents have matching URI and MIME
+And:   text contains the published authorized document
 
-When:  Client gọi URI chứa "%2F" trong documentId
-Then:  request bị từ chối có kiểm soát
-And:   service không tra cứu đường dẫn ngoài hợp đồng
+When:  Client calls URI containing "%2F" in documentId
+Then:  request is safely rejected
+And:   service never queries out-of-contract paths
 
-When:  Caller không có quyền truy cập tài liệu
-Then:  không lộ nội dung hoặc thông tin tài liệu nội bộ
+When:  Caller lacks access permission to the document
+Then:  neither content nor internal document details are leaked
 ```
 
-Đây là mô tả hành vi kiểm thử, không phải mã chạy trực tiếp. Kiểm thử hệ thống thật nên tạo MCP Client phù hợp transport STDIO hoặc Streamable HTTP đã triển khai, gọi đúng `initialize`, `resources/templates/list` và `resources/read`, đồng thời đo kết quả/nhật ký mà không để lộ secret.
+This describes test behavior, not directly executable code. Real system tests should create an MCP Client matching your deployed STDIO or Streamable HTTP transport, execute `initialize`, `resources/templates/list`, and `resources/read`, and verify results/logs without leaking secrets.
 
-## 12. Thực hành thiết kế một template thứ hai
+## 12. Practice Designing a Second Template
 
-Một hệ thống hỗ trợ kỹ thuật muốn công bố cấu hình sản phẩm theo **dòng sản phẩm**, **phiên bản firmware** và **loại tài liệu**. Hãy thiết kế template:
+A technical support system wants to expose product configurations by **product model**, **firmware version**, and **document type**. Design the template:
 
 ```text
 device-docs://catalog/{model}/{firmware}/{docType}
 ```
 
-Yêu cầu nghiệp vụ:
+Business requirements:
 
-- `model`: mã sản phẩm theo danh mục đã phát hành, không nhận file path.
-- `firmware`: phiên bản hợp lệ do hệ thống quản lý, không nhận chuỗi không giới hạn.
-- `docType`: một trong `manual`, `troubleshooting`, `release-notes`.
-- Nội dung được trả về là Markdown hoặc một MIME type khác được định nghĩa rõ.
-- Một số tài liệu chỉ dành cho nhân viên hỗ trợ; cần kiểm quyền theo caller.
+- `model`: product code from the released catalog; does not accept file paths.
+- `firmware`: valid system-managed version; does not accept unbounded strings.
+- `docType`: one of `manual`, `troubleshooting`, `release-notes`.
+- Returned content is Markdown or another explicitly defined MIME type.
+- Some documents are restricted to support staff; caller authorization must be checked.
 
-**Bài tập:**
+**Exercises:**
 
-1. Viết response `resources/templates/list` cho template trên, gồm `uriTemplate`, `name`, `description` và `mimeType`.
-2. Cho ba URI cụ thể hợp lệ và ba URI sai, trong đó ít nhất một URI sai vì path traversal hoặc percent encoding.
-3. Thiết kế Java parser kiểm đúng scheme/authority/số đoạn/giá trị cho phép.
-4. Phác thảo `resources/read` handler: lấy URI, parse, kiểm principal, truy vấn repository theo khóa nghiệp vụ, trả content.
-5. Giải thích vì sao `firmware` được phép có dấu chấm theo định dạng phiên bản nhưng không thể dùng một biểu thức `.*` không giới hạn rồi nối thẳng sang đường dẫn file.
-6. Nêu chiến lược khi firmware mới có cách đặt version khác và client cũ vẫn đang dùng template trước đó.
-7. Thiết kế tối thiểu bốn integration tests, bao gồm một ca từ chối theo quyền và một ca kiểm tra MIME.
+1. Write the `resources/templates/list` response for the template above, including `uriTemplate`, `name`, `description`, and `mimeType`.
+2. Give three valid concrete URIs and three invalid URIs, including at least one invalid due to path traversal or percent-encoding.
+3. Design a Java parser validating scheme, authority, segment count, and allowed values.
+4. Sketch the `resources/read` handler: extract URI, parse, check principal, query repository by business keys, and return content.
+5. Explain why `firmware` is allowed to contain dots for version formatting, yet cannot use an unbounded `.*` regex and be concatenated straight into a file path.
+6. Outline a strategy for when newer firmware changes version formatting while older clients still use the previous template.
+7. Design at least four integration tests, including one permission-denial test and one MIME-verification test.
 
-**Tiêu chí đạt:** resource template được công bố đúng; URI cụ thể có thể đọc qua `resources/read`; biến được kiểm tra ở server; quyền theo người dùng/tenant được áp dụng tại service; sai URI không trở thành truy cập file hoặc network ngoài phạm vi.
+**Completion criteria:** the resource template is properly exposed; concrete URIs are readable via `resources/read`; variables are validated server-side; user/tenant permissions are enforced in the service; invalid URIs never turn into out-of-scope file or network access.
 
-## Ghi nhớ
+## Key Takeaways
 
-**MCP resource template công bố một họ tài nguyên bằng `uriTemplate`; MCP Client khám phá qua `resources/templates/list` rồi đọc một URI cụ thể qua `resources/read`.** Các giá trị thay vào template phải được xem là dữ liệu đầu vào không đáng tin: kiểm tra **URI tổng thể, số đoạn, ký tự, enum miền nghiệp vụ, quan hệ giữa biến, quyền truy cập và dữ liệu trả về**. Trong Spring AI MCP, lớp đăng ký resource chỉ công bố khả năng; parser/handler và service nghiệp vụ chịu trách nhiệm bảo đảm mỗi URI được mở rộng dẫn tới **đúng tài liệu, đúng quyền và đúng định dạng**.
+**An MCP resource template exposes a family of resources via `uriTemplate`; the MCP Client discovers it via `resources/templates/list` and then reads a concrete URI via `resources/read`.** Values substituted into the template must be treated as untrusted input: validate **the overall URI, segment count, character set, business domain enums, cross-variable relationships, access permissions, and returned data**. In Spring AI MCP, the resource registration layer only advertises the capability; the parser/handler and business service are responsible for ensuring every expanded URI resolves to **the right document, the right permissions, and the right format**.

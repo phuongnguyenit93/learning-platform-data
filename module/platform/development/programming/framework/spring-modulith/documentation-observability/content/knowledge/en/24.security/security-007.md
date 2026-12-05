@@ -1,112 +1,112 @@
-# Quản lý credential exporter
+# Managing exporter credentials
 
-## 1. Vì sao exporter cần credential?
+## 1. Why do exporters need credentials?
 
-Trong ứng dụng Spring Boot sử dụng **Spring Modulith**, Micrometer Tracing có thể ghi nhận các lời gọi qua application module như **orders**, **inventory**, **payments** và **notifications**. Các span được gom thành trace rồi gửi tới OpenTelemetry Collector hoặc tracing backend bằng một **exporter**. Nếu endpoint nhận telemetry nằm ngoài process hoặc ngoài mạng tin cậy, hệ thống cần xác thực client và bảo vệ dữ liệu trên đường truyền.
+In a Spring Boot application using **Spring Modulith**, Micrometer Tracing can record calls across application modules such as **orders**, **inventory**, **payments**, and **notifications**. Spans are assembled into traces and then sent to an OpenTelemetry Collector or tracing backend by an **exporter**. If the telemetry receiving endpoint sits outside the process or outside a trusted network, the system needs to authenticate the client and protect data in transit.
 
-**Credential của exporter** là thông tin mà ứng dụng hoặc collector dùng để chứng minh danh tính khi gửi telemetry tới một endpoint. Credential có thể là bearer token/API key trong header, thông tin xác thực do OAuth2 cấp hoặc chứng thư client dùng cho mutual TLS (mTLS).
+An **exporter credential** is the information an application or collector uses to prove its identity when sending telemetry to an endpoint. Credentials can be a bearer token/API key in a header, authentication tokens issued by OAuth2, or a client certificate used for mutual TLS (mTLS).
 
-Một lỗi phổ biến là ghi token trực tiếp vào application.yml, commit file cấu hình lên Git hoặc bật HTTP wire log làm lộ Authorization header. Một lỗi khác là dùng chung credential giữa nhiều service, khiến việc thu hồi hoặc điều tra truy cập trở nên khó khăn.
+A common mistake is writing tokens directly into `application.yml`, committing config files to Git, or enabling HTTP wire logging that exposes `Authorization` headers. Another mistake is sharing a single credential across multiple services, making revocation or access investigation difficult.
 
-Bài **“Quản lý credential exporter”** thuộc chương **Bảo mật** của module **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này dùng Spring Modulith để sinh tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot. Bài học tập trung vào credential của OTLP trace exporter, cách lưu trữ và cấp phát bí mật, TLS/mTLS, luân chuyển token và kiểm tra cấu hình an toàn.
+The lesson **"Managing exporter credentials"** belongs to the **Security** chapter of the **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY** module. This module uses Spring Modulith to generate application module boundary documentation and observe interactions between parts of a Spring Boot application. This lesson focuses on OTLP trace exporter credentials, how to store and supply secrets, TLS/mTLS, token rotation, and validating safe configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt endpoint, credential, TLS certificate và trace context.
-- Xác định credential được dùng ở từng chặng ứng dụng → collector → backend.
-- Cấu hình bearer token/API key qua Spring Boot properties mà không ghi bí mật vào source.
-- Phân biệt property OTLP tracing giữa Spring Boot 3.5 và Spring Boot 4.x.
-- Dùng Kubernetes Secret hoặc secret manager để cấp credential lúc runtime.
-- Cấu hình trust certificate và client certificate cho TLS/mTLS.
-- Hiểu khi nào nên dùng OAuth2/workload identity thay token tĩnh.
-- Luân chuyển, thu hồi và kiểm thử credential mà không làm lộ giá trị bí mật.
-- Chẩn đoán lỗi 401/403, TLS handshake và exporter authentication.
+- Distinguish endpoints, credentials, TLS certificates, and trace context.
+- Identify credentials used at each hop: application → collector → backend.
+- Configure bearer tokens/API keys via Spring Boot properties without writing secrets into source code.
+- Distinguish OTLP tracing properties between Spring Boot 3.5 and Spring Boot 4.x.
+- Use Kubernetes Secrets or a secret manager to supply credentials at runtime.
+- Configure trust certificates and client certificates for TLS/mTLS.
+- Understand when to use OAuth2/workload identity instead of static tokens.
+- Rotate, revoke, and test credentials without exposing secret values.
+- Diagnose 401/403, TLS handshake, and exporter authentication errors.
 
-## 2. Phân biệt các thông tin bảo mật trong đường truyền telemetry
+## 2. Distinguishing security artifacts in the telemetry transport path
 
-Một pipeline tracing thường có hai chặng riêng:
+A tracing pipeline typically has two separate hops:
 
 ~~~mermaid
 flowchart LR
     A["Spring Boot application"] -->|"OTLP + TLS + app credential"| B["OpenTelemetry Collector"]
     B -->|"OTLP + TLS + collector credential"| C["Trace backend"]
-    A -.->|"Trace context propagation"| D["Service / module khác"]
+    A -.->|"Trace context propagation"| D["Other service / module"]
 ~~~
 
-- **Application → Collector:** credential của ứng dụng được Collector kiểm tra khi nhận OTLP.
-- **Collector → Backend:** Collector có thể dùng credential khác để gửi dữ liệu tới backend.
-- **Service → Service:** trace context được truyền để nối các span. Trace ID không phải credential và không dùng để xác thực.
-- **TLS:** mã hóa đường truyền và xác minh danh tính máy chủ bằng certificate.
-- **mTLS:** hai phía xác minh certificate của nhau; client certificate có thể là danh tính của workload.
+- **Application → Collector:** the application's credential is verified by the Collector upon receiving OTLP.
+- **Collector → Backend:** the Collector may use a different credential to send data to the backend.
+- **Service → Service:** trace context is propagated to link spans. Trace ID is not a credential and is not used for authentication.
+- **TLS:** encrypts transit and verifies server identity via certificates.
+- **mTLS:** both sides verify each other's certificates; the client certificate can represent workload identity.
 
-| Thành phần | Chức năng | Có phải bí mật? |
+| Component | Function | Is it a secret? |
 | --- | --- | --- |
-| OTLP endpoint | Địa chỉ nhận traces, ví dụ HTTPS host và port | Thường không, nhưng vẫn là thông tin cấu hình nội bộ |
-| API key/bearer token | Xác thực ứng dụng hoặc collector | Có |
-| OAuth2 client secret | Cho phép workload lấy access token | Có |
-| Access token | Chứng minh quyền gửi telemetry trong thời hạn nhất định | Có |
-| CA certificate | Xác minh certificate của peer | Thông thường không phải bí mật |
-| Client certificate | Danh tính public của client trong mTLS | Không phải khóa bí mật, nhưng cần bảo vệ tính toàn vẹn |
-| Client private key | Chứng minh quyền sở hữu client certificate | Có |
-| traceId/spanId | Liên kết log và spans | Không phải credential; vẫn cần quản lý như dữ liệu vận hành |
+| OTLP endpoint | Address receiving traces, e.g. HTTPS host and port | Usually not, though still internal configuration info |
+| API key/bearer token | Authenticates the application or collector | Yes |
+| OAuth2 client secret | Allows a workload to obtain an access token | Yes |
+| Access token | Proves permission to send telemetry for a limited period | Yes |
+| CA certificate | Verifies peer certificates | Typically not a secret |
+| Client certificate | Public identity of the client in mTLS | Not a secret key, but integrity must be protected |
+| Client private key | Proves ownership of the client certificate | Yes |
+| traceId/spanId | Links logs and spans | Not a credential; still needs management as operational data |
 
-Không nhúng token, private key hoặc mật khẩu vào trace attributes, baggage, resource attributes, metric labels hay log message. Các trường này phục vụ quan sát và có thể được export tới nhiều hệ thống khác.
+Never embed tokens, private keys, or passwords into trace attributes, baggage, resource attributes, metric labels, or log messages. Those fields serve observability and may be exported to many other systems.
 
-## 3. Chọn cơ chế xác thực phù hợp
+## 3. Choosing the right authentication mechanism
 
-### 3.1. Bearer token hoặc API key
+### 3.1. Bearer token or API key
 
-Đây là cách đơn giản khi Collector hoặc tracing backend yêu cầu một header xác thực. Ví dụ:
+This is straightforward when the Collector or tracing backend requires an authentication header. Example:
 
 ~~~http
 Authorization: Bearer <TOKEN>
 ~~~
 
-Hoặc backend có thể yêu cầu header riêng như X-API-Key. Tên header và định dạng phải khớp hợp đồng của endpoint nhận dữ liệu.
+Or the backend may require a custom header such as `X-API-Key`. The header name and format must match the receiving endpoint's contract.
 
-Ưu điểm:
-- Dễ cấu hình với HTTP OTLP exporter.
-- Dễ cấp credential riêng cho từng service/environment.
-- Có thể thu hồi và thay token mà không cần phát hành lại ứng dụng nếu secret được cấp qua runtime configuration.
+Advantages:
+- Easy to configure with HTTP OTLP exporters.
+- Easy to issue separate credentials per service/environment.
+- Tokens can be revoked and replaced without re-releasing the application if secrets are supplied via runtime configuration.
 
-Hạn chế:
-- Token tĩnh có thể tồn tại lâu và bị sao chép.
-- Token hết hạn cần được cấp mới.
-- Nếu log HTTP headers hoặc dump cấu hình, token có thể bị lộ.
+Limitations:
+- Static tokens can be long-lived and copied.
+- Expired tokens must be reissued.
+- If HTTP headers are logged or configs are dumped, tokens can leak.
 
-Chỉ gửi bearer token qua HTTPS hoặc một kênh TLS được xác minh. Không gửi token qua HTTP plaintext, kể cả trong mạng riêng, trừ môi trường local test hoàn toàn cô lập và không có dữ liệu thật.
+Only send bearer tokens over HTTPS or a verified TLS channel. Never send tokens over plain HTTP, even inside a private network, except in completely isolated local test environments with no real data.
 
-### 3.2. OAuth2 access token và workload identity
+### 3.2. OAuth2 access tokens and workload identity
 
-Với hệ thống hỗ trợ OAuth2/OIDC, workload có thể dùng client credentials hoặc danh tính workload để lấy access token ngắn hạn. Collector có thể dùng authenticator extension để lấy token khi export; receiver cũng có thể xác thực token được client gửi tới.
+For systems supporting OAuth2/OIDC, workloads can use client credentials or workload identity to obtain short-lived access tokens. The Collector can use an authenticator extension to fetch tokens when exporting; the receiver can also validate tokens sent by clients.
 
-Ưu điểm:
-- Token có thời hạn và scope/audience giới hạn.
-- Có thể thu hồi hoặc thay đổi quyền tại identity provider.
-- Tránh phải phân phối một API key dài hạn tới mọi instance.
+Advantages:
+- Tokens have limited lifetimes, scopes, and audiences.
+- Permissions can be revoked or adjusted at the identity provider.
+- Avoids distributing a long-lived API key to every instance.
 
-Hạn chế:
-- Cần identity provider, token endpoint và cấu hình refresh.
-- Phải xử lý token expiry, clock skew, audience và quyền scope.
-- Không phải mọi exporter đều tự động hỗ trợ lấy và refresh OAuth2 token.
+Limitations:
+- Requires an identity provider, token endpoint, and refresh configuration.
+- Must handle token expiry, clock skew, audience, and scope permissions.
+- Not every exporter automatically supports fetching and refreshing OAuth2 tokens.
 
-Nếu Spring Boot exporter chỉ được cấu hình bằng một header Authorization tĩnh, việc thay token trong secret store không tự biến nó thành OAuth2 client. Khi cần token động, hãy dùng cơ chế được exporter/SDK hỗ trợ hoặc chuyển trách nhiệm xác thực outbound sang Collector có OAuth2 client authenticator.
+If a Spring Boot exporter is configured only with a static `Authorization` header, changing a token in the secret store does not automatically turn it into an OAuth2 client. When dynamic tokens are needed, use a mechanism supported by the exporter/SDK or offload outbound authentication to a Collector with an OAuth2 client authenticator.
 
-### 3.3. TLS và mTLS
+### 3.3. TLS and mTLS
 
-TLS bảo vệ tính bí mật và toàn vẹn của dữ liệu khi truyền, đồng thời xác minh certificate của máy chủ. mTLS bổ sung xác minh certificate client để Collector/backend biết workload nào đang kết nối.
+TLS protects data confidentiality and integrity in transit while verifying the server's certificate. mTLS adds client certificate verification so the Collector/backend knows which workload is connecting.
 
-- **Server TLS:** ứng dụng xác minh certificate của Collector.
-- **Client certificate:** ứng dụng trình certificate của mình khi kết nối.
-- **mTLS:** Collector xác minh client certificate bằng CA được tin cậy; ứng dụng cũng xác minh certificate của Collector.
+- **Server TLS:** the application verifies the Collector's certificate.
+- **Client certificate:** the application presents its certificate when connecting.
+- **mTLS:** the Collector verifies the client certificate against a trusted CA; the application also verifies the Collector's certificate.
 
-TLS không thay thế authorization. Một client có certificate hợp lệ vẫn có thể cần policy xác định nó được gửi traces tới tenant/project nào.
+TLS does not replace authorization. A client holding a valid certificate may still need policies governing which tenant/project it may send traces to.
 
-## 4. Cấu hình bearer token với Spring Boot 3.5
+## 4. Configuring bearer tokens with Spring Boot 3.5
 
-Với Spring Boot 3.5, OTLP tracing dùng nhóm property có prefix **management.otlp.tracing**. Các property quan trọng gồm endpoint, headers và transport.
+In Spring Boot 3.5, OTLP tracing uses the property group prefixed with **management.otlp.tracing**. Key properties include `endpoint`, `headers`, and `transport`.
 
-Dependency minh họa với OpenTelemetry:
+Illustrative dependencies with OpenTelemetry:
 
 ~~~groovy
 dependencies {
@@ -116,7 +116,7 @@ dependencies {
 }
 ~~~
 
-Cấu hình application.yml chỉ tham chiếu biến môi trường:
+`application.yml` configuration referencing only an environment variable:
 
 ~~~yaml
 management:
@@ -128,19 +128,19 @@ management:
         Authorization: "Bearer ${OTEL_EXPORTER_TOKEN}"
 ~~~
 
-Trong ví dụ:
-- Endpoint là OTLP/HTTP trace endpoint; thay bằng địa chỉ thực của môi trường.
-- Header Authorization nhận token từ biến môi trường lúc ứng dụng khởi động.
-- Giá trị token không xuất hiện trong file cấu hình được commit.
-- Nếu endpoint yêu cầu header khác, dùng đúng tên và định dạng do nhà cung cấp quy định.
+In this example:
+- Endpoint is the OTLP/HTTP trace endpoint; replace it with the actual environment address.
+- The `Authorization` header reads the token from an environment variable at application startup.
+- The token value does not appear in committed configuration files.
+- If the endpoint requires a different header, use the exact name and format specified by the provider.
 
-Spring Boot 3.5 tài liệu hóa **management.otlp.tracing.headers.\*** cho custom HTTP headers. Nếu dùng OTLP/gRPC hoặc cần metadata/authenticator động, kiểm tra khả năng của exporter bridge và cân nhắc OtlpGrpcSpanExporterBuilderCustomizer thay vì giả định HTTP header configuration áp dụng giống nhau cho mọi transport.
+Spring Boot 3.5 documents **management.otlp.tracing.headers.\*** for custom HTTP headers. If using OTLP/gRPC or needing dynamic metadata/authenticators, check the exporter bridge capabilities and consider `OtlpGrpcSpanExporterBuilderCustomizer` instead of assuming HTTP header configuration applies identically across all transports.
 
-## 5. Cấu hình bearer token với Spring Boot 4.x
+## 5. Configuring bearer tokens with Spring Boot 4.x
 
-Ở Spring Boot 4.x, cấu hình OpenTelemetry tracing OTLP dùng prefix **management.opentelemetry.tracing.export.otlp**.
+In Spring Boot 4.x, OpenTelemetry OTLP tracing configuration uses the prefix **management.opentelemetry.tracing.export.otlp**.
 
-Dependency minh họa cho Spring Boot 4.2 với OpenTelemetry + OTLP:
+Illustrative dependencies for Spring Boot 4.2 with OpenTelemetry + OTLP:
 
 ~~~groovy
 dependencies {
@@ -149,7 +149,7 @@ dependencies {
 }
 ~~~
 
-Ví dụ Spring Boot 4.2:
+Spring Boot 4.2 example:
 
 ~~~yaml
 management:
@@ -163,9 +163,9 @@ management:
             Authorization: "Bearer ${OTEL_EXPORTER_TOKEN}"
 ~~~
 
-Nếu muốn dùng chung endpoint/header cho traces, logs và metrics, Spring Boot 4.x còn có nhóm **management.opentelemetry.otlp**. Tuy nhiên, credential của từng signal có thể khác nhau; cấu hình signal-specific thường dễ áp dụng least privilege hơn.
+If you want to share an endpoint/headers across traces, logs, and metrics, Spring Boot 4.x also provides the **management.opentelemetry.otlp** group. However, credentials for each signal may differ; signal-specific configuration is usually easier for applying least privilege.
 
-Ví dụ dùng credential chỉ cho traces:
+Example using a credential solely for traces:
 
 ~~~yaml
 management:
@@ -177,25 +177,25 @@ management:
             Authorization: "Bearer ${OTEL_EXPORTER_TOKEN}"
 ~~~
 
-Không copy nguyên prefix của Boot 3.5 sang Boot 4.x. Khi nâng cấp, hãy kiểm tra configuration metadata và application properties của đúng minor version.
+Do not copy Boot 3.5 prefixes verbatim to Boot 4.x. When upgrading, check the configuration metadata and application properties for the exact minor version.
 
-### 5.1. So sánh nhanh property theo phiên bản
+### 5.1. Quick property comparison by version
 
-| Mục đích | Spring Boot 3.5 | Spring Boot 4.x |
+| Purpose | Spring Boot 3.5 | Spring Boot 4.x |
 | --- | --- | --- |
-| Endpoint traces | management.otlp.tracing.endpoint | management.opentelemetry.tracing.export.otlp.endpoint |
+| Traces endpoint | management.otlp.tracing.endpoint | management.opentelemetry.tracing.export.otlp.endpoint |
 | Auth headers | management.otlp.tracing.headers.* | management.opentelemetry.tracing.export.otlp.headers.* |
 | Transport | management.otlp.tracing.transport | management.opentelemetry.tracing.export.otlp.transport |
-| SSL bundle | Xác minh khả năng của exporter/version; có thể cần customizer hoặc JVM trust material | management.opentelemetry.tracing.export.otlp.ssl.bundle |
-| Common OTLP headers | Không dùng cùng prefix Boot 4.x | management.opentelemetry.otlp.headers.* |
+| SSL bundle | Verify exporter/version capabilities; may require customizer or JVM trust material | management.opentelemetry.tracing.export.otlp.ssl.bundle |
+| Common OTLP headers | Do not use the same Boot 4.x prefix | management.opentelemetry.otlp.headers.* |
 
-Các property trên thuộc auto-configuration OpenTelemetry/OTLP. Nếu dùng Brave + Zipkin, Wavefront, Zipkin exporter khác hoặc OpenTelemetry Java Agent, cấu hình credential sẽ khác. Hãy đọc tài liệu của đúng exporter đang chạy.
+The properties above belong to OpenTelemetry/OTLP auto-configuration. If using Brave + Zipkin, Wavefront, another Zipkin exporter, or the OpenTelemetry Java Agent, credential configuration differs. Read the documentation for the exact exporter you run.
 
-## 6. Cấp token qua biến môi trường
+## 6. Supplying tokens via environment variables
 
-Spring Boot hỗ trợ placeholder trong configuration. Ứng dụng đọc token từ environment variable mà secret manager hoặc nền tảng triển khai cấp lúc runtime.
+Spring Boot supports placeholders in configuration. The application reads the token from an environment variable provided at runtime by a secret manager or deployment platform.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~yaml
 management:
@@ -207,18 +207,18 @@ management:
             Authorization: "Bearer ${OTEL_EXPORTER_TOKEN}"
 ~~~
 
-Không đặt giá trị thật trong application.yml, Dockerfile, file .env được commit hoặc script khởi động có lưu lịch sử. Thay vào đó:
-1. Lưu token trong secret manager được tổ chức phê duyệt.
-2. Cấp quyền đọc secret cho workload cụ thể.
-3. Inject secret vào process environment hoặc mount dưới dạng file.
-4. Hạn chế quyền đọc environment/configuration của process.
-5. Kiểm tra log và diagnostics không in giá trị secret.
+Do not put real values in `application.yml`, `Dockerfile`, committed `.env` files, or startup scripts that retain history. Instead:
+1. Store tokens in an organization-approved secret manager.
+2. Grant secret read permissions only to the specific workload.
+3. Inject secrets into the process environment or mount them as files.
+4. Restrict read access to process environment/configuration.
+5. Verify logs and diagnostics do not print secret values.
 
-Nếu placeholder bắt buộc nhưng biến môi trường không được cấp, ứng dụng có thể thất bại khi bind configuration hoặc khởi động. Đây là hành vi có ích để phát hiện thiếu credential sớm; không thêm token giả hoặc chuỗi rỗng làm fallback trong production.
+If a required placeholder has no environment variable provided, the application may fail during configuration binding or startup. This behavior is helpful for catching missing credentials early; do not add fake tokens or empty strings as fallbacks in production.
 
 ### 6.1. Kubernetes Secret
 
-Deployment có thể lấy token từ Secret đã được tạo qua secret manager, External Secrets hoặc quy trình quản trị bí mật:
+A Deployment can obtain a token from a Secret created via a secret manager, External Secrets, or secret governance workflows:
 
 ~~~yaml
 env:
@@ -229,15 +229,15 @@ env:
         key: token
 ~~~
 
-Đoạn trên chỉ là phần cấu hình Pod tham chiếu tới Secret. Không commit token thật hoặc manifest Secret chứa dữ liệu nhạy cảm vào repository. Bảo vệ Kubernetes Secret bằng encryption at rest, RBAC, namespace isolation và quyền đọc tối thiểu. Chỉ service cần export traces mới nên được cấp secret này.
+The snippet above is only the Pod configuration referencing a Secret. Never commit real tokens or Secret manifests containing sensitive data to a repository. Protect Kubernetes Secrets with encryption at rest, RBAC, namespace isolation, and minimal read permissions. Only services that need to export traces should be granted this secret.
 
-Nếu dùng file-mounted secret, đặt quyền file chỉ cho user chạy ứng dụng đọc được và tham chiếu bằng cơ chế config import/placeholder phù hợp. Không đưa private key vào image layer hoặc thư mục build artifact.
+If using file-mounted secrets, set file permissions readable only by the user running the application and reference them via an appropriate config import/placeholder mechanism. Never bake private keys into image layers or build artifact directories.
 
-## 7. Dùng SSL bundle cho TLS và mTLS trong Spring Boot 4.x
+## 7. Using SSL bundles for TLS and mTLS in Spring Boot 4.x
 
-Spring Boot 4.x cho phép exporter OTLP tracing tham chiếu một SSL bundle. Bundle chứa trust material để xác minh Collector và, khi dùng mTLS, client certificate/private key.
+Spring Boot 4.x allows the OTLP tracing exporter to reference an SSL bundle. The bundle holds trust material to verify the Collector and, when using mTLS, the client certificate/private key.
 
-Ví dụ PEM bundle:
+Example PEM bundle:
 
 ~~~yaml
 spring:
@@ -261,18 +261,18 @@ management:
             bundle: otlp-client
 ~~~
 
-Giải thích:
-- otel-ca.pem là CA certificate dùng để xác minh certificate phía Collector.
-- client-cert.pem là certificate client.
-- client-key.pem là private key tương ứng; phải được mount từ secret store với quyền đọc hạn chế.
-- ssl.bundle tham chiếu bundle tên otlp-client.
-- Endpoint dùng HTTPS để bảo vệ dữ liệu telemetry.
+Explanation:
+- `otel-ca.pem` is the CA certificate used to verify the Collector's certificate.
+- `client-cert.pem` is the client certificate.
+- `client-key.pem` is the corresponding private key; it must be mounted from a secret store with restricted read permissions.
+- `ssl.bundle` references the bundle named `otlp-client`.
+- The endpoint uses HTTPS to protect telemetry data.
 
-Nếu chỉ cần server-authenticated TLS, có thể chỉ cấu hình truststore certificate. Nếu Collector yêu cầu mTLS, cung cấp cả keystore certificate và private key. Phía Collector cũng phải bật client certificate verification.
+If only server-authenticated TLS is needed, you can configure only the truststore certificate. If the Collector requires mTLS, provide both the keystore certificate and private key. The Collector side must also enable client certificate verification.
 
-### 7.1. Cấu hình receiver phía Collector cho mTLS
+### 7.1. Configuring the Collector receiver for mTLS
 
-Ví dụ cấu hình OTLP/HTTP receiver:
+Example OTLP/HTTP receiver configuration:
 
 ~~~yaml
 receivers:
@@ -300,23 +300,23 @@ exporters:
     verbosity: basic
 ~~~
 
-Collector dùng server certificate/private key để cung cấp TLS và client_ca_file để xác minh certificate của ứng dụng. Các file certificate/key phải được provision an toàn; không đặt private key trực tiếp vào config repository.
+The Collector uses the server certificate/private key to serve TLS and `client_ca_file` to verify application certificates. Certificate/key files must be provisioned securely; never put private keys directly into a config repository.
 
-Trong ví dụ này, debug exporter chỉ giúp minh họa một pipeline hoàn chỉnh. Trong production, thay nó bằng exporter đã cấu hình endpoint và credential riêng để gửi dữ liệu tới backend.
+In this example, the `debug` exporter only illustrates a complete pipeline. In production, replace it with an exporter configured with its own endpoint and credentials to ship data to the backend.
 
-Nếu Collector chạy trong cùng cluster, giới hạn endpoint bằng network policy/firewall và chỉ cho phép workload được phép kết nối. TLS/mTLS không thay thế kiểm soát mạng hoặc authorization theo tenant.
+If the Collector runs inside the same cluster, restrict the endpoint via network policies/firewalls and allow only authorized workloads to connect. TLS/mTLS does not replace network controls or per-tenant authorization.
 
-## 8. Xác thực ở Collector và backend là hai việc riêng
+## 8. Authentication at Collector and backend are two separate concerns
 
-Trong kiến trúc có Collector trung gian, ứng dụng không nhất thiết phải giữ credential truy cập trực tiếp backend. Có thể dùng:
-- Credential A: ứng dụng → Collector.
+In an architecture with an intermediate Collector, the application does not need to hold credentials to access the backend directly. You can use:
+- Credential A: application → Collector.
 - Credential B: Collector → backend.
 
-Credential A chỉ cấp quyền gửi telemetry vào Collector. Credential B chỉ cấp quyền Collector export dữ liệu tới backend. Không dùng chung token nếu hai chặng có phạm vi quyền và vòng đời khác nhau.
+Credential A only grants permission to send telemetry to the Collector. Credential B only grants the Collector permission to export data to the backend. Do not share the same token when the two hops have different permission scopes and lifecycles.
 
-### 8.1. Collector xác thực request gửi tới receiver
+### 8.1. Collector authenticating requests sent to its receiver
 
-OpenTelemetry Collector dùng authenticator extension để xác thực các request HTTP/gRPC đi vào receiver. Ví dụ OIDC authenticator (cần bản phân phối Collector có extension tương ứng):
+OpenTelemetry Collector uses authenticator extensions to authenticate incoming HTTP/gRPC requests to a receiver. Example OIDC authenticator (requires a Collector distribution containing that extension):
 
 ~~~yaml
 extensions:
@@ -348,12 +348,12 @@ exporters:
     verbosity: basic
 ~~~
 
-Client gửi tới receiver phải có token được identity provider cấp với issuer/audience phù hợp. OIDC extension không tự chấp nhận bất kỳ chuỗi API key nào; nếu dùng API key, chọn authenticator extension hỗ trợ đúng cơ chế đó và kiểm tra extension có trong Collector distribution.
-Trong ví dụ, debug exporter giúp kiểm tra receiver và pipeline; production cần thay bằng exporter backend với credential outbound riêng.
+Clients sending to the receiver must hold a token issued by the identity provider with matching issuer/audience. The OIDC extension does not automatically accept arbitrary API key strings; if using API keys, select an authenticator extension supporting that mechanism and verify the extension exists in your Collector distribution.
+In the example, the `debug` exporter helps test the receiver and pipeline; production must replace it with a backend exporter carrying its own outbound credential.
 
-### 8.2. Collector dùng credential riêng khi export tới backend
+### 8.2. Collector using its own credential when exporting to the backend
 
-Collector cũng hỗ trợ client authenticator extension cho exporter. Ví dụ OAuth2 client lấy token để gửi tới remote Collector/backend:
+The Collector also supports client authenticator extensions for exporters. Example OAuth2 client fetching tokens to send to a remote Collector/backend:
 
 ~~~yaml
 extensions:
@@ -386,137 +386,137 @@ service:
       exporters: [otlp_grpc/backend]
 ~~~
 
-Ví dụ cần Collector distribution có oauth2client extension. Client ID/secret phải được cấp qua secret manager hoặc environment injection. Không đưa các giá trị đó vào file YAML được commit.
+This example requires a Collector distribution with the `oauth2client` extension. Client ID/secret must be provided via a secret manager or environment injection. Do not put those values into committed YAML files.
 
-## 9. Quy tắc least privilege cho credential exporter
+## 9. Least privilege rules for exporter credentials
 
-Credential exporter nên có quyền nhỏ nhất đủ để gửi telemetry cần thiết:
+Exporter credentials should hold the minimum permissions needed to send required telemetry:
 
-- Cấp credential riêng theo ứng dụng hoặc workload, không dùng một token chung cho toàn bộ cluster.
-- Tách dev, staging và production.
-- Nếu chỉ export traces, dùng signal-specific header/credential thay vì common credential cho traces, metrics và logs.
-- Giới hạn tenant, project, dataset hoặc endpoint mà token được phép ghi.
-- Không cấp quyền đọc trace hoặc quản trị backend nếu exporter chỉ cần quyền ingest.
-- Đặt thời hạn, rotation schedule và người/nhóm chịu trách nhiệm.
-- Thu hồi credential cũ sau khi xác nhận instance mới đã export thành công.
-- Audit việc tạo, đọc, thay đổi và thu hồi secret.
-- Dùng workload identity/OIDC hoặc mTLS nếu nền tảng hỗ trợ và vận hành được.
+- Issue separate credentials per application or workload; do not share one token across an entire cluster.
+- Separate dev, staging, and production.
+- If exporting only traces, use signal-specific headers/credentials rather than a shared credential for traces, metrics, and logs.
+- Restrict the tenant, project, dataset, or endpoint the token is allowed to write to.
+- Do not grant trace-reading or backend-admin permissions if the exporter only needs ingest permission.
+- Set expiration, a rotation schedule, and an owning person/team.
+- Revoke old credentials after confirming new instances are exporting successfully.
+- Audit secret creation, reads, changes, and revocations.
+- Use workload identity/OIDC or mTLS if supported and operable on your platform.
 
-Không sử dụng trace ID, span ID, service name hoặc module name làm bí mật. Các giá trị này là metadata quan sát, không chứng minh danh tính workload.
+Never use trace ID, span ID, service name, or module name as secrets. Those values are observability metadata and do not prove workload identity.
 
-## 10. Luân chuyển và thu hồi credential
+## 10. Rotating and revoking credentials
 
-Credential cần có vòng đời rõ ràng. Một quy trình rotation an toàn có thể gồm:
+Credentials must have a clear lifecycle. A safe rotation procedure can include:
 
-1. **Tạo credential mới:** cấp token/certificate mới với cùng quyền tối thiểu cần thiết.
-2. **Phân phối:** cập nhật secret manager hoặc secret reference cho workload được phép.
-3. **Rollout:** restart/reload instance theo cơ chế cấu hình hỗ trợ để exporter sử dụng credential mới.
-4. **Xác minh:** kiểm tra exporter không còn nhận 401/403 và trace mới xuất hiện trong backend.
-5. **Thu hồi:** vô hiệu hóa credential cũ sau khi tất cả instance đã chuyển.
-6. **Audit:** lưu lại thời điểm, owner, phạm vi và kết quả rotation.
+1. **Create new credential:** issue a new token/certificate with the same minimal required permissions.
+2. **Distribute:** update the secret manager or secret references for authorized workloads.
+3. **Rollout:** restart/reload instances via supported configuration mechanisms so exporters pick up the new credential.
+4. **Verify:** check that exporters no longer receive 401/403 and new traces appear in the backend.
+5. **Revoke:** disable the old credential after all instances have switched.
+6. **Audit:** record timestamp, owner, scope, and rotation outcome.
 
-Biến môi trường thường được đọc lúc process khởi động. Cập nhật Secret hoặc environment source không bảo đảm giá trị trong process đang chạy tự đổi. Hãy kiểm tra cơ chế reload của nền tảng và exporter; nếu không có dynamic refresh, cần rollout có kiểm soát.
+Environment variables are typically read at process startup. Updating a Secret or environment source does not guarantee values inside running processes change automatically. Check your platform and exporter reload mechanisms; if dynamic refresh is unsupported, perform a controlled rollout.
 
-Với token OAuth2 ngắn hạn, dùng authenticator có khả năng tự lấy và refresh token thay vì tự đặt một access token hết hạn vào header tĩnh. Với certificate, lập lịch thay trước ngày hết hạn và kiểm tra cả trust chain lẫn private key mới.
+For short-lived OAuth2 tokens, use an authenticator capable of fetching and refreshing tokens automatically rather than putting an expiring access token into a static header. For certificates, schedule replacement ahead of expiry and verify both the new trust chain and private key.
 
-Khi nghi ngờ token bị lộ:
-- Thu hồi token ngay theo quy trình incident.
-- Cấp credential mới và rollout.
-- Kiểm tra log truy cập Collector/backend trong khoảng thời gian liên quan.
-- Xem xét quyền ingest, tenant và nguồn IP/workload.
-- Xóa secret khỏi nơi lưu trữ không được phép và xử lý lịch sử Git/artifact theo quy trình incident response.
-- Không chỉ xóa token khỏi file mới rồi coi như lịch sử đã an toàn.
+When token compromise is suspected:
+- Revoke the token immediately per incident procedure.
+- Issue a new credential and roll it out.
+- Inspect Collector/backend access logs for the relevant timeframe.
+- Review ingest permissions, tenants, and source IPs/workloads.
+- Remove the secret from unauthorized storage and handle Git history/artifacts per incident response procedures.
+- Do not merely delete the token from the latest file and assume history is safe.
 
-## 11. Không để credential xuất hiện trong telemetry hoặc log
+## 11. Never let credentials appear in telemetry or logs
 
-Credential exporter có thể bị lộ qua nhiều đường ngoài source code:
+Exporter credentials can leak via paths outside source code:
 
-- HTTP client wire logging ghi Authorization header.
-- Debug log in toàn bộ exporter configuration.
-- Actuator env/configprops endpoint bị expose quá rộng.
-- Exception message chứa URL có user/password hoặc token.
-- CI log in biến môi trường.
-- Crash dump, heap dump hoặc diagnostic bundle.
-- Container environment inspection và process metadata.
-- Trace attributes, baggage hoặc resource attributes được thêm thủ công.
+- HTTP client wire logging recording `Authorization` headers.
+- Debug logs printing full exporter configuration.
+- Actuator `env`/`configprops` endpoints exposed too broadly.
+- Exception messages containing URLs with user/password or tokens.
+- CI logs printing environment variables.
+- Crash dumps, heap dumps, or diagnostic bundles.
+- Container environment inspection and process metadata.
+- Manually added trace attributes, baggage, or resource attributes.
 
-Các nguyên tắc:
+Principles:
 
-- Không log toàn bộ request headers hoặc exporter configuration trong production.
-- Không ghi token/private key vào exception, span attribute hoặc baggage.
-- Redact Authorization, Cookie, API key và query parameter nhạy cảm ở proxy/log pipeline.
-- Giới hạn quyền đọc heap dump và diagnostic files.
-- Không expose Actuator env/configprops cho người dùng không có quyền quản trị.
-- Kiểm tra pipeline CI/CD không echo secret ra console.
-- Khi cần debug, log endpoint host, protocol, status code và correlation ID; không log giá trị credential.
+- Do not log full request headers or exporter configurations in production.
+- Do not write tokens/private keys into exceptions, span attributes, or baggage.
+- Redact `Authorization`, `Cookie`, API keys, and sensitive query parameters in proxies/log pipelines.
+- Restrict read permissions on heap dumps and diagnostic files.
+- Do not expose Actuator `env`/`configprops` to users without administrative privileges.
+- Ensure CI/CD pipelines do not echo secrets to the console.
+- When debugging is needed, log endpoint host, protocol, status code, and correlation ID; never log credential values.
 
-## 12. Kiểm thử cấu hình exporter an toàn
+## 12. Testing safe exporter configuration
 
-Một bài kiểm thử integration nên xác nhận:
-1. Exporter gửi request tới đúng endpoint.
-2. Request có header xác thực được cấu hình.
-3. TLS certificate được xác minh.
-4. Token sai hoặc hết hạn bị từ chối như dự kiến.
-5. Credential mới hoạt động sau rotation.
-6. Log output không chứa token hoặc private key.
-7. Khi Collector/backend unavailable, exporter báo lỗi phù hợp và không làm lộ credential trong exception.
-8. Credential của traces không vô tình được gửi tới signal/endpoint khác.
+An integration test should verify:
+1. The exporter sends requests to the expected endpoint.
+2. Requests carry the configured authentication header.
+3. TLS certificates are verified.
+4. Wrong or expired tokens are rejected as expected.
+5. New credentials work after rotation.
+6. Log output contains no tokens or private keys.
+7. When the Collector/backend is unavailable, the exporter reports appropriate errors without leaking credentials in exceptions.
+8. Trace credentials are not accidentally sent to other signals/endpoints.
 
-Trong test, dùng token giả được sinh riêng cho test và mock Collector/HTTP server. Có thể assert header tồn tại hoặc bằng giá trị fixture giả, nhưng không đọc hoặc in secret production trong test report. Không commit fixture token có quyền truy cập thật.
+In tests, use fake tokens generated exclusively for testing and a mock Collector/HTTP server. You can assert a header exists or equals a fake fixture value, but never read or print production secrets in test reports. Never commit fixture tokens with real access permissions.
 
-### 12.1. Kiểm tra bằng dấu hiệu vận hành
+### 12.1. Checking via operational symptoms
 
-| Dấu hiệu | Khả năng | Hướng kiểm tra |
+| Symptom | Possibility | How to investigate |
 | --- | --- | --- |
-| HTTP 401 Unauthorized | Thiếu token, token sai/hết hạn hoặc scheme không đúng | Kiểm tra secret reference, header name và Bearer prefix |
-| HTTP 403 Forbidden | Token hợp lệ nhưng thiếu quyền ingest/tenant | Kiểm tra scope, audience, project và authorization policy |
-| HTTP 404 Not Found | Sai endpoint hoặc path OTLP | Kiểm tra endpoint signal-specific và /v1/traces |
-| TLS handshake failure | CA không tin cậy, certificate hết hạn hoặc hostname không khớp | Kiểm tra trust bundle, certificate chain và DNS name |
-| mTLS client certificate rejected | Thiếu client cert, key không khớp hoặc CA chưa được trust | Kiểm tra keystore bundle và client_ca_file |
-| Exporter timeout | Network, proxy, Collector hoặc backend chậm | Kiểm tra egress, DNS, collector health và timeout |
-| Trace không xuất hiện dù HTTP 2xx | Sampling, pipeline, processor hoặc backend ingest | Kiểm tra sampling, Collector pipeline và trace backend |
-| Log có Authorization header | Wire logging hoặc proxy logging quá chi tiết | Tắt header logging và bật redaction |
+| HTTP 401 Unauthorized | Missing token, wrong/expired token, or incorrect scheme | Check secret reference, header name, and `Bearer` prefix |
+| HTTP 403 Forbidden | Valid token but lacks ingest/tenant permission | Check scope, audience, project, and authorization policy |
+| HTTP 404 Not Found | Wrong endpoint or OTLP path | Check signal-specific endpoint and `/v1/traces` |
+| TLS handshake failure | Untrusted CA, expired certificate, or hostname mismatch | Check trust bundle, certificate chain, and DNS name |
+| mTLS client certificate rejected | Missing client cert, mismatched key, or untrusted CA | Check keystore bundle and `client_ca_file` |
+| Exporter timeout | Slow network, proxy, Collector, or backend | Check egress, DNS, collector health, and timeouts |
+| Traces missing despite HTTP 2xx | Sampling, pipeline, processor, or backend ingest | Check sampling, Collector pipeline, and trace backend |
+| Logs contain Authorization header | Wire logging or proxy logging too verbose | Disable header logging and enable redaction |
 
-Không đưa giá trị token vào thông báo lỗi hoặc ticket. Khi cần chia sẻ log chẩn đoán, chỉ giữ status code, endpoint đã được làm sạch, service name và trace ID nếu phù hợp.
+Never put token values into error messages or tickets. When diagnostic logs must be shared, keep only status code, sanitized endpoint, service name, and trace ID if appropriate.
 
-## 13. Checklist bảo mật exporter trước production
+## 13. Pre-production exporter security checklist
 
-| Hạng mục | Điều kiện đạt |
+| Item | Pass criteria |
 | --- | --- |
-| Endpoint | Dùng HTTPS hoặc mTLS với hostname được xác minh |
-| Credential | Token/API key được lấy từ secret manager hoặc secret runtime |
-| Scope | Chỉ có quyền ingest traces cần thiết |
-| Isolation | Credential riêng theo service và environment |
-| Configuration | Không có token/private key trong source, image hoặc config commit |
-| Spring Boot version | Prefix property đúng với Boot 3.5 hoặc Boot 4.x đang dùng |
-| Headers | Dùng signal-specific credential nếu các signal có quyền khác nhau |
-| TLS | Trust CA được cấu hình; không bỏ qua certificate verification |
-| mTLS | Client cert/private key được mount an toàn và có lịch rotation |
-| Collector | Receiver auth và exporter auth được cấu hình riêng theo từng chặng |
-| Rotation | Có quy trình cấp mới, rollout, xác minh và thu hồi |
-| Logging | Authorization header và exporter secrets được redacted |
-| Actuator | Endpoint nhạy cảm chỉ mở cho người/quyền quản trị |
-| CI/CD | Không echo secret; scan secret trong repository và artifact |
-| Test | Có kiểm thử token sai/hết hạn, TLS và log redaction |
-| Audit | Có owner, expiry, quyền truy cập và lịch sử rotation |
+| Endpoint | Uses HTTPS or mTLS with verified hostname |
+| Credential | Token/API key obtained from secret manager or runtime secret |
+| Scope | Has only required trace ingest permissions |
+| Isolation | Separate credentials per service and environment |
+| Configuration | No tokens/private keys in source, images, or committed configs |
+| Spring Boot version | Property prefixes match Boot 3.5 or Boot 4.x in use |
+| Headers | Signal-specific credentials used if signals have different permissions |
+| TLS | Trust CA configured; certificate verification never bypassed |
+| mTLS | Client cert/private key securely mounted with a rotation schedule |
+| Collector | Receiver auth and exporter auth configured separately per hop |
+| Rotation | Procedures exist for issuance, rollout, verification, and revocation |
+| Logging | Authorization headers and exporter secrets are redacted |
+| Actuator | Sensitive endpoints open only to administrative roles/users |
+| CI/CD | Secrets never echoed; secret scanning enabled on repositories and artifacts |
+| Testing | Tests cover wrong/expired tokens, TLS, and log redaction |
+| Audit | Owner, expiry, access permissions, and rotation history exist |
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-**Credential exporter xác thực quyền gửi telemetry; TLS/mTLS bảo vệ và xác minh kết nối.** Hai cơ chế này bổ sung cho nhau. Trace ID, span ID và module identifier giúp liên kết dữ liệu quan sát nhưng không phải credential.
+**Exporter credentials authenticate permission to send telemetry; TLS/mTLS protects and verifies the connection.** These two mechanisms complement each other. Trace ID, span ID, and module identifier help link observability data but are not credentials.
 
-Với Spring Boot 3.5, OTLP tracing dùng nhóm management.otlp.tracing.*; Spring Boot 4.x dùng nhóm management.opentelemetry.tracing.export.otlp.* và hỗ trợ tham chiếu SSL bundle cho exporter. Hãy lấy token từ secret manager hoặc runtime secret, giới hạn quyền theo service/signal và không ghi bí mật vào source, logs hay telemetry.
+With Spring Boot 3.5, OTLP tracing uses `management.otlp.tracing.*`; Spring Boot 4.x uses `management.opentelemetry.tracing.export.otlp.*` and supports referencing SSL bundles for exporters. Obtain tokens from a secret manager or runtime secret, restrict permissions by service/signal, and never write secrets into source code, logs, or telemetry.
 
-Trong kiến trúc có OpenTelemetry Collector, quản lý credential riêng cho chặng ứng dụng → Collector và Collector → backend. Dùng OAuth2/workload identity hoặc mTLS khi phù hợp, luân chuyển trước khi hết hạn và xác minh bằng status/export metrics sau rollout. Quản lý credential có quy trình giúp bảo vệ trace data và giảm rủi ro lộ thông tin truy cập trong vận hành.
+In architectures with an OpenTelemetry Collector, manage credentials separately for the application → Collector and Collector → backend hops. Use OAuth2/workload identity or mTLS where appropriate, rotate before expiry, and verify via status/export metrics after rollout. Disciplined credential management protects trace data and reduces operational exposure of access credentials.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): dependency OTLP, cấu hình management.otlp.tracing.* và exporter customizers.
-- [Spring Boot 4.2 — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): cấu hình OTLP chung và signal-specific, headers, environment-variable mapping.
-- [Spring Boot 4.2 — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): management.opentelemetry.tracing.export.otlp.headers.* và ssl.bundle.
-- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): cấu hình trust material, PEM/JKS và SSL bundle.
-- [OpenTelemetry — OTLP Exporter Specification](https://opentelemetry.io/docs/specs/otel/protocol/exporter/): endpoint, headers, protocol và certificate environment variables.
-- [OpenTelemetry Collector — Authentication and Certificates](https://opentelemetry.io/docs/collector/configuration/): authenticator extensions, receiver/exporter authentication, TLS và mTLS.
-- [OpenTelemetry Collector — Configuration Best Practices](https://opentelemetry.io/docs/security/config-best-practices/): lưu secrets, encryption, authentication, permissions và network exposure.
-- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): các nguyên tắc bảo vệ pipeline và dữ liệu telemetry.
+- [Spring Boot 3.5 — Tracing](https://docs.spring.io/spring-boot/3.5/reference/actuator/tracing.html): OTLP dependencies, `management.otlp.tracing.*` configuration, and exporter customizers.
+- [Spring Boot 4.2 — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): common and signal-specific OTLP configuration, headers, and environment-variable mapping.
+- [Spring Boot 4.2 — Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/index.html): `management.opentelemetry.tracing.export.otlp.headers.*` and `ssl.bundle`.
+- [Spring Boot — SSL Bundles](https://docs.spring.io/spring-boot/reference/features/ssl.html): configuring trust material, PEM/JKS, and SSL bundles.
+- [OpenTelemetry — OTLP Exporter Specification](https://opentelemetry.io/docs/specs/otel/protocol/exporter/): endpoints, headers, protocols, and certificate environment variables.
+- [OpenTelemetry Collector — Authentication and Certificates](https://opentelemetry.io/docs/collector/configuration/): authenticator extensions, receiver/exporter authentication, TLS, and mTLS.
+- [OpenTelemetry Collector — Configuration Best Practices](https://opentelemetry.io/docs/security/config-best-practices/): storing secrets, encryption, authentication, permissions, and network exposure.
+- [OpenTelemetry — Security](https://opentelemetry.io/docs/security/): principles for protecting telemetry pipelines and data.
 
-> **Giới hạn phiên bản:** Ví dụ property Boot 3.5 và 4.x có prefix khác nhau; không dùng lẫn. Cấu hình ssl.bundle minh họa cho Boot 4.x hiện hành. OTLP/gRPC, exporter tùy chỉnh, Collector authenticator extensions và cơ chế refresh token phụ thuộc implementation/distribution; xác minh đúng dependency và version trước khi triển khai.
+> **Version boundaries:** Boot 3.5 and 4.x property examples use different prefixes; do not mix them. `ssl.bundle` configuration illustrates current Boot 4.x. OTLP/gRPC, custom exporters, Collector authenticator extensions, and token refresh mechanisms depend on implementation/distribution; verify exact dependencies and versions before deployment.

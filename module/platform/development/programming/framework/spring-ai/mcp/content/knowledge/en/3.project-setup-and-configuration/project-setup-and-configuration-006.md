@@ -1,61 +1,61 @@
-# Tách profile phát triển, kiểm thử và triển khai
+# Separating Development, Testing, and Deployment Profiles
 
-> **Chương:** Chuẩn bị môi trường và cấu hình dự án  
+> **Chapter:** Project Setup and Configuration  
 > **Module:** `SPRING_AI_MCP`  
-> **Bối cảnh:** Spring AI triển khai Model Context Protocol (MCP) để ứng dụng AI truy cập công cụ, tài nguyên và prompt theo một hợp đồng chung. Bài học tập trung vào việc tách cấu hình **development**, **test** và **deployment/production** khi xây MCP Server, MCP Client và tích hợp `ChatClient`.
+> **Context:** Spring AI implements the Model Context Protocol (MCP) so AI applications can access tools, resources, and prompts under a unified contract. This lesson focuses on separating **development**, **test**, and **deployment/production** configurations when building an MCP Server, MCP Client, and `ChatClient` integration.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Spring profile** với **MCP protocol profile/mode**, transport và các môi trường triển khai.
-2. Tách những cấu hình dùng chung khỏi cấu hình `dev`, `test`, `prod` trong một dự án Spring Boot sử dụng Spring AI MCP.
-3. Kết nối MCP Client tới MCP Server khác nhau theo môi trường mà không phải sửa mã Java mỗi lần triển khai.
-4. Thiết lập cấu hình an toàn cho endpoint, model provider, API key, token và quyền gọi tool; giữ bí mật bên ngoài repository.
-5. Thiết kế kiểm thử đơn vị và tích hợp không phụ thuộc vô tình vào dịch vụ MCP hoặc mô hình AI thật.
-6. Phát hiện cấu hình nhầm profile, sai transport, thiếu bí mật, tool không xuất hiện và lỗi kết nối trước khi đưa ứng dụng vào môi trường thật.
+1. Distinguish **Spring profiles** from **MCP protocol profiles/modes**, transports, and deployment environments.
+2. Separate shared configuration from `dev`, `test`, and `prod` configurations in a Spring Boot project using Spring AI MCP.
+3. Connect an MCP Client to different MCP Servers per environment without modifying Java code for each deployment.
+4. Configure endpoints, model providers, API keys, tokens, and tool-call permissions safely, keeping secrets outside the repository.
+5. Design unit and integration tests that do not accidentally depend on live MCP services or real AI models.
+6. Catch misconfigured profiles, wrong transports, missing secrets, missing tools, and connection errors before deploying to production.
 
-## 1. Vì sao cần tách profile khi dùng Spring AI MCP?
+## 1. Why Separate Profiles When Using Spring AI MCP?
 
-Xét một trợ lý nội bộ tên `support-assistant`. Khi người dùng hỏi “Đơn hàng DH-42 đang ở đâu?”, ứng dụng dùng `ChatClient` để điều phối mô hình và một MCP Client gọi tool `get_order_status` do `orders-mcp-server` cung cấp.
+Consider an internal assistant named `support-assistant`. When a user asks "Where is order DH-42?", the application uses `ChatClient` to orchestrate the model and an MCP Client to invoke the `get_order_status` tool provided by `orders-mcp-server`.
 
-Trong từng môi trường, đường đi của request có thể khác nhau:
+Across environments, the request path differs:
 
-| Đặc điểm | Phát triển (`dev`) | Kiểm thử (`test`) | Triển khai (`prod`) |
+| Aspect | Development (`dev`) | Testing (`test`) | Deployment (`prod`) |
 |---|---|---|---|
-| MCP Server | Local process hoặc HTTP trên `localhost` | Stub/in-process, fixture server trong test | Endpoint riêng qua HTTPS, được quản trị |
-| Dữ liệu | Dữ liệu giả hoặc môi trường sandbox | Fixture dự đoán được | Dữ liệu thật, giới hạn theo quyền |
-| Model | Model thử nghiệm hoặc cấu hình hạn chế | Stub `ChatModel`/mock phản hồi | Model/endpoint được cấp phép |
-| API key/token | Biến môi trường hoặc kho bí mật dành cho dev | Giá trị giả nếu không gọi mạng; secret test riêng khi cần | Secret manager/workload identity |
-| Logging | DEBUG có chọn lọc | Log đủ phục vụ assert và chẩn đoán | INFO/WARN, mask bí mật và dữ liệu nhạy cảm |
-| Tool được phép | Chủ yếu tool đọc, thao tác ghi được cô lập | Tool giả hoặc danh sách cho phép rõ ràng | Theo vai trò và ngữ cảnh người dùng |
-| Mục tiêu | Vòng phản hồi nhanh | Lặp lại được, có kiểm soát lỗi | An toàn, ổn định, quan sát được |
+| MCP Server | Local process or HTTP on `localhost` | Stub/in-process, fixture server in tests | Dedicated managed HTTPS endpoint |
+| Data | Mock data or sandbox environment | Predictable fixtures | Real data, restricted by permissions |
+| Model | Experimental model or restricted config | Stub `ChatModel`/mocked responses | Approved model/endpoint |
+| API key/token | Environment variables or dev secret store | Dummy values if offline; dedicated test secrets when needed | Secret manager/workload identity |
+| Logging | Selective DEBUG | Enough logs for assertions and diagnostics | INFO/WARN, masking secrets and sensitive data |
+| Permitted tools | Mostly read tools, write actions isolated | Mock tools or explicit allowlist | Scoped by user role and context |
+| Goal | Fast feedback loop | Reproducible, controlled failure testing | Secure, stable, observable |
 
-Nếu hard-code `http://localhost:8081/mcp` trong mã nguồn, application có thể build thành công nhưng không kết nối được khi chạy trong container hoặc Kubernetes. Nếu test sử dụng `application-prod.yml`, bài kiểm thử có thể vô tình gọi API thật. Nếu dev dùng token production, một thao tác từ chatbot có thể ảnh hưởng dữ liệu thật.
+If `http://localhost:8081/mcp` is hardcoded in source code, the application may build cleanly yet fail to connect inside a container or Kubernetes. If tests load `application-prod.yml`, a test suite could accidentally call live APIs. If dev uses a production token, a chatbot action could affect real data.
 
-**Spring Profiles** giải quyết phần cấu hình theo môi trường. Tầng profile không tự xử lý phân quyền hay chất lượng tool calling; nó giúp đưa ra cấu hình đúng cho mã ứng dụng và các thành phần MCP.
+**Spring Profiles** handle environment-specific configuration. The profile layer does not enforce authorization or ensure tool-calling quality by itself; it supplies the right configuration to application code and MCP components.
 
-## 2. Phân biệt profile ứng dụng với protocol và transport
+## 2. Distinguishing Application Profiles from Protocol and Transport
 
-Ba khái niệm trùng tên gần nhau nhưng khác cấp độ:
+Three similarly named concepts operate at different levels:
 
-- **Spring profile** — nhãn kích hoạt cấu hình và bean Spring, ví dụ `dev`, `test`, `prod`. Được Spring Boot xác định qua `spring.profiles.active`, biến môi trường hoặc công cụ khởi chạy.
-- **MCP protocol mode** — chế độ giao thức mà client/server cần thống nhất, chẳng hạn `LEGACY` hay `MODERN` trong những phiên bản Spring AI có hỗ trợ cấu hình này.
-- **MCP transport** — kênh truyền thông như `stdio` hoặc Streamable HTTP. Cùng một Spring profile có thể kết nối nhiều server qua nhiều transport.
+- **Spring profile** — a label activating Spring configuration and beans, such as `dev`, `test`, or `prod`. Determined by Spring Boot via `spring.profiles.active`, environment variables, or launch arguments.
+- **MCP protocol mode** — the protocol mode that client and server must agree upon, such as `LEGACY` or `MODERN` in Spring AI versions supporting this setting.
+- **MCP transport** — the communication channel, such as `stdio` or Streamable HTTP. A single Spring profile can connect to multiple servers over different transports.
 
-Ví dụ, `prod` không mang ý nghĩa “MCP modern” và `dev` không mặc định đồng nghĩa “MCP stdio”. Chọn chế độ giao thức theo **khả năng thực tế của hai phía**, còn chọn profile theo **môi trường chạy**.
+For example, `prod` does not imply "MCP modern", and `dev` does not automatically imply "MCP stdio". Choose the protocol mode based on **the actual capabilities of both sides**, and choose the profile based on **the runtime environment**.
 
 ```mermaid
 flowchart LR
-    P["Spring profile<br/>dev / test / prod"] --> C["Cấu hình được nạp<br/>URL, mode, secret, logging"]
-    C --> A["Ứng dụng Spring AI<br/>ChatClient + MCP Client"]
-    A -->|"Transport đã chọn"| S["MCP Server"]
-    S -->|"Quyền truy cập nghiệp vụ"| B["Backend"]
+    P["Spring profile<br/>dev / test / prod"] --> C["Loaded configuration<br/>URL, mode, secret, logging"]
+    C --> A["Spring AI Application<br/>ChatClient + MCP Client"]
+    A -->|"Chosen transport"| S["MCP Server"]
+    S -->|"Business access control"| B["Backend"]
 ```
 
-## 3. Nguyên tắc cấu trúc cấu hình
+## 3. Configuration Structure Principles
 
-Một cấu trúc đơn giản cho **ứng dụng MCP Client**:
+A straightforward layout for an **MCP Client application**:
 
 ```text
 support-assistant/
@@ -72,23 +72,23 @@ support-assistant/
         application-test.yml
 ```
 
-Cấu trúc tương tự áp dụng cho **ứng dụng MCP Server**, nhưng server có cấu hình riêng để chọn transport và endpoint mà nó công bố. Client và server có thể cùng repository hoặc tách triển khai; mỗi ứng dụng nạp **profile riêng của chính nó**.
+A similar layout applies to an **MCP Server application**, though the server has its own settings for the transport and endpoint it exposes. Client and server may live in the same repository or separate deployments; each application loads **its own profiles**.
 
-Cách phân chia:
+How to split settings:
 
-- `application.yml` chứa những giá trị dùng chung, không phụ thuộc môi trường và không chứa bí mật.
-- `application-dev.yml` xác định các dịch vụ ở máy lập trình hoặc sandbox, logging có kiểm soát và công cụ phục vụ phát triển.
-- `application-test.yml` dùng fixture/mock, cấu hình độc lập với mạng thật, tốc độ và tính lặp lại được ưu tiên.
-- `application-prod.yml` đặt giá trị lấy từ hệ thống triển khai: endpoint, timeout, giới hạn tài nguyên và vị trí secret; không chứa token thật trong file.
-- Có thể bổ sung `application-staging.yml` nếu staging là môi trường thật sự khác biệt; tránh biến mỗi biến thể triển khai thành một profile vô nghĩa.
+- `application.yml` holds shared, environment-independent values with no secrets.
+- `application-dev.yml` points to local developer or sandbox services, controlled logging, and development conveniences.
+- `application-test.yml` uses fixtures/mocks and stays independent of real networks, prioritizing speed and repeatability.
+- `application-prod.yml` references deployment-supplied values: endpoints, timeouts, resource limits, and secret bindings, with no real tokens in the file.
+- You may add `application-staging.yml` if staging is genuinely distinct; avoid turning every deployment variant into a meaningless profile.
 
-**Quy tắc đặt cấu hình:** điều gì luôn đúng thì ở common; điều gì thay đổi theo nơi chạy thì đặt vào profile tương ứng; điều gì là bí mật thì nạp từ nguồn bí mật bên ngoài.
+**Configuration placement rule:** what is always true goes in common; what varies by runtime environment goes into its profile; what is secret is loaded from an external secret source.
 
-## 4. Nạp cấu hình theo Spring Boot
+## 4. Loading Configuration in Spring Boot
 
-### 4.1. Cấu hình chung ở `application.yml`
+### 4.1. Shared Settings in `application.yml`
 
-Ví dụ tối thiểu cho ứng dụng trợ lý:
+Minimal example for the assistant application:
 
 ```yaml
 spring:
@@ -106,13 +106,13 @@ app:
     allow-write-tools: false
 ```
 
-`app.features.allow-write-tools` là **cấu hình do ứng dụng tự định nghĩa**. Nếu muốn nó thực sự chặn thao tác ghi, mã Java/phân quyền ở MCP Server phải đọc và thi hành giá trị ấy. Việc thêm khóa YAML không tự sinh một cơ chế bảo mật.
+`app.features.allow-write-tools` is an **application-defined setting**. For it to actually block write operations, Java/authorization code in the MCP Server must read and enforce that value. Adding a YAML key does not create a security mechanism automatically.
 
-Trong các ví dụ tiếp theo, giả sử ứng dụng đã khai báo **Spring AI MCP Client starter** tương ứng với transport và dùng Spring AI BOM để quản lý dependency. Khi dùng một dòng Spring AI khác, cần đối chiếu lại prefix thuộc tính, tên starter và khả năng `MODERN` với tài liệu của phiên bản đang chạy.
+In the examples below, assume the application already declares the **Spring AI MCP Client starter** matching its transport and uses the Spring AI BOM for dependency management. When using another Spring AI line, verify property prefixes, starter names, and `MODERN` support in that version's documentation.
 
-### 4.2. Cấu hình `dev` — kết nối MCP cục bộ
+### 4.2. `dev` Configuration — Connecting to Local MCP
 
-Giả sử có một MCP Server HTTP chạy tại cổng 8081 và nói giao thức modern. Tệp `application-dev.yml`:
+Suppose an HTTP MCP Server runs on port 8081 speaking the modern protocol. `application-dev.yml`:
 
 ```yaml
 spring:
@@ -134,15 +134,15 @@ app:
     allow-write-tools: false
 ```
 
-Đây là ví dụ cho các dòng Spring AI hỗ trợ `spring.ai.mcp.client.streamable-http.connections.<name>.protocol`. Với một số cấu hình modern, endpoint mặc định là `/mcp`; vì vậy `url` chỉ là base URL. Trước khi thử, cần kiểm tra server thực sự phục vụ `http://localhost:8081/mcp` hoặc endpoint tùy chỉnh được khai báo, tránh ghép thành `/mcp/mcp`.
+This illustrates Spring AI lines supporting `spring.ai.mcp.client.streamable-http.connections.<name>.protocol`. In some modern configurations, the default endpoint path is `/mcp`, so `url` is only the base URL. Before testing, verify whether the server serves `http://localhost:8081/mcp` or a custom configured path to avoid accidentally forming `/mcp/mcp`.
 
-Nếu server cục bộ dùng **legacy** hoặc **stdio**, phải chọn đúng transport và mode của server. Không thể chỉ sửa `protocol: MODERN` rồi kỳ vọng một server legacy tự hiểu giao thức modern.
+If the local server uses **legacy** or **stdio**, choose the server's actual transport and mode. You cannot simply set `protocol: MODERN` and expect a legacy server to understand the modern protocol.
 
-Cho phép DEBUG trong dev không đồng nghĩa được ghi toàn bộ prompt, token, thông tin khách hàng hoặc kết quả tool nhạy cảm ra log. Hãy chọn logger, mức độ và bộ lọc dữ liệu có chủ đích.
+Enabling DEBUG in dev does not mean dumping full prompts, tokens, customer data, or sensitive tool results into logs. Choose loggers, levels, and data filters intentionally.
 
-### 4.3. Cấu hình `test` — không kết nối ngoài ý muốn
+### 4.3. `test` Configuration — Avoiding Unintended External Connections
 
-Tệp `src/test/resources/application-test.yml`:
+`src/test/resources/application-test.yml`:
 
 ```yaml
 spring:
@@ -156,13 +156,13 @@ app:
     allow-write-tools: false
 ```
 
-Cấu hình trên minh họa **bài kiểm thử logic không cần MCP thật**. Khi đó, test có thể cung cấp `ToolCallback` giả hoặc fake service để kiểm tra quy tắc ứng dụng. Nếu ứng dụng tạo `ChatClient` yêu cầu `ChatModel` hoặc provider bean, test cũng phải cấu hình hoặc thay thế những phụ thuộc này; tắt MCP Client không tự tạo model giả.
+The configuration above illustrates **logic tests that do not need real MCP**. Tests can supply fake `ToolCallback` beans or fake services to verify application rules. If the application builds a `ChatClient` requiring a `ChatModel` or provider bean, tests must also configure or stub those dependencies; disabling the MCP Client does not create a fake model automatically.
 
-Đối với **integration test MCP**, không nên dùng profile này rồi cố gọi remote server. Hãy có một profile thử nghiệm riêng (ví dụ `mcp-it`) hoặc ghi đè cấu hình test để trỏ đến server fixture/testcontainer với port động. Đảm bảo môi trường CI cấp một endpoint test xác định và chặn truy cập production.
+For **MCP integration tests**, do not use this profile and then try calling a remote server. Use a dedicated integration-test profile (such as `mcp-it`) or override test properties to point to a fixture/Testcontainers server on a dynamic port. Ensure CI supplies a deterministic test endpoint and blocks production network access.
 
-### 4.4. Cấu hình `prod` — endpoint và bí mật từ hạ tầng
+### 4.4. `prod` Configuration — Endpoints and Secrets from Infrastructure
 
-Tệp `application-prod.yml`:
+`application-prod.yml`:
 
 ```yaml
 spring:
@@ -184,54 +184,54 @@ app:
     allow-write-tools: false
 ```
 
-Biến `MCP_ORDERS_BASE_URL` phải được môi trường triển khai cung cấp, ví dụ `https://orders-mcp.internal.example`; không đặt fallback thành `localhost` trong production. Trong thực tế, kết nối còn cần cấu hình xác thực HTTPS/OAuth2 hoặc chính sách gateway phù hợp; thuộc tính và bean customizer phụ thuộc bản Spring AI/MCP SDK đang sử dụng.
+`MCP_ORDERS_BASE_URL` must be provided by the deployment environment, e.g., `https://orders-mcp.internal.example`; never configure a `localhost` fallback in production. Real deployments also require HTTPS/OAuth2 authentication or gateway policies; properties and customizer beans depend on your Spring AI/MCP SDK version.
 
-**Cần lưu ý:** HTTP endpoint được bảo vệ không có nghĩa `url` trong YAML tự mang chứng thực. Token, client credentials hoặc workload identity phải được cấu hình ở lớp client transport và được kiểm tra ở MCP Server. API key model cũng là bí mật riêng, không được trộn với token gọi MCP.
+**Important:** Securing an HTTP endpoint does not mean `url` in YAML carries authentication by itself. Tokens, client credentials, or workload identities must be configured on the client transport layer and verified on the MCP Server. Model API keys are also separate secrets and must not be mixed with MCP access tokens.
 
-## 5. Thứ tự ưu tiên: vì sao cùng tệp YAML vẫn chạy khác nhau?
+## 5. Precedence Order: Why the Same YAML Behaves Differently
 
-Spring Boot tổng hợp nhiều nguồn `PropertySource`. Trong tình huống thông thường, hãy nghĩ theo lớp:
+Spring Boot merges multiple `PropertySource` inputs. In typical setups, think in layers:
 
-1. `application.yml` định nghĩa mặc định.
-2. `application-<profile>.yml` ghi đè những khóa tương ứng khi profile được bật.
-3. Biến môi trường, system properties và command-line arguments có thể tiếp tục ghi đè theo thứ tự ưu tiên của Spring Boot.
+1. `application.yml` defines defaults.
+2. `application-<profile>.yml` overrides matching keys when that profile is active.
+3. Environment variables, system properties, and command-line arguments can override further according to Spring Boot's precedence rules.
 
-Các nguồn thực tế còn có import từ config server, test properties và command-line; muốn debug một khóa cụ thể phải xem **giá trị sau cùng đã resolve** cùng nguồn gốc của nó. Không ghi giá trị bí mật ra log để tìm nguồn.
+Real setups may also include config server imports, test properties, and CLI flags; to debug a specific key, inspect the **final resolved value** and its property source. Never log secret values while tracing property sources.
 
-Ví dụ kích hoạt profile:
+Examples of activating profiles:
 
 ```bash
-# Chạy bản đóng gói trong môi trường dev
+# Run the packaged app in the dev environment
 java -jar support-assistant.jar --spring.profiles.active=dev
 
-# Chạy trong production (ví dụ trên Linux/container)
+# Run in production (e.g., on Linux/container)
 SPRING_PROFILES_ACTIVE=prod java -jar support-assistant.jar
 ```
 
-Trên Windows PowerShell có thể đặt:
+On Windows PowerShell you can set:
 
 ```powershell
 $env:SPRING_PROFILES_ACTIVE = "dev"
 java -jar support-assistant.jar
 ```
 
-Trong CI, có thể cấu hình environment `SPRING_PROFILES_ACTIVE=test` hoặc sử dụng `@ActiveProfiles("test")` khi chạy Spring tests.
+In CI, set `SPRING_PROFILES_ACTIVE=test` in the environment or use `@ActiveProfiles("test")` on Spring tests.
 
-**Không đặt `spring.profiles.active` trong tài liệu chỉ được kích hoạt theo profile** (như `application-prod.yml` hoặc khối YAML có `spring.config.activate.on-profile`). Spring Boot giới hạn vị trí khai báo thuộc tính kích hoạt profile để tránh cấu hình tự tham chiếu. Hãy chọn profile từ bên ngoài hoặc trong phần cấu hình chung thích hợp.
+**Do not place `spring.profiles.active` inside profile-specific documents** (such as `application-prod.yml` or YAML blocks guarded by `spring.config.activate.on-profile`). Spring Boot restricts where profile activation properties can appear to avoid self-referential configuration. Select profiles externally or in the appropriate shared configuration section.
 
-### 5.1. Nhiều profile cùng bật
+### 5.1. Activating Multiple Profiles Together
 
-Spring Boot cho phép `spring.profiles.active=prod,observability`. Điều này hữu ích nếu `observability` chỉ thêm cấu hình tracing/metrics. Tuy nhiên, bật `dev,prod` đồng thời dễ gây lỗi do thứ tự ghi đè. Để dễ kiểm soát, nên có **một profile môi trường chính** (`dev`, `test`, `prod`) và các profile bổ sung độc lập chức năng chỉ khi có quy ước rõ ràng.
+Spring Boot allows `spring.profiles.active=prod,observability`. That is helpful when `observability` only adds tracing/metrics settings. However, enabling `dev,prod` simultaneously invites override bugs. To keep things predictable, maintain **one primary environment profile** (`dev`, `test`, `prod`) and add orthogonal feature profiles only under clear conventions.
 
-Đừng dựa vào một giá trị trong `application.yml` để bảo vệ production nếu một `PropertySource` bên ngoài có thể ghi đè nó.
+Never rely on a value in `application.yml` to protect production if an external `PropertySource` can override it.
 
-## 6. Profile cho MCP Server: tách server cục bộ và server triển khai
+## 6. Profiles for the MCP Server: Separating Local and Deployed Servers
 
-Khi ứng dụng là **MCP Server**, nó công bố tools/resources/prompts cho client khác; config của server có lifecycle riêng.
+When an application is an **MCP Server**, it exposes tools/resources/prompts to other clients; server configuration has its own lifecycle.
 
-### 6.1. MCP Server HTTP
+### 6.1. HTTP MCP Server
 
-Ví dụ cấu hình chung cho service `orders-mcp-server`:
+Shared configuration example for `orders-mcp-server`:
 
 ```yaml
 spring:
@@ -244,10 +244,10 @@ spring:
         version: 1.0.0
 ```
 
-Tại dev, nếu server dùng WebMVC/WebFlux starter hỗ trợ modern:
+In dev, if the server uses a WebMVC/WebFlux starter supporting modern mode:
 
 ```yaml
-# application-dev.yml của orders-mcp-server
+# application-dev.yml for orders-mcp-server
 server:
   port: 8081
 
@@ -258,10 +258,10 @@ spring:
         protocol: MODERN
 ```
 
-Tại production:
+In production:
 
 ```yaml
-# application-prod.yml của orders-mcp-server
+# application-prod.yml for orders-mcp-server
 server:
   port: ${SERVER_PORT:8080}
 
@@ -272,11 +272,11 @@ spring:
         protocol: MODERN
 ```
 
-Những ví dụ này **không tự công bố tool nghiệp vụ**. MCP Server cần triển khai tool provider/resource/prompt và cấu hình starter HTTP tương ứng. Với deployment ở phía sau gateway, cấu hình route, TLS và xác thực phải khớp endpoint thực tế; `server.port` chỉ là cổng listener của ứng dụng.
+These examples **do not expose business tools by themselves**. The MCP Server still needs tool/resource/prompt provider implementations and the appropriate HTTP starter. When deployed behind a gateway, routes, TLS, and authentication must match the real endpoint; `server.port` is only the application listener port.
 
-### 6.2. MCP Server stdio cho phát triển
+### 6.2. Stdio MCP Server for Development
 
-Một MCP Server hoạt động qua stdio được MCP Client khởi chạy như một process. Trong cấu hình có hỗ trợ server stdio, có thể dùng:
+An MCP Server operating over stdio is launched as a process by the MCP Client. In configurations supporting server stdio, you can use:
 
 ```yaml
 spring:
@@ -293,19 +293,19 @@ logging:
     name: logs/orders-mcp-dev.log
 ```
 
-Với stdio, **stdout được dành cho thông điệp giao thức**. Không `System.out.println`, in Spring banner hay bật console log tùy tiện; log nên hướng sang file/stderr theo cơ chế đã kiểm thử. Cấu hình tệp trên chỉ minh họa hướng log ra file, không bảo đảm mọi thư viện đều im lặng trên stdout.
+With stdio, **stdout is reserved for protocol messages**. Never use `System.out.println`, print the Spring banner, or leave console logging enabled indiscriminately; direct logs to a file or stderr through a tested mechanism. The file setting above only illustrates redirecting logs to a file and does not guarantee every library stays silent on stdout.
 
-Nếu dùng stdio, client cần cấu hình lệnh khởi chạy process, đối số và môi trường theo hướng dẫn SDK/starter. Không dùng YAML của HTTP client để cố nối vào một server stdio.
+With stdio, the client must configure the launch command, arguments, and environment per the SDK/starter guide. Do not use HTTP client YAML to try connecting to a stdio server.
 
-### 6.3. Tránh dùng đồng thời hai vai trò ngoài ý muốn
+### 6.3. Avoid Enabling Both Roles Unintentionally
 
-Một dự án Spring Boot có thể nạp cả client và server starters nếu có chủ đích, nhưng rất dễ kéo thêm auto-configuration và endpoint không mong muốn. Hãy ghi rõ ứng dụng nào có vai trò **MCP Client**, ứng dụng nào **MCP Server**, cấu hình starter và profiles tương ứng. Tại production, chỉ công bố những endpoint và tools thực sự cần.
+A Spring Boot project can load both client and server starters intentionally, yet doing so easily pulls in unwanted auto-configuration and endpoints. Document clearly which application acts as **MCP Client** and which acts as **MCP Server**, configuring starters and profiles accordingly. In production, expose only the endpoints and tools genuinely required.
 
-## 7. Profile và việc tích hợp `ChatClient`
+## 7. Profiles and `ChatClient` Integration
 
-MCP Client tìm được tool chưa chắc tool đã sẵn cho mô hình. `ChatClient` cần được cung cấp các `ToolCallback`/`ToolCallbackProvider` phù hợp với ứng dụng và phiên bản Spring AI.
+Finding tools with an MCP Client does not automatically make them available to the model. `ChatClient` must be supplied with `ToolCallback`/`ToolCallbackProvider` instances suited to your application and Spring AI version.
 
-Ví dụ minh họa ý tưởng gắn MCP tools:
+Illustrative wiring of MCP tools:
 
 ```java
 @Configuration
@@ -321,17 +321,17 @@ class AssistantConfiguration {
 }
 ```
 
-Trên từng profile, provider có thể mang một tập tool khác nhau:
+Per profile, the provider can supply a different set of tools:
 
-| Profile | Nguồn `ToolCallbackProvider` | Mục đích |
+| Profile | `ToolCallbackProvider` Source | Purpose |
 |---|---|---|
-| `dev` | MCP Client kết nối sandbox/local | Thử luồng mô hình → tool → backend giả |
-| `test` | Fake provider/mocks với kết quả cố định | Kiểm thử logic chọn tool và xử lý phản hồi |
-| `prod` | MCP Client remote đã xác thực | Gọi tool thật theo quyền người dùng |
+| `dev` | MCP Client connected to sandbox/local | Test model → tool → mock backend flow |
+| `test` | Fake provider/mocks with fixed results | Test tool-selection logic and response handling |
+| `prod` | Authenticated remote MCP Client | Invoke real tools under user permissions |
 
-Có thể tạo bean profile riêng với `@Profile("test")`, `@Profile("!test")` hoặc điều kiện theo thuộc tính. Tuy nhiên, cần tránh khai báo **hai bean cùng loại** khi nhiều profile đồng thời được bật. Nếu tích hợp MCP Client qua starter, cách nó sinh provider, cách quản lý đồng bộ/bất đồng bộ và tên bean có thể khác giữa các release; hãy kiểm tra API và danh sách beans thực tế.
+You can define profile-specific beans using `@Profile("test")`, `@Profile("!test")`, or property conditions. Avoid declaring **two beans of the same type** when multiple profiles can be active simultaneously. When integrating the MCP Client via a starter, how it generates providers, handles sync/async, and names beans can vary across releases; check the API and actual registered beans.
 
-Ví dụ provider giả chỉ dùng khi test:
+Example fake provider used only in tests:
 
 ```java
 @TestConfiguration
@@ -347,25 +347,25 @@ class TestToolsConfiguration {
 }
 ```
 
-`FakeOrderTools` là lớp fixture do bài kiểm thử cung cấp. Tên/constructor của các adapter được minh họa theo API phổ biến của Spring AI; trong dự án cụ thể cần dùng đúng package và bản đã khóa. Một test `@SpringBootTest` có thể cần `@Import(TestToolsConfiguration.class)` vì `@TestConfiguration` không tự được quét như component thông thường.
+`FakeOrderTools` is a fixture class supplied by the test suite. Adapter names and constructors are shown using common Spring AI APIs; use the exact packages and locked version in your project. A `@SpringBootTest` may need `@Import(TestToolsConfiguration.class)` because `@TestConfiguration` is not automatically component-scanned like normal components.
 
-**Ranh giới an toàn:** Profile có thể giới hạn loại tool được công bố, nhưng server/backend phải phân quyền thật. Kể cả khi ứng dụng bật `prod`, model chỉ nên nhận những tool cần thiết cho request và dữ liệu đầu ra phải được kiểm tra theo người dùng.
+**Safety boundary:** Profiles can limit which tools are exposed, yet the server/backend must enforce real authorization. Even in `prod`, the model should receive only the tools necessary for the request, and outputs must be checked against the user's permissions.
 
-## 8. Quản lý bí mật và thông tin cấu hình nhạy cảm
+## 8. Managing Secrets and Sensitive Configuration
 
-Ứng dụng Spring AI MCP có thể dùng nhiều loại credential:
+A Spring AI MCP application can use several types of credentials:
 
-| Bí mật | Dùng ở đâu | Vị trí lưu phù hợp |
+| Secret | Where Used | Appropriate Storage Location |
 |---|---|---|
-| API key của nhà cung cấp model | `ChatModel` client | Secret manager, workload identity hoặc environment injection |
-| Access token tới MCP Server remote | MCP HTTP transport | Secret manager/token provider; gắn vào kết nối bằng cơ chế xác thực của client |
-| Credential backend | MCP Server gọi đơn hàng, kho, database | Secret riêng của MCP Server, quyền tối thiểu |
-| Chứng chỉ TLS/mTLS | HTTP client/server/gateway | Secret mount hoặc hạ tầng quản lý certificate |
-| Khóa ký/giải mã | Xác thực và dữ liệu nhạy cảm | Secret manager, rotate theo quy trình |
+| Model provider API key | `ChatModel` client | Secret manager, workload identity, or environment injection |
+| Remote MCP Server access token | MCP HTTP transport | Secret manager/token provider; attached via client auth mechanism |
+| Backend credentials | MCP Server calling orders, inventory, DB | Dedicated MCP Server secret with least privilege |
+| TLS/mTLS certificates | HTTP client/server/gateway | Secret mount or certificate management infrastructure |
+| Signing/encryption keys | Auth and sensitive data | Secret manager with rotation workflow |
 
-Không ghi token thật vào `application-prod.yml`, test fixture, stack trace, screenshot hoặc log. Trong Kubernetes, ConfigMap phù hợp cho cấu hình **không bí mật** còn Secret/external secret manager là nơi nạp credential; Kubernetes Secret cũng cần cấu hình RBAC và mã hóa lưu trữ phù hợp, không nên coi việc dùng Secret là đã hoàn tất bảo vệ.
+Never place real tokens in `application-prod.yml`, test fixtures, stack traces, screenshots, or logs. In Kubernetes, ConfigMaps fit **non-secret** settings while Secrets/external secret managers supply credentials; Kubernetes Secrets also require proper RBAC and encryption at rest—simply using a Secret is not complete protection.
 
-Ví dụ một property bắt buộc có giá trị ngoài repo:
+Example of a required property supplied outside the repo:
 
 ```yaml
 app:
@@ -373,19 +373,19 @@ app:
     base-url: ${ORDERS_API_BASE_URL}
 ```
 
-Khi thiếu biến, startup hoặc lúc bind property nên fail rõ ràng. Tùy cách sử dụng `@ConfigurationProperties` và validation, một placeholder có thể chưa được resolve cho đến khi bean được tạo; muốn fail fast thì cần kiểm tra bắt buộc ngay lúc khởi động.
+When a variable is missing, startup or property binding should fail clearly. Depending on `@ConfigurationProperties` and validation usage, a placeholder might not resolve until a bean is created; to fail fast, validate required properties at startup.
 
-**Không nhầm cơ chế auth MCP với `spring.profiles.active`.** Profile chỉ quyết định giá trị cấu hình; không xác thực người gửi tool call và không tự chuyển danh tính người dùng cuối sang backend. Authorization phải được thực hiện trong MCP Server/backend, kể cả khi tài khoản service có thể gọi endpoint.
+**Do not confuse MCP authentication with `spring.profiles.active`.** Profiles only determine configuration values; they neither authenticate the caller of a tool call nor propagate end-user identity to the backend. Authorization must happen in the MCP Server/backend, even when a service account is allowed to reach the endpoint.
 
-## 9. Kiểm thử theo từng tầng và profile
+## 9. Testing by Layer and Profile
 
-### 9.1. Unit test — không cần model hoặc MCP Server thật
+### 9.1. Unit Tests — No Model or Real MCP Server Needed
 
-Với hàm chuyển đổi dữ liệu `get_order_status`, kiểm thử parser, validation, policy và xử lý lỗi bằng dữ liệu cố định. Không gọi model hoặc hệ thống thật. Với các class chỉ là Java thường, unit test thậm chí không cần Spring context.
+For `get_order_status` data mapping, test parsers, validation, policies, and error handling using fixed inputs. Do not call live models or real systems. For plain Java classes, unit tests do not even need a Spring context.
 
-### 9.2. Spring context test — xác minh profile test đang được dùng
+### 9.2. Spring Context Tests — Verifying the Test Profile Is Active
 
-Ví dụ:
+Example:
 
 ```java
 @SpringBootTest
@@ -403,145 +403,145 @@ class ProfileIsolationTest {
 }
 ```
 
-Bài test cần có JUnit, AssertJ và các dependency test thích hợp. Nếu context của ứng dụng yêu cầu `ChatModel`, database hoặc `ToolCallbackProvider`, hãy thay bằng fake/mocks tương ứng để bài test chỉ kiểm chứng profile. Mục tiêu của test này là **chặn kết nối ngoài ý muốn**, không chứng minh giao thức MCP hoạt động.
+This test requires JUnit, AssertJ, and appropriate test dependencies. If the application context requires a `ChatModel`, database, or `ToolCallbackProvider`, supply corresponding fakes/mocks so the test focuses purely on profile isolation. The goal here is **preventing unintended external connections**, not proving the MCP protocol works.
 
-### 9.3. Integration test — kiểm tra giao thức MCP thật trên môi trường cô lập
+### 9.3. Integration Tests — Verifying Real MCP Protocol in Isolation
 
-Một bài integration test đúng nghĩa cần một MCP Server test thực sự được chạy (process/container hoặc ứng dụng fixture), client tương thích với transport và thông số kết nối riêng. Có thể dùng port động và cấp URL qua `@DynamicPropertySource` hoặc dynamic properties khác phù hợp với Spring Boot đang dùng.
+A true integration test starts an actual test MCP Server (process/container or fixture app), a client matching the transport, and isolated connection settings. You can use a dynamic port and inject the URL via `@DynamicPropertySource` or another dynamic property mechanism supported by your Spring Boot version.
 
-Bộ ca thử nên gồm:
+Test cases should include:
 
-1. MCP Client kết nối/khởi tạo thành công theo revision đã chọn.
-2. `tools/list` công bố đúng tên và schema của `get_order_status`.
-3. `tools/call` trả dữ liệu cố định với tham số hợp lệ.
-4. Sai tham số bị từ chối có thông báo có thể chẩn đoán.
-5. Không có quyền truy cập đơn hàng thì server từ chối ngay cả khi tool được công bố.
-6. Server đóng kết nối, trả lỗi hoặc quá timeout: ứng dụng không bịa kết quả.
-7. Nếu cần, kiểm tra `resources/read` và `prompts/get` vì resources/prompts không tự thành tool calling.
-8. Xác nhận runtime `ChatClient` chuyển yêu cầu tool qua MCP Client và đưa kết quả về model, bằng mô hình giả có thể điều khiển.
+1. MCP Client connects/initializes successfully under the chosen revision.
+2. `tools/list` exposes the exact name and schema of `get_order_status`.
+3. `tools/call` returns deterministic data for valid arguments.
+4. Invalid arguments are rejected with a diagnosable message.
+5. Unauthorized access to an order is rejected by the server even though the tool is advertised.
+6. Server closes connection, errors, or times out: the application does not fabricate results.
+7. If applicable, test `resources/read` and `prompts/get`, as resources/prompts do not automatically become tool calls.
+8. Verify at runtime that `ChatClient` routes tool requests through the MCP Client and returns results to the model using a controllable fake model.
 
-Không dùng API model trả phí hay thông tin sản xuất trong bộ kiểm thử mặc định. Nếu cần test end-to-end với model thật, dùng profile và credential test riêng, hạn chế chi phí, thời gian và quyền dữ liệu.
+Do not use paid model APIs or production data in default test suites. If end-to-end tests with a real model are needed, isolate them under a dedicated profile and test credentials with tight limits on cost, time, and data scope.
 
-### 9.4. Kiểm tra deployment và smoke test
+### 9.4. Deployment Verification and Smoke Tests
 
-Ở môi trường staging/production, một smoke test nên tối thiểu kiểm tra:
+In staging/production, a smoke test should verify at minimum:
 
-- Ứng dụng chọn đúng Spring profile và endpoint; endpoint không chứa `localhost` nếu server nằm ở nơi khác.
-- MCP transport, revision/mode và capability phù hợp server đối tác.
-- Health endpoint phản ánh ứng dụng đang sống; thêm kiểm tra readiness cho dependency thiết yếu theo yêu cầu hệ thống.
-- Credential được cấp đúng scope; một yêu cầu không đủ quyền không đọc được dữ liệu.
-- Tool gọi được qua `ChatClient`; khi backend lỗi, bot trả lỗi hợp lý.
-- Các log/traces không chứa token, dữ liệu cá nhân, nội dung prompt nhạy cảm.
+- The app activates the right Spring profile and endpoint; the endpoint does not contain `localhost` if the server runs elsewhere.
+- MCP transport, revision/mode, and capabilities match the peer server.
+- Health endpoints reflect application liveness; add readiness checks for critical dependencies as required.
+- Credentials carry the right scopes; an under-privileged request cannot read data.
+- Tools can be invoked via `ChatClient`; when the backend fails, the assistant returns a sensible error.
+- Logs and traces contain no secrets, personal data, or sensitive prompt contents.
 
-## 10. Giới hạn các thao tác có tác dụng phụ theo môi trường
+## 10. Restricting Side-Effecting Operations by Environment
 
-MCP tools có thể đọc dữ liệu, nhưng cũng có thể tạo đơn, hoàn tiền hoặc gửi thông báo. Cách công bố và thực thi tool nên tùy mức độ rủi ro:
+MCP tools can read data, yet they can also create orders, issue refunds, or send notifications. Tool exposure and execution should reflect risk level:
 
 ```mermaid
 flowchart TD
-    U["Yêu cầu từ người dùng"] --> A["ChatClient chọn tool"]
-    A --> G{"Tool được phép<br/>theo policy?"}
-    G -->|"Không"| X["Từ chối và giải thích"]
-    G -->|"Có"| H{"Thao tác ghi?<br/>Cần xác nhận?"}
-    H -->|"Có"| C["Xin xác nhận hợp lệ"]
-    H -->|"Không"| M["MCP Client gọi server"]
+    U["User request"] --> A["ChatClient selects tool"]
+    A --> G{"Tool permitted<br/>by policy?"}
+    G -->|"No"| X["Reject and explain"]
+    G -->|"Yes"| H{"Write action?<br/>Needs confirmation?"}
+    H -->|"Yes"| C["Request valid confirmation"]
+    H -->|"No"| M["MCP Client calls server"]
     C --> M
-    M --> S["MCP Server kiểm tra quyền + dữ liệu"]
-    S --> B["Backend thực thi"]
+    M --> S["MCP Server checks permissions + data"]
+    S --> B["Backend executes"]
 ```
 
-Ví dụ có thể dùng feature flag cấu hình theo profile để **ẩn tool ghi khỏi mô hình** khi dev/test. Tuy nhiên:
+For instance, profile-based feature flags can **hide write tools from the model** in dev/test. However:
 
-- Feature flag phải được mã kiểm tra; khai báo YAML là chưa đủ.
-- Bảo vệ ở tầng `ChatClient` chưa đủ nếu client khác có thể gọi MCP Server trực tiếp.
-- Phân quyền và kiểm tra tác động phải ở MCP Server/backend.
-- Với thao tác ghi, cần đánh giá cơ chế chống gọi trùng khi retry/timeout, ví dụ idempotency key.
-- Tránh đưa policy “production cho phép tất cả” vào profile; production thường yêu cầu kiểm soát chặt hơn.
+- Code must enforce feature flags; declaring YAML alone is insufficient.
+- Protection at the `ChatClient` layer is insufficient if another client can call the MCP Server directly.
+- Authorization and impact checks must reside on the MCP Server/backend.
+- For write actions, evaluate duplicate-call protections on retries/timeouts, such as idempotency keys.
+- Avoid putting an "allow everything in production" policy into profiles; production usually requires stricter controls.
 
-## 11. Các lỗi cấu hình thường gặp và cách chẩn đoán
+## 11. Common Configuration Mistakes and Diagnostics
 
-| Dấu hiệu | Khả năng nguyên nhân | Kiểm tra/xử lý |
+| Symptom | Likely Cause | Check / Fix |
 |---|---|---|
-| Test chạy nhưng gọi sang MCP production | `prod` vô tình đang active, config từ environment ghi đè `test` | In profile **không bí mật**, kiểm tra `@ActiveProfiles` và resolved URL; chặn mạng production ở CI |
-| Client connect thất bại dù URL đúng | Protocol revision, transport hoặc endpoint sai | So sánh cấu hình hai phía; kiểm tra `/mcp`, mode legacy/modern và server logs |
-| Dev hoạt động nhưng container không kết nối | Dùng `localhost` trong container, DNS/service khác nhau | Cấp hostname service bằng env/config của deployment |
-| `ChatClient` không có tool | Provider chưa được đăng ký, tool bị lọc, client chưa discovery | Kiểm tra `tools/list` rồi xem `ToolCallbackProvider` và tool definitions cho model |
-| Test báo lỗi thiếu model bean | Tắt MCP Client nhưng vẫn khởi động `ChatClient` cần `ChatModel` | Khai báo fake model/test configuration tương thích |
-| Startup thất bại vì thiếu secret | Biến môi trường chưa được cấp hoặc binding yêu cầu | Cấp secret qua hạ tầng; không thêm token thật vào YAML |
-| Stdio server hỏng JSON-RPC | Banner/log in ra stdout hoặc process command sai | Redirect logging, tắt banner, kiểm tra command/args/env |
-| Production ghi thông tin nhạy cảm | Sao chép mức DEBUG hoặc HTTP dump từ dev | Giới hạn log, mask token/prompt/results, rà soát sink |
-| Một profile bật nhưng cấu hình khác được dùng | Nhiều profile active, property source ưu tiên cao hơn | Kiểm tra environment/CLI/config import và thứ tự nguồn |
-| Tool trả `403` | Token thiếu, scope sai hoặc bản ghi không thuộc user | Phân biệt lỗi kết nối với authorization tại MCP Server/backend |
+| Tests run yet call production MCP | `prod` accidentally active, or env vars override `test` | Print **non-secret** active profile, check `@ActiveProfiles` and resolved URL; block prod network in CI |
+| Client fails to connect despite right URL | Wrong protocol revision, transport, or endpoint | Compare both sides' config; check `/mcp`, legacy/modern mode, and server logs |
+| Works in dev yet fails in container | `localhost` used inside container, different DNS/service | Supply service hostname via deployment env/config |
+| `ChatClient` has no tools | Provider unregistered, tools filtered, or client skipped discovery | Check `tools/list`, then inspect `ToolCallbackProvider` and tool definitions passed to model |
+| Tests fail due to missing model bean | Disabled MCP Client while starting `ChatClient` needing `ChatModel` | Declare compatible fake model/test configuration |
+| Startup fails due to missing secret | Env var missing or required binding failed | Inject secret via infrastructure; never add real tokens to YAML |
+| Stdio server corrupts JSON-RPC | Banner/logs written to stdout or wrong process command | Redirect logging, disable banner, verify command/args/env |
+| Production logs sensitive data | Copied DEBUG level or HTTP dump from dev | Restrict log levels, mask tokens/prompts/results, audit log sinks |
+| Profile enabled yet different config used | Multiple profiles active, higher-precedence property source | Inspect env/CLI/config imports and source precedence |
+| Tool returns `403` | Missing token, wrong scope, or record belongs to another user | Distinguish connection failure from MCP Server/backend authorization |
 
-### Chẩn đoán có trình tự
+### Ordered Diagnostics
 
-Khi sự cố xảy ra, kiểm tra theo thứ tự: **profile đang active → giá trị config đã resolve → dependency/transport → endpoint/network/auth → MCP discovery → tool callback và `ChatClient` → nghiệp vụ**. Cách đi theo ranh giới này tránh nhầm lỗi kết nối thành lỗi mô hình.
+When an issue occurs, inspect in order: **active profiles → resolved config values → dependencies/transport → endpoint/network/auth → MCP discovery → tool callbacks and `ChatClient` → business logic**. Following boundaries prevents mistaking a connection error for a model issue.
 
-## 12. Thực hành: ba cấu hình cho một trợ lý đơn hàng
+## 12. Practice: Three Configurations for an Order Assistant
 
-**Bối cảnh:** `support-assistant` có MCP Client và `orders-mcp-server` công bố `get_order_status(orderId)`.
+**Context:** `support-assistant` has an MCP Client, and `orders-mcp-server` exposes `get_order_status(orderId)`.
 
-### Bước 1 — Tạo cấu hình chung
+### Step 1 — Create Shared Configuration
 
-Trong `application.yml`, đặt tên ứng dụng, cấu hình quan sát tối thiểu và khóa chức năng `allow-write-tools=false`. Cố gắng để common không chứa hostname riêng môi trường hoặc credential.
+In `application.yml`, set the application name, minimal observability config, and lock `allow-write-tools=false`. Keep common config free of environment-specific hostnames or credentials.
 
-### Bước 2 — Thiết lập dev
+### Step 2 — Configure Dev
 
-- Chạy `orders-mcp-server` cục bộ bằng transport đã thống nhất.
-- Trỏ `application-dev.yml` đến địa chỉ local; xác nhận mode tương thích.
-- Gửi yêu cầu “Kiểm tra đơn DH-42” và xác thực trace thấy `tools/list`, `tools/call`, kết quả nghiệp vụ.
-- Cố tình tắt MCP Server và quan sát lỗi; chatbot phải thông báo không truy xuất được trạng thái thay vì đoán.
+- Run `orders-mcp-server` locally over the agreed transport.
+- Point `application-dev.yml` to the local address; verify mode compatibility.
+- Send the request "Check order DH-42" and verify traces show `tools/list`, `tools/call`, and business results.
+- Intentionally stop the MCP Server and observe the failure; the assistant must state it cannot retrieve the status instead of guessing.
 
-### Bước 3 — Thiết lập test
+### Step 3 — Configure Test
 
-- Dùng `@ActiveProfiles("test")` cho context tests.
-- Tắt remote MCP Client nếu test không cần giao thức; dùng fake tool provider/model.
-- Với integration test, chạy fixture MCP Server và inject URL động.
-- Kiểm tra một ca không đủ quyền, một ca sai tham số, một ca timeout.
+- Use `@ActiveProfiles("test")` for context tests.
+- Disable the remote MCP Client when tests do not need the protocol; use fake tool providers/models.
+- For integration tests, launch a fixture MCP Server and inject its dynamic URL.
+- Test one unauthorized case, one invalid-argument case, and one timeout case.
 
-### Bước 4 — Thiết lập production
+### Step 4 — Configure Production
 
-- Cấp `MCP_ORDERS_BASE_URL` từ cấu hình triển khai và cấp token bằng hệ thống secret.
-- Xác thực transport HTTP/TLS; áp dụng quyền theo người dùng và giới hạn quyền backend.
-- Đảm bảo `prod` là profile môi trường chính; không bật `dev` đồng thời.
-- Smoke test chỉ dùng đơn hàng test hoặc dữ liệu được cấp phép; xác minh quan sát và quy tắc lỗi.
+- Supply `MCP_ORDERS_BASE_URL` from deployment configuration and provide tokens via a secret system.
+- Verify HTTP/TLS transport; enforce per-user authorization and backend permission limits.
+- Ensure `prod` is the primary environment profile; never enable `dev` alongside it.
+- Run smoke tests using only test orders or permitted data; verify observability and error rules.
 
-### Bước 5 — So sánh hành vi
+### Step 5 — Compare Behavior
 
-| Kiểm tra | Dev | Test | Production |
+| Check | Dev | Test | Production |
 |---|---|---|---|
-| MCP endpoint phù hợp | `localhost`/sandbox | Fixture hoặc không kết nối | Internal DNS/HTTPS |
-| Dữ liệu/secret đúng loại | Giả/sandbox | Fake/test secret | Secret triển khai |
-| Tool discovery | PASS | PASS với integration test | PASS với smoke test |
-| Thử timeout | Thủ công hoặc fault injection | Tự động, lặp lại | Theo kế hoạch và cảnh báo |
-| Quyền truy cập | Cố định theo sandbox | Ca cho phép và từ chối | Kiểm tra theo danh tính, vai trò, tài nguyên |
-| Việc gọi tool qua `ChatClient` | Quan sát log dev | Assert với fake model | Tracing/metrics đã làm sạch dữ liệu |
+| Appropriate MCP endpoint | `localhost`/sandbox | Fixture or disconnected | Internal DNS/HTTPS |
+| Right data/secret type | Mock/sandbox | Fake/test secret | Deployment secret |
+| Tool discovery | PASS | PASS in integration tests | PASS in smoke tests |
+| Timeout testing | Manual or fault injection | Automated, repeatable | Planned with alerting |
+| Access control | Fixed to sandbox | Allow and deny cases | Checked by identity, role, resource |
+| Tool calls via `ChatClient` | Inspect dev logs | Assert with fake model | Sanitized tracing/metrics |
 
-Kết quả mong muốn: **cùng một mã ứng dụng** có thể chạy đúng theo môi trường, trong khi từng profile kiểm soát endpoint, thành phần kết nối và chế độ bảo vệ phù hợp.
+Expected outcome: **the exact same application code** runs properly per environment while each profile controls endpoints, connection components, and appropriate protections.
 
-## 13. Checklist trước khi merge hoặc triển khai
+## 13. Pre-Merge / Pre-Deployment Checklist
 
-- [ ] Tệp `application.yml` chỉ chứa cấu hình dùng chung, không chứa bí mật.
-- [ ] `dev`, `test` và `prod` có mục tiêu rõ ràng; môi trường build/test không nạp endpoint production.
-- [ ] `application-prod.yml` dùng biến môi trường/secret manager; biến bắt buộc thiếu sẽ được phát hiện.
-- [ ] Cả client và server đều dùng đúng MCP protocol mode và transport; URL/endpoint đã được kiểm tra thực tế.
-- [ ] `ChatClient` có tool callbacks phù hợp, không vô tình expose tool vượt quyền.
-- [ ] MCP Server kiểm tra quyền theo người dùng và tài nguyên; feature flag không bị coi là authorization.
-- [ ] Stdio không in log lên stdout; HTTP production dùng kết nối và cơ chế xác thực được bảo vệ.
-- [ ] Unit test không lệ thuộc model/MCP thật; integration test có fixture và timeout rõ ràng.
-- [ ] Smoke test đã kiểm tra discovery, tool call, lỗi sai tham số, thiếu quyền và kết nối thất bại.
-- [ ] Log, metrics và traces không chứa secret hay dữ liệu khách hàng nhạy cảm.
-- [ ] Version Spring Boot, Spring AI BOM, MCP Java SDK, protocol revision và config properties được ghi nhận cho bản triển khai.
+- [ ] `application.yml` contains only shared settings, with no secrets.
+- [ ] `dev`, `test`, and `prod` have clear roles; build/test environments never load production endpoints.
+- [ ] `application-prod.yml` uses environment variables/secret managers; missing required variables fail clearly.
+- [ ] Both client and server use matching MCP protocol modes and transports; actual URLs/endpoints are verified.
+- [ ] `ChatClient` receives appropriate tool callbacks without accidentally exposing over-privileged tools.
+- [ ] The MCP Server enforces per-user and per-resource authorization; feature flags are never treated as authorization.
+- [ ] Stdio never logs to stdout; production HTTP uses secured connections and authentication.
+- [ ] Unit tests do not depend on live models/MCP; integration tests use explicit fixtures and timeouts.
+- [ ] Smoke tests verify discovery, tool calls, invalid arguments, missing permissions, and connection failures.
+- [ ] Logs, metrics, and traces contain no secrets or sensitive customer data.
+- [ ] Versions of Spring Boot, Spring AI BOM, MCP Java SDK, protocol revision, and config properties are documented for the release.
 
-## Kết luận
+## Conclusion
 
-Trong `SPRING_AI_MCP`, tách Spring profiles là cách quản trị **nơi ứng dụng chạy và những phụ thuộc nó được phép sử dụng**. Cấu hình chung giữ logic ổn định; `dev` phục vụ phát triển với sandbox, `test` tạo thử nghiệm lặp lại được, và `prod` nạp endpoint cùng quyền truy cập thật qua hạ tầng triển khai. MCP Server/Client vẫn phải tương thích về **protocol và transport**; `ChatClient` vẫn cần wiring tool callbacks; MCP Server và backend vẫn phải kiểm soát quyền độc lập với profile.
+In `SPRING_AI_MCP`, separating Spring profiles manages **where the application runs and which dependencies it may access**. Shared configuration keeps core logic stable; `dev` supports sandbox development, `test` ensures repeatable testing, and `prod` injects real endpoints and access controls from deployment infrastructure. The MCP Server and Client must still match in **protocol and transport**; `ChatClient` still needs tool callback wiring; and the MCP Server and backend must still enforce permissions independently of profiles.
 
-Tài liệu tham khảo để đối chiếu với **đúng phiên bản trong dự án**:
+References to verify against the **exact version in your project**:
 
-- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): cách kích hoạt profile, tệp theo profile và ràng buộc cấu hình.
-- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): ưu tiên property sources và cấu hình bên ngoài ứng dụng.
-- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): thuộc tính kết nối MCP Client và transports.
-- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): starter server và thuộc tính công bố transport.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolCallbackProvider` và tích hợp model.
-- [Model Context Protocol Specification](https://modelcontextprotocol.io/specification/): hợp đồng MCP và thay đổi theo protocol revision.
+- [Spring Boot — Profiles](https://docs.spring.io/spring-boot/reference/features/profiles.html): activating profiles, profile-specific files, and configuration rules.
+- [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html): property source precedence and externalized settings.
+- [Spring AI — MCP Client Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-client-boot-starter-docs.html): MCP Client connection properties and transports.
+- [Spring AI — MCP Server Boot Starter](https://docs.spring.io/spring-ai/reference/api/mcp/mcp-server-boot-starter-docs.html): server starters and transport exposure properties.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `ToolCallback`, `ToolCallbackProvider`, and model integration.
+- [Model Context Protocol Specification](https://modelcontextprotocol.io/specification/): MCP contract and changes across protocol revisions.

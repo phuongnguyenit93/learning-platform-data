@@ -1,43 +1,43 @@
-# Đọc nhiều nhóm thời gian và hợp nhất kết quả có giới hạn trong Spring Data Cassandra
+# Reading Multiple Time Buckets and Merging Bounded Results in Spring Data Cassandra
 
-Dữ liệu **time-series** như số đo cảm biến, log ứng dụng, trạng thái thiết bị, sự kiện thanh toán hay telemetry thường được ghi liên tục và đọc theo yêu cầu: **“Lấy 50 bản ghi mới nhất trong 7 ngày gần đây”**. Với Apache Cassandra, cách thiết kế bảng phổ biến là chia dữ liệu thành các **time bucket** (theo ngày, giờ hoặc khoảng cố định) để một partition không tăng vô hạn. Điều đó cải thiện khả năng phân phối và quản lý dữ liệu, nhưng làm xuất hiện một bài toán mới: khi khoảng thời gian đi qua nhiều bucket hoặc một bucket có nhiều shard, **mỗi bucket/shard là một partition có thứ tự riêng, còn Cassandra không tự trả một danh sách được sắp xếp toàn cục giữa tất cả partition**.
+**Time-series** data such as sensor measurements, application logs, device states, payment events, or telemetry is continuously written and frequently queried with requests like: **“Get the 50 latest records in the last 7 days”**. With Apache Cassandra, a common table design splits data into **time buckets** (by day, hour, or fixed intervals) so a single partition does not grow unbounded. That improves distribution and data management, yet introduces a new problem: when a time range spans multiple buckets or a bucket has multiple shards, **each bucket/shard is a partition with its own local ordering, and Cassandra does not automatically return a globally sorted list across all partitions**.
 
-Vì vậy, ứng dụng phải lập kế hoạch những partition sẽ đọc, giới hạn **số nhóm**, **số request đồng thời**, **số hàng đọc từ từng nhóm**, rồi **hợp nhất (merge)** những luồng kết quả đã được sắp xếp để lấy top-K chính xác. Nếu làm không đúng, API có thể trả thiếu hàng mới, thứ tự thiếu ổn định, gửi hàng trăm request vào cluster hoặc dùng một paging token không hợp lệ cho nhiều query.
+Therefore, the application must plan which partitions to read, bound **the number of groups**, **concurrent requests**, and **rows read per group**, and then **merge** those sorted result streams to obtain an exact top-K. Done wrong, the API can omit newer rows, produce unstable ordering, flood the cluster with hundreds of requests, or apply an invalid paging token across multiple queries.
 
-Bài thuộc chương **Dữ liệu thời gian** của module `SPRING_DATA_CASSANDRA`. Nội dung đặt trong bối cảnh truy cập Apache Cassandra bằng Spring Data Cassandra, entity mapping, repository, CassandraTemplate, CQL và Java Driver. Trọng tâm là **query-driven data modeling**, partition key/clustering key, bounded fan-out, k-way merge, paging, consistency, TTL và hiệu năng hệ phân tán.
+This lesson belongs to the **Time-Series Data** chapter of the `SPRING_DATA_CASSANDRA` module. It is framed around accessing Apache Cassandra with Spring Data Cassandra, entity mapping, repositories, `CassandraTemplate`, CQL, and the Java Driver. The emphasis is on **query-driven data modeling**, partition/clustering keys, bounded fan-out, k-way merging, paging, consistency, TTL, and distributed-system performance.
 
-> **Nguyên tắc:** **Đúng kết quả trước, có giới hạn tài nguyên sau — cả hai đều bắt buộc.** Không bỏ qua partition chỉ để giữ latency rồi vẫn quảng cáo kết quả là “50 sự kiện mới nhất”. Nếu không thể kiểm tra đầy đủ những partition cần thiết trong ngân sách, phải thu hẹp request, báo lỗi có ý nghĩa hoặc trả trạng thái **partial** được mô tả rõ, không âm thầm làm sai top-K.
+> **Principle:** **Correct results first, bounded resources second—both are mandatory.** Never skip partitions just to keep latency low while still advertising the response as the “50 latest events”. If all required partitions cannot be inspected within budget, narrow the request, return a meaningful error, or return a clearly flagged **partial** status rather than silently corrupting top-K.
 
-## 1. Phân biệt bucket, partition, shard và trang
+## 1. Distinguishing Buckets, Partitions, Shards, and Pages
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 |---|---|---|
-| **Time bucket** | `2026-11-25` theo UTC | Nhóm dữ liệu theo khoảng thời gian cố định |
-| **Partition key** | `(tenant_id, sensor_id, bucket_day, shard_id)` | Xác định vị trí logic và các replica của một partition |
-| **Clustering key** | `(measured_at, event_seq)` | Định danh row và thứ tự **bên trong partition** |
-| **Shard** | `0..3` | Chia tải một bucket thành nhiều partition nếu cần |
-| **Result set/page** | 32 rows từ một query | Phần dữ liệu Driver đã fetch; không phải time bucket |
-| **Top-K toàn cục** | 50 sự kiện mới nhất từ mọi nhóm | Kết quả đã merge trên một thứ tự chung |
-| **Bounded fan-out** | Tối đa 16 nhóm, tối đa 4 request in-flight | Chính sách giới hạn tài nguyên của API |
-| **Paging state** | Token của một SELECT cụ thể | Điểm tiếp tục **của query đó**, không tự dùng chung cho nhiều partition |
+| **Time bucket** | `2026-11-25` in UTC | Groups data by a fixed time interval |
+| **Partition key** | `(tenant_id, sensor_id, bucket_day, shard_id)` | Determines the logical placement and replicas of one partition |
+| **Clustering key** | `(measured_at, event_seq)` | Identifies rows and orders them **within a partition** |
+| **Shard** | `0..3` | Splits one bucket's load across multiple partitions when needed |
+| **Result set/page** | 32 rows from a query | Portion of data fetched by the driver; not a time bucket |
+| **Global Top-K** | 50 latest events across all groups | Merged result under a common ordering |
+| **Bounded fan-out** | Max 16 groups, max 4 in-flight requests | API resource-limiting policy |
+| **Paging state** | Token for a specific SELECT | Continuation point **for that query**, not shareable across partitions |
 
-Một **bucket ngày** có thể là một partition nếu không shard và chỉ có một sensor. Nhưng nếu mỗi ngày của một sensor có 4 shard thì **một bucket ngày gồm 4 partition**; đọc 7 ngày cần tới 28 partition cho sensor đó.
+A **daily bucket** may correspond to one partition if unsharded and scoped to one sensor. However, if each day for a sensor has 4 shards, **one daily bucket consists of 4 partitions**; reading 7 days requires up to 28 partitions for that sensor.
 
-**Trang mạng (driver page) không phải bucket.** Mỗi partition có thể được đọc qua nhiều network pages. Khi hợp nhất nhiều partition, ứng dụng phải quản lý cả **hàng đã đọc nhưng chưa emit** lẫn **paging state riêng của từng query**.
+**A network page (driver page) is not a bucket.** Each partition may be read over multiple network pages. When merging multiple partitions, the application must track both **rows already read but not yet emitted** and **each query's individual paging state**.
 
-## 2. Khi nào cần đọc qua nhiều nhóm thời gian?
+## 2. When Do You Need to Read Across Multiple Time Buckets?
 
-Ba tình huống thường gặp:
+Three common scenarios:
 
-1. **Một sensor, nhiều ngày, không shard:** tìm 20 điểm gần nhất trong 7 ngày. Nếu bucket được gán chính xác từ timestamp, có thể đọc ngày mới nhất trước, rồi ngày cũ hơn cho đến đủ 20 điểm; không nhất thiết cần heap merge phức tạp.
-2. **Nhiều sensor trong cùng một khoảng:** mỗi sensor có partition riêng và dòng thời gian riêng. Muốn một timeline chung theo timestamp, phải **merge nhiều luồng đã sắp xếp**.
-3. **Một sensor, nhiều shard mỗi bucket:** nhiều sự kiện cùng ngày nằm ở các partition shard khác nhau. Không thể nối kết quả shard 0 rồi shard 1 mà vẫn đảm bảo top-K theo thời gian; cần **k-way merge**.
+1. **One sensor, multiple days, no shards:** find the 20 most recent points in 7 days. If buckets are assigned accurately from timestamps, you can read the newest day first and walk backward to older days until 20 points are collected; complex heap merging is not strictly necessary.
+2. **Multiple sensors in the same window:** each sensor has its own partitions and timeline. To produce a single timestamp-ordered timeline, you must **merge multiple sorted streams**.
+3. **One sensor, multiple shards per bucket:** events from the same day reside in different shard partitions. Concatenating shard 0 followed by shard 1 cannot guarantee chronological top-K; a **k-way merge** is required.
 
-Một tình huống còn khó hơn là lấy top-K trên hàng trăm tenant/sensor/tháng. Khi số partition cần đọc quá lớn, vấn đề không còn là tối ưu một vòng lặp Java: cần **giảm phạm vi truy vấn, xây projection/aggregate theo nhu cầu đọc hoặc chuyển sang search/analytics phù hợp**.
+An even harder scenario is fetching top-K across hundreds of tenants/sensors/months. When the partition count to read grows too high, optimizing a Java loop is no longer the answer: you must **narrow the query scope, build a query-aligned projection/aggregate, or offload to an appropriate search/analytics engine**.
 
-## 3. Schema mẫu: bucket ngày UTC và shard hữu hạn
+## 3. Sample Schema: UTC Daily Buckets and Finite Shards
 
-Giả sử mỗi số đo có timestamp sự kiện `measured_at` và số thứ tự `event_seq` để phân biệt nhiều đo đạc có cùng millisecond. Một bảng phục vụ đọc timeline:
+Assume each measurement has an event timestamp `measured_at` and a sequence number `event_seq` to distinguish multiple measurements in the same millisecond. A timeline read table:
 
 ```sql
 CREATE TABLE sensor_measurements_by_day_shard (
@@ -59,15 +59,15 @@ CREATE TABLE sensor_measurements_by_day_shard (
 );
 ```
 
-Ở đây:
+Here:
 
-- **Composite partition key** gồm `tenant_id`, `sensor_id`, `bucket_day` và `shard_id`: tất cả **bốn** giá trị phải được biết để truy vấn đúng một partition.
-- `measured_at` là clustering column thứ nhất, `event_seq` là clustering column thứ hai. Khi đọc bình thường, các row mới hơn xuất hiện trước; cùng thời điểm thì `event_seq` lớn hơn xuất hiện trước.
-- `value_milli` lưu số đo theo đơn vị nguyên nhỏ để ví dụ tránh sai số số thực; `quality` là metadata, không phải clustering key.
-- `bucket_day` phải được tính **nhất quán từ `measured_at` theo UTC**, không lấy “ngày request đến”. Một event đến muộn vẫn thuộc ngày của event.
-- `shard_id` được chọn theo quy tắc deterministic hoặc routing nghiệp vụ đã document; để đọc đầy đủ một ngày phải biết **tất cả shard có thể chứa dữ liệu**.
+- The **composite partition key** consists of `tenant_id`, `sensor_id`, `bucket_day`, and `shard_id`: all **four** values must be supplied to query a specific partition.
+- `measured_at` is the first clustering column, and `event_seq` is the second. During normal reads, newer rows appear first; for equal timestamps, higher `event_seq` appears first.
+- `value_milli` stores the measurement as a scaled integer to avoid floating-point rounding in this example; `quality` is metadata, not a clustering key.
+- `bucket_day` must be computed **consistently from `measured_at` in UTC**, not from “the day the request arrived”. A late event still belongs to the event's own day.
+- `shard_id` is selected by a deterministic rule or documented business routing; to read a full day, you must know **all shards that may hold data**.
 
-CQL để đọc một partition:
+CQL to read one partition:
 
 ```sql
 SELECT measured_at, event_seq, value_milli, quality
@@ -81,13 +81,13 @@ WHERE tenant_id = ?
 LIMIT ?;
 ```
 
-Điều kiện `measured_at` là **range trên clustering column đầu tiên**, sau khi đã cố định đủ partition key. Cách này phù hợp mô hình lưu trữ Cassandra, không cần `ALLOW FILTERING`.
+The `measured_at` predicate is a **range on the first clustering column**, after fixing the full partition key. This matches Cassandra's storage engine without `ALLOW FILTERING`.
 
-**Bảng không tự sắp xếp nhiều partition chung.** CQL `ORDER BY measured_at DESC` chỉ sắp xếp kết quả trong phạm vi clustering order được server hỗ trợ; không được coi là global ORDER BY giữa nhiều sensor, ngày và shard.
+**The table does not sort across multiple partitions automatically.** CQL `ORDER BY measured_at DESC` only orders within the server-supported clustering order; never treat it as a global `ORDER BY` across sensors, days, and shards.
 
-## 4. Bucketing: bắt buộc thống nhất đồng hồ và biên thời gian
+## 4. Bucketing: Enforcing Clock and Time-Boundary Consistency
 
-Chọn **UTC** làm múi giờ xác định `bucket_day`:
+Choose **UTC** as the timezone for determining `bucket_day`:
 
 ```java
 import java.time.Instant;
@@ -99,56 +99,56 @@ static LocalDate utcBucket(Instant measuredAt) {
 }
 ```
 
-Với truy vấn khoảng **nửa mở** `[fromInclusive, toExclusive)`:
+With a **half-open** range query `[fromInclusive, toExclusive)`:
 
-- Bao gồm row có `measured_at >= fromInclusive`.
-- Loại row có `measured_at >= toExclusive`.
-- Một sự kiện ở đúng biên kết thúc của ngày hôm trước nằm ở **bucket ngày mới**, không được đếm hai lần.
-- Nếu API nhận ngày local của người dùng, chuyển sang `Instant` bằng một timezone **được chỉ định rõ** trước khi lập kế hoạch các bucket UTC; không lấy timezone mặc định của server.
+- Include rows with `measured_at >= fromInclusive`.
+- Exclude rows with `measured_at >= toExclusive`.
+- An event landing on the exact end boundary of the previous day belongs to the **new day bucket**, avoiding double counting.
+- If the API accepts a user's local date, convert it to `Instant` using an **explicitly specified timezone** before planning UTC buckets; never rely on the server's default timezone.
 
-Ví dụ:
+Example:
 
 ```text
 from = 2026-11-23T16:00:00Z
 to   = 2026-11-26T00:00:00Z       (exclusive)
 
-Những bucket UTC cần xét:
+UTC buckets to inspect:
   2026-11-23, 2026-11-24, 2026-11-25
 
-Không có bucket 2026-11-26 vì to là thời điểm đầu ngày 26
-và biên to được loại trừ.
+No 2026-11-26 bucket because 'to' is the start of Nov 26
+and the 'to' bound is exclusive.
 ```
 
-Cột CQL `timestamp` thông dụng có độ chính xác millisecond. Nếu request API nhận nanosecond, phải **chuẩn hóa/validate độ chính xác** trước khi bind hoặc so sánh. Một cách an toàn trong ví dụ là yêu cầu `from` và `to` nằm đúng millisecond boundary; không âm thầm làm tròn khiến row ở biên bị lọt hoặc mất.
+Standard CQL `timestamp` columns hold millisecond precision. If an API request includes nanoseconds, **normalize/validate precision** before binding or comparing. A safe rule in this example is requiring `from` and `to` to align on millisecond boundaries; avoid silent rounding that causes boundary rows to slip in or out.
 
-**Không dùng giờ local để tự cộng “24 giờ = một ngày lịch”** khi tính bucket qua ngày đổi giờ mùa hè (DST). Tách việc xác định `LocalDate` trong timezone của nghiệp vụ và việc tính Instant boundary; với bucket UTC thì ranh giới ngày luôn rõ.
+**Do not use local time and assume “24 hours = one calendar day”** when computing buckets across daylight saving time (DST) transitions. Separate resolving a `LocalDate` in the business timezone from computing `Instant` boundaries; with UTC buckets, day boundaries are always unambiguous.
 
-## 5. Lập kế hoạch số partition trước khi truy vấn
+## 5. Planning Partition Count Before Querying
 
-Nếu:
+If:
 
-- `D` = số bucket ngày trong khoảng;
-- `S` = số sensor đã được xác thực và cấp quyền;
-- `H` = số shard cần đọc mỗi sensor-ngày;
+- `D` = number of daily buckets in the range;
+- `S` = number of authenticated and authorized sensors;
+- `H` = number of shards to read per sensor-day;
 
-thì số partition dự kiến tối đa là:
+then the maximum expected partition count is:
 
 ```text
 M = D × S × H
 ```
 
-Ví dụ:
+Examples:
 
-| Khoảng | Số sensor | Shard mỗi ngày | Partition cần đọc |
+| Range | Sensors | Shards per Day | Partitions to Read |
 |---|---:|---:|---:|
-| 2 ngày | 1 | 1 | 2 |
-| 7 ngày | 2 | 2 | 28 |
-| 14 ngày | 10 | 4 | 560 |
-| 30 ngày | 50 | 4 | 6.000 |
+| 2 days | 1 | 1 | 2 |
+| 7 days | 2 | 2 | 28 |
+| 14 days | 10 | 4 | 560 |
+| 30 days | 50 | 4 | 6,000 |
 
-Ngay cả với `LIMIT 20` trong mỗi SELECT, trường hợp 6.000 partition có thể phải phát rất nhiều request. **Không được biến mọi yêu cầu “7 ngày” thành một fan-out không giới hạn**.
+Even with `LIMIT 20` on every SELECT, the 6,000-partition case fires a huge number of requests. **Never turn every “7-day” request into an unbounded fan-out**.
 
-Ví dụ chính sách API:
+Example API policy:
 
 ```text
 MAX_GROUPS       = 32 partitions / request
@@ -156,132 +156,132 @@ MAX_OUTPUT_ROWS  = 100
 MAX_IN_FLIGHT    = 4 Cassandra requests
 MAX_PAGE_SIZE    = 32 rows / request page
 MAX_PAGES_GROUP  = 16
-REQUEST_DEADLINE = theo SLO của endpoint
+REQUEST_DEADLINE = per endpoint SLO
 ```
 
-Các ngưỡng trên **chỉ là minh họa**, không phải giá trị khuyến nghị chung. Chọn dựa trên RF/CL, độ lớn row, p95/p99, loại ổ đĩa, cluster topology và tốc độ ingest.
+These thresholds are **illustrative only**, not universal recommendations. Choose them based on RF/CL, row sizes, p95/p99, disk type, cluster topology, and ingest rates.
 
-Khi `M > MAX_GROUPS`, lựa chọn đúng là **từ chối/thu hẹp truy vấn** hoặc dùng một index/projection chuyên cho timeline; không được tự bỏ bớt nhóm ngày/sensor rồi vẫn trả kết quả như thể đã đọc đủ toàn bộ phạm vi.
+When `M > MAX_GROUPS`, the right action is to **reject/narrow the query** or use a timeline-specific index/projection; never drop day/sensor groups silently and return results pretending the entire requested range was read.
 
-## 6. Khi nào chỉ cần ghép tuần tự các bucket theo ngày?
+## 6. When Is Sequential Daily Bucket Traversal Sufficient?
 
-Nếu **một sensor**, **không shard**, các row được đặt vào bucket **đúng theo `measured_at` UTC**, và mỗi bucket được đọc **DESC** theo `measured_at, event_seq`, thì mọi sự kiện của ngày mới hơn chắc chắn không cũ hơn sự kiện của ngày trước.
+If there is **one sensor**, **no sharding**, rows are placed in buckets **strictly by `measured_at` UTC**, and each bucket is read **DESC** by `measured_at, event_seq`, then every event on a newer day is guaranteed not to be older than events from the previous day.
 
 ```text
-Bucket ngày 25 (DESC): 09:05, 08:40, 08:00
-Bucket ngày 24 (DESC): 23:59, 19:20
-Bucket ngày 23 (DESC): 22:00, 12:10
+Bucket Nov 25 (DESC): 09:05, 08:40, 08:00
+Bucket Nov 24 (DESC): 23:59, 19:20
+Bucket Nov 23 (DESC): 22:00, 12:10
 
-Timeline DESC đúng:
-  ngày 25 → ngày 24 → ngày 23
+Valid DESC timeline:
+  Nov 25 → Nov 24 → Nov 23
 ```
 
-Thuật toán đơn giản:
+Simple algorithm:
 
-1. Liệt kê các ngày từ mới nhất về cũ nhất.
-2. Trong mỗi ngày, đọc đúng partition và các row hợp lệ theo DESC.
-3. Emit tối đa K row, chỉ chuyển sang ngày cũ hơn khi chưa đủ.
-4. Dừng khi đã đủ K hoặc hết khoảng; vẫn phải tuân hạn mức số ngày/page/deadline.
+1. Enumerate days from newest to oldest.
+2. Within each day, read the exact partition and valid rows in DESC order.
+3. Emit up to K rows, stepping into an older day only when fewer than K rows have been collected.
+4. Stop once K rows are gathered or the range is exhausted; still enforce day/page/deadline caps.
 
-Điểm mạnh là **early termination**: nếu ngày 25 đã có đủ 50 row thì không cần query ngày 24 và 23. Nhưng điều kiện đúng chỉ khi **bucket bám theo timestamp dùng để sort**; nếu bucket dựa vào thời điểm ingest còn sort bằng event time, một event gửi muộn có thể nằm trong bucket mới nhưng có timestamp cũ, phá vỡ giả định nối ngày.
+Its strength is **early termination**: if Nov 25 already holds 50 rows, Nov 24 and Nov 23 never need to be queried. However, correctness holds only when **buckets follow the exact timestamp used for sorting**; if buckets use ingest time while sorting uses event time, a late event can land in a newer bucket with an older timestamp, breaking day-chaining assumptions.
 
-**Nhiều sensor hoặc nhiều shard cùng ngày phải merge**, không nối lần lượt từng sensor/shard.
+**Multiple sensors or multiple shards on the same day must be merged**, never concatenated sensor by sensor or shard by shard.
 
-## 7. Vì sao CONCAT từng nhóm sẽ cho timeline sai?
+## 7. Why Concatenating Groups Produces a Broken Timeline
 
-Giả sử cùng ngày có hai shard:
+Suppose two shards exist on the same day:
 
 ```text
-Shard 0 (đã DESC):
+Shard 0 (already DESC):
   10:05 seq=8
   10:01 seq=7
 
-Shard 1 (đã DESC):
+Shard 1 (already DESC):
   10:05 seq=9
   10:03 seq=5
 ```
 
-Nếu ghép `shard0 + shard1` thì kết quả là:
+Appending `shard0 + shard1` yields:
 
 ```text
 10:05 (shard0)
 10:01 (shard0)
-10:05 (shard1)  <-- quay ngược thời gian!
+10:05 (shard1)  <-- jumps backward in time!
 10:03 (shard1)
 ```
 
-Muốn thứ tự chung ổn định, cần comparator toàn cục. Trong ví dụ dưới đây ta chọn:
+For a consistent total order, a global comparator is needed. In the example below, we choose:
 
 ```text
 1. measured_at DESC
-2. sensor_id (UUID canonical string) ASC khi timestamp bằng nhau
+2. sensor_id (canonical UUID string) ASC on timestamp ties
 3. shard_id ASC
-4. bucket_day DESC (tie-break phụ, thường đã suy ra từ time)
+4. bucket_day DESC (secondary tie-break, usually implied by time)
 5. event_seq DESC
 ```
 
-Comparator là **hợp đồng của ứng dụng**, không phải CQL ORDER BY được thực hiện xuyên nhiều partition. Nó phải **phù hợp với thứ tự trong từng partition**: với sensor/day/shard cố định, các trường khác là hằng; chỉ còn `measured_at DESC, event_seq DESC` nên khớp clustering order.
+This comparator is **an application contract**, not a CQL `ORDER BY` executed across partitions. It must **align with intra-partition ordering**: for a fixed sensor/day/shard, the other fields are constant, leaving `measured_at DESC, event_seq DESC` which matches the clustering order.
 
-Khi hai row giống hệt toàn bộ primary key, Cassandra coi đó là **cùng một row** và các lần ghi là upsert. Nếu muốn hai sự kiện trùng timestamp vẫn là hai row, `event_seq` hoặc một clustering identifier khác phải đủ để phân biệt. Nếu sequence có thể va chạm, cần sửa mô hình khóa trước khi viết merge.
+When two rows share the exact full primary key, Cassandra treats them as **the same row** and writes act as upserts. If two same-timestamp events must remain separate rows, `event_seq` or another clustering identifier must distinguish them. If sequences can collide, fix the key model before writing merge logic.
 
-## 8. K-way merge bằng PriorityQueue
+## 8. K-Way Merge with `PriorityQueue`
 
-Với `M` luồng, **mỗi luồng đã được sắp xếp**, k-way merge lấy **row đầu tiên của mỗi luồng** đưa vào heap ưu tiên:
+With `M` streams where **each stream is already sorted**, a k-way merge puts the **first row of each stream** into a priority heap:
 
 ```mermaid
 flowchart TD
-    A["M partition với rows DESC"] --> B["Lấy head mỗi partition"]
-    B --> C["PriorityQueue: head mới nhất lên đầu"]
-    C --> D["Pop 1 row và emit"]
-    D --> E{"Đủ K row?"}
-    E -->|Có| F["Trả top-K"]
-    E -->|Chưa| G["Đẩy row kế của cùng partition"]
+    A["M partitions with DESC rows"] --> B["Take head of each partition"]
+    B --> C["PriorityQueue: newest head on top"]
+    C --> D["Pop 1 row and emit"]
+    D --> E{"Reached K rows?"}
+    E -->|Yes| F["Return top-K"]
+    E -->|No| G["Push next row from same partition"]
     G --> C
 ```
 
-Mỗi lần pop:
+On every pop:
 
-1. Row ở đỉnh heap là row mới nhất trong số **tất cả head hiện tại**.
-2. Vì từng luồng sắp xếp DESC, không có row ở sâu bên trong luồng nào mới hơn head của luồng đó.
-3. Sau khi pop từ luồng X, chỉ cần đưa **head tiếp theo của X** vào heap.
-4. Dừng sau K lần pop hoặc khi heap rỗng.
+1. The row at the top of the heap is the newest among **all current heads**.
+2. Because each stream is sorted DESC, no row deeper in any stream can be newer than that stream's head.
+3. After popping from stream X, push only **the next head of X** into the heap.
+4. Stop after K pops or when the heap is empty.
 
-Nếu giữ tối đa một head mỗi luồng, heap có `O(M)` phần tử; merge K kết quả mất khoảng `O((M+K) log M)` thao tác heap, ngoài chi phí fetch mạng. Với một phiên bản đơn giản tải trước tới K row từ mỗi partition, bộ nhớ tạm tăng lên `O(M×K)`, nhưng vẫn **có trần** nếu M và K được validate.
+Keeping at most one head per stream bounds the heap to `O(M)` elements; merging K results takes about `O((M+K) log M)` heap operations, aside from network fetch costs. A simpler variant that preloads up to K rows from each partition uses `O(M×K)` temporary memory, which remains **bounded** when M and K are strictly validated.
 
-## 9. Vì sao đọc tối đa K hàng mỗi partition đủ để tìm top-K?
+## 9. Why Reading at Most K Rows per Partition Suffices for Top-K
 
-Một tối ưu đơn giản: mỗi partition chỉ cần trả tối đa **K row mới nhất trong phạm vi truy vấn**, rồi merge tất cả và lấy K đầu.
+A straightforward optimization: each partition only needs to return at most its **K latest rows within the query range**, then merge all of them and take the first K.
 
-**Chứng minh:** giả sử một row `r` đứng ở vị trí thứ `K+1` trong một partition đã sắp xếp theo cùng comparator toàn cục. Đã có ít nhất **K row khác của chính partition ấy** đứng trước `r`. Vì các row này cũng đứng trước `r` trong thứ tự toàn cục, `r` **không thể** thuộc top-K chung. Vậy không cần lấy quá K row của bất kỳ partition nào để tính top-K.
+**Proof:** suppose a row `r` sits at position `K+1` inside a partition sorted by the same global comparator. At least **K other rows from that same partition** already precede `r`. Since those rows also precede `r` in the global order, `r` **cannot** belong to the global top-K. Hence, no partition ever needs to yield more than K rows to compute top-K.
 
-Điều kiện để lập luận đúng:
+Conditions for this argument to hold:
 
-- Các partition cần xét được liệt kê **đầy đủ**.
-- Thứ tự của mỗi partition tương thích với comparator toàn cục.
-- Điều kiện thời gian/lọc của mỗi query là đúng và đồng nhất.
-- Không âm thầm bỏ qua một query thất bại.
-- Tập dữ liệu không thay đổi đáng kể trong lúc đọc **nếu** ứng dụng đòi kết quả như một snapshot; Cassandra không mặc định cung cấp snapshot nhất quán xuyên các partition.
+- Every relevant partition is enumerated **completely**.
+- Each partition's ordering agrees with the global comparator.
+- Time/filter predicates are identical and accurate across every query.
+- Failed queries are never silently skipped.
+- The dataset does not mutate substantially mid-read **if** the application expects snapshot-like results; Cassandra does not provide cross-partition snapshot isolation by default.
 
-**Giới hạn:** K per partition là trần **số row sống trả về**, không phải trần I/O vật lý. Cassandra có thể phải duyệt tombstone/SSTable để tìm các row sống, nên cần giám sát tombstones và partition size.
+**Caveat:** K per partition bounds **live rows returned**, not physical I/O. Cassandra may still traverse tombstones/SSTables to find those live rows, so monitor tombstones and partition sizes.
 
-## 10. LIMIT không phải page size và không phải global LIMIT
+## 10. `LIMIT` Is Neither Page Size Nor a Global `LIMIT`
 
-| Thuộc tính | Phạm vi | Kết luận đúng |
+| Property | Scope | Accurate Conclusion |
 |---|---|---|
-| `LIMIT 50` trong SELECT trên một partition | Kết quả query **của partition đó** | Không phải global 50 trên 10 partitions |
-| `PER PARTITION LIMIT` | Giới hạn số row trong mỗi partition của query nếu cú pháp hợp lệ | Không tự sắp xếp toàn cục |
-| Driver `setPageSize(32)` | Kích thước **mỗi network page**, là gợi ý | Không phải tổng số row được trả |
-| `AsyncResultSet.currentPage()` | Chỉ các row ở response trang hiện tại | Chưa chắc đã có đủ LIMIT rows |
-| `AsyncResultSet.fetchNextPage()` | Yêu cầu trang kế tiếp của **query ấy** | Không tiếp tục một query khác |
-| Output `topK=50` ở service | Danh sách đã merge từ tất cả nhóm | Chỉ đúng nếu mọi nhóm cần xét đã được xử lý |
+| `LIMIT 50` in a single-partition SELECT | Result of **that partition's query** | Not a global 50 across 10 partitions |
+| `PER PARTITION LIMIT` | Caps rows per partition within a query if syntax is valid | Does not globally sort |
+| Driver `setPageSize(32)` | Target size **per network page** (a hint) | Not the total rows returned |
+| `AsyncResultSet.currentPage()` | Only rows in the current page response | May not hold all `LIMIT` rows yet |
+| `AsyncResultSet.fetchNextPage()` | Requests the next page of **that query** | Does not advance another query |
+| Service output `topK=50` | Merged list from all groups | Valid only if every required group was processed |
 
-Ví dụ dùng `LIMIT 50` và `setPageSize(20)` có thể cần nhiều page để lấy tối đa 50 row từ **một partition**. Cassandra có thể trả ít hơn số gợi ý trên một page, nên code không được giả định “LIMIT bằng page size thì chỉ có một page”.
+For instance, `LIMIT 50` with `setPageSize(20)` can take multiple pages to retrieve up to 50 rows from **one partition**. Cassandra may return fewer rows than the page-size hint on a page, so code must never assume “LIMIT equals page size means only one page”.
 
-**Không dùng `SELECT ... WHERE bucket_day IN (...) ORDER BY measured_at DESC LIMIT 50` rồi kỳ vọng server trả global top-50 giữa nhiều partition.** Với composite partition key và nhiều sensor/shard, các ràng buộc CQL và thứ tự giữa partition không cung cấp hợp đồng ấy. Việc đưa `IN` vào một phần khóa không thay thế kế hoạch fan-out/merge.
+**Never run `SELECT ... WHERE bucket_day IN (...) ORDER BY measured_at DESC LIMIT 50` expecting the server to return global top-50 across partitions.** With composite partition keys and multiple sensors/shards, CQL restrictions and cross-partition ordering do not provide that contract. Putting `IN` on part of a key does not replace fan-out/merge planning.
 
-## 11. Java model và comparator chung cho bài thực hành
+## 11. Java Models and Shared Comparator for Practice
 
-Đoạn code dùng **Java 17+** và Apache Cassandra Java Driver **4.x**, package `com.datastax.oss.driver.api.core.*`. Giả định mỗi partition chứa event có cùng tenant/sensor/day/shard.
+Code snippets use **Java 17+** and Apache Cassandra Java Driver **4.x**, package `com.datastax.oss.driver.api.core.*`. Each partition is assumed to hold events sharing tenant/sensor/day/shard.
 
 ```java
 import java.time.Instant;
@@ -322,19 +322,19 @@ public final class ReadingOrder {
 }
 ```
 
-Các record/class `public` cần nằm trong file Java riêng khi đưa vào project. Comparator có thể chọn quy tắc tie-break khác nhưng phải:
+Each `public` record/class should reside in its own Java file in a real project. The comparator can choose different tie-breaking rules, provided it is:
 
-- **Ổn định qua các lần gọi API**.
-- Đồng nhất giữa data sources và các lần phân trang.
-- Sắp xếp đúng **trong từng luồng** theo thứ tự clustering mà Cassandra trả về.
-- Không dựa vào thứ tự query hoàn tất hoặc thứ tự phần tử từ một `HashMap`.
-- Định danh row rõ ràng để có thể **deduplicate** nếu kiến trúc lưu sự kiện có thể xuất hiện ở nhiều projection.
+- **Consistent across API calls**.
+- Uniform across data sources and pagination calls.
+- Aligned **within each stream** with the clustering order returned by Cassandra.
+- Independent of query completion order or `HashMap` iteration order.
+- Unambiguously identifying rows so **deduplication** is possible if events appear across multiple projections.
 
-**Không dùng Java `Instant` với nano không được bảo toàn bởi cột Cassandra `timestamp` để phân biệt hai event cùng millisecond**; `eventSeq` có vai trò tie-break của dữ liệu.
+**Never use sub-millisecond Java `Instant` nanoseconds not preserved by CQL `timestamp` to distinguish same-millisecond events**; `eventSeq` serves as the data tie-breaker.
 
-## 12. Đọc một partition bất đồng bộ với giới hạn hàng và trang
+## 12. Reading One Partition Asynchronously with Row and Page Caps
 
-Bước thứ nhất của chiến lược “load tối đa K mỗi nhóm, rồi merge” là một method lấy **tối đa K live rows** từ một partition đã biết. Nó phải chủ động đọc các page sau nếu server chỉ trả một phần.
+The first building block of “load up to K per group, then merge” is a method fetching **at most K live rows** from a known partition. It must actively fetch subsequent pages if the server returns partial pages.
 
 ```java
 import java.time.Duration;
@@ -428,21 +428,21 @@ public final class BoundedTimeSeriesDao {
                 consumePage(next, group, rows, k, pagesRead + 1));
     }
 
-    // loadWaves(), mergeTopK() và newest() ở các mục tiếp theo.
+    // loadWaves(), mergeTopK(), and newest() follow in subsequent sections.
 }
 ```
 
-Lớp ví dụ **chưa kết thúc hoàn chỉnh** vì các method tiếp theo được bổ sung ở mục 13–14; khi copy các đoạn code phải **ghép vào cùng class**. Các imports của method kế tiếp được bổ sung tương ứng.
+This example class is **not yet complete** because subsequent methods are added in Sections 13–14; when copying snippets, **combine them into the same class**. Imports for subsequent methods are noted alongside them.
 
-**Tại sao phải có `MAX_PAGES_PER_GROUP`?** `pageSize` là gợi ý, dữ liệu nhiều tombstone hoặc page nhỏ có thể gây nhiều lượt fetch. Nếu vượt ngân sách, code trả **failure rõ ràng** chứ không trả danh sách thiếu rồi báo đã hoàn tất. Trong production còn cần overall deadline và metrics theo page.
+**Why enforce `MAX_PAGES_PER_GROUP`?** `pageSize` is only a hint; heavy tombstones or small pages can trigger many round-trips. Exceeding the budget returns an **explicit failure** rather than returning an incomplete list claiming success. Production code also needs an overall deadline and per-page metrics.
 
-**Không gọi `join()` trong callback I/O để chờ trang kế.** `thenCompose` nối tiếp request bất đồng bộ mà không block luồng. `row` được map ngay khi xử lý từng trang; nếu mapping nặng, offload sang bounded executor.
+**Never call `join()` inside an I/O callback to wait for the next page.** `thenCompose` chains asynchronous requests without blocking threads. Rows are mapped as each page arrives; if mapping is CPU-heavy, offload to a bounded executor.
 
-## 13. Giới hạn số request đồng thời bằng wave bất đồng bộ
+## 13. Limiting Concurrent Requests Using Asynchronous Waves
 
-Một phương pháp dễ đọc là chia `M` partition thành các **wave**, mỗi wave có tối đa `C` query độc lập. Sau khi cả wave hoàn tất, mới phát wave tiếp theo. Đây là **bounded concurrency** nhưng chưa tối ưu throughput tối đa vì phải đợi query chậm nhất trong wave.
+An easy-to-read approach splits `M` partitions into **waves**, each firing at most `C` independent queries. Only after the entire wave completes does the next wave start. This provides **bounded concurrency**, though it does not maximize throughput since each wave waits on its slowest query.
 
-Thêm method sau vào `BoundedTimeSeriesDao`:
+Add this method to `BoundedTimeSeriesDao`:
 
 ```java
 import java.util.ArrayList;
@@ -481,7 +481,7 @@ private CompletionStage<List<List<Reading>>> loadWaves(
 
     return CompletableFuture.allOf(futures)
         .thenCompose(ignored -> {
-            // allOf đã hoàn tất thành công: getNow KHÔNG chờ.
+            // allOf completed normally: getNow does NOT block.
             for (CompletableFuture<List<Reading>> future : wave) {
                 loaded.add(future.getNow(null));
             }
@@ -492,19 +492,19 @@ private CompletionStage<List<List<Reading>>> loadWaves(
 }
 ```
 
-Ý nghĩa:
+Key properties:
 
-- Chỉ có tối đa `maxConcurrent` query `executeAsync` được phát trong một wave.
-- Nếu một query hoàn tất ngoại lệ, `allOf` hoàn tất ngoại lệ; bước merge **không chạy**, nên không âm thầm coi partition lỗi như partition không có dữ liệu.
-- `future.getNow(null)` được gọi **sau khi `allOf` thành công**; không block Driver I/O thread. Mã không dùng `join()`/`get()` để đợi I/O trong callback.
-- Các `List<Reading>` được giữ trong `loaded` để merge; với `M<=32` và `K<=100`, số row được giữ trong các danh sách tối đa khoảng **3.200**, chưa tính internal page/driver buffers.
-- Bởi vì wave chỉ thêm vào `loaded` sau khi tất cả futures cùng wave đã hoàn tất, mutation của danh sách này không xảy ra đồng thời từ nhiều query callbacks.
+- At most `maxConcurrent` `executeAsync` queries are dispatched per wave.
+- If any query completes exceptionally, `allOf` fails; the merge step **does not run**, preventing a failed partition from being treated silently as empty.
+- `future.getNow(null)` runs **after `allOf` succeeds**; it never blocks Driver I/O threads. No `join()`/`get()` blocks on I/O inside callbacks.
+- The `List<Reading>` streams sit in `loaded` for merging; with `M<=32` and `K<=100`, buffered rows stay capped around **3,200**, excluding internal page/driver buffers.
+- Because the wave appends to `loaded` only after all futures in that wave finish, concurrent mutation from multiple query callbacks cannot happen.
 
-**Giới hạn:** nhiều wave có overhead chờ query chậm nhất. Khi cần throughput cao hơn, có thể viết scheduler “sliding window” phát query mới ngay khi một query hoàn tất, dùng `Semaphore`/work queue hoặc Reactor `flatMap(..., concurrency)`. Nhưng không nên đánh đổi tính đơn giản thành queue không giới hạn hoặc callback nặng chạy trên driver thread.
+**Limitation:** wave execution pays the tail latency of the slowest query in each wave. When higher throughput is needed, build a “sliding window” scheduler dispatching a new query as soon as one finishes, using a `Semaphore`/work queue or Reactor `flatMap(..., concurrency)`. Never trade simplicity for unbounded queues or heavy callbacks on driver threads.
 
-## 14. Hợp nhất danh sách đã sắp xếp bằng heap
+## 14. Merging Sorted Lists with a Heap
 
-Sau khi lấy tối đa K row từ mỗi group, ta có `List<List<Reading>>`, mỗi danh sách **đã được Cassandra sắp xếp theo clustering order**. Dùng `PriorityQueue` để hợp nhất:
+After fetching up to K rows from each group, we hold `List<List<Reading>>`, each **already sorted by Cassandra in clustering order**. Use a `PriorityQueue` to merge:
 
 ```java
 import java.util.ArrayList;
@@ -554,15 +554,15 @@ static List<Reading> mergeTopK(
 }
 ```
 
-Method `mergeTopK` được đặt trong `BoundedTimeSeriesDao` hoặc một utility class tùy cấu trúc project. Method không truy cập Cassandra; nó là **pure function** trên dữ liệu có thứ tự nên rất dễ unit test.
+Place `mergeTopK` inside `BoundedTimeSeriesDao` or a utility class depending on project structure. The method never touches Cassandra; it is a **pure function** over sorted inputs and trivial to unit test.
 
-**Độ phức tạp:** giả sử M danh sách với tổng số row đã tải tối đa M×K; khởi tạo heap O(M log M), sau đó tối đa K vòng pop/push với O(log M) mỗi vòng. Bộ nhớ riêng của heap là O(M) và output O(K). Tổng bộ nhớ của **chiến lược prefetch trước rồi merge** vẫn O(M×K) vì giữ các danh sách row; điều này chấp nhận được **chỉ khi M và K được giới hạn nghiêm ngặt**.
+**Complexity:** given M lists holding at most M×K rows total, heap initialization takes O(M log M), followed by up to K pop/push rounds at O(log M) each. The heap itself takes O(M) memory and output O(K). Total memory for this **prefetch-then-merge strategy** remains O(M×K) because row lists are retained; this is acceptable **only when M and K are strictly bounded**.
 
-**Quan trọng:** `PriorityQueue` không tự loại duplicate. Nếu cùng sự kiện nghiệp vụ bị ghi vào nhiều projection và đọc trùng qua các streams, cần có event ID toàn cục và chính sách dedup **trước khi đếm đủ K**, có thể phải fetch thêm để đủ K bản ghi duy nhất. Không lấy `K` row rồi dedup tùy tiện và báo thiếu trong khi dữ liệu nguồn vẫn còn.
+**Important:** `PriorityQueue` does not deduplicate automatically. If the same business event can be written across multiple projections and read twice across streams, use a global event ID and deduplicate **before counting K items**, potentially fetching extra rows to reach K unique records. Never fetch `K` rows, deduplicate afterward, and return short results while valid source data still exists.
 
-## 15. Điểm vào của DAO: validate rồi đọc và merge
+## 15. DAO Entry Point: Validate, Load, and Merge
 
-Phương thức public của DAO:
+Public DAO method:
 
 ```java
 import java.time.Instant;
@@ -601,38 +601,38 @@ public CompletionStage<List<Reading>> newest(
 }
 ```
 
-Đây là **API nội bộ**, chỉ nhận `groups` đã được **planner phía server** tạo từ tenant và sensor được cấp quyền. Không chuyển trực tiếp danh sách partition tùy ý từ JSON request vào method rồi coi việc có `MAX_GROUPS` là đủ để ngăn truy cập chéo tenant.
+This is an **internal API** accepting only `groups` built by a **server-side planner** from an authenticated tenant and authorized sensors. Never pass an arbitrary partition list straight from a JSON request into this method assuming `MAX_GROUPS` prevents cross-tenant access.
 
-Các điều kiện cần thêm ở service boundary:
+Additional checks at the service boundary:
 
-1. Mọi `Group` có cùng `tenantId` được xác thực.
-2. Mỗi `sensorId` thuộc tenant/role và nằm trong tập sensor đã được duyệt.
-3. `day` nằm trong các bucket được tính từ `[from, to)`; `shard` thuộc tập shard hiện có của schema/version.
-4. Không có `Group` trùng nhau, nếu không dữ liệu có thể bị xuất hiện hai lần trong merge.
-5. `from`/`to` có độ chính xác phù hợp CQL `timestamp` và không vượt retention.
-6. Request bị từ chối nếu số partition dự kiến vượt ngân sách; không âm thầm cắt danh sách.
-7. Tổng thời gian request có deadline; nếu hết hạn phải báo lỗi hoặc explicit partial response.
-8. Trong production, quản lý `CqlSession` bằng Spring Boot và dùng test xác nhận mọi query được bind đúng partition key.
+1. Every `Group` shares the single authenticated `tenantId`.
+2. Every `sensorId` belongs to the tenant/role and authorized sensor set.
+3. Each `day` falls inside buckets derived from `[from, to)`; each `shard` belongs to the active schema/version's shard set.
+4. No duplicate `Group` entries exist, otherwise rows appear twice in the merge.
+5. `from`/`to` align with CQL `timestamp` precision and stay within retention.
+6. Reject requests whose planned partition count exceeds budget; never truncate the list silently.
+7. Enforce an overall request deadline; on expiration, return an error or explicit partial response.
+8. In production, manage `CqlSession` lifecycle via Spring Boot and verify via tests that every query binds the full partition key.
 
-**Sự chính xác của top-K phụ thuộc planner.** `BoundedTimeSeriesDao` có thể merge chính xác những nhóm **được giao**, nhưng nếu planner bỏ một nhóm có dữ liệu mới hơn thì kết quả không còn đúng đối với phạm vi người dùng yêu cầu.
+**Top-K correctness depends on the planner.** `BoundedTimeSeriesDao` merges whatever groups it **is given**, so if the planner omits a group containing newer data, the result is wrong for the requested user scope.
 
-## 16. Planner: từ thời gian, danh sách sensor và shard ra các Group
+## 16. Planner: Turning Time Range, Sensors, and Shards into `Group`s
 
-Tầng service không nên tự tạo Group từ giá trị tùy ý. Hợp đồng đầu vào:
+The service layer must never assemble `Group`s from unchecked inputs. Input contract:
 
 ```text
-actor/tenant từ authentication
-authorizedSensorIds: danh sách sensor user được phép đọc
+actor/tenant from authentication
+authorizedSensorIds: sensors the user is permitted to read
 fromInclusive: Instant
 toExclusive: Instant
-k: số hàng mong muốn
-shardLayout: tập shard theo version của schema
+k: desired row count
+shardLayout: shard set per schema version
 ```
 
-Pseudo-code planner:
+Planner pseudocode:
 
 ```java
-// PSEUDOCODE; giả định shardLayout đã được kiểm chứng.
+// PSEUDOCODE; assumes shardLayout is validated.
 validateAuthenticatedTenant(tenantId);
 validateSensorPermissions(tenantId, selectedSensors);
 validateInstantBounds(from, to);       // from < to; millisecond aligned
@@ -672,109 +672,109 @@ for (LocalDate day = firstDay;
 return dao.newest(groups, from, to, k, 4);
 ```
 
-**Lưu ý:** `activeShardCount()` trong pseudo-code giả định số shard không đổi; nếu layout lịch sử thay đổi theo ngày/sensor, phải **tính tổng chính xác** `shardsFor(day,sensor)`, không nhân một số cố định rồi lập kế hoạch thiếu. Tránh `to.minusNanos(1)` với Instant ngoài miền được hỗ trợ; production cần validation trước khi làm toán ngày. `Math.multiplyExact` giúp phát hiện overflow thay vì âm thầm vượt qua budget.
+**Note:** `activeShardCount()` in pseudocode assumes constant shard counts; if historical layouts vary by day/sensor, **sum exact `shardsFor(day, sensor)` counts** rather than multiplying by a fixed number and miscalculating. Guard against `to.minusNanos(1)` on extreme `Instant` bounds; production code should validate bounds before date math. `Math.multiplyExact` catches integer overflow instead of silently bypassing the budget.
 
-Đặc biệt, **không cho client tự chọn `tenant_id` hoặc `shard_id` để đọc partition của người khác**. Tenant ID và schema layout phải đến từ server-side authority.
+In particular, **never let clients specify arbitrary `tenant_id` or `shard_id` values to read someone else's partitions**. Tenant ID and schema layout must come from server-side authority.
 
-## 17. Hai thuật toán nâng cao: đọc tuần tự theo ngày và lazy k-way merge
+## 17. Two Advanced Algorithms: Sequential Daily Reads and Lazy K-Way Merge
 
-Đoạn Java ở các mục trên **đọc tối đa K hàng từ tất cả M nhóm**. Với M nhỏ, cách này đơn giản và bảo đảm đúng top-K. Với dữ liệu rất lớn, có thể tiết kiệm nhiều hơn.
+The Java code above **reads up to K rows from all M groups**. For small M, this is simple and guarantees exact top-K. For larger datasets, more selective reading saves work.
 
-### 17.1. Duyệt ngày mới về ngày cũ (early stop)
+### 17.1. Walking Newest Day to Oldest Day (Early Stop)
 
-Nếu ngày bucket hoàn toàn xác định từ `measured_at`:
+When bucket days derive strictly from `measured_at`:
 
-- Lấy tất cả shard/sensor của **ngày mới nhất**.
-- Merge top-K trong ngày ấy.
-- Nếu đã đủ K row, có thể dừng: ngày cũ hơn không thể chứa timestamp mới hơn.
-- Nếu chưa đủ K, tiếp tục ngày cũ, merge thêm vào kết quả.
-- Cần giới hạn số ngày, số partition/ngày, số request đồng thời và tổng deadline.
+- Fetch all shards/sensors for the **newest day**.
+- Merge top-K within that day.
+- Once K rows are reached, stop: older days cannot hold newer timestamps.
+- If fewer than K rows exist, proceed to the previous day and merge further.
+- Enforce caps on days, partitions/day, concurrent requests, and overall deadline.
 
-**Không** dừng sau khi thấy một sensor của ngày mới đủ K nếu còn sensor/shard khác **trong cùng ngày chưa đọc**: nhóm chưa đọc có thể có K row mới hơn tất cả row đã thấy.
+**Never** stop as soon as one sensor on the newest day hits K rows while other sensors/shards **on the same day remain unread**: an unread group could hold K rows newer than everything seen so far.
 
-### 17.2. Lazy k-way merge (một head mỗi stream)
+### 17.2. Lazy K-Way Merge (One Head per Stream)
 
-Nếu M nhóm đều có thể chứa bản ghi cùng khoảng thời gian, chiến lược nâng cao là:
+When all M groups can hold records in the same window, an advanced strategy is:
 
-1. Fetch một page nhỏ của mỗi nhóm, đưa head của mỗi nhóm vào heap.
-2. Pop head mới nhất và emit.
-3. Khi buffer của nhóm bị pop hết, fetch page kế của **nhóm đó**, rồi mới tiếp tục merge.
-4. Không được emit phần tử kế tiếp nếu một nhóm còn khả năng chứa dữ liệu **mới hơn** nhưng head của nhóm ấy chưa được nạp do I/O chậm.
-5. Dừng sau K row hoặc hết tất cả nhóm; giữ group cursor/paging state nếu cần phân trang toàn cục.
+1. Fetch one small page per group and push each group's head onto the heap.
+2. Pop the newest head and emit it.
+3. When a group's local page buffer empties, fetch the next page **for that group only**, then continue merging.
+4. Never emit the next element while any active group that might contain **newer** data has not yet loaded its head due to slow I/O.
+5. Stop after K rows or when all groups exhaust; retain per-group cursors/paging states if global pagination is required.
 
-Cách này có thể giảm số row đọc xuống gần `O(M+K)` trong trường hợp thuận lợi, thay vì `M×K`. Nhưng cần quản lý **buffer, token, in-flight cap và lỗi từng group** cẩn thận. Về bộ nhớ, giữ một page nhỏ của mỗi nhóm có thể là `O(M×pageSize + K)`.
+In favorable cases, this lowers rows read toward `O(M+K)` instead of `M×K`. However, it demands careful handling of **buffers, tokens, in-flight caps, and per-group errors**. Memory for holding one small page per group is roughly `O(M×pageSize + K)`.
 
-**Nguyên tắc bất biến:** để pop row tiếp theo theo thứ tự toàn cục, phải có **head hợp lệ của mọi luồng chưa cạn**. Nếu group chưa fetch được head vì timeout, không coi nó như empty stream.
+**Invariant:** to pop the next row in global order, you must hold a **valid head from every non-exhausted stream**. If a group fails to load its head due to a timeout, never treat it as an empty stream.
 
-## 18. Global pagination khó hơn pagination của một partition
+## 18. Global Pagination Is Harder Than Single-Partition Pagination
 
-Cassandra Driver cung cấp **paging state của một SELECT**, ví dụ một query đến `(tenant, sensor, day, shard)`. Nhưng sau khi merge nhiều query, không có “một paging token Cassandra” tự động biểu diễn vị trí toàn cục.
+The Cassandra Driver gives a **paging state for one SELECT**, such as one query to `(tenant, sensor, day, shard)`. After merging multiple queries, there is no single “Cassandra paging token” that represents the global position automatically.
 
-Giả sử đã fetch page của shard A gồm 32 rows nhưng mới emit 3 rows từ A; shard B cũng đã fetch 32 nhưng chưa emit row nào. Nếu chỉ lưu `pagingState` của A và B và bỏ những row chưa emit, lần tiếp tục có thể **nhảy mất** các row còn trong page cũ.
+Suppose shard A fetched a 32-row page and emitted only 3 rows, while shard B fetched 32 rows and emitted none. Saving only the `pagingState` of A and B while discarding unconsumed rows causes subsequent pages to **skip data**.
 
-Để xây continuation đúng, cần giữ:
+To build correct continuation, preserve:
 
-- **Danh sách nhóm/plan** được bảo vệ và được cấp quyền.
-- **Query bounds, filter và comparator version** bất biến.
-- **Cursor hoặc paging state riêng** của từng query.
-- **Các row đã fetch nhưng chưa emit**, hoặc một cách có thể tái tạo chúng bằng keyset/cursor được thử nghiệm chính xác.
-- Thông tin row cuối đã emit để tránh duplicate giữa những lần gọi.
-- Hạn sử dụng và ràng buộc tenant/auth; schema/shard-layout version khi cần.
+- **The validated and authorized group/plan list**.
+- **Immutable query bounds, filters, and comparator version**.
+- **Individual cursors or paging states** per query.
+- **Fetched-but-unconsumed rows**, or a thoroughly tested keyset/cursor mechanism capable of reconstructing them accurately.
+- Last emitted row info to prevent cross-call duplicates.
+- Expiration and tenant/auth bindings; schema/shard-layout version if needed.
 
-Hai kiến trúc:
+Two architectures:
 
-| Phương án | Lợi điểm | Đánh đổi |
+| Approach | Strengths | Trade-Offs |
 |---|---|---|
-| **Cursor server-side** lưu trạng thái các luồng trong kho tạm có TTL | Dễ giữ buffer/paging state đúng, token client nhỏ | Cần quản lý state, scale-out, expire, cleanup |
-| **Cursor stateless có chữ ký** chứa trạng thái/offset cần thiết | Không cần session state server | Có thể phình to với nhiều nhóm; phải ký/mã hóa phù hợp và bảo vệ replay |
+| **Server-side cursor** storing stream state in a TTL cache | Easy to preserve buffers/paging states accurately; tiny client token | Requires state management, scale-out, expiration, cleanup |
+| **Signed stateless cursor** embedding required state/offsets | No server session state needed | Can bloat with many groups; must sign/encrypt properly and guard against replay |
 
-**Không khuyến nghị** dùng `page=100` rồi giả lập OFFSET bằng cách fetch bỏ 9.900 row. Cassandra paging là **forward-only**; deep offset có chi phí lớn. Spring Data `CassandraPageRequest`/`Slice` giúp đi tiếp **một query**, không tự merge hàng chục partition.
+**Never** simulate `OFFSET` with `page=100` by fetching and discarding 9,900 rows. Cassandra paging is **forward-only**; deep offsets are expensive. Spring Data `CassandraPageRequest`/`Slice` advances **one query**, and does not automatically merge dozens of partitions.
 
-Một cách đơn giản nếu không cần phân trang toàn cục là API chỉ cho `topK <= 100` và yêu cầu người dùng thu hẹp khoảng để xem tiếp. Đây thường là quyết định sản phẩm/vận hành tốt hơn một hệ thống cursor phức tạp khi use case còn nhỏ.
+A simpler alternative when global pagination is unnecessary is capping the API to `topK <= 100` and asking users to narrow the time window to inspect older data. That is often a better product and operational choice than complex multi-stream cursor machinery for small use cases.
 
-## 19. Dữ liệu có thể thay đổi trong lúc đọc nhiều partition
+## 19. Data Can Change While Reading Multiple Partitions
 
-Khi M query được gửi vào các thời điểm khác nhau, Cassandra **không cung cấp snapshot giao dịch nhất quán toàn cục** giữa tất cả kết quả. Trong lúc đọc:
+When M queries execute at slightly different instants, Cassandra **does not provide a globally consistent transactional snapshot** across all results. Mid-read:
 
-- Event mới có thể được insert vào một bucket đã đọc.
-- TTL có thể hết hạn ở một shard trước khi đọc shard khác.
-- Mutation có thể được xác nhận ở local DC nhưng chưa hội tụ ở remote DC.
-- Update/delete có thể làm kết quả khác giữa hai request.
-- Event đến muộn có timestamp cũ có thể được thêm vào bucket lịch sử trong lúc đang quét.
+- New events may be inserted into an already-read bucket.
+- TTLs may expire on one shard before another shard is read.
+- Mutations may be acknowledged in the local DC before replicating to remote DCs.
+- Updates/deletes may alter results between calls.
+- Late-arriving events with old timestamps may land in historical buckets mid-scan.
 
-Vì thế, top-K được tạo là **hình ảnh quan sát** ở các thời điểm đọc, không phải snapshot ACID nhiều partition. Nếu yêu cầu báo cáo chính xác tại một mốc, có thể cần **watermark, immutable event log, snapshot/versioning hoặc analytics pipeline**.
+Consequently, top-K represents an **observed view** across read instants, not a multi-partition ACID snapshot. When exact point-in-time reporting is required, consider **watermarks, immutable event logs, snapshot/versioning, or analytics pipelines**.
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
-Chỉ hiển thị sự kiện có measured_at < ingestion_watermark.
-Watermark do pipeline cung cấp và có độ trễ công bố rõ ràng.
+Only show events with measured_at < ingestion_watermark.
+The watermark is published by the pipeline with a documented lag.
 ```
 
-Watermark không tự đảm bảo transaction; nó là một công cụ giúp xác định dữ liệu đã tương đối ổn định trong một khoảng khi hệ thống ghi theo luồng. Cần định nghĩa rõ tính trễ, nguồn thời gian và trường hợp backfill.
+Watermarks do not provide transactions on their own; they identify data that has stabilized within a window for streaming ingestion. Clearly specify lateness bounds, clock sources, and backfill handling.
 
-## 20. Late events và thay đổi cách gán bucket
+## 20. Late Events and Bucket Assignment Changes
 
-Một sự kiện đo lúc 23:58 nhưng chỉ được gửi đến server lúc 00:05 ngày hôm sau:
+An event measured at 23:58 that arrives at the server at 00:05 the next day:
 
-| Thuộc tính | Giá trị |
+| Property | Value |
 |---|---|
 | `measured_at` | 2026-11-25T23:58:00Z |
 | `received_at` | 2026-11-26T00:05:00Z |
-| `bucket_day` theo event-time | 2026-11-25 |
-| `bucket_day` theo ingestion-time | 2026-11-26 |
+| `bucket_day` by event time | 2026-11-25 |
+| `bucket_day` by ingestion time | 2026-11-26 |
 
-Nếu ứng dụng **sắp xếp theo measured_at** nhưng **bucket theo received_at**, một bucket ngày 26 có thể chứa sự kiện có measured_at của ngày 25, làm giả định đọc “ngày mới nhất trước sẽ luôn có row mới nhất” **không còn đúng**. Khi đó cần:
+If the app **sorts by `measured_at`** yet **buckets by `received_at`**, a Nov 26 bucket can hold events with Nov 25 `measured_at`, breaking the assumption that “reading the newest day first always yields the newest rows”. In that case, you must:
 
-- Gán bucket theo đúng event-time được sắp xếp; hoặc
-- Cho phép overlap/backfill window có kế hoạch và merge nhiều nhóm; hoặc
-- Dùng bảng/projection khác phù hợp với cách nghiệp vụ tìm kiếm theo received time.
+- Bucket by the exact event time used for sorting; or
+- Plan an explicit overlap/backfill window and merge across multiple groups; or
+- Use a separate table/projection aligned with received-time searches.
 
-Không lặng lẽ đổi quy tắc bucket trên bảng đang có dữ liệu. Nếu migration thay shard count hoặc timezone policy, query planner phải biết **version layout theo thời gian** để đọc cả partition cũ lẫn mới khi cần.
+Never silently alter bucketing rules on a live table. If a migration changes shard counts or timezone policies, the query planner must track **versioned layouts over time** to read both old and new partitions as needed.
 
-## 21. Spring Data Cassandra: mapping, repository và CassandraTemplate
+## 21. Spring Data Cassandra: Mapping, Repositories, and `CassandraTemplate`
 
-Một entity có composite primary key:
+An entity with a composite primary key:
 
 ```java
 import java.io.Serializable;
@@ -822,7 +822,7 @@ public class MeasurementKey implements Serializable {
         ordering = Ordering.DESCENDING)
     private Long eventSeq;
 
-    // Constructor, getters/setters, equals/hashCode cho key.
+    // Constructor, getters/setters, equals/hashCode for the key.
 }
 ```
 
@@ -842,7 +842,7 @@ public class MeasurementEntity {
     @Column("quality")
     private String quality;
 
-    // Constructor/getters/setters cho mapping.
+    // Constructors/getters/setters for mapping.
 }
 ```
 
@@ -856,30 +856,30 @@ public interface MeasurementRepository
 }
 ```
 
-Mã Java rút gọn, cần accessor, constructor và converter theo phiên bản project. Entity mapping giúp **đọc/ghi một partition hoặc entity đúng khóa**, nhưng repository **không tự tạo global top-K merge** của nhiều partition.
+This Java code is abbreviated; add accessors, constructors, and converters per project conventions. Entity mapping supports **reading/writing a partition or keyed entity**, but repositories **do not perform global top-K merges** across partitions automatically.
 
-### Nên dùng API nào để đọc nhiều bucket?
+### Which API Should You Use for Multi-Bucket Reads?
 
-| Tình huống | API phù hợp | Cần làm thêm |
+| Scenario | Suitable API | Extra Work Needed |
 |---|---|---|
-| CRUD theo đủ primary key | Repository | Không có merge toàn cục |
-| Query một bucket với mapped entity | `CassandraTemplate`/`CassandraOperations` | Hợp lệ về partition key, giới hạn row |
-| Dùng repository `Slice` để phân trang một query | Spring Data paging | Mỗi query có continuation riêng |
-| K-way merge nhiều partition với paging/metadata rõ | Java Driver `CqlSession.executeAsync` hoặc custom DAO | Planner, bounded fan-out, merge, cursor |
-| Reactive stream theo nhiều bucket | `ReactiveCassandraOperations`/Reactor | Concurrency cap, sort/merge, error propagation |
+| CRUD by full primary key | Repository | No global merge |
+| Single-bucket query with mapped entities | `CassandraTemplate`/`CassandraOperations` | Valid partition key, row limits |
+| Repository `Slice` for single-query paging | Spring Data paging | Each query holds its own continuation |
+| K-way merge across partitions with explicit paging/metadata | Java Driver `CqlSession.executeAsync` or custom DAO | Planner, bounded fan-out, merge, cursor |
+| Reactive streaming across buckets | `ReactiveCassandraOperations`/Reactor | Concurrency cap, sort/merge, error propagation |
 
-**Không dùng `Sort.by("measuredAt").descending()` trên repository rồi kỳ vọng Cassandra sắp xếp mọi partition.** Sort trong Cassandra bị ràng buộc bởi clustering order, không phải SQL global order. Khi nhiều bucket, service vẫn phải định nghĩa thứ tự hợp nhất.
+**Never pass `Sort.by("measuredAt").descending()` to a repository expecting Cassandra to sort across all partitions.** Cassandra sorting is constrained to clustering order, not SQL global ordering. Across multiple buckets, the service must still define and execute the merge order.
 
-## 22. Reactor và bounded concurrency: lợi ích và bẫy
+## 22. Reactor and Bounded Concurrency: Benefits and Pitfalls
 
-Nếu đã dùng Spring Data Cassandra reactive, có thể biểu diễn một luồng nhóm bằng Reactor:
+If already using reactive Spring Data Cassandra, a group pipeline can be expressed with Reactor:
 
 ```java
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
-// PSEUDOCODE: fetchGroupReactive trả Mono<List<Reading>>
-// và đã xử lý paging/limit đúng cho một partition.
+// PSEUDOCODE: fetchGroupReactive returns Mono<List<Reading>>
+// and properly handles paging/limits for one partition.
 Mono<List<Reading>> merged =
     Flux.fromIterable(groups)
         .flatMap(
@@ -890,41 +890,41 @@ Mono<List<Reading>> merged =
         .map(streams -> mergeTopK(streams, k));
 ```
 
-Điểm đúng:
+What works:
 
-- `flatMap(..., 4)` giới hạn tối đa bốn inner publishers được subscribe đồng thời.
-- `collectList()` chỉ chấp nhận được nếu **số nhóm và số row mỗi nhóm có trần** như `M<=32, K<=100`.
-- `mergeTopK` dùng comparator toàn cục, không dựa vào thứ tự `flatMap` trả completion.
+- `flatMap(..., 4)` caps concurrent subscriptions to at most four inner publishers.
+- `collectList()` is safe only when **both group count and rows per group are capped**, such as `M<=32, K<=100`.
+- `mergeTopK` uses the global comparator rather than relying on `flatMap` completion order.
 
-Điểm dễ sai:
+Common traps:
 
-- `flatMap` **không đảm bảo thứ tự các group theo thời gian**; kết quả phải merge đúng chứ không concat.
-- Nếu một inner publisher thất bại, pipeline mặc định có thể fail/cancel; không được thay bằng `Mono.empty()` rồi coi group lỗi là rỗng.
-- Nếu nguồn group quá lớn hoặc `fetchGroupReactive` trả kết quả vô hạn, `collectList()` vẫn có nguy cơ OOM.
-- Dùng `Flux.sort(...)` trên toàn bộ sự kiện không có giới hạn cũng có thể phải buffer toàn bộ luồng.
-- Reactor backpressure/`flatMap` concurrency không thay authorization, query scope và request deadline.
+- `flatMap` **does not preserve chronological order across groups**; outputs must be merged properly, never concatenated.
+- By default, if one inner publisher fails, the pipeline fails/cancels; never replace errors with `Mono.empty()` and treat failed groups as empty.
+- If `groups` is huge or `fetchGroupReactive` returns unbounded lists, `collectList()` still risks OOM.
+- Running unbounded `Flux.sort(...)` across all events buffers the entire stream in memory.
+- Reactor backpressure/`flatMap` concurrency never replaces authorization, query scoping, or request deadlines.
 
-Khi cần **lazy sorted merge** với nhiều asynchronous cursors, việc dùng `Flux.merge` trực tiếp chỉ cho thứ tự **completion/emission**, không phải thứ tự event-time; phải có k-way merge hoặc operator/source được thiết kế rõ cho sorted streams.
+For a **lazy sorted merge** over asynchronous cursors, plain `Flux.merge` only interleaves by **completion/emission timing**, not event time; a proper k-way merge or sorted-stream operator is required.
 
-## 23. Kiểm soát deadline, failure và partial results
+## 23. Enforcing Deadlines, Failures, and Partial Results
 
-Một API nhiều nhóm có thể gặp timeout ở một partition trong khi các nhóm khác thành công. Không thể lặng lẽ thay kết quả lỗi bằng `List.of()` rồi trả “top-50”:
+A multi-group API may hit a timeout on one partition while other groups succeed. Never silently swap the failed group with `List.of()` and return “top-50”:
 
 ```text
 Group A → 20 rows
 Group B → timeout
 Group C → 17 rows
 
-Sai:
-  merge(A, empty, C) → HTTP 200 "Top-50 đầy đủ"
+Wrong:
+  merge(A, empty, C) → HTTP 200 "Complete Top-50"
 
-Đúng:
-  failure có thể retry theo ngân sách,
-  hoặc HTTP error/partial response với metadata rõ ràng,
-  hoặc yêu cầu thu hẹp truy vấn.
+Right:
+  retry within budget if transient,
+  or HTTP error / explicit partial response with clear metadata,
+  or ask caller to narrow query scope.
 ```
 
-Một hợp đồng API minh họa:
+Illustrative API contract:
 
 ```json
 {
@@ -937,36 +937,36 @@ Một hợp đồng API minh họa:
 }
 ```
 
-Đây **chỉ là shape minh họa**, không phải một kết quả đo thực tế. Khi `complete=false`, không được mô tả `items` là **global top-K đầy đủ**; cần quy tắc rõ về việc UI được phép hiển thị một tập partial và cảnh báo.
+This is **only an illustrative shape**, not real measured output. When `complete=false`, never label `items` as a **complete global top-K**; establish clear rules on whether the UI may show partial items with a warning.
 
-Về vận hành:
+Operationally:
 
-1. Đặt **timeout per statement** và **deadline tổng** cho toàn bộ fan-out.
-2. Giới hạn retry và dùng backoff/jitter khi lỗi tạm thời.
-3. Không retry mù quáng những query sai schema hoặc thiếu partition key.
-4. Nếu nhóm thất bại sau nhiều lần thử, fail cả kết quả hoặc trả partial explicit.
-5. Quan sát `M`, số trang, bytes, in-flight, timeout, và tần suất fan-out bị từ chối.
-6. Khi client hủy request, không giả định mọi query server-side đã được dừng tức thì.
+1. Set a **per-statement timeout** and an **overall deadline** for the entire fan-out.
+2. Cap retries and apply backoff/jitter on transient errors.
+3. Never blindly retry invalid schemas or missing-partition-key queries.
+4. If a group still fails after retries, fail the request or return an explicit partial flag.
+5. Monitor `M`, page counts, bytes, in-flight queries, timeouts, and fan-out rejection rates.
+6. When a client cancels a request, do not assume all server-side queries stop instantaneously.
 
-Đọc SELECT có thể retry dễ hơn một mutation không idempotent, nhưng retry vẫn tạo thêm tải. Nếu cluster đang bão hòa, retry đồng loạt cả 32 group có thể dẫn tới **retry storm**.
+Idempotent `SELECT` reads are safer to retry than non-idempotent mutations, yet retries still add load. During cluster saturation, retrying all 32 groups simultaneously can trigger a **retry storm**.
 
-## 24. TTL, tombstone và compaction ảnh hưởng truy vấn liên bucket
+## 24. How TTL, Tombstones, and Compaction Affect Multi-Bucket Reads
 
-Time-series thường có retention, ví dụ TTL 7 hoặc 30 ngày. Khi các cell hết hạn:
+Time-series tables commonly enforce retention, such as a 7- or 30-day TTL. As cells expire:
 
-- Một SELECT vẫn có thể phải xét tombstone/SSTable để tìm row sống.
-- `LIMIT 50` không bảo đảm đọc đúng 50 entry vật lý.
-- Nhiều partition cũ có thể không còn row sống nhưng query vẫn tốn RTT/network.
-- Một bucket ngày có nhiều row đến muộn và TTL khác nhau có thể khó dự đoán chi phí hơn.
-- Xóa dữ liệu theo partition/bucket với retention khác TTL và phải được vận hành có kiểm soát.
+- A `SELECT` may still scan tombstones/SSTables to locate live rows.
+- `LIMIT 50` does not guarantee reading only 50 physical entries.
+- Older partitions may hold zero live rows yet still cost network RTTs.
+- A daily bucket mixing late-arriving rows with differing TTLs makes read cost less predictable.
+- Partition/bucket deletes with retention differing from TTL must be operated under strict control.
 
-**Không tự suy rằng “ngày cũ chắc chắn rỗng”** nếu chính sách retention có backfill/late arrivals hoặc đã thay TTL giữa các giai đoạn. Planner có thể bỏ qua bucket ngoài retention **chỉ khi có một invariant được hệ thống bảo đảm**; nếu không phải đọc/kiểm chứng hoặc chuyển sang nguồn dữ liệu lịch sử.
+**Never assume “older days are definitely empty”** if retention allows backfills/late arrivals or TTLs changed over time. A planner may skip out-of-retention buckets **only under a system-enforced invariant**; otherwise inspect/verify or route to historical storage.
 
-Các lựa chọn như **TimeWindowCompactionStrategy (TWCS)** có thể phù hợp với workload time-series theo cửa sổ thời gian và TTL, nhưng cần cân nhắc late writes, compaction windows, repair và dữ liệu lâu dài. Không đổi compaction strategy chỉ để giảm latency của một API merge mà chưa benchmark.
+Options like **TimeWindowCompactionStrategy (TWCS)** suit time-windowed, uniform-TTL workloads, yet require evaluating late writes, compaction windows, repairs, and long-lived data. Never switch compaction strategies solely to lower a merge API's latency without benchmarking.
 
-## 25. Kiểm thử thuật toán merge bằng dữ liệu trong bộ nhớ
+## 25. Testing the Merge Algorithm with In-Memory Data
 
-Không cần Cassandra để kiểm tra tính đúng đắn cơ bản của `mergeTopK`. Tạo streams đã sort và so với một baseline “flatten rồi sort” **chỉ trong test nhỏ**:
+Cassandra is not required to test the core correctness of `mergeTopK`. Build pre-sorted streams and compare against a “flatten and sort” baseline **in small tests only**:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1010,22 +1010,22 @@ void heapMergeMatchesFullSort() {
 }
 ```
 
-Test dùng JUnit 5 và Java 17+. `mergeTopK` nên có visibility phù hợp cho test trong cùng package; `@Test` cần import JUnit. Với tie timestamp ở hai shard, comparator chọn `shard 0` trước `shard 1` theo quy ước đã công bố; không dựa vào thứ tự network completion.
+The test uses JUnit 5 and Java 17+. Give `mergeTopK` appropriate package visibility for tests; `@Test` requires JUnit import. On timestamp ties across two shards, the comparator picks `shard 0` before `shard 1` per the declared rule, never depending on network completion order.
 
-### Property-based tests nên có
+### Recommended Property-Based Tests
 
-1. M=1 thì merge cho prefix của stream ấy.
-2. M=0 nếu API cho phép thì trả empty, còn API public ở ví dụ **từ chối** groups rỗng để tránh kết quả mơ hồ.
-3. K=1, K nhỏ, K bằng và lớn hơn tổng live rows.
-4. Stream có 0 row, stream có nhiều row, mọi stream cùng timestamp.
-5. Dữ liệu đúng thứ tự DESC được merge ra cùng kết quả với flatten/sort trên dataset test nhỏ.
-6. Trùng event ID giữa streams: test chính sách dedup hoặc đảm bảo schema không sinh trùng.
-7. Mỗi stream bị shuffle để xác minh **precondition sorted** phải được test/validate ở tầng nguồn; thuật toán không tự sửa một stream sai thứ tự.
-8. Thử lỗi một stream: không được coi nó như stream rỗng rồi trả complete=true.
+1. `M=1`: merge yields a prefix of that single stream.
+2. `M=0`: if allowed, returns empty; the public example API **rejects** empty group lists to avoid ambiguity.
+3. `K=1`, small `K`, `K` equal to and greater than total live rows.
+4. Empty streams, multi-row streams, all streams sharing identical timestamps.
+5. Pre-sorted DESC inputs produce identical output to flatten/sort on small test datasets.
+6. Duplicate event IDs across streams: test deduplication policies or verify schema prevents duplicates.
+7. Shuffled streams to confirm **sorted preconditions** are enforced/tested at the source layer; the merge algorithm does not fix unsorted streams.
+8. Simulated stream failure: must never treat it as an empty stream and report `complete=true`.
 
-## 26. Integration lab với Cassandra test
+## 26. Integration Lab Against a Test Cassandra Instance
 
-Lab dùng keyspace **riêng**, không phá dữ liệu production:
+Use a **dedicated** keyspace so production data stays untouched:
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS timeseries_lab
@@ -1052,9 +1052,9 @@ CREATE TABLE IF NOT EXISTS timeseries_lab.sensor_measurements_by_day_shard (
 );
 ```
 
-`dc1` phải trùng tên datacenter trên node test; RF=1 chỉ phục vụ học API, **không mô phỏng** quorum/replica failure.
+`dc1` must match your test node's datacenter name; RF=1 is solely for learning APIs and **does not simulate** quorum or replica failures.
 
-### Bước 1: seed hai shard và hai ngày
+### Step 1: Seed Two Shards and Two Days
 
 ```sql
 INSERT INTO timeseries_lab.sensor_measurements_by_day_shard (
@@ -1088,9 +1088,9 @@ INSERT INTO timeseries_lab.sensor_measurements_by_day_shard (
 );
 ```
 
-Thêm các row khác giữa thời điểm trên để có ít nhất 10–20 row qua nhiều shard. Đọc từng partition bằng `WHERE tenant_id = ... AND sensor_id = ... AND bucket_day = ... AND shard_id = ...` trước khi gọi service merge.
+Insert additional rows between these timestamps to have at least 10–20 rows across shards. Query each partition with `WHERE tenant_id = ... AND sensor_id = ... AND bucket_day = ... AND shard_id = ...` before invoking the merge service.
 
-### Bước 2: thực thi CQL giới hạn per-group
+### Step 2: Run Per-Group Bounded CQL
 
 ```sql
 SELECT measured_at, event_seq, value_milli
@@ -1104,92 +1104,92 @@ WHERE tenant_id = 11111111-1111-1111-1111-111111111111
 LIMIT 3;
 ```
 
-Chỉ query **một partition**, và server sắp theo clustering order. Sau đó đọc `shard_id=1`, thử merge hai streams. Không thêm `ALLOW FILTERING` để thay điều kiện partition key.
+Only **one partition** is queried, sorted server-side in clustering order. Next read `shard_id=1` and test merging both streams. Never add `ALLOW FILTERING` to bypass partition key predicates.
 
-### Bước 3: xác minh fan-out và giới hạn
+### Step 3: Verify Fan-Out and Bounds
 
-- Tạo Group cho đúng hai shard của ngày 25 và một Group của ngày 24.
-- Chạy `newest(groups, from, to, 2, 2)` và so đúng thứ tự.
-- Với `k=1`, xác minh lấy row mới nhất trong cả hai shard, không phải row mới nhất của shard được query đầu.
-- Thử `maxConcurrent=1`, `2`, `4`; kiểm tra cùng kết quả và in-flight không quá giới hạn.
-- Thử 33 Group khi `MAX_GROUPS=32`: phải từ chối request trước khi phát hàng loạt query.
-- Thử một group sai quyền/tenant: phải bị chặn ở planner.
-- Thử timeout/failure: stage trả error, không trả kết quả “complete” với thiếu group.
+- Build `Group` instances for both shards on Nov 25 and one `Group` on Nov 24.
+- Call `newest(groups, from, to, 2, 2)` and verify the exact order.
+- With `k=1`, verify it returns the newest row across both shards, not whichever shard finished querying first.
+- Test `maxConcurrent=1`, `2`, and `4`; verify identical outputs while in-flight stays within bounds.
+- Try 33 `Group`s when `MAX_GROUPS=32`: the request must be rejected before issuing queries.
+- Test an unauthorized tenant/sensor group: must be blocked by the planner.
+- Simulate timeout/failure: the stage must fail rather than returning a “complete” result missing a group.
 
-### Bước 4: paging của từng query
+### Step 4: Per-Query Paging
 
-Đặt `pageSize=2` và mỗi shard có ít nhất 5 row:
+Set `pageSize=2` with at least 5 rows per shard:
 
-- Xác minh `currentPage()` chưa phải toàn bộ kết quả.
-- Gọi `fetchNextPage()` qua `thenCompose` đến khi đủ LIMIT hoặc hết page.
-- Test `MAX_PAGES_PER_GROUP`: vượt budget phải fail explicit, không cắt bớt rồi báo top-K chính xác.
-- Không lấy paging state của shard 0 gắn vào shard 1.
+- Verify `currentPage()` does not contain the full result.
+- Chain `fetchNextPage()` via `thenCompose` until `LIMIT` or exhaustion.
+- Test `MAX_PAGES_PER_GROUP`: exceeding the budget must fail explicitly rather than truncating and claiming top-K accuracy.
+- Never apply shard 0's paging state to shard 1.
 
-### Bước 5: mô phỏng late event
+### Step 5: Simulate a Late Event
 
-Ghi một row với `measured_at` thuộc ngày 24 **sau khi** đã seed ngày 25. Row vẫn phải ở `bucket_day=2026-11-24` nếu event-time là source of truth. Hãy xác minh điều kiện đọc ngày 24 tìm được row ấy và thuật toán ngày mới → cũ vẫn đúng theo **event time**.
+Write a row with `measured_at` on Nov 24 **after** Nov 25 has been seeded. The row still lands in `bucket_day=2026-11-24` when event time is the source of truth. Verify that reading Nov 24 finds the row and that newest→oldest traversal stays accurate by **event time**.
 
-## 27. Các anti-pattern và cách sửa
+## 27. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| `SELECT *` toàn bảng với range thời gian | Quét/fan-out lớn, latency khó dự đoán | Partition theo sensor/bucket/shard |
-| Chỉ biết `tenant_id` nhưng bỏ các thành phần partition key khác | CQL không có access path phù hợp | Planner tạo full partition keys |
-| `ORDER BY` cột thường trên nhiều partition | Cassandra không cung cấp global sort tùy ý | Sort/merge tại service hoặc projection |
-| Nối kết quả shard 0 rồi shard 1 | Sai thứ tự global top-K | K-way merge với comparator ổn định |
-| Query 1.000 nhóm đồng thời | Coordinator/driver overload | MAX_GROUPS + bounded concurrency |
-| `LIMIT K` được coi là giới hạn toàn bộ nhiều query | Trả quá nhiều rows/không đúng global K | LIMIT per-group + global merge top-K |
-| `pageSize=K` được coi là trả đủ K rows | Có thể thiếu các page sau | `hasMorePages()/fetchNextPage()` |
-| Chỉ lưu một driver paging state cho mọi nhóm | Mất row/nhảy sai stream | Cursor per-group + buffer |
-| Bỏ group timeout để giữ latency | Kết quả thiếu nhưng tuyên bố complete | Fail hoặc explicit partial |
-| Bỏ bớt bucket khi vượt ngân sách | Không còn global top-K chính xác | Reject/narrow scope/projection |
-| Sort bằng timestamp nhưng bucket theo received_at | Không thể early stop theo ngày | Event-time bucketing hoặc overlap plan |
-| Dùng `collectList()` trên luồng không giới hạn | OOM | Cap M×K hoặc lazy paged merge |
-| Dùng `Flux.merge` làm sorted merge | Thứ tự emission không phải event-time | K-way merge |
-| Không có tie-breaker khi timestamp trùng | Phân trang/merge không ổn định | Clustering ID + comparator version |
-| Dùng OFFSET để đi đến trang sâu | I/O lớn và không có native offset | Forward-only cursor/keyset design |
-| Giả định paging là snapshot | Có thể duplicate/skip khi concurrent writes | Watermark/snapshot nghiệp vụ |
-| Đọc multi-tenant không kiểm tra quyền từng Group | Rò rỉ dữ liệu chéo tenant | Authorization server-side |
-| Dùng TTL để che partition quá rộng | Tombstone scan/compaction vẫn tốn | Bucketing, retention, monitoring |
+| Full-table `SELECT *` with time range | Massive scan/fan-out, unpredictable latency | Partition by sensor/bucket/shard |
+| Supplying only `tenant_id` without remaining partition keys | No valid CQL access path | Planner builds full partition keys |
+| `ORDER BY` regular column across partitions | Cassandra provides no arbitrary global sort | Service-level sort/merge or projection |
+| Concatenating shard 0 then shard 1 | Wrong global top-K order | K-way merge with deterministic comparator |
+| Firing 1,000 groups concurrently | Coordinator/driver overload | `MAX_GROUPS` + bounded concurrency |
+| Treating per-query `LIMIT K` as a global cap | Returns too many rows / wrong global K | Per-group `LIMIT` + global top-K merge |
+| Assuming `pageSize=K` returns all K rows | Misses subsequent pages | Check `hasMorePages()/fetchNextPage()` |
+| Saving one driver paging state for all groups | Skipped rows / wrong stream resume | Per-group cursor + buffers |
+| Ignoring group timeouts to keep latency low | Missing data falsely marked complete | Fail or explicit partial response |
+| Dropping buckets when over budget | Corrupted global top-K | Reject / narrow scope / projection |
+| Sorting by timestamp while bucketing by `received_at` | Cannot early-stop by day | Event-time bucketing or overlap plan |
+| Calling `collectList()` on unbounded streams | OOM | Cap `M×K` or use lazy paged merge |
+| Using `Flux.merge` as a sorted merge | Emission order is not event time | K-way merge |
+| Missing tie-breaker on equal timestamps | Unstable pagination/merging | Clustering ID + versioned comparator |
+| Using `OFFSET` to jump to deep pages | Huge I/O, no native offset | Forward-only cursor/keyset design |
+| Assuming paging is a snapshot | Duplicates/skips under concurrent writes | Watermark / business snapshot |
+| Multi-tenant reads without per-Group auth checks | Cross-tenant data leak | Server-side authorization |
+| Using TTL to mask oversized partitions | Tombstone scans/compaction stay costly | Bucketing, retention, monitoring |
 
-## 28. Checklist production
+## 28. Production Checklist
 
-1. **Mục tiêu:** endpoint cần top-K của một sensor hay nhiều sensor/shard?
-2. **Time semantics:** dữ liệu sort theo event time hay ingest time; bucket dùng cùng nguồn?
-3. **UTC:** ranh giới ngày và `[from,to)` được chuẩn hóa/kiểm tra chính xác millisecond?
-4. **Partition key:** mọi group đều có đủ tenant/sensor/day/shard?
-5. **Authorization:** tenant và sensor IDs xuất phát từ context đáng tin cậy?
-6. **Shard layout:** planner biết đúng số shard theo từng version/ngày?
-7. **Group budget:** kiểm tra số M trước khi query, không âm thầm bỏ nhóm?
-8. **Concurrency:** tối đa bao nhiêu request in-flight; có bounded upstream queue?
-9. **Row budget:** tối đa K/output, LIMIT per-group, network page size và max pages?
-10. **Thứ tự:** comparator toàn cục có deterministic tie-break và khớp clustering?
-11. **Đúng top-K:** đã chứng minh K per stream đủ và dùng k-way merge đúng?
-12. **Early stop:** chỉ dừng theo ngày khi buckets bám theo timestamp dùng để sort?
-13. **Page state:** mỗi query có state/buffer riêng, không dùng một token cho mọi stream?
-14. **Continuation:** có cursor tổng hợp được ký/bảo vệ tenant nếu API cần nhiều trang?
-15. **Consistency:** RF/CL và local DC được cấu hình cho workload thực tế?
-16. **Deadline:** timeout per-query và toàn request, retry budget, backoff?
-17. **Partial:** có hợp đồng rõ khi một group lỗi, không báo complete sai?
-18. **Memory:** tổng row M×K và size/value payload có trần; không collect vô hạn?
-19. **Late data:** có watermark, backfill/versioned layout hoặc snapshot nếu cần?
-20. **TTL/tombstone:** theo dõi read latency, compaction và retention?
-21. **Spring Data:** repository/template chỉ trả dữ liệu theo query, không tự global merge?
-22. **Driver:** `CqlSession` được quản lý vòng đời, statements được prepare và bind đúng?
-23. **Testing:** unit merge, boundary ngày, tie timestamp, errors và integration paging?
-24. **Observability:** metrics fan-out, pages, p95/p99, rows read vs rows returned, throttle?
-25. **Capacity:** nếu M quá lớn, đã có kế hoạch projection/search thay vì mở ngưỡng mãi?
+1. **Goal:** Does the endpoint need top-K for one sensor or across multiple sensors/shards?
+2. **Time semantics:** Does sorting use event time or ingest time, and do buckets use the same source?
+3. **UTC:** Are day boundaries and `[from,to)` normalized/validated to millisecond precision?
+4. **Partition keys:** Does every group specify full tenant/sensor/day/shard?
+5. **Authorization:** Do tenant and sensor IDs originate from a trusted security context?
+6. **Shard layout:** Does the planner know exact shard counts per version/day?
+7. **Group budget:** Is `M` validated before querying without silently dropping groups?
+8. **Concurrency:** What is the max in-flight request count, and is the upstream queue bounded?
+9. **Row budget:** Are max output `K`, per-group `LIMIT`, network page size, and max pages capped?
+10. **Ordering:** Does the global comparator have deterministic tie-breakers aligned with clustering?
+11. **Top-K correctness:** Have you verified K per stream suffices and implemented k-way merge properly?
+12. **Early stop:** Do you stop walking days early only when buckets follow the sort timestamp?
+13. **Page state:** Does each query maintain its own state/buffer without sharing one token across streams?
+14. **Continuation:** If multi-page API responses are needed, is the composite cursor signed and tenant-scoped?
+15. **Consistency:** Are RF/CL and local DC tuned for the actual workload?
+16. **Deadlines:** Are per-query timeouts, overall request deadlines, retry budgets, and backoff configured?
+17. **Partials:** Is there an explicit contract when a group fails so incomplete data is never marked complete?
+18. **Memory:** Are total rows `M×K` and payload sizes capped with no unbounded collects?
+19. **Late data:** Are watermarks, backfills/versioned layouts, or snapshots defined where needed?
+20. **TTL/tombstones:** Are read latency, compaction, and retention monitored?
+21. **Spring Data:** Do repositories/templates return per-query results without assuming automatic global merges?
+22. **Driver:** Is `CqlSession` lifecycle managed properly, and are statements prepared and bound safely?
+23. **Testing:** Are unit merges, day boundaries, timestamp ties, error cases, and integration paging tested?
+24. **Observability:** Are fan-out, page counts, p95/p99, rows read vs. returned, and throttling tracked?
+25. **Capacity:** When `M` grows too high, is there a projection/search plan instead of endlessly raising limits?
 
-**Kết luận:** Đọc nhiều nhóm time-series trong Cassandra là bài toán **hợp nhất những partition đã được sắp xếp cục bộ**. Với một sensor và bucket ngày không shard, có thể đọc ngày mới về ngày cũ và dừng sớm. Với nhiều sensor/shard, hãy xác định đầy đủ các nhóm cần đọc, dùng **bounded concurrency**, lấy tối đa K hàng từ từng nhóm, rồi **k-way merge** theo comparator ổn định để trả global top-K. `LIMIT`, driver page size và Spring Data `Slice` đều có phạm vi riêng, **không tự tạo global sort/paging**. Với dữ liệu động, TTL, late events và replication, cần thêm chính sách consistency, watermark, authorization và continuation rõ ràng. Khi fan-out vượt ngân sách, **thay đổi access pattern hoặc projection** thay vì âm thầm giảm tính đúng đắn.
+**Conclusion:** Reading multiple time-series buckets in Cassandra is a problem of **merging locally sorted partitions**. For a single sensor with unsharded daily buckets, you can walk from newest day to oldest day and stop early. Across multiple sensors or shards, enumerate all required groups, apply **bounded concurrency**, read up to K rows from each group, and run a **k-way merge** with a deterministic comparator to return global top-K. `LIMIT`, driver page size, and Spring Data `Slice` each have their own scope and **do not create global sorting or paging automatically**. With live mutable data, TTLs, late events, and replication, enforce explicit consistency, watermark, authorization, and continuation policies. Whenever fan-out exceeds budget, **redesign the access pattern or projection** instead of silently sacrificing correctness.
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): `WHERE` theo partition/clustering, `ORDER BY` và `LIMIT`.
-- [Apache Cassandra — Primary key và clustering](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): cấu trúc khóa và thứ tự lưu trong partition.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven data modeling, time-series access patterns và partition design.
-- [Apache Cassandra Java Driver 4 — Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): page size, `AsyncResultSet`, paging state và forward-only paging.
-- [Apache Cassandra Java Driver 4 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.18.0/core/async/): `CompletionStage`, `executeAsync` và callback threading.
-- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `Slice`, `CassandraPageRequest` và giới hạn paging.
-- [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): query options, bind parameters và CqlOperations.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Table` và kiểu dữ liệu.
-- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `flatMap`, concurrency và reactive composition.
+- [Apache Cassandra — CQL Data Manipulation](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/dml.html): partition/clustering `WHERE` clauses, `ORDER BY`, and `LIMIT`.
+- [Apache Cassandra — Primary Keys and Clustering](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/ddl.html): key structure and intra-partition storage order.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): query-driven data modeling, time-series access patterns, and partition design.
+- [Apache Cassandra Java Driver 4 — Paging](https://apache.github.io/cassandra-java-driver/4.18.0/core/paging/): page size, `AsyncResultSet`, paging state, and forward-only paging.
+- [Apache Cassandra Java Driver 4 — Asynchronous Programming](https://apache.github.io/cassandra-java-driver/4.18.0/core/async/): `CompletionStage`, `executeAsync`, and callback threading.
+- [Spring Data Cassandra — Cassandra Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): `Slice`, `CassandraPageRequest`, and paging constraints.
+- [Spring Data Cassandra — CQL Template](https://docs.spring.io/spring-data/cassandra/reference/cassandra/cql-template.html): query options, bind parameters, and `CqlOperations`.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): `@PrimaryKeyClass`, `@PrimaryKeyColumn`, `@Table`, and data types.
+- [Project Reactor — Flux API](https://projectreactor.io/docs/core/release/api/reactor/core/publisher/Flux.html): `flatMap`, concurrency, and reactive composition.

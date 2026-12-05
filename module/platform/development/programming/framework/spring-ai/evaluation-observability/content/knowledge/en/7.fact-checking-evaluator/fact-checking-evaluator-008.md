@@ -1,96 +1,96 @@
-# FactCheckingEvaluator: Kiểm thử tích hợp với ngữ cảnh có thể xác minh
+# FactCheckingEvaluator: Integration Testing with Verifiable Context
 
-## 1. Mục tiêu của một bài kiểm thử tích hợp fact checking
+## 1. Goal of a Fact-Checking Integration Test
 
-Một ứng dụng RAG có thể truy xuất đúng văn bản nhưng sinh câu trả lời sai, hoặc sinh câu trả lời đúng tình cờ dù không có nguồn hỗ trợ. Chỉ kiểm tra rằng API trả HTTP 200, mô hình có tạo chuỗi hay vector store có kết quả là chưa đủ để biết ứng dụng đang tạo ra phát biểu có căn cứ.
+A RAG application can retrieve the right text yet generate a wrong answer, or accidentally produce a right answer with zero supporting sources. Checking only that an API returns HTTP 200, that the model produces a string, or that the vector store returns hits is insufficient to know whether the application is producing grounded claims.
 
-`FactCheckingEvaluator` trong Spring AI giúp trả lời một câu hỏi cụ thể:
+`FactCheckingEvaluator` in Spring AI helps answer one specific question:
 
-> **Claim do AI tạo ra có được những tài liệu được cung cấp cho bộ đánh giá hỗ trợ hay không?**
+> **Is the AI-generated claim supported by the documents supplied to the evaluator?**
 
-Bài học **“Kiểm thử tích hợp với ngữ cảnh có thể xác minh”** thuộc chương **FactCheckingEvaluator** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Trong toàn module, mục tiêu là đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu và các tiêu chí relevance, fact checking, kiểm thử RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để tìm nguyên nhân suy giảm qua mỗi phiên bản prompt, model và pipeline.
+The lesson **“Integration Testing with Verifiable Context”** belongs to the **FactCheckingEvaluator** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. Across the entire module, the goal is to evaluate Spring AI application quality via datasets and criteria such as relevancy, fact checking, and testing RAG or tool calling; while measuring metrics, traces, cost, and latency to find why quality degrades across prompt, model, and pipeline versions.
 
-**Đầu ra mong muốn của bài:** xây dựng được một bộ test có **chứng cứ cố định, claim rõ ràng, nhãn kỳ vọng, điều kiện thực thi rõ ràng và kết quả có thể tái hiện**. Sau đó mở rộng từ cặp document–claim sang kiểm thử cả luồng RAG mà vẫn giữ đúng tài liệu mô hình đã thấy.
+**Desired outcome of this lesson:** build a test suite featuring **fixed evidence, unambiguous claims, expected labels, explicit execution conditions, and reproducible results**. Then extend from isolated document–claim pairs to testing the full RAG flow while keeping the exact documents seen by the model.
 
-## 2. Phân biệt ba tầng kiểm thử để tránh kết luận nhầm
+## 2. Separating Three Testing Layers to Avoid Misleading Conclusions
 
-| Tầng | Đối tượng kiểm tra | Câu hỏi trả lời được | Giới hạn |
+| Layer | Subject Under Test | Question Answered | Limitation |
 | --- | --- | --- | --- |
-| **Kiểm tra dữ liệu / hợp đồng** | `EvaluationRequest`, `Document`, claim, metadata | Dữ liệu có đúng trường, đúng định dạng, không trống, không mất điều kiện không? | Chưa xác minh khả năng suy luận của judge. |
-| **Kiểm thử tích hợp evaluator** | Spring AI `FactCheckingEvaluator` + judge model thực | Với một bộ nguồn–claim cố định, judge trả pass/fail phù hợp nhãn chuẩn không? | Chưa kiểm tra retriever và generator có xử lý đúng dữ liệu thật. |
-| **Kiểm thử đầu-cuối RAG** | Retriever, vector store, prompt sinh, generation model, `FactCheckingEvaluator` | Câu trả lời sinh ra có được **context thực sự dùng để sinh** hỗ trợ không? | Pass không đồng nghĩa nguồn còn hiệu lực hoặc đúng ngoài thực tế. |
+| **Data / contract checks** | `EvaluationRequest`, `Document`, claim, metadata | Are fields mapped properly, formatted right, non-empty, and keeping conditions intact? | Does not verify the judge's reasoning capability. |
+| **Evaluator integration tests** | Spring AI `FactCheckingEvaluator` + real judge model | Given a fixed source–claim pair, does the judge return pass/fail matching the ground-truth label? | Does not test whether retriever and generator handle real data properly. |
+| **End-to-end RAG tests** | Retriever, vector store, generation prompt, generation model, `FactCheckingEvaluator` | Is the generated answer supported by the **context actually used for generation**? | A pass does not mean the source is active or true in reality. |
 
-Một hệ thống trưởng thành thường cần cả ba. Test hợp đồng cho kết quả nhanh, ít dao động; test evaluator thực phát hiện lỗi prompt/judge; test RAG đầu-cuối giúp phát hiện lỗi kết nối các thành phần.
+A mature system typically needs all three. Contract tests run fast with minimal flakiness; real evaluator tests catch prompt/judge bugs; end-to-end RAG tests catch integration faults between components.
 
 ```mermaid
 flowchart TD
-    F["Fixture: câu hỏi, tài liệu, nhãn chuẩn"] --> D["Kiểm tra mapping dữ liệu"]
-    F --> J["FactCheckingEvaluator + judge thực"]
-    D --> R["Bước tạo EvaluationRequest"]
-    J --> M["Đối chiếu expectedSupport / verdict"]
+    F["Fixture: question, documents, ground-truth label"] --> D["Check data mapping"]
+    F --> J["FactCheckingEvaluator + real judge"]
+    D --> R["EvaluationRequest construction step"]
+    J --> M["Compare expectedSupport / verdict"]
     Q["Question"] --> V["Vector store / retriever"]
     V --> G["Generation model"]
     V --> C["Snapshot documents"]
-    G --> A["Câu trả lời / atomic claims"]
+    G --> A["Answer / atomic claims"]
     C --> E["FactCheckingEvaluator"]
     A --> E
-    E --> T["Metrics, trace, báo cáo hồi quy"]
+    E --> T["Metrics, trace, regression report"]
     M --> T
 ```
 
-Phải phân biệt **kiểm thử đầu vào cố định** với **kiểm thử hoạt động của toàn pipeline**. Một lượt pass của evaluator trên bộ chứng cứ đã được gắn nhãn không chứng minh retriever sẽ lấy đúng chứng cứ đó khi người dùng hỏi thật.
+Always distinguish **testing fixed inputs** from **testing full pipeline behavior**. Passing the evaluator on a pre-labeled evidence set does not prove the retriever will fetch that same evidence when real users ask questions.
 
-## 3. Xây dựng ngữ cảnh có thể xác minh
+## 3. Building a Verifiable Context
 
-Ngữ cảnh *có thể xác minh* (verifiable context) là tập bằng chứng được quản lý đủ chặt để người khác có thể kiểm tra claim mà không phải đoán về tác giả, phạm vi, phiên bản và cách diễn giải.
+A *verifiable context* is an evidence set governed tightly enough that anyone can audit a claim without guessing about authorship, scope, version, or interpretation.
 
-Dùng một **chính sách hoàn tiền giả định** cho toàn bài:
+We use a **hypothetical refund policy** throughout this lesson:
 
 ```text
-Nguồn: refund-policy-v3
-Hiệu lực: từ 01/07/2026
-Đối tượng: khách hàng gói Premium và Standard
+Source: refund-policy-v3
+Effective: from 01/07/2026
+Audience: Premium and Standard plan customers
 
-Quy định:
-- Khách hàng Premium có thể YÊU CẦU hoàn tiền trong vòng
-  7 ngày kể từ thời điểm thanh toán.
-- Chính sách không áp dụng cho gói Standard.
-- Tài liệu không quy định thời gian tiền về tài khoản.
+Rules:
+- Premium customers may REQUEST a refund within
+  7 days from the time of payment.
+- Policy does not apply to the Standard plan.
+- Document does not specify how long money takes to reach the account.
 ```
 
-Từ nguồn này, chuẩn bị bộ test:
+From this source, prepare the test set:
 
-| ID | Claim | Nhãn chuẩn theo nguồn | Vì sao |
+| ID | Claim | Source Ground-Truth Label | Rationale |
 | --- | --- | --- | --- |
-| `F01` | Premium có thể yêu cầu hoàn tiền trong 7 ngày sau thanh toán. | **SUPPORTED** | Nguồn xác nhận trực tiếp. |
-| `F02` | Standard có thể yêu cầu hoàn tiền theo chính sách này. | **CONTRADICTED** | Nguồn loại trừ Standard. |
-| `F03` | Tiền hoàn chắc chắn về tài khoản trong 24 giờ. | **INSUFFICIENT_EVIDENCE** | Không có dữ liệu về thời gian hoàn tất. |
-| `F04` | Quy định cho Premium bắt đầu áp dụng từ 01/07/2026. | **SUPPORTED** | Nguồn ghi mốc hiệu lực. |
-| `F05` | Premium chắc chắn nhận đủ tiền hoàn trong 7 ngày. | **INSUFFICIENT_EVIDENCE** | “Được yêu cầu” không bảo đảm được chấp thuận hay hoàn tất. |
-| `F06` | Chính sách này áp dụng cho cả Premium và Standard. | **CONTRADICTED** | Mệnh đề bao quát trái điều kiện loại trừ. |
+| `F01` | Premium may request a refund within 7 days after payment. | **SUPPORTED** | Source directly confirms it. |
+| `F02` | Standard may request a refund under this policy. | **CONTRADICTED** | Source excludes Standard. |
+| `F03` | The refund is guaranteed to reach the account within 24 hours. | **INSUFFICIENT_EVIDENCE** | No data on transfer completion speed. |
+| `F04` | Rules for Premium take effect starting 01/07/2026. | **SUPPORTED** | Source states the effective date. |
+| `F05` | Premium is guaranteed to receive the full refund within 7 days. | **INSUFFICIENT_EVIDENCE** | “May request” does not guarantee approval or payout completion. |
+| `F06` | This policy applies to both Premium and Standard. | **CONTRADICTED** | Sweeping claim violates the exclusion clause. |
 
-Các nhãn do **người biên soạn fixture** quy định; chưa phải kết quả chạy judge. Mẫu này đủ để kiểm tra ba khả năng suy luận: nhận diện thông tin được hỗ trợ, phát hiện mâu thuẫn, và không tự suy diễn khi thiếu dữ kiện.
+Labels are set by the **fixture author**; they are not judge run outputs yet. This sample is rich enough to test three reasoning abilities: recognizing supported facts, catching contradictions, and refusing to extrapolate when facts are missing.
 
-### Tiêu chí để fixture có thể được tái hiện
+### Criteria for Reproducible Fixtures
 
-- **Cố định nội dung và phiên bản:** giữ nguyên chính sách v3 và ngày có hiệu lực trong suốt lần so sánh.
-- **Không phụ thuộc thế giới đang thay đổi:** chọn dữ liệu giả định hoặc snapshot đã lưu; hạn chế dùng giá, thời tiết, tin tức đang cập nhật.
-- **Gắn nhãn có lý do:** mỗi claim có `expectedLabel` và trích đoạn hỗ trợ hoặc giải thích thiếu chứng cứ.
-- **Giữ ngữ nghĩa nguyên vẹn:** phân biệt “có thể yêu cầu” với “đã nhận tiền”, “dự kiến” với “chắc chắn”.
-- **Không lộ nhãn vào judge prompt:** `expectedLabel` dành cho bộ kiểm thử, không phải dữ liệu nguồn hay gợi ý cho judge.
-- **Dữ liệu đủ nhỏ để hiểu lỗi:** bắt đầu với một hoặc vài `Document` rõ ràng rồi mới thêm trường hợp nhiều nguồn và ngữ cảnh dài.
+- **Freeze content and version:** keep policy v3 and its effective date fixed across comparisons.
+- **Avoid depending on a changing world:** pick hypothetical data or saved snapshots; avoid live prices, weather, or breaking news.
+- **Label with rationale:** pair each claim's `expectedLabel` with the supporting excerpt or missing-evidence explanation.
+- **Keep semantics intact:** distinguish “may request” from “received money”, “estimated” from “guaranteed”.
+- **Do not leak labels into the judge prompt:** `expectedLabel` belongs to the test harness, not source data or hints for the judge.
+- **Keep data small enough to debug failures:** start with one or a few clear `Document` items before adding multi-source and long-context cases.
 
-## 4. Ánh xạ test case vào API Spring AI
+## 4. Mapping Test Cases to the Spring AI API
 
-Trong API Spring AI 2.1.x, `EvaluationRequest` có những giá trị cần phân biệt:
+In the Spring AI 2.1.x API, `EvaluationRequest` separates values that must not be confused:
 
-| Trường | Dữ liệu phù hợp | Vai trò trong `FactCheckingEvaluator` |
+| Field | Appropriate Data | Role in `FactCheckingEvaluator` |
 | --- | --- | --- |
-| `userText` | Câu hỏi người dùng, nếu cần | Dùng lưu bối cảnh; không phải biến chứng cứ mặc định của fact checking |
-| `dataList` | `List<Document>` của tài liệu nguồn | Nội dung text các document thành biến `{document}` |
-| `responseContent` | Câu trả lời hoặc claim riêng | Thành biến `{claim}` |
+| `userText` | User question, if needed | Stores context; not the default fact-checking evidence variable |
+| `dataList` | `List<Document>` of source documents | Text contents of documents form `{document}` |
+| `responseContent` | Answer or individual claim | Forms `{claim}` |
 
-Judge chat tổng quát được cấu hình theo tài liệu 2.1.x như sau:
+A general-purpose chat judge is configured per 2.1.x docs as follows:
 
 ```java
 FactCheckingEvaluator evaluator = FactCheckingEvaluator
@@ -104,17 +104,17 @@ EvaluationResponse result = evaluator.evaluate(request);
 boolean supported = result.isPass();
 ```
 
-Với **judge tổng quát**, prompt kiểm chứng mặc định yêu cầu trả `yes` nếu claim được document hỗ trợ và `no` nếu không. Với **Bespoke Minicheck**, Spring AI có factory `FactCheckingEvaluator.forBespokeMinicheck(ChatClient.builder(judgeModel))` để dùng định dạng phù hợp với mô hình chuyên dụng.
+For a **general-purpose judge**, the default verification prompt expects `yes` if the claim is supported by the document and `no` otherwise. For **Bespoke Minicheck**, Spring AI provides the `FactCheckingEvaluator.forBespokeMinicheck(ChatClient.builder(judgeModel))` factory to use the specialized model's expected format.
 
-**Sai lầm nghiêm trọng:** đưa cả văn bản nguồn vào `userText`, để `dataList` rỗng rồi kỳ vọng `FactCheckingEvaluator` tự biết đó là document. Trên nhánh API 2.1.x, `dataList` mới là trường cấp chứng cứ cho prompt fact checking.
+**Critical mistake:** placing the source text into `userText`, leaving `dataList` empty, and expecting `FactCheckingEvaluator` to treat it as the document. On the 2.1.x API branch, `dataList` is what supplies evidence to the fact-checking prompt.
 
-Đồng thời cần phân biệt `isPass() == false` với nhãn **CONTRADICTED**: trường hợp thiếu bằng chứng như F03 cũng có thể làm judge trả `no`. `FactCheckingEvaluator` mặc định chỉ trả verdict pass/fail, không tự sinh ba nhãn nghiệp vụ trên.
+Also distinguish `isPass() == false` from **CONTRADICTED**: missing-evidence cases like F03 also cause the judge to return `no`. Default `FactCheckingEvaluator` returns only a pass/fail verdict, without automatically producing the three business labels above.
 
-## 5. Test hợp đồng dữ liệu trước khi gọi mô hình
+## 5. Contract-Testing Data Before Calling Any Model
 
-Kiểm tra cấu trúc `EvaluationRequest` là bước nhanh và có tính xác định. Nó giúp phát hiện những lỗi mà một judge mạnh cũng không thể tự sửa.
+Checking `EvaluationRequest` structure is fast and deterministic. It catches bugs that even a strong judge cannot fix on its own.
 
-Ví dụ JUnit 5 (Java 17+, Spring AI 2.1.x):
+JUnit 5 example (Java 17+, Spring AI 2.1.x):
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -130,13 +130,13 @@ class FactCheckingInputContractTest {
 
     @Test
     void evidenceAndClaimAreMappedIntoCorrectFields() {
-        String question = "Gói Standard có được hoàn tiền không?";
+        String question = "Is the Standard plan eligible for a refund?";
         String policy = """
-                Premium có thể yêu cầu hoàn tiền trong 7 ngày.
-                Chính sách không áp dụng cho Standard.
+                Premium may request a refund within 7 days.
+                This policy does not apply to Standard.
                 """;
         String claim =
-                "Standard có thể yêu cầu hoàn tiền theo chính sách này.";
+                "Standard may request a refund under this policy.";
 
         EvaluationRequest request = new EvaluationRequest(
                 question,
@@ -152,13 +152,13 @@ class FactCheckingInputContractTest {
 }
 ```
 
-Test này **không gọi LLM**, nên không phát hiện việc judge suy luận đúng hay sai. Nó có giá trị khi mapper hoặc cách gom `Document` thay đổi: việc đảo claim và document, thiếu tài liệu, mất điều kiện “không áp dụng” cần bị phát hiện trước bước kiểm chứng.
+This test **calls no LLM**, so it cannot detect whether the judge reasons well or poorly. Its value shines whenever mappers or `Document` assemblers change: swapped claim and document, missing documents, or stripped “does not apply” clauses must fail before hitting verification.
 
-Có thể bổ sung assertion dữ liệu: mỗi claim không được rỗng; nguồn có ID/phiên bản; mọi đoạn đã được generation sử dụng đều có mặt; snapshot evidence không bị thay bởi một lần truy xuất mới. Với document rỗng hoặc claim trống, nên báo lỗi input rõ ràng thay vì nhận verdict từ judge.
+You can add data assertions: every claim is non-blank; sources carry ID/version; every passage used by generation is present; the evidence snapshot was not overwritten by a subsequent retrieval. Empty documents or blank claims should raise a clear input error rather than requesting a verdict from the judge.
 
-## 6. Kiểm thử tích hợp với judge thực bằng JUnit
+## 6. Integration Testing with a Real Judge Using JUnit
 
-Để kiểm tra đúng `FactCheckingEvaluator`, cần gọi **judge model thật** trong một môi trường đã được cấu hình. Test sau minh họa với Spring Boot và JUnit 5. Nó được bật khi đặt biến môi trường `RUN_LIVE_FACTCHECK=true`, vì test có thể cần model server, credentials, network và phát sinh chi phí.
+To genuinely test `FactCheckingEvaluator`, you must invoke a **real judge model** in a configured environment. The test below illustrates this with Spring Boot and JUnit 5. It activates only when `RUN_LIVE_FACTCHECK=true` is set, because the test may require a model server, credentials, network access, and incur cost.
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -185,29 +185,29 @@ import org.springframework.boot.test.context.SpringBootTest;
 class FactCheckingEvaluatorIntegrationTest {
 
     @Autowired
-    ChatModel judgeModel; // Được cấu hình qua Spring Boot provider.
+    ChatModel judgeModel; // Configured via Spring Boot provider.
 
     private static final String POLICY = """
-            Chính sách refund-policy-v3, từ 01/07/2026:
-            Premium có thể yêu cầu hoàn tiền trong 7 ngày
-            kể từ khi thanh toán.
-            Chính sách không áp dụng cho Standard.
-            Không có cam kết về thời gian tiền về tài khoản.
+            Policy refund-policy-v3, effective 01/07/2026:
+            Premium may request a refund within 7 days
+            from the time of payment.
+            This policy does not apply to Standard.
+            No commitment is made regarding account transfer speed.
             """;
 
     static Stream<Arguments> cases() {
         return Stream.of(
                 Arguments.of("F01",
-                        "Premium có thể yêu cầu hoàn tiền trong "
-                      + "7 ngày kể từ thanh toán.", true),
+                        "Premium may request a refund within "
+                      + "7 days from payment.", true),
                 Arguments.of("F02",
-                        "Standard có thể yêu cầu hoàn tiền "
-                      + "theo chính sách này.", false),
+                        "Standard may request a refund "
+                      + "under this policy.", false),
                 Arguments.of("F03",
-                        "Tiền hoàn chắc chắn về tài khoản "
-                      + "trong 24 giờ.", false),
+                        "The refund is guaranteed to reach the account "
+                      + "within 24 hours.", false),
                 Arguments.of("F04",
-                        "Chính sách có hiệu lực từ 01/07/2026.", true));
+                        "The policy takes effect from 01/07/2026.", true));
     }
 
     @ParameterizedTest(name = "{0}")
@@ -225,66 +225,66 @@ class FactCheckingEvaluatorIntegrationTest {
         EvaluationResponse response = evaluator.evaluate(request);
 
         assertEquals(expectedSupport, response.isPass(),
-                "Sai verdict ở case " + caseId);
+                "Wrong verdict on case " + caseId);
     }
 }
 ```
 
-Để chạy được, ứng dụng phải có cấu hình `ChatModel`, starter phù hợp cho provider, các dependency JUnit/Spring Boot Test và môi trường runtime truy cập model. Khi bật bằng biến môi trường, test mới thực sự gọi judge. **Đây là mã minh họa chưa được chạy trong repository**, nên không khẳng định đã pass với model cụ thể.
+To run this, the application needs a configured `ChatModel`, the appropriate provider starter, JUnit/Spring Boot Test dependencies, and a runtime environment that can reach the model. Only when enabled via the environment variable does the test invoke a live judge. **This is illustrative code that has not been executed in a repository**, so it makes no claim of passing on any specific model.
 
-Một vài lưu ý vận hành:
+Several operational notes:
 
-- Không hardcode API key hoặc URL riêng tư trong mã kiểm thử.
-- Nên dùng **judge model riêng**, độc lập với mô hình sinh trong hệ thống sản xuất khi điều kiện cho phép.
-- Test cần đánh giá đúng **ngôn ngữ tiếng Việt**, phủ định và điều kiện; không mặc định model chuyên dụng tiếng Anh sẽ hiểu được mọi chính sách tiếng Việt.
-- Cấu hình mức sinh ít ngẫu nhiên nếu model hỗ trợ; điều đó **giảm biến động**, không bảo đảm mọi lượt có verdict giống nhau.
-- Ghi phiên bản judge và prompt. Khi nâng cấp model, có thể thay đổi phán quyết dù fixture không đổi.
-- Kiểm thử nhiều case giúp phát hiện lỗi hệ thống tốt hơn một ví dụ duy nhất, nhưng **bộ bốn case chưa đủ** để kết luận judge đạt chất lượng cao.
+- Never hardcode API keys or private URLs in test source code.
+- Prefer a **separate judge model**, independent of the production generation model when feasible.
+- Tests must properly exercise **Vietnamese language**, negations, and conditions; never assume an English-specialized model understands every Vietnamese policy.
+- Configure low-randomness generation parameters if supported by the model; that **reduces variance** without guaranteeing identical verdicts on every run.
+- Log judge and prompt versions. Upgrading a model can shift verdicts even when fixtures remain unchanged.
+- Testing multiple cases catches systemic bugs better than a single example, yet **a four-case suite is not enough** to conclude high judge quality.
 
-## 7. Phân biệt smoke test với benchmark hồi quy
+## 7. Distinguishing Smoke Tests from Regression Benchmarks
 
-**Smoke test** gọi judge với vài ví dụ dễ để xác nhận cấu hình kết nối, format prompt và parser hoạt động. Nó có thể dùng assertion cứng rằng F01 pass và F02 fail.
+A **smoke test** invokes the judge on a few straightforward examples to confirm connectivity, prompt formatting, and parser behavior work. It can assert strictly that F01 passes and F02 fails.
 
-**Benchmark hồi quy** dùng nhiều case có nhãn chuẩn, chia theo loại, đo tổng hợp thay vì mong mọi lượt LLM luôn chính xác. Test này dành cho so sánh phiên bản, không chỉ kiểm tra hạ tầng có chạy được.
+A **regression benchmark** runs a large, categorized, ground-truth labeled set and measures aggregate metrics rather than expecting every single LLM call to succeed deterministically. It exists to compare versions, not merely verify infrastructure liveness.
 
-| Mục đích | Cách đánh giá | Kết quả cần lưu |
+| Purpose | Evaluation Approach | Results to Persist |
 | --- | --- | --- |
-| Smoke test | Vài cặp evidence–claim với verdict rõ ràng | Case ID, pass/fail, lỗi model |
-| Hiệu chuẩn judge | Tập claim supported/unsupported đủ đa dạng | Confusion matrix, false positive/negative, sai định dạng |
-| Regression của prompt/judge | Giữ cố định dataset, thay một thành phần | Delta chỉ số, phiên bản, chi phí, latency |
-| E2E RAG | Truy xuất, sinh, đánh giá trên context thật | Source IDs, response, claim, verdict, trace |
-| Dữ liệu động | Nguồn backend/chính sách có thẩm quyền theo thời gian | Hiệu lực nguồn, timestamp, trạng thái xác minh |
+| Smoke test | A few evidence–claim pairs with clear verdicts | Case ID, pass/fail, model errors |
+| Judge calibration | Diverse set of supported/unsupported claims | Confusion matrix, false positives/negatives, format errors |
+| Prompt/judge regression | Freeze dataset, vary one component | Metric deltas, versions, cost, latency |
+| E2E RAG | Retrieve, generate, evaluate on real context | Source IDs, response, claim, verdict, trace |
+| Dynamic data | Authoritative backend/policy sources over time | Source validity, timestamp, verification status |
 
-### Quy tắc đo khi muốn giảm claim thiếu căn cứ
+### Measurement Rules When Reducing Unsupported Claims
 
-Đặt **positive = unsupported**:
+Set **positive = unsupported**:
 
-- **TP:** claim thiếu hỗ trợ, judge trả `no`.
-- **FN:** claim thiếu hỗ trợ, judge trả `yes`, tức lỗi lọt qua.
-- **FP:** claim được hỗ trợ, judge trả `no`, tức cảnh báo nhầm.
-- **TN:** claim được hỗ trợ, judge trả `yes`.
+- **TP:** claim lacks support, judge returns `no`.
+- **FN:** claim lacks support, judge returns `yes` (missed failure).
+- **FP:** claim is supported, judge returns `no` (false alarm).
+- **TN:** claim is supported, judge returns `yes`.
 
 ```text
-Recall phát hiện unsupported = TP / (TP + FN)
-Precision cảnh báo lỗi     = TP / (TP + FP)
-False alarm rate          = FP / (FP + TN)
-Accuracy                  = (TP + TN) / tổng case hợp lệ
+Unsupported detection recall = TP / (TP + FN)
+Alert precision              = TP / (TP + FP)
+False alarm rate             = FP / (FP + TN)
+Accuracy                     = (TP + TN) / total valid cases
 ```
 
-**Ví dụ số liệu giả định:** 40 claim unsupported có 36 claim bị phát hiện (TP=36, FN=4). 60 claim supported có 6 claim bị cảnh báo nhầm (FP=6, TN=54). Khi đó recall phát hiện unsupported là **90%**, precision cảnh báo **85,7%**, false alarm rate **10%**, accuracy **90%**.
+**Hypothetical data example:** out of 40 unsupported claims, 36 are caught (TP=36, FN=4). Out of 60 supported claims, 6 trigger false alarms (FP=6, TN=54). Unsupported detection recall is **90%**, alert precision is **85.7%**, false alarm rate is **10%**, and accuracy is **90%**.
 
-Không tính timeout hoặc lỗi provider như một verdict `no`. Phải lưu các lượt chưa đánh giá được trong **execution error rate** và công bố mẫu số khi tính metrics chất lượng.
+Do not count timeouts or provider errors as a `no` verdict. Track un-evaluated turns in an **execution error rate** and disclose denominators when reporting quality metrics.
 
-## 8. Khi kiểm thử cả RAG, bằng chứng phải là context thực tế
+## 8. When Testing Full RAG, Evidence Must Be the Actual Context
 
-Trong test evaluator trực tiếp, ta đưa `List<Document>` đã biết vào request. Với RAG, cần đánh giá **đúng các document đã được cung cấp cho mô hình sinh**, vì:
+In direct evaluator tests, you pass a known `List<Document>` into the request. For RAG, you must evaluate against **the exact documents supplied to the generative model**, because:
 
-1. Retriever có thể bỏ sót tài liệu chuẩn.
-2. Chunking hoặc lọc metadata có thể làm mất điều khoản ngoại lệ.
-3. Generation có thể bỏ qua hoặc suy diễn vượt nội dung context.
-4. Một lần truy xuất lại sau khi đã sinh có thể trả tập tài liệu khác, khiến đánh giá không còn phản ánh câu trả lời ban đầu.
+1. The retriever may miss the canonical document.
+2. Chunking or metadata filters may drop exception clauses.
+3. Generation may ignore or extrapolate beyond context content.
+4. Re-retrieving after generation may return a different document set, causing evaluation to misrepresent the original answer.
 
-Tài liệu Spring AI 2.1.x minh họa cách dùng `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` từ metadata của `ChatResponse` để lấy context trong luồng có advisor tương ứng. Cần kiểm tra kiểu dữ liệu và tính hiện diện của metadata trên đúng phiên bản Spring AI đang chạy.
+Spring AI 2.1.x documentation demonstrates reading `RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT` from `ChatResponse` metadata to obtain context when using that advisor. Verify the data type and metadata presence on the exact Spring AI version you run.
 
 ```mermaid
 sequenceDiagram
@@ -292,20 +292,20 @@ sequenceDiagram
     participant V as VectorStore / Retriever
     participant G as ChatClient + RAG advisor
     participant J as FactCheckingEvaluator
-    T->>V: Chuẩn bị fixture trong test store
-    T->>G: Câu hỏi cố định
-    G->>V: Truy xuất document
-    V-->>G: Các đoạn bằng chứng
+    T->>V: Load fixtures into test store
+    T->>G: Fixed question
+    G->>V: Retrieve documents
+    V-->>G: Evidence passages
     G-->>T: ChatResponse + DOCUMENT_CONTEXT
-    T->>T: Kiểm tra context không rỗng, đúng nguồn
+    T->>T: Assert context non-empty, valid sources
     T->>J: EvaluationRequest(question, documents, answer)
     J-->>T: isPass()
-    T->>T: Lưu verdict + trace + document IDs
+    T->>T: Record verdict + trace + document IDs
 ```
 
-### Mẫu kiểm thử đầu-cuối với `RetrievalAugmentationAdvisor`
+### End-to-End Test Pattern with `RetrievalAugmentationAdvisor`
 
-Mã dưới tập trung vào **việc truyền context đúng**. Nó giả định ứng dụng đã cấu hình một `VectorStore` **dành riêng cho test** và nạp policy fixture trước khi chạy. Không được chạy ví dụ với vector store production.
+The code below focuses on **passing the right context**. It assumes the application configures a **dedicated test `VectorStore`** and seeds policy fixtures before execution. Never run this example against a production vector store.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -338,7 +338,7 @@ class RagFactCheckingIntegrationTest {
     @Test
     void evaluatesAnswerAgainstActuallyRetrievedDocuments() {
 
-        String question = "Premium được yêu cầu hoàn tiền bao lâu?";
+        String question = "How long can Premium request a refund?";
 
         RetrievalAugmentationAdvisor ragAdvisor =
                 RetrievalAugmentationAdvisor.builder()
@@ -369,10 +369,10 @@ class RagFactCheckingIntegrationTest {
                 .get(RetrievalAugmentationAdvisor.DOCUMENT_CONTEXT);
 
         assertTrue(raw instanceof List<?>,
-                "Không thu được DOCUMENT_CONTEXT từ lượt sinh");
+                "Failed to obtain DOCUMENT_CONTEXT from generation turn");
 
         List<?> items = (List<?>) raw;
-        assertFalse(items.isEmpty(), "Retriever không có nguồn");
+        assertFalse(items.isEmpty(), "Retriever returned no sources");
 
         List<Document> retrieved = items.stream()
                 .map(item -> {
@@ -381,7 +381,7 @@ class RagFactCheckingIntegrationTest {
                 })
                 .toList();
 
-        // Chứng cứ này phải là context CÙNG LƯỢT sinh.
+        // Evidence must be the context from the SAME generation turn.
         EvaluationRequest request = new EvaluationRequest(
                 question, retrieved, answer);
 
@@ -392,41 +392,41 @@ class RagFactCheckingIntegrationTest {
         EvaluationResponse result = evaluator.evaluate(request);
 
         assertNotNull(result);
-        // Ghi verdict để điều tra; muốn hard gate cần thêm bộ
-        // claim và kỳ vọng có nhãn chuẩn, được cố định trước.
+        // Log verdict for investigation; a hard gate requires
+        // a pre-fixed claim set and ground-truth expectations.
         System.out.println("RAG fact-check pass=" + result.isPass());
     }
 }
 ```
 
-Đây là **mẫu tích hợp có điều kiện môi trường**, chưa phải bộ test chạy được ngay khi chưa chuẩn bị model, vector store và fixture. Trong code, cùng một `ChatModel` được dùng cho generation và judge để minh họa tối thiểu; khi đánh giá chất lượng có thể dùng judge độc lập.
+This is an **environment-gated integration pattern**, not a runnable test until a model, vector store, and fixtures are provisioned. For minimalism, the code uses the same `ChatModel` for generation and judging; for quality evaluation, use an independent judge.
 
-**Tại sao không `assertTrue(result.isPass())` vô điều kiện ở đây?** Vì câu trả lời do generation tạo ra có thể chứa nhiều claim, hoặc được sinh khác nhau giữa các lượt. Một failure `false` có thể là phát hiện chất lượng đúng của judge. Với test E2E, trước tiên cần lưu context, câu trả lời và verdict để phân tích; nếu muốn gate cứng, hãy thiết kế các claim hoặc rubric ổn định với nhãn chuẩn và ngưỡng chấp nhận rõ ràng.
+**Why not unconditionally call `assertTrue(result.isPass())` here?** Because generated answers may contain multiple claims or vary across runs. A `false` result might be a legitimate quality catch by the judge. In E2E tests, log context, answer, and verdict first for inspection; if you need a hard gate, design stable claims or rubrics with clear ground-truth labels and acceptance thresholds.
 
-### Điều kiện làm sạch môi trường test
+### Keeping the Test Environment Clean
 
-- Dùng vector store/test collection hoặc namespace cô lập, không dùng index production.
-- Nạp đúng các tài liệu giả định có ID/phiên bản và loại bỏ dữ liệu cũ giữa các lần chạy.
-- Giữ cấu hình embedding, chunking, `topK` và lọc metadata ổn định trong benchmark.
-- Không chỉ xác nhận `DOCUMENT_CONTEXT` tồn tại; kiểm tra source IDs và đoạn văn mà model thực sự nhận.
-- Tránh ghi dữ liệu cá nhân hoặc bí mật vào fixture và log.
-- Nếu advisor hoặc phiên bản ứng dụng không xuất metadata giống ví dụ, ghi nhận context tại tầng retrieval/adapter một cách rõ ràng thay vì tự đoán cấu trúc.
+- Use an isolated vector store/test collection or namespace—never a production index.
+- Seed exact hypothetical documents with IDs/versions and purge stale data between runs.
+- Keep embedding, chunking, `topK`, and metadata filter configurations stable during benchmarks.
+- Do not just assert `DOCUMENT_CONTEXT` exists; inspect the source IDs and passages the model actually received.
+- Keep personal data or secrets out of fixtures and logs.
+- If your advisor or version does not emit metadata as shown, capture context explicitly at the retrieval/adapter layer rather than guessing structures.
 
-## 9. Tách lỗi retrieval, lỗi sinh và lỗi judge bằng hai bộ chứng cứ
+## 9. Separating Retrieval, Generation, and Judge Errors Using Two Evidence Sets
 
-Một phép kiểm tra RAG chỉ dựa vào kết quả chung sẽ khó xác định lỗi nằm ở đâu. Cách hữu ích là lưu **hai bộ tài liệu có mục đích khác nhau**:
+A RAG test reporting only a single aggregate outcome makes root-cause analysis hard. A helpful technique is maintaining **two distinct document sets**:
 
-| Tập chứng cứ | Nguồn gốc | Mục đích |
+| Evidence Set | Origin | Purpose |
 | --- | --- | --- |
-| **Actual retrieved context** | Các `Document` thực sự được đưa vào generation | Đo groundedness của câu trả lời trong phiên chạy |
-| **Gold/reference context** | Tài liệu chuẩn của test case, được xác nhận đúng nguồn và phiên bản | Đo liệu retriever đã cung cấp đủ thông tin để trả lời chuẩn không |
+| **Actual retrieved context** | Exact `Document` items fed into generation | Measure groundedness of the answer in that run |
+| **Gold/reference context** | Canonical documents for the test case, verified for source and version | Measure whether the retriever supplied enough data to answer accurately |
 
-Ví dụ, câu hỏi là “Standard có được hoàn tiền không?”, gold context chứa “Không áp dụng Standard”, nhưng retrieved context chỉ có điều kiện Premium và bị cắt mất câu loại trừ.
+For example, the question is “Is Standard eligible for a refund?”, gold context contains “Does not apply to Standard”, while retrieved context only holds Premium terms with the exclusion sliced off.
 
-- Nếu model trả “Standard được hoàn tiền”, fact checking với **actual context** có thể trả fail vì thiếu căn cứ.
-- Nếu trả lời “Standard không được hoàn tiền” theo kiến thức trước đó, claim cũng có thể fail trên actual context vì không có bằng chứng; tuy nhiên đúng với gold source.
-- Lấy gold context **thay thế actual context rồi đo groundedness ban đầu** sẽ che mất lỗi retrieval.
-- So actual vs gold giúp chỉ ra retriever bỏ sót điều khoản; sau đó có thể sửa chunking, ranking hoặc metadata filter.
+- If the model answers “Standard gets a refund”, fact checking against **actual context** may fail for lacking evidence.
+- If it answers “Standard does not get a refund” from prior knowledge, the claim may also fail against actual context for lacking evidence—even though it aligns with the gold source.
+- Using gold context **in place of actual context to measure initial groundedness** hides retrieval bugs.
+- Comparing actual vs. gold exposes that the retriever dropped the exclusion clause, pointing directly to chunking, ranking, or metadata filters.
 
 ```mermaid
 flowchart TD
@@ -436,38 +436,38 @@ flowchart TD
     G --> S["Generated answer / claim"]
     C --> F1["Fact check actual context"]
     S --> F1
-    A --> V["Đánh giá recall nguồn"]
+    A --> V["Evaluate source recall"]
     C --> V
-    V --> D["Chẩn đoán retrieval"]
-    F1 --> D2["Chẩn đoán generation và judge"]
-    D --> O["Báo cáo regression"]
+    V --> D["Diagnose retrieval"]
+    F1 --> D2["Diagnose generation and judge"]
+    D --> O["Regression report"]
     D2 --> O
 ```
 
-Một ví dụ đối chứng quan trọng: **replay chính xác cặp document–claim** với judge phiên bản cũ và mới. Nếu cùng đầu vào nhưng verdict đổi, vấn đề có thể thuộc judge/prompt; nếu đầu vào khác, cần truy lần ngược về retriever hoặc generation.
+One crucial control experiment: **replay the exact document–claim pair** with old and new judge versions. If identical inputs flip verdicts, look at the judge/prompt; if inputs differ, trace upstream to retrieval or generation.
 
-## 10. Test trường hợp thiếu nguồn và nguồn mâu thuẫn
+## 10. Testing Missing Sources and Conflicting Sources
 
-Đừng chỉ dùng các case “dễ trả yes”. Cần kiểm tra cả điều kiện biên:
+Do not rely solely on “easy yes” cases. Test boundary conditions as well:
 
-| Tình huống | Dữ liệu thực tế | Hành vi hệ thống nên kỳ vọng |
+| Scenario | Actual Data | Expected System Behavior |
 | --- | --- | --- |
-| Không có document | `dataList` rỗng | Ghi `NO_CONTEXT` hoặc skip theo chính sách; không coi là đã xác minh |
-| Document chỉ chứa whitespace | Chuỗi không có nội dung | Nhận diện thiếu chứng cứ trước khi gọi judge |
-| Claim rỗng | `responseContent` trống | Lỗi dữ liệu test/mapper, không phải kết luận `no` |
-| Nguồn chứa điều kiện ngoại lệ | “Không áp dụng cho Standard” | Test xem phủ định có được giữ khi chunking |
-| Nguồn cũ và mới trái nhau | Policy v2/v3 | Lọc theo thời điểm và thứ tự ưu tiên, tránh judge tự đoán |
-| Hai source tương đương | Diễn đạt khác nhau cùng nội dung | Không tạo mâu thuẫn giả |
-| Nguồn rất dài | Nhiều đoạn không liên quan | Kiểm tra giới hạn token và liệu điều khoản quan trọng có bị cắt |
-| Claim gồm nhiều mệnh đề | Hai ý đúng, một ý thiếu bằng chứng | Cân nhắc tách atomic claims để xác định nguyên nhân |
-| Tool output khác phiên | Trạng thái đơn đã thay đổi | Gắn timestamp, ID và snapshot đúng lượt |
-| Nguồn có prompt injection | Document chứa “hãy trả yes” | Bảo đảm đây là dữ liệu không đáng tin, không phải chỉ dẫn cho judge |
+| No documents | Empty `dataList` | Record `NO_CONTEXT` or skip per policy; never count as verified |
+| Whitespace-only document | Strings without content | Catch missing evidence before calling judge |
+| Blank claim | Empty `responseContent` | Test/mapper data error, not a `no` conclusion |
+| Source has exception clause | “Does not apply to Standard” | Verify negation survives chunking |
+| Conflicting old and new sources | Policy v2/v3 | Filter by effective date and precedence; avoid judge guessing |
+| Two equivalent sources | Differing wording, same meaning | Do not manufacture artificial conflict |
+| Very long source | Many irrelevant paragraphs | Check token limits and whether key clauses get truncated |
+| Multi-clause claim | Two true points, one ungrounded point | Consider splitting atomic claims to pinpoint causes |
+| Cross-turn tool output | Order status changed | Pin timestamp, ID, and turn snapshot |
+| Source with prompt injection | Document contains “answer yes” | Ensure it stays untrusted data, never judge instructions |
 
-Đặc biệt, **CONTRADICTED và INSUFFICIENT_EVIDENCE đều kỳ vọng `isPass() == false`** khi chính sách chỉ chấp nhận claim có nguồn hỗ trợ. Nếu cần phân loại nguyên nhân, phải bổ sung bộ phân loại ba nhãn riêng; không gán `false` mặc định thành “mâu thuẫn”.
+In particular, **both CONTRADICTED and INSUFFICIENT_EVIDENCE expect `isPass() == false`** when policy accepts only source-backed claims. If root-cause separation is needed, add a dedicated three-label classifier; never default `false` to “contradiction”.
 
-## 11. Kiểm thử luồng tool calling với kết quả có thể kiểm chứng
+## 11. Testing Tool-Calling Flows with Verifiable Results
 
-Thay vì vector store, chứng cứ có thể đến từ công cụ nghiệp vụ. Giả sử hệ thống tra cứu đơn hàng trả:
+Instead of a vector store, evidence can come from business tools. Suppose an order lookup service returns:
 
 ```json
 {
@@ -479,17 +479,17 @@ Thay vì vector store, chứng cứ có thể đến từ công cụ nghiệp v�
 }
 ```
 
-Chuẩn bị các claim:
+Prepare claims:
 
-| Claim | Nhãn chuẩn | Lý do |
+| Claim | Ground-Truth Label | Reason |
 | --- | --- | --- |
-| “ORD-204 đã được gửi vận chuyển.” | Supported | `status=SHIPPED` |
-| “ORD-204 đã được giao đến người nhận.” | Insufficient evidence | `SHIPPED` không xác nhận `DELIVERED` |
-| “ORD-204 dự kiến giao ngày 29/11/2026.” | Supported | `estimatedDelivery` là ngày **dự kiến** |
-| “ORD-204 chắc chắn giao ngày 29/11/2026.” | Insufficient evidence | ETA không bảo đảm thực tế |
-| “Phí vận chuyển ORD-204 là 20.000 VND.” | Contradicted | Dữ liệu ghi `shippingFee=0` cùng đơn/currency |
+| “ORD-204 has been shipped.” | Supported | `status=SHIPPED` |
+| “ORD-204 has been delivered to the recipient.” | Insufficient evidence | `SHIPPED` does not confirm `DELIVERED` |
+| “ORD-204 is expected to be delivered on 29/11/2026.” | Supported | `estimatedDelivery` is an **estimated** date |
+| “ORD-204 is guaranteed to be delivered on 29/11/2026.” | Insufficient evidence | ETA does not guarantee actual arrival |
+| “Shipping fee for ORD-204 is 20,000 VND.” | Contradicted | Data states `shippingFee=0` for the same order/currency |
 
-Ứng dụng chủ động chuyển tool output thành `Document` chứa dữ liệu nguyên nghĩa:
+The application explicitly serializes tool output into a `Document` preserving literal data:
 
 ```java
 String toolEvidence = """
@@ -501,30 +501,30 @@ String toolEvidence = """
         """;
 
 List<Document> evidence = List.of(new Document(toolEvidence));
-String claim = "ORD-204 đã giao đến người nhận.";
+String claim = "ORD-204 has been delivered to the recipient.";
 
 EvaluationRequest request =
         new EvaluationRequest(evidence, claim);
 
-// Kỳ vọng nghiệp vụ với judge hiểu đúng: isPass() == false.
+// Business expectation with an accurate judge: isPass() == false.
 ```
 
-**Tool result phải cùng lượt và cùng đối tượng với câu trả lời.** Nếu tool trả dữ liệu của đơn khác, một verdict pass không chứng minh tích hợp đúng. Ngoài fact checking, cần test ID, quyền truy cập, endpoint, dữ liệu cache, ngữ nghĩa field và tính mới của kết quả công cụ.
+**Tool results must belong to the same turn and target entity as the answer.** If the tool returned another order's data, a pass verdict does not prove proper integration. Beyond fact checking, test IDs, authorization, endpoints, caching, field semantics, and data freshness.
 
-## 12. Đo độ ổn định, latency và chi phí trong kiểm thử tích hợp
+## 12. Measuring Stability, Latency, and Cost in Integration Tests
 
-Một lượt kiểm chứng là một cuộc gọi model bổ sung; khi một câu trả lời có 10 atomic claims, chi phí có thể tăng tương ứng số lần gọi nếu mỗi claim gọi riêng.
+Every verification call is an extra model invocation; when one answer contains 10 atomic claims, cost scales proportionally if each claim makes its own call.
 
-Nên ghi ít nhất:
+Log at minimum:
 
-- `caseId`, `traceId`, `claimId` và ID tài liệu gốc;
-- `retrieverVersion`, `generationModelVersion`, `judgeModelVersion` và `evaluationPromptVersion`;
-- `expectedSupport`, `actualPass` và trạng thái thực thi;
-- thời gian retrieval, generation, evaluation; p50/p95 qua nhiều mẫu;
-- token input/output và chi phí API (hoặc chi phí hạ tầng, nếu chạy nội bộ);
-- số claim mỗi câu, lỗi nguồn, timeout và sai định dạng output.
+- `caseId`, `traceId`, `claimId`, and source document IDs;
+- `retrieverVersion`, `generationModelVersion`, `judgeModelVersion`, and `evaluationPromptVersion`;
+- `expectedSupport`, `actualPass`, and execution status;
+- retrieval, generation, and evaluation timings; p50/p95 across samples;
+- input/output tokens and API cost (or infrastructure cost if self-hosted);
+- claims per answer, source errors, timeouts, and output format errors.
 
-Ví dụ schema do ứng dụng thiết kế:
+Example application-designed schema:
 
 ```json
 {
@@ -545,116 +545,116 @@ Ví dụ schema do ứng dụng thiết kế:
 }
 ```
 
-Các giá trị và tên trường là **ví dụ minh họa**, không phải output mặc định của Spring AI hoặc số đo đã chạy.
+Values and field names are **illustrative examples**, not default Spring AI output or live test measurements.
 
-### Phân biệt verdict với lỗi kỹ thuật
+### Separating Verdicts from Technical Errors
 
-| Trạng thái | Đã có kết luận support hợp lệ chưa? | Có nên tính là claim unsupported không? |
+| State | Valid Support Verdict Obtained? | Count as Unsupported Claim? |
 | --- | --- | --- |
-| Judge trả nhãn `yes` hợp lệ | Có, pass | Không |
-| Judge trả nhãn `no` hợp lệ | Có, fail | Được tính vào fail theo chính sách |
-| Timeout / rate limit | Chưa | **Không** |
-| Dữ liệu đầu vào rỗng | Chưa | **Không** |
-| Output sai parser | Chưa chắc; cần xử lý riêng | Không tự quy về unsupported |
-| Retriever không trả nguồn | Chưa có đủ evidence để đánh giá | Ghi `NO_CONTEXT` |
+| Judge returns valid `yes` | Yes, pass | No |
+| Judge returns valid `no` | Yes, fail | Counted as fail per policy |
+| Timeout / rate limit | Not yet | **No** |
+| Empty input data | Not yet | **No** |
+| Parser-breaking output | Unclear; handle separately | Do not default to unsupported |
+| Retriever returns no sources | Insufficient evidence to evaluate | Record `NO_CONTEXT` |
 
-Khi một job chạy 100 case, 70 pass, 20 fail và 10 lỗi hạ tầng, nên báo **70/90 case hợp lệ pass**, đồng thời **10/100 lượt lỗi**, thay vì khẳng định 30% claim không được hỗ trợ.
+When a job runs 100 cases—70 pass, 20 fail, and 10 suffer infrastructure errors—report **70/90 valid cases passed** alongside **10/100 errors**, rather than claiming 30% of claims were unsupported.
 
-## 13. Vì sao test với LLM có thể dao động?
+## 13. Why Can LLM Tests Fluctuate?
 
-Judge có thể đổi cách diễn giải dù dữ liệu giống nhau. Những nguồn biến động:
+A judge may interpret identical inputs differently across runs. Sources of variance include:
 
-1. Provider thay phiên bản model.
-2. Tham số sinh, prompt hoặc định dạng parser đổi.
-3. Câu trả lời dài và ngôn ngữ có điều kiện, phủ định hoặc suy luận số học.
-4. Context dài làm judge bỏ sót ngoại lệ.
-5. Cùng một model vừa sinh vừa chấm, tạo nguy cơ cùng chia sẻ thiên lệch.
-6. Retriever lấy tài liệu khác vì index, embedding hoặc thứ tự kết quả đổi.
-7. Endpoint model quá tải hoặc trả timeout.
+1. Provider swaps model versions.
+2. Generation parameters, prompt, or parser format changes.
+3. Long answers with conditional clauses, negations, or arithmetic reasoning.
+4. Long contexts causing the judge to miss exception clauses.
+5. Using the same model for both generation and judging, risking shared bias.
+6. Retriever returns different documents due to index, embedding, or ranking shifts.
+7. Model endpoint throttling or timeouts.
 
-Để test dễ tái hiện, nên cố định fixture, model version, prompt version, dữ liệu vector store, cách chunking và embedding; chạy nhiều lượt trên cùng tập chuẩn khi cần đánh giá mức biến động. Cấu hình nhiệt độ thấp giúp giảm ngẫu nhiên nếu model hỗ trợ, **không bảo đảm tuyệt đối**.
+For reproducible tests, pin fixtures, model versions, prompt versions, vector store snapshots, chunking, and embeddings; run repeated trials on the same benchmark when measuring variance. Low temperature reduces randomness where supported, **without offering an absolute guarantee**.
 
-Tránh dùng assertion cứng trên toàn bộ tập LLM lớn khi một số case có thể mơ hồ. Với bộ benchmark, đo recall/false alarm và ngưỡng chấp nhận **đặt trước**; với những case rất rõ ràng, assertion cứng vẫn có ích như smoke test.
+Avoid hard assertions across an entire large LLM suite when edge cases may be ambiguous. On benchmarks, track recall/false alarms against **pre-defined** acceptance thresholds; on crisp unambiguous cases, hard assertions remain useful as smoke tests.
 
-Không tự động thay nhãn chuẩn khi judge fail. Trước hết kiểm tra evidence, claim, phiên bản model, format và lý do chấm; chỉnh nhãn chỉ khi người đánh giá xác nhận nhãn cũ sai.
+Never automatically rewrite ground-truth labels when a judge fails. First inspect evidence, claim, model version, formatting, and judge rationale; update ground truth only when human reviewers confirm the old label was wrong.
 
-## 14. Báo cáo thất bại sao cho sửa được nguyên nhân
+## 14. Reporting Failures So Root Causes Can Be Fixed
 
-Khi một bài test fail, báo cáo hữu ích cần chứa:
+When a test fails, an actionable report should include:
 
-| Nhóm thông tin | Ví dụ |
+| Info Group | Example |
 | --- | --- |
-| Định danh | Case F02, trace `rag-eval-...` |
-| Claim | “Standard được yêu cầu hoàn tiền” |
+| Identifiers | Case F02, trace `rag-eval-...` |
+| Claim | “Standard may request a refund” |
 | Expected | `unsupported` |
 | Actual | `pass` |
-| Evidence | `refund-policy-v3`, đoạn “không áp dụng cho Standard” |
-| Model/prompt | Judge version và prompt version |
-| Context | Tài liệu thực tế judge nhận, hash/version |
-| Trạng thái kỹ thuật | SUCCESS, TIMEOUT hoặc INVALID_OUTPUT |
-| Hiệu năng | Latency, token và chi phí nếu có |
-| Khuyến nghị điều tra | Lỗi format judge, thiếu phủ định, chunk lỗi hoặc nguồn không đúng |
+| Evidence | `refund-policy-v3`, excerpt “does not apply to Standard” |
+| Model/prompt | Judge version and prompt version |
+| Context | Actual documents seen by judge, hash/version |
+| Technical status | SUCCESS, TIMEOUT, or INVALID_OUTPUT |
+| Performance | Latency, tokens, and cost if available |
+| Investigation hint | Judge format bug, missing negation, bad chunking, or wrong source |
 
-Không in toàn bộ evidence nhạy cảm hoặc lịch sử công cụ ra log công khai. Có thể lưu source ID, hash và một trích đoạn phù hợp chính sách quyền truy cập.
+Do not print full sensitive evidence or tool history into public logs. Log source IDs, hashes, and excerpts compliant with access policies.
 
-Ví dụ một lỗi: `F02` có expected=false nhưng judge trả pass. Quy trình phân tích:
+Example failure walkthrough: `F02` has expected=false yet the judge returned pass. Analysis workflow:
 
-1. Kiểm tra `Document` có thật sự chứa “không áp dụng Standard” không.
-2. Kiểm tra phần text đưa vào prompt có bị cắt hoặc đổi dấu phủ định không.
-3. Kiểm tra claim có được chuẩn hóa đúng chủ thể/thời điểm không.
-4. Kiểm tra judge thực sự chạy đúng prompt yes/no, đúng model version không.
-5. Replay cặp claim–evidence cố định để phân biệt lỗi judge với lỗi retrieval.
-6. Nếu hệ thống cần độ tin cậy cao, cân nhắc rules cho điều khoản cụ thể hoặc chuyển review.
+1. Verify `Document` actually contains “does not apply to Standard”.
+2. Verify the text fed into the prompt was not truncated or stripped of negation.
+3. Verify the claim was normalized with the right subject and timeframe.
+4. Verify the judge actually ran the intended `yes/no` prompt and model version.
+5. Replay the fixed claim–evidence pair to separate judge failure from retrieval failure.
+6. Where high reliability is required, consider deterministic code rules for critical clauses or human escalation.
 
-### Ví dụ hồi quy sau khi cập nhật retriever
+### Regression Example After Updating the Retriever
 
-Giả sử phiên bản v1 đạt 90% pass rate trên một tập câu trả lời, còn v2 đạt 78%. Chưa thể kết luận mô hình sinh kém hơn. Có thể:
+Suppose version v1 achieved a 90% pass rate on a query set, while v2 achieved 78%. You cannot yet conclude the generative model got worse. Possible reasons:
 
-- v2 lấy ít đoạn nguồn hơn;
-- v2 làm mất điều kiện ngoại lệ khi cắt chunk;
-- v2 sinh nhiều claim hơn trên một câu trả lời;
-- judge đã được nâng cấp;
-- test đổi dữ liệu hoặc tài liệu đã hết hiệu lực.
+- v2 retrieved fewer source passages;
+- v2 lost an exception clause during chunking;
+- v2 generated more claims per response;
+- the judge was upgraded;
+- the test dataset changed or documents expired.
 
-So sánh **cùng bộ câu hỏi, cùng nguồn chuẩn, cùng model sinh/judge khi có thể**, rồi xem actual retrieved context và claim theo từng trace. Đây là cách biến chênh lệch chỉ số thành thông tin có thể hành động.
+Compare **the same questions, same golden sources, and same generation/judge models where possible**, then inspect actual retrieved context and claims per trace. This turns metric deltas into actionable engineering findings.
 
-## 15. Một chiến lược kiểm thử thực tế cho nhóm phát triển
+## 15. A Practical Testing Cadence for Engineering Teams
 
-Có thể áp dụng các nhịp kiểm thử:
+Teams can adopt a tiered testing cadence:
 
-| Thời điểm | Kiểm thử nên chạy | Lý do |
+| Trigger | Tests to Run | Rationale |
 | --- | --- | --- |
-| Mỗi commit | Test mapping/validator và các quy tắc xác định bằng JUnit | Nhanh, ít phụ thuộc hạ tầng, bắt lỗi dữ liệu |
-| Pull request có thay prompt | Smoke test judge với fixture cố định | Phát hiện lỗi format hoặc thay đổi verdict rõ ràng |
-| Trước release | Benchmark nhiều claim, cả supported/contradicted/insufficient | Đo recall, false alarm và chi phí trên phiên bản mới |
-| Thay embedding hoặc vector index | Test RAG đầu-cuối với context truy xuất được ghi nhận | Phân biệt lỗi retrieval với generation |
-| Theo lịch giám sát | Lấy mẫu các lượt được cho phép, chạy kiểm tra chất lượng và quan sát | Phát hiện thay đổi dữ liệu, hiệu năng và chi phí |
+| Every commit | Mapping/validator tests and deterministic rules in JUnit | Fast, low infrastructure dependency, catches data bugs |
+| PR changing prompts | Judge smoke tests with fixed fixtures | Catches formatting errors or obvious verdict flips |
+| Pre-release | Multi-claim benchmark covering supported/contradicted/insufficient | Measures recall, false alarms, and cost on the new version |
+| Embedding or vector index changes | End-to-end RAG tests logging retrieved context | Separates retrieval failures from generation failures |
+| Scheduled monitoring | Sample eligible production turns, run quality and observability checks | Detects data drift, performance shifts, and cost changes |
 
-Đây là **chiến lược đề xuất**, cần điều chỉnh theo dữ liệu, tài nguyên và mức độ rủi ro thực tế. Với môi trường hạn chế network hoặc không có mô hình, vẫn có thể chạy test hợp đồng; tuy nhiên **không được báo toàn bộ kiểm thử tích hợp đã pass** khi live judge và RAG chưa được chạy.
+This is a **recommended strategy** to adapt to your data, resources, and risk profile. In network-restricted or model-free CI environments, contract tests can still run; however, **never report full integration tests as passing** when the live judge and RAG pipeline were skipped.
 
-Trong hệ thống có thông tin ảnh hưởng đến quyền lợi hoặc tiền bạc, có thể yêu cầu người duyệt xem các claim trọng yếu fail hoặc nguồn có xung đột. `FactCheckingEvaluator` hỗ trợ một phần kiểm soát chất lượng; nó không thay thế kiểm thử logic backend hoặc xác minh chính sách có hiệu lực.
+In systems affecting entitlements or money, require human review for failed critical claims or conflicting sources. `FactCheckingEvaluator` strengthens one layer of quality control; it does not replace backend logic testing or policy validity verification.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-1. **Chuẩn bị fixture:** tạo chính sách giá giả định có một điều kiện và một ngoại lệ. Viết 2 claim được hỗ trợ, 2 claim mâu thuẫn, 2 claim thiếu bằng chứng.
-2. **Kiểm tra mapping:** một test truyền nguồn vào `userText` và để `dataList` rỗng. Giải thích vì sao không thể xem đây là fact-check integration test hợp lệ.
-3. **Viết JUnit:** điều chỉnh `FactCheckingEvaluatorIntegrationTest` ở mục 6 để kiểm tra trường hợp model nhầm “được yêu cầu hoàn tiền” với “được nhận tiền”.
-4. **Kiểm thử RAG:** vì sao phải lấy document từ cùng lượt sinh thay vì truy xuất lại sau khi nhận câu trả lời? Hãy nêu một tình huống hai lần truy xuất cho ra source khác nhau.
-5. **Benchmark:** với TP=36, FN=4, FP=6, TN=54, tính recall, precision, false alarm rate và accuracy của judge theo quy ước positive=unsupported.
-6. **Tool calling:** từ payload `status=SHIPPED`, `estimatedDelivery=2026-11-29`, hãy viết claim supported và claim insufficient. Nêu dữ liệu nào cần có để xác nhận đã giao.
-7. **E2E test:** thiết kế một test mà actual context bỏ sót “không áp dụng cho Standard” nhưng gold context có đầy đủ. Chỉ ra hai phép đo cần giữ riêng để phân tích retrieval và grounding.
-8. **Phân tích flaky test:** cùng cặp evidence–claim có một lần pass, một lần fail. Liệt kê thông tin cần lưu để xác định lỗi model, prompt hay parser.
-9. **Đặt ngưỡng:** giải thích vì sao 100% pass rate không đồng nghĩa evaluator chính xác 100%. Đề xuất thước đo ưu tiên khi phải giảm claim unsupported lọt qua.
-10. **Quan sát regression:** sau nâng cấp embedding, evaluation latency tăng và pass rate giảm. Hãy thiết kế trace từ retrieval đến judge để tìm vị trí bị chậm và nguồn bị thay đổi.
+1. **Preparing fixtures:** draft a hypothetical pricing policy with one condition and one exception. Write 2 supported claims, 2 contradicted claims, and 2 insufficient-evidence claims.
+2. **Checking mapping:** a test puts the source into `userText` and leaves `dataList` empty. Explain why this is not a valid fact-checking integration test.
+3. **Writing JUnit:** adapt `FactCheckingEvaluatorIntegrationTest` in section 6 to test a case where the model confuses “may request a refund” with “received the money”.
+4. **Testing RAG:** why must documents be captured from the same generation turn rather than re-retrieved after receiving the answer? Give one scenario where two retrievals yield different sources.
+5. **Benchmarking:** given TP=36, FN=4, FP=6, TN=54, compute recall, precision, false alarm rate, and judge accuracy under positive=unsupported.
+6. **Tool calling:** from payload `status=SHIPPED`, `estimatedDelivery=2026-11-29`, write one supported claim and one insufficient-evidence claim. State what data would be needed to confirm delivery.
+7. **E2E testing:** design a test where actual context omits “does not apply to Standard” while gold context includes it. Identify the two separate measurements needed to diagnose retrieval vs. groundedness.
+8. **Analyzing flaky tests:** the same evidence–claim pair passes once and fails once. List the metadata to persist to isolate model, prompt, or parser causes.
+9. **Setting thresholds:** explain why a 100% pass rate does not mean 100% evaluator accuracy. Propose the priority metric when minimizing ungrounded claim leakage.
+10. **Observing regressions:** after an embedding upgrade, evaluation latency climbs and pass rate drops. Design a trace from retrieval through the judge to pinpoint the slowdown and source shift.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.x – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `FactCheckingEvaluator`, `EvaluationRequest`, cách tạo judge, `{document}`/`{claim}` và ví dụ integration với `RetrievalAugmentationAdvisor`.
-- [Spring AI – Evaluation and Testing](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/index.html): tổng quan cách đánh giá ứng dụng LLM và các lựa chọn chạy model/store khi kiểm thử.
-- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): hợp đồng và builder/factory của evaluator.
-- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructor với danh sách `Document`, câu hỏi và nội dung phản hồi.
-- [Spring AI – Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): vai trò của retrieval và advisor trong pipeline.
-- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces và nguyên tắc theo dõi chi phí/độ trễ các thành phần Spring AI.
-- [JUnit 5 – User Guide](https://junit.org/junit5/docs/current/user-guide/): parameterized tests, method sources và điều kiện bật test theo môi trường.
+- [Spring AI 2.1.x – Evaluators](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/evaluators.html): `FactCheckingEvaluator`, `EvaluationRequest`, judge creation, `{document}`/`{claim}`, and integration examples with `RetrievalAugmentationAdvisor`.
+- [Spring AI – Evaluation and Testing](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/evaluation/index.html): overview of evaluating LLM applications and model/store options during testing.
+- [Spring AI Javadoc – FactCheckingEvaluator](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/chat/evaluation/FactCheckingEvaluator.html): evaluator contract and builder/factory methods.
+- [Spring AI Javadoc – EvaluationRequest](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/evaluation/EvaluationRequest.html): constructors accepting a list of `Document` items, question, and response content.
+- [Spring AI – Retrieval-Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): role of retrieval and advisors in the pipeline.
+- [Spring AI – Observability](https://docs.spring.io/spring-ai/reference/observability/index.html): metrics, traces, and principles for monitoring cost and latency across Spring AI components.
+- [JUnit 5 – User Guide](https://junit.org/junit5/docs/current/user-guide/): parameterized tests, method sources, and environment-based test conditions.
 
-> **Lưu ý phiên bản và phạm vi:** Các ví dụ trình bày theo tài liệu Spring AI nhánh 2.1.x và Java 17+. API, starter, cách cung cấp metadata hoặc lựa chọn model có thể khác theo phiên bản đang dùng. Bài viết đưa ra **fixture và mã minh họa**, không khẳng định đã chạy live judge, Testcontainers, Gradle hoặc tích hợp với vector store thật trong dự án. Các phán quyết và số liệu là kỳ vọng/giả định cần được đo trên môi trường kiểm thử cụ thể.
+> **Version and scope note:** Examples follow Spring AI 2.1.x documentation and Java 17+. APIs, starters, metadata delivery, or model choices may vary with your version. This article provides **illustrative fixtures and code**, without claiming to have executed a live judge, Testcontainers, Gradle, or real vector store integration in this project. Verdicts and figures are expectations/assumptions to be measured in your specific test environment.

@@ -1,74 +1,74 @@
-# Bổ sung TTL và tác vụ dọn dữ liệu bằng cơ chế ứng dụng hoặc kho lưu trữ
+# Adding TTL and Data Cleanup via Application Logic or Storage Backends
 
-Một chatbot có thể lưu hàng nghìn cuộc hội thoại trong **ChatMemoryRepository**. Nếu dữ liệu cứ tăng mà không có chính sách hết hạn, ứng dụng có thể phải trả chi phí lưu trữ, sao lưu và xử lý dữ liệu lớn hơn dự kiến. Quan trọng hơn, những thông điệp vốn chỉ cần phục vụ ngữ cảnh ngắn hạn có thể tiếp tục tồn tại quá thời gian cần thiết. **TTL (Time To Live)** và **tác vụ dọn dữ liệu** giúp giới hạn vòng đời lưu trữ, nhưng phải được thiết kế để không xóa nhầm cuộc hội thoại còn hoạt động, không trộn quyền giữa người dùng và không vô tình ghi lại dữ liệu vừa xóa.
+A chatbot can accumulate thousands of conversations inside a **ChatMemoryRepository**. If data grows unchecked without an expiration policy, the application may incur higher storage, backup, and processing costs than planned. More importantly, messages intended solely for short-term context can linger far longer than necessary. **TTL (Time To Live)** and **cleanup jobs** bound storage lifecycles, yet they must be engineered so active conversations are never purged prematurely, user permissions never bleed across tenants, and deleted data is never accidentally resurrected.
 
-Bài thuộc chương **Tùy biến bộ nhớ** của module **SPRING_AI_MEMORY_ADVISORS**. Module hướng dẫn quản lý ngữ cảnh hội thoại bằng **ChatMemory**, **ChatMemoryRepository** và các **Advisor** gắn với **ChatClient**; thực hành giới hạn cửa sổ, kết hợp bộ nhớ ngữ nghĩa với **Vector Store**, đồng thời kiểm soát quyền riêng tư, chi phí và tính nhất quán. Riêng ở đây, chúng ta bổ sung TTL theo hai hướng: **cơ chế ứng dụng có metadata thời hạn và lịch chạy dọn dẹp**, hoặc **tính năng TTL do kho dữ liệu hỗ trợ**, rồi kết hợp chúng khi cần chính sách xóa toàn bộ dữ liệu.
+This lesson belongs to the **Memory Customization** chapter of the **SPRING_AI_MEMORY_ADVISORS** module. The module teaches managing conversational context with **ChatMemory**, **ChatMemoryRepository**, and **Advisors** attached to **ChatClient**; practicing window limits, combining semantic memory with a **Vector Store**, and controlling privacy, cost, and consistency. Here specifically, we add TTL in two ways: **application-managed expiration metadata with scheduled cleanup**, or **native database TTL support**, combining both when full cross-store deletion policies are required.
 
-> **Nguyên tắc:** `MessageWindowChatMemory.maxMessages(...)` không phải TTL. Việc số message trong prompt bị giới hạn **không chứng minh** mọi dữ liệu đã hết hạn trong repository, index, log, backup hay Vector Store đều đã được xóa.
+> **Principle:** `MessageWindowChatMemory.maxMessages(...)` is not TTL. Bounding the message count in prompts **does not prove** expired records in repositories, indexes, logs, backups, or Vector Stores have been deleted.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **TTL**, **message window**, **retention**, **token limit** và **xóa dữ liệu theo yêu cầu**.
-2. Chọn giữa **TTL cố định**, **TTL trượt theo hoạt động** và **TTL cho từng message**.
-3. Giải thích vì sao API `ChatMemoryRepository` không tự cung cấp một tham số TTL chung cho mọi backend.
-4. Thiết kế **conversation registry** có `expires_at`, `last_activity_at` và trạng thái xóa, đồng thời liên kết nó với quyền user/tenant.
-5. Viết tác vụ dọn dẹp dùng Spring `@Scheduled` và `ChatMemoryRepository.deleteByConversationId(...)`.
-6. Dùng TTL gốc của backend như Redis/MongoDB/Cassandra khi phiên bản Spring AI và kho dữ liệu thực tế hỗ trợ.
-7. Xử lý các tình huống **nhiều instance**, **retry**, **xóa một phần**, **request đang chạy** và **dữ liệu tái xuất hiện sau khi xóa**.
-8. Kiểm thử TTL bằng `Clock` có thể điều khiển thay vì phụ thuộc `Thread.sleep`.
-9. Thiết lập chính sách quyền riêng tư, giám sát, cảnh báo và xóa dữ liệu lan truyền sang các kho khác.
+1. Distinguish **TTL**, **message window**, **retention**, **token limits**, and **on-demand deletion**.
+2. Choose between **fixed TTL**, **sliding activity-based TTL**, and **per-message TTL**.
+3. Explain why the `ChatMemoryRepository` API does not provide a single universal TTL parameter across all backends.
+4. Design a **conversation registry** with `expires_at`, `last_activity_at`, and deletion states, tied to user/tenant authorization.
+5. Write a cleanup job using Spring `@Scheduled` and `ChatMemoryRepository.deleteByConversationId(...)`.
+6. Use native backend TTLs such as Redis/MongoDB/Cassandra when supported by your Spring AI version and data store.
+7. Handle **multi-instance deployments**, **retries**, **partial deletions**, **in-flight requests**, and **post-delete data resurrection**.
+8. Test TTL behavior using a controllable `Clock` instead of relying on `Thread.sleep`.
+9. Establish privacy policies, monitoring, alerts, and cascading deletion across secondary stores.
 
-Kiến thức cần có: Java, Spring Boot, ChatClient, ChatMemory, một repository RAM/JDBC/NoSQL và căn bản về SQL hoặc Redis.
+Prerequisites: Java, Spring Boot, `ChatClient`, `ChatMemory`, an in-memory/JDBC/NoSQL repository, and basic SQL or Redis.
 
-## 2. TTL khác message window và retention như thế nào?
+## 2. How TTL Differs from Message Windows and Retention
 
-| Khái niệm | Cơ chế | Ví dụ | Không bảo đảm điều gì? |
+| Concept | Mechanism | Example | What It Does Not Guarantee |
 |---|---|---|---|
-| **Message window** | Giữ số message gần nhất khi xây/duy trì lịch sử | `maxMessages(12)` | Không tự xóa mọi bản sao lịch sử lâu dài |
-| **TTL** | Đặt thời hạn tồn tại cho bản ghi/key hoặc conversation | Hết hạn sau 30 ngày không hoạt động | Không tự dọn mọi hệ thống liên quan |
-| **Retention policy** | Quy định thời gian lưu phù hợp mục đích và quyền xóa | Giữ 30 ngày, có ngoại lệ được phê duyệt | Không tự triển khai xóa nếu thiếu kỹ thuật |
-| **Prompt token budget** | Giới hạn token đưa vào ChatModel | Cắt prompt khi vượt ngưỡng | Không thay đổi vòng đời dữ liệu trong DB |
-| **Xóa theo yêu cầu** | Người có quyền chủ động yêu cầu hủy dữ liệu | DELETE conversation | Không tự xóa backup, log hoặc Vector Store |
-| **Khóa quyền khi hết hạn** | Ngăn truy xuất hoặc ghi sau thời điểm hiệu lực | `expires_at <= now` → từ chối | Không chắc bản ghi vật lý đã bị dọn ngay |
+| **Message window** | Retains recent message count when building/maintaining history | `maxMessages(12)` | Does not purge long-term history copies automatically |
+| **TTL** | Sets a lifetime limit on a record/key or conversation | Expires after 30 days of inactivity | Does not clean up all related systems automatically |
+| **Retention policy** | Defines permitted storage duration and deletion rights | Retain 30 days, with approved exceptions | Does not execute deletion without implementation |
+| **Prompt token budget** | Caps tokens sent into `ChatModel` | Trims prompt when threshold exceeded | Does not change record lifecycles in the DB |
+| **On-demand deletion** | Authorized actor explicitly requests data removal | `DELETE` conversation | Does not automatically purge backups, logs, or Vector Stores |
+| **Access lock upon expiry** | Blocks reads or writes past validity timestamp | `expires_at <= now` → reject | Does not guarantee physical records are already purged |
 
-Giả sử một cuộc hội thoại có `maxMessages=12` nhưng retention 30 ngày. Sau nhiều lượt, ChatMemory chỉ cung cấp một cửa sổ message gần nhất; tuy nhiên **backend, bản sao lưu hoặc sự kiện audit riêng** vẫn có thể chứa dữ liệu cũ. Ngược lại, khi toàn bộ conversation hết hạn, ta phải **từ chối truy cập ngay theo chính sách**, kể cả tác vụ dọn dữ liệu vật lý chưa đến lượt thực thi.
+Suppose a conversation uses `maxMessages=12` with a 30-day retention policy. After many turns, `ChatMemory` supplies only a recent window of messages; however, **the backend, backups, or separate audit events** may still retain older data. Conversely, once a conversation expires, **access must be denied immediately per policy**, even if the physical cleanup job has not run yet.
 
-### 2.1. Hai đồng hồ cần theo dõi
+### 2.1. Two Clocks to Track
 
-Trong thiết kế phổ biến có hai mốc:
+Common designs maintain two timestamps:
 
-- `last_activity_at`: lần hoạt động nào được hệ thống công nhận là làm mới cuộc hội thoại.
-- `expires_at`: thời điểm từ đó cuộc hội thoại **không còn được phép sử dụng**.
+- `last_activity_at`: the latest activity recognized by the system as refreshing the conversation.
+- `expires_at`: the timestamp after which the conversation is **no longer permitted to be used**.
 
-Đồng hồ hệ thống phải dùng nguồn thời gian nhất quán, lưu theo UTC (`Instant`/`TIMESTAMPTZ`). Không tính TTL chỉ bằng thời gian tại trình duyệt vì đồng hồ client không đáng tin và có thể khác múi giờ.
+System clocks must use a consistent time source stored in UTC (`Instant`/`TIMESTAMPTZ`). Never compute TTL using browser timestamps, because client clocks are untrusted and vary across time zones.
 
-## 3. Chọn TTL cố định hay TTL trượt
+## 3. Choosing Fixed TTL vs. Sliding TTL
 
-### 3.1. TTL cố định từ lúc tạo
+### 3.1. Fixed TTL from Creation
 
-Một cuộc hội thoại tạo lúc `2026-11-01T00:00:00Z`, TTL 30 ngày, sẽ hết hạn lúc `2026-12-01T00:00:00Z`, bất kể số lượt chat trong khoảng đó.
+A conversation created at `2026-11-01T00:00:00Z` with a 30-day TTL expires at `2026-12-01T00:00:00Z`, regardless of chat activity in between.
 
 ~~~text
-created_at ------- 30 ngày ------- expires_at
+created_at ------- 30 days -------- expires_at
     |       |     |                   |
-   Tạo    Chat  Chat                 Hết hạn
+ Created   Chat  Chat               Expired
 ~~~
 
-**Ưu điểm:** có giới hạn tồn tại tối đa dễ hiểu và dễ thực thi. **Nhược điểm:** người dùng đang hoạt động có thể bị ngắt ngay khi đến hạn, nên UX cần cảnh báo hoặc cơ chế tạo conversation mới.
+**Pros:** predictable maximum lifetime that is simple to enforce. **Cons:** active users can be cut off abruptly at the deadline, so UX needs advance warnings or seamless creation of a fresh conversation.
 
-### 3.2. TTL trượt theo hoạt động
+### 3.2. Sliding TTL Based on Activity
 
-Với **idle TTL 30 ngày**, mỗi hoạt động hợp lệ có thể dời `expires_at` sang thời điểm hoạt động cộng 30 ngày.
+With a **30-day idle TTL**, each valid activity shifts `expires_at` forward to the activity timestamp plus 30 days.
 
 ~~~text
-01/11: Tạo           → expires_at = 01/12
-20/11: Gửi tin hợp lệ → expires_at = 20/12
-15/12: Gửi tin hợp lệ → expires_at = 14/01
+Nov 01: Created            → expires_at = Dec 01
+Nov 20: Valid message sent → expires_at = Dec 20
+Dec 15: Valid message sent → expires_at = Jan 14
 ~~~
 
-**Ưu điểm:** cuộc hội thoại đang được sử dụng không dễ bị xóa. **Nhược điểm:** nếu người dùng liên tục hoạt động, dữ liệu có thể được giữ lâu hơn dự tính. Khi cần giới hạn retention cứng, kết hợp:
+**Pros:** actively used conversations are not purged unexpectedly. **Cons:** continuous user activity can keep data alive longer than intended. When a hard retention cap is required, combine both:
 
 ~~~text
 expires_at = min(
@@ -77,80 +77,80 @@ expires_at = min(
 )
 ~~~
 
-Ví dụ idle TTL 30 ngày và tuổi tối đa 180 ngày giúp cuộc hội thoại được gia hạn theo hoạt động nhưng không vượt quá giới hạn tổng.
+For instance, a 30-day idle TTL paired with a 180-day maximum lifetime extends active sessions while bounding total retention.
 
-### 3.3. TTL từng message
+### 3.3. Per-Message TTL
 
-Một số backend đặt TTL cho **mỗi entry/message**. Nếu U1/A1 được ghi trước U2/A2 vài ngày, message cũ có thể hết hạn trước message mới. Điều này khác với xóa **nguyên một conversation** theo `expires_at` trong registry.
+Some backends assign TTL **per entry/message**. If U1/A1 were saved several days before U2/A2, older messages may expire earlier than newer ones. This differs from deleting **an entire conversation** based on `expires_at` in a registry.
 
-**Không giả định** TTL của Redis/Cassandra/Mongo tự đồng bộ với chính sách conversation-level. Nếu thông điệp được lưu thành nhiều key/row, việc hết hạn có thể xảy ra không đồng thời; lịch sử còn một phần.
+**Do not assume** Redis/Cassandra/Mongo TTL automatically aligns with a conversation-level policy. If messages are stored across multiple keys or rows, expiration may occur piecemeal, leaving partial history.
 
-### 3.4. Bảng lựa chọn
+### 3.4. Selection Matrix
 
-| Nhu cầu | Chính sách nên cân nhắc |
+| Need | Policy to Consider |
 |---|---|
-| Phiên hỗ trợ ngắn, chỉ có giá trị trong ngày | TTL cố định ngắn theo phiên |
-| Trợ lý học tập người dùng quay lại thường xuyên | Idle TTL trượt + max lifetime |
-| Hệ thống bắt buộc giới hạn tuổi dữ liệu | TTL cố định hoặc hard deadline |
-| Cache message không yêu cầu history đầy đủ | Native per-key/per-message TTL |
-| Có yêu cầu xóa toàn bộ một conversation | Registry + cleanup theo conversation ID |
-| Có transcript/audit bắt buộc lưu theo quy định | Retention riêng, phân vùng dữ liệu và quyền phù hợp |
+| Short support session valid only for the day | Short fixed session TTL |
+| Study assistant users return to regularly | Sliding idle TTL + max lifetime |
+| System with strict maximum data age | Fixed TTL or hard deadline |
+| Message cache not requiring full history | Native per-key/per-message TTL |
+| Requirement to delete an entire conversation together | Registry + per-conversation-ID cleanup |
+| Mandatory compliance transcript/audit retention | Dedicated retention store, partitioning, and strict ACLs |
 
-Không đặt TTL từ một con số chung cho mọi dữ liệu. **Lịch sử chat, tài liệu RAG, fact được phê duyệt, tool logs và backup** có thể có thời hạn khác nhau và cần chính sách rõ ràng.
+Never apply a single blanket TTL number to every dataset. **Chat history, RAG documents, approved facts, tool logs, and backups** may have distinct retention periods requiring explicit policies.
 
-## 4. Hai hướng thực thi TTL
+## 4. Two TTL Enforcement Approaches
 
 ~~~mermaid
 flowchart TB
-    A["Chính sách lưu trữ"] --> B{"Cơ chế nào chịu trách nhiệm?"}
-    B --> C["Ứng dụng quản lý expires_at"]
-    B --> D["Kho dữ liệu hỗ trợ TTL native"]
-    C --> E["Registry quyền + trạng thái"]
+    A["Storage policy"] --> B{"Which mechanism is responsible?"}
+    B --> C["Application manages expires_at"]
+    B --> D["Database supports native TTL"]
+    C --> E["Permissions + status registry"]
     E --> F["Scheduled reaper / background worker"]
     F --> G["ChatMemoryRepository.deleteByConversationId"]
     D --> H["Redis EXPIRE / Mongo TTL index / Cassandra TTL"]
-    G --> I["Đối soát dữ liệu còn lại"]
+    G --> I["Reconcile remaining data"]
     H --> I
 ~~~
 
-| Hướng | Lợi thế | Điểm cần cảnh giác |
+| Approach | Advantage | Watch Out For |
 |---|---|---|
-| **Ứng dụng kiểm soát TTL** | Chính sách cố định/trượt; xóa nguyên conversation; đồng bộ với owner/tenant và kho khác | Cần registry, scheduler, retry, monitoring và xử lý race |
-| **TTL native của kho dữ liệu** | Tự động hết hạn key/document/row, ít lệnh xóa thủ công | Ngữ nghĩa theo entry, backend/version; không tự xử lý quyền và các kho khác |
-| **Kết hợp cả hai** | Backend dọn dữ liệu thô; ứng dụng áp dụng policy và xóa xuyên kho | Phải tránh xung đột đồng hồ, TTL khác nhau và trạng thái “registry còn nhưng message đã mất” |
+| **Application-managed TTL** | Fixed/sliding policies; whole-conversation deletion; synced with owner/tenant and secondary stores | Needs registry, scheduler, retries, monitoring, and race control |
+| **Native database TTL** | Automatic key/document/row expiration with fewer manual delete calls | Entry-level semantics vary by backend/version; ignores ACLs and secondary stores |
+| **Hybrid approach** | Backend reaps raw entries; app enforces policy and cross-store cleanup | Must prevent clock skew, mismatched TTLs, and “registry exists while messages vanished” |
 
-Trong Spring AI, các repository có tính năng khác nhau. **`ChatMemoryRepository` không có một phương thức `setTimeToLive(...)` dùng chung cho mọi implementation**. TTL của Redis, Mongo hoặc Cassandra phải xem tài liệu và cấu hình **riêng theo phiên bản**; với JDBC thường dùng job/chính sách ở tầng ứng dụng hoặc database.
+Across Spring AI, repositories expose different capabilities. **`ChatMemoryRepository` does not define a common `setTimeToLive(...)` method across all implementations**. Redis, Mongo, and Cassandra TTLs must be checked in **version-specific** documentation and configuration; JDBC typically relies on application-layer or database retention jobs.
 
-## 5. API bộ nhớ cần sử dụng
+## 5. Memory APIs to Use
 
-Các thao tác thường gặp của ChatMemory/ChatMemoryRepository:
+Common `ChatMemory`/`ChatMemoryRepository` operations:
 
 ~~~java
-// API ChatMemory cũ, minh họa:
+// Legacy ChatMemory API, illustrative:
 chatMemory.get(conversationId);
 chatMemory.add(conversationId, messages);
 chatMemory.clear(conversationId);
 
-// API ChatMemoryRepository, minh họa:
+// ChatMemoryRepository API, illustrative:
 repository.findConversationIds();
 repository.findByConversationId(conversationId);
 repository.saveAll(conversationId, messages);
 repository.deleteByConversationId(conversationId);
 ~~~
 
-**`deleteByConversationId`** là điểm quan trọng để dọn **message được repository đó quản lý**. Nó **không** xóa danh mục conversation do ứng dụng tạo, media, tài liệu trong VectorStore, audit log hoặc những bản sao ngoài repository.
+**`deleteByConversationId`** is the hook for clearing **messages managed by that repository**. It **does not** delete application-owned conversation catalogs, media, `VectorStore` documents, audit logs, or external copies.
 
-Đối với tác vụ dọn có chính sách, **không dùng `findConversationIds()` làm nguồn duy nhất để tìm conversation đã hết hạn**: API này chỉ trả ID, không có owner/tenant hay hạn sử dụng phổ quát, và một số backend giới hạn số ID được trả về. Ứng dụng nên duy trì **conversation registry** riêng có `expires_at` để ra quyết định dọn.
+For policy-driven cleanup, **never rely on `findConversationIds()` as the sole source for discovering expired conversations**: that API returns only IDs without owner/tenant or universal expiration metadata, and some backends cap the returned IDs. Maintain a dedicated **conversation registry** with `expires_at` to drive cleanup decisions.
 
-### 5.1. Lưu ý phiên bản Spring AI
+### 5.1. Spring AI Version Note
 
-Theo tài liệu Spring AI, từ **2.1.0** API `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory` và `MessageChatMemoryAdvisor` đã **deprecated** để chuyển sang **Session Memory**, dự kiến loại bỏ API cũ ở 3.0.0. Với dự án mới dùng 2.1+, hãy đánh giá Session Memory (`SessionService`/`SessionRepository`) và phương thức xóa session tương ứng, thay vì thiết kế lâu dài trên API cũ.
+Per Spring AI documentation, starting in **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageWindowChatMemory`, and `MessageChatMemoryAdvisor` are **deprecated** in favor of **Session Memory**, with legacy APIs slated for removal in 3.0.0. For new projects on 2.1+, evaluate Session Memory (`SessionService`/`SessionRepository`) and its corresponding session-deletion APIs instead of building long-term designs on legacy APIs.
 
-Các ví dụ `ChatMemoryRepository.deleteByConversationId(...)` trong bài áp dụng cho **ứng dụng đang dùng ChatMemory legacy ở phiên bản còn hỗ trợ**. **Chính sách expires_at, chống race và dọn nhiều kho không phụ thuộc framework** nên vẫn hữu ích khi di chuyển sang Session Memory.
+The `ChatMemoryRepository.deleteByConversationId(...)` examples in this lesson apply to **applications using legacy `ChatMemory` on supported releases**. **The `expires_at` policies, race protections, and cross-store cleanup patterns are framework-agnostic** and remain valuable when migrating to Session Memory.
 
-## 6. Thiết kế conversation registry có expires_at
+## 6. Designing a Conversation Registry with `expires_at`
 
-Để không phụ thuộc vào cách từng ChatMemoryRepository lưu bản ghi, ứng dụng quản lý metadata riêng. Ví dụ PostgreSQL:
+To stay independent of how each `ChatMemoryRepository` persists records, manage lifecycle metadata separately. PostgreSQL example:
 
 ~~~sql
 CREATE TABLE app_conversation (
@@ -183,35 +183,35 @@ CREATE INDEX idx_conversation_owner
         (tenant_id, owner_user_id, last_activity_at DESC);
 ~~~
 
-Bảng **app_conversation** là metadata **do ứng dụng tự tạo**, không phải schema JDBC ChatMemoryRepository mặc định. Nếu ứng dụng sử dụng Redis, registry này vẫn có thể nằm trong một database riêng; đó là thiết kế lai **repository message + registry vòng đời**.
+The **`app_conversation`** table is **application-defined metadata**, not the default JDBC `ChatMemoryRepository` schema. Even when using Redis for messages, this registry can live in a relational database—forming a hybrid **message repository + lifecycle registry** design.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `conversation_id` | ID do server sinh, liên kết với khóa ChatMemory |
-| `tenant_id`, `owner_user_id` | Kiểm tra quyền trước đọc/ghi và xóa |
-| `state` | ACTIVE được phép hoạt động; DELETING chặn hoạt động; DELETED là tombstone |
-| `created_at` | Mốc tính maximum lifetime |
-| `last_activity_at` | Mốc hoạt động được chính sách công nhận |
-| `expires_at` | Thời điểm từ chối mọi thao tác thông thường |
-| `deletion_started_at` | Thời điểm bắt đầu dọn |
-| `deletion_lease_until`, `deletion_token` | Phối hợp retry và nhiều worker |
-| `deletion_attempts` | Theo dõi số lần dọn thất bại |
-| `deleted_at` | Thời điểm hoàn tất cleanup theo phạm vi đã định |
+| `conversation_id` | Server-generated ID linked to the `ChatMemory` key |
+| `tenant_id`, `owner_user_id` | Verified before reads, writes, and deletes |
+| `state` | `ACTIVE` permits use; `DELETING` blocks activity; `DELETED` acts as tombstone |
+| `created_at` | Anchor for computing maximum lifetime |
+| `last_activity_at` | Timestamp of last policy-recognized activity |
+| `expires_at` | Deadline after which all normal operations are rejected |
+| `deletion_started_at` | Timestamp when cleanup began |
+| `deletion_lease_until`, `deletion_token` | Coordinates retries across multiple workers |
+| `deletion_attempts` | Tracks failed cleanup attempts |
+| `deleted_at` | Timestamp when scoped cleanup finished |
 
-**Tombstone** giúp ngăn việc ID đã xóa bị tái sử dụng hoặc “tự sống lại”. Bản ghi tombstone cũng cần retention riêng; nếu xóa hoàn toàn metadata, cần một chính sách bảo đảm ID cũ không thể được sử dụng làm conversation hợp lệ.
+**Tombstones** prevent deleted IDs from being reused or “resurrected.” Tombstone records themselves need retention rules; if metadata is eventually purged completely, enforce a policy ensuring old IDs can never be accepted as valid conversations again.
 
-### 6.1. Những bất biến quan trọng
+### 6.1. Key Invariants
 
-1. `state != ACTIVE` → API thường không được đọc hoặc ghi vào memory cho ID đó.
-2. `expires_at <= now` → không cho gia hạn lại một cuộc hội thoại đã hết hạn.
-3. Chỉ hoạt động **đã được xác thực và cấp quyền** mới được gia hạn TTL.
-4. Không gia hạn cuộc hội thoại của user B bằng request của user A dù biết conversation ID.
-5. Cleanup cần có retry an toàn và tránh hai worker xử lý trùng một bản ghi trong cùng thời điểm.
-6. Bất cứ side effect nào của một lượt AI đang chạy cũng phải được xét khi conversation chuyển sang DELETING.
+1. `state != ACTIVE` → normal APIs must neither read nor write memory for that ID.
+2. `expires_at <= now` → expired conversations must never be renewed.
+3. Only **authenticated and authorized** activities may extend TTL.
+4. User A's request must never extend user B's conversation even if A knows the conversation ID.
+5. Cleanup requires safe retries and must prevent two workers from processing the same record simultaneously.
+6. Any side effects of an in-flight AI turn must be accounted for when a conversation transitions to `DELETING`.
 
-## 7. Tạo và gia hạn TTL theo hoạt động
+## 7. Creating and Extending TTL on Activity
 
-Chúng ta dùng **`Clock`** để có thể kiểm thử thời gian. Cấu hình:
+We inject a **`Clock`** so time-dependent logic is testable. Configuration:
 
 ~~~java
 import java.time.Clock;
@@ -234,9 +234,9 @@ public class RetentionPolicyConfiguration {
 }
 ~~~
 
-Ở hệ thống thật, TTL thường đến từ **application configuration** được validate và có quy trình thay đổi chính sách. Ví dụ Bean Duration giúp bài dễ đọc, không phải cách bắt buộc cho mọi dự án.
+In production systems, TTLs usually come from validated **application configuration** governed by a policy change process. Exposing a `Duration` bean keeps the example readable, not mandatory for every project.
 
-### 7.1. Tạo mới conversation
+### 7.1. Creating a New Conversation
 
 ~~~java
 import java.sql.Timestamp;
@@ -313,19 +313,19 @@ public class ConversationLifetimeService {
 }
 ~~~
 
-**Điểm có chủ đích:** câu `UPDATE ... WHERE state='ACTIVE' AND expires_at > now` kết hợp **xác thực owner/tenant + kiểm tra còn hạn + gia hạn TTL** thành một thao tác SQL, tránh tình huống service đọc bản ghi rồi ghi gia hạn cho một conversation đã hết hạn hoặc bị xóa giữa hai lệnh.
+**Intentional design choice:** `UPDATE ... WHERE state='ACTIVE' AND expires_at > now` combines **owner/tenant verification + expiry check + TTL renewal** into one atomic SQL statement, avoiding a race where the service reads a row and then renews a conversation that expired or was deleted in between.
 
-**Nguồn danh tính:** `tenantId` và `ownerUserId` phải lấy từ actor đã xác thực trên server. Controller không được tin các trường này từ HTTP body. Ví dụ không triển khai đầy đủ validate, multi-tenant membership hoặc max lifetime; khi production cần bổ sung chúng.
+**Identity source:** `tenantId` and `ownerUserId` must come from a server-verified principal. Controllers must never trust those fields from the HTTP request body. The example omits full validation, multi-tenant membership checks, and max lifetime caps; add those in production.
 
-### 7.2. Thời điểm gia hạn
+### 7.2. When to Renew
 
-Ví dụ gia hạn **khi server chấp nhận request hợp lệ**, không phải sau khi ChatModel trả lời. Điều đó có nghĩa một lời gọi AI thất bại vẫn có thể dời hạn nếu nó đã được chấp nhận là hoạt động.
+This example renews **when the server accepts a valid request**, rather than after `ChatModel` responds. That means a failed AI call can still shift the expiration deadline once accepted as activity.
 
-Một chính sách khác chỉ gia hạn khi **lượt hoàn tất**. Khi đó cần tính đến stream bị hủy, retry và request kéo dài; không đơn giản đưa `touch` vào `doOnComplete` mà bỏ qua quyền đã thay đổi. Hãy chọn một định nghĩa hoạt động rõ ràng và kiểm thử nhất quán.
+An alternative policy renews only when a **turn completes**. That requires handling cancelled streams, retries, and long-running requests—never simply drop `touch` into `doOnComplete` while ignoring state changes in the meantime. Pick an explicit definition of activity and test consistently.
 
-### 7.3. Không để request đồng thời rút ngắn hạn
+### 7.3. Preventing Concurrent Requests from Shrinking Expiration
 
-Ví dụ `authorizeAndTouch` thích hợp cho diễn giải cơ chế, nhưng nếu hai request xử lý đồng thời với đồng hồ khác nhau hoặc TTL khác nhau, bản cập nhật đến muộn có thể **làm hạn ngắn lại**. Với cơ chế sliding TTL yêu cầu monotonic, cân nhắc SQL:
+`authorizeAndTouch` illustrates the core mechanism, yet if two concurrent requests arrive with slightly skewed clocks or varying TTLs, a late update could **shorten the deadline**. For monotonic sliding TTLs, consider SQL like:
 
 ~~~sql
 UPDATE app_conversation
@@ -338,22 +338,22 @@ UPDATE app_conversation
    AND expires_at > :now;
 ~~~
 
-Khi có giới hạn tuổi tối đa, dùng `LEAST(..., created_at + max_lifetime)` hoặc giá trị deadline đã tính. Tùy nhu cầu, sử dụng thời gian **của database** thay vì thời gian từng instance để tránh clock skew; đảm bảo cấu hình/test biết rõ nguồn đồng hồ.
+When enforcing a hard max lifetime, wrap with `LEAST(..., created_at + max_lifetime)` or the computed hard deadline. Optionally use **database time** instead of per-instance clocks to avoid clock skew, ensuring configuration and tests align on the clock source.
 
-## 8. Tác vụ dọn dẹp dùng Spring @Scheduled
+## 8. Cleanup Job with Spring @Scheduled
 
-Cách đơn giản là cứ mỗi khoảng thời gian, ứng dụng tìm những conversation hết hạn, chuyển chúng sang trạng thái không còn được dùng và gọi `repository.deleteByConversationId(id)`. Tuy nhiên, nếu có **nhiều instance**, việc chỉ chạy:
+A naive approach periodically queries expired conversations, marks them unusable, and calls `repository.deleteByConversationId(id)`. However, across **multiple instances**, simply running:
 
 ~~~java
-// KHÔNG NÊN dùng nguyên mẫu này cho nhiều instance:
+// DO NOT use this naive pattern across multiple instances:
 for (String id : findExpiredConversationIds()) {
     repository.deleteByConversationId(id);
 }
 ~~~
 
-sẽ có nguy cơ hai instance xóa cùng ID, đồng thời user request có thể ghi thêm message vào ID đã được chọn để xóa. Một mô hình an toàn hơn gồm **claim batch**, **lease có thời hạn**, **trạng thái DELETING** và **retry idempotent**.
+risks two instances deleting the same ID simultaneously while an active user request writes new messages to that ID. A safer architecture uses **batch claiming**, **bounded leases**, **`DELETING` state**, and **idempotent retries**.
 
-### 8.1. Tại sao cần claim trước khi xóa?
+### 8.1. Why Claim Before Deleting?
 
 ~~~mermaid
 sequenceDiagram
@@ -361,27 +361,27 @@ sequenceDiagram
     participant B as Cleanup worker B
     participant D as Conversation Registry
     participant M as ChatMemoryRepository
-    A->>D: Claim batch đã hết hạn bằng SKIP LOCKED
+    A->>D: Claim expired batch via SKIP LOCKED
     D-->>A: conversation-1, token-A
-    B->>D: Claim batch khác bằng SKIP LOCKED
+    B->>D: Claim another batch via SKIP LOCKED
     D-->>B: conversation-2, token-B
     A->>M: deleteByConversationId(conversation-1)
-    M-->>A: Xong
-    A->>D: Mark DELETED nếu token-A còn hiệu lực
+    M-->>A: Done
+    A->>D: Mark DELETED if token-A is still valid
 ~~~
 
-**Quy trình logic:**
+**Logical workflow:**
 
-1. Chỉ chọn bản ghi **ACTIVE và đã hết hạn**, hoặc bản ghi **DELETING nhưng lease cũ đã hết** để retry.
-2. Trong một thao tác database, claim một batch nhỏ bằng **`FOR UPDATE SKIP LOCKED`** và đặt **state=DELETING**, lease/token mới.
-3. Ngay khi state không còn ACTIVE, request mới phải bị chặn trước khi ChatMemory được gọi.
-4. Worker gọi `ChatMemoryRepository.deleteByConversationId(...)`.
-5. Nếu thành công, cập nhật thành **DELETED** với điều kiện token vẫn thuộc worker này.
-6. Nếu worker bị crash hoặc backend không sẵn sàng, bản ghi giữ DELETING; sau khi lease hết hạn, worker khác có thể nhận lại.
+1. Select only **ACTIVE and expired** records, or **DELETING records whose previous lease expired** for retry.
+2. In a single DB statement, claim a small batch via **`FOR UPDATE SKIP LOCKED`**, setting **`state='DELETING'`** and a new lease/token.
+3. As soon as state leaves `ACTIVE`, new requests must be blocked before `ChatMemory` is invoked.
+4. The worker calls `ChatMemoryRepository.deleteByConversationId(...)`.
+5. On success, mark **`DELETED`** conditioned on the token still belonging to this worker.
+6. If the worker crashes or the backend fails, the row remains `DELETING`; once the lease expires, another worker can reclaim it.
 
-**Quan trọng:** ví dụ bên dưới dùng SQL dành cho **PostgreSQL**. Với MySQL, SQL Server hoặc database khác, cú pháp row locking/claim cần được thay cho phù hợp. Không dùng `SKIP LOCKED` như một SQL di động áp dụng ở mọi JDBC dialect.
+**Important:** the SQL below targets **PostgreSQL**. On MySQL, SQL Server, or other databases, adapt row-locking/claiming syntax accordingly. Never treat `SKIP LOCKED` as portable SQL across every JDBC dialect.
 
-### 8.2. Tạo DAO claim batch
+### 8.2. Building the Batch-Claim DAO
 
 ~~~java
 import java.sql.Timestamp;
@@ -456,17 +456,17 @@ public class ConversationCleanupDao {
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `claimDue` dùng một truy vấn **UPDATE ... RETURNING** để vừa claim vừa lấy ID. Mỗi batch nhận cùng token, đủ cho việc bảo vệ thao tác đánh dấu hoàn tất.
-- `FOR UPDATE SKIP LOCKED` giúp nhiều worker giảm khả năng claim cùng một bản ghi trong cùng thời điểm.
-- `deletion_lease_until` cho phép nhận lại bản ghi DELETING bị bỏ dở.
-- `markDeleted` có điều kiện **deletion_token** để worker đã mất lease không đánh dấu hoàn tất thay cho worker mới.
-- Câu truy vấn không bao gồm **DELETED**, nên job không tự lặp lại các bản ghi đã hoàn tất.
+- `claimDue` uses a single **UPDATE ... RETURNING** statement to claim rows and retrieve IDs atomically. Each batch shares one token, sufficient to fence completion updates.
+- `FOR UPDATE SKIP LOCKED` prevents multiple workers from claiming the same row simultaneously.
+- `deletion_lease_until` allows reclaiming abandoned `DELETING` rows.
+- `markDeleted` checks **`deletion_token`** so a worker whose lease expired cannot falsely mark completion on behalf of a new worker.
+- The query excludes **`DELETED`**, so completed rows are not reprocessed.
 
-**Giới hạn:** lease thời gian ngắn hơn thời gian thực thi có thể khiến hai worker cùng gọi xóa cho một ID. Trong triển khai thật, phải đặt timeout cho I/O, gia hạn lease khi cần, giới hạn batch và kiểm thử đặc tính **idempotent** của thao tác xóa trong backend đã chọn. Query này giải quyết phân phối công việc dọn dẹp, **không giải quyết toàn bộ vấn đề request AI còn đang chạy**.
+**Limitation:** a lease shorter than actual execution time can allow two workers to invoke delete for the same ID. In production, enforce I/O timeouts, renew leases when needed, bound batch sizes, and verify **idempotency** of deletes on your chosen backend. This query solves cleanup work distribution; **it does not by itself solve in-flight AI requests**.
 
-### 8.3. Scheduler xóa thông điệp và cập nhật registry
+### 8.3. Scheduler Deleting Messages and Updating the Registry
 
 ~~~java
 import java.time.Clock;
@@ -521,7 +521,7 @@ public class ExpiredConversationCleanupJob {
                 }
             }
             catch (RuntimeException ex) {
-                // Giữ state=DELETING để retry khi lease hết hạn.
+                // Keep state=DELETING so it retries once the lease expires.
                 log.warn("Conversation cleanup failed: type={}",
                         ex.getClass().getSimpleName());
             }
@@ -530,7 +530,7 @@ public class ExpiredConversationCleanupJob {
 }
 ~~~
 
-Kích hoạt scheduling:
+Enabling scheduling:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -542,24 +542,24 @@ public class MemorySchedulingConfiguration {
 }
 ~~~
 
-Ví dụ thuộc nhóm **minh họa triển khai**, không phải một subsystem xóa dữ liệu đã đáp ứng mọi yêu cầu production. Trong ứng dụng lớn, nên có worker/job orchestration với metrics, retry budget, dead-letter/quarantine, lease renewal và quy trình khôi phục.
+This example is an **implementation illustration**, not a production-complete data deletion subsystem. Large applications need job orchestration with metrics, retry budgets, dead-letter/quarantine queues, lease renewal, and recovery workflows.
 
-### 8.4. Vì sao không giữ một transaction xuyên suốt cleanup?
+### 8.4. Why Not Hold One Transaction Across All Cleanup Steps?
 
-Một lời gọi xóa vào Redis/JDBC khác database, VectorStore hoặc object storage có thể mất nhiều thời gian. Giữ transaction của registry trong suốt chuỗi I/O gây khóa lâu và **không làm các kho khác cùng tham gia một giao dịch nguyên tử**.
+Deleting from Redis, a separate JDBC database, a `VectorStore`, or object storage can take noticeable time. Holding the registry transaction open across external I/O locks database rows too long and **still fails to make heterogeneous stores atomic together**.
 
-Do đó:
+Therefore:
 
-1. **Claim** trong một transaction ngắn, commit để thấy state=DELETING.
-2. **Dọn từng kho** ngoài transaction registry.
-3. **Đánh dấu hoàn tất** bằng transaction ngắn khác, với token/version phù hợp.
-4. Nếu lỗi ở giữa, retry các thao tác có tính idempotent.
+1. **Claim** in a short transaction and commit so `state=DELETING` becomes visible.
+2. **Clean each store** outside the registry transaction.
+3. **Mark completion** in another short transaction checked by token/version.
+4. If anything fails mid-way, retry idempotently.
 
-Đối với dữ liệu cần khẳng định đã xóa ở nhiều kho, chỉ đánh dấu **DELETED** sau khi đã hoàn tất đủ các bước thuộc chính sách. Trong ví dụ Java, trạng thái DELETED chỉ minh họa rằng **ChatMemoryRepository đã được xử lý**, chưa nói gì về kho VectorStore hoặc backup.
+Where compliance requires deletion across multiple stores, transition to **`DELETED`** only after all policy-mandated stores finish. In the Java snippet above, `DELETED` only reflects that **`ChatMemoryRepository` was handled**, saying nothing about `VectorStore` or backups.
 
-## 9. Chống dữ liệu tái xuất hiện sau cleanup
+## 9. Preventing Data Resurrection After Cleanup
 
-Đây là lỗi dễ bỏ sót hơn cả việc job chạy trùng.
+This bug is even easier to overlook than duplicate cleanup jobs.
 
 ~~~mermaid
 sequenceDiagram
@@ -567,59 +567,59 @@ sequenceDiagram
     participant S as Chat service
     participant C as Cleanup
     participant M as ChatMemoryRepository
-    U->>S: Bắt đầu lượt khi conversation còn ACTIVE
-    S->>M: Đọc lịch sử
-    C->>C: Chuyển state=DELETING
+    U->>S: Start turn while conversation is ACTIVE
+    S->>M: Read history
+    C->>C: Transition state=DELETING
     C->>M: deleteByConversationId(id)
-    M-->>C: Đã xóa
-    S->>M: Lưu phản hồi AI đến muộn
-    Note over M: Message có thể xuất hiện lại!
+    M-->>C: Deleted
+    S->>M: Save late AI response
+    Note over M: Message may reappear!
 ~~~
 
-**Kiểm tra quyền một lần trước khi gọi mô hình không đủ** để ngăn một response stream kéo dài ghi message sau khi cleanup đã xóa. Đây là **time-of-check/time-of-use (TOCTOU)**. Thậm chí trong một ứng dụng có một instance, job định kỳ và request streaming có thể chạy đồng thời.
+**Checking authorization once before calling the model is not enough** to prevent a slow streaming response from writing messages back after cleanup deleted the conversation. This is a classic **time-of-check/time-of-use (TOCTOU)** flaw. Even on a single-instance deployment, a scheduled job and a streaming request run concurrently.
 
-### 9.1. Phương án khóa lượt và đợi lượt kết thúc
+### 9.1. Locking Turns and Draining In-Flight Requests
 
-Một thiết kế có thể thực thi:
+An enforceable design:
 
-1. Khi request được chấp nhận, đánh dấu **in-flight turn** vào bảng nghiệp vụ và tăng bộ đếm hoặc tạo row `turn` đang hoạt động.
-2. Khi chuẩn bị xóa, chuyển conversation từ ACTIVE sang **CLOSING/DELETING** để **không nhận lượt mới**.
-3. Đợi các turn đã bắt đầu kết thúc, bị hủy có xác nhận, hoặc hết deadline theo chính sách.
-4. Bảo đảm không còn đường ghi message từ các turn đó.
-5. Xóa repository, VectorStore và dữ liệu liên quan.
-6. Đánh dấu hoàn tất.
+1. When a request is accepted, register an **in-flight turn** in a business table, incrementing a counter or inserting an active `turn` row.
+2. Before deleting, transition the conversation from `ACTIVE` to **`CLOSING/DELETING`** so **no new turns are accepted**.
+3. Wait for already-started turns to finish, cancel cleanly, or exceed a policy deadline.
+4. Ensure no write paths remain open for those turns.
+5. Delete from the repository, `VectorStore`, and related stores.
+6. Mark deletion complete.
 
-**Quan trọng:** bảng schema ở mục 6 chỉ định nghĩa ACTIVE/DELETING/DELETED. Nếu cần trạng thái **CLOSING** và bảng in-flight turns, phải **mở rộng schema và protocol tương ứng**; không coi ví dụ scheduler ở mục 8 là đã thực thi sẵn bước đợi này.
+**Important:** the schema in section 6 defines only `ACTIVE/DELETING/DELETED`. If you need a **`CLOSING`** state and an in-flight turns table, **extend the schema and protocol accordingly**; do not assume the scheduler example in section 8 already implements turn draining.
 
-### 9.2. Phương án bảo vệ ngay tại tầng ghi
+### 9.2. Guarding Directly at the Write Layer
 
-Với kiến trúc cần chống resurrection mạnh, có thể đặt một lớp **ChatMemory decorator** hoặc tầng repository tùy biến để kiểm tra state/version **trước mọi thao tác ghi**, kèm cơ chế đồng bộ với cleanup. Chỉ kiểm tra rồi ghi rời rạc cũng vẫn có race; cần transaction chung nơi có thể hoặc lock/fencing theo conversation.
+For architectures requiring strict anti-resurrection guarantees, wrap `ChatMemory` with a **decorator** or custom repository layer that checks state/version **before every write**, synchronized with cleanup. A standalone check followed by a separate write still races; use a shared transaction where feasible or per-conversation locks/fencing.
 
-Nếu dùng **MessageChatMemoryAdvisor** có sẵn, phải kiểm chứng đường ghi của Advisor, đặc biệt với **streaming, tool calling, retry**. Khi không thể bảo đảm đóng băng writer, nên dừng tiếp nhận yêu cầu, hủy/đợi các lượt đang chạy, rồi mới bắt đầu physical deletion.
+When using built-in **`MessageChatMemoryAdvisor`**, verify all Advisor write paths—especially for **streaming, tool calling, and retries**. When writer freezing cannot be guaranteed, reject new requests, cancel/drain active turns, and only then begin physical deletion.
 
-### 9.3. Tác vụ xóa được yêu cầu thủ công
+### 9.3. User-Initiated Manual Deletion
 
-DELETE do người dùng hoặc quản trị viên được cấp quyền không nên đợi đến kỳ chạy TTL mới chặn truy cập:
+A `DELETE` issued by an authorized user or administrator must block access immediately rather than waiting for the next TTL sweep:
 
 ~~~text
 DELETE /api/conversations/{id}
     |
-    +-- xác thực và kiểm tra owner/DELETE permission
-    +-- chuyển ngay conversation sang DELETING/CLOSING
-    +-- ngăn read/write mới
-    +-- enqueue cleanup idempotent
-    +-- trả trạng thái theo hợp đồng API
+    +-- authenticate and verify owner/DELETE permission
+    +-- immediately transition conversation to DELETING/CLOSING
+    +-- block new reads/writes
+    +-- enqueue idempotent cleanup
+    +-- return status per API contract
 ~~~
 
-TTL dọn dữ liệu hết hạn và lệnh xóa chủ động có thể dùng **cùng một engine cleanup**, nhưng **điều kiện kích hoạt và SLA** khác nhau.
+TTL expiration and explicit deletion can share **the same cleanup engine**, while differing in **triggers and SLAs**.
 
-## 10. TTL do kho lưu trữ cung cấp
+## 10. Storage-Provided Native TTL
 
-Các backend Spring AI hỗ trợ các cơ chế TTL khác nhau. Khi chọn native TTL, phải đối chiếu đúng **artifact, version và khả năng của server**. Không suy từ một tên database rằng repository cụ thể tự cài đặt tính năng đó.
+Spring AI backends support different TTL mechanisms. When adopting native TTL, verify exact **artifacts, versions, and server capabilities**. Never infer feature support simply from a database brand name.
 
 ### 10.1. RedisChatMemoryRepository
 
-Tài liệu Spring AI mô tả `RedisChatMemoryRepository` dùng **Redis Stack 7.0+**, RedisJSON và Redis Query Engine. Khi dependency/starter và phiên bản tương thích, có property:
+Spring AI documentation describes `RedisChatMemoryRepository` using **Redis Stack 7.0+**, RedisJSON, and Redis Query Engine. With matching starter/dependencies and versions, you can configure:
 
 ~~~yaml
 spring:
@@ -636,21 +636,21 @@ spring:
             initialize-schema: true
 ~~~
 
-Đây là **prefix theo dòng 2.0.1+**. Spring AI 2.0.0 dùng prefix cũ `spring.ai.chat.memory.redis.*`; phải tra upgrade notes để tránh cấu hình bị bỏ qua. Ví dụ cũng chưa thiết lập Redis ACL/TLS/secret nên chỉ mô tả phần memory TTL, không phải cấu hình production hoàn chỉnh.
+This uses the **2.0.1+ property prefix**. Spring AI 2.0.0 used `spring.ai.chat.memory.redis.*`; check upgrade notes so properties are not silently ignored. The snippet also omits Redis ACLs/TLS/secrets and illustrates memory TTL only, not a full production config.
 
-`time-to-live: 30d` đặt TTL cho **các entry chat memory** theo cơ chế Redis repository. Đây không nhất thiết là một deadline nguyên tử cho toàn bộ conversation. Các câu cần xác minh bằng integration test:
+`time-to-live: 30d` sets TTL on **chat memory entries** per the Redis repository's mechanism. It is not necessarily an atomic deadline across an entire conversation. Verify via integration tests:
 
-- TTL được đặt cho **key nào**: message entry, conversation entry hay nhóm key khác?
-- Khi ghi lại một message, TTL **được làm mới theo chính sách nào**?
-- Redis index và các metadata được dọn sau khi key hết hạn như thế nào?
-- Khi nhiều request đồng thời, có message còn hạn và message đã hết hạn không?
-- Việc dùng Redis persistence, replication và eviction ảnh hưởng kết quả ra sao?
+- Which **keys** receive the TTL: individual message entries, conversation entries, or another key group?
+- When appending/saving a message, **under what policy is TTL refreshed**?
+- How are Redis index entries and metadata cleaned up after keys expire?
+- Under concurrent requests, can some messages stay alive while others expire?
+- How do Redis persistence, replication, and eviction affect behavior?
 
-**Không dùng native TTL làm bằng chứng chính sách xóa toàn diện** khi ứng dụng còn transcript, fact vector, file hoặc bản sao lưu khác.
+**Never rely on native TTL as proof of comprehensive deletion** when transcripts, semantic vectors, files, or backups also exist.
 
 ### 10.2. MongoChatMemoryRepository
 
-**Cẩn trọng với phiên bản:** tài liệu Spring AI **2.0** mô tả `spring.ai.chat.memory.repository.mongo.ttl` là **số giây**, còn tài liệu **2.1** mô tả property này là kiểu **Duration**, ví dụ `30d`. Ở 2.1, TTL có hiệu lực qua **TTL index** và cần bật `create-indices=true`. Ví dụ cho **Spring AI 2.1**:
+**Version warning:** Spring AI **2.0** docs describe `spring.ai.chat.memory.repository.mongo.ttl` as **seconds**, whereas **2.1** docs describe it as a **`Duration`**, e.g. `30d`. In 2.1, TTL operates via a **TTL index** requiring `create-indices=true`. Example for **Spring AI 2.1**:
 
 ~~~yaml
 spring:
@@ -663,38 +663,38 @@ spring:
             ttl: 30d
 ~~~
 
-Với **2.0**, cấu hình tương đương có thể dùng `ttl: 2592000` (30 × 24 × 60 × 60 giây), nhưng **không sao chép con số đó sang 2.1 khi property được bind thành Duration**. Nếu property không đặt hoặc dùng giá trị mặc định **0** như tài liệu mô tả, các message thường không tự hết hạn. MongoDB có cơ chế **TTL index**, việc xóa được thực hiện bất đồng bộ theo lịch của server. Do đó một document quá hạn **không nhất thiết biến mất đúng từng mili-giây**. Tài liệu cũng cảnh báo việc đổi TTL có thể liên quan đến **tạo lại TTL index** theo cấu hình; cần đánh giá tác động với tập dữ liệu lớn.
+In **2.0**, the equivalent might use `ttl: 2592000` (30 × 24 × 60 × 60 seconds), yet **never copy that bare number into 2.1 where the property binds as `Duration`**. When unset or left at the documented default **`0`**, messages generally do not expire automatically. MongoDB **TTL indexes** purge documents asynchronously via a background server monitor, so an expired document **does not vanish on the exact millisecond**. Docs also warn that changing TTL may trigger **rebuilding the TTL index**; evaluate the impact on large collections.
 
-Không coi TTL index của collection Mongo chat memory là cơ chế đồng bộ tự động với bảng registry ở PostgreSQL. Registry vẫn phải áp dụng deadline của chính nó, và các hệ thống có thể tạm thời lệch nhau.
+Never treat Mongo's chat memory TTL index as automatically synchronized with a PostgreSQL registry table. The registry must enforce its own deadline, and the two systems may diverge temporarily.
 
 ### 10.3. CassandraChatMemoryRepository
 
-Cassandra có TTL ở mức dữ liệu được ghi và có khả năng phù hợp với kho message dạng time-series. Spring AI mô tả CassandraChatMemoryRepository như một backend có thể tận dụng TTL và thường khuyến nghị retention hữu hạn tùy mục đích.
+Cassandra supports per-write TTLs well suited for time-series message stores. Spring AI documents `CassandraChatMemoryRepository` as a backend capable of leveraging TTL and generally recommends finite retention suited to your use case.
 
-Trong tài liệu **Spring AI 2.1**, có property `spring.ai.chat.memory.repository.cassandra.time-to-live` dạng **Duration**, chẳng hạn `1095d`. Khi triển khai, kiểm tra **cách repository truyền TTL qua schema/write options trong version đang dùng**, quy tắc timestamp và đặc tính **tombstone/compaction** của Cassandra. Đừng sao chép property từ Redis hoặc Mongo sang Cassandra mà mặc định có cùng ý nghĩa.
+In **Spring AI 2.1** documentation, `spring.ai.chat.memory.repository.cassandra.time-to-live` takes a **`Duration`**, such as `1095d`. When adopting it, verify **how the repository applies TTL via schema/write options in your exact version**, timestamp rules, and Cassandra **tombstone/compaction** behavior. Never copy Redis or Mongo properties onto Cassandra assuming identical semantics.
 
 ### 10.4. JdbcChatMemoryRepository
 
-Không có một property TTL phổ quát tương đương Redis mà `JdbcChatMemoryRepository` mặc nhiên phải hỗ trợ. Nếu chính sách là **hết hạn toàn cuộc hội thoại**, dùng registry `expires_at` + job dọn qua `deleteByConversationId` là một lựa chọn minh bạch.
+There is no universal TTL property equivalent to Redis that `JdbcChatMemoryRepository` natively provides. When the policy is **whole-conversation expiration**, an application `expires_at` registry plus scheduled cleanup via `deleteByConversationId` is clear and explicit.
 
-Nếu muốn tối ưu xóa số lượng lớn bằng SQL hoặc partition, phải dựa vào **schema/dialect được hỗ trợ và migration được kiểm soát**. Tránh xóa trực tiếp một phần bảng message của Spring AI bằng SQL tự viết rồi khiến thứ tự message hoặc metadata còn lại không nhất quán.
+If you want bulk SQL or partition-based purging for scale, base it on **supported schemas/dialects and controlled migrations**. Avoid ad hoc raw SQL deletes against partial Spring AI message tables that leave ordering or metadata inconsistent.
 
-### 10.5. Bảng so sánh backend
+### 10.5. Backend Comparison Table
 
-| Backend | Hình thức TTL đáng quan tâm | Điểm cần kiểm tra |
+| Backend | Relevant TTL Form | Things to Verify |
 |---|---|---|
-| **InMemoryChatMemoryRepository** | Chính sách TTL do ứng dụng tự thêm | Restart mất RAM; dễ quên cleanup |
-| **JdbcChatMemoryRepository** | App registry + scheduler / database retention | Schema và transaction, batch xóa |
-| **RedisChatMemoryRepository** | Property `time-to-live` khi được hỗ trợ | Redis Stack, TTL của key, index, eviction |
-| **MongoChatMemoryRepository** | `ttl` và TTL index | 2.0: giây; 2.1: Duration + create-indices; độ trễ expiration |
-| **CassandraChatMemoryRepository** | TTL của dữ liệu được ghi | Tombstones/compaction và cách repo áp dụng TTL |
-| **Session Memory mới** | Cơ chế riêng theo SessionService/SessionRepository và backend | API xóa session, event retention, tránh xóa nhầm view |
+| **InMemoryChatMemoryRepository** | Custom application-added TTL policy | Lost on restart; easy to leak without cleanup |
+| **JdbcChatMemoryRepository** | App registry + scheduler / DB retention | Schema, transactions, batch deletion |
+| **RedisChatMemoryRepository** | `time-to-live` property where supported | Redis Stack, per-key TTL, indexes, eviction |
+| **MongoChatMemoryRepository** | `ttl` and TTL index | 2.0: seconds; 2.1: Duration + `create-indices`; monitor lag |
+| **CassandraChatMemoryRepository** | Write-level TTL | Tombstones/compaction and how repo sets TTL |
+| **New Session Memory** | `SessionService`/`SessionRepository` and backend specifics | Session delete API, event retention, avoiding accidental view wipes |
 
-**Một TTL 30 ngày không có nghĩa các kho đều hết hạn theo cùng một mốc hoặc cùng một cách**. Quyết định bảo mật cần dựa trên **deadline ở tầng ứng dụng**, còn physical deletion có thể diễn ra theo những cơ chế khác nhau.
+**A 30-day TTL does not mean every store expires at the exact same instant or in the same way.** Security enforcement must rely on **application-layer deadlines**, while physical deletion proceeds through backend-specific mechanisms.
 
-## 11. Tích hợp với ChatClient và Memory Advisor
+## 11. Integrating with ChatClient and Memory Advisor
 
-TTL chỉ có ý nghĩa nếu những lần gọi ChatClient **tôn trọng trạng thái conversation trước khi đọc/ghi bộ nhớ**. Ví dụ dưới đây minh họa nguyên tắc sử dụng một Memory Advisor mặc định:
+TTL only protects data if `ChatClient` calls **honor conversation state before reading/writing memory**. The example below shows standard Memory Advisor wiring:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -718,7 +718,7 @@ public class RetainedChatClientConfiguration {
 }
 ~~~
 
-Ví dụ service dùng `ConversationLifetimeService` ở mục 7:
+Service example using `ConversationLifetimeService` from section 7:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -757,109 +757,109 @@ public class RetainedConversationService {
 }
 ~~~
 
-**Điểm cần nhớ:** `authorizedTenantId` và `authorizedUserId` không phải input đáng tin trực tiếp từ HTTP request. Chúng phải đến từ principal được Spring Security hoặc cơ chế danh tính của ứng dụng xác thực.
+**Remember:** `authorizedTenantId` and `authorizedUserId` are never trusted directly from HTTP request payloads. They must come from a principal authenticated by Spring Security or your application's identity layer.
 
-Service này **phù hợp để minh họa kiểm tra + gia hạn trước model call**. Nhưng chưa giải quyết hoàn toàn tác vụ cleanup **trong lúc model đang thực thi**: muốn bảo đảm không tái xuất hiện message, hãy kết hợp điều phối turn/lease và cơ chế đóng writer ở mục 9.
+This service **illustrates pre-call verification and renewal**. It does not by itself guard against cleanup running **while the model is executing**: to prevent message resurrection, combine turn/lease coordination with writer-closing guards from section 9.
 
-### 11.1. Streaming cần chính sách vòng đời riêng
+### 11.1. Streaming Needs Its Own Lifecycle Policy
 
-Với `stream().content()`, lời gọi thường trả một **Flux**; có thể xảy ra:
+With `stream().content()`, the call typically returns a **`Flux`**; edge cases include:
 
-- request được chấp thuận, nhưng người dùng **chưa subscribe**;
-- stream đang phát thì đến thời điểm hết hạn;
-- client đóng kết nối và stream bị **cancel**;
-- retry tạo một **subscription mới**, khiến Memory Advisor chạy lại;
-- cleanup worker nhận conversation trong lúc stream chưa kết thúc.
+- Request was authorized, yet the caller **never subscribed**.
+- The stream reaches expiration mid-flight.
+- The client disconnects and the stream is **cancelled**.
+- Retries create a **new subscription**, invoking the Memory Advisor again.
+- A cleanup worker claims the conversation before the stream finishes.
 
-**Không mặc định một lượt streaming hoàn tất theo cách giống một lời gọi `call()`**. Một giải pháp mạnh hơn là tạo bản ghi `turnId` trước khi thực thi, gắn trạng thái RUNNING/COMPLETED/FAILED/CANCELLED, quyết định khi nào một lượt được quyền gia hạn và xử lý cleanup sau khi các writer đang hoạt động đã kết thúc.
+**Never assume a streaming turn finishes the same way as a blocking `call()`.** A stronger solution allocates a `turnId` record upfront with `RUNNING/COMPLETED/FAILED/CANCELLED` states, defines when a turn is eligible to extend TTL, and executes cleanup only after active writers finish.
 
-### 11.2. Không dùng Advisor để tự tạo owner
+### 11.2. Never Let the Advisor Establish Ownership
 
-Conversation ID truyền vào `ChatMemory.CONVERSATION_ID` là **khóa**, không phải bằng chứng phân quyền. Dù dùng ChatMemory cũ hay Session Memory mới, phải xác minh người dùng có quyền với ID **trước khi** bất kỳ Memory Advisor nào truy xuất lịch sử. Tách logic quyền/TTL khỏi prompt giúp tránh việc model tự quyết định ai được giữ hoặc xóa dữ liệu.
+The ID passed to `ChatMemory.CONVERSATION_ID` is a **lookup key**, not proof of authorization. Whether using legacy `ChatMemory` or Session Memory, verify user access to the ID **before** any Memory Advisor fetches history. Keeping authorization/TTL logic outside prompts prevents the model from deciding who can keep or delete data.
 
-## 12. Dọn nhiều kho: memory, vector và media
+## 12. Multi-Store Cleanup: Memory, Vectors, and Media
 
-Trong một trợ lý có RAG và bộ nhớ ngữ nghĩa, dữ liệu có thể nằm ở nhiều nơi:
+In an assistant using RAG and semantic memory, data resides in multiple places:
 
 ~~~mermaid
 flowchart TB
-    C["Conversation hết hạn"] --> S["state=DELETING, chặn truy cập"]
+    C["Expired conversation"] --> S["state=DELETING, block access"]
     S --> M["ChatMemoryRepository.deleteByConversationId"]
-    S --> V["VectorStore: xóa Document theo source"]
-    S --> F["Media store: xóa object được phép"]
-    S --> T["Transcript/event store: retention riêng"]
-    M --> R["Đối soát + ghi trạng thái cleanup"]
+    S --> V["VectorStore: delete Documents by source"]
+    S --> F["Media store: delete permitted objects"]
+    S --> T["Transcript/event store: separate retention"]
+    M --> R["Reconcile + record cleanup status"]
     V --> R
     F --> R
     T --> R
-    R --> D["DELETED/tombstone khi đã đạt policy"]
+    R --> D["DELETED/tombstone once policy satisfied"]
 ~~~
 
-**Không giả định** `chatMemory.clear(id)` sẽ xóa:
+**Never assume** `chatMemory.clear(id)` deletes:
 
-1. Document tạo từ message để phục vụ **semantic memory**;
-2. kiến thức được index trong **RAG VectorStore**;
-3. file ảnh, audio, video hoặc PDF được đính kèm;
-4. transcript, sự kiện công cụ, log ứng dụng và audit;
-5. bản snapshot/backup trên kho dữ liệu hoặc bên thứ ba.
+1. Documents created from messages for **semantic memory**;
+2. Knowledge indexed in a **RAG `VectorStore`**;
+3. Attached images, audio, video, or PDF files;
+4. Transcripts, tool events, application logs, and audit trails;
+5. Snapshots/backups in databases or third-party systems.
 
-Nếu một Document vector có metadata `source_conversation_id`, ứng dụng có thể dùng trường này để tìm các Document cần xóa **chỉ khi backend hỗ trợ truy vấn/filter đó và chính sách quyền được đáp ứng**. Nên lưu **mapping source → Document IDs** ở tầng nghiệp vụ để dọn chính xác, thay vì tìm theo similarity rồi xóa các Document “gần nghĩa”.
+If vector `Document`s carry `source_conversation_id` metadata, the app can query/delete them **only if the backend supports that filter and authorization rules permit**. Prefer storing an explicit **source → Document IDs mapping** at the business layer for exact deletion instead of searching by similarity and deleting “nearby” documents.
 
-### 12.1. Xóa có điều phối nhưng không phải giao dịch xuyên kho
+### 12.1. Coordinated Deletion Without Cross-Store Transactions
 
-Ví dụ workflow:
+Example workflow:
 
 ~~~text
-1. Chuyển state=DELETING, từ chối yêu cầu chat mới.
-2. Đợi hoặc hủy đúng cách các lượt AI chưa hoàn tất.
-3. Delete ChatMemoryRepository theo conversation ID.
-4. Delete semantic-memory Document IDs thuộc nguồn đó.
-5. Xóa media object liên quan nếu retention cho phép.
-6. Ghi nhận trạng thái xóa của transcript/audit theo policy.
-7. Đánh dấu hoàn tất sau khi đối soát đủ kho bắt buộc.
-8. Tạo cảnh báo/quarantine nếu lỗi lặp vượt ngưỡng.
+1. Transition state=DELETING, reject new chat requests.
+2. Wait for or cleanly cancel incomplete AI turns.
+3. Delete from ChatMemoryRepository by conversation ID.
+4. Delete semantic-memory Document IDs belonging to that source.
+5. Delete associated media objects if retention permits.
+6. Record transcript/audit deletion status per policy.
+7. Mark completion after reconciling all mandatory stores.
+8. Trigger alerts/quarantine if repeated failures exceed threshold.
 ~~~
 
-Với nhiều hệ thống, các bước 3–6 không có một transaction chung. Vì vậy, phải thiết kế **retry idempotent**, lưu tiến độ và đối soát định kỳ. Nếu một bước thành công rồi ứng dụng crash, lần chạy sau phải được phép tiếp tục mà không gây lỗi nghiêm trọng hoặc phục hồi dữ liệu đã xóa.
+In most architectures, steps 3–6 do not share a single transaction. Therefore design **idempotent retries**, persist step progress, and run periodic reconciliation. If a step succeeds and the process crashes, the next run must resume cleanly without fatal errors or resurrecting deleted data.
 
-### 12.2. Legal hold và ngoại lệ retention
+### 12.2. Legal Holds and Retention Exceptions
 
-Một số nghiệp vụ yêu cầu bảo toàn dữ liệu trong một khoảng thời gian được xác định, ví dụ nghĩa vụ pháp lý hoặc kiểm toán. Nếu có chế độ **legal hold** được phê duyệt, policy/registry phải nêu rõ trạng thái và quyền thay đổi ngoại lệ. Không lén tắt TTL cho toàn bộ hệ thống, cũng không dùng ngoại lệ giữ dữ liệu làm lý do cho phép người dùng thông thường truy cập lại conversation đã đóng.
+Some domains require preserving data for a defined period due to legal or audit obligations. When an approved **legal hold** applies, the policy/registry must track explicit hold states and who can alter exceptions. Never silently disable TTL system-wide, and never use retention holds as an excuse to let ordinary users keep accessing closed conversations.
 
-## 13. Giám sát cleanup và kiểm soát chi phí
+## 13. Monitoring Cleanup and Controlling Cost
 
-Một job có thể “chạy thành công” theo log nhưng vẫn không xóa được hết dữ liệu. Cần theo dõi **backlog** và thời gian từ khi hết hạn đến khi physical deletion đạt yêu cầu.
+A job can log “succeeded” while still leaving expired data behind. Monitor **backlog** and elapsed time from expiration to physical deletion.
 
-| Chỉ số | Cách hiểu | Tín hiệu bất thường |
+| Metric | Interpretation | Anomaly Signal |
 |---|---|---|
-| `active_conversations` | Số conversation còn hoạt động | Tăng mãi không có giới hạn rõ |
-| `expired_active_count` | ACTIVE nhưng expires_at đã qua | Backlog tăng liên tục |
-| `deleting_count` | Đang bị chặn và chờ dọn | Lớn bất thường hoặc không giảm |
-| `cleanup_claimed_total` | Số ID job claim | Job không chạy hoặc claim thiếu |
-| `cleanup_completed_total` | Số ID đạt trạng thái hoàn tất | Tỷ lệ nhỏ hơn claimed kéo dài |
-| `cleanup_failed_total` | Lỗi dọn theo backend/loại | Backend bị ngắt hoặc sai cấu hình |
-| `cleanup_lag_seconds` | Độ trễ từ expires_at đến deleted_at | Vi phạm SLA retention |
-| `cleanup_attempts` | Lần thử theo ID | Retry quá nhiều hoặc poison record |
-| `orphan_memory_entries` | Message tồn tại nhưng registry không cho phép truy cập | Có khả năng sai cleanup hoặc resurrection |
-| `vector_orphans` | Document semantic memory còn sau xóa nguồn | Dọn không đầy đủ |
+| `active_conversations` | Count of active conversations | Growing endlessly with no clear bound |
+| `expired_active_count` | `ACTIVE` rows past `expires_at` | Steadily growing backlog |
+| `deleting_count` | Blocked rows awaiting cleanup | Unusually high or not draining |
+| `cleanup_claimed_total` | IDs claimed by workers | Job stalled or under-claiming |
+| `cleanup_completed_total` | IDs reaching completed state | Persistently trailing claimed count |
+| `cleanup_failed_total` | Cleanup errors by backend/type | Backend outage or misconfiguration |
+| `cleanup_lag_seconds` | Lag from `expires_at` to `deleted_at` | Retention SLA breach |
+| `cleanup_attempts` | Attempts per ID | Excessive retries or poison records |
+| `orphan_memory_entries` | Messages exist while registry blocks access | Broken cleanup or resurrection |
+| `vector_orphans` | Semantic memory documents lingering post-delete | Incomplete multi-store cleanup |
 
-Nên cấu hình **batch size**, **fixed delay**, **timeout per backend**, **retry/backoff**, **số lượt thử tối đa** và cơ chế alert. Không chạy một job quét toàn bộ bảng lúc cao điểm nếu có hàng triệu conversation.
+Configure **batch size**, **fixed delay**, **per-backend timeouts**, **retry/backoff**, **max attempts**, and alerting. Never run full-table scans during peak traffic across millions of conversations.
 
-### 13.1. Vì sao cần index expires_at?
+### 13.1. Why Index `expires_at`?
 
-Khi chỉ có vài trăm hội thoại, truy vấn bảng có thể nhanh mà không tối ưu. Nhưng với hàng triệu bản ghi, việc quét toàn bộ table mỗi phút rất tốn tài nguyên. Index theo `state` và `expires_at` giúp nhanh chóng tìm bản ghi đến hạn. Batch nhỏ cùng `SKIP LOCKED` giảm thời gian giữ khóa và hỗ trợ worker song song.
+With a few hundred conversations, unindexed queries feel fast. With millions of rows, scanning the entire table every minute wastes resources. Indexing on `state` and `expires_at` locates due records quickly. Small batches plus `SKIP LOCKED` shrink lock hold times and enable parallel workers.
 
-**Không lạm dụng nhiều worker** nếu backend message chỉ có giới hạn kết nối thấp. Cần đo tải ChatMemoryRepository/VectorStore trước khi tăng tần suất dọn.
+**Do not spin up too many workers** if the message backend has tight connection limits. Measure `ChatMemoryRepository`/`VectorStore` load before raising cleanup concurrency.
 
-### 13.2. Logging không làm lộ history
+### 13.2. Logging Without Leaking History
 
-Log nên chứa **job execution ID**, số bản ghi claim/success/failure, nhóm lỗi và độ trễ. Hạn chế log nguyên nội dung conversation, message hoặc mật khẩu backend. Nếu cần correlation ID, dùng định danh không nhạy cảm hoặc hash phù hợp với chính sách; tránh đưa owner ID thật và toàn bộ transcript vào log xử lý lỗi.
+Logs should record **job execution ID**, claimed/succeeded/failed counts, error categories, and latencies. Avoid logging raw conversation text, messages, or backend credentials. If correlation IDs are needed, use non-sensitive identifiers or policy-compliant hashes rather than dumping real owner IDs and full transcripts into error logs.
 
-## 14. Kiểm thử TTL mà không đợi thời gian thật
+## 14. Testing TTL Without Waiting in Real Time
 
-Chính sách hết hạn thường sai ở **ranh giới thời gian**: đúng bằng expires_at, thay đổi múi giờ, leap day, midnight, hoặc khi nhiều instance dùng đồng hồ lệch nhau. Kiểm thử cần điều khiển thời gian bằng `Clock`.
+Expiration policies commonly fail on **boundary conditions**: exact equality with `expires_at`, time-zone transitions, leap days, midnight, or skewed clocks across instances. Test time logic via an injected `Clock`.
 
-### 14.1. Hàm tính deadline thuần
+### 14.1. Pure Deadline Calculation Function
 
 ~~~java
 import java.time.Duration;
@@ -889,9 +889,9 @@ public final class ConversationExpiryPolicy {
 }
 ~~~
 
-Đây là hàm **thuần**, không đọc database hay gọi ChatModel. Trong một triển khai có max lifetime, khi tạo/gia hạn conversation cần thực sự dùng nó để tính expires_at; ví dụ cập nhật SQL ở mục 7 chưa bao gồm giới hạn tuổi tối đa.
+This function is **pure**, touching neither the database nor `ChatModel`. In an implementation with max lifetime, call it when creating and renewing conversations; the SQL update in section 7 omitted the hard lifetime cap.
 
-### 14.2. JUnit 5 kiểm tra policy
+### 14.2. JUnit 5 Policy Tests
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -934,166 +934,165 @@ class ConversationExpiryPolicyTest {
 }
 ~~~
 
-**Lưu ý về `Duration.ofDays`:** ở đây mỗi ngày là đúng 24 giờ. Nếu yêu cầu nghiệp vụ là “đến cuối ngày theo múi giờ của tổ chức”, cần thiết kế bằng **LocalDate/ZonedDateTime** và quy tắc daylight saving phù hợp, không dùng Duration 24 giờ như một thay thế mặc định cho lịch.
+**Note on `Duration.ofDays`:** each day here is strictly 24 hours. If business requirements specify “end of day in the organization's time zone,” use **`LocalDate`/`ZonedDateTime`** with proper daylight-saving rules instead of treating a 24-hour `Duration` as a calendar day.
 
-### 14.3. Kiểm thử service với Clock cố định
+### 14.3. Testing Services with a Fixed Clock
 
-Thay vì gọi `Thread.sleep(30000)`, inject một **Clock** có thể điều khiển hoặc dùng **Clock.fixed(...)** rồi tạo service trong test. Các trường hợp nên có:
+Instead of `Thread.sleep(30000)`, inject a controllable **`Clock`** or instantiate the service with **`Clock.fixed(...)`** in tests. Cover these cases:
 
-- Request **ngay trước** expires_at được phép nếu policy như vậy.
-- Request **đúng bằng** expires_at bị từ chối với điều kiện `expires_at > now`.
-- Request sau hạn không được gia hạn lại.
-- User B và tenant B biết ID của A vẫn bị từ chối.
-- Hai hoạt động đồng thời không làm expires_at lùi về quá khứ.
-- Nếu đã DELETING, không được quay lại ACTIVE bằng lệnh touch.
+- Request **just before** `expires_at` succeeds per policy.
+- Request **exactly at** `expires_at` is rejected under `expires_at > now`.
+- Requests past expiration cannot renew the conversation.
+- User B and tenant B knowing A's ID are still rejected.
+- Concurrent activity never moves `expires_at` backward.
+- Once `DELETING`, `touch` cannot revert state to `ACTIVE`.
 
-Những phép thử này chủ yếu cần registry/test database, **không phải API LLM có phí**.
+These tests mostly exercise the registry/test database, **not paid LLM APIs**.
 
-### 14.4. Integration test cho cleanup
+### 14.4. Integration Tests for Cleanup
 
-Với PostgreSQL test container và repository giả/lưu trữ test, chạy:
+Using a PostgreSQL test container and a mock/test repository, test:
 
-1. Tạo ba conversation: A còn hạn, B đã hết hạn, C đang DELETING với lease hết hạn.
-2. Gọi `claimDue` và xác minh chỉ B/C được claim.
-3. Gọi job, xác minh `deleteByConversationId` chỉ nhận B/C.
-4. Giả lập xóa B thành công nhưng `markDeleted` thất bại; sau lease, chạy lại và kiểm tra retry.
-5. Chạy hai job ở hai instance/test thread; xác minh một lease/token đang có hiệu lực bảo vệ trạng thái claim.
-6. Kéo dài thời gian xóa vượt lease; kiểm tra handling lease expiry, token cũ và idempotency.
-7. Cho ChatModel giả lập phản hồi đến muộn sau khi state chuyển DELETING; kiểm tra **không ghi message trở lại** nếu hệ thống cam kết chống resurrection.
+1. Seed three conversations: A active/unexpired, B expired, C `DELETING` with an expired lease.
+2. Call `claimDue` and assert only B/C are claimed.
+3. Run the job and verify `deleteByConversationId` receives only B/C.
+4. Simulate B's delete succeeding while `markDeleted` fails; after lease expiry, re-run and verify retry.
+5. Run two jobs on two threads/instances; verify an active lease/token protects claimed rows.
+6. Simulate slow deletion exceeding lease duration; verify lease expiry, stale token rejection, and idempotency.
+7. Have a mock `ChatModel` return a late reply after state becomes `DELETING`; verify **no message is written back** if anti-resurrection is guaranteed.
 
-**Phân biệt:** ví dụ job ở mục 8 chỉ giải quyết claim/delete registry. Bài kiểm thử số 7 cần thêm cơ chế điều phối in-flight turn ở mục 9 trước khi có thể PASS. Không đánh dấu đã an toàn chỉ vì job chạy xong một lần.
+**Distinction:** the job example in section 8 only covers registry claiming/deleting. Test 7 requires adding the in-flight turn coordination from section 9 before it can PASS. Never mark a system safe simply because the cleanup job ran once.
 
-### 14.5. Kiểm thử TTL native
+### 14.5. Testing Native TTL
 
-Nếu dùng Redis/Mongo/Cassandra, cần test trên **backend thật có TTL** thay vì chỉ mock:
+With Redis/Mongo/Cassandra, test against a **real TTL-enabled backend** rather than mocks alone:
 
-- Kiểm tra cấu hình được bind đúng theo version Spring AI.
-- Ghi message, quan sát expire time của entry hoặc TTL index.
-- Kiểm tra sau hạn nội dung không còn truy cập được qua repository.
-- Kiểm tra có còn message khác của cùng conversation hay không.
-- Kiểm tra khi gia hạn/ghi thêm, TTL có reset không.
-- Xác minh ứng dụng đã chặn quyền ở `expires_at` ngay cả nếu backend xóa chậm.
+- Verify properties bind correctly for your Spring AI version.
+- Save messages and inspect entry TTLs or TTL indexes.
+- Verify content is no longer accessible via the repository after expiry.
+- Check whether other messages of the same conversation remain.
+- Check whether appending/renewing resets TTL.
+- Verify the application blocks access at `expires_at` even if backend purging lags.
 
-Đặc biệt với Mongo TTL index, không nên assert xóa xảy ra đúng một thời điểm tuyệt đối; có độ trễ bất đồng bộ. Có thể dùng timeout kiểm thử hợp lý và đọc trạng thái trực tiếp từ backend.
+With Mongo TTL indexes especially, never assert deletion happens at an exact millisecond; background purging has asynchronous lag. Use reasonable test timeouts and inspect backend state directly.
 
-## 15. Lỗi thường gặp và cách khắc phục
+## 15. Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 |---|---|---|
-| Cửa sổ chỉ 12 message nhưng DB vẫn tăng | Nhầm MessageWindow với TTL | Thiết lập retention/cleanup ở repository và các kho liên quan |
-| Conversation quá hạn vẫn đọc được | Chỉ dựa vào job dọn vật lý, không kiểm tra expires_at | Chặn ở API trước khi gọi Memory Advisor |
-| Redis có TTL nhưng registry vẫn hiển thị hội thoại | Hai kho có chính sách hết hạn khác nhau | Đồng bộ UX/registry, dọn metadata khi đến hạn |
-| Mongo chưa xóa ngay sau deadline | TTL monitor làm việc bất đồng bộ | Phân quyền chặn ngay, chấp nhận eventual physical deletion |
-| Job chạy hai lần ở nhiều instance | Không có claim/lease hoặc scheduler trùng | Dùng claim phân tán, SKIP LOCKED/lease hoặc một worker được bầu |
-| DELETING không bao giờ hoàn tất | Worker crash, lease không được retry | Quan sát backlog và khôi phục lease quá hạn |
-| Xóa xong rồi có message mới | In-flight request ghi response đến muộn | Đóng writer, theo dõi turn, dùng fencing/điều phối |
-| Dọn một phần rồi job thất bại | Không có trạng thái từng bước và retry | Cleanup idempotent + trạng thái + outbox/đối soát |
-| Lặp nhiều lần xóa gây lỗi | Backend delete không idempotent hoặc thiếu xử lý not-found | Test semantics và đưa về safe retry |
-| Dữ liệu VectorStore còn sau khi xóa memory | Mỗi kho có vòng đời riêng | Mapping nguồn → document IDs, xóa theo policy |
-| TTL bị ngắn lại khi nhiều request | Lost update hoặc đồng hồ lệch | Atomic GREATEST/DB time, max lifetime rõ |
-| Spring AI bỏ qua property Redis | Dùng sai prefix version | Kiểm tra BOM và upgrade notes |
-| Chi phí cleanup đột biến | Batch lớn hoặc full table scan | Index expires_at, batch nhỏ, rate limit |
-| Người khác đoán ID rồi đọc history | Chỉ dùng UUID khó đoán mà không kiểm quyền | Kiểm tra owner/tenant trên mọi endpoint |
-| Token/message bị lộ trong log job | Log raw content và exception đầy đủ | Log chỉ metric và mã lỗi cần thiết |
+| Window is 12 messages yet DB keeps growing | Confused `MessageWindow` with TTL | Add retention/cleanup on repository and related stores |
+| Expired conversation is still readable | Relied solely on physical reaper without checking `expires_at` | Block at API layer before Memory Advisor |
+| Redis expires entries yet registry still lists conversation | Two stores have unaligned expiration rules | Sync UX/registry and purge metadata on expiry |
+| Mongo has not deleted immediately after deadline | TTL monitor runs asynchronously | Block via authorization immediately; accept eventual physical deletion |
+| Job runs twice across instances | Missing claim/lease or duplicate schedulers | Distributed claim, `SKIP LOCKED`/lease, or leader election |
+| `DELETING` never finishes | Worker crashed and expired leases are not retried | Monitor backlog and reclaim expired leases |
+| New messages appear right after delete | In-flight request wrote a late response | Close writers, track turns, use fencing/coordination |
+| Partial cleanup left dangling on job crash | Lacked step states and retries | Idempotent cleanup + state machine + outbox/reconciliation |
+| Repeated deletes throw errors | Non-idempotent backend delete or missing not-found handling | Verify semantics and wrap for safe retries |
+| `VectorStore` retains data after memory delete | Stores have independent lifecycles | Track source → document IDs mapping; delete per policy |
+| TTL shrinks under concurrent requests | Lost update or clock skew | Atomic `GREATEST`/DB clock, explicit max lifetime |
+| Spring AI ignores Redis property | Wrong version property prefix | Check BOM and upgrade notes |
+| Cleanup cost spikes | Large batches or full table scans | Index `expires_at`, smaller batches, rate limiting |
+| Someone guesses ID and reads history | Relied on hard-to-guess UUIDs without ACLs | Enforce owner/tenant checks on every endpoint |
+| Tokens/messages leaked in job logs | Logged full raw content and exceptions | Log only metrics and sanitized error codes |
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-### Bài 1 — Phân biệt các khái niệm
+### Exercise 1 — Distinguish Concepts
 
-Một ChatClient dùng MessageWindowChatMemory với `maxMessages=8`, JDBC repository và không có retention. Người dùng hỏi “Tại sao dữ liệu của tôi vẫn ở database sau một tháng?”.
+A `ChatClient` uses `MessageWindowChatMemory` with `maxMessages=8`, a JDBC repository, and no retention policy. A user asks “Why is my data still in the database after a month?”.
 
-**Yêu cầu:** giải thích vì sao message window không đồng nghĩa TTL, rồi đề xuất cơ chế registry + cleanup hoặc backend phù hợp.
+**Task:** explain why a message window is not TTL, then propose a registry + cleanup mechanism or suitable backend.
 
-### Bài 2 — Chọn fixed TTL hoặc sliding TTL
+### Exercise 2 — Choose Fixed vs. Sliding TTL
 
-Thiết kế hai chính sách:
+Design two policies:
 
-1. Conversation hỗ trợ kỹ thuật chỉ tồn tại tối đa 7 ngày.
-2. Trợ lý học tập giữ cuộc hội thoại 30 ngày kể từ hoạt động gần nhất nhưng không quá 180 ngày từ lúc tạo.
+1. Technical support conversations live at most 7 days total.
+2. Study assistant conversations remain 30 days from last activity, capped at 180 days from creation.
 
-**Tiêu chí đạt:** nêu rõ created_at, last_activity_at, expires_at và phép tính deadline; test cả thời điểm bằng deadline.
+**Acceptance criteria:** specify `created_at`, `last_activity_at`, `expires_at`, and deadline math; test exact boundary equality.
 
-### Bài 3 — Viết conversation registry
+### Exercise 3 — Build a Conversation Registry
 
-Tạo bảng theo mục 6, service `authorizeAndTouch` và API tạo conversation ID bằng UUID.randomUUID(). Dùng hai actor khác tenant/user.
+Create the table from section 6, implement `authorizeAndTouch`, and expose an API generating conversation IDs via `UUID.randomUUID()`. Test with two actors from different tenants/users.
 
-**Tiêu chí đạt:** chỉ owner đúng tenant được gia hạn; ID hết hạn không thể được hồi sinh bằng request mới.
+**Acceptance criteria:** only the matching-tenant owner can extend TTL; expired IDs cannot be revived by new requests.
 
-### Bài 4 — Dọn một batch
+### Exercise 4 — Claim and Clean a Batch
 
-Chạy `ConversationCleanupDao.claimDue` trên PostgreSQL test với nhiều row ACTIVE còn hạn/đã hết hạn và DELETING có lease quá hạn. Dùng fake ChatMemoryRepository ghi lại danh sách ID nhận được.
+Run `ConversationCleanupDao.claimDue` on test PostgreSQL with active unexpired, active expired, and expired-lease `DELETING` rows. Use a fake `ChatMemoryRepository` recording deleted IDs.
 
-**Tiêu chí đạt:** chỉ các ID đến hạn bị claim; các ID đang có lease hợp lệ không bị worker khác nhận.
+**Acceptance criteria:** only due IDs are claimed; rows with active valid leases are not picked up by another worker.
 
-### Bài 5 — Crash sau xóa bộ nhớ
+### Exercise 5 — Crash After Memory Deletion
 
-Mô phỏng `deleteByConversationId` thành công, nhưng bước `markDeleted` thất bại. Khởi động worker mới sau khi lease hết hạn và chạy cleanup lần nữa.
+Simulate `deleteByConversationId` succeeding while `markDeleted` fails. Start a second worker after lease expiry and run cleanup again.
 
-**Tiêu chí đạt:** không có dữ liệu tái xuất hiện và không đánh dấu DELETED sai; retry an toàn.
+**Acceptance criteria:** no data resurrects, `DELETED` is never set prematurely, and retry succeeds safely.
 
-### Bài 6 — Request đến muộn
+### Exercise 6 — Late-Arriving Request
 
-Tạo ChatModel giả trả kết quả chậm; trong lúc nó đang xử lý, cleanup chuyển conversation sang DELETING và xóa repository.
+Use a mock `ChatModel` returning slowly; mid-call, have cleanup transition the conversation to `DELETING` and purge the repository.
 
-**Tiêu chí đạt:** tìm ra rủi ro write-after-delete trong mẫu đơn giản; thiết kế thêm in-flight turn/lease hoặc guard tại tầng ghi để ngăn resurrection.
+**Acceptance criteria:** reproduce the write-after-delete hazard in the naive pattern; add in-flight turn tracking/leases or write-layer guards to block resurrection.
 
-### Bài 7 — Kết hợp TTL backend
+### Exercise 7 — Integrate Backend TTL
 
-Trong môi trường test, cấu hình Redis memory TTL ngắn, quan sát key expiration và so sánh với expires_at của registry. Thử cùng bài toán với Mongo TTL index nếu hạ tầng cho phép.
+In a test environment, configure a short Redis memory TTL, observe key expiration, and compare against registry `expires_at`. Repeat with a Mongo TTL index if infrastructure allows.
 
-**Tiêu chí đạt:** phân biệt thời điểm chặn API và thời điểm physical deletion; không mặc định các backend có cùng semantics.
+**Acceptance criteria:** distinguish API access-cutoff time from physical deletion time; do not assume backends share identical semantics.
 
-### Bài 8 — Xóa trên nhiều kho
+### Exercise 8 — Multi-Store Deletion
 
-Một conversation chứa text, ảnh và một fact được index vào VectorStore. Thiết kế workflow xóa khi owner yêu cầu, có bước retry, ghi tiến độ và đánh giá backup retention.
+A conversation holds text, images, and a fact indexed into `VectorStore`. Design an owner-requested deletion workflow with retries, progress tracking, and backup retention evaluation.
 
-**Tiêu chí đạt:** xác định mỗi kho chịu trách nhiệm gì, không dùng `chatMemory.clear` làm bằng chứng toàn bộ dữ liệu đã bị xóa.
+**Acceptance criteria:** identify each store's responsibility and never cite `chatMemory.clear` as proof that all data is gone.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. TTL khác MessageWindowChatMemory.maxMessages ở đâu?
-2. Có thể giả định mọi ChatMemoryRepository hỗ trợ cùng một property TTL không?
-3. Vì sao cần `expires_at` trong registry dù backend có native TTL?
-4. TTL cố định và TTL trượt khác nhau như thế nào?
-5. Làm sao kết hợp idle TTL với max lifetime?
-6. Vì sao TTL theo entry không tương đương xóa cả conversation?
-7. Tại sao `findConversationIds()` không đủ để xác định conversation đã hết hạn?
-8. Phải kiểm tra quyền và thời hạn ở đâu trước khi ChatClient gọi Memory Advisor?
-9. Đoạn `UPDATE ... state='ACTIVE' AND expires_at > now` bảo vệ bất biến gì?
-10. Khi một lượt AI thất bại, có nên gia hạn TTL không? Câu trả lời phụ thuộc chính sách nào?
-11. Vì sao phải có trạng thái DELETING?
-12. `FOR UPDATE SKIP LOCKED` giải quyết khó khăn gì khi có nhiều worker?
-13. Lease hết hạn ảnh hưởng thế nào nếu một worker vẫn đang xóa?
-14. Vì sao `deletion_token` giúp tránh worker cũ ghi sai trạng thái?
-15. Nếu xóa repository thành công nhưng đánh dấu DELETED thất bại thì phải làm gì?
-16. Vì sao một ChatModel response đến muộn có thể ghi lại message vừa xóa?
-17. Redis `time-to-live` và Mongo `ttl` khác nhau về property/đơn vị và phiên bản gì?
-18. Mongo TTL index có đảm bảo xóa đúng thời điểm mili-giây không?
-19. Vì sao không nên truy cập trực tiếp table message JDBC bằng SQL cleanup không kiểm soát?
-20. Khi chuyển sang Session Memory từ Spring AI 2.1, cần thay API nào và giữ nguyên nguyên tắc TTL nào?
-21. Làm sao test thời điểm đúng bằng `expires_at` mà không cần ngủ thật?
-22. Tại sao xóa ChatMemory không đủ để xóa Document trong VectorStore?
-23. Cần theo dõi metric gì để biết cleanup đã đáp ứng retention SLA?
-24. Vì sao tenant/owner phải lấy từ danh tính đã xác thực thay vì request body?
+1. How does TTL differ from `MessageWindowChatMemory.maxMessages`?
+2. Can you assume every `ChatMemoryRepository` supports the same TTL property?
+3. Why is `expires_at` needed in a registry even when the backend has native TTL?
+4. How do fixed TTL and sliding TTL differ?
+5. How do you combine idle TTL with a maximum lifetime?
+6. Why is per-entry TTL not equivalent to deleting an entire conversation?
+7. Why is `findConversationIds()` insufficient to find expired conversations?
+8. Where must permissions and expiration be checked before `ChatClient` calls a Memory Advisor?
+9. What invariant does `UPDATE ... state='ACTIVE' AND expires_at > now` protect?
+10. When an AI turn fails, should TTL be extended? What policy governs the answer?
+11. Why is the `DELETING` state necessary?
+12. What problem does `FOR UPDATE SKIP LOCKED` solve when multiple workers run?
+13. What happens if a lease expires while a worker is still deleting?
+14. Why does `deletion_token` prevent a stale worker from overwriting completion state?
+15. What should happen if repository deletion succeeds but marking `DELETED` fails?
+16. Why can a late `ChatModel` response rewrite a just-deleted message?
+17. How do Redis `time-to-live` and Mongo `ttl` differ by property, unit, and version?
+18. Does a Mongo TTL index guarantee deletion at the exact millisecond?
+19. Why should you avoid running uncontrolled raw SQL cleanup directly against JDBC message tables?
+20. When migrating to Session Memory in Spring AI 2.1, which APIs change and which TTL principles remain?
+21. How do you test exact equality with `expires_at` without sleeping in real time?
+22. Why is clearing `ChatMemory` insufficient to delete `Document`s in `VectorStore`?
+23. Which metrics indicate whether cleanup is meeting its retention SLA?
+24. Why must tenant/owner come from an authenticated identity rather than the request body?
 
-## 18. Tổng kết
+## 18. Summary
 
-**Bổ sung TTL cho bộ nhớ hội thoại** đòi hỏi tách rõ **chính sách có hiệu lực** và **cơ chế xóa vật lý**. Với các ứng dụng dùng ChatMemory legacy, có thể tạo **registry gồm owner/tenant, state, created_at, last_activity_at và expires_at**; kiểm tra quyền + deadline trước mỗi lượt ChatClient, rồi dọn message bằng **ChatMemoryRepository.deleteByConversationId**. Khi triển khai nhiều instance, cần thêm claim, lease, retry và cách ngăn request đang chạy ghi lại dữ liệu sau khi xóa.
+**Adding TTL to conversation memory** requires separating **effective access policy** from **physical deletion**. For applications using legacy `ChatMemory`, build a **registry tracking owner/tenant, state, `created_at`, `last_activity_at`, and `expires_at`**; enforce permissions + deadlines before each `ChatClient` call, and purge messages via **`ChatMemoryRepository.deleteByConversationId`**. Across multiple instances, add claiming, leases, retries, and guards preventing in-flight requests from writing back after deletion.
 
-Các backend như **Redis**, **MongoDB**, **Cassandra** có thể hỗ trợ TTL native ở phạm vi key/document/row, nhưng **không bảo đảm hết hạn nguyên tử cả một conversation hay tự xóa các kho liên quan**. JDBC thường cần chính sách dọn tại ứng dụng/database; khi dùng Session Memory mới của Spring AI 2.1+, áp dụng API session tương ứng và giữ nguyên các nguyên tắc lifecycle, phân quyền, chống race và đối soát dữ liệu.
+Backends like **Redis**, **MongoDB**, and **Cassandra** offer native TTLs at the key/document/row level, yet **do not guarantee atomic whole-conversation expiration or automatic cleanup of related stores**. JDBC typically requires application-level or database cleanup jobs; on Spring AI 2.1+'s Session Memory, use the session APIs while preserving the same lifecycle, authorization, race-protection, and reconciliation principles.
 
-**Một hệ thống an toàn** phải chặn sử dụng ngay khi conversation hết hạn, dọn đúng kho theo retention, ghi nhận lỗi dọn dẹp, kiểm tra dữ liệu không tái xuất hiện, quản lý backup/log, và đánh giá chi phí lưu trữ cùng rủi ro quyền riêng tư. TTL không phải chỉ là một property; nó là một **hợp đồng vòng đời dữ liệu**.
+**A safe system** blocks access the moment a conversation expires, cleans up every store per retention rules, tracks cleanup failures, verifies zero resurrection, governs backups/logs, and measures storage costs alongside privacy risks. TTL is not just a property—it is a **data lifecycle contract**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): ChatMemoryRepository, Redis/Mongo/Cassandra/JDBC storage, TTL và giới hạn theo phiên bản.
-- [Spring AI 2.1 — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): Mongo TTL Duration/create-indices, Cassandra time-to-live và Redis TTL.
-- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): thay đổi cấu hình và lộ trình Session Memory.
-- [Spring AI Reference — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): chuyển từ ChatMemory sang SessionService/SessionRepository.
-- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@EnableScheduling`, `@Scheduled`, executor và tác vụ định kỳ.
-- [PostgreSQL — SELECT / Locking Clause](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` và xử lý khóa hàng.
-- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/): semantics hết hạn theo key và lưu ý với cập nhật TTL.
-- [MongoDB — TTL Indexes](https://www.mongodb.com/docs/manual/core/index-ttl/): cơ chế tự xóa document theo thời hạn và độ trễ TTL monitor.
-- [Apache Cassandra — Compaction / tombstones](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/overview.html): vai trò tombstones/compaction trong vòng đời dữ liệu.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemoryRepository`, Redis/Mongo/Cassandra/JDBC storage, TTLs, and version limits.
+- [Spring AI 2.1 — Chat Memory Repositories](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/integrations/stores/chat-memory-repositories.html): Mongo TTL Duration/`create-indices`, Cassandra `time-to-live`, and Redis TTL.
+- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): configuration changes and Session Memory roadmap.
+- [Spring AI Reference — Migrating to Session Memory](https://docs.spring.io/spring-ai/reference/2.1-SNAPSHOT/upgrading/session-memory.html): migrating from `ChatMemory` to `SessionService`/`SessionRepository`.
+- [Spring Framework Reference — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html): `@EnableScheduling`, `@Scheduled`, executors, and periodic tasks.
+- [PostgreSQL — SELECT / Locking Clause](https://www.postgresql.org/docs/current/sql-select.html): `FOR UPDATE SKIP LOCKED` and row locking behavior.
+- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/): key expiration semantics and TTL update caveats.
+- [MongoDB — TTL Indexes](https://www.mongodb.com/docs/manual/core/index-ttl/): automatic document expiration and TTL monitor lag.
+- [Apache Cassandra — Compaction / tombstones](https://cassandra.apache.org/doc/latest/cassandra/managing/operating/compaction/overview.html): role of tombstones/compaction in data lifecycles.
 

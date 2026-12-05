@@ -1,21 +1,21 @@
-# Vai trò PredicateQueryCreator và khác biệt với SpelQueryCreator
+# Role of PredicateQueryCreator and Differences from SpelQueryCreator
 
-## Bối cảnh
+## Context
 
-Spring Data KeyValue hỗ trợ truy vấn dẫn xuất từ tên phương thức repository. Khi khai báo `findByEmail`, `findByAgeGreaterThan` hoặc `findByEmailAndActiveTrue`, Spring Data phân tích tên phương thức thành các điều kiện và chuyển chúng thành một `KeyValueQuery` để query engine thực thi trên keyspace.
+Spring Data KeyValue supports queries derived from repository method names. When you declare `findByEmail`, `findByAgeGreaterThan`, or `findByEmailAndActiveTrue`, Spring Data parses the method name into conditions and translates them into a `KeyValueQuery` for the query engine to execute against the keyspace.
 
-Hai thành phần thường được nhắc đến trong quá trình này là `PredicateQueryCreator` và `SpelQueryCreator`. Cả hai đều tạo truy vấn từ `PartTree` và tham số của phương thức, nhưng biểu diễn điều kiện theo hai cách khác nhau:
+Two components commonly referenced in this process are `PredicateQueryCreator` and `SpelQueryCreator`. Both create queries from `PartTree` and method parameters, but they represent conditions in two different ways:
 
-- `PredicateQueryCreator` tạo `KeyValueQuery` chứa một `java.util.function.Predicate`.
-- `SpelQueryCreator` tạo `KeyValueQuery` chứa một `SpelExpression`.
+- `PredicateQueryCreator` creates a `KeyValueQuery` containing a `java.util.function.Predicate`.
+- `SpelQueryCreator` creates a `KeyValueQuery` containing a `SpelExpression`.
 
-Sự khác biệt này kéo theo query engine, cách truy cập property và yêu cầu cấu hình khác nhau. Với Map repositories hiện nay, `PredicateQueryCreator` là mặc định. `SpelQueryCreator` vẫn là lựa chọn có thể cấu hình khi ứng dụng cần duy trì hoặc chủ động sử dụng cách thực thi dựa trên SpEL.
+This difference brings distinct query engines, property access mechanisms, and configuration requirements. For current Map repositories, `PredicateQueryCreator` is the default. `SpelQueryCreator` remains a configurable option when an application needs to preserve or intentionally use SpEL-based execution.
 
-Module `SPRING_DATA_KEY_VALUE` giúp thực hành entity, keyspace, `KeyValueTemplate`, repository, truy vấn và adapter. Bài này tập trung vào vai trò của query creator, cách nó phối hợp với query engine và những điểm cần kiểm tra khi chọn hoặc chuyển đổi giữa Predicate và SpEL.
+The `SPRING_DATA_KEY_VALUE` module provides practice with entities, keyspaces, `KeyValueTemplate`, repositories, queries, and adapters. This lesson focuses on the role of the query creator, how it coordinates with the query engine, and what to check when choosing or switching between Predicate and SpEL.
 
-## 1. Repository method được chuyển thành truy vấn như thế nào?
+## 1. How Is a Repository Method Converted into a Query?
 
-Ví dụ entity `Customer`:
+Example `Customer` entity:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -71,7 +71,7 @@ public class Customer {
 }
 ```
 
-Repository khai báo các phương thức tìm kiếm:
+Repository declaring search methods:
 
 ```java
 import java.util.List;
@@ -88,23 +88,23 @@ public interface CustomerRepository
 }
 ```
 
-Khi Spring Data khởi tạo repository, hạ tầng query derivation phân tích phần tên phương thức sau `By` thành `PartTree`. `PartTree` mô tả property, toán tử và cách kết hợp điều kiện. `ParameterAccessor` cung cấp các giá trị được truyền vào khi gọi phương thức. Query creator dùng hai đầu vào này để tạo `KeyValueQuery`.
+When Spring Data initializes the repository, the query derivation infrastructure parses the part of the method name after `By` into a `PartTree`. `PartTree` describes properties, operators, and how conditions are combined. `ParameterAccessor` supplies the argument values passed when the method is called. The query creator uses these two inputs to build a `KeyValueQuery`.
 
-Ví dụ, `findByEmailAndActiveTrue` được phân tích thành điều kiện so sánh property `email` với tham số, kết hợp điều kiện property `active` là `true`. Tên phương thức mô tả ý định tìm kiếm; query creator quyết định cách biểu diễn điều kiện đó cho query engine.
+For example, `findByEmailAndActiveTrue` is parsed into a condition comparing the `email` property with the parameter, combined with the condition that the `active` property is `true`. The method name describes the search intent; the query creator decides how to represent that condition for the query engine.
 
-## 2. Phân biệt QueryCreator và QueryEngine
+## 2. Distinguishing QueryCreator and QueryEngine
 
-Hai thành phần có trách nhiệm khác nhau:
+These two components have distinct responsibilities:
 
-| Thành phần | Trách nhiệm | Đầu vào và đầu ra |
+| Component | Responsibility | Inputs and Outputs |
 | --- | --- | --- |
-| `PartTree` | Mô tả cấu trúc điều kiện được phân tích từ tên repository method | Tên phương thức → các `Part`, nhóm `And`/`Or`, sort |
-| `ParameterAccessor` | Cung cấp giá trị đối số của phương thức truy vấn | Đối số lúc gọi method → iterator/giá trị tham số |
-| `QueryCreator` | Chuyển `PartTree` và tham số thành criteria có kiểu cụ thể | `PartTree` + `ParameterAccessor` → `KeyValueQuery` |
-| `QueryEngine` | Thực thi criteria và sort trên keyspace thông qua adapter | Criteria + sort + keyspace → kết quả hoặc count |
-| `KeyValueAdapter` | Cung cấp thao tác với store cụ thể | Đọc value trong keyspace và cung cấp dữ liệu cho engine |
+| `PartTree` | Describes the condition structure parsed from the repository method name | Method name → `Part` items, `And`/`Or` groups, sort |
+| `ParameterAccessor` | Supplies the argument values of the query method | Arguments at method call → iterator/parameter values |
+| `QueryCreator` | Converts `PartTree` and parameters into typed criteria | `PartTree` + `ParameterAccessor` → `KeyValueQuery` |
+| `QueryEngine` | Executes criteria and sorting against a keyspace via an adapter | Criteria + sort + keyspace → results or count |
+| `KeyValueAdapter` | Provides operations against a concrete store | Reads values in the keyspace and supplies data to the engine |
 
-Query creator không trực tiếp đọc Map hoặc database. Query engine không phân tích tên repository method. Hai phần phải dùng cùng một kiểu criteria: engine phải hiểu được criteria mà creator tạo ra.
+The query creator does not directly read a Map or database. The query engine does not parse repository method names. Both sides must agree on the same criteria type: the engine must understand the criteria produced by the creator.
 
 ```mermaid
 flowchart TD
@@ -115,85 +115,85 @@ flowchart TD
     D --> E[KeyValueQuery]
     E --> F[QueryEngine]
     F --> G[KeyValueAdapter]
-    G --> H[Keyspace và các value]
-    H --> I[Kết quả truy vấn]
+    G --> H[Keyspace and values]
+    H --> I[Query results]
 ```
 
-## 3. PredicateQueryCreator hoạt động như thế nào?
+## 3. How Does PredicateQueryCreator Work?
 
-`PredicateQueryCreator` kế thừa `AbstractQueryCreator` và tạo `KeyValueQuery` dựa trên `Predicate<?>`. Mỗi điều kiện trong `PartTree` được chuyển thành một predicate; các điều kiện `And` được kết hợp bằng `Predicate.and`, còn các nhánh `Or` được kết hợp bằng `Predicate.or`.
+`PredicateQueryCreator` extends `AbstractQueryCreator` and builds a `KeyValueQuery` based on `Predicate<?>`. Each condition in `PartTree` is turned into a predicate; `And` conditions are combined with `Predicate.and`, and `Or` branches are combined with `Predicate.or`.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 List<Customer> findByEmailAndActiveTrue(String email);
 ```
 
-Ở mức khái niệm, creator tạo một điều kiện tương đương:
+Conceptually, the creator produces an equivalent condition:
 
 ```java
 Predicate<Customer> criteria = customer ->
         email.equals(customer.getEmail()) && customer.isActive();
 ```
 
-Đây là cách diễn đạt logic để hiểu ý nghĩa truy vấn, không phải đoạn mã mà ứng dụng phải tự viết hoặc chính xác là implementation nội bộ của Spring Data. `PredicateQueryCreator` tạo criteria từ metadata property và các tham số thực tế.
+This is a logical representation for understanding the query's meaning, not code the application must write itself or Spring Data's exact internal implementation. `PredicateQueryCreator` builds criteria from property metadata and actual parameter values.
 
-`PredicateQueryEngine` là engine tương ứng. Nó nhận `Predicate<?>`, comparator dùng để sắp xếp, offset, số dòng và keyspace; sau đó thực thi truy vấn trên `KeyValueAdapter`. Predicate biểu diễn điều kiện bằng Java API thay vì một chuỗi biểu thức SpEL.
+`PredicateQueryEngine` is the matching engine. It accepts `Predicate<?>`, a comparator for sorting, offset, row count, and keyspace, then executes the query against `KeyValueAdapter`. `Predicate` represents conditions via a Java API rather than a SpEL expression string.
 
-### Đặc điểm của Predicate
+### Characteristics of Predicate
 
-- Điều kiện được biểu diễn bằng đối tượng `Predicate`, có thể kết hợp theo logic `and` và `or`.
-- Giá trị tìm kiếm đến từ `ParameterAccessor` của repository method.
-- Không cần tạo một chuỗi SpEL để mô tả mỗi điều kiện dẫn xuất.
-- Query engine phải hỗ trợ criteria kiểu Predicate.
-- Khả năng truy vấn vẫn phụ thuộc adapter. Với Map adapter, việc đánh giá predicate có thể phải duyệt các value trong keyspace; predicate không tự tạo index.
+- Conditions are represented by `Predicate` objects, composable with `and` and `or` logic.
+- Search values come from the repository method's `ParameterAccessor`.
+- No SpEL string needs to be constructed to describe each derived condition.
+- The query engine must support `Predicate`-typed criteria.
+- Query capabilities still depend on the adapter. With the Map adapter, evaluating a predicate may have to scan values in the keyspace; a predicate does not automatically create an index.
 
-Predicate là một interface Java, không phải câu truy vấn SQL hay lệnh native gửi tới database. Việc dùng Predicate không đồng nghĩa với truy vấn được thực thi ở phía máy chủ hoặc được tối ưu bằng chỉ mục.
+`Predicate` is a Java interface, not an SQL query or a native command sent to a database. Using `Predicate` does not mean the query executes server-side or is optimized by an index.
 
-## 4. SpelQueryCreator hoạt động như thế nào?
+## 4. How Does SpelQueryCreator Work?
 
-`SpelQueryCreator` cũng nhận `PartTree` và `ParameterAccessor`, nhưng tạo `KeyValueQuery<SpelExpression>`. Creator chuyển các property path, toán tử và tham số thành một biểu thức SpEL. Biểu thức được phân tích thành `SpelExpression` để engine thực thi.
+`SpelQueryCreator` also takes `PartTree` and `ParameterAccessor`, but creates a `KeyValueQuery<SpelExpression>`. The creator translates property paths, operators, and parameters into a SpEL expression. That expression is parsed into a `SpelExpression` for the engine to execute.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 List<Customer> findByAgeGreaterThan(int minimumAge);
 ```
 
-Biểu thức được tạo có ý nghĩa tương đương với điều kiện `age > giá_trị_tham_số`. Creator sử dụng giá trị tham số từ `ParameterAccessor` để xây dựng criteria. Ứng dụng vẫn gọi repository method bình thường; không cần tự nối tên property và input thành một chuỗi SpEL.
+The generated expression has semantics equivalent to `age > parameter_value`. The creator uses parameter values from `ParameterAccessor` to construct the criteria. The application still invokes the repository method normally; it does not concatenate property names and inputs into a SpEL string manually.
 
-`SpelQueryEngine` là engine tương ứng. Criteria được chuyển qua `SpelCriteria`, một đối tượng giữ `SpelExpression` và `EvaluationContext`, rồi engine đánh giá biểu thức trên value trong keyspace. Cách tiếp cận này sử dụng cơ chế expression evaluation của Spring Framework.
+`SpelQueryEngine` is the matching engine. The criteria are passed via `SpelCriteria`, an object holding a `SpelExpression` and an `EvaluationContext`, and the engine evaluates the expression against values in the keyspace. This approach uses Spring Framework's expression evaluation mechanism.
 
-### Đặc điểm của SpEL
+### Characteristics of SpEL
 
-- Criteria là `SpelExpression`, không phải `Predicate<?>`.
-- `SpelCriteria` mang biểu thức cùng `EvaluationContext` tới query processor.
-- Việc đọc property dựa trên cơ chế property access của SpEL.
-- Khi truy vấn hoặc sắp xếp property bằng SpEL, tài liệu Spring Data KeyValue yêu cầu entity có getter và setter phù hợp.
-- SpEL hỗ trợ cách biểu diễn biểu thức linh hoạt, nhưng phải chú ý cú pháp, kiểu dữ liệu và evaluation context.
+- Criteria is a `SpelExpression`, not a `Predicate<?>`.
+- `SpelCriteria` carries the expression along with an `EvaluationContext` to the query processor.
+- Property reading relies on SpEL's property access mechanism.
+- When querying or sorting properties with SpEL, Spring Data KeyValue documentation requires entities to have appropriate getters and setters.
+- SpEL supports flexible expression representation, but requires care with syntax, data types, and evaluation context.
 
-Không nên nhầm `SpelQueryCreator` với việc nhận một chuỗi SpEL tùy ý từ client. Creator này vẫn bắt đầu từ tên repository method và tham số đã khai báo. Rủi ro ghép input trực tiếp vào expression thường xuất hiện ở luồng tự xây dựng `KeyValueQuery<String>` hoặc expression động không kiểm soát.
+Do not confuse `SpelQueryCreator` with accepting an arbitrary SpEL string from a client. This creator still starts from the repository method name and declared parameters. The risk of injecting raw input into an expression typically arises when manually constructing a `KeyValueQuery<String>` or an uncontrolled dynamic expression.
 
-## 5. So sánh hai cách tạo query
+## 5. Comparing the Two Query Creators
 
-| Tiêu chí | `PredicateQueryCreator` | `SpelQueryCreator` |
+| Criterion | `PredicateQueryCreator` | `SpelQueryCreator` |
 | --- | --- | --- |
-| Kiểu criteria | `Predicate<?>` | `SpelExpression` |
-| Query engine tương ứng | `PredicateQueryEngine` | `SpelQueryEngine` |
-| Cách kết hợp điều kiện | Kết hợp Predicate bằng `and`/`or` | Tạo biểu thức SpEL từ các phần của `PartTree` |
-| Giá trị tham số | Được dùng khi tạo predicate | Được dùng khi tạo expression từ `PartTree` |
-| Property access | Theo cơ chế property path của Predicate/query engine | Theo cơ chế property access của SpEL |
-| Sắp xếp | Có thể dùng `SortAccessor` và `PropertyPathComparator` | Có thể dùng `SpelSortAccessor` và `SpelPropertyComparator` |
-| Getter/setter | Phụ thuộc cách property path được truy cập và mapping | Tài liệu yêu cầu getter/setter khi query hoặc sort property bằng SpEL |
-| Điểm cần lưu ý | Không phải truy vấn native hoặc index tự động | Cần quản lý SpEL expression và evaluation context đúng cách |
+| Criteria type | `Predicate<?>` | `SpelExpression` |
+| Matching query engine | `PredicateQueryEngine` | `SpelQueryEngine` |
+| Combining conditions | Combines Predicates with `and`/`or` | Builds SpEL expressions from `PartTree` parts |
+| Parameter values | Used when constructing predicates | Used when constructing expressions from `PartTree` |
+| Property access | Via Predicate/query engine property path mechanism | Via SpEL property access mechanism |
+| Sorting | Can use `SortAccessor` and `PropertyPathComparator` | Can use `SpelSortAccessor` and `SpelPropertyComparator` |
+| Getters/setters | Depends on property path access and mapping | Documentation requires getters/setters when querying or sorting properties with SpEL |
+| Things to note | Not a native query or automatic index | Requires proper management of SpEL expressions and evaluation context |
 
-Hai cách có chung mục tiêu: chuyển tên repository method thành criteria để tìm dữ liệu. Chúng khác nhau ở biểu diễn criteria và engine chịu trách nhiệm đánh giá criteria đó.
+Both approaches share the same goal: converting a repository method name into criteria to retrieve data. They differ in how criteria are represented and which engine is responsible for evaluating them.
 
-## 6. PredicateQueryCreator là mặc định của Map repositories hiện nay
+## 6. PredicateQueryCreator Is the Current Default for Map Repositories
 
-Với các phiên bản Spring Data KeyValue hiện hành, `@EnableMapRepositories` mặc định dùng `PredicateQueryCreator`. Tài liệu API ghi nhận query creator này từ Spring Data KeyValue 3.3 và thuộc tính `queryCreator` của `@EnableMapRepositories` có mặc định là `PredicateQueryCreator` từ 3.3.1.
+In current Spring Data KeyValue versions, `@EnableMapRepositories` defaults to `PredicateQueryCreator`. The API documentation records this query creator starting from Spring Data KeyValue 3.3, and the `queryCreator` attribute of `@EnableMapRepositories` defaults to `PredicateQueryCreator` starting from 3.3.1.
 
-Cấu hình cơ bản vì thế có thể giữ đơn giản:
+A basic configuration can therefore stay simple:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -205,15 +205,15 @@ class KeyValueRepositoryConfiguration {
 }
 ```
 
-Với cấu hình mặc định, Spring Data sử dụng cặp query creator và query engine tương thích cho Map repositories. Khi tự thay một thành phần, phải bảo đảm engine hiểu kiểu criteria mà creator tạo ra.
+With the default configuration, Spring Data uses a compatible pair of query creator and query engine for Map repositories. Whenever you replace one component manually, ensure the engine understands the criteria type produced by the creator.
 
-Các tài liệu của những nhánh Spring Data KeyValue cũ từng mô tả `SpelQueryCreator` là mặc định. Vì vậy, khi đọc tutorial cũ hoặc nâng cấp phiên bản, cần đối chiếu release train thực tế được Spring Boot quản lý thay vì sao chép mặc định từ một tài liệu khác phiên bản.
+Documentation from older Spring Data KeyValue branches previously described `SpelQueryCreator` as the default. Therefore, when reading older tutorials or upgrading versions, check the actual release train managed by Spring Boot instead of copying defaults from documentation for a different version.
 
-## 7. Cấu hình SpelQueryCreator khi cần
+## 7. Configuring SpelQueryCreator When Needed
 
-Nếu ứng dụng cần giữ cách tạo query dựa trên SpEL, hãy cấu hình cả `SpelQueryCreator` và một `QueryEngineFactory` tạo `SpelQueryEngine` tương ứng.
+If an application needs to retain SpEL-based query creation, configure both `SpelQueryCreator` and a `QueryEngineFactory` that creates the corresponding `SpelQueryEngine`.
 
-Ví dụ factory:
+Factory example:
 
 ```java
 import org.springframework.data.keyvalue.core.QueryEngine;
@@ -229,7 +229,7 @@ public class SpelQueryEngineFactory implements QueryEngineFactory {
 }
 ```
 
-Khai báo cấu hình repository:
+Repository configuration declaration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -245,15 +245,15 @@ class SpelRepositoryConfiguration {
 }
 ```
 
-Factory ở ví dụ là một class công khai có constructor không tham số để hạ tầng cấu hình có thể khởi tạo. `QueryEngineFactory` cũng cho phép factory nhận `SortAccessor` qua constructor khi cần tùy chỉnh việc sắp xếp.
+The factory in the example is a public class with a no-arg constructor so the configuration infrastructure can instantiate it. `QueryEngineFactory` also allows factories to accept a `SortAccessor` via constructor when sorting behavior needs customization.
 
-Không cấu hình `SpelQueryCreator` cùng một engine chỉ xử lý `Predicate<?>`. Tương tự, không đưa `Predicate<?>` vào `SpelQueryEngine`. Khi đổi creator, phải đổi hoặc xác nhận engine hỗ trợ đúng loại `KeyValueQuery` được tạo.
+Do not configure `SpelQueryCreator` alongside an engine that only handles `Predicate<?>`. Likewise, do not pass `Predicate<?>` into `SpelQueryEngine`. When changing the creator, change or confirm that the engine supports the exact `KeyValueQuery` type produced.
 
-## 8. QueryCreator của repository khác với truy vấn trực tiếp qua KeyValueTemplate
+## 8. Repository QueryCreator vs. Direct Queries via KeyValueTemplate
 
-`PredicateQueryCreator` và `SpelQueryCreator` là thành phần tạo truy vấn dẫn xuất từ tên repository method. Trong khi đó, `KeyValueTemplate` cho phép ứng dụng tự tạo `KeyValueQuery` và truyền vào `find`.
+`PredicateQueryCreator` and `SpelQueryCreator` are components that build derived queries from repository method names. Meanwhile, `KeyValueTemplate` lets the application construct a `KeyValueQuery` manually and pass it to `find`.
 
-Ví dụ truy vấn trực tiếp bằng SpEL:
+Example of querying directly with SpEL:
 
 ```java
 import org.springframework.data.keyvalue.core.KeyValueOperations;
@@ -265,83 +265,83 @@ public Iterable<Customer> findActiveCustomers(KeyValueOperations operations) {
 }
 ```
 
-Trong luồng template này, criteria là chuỗi biểu thức và query engine được adapter cấu hình sẽ quyết định cách thực thi. Với cấu hình query engine mặc định dành cho template, tài liệu KeyValue mô tả `SpELQueryEngine` cho các truy vấn SpEL trực tiếp.
+In this template flow, the criteria is an expression string, and the query engine configured on the adapter decides how to execute it. For the default template query engine configuration, KeyValue documentation describes `SpELQueryEngine` for direct SpEL queries.
 
-Do đó, việc Map repository hiện dùng `PredicateQueryCreator` không có nghĩa mọi truy vấn qua `KeyValueTemplate` đều tự động trở thành Predicate. Repository derivation và template query là hai đường sử dụng API khác nhau, dù cùng đi qua `KeyValueOperations`, adapter và query engine.
+Consequently, the fact that Map repositories now use `PredicateQueryCreator` does not mean every query executed through `KeyValueTemplate` automatically becomes a Predicate. Repository derivation and template queries are two different API paths, even though both go through `KeyValueOperations`, the adapter, and the query engine.
 
-## 9. Khác biệt trong sắp xếp và property access
+## 9. Differences in Sorting and Property Access
 
-Query method có thể chứa phần sắp xếp, ví dụ:
+A query method can include a sort clause, for example:
 
 ```java
 List<Customer> findByActiveTrueOrderByAgeDesc();
 ```
 
-Query creator đưa thông tin sort vào `KeyValueQuery`. Query engine dùng `SortAccessor` để chuyển `Sort` thành comparator phù hợp:
+The query creator attaches sort information to `KeyValueQuery`. The query engine uses a `SortAccessor` to convert `Sort` into an appropriate comparator:
 
-- Predicate path có thể sử dụng `PropertyPathComparator`, comparator lấy giá trị theo `PropertyPath`.
-- SpEL path có thể sử dụng `SpelPropertyComparator`, comparator dựa trên `SpelExpression`.
+- The Predicate path can use `PropertyPathComparator`, which extracts values via `PropertyPath`.
+- The SpEL path can use `SpelPropertyComparator`, which is based on `SpelExpression`.
 
-Khi dùng SpEL, cần bảo đảm entity có getter và setter theo yêu cầu property access của SpEL. Với Predicate, cần bảo đảm property path hợp lệ theo metadata entity và cơ chế truy cập của query engine. Không nên giả định hai engine có cùng hành vi với property lồng nhau, giá trị null, kiểu dữ liệu hoặc sort.
+When using SpEL, make sure entities have getters and setters as required by SpEL property access. With Predicate, make sure property paths are valid according to entity metadata and the query engine's access mechanism. Do not assume both engines behave identically with nested properties, null values, data types, or sorting.
 
-Sắp xếp trên Map adapter thường phải so sánh các value trong bộ nhớ. Nó không tự tạo index hoặc bảo đảm thứ tự được duy trì khi ghi. Hãy kiểm thử với dữ liệu thật và xác nhận adapter đang dùng hỗ trợ property path cùng sort direction cần thiết.
+Sorting on the Map adapter typically compares values in memory. It does not automatically create indexes or maintain insertion order on writes. Test with realistic data and confirm that the configured adapter supports the required property paths and sort directions.
 
-## 10. Toán tử và khả năng tương thích
+## 10. Operators and Compatibility
 
-Tên repository method được phân tích thành `Part` theo quy tắc của Spring Data Commons. Tuy nhiên, khả năng thực thi mỗi loại `Part` còn phụ thuộc query creator và query engine đang cấu hình.
+Repository method names are parsed into `Part` objects according to Spring Data Commons rules. However, whether each kind of `Part` can be executed still depends on the configured query creator and query engine.
 
-Các ví dụ phổ biến:
+Common examples:
 
-| Repository method | Ý nghĩa điều kiện |
+| Repository method | Condition meaning |
 | --- | --- |
-| `findByEmail(String email)` | Property `email` bằng tham số |
-| `findByAgeGreaterThan(int age)` | Property `age` lớn hơn tham số |
-| `findByEmailAndActiveTrue(String email)` | Email khớp và active là true |
+| `findByEmail(String email)` | Property `email` equals parameter |
+| `findByAgeGreaterThan(int age)` | Property `age` greater than parameter |
+| `findByEmailAndActiveTrue(String email)` | Email matches and active is true |
 
-Bảng trên minh họa cú pháp query method; không thay thế việc xác minh operator trên phiên bản và engine cụ thể. Một số toán tử, xử lý ignore-case, null hoặc property path có thể khác nhau giữa các creator. Khi chuyển engine, hãy kiểm thử từng method quan trọng thay vì chỉ kiểm tra repository khởi tạo thành công.
+The table above illustrates query method syntax; it does not replace verifying operators on your specific version and engine. Certain operators, ignore-case handling, null handling, or property paths may behave differently between creators. When switching engines, test each critical method instead of only checking that the repository initializes successfully.
 
-## 11. Hiệu năng và giới hạn thực thi
+## 11. Performance and Execution Limitations
 
-Predicate và SpEL đều là criteria được query engine đánh giá trên dữ liệu thuộc keyspace. Với Map adapter, truy vấn theo property thường phải duyệt các value và đánh giá điều kiện trong bộ nhớ. Vì vậy:
+Both Predicate and SpEL are criteria evaluated by the query engine over data in the keyspace. With the Map adapter, property-based queries typically have to iterate through values and evaluate conditions in memory. Therefore:
 
-- Predicate không tự động nhanh hơn SpEL trong mọi workload.
-- SpEL có chi phí phân tích/đánh giá expression; tài liệu Spring Data KeyValue khuyến nghị cân nhắc compiled SpEL expression khi dùng SpEL.
-- Sort có thể cần duyệt và sắp xếp kết quả trong bộ nhớ.
-- `PredicateQueryEngine` hoặc `SpelQueryEngine` không tự bổ sung index cho Map store.
-- Adapter khác có thể cung cấp query engine riêng để chuyển criteria sang native query hoặc khả năng truy vấn của backend.
+- Predicate is not automatically faster than SpEL across all workloads.
+- SpEL incurs expression parsing/evaluation overhead; Spring Data KeyValue documentation recommends considering compiled SpEL expressions when using SpEL.
+- Sorting may require scanning and sorting results in memory.
+- Neither `PredicateQueryEngine` nor `SpelQueryEngine` automatically adds indexes to a Map store.
+- Other adapters may provide their own query engines to translate criteria into native queries or backend query capabilities.
 
-Hãy đo hiệu năng trên adapter thực tế, với số lượng entity, độ sâu property path, điều kiện lọc và sort gần với workload của ứng dụng. Không chọn creator chỉ dựa trên tên gọi hoặc giả định rằng Predicate luôn được backend tối ưu.
+Measure performance against the actual adapter, with entity counts, property path depths, filter conditions, and sorts close to your application's workload. Do not pick a creator based solely on its name or assume Predicate is always backend-optimized.
 
-## 12. An toàn khi xử lý tham số
+## 12. Parameter Handling Safety
 
-Với repository-derived query, tham số method được cung cấp qua `ParameterAccessor`; query creator dùng các giá trị đó để tạo criteria. Đây là luồng phù hợp hơn so với việc nhận một chuỗi expression tùy ý từ HTTP request.
+With repository-derived queries, method parameters are supplied through `ParameterAccessor`; the query creator uses those values to construct criteria. This is a much safer flow than accepting an arbitrary expression string from an HTTP request.
 
-Nếu dùng truy vấn trực tiếp bằng SpEL qua `KeyValueTemplate`, không nối input không tin cậy vào query text:
+If using direct SpEL queries via `KeyValueTemplate`, do not concatenate untrusted input into query text:
 
 ```java
-// Không nên: input được chèn trực tiếp vào biểu thức.
+// Avoid: input is injected directly into the expression.
 String expression = "email == '" + emailFromRequest + "'";
 KeyValueQuery<String> query = new KeyValueQuery<>(expression);
 ```
 
-Hãy ưu tiên repository method có tham số hoặc một API query có cơ chế bind giá trị được phiên bản đang dùng hỗ trợ. Không giả định `KeyValueQuery` có placeholder kiểu SQL nếu API không cung cấp hợp đồng đó. Đồng thời, giới hạn property, toán tử và sort mà client được phép chọn.
+Prefer parameterized repository methods or a query API with a value-binding mechanism supported by the version in use. Do not assume `KeyValueQuery` has SQL-style placeholders unless the API provides that contract. In addition, restrict which properties, operators, and sorts clients are allowed to select.
 
-Điểm cần phân biệt: `SpelQueryCreator` tạo SpEL từ `PartTree` và tham số method; đây không giống việc tự ghép chuỗi SpEL từ input tùy ý. Dù vậy, vẫn cần kiểm thử các giá trị biên và property access của entity.
+A distinction to keep in mind: `SpelQueryCreator` builds SpEL from `PartTree` and method parameters; this is not the same as manually concatenating SpEL strings from arbitrary input. Even so, still test boundary values and entity property access.
 
-## 13. Quy trình chọn và kiểm thử QueryCreator
+## 13. Process for Selecting and Testing QueryCreator
 
-Khi xây dựng repository, có thể theo quy trình sau:
+When building repositories, you can follow this process:
 
-1. Xác định phiên bản Spring Data KeyValue do dependency management của project sử dụng.
-2. Kiểm tra query creator mặc định của `@EnableMapRepositories` trong phiên bản đó.
-3. Liệt kê repository method và các loại `Part` đang dùng.
-4. Chọn cặp query creator/query engine tương thích.
-5. Kiểm tra property access, getter/setter và nested path cần thiết.
-6. Viết test cho từng operator, giá trị null, kiểu dữ liệu, `And`/`Or` và sort.
-7. Đo hiệu năng với số lượng value thực tế nếu truy vấn chạy trên Map adapter.
-8. Khi nâng cấp hoặc đổi creator, chạy lại bộ test truy vấn để phát hiện khác biệt semantics.
+1. Identify the Spring Data KeyValue version used by your project's dependency management.
+2. Check the default query creator of `@EnableMapRepositories` in that version.
+3. List the repository methods and `Part` types in use.
+4. Select a compatible query creator / query engine pair.
+5. Verify required property access, getters/setters, and nested paths.
+6. Write tests for each operator, null values, data types, `And`/`Or`, and sorting.
+7. Measure performance with realistic value counts if queries run on the Map adapter.
+8. When upgrading or changing creators, re-run the query test suite to catch semantic differences.
 
-Ví dụ kiểm thử repository:
+Repository testing example:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -375,15 +375,15 @@ class CustomerRepositoryQueryTest {
 }
 ```
 
-Ví dụ giả định test context đã bật Map repositories và dùng `Customer` cùng repository ở các phần trước. Trong project thực tế, hãy cô lập store giữa các test hoặc dùng ID riêng để không phụ thuộc thứ tự chạy.
+The example assumes the test context has Map repositories enabled and uses the `Customer` entity and repository from earlier sections. In real projects, isolate stores across tests or use distinct IDs so tests do not depend on execution order.
 
-## Kết luận
+## Conclusion
 
-`PredicateQueryCreator` và `SpelQueryCreator` đều chuyển `PartTree` cùng tham số repository thành `KeyValueQuery`, nhưng chúng tạo criteria khác nhau. Predicate creator tạo `Predicate<?>` để `PredicateQueryEngine` thực thi; SpEL creator tạo `SpelExpression` để `SpelQueryEngine` đánh giá qua `SpelCriteria` và `EvaluationContext`.
+`PredicateQueryCreator` and `SpelQueryCreator` both convert `PartTree` and repository parameters into `KeyValueQuery`, but they produce different criteria. The Predicate creator produces `Predicate<?>` for `PredicateQueryEngine` to execute; the SpEL creator produces `SpelExpression` for `SpelQueryEngine` to evaluate via `SpelCriteria` and `EvaluationContext`.
 
-Với Map repositories hiện nay, `PredicateQueryCreator` là mặc định từ Spring Data KeyValue 3.3.1. `SpelQueryCreator` vẫn có thể được cấu hình, nhưng phải đi cùng query engine hiểu SpEL criteria. Cần phân biệt query derivation của repository với truy vấn SpEL trực tiếp qua `KeyValueTemplate`, đồng thời kiểm tra operator, property access, sorting và hiệu năng trên adapter thực tế.
+For current Map repositories, `PredicateQueryCreator` is the default starting from Spring Data KeyValue 3.3.1. `SpelQueryCreator` can still be configured, but must be paired with a query engine that understands SpEL criteria. Distinguish repository query derivation from direct SpEL queries via `KeyValueTemplate`, and verify operators, property access, sorting, and performance on the actual adapter.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data KeyValue — Map Repositories](https://docs.spring.io/spring-data/keyvalue/reference/keyvalue/repository/map-repositories.html)
 - [PredicateQueryCreator API](https://docs.spring.io/spring-data/keyvalue/reference/api/java/org/springframework/data/keyvalue/repository/query/PredicateQueryCreator.html)

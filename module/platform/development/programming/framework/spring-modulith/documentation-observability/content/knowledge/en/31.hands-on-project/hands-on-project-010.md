@@ -1,42 +1,42 @@
-# Liên kết log, metric và trace bằng correlation id
+# Correlating Logs, Metrics, and Traces with a Correlation ID
 
-Khi một người dùng xác nhận đơn hàng trong ứng dụng Spring Boot có nhiều **application module**, yêu cầu có thể đi từ `orders` sang `inventory`, phát `OrderConfirmed` và kích hoạt `notifications` ở thread khác. Đội vận hành cần trả lời: “Tại sao đơn này chưa có thông báo?”, “Độ trễ tăng ở module nào?” và “Một lần retry đã tạo thêm tác dụng phụ hay chưa?”. Chỉ nhìn vào mã HTTP hoặc một dòng log riêng lẻ không đủ để nối các sự kiện này.
+When a user confirms an order in a Spring Boot application with multiple **application modules**, the request can travel from `orders` to `inventory`, publish `OrderConfirmed`, and trigger `notifications` on another thread. The operations team needs to answer: "Why has this order not received a notification?", "Which module saw increased latency?", and "Did a retry cause duplicate side effects?". Looking at an HTTP status code or a single isolated log line is not enough to stitch these events together.
 
-Bài **Thực hành tổng hợp** thuộc **Spring Modulith Documentation & Observability** xây dựng cách **liên kết log, metric và trace bằng correlation ID**. Người học sẽ tổ chức ranh giới module, phát event có định danh bền, gắn correlation ID vào log, truyền tracing context qua xử lý bất đồng bộ, dùng Actuator/Micrometer để quan sát tổng hợp và kiểm chứng mối liên hệ bằng một ca lỗi thật. Ví dụ chạy trong **một ứng dụng Spring Boot**, không yêu cầu tách thành microservices.
+This **Hands-on Project** lesson in **Spring Modulith Documentation & Observability** builds a mechanism to **correlate logs, metrics, and traces with a correlation ID**. You will organize module boundaries, publish events with durable identifiers, attach correlation IDs to logs, propagate tracing context across asynchronous execution, use Actuator/Micrometer for aggregate observability, and verify linkage through a realistic failure scenario. The example runs inside **a single Spring Boot application** without requiring microservices.
 
-> **Nguyên tắc:** Correlation ID giúp *tìm các dấu vết cùng một nghiệp vụ*. Metric phục vụ *thống kê tổng hợp*, nên **không đưa correlation ID vào nhãn metric**. Trace ID phục vụ *theo dõi một đường thực thi*; một nghiệp vụ có thể trải qua nhiều trace, nhất là khi event được retry hoặc phát lại sau restart.
+> **Principle:** A correlation ID helps *locate all records belonging to one business flow*. Metrics serve *aggregate statistics*, so **never put correlation IDs in metric labels**. A trace ID helps *follow a single execution path*; one business flow can span multiple traces, especially when an event is retried or replayed after a restart.
 
-## 1. Kết quả học tập và phạm vi thực hành
+## 1. Learning Outcomes and Lab Scope
 
-Sau bài này, người học có thể:
+After this lesson, you will be able to:
 
-1. Tạo hoặc xác nhận `X-Correlation-ID` tại ranh giới HTTP, đưa giá trị đã kiểm tra vào MDC và phản hồi.
-2. Truyền correlation ID vào **event contract** của `orders`, thay vì chỉ phụ thuộc `ThreadLocal` của request.
-3. Kết nối log của publisher và listener, phân biệt `correlationId`, `eventId`, `traceId` và `spanId`.
-4. Xem một trace của `HTTP → orders → inventory` và tìm listener bất đồng bộ khi có context propagation; vẫn điều tra được khi trace bị sampling hoặc sau restart.
-5. Đối chiếu `module.events.published`, metric xử lý listener và trạng thái Event Publication Registry mà không đếm trùng.
-6. Chạy một bộ ca thử end-to-end chứng minh log, metrics và trace hỗ trợ **cùng câu hỏi điều tra**, đồng thời không lộ dữ liệu nhạy cảm hoặc tạo cardinality quá lớn.
+1. Generate or validate `X-Correlation-ID` at the HTTP boundary, placing the validated value into MDC and the HTTP response.
+2. Carry the correlation ID inside the `orders` **event contract** rather than relying solely on request-scoped `ThreadLocal`.
+3. Link publisher and listener logs, distinguishing `correlationId`, `eventId`, `traceId`, and `spanId`.
+4. Inspect a trace of `HTTP → orders → inventory` and locate the asynchronous listener when context propagation is enabled; still investigate effectively when traces are sampled out or after restarts.
+5. Cross-reference `module.events.published`, listener handling metrics, and Event Publication Registry state without double-counting.
+6. Run an end-to-end test suite proving logs, metrics, and traces support **the same diagnostic question** while avoiding sensitive data leaks and high cardinality.
 
-Các đoạn mã bên dưới là **khung ứng dụng thực hành**; để chạy cần có implementation repository, notification sender, database, Spring Boot/Spring Modulith và tracing backend tương thích. Những kết quả bảng biểu được để trống cho môi trường thử nghiệm, không phải số liệu đã đo.
+The code snippets below are a **practice application skeleton**; running them requires implementing the repository, notification sender, database, compatible Spring Boot/Spring Modulith, and a tracing backend. Empty table cells represent placeholders for your test environment, not measured numbers.
 
-## 2. Phân biệt các định danh được dùng trong điều tra
+## 2. Distinguishing Identifiers Used in Investigations
 
-| Định danh | Ai tạo? | Phạm vi và vòng đời | Nơi nên dùng |
+| Identifier | Created by | Scope and lifecycle | Where to use |
 | --- | --- | --- | --- |
-| `correlationId` | Ranh giới tin cậy của ứng dụng hoặc hệ thống upstream | Một hành trình nghiệp vụ; có thể trải qua nhiều request/event/trace | Log có cấu trúc, event metadata, truy vấn điều tra |
-| `eventId` | Publisher khi tạo một event | Ổn định qua các attempt xử lý cùng event | Event contract, publication record, idempotency/audit |
-| `traceId` | Tracer hoặc hệ thống upstream theo chuẩn trace context | Một distributed trace; có thể thay đổi khi replay | Span, trace backend, log correlation |
-| `spanId` | Tracer | Một đoạn công việc trong trace | Trace backend và log |
-| `orderId` | Nghiệp vụ đơn hàng | Dài hạn | Database/API; chỉ dùng có kiểm soát trong telemetry |
-| `attempt` | Bộ điều phối retry/handler | Mỗi lần thử thực thi một event | Log và metadata sự kiện; metric chỉ tổng hợp |
+| `correlationId` | Application trust boundary or upstream system | One business journey; may span multiple requests/events/traces | Structured logs, event metadata, diagnostic queries |
+| `eventId` | Publisher when creating an event | Stable across all processing attempts of the same event | Event contract, publication record, idempotency/audit |
+| `traceId` | Tracer or upstream system per trace context standard | One distributed trace; may change on replay | Spans, trace backend, log correlation |
+| `spanId` | Tracer | One unit of work inside a trace | Trace backend and logs |
+| `orderId` | Order business domain | Long-lived | Database/API; controlled use only in telemetry |
+| `attempt` | Retry/handler orchestrator | Each execution attempt of an event | Logs and event metadata; aggregate only in metrics |
 
-**Correlation ID không phải bằng chứng xác thực hay phân quyền.** Nếu nhận ID từ HTTP header do client cung cấp, phải kiểm tra định dạng, độ dài và phạm vi tin cậy; client có thể tự chọn giá trị trùng với người khác. Với luồng cần bảo đảm tính duy nhất nội bộ, có thể **luôn tạo ID mới ở biên tin cậy** và chỉ giữ mã upstream trong trường riêng đã được kiểm soát.
+**A correlation ID is not proof of authentication or authorization.** If accepting an ID from a client-supplied HTTP header, validate its format, length, and trust boundary; a client could choose a value colliding with someone else's. For flows requiring guaranteed internal uniqueness, **always generate a fresh ID at the trust boundary** and store any upstream ID in a separate controlled field.
 
-**Không dùng `traceId` làm khóa idempotency của event.** Một event có thể được gửi lại sau thời gian dài và có trace mới. Nếu hai lần xử lý có cùng `eventId` nhưng khác `traceId`, chúng vẫn có thể là hai attempt của cùng một event.
+**Never use `traceId` as an event idempotency key.** An event may be re-dispatched much later under a new trace. If two executions share the same `eventId` yet have different `traceId`s, they can still be two attempts for the exact same event.
 
-## 3. Kiến trúc ứng dụng mẫu
+## 3. Sample Application Architecture
 
-Ứng dụng `shop` có ba module, với lời gọi đồng bộ từ `orders` tới public API `inventory`, và luồng event từ `orders` tới `notifications`:
+The `shop` application has three modules, with a synchronous call from `orders` to the public API of `inventory` and an event flow from `orders` to `notifications`:
 
 ```text
 com.acme.shop
@@ -59,11 +59,11 @@ com.acme.shop
         └── NotificationSender.java
 ```
 
-**Lưu ý về package:** Theo mô hình mặc định của Spring Modulith, các package con trực tiếp bên dưới package gốc ứng dụng có thể được xem là application module. Vì vậy `web` trong ví dụ cũng có thể được nhận diện thành một module; trong dự án thật, hãy chọn cách tổ chức controller/adapters và quy tắc phát hiện module phù hợp rồi **kiểm tra bằng `ApplicationModules`**. Các kiểu sự kiện đặt ở public API của `orders`, tránh để `notifications` import `orders.internal`.
+**Package note:** Under Spring Modulith's default model, direct sub-packages under the application's root package can be recognized as application modules. Thus `web` in this example may also be detected as a module; in a real project, pick an adapter/module detection layout that suits your design and **verify with `ApplicationModules`**. Place event types in the public API of `orders` so `notifications` never imports `orders.internal`.
 
 ```mermaid
 flowchart LR
-    U["Client HTTP"] --> W["Web: correlationId"]
+    U["HTTP Client"] --> W["Web: correlationId"]
     W --> O["orders"]
     O --> I["inventory: public API"]
     O --> E["OrderConfirmed(eventId, correlationId)"]
@@ -78,15 +78,15 @@ flowchart LR
     N -.-> HAND["Handler outcome metrics"]
 ```
 
-Trong sơ đồ, `orders → notifications` thể hiện **dòng sự kiện nghiệp vụ**. Ở đồ thị phụ thuộc Java tĩnh, `notifications` có thể phụ thuộc vào public event type của `orders`, nên chiều cạnh do `Documenter` sinh có thể ngược lại. **Graph tĩnh và trace runtime là hai bằng chứng khác nhau.**
+In the diagram, `orders → notifications` shows the **business event flow**. In the static Java dependency graph, `notifications` depends on the public event type of `orders`, so the edge direction generated by `Documenter` points the opposite way. **Static graphs and runtime traces are two different forms of evidence.**
 
-## 4. Chuẩn bị hạ tầng observability
+## 4. Preparing Observability Infrastructure
 
-Sử dụng BOM/phiên bản Spring Boot và Spring Modulith **tương thích**. Ví dụ nhóm dependency cho ứng dụng dùng Actuator, OpenTelemetry và Prometheus:
+Use a **compatible** Spring Boot and Spring Modulith BOM/version pair. Example dependency group for an app using Actuator, OpenTelemetry, and Prometheus:
 
 ```xml
 <dependencies>
-    <!-- Chọn starter Modulith có observability phù hợp với release. -->
+    <!-- Choose the Modulith starter with observability matching your release. -->
     <dependency>
         <groupId>org.springframework.modulith</groupId>
         <artifactId>spring-modulith-starter-insight</artifactId>
@@ -107,9 +107,9 @@ Sử dụng BOM/phiên bản Spring Boot và Spring Modulith **tương thích**.
 </dependencies>
 ```
 
-Ví dụ này dùng `spring-modulith-starter-insight` để gom các thành phần production-ready ở dòng hỗ trợ starter đó; nếu dùng release khác, chọn **starter/artifact thực có của phiên bản tương ứng** và bổ sung `spring-boot-starter-actuator` hoặc thành phần observability cần thiết. Không tự ghép các artifact thuộc những dòng Spring Modulith khác nhau. Dự án có thể dùng **Brave** thay vì OpenTelemetry; chỉ cấu hình một tracing bridge phù hợp.
+This example uses `spring-modulith-starter-insight` to bundle production-ready features on release lines supporting that starter; on other releases, pick the **actual starters/artifacts for that version** and add `spring-boot-starter-actuator` or required observability modules. Never mix artifacts from different Spring Modulith generations. Projects may use **Brave** instead of OpenTelemetry; configure only one active tracing bridge.
 
-Ví dụ `application.yml` cho lab:
+Lab `application.yml` example:
 
 ```yaml
 management:
@@ -129,13 +129,13 @@ logging:
     level: "%5p [cid:%X{correlationId:-},trace:%X{traceId:-},span:%X{spanId:-}]"
 ```
 
-Property exporter phụ thuộc phiên bản Spring Boot; kiểm tra tài liệu phiên bản và log khởi động để biết exporter có hoạt động. `probability: 1.0` phù hợp **môi trường thực hành lưu lượng ít**; production cần sampling policy và ngân sách chi phí riêng. `/actuator/prometheus` cần Prometheus registry và endpoint được enable/expose. Quản lý quyền truy cập management endpoints, không phơi mọi endpoint công khai chỉ để chạy bài.
+Exporter properties depend on the Spring Boot version; check your version's docs and startup logs to verify the exporter is active. `probability: 1.0` fits a **low-traffic practice environment**; production needs its own sampling policy and cost budget. `/actuator/prometheus` requires a Prometheus registry and exposed endpoint. Control access to management endpoints instead of exposing every endpoint publicly just to run the lab.
 
-Trong Spring Boot hiện đại, tracing bridge có thể tự bổ sung `traceId`/`spanId` vào MDC khi span hiện hành. Cấu hình pattern minh họa cách hiển thị chúng **cùng `correlationId`**. Nếu dự án đã có structured JSON logging, nên bổ sung các field vào schema JSON hiện hữu thay vì tạo hai dòng log cho mỗi request.
+In modern Spring Boot, the tracing bridge can automatically populate `traceId`/`spanId` into MDC when a span is active. The pattern config illustrates printing them **alongside `correlationId`**. If your project already uses structured JSON logging, add these fields to the existing JSON schema instead of printing two log lines per request.
 
-## 5. Tạo correlation ID ở ranh giới HTTP
+## 5. Creating the Correlation ID at the HTTP Boundary
 
-Đối với Servlet-based Spring MVC, đặt một `OncePerRequestFilter` trước controller. Filter nhận `X-Correlation-ID` có định dạng hợp lệ hoặc tạo UUID mới, gắn ID vào request attribute, response header và MDC **trong scope của request**:
+For Servlet-based Spring MVC, place a `OncePerRequestFilter` ahead of controllers. The filter accepts a validly formatted `X-Correlation-ID` or generates a new UUID, storing the ID in a request attribute, response header, and MDC **within the request scope**:
 
 ```java
 package com.acme.shop.web;
@@ -179,11 +179,11 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 }
 ```
 
-Trong lab, cách chấp nhận header có kiểm tra định dạng giúp thấy ID từ client đi qua ứng dụng. Trong production, **header bên ngoài không đáng tin chỉ vì hợp lệ về cú pháp**: có thể cần tạo ID nội bộ bất kể giá trị client gửi, whitelist proxy tin cậy hoặc giới hạn tốc độ/tần suất truy vấn theo ID. Regex hạn chế ký tự lạ và injection vào log nhưng **không ngăn giả mạo ID**.
+In the lab, accepting a format-checked header lets you watch a client-provided ID travel through the app. In production, **an external header is not trustworthy merely because it is syntactically valid**: you may need to generate an internal ID regardless of client input, whitelist trusted proxies, or rate-limit queries by ID. The regex blocks unusual characters and log injection, yet **does not prevent ID spoofing**.
 
-`MDC.putCloseable` khôi phục trạng thái khi rời scope để giảm rò context trên servlet thread được tái sử dụng. Filter trên chỉ quản lý dispatch đồng bộ theo mô hình Spring MVC; nếu request dùng Servlet async, WebFlux hoặc callback chạy ở thread khác, cần propagation phù hợp thay vì giả định MDC tự xuất hiện ở mọi thread.
+`MDC.putCloseable` restores state when exiting the scope, reducing context leaks on reused servlet threads. This filter only manages synchronous Servlet dispatches in Spring MVC; if requests use async Servlets, WebFlux, or off-thread callbacks, configure proper propagation rather than assuming MDC automatically follows everywhere.
 
-Thử gửi request có/không có header và quan sát response:
+Test sending requests with and without the header and observe the responses:
 
 ```bash
 curl -i -H "X-Correlation-ID: lab-order-123" \
@@ -193,13 +193,13 @@ curl -i -X POST \
   http://localhost:8080/orders/00000000-0000-0000-0000-000000000001/confirm
 ```
 
-ID đơn hàng ở đây là dữ liệu minh họa: endpoint phải được triển khai, có bản ghi test thật và quyền gọi tương ứng. Với request thứ hai, response nên có `X-Correlation-ID` do server tạo.
+The order ID here is illustrative: the endpoint must be implemented with a real test record and appropriate authorization. On the second request, the response should carry a server-generated `X-Correlation-ID`.
 
-## 6. Truyền ID qua controller, service và event contract
+## 6. Passing the ID Through Controller, Service, and Event Contract
 
-**Đừng để module nghiệp vụ phụ thuộc vào MDC.** MDC là tiện ích logging theo thread; publisher nên nhận correlation ID như **dữ liệu đầu vào được xác nhận** và đặt vào event khi nghiệp vụ có nhu cầu tra cứu xuyên retry.
+**Do not make business modules depend on MDC.** MDC is a thread-local logging utility; the publisher should receive the correlation ID as **validated input data** and embed it in the event when business flows require correlation across retries.
 
-Controller minh họa:
+Illustrative controller:
 
 ```java
 package com.acme.shop.web;
@@ -232,7 +232,7 @@ public class OrderController {
 }
 ```
 
-Định nghĩa sự kiện **public** thuộc module `orders`:
+**Public** event definition in the `orders` module:
 
 ```java
 package com.acme.shop.orders;
@@ -248,7 +248,7 @@ public record OrderConfirmed(
 ) {}
 ```
 
-Phương thức nghiệp vụ xử lý transaction và phát event:
+Business method handling the transaction and publishing the event:
 
 ```java
 package com.acme.shop.orders;
@@ -287,13 +287,13 @@ public class OrderService {
 }
 ```
 
-`OrderStatePort` là interface/bean nội bộ cần người học triển khai để ghi dữ liệu; một bean `Clock` có thể được cung cấp bằng `Clock.systemUTC()`. Ở bản thật còn phải kiểm tra trạng thái hợp lệ, quyền xác nhận đơn và **không phát trùng event** khi một yêu cầu được gửi lại. Ví dụ đặt việc publish trong transaction để listener sau commit có thể quan sát đúng luồng.
+`OrderStatePort` is an internal interface/bean you must implement to persist state; a `Clock` bean can be provided via `Clock.systemUTC()`. In a real system, also validate state transitions, authorization to confirm orders, and **avoid publishing duplicate events** when a request is retried. Publishing happens inside the transaction so post-commit listeners observe the intended flow.
 
-Một event được phát có **`eventId` riêng**, còn `correlationId` được giữ từ request. Khi listener bị retry, xử lý **cùng event** phải giữ cùng `eventId`; không tạo event ID mới cho từng attempt.
+Each published event receives its own **`eventId`**, while `correlationId` is carried over from the request. When a listener is retried, processing **the same event** must preserve the same `eventId`; never mint a new event ID per attempt.
 
-## 7. Xử lý event trong module khác và giữ correlation ở log
+## 7. Handling the Event in Another Module and Preserving Log Correlation
 
-Module `notifications` đăng ký `@ApplicationModuleListener` để xử lý sau commit, bất đồng bộ và trong transaction riêng (theo cơ chế của Spring Modulith). Nó chỉ import `com.acme.shop.orders.OrderConfirmed`, không truy cập `orders.internal`.
+The `notifications` module registers an `@ApplicationModuleListener` to execute after commit, asynchronously, and in its own transaction (per Spring Modulith semantics). It imports only `com.acme.shop.orders.OrderConfirmed`, never accessing `orders.internal`.
 
 ```java
 package com.acme.shop.notifications.internal;
@@ -346,21 +346,22 @@ class OrderConfirmationListener {
 }
 ```
 
-`NotificationSender` là bean thực hiện tác vụ gửi thông báo mà người học phải triển khai/giả lập. `Observation` ở đây phục vụ **đo một công việc nghiệp vụ có ý nghĩa**. Nếu phiên bản/ứng dụng đã instrument đúng đoạn handler với cùng tên và ngữ nghĩa, cần bỏ wrapper trùng để tránh double instrumentation.
+`NotificationSender` is a bean performing notification dispatch that you implement or mock. The `Observation` here **measures a meaningful business task**. If your version/application already instruments this exact handler with the same name and semantics, remove the redundant wrapper to avoid double instrumentation.
 
-Hai scope `MDC.putCloseable` đảm bảo mỗi lần xử lý dùng đúng ID của event hiện tại, không để lẫn ID khi pool tái sử dụng thread. Log success/error nằm **bên trong scope MDC** để giữ correlation ID ngay khi lỗi xảy ra. Exception được ném lại cho hạ tầng nhận biết listener thất bại. Nếu catch và chỉ ghi log, Event Publication Registry có thể đánh dấu việc xử lý đã hoàn thành dù side effect không thành công.
+Both `MDC.putCloseable` scopes ensure each execution uses the current event's IDs without leaking IDs when the thread pool reuses threads. Both success and warning logs sit **inside the MDC scope** so the correlation ID is preserved even on failure. The exception is rethrown so the infrastructure knows the listener failed. Catching and only logging would let the Event Publication Registry mark processing complete even though the side effect failed.
 
-**Một lỗi thường gặp:** cố gắng truyền toàn bộ `HttpServletRequest` hoặc security token trong event để listener lấy correlation ID. Event có thể tồn tại lâu hơn request và được lưu để replay; chỉ đưa vào event metadata cần thiết, đã kiểm soát độ nhạy cảm.
+**Common mistake:** trying to attach the entire `HttpServletRequest` or security tokens inside the event so listeners can extract a correlation ID. Events can outlive the HTTP request and get stored for replay; put only necessary, sensitivity-vetted metadata into events.
 
-## 8. Truyền tracing context sang thread bất đồng bộ
+## 8. Propagating Tracing Context to Asynchronous Threads
 
-Đặt correlation ID vào event bảo đảm khả năng liên kết **log khi retry/restart**, nhưng **không tự liên kết các span thành cùng trace**. Để truyền Micrometer Observation/tracing context khi một task được gửi qua `@Async` executor trong cùng JVM, có thể dùng `ContextPropagatingTaskDecorator` trên Spring Framework 6.1+:
+Putting the correlation ID inside the event guarantees **log correlation across retries and restarts**, yet **does not automatically link spans into the same trace**. To propagate Micrometer Observation/tracing context when tasks run on an `@Async` executor in the same JVM, use `ContextPropagatingTaskDecorator` on Spring Framework 6.1+:
 
 ```java
 package com.acme.shop;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.task.TaskDecorator;
 import org.springframework.core.task.support.ContextPropagatingTaskDecorator;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
@@ -384,7 +385,7 @@ class EventExecutorConfiguration {
 }
 ```
 
-Kiểm tra **executor thực tế được `@ApplicationModuleListener` sử dụng**. Nếu ứng dụng có `AsyncConfigurer`, executor riêng hoặc auto-configuration khác, chỉ khai báo bean tên `taskExecutor` chưa bảo đảm listener dùng bean đó. Task decorator chỉ capture những context có `ThreadLocalAccessor` phù hợp được đăng ký; task phải được schedule khi Observation/tracer context nguồn **còn hiện hành**.
+Verify **which executor `@ApplicationModuleListener` actually uses**. If the app defines an `AsyncConfigurer`, a custom executor, or other auto-configuration, declaring a bean named `taskExecutor` alone does not guarantee the listener uses it. The task decorator only captures contexts with registered `ThreadLocalAccessor`s, and the task must be scheduled while the source Observation/tracer context is **still active**.
 
 ```mermaid
 sequenceDiagram
@@ -394,21 +395,21 @@ sequenceDiagram
     participant L as Listener thread
     R->>P: confirm(id, correlationId)
     P->>P: publish OrderConfirmed(eventId, correlationId)
-    P-->>X: sau commit: schedule listener
-    X->>X: capture context có sẵn
-    X->>L: restore context trong scope
-    L->>L: MDC correlationId từ event
-    L->>L: xử lý + observation/span
-    L-->>X: đóng scope, cleanup
+    P-->>X: after commit: schedule listener
+    X->>X: capture active context
+    X->>L: restore context in scope
+    L->>L: MDC correlationId from event
+    L->>L: execute + observation/span
+    L-->>X: close scope, cleanup
 ```
 
-Trong một số trường hợp callback sau commit xảy ra khi observation gốc đã kết thúc; decorator **không thể phục hồi context không còn tồn tại tại thời điểm capture**. Vì vậy bài thực hành kiểm tra hai điều riêng: **context trace khi xử lý gần thời điểm publish** và **correlation ID bền** có trong event để tra cứu khi tracing không liên tục.
+In some cases, post-commit callbacks execute after the original observation has already closed; the decorator **cannot restore a context that no longer exists at capture time**. Therefore, this lab verifies two separate guarantees: **trace context when execution occurs near publish time** and **durable correlation IDs** inside events for investigation when traces are discontinuous.
 
-Một listener chạy lại sau restart là **lần thực thi mới**; task decorator không thể lấy `ThreadLocal` của process đã dừng. Khi đó trace mới có thể được liên hệ bằng `eventId`/`correlationId` lưu có chủ đích, hoặc bằng span link nếu tracing stack hỗ trợ. Không kéo dài span HTTP ban đầu nhiều giờ chỉ để nối với replay.
+A listener re-executed after an application restart is a **new execution**; the task decorator cannot read `ThreadLocal` from a terminated process. In that situation, the new trace can be correlated via persisted `eventId`/`correlationId` or span links if supported by your tracing stack. Never keep the initial HTTP span open for hours just to link a replay.
 
-## 9. Thiết kế log có thể tìm kiếm được
+## 9. Designing Searchable Logs
 
-Trong log, các định danh cần xuất hiện cùng những thông tin **nhỏ, ổn định và có ngữ nghĩa**. Ví dụ sau thể hiện ba dòng thuộc một hành trình nghiệp vụ, dữ liệu **minh họa**:
+In logs, identifiers should appear alongside **small, stable, semantic** fields. The example below shows three lines belonging to one business journey using **illustrative** data:
 
 ```json
 {"ts":"2026-11-27T01:00:00Z","level":"INFO","module":"web","action":"confirm_requested","correlationId":"lab-order-123","traceId":"trace-A"}
@@ -416,24 +417,24 @@ Trong log, các định danh cần xuất hiện cùng những thông tin **nh�
 {"ts":"2026-11-27T01:00:01Z","level":"INFO","module":"notifications","action":"handler_completed","correlationId":"lab-order-123","eventId":"E-42","traceId":"trace-A"}
 ```
 
-Đây là **ba bản ghi JSON Lines**, mỗi dòng là một object JSON riêng; không phải một tài liệu JSON array. Tên field phải được chuẩn hóa theo hệ thống log thực tế. Trường `traceId` minh họa; trong runtime giá trị thật được tracer cấp, và có thể không xuất hiện ở một số event listener do sampling/propagation.
+These are **three JSON Lines records**, each line a separate JSON object, not a JSON array document. Field names should conform to your real logging platform's schema. `traceId` is illustrative; at runtime the real value is assigned by the tracer and may be absent on some event listeners due to sampling or propagation.
 
-Một schema tối thiểu:
+A minimal schema:
 
-| Field | Vai trò | Nguyên tắc |
+| Field | Role | Rule |
 | --- | --- | --- |
-| `timestamp`, `level`, `service` | Xác định thời gian/nguồn/độ quan trọng | Chuẩn hóa giữa các module |
-| `module`, `action`, `outcome` | Lọc theo workflow | Dùng tên hữu hạn, không ghép giá trị tùy ý |
-| `correlationId` | Truy một hành trình | Kiểm tra định dạng; đặt retention/quyền truy cập |
-| `eventId` | Truy một event qua attempt | Chỉ ở các log cần tra cứu event |
-| `traceId`, `spanId` | Nhảy từ log sang trace | Do tracer cung cấp, không tự bịa |
-| `error.category` | Phân biệt lỗi validation/timeout/dependency | Dùng taxonomy hữu hạn |
+| `timestamp`, `level`, `service` | Establish time/source/severity | Standardize across modules |
+| `module`, `action`, `outcome` | Filter by workflow | Use bounded names; avoid arbitrary values |
+| `correlationId` | Trace a business journey | Validate format; enforce retention/access control |
+| `eventId` | Trace an event across attempts | Include in logs relevant to event tracking |
+| `traceId`, `spanId` | Pivot from logs to traces | Provided by tracer, never fabricated |
+| `error.category` | Distinguish validation/timeout/dependency errors | Use a bounded taxonomy |
 
-Không log full event payload, HTTP request body, access token, credential hoặc thông tin cá nhân để thuận tiện debug. Với tải lớn, chỉ ghi **chuyển trạng thái quan trọng**, lỗi, retry và những success logs cần audit; giữ các số liệu tổng hợp bằng metrics. Log backend cần có retention và kiểm soát truy cập tương ứng.
+Never log full event payloads, HTTP request bodies, access tokens, credentials, or personal data just for debugging convenience. Under high load, log only **significant state transitions**, errors, retries, and audit-required successes; leave aggregate counts to metrics. Your log backend needs appropriate retention and access controls.
 
-## 10. Metric gắn với module và outcome, không gắn correlation ID
+## 10. Binding Metrics to Module and Outcome, Never Correlation ID
 
-Để nhận biết lỗi phổ biến ở `notifications`, người vận hành cần số attempt, success/failure và độ trễ xử lý **theo module và loại sự kiện**. Micrometer `Timer` có thể ghi duration và count. Một lựa chọn đơn giản:
+To spot recurring failures in `notifications`, operators need attempt counts, success/failure splits, and processing latency **by module and event type**. A Micrometer `Timer` records both duration and count. A simple option:
 
 ```java
 package com.acme.shop.notifications.internal;
@@ -468,44 +469,44 @@ final class HandlerMetrics {
 }
 ```
 
-Đây là **phương án thay thế** cho việc tự đo duration bằng `Observation` ở mục 7; chỉ chọn **một** cơ chế nếu chúng đo cùng công việc và có thể tạo metric trùng nghĩa. Handler thành công/thất bại không được suy từ `module.events.published` vì counter publish không phải count hoàn thành của listener.
+This is an **alternative** to measuring duration with `Observation` in section 7; choose **only one** mechanism if both measure the same task and would emit duplicate metrics. Handler success/failure cannot be inferred from `module.events.published`, because the publish counter does not count listener completions.
 
-Ví dụ các tag hợp lý: `module=notifications`, `event.type=OrderConfirmed`, `outcome=success|failure`. Không dùng:
+Valid tag examples: `module=notifications`, `event.type=OrderConfirmed`, `outcome=success|failure`. Do not do this:
 
 ```java
-// KHÔNG LÀM: mỗi eventId tạo một tập time series riêng.
+// DO NOT DO THIS: every eventId spawns a distinct time series.
 Timer.builder("shop.notification.handle")
     .tag("eventId", event.eventId().toString());
 ```
 
-Lý do: số giá trị `eventId` tăng cùng số event, gây bùng nổ cardinality. Với một metric có 3 module × 5 event type × 2 outcome, số tổ hợp nhãn tiềm năng chỉ là **30**; nếu thêm 100.000 event ID thì có thể lên đến **3.000.000** tổ hợp. Không phải mọi tổ hợp đều xuất hiện, nhưng việc thêm ID động là một rủi ro lưu trữ và hiệu năng rõ ràng.
+Why: the number of distinct `eventId` values grows with every event, causing cardinality explosion. For a metric with 3 modules × 5 event types × 2 outcomes, potential tag combinations total only **30**; adding 100,000 event IDs can balloon combinations to **3,000,000**. Even if not every combination materializes, dynamic IDs pose an obvious storage and performance hazard.
 
-Khi cần truy một event cụ thể, lấy `correlationId` hoặc `eventId` từ log/trace, sau đó dùng metric **tổng hợp cùng thời gian/module** để hiểu liệu có sự cố lan rộng. Kết nối metrics với trace theo **mốc thời gian, service, module, outcome** và **exemplars nếu exporter/backend hỗ trợ**; không ép metric có một series cho từng trace ID.
+To investigate a specific event, grab `correlationId` or `eventId` from logs/traces, then consult **aggregate metrics for that time window and module** to see whether the issue is widespread. Connect metrics to traces via **time window, service, module, outcome**, and **exemplars when supported by exporter/backend**; never force a separate metric series per trace ID.
 
-## 11. Kiểm chứng dữ liệu qua Actuator, exporter và trace backend
+## 11. Verifying Data Across Actuator, Exporters, and Trace Backends
 
-Ví dụ các phép kiểm tra **sau khi chạy một request có kiểm soát**:
+Example checks **after sending a controlled request**:
 
 ```bash
-# Health và danh sách meter đã đăng ký.
+# Health and registered meters.
 curl -fsS http://localhost:8080/actuator/health
 curl -fsS http://localhost:8080/actuator/metrics
 
-# Counter event, nếu dòng Spring Modulith và cấu hình hỗ trợ.
+# Event counter, if supported by your Spring Modulith version and config.
 curl -fsS http://localhost:8080/actuator/metrics/module.events.published
 
-# Metric duration nghiệp vụ, nếu đã instrument ở mục 10.
+# Business duration metric, if instrumented per section 10.
 curl -fsS http://localhost:8080/actuator/metrics/shop.notification.handle
 
-# Chỉ khi có Prometheus registry và endpoint đã được cấu hình.
+# Only when a Prometheus registry and endpoint are configured.
 curl -fsS http://localhost:8080/actuator/prometheus
 ```
 
-Spring Modulith ở những phiên bản hỗ trợ có thể tạo counter `module.events.published` và những counter theo event type. **Hãy đọc danh sách meter ở runtime** và đối chiếu tài liệu phiên bản thay vì hardcode tên metric cho mọi release.
+In supported versions, Spring Modulith creates `module.events.published` and per-event-type counters. **Inspect the runtime meter list** and check your version's docs rather than hard-coding metric names across every release.
 
-Khi xuất sang Prometheus, metric Micrometer có thể được đổi tên và thêm hậu tố đơn vị. Ví dụ counter được trình bày dạng `module_events_published_total`, còn `Timer` được xuất thành các series `_seconds_count`/`_seconds_sum` hoặc histogram nếu đã bật. Chỉ viết PromQL sau khi kiểm tra tên/labels **thực có ở `/actuator/prometheus`**.
+When exported to Prometheus, Micrometer metrics can be renamed with unit suffixes. For example, a counter appears as `module_events_published_total`, while a `Timer` exports `_seconds_count`/`_seconds_sum` series or histogram buckets if enabled. Only write PromQL after verifying the **actual names/labels present at `/actuator/prometheus`**.
 
-Ví dụ truy vấn minh họa:
+Illustrative queries:
 
 ```promql
 sum by (module_identifier) (rate(module_events_published_total[5m]))
@@ -515,113 +516,113 @@ sum by (module_identifier) (rate(module_events_published_total[5m]))
 sum by (outcome) (rate(shop_notification_handle_seconds_count[5m]))
 ```
 
-Hai truy vấn này chỉ dùng khi raw exporter thực sự có các tên metric và nhãn tương ứng. Nếu metric/tag đã được exporter chuẩn hóa khác, sửa theo output thực tế. `rate(...[5m])` thể hiện tốc độ trung bình, có thể gần bằng 0 khi lab chỉ gửi một event; đọc **counter delta** trực tiếp để kiểm tra phép đo đầu tiên.
+Use these two queries only when the raw exporter actually emits those exact metric names and labels. If your exporter normalizes names/tags differently, adjust to match live output. `rate(...[5m])` computes per-second average rate, which can stay near 0 when the lab sends only one event; inspect **counter deltas** directly for initial verification.
 
-**Phân biệt vị trí mất dữ liệu:**
+**Pinpointing where telemetry is lost:**
 
-| Nguồn có dữ liệu | Nguồn không có | Nơi điều tra tiếp |
+| Source that has data | Source missing data | Where to investigate next |
 | --- | --- | --- |
-| Log publish | `MeterRegistry` | Event thực sự đi qua publisher được instrument? Modulith version, module detection, observability |
-| MeterRegistry | `/actuator/metrics` | Management port/path, registry tương ứng, endpoint exposure/security |
-| Actuator metrics | `/actuator/prometheus` | Prometheus registry/exporter, filter, endpoint |
-| Prometheus endpoint | Dashboard | Scrape target, nhãn, datasource, time range, query |
-| Log listener | Trace listener | Sampling, tracer/exporter, executor/context propagation |
-| Counter publish | Log listener/registry completion | Transaction commit, listener registration, async executor, handler failure/retry |
+| Publish log | `MeterRegistry` | Did the event pass through an instrumented publisher? Modulith version, module detection, observability |
+| MeterRegistry | `/actuator/metrics` | Management port/path, matching registry, endpoint exposure/security |
+| Actuator metrics | `/actuator/prometheus` | Prometheus registry/exporter, filters, endpoint |
+| Prometheus endpoint | Dashboard | Scrape target, labels, datasource, time range, query |
+| Listener log | Listener trace | Sampling, tracer/exporter, executor/context propagation |
+| Publish counter | Listener log/registry completion | Transaction commit, listener registration, async executor, handler failures/retries |
 
-Gửi request vào **pod A** nhưng đọc `/actuator/metrics` của **pod B** có thể thấy số liệu không tăng, vì counter process-local. Mọi phép kiểm tra phải ghi rõ build ID, instance và khoảng thời gian.
+Sending a request to **pod A** while reading `/actuator/metrics` on **pod B** will show no increment, because counters are process-local. Always record the build ID, instance, and time window during checks.
 
-## 12. Runbook điều tra từ metric sang trace rồi tới log
+## 12. Runbook: Investigating from Metrics to Traces to Logs
 
-Giả sử dashboard cảnh báo tỷ lệ lỗi xử lý `OrderConfirmed` tăng. Không bắt đầu bằng việc dump toàn bộ event payload; dùng các bước:
+Suppose a dashboard alerts that `OrderConfirmed` handling failures are rising. Do not start by dumping full event payloads; follow these steps:
 
 ```mermaid
 flowchart TD
-    A["Alert: handler failure tăng"] --> B["Xác nhận metric + service + module + time range"]
-    B --> C["Tìm trace lỗi/chậm trong cùng khoảng thời gian"]
-    C --> D{"Có trace phù hợp?"}
-    D -->|Có| E["Xem critical path, error span, event ID nếu có"]
-    D -->|Không| F["Kiểm tra sampling/exporter; tra structured logs"]
-    E --> G["Lấy correlationId/eventId"]
+    A["Alert: handler failures rising"] --> B["Confirm metric + service + module + time range"]
+    B --> C["Find error/slow traces in the same time window"]
+    C --> D{"Matching trace found?"}
+    D -->|Yes| E["Inspect critical path, error span, event ID if present"]
+    D -->|No| F["Check sampling/exporter; search structured logs"]
+    E --> G["Extract correlationId/eventId"]
     F --> G
-    G --> H["Đối chiếu publication state và attempt"]
-    H --> I["Kiểm tra nguyên nhân, idempotency và retry"]
-    I --> J["Xác minh metric/trace/log sau khắc phục"]
+    G --> H["Check publication state and attempts"]
+    H --> I["Verify root cause, idempotency, and retries"]
+    I --> J["Verify metrics/traces/logs after remediation"]
 ```
 
-Quy trình từng bước:
+Step-by-step workflow:
 
-1. **Từ metrics:** xác nhận `module=notifications`, loại event, outcome, khoảng thời gian, p95 duration và instance. Metric chỉ cho biết xu hướng, không chứa ID một đơn.
-2. **Sang traces:** lọc theo service/time range, exception, operation/module; nếu trace mẫu tồn tại, xem span handler và downstream call. Trace có thể thiếu do sampling.
-3. **Sang logs:** theo `traceId` của span tìm log; hoặc theo `correlationId`/`eventId` tìm các lần publish, begin/complete/fail của cùng sự kiện.
-4. **Sang Event Publication Registry:** nếu có lưu publication bền, kiểm tra listener target, trạng thái xử lý, attempt/retry và thời gian hoàn thành. Không coi counter publish là số hoàn thành.
-5. **Kết luận:** xác định lỗi ở sender, queue/executor, transaction, context propagation hay đường telemetry. Dựa vào số liệu để chứng minh, không chọn một nguyên nhân chỉ vì thấy hai timestamp gần nhau.
-6. **Khắc phục và kiểm chứng:** chạy lại event có kiểm soát, xem success/outcome và kiểm tra tác dụng phụ không xảy ra hai lần.
+1. **From metrics:** confirm `module=notifications`, event type, outcome, time window, p95 duration, and affected instance. Metrics show trends, not individual order IDs.
+2. **To traces:** filter by service/time range, error status, and operation/module; if a sampled trace exists, inspect the handler span and downstream calls. Traces may be absent due to sampling.
+3. **To logs:** follow the span's `traceId` to find logs; or search by `correlationId`/`eventId` to locate publish, begin/complete/fail logs for the same event.
+4. **To the Event Publication Registry:** if durable publications are enabled, inspect target listener, processing status, attempts/retries, and completion time. Never treat the publish counter as a completion count.
+5. **Conclude:** pinpoint whether the fault lies in the sender, queue/executor, transaction, context propagation, or telemetry pipeline. Prove it with evidence rather than guessing based on two close timestamps.
+6. **Remediate and verify:** replay/test the event in a controlled way, confirm success outcome, and verify side effects did not duplicate.
 
-Một log có correlation ID hợp lệ vẫn có thể là **dữ liệu giả mạo từ client** nếu ứng dụng chấp nhận header không kiểm soát nguồn. Đừng dùng một chuỗi tương quan đơn lẻ làm bằng chứng quyền sở hữu hay nguồn gốc request. Khi cần audit bảo mật, kết hợp principal đáng tin, audit record và dữ liệu nghiệp vụ có kiểm tra.
+A log with a valid correlation ID can still contain **spoofed client data** if the application accepts headers without source validation. Never treat a bare correlation string as proof of ownership or request origin. For security audits, combine a trusted principal, audit records, and validated business data.
 
-## 13. Xử lý retry, restart và trường hợp trace bị đứt
+## 13. Handling Retries, Restarts, and Broken Traces
 
-Với `@ApplicationModuleListener`, listener xử lý sau commit và trong transaction riêng. Nếu sender lỗi, listener nên ném exception để hạ tầng nhận thất bại. **Event Publication Registry**, khi được bật với storage tương thích, có thể theo dõi publication cho transactional listener; khả năng tự resubmit sau restart hoặc cách đánh dấu trạng thái **phụ thuộc phiên bản và cấu hình**.
+With `@ApplicationModuleListener`, the listener runs after commit in its own transaction. If the sender fails, the listener should throw so the infrastructure records the failure. The **Event Publication Registry**, when enabled with compatible storage, tracks publications for transactional listeners; automatic resubmission after restart and completion semantics **depend on version and configuration**.
 
 ```text
-Lần 1:
+Attempt 1:
   HTTP request, trace A, correlationId C-101
     orders.publish(OrderConfirmed(eventId E-1, correlationId C-101))
-    notifications attempt 1 -> lỗi / chưa complete
+    notifications attempt 1 -> failed / incomplete
 
-Ứng dụng restart; không còn ThreadLocal của lần 1.
+Application restarts; ThreadLocal from attempt 1 is gone.
 
-Lần 2:
-  Registry resubmit E-1 theo chính sách
+Attempt 2:
+  Registry resubmits E-1 per policy
     notifications attempt 2 -> trace B, correlationId C-101
-    listener hoàn thành
+    listener completes
 
-Tra cứu C-101 hoặc E-1 -> thấy cả trace A và trace B (nếu được lưu).
+Searching C-101 or E-1 -> finds both trace A and trace B (if retained).
 ```
 
-Những mã `C-101`, `E-1`, trace A/B chỉ là minh họa. Tác dụng của correlation ID bền là giữ mối liên kết **ngay cả khi không cùng một trace**. Với hai attempt dùng cùng event ID, cần bảo đảm handler **idempotent** hoặc side effect có cơ chế loại trùng.
+`C-101`, `E-1`, and traces A/B are purely illustrative. The value of a durable correlation ID is preserving linkage **even across separate traces**. When two attempts process the same event ID, ensure the handler is **idempotent** or side effects are deduplicated.
 
-Đừng viết log “gửi thông báo thành công” trước khi downstream thực sự xác nhận. Nếu handler gửi email thành công rồi ứng dụng chết trước khi publication được đánh dấu complete, replay có thể gửi lại. Tracing không tạo bảo đảm exactly-once; cần kiểm soát idempotency ở mức nghiệp vụ.
+Never log "notification sent successfully" before the downstream system actually acknowledges it. If a handler sends an email and crashes before the publication is marked complete, a replay could send it again. Tracing does not provide exactly-once delivery; enforce idempotency at the business layer.
 
-## 14. Kiểm thử tích hợp: chứng minh ba tín hiệu liên kết
+## 14. Integration Testing: Proving All Three Signals Connect
 
-Thay vì chỉ unit test filter, hãy chạy một ca đầy đủ trên môi trường có tracing backend, metrics registry và event infrastructure thực sự:
+Instead of unit testing the filter alone, run a full suite against a real tracing backend, metrics registry, and event infrastructure:
 
-| ID | Ca thử | Kết quả cần quan sát |
+| ID | Test case | Expected observation |
 | --- | --- | --- |
-| T01 | HTTP không có header | Server tạo ID hợp lệ và trả `X-Correlation-ID` |
-| T02 | HTTP có ID hợp lệ | Filter dùng ID theo chính sách đã thiết kế; response/log cùng ID |
-| T03 | Header dài hoặc chứa ký tự không cho phép | Giá trị bị từ chối/thay mới an toàn; log không chứa payload gây injection |
-| T04 | Đơn thành công | Event có `eventId` riêng và `correlationId` đúng |
-| T05 | Listener sau commit | Log listener có cùng `correlationId`/`eventId`, có outcome |
-| T06 | Cross-module synchronous call | Module graph hợp lệ và trace có thông tin ranh giới được instrument |
-| T07 | Async propagation | Trace/correlation giữa publisher và handler đúng trong điều kiện context còn active |
-| T08 | Sampling thấp | Counter vẫn quan sát tổng hợp; event tra được bằng log/registry nếu trace không có |
-| T09 | Handler lỗi | Metric outcome failure, log lỗi, publication chưa được đánh dấu thành công sai |
-| T10 | Retry một event | Các attempt giữ `eventId`; không nhân đôi side effect |
-| T11 | Restart/replay | Correlation ID/event ID vẫn tra được dù trace runtime thay đổi |
-| T12 | Hai task liên tiếp cùng worker | Không rò MDC/Observation của task trước sang task sau |
-| T13 | Truy xuất Actuator và dashboard | Meter/exporter/query nhất quán trên đúng instance |
-| T14 | Nhiều ID khác nhau | Cardinality không tăng theo từng ID trong metric labels |
-| T15 | Kiểm tra an toàn và overhead | Không có secret/PII trong telemetry; CPU/log volume/traces trong ngân sách |
+| T01 | HTTP without header | Server generates valid ID and returns `X-Correlation-ID` |
+| T02 | HTTP with valid header | Filter adopts ID per policy; response and logs share the ID |
+| T03 | Oversized header or disallowed characters | Rejected/safely replaced; logs contain no injection payload |
+| T04 | Successful order | Event carries distinct `eventId` and accurate `correlationId` |
+| T05 | Post-commit listener | Listener logs share `correlationId`/`eventId` and record outcome |
+| T06 | Cross-module synchronous call | Module graph is valid and traces show instrumented boundary info |
+| T07 | Async propagation | Trace/correlation links publisher and handler while context is active |
+| T08 | Low sampling | Counters still capture aggregates; event remains traceable via logs/registry without a trace |
+| T09 | Handler failure | Failure outcome metric, error log, publication not falsely marked complete |
+| T10 | Event retry | Attempts keep the same `eventId`; side effects do not duplicate |
+| T11 | Restart/replay | Correlation ID/event ID remain searchable even when runtime trace changes |
+| T12 | Consecutive tasks on same worker | No MDC/Observation bleed from previous task into next |
+| T13 | Actuator and dashboard check | Meters/exporter/queries align on the target instance |
+| T14 | Many distinct IDs | Cardinality does not grow per ID in metric labels |
+| T15 | Safety and overhead check | No secrets/PII in telemetry; CPU/log volume/traces within budget |
 
-### Test filter và module graph
+### Testing the Filter and Module Graph
 
-Một test controller dùng `MockMvc` có thể xác minh header, chẳng hạn:
+A `MockMvc` controller test can verify the header, for instance:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-// Khi fixture đã có order hợp lệ và filter hoạt động:
+// With a valid order fixture and active filter:
 mockMvc.perform(post("/orders/{id}/confirm", orderId)
         .header("X-Correlation-ID", "lab-order-123"))
     .andExpect(status().isAccepted())
     .andExpect(header().string("X-Correlation-ID", "lab-order-123"));
 ```
 
-Đoạn trên là **phần thân của một test**; cần đặt trong lớp kiểm thử đã cấu hình `MockMvc`, database fixture và `orderId` hợp lệ. Một test kiểm tra module boundaries riêng:
+The snippet above is a **test body**; place it inside a test class configured with `MockMvc`, database fixtures, and a valid `orderId`. Keep a separate module boundary test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -635,20 +636,20 @@ class ModuleStructureTest {
 }
 ```
 
-### Test async và log correlation
+### Testing Async Execution and Log Correlation
 
-Ở integration test, gọi API xác nhận đơn và **đợi điều kiện handler hoàn tất với timeout hữu hạn**. Không dùng `Thread.sleep(5000)` như một bảo đảm async đã xong. Đối chiếu các trường `correlationId` và `eventId` từ log/registry hoặc test sink có kiểm soát, sau đó tra trace từ exporter/collector.
+In integration tests, invoke the confirmation API and **await a handler completion condition with a finite timeout**. Never rely on `Thread.sleep(5000)` to assume async work finished. Cross-check `correlationId` and `eventId` in controlled logs/registry/test sinks, then inspect traces from the exporter/collector.
 
-Khi thử propagation, kiểm tra hai trường hợp:
+When testing propagation, verify both cases:
 
-1. **Cùng quá trình chạy:** listener sử dụng executor đã decorate, context còn active lúc schedule; quan hệ trace/observation phù hợp kỳ vọng.
-2. **Replay hoặc sampling:** trace có thể khác hoặc không được lưu; event ID/correlation ID vẫn nối các log/publication records.
+1. **Same process run:** listener runs on the decorated executor with active context at scheduling time; trace/observation linkage matches expectations.
+2. **Replay or sampling:** traces may differ or be absent; `eventId`/`correlationId` still connect logs and publication records.
 
-Không kiểm thử async bằng cách gọi trực tiếp `listener.on(event)` rồi kết luận propagation hoạt động: lời gọi trực tiếp bỏ qua `@Async`, transaction listener và event infrastructure của Spring.
+Never test async behavior by calling `listener.on(event)` directly and concluding propagation works: a direct call bypasses `@Async`, transactional listeners, and Spring's event infrastructure.
 
-### Kiểm tra MeterRegistry trong test
+### Checking `MeterRegistry` in Tests
 
-Đối với meter handler do dự án sở hữu, có thể đọc tổng count theo những tag cố định:
+For project-owned handler meters, you can read total counts across fixed tags:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -662,78 +663,78 @@ double totalAttempts(MeterRegistry registry) {
 }
 ```
 
-Đây là helper minh họa, chỉ có dữ liệu nếu ứng dụng đã dùng Timer ở mục 10. So giá trị **trước/sau** ca thử thay vì assert tổng cố định bằng 1 vì meter có thể chứa lượt chạy trước. Để tránh nhiễu, cô lập test hoặc lọc theo tag. Nếu chọn Observation thay Timer, hãy xác minh meter được tạo theo Observation conventions thực tế thay vì dùng helper này nguyên xi.
+This is an illustrative helper and only returns data if the app uses the `Timer` from section 10. Compare **before/after** values around a test case rather than asserting a fixed total of 1, since prior runs may have updated the meter. Isolate tests or filter by tags to avoid cross-talk. If using `Observation` instead of `Timer`, inspect meters emitted by active Observation conventions rather than copying this helper verbatim.
 
-## 15. Đánh giá tính đúng và chi phí dữ liệu
+## 15. Evaluating Correctness and Data Cost
 
-Telemetry tốt phải trả lời được câu hỏi điều tra, đồng thời giữ chi phí ở mức dự báo:
+Good telemetry answers diagnostic questions while keeping costs predictable:
 
-| Hạng mục | Bằng chứng phải thu | Cách giới hạn |
+| Aspect | Evidence to collect | How to constrain |
 | --- | --- | --- |
-| Metric cardinality | Số meter/series theo module, event type, outcome | Nhãn hữu hạn, không dùng ID động |
-| Trace completeness | Tỷ lệ trace tìm được dưới sampling, relation giữa spans | Instrument ở boundary, dùng correlation cho event lâu dài |
-| Log usefulness | Một ID tìm được publish, failure/complete và retry | Log chuyển trạng thái, tránh dòng thành công trùng |
-| Security | Kiểm tra span attributes, MDC, logs và Actuator exposure | Redaction, access control, retention phù hợp |
-| Runtime overhead | CPU, heap/GC, p95/p99, log bytes/s, spans/s | Cân sampling/retention/độ chi tiết |
-| Event reliability | Publication status, attempts, idempotency | Không coi trace là cơ chế bảo đảm xử lý |
+| Metric cardinality | Number of meters/series per module, event type, outcome | Bounded tags; no dynamic IDs |
+| Trace completeness | Fraction of traces found under sampling, span relationships | Instrument boundaries; use correlation IDs for long-lived events |
+| Log usefulness | One ID locates publish, failure/completion, and retries | Log state transitions; avoid redundant success lines |
+| Security | Audit span attributes, MDC, logs, and Actuator exposure | Redaction, access control, proper retention |
+| Runtime overhead | CPU, heap/GC, p95/p99, log bytes/s, spans/s | Balance sampling/retention/detail |
+| Event reliability | Publication status, attempts, idempotency | Never treat traces as a processing guarantee |
 
-Lấy số đo với **cùng workload** trước và sau khi instrument thêm. Ví dụ giả định:
+Measure under the **same workload** before and after adding instrumentation. Illustrative calculation:
 
 \[
-\text{Mức tăng CPU (\%)} =
-\frac{CPU_{\text{sau}}-CPU_{\text{trước}}}{CPU_{\text{trước}}}\times 100.
+\text{CPU increase (\%)} =
+\frac{CPU_{\text{after}}-CPU_{\text{before}}}{CPU_{\text{before}}}\times 100.
 \]
 
-Khi đọc kết quả, ghi rõ CPU là phần trăm tổng hay CPU time/request; không trộn các đơn vị. Nếu có thể dùng exemplar để từ metric chuyển sang trace mẫu, hãy xác minh exporter và backend thực sự hỗ trợ; không mặc định mọi hệ thống Prometheus/OTLP đều xuất exemplar.
+When reporting results, state whether CPU is total percentage or CPU time/request; never mix units. If using exemplars to jump from metrics to sample traces, verify your exporter and backend actually support them; do not assume every Prometheus/OTLP stack emits exemplars.
 
-Một thiết kế không đạt yêu cầu nếu chỉ tìm được event bằng cách bật full payload logs ở production, nếu không phát hiện được listener thất bại khi trace bị sampling, hoặc nếu số time series tăng theo số đơn hàng.
+A design fails acceptance if events can only be found by enabling full-payload logs in production, if listener failures go undetected when traces are sampled out, or if time-series count grows with order volume.
 
-## 16. Bài thực hành tổng kết
+## 16. Capstone Exercise
 
-### Yêu cầu
+### Requirements
 
-Hệ thống `shop` nhận request xác nhận đơn từ HTTP, gọi `inventory` rồi publish `OrderConfirmed`. Listener ở `notifications` chạy async. Trên dashboard, số lỗi gửi thông báo tăng nhưng người trực không biết những request nào liên quan. Hãy thêm correlation ID đúng cách để điều tra từ **metric tổng hợp → trace mẫu → log và event publication cụ thể**.
+The `shop` system accepts HTTP order confirmations, calls `inventory`, and publishes `OrderConfirmed`. The `notifications` listener runs asynchronously. On the dashboard, notification failures are climbing, yet the on-call engineer cannot tell which requests are affected. Add correlation IDs properly to investigate from **aggregate metrics → sample traces → specific logs and event publications**.
 
-### Các bước thực hiện
+### Execution Steps
 
-1. **Chuẩn bị project:** có ba module, public API hợp lệ, `ApplicationModules.verify()` đạt và module graph được sinh ra từ đúng build.
-2. **Bật telemetry:** cấu hình Actuator, Micrometer metrics, một tracing bridge/exporter và collector; xác minh HTTP/JVM metrics và trace mẫu đã tới backend.
-3. **Thêm HTTP filter:** nhận/kiểm tra hoặc tạo `X-Correlation-ID`, gắn MDC trong scope và gửi response header; xử lý ID do nguồn không tin cậy gửi theo chính sách.
-4. **Truyền qua event:** đưa `correlationId` và `eventId` vào `OrderConfirmed`, không để module `orders` lấy ID từ MDC.
-5. **Instrument handler:** dùng Observation hoặc Timer ở đúng ranh giới nghiệp vụ; log outcome và event ID khi cần; trả exception cho hệ thống retry.
-6. **Kiểm tra async:** gắn `ContextPropagatingTaskDecorator` vào executor thực tế của listener, thu trace và xác nhận không rò MDC giữa hai task.
-7. **Tạo lỗi có kiểm soát:** cho sender thất bại một lần, ghi metric failure và publication status; retry cùng event ID, kiểm tra idempotency.
-8. **Điều tra theo runbook:** xuất phát từ alert failure, xem module/outcome, tìm trace nếu có, tìm `correlationId` và `eventId` trong log/registry, xác định nguyên nhân.
-9. **Thử trường hợp mất trace:** giảm sampling hoặc replay sau restart; kiểm tra vẫn tìm được event qua ID bền và log/publication.
-10. **Kiểm soát chi phí:** chạy các ca T01–T15, xác nhận metric tags không chứa ID động và đo CPU, số series, log bytes, exported spans trước/sau.
+1. **Prepare the project:** three modules, valid public APIs, `ApplicationModules.verify()` passing, and module graph generated from the build.
+2. **Enable telemetry:** configure Actuator, Micrometer metrics, a tracing bridge/exporter, and collector; verify HTTP/JVM metrics and sample traces reach the backend.
+3. **Add the HTTP filter:** accept/validate or generate `X-Correlation-ID`, bind MDC in scope, and return the response header; handle untrusted IDs per policy.
+4. **Propagate through events:** embed `correlationId` and `eventId` in `OrderConfirmed`; do not let `orders` read IDs from MDC.
+5. **Instrument the handler:** wrap the business boundary with Observation or Timer; log outcomes and event IDs cleanly; rethrow exceptions for retry handling.
+6. **Verify async execution:** attach `ContextPropagatingTaskDecorator` to the listener's actual executor, capture traces, and confirm zero MDC leakage between tasks.
+7. **Inject a controlled failure:** make the sender fail once, observe failure metrics and publication status; retry the same event ID and verify idempotency.
+8. **Follow the runbook:** start from the failure alert, check module/outcome, inspect any trace, search logs/registry by `correlationId` and `eventId`, and determine root cause.
+9. **Test missing-trace scenarios:** lower sampling or replay after restart; verify the event is still traceable via durable IDs and logs/publications.
+10. **Control costs:** execute T01–T15, verify metric tags hold no dynamic IDs, and measure CPU, series count, log bytes, and exported spans before/after.
 
-### Mẫu bảng bàn giao
+### Handover Table Template
 
-| Bằng chứng | Kết quả thực tế | Trạng thái |
+| Evidence | Actual result | Status |
 | --- | --- | --- |
-| Module graph và kết quả `verify()` | Chưa đo | Chưa kiểm tra |
-| Correlation ID trong HTTP header và MDC | Chưa đo | Chưa kiểm tra |
-| Event ID/correlation ID trong event và log listener | Chưa đo | Chưa kiểm tra |
-| Trace qua `orders`, `inventory`, `notifications` | Chưa đo | Chưa kiểm tra |
-| Counter event publish và Timer/Observation handler | Chưa đo | Chưa kiểm tra |
-| Publication failure/retry/idempotency | Chưa đo | Chưa kiểm tra |
-| Đường Actuator/exporter/dashboard | Chưa đo | Chưa kiểm tra |
-| Cardinality/security/overhead | Chưa đo | Chưa kiểm tra |
+| Module graph and `verify()` result | Not yet measured | Not yet verified |
+| Correlation ID in HTTP headers and MDC | Not yet measured | Not yet verified |
+| Event ID/correlation ID in event and listener logs | Not yet measured | Not yet verified |
+| Trace across `orders`, `inventory`, `notifications` | Not yet measured | Not yet verified |
+| Event publish counter and handler Timer/Observation | Not yet measured | Not yet verified |
+| Publication failure/retry/idempotency | Not yet measured | Not yet verified |
+| Actuator/exporter/dashboard path | Not yet measured | Not yet verified |
+| Cardinality/security/overhead | Not yet measured | Not yet verified |
 
-Không điền kết quả suy đoán vào bảng. Nên đính kèm build ID, phiên bản Spring Boot/Spring Modulith/Micrometer, cấu hình sampling, collector, log/trace đã làm sạch và trạng thái registry để người khác tái lập.
+Never fill the table with guessed results. Attach the build ID, Spring Boot/Spring Modulith/Micrometer versions, sampling config, collector config, sanitized logs/traces, and registry state so others can reproduce your results.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Một học viên hoàn thành bài khi có thể **từ một metric lỗi tổng hợp lần ra một event có ID cụ thể**, chỉ ra log publisher và listener thuộc cùng correlation ID, đọc được trace liên module khi tracing được thu, và vẫn điều tra được retry/restart khi trace không còn. Đồng thời, metric không có correlation/event/order ID trong labels, dữ liệu nhạy cảm không bị ghi tràn và các ranh giới module vẫn hợp lệ.
+A learner completes this lab when they can **trace from an aggregate error metric down to a specific event ID**, identify publisher and listener logs sharing the same correlation ID, inspect cross-module traces when tracing is captured, and still investigate retries/restarts when traces are absent. Simultaneously, metrics contain no correlation/event/order IDs in labels, sensitive data does not leak, and module boundaries remain intact.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Reference Documentation](https://docs.spring.io/spring-modulith/reference/): mô hình module, documentation và observability.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` và Event Publication Registry.
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module observability và event metrics.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation và context propagation.
-- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace/span IDs, sampling, logging correlation và exporters.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): phân biệt low-cardinality và high-cardinality key values.
-- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): propagation qua executor.
+- [Spring Modulith — Reference Documentation](https://docs.spring.io/spring-modulith/reference/): module model, documentation, and observability.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener` and Event Publication Registry.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): Actuator, module observability, and event metrics.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): Micrometer Observation and context propagation.
+- [Spring Boot — Tracing](https://docs.spring.io/spring-boot/reference/actuator/tracing.html): trace/span IDs, sampling, log correlation, and exporters.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): distinguishing low-cardinality and high-cardinality key values.
+- [Spring Framework — ContextPropagatingTaskDecorator](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/core/task/support/ContextPropagatingTaskDecorator.html): propagation across executors.
 
-**Liên kết log, metric và trace bằng correlation ID** là thiết kế có chủ đích về định danh và ranh giới thực thi: metrics phát hiện sự cố ở quy mô tổng thể, traces chỉ ra đường thực thi được lấy mẫu, log và publication records xác định một event cụ thể. Với Spring Modulith, việc kết hợp module graph, Actuator, event metrics và context propagation giúp điều tra được cả luồng đồng bộ lẫn bất đồng bộ, kể cả khi một event được xử lý lại sau lần chạy ban đầu.
+**Correlating logs, metrics, and traces with a correlation ID** is an intentional design around identifiers and execution boundaries: metrics detect system-wide anomalies, traces reveal sampled execution paths, and logs plus publication records pinpoint individual events. With Spring Modulith, combining the module graph, Actuator, event metrics, and context propagation enables diagnosing both synchronous and asynchronous flows, even when an event is reprocessed long after its initial run.

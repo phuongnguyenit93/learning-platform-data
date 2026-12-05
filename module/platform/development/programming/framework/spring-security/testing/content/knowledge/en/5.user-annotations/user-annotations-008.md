@@ -1,36 +1,36 @@
-# Chọn `UserDetailsService` theo tên bean khi có nhiều bean
+# Selecting a `UserDetailsService` by Bean Name When Multiple Beans Exist
 
-## 1. Bài toán: ứng dụng có nhiều nguồn tài khoản
+## 1. Problem: Applications with Multiple Account Sources
 
-Một ứng dụng lớn có thể quản lý nhiều nhóm danh tính: nhân viên nội bộ, đối tác, khách hàng hoặc tài khoản vận hành. Mỗi nhóm có thể dùng một triển khai `UserDetailsService` riêng để tải người dùng và authorities. Khi kiểm thử bằng `@WithUserDetails`, chỉ truyền username đôi khi chưa đủ để xác định service nào cần được gọi.
+A large application may manage several identity groups: internal employees, partners, customers, or operations accounts. Each group may use its own `UserDetailsService` implementation to load users and authorities. When testing with `@WithUserDetails`, passing only a username is sometimes not enough to tell Spring which service to call.
 
-Ví dụ, ứng dụng có hai bean cùng triển khai `UserDetailsService`:
+For example, suppose an application has two beans implementing `UserDetailsService`:
 
-- `employeeUserDetailsService`: tải tài khoản nhân viên.
-- `partnerUserDetailsService`: tải tài khoản đối tác.
+- `employeeUserDetailsService`: loads employee accounts.
+- `partnerUserDetailsService`: loads partner accounts.
 
-Nếu test viết `@WithUserDetails("mai")` mà ApplicationContext có cả hai bean, Spring không thể tự biết cần tìm `mai` trong kho nhân viên hay kho đối tác. Thuộc tính **`userDetailsServiceBeanName`** cho phép chỉ rõ tên bean cần dùng.
+If a test writes `@WithUserDetails("mai")` while the `ApplicationContext` holds both beans, Spring cannot guess whether to look up `mai` in the employee store or the partner store. The **`userDetailsServiceBeanName`** attribute lets you specify the exact bean name to use.
 
-Bài học thuộc chương **Annotation người dùng** của module **SPRING_SECURITY_TESTING**. Module tập trung kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive, sử dụng `MockMvc`, `WebTestClient`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập.
+This lesson belongs to the **User Annotations** chapter of the **SPRING_SECURITY_TESTING** module. The module focuses on verifying authentication, authorization, and real HTTP protection with `spring-security-test` on Servlet and Reactive stacks, using `MockMvc`, `WebTestClient`, `SecurityContext`, and mocked JWT/OAuth2/OIDC identities.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách `@WithUserDetails` phân giải bean `UserDetailsService`.
-- Chọn đúng service qua `userDetailsServiceBeanName` khi có nhiều bean.
-- Đặt tên bean bằng `@Service` hoặc `@Bean` và dùng tên đó trong annotation.
-- Phân biệt lựa chọn bean theo tên với phân giải theo kiểu và `@Primary`.
-- Chuẩn bị test context và dữ liệu để service được gọi đúng thời điểm.
-- Xử lý lỗi bean không tồn tại, bean trùng loại, username không tìm thấy hoặc test slice thiếu service.
+- Explain how `@WithUserDetails` resolves the `UserDetailsService` bean.
+- Select the right service via `userDetailsServiceBeanName` when multiple beans exist.
+- Name beans using `@Service` or `@Bean` and reference those names in the annotation.
+- Distinguish bean selection by name from resolution by type and `@Primary`.
+- Prepare the test context and data so the service is invoked at the right time.
+- Handle missing beans, duplicate bean types, missing usernames, or test slices lacking the service.
 
-## 2. Cơ chế phân giải service của `@WithUserDetails`
+## 2. How `@WithUserDetails` Resolves the Service
 
-`@WithUserDetails` nằm trong package:
+`@WithUserDetails` resides in the package:
 
 ```java
 import org.springframework.security.test.context.support.WithUserDetails;
 ```
 
-Ví dụ chỉ định tên bean:
+Example specifying a bean name:
 
 ```java
 @Test
@@ -39,46 +39,46 @@ Ví dụ chỉ định tên bean:
     userDetailsServiceBeanName = "employeeUserDetailsService"
 )
 void loadsEmployeeFromSelectedService() {
-    // Tải mai qua employeeUserDetailsService.
+    // Loads mai through employeeUserDetailsService.
 }
 ```
 
-Spring Security Test sử dụng `WithUserDetailsSecurityContextFactory` để tạo context. Factory nhận ApplicationContext, phân giải một bean `UserDetailsService`, gọi `loadUserByUsername(value)`, rồi tạo `SecurityContext` với principal chính là `UserDetails` vừa tải. Danh sách authorities được lấy từ đối tượng đó.
+Spring Security Test uses `WithUserDetailsSecurityContextFactory` to create the context. The factory receives the `ApplicationContext`, resolves a `UserDetailsService` bean, calls `loadUserByUsername(value)`, and constructs a `SecurityContext` whose principal is the loaded `UserDetails`. Authorities are taken from that object.
 
 ```mermaid
 flowchart TD
     A["@WithUserDetails(value='mai', userDetailsServiceBeanName='employeeUserDetailsService')"] --> B["WithUserDetailsSecurityContextFactory"]
     B --> C["ApplicationContext"]
-    C --> D["Lấy bean theo tên"]
+    C --> D["Look up bean by name"]
     D --> E["employeeUserDetailsService"]
     E --> F["loadUserByUsername('mai')"]
-    F --> G["UserDetails và authorities"]
-    G --> H["Authentication đã xác thực"]
-    H --> I["SecurityContext của test"]
+    F --> G["UserDetails and authorities"]
+    G --> H["Authenticated Authentication"]
+    H --> I["Test SecurityContext"]
 ```
 
-Hai cách phân giải:
+Two resolution modes:
 
-| Cách khai báo | Cách chọn service |
+| Declaration | Service Selection |
 | --- | --- |
-| Không truyền `userDetailsServiceBeanName` | Phân giải bean theo kiểu `UserDetailsService` trong ApplicationContext |
-| Truyền `userDetailsServiceBeanName = "employeeUserDetailsService"` | Lấy bean theo tên đã chỉ định, bean đó phải triển khai `UserDetailsService` |
+| `userDetailsServiceBeanName` omitted | Resolves a bean by type `UserDetailsService` in the `ApplicationContext` |
+| `userDetailsServiceBeanName = "employeeUserDetailsService"` passed | Looks up the bean by that name; that bean must implement `UserDetailsService` |
 
-Nếu chỉ có một bean phù hợp, có thể không cần chỉ định tên. Khi có nhiều bean, chỉ rõ tên giúp ý định của test rõ ràng và tránh phụ thuộc vào lựa chọn mặc định.
+If only one matching bean exists, you can omit the name. When multiple beans exist, specifying the name makes the test's intent explicit and avoids relying on default selection.
 
-Các thuộc tính đáng chú ý:
+Key attributes:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 | --- | --- | --- |
-| `value` | `"user"` | Username được truyền vào `loadUserByUsername` |
-| `userDetailsServiceBeanName` | `""` | Rỗng nghĩa là phân giải service theo kiểu; có giá trị thì lấy bean theo tên |
-| `setupBefore` | `TestExecutionEvent.TEST_METHOD` | Thiết lập context trước giai đoạn `@BeforeEach` |
+| `value` | `"user"` | Username passed to `loadUserByUsername` |
+| `userDetailsServiceBeanName` | `""` | Empty means resolve service by type; non-empty looks up the bean by name |
+| `setupBefore` | `TestExecutionEvent.TEST_METHOD` | Sets up the context before `@BeforeEach` |
 
-## 3. Đặt tên bean để annotation sử dụng
+## 3. Naming Beans for the Annotation to Use
 
-### 3.1. Dùng `@Service("...")`
+### 3.1. Using `@Service("...")`
 
-Có thể gán tên bean tường minh ngay trên implementation:
+You can assign an explicit bean name directly on the implementation:
 
 ```java
 import org.springframework.security.core.userdetails.UserDetailsService;
@@ -89,13 +89,13 @@ class EmployeeUserDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String username) {
-        // Tìm nhân viên trong kho dữ liệu nội bộ.
-        // Trả về UserDetails hoặc ném UsernameNotFoundException.
+        // Look up employee in the internal data store.
+        // Return UserDetails or throw UsernameNotFoundException.
     }
 }
 ```
 
-Một service khác có thể dùng tên riêng:
+Another service can use its own name:
 
 ```java
 @Service("partnerUserDetailsService")
@@ -103,12 +103,12 @@ class PartnerUserDetailsService implements UserDetailsService {
 
     @Override
     public UserDetails loadUserByUsername(String username) {
-        // Tìm tài khoản đối tác trong nguồn dữ liệu riêng.
+        // Look up partner account in its separate data source.
     }
 }
 ```
 
-Test chọn đúng implementation:
+Tests select the exact implementation:
 
 ```java
 @Test
@@ -130,11 +130,11 @@ void loadsPartnerAccount() {
 }
 ```
 
-Hai service có thể cùng nhận username `mai` nhưng trả về principal và quyền khác nhau. Tên bean giúp test chỉ rõ nguồn danh tính mà nó muốn kiểm chứng.
+Both services may accept the username `mai` yet return different principals and permissions. The bean name lets the test specify which identity source it intends to verify.
 
-### 3.2. Dùng `@Bean`
+### 3.2. Using `@Bean`
 
-Nếu đăng ký service bằng Java configuration, tên phương thức `@Bean` mặc định là tên bean:
+When registering services via Java configuration, the `@Bean` method name is the default bean name:
 
 ```java
 @Configuration
@@ -159,25 +159,25 @@ class UserDetailsConfiguration {
 }
 ```
 
-Trong ví dụ, bean thứ nhất có tên `employeeUserDetailsService` theo tên phương thức; bean thứ hai có tên `partnerUserDetailsService` do thuộc tính `name` chỉ định. Có thể tham chiếu chúng trong `@WithUserDetails` bằng đúng các tên đó.
+In this example, the first bean is named `employeeUserDetailsService` from its method name; the second bean is named `partnerUserDetailsService` via the `name` attribute. You can reference them in `@WithUserDetails` using those exact names.
 
-Khi có alias, Spring cho phép phân giải qua tên alias đã đăng ký. Tuy nhiên, trong test nên ưu tiên tên bean chính thức, rõ nghĩa và ổn định, tránh dựa vào tên tự sinh từ class hoặc refactor tên phương thức `@Bean`.
+When aliases exist, Spring allows resolving via registered alias names. However, in tests prefer canonical, clear, and stable bean names, avoiding reliance on auto-generated class-derived names or refactoring `@Bean` method names.
 
-## 4. Chọn bean theo tên và phân giải theo kiểu khác nhau thế nào?
+## 4. How Selecting by Bean Name Differs from Resolution by Type
 
-Khi không truyền tên bean, factory cần lấy một bean `UserDetailsService` từ ApplicationContext. Nếu chỉ có một implementation, việc phân giải theo kiểu là rõ ràng. Nếu có nhiều implementation, Spring có thể báo `NoUniqueBeanDefinitionException` trừ khi cấu hình có một ứng viên ưu tiên như `@Primary`.
+When no bean name is passed, the factory must obtain a `UserDetailsService` bean from the `ApplicationContext`. If only one implementation exists, resolution by type is unambiguous. If multiple implementations exist, Spring throws `NoUniqueBeanDefinitionException` unless the configuration designates a preferred candidate such as `@Primary`.
 
-| Cấu hình ApplicationContext | Annotation không chỉ định tên | Annotation chỉ định tên |
+| `ApplicationContext` Configuration | Annotation Without Bean Name | Annotation With Bean Name |
 | --- | --- | --- |
-| Một `UserDetailsService` | Có thể phân giải duy nhất | Có thể dùng tên bean đó |
-| Hai service, không có `@Primary` | Mơ hồ, thường lỗi khi phân giải theo kiểu | Chọn đúng bean được nêu |
-| Hai service, một bean `@Primary` | Có thể lấy bean primary | Vẫn chọn bean theo tên được chỉ định |
-| Không có service trong context | Không thể phân giải | Không thể tìm tên bean được nêu |
-| Tên bean không tồn tại | Không áp dụng | Lỗi không tìm thấy bean |
+| One `UserDetailsService` | Resolves uniquely | Can use that bean's name |
+| Two services, no `@Primary` | Ambiguous, typically fails type resolution | Selects the exact named bean |
+| Two services, one `@Primary` bean | Picks the primary bean | Still selects the bean by the specified name |
+| No service in context | Cannot resolve | Cannot find the named bean |
+| Nonexistent bean name | Not applicable | Bean-not-found error |
 
-### Khi nào dùng `@Primary`?
+### When to Use `@Primary`?
 
-Nếu ứng dụng thực sự có một service mặc định cho phần lớn luồng xác thực, có thể đánh dấu nó:
+If the application genuinely has a default service for most authentication flows, you can mark it:
 
 ```java
 @Primary
@@ -187,11 +187,11 @@ class EmployeeUserDetailsService implements UserDetailsService {
 }
 ```
 
-Khi đó, phân giải theo kiểu `UserDetailsService` có thể chọn bean primary. Tuy vậy, test cần kiểm tra một nguồn tài khoản cụ thể vẫn nên ghi rõ `userDetailsServiceBeanName`. `@Primary` mô tả ứng viên mặc định của ApplicationContext; nó không thay thế ý định của một ca test cần kiểm chứng service khác.
+Then type resolution for `UserDetailsService` can select the primary bean. Even so, tests checking a specific account source should still specify `userDetailsServiceBeanName`. `@Primary` describes the `ApplicationContext`'s default candidate; it does not replace the explicit intent of a test case targeting a different service.
 
-### `@Qualifier` có tự chọn service cho annotation không?
+### Does `@Qualifier` Automatically Select a Service for the Annotation?
 
-`@Qualifier` hữu ích khi Spring inject một dependency vào constructor hoặc field:
+`@Qualifier` is useful when Spring injects a dependency into a constructor or field:
 
 ```java
 @Service
@@ -204,7 +204,7 @@ class AccountFacade {
 }
 ```
 
-Nhưng `@WithUserDetails` không đọc qualifier trên constructor hoặc field của lớp test để quyết định bean. Nếu annotation cần một implementation cụ thể, hãy chỉ định trực tiếp:
+However, `@WithUserDetails` does not inspect `@Qualifier` annotations on the test class's fields or constructors to pick a bean. If the annotation needs a specific implementation, declare it directly:
 
 ```java
 @WithUserDetails(
@@ -213,16 +213,16 @@ Nhưng `@WithUserDetails` không đọc qualifier trên constructor hoặc field
 )
 ```
 
-## 5. Ví dụ đầy đủ: hai UserDetailsService trong cùng context
+## 5. Complete Example: Two `UserDetailsService` Beans in the Same Context
 
-Giả sử ứng dụng quản lý cả nhân viên và đối tác. Hai kho dữ liệu có thể có cùng username nhưng quyền truy cập khác nhau:
+Suppose an application manages both employees and partners. Both stores may share the same username yet grant different permissions:
 
-| Nguồn tài khoản | Username | Principal | Authority |
+| Account Source | Username | Principal | Authorities |
 | --- | --- | --- | --- |
-| Nhân viên | `mai` | `EmployeePrincipal` | `report:read`, `ROLE_EMPLOYEE` |
-| Đối tác | `mai` | `PartnerPrincipal` | `partner:read` |
+| Employee | `mai` | `EmployeePrincipal` | `report:read`, `ROLE_EMPLOYEE` |
+| Partner | `mai` | `PartnerPrincipal` | `partner:read` |
 
-### 5.1. Hai service
+### 5.1. Two Services
 
 ```java
 @Service("employeeUserDetailsService")
@@ -266,9 +266,9 @@ class PartnerUserDetailsService implements UserDetailsService {
 }
 ```
 
-Các lớp `EmployeePrincipal` và `PartnerPrincipal` là những kiểu triển khai `UserDetails` của ứng dụng. Ví dụ giả định mỗi repository trả về `Optional` và factory `from` ánh xạ entity sang principal có authorities tương ứng.
+`EmployeePrincipal` and `PartnerPrincipal` are the application's custom `UserDetails` implementations. The example assumes each repository returns an `Optional` and the `from` factory maps the entity to a principal with the corresponding authorities.
 
-### 5.2. Test chọn từng service
+### 5.2. Tests Selecting Each Service
 
 ```java
 @SpringBootTest
@@ -306,11 +306,11 @@ class MultipleUserDetailsServiceTest {
 }
 ```
 
-Đây là ví dụ tập trung vào cơ chế chọn bean; trong dự án thực tế, `@SpringBootTest` phải nạp cả hai service, repository và dữ liệu có username `mai` trong cả hai nguồn. Nếu fixture được tạo trong `@BeforeEach`, cần chọn thời điểm thiết lập context phù hợp như phần 7.
+This example focuses on the bean-selection mechanism; in a real project, `@SpringBootTest` must load both services, repositories, and data containing username `mai` in both sources. If fixtures are created in `@BeforeEach`, select the appropriate context setup timing as shown in Section 7.
 
-## 6. Tích hợp với MockMvc: chứng minh chọn nhầm service sẽ đổi quyền
+## 6. Integrating with `MockMvc`: Proving the Wrong Service Changes Permissions
 
-Ta có thể kiểm chứng không chỉ kiểu principal mà còn cả quyền truy cập HTTP. Giả sử endpoint báo cáo yêu cầu `report:read`, trong khi endpoint đối tác yêu cầu `partner:read`.
+We can verify not only the principal type but also HTTP access permissions. Suppose the reports endpoint requires `report:read`, while the partner endpoint requires `partner:read`.
 
 ```java
 @RestController
@@ -348,7 +348,7 @@ class DirectorySecurityConfig {
 }
 ```
 
-Test:
+Tests:
 
 ```java
 @SpringBootTest
@@ -386,18 +386,18 @@ class DirectoryControllerSecurityTest {
 }
 ```
 
-Hai test dùng cùng username nhưng chọn hai bean khác nhau. Điều này thể hiện lý do tên bean quan trọng: **username không nhất thiết xác định duy nhất nguồn danh tính trong một hệ thống nhiều miền người dùng**.
+Both tests use the same username yet select two different beans. This demonstrates why bean names matter: **a username does not necessarily uniquely identify an identity source in a multi-domain user system**.
 
-## 7. Thời điểm gọi service và dữ liệu test
+## 7. Service Invocation Timing and Test Data
 
-`@WithUserDetails` cần gọi `loadUserByUsername` trong quá trình chuẩn bị test. Thuộc tính `setupBefore` quyết định thời điểm này:
+`@WithUserDetails` needs to invoke `loadUserByUsername` during test preparation. The `setupBefore` attribute determines this timing:
 
-| Giá trị | Thời điểm thiết lập context |
+| Value | Context Setup Timing |
 | --- | --- |
-| `TestExecutionEvent.TEST_METHOD` | Mặc định; trước giai đoạn `@BeforeEach` của JUnit |
-| `TestExecutionEvent.TEST_EXECUTION` | Sau `@BeforeEach`, ngay trước thân phương thức test |
+| `TestExecutionEvent.TEST_METHOD` | Default; before JUnit's `@BeforeEach` phase |
+| `TestExecutionEvent.TEST_EXECUTION` | After `@BeforeEach`, right before the test method body |
 
-Nếu tài khoản đã tồn tại sẵn trong database test, dùng mặc định thường phù hợp. Nếu test tạo dữ liệu trong `@BeforeEach`, hãy chọn `TEST_EXECUTION`:
+If the account already exists in the test database, the default is usually fine. If the test creates data inside `@BeforeEach`, choose `TEST_EXECUTION`:
 
 ```java
 @Test
@@ -407,11 +407,11 @@ Nếu tài khoản đã tồn tại sẵn trong database test, dùng mặc đị
     setupBefore = TestExecutionEvent.TEST_EXECUTION
 )
 void loadsUserAfterFixtureIsPrepared() {
-    // Fixture từ @BeforeEach đã được tạo trước khi service được gọi.
+    // Fixture from @BeforeEach has already been created before the service is called.
 }
 ```
 
-Ví dụ seed dữ liệu:
+Data seeding example:
 
 ```java
 @BeforeEach
@@ -424,26 +424,26 @@ void setUp() {
 }
 ```
 
-Đây chỉ là dữ liệu kiểm thử. Chuỗi `{noop}...` không phải cách lưu mật khẩu cho production. Nếu service chỉ cần tải `UserDetails`, mật khẩu trong fixture không được đưa qua `PasswordEncoder` để xác thực; hãy dùng giá trị giả an toàn và không tái sử dụng bí mật thật.
+This is test data only. The `{noop}...` string is not how passwords should be stored in production. If the service only needs to load `UserDetails`, the fixture's password is never passed through `PasswordEncoder` for authentication; use safe dummy values and never reuse real secrets.
 
-### Lưu ý về transaction
+### Transaction Notes
 
-Nếu test dùng `@Transactional`, fixture có thể được rollback sau mỗi test. Hãy bảo đảm repository đã flush hoặc transaction có thể đọc được dữ liệu do `@BeforeEach` tạo. Với `TEST_METHOD`, factory chạy trước `@BeforeEach`, vì thế dữ liệu chỉ được seed trong `@BeforeEach` sẽ chưa tồn tại khi service được gọi.
+If the test uses `@Transactional`, fixtures may be rolled back after each test. Ensure the repository has flushed or the transaction can read data created by `@BeforeEach`. With `TEST_METHOD`, the factory runs before `@BeforeEach`, so data seeded only in `@BeforeEach` will not exist yet when the service is called.
 
-Nếu seed bằng `@Sql`, script dữ liệu phải chạy trước thời điểm `@WithUserDetails` thiết lập context. Hãy kiểm tra thứ tự listener và cấu hình transaction của dự án; không giả định mọi script đều chạy trước mọi test execution listener.
+If seeding with `@Sql`, the data script must run before `@WithUserDetails` sets up the context. Verify listener ordering and transaction settings in your project; do not assume every script runs ahead of every test execution listener.
 
-## 8. Tên bean trong các loại test context
+## 8. Bean Names Across Test Context Types
 
-Tên bean chỉ có thể được phân giải nếu bean hiện diện trong **ApplicationContext đang chạy test**. Việc bean có trong ứng dụng production không có nghĩa mọi loại test đều nạp bean đó.
+A bean name can only be resolved if the bean is present in the **`ApplicationContext` running the test**. A bean existing in the production application does not mean every test slice loads that bean.
 
-| Loại test | Tình huống thường gặp | Cách xử lý |
+| Test Type | Common Situation | How to Handle |
 | --- | --- | --- |
-| `@SpringBootTest` | Nạp context ứng dụng rộng hơn, gồm service/repository theo cấu hình | Thích hợp để kiểm tra service thật cùng dữ liệu |
-| `@WebMvcTest` | Chỉ nạp MVC slice; service người dùng có thể không được tự động nạp | Dùng `@Import` để nạp service và dependency phù hợp, hoặc dùng test context riêng |
-| `@DataJpaTest` | Tập trung repository/JPA, không tự cấu hình đầy đủ web security | Phù hợp kiểm tra repository; nếu dùng annotation cần bảo đảm service bean có mặt |
-| `@ContextConfiguration` tùy chỉnh | Chỉ các cấu hình được khai báo mới được nạp | Đưa bean đúng tên vào context test |
+| `@SpringBootTest` | Loads a broader application context, including services/repositories per config | Suitable for testing real services with data |
+| `@WebMvcTest` | Loads only the MVC slice; user services may not be loaded automatically | Use `@Import` to bring in the service and needed dependencies, or use a dedicated test context |
+| `@DataJpaTest` | Focuses on repositories/JPA, does not configure full web security | Suitable for repository testing; if using the annotation, ensure the service bean is present |
+| Custom `@ContextConfiguration` | Only declared configurations are loaded | Include the bean with the exact name in the test context |
 
-Ví dụ khi dùng MVC slice:
+Example when using an MVC slice:
 
 ```java
 @WebMvcTest(DirectoryController.class)
@@ -453,30 +453,30 @@ Ví dụ khi dùng MVC slice:
     PartnerUserDetailsService.class
 })
 class DirectoryControllerSliceTest {
-    // Cần cung cấp/mock EmployeeRepository và PartnerRepository.
+    // Must provide/mock EmployeeRepository and PartnerRepository.
 }
 ```
 
-Trong dự án dùng Spring Boot 3.4 trở lên, có thể dùng `@MockitoBean` để thay dependency repository bằng mock; các phiên bản cũ thường sử dụng `@MockBean`. Điều quan trọng là service được chọn phải thực sự là bean trong slice và có dependency khả dụng. Nếu mục tiêu là truy vấn database thật, dùng `@SpringBootTest` với database test sẽ phù hợp hơn.
+In projects using Spring Boot 3.4 or later, `@MockitoBean` can replace repository dependencies with mocks; older versions typically use `@MockBean`. The key requirement is that the selected service actually exists as a bean in the slice with its dependencies available. If your goal is querying a real database, `@SpringBootTest` with a test database is usually more appropriate.
 
-### Ứng dụng Reactive
+### Reactive Applications
 
-`@WithUserDetails` được thiết kế để gọi interface đồng bộ `UserDetailsService`. Nếu ứng dụng WebFlux vẫn có bean `UserDetailsService` đồng bộ, annotation có thể được dùng trong test Reactive khi Spring Security Test đã tích hợp listener chuyển security context vào Reactor Context. Tuy nhiên, nếu ứng dụng chỉ cung cấp `ReactiveUserDetailsService` (trả về `Mono<UserDetails>`), factory của `@WithUserDetails` không thể tự gọi bean đó.
+`@WithUserDetails` is designed to invoke the synchronous `UserDetailsService` interface. If a WebFlux application still has a synchronous `UserDetailsService` bean, the annotation can be used in Reactive tests when Spring Security Test has registered the listener that transfers the security context into the Reactor Context. However, if the application provides only `ReactiveUserDetailsService` (returning `Mono<UserDetails>`), `@WithUserDetails`'s factory cannot invoke that bean automatically.
 
-Với trường hợp reactive-only, hãy dùng `WebTestClient` cùng `SecurityMockServerConfigurers.mockUser(...)` để mô phỏng danh tính khi kiểm tra authorization, hoặc viết fixture/test chuyên biệt cho `ReactiveUserDetailsService` và `ReactiveAuthenticationManager` nếu muốn kiểm tra việc tải và xác thực người dùng thực sự. Không nên chặn một luồng reactive bằng `block()` chỉ để đáp ứng annotation đồng bộ.
+For reactive-only applications, use `WebTestClient` with `SecurityMockServerConfigurers.mockUser(...)` to simulate an identity when testing authorization, or write dedicated fixtures/tests for `ReactiveUserDetailsService` and `ReactiveAuthenticationManager` to test real user loading and authentication. Never block a reactive stream with `block()` just to satisfy a synchronous annotation.
 
-## 9. Phân biệt tên bean với tên class và qualifier
+## 9. Distinguishing Bean Names from Class Names and Qualifiers
 
-Ba khái niệm thường bị nhầm:
+Three concepts are often confused:
 
-| Khái niệm | Ví dụ | Có dùng trực tiếp trong `userDetailsServiceBeanName`? |
+| Concept | Example | Used Directly in `userDetailsServiceBeanName`? |
 | --- | --- | --- |
-| Tên bean | `employeeUserDetailsService` | Có |
-| Tên class | `EmployeeUserDetailsService` | Không, trừ khi vô tình trùng tên bean |
-| Tên interface | `UserDetailsService` | Không; đây là kiểu để phân giải theo type |
-| Qualifier trên dependency injection | `@Qualifier("employeeUserDetailsService")` | Không; annotation cần tên bean riêng |
+| Bean name | `employeeUserDetailsService` | Yes |
+| Class name | `EmployeeUserDetailsService` | No, unless it happens to match the bean name |
+| Interface name | `UserDetailsService` | No; that is the type used for type-based resolution |
+| Dependency injection qualifier | `@Qualifier("employeeUserDetailsService")` | No; the annotation requires the bean's own name |
 
-Khi dùng `@Service` không truyền tên, Spring thường tạo tên bean theo quy tắc đặt tên component, ví dụ `employeeUserDetailsService`. Tuy nhiên, refactor class có thể làm tên tự sinh đổi theo. Đối với test quan trọng, tên bean tường minh giúp ổn định hơn:
+When `@Service` is used without an argument, Spring typically generates a bean name using component naming rules, such as `employeeUserDetailsService`. However, refactoring the class name can change the auto-generated name. For important tests, an explicit bean name is more stable:
 
 ```java
 @Service("employeeUserDetailsService")
@@ -485,7 +485,7 @@ class EmployeeUserDetailsService implements UserDetailsService {
 }
 ```
 
-Sau đó dùng chính chuỗi:
+Then use that exact string:
 
 ```java
 @WithUserDetails(
@@ -494,67 +494,67 @@ Sau đó dùng chính chuỗi:
 )
 ```
 
-Không truyền tên class hoặc tên package vào thuộc tính này.
+Do not pass a class name or package name into this attribute.
 
-## 10. Giới hạn: @WithUserDetails không chạy luồng xác thực
+## 10. Limitation: `@WithUserDetails` Does Not Run the Authentication Flow
 
-Dù gọi `UserDetailsService` thật, `@WithUserDetails` **không** gọi `AuthenticationManager` hay `AuthenticationProvider` để kiểm tra mật khẩu. Factory lấy `UserDetails` rồi tạo authentication cho test. Vì vậy:
+Even though it calls a real `UserDetailsService`, `@WithUserDetails` **does not** invoke `AuthenticationManager` or `AuthenticationProvider` to check passwords. The factory takes the `UserDetails` and builds an authentication for the test. Therefore:
 
-| Nội dung | `@WithUserDetails` có kiểm chứng? |
+| Aspect | Verified by `@WithUserDetails`? |
 | --- | --- |
-| Chọn đúng bean `UserDetailsService` | Có |
-| Gọi `loadUserByUsername` với username đã khai báo | Có |
-| Principal tùy biến và authorities service trả về | Có |
-| Endpoint được phép/từ chối với authorities đó | Có, nếu security chain thật được áp dụng |
-| Mật khẩu đầu vào khớp password hash | Không |
-| `PasswordEncoder.matches` được gọi | Không |
-| Authentication provider xử lý tài khoản disabled/locked | Không |
-| JWT signature, issuer, audience hoặc expiry được xác minh | Không |
+| Selecting the right `UserDetailsService` bean | Yes |
+| Calling `loadUserByUsername` with the declared username | Yes |
+| Custom principal and authorities returned by the service | Yes |
+| Endpoint allowed/denied with those authorities | Yes, provided the real security chain is applied |
+| Input password matches password hash | No |
+| `PasswordEncoder.matches` is invoked | No |
+| Authentication provider handling of disabled/locked accounts | No |
+| JWT signature, issuer, audience, or expiry verified | No |
 
-Nếu cần kiểm chứng đăng nhập, hãy gửi credential qua endpoint hoặc gọi luồng xác thực thực tế trong test tích hợp. Nếu cần kiểm tra JWT, dùng mock JWT cho authorization và test riêng `JwtDecoder`/converter hoặc cấu hình Resource Server để xác minh token.
+If you need to verify login, submit credentials to the endpoint or invoke the real authentication flow in an integration test. If you need to test JWTs, use mock JWTs for authorization and separately test `JwtDecoder`/converters or Resource Server configuration for token validation.
 
-## 11. Lỗi thường gặp và cách chẩn đoán
+## 11. Common Errors and How to Diagnose Them
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Error | Cause | How to Fix |
 | --- | --- | --- |
-| `NoUniqueBeanDefinitionException` | Nhiều `UserDetailsService` và không có ứng viên mặc định duy nhất | Truyền `userDetailsServiceBeanName` |
-| `NoSuchBeanDefinitionException` | Tên bean sai hoặc bean không nằm trong test context | Kiểm tra tên `@Service`/`@Bean` và cấu hình test |
-| `UsernameNotFoundException` | Service được chọn không tìm thấy username trong nguồn dữ liệu đó | Kiểm tra dữ liệu và đúng miền tài khoản |
-| Test lỗi trước khi chạy thân phương thức | Factory không tạo được SecurityContext | Đọc stack trace ở giai đoạn setup, không coi là HTTP 401 |
-| Lấy nhầm principal cùng username | Chọn nhầm service bean | Chỉ rõ bean name và assertion kiểu principal |
-| `@Qualifier` không giải quyết lỗi mơ hồ của annotation | Factory không lấy qualifier từ field/constructor test | Dùng `userDetailsServiceBeanName` |
-| Bean có trong production nhưng không có trong `@WebMvcTest` | MVC slice không nạp service | Import bean và cung cấp dependency |
-| Fixture trong `@BeforeEach` chưa tồn tại khi service chạy | Dùng mặc định `TEST_METHOD` | Chọn `TEST_EXECUTION` |
-| Authorities không đúng mong đợi | Service ánh xạ quyền từ dữ liệu khác quy ước | Assert `getAuthorities()` sau khi tải |
-| Nghĩ mật khẩu đã được xác minh | Nhầm tải principal với AuthenticationManager | Viết test riêng cho quy trình đăng nhập |
+| `NoUniqueBeanDefinitionException` | Multiple `UserDetailsService` beans and no single default candidate | Pass `userDetailsServiceBeanName` |
+| `NoSuchBeanDefinitionException` | Wrong bean name or bean is absent from test context | Check `@Service`/`@Bean` name and test configuration |
+| `UsernameNotFoundException` | Selected service cannot find the username in that data source | Check test data and ensure the right account domain |
+| Test fails before running the method body | Factory failed to build `SecurityContext` | Read the setup stack trace; do not treat it as HTTP 401 |
+| Wrong principal loaded for the same username | Wrong service bean selected | Specify the bean name and assert the principal type |
+| `@Qualifier` does not resolve annotation ambiguity | Factory does not read qualifiers from test fields/constructors | Use `userDetailsServiceBeanName` |
+| Bean exists in production but missing in `@WebMvcTest` | MVC slice does not load services | Import the bean and provide its dependencies |
+| Fixture in `@BeforeEach` does not exist when service runs | Using default `TEST_METHOD` | Choose `TEST_EXECUTION` |
+| Authorities do not match expectations | Service maps permissions from data using a different convention | Assert `getAuthorities()` after loading |
+| Assuming password was verified | Confusing principal loading with `AuthenticationManager` | Write dedicated tests for the login process |
 
-Khi debug, đi theo thứ tự: **tên bean có phân giải được không → service nào được gọi → username có tồn tại trong nguồn đó không → principal và authorities trả về là gì → request có đi qua security chain cần kiểm tra không**. Trình tự này thường xác định được nguyên nhân nhanh hơn việc thay đổi annotation ngẫu nhiên.
+When debugging, follow this order: **can the bean name be resolved → which service is called → does the username exist in that source → what principal and authorities are returned → does the request traverse the security chain under test**. This sequence usually pinpoints the root cause faster than changing annotations at random.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercise
 
-Một ứng dụng có hai miền người dùng:
+An application has two user domains:
 
-- Nhân viên: bean `employeeUserDetailsService`, username `linh`, authority `report:read`.
-- Đối tác: bean `partnerUserDetailsService`, username `linh`, authority `partner:read`.
+- Employee: bean `employeeUserDetailsService`, username `linh`, authority `report:read`.
+- Partner: bean `partnerUserDetailsService`, username `linh`, authority `partner:read`.
 
-Các endpoint:
+Endpoints:
 
-- `GET /employee/reports` yêu cầu `report:read`.
-- `GET /partner/records` yêu cầu `partner:read`.
+- `GET /employee/reports` requires `report:read`.
+- `GET /partner/records` requires `partner:read`.
 
-Hãy thực hiện:
+Complete the following:
 
-1. Khai báo hai bean `UserDetailsService` có tên tường minh.
-2. Viết test `@WithUserDetails(value = "linh", userDetailsServiceBeanName = "employeeUserDetailsService")`; kiểm tra principal nhân viên và endpoint báo cáo.
-3. Viết test chọn `partnerUserDetailsService`; xác nhận cùng username nhưng principal/authority thuộc miền đối tác.
-4. Bỏ thuộc tính bean name khi context có hai service và quan sát lỗi phân giải; sau đó thêm `@Primary` cho service mặc định và so sánh.
-5. Đặt `@WithUserDetails` trên lớp, rồi ghi đè ở một phương thức bằng bean còn lại.
-6. Seed dữ liệu trong `@BeforeEach`, so sánh `TEST_METHOD` với `TEST_EXECUTION`.
-7. Tạo username chỉ tồn tại trong kho nhân viên nhưng chọn service đối tác; giải thích vì sao lỗi xảy ra khi thiết lập context thay vì trả HTTP 401.
-8. Viết test đăng nhập riêng để kiểm chứng mật khẩu sai; không dùng `@WithUserDetails` làm bằng chứng cho bước kiểm tra mật khẩu.
+1. Declare two `UserDetailsService` beans with explicit names.
+2. Write a test `@WithUserDetails(value = "linh", userDetailsServiceBeanName = "employeeUserDetailsService")`; verify the employee principal and the reports endpoint.
+3. Write a test selecting `partnerUserDetailsService`; confirm the same username yields a principal and authority belonging to the partner domain.
+4. Remove the bean name attribute when the context has both services and observe the resolution error; then add `@Primary` to the default service and compare.
+5. Place `@WithUserDetails` on the class, then override it on one method using the other bean.
+6. Seed data in `@BeforeEach` and compare `TEST_METHOD` against `TEST_EXECUTION`.
+7. Create a username that exists only in the employee store while selecting the partner service; explain why the error occurs during context setup instead of returning HTTP 401.
+8. Write a separate login test verifying wrong passwords; do not use `@WithUserDetails` as evidence of password verification.
 
-**Câu hỏi tự kiểm tra:** Nếu hai bean đều tìm được username `linh`, `@WithUserDetails("linh")` có bảo đảm lấy đúng principal nhân viên không? **Không.** Khi có nhiều bean cùng kiểu, cần chỉ định bean bằng `userDetailsServiceBeanName` hoặc cấu hình một bean mặc định duy nhất theo cơ chế phân giải của Spring.
+**Self-check question:** If both beans can find username `linh`, does `@WithUserDetails("linh")` guarantee loading the employee principal? **No.** When multiple beans of the same type exist, specify the bean with `userDetailsServiceBeanName` or configure a single default bean according to Spring's resolution rules.
 
-## 13. Ghi nhớ
+## 13. Takeaway
 
-`@WithUserDetails` dùng `UserDetailsService` trong ApplicationContext để tải principal và authorities theo username. Khi có nhiều implementation, hãy đặt tên bean rõ ràng bằng `@Service("...")` hoặc `@Bean(name = "...")`, sau đó chỉ định `userDetailsServiceBeanName` trong annotation. Không nhầm tên bean với tên class hoặc `@Qualifier`; nếu fixture được tạo trong `@BeforeEach`, cân nhắc `setupBefore = TEST_EXECUTION`. Cơ chế này kiểm chứng việc tải người dùng và phân quyền sau khi context được tạo, nhưng không thay thế test xác thực mật khẩu, AuthenticationManager hay JWT decoder.
+`@WithUserDetails` uses a `UserDetailsService` in the `ApplicationContext` to load a principal and authorities by username. When multiple implementations exist, give beans clear names via `@Service("...")` or `@Bean(name = "...")`, then specify `userDetailsServiceBeanName` in the annotation. Do not confuse bean names with class names or `@Qualifier`; if fixtures are created in `@BeforeEach`, consider `setupBefore = TEST_EXECUTION`. This mechanism verifies user loading and authorization once the context is built, but does not replace tests for password authentication, `AuthenticationManager`, or a JWT decoder.

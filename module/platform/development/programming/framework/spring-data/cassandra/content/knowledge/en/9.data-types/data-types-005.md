@@ -1,19 +1,19 @@
-# Giới hạn kích thước và chi phí cập nhật collection
+# Collection Size Limits and Update Costs
 
-> **Chương:** Kiểu dữ liệu  
-> **Công nghệ:** Apache Cassandra, CQL, Spring Data Cassandra và Java driver.  
-> **Trọng tâm:** chọn `list`, `set`, `map` đúng mục đích; kiểm soát kích thước và tốc độ cập nhật; nhận diện chi phí tombstone, compaction; biết khi nào cần mô hình hóa từng phần tử thành hàng riêng.
+> **Chapter:** Data Types  
+> **Technologies:** Apache Cassandra, CQL, Spring Data Cassandra, and Java Driver.  
+> **Focus:** choosing `list`, `set`, and `map` for the right purpose; controlling size and update rates; recognizing tombstone and compaction costs; knowing when to model each element as a separate row.
 
-## 1. Bài toán: trạng thái thiết bị và dòng sự kiện
+## 1. Problem Statement: Device State and Event Streams
 
-Giả sử hệ thống IoT có hai yêu cầu:
+Suppose an IoT system has two requirements:
 
-- Hiển thị trạng thái một thiết bị, gồm 5–20 nhãn (ví dụ `outdoor`, `critical`), một nhóm thuộc tính nhỏ như `firmware`, `zone`, `owner` và thời điểm hoạt động cuối.
-- Lưu hàng chục nghìn sự kiện mỗi ngày, cho phép xem 50 sự kiện mới nhất theo thiết bị/ngày và phân trang những sự kiện cũ hơn.
+- Display a device's state, including 5–20 tags (e.g., `outdoor`, `critical`), a small set of attributes such as `firmware`, `zone`, and `owner`, and the last active timestamp.
+- Store tens of thousands of events per day, supporting fetching the 50 most recent events by device/day and paginating through older events.
 
-Hai yêu cầu đều chứa “nhiều giá trị”, nhưng chỉ yêu cầu đầu phù hợp với collection trong một row. Nhu cầu thứ hai tăng liên tục theo thời gian và cần khóa phân vùng, thứ tự cùng paging riêng.
+Both requirements involve "multiple values," yet only the first fits a collection in a single row. The second grows continuously over time and requires its own partition key, ordering, and pagination.
 
-Một bảng trạng thái minh họa:
+An illustrative status table:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS telemetry
@@ -28,82 +28,82 @@ CREATE TABLE IF NOT EXISTS telemetry.device_snapshot (
 );
 ~~~
 
-`SimpleStrategy` với RF=1 chỉ dùng cho môi trường học tập một node. Sản xuất nhiều node thường dùng `NetworkTopologyStrategy` với replication factor dựa trên topology thực tế.
+`SimpleStrategy` with RF=1 is only for single-node learning environments. Multi-node production clusters normally use `NetworkTopologyStrategy` with replication factors aligned to the actual topology.
 
-Ở bảng này, `device_id` là partition key, giúp đọc trạng thái một thiết bị hiệu quả. Các collection cần được **giới hạn số phần tử, kích thước value và tần suất thay đổi**. Nếu cứ nối sự kiện vào `recent_event_ids` mà không có giới hạn, collection trở thành kho lịch sử không kiểm soát.
+In this table, `device_id` is the partition key, making single-device state lookups efficient. Collections must be **bounded in element count, value size, and mutation frequency**. Continuously appending events to `recent_event_ids` without a cap turns the collection into an unbounded history store.
 
-**Ý chính:** collection rất hữu ích cho một **nhóm dữ liệu nhỏ có giới hạn** gắn với row chủ, nhưng không thay thế bảng Cassandra được thiết kế theo access pattern.
+**Key takeaway:** collections are useful for a **small, bounded group of data** attached to a parent row, but they do not replace a Cassandra table designed around access patterns.
 
-## 2. Học xong bài này bạn làm được gì?
+## 2. What You Will Learn in This Lesson
 
-Bạn sẽ có thể giải thích:
+You will be able to explain:
 
-1. Khi nào nên chọn `set<T>`, `map<K,V>`, `list<T>` hoặc `frozen<...>`.
-2. Vì sao giới hạn kích thước lý thuyết không phải ngưỡng an toàn cho dữ liệu production.
-3. Partial update khác gì với việc ghi lại cả collection.
-4. Vì sao xóa phần tử, TTL và ghi đè collection có thể tạo tombstone gây chậm đọc.
-5. Vì sao `list` thường không phù hợp để lưu event log hoặc làm queue.
-6. Spring Data Cassandra ánh xạ Java collections ra sao và khi nào nên dùng `CqlSession` cho mutation cụ thể.
-7. Cách thiết kế bảng thay thế có partition key, clustering columns và paging.
-8. Những chỉ số cần đo trước khi chọn collection cho sản phẩm thật.
+1. When to choose `set<T>`, `map<K,V>`, `list<T>`, or `frozen<...>`.
+2. Why theoretical size limits are not safe thresholds for production data.
+3. How partial updates differ from rewriting an entire collection.
+4. Why element deletions, TTLs, and collection overwrites generate tombstones that slow down reads.
+5. Why `list` is usually unsuitable for storing event logs or acting as a queue.
+6. How Spring Data Cassandra maps Java collections and when to use `CqlSession` for targeted mutations.
+7. How to design an alternative table with partition keys, clustering columns, and paging.
+8. Which metrics to measure before choosing a collection in a production system.
 
-Những kết luận cần dựa trên **workload, dữ liệu và phiên bản Cassandra/driver thật**, không dựa vào việc một câu CQL có chạy thành công trên vài bản ghi mẫu hay không.
+Conclusions must be grounded in **actual workloads, data, and Cassandra/driver versions**, not merely whether a CQL statement executes cleanly on a few sample rows.
 
-## 3. Ba loại collection và đặc điểm lưu trữ
+## 3. The Three Collection Types and Storage Characteristics
 
-| Kiểu CQL | Tính chất | Ví dụ phù hợp | Tín hiệu nên tránh |
+| CQL Type | Characteristics | Suitable Examples | Warning Signs to Avoid |
 | --- | --- | --- | --- |
-| `set<text>` | Giá trị không trùng nhau; không có thứ tự nghiệp vụ | Tag của thiết bị | Nhiều trăm nghìn ID, cần thời điểm tạo từng tag |
-| `map<text,text>` | Tra entry bằng key trong một collection | 10–30 thuộc tính hiển thị | Key tăng theo timestamp hoặc cần query các thiết bị theo value |
-| `list<uuid>` | Có thứ tự, cho phép trùng phần tử | Danh sách rất ngắn, ít writer | Log sự kiện dài, queue, nhiều writer cùng append |
-| `frozen<map<...>>` | Cả collection là một giá trị khi ghi | Cấu hình nhỏ được thay nguyên khối | Cập nhật một key mỗi giây trong map lớn |
+| `set<text>` | Deduplicated values; no business-level ordering | Device tags | Hundreds of thousands of IDs, or needing per-tag creation timestamps |
+| `map<text,text>` | Key-based entry lookup within a collection | 10–30 display attributes | Timestamp-based keys or needing to query devices by value |
+| `list<uuid>` | Ordered, allows duplicate elements | Very short lists with few writers | Long event logs, queues, multiple concurrent writers appending |
+| `frozen<map<...>>` | Entire collection stored/written as one value | Small configurations replaced wholesale | Updating a single key every second in a large map |
 
-Collection **non-frozen** thường được lưu dưới dạng multi-cell, cho phép Cassandra cập nhật/xóa entry riêng lẻ với những thao tác CQL được hỗ trợ. Lợi ích này không đồng nghĩa cập nhật miễn phí: nhiều lần thay đổi cùng collection vẫn tạo mutation, SSTable, tombstone và chi phí hòa giải khi đọc.
+**Non-frozen** collections are generally stored as multi-cell structures, allowing Cassandra to update or delete individual entries via supported CQL operations. That convenience does not mean updates are free: repeated changes to the same collection still create mutations, SSTables, tombstones, and read-time reconciliation overhead.
 
-Collection **frozen** được xử lý như một giá trị nguyên khối: việc sửa một phần tử thường đòi hỏi thay toàn bộ giá trị. Frozen hữu ích cho một cấu trúc nhỏ, bất biến hoặc được lưu theo version; không tự động tốt hơn cho collection lớn.
+**Frozen** collections are treated as a monolithic value: modifying a single element typically requires rewriting the entire value. `frozen` is useful for small, immutable, or versioned structures; it is not automatically better for large collections.
 
-### Không nhầm tính duy nhất với tính đúng nghiệp vụ
+### Do Not Confuse Uniqueness with Business Correctness
 
-`set` không chứa phần tử trùng, nhưng điều đó **không** cung cấp giao dịch exactly-once cho cả pipeline. `map` có một entry cho mỗi key, nhưng hai writer cùng sửa một key vẫn có thể ghi đè nhau. `list` cho phép trùng, nên retry append sau timeout có thể tạo cùng ID hai lần.
+`set` prevents duplicate elements, yet **does not** provide exactly-once semantics for an entire pipeline. `map` keeps one entry per key, yet two writers updating the same key can still overwrite each other. `list` allows duplicates, so retrying an append after a timeout can insert the same ID twice.
 
-## 4. Giới hạn kích thước: có nhiều ngưỡng phải xét
+## 4. Size Limits: Multiple Thresholds to Consider
 
-Không nên chốt “collection nhỏ” chỉ bằng số lượng phần tử. Một map có 10 entry mà mỗi value là JSON 2 MB có thể nặng hơn map có 2.000 cặp giá trị vài byte. Cũng không nên dùng giới hạn lý thuyết của cell/protocol làm dung lượng mục tiêu: ngưỡng an toàn vận hành thường thấp hơn nhiều và phụ thuộc workload.
+Do not judge a "small collection" by element count alone. A map of 10 entries where each value is a 2 MB JSON blob can be heavier than a map of 2,000 entries holding a few bytes each. Likewise, never treat theoretical protocol or cell limits as target capacity: safe operational thresholds are far lower and depend on the workload.
 
-Các đại lượng cần thống kê:
+Metrics to profile:
 
-- **Số phần tử:** trung bình, P95, P99 và lớn nhất trên từng thiết bị/tenant.
-- **Độ lớn:** byte của key/value, kích thước row sau serialization, tổng byte/partition.
-- **Tốc độ thay đổi:** số cập nhật/giây, tỷ lệ thêm, thay, xóa; lượng đỉnh.
-- **Độ bền lưu:** TTL, retention và compaction strategy.
-- **Đường đọc:** luôn lấy toàn collection hay chỉ cần một entry/field?
-- **Mẫu đồng thời:** bao nhiêu writer cùng sửa row, cùng key?
-- **Replication/consistency:** chi phí cập nhật và đọc qua nhiều replica.
-- **Nhu cầu truy vấn:** có cần lọc, sắp xếp hoặc phân trang theo từng entry?
+- **Element count:** average, P95, P99, and maximum per device/tenant.
+- **Byte size:** key/value bytes, serialized row size, total bytes per partition.
+- **Mutation rate:** updates/second; ratio of adds, replacements, and deletes; peak bursts.
+- **Retention:** TTL, retention policies, and compaction strategy.
+- **Read paths:** do queries always fetch the entire collection or only one entry/field?
+- **Concurrency pattern:** how many writers update the same row or key concurrently?
+- **Replication/consistency:** write and read overhead across replicas.
+- **Query requirements:** do you need filtering, sorting, or pagination per entry?
 
-Một ví dụ **ngân sách nghiệp vụ**, không phải hard limit của Cassandra:
+An illustrative **business budget**—not a Cassandra hard limit:
 
-| Field | Ngưỡng giả định | Giải thích |
+| Field | Assumed Threshold | Rationale |
 | --- | --- | --- |
-| `tags` | Tối đa 20 phần tử, mỗi tag ≤ 64 ký tự | Danh mục nhãn nhỏ |
-| `labels` | Tối đa 32 key; mỗi value ≤ 256 ký tự | Metadata hiện tại, không chứa lịch sử |
-| `recent_event_ids` | Tối đa 10 ID và cập nhật hiếm | Dùng làm shortcut, không làm nguồn event |
-| Event history | Hàng chục nghìn/ngày | Phải lưu thành các row theo bucket thời gian |
+| `tags` | Max 20 elements, each tag ≤ 64 characters | Small tag catalog |
+| `labels` | Max 32 keys; each value ≤ 256 characters | Current metadata, no history |
+| `recent_event_ids` | Max 10 IDs, rarely updated | Used as a UI shortcut, not an event store |
+| Event history | Tens of thousands/day | Must be stored as rows in time-bucketed partitions |
 
-Nếu số ký tự được giới hạn, vẫn cần chú ý **độ dài byte UTF-8**: ký tự tiếng Việt và emoji có thể chiếm nhiều byte. Ngưỡng maxCount hoặc maxValue phải được thực thi ở mọi luồng nhập liệu, không chỉ ở REST controller.
+Even when character count is capped, watch **UTF-8 byte length**: Vietnamese characters and emojis occupy multiple bytes. `maxCount` or `maxValue` limits must be enforced on every ingestion path, not just in REST controllers.
 
-### Ước lượng sơ bộ
+### Rough Size Estimate
 
-Một thiết bị có 1.000 metadata entry. Mỗi key 20 byte và mỗi value 200 byte:
+A device has 1,000 metadata entries, with average 20-byte keys and 200-byte values:
 
 ~~~text
-Raw key/value bytes = 1.000 × (20 + 200)
-                    = 220.000 byte ≈ 214,8 KiB
+Raw key/value bytes = 1,000 × (20 + 200)
+                    = 220,000 bytes ≈ 214.8 KiB
 ~~~
 
-Con số này chưa gồm cell metadata, tombstone, SSTable, replication, compaction, serialization/network framing và overhead trong JVM. Để đánh giá an toàn, phải đo khi đọc và khi có update/delete trên dữ liệu đại diện.
+This excludes cell metadata, tombstones, SSTable overhead, replication, compaction, serialization/network framing, and JVM heap overhead. To validate safety, measure during reads and mixed update/delete workloads on representative data.
 
-## 5. Tạo dữ liệu mẫu
+## 5. Creating Sample Data
 
 ~~~sql
 INSERT INTO telemetry.device_snapshot (
@@ -120,7 +120,7 @@ INSERT INTO telemetry.device_snapshot (
 );
 ~~~
 
-Đọc trạng thái theo đúng partition key:
+Reading state via the partition key:
 
 ~~~sql
 SELECT tags, labels, recent_event_ids, last_seen
@@ -128,11 +128,11 @@ FROM telemetry.device_snapshot
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Với query này, Cassandra xác định được partition. Nhưng muốn “tìm mọi thiết bị có tag `outdoor`” là một access pattern khác. Việc có cột `tags` không khiến Cassandra tự tra cứu hiệu quả toàn cluster. Khi thực sự cần, phải cân nhắc bảng đọc theo tag hoặc index phù hợp với phiên bản/nền tảng đang dùng và được kiểm thử bằng dữ liệu thật.
+With this query, Cassandra pinpoints the partition. However, "find every device with tag `outdoor`" is a different access pattern. Having a `tags` column does not make Cassandra search cluster-wide efficiently. When genuinely needed, evaluate a tag-keyed read table or an index appropriate to your platform/version and test it on realistic data.
 
-## 6. Partial update trên set
+## 6. Partial Updates on `set`
 
-Thêm một nhãn:
+Adding a tag:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -140,7 +140,7 @@ SET tags = tags + {'maintenance'}
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Xóa một nhãn:
+Removing a tag:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -148,19 +148,19 @@ SET tags = tags - {'active'}
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-**Lợi ích:** thao tác nhắm tới phần tử tương ứng, tránh việc ứng dụng tải toàn bộ set rồi thay nguyên collection mỗi lần. Tuy nhiên:
+**Benefit:** the operation targets only the relevant element, avoiding loading and rewriting the entire set each time. However:
 
-- Xóa phần tử tạo thông tin xóa (tombstone) phải được hợp nhất trong quá trình đọc/compaction.
-- Thêm/xóa cùng tag liên tục vẫn tạo mutation; một set cuối cùng chỉ có vài phần tử có thể từng trải qua rất nhiều thay đổi.
-- Set không bảo đảm thứ tự hiển thị, thời điểm thêm hoặc “tag được gắn trước/sau”. Nếu cần thông tin thời gian cho từng tag, nên mô hình hóa riêng.
-- Retry với cùng tag có kết quả logic không trùng ở set, nhưng vẫn phải phân tích timestamp, TTL, cạnh tranh và các tác động ngoài Cassandra.
-- Quy tắc max 20 tag không tự được database bảo đảm khi nhiều writer cùng kiểm tra số phần tử rồi thêm.
+- Removing elements generates deletion markers (tombstones) that must be reconciled during reads and compaction.
+- Repeatedly adding and removing the same tag still writes mutations; a set currently holding only a few items may carry heavy mutation history.
+- A set does not preserve display order, insertion timestamps, or "which tag was added first." If per-tag timestamps are needed, model them separately.
+- Retrying with the same tag yields deduplicated logical state in the set, yet you still must reason about timestamps, TTLs, contention, and side effects outside Cassandra.
+- A "max 20 tags" invariant is not automatically enforced by the database when concurrent writers check the count and insert simultaneously.
 
-Set phù hợp với nhóm tag nhỏ, không phải tập hàng triệu event ID.
+A `set` works well for small tag lists, not millions of event IDs.
 
-## 7. Partial update trên map và lỗi mất cập nhật
+## 7. Partial Updates on `map` and Lost-Update Bugs
 
-Ghi một entry:
+Writing one entry:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -168,7 +168,7 @@ SET labels['firmware'] = '1.2.4'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Thêm/cập nhật một số entry:
+Adding/updating multiple entries:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -179,7 +179,7 @@ SET labels = labels + {
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Xóa một entry:
+Deleting one entry:
 
 ~~~sql
 DELETE labels['zone']
@@ -187,25 +187,25 @@ FROM telemetry.device_snapshot
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Với non-frozen map, partial update hữu ích khi các writer sửa những key khác nhau. So sánh:
+With non-frozen maps, partial updates are valuable when concurrent writers touch different keys. Compare:
 
 ~~~text
-Ban đầu labels = {firmware: 1.2.3}
+Initially labels = {firmware: 1.2.3}
 
-Writer A đọc toàn bộ map, thêm owner=ops
-Writer B đọc toàn bộ map, thêm zone=south
+Writer A reads the full map, adds owner=ops
+Writer B reads the full map, adds zone=south
 
-A save toàn map: {firmware:1.2.3, owner:ops}
-B save toàn map: {firmware:1.2.3, zone:south}
+A saves full map: {firmware:1.2.3, owner:ops}
+B saves full map: {firmware:1.2.3, zone:south}
 ~~~
 
-Nếu B ghi đè toàn map sau A, entry `owner` có thể mất. Mỗi writer dùng CQL cập nhật **đúng key của mình** thường tránh được việc thay thế những entry không liên quan. Tuy vậy hai writer **cùng sửa `firmware`** vẫn có xung đột; partial update không tự biến cập nhật thành transaction hoặc compare-and-swap.
+If B overwrites the whole map after A, the `owner` entry can be lost. Having each writer run CQL targeting **only its own key** avoids clobbering unrelated entries. Still, two writers **modifying `firmware` concurrently** will conflict; partial updates do not turn mutations into transactions or compare-and-swap operations.
 
-Một map với key được đặt theo timestamp (ví dụ `reading_2026_11_25_08_00`) sẽ liên tục tăng cardinality. Đó là dấu hiệu dữ liệu nên chuyển sang bảng time series với clustering key thay vì tiếp tục nới giới hạn map.
+A map whose keys are timestamps (e.g., `reading_2026_11_25_08_00`) grows unboundedly in cardinality. That is a clear signal to move the data into a time-series table with a clustering key rather than stretching map limits.
 
-## 8. List: dữ liệu có thứ tự nhưng append không an toàn với retry
+## 8. `list`: Ordered Data, Unsafe Append Under Retries
 
-Nối cuối list:
+Appending to the end of a list:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -215,7 +215,7 @@ SET recent_event_ids = recent_event_ids + [
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Thêm đầu:
+Prepending to the front:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -225,7 +225,7 @@ SET recent_event_ids = [
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Xóa phần tử theo giá trị:
+Removing elements by value:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -235,24 +235,24 @@ SET recent_event_ids = recent_event_ids - [
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Các thao tác sửa theo **index** và xóa list theo giá trị có thể cần đọc trạng thái hiện hữu để tìm phần tử, phát sinh chi phí read-before-write tùy loại thao tác và phiên bản. Append/prepend cũng không cung cấp mô hình queue với ack, offset hoặc thứ tự nghiệp vụ giữa nhiều writer.
+Updating by **index** and deleting list items by value may require reading existing state to locate elements, incurring read-before-write overhead depending on operation type and Cassandra version. Append/prepend also provides no queue semantics such as acknowledgments, offsets, or cross-writer business ordering.
 
-Một lỗi điển hình:
+A classic failure mode:
 
 ~~~text
-1. Client append event E.
-2. Server đã xử lý nhưng client không nhận phản hồi trước timeout.
-3. Client retry cùng câu append.
-4. List chứa [..., E, E].
+1. Client appends event E.
+2. Server processes it, but client receives no response before timeout.
+3. Client retries the same append statement.
+4. List contains [..., E, E].
 ~~~
 
-`list` cho phép phần tử trùng. Không được đánh dấu append list là retry idempotent chỉ vì event ID không đổi. Ngoài ra, append liên tục không tự xóa entry cũ: một danh sách “10 sự kiện gần nhất” có thể tăng thành hàng triệu entry nếu không có quy trình giới hạn.
+`list` permits duplicates. Never mark a list append as an idempotent retry just because the event ID is constant. Furthermore, continuous appending does not prune old entries: a "last 10 events" list can grow to millions of entries without an active trimming mechanism.
 
-**Không dùng Cassandra list làm nguồn dữ liệu cho event log không giới hạn hoặc message queue.** Cần một bảng phân vùng theo thời gian hoặc hệ hàng đợi có semantics phù hợp.
+**Never use a Cassandra `list` as the backing store for an unbounded event log or message queue.** Use a time-partitioned table or a purpose-built queuing system with proper delivery semantics.
 
-## 9. Frozen và non-frozen: chọn theo kiểu cập nhật
+## 9. Frozen vs. Non-Frozen: Choose by Update Pattern
 
-Ví dụ bảng chứa collection thường:
+Example table with regular non-frozen collections:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.device_ui_settings (
@@ -262,7 +262,7 @@ CREATE TABLE IF NOT EXISTS telemetry.device_ui_settings (
 );
 ~~~
 
-Ví dụ lưu một cấu hình theo version, thay nguyên khối:
+Example storing versioned configuration replaced wholesale:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.device_config_versions (
@@ -273,23 +273,23 @@ CREATE TABLE IF NOT EXISTS telemetry.device_config_versions (
 );
 ~~~
 
-| Khía cạnh | Non-frozen | Frozen |
+| Aspect | Non-frozen | Frozen |
 | --- | --- | --- |
-| Đơn vị lưu/update | Phần tử/cell của collection có thể cập nhật riêng | Cả collection là một giá trị |
-| Partial update | Hỗ trợ thao tác phù hợp theo kiểu | Thường cần ghi lại nguyên giá trị |
-| Nhiều key thay riêng | Có thể thuận lợi nếu collection nhỏ | Write amplification khi thay toàn khối |
-| Cấu hình bất biến theo version | Có thể dùng nhưng phức tạp hơn yêu cầu | Một lựa chọn hợp lý cho giá trị nhỏ |
-| Dữ liệu khổng lồ | Vẫn không nên | Cũng không nên |
+| Storage/update unit | Individual cells/elements can be updated separately | Entire collection is a single serialized value |
+| Partial updates | Supported via type-specific CQL operations | Typically requires rewriting the entire value |
+| Frequent single-key edits | Often advantageous for small collections | Causes write amplification by rewriting the whole blob |
+| Immutable versioned config | Possible, though unnecessarily complex | A clean fit for small, immutable snapshots |
+| Huge datasets | Still unsuitable | Also unsuitable |
 
-Thứ tự, kiểu phần tử, nested collection/UDT và yêu cầu `frozen` cần xác minh theo **phiên bản Cassandra**. Không giả định có thể đổi một cột non-frozen thành frozen bằng một `ALTER TABLE` đơn giản mà không cần chuyển dữ liệu. Trong nhiều thiết kế cần tạo cột/bảng mới rồi migrate.
+Ordering, element types, nested collections/UDTs, and `frozen` rules must be verified against your **Cassandra version**. Do not assume a non-frozen column can be switched to `frozen` with a simple `ALTER TABLE` without data migration. In many designs, you must create a new column or table and migrate data.
 
-Đừng nhầm Java `Map<String,String>` với cấu hình frozen hay non-frozen thực tế. Hãy kiểm tra schema CQL và annotation/converter cụ thể.
+Do not mistake a Java `Map<String,String>` field for proof of whether the underlying column is frozen or non-frozen. Inspect the CQL schema alongside entity annotations and converters.
 
-## 10. Chi phí thay cả collection
+## 10. The Cost of Replacing an Entire Collection
 
-Hai câu lệnh đều thay đổi firmware nhưng có ý nghĩa vận hành khác nhau.
+Both statements update firmware, yet their operational profiles differ.
 
-**Chỉ thay key:**
+**Updating only the target key:**
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -297,7 +297,7 @@ SET labels['firmware'] = '1.2.6'
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-**Thay cả map:**
+**Replacing the entire map:**
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -309,22 +309,22 @@ SET labels = {
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Thay cả collection có thể tạo collection-level tombstone/deletion marker cho trạng thái cũ cùng các cell mới; khi có nhiều lần thay, chi phí đọc và compaction có thể tăng. Quan trọng hơn, hai writer gửi lại hai snapshot map khác nhau có thể ghi đè phần thay đổi của nhau.
+Replacing an entire collection can generate a collection-level tombstone/deletion marker for the prior state alongside all new cells; repeated full replacements increase read and compaction overhead. More importantly, two writers submitting different full-map snapshots can overwrite each other's changes.
 
-Với cấu hình rất nhỏ, hiếm khi thay và chỉ một writer, full replace có thể là lựa chọn chấp nhận được. Với map nhiều key hoặc nhiều writer, hãy ưu tiên mutation nhắm vào entry tương ứng, hoặc chuyển sang bảng quan hệ key–value theo partition key cụ thể. **Không áp dụng một quy tắc cho mọi workload; phải đo.**
+For tiny, rarely updated configs with a single writer, full replacement can be acceptable. For maps with many keys or concurrent writers, prefer targeted entry mutations or move to a key-value table under an explicit partition key. **Never apply one rule blindly to every workload; measure.**
 
-## 11. Tombstone, TTL và compaction
+## 11. Tombstones, TTL, and Compaction
 
-Cassandra sử dụng mô hình lưu trữ ghi tuần tự với memtable và SSTable. Xóa dữ liệu không nhất thiết xóa ngay khỏi đĩa: Cassandra ghi dấu xóa (tombstone) để phân giải trạng thái giữa các replica và dọn trong compaction khi thỏa điều kiện.
+Cassandra uses a log-structured storage engine built on memtables and SSTables. Deleting data does not immediately erase it from disk: Cassandra writes deletion markers (tombstones) to reconcile state across replicas and purges them during compaction once eligibility conditions are met.
 
-Collection có thể sinh tombstone khi:
+Collections can generate tombstones when:
 
-- Xóa entry trong map/set/list.
-- Ghi đè hoặc xóa toàn bộ collection.
-- TTL trên cell/mutation hết hạn.
-- Thao tác cập nhật lại những phần tử đã có hoặc thay thế dữ liệu qua nhiều lần ghi.
+- Deleting entries in a map, set, or list.
+- Overwriting or deleting an entire collection.
+- Cell or mutation TTLs expire.
+- Operations repeatedly overwrite or replace existing elements over many writes.
 
-Ví dụ cập nhật tag tạm thời với TTL:
+Example updating a temporary tag with a TTL:
 
 ~~~sql
 UPDATE telemetry.device_snapshot
@@ -333,15 +333,15 @@ SET tags = tags + {'temporary'}
 WHERE device_id = 11111111-1111-4111-8111-111111111111;
 ~~~
 
-Với non-frozen collection, TTL gắn với các cell/mutation được cập nhật theo ngữ nghĩa của CQL và phiên bản Cassandra. Đừng suy diễn mọi tag khác đều hết hạn trong một giờ chỉ từ câu lệnh này. Hãy kiểm thử trường hợp cụ thể, kể cả cách ghi đè TTL hoặc xóa entry.
+With non-frozen collections, the TTL attaches to the updated cells/mutations according to CQL semantics and Cassandra version. Do not infer from this statement that all other tags expire in one hour. Test your exact scenarios, including TTL overrides and entry deletions.
 
-**Vì sao map hiện chỉ có 5 key mà vẫn đọc chậm?** Có thể nó đã trải qua hàng chục nghìn lần thêm/xóa trước đó. Quá trình đọc có thể phải kiểm tra những tombstone/phiên bản dữ liệu còn trong các SSTable trước khi hợp nhất kết quả. Theo dõi số tombstone được đọc, p95/p99 latency, số SSTable/partition và compaction backlog.
+**Why is a map that currently holds only 5 keys still slow to read?** It may have gone through tens of thousands of earlier inserts and deletes. Reads may still need to scan tombstones and older cell versions across SSTables before reconciling the result. Monitor tombstones scanned per read, p95/p99 latency, SSTables per partition, and compaction backlog.
 
-Không đặt `gc_grace_seconds` cực thấp chỉ để “xóa tombstone sớm” mà chưa đánh giá repair, node downtime và khả năng dữ liệu cũ xuất hiện lại. Đó là quyết định vận hành của cluster.
+Never set `gc_grace_seconds` aggressively low just to "clear tombstones faster" without accounting for repair schedules, node downtime, and the risk of resurrected deleted data. That is a cluster-level operational decision.
 
-## 12. Mapping Java collection trong Spring Data Cassandra
+## 12. Mapping Java Collections in Spring Data Cassandra
 
-Một entity có thể ánh xạ các collection CQL sang Java:
+An entity mapping CQL collections to Java:
 
 **`DeviceSnapshot.java`**
 
@@ -403,7 +403,7 @@ public interface DeviceSnapshotRepository
 }
 ~~~
 
-Tương ứng thường là:
+Standard correspondence:
 
 | Java | CQL |
 | --- | --- |
@@ -413,9 +413,9 @@ Tương ứng thường là:
 | `Instant` | `timestamp` |
 | `UUID` primary key | `uuid` partition key |
 
-Mapping có thể bị thay đổi bởi converter tùy chỉnh, naming strategy hoặc annotation khác; kiểm tra schema thật thay vì chỉ suy từ kiểu Java. Lưu ý `@Table("device_snapshot")` tìm bảng trong keyspace mà session cấu hình. Spring Boot có thể cấu hình `spring.cassandra.keyspace-name: telemetry` nếu migration đã tạo keyspace/table.
+Mapping can be altered by custom converters, naming strategies, or other annotations; inspect the actual schema rather than guessing from Java types. Note that `@Table("device_snapshot")` resolves the table in the session's configured keyspace. Spring Boot can set `spring.cassandra.keyspace-name: telemetry` when migrations have created that keyspace and table.
 
-### Cẩn thận với read–modify–save
+### Beware of Read–Modify–Save
 
 ~~~java
 DeviceSnapshot snapshot = repository.findById(deviceId).orElseThrow();
@@ -423,11 +423,11 @@ snapshot.getLabels().put("firmware", "1.2.4");
 repository.save(snapshot);
 ~~~
 
-Đây là logic đọc entity, sửa rồi lưu. Đừng giả định `repository.save` sẽ tự tối ưu thành partial update một entry. Nó có thể cập nhật nhiều cột/collection tùy mapping và lệnh mà Spring Data sinh ra, gây nguy cơ ghi đè thay đổi từ writer khác. Với thao tác thay một key, hãy dùng CQL nhắm đúng phần tử hoặc API template/update của phiên bản đã kiểm chứng.
+This is a read-entity, mutate, and save cycle. Never assume `repository.save` automatically optimizes this into a single-entry partial update. Depending on mapping and generated statements, it may rewrite entire columns/collections and overwrite changes from concurrent writers. When changing a single key, use targeted CQL or a verified template/update API.
 
-## 13. Cập nhật một entry bằng Java driver
+## 13. Updating a Single Entry with the Java Driver
 
-Spring Boot starter cho Spring Data Cassandra cung cấp Java driver qua dependency graph. Nếu cần mutation CQL cụ thể, có thể tạo một service dùng `CqlSession`:
+The Spring Boot starter for Spring Data Cassandra exposes the Java Driver in its dependency graph. When targeted CQL mutations are needed, create a service using `CqlSession`:
 
 ~~~java
 import java.util.UUID;
@@ -451,16 +451,16 @@ public class DeviceLabelService {
     public void setFirmware(UUID deviceId, String version) {
         if (deviceId == null || version == null || version.isBlank()
                 || version.length() > 128) {
-            throw new IllegalArgumentException("Dữ liệu firmware không hợp lệ");
+            throw new IllegalArgumentException("Invalid firmware data");
         }
         session.execute(changeFirmware.bind("firmware", version, deviceId));
     }
 }
 ~~~
 
-Câu này cập nhật riêng `labels['firmware']`, không cần tải toàn bộ map về sửa trước. Prepared statement tránh nối trực tiếp input vào CQL; đồng thời giữ kiểu dữ liệu bind rõ ràng.
+This updates `labels['firmware']` directly without downloading and rewriting the full map. A prepared statement avoids concatenating user input into CQL while keeping bound parameter types explicit.
 
-Thêm một tag vào set bằng prepared statement:
+Adding a tag to a set using a prepared statement:
 
 ~~~java
 import java.util.Set;
@@ -484,7 +484,7 @@ public final class DeviceTagWriter {
     public void add(UUID deviceId, String tag) {
         if (deviceId == null || tag == null || tag.isBlank()
                 || tag.length() > 64) {
-            throw new IllegalArgumentException("Dữ liệu tag không hợp lệ");
+            throw new IllegalArgumentException("Invalid tag data");
         }
         BoundStatement statement = addTag.bind()
             .setSet(0, Set.of(tag), String.class)
@@ -494,9 +494,9 @@ public final class DeviceTagWriter {
 }
 ~~~
 
-**Quan trọng:** giới hạn số tag bằng một phép kiểm tra “đọc size rồi thêm” không bảo đảm invariant dưới cập nhật đồng thời. Nếu yêu cầu maxCount là ràng buộc cứng, cần thêm chiến lược đồng bộ hoặc thiết kế dữ liệu phù hợp. Với nhiều tenant, kiểm tra quyền sở hữu `deviceId` trước khi ghi.
+**Important:** capping tag counts via a "read size then add" check does not preserve invariants under concurrent writes. If `maxCount` is a strict invariant, add a synchronization strategy or redesign the data model. In multi-tenant systems, verify `deviceId` ownership before writing.
 
-Có thể đọc một row qua `CassandraTemplate`:
+Reading a row via `CassandraTemplate`:
 
 ~~~java
 import java.util.Optional;
@@ -522,11 +522,11 @@ public class DeviceSnapshotLookup {
 }
 ~~~
 
-Repository, `CassandraTemplate` và `CqlSession` cùng tuân theo mô hình phân vùng; thay API không làm một query thiếu partition key trở nên nhanh.
+Repositories, `CassandraTemplate`, and `CqlSession` all obey the same partitioning model; switching APIs never makes a query missing its partition key fast.
 
-## 14. Chuyển lịch sử sự kiện khỏi list sang bảng riêng
+## 14. Moving Event History Out of a `list` into a Separate Table
 
-Thay vì một list tăng vô hạn:
+Instead of an unbounded list:
 
 ~~~text
 device_snapshot:
@@ -534,7 +534,7 @@ device_snapshot:
   recent_event_ids = [E1, E2, ... E2000000]
 ~~~
 
-Hãy thiết kế bảng theo truy vấn “sự kiện của một thiết bị trong một ngày UTC, mới nhất trước”:
+Design the table around the query "events for a device on a UTC day, newest first":
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
@@ -548,7 +548,7 @@ CREATE TABLE IF NOT EXISTS telemetry.events_by_device_day (
 ) WITH CLUSTERING ORDER BY (event_time DESC, event_id ASC);
 ~~~
 
-Đọc timeline:
+Reading the timeline:
 
 ~~~sql
 SELECT event_time, event_id, event_type, payload
@@ -558,22 +558,22 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ~~~
 
-Lợi ích:
+Benefits:
 
-- `(device_id, event_day)` định tuyến dữ liệu và giới hạn kích thước partition theo bucket.
-- `event_time DESC` hỗ trợ “mới nhất trước” **trong một partition**; `event_id` phân biệt sự kiện trùng timestamp.
-- Có thể phân trang theo row bằng paging state của driver, hoặc Spring Data Cassandra `Slice` với `CassandraPageRequest`.
-- Nếu retry cùng bộ khóa `(deviceId, day, eventTime, eventId)` ổn định, ghi lại thường cập nhật cùng row. Cần chuẩn hóa `Instant` đến độ phân giải millisecond của Cassandra.
-- Retention có thể quản lý theo TTL và chính sách compaction phù hợp, có kiểm soát tombstone.
-- Đọc nhiều ngày là nhiều bucket: ứng dụng phải ghép kết quả, không dựa vào `ORDER BY` toàn cục giữa các partition.
+- `(device_id, event_day)` routes queries and bounds partition size via bucketing.
+- `event_time DESC` gives "newest first" **within a partition**; `event_id` disambiguates events sharing a timestamp.
+- Rows can be paginated using the driver's paging state, or Spring Data Cassandra `Slice` with `CassandraPageRequest`.
+- When retries preserve the stable key `(deviceId, day, eventTime, eventId)`, rewrites typically update the same row. Normalize `Instant` to Cassandra's millisecond resolution.
+- Retention can be managed via TTLs and appropriate compaction policies while monitoring tombstones.
+- Reading across multiple days spans multiple buckets: the application must merge results rather than relying on a global cross-partition `ORDER BY`.
 
-Cassandra paging state phân trang theo **row kết quả CQL**, không phân trang các entry trong một collection khổng lồ. Tăng page size không khắc phục việc chọn sai mô hình dữ liệu.
+Cassandra paging state paginates **CQL result rows**, not entries inside a giant collection. Increasing or adjusting page size cannot fix the wrong data model.
 
-Một thiết bị rất nhiều event/ngày vẫn có thể có partition quá lớn; khi đó đo dữ liệu thật và xem xét bucket theo giờ hoặc chiến lược sharding phù hợp.
+A high-volume device can still produce oversized daily partitions; in that case, measure real data and consider hourly buckets or an appropriate sharding strategy.
 
-## 15. Map metadata nhiều key cũng có thể cần bảng riêng
+## 15. Large Metadata Maps May Also Need Their Own Table
 
-Nếu metadata không còn là tập thuộc tính nhỏ mà gồm hàng nghìn key động được cập nhật độc lập, có thể chọn:
+If metadata ceases to be a small set of attributes and grows to thousands of dynamic keys updated independently, choose:
 
 ~~~sql
 CREATE TABLE IF NOT EXISTS telemetry.device_attributes (
@@ -585,7 +585,7 @@ CREATE TABLE IF NOT EXISTS telemetry.device_attributes (
 );
 ~~~
 
-Tra một thuộc tính:
+Looking up one attribute:
 
 ~~~sql
 SELECT attr_value, updated_at
@@ -594,42 +594,42 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
   AND attr_key = 'firmware';
 ~~~
 
-Cấu trúc này hỗ trợ truy vấn thuộc tính **của một thiết bị** bằng clustering key. Nó không giải quyết truy vấn “tất cả thiết bị có firmware X”: câu hỏi đó cần access pattern và bảng/index mới.
+This structure supports querying attributes **for a single device** via the clustering key. It does not solve "all devices running firmware X": that query requires a new access pattern and table/index.
 
-Nếu một thiết bị có số lượng thuộc tính cực lớn, partition chỉ theo `device_id` cũng có thể trở thành quá lớn. Việc tách collection thành bảng là bước đầu; vẫn phải đánh giá cardinality, bucket và kích thước partition.
+If a single device accumulates an enormous number of attributes, partitioning solely by `device_id` can also become too large. Splitting a collection into a table is the first step; you must still evaluate cardinality, bucketing, and partition size.
 
-## 16. Consistency, đồng thời và chi phí retry
+## 16. Consistency, Concurrency, and Retry Costs
 
-Giả sử Cassandra sử dụng RF=3 trong local datacenter và service ghi ở `LOCAL_QUORUM`. Hai replica xác nhận mutation có thể đáp ứng quorum, nhưng:
+Suppose Cassandra uses RF=3 in a local datacenter and the service writes with `LOCAL_QUORUM`. Two replicas acknowledging a mutation satisfy quorum, yet:
 
-- Quorum không tạo transaction bao trùm hai lần gọi repository hoặc nhiều partition.
-- Hai writer cập nhật **cùng map key** có thể cạnh tranh theo quy tắc phân giải timestamp/mutation.
-- Client timeout không bảo đảm mutation thất bại. Ghi có thể đã được áp dụng nhưng phản hồi không đến kịp.
-- Retry `list append` có nguy cơ tạo phần tử trùng.
-- Partial update không tự có invariant “tối đa 20 tag” trong môi trường nhiều writer.
-- LWT/conditional update có semantics và chi phí riêng, chỉ dùng khi thực sự cần ràng buộc điều kiện; phải kiểm tra phiên bản/đường ghi phù hợp.
+- Quorum does not create a transaction spanning two repository calls or multiple partitions.
+- Two writers updating the **same map key** race under last-write-wins timestamp/mutation resolution.
+- A client timeout does not prove the mutation failed; the write may have succeeded even though the reply never arrived in time.
+- Retrying a `list append` risks creating duplicate elements.
+- Partial updates do not enforce "max 20 tags" invariants under concurrent writers.
+- LWT/conditional updates have their own semantics and latency overhead, so use them only when conditional constraints are truly required, and verify compatibility for your write path and version.
 
-Ví dụ rủi ro:
+Risk illustration:
 
 ~~~text
-Client append E → timeout → retry append E
-Kết quả có thể là [E, E].
+Client appends E → timeout → retries appending E
+Result may be [E, E].
 
-Client ghi event theo khóa ổn định (D, day, time, E) → timeout → retry
-Kết quả thường vẫn là một row mang cùng khóa.
+Client writes event with stable key (D, day, time, E) → timeout → retries
+Result is usually still a single row with the same key.
 ~~~
 
-Cần thiết kế idempotency tại nơi phát sinh event, không chỉ trông chờ kiểu collection.
+Design idempotency at the event-generation layer rather than relying on collection types.
 
-## 17. Kiểm soát kích thước ở tầng API và các job
+## 17. Enforcing Size Controls in APIs and Background Jobs
 
-Một hợp đồng rõ ràng có thể được ghi thành quy tắc:
+An explicit contract can be documented as rules:
 
 ~~~text
 device_snapshot.tags
   maxCount = 20
   maxTagBytes = 128
-  allowed = nhãn đã qua chuẩn hóa
+  allowed = normalized tags
 
 device_snapshot.labels
   maxCount = 32
@@ -638,122 +638,122 @@ device_snapshot.labels
 
 device_snapshot.recent_event_ids
   maxCount = 10
-  purpose = shortcut giao diện, không là nguồn event
+  purpose = UI shortcut, not the source of truth for events
 
 event history
   table = events_by_device_day
-  retention = chính sách nghiệp vụ riêng
+  retention = separate business policy
 ~~~
 
-Mọi đường ghi phải tuân thủ: API, batch import, worker, admin tool, replay pipeline. Nếu API từ chối thêm tag thứ 21 nhưng job nội bộ có thể thêm hàng nghìn tag, hợp đồng không có hiệu lực.
+Every write path must enforce the contract: APIs, batch imports, workers, admin tools, and replay pipelines. If the REST API rejects a 21st tag while an internal job inserts thousands, the contract breaks down.
 
-Ngoài cardinality, cần xét **tốc độ cập nhật**. Một set luôn giữ 10 phần tử nhưng bị thêm/xóa 1.000 lần mỗi phút có thể gây nhiều tombstone và I/O. Một map 20 key bị sửa mỗi tháng có thể không có vấn đề.
+Beyond cardinality, evaluate **mutation churn**. A set staying at 10 elements that undergoes 1,000 add/delete cycles per minute generates heavy tombstones and I/O. A 20-key map edited once a month rarely causes trouble.
 
-Đặt ngưỡng theo **chi phí cuối** (latency, disk, compaction, replication) chứ không chỉ dung lượng hiện tại của collection.
+Set thresholds based on **end-to-end cost** (latency, disk, compaction, replication), not merely the collection's instantaneous size.
 
-## 18. Benchmark: đo điều gì trước khi chốt thiết kế?
+## 18. Benchmarking: What to Measure Before Finalizing Design
 
-Tạo dữ liệu thử trên cluster/version tương đương môi trường vận hành:
+Generate test data on a cluster and version matching production:
 
-- Phân phối cardinality: 1, 10, 100, 1.000 entry; bao gồm phần tử có value lớn.
-- Thử tải đọc: truy vấn toàn collection và truy vấn chỉ lấy cột scalar.
-- Thử tải ghi: thêm/sửa/xóa một entry, thay toàn collection, nhiều writer đồng thời.
-- Thử list append có retry và kiểm tra khả năng trùng.
-- Thử TTL và chu kỳ add/delete để quan sát tombstone.
-- Đo khi compaction hoạt động, với replication và consistency thật.
+- Cardinality distribution: 1, 10, 100, 1,000 entries, including large values.
+- Read load tests: fetching the whole collection vs. scalar columns only.
+- Write load tests: single-entry add/update/delete, full-collection replacement, multiple concurrent writers.
+- List append with simulated retries to test for duplicates.
+- TTL expiration and add/delete churn cycles to observe tombstones.
+- Measure during active compaction with real replication and consistency settings.
 
-| Nhóm đo | Metrics | Mục đích |
+| Measurement Group | Metrics | Purpose |
 | --- | --- | --- |
-| Read | p50/p95/p99, timeout, bytes returned | Đọc collection có tăng tail latency không? |
-| Write | p95/p99, timeout, pending/dropped mutations | Mutation có gây hotspot khi nhiều writer? |
-| Storage | byte/row, byte/partition, SSTable count | Có vượt giới hạn kích thước thực tế? |
-| Tombstone | Tombstones scanned, số lần delete/TTL expire | Có read amplification do dữ liệu xóa? |
-| Cluster | CPU, disk I/O, compaction backlog, GC | Chi phí có dồn sang vận hành nền? |
-| Ứng dụng | Response payload, retry rate, duplicate events | Có rủi ro nghiệp vụ dù CQL thành công? |
+| Read | p50/p95/p99 latency, timeouts, bytes returned | Does reading the collection inflate tail latency? |
+| Write | p95/p99 latency, timeouts, pending/dropped mutations | Do mutations create hotspots under concurrent writers? |
+| Storage | bytes/row, bytes/partition, SSTable count | Does it exceed practical size bounds? |
+| Tombstone | Tombstones scanned, delete/TTL expiration rates | Is deleted data causing read amplification? |
+| Cluster | CPU, disk I/O, compaction backlog, GC | Is cost shifting into background cluster overhead? |
+| Application | Response payload size, retry rate, duplicate events | Are business bugs occurring despite successful CQL? |
 
-Thử A/B hai đường: cập nhật một map key so với read–modify–save toàn map. Đối chiếu không chỉ latency mà cả lost update khi hai writer cùng chạy. Nếu collection tăng không giới hạn, thêm phương án bảng riêng vào benchmark.
+Run A/B tests comparing single-key map updates against full-map read–modify–save. Compare not only latency but also lost updates under concurrent writers. If collections can grow unboundedly, benchmark the separate-table model alongside them.
 
-Không báo một “ngưỡng collection an toàn tuyệt đối” nếu chưa có đo đạc; dữ liệu thật, topology, Cassandra version và access pattern quyết định.
+Never declare an "absolute safe collection threshold" without measurement; actual data, topology, Cassandra version, and access patterns decide.
 
-## 19. Những lỗi thường gặp
+## 19. Common Pitfalls
 
-| Dấu hiệu | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `list<uuid>` lưu toàn bộ event | Collection tăng không giới hạn, append có thể trùng khi retry | Bảng timeline theo device/day |
-| `map` key là timestamp | Cardinality tăng liên tục | Bảng time series với clustering time |
-| Ghi lại cả map khi chỉ sửa một key | Write amplification, lost update | Partial map mutation |
-| Xóa và thêm set liên tục | Tombstone và compaction backlog | Hạn chế churn hoặc đổi mô hình |
-| `frozen<map>` lớn, thay một key thường xuyên | Phải thay nguyên collection | Non-frozen collection nhỏ hoặc bảng key-value |
-| Map hiện nhỏ nhưng vẫn đọc chậm | Lịch sử xóa/ghi đè tạo tombstone | Đo tombstone scanned và compaction |
-| Tìm tất cả thiết bị có một tag bằng quét snapshot | Query không theo partition key | Bảng đọc theo tag hoặc index có kiểm chứng |
-| Tin rằng page size 50 chia 50 entry trong map | Driver paging theo row | Đưa entry thành rows |
-| Chỉ giới hạn collection ở controller | Worker/import vẫn ghi không giới hạn | Thực thi contract ở mọi đường ghi |
-| Timeout cao dùng để cứu row quá lớn | Không xử lý nguyên nhân | Giảm collection, thiết kế lại query/schema |
+| `list<uuid>` storing all events | Unbounded collection growth, duplicate appends on retry | Timeline table keyed by device/day |
+| `map` keyed by timestamp | Continuously growing cardinality | Time-series table with time clustering |
+| Rewriting entire map when editing one key | Write amplification, lost updates | Partial map mutation |
+| Frequent set adds and deletes | Tombstones and compaction backlog | Reduce churn or change data model |
+| Large `frozen<map>` with frequent single-key edits | Forces rewriting the whole collection | Small non-frozen collection or key-value table |
+| Map is currently small yet slow to read | Past deletes/overwrites left tombstones | Measure tombstones scanned and compaction |
+| Scanning snapshots to find all devices with a tag | Query lacks partition key | Tag-keyed read table or verified index |
+| Assuming page size 50 splits a map into 50-entry pages | Driver paginates by row | Model entries as individual rows |
+| Capping collection size only in the controller | Workers/imports still write unboundedly | Enforce contract across every write path |
+| Raising timeouts to rescue oversized rows | Masks the root cause | Shrink collections and redesign queries/schema |
 
-## 20. Bài tập vận dụng
+## 20. Practice Exercises
 
-### Bài A — Chọn cấu trúc
+### Exercise A — Choosing Structures
 
-Một thiết bị có 12 tag, 15 thuộc tính và 30.000 event/ngày. Chọn cấu trúc tương ứng và giải thích.
+A device has 12 tags, 15 attributes, and 30,000 events/day. Choose the appropriate structure for each and explain why.
 
-**Gợi ý:** set cho tag nhỏ; map cho metadata nhỏ; bảng event theo bucket UTC. Không lưu event vào list dài.
+**Hint:** `set` for small tags; `map` for small metadata; UTC-bucketed event table. Never store events in a long `list`.
 
-### Bài B — Ước lượng dung lượng
+### Exercise B — Estimating Size
 
-Một map có 2.000 entry, key trung bình 24 byte và value 120 byte. Dữ liệu key/value thô là bao nhiêu và còn thiếu khoản overhead nào?
+A map has 2,000 entries averaging 24-byte keys and 120-byte values. What is the raw key/value byte size, and what overhead is missing?
 
-**Gợi ý:** `2.000 × (24 + 120) = 288.000 byte` (khoảng 281,25 KiB), chưa tính cell metadata, replication, compaction, tombstone, serialization/network và dữ liệu cũ trong SSTable.
+**Hint:** `2,000 × (24 + 120) = 288,000 bytes` (about 281.25 KiB), excluding cell metadata, replication, compaction, tombstones, serialization/network framing, and stale cell versions in SSTables.
 
-### Bài C — Retry và list
+### Exercise C — Retries and `list`
 
-Một client append event E rồi bị timeout và gửi lại cùng E. Vì sao list có thể có hai E? Viết giải pháp dùng bảng event với primary key ổn định.
+A client appends event E, hits a timeout, and resends E. Why can the list end up containing E twice? Write a solution using an event table with a stable primary key.
 
-**Gợi ý:** list cho phép trùng; thao tác append không idempotent. Bảng `((device_id, event_day), event_time, event_id)` sử dụng cùng khóa khi replay để hạn chế tạo row trùng.
+**Hint:** `list` allows duplicates and append is not idempotent. A `((device_id, event_day), event_time, event_id)` table reuses the same primary key on replay, avoiding duplicate rows.
 
-### Bài D — Frozen hay non-frozen?
+### Exercise D — Frozen vs. Non-Frozen?
 
-Một cấu hình 8 entry thay mỗi tháng và một map 10.000 entry thay 100 key/phút. Chọn chiến lược cho từng trường hợp.
+Compare an 8-entry config replaced monthly against a 10,000-entry map updating 100 keys/minute. Choose a strategy for each.
 
-**Gợi ý:** frozen có thể hợp lý cho value object nhỏ thay nguyên khối; map lớn thay key liên tục nên tránh frozen, cân nhắc bảng riêng.
+**Hint:** `frozen` fits small value objects replaced wholesale; a large map with high key churn should avoid `frozen` and consider a separate table instead.
 
-### Bài E — Tombstone
+### Exercise E — Tombstones
 
-Một set hiện có 5 nhãn nhưng từng trải qua 100.000 lần add/delete. Giải thích tại sao đọc vẫn có thể chậm và nêu metrics cần thu.
+A set currently has 5 tags but underwent 100,000 add/delete operations. Explain why reads may still be slow and list the metrics to collect.
 
-**Gợi ý:** Tombstone/phiên bản cũ có thể còn trong SSTable trước khi compaction cho phép loại bỏ; theo dõi tombstone scan, SSTables/partition, compaction backlog, p99 latency.
+**Hint:** Tombstones and older versions can remain across SSTables until compaction can purge them; monitor tombstones scanned, SSTables per partition, compaction backlog, and p99 latency.
 
-### Bài F — Query theo tag
+### Exercise F — Querying by Tag
 
-Product muốn “100 thiết bị có tag `maintenance` tại chi nhánh S”. Vì sao chỉ có `tags set<text>` trong bảng `device_snapshot` chưa đủ?
+Product wants "100 devices tagged `maintenance` at branch S." Why is having `tags set<text>` in `device_snapshot` insufficient?
 
-**Gợi ý:** Truy vấn theo site/tag là access pattern khác truy vấn theo device ID. Có thể cần bảng đọc theo `(tenant_id, site_id, tag)` và clustering `device_id`; đánh giá kích thước partition, đồng bộ khi thêm/xóa tag và quyền truy cập.
+**Hint:** Querying by site/tag is a different access pattern from querying by device ID. You may need a read table keyed by `(tenant_id, site_id, tag)` clustered by `device_id`; evaluate partition size, sync when tags are added/removed, and access permissions.
 
-### Bài G — Concurrency
+### Exercise G — Concurrency
 
-Hai writer đều đọc map tại thời điểm T rồi sửa hai key khác nhau. Hãy viết CQL partial update và phân tích khi nào vẫn cần LWT/điều kiện.
+Two writers both read a map at time T and modify two different keys. Write the CQL partial updates and analyze when LWT/conditional logic is still required.
 
-**Gợi ý:** `SET labels['firmware'] = ...` và `SET labels['zone'] = ...` giúp tránh thay cả map, nhưng nếu cả hai sửa cùng key hoặc có invariant chéo, phải có cơ chế giải quyết xung đột riêng.
+**Hint:** `SET labels['firmware'] = ...` and `SET labels['zone'] = ...` avoid overwriting the whole map, but if both modify the same key or enforce cross-key invariants, a dedicated conflict-resolution mechanism is required.
 
-**Tiêu chí đạt:** phân biệt đúng tính chất của list/set/map và frozen; xác định được giới hạn cardinality/byte; giải thích được partial update, tombstone, TTL, retry; ánh xạ Java collections đúng; chuyển một danh sách sự kiện lớn thành bảng có partition key, clustering và paging phù hợp.
+**Passing criteria:** accurately distinguish `list`/`set`/`map` and `frozen` characteristics; identify cardinality/byte limits; explain partial updates, tombstones, TTLs, and retries; map Java collections properly; convert a large event list into a table with appropriate partition keys, clustering, and paging.
 
-## 21. Checklist trước khi dùng collection
+## 21. Pre-Collection Checklist
 
-- [ ] Số lượng phần tử **có giới hạn nghiệp vụ** và được kiểm tra ở mọi đường ghi?
-- [ ] Kích thước key/value đã được tính theo **byte** và có kiểm thử với phần tử lớn?
-- [ ] Dữ liệu có tăng theo thời gian không? Có cần bảng theo bucket/partition?
-- [ ] Có cần tìm/lọc/sort/paging **từng phần tử** thay vì đọc cả collection?
-- [ ] Loại list/set/map và frozen/non-frozen phù hợp với cách mutation?
-- [ ] Cập nhật một entry có vô tình biến thành save lại toàn collection?
-- [ ] Retry, timeout và cập nhật đồng thời đã có quy tắc idempotency?
-- [ ] TTL, tombstone, compaction và repair được đưa vào kế hoạch vận hành?
-- [ ] Có số đo p95/p99, partition size, tombstone scanned từ workload thực tế?
-- [ ] Có hướng di chuyển sang bảng riêng khi cardinality hoặc access pattern thay đổi?
+- [ ] Element count has a **business cap** enforced across every write path?
+- [ ] Key/value sizes are measured in **bytes** and tested with large elements?
+- [ ] Does the data grow over time? Should it live in a bucketed/partitioned table?
+- [ ] Do you need search, filtering, sorting, or pagination **per element** rather than reading the whole collection?
+- [ ] Do `list`/`set`/`map` and `frozen`/non-frozen match the mutation pattern?
+- [ ] Could a single-entry edit accidentally trigger saving the entire collection?
+- [ ] Are idempotency rules defined for retries, timeouts, and concurrent updates?
+- [ ] Are TTL, tombstones, compaction, and repair accounted for in operational plans?
+- [ ] Do you have p95/p99, partition size, and tombstones scanned measurements from realistic workloads?
+- [ ] Do you have a migration path to a separate table if cardinality or access patterns change?
 
-## Tài liệu tham khảo
+## References
 
-- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): kiểu collection, `frozen`, `UPDATE`, `DELETE` và TTL.
-- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition key và thiết kế bảng theo truy vấn.
-- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): ánh xạ collection và Java types.
-- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): truy vấn/mutation với Spring Data.
-- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): repository theo khóa và query.
-- [Java driver 4 — Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): prepared statement, bind values và retry/timeout.
+- [Apache Cassandra — CQL Reference](https://cassandra.apache.org/doc/stable/cassandra/developing/cql/cql_singlefile.html): collection types, `frozen`, `UPDATE`, `DELETE`, and TTL.
+- [Apache Cassandra — Data Modeling](https://cassandra.apache.org/doc/stable/cassandra/developing/data-modeling/): partition keys and query-driven table design.
+- [Spring Data Cassandra — Object Mapping](https://docs.spring.io/spring-data/cassandra/reference/object-mapping.html): mapping collections and Java types.
+- [Spring Data Cassandra — CassandraTemplate](https://docs.spring.io/spring-data/cassandra/reference/cassandra/template.html): queries and mutations with Spring Data.
+- [Spring Data Cassandra — Repositories](https://docs.spring.io/spring-data/cassandra/reference/cassandra/repositories/repositories.html): key-based and query-method repositories.
+- [Java Driver 4 — Statements](https://docs.datastax.com/en/developer/java-driver/4.17/manual/core/statements/): prepared statements, bind values, and retries/timeouts.

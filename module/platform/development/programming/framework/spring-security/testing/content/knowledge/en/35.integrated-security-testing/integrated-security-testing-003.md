@@ -1,37 +1,37 @@
-# Tạo annotation người dùng miền bằng @WithSecurityContext
+# Creating a Domain User Annotation with @WithSecurityContext
 
-Trong một ứng dụng có nhiều tenant, vai trò nghiệp vụ và quyền truy cập theo tổ chức, một username đơn giản thường **không đủ** để diễn đạt người đang thực hiện request. Ví dụ một người dùng có `userId = "u-101"`, thuộc `tenant-a`, mang `ROLE_ANALYST`; cùng role đó ở `tenant-b` không mặc nhiên cho phép người dùng đọc dữ liệu của `tenant-a`.
+In an application with multiple tenants, business roles, and organization-scoped access, a simple username is often **not enough** to express who is making a request. For instance, a user with `userId = "u-101"` belongs to `tenant-a` and holds `ROLE_ANALYST`; having the same role in `tenant-b` does not automatically allow reading `tenant-a`'s data.
 
-`@WithMockUser(username = "alice", roles = "ANALYST")` rất hữu ích khi kiểm tra rule dựa trên username và authority. Tuy nhiên, nếu controller hoặc service dùng `@AuthenticationPrincipal DomainPrincipal` để đọc `userId`, `tenantId` và thuộc tính miền, principal mặc định do `@WithMockUser` tạo ra **không phải** `DomainPrincipal`. Điều này có thể khiến test chỉ dùng `@WithMockUser` không phản ánh đúng đường xử lý của ứng dụng.
+`@WithMockUser(username = "alice", roles = "ANALYST")` works well when testing rules based on username and authority. However, if a controller or service uses `@AuthenticationPrincipal DomainPrincipal` to read `userId`, `tenantId`, and domain attributes, the default principal created by `@WithMockUser` **is not** a `DomainPrincipal`. This can cause tests using only `@WithMockUser` to miss the application's actual execution path.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **SPRING_SECURITY_TESTING**. Ta sẽ tạo annotation `@WithDomainUser` dựa trên **`@WithSecurityContext`** để thiết lập `SecurityContext` kiểm thử có principal đúng kiểu dữ liệu miền, kiểm tra Servlet qua **MockMvc**, kết hợp role, tenant, CSRF và các ca HTTP được phép hoặc từ chối. Cuối bài sẽ phân biệt kỹ thuật này với **JWT/OAuth2/OIDC thật**, **WebTestClient Reactive**, HTTP server khác tiến trình và quản lý test isolation.
+This lesson belongs to the **Integrated Practice** chapter of the **SPRING_SECURITY_TESTING** module. We will create a `@WithDomainUser` annotation built on **`@WithSecurityContext`** to populate a test `SecurityContext` with a domain-typed principal, test Servlet endpoints via **MockMvc**, and combine roles, tenancy, CSRF, and allowed/denied HTTP cases. At the end, we distinguish this technique from **real JWT/OAuth2/OIDC**, **Reactive WebTestClient**, out-of-process HTTP servers, and test isolation management.
 
-## 1. Kết quả học tập và ranh giới của kỹ thuật
+## 1. Learning Outcomes and Technique Boundaries
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao `@WithMockUser` không luôn đáp ứng được một principal tùy biến.
-2. Khai báo annotation `@WithDomainUser` có `userId`, `tenantId`, `displayName` và `roles`.
-3. Triển khai `WithSecurityContextFactory<WithDomainUser>` để tạo `SecurityContext` độc lập và một `Authentication` đã xác thực.
-4. Dùng annotation trên phương thức JUnit 5 để chạy MockMvc qua **SecurityFilterChain thật** và kiểm tra `401/403/200/201`.
-5. Phân biệt từ chối vì thiếu role, sai tenant và thiếu CSRF.
-6. Hiểu thời điểm `SecurityContextTestExecutionListener` thiết lập/dọn context, cùng những giới hạn khi dùng `@Async` hoặc server HTTP thật.
-7. Quyết định lúc nào cần test cơ chế authentication thật thay vì chỉ gắn sẵn Authentication giả.
+1. Explain why `@WithMockUser` does not always satisfy a custom principal requirement.
+2. Declare a `@WithDomainUser` annotation with `userId`, `tenantId`, `displayName`, and `roles`.
+3. Implement `WithSecurityContextFactory<WithDomainUser>` to create an isolated `SecurityContext` and an authenticated `Authentication`.
+4. Apply the annotation on JUnit 5 methods to run MockMvc through the **real SecurityFilterChain** and verify `401/403/200/201`.
+5. Distinguish denials caused by missing roles, wrong tenant, and missing CSRF.
+6. Understand when `SecurityContextTestExecutionListener` sets up and clears the context, along with limitations around `@Async` or live HTTP servers.
+7. Decide when to test real authentication mechanisms instead of only attaching a mock Authentication.
 
-**Phạm vi:** `@WithDomainUser` giả lập **kết quả xác thực đã thành công**. Annotation không tạo password hợp lệ, không ký JWT, không gọi opaque-token introspection, không thực hiện OAuth2 Authorization Code hoặc OIDC callback. Đây là công cụ kiểm thử **quyết định phân quyền và cách ứng dụng dùng principal sau xác thực**.
+**Scope:** `@WithDomainUser` simulates **an already-succeeded authentication result**. The annotation does not generate valid passwords, sign JWTs, call opaque-token introspection, or execute OAuth2 Authorization Code or OIDC callbacks. It is a tool for testing **authorization decisions and how the application consumes the post-authentication principal**.
 
-## 2. Thiết kế tình huống miền: analyst, editor và tenant
+## 2. Designing the Domain Scenario: Analyst, Editor, and Tenant
 
-Giả sử ứng dụng có API:
+Suppose the application exposes an API:
 
-| Hành động | Route | Điều kiện bảo mật |
+| Action | Route | Security Conditions |
 | --- | --- | --- |
-| Đọc báo cáo | `GET /api/tenants/{tenantId}/reports` | Đã xác thực, có `ROLE_ANALYST`, thuộc chính tenant được yêu cầu |
-| Tạo báo cáo | `POST /api/tenants/{tenantId}/reports` | Đã xác thực, có `ROLE_EDITOR`, đúng tenant, CSRF hợp lệ |
-| Đọc báo cáo khi anonymous | Cùng GET | Bị từ chối, với HTTP Basic entry point minh họa là 401 |
-| Người dùng tenant khác | Cùng GET/POST | Bị từ chối 403 dù có role phù hợp |
+| Read reports | `GET /api/tenants/{tenantId}/reports` | Authenticated, holds `ROLE_ANALYST`, belongs to the requested tenant |
+| Create report | `POST /api/tenants/{tenantId}/reports` | Authenticated, holds `ROLE_EDITOR`, matching tenant, valid CSRF |
+| Anonymous report read | Same GET | Denied; 401 with the sample HTTP Basic entry point |
+| Different tenant user | Same GET/POST | Denied with 403 even if holding the required role |
 
-Ta muốn test có thể đọc tự nhiên:
+We want tests to read naturally:
 
 ```java
 @Test
@@ -44,7 +44,7 @@ void analystOfTenantA_whenReadingTenantAReports_isAllowed() {
 }
 ```
 
-Tương phản với việc nhiều lần tự xây `SecurityContext` trong mỗi test:
+Contrast that with repeatedly building `SecurityContext` manually in each test:
 
 ```java
 SecurityContext context = SecurityContextHolder.createEmptyContext();
@@ -55,11 +55,11 @@ context.setAuthentication(new UsernamePasswordAuthenticationToken(
 SecurityContextHolder.setContext(context);
 ```
 
-Đoạn thiết lập thủ công không sai nếu dùng đúng lifecycle, nhưng dễ tạo code trùng lặp, khác nhau giữa các test và quên khôi phục `SecurityContextHolder`. Annotation tùy biến gom fixture bảo mật vào **một nơi có thể tái sử dụng và được Spring Security Test quản lý**.
+Manual setup is not wrong if lifecycle cleanup is handled properly, but it invites code duplication, inconsistencies across tests, and forgetting to restore `SecurityContextHolder`. A custom annotation centralizes the security fixture in **one reusable place managed by Spring Security Test**.
 
-## 3. Quy trình nội bộ của @WithSecurityContext
+## 3. Internal Workflow of @WithSecurityContext
 
-`@WithSecurityContext` là một meta-annotation của `spring-security-test`. Khi có Spring TestContext framework và các test execution listener tương ứng, nó cho phép một annotation mới chỉ định **factory tạo SecurityContext**.
+`@WithSecurityContext` is a meta-annotation from `spring-security-test`. With the Spring TestContext framework and its test execution listeners, it lets a custom annotation specify a **factory that creates the SecurityContext**.
 
 ```mermaid
 flowchart TD
@@ -73,23 +73,23 @@ flowchart TD
     G --> H["MockMvc + Spring Security filters"]
     H --> I["Controller @AuthenticationPrincipal DomainPrincipal"]
     I --> J["Method security: role + tenant check"]
-    J --> K["200, 201, 401 hoặc 403"]
-    K --> L["Listener dọn test SecurityContext"]
+    J --> K["200, 201, 401, or 403"]
+    K --> L["Listener clears test SecurityContext"]
 ```
 
-Ba lớp dữ liệu phải tách rõ:
+Three layers of responsibility should stay distinct:
 
-| Thành phần | Chức năng |
+| Component | Responsibility |
 | --- | --- |
-| `@WithDomainUser` | Ghi **dữ liệu fixture** ngay tại test |
-| `WithDomainUserSecurityContextFactory` | Chuyển fixture thành principal, authorities và Authentication |
-| `SecurityContextTestExecutionListener` | Thiết lập và dọn SecurityContext theo vòng đời test |
+| `@WithDomainUser` | Declares **fixture data** right at the test |
+| `WithDomainUserSecurityContextFactory` | Translates fixture data into principal, authorities, and Authentication |
+| `SecurityContextTestExecutionListener` | Sets up and clears SecurityContext according to the test lifecycle |
 
-Không viết `@WithDomainUser` để tự đặt vai trò vào request HTTP ngoài tiến trình. Factory chạy trong **JVM của test**, không tạo ra một credential có thể chuyển qua network.
+Do not expect `@WithDomainUser` to inject roles into an out-of-process HTTP request. The factory executes inside the **test JVM** and does not produce credentials that travel over the network.
 
-## 4. Dependency và cấu hình ứng dụng ví dụ
+## 4. Dependencies and Sample Application Configuration
 
-Bài dùng Spring Boot 3.x, Spring Security 6.x, Java 17+, JUnit Jupiter, Spring MVC và MockMvc. Gradle:
+This lesson uses Spring Boot 3.x, Spring Security 6.x, Java 17+, JUnit Jupiter, Spring MVC, and MockMvc. Gradle:
 
 ```gradle
 dependencies {
@@ -101,9 +101,9 @@ dependencies {
 }
 ```
 
-Đặt `DomainPrincipal`, controller, service và `SecurityFilterChain` dưới `src/main/java` của ứng dụng. Đặt annotation `@WithDomainUser`, factory và lớp test dưới **`src/test/java`**: ta muốn dùng principal thật của miền, nhưng không đưa **cơ chế tự giả lập người dùng** vào production.
+Place `DomainPrincipal`, controller, service, and `SecurityFilterChain` under the application's `src/main/java`. Place `@WithDomainUser`, the factory, and the test class under **`src/test/java`**: we want to use the real domain principal in production, without shipping **a user-impersonation mechanism** to production.
 
-Một cấu trúc gợi ý:
+A suggested layout:
 
 ```text
 src/main/java/com/example/reports/
@@ -118,11 +118,11 @@ src/test/java/com/example/reports/
   TenantReportSecurityTests.java
 ```
 
-Đây là **sơ đồ tổ chức ví dụ trong bài học**, không phải các file sẽ được tạo thêm trong STEP 4 NEW. Các đoạn Java bên dưới giả định cùng package `com.example.reports` để tập trung vào SecurityContext; nếu tách package, cần import các lớp miền tương ứng.
+This is an **illustrative layout in the lesson**, not files being created in the current step. The Java snippets below assume the same `com.example.reports` package to focus on SecurityContext; if split across packages, import the corresponding domain classes.
 
-## 5. DomainPrincipal: danh tính nghiệp vụ bất biến
+## 5. DomainPrincipal: Immutable Business Identity
 
-Một principal đơn giản có thể là Java record. Để `Authentication.getName()` và các API chung hoạt động nhất quán, ta cho nó thực hiện `java.security.Principal`:
+A simple principal can be a Java record. So that `Authentication.getName()` and generic APIs behave consistently, have it implement `java.security.Principal`:
 
 ```java
 package com.example.reports;
@@ -141,13 +141,13 @@ public record DomainPrincipal(
 }
 ```
 
-Ta chọn `userId` làm tên principal ổn định, thay vì dùng tên hiển thị có thể trùng nhau. `tenantId` là ngữ cảnh phân quyền theo tenant. `displayName` chỉ dùng cho hiển thị, **không tự cấp quyền**.
+We choose `userId` as the stable principal name instead of a display name that could collide. `tenantId` provides the tenant-scoped authorization context. `displayName` is for display only and **does not grant permissions**.
 
-Trong hệ thống thật, `DomainPrincipal` phải được xây dựng từ **nguồn đã được xác thực và tin cậy**: kết quả login, directory, database chính sách, token đã được decoder kiểm tra hoặc một converter hợp lệ. Không nhận `tenantId` từ header tùy ý rồi coi đó là principal đã xác thực.
+In a real system, `DomainPrincipal` must be constructed from an **authenticated and trusted source**: a login result, user directory, policy database, decoder-verified token, or validated converter. Never accept `tenantId` from an arbitrary request header and treat it as an authenticated principal.
 
-## 6. SecurityFilterChain và method security của ứng dụng
+## 6. SecurityFilterChain and Application Method Security
 
-Để bài test có ý nghĩa, giữ cấu hình bảo mật thật và phân vai rõ:
+For tests to be meaningful, keep real security configuration and clear role separation:
 
 ```java
 package com.example.reports;
@@ -172,22 +172,22 @@ class DomainSecurityConfig {
                 .requestMatchers("/api/tenants/**").authenticated()
                 .anyRequest().denyAll())
             .httpBasic(Customizer.withDefaults())
-            // CSRF được giữ theo cấu hình mặc định.
+            // CSRF is kept at its default configuration.
             .build();
     }
 }
 ```
 
-Ở đây:
+Here:
 
-- `.authenticated()` đảm bảo request có Authentication đã được chấp nhận.
-- `@PreAuthorize` trên service quyết định **role**.
-- Service kiểm tra **tenant** theo principal đã xác thực.
-- CSRF của Spring Security bảo vệ thao tác POST.
+- `.authenticated()` ensures requests carry an accepted Authentication.
+- `@PreAuthorize` on the service enforces the **role**.
+- The service checks the **tenant** against the authenticated principal.
+- Spring Security's CSRF protects POST operations.
 
-`httpBasic()` được chọn để minh họa request anonymous trả 401. Dự án dùng form login có thể trả 302 đến trang login, còn JWT Resource Server có thể trả 401 với `WWW-Authenticate: Bearer`. **Không đổi authentication mechanism của production chỉ để test nhận một mã HTTP đẹp**.
+`httpBasic()` is chosen to illustrate anonymous requests returning 401. A project using form login may return 302 to the login page, while a JWT Resource Server may return 401 with `WWW-Authenticate: Bearer`. **Do not change production's authentication mechanism just so tests get a tidy HTTP status code**.
 
-### Service kiểm tra role và tenant
+### Service Checking Role and Tenant
 
 ```java
 package com.example.reports;
@@ -226,9 +226,9 @@ class TenantReportService {
 }
 ```
 
-Test thiếu role sẽ bị method security chặn bởi `@PreAuthorize`. Test có role nhưng sai tenant sẽ đi vào `verifyTenant()` và bị từ chối. Đây là hai cơ chế khác nhau cùng có thể trả **403**. Trong ứng dụng thật, quy tắc tenant có thể được triển khai trong một `AuthorizationManager`, một policy service hoặc lớp truy vấn dữ liệu; bài ví dụ tách nó ra để nhìn rõ điều kiện.
+Tests missing the role are blocked by method security via `@PreAuthorize`. Tests with the right role but wrong tenant enter `verifyTenant()` and are rejected. These are two distinct mechanisms that can both return **403**. In real applications, the tenant check may live in an `AuthorizationManager`, a policy service, or the data access layer; this example separates it so the condition is clear.
 
-### Controller nhận đúng kiểu principal
+### Controller Receiving the Typed Principal
 
 ```java
 package com.example.reports;
@@ -269,13 +269,13 @@ class TenantReportController {
 }
 ```
 
-Nếu test dùng `@WithMockUser`, principal thường là đối tượng `UserDetails` của Spring Security Test, **không đúng `DomainPrincipal`**. Trong cấu hình mặc định, `@AuthenticationPrincipal DomainPrincipal` có thể trả `null` khi kiểu không khớp, khiến service lỗi hoặc test không đo đúng policy. Annotation tùy biến sẽ giải quyết chính điểm đó.
+If a test uses `@WithMockUser`, the principal is typically Spring Security Test's `UserDetails` object, **not `DomainPrincipal`**. Under default resolution, `@AuthenticationPrincipal DomainPrincipal` can evaluate to `null` when the type does not match, causing the service to fail or the test to miss the real policy. A custom annotation solves that exact issue.
 
-Đừng suy luận việc test có DomainPrincipal nghĩa là mọi authentication mechanism trong production đều tạo DomainPrincipal như thế. Nếu ứng dụng thật dùng JWT/OIDC, cần có lớp mapping principal tương ứng; hãy kiểm thử mapping đó riêng.
+Do not assume that having `DomainPrincipal` in tests means every production authentication mechanism produces `DomainPrincipal` automatically. If production uses JWT/OIDC, a principal-mapping layer is required; test that mapping separately.
 
-## 7. Tạo annotation @WithDomainUser bằng @WithSecurityContext
+## 7. Creating the @WithDomainUser Annotation with @WithSecurityContext
 
-Đây là nội dung chính của bài. Tệp **`src/test/java/com/example/reports/WithDomainUser.java`**:
+This is the core of the lesson. File **`src/test/java/com/example/reports/WithDomainUser.java`**:
 
 ```java
 package com.example.reports;
@@ -301,25 +301,25 @@ public @interface WithDomainUser {
 
     String displayName() default "Alice";
 
-    // Dùng tên vai trò nghiệp vụ chưa có tiền tố ROLE_.
+    // Use business role names without the ROLE_ prefix.
     String[] roles() default {"ANALYST"};
 }
 ```
 
-Ý nghĩa các annotation meta:
+Meaning of the meta-annotations:
 
-- `@Target({METHOD, TYPE})`: dùng cho phương thức test hoặc cả class test.
-- `@Retention(RUNTIME)`: cho phép test listener đọc annotation khi chạy.
-- `@Inherited`: hỗ trợ kế thừa annotation ở cấp class theo quy tắc annotation inheritance của Java; không tự áp dụng cho mọi cấu trúc composition.
-- `@WithSecurityContext(factory = ...)`: chỉ định lớp factory tạo Authentication và SecurityContext cho test.
+- `@Target({METHOD, TYPE})`: usable on test methods or entire test classes.
+- `@Retention(RUNTIME)`: allows the test listener to inspect the annotation at runtime.
+- `@Inherited`: supports class-level annotation inheritance under Java's annotation inheritance rules; does not automatically apply to arbitrary composed structures.
+- `@WithSecurityContext(factory = ...)`: specifies the factory class that creates the Authentication and SecurityContext for the test.
 
-Dữ liệu mặc định phù hợp với ví dụ, nhưng trong codebase nhiều tenant, nên **khai báo rõ user/tenant** tại những ca mà quyền sở hữu dữ liệu là phần cốt lõi. Mục tiêu là để người đọc thấy được điều kiện truy cập trong tên test và annotation.
+The defaults fit the example, yet in multi-tenant codebases, **explicitly specify user/tenant** in cases where ownership is central. The goal is for readers to see the access conditions directly in the test name and annotation.
 
-`roles = {"ANALYST"}` là **role name không kèm `ROLE_`**. Factory sẽ chuyển nó thành `SimpleGrantedAuthority("ROLE_ANALYST")`. Không nhầm `ROLE_ANALYST` với OAuth2 scope `SCOPE_reports:read`: role và scope dùng tiền tố khác nhau.
+`roles = {"ANALYST"}` is a **role name without `ROLE_`**. The factory converts it to `SimpleGrantedAuthority("ROLE_ANALYST")`. Do not confuse `ROLE_ANALYST` with an OAuth2 scope `SCOPE_reports:read`: roles and scopes use different prefixes.
 
-## 8. Tạo WithSecurityContextFactory<WithDomainUser>
+## 8. Creating WithSecurityContextFactory<WithDomainUser>
 
-Tệp **`src/test/java/com/example/reports/WithDomainUserSecurityContextFactory.java`**:
+File **`src/test/java/com/example/reports/WithDomainUserSecurityContextFactory.java`**:
 
 ```java
 package com.example.reports;
@@ -362,8 +362,8 @@ public final class WithDomainUserSecurityContextFactory
 
         var authentication = new UsernamePasswordAuthenticationToken(
             principal,
-            null,       // Test fixture không dùng credential thật.
-            authorities // Constructor ba tham số tạo token authenticated.
+            null,       // Test fixture does not use real credentials.
+            authorities // Three-arg constructor creates an authenticated token.
         );
 
         SecurityContext context =
@@ -375,26 +375,26 @@ public final class WithDomainUserSecurityContextFactory
 }
 ```
 
-Các điểm cần hiểu kỹ:
+Key details to understand:
 
-1. `WithSecurityContextFactory<WithDomainUser>` nhận chính annotation mà test khai báo.
-2. `DomainPrincipal` có `userId` và `tenantId` đúng miền ứng dụng.
-3. `new SimpleGrantedAuthority("ROLE_" + role)` tạo authority mà `hasRole("ANALYST")` kỳ vọng.
-4. Constructor `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` tạo Authentication **được coi là đã xác thực**. Đây chỉ là **đặc quyền của test**, không phải cách xác minh người dùng production.
-5. `SecurityContextHolder.createEmptyContext()` tạo **context riêng** cho mỗi lần factory được gọi; không lấy rồi sửa trực tiếp context có thể đang tồn tại trên test thread.
-6. Factory **trả về** SecurityContext; nó không tự gọi `SecurityContextHolder.setContext()`. Test listener quản lý việc gắn và dọn context.
+1. `WithSecurityContextFactory<WithDomainUser>` receives the exact annotation declared on the test.
+2. `DomainPrincipal` carries `userId` and `tenantId` matching the application domain.
+3. `new SimpleGrantedAuthority("ROLE_" + role)` builds the authority expected by `hasRole("ANALYST")`.
+4. The `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` constructor creates an Authentication **marked as authenticated**. This is strictly a **test privilege**, not how production users are verified.
+5. `SecurityContextHolder.createEmptyContext()` allocates a **fresh context** per factory invocation; never fetch and mutate an existing context on the test thread.
+6. The factory **returns** the SecurityContext; it does not call `SecurityContextHolder.setContext()` itself. The test listener handles setting and clearing the context.
 
-Dùng role thiếu/không có quyền bằng `roles = {}` nếu muốn kiểm tra một user đã xác thực không có business roles. Nếu ứng dụng có authorities dạng scope hoặc permission, nên thiết kế một thuộc tính khác (ví dụ `authorities`) và quy tắc mapping riêng, không gán bừa `ROLE_` lên mọi chuỗi.
+To test an authenticated user without business roles, pass `roles = {}`. If the application uses scope or permission authorities, design a separate attribute (such as `authorities`) with its own mapping rules rather than blindly prepending `ROLE_` to every string.
 
-### Vì sao không dùng UsernamePasswordAuthenticationToken hai tham số?
+### Why Not Use the Two-Argument UsernamePasswordAuthenticationToken Constructor?
 
-Constructor hai tham số `new UsernamePasswordAuthenticationToken(principal, credentials)` tạo một token **chưa xác thực**. Dùng nó cho một annotation mang nghĩa “đã đăng nhập” sẽ không phản ánh đúng `.authenticated()` và method security.
+The two-argument constructor `new UsernamePasswordAuthenticationToken(principal, credentials)` produces an **unauthenticated** token. Using it for an annotation representing a signed-in user will fail `.authenticated()` and method security checks.
 
-Trong test này ta dùng constructor ba tham số với authorities do factory kiểm soát, hoặc API static `UsernamePasswordAuthenticationToken.authenticated(...)` ở những phiên bản Spring Security hỗ trợ. Cách tạo này **chỉ thích hợp cho factory test tin cậy**, không đưa vào request handler production với dữ liệu từ client.
+In this test, we use the three-argument constructor with factory-validated authorities, or the static `UsernamePasswordAuthenticationToken.authenticated(...)` factory in Spring Security versions that provide it. This construction is **appropriate only for a trusted test factory**, never inside a production request handler accepting client input.
 
-## 9. Kiểm thử tích hợp bằng MockMvc: được phép, bị từ chối, CSRF
+## 9. Integration Testing with MockMvc: Allowed, Denied, and CSRF
 
-Đặt class test trong `src/test/java` cùng package với các lớp ví dụ:
+Place the test class in `src/test/java` in the same package as the sample classes:
 
 ```java
 package com.example.reports;
@@ -504,27 +504,27 @@ class TenantReportSecurityTests {
 }
 ```
 
-Chú ý: không có `.with(user(...))` trên từng request. `@WithDomainUser` đã cung cấp Authentication cho **test method** thông qua Spring TestContext. Các request MockMvc trong test chạy qua filter chain, method security và controller.
+Note: there is no `.with(user(...))` on individual requests. `@WithDomainUser` supplies the Authentication for the **test method** via Spring TestContext. MockMvc requests inside the test pass through the filter chain, method security, and controller.
 
-### Đọc đúng nguyên nhân từng kết quả
+### Interpreting the Exact Cause of Each Outcome
 
-| Test | Authentication trong test | Hành động | Expected | Nguyên nhân |
+| Test | Authentication in Test | Action | Expected | Cause |
 | --- | --- | --- | --- | --- |
-| Analyst tenant-a | `ROLE_ANALYST`, tenant-a | GET tenant-a | 200 | Đủ role và đúng tenant |
-| Analyst tenant-b | `ROLE_ANALYST`, tenant-b | GET tenant-a | 403 | Role đúng nhưng **tenant sai** |
-| Viewer tenant-a | `ROLE_VIEWER`, tenant-a | GET tenant-a | 403 | Đúng tenant nhưng **thiếu role** |
-| Anonymous | Không gắn user | GET tenant-a | 401 | Cần authentication; Basic entry point |
-| Editor tenant-a thiếu CSRF | `ROLE_EDITOR`, tenant-a | POST tenant-a | 403 | **CSRF**, không phải role |
-| Editor tenant-a có CSRF | `ROLE_EDITOR`, tenant-a | POST tenant-a | 201 | Đúng role/tenant và có CSRF |
-| Editor tenant-b có CSRF | `ROLE_EDITOR`, tenant-b | POST tenant-a | 403 | CSRF hợp lệ, **tenant sai** |
+| Analyst tenant-a | `ROLE_ANALYST`, tenant-a | GET tenant-a | 200 | Valid role and matching tenant |
+| Analyst tenant-b | `ROLE_ANALYST`, tenant-b | GET tenant-a | 403 | Valid role but **wrong tenant** |
+| Viewer tenant-a | `ROLE_VIEWER`, tenant-a | GET tenant-a | 403 | Valid tenant but **missing role** |
+| Anonymous | No user attached | GET tenant-a | 401 | Authentication required; Basic entry point |
+| Editor tenant-a missing CSRF | `ROLE_EDITOR`, tenant-a | POST tenant-a | 403 | **CSRF**, not role |
+| Editor tenant-a with CSRF | `ROLE_EDITOR`, tenant-a | POST tenant-a | 201 | Valid role/tenant and CSRF |
+| Editor tenant-b with CSRF | `ROLE_EDITOR`, tenant-b | POST tenant-a | 403 | Valid CSRF, **wrong tenant** |
 
-Ở các ca POST cần đo role/tenant, hãy gửi `.with(csrf())` để không bị chặn sớm vì CSRF. Ở ca cố ý kiểm tra CSRF, cung cấp role và tenant **đúng**. Đây là cách thiết kế **test cô lập một nguyên nhân bị từ chối**.
+In POST cases measuring role or tenant, always send `.with(csrf())` so CSRF does not block early. In the case intentionally testing CSRF, supply a **valid** role and tenant. This is how to design tests that **isolate a single denial cause**.
 
-Một `403` duy nhất không chứng minh được tầng nào chặn request; cần fixture đúng tiền điều kiện, cặp đối chứng 201 và khi cần, kiểm tra tương tác service/event để xác nhận request không làm thay đổi dữ liệu.
+A single `403` does not prove which layer rejected the request; you need well-prepared preconditions, a matching 201 control pair, and when needed, verification of service/persistence interactions to confirm no data changed.
 
-## 10. Kiểm tra trực tiếp SecurityContext mà factory tạo
+## 10. Directly Inspecting the SecurityContext Built by the Factory
 
-Bên cạnh MockMvc, có thể kiểm chứng `Authentication` và principal bên trong test thread. Bổ sung method sau trong một lớp có `@SpringBootTest`, được TestContext framework quản lý:
+Alongside MockMvc, you can verify the `Authentication` and principal inside the test thread. Add the following method in a `@SpringBootTest` class managed by the TestContext framework:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -565,51 +565,51 @@ void domainAnnotation_whenBuildingContext_setsPrincipalAndRoles() {
 }
 ```
 
-Đây là phép kiểm tra **fixture**. Nó giúp phát hiện lỗi factory như đặt nhầm `ROLE_` hai lần, `getName()` không khớp userId hoặc principal sai kiểu. Nhưng nó **không thay thế** các ca MockMvc: việc factory tạo đúng `Authentication` chưa chứng minh filter chain và method security thực thi policy.
+This is a **fixture verification** check. It catches factory bugs such as prepending `ROLE_` twice, `getName()` mismatching `userId`, or an unexpected principal type. However, it **does not replace** MockMvc tests: a factory producing the right `Authentication` does not prove the filter chain and method security enforce policy.
 
-Ngoài ra, không lạm dụng `authentication.isAuthenticated()` làm bằng chứng “đã xác minh password”: factory có quyền tạo authenticated token trực tiếp; điều này đúng cho test nhưng không phải cơ chế login production.
+Also, do not treat `authentication.isAuthenticated()` as proof of "password verified": the factory intentionally constructs an authenticated token directly, which is valid for tests but is not the production login flow.
 
-## 11. Thời điểm setupBefore và TestExecutionListener
+## 11. setupBefore Timing and TestExecutionListener
 
-Mặc định, `@WithSecurityContext` dùng `TestExecutionEvent.TEST_METHOD`. Spring Security Test thiết lập context **trước khi chạy `@BeforeEach`** trong test lifecycle được quản lý bởi Spring TestContext.
+By default, `@WithSecurityContext` uses `TestExecutionEvent.TEST_METHOD`. Spring Security Test sets up the context **before `@BeforeEach` runs** in the Spring TestContext lifecycle.
 
 ```text
-Spring TestContext (mặc định TEST_METHOD):
+Spring TestContext (default TEST_METHOD):
   beforeTestMethod
-    -> SecurityContextTestExecutionListener tạo @WithDomainUser
+    -> SecurityContextTestExecutionListener creates @WithDomainUser
   @BeforeEach
   @Test
   @AfterEach
   afterTestMethod
-    -> Listener dọn SecurityContextHolder
+    -> Listener clears SecurityContextHolder
 ```
 
-Khi setup fixture trong `@BeforeEach` cần biết danh tính hiện tại, đây là behavior phù hợp. Nhưng nếu muốn `@BeforeEach` chạy **trước khi context test được gắn**, có thể cấu hình meta-annotation:
+When fixture setup inside `@BeforeEach` needs to know the current identity, this is the desired behavior. If instead you want `@BeforeEach` to run **before the test security context is attached**, configure the meta-annotation:
 
 ```java
 import org.springframework.security.test.context.support.TestExecutionEvent;
 import org.springframework.security.test.context.support.WithSecurityContext;
 
-// Một biến thể annotation riêng, không khai báo đồng thời
-// với @WithDomainUser đã định nghĩa ở mục 7.
+// A separate annotation variant, not declared alongside
+// @WithDomainUser defined in section 7.
 @WithSecurityContext(
     factory = WithDomainUserSecurityContextFactory.class,
     setupBefore = TestExecutionEvent.TEST_EXECUTION)
 ```
 
-Ở chế độ `TEST_EXECUTION`, listener thiết lập context trước khi thực thi thân `@Test`, **sau `@BeforeEach`**. Dòng code trên minh họa **tham số của meta-annotation**, không phải một Java class hoàn chỉnh dùng để biên dịch độc lập. Nếu cần, hãy đưa nó vào khai báo annotation tương ứng.
+In `TEST_EXECUTION` mode, the listener attaches the context just before the `@Test` body runs, **after `@BeforeEach`**. The snippet above shows the **meta-annotation parameter**, not a standalone compilable Java class. Apply it inside the corresponding annotation declaration when needed.
 
-Đừng thay `setupBefore` theo cảm tính để sửa test thất bại; hãy hỏi fixture ở `@BeforeEach` có cần thấy security context hay không.
+Do not change `setupBefore` by guesswork to fix a failing test; ask whether fixture setup in `@BeforeEach` needs to observe the security context.
 
-### Ai dọn SecurityContext sau test?
+### Who Clears SecurityContext After the Test?
 
-`SecurityContextTestExecutionListener` dọn context đã thiết lập trong test lifecycle. Điều này tránh trường hợp test kế tiếp vô tình thừa hưởng userId/roles của test trước trên JUnit thread.
+`SecurityContextTestExecutionListener` clears the context established during the test lifecycle. This prevents subsequent tests on the JUnit thread from accidentally inheriting the previous test's `userId` or `roles`.
 
-Tuy nhiên, nếu test tự tạo executor rồi gọi `SecurityContextHolder.setContext(...)` ở **worker thread**, việc cleanup trên test thread **không tự xóa** context trong worker. Với `@Async`, dùng cơ chế propagation như `DelegatingSecurityContextAsyncTaskExecutor` và kiểm thử context được khôi phục kể cả khi task ném exception.
+However, if a test spawns its own executor and calls `SecurityContextHolder.setContext(...)` on a **worker thread**, cleanup on the test thread **does not automatically clear** the worker's context. For `@Async`, use propagation such as `DelegatingSecurityContextAsyncTaskExecutor` and test that the context is restored even when tasks throw exceptions.
 
-## 12. Dùng annotation ở class-level và ghi đè theo method
+## 12. Class-Level Annotations and Method-Level Overrides
 
-Annotation có `@Target(TYPE)` nên dùng được ở class:
+Because the annotation has `@Target(TYPE)`, it can be placed on a class:
 
 ```java
 @SpringBootTest
@@ -642,15 +642,15 @@ class TenantAAnalystContractTests {
 }
 ```
 
-Phương thức có annotation riêng dùng fixture ở **method-level** thay vì mặc định của class. Khi test anonymous, **không đặt class-level `@WithDomainUser`** hoặc dùng annotation `@WithAnonymousUser` để ghi đè theo đúng Spring Security Test.
+A method with its own annotation uses the **method-level** fixture rather than the class default. When testing anonymous requests, **avoid placing a class-level `@WithDomainUser`** or override with `@WithAnonymousUser` as supported by Spring Security Test.
 
-Không nên đặt một user mặc định có quyền cao cho toàn bộ test suite nếu phần lớn test nhằm chứng minh request anonymous/thiếu role bị từ chối. Fixture mặc định quá mạnh có thể khiến ca bị từ chối “xanh giả” hoặc bị bỏ sót.
+Avoid setting a highly privileged default user across an entire test suite if most tests are meant to prove anonymous or under-privileged requests are denied. An overly powerful default fixture can cause denial tests to pass falsely or get overlooked.
 
-## 13. Từ annotation tĩnh đến fixture động: khi nào cần cách khác?
+## 13. From Static Annotations to Dynamic Fixtures: When Alternatives Are Needed
 
-`@WithDomainUser` phù hợp khi danh tính của một test method được biết tại thời điểm viết code. Nhưng Java annotation nhận giá trị **hằng**; nó không đọc `tenantId` động từ một `@ParameterizedTest` invocation.
+`@WithDomainUser` fits well when a test method's identity is known at compile time. However, Java annotations accept **constant** values only; they cannot read a dynamic `tenantId` from a `@ParameterizedTest` invocation.
 
-Ví dụ phù hợp:
+A valid pattern:
 
 ```java
 @WithDomainUser(
@@ -667,51 +667,51 @@ void analystOfTenantA_whenReadingOtherTenants_isForbidden(
 }
 ```
 
-Nhớ import `org.junit.jupiter.params.ParameterizedTest` và `org.junit.jupiter.params.provider.ValueSource`, và đặt method trong lớp có `mvc`. Ở đây **người dùng là hằng**, còn tenant đích thay đổi theo row.
+Remember to import `org.junit.jupiter.params.ParameterizedTest` and `org.junit.jupiter.params.provider.ValueSource`, and place the method in a class with `mvc`. Here the **user is constant**, while the target tenant varies per row.
 
-Nếu muốn thay **principal, role và tenant nguồn** theo từng row, những lựa chọn đúng hơn gồm:
+When you need to vary the **source principal, role, and tenant** per row, better options include:
 
-- Tạo test method riêng với `@WithDomainUser` cho các security contract quan trọng.
-- Dùng `SecurityMockMvcRequestPostProcessors.authentication(authentication)` cho từng MockMvc request, với builder fixture tạo `DomainPrincipal` + authorities tương ứng.
-- Dùng một JUnit extension/`TestTemplate` chuyên biệt khi cần ma trận phức tạp; phải thiết kế cleanup, lifecycle rõ ràng.
+- Writing dedicated test methods with `@WithDomainUser` for critical security contracts.
+- Using `SecurityMockMvcRequestPostProcessors.authentication(authentication)` per MockMvc request with a fixture builder creating the corresponding `DomainPrincipal` + authorities.
+- Building a dedicated JUnit extension/`TestTemplate` for complex matrices, with explicit cleanup and lifecycle management.
 
-Không cố truyền kết quả `MethodSource` trực tiếp vào thuộc tính annotation; Java không hỗ trợ cách đó.
+Do not try to pass `MethodSource` values directly into annotation attributes; Java does not support that.
 
-### Annotation có thể dùng dependency injection trong factory không?
+### Can the Factory Use Dependency Injection?
 
-Có. Factory trong Spring Security Test có thể được Spring TestContext hỗ trợ autowiring, ví dụ truy vấn một **test-only directory** để lấy danh tính mẫu. Tuy nhiên, tránh để factory tự gọi IdP thật, database production hoặc service từ xa chỉ để dựng principal: test sẽ chậm, dễ flaky và làm mất mục tiêu kiểm chứng **authorization cô lập**. Nếu cần xác minh rằng directory/JWT/IdP thực sự tạo đúng user/tenant, viết integration test cho phần mapping đó.
+Yes. Factories in Spring Security Test support autowiring through Spring TestContext — for example, querying a **test-only directory** for sample identities. However, avoid having the factory hit a real IdP, production database, or remote service just to build a principal: tests become slow, flaky, and lose the benefit of **isolated authorization testing**. To verify that a real directory/JWT/IdP produces the right user/tenant, write integration tests specifically for that mapping.
 
-## 14. Cô lập SecurityContext, session và dữ liệu giữa các test
+## 14. Isolating SecurityContext, Sessions, and Data Between Tests
 
-Một annotation tốt chỉ là một phần của bộ test đáng tin. Cần phân biệt:
+A clean annotation is only one piece of a trustworthy test suite. Distinguish:
 
-| Trạng thái | Ai quản lý | Nguy cơ nếu bị dùng lại |
+| State | Managed By | Risk If Reused |
 | --- | --- | --- |
-| `SecurityContextHolder` trên JUnit thread | Spring Security Test listener | Test sau tưởng là anonymous nhưng vẫn có Authentication |
-| SecurityContext trên worker executor | Executor wrapper/cơ chế ứng dụng | Task của Bob thấy Alice |
-| `MockHttpSession` | Fixture/MockMvc request | Test anonymous kế thừa session đã login |
-| HTTP session trên server thật | Session cookie do server cấp | Request mới vô tình chạy dưới user trước |
-| Database row/tenant ownership | Fixture transaction + cleanup | Test cross-tenant “pass” do không có dữ liệu |
-| JWT/opaque token và client credentials | Test IdP/issuer/fixture | Token hết hạn, scope sai hoặc secret lộ qua log |
+| `SecurityContextHolder` on JUnit thread | Spring Security Test listener | Later test intended to be anonymous still carries Authentication |
+| SecurityContext on worker executor | Executor wrapper / app mechanism | Bob's task observes Alice |
+| `MockHttpSession` | Fixture / MockMvc request | Anonymous test inherits logged-in session |
+| HTTP session on live server | Server-issued session cookie | Subsequent request accidentally runs under previous user |
+| Database row/tenant ownership | Fixture transaction + cleanup | Cross-tenant test "passes" because no data exists |
+| JWT/opaque tokens and client credentials | Test IdP / issuer / fixture | Expired token, wrong scope, or secrets leaked to logs |
 
-Một số nguyên tắc:
+Key principles:
 
-1. Tạo fixture độc lập cho từng test; không giữ `SecurityContext` mutable trong static field.
-2. Để Spring Security Test listener dọn context của test method; khi tự dùng thread khác, bổ sung cleanup đúng thread.
-3. Không chia sẻ `MockHttpSession` giữa ca login và ca anonymous nếu không có chủ đích.
-4. Nếu API thật có persistence, xác minh request bị từ chối **không tạo/sửa dữ liệu**, nhất là ca tenant sai.
-5. Với HTTP server thực, `@Transactional` trên JUnit test thread **không tự rollback** transaction đã commit ở server thread. Dọn dữ liệu ngoài test-managed transaction hoặc dùng schema/database riêng.
-6. Không in access token, session cookie, SAML response hay dữ liệu cá nhân vào test report/CI logs.
+1. Create an independent fixture per test; never store a mutable `SecurityContext` in a static field.
+2. Let the Spring Security Test listener clear the test method's context; when spawning extra threads, add explicit cleanup on those threads.
+3. Never share a `MockHttpSession` between logged-in and anonymous cases unless intentional.
+4. When real persistence is involved, verify denied requests **neither create nor modify data**, especially in wrong-tenant cases.
+5. With a real HTTP server, `@Transactional` on the JUnit test thread **does not roll back** transactions committed on the server thread. Clean up outside test-managed transactions or use isolated schemas/databases.
+6. Never print access tokens, session cookies, SAML responses, or personal data to test reports or CI logs.
 
-**Không dùng `@DirtiesContext` chỉ để “xóa user” sau mỗi test**. Phần lớn test `@WithSecurityContext` được listener quản lý; làm bẩn ApplicationContext thường làm test chậm mà không thay thế việc dọn session/database hay worker thread.
+**Do not use `@DirtiesContext` solely to "clear the user" after each test**. Most `@WithSecurityContext` tests are managed by the listener; dirtying the `ApplicationContext` slows down the suite without replacing proper session, database, or worker-thread cleanup.
 
-## 15. Liên hệ WebTestClient Reactive và giới hạn HTTP thật
+## 15. Connection to Reactive WebTestClient and Live HTTP Boundaries
 
-`@WithSecurityContext` liên quan tới Spring TestContext. Trong Servlet, ví dụ MockMvc ở trên đọc `SecurityContextHolder` từ test-managed context. Với WebFlux, authentication được lưu theo **Reactor Context**; cần cơ chế tích hợp Spring Security Test và `WebTestClient` đúng stack.
+`@WithSecurityContext` integrates with Spring TestContext. In Servlet apps, the MockMvc examples above read `SecurityContextHolder` from the test-managed context. In WebFlux, authentication is stored in the **Reactor Context**, requiring proper integration between Spring Security Test and `WebTestClient` for the Reactive stack.
 
-### WebFlux mock server
+### WebFlux Mock Server
 
-Một ứng dụng WebFlux có thể dùng:
+A WebFlux application can configure:
 
 ```java
 WebTestClient client = WebTestClient
@@ -721,70 +721,69 @@ WebTestClient client = WebTestClient
     .build();
 ```
 
-Với Spring TestContext và `ReactorContextTestExecutionListener` của Spring Security Test được thiết lập phù hợp, `@WithSecurityContext` có thể phục vụ test Reactive. Nhưng phải **xác minh Authentication được đưa đúng vào Reactor Context** trước khi kết luận method security hoạt động; không sao chép nguyên ví dụ `SecurityFilterChain` Servlet sang `SecurityWebFilterChain`.
+When Spring TestContext and Spring Security Test's `ReactorContextTestExecutionListener` are properly configured, `@WithSecurityContext` can support Reactive tests. Still, **verify Authentication is properly populated in the Reactor Context** before concluding method security works; do not copy a Servlet `SecurityFilterChain` directly into `SecurityWebFilterChain`.
 
-Khi cần gắn Authentication **tường minh cho từng request WebTestClient mock server**, có thể dùng `SecurityMockServerConfigurers.mockAuthentication(authentication)` với domain Authentication được xây bằng fixture test. Cách này khác về API với `@WithDomainUser`, nhưng bảo đảm request Reactive đang xét có principal mong muốn.
+When attaching Authentication **explicitly per mock-server WebTestClient request**, use `SecurityMockServerConfigurers.mockAuthentication(authentication)` with a domain `Authentication` built by a test fixture. While its API differs from `@WithDomainUser`, it ensures the Reactive request carries the intended principal.
 
-### Server HTTP thật hoặc ngoài tiến trình
+### Live or Out-of-Process HTTP Servers
 
-`WebTestClient.bindToServer()` và `TestRestTemplate` gửi HTTP qua mạng. **`@WithDomainUser` không làm server bên kia tự có SecurityContext**; nó không đặt `Authorization: Bearer ...`, HTTP Basic header hay session cookie vào request.
+`WebTestClient.bindToServer()` and `TestRestTemplate` send HTTP over the network. **`@WithDomainUser` does not inject a SecurityContext into a remote server**; it does not attach `Authorization: Bearer ...`, HTTP Basic headers, or session cookies to the request.
 
-Đối với server thật, test phải đi qua cơ chế authentication mà ứng dụng triển khai: Basic credentials, JWT có chữ ký hợp lệ, opaque token được introspect, OAuth2/OIDC login/session hoặc test IdP theo giao thức phù hợp.
+Against a live server, tests must go through the authentication mechanism implemented by the application: Basic credentials, validly signed JWTs, introspected opaque tokens, OAuth2/OIDC login/sessions, or a test IdP matching the protocol.
 
-Đây là lý do một bộ kiểm thử tổng hợp nên có **hai nhóm khác nhau**:
+This is why an integrated test suite should maintain **two distinct groups**:
 
-| Nhóm test | Dùng gì | Khẳng định hợp lệ |
+| Test Group | What to Use | Valid Claim |
 | --- | --- | --- |
-| Authorization và principal mapping *sau khi xác thực* | `@WithDomainUser` + MockMvc | Controller/service dùng userId/tenantId/roles đúng và chặn thiếu quyền |
-| Authentication và principal mapping *từ credential thật* | HTTP request + filter/provider/decoder/IdP phù hợp | Server thật tạo đúng Authentication/DomainPrincipal và áp dụng policy |
+| Authorization and principal usage *post-authentication* | `@WithDomainUser` + MockMvc | Controller/service uses userId/tenantId/roles accurately and blocks missing permissions |
+| Authentication and principal mapping *from real credentials* | HTTP requests + appropriate filter/provider/decoder/IdP | Real server produces the right Authentication/DomainPrincipal and enforces policy |
 
-Nếu production chỉ tạo `JwtAuthenticationToken` với principal kiểu `Jwt`, còn controller đòi `DomainPrincipal`, test `@WithDomainUser` vẫn có thể pass dù production gặp lỗi principal type. Cần thêm test cho converter/mapping `Jwt` hoặc OIDC user sang domain principal, thay vì chỉ tin mock annotation.
+If production creates a `JwtAuthenticationToken` whose principal is a `Jwt`, while the controller expects `DomainPrincipal`, `@WithDomainUser` tests can still pass even though production fails on the principal type mismatch. Add tests specifically covering the converter/mapper from `Jwt` or OIDC user to the domain principal instead of relying solely on mock annotations.
 
-## 16. Chẩn đoán lỗi thường gặp
+## 16. Troubleshooting Common Issues
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common Cause | How to Check |
 | --- | --- | --- |
-| `@AuthenticationPrincipal DomainPrincipal` là `null` | Test dùng `@WithMockUser` tạo principal khác kiểu | Dùng custom factory hoặc kiểm tra production principal mapping |
-| `hasRole("ANALYST")` luôn trả 403 | Factory tạo authority `ANALYST` thay vì `ROLE_ANALYST` | Assert `getAuthorities()`, kiểm prefix |
-| Request anonymous bất ngờ trả 200 | Annotation đặt ở class-level hoặc session cũ | Xác nhận test không kế thừa Authentication |
-| Test thiếu role trả 403 nhưng không rõ nguyên nhân | POST thiếu CSRF trước khi tới method security | Cung cấp `.with(csrf())` cho ca đo role |
-| Tenant-b đọc được tenant-a | Test chỉ kiểm role, service không kiểm tenant | Viết ca cùng role khác tenant và assert 403 |
-| Không có `@WithDomainUser` dù đã đánh dấu method | Test không chạy qua Spring TestContext listener | Kiểm tra `@SpringBootTest`/SpringExtension và TestExecutionListeners |
-| Context bị giữ sau test | Tự gọi `setContext` ở worker/static fixture không cleanup | Tách listener cleanup và worker cleanup |
-| `@BeforeEach` không thấy user | Annotation dùng `setupBefore = TEST_EXECUTION` | Đổi sang `TEST_METHOD` nếu fixture setup cần context |
-| Test WebFlux thiếu principal | Reactor Context chưa nhận test Authentication | Kiểm tra `springSecurity()`, listener Reactor hoặc `mockAuthentication()` |
-| Test MockMvc pass nhưng RANDOM_PORT trả 401 | Annotation không tạo HTTP credential thật | Gửi header/cookie hợp lệ tới server |
-| JWT test pass nhưng token production không hợp lệ | Custom annotation bỏ qua JwtDecoder | Viết JWT integration test với chữ ký/issuer/audience thật |
-| Factory lấy user từ DB khiến test flaky | Seed data thiếu, fixture không cô lập | Tạo test-only data rõ ràng hoặc mock repository ở đúng mức |
+| `@AuthenticationPrincipal DomainPrincipal` is `null` | Test uses `@WithMockUser`, which creates a different principal type | Use a custom factory or inspect production principal mapping |
+| `hasRole("ANALYST")` always returns 403 | Factory created authority `ANALYST` instead of `ROLE_ANALYST` | Assert `getAuthorities()` and check prefixes |
+| Anonymous request unexpectedly returns 200 | Annotation placed at class level or stale session | Confirm the test does not inherit an Authentication |
+| Missing-role test returns 403 for unclear reason | POST lacks CSRF before reaching method security | Add `.with(csrf())` to role-isolation cases |
+| Tenant-b reads tenant-a | Test checks role only; service misses tenant check | Write a same-role, different-tenant case expecting 403 |
+| `@WithDomainUser` missing despite method annotation | Test does not run with Spring TestContext listener | Verify `@SpringBootTest`/SpringExtension and TestExecutionListeners |
+| Context leaks after test | Manual `setContext` on worker thread or static fixture without cleanup | Separate listener cleanup and worker cleanup |
+| `@BeforeEach` does not see user | Annotation uses `setupBefore = TEST_EXECUTION` | Switch to `TEST_METHOD` if fixture setup needs context |
+| WebFlux test lacks principal | Reactor Context did not receive test Authentication | Check `springSecurity()`, Reactor listener, or `mockAuthentication()` |
+| MockMvc passes but RANDOM_PORT returns 401 | Annotation does not produce real HTTP credentials | Send valid headers or cookies to the server |
+| JWT test passes but production token fails | Custom annotation bypasses `JwtDecoder` | Write JWT integration tests with real signature/issuer/audience |
+| Factory DB lookup causes flaky tests | Missing seed data or shared non-isolated fixtures | Use explicit test-only data or mock repositories at the proper layer |
 
-Không sửa production bằng `permitAll()`, bỏ method security hay tắt CSRF chỉ để khiến `@WithDomainUser` “hoạt động”. Hãy xác định vấn đề thuộc **test fixture**, **Spring TestContext lifecycle**, **principal mapping** hay **security policy**.
+Never "fix" production by adding `permitAll()`, removing method security, or disabling CSRF just to make `@WithDomainUser` "work". Identify whether the issue lies in the **test fixture**, **Spring TestContext lifecycle**, **principal mapping**, or **security policy**.
 
-## 17. Bài tập thực hành
+## 17. Hands-On Practice Exercises
 
-1. Tạo `DomainPrincipal` bất biến với `userId`, `tenantId`, `displayName`; implement `Principal.getName()` theo userId.
-2. Tạo annotation `@WithDomainUser` có `@Target(METHOD, TYPE)`, `@Retention(RUNTIME)` và `@WithSecurityContext(factory = ...)`.
-3. Triển khai `WithDomainUserSecurityContextFactory` để tạo `UsernamePasswordAuthenticationToken` đã xác thực với `ROLE_ANALYST` và context mới.
-4. Viết test đọc trực tiếp `SecurityContextHolder` để assert principal type, userId, tenantId, displayName và authorities.
-5. Viết ca analyst thuộc `tenant-a` đọc báo cáo của `tenant-a` trả 200, rồi đổi sang tenant-b với **cùng role** và kiểm tra 403.
-6. Viết ca viewer cùng tenant nhưng không có `ROLE_ANALYST` và kiểm tra 403 do method security.
-7. Viết ca editor thuộc tenant-a POST thiếu CSRF trả 403, rồi có CSRF trả 201. Giải thích vì sao hai ca không thể thay thế cho test role.
-8. Đặt `@WithDomainUser` trên class, sau đó ghi đè ở method cho principal khác tenant. Thêm một ca `@WithAnonymousUser` và xác minh 401.
-9. Dùng `@ParameterizedTest` để giữ principal cố định nhưng thay tenant trong URL; giải thích giới hạn giá trị annotation là hằng.
-10. So sánh `TEST_METHOD` và `TEST_EXECUTION` bằng `@BeforeEach` đọc `SecurityContextHolder`.
-11. Chuyển bài test sang WebFlux mock server. Kiểm tra Reactor Context/Authentication đã được gắn trước khi assert policy; phân biệt với `bindToServer()`.
-12. Bổ sung một integration test JWT/OIDC thực: server tự chuyển credential đã xác thực thành `DomainPrincipal`, rồi kiểm tra policy cùng tenant và khác tenant. So sánh phạm vi với `@WithDomainUser`.
+1. Create an immutable `DomainPrincipal` with `userId`, `tenantId`, and `displayName`; implement `Principal.getName()` returning `userId`.
+2. Create the `@WithDomainUser` annotation with `@Target(METHOD, TYPE)`, `@Retention(RUNTIME)`, and `@WithSecurityContext(factory = ...)`.
+3. Implement `WithDomainUserSecurityContextFactory` to build an authenticated `UsernamePasswordAuthenticationToken` with `ROLE_ANALYST` and a fresh context.
+4. Write a test reading `SecurityContextHolder` directly to assert principal type, `userId`, `tenantId`, `displayName`, and authorities.
+5. Write a test where an analyst in `tenant-a` reads `tenant-a` reports (200), then switch to `tenant-b` with the **same role** and assert 403.
+6. Write a test for a viewer in the same tenant without `ROLE_ANALYST` and assert 403 from method security.
+7. Write a test where an editor in `tenant-a` POSTs without CSRF (403), then with CSRF (201). Explain why these two cases cannot replace role tests.
+8. Place `@WithDomainUser` on a class, then override it at the method level for a principal in another tenant. Add a `@WithAnonymousUser` case and assert 401.
+9. Use `@ParameterizedTest` to keep the principal fixed while varying the tenant in the URL; explain the constant-value limitation of annotations.
+10. Compare `TEST_METHOD` and `TEST_EXECUTION` by having `@BeforeEach` inspect `SecurityContextHolder`.
+11. Port the tests to a WebFlux mock server. Confirm Reactor Context/Authentication is populated before asserting policy; contrast with `bindToServer()`.
+12. Add a real JWT/OIDC integration test: the server converts verified credentials into `DomainPrincipal`, then verify same-tenant and cross-tenant policies. Compare its scope with `@WithDomainUser`.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **`@WithSecurityContext` tạo ra một annotation fixture có ngữ nghĩa miền**, ví dụ `@WithDomainUser(userId, tenantId, roles)`, thay vì viết lặp logic tạo Authentication trong mọi test.
-- **Factory phải trả `SecurityContext` độc lập** chứa principal đúng kiểu và authorities đúng prefix; `SecurityContextTestExecutionListener` quản lý việc gắn/dọn context cho test.
-- **Role và tenant là hai điều kiện khác nhau.** User đủ role nhưng sai tenant vẫn phải bị từ chối; test cần hai ca âm riêng.
-- **Đừng đo nhầm CSRF thành thiếu role.** Khi kiểm tra authorization cho POST, cung cấp token CSRF hợp lệ rồi mới đánh giá quyền.
-- **`@WithDomainUser` mô phỏng danh tính đã được xác thực**, không kiểm password, chữ ký JWT, introspection hay OAuth2/OIDC flow thực.
-- **Test class-level, method-level và setupBefore có vòng đời riêng.** Tránh để fixture quyền cao vô tình áp dụng cho test anonymous.
-- **SecurityContext ở worker và Reactor Context không được suy ra từ ThreadLocal của JUnit test.** Cần propagation/cô lập đúng stack.
-- **HTTP server thật không nhận Authentication từ annotation của test JVM.** Hãy gửi credential thật và kiểm tra converter/principal mapping production.
-- **Một bộ test tích hợp tốt kiểm cả cho phép và từ chối**, với tên mô tả identity, action và expected decision để CI dễ chẩn đoán.
+- **`@WithSecurityContext` enables domain-meaningful fixture annotations**, such as `@WithDomainUser(userId, tenantId, roles)`, instead of duplicating Authentication boilerplate in every test.
+- **Factories must return an isolated `SecurityContext`** containing the right principal type and properly prefixed authorities; `SecurityContextTestExecutionListener` manages binding and clearing the context for the test.
+- **Role and tenant are independent conditions.** A user with the right role in the wrong tenant must still be denied; tests need separate negative cases for each.
+- **Do not confuse CSRF denials with missing-role denials.** When testing authorization on POST, supply a valid CSRF token before evaluating permissions.
+- **`@WithDomainUser` simulates an already-authenticated identity**; it does not check passwords, JWT signatures, introspection, or real OAuth2/OIDC flows.
+- **Class-level, method-level, and `setupBefore` have distinct lifecycles.** Avoid letting a high-privilege fixture accidentally apply to anonymous tests.
+- **SecurityContext on worker threads and Reactor Context cannot be assumed from JUnit's ThreadLocal.** Apply proper propagation and isolation per stack.
+- **A live HTTP server receives no Authentication from test JVM annotations.** Send real credentials and test production converters/principal mappers.
+- **A strong integration suite checks both allow and deny**, with test names describing identity, action, and expected outcome for fast CI diagnosis.
 
-Trong **SPRING_SECURITY_TESTING**, `@WithDomainUser` giúp viết test gần với ngôn ngữ nghiệp vụ: **người dùng nào, thuộc tenant nào, mang quyền gì, được làm gì và bị từ chối khi nào**. Khi giữ đúng ranh giới giữa *Authentication giả lập để kiểm tra authorization* và *cơ chế xác thực thật*, annotation tùy biến trở thành một công cụ mạnh mà không che khuất các kiểm thử bảo mật cần thiết ở tầng HTTP.
-
+Within **SPRING_SECURITY_TESTING**, `@WithDomainUser` keeps tests aligned with domain language: **which user, in which tenant, holding which permissions, allowed to do what, and denied when**. By preserving the boundary between *mock Authentication for testing authorization* and *real authentication mechanisms*, custom annotations become a powerful tool without obscuring essential HTTP-layer security tests.

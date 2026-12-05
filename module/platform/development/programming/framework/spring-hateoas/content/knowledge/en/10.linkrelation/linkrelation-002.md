@@ -1,24 +1,24 @@
-# Relation dạng chuỗi
+# String-Based Relations
 
-Trong Spring HATEOAS, một liên kết (`Link`) gồm URI đích (`href`) và quan hệ liên kết (`rel`). Quan hệ cho biết tài nguyên hiện tại có mối liên hệ gì với tài nguyên đích. Spring biểu diễn giá trị quan hệ bằng kiểu `LinkRelation`, một abstraction dựa trên chuỗi. Nhờ đó, ứng dụng có thể dùng các quan hệ chuẩn như `self`, `next`, `collection` hoặc định nghĩa quan hệ riêng theo nghiệp vụ.
+In Spring HATEOAS, a link (`Link`) consists of a target URI (`href`) and a link relation (`rel`). The relation specifies how the current resource is related to the target resource. Spring represents the relation value using the `LinkRelation` type, a string-based abstraction. This allows applications to use standard relations such as `self`, `next`, `collection`, or define custom business-specific relations.
 
-Bạn có thể truyền chuỗi trực tiếp vào API tạo link, ví dụ `withRel("orders")`, hoặc tạo một đối tượng `LinkRelation` bằng `LinkRelation.of("orders")`. Hai cách đều giúp gắn quan hệ vào link; dùng `LinkRelation` rõ ràng hơn khi cần truyền, so sánh hoặc tái sử dụng relation ở nhiều thành phần.
+You can pass a string directly into the link creation API, such as `withRel("orders")`, or create a `LinkRelation` instance with `LinkRelation.of("orders")`. Both attach the relation to the link; using `LinkRelation` is clearer when you need to pass, compare, or reuse relations across multiple components.
 
-Bài học này thuộc chương **LinkRelation** của module **SPRING_HATEOAS**, tập trung vào cách dùng relation dạng chuỗi, phân biệt relation chuẩn IANA và relation mở rộng, quy tắc đặt tên, cách kiểm tra relation và cách công bố relation tùy chỉnh trong HAL.
+This lesson belongs to the **LinkRelation** chapter of the **SPRING_HATEOAS** module, focusing on using string-based relations, distinguishing IANA standard relations from extension relations, naming rules, inspecting relations, and publishing custom relations in HAL.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `LinkRelation` và vai trò của relation trong một `Link`.
-- Tạo relation từ chuỗi bằng `LinkRelation.of(...)` và `LinkRelation.manyOf(...)`.
-- Dùng overload nhận `String` hoặc `LinkRelation` của `Link`.
-- Chọn relation chuẩn từ `IanaLinkRelations`.
-- Thiết kế relation tùy chỉnh có ý nghĩa ổn định và tương thích chuẩn Web Linking.
-- Dùng CURIE để biểu diễn relation URI tùy chỉnh gọn hơn trong HAL.
-- Kiểm thử relation theo ngữ nghĩa thay vì dựa vào thứ tự hoặc URL cố định.
+- Explain `LinkRelation` and the role of a relation in a `Link`.
+- Create relations from strings using `LinkRelation.of(...)` and `LinkRelation.manyOf(...)`.
+- Use the `String` and `LinkRelation` overloads of `Link`.
+- Choose standard relations from `IanaLinkRelations`.
+- Design custom relations with stable semantics compatible with Web Linking.
+- Use CURIEs to represent custom URI relations more compactly in HAL.
+- Test relations semantically instead of relying on ordering or hardcoded URLs.
 
-## 1. Relation mô tả mối quan hệ giữa hai tài nguyên
+## 1. A Relation Describes the Relationship Between Two Resources
 
-Một link không chỉ là địa chỉ URL. Nó mô tả một quan hệ từ tài nguyên đang được biểu diễn tới tài nguyên đích. Ví dụ, trong biểu diễn đơn hàng:
+A link is not just a URL address. It describes a relationship from the resource currently being represented to a target resource. For example, in an order representation:
 
 ```json
 {
@@ -41,20 +41,20 @@ Một link không chỉ là địa chỉ URL. Nó mô tả một quan hệ từ 
 }
 ```
 
-Các quan hệ có ý nghĩa khác nhau:
+The relations carry different meanings:
 
-- `self`: link trỏ tới chính đơn hàng đang được biểu diễn.
-- `orders`: link tới collection đơn hàng.
-- `customer`: link tới khách hàng liên quan.
-- `https://api.example.com/rels/cancel`: relation mở rộng định danh đích của thao tác hủy theo hợp đồng API.
+- `self`: link pointing to the order currently being represented.
+- `orders`: link to the orders collection.
+- `customer`: link to the related customer.
+- `https://api.example.com/rels/cancel`: extension relation identifying the target of the cancel operation according to the API contract.
 
-`href` trả lời câu hỏi “đi tới đâu?”, còn `rel` trả lời câu hỏi “đích đó có quan hệ gì với tài nguyên hiện tại?”. Client nên tìm link theo relation, sau đó theo `href` do server cung cấp. Cách này giảm phụ thuộc vào cấu trúc URL và giúp server thay đổi đường dẫn mà không phải thay đổi cách client khám phá tài nguyên.
+`href` answers the question "where do I go?", while `rel` answers "how does that target relate to the current resource?". Clients should look up links by relation, then follow the `href` provided by the server. This reduces coupling to URL structures and allows the server to change paths without breaking how clients discover resources.
 
-Relation không tự mô tả toàn bộ HTTP request. Ví dụ `cancel` cho client biết ý nghĩa liên kết, nhưng không tự nói request phải dùng `POST`, `DELETE` hay cần gửi payload nào. Nếu client cần metadata về phương thức và dữ liệu đầu vào, có thể dùng affordance hoặc media type phù hợp.
+A relation by itself does not describe the entire HTTP request. For example, `cancel` tells the client the link's meaning, but does not specify whether the request uses `POST` or `DELETE`, or what payload is required. If the client needs metadata about the HTTP method and input fields, use affordances or an appropriate media type.
 
-## 2. LinkRelation là kiểu biểu diễn relation dạng chuỗi
+## 2. LinkRelation as the String-Based Relation Type
 
-`LinkRelation` nằm trong gói `org.springframework.hateoas`. Đây là interface đại diện cho một loại quan hệ liên kết. Nó cung cấp factory method để tạo relation từ chuỗi và các phương thức để đọc hoặc so sánh giá trị.
+`LinkRelation` resides in the `org.springframework.hateoas` package. It is an interface representing a link relation type. It provides factory methods to create relations from strings and methods to read or compare their values.
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -65,21 +65,21 @@ String relationValue = orders.value();
 System.out.println(relationValue); // orders
 ```
 
-`LinkRelation.of(...)` yêu cầu giá trị không null và không rỗng. Kiểu này giúp relation có tên và kiểu rõ ràng trong chữ ký phương thức, thay vì truyền một `String` không phân biệt với các chuỗi khác như URI, tên trạng thái hoặc thông báo.
+`LinkRelation.of(...)` requires a non-null, non-empty value. This type gives relations a distinct name and type in method signatures, instead of passing an undifferentiated `String` alongside other strings such as URIs, status names, or messages.
 
-`LinkRelation` là abstraction dùng trong mô hình Java; khi tuần tự hóa, serializer sẽ đưa giá trị relation vào định dạng hypermedia tương ứng. Trong HAL, tên relation thường trở thành khóa bên trong `_links`.
+`LinkRelation` is an abstraction used in the Java model; during serialization, the serializer writes the relation value into the corresponding hypermedia format. In HAL, the relation name typically becomes a key inside `_links`.
 
-### Các phương thức thường dùng
+### Commonly Used Methods
 
-| API | Vai trò |
+| API | Role |
 |---|---|
-| `LinkRelation.of(String)` | Tạo một relation từ chuỗi. |
-| `LinkRelation.manyOf(String...)` | Tạo iterable chứa các relation từ nhiều chuỗi. |
-| `value()` | Lấy chuỗi biểu diễn relation. |
-| `isSameAs(LinkRelation)` | So sánh giá trị relation độc lập với implementation cụ thể. |
-| `map(Function<String, String>)` | Tạo relation mới từ phép biến đổi chuỗi; relation IANA không bị biến đổi theo cách thông thường này. |
+| `LinkRelation.of(String)` | Creates a relation from a string. |
+| `LinkRelation.manyOf(String...)` | Creates an iterable of relations from multiple strings. |
+| `value()` | Returns the string representation of the relation. |
+| `isSameAs(LinkRelation)` | Compares relation values independently of concrete implementation. |
+| `map(Function<String, String>)` | Creates a new relation from a string transformation; IANA relations are not transformed in the same way. |
 
-Ví dụ tạo nhiều relation:
+Example of creating multiple relations:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -92,11 +92,11 @@ for (LinkRelation relation : relations) {
 }
 ```
 
-`manyOf` hữu ích khi cần truyền nhiều relation tới API nhận một tập hợp relation. Nếu chỉ tạo một link, dùng `LinkRelation.of(...)` là đủ.
+`manyOf` is useful when you need to pass multiple relations to an API that accepts a collection of relations. When creating a single link, `LinkRelation.of(...)` is sufficient.
 
-## 3. Truyền chuỗi trực tiếp vào Link
+## 3. Passing Strings Directly to Link
 
-Spring HATEOAS cung cấp các overload nhận `String` để tạo link nhanh:
+Spring HATEOAS provides `String` overloads for quick link creation:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -107,9 +107,9 @@ Link customerLink = Link.of("/customers/7")
         .withRel("customer");
 ```
 
-Hai cách trên tạo link có cùng ý nghĩa: một URI đích và relation tương ứng. `Link.of(href)` không truyền relation sẽ mặc định dùng quan hệ `self`.
+Both approaches create a link with the same meaning: a target URI and its corresponding relation. `Link.of(href)` without a relation defaults to the `self` relation.
 
-Nếu đã có `LinkRelation`, có thể truyền trực tiếp:
+If you already have a `LinkRelation`, you can pass it directly:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -122,18 +122,18 @@ Link sameMeaning = Link.of("/customers/7")
         .withRel(relation);
 ```
 
-`Link` là kiểu immutable. Các phương thức như `withRel(...)`, `withHref(...)`, `withTitle(...)` tạo một `Link` mới với thuộc tính được cập nhật, không sửa đối tượng ban đầu. Có thể tận dụng API fluent để tạo link:
+`Link` is immutable. Methods like `withRel(...)`, `withHref(...)`, and `withTitle(...)` return a new `Link` with the updated attribute without mutating the original object. You can leverage the fluent API to construct links:
 
 ```java
 Link helpLink = Link.of("/docs/orders")
         .withRel("help")
-        .withTitle("Hướng dẫn đơn hàng")
+        .withTitle("Order guide")
         .withType("text/html");
 ```
 
-## 4. Đọc và so sánh relation
+## 4. Reading and Comparing Relations
 
-Khi lấy relation từ một link, `getRel()` trả về `LinkRelation`, không phải `String`:
+When retrieving the relation from a link, `getRel()` returns a `LinkRelation`, not a `String`:
 
 ```java
 Link link = Link.of("/orders", "orders");
@@ -142,22 +142,22 @@ LinkRelation relation = link.getRel();
 String value = relation.value();
 ```
 
-Nếu muốn so sánh hai relation, dùng `isSameAs(...)` để diễn đạt mục đích rõ ràng:
+To compare two relations, use `isSameAs(...)` to express intent clearly:
 
 ```java
 LinkRelation actual = link.getRel();
 LinkRelation expected = LinkRelation.of("orders");
 
 if (actual.isSameAs(expected)) {
-    // Đây là quan hệ orders.
+    // This is the orders relation.
 }
 ```
 
-`isSameAs` so sánh giá trị chuỗi của hai relation, không yêu cầu chúng phải được tạo từ cùng implementation. Khi cần tương thích với các relation chuẩn, nên dùng hằng số `IanaLinkRelations` thay vì tự tạo một chuỗi tương tự.
+`isSameAs` compares the string values of two relations without requiring them to be created from the same implementation. For compatibility with standard relations, use `IanaLinkRelations` constants instead of manually constructing a matching string.
 
-RFC 8288 quy định relation type được so sánh không phân biệt chữ hoa/thường. Tuy nhiên, không nên dựa vào việc một API Java tự chuẩn hóa mọi cách viết. Hãy dùng tên relation chuẩn ở dạng chữ thường và giữ URI relation tùy chỉnh ở dạng chữ thường thống nhất trong toàn ứng dụng.
+RFC 8288 specifies that relation types are compared case-insensitively. However, you should not rely on a Java API normalizing every casing automatically. Use standard relation names in lowercase and keep custom URI relations consistently lowercase across the entire application.
 
-Mô hình hypermedia cũng cho phép truy vấn link theo relation:
+The hypermedia model also lets you look up links by relation:
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -174,11 +174,11 @@ model.getLink(LinkRelation.of("cancel"))
         .ifPresent(cancelLink -> System.out.println(cancelLink.getHref()));
 ```
 
-Trong ứng dụng, việc có link `cancel` có thể điều khiển việc hiển thị nút hủy. Tuy nhiên, server vẫn phải kiểm tra quyền và trạng thái khi nhận request. Relation chỉ mô tả khả năng được công bố trong biểu diễn.
+In an application, the presence of the `cancel` link can drive whether a cancel button is displayed. However, the server must still check permissions and state when handling the request. A relation only describes capabilities advertised in the representation.
 
-## 5. Ưu tiên relation chuẩn từ IANA
+## 5. Prefer Standard Relations from IANA
 
-IANA duy trì registry các link relation đã được chuẩn hóa. Spring HATEOAS cung cấp `IanaLinkRelations` để tham chiếu các giá trị này dưới dạng hằng số `LinkRelation`.
+IANA maintains a registry of standardized link relations. Spring HATEOAS provides `IanaLinkRelations` to reference these values as `LinkRelation` constants.
 
 ```java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -189,31 +189,31 @@ Link next = Link.of("/orders?page=1", IanaLinkRelations.NEXT);
 Link collection = Link.of("/orders", IanaLinkRelations.COLLECTION);
 ```
 
-Một số relation chuẩn thường gặp:
+Some common standard relations:
 
-| Hằng số Spring | Giá trị relation | Ý nghĩa khái quát |
+| Spring Constant | Relation Value | General Meaning |
 |---|---|---|
-| `SELF` | `self` | Tài nguyên hiện tại. |
-| `COLLECTION` | `collection` | Collection chứa tài nguyên hiện tại hoặc liên quan. |
-| `ITEM` | `item` | Một phần tử trong collection. |
-| `NEXT` | `next` | Trang hoặc phần tiếp theo. |
-| `PREV` | `prev` | Trang hoặc phần trước. |
-| `FIRST` | `first` | Trang đầu tiên. |
-| `LAST` | `last` | Trang cuối cùng. |
-| `EDIT` | `edit` | Đích có thể dùng để chỉnh sửa tài nguyên hiện tại. |
-| `HELP` | `help` | Tài liệu trợ giúp cho tài nguyên hoặc thao tác. |
+| `SELF` | `self` | The current resource. |
+| `COLLECTION` | `collection` | A collection containing or related to the current resource. |
+| `ITEM` | `item` | An item within a collection. |
+| `NEXT` | `next` | The next page or item. |
+| `PREV` | `prev` | The previous page or item. |
+| `FIRST` | `first` | The first page. |
+| `LAST` | `last` | The last page. |
+| `EDIT` | `edit` | A target that can be used to edit the current resource. |
+| `HELP` | `help` | Help documentation for the resource or operation. |
 
-Có thể kiểm tra relation có thuộc tập IANA mà Spring biết hay không:
+You can check whether a relation belongs to the IANA set known by Spring:
 
 ```java
 boolean registered = IanaLinkRelations.isIanaRel(link.getRel());
 ```
 
-Ưu tiên relation chuẩn khi ý nghĩa của liên kết khớp với một định nghĩa có sẵn. Điều này giúp client tổng quát có thể hiểu relation mà không cần tài liệu riêng của từng API. Không nên dùng `next` để biểu thị một thao tác nghiệp vụ không liên quan tới điều hướng tiếp theo.
+Prefer standard relations whenever the link's meaning matches an existing definition. This helps generic clients understand the relation without requiring per-API documentation. Do not use `next` to indicate a business operation unrelated to sequential navigation.
 
-## 6. Relation tùy chỉnh và quy tắc Web Linking
+## 6. Custom Relations and Web Linking Rules
 
-Khi nghiệp vụ cần một quan hệ không có trong registry, ứng dụng có thể định nghĩa relation mở rộng. Spring HATEOAS cho phép tạo relation từ chuỗi:
+When the domain needs a relationship not in the registry, the application can define an extension relation. Spring HATEOAS allows creating relations from strings:
 
 ```java
 Link cancel = Link.of(
@@ -222,12 +222,12 @@ Link cancel = Link.of(
 );
 ```
 
-API Java chấp nhận chuỗi relation để ứng dụng làm việc thuận tiện. Tuy nhiên, cần phân biệt khả năng tạo chuỗi của thư viện với quy tắc của định dạng hypermedia trên wire. Theo RFC 8288, relation type có hai nhóm:
+The Java API accepts arbitrary relation strings for convenience. However, you must distinguish between the library's ability to construct a string and the rules of the hypermedia format on the wire. According to RFC 8288, relation types fall into two categories:
 
-- **Registered relation type:** tên token đã đăng ký, ví dụ `self`, `next`, `collection`. Tên chuẩn được so sánh không phân biệt chữ hoa/thường; tên đăng ký phải ở dạng chữ thường ASCII.
-- **Extension relation type:** URI tuyệt đối định danh duy nhất quan hệ do ứng dụng định nghĩa. URI này nên thuộc quyền kiểm soát của tổ chức định nghĩa relation và nên dùng chữ thường để so sánh nhất quán.
+- **Registered relation type:** a registered token name, such as `self`, `next`, `collection`. Standard names are compared case-insensitively; registered names must be lowercase ASCII.
+- **Extension relation type:** an absolute URI uniquely identifying an application-defined relation. This URI should be under the control of the organization defining the relation and should be lowercase for consistent comparison.
 
-Vì vậy, đối với API cần khả năng tương tác rộng, relation tùy chỉnh nên dùng URI có ý nghĩa ổn định:
+Therefore, for APIs needing broad interoperability, custom relations should use a URI with stable semantics:
 
 ```java
 Link cancel = Link.of(
@@ -236,25 +236,25 @@ Link cancel = Link.of(
 );
 ```
 
-Chuỗi `cancel` ngắn vẫn có thể dùng trong các hợp đồng nội bộ hoặc môi trường có quy ước rõ ràng, và Spring HATEOAS vẫn có thể biểu diễn nó. Nhưng nếu cần tuân thủ cách định danh relation mở rộng của Web Linking, hãy dùng URI tuyệt đối hoặc dạng CURIE mà media type hỗ trợ.
+A short string like `cancel` can still be used in internal contracts or environments with clear conventions, and Spring HATEOAS can represent it. However, if you need to follow Web Linking's rules for extension relations, use an absolute URI or a CURIE form supported by the media type.
 
-### Đặt tên relation tùy chỉnh
+### Naming Custom Relations
 
-Một relation tốt nên:
+A good relation should:
 
-1. Mô tả mối quan hệ giữa tài nguyên hiện tại và đích đến, không chỉ lặp lại đường dẫn.
-2. Có ý nghĩa đơn nhất và ổn định trong toàn bộ API.
-3. Không trùng hoặc làm sai lệch ý nghĩa relation IANA đã đăng ký.
-4. Không đổi tên chỉ vì controller, class hoặc URL nội bộ được refactor.
-5. Được ghi rõ trong tài liệu hợp đồng, nhất là khi client cần biết HTTP method hoặc payload của thao tác.
+1. Describe the relationship between the current resource and the target, not merely repeat the path.
+2. Have a single, stable meaning across the entire API.
+3. Not collide with or distort the meaning of registered IANA relations.
+4. Not be renamed merely because a controller, class, or internal URL is refactored.
+5. Be documented clearly in the API contract, especially when clients need to know the HTTP method or payload of the operation.
 
-Ví dụ, `customer` phù hợp với liên kết từ đơn hàng tới khách hàng; `cancel` có thể mô tả đích của hành động hủy; `invoice` có thể trỏ tới hóa đơn của đơn hàng. Không nên đặt relation theo tên method Java như `getCustomerByOrderId` vì chi tiết triển khai không phải ngữ nghĩa của hợp đồng.
+For example, `customer` fits a link from an order to its customer; `cancel` can describe the target of a cancellation action; `invoice` can point to the order's invoice. Avoid naming relations after Java methods such as `getCustomerByOrderId`, because implementation details are not contract semantics.
 
-## 7. Dùng CURIE cho relation mở rộng trong HAL
+## 7. Using CURIEs for Extension Relations in HAL
 
-Một URI relation tùy chỉnh có thể dài. HAL hỗ trợ CURIE (*Compact URI*) để biểu diễn relation URI bằng một tên rút gọn có prefix. Spring HATEOAS cung cấp `CurieProvider` và `DefaultCurieProvider` để tạo CURIE và tự động thêm link `curies` vào tài nguyên HAL.
+A custom URI relation can be verbose. HAL supports CURIEs (*Compact URIs*) to represent URI relations with a prefixed short name. Spring HATEOAS provides `CurieProvider` and `DefaultCurieProvider` to generate CURIEs and automatically add the `curies` link to HAL resources.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -279,7 +279,7 @@ class HypermediaConfiguration {
 }
 ```
 
-Với prefix `ex`, relation URI `https://api.example.com/rels/cancel` có thể được biểu diễn dưới dạng `ex:cancel`. Phản hồi HAL có dạng:
+With the `ex` prefix, the URI relation `https://api.example.com/rels/cancel` can be represented as `ex:cancel`. The HAL response looks like:
 
 ```json
 {
@@ -301,13 +301,13 @@ Với prefix `ex`, relation URI `https://api.example.com/rels/cancel` có thể 
 }
 ```
 
-Client có thể dùng khai báo `curies` để hiểu `ex:cancel` tương ứng URI relation đầy đủ nào. CURIE là cách tuần tự hóa rút gọn dành cho HAL; không nên giả định mọi media type đều hỗ trợ prefix này. Nếu API trả nhiều định dạng hypermedia, hãy kiểm thử cách relation được biểu diễn trong từng định dạng.
+Clients can use the `curies` declaration to resolve which full URI relation `ex:cancel` corresponds to. CURIE is a compact serialization mechanism specific to HAL; do not assume every media type supports this prefix. If the API serves multiple hypermedia formats, test how relations are represented in each format.
 
-## 8. Relation dạng chuỗi trong controller và assembler
+## 8. String-Based Relations in Controllers and Assemblers
 
-Trong ứng dụng Spring MVC, relation thường được gắn khi tạo link trong controller hoặc assembler:
+In a Spring MVC application, relations are typically attached when building links in controllers or assemblers:
 
-Ví dụ giả định `OrderResponse` là DTO có `id()` và `status()`, còn `OrderController` có các mapping `one`, `all` và `cancel` tương ứng.
+Suppose `OrderResponse` is a DTO with `id()` and `status()`, and `OrderController` has corresponding `one`, `all`, and `cancel` mappings.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -340,9 +340,9 @@ class OrderModelAssembler {
 }
 ```
 
-Ví dụ minh họa cách kết hợp relation chuẩn với relation tùy chỉnh. Nếu dùng CURIE trong HAL, cấu hình `CurieProvider` như phần trước để relation URI có thể được tuần tự hóa bằng prefix. Với controller thực tế, các method `one`, `all`, `cancel` phải có mapping phù hợp.
+This example illustrates combining standard relations with custom relations. If using CURIEs in HAL, configure `CurieProvider` as shown previously so the URI relation can be serialized with a prefix. In a real controller, the `one`, `all`, and `cancel` methods must have appropriate mappings.
 
-Để tránh lặp chuỗi relation trong nhiều lớp, có thể định nghĩa hằng số ở một nơi:
+To avoid duplicating relation strings across multiple classes, you can define constants in one place:
 
 ```java
 import org.springframework.hateoas.LinkRelation;
@@ -359,13 +359,13 @@ public final class ApiRelations {
 }
 ```
 
-Hằng số giúp giảm lỗi gõ sai, tập trung tài liệu và giúp thay đổi hợp đồng có kiểm soát. Chỉ tạo một hằng số khi relation được dùng nhiều nơi hoặc có ý nghĩa quan trọng; không cần tạo lớp registry riêng cho mọi link đơn giản.
+Constants reduce typos, centralize documentation, and enable controlled contract changes. Only create a constant when a relation is reused across multiple places or carries important semantics; there is no need to create a separate registry class for every simple link.
 
-## 9. Kiểm thử relation
+## 9. Testing Relations
 
-Kiểm thử hypermedia cần xác nhận relation được công bố đúng và trỏ tới đích phù hợp. Không nên chỉ kiểm tra JSON có `_links`, vì tên relation có thể bị đổi hoặc thiếu.
+Hypermedia tests need to verify that relations are published accurately and point to the right targets. Do not merely check that the JSON contains `_links`, because relation names could be renamed or missing.
 
-Ví dụ với MockMvc và JSONPath:
+Example with MockMvc and JSONPath:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -400,47 +400,47 @@ class OrderRelationTest {
 }
 ```
 
-JSONPath và cách tuần tự hóa relation URI có thể phụ thuộc CURIE configuration. Nếu bật CURIE prefix `ex`, kiểm tra `_links['ex:cancel']` và link `curies` tương ứng. Hãy dùng đúng tên relation được công bố trong phản hồi thực tế.
+JSONPath expressions and how URI relations serialize may depend on CURIE configuration. If the `ex` CURIE prefix is enabled, check `_links['ex:cancel']` and the corresponding `curies` link. Always match the exact relation name published in the actual response.
 
-Ngoài kiểm thử cấu trúc, nên xác nhận:
+In addition to structural checks, verify that:
 
-- Relation chuẩn được chọn đúng ngữ nghĩa, ví dụ `self`, `next`, `first`.
-- Relation tùy chỉnh có tên ổn định và không xung đột với relation chuẩn.
-- Relation hành động chỉ xuất hiện khi điều kiện nghiệp vụ cho phép.
-- Client có thể tìm link theo relation mà không ghép URL.
-- Việc đổi URI không làm đổi relation nếu ý nghĩa quan hệ không thay đổi.
-- HAL CURIE được công bố và có thể giải nghĩa khi API dùng relation URI rút gọn.
+- Standard relations are chosen with accurate semantics, such as `self`, `next`, `first`.
+- Custom relations have stable names and do not conflict with standard relations.
+- Action relations only appear when business conditions allow.
+- Clients can look up links by relation without constructing URLs.
+- Changing a URI does not change the relation if the relationship semantics stay the same.
+- HAL CURIEs are published and resolvable when the API uses compacted URI relations.
 
-## 10. Lỗi thường gặp
+## 10. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle |
 |---|---|---|
-| Xem `rel` chỉ là nhãn hiển thị | Client không hiểu ngữ nghĩa của link. | Đặt relation mô tả mối quan hệ giữa context và target. |
-| Dùng relation chuẩn sai ý nghĩa | Client tổng quát có thể xử lý link sai. | Chọn relation IANA đúng nghĩa hoặc định nghĩa relation riêng. |
-| Tự tạo relation tùy chỉnh trùng tên relation IANA | Hợp đồng mơ hồ hoặc xung đột với client. | Kiểm tra registry trước khi đặt tên. |
-| Dùng tên method Java làm relation | Refactor code có thể vô tình thay đổi hợp đồng. | Dùng tên theo nghiệp vụ và giữ ổn định. |
-| Rải chuỗi relation khắp code | Lỗi chính tả và thay đổi không đồng bộ. | Dùng hằng số `LinkRelation` cho relation dùng chung. |
-| Cho rằng `LinkRelation.of` tự kiểm tra relation chuẩn | Chuỗi tùy ý có thể được dùng dù chưa có định nghĩa chung. | Phân biệt API tạo relation với quy tắc đăng ký/định danh relation. |
-| Dùng chuỗi ngắn cho extension relation trong hợp đồng liên hệ rộng | Relation có thể không định danh duy nhất theo Web Linking. | Dùng URI tuyệt đối và CURIE khi phù hợp với HAL. |
-| Client tự ghép URL từ relation | Client vẫn phụ thuộc cấu trúc endpoint. | Theo `href` do server trả về. |
+| Treating `rel` as merely a display label | Clients do not understand the link's semantics. | Choose a relation that describes the relationship between context and target. |
+| Using a standard relation with the wrong meaning | Generic clients may mishandle the link. | Pick the IANA relation with the right semantics or define a custom relation. |
+| Creating a custom relation with the same name as an IANA relation | Ambiguous contract or conflicts with clients. | Check the registry before naming. |
+| Using Java method names as relations | Code refactoring can accidentally break the contract. | Use domain-oriented names and keep them stable. |
+| Scattering relation strings throughout the codebase | Typos and out-of-sync changes. | Use `LinkRelation` constants for shared relations. |
+| Assuming `LinkRelation.of` validates standard relations | Arbitrary strings can be used without shared definitions. | Distinguish between the relation factory API and relation registration/identification rules. |
+| Using short strings for extension relations in broad contracts | Relations may not be uniquely identified under Web Linking. | Use absolute URIs and CURIEs when appropriate for HAL. |
+| Clients constructing URLs from relations | Clients remain coupled to endpoint structure. | Follow the `href` returned by the server. |
 
-## 11. Quy trình thiết kế relation dạng chuỗi
+## 11. Workflow for Designing String-Based Relations
 
-Khi cần thêm một quan hệ mới, thực hiện theo trình tự:
+When adding a new relationship, follow these steps:
 
-1. Xác định tài nguyên hiện tại và tài nguyên đích.
-2. Viết một câu mô tả quan hệ giữa hai tài nguyên.
-3. Kiểm tra IANA registry xem đã có relation phù hợp chưa.
-4. Nếu có, dùng hằng số tương ứng từ `IanaLinkRelations`.
-5. Nếu không, định nghĩa relation mở rộng có định danh ổn định; ưu tiên URI tuyệt đối cho khả năng tương tác.
-6. Tạo `LinkRelation` bằng `LinkRelation.of(...)` hoặc dùng overload `withRel(String)` khi phù hợp.
-7. Nếu dùng URI relation trong HAL, cân nhắc `CurieProvider` để rút gọn tên khi tuần tự hóa.
-8. Ghi lại ý nghĩa, điều kiện xuất hiện và hành vi client mong đợi.
-9. Kiểm thử relation, link đích và media type trong các trạng thái liên quan.
+1. Identify the current resource and the target resource.
+2. Write a sentence describing the relationship between the two resources.
+3. Check the IANA registry to see if an appropriate relation already exists.
+4. If yes, use the corresponding constant from `IanaLinkRelations`.
+5. If not, define an extension relation with a stable identifier; prefer absolute URIs for interoperability.
+6. Create a `LinkRelation` using `LinkRelation.of(...)` or use the `withRel(String)` overload where appropriate.
+7. If using URI relations in HAL, consider `CurieProvider` to shorten names during serialization.
+8. Document the meaning, conditions of appearance, and expected client behavior.
+9. Test the relation, target link, and media type across relevant states.
 
-Relation dạng chuỗi là một API nhỏ nhưng có ý nghĩa lớn trong hợp đồng hypermedia. Khi relation được đặt tên đúng, dùng lại nhất quán và tuân theo quy tắc của định dạng, client có thể hiểu liên kết theo ngữ nghĩa thay vì phải biết cấu trúc URL hoặc tên method của server.
+String-based relations are a small API surface with significant impact on the hypermedia contract. When relations are named properly, reused consistently, and adhere to format rules, clients can understand links semantically instead of relying on URL structures or server method names.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS – Link relations](https://docs.spring.io/spring-hateoas/reference/fundamentals.html#fundamentals.link-relations)
 - [Spring HATEOAS – LinkRelation API](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/LinkRelation.html)

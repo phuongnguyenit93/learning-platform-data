@@ -1,10 +1,10 @@
-# Kiểm thử không tạo duplicate observation
+# Testing Against Duplicate Observations
 
-## 1. Vì sao cần kiểm thử observation bị tạo trùng?
+## 1. Why Test for Duplicate Observations?
 
-Spring Modulith có thể tự động quan sát lời gọi đi vào API của application module. Mỗi lần một Spring component thuộc API module được gọi qua proxy, instrumentation tạo một module entry observation. Khi tracing được bật, observation có thể trở thành span; khi meter handler được đăng ký, nó có thể trở thành Timer.
+Spring Modulith can automatically observe calls entering an application module's API. Whenever a Spring component belonging to a module API is invoked through a proxy, instrumentation creates a module entry observation. When tracing is enabled, the observation can become a span; when a meter handler is registered, it can become a Timer.
 
-Giả sử ứng dụng Spring Boot có các module `order`, `inventory` và `payment`. Một request đặt hàng gọi qua hai ranh giới module:
+Suppose a Spring Boot application has `order`, `inventory`, and `payment` modules. An order placement request crosses two module boundaries:
 
 ```text
 HTTP request
@@ -13,23 +13,23 @@ HTTP request
     └── payment.authorize()
 ```
 
-Hai hoặc ba module entry spans trong cùng trace có thể là kết quả hoàn toàn đúng: mỗi span đại diện cho một lần đi vào API module. Nhưng nếu cùng một method `inventory.reserve()` bị instrument bởi Spring Modulith và một aspect `@Observed` khác, trace có thể xuất hiện hai observation bao quanh cùng một thao tác. Timer count cũng có thể bị tăng hai lần nếu cùng một observation được xử lý bởi meter handler bị đăng ký lặp.
+Two or three module entry spans within the same trace can be completely valid: each span represents one entry into a module API. However, if the same `inventory.reserve()` method is instrumented by both Spring Modulith and another `@Observed` aspect, the trace may contain two observations wrapping the same operation. Timer counts can also double if the same observation is processed by a meter handler registered twice.
 
-Bài **“Kiểm thử không tạo duplicate observation”** thuộc chương **Kiểm thử** của **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. Module này hướng dẫn dùng Spring Modulith tạo tài liệu ranh giới application module và quan sát tương tác giữa các phần trong ứng dụng Spring Boot qua module graph, Actuator, event metrics, tracing và context propagation.
+This lesson **"Testing Against Duplicate Observations"** belongs to the **Testing** chapter of **SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY**. This module covers using Spring Modulith to document application module boundaries and observe interactions across parts of a Spring Boot application through the module graph, Actuator, event metrics, tracing, and context propagation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt module entry spans lồng nhau hợp lệ với observation bị instrument trùng.
-2. Nhận diện annotation, aspect, manual observation và bean post-processor có thể tạo lớp đo lặp.
-3. Kiểm tra số lần module entry observation được start cho một lần gọi.
-4. Dùng `TestObservationRegistry.clear()` để cô lập dữ liệu giữa các test.
-5. Kiểm tra số observation theo module identifier thay vì đếm mọi span trong trace.
-6. Tránh đăng ký trùng ObservationHandler hoặc ModuleObservabilityBeanPostProcessor.
-7. Phân biệt duplicate instrumentation với retry, event redelivery và nhiều lần gọi nghiệp vụ thực sự.
+1. Distinguish valid nested module entry spans from duplicate observation instrumentation.
+2. Identify annotations, aspects, manual observations, and bean post-processors that can create overlapping measurement layers.
+3. Verify how many times a module entry observation starts for a single call.
+4. Use `TestObservationRegistry.clear()` to isolate data between tests.
+5. Check observation counts by module identifier instead of counting every span in a trace.
+6. Avoid registering duplicate ObservationHandlers or ModuleObservabilityBeanPostProcessors.
+7. Distinguish duplicate instrumentation from retries, event redelivery, and multiple genuine business calls.
 
-## 2. Trước hết: nhiều module entry spans không đồng nghĩa duplicate
+## 2. First: Multiple Module Entry Spans Do Not Mean Duplicates
 
-Spring Modulith instrument các Spring component thuộc API của application module. Khi module `order` gọi API của module `inventory`, đó là hai lần đi vào hai ranh giới module khác nhau. Nếu module inventory tiếp tục gọi module payment, thêm một module entry span nữa cũng là đúng.
+Spring Modulith instruments Spring components belonging to an application module's API. When the `order` module calls the `inventory` module's API, those are two entries across two distinct module boundaries. If the inventory module then calls the payment module, an additional module entry span is also valid.
 
 ```mermaid
 flowchart TD
@@ -38,36 +38,36 @@ flowchart TD
     B --> D["Module entry: payment"]
 ```
 
-Trong ví dụ này, ba observation có ý nghĩa khác nhau:
+In this example, the observations carry distinct meanings:
 
-| Observation | Ý nghĩa | Có phải duplicate? |
+| Observation | Meaning | Is it a duplicate? |
 | --- | --- | --- |
-| HTTP server observation | Đo request đi vào ứng dụng | Không |
-| Module entry `order` | Request đi vào API module order | Không |
-| Module entry `inventory` | Order gọi API module inventory | Không |
-| Module entry `payment` | Order gọi API module payment | Không |
+| HTTP server observation | Measures incoming request entering the application | No |
+| Module entry `order` | Request enters the order module API | No |
+| Module entry `inventory` | Order calls the inventory module API | No |
+| Module entry `payment` | Order calls the payment module API | No |
 
-Ngay cả khi hai module entry observations có cùng tên kỹ thuật `MODULE_ENTRY`, chúng vẫn có thể là hai span hợp lệ nếu module identifier hoặc parent-child relation khác nhau.
+Even when two module entry observations share the technical name `MODULE_ENTRY`, they can still be two valid spans if their module identifiers or parent-child relationships differ.
 
-**Duplicate observation** trong bài này là tình huống cùng một lần thực thi ở cùng một điểm instrumentation bị ghi nhận lặp do hai cơ chế quan sát chồng lên nhau, hoặc một handler xử lý cùng lifecycle nhiều lần. Không dùng số lượng span trong toàn trace làm tiêu chí duy nhất.
+A **duplicate observation** in this lesson refers to a situation where the same single execution at the same instrumentation point is recorded repeatedly due to two overlapping observation mechanisms, or one handler processes the same lifecycle multiple times. Never use the total span count in a trace as the sole criterion.
 
-### 2.1. Dấu hiệu của observation trùng thật sự
+### 2.1. Signs of Genuine Duplicate Observations
 
-Một số dấu hiệu đáng điều tra:
+Signs worth investigating:
 
-- Một lần gọi trực tiếp một module API nhưng có hai module entry spans giống metadata, cùng module identifier và method, cùng khoảng thời gian gần như trùng nhau.
-- Một method có cả module entry span tự động và một span `@Observed` bao quanh cùng phần code mà không có mục tiêu quan sát riêng.
-- Một Timer count tăng gấp đôi dù test chỉ gọi method một lần và chỉ có một observation lifecycle dự kiến.
-- Cùng một observation name được ghi bởi hai handler hoặc hai interceptor cùng đo một thao tác.
-- Một module entry span xuất hiện hai lần cùng parent, cùng module, cùng method trong khi application code chỉ gọi API một lần và không có retry.
+- A single direct call to a module API produces two module entry spans with identical metadata, same module identifier and method, and nearly identical timestamps.
+- A method has both an automatic module entry span and an `@Observed` span wrapping the same code with no distinct observational purpose.
+- A Timer count doubles even though the test called the method once and only one observation lifecycle was expected.
+- The same observation name is recorded by two handlers or two interceptors measuring the same operation.
+- A module entry span appears twice with the same parent, same module, and same method when application code only called the API once without retries.
 
-Không kết luận duplicate chỉ vì trace có nhiều span cùng tên. Hãy so sánh module identifier, method, parent span ID, thời gian và số lần gọi thực tế.
+Do not conclude a duplicate exists just because a trace contains multiple spans with the same name. Compare module identifiers, methods, parent span IDs, timings, and actual invocation counts.
 
-## 3. Spring Modulith tự tạo module entry observation ở đâu?
+## 3. Where Does Spring Modulith Create Module Entry Observations?
 
-Spring Modulith observability đăng ký `ModuleObservabilityBeanPostProcessor`. Bean post-processor này trang trí các Spring component thuộc API của application module bằng interceptor. Khi method được gọi qua proxy, interceptor tạo module entry observation và kết thúc observation khi lời gọi hoàn tất.
+Spring Modulith observability registers `ModuleObservabilityBeanPostProcessor`. This bean post-processor decorates Spring components belonging to application module APIs with an interceptor. When a method is invoked through the proxy, the interceptor creates a module entry observation and stops it when the call finishes.
 
-Luồng khái quát:
+High-level flow:
 
 ```mermaid
 flowchart TD
@@ -81,26 +81,26 @@ flowchart TD
     G --> I["Timer metric"]
 ```
 
-Với Insight starter, observability auto-configuration tạo bean post-processor cần thiết. Ứng dụng thường không cần tự khai báo một bean `ModuleObservabilityBeanPostProcessor` khác.
+With the Insight starter, observability auto-configuration creates the required bean post-processor. Applications normally do not need to declare another `ModuleObservabilityBeanPostProcessor` bean themselves.
 
-Thông tin module entry observation gồm:
+Module entry observation metadata includes:
 
-| Key | Cardinality | Mục đích |
+| Key | Cardinality | Purpose |
 | --- | --- | --- |
-| `module.identifier` | Low | Định danh module |
-| `module.name` | Low | Tên hiển thị module |
-| `module.invocation-type` | Low | `bean` hoặc `event listener` |
-| `module.method` | High | Method được thực thi |
+| `module.identifier` | Low | Module identifier |
+| `module.name` | Low | Module display name |
+| `module.invocation-type` | Low | `bean` or `event listener` |
+| `module.method` | High | Executed method |
 
-Khi kiểm thử, lọc observation theo tên lấy từ `ModulithObservations.MODULE_ENTRY.getName()` rồi đối chiếu các low-cardinality keys. Không đếm mọi observation trong registry vì HTTP server, database, messaging và các instrumentation khác cũng có thể tạo observation hợp lệ.
+When testing, filter observations by the name from `ModulithObservations.MODULE_ENTRY.getName()` and then inspect low-cardinality keys. Do not count every observation in the registry, because HTTP server, database, messaging, and other instrumentations can also create valid observations.
 
-## 4. Các nguyên nhân thường tạo observation trùng
+## 4. Common Causes of Duplicate Observations
 
-### 4.1. Đặt @Observed trên method đã được Modulith instrument
+### 4.1. Putting @Observed on a Method Already Instrumented by Modulith
 
-Spring Modulith đã tự instrument module API. Nếu đồng thời bật annotation scanning của Micrometer và đặt `@Observed` trên chính method đó, một lần gọi có thể tạo thêm observation từ aspect annotation.
+Spring Modulith already instruments module APIs automatically. If Micrometer's annotation scanning is also enabled and `@Observed` is placed on that exact method, a single call can generate an extra observation from the annotation aspect.
 
-Spring Boot bật hỗ trợ annotation scanning bằng:
+Spring Boot enables annotation scanning support via:
 
 ```yaml
 management:
@@ -109,9 +109,9 @@ management:
       enabled: true
 ```
 
-Tính năng này yêu cầu AspectJ weaver theo tài liệu Spring Boot. Khi một method đã được instrument tự động lại có `@Observed`, có thể xuất hiện các observation chồng lên nhau. Spring Boot cũng cảnh báo tình huống duplicate khi annotate các thành phần vốn đã được instrument, ví dụ Spring MVC controller hoặc Spring Data repository.
+This feature requires the AspectJ weaver per Spring Boot documentation. When an already auto-instrumented method also has `@Observed`, overlapping observations can appear. Spring Boot likewise warns about duplicates when annotating components that are already instrumented, such as Spring MVC controllers or Spring Data repositories.
 
-Ví dụ dễ gây đo lặp:
+Example prone to double measurement:
 
 ```java
 @Service
@@ -124,13 +124,13 @@ public class InventoryManagement {
 }
 ```
 
-Nếu `reserve()` đã là API module được Spring Modulith quan sát, annotation trên có thể tạo thêm một observation cho cùng thao tác.
+If `reserve()` is already a module API observed by Spring Modulith, the annotation above can create a second observation for the same operation.
 
-**Cách xử lý:** bỏ `@Observed` khỏi method đã được module entry instrumentation bao phủ nếu annotation không mang mục tiêu đo riêng. Nếu thực sự cần một observation nghiệp vụ riêng, hãy đặt tên và phạm vi khác rõ ràng, không dùng nó để đo lại cùng một module boundary.
+**How to fix:** remove `@Observed` from methods already covered by module entry instrumentation unless the annotation serves a distinct measurement goal. If you genuinely need a separate business observation, give it a clearly different name and scope rather than re-measuring the same module boundary.
 
-### 4.2. Tự tạo Observation thủ công quanh cùng module API
+### 4.2. Creating a Manual Observation Around the Same Module API
 
-Một trường hợp khác là code tự gọi `Observation.createNotStarted(...)` quanh method mà Modulith đã tự quan sát:
+Another case is code manually calling `Observation.createNotStarted(...)` around a method already observed by Modulith:
 
 ```java
 @Service
@@ -153,33 +153,33 @@ public class InventoryManagement {
 }
 ```
 
-Nếu bean này là module API, Modulith đã tạo module entry observation bên ngoài method. Observation thủ công ở đây tạo thêm một span/timer cho cùng khoảng xử lý.
+If this bean is a module API, Modulith already created a module entry observation outside the method. The manual observation here adds a second span/timer for the same execution range.
 
-Có hai hướng:
+There are two approaches:
 
-- Dùng module entry observation sẵn có và bổ sung metadata bằng `ModulithObservationConvention`.
-- Nếu cần quan sát một thao tác con có ý nghĩa độc lập, tạo observation cho đúng thao tác con và đặt tên phản ánh rõ mục tiêu, ví dụ một lời gọi gateway hoặc một bước xử lý nghiệp vụ riêng.
+- Use the existing module entry observation and enrich metadata with `ModulithObservationConvention`.
+- If you need to observe an independently meaningful sub-operation, create the observation around that specific sub-operation and name it clearly, such as an external gateway call or a distinct business step.
 
-Không bọc lại toàn bộ module API chỉ để thêm một tag mà convention có thể cung cấp.
+Do not re-wrap the entire module API just to add a tag that a convention can provide.
 
-### 4.3. Đăng ký ModuleObservabilityBeanPostProcessor lần thứ hai
+### 4.3. Registering ModuleObservabilityBeanPostProcessor a Second Time
 
-Khi có Insight starter hoặc observability support, auto-configuration đã tạo `ModuleObservabilityBeanPostProcessor`. Nếu ứng dụng tự khai báo thêm một bean post-processor cùng chức năng hoặc import một cấu hình cũ cũng tạo interceptor, bean có thể bị decorate nhiều lần.
+When the Insight starter or observability support is present, auto-configuration already creates `ModuleObservabilityBeanPostProcessor`. If the application manually declares another bean post-processor with the same role or imports a legacy configuration that also builds a module tracing advisor, beans can be decorated multiple times.
 
-Kiểm tra:
+Check:
 
-- Có tự khai báo `ModuleObservabilityBeanPostProcessor` trong cấu hình không?
-- Có cấu hình observability nội bộ cũ vẫn tạo module tracing advisor không?
-- Có hai auto-configuration/custom starter cùng đăng ký instrumentation module không?
-- Có nhiều Spring application context cùng khởi tạo và quan sát cùng một bean không?
+- Is `ModuleObservabilityBeanPostProcessor` declared manually in configuration?
+- Does a legacy internal observability config still create a module tracing advisor?
+- Are two auto-configurations/custom starters both registering module instrumentation?
+- Are multiple Spring application contexts initializing and observing the same bean?
 
-Chỉ để một cơ chế chịu trách nhiệm cho module entry instrumentation. Không copy bean post-processor nội bộ của Spring Modulith vào cấu hình ứng dụng nếu starter đã cung cấp nó.
+Let only one mechanism handle module entry instrumentation. Never copy Spring Modulith's internal bean post-processor into application configuration when the starter already provides it.
 
-### 4.4. Đăng ký ObservationHandler lặp
+### 4.4. Registering Duplicate ObservationHandlers
 
-ObservationRegistry cho phép đăng ký nhiều handler. Đây là thiết kế hợp lệ khi cần một observation vừa tạo Timer vừa tạo span. Nhưng nếu cùng một `DefaultMeterObservationHandler` hoặc tracing handler bị đăng ký hai lần trên cùng registry, cùng lifecycle có thể bị xử lý lặp.
+ObservationRegistry allows registering multiple handlers. This is valid design when one observation needs to produce both a Timer and a span. However, if the same `DefaultMeterObservationHandler` or tracing handler is registered twice on the same registry, the same lifecycle can be processed repeatedly.
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
 registry.observationConfig()
@@ -187,83 +187,83 @@ registry.observationConfig()
     .observationHandler(new DefaultMeterObservationHandler(meterRegistry));
 ```
 
-Hai handler giống nhau có thể cùng ghi cùng meter khi observation dừng. Timer trong registry có thể nhận hai lần record cho một lần thực thi.
+Two identical handlers can both record to the same meter when the observation stops. Timers in the registry can receive two recordings for a single execution.
 
-Spring Boot tự cấu hình handler tương ứng khi có observability infrastructure phù hợp. Nếu cần custom handler, kiểm tra danh sách handler đã đăng ký và tránh thêm bản sao của handler mặc định.
+Spring Boot auto-configures the corresponding handlers when compatible observability infrastructure is present. If adding custom handlers, inspect the already registered handlers and avoid adding copies of default handlers.
 
-### 4.5. Nhiều AOP aspect cùng đo một method
+### 4.5. Multiple AOP Aspects Measuring the Same Method
 
-Ứng dụng có thể dùng:
+An application may use:
 
 - Spring Modulith module entry instrumentation.
-- Micrometer annotation aspect.
-- Aspect nội bộ ghi observation.
-- Thư viện tracing cũ còn được giữ lại sau khi nâng cấp.
+- Micrometer annotation aspects.
+- Internal aspects recording observations.
+- Legacy tracing libraries retained after an upgrade.
 
-Các proxy AOP khác nhau không tự động tạo duplicate observation. Chỉ những aspect thực sự tạo observation/span cho cùng thao tác mới gây đo lặp. `@Transactional` hoặc `@Validated` tự thân không phải module entry observation.
+Different AOP proxies do not automatically create duplicate observations. Only aspects that actually create observations/spans for the same operation cause double measurement. `@Transactional` or `@Validated` by themselves do not create module entry observations.
 
-Kiểm tra pointcut và method được annotate. Nếu một aspect cũ đã bao phủ module API, quyết định rõ nên giữ instrumentation nào.
+Inspect pointcuts and annotated methods. If a legacy aspect already covers module APIs, explicitly decide which instrumentation to keep.
 
-## 5. Những trường hợp trông giống duplicate nhưng là hành vi đúng
+## 5. Cases That Look Like Duplicates but Are Correct Behavior
 
-### 5.1. Module entry span lồng nhau
+### 5.1. Nested Module Entry Spans
 
-Order gọi inventory, inventory gọi payment. Mỗi lần đi qua module API khác là một boundary invocation hợp lệ. Giữ các span này để xem dependency và thời gian giữa module.
+Order calls inventory, and inventory calls payment. Each crossing of a different module API is a valid boundary invocation. Keep these spans to see cross-module dependencies and timings.
 
-### 5.2. Retry hoặc event redelivery
+### 5.2. Retries or Event Redelivery
 
-Nếu một lời gọi được thử lại ba lần, có ba lần thực thi thật. Nếu một event listener được gọi lại do retry/redelivery, mỗi attempt có thể tạo module entry observation riêng.
+If a call is retried three times, there are three genuine executions. If an event listener is invoked again due to retry/redelivery, each attempt can create its own module entry observation.
 
-Để phân biệt:
+To distinguish:
 
-- Kiểm tra retry count, event publication identifier và log nghiệp vụ.
-- Xem parent span và thời điểm từng attempt.
-- Xác nhận có retry policy hoặc redelivery policy đang hoạt động không.
-- Không xóa instrumentation để che giấu nhiều lần thực thi thật.
+- Check retry counts, event publication identifiers, and business logs.
+- Inspect parent spans and timestamps for each attempt.
+- Confirm whether a retry policy or redelivery policy is active.
+- Do not remove instrumentation to hide multiple real executions.
 
-### 5.3. HTTP observation và module entry observation
+### 5.3. HTTP Observations and Module Entry Observations
 
-Một request có thể tạo HTTP server observation, HTTP client observation và module entry observations. Chúng đo các lớp khác nhau:
+A single request can create an HTTP server observation, an HTTP client observation, and module entry observations. They measure different layers:
 
-| Observation | Phạm vi |
+| Observation | Scope |
 | --- | --- |
-| HTTP server | Request đi vào ứng dụng |
-| Module entry | Lời gọi đi vào module API |
-| HTTP client | Request rời ứng dụng qua HTTP |
-| Database client | Truy vấn database |
+| HTTP server | Request entering the application |
+| Module entry | Call entering a module API |
+| HTTP client | Request leaving the application over HTTP |
+| Database client | Database queries |
 
-Không bỏ HTTP server observation chỉ vì trace còn có module entry span.
+Do not suppress HTTP server observations simply because the trace also contains module entry spans.
 
-### 5.4. Test registry còn dữ liệu từ test trước
+### 5.4. Test Registry Retains Data from a Prior Test
 
-`TestObservationRegistry` lưu các context observation đã được tạo. Nếu dùng cùng registry qua nhiều test và không xóa dữ liệu, assertion của test sau có thể nhìn thấy observation cũ.
+`TestObservationRegistry` retains recorded observation contexts. If the same registry is shared across multiple tests without clearing, a later test's assertions can see old observations.
 
-Đây là duplicate trong **dữ liệu kiểm thử**, không nhất thiết là duplicate instrumentation lúc runtime.
+This is a duplicate in **test data**, not necessarily duplicate runtime instrumentation.
 
-Dùng `TestObservationRegistry.clear()` trước mỗi test hoặc tạo registry mới cho từng test context. Phương thức `clear()` xóa các context đã lưu và reset validator của registry.
+Call `TestObservationRegistry.clear()` before each test or create a fresh registry per test context. The `clear()` method removes stored contexts and resets the registry's validator.
 
-### 5.5. Self-invocation thường gây thiếu observation
+### 5.5. Self-Invocation Usually Causes Missing Observations
 
-Khi một method gọi method khác trong cùng object qua `this.someMethod()`, lời gọi có thể bỏ qua Spring proxy. Điều này thường khiến observation dự kiến không được tạo, chứ không phải tạo trùng.
+When a method calls another method on the same object via `this.someMethod()`, the call can bypass the Spring proxy. This typically causes an expected observation to be missing rather than duplicated.
 
-Nếu cần một module boundary mới, gọi bean API qua Spring-managed dependency/proxy và kiểm tra module API thực tế.
+If a new module boundary is needed, invoke the API bean through a Spring-managed dependency/proxy and check the actual module API.
 
-## 6. Chiến lược kiểm thử không tạo duplicate
+## 6. Strategy for Testing Against Duplicates
 
-Một test chống duplicate nên kiểm tra **một hành động có chủ đích** và **số module entry observations dự kiến**:
+An anti-duplicate test should verify **one intentional action** and **the expected count of module entry observations**:
 
-1. Làm sạch registry trước khi gọi method.
-2. Gọi một Spring-managed module API đúng một lần.
-3. Chỉ đếm observation có tên `MODULE_ENTRY`.
-4. Nhóm theo module identifier.
-5. Assert đúng số lần start cho từng module.
-6. Assert các observation đã stop và không còn scope hiện hành.
+1. Clear the registry before calling the method.
+2. Call a Spring-managed module API exactly once.
+3. Count only observations named `MODULE_ENTRY`.
+4. Group by module identifier.
+5. Assert the exact start count per module.
+6. Assert observations stopped and no current scope remains open.
 
-Nếu chỉ kiểm tra “có observation” thì test vẫn pass khi có hai observation trùng. Cần assertion về số lượng khi mục tiêu của test là phát hiện duplicate.
+If you only assert that "an observation exists," the test will still pass when two duplicate observations occur. Count assertions are required when the test's purpose is detecting duplicates.
 
-### 6.1. Test đơn giản với một module entry
+### 6.1. Simple Test with a Single Module Entry
 
-Trong một module integration test cô lập, nếu chỉ có một module API được gọi và không có observation khác, có thể dùng `hasSingleObservationThat()`:
+In an isolated module integration test, if only one module API is called and no other observations exist, you can use `hasSingleObservationThat()`:
 
 ```java
 @ApplicationModuleTest
@@ -298,11 +298,11 @@ class InventoryObservationTests {
 }
 ```
 
-Đây là assertion nghiêm ngặt: nếu registry còn HTTP, database hoặc observation khác thì `hasSingleObservationThat()` sẽ không phù hợp. Trong HTTP integration test hoặc test có nhiều module, hãy lọc theo module entry name và đếm theo module identifier.
+This is a strict assertion: if the registry also contains HTTP, database, or other observations, `hasSingleObservationThat()` is unsuitable. In HTTP integration tests or multi-module tests, filter by the module entry name and count by module identifier.
 
-### 6.2. Đếm riêng module entry observations
+### 6.2. Counting Module Entry Observations Specifically
 
-Để đếm chính xác observation theo module, có thể đăng ký một test handler trên đúng `ObservationRegistry` mà Modulith interceptor sử dụng:
+To count observations accurately per module, register a test handler on the exact `ObservationRegistry` used by the Modulith interceptor:
 
 ```java
 import java.util.Map;
@@ -357,7 +357,7 @@ final class ModuleEntryObservationCounter
 }
 ```
 
-Handler này chỉ đếm observation có tên module entry; nó bỏ qua HTTP, JDBC và các observation khác. Đăng ký handler đúng một lần trên registry của test context:
+This handler counts only observations with the module entry name; it ignores HTTP, JDBC, and other observations. Register the handler once on the test context's registry:
 
 ```java
 TestObservationRegistry registry = TestObservationRegistry.create();
@@ -367,11 +367,11 @@ ModuleEntryObservationCounter counter =
 registry.observationConfig().observationHandler(counter);
 ```
 
-Trong Spring integration test, cấu hình để Modulith sử dụng chính registry này, sau đó đăng ký counter handler một lần sau khi registry được tạo. Không vừa khai báo counter như một handler bean để Boot tự đăng ký, vừa tự gọi `observationHandler(counter)` thêm lần nữa.
+In a Spring integration test, configure Modulith to use this exact registry, then register the counter handler once after the registry is created. Do not both declare the counter as a handler bean for Boot to auto-register and also manually call `observationHandler(counter)` a second time.
 
-### 6.3. Assert một lần gọi chỉ tạo một module entry
+### 6.3. Asserting That One Call Creates One Module Entry
 
-Khi test context đã dùng registry và counter ở trên:
+Once the test context uses the registry and counter above:
 
 ```java
 @BeforeEach
@@ -391,11 +391,11 @@ void inventoryEntryIsObservedOnce() {
 }
 ```
 
-Nếu số đếm là 2 dù method chỉ được gọi một lần, hãy kiểm tra annotation, custom aspect, manual observation và bean post-processor. Nếu số đếm là 0, kiểm tra method có thực sự là module API và lời gọi có đi qua Spring proxy hay không.
+If the count is 2 despite calling the method once, check annotations, custom aspects, manual observations, and bean post-processors. If the count is 0, verify whether the method is truly a module API and whether the call goes through a Spring proxy.
 
-## 7. Kiểm thử nested module calls với số lượng mong đợi
+## 7. Testing Nested Module Calls with Expected Counts
 
-Một request có thể đi qua nhiều module. Test cần xác định trước số entry point thực tế sẽ được gọi:
+A request can traverse multiple modules. Tests need to determine beforehand how many real entry points will be invoked:
 
 ```text
 order.placeOrder()
@@ -403,16 +403,16 @@ order.placeOrder()
   └── payment.authorize()
 ```
 
-Nếu mỗi method là một module API được instrument và được gọi đúng một lần, số observation mong đợi là:
+If each method is an instrumented module API called once, the expected observation counts are:
 
-| Module | Số lần gọi API | Số module entry observations mong đợi |
+| Module | API call count | Expected module entry observations |
 | --- | ---: | ---: |
 | order | 1 | 1 |
 | inventory | 1 | 1 |
 | payment | 1 | 1 |
-| **Tổng** | **3** | **3** |
+| **Total** | **3** | **3** |
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -429,24 +429,24 @@ void crossModuleFlowCreatesOneEntryPerBoundary() {
 }
 ```
 
-Đây là ví dụ minh họa. Điều chỉnh số lần theo call graph thực tế: nếu order gọi inventory hai lần, hai inventory module entry observations là đúng. Không đặt tổng bằng 1 cho một luồng có nhiều module boundary.
+This is an illustrative example. Adjust counts according to your actual call graph: if order calls inventory twice, two inventory module entry observations are expected. Do not assert a total of 1 for a flow crossing multiple module boundaries.
 
-### 7.1. Assert parent-child relation khi kiểm tra trace
+### 7.1. Asserting Parent-Child Relationships When Inspecting Traces
 
-Nếu test có in-memory tracing exporter, ngoài số lượng observation hãy kiểm tra quan hệ span:
+If the test includes an in-memory tracing exporter, check span relationships in addition to observation counts:
 
-- Span của order là parent của span inventory/payment nếu lời gọi diễn ra đồng bộ trong scope đó.
-- Mỗi lần invocation có span ID riêng.
-- Span con có cùng trace ID với trace cha.
-- Không có hai span cùng module/method/parent chỉ vì hai instrumentation chồng lên nhau.
+- Order's span is the parent of inventory/payment spans when calls occur synchronously inside that scope.
+- Each invocation has its own span ID.
+- Child spans share the parent trace's trace ID.
+- There are no two spans with the same module/method/parent caused by overlapping instrumentations.
 
-Một span con hợp lệ có thể có thời gian nằm hoàn toàn trong span cha. Không kết luận duplicate chỉ từ việc các khoảng thời gian chồng lấp.
+A valid child span's duration naturally sits entirely inside its parent span. Never conclude a duplicate exists merely from overlapping time ranges.
 
-## 8. Làm sạch TestObservationRegistry giữa các test
+## 8. Clearing TestObservationRegistry Between Tests
 
-`TestObservationRegistry` giữ lại các observation context đã ghi nhận để test có thể assert. Nếu Spring test context được cache và registry bean sống qua nhiều test method, observation cũ có thể làm test sau thấy nhiều kết quả hơn dự kiến.
+`TestObservationRegistry` retains recorded observation contexts so tests can assert on them. When a Spring test context is cached and the registry bean lives across multiple test methods, old observations can make later tests see more results than expected.
 
-Ví dụ:
+Example:
 
 ```java
 @BeforeEach
@@ -456,51 +456,51 @@ void setUp() {
 }
 ```
 
-`clear()` xóa context đã lưu và trạng thái validator của TestObservationRegistry. Counter tùy chỉnh là object riêng nên cần reset riêng.
+`clear()` removes stored contexts and resets TestObservationRegistry's validator state. Custom counters are separate objects, so they need separate resets.
 
-Một số nguyên tắc:
+Guidelines:
 
-- Tạo registry riêng cho test context khi cần isolation mạnh.
-- Nếu dùng registry chung, clear trước mỗi test và reset mọi recorder/handler tự viết.
-- Không chạy song song các test cùng mutate một registry dùng chung nếu assertion đòi hỏi số đếm chính xác.
-- Với event listener async, đợi listener hoàn tất trước khi đọc counter.
-- Không clear registry trong khi observation vẫn đang chạy; chờ lifecycle hoàn tất trước.
+- Create an isolated registry per test context when strong isolation is needed.
+- If sharing a registry, clear it before each test and reset all custom recorders/handlers.
+- Do not run tests in parallel if they mutate a shared registry and assert exact counts.
+- For async event listeners, wait for listener completion before reading counters.
+- Never clear the registry while an observation is still running; wait for the lifecycle to finish first.
 
-Nếu test có nhiều observation hợp lệ như HTTP server và module entry, không dùng `hasSingleObservationThat()` trên toàn registry. Dùng handler lọc `MODULE_ENTRY` hoặc assertion theo tên/module key.
+If a test has multiple valid observations such as HTTP server and module entry, do not call `hasSingleObservationThat()` on the whole registry. Use a handler filtering `MODULE_ENTRY` or assertions scoped by name/module key.
 
-## 9. Xử lý khi phát hiện duplicate
+## 9. Handling Detected Duplicates
 
-Điều tra theo thứ tự:
+Investigate in order:
 
-1. **Xác nhận có phải duplicate:** đối chiếu module identifier, method, parent span ID, thời gian và số lần gọi thực tế.
-2. **Kiểm tra annotation:** tìm `@Observed`, `@NewSpan` hoặc annotation observability khác trên module API.
-3. **Kiểm tra manual instrumentation:** tìm `Observation.createNotStarted(...)` hoặc tracer span tự tạo quanh cùng method.
-4. **Kiểm tra AOP:** rà soát aspect nội bộ và pointcut trùng với module API.
-5. **Kiểm tra bean post-processor:** bảo đảm chỉ một ModuleObservabilityBeanPostProcessor chịu trách nhiệm.
-6. **Kiểm tra handler:** xác nhận MeterObservationHandler/TracingObservationHandler không bị đăng ký lặp.
-7. **Kiểm tra retry:** xác nhận ứng dụng không thực sự gọi lại method hoặc giao lại event.
-8. **Kiểm tra test isolation:** clear TestObservationRegistry và custom counters giữa các test.
+1. **Confirm it is truly a duplicate:** compare module identifier, method, parent span ID, timestamps, and actual call count.
+2. **Check annotations:** look for `@Observed`, `@NewSpan`, or other observability annotations on module APIs.
+3. **Check manual instrumentation:** look for `Observation.createNotStarted(...)` or manually created tracer spans around the same method.
+4. **Check AOP:** review internal aspects and pointcuts overlapping module APIs.
+5. **Check bean post-processors:** ensure only one ModuleObservabilityBeanPostProcessor is active.
+6. **Check handlers:** confirm MeterObservationHandler/TracingObservationHandler are not registered twice.
+7. **Check retries:** verify the application is not genuinely retrying methods or redelivering events.
+8. **Check test isolation:** clear TestObservationRegistry and custom counters between tests.
 
-Sửa tại nguồn instrumentation trùng. Sau đó chạy lại test đếm số observation và kiểm tra trace thực tế.
+Fix at the source of the overlapping instrumentation. Then re-run the observation count tests and inspect real traces.
 
-## 10. Chọn giải pháp phù hợp
+## 10. Choosing the Appropriate Solution
 
-| Nguyên nhân | Giải pháp nên dùng |
+| Cause | Recommended solution |
 | --- | --- |
-| `@Observed` trên module API đã được Modulith instrument | Bỏ annotation hoặc chuyển observation sang thao tác con có mục tiêu riêng |
-| Manual Observation bao trùm toàn module method | Dùng module entry observation; thêm metadata bằng convention |
-| Hai ModuleObservabilityBeanPostProcessor | Giữ auto-configuration của starter, bỏ bean post-processor tự tạo |
-| Meter handler đăng ký hai lần | Giữ một handler cho mỗi vai trò trên registry |
-| Custom AOP aspect đo cùng method | Thu hẹp pointcut hoặc bỏ instrumentation chồng lấp |
-| Test registry giữ dữ liệu cũ | Gọi `clear()` và reset counter trước mỗi test |
-| Retry/redelivery gọi method nhiều lần | Giữ observation cho từng attempt và thể hiện attempt/retry trong metadata phù hợp |
-| Nested module calls | Giữ các span; đó là các module boundary khác nhau |
+| `@Observed` on a module API already instrumented by Modulith | Remove the annotation or move the observation to a sub-operation with a distinct purpose |
+| Manual Observation wrapping an entire module method | Use the module entry observation; add metadata with a convention |
+| Two ModuleObservabilityBeanPostProcessors | Keep the starter's auto-configuration and remove the custom bean post-processor |
+| Meter handler registered twice | Keep one handler per role on the registry |
+| Custom AOP aspect measuring the same method | Narrow the pointcut or remove the overlapping instrumentation |
+| Test registry retains stale data | Call `clear()` and reset counters before each test |
+| Retry/redelivery calls the method multiple times | Keep observations per attempt and indicate attempt/retry in appropriate metadata |
+| Nested module calls | Keep the spans; they represent distinct module boundaries |
 
-### 10.1. Dùng ObservationConvention để bổ sung metadata
+### 10.1. Using ObservationConvention to Add Metadata
 
-Nếu mục đích của annotation/manual observation chỉ là thêm tag cho module entry, hãy xem xét `ModulithObservationConvention`. Convention cho phép tùy chỉnh tên hoặc key-values của observation theo context mà không tạo thêm một observation thứ hai.
+If the purpose of an annotation or manual observation is merely to add tags to a module entry, consider `ModulithObservationConvention`. A convention lets you customize an observation's name or key-values from its context without creating a second observation.
 
-Ví dụ khung cấu hình:
+Skeleton configuration example:
 
 ```java
 @Configuration
@@ -513,41 +513,41 @@ class ModulithObservationConfiguration {
 }
 ```
 
-Convention tùy chỉnh cần giữ các key mặc định cần thiết, nhất là low-cardinality module identifier và invocation type. Tránh đưa request ID, user ID hoặc order ID vào low-cardinality metric tags.
+Custom conventions must preserve required default keys, especially low-cardinality module identifier and invocation type. Avoid putting request IDs, user IDs, or order IDs into low-cardinality metric tags.
 
-### 10.2. ObservationPredicate không phải cách chữa duplicate đầu tiên
+### 10.2. ObservationPredicate Is Not the Primary Fix for Duplicates
 
-Có thể dùng `ObservationPredicate` để ngăn một nhóm observation được tạo. Tuy nhiên, nếu lọc toàn bộ tên `MODULE_ENTRY`, mọi module entry observations đều bị tắt, kể cả observation hợp lệ. Predicate không tự phân biệt được observation do Modulith tạo với observation do một aspect khác tạo nếu chúng có cùng name/context.
+`ObservationPredicate` can prevent a group of observations from being created. However, filtering out the entire `MODULE_ENTRY` name disables all module entry observations, including valid ones. A predicate cannot inherently distinguish an observation created by Modulith from one created by another aspect if they share the same name/context.
 
-Vì vậy, hãy bỏ instrumentation chồng lấp trước. Chỉ dùng predicate khi chủ đích là loại bỏ cả một loại observation, và phải kiểm tra ảnh hưởng đến cả tracing lẫn metrics.
+Therefore, remove overlapping instrumentation first. Use a predicate only when you intentionally want to suppress an entire class of observations, and verify its impact on both tracing and metrics.
 
-## 11. Một observation tạo metric và trace cùng lúc là bình thường
+## 11. One Observation Producing Both a Metric and a Trace Is Normal
 
-Micrometer Observation được thiết kế theo hướng instrument một lần và để nhiều handler xử lý cùng lifecycle:
+Micrometer Observation is designed around instrumenting once and letting multiple handlers process the same lifecycle:
 
 ```mermaid
 flowchart TD
-    A["Một MODULE_ENTRY observation"] --> B["Tracing handler"]
+    A["One MODULE_ENTRY observation"] --> B["Tracing handler"]
     A --> C["Meter handler"]
-    B --> D["Một span"]
-    C --> E["Một Timer record"]
+    B --> D["One span"]
+    C --> E["One Timer record"]
 ```
 
-Một observation có thể tạo cả span và Timer mà không phải duplicate. Điều cần tránh là hai instrumentation độc lập cùng tạo observation cho một thao tác, hoặc một handler cùng vai trò bị đăng ký lặp.
+A single observation can produce both a span and a Timer without being a duplicate. What to avoid is two independent instrumentations both creating observations for one operation, or two handlers of the same role registered twice.
 
-| Hiện tượng | Diễn giải |
+| Phenomenon | Interpretation |
 | --- | --- |
-| Một module entry observation tạo một span và một Timer | Bình thường |
-| Một method tạo module entry observation và một observation nghiệp vụ riêng có mục tiêu khác | Có thể hợp lệ nếu phạm vi khác nhau |
-| Một method tạo hai module entry observations do hai interceptor cùng áp dụng | Duplicate cần xử lý |
-| Một observation được hai meter handler giống nhau ghi nhận | Có thể làm Timer count/duration bị nhân đôi |
-| Trace ít hơn Timer count | Có thể do trace sampling hoặc exporter; không tự chứng minh duplicate |
+| One module entry observation creates one span and one Timer | Normal |
+| One method creates a module entry observation and a distinct business observation with a different purpose | Can be valid if scopes differ |
+| One method creates two module entry observations from two overlapping interceptors | Duplicate to resolve |
+| One observation is recorded by two identical meter handlers | Can double Timer counts/durations |
+| Fewer traces than Timer counts | May be due to trace sampling or exporter; does not prove missing/duplicate |
 
-Trace sampling có thể loại một phần span trong khi Timer metrics vẫn ghi nhận observation hoàn tất. Vì vậy, không so sánh số span backend với Timer count như hai con số bắt buộc phải bằng nhau.
+Trace sampling can drop a fraction of spans while Timer metrics still record every completed observation. Therefore, do not compare backend span counts against Timer counts as numbers that must match.
 
-## 12. Cấu hình TestObservationRegistry cho integration test
+## 12. Configuring TestObservationRegistry for Integration Tests
 
-Ví dụ cấu hình test cung cấp registry mà Spring Modulith sử dụng:
+Example test configuration providing the registry used by Spring Modulith:
 
 ```java
 @TestConfiguration(proxyBeanMethods = false)
@@ -561,7 +561,7 @@ class ObservationTestConfiguration {
 }
 ```
 
-Đăng ký counter handler đúng một lần sau khi test context đã khởi tạo. Ví dụ với JUnit test instance dùng chung:
+Register the counter handler once after the test context initializes. Example with a shared JUnit test instance:
 
 ```java
 @ApplicationModuleTest
@@ -601,80 +601,80 @@ class InventoryNoDuplicateObservationTests {
 }
 ```
 
-Trong ví dụ này, counter được gắn vào registry một lần ở `@BeforeAll`. Không chuyển thao tác đăng ký handler vào `@BeforeEach` vì mỗi lần test chạy sẽ thêm một handler nữa và chính test setup có thể tạo ra duplicate.
+In this example, the counter is attached to the registry once in `@BeforeAll`. Do not move handler registration into `@BeforeEach`, because every test run would register another handler and the test setup itself would create duplicates.
 
-Nếu dự án dùng test instance lifecycle mặc định, có thể đăng ký handler qua một `ObservationRegistryCustomizer` hoặc cấu hình test bean tương đương. Dù chọn cách nào, cần bảo đảm handler chỉ được thêm một lần trên registry của application context.
+If the project uses the default test instance lifecycle, you can register the handler via an `ObservationRegistryCustomizer` or an equivalent test bean configuration. Either way, ensure the handler is added only once to the application context's registry.
 
-## 13. Chẩn đoán theo triệu chứng
+## 13. Diagnosing by Symptom
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh và xử lý |
+| Symptom | Possible cause | Verification and resolution |
 | --- | --- | --- |
-| Một lần gọi API có hai module entry spans cùng module/method | `@Observed`, manual observation hoặc hai module interceptors | Kiểm tra annotation, custom aspect và BPP registration |
-| Một module entry span cùng với HTTP server span | Hai instrumentation đo hai boundary khác nhau | Đây là hành vi bình thường |
-| Timer count tăng gấp đôi nhưng test counter chỉ đếm một module entry | Meter handler bị đăng ký lặp | Kiểm tra handler trên ObservationRegistry |
-| Test thấy thêm observation từ test trước | TestObservationRegistry được dùng chung mà chưa clear | Gọi `registry.clear()` và reset recorder |
-| Cross-module test có ba module entry spans | Ba module API được gọi | Đối chiếu call graph; có thể là kết quả mong đợi |
-| Có nhiều span vì listener được retry | Event redelivery hoặc retry policy | Kiểm tra event publication, attempt và retry logs |
-| Không có module entry observation | Lời gọi không qua Spring proxy hoặc bean không thuộc API được instrument | Gọi Spring-managed API bean; kiểm tra module API |
-| Có module entry nhưng không có Timer | Meter handler/registry không hoạt động | Kiểm tra MeterRegistry và DefaultMeterObservationHandler |
-| Có Timer nhưng ít span hơn | Sampling hoặc exporter | Kiểm tra sampled decision và exporter |
-| Có observation nhưng không thấy trong test registry | Modulith đang dùng registry khác | Kiểm tra bean ObservationRegistry thực tế trong context |
-| Hai span có tên giống nhau nhưng module identifier khác | Hai module entry boundary riêng | Không gộp chỉ theo tên span |
+| One API call produces two module entry spans for same module/method | `@Observed`, manual observation, or two module interceptors | Check annotations, custom aspects, and BPP registration |
+| One module entry span alongside an HTTP server span | Two instrumentations measuring two different boundaries | Normal behavior |
+| Timer count doubles while test counter sees only one module entry | Meter handler registered twice | Check handlers on ObservationRegistry |
+| Test sees extra observations from an earlier test | Shared TestObservationRegistry not cleared | Call `registry.clear()` and reset recorder |
+| Cross-module test has three module entry spans | Three module APIs were called | Check call graph; may be expected |
+| Multiple spans appear because listener is retried | Event redelivery or retry policy | Check event publications, attempts, and retry logs |
+| No module entry observation | Call bypasses Spring proxy or bean is not an instrumented API | Invoke Spring-managed API bean; check module API |
+| Module entry exists but no Timer | Meter handler/registry inactive | Check MeterRegistry and DefaultMeterObservationHandler |
+| Timer exists but fewer spans | Sampling or exporter | Check sampling decisions and exporter |
+| Observation created but absent from test registry | Modulith uses a different registry | Check the actual ObservationRegistry bean in the context |
+| Two spans share a name but have different module identifiers | Two distinct module entry boundaries | Do not group solely by span name |
 
-### Quy trình điều tra
+### Investigation Flow
 
 ```mermaid
 flowchart TD
-    A["Nghi ngờ duplicate observation"] --> B{"Có cùng module identifier, method và parent?"}
-    B -- "Không" --> C["Đối chiếu module boundary; có thể là nested spans hợp lệ"]
-    B -- "Có" --> D{"Ứng dụng chỉ gọi API một lần?"}
-    D -- "Không" --> E["Kiểm tra retry, redelivery hoặc call graph"]
-    D -- "Có" --> F{"Có @Observed/manual Observation/AOP?"}
-    F -- "Có" --> G["Bỏ instrumentation chồng lấp"]
-    F -- "Không" --> H{"Có BPP hoặc handler bị đăng ký lặp?"}
-    H -- "Có" --> I["Giữ một cơ chế/handler cho mỗi vai trò"]
-    H -- "Không" --> J["Kiểm tra test registry, proxy và exporter"]
+    A["Suspected duplicate observation"] --> B{"Same module identifier, method, and parent?"}
+    B -- "No" --> C["Check module boundaries; may be valid nested spans"]
+    B -- "Yes" --> D{"Did application call API only once?"}
+    D -- "No" --> E["Check retries, redelivery, or call graph"]
+    D -- "Yes" --> F{"Has @Observed/manual Observation/AOP?"}
+    F -- "Yes" --> G["Remove overlapping instrumentation"]
+    F -- "No" --> H{"Duplicate BPP or handler registered?"}
+    H -- "Yes" --> I["Keep one mechanism/handler per role"]
+    H -- "No" --> J["Check test registry, proxy, and exporter"]
 ```
 
-## 14. Bài thực hành
+## 14. Lab
 
-Thực hành với ứng dụng có module `order`, `inventory` và `payment`:
+Practice with an application containing `order`, `inventory`, and `payment` modules:
 
-1. Bật Spring Modulith Insight và kiểm tra module entry instrumentation được tự cấu hình.
-2. Tạo một test module dùng `@ApplicationModuleTest` và `TestObservationRegistry`.
-3. Gọi trực tiếp `InventoryManagement.reserve(...)` đúng một lần.
-4. Đếm observation theo tên `ModulithObservations.MODULE_ENTRY` và module identifier `inventory`; kỳ vọng đúng một lần start.
-5. Tạm thêm `@Observed` vào method đã instrument, bật annotation scanning trong profile test và quan sát observation chồng lên nhau.
-6. Bỏ annotation trùng, chạy lại test và xác nhận module entry count trở về một.
-7. Tạo luồng order gọi inventory và payment; xác nhận mỗi module có một entry observation theo số lần gọi.
-8. Thử gọi inventory hai lần có chủ đích; xác nhận count là hai và giải thích đây là hai invocation thật.
-9. Kiểm tra test registry được clear trước mỗi test; counter tùy chỉnh được reset riêng.
-10. Nếu Timer count gấp đôi trong khi module entry count bằng một, kiểm tra MeterObservationHandler registration.
-11. Nếu trace count thấp hơn Timer count, kiểm tra sampling/exporter trước khi kết luận duplicate.
-12. Xác nhận không có bean post-processor tự tạo trùng với auto-configuration của Insight starter.
+1. Enable Spring Modulith Insight and verify module entry instrumentation is auto-configured.
+2. Create a module test using `@ApplicationModuleTest` and `TestObservationRegistry`.
+3. Call `InventoryManagement.reserve(...)` directly once.
+4. Count observations matching `ModulithObservations.MODULE_ENTRY` and module identifier `inventory`; expect a start count of exactly one.
+5. Temporarily add `@Observed` to the instrumented method, enable annotation scanning in the test profile, and observe the overlapping observations.
+6. Remove the duplicate annotation, re-run the test, and confirm the module entry count returns to one.
+7. Build an order flow calling inventory and payment; verify each module gets one entry observation per call count.
+8. Intentionally call inventory twice; verify the count is two and explain why these are two genuine invocations.
+9. Verify the test registry is cleared before each test and custom counters are reset separately.
+10. If Timer counts double while module entry count is one, inspect MeterObservationHandler registration.
+11. If trace count is lower than Timer count, inspect sampling/exporters before assuming duplicates.
+12. Confirm no manually declared bean post-processor duplicates the Insight starter's auto-configuration.
 
-Checklist hoàn thành:
+Completion checklist:
 
-- [ ] Phân biệt nested module entry spans với duplicate instrumentation.
-- [ ] Hiểu ModuleObservabilityBeanPostProcessor tự decorate module API beans.
-- [ ] Nhận diện `@Observed` và manual Observation chồng lên module entry.
-- [ ] Kiểm tra không có ModuleObservabilityBeanPostProcessor bị đăng ký hai lần.
-- [ ] Kiểm tra MeterObservationHandler/TracingObservationHandler không bị đăng ký lặp.
-- [ ] Đếm module entry observation theo module identifier.
-- [ ] Assert đúng số lần gọi dự kiến cho một module boundary.
-- [ ] Dùng `TestObservationRegistry.clear()` và reset custom counter giữa các test.
-- [ ] Hiểu retry/event redelivery tạo invocation thật và observation riêng.
-- [ ] Không nhầm HTTP/database observations với module entry observations.
-- [ ] Phân biệt một observation tạo cả metric và trace với duplicate instrumentation.
-- [ ] Kiểm tra trace sampling và exporter trước khi so sánh span count với Timer count.
-- [ ] Chạy test cho một module và luồng gọi qua nhiều module.
+- [ ] Distinguish nested module entry spans from duplicate instrumentation.
+- [ ] Understand that ModuleObservabilityBeanPostProcessor auto-decorates module API beans.
+- [ ] Identify `@Observed` and manual Observations overlapping module entries.
+- [ ] Verify no ModuleObservabilityBeanPostProcessor is registered twice.
+- [ ] Verify MeterObservationHandler/TracingObservationHandler are not registered twice.
+- [ ] Count module entry observations by module identifier.
+- [ ] Assert the exact expected call count for a module boundary.
+- [ ] Use `TestObservationRegistry.clear()` and reset custom counters between tests.
+- [ ] Understand that retries/event redelivery produce real invocations and separate observations.
+- [ ] Do not confuse HTTP/database observations with module entry observations.
+- [ ] Distinguish a single observation producing both a metric and a trace from duplicate instrumentation.
+- [ ] Check trace sampling and exporters before comparing span counts to Timer counts.
+- [ ] Run tests for both single-module and multi-module call flows.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): observability support, module entry spans và module API instrumentation.
-- [Spring Modulith — ModuleObservabilityBeanPostProcessor API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): bean post-processor decorate module API beans.
-- [Spring Modulith — ModulithObservations API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html): module entry observation và key definitions.
-- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): annotation scanning, duplicate observations, ObservationPredicate và handler registration.
-- [Micrometer — Testing Observations](https://docs.micrometer.io/micrometer/reference/observation/testing.html): `TestObservationRegistry`, `clear()` và assertions.
-- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): registry, handlers, predicates, filters và convention.
-- [Micrometer — Observation API](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): lifecycle start/stop/error và vai trò ObservationHandler.
+- [Spring Modulith — Production-ready Features](https://docs.spring.io/spring-modulith/reference/production-ready.html): observability support, module entry spans, and module API instrumentation.
+- [Spring Modulith — ModuleObservabilityBeanPostProcessor API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/support/ModuleObservabilityBeanPostProcessor.html): bean post-processor decorating module API beans.
+- [Spring Modulith — ModulithObservations API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/observability/ModulithObservations.html): module entry observation and key definitions.
+- [Spring Boot — Observability](https://docs.spring.io/spring-boot/reference/actuator/observability.html): annotation scanning, duplicate observations, ObservationPredicate, and handler registration.
+- [Micrometer — Testing Observations](https://docs.micrometer.io/micrometer/reference/observation/testing.html): `TestObservationRegistry`, `clear()`, and assertions.
+- [Micrometer — Observation Components](https://docs.micrometer.io/micrometer/reference/observation/components.html): registry, handlers, predicates, filters, and conventions.
+- [Micrometer — Observation API](https://docs.micrometer.io/micrometer/reference/observation/introduction.html): start/stop/error lifecycle and ObservationHandler role.

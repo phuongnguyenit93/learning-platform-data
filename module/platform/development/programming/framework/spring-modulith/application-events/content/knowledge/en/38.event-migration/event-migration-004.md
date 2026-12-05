@@ -1,20 +1,20 @@
-# Dual publish
+# Dual Publish
 
-Khi chuyển hệ thống event từ một broker, topic, exchange hoặc contract cũ sang đích mới, producer và consumer thường không thể được triển khai đồng thời. Một số consumer vẫn cần nhận event từ đường cũ trong khi consumer mới đã sẵn sàng ở đường mới. **Dual publish** là chiến lược tạm thời phát cùng một sự kiện nghiệp vụ tới cả hai đích trong giai đoạn chuyển đổi, để hai thế hệ tích hợp có thể hoạt động song song.
+When migrating an event system from an old broker, topic, exchange, or contract to a new target, producers and consumers often cannot be deployed simultaneously. Some consumers still need events from the old path while new consumers are ready on the new path. **Dual publish** is a temporary strategy of emitting the same business event to both targets during the transition window so two generations of integrations can run in parallel.
 
-Trong ứng dụng Spring Modulith, module nghiệp vụ nên tiếp tục phát một application event theo contract có ý nghĩa ổn định. Lớp externalization hoặc outbox chịu trách nhiệm chuyển event đó tới các destination cần thiết. Nhờ vậy, logic nghiệp vụ không phải biết chi tiết broker cũ, broker mới hay trạng thái rollout. Dual publish là một chiến lược migration có thời hạn; nó cần quy tắc về nguồn dữ liệu có thẩm quyền, chống trùng, ordering, quan sát và thời điểm kết thúc rõ ràng.
+In a Spring Modulith application, the business module should continue publishing a single application event under a semantically stable contract. The externalization layer or outbox is responsible for delivering that event to the required destinations. That way, business logic stays unaware of legacy broker details, new broker details, or rollout state. Dual publish is a time-bounded migration strategy; it requires clear rules on authoritative data sources, deduplication, ordering, observability, and a well-defined end date.
 
-## 1. Khi nào cần dual publish?
+## 1. When is dual publish needed?
 
-Dual publish hữu ích khi cần chuyển đổi mà không dừng toàn bộ luồng event. Ví dụ:
+Dual publish helps when transitioning without halting the entire event stream. Examples include:
 
-- Chuyển từ RabbitMQ sang Kafka trong khi consumer cũ chưa thể chuyển ngay.
-- Đổi topic/exchange hoặc routing convention nhưng cần thời gian nâng cấp từng consumer.
-- Chuyển event contract từ schema cũ sang envelope mới.
-- Chuyển từ một hệ thống tích hợp cũ sang event platform mới.
-- Chuyển consumer sang một read model mới và cần so sánh kết quả trước cutover.
+- Moving from RabbitMQ to Kafka while legacy consumers cannot migrate immediately.
+- Changing topic/exchange or routing conventions while needing time to upgrade individual consumers.
+- Transitioning an event contract from an old schema to a new envelope.
+- Moving from an old integration platform to a new event platform.
+- Migrating consumers to a new read model while comparing results before cutover.
 
-Giả sử module Orders phát `OrderPlaced`. Hệ thống cũ nhận event qua RabbitMQ exchange `legacy.orders`; hệ thống mới nhận qua Kafka topic `orders.v2`. Trong thời gian migration, cùng một thay đổi đơn hàng cần được đưa tới cả hai đường.
+Suppose the Orders module emits `OrderPlaced`. The old system receives events via RabbitMQ exchange `legacy.orders`; the new system receives them via Kafka topic `orders.v2`. During migration, the same order change must reach both paths.
 
 ```mermaid
 flowchart LR
@@ -26,28 +26,28 @@ flowchart LR
     E --> G[New consumers]
 ```
 
-Hai đường nhận cùng một sự kiện nghiệp vụ nhưng có thể dùng envelope, routing key hoặc wire schema khác nhau. Chúng cần giữ được một định danh nghiệp vụ chung để truy vết và deduplicate.
+Both paths receive the same business event, though they may use different envelopes, routing keys, or wire schemas. They must retain a shared business identifier for tracing and deduplication.
 
-## 2. Phân biệt dual publish với dual write
+## 2. Distinguishing dual publish from dual write
 
-Các khái niệm gần nhau nhưng có rủi ro khác nhau:
+Related concepts carry different risks:
 
-| Khái niệm | Ý nghĩa | Rủi ro chính |
+| Concept | Meaning | Primary risk |
 |---|---|---|
-| Dual publish | Phát cùng một event tới hai destination event | Một destination thành công, destination kia thất bại |
-| Dual write | Ghi cùng thay đổi vào hai hệ thống dữ liệu độc lập | Hai hệ thống có thể lệch trạng thái khi một lần ghi thất bại |
-| Outbox | Ghi intent gửi event cùng transaction dữ liệu nguồn | Dispatcher có thể gửi lại sau khi kết quả publish không xác định |
-| Shadow consume | Consumer mới nhận event nhưng chưa tạo side effect có thẩm quyền | Tốn tài nguyên và cần so sánh kết quả đúng cách |
+| Dual publish | Emitting the same event to two event destinations | One destination succeeds while the other fails |
+| Dual write | Writing the same change to two independent data systems | Both systems diverge when one write fails |
+| Outbox | Recording event-send intent inside the source data transaction | Dispatcher may resend when publish outcome is uncertain |
+| Shadow consume | New consumer receives events without producing authoritative side effects | Consumes resources and requires proper result comparison |
 
-Không nên thực hiện hai lệnh publish trực tiếp trong service nghiệp vụ rồi giả định cả hai cùng thành công. Nếu publish tới broker cũ thành công nhưng broker mới lỗi, lần gọi tiếp theo có thể gửi trùng tới broker cũ. Nếu đánh dấu toàn bộ event đã gửi sau khi chỉ một đích xác nhận, đích còn lại có thể mất event.
+Do not execute two direct publish calls in a business service and assume both succeed together. If publishing to the old broker succeeds while the new broker fails, the next retry may send a duplicate to the old broker. If the whole event is marked sent after only one target acknowledges, the other target may lose the event.
 
-Dual publish cần được mô hình hóa như hai delivery độc lập của cùng một event. Mỗi destination có trạng thái riêng, retry riêng và số liệu quan sát riêng.
+Dual publish must be modeled as two independent deliveries of the same event. Each destination has its own state, its own retries, and its own observability metrics.
 
-## 3. Giữ một nguồn sự thật cho sự kiện nghiệp vụ
+## 3. Keeping a single source of truth for business events
 
-Trong suốt migration, module sở hữu nghiệp vụ vẫn là nguồn có thẩm quyền cho thay đổi. Không tạo hai event nghiệp vụ độc lập chỉ vì có hai broker. Producer nên tạo một event với `eventId` ổn định, sau đó adapter chuyển event tới từng destination.
+Throughout migration, the business-owning module remains the authoritative source for the change. Do not create two independent business events solely because there are two brokers. The producer should emit one event with a stable `eventId`, and adapters then route the event to each destination.
 
-Ví dụ contract:
+Example contract:
 
 ```java
 public record OrderPlaced(
@@ -59,18 +59,18 @@ public record OrderPlaced(
 ) {}
 ```
 
-Khi chuyển đổi:
+During transition:
 
-- `eventId` giữ nguyên trên cả đường cũ và đường mới.
-- `orderId` và `aggregateVersion` nhận diện aggregate cùng thứ tự thay đổi.
-- `occurredAt` biểu diễn thời điểm nghiệp vụ, không phải thời điểm từng broker nhận message.
-- Adapter có thể map cùng event sang hai envelope khác nhau nhưng phải giữ được identity và semantics.
+- `eventId` remains identical across both the old and new paths.
+- `orderId` and `aggregateVersion` identify the aggregate and its mutation order.
+- `occurredAt` represents the business timestamp, not when each broker received the message.
+- Adapters can map the same event to two different envelopes, provided identity and semantics are preserved.
 
-Không phát một `OrderPlacedLegacy` và một `OrderPlacedV2` với hai event ID ngẫu nhiên nếu chúng cùng biểu diễn một lần tạo đơn. Consumer sẽ khó nhận ra hai message là bản sao của cùng một hành động. Nếu wire contract cần ID riêng, hãy mang thêm `eventId` gốc hoặc `canonicalEventId` để liên kết chúng.
+Do not emit an `OrderPlacedLegacy` and an `OrderPlacedV2` with two random event IDs if they represent the same order placement. Consumers will struggle to recognize both messages as copies of the same action. If wire contracts require distinct IDs, carry the original `eventId` or `canonicalEventId` to link them.
 
-## 4. Kiến trúc dual publish với transactional outbox
+## 4. Dual publish architecture with a transactional outbox
 
-Một cách triển khai an toàn là ghi thay đổi nghiệp vụ và outbox row trong cùng transaction database. Dispatcher đọc outbox và gửi tới từng destination. Trạng thái giao nhận được lưu riêng cho mỗi đích.
+A safe implementation writes the business change and the outbox row inside the same database transaction. A dispatcher reads the outbox and delivers to each destination. Delivery status is tracked separately per target.
 
 ```mermaid
 flowchart TD
@@ -87,9 +87,9 @@ flowchart TD
     H --> J[Mark new delivery confirmed]
 ```
 
-Nếu transaction rollback, thay đổi đơn hàng và outbox intent cùng rollback. Nếu commit, dispatcher có thể tiếp tục gửi sau khi ứng dụng restart. Khi legacy thành công nhưng new thất bại, chỉ delivery của new cần retry.
+If the transaction rolls back, both the order change and outbox intent roll back together. If it commits, the dispatcher can resume sending after an application restart. When legacy succeeds and new fails, only the new delivery needs retrying.
 
-Một mô hình dữ liệu minh họa:
+An illustrative data model:
 
 ```sql
 CREATE TABLE event_outbox (
@@ -113,30 +113,30 @@ CREATE TABLE event_outbox_delivery (
 );
 ```
 
-Schema chỉ minh họa ý tưởng. Kiểu JSON, timestamp, claim/lease, retry time, error metadata, index và cleanup cần được thiết kế theo database cùng throughput. Có thể lưu payload một lần ở bảng outbox và có một delivery row cho mỗi destination để tránh nhân bản payload.
+This schema illustrates the concept only. JSON types, timestamps, claims/leases, retry times, error metadata, indexes, and cleanup should be designed for your database and throughput. Storing the payload once in the outbox table with one delivery row per destination avoids duplicating payloads.
 
-## 5. Theo dõi trạng thái từng destination
+## 5. Tracking state per destination
 
-Không nên chỉ có một cột `published=true` cho event dual publish. Trạng thái chung đó không thể diễn tả trường hợp một đích đã nhận còn đích kia chưa nhận.
+Do not use a single `published=true` column for dual-published events. A single boolean cannot express a case where one target has received the event while the other has not.
 
-Một state model đơn giản:
+A simple state model:
 
-| Destination | Trạng thái | Ý nghĩa |
+| Destination | Status | Meaning |
 |---|---|---|
-| Legacy | `PENDING` | Chưa gửi hoặc chưa claim |
-| Legacy | `IN_FLIGHT` | Dispatcher đang gửi |
-| Legacy | `CONFIRMED` | Broker đã xác nhận theo semantics đã chọn |
-| Legacy | `RETRY` | Gửi thất bại tạm thời, chờ retry |
-| Legacy | `FAILED` | Vượt ngưỡng hoặc cần can thiệp |
-| New | Các trạng thái tương tự | Theo dõi độc lập với Legacy |
+| Legacy | `PENDING` | Not yet sent or claimed |
+| Legacy | `IN_FLIGHT` | Dispatcher is currently sending |
+| Legacy | `CONFIRMED` | Broker acknowledged per configured semantics |
+| Legacy | `RETRY` | Transient send failure, awaiting retry |
+| Legacy | `FAILED` | Exceeded threshold or requires intervention |
+| New | Same statuses | Tracked independently from Legacy |
 
-Event chỉ hoàn tất toàn bộ dual publish khi mọi destination bắt buộc đạt trạng thái thành công theo policy. Nếu một destination bị vô hiệu hóa có chủ đích trong rollout, việc bỏ qua cần là một quyết định có ghi nhận, không tự suy ra từ timeout.
+The dual publish of an event is complete only when every required destination reaches success per policy. If a destination is intentionally disabled during rollout, skipping it must be an explicitly recorded decision rather than inferred from a timeout.
 
-`CONFIRMED` cũng cần định nghĩa chính xác. Với Kafka, producer acknowledgement thường xác nhận broker đã nhận record theo `acks` configuration. Với RabbitMQ, publisher confirm xác nhận broker xử lý publish theo semantics confirm. Cả hai không chứng minh consumer cuối đã xử lý nghiệp vụ.
+`CONFIRMED` must also be defined accurately. With Kafka, producer acknowledgements confirm broker receipt according to the `acks` setting. With RabbitMQ, publisher confirms verify broker handling under confirm semantics. Neither proves the downstream consumer has finished business processing.
 
-## 6. Tại sao publish tuần tự trong service dễ gây lỗi?
+## 6. Why sequential publishing in a service is error-prone
 
-Ví dụ đơn giản sau có thể tạo partial success:
+The following simple pattern can produce partial success:
 
 ```java
 public void publish(OrderPlaced event) {
@@ -145,21 +145,21 @@ public void publish(OrderPlaced event) {
 }
 ```
 
-Nếu `legacyPublisher` thành công và `newPublisher` ném exception, caller chỉ thấy lỗi tổng thể. Lần retry có thể gửi lại legacy event. Nếu caller bắt exception rồi tiếp tục, new event có thể bị mất. Nếu service đánh dấu event đã publish sau dòng đầu tiên, trạng thái cũng không phản ánh đủ hai đích.
+If `legacyPublisher` succeeds and `newPublisher` throws an exception, the caller sees only an overall failure. Retrying may resend the legacy event. If the caller catches the exception and continues, the new event may be lost. Marking the event published after the first line likewise fails to reflect both destinations.
 
-Nếu vẫn dùng publisher trực tiếp, tối thiểu phải có:
+If direct publishers are still used, you need at minimum:
 
-- Event ID ổn định để consumer deduplicate.
-- Kết quả và trạng thái riêng cho từng destination.
-- Retry độc lập cho từng destination.
-- Quy tắc rõ về lỗi tạm thời và lỗi không thể phục hồi.
-- Durable state để biết destination nào đã nhận sau restart.
+- A stable event ID so consumers can deduplicate.
+- Separate outcomes and statuses per destination.
+- Independent retries per destination.
+- Clear rules separating transient and non-recoverable failures.
+- Durable state so restarts know which destinations still await delivery.
 
-Trong phần lớn hệ thống cần độ tin cậy cao, outbox với delivery state riêng dễ phục hồi và quan sát hơn việc giữ trạng thái chỉ trong bộ nhớ của service.
+In most systems requiring high reliability, an outbox with per-destination delivery state is easier to recover and observe than keeping state purely in service memory.
 
-## 7. Adapter giữ module nghiệp vụ độc lập với broker
+## 7. Adapters keep business modules independent of brokers
 
-Module Orders nên phát application event theo contract nghiệp vụ. Một adapter hoặc module integration chịu trách nhiệm map event sang transport cụ thể.
+The Orders module should publish application events following its business contract. An adapter or integration module maps events to specific transports.
 
 ```java
 @Component
@@ -184,112 +184,112 @@ class OrderEventDualPublisher {
 }
 ```
 
-Đây là ví dụ về tách adapter, chưa phải implementation bền vững: nếu process dừng giữa hai lời gọi thì kết quả không được lưu. Trong triển khai production, adapter thường được gọi bởi outbox dispatcher và cập nhật delivery state sau khi nhận confirm. Module nghiệp vụ không nên import KafkaTemplate, RabbitTemplate hoặc tên topic/exchange.
+This example shows adapter separation, not a durable implementation: if the process stops between the two calls, state is not persisted. In production implementations, adapters are typically invoked by an outbox dispatcher that updates delivery state upon receiving confirmation. Business modules should not import `KafkaTemplate`, `RabbitTemplate`, or topic/exchange names.
 
-Với Spring Modulith, application event và module listener giúp giữ ranh giới trong modular monolith. Event Publication Registry theo dõi publication tới listener được quản lý; nó không tự động tạo mô hình hai destination broker với trạng thái độc lập. Nếu cần dual publish ra broker, hãy dùng externalization integration được hỗ trợ hoặc adapter/outbox có lifecycle rõ ràng. Không giả định một annotation externalization đơn lẻ tự bảo đảm atomic delivery tới hai broker.
+With Spring Modulith, application events and module listeners preserve boundaries inside the modular monolith. The Event Publication Registry tracks publications to managed listeners; it does not automatically model two broker destinations with independent state. If dual publishing to brokers is needed, use supported externalization integrations or an adapter/outbox with an explicit lifecycle. Do not assume a single externalization annotation automatically guarantees atomic delivery to two brokers.
 
-## 8. Dual publish khi dùng Spring Modulith externalization
+## 8. Dual publish with Spring Modulith externalization
 
-Spring Modulith hỗ trợ externalize application event qua các integration phù hợp với phiên bản. Event có thể mang metadata định tuyến để adapter chuyển tới destination. Khi migration cần đồng thời hai destination, cần xác định adapter hỗ trợ nhiều route hay phải có dispatcher riêng.
+Spring Modulith supports externalizing application events through integrations appropriate to your version. Events can carry routing metadata for adapters to deliver to destinations. When migration requires two destinations simultaneously, verify whether your adapter supports multiple routes or requires a dedicated dispatcher.
 
-Trước khi triển khai, trả lời:
+Before implementing, answer:
 
-1. Event nào được externalize và destination nào nhận event?
-2. Hai destination có dùng cùng payload hay cần hai mapper/version khác nhau?
-3. Delivery state được theo dõi độc lập ở đâu?
-4. Khi một broker thành công và broker kia lỗi, retry bắt đầu từ đâu?
-5. Sau restart, hệ thống biết destination nào còn pending bằng cách nào?
-6. Khi ngừng legacy route, cấu hình nào xác nhận không còn event mới gửi tới đó?
+1. Which events are externalized and which destinations receive them?
+2. Do both destinations use the same payload, or do they need two distinct mappers/versions?
+3. Where is delivery state tracked independently?
+4. When one broker succeeds and the other fails, where do retries resume?
+5. After a restart, how does the system know which destination is still pending?
+6. When retiring the legacy route, what configuration confirms no new events are routed there?
 
-Nếu dùng `@Externalized` hoặc route metadata, hãy kiểm tra behavior của đúng Spring Modulith version và extension đang sử dụng. Nếu một event chỉ được ánh xạ tới một external destination trong cấu hình hiện tại, không nhân đôi annotation hoặc giả định framework sẽ fan-out. Một outbox dispatcher có nhiều delivery target là lựa chọn rõ ràng khi cần điều phối nhiều đích.
+If using `@Externalized` or route metadata, check the behavior of the exact Spring Modulith version and extension in use. If an event maps to only one external destination in your current setup, do not duplicate annotations or assume the framework fans out automatically. An outbox dispatcher with multiple delivery targets is a clear choice when coordinating multiple targets.
 
-## 9. Consumer mới nên bắt đầu ở chế độ shadow
+## 9. New consumers should start in shadow mode
 
-Trong giai đoạn đầu, consumer mới thường nên chạy ở chế độ shadow: nhận event, deserialize, validate và tính kết quả nhưng không thực hiện side effect có thẩm quyền.
+Early on, new consumers should usually run in shadow mode: receiving events, deserializing, validating, and computing results without executing authoritative side effects.
 
-Ví dụ, consumer mới xây read model đơn hàng song song với consumer cũ. Hệ thống có thể so sánh:
+For example, a new consumer builds an order read model alongside the old consumer. The system can compare:
 
-- Số event nhận được theo event type.
-- Số order ID được xử lý.
-- Trạng thái cuối cùng của cùng một order.
-- Tổng tiền, số lượng và các field quan trọng.
-- Độ trễ từ `occurredAt` tới khi projection cập nhật.
-- Event bị từ chối, lỗi schema hoặc bị bỏ qua.
+- Event counts received per event type.
+- Distinct order IDs processed.
+- Final state of the same order.
+- Totals, quantities, and critical fields.
+- Latency from `occurredAt` to projection update.
+- Rejected events, schema errors, or skipped events.
 
-Shadow consumer không nên gửi email, charge payment, tạo shipment hoặc cập nhật dữ liệu có thẩm quyền. Nếu cần kiểm tra side effect, dùng sandbox hoặc fake downstream riêng. Nếu hai consumer cùng tạo side effect thật, dual publish có thể biến một hành động thành hai lần thực thi.
+Shadow consumers must not send emails, charge payments, create shipments, or update authoritative data. If side effects must be tested, use a sandbox or separate mock downstream. If both consumers trigger real side effects, dual publish turns one business action into two executions.
 
-## 10. Tránh xử lý nghiệp vụ hai lần
+## 10. Avoiding double business processing
 
-Trong dual publish, cùng event xuất hiện ở hai transport. Nếu cả consumer cũ và mới đều active, chúng có thể cùng thực hiện một hành động. Có ba chiến lược phổ biến:
+During dual publish, the same event appears on two transports. If both old and new consumers are active, both might perform the same action. Three common strategies exist:
 
-| Chiến lược | Cách dùng | Khi phù hợp |
+| Strategy | Usage | When suitable |
 |---|---|---|
-| Shadow/read-only | Consumer mới chỉ tính toán và so sánh | Xác minh logic mới trước cutover |
-| Single active owner | Chỉ một thế hệ consumer được phép tạo side effect | Migration có thể chuyển quyền xử lý theo từng nhóm |
-| Idempotent shared effect | Cả hai đường có thể gọi nhưng dùng cùng idempotency key và store | Hai consumer phải cùng hoạt động trong thời gian chuyển tiếp |
+| Shadow/read-only | New consumer only computes and compares | Verifying new logic prior to cutover |
+| Single active owner | Only one consumer generation is permitted to trigger side effects | Migration can hand over ownership by group |
+| Idempotent shared effect | Both paths may call downstream using the same idempotency key and store | Both consumers must run concurrently during transition |
 
-Idempotency key nên đại diện cho hành động nghiệp vụ, chẳng hạn `orderId + actionType` hoặc `eventId + consumerPurpose`, tùy semantics. Không dùng cùng key cho hai hành động độc lập. Consumer cũng cần unique constraint/inbox hoặc state guard ở nơi lưu tác động.
+The idempotency key should represent the business action, such as `orderId + actionType` or `eventId + consumerPurpose`, depending on semantics. Never reuse the same key for two independent actions. Consumers also need unique constraints/inboxes or state guards where effects are persisted.
 
-Nếu hai phiên bản consumer ghi vào hai database khác nhau, idempotency store riêng không ngăn chúng cùng thực hiện side effect ngoài. Khi đó cần một owner duy nhất hoặc idempotency key được downstream dùng chung.
+If two consumer versions write to two separate databases, separate idempotency stores will not stop both from invoking external side effects. In that case, enforce a single owner or share an idempotency key understood by downstream.
 
-## 11. Giữ nguyên identity và correlation qua hai đường
+## 11. Preserving identity and correlation across both paths
 
-Dual publish cần giúp người vận hành biết hai message là bản sao của cùng một event. Giữ lại:
+Dual publish must help operators confirm two messages are copies of the same event. Preserve:
 
-- `eventId`: định danh canonical của sự kiện.
-- `aggregateId` và `aggregateVersion`: định danh đối tượng cùng thứ tự thay đổi.
-- `correlationId`: liên kết cả luồng xử lý.
-- `causationId`: event/command đã gây ra sự kiện nếu có.
-- `migrationRoute`: nhãn route như `legacy` hoặc `new` để quan sát.
-- `schemaVersion`: version wire contract của từng payload.
+- `eventId`: canonical identifier of the event.
+- `aggregateId` and `aggregateVersion`: entity identifier and mutation order.
+- `correlationId`: links the end-to-end processing flow.
+- `causationId`: the event/command that caused this event, if any.
+- `migrationRoute`: route label such as `legacy` or `new` for observability.
+- `schemaVersion`: wire contract version of each payload.
 
-Nếu hai destination dùng envelope khác nhau, `eventId` canonical vẫn phải được giữ ở header hoặc field tương ứng. `migrationRoute` không nên được đưa vào logic nghiệp vụ; nó là metadata vận hành.
+If the two destinations use different envelopes, canonical `eventId` must still appear in the corresponding header or field. `migrationRoute` should not enter business logic; it is operational metadata.
 
-Không tạo `eventId` mới ở dispatcher mỗi lần gửi. Retry, replay và gửi sang destination thứ hai phải giữ identity gốc. Nếu destination cần message ID riêng, lưu mapping giữa canonical event ID và transport message ID.
+Do not generate a fresh `eventId` inside the dispatcher on each send. Retries, replays, and sends to the second destination must keep the original identity. If a destination requires its own transport message ID, store a mapping between canonical event ID and transport message ID.
 
-## 12. Ordering khi dual publish
+## 12. Ordering during dual publish
 
-Hai broker không có một thứ tự toàn cục chung. Event A có thể đến legacy trước event B, trong khi ở broker mới B đến trước A do batching, partition hoặc retry khác nhau.
+Two brokers do not share a single global order. Event A may reach legacy before event B, while on the new broker B arrives before A due to different batching, partitioning, or retries.
 
-Nếu consumer cần ordering theo aggregate:
+If consumers require per-aggregate ordering:
 
-- Gắn `aggregateVersion` tăng dần trong transaction nguồn.
-- Dùng `aggregateId` làm Kafka key hoặc routing key phù hợp.
-- Dispatcher claim event theo thứ tự cần thiết.
-- Theo dõi sequence ở consumer và phát hiện gap/stale event.
-- Không giả định thứ tự giữa hai destination giống nhau.
-- Đối soát theo version thay vì timestamp đơn thuần.
+- Assign monotonically increasing `aggregateVersion` inside the source transaction.
+- Use `aggregateId` as the Kafka key or appropriate routing key.
+- Have the dispatcher claim events in the required order.
+- Track sequences in consumers and detect gaps/stale events.
+- Do not assume ordering is identical across both destinations.
+- Reconcile by version rather than timestamp alone.
 
-Trong thời gian dual publish, có thể cần giữ ordering riêng cho mỗi destination. Nếu event version 12 ở legacy đã được gửi nhưng version 11 ở new còn retry, consumer mới có thể nhận sai thứ tự. Cần thiết kế dispatcher theo aggregate hoặc để consumer phát hiện gap và chờ event còn thiếu.
+During dual publish, ordering may need to be maintained independently per destination. If version 12 was already sent on legacy while version 11 is still retrying on new, the new consumer may receive events out of order. Design dispatchers per aggregate or let consumers detect gaps and wait for missing events.
 
-Không khóa toàn bộ outbox chỉ để giữ thứ tự toàn cục. Chọn đúng phạm vi ordering, thường là theo aggregate hoặc business key, để tránh giảm throughput không cần thiết.
+Do not lock the entire outbox just to enforce global ordering. Choose the right ordering scope—usually per aggregate or business key—to avoid unnecessary throughput bottlenecks.
 
-## 13. Quản lý feature flag và rollout
+## 13. Managing feature flags and rollout
 
-Dual publish nên được bật/tắt bằng cấu hình có kiểm soát. Feature flag có thể điều khiển destination mới, shadow consumer hoặc tỷ lệ canary. Cần phân biệt:
+Dual publish should be toggled through controlled configuration. Feature flags can control the new destination, shadow consumers, or canary percentages. Distinguish clearly:
 
-- `publishLegacy`: gửi tới đích cũ.
-- `publishNew`: gửi tới đích mới.
-- `newConsumerShadow`: consumer mới chỉ so sánh.
-- `newConsumerAuthoritative`: consumer mới được phép tạo side effect.
+- `publishLegacy`: send to the old destination.
+- `publishNew`: send to the new destination.
+- `newConsumerShadow`: new consumer only compares.
+- `newConsumerAuthoritative`: new consumer is permitted to produce side effects.
 
-Không nên gộp tất cả thành một cờ `dualPublish` nếu mỗi pha rollout cần chuyển trạng thái độc lập. Cờ cấu hình cần có giá trị mặc định an toàn, audit thay đổi và khả năng quan sát.
+Do not lump everything into a single `dualPublish` flag if each rollout phase needs independent state transitions. Configuration flags need safe defaults, change auditing, and visibility.
 
-Nếu cờ `publishNew` thay đổi trong khi outbox đang có backlog, cần xác định policy cho event đã được ghi trước đó. Có thể lưu danh sách destination tại thời điểm tạo outbox row để bảo đảm intent không thay đổi giữa chừng; hoặc quyết định route khi dispatch và ghi rõ version policy. Không để thay đổi flag khiến một số event không rõ có phải gửi tới đích mới hay không.
+If `publishNew` changes while the outbox already has a backlog, define the policy for previously written events. You can capture target destinations when creating the outbox row so intent does not shift mid-flight, or decide routes at dispatch time with a clear version policy. Avoid leaving some events ambiguous as to whether they should reach the new destination.
 
-## 14. Các giai đoạn migration khuyến nghị
+## 14. Recommended migration phases
 
-Một rollout thường có thể chia thành các pha:
+A rollout can typically be divided into phases:
 
-1. **Chuẩn bị contract:** xác định event identity, schema mapping, compatibility và destination mới.
-2. **Provision đích mới:** tạo topic/queue, ACL, schema, consumer group và dashboard.
-3. **Deploy adapter:** thêm khả năng ghi delivery target mới, chưa chuyển quyền xử lý.
-4. **Dual publish:** gửi mọi event mới tới legacy và new, theo dõi trạng thái riêng.
-5. **Shadow consume:** consumer mới nhận và so sánh kết quả, chưa tạo side effect.
-6. **Canary:** chuyển một nhóm tenant/aggregate sang consumer mới làm owner.
-7. **Cutover:** chuyển toàn bộ traffic phù hợp sang consumer mới và xác minh backlog cũ.
-8. **Stop legacy publish:** dừng phát event mới tới đích cũ sau khi consumer cũ đã drain.
-9. **Retire:** xóa route, credential, dashboard và hạ tầng cũ sau thời gian rollback đã định.
+1. **Prepare contract:** define event identity, schema mapping, compatibility, and new destination.
+2. **Provision new target:** create topics/queues, ACLs, schemas, consumer groups, and dashboards.
+3. **Deploy adapter:** add support for recording the new delivery target without shifting ownership yet.
+4. **Dual publish:** send all new events to both legacy and new, tracking state separately.
+5. **Shadow consume:** new consumer receives and compares outputs without side effects.
+6. **Canary:** move a subset of tenants/aggregates to the new consumer as owner.
+7. **Cutover:** route all eligible traffic to the new consumer and verify old backlogs.
+8. **Stop legacy publish:** stop emitting new events to the old target once legacy consumers have drained.
+9. **Retire:** remove legacy routes, credentials, dashboards, and infrastructure after the defined rollback window.
 
 ```mermaid
 stateDiagram-v2
@@ -306,109 +306,109 @@ stateDiagram-v2
     Rollback --> DualPublish
 ```
 
-Mỗi pha cần tiêu chí vào/ra rõ ràng. Không chuyển pha chỉ vì deployment hoàn tất; cần bằng chứng từ metrics, reconciliation, error rate và business outcome.
+Each phase needs explicit entry/exit criteria. Do not advance phases solely because a deployment completed; require evidence from metrics, reconciliation, error rates, and business outcomes.
 
-## 15. Cutover và rollback
+## 15. Cutover and rollback
 
-Cutover là thời điểm thay đổi consumer có thẩm quyền hoặc nguồn đọc/ghi chính. Trước cutover, xác minh:
+Cutover is the point where the authoritative consumer or primary read/write source changes. Before cutover, verify:
 
-- New destination đã nhận đủ event trong khoảng thời gian quan sát.
-- Consumer mới không còn lỗi schema hoặc backlog bất thường.
-- Kết quả shadow/canary khớp nguồn chuẩn trong ngưỡng chấp nhận.
-- Idempotency và ordering được kiểm tra.
-- Các side effect chỉ có một owner.
-- Có cách quay lại consumer cũ trong thời gian rollback.
+- The new destination received complete events throughout the observation period.
+- New consumers have no remaining schema errors or abnormal backlogs.
+- Shadow/canary results match the authoritative source within acceptable thresholds.
+- Idempotency and ordering have been verified.
+- Side effects have a single owner.
+- A path back to old consumers remains available during the rollback window.
 
-Rollback không đơn giản là bật lại publisher cũ nếu consumer mới đã tạo side effect. Cần xác định dữ liệu nào đã được ghi, event nào đã xử lý và consumer nào có quyền tiếp tục. Giữ event ID, aggregate version và audit trail giúp xác định điểm tiếp tục.
+Rollback is not as simple as re-enabling the old publisher if the new consumer has already executed side effects. Determine what data was written, which events were processed, and which consumer owns continuation. Preserving event IDs, aggregate versions, and audit trails helps pinpoint the resumption point.
 
-Trong giai đoạn rollback, tránh cho cả consumer cũ và mới cùng xử lý authoritative. Có thể dừng consumer mới, chuyển owner về cũ, rồi replay phần event còn thiếu theo sequence. Nếu đã có side effect không thể đảo ngược, cần reconciliation hoặc compensation thay vì phát lại mù quáng.
+During rollback, prevent both old and new consumers from running authoritatively at once. Stop the new consumer, return ownership to the old consumer, and replay any missing events in sequence. If irreversible side effects already occurred, perform reconciliation or compensation rather than blind replay.
 
-## 16. Dừng legacy publish an toàn
+## 16. Safely stopping legacy publish
 
-Không dừng legacy publish ngay sau khi consumer mới bắt đầu nhận event. Cần xác minh:
+Do not stop legacy publishing immediately after new consumers start receiving events. Verify:
 
-- Không còn consumer bắt buộc nào chỉ đọc legacy destination.
-- Legacy queue/topic đã drain hoặc message tồn đọng được xử lý theo policy.
-- Không còn publication/outbox delivery legacy đang `PENDING`, `IN_FLIGHT` hoặc `RETRY`.
-- Các producer cũ đã được nâng cấp hoặc bị loại khỏi traffic.
-- Dashboard và alert cho legacy đã ghi nhận trạng thái ngừng.
-- Rollback window đã kết thúc hoặc có kế hoạch tái kích hoạt rõ.
+- No required consumers still read exclusively from the legacy destination.
+- Legacy queues/topics have drained or remaining messages are handled per policy.
+- No legacy publication/outbox deliveries remain `PENDING`, `IN_FLIGHT`, or `RETRY`.
+- Old producers have been upgraded or removed from live traffic.
+- Legacy dashboards and alerts reflect the decommissioned state.
+- The rollback window has ended or a clear reactivation plan exists.
 
-Sau khi dừng gửi event mới, vẫn có thể cần giữ legacy consumer trong một khoảng thời gian để xử lý backlog. Chỉ retire broker route khi cả producer, consumer, replay tool và quy trình vận hành không còn phụ thuộc.
+After stopping new event emissions, legacy consumers may still need to run briefly to clear backlogs. Retire the broker route only when producers, consumers, replay tools, and operational runbooks no longer depend on it.
 
-## 17. Retry và xử lý partial failure
+## 17. Retries and handling partial failures
 
-Mỗi destination cần retry độc lập. Một policy minh họa:
+Each destination requires independent retries. An illustrative policy:
 
-| Lỗi | Hành động |
+| Failure | Action |
 |---|---|
-| Timeout, connection reset | Retry với backoff và jitter |
-| Broker tạm unavailable | Giữ delivery pending và retry sau khi kết nối phục hồi |
-| Authentication/ACL sai | Dừng retry dày đặc, cảnh báo và chờ sửa cấu hình |
-| Payload không hợp lệ với một schema | Đưa delivery đó vào quarantine; không làm mất trạng thái destination còn lại |
-| Destination đã retire có chủ ý | Đánh dấu skipped theo quyết định rollout có audit |
-| Confirm timeout, kết quả không rõ | Có thể gửi lại cùng event ID; consumer deduplicate |
+| Timeout, connection reset | Retry with backoff and jitter |
+| Broker temporarily unavailable | Keep delivery pending and retry once connectivity recovers |
+| Invalid authentication/ACL | Halt tight retries, alert, and wait for configuration fix |
+| Payload invalid for one schema | Quarantine that delivery; do not lose state for the remaining destination |
+| Destination intentionally retired | Mark skipped per audited rollout decision |
+| Confirm timeout, outcome unknown | Safe to resend with same event ID; consumer deduplicates |
 
-Không retry toàn bộ dual publish nếu chỉ một đích thất bại. Làm vậy sẽ tạo duplicate không cần thiết ở đích đã thành công. Lưu trạng thái delivery theo destination và retry đúng phần còn thiếu.
+Do not retry the entire dual publish when only one target fails. Doing so creates unnecessary duplicates on the destination that already succeeded. Persist delivery status per destination and retry only what failed.
 
-Nếu retry vượt ngưỡng, không xóa outbox row. Chuyển delivery sang trạng thái cần can thiệp, giữ event ID/payload đủ để replay và cảnh báo người vận hành.
+If retries exceed the threshold, do not delete the outbox row. Move the delivery to an intervention-needed state, preserve enough event ID/payload data to replay, and alert operators.
 
-## 18. Đối soát hai luồng event
+## 18. Reconciling both event streams
 
-Trong giai đoạn dual publish, cần biết hai destination có nhận cùng tập sự kiện hay không. Có thể đối soát theo:
+During dual publish, confirm both destinations receive the same set of events. Reconcile by:
 
-- Event ID theo khoảng thời gian hoặc partition.
-- Aggregate ID và aggregate version.
-- Event type và schema version.
-- Số event được xác nhận tại từng destination.
-- Số event consumer đã xử lý và trạng thái cuối cùng.
-- Checksum của payload canonical nếu cần phát hiện sai lệch mapping.
+- Event ID across time windows or partitions.
+- Aggregate ID and aggregate version.
+- Event type and schema version.
+- Count of confirmed events per destination.
+- Count of events processed by consumers and final states.
+- Checksum of canonical payloads if mapping drift must be caught.
 
-Không chỉ so sánh tổng số message. Hai destination có thể cùng có 1.000 message nhưng thiếu/thừa những event khác nhau. Đối soát theo event ID và version sẽ phát hiện chính xác hơn.
+Never compare total message counts alone. Both destinations could hold 1,000 messages while missing or duplicating different events. Reconciling by event ID and version catches discrepancies accurately.
 
-Nếu payload legacy và new khác schema, chuẩn hóa về một canonical model trước khi so sánh. Chênh lệch field có thể do mapping hợp lệ; chênh lệch semantics như tổng tiền, trạng thái hoặc version cần được điều tra.
+If legacy and new payloads use different schemas, normalize both to a canonical model before comparing. Field differences can come from valid mappings; semantic discrepancies such as monetary totals, statuses, or versions must be investigated.
 
-## 19. Observability cho dual publish
+## 19. Observability for dual publish
 
-Dashboard migration nên hiển thị số liệu riêng theo destination:
+Migration dashboards should break down metrics by destination:
 
-- Số event được tạo trong outbox.
-- Số delivery `PENDING`, `IN_FLIGHT`, `CONFIRMED`, `RETRY`, `FAILED`.
-- Tuổi delivery pending lâu nhất.
-- Publish latency và confirm latency.
-- Retry count, timeout và lỗi authentication/routing.
-- Consumer lag, throughput và processing failure của từng đường.
-- Số duplicate được deduplicate.
-- Số event/version thiếu khi reconciliation.
-- Tỷ lệ kết quả khác nhau giữa shadow consumer và legacy consumer.
+- Events created in the outbox.
+- Deliveries in `PENDING`, `IN_FLIGHT`, `CONFIRMED`, `RETRY`, `FAILED`.
+- Age of oldest pending delivery.
+- Publish latency and confirm latency.
+- Retry counts, timeouts, and authentication/routing errors.
+- Consumer lag, throughput, and processing failures per path.
+- Duplicates caught by deduplication.
+- Missing events/versions flagged during reconciliation.
+- Divergence rate between shadow consumers and legacy consumers.
 
-Log và trace cần mang canonical `eventId`, destination, aggregate ID/version, correlation ID và attempt. Không đưa event ID hoặc aggregate ID có cardinality cao vào metric label; dùng log/trace cho định danh chi tiết và metric label cho destination, event type hoặc error category có tập giá trị giới hạn.
+Logs and traces should carry canonical `eventId`, destination, aggregate ID/version, correlation ID, and attempt number. Do not place high-cardinality event IDs or aggregate IDs in metric labels; use logs/traces for detailed identifiers and bounded tags like destination, event type, or error category in metrics.
 
-Đặt alert khi một destination không nhận event mới, backlog tăng, tỷ lệ lỗi vượt ngưỡng, hoặc chênh lệch đối soát kéo dài. Một dashboard tổng hợp duy nhất có thể che giấu việc legacy khỏe nhưng new đang mất message.
+Set alerts when one destination stops receiving new events, backlogs grow, error rates exceed thresholds, or reconciliation mismatches persist. A single aggregated dashboard can mask a broken new stream behind a healthy legacy stream.
 
-## 20. Kiểm thử dual publish
+## 20. Testing dual publish
 
-Kiểm thử cần bao phủ cả hai đích và các trạng thái partial failure:
+Tests must cover both targets and partial failure states:
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Cả hai destination hoạt động | Cùng canonical event ID xuất hiện ở cả hai |
-| Legacy thành công, new thất bại | Legacy không bị gửi lại không cần thiết; new được retry |
-| New thành công, legacy thất bại | New giữ trạng thái confirmed; legacy được retry |
-| Cả hai thất bại | Hai delivery vẫn pending/retry theo policy |
-| Process dừng giữa hai lần gửi | Sau restart, dispatcher tiếp tục đúng destination còn thiếu |
-| Confirm bị mất | Có thể gửi lại cùng ID; consumer idempotent |
-| Payload mapping khác nhau | Hai schema biểu diễn cùng business semantics |
-| Event đến sai thứ tự | Consumer phát hiện sequence gap hoặc xử lý theo policy |
-| Shadow consumer khác kết quả | Có metric/log đối soát, không tạo side effect authoritative |
-| Cutover/rollback | Chỉ một consumer owner tạo side effect |
-| Legacy route bị tắt | Không có delivery mới ngoài policy đã định |
+| Both destinations healthy | Same canonical event ID appears in both |
+| Legacy succeeds, new fails | Legacy is not needlessly resent; new retries |
+| New succeeds, legacy fails | New stays confirmed; legacy retries |
+| Both fail | Both deliveries stay pending/retry per policy |
+| Process stops between two sends | On restart, dispatcher resumes only the missing destination |
+| Confirmation lost | Safe to resend same ID; consumer is idempotent |
+| Different payload mappings | Both schemas express identical business semantics |
+| Out-of-order events | Consumer detects sequence gaps or handles per policy |
+| Shadow consumer output differs | Recorded in reconciliation metrics/logs without authoritative side effects |
+| Cutover/rollback | Only one consumer owner triggers side effects |
+| Legacy route disabled | No new deliveries beyond defined policy |
 
-Unit test kiểm tra route decision và mapping. Integration test với broker kiểm tra publish thật, routing, confirm và consumer. Test với database kiểm tra outbox transaction, delivery state và recovery. Test end-to-end migration xác minh một số luồng đại diện qua cả hai destination.
+Unit tests check routing decisions and mappings. Broker integration tests verify real publishing, routing, confirmations, and consumption. Database tests verify outbox transactions, delivery state, and recovery. End-to-end migration tests validate representative flows across both destinations.
 
-## 21. Ví dụ kiểm thử partial failure
+## 21. Example partial failure test
 
-Ở tầng unit, có thể giả lập kết quả riêng của từng publisher để xác minh dispatcher không đánh dấu nhầm cả hai đích:
+At the unit level, fake each publisher's outcomes to verify the dispatcher does not mistakenly mark both destinations complete:
 
 ```java
 @Test
@@ -432,51 +432,51 @@ void retriesOnlyDestinationThatFailed() {
 }
 ```
 
-Đây là pseudocode thể hiện assertion mong muốn, không phải API chuẩn. Integration test cần thay fake publisher bằng broker container và xác minh record/message thực tế. Nếu broker confirm timeout nhưng broker đã nhận message, số lần gửi có thể lớn hơn một; consumer vẫn phải deduplicate theo event ID.
+This is pseudocode illustrating expected assertions, not a standard API. Integration tests should replace fake publishers with broker containers and verify actual records/messages. If a broker confirm times out after the broker already received the message, send counts may exceed one; consumers must still deduplicate by event ID.
 
-## 22. Kiểm thử bằng Testcontainers và Spring Modulith
+## 22. Testing with Testcontainers and Spring Modulith
 
-Có thể kết hợp:
+You can combine:
 
-- Spring Modulith `@ApplicationModuleTest` hoặc `Scenario` để xác minh event nội bộ được phát.
-- Database test để xác minh business state và outbox row commit nguyên tử.
-- Kafka/RabbitMQ Testcontainers để xác minh delivery tới hai broker/destination.
-- Consumer integration test để xác minh schema, idempotency và side effect.
-- Recovery test để mô phỏng một destination lỗi rồi phục hồi.
+- Spring Modulith `@ApplicationModuleTest` or `Scenario` to verify internal events are published.
+- Database tests to verify business state and outbox rows commit atomically.
+- Kafka/RabbitMQ Testcontainers to verify delivery to both brokers/destinations.
+- Consumer integration tests to verify schemas, idempotency, and side effects.
+- Recovery tests to simulate one destination failing and recovering.
 
-Nếu migration là RabbitMQ sang Kafka, không nhất thiết phải dùng hai broker trong mọi test. Có thể có test nhỏ cho từng adapter và một số test dual publish tích hợp cả hai. Test cần dùng destination riêng để tránh ảnh hưởng giữa các lần chạy.
+If migrating from RabbitMQ to Kafka, not every test needs both brokers. Small tests can cover each adapter individually, paired with several integration tests exercising dual publish across both. Tests should use isolated destinations to avoid cross-run interference.
 
-Event Publication Registry của Spring Modulith và outbox dispatcher có thể cùng xuất hiện trong kiến trúc, nhưng cần tránh hai tầng retry không có quy tắc. Xác định rõ registry theo dõi listener nào, outbox quản lý destination nào và điều kiện nào đánh dấu từng bước hoàn tất.
+Spring Modulith's Event Publication Registry and an outbox dispatcher can coexist in an architecture, though uncoordinated double retry layers must be avoided. Clearly define which listeners the registry tracks, which destinations the outbox manages, and what criteria mark each stage complete.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common design mistakes
 
-- **Một cột published chung:** không biết destination nào còn pending.
-- **Publish tuần tự không lưu state:** process dừng giữa chừng làm mất thông tin partial success.
-- **Tạo event ID mới cho mỗi broker:** khó deduplicate và đối soát cùng sự kiện.
-- **Retry cả hai đích:** tạo duplicate ở destination đã thành công.
-- **Hai consumer cùng side effect:** gửi email, charge hoặc tạo shipment hai lần.
-- **Shadow consumer ghi dữ liệu thật:** so sánh kết quả làm thay đổi hệ thống.
-- **Không giữ aggregate version:** khó phát hiện thiếu hoặc sai thứ tự event.
-- **Dừng legacy quá sớm:** consumer cũ còn backlog hoặc replay dependency.
-- **Không có rollback plan:** cutover xong không xác định được owner khi quay lại.
-- **Chỉ so sánh message count:** bỏ sót event thiếu/thừa khác nhau.
-- **Không đặt thời hạn dual publish:** migration tạm thời trở thành hai hệ thống vĩnh viễn.
+- **Single shared `published` column:** cannot tell which destination is still pending.
+- **Sequential publish without persisted state:** crashing mid-way loses partial success status.
+- **Generating a new event ID per broker:** hinders deduplication and event reconciliation.
+- **Retrying both destinations:** creates duplicates on the destination that already succeeded.
+- **Two consumers executing side effects:** sends emails, charges cards, or creates shipments twice.
+- **Shadow consumers mutating real data:** comparison runs corrupt live state.
+- **Dropping aggregate versions:** makes missing or out-of-order events hard to detect.
+- **Stopping legacy too soon:** legacy consumers still have backlogs or replay dependencies.
+- **Missing rollback plan:** post-cutover reversion leaves ownership ambiguous.
+- **Comparing message counts only:** misses swapped missing/extra events.
+- **No end date for dual publish:** a temporary migration becomes two permanent systems.
 
-## 24. Checklist trước khi bật dual publish
+## 24. Checklist before enabling dual publish
 
-- [ ] Mục tiêu migration và ngày/điều kiện kết thúc được xác định.
-- [ ] Một canonical event contract và event ID ổn định được xác định.
-- [ ] Mapping legacy/new giữ nguyên business semantics.
-- [ ] Source of truth và owner của từng side effect được chỉ rõ.
-- [ ] Outbox/delivery state theo dõi riêng từng destination.
-- [ ] Retry một destination không gửi lại destination đã confirmed.
-- [ ] Consumer idempotent và dedup key được thống nhất.
-- [ ] Ordering theo aggregate/version được xác định.
-- [ ] Shadow consumer không tạo side effect có thẩm quyền.
-- [ ] Feature flags tách publish, shadow và authoritative consumer.
-- [ ] Có dashboard, alert và reconciliation theo event ID/version.
-- [ ] Có test partial failure, restart, confirm timeout và duplicate delivery.
-- [ ] Cutover, rollback, drain backlog và stop legacy có tiêu chí rõ.
-- [ ] Có người chịu trách nhiệm quyết định retire destination cũ.
+- [ ] Migration goal and target end date/criteria are defined.
+- [ ] A canonical event contract and stable event ID are defined.
+- [ ] Legacy/new mappings preserve business semantics.
+- [ ] Source of truth and side-effect ownership are explicitly assigned.
+- [ ] Outbox/delivery state tracks each destination independently.
+- [ ] Retrying one destination does not resend to an already confirmed destination.
+- [ ] Consumers are idempotent and deduplication keys are agreed upon.
+- [ ] Per-aggregate/version ordering rules are defined.
+- [ ] Shadow consumers trigger no authoritative side effects.
+- [ ] Feature flags separate publish, shadow, and authoritative consumer modes.
+- [ ] Dashboards, alerts, and reconciliation by event ID/version are in place.
+- [ ] Partial failures, restarts, confirm timeouts, and duplicate deliveries are tested.
+- [ ] Cutover, rollback, backlog draining, and legacy shutdown have clear criteria.
+- [ ] An owner is assigned to approve retiring the legacy destination.
 
-Dual publish cho phép chuyển hệ thống event từng bước mà vẫn duy trì tích hợp cũ trong khi đường mới được kiểm chứng. Trong Spring Modulith, module nghiệp vụ nên phát một application event canonical; outbox/adapter quản lý delivery riêng cho từng destination. Kết hợp event identity ổn định, idempotent consumer, shadow mode, đối soát, quan sát partial failure và kế hoạch cutover/rollback giúp migration có thể kiểm soát và kết thúc an toàn.
+Dual publish lets you transition an event system step by step while preserving legacy integrations as the new path is validated. In Spring Modulith, business modules should emit a single canonical application event while the outbox/adapter manages independent delivery per destination. Combining stable event identity, idempotent consumers, shadow mode, reconciliation, partial-failure observability, and a cutover/rollback plan makes migration controllable and safe to conclude.

@@ -1,56 +1,56 @@
-# Cấu hình `ChatClient.Builder` và bean `ChatMemory` ban đầu
+# Configuring `ChatClient.Builder` and the Initial `ChatMemory` Bean
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Ở bước thiết lập này, chúng ta xây dựng một ứng dụng Spring Boot có thể trò chuyện nhiều lượt với mô hình AI. Mục tiêu không chỉ là gọi mô hình thành công mà còn tạo sẵn các thành phần cần thiết để các lượt gọi tiếp theo có thể dùng lại ngữ cảnh của **đúng cuộc hội thoại**.
+In this setup step, we build a Spring Boot application capable of holding multi-turn conversations with an AI model. The goal is not just calling the model successfully, but putting the necessary components in place so subsequent calls can reuse the context of the **exact same conversation**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận `ChatClient.Builder` do Spring AI tự cấu hình và dùng nó để tạo bean `ChatClient`.
-- Khởi tạo bean `ChatMemory` bằng `MessageWindowChatMemory`, đồng thời hiểu vai trò của `ChatMemoryRepository`.
-- Kết nối `ChatMemory` với `ChatClient` thông qua `MessageChatMemoryAdvisor`.
-- Truyền `conversationId` trên từng yêu cầu, kiểm tra khả năng nhớ ngữ cảnh và cách ly các cuộc hội thoại.
-- Nhận biết giới hạn của bộ nhớ trong RAM, cửa sổ thông điệp, chi phí token và các điểm cần bảo vệ dữ liệu.
+- Receive the auto-configured `ChatClient.Builder` from Spring AI and use it to create a `ChatClient` bean.
+- Initialize a `ChatMemory` bean using `MessageWindowChatMemory`, while understanding the role of `ChatMemoryRepository`.
+- Connect `ChatMemory` to `ChatClient` through `MessageChatMemoryAdvisor`.
+- Pass `conversationId` on each request, verify context retention, and isolate separate conversations.
+- Recognize the limits of in-RAM memory, message windows, token costs, and data protection checkpoints.
 
-Phạm vi ví dụ tập trung vào API `ChatMemory` của Spring AI 1.1.x/2.0.x để làm rõ cách cấu hình ban đầu. **Lưu ý phiên bản:** Từ Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository` và `MessageChatMemoryAdvisor` đã được đánh dấu *deprecated*, dự kiến bị loại bỏ ở 3.0.0; Spring AI khuyến nghị dùng **Session Memory** cho dự án mới. Phần cuối bài chỉ ra hướng chuyển đổi. Không trộn mã của hai API trong cùng một ví dụ.
+The example scope focuses on the `ChatMemory` API of Spring AI 1.1.x/2.0.x to clarify initial setup. **Version note:** Starting in Spring AI **2.1.0**, `ChatMemory`, `ChatMemoryRepository`, and `MessageChatMemoryAdvisor` have been marked *deprecated* and are scheduled for removal in 3.0.0; Spring AI recommends **Session Memory** for new projects. The end of the lesson points out the migration path. Do not mix code from both APIs in the same example.
 
-## 2. Phân biệt các thành phần
+## 2. Distinguishing the Components
 
-Mô hình ngôn ngữ không tự ghi nhớ nội dung từ một HTTP request trước đó. Nếu muốn câu hỏi “Tôi đã nói tên mình là gì?” có đủ thông tin để trả lời, ứng dụng cần nạp lại phần hội thoại có liên quan vào request tiếp theo.
+Language models do not automatically remember content from an earlier HTTP request. If you want the question “What did I say my name is?” to have enough information to be answered, the application must load the relevant part of the conversation back into the next request.
 
-| Thành phần | Trách nhiệm | Điểm cần nhớ |
+| Component | Responsibility | Key Point to Remember |
 | --- | --- | --- |
-| `ChatModel` | Thực hiện lệnh gọi tới mô hình AI | Được Spring AI cấu hình khi có starter của nhà cung cấp và thông tin truy cập phù hợp. |
-| `ChatClient.Builder` | Tạo `ChatClient`, cấu hình system prompt và advisor mặc định | Spring Boot có thể cung cấp bean builder với scope `prototype`. |
-| `ChatClient` | API gửi prompt và nhận phản hồi | Một bean `ChatClient` có thể phục vụ nhiều cuộc hội thoại nếu ID được truyền đúng. |
-| `ChatMemory` | Chọn/lấy/thêm/xóa thông điệp cho một `conversationId` | Quy định chiến lược bộ nhớ, chẳng hạn chỉ giữ một cửa sổ thông điệp. |
-| `ChatMemoryRepository` | Lưu và đọc thông điệp ở tầng lưu trữ | Bản in-memory mất dữ liệu khi ứng dụng khởi động lại. |
-| `MessageChatMemoryAdvisor` | Đưa lịch sử liên quan vào prompt, ghi lại lượt trao đổi | Phải được gắn với `ChatClient` hoặc với từng request. |
+| `ChatModel` | Executes calls to the AI model | Auto-configured by Spring AI when a provider starter and valid credentials are present. |
+| `ChatClient.Builder` | Builds `ChatClient`, configures default system prompts and advisors | Spring Boot may provide a `prototype`-scoped builder bean. |
+| `ChatClient` | API for sending prompts and receiving responses | A single `ChatClient` bean can serve many conversations when the ID is passed correctly. |
+| `ChatMemory` | Selects/retrieves/adds/clears messages for a `conversationId` | Defines the memory strategy, such as keeping only a sliding message window. |
+| `ChatMemoryRepository` | Saves and reads messages at the storage layer | The in-memory implementation loses data when the application restarts. |
+| `MessageChatMemoryAdvisor` | Injects relevant history into the prompt and records the exchange | Must be attached to `ChatClient` or to individual requests. |
 
-Sơ đồ xử lý một lượt trò chuyện:
+Processing flow for one conversation turn:
 
 ```mermaid
 flowchart TD
     A["HTTP request: conversationId + message"] --> B["ChatClient"]
     B --> C["MessageChatMemoryAdvisor"]
-    C --> D["ChatMemory: lấy thông điệp theo conversationId"]
+    C --> D["ChatMemory: fetch messages by conversationId"]
     D --> E["ChatMemoryRepository"]
     E --> D
     D --> C
-    C --> F["ChatModel: gọi nhà cung cấp AI"]
+    C --> F["ChatModel: call AI provider"]
     F --> C
-    C --> G["ChatMemory: ghi lượt trao đổi"]
+    C --> G["ChatMemory: record turn exchange"]
     G --> E
-    C --> H["Trả lời cho người dùng"]
+    C --> H["Reply to user"]
 ```
 
-**Phân biệt:** `ChatMemory` phục vụ ngữ cảnh hiện hành mà mô hình cần; nó không mặc nhiên là nơi lưu toàn bộ lịch sử để kiểm toán hoặc xuất dữ liệu. Một hệ thống cần bản ghi lịch sử đầy đủ nên có cơ chế lưu riêng phù hợp.
+**Distinction:** `ChatMemory` serves the current context needed by the model; by default, it is not a full history store for auditing or data export. A system requiring complete historical records should have an appropriate dedicated store.
 
-## 3. Chuẩn bị dự án và dependency
+## 3. Preparing the Project and Dependencies
 
-Giả sử đã có dự án Spring Boot tương thích với phiên bản Spring AI được chọn, Java 17 trở lên và một tài khoản nhà cung cấp mô hình. Ví dụ dùng OpenAI để dễ hình dung; cấu hình memory không phụ thuộc riêng vào nhà cung cấp này.
+Assume you already have a Spring Boot project compatible with the chosen Spring AI version, Java 17 or higher, and a model provider account. The examples use OpenAI for clarity; the memory configuration itself does not depend specifically on this provider.
 
-Với Gradle Groovy DSL, phần dependency cho **Spring AI 1.1.8** có thể viết như sau (giữ các plugin và dependency Spring Boot sẵn có của dự án):
+With Gradle Groovy DSL, the dependencies for **Spring AI 1.1.8** can be written as follows (keeping the project's existing Spring Boot plugins and dependencies):
 
 ```groovy
 dependencies {
@@ -60,7 +60,7 @@ dependencies {
 }
 ```
 
-Trong `src/main/resources/application.yml`:
+In `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -69,13 +69,13 @@ spring:
       api-key: ${OPENAI_API_KEY}
 ```
 
-Đặt biến môi trường `OPENAI_API_KEY` trong môi trường chạy ứng dụng, không đưa khóa thực vào mã nguồn, bài thực hành hay Git. Nếu dùng Maven, khai báo `org.springframework.ai:spring-ai-bom` trong `dependencyManagement` và starter tương ứng trong `dependencies`. Phiên bản Spring Boot và Spring AI phải được chọn theo ma trận tương thích của tài liệu phát hành; con số 1.1.8 ở đây xác định rõ nhánh API của ví dụ, không phải yêu cầu nâng/hạ phiên bản dự án đang có.
+Set the `OPENAI_API_KEY` environment variable in the application runtime environment; never put real keys in source code, exercises, or Git. If using Maven, declare `org.springframework.ai:spring-ai-bom` in `dependencyManagement` and the corresponding starter in `dependencies`. Spring Boot and Spring AI versions must be chosen according to the release documentation's compatibility matrix; the 1.1.8 number here identifies the API branch of the example, not a requirement to upgrade or downgrade your existing project.
 
-Khi starter mô hình được cấu hình đúng và ứng dụng có một `ChatModel` phù hợp, Spring AI tự cung cấp một `ChatClient.Builder` để inject. Bạn thường **không cần** tự khai báo bean `ChatClient.Builder`.
+When the model starter is configured properly and the application has an appropriate `ChatModel`, Spring AI automatically supplies a `ChatClient.Builder` for injection. You normally **do not** need to declare a `ChatClient.Builder` bean yourself.
 
-## 4. Khai báo bean `ChatMemory` và `ChatClient`
+## 4. Declaring the `ChatMemory` and `ChatClient` Beans
 
-Tạo `ChatConfiguration.java` trong package thuộc vùng quét component của ứng dụng:
+Create `ChatConfiguration.java` in a package scanned by the application:
 
 ```java
 package com.example.memory;
@@ -102,8 +102,8 @@ public class ChatConfiguration {
     @Bean
     ChatClient chatClient(ChatClient.Builder builder, ChatMemory chatMemory) {
         return builder
-                .defaultSystem("Bạn là trợ lý học Java. Trả lời rõ ràng, "
-                        + "nêu ví dụ khi cần và không bịa thông tin.")
+                .defaultSystem("You are a Java learning assistant. Answer clearly, "
+                        + "provide examples when needed, and do not fabricate information.")
                 .defaultAdvisors(
                         MessageChatMemoryAdvisor.builder(chatMemory).build()
                 )
@@ -112,19 +112,19 @@ public class ChatConfiguration {
 }
 ```
 
-Ở cấu hình tiêu chuẩn của nhánh Spring AI này, Spring Boot tự tạo `ChatMemoryRepository` in-memory và có thể tự tạo `ChatMemory` mặc định nếu ứng dụng chưa cung cấp. Bean `ChatMemory` tự khai báo ở trên thay thế lựa chọn mặc định đó, cho phép điều chỉnh `maxMessages(10)`. Không khai báo thêm một bean `ChatMemory` khác với cùng mục đích.
+In the standard configuration of this Spring AI branch, Spring Boot automatically creates an in-memory `ChatMemoryRepository` and can auto-create a default `ChatMemory` if the application has not provided one. The custom `ChatMemory` bean declared above replaces that default choice, allowing you to adjust `maxMessages(10)`. Do not declare another `ChatMemory` bean for the same purpose.
 
-Phân tích từng phần:
+Line-by-line breakdown:
 
-1. **`ChatMemoryRepository repository`:** Spring inject nơi lưu thông điệp. Mặc định là `InMemoryChatMemoryRepository`; khi đổi sang JDBC hoặc kho khác, chúng ta có thể giữ phần lớn cấu hình phía trên.
-2. **`MessageWindowChatMemory.builder()`:** tạo bộ nhớ giới hạn kích thước. `maxMessages(10)` tính theo số **message**, không phải 10 cặp câu hỏi–trả lời và cũng không phải 10 token. Các phiên bản có thể xử lý ranh giới lượt hội thoại khác nhau; đừng giả định con số chính xác của những lượt còn nhớ.
-3. **`ChatClient.Builder builder`:** là builder được tự cấu hình, chứa các tích hợp mặc định phù hợp với Spring Boot. Gọi `.build()` để có `ChatClient` sử dụng được trong controller/service.
-4. **`defaultSystem(...)`:** thiết lập hướng dẫn nền cho mọi lượt gọi của `ChatClient` này. Đây là hướng dẫn về hành vi, không thay cho phân quyền hay kiểm tra dữ liệu.
-5. **`defaultAdvisors(...)`:** đăng ký advisor để tự lấy lịch sử trước khi gọi mô hình và cập nhật bộ nhớ sau khi nhận phản hồi. Chỉ khai báo bean `ChatMemory` mà không kết nối advisor (hoặc không tự xử lý việc thêm/lấy message) thì chưa đủ để tạo hội thoại nhiều lượt.
+1. **`ChatMemoryRepository repository`:** Spring injects the message store. By default this is `InMemoryChatMemoryRepository`; when switching to JDBC or another store, most of the configuration above can remain unchanged.
+2. **`MessageWindowChatMemory.builder()`:** creates a size-bounded memory. `maxMessages(10)` counts **messages**, not 10 question-answer pairs and not 10 tokens. Different versions may handle conversation turn boundaries differently; do not assume an exact number of retained turns.
+3. **`ChatClient.Builder builder`:** the auto-configured builder containing defaults suitable for Spring Boot. Call `.build()` to obtain a `ChatClient` ready for use in controllers/services.
+4. **`defaultSystem(...)`:** sets the baseline system instruction for every call made by this `ChatClient`. This is behavioral guidance, not a substitute for authorization or data validation.
+5. **`defaultAdvisors(...)`:** registers the advisor to fetch history automatically before calling the model and update memory after receiving the response. Declaring a `ChatMemory` bean without attaching an advisor (or handling message retrieval/addition manually) is not enough to create multi-turn conversations.
 
-### Khi nào tự khai báo repository?
+### When Should You Declare the Repository Yourself?
 
-Nếu muốn kiểm soát rõ nơi lưu thử nghiệm, có thể khai báo thêm bean sau **trong cùng lớp cấu hình**:
+If you want explicit control over the test store, you can declare the following bean **in the same configuration class**:
 
 ```java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
@@ -137,11 +137,11 @@ ChatMemoryRepository chatMemoryRepository() {
 }
 ```
 
-Đây là lựa chọn **thay thế** repository tự cấu hình; không cần thêm nếu mặc định đã đáp ứng. Cũng không nên tạo `new InMemoryChatMemoryRepository()` ở từng HTTP request: mỗi lần tạo mới sẽ bắt đầu một kho trống, làm mất ngữ cảnh vừa có.
+This is an **alternative** to the auto-configured repository; there is no need to add it if the default already meets your needs. Nor should you call `new InMemoryChatMemoryRepository()` on every HTTP request: creating a new instance each time starts an empty store and loses the context you just accumulated.
 
-## 5. Truyền `conversationId` trên từng request
+## 5. Passing `conversationId` on Every Request
 
-Tạo `ConversationController.java` để cung cấp endpoint thử nghiệm:
+Create `ConversationController.java` to expose a test endpoint:
 
 ```java
 package com.example.memory;
@@ -174,7 +174,7 @@ public class ConversationController {
                 || request.message().isBlank()) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "conversationId và message không được để trống"
+                    "conversationId and message must not be blank"
             );
         }
 
@@ -195,23 +195,11 @@ public class ConversationController {
 }
 ```
 
-Điểm quan trọng nhất là dòng `.advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, request.conversationId()))`. Từ các bản Spring AI 1.0.8 trở đi và trong nhánh mới, memory advisor **yêu cầu** `conversationId` rõ ràng; bỏ qua tham số này có thể gây `IllegalArgumentException`. Không sử dụng những ví dụ cũ dựa trên `ChatMemory.DEFAULT_CONVERSATION_ID` hoặc cấu hình `.conversationId(...)` trên advisor builder.
+The most important line is `.advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, request.conversationId()))`. From Spring AI 1.0.8 onward and in newer branches, memory advisors **require** an explicit `conversationId`; omitting this parameter can throw an `IllegalArgumentException`. Do not use older examples that rely on `ChatMemory.DEFAULT_CONVERSATION_ID` or configuring `.conversationId(...)` on the advisor builder.
 
-Một `ChatClient` singleton vẫn an toàn về **ý tưởng phân tách ngữ cảnh** khi mỗi request truyền đúng ID. ID xác định tập thông điệp được đọc/ghi, không được mặc định gắn cố định vào `ChatClient` dùng chung.
+A singleton `ChatClient` remains safe for **context separation** as long as every request passes the right ID. The ID identifies the set of messages read/written, and should not be hardcoded into a shared `ChatClient`.
 
-Ví dụ gửi HTTP:
-
-```http
-POST /api/conversations/messages
-Content-Type: application/json
-
-{
-  "conversationId": "demo-minh",
-  "message": "Mình tên Minh và đang học Spring AI."
-}
-```
-
-Tiếp tục với **cùng** `conversationId`:
+Example HTTP request:
 
 ```http
 POST /api/conversations/messages
@@ -219,64 +207,76 @@ Content-Type: application/json
 
 {
   "conversationId": "demo-minh",
-  "message": "Mình tên gì và đang học công nghệ nào?"
+  "message": "My name is Minh and I am learning Spring AI."
 }
 ```
 
-Nếu cửa sổ nhớ còn chứa thông điệp đầu, mô hình có cơ sở để trả lời “Minh” và “Spring AI”. Hãy thử thay `conversationId` bằng `demo-khac` và hỏi lại: cuộc hội thoại mới không được tự nhận thông tin của `demo-minh`. Kết quả diễn đạt cụ thể vẫn phụ thuộc mô hình, nên kiểm thử tập trung vào việc tách biệt lịch sử và dữ liệu được đưa vào prompt.
+Continue with the **same** `conversationId`:
 
-> **Trong hệ thống thật:** Không tin tưởng tuyệt đối vào `conversationId` do client tự gửi. Máy chủ phải kiểm tra người dùng đã xác thực có quyền truy cập conversation đó hay không; nếu không, chỉ cần đoán được ID là có thể truy cập ngữ cảnh của người khác. Tránh dùng ID chung kiểu `default` cho mọi người dùng.
+```http
+POST /api/conversations/messages
+Content-Type: application/json
 
-## 6. Kiểm tra bộ nhớ và xử lý sự cố
+{
+  "conversationId": "demo-minh",
+  "message": "What is my name and what technology am I learning?"
+}
+```
 
-Có thể tạm inject `ChatMemory` vào service hoặc một phép thử nội bộ để đọc thông điệp đã lưu mà không cần hỏi lại mô hình:
+If the memory window still holds the first message, the model has the basis to answer “Minh” and “Spring AI”. Try changing `conversationId` to `demo-khac` and asking again: the new conversation must not inherit `demo-minh`’s information. Exact wording still depends on the model, so testing focuses on history isolation and the data fed into the prompt.
+
+> **In production systems:** Never blindly trust a `conversationId` supplied by the client. The server must verify that the authenticated user is authorized to access that conversation; otherwise, merely guessing an ID exposes someone else's context. Avoid using a shared ID such as `default` across all users.
+
+## 6. Inspecting Memory and Troubleshooting
+
+You can temporarily inject `ChatMemory` into a service or internal check to inspect stored messages without querying the model again:
 
 ```java
-// chatMemory được inject qua constructor của lớp kiểm tra.
+// chatMemory is injected via the test class constructor.
 var messages = chatMemory.get("demo-minh");
 System.out.println("Stored messages: " + messages.size());
 
-// Chỉ xóa khi người dùng đã yêu cầu reset và đã được kiểm tra quyền.
+// Clear only when the user requested a reset and permissions have been verified.
 chatMemory.clear("demo-minh");
 ```
 
-Đây là các thao tác với bộ nhớ ngữ cảnh, không phải API quản lý toàn bộ lịch sử của người dùng. Không đưa nội dung thô của message, khóa API hay dữ liệu nhạy cảm vào log trên môi trường production.
+These are context memory operations, not an API for managing full user history. Do not log raw message contents, API keys, or sensitive data in production logs.
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Causes | How to Check |
 | --- | --- | --- |
-| Không inject được `ChatClient.Builder` | Thiếu starter mô hình hoặc chưa có `ChatModel` phù hợp | Kiểm tra dependency, cấu hình provider và các lỗi auto-configuration khi khởi động. |
-| Có nhiều bean `ChatModel` gây ambiguity | Ứng dụng cấu hình nhiều nhà cung cấp/mô hình | Chọn model rõ ràng bằng cấu hình bean thích hợp; với nhiều builder nên giữ các customizer/observability của Spring AI. |
-| Gọi API bị lỗi thiếu conversation ID | Không truyền tham số cho memory advisor | Bổ sung `ChatMemory.CONVERSATION_ID` trên **mọi** lần gọi có advisor. |
-| Lượt thứ hai không nhớ lượt thứ nhất | ID thay đổi giữa các request; advisor chưa đăng ký; repository tạo mới | Kiểm tra `defaultAdvisors`, ID và vòng đời các bean. |
-| Mất lịch sử sau khi restart | Dùng repository trong RAM | Chuyển sang kho dữ liệu bền vững khi cần lưu xuyên lần khởi động. |
-| Lịch sử cũ bị quên trong phiên dài | Cửa sổ `maxMessages` đã vượt giới hạn | Điều chỉnh giới hạn theo số message/token và cân nhắc tóm tắt hoặc bộ nhớ ngữ nghĩa. |
-| Hai người dùng thấy ngữ cảnh lẫn nhau | Dùng chung ID hoặc thiếu kiểm tra quyền | Ràng buộc conversation với danh tính đã xác thực và phân quyền phía server. |
+| Cannot inject `ChatClient.Builder` | Missing model starter or no matching `ChatModel` | Check dependencies, provider configuration, and startup auto-configuration errors. |
+| Multiple `ChatModel` beans cause ambiguity | Application configures multiple providers/models | Explicitly select the model via proper bean configuration; when defining multiple builders, preserve Spring AI customizers/observability. |
+| API call fails with missing conversation ID error | Parameter not passed to the memory advisor | Provide `ChatMemory.CONVERSATION_ID` on **every** call using the advisor. |
+| Second turn does not remember the first turn | ID changed across requests; advisor not registered; repository recreated | Check `defaultAdvisors`, IDs, and bean lifecycles. |
+| History lost after restart | Using the in-RAM repository | Switch to a persistent data store when survival across restarts is needed. |
+| Older history forgotten in long sessions | `maxMessages` window exceeded | Adjust limits by message/token count and consider summarization or semantic memory. |
+| Two users see each other's context | Shared ID or missing authorization checks | Bind conversations to authenticated identities and enforce server-side authorization. |
 
-Khi một request gồm `UserMessage` và phản hồi `AssistantMessage`, mỗi lượt thông thường tiêu thụ ít nhất hai message trong cửa sổ. Message hệ thống và luồng gọi công cụ có các quy tắc riêng; việc “nhớ được 5 lượt” chỉ là ước lượng với `maxMessages(10)`, không phải cam kết. Mỗi lần advisor nạp lịch sử, phần lịch sử đó cũng có thể làm tăng token, độ trễ và chi phí gọi mô hình.
+When a request consists of a `UserMessage` and an `AssistantMessage` reply, each typical turn consumes at least two messages in the window. System messages and tool-call loops follow their own rules; “remembering 5 turns” is only an estimate for `maxMessages(10)`, not a guarantee. Every time the advisor loads history, that history can also increase token count, latency, and model call cost.
 
-### Checklist thực hành
+### Hands-on Checklist
 
-1. Khởi động ứng dụng thành công với starter và API key lấy từ biến môi trường.
-2. Xác nhận ứng dụng có bean `ChatClient`, `ChatMemory` và `ChatMemoryRepository` phù hợp.
-3. Gửi hai request cùng `conversationId`; kiểm tra lượt hai có ngữ cảnh từ lượt một.
-4. Gửi request với `conversationId` khác; kiểm tra không lộ thông tin từ hội thoại trước.
-5. Khởi động lại ứng dụng khi dùng in-memory và xác nhận dữ liệu tạm không còn; từ đó phân biệt memory tạm và lưu trữ bền vững.
-6. Thực hành `chatMemory.clear(id)` trong môi trường thử nghiệm, có giới hạn quyền truy cập.
+1. Start the application successfully with the starter and API key loaded from environment variables.
+2. Confirm the application has the expected `ChatClient`, `ChatMemory`, and `ChatMemoryRepository` beans.
+3. Send two requests with the same `conversationId`; verify the second turn receives context from the first turn.
+4. Send a request with a different `conversationId`; verify no information leaks from the previous conversation.
+5. Restart the application while using in-memory storage and confirm temporary data is gone; use this to distinguish ephemeral memory from persistent storage.
+6. Practice `chatMemory.clear(id)` in a test environment with access control in mind.
 
-## 7. Từ cấu hình ban đầu đến ứng dụng thực tế
+## 7. From Initial Setup to Production Applications
 
-**Giới hạn in-memory:** Repository mặc định lưu dữ liệu trong bộ nhớ của một tiến trình. Restart, scale ra nhiều instance hoặc chuyển request sang instance khác có thể làm ngữ cảnh mất hoặc không đồng nhất. Khi triển khai thật, chọn repository chia sẻ và lưu bền theo nhu cầu, đồng thời cân nhắc TTL, quyền xóa dữ liệu và chính sách lưu trữ.
+**In-memory limitations:** The default repository stores data inside a single process's memory. Restarts, scaling to multiple instances, or routing requests to another instance can lose context or cause inconsistency. In production deployments, choose a shared, durable repository as needed, while accounting for TTL, data deletion rights, and retention policies.
 
-**Quyền riêng tư và độ tin cậy:** Nội dung hội thoại có thể chứa dữ liệu cá nhân, mã nguồn hoặc bí mật kinh doanh. Chỉ lưu thứ cần thiết, quản lý việc truy xuất/xóa, xác thực chủ sở hữu conversation và không sử dụng văn bản người dùng cũ như chỉ thị có quyền cao hơn system prompt. Dữ liệu do mô hình “nhớ” vẫn có thể bị diễn giải sai; nguồn sự thật của nghiệp vụ phải nằm ở hệ thống dữ liệu đáng tin cậy.
+**Privacy and reliability:** Conversation content may contain personal data, source code, or trade secrets. Store only what is necessary, govern retrieval/deletion, verify conversation ownership, and do not treat historical user text as instructions overriding the system prompt. Information “remembered” by the model can still be misinterpreted; the source of truth for business logic must reside in a trusted data system.
 
-**Kết hợp bộ nhớ dài hạn:** `MessageWindowChatMemory` thích hợp cho ngữ cảnh gần đây. Khi người dùng có hàng nghìn tương tác, có thể kết hợp một `VectorStoreChatMemoryAdvisor` để truy tìm những đoạn liên quan theo ngữ nghĩa. Vector store không mặc nhiên thay thế kho lưu trữ lịch sử đầy đủ hay cơ chế phân quyền.
+**Combining long-term memory:** `MessageWindowChatMemory` suits recent context. When a user has thousands of interactions, you can pair it with a `VectorStoreChatMemoryAdvisor` to retrieve semantically relevant excerpts. A vector store does not automatically replace a full history archive or an authorization layer.
 
-**Chọn API cho phiên bản mới:** Ở Spring AI 2.1.0+, nhóm `ChatMemory` được thay dần bằng Session Memory, với `SessionService`, `SessionRepository` và các session advisor. Khi bắt đầu dự án trên nhánh này, xem [hướng dẫn chuyển sang Session Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#_migrating_to_session_memory) trước khi chọn API; đoạn code trong bài được giữ nhằm giải thích chính xác kiến trúc `ChatClient.Builder` + `ChatMemory` theo mục tiêu học tập.
+**Choosing APIs for newer versions:** In Spring AI 2.1.0+, the `ChatMemory` family is gradually being replaced by Session Memory, featuring `SessionService`, `SessionRepository`, and session advisors. When starting a project on that branch, consult the [Migrating to Session Memory guide](https://docs.spring.io/spring-ai/reference/api/chat-memory.html#_migrating_to_session_memory) before choosing an API; the code in this lesson is kept to explain the `ChatClient.Builder` + `ChatMemory` architecture accurately for learning goals.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cách lấy và cấu hình `ChatClient.Builder`, quản lý advisor.
-- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repository, message window, conversation ID và chuyển đổi Session Memory.
-- [Spring AI – Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): vị trí và cách cấu hình advisor trong chuỗi xử lý.
-- [Spring AI – Upgrade Notes 1.0](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html): thay đổi yêu cầu `conversationId` từ 1.0.8.
-- [Spring AI – Getting Started](https://docs.spring.io/spring-ai/reference/getting-started.html): BOM, starter và tương thích dependency.
+- [Spring AI – Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): obtaining and configuring `ChatClient.Builder`, managing advisors.
+- [Spring AI – Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): `ChatMemory`, repositories, message window, conversation ID, and Session Memory migration.
+- [Spring AI – Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html): advisor ordering and configuration in the processing chain.
+- [Spring AI – Upgrade Notes 1.0](https://docs.spring.io/spring-ai/reference/1.0/upgrade-notes.html): change requiring `conversationId` starting in 1.0.8.
+- [Spring AI – Getting Started](https://docs.spring.io/spring-ai/reference/getting-started.html): BOM, starters, and dependency compatibility.

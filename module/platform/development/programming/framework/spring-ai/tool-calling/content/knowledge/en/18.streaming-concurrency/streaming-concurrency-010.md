@@ -1,42 +1,42 @@
-# Phân biệt streaming chat với khả năng trả Mono, Flux hoặc Future của công cụ
+# Distinguishing Chat Streaming from Tools Returning Mono, Flux, or Future
 
-Trong Spring AI, streaming chat và một tool trả về kiểu bất đồng bộ là hai khái niệm khác nhau. Streaming chat mô tả cách ứng dụng nhận phản hồi từ mô hình theo từng phần. Còn Mono, Flux, Future và CompletableFuture là các kiểu biểu diễn một kết quả sẽ có sau này hoặc một chuỗi kết quả trong Java. Việc ChatClient có thể phát Flux của nội dung model không có nghĩa method tool được phép trả Mono hoặc Future để Spring AI tự chờ và lấy kết quả.
+In Spring AI, chat streaming and a tool returning an asynchronous type are two different concepts. Chat streaming describes how the application receives model responses incrementally. In contrast, `Mono`, `Flux`, `Future`, and `CompletableFuture` are Java types representing a deferred result or a stream of results. The fact that `ChatClient` can emit a `Flux` of model content does not mean a tool method is allowed to return a `Mono` or `Future` for Spring AI to wait on and unwrap automatically.
 
-Với tool chuẩn của Spring AI, callback được thực thi theo hợp đồng đồng bộ và trả kết quả đã chuyển thành String cho vòng tool calling. Các kiểu reactive và asynchronous như Mono, Flux, Future hoặc CompletableFuture không được MethodToolCallback tự subscribe, await hay unwrap. Khi cần dùng một dịch vụ reactive hoặc một tác vụ chạy nền, ứng dụng phải chọn cách chuyển đổi phù hợp và quản lý thời gian chờ, lỗi, hủy tác vụ cũng như kết quả nghiệp vụ.
+For standard Spring AI tools, callbacks execute under a synchronous contract and return a result serialized into a `String` for the tool calling loop. Reactive and asynchronous types such as `Mono`, `Flux`, `Future`, or `CompletableFuture` are not automatically subscribed, awaited, or unwrapped by `MethodToolCallback`. When a reactive service or background task is needed, the application must choose an appropriate conversion strategy and manage wait timeouts, errors, cancellation, and business results.
 
-## Sau bài học, bạn có thể
+## After This Lesson, You Will Be Able To
 
-- Phân biệt Flux của ChatClient streaming với Mono, Flux hoặc Future được khai báo làm kiểu trả về của tool.
-- Giải thích cách ToolCallingAdvisor phối hợp streaming chat với vòng gọi công cụ.
-- Hiểu vì sao tool call chỉ được thực thi sau khi model hoàn tất yêu cầu gọi công cụ.
-- Nhận biết giới hạn kiểu tham số và kiểu trả về của MethodToolCallback và FunctionToolCallback.
-- Viết endpoint streaming chat nhưng vẫn dùng tool trả về DTO đồng bộ.
-- Chọn cách xử lý dependency reactive hoặc tác vụ dài mà không trả publisher/future trực tiếp từ tool.
-- Tránh block event loop, subscribe ngầm, mất lỗi và tác vụ không được theo dõi.
-- Kiểm thử luồng streaming, tool execution và các trường hợp bất đồng bộ.
+- Distinguish a `ChatClient` streaming `Flux` from `Mono`, `Flux`, or `Future` declared as a tool return type.
+- Explain how `ToolCallingAdvisor` coordinates chat streaming with the tool calling loop.
+- Understand why a tool call is only executed after the model finishes emitting the tool call request.
+- Recognize parameter and return type restrictions of `MethodToolCallback` and `FunctionToolCallback`.
+- Write a streaming chat endpoint while keeping tools returning synchronous DTOs.
+- Choose how to handle reactive dependencies or long-running tasks without returning publishers/futures directly from tools.
+- Avoid blocking the event loop, hidden subscriptions, lost errors, and untracked tasks.
+- Test streaming flows, tool execution, and asynchronous adapters.
 
-## Hai luồng dữ liệu khác nhau
+## Two Distinct Data Flows
 
-### Streaming chat: nhận phản hồi model theo từng chunk
+### Chat Streaming: Receiving Model Responses Chunk by Chunk
 
-Khi gọi ChatClient bằng API stream, Spring AI trả một publisher để ứng dụng nhận các phần của phản hồi model:
+When calling `ChatClient` via its streaming API, Spring AI returns a publisher so the application receives parts of the model response:
 
-- **Flux<String> content():** các phần nội dung văn bản model tạo ra.
-- **Flux<ChatResponse> chatResponse():** các phần phản hồi có metadata và cấu trúc generation.
-- **Flux<ChatClientResponse> chatClientResponse():** phản hồi kèm execution context của ChatClient và advisor.
+- **`Flux<String>` `content()`:** generated text segments from the model.
+- **`Flux<ChatResponse>` `chatResponse()`:** response chunks with metadata and generation structures.
+- **`Flux<ChatClientResponse>` `chatClientResponse()`:** responses accompanied by `ChatClient` and advisor execution context.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<String> answer = chatClient.prompt()
-        .user("Giải thích trạng thái đơn hàng DH-1024")
+        .user("Explain the status of order DH-1024")
         .stream()
         .content();
 ~~~
 
-Flux này thuộc về kết quả của request chat. Nó cho phép UI hiển thị dần nội dung khi model đang tạo câu trả lời. Nó không phải kiểu trả về của một tool method.
+This `Flux` represents the output of the chat request. It lets the UI render content incrementally while the model is generating an answer. It is not the return type of a tool method.
 
-Một endpoint WebFlux có thể trả publisher đó cho trình duyệt:
+A WebFlux endpoint can return that publisher to the browser:
 
 ~~~java
 @RestController
@@ -66,13 +66,13 @@ public class AssistantController {
 }
 ~~~
 
-Trong ví dụ này, controller trả Flux để truyền nội dung chat tới client. Tool vẫn được đăng ký riêng bằng object OrderTools. Việc controller trả Flux không làm thay đổi chữ ký method của tool.
+In this example, the controller returns a `Flux` to stream chat content to the client. Tools are still registered separately via the `OrderTools` object. Returning a `Flux` from the controller does not change the method signature of the tools.
 
-### Tool result: một giá trị để gửi lại cho model
+### Tool Result: A Value Sent Back to the Model
 
-Khi model yêu cầu gọi tool, ứng dụng thực thi callback và chuyển kết quả của callback thành chuỗi để đưa vào lịch sử hội thoại. Với method-based tool, kết quả thường là một DTO, record, chuỗi, số hoặc kiểu dữ liệu được Spring AI hỗ trợ serialize. Với FunctionToolCallback, function có kiểu đầu vào và đầu ra đồng bộ.
+When the model requests a tool call, the application executes the callback and converts its return value into a string for conversation history. For method-based tools, the return value is typically a DTO, record, string, number, or any data type supported for serialization by Spring AI. For `FunctionToolCallback`, the function has synchronous input and output types.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderStatus(
@@ -91,59 +91,59 @@ public class OrderTools {
         this.orderService = orderService;
     }
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng theo mã đơn")
+    @Tool(description = "Look up order status by order ID")
     public OrderStatus getOrderStatus(
-            @ToolParam(description = "Mã đơn hàng cần tra cứu")
+            @ToolParam(description = "Order ID to look up")
             String orderId) {
         return orderService.getStatus(orderId);
     }
 }
 ~~~
 
-Tool trả một OrderStatus cụ thể. Spring AI chuyển giá trị này thành tool result, gửi lại model và tiếp tục vòng hội thoại nếu model cần diễn giải kết quả.
+The tool returns a concrete `OrderStatus`. Spring AI converts this value into a tool result, sends it back to the model, and continues the conversation loop if the model needs to interpret the result.
 
-## ChatClient streaming vẫn có thể chạy tool-calling loop
+## ChatClient Streaming Can Still Run the Tool-Calling Loop
 
-Trong Spring AI 2.x, ChatClient tự đăng ký ToolCallingAdvisor để quản lý vòng gọi công cụ. Cả call() và stream() đều hỗ trợ vòng này:
+In Spring AI 2.x, `ChatClient` auto-registers `ToolCallingAdvisor` to manage the tool calling loop. Both `call()` and `stream()` support this loop:
 
-1. Advisor gửi prompt cùng tool definitions đến model.
-2. Model trả về nội dung hoặc yêu cầu gọi một hay nhiều tool.
-3. Nếu có tool call hoàn chỉnh, ToolCallingManager tìm callback và thực thi.
-4. Kết quả tool được thêm vào lịch sử hội thoại.
-5. Advisor gửi lịch sử mới cho model.
-6. Các vòng tiếp tục đến khi model trả phản hồi không còn tool call.
+1. The advisor sends the prompt and tool definitions to the model.
+2. The model returns content or requests one or more tools.
+3. If there are complete tool calls, `ToolCallingManager` resolves and executes callbacks.
+4. Tool results are added to conversation history.
+5. The advisor sends the updated history to the model.
+6. Iterations continue until the model returns a response without tool calls.
 
 ~~~mermaid
 sequenceDiagram
-    participant UI as Trình duyệt
+    participant UI as Browser
     participant CC as ChatClient
     participant TA as ToolCallingAdvisor
     participant LLM as Chat Model
     participant TM as ToolCallingManager
     participant Tool as ToolCallback
 
-    UI->>CC: Gửi câu hỏi
+    UI->>CC: Send question
     CC->>TA: stream()
     TA->>LLM: Prompt + tool definitions
-    LLM-->>TA: Các chunk phản hồi
-    TA-->>UI: Chunk văn bản (nếu có)
-    LLM-->>TA: Tool call hoàn chỉnh
-    TA->>TM: Thực thi tool call
+    LLM-->>TA: Response chunks
+    TA-->>UI: Text chunks (if any)
+    LLM-->>TA: Complete tool call
+    TA->>TM: Execute tool call
     TM->>Tool: call(input)
-    Tool-->>TM: Kết quả đã serialize
+    Tool-->>TM: Serialized result
     TM-->>TA: Tool execution result
-    TA->>LLM: Lịch sử + tool result
-    LLM-->>TA: Các chunk câu trả lời tiếp theo
-    TA-->>UI: Flux nội dung cuối
+    TA->>LLM: History + tool result
+    LLM-->>TA: Next answer chunks
+    TA-->>UI: Final content Flux
 ~~~
 
-Điểm cần phân biệt là stream của model và việc thực thi tool diễn ra trong cùng một request nhưng có hợp đồng khác nhau. Model có thể phát nhiều chunk trước khi yêu cầu tool. Khi tool call hoàn tất, ứng dụng thực thi callback. Sau đó model có thể tiếp tục phát câu trả lời trong cùng luồng chat.
+The key distinction is that model streaming and tool execution occur within the same request under different contracts. The model may emit several chunks before requesting a tool. Once the tool call is complete, the application executes the callback. Afterward, the model can resume streaming the answer within the same chat stream.
 
-## Tool call dạng streaming có các phần chưa hoàn chỉnh
+## Streaming Tool Calls Have Incomplete Parts
 
-Một số provider có thể stream đối số tool call khi model đang tạo chúng. Spring AI biểu diễn từng phần bằng ToolCallPart được đánh dấu partial. Các provider được tài liệu hiện tại nêu gồm Anthropic, OpenAI Chat Completions và Responses, Amazon Bedrock Converse và DeepSeek.
+Some providers can stream tool call arguments while the model generates them. Spring AI represents each piece as a `ToolCallPart` marked partial. Providers listed in current docs include Anthropic, OpenAI Chat Completions and Responses, Amazon Bedrock Converse, and DeepSeek.
 
-Ví dụ, model đang tạo lời gọi:
+For example, the model is constructing a call:
 
 ~~~json
 {
@@ -154,7 +154,7 @@ Ví dụ, model đang tạo lời gọi:
 }
 ~~~
 
-Trong quá trình stream, ứng dụng có thể nhận các mảnh như:
+During streaming, the application may receive fragments such as:
 
 ~~~text
 {"order
@@ -163,44 +163,44 @@ Id":
 }
 ~~~
 
-Một mảnh riêng lẻ thường chưa phải JSON hợp lệ. Không được lấy từng delta làm đối số hoàn chỉnh để gọi tool. Spring AI chỉ coi tool call là hoàn chỉnh khi đã nhận đủ thông tin của lời gọi. ToolCallingManager không thực thi partial ToolCallPart.
+An individual fragment is usually not valid JSON yet. Never treat an individual delta as complete arguments to invoke a tool. Spring AI only considers a tool call complete once all call information has been received. `ToolCallingManager` does not execute partial `ToolCallPart` elements.
 
-Nếu cần hiển thị tiến độ tool call cho UI, có thể quan sát các phần response qua chatResponse() hoặc ChatClientResponse và chỉ hiển thị trạng thái “model đang chuẩn bị gọi tool”. Không nên hiển thị một partial JSON như kết quả nghiệp vụ đã xác nhận.
+If you need to show tool call progress in the UI, inspect response parts via `chatResponse()` or `ChatClientResponse` and display only a "model is preparing to call tool" state. Never display partial JSON as a confirmed business result.
 
 ~~~java
 chatClient.prompt()
-        .user("Tra cứu trạng thái đơn hàng DH-1024")
+        .user("Look up the status of order DH-1024")
         .tools(orderTools)
         .stream()
         .chatResponse()
         .subscribe(response -> {
-            // Có thể đọc metadata và các phần của response tại đây.
-            // Chỉ xử lý tool call khi response chứa lời gọi hoàn chỉnh.
+            // You can read metadata and response parts here.
+            // Only process tool calls when the response contains a complete call.
         });
 ~~~
 
-Các delta của tool call không mang nội dung văn bản thông thường. Vì vậy stream().content() không trả các mảnh đối số tool call như văn bản. Nếu UI cần hiển thị tiến độ gọi công cụ, dùng loại response giàu metadata và kiểm tra provider có hỗ trợ stream tool-call arguments hay không.
+Tool call deltas do not carry ordinary text content. Consequently, `stream().content()` does not emit tool-call argument fragments as text. If the UI needs to display tool invocation progress, use a metadata-rich response type and check whether your provider supports streaming tool-call arguments.
 
-## Vì sao Mono, Flux và Future không phải kiểu trả về của tool?
+## Why Are Mono, Flux, and Future Not Tool Return Types?
 
-Một tool method được chuyển thành MethodToolCallback. Các kiểu trả về của method phải biểu diễn được thành dữ liệu để converter serialize. Spring AI không tự động subscribe Mono/Flux hoặc gọi get()/join() trên Future và CompletableFuture để lấy giá trị cuối cùng.
+A tool method is converted into a `MethodToolCallback`. Method return types must be representable as data that the converter can serialize. Spring AI does not automatically subscribe to `Mono`/`Flux` or call `get()`/`join()` on `Future` and `CompletableFuture` to obtain the final value.
 
-Ví dụ sau không phải chữ ký tool được hỗ trợ:
+The following example is not a supported tool signature:
 
 ~~~java
 @Component
 public class OrderTools {
 
-    @Tool(description = "Tra cứu trạng thái đơn hàng")
+    @Tool(description = "Look up order status")
     public Mono<OrderStatus> getOrderStatus(String orderId) {
         return orderClient.getStatus(orderId);
     }
 }
 ~~~
 
-Method trả về Mono<OrderStatus>, tức một publisher có thể phát một giá trị trong tương lai. Tool callback không tự subscribe publisher đó để chờ OrderStatus. Kết quả cần gửi cho model là một giá trị nghiệp vụ đã hoàn tất, không phải đối tượng mô tả một pipeline reactive.
+The method returns `Mono<OrderStatus>`, which is a publisher that may emit a value in the future. The tool callback does not subscribe to that publisher to wait for `OrderStatus`. The result sent back to the model must be a completed business value, not an object describing a reactive pipeline.
 
-Tương tự, các chữ ký sau cũng không được hỗ trợ như kiểu trả về của method-based tool:
+Similarly, the following signatures are not supported as method-based tool return types:
 
 ~~~java
 @Tool
@@ -219,21 +219,21 @@ public Future<OrderStatus> getStatusFuture(String orderId) {
 }
 ~~~
 
-Các kiểu bị giới hạn gồm:
+Restricted types include:
 
-| Kiểu | Số kết quả biểu diễn | Vì sao không dùng làm tool return type |
+| Type | Number of values represented | Why not use as tool return type |
 |---|---|---|
-| Mono<T> | Không hoặc một giá trị | Là publisher, không phải DTO đã hoàn tất |
-| Flux<T> | Không, một hoặc nhiều giá trị | Là stream; tool result chuẩn cần một kết quả được serialize |
-| Future<T> | Một kết quả trong tương lai | Framework không tự chờ Future |
-| CompletableFuture<T> | Một kết quả trong tương lai | Framework không tự await hoặc compose future |
-| Flow<T> | Một chuỗi phần tử reactive | Không được MethodToolCallback unwrap thành kết quả tool |
+| `Mono<T>` | Zero or one value | It is a publisher, not a completed DTO |
+| `Flux<T>` | Zero, one, or many values | It is a stream; a standard tool result requires one serializable outcome |
+| `Future<T>` | One future result | Framework does not await Futures automatically |
+| `CompletableFuture<T>` | One future result | Framework does not await or compose futures automatically |
+| `Flow<T>` | Reactive element sequence | Not unwrapped by `MethodToolCallback` into a tool result |
 
-Các giới hạn này áp dụng cho method-based tools và cả function-based tools theo hợp đồng được tài liệu hóa. FunctionToolCallback nhận Function, Supplier, Consumer hoặc BiFunction đồng bộ; việc đặt kiểu O là Mono<T> hoặc Future<T> không biến callback thành API bất đồng bộ.
+These restrictions apply to both method-based tools and function-based tools per the documented contract. `FunctionToolCallback` accepts synchronous `Function`, `Supplier`, `Consumer`, or `BiFunction`; setting output type `O` to `Mono<T>` or `Future<T>` does not make the callback an asynchronous API.
 
-### Phân biệt Future với DTO
+### Distinguishing Future from DTO
 
-Một DTO mô tả dữ liệu đã có:
+A DTO describes data that already exists:
 
 ~~~java
 public record OrderStatusResult(
@@ -244,19 +244,19 @@ public record OrderStatusResult(
 }
 ~~~
 
-Một Future mô tả một computation sẽ có kết quả sau:
+A Future describes a computation that will yield a result later:
 
 ~~~java
 CompletableFuture<OrderStatusResult> pendingResult;
 ~~~
 
-Model cần nhận dữ liệu của OrderStatusResult để trả lời người dùng. Nó không thể diễn giải một CompletableFuture hay biết khi nào future hoàn tất. Ứng dụng phải điều phối computation và chỉ đưa kết quả cụ thể vào tool result.
+The model needs the data inside `OrderStatusResult` to answer the user. It cannot interpret a `CompletableFuture` or know when a future completes. The application must coordinate the computation and place only concrete results into the tool result.
 
-## FunctionToolCallback cũng dùng hợp đồng đồng bộ
+## FunctionToolCallback Also Uses a Synchronous Contract
 
-FunctionToolCallback cho phép xây dựng tool từ Function, Supplier, Consumer hoặc BiFunction. Các functional interface này có phương thức thực thi trả về một giá trị Java trực tiếp.
+`FunctionToolCallback` builds tools from `Function`, `Supplier`, `Consumer`, or `BiFunction`. These functional interfaces have execution methods that return a direct Java value.
 
-Ví dụ:
+Example:
 
 ~~~java
 public record OrderLookupRequest(String orderId) {
@@ -273,30 +273,30 @@ Function<OrderLookupRequest, OrderLookupResult> lookupFunction =
 
 ToolCallback lookupTool = FunctionToolCallback
         .builder("lookupOrder", lookupFunction)
-        .description("Tra cứu đơn hàng theo mã")
+        .description("Look up order by ID")
         .inputType(OrderLookupRequest.class)
         .build();
 ~~~
 
-Đầu ra là OrderLookupResult, không phải Mono<OrderLookupResult>. Khi function hoàn tất, FunctionToolCallback chuyển kết quả qua tool result converter và trả String cho luồng tool calling.
+The output is `OrderLookupResult`, not `Mono<OrderLookupResult>`. Once the function returns, `FunctionToolCallback` passes the result through the tool result converter and returns a `String` to the tool calling flow.
 
-Không khai báo:
+Do not declare:
 
 ~~~java
 Function<OrderLookupRequest, Mono<OrderLookupResult>> lookupFunction;
 ~~~
 
-Chỉ thay Function bằng BiFunction hoặc Supplier cũng không thay đổi quy tắc này. Các interface đó vẫn thực thi đồng bộ theo hợp đồng FunctionToolCallback.
+Merely switching `Function` to `BiFunction` or `Supplier` does not change this rule. Those interfaces still execute synchronously under `FunctionToolCallback`'s contract.
 
-## Dùng reactive service bên trong tool
+## Using Reactive Services Inside a Tool
 
-Một ứng dụng có thể sử dụng WebClient, R2DBC hoặc một service reactive ở tầng nghiệp vụ. Điều đó không có nghĩa tool method được phép trả publisher. Có ba cách thiết kế phổ biến tùy nhu cầu.
+An application may use `WebClient`, R2DBC, or reactive services in its business layer. That does not mean tool methods are allowed to return publishers. There are three common design approaches depending on requirements.
 
-### Trường hợp cần kết quả ngay trong cùng lượt hội thoại
+### When the Result Is Needed Immediately in the Same Conversation Turn
 
-Nếu model cần dữ liệu hoàn chỉnh để tiếp tục trả lời, tool phải trả một DTO cụ thể. Service có thể dùng adapter đồng bộ có timeout rõ ràng để lấy kết quả từ dependency reactive.
+If the model needs complete data to continue answering, the tool must return a concrete DTO. The service can use a synchronous adapter with an explicit timeout to fetch the result from the reactive dependency.
 
-Ví dụ minh họa cho một ứng dụng đã xác định tool callback chạy trên worker thread phù hợp:
+Illustrative example for an application where tool callbacks are confirmed to run on an appropriate worker thread:
 
 ~~~java
 @Service
@@ -318,18 +318,18 @@ public class OrderLookupService {
 }
 ~~~
 
-Tool gọi service và trả kết quả cụ thể:
+The tool calls the service and returns a concrete result:
 
 ~~~java
-@Tool(description = "Tra cứu trạng thái đơn hàng")
+@Tool(description = "Look up order status")
 public OrderStatus getOrderStatus(String orderId) {
     return orderLookupService.getStatus(orderId);
 }
 ~~~
 
-Đoạn code dùng block() chỉ là adapter từ reactive dependency sang hợp đồng tool đồng bộ. Phải đặt timeout và bảo đảm thao tác này không block Reactor Netty event loop. Không dùng block() tùy tiện trong một request thread của WebFlux; nếu đường thực thi có thể chạy trên event loop, cần offload toàn bộ phần blocking sang bounded worker executor hoặc thiết kế lại cách gọi.
+The `.block()` call is strictly an adapter from a reactive dependency to the synchronous tool contract. You must enforce a timeout and ensure this operation never blocks the Reactor Netty event loop. Do not use `.block()` casually on a WebFlux request thread; if execution could run on the event loop, offload the entire blocking call to a bounded worker executor or redesign the invocation path.
 
-Việc chỉ gọi subscribe() trong tool rồi trả về ngay cũng không đúng:
+Simply calling `.subscribe()` inside a tool and returning immediately is also wrong:
 
 ~~~java
 @Tool
@@ -341,11 +341,11 @@ public String refreshOrder(String orderId) {
 }
 ~~~
 
-Đoạn code này làm tool result được trả trước khi thao tác hoàn tất. Lỗi phát sinh sau đó có thể không được chuyển vào tool-calling loop, và model không có dữ liệu xác nhận trạng thái. Chỉ dùng kiểu fire-and-forget nếu nghiệp vụ thật sự thiết kế theo mô hình chấp nhận công việc và trả mã theo dõi.
+This causes the tool result to return before the work finishes. Subsequent errors may never reach the tool-calling loop, and the model receives no confirmed status data. Only use fire-and-forget if the domain genuinely models accepting a job and returning a tracking ID.
 
-### Trường hợp tác vụ dài: trả job ID
+### When the Task Is Long-Running: Return a Job ID
 
-Nếu tác vụ kéo dài nhiều giây hoặc nhiều phút, không cần giữ vòng tool calling mở để chờ Future hoàn tất. Tool có thể gửi công việc vào queue hoặc job service rồi trả một DTO chứa job ID.
+If a task takes many seconds or minutes, do not hold the tool calling loop open waiting on a `Future`. The tool can submit work to a queue or job service and return a DTO containing a job ID.
 
 ~~~java
 public record JobAccepted(
@@ -362,7 +362,7 @@ public record ReportStatus(
 }
 ~~~
 
-Tool khởi tạo job:
+Tool that initiates the job:
 
 ~~~java
 @Component
@@ -374,86 +374,86 @@ public class ReportTools {
         this.reportJobService = reportJobService;
     }
 
-    @Tool(description = "Bắt đầu tạo báo cáo và trả mã theo dõi")
+    @Tool(description = "Start generating a report and return a tracking ID")
     public JobAccepted startReport(ReportRequest request) {
         return reportJobService.submit(request);
     }
 
-    @Tool(description = "Kiểm tra trạng thái tạo báo cáo theo mã job")
+    @Tool(description = "Check report generation status by job ID")
     public ReportStatus getReportStatus(String jobId) {
         return reportJobService.getStatus(jobId);
     }
 }
 ~~~
 
-Tool đầu tiên trả ngay JobAccepted, ví dụ jobId=job-812 và status=QUEUED. Một worker riêng xử lý báo cáo ở nền. Model có thể thông báo rằng báo cáo đang được tạo hoặc gọi tool getReportStatus ở một vòng tiếp theo nếu cần kiểm tra ngay.
+The first tool returns `JobAccepted` immediately—for example `jobId=job-812` and `status=QUEUED`. A separate worker processes the report in the background. The model can inform the user that the report is being generated or invoke `getReportStatus` in a subsequent turn when checking status.
 
-Lợi ích của mô hình job:
+Benefits of the job pattern:
 
-- Không giữ request chat mở trong thời gian tác vụ dài.
-- Tool result có trạng thái rõ ràng và mã theo dõi.
-- Có thể retry việc kiểm tra trạng thái mà không khởi tạo lại công việc.
-- Có thể hủy hoặc đối soát job bằng API nghiệp vụ.
-- UI có thể dùng endpoint riêng để stream tiến độ job nếu cần.
+- Avoids holding chat requests open during long-running work.
+- Tool results carry clear status and tracking IDs.
+- Status checks can be retried safely without re-triggering the job.
+- Jobs can be canceled or reconciled via business APIs.
+- The UI can use a dedicated endpoint to stream job progress if needed.
 
-Không trả Future<JobAccepted> từ tool. Job service có thể dùng Future, queue hoặc reactive pipeline nội bộ, nhưng tool trả DTO đã có để Spring AI serialize.
+Do not return `Future<JobAccepted>` from the tool. The job service may use `Future`, queues, or reactive pipelines internally, but the tool returns a concrete DTO for Spring AI to serialize.
 
-### Trường hợp cần workflow reactive thực sự
+### When a Truly Reactive Workflow Is Needed
 
-Nếu nghiệp vụ cần kết hợp nhiều publisher, hủy theo subscription, backpressure hoặc fan-out theo stream, hãy đặt workflow reactive ở tầng ứng dụng. Có thể để endpoint điều phối các bước reactive và chỉ gọi model/tool ở các ranh giới mà hợp đồng Spring AI hỗ trợ.
+If business logic needs to combine multiple publishers, propagate subscription cancellation, manage backpressure, or fan out over streams, place the reactive workflow at the application layer. Let the endpoint orchestrate reactive steps and invoke models/tools only at boundaries supported by Spring AI's contract.
 
-Không giả định ToolCallingManager hoặc ToolCallback sẽ tự chuyển toàn bộ tool loop sang reactive chỉ vì controller trả Flux. Nếu cần một tool dispatcher bất đồng bộ hoàn toàn, ứng dụng phải sở hữu việc điều phối đó và ánh xạ tool call sang các thao tác reactive theo hợp đồng riêng. Khi tự điều khiển vòng lặp, ứng dụng cũng phải quản lý lịch sử hội thoại, lỗi, cancellation, observability và giới hạn vòng.
+Do not assume `ToolCallingManager` or `ToolCallback` will automatically turn the whole tool loop reactive just because the controller returns a `Flux`. If a fully asynchronous tool dispatcher is needed, the application must own that orchestration and map tool calls to reactive operations under its own contract. When driving the loop manually, the application must also manage conversation history, errors, cancellation, observability, and iteration limits.
 
-## Streaming không đồng nghĩa tool được thực thi song song
+## Streaming Does Not Mean Tools Execute in Parallel
 
-Flux của phản hồi chat biểu diễn các chunk được phát theo thời gian. Nó không tự quyết định nhiều tool call trong một response có chạy đồng thời hay không, và cũng không biến callback thành tác vụ non-blocking.
+A `Flux` of chat responses represents chunks emitted over time. It does not dictate whether multiple tool calls in a single response run concurrently, nor does it make callbacks non-blocking.
 
-Cần phân biệt ba cơ chế:
+Distinguish three mechanisms:
 
-| Cơ chế | Vai trò |
+| Mechanism | Role |
 |---|---|
-| Chat streaming | Phát nội dung hoặc metadata của model theo từng chunk |
-| Tool calling loop | Nhận tool call hoàn chỉnh, thực thi callback và gửi kết quả về model |
-| Concurrency của tool/service | Quyết định các tác vụ nghiệp vụ chạy tuần tự, song song hay qua queue |
+| Chat streaming | Emits model content or metadata chunk by chunk |
+| Tool calling loop | Receives complete tool calls, executes callbacks, and returns results to the model |
+| Tool/service concurrency | Determines whether business tasks run sequentially, in parallel, or via queues |
 
-Nếu một response có nhiều tool call, cách xử lý phụ thuộc vào ToolCallingManager và cấu hình thực thi. Không suy ra rằng vì kết quả chat là Flux nên mọi tool sẽ chạy song song. Nếu cần xử lý đồng thời, hãy thiết kế giới hạn concurrency, timeout, rate limit và khả năng hủy riêng cho dịch vụ nghiệp vụ.
+If a response contains multiple tool calls, handling depends on `ToolCallingManager` and execution configuration. Never infer that because chat output is a `Flux`, all tools run in parallel. If concurrent execution is needed, explicitly design concurrency bounds, timeouts, rate limits, and cancellation for business services.
 
-Với tác vụ nền, dùng executor hoặc queue có giới hạn. Tránh tạo thread không giới hạn hoặc gọi subscribe() mà không theo dõi lifecycle. Cần có metric cho số job đang chạy, số job chờ, số lỗi và thời gian hoàn tất.
+For background tasks, use bounded executors or queues. Avoid spawning unbounded threads or calling `subscribe()` without tracking lifecycle. Collect metrics for active jobs, queued jobs, errors, and completion times.
 
-## Blocking và reactive trong cùng ứng dụng
+## Blocking and Reactive Code in the Same Application
 
-Tài liệu Spring AI 2.1.0 phân biệt hai đường xử lý:
+Spring AI 2.1.0 documentation distinguishes two processing paths:
 
-- Streaming chat chỉ được hỗ trợ qua reactive stack.
-- Non-streaming chat dùng servlet stack.
-- Built-in advisors có đường xử lý blocking cho call và đường xử lý non-blocking cho stream.
-- Tool calling vẫn mang tính imperative và có thể tạo workflow blocking.
+- Streaming chat is supported only via the reactive stack.
+- Non-streaming chat uses the servlet stack.
+- Built-in advisors have blocking paths for `call` and non-blocking paths for `stream`.
+- Tool calling remains imperative and can create blocking workflows.
 
-Điều này có nghĩa ứng dụng có thể stream phản hồi model mà vẫn có đoạn tool execution đồng bộ. Nếu tool method gọi JDBC blocking hoặc HTTP client blocking, thời gian thực thi tool vẫn chiếm thread cho đến khi method trả kết quả.
+This means an application can stream model responses while still having synchronous tool execution segments. If a tool method calls blocking JDBC or a blocking HTTP client, tool execution still holds a thread until the method returns.
 
-Một số nguyên tắc vận hành:
+Operational guidelines:
 
-- Không gọi block() trên Reactor Netty event loop.
-- Không dùng Future.get() hoặc CompletableFuture.join() không giới hạn.
-- Đặt timeout cho từng dependency và deadline cho toàn request.
-- Nếu cần chạy blocking I/O trong reactive app, offload sang bounded scheduler/executor ở ranh giới được kiểm soát.
-- Nếu công việc kéo dài, trả job ID thay vì giữ tool call chờ vô hạn.
-- Theo dõi cancellation và bảo đảm thao tác ghi có idempotency.
+- Do not call `block()` on the Reactor Netty event loop.
+- Do not use unbounded `Future.get()` or `CompletableFuture.join()`.
+- Set per-dependency timeouts and an overall request deadline.
+- When running blocking I/O in a reactive app, offload to a bounded scheduler/executor at a controlled boundary.
+- For long-running tasks, return a job ID instead of holding tool calls open indefinitely.
+- Track cancellation and ensure write operations are idempotent.
 
-Không nên biến mọi service thành reactive chỉ để có thể stream chat. Hãy chọn mô hình I/O phù hợp với tầng thực thi và cách tool callback được gọi.
+Do not force every service to become reactive just to stream chat. Choose the I/O model suited to the execution layer and how tool callbacks are invoked.
 
-## Xử lý lỗi và timeout khi chuyển đổi async sang sync
+## Handling Errors and Timeouts When Bridging Async to Sync
 
-Khi tool phải chờ một dependency reactive hoặc future, hãy quy định rõ:
+When a tool must wait on a reactive dependency or future, explicitly define:
 
-- Timeout tối đa cho một lần chờ.
-- Hành vi khi timeout: ném exception hoặc trả trạng thái nghiệp vụ phù hợp.
-- Hành vi khi caller hủy request.
-- Cách xử lý lỗi upstream.
-- Có được retry hay không.
-- Thao tác ghi có idempotency key hay không.
+- Maximum wait timeout for a single wait.
+- Timeout behavior: throw an exception or return an appropriate business status.
+- Behavior when the caller cancels the request.
+- How upstream errors are handled.
+- Whether retries are allowed.
+- Whether write operations carry an idempotency key.
 
-Ví dụ với Future, nếu ứng dụng bắt buộc chờ kết quả để trả trong cùng lượt, hãy dùng timeout hữu hạn và xử lý interruption:
+For example, with `Future`, if the application must await a result to return in the same turn, use a bounded timeout and handle interruption:
 
 ~~~java
 public OrderStatus awaitStatus(
@@ -480,60 +480,60 @@ public OrderStatus awaitStatus(
 }
 ~~~
 
-Đây là logic nội bộ của service adapter, không phải chữ ký tool. Tool vẫn gọi awaitStatus rồi trả OrderStatus cụ thể. cancel(true) chỉ gửi yêu cầu interrupt; nó không bảo đảm tác vụ hoặc server từ xa đã dừng. Với thao tác ghi, timeout không chứng minh server chưa commit, nên phải có idempotency hoặc đối soát.
+This is internal service adapter logic, not a tool signature. The tool still calls `awaitStatus` and returns a concrete `OrderStatus`. `cancel(true)` only sends an interrupt request; it does not guarantee that the task or remote server has stopped. For write operations, a timeout does not prove the server has not committed, so idempotency or reconciliation is mandatory.
 
-Nếu không thể xác định kết quả thao tác, trả trạng thái không xác định có mã theo dõi thay vì báo thành công hoặc tự retry mù.
+If the operation's outcome cannot be determined, return an unknown status with a tracking ID rather than reporting success or retrying blindly.
 
-## Khi nào cần tự điều khiển tool loop?
+## When Should You Control the Tool Loop Yourself?
 
-ChatClient cùng ToolCallingAdvisor là lựa chọn mặc định khi muốn framework tự quản lý vòng gọi tool. Ứng dụng có thể dùng .stream() để nhận chunk của model mà vẫn giữ cơ chế thực thi tool.
+`ChatClient` with `ToolCallingAdvisor` is the default choice when you want the framework to manage the tool calling loop. The application can use `.stream()` to receive model chunks while retaining built-in tool execution.
 
-Tự điều khiển loop phù hợp khi cần:
+Driving the loop yourself is appropriate when you need to:
 
-- Tự quyết định thời điểm thực thi từng tool call.
-- Kết hợp một workflow reactive bên ngoài callback contract.
-- Phát sự kiện tiến độ riêng cho từng iteration.
-- Dừng hoặc chuyển hướng workflow theo tín hiệu ngoài.
-- Quản lý approval, cancellation hoặc trạng thái job ở tầng orchestration.
+- Decide explicitly when each tool call executes.
+- Integrate a reactive workflow outside the callback contract.
+- Emit custom per-iteration progress events.
+- Stop or redirect the workflow based on external signals.
+- Manage approvals, cancellation, or job states at the orchestration layer.
 
-Trong Spring AI 2.x, có thể tắt auto-registration của ToolCallingAdvisor cho một request bằng AdvisorParams.toolCallingAdvisorAutoRegister(false), sau đó đọc tool call từ ChatResponse và dùng ToolCallingManager để thực thi callback. Tuy nhiên, ToolCallback vẫn có hợp đồng call() đồng bộ. Nếu muốn thực thi Mono hoặc Future thật sự, cần tự quản lý dispatcher/loop bên ngoài ToolCallback thay vì mong ToolCallingManager unwrap publisher.
+In Spring AI 2.x, you can disable `ToolCallingAdvisor` auto-registration per request with `AdvisorParams.toolCallingAdvisorAutoRegister(false)`, then read tool calls from `ChatResponse` and invoke `ToolCallingManager` to run callbacks. However, `ToolCallback` still has a synchronous `call()` contract. If you want truly reactive `Mono` or `Future` execution, manage your own dispatcher/loop outside `ToolCallback` rather than expecting `ToolCallingManager` to unwrap publishers.
 
-Tự điều khiển loop làm ứng dụng chịu trách nhiệm quản lý lịch sử hội thoại, nối tool result, giới hạn số vòng, xử lý lỗi và observability. Chỉ chọn khi workflow thực sự cần mức kiểm soát đó.
+Driving the loop manually makes the application responsible for managing conversation history, appending tool results, enforcing loop limits, error handling, and observability. Only choose it when the workflow genuinely needs that level of control.
 
-## Những lỗi thường gặp
+## Common Mistakes
 
-- **Nhầm Flux<String> của chat với Flux<T> của tool:** một cái là stream phản hồi model, cái còn lại là publisher của dependency. Tool callback chuẩn không trả publisher.
-- **Cho rằng Spring AI tự subscribe Mono:** MethodToolCallback không tự subscribe hoặc unwrap reactive return type.
-- **Cho rằng Future sẽ được framework chờ:** Future và CompletableFuture không được tự động await để lấy tool result.
-- **Dùng subscribe() rồi trả “đã hoàn tất”:** tool result được trả trước khi công việc kết thúc, lỗi sau đó có thể bị mất.
-- **Dùng block() trên event loop:** có thể làm nghẽn toàn bộ request khác trên cùng event loop.
-- **Dùng Future.get() không timeout:** tool có thể giữ request và thread vô hạn.
-- **Cho rằng stream() khiến tool chạy song song:** streaming và concurrency là hai cơ chế độc lập.
-- **Dùng partial tool-call delta làm input:** mảnh arguments chưa chắc là JSON hợp lệ và chưa phải tool call hoàn chỉnh.
-- **Tạo thread không giới hạn cho tác vụ nền:** hệ thống có thể cạn tài nguyên khi nhiều request cùng gửi job.
-- **Retry thao tác ghi sau timeout mà không idempotency:** server có thể đã commit, dẫn đến dữ liệu hoặc giao dịch trùng.
-- **Tự điều khiển loop nhưng quên nối lịch sử:** model không nhận được tool result trước đó và có thể gọi lại tool hoặc trả lời sai.
+- **Confusing chat `Flux<String>` with tool `Flux<T>`:** one is the model response stream, the other is a dependency publisher. Standard tool callbacks do not return publishers.
+- **Assuming Spring AI auto-subscribes to `Mono`:** `MethodToolCallback` does not subscribe to or unwrap reactive return types.
+- **Assuming the framework awaits `Future`:** `Future` and `CompletableFuture` are not automatically awaited for tool results.
+- **Calling `subscribe()` and returning "done":** the tool result returns before the work finishes, and subsequent errors can be silently lost.
+- **Calling `block()` on the event loop:** can stall all other requests sharing that event loop.
+- **Calling `Future.get()` without a timeout:** a tool can hold requests and threads indefinitely.
+- **Assuming `stream()` runs tools in parallel:** streaming and concurrency are independent mechanisms.
+- **Using partial tool-call deltas as input:** argument fragments are unlikely to be valid JSON and are not complete tool calls.
+- **Creating unbounded threads for background jobs:** the system can exhaust resources when many requests submit jobs concurrently.
+- **Retrying write operations after timeout without idempotency:** the server may have already committed, causing duplicate data or transactions.
+- **Driving the loop manually but forgetting to append history:** the model never sees prior tool results and may repeat calls or answer inaccurately.
 
-## Kiểm thử streaming và kiểu trả về của tool
+## Testing Streaming and Tool Return Types
 
-Nên kiểm thử riêng endpoint streaming, tool callback và adapter bất đồng bộ.
+Test streaming endpoints, tool callbacks, and async adapters separately.
 
-Các trường hợp cần có:
+Cases to cover:
 
-- Endpoint trả Flux<String> và phát nội dung theo nhiều chunk.
-- Endpoint stream vẫn thực thi tool và gửi tool result về model trước khi phát câu trả lời cuối.
-- Tool method trả DTO được serialize đúng.
-- Method trả Mono/Flux/Future không được dùng như tool return type.
-- Partial ToolCallPart không kích hoạt callback.
-- Tool call hoàn chỉnh chỉ được thực thi một lần theo ID/lần gọi hợp lệ.
-- Dependency reactive được chuyển thành DTO có timeout.
-- Timeout và interruption được ánh xạ thành lỗi an toàn.
-- Background job trả JobAccepted ngay và trạng thái có thể tra cứu.
-- Hủy subscription không để lại tác vụ nền không được quản lý.
-- Nhiều request đồng thời không làm cạn bounded executor.
-- Thao tác ghi retry dùng cùng idempotency key.
+- Endpoint returns `Flux<String>` and emits content across multiple chunks.
+- Streaming endpoint still executes tools and feeds tool results back to the model before emitting the final answer.
+- Tool method returns a DTO that serializes properly.
+- Methods returning `Mono`/`Flux`/`Future` are not used as tool return types.
+- Partial `ToolCallPart` elements do not trigger callbacks.
+- Complete tool calls execute only once per valid ID/invocation.
+- Reactive dependencies convert into DTOs within bounded timeouts.
+- Timeouts and interruptions map to safe errors.
+- Background jobs return `JobAccepted` immediately and status can be queried.
+- Subscription cancellation leaves no unmanaged background tasks behind.
+- Concurrent requests do not exhaust the bounded executor.
+- Retried write operations reuse the same idempotency key.
 
-Ví dụ kiểm thử một endpoint stream với WebTestClient:
+Example test for a streaming endpoint using `WebTestClient`:
 
 ~~~java
 import org.springframework.test.web.reactive.server.FluxExchangeResult;
@@ -557,9 +557,9 @@ void shouldStreamChatContent() {
 }
 ~~~
 
-Test này xác minh endpoint thực sự phát chunk qua response stream. Nếu muốn xác minh toàn bộ câu trả lời, thay `thenCancel()` bằng các assertion cho nội dung cuối và `verifyComplete()`.
+This test verifies the endpoint actually emits chunks over the response stream. To verify the full answer, replace `thenCancel()` with assertions on final content and `verifyComplete()`.
 
-Ví dụ kiểm thử service chuyển reactive dependency thành DTO:
+Example test for a service converting a reactive dependency into a DTO:
 
 ~~~java
 @Test
@@ -579,34 +579,33 @@ void shouldReturnConcreteOrderStatus() {
 }
 ~~~
 
-Các ví dụ trên cần mock ChatClient/WebClient và cấu hình test context tương ứng với dự án. Với tool callback, kiểm tra ToolDefinition và kết quả String sau khi converter serialize DTO. Không cần gọi model thật chỉ để xác minh một tool method trả DTO đúng.
+These examples require mocking `ChatClient`/`WebClient` and configuring project-appropriate test contexts. For tool callbacks, verify `ToolDefinition` and the resulting `String` after the converter serializes the DTO. You do not need to call a real model just to verify that a tool method returns the expected DTO.
 
-## Checklist trước khi phát hành
+## Pre-Release Checklist
 
-- [ ] Đã phân biệt Flux chat output với kiểu trả về của tool.
-- [ ] Endpoint streaming dùng .stream().content() hoặc .stream().chatResponse() phù hợp.
-- [ ] Tool method trả DTO/giá trị được Spring AI hỗ trợ, không trả Mono, Flux hoặc Future.
-- [ ] FunctionToolCallback dùng Function/Supplier/Consumer/BiFunction đồng bộ.
-- [ ] Partial tool-call arguments không bị thực thi trước khi hoàn chỉnh.
-- [ ] Dependency reactive có adapter rõ ràng và timeout hữu hạn nếu cần kết quả cùng lượt.
-- [ ] Không block Reactor event loop.
-- [ ] Tác vụ dài dùng job ID hoặc workflow nền có quản lý.
-- [ ] Cancellation, retry và idempotency được thiết kế theo nghiệp vụ.
-- [ ] Concurrency có giới hạn và metric theo dõi.
-- [ ] Có test streaming, tool result, timeout và job status.
+- [ ] Distinguished chat output `Flux` from tool return types.
+- [ ] Streaming endpoints use `.stream().content()` or `.stream().chatResponse()` appropriately.
+- [ ] Tool methods return Spring AI-supported DTOs/values, never `Mono`, `Flux`, or `Future`.
+- [ ] `FunctionToolCallback` uses synchronous `Function`/`Supplier`/`Consumer`/`BiFunction`.
+- [ ] Partial tool-call arguments are never executed before completion.
+- [ ] Reactive dependencies have explicit adapters and bounded timeouts when same-turn results are required.
+- [ ] Reactor event loop is never blocked.
+- [ ] Long-running tasks use job IDs or managed background workflows.
+- [ ] Cancellation, retries, and idempotency are designed per business rules.
+- [ ] Concurrency is bounded and monitored with metrics.
+- [ ] Tests cover streaming, tool results, timeouts, and job status.
 
-## Ghi nhớ khi thiết kế
+## Design Takeaways
 
-ChatClient.stream() trả Flux của các chunk phản hồi model. Nó có thể stream nội dung văn bản, metadata và một số phần arguments của tool call trong khi model đang tạo phản hồi. ToolCallingAdvisor vẫn quản lý vòng gọi công cụ và chỉ thực thi tool call khi lời gọi đã hoàn chỉnh.
+`ChatClient.stream()` returns a `Flux` of model response chunks. It can stream text content, metadata, and parts of tool call arguments while the model generates a response. `ToolCallingAdvisor` still manages the tool calling loop and executes tool calls only once calls are complete.
 
-MethodToolCallback và FunctionToolCallback không tự subscribe Mono/Flux hoặc await Future/CompletableFuture. Tool chuẩn cần trả một giá trị cụ thể để converter biến thành String gửi lại model. Nếu dependency là reactive, hãy chuyển đổi có kiểm soát sang DTO đồng bộ với timeout và thread phù hợp; nếu tác vụ kéo dài, trả job ID và theo dõi qua workflow nền. Streaming chat, kiểu trả về của tool và concurrency phải được thiết kế như ba trách nhiệm riêng.
+`MethodToolCallback` and `FunctionToolCallback` do not automatically subscribe to `Mono`/`Flux` or await `Future`/`CompletableFuture`. Standard tools must return a concrete value for the converter to turn into a `String` sent back to the model. If a dependency is reactive, convert it in a controlled manner to a synchronous DTO with appropriate timeouts and threads; if a task is long-running, return a job ID and track it via a background workflow. Chat streaming, tool return types, and concurrency must be designed as three separate concerns.
 
-Các ví dụ vòng lặp trong bài nhắm Spring AI 2.1.0, nơi ChatClient dùng ToolCallingAdvisor để quản lý tool execution. Spring AI 1.x đặt vòng thực thi bên trong từng ChatModel, nhưng giới hạn kiểu trả về Mono, Flux, Future và CompletableFuture của tool vẫn được tài liệu hóa ở cả method-based và function-based tool.
+Loop examples in this lesson target Spring AI 2.1.0, where `ChatClient` uses `ToolCallingAdvisor` to manage tool execution. Spring AI 1.x placed the execution loop inside each `ChatModel`, yet the `Mono`, `Flux`, `Future`, and `CompletableFuture` return-type restrictions were still documented for both method-based and function-based tools.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 Reference — ChatClient Streaming](https://docs.spring.io/spring-ai/reference/api/chatclient.html)
-- [Spring AI 2.1.0 Reference — Tool Calling Loop và Streaming Tool Call Arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI 2.1.0 Reference — Tool Calling Loop and Streaming Tool Call Arguments](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 Reference — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
-- [Spring AI 1.0 Reference — Method và Function Tool Limitations](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)
-
+- [Spring AI 1.0 Reference — Method and Function Tool Limitations](https://docs.spring.io/spring-ai/reference/1.0/api/tools.html)

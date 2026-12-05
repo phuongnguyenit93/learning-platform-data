@@ -1,69 +1,69 @@
-# Ý nghĩa HTTP 200, 201, 202, 204 và 410 theo từng endpoint
+# HTTP 200, 201, 202, 204, and 410 Meanings by Endpoint
 
-Trong Open Service Broker API (OSB API), HTTP status code là một phần của hợp đồng giữa nền tảng và service broker. Cùng một mã có thể mang ý nghĩa khác nhau tùy endpoint và trạng thái thao tác. Ví dụ, `200 OK` có thể có nghĩa catalog đã được trả về, update đã hoàn tất, hoặc một DELETE đã xóa tài nguyên; `201 Created` dùng khi provision hoặc bind tạo ra tài nguyên mới; `202 Accepted` cho biết thao tác đang được xử lý bất đồng bộ; `410 Gone` được dùng trong những trường hợp tài nguyên cần xóa không còn tồn tại.
+In the Open Service Broker API (OSB API), the HTTP status code is part of the contract between the platform and the service broker. The same code can carry different meanings depending on the endpoint and operation state. For example, `200 OK` can mean the catalog was returned, an update completed, or a DELETE removed a resource; `201 Created` is used when provision or bind creates a new resource; `202 Accepted` indicates the operation is being processed asynchronously; `410 Gone` is used in cases where the resource to be deleted no longer exists.
 
-Một điểm dễ gây nhầm lẫn là `204 No Content`. Mã này hợp lệ trong HTTP nói chung khi thao tác thành công và không có response body, nhưng không phải mã thành công được OSB API v2.17 quy định cho các endpoint vòng đời được trình bày ở đây. Nền tảng OSB có thể xem các mã 2xx khác ngoài mã được đặc tả là thất bại. Vì vậy, broker cần chọn status theo đúng endpoint và trạng thái thực tế, không chỉ dựa vào ý nghĩa chung của HTTP.
+A common point of confusion is `204 No Content`. This code is valid in general HTTP when an operation succeeds and has no response body, but it is not a success code specified by OSB API v2.17 for the lifecycle endpoints covered here. An OSB platform may treat 2xx codes other than the specified ones as failures. Therefore, the broker must select status codes according to the specific endpoint and actual state, rather than relying solely on general HTTP meanings.
 
-Bài học này đặt các mã `200`, `201`, `202`, `204` và `410` vào từng endpoint của `SPRING_CLOUD_SERVICE_BROKER`, đồng thời giải thích cách trả response, xử lý retry, polling và tránh tạo tài nguyên mồ côi.
+This lesson places `200`, `201`, `202`, `204`, and `410` in the context of each `SPRING_CLOUD_SERVICE_BROKER` endpoint, while explaining how to return responses, handle retries, poll, and avoid creating orphaned resources.
 
-## 1. Vì sao phải hiểu status code theo endpoint?
+## 1. Why Understand Status Codes by Endpoint?
 
-Nền tảng là client của OSB API. Nó không suy luận ý định của broker từ nội dung log hoặc trạng thái nội bộ; nó quyết định bước tiếp theo dựa trên HTTP response và body theo hợp đồng giao thức.
+The platform is the client of the OSB API. It does not infer the broker's intent from log contents or internal state; it decides the next step based on the HTTP response and body according to the protocol contract.
 
-Ví dụ:
+For example:
 
-- Khi `GET /v2/catalog` trả `200 OK`, nền tảng đọc danh sách service và plan.
-- Khi `PUT /v2/service_instances/{instance_id}` trả `201 Created`, nền tảng hiểu instance mới đã được tạo.
-- Khi `PATCH /v2/service_instances/{instance_id}` trả `200 OK`, nền tảng hiểu thay đổi đã được áp dụng đồng bộ.
-- Khi `PUT` tạo binding trả `202 Accepted`, nền tảng bắt đầu polling endpoint `last_operation` của binding.
-- Khi `DELETE` service instance trả `410 Gone`, nền tảng hiểu instance không còn tồn tại và có thể quên resource đó.
+- When `GET /v2/catalog` returns `200 OK`, the platform reads the list of services and plans.
+- When `PUT /v2/service_instances/{instance_id}` returns `201 Created`, the platform understands a new instance has been created.
+- When `PATCH /v2/service_instances/{instance_id}` returns `200 OK`, the platform understands the changes have been applied synchronously.
+- When `PUT` to create a binding returns `202 Accepted`, the platform starts polling the binding's `last_operation` endpoint.
+- When `DELETE` on a service instance returns `410 Gone`, the platform understands the instance no longer exists and can forget that resource.
 
-Nếu broker trả một mã không đúng hợp đồng, nền tảng có thể đánh dấu thao tác thất bại, thử lại, giữ lại resource record hoặc thực hiện orphan mitigation. Một thao tác đã thành công ở provider vẫn có thể bị nền tảng xem là thất bại nếu broker trả sai HTTP status.
+If the broker returns a code that violates the contract, the platform may mark the operation as failed, retry, retain stale resource records, or trigger orphan mitigation. An operation that succeeded at the provider can still be treated as failed by the platform if the broker returns the wrong HTTP status.
 
-## 2. Bảng ý nghĩa nhanh của năm mã
+## 2. Quick Reference Table of the Five Codes
 
-| Mã | Ý nghĩa trong OSB API | Cách hiểu vận hành |
+| Code | Meaning in OSB API | Operational interpretation |
 |---|---|---|
-| `200 OK` | Request được xử lý thành công theo endpoint; thường là thao tác đồng bộ hoặc kết quả đọc | Kết quả đã sẵn sàng để nền tảng sử dụng |
-| `201 Created` | Provision hoặc binding mới được tạo thành công | Resource mới đã được tạo; response có thể chứa metadata, dashboard URL hoặc credentials theo endpoint |
-| `202 Accepted` | Thao tác được chấp nhận và đang diễn ra bất đồng bộ | Chưa được coi là hoàn tất; nền tảng cần polling `last_operation` |
-| `204 No Content` | HTTP chung: request thành công nhưng không có body | Không phải mã thành công OSB được quy định cho các endpoint trong bài; không dùng thay `200` hoặc `201` |
-| `410 Gone` | Resource cần xóa không còn tồn tại; hoặc kết quả polling của một thao tác xóa bất đồng bộ đã đạt trạng thái được quên resource | Nền tảng có thể bỏ resource khỏi registry theo đúng ngữ cảnh delete |
+| `200 OK` | Request processed successfully for the endpoint; typically a synchronous operation or read result | The result is ready for the platform to use |
+| `201 Created` | New provision or binding created successfully | A new resource has been created; the response may include metadata, dashboard URL, or credentials depending on the endpoint |
+| `202 Accepted` | Operation accepted and running asynchronously | Not yet considered complete; the platform must poll `last_operation` |
+| `204 No Content` | General HTTP: request succeeded with no body | Not a specified OSB success code for the endpoints in this lesson; do not use in place of `200` or `201` |
+| `410 Gone` | The resource to delete no longer exists; or the polling result of an asynchronous delete has reached the state where the resource can be forgotten | The platform can remove the resource from its registry in the proper delete context |
 
-Các mã này không thể hoán đổi tùy ý. Đặc biệt, `202` không có nghĩa tài nguyên đã sẵn sàng; `201` không phải mã cho update; `410` không phải cách trả lời chung cho mọi GET không tìm thấy; và `204` không thể thay thế response body rỗng `{}` với status `200` khi OSB yêu cầu như vậy.
+These codes are not arbitrarily interchangeable. In particular, `202` does not mean the resource is ready; `201` is not a code for update; `410` is not a generic response for every missing GET; and `204` cannot replace an empty response body `{}` with status `200` when OSB requires it.
 
-## 3. `200 OK`: kết quả thành công đồng bộ hoặc đọc dữ liệu
+## 3. `200 OK`: Synchronous Success or Reading Data
 
-`200 OK` thường được dùng khi broker đã hoàn tất xử lý trong thời gian của HTTP request hoặc khi endpoint trả về dữ liệu hiện có. Trong OSB API, response body phụ thuộc endpoint.
+`200 OK` is typically used when the broker finishes processing within the duration of the HTTP request or when the endpoint returns existing data. In the OSB API, the response body depends on the endpoint.
 
-Các trường hợp tiêu biểu:
+Typical cases:
 
-- `GET /v2/catalog`: trả catalog JSON.
-- `GET /v2/service_instances/{instance_id}`: trả thông tin instance nếu catalog khai báo `instances_retrievable=true`.
-- `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}`: trả binding nếu catalog khai báo `bindings_retrievable=true`.
-- `GET .../last_operation`: trả trạng thái operation như `in progress`, `succeeded` hoặc `failed`.
-- `PATCH` update instance: trả `200` khi thay đổi đã được áp dụng hoặc request không tạo ra thay đổi nào.
-- `DELETE` deprovision hoặc unbind: trả `200` khi tài nguyên đã được xóa đồng bộ.
+- `GET /v2/catalog`: returns the catalog JSON.
+- `GET /v2/service_instances/{instance_id}`: returns instance details if the catalog declares `instances_retrievable=true`.
+- `GET /v2/service_instances/{instance_id}/service_bindings/{binding_id}`: returns the binding if the catalog declares `bindings_retrievable=true`.
+- `GET .../last_operation`: returns operation state such as `in progress`, `succeeded`, or `failed`.
+- `PATCH` update instance: returns `200` when changes have been applied or the request produces no changes.
+- `DELETE` deprovision or unbind: returns `200` when the resource has been deleted synchronously.
 
-Với provision và bind, `200` có ý nghĩa hẹp hơn: nó có thể được dùng cho request lặp mà resource đã tồn tại, hoàn tất và có cùng attributes/parameters như request hiện tại. Nó không thay thế `201 Created` khi broker vừa tạo resource mới.
+For provision and bind, `200` has a narrower meaning: it can be used for a repeated request where the resource already exists, is complete, and has the exact same attributes/parameters as the current request. It does not replace `201 Created` when the broker has just created a new resource.
 
-### Response body của `200`
+### Response Body of `200`
 
-Không có quy tắc “mọi `200` đều phải có JSON” hoặc “mọi `200` đều body rỗng”. Ví dụ:
+There is no rule that "every `200` must have JSON data" or "every `200` has an empty body." For example:
 
-- Catalog và GET resource cần body chứa dữ liệu.
-- Update đồng bộ và DELETE đồng bộ thường dùng body object rỗng `{}` theo đặc tả endpoint.
-- `last_operation` cần body có `state`.
-- Provision lặp không thay đổi có thể trả response model provision.
-- Bind lặp với cùng parameters trả binding response tương ứng, bao gồm credentials nếu broker hỗ trợ tạo credentials.
+- Catalog and GET resource endpoints require a body containing data.
+- Synchronous update and synchronous DELETE typically use an empty JSON object `{}` per the endpoint specification.
+- `last_operation` requires a body containing `state`.
+- An unchanged repeated provision may return the provision response model.
+- A repeated bind with the same parameters returns the corresponding binding response, including credentials if the broker supports generating credentials.
 
-Vì vậy, khi cài đặt controller hoặc response adapter, hãy xem cả status và schema body của endpoint.
+Therefore, when implementing controllers or response adapters, check both the status and the endpoint's body schema.
 
-## 4. `201 Created`: provision hoặc bind tạo resource mới
+## 4. `201 Created`: Provision or Bind Creates a New Resource
 
-`201 Created` cho nền tảng biết broker đã tạo resource mới do request hiện tại. Trong OSB API v2.17, hai luồng vòng đời chính dùng mã này là provision service instance và tạo service binding.
+`201 Created` informs the platform that the broker created a new resource as a result of the current request. In OSB API v2.17, the two primary lifecycle flows using this code are provisioning a service instance and creating a service binding.
 
-### Provision service instance
+### Provisioning a Service Instance
 
 Request:
 
@@ -85,7 +85,7 @@ Content-Type: application/json
 }
 ```
 
-Nếu database được tạo và broker đã xác nhận tài nguyên sẵn sàng đồng bộ, response là:
+If the database is created and the broker has confirmed the resource is ready synchronously, the response is:
 
 ```http
 HTTP/1.1 201 Created
@@ -98,11 +98,11 @@ Content-Type: application/json
 }
 ```
 
-`201` phải phản ánh rằng instance đã được provision. Nếu provider mới chỉ tiếp nhận job hoặc tài nguyên vẫn đang khởi tạo, broker không được giả vờ hoàn tất bằng `201`; cần dùng `202` nếu request chấp nhận async và broker có hỗ trợ.
+`201` must reflect that the instance has been provisioned. If the provider has only accepted a job or the resource is still initializing, the broker must not pretend completion with `201`; it must use `202` if the request accepts async and the broker supports it.
 
-### Tạo service binding
+### Creating a Service Binding
 
-Khi broker tạo credential mới cho một binding, response thành công đồng bộ dùng `201 Created`:
+When the broker creates new credentials for a binding, the synchronous success response uses `201 Created`:
 
 ```http
 HTTP/1.1 201 Created
@@ -121,21 +121,21 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng dùng thông tin này để cung cấp service binding cho consumer. Broker phải bảo vệ credentials và chỉ trả chúng trong response phù hợp.
+The platform uses this information to supply the service binding to the consumer. The broker must protect credentials and return them only in the appropriate responses.
 
-### Khi nào không dùng `201`?
+### When Not to Use `201`?
 
-- Update instance không tạo instance mới, nên dùng `200` khi đồng bộ hoặc `202` khi đang xử lý nền.
-- Deprovision và unbind là thao tác xóa, dùng `200` khi hoàn tất đồng bộ hoặc `202` khi đang xóa bất đồng bộ.
-- Request provision/bind lặp với cùng attributes và resource đã tồn tại có thể dùng `200` theo điều kiện đặc tả, không tạo mới lần nữa.
+- Updating an instance does not create a new instance, so use `200` when synchronous or `202` when processing in the background.
+- Deprovision and unbind are delete operations; use `200` when completed synchronously or `202` when deleting asynchronously.
+- Repeated provision/bind requests with identical attributes where the resource already exists can use `200` under the specification's conditions, rather than creating it anew.
 
-## 5. `202 Accepted`: request được tiếp nhận, thao tác chưa hoàn tất
+## 5. `202 Accepted`: Request Accepted, Operation Not Yet Complete
 
-`202 Accepted` là response thành công ban đầu cho thao tác bất đồng bộ. Nó có nghĩa broker đã nhận và ghi nhận công việc, không có nghĩa tài nguyên đã sẵn sàng hoặc credential đã được cấp.
+`202 Accepted` is the initial success response for an asynchronous operation. It means the broker has received and recorded the work, not that the resource is ready or credentials have been issued.
 
-OSB API yêu cầu query parameter `accepts_incomplete=true` trong request trước khi broker trả response bất đồng bộ. Nếu broker chỉ có thể xử lý một thao tác theo kiểu async nhưng request không chấp nhận async, broker phải trả `422 Unprocessable Entity` với error code `AsyncRequired`.
+The OSB API requires the query parameter `accepts_incomplete=true` in the request before the broker can return an asynchronous response. If the broker can only process an operation asynchronously but the request does not accept async, the broker must return `422 Unprocessable Entity` with error code `AsyncRequired`.
 
-Ví dụ request:
+Example request:
 
 ```http
 PUT /v2/service_instances/instance-42?service_id=postgres-service&plan_id=production&accepts_incomplete=true HTTP/1.1
@@ -156,13 +156,13 @@ Content-Type: application/json
 }
 ```
 
-Nền tảng dùng operation ID để gọi `last_operation`. Broker cần lưu operation state bền vững trước khi trả `202`, vì kết nối HTTP sẽ kết thúc trong khi worker tiếp tục xử lý.
+The platform uses the operation ID to call `last_operation`. The broker must durably persist the operation state before returning `202`, because the HTTP connection ends while the worker continues processing.
 
-### Các thao tác có thể dùng `202`
+### Operations That Can Use `202`
 
-Theo OSB API v2.17, provision, update và deprovision có cơ chế async; binding và unbinding cũng có cơ chế async khi nền tảng gửi `accepts_incomplete=true` và broker triển khai hỗ trợ tương ứng. Do đó không nên mặc định rằng binding hoặc unbinding luôn phải đồng bộ.
+In OSB API v2.17, provision, update, and deprovision support async mechanisms; binding and unbinding also support async mechanisms when the platform sends `accepts_incomplete=true` and the broker implements support for them. Therefore, do not assume binding or unbinding must always be synchronous.
 
-| Endpoint | Điều kiện async | Endpoint polling |
+| Endpoint | Async condition | Polling endpoint |
 |---|---|---|
 | `PUT /v2/service_instances/{id}` | `accepts_incomplete=true` | `/v2/service_instances/{id}/last_operation` |
 | `PATCH /v2/service_instances/{id}` | `accepts_incomplete=true` | `/v2/service_instances/{id}/last_operation` |
@@ -170,15 +170,15 @@ Theo OSB API v2.17, provision, update và deprovision có cơ chế async; bindi
 | `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` | `accepts_incomplete=true` | `.../service_bindings/{binding_id}/last_operation` |
 | `DELETE /v2/service_instances/{id}/service_bindings/{binding_id}` | `accepts_incomplete=true` | `.../service_bindings/{binding_id}/last_operation` |
 
-Với response `202` cho bind, broker không trả credentials trong response ban đầu. Nền tảng đợi operation thành công rồi lấy binding information theo endpoint fetch binding nếu được hỗ trợ, hoặc theo cơ chế mà phiên bản API và nền tảng sử dụng.
+With a `202` response for bind, the broker does not return credentials in the initial response. The platform waits for the operation to succeed and then fetches the binding information via the fetch binding endpoint if supported, or via the mechanism used by the API version and platform.
 
-## 6. `204 No Content`: vì sao không dùng thay `200` trong OSB?
+## 6. `204 No Content`: Why Is It Not Used Instead of `200` in OSB?
 
-Theo ngữ nghĩa HTTP chung, `204 No Content` biểu thị request đã được xử lý thành công và response không có body. Điều đó có vẻ phù hợp với một số thao tác DELETE hoặc update không cần trả dữ liệu.
+In general HTTP semantics, `204 No Content` indicates that the request succeeded and there is no response body. That might seem suitable for certain DELETE or update operations that do not need to return data.
 
-Tuy nhiên, OSB API quy định status code cụ thể cho từng endpoint. Bảng diễn giải phản hồi của nền tảng nêu rõ các mã thành công được hỗ trợ: `200`, `201` và `202` theo loại thao tác. Các mã 2xx khác, bao gồm `204`, được xem là response không hợp lệ/thất bại cho provision, deprovision, binding, unbinding và update.
+However, the OSB API specifies exact status codes for each endpoint. The platform response interpretation table clearly states the supported success codes: `200`, `201`, and `202` depending on the operation type. Other 2xx codes, including `204`, are treated as invalid/failed responses for provision, deprovision, binding, unbinding, and update.
 
-Ví dụ không đúng:
+Incorrect example:
 
 ```http
 DELETE /v2/service_instances/instance-42?service_id=postgres-service&plan_id=standard HTTP/1.1
@@ -188,7 +188,7 @@ DELETE /v2/service_instances/instance-42?service_id=postgres-service&plan_id=sta
 HTTP/1.1 204 No Content
 ```
 
-Dù provider đã xóa database, nền tảng OSB có thể xem response `204` là thất bại và tiếp tục giữ service instance trong registry hoặc thực hiện xử lý orphan. Cách đúng khi xóa đồng bộ là:
+Even though the provider deleted the database, an OSB platform may treat the `204` response as a failure and continue keeping the service instance in its registry or execute orphan handling. The correct approach for synchronous deletion is:
 
 ```http
 HTTP/1.1 200 OK
@@ -199,20 +199,20 @@ Content-Type: application/json
 {}
 ```
 
-Không nên chọn `204` chỉ vì body rỗng. Hãy tuân thủ status code và response body mà endpoint OSB quy định.
+Do not choose `204` merely because the body is empty. Adhere to the status code and response body specified by the OSB endpoint.
 
-## 7. `410 Gone`: resource không còn tồn tại trong thao tác xóa
+## 7. `410 Gone`: Resource No Longer Exists During Delete Operations
 
-`410 Gone` được OSB API dùng để báo rằng service instance hoặc service binding cần xóa không tồn tại. Đây là tình huống khác với một lỗi provider tạm thời hoặc request sai cấu trúc.
+`410 Gone` is used by the OSB API to indicate that the service instance or service binding to be deleted does not exist. This is distinct from a temporary provider failure or a malformed request.
 
-### DELETE service binding
+### DELETE Service Binding
 
 ```http
 DELETE /v2/service_instances/instance-42/service_bindings/binding-7?service_id=postgres-service&plan_id=standard HTTP/1.1
 X-Broker-API-Version: 2.17
 ```
 
-Nếu binding không tồn tại, broker trả:
+If the binding does not exist, the broker returns:
 
 ```http
 HTTP/1.1 410 Gone
@@ -225,9 +225,9 @@ Content-Type: application/json
 }
 ```
 
-### DELETE service instance
+### DELETE Service Instance
 
-Nếu instance không tồn tại:
+If the instance does not exist:
 
 ```http
 HTTP/1.1 410 Gone
@@ -240,187 +240,187 @@ Content-Type: application/json
 }
 ```
 
-Trong cả hai trường hợp, nền tảng có thể xem mục tiêu xóa đã đạt được và quên resource đó. Đây là tính chất quan trọng giúp retry DELETE có thể kết thúc an toàn khi resource đã được xóa bởi lần gọi trước hoặc đã bị loại bỏ ngoài luồng.
+In both cases, the platform can consider the deletion goal achieved and forget the resource. This is an important property that allows DELETE retries to finish safely when the resource was already deleted by a previous call or removed out-of-band.
 
-### Không dùng `410` thay cho `404` ở mọi endpoint
+### Do Not Use `410` Instead of `404` on All Endpoints
 
-`GET` service instance hoặc `GET` service binding khi không tìm thấy thường phải trả `404 Not Found` theo endpoint. `410` dành cho các trường hợp xóa được đặc tả và polling của thao tác xóa bất đồng bộ. Không nên dùng `410` cho catalog, update hoặc fetch chỉ vì dữ liệu không có.
+`GET` service instance or `GET` service binding when not found must generally return `404 Not Found` per the endpoint specification. `410` is reserved for specified delete cases and polling of asynchronous delete operations. Do not use `410` for catalog, update, or fetch simply because data is missing.
 
-## 8. `410 Gone` trên endpoint `last_operation`
+## 8. `410 Gone` on the `last_operation` Endpoint
 
-`last_operation` có quy tắc riêng. Khi nền tảng polling một thao tác delete bất đồng bộ, broker có thể trả `410 Gone` để nói rằng resource đã bị xóa và nền tảng nên quên resource.
+`last_operation` has specific rules. When the platform polls an asynchronous delete operation, the broker can return `410 Gone` to state that the resource has been deleted and the platform should forget the resource.
 
-Ví dụ deprovision đang chạy:
+Example of an ongoing deprovision:
 
-1. Nền tảng gửi `DELETE /v2/service_instances/instance-42?...&accepts_incomplete=true`.
-2. Broker trả `202 Accepted` cùng operation ID.
-3. Nền tảng gọi `GET /v2/service_instances/instance-42/last_operation`.
-4. Khi tài nguyên đã được thu hồi, broker có thể trả `410 Gone` theo quy tắc polling async delete.
+1. The platform sends `DELETE /v2/service_instances/instance-42?...&accepts_incomplete=true`.
+2. The broker returns `202 Accepted` along with an operation ID.
+3. The platform calls `GET /v2/service_instances/instance-42/last_operation`.
+4. Once the resource has been reclaimed, the broker can return `410 Gone` per the async delete polling rules.
 
-Đối với thao tác create hoặc update, `410 Gone` trên `last_operation` không phải response hợp lệ để báo hoàn tất. Nền tảng có thể coi đó là response không hợp lệ và tiếp tục polling đến khi nhận trạng thái đúng hoặc hết thời gian polling.
+For create or update operations, `410 Gone` on `last_operation` is not a valid response to signal completion. The platform may treat it as an invalid response and keep polling until it receives a valid state or polling times out.
 
-Đối với binding, endpoint polling là `/v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation`. `410` chỉ phù hợp trong ngữ cảnh unbind bất đồng bộ, không phải binding đang được tạo.
+For bindings, the polling endpoint is `/v2/service_instances/{instance_id}/service_bindings/{binding_id}/last_operation`. `410` is only appropriate in the context of asynchronous unbinding, not for a binding being created.
 
-## 9. Bảng status code theo endpoint
+## 9. Status Code Table by Endpoint
 
-Bảng dưới đây tóm tắt các status quan trọng trong OSB API v2.17. Những mã ngoài năm mã chính cũng được nêu khi cần để hiểu đầy đủ quyết định của broker.
+The table below summarizes the key statuses in OSB API v2.17. Codes outside the five primary ones are also noted where needed to understand broker decisions fully.
 
-| Endpoint | Thành công đồng bộ | Thành công bất đồng bộ | `410 Gone` | Ghi chú |
+| Endpoint | Synchronous success | Asynchronous success | `410 Gone` | Notes |
 |---|---|---|---|---|
-| `GET /v2/catalog` | `200` | Không áp dụng | Không dùng | Body là catalog |
-| `PUT /v2/service_instances/{id}` provision | `201` khi tạo mới; `200` khi resource đã provision và parameters giống hệt trong điều kiện đặc tả | `202` | Không dùng cho provision | `409` nếu cùng ID nhưng attributes khác |
-| `PATCH /v2/service_instances/{id}` update | `200` | `202` | Không dùng | `422` nếu thay đổi không hỗ trợ hoặc trạng thái không cho phép |
-| `DELETE /v2/service_instances/{id}` deprovision | `200` | `202` | `410` nếu instance không tồn tại | `200` body `{}`; `202` có operation tùy chọn |
-| `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` bind | `201` khi tạo mới; `200` khi binding đã tồn tại và parameters giống hệt | `202` | Không dùng cho bind | `409` nếu cùng ID nhưng parameters khác |
-| `DELETE /v2/service_instances/{id}/service_bindings/{binding_id}` unbind | `200` | `202` | `410` nếu binding không tồn tại | `200` body `{}` |
-| `GET .../last_operation` instance | `200` | Không áp dụng | Chỉ cho async delete | Body có `state` |
-| `GET .../service_bindings/{id}/last_operation` | `200` | Không áp dụng | Chỉ cho async unbind | Body có `state` |
-| `GET /v2/service_instances/{id}` | `200` | Không áp dụng | Không dùng | `404` nếu không tồn tại hoặc provision còn chạy |
-| `GET /v2/service_instances/{id}/service_bindings/{binding_id}` | `200` | Không áp dụng | Không dùng | `404` nếu binding không tồn tại hoặc bind còn chạy |
+| `GET /v2/catalog` | `200` | Not applicable | Not used | Body is the catalog |
+| `PUT /v2/service_instances/{id}` provision | `201` when newly created; `200` when already provisioned with identical parameters per spec conditions | `202` | Not used for provision | `409` if same ID but different attributes |
+| `PATCH /v2/service_instances/{id}` update | `200` | `202` | Not used | `422` if change unsupported or state disallowed |
+| `DELETE /v2/service_instances/{id}` deprovision | `200` | `202` | `410` if instance does not exist | `200` body `{}`; `202` has optional operation |
+| `PUT /v2/service_instances/{id}/service_bindings/{binding_id}` bind | `201` when newly created; `200` when binding already exists with identical parameters | `202` | Not used for bind | `409` if same ID but different parameters |
+| `DELETE /v2/service_instances/{id}/service_bindings/{binding_id}` unbind | `200` | `202` | `410` if binding does not exist | `200` body `{}` |
+| `GET .../last_operation` instance | `200` | Not applicable | Only for async delete | Body contains `state` |
+| `GET .../service_bindings/{id}/last_operation` | `200` | Not applicable | Only for async unbind | Body contains `state` |
+| `GET /v2/service_instances/{id}` | `200` | Not applicable | Not used | `404` if non-existent or provision still in progress |
+| `GET /v2/service_instances/{id}/service_bindings/{binding_id}` | `200` | Not applicable | Not used | `404` if binding non-existent or bind still in progress |
 
-`204` không xuất hiện trong cột thành công vì OSB API không định nghĩa nó là response thành công cho các endpoint này.
+`204` does not appear in the success column because the OSB API does not define it as a success response for these endpoints.
 
-## 10. Provision: phân biệt `200`, `201`, `202` và `409`
+## 10. Provision: Distinguishing `200`, `201`, `202`, and `409`
 
-Provision dùng `PUT` vì nền tảng định danh trước service instance. Broker cần xử lý idempotency theo `instance_id` và nội dung yêu cầu.
+Provision uses `PUT` because the platform pre-assigns the service instance identifier. The broker must handle idempotency by `instance_id` and request content.
 
-| Tình huống | Response |
+| Scenario | Response |
 |---|---|
-| Instance được tạo mới và hoàn tất đồng bộ | `201 Created` |
-| Instance đã tồn tại, provision hoàn tất và parameters giống hệt request | `200 OK` trong synchronous mode theo điều kiện đặc tả |
-| Instance đang được provision | `202 Accepted`, cùng operation ban đầu khi request được gửi lại |
-| Cùng instance ID nhưng attributes khác | `409 Conflict` |
-| Broker chỉ hỗ trợ async nhưng request không có `accepts_incomplete=true` | `422 Unprocessable Entity`, `error=AsyncRequired` |
+| Instance newly created and completed synchronously | `201 Created` |
+| Instance already exists, provision completed, and parameters match the request identically | `200 OK` in synchronous mode per specification conditions |
+| Instance is currently being provisioned | `202 Accepted`, with the original operation when the request is resent |
+| Same instance ID but different attributes | `409 Conflict` |
+| Broker supports only async but request lacks `accepts_incomplete=true` | `422 Unprocessable Entity`, `error=AsyncRequired` |
 
-Không trả `201` cho request retry nếu instance đã được tạo từ lần trước. Cũng không trả `200` khi instance vẫn đang provision. Nếu request lặp trong lúc operation chưa hoàn tất, trả `202` và giữ operation ID ban đầu.
+Do not return `201` for a retried request if the instance was already created on a previous attempt. Also do not return `200` while the instance is still provisioning. If a request is repeated while the operation is still incomplete, return `202` and keep the original operation ID.
 
-## 11. Update: `200` khi thay đổi đã áp dụng, `202` khi đang chạy
+## 11. Update: `200` When Changes Are Applied, `202` When In Progress
 
-Update dùng `PATCH /v2/service_instances/{instance_id}`. Khi broker đã áp dụng thay đổi hoặc request không làm thay đổi trạng thái, response đồng bộ là `200 OK` với body `{}`.
+Update uses `PATCH /v2/service_instances/{instance_id}`. When the broker has applied the changes or the request results in no state change, the synchronous response is `200 OK` with body `{}`.
 
-Nếu resize database, migrate dữ liệu hoặc thay đổi plan đang được thực hiện, broker trả `202 Accepted` khi request có `accepts_incomplete=true`. Nền tảng tiếp tục polling instance `last_operation`.
+If database resizing, data migration, or a plan change is being performed asynchronously, the broker returns `202 Accepted` when the request includes `accepts_incomplete=true`. The platform continues polling the instance's `last_operation`.
 
-Update không dùng `201 Created` vì không tạo một service instance mới. Nó cũng không dùng `204` chỉ vì response không có dữ liệu. Nếu request không thể được thực hiện theo trạng thái hiện tại hoặc plan không hỗ trợ chuyển đổi, trả lỗi theo đặc tả như `422 Unprocessable Entity`, không giả vờ thành công.
+Update does not use `201 Created` because it does not create a new service instance. Nor does it use `204` simply because the response carries no data. If the request cannot be executed given the current state or the plan does not support the transition, return an error per the spec such as `422 Unprocessable Entity`, rather than pretending success.
 
-Khi update bất đồng bộ thất bại, `last_operation` trả `200 OK` với body state `failed`; status `200` ở đây có nghĩa truy vấn trạng thái thành công, không có nghĩa update nghiệp vụ thành công. Sự khác biệt giữa HTTP status và trường `state` là rất quan trọng.
+When an asynchronous update fails, `last_operation` returns `200 OK` with a body state of `failed`; status `200` here means the status query succeeded, not that the business update succeeded. The distinction between the HTTP status and the `state` field is critical.
 
-## 12. Bind: `201` tạo mới, `200` tái sử dụng, `202` chờ hoàn tất
+## 12. Bind: `201` New Creation, `200` Reuse, `202` Pending Completion
 
-Binding có thể tạo credential hoặc cấp quyền truy cập. Vì vậy response `201` hoặc `200` thường chứa `credentials` và các trường đặc thù phù hợp với service.
+Binding can create credentials or grant access permissions. Therefore, a `201` or `200` response typically contains `credentials` and service-specific fields.
 
-- Dùng `201 Created` nếu binding mới được tạo bởi request hiện tại.
-- Dùng `200 OK` nếu binding đã tồn tại, đã hoàn tất và parameters giống hệt request; trường hợp này chỉ hợp lệ cho thao tác đồng bộ.
-- Dùng `202 Accepted` nếu binding đang được tạo bất đồng bộ; response phải chứa cùng operation ID khi request được gửi lại và không trả credentials trước khi hoàn tất.
-- Dùng `409 Conflict` nếu binding ID đã tồn tại hoặc đang được tạo nhưng parameters khác.
+- Use `201 Created` if a new binding was created by the current request.
+- Use `200 OK` if the binding already exists, is complete, and has parameters identical to the request; this case is only valid for synchronous operations.
+- Use `202 Accepted` if the binding is being created asynchronously; the response must include the same operation ID when the request is resent and must not return credentials before completion.
+- Use `409 Conflict` if the binding ID already exists or is being created but with different parameters.
 
-Sau khi async binding thành công, nền tảng có thể fetch binding nếu broker công bố `bindings_retrievable=true`; credentials phải được cung cấp theo hợp đồng để consumer sử dụng service.
+After an async binding succeeds, the platform can fetch the binding if the broker advertises `bindings_retrievable=true`; credentials must be provided according to the contract for consumers to use the service.
 
-## 13. Unbind và deprovision: `200`, `202`, `410`
+## 13. Unbind and Deprovision: `200`, `202`, `410`
 
-Hai thao tác DELETE đều có thể hoàn tất đồng bộ hoặc bất đồng bộ.
+Both DELETE operations can complete synchronously or asynchronously.
 
 ### Unbind
 
-- `200 OK`: binding đã được xóa và quyền/credential gắn với binding đã được thu hồi.
-- `202 Accepted`: unbind đang chạy; nền tảng polling binding `last_operation`.
-- `410 Gone`: binding không tồn tại.
+- `200 OK`: binding has been deleted and permissions/credentials associated with the binding have been revoked.
+- `202 Accepted`: unbind is in progress; the platform polls the binding's `last_operation`.
+- `410 Gone`: binding does not exist.
 
 ### Deprovision
 
-- `200 OK`: service instance đã được xóa và tài nguyên broker tạo trong provision đã được thu hồi.
-- `202 Accepted`: deprovision đang chạy; nền tảng polling instance `last_operation`.
-- `410 Gone`: instance không tồn tại.
+- `200 OK`: service instance has been deleted and resources created by the broker during provision have been reclaimed.
+- `202 Accepted`: deprovision is in progress; the platform polls the instance's `last_operation`.
+- `410 Gone`: instance does not exist.
 
-Với cả hai DELETE, không trả `200` khi provider mới tiếp nhận lệnh xóa nhưng chưa hoàn tất nếu broker không thể bảo đảm kết quả đồng bộ. Khi đó phải dùng `202` nếu nền tảng chấp nhận async. Không trả `204` thay cho `200`.
+For both DELETE operations, do not return `200` when the provider has only accepted the deletion command and has not finished if the broker cannot guarantee a synchronous result. In that case, use `202` if the platform accepts async. Do not return `204` instead of `200`.
 
-## 14. Polling `last_operation`: HTTP `200` không có nghĩa operation succeeded
+## 14. Polling `last_operation`: HTTP `200` Does Not Mean Operation Succeeded
 
-Đây là nguồn nhầm lẫn thường gặp nhất. Endpoint polling có thể trả `200 OK` trong cả ba trạng thái:
+This is the most common source of confusion. The polling endpoint can return `200 OK` for all three states:
 
 ```json
 {
   "state": "in progress",
-  "description": "Đang khởi tạo database"
+  "description": "Initializing database"
 }
 ```
 
 ```json
 {
   "state": "succeeded",
-  "description": "Database đã sẵn sàng"
+  "description": "Database is ready"
 }
 ```
 
 ```json
 {
   "state": "failed",
-  "description": "Provider từ chối do hết quota"
+  "description": "Provider rejected due to quota exhaustion"
 }
 ```
 
-HTTP `200` ở đây chỉ xác nhận broker đã xử lý thành công request đọc trạng thái. Nền tảng quyết định operation thành công hay thất bại dựa trên JSON `state`.
+HTTP `200` here only confirms that the broker successfully processed the status read request. The platform determines whether the operation succeeded or failed based on the JSON `state`.
 
-| HTTP response | Body `state` | Ý nghĩa |
+| HTTP response | Body `state` | Meaning |
 |---|---|---|
-| `200` | `in progress` | Tiếp tục polling |
-| `200` | `succeeded` | Dừng polling, operation thành công |
-| `200` | `failed` | Dừng polling, operation thất bại; có thể cần orphan mitigation |
-| `410` | Không có body trạng thái | Chỉ dùng trong polling async delete theo điều kiện đặc tả |
-| `404` | Error | Instance/binding được poll không tồn tại |
+| `200` | `in progress` | Continue polling |
+| `200` | `succeeded` | Stop polling, operation succeeded |
+| `200` | `failed` | Stop polling, operation failed; orphan mitigation may be needed |
+| `410` | No status body | Used only during async delete polling per spec conditions |
+| `404` | Error | Polled instance/binding does not exist |
 
-Broker nên giữ operation state đủ lâu để nền tảng có thể hỏi lại sau khi nhận `succeeded` hoặc `failed`. Có thể dùng `Retry-After` để hướng dẫn khoảng thời gian polling khi state còn `in progress`.
+The broker should retain operation state long enough for the platform to query it again after receiving `succeeded` or `failed`. `Retry-After` can be used to guide polling intervals while the state is still `in progress`.
 
-## 15. Error response và các mã không phải thành công
+## 15. Error Responses and Non-Success Codes
 
-Ngoài các mã trong tiêu đề bài, một số mã lỗi thường gặp:
+In addition to the codes in the article title, several error codes are commonly encountered:
 
-| HTTP status | Tình huống | Ý nghĩa |
+| HTTP status | Scenario | Meaning |
 |---|---|---|
-| `400 Bad Request` | Thiếu field bắt buộc, body malformed hoặc request không hợp lệ | Nền tảng cần sửa request |
-| `401 Unauthorized` | Authentication không hợp lệ | Kiểm tra thông tin xác thực broker/platform |
-| `404 Not Found` | GET resource hoặc polling resource không tồn tại theo endpoint | Không tìm thấy đối tượng được truy vấn |
-| `409 Conflict` | Provision/bind cùng ID nhưng attributes khác hoặc trạng thái xung đột theo endpoint | Không thể áp dụng request với trạng thái hiện tại |
-| `422 Unprocessable Entity` | AsyncRequired, ConcurrencyError, plan/parameters không hỗ trợ | Request hiểu được nhưng không thể xử lý theo điều kiện hiện tại |
-| `5xx` | Provider hoặc broker gặp lỗi server | Lỗi phía server; cần phân loại khả năng retry và tác động tài nguyên |
+| `400 Bad Request` | Missing required fields, malformed body, or invalid request | Platform must fix the request |
+| `401 Unauthorized` | Invalid authentication | Check broker/platform authentication credentials |
+| `404 Not Found` | GET resource or polling non-existent resource per endpoint | Queried target not found |
+| `409 Conflict` | Provision/bind with same ID but different attributes, or conflicting state per endpoint | Cannot apply request given current state |
+| `422 Unprocessable Entity` | AsyncRequired, ConcurrencyError, unsupported plan/parameters | Request understood but cannot be processed under current conditions |
+| `5xx` | Provider or broker encountered a server error | Server-side failure; classify retryability and resource impact |
 
-Error body có thể gồm `error` và `description`. Một số trường như `instance_usable` và `update_repeatable` chỉ áp dụng cho lỗi update/deprovision theo đặc tả; không thêm chúng vào error response của thao tác khác.
+The error body may include `error` and `description`. Certain fields like `instance_usable` and `update_repeatable` apply only to update/deprovision errors per the spec; do not add them to error responses of other operations.
 
-## 16. Idempotency và request được gửi lại
+## 16. Idempotency and Resent Requests
 
-Status code phải phản ánh trạng thái thật khi nền tảng retry. Cùng một request có thể được gửi lại vì timeout, mất response hoặc retry ở tầng client.
+Status codes must reflect true state when the platform retries. The same request may be resent due to timeouts, lost responses, or client-layer retries.
 
-Các nguyên tắc:
+Principles:
 
-- Provision mới thành công lần đầu: `201`.
-- Provision gửi lại khi instance đã hoàn tất và parameters giống hệt: `200` theo điều kiện đặc tả.
-- Provision gửi lại khi instance vẫn đang chạy: `202` và cùng operation ID.
-- Bind gửi lại khi binding đã hoàn tất với parameters giống hệt: `200`.
-- Bind gửi lại khi binding còn đang tạo: `202` và cùng operation ID.
-- Unbind/deprovision gửi lại khi resource không còn tồn tại: `410` theo endpoint DELETE.
-- Không tạo credential hoặc tài nguyên provider lần thứ hai chỉ vì request HTTP được gửi lại.
+- First-time successful new provision: `201`.
+- Resent provision when the instance is already complete with identical parameters: `200` per spec conditions.
+- Resent provision while the instance is still running: `202` with the same operation ID.
+- Resent bind when the binding is already complete with identical parameters: `200`.
+- Resent bind while the binding is still being created: `202` with the same operation ID.
+- Resent unbind/deprovision when the resource no longer exists: `410` per the DELETE endpoint.
+- Never create credentials or provider resources a second time merely because an HTTP request was resent.
 
-Broker cần lưu request fingerprint, provider resource ID, binding principal và operation state. Status code không thể thay thế logic idempotency; nó chỉ công bố kết quả của logic đó cho nền tảng.
+The broker must store request fingerprints, provider resource IDs, binding principals, and operation state. Status codes cannot replace idempotency logic; they merely report the outcome of that logic to the platform.
 
-## 17. Orphan mitigation khi response không đúng
+## 17. Orphan Mitigation When Responses Are Incorrect
 
-OSB API có cơ chế orphan mitigation để nền tảng xử lý tài nguyên có thể đã được tạo ở broker nhưng request bị xem là thất bại. Điều này có thể xảy ra khi broker trả status không hợp lệ, response body malformed, request timeout hoặc operation async kết thúc với `failed`.
+The OSB API includes an orphan mitigation mechanism so the platform can clean up resources that may have been created by the broker when the request is deemed failed. This can occur when the broker returns an invalid status, a malformed response body, a request times out, or an async operation ends with `failed`.
 
-Ví dụ broker đã tạo database nhưng trả `204 No Content` cho provision. Nền tảng có thể xem response là thất bại và cố gắng xóa resource mà nó không chắc đã tạo thành công. Nếu broker không xử lý idempotent và không lưu mapping, tài nguyên có thể bị bỏ sót.
+For example, suppose the broker created a database but returned `204 No Content` for provision. The platform may treat the response as a failure and attempt to delete a resource it is unsure was successfully created. If the broker lacks idempotent handling and does not persist mappings, resources can be leaked.
 
-Để hạn chế:
+To mitigate this:
 
-- Trả status code đúng endpoint.
-- Với `202`, trả body hợp lệ và operation ID nhất quán khi request lặp.
-- Không trả success trước khi provider đạt trạng thái cần thiết.
-- Lưu mapping instance/binding với provider resource ngay khi có thể.
-- Khi operation failed, lưu trạng thái và thông tin `instance_usable`/`update_repeatable` đúng nơi đặc tả cho phép.
-- Đảm bảo DELETE có thể được retry và xử lý trường hợp resource đã biến mất.
+- Return endpoint-accurate status codes.
+- For `202`, return a valid body and a consistent operation ID on repeated requests.
+- Do not return success before the provider reaches the required state.
+- Persist instance/binding mappings to provider resources as early as possible.
+- When an operation fails, store the state and `instance_usable`/`update_repeatable` details where allowed by the specification.
+- Ensure DELETE can be retried and handles cases where the resource has already disappeared.
 
-## 18. Ví dụ ánh xạ response trong Spring
+## 18. Example Response Mapping in Spring
 
-Trong Spring Cloud Open Service Broker, framework thường ánh xạ response model của service implementation thành HTTP status và body của OSB API. Cần dùng đúng model và builder của phiên bản dependency đang cài; không tự tạo response status ngoài hợp đồng chỉ để body trống.
+In Spring Cloud Open Service Broker, the framework typically maps service implementation response models to OSB API HTTP statuses and bodies. Use the exact models and builders of the installed dependency version; do not force out-of-contract response statuses simply because a body is empty.
 
-Ví dụ ở mức khái niệm cho kết quả provision:
+Conceptual example for a provision result:
 
 ```java
 public Mono<CreateServiceInstanceResponse> provision(
@@ -441,43 +441,43 @@ public Mono<CreateServiceInstanceResponse> provision(
 }
 ```
 
-Ví dụ trên minh họa lựa chọn response model sync/async. Framework và model response sẽ quyết định status tương ứng theo phiên bản thư viện. Không đặt HTTP 204 bằng một controller tùy chỉnh để bỏ qua quy tắc response OSB.
+The example above illustrates choosing a sync/async response model. The framework and response model determine the corresponding status based on the library version. Do not force HTTP 204 via a custom controller to bypass OSB response rules.
 
-Với update đồng bộ, tạo response update thành công rỗng; với async, đặt `async=true` và operation ID theo model. Với DELETE thành công đồng bộ, trả response delete thành công tương ứng để framework tạo `200`, không dùng response rỗng generic của HTTP `204`.
+For synchronous update, build an empty success update response; for async, set `async=true` and the operation ID per the model. For synchronous successful DELETE, return the corresponding delete success response so the framework emits `200`, rather than using a generic empty HTTP `204` response.
 
-## 19. Checklist chọn status code
+## 19. Status Code Selection Checklist
 
-Trước khi hoàn tất một handler, hãy trả lời:
+Before finalizing a handler, answer:
 
-1. Endpoint hiện tại là GET catalog, provision, update, bind, unbind, deprovision hay polling?
-2. Resource mới được tạo, đã tồn tại cùng nội dung, đã thay đổi, đang xử lý hay đã bị xóa?
-3. Request có `accepts_incomplete=true` không và broker có hỗ trợ async cho plan/thao tác này không?
-4. Nếu trả `202`, operation record đã được lưu bền vững và response có đúng operation ID chưa?
-5. Nếu trả `200`, body có đúng schema của endpoint không? Với DELETE/update, body `{}` có được dùng khi đặc tả yêu cầu không?
-6. Nếu trả `201`, resource mới đã thực sự được tạo và response chứa dữ liệu cần thiết chưa?
-7. Nếu trả `410`, đây có phải endpoint DELETE hoặc polling async delete đúng ngữ cảnh không?
-8. Có đang định trả `204` chỉ vì không cần body không? Nếu có, đổi sang status OSB quy định.
-9. Request retry có thể tạo side effect trùng hoặc trả operation ID khác không?
-10. Nền tảng sẽ giữ, quên hay polling resource sau response này?
+1. Is the current endpoint GET catalog, provision, update, bind, unbind, deprovision, or polling?
+2. Is the resource newly created, existing with identical content, modified, in progress, or already deleted?
+3. Does the request include `accepts_incomplete=true`, and does the broker support async for this plan/operation?
+4. If returning `202`, is the operation record durably persisted and does the response include the right operation ID?
+5. If returning `200`, does the body match the endpoint's schema? For DELETE/update, is `{}` used when required by the specification?
+6. If returning `201`, was a new resource actually created and does the response contain the required fields?
+7. If returning `410`, is this a DELETE endpoint or an async delete polling endpoint in the proper context?
+8. Are you about to return `204` just because no body is needed? If so, switch to the OSB-specified status.
+9. Could a retried request create duplicate side effects or return a different operation ID?
+10. Will the platform keep, forget, or poll the resource after this response?
 
-## 20. Trình tự triển khai cho service broker
+## 20. Implementation Sequence for a Service Broker
 
-Khi triển khai các endpoint của `SPRING_CLOUD_SERVICE_BROKER`, có thể đi theo trình tự:
+When implementing `SPRING_CLOUD_SERVICE_BROKER` endpoints, you can follow this sequence:
 
-1. Chốt phiên bản OSB API hỗ trợ và lập bảng response status cho từng endpoint.
-2. Tách kết quả nghiệp vụ thành `created`, `unchanged`, `updated`, `in progress`, `deleted`, `not found` và `failed`.
-3. Ánh xạ kết quả đó sang status/body đúng hợp đồng, không dùng một response chung cho mọi thao tác.
-4. Triển khai `accepts_incomplete` và operation polling cho các thao tác async được hỗ trợ.
-5. Bảo đảm request lặp trả đúng `200`, `201`, `202` hoặc `410` theo trạng thái resource và điều kiện đặc tả.
-6. Kiểm tra GET endpoint dùng `404` khi không tìm thấy; không dùng `410` thay thế tùy tiện.
-7. Không phát `204 No Content` cho endpoint OSB trong các luồng đã nêu.
-8. Kiểm thử response body cùng HTTP status, không chỉ kiểm tra status đơn lẻ.
-9. Kiểm thử retry, timeout, provider failure, orphan mitigation và polling async.
-10. Dùng contract test với nền tảng hoặc test suite OSB API để phát hiện response không tương thích.
+1. Lock in the supported OSB API version and draft a response status table for each endpoint.
+2. Separate business outcomes into `created`, `unchanged`, `updated`, `in progress`, `deleted`, `not found`, and `failed`.
+3. Map those outcomes to contract-accurate statuses/bodies, without using a single generic response for all operations.
+4. Implement `accepts_incomplete` and operation polling for supported async operations.
+5. Ensure repeated requests return the right `200`, `201`, `202`, or `410` based on resource state and spec conditions.
+6. Verify GET endpoints use `404` when not found; do not arbitrarily substitute `410`.
+7. Do not emit `204 No Content` for OSB endpoints in the described flows.
+8. Test response bodies alongside HTTP statuses, not status alone.
+9. Test retries, timeouts, provider failures, orphan mitigation, and async polling.
+10. Use contract tests against the platform or an OSB API test suite to detect incompatible responses.
 
-Status code là tín hiệu điều khiển vòng đời chứ không chỉ là chi tiết HTTP. Khi broker dùng đúng `200`, `201`, `202` và `410` theo từng endpoint, đồng thời tránh `204` ngoài hợp đồng, nền tảng có thể biết khi nào resource đã tạo, khi nào cần chờ, khi nào thao tác xóa đã đạt mục tiêu và khi nào phải xử lý lỗi. Điều đó giúp service broker tương tác nhất quán, retry an toàn và hạn chế tài nguyên mồ côi.
+Status codes are lifecycle control signals, not just HTTP details. When a broker properly uses `200`, `201`, `202`, and `410` per endpoint while avoiding out-of-contract `204` responses, the platform knows when a resource has been created, when to wait, when a deletion has reached its goal, and when to handle errors. This enables the service broker to interact consistently, retry safely, and minimize orphaned resources.
 
-## Tài liệu tham chiếu
+## References
 
-- [Open Service Broker API Specification — v2.17](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md): các phần Catalog Management, Synchronous and Asynchronous Operations, Provisioning, Updating a Service Instance, Binding, Unbinding, Deprovisioning và Orphan Mitigation.
-- [Spring Cloud Open Service Broker Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/3.3.0/reference/): cách framework ánh xạ endpoint OSB API vào service implementation và response model.
+- [Open Service Broker API Specification — v2.17](https://github.com/cloudfoundry/servicebroker/blob/master/spec.md): sections on Catalog Management, Synchronous and Asynchronous Operations, Provisioning, Updating a Service Instance, Binding, Unbinding, Deprovisioning, and Orphan Mitigation.
+- [Spring Cloud Open Service Broker Reference](https://docs.spring.io/spring-cloud-open-service-broker/docs/3.3.0/reference/): how the framework maps OSB API endpoints to service implementations and response models.

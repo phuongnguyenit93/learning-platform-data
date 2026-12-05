@@ -1,78 +1,78 @@
-# Vì sao LDAP context pooling cải thiện chi phí kết nối
+# Why LDAP Context Pooling Improves Connection Overhead
 
-Trong **Spring LDAP**, một thao tác tìm kiếm hoặc cập nhật entry thường đi qua `LdapTemplate`, lấy một LDAP context từ `ContextSource` rồi trả context sau khi thao tác kết thúc. Nếu mỗi lần lấy context đều phải thiết lập kết nối mạng và xác thực lại với máy chủ thư mục, ứng dụng sẽ tốn nhiều thời gian cho phần chuẩn bị, dù truy vấn LDAP thực tế rất ngắn. **LDAP context pooling** cho phép tái sử dụng tài nguyên kết nối/context đã được khởi tạo, qua đó giảm chi phí này khi ứng dụng gọi LDAP nhiều lần.
+In **Spring LDAP**, a search or entry update operation typically goes through `LdapTemplate`, obtains an LDAP context from `ContextSource`, and returns the context after the operation finishes. If every context acquisition had to establish a network connection and re-authenticate with the directory server, the application would spend a lot of time on setup, even when the actual LDAP query is very short. **LDAP context pooling** allows reusing already-initialized connection/context resources, thereby reducing this overhead when the application calls LDAP repeatedly.
 
-Đây là chủ đề thuộc chương **Pooling** của **SPRING_LDAP**. Để hiểu và áp dụng đúng, cần phân biệt DN, quyền của tài khoản bind, filter tìm kiếm, vòng đời context, kết nối TLS và cơ chế pool. Pooling chỉ tối ưu đường đi đến dịch vụ thư mục; các truy vấn, quyền truy cập và thao tác entry bằng `LdapTemplate`, `LdapClient` hoặc ODM vẫn phải tuân theo schema và quy tắc bảo mật của LDAP.
+This topic belongs to the **Pooling** chapter of **SPRING_LDAP**. To understand and apply it properly, you need to distinguish DN, bind account permissions, search filters, context lifecycle, TLS connections, and pooling mechanisms. Pooling only optimizes the path to the directory service; queries, access permissions, and entry operations using `LdapTemplate`, `LdapClient`, or ODM still must adhere to LDAP schemas and security rules.
 
-## 1. Một lời gọi LDAP phải trả những chi phí gì?
+## 1. What Costs Does an LDAP Call Incur?
 
-Một LDAP context, thường là `DirContext` hoặc `LdapContext` trong JNDI, đại diện cho môi trường làm việc với dịch vụ thư mục. Context giữ thông tin về máy chủ, cách xác thực và trạng thái phục vụ các thao tác như search, lookup, bind, modify hoặc unbind.
+An LDAP context, typically a `DirContext` or `LdapContext` in JNDI, represents the working environment for interacting with the directory service. The context holds information about the server, authentication method, and state needed for operations such as search, lookup, bind, modify, or unbind.
 
-Khi ứng dụng cần tạo kết nối mới, các bước có thể gồm:
+When an application needs to create a new connection, the steps may include:
 
-1. **Thiết lập đường truyền:** phân giải tên máy chủ khi cần và mở kết nối TCP đến LDAP server.
-2. **Thiết lập bảo mật:** thực hiện TLS handshake nếu dùng LDAPS hoặc cơ chế StartTLS phù hợp.
-3. **Xác thực (bind):** gửi danh tính, thông tin xác thực và chờ server chấp nhận.
-4. **Thực hiện nghiệp vụ:** gửi LDAP search/modify/add/delete và nhận phản hồi.
-5. **Giải phóng:** đóng context; kết nối mạng có thể bị đóng hoặc được trả về pool, tùy cấu hình.
+1. **Transport setup:** resolve the hostname if needed and open a TCP connection to the LDAP server.
+2. **Security setup:** perform a TLS handshake if using LDAPS or an appropriate StartTLS mechanism.
+3. **Authentication (bind):** send the identity and credentials and wait for server acceptance.
+4. **Business operation:** send LDAP search/modify/add/delete and receive the response.
+5. **Release:** close the context; the network connection may be closed or returned to the pool, depending on configuration.
 
-Không phải môi trường nào cũng phát sinh đủ năm bước cho mỗi yêu cầu. Chẳng hạn, kết nối đã tồn tại không phải lặp TCP/TLS handshake; một số context được khởi tạo mà chưa kết nối vật lý cho tới thao tác đầu tiên. Điều cần phân biệt là **chi phí tạo phiên làm việc mới** và **chi phí của chính thao tác LDAP**.
+Not every environment incurs all five steps on every request. For instance, an existing connection does not need to repeat the TCP/TLS handshake; some contexts are initialized without establishing a physical connection until the first operation. The key distinction is between **the cost of creating a new session** and **the cost of the LDAP operation itself**.
 
-| Thành phần chi phí | Khi thường xuyên tạo kết nối mới | Khi tái sử dụng context/kết nối hợp lệ |
+| Cost component | When frequently creating new connections | When reusing a valid context/connection |
 |---|---|---|
-| TCP và TLS handshake | Có thể lặp lại ở nhiều lời gọi | Chủ yếu trả ở lần tạo ban đầu hoặc khi phải tạo kết nối thay thế |
-| LDAP bind | Có thể xác thực lại cho mỗi kết nối mới | Có thể tận dụng trạng thái xác thực của phiên đã tái sử dụng, tùy cơ chế pool |
-| Search hoặc modify | Vẫn phải thực hiện | **Vẫn phải thực hiện** |
-| Socket, CPU, bộ nhớ trên client/server | Tăng do tạo và hủy kết nối liên tục | Giảm hoạt động tạo/hủy; đổi lại tốn tài nguyên duy trì kết nối nhàn rỗi |
-| Chờ tài nguyên | Chờ tạo kết nối | Có thể chờ mượn từ pool khi tất cả kết nối đều đang bận |
+| TCP and TLS handshake | May repeat across many calls | Mostly paid during initial creation or when a replacement connection must be created |
+| LDAP bind | May re-authenticate for every new connection | Can leverage the authenticated state of the reused session, depending on the pool mechanism |
+| Search or modify | Still must be executed | **Still must be executed** |
+| Socket, CPU, memory on client/server | Increases due to continuous connection creation and teardown | Reduces creation/teardown activity; in return, consumes resources to maintain idle connections |
+| Waiting for resources | Waiting to establish a connection | May wait to borrow from the pool when all connections are busy |
 
-Pooling **không phải cache kết quả truy vấn**. Hai lần tìm kiếm cùng một filter vẫn là hai thao tác gửi đến LDAP server, trừ khi ứng dụng triển khai cơ chế cache dữ liệu riêng.
+Pooling **is not query result caching**. Two searches with the same filter are still two operations sent to the LDAP server, unless the application implements its own data caching mechanism.
 
-## 2. Cơ chế pooling giúp giảm độ trễ như thế nào?
+## 2. How Does Pooling Reduce Latency?
 
-Không có pool, mô hình đơn giản của mỗi lời gọi là:
-
-```text
-Ứng dụng → tạo context/kết nối → TCP/TLS → LDAP bind
-         → gửi search → nhận kết quả → đóng context/kết nối
-```
-
-Với pool đã được làm nóng và còn kết nối hợp lệ:
+Without a pool, the simple model for each call is:
 
 ```text
-Ứng dụng → mượn context/kết nối → gửi search → nhận kết quả
-         → trả về pool để thao tác sau sử dụng lại
+Application → create context/connection → TCP/TLS → LDAP bind
+            → send search → receive results → close context/connection
 ```
 
-Giả sử một hệ thống có thời gian trung bình như sau (số liệu **minh họa**, không phải benchmark của Spring LDAP):
+With a warmed-up pool that still has valid connections:
 
-| Công đoạn | Tạo kết nối mới | Tái sử dụng từ pool |
+```text
+Application → borrow context/connection → send search → receive results
+            → return to pool for reuse by subsequent operations
+```
+
+Suppose a system has the following average timings (**illustrative** figures, not a Spring LDAP benchmark):
+
+| Stage | Creating a new connection | Reusing from pool |
 |---|---:|---:|
-| TCP, TLS và LDAP bind | 12 ms | 0 ms trong lượt tái sử dụng thành công |
-| Mượn/trả tài nguyên pool | 0 ms | 1 ms |
-| Thực hiện LDAP search | 2 ms | 2 ms |
-| **Tổng xấp xỉ** | **14 ms** | **3 ms** |
+| TCP, TLS, and LDAP bind | 12 ms | 0 ms on a successful reuse |
+| Borrowing/returning pool resource | 0 ms | 1 ms |
+| Executing LDAP search | 2 ms | 2 ms |
+| **Approximate total** | **14 ms** | **3 ms** |
 
-Với giả định này, phần tiết kiệm là khoảng 11 ms mỗi truy vấn sau khi pool đã sẵn sàng. Con số thực tế phụ thuộc độ trễ mạng, TLS, server, kích thước kết quả, filter, tải đồng thời, thời gian chờ pool và tỷ lệ context hỏng phải tạo lại. Khi search mất hàng trăm mili giây do filter không có index hoặc trả quá nhiều entry, tối ưu kết nối thường chỉ giải quyết một phần nhỏ tổng thời gian.
+Under this assumption, the savings is about 11 ms per query once the pool is ready. Actual numbers depend on network latency, TLS, the server, result size, filters, concurrent load, pool wait time, and the rate of broken contexts that must be recreated. When a search takes hundreds of milliseconds due to an unindexed filter or returning too many entries, connection optimization usually solves only a small fraction of total time.
 
-Ngoài độ trễ, pool còn giảm tốc độ mở và đóng socket, giảm các lần bind lặp lại và giúp server tránh phải xử lý quá nhiều phiên kết nối ngắn. Lợi ích rõ nhất thường xuất hiện ở các ứng dụng web hoặc service gọi LDAP lặp lại bằng **cùng tài khoản dịch vụ** để tra cứu DN, thuộc tính người dùng hoặc nhóm.
+Beyond latency, a pool also reduces the rate of opening and closing sockets, cuts down repeated binds, and spares the server from handling too many short-lived connection sessions. The clearest benefits usually appear in web applications or services that call LDAP repeatedly with the **same service account** to look up DNs, user attributes, or groups.
 
-## 3. Pool thực sự giữ thứ gì?
+## 3. What Does the Pool Actually Hold?
 
-Cần phân biệt hai cách triển khai có tên gần giống nhau:
+It is important to distinguish between two implementations with similar-sounding names:
 
-| Cơ chế | Tài nguyên tái sử dụng | Điểm cần hiểu |
+| Mechanism | Reused resource | Key point to understand |
 |---|---|---|
-| **JNDI LDAP connection pooling** của Java LDAP provider | Kết nối LDAP bên dưới các context | Một context mới có thể sử dụng lại kết nối vật lý; việc gọi `close()` không nhất thiết đóng socket |
-| **Context pooling** do thư viện quản lý, chẳng hạn `PoolingContextSource` khi có trong phiên bản/phụ thuộc Spring LDAP đang dùng | Đối tượng context được quản lý trong pool | Có thể cung cấp chính sách mượn/trả, giới hạn số context, kiểm tra hợp lệ và loại bỏ context hỏng theo khả năng của thư viện |
+| **JNDI LDAP connection pooling** from the Java LDAP provider | Underlying LDAP connections beneath contexts | A new context can reuse a physical connection; calling `close()` does not necessarily close the socket |
+| **Library-managed context pooling**, such as `PoolingContextSource` when available in the Spring LDAP version/dependencies in use | Context objects managed inside the pool | Can provide borrow/return policies, context count limits, validation checks, and eviction of broken contexts according to library capabilities |
 
-Do đó, câu “pooling tái sử dụng context” là cách nói khái quát. Với pool tích hợp trong JNDI, thứ được tái sử dụng trực tiếp chủ yếu là **kết nối mạng**. Với một context pool, ứng dụng mượn lại **context** do pool quản lý. Hai cơ chế có cùng mục tiêu giảm chi phí thiết lập nhưng khác vòng đời và cách cấu hình.
+Therefore, saying "pooling reuses contexts" is a generalized statement. With JNDI's built-in pool, what is reused directly is primarily the **network connection**. With a context pool, the application borrows a **context** managed by the pool. Both mechanisms share the goal of reducing setup overhead, but they differ in lifecycle and configuration.
 
-Trong Spring LDAP, `LdapTemplate` làm việc thông qua `ContextSource`. Code nghiệp vụ thông thường không cần tự giữ một `DirContext` toàn cục: template lấy context, thực thi thao tác và đóng/trả theo hợp đồng của nguồn context. Việc giữ một context để nhiều thread cùng dùng có thể gây xung đột trạng thái, sai quyền hoặc lỗi kết nối.
+In Spring LDAP, `LdapTemplate` operates through `ContextSource`. Typical business code does not need to hold a global `DirContext` itself: the template acquires a context, executes the operation, and closes/returns it according to the context source's contract. Holding onto a single context for multiple threads to share can cause state conflicts, incorrect permissions, or connection errors.
 
-## 4. Ví dụ cấu hình JNDI pooling với Spring LDAP
+## 4. Example of Configuring JNDI Pooling with Spring LDAP
 
-Ví dụ dưới đây dùng `LdapContextSource` và `LdapTemplate` cho các truy vấn bằng **tài khoản dịch vụ**. Các giá trị kết nối được lấy từ cấu hình bảo mật của ứng dụng.
+The example below uses `LdapContextSource` and `LdapTemplate` for queries executed under a **service account**. Connection values are pulled from the application's security configuration.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -92,7 +92,7 @@ public class LdapConfiguration {
         source.setUserDn(environment.getRequiredProperty("app.ldap.bind-dn"));
         source.setPassword(environment.getRequiredProperty("app.ldap.bind-password"));
 
-        // Bật cơ chế pooling của JNDI LDAP provider.
+        // Enable the JNDI LDAP provider's pooling mechanism.
         source.setPooled(true);
         return source;
     }
@@ -104,17 +104,17 @@ public class LdapConfiguration {
 }
 ```
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ```properties
 app.ldap.url=ldaps://ldap.example.org:636
 app.ldap.base=dc=example,dc=org
 app.ldap.bind-dn=cn=ldap-reader,ou=services,dc=example,dc=org
-# app.ldap.bind-password lấy từ secret manager hoặc biến môi trường;
-# không commit mật khẩu thật vào repository.
+# Retrieve app.ldap.bind-password from a secret manager or environment variable;
+# do not commit real passwords to the repository.
 ```
 
-**Lưu ý quan trọng khi dùng LDAPS:** JNDI LDAP provider có thể chỉ cho phép pooling đối với giao thức `plain` theo mặc định. Nếu muốn pool kết nối `ldaps://`, cần xác minh và, khi phù hợp, cấu hình giao thức `ssl` cho JNDI provider **trước khi pool được khởi tạo**. Ví dụ các tùy chọn JVM:
+**Important note when using LDAPS:** The JNDI LDAP provider may only allow pooling for the `plain` protocol by default. If you want to pool `ldaps://` connections, verify and, when appropriate, configure the `ssl` protocol for the JNDI provider **before the pool is initialized**. Example JVM options:
 
 ```text
 -Dcom.sun.jndi.ldap.connect.pool.protocol=ssl
@@ -122,9 +122,9 @@ app.ldap.bind-dn=cn=ldap-reader,ou=services,dc=example,dc=org
 -Dcom.sun.jndi.ldap.connect.pool.timeout=300000
 ```
 
-Các thuộc tính JVM trên thuộc **JNDI LDAP provider**, không phải thuộc tính `app.ldap.*` của Spring. Giới hạn số kết nối có thể áp dụng theo từng nhóm kết nối có cùng tham số kết nối/xác thực, vì vậy không nên hiểu `maxsize=16` là giới hạn tuyệt đối mọi socket LDAP của toàn ứng dụng. `timeout` là thời gian nhàn rỗi tính bằng mili giây của kết nối trong pool. Giá trị chỉ mang tính khởi điểm minh họa; cần đo tải và kiểm tra khả năng hỗ trợ của JDK/provider thực tế.
+The JVM properties above belong to the **JNDI LDAP provider**, not Spring's `app.ldap.*` properties. Connection limits may apply per group of connections sharing the same connection/authentication parameters, so `maxsize=16` should not be assumed to be an absolute limit on all LDAP sockets across the entire application. `timeout` is the idle time in milliseconds for connections in the pool. These values are illustrative starting points only; you should run load tests and verify the capabilities supported by your actual JDK/provider.
 
-Sau khi cấu hình, code sử dụng `LdapTemplate` gần như không thay đổi:
+After configuration, code using `LdapTemplate` stays virtually unchanged:
 
 ```java
 import java.util.List;
@@ -142,68 +142,68 @@ List<String> commonNames = ldapTemplate.search(
 );
 ```
 
-Ở đây `uid` là đầu vào của phương thức nghiệp vụ. `LdapQueryBuilder` tạo filter và xử lý escaping giá trị đầu vào; pooling không thay thế biện pháp này. Cần đảm bảo entry thực sự có thuộc tính `cn` hoặc xử lý trường hợp thiếu thuộc tính. Base DN trong query là tương đối với base DN đã cấu hình ở `LdapContextSource`.
+Here `uid` is an input to the business method. `LdapQueryBuilder` builds the filter and handles escaping input values; pooling does not replace this safeguard. Make sure the entry actually has the `cn` attribute or handle the missing-attribute case. The base DN in the query is relative to the base DN configured on `LdapContextSource`.
 
-Nếu cần kiểm soát thời gian chờ, kiểm tra context trước khi mượn, dọn các context nhàn rỗi hoặc giới hạn tài nguyên chặt hơn, có thể cân nhắc `PoolingContextSource` và mô-đun pooling tương ứng với **phiên bản Spring LDAP** đang dùng. Không nên đồng thời bật nhiều tầng pool chỉ vì nghĩ rằng “nhiều pool sẽ nhanh hơn”; cần hiểu cách chúng quản lý vòng đời và đo kết quả.
+If you need tighter control over wait times, context validation before borrowing, evicting idle contexts, or stricter resource limits, you can consider `PoolingContextSource` and the pooling module corresponding to the **Spring LDAP version** in use. Do not enable multiple pooling layers simultaneously just because you think "more pools will be faster"; understand how they manage lifecycles and measure the results.
 
-## 5. Khi nào pooling có ích và khi nào không?
+## 5. When Is Pooling Helpful and When Is It Not?
 
-**Tình huống phù hợp:** một ứng dụng tra cứu quyền truy cập của người dùng qua nhiều request, sử dụng một DN dịch vụ chuyên đọc. Mỗi lần kiểm tra quyền, ứng dụng tra cứu nhóm hoặc thuộc tính người dùng bằng filter. Nếu phần lớn thời gian dành cho mở kết nối và bind, pool giúp các request kế tiếp tái sử dụng phiên LDAP đã xác thực.
+**Good fit:** an application looking up user access permissions across many requests using a read-only service DN. On every permission check, the application queries groups or user attributes with a filter. If most of the time is spent opening connections and binding, a pool allows subsequent requests to reuse the authenticated LDAP session.
 
-**Tình huống lợi ích thấp:** ứng dụng hiếm khi gọi LDAP, mỗi lần truy vấn trả hàng chục nghìn entry, hoặc thời gian query chủ yếu nằm ở server do không có index, phân trang kém hay tìm kiếm quá rộng. Khi đó nên tối ưu filter, phạm vi DN, index, giới hạn kết quả và cách phân trang trước khi kỳ vọng pool giải quyết độ trễ.
+**Low-benefit scenario:** an application that rarely calls LDAP, queries returning tens of thousands of entries per call, or query time dominated on the server due to missing indexes, poor pagination, or overly broad searches. In such cases, optimize filters, DN scope, indexes, result limits, and pagination before expecting a pool to solve latency.
 
-**Tình huống phải cân nhắc kỹ:** xác thực từng người dùng bằng cách bind với DN và mật khẩu của chính họ. Kết nối của mỗi danh tính có ranh giới quyền khác nhau. Pool cho tài khoản dịch vụ không đồng nghĩa mọi kết nối xác thực người dùng sẽ được tái sử dụng an toàn hoặc hiệu quả. Các thao tác authenticate cần chiến lược và vòng đời context riêng phù hợp với mô hình bảo mật.
+**Scenario requiring careful consideration:** authenticating individual users by binding with their own DN and password. Each identity's connection has different permission boundaries. A pool for a service account does not mean all user authentication connections will be reused safely or effectively. Authentication operations need their own context strategy and lifecycle aligned with the security model.
 
-## 6. Những rủi ro phát sinh khi tái sử dụng kết nối
+## 6. Risks That Arise When Reusing Connections
 
-### 6.1. Kết nối nhàn rỗi có thể đã bị đóng
+### 6.1. Idle Connections May Already Be Closed
 
-Firewall, load balancer hoặc LDAP server có thể ngắt socket sau một khoảng thời gian không hoạt động. Pool vẫn có thể giữ tài nguyên mà nó tưởng là hợp lệ. Lần mượn tiếp theo dẫn tới lỗi I/O, timeout hoặc cần tạo lại kết nối.
+A firewall, load balancer, or LDAP server may drop a socket after a period of inactivity. The pool may still hold a resource it believes is valid. The next borrow leads to an I/O error, timeout, or the need to recreate the connection.
 
-Cần chọn thời gian sống nhàn rỗi, cơ chế validation/eviction khi framework hỗ trợ, timeout và xử lý kết nối lỗi dựa trên thực tế hạ tầng. Không nên retry vô hạn một thay đổi LDAP: thao tác ghi có thể đã được server xử lý trước khi client nhận lỗi, và gửi lại có thể gây tác dụng phụ.
+You should choose idle lifetimes, validation/eviction mechanisms when supported by the framework, timeouts, and broken-connection handling based on your actual infrastructure. Never blindly retry an LDAP write operation indefinitely: the write may already have been processed by the server before the client received the error, and resending it can cause side effects.
 
-### 6.2. Pool quá nhỏ hoặc quá lớn đều có giá
+### 6.2. Both Too-Small and Too-Large Pools Have a Cost
 
-Pool quá nhỏ có thể khiến các request phải chờ tài nguyên, tăng p95/p99 latency hoặc nhận lỗi khi hết thời gian chờ. Pool quá lớn làm tăng số socket, bộ nhớ, phiên xác thực và tài nguyên bị giữ trên LDAP server.
+A pool that is too small can force requests to wait for resources, increasing p95/p99 latency or causing timeout errors. A pool that is too large increases sockets, memory, authenticated sessions, and resources held on the LDAP server.
 
-Ước lượng ban đầu có thể dùng quan hệ: **số kết nối đang bận trung bình ≈ số thao tác LDAP/giây × thời gian giữ một kết nối (giây)**. Ví dụ 120 thao tác/giây, mỗi thao tác giữ kết nối 25 ms, cho khoảng `120 × 0,025 = 3` kết nối bận trung bình. Đây **không phải** cấu hình pool cuối cùng, vì cần xét các đợt tăng tải, thời gian chờ, tài khoản/endpoint khác nhau và mức kết nối server cho phép.
+An initial estimate can use the relationship: **average busy connections ≈ LDAP operations/second × connection hold time (seconds)**. For example, 120 operations/second with each operation holding a connection for 25 ms gives roughly `120 × 0.025 = 3` average busy connections. This is **not** the final pool configuration, as you must account for traffic bursts, wait times, different accounts/endpoints, and the connection limits permitted by the server.
 
-### 6.3. Bảo mật và trạng thái xác thực vẫn quan trọng
+### 6.3. Security and Authentication State Still Matter
 
-- Dùng **LDAPS hoặc StartTLS** với xác minh chứng chỉ và trust store được cấu hình đúng. Không hạ mức bảo mật chỉ để bật pool.
-- Với **StartTLS**, không mặc định rằng một kết nối sau khi nâng cấp TLS có thể đưa vào bất kỳ pool nào. Kiểm tra hỗ trợ và vòng đời của authentication strategy/JNDI provider; nếu không tương thích, giữ pooling tắt cho đường kết nối đó.
-- Tách các danh tính và quyền truy cập. Không đưa context đã bind bằng credential của người dùng A vào nơi thao tác của người dùng B.
-- Khi đổi mật khẩu tài khoản dịch vụ hoặc thay chứng chỉ, pool có thể giữ phiên cũ cho tới khi kết nối được thay thế. Thiết kế cơ chế khởi tạo lại/thu hồi pool phù hợp với việc xoay vòng secret.
-- Không log mật khẩu, token hoặc toàn bộ dữ liệu nhạy cảm chỉ để chẩn đoán pool.
+- Use **LDAPS or StartTLS** with properly configured certificate verification and trust store. Never downgrade security just to enable pooling.
+- With **StartTLS**, do not assume that a connection upgraded to TLS can be placed into just any pool. Check the support and lifecycle of the authentication strategy/JNDI provider; if incompatible, keep pooling disabled for that connection path.
+- Isolate identities and access permissions. Never pass a context bound with user A's credentials into an operation for user B.
+- When rotating service account passwords or replacing certificates, the pool may retain old sessions until connections are replaced. Design pool reinitialization/eviction mechanisms aligned with secret rotation.
+- Do not log passwords, tokens, or full sensitive payloads just to diagnose pool behavior.
 
-### 6.4. Pool không chữa được lỗi thiết kế LDAP
+### 6.4. A Pool Cannot Fix LDAP Design Flaws
 
-Pool không tạo index cho thuộc tính tìm kiếm, không thay đổi schema, không sửa DN sai, không tự escape filter, không giải quyết phân quyền và không bảo đảm server luôn sẵn sàng. Cần xử lý riêng timeout, referral, giới hạn kết quả, phân trang, quyền của bind DN và các mã lỗi LDAP.
+A pool does not create indexes for search attributes, does not change schemas, does not fix wrong DNs, does not automatically escape filters, does not resolve authorization, and does not guarantee server availability. You still must separately handle timeouts, referrals, result limits, pagination, bind DN permissions, and LDAP error codes.
 
-## 7. Cách chứng minh pooling thực sự hiệu quả
+## 7. How to Prove Pooling Is Actually Effective
 
-So sánh **cùng một chức năng LDAP**, cùng dữ liệu, filter, server, cấu hình TLS và mức tải, ở hai trạng thái: tắt pool và bật pool. Sau thời gian khởi động/làm nóng phù hợp, kiểm tra ít nhất:
+Compare the **exact same LDAP functionality**, with the same data, filters, server, TLS configuration, and load level, in two states: pooling disabled and pooling enabled. After an appropriate startup/warm-up period, inspect at least:
 
-| Quan sát | Điều mong đợi | Dấu hiệu cần điều tra |
+| Observation | Expected outcome | Signs requiring investigation |
 |---|---|---|
-| p50, p95, p99 của thao tác LDAP | Độ trễ giảm nếu khởi tạo kết nối chiếm phần đáng kể | p95 tăng vì chờ pool hoặc context stale |
-| Lượng kết nối/bind mới mỗi giây | Giảm ở tải lặp lại | Không giảm: pool chưa bật hoặc các kết nối không đủ điều kiện dùng chung |
-| Số socket/kết nối LDAP đồng thời | Ổn định trong giới hạn server cho phép | Tăng không kiểm soát hoặc bị server từ chối |
-| Lỗi timeout, reset, authentication | Không tăng so với ban đầu | Kết nối chết, chiến lược xác thực sai hoặc secret đã đổi |
-| Thời gian chờ mượn, active/idle nếu pool có metric | Có dư địa ở tải mục tiêu | Pool cạn hoặc giữ tài nguyên quá lâu |
+| p50, p95, p99 of LDAP operations | Latency decreases if connection setup accounted for a significant share | p95 increases due to pool waiting or stale contexts |
+| New connections/binds per second | Decreases under repeated load | Does not decrease: pool not enabled or connections ineligible for sharing |
+| Concurrent LDAP sockets/connections | Stable within server-allowed limits | Grows uncontrollably or gets rejected by the server |
+| Timeout, reset, or authentication errors | Does not increase compared to baseline | Dead connections, wrong authentication strategy, or rotated secrets |
+| Borrow wait time, active/idle if pool exposes metrics | Headroom remains at target load | Pool exhausted or resources held too long |
 
-Với JNDI connection pooling tích hợp, không phải lúc nào ứng dụng cũng có sẵn metric active/idle thuận tiện như các thư viện pool chuyên dụng. Có thể kết hợp số liệu độ trễ tại ứng dụng, log phía LDAP server và quan sát kết nối mạng. Không dùng duy nhất số lần tạo đối tượng Java làm bằng chứng về số kết nối TCP: JNDI có thể tạo context mới nhưng dùng lại kết nối cũ.
+With built-in JNDI connection pooling, the application does not always have convenient active/idle metrics like dedicated pooling libraries provide. You can combine application-side latency metrics, LDAP server logs, and network connection monitoring. Do not rely solely on Java object creation counts as proof of TCP connection counts: JNDI can create a new context object while reusing an existing connection.
 
-Ngoài tải đều, cần thử **cold start**, tăng tải đột ngột, idle lâu rồi truy vấn lại, LDAP server restart/failover và xoay vòng mật khẩu. Chỉ bật pool trong môi trường sản xuất sau khi các thử nghiệm đó xác nhận cả hiệu năng lẫn an toàn truy cập.
+Beyond steady load, test **cold start**, sudden traffic spikes, querying again after a long idle period, LDAP server restart/failover, and password rotation. Enable pooling in production only after these tests confirm both performance and access safety.
 
-## 8. Bài tập thực hành và câu hỏi tự kiểm tra
+## 8. Hands-on Exercise and Self-Check Questions
 
-**Bài tập:** triển khai một endpoint dùng `LdapTemplate` tìm `cn` theo `uid` trong một thư mục thử nghiệm. Chạy cùng bộ truy vấn với pool tắt/bật, đo độ trễ và số kết nối LDAP mới trên server. Sau đó để ứng dụng nhàn rỗi lâu hơn idle timeout của hạ tầng và chạy lại. Ghi rõ cơ chế pool đã sử dụng (JNDI connection pool hay context pool), cấu hình JDK/TLS và lý do nếu kết quả không cải thiện.
+**Exercise:** implement an endpoint using `LdapTemplate` to look up `cn` by `uid` in a test directory. Run the same set of queries with pooling disabled/enabled, measuring latency and new LDAP connections on the server. Then leave the application idle for longer than the infrastructure's idle timeout and run it again. Document the pooling mechanism used (JNDI connection pool or context pool), JDK/TLS configuration, and the reason if results do not improve.
 
-Tự trả lời ba câu hỏi:
+Answer these three questions yourself:
 
-1. Vì sao pooling thường giúp nhiều hơn với 100 phép lookup ngắn so với một truy vấn LDAP rất nặng?
-2. Vì sao bật `setPooled(true)` không đồng nghĩa mọi kết nối `ldaps://` hoặc StartTLS đều chắc chắn được tái sử dụng?
-3. Vì sao không nên dùng chung một `DirContext` đã xác thực bằng tài khoản người dùng giữa nhiều request hoặc thread?
+1. Why does pooling usually help much more for 100 short lookups than for one very heavy LDAP query?
+2. Why does enabling `setPooled(true)` not guarantee that all `ldaps://` or StartTLS connections will be reused?
+3. Why should a single `DirContext` authenticated with a user's account not be shared across multiple requests or threads?
 
-**Kết luận:** LDAP context pooling cải thiện chi phí kết nối bằng cách phân bổ chi phí TCP/TLS/bind cho nhiều thao tác LDAP thay vì lặp lại cho từng thao tác. Trong Spring LDAP, hiệu quả phụ thuộc cơ chế pool cụ thể, đặc tính `ContextSource`, cách xác thực, TLS, mức đồng thời và cách ứng dụng quản lý context. Chỉ số đúng để quyết định là độ trễ, tỷ lệ kết nối mới, tình trạng chờ pool và độ ổn định truy cập dưới tải thực tế.
+**Conclusion:** LDAP context pooling improves connection overhead by amortizing TCP/TLS/bind costs across multiple LDAP operations instead of repeating them for every operation. In Spring LDAP, effectiveness depends on the specific pooling mechanism, `ContextSource` characteristics, authentication method, TLS, concurrency level, and how the application manages contexts. The right metrics for deciding are latency, new connection rate, pool wait status, and access stability under realistic load.

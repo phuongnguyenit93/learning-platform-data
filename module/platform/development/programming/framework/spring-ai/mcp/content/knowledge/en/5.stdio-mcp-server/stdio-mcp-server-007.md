@@ -1,58 +1,58 @@
-# Khám phá và gọi công cụ bằng MCP Inspector tương thích
+# Discovering and Calling Tools with a Compatible MCP Inspector
 
-## Mục tiêu và bối cảnh
+## Objectives and Context
 
-**MCP Inspector** là công cụ giúp người phát triển kết nối, khám phá và kiểm thử một **Model Context Protocol (MCP) Server** mà chưa cần tích hợp mô hình ngôn ngữ. Trong chương **Xây dựng MCP Server đầu tiên qua STDIO**, Inspector đóng vai một **MCP Client để chẩn đoán**: nó khởi chạy tiến trình Spring AI MCP Server, đàm phán giao thức, xem các tools/resources/prompts được công bố và thực hiện thử `tools/call` với tham số cụ thể.
+**MCP Inspector** is a developer tool for connecting to, exploring, and testing a **Model Context Protocol (MCP) Server** without integrating a language model first. In the **Building Your First MCP Server over STDIO** chapter, Inspector serves as a **diagnostic MCP Client**: it launches the Spring AI MCP Server process, negotiates the protocol, lists exposed tools/resources/prompts, and runs test `tools/call` invocations with concrete arguments.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Inspector UI, local proxy, tiến trình server và pipe STDIO phối hợp.
-2. Tạo một Spring AI MCP Server tối giản với tool và JSON input schema rõ ràng.
-3. Kết nối Inspector tương thích, kiểm tra `initialize`, `tools/list` và gọi tool bằng `tools/call`.
-4. Xác định lỗi ở tầng khởi chạy tiến trình, stdout, protocol, schema hay nghiệp vụ.
-5. Kiểm thử công cụ an toàn, kể cả trường hợp sai tham số hoặc cần quyền truy cập.
-6. Ghi lại bằng chứng tương thích trước khi đưa MCP Client vào `ChatClient`.
+1. Explain how the Inspector UI, local proxy, server process, and STDIO pipes work together.
+2. Create a minimal Spring AI MCP Server with a clear tool and JSON input schema.
+3. Connect a compatible Inspector, verify `initialize` and `tools/list`, and invoke the tool via `tools/call`.
+4. Identify whether a failure lies in process launch, stdout, protocol, schema, or business logic.
+5. Test tools safely, including invalid arguments and authorization boundaries.
+6. Record compatibility evidence before wiring the MCP Client into `ChatClient`.
 
-> **Lưu ý phiên bản:** Spring AI, MCP Java SDK, MCP Inspector và MCP protocol có thể thay đổi độc lập. Tên starter/property và các bước UI bên dưới là mẫu thường gặp; hãy đối chiếu tài liệu **đúng phiên bản đang chạy**. Các JSON-RPC response được trình bày để giải thích hợp đồng, không phải log đã thu thập từ một lần chạy thực tế. Inspector không bảo đảm tương thích với mọi bản server chỉ vì cả hai cùng có chữ “MCP”.
+> **Version note:** Spring AI, the MCP Java SDK, MCP Inspector, and the MCP protocol evolve independently. Starter/property names and UI steps below represent common patterns; verify against documentation for **your exact running version**. Sample JSON-RPC responses are shown to explain the contract, not as captured logs from a specific live run. Inspector does not guarantee compatibility with every server simply because both carry "MCP" in their names.
 
-## 1. Vai trò của Inspector trong kết nối STDIO
+## 1. Role of Inspector in a STDIO Connection
 
-**STDIO transport** là cách client và server trao đổi thông điệp MCP qua **stdin/stdout của một tiến trình**. Nó không tạo HTTP endpoint và không cần `server.port`. Khi dùng Inspector, thành phần proxy/runtime cục bộ của Inspector có thể thực hiện lệnh `java -jar ...` để chạy server và truyền dữ liệu qua pipes. Giao diện browser chỉ là lớp điều khiển phía trên proxy.
+**STDIO transport** is how a client and server exchange MCP messages over **the stdin/stdout streams of a process**. It creates no HTTP endpoint and needs no `server.port`. When using Inspector, Inspector's local proxy/runtime executes a command like `java -jar ...` to start the server and communicates over pipes. The browser UI is merely a control layer on top of that proxy.
 
 ~~~mermaid
 flowchart LR
-    Dev["Người phát triển"] --> UI["MCP Inspector UI"]
-    UI <-->|"Kết nối local"| Proxy["Inspector proxy / runtime"]
-    Proxy -->|"Khởi chạy java -jar"| Server["Spring AI MCP Server"]
-    Proxy -->|"JSON-RPC qua stdin"| Server
-    Server -->|"JSON-RPC qua stdout"| Proxy
-    Server -.->|"Log trên stderr"| Logs["Terminal / log"]
+    Dev["Developer"] --> UI["MCP Inspector UI"]
+    UI <-->|"Local connection"| Proxy["Inspector proxy / runtime"]
+    Proxy -->|"Spawns java -jar"| Server["Spring AI MCP Server"]
+    Proxy -->|"JSON-RPC via stdin"| Server
+    Server -->|"JSON-RPC via stdout"| Proxy
+    Server -.->|"Logs on stderr"| Logs["Terminal / logs"]
     Server --> Tool["ToolCallbackProvider"]
 ~~~
 
-Ba ranh giới quan trọng:
+Three key boundaries:
 
-- **Inspector UI ↔ proxy local:** giao diện và cơ chế truy cập proxy do bản Inspector đang sử dụng quy định. Có thể cần URL chứa token hoặc cấu hình cho phép phiên UI truy cập proxy.
-- **Proxy ↔ server STDIO:** một đầu chạy Java child process, sau đó gửi/nhận thông điệp MCP. Không nhập URL HTTP của server vào chế độ STDIO.
-- **MCP Server ↔ nghiệp vụ:** Spring AI chuyển `tools/call` thành lời gọi tool; service nghiệp vụ chịu trách nhiệm validate, phân quyền, truy vấn dữ liệu và trả kết quả.
+- **Inspector UI ↔ local proxy:** the interface and proxy access mechanism depend on the Inspector release in use. A URL with a session token or configuration allowing UI access to the proxy may be required.
+- **Proxy ↔ STDIO server:** one side spawns the Java child process and then sends/receives MCP messages. Never enter a server HTTP URL when running in STDIO mode.
+- **MCP Server ↔ business logic:** Spring AI dispatches `tools/call` to your tool method; the business service handles validation, authorization, data queries, and returning results.
 
-Inspector chỉ là client để thử trực tiếp giao thức. Nó **không cần ChatClient hoặc khóa API của model** cho phép thử một tool thuần MCP. Khi Inspector gọi thành công tool, điều đó chứng minh đường giao thức hoạt động; cách model lựa chọn tool là một chủ đề khác.
+Inspector is solely a client for testing the protocol directly. It **needs neither ChatClient nor a model API key** to test a pure MCP tool. When Inspector invokes a tool successfully, that proves the protocol path works; how a model chooses tools is a separate concern.
 
-## 2. Chuẩn bị môi trường
+## 2. Preparing the Environment
 
-| Thành phần | Mục đích | Kiểm tra |
+| Component | Purpose | Check |
 | --- | --- | --- |
-| Java/JDK tương thích Spring Boot và Spring AI đã chọn | Chạy server JAR | `java -version` |
-| Maven hoặc Maven Wrapper | Đóng gói ứng dụng Java | `mvn -version` hoặc wrapper của dự án |
-| Node.js, npm, npx tương thích Inspector | Chạy MCP Inspector | `node --version`, `npm --version` |
-| Browser local và terminal | Truy cập UI/quan sát log Inspector | Mở URL Inspector cung cấp |
-| Spring AI MCP Server có tool đã đăng ký | Đối tượng để khám phá và thử | Server khởi động và có thể hoàn tất MCP handshake |
+| Java/JDK compatible with chosen Spring Boot and Spring AI | Runs the server JAR | `java -version` |
+| Maven or Maven Wrapper | Packages the Java app | `mvn -version` or project wrapper |
+| Node.js, npm, npx compatible with Inspector | Runs MCP Inspector | `node --version`, `npm --version` |
+| Local browser and terminal | Accesses UI / observes Inspector logs | Open the URL printed by Inspector |
+| Spring AI MCP Server with registered tool | Target to discover and test | Server starts and completes the MCP handshake |
 
-Hãy khóa Spring AI BOM, Spring Boot và JDK thành một bộ tương thích trước khi tạo ứng dụng. Với Inspector, cố định một phiên bản đã thử trong quy trình kiểm thử lặp lại để tránh giao diện hoặc hành vi mới làm sai kết quả so sánh.
+Lock Spring AI BOM, Spring Boot, and JDK into a compatible set before creating the app. For Inspector, pin a tested version in repeatable test procedures so UI or behavioral changes do not skew comparisons.
 
-### 2.1. Dependency cho MCP Server STDIO
+### 2.1. Dependency for a STDIO MCP Server
 
-Trong họ Spring AI starter, phụ thuộc thường gặp cho MCP Server độc lập qua STDIO là:
+In the Spring AI starter family, the typical dependency for a standalone MCP Server over STDIO is:
 
 ~~~xml
 <dependency>
@@ -61,11 +61,11 @@ Trong họ Spring AI starter, phụ thuộc thường gặp cho MCP Server độ
 </dependency>
 ~~~
 
-Đây là **một dependency trong POM đã khai báo Spring AI BOM**, không phải POM hoàn chỉnh. Không thêm starter HTTP WebMVC/WebFlux chỉ vì cần Inspector kiểm thử STDIO. Nếu đang dùng phiên bản Spring AI khác, hãy xác nhận đúng artifact và cơ chế auto-configuration của nhánh đó.
+This is **one dependency inside a POM that already declares the Spring AI BOM**, not a complete POM. Do not add HTTP WebMVC/WebFlux starters just because you want to test STDIO with Inspector. If using a different Spring AI release, verify the exact artifact and auto-configuration mechanism for that branch.
 
-### 2.2. Cấu hình Spring Boot
+### 2.2. Spring Boot Configuration
 
-Ví dụ `src/main/resources/application.yml`:
+Example `src/main/resources/application.yml`:
 
 ~~~yaml
 spring:
@@ -88,15 +88,15 @@ spring:
           prompt: false
 ~~~
 
-Mục đích là bật MCP Server đồng bộ có tools, chạy như ứng dụng không có HTTP server và sử dụng STDIO. Những property như `stdio`, `type`, `capabilities` có thể khác theo phiên bản; phải xác nhận qua Spring AI documentation và quan sát phản hồi `initialize` thay vì chỉ tin rằng YAML đã được bind.
+The intent is to enable a synchronous MCP Server with tools, running without an HTTP server and using STDIO. Properties like `stdio`, `type`, and `capabilities` can vary by version; confirm them in Spring AI documentation and inspect the `initialize` response rather than assuming YAML bound as expected.
 
-**Không nhầm** `version: 1.0.0` trong metadata của server với `protocolVersion` của MCP. Phiên bản giao thức được trao đổi ở bước `initialize` và phải được hai phía hỗ trợ.
+**Do not confuse** `version: 1.0.0` in server metadata with MCP's `protocolVersion`. The protocol version is negotiated during `initialize` and must be supported by both sides.
 
-### 2.3. STDOUT sạch là yêu cầu của giao thức
+### 2.3. Clean STDOUT Is a Protocol Requirement
 
-Với STDIO, mọi dữ liệu do server ghi ra **stdout** phải là thông điệp giao thức hợp lệ. Dòng banner Spring Boot, log `INFO`, `System.out.println` hoặc stacktrace bất kỳ có thể khiến Inspector cố parse log như JSON-RPC và kết nối thất bại.
+With STDIO, everything the server writes to **stdout** must be a valid protocol message. A Spring Boot banner, `INFO` log line, `System.out.println`, or stack trace can cause Inspector to try parsing logs as JSON-RPC and drop the connection.
 
-`spring.main.banner-mode: off` chỉ tắt banner. Logback console appender thông thường còn có thể viết ra stdout; nên cấu hình chuyển log application sang **stderr**. Ví dụ nội dung `src/main/resources/logback-spring.xml` trong dự án thực hành:
+`spring.main.banner-mode: off` only disables the banner. Logback's default console appender may still write to stdout; configure application logs to target **stderr**. Example `src/main/resources/logback-spring.xml` in the practice project:
 
 ~~~xml
 <configuration>
@@ -112,11 +112,11 @@ Với STDIO, mọi dữ liệu do server ghi ra **stdout** phải là thông đi
 </configuration>
 ~~~
 
-Cấu hình này chuyển các log do Logback quản lý sang stderr. Vẫn phải kiểm tra những thư viện tự ghi trực tiếp ra stdout. Phản hồi giao thức MCP phải tiếp tục đi qua stdout, không chuyển tất cả output sang stderr.
+This routes Logback-managed logs to stderr. You must still check third-party libraries that might write directly to stdout. MCP protocol responses must continue traveling over stdout—never redirect all output to stderr.
 
-## 3. Tạo công cụ đầu tiên để kiểm tra
+## 3. Creating Your First Tool to Test
 
-Ta sẽ xây tool **`calculate_boxes`**: tính số thùng tối thiểu để chứa một số lượng món hàng, mỗi thùng có sức chứa xác định. Tool thuần tính toán giúp xác minh khả năng khám phá, binding JSON và kết quả mà không cần kết nối database hoặc cấp quyền tác động đến dữ liệu thật.
+We will build the **`calculate_boxes`** tool: compute the minimum number of boxes required to pack a given number of items, where each box has a fixed capacity. A pure computation tool lets us verify discovery, JSON binding, and results without needing a database or permissions affecting real data.
 
 ~~~java
 import org.springframework.ai.tool.annotation.Tool;
@@ -127,29 +127,29 @@ import org.springframework.stereotype.Component;
 public class PackingTools {
 
     @Tool(name = "calculate_boxes",
-          description = "Tính số thùng tối thiểu để đóng gói hàng")
+          description = "Calculate the minimum number of boxes needed to pack items")
     public String calculateBoxes(
-            @ToolParam(description = "Số món hàng, từ 1 đến 10000")
+            @ToolParam(description = "Number of items, from 1 to 10000")
             int itemCount,
-            @ToolParam(description = "Sức chứa mỗi thùng, từ 1 đến 10000")
+            @ToolParam(description = "Capacity per box, from 1 to 10000")
             int itemsPerBox) {
 
         if (itemCount < 1 || itemCount > 10_000) {
             throw new IllegalArgumentException(
-                    "itemCount phải nằm trong khoảng 1..10000");
+                    "itemCount must be between 1 and 10000");
         }
         if (itemsPerBox < 1 || itemsPerBox > 10_000) {
             throw new IllegalArgumentException(
-                    "itemsPerBox phải nằm trong khoảng 1..10000");
+                    "itemsPerBox must be between 1 and 10000");
         }
 
         int boxes = (itemCount + itemsPerBox - 1) / itemsPerBox;
-        return "Cần " + boxes + " thùng.";
+        return "Need " + boxes + " box(es).";
     }
 }
 ~~~
 
-Spring AI MCP Server cần một provider đăng ký callback từ phương thức đã đánh dấu `@Tool`:
+Spring AI MCP Server needs a provider registering callbacks from methods annotated with `@Tool`:
 
 ~~~java
 import org.springframework.ai.tool.ToolCallbackProvider;
@@ -169,26 +169,26 @@ class McpToolConfiguration {
 }
 ~~~
 
-Hai lớp cần nằm trong vùng component scan của Spring. Với Spring AI/MCP Java SDK có API đăng ký tool khác, sử dụng provider tương đương của **đúng phiên bản**. Nếu ứng dụng chạy nhưng `tools/list` rỗng, nguyên nhân hay gặp là đăng ký bean, component scan hoặc auto-configuration chứ không phải do Inspector “không hiểu” phép tính.
+Both classes must be within Spring's component scan scope. For Spring AI / MCP Java SDK versions with a different tool registration API, use the equivalent provider for **your exact version**. If the app runs yet `tools/list` is empty, the cause is usually bean registration, component scanning, or auto-configuration—not Inspector "failing to understand" your math.
 
-### 3.1. JSON input schema mà client cần nhìn thấy
+### 3.1. The JSON Input Schema the Client Expects to See
 
-Một mô tả tool hợp lệ gồm tên, mô tả và schema tham số. Ví dụ rút gọn:
+A valid tool descriptor includes name, description, and parameter schema. Condensed example:
 
 ~~~json
 {
   "name": "calculate_boxes",
-  "description": "Tính số thùng tối thiểu để đóng gói hàng",
+  "description": "Calculate the minimum number of boxes needed to pack items",
   "inputSchema": {
     "type": "object",
     "properties": {
       "itemCount": {
         "type": "integer",
-        "description": "Số món hàng, từ 1 đến 10000"
+        "description": "Number of items, from 1 to 10000"
       },
       "itemsPerBox": {
         "type": "integer",
-        "description": "Sức chứa mỗi thùng, từ 1 đến 10000"
+        "description": "Capacity per box, from 1 to 10000"
       }
     },
     "required": ["itemCount", "itemsPerBox"]
@@ -196,56 +196,56 @@ Một mô tả tool hợp lệ gồm tên, mô tả và schema tham số. Ví d�
 }
 ~~~
 
-Schema thực tế do tool adapter tạo có thể chứa thêm metadata, `title` hoặc cấu trúc chi tiết khác. Điều cần kiểm tra là **tên tool đúng, hai trường thuộc kiểu integer và cả hai đều bắt buộc**. Nếu schema chỉ kiểm tra kiểu mà chưa có giới hạn `minimum`, phần code nghiệp vụ vẫn chặn giá trị `0` hoặc âm.
+The actual schema generated by the tool adapter may include extra metadata, `title`, or more detailed constraints. Check that **the tool name is accurate, both fields are integer types, and both are required**. Even if the schema only checks type without a `minimum` bound, the business code still rejects `0` or negative values.
 
-## 4. Đóng gói server và chạy Inspector
+## 4. Packaging the Server and Running Inspector
 
-Giả sử ứng dụng Spring Boot đã được đóng gói thành executable JAR tại `target/packing-mcp-0.0.1-SNAPSHOT.jar`. Tên file chỉ là minh họa; phải dùng file JAR thực tế của dự án.
+Suppose the Spring Boot application is packaged as an executable JAR at `target/packing-mcp-0.0.1-SNAPSHOT.jar`. That filename is illustrative; use your project's actual JAR path.
 
-Nếu dự án có Maven Wrapper, lệnh đóng gói trên Windows PowerShell:
+If the project uses Maven Wrapper, the packaging command on Windows PowerShell is:
 
 ~~~powershell
 .\mvnw.cmd -DskipTests package
 ~~~
 
-Trên Linux/macOS, dùng lệnh wrapper tương ứng `./mvnw -DskipTests package`. Trong bước viết bài này, đó là lệnh **hướng dẫn người học tự chạy**, không phải kết quả thực thi đã được xác nhận.
+On Linux/macOS, run the matching wrapper `./mvnw -DskipTests package`. In this guide, these are commands **for the learner to run**, not claimed execution output.
 
-### 4.1. Khởi động Inspector với server qua STDIO
+### 4.1. Starting Inspector with the Server over STDIO
 
-Lệnh CLI thường gặp của MCP Inspector:
+Common MCP Inspector CLI command:
 
 ~~~powershell
 npx @modelcontextprotocol/inspector java -jar ./target/packing-mcp-0.0.1-SNAPSHOT.jar
 ~~~
 
-Ở các bản hỗ trợ cú pháp trên, thành phần sau tên package Inspector là **command** và **arguments** cho tiến trình MCP Server, không phải endpoint HTTP và cũng không phải một method JSON-RPC.
+In releases supporting this syntax, everything after the Inspector package name is the **command** and **arguments** for the MCP Server process—not an HTTP endpoint and not a JSON-RPC method.
 
-Để kiểm thử hồi quy nhất quán, thay bằng phiên bản Inspector đã chốt:
+For consistent regression testing, pin a verified Inspector version:
 
 ~~~powershell
-# Đổi VERSION_DA_KIEM_TRA thành một phiên bản phát hành npm có thật.
-npx @modelcontextprotocol/inspector@VERSION_DA_KIEM_TRA java -jar ./target/packing-mcp-0.0.1-SNAPSHOT.jar
+# Replace VERIFIED_VERSION with an actual published npm release.
+npx @modelcontextprotocol/inspector@VERIFIED_VERSION java -jar ./target/packing-mcp-0.0.1-SNAPSHOT.jar
 ~~~
 
-Lần đầu, `npx` có thể cần tải package qua mạng. Nếu JAR nằm ở đường dẫn có dấu cách, đặt toàn bộ đường dẫn đó trong dấu nháy kép. Bảo đảm Java runtime, working directory và biến môi trường mà child process sử dụng đúng với nơi Inspector được khởi chạy.
+On the first run, `npx` may download the package over the network. If the JAR path contains spaces, wrap the entire path in double quotes. Make sure the Java runtime, working directory, and environment variables seen by the child process match where Inspector is launched.
 
-Inspector sẽ cung cấp địa chỉ truy cập giao diện và các thông tin phiên/proxy tương ứng. **Sử dụng địa chỉ/token in ra từ phiên Inspector đang chạy**, không tự đoán port giao diện hay tắt xác thực proxy. Port UI/proxy (nếu có) khác với port MCP Server; server STDIO không cần mở HTTP port.
+Inspector will print a UI access URL and session/proxy details. **Use the exact URL and token printed by the running Inspector instance** rather than guessing the UI port or disabling proxy authentication. The UI/proxy port (if any) is separate from the MCP Server; a STDIO server needs no HTTP port.
 
-### 4.2. Kiểm tra kết nối trong giao diện Inspector
+### 4.2. Verifying the Connection in the Inspector UI
 
-Giao diện thay đổi tùy phiên bản, nhưng quy trình là:
+The UI varies slightly across versions, but the workflow is:
 
-1. Chọn transport **STDIO**.
-2. Kiểm tra command là `java`, arguments gồm `-jar` và đúng đường dẫn JAR nếu UI yêu cầu điền riêng.
-3. Nếu lệnh CLI đã truyền command, xác nhận UI dùng lại cấu hình đó; tránh khởi chạy thêm một bản server không chủ đích.
-4. Nhấn **Connect** hoặc thao tác tương đương.
-5. Quan sát thông tin server, capabilities và status; khi có lỗi, xem terminal của Inspector và stderr của server.
+1. Select transport **STDIO**.
+2. Verify command is `java` and arguments include `-jar` and the exact JAR path if the UI asks for them separately.
+3. If the CLI command already passed the command/args, confirm the UI reuses that config; avoid launching a second unintended server instance.
+4. Click **Connect** (or the equivalent action).
+5. Inspect server info, capabilities, and status; on errors, check both Inspector's terminal and the server's stderr.
 
-**Không khởi chạy JAR thủ công trước rồi chờ Inspector “kết nối vào” stdin/stdout của một tiến trình không do nó quản lý**, trừ khi bạn có cơ chế kết nối pipes được hỗ trợ rõ ràng. Cách thường gặp là Inspector proxy **tự khởi chạy** JAR với command đã khai báo.
+**Do not launch the JAR manually first and expect Inspector to "attach" to stdin/stdout of an unmanaged process**, unless you have an explicit pipe-bridging mechanism. The standard flow is for Inspector's proxy to **spawn the JAR itself** using the configured command.
 
-## 5. Bước khởi tạo: `initialize` và capabilities
+## 5. Initialization Step: `initialize` and Capabilities
 
-Sau khi kết nối STDIO, Inspector đóng vai MCP Client và thực hiện lifecycle khởi tạo. Một request JSON-RPC minh họa:
+After establishing STDIO, Inspector acts as an MCP Client and runs the initialization lifecycle. Illustrative JSON-RPC request:
 
 ~~~json
 {
@@ -263,7 +263,7 @@ Sau khi kết nối STDIO, Inspector đóng vai MCP Client và thực hiện lif
 }
 ~~~
 
-Với server hỗ trợ tools, phản hồi có thể là:
+For a server supporting tools, the response may look like:
 
 ~~~json
 {
@@ -284,7 +284,7 @@ Với server hỗ trợ tools, phản hồi có thể là:
 }
 ~~~
 
-Sau khi hoàn tất đàm phán, client gửi thông báo:
+After negotiation completes, the client sends the notification:
 
 ~~~json
 {
@@ -293,29 +293,29 @@ Sau khi hoàn tất đàm phán, client gửi thông báo:
 }
 ~~~
 
-**Phiên bản `2025-06-18` chỉ được chọn để minh họa dạng JSON.** Inspector và Spring AI có thể đàm phán phiên bản khác mà chúng cùng hỗ trợ. Đừng tự sửa thông điệp phiên bản trên wire nếu không hiểu cơ chế của SDK; hãy chọn bộ Inspector, Spring AI/MCP Java SDK có điểm giao protocol.
+**`2025-06-18` is chosen purely to illustrate the JSON structure.** Inspector and Spring AI may negotiate a different mutually supported version. Do not hand-edit version strings on the wire unless you understand the SDK's negotiation rules; instead, pair Inspector, Spring AI, and MCP Java SDK versions that share a common protocol version.
 
-| Thành phần trong handshake | Ý nghĩa |
+| Handshake field | Meaning |
 | --- | --- |
-| `protocolVersion` | Phiên bản hợp đồng giao thức mà phiên kết nối sử dụng |
-| `clientInfo` | Metadata ứng dụng Inspector/client |
-| `serverInfo` | Metadata server Spring AI; giúp nhận ra JAR/ứng dụng đang chạy |
-| `capabilities.tools` | Server hỗ trợ nhóm thao tác tools |
-| `tools.listChanged` | Nếu được công bố `true` thì server có thể phát thông báo thay đổi catalog tương ứng |
+| `protocolVersion` | The protocol contract version used for this connection |
+| `clientInfo` | Metadata of the Inspector/client app |
+| `serverInfo` | Metadata of the Spring AI server; helps verify which JAR/app is running |
+| `capabilities.tools` | Server supports the tools operation group |
+| `tools.listChanged` | If advertised as `true`, the server can emit notifications when the tool catalog changes |
 
-**Có `capabilities.tools` không có nghĩa đã có một tool được đăng ký.** Muốn biết danh sách tool cụ thể, client phải gọi `tools/list`. Inspector thường tự quản lý bước `initialize` và `notifications/initialized`; người học không cần gửi handshake lại mỗi lần bấm gọi tool.
+**Having `capabilities.tools` does not guarantee any tool is registered.** To discover concrete tools, the client must call `tools/list`. Inspector normally manages `initialize` and `notifications/initialized` automatically; you do not need to re-run the handshake on every tool call.
 
-## 6. Khám phá bằng `tools/list`
+## 6. Discovering Tools with `tools/list`
 
-Sau khi Inspector kết nối:
+Once Inspector connects:
 
-1. Mở mục **Tools**.
-2. Chọn **List Tools**, **Refresh** hoặc thao tác liệt kê tương ứng của bản UI.
-3. Tìm công cụ **`calculate_boxes`**.
-4. Mở mô tả và kiểm tra `inputSchema`, đặc biệt tên và kiểu dữ liệu hai tham số.
-5. Nếu Inspector cho phép xem raw messages, đối chiếu nội dung với hợp đồng JSON-RPC.
+1. Open the **Tools** tab.
+2. Click **List Tools**, **Refresh**, or the UI's equivalent action.
+3. Locate the **`calculate_boxes`** tool.
+4. Expand its description and inspect `inputSchema`, especially parameter names and data types.
+5. If Inspector provides a raw message log, compare payloads against the JSON-RPC contract.
 
-Request tương ứng:
+Corresponding request:
 
 ~~~json
 {
@@ -326,7 +326,7 @@ Request tương ứng:
 }
 ~~~
 
-Response rút gọn:
+Condensed response:
 
 ~~~json
 {
@@ -336,7 +336,7 @@ Response rút gọn:
     "tools": [
       {
         "name": "calculate_boxes",
-        "description": "Tính số thùng tối thiểu để đóng gói hàng",
+        "description": "Calculate the minimum number of boxes needed to pack items",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -351,20 +351,20 @@ Response rút gọn:
 }
 ~~~
 
-Nếu kết quả rỗng, không nên vội sửa câu lệnh prompt hay tích hợp ChatClient. Kiểm tra lại bean `ToolCallbackProvider`, annotation `@Tool`, package component scan, feature capabilities và lỗi khởi động. Nếu danh sách nhiều trang, MCP cho phép một số method list dùng `cursor`/`nextCursor`; client phải xử lý đủ trang khi server thực sự phân trang.
+If the list is empty, do not jump to editing prompts or ChatClient wiring. Re-check the `ToolCallbackProvider` bean, `@Tool` annotation, component scan packages, feature capabilities, and startup errors. For paginated lists, MCP allows certain list methods to use `cursor`/`nextCursor`; clients must iterate through all pages when a server paginates.
 
-Server có thể công bố khả năng thay đổi danh sách tools thông qua `listChanged`. Trong trường hợp có notification `notifications/tools/list_changed`, làm mới catalog trước khi thử tool mới hoặc schema đã thay đổi. Thông báo và cơ chế refresh phụ thuộc capabilities phiên hiện tại.
+A server may advertise dynamic tool list updates via `listChanged`. If a `notifications/tools/list_changed` notification arrives, refresh the catalog before testing newly added tools or updated schemas. Notifications and refresh behavior depend on the active session's capabilities.
 
-## 7. Gọi công cụ bằng `tools/call`
+## 7. Calling the Tool with `tools/call`
 
-Trong Inspector, chọn `calculate_boxes` và nhập:
+In Inspector, select `calculate_boxes` and enter:
 
-| Tên trường | Giá trị ví dụ | Kiểu JSON |
+| Field name | Example value | JSON type |
 | --- | ---: | --- |
 | `itemCount` | 23 | Integer |
 | `itemsPerBox` | 10 | Integer |
 
-Nhấn **Call Tool**. Nội dung truyền qua STDIO tương ứng:
+Click **Call Tool**. The corresponding message sent over STDIO is:
 
 ~~~json
 {
@@ -381,7 +381,7 @@ Nhấn **Call Tool**. Nội dung truyền qua STDIO tương ứng:
 }
 ~~~
 
-Với 23 món và sức chứa 10 món mỗi thùng, kết quả là **3 thùng**. Một response MCP hợp lệ có thể có dạng:
+With 23 items and a capacity of 10 items per box, the result is **3 boxes**. A valid MCP response can look like:
 
 ~~~json
 {
@@ -391,7 +391,7 @@ Với 23 món và sức chứa 10 món mỗi thùng, kết quả là **3 thùng*
     "content": [
       {
         "type": "text",
-        "text": "Cần 3 thùng."
+        "text": "Need 3 box(es)."
       }
     ],
     "isError": false
@@ -399,16 +399,16 @@ Với 23 món và sức chứa 10 món mỗi thùng, kết quả là **3 thùng*
 }
 ~~~
 
-Adapter Spring AI có thể thêm metadata hoặc thể hiện content khác theo phiên bản. Kiểm tra **tên tool đúng, tham số được bind, kết quả là 3 thùng và không có lỗi**. Trường `isError` có thể bị lược khi thành công, tùy server.
+The Spring AI adapter may include extra metadata or format content differently across versions. Verify **the tool name is right, parameters bind properly, the computed answer is 3 boxes, and no error occurred**. The `isError` field may be omitted on success depending on the server.
 
-### 7.1. Sơ đồ tương tác
+### 7.1. Interaction Diagram
 
 ~~~mermaid
 sequenceDiagram
-    participant User as Người thử nghiệm
+    participant User as Tester
     participant Insp as MCP Inspector
     participant Server as Spring AI MCP Server
-    User->>Insp: Connect với STDIO command
+    User->>Insp: Connect with STDIO command
     Insp->>Server: initialize
     Server-->>Insp: protocolVersion + tools capability
     Insp->>Server: notifications/initialized
@@ -416,29 +416,29 @@ sequenceDiagram
     Server-->>Insp: calculate_boxes + inputSchema
     User->>Insp: itemCount=23, itemsPerBox=10
     Insp->>Server: tools/call(calculate_boxes)
-    Server-->>Insp: "Cần 3 thùng."
-    Insp-->>User: Hiển thị content
+    Server-->>Insp: "Need 3 box(es)."
+    Insp-->>User: Display content
 ~~~
 
-Inspector gọi trực tiếp tool mà không cần LLM. Khi kết nối `ChatClient` sau này, model sẽ chọn tool và MCP Client sẽ thực thi qua cùng method `tools/call`; đó là bước tích hợp riêng.
+Inspector calls the tool directly without an LLM. Later, when you connect `ChatClient`, the model will decide when to call the tool and the MCP Client will execute it via the same `tools/call` method; that is a separate integration layer.
 
-## 8. Kiểm thử lỗi đầu vào có chủ đích
+## 8. Intentionally Testing Input Errors
 
-Đừng chỉ kiểm tra happy path. Cùng một tool có thể phân biệt lỗi schema, binding và business:
+Do not test only the happy path. The same tool helps distinguish schema, binding, and business errors:
 
-| Trường hợp | `itemCount` | `itemsPerBox` | Kỳ vọng |
+| Case | `itemCount` | `itemsPerBox` | Expectation |
 | --- | ---: | ---: | --- |
-| Hợp lệ | 23 | 10 | 3 thùng |
-| Chia hết | 20 | 10 | 2 thùng |
-| Một món | 1 | 10 | 1 thùng |
-| Sức chứa bằng 0 | 10 | 0 | Từ chối có kiểm soát |
-| Số hàng âm | -2 | 10 | Từ chối có kiểm soát |
-| Vượt giới hạn | 10001 | 10 | Từ chối có kiểm soát |
-| Sai kiểu dữ liệu | "abc" | 10 | Binding/schema lỗi |
-| Thiếu field | 10 | Không gửi | Báo thiếu tham số bắt buộc |
-| Không có tool | Gọi `does_not_exist` | — | Báo tool không tồn tại |
+| Valid | 23 | 10 | 3 boxes |
+| Exact multiple | 20 | 10 | 2 boxes |
+| Single item | 1 | 10 | 1 box |
+| Zero capacity | 10 | 0 | Controlled rejection |
+| Negative count | -2 | 10 | Controlled rejection |
+| Exceeds limit | 10001 | 10 | Controlled rejection |
+| Wrong data type | "abc" | 10 | Binding/schema error |
+| Missing field | 10 | Omitted | Missing required parameter error |
+| Unknown tool | Call `does_not_exist` | — | Unknown tool error |
 
-Một lỗi business trong tool có thể được biểu diễn:
+A business error inside the tool can be represented as:
 
 ~~~json
 {
@@ -448,7 +448,7 @@ Một lỗi business trong tool có thể được biểu diễn:
     "content": [
       {
         "type": "text",
-        "text": "itemsPerBox phải nằm trong khoảng 1..10000"
+        "text": "itemsPerBox must be between 1 and 10000"
       }
     ],
     "isError": true
@@ -456,138 +456,138 @@ Một lỗi business trong tool có thể được biểu diễn:
 }
 ~~~
 
-Đây là ví dụ *dạng lỗi tool có thể trả*, không phải lời hứa rằng exception trong ví dụ Java sẽ tự động được Spring AI chuyển đúng JSON này. Tùy SDK và error handler, bạn có thể thấy lỗi protocol khác hoặc kết quả tool dạng khác. Phải kiểm tra response thực tế.
+This is an example of *how a tool error can be formatted*, not a guarantee that the Java exception above will automatically serialize into this exact JSON across every Spring AI version. Depending on the SDK and error handler, you may see a protocol error or a different tool error payload. Always inspect the actual response.
 
-### 8.1. Ba lớp lỗi phải phân biệt
+### 8.1. Three Error Layers to Distinguish
 
-- **Process/transport:** JAR không chạy, EOF, connection tới proxy thất bại, stdout bị nhiễu khiến Inspector không đọc được thông điệp MCP.
-- **JSON-RPC:** ví dụ lỗi parse `-32700`, method chưa có `-32601`, tham số không hợp lệ `-32602` khi server trả ở tầng RPC.
-- **Tool execution:** method `tools/call` có thật nhưng công cụ xử lý lỗi, có thể có `isError: true` trong response.
+- **Process/transport:** JAR fails to run, EOF, proxy connection failure, or noisy stdout preventing Inspector from reading MCP messages.
+- **JSON-RPC:** e.g., parse error `-32700`, method not found `-32601`, invalid params `-32602` when the server responds at the RPC layer.
+- **Tool execution:** the `tools/call` method itself exists, but the tool throws or fails, potentially returning `isError: true` in the response.
 
-**Tên tool không tồn tại không nhất thiết là lỗi `-32601`**: mã đó có ý nghĩa *method JSON-RPC không tìm thấy*. Tên tool thuộc tham số của method `tools/call` đã tồn tại; cách adapter biểu diễn lỗi tên tool phụ thuộc implementation.
+**An unknown tool name is not necessarily `-32601`**: that code means *JSON-RPC method not found*. The tool name is an argument inside the existing `tools/call` method; how the adapter surfaces unknown tool names depends on the implementation.
 
-## 9. Tương thích phiên bản: cần kiểm chứng những gì?
+## 9. Version Compatibility: What Must Be Verified?
 
-MCP Inspector tương thích với server khi **runtime**, **transport**, **giao thức** và **hợp đồng tool** cùng hoạt động được. Chỉ chạy được hai chương trình chưa đủ chứng minh tương thích end-to-end.
+MCP Inspector is compatible with a server when **runtime**, **transport**, **protocol**, and **tool contract** all align. Simply launching both programs does not prove end-to-end compatibility.
 
-| Lớp | Inspector cần đáp ứng | Spring AI MCP Server cần đáp ứng | Dấu hiệu đúng |
+| Layer | Inspector requirement | Spring AI MCP Server requirement | Pass indicator |
 | --- | --- | --- | --- |
-| Runtime | Node/npm phù hợp package Inspector | JVM phù hợp Spring Boot/Spring AI | Hai tiến trình khởi động |
-| STDIO transport | Spawn command và đọc/ghi pipes | STDIN/STDOUT dùng đúng framing | Không có parse/EOF error |
-| Lifecycle | Thực hiện initialize/initialized | Chọn protocolVersion hỗ trợ | Handshake hoàn tất |
-| Capabilities | Biết liệt kê tool | Server quảng bá tools và có provider | `tools/list` trả catalog |
-| Tool schema | Gửi JSON arguments đúng tên/kiểu | Adapter bind và validate được | `tools/call` cho kết quả đúng |
-| Catalog đổi | Inspector có refresh tương ứng | Server thông báo theo capability | Client tải lại khi cần |
-| Bảo mật | UI/proxy local được bảo vệ | Server kiểm quyền theo trust model | Không thực thi trái quyền |
+| Runtime | Node/npm matching the Inspector package | JVM matching Spring Boot / Spring AI | Both processes start |
+| STDIO transport | Spawns command and reads/writes pipes | STDIN/STDOUT follow expected framing | No parse/EOF errors |
+| Lifecycle | Sends initialize/initialized | Negotiates supported protocolVersion | Handshake finishes |
+| Capabilities | Knows how to list tools | Advertises tools and registers provider | `tools/list` returns catalog |
+| Tool schema | Sends JSON arguments matching names/types | Adapter binds and validates inputs | `tools/call` produces expected result |
+| Catalog updates | Inspector supports refresh | Server notifies per capability | Client reloads when needed |
+| Security | Local UI/proxy protected | Server enforces permissions per trust model | No unauthorized execution |
 
-Nếu Inspector mới hơn Spring AI MCP Server, **không mặc nhiên lỗi**: phiên vẫn có thể hoạt động nếu hai bên đàm phán được một `protocolVersion` chung và chỉ sử dụng các method được hỗ trợ. Ngược lại, nếu một bên đòi một tính năng không có trong giao thức/extension mà server triển khai, sẽ phải thay phiên bản, giới hạn tính năng hoặc chọn phương án tương thích.
+If Inspector is newer than the Spring AI MCP Server, **it does not automatically fail**: the session still works if both sides negotiate a common `protocolVersion` and use mutually supported methods. Conversely, if one side requires a protocol feature or extension the server does not implement, you must switch versions, disable that feature, or choose a compatible pair.
 
-### 9.1. Thứ tự xử lý khi báo không tương thích
+### 9.1. Triage Order When Incompatibility Is Reported
 
-1. Ghi lại phiên bản Node, Inspector, Java, Spring Boot, Spring AI và MCP Java SDK của bộ đang thử.
-2. Kiểm tra STDIO command, stderr và stdout trước; nhiều “lỗi MCP” thực tế là JAR không chạy hoặc log làm nhiễu pipes.
-3. Kiểm tra kết quả `initialize`, đặc biệt `protocolVersion`. Nếu không có phiên bản chung, dùng bộ SDK/Inspector đã được kiểm chứng.
-4. Kiểm tra server capabilities, xác nhận tools được hỗ trợ.
-5. Gọi `tools/list` và đối chiếu tool name, schema, pagination.
-6. Thử `tools/call` với tham số hợp lệ và sai; ghi lại lớp lỗi thực tế.
-7. Cố định bộ phiên bản sau khi thành công để tái lập trong CI hoặc tài liệu vận hành.
+1. Record exact versions of Node, Inspector, Java, Spring Boot, Spring AI, and the MCP Java SDK under test.
+2. Inspect STDIO command, stderr, and stdout first; many "MCP errors" are actually a JAR failing to launch or logs polluting the pipes.
+3. Check the `initialize` response, especially `protocolVersion`. If there is no overlap, switch to a verified SDK/Inspector pair.
+4. Inspect server capabilities and verify `tools` is advertised.
+5. Call `tools/list` and verify tool names, schemas, and pagination.
+6. Test `tools/call` with valid and invalid arguments; record which error layer responds.
+7. Pin the verified version combination to reproduce reliably in CI or operational runbooks.
 
-## 10. Lỗi thường gặp khi dùng Inspector trên STDIO
+## 10. Common Errors When Using Inspector over STDIO
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 | --- | --- | --- |
-| Không thấy Java/JAR | `java` không thuộc PATH hoặc sai đường dẫn | Kiểm tra runtime và đường dẫn từ môi trường của Inspector |
-| Tiến trình thoát sớm | JAR không executable, thiếu dependency, Spring context lỗi | Kiểm tra stderr, cấu hình đóng gói Spring Boot |
-| Inspector báo parse error ngay khi Connect | Spring Boot banner/log ghi ra stdout | Tắt banner và chuyển log sang stderr |
-| Kết nối đứt giữa chừng | Child process chết, EOF, lỗi proxy | Xem stderr và tình trạng tiến trình |
-| Không có serverInfo | `initialize` không hoàn tất | Kiểm protocolVersion và transport |
-| Có capability tools nhưng danh sách trống | Thiếu bean callback, sai component scan | Kiểm đăng ký `@Tool` và `ToolCallbackProvider` |
-| Form nhập tham số sai | Schema do adapter tạo không đúng hoặc UI cần refresh | Kiểm raw `tools/list` và version |
-| Tool chạy nhưng kết quả sai | Binding args sai, phép tính/business logic lỗi | So input raw và code, test trường hợp chuẩn |
-| Tool treo hoặc quá thời gian | Blocking I/O, deadlock, timeout chưa đúng | Đo thời gian thực thi, kiểm downstream |
-| Browser mở nhưng Connect không được | Proxy local/token/port chưa đúng | Sử dụng URL, token và chỉ dẫn của chính Inspector |
-| Hai lần chạy Inspector gây nhầm | Port Inspector bị chiếm hoặc mở nhiều child processes | Kiểm phiên đang hoạt động và đóng đúng phiên cũ |
-| Lỗi do khác transport | Dùng URL Streamable HTTP với chế độ STDIO | Chọn đúng transport và thông tin kết nối |
+| Java/JAR not found | `java` not on PATH or wrong path | Verify runtime and paths from Inspector's environment |
+| Process exits immediately | Non-executable JAR, missing dependencies, Spring context failure | Check stderr and Spring Boot packaging config |
+| Inspector reports parse error right on Connect | Spring Boot banner/logs written to stdout | Disable banner and route logs to stderr |
+| Connection drops mid-session | Child process died, EOF, proxy error | Check stderr and process status |
+| Missing serverInfo | `initialize` did not finish | Check protocolVersion and transport |
+| Has `tools` capability, but list is empty | Missing callback bean, wrong component scan | Check `@Tool` and `ToolCallbackProvider` registration |
+| Parameter input form looks wrong | Adapter generated unexpected schema or UI is stale | Inspect raw `tools/list` output and versions |
+| Tool runs, but output is wrong | Wrong arg binding or math/business logic bug | Compare raw input with Java code and test standard cases |
+| Tool hangs or times out | Blocking I/O, deadlock, misconfigured timeout | Measure execution time and check downstream calls |
+| Browser opens, but Connect fails | Local proxy/token/port mismatch | Use the exact URL, token, and instructions printed by Inspector |
+| Two Inspector runs cause confusion | Port already bound or lingering child processes | Check active sessions and close stale instances |
+| Transport mismatch error | Using a Streamable HTTP URL in STDIO mode | Pick matching transport and connection parameters |
 
-Phương pháp gỡ lỗi hiệu quả là đi **từ ngoài vào trong**: Inspector UI/proxy → process STDIO → MCP handshake → tools/list → tools/call → code nghiệp vụ. Đừng sửa source tool nếu còn chưa nhận được response `initialize`.
+An effective debugging strategy works **from the outside in**: Inspector UI/proxy → STDIO process → MCP handshake → tools/list → tools/call → business logic. Never tweak tool Java code before you have even received an `initialize` response.
 
-### 10.1. Kiểm tra stdout và stderr
+### 10.1. Inspecting stdout and stderr
 
-Với STDIO, log sinh ra trên stdout có thể trở thành một dòng mà Inspector cố đọc như JSON-RPC. Nên tránh mọi dòng kiểu `Started application...` hoặc `INFO ...` trên stdout. Các thông điệp MCP là JSON-RPC được transport STDIO đóng khung theo quy tắc phiên bản của SDK (thường là từng JSON message trên một dòng); không tự đưa `Content-Length` của một transport khác vào STDIO.
+With STDIO, logs emitted on stdout turn into lines that Inspector attempts to parse as JSON-RPC. Avoid any `Started application...` or `INFO ...` output on stdout. MCP messages are JSON-RPC framed according to the SDK's transport version (typically one JSON message per line); never inject another transport's `Content-Length` headers into STDIO.
 
-Để chẩn đoán, ưu tiên log stderr có mức độ vừa đủ, tập trung vào lifecycle và tool name; không ghi access token, dữ liệu nhạy cảm hoặc arguments của người dùng nếu không có nhu cầu đã kiểm soát.
+For diagnostics, keep stderr logs focused at a practical level around lifecycle events and tool names; never log access tokens, sensitive records, or user arguments unless strictly needed and controlled.
 
-## 11. Phân quyền và an toàn khi gọi tool thật
+## 11. Authorization and Safety When Calling Real Tools
 
-Tool tính toán `calculate_boxes` chỉ thay đổi dữ liệu trong bộ nhớ cục bộ; việc gọi thử tương đối đơn giản. Với tool có side effect như `approve_refund` hoặc tool đọc dữ liệu khách hàng, nhấn **Call Tool** trong Inspector **có thể thực thi nghiệp vụ thật**.
+The `calculate_boxes` computation tool only touches local memory, making test calls low-risk. For tools with side effects like `approve_refund` or tools reading customer data, clicking **Call Tool** in Inspector **can execute real business actions**.
 
-Trước khi chuyển sang công cụ sản xuất:
+Before testing production-style tools:
 
-1. Dùng môi trường test, dữ liệu kiểm thử và account/service identity có phạm vi quyền tối thiểu.
-2. Xác định **trust boundary của STDIO**: tiến trình server chạy dưới quyền tài khoản hệ điều hành/child process, không tự có một HTTP principal khác nhau cho mỗi lần bấm tool.
-3. Kiểm quyền thực thi tool và quyền trên tài nguyên cụ thể ở phía server nếu nghiệp vụ yêu cầu; không tin vào `userId` hoặc `tenantId` do form Inspector/model tự truyền.
-4. Không đưa bí mật vào command line, stdout hoặc tài liệu chụp màn hình nếu không cần; đưa secret qua cơ chế môi trường/secret manager an toàn và đúng quyền.
-5. Nếu sau này phục vụ nhiều user qua Streamable HTTP, bổ sung TLS, xác thực token/ủy quyền theo request và ràng buộc tenant ở service.
+1. Use a test environment, test data, and a least-privilege service account/identity.
+2. Understand the **STDIO trust boundary**: the server process runs under the OS/child-process account and does not automatically receive a distinct HTTP principal on each tool click.
+3. Enforce tool-execution and per-resource authorization on the server when business rules require it; never trust a `userId` or `tenantId` typed into an Inspector form or supplied by a model.
+4. Keep secrets out of command lines, stdout, and screenshots whenever possible; pass secrets via secure environment or secret-manager mechanisms with proper permissions.
+5. If later serving multiple users over Streamable HTTP, add TLS, per-request token authentication/authorization, and tenant isolation in the service.
 
-### 11.1. Trường hợp không thể kiểm trực tiếp trong Inspector STDIO đơn giản
+### 11.1. Cases You Cannot Directly Simulate in a Simple STDIO Inspector Session
 
-Với nghiệp vụ `get_order_status(orderId)`, muốn chứng minh không truy cập chéo tenant:
+For a business method like `get_order_status(orderId)`, proving cross-tenant isolation requires checking:
 
 ~~~text
 Actor A / tenant A + orderId=ORD-A1
-    -> Cho phép nếu actor có orders:read và sở hữu quyền truy cập ORD-A1
+    -> Allowed if actor holds orders:read and owns access to ORD-A1
 
 Actor A / tenant A + orderId=ORD-B1
-    -> Từ chối vì ORD-B1 thuộc tenant B
+    -> Denied because ORD-B1 belongs to tenant B
 
-Thu hồi scope orders:read
+Revoke orders:read scope
 Actor A + orderId=ORD-A1
-    -> Lời gọi sau phải bị từ chối, kể cả đã thấy tool trong tools/list
+    -> Subsequent call must be denied, even if the tool still appears in tools/list
 ~~~
 
-Một STDIO pipe với một child process thường không tự mô phỏng được nhiều principal. Để kiểm thử quyền theo từng user, bạn cần **fixture xác thực đáng tin cậy** hoặc một transport và cơ chế identity hỗ trợ phân biệt các request. Không thể coi việc thêm field `userId` trong arguments là xác thực thật.
+A single STDIO pipe to one child process cannot natively simulate multiple principals. To test per-user permissions, you need **trusted auth fixtures** or a transport and identity mechanism that distinguishes requests. Adding a `userId` field to tool arguments does not constitute real authentication.
 
-## 12. Bài thực hành hoàn chỉnh
+## 12. Complete Practice Lab
 
-**Yêu cầu:** Công bố `calculate_boxes(itemCount, itemsPerBox)` qua Spring AI MCP Server STDIO. Sử dụng MCP Inspector để phát hiện tool, gọi thử trường hợp hợp lệ và lỗi đầu vào, sau đó ghi lại bằng chứng tương thích.
+**Requirement:** Expose `calculate_boxes(itemCount, itemsPerBox)` over a Spring AI STDIO MCP Server. Use MCP Inspector to discover the tool, test valid and invalid inputs, and record compatibility evidence.
 
-### Các bước
+### Steps
 
-1. **Chuẩn bị:** chọn JDK, Spring Boot và Spring AI BOM tương thích; cài Node/npm có thể chạy phiên bản Inspector đã chọn.
-2. **Tạo server:** thêm starter MCP Server STDIO; cấu hình `spring.ai.mcp.server`, tắt web application/banner và bảo đảm stdout sạch.
-3. **Đăng ký tool:** triển khai `PackingTools` và `MethodToolCallbackProvider` theo API của Spring AI đang dùng.
-4. **Đóng gói:** tạo executable JAR, xác nhận đường dẫn thực.
-5. **Kết nối:** chạy Inspector với `java -jar`, đặt STDIO, mở UI và nhấn Connect.
-6. **Khám phá:** kiểm `initialize` thành công; ở Tools liệt kê `calculate_boxes` cùng JSON schema.
-7. **Gọi hợp lệ:** nhập 23 và 10, nhận kết quả 3 thùng.
-8. **Gọi không hợp lệ:** thử số 0, âm, sai kiểu và thiếu tham số; xác định lỗi ở tầng nào.
-9. **Thử lỗi khởi chạy:** dùng đường dẫn JAR sai trong môi trường test, kiểm Inspector báo lỗi có thể chẩn đoán; sau đó khôi phục đúng.
-10. **Đối chiếu version:** ghi phiên bản Inspector, Spring AI, SDK, Java, `protocolVersion` và kết quả để tái hiện.
+1. **Prepare:** pick compatible JDK, Spring Boot, and Spring AI BOM versions; install Node/npm capable of running your chosen Inspector release.
+2. **Build the server:** add the STDIO MCP Server starter; configure `spring.ai.mcp.server`, disable web application/banner, and keep stdout clean.
+3. **Register the tool:** implement `PackingTools` and `MethodToolCallbackProvider` per your Spring AI version's API.
+4. **Package:** build the executable JAR and note its exact path.
+5. **Connect:** launch Inspector with `java -jar`, select STDIO, open the UI, and click Connect.
+6. **Discover:** verify `initialize` succeeds; under Tools, list `calculate_boxes` and inspect its JSON schema.
+7. **Valid call:** enter 23 and 10 and confirm the result is 3 boxes.
+8. **Invalid calls:** test 0, negative numbers, wrong types, and missing arguments; identify which layer reports each error.
+9. **Test startup failure:** pass an invalid JAR path in a test run, confirm Inspector shows a diagnosable error, then restore the valid path.
+10. **Record versions:** document Inspector, Spring AI, SDK, Java, `protocolVersion`, and test results for reproducibility.
 
-### Phiếu kiểm thử
+### Test Sheet
 
-| Test | Kịch bản | Kết quả kỳ vọng |
+| Test | Scenario | Expected outcome |
 | --- | --- | --- |
-| T01 | Connect qua STDIO | Nhận `serverInfo.name=packing-mcp` |
-| T02 | `tools/list` | Có `calculate_boxes`, hai tham số integer bắt buộc |
-| T03 | `calculate_boxes(23, 10)` | `Cần 3 thùng.` |
-| T04 | `calculate_boxes(20, 10)` | `Cần 2 thùng.` |
-| T05 | `calculate_boxes(10, 0)` | Từ chối có kiểm soát |
-| T06 | Không gửi `itemsPerBox` | Lỗi input/binding |
-| T07 | Chuyển log qua stderr | Inspector không gặp parse error do log |
-| T08 | Đường dẫn JAR sai | Lỗi startup rõ ràng, không có kết quả giả |
-| T09 | Protocol version tương thích | Handshake hoàn tất |
+| T01 | Connect over STDIO | Receives `serverInfo.name=packing-mcp` |
+| T02 | `tools/list` | Contains `calculate_boxes` with two required integer parameters |
+| T03 | `calculate_boxes(23, 10)` | `Need 3 box(es).` |
+| T04 | `calculate_boxes(20, 10)` | `Need 2 box(es).` |
+| T05 | `calculate_boxes(10, 0)` | Controlled rejection |
+| T06 | Omit `itemsPerBox` | Input/binding error |
+| T07 | Route logs to stderr | Inspector encounters no parse error from logs |
+| T08 | Invalid JAR path | Clear startup error with no phantom result |
+| T09 | Compatible protocol version | Handshake completes |
 
-**Tiêu chí hoàn thành:** Inspector khởi chạy được MCP Server qua STDIO, danh sách tools phản ánh đúng công cụ đã đăng ký, `tools/call` trả phép tính đúng, đầu vào không hợp lệ bị xử lý và log không phá giao thức. Đây là tiền đề để đưa tool vào MCP Client và `ChatClient`.
+**Completion criteria:** Inspector launches the MCP Server over STDIO, the tool list accurately reflects registered tools, `tools/call` returns accurate calculations, invalid inputs are handled cleanly, and logs never break the protocol. This establishes the foundation before wiring tools into an MCP Client and `ChatClient`.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-- **Inspector kiểm tra trực tiếp hợp đồng MCP**, không cần model hoặc ChatClient để gọi một tool.
-- Trong STDIO, **Inspector proxy là bên quản lý tiến trình**, giao tiếp JSON-RPC qua stdin/stdout; log cần ở stderr.
-- **`initialize`** xác nhận phiên bản và capabilities; **`tools/list`** cho biết tool và input schema; **`tools/call`** thực thi tool với arguments.
-- **Có capability tools không đảm bảo có tool đăng ký**, và **thấy tool không đảm bảo có quyền thực thi**.
-- Phân loại lỗi theo **UI/proxy, process/transport, JSON-RPC, input/binding và business** trước khi sửa code.
-- Chỉ kết luận tương thích khi đã chạy thành công handshake, liệt kê và gọi tool trên bộ version thực tế.
-- Khi chuyển từ demo STDIO sang ứng dụng AI có nhiều người dùng, **server luôn phải kiểm tra quyền theo danh tính và tài nguyên của request**.
+- **Inspector tests the MCP contract directly**, requiring no model or ChatClient to call a tool.
+- Over STDIO, **Inspector's proxy manages the child process**, exchanging JSON-RPC over stdin/stdout while logs belong on stderr.
+- **`initialize`** confirms version and capabilities; **`tools/list`** exposes tools and input schemas; **`tools/call`** executes a tool with arguments.
+- **Having the `tools` capability does not guarantee any tool is registered**, and **seeing a tool does not guarantee permission to execute it**.
+- Classify errors across **UI/proxy, process/transport, JSON-RPC, input/binding, and business logic** before editing code.
+- Only declare compatibility after successfully running handshake, discovery, and tool execution on the actual pinned versions.
+- When moving from a STDIO demo to a multi-user AI application, **the server must always enforce authorization against the request's verified identity and target resource**.
 
-**Nguồn tra cứu khi triển khai:** MCP Inspector — https://github.com/modelcontextprotocol/inspector; MCP Specification — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html. Luôn dùng tài liệu tương ứng với phiên bản đã chọn.
+**References for implementation:** MCP Inspector — https://github.com/modelcontextprotocol/inspector; MCP Specification — https://modelcontextprotocol.io/specification; Spring AI MCP — https://docs.spring.io/spring-ai/reference/api/mcp.html. Always consult documentation matching your chosen version.

@@ -1,30 +1,30 @@
-# containerFactory, concurrency, ackMode và messageConverter
+# containerFactory, concurrency, ackMode, and messageConverter
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **Spring AMQP**, annotation **@RabbitListener** giúp ứng dụng nhận message từ một RabbitMQ queue mà không phải tự thao tác với consumer API mức thấp. Nhưng một method được gắn annotation chỉ là phần nổi: Spring cần **listener container** để quản lý connection/channel, luồng xử lý, chuyển kiểu dữ liệu, ACK/NACK, lỗi và recovery.
+In **Spring AMQP**, the **@RabbitListener** annotation lets an application receive messages from a RabbitMQ queue without interacting directly with low-level consumer APIs. However, an annotated method is only the surface: Spring needs a **listener container** to manage connections/channels, execution threads, data conversion, ACK/NACK, errors, and recovery.
 
-Bốn thuộc tính quan trọng của bài học thuộc chương **Listener khai báo**:
+Four key attributes in this lesson of the **Declarative Listeners** chapter:
 
-- **containerFactory**: chọn bean nhà máy tạo listener container.
-- **concurrency**: chọn mức độ nhận và xử lý song song.
-- **ackMode**: quyết định ai chịu trách nhiệm xác nhận message với broker.
-- **messageConverter**: xác định cách chuyển AMQP Message (byte[]) thành Java DTO/payload.
+- **containerFactory**: selects the factory bean that builds the listener container.
+- **concurrency**: controls parallel message reception and processing.
+- **ackMode**: determines who is responsible for acknowledging messages to the broker.
+- **messageConverter**: defines how AMQP Messages (`byte[]`) are converted into Java DTOs/payloads.
 
-Trong module **SPRING_AMQP**, những thiết lập này phối hợp với **RabbitTemplate**, **exchange**, **queue**, **binding**, publisher confirms, retry, dead-letter, transaction và giám sát để tạo hệ thống bất đồng bộ đáng tin cậy.
+In the **SPRING_AMQP** module, these settings work alongside **RabbitTemplate**, **exchanges**, **queues**, **bindings**, publisher confirms, retries, dead-lettering, transactions, and monitoring to create reliable asynchronous systems.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chuỗi **broker → listener container → converter → method → ACK/NACK**.
-2. Cấu hình **SimpleRabbitListenerContainerFactory** và **DirectRabbitListenerContainerFactory**, hiểu khác biệt của chúng.
-3. Dùng đúng **concurrency="2-6"** với Simple container và **concurrency="3"** với Direct container.
-4. Phân biệt **AcknowledgeMode.AUTO, MANUAL, NONE**; biết khi nào message có thể mất hoặc được redeliver.
-5. Cấu hình JSON converter ở factory hoặc override theo annotation và hiểu type inference.
-6. Tuning prefetch, xử lý lỗi conversion, retry/DLQ, idempotency và quan sát consumer.
+1. Explain the chain **broker → listener container → converter → method → ACK/NACK**.
+2. Configure **SimpleRabbitListenerContainerFactory** and **DirectRabbitListenerContainerFactory**, and understand how they differ.
+3. Use **concurrency="2-6"** properly with Simple containers and **concurrency="3"** with Direct containers.
+4. Distinguish **AcknowledgeMode.AUTO, MANUAL, and NONE**; know when messages can be lost or redelivered.
+5. Configure JSON converters on the factory or override per annotation, and understand type inference.
+6. Tune prefetch, handle conversion failures, design retry/DLQ, enforce idempotency, and observe consumers.
 
-## 1. Listener có những thành phần nào?
+## 1. What Components Does a Listener Have?
 
-Một method đơn giản:
+A simple method:
 
 ~~~java
 import org.springframework.amqp.rabbit.annotation.RabbitListener;
@@ -39,14 +39,14 @@ public class SimpleOrderListener {
 }
 ~~~
 
-Nhưng thực tế Spring cần:
+In reality, Spring needs:
 
-1. **@EnableRabbit** hoặc hạ tầng annotation-driven được Spring Boot cấu hình.
-2. **RabbitListenerContainerFactory** tạo container của endpoint.
-3. **ConnectionFactory** (thường là CachingConnectionFactory) cấp AMQP connection/channel.
-4. Container đăng ký consumer và nhận delivery từ queue.
-5. **MessageConverter** giải mã body/metadata thành object để method dùng.
-6. Container áp dụng **ackMode**, error handler, retry/recovery.
+1. **@EnableRabbit** or the annotation-driven infrastructure configured by Spring Boot.
+2. **RabbitListenerContainerFactory** to create the endpoint's container.
+3. **ConnectionFactory** (typically `CachingConnectionFactory`) to supply AMQP connections/channels.
+4. The container registers a consumer and receives deliveries from the queue.
+5. **MessageConverter** decodes body/metadata into an object for the method.
+6. The container applies **ackMode**, error handlers, and retry/recovery.
 
 ~~~mermaid
 flowchart LR
@@ -55,24 +55,24 @@ flowchart LR
     Q --> C["Listener container<br/>concurrency / prefetch"]
     C --> V["MessageConverter<br/>byte[] → DTO"]
     V --> M["@RabbitListener"]
-    M --> D{"Kết quả"}
-    D -->|"Thành công"| A["ACK theo ackMode"]
-    D -->|"Lỗi"| E["Retry / reject / DLQ"]
+    M --> D{"Outcome"}
+    D -->|"Success"| A["ACK per ackMode"]
+    D -->|"Error"| E["Retry / reject / DLQ"]
 ~~~
 
-**RabbitMQ không biết class Java hoặc phương thức @RabbitListener.** Broker chỉ giao message theo giao thức AMQP 0.9.1; Spring adapter và container ánh xạ delivery thành lời gọi Java.
+**RabbitMQ knows nothing about Java classes or `@RabbitListener` methods.** The broker simply delivers messages over AMQP 0.9.1; Spring's adapter and container map deliveries into Java invocations.
 
-| Thành phần | Vai trò | Dễ nhầm với |
+| Component | Role | Easily Confused With |
 | --- | --- | --- |
-| **ConnectionFactory** | Tạo/tái sử dụng kết nối AMQP | Container factory |
-| **RabbitListenerContainerFactory** | Cấu hình và tạo consumer container | ConnectionFactory |
-| **Listener container** | Nhận message, quản lý consumer/thread/ACK | Method nghiệp vụ |
-| **MessageConverter** | Chuyển body/metadata thành object | Exchange và routing key |
-| **RabbitTemplate** | Gửi hoặc chủ động poll message | Listener chạy liên tục |
+| **ConnectionFactory** | Creates/reuses AMQP connections | Container factory |
+| **RabbitListenerContainerFactory** | Configures and creates consumer containers | ConnectionFactory |
+| **Listener container** | Receives messages, manages consumers/threads/ACKs | Business method |
+| **MessageConverter** | Converts body/metadata into objects | Exchanges and routing keys |
+| **RabbitTemplate** | Sends or actively polls messages | Continuously running listener |
 
-## 2. containerFactory: Simple hay Direct?
+## 2. `containerFactory`: Simple or Direct?
 
-Giá trị **containerFactory** trong @RabbitListener là **tên bean Spring**. Nếu không chỉ định, infrastructure thường tìm factory mặc định tên **rabbitListenerContainerFactory**; Spring Boot có thể auto-configure bean mặc định nếu ứng dụng chưa khai báo factory tương ứng.
+The **containerFactory** attribute on `@RabbitListener` is a **Spring bean name**. When omitted, the infrastructure looks for a default factory named **rabbitListenerContainerFactory**; Spring Boot auto-configures a default bean if the application has not declared one.
 
 ~~~java
 @RabbitListener(
@@ -83,9 +83,9 @@ public void process(String payload) {
 }
 ~~~
 
-### 2.1. SimpleRabbitListenerContainerFactory
+### 2.1. `SimpleRabbitListenerContainerFactory`
 
-Factory này tạo **SimpleMessageListenerContainer (SMLC)**. SMLC sử dụng consumer thread do container quản lý và cơ chế chuyển giao delivery từ RabbitMQ client sang thread xử lý. Nó hỗ trợ số consumer cố định hoặc một dải min/max có thể scale theo mức hoạt động.
+This factory creates a **SimpleMessageListenerContainer (SMLC)**. SMLC uses container-managed consumer threads and hands deliveries off from the RabbitMQ client to processing threads. It supports either a fixed consumer count or a min/max range that scales with activity.
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -112,11 +112,11 @@ public class ListenerConfig {
 }
 ~~~
 
-**Chú ý:** factory có tên **ordersListenerFactory**; endpoint muốn dùng nó phải chỉ rõ tên này trên annotation, trừ khi bạn cấu hình nó là factory mặc định theo cách thích hợp.
+**Note:** the factory is named **ordersListenerFactory**; endpoints that want to use it must specify this name on the annotation unless you register it as the default factory appropriately.
 
-### 2.2. DirectRabbitListenerContainerFactory
+### 2.2. `DirectRabbitListenerContainerFactory`
 
-Factory này tạo **DirectMessageListenerContainer (DMLC)**. DMLC gọi listener trực tiếp từ thread phân phát delivery của RabbitMQ Java Client, có những khác biệt về threading và các tính năng container.
+This factory creates a **DirectMessageListenerContainer (DMLC)**. DMLC invokes the listener directly on the RabbitMQ Java Client's delivery dispatch thread, bringing differences in threading and container features.
 
 ~~~java
 import org.springframework.amqp.core.AcknowledgeMode;
@@ -137,25 +137,25 @@ DirectRabbitListenerContainerFactory directOrdersFactory(
 }
 ~~~
 
-Đoạn trên là phương thức bean đặt trong một lớp **@Configuration**, không phải chương trình standalone. Direct không mặc nhiên nhanh hơn Simple: handler bị chặn lâu bởi database hoặc API ngoài có thể gây ảnh hưởng tới thread xử lý delivery; cần sizing và kiểm thử tải.
+The snippet above is a bean method inside a **@Configuration** class, not a standalone program. Direct is not inherently faster than Simple: handlers blocked for long periods by databases or external APIs can impact delivery threads; proper sizing and load testing are essential.
 
-### 2.3. Bảng chọn container
+### 2.3. Container Selection Table
 
-| Tiêu chí | Simple (SMLC) | Direct (DMLC) |
+| Criterion | Simple (SMLC) | Direct (DMLC) |
 | --- | --- | --- |
 | Factory | **SimpleRabbitListenerContainerFactory** | **DirectRabbitListenerContainerFactory** |
-| Threading | Qua cơ chế chuyển giao của container | Listener chạy trên delivery thread của RabbitMQ client |
+| Threading | Via container handoff mechanism | Listener runs on the RabbitMQ client delivery thread |
 | Concurrency | **concurrentConsumers**, **maxConcurrentConsumers** | **consumersPerQueue** |
-| @RabbitListener.concurrency | **"3"** hoặc **"3-6"** | Chỉ một số nguyên như **"3"** |
-| Nghe nhiều queue | Consumer SMLC có thể xử lý các queue đã cấu hình | Consumer được tính **mỗi queue** |
-| Autoscale trong khoảng min/max | Có khi đủ điều kiện | Không dùng chuỗi min-max này |
-| Điểm khởi đầu | Thích hợp cho đa số worker nghiệp vụ | Dùng khi hiểu rõ yêu cầu threading/lifecycle |
+| `@RabbitListener.concurrency` | **"3"** or **"3-6"** | Only a single integer like **"3"** |
+| Listening to multiple queues | SMLC consumers can service configured queues | Consumers are calculated **per queue** |
+| Autoscaling within min/max range | Supported when conditions are met | Does not support min-max range strings |
+| Starting point | Suitable for most business workers | Use when threading/lifecycle requirements are well understood |
 
-**StreamListenerContainer** dùng native RabbitMQ Streams là một lớp khác; không tự áp toàn bộ ý nghĩa ACK, prefetch và concurrency của listener AMQP 0.9.1 cho stream container.
+**StreamListenerContainer** for native RabbitMQ Streams is a different class; do not blindly apply AMQP 0.9.1 ACK, prefetch, and concurrency semantics to stream containers.
 
-## 3. concurrency: tăng worker không phải nhân bản message
+## 3. `concurrency`: Adding Workers Does Not Duplicate Messages
 
-Khi nhiều consumer cùng nghe **một queue**, RabbitMQ phân phối các delivery để các consumer **cạnh tranh nhận việc**. Nó không phát một bản sao tới từng consumer. Khi nhiều service cần mọi event, phải tạo **queue riêng cho từng consumer group**, rồi bind vào exchange thích hợp.
+When multiple consumers listen to **one queue**, RabbitMQ distributes deliveries so consumers **compete for work**. It does not deliver a copy to every consumer. When multiple services need every event, create a **separate queue per consumer group** and bind each to the appropriate exchange.
 
 ~~~mermaid
 flowchart LR
@@ -169,7 +169,7 @@ flowchart LR
     C3 --> DB
 ~~~
 
-### 3.1. Simple container: một số hoặc khoảng
+### 3.1. Simple Container: Single Number or Range
 
 ~~~java
 @RabbitListener(
@@ -182,16 +182,16 @@ public void onOrder(String raw) {
 }
 ~~~
 
-Với **SMLC**, **"3-6"** có nghĩa:
+With **SMLC**, **"3-6"** means:
 
-- **concurrentConsumers=3**: số consumer nền.
-- **maxConcurrentConsumers=6**: giới hạn tối đa container có thể tăng tới.
-- Container tăng/giảm consumer theo nhịp và mức hoạt động, **không luôn duy trì 6 consumer**.
-- Giá trị **concurrency trên annotation** ghi đè những giá trị concurrency tương ứng từ factory **cho endpoint này**.
+- **concurrentConsumers=3**: baseline number of consumers.
+- **maxConcurrentConsumers=6**: upper bound the container can scale up to.
+- The container scales consumers up/down based on load and intervals—**it does not keep 6 consumers running at all times**.
+- The **concurrency value on the annotation** overrides the factory's concurrency settings **for this endpoint**.
 
-Nếu đặt **"4"**, SMLC dùng mức consumer cố định 4 theo cú pháp một số. Nếu muốn scale động phải chọn dải phù hợp và kiểm tra điều kiện tự tăng/giảm của phiên bản container.
+If set to **"4"**, SMLC runs a fixed level of 4 consumers using single-number syntax. For dynamic scaling, pick an appropriate range and verify your container version's scaling conditions.
 
-### 3.2. Direct container: một số nguyên trên mỗi queue
+### 3.2. Direct Container: An Integer Per Queue
 
 ~~~java
 @RabbitListener(
@@ -203,35 +203,35 @@ public void directHandle(String raw) {
 }
 ~~~
 
-Trong DMLC, **"3"** đặt **consumersPerQueue=3**. Không dùng **"3-6"**, vì Direct container không hiểu chuỗi này theo min/max. Nếu một endpoint Direct nghe **2 queue** với **consumersPerQueue=3**, sẽ có **6 consumer logic** và các channel tương ứng, nếu tất cả được đăng ký thành công.
+In DMLC, **"3"** sets **consumersPerQueue=3**. Never use **"3-6"**, because Direct containers do not parse min/max range strings. If a Direct endpoint listens to **2 queues** with **consumersPerQueue=3**, there will be **6 logical consumers** and corresponding channels, assuming all register successfully.
 
-### 3.3. Concurrency ảnh hưởng gì?
+### 3.3. What Does Concurrency Affect?
 
-| Thành phần | Khi concurrency tăng |
+| Component | When Concurrency Increases |
 | --- | --- |
-| Broker | Tăng consumer/channel và công việc phân phối |
-| Spring | Nhiều luồng xử lý/ngữ cảnh consumer hơn |
-| Database | Có thể tăng tranh chấp connection/lock |
-| API ngoài | Có thể đụng rate limit nhanh hơn |
-| Prefetch | Tổng message unacked đang nằm phía client có thể tăng |
-| Thứ tự | Handler hoàn tất có thể khác thứ tự giao message |
-| Idempotency | Cần an toàn khi nhiều consumer xử lý cùng khóa nghiệp vụ |
+| Broker | More consumers/channels and dispatch work |
+| Spring | More processing threads / consumer contexts |
+| Database | Potential increase in connection/lock contention |
+| External APIs | May hit rate limits sooner |
+| Prefetch | Total unacked messages held on the client can grow |
+| Ordering | Handlers may finish out of delivery order |
+| Idempotency | Must be safe when concurrent consumers touch the same business key |
 
-Nếu DB pool chỉ có 5 connection, tăng từ 5 lên 30 consumer có thể làm nhiều thread chờ DB, timeout và queue unacked tăng. **Không chọn concurrency chỉ theo message/giây**; phải đo thời gian xử lý, sức chịu tải của dependencies và độ trễ mục tiêu.
+If the DB pool has only 5 connections, bumping from 5 to 30 consumers can cause threads to stall waiting on the DB, increasing timeouts and unacked counts. **Never pick concurrency solely from messages/second**; measure processing latency, downstream capacity, and target latency.
 
-Spring AMQP hỗ trợ placeholder/SpEL cho thuộc tính concurrency, nhưng thay đổi một file cấu hình không có nghĩa container đang chạy tự cập nhật tức thì. Quản lý thay đổi runtime bằng cơ chế cập nhật container/registry có kiểm soát nếu cần.
+Spring AMQP supports placeholders/SpEL for `concurrency`, but editing a config file does not immediately update a running container. Manage runtime changes through controlled container/registry updates if needed.
 
-## 4. ackMode: AUTO, MANUAL và NONE
+## 4. `ackMode`: AUTO, MANUAL, and NONE
 
-**AcknowledgeMode** quyết định thời điểm RabbitMQ biết một delivery đã được xử lý.
+**AcknowledgeMode** governs when RabbitMQ learns a delivery has been processed.
 
-| Chế độ | Ai xác nhận? | Khi dùng | Rủi ro chính |
+| Mode | Who Acknowledges? | When to Use | Primary Risk |
 | --- | --- | --- | --- |
-| **AUTO** | Spring container ACK sau khi handler xử lý thành công | Lựa chọn mặc định thông dụng cho handler đồng bộ | Exception có thể gây requeue; cần chính sách retry/DLQ |
-| **MANUAL** | Ứng dụng gọi **basicAck/basicNack/basicReject** trên Channel | Cần điều khiển rõ lifecycle, một số xử lý async | Quên ACK dẫn đến message unacked, chạm prefetch |
-| **NONE** | RabbitMQ coi delivery đã được ACK ngay lúc giao (**auto-ack của broker**) | Best-effort khi chấp nhận mất message | Consumer crash sau delivery có thể mất dữ liệu |
+| **AUTO** | Spring container ACKs after the handler succeeds | Common default for synchronous handlers | Exceptions can cause requeue; needs retry/DLQ policy |
+| **MANUAL** | Application calls **basicAck/basicNack/basicReject** on the `Channel` | Need explicit lifecycle control or certain async flows | Forgetting ACK leaves messages unacked, hitting prefetch limits |
+| **NONE** | RabbitMQ treats delivery as ACKed immediately upon dispatch (**broker auto-ack**) | Best-effort where message loss is acceptable | Consumer crash after delivery loses data |
 
-**AUTO của Spring không phải auto-ack của RabbitMQ.** Trong **AUTO**, container gửi basicAck sau khi code trả về thành công; **NONE** mới tương ứng với broker auto-ack/no-ack.
+**Spring's AUTO is not RabbitMQ's auto-ack.** In **AUTO**, the container sends `basicAck` after your code returns normally; **NONE** corresponds to broker auto-ack/no-ack.
 
 ~~~mermaid
 sequenceDiagram
@@ -240,16 +240,16 @@ sequenceDiagram
     participant L as @RabbitListener
     B->>C: deliver message
     C->>L: convert + invoke method
-    alt Xử lý thành công
+    alt Processing succeeds
         L-->>C: return normally
         C-->>B: basicAck (AUTO)
-    else Handler lỗi
+    else Handler fails
         L--xC: exception
-        C-->>B: reject/nack theo policy
+        C-->>B: reject/nack per policy
     end
 ~~~
 
-### 4.1. AUTO: đơn giản nhưng không phải exactly-once
+### 4.1. AUTO: Simple, Yet Not Exactly-Once
 
 ~~~java
 @RabbitListener(
@@ -258,18 +258,18 @@ sequenceDiagram
         ackMode = "AUTO")
 public void handle(OrderCreated event) {
     projectionService.applyIdempotently(event);
-    // Thành công và return: container ACK.
-    // Lỗi RuntimeException: container xử lý reject/requeue.
+    // Success and return: container ACKs.
+    // RuntimeException: container handles reject/requeue.
 }
 ~~~
 
-**projectionService** là dịch vụ nghiệp vụ do ứng dụng định nghĩa. Nếu code đã gửi email hoặc commit DB rồi connection mất trước ACK, broker có thể redeliver message. Consumer phải thiết kế **idempotency** theo eventId.
+**projectionService** is an application-defined business service. If code sends an email or commits to the DB and then the connection drops before ACK, the broker can redeliver the message. The consumer must enforce **idempotency** by `eventId`.
 
-Khi handler ném exception, một số cấu hình mặc định có **defaultRequeueRejected=true**. Nếu lỗi luôn xảy ra (poison message), việc requeue lập tức có thể tạo vòng lặp nóng. **factory.setDefaultRequeueRejected(false)** khiến message lỗi không được requeue; nếu queue có DLX phù hợp thì broker có thể dead-letter nó.
+When a handler throws an exception, some default setups have **defaultRequeueRejected=true**. If an error repeats deterministically (poison message), immediate requeuing creates a hot loop. **`factory.setDefaultRequeueRejected(false)`** stops failed messages from being requeued; if the queue has a suitable DLX, the broker dead-letters them.
 
-Không nên dùng **false** một cách thiếu suy nghĩ để bỏ mọi lỗi tạm thời. Với database/API có khả năng phục hồi, hãy dùng **retry có giới hạn và backoff**, sau đó mới chuyển sang DLQ/kênh lỗi.
+Do not set **false** thoughtlessly to discard every transient error. For recoverable database/API outages, use **bounded retries with backoff** before routing to a DLQ/error channel.
 
-### 4.2. MANUAL: ứng dụng quyết định ACK/NACK
+### 4.2. MANUAL: Application Decides ACK/NACK
 
 ~~~java
 import com.rabbitmq.client.Channel;
@@ -297,7 +297,7 @@ public class ManualOrderListener {
         try {
             projectionService.applyRawIdempotently(message);
         } catch (RuntimeException failure) {
-            // Message lỗi đi DLQ nếu queue có DLX được cấu hình.
+            // Failed message goes to DLQ if the queue has a DLX configured.
             channel.basicNack(tag, false, false);
             return;
         }
@@ -306,39 +306,39 @@ public class ManualOrderListener {
 }
 ~~~
 
-Đây là ví dụ minh họa; **orders.created.manual** phải được khai báo riêng và có DLX nếu muốn lỗi đi DLQ. **OrderProjectionService** là dependency nghiệp vụ chưa được triển khai trong đoạn trích.
+This is an illustration; **orders.created.manual** must be declared separately with a DLX if failures should go to a DLQ. **OrderProjectionService** is a business dependency not implemented in this snippet.
 
-- **basicAck(tag, false)** ACK đúng một delivery. **multiple=false** tránh ACK nhầm delivery khác.
-- **basicNack(tag, false, false)** NACK đúng delivery và không requeue; message đi DLX nếu topology hỗ trợ, ngược lại có thể bị loại.
-- **basicReject(tag, false)** reject đúng một message.
-- **deliveryTag** gắn với **channel nhận**, không có ý nghĩa như eventId hay trên channel khác sau reconnect.
-- Nếu basicAck thất bại sau DB commit, message vẫn có khả năng redeliver: **MANUAL không tự tạo exactly-once**.
-- Không ACK/NACK hai lần cùng delivery. Double ACK có thể gây lỗi giao thức và đóng channel.
+- **basicAck(tag, false)** ACKs a single delivery. **multiple=false** avoids accidentally ACKing other deliveries.
+- **basicNack(tag, false, false)** NACKs that delivery without requeuing; it moves to a DLX if topology supports it, otherwise it is dropped.
+- **basicReject(tag, false)** rejects a single message.
+- **deliveryTag** is scoped to **the receiving channel**—it has no meaning as an `eventId` or on a different channel after reconnect.
+- If `basicAck` fails after a DB commit, the message can still redeliver: **MANUAL does not create exactly-once semantics**.
+- Never ACK/NACK the same delivery twice. Double ACKs trigger protocol errors and close the channel.
 
-Đoạn code trên đưa mọi RuntimeException vào luồng lỗi; trong production cần phân loại lỗi temporary/permanent và bounded retry trước khi quyết định dead-letter. **Không requeue=true vô hạn** cho dữ liệu lỗi cố định.
+The snippet above routes every `RuntimeException` to the failure branch; in production, separate transient from permanent errors and use bounded retries before dead-lettering. **Never use infinite `requeue=true`** for permanently malformed data.
 
-### 4.3. NONE: broker auto-ack
+### 4.3. NONE: Broker Auto-Ack
 
 ~~~java
 @RabbitListener(
         queues = "telemetry.best-effort",
         ackMode = "NONE")
 public void onTelemetry(String data) {
-    // Chấp nhận mất message nếu consumer lỗi sau khi nhận.
+    // Accept message loss if the consumer fails after receiving.
 }
 ~~~
 
-Với NONE, broker coi message hoàn tất ngay khi giao, trước khi handler chắc chắn xử lý xong. Không chọn cho đơn hàng, thanh toán, hóa đơn, cập nhật tồn kho hoặc các tác vụ phải hoàn thành.
+With `NONE`, the broker considers the message complete the moment it is delivered, before the handler has even finished. Never choose `NONE` for orders, payments, invoices, inventory updates, or tasks that must complete reliably.
 
-### 4.4. ACK khi xử lý bất đồng bộ và transaction
+### 4.4. ACK with Async Processing and Transactions
 
-Với **@RabbitListener** trả **CompletableFuture/Mono** hoặc Kotlin suspend, ACK phải theo kết quả bất đồng bộ, không đơn giản theo thời điểm method tạo future. Các nhánh Spring AMQP hiện đại có hỗ trợ tự chuyển sang **MANUAL** cho một số async return types, nhưng cần kiểm tra API/exception completion tương ứng và tránh tự ACK mâu thuẫn.
+For `@RabbitListener` returning `CompletableFuture`/`Mono` or Kotlin `suspend`, ACKs must follow the asynchronous outcome rather than when the method returns the future. Modern Spring AMQP versions support switching automatically to **MANUAL** for certain async return types, but verify the corresponding API and exception-completion behavior to avoid conflicting manual ACKs.
 
-**channelTransacted=true** là cơ chế transaction ở AMQP channel; nó không phải transaction phân tán nguyên tử với database hay HTTP service. Nếu DB và broker phải nhất quán khi phát event, cân nhắc **transactional outbox**; nếu consume có thể redeliver, dùng idempotency.
+**channelTransacted=true** is an AMQP channel transaction mechanism; it is not an atomic distributed transaction spanning your database and HTTP services. When DB state and broker events must stay consistent, consider the **transactional outbox**; when consumption can redeliver, rely on idempotency.
 
-## 5. messageConverter: đưa byte[] thành DTO
+## 5. `messageConverter`: Turning `byte[]` into a DTO
 
-Một AMQP Message có **byte[] body** và **MessageProperties**. Để method nhận **OrderCreated event**, Spring cần chuyển payload đúng định dạng.
+An AMQP `Message` carries a **byte[] body** and **MessageProperties**. For a method to receive **OrderCreated event**, Spring must convert the payload into the expected format.
 
 ~~~text
 RabbitMQ delivery
@@ -346,30 +346,30 @@ RabbitMQ delivery
 org.springframework.amqp.core.Message (byte[] + MessageProperties)
     ↓ [1] AMQP MessageConverter
 Spring Messaging Message<?> / payload
-    ↓ [2] Method argument converter, nếu cần
+    ↓ [2] Method argument converter, if needed
 @RabbitListener(OrderCreated event)
 ~~~
 
-Spring AMQP sử dụng **hai bước conversion** với annotated listener:
+Spring AMQP uses a **two-step conversion** for annotated listeners:
 
-1. **AMQP MessageConverter** đổi message AMQP thành payload Java/Spring Messaging message. Đây là converter thường cấu hình qua listener factory hoặc annotation.
-2. **Method argument conversion** bổ sung cho việc khớp kiểu tham số method, sử dụng hạ tầng Spring Messaging.
+1. **AMQP MessageConverter** turns the AMQP message into a Java payload / Spring Messaging message. This is the converter typically configured on the listener factory or annotation.
+2. **Method argument conversion** bridges any remaining gap to match the method parameter type using Spring Messaging infrastructure.
 
-Cấu hình một AMQP MessageConverter không đồng nghĩa với thay đổi converter ở bước thứ hai.
+Configuring an AMQP `MessageConverter` does not automatically replace the second-step converter.
 
-### 5.1. Những converter hay gặp
+### 5.1. Common Converters
 
-| Converter | Phạm vi | Điểm cần nhớ |
+| Converter | Scope | Key Notes |
 | --- | --- | --- |
-| **SimpleMessageConverter** | String, byte[], Java Serializable theo chính sách | Không tự parse JSON thành DTO |
-| **Jackson2JsonMessageConverter** | JSON DTO trong Spring AMQP 3.x / Jackson 2 | Phải thống nhất type mapping, content type |
-| **JacksonJsonMessageConverter** | JSON DTO trong Spring AMQP 4.x / Jackson 3 | API khác nhánh Jackson 2, không trộn dependency |
-| **ContentTypeDelegatingMessageConverter** | Chọn converter theo contentType | Cần mapping MIME và fallback rõ ràng |
-| **Custom converter** | Protobuf/Avro/binary | Phải quản lý format, schema và lỗi |
+| **SimpleMessageConverter** | `String`, `byte[]`, Java `Serializable` per policy | Does not parse JSON into DTOs automatically |
+| **Jackson2JsonMessageConverter** | JSON DTOs in Spring AMQP 3.x / Jackson 2 | Must align type mapping and content type |
+| **JacksonJsonMessageConverter** | JSON DTOs in Spring AMQP 4.x / Jackson 3 | API differs from Jackson 2; do not mix dependencies |
+| **ContentTypeDelegatingMessageConverter** | Picks converter based on `contentType` | Requires clear MIME mappings and fallback |
+| **Custom converter** | Protobuf/Avro/binary | Must manage format, schemas, and errors |
 
-Nếu producer gửi JSON body với **contentType=application/json** nhưng listener dùng SimpleMessageConverter, kết quả có thể là **byte[]**, không phải DTO.
+If a producer sends a JSON body with **contentType=application/json** while the listener uses `SimpleMessageConverter`, the result may arrive as **byte[]** instead of a DTO.
 
-### 5.2. Converter trên factory
+### 5.2. Converter on the Factory
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -382,11 +382,11 @@ factory.setConnectionFactory(connectionFactory);
 factory.setMessageConverter(new Jackson2JsonMessageConverter());
 ~~~
 
-Đây là code cấu hình trong một @Configuration method; converter áp dụng mặc định cho những endpoint dùng factory này.
+This is configuration code inside a `@Configuration` method; the converter applies by default to endpoints using this factory.
 
-### 5.3. Converter trên từng annotation
+### 5.3. Converter Per Annotation
 
-Từ Spring AMQP 2.3, **@RabbitListener** có thuộc tính **messageConverter** để chọn **bean name** thay thế converter của factory cho endpoint đó.
+Since Spring AMQP 2.3, **@RabbitListener** has a **messageConverter** attribute to specify a **bean name** overriding the factory's converter for that endpoint.
 
 ~~~java
 @RabbitListener(
@@ -398,17 +398,17 @@ public void handle(OrderCreated event) {
 }
 ~~~
 
-Nếu nhiều endpoint cần nhiều format khác nhau, cách này tránh tạo một factory riêng chỉ để thay converter. **messageConverter ở đây là tên bean**, không phải chuỗi MIME type.
+When different endpoints need different formats, this avoids creating a separate factory solely to swap the converter. **`messageConverter` here is a bean name**, not a MIME type string.
 
-### 5.4. Type headers và kiểu suy ra
+### 5.4. Type Headers and Inferred Types
 
-Producer Spring JSON converter có thể thêm **__TypeId__** để mô tả type Java/alias. Với listener method có một payload argument concrete, Spring AMQP thường suy ra kiểu đích **từ chính tham số method**, thậm chí ưu tiên kiểu ấy hơn type header. Với interface, abstract class, generic phức tạp hoặc class-level @RabbitListener, cách chọn type có thể khác.
+A Spring JSON producer converter may attach **__TypeId__** to describe the Java type/alias. On a method-level listener with a single concrete payload parameter, Spring AMQP usually infers the target type **from the method parameter itself**, even prioritizing it over the type header. With interfaces, abstract classes, complex generics, or class-level `@RabbitListener`, type selection can behave differently.
 
-Nên chọn **alias ổn định**, **schemaVersion**, **trusted packages rõ ràng**, validate DTO và không tự mở toàn bộ package bằng wildcard chỉ để chữa lỗi mapping. **Lỗi JSON có thể xảy ra trước khi method được gọi**, nên try/catch trong method không bắt được mọi conversion exception.
+Choose **stable aliases**, **schemaVersion**, and **explicit trusted packages**, validate DTOs, and never open entire packages with wildcards just to silence mapping errors. **JSON errors can happen before the method is invoked**, so a `try/catch` inside the method cannot catch conversion exceptions.
 
-## 6. Ví dụ Java: kết hợp cả bốn thuộc tính
+## 6. Java Example: Combining All Four Attributes
 
-Ví dụ này nhắm tới **Java 17 + Spring Boot 3.x + Spring AMQP 3.x/Jackson 2**. Với Spring AMQP 4.x cần thay bằng API JSON converter Jackson 3 phù hợp. Giả định project có **spring-boot-starter-amqp**, Jackson, RabbitMQ AMQP 0.9.1 và quyền declare tài nguyên.
+This example targets **Java 17 + Spring Boot 3.x + Spring AMQP 3.x/Jackson 2**. For Spring AMQP 4.x, swap in the compatible Jackson 3 JSON converter API. Assume the project includes **spring-boot-starter-amqp**, Jackson, RabbitMQ AMQP 0.9.1, and permission to declare resources.
 
 ### 6.1. Event DTO
 
@@ -422,7 +422,7 @@ public record OrderCreated(
 }
 ~~~
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -432,9 +432,9 @@ Ví dụ JSON:
 }
 ~~~
 
-**eventId** phải ổn định giữa các lần retry của cùng sự kiện để consumer xử lý trùng an toàn.
+**eventId** must stay stable across retries of the same event so consumers can deduplicate safely.
 
-### 6.2. Topology: exchange, work queue và DLQ
+### 6.2. Topology: Exchange, Work Queue, and DLQ
 
 ~~~java
 package com.example.amqp;
@@ -487,9 +487,9 @@ public class OrdersTopology {
 }
 ~~~
 
-Một message ở work queue bị reject với **requeue=false** có thể được broker chuyển tới **orders.created.dlq**. Trên production, nên cân nhắc dùng **RabbitMQ policy** cho DLX thay vì hardcode mọi argument nhằm thuận tiện cập nhật vận hành.
+A message in the work queue rejected with **requeue=false** is routed by the broker to **orders.created.dlq**. In production, consider using a **RabbitMQ policy** for DLX instead of hardcoding every argument so operations can update routing cleanly.
 
-### 6.3. Converter và factory
+### 6.3. Converter and Factory
 
 ~~~java
 package com.example.amqp;
@@ -514,7 +514,7 @@ public class OrdersListenerConfig {
         mapper.setIdClassMapping(
                 Map.of("order.created.v1", OrderCreated.class));
         mapper.setTrustedPackages("com.example.contracts");
-        return mapper; // Spring thực hiện lifecycle initialization.
+        return mapper; // Spring performs lifecycle initialization.
     }
 
     @Bean
@@ -544,9 +544,9 @@ public class OrdersListenerConfig {
 }
 ~~~
 
-ClassMapper dùng **order.created.v1** thay vì ràng buộc message vào tên package Java. **Trusted packages** phải giới hạn các DTO hợp đồng mà ứng dụng mong đợi.
+`ClassMapper` uses **order.created.v1** instead of coupling messages to Java package names. **Trusted packages** must constrain deserialization to the contract DTOs expected by the application.
 
-### 6.4. Publisher cùng contract
+### 6.4. Producer Using the Same Contract
 
 ~~~java
 package com.example.amqp;
@@ -581,9 +581,9 @@ public class OrdersPublisher {
 }
 ~~~
 
-Ví dụ tự tạo RabbitTemplate để minh họa converter; production thường đặt cấu hình template tập trung thành bean. **Publisher confirms/returns** cần cấu hình riêng nếu muốn theo dõi kết quả publish, và **transactional outbox** giúp giảm khe hở giữa database và publish.
+This example creates `RabbitTemplate` inline to highlight the converter; production apps normally configure a centralized `RabbitTemplate` bean. **Publisher confirms/returns** must be configured separately to track publish outcomes, and a **transactional outbox** helps bridge the gap between database commits and publishing.
 
-### 6.5. Listener sử dụng cả bốn tham số
+### 6.5. Listener Using All Four Attributes
 
 ~~~java
 package com.example.amqp;
@@ -613,22 +613,22 @@ public class OrderCreatedListener {
 }
 ~~~
 
-**OrderProjectionService** là dependency nghiệp vụ do ứng dụng cung cấp. Method **applyIdempotently** phải validate event, commit tác động nghiệp vụ và chống trùng theo eventId trước khi trả về.
+**OrderProjectionService** is an application-supplied business dependency. The **applyIdempotently** method must validate the event, commit business changes, and deduplicate by `eventId` before returning.
 
-| Thuộc tính | Giá trị | Tác động |
+| Attribute | Value | Effect |
 | --- | --- | --- |
-| **queues** | orders.created.work | Queue đã được khai báo |
-| **containerFactory** | ordersListenerFactory | Chọn Simple factory |
-| **concurrency** | "3-6" | Ghi đè dải 2–6 trên factory thành 3–6 |
-| **ackMode** | "AUTO" | Ghi đè acknowledgeMode trên factory nếu khác |
-| **messageConverter** | ordersJsonConverter | Chọn converter bean cho listener này |
-| **id** | orders-created-consumer | Dùng theo dõi và quản lý endpoint |
+| **queues** | `orders.created.work` | Queue already declared |
+| **containerFactory** | `ordersListenerFactory` | Selects the Simple factory |
+| **concurrency** | `"3-6"` | Overrides factory's 2–6 range to 3–6 |
+| **ackMode** | `"AUTO"` | Overrides factory's `acknowledgeMode` if different |
+| **messageConverter** | `ordersJsonConverter` | Picks the converter bean for this listener |
+| **id** | `orders-created-consumer` | Used to monitor and manage the endpoint |
 
-Trong ví dụ, **ackMode** và **messageConverter** lặp giá trị factory có chủ đích để cho thấy cách dùng thuộc tính annotation; ứng dụng không bắt buộc khai báo chúng ở cả hai nơi.
+In this example, **ackMode** and **messageConverter** intentionally repeat the factory values to demonstrate annotation attributes; an application does not have to repeat them in both places.
 
-## 7. Spring Boot application.yml: cấu hình chung
+## 7. Spring Boot `application.yml`: Global Configuration
 
-Nếu sử dụng Spring Boot auto-configured factory, một cấu hình gọn cho Simple listener:
+When using Spring Boot's auto-configured factory, a clean configuration for a Simple listener looks like:
 
 ~~~yaml
 spring:
@@ -653,16 +653,16 @@ spring:
           max-interval: 3s
 ~~~
 
-**guest/guest** chỉ dành cho RabbitMQ local trong môi trường học; production cần user riêng, secrets và TLS theo yêu cầu bảo mật.
+**guest/guest** is only for local RabbitMQ in a learning setup; production requires dedicated users, secrets, and TLS per security requirements.
 
-- **listener.type=simple** chọn loại container mà Boot tự cấu hình.
-- **simple.concurrency/max-concurrency** đặt số consumer nền/tối đa.
-- **prefetch** giới hạn số delivery chưa ACK có thể chờ phía consumer.
-- **acknowledge-mode=auto** cho container tự ACK khi xử lý thành công.
-- **default-requeue-rejected=false** tránh mặc định requeue lỗi liên tục khi không được phục hồi.
-- **retry** là listener retry, **khác** retry của RabbitTemplate ở phía publisher.
+- **listener.type=simple** picks the container type Boot auto-configures.
+- **simple.concurrency/max-concurrency** sets baseline/maximum consumers.
+- **prefetch** caps how many unacked deliveries can queue up on a consumer.
+- **acknowledge-mode=auto** lets the container ACK upon successful handling.
+- **default-requeue-rejected=false** prevents endless default requeuing of unrecoverable errors.
+- **retry** here is listener retry, **distinct** from `RabbitTemplate` retry on the publisher side.
 
-**Cảnh báo:** khi bạn tự tạo một bean SimpleRabbitListenerContainerFactory như mục 6, các Spring Boot properties có thể **không tự động được áp vào bean đó**. Hoặc cấu hình thủ công nhất quán, hoặc dùng **SimpleRabbitListenerContainerFactoryConfigurer** của Spring Boot:
+**Warning:** when you manually define a `SimpleRabbitListenerContainerFactory` bean like in Section 6, Spring Boot properties may **not be automatically applied to that bean**. Either configure all properties manually or use Spring Boot's **SimpleRabbitListenerContainerFactoryConfigurer**:
 
 ~~~java
 import org.springframework.amqp.rabbit.config.SimpleRabbitListenerContainerFactory;
@@ -683,9 +683,9 @@ SimpleRabbitListenerContainerFactory ordersListenerFactory(
 }
 ~~~
 
-Đây là **cách thay thế** cho bean factory của mục 6, không khai báo cả hai cùng tên. Ví dụ dùng API của Spring Boot 3.x; nhánh Boot khác phải kiểm tra tài liệu API tương ứng.
+This is an **alternative** to the factory bean in Section 6—do not declare both with the same bean name. This example uses Spring Boot 3.x APIs; check the API docs for other Boot generations.
 
-Đối với Direct container do Boot tự cấu hình:
+For a Boot auto-configured Direct container:
 
 ~~~yaml
 spring:
@@ -698,12 +698,12 @@ spring:
         acknowledge-mode: auto
 ~~~
 
-Trên Direct container, **@RabbitListener(concurrency="3")** là cú pháp phù hợp; không áp min-max "3-6" như Simple.
+On a Direct container, **`@RabbitListener(concurrency="3")`** is the right syntax; do not pass a `"3-6"` min-max range as with Simple.
 
-## 8. Thứ tự ưu tiên và phạm vi ghi đè
+## 8. Precedence Order and Override Scope
 
 ~~~text
-Boot application.yml (nếu dùng auto-configuration)
+Boot application.yml (if using auto-configuration)
                    |
                    v
 RabbitListenerContainerFactory bean
@@ -714,93 +714,93 @@ RabbitListenerContainerFactory bean
                    |
                    v
 @RabbitListener endpoint
-    |-- containerFactory chọn factory cụ thể
-    |-- concurrency override cho endpoint
-    |-- ackMode override cho endpoint
-    +-- messageConverter override cho endpoint
+    |-- containerFactory selects a specific factory
+    |-- concurrency overrides for this endpoint
+    |-- ackMode overrides for this endpoint
+    +-- messageConverter overrides for this endpoint
                    |
                    v
-Listener container đã được đăng ký
+Registered listener container
 ~~~
 
-| Hai nơi có cùng thiết lập | Giá trị hiệu lực thường dùng |
+| Same Setting in Two Places | Effective Value Typically Used |
 | --- | --- |
-| Factory SMLC 2–6, annotation **concurrency="3-6"** | Dải 3–6 cho endpoint |
-| Factory AUTO, annotation **ackMode="MANUAL"** | Manual ACK cho endpoint |
-| Factory Simple converter, annotation **messageConverter="ordersJsonConverter"** | JSON converter của endpoint |
-| Factory prefetch=20, annotation không có prefetch | Prefetch=20 |
-| Không khai báo containerFactory | Factory mặc định được đăng ký, thường bean tên rabbitListenerContainerFactory |
+| Factory SMLC 2–6, annotation **concurrency="3-6"** | 3–6 range for the endpoint |
+| Factory AUTO, annotation **ackMode="MANUAL"** | Manual ACK for the endpoint |
+| Factory Simple converter, annotation **messageConverter="ordersJsonConverter"** | Endpoint's JSON converter |
+| Factory prefetch=20, annotation has no prefetch | Prefetch=20 |
+| No `containerFactory` specified | Default registered factory, usually `rabbitListenerContainerFactory` |
 
-**Không phải mọi thuộc tính của container đều có override trên annotation.** Khi cần prefetch hoặc error handler khác nhau giữa các nhóm listener, cấu hình factory riêng hoặc container customizer phù hợp.
+**Not every container property can be overridden on the annotation.** When listener groups require distinct prefetch counts or error handlers, configure separate factories or an appropriate container customizer.
 
-## 9. Lỗi conversion, retry, dead-letter và idempotency
+## 9. Conversion Errors, Retry, Dead-Lettering, and Idempotency
 
-Một message có thể thất bại **trước khi method listener được gọi**, ví dụ JSON sai cú pháp hoặc type header trỏ tới class không được tin cậy.
+A message can fail **before the listener method is ever called**, for example due to malformed JSON or a type header pointing to an untrusted class.
 
 ~~~mermaid
 flowchart TD
     Q[("orders.created.work")] --> C["MessageConverter"]
-    C --> V{"Deserialize hợp lệ?"}
-    V -->|"Không"| E["Conversion failure<br/>trước @RabbitListener"]
-    V -->|"Có"| H["@RabbitListener handler"]
-    H --> R{"Nghiệp vụ thành công?"}
-    R -->|"Có"| A["ACK (AUTO)"]
-    R -->|"Không"| X["Retry giới hạn / reject"]
+    C --> V{"Deserialization valid?"}
+    V -->|"No"| E["Conversion failure<br/>before @RabbitListener"]
+    V -->|"Yes"| H["@RabbitListener handler"]
+    H --> R{"Business logic succeeds?"}
+    R -->|"Yes"| A["ACK (AUTO)"]
+    R -->|"No"| X["Bounded retry / reject"]
     E --> X
     X --> DLQ[("DLQ / error queue")]
 ~~~
 
-**Try/catch trong @RabbitListener không bắt được lỗi converter xảy ra trước khi method chạy.** Phải xử lý ở tầng **listener container/error handler**, có thể kết hợp retry interceptor, recoverer và dead-letter topology.
+**`try/catch` inside `@RabbitListener` cannot catch converter errors that occur before the method runs.** Handle them at the **listener container / error handler** layer, optionally combining retry interceptors, recoverers, and dead-letter topology.
 
-### 9.1. Phân biệt lỗi tạm thời và lỗi vĩnh viễn
+### 9.1. Distinguishing Transient Errors from Permanent Errors
 
-| Lỗi | Phân loại | Cách xử lý |
+| Error | Classification | Handling |
 | --- | --- | --- |
-| JSON sai cú pháp | Permanent | Reject/DLQ, sửa producer/schema |
-| Header type không tin cậy | Permanent | Reject, cảnh báo security/contract |
-| schemaVersion chưa hỗ trợ | Permanent cho code hiện tại | Cách ly và xử lý khi nâng cấp |
-| Database tạm mất kết nối | Transient | Retry có backoff và giới hạn, sau đó kênh lỗi |
-| Timeout API ngoài | Thường transient nhưng kết quả có thể bất định | Retry có idempotency key; reconciliation khi cần |
-| Broker mất connection | Hạ tầng | Container recovery, xử lý khả năng redelivery |
-| Publish trùng từ producer | Không phải lỗi converter | Idempotent consumer theo eventId |
+| Malformed JSON syntax | Permanent | Reject/DLQ, fix producer/schema |
+| Untrusted type header | Permanent | Reject, raise security/contract alert |
+| Unsupported `schemaVersion` | Permanent for current code | Quarantine and handle during upgrade |
+| Temporary database outage | Transient | Bounded retry with backoff, then error channel |
+| External API timeout | Usually transient, though outcome may be uncertain | Retry with idempotency key; reconcile if needed |
+| Broker connection drop | Infrastructure | Container recovery, handle possible redelivery |
+| Duplicate publish from producer | Not a converter error | Idempotent consumer by `eventId` |
 
-**defaultRequeueRejected=true** có thể tạo vòng lặp nóng cho poison message. **defaultRequeueRejected=false** chấm dứt việc requeue mặc định, nhưng không tự tạo delayed retries. Phải thiết kế retry policy theo loại lỗi.
+**defaultRequeueRejected=true** can trigger hot loops on poison messages. **defaultRequeueRejected=false** stops default requeuing, yet does not create delayed retries automatically. Design retry policies by error category.
 
-### 9.2. Consumer ACK không bảo đảm exactly-once
+### 9.2. Consumer ACK Does Not Guarantee Exactly-Once
 
 ~~~text
-T0  Consumer nhận OrderCreated(eventId=e-101)
-T1  DB transaction commit thành công
-T2  Connection mất trước khi ACK tới RabbitMQ
-T3  RabbitMQ redeliver e-101
-T4  Consumer phải nhận diện e-101 đã được xử lý
+T0  Consumer receives OrderCreated(eventId=e-101)
+T1  DB transaction commits successfully
+T2  Connection drops before ACK reaches RabbitMQ
+T3  RabbitMQ redelivers e-101
+T4  Consumer must recognize e-101 was already processed
 ~~~
 
-Dùng **processed_events(consumer_name, event_id)** có unique constraint, ghi trong cùng DB transaction với tác động nghiệp vụ. Nếu external API như gửi email hoặc thanh toán không hỗ trợ transaction DB, cân nhắc notification outbox, idempotency key hoặc cơ chế reconciliation.
+Use a `processed_events(consumer_name, event_id)` table with a unique constraint, inserted inside the same DB transaction as the business update. If an external API (such as email or payment) does not join the DB transaction, consider a notification outbox, idempotency keys, or reconciliation mechanisms.
 
-**Publisher confirm** kiểm tra phía gửi; **consumer ACK** kiểm tra lần giao; **idempotency** bảo vệ tác động nghiệp vụ. Ba khái niệm không thể thay thế nhau.
+**Publisher confirms** verify sending; **consumer ACKs** verify delivery settlement; **idempotency** protects business state. None of the three substitutes for another.
 
-## 10. Prefetch, concurrency và thông lượng
+## 10. Prefetch, Concurrency, and Throughput
 
-Kết hợp **prefetch** và số consumer ảnh hưởng số message **unacked** đang nằm phía ứng dụng.
+Combining **prefetch** and consumer count controls how many **unacked** messages reside on the application side.
 
-| Cấu hình | Consumer thực tế | Prefetch/consumer | Unacked tiềm năng, minh họa |
+| Configuration | Active Consumers | Prefetch / Consumer | Potential Unacked (Illustrative) |
 | --- | ---: | ---: | ---: |
-| SMLC cố định 2 | 2 | 10 | Khoảng 20 |
-| SMLC dải 2–6, hiện chạy 4 | 4 | 20 | Khoảng 80 |
-| DMLC nghe 2 queue, 3 consumer/queue | 6 | 20 | Khoảng 120 |
+| Fixed SMLC 2 | 2 | 10 | ~20 |
+| Range SMLC 2–6, currently at 4 | 4 | 20 | ~80 |
+| DMLC on 2 queues, 3 consumers/queue | 6 | 20 | ~120 |
 
-Đây là ước lượng theo số consumer và QoS trong tình huống đơn giản, không phải số liệu broker bắt buộc đúng ở mọi thời điểm. Các tùy chọn batch/transactions/global QoS ảnh hưởng chi tiết thực tế.
+These are rough estimates from consumer count and QoS in simple setups, not guaranteed broker numbers at every instant. Batching, transactions, and global QoS options affect actual behavior.
 
-**Giảm prefetch** khi message lớn, handler chậm hoặc cần giảm độ lệch phân phối. **Tăng concurrency** chỉ khi DB pool, CPU, API ngoài và broker có đủ capacity. Nếu cần giữ thứ tự nghiệp vụ, nhiều consumer và prefetch cao có thể khiến event cùng aggregate hoàn tất lệch thứ tự; dùng orderId/version/partition hoặc thiết kế serial theo khóa khi cần.
+**Lower prefetch** when messages are large, handlers are slow, or uneven distribution must be minimized. **Increase concurrency** only when DB pools, CPU, external APIs, and the broker have headroom. If business ordering matters, high concurrency and high prefetch can let events for the same aggregate finish out of order; use `orderId`/versions/partitions or key-based serialization where required.
 
-### Tính toán sơ bộ
+### Quick Back-of-the-Envelope Calculation
 
-Giả sử một handler mất khoảng **200 ms** cho một event. Một consumer đồng bộ lý tưởng có thể xử lý khoảng **5 event/giây** trước overhead. Muốn gần **40 event/giây**, có thể cần khoảng **8 consumer**, **nếu** DB/API chịu được mức song song đó. Đây chỉ là mô hình ước lượng ban đầu; cần đo P95 latency, queue lag và failure rate để điều chỉnh.
+Suppose a handler takes roughly **200 ms** per event. One ideal synchronous consumer handles about **5 events/second** before overhead. To approach **40 events/second**, you might need around **8 consumers**, **provided** the DB/API can sustain that parallelism. This is only an initial estimate; measure P95 latency, queue lag, and failure rates to tune properly.
 
-## 11. Quan sát và điều khiển listener
+## 11. Observing and Controlling Listeners
 
-Đặt **id** cho endpoint để có thể tra cứu bằng **RabbitListenerEndpointRegistry**:
+Assign an **id** to each endpoint so you can look it up via **RabbitListenerEndpointRegistry**:
 
 ~~~java
 import org.springframework.amqp.rabbit.listener.RabbitListenerEndpointRegistry;
@@ -824,113 +824,113 @@ public class ListenerOperator {
 }
 ~~~
 
-Chỉ expose thao tác pause/start cho operator được phân quyền, không cho public API tùy ý điều khiển consumer.
+Only expose pause/start controls to authorized operators—never let public APIs arbitrarily control consumers.
 
-| Metric / dấu hiệu | Cần quan sát |
+| Metric / Signal | What to Watch |
 | --- | --- |
-| **Consumers per queue** | Giá trị thực tế so với concurrency; SMLC max không phải lúc nào cũng chạy |
-| **Queue ready** | Backlog chưa được giao |
-| **Queue unacked** | Delivery đã gửi nhưng chưa ACK, có thể do prefetch/handler chậm |
-| **Deliver/ACK rate** | Tốc độ tiêu thụ và xác nhận |
-| **Redelivery rate** | Reconnect, exception hoặc retry loop |
-| **DLQ depth** | Số message lỗi chưa được xử lý |
-| **Conversion errors** | Sai JSON/content type/type mapper |
-| **Handler latency P95/P99** | Nút nghẽn DB/API/CPU |
-| **Channel/connection count** | Tài nguyên client/broker |
-| **Duplicate event count** | Cần theo dõi khi publisher retry và consumer redelivery |
+| **Consumers per queue** | Actual count vs. concurrency; SMLC max does not always stay active |
+| **Queue ready** | Undelivered backlog |
+| **Queue unacked** | Delivered but unacknowledged messages, often due to prefetch/slow handlers |
+| **Deliver/ACK rate** | Consumption and confirmation throughput |
+| **Redelivery rate** | Reconnects, exceptions, or retry loops |
+| **DLQ depth** | Unhandled failed message count |
+| **Conversion errors** | Bad JSON/content type/type mapper issues |
+| **Handler latency P95/P99** | DB/API/CPU bottlenecks |
+| **Channel/connection count** | Client/broker resource usage |
+| **Duplicate event count** | Important to track alongside publisher retries and consumer redeliveries |
 
-Nên ghi eventId, correlationId, routing key và tên queue trong log/tracing khi phù hợp. Không log toàn bộ message chứa dữ liệu nhạy cảm.
+Log `eventId`, `correlationId`, routing key, and queue name in logs/traces where appropriate. Never log full messages containing sensitive data.
 
-## 12. Lỗi cấu hình phổ biến
+## 12. Common Configuration Pitfalls
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Listener không chạy | Chưa bật hạ tầng @RabbitListener, queue thiếu hoặc cấu hình sai factory | Kiểm tra @EnableRabbit/Boot, bean, topology, lỗi startup |
-| Factory tùy biến không được dùng | Sai tên bean **containerFactory** | Kiểm tra bean name trên annotation |
-| Dùng "3-6" với DMLC | DMLC chỉ nhận một số nguyên consumersPerQueue | Dùng "3" hoặc chuyển Simple |
-| SMLC không tăng ngay đến max | Scale động phụ thuộc ngưỡng active/idle | Quan sát consumer count theo thời gian |
-| Message chỉ đến một trong hai listener | Hai listener cùng consume một queue | Tạo queue/binding riêng nếu muốn fanout |
-| MANUAL không ACK | Code bỏ qua nhánh ACK/NACK | Rà soát tất cả nhánh xử lý, unacked count |
-| AUTO return thành công dù DB lỗi | Code nuốt exception | Propagate exception hoặc xử lý retry tường minh |
-| NONE mất dữ liệu sau crash | Broker auto-ack ngay khi giao | Chuyển AUTO/MANUAL cho nghiệp vụ quan trọng |
-| JSON thành byte[] | Factory dùng SimpleMessageConverter | Chọn JSON converter ở factory/annotation |
-| DTO không resolve | Sai type headers, alias, trusted packages | Cấu hình hợp đồng và allowlist |
-| Lỗi conversion không vào method | Lỗi xảy ra trước method | Container error handler, retry/recoverer/DLQ |
-| Message lỗi chạy lặp vô hạn | Requeue mặc định, không có backoff | Retry giới hạn, reject/DLQ |
-| Boot properties bị bỏ qua | Custom factory không dùng Boot configurer | Cấu hình trực tiếp hoặc dùng configurer |
-| Tăng concurrency mà throughput giảm | DB pool/API ngoài đã nghẽn | Đo dependency bottleneck, giới hạn consumer |
-| Event bị xử lý trùng | ACK thất lạc hoặc producer gửi lại | Idempotency theo eventId |
+| Listener does not run | `@RabbitListener` infrastructure not enabled, missing queue, or misconfigured factory | Check `@EnableRabbit`/Boot, beans, topology, startup errors |
+| Custom factory is ignored | Wrong **containerFactory** bean name | Verify bean name on annotation |
+| Using `"3-6"` with DMLC | DMLC only accepts an integer `consumersPerQueue` | Use `"3"` or switch to Simple |
+| SMLC does not scale immediately to max | Dynamic scaling depends on active/idle thresholds | Monitor consumer count over time |
+| Message goes to only one of two listeners | Both listeners consume the same queue | Create separate queues/bindings for fanout |
+| MANUAL never ACKs | Code missed an ACK/NACK branch | Audit all return paths and unacked count |
+| AUTO returns normally despite DB failure | Code swallowed the exception | Propagate exceptions or handle retries explicitly |
+| NONE loses data on crash | Broker auto-acks immediately upon dispatch | Switch to AUTO/MANUAL for critical business work |
+| JSON arrives as `byte[]` | Factory uses `SimpleMessageConverter` | Set JSON converter on factory or annotation |
+| DTO fails to resolve | Wrong type headers, aliases, or trusted packages | Align contract and allowlist |
+| Conversion error never enters method | Error happens prior to method invocation | Configure container error handler, retry/recoverer/DLQ |
+| Failed message loops endlessly | Default requeue with no backoff | Bounded retries, reject/DLQ |
+| Boot properties are ignored | Custom factory bypassed Boot configurer | Configure properties directly or use the configurer |
+| Higher concurrency lowers throughput | DB pool or external API is already saturated | Measure dependency bottlenecks and cap consumers |
+| Events processed twice | Lost ACK or producer retry | Enforce idempotency by `eventId` |
 
-### Quy trình chẩn đoán
+### Diagnostic Workflow
 
-1. Xác minh listener đang dùng **Simple hay Direct container**, factory bean nào và queue nào.
-2. Kiểm tra **concurrency** ở annotation/factory/Boot config và số consumer thực tế trên broker.
-3. Kiểm tra **ackMode**: ai ACK/NACK và có nhánh quên xác nhận không?
-4. Kiểm tra converter thực tế, contentType, charset, type headers và DTO.
-5. Đối chiếu **Ready, Unacked, Consumer count, Deliver/ACK rate** với exception, DB latency và DLQ.
-6. Thử lại trong môi trường test với một thay đổi mỗi lần thay vì tăng mọi giới hạn cùng lúc.
+1. Verify whether the listener uses **Simple or Direct container**, which factory bean, and which queue.
+2. Check **concurrency** on the annotation/factory/Boot config and actual consumer count on the broker.
+3. Check **ackMode**: who sends ACK/NACK, and could any branch skip confirmation?
+4. Check the active converter, `contentType`, charset, type headers, and DTO.
+5. Cross-check **Ready, Unacked, Consumer count, Deliver/ACK rate** against exceptions, DB latency, and the DLQ.
+6. Test changes one at a time in a test environment rather than raising every limit at once.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Exercises
 
-### Bài 1 — Factory mặc định và factory riêng
+### Exercise 1 — Default Factory vs. Custom Factory
 
-Khai báo @RabbitListener không chỉ rõ containerFactory, quan sát factory mặc định. Tạo bean **ordersListenerFactory** đặt prefetch khác, cấu hình annotation sử dụng nó và giải thích vì sao tên bean quyết định factory được chọn.
+Declare `@RabbitListener` without specifying `containerFactory` and observe the default factory. Create an **ordersListenerFactory** bean with a custom prefetch, point the annotation to it, and explain why the bean name governs factory selection.
 
-### Bài 2 — Simple concurrency
+### Exercise 2 — Simple Concurrency
 
-Dùng **concurrency="2-6"**, publish 2.000 message với handler có độ trễ giả lập. Đo số consumer hiện tại, queue ready, unacked, tốc độ ACK theo thời gian. Vì sao max không xuất hiện ngay?
+Use **concurrency="2-6"** and publish 2,000 messages to a handler with simulated latency. Measure active consumer count, queue ready, unacked, and ACK rate over time. Why doesn't the max count appear immediately?
 
-### Bài 3 — Direct concurrency
+### Exercise 3 — Direct Concurrency
 
-Chuyển sang DMLC, đặt **consumersPerQueue=3** và annotation **concurrency="3"**. Giải thích vì sao dạng **"3-6"** không hợp lệ. Nếu cùng endpoint nghe hai queue, có bao nhiêu consumer logic?
+Switch to DMLC, set **consumersPerQueue=3** and annotation **concurrency="3"**. Explain why **"3-6"** is invalid here. If the same endpoint listens to two queues, how many logical consumers are created?
 
-### Bài 4 — So sánh AUTO/MANUAL/NONE
+### Exercise 4 — Comparing AUTO, MANUAL, and NONE
 
-Dùng ba queue thử nghiệm riêng, xử lý thành công và cố tình ném exception. Với MANUAL, quan sát deliveryTag, basicAck và basicNack. Với AUTO, quan sát ACK khi method return và cách xử lý exception. Với NONE, mô phỏng consumer crash sau khi broker giao.
+Use three separate test queues, running both success cases and intentional exceptions. With `MANUAL`, inspect `deliveryTag`, `basicAck`, and `basicNack`. With `AUTO`, observe ACKs on normal return and exception handling. With `NONE`, simulate a consumer crash right after broker delivery.
 
-### Bài 5 — Converter override
+### Exercise 5 — Converter Override
 
-Gửi JSON OrderCreated có contentType application/json. Tạo một listener dùng SimpleMessageConverter và một listener khác dùng **ordersJsonConverter** trên hai queue riêng. Quan sát kiểu payload; sau đó thử annotation **messageConverter="ordersJsonConverter"**.
+Send `OrderCreated` JSON with `contentType` `application/json`. Create one listener using `SimpleMessageConverter` and another using **ordersJsonConverter** on two separate queues. Observe the received payload type; then test overriding with **messageConverter="ordersJsonConverter"**.
 
-### Bài 6 — Poison message và DLQ
+### Exercise 6 — Poison Messages and DLQ
 
-Gửi JSON lỗi hoặc schemaVersion chưa được hỗ trợ. Xác minh error handler nhận lỗi trước khi listener method chạy, tránh requeue nóng và đưa message tới DLQ theo cấu hình. Tách lỗi vĩnh viễn với lỗi DB tạm thời cần retry.
+Send malformed JSON or an unsupported `schemaVersion`. Verify the error handler intercepts the error before the listener method runs, prevents hot requeuing, and routes the message to the DLQ per config. Distinguish permanent errors from transient DB errors that require retries.
 
-### Bài 7 — Concurrency, prefetch và DB pool
+### Exercise 7 — Concurrency, Prefetch, and DB Pool
 
-Đặt DB pool tối đa 5 connection, handler giả lập 200 ms, queue có 10.000 message. So sánh cấu hình 2/5/15 consumer và prefetch 5/20/100. Ghi throughput, P95 latency, unacked và DB pool wait; chọn cấu hình dựa trên đo thực tế.
+Set a DB pool max of 5 connections, a simulated 200 ms handler, and 10,000 queued messages. Compare 2/5/15 consumers and prefetch 5/20/100. Record throughput, P95 latency, unacked count, and DB pool wait times; choose a configuration based on measurements.
 
-### Bài 8 — ACK thất lạc và chống trùng
+### Exercise 8 — Lost ACK and Deduplication
 
-Producer gửi cùng eventId hai lần vì confirm timeout; thêm tình huống listener commit DB rồi mất connection trước ACK. Ghi processed_events cùng transaction nghiệp vụ để chứng minh một eventId chỉ tạo một tác động hợp lệ trong consumer group.
+Have the producer send the same `eventId` twice after a confirm timeout; add a case where the listener commits to the DB and loses connection before ACK. Record `processed_events` in the same business transaction to prove one `eventId` produces only one valid effect within the consumer group.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. containerFactory là bean gì, có giống ConnectionFactory không?
-2. SMLC hiểu "2-5" ra sao? DMLC có hỗ trợ dạng chuỗi ấy không?
-3. DMLC nghe ba queue với consumersPerQueue=2 cần bao nhiêu consumer?
-4. Vì sao Spring AUTO khác RabbitMQ auto-ack?
-5. MANUAL quên ACK/NACK sẽ gây triệu chứng gì?
-6. basicNack(tag,false,false) có đưa message vào DLQ nếu queue không có DLX không?
-7. Converter ở annotation hay factory được ưu tiên nếu cấu hình cả hai?
-8. Lỗi deserialize trước method phải xử lý ở tầng nào?
-9. Vì sao DB commit rồi ACK mất có thể gây message trùng?
-10. Vì sao tăng concurrency không chắc tăng throughput khi DB pool nhỏ?
-11. Publisher confirm, consumer ACK và idempotency có những mục đích gì?
-12. Cần giám sát cả queue ready lẫn unacked và DLQ depth vì sao?
+1. What bean is `containerFactory`, and is it the same as `ConnectionFactory`?
+2. How does SMLC interpret `"2-5"`? Does DMLC support that string format?
+3. How many consumers does DMLC create when listening to three queues with `consumersPerQueue=2`?
+4. Why is Spring `AUTO` different from RabbitMQ auto-ack?
+5. What symptom occurs if `MANUAL` forgets to ACK/NACK?
+6. Does `basicNack(tag,false,false)` put a message into a DLQ if the queue has no DLX?
+7. Which takes precedence if converters are configured on both the annotation and the factory?
+8. At which layer must pre-method deserialization errors be handled?
+9. Why can a DB commit followed by a lost ACK lead to duplicate processing?
+10. Why might increasing concurrency fail to raise throughput when the DB pool is small?
+11. What distinct purposes do publisher confirms, consumer ACKs, and idempotency serve?
+12. Why should you monitor queue ready, unacked, and DLQ depth together?
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): @EnableRabbit, factory mặc định, annotation concurrency/ackMode.
-- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): Simple vs Direct container.
-- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): scale min/max, consumersPerQueue.
-- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): ackMode, prefetch, requeue, transactions.
-- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): hai tầng conversion, messageConverter annotation override.
-- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): SimpleMessageConverter và JSON.
-- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async ACK và exception.
-- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configured factory và listener properties.
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, redelivery và confirms.
+- [Spring AMQP — Enable Listener Endpoint Annotations](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/enable.html): `@EnableRabbit`, default factory, annotation `concurrency`/`ackMode`.
+- [Spring AMQP — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/choose-container.html): Simple vs. Direct containers.
+- [Spring AMQP — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html): min/max scaling, `consumersPerQueue`.
+- [Spring AMQP — Message Listener Container Configuration](https://docs.spring.io/spring-amqp/reference/amqp/containerAttributes.html): `ackMode`, prefetch, requeue, transactions.
+- [Spring AMQP — Message Conversion for Annotated Methods](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-annotation-driven/conversion.html): two-step conversion, `messageConverter` annotation override.
+- [Spring AMQP — Message Converters](https://docs.spring.io/spring-amqp/reference/amqp/message-converters.html): `SimpleMessageConverter` and JSON.
+- [Spring AMQP — Asynchronous @RabbitListener Return Types](https://docs.spring.io/spring-amqp/reference/amqp/receiving-messages/async-returns.html): async ACK and exceptions.
+- [Spring Boot — AMQP](https://docs.spring.io/spring-boot/reference/messaging/amqp.html): auto-configured factory and listener properties.
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): ACK/NACK, redelivery, and confirms.
 
 ---
 
-**Ghi nhớ:** **containerFactory** chọn cách Spring tạo và vận hành consumer; **concurrency** quyết định mức song song theo Simple hoặc Direct container; **ackMode** xác định trách nhiệm ACK/NACK; **messageConverter** biến byte[] thành Java DTO. Annotation có thể ghi đè concurrency, ackMode và converter **cho từng endpoint**, nhưng phải chọn đúng bean và hiểu loại container. Với nghiệp vụ cần tin cậy, luôn thiết kế **prefetch, retry/DLQ, idempotency, publisher confirms và quan sát ready/unacked** cùng bốn thuộc tính này.
+**Key takeaway:** **containerFactory** chooses how Spring creates and runs consumers; **concurrency** sets parallelism for Simple or Direct containers; **ackMode** defines ACK/NACK responsibility; **messageConverter** turns `byte[]` into Java DTOs. Annotations can override `concurrency`, `ackMode`, and `messageConverter` **per endpoint**, provided you select the right bean and understand the container type. For reliable workloads, always design **prefetch, retry/DLQ, idempotency, publisher confirms, and ready/unacked observability** alongside these four attributes.

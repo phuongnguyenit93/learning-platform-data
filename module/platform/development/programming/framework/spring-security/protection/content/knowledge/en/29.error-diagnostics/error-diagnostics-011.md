@@ -1,18 +1,18 @@
-# CSP làm hỏng chức năng hoặc nonce không khớp template
+# CSP Breaking Functionality or Nonce Mismatching Template
 
-> **Chương:** Chẩn đoán lỗi  
-> **Mô-đun:** `SPRING_SECURITY_HTTP_PROTECTION` — áp dụng các lớp phòng vệ HTTP và trình duyệt trong Spring Security, từ CSRF, CORS, security headers, CSP, HSTS đến HTTP firewall và bảo vệ session. Người học cấu hình cho Servlet lẫn Reactive, kiểm thử các kịch bản tấn công web và chẩn đoán xung đột bảo mật khi triển khai.
+> **Chapter:** Error Diagnostics  
+> **Module:** `SPRING_SECURITY_HTTP_PROTECTION` — applying HTTP and browser defense layers in Spring Security, from CSRF, CORS, security headers, CSP, and HSTS to HTTP firewall and session protection. Learners configure both Servlet and Reactive stacks, test web attack scenarios, and diagnose security conflicts during deployment.
 
-## 1. Sự cố thường gặp: trang tải được nhưng chức năng đột ngột ngừng hoạt động
+## 1. Common Incident: Page Loads, Yet Functionality Suddenly Stops Working
 
-Ứng dụng Spring Boot trả một trang checkout qua HTTPS. Sau khi nhóm bảo mật triển khai Content Security Policy (CSP), HTML vẫn là HTTP 200, nhưng nút xác nhận đơn hàng không phản hồi. Trong DevTools Console xuất hiện thông báo tương tự:
+A Spring Boot app serves a checkout page over HTTPS. After the security team rolls out Content Security Policy (CSP), HTML still returns HTTP 200, yet the order confirmation button stops responding. In the DevTools Console, a message like this appears:
 
 ~~~text
 Refused to execute inline script because it violates the following
 Content Security Policy directive: "script-src 'self' 'nonce-M2F...='".
 ~~~
 
-Một phép kiểm tra khác cho thấy response header:
+Another inspection reveals the response header:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -20,7 +20,7 @@ Content-Type: text/html; charset=UTF-8
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-abc123'; object-src 'none'; base-uri 'self'
 ~~~
 
-Trong khi HTML render:
+While the rendered HTML contains:
 
 ~~~html
 <script nonce="xyz789">
@@ -28,161 +28,161 @@ Trong khi HTML render:
 </script>
 ~~~
 
-Đây là **nonce mismatch**: nonce trong CSP response không khớp nonce ở thẻ script được phép chạy. Khi đó browser có thể chặn script **dù HTML hợp lệ, server 200 và người dùng đăng nhập thành công**.
+This is a **nonce mismatch**: the nonce in the CSP response header does not match the nonce on the script tag expected to execute. The browser blocks the script **even though the HTML is valid, the server returned 200, and the user is logged in**.
 
-Nhưng không phải mọi lỗi chức năng sau triển khai CSP đều do nonce. Một ứng dụng có thể hỏng vì:
+However, not every functional failure after deploying CSP is caused by a nonce. An app can break because:
 
-- `connect-src` không cho API/WebSocket;
-- `script-src` không cho thư viện tải từ CDN;
-- `style-src` chặn inline style;
-- `img-src` không cho ảnh ngoài domain;
-- `frame-src` chặn iframe thanh toán;
-- `form-action` ngăn submit đến identity provider;
-- proxy chèn CSP thứ hai chặt hơn hoặc trả HTML cache kèm nonce cũ;
-- mã frontend còn dùng `onclick=`, `eval` hoặc chuỗi script động mà CSP không cho phép.
+- `connect-src` disallows the API/WebSocket;
+- `script-src` disallows a CDN-loaded library;
+- `style-src` blocks inline styles;
+- `img-src` disallows external images;
+- `frame-src` blocks a payment iframe;
+- `form-action` blocks form submission to an identity provider;
+- a proxy injects a second stricter CSP or serves cached HTML carrying an old nonce;
+- frontend code uses `onclick=`, `eval`, or dynamic script strings disallowed by CSP.
 
-**Mục tiêu của chẩn đoán:** xác định **chính directive** đang chặn **chính tài nguyên/hành vi** nào, và nếu dùng nonce thì phải chứng minh **nonce CSP header và HTML của cùng HTTP document response** khớp với nhau.
+**Diagnostic objective:** pinpoint **the exact directive** blocking **which exact resource/behavior**, and when using nonces, prove that **the CSP header nonce and the HTML nonce belong to the exact same HTTP document response**.
 
-### Sau bài học, bạn có thể
+### After This Lesson, You Will Be Able To
 
-1. Dùng browser Console, Network, `SecurityPolicyViolationEvent` và Report-Only để phân loại CSP violation.
-2. Phân biệt CSP đang chặn với lỗi CORS, CSRF, HSTS, authentication, firewall, network hoặc JavaScript runtime.
-3. Thiết kế nonce ngẫu nhiên đủ mạnh, mới cho từng **document response**, dùng đúng một giá trị từ header tới template.
-4. Tích hợp CSP nonce trong Spring Security Servlet/MVC/Thymeleaf và Reactive/WebFlux, không phát nhiều CSP policies xung đột.
-5. Điều tra CDN, gateway, ESI/fragment cache, SSR hydration, proxy/security header rewrite và HTTP caching.
-6. Viết phép thử tích cực và tiêu cực bằng MockMvc, WebTestClient, Playwright và runbook xử lý sự cố.
+1. Use browser Console, Network, `SecurityPolicyViolationEvent`, and Report-Only to classify CSP violations.
+2. Distinguish CSP blocking from CORS, CSRF, HSTS, authentication, firewall, network, or JavaScript runtime errors.
+3. Generate cryptographically strong, per-**document-response** random nonces, sharing one single value from header to template.
+4. Integrate CSP nonces in Spring Security Servlet/MVC/Thymeleaf and Reactive/WebFlux without emitting conflicting CSP policies.
+5. Investigate CDNs, gateways, ESI/fragment caching, SSR hydration, proxy/security header rewrites, and HTTP caching.
+6. Write positive and negative tests with MockMvc, WebTestClient, Playwright, and an incident runbook.
 
-## 2. CSP là chính sách được browser thực thi, không phải kết quả HTTP
+## 2. CSP Is a Browser-Enforced Policy, Not an HTTP Status Code
 
-CSP thường được gửi trong response header của **HTML document**:
+CSP is typically sent in the response header of an **HTML document**:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Chính sách này có thể cho trang tải JavaScript từ cùng origin, nhưng chặn phần lớn script inline vì `script-src 'self'` **không tự cho phép inline scripts**.
+This policy allows loading JavaScript from the same origin while blocking most inline scripts because `script-src 'self'` **does not automatically allow inline scripts**.
 
 ~~~html
-<!-- Có thể được phép theo script-src 'self' -->
+<!-- Allowed under script-src 'self' -->
 <script src="/assets/app.js"></script>
 
-<!-- Bị chặn nếu không có nonce/hash/ngoại lệ phù hợp -->
+<!-- Blocked without a matching nonce/hash/exception -->
 <script>startApp();</script>
 ~~~
 
-Browser áp CSP lên các hành động thuộc phạm vi policy, ngay cả khi server trả mã 200, response body đầy đủ và cookie/session hợp lệ. Nó không sửa DOM, không gửi CSRF token hộ frontend và không quyết định người dùng có quyền gọi API.
+The browser enforces CSP over actions within policy scope even when the server returns 200, a full response body, and valid cookies/session. It does not mutate the DOM, send CSRF tokens for the frontend, or decide whether the user is authorized to call an API.
 
 ~~~mermaid
 flowchart TD
-    A[Spring hoặc gateway trả HTML và CSP] --> B[Browser parse CSP]
-    B --> C{Tải script, style, connect, frame, form...?}
-    C --> D{Directive hiệu lực cho hành động?}
-    D -- Cho phép --> E[Browser tiếp tục]
-    D -- Chặn --> F[Console/CSP violation và chức năng có thể lỗi]
-    F --> G[Xác định directive, blockedURI, policy và response owner]
-    G --> H[Sửa policy hoặc thiết kế frontend, không tắt bảo vệ]
+    A[Spring or gateway returns HTML and CSP] --> B[Browser parses CSP]
+    B --> C{Load script, style, connect, frame, form...?}
+    C --> D{Effective directive for action?}
+    D -- Allow --> E[Browser proceeds]
+    D -- Block --> F[Console/CSP violation and feature may break]
+    F --> G[Identify directive, blockedURI, policy, and response owner]
+    G --> H[Fix policy or frontend design without disabling protection]
 ~~~
 
-### Không đồng nhất “request bị chặn” với “server đã xử lý”
+### Do Not Confuse "Request Blocked" with "Server Already Processed"
 
-- Khi CSP `connect-src` chặn một `fetch` trước network, **request có thể chưa từng tới Spring**.
-- Khi CORS chặn quyền đọc response, actual request có thể **đã tới server và đã thay đổi dữ liệu**.
-- Khi CSRF trả 403, Spring Security có thể đã nhận request nhưng không cho phép xử lý thao tác.
+- When CSP `connect-src` blocks a `fetch` pre-network, **the request may never have reached Spring**.
+- When CORS blocks reading a response, the actual request may **have already reached the server and mutated data**.
+- When CSRF returns 403, Spring Security received the request and refused the operation.
 
-Ba loại lỗi này có hậu quả và cách sửa khác nhau. Không thử lại POST thanh toán một cách vô điều kiện chỉ vì `fetch` ném lỗi.
+These three failures have different consequences and fixes. Never unconditionally retry a payment POST merely because `fetch` threw an error.
 
-## 3. CSP Enforcement và Report-Only: cùng cú pháp, khác tác động
+## 3. CSP Enforcement vs. Report-Only: Same Syntax, Different Impact
 
-Chế độ chặn thực tế:
+Enforcing mode:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-r4nd0m...'; object-src 'none'
 ~~~
 
-Chế độ quan sát:
+Observation mode:
 
 ~~~http
 Content-Security-Policy-Report-Only: script-src 'self' 'nonce-r4nd0m...'; object-src 'none'
 ~~~
 
-| Quan sát | Enforce CSP | CSP Report-Only |
+| Observation | Enforce CSP | CSP Report-Only |
 |---|---|---|
-| Vi phạm policy | Browser có thể **chặn** hành động | Browser **không chặn vì riêng policy report-only** |
-| Console | Thông báo refusal/blocked | Thường có ngữ nghĩa “would be blocked” |
+| Policy violation | Browser can **block** the action | Browser **does not block solely from the report-only policy** |
+| Console | Refusal/blocked message | Typically "would be blocked" wording |
 | `SecurityPolicyViolationEvent.disposition` | `enforce` | `report` |
-| Report endpoint | Có thể cấu hình | Có thể cấu hình |
-| Tác động tới chức năng | Có thể hỏng nếu policy chưa tương thích | Không gây chặn bởi chính report-only policy |
+| Report endpoint | Configurable | Configurable |
+| Impact on features | Can break features if policy is incompatible | Does not block on its own |
 
-**Một response có thể chứa đồng thời enforce và report-only.** Nếu script bị chặn, đừng đổ lỗi cho Report-Only khi một enforce policy khác đang áp dụng. Muốn biết policy nào gây chặn, cần đọc **toàn bộ các header CSP được browser nhận**.
+**A single response can carry both enforce and report-only headers simultaneously.** If a script is blocked, do not blame Report-Only when another enforce policy is also active. To know which policy blocked, inspect **all CSP headers received by the browser**.
 
-### Quy trình rollout an toàn
+### Safe Rollout Process
 
-1. Tạo candidate policy với phạm vi tài nguyên rõ ràng.
-2. Chạy Report-Only trên browser routes và kiểm tra violation reports thực tế.
-3. Sửa frontend có thể sửa; chỉ mở allowlist cho nguồn được tin cậy.
-4. Test critical workflows: login, logout, upload, checkout, form, embedded content, API, WebSocket.
-5. Chuyển sang enforce theo canary/route; giữ positive và negative security tests.
-6. Quan sát sau triển khai; không mặc định mọi report là lý do mở CSP.
+1. Draft a candidate policy with explicit resource scopes.
+2. Run Report-Only across browser routes and inspect real violation reports.
+3. Fix frontend code where feasible; allowlist only trusted sources.
+4. Test critical workflows: login, logout, upload, checkout, forms, embeds, APIs, WebSockets.
+5. Roll out enforcement via canary/per-route; retain positive and negative security tests.
+6. Monitor post-deploy; do not treat every report as a reason to widen CSP.
 
-## 4. Đọc một CSP violation: bị chặn cái gì, theo directive nào?
+## 4. Reading a CSP Violation: What Was Blocked, and Under Which Directive?
 
-Browser Console có thể thông báo:
+The browser Console might report:
 
 ~~~text
 Refused to connect to 'wss://events.example.net/socket'
 because it violates "connect-src 'self' https://api.example.com".
 ~~~
 
-Đừng tìm `script-src` trong trường hợp này. Hành vi bị chặn là WebSocket và directive liên quan là `connect-src`.
+Do not look at `script-src` here. The blocked action is a WebSocket connection, and the relevant directive is `connect-src`.
 
-| Dữ liệu | Vai trò |
+| Data | Role |
 |---|---|
-| `effectiveDirective` | Directive browser thực thi cho vi phạm, chẳng hạn `script-src-elem` hoặc `connect-src` |
-| `violatedDirective` | Directive được báo theo định dạng/browser |
-| `blockedURI` | Nguồn bị chặn; có thể được browser lược bớt để bảo vệ riêng tư |
-| `sourceFile`/`lineNumber` | Vị trí liên quan, không luôn trỏ tới nguyên nhân gốc |
-| `originalPolicy` | Chính sách đã dẫn đến violation |
-| `disposition` | `enforce` hoặc `report` |
-| Console message | Gợi ý nhanh nhưng wording khác nhau theo browser |
+| `effectiveDirective` | Directive the browser actually enforced for the violation, e.g. `script-src-elem` or `connect-src` |
+| `violatedDirective` | Directive reported per spec/browser formatting |
+| `blockedURI` | Blocked source; may be truncated by the browser for privacy |
+| `sourceFile`/`lineNumber` | Relevant location; does not always point to the root cause |
+| `originalPolicy` | Policy that triggered the violation |
+| `disposition` | `enforce` or `report` |
+| Console message | Quick hint, though wording varies by browser |
 
-**Không chỉ đọc phần “Refused to…” rồi nới `default-src *`.** Phải xác định directive hiệu lực và lý do fallback: ví dụ `script-src-elem` có thể fallback về `script-src`; `connect-src` có thể fallback về `default-src` khi không khai báo.
+**Do not merely read "Refused to…" and widen `default-src *`.** Determine the effective directive and fallback chain: e.g. `script-src-elem` can fall back to `script-src`, and `connect-src` falls back to `default-src` when omitted.
 
-### Chẩn đoán trực tiếp từ Network
+### Diagnosing Directly from Network
 
-Trong DevTools:
+In DevTools:
 
-1. Chọn **response HTML document** để xem headers CSP, không nhầm CSP của API/JS response.
-2. Xem response có **một hay nhiều CSP headers** do Spring/proxy/CDN phát.
-3. Xem script/style/API resource có network request không. Một request không xuất hiện có thể bị CSP chặn trước network.
-4. Xem URL/Origin/Content-Type/redirect chain thực và lỗi Console tương ứng.
-5. Nếu browser vẫn báo lỗi sau khi sửa, kiểm tra HTML/CDN cache và service worker.
+1. Select the **HTML document response** to read CSP headers, not an API/JS response.
+2. Check whether the response carries **one or multiple CSP headers** from Spring/proxy/CDN.
+3. Check whether the script/style/API resource shows a network request. An absent request may have been blocked pre-network by CSP.
+4. Inspect the actual URL/Origin/Content-Type/redirect chain and matching Console error.
+5. If the browser still errors after a fix, check HTML/CDN caching and service workers.
 
-## 5. Chọn đúng directive theo hành vi bị hỏng
+## 5. Matching the Broken Behavior to the Right Directive
 
-| Chức năng | Directive thường liên quan | Dấu hiệu / hướng kiểm tra |
+| Feature | Commonly Involved Directive | Signals / What to Check |
 |---|---|---|
-| JavaScript inline trên HTML | `script-src`/`script-src-elem` | Nonce/hash, inline script, CSP violation |
-| `onclick="..."` hoặc script attribute | `script-src-attr` (fallback) | Nonce trên thẻ script **không mở** inline handler |
-| Script từ CDN | `script-src-elem`/`script-src` | Exact script origin, integrity, redirect |
-| `eval()`, `new Function()` | `script-src` | Tránh eval thay vì bật `'unsafe-eval'` |
-| Inline `<style>` | `style-src-elem`/`style-src` | Nonce của style tag nếu policy cho phép |
-| `style="..."` | `style-src-attr` | Nonce style tag không áp cho style attributes |
-| CSS từ CDN | `style-src-elem`/`style-src` | Style sheet origin/CORS nếu liên quan |
-| `fetch`, XHR, EventSource | `connect-src` | HTTPS API origin, CORS vẫn kiểm tra riêng |
-| WebSocket | `connect-src` | `wss:` endpoint và browser support |
-| Ảnh, data URL | `img-src` | Host hoặc `data:` có thật sự cần không |
-| Font | `font-src` | Host font và CORS yêu cầu theo browser |
-| Payment/SSO iframe | `frame-src` | Parent page có cho nhúng iframe không |
-| Trang bị nhúng vào iframe | `frame-ancestors` | Policy trên **response của trang con** |
-| Submit form tới IdP | `form-action` | Destination form thực, redirects |
-| Document base URL | `base-uri` | `<base>` được phép hay không |
-| Worker/script worker | `worker-src` (fallback tương ứng) | Worker URL, blob worker |
+| Inline JavaScript in HTML | `script-src`/`script-src-elem` | Nonce/hash, inline script, CSP violation |
+| `onclick="..."` or script attributes | `script-src-attr` (fallback) | Nonce on `<script>` **does not allow** inline handlers |
+| CDN script | `script-src-elem`/`script-src` | Exact script origin, integrity, redirects |
+| `eval()`, `new Function()` | `script-src` | Eliminate `eval` instead of enabling `'unsafe-eval'` |
+| Inline `<style>` | `style-src-elem`/`style-src` | Style-tag nonce if policy permits |
+| `style="..."` | `style-src-attr` | Nonce on `<style>` does not cover style attributes |
+| CDN CSS | `style-src-elem`/`style-src` | Stylesheet origin/CORS if relevant |
+| `fetch`, XHR, EventSource | `connect-src` | HTTPS API origin; CORS still checked separately |
+| WebSocket | `connect-src` | `wss:` endpoint and browser support |
+| Images, data URLs | `img-src` | Whether host or `data:` is genuinely needed |
+| Fonts | `font-src` | Font host and CORS requirements per browser |
+| Payment/SSO iframe | `frame-src` | Whether parent page permits embedding the iframe |
+| Page embedded inside an iframe | `frame-ancestors` | Policy on the **child page's response** |
+| Form submission to IdP | `form-action` | Actual form destination and redirects |
+| Document base URL | `base-uri` | Whether `<base>` is allowed |
+| Worker/script worker | `worker-src` (matching fallback) | Worker URL, blob worker |
 
-**Không có một directive duy nhất sửa mọi chức năng.** Nếu `script-src` đã đúng nhưng WebSocket bị chặn, chỉnh `connect-src`. Nếu CSP của trang cha đã cho `frame-src` nhưng trang con có `frame-ancestors 'none'`, parent vẫn không được nhúng.
+**No single directive fixes every feature.** If `script-src` is valid while WebSocket fails, adjust `connect-src`. If the parent page's CSP allows `frame-src` while the child returns `frame-ancestors 'none'`, the parent still cannot embed it.
 
-## 6. Một nonce CSP có tác dụng ở đâu?
+## 6. Where Does a CSP Nonce Actually Apply?
 
-Ví dụ CSP:
+Example CSP:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-kTnS7VbYz80yA3m93E1Jqw=='; object-src 'none'
@@ -196,18 +196,18 @@ HTML:
 </script>
 ~~~
 
-Khi nonce thỏa policy và script element có nonce tương ứng, browser có thể cho inline script đó chạy. Nonce là **giá trị được browser so khớp giữa policy của document và script/style element**; đó không phải token xác thực và **không liên quan CSRF token**.
+When the nonce matches the policy and the script element carries that matching nonce, the browser lets that inline script execute. A nonce is **a value matched by the browser between the document's policy and a script/style element**; it is not an authentication token and **is unrelated to CSRF tokens**.
 
-### Những điều nonce KHÔNG làm
+### What a Nonce Does NOT Do
 
-- Không làm mọi inline event handler như `onclick=` hoặc `javascript:` URL tự được phép.
-- Không cho mọi inline `style=` chạy nếu thiếu `style-src-attr` policy phù hợp.
-- Không làm `fetch` tới mọi domain vượt qua `connect-src`.
-- Không thay thế server authorization, CSRF, cookie protections, CORS hay input sanitization.
-- Không giúp script vượt qua một **CSP enforce policy khác** đang cấm nó.
-- Không nên được dùng như bí mật đăng nhập hoặc mã chống CSRF.
+- It does not automatically permit inline event handlers like `onclick=` or `javascript:` URLs.
+- It does not allow inline `style=` attributes without an appropriate `style-src-attr` policy.
+- It does not let `fetch` bypass `connect-src` to arbitrary domains.
+- It does not replace server authorization, CSRF, cookie protections, CORS, or input sanitization.
+- It does not let a script bypass a **second enforced CSP policy** that forbids it.
+- It must never be used as a login secret or anti-CSRF code.
 
-### Nonce có thể được dùng cho style element nhưng phải có style policy
+### Nonces Can Cover Style Elements, But Need a Style Policy
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-N'; style-src 'self' 'nonce-N'
@@ -218,11 +218,11 @@ Content-Security-Policy: script-src 'self' 'nonce-N'; style-src 'self' 'nonce-N'
 <style nonce="N">.dialog{display:block}</style>
 ~~~
 
-Đây là ví dụ cú pháp khái niệm; production cần dùng nonce ngẫu nhiên khó đoán. Nếu chỉ khai báo nonce trong `script-src`, việc đặt cùng nonce trên `<style>` **không tự cho phép inline CSS**.
+This is a conceptual syntax example; production requires an unpredictable random nonce. If you declare the nonce only in `script-src`, putting that same nonce on `<style>` **does not permit inline CSS**.
 
-## 7. Tại sao nonce phải mới và khó đoán trên từng HTML response?
+## 7. Why Nonces Must Be Fresh and Unpredictable per HTML Response
 
-Nonce CSP cần có entropy cao, được tạo bằng bộ sinh số ngẫu nhiên an toàn, không thể bị attacker đoán trước khi cố chèn script. Một phương án thường dùng là **ít nhất 128 bit ngẫu nhiên** cho mỗi document response và mã hóa Base64.
+A CSP nonce needs high entropy, generated with a cryptographically secure RNG so an attacker cannot predict it when attempting script injection. A standard approach is **at least 128 random bits** per document response, Base64-encoded.
 
 ~~~java
 import java.security.SecureRandom;
@@ -232,109 +232,109 @@ final class CspNonceFactory {
     private static final SecureRandom RANDOM = new SecureRandom();
 
     static String newNonce() {
-        byte[] bytes = new byte[16]; // 128 bit
+        byte[] bytes = new byte[16]; // 128 bits
         RANDOM.nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 }
 ~~~
 
-**Sai:**
+**Wrong:**
 
 ~~~java
-// Không dùng một giá trị cố định cho mọi response.
+// Never use a fixed value across responses.
 private static final String CSP_NONCE = "fixed-nonce";
 
-// Không dùng session ID/CSRF token làm nonce.
+// Never use session ID / CSRF token as a nonce.
 String cspNonce = session.getId();
 
-// Không dùng Math.random() / UUID ngẫu nhiên kiểu không có
-// bảo đảm entropy cần thiết như một shortcut thiết kế CSP nonce.
+// Never use Math.random() / weak random UUIDs lacking
+// required entropy as a CSP nonce shortcut.
 ~~~
 
-Nonce phải được tạo mới theo **response mang document** chứ không chỉ một lần khi ứng dụng khởi động hoặc mỗi phiên login. Không dùng nonce lâu dài trong HTML cache công khai.
+The nonce must be generated fresh per **document-bearing response**, not once at startup or once per login session. Never put long-lived nonces in publicly cached HTML.
 
-### Tại sao “nonce bí mật” không có nghĩa phải giấu khỏi chính trang?
+### Why "Secret Nonce" Does Not Mean Hidden from the Page Itself
 
-Nonce hợp lệ cần hiện diện trong HTML để browser kiểm tra. Mục tiêu là **không cho attacker chủ động dự đoán/chèn đúng nonce trước khi phản hồi được tạo**, và ngăn mã độc được gắn nonce thông qua những chỗ user-controlled. Nó không phải khóa bí mật duy trì qua nhiều request. Tránh log nonce/header và tránh xuất nonce vào API hoặc URL không cần thiết, nhưng không xem nonce như password.
+A valid nonce must appear in the HTML so the browser can compare it. The goal is **preventing attackers from predicting or injecting the right nonce before the response is built**, and stopping malicious markup from getting a nonce via user-controlled inputs. It is not a secret key persisted across requests. Avoid logging nonces/headers or exposing nonces to APIs/URLs unnecessarily, without treating the nonce like a password.
 
-### CSP nonce không bù cho XSS rendering bug
+### CSP Nonces Do Not Compensate for XSS Rendering Bugs
 
-Nếu ứng dụng cho dữ liệu không tin cậy kiểm soát HTML attributes, chèn script tag hợp lệ, hoặc thao túng DOM đang chứa nonce của script đã được phép, CSP có thể không ngăn toàn bộ XSS. Vẫn phải escape template, sanitize những HTML cho phép, tránh DOM injection và review script loaders/trusted code.
+If the app lets untrusted data control HTML attributes, inject valid script tags, or tamper with DOM nodes carrying an allowed script's nonce, CSP may not prevent all XSS. Continue escaping templates, sanitizing permitted HTML, avoiding DOM injection, and reviewing script loaders/trusted code.
 
-## 8. Bốn nguyên nhân nonce mismatch dễ gặp
+## 8. Four Common Causes of Nonce Mismatch
 
 ~~~mermaid
 flowchart TD
-    A[Header nonce không khớp script nonce] --> B{Nguồn tạo nonce?}
-    B --> C[Header writer sinh A, template sinh B]
-    B --> D[Render HTML trước/khác request context]
-    B --> E[CDN/SSR fragment cache HTML nonce cũ]
-    B --> F[Proxy thêm CSP thứ hai hoặc sửa header]
-    C --> G[Chọn một source nonce per document response]
+    A[Header nonce mismatches script nonce] --> B{Where was nonce generated?}
+    B --> C[Header writer generates A, template generates B]
+    B --> D[HTML rendered in an earlier/different request context]
+    B --> E[CDN/SSR fragment caches HTML with old nonce]
+    B --> F[Proxy adds a second CSP or edits header]
+    C --> G[Use a single nonce source per document response]
     D --> G
-    E --> H[Không cache HTML nonce sai; phối hợp fragments]
-    F --> I[Chọn một CSP owner; kiểm tra tất cả policies]
+    E --> H[Never cache mismatched nonce HTML; align fragments]
+    F --> I[Designate one CSP owner; inspect all policies]
 ~~~
 
-### 8.1. Header và template gọi generator độc lập
+### 8.1. Header and Template Call Generators Independently
 
 ~~~java
-// Phản ví dụ: sinh hai giá trị khác nhau.
+// Anti-pattern: generates two different values.
 String headerNonce = CspNonceFactory.newNonce();
 String templateNonce = CspNonceFactory.newNonce();
 ~~~
 
-Nếu CSP chứa A và HTML có B, script B bị chặn. Cách đúng là tạo A **một lần cho response**, đưa A vào request/exchange attributes, rồi dùng A cho **cả CSP header và template**.
+If CSP has A while HTML has B, script B is blocked. Generate A **once per response**, store A in request/exchange attributes, and use A for **both the CSP header and the template**.
 
-### 8.2. Đặt nonce trong session
+### 8.2. Storing the Nonce in the Session
 
-Một session nonce dùng lại qua nhiều trang không đáp ứng mục tiêu freshness per-response. Session cookie và CSP nonce có vòng đời và mục tiêu khác nhau.
+Reusing a session-scoped nonce across multiple pages violates per-response freshness. Session cookies and CSP nonces have different lifecycles and purposes.
 
-### 8.3. HTML và header bị cache độc lập
+### 8.3. HTML and Header Cached Independently
 
-CDN có thể cache HTML với nonce A trong khi Spring/edge tạo CSP header mới nonce B. Hoặc ESI/SSR fragment chứa script nonce cũ được ghép vào HTML document mới. Những trường hợp này **không được sửa bằng cách cho nonce cố định**.
+A CDN might cache HTML with nonce A while Spring/edge emits a fresh CSP header with nonce B. Or an ESI/SSR fragment holding an old script nonce gets composed into a new HTML document. These cases **must not be fixed by making the nonce static**.
 
-### 8.4. Nhiều enforced policies
+### 8.4. Multiple Enforced Policies
 
-Spring trả policy nonce A; gateway thêm policy nonce B. Browser áp dụng **từng enforce policy**, nên script có nonce A vẫn có thể bị chặn theo policy B. Không chỉ so nonce với policy đầu tiên.
+Spring returns a policy with nonce A; a gateway appends a policy with nonce B. The browser enforces **each enforce policy**, so scripts with nonce A can still be blocked by policy B. Never compare the nonce only against the first policy.
 
-## 9. CSP trên response nào mới điều khiển một trang?
+## 9. Which Response's CSP Actually Controls a Page?
 
-Trong trường hợp thông thường, CSP header trên **HTML document response** ràng buộc tài nguyên mà document đó tải/thực thi. Header CSP trên riêng file `/assets/app.js` không thay thế policy của HTML document tải nó.
+Normally, the CSP header on the **HTML document response** constrains resources loaded/executed by that document. A CSP header on `/assets/app.js` alone does not replace the policy of the HTML document loading it.
 
-| Response | Mục đích quan sát |
+| Response | Purpose of Inspection |
 |---|---|
-| `GET /dashboard` trả HTML | **CSP thực sự áp lên document** |
-| `GET /assets/app.js` trả JavaScript | MIME type, `nosniff`, cache, CORS/cross-origin resource behavior |
-| `GET /api/data` trả JSON | HTTP status, CORS nếu cross-origin, cache/CSRF/auth |
-| `GET /payment/iframe` trả HTML | CSP của iframe document, bao gồm `frame-ancestors` của chính trang iframe |
-| `GET /error` trả HTML | CSP có thể khác nếu response được tạo bởi error handler/proxy |
+| `GET /dashboard` returning HTML | **CSP actually governing the document** |
+| `GET /assets/app.js` returning JavaScript | MIME type, `nosniff`, cache, CORS/cross-origin resource behavior |
+| `GET /api/data` returning JSON | HTTP status, CORS if cross-origin, cache/CSRF/auth |
+| `GET /payment/iframe` returning HTML | CSP of the iframe document, including the iframe's own `frame-ancestors` |
+| `GET /error` returning HTML | CSP may differ if rendered by an error handler/proxy |
 
-Nếu một scanner chỉ báo “missing CSP” trên file JS nhưng HTML đã có policy đúng, đó có thể là một yêu cầu kiểm tra thiếu ngữ cảnh. Ngược lại, nếu HTML response có CSP nonce nhưng template không render cùng giá trị, sự cố là thực.
+If a scanner flags only "missing CSP" on JS files while HTML has a valid policy, that may be a context-free check. Conversely, if the HTML response carries a CSP nonce yet the template renders a different value, the bug is real.
 
-### Tách header và meta CSP
+### Separate Header CSP from Meta CSP
 
-Một HTML có thể chứa:
+An HTML document might include:
 
 ~~~html
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'">
 ~~~
 
-Nhưng meta CSP có giới hạn so với HTTP response header, chẳng hạn không hỗ trợ một số directive dùng cho framing/reporting. Nếu server còn gửi CSP header, cả hai có thể dẫn đến các giới hạn áp dụng đồng thời. **Ưu tiên quản lý CSP bằng HTTP headers**, kiểm tra meta tag còn sót nếu mới chuyển CSP từ frontend sang backend.
+However, meta CSP is more limited than an HTTP response header, lacking support for directives like framing or reporting. If the server also emits a CSP header, both restrictions apply together. **Prefer managing CSP via HTTP headers**, and check for leftover meta tags if migrating CSP from frontend to backend.
 
-## 10. Servlet: một nonce per response, lưu trong request attribute
+## 10. Servlet: One Nonce per Response Stored in a Request Attribute
 
-Đối với Spring Security Servlet, có thể tạo một filter chuyên trách:
+For Spring Security Servlet, you can use a dedicated filter:
 
-1. Sinh nonce bằng `SecureRandom` một lần cho document response.
-2. Lưu nonce trong `HttpServletRequest` attribute.
-3. Tạo **một** header CSP dùng chính nonce đó.
-4. Controller lấy request attribute, truyền tới template.
-5. Template chỉ **dùng lại** nonce đã nhận, không tự sinh nonce khác.
+1. Generate a nonce with `SecureRandom` once per document response.
+2. Store the nonce in an `HttpServletRequest` attribute.
+3. Emit **one** CSP header using that exact nonce.
+4. Controller reads the request attribute and passes it to the template.
+5. Template merely **reuses** the received nonce without generating another.
 
-### Một filter minh họa có phạm vi rõ
+### Illustrative Scoped Filter
 
 ~~~java
 import jakarta.servlet.FilterChain;
@@ -353,7 +353,7 @@ public final class CspNonceServletFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        // Chỉ minh họa một HTML document route của lab.
+        // Illustrates a single lab HTML document route only.
         return !"/csp-lab".equals(request.getServletPath());
     }
 
@@ -381,28 +381,28 @@ public final class CspNonceServletFilter extends OncePerRequestFilter {
             "frame-ancestors 'none'"
         );
 
-        // Với document HTML có nonce biến thiên: không cache chia sẻ.
+        // For HTML documents with per-response nonces: avoid shared caching.
         response.setHeader("Cache-Control", "no-store");
         chain.doFilter(request, response);
     }
 }
 ~~~
 
-**Đây là fixture giảng dạy**, không phải một thư viện CSP chung cho mọi routes. Cấu hình phải được review theo frontend và cách render thực tế:
+**This is a teaching fixture**, not a universal CSP library for all routes. Review configuration against your actual frontend and rendering pipeline:
 
-- `/csp-lab` chỉ là HTML route trong lab. Production cần bao phủ mọi dynamic HTML document có script inline cần nonce.
-- `getServletPath()` có thể khác public path khi dùng servlet context, forwarded prefix hoặc reverse proxy. Hãy test **path servlet nhận**, không chỉ browser URL.
-- Đừng tự động phát nonce CSP trên file JS, JSON hoặc response được CDN cache lâu.
-- Đây là nơi sở hữu **duy nhất** CSP header cho route; **không** đồng thời thêm một CSP nonce riêng qua `ContentSecurityPolicyHeaderWriter` hoặc gateway trên cùng response.
-- Nếu một filter/handler phía sau ghi đè CSP, nó có thể làm mất nonce vừa tạo. Test header cuối cùng, không chỉ log filter đã chạy.
+- `/csp-lab` is just the lab HTML route. Production must cover every dynamic HTML document containing inline scripts that need nonces.
+- `getServletPath()` can differ from the public path when using servlet context paths, forwarded prefixes, or reverse proxies. Test **the path the servlet receives**, not only the browser URL.
+- Never automatically emit nonce CSPs on JS files, JSON, or long-cached CDN assets.
+- This filter is the **sole** CSP header owner for the route; do **not** also attach another nonce CSP via `ContentSecurityPolicyHeaderWriter` or a gateway on the same response.
+- If a downstream filter/handler overwrites CSP, it can wipe out the generated nonce. Test the final response header, not just filter logs.
 
-### Vì sao không viết nonce vào static field?
+### Why Never Store the Nonce in a Static Field?
 
-Vì static field tồn tại qua nhiều requests. Chỉ `SecureRandom` có thể là static shared generator; **giá trị nonce trả về phải được tạo mới** mỗi document response.
+Because a static field persists across requests. Only `SecureRandom` should be a shared static generator; **the emitted nonce value must be freshly created** for each document response.
 
-## 11. Servlet: đăng ký filter trong đúng SecurityFilterChain
+## 11. Servlet: Registering the Filter in the Right SecurityFilterChain
 
-Nếu chỉ có một Servlet chain cho lab:
+With a single Servlet chain for the lab:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -430,30 +430,30 @@ public class CspLabSecurityConfig {
             HeaderWriterFilter.class
         );
 
-        // HSTS, nosniff, framing và những headers mặc định khác vẫn bật.
-        // Không cấu hình một CSP writer thứ hai cho /csp-lab.
+        // HSTS, nosniff, framing, and other default headers stay enabled.
+        // Do not configure a second CSP writer for /csp-lab.
         return http.build();
     }
 }
 ~~~
 
-**Tại sao chọn đăng ký như vậy?** Filter thuộc security chain, tạo nonce trước khi các bộ lọc sau và handler/template cần giá trị. `HeaderWriterFilter` có vị trí filter riêng cho các default security headers; CSP được filter minh họa tự ghi đúng một lần trên route lab. Không có yêu cầu phải tắt default security headers chỉ vì ứng dụng tự phát CSP.
+**Why register it this way?** The filter lives inside the security chain, generating the nonce before downstream filters and handlers/templates need it. `HeaderWriterFilter` runs at its own position for default security headers; the illustrative filter writes CSP once for the lab route. You do not need to disable default security headers merely because the app emits its own CSP.
 
-### Tránh double registration của Servlet filter
+### Avoiding Double Registration of Servlet Filters
 
-Nếu vừa khai báo `@Bean CspNonceServletFilter` để servlet container tự đăng ký, vừa `http.addFilterBefore(filter, ...)` trên Spring Security chain, filter có thể được gọi theo hai đường khác nhau. Với ví dụ này, filter **được tạo bằng `new` và đăng ký duy nhất trong security chain**. Nếu kiến trúc cần bean/injection, phải kiểm soát việc servlet container đăng ký hoặc disable auto-registration theo Spring Boot version.
+If you declare `@Bean CspNonceServletFilter` (letting the servlet container auto-register it) AND also call `http.addFilterBefore(filter, ...)` on the Spring Security chain, the filter can run twice along two paths. In this example, the filter **is instantiated with `new` and registered solely in the security chain**. If your architecture needs bean injection, control container registration or disable auto-registration per your Spring Boot version.
 
-### Một chú ý về multiple chains
+### Note on Multiple Chains
 
-Nếu có API chain `@Order(1)` chỉ match `/api/**` và web chain `@Order(2)` match HTML, filter phải được gắn vào **web chain thật sự xử lý `/csp-lab`**. `permitAll()` bên trong một chain không match route không giúp nonce đến template.
+If an API chain at `@Order(1)` matches `/api/**` and a web chain at `@Order(2)` matches HTML, register the filter on the **web chain that actually handles `/csp-lab`**. Calling `permitAll()` inside an unmatched chain will never deliver the nonce to the template.
 
-### Không dùng web.ignoring cho document route cần CSP
+### Never Use web.ignoring for Document Routes Needing CSP
 
-Nếu `/csp-lab` bị `web.ignoring()`, filter gắn trong Spring Security sẽ không chạy và template có thể nhận null nonce. Ưu tiên `permitAll()` cho public document có security headers, không bypass chain chỉ để tải được HTML.
+If `/csp-lab` is excluded via `web.ignoring()`, filters wired inside Spring Security will not run and templates may receive a null nonce. Prefer `permitAll()` for public documents needing security headers rather than bypassing the chain just to render HTML.
 
-## 12. Servlet MVC: truyền đúng request nonce vào Thymeleaf
+## 12. Servlet MVC: Passing the Exact Request Nonce into Thymeleaf
 
-Controller lab đọc giá trị được đặt trước đó:
+The lab controller reads the attribute placed earlier:
 
 ~~~java
 import jakarta.servlet.http.HttpServletRequest;
@@ -482,31 +482,31 @@ public class CspLabController {
 }
 ~~~
 
-Chủ đích **fail closed** ở lab nếu nonce không có: không render một script inline thiếu nonce nhưng lại giả rằng trang được bảo vệ đúng. Với production, hãy thiết kế error handling hợp lý, tránh lộ stacktrace/nonce trong response lỗi.
+The lab deliberately **fails closed** if the nonce is missing: never render an inline script lacking a nonce while pretending the page is properly protected. In production, design clean error handling without leaking stack traces or nonces in error responses.
 
-### Thymeleaf template: dùng giá trị đã cấp
+### Thymeleaf Template: Using the Supplied Value
 
-Trong template `csp-lab.html` (chỉ là ví dụ nội dung; bài này không tạo file đó):
+In `csp-lab.html` (illustrative content only; this lesson does not create the file):
 
 ~~~html
 <!doctype html>
-<html lang="vi" xmlns:th="http://www.thymeleaf.org">
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
 <head>
   <meta charset="UTF-8">
   <title>CSP lab</title>
   <link rel="stylesheet" href="/assets/site.css">
 </head>
 <body>
-  <button id="confirm" type="button">Xác nhận</button>
+  <button id="confirm" type="button">Confirm</button>
 
   <script th:attr="nonce=${cspNonce}" data-lab="allowed">
     window.__allowedInlineExecuted = true;
     document.getElementById("confirm").addEventListener(
-      "click", () => console.log("Đã nhận thao tác")
+      "click", () => console.log("Action received")
     );
   </script>
 
-  <!-- Không có nonce: dùng làm đối chứng bị chặn trong lab -->
+  <!-- No nonce: acts as the blocked control in the lab -->
   <script data-lab="blocked">
     window.__blockedInlineExecuted = true;
   </script>
@@ -514,36 +514,36 @@ Trong template `csp-lab.html` (chỉ là ví dụ nội dung; bài này không t
 </html>
 ~~~
 
-Khi Thymeleaf render, kết quả mong đợi:
+When Thymeleaf renders, the expected output is:
 
 ~~~html
 <script nonce="nA1b2C3..."> ... </script>
 ~~~
 
-Nonce phải **bằng đúng nonce trong CSP header của response HTML đó**. `th:attr` đưa giá trị Model vào attribute, không tự sinh nonce mới.
+The nonce must **match the exact nonce in that HTML response's CSP header**. `th:attr` copies the Model value into the attribute; it never generates a new nonce.
 
-### Những sai lầm template thường gặp
+### Common Template Mistakes
 
 ~~~html
-<!-- Sai: literal chuỗi, không phải giá trị Model -->
+<!-- Wrong: literal string instead of Model value -->
 <script nonce="cspNonce">startApp();</script>
 
-<!-- Sai: cố định nonce qua mọi response -->
+<!-- Wrong: fixed nonce across all responses -->
 <script nonce="fixed-nonce">startApp();</script>
 
-<!-- Sai: đặt nonce lên phần tử không phải script/style rồi mong script chạy -->
-<div nonce="abc">Nội dung</div>
+<!-- Wrong: placing nonce on a non-script/style element expecting script execution -->
+<div nonce="abc">Content</div>
 <script>startApp();</script>
 
-<!-- Sai: event handler inline không được nonce script tag cho phép -->
-<button onclick="startApp()">Xác nhận</button>
+<!-- Wrong: inline event handler not permitted by script-tag nonces -->
+<button onclick="startApp()">Confirm</button>
 ~~~
 
-Với `onclick`, hãy dùng `addEventListener` trong script được phép chạy hoặc file JS hợp lệ. Nếu template fragment hiển thị từ cache, nó phải được render với nonce document hiện tại, không thể mang nonce cũ.
+For `onclick`, use `addEventListener` inside an authorized script or external JS file. If a template fragment is pulled from cache, it must render with the current document's nonce rather than carrying a stale nonce.
 
-## 13. Header CSP writer tĩnh không tự giải bài toán nonce động
+## 13. Static CSP Header Writers Do Not Solve Dynamic Nonces Automatically
 
-Spring Security Servlet hỗ trợ khai báo CSP tĩnh:
+Spring Security Servlet supports static CSP declarations:
 
 ~~~java
 http.headers(headers -> headers
@@ -555,7 +555,7 @@ http.headers(headers -> headers
 );
 ~~~
 
-Code trên có ích cho các policy **không cần nonce biến thiên**. Nhưng viết:
+This works well for policies **that do not need per-response nonces**. However, writing:
 
 ~~~java
 String nonce = CspNonceFactory.newNonce();
@@ -566,17 +566,17 @@ http.headers(headers -> headers
 );
 ~~~
 
-trong thời điểm build `SecurityFilterChain` có thể tạo nonce **chỉ một lần khi khởi tạo cấu hình**, và template sẽ không có cùng nonce per response. Đây là **phản ví dụ**, không phải cách cấu hình dynamic CSP.
+while building `SecurityFilterChain` generates the nonce **only once at configuration startup**, and templates will not share a per-response nonce. That is an **anti-pattern**, not how dynamic CSP is configured.
 
-### Chọn một cơ chế CSP owner
+### Choose One CSP Ownership Mechanism
 
-Có thể dùng request-aware custom `HeaderWriter` hoặc filter an toàn như mục 10; điều quan trọng là **giá trị nonce phải được tạo theo response và dùng lại ở template**, không tách generator giữa header writer và controller.
+You can use a request-aware custom `HeaderWriter` or a safe filter as in section 10; the key requirement is **generating the nonce once per response and reusing it in templates**, never splitting generators between the header writer and controller.
 
-Nếu ứng dụng đã có CSP tại Nginx/CDN, hoặc thêm một CSP policy khác bằng `headers().contentSecurityPolicy(...)`, hãy chọn một owner/hợp đồng rõ. **Hai policy enforce không kết hợp thành một danh sách lựa chọn**, mà browser cần thỏa từng policy.
+If the deployment already adds CSP at Nginx/CDN, or adds another CSP via `headers().contentSecurityPolicy(...)`, pick one clear owner/contract. **Two enforce policies do not union into a permissive list**; the browser requires each policy to pass.
 
-## 14. Nonce cho inline style, style attribute và CSS-in-JS
+## 14. Nonces for Inline Styles, Style Attributes, and CSS-in-JS
 
-Giả sử một UI library tạo:
+Suppose a UI library emits:
 
 ~~~html
 <style>.modal{opacity:1}</style>
@@ -588,7 +588,7 @@ CSP:
 Content-Security-Policy: style-src 'self'
 ~~~
 
-không cho inline style tag đó. Có thể đưa CSS ra một file `/assets/style.css` hoặc nếu có lý do rõ ràng, dùng nonce cho style tag:
+forbids that inline style tag. You can move CSS into `/assets/style.css` or, when clearly justified, use a style-tag nonce:
 
 ~~~http
 Content-Security-Policy: style-src 'self' 'nonce-S4...'
@@ -598,37 +598,37 @@ Content-Security-Policy: style-src 'self' 'nonce-S4...'
 <style nonce="S4...">.modal{opacity:1}</style>
 ~~~
 
-**Nonce được so theo đúng directive:** một nonce trong `script-src` không tự mở `style-src`; nếu cần nonce cho cả hai, CSP phải khai báo cho cả hai loại.
+**Nonces apply strictly per directive:** a nonce in `script-src` does not unlock `style-src`; if both need nonces, CSP must declare nonces for both directives.
 
-### Style attribute khác style tag
+### Style Attributes Differ from Style Tags
 
 ~~~html
-<div style="display:none">Nội dung</div>
+<div style="display:none">Content</div>
 ~~~
 
-Nonce trên `<style>` hoặc `<script>` không tự cho phép attribute `style=`. Nên chuyển style động sang class được CSS file quản lý hoặc xem chính sách `style-src-attr` có kiểm soát. **Không bật `'unsafe-inline'` toàn cục chỉ vì một thư viện cũ đang dùng style attributes**.
+A nonce on `<style>` or `<script>` does not permit `style=` attributes. Prefer CSS classes defined in stylesheets, or evaluate a controlled `style-src-attr` policy. **Never enable `'unsafe-inline'` globally simply because a legacy widget emits style attributes.**
 
-### CSS-in-JS cần hợp đồng nonce riêng
+### CSS-in-JS Requires an Explicit Nonce Contract
 
-Một số framework CSS-in-JS chèn `<style>` vào document ở runtime. Nó có thể cần biết **nonce hiện tại** để gắn vào các style tags được tạo. Nếu thư viện lấy nonce từ giá trị build-time, session hoặc một fragment cache, CSP mismatch sẽ xuất hiện từng lúc.
+Some CSS-in-JS libraries inject `<style>` elements at runtime. They may need **the current nonce** to attach to generated style tags. If the library grabs a build-time, session, or fragment-cached value, intermittent CSP mismatches occur.
 
-Kiểm tra cách thư viện nhận nonce trong **cùng document response**, thay vì xuất một nonce cố định trong cấu hình bundler. Nếu không muốn chèn nonce vào dynamic style tags, cân nhắc CSS file/class strategy theo kiến trúc frontend.
+Check how the library reads the nonce from **the same document response**, rather than baking a fixed nonce into bundler config. If injecting nonces into dynamic style tags is undesirable, prefer stylesheet/class-based CSS per frontend architecture.
 
-## 15. Nonce không sửa được inline event handlers và eval
+## 15. Nonces Cannot Fix Inline Event Handlers or eval
 
-Một trang:
+A page with:
 
 ~~~html
-<button onclick="submitOrder()">Thanh toán</button>
+<button onclick="submitOrder()">Pay</button>
 <script nonce="VALID_NONCE">
   function submitOrder() { /* ... */ }
 </script>
 ~~~
 
-vẫn có thể không chạy `onclick` dưới CSP chặt. Thay bằng:
+can still fail to run `onclick` under strict CSP. Replace with:
 
 ~~~html
-<button id="pay" type="button">Thanh toán</button>
+<button id="pay" type="button">Pay</button>
 <script nonce="VALID_NONCE">
   document.getElementById("pay").addEventListener(
     "click", submitOrder
@@ -637,20 +637,20 @@ vẫn có thể không chạy `onclick` dưới CSP chặt. Thay bằng:
 </script>
 ~~~
 
-### Tránh giải pháp `'unsafe-inline'` và `'unsafe-eval'`
+### Avoid `'unsafe-inline'` and `'unsafe-eval'` Workarounds
 
-- `'unsafe-inline'` nới giới hạn thực thi mã inline, làm giảm một lợi ích quan trọng của CSP.
-- `'unsafe-eval'` cho phép một số dạng evaluation động mà nhiều ứng dụng không cần trong production.
-- Một số chế độ build/dev tool dùng eval hoặc hot reload; **tách policy development và production** khi cần, không mặc định đưa cờ nguy hiểm sang production.
-- Nonce không mở quyền `eval`; nếu dependency cần `new Function()`, tìm build/dependency alternative trước.
+- `'unsafe-inline'` weakens inline execution restrictions, undermining a primary benefit of CSP.
+- `'unsafe-eval'` enables dynamic code evaluation that most production apps do not need.
+- Some dev tools/HMR setups use `eval`; **separate development and production policies** when necessary rather than shipping dangerous flags to production.
+- Nonces do not grant `eval` permission; if a dependency requires `new Function()`, look for an alternative build/dependency first.
 
-### Hash cho inline script cố định là lựa chọn khác
+### Hashes for Fixed Inline Scripts Are Another Option
 
-Với script inline nhỏ, bất biến, CSP hash như `'sha256-...'` có thể phù hợp. Hash được tính trên **chính xác nội dung inline script**, thay đổi ký tự/whitespace là đổi hash. Nếu script chứa dữ liệu động hoặc interpolation của template, nonce per response thường dễ quản lý hơn hash cố định.
+For small, immutable inline scripts, a CSP hash like `'sha256-...'` can work cleanly. Hashes are computed over the **exact inline script body**—changing a single character or whitespace breaks the hash. When scripts carry dynamic data or template interpolation, per-response nonces are usually easier to maintain.
 
-## 16. Vì sao script-src đã cho nonce nhưng external script vẫn lỗi?
+## 16. Why External Scripts Fail Even When script-src Has a Nonce
 
-Ví dụ:
+Example:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-N'
@@ -660,36 +660,36 @@ Content-Security-Policy: script-src 'self' 'nonce-N'
 <script src="https://cdn.example.net/widget.js"></script>
 ~~~
 
-Script từ CDN này có thể bị chặn vì:
+This CDN script can still be blocked because:
 
-- URL không thuộc `'self'` và element không có nonce/hash phù hợp.
-- Một policy enforce khác đã chặn nguồn CDN.
-- Script được loader tạo động, và cấu hình `strict-dynamic`/trust propagation khác dự kiến.
-- CSP cho phép nhưng SRI, CORS, MIME `nosniff`, TLS hoặc network chặn.
+- The URL is not `'self'` and the element lacks a matching nonce/hash.
+- Another enforce policy blocked the CDN origin.
+- A loader dynamically injected the script and `strict-dynamic`/trust propagation behaved differently than expected.
+- CSP allowed it, yet SRI, CORS, MIME `nosniff`, TLS, or networking blocked it.
 
-**Không cho phép `https:` hoặc `*` toàn bộ script sources chỉ để một widget chạy.** Nếu cần CDN, review nguồn cụ thể, supply-chain risks, versioning/SRI và policy.
+**Never allow `https:` or `*` across all script sources just to make one widget load.** When a CDN is required, review the specific source, supply-chain risk, versioning/SRI, and policy.
 
-### Về `'strict-dynamic'`
+### About `'strict-dynamic'`
 
-Trong CSP được thiết kế kỹ, `'strict-dynamic'` có thể cho các script đáng tin cậy được nonce/hash ủy quyền tải thêm script, với hành vi và fallback tùy trình duyệt hỗ trợ. Đây **không phải** cách giải mọi nonce mismatch; nếu chính bootstrap script bị chặn vì nonce không khớp, loader phía sau cũng không hoạt động.
+In a carefully engineered CSP, `'strict-dynamic'` lets nonce/hash-trusted scripts load additional scripts, with behavior and fallbacks depending on browser support. It is **not** a fix for nonce mismatches; if the bootstrap script itself is blocked by a mismatched nonce, downstream loaders never run either.
 
-Chỉ dùng sau khi đã mô hình hóa cách bundler/runtime nạp script, browser compatibility và security review.
+Adopt it only after modeling how your bundler/runtime loads scripts, verifying browser compatibility, and completing a security review.
 
-## 17. Reactive/WebFlux: nonce thuộc ServerWebExchange, không phải HttpServletRequest
+## 17. Reactive/WebFlux: Nonces Belong to ServerWebExchange, Not HttpServletRequest
 
-Trên WebFlux, không dùng `OncePerRequestFilter` Servlet và `HttpServletRequest`. Ứng dụng xử lý request qua `ServerWebExchange` và các `WebFilter`. Ý tưởng **một nonce cho một document response** vẫn như Servlet nhưng nơi truyền dữ liệu khác:
+In WebFlux, do not use Servlet's `OncePerRequestFilter` or `HttpServletRequest`. Requests flow through `ServerWebExchange` and `WebFilter`s. The **one nonce per document response** principle matches Servlet, while the carrier differs:
 
 ~~~text
 HTTPS HTML request
-  -> WebFilter tạo nonce
-  -> Lưu exchange attribute + gắn CSP response header
+  -> WebFilter generates nonce
+  -> Stores exchange attribute + sets CSP response header
   -> Reactive security / WebFlux handler
-  -> Controller đưa attribute vào Model
-  -> Thymeleaf render script nonce đúng giá trị
-  -> Browser so CSP với HTML của cùng response
+  -> Controller passes attribute into Model
+  -> Thymeleaf renders script nonce with matching value
+  -> Browser compares CSP against HTML in that same response
 ~~~
 
-### WebFilter tạo nonce cho đúng HTML route
+### WebFilter Generating a Nonce for the Right HTML Route
 
 ~~~java
 import java.security.SecureRandom;
@@ -741,9 +741,9 @@ public final class CspNonceReactiveFilter implements WebFilter {
 }
 ~~~
 
-Mã này chỉ minh họa cách ghi header **trước khi response được commit**. Trong reactive pipeline, không được cập nhật response headers sau khi headers đã được gửi; nếu một downstream filter/proxy ghi đè CSP, phải có test trên response cuối.
+This snippet illustrates writing headers **before the response commits**. In a reactive pipeline, response headers cannot be modified after being sent; if a downstream filter or proxy overwrites CSP, test the final response.
 
-### Đăng ký WebFilter trước security WebFilters
+### Registering the WebFilter Ahead of Security WebFilters
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -763,9 +763,9 @@ public class ReactiveCspNonceRegistration {
 }
 ~~~
 
-Thứ tự này chỉ thể hiện ý đồ xử lý nonce sớm; ứng dụng có các custom WebFilters khác cần xác minh effective ordering. **Đừng gắn cùng filter hai lần** qua cả global WebFilter và một cơ chế khác nếu không có kế hoạch.
+This ordering expresses early nonce creation; applications with other custom `WebFilter`s must verify effective ordering. **Never register the same filter twice** via both a global `WebFilter` and another mechanism unintentionally.
 
-### WebFlux security chain vẫn giữ các lớp bảo vệ khác
+### WebFlux Security Chain Preserves Other Defense Layers
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -786,15 +786,15 @@ public class ReactiveCspLabSecurity {
         http.formLogin(Customizer.withDefaults());
         http.csrf(Customizer.withDefaults());
 
-        // Giữ các security headers mặc định; CSP lab do WebFilter sở hữu.
+        // Keep default security headers; lab CSP is owned by the WebFilter.
         return http.build();
     }
 }
 ~~~
 
-Không thêm một `http.headers(...contentSecurityPolicy(...))` tĩnh có thể xung đột với nonce policy của WebFilter trên `/csp-lab`. Trong hệ thống nhiều `SecurityWebFilterChain`, xác định chính xác route nào đang match; global WebFilter có thể chạy trên các routes ngoài chain, cần policy/ownership rõ.
+Do not add a static `http.headers(...contentSecurityPolicy(...))` that could conflict with the WebFilter's nonce policy on `/csp-lab`. With multiple `SecurityWebFilterChain` beans, verify which route matches; global `WebFilter`s may run on routes outside a chain, so maintain clear policy ownership.
 
-## 18. Reactive controller và Thymeleaf dùng exchange attribute
+## 18. Reactive Controller and Thymeleaf Using Exchange Attributes
 
 ~~~java
 import org.springframework.stereotype.Controller;
@@ -823,7 +823,7 @@ public class ReactiveCspLabController {
 }
 ~~~
 
-Template Thymeleaf dùng chung cấu trúc:
+The Thymeleaf template uses the same structure:
 
 ~~~html
 <script th:attr="nonce=${cspNonce}">
@@ -831,19 +831,19 @@ Template Thymeleaf dùng chung cấu trúc:
 </script>
 ~~~
 
-Thymeleaf dùng Model value của **request hiện tại**, không lấy một nonce khác qua static field hay một global reactive variable.
+Thymeleaf reads the Model value of **the current request**, never pulling another nonce from a static field or global reactive variable.
 
-### Reactive context không có nghĩa là thread-local request
+### Reactive Context Does Not Mean Thread-Local Request
 
-Với xử lý không đồng bộ, không nên dùng một biến static, mutable singleton hoặc `ThreadLocal` để lưu nonce request rồi kỳ vọng nó luôn đi cùng một flow. Dùng `ServerWebExchange` attributes hoặc cơ chế truyền context có vòng đời request rõ ràng.
+In asynchronous execution, never store a request nonce in a static field, mutable singleton, or `ThreadLocal` expecting it to follow one flow. Use `ServerWebExchange` attributes or context propagation scoped explicitly to the request lifecycle.
 
-### Reactive rendering và caching
+### Reactive Rendering and Caching
 
-Nếu trang hoặc HTML fragments được cache ở template/CDN/edge, vẫn có nguy cơ nonce trong HTML lệch CSP response. Không giải quyết bằng cách reuse nonce lâu dài trong Reactor context. Hãy để nonce thuộc document response và phối hợp caching đúng.
+If pages or HTML fragments are cached in templates/CDN/edge, the HTML nonce can still diverge from the response CSP. Never solve this by reusing long-lived nonces in Reactor context. Keep nonces bound to each document response and align caching properly.
 
-## 19. Một flow debug đúng cho nonce header và template
+## 19. Proper Debugging Flow for Header and Template Nonces
 
-Giả sử browser nhận:
+Suppose the browser receives:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-HEADER_A'
@@ -855,57 +855,57 @@ HTML:
 <script nonce="TEMPLATE_B">startApp();</script>
 ~~~
 
-Chẩn đoán theo chuỗi:
+Diagnose sequentially:
 
-1. Ghi **response ID** của document và mã policy, không log giá trị nonce production vào hệ thống dùng chung.
-2. Trong test có kiểm soát, lấy CSP header và body của **cùng HTTP response**.
-3. So nonce trong `script-src` với `nonce` của từng inline script/style tag hợp lệ.
-4. Tìm nơi tạo nonce: filter, HeaderWriter, controller, template helper, SSR renderer hoặc frontend bootstrapping.
-5. Xác minh header có bị proxy override, append hoặc CDN cache riêng không.
-6. Sau khi sửa, đảm bảo hai document responses liên tiếp **không dùng cùng nonce**.
-7. Có negative test: inline script không nonce vẫn bị chặn.
+1. Record the document's **response ID** and policy identifier; never log production nonce values to shared logging systems.
+2. In a controlled test, capture both CSP header and body from **the exact same HTTP response**.
+3. Compare the `script-src` nonce against each legitimate inline script/style tag's `nonce`.
+4. Locate where nonces are created: filter, `HeaderWriter`, controller, template helper, SSR renderer, or frontend bootstrap.
+5. Check whether a proxy overrides/appends headers or a CDN caches independently.
+6. After fixing, verify two consecutive document responses **do not share the same nonce**.
+7. Include a negative test: inline scripts without a nonce remain blocked.
 
-### Không tự dùng hai HTTP requests để so nonce
+### Never Compare Nonces Across Two Separate HTTP Requests
 
-Sai:
+Wrong:
 
 ~~~text
-GET /csp-lab lần 1 -> lấy CSP header nonce A
-GET /csp-lab lần 2 -> lấy HTML nonce B
-So A với B rồi kết luận mismatch
+1st GET /csp-lab -> read CSP header nonce A
+2nd GET /csp-lab -> read HTML nonce B
+Compare A vs B and conclude mismatch
 ~~~
 
-Nonce **phải khác giữa các responses**, nên phép so trên hai requests khác nhau cho false positive. Luôn đọc header và body của **một response duy nhất**, rồi dùng request khác chỉ để kiểm tra freshness.
+Nonces **must differ across responses**, so comparing across two requests creates false positives. Always read header and body from **one single response**, using a second request solely to verify freshness.
 
-## 20. Nhiều CSP enforced headers: vì sao nonce đúng vẫn bị chặn?
+## 20. Multiple Enforced CSP Headers: Why Even a Matching Nonce Gets Blocked
 
-Spring phát:
+Spring emits:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-ABC'; object-src 'none'
 ~~~
 
-Proxy thêm:
+Proxy adds:
 
 ~~~http
 Content-Security-Policy: script-src 'self'; object-src 'none'
 ~~~
 
-Một inline script có `nonce="ABC"` được policy đầu cho phép nhưng policy thứ hai **không cho phép inline scripts**. Browser thực thi các policies riêng biệt, nên kết quả cuối cùng vẫn chặn.
+An inline script with `nonce="ABC"` satisfies the first policy, yet the second policy **forbids inline scripts**. The browser enforces each policy separately, so the combined result still blocks it.
 
-### Sửa ở đúng tầng
+### Fix at the Right Layer
 
-- Xác định ai sở hữu CSP: Spring, ingress, CDN hoặc BFF.
-- Với nonce động do Spring render, **proxy không thể phát static nonce CSP khác** rồi mong browser tự “gộp để cho phép”.
-- Nếu edge muốn thêm security policies, phải thống nhất hợp đồng sao cho không chặn legitimate scripts hoặc bỏ qua dynamic nonce của document.
-- Kiểm tra raw headers, gồm các giá trị bị gộp thành một dòng trong một số công cụ.
-- Phân biệt hai enforce policies với một enforce và một Report-Only.
+- Clarify who owns CSP: Spring, ingress, CDN, or BFF.
+- With dynamic Spring-rendered nonces, **a proxy cannot emit another static-nonce CSP** expecting the browser to "merge and allow".
+- If the edge adds baseline policies, align contracts so they neither block legitimate scripts nor bypass dynamic document nonces.
+- Inspect raw headers, including headers merged onto one line by certain tools.
+- Distinguish two enforce policies from one enforce plus one Report-Only.
 
-**Không bỏ CSP header ở Spring rồi thêm `'unsafe-inline'` ở proxy như đường tắt.** Cần sửa policy ownership và kiểm thử đồng thời chức năng lẫn protection.
+**Never drop Spring's CSP header and add `'unsafe-inline'` at the proxy as a shortcut.** Fix policy ownership and test both functionality and protection.
 
-## 21. Caching: nonce động và HTML cache lâu là cặp dễ xung đột
+## 21. Caching: Dynamic Nonces and Long-Lived HTML Caches Easily Clash
 
-Một CSP nonce được sinh mới cho từng document response. Nếu HTML body và header được cache/ghi lại **không đồng bộ**, nonce mismatch là hệ quả rất dễ gặp.
+A CSP nonce is freshly generated per document response. If HTML body and headers are cached/replayed **out of sync**, a nonce mismatch quickly follows.
 
 ~~~mermaid
 sequenceDiagram
@@ -913,91 +913,91 @@ sequenceDiagram
     participant C as CDN
     participant S as Spring SSR
     B->>C: GET /checkout
-    C->>S: Cache MISS, lấy document
+    C->>S: Cache MISS, fetch document
     S-->>C: HTML nonce A + CSP nonce A
     C-->>B: HTML A + CSP A
-    Note over C: Body HTML A được cache
-    B->>C: GET /checkout lần sau
-    C->>S: Lấy CSP/header mới hoặc xử lý edge
+    Note over C: HTML A body cached
+    B->>C: Next GET /checkout
+    C->>S: Fetch fresh CSP/header or edge handling
     S-->>C: CSP nonce B
-    C-->>B: HTML cũ A + CSP B
-    Note over B: Inline scripts A bị chặn
+    C-->>B: Stale HTML A + CSP B
+    Note over B: Inline scripts A blocked
 ~~~
 
-### Hướng kiểm soát caching
+### Caching Controls
 
-- Dynamic HTML chứa nonce: thường dùng `Cache-Control: no-store` và cấu hình CDN bypass cache cho HTML/authenticated routes nếu phù hợp.
-- Static assets fingerprinted (JS/CSS/images) vẫn có thể được cache lâu; **không cần nhúng nonce vào nội dung JS file**.
-- Nếu SSR fragment/edge side include được cache, fragment chứa inline script nonce phải được render với **nonce document hiện tại** hoặc đổi cấu trúc sang external script không cần nonce riêng.
-- Với HTTP 304 hoặc revalidation, cần xem representation cuối browser dùng; đừng ghép header mới có nonce B với HTML cache nonce A.
-- Với service worker, kiểm tra response HTML có bị trả từ cache cũ hay bị rewrite headers không.
+- Dynamic HTML carrying nonces: normally use `Cache-Control: no-store` and configure the CDN to bypass cache for HTML/authenticated routes where appropriate.
+- Fingerprinted static assets (JS/CSS/images) can still be cached long-term; **no need to embed nonces inside JS files**.
+- If SSR/ESI fragments are cached, any fragment holding a nonced inline script must render with **the current document's nonce** or move to an external script needing no per-request nonce.
+- For HTTP 304/revalidation, inspect the browser's final representation; never pair new headers holding nonce B with cached HTML holding nonce A.
+- With service workers, verify whether HTML comes from an older cache or has rewritten headers.
 
-### Nonce và cache policy không phải vấn đề browser duy nhất
+### Nonce and Cache Policy Are Not Only a Browser Concern
 
-Đừng kết luận từ một response HTTP 200 qua origin rằng CDN cache đã đúng. Hãy so **public response** qua cả cache hit/miss, request ID và policy version.
+Do not assume CDN caching is right just because origin returns HTTP 200. Compare **public responses** across cache hit/miss, request IDs, and policy versions.
 
-## 22. SSR hydration và các script inline do framework chèn
+## 22. SSR Hydration and Framework-Injected Inline Scripts
 
-Các frontend frameworks có thể render:
+Frontend frameworks may render:
 
 ~~~html
 <script id="__BOOTSTRAP_DATA__" type="application/json">...</script>
 <script>window.hydrateApp();</script>
 ~~~
 
-Script chứa JSON data không thực thi có thể được xử lý khác tùy type, nhưng script hydrate thực thi phải được CSP cho phép theo quy tắc. **Không mặc định mọi thẻ `<script>` cần nonce chỉ vì tên tag giống nhau**; xác minh browser và content type.
+Non-executable JSON data scripts may be handled differently depending on `type`, while the executable hydration script must be allowed by CSP rules. **Do not assume every `<script>` tag needs a nonce merely because the tag name matches**; verify browser behavior and content type.
 
-### Lỗi thường gặp với renderer
+### Common Renderer Pitfalls
 
-1. Server framework tự sinh script bootstrap sau khi template code đã render.
-2. Nonce được gắn vào script của ứng dụng nhưng thiếu trên script do SSR framework chèn.
-3. Client hydration tạo inline script hoặc style tag runtime không truyền nonce.
-4. Template engine escape/mutate attribute sai, ví dụ render chuỗi `"${nonce}"` literal.
-5. Một script loader thêm script mới, nhưng CSP `script-src`/`strict-dynamic` không phù hợp.
+1. Server framework auto-injects bootstrap scripts after template code finished rendering.
+2. App scripts receive the nonce while SSR-framework-injected scripts omit it.
+3. Client hydration creates runtime inline scripts or style tags without forwarding the nonce.
+4. Template engine mis-escapes or mutates the attribute, e.g. rendering literal `"${nonce}"`.
+5. A script loader adds new scripts without compatible `script-src`/`strict-dynamic` config.
 
-### Cách xử lý
+### How to Handle It
 
-Đi theo pipeline thật: layout → SSR renderer → fragments → HTML response → browser. Kiểm tra nonce trên **từng script thực thi** và CSP header của đúng response. Tích hợp nonce vào API CSP của framework nếu framework hỗ trợ; không thêm một JavaScript runtime tự lấy nonce rồi sửa DOM **sau khi browser đã quyết định chặn bootstrap script**.
+Trace the real pipeline: layout → SSR renderer → fragments → HTML response → browser. Verify the nonce on **every executable script** alongside that response's CSP header. Pass the nonce into your framework's CSP API if supported; never add runtime JavaScript to patch DOM nonces **after the browser has already blocked the bootstrap script**.
 
-### Hạn chế inline script là một phương án tốt
+### Minimizing Inline Scripts Is a Strong Option
 
-Nếu ứng dụng có thể đưa bootstrap logic vào external JS cùng origin, hoặc bỏ inline event handlers và inline style attributes, cấu hình CSP có thể đơn giản hơn và ít phải truyền nonce hơn. Tuy nhiên dữ liệu SSR động cần cách bootstrap an toàn, escaping đúng và threat model riêng.
+If you can move bootstrap logic into same-origin external JS and eliminate inline event handlers and inline style attributes, CSP becomes simpler with fewer places needing nonces. Dynamic SSR data still requires safe bootstrapping, proper escaping, and a dedicated threat model.
 
-## 23. DevTools Console: khẳng định đó là CSP chứ không phải lỗi JS runtime
+## 23. DevTools Console: Confirming It Is CSP Rather Than a JS Runtime Error
 
-Một trang có nút không hoạt động có thể do:
+A broken button on a page might show:
 
 ~~~text
 TypeError: Cannot read properties of null
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 Refused to execute inline script because it violates CSP
 ~~~
 
-Hai lỗi không tương đương. Nếu script bị CSP chặn, các hàm và event listeners trong script ấy chưa chạy, dẫn đến một chuỗi lỗi thứ cấp như `ReferenceError`. Cần khắc phục **violation gốc** trước thay vì sửa mọi ReferenceError bằng cách thêm globals.
+These two errors are not equivalent. When CSP blocks a script, its functions and event listeners never initialize, triggering cascading secondary errors like `ReferenceError`. Fix the **root CSP violation** first instead of patching `ReferenceError`s with dummy globals.
 
-### Checklist trong Console/Network
+### Console/Network Checklist
 
-| Quan sát | Kết luận ban đầu cần kiểm chứng |
+| Observation | Initial Conclusion to Verify |
 |---|---|
-| “Refused to execute inline script” | Nonce/hash/inline script directive |
-| “Refused to connect to …” | `connect-src`, có thể request chưa gửi |
-| “Refused to load the stylesheet” | `style-src-elem`/`style-src` |
-| “Refused to frame …” | `frame-src` ở parent hoặc `frame-ancestors` ở child |
-| 403 POST trong Network | CSRF/authorization/auth; không phải chỉ CSP |
-| CORS preflight 401/403 | Authentication/CORS pipeline, khác CSP |
-| MIME type mismatch + nosniff | Content-Type/asset pipeline, không chỉ CSP |
-| DNS/TLS/network failed | Không nới CSP trước khi xác minh network |
-| Report-Only warning | Không phải cơ chế chặn nếu chỉ report policy |
+| "Refused to execute inline script" | Nonce/hash/inline script directive |
+| "Refused to connect to …" | `connect-src`; request may never have been sent |
+| "Refused to load the stylesheet" | `style-src-elem`/`style-src` |
+| "Refused to frame …" | `frame-src` on parent or `frame-ancestors` on child |
+| 403 POST in Network | CSRF/authorization/auth; not solely CSP |
+| CORS preflight 401/403 | Authentication/CORS pipeline; distinct from CSP |
+| MIME type mismatch + `nosniff` | `Content-Type`/asset pipeline; not solely CSP |
+| DNS/TLS/network failure | Do not relax CSP before checking networking |
+| Report-Only warning | Non-blocking if only report-only policy applies |
 
-**Quan sát thứ tự:** HTML response có CSP gì → browser đã tải/chặn resource nào → request API thật có gửi không → authentication/CSRF/authorization của request thật.
+**Follow this inspection order:** what CSP is on the HTML response → which resource did the browser load or block → was the real API request sent → authentication/CSRF/authorization of that real request.
 
-## 24. SecurityPolicyViolationEvent: đọc vi phạm bằng dữ liệu có cấu trúc
+## 24. SecurityPolicyViolationEvent: Reading Violations as Structured Data
 
-Đối với trang kiểm thử do mình kiểm soát, có thể thu violation events:
+On pages you control, you can capture violation events during testing:
 
 ~~~javascript
 document.addEventListener("securitypolicyviolation", (event) => {
@@ -1009,61 +1009,61 @@ document.addEventListener("securitypolicyviolation", (event) => {
     lineNumber: event.lineNumber
   };
 
-  // Trong lab có thể quan sát; production phải hạn chế/ẩn dữ liệu.
+  // Helpful to observe in lab; restrict/redact data in production.
   console.debug("CSP violation", record);
 });
 ~~~
 
-`SecurityPolicyViolationEvent` có thể cho biết `effectiveDirective` và `disposition`, giúp phân biệt chặn enforce với cảnh báo Report-Only.
+`SecurityPolicyViolationEvent` provides `effectiveDirective` and `disposition`, separating enforced blocks from Report-Only warnings.
 
-### Giới hạn cần hiểu
+### Limitations to Understand
 
-- Event listener phải được gắn **đủ sớm** để ghi nhận vi phạm ở giai đoạn bootstrap. Nếu chính script gắn listener bị CSP chặn, listener đó không chạy.
-- Browser có thể ẩn/bớt dữ liệu `blockedURI` hoặc thông tin đường dẫn do quy tắc riêng tư và cross-origin restrictions.
-- Sự vắng mặt của event trong một phép thử không chứng minh mọi chính sách đúng; lỗi có thể xuất hiện trước listener, trong iframe khác origin, hoặc do browser support.
-- Không dùng dữ liệu event do client gửi như một lệnh cấu hình allowlist. Violation reports là **telemetry không đáng tin cậy**.
+- The listener must attach **early enough** to catch bootstrap violations. If the script attaching the listener is itself blocked by CSP, the listener never runs.
+- Browsers may redact `blockedURI` or path details for privacy and cross-origin protections.
+- Absence of an event in one run does not prove every policy is valid; failures may happen before the listener, inside cross-origin iframes, or vary by browser support.
+- Never treat client-submitted event payloads as automatic instructions to update allowlists. Violation reports are **untrusted telemetry**.
 
-### Bảo vệ thông tin khi thu báo cáo
+### Protecting Data When Collecting Reports
 
-Nếu vận chuyển event/report về server, cần tránh ghi các URL chứa tokens, thông tin cá nhân, query nhạy cảm, code snippets hoặc nội dung do người dùng kiểm soát. Chỉ lưu trường cần cho chẩn đoán theo retention policy.
+When shipping events/reports to a server, avoid storing URLs containing tokens, personal data, sensitive queries, code snippets, or user-controlled content. Retain only fields needed for diagnostics under a defined retention policy.
 
-## 25. CSP violation reporting: thu đủ dữ liệu nhưng không tin mù quáng
+## 25. CSP Violation Reporting: Collect Useful Data Without Blind Trust
 
-Một chính sách có thể khai báo endpoint báo cáo, ví dụ dùng Reporting API theo mức browser hỗ trợ:
+A policy can declare a reporting endpoint, e.g. using the Reporting API where supported by browsers:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; report-to csp-endpoint
 ~~~
 
-Một số môi trường còn sử dụng `report-uri` để tương thích browser/triển khai:
+Some environments also use `report-uri` for browser/deployment compatibility:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; report-uri /csp-report
 ~~~
 
-**Không coi hai cơ chế reporting hoàn toàn tương đương trên mọi browser.** Khả năng hỗ trợ, schema và cách gửi report phụ thuộc phiên bản/implementation. Quan sát Network/collector logs bằng browser mục tiêu.
+**Do not treat both reporting mechanisms as identical across all browsers.** Support, payload schemas, and delivery behavior vary by browser version and implementation. Verify Network/collector logs in your target browsers.
 
-### Report endpoint cũng có security boundary
+### Report Endpoints Also Have a Security Boundary
 
-- Thu báo cáo theo chính sách chống spam/rate limiting và validation kích thước/schema.
-- Không yêu cầu browser gửi session credentials để “được phép báo lỗi” nếu điều đó không phù hợp cơ chế reporting.
-- Không tự tắt CSRF trên toàn API chỉ vì một report endpoint; nếu endpoint chuyên tiếp nhận browser reports cần rule riêng, review threat model.
-- Không để report chứa dữ liệu nhạy cảm trong ticket/analytics.
-- Thêm version/build identifier để phân biệt policy canary và production.
+- Enforce anti-spam/rate limiting and payload size/schema validation on reports.
+- Do not require session credentials just to submit browser reports if incompatible with the reporting mechanism.
+- Never disable CSRF across the entire API for one report endpoint; if a dedicated report receiver needs special rules, review its threat model separately.
+- Keep sensitive data out of tickets/analytics derived from reports.
+- Include version/build identifiers to separate canary and production policies.
 
-Mục tiêu là tìm **các tài nguyên bị policy mới chặn**, không xây một đường đưa dữ liệu người dùng hoặc thông tin nội bộ ra ngoài.
+The goal is discovering **which legitimate assets a new policy broke**, not creating a channel that leaks user data or internal details.
 
-## 26. MockMvc: chứng minh nonce trong CSP và HTML của cùng response khớp
+## 26. MockMvc: Proving CSP and HTML Nonces Match Within the Same Response
 
-Giả sử Servlet application có:
+Assume the Servlet app has:
 
-- `CspNonceServletFilter` gắn đúng `SecurityFilterChain`;
-- Controller `GET /csp-lab` trả Thymeleaf view;
-- Template có script `th:attr="nonce=${cspNonce}"`;
-- Browser document route trả 200 với CSP duy nhất như mục 10.
+- `CspNonceServletFilter` attached to the right `SecurityFilterChain`;
+- Controller `GET /csp-lab` returning a Thymeleaf view;
+- Template containing `<script th:attr="nonce=${cspNonce}">`;
+- Document route returning 200 with a single CSP as in section 10.
 
-Một test dùng full Spring Boot context:
+Test using the full Spring Boot context:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -1127,21 +1127,21 @@ class ServletCspNonceTest {
 }
 ~~~
 
-**Lưu ý phạm vi:** test này giả định template thật được render qua MockMvc có Thymeleaf. Nếu dùng `MockMvcBuilders.standaloneSetup(...)` chỉ gắn controller, bạn có thể **không chạy Spring Security filters**; đó là test setup khác. Nếu CSP được sinh ở gateway, MockMvc không phát hiện gateway ghi đè/lặp header.
+**Scope note:** this test assumes a real Thymeleaf template renders through MockMvc. Using `MockMvcBuilders.standaloneSetup(...)` on a single controller may **skip Spring Security filters** altogether; that is a different test setup. Also, if a gateway emits CSP, MockMvc will not detect gateway overwrites or duplicate headers.
 
-### Không ghi nonce vào test logs
+### Never Print Nonces to Test Logs
 
-Test chỉ so nonce trong bộ nhớ và in thông điệp PASS/FAIL chung. Không print response body/CSP header chứa nonce lên CI logs khi không cần.
+Compare nonces in memory and emit generic PASS/FAIL messages only. Do not print response bodies or CSP headers containing nonces to CI logs unnecessarily.
 
-### Một điều kiện test hữu ích khác
+### Another Useful Test Case
 
-Thêm test một request 401/403 của API mà không bị áp dynamic HTML nonce policy ngoài ý muốn. Không dùng một CSP nonce filter toàn cục khiến mỗi JSON response thêm nonce và vô tình ngăn caching hoặc lộ policy sai loại.
+Add a test checking an API 401/403 request does not inadvertently receive the dynamic HTML nonce policy. Avoid a global CSP nonce filter that slaps nonces onto every JSON response, unintentionally blocking caching or emitting an inappropriate policy.
 
-## 27. MockMvc: những lỗi không được che bằng permitAll hoặc disable CSRF
+## 27. MockMvc: Failures You Must Not Hide with permitAll or CSRF Disable
 
-Sau khi CSP chặn script khởi tạo form, POST có thể không được gửi hoặc thiếu CSRF token. Đây là **hậu quả gián tiếp** khác với trường hợp POST đã tới Spring rồi bị CSRF 403.
+When CSP blocks a form-initializing script, POST may never fire or may lack a CSRF token. That is an **indirect consequence**, distinct from POST reaching Spring and getting CSRF 403.
 
-Trong một Servlet lab có form được CSRF bảo vệ:
+In a Servlet lab with a CSRF-protected form:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request
@@ -1164,13 +1164,13 @@ mockMvc.perform(post("/api/profile")
     .andExpect(status().isNoContent());
 ~~~
 
-Đây là ví dụ trong một test method có imports/assertions và controller fixture trả 204. Một test `with(csrf())` chỉ mô phỏng token hợp lệ cho server; nó **không chứng minh JavaScript trong browser có thể tải CSRF token và gửi POST** khi CSP đang chặn bootstrap script.
+This snippet sits inside a test method with imports/assertions and a controller fixture returning 204. `with(csrf())` only simulates a valid token for the server; it **does not prove browser JavaScript can fetch a CSRF token and submit POST** while CSP is blocking the bootstrap script.
 
-**Hướng giải quyết:** sửa CSP/nonce để frontend bootstrap chạy, sau đó dùng browser E2E kiểm tra chuỗi GET CSRF token → POST cùng session. Không tắt CSRF hoặc bỏ authentication để làm một POST “xanh”.
+**Solution:** fix CSP/nonces so frontend bootstrap runs, then use browser E2E tests to verify `GET CSRF token → POST` in the same session. Never disable CSRF or authentication just to turn a POST green.
 
-## 28. WebTestClient: xác nhận reactive nonce và HTML thuộc cùng response
+## 28. WebTestClient: Confirming Reactive Nonce and HTML Share the Same Response
 
-Giả sử WebFlux đã có `CspNonceReactiveFilter`, controller/Thymeleaf theo mục 17–18, và WebTestClient bind đúng application context:
+Assume WebFlux has `CspNonceReactiveFilter` and the controller/Thymeleaf from sections 17–18, with WebTestClient bound to the full application context:
 
 ~~~java
 import java.util.regex.Matcher;
@@ -1237,15 +1237,15 @@ class ReactiveCspNonceTest {
 }
 ~~~
 
-Test yêu cầu WebFlux application có template engine thật, WebFilter được đăng ký và được chọn cho `/csp-lab`. Nếu test client bind trực tiếp handler mà không chạy WebFilters, nó sẽ không tái hiện CSP middleware. Đối chiếu cách bootstrap test trong framework/version dự án.
+This test requires a WebFlux app with a real template engine, the `WebFilter` registered, and matching `/csp-lab`. Binding WebTestClient directly to a handler without `WebFilter`s skips the CSP middleware. Verify test bootstrapping in your project's framework version.
 
-### Header trên public response vẫn cần integration test
+### Public Response Headers Still Need Integration Tests
 
-WebTestClient với mock application context không bắt được CSP do CDN/WAF/proxy thêm ở response công khai. Nếu local tests PASS nhưng browser production FAIL, so **cùng request qua origin và public edge** và kiểm tra HTML caching.
+WebTestClient against a mock application context cannot catch CSP headers added by a CDN/WAF/proxy on public responses. When local tests pass yet production browsers fail, compare **the exact same request at origin vs. public edge** and inspect HTML caching.
 
-## 29. Playwright: chứng minh script được nonce cho chạy, script không nonce bị chặn
+## 29. Playwright: Proving Nonced Scripts Run While Unnonced Scripts Are Blocked
 
-Trên môi trường HTTPS staging do nhóm kiểm thử sở hữu (ví dụ `https://app.example.test`), trang lab có hai inline scripts:
+In a team-owned HTTPS staging environment (e.g. `https://app.example.test`), the lab page contains two inline scripts:
 
 ~~~html
 <script nonce="VALID" data-lab="allowed">
@@ -1256,14 +1256,14 @@ Trên môi trường HTTPS staging do nhóm kiểm thử sở hữu (ví dụ `h
 </script>
 ~~~
 
-HTML trên là **kết quả minh họa**. Trong ứng dụng thật, `VALID` được thay bằng nonce request và match CSP header.
+The HTML above is **illustrative output**. In the real app, `VALID` is replaced by the request nonce matching the CSP header.
 
-### Browser behavior test
+### Browser Behavior Test
 
 ~~~javascript
 import { test, expect } from "@playwright/test";
 
-test("CSP nonce cho script đúng chạy và chặn script thiếu nonce",
+test("CSP nonce lets valid script run and blocks unnonced script",
   async ({ page }) => {
     const response = await page.goto(
       "https://app.example.test/csp-lab"
@@ -1291,17 +1291,17 @@ test("CSP nonce cho script đúng chạy và chặn script thiếu nonce",
 });
 ~~~
 
-**Cần lưu ý:**
+**Keep in mind:**
 
-- Test dùng browser engine thật với CSP enforcement mặc định; không tắt web security.
-- Khi JavaScript đọc nonce, dùng thuộc tính `element.nonce`. Vì cơ chế *nonce hiding*, một số browser có thể trả giá trị rỗng qua `getAttribute("nonce")` nhằm hạn chế một số kiểu CSS selector/exfiltration; đó **không chứng minh nonce thiếu**.
-- Assert chỉ dựa vào `page.evaluate` sau load có thể bỏ qua một vài timing/async script; với app có hydration phức tạp hãy chờ readiness signal phù hợp.
-- Negative test phải xác nhận browser thực sự chặn inline script, không chỉ response có CSP string.
+- The test uses a real browser engine with default CSP enforcement; never disable web security.
+- When JavaScript reads a script's nonce, use the `element.nonce` IDL property. Due to *nonce hiding*, browsers return an empty string from `getAttribute("nonce")` to mitigate CSS-selector exfiltration; that **does not mean the nonce is missing**.
+- Evaluating purely via `page.evaluate` right after load can miss async/hydration timing; wait for a proper readiness signal in complex apps.
+- Negative tests must verify the browser actually blocked the inline script, not merely that a CSP string appeared in headers.
 
-### Thu violation event từ đầu trang khi cần
+### Capturing Violation Events from Page Start When Needed
 
 ~~~javascript
-test("ghi nhận CSP violation trong lab", async ({ page }) => {
+test("records CSP violation in lab", async ({ page }) => {
   await page.addInitScript(() => {
     window.__cspViolations = [];
     document.addEventListener("securitypolicyviolation", (event) => {
@@ -1324,11 +1324,11 @@ test("ghi nhận CSP violation trong lab", async ({ page }) => {
 });
 ~~~
 
-Event collection phụ thuộc browser test harness và thời điểm listener. Dùng thêm browser console và Network khi cần, không xem một test event thiếu dữ liệu là bằng chứng policy không chặn.
+Event capture depends on browser test harness timing and listener attachment. Use browser Console and Network alongside it, rather than treating an empty event array in a test as proof the policy did not block.
 
-## 30. Kiểm thử một chức năng API thật: connect-src và CORS là hai cửa kiểm tra
+## 30. Testing a Real API Feature: connect-src and CORS Are Two Separate Gates
 
-Giả sử từ trang `https://app.example.com`, frontend gọi:
+Suppose from `https://app.example.com`, the frontend calls:
 
 ~~~javascript
 await fetch("https://api.example.com/api/orders", {
@@ -1337,123 +1337,123 @@ await fetch("https://api.example.com/api/orders", {
 });
 ~~~
 
-Nhưng CSP document là:
+Yet the document CSP is:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-N'; connect-src 'self'
 ~~~
 
-`connect-src 'self'` có thể **không cho phép** kết nối tới `https://api.example.com` vì khác origin. Khi browser chặn theo CSP, request có thể không xuất hiện trong Network hoặc Spring access logs.
+`connect-src 'self'` may **forbid** connecting to `https://api.example.com` because it is a different origin. When CSP blocks it, no request appears in Network or Spring access logs.
 
-### Sửa với allowlist hẹp
+### Fix with a Narrow Allowlist
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-N'; connect-src 'self' https://api.example.com
 ~~~
 
-Lúc này request còn phải vượt qua:
+The request must then still clear:
 
-1. Browser CORS khi origin khác và request có CORS requirements.
-2. Cookie `Secure`/`SameSite`/`Domain`/`Path` và `credentials` mode nếu dùng session.
-3. CSRF protection nếu request thay đổi state và flow cần token.
-4. Authentication/authorization/business validation ở server.
+1. Browser CORS when cross-origin and CORS applies.
+2. Cookie `Secure`/`SameSite`/`Domain`/`Path` and `credentials` mode if using sessions.
+3. CSRF protection when mutating state and the flow requires tokens.
+4. Server-side authentication/authorization/business validation.
 
-**CSP không thay thế CORS**, và một request có `connect-src` hợp lệ vẫn có thể bị server 401/403. Không tắt CORS hoặc CSRF để “chữa CSP”.
+**CSP does not replace CORS**, and a request allowed by `connect-src` can still return server 401/403. Never disable CORS or CSRF to "fix CSP".
 
-### WebSocket và EventSource
+### WebSockets and EventSource
 
-Nếu ứng dụng kết nối `wss://events.example.com/socket` hoặc server-sent events, phải xác minh origin endpoint tương ứng trong `connect-src`. Không giả định `'self'` luôn bao phủ mọi kết nối WebSocket `wss:` ở mọi browser và topology; khi cần, khai báo chính xác WSS origin được tin cậy.
+If the app connects to `wss://events.example.com/socket` or server-sent events, verify the matching endpoint origin in `connect-src`. Do not assume `'self'` covers every `wss:` WebSocket across all browsers and topologies; explicitly declare trusted WSS origins when needed.
 
-## 31. Browser automation kiểm thử chức năng, không chỉ đọc header
+## 31. Browser Automation Must Test Real Functionality, Not Just Headers
 
-Một test chỉ so:
+A test checking only:
 
 ~~~javascript
 expect(headers["content-security-policy"]).toContain("script-src");
 ~~~
 
-chưa chứng minh chức năng checkout/login/upload hoạt động. Test browser nên xác nhận **hành vi có mục tiêu**:
+does not prove checkout/login/upload actually works. Browser tests should verify **targeted behavior**:
 
-- Script có nonce khớp được thực thi.
-- Script không nonce bị chặn.
-- Form submit yêu cầu CSRF, và POST thật được gửi theo policy.
-- Fetch API được `connect-src` cho phép khi origin hợp lệ.
-- CORS được server chấp thuận khi frontend cross-origin.
-- WebSocket hoặc iframe cần thiết hoạt động mà không nới policy ngoài phạm vi.
-- Network không bị redirect/mixed content/TLS/CSP sai.
+- Scripts with matching nonces execute.
+- Scripts without nonces are blocked.
+- Form submits include CSRF and real POSTs follow policy.
+- Fetch calls pass `connect-src` for allowed origins.
+- Server approves CORS when the frontend is cross-origin.
+- Required WebSockets or iframes work without widening the policy out of scope.
+- Network hits no broken redirects, mixed content, TLS errors, or CSP blocks.
 
-### Test tránh side effect thật
+### Avoid Real Side Effects in Tests
 
-Với checkout/upload/payment, dùng fixture hoặc sandbox endpoint, không test trực tiếp giao dịch thật. Nếu browser báo fetch failure, kiểm tra server đã xử lý request chưa trước khi tự retry POST. CSP failure xảy ra trước network có hành vi khác với CORS failure sau actual request.
+For checkout/upload/payment, use fixtures or sandbox endpoints rather than live transactions. If the browser reports a fetch failure, confirm whether the server already processed the request before retrying POST. Pre-network CSP blocks behave differently from post-request CORS rejections.
 
-### Negative test quan trọng
+### Negative Tests Are Essential
 
-Chỉ một positive test “button click thành công” không đủ. Nếu CSP được nới thành `script-src 'unsafe-inline'`, chức năng có thể chạy nhưng lớp bảo vệ quan trọng bị mất. Giữ negative test script không nonce vẫn bị chặn trên document test.
+A single positive "button click worked" test is not enough. Loosening CSP to `script-src 'unsafe-inline'` makes features work while stripping critical XSS protection. Keep a negative test proving unnonced scripts remain blocked on the test document.
 
-## 32. CSP và các lớp Spring Security khác: đừng chẩn đoán nhầm
+## 32. CSP and Other Spring Security Layers: Do Not Misdiagnose
 
-| Hiện tượng | Lớp cần xem trước | Dữ liệu chứng minh |
+| Symptom | First Layer to Check | Confirming Evidence |
 |---|---|---|
-| Inline script không chạy, Console báo CSP | CSP nonce/script-src | HTML document CSP + nonce trên script |
-| Script chạy nhưng API không có request | `connect-src` hoặc network/CSP | Browser violation, Network request absence |
-| OPTIONS preflight 401/403 | CORS trước authentication, chain order, gateway | OPTIONS request/response |
-| POST thực nhận 403 + CSRF failure | CSRF token/session | Spring Security CSRF logs |
-| POST thực nhận 403 do thiếu role | Authorization | AccessDenied/security matcher |
-| GET API 401 | Authentication/cookie/session | Request Cookies, challenge, server logs |
-| UI lỗi sau CDN deploy, nonce lúc đúng lúc sai | HTML/header cache mismatch | Same-response header/body, cache HIT/MISS |
-| Resource bị MIME reject, có `nosniff` | Content-Type/MIME handling | JS/CSS response headers |
-| CSP violation không có nhưng fetch `TypeError` | CORS, DNS/TLS, mixed content, runtime | Browser Console và Network |
-| HTTP redirect lặp giữa HTTP/HTTPS | HSTS/TLS proxy forwarding | Location, scheme, forwarded headers |
-| Request bị HTTP firewall từ chối | URL normalization, firewall | `RequestRejectedException`/HTTP parser |
-| Cookie không đi cross-site | SameSite/credentials/browser policy | Actual Request Cookies, blocked reasons |
+| Inline script does not run; Console cites CSP | CSP nonce/`script-src` | HTML document CSP + nonce on script |
+| Script runs, yet no API request leaves browser | `connect-src` or network/CSP | Browser violation, absence of Network request |
+| OPTIONS preflight 401/403 | CORS before auth, chain order, gateway | OPTIONS request/response |
+| Real POST returns 403 + CSRF failure | CSRF token/session | Spring Security CSRF logs |
+| Real POST returns 403 due to missing role | Authorization | `AccessDenied`/security matcher |
+| API GET returns 401 | Authentication/cookies/session | Request Cookies, challenge, server logs |
+| UI breaks after CDN deploy; nonce works intermittently | HTML/header cache mismatch | Same-response header/body, cache HIT/MISS |
+| Resource rejected by MIME with `nosniff` | `Content-Type`/MIME handling | JS/CSS response headers |
+| No CSP violation, yet `fetch` throws `TypeError` | CORS, DNS/TLS, mixed content, runtime | Browser Console and Network |
+| HTTP/HTTPS redirect loop | HSTS/TLS proxy forwarding | `Location`, scheme, forwarded headers |
+| Request rejected by HTTP firewall | URL normalization, firewall | `RequestRejectedException`/HTTP parser |
+| Cookies omitted cross-site | `SameSite`/`credentials`/browser policy | Actual Request Cookies, blocked reasons |
 
-**Phân biệt response của HTML và response của API.** CSP thường được áp từ document; CORS/CSRF/auth xử lý request API. Nếu script bootstrap bị CSP chặn thì POST có thể không được gửi, không có CSRF error của POST để sửa.
+**Separate HTML responses from API responses.** CSP usually comes from the document; CORS/CSRF/auth govern API requests. If CSP blocks the bootstrap script, POST may never be sent—leaving no POST CSRF bug to fix.
 
-## 33. Tầng viết CSP: Spring, ingress, CDN hay ứng dụng frontend?
+## 33. Which Layer Writes CSP: Spring, Ingress, CDN, or Frontend App?
 
-Một production path có thể:
+A production path may look like:
 
 ~~~mermaid
 flowchart LR
     B[Browser] --> C[CDN/cache]
     C --> G[Ingress/gateway]
     G --> S[Spring Security]
-    S --> T[Template SSR]
+    S --> T[SSR Template]
     T --> S
     S --> G
     G --> C
     C --> B
 ~~~
 
-Nguồn CSP có thể là:
+CSP sources can include:
 
-1. Spring Security `ContentSecurityPolicyHeaderWriter` (policy tĩnh).
-2. Custom Servlet `Filter`/reactive `WebFilter` (policy động theo nonce).
-3. Controller/header builder hoặc exception handler.
-4. Nginx/Ingress/API Gateway cấu hình `add_header`/rewrite.
-5. CDN rules, edge middleware, worker, cache policy.
-6. Meta CSP trong HTML template.
+1. Spring Security `ContentSecurityPolicyHeaderWriter` (static policy).
+2. Custom Servlet `Filter`/reactive `WebFilter` (dynamic per-nonce policy).
+3. Controller/header builder or exception handler.
+4. Nginx/Ingress/API Gateway `add_header`/rewrite rules.
+5. CDN rules, edge middleware, workers, cache policies.
+6. Meta CSP in HTML templates.
 
-### Cách so giữa origin và public
+### Comparing Origin Against Public
 
-| Spring origin response | Public response | Giả thuyết |
+| Spring Origin Response | Public Response | Hypothesis |
 |---|---|---|
-| Header nonce A, body nonce A | Header A, body A | Đường đi CSP cơ bản khớp |
-| Header A, body A | Header B, body A | Proxy/edge đổi CSP header |
-| Header A, body A | Header A và policy B, body A | Gateway thêm enforce policy thứ hai |
-| Header A, body A | Header A, body B | Cached/rewrite body hoặc template ở tầng khác |
-| Header A, body B | Giữ nguyên A/B | Mismatch đã phát sinh trong Spring/template |
-| Header/body khớp nhưng browser chặn external API | Khớp | Directive khác (connect-src, frame-src...) |
+| Header nonce A, body nonce A | Header A, body A | Basic CSP path aligns |
+| Header A, body A | Header B, body A | Proxy/edge modified CSP header |
+| Header A, body A | Header A and policy B, body A | Gateway added a second enforce policy |
+| Header A, body A | Header A, body B | Cached/rewritten body or template from another layer |
+| Header A, body B | Same A/B | Mismatch originated inside Spring/template |
+| Header/body match, yet browser blocks external API | Matching | Another directive (`connect-src`, `frame-src`...) |
 
-Phép thử phải giữ **cùng request, same Origin, same path và cùng cache state**; không so nonce từ hai document responses khác nhau rồi kết luận edge sửa header.
+Comparisons must hold **the same request, same Origin, same path, and same cache state**; never compare nonces from two different document responses and blame the edge for rewriting headers.
 
-### Một chủ sở hữu không có nghĩa mọi header phải đến cùng tầng
+### One Owner Does Not Mean Every Header Comes from One Layer
 
-HSTS có thể do HTTPS edge phát, còn CSP nonce gắn với SSR template nên hợp lý hơn để **application render CSP và HTML cùng nhau**. Thiết kế phải có hợp đồng rõ ràng giữa owners; không mặc định CDN phải viết CSP nonce nếu nó không biết nonce HTML.
+HSTS may be emitted by the HTTPS edge, while dynamic CSP nonces tightly coupled to SSR templates belong naturally in **the application rendering CSP and HTML together**. Maintain an explicit contract between owners; never expect a CDN to emit a dynamic CSP nonce when it has no access to the HTML's nonce.
 
-## 34. Kịch bản A — Nonce sinh hai lần trong một Servlet request
+## 34. Scenario A — Nonce Generated Twice in One Servlet Request
 
-**Triệu chứng:** mọi lần tải `/checkout` đều có CSP violation inline script. Header:
+**Symptom:** every load of `/checkout` triggers an inline script CSP violation. Header:
 
 ~~~http
 Content-Security-Policy: script-src 'self' 'nonce-HEADER_A'
@@ -1465,51 +1465,51 @@ HTML:
 <script nonce="TEMPLATE_B">startCheckout();</script>
 ~~~
 
-**Root cause:** HeaderWriter/controller/template helper mỗi nơi gọi generator riêng.
+**Root cause:** `HeaderWriter`/controller/template helper each call the generator independently.
 
-### Chẩn đoán và sửa
+### Diagnose and Fix
 
-1. Dùng test lấy header/body từ **cùng** MockMvc request.
-2. Tìm mọi nơi gọi `SecureRandom`/nonce helper.
-3. Chỉ giữ một lần tạo nonce cho document response.
-4. Đưa nonce vào request attribute rồi truyền tới Model/Thymeleaf.
-5. Bỏ static CSP writer khác nếu nó dùng nonce độc lập.
-6. Test hai document responses mới phải có nonce khác nhau.
-7. Test browser allowed script chạy, blocked script không nonce vẫn bị chặn.
+1. Capture header and body from **the same** MockMvc request in a test.
+2. Locate every call site invoking `SecureRandom`/the nonce helper.
+3. Keep exactly one nonce generation per document response.
+4. Store the nonce in a request attribute and pass it into Model/Thymeleaf.
+5. Remove any separate static CSP writer using an independent nonce.
+6. Assert two consecutive document responses carry distinct nonces.
+7. Test in the browser that allowed scripts run and unnonced scripts stay blocked.
 
-**Không sửa** bằng cách copy một nonce cố định vào header và template. Cách đó làm test khớp nhưng phá freshness của CSP nonce.
+**Do not fix** by hard-coding one fixed nonce in both header and template. That passes equality checks while destroying CSP nonce freshness.
 
-## 35. Kịch bản B — Lỗi chỉ xảy ra lúc CDN cache hit hoặc sau deploy
+## 35. Scenario B — Fails Only on CDN Cache Hits or After Deploy
 
-**Triệu chứng:** lần đầu tải trang thành công, refresh một số lần thì script bị CSP chặn; ứng dụng có nhiều node hoặc CDN.
+**Symptom:** initial page load works, then refreshing a few times causes CSP to block scripts; deployment uses multiple nodes or a CDN.
 
 ~~~text
-Origin response mới:
+Fresh origin response:
   CSP nonce B
   HTML body nonce B
 
-CDN HIT lỗi:
+Failing CDN HIT:
   CSP nonce B
-  HTML cached nonce A
+  Cached HTML nonce A
 ~~~
 
-### Chẩn đoán
+### Diagnosis
 
-- Xem `Age`/cache status, response source và build version.
-- Đối chiếu **header và HTML của cùng public response**.
-- So cache MISS vs HIT, ETag/304 và service worker nếu có.
-- Xem HTML dynamic có `Cache-Control: no-store` và edge có tuân thủ không.
-- Kiểm tra SSR/ESI fragments chứa inline script/nonce cũ.
+- Inspect `Age`/cache status, response source, and build version.
+- Compare **header and HTML of the same public response**.
+- Compare cache MISS vs. HIT, ETag/304, and service workers if any.
+- Check whether dynamic HTML carries `Cache-Control: no-store` and whether the edge honors it.
+- Check SSR/ESI fragments for inline scripts with stale nonces.
 
-### Sửa
+### Fix
 
-Không cache độc lập body/header nonce động. Tách static assets để cache lâu, giữ dynamic document nonce theo từng response. Nếu cần cached fragments, bỏ script inline khỏi fragments hoặc phối hợp inject nonce document hiện tại.
+Never cache dynamic nonce-bearing bodies and headers independently. Separate static assets for long-term caching while keeping dynamic documents per-response. If fragments must be cached, move inline scripts out of fragments or inject the current document's nonce at assembly time.
 
-**Không** chuyển nonce sang session-level/fixed chỉ để cache được HTML.
+**Never** switch nonces to session-level/static just to make HTML cacheable.
 
-## 36. Kịch bản C — Spring nonce khớp nhưng gateway thêm CSP tĩnh
+## 36. Scenario C — Spring Nonces Match, Yet Gateway Appends Static CSP
 
-**Triệu chứng:** local MockMvc PASS; browser production vẫn báo inline script violation.
+**Symptom:** local MockMvc passes; production browsers still report inline script violations.
 
 ~~~text
 Spring:
@@ -1521,330 +1521,330 @@ Public gateway:
   CSP policy 2: script-src 'self'
 ~~~
 
-Policy thứ hai không cho inline script, nên browser chặn.
+Policy 2 forbids inline scripts, so the browser blocks execution.
 
-### Cách xử lý
+### How to Handle It
 
-1. Xem **toàn bộ** Content-Security-Policy headers của document public.
-2. So Spring origin với public response.
-3. Xác định rule gateway/edge đã thêm CSP thứ hai.
-4. Chọn một policy owner hoặc thiết kế các enforced policies phối hợp mà không chặn legitimate scripts.
-5. Test cả HTML 200 và response error/redirect nếu gateway có rule khác theo status.
+1. Inspect **all** `Content-Security-Policy` headers on the public document.
+2. Compare Spring origin vs. public response.
+3. Locate the gateway/edge rule appending the second CSP.
+4. Pick one policy owner or align enforced policies so legitimate scripts are not blocked.
+5. Test HTML 200 as well as error/redirect responses if gateway rules vary by status.
 
-**Đừng thêm `'unsafe-inline'` vào Spring policy**: nếu gateway vẫn chặn, chức năng chưa chắc được sửa; nếu policy được nới thực, bảo vệ lại yếu đi.
+**Do not add `'unsafe-inline'` to Spring's policy**: if the gateway still blocks it, features remain broken; if enforcement loosens, security degrades.
 
-## 37. Kịch bản D — Script chạy rồi fetch/WebSocket bị chặn
+## 37. Scenario D — Script Runs, Then Fetch/WebSocket Is Blocked
 
-**Triệu chứng:** nonce header/template đúng, bootstrap script chạy, nhưng trang không tải dữ liệu hoặc realtime updates.
+**Symptom:** header/template nonces match and bootstrap scripts run, yet the page fails to load data or real-time updates.
 
-Browser báo:
+Browser reports:
 
 ~~~text
 Refused to connect to 'https://api.example.com/data'
 because it violates "connect-src 'self'".
 ~~~
 
-### Quy trình
+### Workflow
 
-1. Xác nhận script bootstrap thực sự chạy và không có nonce violation.
-2. Kiểm tra `effectiveDirective=connect-src` và endpoint thực.
-3. Cho phép **đúng API/WSS origin được duyệt** trong `connect-src`.
-4. Test CORS riêng cho API cross-origin và cookie credentials nếu có.
-5. Xác nhận CSRF/auth/authorization của actual API request vẫn hoạt động.
-6. Không cho `connect-src *` theo phản xạ.
+1. Confirm bootstrap scripts actually ran with zero nonce violations.
+2. Check `effectiveDirective=connect-src` and the target endpoint.
+3. Allow **the exact reviewed API/WSS origin** in `connect-src`.
+4. Separately test CORS for cross-origin APIs and cookie credentials if used.
+5. Confirm CSRF/auth/authorization on the actual API request still work.
+6. Never add `connect-src *` reflexively.
 
-Nếu request có mặt trong Spring logs và nhận 403 CSRF, đó không còn là kết luận “CSP chặn connect” cho request ấy.
+If the request appears in Spring logs and receives CSRF 403, CSP is no longer blocking `connect-src` for that request.
 
-## 38. Kịch bản E — Modal/checkout hỏng do inline handler hoặc CSS-in-JS
+## 38. Scenario E — Modal/Checkout Breaks Due to Inline Handlers or CSS-in-JS
 
-**Triệu chứng:** nonce script khớp, nhưng nút dùng `onclick="pay()"` không chạy, hoặc modal có HTML nhưng không có style.
+**Symptom:** script nonces match, yet buttons using `onclick="pay()"` fail to fire, or modals render HTML without styling.
 
-### Kiểm tra
+### Checks
 
-| Ngữ cảnh | Nguyên nhân thường gặp | Sửa hợp lý |
+| Context | Common Cause | Sensible Fix |
 |---|---|---|
-| `onclick="..."` | `script-src-attr` không cho inline handler | Dùng `addEventListener` |
-| `javascript:...` URL | Inline script execution bị policy chặn | Dùng URL/handler đúng nghĩa |
-| `<style>` từ SSR | Thiếu nonce/style-src phù hợp | CSS file hoặc nonce cho style tag |
-| `style="..."` | Style attribute không được nonce style tag mở | CSS classes hoặc policy được review |
-| CSS-in-JS runtime | Library tạo style tag nhưng thiếu nonce | Tích hợp nonce request vào library |
-| Template fragment cũ | Style/script nonce từ response khác | Bỏ fragment nonce cache hoặc re-render |
+| `onclick="..."` | `script-src-attr` blocks inline handlers | Use `addEventListener` |
+| `javascript:...` URLs | Policy blocks inline script execution | Use proper URLs/event handlers |
+| SSR `<style>` | Missing nonce or matching `style-src` | External CSS file or style-tag nonce |
+| `style="..."` | Style attributes not unlocked by `<style>` nonces | CSS classes or reviewed policy |
+| Runtime CSS-in-JS | Library creates style tags without nonce | Wire request nonce into library |
+| Stale template fragment | Style/script nonce from another response | Disable fragment nonce caching or re-render |
 
-**Không bật `'unsafe-inline'` trên toàn policy** chỉ vì một thành phần UI bị chặn. Chỉnh cấu trúc frontend hoặc policy hẹp sau khi xác định chính directive.
+**Never enable `'unsafe-inline'` across the entire policy** just because one UI widget was blocked. Refactor frontend markup or apply narrow policy updates after identifying the exact directive.
 
-## 39. Kịch bản F — Iframe thanh toán và redirect SSO thất bại
+## 39. Scenario F — Payment Iframe and SSO Redirect Fail
 
-**Triệu chứng:** trang checkout mở được nhưng iframe payment provider trống; hoặc form login chuyển đến identity provider bị CSP chặn.
+**Symptom:** checkout loads yet the payment provider iframe stays blank; or login form submission to an identity provider is blocked by CSP.
 
-### Ba directive không nên nhầm
+### Three Directives Not to Confuse
 
-- `frame-src` ở **trang cha** quyết định nơi trang cha được phép nhúng iframe.
-- `frame-ancestors` trên **trang con** quyết định những origin nào được nhúng trang con (không được thay bằng `frame-src` ở chính child).
-- `form-action` ở **trang chứa form** giới hạn nơi form được gửi đến.
+- `frame-src` on the **parent page** controls which origins the parent may embed in iframes.
+- `frame-ancestors` on the **child page** controls which origins may embed the child (cannot be replaced by `frame-src` on the child).
+- `form-action` on the **page containing a form** restricts form submission destinations.
 
-Ví dụ policy parent:
+Example parent policy:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; frame-src 'self' https://checkout.partner.example; form-action 'self' https://login.idp.example
 ~~~
 
-Nếu child trang thanh toán phát:
+If the child payment page emits:
 
 ~~~http
 Content-Security-Policy: frame-ancestors 'none'
 ~~~
 
-parent vẫn không thể nhúng chỉ bằng việc mở `frame-src`. Đây là quyết định bảo mật của trang con, không nên tìm cách vượt qua bằng tắt CSP ở trang cha.
+the parent still cannot embed it merely by opening `frame-src`. That is the child's security decision; never try to bypass it by disabling CSP on the parent.
 
-**Sửa đúng:** review hợp đồng tích hợp với IdP/partner, đúng URL và redirect behavior, frame policy của từng phía, HTTPS/TLS, cookies/SameSite trong iframe. Không thêm wildcard hoặc tắt toàn bộ CSP chỉ vì một provider widget.
+**Proper fix:** review the integration contract with the IdP/partner, exact URLs and redirect behavior, both sides' framing policies, HTTPS/TLS, and cookies/`SameSite` inside iframes. Never add wildcards or disable CSP globally for one provider widget.
 
-## 40. Kịch bản G — Header nonce có nhưng trang error/login không render template đó
+## 40. Scenario G — Header Nonce Exists, Yet Error/Login Pages Skip That Template
 
-**Triệu chứng:** `GET /dashboard` chạy bình thường; trang login, redirect destination hoặc lỗi 500 có CSP violation, thậm chí template code không tìm thấy `cspNonce`.
+**Symptom:** `GET /dashboard` works normally; login pages, redirect targets, or 500 error pages hit CSP violations, or template code cannot find `cspNonce`.
 
-Nguyên nhân có thể:
+Possible causes:
 
-- Nonce filter chỉ áp dụng `/dashboard`, trong khi error HTML được render bởi `/error`.
-- Filter đặt trong security chain không match route đăng nhập hoặc 404 page.
-- `web.ignoring()` loại một số public HTML khỏi chain.
-- Error dispatch dùng filter registration/dispatcher types khác.
-- CDN/WAF trả error page HTML với CSP riêng nhưng thiếu nonce tương ứng.
-- Template layout dùng fragment từ pipeline khác không nhận Model nonce.
+- The nonce filter runs only on `/dashboard`, while error HTML renders under `/error`.
+- Filter sits in a security chain not matching login or 404 routes.
+- `web.ignoring()` excludes certain public HTML routes from the chain.
+- Error dispatch uses different filter registrations/dispatcher types.
+- CDN/WAF returns an HTML error page with its own CSP lacking matching nonces.
+- Template layout pulls fragments from another pipeline lacking the Model nonce.
 
-### Cách xử lý
+### How to Handle It
 
-1. Kiểm tra **response HTML cuối cùng**: status, CSP và tất cả script/style elements.
-2. Xác định ai render HTML: Spring MVC/Thymeleaf, WebFlux, default login page, proxy error template hay CDN.
-3. Xem path/dispatcher types và chain matcher, không chỉ controller path.
-4. Với mỗi loại HTML document có inline script, bảo đảm một CSP owner và nonce cùng response.
-5. Nếu error page không cần inline script, chọn policy chặt và tách template đơn giản thay vì tái sử dụng bootstrap SPA.
+1. Inspect the **final HTML response**: status, CSP, and all script/style elements.
+2. Identify who rendered the HTML: Spring MVC/Thymeleaf, WebFlux, default login page, proxy error template, or CDN.
+3. Check path/dispatcher types and chain matchers, not solely controller mappings.
+4. For every HTML document type using inline scripts, ensure one CSP owner and same-response nonces.
+5. If error pages need no inline scripts, use a strict policy and a simple static template instead of reusing the full SPA bootstrap.
 
-Không có yêu cầu tất cả HTML pages phải dùng **cùng một nonce**: đúng hơn, mỗi document response có nonce mới và template tương ứng. Error HTML không tự động kế thừa nonce từ request trước.
+Not all HTML pages must share **the same nonce**: rather, each document response gets its own fresh nonce matching its template. Error HTML never automatically inherits the nonce from the preceding request.
 
-## 41. Kịch bản H — Chỉ development/hot reload lỗi vì eval, production khác
+## 41. Scenario H — Only Dev/Hot-Reload Fails on eval, Production Differs
 
-**Triệu chứng:** frontend dùng development server, devtools/hot reload/source-map runtime và xuất hiện:
+**Symptom:** frontend uses a dev server, devtools/hot-reload/source-map runtime and throws:
 
 ~~~text
 Refused to evaluate a string as JavaScript because 'unsafe-eval'
 is not an allowed source of script...
 ~~~
 
-Đây có thể là một dependency/tooling đang dùng `eval`, `new Function` hoặc code generation động. Việc thêm nonce cho `<script>` bootstrap **không giải quyết** hoạt động eval trong script.
+A dependency or dev tool is calling `eval`, `new Function`, or dynamic code generation. Adding a nonce to the bootstrap `<script>` **does not permit `eval`** inside scripts.
 
-### Quy trình
+### Workflow
 
-1. Xem stacktrace/chunk runtime nào sử dụng eval.
-2. Xác định chỉ dev/HMR hay tồn tại trong production bundle.
-3. Ưu tiên cấu hình build không dùng eval, hoặc dependency alternative.
-4. Có policy development riêng nếu bắt buộc phục vụ tooling; kiểm soát không deploy cờ nguy hiểm sang production.
-5. Test production artifact dưới CSP enforce thật.
+1. Check the stacktrace/runtime chunk invoking `eval`.
+2. Determine whether it exists only in dev/HMR or also in production bundles.
+3. Prefer build settings avoiding `eval`, or replace the dependency.
+4. Use a separate dev-only policy if strictly required for tooling; ensure dangerous flags never deploy to production.
+5. Test production artifacts under real enforced CSP.
 
-Không đưa `'unsafe-eval'` hoặc `'unsafe-inline'` vào production chỉ vì developer console của dev mode báo lỗi.
+Never ship `'unsafe-eval'` or `'unsafe-inline'` to production merely because dev-mode console logs complained.
 
-## 42. Ma trận chẩn đoán nhanh theo dấu hiệu
+## 42. Symptom-Based Quick Diagnostic Matrix
 
-| Quan sát | Giả thuyết chính | Bằng chứng quyết định | Hướng sửa |
+| Observation | Primary Hypothesis | Decisive Evidence | Remediation Direction |
 |---|---|---|---|
-| Inline script có nonce nhưng bị từ chối | Header/template mismatch | Header và script nonce trong **cùng response** | Một generator per document |
-| Script A chạy, script B không chạy | Script B thiếu nonce/hash hoặc policy khác | Kiểm tra từng script element và effectiveDirective | Gắn đúng nonce hoặc chuyển external |
-| Nonce khớp, browser vẫn chặn | Nhiều enforced CSP policies | Raw header list/meta CSP | Một CSP owner/policies tương thích |
-| Local PASS, CDN HIT FAIL | Body/header hoặc fragment cache lệch | So HIT/MISS cùng public response | Bypass cache dynamic HTML |
-| CSS-in-JS không render | `style-src`/`style-src-elem` | Violation event/inline style tag | CSS file hoặc nonce style tag |
-| `onclick` không chạy | `script-src-attr` | Element attributes và Console | addEventListener |
-| Script chạy, fetch không gửi | `connect-src` | Violation connect-src và Network | Exact API allowlist |
-| Fetch gửi nhưng browser CORS error | CORS response | Actual/preflight response headers | Sửa CORS riêng |
-| POST gửi, Spring trả 403 | CSRF/authorization | Spring logs/status | Sửa token/roles, giữ CSP |
-| API trả 401 | Auth/session/cookie | Cookie/Authorization request thật | Sửa session/auth riêng |
-| External JS không tải | `script-src(-elem)` hoặc SRI/MIME/TLS | Console, Network, response | Source policy và asset pipeline |
-| Eval bị chặn | `'unsafe-eval'` thiếu | Eval violation/stacktrace | Loại eval khỏi production |
-| Iframe payment bị chặn | `frame-src` hoặc child `frame-ancestors` | Policy của parent và child | Sửa hợp đồng tích hợp |
-| Form SSO không submit | `form-action` | Destination thực, violation | Thêm trusted IdP cụ thể |
-| WebSocket không kết nối | `connect-src`/WSS/CORS/network | Browser và server WS logs | Exact WSS endpoint |
-| Report-Only cảnh báo, chức năng vẫn chạy | Chính sách quan sát | `disposition=report` | Điều chỉnh candidate policy |
-| HTML mới nhưng nonce cũ sau navigation | SPA/fragment/service-worker cache | Response header/body và cache | Fresh document nonce |
-| CSP thiếu chỉ trên error HTML | Error route/proxy chain khác | Status, response source, matcher | CSP owner cho error page |
-| CSP cho hết mọi Origin sau fix | Allowlist/wildcard nới quá rộng | Negative tests với nguồn không tin | Thu hẹp policy |
-| Header CSP đúng nhưng HTML/JS không chạy do MIME | nosniff/Content-Type | Script response MIME và Console | Sửa MIME/asset routing |
+| Inline script has nonce yet gets rejected | Header/template mismatch | Header and script nonce in **same response** | One generator per document |
+| Script A runs, Script B does not | Script B lacks nonce/hash or another policy applies | Check each script element and `effectiveDirective` | Attach right nonce or move external |
+| Nonce matches, browser still blocks | Multiple enforced CSP policies | Raw header list / meta CSP | One CSP owner / compatible policies |
+| Local passes, CDN HIT fails | Mismatched body/header or fragment cache | Compare HIT/MISS on same public response | Bypass cache for dynamic HTML |
+| CSS-in-JS fails to render | `style-src`/`style-src-elem` | Violation event / inline style tag | CSS file or style-tag nonce |
+| `onclick` does not fire | `script-src-attr` | Element attributes and Console | `addEventListener` |
+| Script runs, `fetch` never fires | `connect-src` | `connect-src` violation and Network | Exact API allowlist |
+| `fetch` fires, browser shows CORS error | CORS response | Actual/preflight response headers | Fix CORS separately |
+| POST fires, Spring returns 403 | CSRF/authorization | Spring logs/status | Fix token/roles; keep CSP |
+| API returns 401 | Auth/session/cookie | Real request Cookies/`Authorization` | Fix session/auth separately |
+| External JS fails to load | `script-src(-elem)` or SRI/MIME/TLS | Console, Network, response | Source policy and asset pipeline |
+| `eval` blocked | Missing `'unsafe-eval'` | Eval violation/stacktrace | Eliminate `eval` from production |
+| Payment iframe blocked | `frame-src` or child `frame-ancestors` | Policies on parent and child | Align integration contract |
+| SSO form refuses to submit | `form-action` | Actual destination, violation | Allow specific trusted IdP |
+| WebSocket fails to connect | `connect-src`/WSS/CORS/network | Browser and server WS logs | Exact WSS endpoint |
+| Report-Only warns, features still work | Observation policy | `disposition=report` | Refine candidate policy |
+| Fresh HTML yet stale nonce after navigation | SPA/fragment/service-worker cache | Response header/body and cache | Fresh document nonce |
+| CSP missing only on error HTML | Different error route/proxy chain | Status, response source, matcher | Assign CSP owner for error pages |
+| CSP lets every Origin through after fix | Overly broad allowlist/wildcard | Negative tests with untrusted sources | Tighten policy |
+| Valid CSP headers, yet HTML/JS fails on MIME | `nosniff`/`Content-Type` | Script response MIME and Console | Fix MIME/asset routing |
 
-**Cùng một thông báo “Failed to fetch” hoặc “button không hoạt động” có thể phát sinh ở nhiều lớp.** Đừng xóa CSP trước khi có bằng chứng vi phạm chính sách trên đúng document; đừng sửa CSRF khi request POST chưa từng tới server.
+**The same "Failed to fetch" or "button does nothing" symptom can arise at multiple layers.** Never remove CSP without violation evidence on the right document; never touch CSRF when POST never even left the browser.
 
-## 43. Runbook chẩn đoán tám bước
+## 43. Eight-Step Diagnostic Runbook
 
 ~~~mermaid
 flowchart TD
-    A[Chức năng hỏng sau triển khai CSP] --> B{Browser báo CSP violation enforce?}
-    B -- Không --> C[CORS, CSRF, auth, MIME, TLS, runtime và network]
-    B -- Có --> D[Đọc effectiveDirective và blockedURI]
+    A[Feature breaks after CSP deployment] --> B{Browser reports enforced CSP violation?}
+    B -- No --> C[CORS, CSRF, auth, MIME, TLS, runtime, and network]
+    B -- Yes --> D[Read effectiveDirective and blockedURI]
     D --> E{Nonce-related inline script/style?}
-    E -- Có --> F[So nonce CSP header và HTML của cùng response]
-    F --> G{Khớp nhưng vẫn blocked?}
-    G -- Có --> H[Multiple CSP headers, meta, cache, policy khác]
-    G -- Không --> I[Single nonce generator, template binding, SSR/cache]
-    E -- Không --> J[Source list theo connect/style/frame/form/script]
-    H --> K[Test browser hành vi thật]
+    E -- Yes --> F[Compare CSP header and HTML nonces in same response]
+    F --> G{Match yet still blocked?}
+    G -- Yes --> H[Multiple CSP headers, meta, cache, other policy]
+    G -- No --> I[Single nonce generator, template binding, SSR/cache]
+    E -- No --> J[Source lists for connect/style/frame/form/script]
+    H --> K[Test real browser behavior]
     I --> K
     J --> K
     C --> K
-    K --> L[Positive/negative + Servlet/Reactive regression]
+    K --> L[Positive/negative + Servlet/Reactive regressions]
 ~~~
 
-### Bước 1 — Chọn một request document và chức năng bị lỗi
+### Step 1 — Pick One Document Request and Failing Feature
 
-Ghi browser, URL, method, build, user flow, status, response source và thời điểm triển khai. Với lỗi ở iframe, chọn đúng document cha/con. Không lấy CSP header từ API JSON thay cho CSP trên trang HTML.
+Record browser, URL, method, build, user flow, status, response source, and deployment time. For iframe failures, identify the exact parent vs. child document. Never read CSP headers from a JSON API instead of the HTML page.
 
-### Bước 2 — Xem CSP enforce, Report-Only và Console
+### Step 2 — Inspect Enforced CSP, Report-Only, and Console
 
-Đọc toàn bộ `Content-Security-Policy`, `Content-Security-Policy-Report-Only`, meta CSP nếu có. Ghi `effectiveDirective`, `disposition`, `blockedURI` và status của resource request. Nếu chỉ Report-Only, không kết luận policy đó đã chặn chức năng.
+Read all `Content-Security-Policy`, `Content-Security-Policy-Report-Only`, and meta CSP tags. Record `effectiveDirective`, `disposition`, `blockedURI`, and resource status. If only Report-Only fired, do not conclude that policy blocked the feature.
 
-### Bước 3 — Xác định hành vi bị chặn
+### Step 3 — Identify the Blocked Behavior
 
-Script inline, script CDN, style, fetch/WebSocket, frame, form hay worker? Chọn directive tương ứng; không nới `script-src` để sửa một vi phạm `connect-src`.
+Inline script, CDN script, styles, fetch/WebSocket, iframe, form, or worker? Pick the matching directive; never loosen `script-src` to fix a `connect-src` violation.
 
-### Bước 4 — Nếu có nonce, so đúng **một document response**
+### Step 4 — If Using Nonces, Compare Within **One Single Document Response**
 
-Lấy header và body cùng request. So nonce từng inline script/style với policy hiệu lực. Xem nonce có được tạo một lần mỗi request và template đã dùng đúng attribute chưa. Không lấy nonce từ một request khác để so.
+Fetch header and body from the exact same request. Compare every inline script/style nonce against the effective policy. Verify the nonce is generated once per request and bound properly by the template. Never compare nonces across two separate requests.
 
-### Bước 5 — Xác định CSP owner và caching
+### Step 5 — Identify CSP Ownership and Caching
 
-So Spring origin với public CDN/proxy; kiểm tra CSP headers bị append/rewrite, HTML cache hit, SSR/ESI fragments, service worker và response error. Nếu có nhiều enforce policies, tìm policy thực sự chặn.
+Compare Spring origin against public CDN/proxy; check for appended/rewritten CSP headers, HTML cache hits, SSR/ESI fragments, service workers, and error responses. When multiple enforced policies exist, find which one actually blocked.
 
-### Bước 6 — Sửa nhỏ nhất
+### Step 6 — Apply the Minimal Fix
 
-Ưu tiên thay inline handler/eval bằng thiết kế frontend phù hợp, gắn nonce đúng template hoặc cho phép **nguồn cần thiết được review** trong directive tương ứng. Không tắt CSP toàn cục, không dùng `unsafe-inline`/`unsafe-eval` hay wildcard để che lỗi.
+Prefer refactoring inline handlers/`eval` to clean frontend patterns, binding nonces accurately in templates, or allowlisting **reviewed required sources** under the exact directive. Never disable CSP globally or use `'unsafe-inline'`/`'unsafe-eval'`/wildcards to mask errors.
 
-### Bước 7 — Test browser và các lớp Spring Security liên quan
+### Step 7 — Test Browser Behavior and Related Spring Security Layers
 
-Playwright chứng minh script đúng chạy và script thiếu nonce bị chặn; test login/logout/CSRF/POST, CORS preflight, session, CSP connect-src/frame-src. Với API side effects, xác nhận request đã gửi hay chưa trước khi retry.
+Use Playwright to prove valid scripts execute and unnonced scripts are blocked; test login/logout/CSRF/POST, CORS preflight, sessions, and CSP `connect-src`/`frame-src`. For side-effecting APIs, verify whether the server received the request before retrying.
 
-### Bước 8 — Hồi quy deploy/canary/cache
+### Step 8 — Regression-Test Deployment, Canary, and Caching
 
-Test Servlet MockMvc hoặc Reactive WebTestClient nonce freshness, HTTPS public header/body, CDN cache hit/miss, response error và nhiều nodes. Quan sát Report-Only/violation reporting theo privacy policy. Chỉ nâng sang enforce rộng sau khi critical flows và negative cases đạt.
+Test Servlet MockMvc or Reactive WebTestClient nonce freshness, public HTTPS headers/body, CDN cache hit/miss, error responses, and multi-node behavior. Monitor Report-Only/violation reports per privacy policy. Promote to broad enforcement only after critical flows and negative controls pass.
 
-## 44. Những cách sửa sai có thể làm mất phòng vệ
+## 44. Wrong Fixes That Strip Defenses
 
-| Anti-pattern | Vì sao sai | Cách thay thế |
+| Anti-Pattern | Why It Is Wrong | Better Alternative |
 |---|---|---|
-| Tắt CSP khi một button lỗi | Mất lớp hạn chế XSS/third-party script | Tìm directive cụ thể và fix đúng |
-| Thêm `'unsafe-inline'` để mọi inline script chạy | Giảm tác dụng chặn script injection | Nonce/hash hoặc external scripts |
-| Thêm `'unsafe-eval'` vì dev tool lỗi | Cho phép code evaluation động rộng hơn | Build/dependency không eval ở production |
-| Nonce cố định trong application.yml | Không có freshness, attacker có thể đoán | SecureRandom per document response |
-| Dùng session ID/CSRF token làm nonce | Trộn security boundaries, lộ credential nếu render | Nonce độc lập không dùng làm credential |
-| Tạo nonce riêng ở header và template | Mismatch dù cả hai random | Một nonce attribute chung |
-| Sinh nonce mới khi static bundle được tải | Không làm HTML document nonce đúng | Sinh nonce ở HTML response, không phải mỗi asset |
-| Cache HTML dynamic kèm nonce lâu dài | Reuse hoặc header/body mismatch | Bypass cache dynamic HTML, cache static assets |
-| Cho CDN thêm CSP tĩnh bên cạnh CSP nonce | Multiple policies có thể chặn script hợp lệ | Một CSP owner/hợp đồng rõ |
-| Chỉ nhìn header đầu tiên | Bỏ sót enforce policy khác hoặc meta | Đọc mọi CSP enforce/report |
-| Thấy CSP violation rồi nới `default-src *` | Mở quá nhiều nhóm tài nguyên | Sửa directive chính xác |
-| Thêm nonce cho `onclick=`, mong handler chạy | Nonce script tag không mở event attributes | addEventListener |
-| Dùng nonce của script cho style không khai báo style policy | Không được `style-src` chấp thuận | Cấu hình style-src hoặc external CSS |
-| Chuyển tất cả API sang `permitAll()` khi frontend lỗi | Mở authentication/authorization | Sửa CSP/CORS, giữ API auth |
-| Tắt CSRF để POST 403 biến mất | Mất chống CSRF cho browser credentials | Sửa token/session, giữ CSRF |
-| Bật CORS wildcard để xử lý `connect-src` | CORS không thay CSP của HTML | Chỉnh connect-src hẹp và CORS riêng |
-| Retry POST khi browser báo CORS/CSP | Có thể tạo side effect hai lần | Kiểm tra server state/idempotency |
-| Đưa nonce hoặc URL tokens vào analytics logs | Có nguy cơ rò dữ liệu, khó tuân thủ privacy | Log metadata cần thiết, sanitize |
-| Chỉ assert CSP header tồn tại | Không chứng minh nonce match hoặc browser enforce | So same response + positive/negative browser tests |
-| Tắt web security trong Playwright | Mất giá trị phép thử | Browser mặc định với HTTPS/cert hợp lệ |
+| Turning off CSP when one button breaks | Eliminates XSS/third-party script mitigation | Locate exact directive and fix properly |
+| Adding `'unsafe-inline'` so all inline scripts run | Defeats inline script injection defense | Nonces/hashes or external scripts |
+| Adding `'unsafe-eval'` for dev-tool errors | Permits broad dynamic code evaluation | Use eval-free production builds/dependencies |
+| Hard-coding a fixed nonce in `application.yml` | No freshness; attackers can predict it | `SecureRandom` per document response |
+| Reusing session ID or CSRF token as a nonce | Mixes security boundaries; risks leaking credentials | Independent nonce never used as a credential |
+| Generating separate nonces in header and template | Mismatch even when both are random | One shared nonce attribute |
+| Generating new nonces when static bundles load | Does not fix HTML document nonces | Generate nonce on HTML responses, not per asset |
+| Long-caching dynamic HTML containing nonces | Nonce reuse or header/body mismatch | Bypass cache on dynamic HTML; cache static assets |
+| Letting CDN inject static CSP alongside nonce CSP | Multiple policies can block valid scripts | One CSP owner / clear contract |
+| Reading only the first header | Misses other enforced policies or meta tags | Inspect all enforced/report policies |
+| Widening `default-src *` after a CSP violation | Opens too many resource categories | Fix the exact directive |
+| Adding nonce to `onclick=` expecting it to run | Script-tag nonces do not permit event attributes | `addEventListener` |
+| Using script nonce on `<style>` without style policy | Not accepted by `style-src` | Configure `style-src` or external CSS |
+| Switching APIs to `permitAll()` when frontend breaks | Removes authentication/authorization | Fix CSP/CORS; keep API auth |
+| Disabling CSRF to stop POST 403s | Removes CSRF defense for browser credentials | Fix token/session; keep CSRF |
+| Enabling wildcard CORS to address `connect-src` | CORS does not replace HTML CSP | Tighten `connect-src` and fix CORS separately |
+| Retrying POST on browser CORS/CSP errors | Risks duplicate server side effects | Check server state / idempotency |
+| Putting nonces or URL tokens into analytics logs | Leaks data and harms privacy compliance | Log sanitized metadata only |
+| Asserting only that a CSP header exists | Does not prove nonce match or browser enforcement | Check same response + positive/negative browser tests |
+| Disabling web security in Playwright | Invalidates the browser security test | Default browser with valid HTTPS/certs |
 
-**Không có một policy CSP “cứ mở hết là an toàn”.** Việc sửa chức năng phải đi cùng mục tiêu bảo toàn phòng vệ XSS và tránh nới trust boundary của ứng dụng.
+**There is no "open everything safely" CSP policy.** Restoring functionality must go hand in hand with preserving XSS defenses and keeping application trust boundaries intact.
 
-## 45. Bài thực hành tổng hợp: chẩn đoán CSP nonce mismatch qua Spring và proxy
+## 45. Comprehensive Practice Lab: Diagnosing CSP Nonce Mismatches Across Spring and Proxies
 
-**Môi trường:** một lab an toàn với hai biến thể Servlet/MVC/Thymeleaf và Reactive/WebFlux/Thymeleaf; HTML route `GET /csp-lab`, script inline đúng nonce, script inline không nonce, CSS file cùng origin, API demo được bảo vệ, HTTPS reverse proxy/CDN mock và Playwright.
+**Environment:** a safe lab with both Servlet/MVC/Thymeleaf and Reactive/WebFlux/Thymeleaf variants; HTML route `GET /csp-lab`, a properly nonced inline script, an unnonced inline script, a same-origin CSS file, a protected demo API, a mock HTTPS reverse proxy/CDN, and Playwright.
 
-### Nhiệm vụ
+### Tasks
 
-1. **Baseline:** dùng one nonce per document và CSP enforce `script-src 'self' 'nonce-N'`; ghi header và HTML từ **cùng response**.
-2. **Servlet:** triển khai `CspNonceServletFilter`, gắn vào đúng `SecurityFilterChain`; controller lấy request attribute và Thymeleaf `th:attr` render nonce.
-3. Viết MockMvc test: CSP nonce bằng HTML script nonce, response khác dùng nonce khác, header CSP một giá trị, HTML dynamic không cache chia sẻ.
-4. **Reactive:** triển khai `CspNonceReactiveFilter` gắn global WebFilter có order phù hợp, controller lấy exchange attribute; WebTestClient so nonce/header/body.
-5. **Browser:** chạy Playwright trên HTTPS staging; script có nonce thực thi, script không nonce không thực thi, không bỏ qua web security/TLS.
-6. **Sai lệch có chủ đích:** làm controller sinh nonce B khác filter nonce A; test MockMvc/WebTestClient phải FAIL; sửa bằng một source.
-7. **Static CSP writer:** thêm một CSP tĩnh có mục đích ở security/gateway lab; xác nhận browser chặn theo policy bổ sung dù nonce A khớp policy đầu.
-8. **Cache lỗi:** mô phỏng cache body HTML nonce A, gắn CSP header nonce B; xác minh mismatch; sửa cache policy cho document và fragments.
-9. **Report-Only:** chuyển candidate policy sang `Content-Security-Policy-Report-Only` và phân biệt warning với enforcement.
-10. **connect-src:** đặt frontend gọi API/WSS demo chưa được phép; xác minh CSP block trước request; mở đúng origin theo review rồi test CORS/auth riêng.
-11. **Inline handler:** để `onclick=` trên button; xác nhận nonce script không mở handler; chuyển sang `addEventListener`.
-12. **style-src:** thử inline style tag không nonce rồi dùng CSS file hoặc style nonce cùng response theo policy.
-13. **iframe/form:** dùng các endpoints lab khác origin, phân biệt `frame-src`/`frame-ancestors`/`form-action`.
-14. **CSRF:** sau khi frontend script đã chạy, thử POST có và không có token; xác nhận 403 thực là CSRF chứ không phải CSP.
-15. **Hạ tầng:** so raw CSP headers/body Spring origin với HTTPS public qua proxy/cache, test 200/302/401/403/error pages.
-16. **Regression:** giữ một negative test script không nonce vẫn bị chặn và one CSP owner; không thêm unsafe-inline/unsafe-eval/wildcard.
+1. **Baseline:** emit one nonce per document and enforce CSP `script-src 'self' 'nonce-N'`; capture header and HTML from **the same response**.
+2. **Servlet:** implement `CspNonceServletFilter`, attach it to the right `SecurityFilterChain`, read the request attribute in the controller, and render with Thymeleaf `th:attr`.
+3. Write MockMvc tests: CSP nonce equals HTML script nonce, different responses use different nonces, single CSP header present, dynamic HTML avoids shared caching.
+4. **Reactive:** implement `CspNonceReactiveFilter` registered as a global `WebFilter` with proper order, read the exchange attribute in the controller, and assert header/body nonces in WebTestClient.
+5. **Browser:** run Playwright over HTTPS staging; nonced script executes, unnonced script does not, without disabling web security/TLS.
+6. **Intentional mismatch:** make the controller generate nonce B differing from filter nonce A; MockMvc/WebTestClient tests must fail; fix using a single source.
+7. **Static CSP writer:** intentionally add a static CSP in the security/gateway lab; verify the browser blocks via the extra policy even though nonce A matches the first policy.
+8. **Broken cache:** simulate caching HTML body with nonce A paired with CSP header nonce B; verify mismatch; fix caching policy for documents and fragments.
+9. **Report-Only:** move a candidate policy to `Content-Security-Policy-Report-Only` and distinguish warnings from enforcement.
+10. **connect-src:** have frontend call an unallowlisted demo API/WSS; verify CSP blocks pre-request; allowlist the exact reviewed origin and test CORS/auth separately.
+11. **Inline handlers:** put `onclick=` on a button; confirm script nonces do not permit inline handlers; switch to `addEventListener`.
+12. **style-src:** test an unnonced inline style tag, then switch to an external CSS file or same-response style nonce per policy.
+13. **iframe/form:** use cross-origin lab endpoints to distinguish `frame-src`, `frame-ancestors`, and `form-action`.
+14. **CSRF:** once frontend scripts run, test POST with and without tokens; confirm real 403s come from CSRF rather than CSP.
+15. **Infrastructure:** compare raw Spring origin CSP headers/body against public HTTPS through proxy/cache across 200/302/401/403/error pages.
+16. **Regression:** keep a negative test ensuring unnonced scripts stay blocked with a single CSP owner and no `unsafe-inline`/`unsafe-eval`/wildcards.
 
-### Bảng minh họa kết quả
+### Illustrative Results Table
 
-| Ca kiểm thử | CSP header nonce | HTML nonce | Browser dự kiến |
+| Test Case | CSP Header Nonce | HTML Nonce | Expected Browser Outcome |
 |---|---|---|---|
-| Same-response hợp lệ | A | A | Inline script có nonce được phép |
-| Sinh nonce hai lần | A | B | Script B bị chặn |
-| Hai document responses liên tiếp | A rồi B | A rồi B tương ứng | Cả hai hợp lệ, nonce mới |
-| Cache body HTML cũ | B | A | Script A bị chặn |
-| CSP thứ hai ở gateway không cho inline | A và policy khác | A | Vẫn có thể bị chặn |
-| Script thiếu nonce | A | Không có | Bị chặn theo enforce |
-| Report-Only đơn độc, script thiếu nonce | Policy report | Không có | Không bị chặn vì riêng report policy |
-| CSP connect-src không cho API | A | A | Bootstrap có thể chạy, fetch bị CSP chặn |
-| CSP đúng, POST thiếu CSRF | A | A | Request POST có thể nhận 403 CSRF |
-| CSP đúng, response API CORS sai | A | A | Fetch có thể bị CORS chặn đọc response |
+| Valid same-response | A | A | Nonced inline script permitted |
+| Nonce generated twice | A | B | Script B blocked |
+| Two consecutive document responses | A then B | A then B respectively | Both valid, fresh nonces |
+| Stale cached HTML body | B | A | Script A blocked |
+| Second gateway CSP forbids inline | A and another policy | A | Still blocked |
+| Script missing nonce | A | Absent | Blocked under enforce |
+| Report-Only alone, script missing nonce | Report policy | Absent | Not blocked by report policy alone |
+| CSP `connect-src` disallows API | A | A | Bootstrap runs, `fetch` blocked by CSP |
+| Valid CSP, POST lacks CSRF | A | A | POST returns CSRF 403 |
+| Valid CSP, API CORS wrong | A | A | `fetch` blocked from reading response by CORS |
 
-### Mẫu báo cáo kỹ thuật
+### Technical Report Template
 
-| Trường | Giá trị ghi nhận |
+| Field | Recorded Value |
 |---|---|
-| Document/request ID | ID không chứa secrets |
-| URL + Content-Type | HTML document URL thật |
-| CSP owner | Spring filter hoặc edge theo thiết kế |
+| Document/request ID | Secret-free ID |
+| URL + `Content-Type` | Actual HTML document URL |
+| CSP owner | Spring filter or edge per design |
 | Response status | HTTP 200/30x/40x... |
-| CSP enforce count | Số chính sách được áp |
+| Enforced CSP count | Number of active enforce policies |
 | Effective directive | `script-src-elem`/`connect-src`... |
 | Report/enforce | Browser disposition |
-| Nonce header/body match | YES/NO (không cần lưu nguyên nonce) |
-| Nonce freshness | Khác giữa documents? |
+| Header/body nonce match | YES/NO (no need to store raw nonce) |
+| Nonce freshness | Differs across documents? |
 | Cache source | Origin/CDN HIT/MISS/service worker |
 | Actual API request sent | YES/NO |
 | Root cause | Policy mismatch, template, cache, gateway, runtime... |
-| Minimal fix + negative test | Bảo toàn phòng vệ nào? |
+| Minimal fix + negative test | Which defenses remain intact? |
 
-Không đính kèm body chứa dữ liệu người dùng hay Authorization/Cookie/CSRF token vào báo cáo. Với nonce, thông tin **match/mismatch** thường đủ cho triage; không cần chia sẻ nonce production.
+Never attach bodies with user data or `Authorization`/Cookie/CSRF tokens to reports. For nonces, **match/mismatch** status is usually enough for triage without sharing production nonces.
 
-## 46. Câu hỏi tự đánh giá
+## 46. Self-Assessment Questions
 
-1. Vì sao trang HTML có HTTP 200 vẫn có thể không chạy JavaScript?
-2. `Content-Security-Policy` và `Content-Security-Policy-Report-Only` khác nhau ở điểm nào?
-3. Làm thế nào nhận ra một policy Report-Only không phải nguyên nhân trực tiếp của hành vi bị chặn?
-4. Vì sao phải so nonce header với HTML **của cùng response**?
-5. Tại sao nonce được tạo lại mỗi document response mà không dùng một giá trị trong session?
-6. Vì sao `SecureRandom` phù hợp hơn giá trị cố định hoặc generator yếu?
-7. Phải truyền nonce từ Servlet filter đến Thymeleaf thông qua dữ liệu request nào?
-8. Với WebFlux, đối tượng nào lưu nonce theo request thay cho `HttpServletRequest`?
-9. Vì sao không nên lưu nonce vào static mutable field hoặc `ThreadLocal`?
-10. `HeaderWriterFilter`/`ContentSecurityPolicyHeaderWriter` có tự tạo nonce động theo template không?
-11. Vì sao thêm một CSP enforce header thứ hai có thể làm script đúng nonce vẫn bị chặn?
-12. CDN cache body HTML nhưng cập nhật header CSP riêng sẽ gây ra lỗi gì?
-13. `Cache-Control: no-store` nên tập trung ở HTML dynamic hay mọi bundle có hash?
-14. `onclick=` có được phép chỉ vì một script tag khác có nonce đúng không?
-15. Script nonce và style nonce phụ thuộc những directives nào?
-16. Nonce có làm `style="..."` attribute được phép không?
-17. Vì sao bật `'unsafe-inline'` để sửa UI hỏng có rủi ro?
-18. Vì sao bật `'unsafe-eval'` vì dev tooling cần được xét riêng khỏi production?
-19. Nếu `connect-src` chặn API, request có nhất thiết xuất hiện trong Spring logs không?
-20. CORS khác `connect-src` và CSRF khác CSP ở mục tiêu gì?
-21. Khi `frame-src` đã cho iframe nhưng `frame-ancestors 'none'` của child vẫn chặn, ai cần sửa policy?
-22. `form-action` dùng để kiểm soát hành vi nào trong login/SSO?
-23. Tại sao một WebTestClient/MockMvc PASS không chứng minh CDN public CSP đúng?
-24. Điều gì làm một error page có thể thiếu nonce dù dashboard bình thường?
-25. Vì sao phải kiểm tra script bootstrap SSR và script do library runtime chèn?
-26. Browser nonce hiding khiến `getAttribute("nonce")` có thể gây hiểu nhầm thế nào?
-27. Trong Playwright, điều kiện tích cực/tiêu cực nào chứng minh CSP vừa cho phép hợp lệ vừa chặn injection?
-28. Nếu browser báo fetch failure sau POST, có được retry ngay không? Vì sao?
-29. Vì sao CSP reporting endpoint không nên ghi raw URL/tokens vào logs?
-30. Những điều kiện cần PASS trước khi chuyển một candidate CSP từ Report-Only sang Enforce?
+1. Why can an HTML page returning HTTP 200 still fail to run JavaScript?
+2. How do `Content-Security-Policy` and `Content-Security-Policy-Report-Only` differ?
+3. How do you recognize that a Report-Only policy is not the direct cause of a blocked action?
+4. Why must you compare the CSP header nonce with the HTML nonce **from the exact same response**?
+5. Why are nonces regenerated per document response instead of keeping one value in the session?
+6. Why is `SecureRandom` preferred over static values or weak generators?
+7. Which request data carries the nonce from a Servlet filter to Thymeleaf?
+8. In WebFlux, which object stores the per-request nonce instead of `HttpServletRequest`?
+9. Why must you never store nonces in static mutable fields or `ThreadLocal`?
+10. Do `HeaderWriterFilter`/`ContentSecurityPolicyHeaderWriter` automatically generate dynamic per-template nonces?
+11. Why can adding a second enforced CSP header block a script that already has a valid nonce?
+12. What failure occurs if a CDN caches the HTML body while updating CSP headers separately?
+13. Should `Cache-Control: no-store` target dynamic HTML or hashed JS bundles?
+14. Is `onclick=` permitted merely because another `<script>` tag has a valid nonce?
+15. Which directives govern script nonces vs. style nonces?
+16. Does a nonce permit `style="..."` attributes?
+17. Why is enabling `'unsafe-inline'` to fix a broken UI risky?
+18. Why must `'unsafe-eval'` for dev tooling be separated from production?
+19. If `connect-src` blocks an API call, will the request necessarily appear in Spring logs?
+20. How do CORS and `connect-src` differ, and how do CSRF and CSP differ in purpose?
+21. When `frame-src` permits an iframe yet the child's `frame-ancestors 'none'` blocks it, who must adjust policy?
+22. What behavior does `form-action` control during login/SSO?
+23. Why does a passing WebTestClient/MockMvc test not prove CDN public CSP is valid?
+24. What can cause an error page to lack a nonce even when the dashboard works fine?
+25. Why must you check both SSR bootstrap scripts and runtime library-injected scripts?
+26. How can browser nonce hiding cause `getAttribute("nonce")` to mislead debugging?
+27. In Playwright, what positive/negative assertions prove CSP allows valid scripts while blocking injections?
+28. If the browser reports a fetch failure after POST, should you retry immediately? Why or why not?
+29. Why must a CSP reporting endpoint avoid logging raw URLs/tokens?
+30. Which criteria must pass before promoting a candidate CSP from Report-Only to Enforce?
 
-## 47. Ghi nhớ
+## 47. Key Takeaways
 
-**CSP làm hỏng chức năng** khi browser thực thi một policy không cho phép hành vi frontend đang sử dụng; lỗi có thể đến từ script, style, connect, iframe, form, worker hoặc một CSP enforce policy khác. **Nonce mismatch** là trường hợp đặc biệt: nonce được render trên script/style element không khớp nonce mà CSP của **chính document response** cho phép.
+**CSP breaks functionality** when the browser enforces a policy disallowing behavior used by the frontend; failures can stem from scripts, styles, connections, iframes, forms, workers, or a second enforced CSP policy. **Nonce mismatch** is a specific failure: the nonce rendered on a script/style element does not match the nonce permitted by **that same document response's** CSP.
 
-Trong **Servlet**, có thể tạo nonce qua `SecureRandom` trong request-aware filter, lưu vào `HttpServletRequest` attribute, phát một CSP header và truyền cùng giá trị qua Model/Thymeleaf. Trong **Reactive/WebFlux**, dùng `WebFilter` và `ServerWebExchange` attributes rồi render template theo cùng nguyên tắc. **Không tạo nonce tĩnh khi build SecurityFilterChain, không sinh độc lập ở header và template, không cache HTML/fragment chứa nonce cũ rồi gắn header mới**.
+In **Servlet**, generate nonces with `SecureRandom` in a request-aware filter, store the value in an `HttpServletRequest` attribute, emit one CSP header, and pass that same value via Model/Thymeleaf. In **Reactive/WebFlux**, use a `WebFilter` and `ServerWebExchange` attributes, rendering templates by the same principle. **Never bake a static nonce when building `SecurityFilterChain`, never generate separately in header and template, and never cache HTML/fragments holding stale nonces under fresh headers.**
 
-Chẩn đoán theo thứ tự: **HTML document response → toàn bộ CSP enforce/report-only policies → effectiveDirective → same-response nonce/header/body → source/caching/proxy → browser behavior → API CORS/CSRF/auth nếu request thật được gửi**. Dùng MockMvc/WebTestClient để kiểm chứng nonce và configuration trong app, kết hợp Playwright/DevTools để chứng minh browser thực thi đúng và proxy/CDN không sửa policy.
+Diagnose in order: **HTML document response → all enforced/report-only CSP policies → `effectiveDirective` → same-response nonce/header/body → source/caching/proxy → browser behavior → API CORS/CSRF/auth if the real request fired**. Use MockMvc/WebTestClient to verify nonces and app configuration, paired with Playwright/DevTools to prove browser enforcement and confirm proxies/CDNs do not alter the policy.
 
-Trong `SPRING_SECURITY_HTTP_PROTECTION`, mục tiêu là **khôi phục chức năng hợp lệ mà không nới lỏng phòng vệ không cần thiết**: giữ CSRF, CORS, HTTPS/HSTS, security headers, HTTP firewall, cookie/session và authentication/authorization. Một CSP fix tốt phải đồng thời cho script/truy cập hợp lệ hoạt động và **tiếp tục chặn script không được nonce/hash hoặc nguồn không tin cậy**.
+In `SPRING_SECURITY_HTTP_PROTECTION`, the objective is **restoring legitimate functionality without needlessly relaxing protections**: preserve CSRF, CORS, HTTPS/HSTS, security headers, the HTTP firewall, cookies/sessions, and authentication/authorization. A proper CSP fix both enables valid scripts/connections and **continues blocking unnonced/unhashed scripts and untrusted sources**.

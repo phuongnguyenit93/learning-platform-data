@@ -1,49 +1,49 @@
-# Resource state
+# Resource State
 
-Resource state là trạng thái nghiệp vụ hiện tại của một tài nguyên mà server quản lý và cung cấp thông qua representation. Trong API quản lý đơn hàng, tài nguyên `/orders/42` có thể ở trạng thái `DRAFT`, `SUBMITTED`, `CONFIRMED`, `SHIPPED` hoặc `CANCELLED`. Trạng thái này quyết định dữ liệu mà server trả về và những hành động mà client có thể thực hiện tiếp theo.
+Resource state is the current business state of a resource managed by the server and exposed through representations. In an order management API, the resource `/orders/42` may be in state `DRAFT`, `SUBMITTED`, `CONFIRMED`, `SHIPPED`, or `CANCELLED`. This state determines the data the server returns and the actions the client can take next.
 
-Spring HATEOAS giúp đưa trạng thái tài nguyên vào một representation có liên kết. Server có thể công bố `confirm`, `cancel` hoặc `ship` tùy theo trạng thái và quyền của người dùng hiện tại. Client khám phá các bước tiếp theo từ liên kết nhận được, còn server vẫn chịu trách nhiệm kiểm tra và thực thi quy tắc nghiệp vụ khi request đến.
+Spring HATEOAS helps embed resource state into a representation with links. The server can advertise `confirm`, `cancel`, or `ship` depending on the current state and user permissions. Clients discover the next steps from the received links, while the server remains responsible for validating and enforcing business rules when a request arrives.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt resource state, representation state và application state của client.
-- Mô hình hóa vòng đời tài nguyên bằng các trạng thái và chuyển trạng thái hợp lệ.
-- Dùng `RepresentationModel`, `EntityModel` và `RepresentationModelAssembler` để công bố tài nguyên.
-- Tạo liên kết hành động có điều kiện theo trạng thái và quyền truy cập.
-- Xử lý liên kết cũ, request cạnh tranh và kiểm thử các chuyển trạng thái.
+- Distinguish between resource state, representation state, and client application state.
+- Model a resource lifecycle with valid states and state transitions.
+- Use `RepresentationModel`, `EntityModel`, and `RepresentationModelAssembler` to expose resources.
+- Generate action links conditionally based on state and access permissions.
+- Handle stale links, concurrent requests, and test state transitions.
 
-## Resource state là gì?
+## What Is Resource State?
 
-Một tài nguyên là khái niệm mà API định danh bằng URI. Resource state là dữ liệu và trạng thái nghiệp vụ hiện tại của khái niệm đó. Ví dụ, đơn hàng số 42 có thể có:
+A resource is a concept identified by the API via a URI. Resource state is the current data and business state of that concept. For example, order 42 might have:
 
 ```text
 URI:       /orders/42
 ID:        42
 Status:    SUBMITTED
 Version:   3
-Items:     2 sản phẩm
-Total:     1.250.000 VND
+Items:     2 items
+Total:     1,250,000 VND
 ```
 
-Server lưu trạng thái nghiệp vụ này trong hệ thống của mình. Khi client gửi `GET /orders/42`, server tạo một representation phản ánh trạng thái tại thời điểm xử lý request. Representation có thể chứa các trường `id`, `status`, `total`, `version` cùng các liên kết hypermedia.
+The server persists this business state in its system. When a client sends `GET /orders/42`, the server builds a representation reflecting the state at the time the request is processed. The representation can include fields such as `id`, `status`, `total`, `version`, along with hypermedia links.
 
-Không nên đồng nhất resource state với trạng thái của phiên client. Một đơn hàng vẫn tồn tại và có trạng thái riêng dù client nào đang truy cập. Client có thể đang ở màn hình chi tiết đơn hàng, đang hiển thị danh sách, hoặc đang chờ kết quả thao tác; đó là trạng thái ứng dụng phía client.
+Do not conflate resource state with client session state. An order exists and has its own state regardless of which client is accessing it. A client might be on the order detail screen, viewing a list, or waiting for an operation result; that is client-side application state.
 
-### Phân biệt ba loại trạng thái
+### Distinguishing the Three Types of State
 
-| Khái niệm | Nơi được quản lý | Ví dụ |
+| Concept | Where it is managed | Example |
 |---|---|---|
-| Resource state | Server, gắn với tài nguyên nghiệp vụ | Đơn hàng 42 đang `SUBMITTED` |
-| Representation state | Nội dung server gửi trong một response | JSON có `status`, `version` và `_links` |
-| Client application state | Client, mô tả vị trí và bước tương tác hiện tại | Người dùng đang xem đơn hàng 42 và có thể chọn `confirm` |
+| Resource state | Server, tied to the business resource | Order 42 is `SUBMITTED` |
+| Representation state | Content sent by the server in a response | JSON with `status`, `version`, and `_links` |
+| Client application state | Client, describing the current location and interaction step | User is viewing order 42 and can choose `confirm` |
 
-REST có ràng buộc stateless: server xử lý mỗi request dựa trên thông tin request và trạng thái tài nguyên cần thiết, không phụ thuộc vào một phiên hội thoại client được giữ ngầm giữa các request. Stateless không có nghĩa server không lưu dữ liệu. Server vẫn lưu resource state như đơn hàng, khách hàng hoặc thanh toán; điều không nên phụ thuộc là trạng thái phiên client ẩn để diễn giải request tiếp theo.
+REST has a stateless constraint: the server processes each request based on information in the request and the necessary resource state, without relying on an implicit client conversation session kept across requests. Stateless does not mean the server stores no data. The server still stores resource state such as orders, customers, or payments; what must not be relied upon is hidden client session state to interpret subsequent requests.
 
-## Resource state và vòng đời nghiệp vụ
+## Resource State and Business Lifecycle
 
-Trạng thái thường biểu diễn những giai đoạn trong vòng đời của tài nguyên. Một đơn hàng có thể đi qua các trạng thái:
+State typically represents stages in a resource's lifecycle. An order may pass through these states:
 
 ```mermaid
 stateDiagram-v2
@@ -57,36 +57,36 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
-Đây là một quy trình minh họa. Quy tắc thực tế phụ thuộc vào miền nghiệp vụ. Chẳng hạn, một đơn hàng đã thanh toán có thể cần quy trình hoàn tiền thay vì cho phép hủy trực tiếp.
+This is an illustrative workflow. Actual rules depend on the business domain. For example, a paid order might require a refund workflow instead of allowing direct cancellation.
 
-Mỗi chuyển trạng thái cần xác định:
+Each state transition should specify:
 
-- Trạng thái nguồn mà thao tác được phép bắt đầu.
-- Hành động nghiệp vụ được yêu cầu.
-- Điều kiện bổ sung như quyền người dùng, tồn kho hoặc thanh toán.
-- Trạng thái đích và các thay đổi dữ liệu đi kèm.
-- Kết quả khi tài nguyên không còn ở trạng thái phù hợp.
+- The source state from which the operation is allowed to start.
+- The requested business action.
+- Additional preconditions such as user permissions, inventory, or payment.
+- The target state and accompanying data changes.
+- The outcome when the resource is no longer in an eligible state.
 
-| Trạng thái hiện tại | Hành động | Trạng thái tiếp theo | Quan hệ có thể công bố |
+| Current state | Action | Next state | Relations that can be advertised |
 |---|---|---|---|
-| `DRAFT` | Gửi đơn | `SUBMITTED` | `submit`, `cancel` |
-| `SUBMITTED` | Xác nhận | `CONFIRMED` | `confirm`, `cancel` |
-| `CONFIRMED` | Giao hàng | `SHIPPED` | `ship` |
-| `SHIPPED` | Hành động kết thúc | `SHIPPED` | Chỉ các liên kết đọc phù hợp |
-| `CANCELLED` | Hành động kết thúc | `CANCELLED` | Chỉ các liên kết đọc phù hợp |
+| `DRAFT` | Submit order | `SUBMITTED` | `submit`, `cancel` |
+| `SUBMITTED` | Confirm | `CONFIRMED` | `confirm`, `cancel` |
+| `CONFIRMED` | Ship | `SHIPPED` | `ship` |
+| `SHIPPED` | Terminal state | `SHIPPED` | Read-only links as appropriate |
+| `CANCELLED` | Terminal state | `CANCELLED` | Read-only links as appropriate |
 
-Một hành động có thể bị giới hạn bởi cả trạng thái và quyền. Ví dụ, đơn hàng đang `SUBMITTED` có thể được xác nhận, nhưng chỉ nhân viên có quyền xác nhận mới được phép thực hiện. Vì vậy, việc công bố liên kết phải xét cả điều kiện nghiệp vụ lẫn quyền của người dùng hiện tại.
+An action can be constrained by both state and permissions. For instance, an order in `SUBMITTED` can be confirmed, but only staff with confirmation permission are allowed to perform it. Therefore, advertising links must evaluate both business preconditions and the current user's permissions.
 
-## Biểu diễn trạng thái bằng Spring HATEOAS
+## Representing State with Spring HATEOAS
 
-Spring HATEOAS cung cấp các lớp model để gắn dữ liệu và liên kết:
+Spring HATEOAS provides model classes to combine data and links:
 
-- `RepresentationModel<T>` là lớp cơ sở cho representation có liên kết.
-- `EntityModel<T>` bọc một đối tượng dữ liệu cùng các liên kết.
-- `CollectionModel<T>` biểu diễn một tập hợp model và các liên kết ở cấp tập hợp.
-- `RepresentationModelAssembler<T, D>` chuyển đổi đối tượng miền nghiệp vụ thành representation model.
+- `RepresentationModel<T>` is the base class for representations with links.
+- `EntityModel<T>` wraps a data object alongside links.
+- `CollectionModel<T>` represents a collection of models and collection-level links.
+- `RepresentationModelAssembler<T, D>` converts a domain object into a representation model.
 
-Tách đối tượng miền nghiệp vụ khỏi representation giúp API kiểm soát dữ liệu công khai và các liên kết được tạo. Ví dụ, đối tượng `Order` có thể chứa logic nghiệp vụ và dữ liệu nội bộ; `OrderView` chỉ chứa những trường client cần đọc.
+Separating domain objects from representations lets the API control exposed data and generated links. For example, the `Order` object can hold business logic and internal data; `OrderView` contains only the fields clients need to read.
 
 ```java
 public enum OrderStatus {
@@ -138,9 +138,9 @@ public record OrderView(
 }
 ```
 
-Các phương thức `canSubmit`, `canConfirm`, `canShip` và `canCancel` diễn tả điều kiện chuyển trạng thái trong ví dụ. Trong ứng dụng thực tế, quy tắc có thể nằm trong aggregate hoặc domain service; không nên sao chép những quy tắc phức tạp vào controller.
+The `canSubmit`, `canConfirm`, `canShip`, and `canCancel` methods express the state transition conditions in this example. In a real application, rules may live in the aggregate or domain service; avoid duplicating complex rules in the controller.
 
-Các dependency được dùng trong những ví dụ tiếp theo có thể được khai báo qua interface như sau:
+The dependencies used in the following examples can be declared via interfaces as follows:
 
 ```java
 interface OrderService {
@@ -159,9 +159,9 @@ interface OrderAccessPolicy {
 }
 ```
 
-### Tạo representation model và liên kết theo trạng thái
+### Creating Representation Models and State-Based Links
 
-Assembler nhận đối tượng `Order`, tạo `OrderView`, thêm liên kết `self`, rồi thêm các liên kết hành động tương ứng. Ví dụ dùng `OrderAccessPolicy` để kiểm tra quyền của người dùng hiện tại.
+The assembler takes an `Order`, constructs an `OrderView`, adds the `self` link, and then adds the corresponding action links. The example uses `OrderAccessPolicy` to check the current user's permissions.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -213,13 +213,13 @@ class OrderModelAssembler
 }
 ```
 
-`linkTo` và `methodOn` tạo URI dựa trên mapping của controller. Assembler không tự ghép chuỗi đường dẫn. Khi trạng thái đơn hàng thay đổi, assembler tạo lại representation và chỉ công bố những liên kết hợp lệ ở trạng thái mới.
+`linkTo` and `methodOn` generate URIs from controller mappings. The assembler does not concatenate path strings manually. When the order state changes, the assembler rebuilds the representation and advertises only the links valid in the new state.
 
-`OrderAccessPolicy` là một thành phần của ứng dụng, ví dụ có các phương thức `canSubmitCurrentUser`, `canConfirmCurrentUser`, `canShipCurrentUser` và `canCancelCurrentUser`. Policy phải kiểm tra quyền của principal hiện tại. Nếu API không phân biệt quyền ở mức representation, có thể bỏ policy và chỉ dựa vào điều kiện trạng thái.
+`OrderAccessPolicy` is an application component with methods such as `canSubmitCurrentUser`, `canConfirmCurrentUser`, `canShipCurrentUser`, and `canCancelCurrentUser`. The policy must check the permissions of the current principal. If the API does not differentiate permissions at the representation level, you can omit the policy and rely solely on state conditions.
 
-### Controller thực hiện chuyển trạng thái
+### Controller Performing State Transitions
 
-Controller cung cấp endpoint cho từng thao tác. Mỗi phương thức gọi service nghiệp vụ, nhận tài nguyên sau khi chuyển trạng thái thành công và trả representation mới.
+The controller exposes an endpoint for each operation. Each method calls the business service, receives the resource after the state transition succeeds, and returns the updated representation.
 
 ```java
 import org.springframework.hateoas.EntityModel;
@@ -268,11 +268,11 @@ class OrderController {
 }
 ```
 
-`OrderService` đại diện cho tầng nghiệp vụ, với các phương thức `findById`, `submit`, `confirm`, `ship` và `cancel`. Service phải kiểm tra trạng thái hiện tại và quyền thực hiện thao tác trước khi ghi dữ liệu. Controller chỉ điều phối request và chuyển kết quả thành representation.
+`OrderService` represents the business layer, with methods `findById`, `submit`, `confirm`, `ship`, and `cancel`. The service must verify the current state and permission to execute the operation before persisting changes. The controller only coordinates the request and converts the result into a representation.
 
-## Client khám phá hành động từ resource state
+## Client Action Discovery from Resource State
 
-Giả sử client đọc đơn hàng 42 khi đơn ở trạng thái `SUBMITTED`. Server có thể trả HAL như sau:
+Suppose a client reads order 42 while it is in the `SUBMITTED` state. The server might return HAL like this:
 
 ```json
 {
@@ -294,7 +294,7 @@ Giả sử client đọc đơn hàng 42 khi đơn ở trạng thái `SUBMITTED`.
 }
 ```
 
-Sau khi client gửi `POST` tới liên kết `confirm`, server chuyển trạng thái thành `CONFIRMED` và trả representation mới. Representation mới có thể chứa `ship`, không còn `confirm`, và có thể tiếp tục chứa `cancel` nếu quy tắc nghiệp vụ cho phép.
+After the client sends a `POST` to the `confirm` link, the server transitions the state to `CONFIRMED` and returns the new representation. The new representation can include `ship`, no longer include `confirm`, and continue to include `cancel` if business rules allow it.
 
 ```mermaid
 sequenceDiagram
@@ -302,43 +302,43 @@ sequenceDiagram
     participant A as Spring HATEOAS API
     participant D as Domain service
     C->>A: GET /orders/42
-    A->>D: Đọc đơn hàng 42
-    D-->>A: Order ở trạng thái SUBMITTED
-    A-->>C: Representation có confirm và cancel
-    C->>A: POST href của confirm
-    A->>D: Kiểm tra và xác nhận đơn
-    D-->>A: Order ở trạng thái CONFIRMED
-    A-->>C: Representation mới có ship
+    A->>D: Read order 42
+    D-->>A: Order in SUBMITTED state
+    A-->>C: Representation with confirm and cancel
+    C->>A: POST href of confirm
+    A->>D: Validate and confirm order
+    D-->>A: Order in CONFIRMED state
+    A-->>C: New representation with ship
 ```
 
-Client không cần tự tạo URI cho `confirm` hoặc tự suy luận mọi đường dẫn từ ID. Client đọc relation mà server công bố và đi theo `href`. Ý nghĩa của relation như `confirm`, `cancel` và `ship` cần được mô tả ổn định trong hợp đồng API hoặc profile để client biết cách sử dụng. Các tên ngắn trong ví dụ giúp dễ đọc; API công khai nên định danh relation tùy chỉnh bằng URI hoặc CURIE theo quy ước hypermedia đã chọn.
+The client does not need to build the URI for `confirm` or derive every path from the ID. The client reads the relation advertised by the server and follows the `href`. The meaning of relations such as `confirm`, `cancel`, and `ship` should be documented stably in the API contract or profile so clients know how to use them. Short names in the example aid readability; public APIs should identify custom relations with URIs or CURIEs according to the chosen hypermedia convention.
 
-## Liên kết hành động là mô tả khả năng hiện tại
+## Action Links Describe Current Capabilities
 
-Một liên kết hành động cho client biết server đang công bố khả năng chuyển tiếp nào từ representation hiện tại. Nó giúp giao diện client quyết định nút hoặc thao tác nào nên hiển thị. Tuy nhiên, liên kết không phải là giấy phép thực thi vĩnh viễn và cũng không thay thế kiểm tra nghiệp vụ.
+An action link informs the client which transitions the server is advertising from the current representation. It helps the client UI decide which buttons or operations to display. However, a link is not a permanent execution permit and does not replace business validation.
 
-Có thể xảy ra tình huống:
+This scenario can occur:
 
-1. Client đọc đơn hàng ở trạng thái `SUBMITTED` và nhận liên kết `confirm`.
-2. Một nhân viên khác xác nhận đơn hàng trước.
-3. Client cũ gửi request theo liên kết `confirm` đã đọc.
-4. Server nhận thấy đơn hàng đã ở trạng thái `CONFIRMED` và từ chối chuyển trạng thái lần nữa.
+1. A client reads an order in the `SUBMITTED` state and receives the `confirm` link.
+2. Another staff member confirms the order first.
+3. The first client sends a request using the `confirm` link it previously read.
+4. The server sees that the order is already `CONFIRMED` and rejects the duplicate transition.
 
-Server nên trả mã trạng thái phù hợp, thường là `409 Conflict` cho xung đột trạng thái nghiệp vụ. Nếu tài nguyên không tồn tại, có thể trả `404 Not Found`; nếu người dùng không có quyền, trả `403 Forbidden` hoặc áp dụng chính sách bảo mật phù hợp.
+The server should return an appropriate status code, typically `409 Conflict` for a business state conflict. If the resource does not exist, it can return `404 Not Found`; if the user lacks permission, it returns `403 Forbidden` or applies the appropriate security policy.
 
-Do đó, cần kiểm tra điều kiện chuyển trạng thái ở tầng nghiệp vụ tại thời điểm xử lý command. Không nên chỉ dựa vào việc client đã nhìn thấy liên kết ở response trước đó.
+Therefore, validate transition conditions in the business layer at the time the command is processed. Do not rely solely on the fact that the client saw the link in a previous response.
 
-## Resource state, quyền và cache
+## Resource State, Permissions, and Caching
 
-Representation có thể thay đổi theo trạng thái tài nguyên và quyền của người dùng. Hai người dùng đọc cùng `/orders/42` có thể nhận các liên kết khác nhau: nhân viên bán hàng có thể thấy `cancel`, còn người chỉ có quyền xem có thể chỉ thấy `self`.
+Representations can vary according to resource state and user permissions. Two users reading the same `/orders/42` may receive different links: a sales representative may see `cancel`, whereas a read-only user may see only `self`.
 
-Điều này ảnh hưởng đến cache. Nếu response có liên kết phụ thuộc vào người dùng hoặc quyền truy cập, cache dùng chung không được phục vụ representation của người này cho người khác. Cần thiết lập chính sách cache phù hợp, chẳng hạn `Cache-Control: private` hoặc `no-store` khi response không nên được cache dùng chung. Nếu cache có thể lưu representation trong thời gian ngắn, cần cấu hình validator và revalidation thích hợp để tránh client sử dụng liên kết đã cũ.
+This affects caching. If a response contains links that depend on the user or access permissions, a shared cache must not serve one user's representation to another. Configure an appropriate cache policy, such as `Cache-Control: private` or `no-store` when responses should not be cached publicly. If a cache may store a representation briefly, configure proper validators and revalidation so clients do not act on stale links.
 
-Với tài nguyên thay đổi thường xuyên, ETag có thể giúp client nhận biết representation đã thay đổi. Client có thể gửi `If-None-Match` khi đọc lại representation để kiểm tra cache. Với thao tác cập nhật, `If-Match` có thể dùng để yêu cầu server chỉ thực hiện nếu phiên bản tài nguyên vẫn khớp, giúp phát hiện cập nhật cạnh tranh. ETag và điều kiện request phải được triển khai nhất quán ở server; chỉ thêm trường `version` vào JSON không tự động kích hoạt cơ chế HTTP conditional request.
+For frequently changing resources, ETags help clients detect when a representation has changed. Clients can send `If-None-Match` when re-reading a representation to validate caches. For update operations, `If-Match` can require the server to execute only if the resource version still matches, helping detect concurrent updates. ETags and conditional requests must be implemented consistently on the server; simply adding a `version` field to JSON does not automatically enable HTTP conditional requests.
 
-## Kiểm thử resource state và các liên kết
+## Testing Resource State and Links
 
-Kiểm thử nên xác nhận cả dữ liệu trạng thái và các quan hệ được công bố. Ví dụ với MockMvc:
+Tests should verify both state data and advertised relations. Example using MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -391,28 +391,28 @@ class OrderControllerTest {
 }
 ```
 
-Test slice import assembler và cung cấp mock cho `OrderService` cùng `OrderAccessPolicy`; dữ liệu giả lập đặt đơn hàng ở trạng thái `SUBMITTED`. Nên bổ sung các trường hợp sau:
+The test slice imports the assembler and mocks `OrderService` and `OrderAccessPolicy`; the stubbed data places the order in the `SUBMITTED` state. Additional cases to cover:
 
-- Đơn `DRAFT` có `submit` và `cancel`, không có `ship`.
-- Đơn `CONFIRMED` có `ship`, không có `confirm`.
-- Đơn `CANCELLED` không công bố các hành động chuyển trạng thái đã kết thúc.
-- Người dùng thiếu quyền không nhận liên kết hành động bị hạn chế.
-- Request theo liên kết cũ bị từ chối khi trạng thái đã thay đổi.
-- Sau khi chuyển trạng thái thành công, response chứa representation và liên kết của trạng thái mới.
+- A `DRAFT` order has `submit` and `cancel`, and does not have `ship`.
+- A `CONFIRMED` order has `ship`, and does not have `confirm`.
+- A `CANCELLED` order does not advertise transition actions that are no longer valid.
+- Users lacking permission do not receive restricted action links.
+- Requests following a stale link are rejected once the state has changed.
+- After a successful state transition, the response contains the representation and links for the new state.
 
-Một kiểm thử tích hợp tốt nên lấy URI từ `href` trong response rồi gọi URI đó. Cách làm này kiểm tra luồng hypermedia từ khám phá đến chuyển trạng thái, thay vì chỉ kiểm tra chuỗi đường dẫn được viết cứng trong test.
+A good integration test extracts the URI from `href` in the response and invokes that URI. This verifies the hypermedia flow from discovery to state transition, rather than checking hardcoded paths in the test.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | Solution |
 |---|---|---|
-| Nhầm stateless với việc server không lưu trạng thái tài nguyên | Hiểu sai ràng buộc REST | Lưu resource state trên server, giữ request độc lập với session client ngầm |
-| Trả mọi hành động bất kể trạng thái | Client nhìn thấy thao tác không hợp lệ | Tạo liên kết dựa trên điều kiện chuyển trạng thái |
-| Chỉ ẩn nút ở giao diện client | Client khác vẫn có thể gọi endpoint không hợp lệ | Server luôn xác thực trạng thái và quyền ở tầng nghiệp vụ |
-| Cho rằng liên kết cũ luôn còn hiệu lực | Request có thể đến sau khi tài nguyên đã thay đổi | Xử lý xung đột, kiểm tra version hoặc dùng conditional request |
-| Dùng trực tiếp entity persistence làm response | Dễ lộ trường nội bộ và gắn API với cấu trúc lưu trữ | Tạo DTO và assembler riêng cho representation |
-| Cache representation theo quyền mà không phân biệt người dùng | Có thể trả nhầm liên kết cho người khác | Thiết lập cache policy và validator phù hợp |
+| Confusing statelessness with the server storing no resource state | Misunderstands the REST constraint | Store resource state on the server; keep requests independent of implicit client sessions |
+| Returning all actions regardless of state | Clients see invalid operations | Generate links based on state transition preconditions |
+| Only hiding buttons in the client UI | Other clients can still invoke invalid endpoints | Server always validates state and permissions in the business layer |
+| Assuming stale links remain valid | Requests may arrive after the resource has changed | Handle conflicts, check versions, or use conditional requests |
+| Returning persistence entities directly in responses | Easy to leak internal fields and couple API to storage | Create separate DTOs and assemblers for representations |
+| Caching permission-dependent representations without distinguishing users | May serve one user's links to someone else | Configure appropriate cache policies and validators |
 
-## Ghi nhớ
+## Key Takeaways
 
-Resource state là trạng thái nghiệp vụ mà server quản lý cho một tài nguyên. Representation phản ánh trạng thái đó tại thời điểm response và có thể chứa các liên kết mô tả hành động hiện có. Spring HATEOAS giúp tạo representation bằng `RepresentationModel`, `EntityModel` và assembler, sau đó công bố relation dựa trên trạng thái và quyền của người dùng. Client đi theo các liên kết được cung cấp để tiếp tục tương tác. Server vẫn phải xác thực lại mọi chuyển trạng thái, xử lý request cũ hoặc cạnh tranh và bảo vệ representation bằng chính sách cache phù hợp.
+Resource state is the business state that the server manages for a resource. A representation reflects that state at response time and can include links describing currently available actions. Spring HATEOAS helps build representations with `RepresentationModel`, `EntityModel`, and assemblers, then advertise relations based on state and user permissions. Clients follow the provided links to continue interacting. The server must still revalidate every state transition, handle stale or concurrent requests, and protect representations with appropriate cache policies.

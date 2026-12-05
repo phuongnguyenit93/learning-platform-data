@@ -1,15 +1,15 @@
-# Đọc trạng thái sức khỏe và xác minh kết nối kho cấu hình
+# Reading Health Status and Verifying Configuration Repository Connectivity
 
-Spring Cloud Config Server nằm giữa các ứng dụng Spring Boot và kho cấu hình tập trung. Để hệ thống hoạt động ổn định, cần kiểm tra được cả tiến trình Config Server, khả năng truy cập backend như Git hoặc filesystem, và khả năng phục vụ một yêu cầu cấu hình cụ thể. Một endpoint trả về `UP` là tín hiệu hữu ích, nhưng cần hiểu phạm vi của phép kiểm tra đó trước khi kết luận toàn bộ luồng cấu hình đang hoạt động.
+Spring Cloud Config Server sits between Spring Boot applications and the centralized configuration repository. For the system to operate reliably, you must be able to verify the Config Server process itself, access to backends such as Git or the filesystem, and the ability to serve a specific configuration request. An endpoint returning `UP` is a useful signal, but you need to understand the scope of that check before concluding the entire configuration flow is working.
 
-Bài học này hướng dẫn cách dùng Spring Boot Actuator để đọc health status, cấu hình health check cho repository, xác minh kết nối bằng Config Server API và phân tích lỗi theo từng chặng.
+This lesson explains how to use Spring Boot Actuator to read health status, configure repository health checks, verify connectivity with the Config Server API, and analyze errors hop by hop.
 
-## 1. Hai chặng kết nối cần kiểm tra
+## 1. Two Connection Hops to Verify
 
-Một luồng lấy cấu hình có ít nhất hai kết nối độc lập:
+A configuration fetch flow involves at least two independent connections:
 
-1. **Client đến Config Server:** ứng dụng Spring Boot phải phân giải được hostname, kết nối được HTTP endpoint, vượt qua xác thực và nhận được phản hồi cấu hình.
-2. **Config Server đến repository:** tiến trình Config Server phải truy cập được Git, filesystem hoặc các backend cấu hình khác bằng đúng quyền và thông tin xác thực.
+1. **Client to Config Server:** the Spring Boot application must resolve the hostname, connect to the HTTP endpoint, pass authentication, and receive the configuration response.
+2. **Config Server to Repository:** the Config Server process must reach Git, the filesystem, or other configuration backends using the right permissions and credentials.
 
 ```mermaid
 flowchart LR
@@ -20,13 +20,13 @@ flowchart LR
     S -->|Configuration response| C
 ```
 
-Hai chặng có thể hỏng độc lập. Ví dụ, Config Server truy cập Git thành công nhưng client không kết nối được do DNS, firewall, TLS hoặc thông tin xác thực giữa client và server. Ngược lại, client truy cập được Config Server nhưng server không đọc được repository Git.
+The two hops can fail independently. For instance, Config Server may reach Git successfully while clients fail to connect due to DNS, firewall, TLS, or client-to-server authentication issues. Conversely, clients may reach Config Server while the server fails to read the Git repository.
 
-Vì vậy, cần dùng cả health endpoint lẫn một yêu cầu cấu hình thật. Health endpoint giúp theo dõi trạng thái thành phần phía server; yêu cầu `/{application}/{profile}/{label}` xác minh một bộ cấu hình cụ thể có thể được tìm và trả về.
+Therefore, use both the health endpoint and a real configuration request. The health endpoint helps monitor server-side component status; a `/{application}/{profile}/{label}` request verifies that a specific configuration set can be located and returned.
 
-## 2. Bật Spring Boot Actuator và Health endpoint
+## 2. Enabling Spring Boot Actuator and the Health Endpoint
 
-Config Server là một ứng dụng Spring Boot, vì vậy có thể sử dụng Spring Boot Actuator để công bố thông tin sức khỏe. Thêm dependency Actuator vào dự án Config Server theo cơ chế quản lý dependency của dự án:
+Config Server is a Spring Boot application, so you can use Spring Boot Actuator to expose health information. Add the Actuator dependency to the Config Server project using the project's dependency management setup:
 
 ```gradle
 dependencies {
@@ -34,7 +34,7 @@ dependencies {
 }
 ```
 
-Mặc định, các endpoint Actuator qua HTTP được giới hạn exposure. Có thể cấu hình chỉ công bố những endpoint cần thiết:
+By default, Actuator endpoints over HTTP have limited exposure. You can configure it to expose only the necessary endpoints:
 
 ```yaml
 management:
@@ -47,25 +47,25 @@ management:
       show-details: when-authorized
 ```
 
-Sau khi ứng dụng khởi động, health endpoint thường có địa chỉ:
+Once the application starts, the health endpoint is typically at:
 
 ```text
 http://localhost:8888/actuator/health
 ```
 
-Nếu Config Server chạy cổng hoặc management base path riêng, URL thực tế sẽ thay đổi theo cấu hình. `management.endpoints.web.exposure.include` chỉ quyết định endpoint nào được công bố qua HTTP; nó không thay thế xác thực, phân quyền hoặc giới hạn truy cập mạng.
+If Config Server runs on a custom port or management base path, the actual URL changes according to configuration. `management.endpoints.web.exposure.include` only controls which endpoints are exposed over HTTP; it does not replace authentication, authorization, or network access restrictions.
 
-Không nên công khai toàn bộ endpoint Actuator chỉ để lấy health status. Các endpoint quản trị có thể tiết lộ thông tin nội bộ hoặc cho phép thay đổi trạng thái ứng dụng. Với môi trường production, chỉ công bố endpoint cần thiết và bảo vệ endpoint bằng Spring Security, gateway nội bộ hoặc chính sách mạng phù hợp.
+Do not expose all Actuator endpoints just to read health status. Management endpoints can leak internal details or allow changing application state. In production environments, expose only required endpoints and protect them with Spring Security, an internal gateway, or appropriate network policies.
 
-## 3. Đọc trạng thái health
+## 3. Reading Health Status
 
-Gửi yêu cầu GET đến health endpoint:
+Send a GET request to the health endpoint:
 
 ```bash
 curl -i http://localhost:8888/actuator/health
 ```
 
-Một phản hồi thành công có thể có dạng:
+A successful response may look like:
 
 ```json
 {
@@ -81,26 +81,26 @@ Một phản hồi thành công có thể có dạng:
 }
 ```
 
-Đây là JSON minh họa. Các component hiển thị phụ thuộc dependency, cấu hình health indicator, phiên bản Spring Boot/Spring Cloud và quyền xem chi tiết. Nếu quyền của người gọi không cho phép xem details, endpoint có thể chỉ trả trạng thái tổng hợp.
+This JSON is illustrative. Displayed components depend on dependencies, health indicator configuration, Spring Boot/Spring Cloud versions, and detail visibility permissions. If the caller's permissions do not allow viewing details, the endpoint may return only the aggregate status.
 
-Các trạng thái thường gặp:
+Common statuses:
 
-| Trạng thái | Ý nghĩa vận hành |
+| Status | Operational Meaning |
 |---|---|
-| `UP` | Thành phần được kiểm tra báo hoạt động bình thường. |
-| `DOWN` | Thành phần không thể thực hiện kiểm tra hoặc báo lỗi. |
-| `OUT_OF_SERVICE` | Thành phần không sẵn sàng phục vụ yêu cầu theo trạng thái được khai báo. |
-| `UNKNOWN` | Không xác định được trạng thái của thành phần. |
+| `UP` | The checked component reports operating normally. |
+| `DOWN` | The component could not complete its check or reported an error. |
+| `OUT_OF_SERVICE` | The component is not ready to serve requests per its declared state. |
+| `UNKNOWN` | The component's status could not be determined. |
 
-Spring Boot tổng hợp trạng thái từ các health contributor được bật. Một component `DOWN` có thể khiến trạng thái tổng hợp trở thành `DOWN`, tùy cấu hình status aggregator và health group. Hãy đọc cả HTTP status lẫn trường JSON `status`.
+Spring Boot aggregates status from enabled health contributors. A `DOWN` component can cause the aggregate status to become `DOWN`, depending on the status aggregator and health group configuration. Read both the HTTP status and the JSON `status` field.
 
-Không nên chỉ dựa vào mã HTTP `200` để kết luận repository hoạt động. Hãy kiểm tra nội dung JSON, các component liên quan và log của Config Server. Chính sách ánh xạ trạng thái sang HTTP có thể được tùy chỉnh trong Spring Boot.
+Do not rely solely on HTTP status `200` to conclude the repository is working. Inspect the JSON body, relevant components, and Config Server logs. Status-to-HTTP mapping policies can be customized in Spring Boot.
 
 ## 4. Config Server Health Indicator
 
-Spring Cloud Config Server cung cấp health indicator để kiểm tra các repository mà server quản lý. Health indicator thực hiện truy xuất cấu hình theo application, profile và label được cấu hình cho phép kiểm tra. Nếu backend không thể phục vụ yêu cầu kiểm tra, trạng thái của component có thể phản ánh lỗi repository.
+Spring Cloud Config Server provides a health indicator to check repositories managed by the server. The health indicator fetches configuration for a configured application, profile, and label used for health checking. If the backend cannot serve the check request, the component's status can reflect the repository failure.
 
-Có thể khai báo các repository và bộ tham số kiểm tra riêng trong `application.yml` của Config Server:
+You can declare repositories and specific check parameters in Config Server's `application.yml`:
 
 ```yaml
 spring:
@@ -120,23 +120,23 @@ spring:
               label: main
 ```
 
-Mỗi mục health repository mô tả một yêu cầu kiểm tra:
+Each health repository entry describes a check request:
 
-- `name`: application cần kiểm tra.
-- `profiles`: profile cần kiểm tra.
-- `label`: label hoặc phiên bản backend cần kiểm tra.
+- `name`: application to check.
+- `profiles`: profile to check.
+- `label`: backend label or revision to check.
 
-`spring.cloud.config.server.health.enabled` ở cấp `health` bật hoặc tắt health indicator của Config Server theo cấu hình phiên bản đang dùng. Nó không phải thuộc tính của từng mục repository.
+`spring.cloud.config.server.health.enabled` at the `health` level enables or disables Config Server's health indicator according to the version in use. It is not a per-repository entry property.
 
-Các tên như `orders-prod` và `inventory-prod` là tên định danh của mục kiểm tra, giúp nhận biết kết quả trong health details. Nên chọn application, profile và label đại diện cho các đường cấu hình quan trọng của hệ thống.
+Names such as `orders-prod` and `inventory-prod` are identifiers for the check entries, helping distinguish results in health details. Choose applications, profiles, and labels representing critical configuration paths in the system.
 
-Health check không mặc nhiên chứng minh mọi file, mọi application, mọi profile và mọi label đều có thể đọc. Nó chỉ kiểm tra những yêu cầu mà indicator được cấu hình để thực hiện. Nếu có nhiều repository hoặc nhiều môi trường triển khai, hãy cấu hình các mục kiểm tra phù hợp và bổ sung kiểm tra chủ động cho những đường cấu hình trọng yếu.
+Health checks do not automatically prove every file, application, profile, and label is readable. They only verify the specific requests the indicator is configured to execute. When multiple repositories or deployment environments exist, configure appropriate check entries and add active checks for critical configuration paths.
 
-Trong một số tình huống, health check có thể làm phát sinh truy cập backend. Cần cân nhắc số lượng mục kiểm tra, thời gian truy cập Git và tần suất gọi health endpoint để tránh tạo tải không cần thiết lên repository.
+In some scenarios, health checks can trigger backend access. Account for the number of check entries, Git access latency, and health endpoint polling frequency to avoid generating unnecessary load on the repository.
 
-## 5. Xác minh Git repository
+## 5. Verifying a Git Repository
 
-Với backend Git, cấu hình cơ bản của Config Server có thể như sau:
+For a Git backend, a basic Config Server configuration might look like:
 
 ```yaml
 server:
@@ -153,14 +153,14 @@ spring:
           timeout: 5
 ```
 
-Các thuộc tính quan trọng:
+Key properties:
 
-- `uri` chỉ đến repository Git chứa cấu hình.
-- `default-label` là label mặc định khi client không chỉ định label.
-- `clone-on-start` yêu cầu Config Server clone repository lúc khởi động, giúp phát hiện sớm một số lỗi truy cập hoặc cấu hình repository.
-- `timeout` giới hạn thời gian chờ thao tác Git theo đơn vị giây.
+- `uri` points to the Git repository containing configuration.
+- `default-label` is the default label when clients do not specify one.
+- `clone-on-start` instructs Config Server to clone the repository on startup, helping detect repository access or configuration errors early.
+- `timeout` limits the wait time for Git operations in seconds.
 
-Với repository riêng tư, thông tin xác thực cần được cung cấp qua biến môi trường hoặc secret manager. Ví dụ dùng username và token:
+For private repositories, credentials must be provided via environment variables or a secret manager. Example using username and token:
 
 ```yaml
 spring:
@@ -173,24 +173,24 @@ spring:
           password: ${CONFIG_REPO_TOKEN}
 ```
 
-Không commit token, mật khẩu hoặc private key trực tiếp vào repository cấu hình của Config Server. Hạn chế quyền của tài khoản Git ở mức chỉ đọc nếu Config Server chỉ cần lấy cấu hình.
+Never commit tokens, passwords, or private keys directly into Config Server's own configuration repository. Restrict the Git account to read-only permissions if Config Server only needs to fetch configuration.
 
-Khi kiểm tra kết nối Git, xác minh từ chính môi trường chạy Config Server:
+When testing Git connectivity, verify from the exact environment running Config Server:
 
-1. Hostname Git phân giải được qua DNS.
-2. Container hoặc máy chủ có thể kết nối đến cổng HTTPS/SSH mà Git server sử dụng.
-3. TLS certificate hoặc SSH host key được tin cậy.
-4. URI, branch hoặc label có tồn tại.
-5. Tài khoản và token còn hiệu lực, có quyền đọc repository.
-6. Proxy, firewall và network policy cho phép kết nối.
+1. The Git hostname resolves via DNS.
+2. The container or host can reach the HTTPS/SSH port used by the Git server.
+3. The TLS certificate or SSH host key is trusted.
+4. The URI, branch, or label exists.
+5. The account and token are still valid and have repository read permissions.
+6. Proxies, firewalls, and network policies allow the connection.
 
-Kiểm tra Git từ máy phát triển không chứng minh Config Server trong container có cùng DNS, route mạng hoặc credential. Khi lỗi chỉ xuất hiện trên môi trường triển khai, hãy kiểm tra từ đúng container, pod hoặc máy chủ đang chạy Config Server.
+Testing Git from a developer workstation does not prove Config Server inside a container shares the same DNS, network routes, or credentials. When errors appear only in the deployment environment, test directly from the container, pod, or host running Config Server.
 
-## 6. Xác minh Native repository và Composite repository
+## 6. Verifying Native and Composite Repositories
 
-### Native repository
+### Native Repository
 
-Native repository đọc file từ filesystem hoặc classpath. Ví dụ:
+A Native repository reads files from the filesystem or classpath. Example:
 
 ```yaml
 spring:
@@ -204,19 +204,19 @@ spring:
             - file:/etc/config-repo
 ```
 
-Khi health check hoặc request cấu hình thất bại, kiểm tra:
+When health checks or configuration requests fail, verify:
 
-- Thư mục có tồn tại trong filesystem của tiến trình Config Server không.
-- User chạy tiến trình có quyền đọc thư mục và file không.
-- Đường dẫn mount trong container có đúng không.
-- File cấu hình có đúng tên application và profile không.
-- YAML hoặc properties có cú pháp hợp lệ không.
+- Whether the directory exists in the Config Server process's filesystem.
+- Whether the user running the process has read permissions on the directory and files.
+- Whether the container mount path is accurate.
+- Whether configuration files use the right application and profile names.
+- Whether YAML or properties files have valid syntax.
 
-Đường dẫn tồn tại trên máy host chưa chắc tồn tại bên trong container. Hãy xác minh đường dẫn từ môi trường runtime của Config Server.
+A path that exists on the host machine does not necessarily exist inside the container. Verify paths from Config Server's runtime environment.
 
-### Composite repository
+### Composite Repository
 
-Composite repository kết hợp nhiều backend, ví dụ hai Git repository:
+A Composite repository combines multiple backends, such as two Git repositories:
 
 ```yaml
 spring:
@@ -232,19 +232,19 @@ spring:
             default-label: main
 ```
 
-Khi composite có nhiều nguồn, một nguồn thành công không có nghĩa tất cả nguồn đều hoạt động. Cần xem health details và log để nhận diện backend nào lỗi. Nếu một repository là bắt buộc đối với cấu hình ứng dụng, lỗi của nó cần được xử lý như lỗi phục vụ cấu hình; không âm thầm xem kết quả thiếu nguồn là đầy đủ.
+When a composite has multiple sources, one source succeeding does not mean every source is healthy. Check health details and logs to identify which backend failed. If a repository is mandatory for application configuration, its failure must be treated as a configuration-serving error; do not silently treat a result missing a source as complete.
 
-Thứ tự repository trong composite còn ảnh hưởng thứ tự ưu tiên khi các nguồn có cùng khóa. Vì vậy, khi một giá trị không đúng, cần kiểm tra cả tình trạng kết nối lẫn thứ tự property source được trả về.
+Repository order in a composite also determines precedence when sources share keys. Thus, when a value is wrong, check both connectivity status and the returned property source ordering.
 
-## 7. Xác minh một yêu cầu cấu hình thực tế
+## 7. Verifying an Actual Configuration Request
 
-Health endpoint cho biết trạng thái của các phép kiểm tra đã cấu hình. Để xác minh một bộ cấu hình cụ thể, hãy gọi Environment API:
+The health endpoint reports the status of configured health checks. To verify a specific configuration set, call the Environment API:
 
 ```bash
 curl -i http://localhost:8888/orders-service/prod/main
 ```
 
-Một phản hồi thành công thường có các trường như:
+A successful response typically includes fields like:
 
 ```json
 {
@@ -263,40 +263,40 @@ Một phản hồi thành công thường có các trường như:
 }
 ```
 
-JSON trên chỉ minh họa cấu trúc phản hồi. Giá trị `version`, tên property source và số lượng nguồn phụ thuộc backend và cấu hình thực tế.
+The JSON above only illustrates the response structure. The `version` value, property source names, and number of sources depend on the backend and actual configuration.
 
-Kiểm tra các trường sau:
+Verify these fields:
 
-| Trường | Điều cần xác minh |
+| Field | What to Verify |
 |---|---|
-| `name` | Đúng application mà client yêu cầu. |
-| `profiles` | Chứa đúng profile đang chạy. |
-| `label` | Đúng branch, tag hoặc commit cần triển khai. |
-| `version` | Có thể liên hệ phản hồi với phiên bản Git nếu backend cung cấp. |
-| `propertySources` | Chứa file dự kiến và thứ tự nguồn hợp lý. |
+| `name` | Matches the application requested by the client. |
+| `profiles` | Contains the active profile being run. |
+| `label` | Matches the branch, tag, or commit intended for deployment. |
+| `version` | Can correlate the response with a Git revision if supplied by the backend. |
+| `propertySources` | Contains the expected files in a sensible source precedence order. |
 
-Nếu yêu cầu thành công nhưng một khóa bị thiếu, hãy kiểm tra tên file, profile, label và `search-paths`. Nếu khóa có mặt nhưng giá trị sai, tìm khóa trong từng property source và xác định nguồn nào có độ ưu tiên cao nhất.
+If the request succeeds but a key is missing, check file names, profile, label, and `search-paths`. If the key is present with the wrong value, search for the key across each property source and determine which source has the highest precedence.
 
-## 8. Phân biệt lỗi bằng HTTP status và log
+## 8. Distinguishing Errors via HTTP Status and Logs
 
-Các mã HTTP giúp phân loại vấn đề ban đầu, nhưng cần kết hợp với response body và log:
+HTTP status codes provide initial problem classification, but must be combined with the response body and logs:
 
-| Kết quả | Hướng điều tra |
+| Result | Investigation Direction |
 |---|---|
-| `200 OK` với health `UP` | Các phép kiểm tra health đã cấu hình thành công. Tiếp tục kiểm tra request cụ thể nếu cần. |
-| `200 OK` nhưng health `DOWN` trong JSON | Đọc trạng thái JSON và health details; status body mới cho biết component đang lỗi. |
-| `401 Unauthorized` | Kiểm tra xác thực giữa caller và Config Server; nếu API đã vào server rồi mới lỗi backend, xem log để phân biệt lỗi credential Git. |
-| `403 Forbidden` | Kiểm tra quyền truy cập endpoint, policy bảo mật hoặc quyền đọc repository. |
-| `404 Not Found` | Kiểm tra URL, management base path, application/profile/label và file có tồn tại trong repository hay không. |
-| `5xx` | Kiểm tra log Config Server, lỗi Git/Native, timeout, TLS, DNS và backend không sẵn sàng. |
+| `200 OK` with health `UP` | Configured health checks passed. Proceed to verify specific requests if needed. |
+| `200 OK` but health `DOWN` in JSON | Read the JSON status and health details; the response body reveals which component is failing. |
+| `401 Unauthorized` | Check authentication between caller and Config Server; if the API reached the server and then failed at the backend, inspect logs to distinguish Git credential errors. |
+| `403 Forbidden` | Check endpoint access permissions, security policies, or repository read permissions. |
+| `404 Not Found` | Check URL, management base path, application/profile/label, and whether the file exists in the repository. |
+| `5xx` | Inspect Config Server logs for Git/Native errors, timeouts, TLS, DNS, and unavailable backends. |
 
-Ví dụ, Config Server có thể trả `5xx` khi Git không truy cập được, nhưng nguyên nhân thật chỉ rõ trong log: DNS không phân giải, token hết hạn, certificate không được tin cậy, timeout hoặc branch không tồn tại. Không nên kết luận mọi lỗi `5xx` đều do Git; controller, cấu hình server hoặc lỗi xử lý dữ liệu cũng có thể tạo ra lỗi máy chủ.
+For example, Config Server may return `5xx` when Git is unreachable, while the real cause becomes clear only in the logs: DNS resolution failure, expired token, untrusted certificate, timeout, or nonexistent branch. Do not assume every `5xx` is caused by Git; controllers, server configuration, or data-processing errors can also produce server errors.
 
-Khi xem log, tìm thời điểm request, application, profile, label và exception gốc. Không bật log quá chi tiết trong production nếu có nguy cơ ghi lộ token, mật khẩu hoặc giá trị cấu hình nhạy cảm.
+When reading logs, look for the request timestamp, application, profile, label, and root exception. Do not enable overly verbose logging in production if it risks printing tokens, passwords, or sensitive configuration values.
 
-## 9. Readiness, liveness và phụ thuộc repository
+## 9. Readiness, Liveness, and Repository Dependencies
 
-Trong môi trường container hoặc Kubernetes, health endpoint có thể được dùng cho readiness và liveness probe. Có thể bật các probe của Spring Boot:
+In container or Kubernetes environments, the health endpoint can serve readiness and liveness probes. You can enable Spring Boot's probes:
 
 ```yaml
 management:
@@ -306,49 +306,49 @@ management:
         enabled: true
 ```
 
-Thông thường, hai nhóm probe có mục tiêu khác nhau:
+Typically, the two probe types have different goals:
 
-- **Liveness** trả lời tiến trình có còn hoạt động và có cần khởi động lại hay không.
-- **Readiness** trả lời instance đã sẵn sàng nhận traffic hay chưa.
+- **Liveness** answers whether the process is still alive and whether it needs to be restarted.
+- **Readiness** answers whether the instance is ready to accept traffic.
 
-Không nên đưa mọi phụ thuộc mạng bên ngoài vào liveness một cách máy móc. Nếu Git tạm thời không truy cập được và liveness chuyển `DOWN`, nền tảng có thể liên tục khởi động lại Config Server dù tiến trình vẫn khỏe; điều đó có thể làm gián đoạn thêm các client. Hãy xác định rõ repository là phụ thuộc bắt buộc đối với khả năng phục vụ hay chỉ ảnh hưởng một số yêu cầu.
+Do not mechanically include every external network dependency in liveness. If Git becomes temporarily unreachable and liveness goes `DOWN`, the platform may repeatedly restart Config Server even though the process is healthy; that can disrupt clients further. Determine clearly whether the repository is a hard dependency for serving or only affects certain requests.
 
-Nếu Config Server không thể phục vụ bất kỳ cấu hình nào khi repository mất kết nối, readiness có thể phản ánh trạng thái đó để ngừng nhận request mới. Liveness nên tập trung vào khả năng tiến trình tiếp tục chạy. Cách gắn health indicator vào từng health group phụ thuộc cấu hình Spring Boot và nền tảng triển khai; cần thử nghiệm hành vi probe trước khi áp dụng production.
+If Config Server cannot serve any configuration when the repository loses connectivity, readiness can reflect that state to stop receiving new requests. Liveness should focus on the process's ability to keep running. How health indicators map to health groups depends on Spring Boot configuration and the deployment platform; test probe behavior before applying it in production.
 
-## 10. Bảo mật health endpoint và thông tin repository
+## 10. Securing the Health Endpoint and Repository Information
 
-Health details có thể tiết lộ tên repository, application, profile, label, trạng thái kết nối hoặc thông tin lỗi nội bộ. Vì vậy:
+Health details can reveal repository names, applications, profiles, labels, connection statuses, or internal error messages. Therefore:
 
-- Chỉ công bố `health` và các endpoint cần thiết.
-- Dùng `show-details: when-authorized` hoặc chính sách phù hợp để giới hạn chi tiết.
-- Bảo vệ Actuator bằng xác thực và phân quyền.
-- Giới hạn truy cập health endpoint trong mạng quản trị hoặc từ hệ thống giám sát.
-- Không đưa credential, token hoặc nội dung bí mật vào health details hay log.
-- Cấp quyền đọc tối thiểu cho tài khoản Git và lưu secret trong secret manager hoặc hệ thống quản lý bí mật của nền tảng.
+- Expose only `health` and other strictly needed endpoints.
+- Use `show-details: when-authorized` or an appropriate policy to restrict details.
+- Protect Actuator with authentication and authorization.
+- Restrict access to the health endpoint to the management network or monitoring systems.
+- Never place credentials, tokens, or secrets into health details or logs.
+- Grant least-privilege read access to the Git account and store secrets in a secret manager or the platform's secret management system.
 
-Health endpoint phục vụ giám sát, không phải cơ chế xác thực client. Việc endpoint `/actuator/health` trả `UP` không cho phép client truy cập API cấu hình; các endpoint cấu hình vẫn cần chính sách bảo mật riêng.
+The health endpoint is for monitoring, not a client authentication mechanism. `/actuator/health` returning `UP` does not authorize clients to call the configuration API; configuration endpoints still require their own security policy.
 
-## 11. Quy trình kiểm tra khi Config Server có vấn đề
+## 11. Troubleshooting Workflow When Config Server Has Issues
 
-Khi nhận cảnh báo Config Server hoặc client không lấy được cấu hình, thực hiện theo trình tự:
+When receiving an alert for Config Server or when clients cannot fetch configuration, proceed in order:
 
-1. **Kiểm tra tiến trình:** xác nhận Config Server đang chạy, cổng HTTP và management port có đúng không.
-2. **Kiểm tra health:** gọi `/actuator/health`, đọc cả HTTP status, trường `status` và component details được phép xem.
-3. **Kiểm tra repository health:** xác nhận các mục application/profile/label được cấu hình cho health indicator có trạng thái phù hợp.
-4. **Kiểm tra backend từ runtime:** xác minh DNS, route mạng, TLS, credential, quyền đọc Git hoặc quyền truy cập filesystem.
-5. **Kiểm tra Environment API:** gọi đúng application/profile/label mà client đang sử dụng và kiểm tra `propertySources`, `version`.
-6. **Kiểm tra client:** xác nhận client có kết nối được Config Server, vượt qua xác thực và đang dùng đúng `spring.application.name`, profile, label.
-7. **Kiểm tra cập nhật:** nếu repository vừa thay đổi, xác nhận server đã nhìn thấy phiên bản mới và client đã thực hiện refresh theo quy trình.
+1. **Check the process:** confirm Config Server is running and HTTP and management ports are correct.
+2. **Check health:** call `/actuator/health`, inspecting both HTTP status, the `status` field, and authorized component details.
+3. **Check repository health:** confirm the application/profile/label entries configured for the health indicator show an appropriate status.
+4. **Check the backend from runtime:** verify DNS, network routes, TLS, credentials, Git read permissions, or filesystem access permissions.
+5. **Check the Environment API:** call the exact application/profile/label used by the client and inspect `propertySources` and `version`.
+6. **Check the client:** confirm the client can reach Config Server, passes authentication, and uses the right `spring.application.name`, profile, and label.
+7. **Check updates:** if the repository recently changed, confirm the server sees the new revision and the client performed a refresh according to workflow.
 
-Ghi lại thời điểm, application, profile, label, phiên bản nguồn, HTTP status và exception gốc. Những thông tin này giúp phân biệt lỗi mạng, lỗi quyền truy cập, lỗi định tuyến file và lỗi ưu tiên cấu hình.
+Record the timestamp, application, profile, label, source version, HTTP status, and root exception. This information helps distinguish network errors, permission errors, file-routing mistakes, and property precedence issues.
 
-## 12. Tổng kết
+## 12. Summary
 
-- Kiểm tra luồng cấu hình ở cả hai chặng: client đến Config Server và Config Server đến backend.
-- Spring Boot Actuator cung cấp `/actuator/health`; cần đọc JSON status và component details, không chỉ nhìn mã HTTP.
-- Config Server health indicator kiểm tra các bộ application/profile/label được cấu hình; nó không chứng minh mọi cấu hình có thể truy cập.
-- Với Git, kiểm tra URI, label, DNS, TLS, credential và quyền đọc từ chính môi trường chạy server.
-- Với Native, kiểm tra đường dẫn và quyền đọc bên trong container hoặc máy chủ; với Composite, kiểm tra từng repository thành phần.
-- Gọi Environment API để xác minh một cấu hình cụ thể, xem metadata và thứ tự `propertySources`.
-- Phân biệt readiness với liveness; tránh để một lỗi backend tạm thời gây vòng lặp khởi động lại không cần thiết.
-- Bảo vệ Actuator, health details, repository credentials và dữ liệu cấu hình nhạy cảm.
+- Verify the configuration flow across both hops: client to Config Server, and Config Server to backend.
+- Spring Boot Actuator provides `/actuator/health`; inspect JSON status and component details, not just the HTTP status code.
+- The Config Server health indicator tests configured application/profile/label sets; it does not prove every configuration is accessible.
+- For Git, verify URI, label, DNS, TLS, credentials, and read permissions from the exact server runtime environment.
+- For Native, check paths and read permissions inside the container or host; for Composite, check each component repository.
+- Call the Environment API to verify a specific configuration, inspecting metadata and `propertySources` ordering.
+- Distinguish readiness from liveness; avoid letting a transient backend outage trigger unnecessary restart loops.
+- Protect Actuator, health details, repository credentials, and sensitive configuration data.

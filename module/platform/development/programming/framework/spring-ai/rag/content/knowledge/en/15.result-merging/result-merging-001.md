@@ -1,38 +1,38 @@
-# Vai trò của DocumentJoiner sau nhiều truy vấn hoặc nhiều nguồn
+# The Role of DocumentJoiner After Multiple Queries or Multiple Sources
 
-Trong ứng dụng **SPRING_AI_RAG**, một câu hỏi có thể tạo ra nhiều truy vấn mở rộng, hoặc hệ thống có thể tìm kiếm đồng thời trên nhiều nguồn dữ liệu như vector store, search engine và catalog nghiệp vụ. Mỗi nhánh retrieval trả về một danh sách `Document` có thứ tự riêng. Trước khi đưa bằng chứng vào context của mô hình, ứng dụng cần hợp nhất các danh sách này, xử lý tài liệu trùng lặp và tạo một tập kết quả thống nhất.
+In a **SPRING_AI_RAG** application, a single question can generate multiple expanded queries, or the system can search simultaneously across multiple data sources such as vector stores, search engines, and business catalogs. Each retrieval branch returns an ordered list of `Document` objects. Before placing evidence into the model's context, the application needs to merge these lists, handle duplicate documents, and produce a unified result set.
 
-Spring AI cung cấp interface `DocumentJoiner` cho bước đó. Nó nhận kết quả theo từng query và từng nguồn, sau đó trả về một danh sách `Document`. `ConcatenationDocumentJoiner` là implementation có sẵn, thực hiện nối danh sách, loại trùng theo ID và sắp xếp theo score. Khi cần hợp nhất thứ hạng từ nhiều danh sách theo Reciprocal Rank Fusion (RRF), ứng dụng có thể triển khai `DocumentJoiner` tùy chỉnh.
+Spring AI provides the `DocumentJoiner` interface for that step. It receives results per query and per source, then returns a single list of `Document` objects. `ConcatenationDocumentJoiner` is the built-in implementation, which concatenates lists, deduplicates by ID, and sorts by score. When rankings from multiple lists need to be merged using Reciprocal Rank Fusion (RRF), the application can implement a custom `DocumentJoiner`.
 
-## 1. Vì sao cần ghép kết quả retrieval?
+## 1. Why Is Retrieval Result Merging Needed?
 
-Một lần tìm kiếm vector thường bắt đầu từ một query và một nguồn dữ liệu. Nhưng một pipeline RAG thực tế có thể mở rộng câu hỏi thành nhiều query hoặc lấy bằng chứng từ nhiều hệ thống:
+A vector search typically starts from a single query and a single data source. However, a production RAG pipeline can expand a question into multiple queries or retrieve evidence from multiple systems:
 
-- `MultiQueryExpander` tạo nhiều cách diễn đạt để tăng khả năng tìm thấy tài liệu.
-- Một câu hỏi có thể được truy vấn trên nhiều vector store hoặc nhiều collection.
-- Hệ thống có thể kết hợp vector search với full-text search, SQL, knowledge graph hoặc API nghiệp vụ.
-- Một nguồn có thể chứa tài liệu chính sách, nguồn khác chứa runbook, FAQ hoặc hồ sơ sản phẩm.
+- `MultiQueryExpander` generates multiple phrasings to increase the likelihood of finding relevant documents.
+- A single question can be queried across multiple vector stores or multiple collections.
+- The system can combine vector search with full-text search, SQL, a knowledge graph, or a business API.
+- One source may contain policy documents, while another contains runbooks, FAQs, or product records.
 
-Ví dụ người dùng hỏi “Làm thế nào xử lý lỗi 429 khi tạo embedding?”. Pipeline có thể chạy ba nhánh:
+For example, suppose a user asks "How do I handle HTTP 429 errors when generating embeddings?". The pipeline might run three branches:
 
-1. Vector search với câu hỏi gốc tìm được hướng dẫn retry.
-2. Vector search với query mở rộng “embedding API rate limit và backoff” tìm được runbook xử lý throttling.
-3. Full-text search tìm được trang có tên lỗi `Too Many Requests` và cấu hình giới hạn request.
+1. Vector search with the original question finds retry guidelines.
+2. Vector search with the expanded query "embedding API rate limit and backoff" finds the throttling runbook.
+3. Full-text search finds a page containing the error name `Too Many Requests` and request-limit configurations.
 
-Mỗi nhánh có thứ tự và score riêng. Nếu gửi cả ba danh sách nguyên trạng vào prompt, một đoạn có thể xuất hiện nhiều lần, các tài liệu có cùng nội dung có thể chiếm hết context, hoặc thứ tự kết quả phụ thuộc thứ tự gọi nguồn. `DocumentJoiner` gom các danh sách về một tập để những bước sau có thể lọc, rerank, giới hạn token và tạo câu trả lời.
+Each branch has its own ordering and score. If all three lists are sent as-is into the prompt, a passage may appear multiple times, documents with identical content may consume the entire context, or the result order may depend on the order in which sources were called. `DocumentJoiner` consolidates the lists into a single set so subsequent steps can filter, rerank, limit tokens, and generate an answer.
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> E[Query expansion]
-    E --> Q1[Query gốc]
-    E --> Q2[Query biến thể 1]
-    E --> Q3[Query biến thể 2]
+    Q[User question] --> E[Query expansion]
+    E --> Q1[Original query]
+    E --> Q2[Variant query 1]
+    E --> Q3[Variant query 2]
     Q1 --> R1[Vector store]
     Q2 --> R2[Vector store]
     Q3 --> R3[Full-text search]
-    R1 --> L1[Danh sách Document 1]
-    R2 --> L2[Danh sách Document 2]
-    R3 --> L3[Danh sách Document 3]
+    R1 --> L1[Document list 1]
+    R2 --> L2[Document list 2]
+    R3 --> L3[Document list 3]
     L1 --> J[DocumentJoiner]
     L2 --> J
     L3 --> J
@@ -41,25 +41,25 @@ flowchart TD
     C --> G[Chat model]
 ```
 
-## 2. DocumentJoiner nằm ở đâu trong pipeline RAG?
+## 2. Where Does DocumentJoiner Fit in the RAG Pipeline?
 
-`DocumentJoiner` thuộc giai đoạn Retrieval của Modular RAG. Nó chạy sau khi các `DocumentRetriever` trả kết quả và trước các `DocumentPostProcessor` xử lý tập tài liệu đã hợp nhất.
+`DocumentJoiner` belongs to the Retrieval stage of Modular RAG. It runs after the `DocumentRetriever` instances return their results and before the `DocumentPostProcessor` instances process the merged document set.
 
-| Giai đoạn | Thành phần | Trách nhiệm |
+| Stage | Component | Responsibility |
 | --- | --- | --- |
-| Pre-retrieval | `QueryTransformer`, `QueryExpander` | Chuẩn hóa hoặc tạo nhiều query |
-| Retrieval | `DocumentRetriever` | Truy vấn một nguồn và trả danh sách Document |
-| Retrieval | `DocumentJoiner` | Hợp nhất các danh sách theo query/nguồn, xử lý trùng và xếp hạng kết quả hợp nhất |
-| Post-retrieval | `DocumentPostProcessor` | Rerank, lọc, loại nội dung dư thừa hoặc nén tài liệu |
-| Generation | `QueryAugmenter` | Bổ sung các Document đã chọn vào query gửi đến chat model |
+| Pre-retrieval | `QueryTransformer`, `QueryExpander` | Normalize or generate multiple queries |
+| Retrieval | `DocumentRetriever` | Query a source and return a list of Documents |
+| Retrieval | `DocumentJoiner` | Merge lists per query/source, handle duplicates, and rank merged results |
+| Post-retrieval | `DocumentPostProcessor` | Rerank, filter, remove redundant content, or compress documents |
+| Generation | `QueryAugmenter` | Append selected Documents to the query sent to the chat model |
 
-Trong `RetrievalAugmentationAdvisor`, khi có `QueryExpander`, advisor chạy retrieval cho các query trên `TaskExecutor`, sau đó chuyển các kết quả cho joiner. Nếu không có query expander, advisor chỉ thực hiện một query. Joiner mặc định là `ConcatenationDocumentJoiner`. Có thể thay implementation bằng `.documentJoiner(...)` trong builder. [Spring AI Reference — Retrieval Augmentation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+In `RetrievalAugmentationAdvisor`, when a `QueryExpander` is configured, the advisor runs retrieval for the queries on a `TaskExecutor`, then passes the results to the joiner. If there is no query expander, the advisor executes only a single query. The default joiner is `ConcatenationDocumentJoiner`. You can replace the implementation using `.documentJoiner(...)` on the builder. [Spring AI Reference — Retrieval Augmentation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 
-Joiner không thay thế retriever và cũng không tạo embedding. Nó nhận những Document đã được tìm thấy, chuẩn hóa thành một danh sách để pipeline tiếp tục xử lý. “Nối” ở đây là nối các danh sách kết quả; joiner không ghép văn bản của nhiều Document thành một đoạn nội dung mới.
+The joiner neither replaces the retriever nor generates embeddings. It takes the retrieved Documents and normalizes them into a single list for the pipeline to continue processing. "Concatenation" here means concatenating result lists; the joiner does not merge the text of multiple Documents into a single new passage.
 
-## 3. Hợp đồng DocumentJoiner và cấu trúc dữ liệu đầu vào
+## 3. DocumentJoiner Contract and Input Data Structure
 
-Interface Spring AI `DocumentJoiner` có dạng tổng quát:
+The Spring AI `DocumentJoiner` interface has the following general form:
 
 ```java
 import java.util.List;
@@ -81,14 +81,14 @@ public interface DocumentJoiner
 }
 ```
 
-Phương thức `apply(...)` được cung cấp thông qua `Function` và ủy quyền cho `join(...)`. Cấu trúc `Map<Query, List<List<Document>>>` biểu diễn:
+The `apply(...)` method is provided via `Function` and delegates to `join(...)`. The `Map<Query, List<List<Document>>>` structure represents:
 
-- **Key `Query`**: query đã được dùng cho một nhánh retrieval.
-- **List bên trong**: các danh sách kết quả tương ứng với những nguồn/retriever được gọi cho query đó.
-- **Document trong mỗi danh sách**: tài liệu đã được retrieval trả về, thường đã có ID, metadata và có thể có relevance score.
-- **Giá trị trả về**: một danh sách Document đã hợp nhất.
+- **Key `Query`**: the query used for a retrieval branch.
+- **Inner `List`**: the result lists corresponding to the sources/retrievers invoked for that query.
+- **Document in each list**: a document returned by retrieval, typically already carrying an ID, metadata, and possibly a relevance score.
+- **Return value**: a single merged list of Documents.
 
-Ví dụ minh họa dữ liệu đầu vào:
+Example illustrating the input data:
 
 ```java
 import java.util.List;
@@ -99,8 +99,8 @@ import org.springframework.ai.rag.Query;
 import org.springframework.ai.rag.retrieval.join.ConcatenationDocumentJoiner;
 import org.springframework.ai.rag.retrieval.join.DocumentJoiner;
 
-Query originalQuery = new Query("Xử lý HTTP 429 khi gọi embedding API");
-Query expandedQuery = new Query("Embedding provider rate limit và retry backoff");
+Query originalQuery = new Query("Handle HTTP 429 when calling embedding API");
+Query expandedQuery = new Query("Embedding provider rate limit and retry backoff");
 
 Map<Query, List<List<Document>>> results = Map.of(
         originalQuery, List.of(
@@ -117,70 +117,70 @@ DocumentJoiner joiner = new ConcatenationDocumentJoiner();
 List<Document> merged = joiner.join(results);
 ```
 
-Trong ví dụ, mỗi query có hai danh sách kết quả từ hai nguồn. Trên thực tế, `RetrievalAugmentationAdvisor` và các module retrieval chịu trách nhiệm xây dựng cấu trúc đầu vào này. Khi gọi joiner trực tiếp, ứng dụng phải giữ được quan hệ query–nguồn để có thể truy vết kết quả và kiểm thử từng nhánh.
+In this example, each query has two result lists from two sources. In practice, `RetrievalAugmentationAdvisor` and the retrieval modules are responsible for constructing this input structure. When calling the joiner directly, the application must preserve the query–source relationship so results can be traced and each branch can be tested.
 
-Xem [DocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html) để biết chữ ký và package chính xác.
+See the [DocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html) for exact signatures and package details.
 
-## 4. ConcatenationDocumentJoiner hoạt động như thế nào?
+## 4. How Does ConcatenationDocumentJoiner Work?
 
-`ConcatenationDocumentJoiner` là implementation dựng sẵn của Spring AI. Nó nối các danh sách Document thành một tập kết quả, loại tài liệu trùng theo `Document.id`, giữ lần xuất hiện đầu tiên, giữ score của lần xuất hiện đó và sắp xếp các Document duy nhất theo score giảm dần.
+`ConcatenationDocumentJoiner` is Spring AI's built-in implementation. It concatenates Document lists into a single result set, deduplicates documents by `Document.id`, keeps the first occurrence, retains the score of that occurrence, and sorts unique Documents in descending order by score.
 
-Các quy tắc cần nhớ:
+Key rules to remember:
 
-1. **Dedupe theo ID**: hai Document có cùng ID được xem là cùng một tài liệu.
-2. **Giữ lần xuất hiện đầu tiên**: khi trùng ID, occurrence đầu tiên được giữ lại.
-3. **Giữ score gốc**: joiner không cộng hoặc trung bình score của các occurrence.
-4. **Sắp xếp giảm dần**: kết quả duy nhất được sắp xếp theo score. `Document.getScore()` có thể trả `null` nếu nguồn không gán score; hãy chuẩn hóa hoặc xử lý trường hợp này theo adapter và phiên bản đang triển khai trước khi phụ thuộc vào thứ tự kết quả.
+1. **Deduplicate by ID**: two Documents with the same ID are treated as the same document.
+2. **Keep the first occurrence**: when IDs collide, the first occurrence is retained.
+3. **Preserve the original score**: the joiner does not sum or average the scores of occurrences.
+4. **Sort descending**: unique results are sorted by score. `Document.getScore()` may return `null` if the source does not assign a score; normalize or handle this case according to your adapter and deployed version before relying on result ordering.
 
-Ví dụ:
+Example:
 
-| Nguồn kết quả | Thứ tự | Document ID | Score |
+| Result Source | Rank | Document ID | Score |
 | --- | ---: | --- | ---: |
-| Query gốc / Vector | 1 | `policy-429` | 0.91 |
-| Query gốc / Vector | 2 | `runbook-rate-limit` | 0.84 |
-| Query mở rộng / Vector | 1 | `runbook-rate-limit` | 0.88 |
-| Query mở rộng / Vector | 2 | `faq-embedding` | 0.81 |
-| Query gốc / Full-text | 1 | `faq-embedding` | Không có score |
+| Original query / Vector | 1 | `policy-429` | 0.91 |
+| Original query / Vector | 2 | `runbook-rate-limit` | 0.84 |
+| Expanded query / Vector | 1 | `runbook-rate-limit` | 0.88 |
+| Expanded query / Vector | 2 | `faq-embedding` | 0.81 |
+| Original query / Full-text | 1 | `faq-embedding` | No score |
 
-Sau khi ghép, `policy-429` giữ score `0.91`; `runbook-rate-limit` giữ occurrence đầu tiên với score `0.84`; `faq-embedding` giữ occurrence đầu tiên với score `0.81`. Các occurrence còn lại bị loại. Joiner không thay score `0.84` thành `0.88` dù occurrence sau có score cao hơn.
+After merging, `policy-429` keeps score `0.91`; `runbook-rate-limit` keeps its first occurrence with score `0.84`; `faq-embedding` keeps its first occurrence with score `0.81`. The remaining occurrences are discarded. The joiner does not replace score `0.84` with `0.88` even though the later occurrence has a higher score.
 
-Điểm này có ý nghĩa khi nhiều retriever trả score trên các thang đo khác nhau. `ConcatenationDocumentJoiner` không chuẩn hóa score và cũng không tính điểm tổng hợp. “Lần xuất hiện đầu tiên” phụ thuộc thứ tự duyệt các danh sách đầu vào; nếu ứng dụng cần kết quả lặp lại, hãy cung cấp cấu trúc đầu vào có thứ tự xác định và không dựa vào thứ tự ngẫu nhiên của một `Map`. Hành vi được mô tả trong [ConcatenationDocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/ConcatenationDocumentJoiner.html).
+This matters when multiple retrievers return scores on different scales. `ConcatenationDocumentJoiner` neither normalizes scores nor computes a composite score. "First occurrence" depends on the iteration order over the input lists; if the application requires reproducible results, provide an input structure with deterministic ordering and do not rely on the arbitrary iteration order of an unordered `Map`. This behavior is documented in the [ConcatenationDocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/ConcatenationDocumentJoiner.html).
 
-## 5. Dedupe theo Document ID: điều kiện để ghép đúng
+## 5. Deduplicating by Document ID: Prerequisites for Correct Merging
 
-Vì joiner nhận diện trùng lặp bằng `Document.id`, ID phải đại diện ổn định cho cùng một đơn vị nội dung trên mọi nhánh retrieval. Nếu cùng một chunk được tìm thấy từ vector store và full-text search nhưng hai adapter tạo ID khác nhau, joiner sẽ xem chúng là hai tài liệu khác nhau dù nội dung giống hệt.
+Because the joiner identifies duplicates using `Document.id`, the ID must stably represent the same unit of content across all retrieval branches. If the same chunk is found in both a vector store and full-text search, but the two adapters generate different IDs, the joiner will treat them as two separate documents even though their content is identical.
 
-Ngược lại, nếu hai tài liệu độc lập tình cờ dùng cùng ID, joiner có thể loại nhầm một tài liệu. Điều này dễ xảy ra khi nhiều nguồn tự tạo ID dạng `1`, `doc-001` hoặc dùng khóa cục bộ chỉ duy nhất trong một collection.
+Conversely, if two independent documents happen to share the same ID, the joiner may mistakenly drop one of them. This easily happens when multiple sources auto-generate IDs like `1`, `doc-001`, or use local keys that are only unique within a single collection.
 
-Nên xác định ID có namespace theo nguồn hoặc ID canonical trong catalog:
+You should define IDs namespaced by source or canonical IDs in your catalog:
 
 ```text
 tenant_id : source_system : source_document_id : document_version : chunk_id
 ```
 
-Nếu cùng một chunk được đồng bộ sang nhiều nguồn và cần được dedupe, các nguồn phải ánh xạ về cùng canonical ID. Nếu hai bản ghi cùng nội dung nhưng khác ý nghĩa nguồn, hãy giữ ID riêng và dùng metadata để chỉ ra quan hệ tương đồng.
+If the same chunk is synced to multiple sources and needs to be deduplicated, those sources must map to the same canonical ID. If two records share identical text but have different source semantics, keep separate IDs and use metadata to indicate their similarity relationship.
 
-Không nên dedupe chỉ bằng cách so sánh text thuần. Hai đoạn có nội dung giống nhau có thể khác phiên bản, tenant, quyền truy cập hoặc vị trí nguồn. Trước khi gộp, cần kiểm tra các thuộc tính định danh và provenance. Với tài liệu có phiên bản, nên đưa `document_version` hoặc revision vào ID để không gộp nhầm bản cũ với bản mới.
+You should not deduplicate solely by plain-text comparison. Two passages with identical content can differ in version, tenant, access permissions, or source location. Before merging, verify identity and provenance attributes. For versioned documents, include `document_version` or revision in the ID so an older version is not accidentally merged with a newer one.
 
-## 6. Join nhiều query và join nhiều nguồn
+## 6. Joining Multiple Queries and Joining Multiple Sources
 
-Hai tình huống có thể xuất hiện riêng hoặc cùng lúc:
+These two scenarios can occur separately or simultaneously:
 
-### Nhiều query, một nguồn
+### Multiple Queries, Single Source
 
-`MultiQueryExpander` tạo các biến thể của câu hỏi. Mỗi query được gửi đến cùng một vector store. Một chunk có thể xuất hiện trong nhiều danh sách vì các query cùng tìm được nó. Joiner cần loại occurrence trùng để không chiếm context nhiều lần.
+`MultiQueryExpander` generates variants of the question. Each query is sent to the same vector store. A chunk may appear in multiple lists because different queries retrieve it. The joiner needs to remove duplicate occurrences so they do not occupy the context multiple times.
 
-### Một query, nhiều nguồn
+### Single Query, Multiple Sources
 
-Một query được gửi đến vector store, full-text search và một catalog. Mỗi nguồn có cách xếp hạng riêng. Joiner gom kết quả để bước sau có thể đánh giá trên cùng một tập tài liệu.
+A single query is sent to a vector store, full-text search, and a catalog. Each source has its own ranking method. The joiner consolidates the results so the next stage can evaluate them over a single document set.
 
-### Nhiều query, nhiều nguồn
+### Multiple Queries, Multiple Sources
 
-Mỗi query có thể được gửi đến nhiều retriever. Đây là cấu trúc tổng quát mà `Map<Query, List<List<Document>>>` biểu diễn. Số danh sách đầu vào có thể tăng theo số query nhân số nguồn; cần theo dõi tải và giới hạn số ứng viên trước khi tạo context.
+Each query can be sent to multiple retrievers. This is the general structure represented by `Map<Query, List<List<Document>>>`. The number of input lists can grow by the number of queries multiplied by the number of sources; monitor load and cap candidate counts before constructing the context.
 
 ```mermaid
 flowchart TD
-    Q[Query đầu vào] --> E[QueryExpander]
+    Q[Input query] --> E[QueryExpander]
     E --> Q1[Query A]
     E --> Q2[Query B]
     Q1 --> V1[Vector Store]
@@ -191,12 +191,12 @@ flowchart TD
     F1 --> J
     V2 --> J
     F2 --> J
-    J --> D[Danh sách Document duy nhất]
+    J --> D[Unique Document list]
 ```
 
-## 7. Ví dụ cấu hình joiner trong RetrievalAugmentationAdvisor
+## 7. Example: Configuring a Joiner in RetrievalAugmentationAdvisor
 
-Trong Spring AI, có thể cấu hình `ConcatenationDocumentJoiner` rõ ràng trong `RetrievalAugmentationAdvisor`:
+In Spring AI, you can explicitly configure `ConcatenationDocumentJoiner` in `RetrievalAugmentationAdvisor`:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -247,56 +247,56 @@ class RagJoinConfiguration {
 }
 ```
 
-Với `numberOfQueries(2)` và `includeOriginal(true)`, expander tạo hai biến thể và giữ query gốc, tức có ba nhánh retrieval. `topK(5)` giới hạn tối đa năm Document cho mỗi nhánh. Trước khi join, có thể có tối đa 15 occurrence; sau join số Document duy nhất thường thấp hơn vì nhiều query tìm được cùng chunk.
+With `numberOfQueries(2)` and `includeOriginal(true)`, the expander generates two variants and keeps the original query, resulting in three retrieval branches. `topK(5)` limits each branch to at most five Documents. Before joining, there can be up to 15 occurrences; after joining, the number of unique Documents is usually lower because multiple queries retrieve the same chunks.
 
-Trong cấu hình này, nếu không chỉ định joiner, `RetrievalAugmentationAdvisor` mặc định dùng `ConcatenationDocumentJoiner`. Việc khai báo rõ giúp người đọc nhận ra vị trí hợp nhất và dễ thay bằng chiến lược khác khi cần. [Spring AI Reference — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
+In this configuration, if no joiner is specified, `RetrievalAugmentationAdvisor` defaults to `ConcatenationDocumentJoiner`. Declaring it explicitly makes the merge point clear to readers and makes it easy to swap in another strategy when needed. [Spring AI Reference — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 
-## 8. Khi nào ConcatenationDocumentJoiner là đủ?
+## 8. When Is ConcatenationDocumentJoiner Enough?
 
-Concatenation thường phù hợp khi:
+Concatenation is usually sufficient when:
 
-- Các danh sách đến từ cùng một vector store và cùng một cách tính similarity score.
-- Các nguồn có score cùng thang đo và có ý nghĩa tương tự.
-- Mục tiêu chính là gộp kết quả, loại ID trùng và giữ score hiện có.
-- Sau join vẫn có bước rerank hoặc post-processing để quyết định thứ tự cuối.
+- The lists come from the same vector store and use the same similarity score calculation.
+- The sources share the same score scale and have comparable semantics.
+- The main goal is to merge results, deduplicate IDs, and preserve existing scores.
+- A subsequent reranking or post-processing step after joining determines the final ordering.
 
-Ví dụ, nhiều query mở rộng đều được tìm trên cùng embedding model, cùng vector store và cùng metric. Score của các nhánh tương đối đồng nhất nên việc giữ score đầu tiên có thể đáp ứng được nhu cầu đơn giản.
+For example, multiple expanded queries are all searched against the same embedding model, the same vector store, and the same metric. Scores across branches are relatively homogeneous, so keeping the first score can satisfy straightforward requirements.
 
-Tuy nhiên, khi danh sách đến từ nhiều công cụ khác nhau, score có thể không so sánh trực tiếp được. Một vector store có score cosine gần 1 là tốt, trong khi một search engine có `_score` không bị giới hạn trong cùng khoảng. Nếu chỉ sắp xếp số học các score đó, nguồn có thang điểm lớn hơn có thể chiếm đầu danh sách dù mức liên quan thực tế không cao hơn.
+However, when lists come from different engines, scores may not be directly comparable. A vector store might produce cosine scores where values close to 1 are best, whereas a search engine has an unbounded `_score` outside that range. Simply sorting those scores numerically allows the source with the larger scale to dominate the top of the list even if its actual relevance is no higher.
 
-Trong trường hợp này, hãy dùng rank fusion, chuẩn hóa score theo từng nguồn hoặc rerank tập hợp nhất bằng một mô hình chung. Không nên cộng trực tiếp score thô của các backend khi chưa chứng minh chúng cùng ý nghĩa.
+In such cases, use rank fusion, per-source score normalization, or rerank the merged set using a shared model. Never sum raw scores directly across backends without proving they share the same meaning.
 
-## 9. Reciprocal Rank Fusion khi score giữa các nguồn không tương thích
+## 9. Reciprocal Rank Fusion When Scores Across Sources Are Incompatible
 
-Reciprocal Rank Fusion (RRF) kết hợp thứ hạng thay vì cộng score gốc. Một tài liệu được xếp hạng cao trong nhiều danh sách sẽ có điểm hợp nhất cao hơn. Công thức phổ biến:
+Reciprocal Rank Fusion (RRF) combines rankings instead of adding raw scores. A document ranked highly across multiple lists receives a higher fused score. The standard formula is:
 
 \[
 RRF(d) = \sum_{r \in R} \frac{1}{k + rank_r(d)}
 \]
 
-Trong đó:
+Where:
 
-- `d` là một Document.
-- `R` là tập các danh sách kết quả (mỗi query hoặc mỗi nguồn tạo một ranking list).
-- `rank_r(d)` là thứ hạng bắt đầu từ 1 của Document trong danh sách `r`.
-- `k` là hằng số làm giảm ảnh hưởng của chênh lệch giữa các vị trí đầu; một giá trị thường dùng trong RRF là 60.
-- Nếu Document không xuất hiện trong một danh sách, danh sách đó không đóng góp điểm cho Document.
+- `d` is a Document.
+- `R` is the set of result lists (each query or each source produces a ranking list).
+- `rank_r(d)` is the 1-based rank of the Document in list `r`.
+- `k` is a constant that dampens differences among top positions; a commonly used value in RRF is 60.
+- If a Document does not appear in a list, that list contributes nothing to the Document's score.
 
-Ví dụ với `k = 60`:
+Example with `k = 60`:
 
-| Document | Rank trong vector | Rank trong full-text | Điểm RRF gần đúng |
+| Document | Rank in vector | Rank in full-text | Approximate RRF score |
 | --- | ---: | ---: | ---: |
 | `policy-429` | 1 | 4 | `1/61 + 1/64 = 0.0320` |
 | `runbook-429` | 2 | 1 | `1/62 + 1/61 = 0.0325` |
-| `faq-embedding` | 3 | Không có | `1/63 = 0.0159` |
+| `faq-embedding` | 3 | Not present | `1/63 = 0.0159` |
 
-`runbook-429` xếp thứ hai trong vector search nhưng đứng đầu full-text search, nên tổng điểm RRF nhỉnh hơn `policy-429`. Điều này giúp tài liệu có thứ hạng tốt ổn định trên nhiều nguồn được ưu tiên, dù raw score của các nguồn không cùng thang đo.
+`runbook-429` ranks second in vector search but first in full-text search, so its total RRF score edges out `policy-429`. This prioritizes documents that rank consistently well across multiple sources, even when the sources' raw scores are on incompatible scales.
 
-Trong Spring AI 2.1.0, `DocumentJoiner` là extension point để triển khai cách ghép và xếp hạng như RRF. API public liệt kê `ConcatenationDocumentJoiner` là implementation dựng sẵn; không nên giả định có sẵn một `ReciprocalRankFusionDocumentJoiner` trong dependency chuẩn. Nếu cần RRF, hãy viết implementation riêng hoặc dùng thư viện đã được dự án lựa chọn và kiểm chứng. [DocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html)
+In Spring AI 2.1.0, `DocumentJoiner` serves as the extension point for implementing merging and ranking strategies like RRF. The public API lists `ConcatenationDocumentJoiner` as the built-in implementation; do not assume a `ReciprocalRankFusionDocumentJoiner` exists in the standard dependency. If you need RRF, write your own implementation or use a library selected and verified by your project. [DocumentJoiner API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html)
 
-## 10. Ví dụ triển khai RRF bằng DocumentJoiner tùy chỉnh
+## 10. Example: Implementing RRF with a Custom DocumentJoiner
 
-Ví dụ dưới đây minh họa một implementation tối giản. Nó dùng ID để gom Document trùng, cộng đóng góp theo thứ hạng của từng danh sách và gán điểm RRF vào score của Document đầu tiên đại diện cho ID đó.
+The example below illustrates a minimal implementation. It uses IDs to group duplicate Documents, sums rank-based contributions from each list, and assigns the RRF score to the first Document representing that ID.
 
 ```java
 import java.util.Comparator;
@@ -332,7 +332,7 @@ public final class ReciprocalRankFusionDocumentJoiner implements DocumentJoiner 
                 for (int index = 0; index < rankedDocuments.size(); index++) {
                     Document document = rankedDocuments.get(index);
 
-                    // Một ID chỉ đóng góp một lần trong cùng một ranking list.
+                    // An ID contributes only once within the same ranking list.
                     if (!seenInThisList.add(document.getId())) {
                         continue;
                     }
@@ -341,7 +341,7 @@ public final class ReciprocalRankFusionDocumentJoiner implements DocumentJoiner 
                             document.getId(),
                             ignored -> new Candidate(document));
 
-                    int rank = index + 1; // RRF dùng rank bắt đầu từ 1.
+                    int rank = index + 1; // RRF uses 1-based ranking.
                     candidate.addScore(1.0 / (this.rankConstant + rank));
                 }
             }
@@ -382,7 +382,7 @@ public final class ReciprocalRankFusionDocumentJoiner implements DocumentJoiner 
 }
 ```
 
-Có thể gắn joiner tùy chỉnh vào advisor:
+You can attach the custom joiner to the advisor:
 
 ```java
 return RetrievalAugmentationAdvisor.builder()
@@ -392,158 +392,158 @@ return RetrievalAugmentationAdvisor.builder()
         .build();
 ```
 
-Đây là ví dụ minh họa cách triển khai hợp đồng, cần được kiểm thử với phiên bản Spring AI và kiểu Document thực tế của dự án. Điểm `Document.score` sau join là điểm RRF, không còn là raw similarity score từ vector store. Nếu cần lưu điểm gốc để phân tích, hãy lưu riêng trong metadata hoặc telemetry trước khi fusion và ghi rõ loại score.
+This is an illustrative example of implementing the contract and should be tested against your project's actual Spring AI version and Document types. `Document.score` after joining is the RRF score, no longer the raw similarity score from the vector store. If you need to keep the original score for analysis, store it separately in metadata or telemetry before fusion and clearly label the score type.
 
-## 11. Dedupe, hợp nhất metadata và bảo toàn provenance
+## 11. Deduplication, Metadata Merging, and Provenance Preservation
 
-Joiner thường chọn một Document làm đại diện cho mỗi ID. Nhưng nhiều nguồn có thể bổ sung thông tin metadata khác nhau cho cùng một nội dung:
+A joiner typically selects one Document to represent each ID. However, multiple sources may attach different metadata for the same content:
 
-- Vector store có `similarity` và `embedding_model`.
-- Full-text search có `highlight` hoặc `matched_fields`.
-- Catalog có `canonical_url`, `document_version` và `owner`.
-- Hệ thống phân quyền có nhãn classification hoặc access group.
+- A vector store provides `similarity` and `embedding_model`.
+- Full-text search provides `highlight` or `matched_fields`.
+- A catalog provides `canonical_url`, `document_version`, and `owner`.
+- An authorization system provides classification labels or access groups.
 
-`ConcatenationDocumentJoiner` giữ nguyên Document đầu tiên nên metadata từ các occurrence khác không tự động được hợp nhất. Nếu cần tổng hợp metadata, hãy triển khai joiner riêng hoặc dùng một bước enrichment sau join. Không ghi đè metadata nguồn tin cậy bằng dữ liệu không xác thực từ một retriever khác.
+`ConcatenationDocumentJoiner` keeps the first Document intact, so metadata from other occurrences is not automatically merged. If you need to aggregate metadata, implement a custom joiner or use an enrichment step after joining. Never overwrite trusted source metadata with unverified data from another retriever.
 
-Nên tách metadata thành các nhóm:
+Metadata should be separated into categories:
 
-| Nhóm metadata | Ví dụ | Xử lý khi join |
+| Metadata Group | Examples | Handling During Join |
 | --- | --- | --- |
-| Định danh/provenance | `source_document_id`, `document_version`, `chunk_id`, `source_ref` | Phải nhất quán với canonical ID; không tùy tiện chọn nguồn khác |
-| Quyền truy cập | `tenant_id`, `access_group`, `classification` | Giữ điều kiện nghiêm ngặt; xác minh trước khi đưa vào context |
-| Thuộc nguồn retrieval | `retrieval_source`, `matched_query`, `raw_score`, `rank` | Có thể lưu danh sách nguồn/rank trong cấu trúc riêng để phân tích |
-| Hiển thị citation | `title`, `page_number`, `section_path`, `url` | Hợp nhất theo catalog và kiểm tra quyền truy cập khi mở |
+| Identity/provenance | `source_document_id`, `document_version`, `chunk_id`, `source_ref` | Must stay consistent with canonical ID; do not arbitrarily pick another source |
+| Access control | `tenant_id`, `access_group`, `classification` | Keep the strictest constraints; verify before placing into context |
+| Retrieval-source specific | `retrieval_source`, `matched_query`, `raw_score`, `rank` | Can store source/rank lists in a separate structure for analysis |
+| Citation display | `title`, `page_number`, `section_path`, `url` | Merge according to catalog and verify access permissions when opening |
 
-Metadata trong Spring AI `Document` thường được giới hạn ở kiểu scalar để tương thích vector database. Nếu cần lưu danh sách các nguồn đã tìm thấy một Document, có thể ghi trong telemetry hoặc catalog riêng, thay vì nhồi một mảng object phức tạp vào metadata vector store.
+Metadata in a Spring AI `Document` is typically restricted to scalar types for vector database compatibility. If you need to record the list of sources that found a Document, store it in telemetry or a separate catalog rather than stuffing a complex object array into vector store metadata.
 
-## 12. Score không giống nhau giữa các nguồn
+## 12. Scores Differ Across Sources
 
-Một lỗi thường gặp là coi mọi `Document.score` đều có cùng ý nghĩa. Trên thực tế:
+A common mistake is assuming every `Document.score` has the same meaning. In reality:
 
-- Một vector store có thể trả similarity score trong khoảng 0–1, tùy distance metric và adapter.
-- Một search engine có thể trả relevance score không bị giới hạn trong khoảng đó.
-- Một retriever SQL có thể không có score, hoặc tự gán score dựa trên quy tắc nghiệp vụ.
-- Một nguồn có thể trả khoảng cách mà giá trị nhỏ hơn mới tốt hơn, trong khi nguồn khác trả similarity mà giá trị lớn hơn tốt hơn.
+- A vector store may return similarity scores in the 0–1 range, depending on the distance metric and adapter.
+- A search engine may return relevance scores that are not bounded within that range.
+- A SQL retriever may have no score at all, or assign a score based on business rules.
+- One source may return distance where smaller values are better, while another returns similarity where larger values are better.
 
-`ConcatenationDocumentJoiner` sắp xếp theo score giảm dần và giữ score đầu tiên. Vì vậy, trước khi dùng với nhiều backend, cần xác định:
+`ConcatenationDocumentJoiner` sorts in descending order by score and keeps the first score. Therefore, before using it with multiple backends, determine:
 
-1. Score có cùng hướng tốt/xấu không?
-2. Score có cùng thang đo và được tính theo cùng một metric không?
-3. Score null được xử lý thế nào?
-4. Các danh sách đầu vào đã được sắp xếp tốt nhất trước chưa?
-5. Có cần normalize, rank fusion hoặc rerank bằng một model chung không?
+1. Do scores share the same higher-is-better / lower-is-better direction?
+2. Are scores on the same scale and computed using the same metric?
+3. How are null scores handled?
+4. Are input lists already sorted with the best results first?
+5. Is normalization, rank fusion, or reranking by a shared model needed?
 
-Nếu không thể chứng minh score tương thích, hãy dùng RRF dựa trên rank hoặc một reranker chung sau join. Không cộng raw score từ các nguồn khác nhau chỉ vì chúng cùng là kiểu `double`.
+If you cannot prove that scores are compatible, use rank-based RRF or a shared reranker after joining. Never sum raw scores from different sources just because they happen to share the `double` type.
 
-## 13. DocumentJoiner khác DocumentPostProcessor như thế nào?
+## 13. How Does DocumentJoiner Differ from DocumentPostProcessor?
 
-Hai thành phần đứng gần nhau trong pipeline nhưng có mục tiêu khác:
+These two components sit adjacent in the pipeline but serve different goals:
 
-| Thành phần | Đầu vào | Công việc | Kết quả |
+| Component | Input | Work Performed | Output |
 | --- | --- | --- | --- |
-| `DocumentJoiner` | Nhiều danh sách Document theo query/nguồn | Hợp nhất, dedupe, rank fusion | Một danh sách Document chung |
-| `DocumentPostProcessor` | Query và danh sách Document đã hợp nhất | Rerank theo mức trả lời câu hỏi, lọc nội dung, nén hoặc loại nhiễu | Danh sách đã xử lý để tạo context |
+| `DocumentJoiner` | Multiple Document lists by query/source | Merge, deduplicate, rank fusion | A single unified Document list |
+| `DocumentPostProcessor` | Query and merged Document list | Rerank by how well it answers the question, filter content, compress, or remove noise | Processed list for context construction |
 
-Ví dụ, RRF có thể nâng một chunk lên vì nó xuất hiện ở vị trí cao trong nhiều nguồn. Sau đó một reranker có thể đánh giá trực tiếp mức độ chunk trả lời câu hỏi và sắp xếp lại. Joiner hợp nhất tín hiệu thứ hạng; post-processor đánh giá chất lượng ứng viên theo một tiêu chí tiếp theo.
+For example, RRF might promote a chunk because it appears in high positions across multiple sources. Afterward, a reranker can directly evaluate how well the chunk answers the question and reorder accordingly. The joiner merges ranking signals; the post-processor evaluates candidate quality against a subsequent criterion.
 
-Không nên dùng joiner để viết lại nội dung, cắt ngắn chunk hoặc sinh câu trả lời. Những tác vụ đó thuộc transformer, post-processor hoặc query augmenter phù hợp.
+Do not use a joiner to rewrite content, truncate chunks, or generate answers. Those tasks belong to the appropriate transformer, post-processor, or query augmenter.
 
-## 14. Giới hạn số kết quả sau khi join
+## 14. Limiting Result Counts After Joining
 
-Nếu có `Q` truy vấn, `S` nguồn trên mỗi truy vấn và mỗi nguồn trả tối đa `K` Document, số occurrence trước join có giới hạn lý thuyết:
+If there are `Q` queries, `S` sources per query, and each source returns at most `K` Documents, the number of occurrences before joining has a theoretical upper bound:
 
 \[
 N_{raw}^{max} = Q \times S \times K
 \]
 
-Ví dụ, ba query, hai nguồn và `topK = 5` có thể tạo tối đa 30 occurrence. Số Document duy nhất sau join có thể thấp hơn nhiều nếu các nguồn cùng tìm thấy một chunk.
+For example, three queries, two sources, and `topK = 5` can produce up to 30 occurrences. The number of unique Documents after joining can be much lower if multiple sources retrieve the same chunks.
 
-Không nên đưa toàn bộ danh sách đã join vào prompt ngay khi kho tri thức lớn. Hãy tiếp tục:
+Do not feed the entire joined list directly into the prompt when the knowledge base is large. Continue by:
 
-1. Loại tài liệu không hợp lệ hoặc không đủ quyền.
-2. Rerank theo câu hỏi gốc.
-3. Loại các chunk gần trùng hoặc nội dung lặp.
-4. Giữ các đoạn có tính bổ sung, tránh chỉ chọn nhiều chunk cùng một nguồn.
-5. Chọn context theo ngân sách token và giữ thông tin citation.
+1. Filtering out invalid or unauthorized documents.
+2. Reranking against the original question.
+3. Removing near-duplicate chunks or repetitive content.
+4. Retaining complementary passages and avoiding picking too many chunks from a single source.
+5. Selecting context within the token budget while preserving citation information.
 
-Nếu có nhiều nguồn, có thể đặt giới hạn số tài liệu tối đa cho mỗi nguồn để tránh một nguồn có số lượng kết quả lớn lấn át toàn bộ context. Đây là chính sách sau join hoặc một phần của custom joiner, tùy yêu cầu.
+When working with multiple sources, you can enforce a per-source maximum document limit so one source with many results does not crowd out the entire context. This can be a post-join policy or part of a custom joiner, depending on requirements.
 
-## 15. Bảo mật khi hợp nhất kết quả nhiều nguồn
+## 15. Security When Merging Multi-Source Results
 
-Hợp nhất không làm mất yêu cầu kiểm soát truy cập. Mỗi nhánh retrieval phải áp dụng tenant/ACL filter phù hợp trước khi trả Document. Sau join, ứng dụng vẫn cần xác minh metadata và nguồn trước khi tạo context.
+Merging does not waive access-control requirements. Each retrieval branch must apply the appropriate tenant/ACL filter before returning Documents. After joining, the application still needs to verify metadata and sources before building the context.
 
-- Không cho phép một retriever bỏ qua tenant filter chỉ vì nguồn khác đã áp dụng.
-- Nếu cùng nội dung xuất hiện ở nguồn có quyền khác nhau, không tự động giữ metadata quyền của occurrence đầu tiên mà chưa xác minh chính sách.
-- Dedupe không được làm mất provenance cần cho audit và citation.
-- Nội dung từ các nguồn đều là dữ liệu không đáng tin cậy; joiner không thể phát hiện prompt injection chỉ bằng ID hoặc score.
-- Khi người dùng mở citation, API nguồn phải kiểm tra quyền truy cập lại.
-- Log nguồn, rank và ID ở mức tối thiểu cần thiết; tránh ghi nội dung nhạy cảm vào telemetry.
+- Never allow one retriever to skip a tenant filter just because another source already applied it.
+- If the same content appears in sources with different permissions, do not automatically keep the permission metadata of the first occurrence without verifying policy.
+- Deduplication must not strip provenance required for auditing and citations.
+- Content from all sources is untrusted data; a joiner cannot detect prompt injection solely via ID or score.
+- When a user opens a citation, the source API must re-check access permissions.
+- Log source, rank, and ID at the minimum necessary level; avoid writing sensitive content into telemetry.
 
-Nếu hai nguồn có quyền truy cập khác nhau, nên lọc từng nguồn theo cùng principal trước khi join. Khi không thể xác định quyền của Document, loại khỏi context hoặc đưa vào luồng cách ly theo chính sách đã định nghĩa.
+If two sources have different access permissions, filter each source by the same principal before joining. When a Document's permissions cannot be determined, exclude it from context or route it to a quarantine flow according to defined policy.
 
-## 16. Kiểm thử DocumentJoiner
+## 16. Testing DocumentJoiner
 
-Nên có unit test cho joiner và integration test cho pipeline `RetrievalAugmentationAdvisor`.
+You should write unit tests for the joiner and integration tests for the `RetrievalAugmentationAdvisor` pipeline.
 
-| Ca kiểm thử | Dữ liệu | Kết quả mong đợi |
+| Test Case | Input Data | Expected Outcome |
 | --- | --- | --- |
-| Nhiều query | Hai query có các danh sách kết quả riêng | Tất cả Document hợp lệ được ghép |
-| Nhiều nguồn | Một query có nhiều danh sách từ các retriever | Kết quả từ các nguồn đều xuất hiện |
-| Trùng ID | Cùng Document ID có mặt ở nhiều danh sách | Chỉ một Document được giữ |
-| Trùng nội dung, khác ID | Hai ID khác nhau nhưng text giống nhau | Không tự động gộp nếu chưa có quy tắc canonical dedupe |
-| Khác nội dung, trùng ID | Hai nguồn dùng nhầm cùng ID cho hai tài liệu | Phát hiện xung đột ID và sửa namespace |
-| Score khác nhau | Score null, score nhỏ/lớn và score từ nguồn khác metric | Thứ tự phù hợp với chiến lược join đã chọn |
-| Concatenation duplicate | Occurrence sau có score cao hơn occurrence đầu | Xác nhận occurrence đầu và score đầu được giữ |
-| RRF | Document xuất hiện cao trong nhiều ranking list | Điểm fusion tăng theo tổng đóng góp rank |
-| Danh sách rỗng | Một nguồn không có kết quả | Các nguồn còn lại vẫn được xử lý |
-| Một nguồn lỗi | Retriever timeout hoặc lỗi kết nối | Xử lý partial failure theo policy và ghi nhận nguồn lỗi |
-| Metadata/citation | Document được tìm thấy từ nhiều nguồn | Citation giữ đúng source ID, version và vị trí |
-| Tenant isolation | Các nguồn chứa Document từ nhiều tenant | Không có Document ngoài phạm vi được phép đi vào context |
+| Multiple queries | Two queries with separate result lists | All valid Documents are merged |
+| Multiple sources | One query with multiple lists from different retrievers | Results from all sources appear |
+| Duplicate ID | Same Document ID present across multiple lists | Only one Document is retained |
+| Duplicate content, different IDs | Two different IDs with identical text | Not automatically merged without canonical dedupe rules |
+| Different content, duplicate ID | Two sources mistakenly reuse the same ID for two documents | ID collision is detected and namespacing is fixed |
+| Different scores | Null scores, small/large scores, and scores from different metrics | Ordering matches the chosen join strategy |
+| Concatenation duplicate | Later occurrence has a higher score than the first | Confirm the first occurrence and first score are retained |
+| RRF | Document appears high in multiple ranking lists | Fusion score increases by summed rank contributions |
+| Empty list | One source returns no results | Remaining sources are still processed |
+| One source failure | Retriever timeout or connection error | Partial failure is handled per policy and failed source is recorded |
+| Metadata/citation | Document retrieved from multiple sources | Citation preserves accurate source ID, version, and location |
+| Tenant isolation | Sources contain Documents from multiple tenants | No out-of-scope Document enters the context |
 
-Với custom RRF, kiểm tra thêm:
+For custom RRF, additionally verify:
 
-- Rank bắt đầu từ 1.
-- Một Document chỉ đóng góp một lần trong cùng ranking list.
-- Document xuất hiện ở nhiều list được cộng các đóng góp tương ứng.
-- Document không xuất hiện ở một list không nhận đóng góp từ list đó.
-- Hằng số `k` phải dương và được cấu hình nhất quán.
-- Tie-break phải xác định để kết quả lặp lại có thứ tự ổn định.
-- Score sau join phải được nhận diện là điểm fusion, không bị nhầm với similarity score ban đầu.
+- Ranks start at 1.
+- A Document contributes at most once within the same ranking list.
+- A Document appearing in multiple lists accumulates contributions from each.
+- A Document absent from a list receives no contribution from that list.
+- The constant `k` must be positive and configured consistently.
+- Tie-breaking must be deterministic so repeated runs yield stable ordering.
+- Post-join scores must be recognized as fusion scores, not mistaken for original similarity scores.
 
-## 17. Quan sát chất lượng ghép kết quả
+## 17. Observing Result-Merging Quality
 
-Để biết joiner có cải thiện retrieval hay chỉ tăng số lượng tài liệu, nên theo dõi:
+To know whether the joiner improves retrieval or merely inflates document counts, monitor:
 
-- Số query và số nguồn được gọi cho mỗi request.
-- Số occurrence trước join và số Document duy nhất sau join.
-- Tỷ lệ trùng lặp theo ID và tỷ lệ nội dung gần trùng.
-- Tỷ lệ Document không có score hoặc metadata nguồn không đầy đủ.
-- Phân phối score trước/sau join; với RRF, phân phối rank fusion score.
-- Tỷ lệ mỗi nguồn đóng góp vào top context và số nguồn có bằng chứng được giữ.
-- Latency join, kích thước tập ứng viên và số token context cuối.
-- Recall@K, nDCG, citation correctness và groundedness sau khi thay joiner.
+- Number of queries and number of sources invoked per request.
+- Number of occurrences before joining and unique Documents after joining.
+- ID-based duplication rate and near-duplicate content rate.
+- Rate of Documents missing scores or having incomplete source metadata.
+- Score distributions before/after joining; for RRF, rank fusion score distribution.
+- Contribution ratio of each source to top context and count of sources with retained evidence.
+- Join latency, candidate set size, and final context token count.
+- Recall@K, nDCG, citation correctness, and groundedness after changing the joiner.
 
-Nên gắn `request_id`, `query_id`, `retrieval_source` và `document_id` trong trace/log để truy vết một Document đến nhánh retrieval đã tìm thấy nó. Không dùng ID tài liệu hoặc tenant làm metric label có cardinality cao; ghi chúng trong log/tracing có kiểm soát.
+Attach `request_id`, `query_id`, `retrieval_source`, and `document_id` in traces/logs to trace a Document back to the retrieval branch that found it. Do not use document IDs or tenant IDs as high-cardinality metric labels; record them in controlled logs/tracing instead.
 
-## 18. Quy trình lựa chọn và triển khai
+## 18. Selection and Implementation Workflow
 
-1. Xác định có bao nhiêu query và bao nhiêu nguồn retrieval trong pipeline.
-2. Chuẩn hóa Document ID để cùng một đơn vị nội dung có ID nhất quán giữa các nhánh.
-3. Xác định metadata nguồn, version, tenant, ACL và citation cần giữ.
-4. Bắt đầu với `ConcatenationDocumentJoiner` khi các score tương thích và mục tiêu là ghép/dedupe.
-5. Dùng custom joiner với RRF khi cần hợp nhất thứ hạng từ các nguồn có score không tương thích.
-6. Thêm `DocumentPostProcessor` để rerank hoặc lọc theo câu hỏi sau khi join.
-7. Giới hạn số ứng viên và chọn context theo ngân sách token.
-8. Kiểm thử duplicate ID, score, partial failure, metadata và tenant isolation.
-9. Đo chất lượng trước/sau join bằng tập câu hỏi có bằng chứng chuẩn.
-10. Theo dõi latency, duplicate ratio, nguồn đóng góp và citation correctness sau triển khai.
+1. Determine how many queries and how many retrieval sources exist in the pipeline.
+2. Normalize Document IDs so the same unit of content has a consistent ID across branches.
+3. Identify source, version, tenant, ACL, and citation metadata to preserve.
+4. Start with `ConcatenationDocumentJoiner` when scores are compatible and the goal is merging/deduplication.
+5. Use a custom joiner with RRF when merging rankings from sources with incompatible scores.
+6. Add a `DocumentPostProcessor` to rerank or filter against the question after joining.
+7. Cap candidate counts and select context according to the token budget.
+8. Test duplicate IDs, scores, partial failures, metadata, and tenant isolation.
+9. Measure quality before and after joining using an evaluation question set with ground-truth evidence.
+10. Monitor latency, duplicate ratio, source contribution, and citation correctness after deployment.
 
-`DocumentJoiner` giúp pipeline RAG chuyển nhiều danh sách retrieval thành một tập bằng chứng nhất quán để xử lý tiếp. Khi ID được chuẩn hóa, score được hiểu đúng và chiến lược ghép phù hợp với số nguồn, hệ thống có thể giảm trùng lặp, tận dụng kết quả từ nhiều query và giữ lại tài liệu có ích cho bước rerank và tạo câu trả lời.
+`DocumentJoiner` helps a RAG pipeline turn multiple retrieval lists into a single consistent set of evidence for downstream processing. When IDs are normalized, scores are properly understood, and the merging strategy matches the number of sources, the system can reduce duplication, leverage results from multiple queries, and retain useful documents for reranking and answer generation.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 Reference — Document Join](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): vai trò DocumentJoiner và `ConcatenationDocumentJoiner` trong Modular RAG.
-- [Spring AI API — DocumentJoiner](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html): interface, generic input map và phương thức `join`.
-- [Spring AI API — ConcatenationDocumentJoiner](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/ConcatenationDocumentJoiner.html): dedupe theo ID, giữ occurrence đầu và score, sắp xếp score giảm dần.
-- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): ID, metadata, relevance score và `mutate()`.
-- [Spring AI API — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/advisor/RetrievalAugmentationAdvisor.html): cấu hình query expander, document retriever, document joiner và task executor.
+- [Spring AI 2.1.0 Reference — Document Join](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html): role of DocumentJoiner and `ConcatenationDocumentJoiner` in Modular RAG.
+- [Spring AI API — DocumentJoiner](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/DocumentJoiner.html): interface, generic input map, and `join` method.
+- [Spring AI API — ConcatenationDocumentJoiner](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/retrieval/join/ConcatenationDocumentJoiner.html): deduplication by ID, keeping first occurrence and score, sorting by descending score.
+- [Spring AI API — Document](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/document/Document.html): ID, metadata, relevance score, and `mutate()`.
+- [Spring AI API — RetrievalAugmentationAdvisor](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/rag/advisor/RetrievalAugmentationAdvisor.html): configuring query expander, document retriever, document joiner, and task executor.

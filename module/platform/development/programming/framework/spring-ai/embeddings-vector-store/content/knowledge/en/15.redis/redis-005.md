@@ -1,267 +1,267 @@
-# Chọn số chiều, phép đo và thuật toán FLAT hoặc HNSW
+# Choosing Dimensions, Distance Metrics, and FLAT or HNSW Algorithms
 
-Khi dùng Redis làm vector store, ứng dụng cần xác định ba thành phần cốt lõi của vector index: số chiều của embeddings, phép đo khoảng cách và thuật toán tìm kiếm lân cận. Ba lựa chọn này ảnh hưởng trực tiếp đến khả năng tương thích với **EmbeddingModel**, chất lượng xếp hạng, dung lượng bộ nhớ, thời gian xây dựng index và độ trễ truy vấn.
+When using Redis as a vector store, the application must define three core components of a vector index: embedding dimensions, distance metric, and nearest-neighbor search algorithm. These three choices directly affect compatibility with **EmbeddingModel**, ranking quality, memory usage, index build time, and query latency.
 
-Trong Spring AI, **RedisVectorStore** kết nối **EmbeddingModel** với Redis Search and Query để lưu **Document** cùng vector và thực hiện similarity search. Redis hỗ trợ các metric **COSINE**, **L2**, **IP** và hai thuật toán index **FLAT**, **HNSW** trong tích hợp RedisVectorStore. Số chiều phải khớp chính xác với vector do model tạo ra; metric phải phù hợp với cách model được huấn luyện; còn FLAT hay HNSW được chọn theo quy mô dữ liệu và yêu cầu về độ chính xác, tốc độ.
+In Spring AI, **RedisVectorStore** connects **EmbeddingModel** with Redis Search and Query to store **Document** items alongside vectors and run similarity searches. Redis supports **COSINE**, **L2**, and **IP** metrics and two index algorithms, **FLAT** and **HNSW**, in the RedisVectorStore integration. The dimensions must match the vectors produced by the model exactly; the metric must match how the model was trained; and FLAT vs. HNSW is chosen based on data scale and accuracy/speed requirements.
 
-Không có cấu hình tốt nhất cho mọi ứng dụng. Cần chọn cấu hình ban đầu có cơ sở, sau đó đo bằng cùng một tập tài liệu và truy vấn đại diện.
+There is no single best configuration for every application. Choose a well-reasoned initial configuration, then measure using the same representative document set and queries.
 
-## 1. RedisVectorStore lưu và tìm kiếm vector như thế nào?
+## 1. How does RedisVectorStore store and search vectors?
 
-Redis Search and Query có thể lập chỉ mục vector cùng nội dung và metadata được lưu trong Redis Hash hoặc Redis JSON. Một vector field trong index được khai báo với kiểu dữ liệu, số chiều, metric và thuật toán tìm kiếm. Khi ứng dụng thêm **Document**, RedisVectorStore phối hợp với **EmbeddingModel** để tạo vector rồi lưu nội dung, vector và metadata theo cấu hình.
+Redis Search and Query can index vectors alongside content and metadata stored in Redis Hash or Redis JSON. A vector field in the index is declared with a data type, dimensions, metric, and search algorithm. When the application adds a **Document**, RedisVectorStore coordinates with **EmbeddingModel** to generate a vector and stores the content, vector, and metadata according to the configuration.
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
-    A["Document và metadata"] --> B["EmbeddingModel"]
-    B --> C["Vector có DIM cố định"]
+    A["Document and metadata"] --> B["EmbeddingModel"]
+    B --> C["Fixed-DIM vector"]
     A --> D["RedisVectorStore"]
     C --> D
     D --> E["Redis Hash/JSON"]
     E --> F["Redis Search vector index"]
-    Q["Câu hỏi truy vấn"] --> M["EmbeddingModel"]
-    M --> S["Vector query"]
+    Q["Query question"] --> M["EmbeddingModel"]
+    M --> S["Query vector"]
     S --> F
-    F --> R["Kết quả KNN được xếp hạng"]
+    F --> R["Ranked KNN results"]
 ~~~
 
-Vector index cần biết trước số chiều để có thể kiểm tra và so sánh vector. Khi truy vấn, vector của câu hỏi cũng phải có cùng số chiều với field được lập chỉ mục. Metric xác định cách đo độ gần nhau, còn thuật toán index quyết định cách Redis tìm các vector ứng viên.
+The vector index must know the dimension count up front in order to validate and compare vectors. When querying, the question vector must also have the same dimensions as the indexed field. The metric determines how proximity is measured, while the index algorithm determines how Redis finds candidate vectors.
 
-## 2. Chọn số chiều vector (dimensions)
+## 2. Choosing vector dimensions
 
-### 2.1. Dimensions là gì?
+### 2.1. What are dimensions?
 
-Số chiều là số phần tử số thực trong một vector embedding. Ví dụ:
+Dimensions are the number of floating-point elements in an embedding vector. Example:
 
 ~~~text
 [0.12, -0.08, 0.31, 0.44]
 ~~~
 
-Vector minh họa có bốn chiều. Nếu model tạo vector có 1.536 phần tử, field tương ứng trong Redis phải khai báo DIM 1536.
+This illustrative vector has four dimensions. If a model generates vectors with 1,536 elements, the corresponding field in Redis must declare DIM 1536.
 
-Số chiều không phải số token của văn bản, số từ trong tài liệu hay số chunk. Một văn bản ngắn và một văn bản dài có thể cùng được biểu diễn bằng vector có số chiều cố định của model.
+Dimensions are not the number of tokens in text, the number of words in a document, or the number of chunks. A short text and a long text can both be represented by vectors of the model's fixed dimension count.
 
-### 2.2. Lấy số chiều từ EmbeddingModel
+### 2.2. Getting dimensions from EmbeddingModel
 
-Ứng dụng cần xác định số chiều thực tế mà model đang tạo ra. Có thể kiểm tra từ một embedding mẫu:
+The application must determine the actual dimensions produced by the model. You can verify from a sample embedding:
 
 ~~~java
-float[] vector = embeddingModel.embed("Nội dung thử nghiệm");
+float[] vector = embeddingModel.embed("Sample content");
 int dimensions = vector.length;
 ~~~
 
-Nếu provider hoặc model hỗ trợ cấu hình kích thước đầu ra, cần dùng đúng tùy chọn đó khi tạo embeddings cho cả tài liệu và truy vấn. Không tự cắt bớt hoặc đệm thêm phần tử vào vector để ép khớp với schema Redis. Những thao tác này làm thay đổi biểu diễn mà model đã tạo và có thể phá vỡ ý nghĩa của không gian vector.
+If the provider or model supports configuring output dimensions, use that exact option when generating embeddings for both documents and queries. Do not truncate or pad vectors manually to force them to match the Redis schema. Those operations alter the representation produced by the model and can break the geometry of the vector space.
 
-Không nên mặc định model nào cũng tạo vector 1.536 chiều. Kích thước phụ thuộc model, phiên bản và tùy chọn của provider. Ví dụ 1.536 trong bài chỉ dùng để minh họa cấu hình.
+Do not assume every model outputs 1,536-dimensional vectors. Size depends on the model, version, and provider options. The 1,536 value in this article is used solely to illustrate configuration.
 
-### 2.3. DIM trong Redis phải khớp chính xác
+### 2.3. DIM in Redis must match exactly
 
-Trong Redis vector index, thuộc tính DIM là độ rộng của vector field. Vector dùng để ghi hoặc truy vấn phải có đúng số chiều này. Nếu index khai báo 1.536 nhưng model trả về 3.072 phần tử, vector không tương thích với schema.
+In a Redis vector index, the DIM attribute is the width of the vector field. Vectors used for writing or querying must have this exact dimension count. If the index declares 1,536 but the model returns 3,072 elements, the vector is incompatible with the schema.
 
-Với RedisVectorStore, tài liệu Spring AI hiện hành lưu ý một tình huống cần đặc biệt kiểm tra: bản ghi có vector sai kích thước có thể vẫn được ghi vào Redis nhưng không được lập chỉ mục, nên bản ghi tồn tại mà tìm kiếm không trả về. Chỉ số hash_indexing_failures trong FT.INFO có thể giúp phát hiện lỗi lập chỉ mục này. Vì vậy, cần kiểm tra dimensions trước khi nạp dữ liệu và theo dõi trạng thái index sau ingestion.
+With RedisVectorStore, current Spring AI documentation highlights a situation that warrants explicit checking: a record with a wrongly sized vector may still be written to Redis without being indexed, so the record exists yet searches never return it. The hash_indexing_failures metric in FT.INFO can help detect this indexing failure. Therefore, verify dimensions before loading data and monitor index status after ingestion.
 
-### 2.4. Chọn dimensions ảnh hưởng đến điều gì?
+### 2.4. What does choosing dimensions affect?
 
-Số chiều lớn hơn không tự động làm kết quả tốt hơn. Cần dùng kích thước mà model được thiết kế hoặc cấu hình để hỗ trợ. Khi model cho phép chọn nhiều kích thước đầu ra, hãy so sánh chúng trên tập truy vấn có gán nhãn.
+More dimensions do not automatically yield better results. Use the dimension size the model was designed or configured to support. When a model allows selecting multiple output sizes, compare them on a labeled query set.
 
-| Yếu tố | Khi tăng số chiều có thể xảy ra |
+| Factor | What may happen when increasing dimensions |
 |---|---|
-| Dung lượng vector | Tăng vì mỗi vector chứa nhiều phần tử hơn |
-| Dung lượng index | Tăng thêm do cấu trúc index và metadata |
-| Thời gian tính khoảng cách | Có thể tăng do phải xử lý nhiều tọa độ hơn |
-| Chất lượng retrieval | Có thể cải thiện hoặc không đổi; phải đo trên dữ liệu thực tế |
-| Chi phí lưu trữ và truyền dữ liệu | Có thể tăng theo kích thước vector |
+| Vector storage size | Increases because each vector holds more elements |
+| Index storage size | Increases further due to index structures and metadata |
+| Distance computation time | May increase due to processing more coordinates |
+| Retrieval quality | May improve or remain unchanged; must be measured on real data |
+| Storage and transfer cost | May increase with vector size |
 
-Nếu Redis lưu vector kiểu FLOAT32, riêng dữ liệu vector thô cần xấp xỉ dimensions × 4 byte cho mỗi vector. Ví dụ 1.536 chiều tương đương khoảng 6 KiB cho vector thô. Đây chưa phải dung lượng đầy đủ của một bản ghi: còn có key, nội dung, metadata, cấu trúc Redis và phần phụ trội của index; HNSW còn cần bộ nhớ cho đồ thị liên kết.
+If Redis stores vectors as FLOAT32, raw vector data alone takes roughly dimensions × 4 bytes per vector. For example, 1,536 dimensions corresponds to about 6 KiB for the raw vector. This is not the full footprint of a record: keys, content, metadata, Redis overhead, and index overhead also count; HNSW additionally needs memory for link graphs.
 
-### 2.5. Khi nào cần tạo lại index?
+### 2.5. When does the index need to be recreated?
 
-Số chiều là một phần của schema vector field. Nếu đổi model hoặc tùy chọn đầu ra làm số chiều thay đổi, không thể chỉ sửa dimensions trong cấu hình ứng dụng rồi tiếp tục dùng index cũ.
+Dimensions are part of the vector field schema. If switching models or output options changes the dimension count, you cannot simply edit dimensions in application configuration and keep using the old index.
 
-Một kế hoạch chuyển đổi an toàn thường gồm:
+A safe migration plan typically includes:
 
-1. Tạo index mới với DIM phù hợp.
-2. Tạo lại embeddings cho tài liệu bằng model và cấu hình mới.
-3. Nạp dữ liệu vào index mới.
-4. Chạy kiểm thử chất lượng và xác nhận truy vấn hoạt động.
-5. Chuyển ứng dụng sang index mới sau khi backfill hoàn tất.
-6. Dọn index cũ theo chính sách lưu giữ.
+1. Create a new index with the appropriate DIM.
+2. Re-generate embeddings for documents using the new model and configuration.
+3. Load data into the new index.
+4. Run quality tests and verify queries work.
+5. Switch the application to the new index after backfill completes.
+6. Clean up the old index per retention policy.
 
-Nếu chỉ thay DIM mà vẫn giữ vector cũ, ứng dụng có thể trộn dữ liệu thuộc những không gian biểu diễn khác nhau hoặc làm mất khả năng truy xuất.
+If you only change DIM while keeping old vectors, the application may mix data from incompatible representation spaces or lose retrieval capability.
 
-## 3. Chọn distance metric
+## 3. Choosing a distance metric
 
-Metric xác định cách đo khoảng cách hoặc mức độ tương đồng giữa vector truy vấn và vector tài liệu. Redis hỗ trợ ba lựa chọn chính trong RedisVectorStore: **COSINE**, **L2** và **IP**.
+The metric determines how distance or similarity is measured between a query vector and document vectors. Redis supports three primary options in RedisVectorStore: **COSINE**, **L2**, and **IP**.
 
 ### 3.1. COSINE
 
-Cosine đo cosine của góc giữa hai vector:
+Cosine measures the cosine of the angle between two vectors:
 
 \[
 \operatorname{cosine}(u,v)=
 \frac{u\cdot v}{\|u\|\|v\|}
 \]
 
-Metric này tập trung vào hướng của vector, ít phụ thuộc vào độ lớn vector. COSINE thường là lựa chọn khởi đầu phù hợp cho embeddings ngữ nghĩa khi model hoặc tài liệu model khuyến nghị cosine similarity.
+This metric focuses on vector direction and depends less on vector magnitude. COSINE is often a suitable starting choice for semantic embeddings when the model or model documentation recommends cosine similarity.
 
-Nên chọn COSINE khi:
+Choose COSINE when:
 
-- Model được đánh giá hoặc hướng dẫn sử dụng với cosine similarity.
-- Độ lớn vector không mang thông tin xếp hạng mà ứng dụng muốn khai thác.
-- Muốn dùng cấu hình phổ biến, dễ diễn giải cho semantic retrieval.
+- The model was evaluated or documented for use with cosine similarity.
+- Vector magnitude does not carry ranking information the application wants to leverage.
+- You want a common, easy-to-interpret configuration for semantic retrieval.
 
-Không nên coi COSINE là lựa chọn mặc định đúng cho mọi model. Hãy kiểm tra hướng dẫn của model và đánh giá trên dữ liệu thật.
+Do not treat COSINE as the universally right default for every model. Check the model's documentation and evaluate on real data.
 
 ### 3.2. L2 (Euclidean distance)
 
-L2 đo khoảng cách Euclidean giữa hai vector:
+L2 measures the Euclidean distance between two vectors:
 
 \[
 d_{L2}(u,v)=
 \sqrt{\sum_{i=1}^{n}(u_i-v_i)^2}
 \]
 
-L2 xem xét cả hướng và độ lớn của vector. Hai vector cùng hướng nhưng khác độ lớn có thể có khoảng cách L2 đáng kể.
+L2 considers both the direction and magnitude of vectors. Two vectors pointing in the same direction with different magnitudes can have a substantial L2 distance.
 
-Nên cân nhắc L2 khi model hoặc quy trình huấn luyện được thiết kế để so sánh bằng Euclidean distance, hoặc khi kết quả thử nghiệm cho thấy L2 phù hợp hơn với tập dữ liệu. Cần bảo đảm quá trình chuẩn hóa vector, nếu có, được áp dụng nhất quán giữa tài liệu và truy vấn.
+Consider L2 when the model or training procedure was designed for comparison with Euclidean distance, or when experimental results show L2 fits the dataset better. Ensure vector normalization, if applied, is applied consistently across both documents and queries.
 
 ### 3.3. IP (Inner Product)
 
-Inner Product dựa trên tích vô hướng:
+Inner Product is based on the dot product:
 
 \[
 u\cdot v=\sum_{i=1}^{n}u_i v_i
 \]
 
-Trong định nghĩa khoảng cách IP của Redis, giá trị được biểu diễn theo dạng 1 - u·v; khoảng cách nhỏ hơn thể hiện vector gần hơn theo metric đó. Inner product phụ thuộc vào cả hướng và độ lớn của vector. Nếu model được huấn luyện để xếp hạng bằng dot product, IP có thể là lựa chọn thích hợp.
+In Redis's IP distance definition, the value is expressed as 1 - u·v; a smaller distance represents a closer vector under that metric. Inner product depends on both vector direction and magnitude. If a model was trained to rank using dot product, IP can be a suitable choice.
 
-Nếu vector được chuẩn hóa về độ dài 1, dot product và cosine có quan hệ tương đương về thứ tự xếp hạng. Nhưng không nên tự chuẩn hóa vector nếu model hoặc hướng dẫn của provider không yêu cầu; thay đổi norm có thể làm thay đổi ý nghĩa của IP.
+If vectors are normalized to unit length 1, dot product and cosine yield equivalent ranking order. However, do not manually normalize vectors unless the model or provider guidelines call for it; changing the norm alters the meaning of IP.
 
-### 3.4. So sánh ba metric
+### 3.4. Comparing the three metrics
 
-| Metric | Đo lường | Đặc điểm | Khi nên thử |
+| Metric | Measures | Characteristics | When to try |
 |---|---|---|---|
-| COSINE | Góc giữa hai vector | Ít phụ thuộc độ lớn vector | Embeddings semantic được khuyến nghị cosine |
-| L2 | Khoảng cách đường thẳng | Nhạy với độ lớn và vị trí vector | Model/tác vụ được thiết kế cho Euclidean distance |
-| IP | Tích vô hướng (Redis dùng dạng distance 1 - dot) | Phụ thuộc cả hướng và norm | Model được huấn luyện hoặc đánh giá bằng dot product |
+| COSINE | Angle between two vectors | Less sensitive to vector magnitude | Semantic embeddings recommended with cosine |
+| L2 | Straight-line distance | Sensitive to both magnitude and vector position | Models/tasks designed for Euclidean distance |
+| IP | Dot product (Redis uses distance form 1 - dot) | Depends on both direction and norm | Models trained or evaluated with dot product |
 
-Redis tính distance theo metric đã khai báo; distance nhỏ hơn thể hiện vector gần hơn. Tài liệu RedisVectorStore của Spring AI mô tả điểm tương đồng trả về ở tầng tích hợp được chuẩn hóa về thang 0–1, trong đó 1 là tương đồng cao nhất. Cần phân biệt điểm được adapter trả về với giá trị distance thô khi kiểm tra lệnh hoặc dashboard Redis.
+Redis computes distance according to the declared metric; smaller distance means closer vectors. Spring AI's RedisVectorStore documentation notes that similarity scores returned at the integration layer are normalized to a 0–1 scale, where 1 indicates the highest similarity. Distinguish adapter-returned scores from raw distance values when inspecting Redis commands or dashboards.
 
-### 3.5. Metric phải nhất quán với model và index
+### 3.5. The metric must align with the model and index
 
-Không nên dùng COSINE khi tạo index nhưng diễn giải kết quả theo L2, hoặc so sánh điểm số từ hai index có metric khác nhau như thể chúng cùng thang đo.
+Do not create an index with COSINE yet interpret results as L2, or compare scores from two indexes with different metrics as if they shared the same scale.
 
-Khi thay metric:
+When changing metrics:
 
-- Kiểm tra model và hướng dẫn của provider.
-- Tạo index mới với metric phù hợp nếu schema hiện tại không thể thay đổi theo cách được hỗ trợ.
-- Đảm bảo vector tài liệu và truy vấn dùng cùng model, phiên bản và quy tắc tiền xử lý.
-- Chạy lại bộ đánh giá để hiệu chuẩn threshold và thứ tự kết quả.
+- Check the model and provider guidelines.
+- Create a new index with the appropriate metric if the current schema cannot be altered in a supported manner.
+- Ensure document and query vectors use the same model, version, and preprocessing rules.
+- Re-run the evaluation suite to calibrate thresholds and result ordering.
 
-## 4. FLAT và HNSW khác nhau thế nào?
+## 4. How do FLAT and HNSW differ?
 
-Redis hỗ trợ FLAT và HNSW cho vector indexing trong tích hợp RedisVectorStore. Hai thuật toán có cách tìm lân cận khác nhau và phục vụ các yêu cầu khác nhau.
+Redis supports FLAT and HNSW for vector indexing in the RedisVectorStore integration. The two algorithms locate neighbors differently and serve different requirements.
 
-### 4.1. FLAT: tìm kiếm chính xác
+### 4.1. FLAT: exact search
 
-FLAT thực hiện tìm kiếm kiểu brute force: so sánh vector truy vấn với các vector trong tập dữ liệu được xét rồi chọn những kết quả gần nhất. Vì xét toàn bộ ứng viên trong phạm vi tìm kiếm, FLAT có thể cung cấp kết quả nearest-neighbor chính xác theo metric đã chọn.
+FLAT performs brute-force search: it compares the query vector against vectors in the evaluated dataset and selects the closest matches. Because it examines all candidates in the search scope, FLAT can deliver exact nearest-neighbor results according to the chosen metric.
 
-Ưu điểm:
+Advantages:
 
-- Kết quả exact theo phép đo đã cấu hình.
-- Cấu hình đơn giản, không cần điều chỉnh tham số đồ thị.
-- Hữu ích làm baseline để đo Recall@K của thuật toán approximate.
-- Phù hợp với tập dữ liệu nhỏ hoặc khi độ chính xác exact là yêu cầu quan trọng.
+- Exact results under the configured metric.
+- Simple configuration, with no graph parameters to tune.
+- Useful as a baseline to measure Recall@K of approximate algorithms.
+- Suitable for small datasets or when exact accuracy is a key requirement.
 
-Hạn chế:
+Limitations:
 
-- Công việc tìm kiếm tăng gần tuyến tính theo số vector cần xét.
-- Độ trễ có thể tăng nhanh khi số vector lớn hoặc truy vấn đồng thời cao.
-- Vẫn phải lưu vector và index metadata; FLAT không loại bỏ chi phí lưu trữ.
+- Search work scales roughly linearly with the number of vectors examined.
+- Latency can grow rapidly when vector count is large or concurrency is high.
+- Still stores vectors and index metadata; FLAT does not eliminate storage costs.
 
-### 4.2. HNSW: tìm kiếm lân cận gần đúng
+### 4.2. HNSW: approximate nearest-neighbor search
 
-HNSW (Hierarchical Navigable Small World) xây dựng đồ thị nhiều tầng. Các tầng trên chứa một tập con điểm dữ liệu; khi truy vấn, thuật toán đi qua các tầng để tìm vùng lân cận có khả năng chứa các vector phù hợp.
+HNSW (Hierarchical Navigable Small World) builds a multi-layer graph. Upper layers contain a subset of data points; when querying, the algorithm traverses the layers to reach neighborhoods likely to hold relevant vectors.
 
-HNSW là approximate nearest neighbor (ANN). Nó thường giảm lượng dữ liệu cần xét so với quét toàn bộ, nhờ đó cải thiện độ trễ và khả năng mở rộng ở tập dữ liệu lớn. Đổi lại, kết quả không được bảo đảm luôn trùng với top K exact của FLAT; chất lượng phụ thuộc vào tham số xây dựng và truy vấn.
+HNSW is an approximate nearest neighbor (ANN) algorithm. It typically reduces the amount of data inspected compared to a full scan, improving latency and scalability on large datasets. In return, results are not guaranteed to match FLAT's exact top K; quality depends on build and query parameters.
 
-Ưu điểm:
+Advantages:
 
-- Tìm kiếm nhanh hơn trên nhiều tập dữ liệu lớn.
-- Có thể điều chỉnh cân bằng giữa recall, độ trễ và bộ nhớ.
-- Phù hợp với hệ thống cần throughput cao và phản hồi nhanh.
+- Faster search on many large datasets.
+- Tunable trade-off among recall, latency, and memory.
+- Suited to systems requiring high throughput and fast responses.
 
-Hạn chế:
+Limitations:
 
-- Tốn thêm bộ nhớ cho cấu trúc đồ thị.
-- Xây dựng index có thể tốn thời gian và tài nguyên hơn.
-- Cần đo recall vì kết quả là gần đúng.
-- Tham số HNSW có thể làm thay đổi đáng kể độ trễ và chất lượng.
+- Consumes extra memory for the graph structure.
+- Building the index can take more time and resources.
+- Recall must be measured since results are approximate.
+- HNSW parameters can significantly change latency and quality.
 
-### 4.3. So sánh FLAT và HNSW
+### 4.3. Comparing FLAT and HNSW
 
-| Tiêu chí | FLAT | HNSW |
+| Criterion | FLAT | HNSW |
 |---|---|---|
-| Cách tìm | Quét và so sánh các vector trong phạm vi | Duyệt đồ thị nhiều tầng |
-| Loại kết quả | Exact nearest neighbors theo metric | Approximate nearest neighbors |
-| Độ trễ khi dữ liệu tăng | Tăng theo số vector cần xét | Thường mở rộng tốt hơn |
-| Bộ nhớ | Vector và cấu trúc index | Vector cùng đồ thị liên kết |
-| Thời gian xây dựng | Tương đối đơn giản | Có chi phí xây dựng đồ thị |
-| Tham số tinh chỉnh | Ít | M, EF_CONSTRUCTION, EF_RUNTIME |
-| Vai trò thường gặp | Dataset nhỏ, exact baseline | Dataset lớn, yêu cầu tốc độ |
+| Search method | Scans and compares vectors in scope | Traverses a multi-layer graph |
+| Result type | Exact nearest neighbors per metric | Approximate nearest neighbors |
+| Latency as data grows | Grows with vectors examined | Typically scales better |
+| Memory | Vectors and index structures | Vectors plus link graph |
+| Build time | Relatively simple | Has graph construction cost |
+| Tuning parameters | Minimal | M, EF_CONSTRUCTION, EF_RUNTIME |
+| Typical role | Small datasets, exact baseline | Large datasets, speed-oriented workloads |
 
-Không nên dùng một ngưỡng số lượng vector cứng để quyết định thuật toán. Redis documentation đưa ra các mốc quy mô tham khảo, nhưng điểm chuyển đổi thực tế phụ thuộc chiều vector, phần cứng, số truy vấn đồng thời, bộ lọc metadata, yêu cầu recall và ngân sách bộ nhớ.
+Do not rely on a fixed vector-count threshold to pick an algorithm. Redis documentation offers reference scale points, yet the actual crossover depends on vector dimensions, hardware, concurrent query volume, metadata filters, recall targets, and memory budget.
 
-## 5. Tinh chỉnh HNSW
+## 5. Tuning HNSW
 
-Spring AI RedisVectorStore cung cấp các tham số phổ biến để điều chỉnh HNSW. Giá trị mặc định trong tài liệu Spring AI hiện hành là M = 16, EF_CONSTRUCTION = 200 và EF_RUNTIME = 10. Đây là điểm khởi đầu, không phải cấu hình tối ưu cho mọi hệ thống.
+Spring AI RedisVectorStore exposes common parameters for tuning HNSW. Default values in current Spring AI documentation are M = 16, EF_CONSTRUCTION = 200, and EF_RUNTIME = 10. These are starting points, not an optimal configuration for every system.
 
 ### 5.1. M
 
-M là số kết nối tối đa mà một node có với các node khác trong một tầng của đồ thị. M lớn hơn thường tạo đồ thị kết nối dày hơn:
+M is the maximum number of connections a node has to other nodes within a graph layer. A larger M generally produces a denser graph:
 
-- Có thể cải thiện recall.
-- Tăng bộ nhớ dùng cho các liên kết.
-- Làm quá trình xây dựng index tốn tài nguyên hơn.
+- Can improve recall.
+- Increases memory used for links.
+- Makes index building more resource-intensive.
 
-Nên thử nhiều giá trị M trên tập dữ liệu đại diện, theo dõi recall và bộ nhớ cùng lúc.
+Try multiple M values on a representative dataset while tracking recall and memory together.
 
 ### 5.2. EF_CONSTRUCTION
 
-EF_CONSTRUCTION điều khiển số lượng ứng viên được xem xét trong quá trình xây dựng đồ thị:
+EF_CONSTRUCTION controls the number of candidates considered during graph construction:
 
-- Giá trị cao hơn có thể tạo đồ thị chất lượng tốt hơn và cải thiện recall.
-- Thời gian và tài nguyên xây dựng index tăng.
-- Ảnh hưởng chủ yếu đến chất lượng cấu trúc index được tạo.
+- Higher values can produce a higher-quality graph and improve recall.
+- Index build time and resource usage increase.
+- Primarily affects the quality of the constructed index structure.
 
-Nếu ingestion chạy theo đợt lớn, EF_CONSTRUCTION cao có thể kéo dài thời gian nạp và tái xây dựng index. Cần tính cả chi phí này trong quy trình cập nhật dữ liệu.
+If ingestion runs in large batches, a high EF_CONSTRUCTION can prolong load and index-rebuild times. Factor this cost into data update workflows.
 
 ### 5.3. EF_RUNTIME
 
-EF_RUNTIME điều khiển số lượng ứng viên được xem xét trong quá trình tìm kiếm:
+EF_RUNTIME controls the number of candidates considered during search:
 
-- Giá trị cao hơn thường tăng khả năng tìm đúng lân cận.
-- Độ trễ truy vấn và lượng công việc CPU có thể tăng.
-- Có thể tinh chỉnh theo SLA và tải truy vấn.
+- Higher values generally increase the likelihood of finding true neighbors.
+- Query latency and CPU work may increase.
+- Can be tuned to meet SLAs and query load.
 
-EF_RUNTIME là tham số phù hợp để thử nghiệm trade-off trong giai đoạn vận hành. Nên đo p50, p95, p99 latency cùng Recall@K thay vì chỉ quan sát thời gian trung bình.
+EF_RUNTIME is well suited for experimenting with trade-offs during operations. Measure p50, p95, and p99 latency alongside Recall@K rather than looking only at average duration.
 
-### 5.4. Bảng tham số và hướng điều chỉnh
+### 5.4. Parameter table and tuning guidance
 
-| Tham số | Giá trị mặc định tham khảo của Spring AI | Tăng tham số có thể | Cần theo dõi |
+| Parameter | Spring AI reference default | Increasing it may | What to monitor |
 |---|---:|---|---|
-| M | 16 | Tăng kết nối, có thể tăng recall và bộ nhớ | RAM, index build time, Recall@K |
-| EF_CONSTRUCTION | 200 | Cải thiện chất lượng đồ thị, tăng thời gian xây dựng | Thời gian ingestion/rebuild, Recall@K |
-| EF_RUNTIME | 10 | Xem xét nhiều ứng viên hơn, có thể tăng recall và latency | p95 latency, CPU, Recall@K |
+| M | 16 | Increase connections, potentially raising recall and memory | RAM, index build time, Recall@K |
+| EF_CONSTRUCTION | 200 | Improve graph quality, increase build time | Ingestion/rebuild time, Recall@K |
+| EF_RUNTIME | 10 | Examine more candidates, potentially raising recall and latency | p95 latency, CPU, Recall@K |
 
-Không nên tăng cả ba tham số cùng lúc rồi kết luận tham số nào tạo ra cải thiện. Hãy thay từng nhóm có kiểm soát và giữ nguyên tập truy vấn, model, metric, topK và filter trong phép so sánh.
+Do not raise all three parameters simultaneously and then guess which one produced an improvement. Change one controlled group at a time while keeping the query set, model, metric, topK, and filters constant across comparisons.
 
-## 6. Cấu hình RedisVectorStore trong Spring AI
+## 6. Configuring RedisVectorStore in Spring AI
 
-### 6.1. Dependency và điều kiện Redis
+### 6.1. Dependency and Redis requirements
 
-Với Spring Boot auto-configuration, starter hiện hành là:
+With Spring Boot auto-configuration, the current starter is:
 
 ~~~xml
 <dependency>
@@ -270,11 +270,11 @@ Với Spring Boot auto-configuration, starter hiện hành là:
 </dependency>
 ~~~
 
-Ứng dụng cũng cần cấu hình **EmbeddingModel**. Redis phải cung cấp Redis Search and Query cùng các khả năng lưu trữ mà adapter sử dụng; tài liệu Spring AI yêu cầu một Redis Stack instance hoặc dịch vụ tương thích.
+The application must also configure an **EmbeddingModel**. Redis must provide Redis Search and Query along with the storage capabilities used by the adapter; Spring AI documentation requires a Redis Stack instance or compatible service.
 
-### 6.2. Cấu hình application.yml
+### 6.2. application.yml configuration
 
-Ví dụ sau minh họa index 1.536 chiều, COSINE và HNSW:
+The following example illustrates a 1,536-dimensional index with COSINE and HNSW:
 
 ~~~yaml
 spring:
@@ -296,11 +296,11 @@ spring:
         hnsw-ef-runtime: 10
 ~~~
 
-Các giá trị dimensions, index name và tham số HNSW trong ví dụ phải được thay bằng cấu hình đã xác nhận của ứng dụng. Đặc biệt, dimensions = 1536 chỉ đúng nếu EmbeddingModel thực sự trả vector 1.536 chiều.
+The dimensions, index name, and HNSW parameters in this example must be replaced with verified settings for your application. Specifically, dimensions = 1536 is only valid if EmbeddingModel actually returns 1,536-dimensional vectors.
 
-Một số mặc định quan trọng của RedisVectorStore trong tài liệu Spring AI hiện hành:
+Some important RedisVectorStore defaults in current Spring AI documentation:
 
-| Property | Mặc định tham khảo |
+| Property | Reference default |
 |---|---|
 | initialize-schema | false |
 | index-name | spring-ai-index |
@@ -311,11 +311,11 @@ Một số mặc định quan trọng của RedisVectorStore trong tài liệu S
 | hnsw-ef-construction | 200 |
 | hnsw-ef-runtime | 10 |
 
-Schema initialization được opt-in. Trong môi trường phát triển có thể bật để thử nghiệm. Với production, nên quản lý việc tạo và thay đổi index như một migration có kiểm soát, tránh để nhiều instance ứng dụng cùng tự ý thay đổi schema.
+Schema initialization is opt-in. In development environments it can be enabled for experimentation. In production, manage index creation and changes as a controlled migration to prevent multiple application instances from altering schemas on their own.
 
-### 6.3. Cấu hình bằng Builder
+### 6.3. Builder configuration
 
-Nếu không dùng auto-configuration, có thể tạo RedisVectorStore bằng builder:
+If not using auto-configuration, you can construct RedisVectorStore with the builder:
 
 ~~~java
 import org.springframework.ai.embedding.EmbeddingModel;
@@ -357,11 +357,11 @@ public class RedisVectorStoreConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa; cần dùng đúng phiên bản Spring AI và Jedis tương ứng với BOM của dự án. Thông tin xác thực Redis trong production nên lấy từ secret/configuration management, không ghi mật khẩu trực tiếp trong source code.
+This is an illustrative configuration; use the exact Spring AI and Jedis versions matching your project's BOM. Production Redis credentials should come from secret/configuration management rather than being hardcoded in source code.
 
-### 6.4. Thêm và tìm kiếm Document
+### 6.4. Adding and searching Documents
 
-Sau khi cấu hình, service nghiệp vụ có thể làm việc qua abstraction **VectorStore**:
+Once configured, business services can work through the **VectorStore** abstraction:
 
 ~~~java
 import java.util.List;
@@ -384,11 +384,11 @@ public class RedisKnowledgeService {
     public void index() {
         List<Document> documents = List.of(
                 new Document(
-                        "Redis hỗ trợ lưu vector và tìm kiếm lân cận gần nhất.",
+                        "Redis supports vector storage and nearest-neighbor search.",
                         Map.of("category", "database")
                 ),
                 new Document(
-                        "HNSW dùng đồ thị nhiều tầng để tìm kiếm vector gần đúng.",
+                        "HNSW uses a multi-layer graph for approximate vector search.",
                         Map.of("category", "vector-search")
                 )
         );
@@ -407,125 +407,125 @@ public class RedisKnowledgeService {
 }
 ~~~
 
-Với RedisVectorStore, thao tác add(...) phối hợp EmbeddingModel để tạo embeddings rồi lưu Document vào Redis. Khi tìm kiếm, vector truy vấn được tạo từ câu hỏi và được so sánh với vector đã lập chỉ mục theo metric cùng thuật toán đã cấu hình.
+With RedisVectorStore, calling add(...) coordinates with EmbeddingModel to generate embeddings and save Documents into Redis. When searching, a query vector is generated from the question and compared against indexed vectors using the configured metric and algorithm.
 
-## 7. Chọn FLAT hay HNSW theo bài toán
+## 7. Choosing FLAT or HNSW by use case
 
-Có thể dùng các gợi ý sau để chọn cấu hình ban đầu:
+You can use the following guidelines to pick an initial configuration:
 
-| Bối cảnh | Lựa chọn nên thử trước | Lý do |
+| Context | Choice to try first | Reason |
 |---|---|---|
-| Tập dữ liệu nhỏ, yêu cầu exact top K | FLAT | Kết quả exact, cấu hình đơn giản |
-| Cần baseline đánh giá recall | FLAT | Làm chuẩn so sánh với ANN |
-| Dữ liệu tăng nhanh, cần độ trễ thấp | HNSW | Tìm kiếm approximate có khả năng mở rộng |
-| Tải truy vấn cao, cần điều chỉnh recall/latency | HNSW | Có các tham số runtime để tinh chỉnh |
-| Chưa rõ quy mô và yêu cầu SLA | Thử cả hai | Đo trên dữ liệu và tải đại diện |
+| Small dataset, exact top K required | FLAT | Exact results, simple setup |
+| Baseline needed to evaluate recall | FLAT | Reference standard for comparing ANN |
+| Fast-growing data, low latency needed | HNSW | Approximate search with scalability |
+| High query load, recall/latency tuning needed | HNSW | Exposes runtime parameters for tuning |
+| Unclear scale and SLA requirements | Try both | Measure on representative data and load |
 
-Một quy trình thực nghiệm:
+An experimental workflow:
 
-1. Tạo cùng một tập embeddings và cùng metadata.
-2. Xây dựng index FLAT và chạy tập truy vấn đánh giá để lấy kết quả exact.
-3. Xây dựng index HNSW với cấu hình mặc định.
-4. So sánh Recall@K của HNSW với kết quả FLAT.
-5. Tinh chỉnh M, EF_CONSTRUCTION và EF_RUNTIME từng bước.
-6. Đo p50/p95 latency, throughput, bộ nhớ và thời gian ingestion.
-7. Chọn cấu hình đáp ứng đồng thời yêu cầu chất lượng và vận hành.
+1. Generate the same set of embeddings and metadata.
+2. Build a FLAT index and run the evaluation query suite to obtain exact results.
+3. Build an HNSW index with default settings.
+4. Compare HNSW's Recall@K against FLAT's results.
+5. Tune M, EF_CONSTRUCTION, and EF_RUNTIME step by step.
+6. Measure p50/p95 latency, throughput, memory, and ingestion time.
+7. Choose the configuration that satisfies both quality and operational requirements.
 
-Không dùng kết quả của hai index có model, dimensions hoặc metric khác nhau để kết luận thuật toán nào tốt hơn. Phép so sánh cần giữ nguyên dữ liệu và các điều kiện khác.
+Do not compare two indexes using different models, dimensions, or metrics to conclude which algorithm is better. Keep data and other conditions identical in comparisons.
 
-## 8. Đánh giá chất lượng và hiệu năng
+## 8. Evaluating quality and performance
 
 ### 8.1. Recall@K
 
-Với HNSW, Recall@K có thể được tính bằng cách so sánh tập K kết quả với tập K kết quả exact từ FLAT trên cùng truy vấn:
+For HNSW, Recall@K can be computed by comparing the set of K results against the exact K results from FLAT on the same query:
 
 \[
 \operatorname{Recall@K}=
 \frac{|R_{HNSW}\cap R_{FLAT}|}{K}
 \]
 
-Trong đó R_HNSW là tập ID HNSW trả về và R_FLAT là tập ID exact từ FLAT. Nếu số kết quả thực tế ít hơn K, cần định nghĩa cách tính nhất quán cho toàn bộ phép đánh giá.
+Where R_HNSW is the set of IDs returned by HNSW and R_FLAT is the exact set of IDs from FLAT. If fewer than K results are actually returned, define a consistent calculation method across the entire evaluation.
 
-Recall@K đo mức độ HNSW tìm lại được các ứng viên exact. Nó không trực tiếp đo tài liệu có trả lời đúng câu hỏi nghiệp vụ hay không; vì vậy vẫn cần tập dữ liệu có gán nhãn để đánh giá chất lượng retrieval thực tế.
+Recall@K measures how well HNSW recovers exact candidates. It does not directly measure whether a document answers the business question accurately; therefore, a labeled dataset is still required to evaluate real retrieval quality.
 
-### 8.2. Độ trễ và thông lượng
+### 8.2. Latency and throughput
 
-Theo dõi ít nhất:
+Track at least:
 
-- p50, p95 và p99 latency.
-- Số truy vấn mỗi giây (QPS).
-- CPU và memory của Redis.
-- Thời gian xây dựng hoặc cập nhật index.
-- Tỷ lệ lỗi và timeout.
+- p50, p95, and p99 latency.
+- Queries per second (QPS).
+- Redis CPU and memory.
+- Index build or update time.
+- Error and timeout rates.
 
-Đo trong điều kiện gần với production: số client đồng thời, kích thước dữ liệu, filter metadata và topK tương ứng. Một cấu hình có latency thấp khi chỉ chạy một truy vấn có thể không giữ được kết quả khi tải đồng thời tăng.
+Measure under near-production conditions: concurrent client count, dataset size, metadata filters, and matching topK. A configuration that shows low latency for a single isolated query may not hold up as concurrent load increases.
 
-### 8.3. Dung lượng bộ nhớ
+### 8.3. Memory footprint
 
-Ước tính riêng dung lượng vector thô bằng số chiều và kiểu dữ liệu. Sau đó đo bộ nhớ Redis thực tế vì HNSW cần thêm liên kết đồ thị, còn nội dung và metadata cũng chiếm bộ nhớ.
+Estimate raw vector capacity first from dimensions and data type. Then measure actual Redis memory because HNSW requires extra graph links, and content and metadata also consume memory.
 
-Nếu bộ nhớ là giới hạn chính, có thể xem xét giảm số chiều khi model hỗ trợ, chọn kiểu vector phù hợp với phiên bản Redis và đánh giá các tùy chọn nén mà Redis hỗ trợ. Những thay đổi về kiểu dữ liệu hoặc nén cần được kiểm tra khả năng tương thích của Redis và Spring AI adapter trước khi áp dụng.
+If memory is the primary constraint, consider reducing dimensions when supported by the model, choosing a vector data type supported by your Redis version, and evaluating compression options supported by Redis. Changes to data types or compression must be verified for compatibility with both Redis and the Spring AI adapter before adoption.
 
-## 9. Thay đổi cấu hình và quản lý vòng đời index
+## 9. Configuration changes and index lifecycle management
 
-Các thuộc tính DIM, metric và thuật toán thuộc định nghĩa vector field. Thay đổi một trong các thuộc tính này có thể yêu cầu tạo index mới và nạp lại dữ liệu. Không nên giả định một lần restart Spring Boot sẽ tự chuyển đổi index hiện có.
+DIM, metric, and algorithm properties belong to the vector field definition. Changing any of these properties can require creating a new index and reloading data. Do not assume a Spring Boot restart will automatically convert an existing index.
 
-Nên quản lý index theo phiên bản:
+Manage indexes by version:
 
-- knowledge-v1: model, dimensions, metric và thuật toán ban đầu.
-- knowledge-v2: index mới với cấu hình đã đánh giá.
+- knowledge-v1: initial model, dimensions, metric, and algorithm.
+- knowledge-v2: new index with the evaluated configuration.
 
-Quy trình chuyển đổi:
+Migration workflow:
 
-1. Ghi nhận model, phiên bản, dimensions, metric và thuật toán của index hiện hành.
-2. Tạo index mới với tên và prefix riêng.
-3. Backfill toàn bộ tài liệu và embeddings vào index mới.
-4. Kiểm tra số lượng bản ghi, lỗi indexing và chất lượng retrieval.
-5. Chạy thử truy vấn production-like trên cả hai index.
-6. Chuyển ứng dụng sang index mới.
-7. Giữ index cũ trong thời gian rollback theo chính sách rồi mới dọn.
+1. Record the model, version, dimensions, metric, and algorithm of the current index.
+2. Create a new index with its own name and prefix.
+3. Backfill all documents and embeddings into the new index.
+4. Check record counts, indexing errors, and retrieval quality.
+5. Run production-like test queries against both indexes.
+6. Cut over the application to the new index.
+7. Retain the old index during the policy-defined rollback window before cleaning up.
 
-Với Spring AI, initialize-schema mặc định là false trong tài liệu hiện hành. Việc bật tự tạo schema cần được cân nhắc theo môi trường. Production nên có quy trình migration và xác minh index rõ ràng.
+In Spring AI, initialize-schema defaults to false in current documentation. Enabling automatic schema creation should be weighed by environment. Production should have explicit index migration and verification procedures.
 
-## 10. Lỗi thường gặp
+## 10. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Document được ghi nhưng không xuất hiện khi search | Vector width không khớp DIM nên không được index | Kiểm tra vector thực tế, schema và hash_indexing_failures trong FT.INFO |
-| Lỗi khi thêm vector | Model hoặc options trả về số chiều khác index | Đồng bộ model dimensions và tạo index phù hợp |
-| Kết quả xếp hạng không hợp lý | Chọn metric không phù hợp với model | Đánh giá COSINE, L2, IP trên cùng tập truy vấn |
-| HNSW trả kết quả khác FLAT | HNSW là ANN, không bảo đảm exact top K | Đo Recall@K và tinh chỉnh tham số |
-| HNSW tốn nhiều RAM | M cao hoặc đồ thị lớn | Đo memory; thử giảm M nếu recall vẫn đạt yêu cầu |
-| Index build chậm | EF_CONSTRUCTION cao hoặc batch/ingestion lớn | Đánh giá trade-off giữa build time và recall |
-| Query latency cao | EF_RUNTIME cao, tải đồng thời hoặc filter tốn kém | Đo p95, tinh chỉnh runtime và kiểm tra filter |
-| Đổi dimensions nhưng dữ liệu cũ không tìm thấy | Index/schema và embeddings không cùng kích thước | Tạo index mới và re-embedding |
-| Schema không được tạo | Chưa bật initialize-schema hoặc thiếu quyền | Kiểm tra cấu hình và quyền Redis |
-| Không thấy metadata trong kết quả | Metadata field cần trả về chưa được khai báo trong RedisVectorStore | Khai báo metadata fields cần thiết và kiểm tra schema |
+| Document written but missing from search | Vector width does not match DIM so it is not indexed | Check actual vectors, schema, and hash_indexing_failures in FT.INFO |
+| Error when adding vectors | Model or options return different dimensions than index | Align model dimensions and create a matching index |
+| Unreasonable ranking results | Metric does not match the model | Evaluate COSINE, L2, and IP on the same query set |
+| HNSW returns different results from FLAT | HNSW is ANN and does not guarantee exact top K | Measure Recall@K and tune parameters |
+| HNSW consumes high RAM | High M or large graph | Measure memory; try lowering M if recall remains acceptable |
+| Slow index build | High EF_CONSTRUCTION or large batch/ingestion | Evaluate the trade-off between build time and recall |
+| High query latency | High EF_RUNTIME, high concurrency, or expensive filters | Measure p95, tune runtime, and inspect filters |
+| Dimensions changed but old data not found | Index/schema and embeddings have mismatched sizes | Create a new index and re-embed |
+| Schema not created | initialize-schema not enabled or missing permissions | Check configuration and Redis permissions |
+| Metadata missing in results | Metadata field to return is not declared in RedisVectorStore | Declare required metadata fields and inspect schema |
 
-## 11. Checklist lựa chọn cấu hình
+## 11. Configuration selection checklist
 
-- Xác nhận model và số chiều thực tế của embeddings.
-- Khai báo DIM đúng với vector đầu ra.
-- Không tự cắt, đệm hoặc trộn vector từ không gian không tương thích.
-- Chọn COSINE, L2 hoặc IP theo hướng dẫn model và dữ liệu đánh giá.
-- Hiểu rằng Redis dùng distance nhỏ hơn là gần hơn; kiểm tra cách Spring AI adapter chuẩn hóa similarity score.
-- Dùng FLAT làm exact baseline khi cần đo ANN recall.
-- Chọn HNSW khi cần mở rộng tìm kiếm và chấp nhận trade-off approximate.
-- Tinh chỉnh M, EF_CONSTRUCTION và EF_RUNTIME bằng phép thử có kiểm soát.
-- Đo Recall@K, Precision@K, p95 latency, QPS, RAM và index build time.
-- Kiểm tra FT.INFO và chỉ số lỗi indexing sau ingestion.
-- Quản lý thay đổi DIM, metric và algorithm như migration index.
-- Kiểm thử lại toàn bộ retrieval trước khi chuyển traffic sang index mới.
+- Confirm the model and actual embedding dimensions.
+- Declare DIM matching the output vectors.
+- Never manually truncate, pad, or mix vectors from incompatible spaces.
+- Choose COSINE, L2, or IP based on model guidelines and evaluation data.
+- Understand that Redis treats smaller distance as closer; verify how the Spring AI adapter normalizes similarity scores.
+- Use FLAT as an exact baseline when measuring ANN recall.
+- Choose HNSW when scaling search and approximate trade-offs are acceptable.
+- Tune M, EF_CONSTRUCTION, and EF_RUNTIME via controlled experiments.
+- Measure Recall@K, Precision@K, p95 latency, QPS, RAM, and index build time.
+- Check FT.INFO and indexing failure metrics after ingestion.
+- Manage changes to DIM, metric, and algorithm as index migrations.
+- Re-test full retrieval before shifting traffic to a new index.
 
-## 12. Kết luận
+## 12. Conclusion
 
-Ba lựa chọn quan trọng khi cấu hình Redis vector index là dimensions, distance metric và thuật toán tìm kiếm. Dimensions phải khớp chính xác với vector do **EmbeddingModel** tạo ra. Metric COSINE, L2 hoặc IP cần phù hợp với cách model biểu diễn và xếp hạng vector. FLAT cung cấp tìm kiếm exact, còn HNSW dùng đồ thị để tìm lân cận gần đúng với khả năng điều chỉnh giữa recall, độ trễ và bộ nhớ.
+The three critical choices when configuring a Redis vector index are dimensions, distance metric, and search algorithm. Dimensions must match the vectors generated by **EmbeddingModel** exactly. The COSINE, L2, or IP metric must align with how the model represents and ranks vectors. FLAT provides exact search, while HNSW uses a graph for approximate nearest-neighbor search with tunable trade-offs among recall, latency, and memory.
 
-Trong Spring AI, **RedisVectorStore** cho phép cấu hình các thuộc tính này qua application properties hoặc builder. Cần kiểm tra schema initialization, dimensions và trạng thái indexing; khi thay đổi cấu hình nền tảng, nên tạo index mới, nạp lại embeddings và đánh giá trước khi chuyển ứng dụng.
+In Spring AI, **RedisVectorStore** lets you configure these properties via application properties or the builder. Verify schema initialization, dimensions, and indexing status; when changing foundational settings, create a new index, reload embeddings, and evaluate before switching the application.
 
-Lựa chọn cuối cùng phải dựa trên cùng tập dữ liệu và truy vấn đại diện. Khi đo được recall, độ trễ, thông lượng, bộ nhớ và chi phí xây dựng index, nhóm phát triển có thể chọn cấu hình Redis phù hợp với yêu cầu tìm kiếm ngữ nghĩa của ứng dụng.
+The final choice must be grounded in the same representative dataset and queries. Once recall, latency, throughput, memory, and index build costs are measured, the development team can pick a Redis configuration that fits the application's semantic search requirements.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI – Redis Vector Store](https://docs.spring.io/spring-ai/reference/api/vectordbs/redis.html)
 - [Redis – Vector search concepts](https://redis.io/docs/latest/develop/ai/search-and-query/vectors/)

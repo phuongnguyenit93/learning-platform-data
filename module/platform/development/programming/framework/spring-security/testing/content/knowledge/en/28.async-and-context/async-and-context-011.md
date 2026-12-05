@@ -1,66 +1,66 @@
-# Tránh một test đạt chỉ vì nhánh bất đồng bộ chưa được thực thi
+# Avoiding a Test Passing Simply Because the Async Branch Never Executed
 
-Trong chương **Bất đồng bộ và ngữ cảnh** của module **SPRING_SECURITY_TESTING**, một nguy cơ đặc biệt dễ gây **dương tính giả** là bài test kết thúc thành công khi phần xử lý quan trọng chưa chạy. Một controller có thể đã trả `Callable`, `DeferredResult`, `CompletableFuture` hoặc `Mono`/`Flux`, trong khi xác thực, phân quyền, truy vấn dữ liệu và ngoại lệ chỉ xuất hiện **khi công việc được thực thi hoặc publisher được subscribe**. Nếu test chỉ khẳng định request bắt đầu async, nhận status ban đầu hoặc tạo ra publisher mà không kiểm tra kết quả cuối cùng, test có thể xanh ngay cả khi nhánh được bảo vệ thực tế thất bại.
+In the **Asynchronous Execution and Context** chapter of the **SPRING_SECURITY_TESTING** module, a particularly deceptive risk of **false positives** occurs when a test finishes green while the critical processing never ran. A controller may have returned a `Callable`, `DeferredResult`, `CompletableFuture`, or `Mono`/`Flux`, while authentication, authorization, data queries, and exceptions only occur **when the work executes or the publisher is subscribed**. If a test only asserts that the request started async, returned an initial status, or constructed a publisher without checking the final outcome, the test can pass even when the protected branch actually fails.
 
-Mục tiêu của bài là kiểm chứng **hoàn tất, lỗi, danh tính bảo mật và tác dụng phụ** của nhánh bất đồng bộ bằng `spring-security-test`: `MockMvc` và `asyncDispatch(...)` cho Servlet; `StepVerifier` và `WebTestClient` cho Reactive. Những ca test cần bao phủ cả người dùng **được phép** và **bị từ chối**; có thể dùng `@WithMockUser`, request post-processor, `SecurityContext`, hoặc principal JWT/OAuth2/OIDC giả lập tùy mục tiêu. Khi cần kiểm tra xác thực token thật, không được nhầm test mock principal với test đi qua decoder/introspection.
+The goal of this lesson is to verify **completion, errors, security identity, and side effects** of asynchronous branches using `spring-security-test`: `MockMvc` and `asyncDispatch(...)` for Servlet; `StepVerifier` and `WebTestClient` for Reactive. Tests must cover both **allowed** and **denied** users; you may use `@WithMockUser`, request post-processors, `SecurityContext`, or mocked JWT/OAuth2/OIDC principals depending on the goal. When real token authentication must be checked, do not confuse mock-principal tests with tests going through a decoder/introspection endpoint.
 
-## 1. Thế nào là một bài test “xanh trước khi công việc bắt đầu”?
+## 1. What Is a Test That Is "Green Before Work Starts"?
 
-Xem ba đoạn mã test sau:
+Examine these three test snippets:
 
 ```java
-// Servlet: chỉ biết controller bắt đầu async, chưa xác minh kết quả.
+// Servlet: only knows the controller started async, has not verified the result.
 mvc.perform(get("/api/jobs/42"))
     .andExpect(request().asyncStarted());
 
-// Reactive: chưa có subscriber => chưa biết publisher phát dữ liệu hay lỗi.
+// Reactive: no subscriber => does not know whether the publisher emits data or error.
 Mono<String> result = securedService.readJob("42");
 assertNotNull(result);
 
-// Async service: chỉ biết CompletableFuture đã được tạo.
+// Async service: only knows CompletableFuture was created.
 CompletableFuture<String> future = worker.startJob("42");
 assertNotNull(future);
 ```
 
-Cả ba assertion đều có thể đúng dù công việc phía sau ném lỗi, trả sai dữ liệu, không được thực thi hoặc bị từ chối vì mất `SecurityContext`.
+All three assertions can pass even if the underlying work throws an exception, returns wrong data, never runs, or gets rejected due to a missing `SecurityContext`.
 
-| Mô hình | Dấu hiệu mới chỉ kiểm tra phần đầu | Bằng chứng hoàn tất nên có |
+| Model | Sign of checking only the start | Completion evidence required |
 | --- | --- | --- |
-| Spring MVC `Callable` | `request().asyncStarted()` | `asyncDispatch` rồi assert status và body cuối cùng; kiểm tra tác dụng phụ |
-| Spring MVC `DeferredResult` | Đã nhận đối tượng `DeferredResult` | Nguồn dữ liệu đã `setResult`/`setErrorResult`; redispatch và kiểm tra kết quả |
-| `CompletableFuture`/`@Async` | `future != null`, `isDone()` ngay thời điểm nào đó | `get(timeout, unit)` hoặc assert completion/error, xác nhận công việc thật chạy |
-| Reactor `Mono` | `Mono` không `null` | `StepVerifier` subscribe và xác minh `onNext`/`onComplete` hoặc `onError` |
-| Reactor `Flux` | Publisher được tạo | Kiểm tra phần tử và kết thúc, hoặc hủy có chủ đích với stream vô hạn |
-| `WebTestClient` | Chỉ `expectStatus().isOk()` | Kiểm tra body/stream/error và hành vi security filter thực tế |
+| Spring MVC `Callable` | `request().asyncStarted()` | `asyncDispatch` then assert final status and body; check side effects |
+| Spring MVC `DeferredResult` | Received the `DeferredResult` object | Data source called `setResult`/`setErrorResult`; redispatch and check result |
+| `CompletableFuture`/`@Async` | `future != null`, `isDone()` at an arbitrary instant | `get(timeout, unit)` or assert completion/error, confirm real work ran |
+| Reactor `Mono` | `Mono` is non-null | `StepVerifier` subscribes and verifies `onNext`/`onComplete` or `onError` |
+| Reactor `Flux` | Publisher created | Verify elements and completion, or intentional cancellation for infinite streams |
+| `WebTestClient` | Only `expectStatus().isOk()` | Verify body/stream/errors and actual security filter behavior |
 
-**Quy tắc:** Với một nhánh async cần thực hiện nghiệp vụ, *khởi động công việc không đồng nghĩa hoàn thành công việc*. Hãy viết assertion mà **chắc chắn thất bại** nếu chủ động làm nhánh async ném exception hoặc không bao giờ trả kết quả.
+**Rule:** For an async branch that performs business logic, *starting work does not equal completing work*. Write assertions that **definitively fail** if you deliberately make the async branch throw an exception or never emit a result.
 
 ```mermaid
 flowchart LR
-    T[Test gửi request] --> F[Security filter: xác thực/URL rule]
-    F --> H[Controller tạo công việc bất đồng bộ]
-    H --> A[Async task hoặc Reactor subscription]
-    A --> P[Kiểm tra SecurityContext/method security]
-    P --> B[Nghiệp vụ: dữ liệu hay lỗi]
-    B --> R[HTTP result hoặc publisher signals]
-    R --> V[Assertion kết quả cuối + side effects]
-    H -. Chỉ kiểm tra asyncStarted .-> X[Test xanh giả]
+    T[Test sends request] --> F[Security filter: authN / URL rule]
+    F --> H[Controller creates async work]
+    H --> A[Async task or Reactor subscription]
+    A --> P[Check SecurityContext / method security]
+    P --> B[Business logic: data or error]
+    B --> R[HTTP result or publisher signals]
+    R --> V[Assert final result + side effects]
+    H -. Only checks asyncStarted .-> X[False-green test]
 ```
 
-## 2. Xác định đúng tầng kiểm thử trước khi viết assertion
+## 2. Identify the Right Testing Layer Before Writing Assertions
 
-Một hệ thống Spring Security thường có nhiều điểm kiểm tra khác nhau:
+A Spring Security system typically has several distinct checkpoints:
 
-1. **HTTP filter chain:** `SecurityFilterChain` (Servlet) hoặc `SecurityWebFilterChain` (Reactive) có thể từ chối request **trước khi** controller tạo công việc. Ở đây, anonymous thường nhận 401 với HTTP Basic/Bearer, còn user xác thực nhưng thiếu quyền thường nhận 403.
-2. **Method security:** `@PreAuthorize`, `@PostAuthorize` hoặc policy trong service có thể chạy **bên trong** công việc bất đồng bộ, không phải ở thời điểm HTTP request bắt đầu. Kết quả lỗi có thể chỉ xuất hiện khi `Callable` chạy hoặc publisher được subscribe.
-3. **Business policy:** kiểm tra subject, tenant, scope hoặc các thuộc tính JWT/OAuth2/OIDC sau khi đã có principal. Nếu phần này nằm trong nhánh async, test phải bắt lỗi và xác nhận không có side effect trái phép.
-4. **Exception handling:** lỗi trong async task/publisher có thể được ánh xạ thành status HTTP **sau redispatch** hoặc bởi handler WebFlux. Lỗi ở tầng service không tự động là 403/500 tại tầng HTTP nếu chưa qua exception handler.
+1. **HTTP filter chain:** `SecurityFilterChain` (Servlet) or `SecurityWebFilterChain` (Reactive) can reject requests **before** the controller creates any work. Here, anonymous callers usually receive 401 with HTTP Basic/Bearer, while authenticated users lacking permissions receive 403.
+2. **Method security:** `@PreAuthorize`, `@PostAuthorize`, or service-layer policies may execute **inside** the asynchronous work, not when the HTTP request starts. Failure outcomes may appear only when the `Callable` runs or the publisher is subscribed.
+3. **Business policy:** checks on subject, tenant, scope, or JWT/OAuth2/OIDC attributes after a principal exists. When this logic sits in an async branch, tests must catch errors and verify no unauthorized side effects occur.
+4. **Exception handling:** errors inside an async task/publisher may be mapped to HTTP status codes **after redispatch** or by a WebFlux handler. A service-layer exception does not automatically become HTTP 403/500 without passing through an exception handler.
 
-Đừng đồng nhất `AccessDeniedException` trong một `Mono` với HTTP 403 hoặc cho rằng tất cả lỗi bên trong `CompletableFuture` sẽ tự trả 500. Kết quả HTTP cuối cùng phụ thuộc Spring Security, cơ chế xử lý async và exception mapping của ứng dụng.
+Do not equate an `AccessDeniedException` inside a `Mono` with HTTP 403, or assume every exception inside a `CompletableFuture` automatically produces 500. The final HTTP result depends on Spring Security, async handling mechanics, and the application's exception mapping.
 
-## 3. Servlet: dùng `asyncDispatch` để buộc kết quả `Callable` lộ ra
+## 3. Servlet: Use `asyncDispatch` to Surface `Callable` Results
 
-Spring MVC hỗ trợ controller trả `Callable<T>`. Controller trả về ngay, còn logic trong `call()` có thể được thực thi ở thread khác. Ví dụ:
+Spring MVC supports controllers returning `Callable<T>`. The controller returns immediately, while the logic inside `call()` can run on another thread. Example:
 
 ```java
 @RestController
@@ -95,9 +95,9 @@ class JobService {
 }
 ```
 
-Service phải được quản lý như **Spring bean**, và `@EnableMethodSecurity` phải được kích hoạt để `@PreAuthorize` chạy qua proxy. Nếu test khởi tạo `new JobService()` hoặc tự gọi method nội bộ bỏ qua proxy, nó không kiểm tra method security thật.
+The service must be managed as a **Spring bean**, and `@EnableMethodSecurity` must be active so `@PreAuthorize` executes through a proxy. If a test instantiates `new JobService()` or calls an internal method bypassing the proxy, it does not test real method security.
 
-Ví dụ cấu hình HTTP chỉ chặn request thiếu đăng nhập ở filter, còn quyền scope của job được service xác minh trong async task:
+Example HTTP configuration blocking only unauthenticated requests at the filter, while job scope authorization is verified by the service inside the async task:
 
 ```java
 @Bean
@@ -111,7 +111,7 @@ SecurityFilterChain httpSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Trong lớp `@SpringBootTest` với `@AutoConfigureMockMvc`, có `MockMvc mvc`, bean `JobService jobs` và filter chain thật, test **phải thực hiện cả hai lượt MockMvc**:
+In a `@SpringBootTest` class with `@AutoConfigureMockMvc`, wired with `MockMvc mvc`, the `JobService jobs` bean, and the real filter chain, the test **must execute both MockMvc passes**:
 
 ```java
 @Test
@@ -132,13 +132,13 @@ void authorizedAsyncJobActuallyCompletes() throws Exception {
 }
 ```
 
-`asyncDispatch` là `MockMvcRequestBuilders.asyncDispatch`, `request().asyncStarted()` là `MockMvcResultMatchers.request`, `user(...)` đến từ `SecurityMockMvcRequestPostProcessors`. Sau `asyncDispatch`, test mới quan sát **response cuối cùng**. Bộ đếm bổ sung chứng cứ phần service đã thực sự chạy; chỉ dùng khi test không chạy song song với các request khác thay đổi cùng bộ đếm.
+`asyncDispatch` is `MockMvcRequestBuilders.asyncDispatch`, `request().asyncStarted()` is `MockMvcResultMatchers.request`, and `user(...)` comes from `SecurityMockMvcRequestPostProcessors`. Only after `asyncDispatch` does the test observe the **final response**. The counter adds evidence that the service actually ran; only use it when tests do not run concurrently with other requests mutating the same counter.
 
-`MvcResult` của lần gọi đầu tiên có thể đã chứa giá trị `asyncResult`, nhưng **status ban đầu không phải status nghiệp vụ cuối**. Một bài test kết thúc ngay sau `.andExpect(request().asyncStarted())` sẽ không phát hiện nội dung `job:42` bị lỗi hoặc exception xuất hiện ở async task. Có thể thêm `.andExpect(request().asyncResult("job:42"))` nếu cần kiểm tra riêng kết quả Callable; vẫn nên dùng `asyncDispatch` để kiểm tra ánh xạ HTTP.
+The `MvcResult` from the first call may already contain an `asyncResult` value, yet **the initial status is not the final business status**. A test ending right after `.andExpect(request().asyncStarted())` will fail to detect broken `job:42` content or an exception thrown inside the async task. You can add `.andExpect(request().asyncResult("job:42"))` when specifically checking the `Callable` result; still use `asyncDispatch` to verify HTTP mapping.
 
-## 4. Đường lỗi async: đừng chỉ kiểm tra một HTTP status thành công
+## 4. Async Error Paths: Do Not Test Only a Successful HTTP Status
 
-Một lỗi từ nhánh `Callable` có thể chỉ xuất hiện khi kết quả được đưa về `DispatcherServlet`. Ví dụ service cố ý có một trường hợp lỗi chỉ dành cho test:
+An error from a `Callable` branch may appear only when the result is dispatched back to `DispatcherServlet`. For example, the service intentionally includes a test-only failure case:
 
 ```java
 @PreAuthorize("hasAuthority('SCOPE_jobs.read')")
@@ -151,7 +151,7 @@ public String load(String id) {
 }
 ```
 
-Nếu ứng dụng có chính sách chuyển lỗi của dependency thành HTTP 503, có thể khai báo handler cho ví dụ này:
+If the application has a policy mapping dependency failures to HTTP 503, you can declare a handler for this example:
 
 ```java
 @RestControllerAdvice
@@ -163,7 +163,7 @@ class JobErrorHandler {
             .body("dependency-unavailable");
     }
 
-    // Quy tắc phản hồi minh họa cho lỗi method security bên trong Callable.
+    // Illustrative response rule for method security errors inside Callable.
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<String> accessDenied(AccessDeniedException error) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -172,7 +172,7 @@ class JobErrorHandler {
 }
 ```
 
-Với handler nạp trong context test, viết cả lượt `REQUEST` lẫn redispatch:
+With the handler loaded in the test context, write both the `REQUEST` pass and the redispatch:
 
 ```java
 @Test
@@ -189,11 +189,11 @@ void errorRaisedInsideCallableAppearsAtFinalResponse() throws Exception {
 }
 ```
 
-HTTP 503 ở đây là **contract minh họa của `JobErrorHandler`**, không phải giá trị mặc định của mọi exception trong Spring MVC. Nếu bỏ handler, exception có thể được ném lại hoặc được xử lý khác theo cấu hình. Bài học quan trọng là test phải đi đến **điểm xử lý cuối cùng**, nơi lỗi async mới hiển lộ.
+HTTP 503 here is **the illustrative contract of `JobErrorHandler`**, not the default for every exception in Spring MVC. Without the handler, the exception may be rethrown or handled differently per configuration. The key lesson is that tests must reach **the final handling point**, where async errors actually surface.
 
-### Test thiếu quyền ở đâu?
+### Where Are Unauthorized Requests Tested?
 
-Vì rule URL trong ví dụ chỉ yêu cầu `.authenticated()`, một user có `SCOPE_profile.read` vẫn có thể qua filter và bắt đầu `Callable`, nhưng **method security** của `JobService` phải từ chối ở nhánh async. Với `JobErrorHandler` ở trên, có thể kiểm tra cụ thể:
+Because the example URL rule only requires `.authenticated()`, a user with `SCOPE_profile.read` can still pass the filter and start the `Callable`, yet `JobService`'s **method security** must reject it inside the async branch. With `JobErrorHandler` above, you can test this explicitly:
 
 ```java
 @Test
@@ -214,18 +214,18 @@ void forbiddenInsideCallableIsObservedAfterRedispatch() throws Exception {
 }
 ```
 
-Test này xác minh lỗi xảy ra **khi `Callable` thực thi**, được chuyển thành HTTP 403 bởi exception handler minh họa, và thân `load` không chạy. Nếu ứng dụng không có handler này, hãy khẳng định exception/status theo **cấu hình thực tế**, không mặc định mọi `AccessDeniedException` trong worker đều có cùng body hoặc status. Tuyệt đối không dùng `request().asyncStarted()` như assertion duy nhất cho ca bị từ chối.
+This test verifies that the error happens **when the `Callable` executes**, is mapped to HTTP 403 by the illustrative exception handler, and the body of `load` never runs. If your application lacks this handler, assert the exception/status according to **your actual configuration** rather than assuming every `AccessDeniedException` inside a worker yields the same body or status. Never use `request().asyncStarted()` as the sole assertion for a denied case.
 
-Nếu đổi rule URL thành `.hasAuthority("SCOPE_jobs.read")`, request thiếu quyền có thể bị chặn **trước controller**: trường hợp đó phải assert 403 và **không mong `asyncStarted()`**. Hai kết quả đều có thể đúng, nhưng chứng minh hai tầng bảo vệ khác nhau.
+If you change the URL rule to `.hasAuthority("SCOPE_jobs.read")`, an unauthorized request can be blocked **before the controller**: in that case, assert 403 and **do not expect `asyncStarted()`**. Both outcomes can be valid, yet they prove two different protection layers.
 
-## 5. `DeferredResult`: test có thể xanh dù chưa ai gọi `setResult`
+## 5. `DeferredResult`: A Test Can Pass Even If Nobody Called `setResult`
 
-`DeferredResult<T>` cho phép một thành phần khác hoàn tất response sau khi controller đã trả về. Nhánh tạo dữ liệu có thể chạy trong thread pool, callback từ event, message listener hay một service bất đồng bộ. Vì thế cần tách hai khẳng định:
+`DeferredResult<T>` lets another component complete the response after the controller returns. The data-producing branch might run in a thread pool, an event callback, a message listener, or an async service. Therefore, separate two assertions:
 
-1. Request đã chuyển sang xử lý async.
-2. Nguồn kết quả đã phát `setResult(...)` hoặc `setErrorResult(...)`, rồi HTTP redispatch hoàn thành.
+1. The request transitioned into async processing.
+2. The result source called `setResult(...)` or `setErrorResult(...)`, and HTTP redispatch completed.
 
-Để test có thể tái lập **không dùng `Thread.sleep()`**, hãy tạo một cổng callback điều khiển được trong test. Ví dụ một fixture lưu `DeferredResult` chờ hoàn tất:
+To make tests reproducible **without using `Thread.sleep()`**, create a callback port controllable from the test. Example fixture holding a pending `DeferredResult`:
 
 ```java
 final class PendingReplyStore {
@@ -261,7 +261,7 @@ class DeferredController {
 }
 ```
 
-Đây là **fixture một request tại một thời điểm** để minh họa kiểm soát completion, không phải implementation production hoặc hệ thống phục vụ nhiều request đồng thời. Trong test:
+This is a **one-request-at-a-time fixture** illustrating completion control, not a production implementation or a system serving concurrent requests. In the test:
 
 ```java
 MvcResult started = mvc.perform(get("/api/deferred")
@@ -276,20 +276,20 @@ mvc.perform(asyncDispatch(started))
     .andExpect(content().string("completed-by-callback"));
 ```
 
-Nếu quên gọi `replies.complete(...)`, test không nên được chấp nhận là thành công: đoạn `asyncDispatch` không thể cho body mong đợi, hoặc phải kết thúc bằng timeout/error có kiểm soát. Để kiểm tra lỗi, fixture có thể thêm `reply.setErrorResult(exception)` và kiểm tra exception handler sau redispatch.
+If you forget to call `replies.complete(...)`, the test must not be accepted as passing: `asyncDispatch` cannot return the expected body, or must fail via a controlled timeout/error. To test failures, the fixture can add `reply.setErrorResult(exception)` and test the exception handler after redispatch.
 
-**Lưu ý bảo mật:** Với `DeferredResult`, công việc do ứng dụng tự đưa vào executor **không mặc nhiên thừa hưởng `SecurityContext` của HTTP thread**. Nếu callback cần phân quyền hoặc principal, phải thiết kế propagation rõ ràng; việc dùng `@WithMockUser` trên thread test không tự biến worker thread thành authenticated user.
+**Security note:** With `DeferredResult`, work submitted by the application to an executor **does not automatically inherit the HTTP thread's `SecurityContext`**. If the callback needs authorization or a principal, design propagation explicitly; placing `@WithMockUser` on the test thread does not automatically make worker threads authenticated users.
 
-## 6. `CompletableFuture`, `@Async` và thời điểm quan sát lỗi
+## 6. `CompletableFuture`, `@Async`, and When Errors Are Observed
 
-Test như sau không chứng minh nhánh trong `CompletableFuture` đã được thực thi:
+A test like this does not prove the branch inside `CompletableFuture` executed:
 
 ```java
 CompletableFuture<String> future = reportWorker.fetch("r-7");
-assertNotNull(future); // Không kiểm tra giá trị, lỗi hoặc completion.
+assertNotNull(future); // Does not check value, error, or completion.
 ```
 
-Một bài test service phù hợp cần chờ có giới hạn và quan sát chính xác kết quả:
+An appropriate service test waits within a bound and inspects the exact outcome:
 
 ```java
 @Test
@@ -301,7 +301,7 @@ void futureCompletesWithExpectedValue() throws Exception {
 }
 ```
 
-Nếu test cố tình làm worker thất bại, xác minh `ExecutionException` và **nguyên nhân gốc**:
+If the test intentionally makes the worker fail, verify `ExecutionException` and **the root cause**:
 
 ```java
 @Test
@@ -315,26 +315,26 @@ void futureFailureIsObserved() {
 }
 ```
 
-Hai đoạn là các method trong lớp test đã cấu hình `reportWorker`, `reportGateway`, dependency Mockito/JUnit và import `CompletableFuture`, `ExecutionException`, `TimeUnit`. Không dùng `join()` nếu muốn giới hạn chờ dễ nhận biết bằng `get(timeout, unit)`: `join()` không có tham số timeout, và lỗi được bọc dưới `CompletionException` thay vì `ExecutionException`.
+Both snippets are methods in a test class wired with `reportWorker`, `reportGateway`, Mockito/JUnit dependencies, and imports for `CompletableFuture`, `ExecutionException`, and `TimeUnit`. Do not use `join()` when you want a clear wait bound via `get(timeout, unit)`: `join()` has no timeout parameter, and errors are wrapped in `CompletionException` rather than `ExecutionException`.
 
-Khi controller Spring MVC trả `CompletableFuture` hoặc `CompletionStage` được hỗ trợ, cần thêm bài `MockMvc` dùng `request().asyncStarted()` và `asyncDispatch(...)` để khẳng định **HTTP response cuối**, tương tự `Callable`. Chỉ test `future.get()` ở service không chứng minh filter chain và HTTP exception handling hoạt động.
+When a Spring MVC controller returns a supported `CompletableFuture` or `CompletionStage`, add a `MockMvc` test using `request().asyncStarted()` and `asyncDispatch(...)` to assert the **final HTTP response**, just like `Callable`. Testing only `future.get()` at the service layer does not prove the filter chain and HTTP exception handling work.
 
-### Đừng dùng kiểm tra tức thời hoặc `sleep` tùy tiện
+### Do Not Use Instantaneous Checks or Arbitrary `sleep` Calls
 
-`assertFalse(future.isDone())` ngay sau `fetch()` không ổn định: job có thể hoàn thành trước khi assertion chạy. Ngược lại, `Thread.sleep(500)` rồi kiểm tra có thể thất bại trên CI chậm hoặc tạo bài test xanh ngẫu nhiên. Nếu cần kiểm soát thứ tự, dùng `CountDownLatch`, một test executor điều khiển được, hoặc completion object của fixture; phải bảo đảm thời hạn chờ và cleanup để test không treo vô hạn.
+`assertFalse(future.isDone())` right after `fetch()` is unstable: the job might finish before the assertion runs. Conversely, `Thread.sleep(500)` followed by a check can fail on slow CI or produce flaky passes. When ordering control is needed, use a `CountDownLatch`, a controllable test executor, or a fixture completion object; ensure timeouts and cleanup so tests do not hang indefinitely.
 
-## 7. Truyền `SecurityContext` vào nhánh Servlet async
+## 7. Propagating `SecurityContext` into Servlet Async Branches
 
-Servlet security thường dùng `SecurityContextHolder` gắn với thread xử lý request. Khi chuyển công việc sang thread khác, không thể mặc định danh tính sẽ tự xuất hiện ở mọi loại async task:
+Servlet security normally binds `SecurityContextHolder` to the request-processing thread. When moving work to another thread, you cannot assume identity appears automatically in every async task type:
 
-| Cơ chế | Khả năng giữ context | Cách test |
+| Mechanism | Context preservation capability | How to test |
 | --- | --- | --- |
-| Spring MVC `Callable` qua Spring Security filter chain | Spring Security có tích hợp với WebAsyncManager để truyền context vào `Callable` | Đọc principal **bên trong `call()`**, kiểm tra quyền và kết quả sau redispatch |
-| `DeferredResult` được hoàn tất từ executor tùy chỉnh | Context của thread nguồn **không mặc định** được truyền tới worker do ứng dụng tạo | Dùng wrapper executor/runnable và test cả nhánh có và không có quyền |
-| `@Async`/`CompletableFuture.supplyAsync` với executor riêng | Không tự thừa hưởng `SecurityContext` thread-local một cách đáng tin cậy | Dùng `DelegatingSecurityContext*` hoặc cơ chế propagation được thiết kế, rồi await completion |
-| Reactive `Mono`/`Flux` | Context bảo mật đi qua **Reactor Context**, không phải Servlet thread-local | Dùng `ReactiveSecurityContextHolder`, `StepVerifier` và subscription đúng publisher |
+| Spring MVC `Callable` through Spring Security filter chain | Spring Security integrates with WebAsyncManager to propagate context to `Callable` | Read principal **inside `call()`**, check permissions and post-redispatch result |
+| `DeferredResult` completed from a custom executor | Source thread context is **not automatically** propagated to app-created workers | Use executor/runnable wrappers and test both authorized and unauthorized branches |
+| `@Async`/`CompletableFuture.supplyAsync` with custom executor | Does not reliably inherit thread-local `SecurityContext` on its own | Use `DelegatingSecurityContext*` or designed propagation, then await completion |
+| Reactive `Mono`/`Flux` | Security context travels via **Reactor Context**, not Servlet thread-local | Use `ReactiveSecurityContextHolder`, `StepVerifier`, and proper publisher subscription |
 
-Ví dụ test chính `Callable` nhìn thấy danh tính thực sự trên worker thread:
+Example proving `Callable` itself sees the real identity on the worker thread:
 
 ```java
 @GetMapping("/api/async/whoami")
@@ -362,11 +362,11 @@ void callableReceivesSecurityContext() throws Exception {
 }
 ```
 
-Ca test chỉ có ý nghĩa nếu filter chain Spring Security và cơ chế tích hợp Servlet async đã được nạp; `MockMvc` cần `.apply(springSecurity())` khi tự dựng client, hoặc cấu hình phù hợp như `@AutoConfigureMockMvc`. Không đọc `SecurityContextHolder` **sau khi `mvc.perform(...)` kết thúc** để suy luận context của worker, vì servlet filter có thể đã dọn thread-local.
+This test is only meaningful if the Spring Security filter chain and Servlet async integration are loaded; `MockMvc` needs `.apply(springSecurity())` when built manually, or appropriate configuration like `@AutoConfigureMockMvc`. Do not read `SecurityContextHolder` **after `mvc.perform(...)` finishes** to infer worker context, because servlet filters may already have cleared the thread-local.
 
-### Dùng executor có propagation cho công việc tự tạo
+### Use a Propagating Executor for Custom Background Work
 
-Với `DeferredResult`/`@Async`, có thể dùng wrapper `DelegatingSecurityContextExecutor` hoặc `DelegatingSecurityContextAsyncTaskExecutor` của Spring Security. Ví dụ:
+For `DeferredResult`/`@Async`, you can use Spring Security's `DelegatingSecurityContextExecutor` or `DelegatingSecurityContextAsyncTaskExecutor` wrappers. Example:
 
 ```java
 @Bean
@@ -381,13 +381,13 @@ AsyncTaskExecutor securityAwareAsyncTaskExecutor(
 }
 ```
 
-Đây là **hai mẫu lựa chọn**, không nhất thiết khai báo đồng thời trong ứng dụng thật. Phải bảo đảm task được **gửi vào đúng executor đã wrap**, và context được capture tại thời điểm phù hợp với request; đừng tạo một `SecurityContext` ADMIN cố định làm default cho mọi task. Với `@Async`, executor phải được Spring Async thực sự chọn, có thể qua `AsyncConfigurer` hoặc qualifier; chỉ tạo bean wrapper mà không dùng bean đó thì không có tác dụng.
+These are **two option patterns**, not necessarily both declared in a real application. Ensure tasks are **dispatched to the actual wrapped executor**, and that context is captured at the right moment for the request; never create a fixed ADMIN `SecurityContext` as the default for all tasks. With `@Async`, the executor must actually be selected by Spring Async, such as via `AsyncConfigurer` or a qualifier; merely defining a wrapper bean without wiring it has no effect.
 
-Trong test, hãy tạo user A và user B có quyền khác nhau, kiểm tra context **trong mỗi task**, kết quả cuối và không rò rỉ authentication từ task trước sang task sau khi thread pool tái sử dụng thread. Wrapper của Spring Security có nhiệm vụ thiết lập và dọn context, nhưng test vẫn nên phát hiện cấu hình sai gây *context leak*.
+In tests, create user A and user B with different privileges, check context **inside each task**, check final outcomes, and verify no authentication leaks from an earlier task to a later one when the thread pool reuses threads. Spring Security's wrapper is responsible for setting and cleaning up context, yet tests should still catch misconfigurations causing *context leaks*.
 
-## 8. Reactive: `Mono`/`Flux` chỉ thực thi khi có subscription phù hợp
+## 8. Reactive: `Mono`/`Flux` Executes Only with Proper Subscription
 
-Trong WebFlux, nguy cơ test xanh giả còn rõ hơn vì `Mono`/`Flux` thường là **lazy publisher**:
+In WebFlux, the risk of false-green tests is even starker because `Mono`/`Flux` are typically **lazy publishers**:
 
 ```java
 @Service
@@ -409,7 +409,7 @@ class ReactiveReportService {
 }
 ```
 
-Nếu test chỉ gọi `read("r-1")` và kiểm tra publisher không `null`, **`Mono.defer` chưa chạy**. Dùng `reactor-test` với `StepVerifier` và thiết lập Reactor security context:
+If a test merely calls `read("r-1")` and checks that the publisher is non-null, **`Mono.defer` has not run yet**. Use `reactor-test` with `StepVerifier` and configure the Reactor security context:
 
 ```java
 Authentication reader = new UsernamePasswordAuthenticationToken(
@@ -428,9 +428,9 @@ StepVerifier.create(result)
 assertEquals(before + 1, reports.subscriptionCount());
 ```
 
-Test phải nạp service dưới dạng **Spring bean được proxy**, bật `@EnableReactiveMethodSecurity` và import `StepVerifier`. Nếu tạo `new ReactiveReportService()` thì `@PreAuthorize` không chạy; việc pass `StepVerifier` chỉ chứng minh `Mono.defer` phát dữ liệu, không chứng minh phân quyền.
+Tests must load the service as a **proxied Spring bean**, enable `@EnableReactiveMethodSecurity`, and import `StepVerifier`. If you instantiate `new ReactiveReportService()`, `@PreAuthorize` will not run; passing `StepVerifier` would only prove `Mono.defer` emits data, not authorization.
 
-Với principal thiếu quyền, kết quả mong đợi tại tầng method là **lỗi publisher**, không phải một HTTP status:
+For a principal lacking permissions, the expected outcome at the method layer is a **publisher error**, not an HTTP status:
 
 ```java
 Authentication wrongScope = new UsernamePasswordAuthenticationToken(
@@ -450,11 +450,11 @@ StepVerifier.create(denied)
 assertEquals(beforeDenied, reports.subscriptionCount());
 ```
 
-Đây là cách kiểm tra **cả từ chối quyền lẫn việc nhánh `Mono.defer` không thực thi**. Một test chỉ assert `Mono` được tạo hoặc không có `onNext` trong vài mili giây không đủ để chứng minh điều đó.
+This tests **both permission denial and that the `Mono.defer` branch never executed**. A test that only asserts a `Mono` was created or saw no `onNext` for a few milliseconds is insufficient to prove that.
 
-### Dùng `PublisherProbe` để xác minh một nhánh đã được subscribe
+### Using `PublisherProbe` to Verify a Branch Was Subscribed
 
-Khi service có nhiều nhánh, có thể dùng `PublisherProbe` của Reactor Test để phát hiện nhánh thực sự được subscribe:
+When a service has multiple branches, you can use Reactor Test's `PublisherProbe` to detect which branch was actually subscribed:
 
 ```java
 PublisherProbe<String> selected =
@@ -471,13 +471,13 @@ selected.assertWasSubscribed();
 selected.assertWasRequested();
 ```
 
-Đoạn này chỉ minh họa kỹ thuật probe. Trong test thực tế, hãy đưa `selected.mono()` vào **dependency/nhánh bên trong service cần kiểm tra** thay vì probe một publisher độc lập rồi cho rằng đã test service. Ở ca thiếu quyền, có thể dùng `probe.assertWasNotSubscribed()` để chứng minh method interceptor chặn trước khi downstream thực thi.
+This snippet only illustrates the probe technique. In actual tests, inject `selected.mono()` into the **dependency/branch inside the service under test** rather than probing a standalone publisher and assuming the service was tested. In unauthorized cases, use `probe.assertWasNotSubscribed()` to prove the method interceptor blocked execution before downstream ran.
 
-## 9. `WebTestClient`: `exchange()` có request thật nhưng chưa đủ nếu chỉ assert header
+## 9. `WebTestClient`: `exchange()` Sends a Real Request, Yet Header Checks Alone Are Insufficient
 
-Trong Reactive HTTP test, `.exchange()` thực sự khởi tạo một HTTP exchange qua client đang được bind vào ứng dụng hoặc server. Tuy nhiên, chỉ khẳng định `expectStatus().isOk()` không nhất thiết chứng minh toàn bộ dữ liệu **đã được phát và xử lý thành công**; với streaming response, status/header có thể được gửi trước khi một phần tử thất bại.
+In Reactive HTTP tests, `.exchange()` genuinely triggers an HTTP exchange through the client bound to the app or server. However, asserting only `expectStatus().isOk()` does not necessarily prove all data **was emitted and processed successfully**; for streaming responses, status/headers can be sent before an element fails.
 
-Với response hữu hạn (`Mono` hoặc `Flux` ngắn), hãy kiểm tra **body cuối cùng**:
+For finite responses (`Mono` or short `Flux`), check the **final body**:
 
 ```java
 webTestClient.mutateWith(mockUser("fixture-reader")
@@ -488,9 +488,9 @@ webTestClient.mutateWith(mockUser("fixture-reader")
     .expectBody(String.class).isEqualTo("report:r-1");
 ```
 
-Client cần bind vào application context có `SecurityWebFilterChain`, ví dụ `.bindToApplicationContext(context).apply(springSecurity())`, hoặc dùng client được Spring Boot test cấu hình đúng. Nếu dùng `bindToServer()` gửi HTTP qua socket thật, `mockUser()` phía test **không trở thành authentication ở server**; hãy dùng Basic/Bearer fixture phù hợp.
+The client must be bound to an application context containing `SecurityWebFilterChain`, such as `.bindToApplicationContext(context).apply(springSecurity())`, or use a client properly configured by Spring Boot test. If using `bindToServer()` over real sockets, test-side `mockUser()` **does not become server authentication**; use appropriate Basic/Bearer fixtures instead.
 
-Với API trả `Flux<AuditEvent>` dưới dạng NDJSON **hữu hạn**, có thể lấy body stream và dùng `StepVerifier`:
+For APIs returning a **finite** NDJSON `Flux<AuditEvent>`, extract the body stream and use `StepVerifier`:
 
 ```java
 FluxExchangeResult<AuditEvent> response = webTestClient.get()
@@ -507,33 +507,33 @@ StepVerifier.create(response.getResponseBody())
     .verify(Duration.ofSeconds(5));
 ```
 
-Ví dụ giả định endpoint thực sự trả NDJSON với hai `AuditEvent` và người gọi đã được xác thực theo chính sách của endpoint (hoặc endpoint được phép công khai trong profile test). `AuditEvent` là DTO của ứng dụng, ví dụ `record AuditEvent(String type) {}`. Nếu stream **vô hạn**, không đợi `onComplete` mà dùng số phần tử có chủ đích rồi `.thenCancel().verify(...)`; hãy ghi rõ test chỉ chứng minh đoạn stream đã quan sát, **không chứng minh tất cả sự kiện tương lai**.
+This assumes the endpoint actually returns NDJSON with two `AuditEvent` items and the caller is authenticated per endpoint policy (or permitted in a test profile). `AuditEvent` is an application DTO, e.g., `record AuditEvent(String type) {}`. If the stream is **infinite**, do not wait for `onComplete`; consume an intentional number of elements and call `.thenCancel().verify(...)`, noting clearly that the test proves only the observed slice, **not all future events**.
 
-### Ca bị từ chối phải kiểm tra filter và side effect
+### Denied Cases Must Verify Filters and Side Effects
 
-Trong API yêu cầu `SCOPE_reports.read`, tạo ba ca độc lập:
+In an API requiring `SCOPE_reports.read`, write three independent cases:
 
-| Request | Kết quả mong đợi với Bearer/Basic resource server minh họa | Nhánh nghiệp vụ |
+| Request | Expected outcome with illustrative Bearer/Basic resource server | Business branch |
 | --- | --- | --- |
-| Anonymous | 401 hoặc challenge theo entry point được cấu hình | Không được thực hiện thao tác bảo vệ |
-| Principal có `SCOPE_profile.read` nhưng không có `SCOPE_reports.read` | 403 khi đã xác thực nhưng thiếu quyền | Không được phát dữ liệu bị bảo vệ |
-| Principal có `SCOPE_reports.read` | 200 và body/stream đúng | Thực thi đúng một lần theo contract |
+| Anonymous | 401 or challenge per configured entry point | Protected operation must not execute |
+| Principal with `SCOPE_profile.read` but lacking `SCOPE_reports.read` | 403 when authenticated yet unauthorized | Protected data must not be emitted |
+| Principal with `SCOPE_reports.read` | 200 and expected body/stream | Executes once per contract |
 
-`mockJwt()`, `mockOpaqueToken()` hoặc `mockOidcLogin()` có thể tạo danh tính phù hợp cho **test quyền sau xác thực**, nhưng không kiểm tra chữ ký JWT, HTTP introspection hoặc OIDC callback. Khi mục tiêu là xác thực thật, cần gửi header/token test qua decoder hoặc provider stub; vẫn phải assert body/completion của async branch.
+`mockJwt()`, `mockOpaqueToken()`, or `mockOidcLogin()` can build suitable identities for **post-authentication authorization tests**, yet do not verify JWT signatures, HTTP introspection, or OIDC callbacks. When real authentication is the goal, send test headers/tokens through a decoder or provider stub, and still assert the body/completion of the async branch.
 
-## 10. Tránh `subscribe()` tách rời và lỗi bị nuốt
+## 10. Avoid Detached `subscribe()` and Swallowed Errors
 
-Một anti-pattern trong controller WebFlux:
+An anti-pattern in a WebFlux controller:
 
 ```java
 @PostMapping("/api/process")
 Mono<String> process() {
-    securedService.process().subscribe(); // Fire-and-forget, tách khỏi HTTP chain.
+    securedService.process().subscribe(); // Fire-and-forget, detached from the HTTP chain.
     return Mono.just("started");
 }
 ```
 
-HTTP response `200` có thể được gửi dù `securedService.process()` thất bại sau đó, vì phần việc đã được subscribe riêng, khó quan sát lỗi, cancellation và `SecurityContext`. **Test chỉ assert body `started` không chứng minh processing thành công**. Nếu công việc là một phần của hợp đồng response, hãy kết hợp vào cùng pipeline:
+An HTTP `200` response can be returned even if `securedService.process()` fails afterward, because the work was subscribed separately—making errors, cancellation, and `SecurityContext` hard to track. **A test asserting only the body `started` does not prove processing succeeded.** If the work is part of the response contract, compose it into the same pipeline:
 
 ```java
 @PostMapping("/api/process")
@@ -542,22 +542,22 @@ Mono<String> process() {
 }
 ```
 
-Bây giờ lỗi từ `securedService.process()` được truyền lên publisher HTTP và phải được xử lý theo exception policy. Với công việc cần chạy nền có chủ đích (job queue), thiết kế **hợp đồng bất đồng bộ thực sự**: response `202 Accepted` với job ID, theo dõi trạng thái cuối qua API hoặc event test, retry/idempotency rõ ràng. Test HTTP 202 chỉ chứng minh job được **nhận**, không chứng minh job hoàn tất. Phải có bài test riêng chờ trạng thái cuối và kiểm tra quyền/side effect của worker.
+Now errors from `securedService.process()` propagate up the HTTP publisher and must follow the exception policy. For intentional background work (job queues), design a **true asynchronous contract**: a `202 Accepted` response with a job ID, tracking final state via API or event tests, with explicit retry/idempotency. An HTTP 202 test only proves the job was **accepted**, not completed. Write separate tests waiting for the final state and checking worker permissions/side effects.
 
-Tương tự, một `.onErrorResume(error -> Mono.empty())` có thể biến lỗi bảo mật thành publisher hoàn tất rỗng; nếu test chỉ dùng `.verifyComplete()`, nó có thể xanh dù logic từ chối đã bị nuốt. Hãy assert **dữ liệu chính xác** ở happy path và **loại lỗi chính xác** ở negative path; không chuyển `AccessDeniedException` thành một kết quả được phép chỉ để tránh lỗi.
+Similarly, `.onErrorResume(error -> Mono.empty())` can turn a security failure into an empty completed publisher; if a test only calls `.verifyComplete()`, it can pass even though the denial was swallowed. Assert **exact data** on the happy path and **exact error types** on negative paths; never turn `AccessDeniedException` into an allowed outcome just to avoid an error.
 
-## 11. Đồng bộ hóa test mà không tạo flakiness
+## 11. Synchronizing Tests Without Introducing Flakiness
 
-Một test async thường thất bại khi chạy nhanh/chậm khác nhau, đặc biệt trên CI. Một số nguyên tắc:
+Async tests often fail when execution speeds vary, especially on CI. Key principles:
 
-- **Ưu tiên completion signal:** `asyncDispatch`, `CompletableFuture.get(timeout, unit)`, `StepVerifier.verify(Duration)` hoặc các terminal signal thay cho `Thread.sleep`.
-- **Có thời hạn chờ hữu hạn:** không để `future.get()` không timeout hoặc `StepVerifier` chờ stream vô hạn mãi mãi; thời hạn nên đủ rộng cho môi trường CI nhưng đủ nhỏ để lỗi bị phát hiện.
-- **Điều khiển thứ tự bằng fixture:** `CountDownLatch`, `Sinks.One`, `CompletableFuture` chưa hoàn tất hoặc `DeferredResult` test-controlled; tránh dựa vào độ trễ của OS.
-- **Tránh bộ đếm global trong test song song:** nếu kiểm tra side effects, đo theo request ID hoặc dùng spy/mock cô lập cho từng bài test.
-- **Đảm bảo cleanup:** khi tạo executor, task, server stub hay subscription cho test, cần dọn hoặc cancel trong `finally`/`@AfterEach` để tránh rò thread và context sang test tiếp theo.
-- **Có test âm tính chẩn đoán:** cố ý làm nhánh async ném lỗi, mất quyền hoặc không phát tín hiệu để xác minh bài test thực sự thất bại hoặc nhận lỗi mong đợi.
+- **Prefer completion signals:** `asyncDispatch`, `CompletableFuture.get(timeout, unit)`, `StepVerifier.verify(Duration)`, or terminal signals instead of `Thread.sleep`.
+- **Use finite wait bounds:** never let `future.get()` block without a timeout or `StepVerifier` wait on an infinite stream forever; pick bounds wide enough for CI yet tight enough to surface hangs.
+- **Control ordering via fixtures:** `CountDownLatch`, `Sinks.One`, an incomplete `CompletableFuture`, or a test-controlled `DeferredResult`; avoid relying on OS scheduling delays.
+- **Avoid global counters in parallel tests:** when checking side effects, key assertions by request ID or use per-test isolated spies/mocks.
+- **Ensure cleanup:** when creating executors, tasks, server stubs, or subscriptions for tests, clean up or cancel in `finally`/`@AfterEach` so threads and context do not leak to the next test.
+- **Write diagnostic negative tests:** intentionally make the async branch throw an error, lack permissions, or emit nothing to confirm your test genuinely fails or captures the expected error.
 
-Ví dụ tạo một tín hiệu bất đồng bộ có thể điều khiển bằng Reactor `Sinks.One` mà không cần ngủ:
+Example creating a controllable async signal with Reactor `Sinks.One` without sleeping:
 
 ```java
 Sinks.One<String> sink = Sinks.one();
@@ -569,49 +569,49 @@ StepVerifier.create(sink.asMono())
     .verifyComplete();
 ```
 
-Đoạn này kiểm tra publisher đã phát dữ liệu và hoàn tất **sau subscription**. Trong test service thật, đưa `sink.asMono()` vào dependency của nhánh đang kiểm tra để bảo đảm completion của chính nhánh đó được điều khiển và quan sát, không phải một publisher độc lập.
+This verifies the publisher emitted data and completed **after subscription**. In real service tests, pass `sink.asMono()` into the dependency of the branch under test so completion of that exact branch—not an unrelated standalone publisher—is controlled and observed.
 
-## 12. Ma trận kiểm chứng không bỏ sót nhánh async
+## 12. Verification Matrix Ensuring No Async Branch Is Missed
 
-| Trường hợp | Công cụ | Bằng chứng bắt buộc |
+| Case | Tool | Mandatory evidence |
 | --- | --- | --- |
-| MVC `Callable` được phép | `MockMvc` + `asyncDispatch` | `asyncStarted`, HTTP 200 cuối, body đúng, service đã chạy |
-| MVC `Callable` ném lỗi | `MockMvc` + exception mapping | Status/body lỗi **sau** redispatch; không chỉ status ban đầu |
-| MVC user thiếu quyền ở URL | MockMvc + security filter | 401/403 trước async nếu URL rule chặn; controller không chạy |
-| MVC user thiếu quyền bên trong `Callable` | MockMvc + method security | Nhánh async bị từ chối, không tạo dữ liệu bảo vệ, lỗi được quan sát sau redispatch |
-| `DeferredResult` chưa hoàn tất | Fixture điều khiển `setResult` | Test không xanh chỉ vì `asyncStarted`; cần completion thật |
-| Future được phép | `get(timeout, unit)` + spy | Giá trị cuối và lời gọi nghiệp vụ đúng |
-| Future lỗi | `ExecutionException.getCause()` | Không nuốt exception async |
-| Worker thread cần principal | `DelegatingSecurityContext*` + test worker | Đúng user trong task; không rò context giữa hai user |
-| Reactive `Mono` được phép | `StepVerifier` | `onNext` đúng và `onComplete`, nhánh đã subscribe |
-| Reactive `Mono` thiếu quyền | `StepVerifier` | `onError(AccessDeniedException)`, downstream chưa chạy |
-| WebFlux HTTP response hữu hạn | `WebTestClient.expectBody(...)` | Status và toàn bộ body đúng |
-| WebFlux streaming | `returnResult(...)` + `StepVerifier` | Phần tử thực sự phát; completion/cancellation có chủ đích |
-| Fire-and-forget hoặc queued job | API + trạng thái job/event | `202` chỉ là accepted; cần kiểm tra trạng thái worker cuối cùng riêng |
+| Allowed MVC `Callable` | `MockMvc` + `asyncDispatch` | `asyncStarted`, final HTTP 200, right body, service executed |
+| MVC `Callable` throws error | `MockMvc` + exception mapping | Error status/body **after** redispatch; not just initial status |
+| MVC user lacking permission at URL | MockMvc + security filter | 401/403 before async if URL rule blocks; controller never runs |
+| MVC user lacking permission inside `Callable` | MockMvc + method security | Async branch denied, no protected data created, error observed after redispatch |
+| Uncompleted `DeferredResult` | Fixture controlling `setResult` | Test does not pass on `asyncStarted` alone; real completion required |
+| Allowed Future | `get(timeout, unit)` + spy | Final value and expected business call verified |
+| Failing Future | `ExecutionException.getCause()` | Async exception not swallowed |
+| Worker thread needing principal | `DelegatingSecurityContext*` + worker test | Right user inside task; no context leak between two users |
+| Allowed Reactive `Mono` | `StepVerifier` | Expected `onNext` and `onComplete`, branch subscribed |
+| Unauthorized Reactive `Mono` | `StepVerifier` | `onError(AccessDeniedException)`, downstream never ran |
+| Finite WebFlux HTTP response | `WebTestClient.expectBody(...)` | Status and full body match |
+| WebFlux streaming | `returnResult(...)` + `StepVerifier` | Elements actually emitted; intentional completion or cancellation |
+| Fire-and-forget or queued job | API + job/event status | `202` means accepted only; test final worker state separately |
 
-## 13. Bài thực hành: phát hiện và sửa test xanh giả
+## 13. Hands-On Exercise: Catching and Fixing False-Green Tests
 
-Tạo hai endpoint thử nghiệm: Servlet `GET /api/jobs/{id}` trả `Callable<String>` và WebFlux `GET /api/reactive/reports/{id}` trả `Mono<String>`. Cả hai yêu cầu `SCOPE_reports.read` hoặc một quyền tương ứng, có thêm nhánh lỗi và bộ đếm để quan sát việc chạy nghiệp vụ.
+Create two test endpoints: Servlet `GET /api/jobs/{id}` returning `Callable<String>` and WebFlux `GET /api/reactive/reports/{id}` returning `Mono<String>`. Both require `SCOPE_reports.read` or an equivalent permission, with error branches and counters to observe business execution.
 
-1. **Tạo test sai có chủ ý:** chỉ assert `request().asyncStarted()` trên MockMvc hoặc `assertNotNull(mono)` trên Reactor. Thêm nhánh trong service luôn ném lỗi để quan sát test vẫn xanh và giải thích nguyên nhân.
-2. **Sửa test Servlet:** gọi `asyncDispatch(...)`, kiểm tra body thực tế, thử một đường lỗi `IllegalStateException` với handler trả mã riêng; xác minh test không thể xanh khi Callable không chạy hoặc trả sai.
-3. **Kiểm thử quyền:** dùng principal có đúng/thiếu `SCOPE_reports.read`. Tách trường hợp bị chặn tại HTTP filter (không có asyncStarted) khỏi trường hợp method security từ chối bên trong Callable (có thể cần redispatch mới thấy lỗi).
-4. **Thử `DeferredResult`:** dùng fixture chờ completion; assert request bắt đầu async, sau đó chủ động `setResult` và kiểm tra final response. Lặp lại với `setErrorResult`.
-5. **Thử `CompletableFuture`:** kiểm tra thành công bằng `get(3, SECONDS)` và kiểm tra thất bại bằng `ExecutionException.getCause()`. Nếu dùng `@Async`, xác minh đúng executor và context propagation.
-6. **Kiểm thử Reactive:** dùng `StepVerifier` cho `Mono` được phép và `Mono` bị từ chối; kiểm tra downstream `PublisherProbe` không bị subscribe khi thiếu quyền.
-7. **Kiểm thử HTTP Reactive:** dùng `WebTestClient` qua `SecurityWebFilterChain` thật, kiểm tra anonymous/thiếu quyền/đủ quyền và **body hoàn chỉnh**. Với `Flux`, xác minh từng phần tử và completion hoặc cancellation đúng chính sách.
-8. **Chống context leak:** chạy hai tác vụ async với danh tính khác nhau trên executor tái sử dụng thread; bảo đảm công việc B không nhìn thấy Authentication của A.
-9. **Kiểm tra CI:** loại bỏ `Thread.sleep` phụ thuộc timing, đặt timeout hữu hạn, dọn executor/subscription. Không dùng tài khoản, JWT, OAuth2 token hoặc OIDC session thật của môi trường triển khai.
+1. **Create an intentionally broken test:** assert only `request().asyncStarted()` in MockMvc or `assertNotNull(mono)` in Reactor. Add an always-throwing branch in the service, observe the test still passing, and explain why.
+2. **Fix the Servlet test:** call `asyncDispatch(...)`, verify the real body, and test an `IllegalStateException` path with a custom status handler; verify the test cannot pass when the `Callable` does not run or returns wrong output.
+3. **Test authorization:** use principals with and without `SCOPE_reports.read`. Separate HTTP-filter rejections (no `asyncStarted`) from method-security denials inside `Callable` (which may require redispatch to observe the error).
+4. **Test `DeferredResult`:** use a pending-completion fixture; assert the request starts async, then explicitly call `setResult` and verify the final response. Repeat with `setErrorResult`.
+5. **Test `CompletableFuture`:** verify success with `get(3, SECONDS)` and failure with `ExecutionException.getCause()`. If using `@Async`, verify the right executor and context propagation.
+6. **Test Reactive:** use `StepVerifier` for allowed and denied `Mono`s; verify a downstream `PublisherProbe` is never subscribed when permissions are missing.
+7. **Test Reactive HTTP:** use `WebTestClient` through a real `SecurityWebFilterChain`, testing anonymous, unauthorized, and authorized requests plus the **complete body**. For `Flux`, verify every element and policy-compliant completion or cancellation.
+8. **Prevent context leaks:** run two async tasks with distinct identities on a thread-reusing executor; guarantee task B never sees A's `Authentication`.
+9. **CI readiness:** remove timing-dependent `Thread.sleep`, set finite timeouts, and clean up executors/subscriptions. Never use real production accounts, JWTs, OAuth2 tokens, or OIDC sessions.
 
-### Tiêu chí hoàn thành
+### Acceptance Criteria
 
-- Test không dừng tại `asyncStarted`, HTTP header/status ban đầu hay một publisher/future không `null`; nó quan sát **kết quả hoặc lỗi cuối cùng**.
-- Có ít nhất một ca âm tính chứng minh **nhánh async thật sự được thực thi và lỗi của nó được phát hiện**.
-- `SecurityContext` được kiểm tra **bên trong task hoặc Reactor subscription**, không suy đoán từ thread test.
-- Các nhánh từ chối quyền không lộ dữ liệu và không tạo side effect trái phép.
-- Test Servlet phân biệt initial request và async redispatch; test Reactive phân biệt tạo publisher và subscribe.
-- Test HTTP sử dụng đúng security filter chain và dữ liệu xác thực fixture, có ca được phép và bị từ chối.
+- Tests do not stop at `asyncStarted`, initial HTTP headers/status, or a non-null publisher/future; they observe **the final result or error**.
+- At least one negative case proves **the async branch truly executed and its error was detected**.
+- `SecurityContext` is verified **inside the task or Reactor subscription**, not inferred from the test thread.
+- Denied branches leak no data and produce no unauthorized side effects.
+- Servlet tests distinguish initial requests from async redispatch; Reactive tests distinguish publisher assembly from subscription.
+- HTTP tests use the real security filter chain and fixture authentication data, covering both allowed and denied cases.
 
-## Ghi nhớ
+## Takeaways
 
-**Một test có thể xanh dù mã bất đồng bộ chưa hề chạy.** Trên Servlet, `request().asyncStarted()` chỉ chứng minh đã bắt đầu xử lý async; dùng `asyncDispatch(...)` để quan sát response cuối, kèm assertion nội dung/lỗi và side effect. Với `CompletableFuture`, chờ completion bằng timeout. Với Reactor, `StepVerifier` phải subscribe vào đúng publisher và kiểm tra `onNext`/`onComplete` hoặc `onError`; `WebTestClient` cần kiểm tra cả body/stream khi đó là hợp đồng. Cuối cùng, hãy xác minh `SecurityContext` đến được đúng nhánh async và thử cả user có quyền lẫn thiếu quyền. Đó là cách tránh dương tính giả trong **SPRING_SECURITY_TESTING** mà không dựa vào đồng hồ, may rủi của thread scheduler hay dữ liệu xác thực thật.
+**A test can pass even when asynchronous code never ran at all.** On Servlet, `request().asyncStarted()` only proves async processing started; use `asyncDispatch(...)` to observe the final response, paired with content/error and side-effect assertions. For `CompletableFuture`, wait for completion with a timeout. For Reactor, `StepVerifier` must subscribe to the target publisher and check `onNext`/`onComplete` or `onError`; `WebTestClient` must verify the body/stream when that is part of the contract. Finally, verify `SecurityContext` reaches the right async branch and test both authorized and unauthorized users. That is how you prevent false positives in **SPRING_SECURITY_TESTING** without relying on wall clocks, thread-scheduler luck, or real production credentials.

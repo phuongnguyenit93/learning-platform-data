@@ -1,32 +1,32 @@
-# Đánh giá chi phí của REQUEST_PLUS, độ bền và giao dịch
+# Evaluating the Cost of REQUEST_PLUS, Durability, and Transactions
 
-## 1. Ba cơ chế giải quyết ba câu hỏi khác nhau
+## 1. Three Mechanisms Solving Three Different Questions
 
-Trong ứng dụng Spring Data Couchbase, một thao tác ghi order thành công nhưng SQL++ truy vấn ngay theo `customerId` có thể chưa thấy order đó. Nhóm phát triển bật `REQUEST_PLUS` và kết quả trở nên đúng hơn theo yêu cầu độ mới, nhưng p99 tăng. Nhóm khác tăng mức durability để tránh mất cập nhật khi node gặp sự cố. Luồng checkout lại cần cùng lúc thay order và inventory, nên dùng transaction.
+In a Spring Data Couchbase application, an order write succeeds, yet a SQL++ query immediately filtering by `customerId` might not see that order yet. The team enables `REQUEST_PLUS`, and results meet freshness expectations, though p99 rises. Another team raises durability to guard against lost updates during node failures. Meanwhile, the checkout flow needs to update both order and inventory together, so it uses a transaction.
 
-Cả ba quyết định đều có thể tăng chi phí, nhưng không thể đánh đồng:
+All three choices add cost, yet they cannot be conflated:
 
-- **Query scan consistency `REQUEST_PLUS`:** Query service cần mức độ mới của **chỉ mục** phù hợp với truy vấn tại thời điểm request.
-- **Durability của KV write:** Couchbase phải thỏa điều kiện xác nhận bản ghi trên các bản sao/thiết bị lưu trữ trước khi coi mutation thành công ở mức được yêu cầu.
-- **Transaction nhiều document:** một đơn vị nghiệp vụ gồm nhiều đọc/ghi được thực hiện theo bảo đảm giao dịch, có kiểm soát xung đột và commit/rollback.
+- **Query scan consistency `REQUEST_PLUS`:** the Query service requires **index** freshness aligned with queries at request start time.
+- **KV write durability:** Couchbase must satisfy replication/storage acknowledgment conditions before considering the mutation successful at the requested level.
+- **Multi-document transaction:** a business unit spanning multiple reads/writes executed under transactional guarantees, with conflict control and commit/rollback.
 
-Bài **“Đánh giá chi phí của REQUEST_PLUS, độ bền và giao dịch”** thuộc chương **Hiệu năng** của module **SPRING_DATA_COUCHBASE**. Module tập trung vào document mapping, repository, `CouchbaseTemplate`, SQL++, thiết kế bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch và API reactive để giữ hiệu năng, nhất quán và khả năng vận hành.
+The lesson **"Evaluating the Cost of REQUEST_PLUS, Durability, and Transactions"** belongs to the **Performance** chapter of the **SPRING_DATA_COUCHBASE** module. The module focuses on document mapping, repositories, `CouchbaseTemplate`, SQL++, bucket/scope/collection design, indexes, TTL, CAS, transactions, and reactive APIs to maintain performance, consistency, and operability.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao một KV GET theo key và một SQL++ query theo secondary index có thể nhìn thấy kết quả ở thời điểm khác nhau.
-2. Phân biệt `NOT_BOUNDED`, `REQUEST_PLUS` và cơ chế ràng buộc query với mutation token.
-3. Lựa chọn các mức durability SDK theo rủi ro mất dữ liệu và khả năng cluster.
-4. Hiểu chi phí phát sinh của transaction: đọc/ghi bổ sung, metadata, xung đột, retry và commit.
-5. Chứng minh durability, query freshness và transaction atomicity **không thay thế nhau**.
-6. Lập benchmark latency, goodput, errors, index lag và tài nguyên cho từng lựa chọn.
-7. Giữ đúng hợp đồng nghiệp vụ khi tối ưu; không đánh đổi tính đúng đắn để lấy số p99 đẹp.
+1. Explain why a key-based KV GET and a secondary-index SQL++ query can observe updates at different times.
+2. Distinguish `NOT_BOUNDED`, `REQUEST_PLUS`, and mutation-token query consistency.
+3. Choose SDK durability levels based on data-loss risk and cluster capabilities.
+4. Understand transaction overhead: extra reads/writes, metadata, conflicts, retries, and commits.
+5. Demonstrate why durability, query freshness, and transaction atomicity **do not substitute for one another**.
+6. Benchmark latency, goodput, errors, index lag, and resource utilization for each choice.
+7. Preserve business contracts while optimizing—never trading correctness for prettier p99 numbers.
 
-Các ví dụ định hướng Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x và Couchbase Server hỗ trợ synchronous durability và transactions. Cú pháp API, giới hạn, tên exception và hành vi theo phiên bản cần được kiểm tra bằng dependency và cluster đang sử dụng; đây không phải cam kết về mọi bản server.
+Examples target Java 17, Spring Boot 3.x, Spring Data Couchbase 5.x, Couchbase Java SDK 3.x, and Couchbase Server supporting synchronous durability and transactions. Exact API syntax, limits, exception names, and version-specific behaviors must be verified against your active dependencies and cluster; nothing here constitutes a guarantee across all server releases.
 
-## 2. Tình huống xuyên suốt: thanh toán và lịch sử đơn hàng
+## 2. Running Scenario: Checkout and Order History
 
-Giả sử hệ thống sử dụng:
+Suppose the system uses:
 
 ~~~text
 Bucket: commerce
@@ -39,7 +39,7 @@ Scope: finance
   Collection: payments
 ~~~
 
-Một document order:
+An order document:
 
 ~~~json
 {
@@ -53,50 +53,50 @@ Một document order:
 }
 ~~~
 
-Các câu hỏi:
+Questions:
 
-- “Tôi vừa ghi một order. Truy vấn danh sách order của customer có thấy nó ngay không?”
-- “Server báo ghi thành công. Nếu node active hỏng ngay sau đó thì bản ghi có được giữ không?”
-- “Order chuyển sang CONFIRMED nhưng inventory giảm thất bại, có thể để hệ thống ở trạng thái nửa vời không?”
+- "I just wrote an order. Will querying the customer's order list show it immediately?"
+- "The server acknowledged the write. If the active node crashes right after, will the record survive?"
+- "The order transitioned to CONFIRMED, yet decrementing inventory failed—can the system be left half-updated?"
 
-Ba câu hỏi yêu cầu ba cơ chế khác nhau. Hãy định nghĩa **đầu ra cần bảo đảm** trước khi tối ưu thời gian xử lý.
+Three questions require three distinct mechanisms. Define the **required output guarantees** before optimizing processing time.
 
-## 3. Bản đồ ra quyết định ban đầu
+## 3. Initial Decision Map
 
 ~~~mermaid
 flowchart TD
-    A["Use case Couchbase"] --> B{"Đọc bằng exact document ID?"}
-    B -- "Có" --> C["KV GET: không đợi GSI"]
-    B -- "Không, truy vấn SQL++" --> D{"Cần thấy mutation mới ngay?"}
-    D -- "Không" --> E["NOT_BOUNDED hoặc chính sách độ mới yếu hơn"]
-    D -- "Có" --> F{"Có mutation token của chính writes?"}
-    F -- "Có" --> G["Đánh giá consistentWith(MutationState)"]
-    F -- "Không" --> H["Đánh giá REQUEST_PLUS"]
-    A --> I{"Ghi phải chịu lỗi node theo mức nào?"}
-    I --> J["Chọn durability phù hợp"]
-    A --> K{"Nhiều document cần atomic commit?"}
-    K -- "Có" --> L["Transaction hoặc kiến trúc nghiệp vụ tương đương"]
-    K -- "Không" --> M["KV mutation + CAS khi cần"]
+    A["Couchbase use case"] --> B{"Read by exact document ID?"}
+    B -- "Yes" --> C["KV GET: no GSI wait"]
+    B -- "No, SQL++ query" --> D{"Must see recent mutations immediately?"}
+    D -- "No" --> E["NOT_BOUNDED or weaker freshness policy"]
+    D -- "Yes" --> F{"Have mutation token from own writes?"}
+    F -- "Yes" --> G["Evaluate consistentWith(MutationState)"]
+    F -- "No" --> H["Evaluate REQUEST_PLUS"]
+    A --> I{"What node-failure tolerance do writes need?"}
+    I --> J["Choose matching durability"]
+    A --> K{"Multiple docs need atomic commit?"}
+    K -- "Yes" --> L["Transaction or equivalent business pattern"]
+    K -- "No" --> M["KV mutation + CAS where needed"]
 ~~~
 
-Sơ đồ là hướng dẫn phân loại, không phải thuật toán tự động áp dụng trong mọi service. Một checkout vừa cần transaction **vừa** cần durability; một API đọc danh sách sau commit vẫn có thể cần query consistency phù hợp.
+This diagram is a classification guide, not an automatic algorithm for every service. A checkout flow can need **both** transactions and durability; a list API reading post-commit may still need appropriate query consistency.
 
-## 4. Ba chiều bảo đảm: freshness, durability, atomicity
+## 4. Three Guarantee Dimensions: Freshness, Durability, Atomicity
 
-| Câu hỏi | Cơ chế chính | Không bảo đảm điều gì |
+| Question | Primary Mechanism | What It Does Not Guarantee |
 | --- | --- | --- |
-| SQL++ thấy dữ liệu mới trong GSI chưa? | `REQUEST_PLUS` hoặc mutation-state consistency | Không tự làm write bền hơn |
-| Mutation sống sót lỗi node theo mức yêu cầu? | Durability level | Không tự làm GSI cập nhật tức thì |
-| Nhiều document thay đổi cùng nhau? | Transaction | Không miễn mọi chi phí query consistency bên ngoài |
-| Một mutation dựa trên phiên bản đã đọc còn hợp lệ? | CAS / `@Version` | Không tạo transaction nhiều document |
-| Document tự hết hạn đúng policy? | TTL/expiry, `maxTTL` | Không phải consistency hoặc durability |
-| Một request có quyền tác động document? | Authentication/authorization | Không được giải quyết bằng những cơ chế trên |
+| Does SQL++ see recent data in GSI yet? | `REQUEST_PLUS` or mutation-state consistency | Does not make writes more durable |
+| Does a mutation survive node failures per policy? | Durability level | Does not force instant GSI updates |
+| Do multiple documents change together? | Transaction | Does not eliminate external query consistency costs |
+| Is a mutation still valid against a read version? | CAS / `@Version` | Does not create a multi-document transaction |
+| Does a document expire per policy? | TTL/expiry, `maxTTL` | Neither consistency nor durability |
+| Is a request authorized to touch a document? | Authentication/authorization | Not solved by any of the mechanisms above |
 
-**Nguyên tắc:** một thay đổi cấu hình hiệu năng có thể tác động tới ranh giới đảm bảo, nên benchmark phải so các phương án có cùng correctness contract.
+**Principle:** performance tuning changes can shift guarantee boundaries, so benchmarks must compare options sharing the same correctness contract.
 
-## 5. Vì sao KV GET và SQL++ có thể cho kết quả khác nhau?
+## 5. Why Can KV GET and SQL++ Return Different Results?
 
-SDK KV thao tác theo document key trong Data service. SQL++ query trên field như `customerId` thường dựa vào **secondary index (GSI)** được cập nhật bất đồng bộ từ mutations.
+SDK KV operates directly by document key on the Data service. SQL++ queries filtering on fields like `customerId` normally rely on a **secondary index (GSI)** updated asynchronously from mutations.
 
 ~~~mermaid
 sequenceDiagram
@@ -111,24 +111,24 @@ sequenceDiagram
     Data-->>App: Order found
     App->>Query: SELECT WHERE customerId = u-42
     Query->>Index: Scan index
-    Note over Query,Index: Nếu index chưa bắt kịp, row có thể chưa xuất hiện
+    Note over Query,Index: If index hasn't caught up, row may not appear yet
     Index-->>Query: Current indexed rows
     Query-->>App: Query result
 ~~~
 
-Một SQL++ query không thấy order ngay sau upsert **không tự chứng minh write thất bại**. Có thể chỉ là độ trễ cập nhật index. Khi chẩn đoán phải kiểm tra đúng keyspace, index, query plan và scan consistency.
+A SQL++ query missing an order right after an upsert **does not prove the write failed**. It may simply be index update lag. When diagnosing, verify keyspace, index, query plan, and scan consistency.
 
-### 5.1. Từ một key đến một predicate
+### 5.1. From One Key to a Predicate
 
-Nếu đã biết key `order::O-1`, dùng `repository.findById` hoặc `collection.get` khi phù hợp; chúng không cần chờ secondary index.
+When you already know key `order::O-1`, use `repository.findById` or `collection.get` where appropriate; they do not wait on secondary indexes.
 
-Nếu yêu cầu “đơn hàng của khách A, trạng thái PAID, mới nhất trước”, caller không có sẵn danh sách keys: SQL++/Index service vẫn là đường truy cập cần thiết.
+When the requirement is "orders for customer A, status PAID, newest first," the caller does not know the key list upfront: SQL++ and the Index service remain the required access path.
 
-Không bật `REQUEST_PLUS` để “sửa” độ trễ của một KV GET theo key; đó là hai đường khác nhau.
+Never enable `REQUEST_PLUS` trying to "fix" latency of a key-based KV GET; those are two completely separate paths.
 
-## 6. `NOT_BOUNDED`: ưu tiên throughput khi chấp nhận độ trễ chỉ mục
+## 6. `NOT_BOUNDED`: Prioritizing Throughput When Index Lag Is Acceptable
 
-Một SQL++ query có thể không yêu cầu đợi index bắt kịp mutations mới nhất:
+A SQL++ query may choose not to wait for indexes to catch up to the latest mutations:
 
 ~~~java
 import com.couchbase.client.java.query.QueryOptions;
@@ -138,21 +138,21 @@ var opts = QueryOptions.queryOptions()
         .scanConsistency(QueryScanConsistency.NOT_BOUNDED);
 ~~~
 
-`NOT_BOUNDED` là một lựa chọn phù hợp cho màn hình, báo cáo hoặc tìm kiếm mà **độ trễ hiển thị rất ngắn** có thể được chấp nhận theo hợp đồng.
+`NOT_BOUNDED` fits screens, reports, or searches where **brief visibility lag** is acceptable under the contract.
 
-Nó không có nghĩa query trả dữ liệu tùy tiện hoặc luôn cũ; kết quả phụ thuộc trạng thái index thực tế khi scan. Nhưng ứng dụng **không yêu cầu** Query đợi tới độ mới mà `REQUEST_PLUS` đòi hỏi.
+It does not mean queries return arbitrary or permanently stale data; results reflect the index's actual state at scan time. It simply means the application **does not require** Query to wait for the freshness threshold enforced by `REQUEST_PLUS`.
 
-### 6.1. Ví dụ áp dụng
+### 6.1. Example Use Cases
 
-- Danh sách sản phẩm cập nhật gần đây, cho phép trễ vài giây theo SLO.
-- Dashboard thống kê không yêu cầu phản ánh tức thời mọi mutation.
-- Các truy vấn browse/search không dùng làm quyết định thanh toán.
+- Recently updated product catalogs where a few seconds of lag meet the SLO.
+- Analytics dashboards not requiring instant reflection of every mutation.
+- Browse/search queries not driving payment decisions.
 
-Không dùng `NOT_BOUNDED` mặc định cho một luồng phải xác nhận order vừa ghi nếu business contract đòi read-your-writes qua SQL++.
+Do not default to `NOT_BOUNDED` on a flow that must confirm a freshly written order if the business contract mandates read-your-writes via SQL++.
 
-## 7. `REQUEST_PLUS` giải quyết yêu cầu nào?
+## 7. What Requirement Does `REQUEST_PLUS` Solve?
 
-Trong Couchbase Java SDK 3.x, Query API cho phép:
+In Couchbase Java SDK 3.x, the Query API provides:
 
 ~~~java
 import com.couchbase.client.java.query.QueryScanConsistency;
@@ -161,21 +161,21 @@ var options = QueryOptions.queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-Ý tưởng: Query service đợi các index tham gia truy vấn đạt mức cập nhật tương ứng với mutations đã tồn tại ở đầu yêu cầu (theo server/query contract), thay vì quét ngay một trạng thái index có thể chưa bắt kịp.
+The idea: the Query service waits for involved indexes to catch up to mutations existing when the request started (per server/query contract), rather than immediately scanning a potentially lagging index state.
 
-**Đây là yêu cầu về index scan freshness.** Nó không biến mọi SQL++ query thành một giao dịch snapshot xuyên nhiều document và không tự khiến ghi đã bền tới mọi replica.
+**This is an index-scan freshness requirement.** It does not turn every SQL++ query into a multi-document transactional snapshot, nor does it automatically replicate writes to all replicas.
 
-### 7.1. Chi phí nằm ở đâu?
+### 7.1. Where Does the Cost Come From?
 
-Nếu Index service đang chậm, backlog lớn hoặc đang chịu tải mutation cao, query có thể **đợi** index bắt kịp, làm tăng latency. Mức tăng phụ thuộc lag, query plan, số index/keyspace liên quan, topology và tải thực; không có con số “REQUEST_PLUS luôn cộng 20 ms”.
+If the Index service is slow, heavily backlogged, or absorbing heavy mutation rates, queries **wait** for indexes to catch up, increasing latency. The increase depends on lag, query plans, involved indexes/keyspaces, topology, and live load—there is no universal constant like "`REQUEST_PLUS` always adds 20 ms."
 
-Một query có index đã cập nhật đầy đủ có thể có chênh lệch rất nhỏ giữa `NOT_BOUNDED` và `REQUEST_PLUS` ở một thời điểm. Khi có burst writes, p99 có thể chênh lệch đáng kể.
+When indexes are fully caught up, `NOT_BOUNDED` and `REQUEST_PLUS` may differ very little. Under write bursts, p99 can diverge markedly.
 
-### 7.2. Timeout và stale result không phải một lựa chọn nhị phân đơn giản
+### 7.2. Timeouts and Stale Results Are Not a Simple Binary Fallback
 
-Nếu yêu cầu không đạt trong thời gian cho phép, query có thể timeout hoặc báo lỗi. Không catch timeout rồi âm thầm chạy lại `NOT_BOUNDED` nếu luồng cần dữ liệu mới để quyết định nghiệp vụ.
+If freshness cannot be achieved in time, the query times out or fails. Never catch the timeout and silently retry with `NOT_BOUNDED` when the workflow needs fresh data for business decisions.
 
-## 8. SQL++ query hoàn chỉnh dùng `REQUEST_PLUS`
+## 8. Complete SQL++ Query Using `REQUEST_PLUS`
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -220,15 +220,15 @@ public final class RecentOrdersReader {
 }
 ~~~
 
-`authorizedTenantId` phải lấy từ context đã xác thực, không chỉ tin giá trị trong URL. Truy vấn được parameterized, trả giới hạn 20 row và có index phù hợp, nhưng **REQUEST_PLUS không thay thế quyền truy cập hoặc tối ưu index**.
+`authorizedTenantId` must come from an authenticated context, not blindly from URL inputs. The query is parameterized, limits to 20 rows, and pairs with a matching index, yet **`REQUEST_PLUS` does not replace authorization or index optimization**.
 
-### 8.1. Chỉ chọn consistency sau khi chốt yêu cầu
+### 8.1. Choose Consistency Only After Locking Requirements
 
-Nếu màn hình danh sách cho phép eventual consistency, dùng `REQUEST_PLUS` trên mọi request có thể tăng chi phí không cần. Nếu vừa xác nhận chuyển trạng thái rồi cần hiển thị ngay bằng SQL++, đây là ứng viên đáng thử.
+If a list screen tolerates eventual consistency, enabling `REQUEST_PLUS` on every request adds unnecessary cost. If you just confirmed a status change and must immediately display it via SQL++, it is a strong candidate to evaluate.
 
-## 9. Query consistency theo mutation token: giới hạn mục tiêu phải đợi
+## 9. Mutation-Token Consistency: Narrowing What Must Be Waited For
 
-SDK Java có kiểu `MutationState` để ràng buộc query với các mutation mà client đã biết, khi mutation token có sẵn:
+The Java SDK provides `MutationState` to bind a query to mutations the client already knows about when mutation tokens are available:
 
 ~~~java
 import com.couchbase.client.java.query.MutationState;
@@ -250,25 +250,25 @@ var rows = cluster.query(
 ).rowsAsObject();
 ~~~
 
-Các biến `orders`, `orderJson`, `LIST_ORDERS_SQL` và `parameters` do service khởi tạo. Đây là ví dụ cơ chế `AT_PLUS`/mutation-state consistency qua SDK; kiểm tra availability của token và chữ ký API theo version đang dùng.
+`orders`, `orderJson`, `LIST_ORDERS_SQL`, and `parameters` are initialized by the service. This illustrates `AT_PLUS`/mutation-state consistency in the SDK; verify token availability and exact API signatures in your version.
 
-Khác biệt quan trọng:
+Key differences:
 
-- `REQUEST_PLUS` yêu cầu độ mới rộng hơn tại thời điểm request theo Query service contract.
-- `consistentWith(state)` yêu cầu index ít nhất phản ánh **những mutation tokens đã chỉ định**, phù hợp khi application cần read-your-own-writes mà đã có token.
-- Truy vấn có thể ít phải đợi hơn so với `REQUEST_PLUS` trong workload ghi mạnh, **nhưng không được giả định luôn nhanh hơn**.
+- `REQUEST_PLUS` enforces broader cluster-wide freshness as of request start per Query service contract.
+- `consistentWith(state)` requires the index to reflect at least **the specified mutation tokens**, fitting read-your-own-writes when tokens are on hand.
+- Queries may wait less than `REQUEST_PLUS` under heavy unrelated writes, **though never assume it is always faster**.
 
-### 9.1. Không dùng CAS thay mutation token
+### 9.1. Do Not Use CAS Instead of a Mutation Token
 
-CAS được dùng cho optimistic concurrency trên document. `MutationToken`/`MutationState` dùng cho query/index consistency. Chúng không phải cùng loại định danh, không thể gán trực tiếp CAS vào `consistentWith`.
+CAS handles optimistic concurrency on a document. `MutationToken`/`MutationState` handles query/index consistency. They are completely different identifiers; you cannot pass a CAS value into `consistentWith`.
 
-### 9.2. Token lifecycle và nhiều writes
+### 9.2. Token Lifecycles and Multiple Writes
 
-Nếu cần đọc kết quả của **nhiều mutation** qua SQL++, phải tích lũy những mutation states/tokens cần thiết theo SDK contract. Không lấy token của order A rồi mặc định query phải thấy mutation độc lập trên inventory B.
+To read the effects of **multiple mutations** via SQL++, accumulate all required mutation states/tokens per SDK contract. Never capture only Order A's token and assume the query will also observe an independent mutation on Inventory B.
 
-## 10. Khi không cần REQUEST_PLUS: chọn KV theo key
+## 10. When `REQUEST_PLUS` Is Unnecessary: Use KV by Key
 
-Sau khi tạo order thành công:
+After creating an order:
 
 ~~~java
 orders.upsert("order::O-2026-001", orderJson);
@@ -278,7 +278,7 @@ var current = orders.get(
 ).contentAsObject();
 ~~~
 
-Đây là một key-based lookup phù hợp nếu chỉ cần kiểm tra order đó. Không cần query:
+This is a proper key-based lookup if you only need to inspect that order. Do not run:
 
 ~~~sql
 SELECT o.*
@@ -286,18 +286,18 @@ FROM `commerce`.`sales`.`orders` AS o
 WHERE META(o).id = "order::O-2026-001";
 ~~~
 
-chỉ để ép `REQUEST_PLUS` xử lý tính nhất quán. Một KV GET không cần GSI; dùng SQL++ khi muốn lọc/sort/aggregate trên nhiều document.
+just to lean on `REQUEST_PLUS` for consistency. A KV GET needs no GSI; save SQL++ for filtering, sorting, and aggregating across multiple documents.
 
-**Lưu ý:** KV behavior vẫn phụ thuộc operation success, keyspace, failover và transaction visibility. Đây không phải cam kết về mọi kiểu đọc replica hoặc snapshot.
+**Note:** KV behavior still depends on operation success, keyspace, failovers, and transaction visibility. This is not a blanket statement about every replica-read mode or snapshot.
 
-## 11. Truy vấn SQL++ có index kém vẫn chậm dù không đợi
+## 11. A SQL++ Query with a Poor Index Remains Slow Even Without Waiting
 
-Hai nguyên nhân độ trễ khác nhau:
+Two distinct sources of latency:
 
-1. **Index freshness wait** do `REQUEST_PLUS`.
-2. **Execution cost** do index scan, Fetch, Sort/Join/Aggregation.
+1. **Index freshness wait** from `REQUEST_PLUS`.
+2. **Execution cost** from index scans, `Fetch`, and Sort/Join/Aggregation.
 
-Nếu query phải scan hàng triệu entries, chuyển từ `REQUEST_PLUS` sang `NOT_BOUNDED` chỉ có thể giảm phần đợi index mà không sửa query plan. Hãy xem:
+If a query scans millions of entries, switching from `REQUEST_PLUS` to `NOT_BOUNDED` only trims index-wait time without fixing the plan. Inspect:
 
 ~~~sql
 EXPLAIN
@@ -309,62 +309,62 @@ ORDER BY o.createdAtEpochMs DESC
 LIMIT 20;
 ~~~
 
-Nên kiểm tra leading index keys, spans, Fetch, Order, Limit pushdown và cardinality. **Index phù hợp và projection nhỏ thường là tối ưu cấu trúc**, còn scan consistency là lựa chọn về độ mới.
+Check leading index keys, spans, `Fetch`, `Order`, `Limit` pushdowns, and cardinality. **Proper indexes and narrow projections are structural optimizations**, whereas scan consistency is a freshness choice.
 
-## 12. Quan sát index lag thay vì gán mọi p99 cho REQUEST_PLUS
+## 12. Monitor Index Lag Instead of Blaming Every p99 Spike on `REQUEST_PLUS`
 
-Nếu p99 tăng khi bật `REQUEST_PLUS`:
+If p99 rises when `REQUEST_PLUS` is enabled:
 
-- Đo Query duration, queue time, timeout rate theo consistency level.
-- Kiểm tra Index service CPU, memory, disk, scan latency và lag/backlog nếu telemetry version cung cấp.
-- Xem lượng KV mutations/giây và index updates trong cùng cửa sổ.
-- Ghi thứ tự build index, rebalance, failover hoặc rolling upgrade.
-- Tách query plan/params cố định giữa hai phép đo.
-- Theo dõi client network/GC để không nhầm bottleneck ở tầng khác.
+- Measure Query duration, queue time, and timeout rates segmented by consistency level.
+- Check Index service CPU, memory, disk, scan latency, and lag/backlog metrics exposed by your version.
+- Inspect KV mutations/sec and index update rates in the same time window.
+- Correlate index builds, rebalances, failovers, or rolling upgrades.
+- Keep query plans and parameters fixed across comparative runs.
+- Monitor client network and GC so bottlenecks at other layers aren't misattributed.
 
-Không tuyên bố có một metric tên cố định cho “index lag” trong mọi Couchbase release. Dùng metric thực tồn tại ở cluster đang triển khai và ghi rõ nguồn.
+Do not claim a single fixed metric name exists for "index lag" across all Couchbase releases. Use actual metrics present on your deployed cluster and cite their exact source.
 
-## 13. Durability: một chiều khác hẳn Query freshness
+## 13. Durability: A Completely Different Dimension from Query Freshness
 
-Khi SDK gọi `collection.upsert` hoặc `replace`, nó nhận acknowledgement theo semantics của mutation. Nếu không yêu cầu mức durability mạnh hơn, thành công không có nghĩa đã bảo đảm persistence/replication giống một write có synchronous durability.
+When the SDK calls `collection.upsert` or `replace`, it receives acknowledgment per mutation semantics. Unless a stronger durability level is requested, success does not imply the same replication or disk persistence guarantees as synchronous durability writes.
 
-**Durability** trả lời câu hỏi:
+**Durability** answers:
 
-> “Nếu node hoặc một phần cluster gặp lỗi ngay sau acknowledgement, mức nào của dữ liệu đã được replica/persist theo cam kết?”
+> "If a node or portion of the cluster fails immediately after acknowledgment, to what degree has the data been replicated/persisted as promised?"
 
-Nó **không trả lời** câu hỏi “Query index đã cập nhật để SELECT theo customerId chưa?”.
+It **does not answer** "Has the Query index updated so `SELECT` by `customerId` sees it yet?"
 
-Một ứng dụng có thể đặt:
+An application might have:
 
-- Durability cao nhưng SQL++ `NOT_BOUNDED` vẫn chưa thấy mutation mới.
-- Durability mặc định và `REQUEST_PLUS` giúp query nhìn thấy dữ liệu vừa ghi nhưng không nâng bảo đảm tồn tại sau failover.
-- Durability + transaction để đáp ứng commit nhiều document, còn query consistency xử lý visibility ngoài giao dịch.
+- High durability, yet SQL++ `NOT_BOUNDED` still misses the new mutation.
+- Default durability plus `REQUEST_PLUS`, making queries see the write without raising post-failover survival guarantees.
+- Durability + transactions for multi-document commits, while query consistency handles visibility outside transactions.
 
-## 14. Synchronous durability và các mức trong SDK
+## 14. Synchronous Durability and SDK Levels
 
-Couchbase Java SDK 3.x có `DurabilityLevel`, thường bao gồm:
+Couchbase Java SDK 3.x exposes `DurabilityLevel`, typically including:
 
-| Mức | Điều kiện khái niệm | Chi phí thường gặp |
+| Level | Conceptual Requirement | Typical Cost |
 | --- | --- | --- |
-| `NONE` | Không yêu cầu synchronous durability bổ sung | Thường latency thấp hơn nhưng mức chịu lỗi yếu hơn |
-| `MAJORITY` | Mutation đạt đa số bản sao liên quan | Đợi replicated acknowledgements |
-| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Đạt majority và active persist | Thêm điều kiện persistence ở active |
-| `PERSIST_TO_MAJORITY` | Đạt persistence trên majority theo cluster contract | Có thể đợi thêm I/O trên nhiều node |
+| `NONE` | No extra synchronous durability requested | Generally lower latency, weaker fault tolerance |
+| `MAJORITY` | Mutation reaches a majority of relevant replicas | Waits for replication acknowledgments |
+| `MAJORITY_AND_PERSIST_TO_ACTIVE` | Majority replication plus persistence on active node | Adds active-node disk persistence wait |
+| `PERSIST_TO_MAJORITY` | Persisted to disk across majority per cluster contract | Can wait on disk I/O across multiple nodes |
 
-Bảng mô tả **bản chất lựa chọn**, không phải thời gian thực tế cố định. Một mức durability cao có thể khiến p99 phụ thuộc replica lẫn disk tail latency. Cấu hình replicas, bucket type và server version ảnh hưởng mức nào được hỗ trợ.
+This table describes the **nature of each choice**, not fixed latencies. Higher durability ties p99 to replica and disk tail latency. Replica configuration, bucket type, and server version dictate which levels are supported.
 
-### 14.1. Chọn mức dựa trên hậu quả, không theo khẩu hiệu
+### 14.1. Choose Levels by Consequence, Not Slogans
 
-- Một event metric có thể chịu mất một lần cập nhật trong sự cố.
-- Một order được công bố “đã thanh toán” thường cần đánh giá rủi ro mất mutation nghiêm túc.
-- Một job checkpoint idempotent có thể tái lập; durability contract khác bản ghi tài chính.
-- Một đơn đặt hàng có deadline không tự yêu cầu mức durability cao hơn chỉ vì TTL ngắn.
+- A view-count metric event might tolerate losing one update in a crash.
+- An order marked "paid" demands serious evaluation of mutation-loss risk.
+- An idempotent job checkpoint can be replayed; its durability contract differs from financial ledgers.
+- An order having a short TTL does not automatically require higher durability solely due to its TTL.
 
-**Không tự biến ví dụ thành chính sách bắt buộc**. Phải đối chiếu RPO, RTO, khả năng khôi phục và yêu cầu tổ chức.
+**Never turn examples into universal mandates.** Align choices with RPO, RTO, recovery workflows, and organizational requirements.
 
-## 15. Java SDK: đặt durability cho KV mutation
+## 15. Java SDK: Setting Durability on KV Mutations
 
-Ví dụ với `upsert`:
+Example with `upsert`:
 
 ~~~java
 import com.couchbase.client.core.msg.kv.DurabilityLevel;
@@ -378,7 +378,7 @@ var result = orders.upsert(
 );
 ~~~
 
-Nếu nghiệp vụ đòi thêm persistence active và server hỗ trợ:
+If business rules also require active persistence and the server supports it:
 
 ~~~java
 var result = orders.upsert(
@@ -390,9 +390,9 @@ var result = orders.upsert(
 );
 ~~~
 
-Đây là ví dụ SDK; `orders` là Collection đúng keyspace, `orderJson`/`anotherOrder` là JSON được validate trước. Trong production, tránh `upsert` vô điều kiện nếu update phải có CAS hoặc create-only.
+These are SDK snippets; `orders` is a `Collection` in the right keyspace, and `orderJson`/`anotherOrder` are pre-validated JSON. In production, avoid unconditional `upsert` when updates require CAS or insert-only semantics.
 
-### 15.1. `replace` với CAS và durability
+### 15.1. `replace` with CAS and Durability
 
 ~~~java
 import com.couchbase.client.java.kv.ReplaceOptions;
@@ -412,11 +412,11 @@ orders.replace(
 );
 ~~~
 
-CAS bảo vệ **concurrency**, `preserveExpiry` bảo vệ **TTL policy**, durability bảo vệ **ghi theo mức yêu cầu**. Ba option không hoán đổi cho nhau.
+CAS protects **concurrency**, `preserveExpiry` protects **TTL policy**, and durability protects **write survival guarantees**. None of the three substitutes for the others.
 
-## 16. Sub-document mutation cũng có chi phí durability
+## 16. Sub-Document Mutations Also Pay Durability Costs
 
-Một update chỉ thay một path:
+An update modifying a single path:
 
 ~~~java
 import java.util.List;
@@ -437,27 +437,27 @@ orders.mutateIn(
 );
 ~~~
 
-`mutateIn` có thể tiết kiệm bytes khi chỉ sửa vài path, nhưng **không bỏ qua** replication/persistence và index maintenance theo durability/collection. Không so full replace durability mạnh với mutateIn durability yếu rồi tuyên bố phần lớn lợi ích do subdocument.
+`mutateIn` saves payload bytes when editing a few paths, **yet it does not skip** replication, persistence, or index maintenance dictated by durability and collection indexes. Never compare a full `replace` with strong durability against a `mutateIn` with weak durability and credit the speedup to sub-document operations.
 
-## 17. Durability phụ thuộc cluster topology và loại bucket
+## 17. Durability Depends on Cluster Topology and Bucket Type
 
-Durable writes cần đủ bản sao/nodes và cơ chế lưu trữ tương ứng để thỏa yêu cầu. Khi replicas không đủ, node mất kết nối, disk chậm hoặc bucket không hỗ trợ persistence cấp được yêu cầu, operation có thể không thành công hoặc timeout.
+Durable writes require sufficient replicas/nodes and compatible storage engines. When replicas are insufficient, nodes disconnect, disks stall, or the bucket type lacks persistence support for the requested level, operations fail or time out.
 
-Đánh giá trước khi bật ở quy mô lớn:
+Verify before enabling at scale:
 
-1. Number of replicas của bucket và phân bố node.
-2. Failover/rebalance scenarios.
-3. Data service disk IOPS, latency và capacity.
-4. Bucket engine/type (persistent vs memory-oriented theo version).
-5. SDK/server versions hỗ trợ synchronous durability.
-6. Timeout budget và chuẩn xử lý ambiguous outcome.
-7. Peak write throughput, không chỉ một request thử thành công.
+1. Bucket replica count and node distribution.
+2. Failover and rebalance scenarios.
+3. Data service disk IOPS, latency, and capacity.
+4. Bucket engine/type (persistent vs. memory-oriented per version).
+5. SDK and server version support for synchronous durability.
+6. Timeout budgets and ambiguous-outcome handling.
+7. Peak write throughput, not just a single passing smoke request.
 
-**Không bật `PERSIST_TO_MAJORITY` một cách máy móc** nếu cluster không có cấu hình thỏa; lỗi durability là lỗi thật cần được surfaced.
+**Never enable `PERSIST_TO_MAJORITY` blindly** if the cluster configuration cannot satisfy it; durability errors are real failures that must surface properly.
 
-## 18. Durability và latency: phần đợi thêm đến từ đâu?
+## 18. Durability and Latency: Where Does the Extra Wait Come From?
 
-Một KV mutation đơn giản có thể đợi acknowledgement của active Data service. Yêu cầu durability cao hơn thường đưa thêm điều kiện từ replica và/hoặc storage.
+A basic KV mutation waits for active Data service acknowledgment. Higher durability levels add conditions from replicas and/or disk storage.
 
 ~~~mermaid
 sequenceDiagram
@@ -473,48 +473,48 @@ sequenceDiagram
     Active-->>App: Acknowledge after requested conditions
 ~~~
 
-Đây là sơ đồ **khái niệm**. Số replicas cần xác nhận và điều kiện disk chính xác phụ thuộc durability level và server contract; không phải mọi operation luôn phải đợi mọi mũi tên trong sơ đồ.
+This diagram is **conceptual**. Exact replica counts and disk conditions depend on durability level and server contract; not every operation waits on every arrow shown.
 
-Chi phí quan sát có thể xuất hiện ở p95/p99, write goodput, Data service CPU/I/O, timeout và memory pressure. Mức chênh lệch có thể nhỏ dưới tải thấp nhưng tăng mạnh khi disk hoặc replica bị nghẽn.
+Observed costs appear in p95/p99, write goodput, Data service CPU/I/O, timeouts, and memory pressure. The gap may look tiny under light traffic yet widen sharply when disks or replicas saturate.
 
-## 19. Durability timeout và trạng thái mơ hồ
+## 19. Durability Timeouts and Ambiguous Outcomes
 
-Nếu SDK báo timeout hoặc một dạng **ambiguous durability outcome**, client không được mặc nhiên kết luận “write chắc chắn chưa thành công”.
+If the SDK throws a timeout or an **ambiguous durability outcome**, the client must never assume "the write definitely did not happen."
 
-Trong một số tình huống server có thể đã áp dụng mutation, nhưng client chưa nhận được sự xác nhận đầy đủ. Với các thao tác không idempotent như increment hoặc array append, retry ngay có thể tạo thay đổi lần hai.
+In certain failures, the server applied the mutation while the client never received full confirmation. For non-idempotent operations like `increment` or `arrayAppend`, immediate blind retries can apply the change a second time.
 
-Quy trình:
+Workflow:
 
-1. Phân loại exception theo SDK/version và tính chất operation.
-2. Nếu outcome mơ hồ, đối soát trạng thái document bằng key/idempotency marker phù hợp.
-3. Không lặp vô hạn với cùng operation khi cluster đã quá tải.
-4. Với nghiệp vụ thanh toán, dùng idempotency key hoặc ledger/outbox theo thiết kế.
-5. Ghi metrics và trace để vận hành biết số ambiguous outcomes.
+1. Classify exceptions per SDK version and operation semantics.
+2. When an outcome is ambiguous, reconcile document state using appropriate keys/idempotency markers.
+3. Never loop infinitely on retries when the cluster is overloaded.
+4. For payment flows, use idempotency keys or a ledger/outbox per design.
+5. Emit metrics and traces so operations see ambiguous-outcome rates.
 
-**Durability mạnh không có nghĩa network timeout trở thành impossible.** Error handling vẫn là một phần correctness.
+**Strong durability does not make network timeouts impossible.** Error handling remains part of correctness.
 
-## 20. CAS, durability và TTL phải được tách biệt
+## 20. CAS, Durability, and TTL Must Be Kept Separate
 
-Giả sử hai writers cùng muốn sửa order:
+Suppose two writers edit an order concurrently:
 
 ~~~text
 Writer A: GET order + CAS c1
 Writer B: GET order + CAS c1
-Writer A: REPLACE CAS c1 -> success, CAS thành c2
+Writer A: REPLACE CAS c1 -> success, CAS becomes c2
 Writer B: REPLACE CAS c1 -> conflict
 ~~~
 
-`@Version` trong Spring Data Couchbase có thể kết nối optimistic locking với CAS ở các API mapping tương ứng. Nhưng durability `MAJORITY` **không ngăn lost update nếu không dùng CAS đúng chỗ**.
+`@Version` in Spring Data Couchbase connects optimistic locking to CAS in supported mapper APIs. However, `MAJORITY` durability **does not prevent lost updates if CAS is omitted**.
 
-Tương tự, `@Document(expiry)` hoặc SDK expiry options không tự chọn durability. Một write bền không làm document sống quá TTL, và một document sống lâu không mặc nhiên được lưu bền qua sự cố.
+Likewise, `@Document(expiry)` or SDK expiry options do not set durability. Durable writes do not extend documents past their TTL, and long-lived documents are not automatically failure-durable.
 
-### 20.1. Không vô tình reset expiry khi nâng durability
+### 20.1. Never Accidentally Reset Expiry When Raising Durability
 
-Khi chuyển từ repository save sang SDK `replace`/`mutateIn` để điều khiển durability, phải kiểm tra có giữ expiry metadata không. `preserveExpiry(true)` chỉ phù hợp với server/options hỗ trợ và chính sách không renew deadline.
+When moving from `repository.save` to SDK `replace`/`mutateIn` to control durability, verify that expiry metadata is preserved. `preserveExpiry(true)` applies only when supported by server/options and when business policy forbids renewing the deadline.
 
-## 21. Transaction giải quyết điều gì?
+## 21. What Problem Do Transactions Solve?
 
-Giả sử thanh toán đơn hàng đòi hai cập nhật Couchbase:
+Suppose order confirmation requires two Couchbase updates:
 
 ~~~text
 orders/order::O-2026-001:
@@ -524,48 +524,48 @@ inventory/stock::SKU-A:
   available: 10 -> 8
 ~~~
 
-Nếu thực hiện hai mutation độc lập:
+If executed as two independent mutations:
 
 ~~~text
-1) order confirmed -> thành công
-2) stock giảm -> thất bại do conflict/timeout
+1) order confirmed -> succeeds
+2) stock decrement -> fails due to conflict/timeout
 ~~~
 
-thì trạng thái nghiệp vụ có thể bị lệch. **Couchbase Transactions** là công cụ để nhóm các thao tác trên nhiều document thành một đơn vị commit theo các bảo đảm mà server/SDK cung cấp.
+business state becomes inconsistent. **Couchbase Transactions** group operations across multiple documents into a single commit unit under guarantees provided by the server and SDK.
 
-Transaction là **lựa chọn correctness** trước khi là lựa chọn performance. Nó thường tạo thêm chi phí so với một KV mutation độc lập, nhưng bỏ transaction để giảm latency không hợp lệ nếu nghiệp vụ yêu cầu atomic commit.
+Transactions are a **correctness choice** before a performance choice. They add overhead relative to an independent KV mutation, yet dropping transactions to shave latency is invalid when business rules require an atomic commit.
 
-## 22. Mô hình transaction và chi phí phát sinh
+## 22. Transaction Model and Overhead
 
-Một transaction thường có:
+A transaction typically involves:
 
-- Đọc các document và phiên bản liên quan.
-- Stage mutations và metadata cần thiết.
-- Kiểm tra xung đột/commit protocol.
-- Commit hoặc rollback/cleanup.
-- Retry transaction logic khi lỗi có thể thử lại.
-- Durability để giữ trạng thái commit phù hợp contract.
+- Reading involved documents and versions.
+- Staging mutations and required metadata.
+- Conflict checking and commit protocol execution.
+- Committing or rolling back/cleaning up.
+- Retrying transaction logic on retryable errors.
+- Durability to protect committed state per contract.
 
-Couchbase transactions sử dụng cơ chế nội bộ như metadata giao dịch và quản lý trạng thái mutation. Chi tiết triển khai (ví dụ ATR/xattrs ở những phiên bản) không nên được xem là API mà ứng dụng tự can thiệp.
+Couchbase transactions use internal mechanisms such as transaction metadata and mutation-state management. Implementation internals (such as ATR/xattrs in certain versions) should not be treated as application-manipulable APIs.
 
 ~~~mermaid
 flowchart TD
-    A["Bắt đầu transaction"] --> B["Đọc order + inventory"]
-    B --> C{"Business invariants hợp lệ?"}
-    C -- "Không" --> D["Abort / reject"]
-    C -- "Có" --> E["Stage order + stock changes"]
-    E --> F{"Conflict/commit thành công?"}
-    F -- "Có" --> G["Committed"]
-    F -- "Có thể retry" --> H["SDK retry transaction attempt"]
+    A["Start transaction"] --> B["Read order + inventory"]
+    B --> C{"Business invariants valid?"}
+    C -- "No" --> D["Abort / reject"]
+    C -- "Yes" --> E["Stage order + stock changes"]
+    E --> F{"Conflict/commit succeeded?"}
+    F -- "Yes" --> G["Committed"]
+    F -- "Retryable" --> H["SDK retries transaction attempt"]
     H --> B
-    F -- "Thất bại không retry" --> I["Báo lỗi / đối soát outcome"]
+    F -- "Non-retryable failure" --> I["Report error / reconcile outcome"]
 ~~~
 
-**Không dự đoán chi phí chỉ bằng số dòng Java trong lambda.** Một transaction có thể phát sinh thêm round trips, metadata writes và conflict retries.
+**Never estimate transaction cost by counting lines of Java inside a lambda.** A transaction can generate extra round trips, metadata writes, and conflict retries.
 
-## 23. Java SDK: ví dụ transaction nhiều document
+## 23. Java SDK: Multi-Document Transaction Example
 
-Ví dụ SDK Java Transactions API ở phiên bản tương thích:
+SDK Java Transactions API example in a compatible version:
 
 ~~~java
 import com.couchbase.client.java.Cluster;
@@ -623,137 +623,137 @@ public final class CheckoutCommitter {
 }
 ~~~
 
-Ví dụ cho thấy nhiều document được thao tác thông qua **transaction context**, không phải gọi `orders.replace` và `inventory.replace` bên ngoài rồi mong chúng tự commit cùng nhau.
+This shows multiple documents modified via the **transaction context**, rather than calling `orders.replace` and `inventory.replace` outside and hoping they commit atomically.
 
-Production còn cần validate tenant/ownership, lock/counter policies, deadline, idempotency và kết hợp kết quả thanh toán từ hệ thống ngoài. Chữ ký API và các options giao dịch nên kiểm tra theo SDK version cụ thể.
+Production code still requires tenant/ownership checks, lock/counter policies, deadlines, idempotency, and coordination with external payment outcomes. Verify exact API signatures and transaction options against your SDK version.
 
-### 23.1. Không thực hiện side effect không thể rollback trong transaction lambda
+### 23.1. Never Execute Non-Rollbackable Side Effects Inside the Transaction Lambda
 
-Cơ chế transaction có thể **retry lambda**. Không gửi email, gọi cổng thanh toán, phát sự kiện ngoài hệ thống hoặc ghi log audit một lần-duy-nhất theo cách không idempotent **bên trong lambda** rồi giả định nó chỉ chạy đúng một lần.
+The transaction engine can **retry the lambda**. Never send emails, call payment gateways, publish external events, or write non-idempotent once-only audit logs **inside the lambda** assuming it executes only once.
 
-Một phương án phổ biến là ghi một outbox event **trong cùng đơn vị dữ liệu có bảo đảm** và phát side effect sau commit theo cơ chế idempotent. Đối với dịch vụ ngoài Couchbase, dùng saga/outbox phù hợp.
+A common pattern writes an outbox event **inside the same transactional data unit** and dispatches external side effects idempotently post-commit. Across systems outside Couchbase, use appropriate saga or outbox patterns.
 
-## 24. Transaction và durability: không tùy tiện hạ mức
+## 24. Transactions and Durability: Do Not Lower Levels Arbitrarily
 
-Transaction có quy tắc durability/configuration riêng theo SDK/server. Không coi mỗi `ctx.replace` trong transaction là một KV replace thông thường để tự truyền mọi loại `ReplaceOptions` giống ngoài transaction.
+Transactions have dedicated durability/configuration rules per SDK and server version. Do not treat `ctx.replace` inside a transaction like a standalone KV replace accepting arbitrary external `ReplaceOptions`.
 
-Khi đánh giá:
+When evaluating:
 
-- Xác định mức durability của transaction API theo version và cấu hình thực tế.
-- Không giả định giá trị mặc định giống `Collection.upsert` không có options.
-- Chọn mức đủ theo rủi ro mất dữ liệu của **toàn transaction**.
-- Kiểm tra tính hỗ trợ của cluster/topology.
-- Đo thời gian commit, retry và failure rate.
+- Identify the transaction API's durability level for your version and configuration.
+- Do not assume defaults match optionless `Collection.upsert`.
+- Choose a level sufficient for the data-loss risk of **the entire transaction**.
+- Verify cluster and topology support.
+- Measure commit times, retries, and failure rates.
 
-Một so sánh “transaction chậm hơn hai upsert” có thể đúng về latency nhưng vô nghĩa nếu hai upsert **không bảo đảm atomicity** mà transaction phải bảo đảm.
+Saying "a transaction is slower than two upserts" may be true for latency yet meaningless if two upserts **lack the atomicity** the transaction provides.
 
-## 25. Isolation và visibility không đồng nghĩa Query REQUEST_PLUS
+## 25. Isolation and Visibility Are Not Equivalent to Query `REQUEST_PLUS`
 
-Một transaction cần có semantics về đọc/ghi trước/sau commit và cách xử lý conflicts. `REQUEST_PLUS` là một lựa chọn scan consistency của SQL++ **ngoài transaction**.
+A transaction defines pre-/post-commit read/write and conflict semantics. `REQUEST_PLUS` is a SQL++ scan consistency option **outside transactions**.
 
-Không khẳng định:
+Never claim:
 
-- Bật `REQUEST_PLUS` biến hai UPSERT thành một transaction.
-- Giao dịch đã commit thì mọi SQL++ query `NOT_BOUNDED` ngay sau đó lập tức thấy hết các thay đổi qua GSI.
-- Chỉ dùng durability `MAJORITY` là đủ để nhìn thấy mọi row trong Query index.
-- Một client đọc nhiều document bằng các GET riêng lẻ sẽ tự nhận snapshot nhất quán tại một thời điểm.
+- Enabling `REQUEST_PLUS` turns two UPSERTs into a transaction.
+- Once a transaction commits, any `NOT_BOUNDED` SQL++ query immediately sees every change via GSI.
+- `MAJORITY` durability alone makes all rows immediately visible in Query indexes.
+- A client issuing separate KV GETs across multiple documents automatically receives a point-in-time snapshot.
 
-Khi đọc kết quả **bên trong transaction**, dùng transaction context/API hỗ trợ. Khi cần truy vấn SQL++ bên ngoài sau commit, đánh giá scan consistency riêng theo contract.
+When reading results **inside a transaction**, use the supported transaction context API. When running external SQL++ queries post-commit, evaluate scan consistency separately per contract.
 
-### 25.1. Nguồn gốc của những lời hứa quá mức
+### 25.1. Where Overpromised Claims Originate
 
-Từ “strong consistency” thường được dùng cho nhiều khía cạnh: read-your-writes, index freshness, atomic visibility, failure durability, CAS concurrency. Hãy đặt câu hỏi **mạnh ở chiều nào** trước khi bật một option.
+"Strong consistency" gets overloaded to mean read-your-writes, index freshness, atomic visibility, crash durability, or CAS concurrency. Always ask **strong along which dimension?** before enabling an option.
 
-## 26. Retry transaction: chi phí và tính đúng đắn
+## 26. Transaction Retries: Cost and Correctness
 
-Transaction SDK có thể retry các attempt khi gặp xung đột hoặc lỗi có thể phục hồi theo API. Khi retry, code trong transaction function có thể chạy lại, làm tăng:
+The transaction SDK retries attempts on conflicts or recoverable errors per API rules. During retries, code inside the transaction function re-executes, increasing:
 
-- Số KV reads và staged writes.
-- Số lần kiểm tra business invariants.
-- Thời gian elapsed end-to-end.
-- Tải metadata/Data service.
-- Áp lực lên hot keys và CAS contention.
+- KV reads and staged writes.
+- Business invariant checks.
+- End-to-end elapsed latency.
+- Metadata and Data service load.
+- Pressure on hot keys and CAS contention.
 
-Tuy nhiên, **không tự retry toàn bộ giao dịch bên ngoài** không giới hạn nếu SDK đã có retry semantics; bạn có thể tạo retry storm hoặc side effects trùng.
+However, **do not stack unbounded external retries around the transaction** when the SDK already manages retries; you risk retry storms or duplicate side effects.
 
-Đo hai mức:
+Measure at two levels:
 
-1. **Business transaction attempts:** bao nhiêu request checkout được tiếp nhận, thành công/thất bại.
-2. **Internal transaction attempts/operations:** bao nhiêu lần SDK phải làm lại công việc, theo telemetry được hỗ trợ.
+1. **Business transaction attempts:** how many checkout requests were accepted, succeeded, or failed.
+2. **Internal transaction attempts/operations:** how many times the SDK re-ran attempts, per supported telemetry.
 
-Không đếm một transaction thành công sau ba attempts là ba checkout được phục vụ.
+Never count one checkout transaction that succeeded after three attempts as three completed checkouts.
 
-## 27. Hot document và transaction contention
+## 27. Hot Documents and Transaction Contention
 
-Nếu nhiều checkout đồng thời sửa cùng document `stock::global`, concurrency conflicts có thể làm tỷ lệ retry tăng. Tăng HTTP threads hoặc reactive flatMap concurrency chưa chắc tăng goodput.
+If many concurrent checkouts modify the same `stock::global` document, concurrency conflicts drive up retries. Adding HTTP threads or reactive `flatMap` concurrency will not raise goodput.
 
-Cân nhắc:
+Consider:
 
-- Partition/shard inventory theo SKU/warehouse nếu business cho phép.
-- Giảm số writer cùng key.
-- Dùng atomic counter/subdocument increment cho trường độc lập khi đủ semantics.
-- Tách reservation records hoặc event/outbox theo thiết kế.
-- Ghi nhận transaction conflict rate, retry attempts và p99.
-- Thiết kế backoff/admission control khi cluster quá tải.
+- Partitioning/sharding inventory by SKU or warehouse where business rules allow.
+- Reducing concurrent writers to the same key.
+- Using atomic counters / sub-document increments for independent fields when semantics permit.
+- Separating reservation records or event/outbox patterns by design.
+- Monitoring transaction conflict rates, retry attempts, and p99.
+- Adding backoff and admission control when the cluster nears saturation.
 
-**Đừng đổi multi-document transaction thành mutation vô điều kiện chỉ để tránh conflict**, nếu làm mất yêu cầu nguyên tử.
+**Never replace a required multi-document transaction with unconditional mutations just to dodge conflicts** if it breaks atomicity guarantees.
 
-## 28. So sánh chi phí: ba trục độc lập
+## 28. Cost Comparison: Three Independent Axes
 
-Một bảng quyết định:
+Decision table:
 
-| Use case | Query freshness | Durability | Transaction |
+| Use Case | Query Freshness | Durability | Transaction |
 | --- | --- | --- | --- |
-| Xem danh sách catalog ít đổi | Có thể `NOT_BOUNDED` | Theo pipeline cập nhật catalog | Thường không cho read |
-| Tạo cart tạm | KV GET theo ID, không cần GSI | Theo rủi ro mất cart | Một document có thể không cần |
-| Tạo order cần bền | Query consistency tùy luồng đọc sau | Đánh giá `MAJORITY` hoặc mức cao hơn | Nếu ghi một doc có thể không cần |
-| Xác nhận order + reserve inventory | SQL++ sau commit có thể cần freshness | Theo mức transaction/API | Có nếu cần atomic multi-doc |
-| Ghi metric lượt xem | Có thể eventual | Có thể chấp nhận thấp | Thường không |
-| Báo cáo batch cuối ngày | Theo SLA dữ liệu | Dữ liệu nguồn theo policy | Không nhất thiết |
-| OTP/session deadline | KV key, tránh Query nếu có ID | Theo security/business | Không mặc định |
-| Thanh toán qua hệ thống ngoài Couchbase | Tùy query UI | Cần durable audit/idempotency | Transaction Couchbase không bao trùm hệ thống ngoài |
+| Viewing rarely changing catalog list | Can use `NOT_BOUNDED` | Per catalog ingestion pipeline | Usually unnecessary for reads |
+| Temporary shopping cart | KV GET by ID, no GSI needed | Per cart-loss tolerance | Single doc usually needs none |
+| Durable order creation | Query consistency per downstream reads | Evaluate `MAJORITY` or higher | Single doc may not need one |
+| Confirm order + reserve inventory | Post-commit SQL++ may need freshness | Per transaction/API level | Yes if atomic multi-doc needed |
+| Recording view-count metrics | Eventual acceptable | Low durability acceptable | Usually unnecessary |
+| End-of-day batch reporting | Per data SLA | Source data per policy | Not necessarily |
+| OTP/session deadline | KV key, avoid Query if ID known | Per security/business rules | Not by default |
+| External payment integration | Per UI queries | Needs durable audit/idempotency | Couchbase transactions don't span external systems |
 
-Bảng mang tính **phân tích yêu cầu**, không phải chính sách bắt buộc cho mọi tổ chức. Mọi lựa chọn phải có owner, tiêu chí thất bại chấp nhận được và kiểm thử.
+This table is a **requirements analysis guide**, not a mandatory policy for every organization. Every choice needs an owner, acceptable failure criteria, and tests.
 
-## 29. Nên tối ưu gì trước khi giảm consistency?
+## 29. What Should You Optimize Before Weakening Consistency?
 
-Nếu `REQUEST_PLUS` khiến p99 cao:
+If `REQUEST_PLUS` causes high p99:
 
-1. Kiểm tra use case có thật sự cần SQL++ ngay sau write không.
-2. Nếu đã biết ID, thử KV GET cho **đúng** document đó.
-3. Nếu có mutation token, đánh giá `consistentWith(MutationState)` để giảm phạm vi phải chờ.
-4. Tối ưu chỉ mục theo `WHERE`/`ORDER BY` và projection.
-5. Kiểm tra index backlog, Data/Index CPU, disk và topology.
-6. Đánh giá batching/thời gian thực hiện ghi để giảm burst nếu business cho phép.
-7. Cân nhắc cache/async view update chỉ khi không phá consistency/authorization.
-8. Nếu vẫn cần `REQUEST_PLUS`, ghi nhận chi phí và đặt SLO khả thi.
+1. Check whether the use case truly requires SQL++ right after a write.
+2. If the document ID is known, use KV GET for **that** document.
+3. If mutation tokens exist, evaluate `consistentWith(MutationState)` to narrow what must be awaited.
+4. Optimize indexes for `WHERE`/`ORDER BY` and projections.
+5. Check index backlog, Data/Index CPU, disk, and topology.
+6. Evaluate write pacing/batching to smooth bursts where business allows.
+7. Consider caching or async view updates only if consistency and authorization stay intact.
+8. If `REQUEST_PLUS` remains mandatory, budget its cost and set realistic SLOs.
 
-**Không đổi sang `NOT_BOUNDED` chỉ để đạt SLO latency** khi yêu cầu sản phẩm phải phản ánh mutation mới.
+**Never switch to `NOT_BOUNDED` solely to hit a latency SLO** when the product contract demands reflecting recent mutations.
 
-## 30. Chi phí của durability có thể giảm bằng thiết kế
+## 30. Durability Costs Can Be Reduced Through Design
 
-Nếu write p99 tăng khi bật `PERSIST_TO_MAJORITY`:
+If write p99 climbs under `PERSIST_TO_MAJORITY`:
 
-- Xác minh workload có thật sự đòi persistence trên majority.
-- Kiểm tra replica count, disk IOPS/latency và network giữa nodes.
-- Xác minh bottleneck có nằm ở durability wait thay vì JSON serialization/mapper.
-- Giảm document size hoặc số thao tác không cần thiết.
-- Gộp các path changes của **một document** bằng `mutateIn` khi đúng semantics.
-- Tránh cập nhật cùng hot document quá thường xuyên.
-- Tuning timeout/cluster resources theo số liệu, không giấu lỗi bằng timeout vô hạn.
+- Verify whether the workload genuinely requires majority disk persistence.
+- Inspect replica counts, disk IOPS/latency, and inter-node networking.
+- Confirm the bottleneck is actually durability waits rather than JSON serialization or mappers.
+- Trim document sizes or redundant operations.
+- Combine path edits on **one document** using `mutateIn` when semantics match.
+- Avoid hammering a single hot document unnecessarily.
+- Tune timeouts and cluster resources using telemetry—never hide failures behind infinite timeouts.
 
-Không hạ durability của audit tài chính chỉ vì một benchmark staging báo tăng p95. Hãy quay lại failure model/RPO và đánh giá chi phí vận hành.
+Never downgrade financial audit durability just because a staging benchmark showed higher p95. Revisit the failure model and RPO, and budget operational resources appropriately.
 
-## 31. Chi phí của transaction có thể giảm bằng data modeling
+## 31. Transaction Costs Can Be Reduced Through Data Modeling
 
-Nếu một nghiệp vụ chỉ phải thay hai field trên **cùng một document**, một `mutateIn` nhiều specs có thể atomic mà không cần transaction nhiều document.
+If a business action only modifies two fields on **the same document**, a multi-spec `mutateIn` is atomic without needing a multi-document transaction.
 
-Ngược lại, nếu cần thay order và inventory **ở hai keys khác nhau**, `mutateIn` trên mỗi key không tạo atomicity chung.
+Conversely, if it modifies order and inventory **across two separate keys**, calling `mutateIn` on each key does not create shared atomicity.
 
-Ví dụ:
+Example:
 
 ~~~java
-// Một document: nhiều specs atomically trong một KV mutation.
+// Single document: multiple specs atomically in one KV mutation.
 orders.mutateIn(
         orderId,
         java.util.List.of(
@@ -764,41 +764,41 @@ orders.mutateIn(
 );
 ~~~
 
-Đoạn trên chỉ đúng nếu business invariant **thực sự nằm hết trong document order**. Nó không cập nhật document inventory thật.
+This is valid only if the business invariant **truly lives entirely inside the order document**. It does not update a separate inventory document.
 
-Câu hỏi kiến trúc: có thể thiết kế aggregate/document boundary sao cho một business invariant thuộc một document mà không tạo hot key/giant document? Nếu có, có thể giảm chi phí giao dịch. Nếu không, ưu tiên correctness.
+Architectural question: can you design aggregate/document boundaries so an invariant fits in one document without creating a hot key or giant document? If yes, you cut transaction overhead. If no, prioritize correctness.
 
-## 32. Spring Data repositories và durability: xác minh API thật
+## 32. Spring Data Repositories and Durability: Verify the Real API
 
-Một `CouchbaseRepository<OrderDocument, String>` có thể cung cấp `save`, `findById` và optimistic locking `@Version` theo mapper. Nhưng đừng mặc định mỗi repository method đều expose các options của SDK như:
+A `CouchbaseRepository<OrderDocument, String>` gives you `save`, `findById`, and mapper-backed `@Version` optimistic locking. Never assume every repository method exposes SDK options like:
 
 ~~~java
 UpsertOptions.upsertOptions()
         .durability(DurabilityLevel.MAJORITY);
 ~~~
 
-Hoặc tùy chọn consistency:
+Or consistency options:
 
 ~~~java
 QueryOptions.queryOptions()
         .scanConsistency(QueryScanConsistency.REQUEST_PLUS);
 ~~~
 
-Các abstraction của Spring Data và chữ ký API thay đổi theo release. Nếu một use case cần điều khiển durability/scan consistency chính xác mà public repository/template API chưa hỗ trợ trực tiếp:
+Spring Data abstractions and signatures evolve across releases. If a use case needs precise durability or scan-consistency control not directly exposed by public repository/template APIs:
 
-1. Dùng cấu hình công khai phù hợp ở version hiện tại nếu có.
-2. Nếu vẫn cần, tạo custom SDK gateway cho hot path.
-3. Giữ converter/type metadata, `@Version`, TTL, validation và authorization.
-4. Integration test đường repository và SDK sau refactor.
-5. Không sử dụng reflection/hack giả định method không tồn tại.
+1. Use the supported public configuration in your current version if available.
+2. Otherwise, build a custom SDK gateway for that hot path.
+3. Preserve converters/type metadata, `@Version`, TTL, validation, and authorization.
+4. Integration-test both repository and SDK paths after refactoring.
+5. Never use unsupported reflection or hacks assuming nonexistent methods.
 
-### 32.1. `save` và sự khác biệt của transaction
+### 32.1. `save` and Transaction Differences
 
-Không gọi `repository.save` bên trong SDK transaction lambda rồi mặc định nó trở thành một staged write của transaction context. Khi cần giao dịch, dùng API được transaction framework hỗ trợ cho các document đó.
+Never call `repository.save` inside an SDK transaction lambda assuming it automatically becomes a staged write in the transaction context. When transactions are required, use APIs explicitly supported by the transaction framework for those documents.
 
-## 33. Reactive/async làm thay đổi concurrency chứ không xóa chi phí
+## 33. Reactive/Async Changes Concurrency, Not Underlying Cost
 
-Một reactive query có consistency:
+A reactive query with consistency:
 
 ~~~java
 import com.couchbase.client.java.query.QueryOptions;
@@ -814,30 +814,30 @@ var result =
         );
 ~~~
 
-`cluster.reactive().query` trả publisher kết quả reactive theo SDK version; dùng `var` ở đây để không nhầm kiểu `QueryResult` của SDK blocking với kết quả reactive. Operation được thực thi khi subscribe theo ngữ nghĩa Reactor.
+`cluster.reactive().query` returns a reactive result publisher per SDK version; `var` avoids confusing blocking `QueryResult` with the reactive result type. Execution begins upon subscription per Reactor semantics.
 
-Reactive không khiến Index service cập nhật nhanh hơn hoặc durability acknowledgements ít hơn. Nó có thể giúp quản lý I/O không blocking và concurrency. Nhưng nếu `flatMap` mở quá nhiều query `REQUEST_PLUS` cùng lúc, Query/Index service vẫn có thể nghẽn.
+Reactive APIs do not make the Index service update faster or reduce required durability acknowledgments. They help manage non-blocking I/O and concurrency. Yet if `flatMap` launches too many concurrent `REQUEST_PLUS` queries at once, the Query and Index services can still saturate.
 
-### 33.1. Không block event loop
+### 33.1. Never Block the Event Loop
 
-Đừng `block()` một query reactive trong WebFlux handler. Dùng `map`, `flatMap`, `onErrorResume` theo hợp đồng, phân loại timeout/invalid states, giới hạn in-flight và không nuốt lỗi.
+Never call `block()` on a reactive query inside a WebFlux handler. Compose with `map`, `flatMap`, and `onErrorResume` per contract, classify timeouts and invalid states, bound in-flight concurrency, and never swallow errors.
 
-## 34. Mô hình đo: ba biến kiểm thử không được trộn
+## 34. Measurement Design: Three Test Variables You Must Not Mix
 
-Để đánh giá riêng từng cơ chế, tạo ba nhóm thí nghiệm:
+To evaluate each mechanism independently, create three experiment groups:
 
-**Nhóm Q — Query freshness:**
+**Group Q — Query freshness:**
 
 ~~~text
 Q1: SQL++ query with NOT_BOUNDED
 Q2: SQL++ query with REQUEST_PLUS
-Q3: SQL++ consistentWith(MutationState) khi có tokens
+Q3: SQL++ consistentWith(MutationState) when tokens exist
 
-Giữ cùng statement/parameters/index/dataset/traffic.
-Ghi thêm index lag, read-after-write assertion và query errors.
+Hold statement, parameters, indexes, dataset, and traffic constant.
+Also record index lag, read-after-write assertions, and query errors.
 ~~~
 
-**Nhóm D — Write durability:**
+**Group D — Write durability:**
 
 ~~~text
 D1: KV UPSERT/REPLACE with NONE/default
@@ -845,53 +845,53 @@ D2: KV write with MAJORITY
 D3: KV write with MAJORITY_AND_PERSIST_TO_ACTIVE
 D4: KV write with PERSIST_TO_MAJORITY
 
-Giữ payload, key distribution, CAS/expiry và offered load.
-Ghi replicas/disk/topology, ambiguous errors, write p99.
+Hold payload, key distribution, CAS/expiry, and offered load constant.
+Record replicas/disk/topology, ambiguous errors, and write p99.
 ~~~
 
-**Nhóm T — Atomicity/transaction cost:**
+**Group T — Atomicity / transaction cost:**
 
 ~~~text
-T1: Một KV mutation trên một document
-T2: Một transaction trên hai documents
-T3: Một transaction dưới contention cao
+T1: Single KV mutation on one document
+T2: Single transaction across two documents
+T3: Single transaction under high contention
 
-Không coi T1 tương đương T2 về chức năng.
-Mục tiêu là phân tích overhead theo yêu cầu nguyên tử.
+Do not treat T1 as functionally equivalent to T2.
+The goal is isolating overhead required for atomicity.
 ~~~
 
-Khi cần xem tổ hợp Q+D+T, chạy thêm ma trận hỗn hợp có kiểm soát; đừng đổi cả ba biến trong một lượt rồi quy chi phí cho một yếu tố.
+To study combined Q+D+T effects, run a controlled factorial matrix; never change all three variables at once and blame a single factor for the cost.
 
-## 35. Latency, throughput, errors và bytes: định nghĩa baseline
+## 35. Latency, Throughput, Errors, and Bytes: Defining the Baseline
 
-Một report cần tối thiểu:
+A report needs at minimum:
 
-| Metric | Q: Query | D: Durable write | T: Transaction |
+| Metric | Q: Query | D: Durable Write | T: Transaction |
 | --- | --- | --- | --- |
-| p50/p95/p99 elapsed | Có | Có | Có |
-| Completed business goodput/s | Có | Có | Có |
-| Timeout/ambiguous errors | Có | Có | Có |
-| Retry attempts | Có | Có | Có |
-| Server CPU/IO/queue | Query/Index/Data | Data/replica/disk | Data/transaction metadata |
-| Network request/response bytes | Có | Có | Có |
-| Index lag/scan cost | Quan trọng | Đo ảnh hưởng downstream | Quan trọng nếu query sau commit |
-| CAS/transaction conflicts | Nếu liên quan | CAS write | Đặc biệt quan trọng |
+| p50/p95/p99 elapsed | Yes | Yes | Yes |
+| Completed business goodput/s | Yes | Yes | Yes |
+| Timeouts / ambiguous errors | Yes | Yes | Yes |
+| Retry attempts | Yes | Yes | Yes |
+| Server CPU/IO/queues | Query/Index/Data | Data/replica/disk | Data/transaction metadata |
+| Network request/response bytes | Yes | Yes | Yes |
+| Index lag / scan cost | Critical | Measure downstream impact | Critical if queried post-commit |
+| CAS / transaction conflicts | Where relevant | CAS writes | Especially critical |
 | Document correctness | Query freshness | Durable result | Atomic result |
-| TTL/expiry behavior | Đọc đúng deadline | Ghi không reset TTL | Transaction không làm sai expiry |
+| TTL / expiry behavior | Reads valid deadlines | Writes preserve TTL | Transactions preserve expiry |
 
-**Goodput** là số business requests được xử lý hữu ích mỗi giây, khác số SDK operations, nhất là khi retry transaction.
+**Goodput** is useful business requests completed per second—distinct from raw SDK operation counts, especially when transactions retry.
 
-### 35.1. Latency phải có ranh giới
+### 35.1. Latency Must Have Clear Boundaries
 
-Đo HTTP end-to-end và repository/SDK riêng. Query service metric không bao gồm toàn bộ thời gian Java deserialize/serialize hoặc network tới browser. Với durable write, elapsed từ client invocation đến acknowledgement bao gồm phần đợi durability; với transaction, tính từ transaction call đến kết quả commit/throw.
+Measure HTTP end-to-end and repository/SDK separately. Query service metrics exclude full Java deserialization/serialization and browser network latency. For durable writes, elapsed client time includes waiting for durability acknowledgments; for transactions, measure from transaction invocation through commit or exception.
 
-## 36. Kịch bản load test có khả năng tái lập
+## 36. Reproducible Load Test Scenario
 
 ~~~text
 Dataset:
-  1 triệu orders, 100 nghìn inventory documents
+  1 million orders, 100 thousand inventory documents
   Payload sizes 2 KiB, 20 KiB, 100 KiB
-  Hot/cold key distribution theo production
+  Production-like hot/cold key distribution
 
 Workload:
   Read list by customer/status
@@ -900,81 +900,81 @@ Workload:
 
 Load steps:
   100, 300, 600 requests/s
-  Warm-up rồi steady-state measurement
-  Same cluster, TLS, SDK, retries, timeouts
+  Warm-up followed by steady-state measurement
+  Identical cluster, TLS, SDK, retries, timeouts
 
 Record:
   p50/p95/p99 latency
   offered/completed/goodput
-  unexpected errors/timeout/retries
+  unexpected errors/timeouts/retries
   index visibility lag / wait indicators
   Data/Query/Index CPU, disk, network
   correctness and TTL metadata
 ~~~
 
-Số lượng document và offered rates là **gợi ý xây dựng kịch bản**, không phải baseline đã đo. Tránh chạy load test phá vỡ dữ liệu/khả năng phục vụ production. Sử dụng môi trường test gần topology production và dữ liệu tổng hợp.
+Document counts and offered rates are **scenario-design suggestions**, not measured baselines. Avoid running destructive load tests on production. Use a test environment resembling production topology with synthetic data.
 
-### 36.1. Phân bố dữ liệu quan trọng
+### 36.1. Data Distribution Matters
 
-Nếu 1% inventory keys nhận 70% writes, transaction conflicts có thể cao hơn nhiều so với dataset uniform. Tương tự, một batch tạo index lag có thể làm `REQUEST_PLUS` p99 tăng đột biến. Benchmark phải phản ánh những tình huống có thật, không chỉ requests phân đều trên mọi key.
+If 1% of inventory keys absorb 70% of writes, transaction conflicts will be far higher than on a uniform dataset. Similarly, a batch write creating index lag can spike `REQUEST_PLUS` p99. Benchmarks must reflect real skew, not artificially uniform keys.
 
-## 37. Bảng kết quả minh họa — không phải dữ liệu đo thật
+## 37. Illustrative Results Table — Not Actual Measured Data
 
-| Workload | p50 | p95 | p99 | Goodput/s | Unexpected errors |
+| Workload | p50 | p95 | p99 | Goodput/s | Unexpected Errors |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| SQL++ `NOT_BOUNDED` | 18 ms | 55 ms | 120 ms | 300 | 0,1% |
-| SQL++ `REQUEST_PLUS` | 23 ms | 95 ms | 230 ms | 291 | 0,3% |
-| KV write `NONE` | 5 ms | 17 ms | 44 ms | 650 | 0,1% |
-| KV write `MAJORITY` | 8 ms | 30 ms | 78 ms | 610 | 0,2% |
-| Transaction 2 docs | 38 ms | 140 ms | 310 ms | 210 | 0,6% |
+| SQL++ `NOT_BOUNDED` | 18 ms | 55 ms | 120 ms | 300 | 0.1% |
+| SQL++ `REQUEST_PLUS` | 23 ms | 95 ms | 230 ms | 291 | 0.3% |
+| KV write `NONE` | 5 ms | 17 ms | 44 ms | 650 | 0.1% |
+| KV write `MAJORITY` | 8 ms | 30 ms | 78 ms | 610 | 0.2% |
+| Transaction 2 docs | 38 ms | 140 ms | 310 ms | 210 | 0.6% |
 
-**Tất cả số liệu là giả lập để hướng dẫn đọc bảng**, không phải benchmark Couchbase. Không dùng nó làm lời hứa sản phẩm hoặc SLO.
+**All figures are simulated solely to practice reading tables**, not real Couchbase benchmarks. Never use them as product promises or SLOs.
 
-Không so transaction 2 docs với KV write 1 doc rồi tuyên bố transaction “chậm hơn X lần” cho cùng công việc; workload, số document và correctness contract khác nhau.
+Do not compare a 2-document transaction against a 1-document KV write and claim transactions are "X times slower" for the same task; the workloads, document counts, and correctness contracts differ.
 
-### 37.1. Cách diễn giải đúng
+### 37.1. Proper Interpretation
 
-- Query `REQUEST_PLUS` có thể có p99 cao hơn khi Index service đang bắt kịp writes. Cần đo lag và độ mới thực sự đạt được.
-- Durability `MAJORITY` có thể tăng latency do đợi xác nhận replica. Cần đo reliability/failure requirements.
-- Transaction có thể tăng round trips, metadata và retries. Chi phí này mua **atomicity** cho nhiều documents.
-- Error rate phải được so cùng phân loại, timeout và tải; p99 chỉ trên thành công có thể che nhóm request lỗi chậm nhất.
+- `REQUEST_PLUS` queries can see higher p99 when the Index service is catching up with writes. Measure actual lag and achieved freshness.
+- `MAJORITY` durability can raise latency while waiting on replica acknowledgments. Weigh against reliability and failure requirements.
+- Transactions add round trips, metadata, and potential retries. That cost buys **multi-document atomicity**.
+- Error rates must be compared under identical classification, timeouts, and load; success-only p99 can mask the slowest failing requests.
 
-## 38. Correctness test cho Query freshness
+## 38. Correctness Tests for Query Freshness
 
-Kiểm thử theo trình tự không dựa vào `Thread.sleep` tùy tiện:
+Test sequentially without arbitrary `Thread.sleep` calls:
 
-1. Tạo key test duy nhất và chèn document qua KV.
-2. Xác nhận SDK write đã trả kết quả hoặc exception rõ.
-3. Gọi KV GET theo key: xác minh document tồn tại.
-4. Chạy query `REQUEST_PLUS` theo field/index đã online.
-5. Assert query trả ID vừa ghi trong timeout budget hợp lệ.
-6. Lặp lại với mutation-state consistency nếu API token hỗ trợ.
-7. Test `NOT_BOUNDED` về **độ đúng theo contract eventual**, không assert nó buộc phải cũ.
-8. Cleanup key test và kiểm tra index/collection đúng namespace.
+1. Generate a unique test key and insert a document via KV.
+2. Confirm the SDK write returned a clean result or explicit exception.
+3. Run KV GET by key to verify the document exists.
+4. Execute a `REQUEST_PLUS` query against an online index on that field.
+5. Assert the query returns the newly written ID within a valid timeout budget.
+6. Repeat using mutation-state consistency where mutation tokens are supported.
+7. Test `NOT_BOUNDED` for **eventual contract correctness**, never asserting it must return stale results.
+8. Clean up test keys and verify exact index/collection namespaces.
 
-Không tạo test kỳ vọng `NOT_BOUNDED` **luôn không thấy** write; thực tế index có thể bắt kịp rất nhanh.
+Never write tests expecting `NOT_BOUNDED` to **always miss** a recent write; in practice, indexes often catch up very quickly.
 
-### 38.1. Khi index build chưa hoàn tất
+### 38.1. When Index Builds Are Still In Progress
 
-Một query fail do index chưa online là lỗi môi trường test, không phải chỉ dấu `REQUEST_PLUS` sai. Provision index và chờ online trước đo steady-state; ghi rõ tình trạng build nếu chính mục tiêu là test during index build.
+A query failing because an index is not yet online is a test-environment setup error, not a `REQUEST_PLUS` defect. Provision indexes and wait until online before steady-state tests; document build state explicitly if testing behavior *during* index builds is the actual goal.
 
-## 39. Test durability và lỗi phải kiểm soát môi trường
+## 39. Durability and Failure Tests Must Control the Environment
 
-Tối thiểu:
+Minimum checks:
 
-- Write với từng durability level được cluster hỗ trợ.
-- Read-back nội dung, CAS và expiry metadata theo policy.
-- Phân loại errors như impossible/unavailable, timeout và ambiguous.
-- Test thiếu replica/cấu hình không thỏa trong môi trường riêng.
-- Khi có thể, thực hiện fault injection node/failover trên test cluster theo quy trình vận hành.
+- Write with each durability level supported by the cluster.
+- Read back content, CAS, and expiry metadata per policy.
+- Classify errors such as durability impossible/unavailable, timeouts, and ambiguous outcomes.
+- Test insufficient-replica or unsatisfied configurations in an isolated environment.
+- Where feasible, run node/failover fault injection on a dedicated test cluster following operational procedures.
 
-**Đọc lại document ngay sau write không đủ chứng minh khả năng tồn tại qua lỗi node.** Muốn xác minh durability thực sự, phải kiểm thử failure scenario phù hợp, có thống kê và không làm gián đoạn production.
+**Immediately reading back a document after writing does not prove survival across node crashes.** Verifying real durability requires structured failure testing with statistics, without disrupting production.
 
-Không dùng `Thread.sleep(1000)` để suy bản ghi chắc chắn bền; thời gian chờ không thay cho durability acknowledgement.
+Never use `Thread.sleep(1000)` to assume a record is durable; elapsed time does not substitute for durability acknowledgments.
 
-## 40. Test transaction atomicity và retry
+## 40. Testing Transaction Atomicity and Retries
 
-Một test giao dịch nhiều document:
+A multi-document transaction test:
 
 ~~~text
 Arrange:
@@ -987,49 +987,49 @@ Transaction case A:
 
 Transaction case B:
   Reserve 7 units
-  Expect reject: order vẫn PAID, stock vẫn = 5
+  Expect reject: order remains PAID, stock remains 5
 
 Concurrent case:
-  Hai request cố reserve trên cùng stock
-  Expect: không oversell, có conflict/retry thích hợp
+  Two requests concurrently try reserving from same stock
+  Expect: no oversell, proper conflict/retry handling
 
 Failure case:
-  Một attempt lỗi có thể retry
-  Expect: không phát email/payment side effect hai lần
+  One attempt fails retryably
+  Expect: email/payment side effects never fire twice
 ~~~
 
-Đừng chỉ assert exception từ transaction rồi không kiểm tra trạng thái hai documents. Không test “atomicity” bằng hai `collection.upsert` độc lập vì đó là chức năng khác.
+Do not merely assert the transaction threw an exception without reading both documents afterward to confirm state. Never test "atomicity" using two independent `collection.upsert` calls—that tests something else entirely.
 
-### 40.1. Transaction result ambiguous
+### 40.1. Ambiguous Transaction Results
 
-Khi client không chắc trạng thái commit, application cần phương pháp đối soát bằng business ID/idempotency record. Không tự báo checkout thành công hoặc thất bại chỉ vì client connection bị ngắt.
+When the client is unsure whether a commit succeeded, the application needs reconciliation by business ID or idempotency record. Never declare checkout succeeded or failed solely because a client socket dropped.
 
-## 41. Những anti-pattern thường gặp
+## 41. Common Anti-Patterns
 
-| Anti-pattern | Rủi ro | Hướng xử lý |
+| Anti-Pattern | Risk | Fix |
 | --- | --- | --- |
-| Dùng SQL++ để GET một key đã biết | Query/index overhead không cần | KV GET |
-| Bật `REQUEST_PLUS` cho mọi browse query | Latency/Index wait cao không cần | Chọn theo freshness SLA |
-| Hạ consistency khi query timeout | Trả stale data ngoài contract | Sửa index/capacity, giữ semantics |
-| Tin durability làm Query nhìn thấy write tức thì | Nhầm durability với index freshness | Query consistency riêng |
-| Tin REQUEST_PLUS làm write chống mất dữ liệu | Nhầm freshness với durability | Chọn durability level |
-| Đặt `PERSIST_TO_MAJORITY` khi topology không hỗ trợ | Durability errors/timeout | Kiểm tra replica/bucket |
-| Retry increment mơ hồ vô điều kiện | Duplicated side effects | Idempotency + đối soát |
-| Xóa CAS để giảm p99 | Lost update | CAS/`@Version` phù hợp |
-| Hai KV writes được gọi “transaction” | Partial state | SDK transaction/saga |
-| Side effect ngoài hệ thống trong transaction lambda | Bị lặp khi retry | Outbox/idempotency |
-| Một hot inventory key cho mọi checkout | Transaction conflict | Data modeling |
-| Dùng repository.save trong SDK transaction không đúng API | Không staged write | Dùng transaction context |
-| So benchmark khác mức durability | Kết luận hiệu năng sai | Khóa correctness contract |
-| Chỉ báo p99 success, ẩn timeout | Đánh giá sai | Báo lỗi và ambiguous outcomes |
-| Đổ mọi Query latency cho REQUEST_PLUS | Có thể do index scan/Fetch | EXPLAIN và metrics |
-| Thử failover trên production để đo | Rủi ro cao | Fault injection ở cluster riêng |
-| Bỏ tenant filter để query nhanh | Rò dữ liệu | Giữ auth/index theo tenant |
-| Bỏ qua TTL khi chuyển SDK options | Reset/renew expiry | Preserve/deadline validation |
+| Using SQL++ to GET a known key | Unnecessary Query/index overhead | Use KV GET |
+| Enabling `REQUEST_PLUS` on every browse query | Needless latency and Index wait | Choose per freshness SLA |
+| Downgrading consistency when queries time out | Serves stale data violating contract | Fix index/capacity, keep semantics |
+| Believing durability makes Query see writes instantly | Confuses durability with index freshness | Configure query consistency separately |
+| Believing `REQUEST_PLUS` prevents data loss | Confuses freshness with durability | Set proper durability level |
+| Setting `PERSIST_TO_MAJORITY` on unsupported topology | Durability errors and timeouts | Verify replicas and bucket type |
+| Blindly retrying ambiguous increments | Duplicate side effects | Idempotency + reconciliation |
+| Removing CAS to lower p99 | Lost updates | Keep CAS/`@Version` where needed |
+| Calling two KV writes a "transaction" | Partial updates | Use SDK transactions / saga |
+| External side effects inside transaction lambda | Duplicated on retries | Outbox / idempotency |
+| One global hot inventory key for all checkouts | High transaction conflict rate | Redesign / shard data model |
+| Calling `repository.save` inside SDK transaction wrongly | Not staged in transaction | Use transaction context APIs |
+| Comparing benchmarks with different durability levels | Invalid performance conclusions | Lock correctness contract |
+| Reporting only success p99 while hiding timeouts | Misleading results | Report errors and ambiguous outcomes |
+| Blaming all Query latency on `REQUEST_PLUS` | Might be index scan or Fetch | Inspect `EXPLAIN` and metrics |
+| Testing failovers directly on production | High outage risk | Run fault injection in isolated cluster |
+| Dropping tenant filter for speed | Cross-tenant data leak | Keep auth filters and tenant indexes |
+| Ignoring TTL when switching SDK options | Unintended expiry resets/renewals | Validate `preserveExpiry`/deadlines |
 
-## 42. Bài tập tình huống: checkout nhiều lớp dữ liệu
+## 42. Practice Scenario: Multi-Layer Checkout System
 
-Ứng dụng có những API:
+An application exposes:
 
 ~~~text
 POST /orders
@@ -1040,81 +1040,80 @@ POST /orders/{id}/reserve-stock
 GET /reports/daily-revenue
 ~~~
 
-Cho biết:
+Context:
 
-- Order được lưu ở `commerce.sales.orders`.
-- Inventory ở `commerce.sales.inventory`.
-- Một số request cần read-your-writes theo `customerId`.
-- Có 10% keys rất nóng trong giờ cao điểm.
-- Query/Index service và Data service chạy trên topology đã đo.
+- Orders live in `commerce.sales.orders`.
+- Inventory lives in `commerce.sales.inventory`.
+- Some flows require read-your-writes by `customerId`.
+- 10% of keys are very hot during peak hours.
+- Query/Index and Data services run on a measured topology.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Với `GET /orders/{id}`, vì sao KV GET thường không cần `REQUEST_PLUS`?
-2. Với danh sách order sau POST, khi nào dùng `REQUEST_PLUS`?
-3. Nếu POST có `MutationResult`/mutation token, hãy đánh giá `consistentWith(MutationState)`.
-4. Phân biệt một query đang chờ Index service với một query scan index kém.
-5. Khi nào `NOT_BOUNDED` phù hợp với báo cáo?
-6. Vì sao durability `MAJORITY` không khiến SQL++ mặc định thấy order ngay?
-7. Lập bảng rủi ro mất dữ liệu cho các durability levels.
-8. Vì sao không thể yêu cầu `PERSIST_TO_MAJORITY` khi cluster không thỏa điều kiện?
-9. Nếu mutation timeout mơ hồ, vì sao không blind retry increment?
-10. Vì sao xác nhận order và trừ stock ở hai documents có thể cần transaction?
-11. Transaction lambda tự retry thì email/notification nên đặt ở đâu?
-12. Nếu hot stock key làm transaction p99 tăng, chọn biện pháp thiết kế nào?
-13. Vì sao CAS không thay transaction nhiều document?
-14. Khi tăng durability, phải giữ TTL/`preserveExpiry` thế nào?
-15. Hãy thiết kế ma trận Q/D/T giữ cùng workload, consistency và durability.
-16. Những metric nào đo goodput thay vì chỉ SDK operation count?
-17. Vì sao p99 thành công thấp hơn khi errors tăng chưa chứng minh cải thiện?
-18. Sau khi commit transaction, query `NOT_BOUNDED` có thể chưa thấy mọi mutation không?
-19. Kế hoạch test lỗi node cần ở môi trường nào?
-20. Nếu ứng dụng dùng Spring Data repository, làm sao điều khiển API options khi abstraction không expose?
+1. For `GET /orders/{id}`, why does KV GET normally not need `REQUEST_PLUS`?
+2. For listing orders right after `POST`, when is `REQUEST_PLUS` appropriate?
+3. If `POST` returns a `MutationResult`/mutation token, evaluate using `consistentWith(MutationState)`.
+4. Distinguish a query waiting on the Index service from a query performing a poor index scan.
+5. When is `NOT_BOUNDED` appropriate for reports?
+6. Why does `MAJORITY` durability not guarantee `NOT_BOUNDED` SQL++ sees the order immediately?
+7. Build a data-loss risk table across durability levels.
+8. Why can `PERSIST_TO_MAJORITY` fail if cluster conditions are not met?
+9. On an ambiguous mutation timeout, why must you never blind-retry an increment?
+10. Why might confirming an order and decrementing stock across two documents require a transaction?
+11. Since a transaction lambda can retry, where should email/notification dispatch live?
+12. If a hot stock key drives up transaction p99, which design changes help?
+13. Why does CAS not replace a multi-document transaction?
+14. When raising durability, how must you preserve TTL/`preserveExpiry`?
+15. Design a Q/D/T matrix holding workload, consistency, and durability constant per test.
+16. Which metrics measure business goodput rather than raw SDK operation counts?
+17. Why does a lower success p99 paired with rising errors fail to prove improvement?
+18. After committing a transaction, could a `NOT_BOUNDED` query still miss some mutations?
+19. In which environment must node-failure tests run?
+20. When using Spring Data repositories, how can you control SDK options not exposed by the abstraction?
 
-**Gợi ý:** tách rõ **freshness**, **failure durability** và **atomicity**; chọn KV cho key, Query consistency cho predicate, durability theo RPO/rủi ro và transaction khi có multi-document invariant. Sau đó mới tối ưu bằng index, data modeling, metrics và benchmark.
+**Guidance:** separate **freshness**, **crash durability**, and **atomicity** cleanly; pick KV for keys, Query consistency for predicates, durability per RPO/risk, and transactions for multi-document invariants. Only then optimize using indexes, data modeling, metrics, and benchmarks.
 
-## 43. Checklist trước khi đưa lên production
+## 43. Production Pre-Flight Checklist
 
-- [ ] Use case đã định nghĩa rõ yêu cầu độ mới của query.
-- [ ] Phân biệt KV theo ID với SQL++ dựa trên secondary index.
-- [ ] Chỉ bật `REQUEST_PLUS` khi freshness contract cần thiết.
-- [ ] Có đánh giá `MutationState` khi ứng dụng có mutation tokens.
-- [ ] Không nhầm CAS token với mutation token.
-- [ ] Query statement/index/selectivity được kiểm tra bằng `EXPLAIN`.
-- [ ] Có monitoring Query/Index lag, backlog hoặc chỉ số tương đương theo version.
-- [ ] Timeout vì freshness không được âm thầm fallback stale khi contract cấm.
-- [ ] Durability level được chọn theo RPO, failure model và dữ liệu.
-- [ ] Replica count, bucket type và server version hỗ trợ durability.
-- [ ] Đã đo Data/replica/disk/network bottlenecks khi tăng durability.
-- [ ] Có error handling cho unavailable/impossible/ambiguous writes.
-- [ ] Không retry mutation non-idempotent vô điều kiện.
-- [ ] CAS hoặc `@Version` được giữ khi business cần optimistic locking.
-- [ ] TTL/`maxTTL`/`preserveExpiry` không bị thay sai khi đổi SDK options.
-- [ ] Multi-document invariant dùng transaction/saga/outbox phù hợp.
-- [ ] Không coi multi-spec mutateIn là transaction nhiều documents.
-- [ ] Transaction code dùng context API, không trộn writes ngoài transaction.
-- [ ] Transaction lambda không chứa external side effects không idempotent.
-- [ ] Có giới hạn retry/timeout và monitoring transaction conflicts.
-- [ ] Hot keys và skew được phản ánh trong load test.
-- [ ] Scan consistency bên ngoài transaction được xử lý riêng khi cần.
-- [ ] Spring Data repository/template và SDK config được xác minh theo version.
-- [ ] Không gỡ tenant filters, validation hoặc authorization để giảm latency.
-- [ ] Benchmark Q/D/T tách riêng trước khi thử tổ hợp.
-- [ ] Dataset, node topology, TLS, indexes, load generator được giữ tương đương.
-- [ ] p50/p95/p99 ở HTTP, Query/KV, Transaction đều được ghi.
-- [ ] Goodput, offered/completed rates, retries, errors và ambiguous outcomes được tách.
-- [ ] Đã đo logical/network bytes, Query/Index/Data CPU và disk latency.
-- [ ] Query freshness test không dựa vào `Thread.sleep`.
-- [ ] Durability failure test diễn ra trên test cluster, không production.
-- [ ] Transaction test assert cả commit lẫn reject/rollback và concurrent race.
-- [ ] Kết quả được lưu với run ID, version, options và correctness assertions.
-- [ ] Kết luận không dựa vào một lần chạy local hoặc benchmark số giả định.
+- [ ] Query freshness requirements explicitly defined per use case.
+- [ ] Key-based KV lookups distinguished from secondary-index SQL++ queries.
+- [ ] `REQUEST_PLUS` enabled only where required by freshness contracts.
+- [ ] Evaluated `MutationState` where applications hold mutation tokens.
+- [ ] Never confused CAS tokens with mutation tokens.
+- [ ] Statements, indexes, and selectivity checked via `EXPLAIN`.
+- [ ] Monitoring in place for Query/Index lag, backlogs, or version-equivalent metrics.
+- [ ] Freshness timeouts never silently fall back to stale reads when forbidden by contract.
+- [ ] Durability levels selected based on RPO, failure model, and data criticality.
+- [ ] Replica counts, bucket types, and server versions verified for chosen durability.
+- [ ] Data/replica/disk/network bottlenecks measured when raising durability.
+- [ ] Error handling covers unavailable, impossible, and ambiguous writes.
+- [ ] Non-idempotent mutations never retried unconditionally.
+- [ ] CAS or `@Version` preserved wherever optimistic locking is required.
+- [ ] TTL/`maxTTL`/`preserveExpiry` verified when switching SDK options.
+- [ ] Multi-document invariants backed by transactions, sagas, or outboxes.
+- [ ] Multi-spec `mutateIn` never mistaken for a multi-document transaction.
+- [ ] Transaction code uses transaction context APIs without mixing external writes.
+- [ ] Transaction lambdas contain zero non-idempotent external side effects.
+- [ ] Bounded retries/timeouts and monitoring for transaction conflicts configured.
+- [ ] Hot keys and skew represented in load tests.
+- [ ] Post-commit external SQL++ scan consistency handled explicitly where needed.
+- [ ] Spring Data repository/template and SDK settings verified for exact version.
+- [ ] Tenant filters, validation, and authorization never stripped for lower latency.
+- [ ] Q/D/T benchmarks isolated before testing combinations.
+- [ ] Dataset, node topology, TLS, indexes, and load generators held consistent.
+- [ ] p50/p95/p99 recorded across HTTP, Query/KV, and Transactions.
+- [ ] Goodput, offered/completed rates, retries, errors, and ambiguous outcomes tracked separately.
+- [ ] Logical/network bytes, Query/Index/Data CPU, and disk latency measured.
+- [ ] Query freshness tests do not rely on `Thread.sleep`.
+- [ ] Durability failure tests run on test clusters, never production.
+- [ ] Transaction tests assert both commits and rejections/rollbacks plus concurrent races.
+- [ ] Results archived with run ID, versions, options, and correctness assertions.
+- [ ] Conclusions backed by real measurements, never a single local run or hypothetical tables.
 
-## 44. Tổng kết
+## 44. Summary
 
-`REQUEST_PLUS`, **durability** và **transaction** trong Spring Data Couchbase giải quyết ba khía cạnh khác nhau: **độ mới của kết quả SQL++ theo chỉ mục**, **mức bảo đảm tồn tại của mutation khi có sự cố** và **tính nguyên tử của nhóm thao tác nhiều document**. Chúng có thể phối hợp trong cùng một nghiệp vụ, nhưng không cơ chế nào là cách thay thế chung cho hai cơ chế còn lại.
+`REQUEST_PLUS`, **durability**, and **transactions** in Spring Data Couchbase solve three distinct problems: **index freshness for SQL++ results**, **mutation survival across failures**, and **atomicity across multi-document operations**. They can work together in one business workflow, yet none serves as a generic substitute for the other two.
 
-Chi phí `REQUEST_PLUS` thường thể hiện ở việc đợi Index service bắt kịp và ở p95/p99 query; chi phí durability ở xác nhận replica/persistence cùng disk/network tail; chi phí transaction ở staging/commit/metadata, conflicts và retry. Mức chi phí thực tế phụ thuộc index, data model, consistency/durability levels, topology, tải và phân bố hot keys.
+`REQUEST_PLUS` cost typically shows up as waiting for the Index service to catch up and higher query p95/p99; durability cost shows up in replica/persistence acknowledgments and disk/network tail latency; transaction cost shows up in staging, commit metadata, conflicts, and retries. Actual cost depends on indexes, data models, consistency/durability levels, topology, load, and hot-key skew.
 
-Cách tối ưu đúng là chốt **correctness contract**, chọn đường KV hay SQL++ hợp lý, thiết kế index và transactions theo business invariant, rồi **đo tách từng trục** bằng latency, goodput, errors, retries, network/disk và kết quả kiểm thử. Một số p99 thấp hơn không phải thành công nếu đánh đổi việc đọc dữ liệu mới, lưu bền hoặc commit nguyên tử mà hệ thống thực sự cần.
-
+The right optimization discipline locks down the **correctness contract**, selects KV vs. SQL++ appropriately, designs indexes and transactions around business invariants, and **measures each axis independently** via latency, goodput, errors, retries, network/disk metrics, and correctness tests. A lower p99 is not a win if it sacrifices required freshness, durability, or atomic commits.

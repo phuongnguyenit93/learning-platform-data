@@ -1,30 +1,30 @@
-# Nhận diện module trong ứng dụng legacy
+# Identifying Modules in a Legacy Application
 
-Khi đưa Spring Modulith vào một ứng dụng legacy, việc đầu tiên là tìm ra các phần nghiệp vụ có thể trở thành application module. Mã nguồn cũ thường được tổ chức theo tầng kỹ thuật như `controller`, `service`, `repository`, hoặc đã phát triển qua nhiều năm với package không nhất quán. Nếu áp dụng quy tắc phát hiện mặc định ngay mà chưa xem lại cấu trúc, Spring Modulith có thể nhận diện các package kỹ thuật thành module, dù chúng không đại diện cho ranh giới nghiệp vụ.
+When introducing Spring Modulith into a legacy application, the first step is to find the business parts that can become application modules. Legacy source code is often organized by technical layers such as `controller`, `service`, and `repository`, or has evolved over many years with inconsistent packages. If you apply the default detection rules immediately without reviewing the structure, Spring Modulith may recognize technical packages as modules, even though they do not represent business boundaries.
 
-Hãy bắt đầu bằng cách nhận diện capability, dữ liệu và quy tắc nghiệp vụ mà từng nhóm code sở hữu. Sau đó, lập bản đồ từ package hiện tại sang các module đích, dùng `ApplicationModules` để quan sát mô hình và chuyển đổi từng phần. Spring Modulith hỗ trợ module `OPEN` như một bước chuyển tiếp cho codebase hiện có, cho phép giữ khả năng truy cập package con trong khi nhóm dần thiết lập API và ranh giới rõ ràng.
+Start by identifying the capabilities, data, and business rules that each group of code owns. Then, map from the current packages to the target modules, use `ApplicationModules` to inspect the model, and migrate piece by piece. Spring Modulith supports `OPEN` modules as a transitional step for existing codebases, allowing access to subpackages to remain while the team gradually establishes clear APIs and boundaries.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt package theo tầng kỹ thuật với application module theo nghiệp vụ.
-- Nhận diện capability, trách nhiệm và quyền sở hữu dữ liệu trong codebase legacy.
-- Đánh giá package structure hiện tại bằng `ApplicationModules`.
-- Thiết kế package đích theo module nghiệp vụ.
-- Dùng `@ApplicationModule(type = OPEN)` có kiểm soát trong giai đoạn chuyển đổi.
-- Chuyển đổi từng module và siết chặt ranh giới bằng verification.
+- Distinguish technical-layer packages from business-aligned application modules.
+- Identify capabilities, responsibilities, and data ownership in a legacy codebase.
+- Evaluate the current package structure using `ApplicationModules`.
+- Design target packages aligned with business modules.
+- Use `@ApplicationModule(type = OPEN)` in a controlled way during the transition phase.
+- Migrate module by module and tighten boundaries with verification.
 
-## 1. Vì sao cần nhận diện module trước khi refactor?
+## 1. Why identify modules before refactoring?
 
-Một ứng dụng legacy thường chứa nhiều loại cấu trúc cùng lúc:
+A legacy application often contains multiple structural patterns at the same time:
 
-- Package được chia theo kỹ thuật: `web`, `service`, `repository`, `entity`.
-- Package được chia theo màn hình hoặc use case: `order-entry`, `customer-search`, `stock-report`.
-- Các lớp được gom theo lịch sử phát triển, tên người viết hoặc framework cũ.
-- Một nghiệp vụ trải qua nhiều package, trong khi một package lại chứa code của nhiều nghiệp vụ.
+- Packages split by technical layer: `web`, `service`, `repository`, `entity`.
+- Packages split by screen or use case: `order-entry`, `customer-search`, `stock-report`.
+- Classes grouped by development history, author name, or older frameworks.
+- One business flow spanning multiple packages, while a single package contains code for multiple business domains.
 
-Spring Modulith nhận diện module dựa trên package arrangement và metadata. Vì thế, cấu trúc package phải phản ánh ranh giới mà nhóm muốn kiểm soát. Nếu package cấp cao nhất là tầng kỹ thuật, mô hình module được tạo ra có thể không có ý nghĩa nghiệp vụ.
+Spring Modulith detects modules based on package arrangement and metadata. Therefore, the package structure must reflect the boundaries the team wants to enforce. If the top-level packages are technical layers, the resulting module model may carry no business meaning.
 
-Ví dụ, cấu trúc hiện tại:
+For example, the current structure:
 
 ```text
 com.acme.shop
@@ -47,40 +47,40 @@ com.acme.shop
     └── InventoryEntity.java
 ```
 
-Với detection strategy mặc định `directSubpackages`, các package trực tiếp dưới `com.acme.shop` có thể được nhận diện thành các module `controller`, `service`, `repository` và `entity`. Đây là kết quả đúng theo cấu trúc package, nhưng thường không phải ranh giới nghiệp vụ mà nhóm muốn có.
+With the default `directSubpackages` detection strategy, the direct subpackages under `com.acme.shop` may be detected as the `controller`, `service`, `repository`, and `entity` modules. This is accurate according to the package structure, but it is usually not the business boundary the team wants.
 
-Mục tiêu của bước nhận diện là tìm được các nhóm có trách nhiệm nghiệp vụ tương đối độc lập, ví dụ `order`, `customer` và `inventory`, rồi tổ chức code để package cấp module phản ánh các nhóm đó.
+The goal of the identification step is to find groups with relatively independent business responsibilities—such as `order`, `customer`, and `inventory`—and organize the code so that module-level packages reflect those groups.
 
-## 2. Tìm capability và ranh giới nghiệp vụ trong codebase
+## 2. Finding capabilities and business boundaries in the codebase
 
-Đừng bắt đầu bằng cách di chuyển từng lớp theo tên. Trước tiên, hãy tìm các capability mà ứng dụng thực sự cung cấp và xác định ai chịu trách nhiệm cho từng quy tắc nghiệp vụ.
+Do not start by moving classes around one by one based on their names. First, identify the capabilities the application actually provides and determine who is responsible for each business rule.
 
-Một số câu hỏi hữu ích:
+Some helpful questions:
 
-1. Những chức năng nào thường được thay đổi cùng nhau?
-2. Nhóm code nào thực hiện một quy trình nghiệp vụ hoàn chỉnh?
-3. Dữ liệu nào có một chủ sở hữu rõ ràng, chịu trách nhiệm tạo, cập nhật và bảo vệ invariant?
-4. Những thuật ngữ nào được dùng nhất quán trong yêu cầu, giao diện và mã nguồn?
-5. Một thay đổi ở nhóm code này thường buộc nhóm code nào khác phải sửa?
-6. Module nào có thể cung cấp một hợp đồng nhỏ để module khác sử dụng mà không cần biết cách triển khai?
+1. Which features usually change together?
+2. Which group of code executes a complete business workflow?
+3. Which data has a clear owner responsible for creating, updating, and protecting invariants?
+4. Which terms are used consistently across requirements, UI, and source code?
+5. When a change is made in this group of code, which other group of code typically has to change?
+6. Which module can expose a small contract for other modules to use without revealing its implementation?
 
-Ví dụ trong hệ thống bán hàng:
+For example, in an e-commerce system:
 
-| Capability | Trách nhiệm điển hình | Dữ liệu có thể sở hữu |
+| Capability | Typical responsibilities | Data it may own |
 |---|---|---|
-| `order` | Tạo đơn, xác nhận, hủy và theo dõi trạng thái đơn | Order, OrderLine, OrderStatus |
-| `customer` | Quản lý hồ sơ và thông tin khách hàng | Customer, CustomerAddress |
-| `inventory` | Theo dõi tồn kho và giữ hàng | StockItem, Reservation |
-| `catalog` | Quản lý sản phẩm và thông tin bán hàng | Product, ProductCategory |
-| `payment` | Khởi tạo và theo dõi giao dịch thanh toán | Payment, PaymentAttempt |
+| `order` | Create, confirm, cancel, and track order status | Order, OrderLine, OrderStatus |
+| `customer` | Manage customer profiles and information | Customer, CustomerAddress |
+| `inventory` | Track stock levels and reserve items | StockItem, Reservation |
+| `catalog` | Manage products and sales information | Product, ProductCategory |
+| `payment` | Initiate and track payment transactions | Payment, PaymentAttempt |
 
-Đây là giả thuyết ban đầu, không phải kết luận chỉ dựa vào tên entity. Hãy kiểm tra luồng nghiệp vụ, transaction, quyền ghi dữ liệu và những invariant được bảo vệ. Một bảng `OrderEntity` có thể được dùng bởi nhiều màn hình, nhưng điều đó không có nghĩa mọi màn hình đó thuộc module `order`; ngược lại, một entity có thể chỉ là mô hình persistence của một capability khác.
+This is an initial hypothesis, not a conclusion based solely on entity names. Check the business flows, transactions, write permissions, and the invariants being protected. An `OrderEntity` table might be used by many screens, but that does not mean all those screens belong to the `order` module; conversely, an entity might merely be the persistence model of another capability.
 
-## 3. Phân biệt module nghiệp vụ với tầng kỹ thuật
+## 3. Distinguishing business modules from technical layers
 
-Một module nghiệp vụ thường chứa nhiều tầng kỹ thuật phục vụ cùng capability. Thay vì đặt tất cả controller vào một package toàn cục, hãy đặt adapter web bên trong module sở hữu use case đó.
+A business module typically contains multiple technical layers serving the same capability. Instead of placing all controllers in a global package, place the web adapter inside the module that owns that use case.
 
-Ví dụ, cấu trúc đích có thể là:
+For example, the target structure could be:
 
 ```text
 com.acme.shop
@@ -102,13 +102,13 @@ com.acme.shop
         └── InventoryRepository.java
 ```
 
-Các module cấp cao nhất là `order`, `customer` và `inventory`. Package con như `internal`, `web`, `application`, `domain` hoặc `persistence` là các cách tổ chức bên trong module. Chúng không tự trở thành application module riêng nếu không được khai báo hoặc chọn bằng detection strategy phù hợp.
+The top-level modules are `order`, `customer`, and `inventory`. Subpackages such as `internal`, `web`, `application`, `domain`, or `persistence` are ways to organize code inside a module. They do not become separate application modules unless explicitly declared or selected by an appropriate detection strategy.
 
-Không bắt buộc mọi module phải có cùng một cây package con. Một module nhỏ có thể giữ các lớp trong package gốc; module lớn hơn có thể tách `domain`, `application`, `web` và `persistence`. Hãy chọn cấu trúc giúp nhóm hiểu được trách nhiệm và API của module, không tạo package rỗng chỉ để làm cho mọi module trông giống nhau.
+It is not required for every module to share the exact same subpackage tree. A small module can keep its classes in the root package; a larger module can separate `domain`, `application`, `web`, and `persistence`. Choose a structure that helps the team understand the module's responsibilities and API, rather than creating empty packages just to make every module look identical.
 
-## 4. Dùng `ApplicationModules` để quan sát cấu trúc hiện tại
+## 4. Using `ApplicationModules` to inspect the current structure
 
-Trước khi di chuyển package, hãy tạo module model từ lớp Spring Boot chính:
+Before moving packages, build the module model from the main Spring Boot application class:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -123,44 +123,44 @@ class LegacyModuleInspection {
 }
 ```
 
-`ApplicationModules` tạo một biểu diễn trong bộ nhớ về module arrangement được suy ra từ package và metadata. In từng module giúp quan sát:
+`ApplicationModules` creates an in-memory representation of the module arrangement inferred from packages and metadata. Printing each module helps inspect:
 
-- Logical name của module.
-- Base package được chọn.
-- Các Spring bean được phát hiện trong module.
-- Một số thông tin visibility và package structure.
+- The module's logical name.
+- The selected base package.
+- The Spring beans detected within the module.
+- Visibility and package structure details.
 
-Nếu output hiển thị `controller`, `service`, `repository` là các module riêng, điều đó cho thấy package gốc đang phản ánh tầng kỹ thuật. Hãy ghi nhận kết quả này như một bản chụp cấu trúc hiện tại và so sánh với bản đồ capability mong muốn.
+If the output shows `controller`, `service`, and `repository` as separate modules, it indicates that the root packages currently reflect technical layers. Record this result as a snapshot of the current structure and compare it with your desired capability map.
 
-Có thể dùng `ApplicationModules.of(ShopApplication.class).verify()` để kiểm tra các quy tắc module. Trong codebase legacy, lần xác minh đầu tiên có thể phát hiện nhiều vi phạm vì các package và tham chiếu đã tồn tại trước khi có ranh giới module. Hãy dùng thông tin đó để lập danh sách việc cần xử lý; đừng vội bỏ qua toàn bộ kết quả hoặc mở tất cả module chỉ để làm test xanh.
+You can use `ApplicationModules.of(ShopApplication.class).verify()` to check module rules. In a legacy codebase, the first verification run may uncover many violations because packages and references existed before module boundaries were defined. Use that information to build a backlog of items to address; do not rush to ignore all findings or open every module just to make the test pass.
 
-## 5. Lập bản đồ từ package cũ sang module đích
+## 5. Mapping from legacy packages to target modules
 
-Sau khi xác định capability, lập bảng ánh xạ các lớp hiện tại vào module sở hữu chúng. Bảng này giúp phát hiện lớp dùng chung, lớp đặt sai vị trí và quan hệ phụ thuộc khó xử lý.
+After identifying capabilities, create a mapping table assigning existing classes to their owning modules. This table helps uncover shared classes, misplaced classes, and tricky dependencies.
 
-Ví dụ:
+For example:
 
-| Package/lớp hiện tại | Module đích | Lý do |
+| Current package/class | Target module | Reason |
 |---|---|---|
-| `controller.OrderController` | `order` | Tiếp nhận request cho use case đặt hàng |
-| `service.OrderService` | `order` | Điều phối quy tắc tạo và xác nhận đơn |
-| `repository.OrderRepository` | `order` | Truy xuất dữ liệu do order sở hữu |
-| `entity.OrderEntity` | `order` | Biểu diễn trạng thái đơn hàng |
-| `controller.InventoryController` | `inventory` | Tiếp nhận thao tác tồn kho |
-| `service.InventoryService` | `inventory` | Giữ hàng và điều chỉnh tồn kho |
-| `repository.InventoryRepository` | `inventory` | Truy xuất dữ liệu tồn kho |
-| `service.PricingService` | `pricing` hoặc `catalog` | Cần xem quyền sở hữu quy tắc giá trước khi quyết định |
-| `util.DateHelper` | Chưa quyết định | Có thể là tiện ích kỹ thuật hoặc logic nghiệp vụ đang bị đặt sai chỗ |
+| `controller.OrderController` | `order` | Handles requests for order placement use cases |
+| `service.OrderService` | `order` | Orchestrates order creation and confirmation rules |
+| `repository.OrderRepository` | `order` | Accesses data owned by order |
+| `entity.OrderEntity` | `order` | Represents order state |
+| `controller.InventoryController` | `inventory` | Handles inventory operations |
+| `service.InventoryService` | `inventory` | Reserves stock and adjusts inventory |
+| `repository.InventoryRepository` | `inventory` | Accesses inventory data |
+| `service.PricingService` | `pricing` or `catalog` | Needs ownership review of pricing rules before deciding |
+| `util.DateHelper` | Undecided | Could be a technical utility or misplaced business logic |
 
-Đừng tự động đưa mọi lớp `util`, `common`, `shared` vào một shared module. Hãy xác định lớp đó có khái niệm nghiệp vụ độc lập hay chỉ là hàm tiện ích kỹ thuật. Nếu một lớp được dùng bởi nhiều module nhưng chứa quy tắc nghiệp vụ, cần xác định module sở hữu quy tắc đó thay vì di chuyển nó sang package chung để tránh dependency.
+Do not automatically put every `util`, `common`, or `shared` class into a shared module. Determine whether the class represents an independent business concept or is merely a technical utility function. If a class is used by multiple modules but contains business rules, identify the module that owns those rules instead of moving it into a common package to avoid dependencies.
 
-## 6. Chọn cách để Spring Modulith phát hiện module legacy
+## 6. Choosing how Spring Modulith detects legacy modules
 
-Có ba hướng thường dùng, tùy mức độ phù hợp của package structure.
+There are three common approaches, depending on how well the package structure aligns.
 
-### Dùng package con trực tiếp khi đã có feature package
+### Using direct subpackages when feature packages already exist
 
-Nếu codebase đã có package theo capability bên dưới package của lớp ứng dụng, detection mặc định thường là đủ:
+If the codebase already has capability-based packages beneath the application class package, the default detection is usually sufficient:
 
 ```text
 com.acme.shop
@@ -170,11 +170,11 @@ com.acme.shop
 └── inventory
 ```
 
-Spring Modulith nhận diện mỗi package con trực tiếp thành một module. Không cần thêm `@ApplicationModule` chỉ để package được phát hiện.
+Spring Modulith detects each direct subpackage as a module. You do not need to add `@ApplicationModule` just for a package to be detected.
 
-### Dùng `additionalPackages` khi có nhiều root package
+### Using `additionalPackages` when there are multiple root packages
 
-Một legacy application có thể chứa các namespace độc lập, ví dụ module nghiệp vụ ở `com.acme.shop` và một nhóm capability dùng chung ở `com.acme.shared`. `@Modulithic(additionalPackages = ...)` cho phép đưa root bổ sung vào module model:
+A legacy application may contain independent namespaces, such as business modules in `com.acme.shop` and a set of shared capabilities in `com.acme.shared`. `@Modulithic(additionalPackages = ...)` allows adding extra roots to the module model:
 
 ```java
 package com.acme.shop;
@@ -188,25 +188,25 @@ public class ShopApplication {
 }
 ```
 
-Spring Modulith chạy module detection cho cả package của lớp ứng dụng và root bổ sung. Hãy kiểm tra logical identifier nếu hai root có package con cùng tên; khi cần phân biệt, có thể cấu hình fully qualified module names.
+Spring Modulith runs module detection for both the application class package and the additional roots. Check the logical identifiers if two roots have subpackages with the same name; when disambiguation is needed, you can configure fully qualified module names.
 
-### Dùng explicit hoặc custom detection khi package chưa theo quy ước
+### Using explicit or custom detection when packages do not follow conventions
 
-Nếu chỉ muốn công nhận các package được đánh dấu, cấu hình:
+If you only want to recognize explicitly marked packages, configure:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Khi đó, package module cần được đánh dấu bằng `@ApplicationModule` hoặc jMolecules `@Module`. Đây là lựa chọn hữu ích khi codebase có nhiều package trực tiếp dưới root nhưng chỉ một số package là module nghiệp vụ.
+Then, module packages must be marked with `@ApplicationModule` or jMolecules `@Module`. This is useful when a codebase has many direct subpackages under the root, but only some of them are business modules.
 
-Nếu package module tuân theo quy ước tên riêng hoặc nằm ở vị trí khác, triển khai `ApplicationModuleDetectionStrategy` để chọn package phù hợp. Strategy nhận root package và trả về các package được xem là module base package. Hãy dùng custom strategy khi quy ước package hiện tại có thể được mô tả rõ ràng và ổn định; nếu không, tái cấu trúc package thường dễ hiểu hơn một bộ lọc phức tạp.
+If module packages follow a custom naming convention or live in different locations, implement `ApplicationModuleDetectionStrategy` to select the appropriate packages. The strategy receives the root package and returns the packages to be treated as module base packages. Use a custom strategy when the existing package convention can be described clearly and stably; otherwise, restructuring packages is usually easier to understand than a complex filter.
 
-## 7. Dùng `OPEN` như một bước chuyển tiếp có kiểm soát
+## 7. Using `OPEN` as a controlled transitional step
 
-Một ứng dụng legacy có thể có rất nhiều tham chiếu chéo đến các lớp nằm trong package con. Chuyển ngay tất cả module sang kiểu `CLOSED` có thể tạo ra hàng trăm lỗi access, dù nhóm mới chỉ muốn bắt đầu nhận diện ranh giới.
+A legacy application may have numerous cross-references to classes inside subpackages. Switching all modules to `CLOSED` immediately can produce hundreds of access errors, even when the team is just starting to establish boundaries.
 
-Spring Modulith cung cấp module kiểu `OPEN` dành chủ yếu cho codebase hiện có đang chuyển dần sang cách tổ chức package được khuyến nghị. Để khai báo module `inventory` là open, tạo `package-info.java` ở package gốc:
+Spring Modulith provides the `OPEN` module type primarily for existing codebases gradually migrating toward the recommended package organization. To declare the `inventory` module as open, create `package-info.java` in its root package:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -215,51 +215,51 @@ Spring Modulith cung cấp module kiểu `OPEN` dành chủ yếu cho codebase h
 package com.acme.shop.inventory;
 ```
 
-Với module `OPEN`:
+With an `OPEN` module:
 
-- Truy cập từ module khác đến các kiểu nội bộ được cho phép rộng hơn.
-- Các kiểu trong package gốc và package con được đưa vào unnamed named interface, trừ các kiểu được gán rõ ràng vào named interface khác.
-- Ranh giới API không còn chặt như module `CLOSED`.
+- Access from other modules to internal types is more broadly permitted.
+- Types in the root package and subpackages are included in the unnamed named interface, except for types explicitly assigned to another named interface.
+- API boundaries are not as strict as in a `CLOSED` module.
 
-Điều này giúp nhóm đưa module legacy vào module model mà chưa phải di chuyển hoặc công khai tường minh từng package con. Tuy nhiên, nếu để module mở vô thời hạn, các module khác có thể tiếp tục phụ thuộc vào repository, entity hoặc implementation nội bộ. Vì vậy, hãy ghi nhận lý do mở module, các package đang bị sử dụng và mục tiêu chuyển về `CLOSED`.
+This lets the team bring a legacy module into the module model without having to move or explicitly expose every subpackage right away. However, if a module stays open indefinitely, other modules may continue depending on repositories, entities, or internal implementations. Therefore, document why the module is open, which packages are still being used, and the target for switching back to `CLOSED`.
 
-Không nên mở toàn bộ module chỉ để làm cho verification không còn báo lỗi. Hãy mở đúng module cần chuyển đổi và vẫn kiểm soát dependency graph, các hợp đồng công khai cùng những phụ thuộc mới.
+Do not open every module just to make verification stop reporting errors. Open only the specific modules being transitioned and continue monitoring the dependency graph, public contracts, and new dependencies.
 
-## 8. Chuyển một module theo từng lát cắt
+## 8. Migrating one module slice at a time
 
-Không cần di chuyển toàn bộ ứng dụng trong một lần. Chọn module có ranh giới tương đối rõ, ít phụ thuộc ngược và có test nghiệp vụ đủ tốt để làm trước.
+You do not need to migrate the entire application in one go. Pick a module with relatively clear boundaries, few incoming dependencies, and sufficient business tests to start with.
 
-Một lộ trình thực tế:
+A practical roadmap:
 
-1. Chọn capability, ví dụ `inventory`, và liệt kê controller, service, repository, entity cùng các lớp hỗ trợ liên quan.
-2. Di chuyển các lớp đó vào package `com.acme.shop.inventory` và các package con của nó. Giữ nguyên hành vi trong bước đầu nếu có thể.
-3. Chạy test hiện có để xác nhận refactor package không làm thay đổi chức năng.
-4. Tạo module model bằng `ApplicationModules.of(ShopApplication.class)` và kiểm tra `inventory` đã được nhận diện đúng.
-5. Nếu cần, tạm khai báo `inventory` là `OPEN` để hỗ trợ các consumer cũ đang tham chiếu package con.
-6. Xác định những type mà module khác thực sự cần dùng; đưa chúng vào package gốc hoặc named interface.
-7. Chuyển consumer sang API được công khai, thay vì import implementation nội bộ.
-8. Đóng module bằng cách bỏ `type = OPEN`, rồi chạy `verify()` để tìm tham chiếu nội bộ còn sót.
-9. Lặp lại với module tiếp theo.
+1. Select a capability, such as `inventory`, and list its controller, service, repository, entity, and related helper classes.
+2. Move those classes into the `com.acme.shop.inventory` package and its subpackages. Keep behavior unchanged in the first step if possible.
+3. Run existing tests to confirm the package refactoring did not alter functionality.
+4. Build the module model using `ApplicationModules.of(ShopApplication.class)` and verify that `inventory` is detected properly.
+5. If needed, temporarily declare `inventory` as `OPEN` to support legacy consumers referencing subpackages.
+6. Identify the types that other modules genuinely need; place them in the root package or a named interface.
+7. Migrate consumers to the exposed API instead of importing internal implementations.
+8. Close the module by removing `type = OPEN`, then run `verify()` to find any remaining internal references.
+9. Repeat with the next module.
 
 ```mermaid
 flowchart TD
-    inventory["Chọn capability inventory"] --> map["Lập bản đồ lớp và dữ liệu"]
-    map --> move["Gom package theo module"]
-    move --> inspect["ApplicationModules: kiểm tra module được nhận diện"]
-    inspect --> open["OPEN tạm thời nếu consumer cũ cần internals"]
-    open --> api["Tạo public API / named interface"]
-    api --> migrate["Chuyển consumer sang API"]
-    migrate --> close["Đóng module và chạy verify()"]
-    close --> next["Chọn module tiếp theo"]
+    inventory["Select inventory capability"] --> map["Map classes and data"]
+    map --> move["Group packages by module"]
+    move --> inspect["ApplicationModules: verify detected module"]
+    inspect --> open["Temporarily OPEN if legacy consumers need internals"]
+    open --> api["Create public API / named interface"]
+    api --> migrate["Migrate consumers to API"]
+    migrate --> close["Close module and run verify()"]
+    close --> next["Select next module"]
 ```
 
-Mỗi bước nên tạo ra một thay đổi nhỏ, có thể review và rollback độc lập. Điều đó giúp nhóm xác định được thay đổi package nào gây lỗi nếu một test hoặc luồng nghiệp vụ thất bại.
+Each step should produce a small change that can be reviewed and rolled back independently. This helps the team pinpoint which package change caused an issue if a test or business flow fails.
 
-## 9. Xử lý dependency chéo khi di chuyển package
+## 9. Handling cross-module dependencies when moving packages
 
-Khi các lớp được gom vào module nghiệp vụ, những tham chiếu trước đây nằm trong cùng một package kỹ thuật có thể trở thành dependency giữa module. Hãy đọc từng dependency theo quyền sở hữu nghiệp vụ.
+When classes are grouped into business modules, references that previously sat within the same technical package may become cross-module dependencies. Evaluate each dependency in terms of business ownership.
 
-Ví dụ, `OrderService` gọi `InventoryRepository` trực tiếp. Sau khi package được tổ chức theo module, đây là dấu hiệu `order` đang truy cập dữ liệu nội bộ của `inventory`:
+For example, `OrderService` calls `InventoryRepository` directly. Once packages are organized by module, this indicates that `order` is accessing `inventory`'s internal data:
 
 ```java
 package com.acme.shop.order;
@@ -272,7 +272,7 @@ class OrderService {
 }
 ```
 
-Thay vì công khai repository, module `inventory` nên cung cấp một hợp đồng nghiệp vụ:
+Instead of exposing the repository, the `inventory` module should provide a business contract:
 
 ```java
 package com.acme.shop.inventory;
@@ -283,7 +283,7 @@ public interface InventoryManagement {
 }
 ```
 
-Module `order` chỉ tham chiếu hợp đồng đó:
+The `order` module references only that contract:
 
 ```java
 package com.acme.shop.order;
@@ -300,11 +300,11 @@ class OrderService {
 }
 ```
 
-Nếu module cần công khai nhiều nhóm API, hãy đặt chúng trong named interface riêng và khai báo `allowedDependencies` để giới hạn consumer. Đừng biến package `internal` thành API chỉ vì một consumer legacy đang cần một lớp cụ thể.
+If a module needs to expose multiple API groups, place them in separate named interfaces and declare `allowedDependencies` to restrict consumers. Do not turn an `internal` package into an API simply because one legacy consumer needs a specific class.
 
-## 10. Kiểm tra tiến độ modularization bằng verification
+## 10. Tracking modularization progress with verification
 
-Sau khi gom package hoặc thay đổi API, hãy tạo architecture test:
+After grouping packages or changing APIs, create an architecture test:
 
 ```java
 package com.acme.shop.architecture;
@@ -322,49 +322,49 @@ class ModuleStructureTests {
 }
 ```
 
-`verify()` kiểm tra các quy tắc chính:
+`verify()` checks the core rules:
 
-- Dependency graph ở cấp module không có chu trình.
-- Module đóng chỉ được tham chiếu API package được công khai của module khác.
-- Các dependency phải tuân thủ `allowedDependencies` nếu đã khai báo.
+- The module-level dependency graph has no cycles.
+- Closed modules only reference exposed API packages of other modules.
+- Dependencies comply with `allowedDependencies` if declared.
 
-Trong giai đoạn đầu, test có thể thất bại do các tham chiếu legacy đã tồn tại. Hãy dùng thông báo để xác định cạnh nào cần xử lý trước. Có thể gọi `detectViolations()` để lấy danh sách vi phạm phục vụ báo cáo hoặc xử lý có kiểm soát, nhưng không nên bỏ qua toàn bộ vi phạm như một trạng thái mặc định.
+Early on, the test may fail due to pre-existing legacy references. Use the error messages to identify which edges to address first. You can call `detectViolations()` to retrieve the list of violations for reporting or controlled remediation, but you should not ignore all violations as a default state.
 
-Sau khi một module được đóng, giữ architecture test trong CI để các tham chiếu nội bộ mới không xuất hiện trở lại. Nếu có custom detection strategy, `additionalPackages` hoặc fully qualified module naming, bảo đảm test và runtime dùng cùng cấu hình.
+Once a module is closed, keep the architecture test in CI so new internal references do not creep back in. If you use a custom detection strategy, `additionalPackages`, or fully qualified module naming, ensure that tests and runtime share the same configuration.
 
-## 11. Những dấu hiệu cho thấy ranh giới module cần xem lại
+## 11. Signs that module boundaries need a second look
 
-| Dấu hiệu trong codebase | Câu hỏi cần đặt ra |
+| Sign in the codebase | Question to ask |
 |---|---|
-| Nhiều module import trực tiếp repository của nhau | Module nào thực sự sở hữu dữ liệu và thao tác ghi? |
-| Một package `common` chứa nhiều service nghiệp vụ | Các capability này có chủ sở hữu riêng không? |
-| Hai module phụ thuộc lẫn nhau | Có thể chuyển một hợp đồng hoặc event về module sở hữu khái niệm không? |
-| Một module có rất nhiều lớp từ nhiều lĩnh vực | Module có đang gom quá nhiều capability không? |
-| Module `OPEN` được giữ lâu dài | Những consumer nào còn dùng internals và API nào cần được công khai? |
-| Một module chỉ chứa controller hoặc repository | Package đang phản ánh tầng kỹ thuật thay vì capability phải không? |
-| Cùng một entity được nhiều module cập nhật | Quyền sở hữu invariant và transaction có rõ ràng không? |
+| Multiple modules directly import each other's repositories | Which module actually owns the data and write operations? |
+| A `common` package contains multiple business services | Do these capabilities have their own owners? |
+| Two modules depend on each other | Can a contract or event be moved to the module that owns the concept? |
+| One module has a large number of classes from many areas | Is the module bundling too many capabilities together? |
+| An `OPEN` module stays open long-term | Which consumers still use internals and which APIs need to be exposed? |
+| A module contains only controllers or repositories | Do the packages still reflect technical layers instead of capabilities? |
+| The same entity is updated by multiple modules | Is ownership of invariants and transactions clear? |
 
-Một ranh giới tốt không nhất thiết là một module nhỏ nhất. Hãy giữ những phần thường thay đổi cùng nhau và cùng bảo vệ một nhóm invariant trong cùng module. Chỉ tách module khi có lý do về quyền sở hữu, thay đổi, API hoặc vòng đời nghiệp vụ.
+A good boundary is not necessarily the smallest possible module. Keep parts that change together and jointly protect a set of invariants in the same module. Only split modules when there is a clear reason regarding ownership, rate of change, API, or business lifecycle.
 
-## 12. Checklist nhận diện module legacy
+## 12. Legacy module identification checklist
 
-- [ ] Đã xác định package gốc của lớp `@SpringBootApplication`.
-- [ ] Đã phân biệt package theo tầng kỹ thuật và package theo capability.
-- [ ] Đã lập danh sách capability và dữ liệu mà từng capability sở hữu.
-- [ ] Đã ánh xạ các lớp cũ sang module đích.
-- [ ] Đã quan sát kết quả `ApplicationModules.of(...).forEach(System.out::println)`.
-- [ ] Đã chọn detection strategy phù hợp với package structure.
-- [ ] Đã xác định module nào cần `OPEN` tạm thời và lý do cụ thể.
-- [ ] Đã xác định API mà consumer cần dùng thay cho package nội bộ.
-- [ ] Đã chuyển đổi theo từng module và kiểm thử hành vi sau mỗi bước.
-- [ ] Đã chạy `ApplicationModules.verify()` và đưa architecture test vào CI.
-- [ ] Đã có kế hoạch đóng các module `OPEN` khi consumer không còn truy cập internals.
+- [ ] Identified the root package of the `@SpringBootApplication` class.
+- [ ] Distinguished technical-layer packages from capability-based packages.
+- [ ] Listed capabilities and the data owned by each capability.
+- [ ] Mapped legacy classes to target modules.
+- [ ] Inspected the output of `ApplicationModules.of(...).forEach(System.out::println)`.
+- [ ] Chosen a detection strategy suited to the package structure.
+- [ ] Identified which modules need temporary `OPEN` status and the specific reason.
+- [ ] Defined APIs for consumers to use instead of internal packages.
+- [ ] Migrated module by module and tested behavior after each step.
+- [ ] Run `ApplicationModules.verify()` and added the architecture test to CI.
+- [ ] Planned to close `OPEN` modules once consumers no longer access internals.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-Để nhận diện module trong ứng dụng legacy, hãy tìm capability, quy tắc nghiệp vụ và quyền sở hữu dữ liệu trước khi thay đổi package. Package cấp module nên phản ánh nghiệp vụ, còn controller, service, repository và domain model là các thành phần bên trong module. Dùng `ApplicationModules` để quan sát cấu trúc hiện tại, điều chỉnh root package hoặc detection strategy khi cần, rồi di chuyển từng capability. `OPEN` có thể giúp chuyển đổi codebase cũ theo từng bước vì nó cho phép truy cập package con, nhưng cần có kế hoạch công khai API và đóng module. Duy trì `verify()` trong CI để ranh giới mới tiếp tục được bảo vệ.
+To identify modules in a legacy application, look for capabilities, business rules, and data ownership before changing packages. Module-level packages should reflect business domains, while controllers, services, repositories, and domain models live inside the module. Use `ApplicationModules` to inspect the current structure, adjust root packages or detection strategies when needed, and migrate one capability at a time. `OPEN` can help transition legacy codebases incrementally because it allows subpackage access, but you need a plan to expose APIs and close the modules. Keep `verify()` in CI so the new boundaries remain protected.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Fundamentals – Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Fundamentals – Open Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html#modules.advanced.open)

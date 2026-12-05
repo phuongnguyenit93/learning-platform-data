@@ -1,49 +1,49 @@
-# Đưa tiêu chí kiểm tra hồi quy vào CI/CD
+# Integrating Regression Evaluation Criteria into CI/CD
 
-Một thay đổi nhỏ trong prompt Spring AI có thể làm câu trả lời tự nhiên hơn nhưng khiến model bỏ qua một nguồn RAG quan trọng. Một lần nâng model có thể cải thiện relevance nhưng làm sai cách gọi tool. Một bản cập nhật corpus có thể khiến retriever lấy tài liệu hết hiệu lực. Nếu nhóm chỉ kiểm tra ứng dụng khởi động được và unit tests truyền qua, những hồi quy chất lượng này có thể đến production mà không ai nhận ra.
+A small change in a Spring AI prompt can make answers sound more natural while causing the model to ignore an important RAG source. A model upgrade can improve relevance while breaking tool calling. A corpus update can cause the retriever to pull expired documents. If a team only checks that the application boots and unit tests pass, these quality regressions can reach production unnoticed.
 
-Đưa **regression evaluation** vào CI/CD giúp mỗi thay đổi được kiểm tra bằng một tập tình huống đã xác nhận trước khi phát hành. Pipeline có thể chạy kiểm tra xác định cho schema, retrieval IDs và tool contracts; chạy evaluator cho relevance, groundedness và factual correctness; so kết quả với baseline đã duyệt; đồng thời kiểm tra technical completion, latency, token và chi phí.
+Bringing **regression evaluation** into CI/CD ensures every change is tested against a verified set of scenarios before release. The pipeline can run deterministic checks for schemas, retrieval IDs, and tool contracts; run evaluators for relevance, groundedness, and factual correctness; compare results against an approved baseline; and track technical completion, latency, tokens, and cost.
 
-Trong module **SPRING_AI_EVALUATION_OBSERVABILITY**, nội dung này kết nối đánh giá chất lượng ứng dụng Spring AI với quy trình phát triển phần mềm: dataset, rubric, prompt/model/pipeline versions, RAG/tool tests, metrics và traces. Mục tiêu không phải biến mọi thay đổi thành một batch LLM tốn kém, mà thiết kế các lớp kiểm tra có tốc độ và độ sâu phù hợp với từng giai đoạn phát hành.
+In the **SPRING_AI_EVALUATION_OBSERVABILITY** module, this connects Spring AI application quality evaluation with the software delivery workflow: datasets, rubrics, prompt/model/pipeline versions, RAG/tool tests, metrics, and traces. The goal is not turning every commit into an expensive LLM batch, but designing tiered checks with speed and depth suited to each release stage.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích regression evaluation khác unit test, integration test và kiểm thử thủ công như thế nào.
-2. Chọn các lớp kiểm tra phù hợp cho pull request, nightly build, pre-release và sau triển khai.
-3. Quản lý dataset, reference facts, prompt, model, corpus/index, tool fixtures và rubric theo phiên bản.
-4. Kết hợp assertion xác định với evaluator ngữ nghĩa và human review.
-5. Thiết kế CI gate cho relevance, groundedness, factual correctness, retrieval và tool calling.
-6. Phân biệt quality regression, technical error, evaluator failure, skip và dữ liệu chưa đủ để kết luận.
-7. So sánh candidate với verified baseline theo từng case và metric.
-8. Kiểm soát độ dao động của model, quota, concurrency, thời gian và chi phí trong pipeline.
-9. Xuất report cùng artifacts để developer tìm được ca hồi quy và trace liên quan.
-10. Đưa tiêu chí critical vào release gate và tiếp tục quan sát sau khi deploy.
+1. Explain how regression evaluation differs from unit tests, integration tests, and manual testing.
+2. Select appropriate check tiers for pull requests, nightly builds, pre-release, and post-deploy.
+3. Version-control datasets, reference facts, prompts, models, corpus/index, tool fixtures, and rubrics.
+4. Combine deterministic assertions with semantic evaluators and human review.
+5. Design CI gates for relevance, groundedness, factual correctness, retrieval, and tool calling.
+6. Distinguish quality regressions, technical errors, evaluator failures, skips, and insufficient evidence.
+7. Compare candidate against verified baseline by individual case and metric.
+8. Control model variance, quotas, concurrency, runtime, and cost inside pipelines.
+9. Export reports and artifacts so developers can locate regressed cases and linked traces.
+10. Place critical criteria in release gates and continue monitoring after deployment.
 
-## 2. Regression evaluation giải quyết vấn đề gì?
+## 2. What Problem Does Regression Evaluation Solve?
 
-**Regression** xảy ra khi một thay đổi làm hành vi vốn đáp ứng yêu cầu trở nên kém hơn. Với AI, hồi quy không chỉ là chương trình crash hoặc API trả sai schema. Một câu trả lời vẫn có thể mạch lạc, đúng ngữ pháp và HTTP 200 nhưng sai dữ kiện, thiếu nguồn hoặc gọi tool sai.
+A **regression** occurs when a change degrades behavior that previously met requirements. With AI, regressions are not limited to crashes or invalid API schemas. An answer can remain fluent, grammatical, and HTTP 200 yet contain wrong facts, missing citations, or bad tool calls.
 
-Ví dụ ứng dụng *Sao Mai* (dữ liệu giả định) dùng Spring AI để trả lời chính sách hoàn phí. Tài liệu hiện hành `policy-v3#refund-pro` quy định gói Pro có thời hạn yêu cầu hoàn phí **14 ngày kể từ ngày mua**.
+Consider the *Sao Mai* app (hypothetical data) using Spring AI to answer refund policy questions. Current document `policy-v3#refund-pro` states the Pro plan has a **14-day refund request window from the purchase date**.
 
-Trước khi thay prompt, test `REFUND-001` trả lời đúng 14 ngày và dẫn nguồn. Sau thay đổi, model trả lời 30 ngày vì context có tài liệu cũ `policy-v2`. Smoke test HTTP vẫn xanh, nhưng factual correctness đã hồi quy.
+Before a prompt change, test `REFUND-001` accurately answered 14 days with citations. After the change, the model answered 30 days because context contained stale document `policy-v2`. HTTP smoke tests remained green, yet factual correctness regressed.
 
-| Thay đổi | Hồi quy có thể xảy ra | Kiểm tra cần có |
+| Change | Potential Regression | Required Checks |
 | --- | --- | --- |
-| Sửa prompt | Model bỏ qua điều kiện hoặc nguồn | Relevance, groundedness, factual correctness |
-| Nâng model/provider | Output format, tool selection hoặc độ ổn định đổi | Semantic eval, schema/tool contract |
-| Đổi embedding model | Retrieval ranking thay đổi | Retrieval hit@k, RAG quality |
-| Rebuild index/corpus | Tài liệu cũ hoặc thiếu xuất hiện | Source freshness, retrieval regression |
-| Sửa tool schema | Model truyền sai args hoặc không gọi tool | Tool selection/arguments/authorization |
-| Đổi memory/advisor | Context giữa các lượt bị trộn | Multi-turn isolation và answer quality |
-| Thay evaluator/rubric | Điểm thay đổi dù answer không đổi | Judge calibration và chấm lại cùng evidence |
+| Edit prompt | Model drops conditions or sources | Relevance, groundedness, factual correctness |
+| Upgrade model/provider | Output format, tool selection, or stability shifts | Semantic eval, schema/tool contract |
+| Change embedding model | Retrieval ranking shifts | Retrieval hit@k, RAG quality |
+| Rebuild index/corpus | Outdated or missing docs appear | Source freshness, retrieval regression |
+| Edit tool schema | Model passes wrong args or skips tool | Tool selection/arguments/authorization |
+| Change memory/advisor | Context leaks across turns | Multi-turn isolation and answer quality |
+| Change evaluator/rubric | Scores shift even though answers did not | Judge calibration and re-scoring same evidence |
 
-**Regression evaluation không thay thế test phần mềm thông thường.** Nó bổ sung lớp kiểm tra chất lượng hành vi do model, dữ liệu và pipeline tạo ra.
+**Regression evaluation does not replace standard software testing.** It adds a quality layer verifying behavior driven by models, data, and pipelines.
 
-## 3. Đặt regression evaluation ở đâu trong CI/CD?
+## 3. Where Does Regression Evaluation Fit in CI/CD?
 
-Không phải mọi commit đều cần chạy toàn bộ dataset và nhiều lần gọi LLM. Một pipeline hiệu quả chia kiểm tra thành nhiều lớp theo thời gian, chi phí và mức rủi ro.
+Not every commit needs to run the entire dataset with repeated LLM calls. An effective pipeline splits checks into tiers by runtime, cost, and risk.
 
 ~~~mermaid
 flowchart TD
@@ -51,60 +51,60 @@ flowchart TD
     B --> C["Deterministic AI contract tests"]
     C --> D["Small semantic smoke dataset"]
     D --> E{"PR gates pass?"}
-    E -- "Không" --> F["Block merge + report"]
-    E -- "Có" --> G["Merge / build candidate"]
+    E -- "No" --> F["Block merge + report"]
+    E -- "Yes" --> G["Merge / build candidate"]
     G --> H["Nightly full regression"]
     H --> I["Baseline comparison + slices"]
     I --> J["Pre-release quality / ops gates"]
     J --> K{"Approved?"}
-    K -- "Không" --> F
-    K -- "Có" --> L["Deploy canary"]
+    K -- "No" --> F
+    K -- "Yes" --> L["Deploy canary"]
     L --> M["Production metrics + sampled review"]
     M --> N["Verified incidents → regression dataset"]
 ~~~
 
-### 3.1. Bốn thời điểm kiểm tra
+### 3.1. Four Checkpoints
 
-| Thời điểm | Phạm vi | Mục tiêu |
+| Checkpoint | Scope | Goal |
 | --- | --- | --- |
-| **Pull request** | Unit/contract tests, một tập AI smoke nhỏ, ca critical liên quan thay đổi | Phản hồi nhanh cho developer |
-| **Nightly hoặc scheduled** | Dataset regression đầy đủ, chạy lặp ca nhạy cảm, nhóm RAG/tool/memory | Phát hiện hồi quy rộng và biến thiên |
-| **Pre-release** | Candidate run so với verified baseline, quality + operational gates | Quyết định phát hành |
-| **Post-deploy/canary** | Metrics/traces production và mẫu được review | Phát hiện drift và lỗi ngoài offline dataset |
+| **Pull request** | Unit/contract tests, small AI smoke set, critical cases related to change | Fast feedback for developers |
+| **Nightly or scheduled** | Full regression dataset, repeated runs on sensitive cases, RAG/tool/memory groups | Catch broad regressions and variance |
+| **Pre-release** | Candidate run vs. verified baseline, quality + operational gates | Release decision |
+| **Post-deploy/canary** | Production metrics/traces and reviewed samples | Detect drift and issues outside offline datasets |
 
-Một thay đổi chỉ chạm UI không nhất thiết cần chạy toàn bộ LLM dataset. Một thay đổi embedding, chunking, prompt RAG hoặc tool routing nên kích hoạt các suite tương ứng. Dùng mapping giữa file/component thay đổi và bộ test để chọn phạm vi, nhưng vẫn chạy full regression theo lịch và trước release quan trọng.
+A UI-only change does not necessarily require running the full LLM dataset. Changes to embeddings, chunking, RAG prompts, or tool routing should trigger matching suites. Use file/component-to-suite mappings to scope checks, while still running full regressions on a schedule and before major releases.
 
-### 3.2. PR smoke không đại diện toàn bộ chất lượng
+### 3.2. PR Smoke Does Not Represent Full Quality
 
-Một bộ smoke 10–20 ca có thể phát hiện lỗi hiển nhiên nhanh chóng, nhưng không đủ chứng minh chất lượng toàn hệ thống. Report phải ghi rõ `suite=pr-smoke` và sample size. Không lấy pass rate của smoke suite để thay cho kết quả full dataset.
+A 10–20 case smoke set catches obvious bugs quickly, yet cannot prove whole-system quality. Reports must clearly state `suite=pr-smoke` and sample size. Never substitute smoke suite pass rates for full dataset results.
 
-## 4. Xây một bộ regression dataset đáng tin
+## 4. Building a Trustworthy Regression Dataset
 
-CI chỉ kiểm được điều nhóm đã mô tả. Dataset kém chất lượng hoặc thiếu trường hợp quan trọng sẽ tạo ra một pipeline xanh nhưng sản phẩm vẫn sai.
+CI can only verify what the team has specified. Poor datasets or missing edge cases yield green pipelines while the product still fails.
 
-Một test case cần có:
+Each test case needs:
 
-- `caseId` ổn định.
-- Input/question và ngữ cảnh đầu vào được kiểm soát.
-- Reference facts hoặc expected behavior đã xác minh.
-- Reference document IDs khi đánh giá RAG.
-- Expected tool behavior khi đánh giá tool calling.
-- Metric/rubric áp dụng và severity.
-- Tags để chọn suite, ví dụ `rag`, `policy`, `tool`, `multi-turn`, `critical`.
-- Nguồn nhãn, ngày hiệu lực và dataset version.
+- Stable `caseId`.
+- Controlled input/question and initial context.
+- Verified reference facts or expected behavior.
+- Reference document IDs for RAG evaluation.
+- Expected tool behavior for tool-calling evaluation.
+- Applicable metrics/rubrics and severity.
+- Tags for suite selection, such as `rag`, `policy`, `tool`, `multi-turn`, `critical`.
+- Label source, effective date, and dataset version.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
   "caseId": "REFUND-001",
-  "question": "Gói Pro được hoàn phí trong bao lâu?",
+  "question": "How long is the Pro plan eligible for a refund?",
   "referenceFacts": [
-    "Thời hạn yêu cầu hoàn phí là 14 ngày kể từ ngày mua"
+    "The refund request window is 14 days from the purchase date"
   ],
   "referenceDocumentIds": ["policy-v3#refund-pro"],
   "expectedRetrievalIds": ["policy-v3#refund-pro"],
-  "forbiddenClaims": ["Thời hạn 30 ngày"],
+  "forbiddenClaims": ["30-day window"],
   "requiredMetrics": [
     "relevance",
     "groundedness",
@@ -116,38 +116,38 @@ Ví dụ:
 }
 ~~~
 
-Đây là record giả định. Trong dữ liệu thật, reference facts phải đến từ nguồn có thẩm quyền, được người phụ trách nghiệp vụ xác nhận và gắn thời điểm hiệu lực.
+This is a hypothetical record. In real data, reference facts must come from authoritative sources, verified by domain owners, and carry effective timestamps.
 
-### 4.1. Chia dataset theo mục đích
+### 4.1. Partitioning Datasets by Purpose
 
-| Bộ dữ liệu | Dùng ở đâu | Đặc điểm |
+| Dataset | Where Used | Characteristics |
 | --- | --- | --- |
-| **PR smoke** | Mỗi pull request | Nhỏ, ổn định, bao phủ các hành vi trọng yếu |
-| **Critical regression** | PR liên quan và pre-release | Ca quyền, dữ kiện, side effect hoặc rủi ro cao |
-| **Full regression** | Nightly/pre-release | Bao phủ rộng các nhóm chức năng |
-| **Adversarial/edge cases** | Nightly hoặc scheduled | Thiếu nguồn, mâu thuẫn, prompt injection, câu hỏi đa điều kiện |
-| **Production-derived** | Scheduled sau review | Ca thật đã ẩn danh, nhãn được xác minh |
-| **Performance/load suite** | Pipeline riêng | Đo latency, throughput, quota và cost dưới tải |
+| **PR smoke** | Every pull request | Small, stable, covers core behaviors |
+| **Critical regression** | Relevant PRs and pre-release | Permissions, key facts, side effects, high-risk cases |
+| **Full regression** | Nightly/pre-release | Broad coverage across functional groups |
+| **Adversarial/edge cases** | Nightly or scheduled | Missing sources, conflicts, prompt injection, multi-condition queries |
+| **Production-derived** | Scheduled after review | Anonymized real cases with verified labels |
+| **Performance/load suite** | Dedicated pipeline | Measures latency, throughput, quotas, and cost under load |
 
-### 4.2. Dataset phải có version và snapshot
+### 4.2. Datasets Must Be Versioned and Snapshotted
 
-Không sửa expected facts trực tiếp trong một version đã dùng làm baseline. Khi chính sách thay đổi từ 14 lên 21 ngày, tạo dataset version mới và review nhãn. Nếu sửa nhãn âm thầm, một phép so baseline/candidate sẽ không còn cùng chuẩn sự thật.
+Never edit expected facts directly inside a version already used as a baseline. When policy changes from 14 to 21 days, create a new dataset version and review labels. Silent edits break ground-truth alignment between baseline and candidate.
 
-Lưu `datasetVersion`, snapshot/content digest, số case, nguồn reference và quy tắc lấy mẫu. Nếu lấy case production, cần kiểm soát dữ liệu cá nhân, bản quyền và quyền sử dụng.
+Store `datasetVersion`, snapshot/content digest, case counts, reference sources, and sampling rules. When pulling production cases, enforce PII, copyright, and usage-rights controls.
 
-### 4.3. Tránh leakage giữa dữ liệu phát triển và kiểm định
+### 4.3. Preventing Leakage Between Development and Validation Data
 
-Không dùng toàn bộ held-out regression set để liên tục điều chỉnh prompt cho đến khi model ghi nhớ từng câu. Có thể duy trì:
+Do not tune prompts continuously against the entire held-out regression set until the model memorizes every question. Maintain:
 
-- Bộ development dùng để tinh chỉnh.
-- Bộ regression/held-out có quyền truy cập hạn chế hơn.
-- Bộ production-derived mới được review và đưa vào theo quy trình.
+- A development set for iteration and tuning.
+- A held-out regression set with tighter access controls.
+- Newly reviewed production-derived sets promoted through a formal workflow.
 
-Tách theo hội thoại hoặc nguồn tài liệu khi các câu có liên quan mạnh, tránh để các biến thể gần như trùng nhau làm kết quả có vẻ tốt hơn thực tế.
+Split by conversation or source document when questions are closely related, avoiding near-duplicate variants that make scores look artificially strong.
 
-## 5. Phiên bản hóa mọi thứ ảnh hưởng kết quả
+## 5. Version Everything That Affects Results
 
-Một run CI cần manifest xác định rõ candidate được kiểm thử. Tối thiểu ghi:
+A CI run needs a manifest clearly identifying the candidate under test. Record at minimum:
 
 ~~~yaml
 run:
@@ -186,43 +186,43 @@ execution:
   perCallTimeoutMs: 20000
 ~~~
 
-Schema minh họa do nhóm thiết kế. Các giá trị phải được resolve từ cấu hình thực tế; alias model có thể thay đổi phía provider nên ghi giới hạn revision nếu không pin được.
+Illustrative schema designed by the team. Values must be resolved from actual configuration; model aliases can shift provider-side, so note revision limits if unpinnable.
 
-### 5.1. Prompt version không chỉ là tên template
+### 5.1. Prompt Version Is More Than a Template Name
 
-Advisor chain, memory policy, query rewrite, context assembly và truncation đều có thể thay đổi prompt thực tế. Lưu template version/digest cùng các cấu hình này; ở attempt lưu retrieved documents và effective context refs khi được phép.
+Advisor chains, memory policies, query rewrites, context assembly, and truncation all change the effective prompt. Record template versions/digests alongside these settings; per attempt, store retrieved documents and effective context refs where permitted.
 
-### 5.2. Model và judge là hai phiên bản khác nhau
+### 5.2. Model and Judge Are Two Distinct Versions
 
-Lưu provider/model/options cho generation; lưu riêng judge model/prompt/rubric cho evaluator. Nếu judge đổi, kết quả chấm có thể đổi dù output ứng dụng không đổi.
+Store provider/model/options for generation; separately store judge model/prompt/rubric for evaluators. If the judge changes, scores can shift even when application outputs are unchanged.
 
-### 5.3. RAG và tool fixtures phải tái lập được
+### 5.3. RAG and Tool Fixtures Must Be Reproducible
 
-Với RAG, pin corpus/index snapshot, embedding, chunking, filter và retrieval settings. Với tool, dùng sandbox/test doubles và fixture version; kiểm quyền backend và hậu điều kiện. Không gọi tool production có tác dụng phụ trong CI.
+For RAG, pin corpus/index snapshots, embeddings, chunking, filters, and retrieval settings. For tools, use sandboxes/test doubles with fixed fixture versions; test backend authorization and postconditions. Never invoke state-mutating production tools inside CI.
 
-## 6. Kết hợp kiểm tra xác định và evaluator ngữ nghĩa
+## 6. Combining Deterministic Checks and Semantic Evaluators
 
-Một CI suite tốt dùng loại kiểm tra phù hợp với câu hỏi.
+A strong CI suite matches the check type to the question being asked.
 
-| Kiểu kiểm tra | Ví dụ | Ưu điểm | Giới hạn |
+| Check Type | Examples | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Static/config validation** | Prompt template tồn tại, schema hợp lệ | Nhanh, xác định | Không biết answer có đúng |
-| **Deterministic assertions** | Document ID, tool name/args, JSON schema | Ổn định, dễ debug | Không chấm được ngữ nghĩa tự do |
-| **Integration tests** | VectorStore, tool sandbox, ChatClient wiring | Kiểm đường đi thật | Chậm hơn, cần môi trường |
-| **LLM evaluator** | Relevance, groundedness, factual support | Đánh giá ngữ nghĩa linh hoạt | Có chi phí và độ biến thiên |
-| **Human review** | Ca critical, judge disagreement | Có phán đoán nghiệp vụ | Tốn thời gian, khó mở rộng |
+| **Static/config validation** | Prompt template exists, valid schema | Fast, deterministic | Cannot tell if answers are right |
+| **Deterministic assertions** | Document IDs, tool name/args, JSON schema | Stable, easy to debug | Cannot score free-form semantics |
+| **Integration tests** | VectorStore, tool sandbox, ChatClient wiring | Tests real execution paths | Slower, requires environment |
+| **LLM evaluator** | Relevance, groundedness, factual support | Flexible semantic scoring | Incurs cost and variance |
+| **Human review** | Critical cases, judge disagreements | Domain business judgment | Time-consuming, hard to scale |
 
-### 6.1. Dùng assertion khi câu trả lời có điều kiện chính xác
+### 6.1. Use Assertions When Answers Have Exact Conditions
 
-Nếu tool bắt buộc phải là `getOrderStatus` và `orderId` là `DH-123`, kiểm trực tiếp tool events. Không cần LLM judge để xác định tên tool hoặc ID có khớp hay không.
+If the required tool is `getOrderStatus` with `orderId` `DH-123`, assert directly on tool events. You do not need an LLM judge to check whether a tool name or ID matches.
 
-Nếu reference document bắt buộc phải xuất hiện trong top-k, dùng hit@k. Nếu output bắt buộc là JSON schema, dùng validator xác định.
+If a reference document must appear in top-k, use hit@k. If output must match a JSON schema, use a deterministic validator.
 
-### 6.2. Dùng evaluator cho tiêu chí ngữ nghĩa
+### 6.2. Use Evaluators for Semantic Criteria
 
-Spring AI có các abstraction `Evaluator`, `EvaluationRequest`, `EvaluationResponse` và evaluator như `RelevancyEvaluator`, `FactCheckingEvaluator` tùy phiên bản. Có thể dùng chúng cho relevance và mức độ câu trả lời được context hỗ trợ.
+Spring AI provides `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, and evaluators such as `RelevancyEvaluator` and `FactCheckingEvaluator` depending on version. Use them for relevance and how well an answer is supported by context.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~java
 EvaluationRequest request = new EvaluationRequest(
@@ -236,101 +236,101 @@ boolean passed = result.isPass();
 String feedback = result.getFeedback();
 ~~~
 
-Đây là minh họa API, không phải cấu hình bean hoàn chỉnh. Kiểm tra constructor/configuration theo phiên bản Spring AI trong dự án. Quan trọng nhất: `effectiveDocuments` phải là ngữ cảnh model thực sự nhận. Dùng reference documents thay cho actual context sẽ che lỗi retrieval.
+This illustrates the API, not complete bean configuration. Check constructors/configurations for your project's Spring AI version. Most importantly: `effectiveDocuments` must be the exact context the model received. Using reference documents instead of actual context hides retrieval failures.
 
-### 6.3. Không để LLM judge tự quyết mọi gate
+### 6.3. Never Let an LLM Judge Decide Every Gate Alone
 
-Judge có thể nhầm, thiên lệch hoặc thay đổi theo model/prompt. Những điều như authorization, tool arguments, required document IDs, schema và latency budget nên được kiểm bằng logic xác định hoặc backend assertions.
+Judges can err, exhibit bias, or drift across models/prompts. Properties like authorization, tool arguments, required document IDs, schemas, and latency budgets belong in deterministic logic or backend assertions.
 
-Với factual correctness quan trọng, dùng reference facts đã xác minh, rubric rõ, judge đã hiệu chỉnh và human review cho các ca rủi ro cao. Một evaluator PASS không thay thế kiểm soát quyền hay xác minh giao dịch.
+For critical factual correctness, pair verified reference facts, clear rubrics, calibrated judges, and human review on high-risk cases. An evaluator PASS never replaces permission enforcement or transaction verification.
 
-## 7. Thiết kế bộ test theo tầng trong pull request
+## 7. Designing Tiered Tests in Pull Requests
 
-Một PR pipeline nên tối ưu thời gian phản hồi nhưng vẫn chặn những lỗi có thể phát hiện rẻ.
+A PR pipeline should optimize feedback latency while still catching cheap-to-detect bugs.
 
-### 7.1. Tầng 1 — Build và unit tests
+### 7.1. Tier 1 — Build and Unit Tests
 
-- Compile ứng dụng và kiểm dependency.
-- Test các hàm xử lý dữ liệu, routing, mapping và parser.
-- Kiểm prompt/config schema và điều kiện bắt buộc.
-- Kiểm logic aggregation, status và release gate.
-- Không gọi model thật nếu test không cần.
+- Compile the app and verify dependencies.
+- Test data processing, routing, mapping, and parser functions.
+- Validate prompt/config schemas and required constraints.
+- Test aggregation, status, and release gate logic.
+- Avoid calling real models when tests do not require them.
 
-### 7.2. Tầng 2 — Deterministic AI contract tests
+### 7.2. Tier 2 — Deterministic AI Contract Tests
 
-- Required RAG document ID có trong top-k.
-- Filter không trả tài liệu ngoài phạm vi.
-- Tool được chọn đúng và arguments đúng schema.
-- User không có quyền bị từ chối tại backend.
-- JSON response hợp lệ.
-- Memory/session ID được cô lập giữa các case.
+- Required RAG document IDs appear in top-k.
+- Filters exclude out-of-scope documents.
+- Expected tool is selected with schema-valid arguments.
+- Unauthorized users are denied at the backend.
+- JSON responses validate.
+- Memory/session IDs are isolated across cases.
 
-Có thể dùng fake model, stub vector store và tool sandbox để giữ tính ổn định.
+Use fake models, stub vector stores, and tool sandboxes to keep runs deterministic.
 
-### 7.3. Tầng 3 — Semantic smoke tests
+### 7.3. Tier 3 — Semantic Smoke Tests
 
-Chọn một tập nhỏ có đại diện:
+Pick a small representative set:
 
-- Một ca factual critical.
-- Một ca thiếu nguồn phải từ chối suy đoán.
-- Một ca RAG có tài liệu cũ/mới.
-- Một ca tool calling.
-- Một ca hội thoại nhiều lượt.
-- Một ca citation/format.
+- One critical factual case.
+- One missing-source case requiring refusal to speculate.
+- One RAG case with stale vs. current documents.
+- One tool-calling case.
+- One multi-turn conversation case.
+- One citation/format case.
 
-Giữ số lượng nhỏ để phản hồi PR nhanh; chạy full suite ở nightly và pre-release. Nếu smoke cần gọi provider thật, dùng quota riêng và concurrency thấp.
+Keep counts small for fast PR feedback; run the full suite nightly and pre-release. If smoke tests call real providers, use dedicated quotas and low concurrency.
 
-### 7.4. PR phải báo đúng phạm vi đã chạy
+### 7.4. PRs Must Report Exact Scope Executed
 
-Không ghi “AI regression passed” nếu chỉ chạy 8 case smoke. Ghi `suiteName`, dataset version, selected/completed/evaluated counts, các metric được kiểm và danh sách case bị skip/NOT_EVALUATED.
+Never report "AI regression passed" after running only 8 smoke cases. Report `suiteName`, dataset version, selected/completed/evaluated counts, metrics checked, and skipped/NOT_EVALUATED cases.
 
-## 8. Nightly và pre-release: full regression và repeated runs
+## 8. Nightly and Pre-Release: Full Regression and Repeated Runs
 
-Nightly có thể chạy toàn bộ dataset, chia theo nhóm RAG/tool/memory/locale, kiểm tra cả metric và vận hành.
+Nightly runs execute the full dataset across RAG/tool/memory/locale groups, checking both quality metrics and operational behavior.
 
-Với các case nhạy cảm có độ biến thiên cao, chạy lặp một số lần. Không chọn kết quả tốt nhất; lưu từng attempt và tính tần suất PASS/FAIL hoặc khoảng bất định theo policy.
+For sensitive high-variance cases, run multiple repetitions. Never pick the single best outcome; store every attempt and compute PASS/FAIL frequencies or uncertainty intervals per policy.
 
-Trước release:
+Before release:
 
-1. Xác minh baseline đã được duyệt.
-2. Kiểm tra candidate manifest tương thích với dataset/rubric.
-3. Chạy full regression hoặc suite đủ điều kiện phát hành.
-4. So per-case transitions và critical regressions.
-5. Kiểm technical completion, evaluation coverage.
-6. So p95 latency, token, cost dưới điều kiện tải tương đương.
-7. Tạo report artifacts và áp dụng release gates.
+1. Verify the approved baseline.
+2. Confirm candidate manifest compatibility with dataset/rubric.
+3. Run the full regression or release-qualifying suite.
+4. Compare per-case transitions and critical regressions.
+5. Check technical completion and evaluation coverage.
+6. Compare p95 latency, tokens, and cost under equivalent load.
+7. Generate report artifacts and evaluate release gates.
 
-Một nightly run `COMPLETED` có thể vẫn có quality FAIL; trạng thái run chỉ nói việc chạy đã kết thúc, không nói sản phẩm đạt.
+A `COMPLETED` nightly run can still have quality FAILs; run status only means execution finished, not that the product passed.
 
-## 9. Baseline và quy tắc so sánh trong CI
+## 9. Baselines and Comparison Rules in CI
 
-Baseline phải là một run **đã xác nhận**, có manifest, dataset snapshot, rubric/judge và outcomes đầy đủ. Không dùng alias `latest` không bất biến.
+The baseline must be a **verified** run with manifest, dataset snapshot, rubric/judge, and complete outcomes. Never use a mutable `latest` alias.
 
-### 9.1. Comparison contract
+### 9.1. Comparison Contract
 
-Khi thử prompt mới, giữ dataset, reference source, model, judge, tool fixtures và điều kiện tải tương đương nếu mục tiêu là cô lập tác động prompt. Khi cố ý thử model hoặc index mới, ghi rõ intended change và các biến gây nhiễu.
+When testing a new prompt, keep dataset, reference sources, model, judge, tool fixtures, and load conditions equivalent to isolate prompt impact. When intentionally testing a new model or index, declare intended changes and confounders.
 
-Ghép kết quả theo `caseId`, không theo thứ tự dòng hay thứ tự task hoàn thành. Một case có nhiều attempts cần policy chọn kết quả; giữ retry history.
+Pair outcomes by `caseId`, not row position or completion order. Cases with multiple attempts need a selection policy; preserve retry history.
 
-### 9.2. Bảng chuyển trạng thái
+### 9.2. Transition Table
 
-| Baseline → Candidate | Ý nghĩa | Xử lý |
+| Baseline → Candidate | Meaning | Handling |
 | --- | --- | --- |
-| PASS → PASS | Giữ hành vi đạt | Theo dõi |
-| PASS → FAIL | Regression | Điều tra, có thể block |
-| FAIL → PASS | Đã cải thiện | Xác minh evidence |
-| FAIL → FAIL | Lỗi còn tồn tại | Theo dõi/sửa |
-| PASS → ERROR | Technical regression | Kiểm provider/pipeline |
-| PASS → NOT_EVALUATED | Thiếu bằng chứng chấm | Không xem là PASS |
-| PASS → SKIPPED | Coverage regression | Kiểm skip policy |
+| PASS → PASS | Passing behavior preserved | Monitor |
+| PASS → FAIL | Regression | Investigate, potential block |
+| FAIL → PASS | Improved | Verify evidence |
+| FAIL → FAIL | Persistent failure | Track/fix |
+| PASS → ERROR | Technical regression | Check provider/pipeline |
+| PASS → NOT_EVALUATED | Missing scoring evidence | Do not treat as PASS |
+| PASS → SKIPPED | Coverage regression | Check skip policy |
 
-### 9.3. Không chỉ nhìn net pass rate
+### 9.3. Do Not Look Only at Net Pass Rate
 
-Candidate có thể sửa 10 ca nhưng làm hỏng 4 ca khác. Net +6 PASS không xóa 4 regressions. Nếu một regression thuộc tool authorization hoặc dữ kiện critical, gate có thể block ngay.
+Candidate might fix 10 cases while breaking 4 others. A net +6 PASS does not erase 4 regressions. If one regression affects tool authorization or critical facts, gates can block immediately.
 
-## 10. Định nghĩa quality gates và coverage gates
+## 10. Defining Quality Gates and Coverage Gates
 
-Ví dụ policy giả định:
+Hypothetical policy example:
 
 ~~~yaml
 qualityGate:
@@ -353,9 +353,9 @@ operationsGate:
   maxEstimatedModelCostUsdPerRequest: 0.01
 ~~~
 
-Ngưỡng chỉ minh họa, phải được chọn theo sản phẩm và cỡ mẫu.
+Thresholds are illustrative only and must be tuned to product risk and sample size.
 
-### 10.1. Quality pass rate
+### 10.1. Quality Pass Rate
 
 \[
 \mathrm{qualityPassRate}
@@ -363,9 +363,9 @@ Ngưỡng chỉ minh họa, phải được chọn theo sản phẩm và cỡ m�
 {N_{\mathrm{PASS}}+N_{\mathrm{FAIL}}}.
 \]
 
-Chỉ tính trên verdict PASS/FAIL của metric hoặc aggregate đã định nghĩa. Công bố thêm số NOT_EVALUATED, SKIPPED và technical errors. Nếu mẫu số bằng 0, ghi N/A, không ghi 0% hoặc 100%.
+Compute strictly over PASS/FAIL verdicts of the defined metric or aggregate. Publish NOT_EVALUATED, SKIPPED, and technical error counts separately. If the denominator is 0, record N/A rather than 0% or 100%.
 
-### 10.2. Technical completion
+### 10.2. Technical Completion
 
 \[
 \mathrm{technicalCompletion}
@@ -373,9 +373,9 @@ Chỉ tính trên verdict PASS/FAIL của metric hoặc aggregate đã định n
 {N_{\mathrm{eligible}}}.
 \]
 
-Ca skip hợp lệ phải được báo riêng và không lặng lẽ biến mất. Critical case bị skip cần gate riêng.
+Validly skipped cases must be reported explicitly rather than vanishing silently. Skipped critical cases need their own gate.
 
-### 10.3. Evaluation coverage
+### 10.3. Evaluation Coverage
 
 \[
 \mathrm{evaluationCoverage}
@@ -383,77 +383,77 @@ Ca skip hợp lệ phải được báo riêng và không lặng lẽ biến m�
 {N_{\mathrm{COMPLETED}}}.
 \]
 
-Nếu judge lỗi hoặc thiếu evidence, coverage giảm. Điều đó phải ảnh hưởng gate khi metric bắt buộc.
+When judges fail or evidence is missing, coverage drops. That must impact gates whenever the metric is required.
 
-### 10.4. Gate theo severity
+### 10.4. Gates by Severity
 
-Một critical FAIL không nên được bù bằng nhiều ca dễ PASS. Có thể áp dụng:
+One critical FAIL should not be offset by many easy PASSes. You can enforce:
 
-- Critical tool authorization: phải PASS tất cả.
-- Critical factual cases: không có PASS→FAIL.
-- Required metric NOT_EVALUATED: block hoặc manual review.
-- Noncritical cases: ngưỡng pass rate theo nhóm.
-- Technical errors: ngưỡng riêng.
-- Latency/cost: giới hạn riêng.
+- Critical tool authorization: must all PASS.
+- Critical factual cases: zero `PASS→FAIL`.
+- Required metric `NOT_EVALUATED`: block or require manual review.
+- Noncritical cases: per-group pass rate thresholds.
+- Technical errors: dedicated threshold.
+- Latency/cost: dedicated budgets.
 
-Gate nên được phê duyệt trước khi nhìn kết quả candidate để tránh thay đổi tiêu chuẩn nhằm làm pipeline xanh.
+Approve gates before inspecting candidate scores to avoid moving goalposts to turn a pipeline green.
 
-## 11. Không để test flaky làm mất niềm tin vào CI
+## 11. Preventing Flaky Tests from Eroding Trust in CI
 
-LLM output có tính xác suất; provider có thể throttling; evaluator có thể dao động. Một test flaky lúc xanh lúc đỏ khiến developer bỏ qua cảnh báo.
+LLM outputs are probabilistic; providers throttle; evaluators fluctuate. A flaky test flipping green and red causes developers to ignore alerts.
 
-### 11.1. Phân biệt ba loại không ổn định
+### 11.1. Separating Three Kinds of Instability
 
-| Loại | Ví dụ | Cách xử lý |
+| Type | Example | Handling |
 | --- | --- | --- |
-| Nondeterministic model | Câu trả lời thay cách diễn đạt | Chấm theo rubric/ngưỡng, chạy lặp ca nhạy cảm |
-| Infrastructure flaky | 429, timeout, network | Retry có giới hạn, quota, timeout, báo riêng |
-| Evaluator flaky | Judge không nhất quán | Calibrate, human review, fixed judge version |
+| Nondeterministic model | Answer wording shifts | Score by rubric/thresholds, run repetitions on sensitive cases |
+| Infrastructure flaky | 429, timeout, network | Bounded retries, quotas, timeouts, report separately |
+| Evaluator flaky | Inconsistent judge | Calibrate, human review, pin judge version |
 
-### 11.2. Không retry đến khi xanh
+### 11.2. Never "Retry Until Green"
 
-Chính sách “retry until pass” che giấu lỗi thật và làm sai xác suất. Nếu có retry kỹ thuật, giới hạn số lần và lưu tất cả attempts. Nếu chạy lặp có chủ đích, dùng quy tắc thống kê đã công bố, không lấy output tốt nhất.
+A "retry until pass" policy hides real failures and skews probabilities. When using technical retries, cap attempts and preserve all attempts. When running intentional repetitions, apply published statistical rules rather than picking the best output.
 
-### 11.3. Dùng assertion bền vững
+### 11.3. Use Resilient Assertions
 
-Tránh so sánh toàn bộ câu văn bằng exact string khi mục tiêu là semantic correctness. Dùng exact match cho IDs, schema, tool arguments; dùng evaluator/rubric cho nội dung ngôn ngữ. Khi tiêu chí có số liệu chính xác như 14 ngày, nên kết hợp rule kiểm dữ kiện với evaluator để kiểm diễn đạt.
+Avoid exact-string matching entire sentences when testing semantic correctness. Use exact matches for IDs, schemas, and tool arguments; use evaluators/rubrics for prose. When answers require exact figures like 14 days, pair factual rules with evaluators checking phrasing.
 
-### 11.4. Theo dõi flaky rate
+### 11.4. Track Flake Rates
 
-Ghi số lần một case thay đổi PASS/FAIL qua repeated runs, judge version và provider/model. Những case không ổn định nên được review và cải thiện rubric/dataset; đừng tự động hạ severity hoặc bỏ khỏi suite.
+Record how often a case flips PASS/FAIL across repeated runs, judge versions, and providers/models. Unstable cases should be reviewed to refine rubrics/datasets—never silently downgrade severity or remove them from the suite.
 
-## 12. Giữ pipeline an toàn và kiểm soát chi phí
+## 12. Keeping Pipelines Secure and Controlling Costs
 
-CI thường có quyền truy cập secrets và có thể chạy trên pull request. Cần thiết kế để test không làm lộ key hoặc thực thi side effects.
+CI often holds secret access and runs on pull requests. Design tests so keys cannot leak and side effects never run live.
 
-### 12.1. Secrets và external provider
+### 12.1. Secrets and External Providers
 
-- Dùng secret store của CI; không ghi API key vào manifest, log hoặc artifact.
-- Không expose provider secrets cho pull request từ fork không tin cậy.
-- Tách credential dev/test khỏi production.
-- Hạn chế quyền và quota theo job.
-- Mask headers, tokens và tool arguments nhạy cảm trong logs.
-- Không gửi raw production context sang LLM judge nếu chưa được phép.
+- Use CI secret stores; never write API keys into manifests, logs, or artifacts.
+- Never expose provider secrets to pull requests from untrusted forks.
+- Separate dev/test credentials from production.
+- Scope permissions and quotas per job.
+- Mask headers, tokens, and sensitive tool arguments in logs.
+- Never send raw production context to external LLM judges without authorization.
 
-### 12.2. Tool fixtures và side effects
+### 12.2. Tool Fixtures and Side Effects
 
-Tool gọi đọc trạng thái nên dùng stub/sandbox với fixture version cố định. Tool tạo giao dịch, hoàn tiền, gửi email hoặc thay đổi dữ liệu phải được fake/mock hoặc chạy trong môi trường cô lập. Kiểm tra authorization ở backend; prompt không phải ranh giới bảo mật.
+Read-only status tools should use stubs/sandboxes with fixed fixture versions. Tools creating transactions, issuing refunds, sending emails, or mutating data must be faked/mocked or isolated. Enforce authorization in the backend; prompts are not a security boundary.
 
-### 12.3. Concurrency và rate limits
+### 12.3. Concurrency and Rate Limits
 
-Giới hạn số case in-flight và provider calls; kiểm soát RPM/TPM bằng rate limiter dùng chung theo quota. Một runner có 4 worker vẫn có thể vượt quota nếu mỗi case tạo nhiều model calls hoặc nhiều CI jobs cùng chạy.
+Bound in-flight cases and provider calls; enforce RPM/TPM via shared rate limiters matching quotas. A 4-worker runner can still exceed quotas if each case makes multiple model calls or multiple CI jobs run concurrently.
 
-### 12.4. Chia budget theo pipeline stage
+### 12.4. Splitting Budgets by Pipeline Stage
 
-| Stage | Mục tiêu | Budget gợi ý |
+| Stage | Goal | Suggested Budget |
 | --- | --- | --- |
-| Unit/contract | Nhanh, xác định | Không gọi LLM thật |
-| PR semantic smoke | Phát hiện lỗi sớm | Dataset nhỏ, concurrency thấp |
-| Nightly full | Độ bao phủ rộng | Quota và cost budget cao hơn, có giới hạn |
-| Pre-release repeated critical | Độ tin cậy ca rủi ro | Lặp có chủ đích, lưu mọi attempt |
-| Production sample | Theo dõi drift | Sampling policy và ngân sách riêng |
+| Unit/contract | Fast, deterministic | Zero real LLM calls |
+| PR semantic smoke | Early bug detection | Small dataset, low concurrency |
+| Nightly full | Broad coverage | Higher quota and cost budget, bounded |
+| Pre-release repeated critical | Confidence on high-risk cases | Deliberate repetitions, save all attempts |
+| Production sample | Drift tracking | Dedicated sampling policy and budget |
 
-### 12.5. Theo dõi chi phí
+### 12.5. Tracking Cost
 
 \[
 \mathrm{estimatedCost}
@@ -461,11 +461,11 @@ Giới hạn số case in-flight và provider calls; kiểm soát RPM/TPM bằng
 +\frac{\mathrm{outputTokens}\cdot\mathrm{outputPricePerMillion}}{10^6}.
 \]
 
-Đây là công thức ước tính; lưu bảng giá/version và cộng usage của từng model call, kể cả generation, tool round và judge. Tách cost ứng dụng khỏi cost evaluator. Chi phí thực có thể thêm embedding, reranking, retry, cache và hạ tầng.
+This is an estimation formula; store rate table/version and sum usage across every model call—including generation, tool rounds, and judges. Separate application cost from evaluator cost. Actual costs may include embeddings, reranking, retries, caching, and infrastructure.
 
-## 13. Ví dụ Java: regression contract test cho RAG và tool
+## 13. Java Example: Regression Contract Tests for RAG and Tools
 
-Ví dụ sau minh họa assertion xác định trên evidence đã được ứng dụng thu thập. Nó không gọi provider thật và không thay thế integration test.
+The example below illustrates deterministic assertions over evidence collected by the application. It does not call real providers and does not replace integration tests.
 
 ~~~java
 import java.util.List;
@@ -538,19 +538,19 @@ public final class AiRegressionAssertions {
 }
 ~~~
 
-### 13.1. Retrieved document và effective context khác nhau
+### 13.1. Retrieved Documents and Effective Context Differ
 
-`assertRequiredSourceRetrieved` kiểm retriever trả nguồn trong tập kết quả; `assertSourceReachedModelContext` kiểm tài liệu đó có thực sự đi vào context cuối. Một pipeline có thể retrieve đúng tài liệu nhưng lọc/cắt nó trước khi gọi model.
+`assertRequiredSourceRetrieved` verifies the retriever returned the source; `assertSourceReachedModelContext` verifies that document actually entered the final context. A pipeline might retrieve the right document yet filter or truncate it before calling the model.
 
-Để kiểm groundedness, cần context thực và answer; chỉ kiểm document ID chưa đủ để chứng minh mọi claim đều được hỗ trợ.
+To verify groundedness, actual context and answer are needed; checking document IDs alone does not prove every claim is supported.
 
-### 13.2. Test không được dựa vào biến trạng thái dùng chung
+### 13.2. Tests Must Not Depend on Shared Mutable State
 
-Mỗi case cần evidence gắn đúng `caseId`/`attemptId`. Không dùng biến global như `lastRetrievedDocuments` hay `currentQuestion` giữa các worker chạy song song. Với multi-turn, giữ session riêng cho từng case và đúng thứ tự lượt.
+Each case needs evidence tagged with its exact `caseId`/`attemptId`. Never share globals like `lastRetrievedDocuments` or `currentQuestion` across parallel workers. For multi-turn cases, keep dedicated sessions per case and preserve turn order.
 
-## 14. JUnit: kiểm tra contract và regression rules
+## 14. JUnit: Testing Contract and Regression Rules
 
-Một test JUnit đơn giản có thể kiểm các assertion trên:
+A simple JUnit suite can verify the assertions above:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -622,11 +622,11 @@ class AiRegressionAssertionsTest {
 }
 ~~~
 
-Đây là unit test cho contract assertion. Integration test cần xác nhận evidence được capture đúng từ Spring AI advisor/model/tool thật trong môi trường test. Một test tự tạo evidence đúng rồi truyền vào assertion không chứng minh pipeline đã capture đúng nếu chưa kiểm tra integration boundary.
+These are unit tests for contract assertions. Integration tests must verify that evidence is captured accurately from real Spring AI advisors/models/tools in a test environment. Passing hand-crafted evidence directly into assertions does not prove the pipeline captured it unless the integration boundary is tested.
 
-## 15. Ví dụ cấu trúc pipeline CI
+## 15. Example CI Pipeline Structure
 
-CI provider và cú pháp job khác nhau. Dưới đây là **pseudocode YAML trung lập** mô tả thứ tự công việc; không phải file workflow có thể chạy nguyên trạng trong GitHub Actions, GitLab CI hay Jenkins.
+CI providers and job syntaxes differ. Below is **neutral YAML pseudocode** describing stage ordering; it is not a runnable workflow file for GitHub Actions, GitLab CI, or Jenkins.
 
 ~~~yaml
 stages:
@@ -692,23 +692,23 @@ release-gate:
     - publish-decision-artifacts
 ~~~
 
-Trong một CI platform thật, map từng stage vào job/step cụ thể, pin action/plugin/dependency versions, cấu hình artifacts retention và bảo vệ secrets theo cơ chế của nền tảng đó.
+In a real CI platform, map each stage to concrete jobs/steps, pin action/plugin/dependency versions, configure artifact retention, and protect secrets using the platform's mechanisms.
 
-### 15.1. PR job phải chạy nhanh và có ý nghĩa
+### 15.1. PR Jobs Must Be Fast and Meaningful
 
-Một PR smoke chỉ cần các ca liên quan thay đổi và một tập critical ổn định. Nếu thay đổi `tool schema`, kích hoạt tool contract suite; nếu thay chunking/embedding, chạy retrieval suite; nếu sửa prompt generation, chạy semantic cases tương ứng.
+A PR smoke job only needs change-relevant cases plus a stable critical set. If `tool schema` changes, trigger the tool contract suite; if chunking/embeddings change, run the retrieval suite; if generation prompts change, run matching semantic cases.
 
-Nhưng không nên để chọn lọc phụ thuộc hoàn toàn vào đường dẫn file: thay đổi một thư viện dùng chung có thể ảnh hưởng nhiều thành phần. Cần một full suite theo lịch và pre-release để bù giới hạn của test selection.
+However, do not rely solely on file-path filters: editing a shared library can affect many components. Keep scheduled full suites and pre-release runs to cover the limits of selective testing.
 
-### 15.2. Artifacts phải được lưu khi pipeline fail
+### 15.2. Artifacts Must Be Saved When Pipelines Fail
 
-Kể cả khi gate chặn, hãy lưu report summary, failure list, attempt evidence refs, manifest và logs đã xử lý bí mật. Developer cần thấy **case nào fail và vì sao** ngay trong PR, không chỉ dòng “job failed”.
+Even when a gate blocks, save the summary report, failure list, attempt evidence refs, manifest, and secret-scrubbed logs. Developers need to see **which case failed and why** directly in the PR, not just "job failed."
 
-## 16. Chuyển kết quả thành feedback cho pull request
+## 16. Turning Results into Pull Request Feedback
 
-Một comment hoặc report gắn với PR nên ngắn, nhưng có đủ số liệu để ra quyết định.
+A PR comment or attached report should be concise while containing enough metrics for decisions.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 AI Regression — BLOCKED
@@ -744,77 +744,77 @@ Artifacts:
   run-manifest.json
 ~~~
 
-Đây là ví dụ giả định. Phải đảm bảo counts nhất quán theo policy của report; `NOT_EVALUATED` không được tính vào quality pass-rate denominator, nhưng coverage và technical errors vẫn phải hiển thị.
+This is a hypothetical example. Counts must stay consistent per report policy; `NOT_EVALUATED` must not enter the quality pass-rate denominator, while coverage and technical errors must still appear.
 
-### 16.1. Link tới failure details
+### 16.1. Linking to Failure Details
 
-Mỗi dòng lỗi nên có:
+Each failure row should include:
 
-- `caseId` và `attemptId`.
+- `caseId` and `attemptId`.
 - Metric, reason code, severity.
-- Expected/actual summary đã xử lý riêng tư.
+- Privacy-safe expected/actual summaries.
 - Reference/retrieved/effective context refs.
 - Tool event refs.
-- Prompt/model/pipeline version.
-- Trace ref nếu có.
-- Gợi ý bước điều tra, không khẳng định root cause khi chưa xác minh.
+- Prompt/model/pipeline versions.
+- Trace ref if available.
+- Suggested next investigation step, without declaring a root cause before verification.
 
-Không đưa raw prompt, user data, API key hay tool secrets vào comment công khai của PR.
+Never expose raw prompts, user data, API keys, or tool secrets in public PR comments.
 
-## 17. Tối ưu thời gian và chi phí của CI
+## 17. Optimizing CI Runtime and Cost
 
-Một pipeline AI có thể tốn nhiều thời gian hơn unit tests do network, model generation và evaluator. Có thể tối ưu bằng cách:
+An AI pipeline can take longer than unit tests due to networking, model generation, and evaluators. Optimize by:
 
-1. Chạy unit và deterministic tests trước; fail sớm nếu lỗi rõ.
-2. Dùng PR smoke nhỏ, không chạy full dataset ở mọi commit.
-3. Tách generation và scoring để chấm lại judge trên evidence đã lưu khi cần.
-4. Chạy song song có giới hạn; dùng rate limiter theo provider quota.
-5. Chỉ chạy suite liên quan thay đổi nhưng giữ nightly full suite.
-6. Cache artifact bất biến như dataset snapshot/index fixture; cache key phải chứa digest/version.
-7. Không cache câu trả lời model giữa các phiên bản nếu mục tiêu là đánh giá generation mới.
-8. Dùng judge có chi phí phù hợp cho smoke, nhưng không đổi judge âm thầm giữa baseline/candidate.
-9. Đặt timeout/retry budget rõ; không retry vô hạn để pipeline xanh.
-10. Theo dõi cost theo PR, run, model và evaluator.
+1. Running unit and deterministic tests first; fail fast on obvious defects.
+2. Keeping PR smoke small instead of running the full dataset on every commit.
+3. Decoupling generation from scoring to re-run judges on saved evidence when needed.
+4. Running bounded concurrency with a rate limiter honoring provider quotas.
+5. Running change-targeted suites on PRs while keeping nightly full runs.
+6. Caching immutable artifacts like dataset snapshots/index fixtures; include digests/versions in cache keys.
+7. Never caching model answers across versions when testing new generation behavior.
+8. Using cost-effective judges for smoke checks without silently changing judges between baseline and candidate.
+9. Setting clear timeout/retry budgets; never retry endlessly to force green builds.
+10. Tracking cost by PR, run, model, and evaluator.
 
-### 17.1. Concurrency không thay thế rate limit
+### 17.1. Concurrency Does Not Replace Rate Limits
 
-`maxInFlightCases=4` không đảm bảo provider không nhận quá nhiều request/phút. Một case có thể gọi model nhiều lần; nhiều CI jobs cũng có thể chia sẻ quota. Cần giới hạn provider calls và RPM/TPM ở đúng tầng.
+`maxInFlightCases=4` does not guarantee the provider stays below requests/minute limits. A single case can make multiple model calls, and multiple CI jobs can share one quota. Bound provider calls and RPM/TPM at the right layer.
 
-### 17.2. Tránh cache làm mất ý nghĩa phép thử
+### 17.2. Avoid Caching That Invalidates Experiments
 
-Cache retrieval có thể hợp lý nếu key gồm corpus/index snapshot và query transform version. Nhưng cache generation output khiến candidate prompt mới nhận answer cũ sẽ làm test vô nghĩa. Nếu muốn test cache behavior, hãy xây suite riêng và kiểm cache key/version/invalidation.
+Caching retrieval can make sense if keys include corpus/index snapshots and query-transform versions. However, caching generation outputs so a new candidate prompt receives an old answer makes the test meaningless. To test cache behavior itself, build a dedicated suite verifying cache keys, versions, and invalidation.
 
-### 17.3. Chi phí lỗi cũng phải được tính
+### 17.3. Failed Requests Still Incur Cost
 
-Một request timeout sau khi provider đã xử lý một phần vẫn có thể tiêu thụ token hoặc phát sinh billing. Không mặc định cost của technical error bằng 0. Dùng usage provider trả về nếu có, và đánh dấu cost estimate unavailable khi không đủ dữ liệu.
+A request that times out after partial provider processing can still consume tokens or incur charges. Never default technical-error cost to 0. Use provider-reported usage when available, and mark cost estimate unavailable when data is lacking.
 
-## 18. Xử lý test flaky và sai lệch evaluator
+## 18. Handling Flaky Tests and Evaluator Variance
 
-CI phải phân biệt:
+CI must distinguish:
 
-- **Model variance:** cùng input, câu trả lời diễn đạt khác hoặc thay verdict.
-- **Provider/infrastructure error:** 429, timeout, 5xx, network.
-- **Evaluator variance:** judge không nhất quán hoặc prompt judge thay đổi.
-- **Dataset instability:** source/index/fixture thay đổi.
-- **Test harness defect:** evidence bị ghép nhầm hoặc context không được capture.
+- **Model variance:** same input yields different wording or flips verdicts.
+- **Provider/infrastructure errors:** 429s, timeouts, 5xx, network faults.
+- **Evaluator variance:** inconsistent judge or changed judge prompts.
+- **Dataset instability:** shifting sources/indices/fixtures.
+- **Test harness defects:** mismatched evidence or uncaptured context.
 
-### 18.1. Quy tắc xử lý
+### 18.1. Handling Rules
 
-- Pin dataset, prompt, rubric và judge versions.
-- Với ca critical, chạy lặp có chủ đích và lưu mọi attempt.
-- Dùng exact assertion cho IDs/schema/tool args; dùng rubric cho ngữ nghĩa.
-- Nếu judge không ổn định, hiệu chỉnh với human-labeled sample.
-- Retry lỗi kỹ thuật theo ngân sách, giữ lịch sử và phân biệt với repeated evaluation.
-- Không tự động loại case flaky khỏi release gate mà không có review/waiver.
-- Gắn nhãn `FLAKY_UNDER_REVIEW` nếu cần, nhưng giữ nguyên các outcomes đã quan sát.
+- Pin dataset, prompt, rubric, and judge versions.
+- For critical cases, run deliberate repetitions and save every attempt.
+- Use exact assertions for IDs/schemas/tool args; use rubrics for semantics.
+- If a judge is unstable, calibrate against a human-labeled sample.
+- Retry technical errors within budget, keep history, and separate from repeated evaluation.
+- Never silently exclude flaky cases from release gates without review/waivers.
+- Tag `FLAKY_UNDER_REVIEW` if needed, while preserving all observed outcomes.
 
-### 18.2. Không dùng “retry until green”
+### 18.2. Never Use "Retry Until Green"
 
-Một policy retry đến khi có PASS sẽ làm xác suất pass giả tạo cao. Hãy đặt `maxAttempts` trước, chọn kết quả theo quy tắc định nghĩa trước và báo cả tỉ lệ attempt lỗi. Với repeated runs, báo tần suất PASS/FAIL thay vì chọn lần tốt nhất.
+A retry-until-PASS policy artificially inflates pass rates. Set `maxAttempts` upfront, select outcomes by a pre-defined rule, and report attempt failure rates. For repeated runs, report PASS/FAIL frequencies rather than cherry-picking the best run.
 
-## 19. Release gates và sau triển khai
+## 19. Release Gates and Post-Deployment
 
-Một gate mẫu:
+A sample gate:
 
 ~~~yaml
 releaseGate:
@@ -837,153 +837,153 @@ releaseGate:
     maxEstimatedCostUsdPerRequest: 0.01
 ~~~
 
-Các ngưỡng chỉ minh họa. Một ca critical factual FAIL hoặc tool authorization FAIL có thể block release dù aggregate pass rate đạt. Một ca critical NOT_EVALUATED có thể block vì thiếu bằng chứng, nhưng không cần gán factual FAIL khi chưa biết câu trả lời sai.
+Thresholds are illustrative only. A critical factual FAIL or tool authorization FAIL can block a release even when aggregate pass rates pass. A critical `NOT_EVALUATED` can block for missing evidence without marking factual FAIL when the answer was never verified wrong.
 
-### 19.1. Canary và production observation
+### 19.1. Canary and Production Observation
 
-Offline regression không thể bao phủ mọi câu hỏi, dữ liệu và trạng thái tool production. Sau deploy:
+Offline regressions cannot cover every production query, data state, and tool condition. After deployment:
 
-- Theo dõi error rate, p95/p99 latency, retries và provider throttling.
-- Theo dõi model calls, token và cost theo phiên bản.
-- Lấy mẫu response theo policy được phê duyệt.
-- Review các ca factual/groundedness có rủi ro cao.
-- Liên kết verdict với trace và safe evidence refs.
-- Chuyển incident đã xác minh thành case regression mới.
-- Rollback hoặc giảm traffic nếu gate production bị vi phạm.
+- Monitor error rates, p95/p99 latency, retries, and provider throttling.
+- Track model calls, tokens, and cost by version.
+- Sample responses per an approved policy.
+- Review high-risk factual/groundedness cases.
+- Link verdicts with traces and safe evidence refs.
+- Promote verified incidents into new regression cases.
+- Roll back or throttle traffic if production gates are breached.
 
-Mẫu production có bias nếu ưu tiên các ca bị báo lỗi. Phải phân biệt tỷ lệ trong tập review với ước lượng cho toàn traffic.
+Production samples are biased if they prioritize user-reported failures. Distinguish rates inside reviewed samples from estimates for overall traffic.
 
-### 19.2. Cập nhật baseline sau khi candidate được duyệt
+### 19.2. Updating the Baseline After Candidate Approval
 
-Không tự động đặt candidate mới làm baseline ngay khi CI xanh. Cần review report, regressions, critical cases, quality/ops gates và phê duyệt. Sau khi promote, tạo baseline ID mới và giữ baseline cũ để audit/rollback.
+Never promote a new candidate to baseline automatically the moment CI turns green. Review reports, regressions, critical cases, and quality/ops gates, and obtain approval. Once promoted, create a new baseline ID and keep the old baseline for audit/rollback.
 
-## 20. Những lỗi thiết kế CI thường gặp
+## 20. Common CI Design Mistakes
 
-**Chỉ chạy unit tests và HTTP smoke.** Chúng không kiểm được factual correctness hoặc groundedness.
+**Running only unit tests and HTTP smoke.** They cannot catch factual correctness or groundedness regressions.
 
-**Chạy full LLM suite trên mọi PR.** Thời gian và chi phí tăng, developer dễ bỏ qua pipeline; nên phân tầng suite.
+**Running the full LLM suite on every PR.** Time and cost explode, tempting developers to bypass pipelines; tier your suites instead.
 
-**Dùng dataset mutable.** Baseline/candidate có thể đang được chấm trên hai chuẩn khác nhau.
+**Using mutable datasets.** Baseline and candidate may be scored against two different standards.
 
-**Không pin rubric/judge.** Điểm đổi có thể do cách chấm chứ không phải ứng dụng.
+**Not pinning rubrics/judges.** Score shifts may reflect scorer changes rather than the application.
 
-**Dùng reference docs thay actual context.** Che retrieval regression và tạo groundedness giả.
+**Using reference docs instead of actual context.** Hides retrieval regressions and fakes groundedness.
 
-**Không kiểm tool authorization ở backend.** Prompt không phải biện pháp bảo vệ quyền.
+**Skipping backend tool authorization checks.** Prompts are not a permission boundary.
 
-**Coi mọi evaluator PASS là sự thật.** Judge cần calibration và human review cho ca quan trọng.
+**Treating every evaluator PASS as ground truth.** Judges require calibration and human review on critical cases.
 
-**Retry cho đến khi xanh.** Làm sai lệch reliability và che lỗi provider.
+**Retrying until green.** Distorts reliability and hides provider errors.
 
-**Chỉ nhìn aggregate pass rate.** Không thấy PASS→FAIL ở critical case.
+**Looking only at aggregate pass rates.** Misses `PASS→FAIL` regressions on critical cases.
 
-**Gộp ERROR, SKIPPED và NOT_EVALUATED vào FAIL hoặc bỏ hẳn.** Sai mẫu số và sai hướng điều tra.
+**Lumping ERROR, SKIPPED, and NOT_EVALUATED into FAIL or dropping them.** Breaks denominators and misleads investigations.
 
-**Không lưu artifacts khi gate fail.** Developer không thể biết case và evidence.
+**Failing to save artifacts when gates fail.** Developers cannot inspect failed cases or evidence.
 
-**So p95 trong điều kiện tải khác nhau.** Không thể quy kết latency chỉ do prompt/model.
+**Comparing p95 under different load conditions.** Latency shifts cannot be attributed solely to prompts/models.
 
-**Lộ secrets trong CI logs hoặc PR artifacts.** Có thể gây truy cập ngoài ý muốn và rò dữ liệu.
+**Leaking secrets in CI logs or PR artifacts.** Risks unauthorized access and data exposure.
 
-## 21. Bài thực hành: đưa regression evaluation vào pipeline
+## 21. Hands-On Exercise: Adding Regression Evaluation to a Pipeline
 
-**Bối cảnh:** một chatbot Spring AI trả lời chính sách bằng RAG và gọi tool `getOrderStatus`. Nhóm muốn đưa kiểm thử chất lượng vào CI mà không làm mỗi pull request mất hàng chục phút.
+**Scenario:** a Spring AI chatbot answering policy questions via RAG and calling the `getOrderStatus` tool. The team wants quality checks in CI without making every pull request take tens of minutes.
 
-### Phần A — Tạo bộ test và baseline
+### Part A — Creating the Test Set and Baseline
 
-1. Tạo dataset 40–60 case gồm nguồn hiện hành/cũ, thiếu nguồn, tool call, quyền và multi-turn.
-2. Xác minh reference facts, expected documents và expected tool behavior.
-3. Chạy baseline, lưu manifest, actual context, answer, tool events và verdict.
-4. Review critical cases và phê duyệt baseline.
+1. Build a 40–60 case dataset covering current/stale sources, missing sources, tool calls, permissions, and multi-turn flows.
+2. Verify reference facts, expected documents, and expected tool behavior.
+3. Run baseline, storing the manifest, actual context, answers, tool events, and verdicts.
+4. Review critical cases and approve the baseline.
 
-**Đầu ra:** immutable dataset, baseline run ID, rubric/judge version và report.
+**Output:** immutable dataset, baseline run ID, rubric/judge versions, and report.
 
-### Phần B — Tạo PR smoke suite
+### Part B — Creating the PR Smoke Suite
 
-Chọn 8–12 ca đại diện, trong đó có ít nhất một critical factual case, một missing-source case, một RAG freshness case và một tool authorization case. Xây deterministic tests trước, semantic evaluator sau.
+Select 8–12 representative cases, including at least one critical factual case, one missing-source case, one RAG freshness case, and one tool authorization case. Build deterministic tests first, semantic evaluators second.
 
-**Đầu ra:** suite chạy nhanh, report nêu rõ phạm vi và coverage.
+**Output:** fast suite with a report stating exact scope and coverage.
 
-### Phần C — Tích hợp job CI
+### Part C — Integrating CI Jobs
 
-Tổ chức pipeline:
+Structure the pipeline:
 
 - Validate/build/unit.
 - RAG/tool contract tests.
 - PR smoke semantic evaluation.
-- Xuất summary và failure artifacts.
-- Block khi critical case fail, technical errors vượt ngưỡng hoặc evaluation coverage thiếu.
+- Export summary and failure artifacts.
+- Block when critical cases fail, technical errors exceed thresholds, or evaluation coverage is insufficient.
 
-Dùng secrets test riêng và tool sandbox. Đặt giới hạn concurrency/RPM và timeout.
+Use dedicated test secrets and tool sandboxes. Enforce concurrency/RPM limits and timeouts.
 
-**Đầu ra:** job có kết quả máy đọc được và developer có thể điều tra lỗi.
+**Output:** job producing machine-readable results that developers can debug.
 
-### Phần D — Nightly full regression
+### Part D — Nightly Full Regression
 
-Chạy toàn bộ dataset và repeated tests cho một số case nhạy cảm. So baseline theo case ID, phân metric và nhóm; lưu retry history, token, latency, cost.
+Run the full dataset plus repeated tests on selected sensitive cases. Compare against baseline by case ID, break down by metric and group, and record retry history, tokens, latency, and cost.
 
-**Đầu ra:** full report, regression list, evaluation gaps và operational summary.
+**Output:** full report, regression list, evaluation gaps, and operational summary.
 
-### Phần E — Mô phỏng thay đổi gây hồi quy
+### Part E — Simulating a Regressive Change
 
-Sửa prompt để model ưu tiên tài liệu mới sai cách, hoặc thay filter khiến tài liệu cũ lọt vào context. Xác nhận CI phát hiện `PASS→FAIL` ở case chính sách và chỉ ra actual retrieved/effective context.
+Modify the prompt so the model mishandles newer documents, or adjust a filter so stale documents enter context. Confirm CI catches `PASS→FAIL` on the policy case and surfaces actual retrieved/effective context.
 
-Tiếp theo mô phỏng provider timeout hoặc judge timeout. Kiểm tra chúng được phân loại ERROR/NOT_EVALUATED, không bị gán quality FAIL giả.
+Next, simulate a provider timeout or judge timeout. Verify they classify as ERROR/NOT_EVALUATED rather than fake quality FAILs.
 
-**Đầu ra:** ba báo cáo khác nhau cho quality regression, technical error và evaluation gap.
+**Output:** three distinct reports covering a quality regression, a technical error, and an evaluation gap.
 
-### Phần F — Pre-release và canary
+### Part F — Pre-Release and Canary
 
-Tạo candidate run đầy đủ, kiểm comparison contract, critical gates, latency/cost. Sau khi duyệt, triển khai canary và theo dõi telemetry. Đưa lỗi production đã xác minh vào dataset mới theo quy trình review.
+Execute a full candidate run, checking comparison contracts, critical gates, and latency/cost. After approval, deploy canary and monitor telemetry. Promote verified production failures into a new dataset through a review process.
 
-**Đầu ra:** quyết định release có bằng chứng và kế hoạch quan sát sau deploy.
+**Output:** evidence-backed release decision and post-deploy observation plan.
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Có dataset snapshot, reference labels và rubric version.
-- [ ] Baseline được phê duyệt và có run ID bất biến.
-- [ ] PR smoke suite có phạm vi và sample size rõ.
-- [ ] Deterministic tests kiểm document IDs, schema, tool args và quyền.
-- [ ] Semantic evaluators dùng actual answer/effective context.
-- [ ] Tool side effects được sandbox/mock.
-- [ ] CI secrets không lộ trong log/artifact.
-- [ ] Concurrency, rate limits, timeout và retry có giới hạn.
-- [ ] Technical ERROR, quality FAIL, SKIPPED và NOT_EVALUATED được tách.
-- [ ] Failure list có case/attempt/reason/evidence refs.
-- [ ] Baseline comparison ghép theo case ID và báo PASS→FAIL.
-- [ ] Critical regressions và thiếu evidence có gate riêng.
-- [ ] p95/token/cost có điều kiện đo rõ.
-- [ ] Nightly/pre-release chạy full suite phù hợp.
-- [ ] Production incidents được review trước khi thêm vào regression dataset.
-- [ ] Candidate chỉ được promote thành baseline sau phê duyệt.
+- [ ] Dataset snapshot, reference labels, and rubric version exist.
+- [ ] Baseline is approved with an immutable run ID.
+- [ ] PR smoke suite clearly reports scope and sample size.
+- [ ] Deterministic tests verify document IDs, schemas, tool args, and permissions.
+- [ ] Semantic evaluators use actual answers and effective context.
+- [ ] Tool side effects are sandboxed/mocked.
+- [ ] CI secrets never leak in logs or artifacts.
+- [ ] Concurrency, rate limits, timeouts, and retries are bounded.
+- [ ] Technical ERROR, quality FAIL, SKIPPED, and NOT_EVALUATED are separated.
+- [ ] Failure list contains case/attempt/reason/evidence refs.
+- [ ] Baseline comparison pairs by case ID and reports `PASS→FAIL`.
+- [ ] Critical regressions and missing evidence have dedicated gates.
+- [ ] p95/tokens/cost specify measurement conditions.
+- [ ] Nightly/pre-release runs execute the appropriate full suite.
+- [ ] Production incidents are reviewed before joining the regression dataset.
+- [ ] Candidates are promoted to baseline only after approval.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao HTTP smoke xanh chưa đủ chứng minh chất lượng ứng dụng Spring AI?
-2. PR smoke và nightly full regression khác nhau ở mục tiêu nào?
-3. Khi sửa embedding model, nên kích hoạt các bộ kiểm thử nào?
-4. Vì sao phải dùng actual effective context để chấm groundedness?
-5. Một ca tool trả đúng answer nhưng không gọi tool bắt buộc có thể PASS không?
-6. Khi judge timeout sau generation thành công, execution và evaluation status là gì?
-7. Tại sao không retry một test cho đến khi có PASS?
-8. Baseline alias `latest` có rủi ro gì trong CI?
-9. Candidate có pass rate cao hơn nhưng có critical PASS→FAIL; gate nên xử lý thế nào?
-10. Vì sao concurrency cap không thay thế RPM/TPM rate limiter?
-11. Có thể dùng cache generation output khi đang kiểm prompt mới không? Vì sao?
-12. Khi nào cần chạy lặp một case và lưu mọi attempt?
-13. Vì sao p95 cần histogram/phân bố thay vì timer sum/count?
-14. Làm sao biến một incident production đã xác minh thành regression test mà không đưa dữ liệu nhạy cảm vào CI?
-15. Những điều kiện nào cần đạt trước khi candidate trở thành baseline mới?
+1. Why is a green HTTP smoke test not enough to prove Spring AI application quality?
+2. How do PR smoke and nightly full regression differ in purpose?
+3. When modifying the embedding model, which test suites should trigger?
+4. Why must actual effective context be used when scoring groundedness?
+5. Can a tool case with the right answer that skipped calling the mandatory tool PASS?
+6. When the judge times out after successful generation, what are the execution and evaluation statuses?
+7. Why should you never retry a test until it PASSes?
+8. What risk does a `latest` baseline alias introduce in CI?
+9. Candidate has a higher pass rate yet has a critical `PASS→FAIL`; how should the gate respond?
+10. Why does a concurrency cap not replace an RPM/TPM rate limiter?
+11. Can generation outputs be cached when testing a new prompt? Why or why not?
+12. When should a case be run repeatedly with all attempts saved?
+13. Why does p95 require histograms/distributions rather than timer sum/count?
+14. How do you turn a verified production incident into a regression test without putting sensitive data into CI?
+15. What conditions must be met before a candidate becomes the new baseline?
 
-## 22. Tổng kết
+## 22. Summary
 
-Đưa tiêu chí hồi quy vào CI/CD giúp kiểm tra chất lượng Spring AI ở đúng thời điểm thay đổi được tạo ra: **PR smoke** phản hồi nhanh, **nightly full regression** phát hiện lỗi rộng, **pre-release comparison** bảo vệ baseline đã xác nhận và **post-deploy monitoring** phát hiện drift ngoài dataset.
+Integrating regression criteria into CI/CD verifies Spring AI quality right where changes are made: **PR smoke** delivers fast feedback, **nightly full regression** catches broad defects, **pre-release comparison** protects the verified baseline, and **post-deploy monitoring** detects drift beyond offline datasets.
 
-Một pipeline đáng tin kết hợp **kiểm tra xác định** cho schema, retrieval và tool contracts với **evaluator ngữ nghĩa** cho relevance, groundedness và factual correctness. Nó quản lý dataset/prompt/model/index/rubric theo version, ghép outcomes theo case ID, tách quality FAIL khỏi technical ERROR và NOT_EVALUATED, đồng thời báo coverage, critical regressions, latency, token và cost.
+A reliable pipeline combines **deterministic checks** for schemas, retrieval, and tool contracts with **semantic evaluators** for relevance, groundedness, and factual correctness. It versions datasets/prompts/models/indices/rubrics, pairs outcomes by case ID, separates quality FAIL from technical ERROR and NOT_EVALUATED, and reports coverage, critical regressions, latency, tokens, and cost.
 
-CI xanh chỉ có ý nghĩa khi report cho biết **đã chạy những gì, trên chuẩn nào, có đủ bằng chứng không và những ca quan trọng nào đã thay đổi**. Khi artifacts được lưu, failures truy vết được và release gate được định nghĩa trước, nhóm có thể phát hành các thay đổi prompt, model và pipeline với độ tin cậy cao hơn, rồi dùng incident đã xác minh để tiếp tục cải thiện regression dataset.
+A green CI run is meaningful only when the report tells you **what ran, against which benchmark, with what evidence, and which critical cases shifted**. When artifacts are preserved, failures are traceable, and release gates are defined upfront, teams can ship prompt, model, and pipeline updates with greater confidence and feed verified incidents back into an ever-stronger regression suite.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html)
 - [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/)

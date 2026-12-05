@@ -1,19 +1,19 @@
-# Domain object thiếu attribute bắt buộc trong Spring LDAP ODM
+# Domain Objects Missing Required Attributes in Spring LDAP ODM
 
-## 1. Vấn đề: Java object hợp lệ về cú pháp nhưng LDAP từ chối ghi
+## 1. The Problem: A Syntactically Valid Java Object Rejected by LDAP on Write
 
-Trong **Spring LDAP**, **Object Directory Mapping (ODM)** chuyển các attribute của entry LDAP thành trường của đối tượng Java và ngược lại. Khi gọi các thao tác như `LdapTemplate.create(entity)` hoặc `LdapTemplate.update(entity)`, dữ liệu được ánh xạ phải tuân thủ **schema LDAP** trên máy chủ. Một domain object có thể được khởi tạo bình thường trong Java nhưng lại **thiếu attribute bắt buộc** của object class, khiến thao tác ghi thất bại.
+In **Spring LDAP**, **Object Directory Mapping (ODM)** converts LDAP entry attributes into Java object fields and vice versa. When invoking operations such as `LdapTemplate.create(entity)` or `LdapTemplate.update(entity)`, the mapped data must comply with the **LDAP schema** on the server. A domain object can be instantiated normally in Java yet **miss a required attribute** of its object class, causing the write operation to fail.
 
-Ví dụ, ứng dụng quản lý danh bạ muốn tạo entry theo object class `inetOrgPerson`. Đối tượng Java có mã người dùng `uid`, tên chung `cn`, họ `sn` và email `mail`. Nếu lập trình viên chỉ đặt `uid` và `cn`, server có thể từ chối do **thiếu `sn`**, dù Java cho phép trường `surname` bằng `null`.
+For example, a directory management application wants to create an entry of object class `inetOrgPerson`. The Java object has user ID `uid`, common name `cn`, surname `sn`, and email `mail`. If the developer sets only `uid` and `cn`, the server may reject it due to **missing `sn`**, even though Java permits the `surname` field to be `null`.
 
 ```text
-HTTP request / lệnh nghiệp vụ
+HTTP request / business command
           │
           ▼
-PersonEntry trong Java
+PersonEntry in Java
   uid = "an"
   commonName = "An Nguyen"
-  surname = null          ◄── dữ liệu còn thiếu
+  surname = null          ◄── missing data
           │
           ▼
 Spring LDAP ODM
@@ -25,34 +25,34 @@ Spring LDAP ODM
 LdapTemplate.create(...)
           │
           ▼
-LDAP server kiểm tra schema
+LDAP server validates schema
           │
-          └── từ chối nếu entry thiếu attribute MUST
+          └── rejects if entry lacks a MUST attribute
 ```
 
-Bài thuộc chương **ODM operations** của module **SPRING_LDAP**. Nó tập trung vào cách phát hiện, phòng tránh và xử lý domain object thiếu attribute bắt buộc khi thao tác entry. Các khái niệm `DN`, `RDN`, `objectClass`, `ContextSource`, LDAP filter, xác thực, TLS và xử lý lỗi vẫn là nền tảng của quy trình này.
+This lesson belongs to the **ODM operations** chapter of the **SPRING_LDAP** module. It focuses on how to detect, prevent, and handle domain objects missing required attributes during entry operations. Concepts such as `DN`, `RDN`, `objectClass`, `ContextSource`, LDAP filters, authentication, TLS, and error handling remain foundational to this workflow.
 
-## 2. “Bắt buộc” có ba ý nghĩa khác nhau
+## 2. "Required" Has Three Different Meanings
 
-Không phải mọi trường mà ứng dụng coi là bắt buộc đều được LDAP schema yêu cầu; ngược lại, một attribute bắt buộc của schema có thể chưa được ứng dụng mô hình hóa.
+Not every field considered required by the application is mandated by the LDAP schema; conversely, a schema-required attribute might not yet be modeled by the application.
 
-| Loại ràng buộc | Ví dụ | Nơi chịu trách nhiệm |
+| Constraint Type | Example | Where Enforced |
 | --- | --- | --- |
-| **Schema LDAP — `MUST`** | `person` yêu cầu `cn` và `sn` | LDAP server kiểm tra khi tạo hoặc sửa entry |
-| **Quy tắc đặt tên entry** | DN dùng `uid=an` làm RDN, nên giá trị naming phù hợp phải tồn tại trong entry | LDAP server và logic xây DN/RDN |
-| **Quy tắc nghiệp vụ** | Ứng dụng yêu cầu email liên hệ dù schema có thể cho phép thiếu `mail` | Validation của ứng dụng trước khi ghi |
+| **LDAP Schema — `MUST`** | `person` requires `cn` and `sn` | Verified by the LDAP server on entry creation or modification |
+| **Entry naming rules** | DN uses `uid=an` as RDN, so a matching naming value must exist on the entry | LDAP server and DN/RDN construction logic |
+| **Business rules** | Application requires a contact email even though schema may allow `mail` to be absent | Application validation prior to writing |
 
-Với schema phổ biến của LDAP:
+In common LDAP schemas:
 
-- `person` yêu cầu các attribute `cn` và `sn`.
-- `organizationalPerson` kế thừa yêu cầu của `person`.
-- `inetOrgPerson` kế thừa từ `organizationalPerson`; vì vậy một entry `inetOrgPerson` theo schema tiêu chuẩn vẫn phải có `cn` và `sn`.
-- `mail` thường là attribute **được phép có** (`MAY`), không phải `MUST` của `inetOrgPerson`.
-- `uid` thường không thuộc nhóm `MUST` của `inetOrgPerson`, nhưng có thể bị yêu cầu bởi quy tắc nghiệp vụ hoặc bởi việc chọn `uid` làm RDN.
+- `person` requires attributes `cn` and `sn`.
+- `organizationalPerson` inherits `person`'s requirements.
+- `inetOrgPerson` inherits from `organizationalPerson`; thus a standard-schema `inetOrgPerson` entry must still include `cn` and `sn`.
+- `mail` is normally an **allowed** (`MAY`) attribute, not a `MUST` of `inetOrgPerson`.
+- `uid` is usually not in `inetOrgPerson`'s `MUST` list, yet may be required by business rules or by choosing `uid` as the RDN.
 
-Schema thực tế còn có thể chứa object class hoặc constraint riêng của tổ chức, OpenLDAP, Active Directory hay sản phẩm LDAP khác. **Không kết luận tập attribute bắt buộc chỉ từ tên model Java**; phải kiểm tra schema mà server thực sự áp dụng.
+Actual schemas may also contain custom object classes or constraints from an organization, OpenLDAP, Active Directory, or another LDAP product. **Never deduce required attributes solely from Java model names**; inspect the schema actually enforced by the server.
 
-Một ví dụ entry hợp lệ về ý tưởng:
+A conceptually valid sample entry:
 
 ```ldif
 dn: uid=an,ou=people,dc=example,dc=org
@@ -66,29 +66,29 @@ sn: Nguyen
 mail: an@example.org
 ```
 
-Nếu bỏ dòng `sn: Nguyen`, entry có thể vi phạm yêu cầu của object class `person`. Nếu bỏ `mail`, entry có thể vẫn hợp lệ theo schema nhưng vi phạm chính sách ứng dụng. Hai trường hợp cần cách báo lỗi và kiểm tra khác nhau.
+Omitting `sn: Nguyen` can violate `person`'s requirements. Omitting `mail` may remain valid per schema yet violate application policy. Both cases need different error reporting and validation checks.
 
-## 3. ODM mapping không tự thực hiện toàn bộ validation
+## 3. ODM Mapping Does Not Perform All Validation Automatically
 
-Các annotation phổ biến của Spring LDAP ODM là:
+Common Spring LDAP ODM annotations are:
 
-- `@Entry`: chỉ định một Java class đại diện cho entry LDAP và mô tả các object class.
-- `@Id`: ánh xạ trường định danh DN, thường có kiểu `javax.naming.Name`.
-- `@Attribute(name = "...")`: xác định attribute LDAP tương ứng với một field.
-- `@DnAttribute`: hỗ trợ ánh xạ thành phần của DN/RDN khi thiết kế model phù hợp.
+- `@Entry`: designates a Java class representing an LDAP entry and declares its object classes.
+- `@Id`: maps the DN identifier field, typically of type `javax.naming.Name`.
+- `@Attribute(name = "...")`: specifies the LDAP attribute corresponding to a field.
+- `@DnAttribute`: assists in mapping DN/RDN components when designing a suitable model.
 
-Ví dụ có thể khai báo `@Attribute(name = "sn")` nhưng vẫn tạo đối tượng với trường Java tương ứng là `null`. Annotation này **chỉ mô tả ánh xạ**; nó không có nghĩa ODM đã kiểm tra toàn bộ quy tắc `MUST` của schema hoặc các ràng buộc nghiệp vụ.
+For example, you can declare `@Attribute(name = "sn")` and still instantiate an object whose corresponding Java field is `null`. This annotation **only describes mapping**; it does not mean ODM has validated every schema `MUST` rule or business constraint.
 
-Cũng cần phân biệt hai giai đoạn:
+Distinguish two stages as well:
 
-1. **Đọc:** một entry được trả về thiếu attribute nào đó có thể tạo ra field `null` hoặc không được điền, tùy kiểu mapping và dữ liệu trả về. Việc đọc không đồng nghĩa có cơ chế bắt lỗi mọi trường hợp thiếu.
-2. **Ghi:** khi `create` hoặc `update` tạo ra một thay đổi vi phạm schema, LDAP server có thể trả lỗi. Một số ràng buộc nghiệp vụ như “email phải có” sẽ không được server tự kiểm tra nếu không được cấu hình trong schema/policy.
+1. **Read:** an entry returned missing some attribute may yield a `null` or unpopulated field, depending on mapping type and returned data. Reading does not imply automatic error catching for every missing case.
+2. **Write:** when `create` or `update` produces a schema-violating change, the LDAP server may return an error. Business constraints like "email must be present" will not be enforced automatically by the server unless configured in schema/policy.
 
-Vì vậy, cách thiết kế phù hợp là **validation tại biên ứng dụng** và **vẫn xử lý lỗi từ LDAP server**. Validation trước thao tác ghi giúp báo lỗi rõ ràng, trong khi LDAP server là nơi quyết định cuối cùng về schema, quyền và trạng thái dữ liệu.
+Therefore, an effective design combines **validation at the application boundary** with **handling errors from the LDAP server**. Pre-write validation yields clear error messages, while the LDAP server remains the final authority on schema, permissions, and data state.
 
-## 4. Model ODM minh họa trường hợp thiếu `sn`
+## 4. ODM Model Illustrating a Missing `sn` Case
 
-Giả sử `ContextSource` đã cấu hình base DN là `dc=example,dc=org` và thư mục con `ou=people` đã tồn tại. Một model đơn giản có thể được đặt trong `PersonEntry.java`:
+Suppose `ContextSource` is configured with base DN `dc=example,dc=org` and child container `ou=people` already exists. A simple model can be placed in `PersonEntry.java`:
 
 ```java
 import javax.naming.Name;
@@ -165,7 +165,7 @@ public class PersonEntry {
 }
 ```
 
-Đoạn mã sau **cố tình tạo object chưa hợp lệ** để mô tả lỗi:
+The snippet below **deliberately constructs an invalid object** to demonstrate the error:
 
 ```java
 import javax.naming.Name;
@@ -180,33 +180,33 @@ PersonEntry person = new PersonEntry();
 person.setDn(relativeDn);
 person.setUid("an");
 person.setCommonName("An Nguyen");
-person.setSurname(null); // Thiếu attribute "sn"
+person.setSurname(null); // Missing "sn" attribute
 person.setEmail("an@example.org");
 
-// Trên server kiểm tra schema, lời gọi này có thể thất bại.
+// On a schema-enforcing server, this call may fail.
 ldapTemplate.create(person);
 ```
 
-`relativeDn` là DN **tương đối** với base `dc=example,dc=org` của `ContextSource`; DN đầy đủ trên server là `uid=an,ou=people,dc=example,dc=org`. Nếu tạo entry với `inetOrgPerson` mà thiếu `sn`, server áp dụng schema chuẩn thường từ chối với lỗi dạng **object class violation** (LDAP result code `65`). Lỗi cuối cùng mà ứng dụng nhận được còn phụ thuộc vào LDAP server và cơ chế chuyển đổi exception của Spring LDAP.
+`relativeDn` is a DN **relative** to `ContextSource`'s base `dc=example,dc=org`; the full DN on the server is `uid=an,ou=people,dc=example,dc=org`. Creating an `inetOrgPerson` entry without `sn` on a standard-schema server is typically rejected with an **object class violation** error (LDAP result code `65`). The exact exception seen by the application depends on the LDAP server and Spring LDAP's exception translation.
 
-Ví dụ tạo thiếu dữ liệu chỉ để giải thích nguyên nhân; không thực hiện thao tác này trên thư mục sản xuất. Một bài kiểm thử tích hợp nên dùng nhánh dữ liệu riêng và tài khoản có quyền giới hạn.
+This incomplete-data example is solely to explain the cause; never perform this operation against a production directory. Integration tests should use an isolated data branch and a least-privilege account.
 
-## 5. Cách phòng tránh: kiểm tra domain object trước khi `create`
+## 5. Prevention: Validating Domain Objects Before `create`
 
-### 5.1. Xác định quy tắc từ schema và nghiệp vụ
+### 5.1. Deriving Rules from Schema and Business Logic
 
-Với ví dụ `inetOrgPerson`, đặt quy tắc:
+For the `inetOrgPerson` example, set rules:
 
-- `dn` phải được xác định đúng trong cây LDAP.
-- `uid` phải có giá trị vì ứng dụng dùng nó làm RDN.
-- `cn` và `sn` phải có giá trị để đáp ứng schema `person`.
-- `mail` có thể tùy chọn theo schema; nếu ứng dụng muốn bắt buộc email, phải bổ sung validation nghiệp vụ riêng.
+- `dn` must be properly specified within the LDAP tree.
+- `uid` must have a value because the application uses it as the RDN.
+- `cn` and `sn` must have values to satisfy the `person` schema.
+- `mail` may be optional per schema; if the application requires an email, add dedicated business validation.
 
-Dùng validation tường minh giúp bảo đảm dữ liệu được kiểm tra **trước thao tác mạng** và cho phép trả thông báo cụ thể cho người gọi.
+Explicit validation ensures data is checked **before network calls** and allows returning specific messages to callers.
 
-### 5.2. Viết validator đơn giản, dễ kiểm thử
+### 5.2. Writing a Simple, Testable Validator
 
-Ví dụ tệp `PersonEntryValidator.java`:
+Example file `PersonEntryValidator.java`:
 
 ```java
 import java.util.Objects;
@@ -217,36 +217,36 @@ public final class PersonEntryValidator {
     }
 
     public static void validateForCreate(PersonEntry person) {
-        Objects.requireNonNull(person, "person không được null");
-        Objects.requireNonNull(person.getDn(), "dn không được null");
+        Objects.requireNonNull(person, "person must not be null");
+        Objects.requireNonNull(person.getDn(), "dn must not be null");
 
         requireText("uid", person.getUid());
         requireText("cn", person.getCommonName());
         requireText("sn", person.getSurname());
 
-        // Chỉ thêm requireText("mail", ...) khi nghiệp vụ yêu cầu.
+        // Add requireText("mail", ...) only when business rules require it.
     }
 
     private static void requireText(String attribute, String value) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu giá trị bắt buộc: " + attribute);
+                    "Missing required value: " + attribute);
         }
     }
 }
 ```
 
-Đây là **validation ở tầng ứng dụng**. Nó cố ý yêu cầu các giá trị không rỗng, trong khi schema LDAP có thể có các điều kiện cú pháp, độ dài hoặc chính sách khác. Do đó, validation này **không thay thế** kiểm tra từ server.
+This is **application-layer validation**. It intentionally requires non-blank values, while the LDAP schema may enforce additional syntax, length, or policy rules. Therefore, this validation **does not replace** server-side checks.
 
-Nếu dự án dùng **Jakarta Bean Validation**, có thể đặt `@NotBlank` trên những field thích hợp và gọi validator qua cơ chế ứng dụng. Tuy nhiên, cần nhớ:
+If the project uses **Jakarta Bean Validation**, you can place `@NotBlank` on appropriate fields and invoke the validator via application mechanisms. However, keep in mind:
 
-> `@NotBlank` hoặc `@Valid` chỉ có tác dụng khi ứng dụng thực sự kích hoạt quy trình validation thích hợp. Việc gọi `LdapTemplate.create(entity)` không mặc nhiên đồng nghĩa Spring LDAP ODM sẽ chạy Bean Validation.
+> `@NotBlank` or `@Valid` takes effect only when the application actually triggers the appropriate validation pipeline. Calling `LdapTemplate.create(entity)` does not imply Spring LDAP ODM runs Bean Validation automatically.
 
-Không dựa vào annotation validation một cách ngầm định. Hãy kiểm tra điểm vào của controller/service và đường đi thực sự của đối tượng.
+Do not rely implicitly on validation annotations. Verify the controller/service entry points and the object's actual execution path.
 
-### 5.3. Tạo entry qua service có validation
+### 5.3. Creating Entries Through a Validating Service
 
-Ví dụ một lớp service đặt trong file `PersonDirectory.java`:
+Example service class in `PersonDirectory.java`:
 
 ```java
 import javax.naming.Name;
@@ -268,7 +268,7 @@ public final class PersonDirectory {
             String surname,
             String email) {
 
-        // Kiểm tra tên RDN trước khi xây DN.
+        // Validate RDN value before constructing the DN.
         requireText("uid", uid);
 
         Name relativeDn = LdapNameBuilder.newInstance("ou=people")
@@ -290,13 +290,13 @@ public final class PersonDirectory {
     private static void requireText(String field, String value) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Thiếu giá trị bắt buộc: " + field);
+                    "Missing required value: " + field);
         }
     }
 }
 ```
 
-Ví dụ sử dụng:
+Usage example:
 
 ```java
 PersonEntry person = directory.createPerson(
@@ -306,13 +306,13 @@ PersonEntry person = directory.createPerson(
         "an@example.org");
 ```
 
-Tại đây, `cn` và `sn` được kiểm tra trước khi giao object cho ODM. `LdapNameBuilder` giúp xây RDN đúng cú pháp khi `uid` chứa các ký tự đặc biệt cần escape. Ngoài ra, tài khoản LDAP vẫn phải có quyền tạo entry ở nhánh `ou=people` và toàn bộ object class/attribute phải phù hợp schema hiện hành.
+Here, `cn` and `sn` are validated before passing the object to ODM. `LdapNameBuilder` builds a syntactically valid RDN when `uid` contains special characters needing escaping. Furthermore, the LDAP account must still hold create permissions on `ou=people`, and all object classes/attributes must satisfy the active schema.
 
-**Không chỉ dựa vào việc có getter/setter hoặc constructor rỗng.** Đó là yêu cầu về cấu trúc model phục vụ ánh xạ; nó không khẳng định object đã đầy đủ để ghi xuống directory.
+**Do not rely solely on having getters/setters or a no-arg constructor.** Those are structural requirements for model mapping; they do not guarantee the object is complete enough to persist to the directory.
 
-## 6. Khi `update`: thiếu trường do dữ liệu đầu vào không đầy đủ
+## 6. During `update`: Missing Fields from Incomplete Input Data
 
-Trường hợp thường gặp hơn trong ứng dụng là **cập nhật một phần**. Giả sử frontend chỉ gửi:
+A more frequent case in applications is **partial updates**. Suppose the frontend sends only:
 
 ```json
 {
@@ -320,21 +320,21 @@ Trường hợp thường gặp hơn trong ứng dụng là **cập nhật một
 }
 ```
 
-Nếu service tạo một `PersonEntry` mới chỉ có `dn` và `mail` rồi gọi:
+If the service constructs a new `PersonEntry` with only `dn` and `mail` and calls:
 
 ```java
 PersonEntry patch = new PersonEntry();
 patch.setDn(existingDn);
 patch.setEmail("an.new@example.org");
 
-ldapTemplate.update(patch); // Không nên giả định an toàn
+ldapTemplate.update(patch); // Do not assume this is safe
 ```
 
-thì các trường `cn`, `sn` và `uid` đang ở trạng thái `null` trên object Java. Không nên mặc định mọi phiên bản hoặc cấu hình ODM sẽ hiểu `null` là “giữ nguyên attribute trên server”. Việc ánh xạ và áp dụng thay đổi phải được kiểm tra theo API đang dùng; nếu thao tác cuối cùng loại bỏ attribute `MUST`, server có thể từ chối.
+then `cn`, `sn`, and `uid` remain `null` on the Java object. Do not assume every ODM version or configuration interprets `null` as "keep existing attribute on the server". Mapping and change application must be verified against your API; if the resulting operation removes a `MUST` attribute, the server may reject it.
 
-Có hai cách xử lý phổ biến.
+There are two common ways to handle this.
 
-### 6.1. Tải đối tượng hiện có trước khi sửa
+### 6.1. Loading the Existing Object Before Editing
 
 ```java
 PersonEntry person = ldapTemplate.findByDn(
@@ -345,16 +345,16 @@ PersonEntryValidator.validateForCreate(person);
 ldapTemplate.update(person);
 ```
 
-Cách này phù hợp khi muốn dùng ODM cho toàn bộ vòng đời object. Tuy nhiên:
+This works well when using ODM across the full object lifecycle. However:
 
-- `findByDn` phải đọc đủ dữ liệu mà phép cập nhật/validation cần.
-- Nếu ACL hoặc cấu hình truy vấn khiến một số attribute không được trả về, field `null` có thể phản ánh **thiếu quyền/thiếu projection**, không nhất thiết là entry thiếu attribute.
-- Dữ liệu có thể bị sửa giữa bước đọc và ghi; cần chính sách đồng thời nếu hệ thống có nhiều tác nhân cập nhật.
-- Validation dành cho tạo mới có thể quá chặt với các thao tác chỉ sửa một số trường; tách `validateForCreate` và `validateForUpdate` nếu yêu cầu nghiệp vụ khác nhau.
+- `findByDn` must read all data needed by the update and validation.
+- If ACLs or query config omit certain attributes, a `null` field may indicate **insufficient permissions/missing projection**, not necessarily an entry lacking the attribute.
+- Data may change between read and write; implement concurrency policies if multiple actors update concurrently.
+- Creation-time validation may be too strict for operations updating only selected fields; separate `validateForCreate` and `validateForUpdate` when business rules differ.
 
-### 6.2. Sửa đúng attribute bằng `DirContextOperations`
+### 6.2. Modifying the Exact Attribute via `DirContextOperations`
 
-Nếu chỉ thay email, phương án dùng API mức entry có thể rõ ràng hơn:
+When only changing email, using the entry-level API can be clearer:
 
 ```java
 import javax.naming.Name;
@@ -372,7 +372,7 @@ public final class PersonEmailUpdater {
 
     public void changeEmail(Name relativeDn, String newEmail) {
         if (newEmail == null || newEmail.isBlank()) {
-            throw new IllegalArgumentException("Email không hợp lệ");
+            throw new IllegalArgumentException("Invalid email");
         }
 
         DirContextOperations context =
@@ -384,57 +384,57 @@ public final class PersonEmailUpdater {
 }
 ```
 
-Ở đây service tải entry, thay attribute `mail` rồi gửi các thay đổi qua `modifyAttributes`. Với thay đổi cần kiểm soát chi tiết hơn, có thể sử dụng các `ModificationItem` theo thao tác thêm/thay thế/xóa. Cách này giúp biểu diễn rõ **trường nào được cập nhật**. Dù vậy, server vẫn kiểm tra ACL và schema đối với mọi sửa đổi.
+Here the service loads the entry, updates the `mail` attribute, and sends changes via `modifyAttributes`. For finer control over modifications, use `ModificationItem`s with add/replace/remove operations. This clearly expresses **which field is being updated**. Even so, the server still checks ACLs and schema for every modification.
 
-Không xóa `sn` hoặc `cn` chỉ để biểu diễn “không sửa” khi dùng patch. Đặc biệt, nếu muốn **xóa** một attribute tùy chọn, hãy sử dụng thao tác xóa rõ ràng; đừng tự coi chuỗi rỗng hay `null` là một quy tắc chung cho mọi directory server.
+Never clear `sn` or `cn` just to mean "unchanged" in a patch. Specifically, when intending to **remove** an optional attribute, use an explicit removal operation; never assume empty strings or `null` act as a universal rule across all directory servers.
 
-## 7. Không phải mọi `null` đều có nghĩa entry thực sự thiếu attribute
+## 7. Not Every `null` Means the Entry Truly Lacks the Attribute
 
-Khi thao tác đọc hoặc nhận dữ liệu từ API, cần xác định **nguồn gốc của giá trị thiếu** trước khi sửa.
+When reading or receiving data from an API, identify **the source of the missing value** before modifying anything.
 
-| Quan sát | Khả năng nguyên nhân | Cách kiểm tra |
+| Observation | Possible Cause | How to Check |
 | --- | --- | --- |
-| Domain object vừa tạo có `surname == null` | DTO/input không có `sn` hoặc code quên gán | Kiểm tra luồng tạo object và validator |
-| LDAP entry thực sự không có `sn` | Dữ liệu cũ không hợp schema, schema khác, server chưa kiểm tra hoặc nhập liệu sai | Kiểm tra object class, schema và entry trên server thử nghiệm |
-| ODM model có `sn == null` sau truy vấn | Attribute không được trả về vì projection hoặc ACL, hoặc chưa được ánh xạ đúng | Kiểm tra query, annotation, quyền và attributes trả về |
-| Có `sn` nhưng chuỗi chỉ chứa khoảng trắng | Dữ liệu không đạt quy tắc nghiệp vụ hoặc syntax/policy server | Validate `isBlank()` và kiểm tra quy tắc server |
-| Attribute có nhiều giá trị nhưng model dùng `String` | Kiểu Java không thể hiện đầy đủ ngữ nghĩa đa trị | Dùng kiểu phù hợp và đọc toàn bộ giá trị khi cần |
-| Code cập nhật một object chỉ có vài field | Một số field chưa tải, không có nghĩa phải xóa chúng | Dùng read-modify-write có kiểm soát hoặc cập nhật theo attribute |
-| Entry bị từ chối dù `cn` và `sn` đã có | Có thể thiếu attribute của object class khác, vi phạm syntax, ACL, DN hoặc constraint | Kiểm tra diagnostic và schema thực tế |
+| Newly constructed domain object has `surname == null` | DTO/input lacks `sn` or code forgot to assign it | Inspect object construction flow and validator |
+| LDAP entry truly lacks `sn` | Legacy non-compliant data, different schema, unchecked import, or bad entry | Inspect object class, schema, and entry on test server |
+| ODM model has `sn == null` after query | Attribute omitted by projection or ACL, or mapped under wrong name | Check query, annotations, permissions, and returned attributes |
+| `sn` exists but is whitespace-only | Data violates business rules or server syntax/policy | Validate `isBlank()` and verify server rules |
+| Multi-valued attribute mapped to `String` | Java type cannot fully represent multi-value semantics | Use appropriate type and read all values when needed |
+| Code updates an object with only a few fields | Some fields unloaded, not meant to be deleted | Use controlled read-modify-write or attribute-level update |
+| Entry rejected even with `cn` and `sn` present | Missing attribute from another object class, syntax violation, ACL, DN, or constraint | Inspect diagnostics and actual schema |
 
-**Attribute không được trả về** không nhất thiết đồng nghĩa **attribute không tồn tại**. Ví dụ truy vấn chỉ yêu cầu `uid` và `mail`, hoặc tài khoản kết nối không được đọc `sn`. Khi đó, validator chạy trên object kết quả có thể phát hiện `null`, nhưng kết luận “dữ liệu trên server thiếu `sn`” sẽ không đủ cơ sở.
+An **unreturned attribute** does not necessarily mean an **absent attribute**. For instance, a query may request only `uid` and `mail`, or the connection account may lack read permission for `sn`. Running a validator on the resulting object might flag `null`, yet concluding "the server lacks `sn`" would be unfounded.
 
-Vì vậy, đối với một quy trình ghi, ứng dụng nên biết rõ model của mình là **object đầy đủ** hay **projection/patch** và chỉ áp dụng validation tương ứng.
+Therefore, for any write flow, the application should know explicitly whether its model is a **full object** or a **projection/patch** and apply matching validation.
 
-## 8. Phân tích lỗi từ LDAP server
+## 8. Analyzing Errors from the LDAP Server
 
-Khi ghi dữ liệu, nếu server từ chối, Spring LDAP thường chuyển lỗi JNDI/LDAP thành exception thuộc hệ sinh thái Spring LDAP. Loại exception và diagnostic cụ thể còn phụ thuộc server, driver và phiên bản thư viện. Một số mã LDAP có ích khi chẩn đoán:
+On writes, if the server rejects the request, Spring LDAP typically translates JNDI/LDAP errors into exceptions within the Spring LDAP hierarchy. Exact exception types and diagnostics depend on the server, driver, and library version. Several LDAP codes are helpful when diagnosing:
 
-| LDAP result code | Tên thường gặp | Ý nghĩa trong ngữ cảnh này |
+| LDAP Result Code | Common Name | Meaning in This Context |
 | --- | --- | --- |
-| `65` | `objectClassViolation` | Có thể thiếu một attribute `MUST`, hoặc tập attribute/object class không đúng schema |
-| `19` | `constraintViolation` | Vi phạm constraint do server thực thi, ví dụ chính sách về giá trị |
-| `21` | `invalidAttributeSyntax` | Giá trị không phù hợp cú pháp của attribute |
-| `50` | `insufficientAccessRights` | Tài khoản không đủ quyền thực hiện thao tác |
-| `68` | `entryAlreadyExists` | DN muốn tạo đã tồn tại |
-| `32` | `noSuchObject` | DN/nhánh cha hoặc entry đích không tồn tại |
+| `65` | `objectClassViolation` | Likely missing a `MUST` attribute, or invalid attribute/object class set for schema |
+| `19` | `constraintViolation` | Violated a server-enforced constraint, such as a value policy |
+| `21` | `invalidAttributeSyntax` | Value does not match the attribute's syntax |
+| `50` | `insufficientAccessRights` | Account lacks permission for the operation |
+| `68` | `entryAlreadyExists` | Target DN already exists |
+| `32` | `noSuchObject` | Parent DN/branch or target entry does not exist |
 
-Mã `65` là dấu hiệu mạnh để xem lại object class và các attribute bắt buộc; **không kết luận 100% là thiếu `sn`**. Nó còn có thể phát sinh khi ghi attribute không được phép, thiếu một attribute bắt buộc khác hoặc cấu trúc object class sai.
+Code `65` is a strong signal to re-examine object classes and required attributes; **do not conclude 100% that `sn` is missing**. It can also occur when writing a disallowed attribute, missing another required attribute, or having an invalid object class structure.
 
-### Các bước chẩn đoán theo thứ tự
+### Step-by-Step Diagnostic Sequence
 
-1. **Xem thao tác:** đang gọi `create`, `update` hay `modifyAttributes`? DN mục tiêu có đúng và có base phù hợp không?
-2. **Kiểm tra object class:** model khai báo `@Entry(objectClasses = ...)` nào, entry trên server có object class nào?
-3. **Đối chiếu schema:** lập danh sách `MUST`, `MAY` cùng các rule do server thêm; với `inetOrgPerson` chuẩn, kiểm tra `cn` và `sn` trước.
-4. **Kiểm tra attribute cuối cùng:** xác định giá trị được ánh xạ thành entry/thay đổi, phân biệt `null`, vắng mặt và chuỗi trống.
-5. **Kiểm tra quyền và kết nối:** tài khoản bind có quyền ghi attribute và nhánh đúng không? TLS/LDAPS, base DN, timeout và kết nối có hoạt động không?
-6. **Thử trên directory kiểm thử:** dùng cùng schema và dữ liệu mẫu để tái hiện, quan sát diagnostic và đọc lại kết quả sau thao tác.
+1. **Check the operation:** are you calling `create`, `update`, or `modifyAttributes`? Is the target DN accurate with the right base?
+2. **Check object classes:** which `@Entry(objectClasses = ...)` does the model declare, and which object classes does the server entry hold?
+3. **Cross-check schema:** list `MUST`, `MAY`, and server-added rules; for standard `inetOrgPerson`, inspect `cn` and `sn` first.
+4. **Inspect final attributes:** examine values mapped into the entry/modifications, distinguishing `null`, absence, and blank strings.
+5. **Check permissions and connectivity:** does the bind account have write access to those attributes and branch? Are TLS/LDAPS, base DN, timeouts, and connections working?
+6. **Reproduce on a test directory:** use the same schema and sample data, inspect diagnostics, and read back results after the operation.
 
-Khi ghi log, ưu tiên loại thao tác, tên attribute và mã lỗi; tránh đưa `userPassword`, token, dữ liệu nhạy cảm hoặc toàn bộ entry người dùng vào log. Nếu cần ghi DN phục vụ hỗ trợ vận hành, cần tuân thủ chính sách bảo vệ dữ liệu và ẩn định danh phù hợp.
+When logging, prioritize operation type, attribute names, and error codes; avoid putting `userPassword`, tokens, sensitive data, or full user entries into logs. If logging DNs is necessary for operational support, follow data-protection policies and redact identifiers appropriately.
 
-## 9. Khi dùng Jakarta Bean Validation
+## 9. When Using Jakarta Bean Validation
 
-Ở ứng dụng Spring hiện đại, có thể đặt validation trên input DTO rồi chuyển sang model ODM:
+In modern Spring applications, you can validate input DTOs before converting to ODM models:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -447,23 +447,23 @@ public record CreatePersonRequest(
 }
 ```
 
-Trong controller hoặc service, khi cơ chế Bean Validation được **cấu hình và thực sự gọi**, các trường `uid`, `commonName` và `surname` có thể được báo lỗi trước khi xây `PersonEntry`. Điều này có lợi hơn việc đợi LDAP server trả mã `65` vì người dùng nhận được thông báo tại đúng trường nhập liệu.
+In a controller or service, when Bean Validation is **configured and actually invoked**, `uid`, `commonName`, and `surname` can report errors before building `PersonEntry`. This is better than waiting for the LDAP server to return code `65`, since users receive field-specific messages.
 
-Tuy nhiên, các rule của DTO và rule của server vẫn có thể khác nhau:
+Still, DTO rules and server rules can diverge:
 
-- DTO có thể bắt buộc `mail` vì nghiệp vụ; LDAP schema lại cho phép không có `mail`.
-- Server có thể yêu cầu attribute do object class mở rộng mà DTO không biết.
-- `@NotBlank` không kiểm tra hết cú pháp DN, filter, ACL hay mọi constraint LDAP.
+- The DTO may require `mail` for business reasons, while the LDAP schema allows `mail` to be omitted.
+- The server may require attributes from extended object classes unknown to the DTO.
+- `@NotBlank` does not validate DN syntax, filters, ACLs, or all LDAP constraints.
 
-Đối với Spring sử dụng `javax.validation` ở phiên bản cũ, namespace annotation có thể khác `jakarta.validation`. Chọn đúng thư viện theo phiên bản ứng dụng; không trộn namespace một cách tùy tiện.
+For older Spring versions using `javax.validation`, annotation namespaces differ from `jakarta.validation`. Pick the library matching your application version; never mix namespaces arbitrarily.
 
-Một thiết kế hữu ích là: **request DTO validation → chuyển sang ODM model → domain validation theo thao tác → gọi `LdapTemplate` → xử lý kết quả/error LDAP**.
+A practical pipeline is: **request DTO validation → map to ODM model → operation-specific domain validation → call `LdapTemplate` → handle LDAP result/errors**.
 
-## 10. Kiểm thử trường hợp thiếu attribute bắt buộc
+## 10. Testing Missing Required Attributes
 
-### 10.1. Unit test cho validation trước khi gọi server
+### 10.1. Unit Testing Pre-Server Validation
 
-Logic validation như `PersonEntryValidator` có thể được kiểm thử mà không cần LDAP server. Ví dụ minh họa JUnit 5:
+Validation logic like `PersonEntryValidator` can be unit-tested without an LDAP server. JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -481,7 +481,7 @@ class PersonEntryValidatorTest {
                         .build());
         person.setUid("an");
         person.setCommonName("An Nguyen");
-        // person.setSurname(...) cố tình bỏ qua
+        // person.setSurname(...) intentionally omitted
 
         assertThrows(
                 IllegalArgumentException.class,
@@ -490,70 +490,69 @@ class PersonEntryValidatorTest {
 }
 ```
 
-Test này chứng minh **ứng dụng phát hiện dữ liệu thiếu trước khi gọi LDAP**. Nó không khẳng định schema server nào đang được áp dụng, cũng không xác minh ODM thực sự gửi những attribute nào.
+This test proves **the application detects missing data before calling LDAP**. It does not assert which server schema is active, nor verify which attributes ODM actually sends.
 
-### 10.2. Integration test với directory thử nghiệm
+### 10.2. Integration Testing with a Test Directory
 
-Để xác nhận toàn bộ đường đi ODM, tạo môi trường LDAP kiểm thử có object class `inetOrgPerson` và nhánh `ou=people`, sau đó thực hiện các tình huống:
+To verify the full ODM path, set up an LDAP test environment with `inetOrgPerson` and an `ou=people` branch, then exercise these cases:
 
-| Tình huống kiểm thử | Kết quả mong đợi |
+| Test Scenario | Expected Outcome |
 | --- | --- |
-| `cn`, `sn`, `uid` hợp lệ; có hoặc không có `mail` | Tạo entry theo schema và chính sách ứng dụng |
-| Không đặt `cn` hoặc `sn` khi dùng `create` trực tiếp | Server áp dụng schema chuẩn từ chối |
-| Thiếu `cn` hoặc `sn` qua service có validator | Ứng dụng từ chối trước khi gọi LDAP |
-| Thiếu email trong nghiệp vụ cho phép | Tạo được entry nếu các constraint khác hợp lệ |
-| Cập nhật chỉ `mail` qua `DirContextOperations` | `cn` và `sn` vẫn được giữ nguyên |
-| Cố gắng xóa `sn` từ entry `inetOrgPerson` | Server có schema chuẩn từ chối |
-| Đọc bằng tài khoản hạn chế | Ứng dụng xử lý đúng trường bị ẩn và lỗi quyền |
-| Tạo với DN trùng | Xử lý lỗi tồn tại entry một cách rõ ràng |
+| Valid `cn`, `sn`, `uid`; with or without `mail` | Entry created per schema and application policy |
+| `cn` or `sn` omitted when calling `create` directly | Standard-schema server rejects |
+| `cn` or `sn` missing via validating service | Application rejects before calling LDAP |
+| Missing email when business allows | Entry created if other constraints pass |
+| Update only `mail` via `DirContextOperations` | `cn` and `sn` remain intact |
+| Attempt removing `sn` from `inetOrgPerson` entry | Standard-schema server rejects |
+| Read with restricted account | Application handles hidden fields and permission errors properly |
+| Create with duplicate DN | Existing-entry error handled clearly |
 
-Dùng DN riêng cho test và dọn dữ liệu trong phạm vi được cấp quyền. Khi kiểm tra thao tác ghi, hãy **đọc lại entry từ LDAP server** để đối chiếu thay vì chỉ nhìn object Java trong bộ nhớ.
+Use dedicated test DNs and clean up data within authorized boundaries. When testing writes, **read the entry back from the LDAP server** to verify rather than trusting the in-memory Java object alone.
 
-## 11. Các lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-### Chỉ tin rằng annotation đã bảo đảm schema
+### Assuming Annotations Alone Enforce Schema
 
-`@Attribute(name = "sn")` chỉ là ánh xạ tên; không có nghĩa giá trị `surname` luôn khác `null` hoặc luôn hợp lệ. Hãy tạo validator nghiệp vụ và tiếp tục xử lý lỗi của server.
+`@Attribute(name = "sn")` is merely a name mapping; it does not mean `surname` is always non-null or valid. Build business validators and continue handling server errors.
 
-### Dùng cùng một model cho create, patch và API response
+### Using the Same Model for Create, Patch, and API Response
 
-Ba thao tác có quy tắc dữ liệu khác nhau. `CreatePersonRequest` có thể yêu cầu `cn`, `sn`; `UpdateEmailRequest` chỉ cần `mail`; `PersonEntry` mô tả entry LDAP; `PersonView` là DTO trả ra. Tách trách nhiệm giúp tránh gửi object thiếu field vào `update`.
+The three operations have different data contracts. `CreatePersonRequest` may require `cn`, `sn`; `UpdateEmailRequest` only needs `mail`; `PersonEntry` models the LDAP entry; `PersonView` is the response DTO. Separating responsibilities prevents passing partial objects to `update`.
 
-### “Chữa” lỗi thiếu `sn` bằng một giá trị giả
+### "Fixing" Missing `sn` with a Placeholder Value
 
-Điền `sn = "-"` hoặc `sn = "unknown"` có thể giúp qua một số kiểm tra cú pháp, nhưng tạo dữ liệu không chính xác và gây vấn đề tìm kiếm hoặc đồng bộ. Nên yêu cầu thông tin thực hoặc có chính sách dữ liệu thiếu được tổ chức phê duyệt rõ ràng.
+Filling in `sn = "-"` or `sn = "unknown"` might pass basic checks, yet introduces inaccurate data and causes search or synchronization issues. Request real data or follow an organization-approved missing-data policy.
 
-### Giả định `null` luôn có nghĩa xóa attribute
+### Assuming `null` Always Means Delete Attribute
 
-Với update, `null` trên domain object có thể do form không gửi, do projection chỉ chọn vài attribute, do ACL hoặc do thực sự muốn xóa. Hãy mô hình hóa ý nghĩa thao tác rõ ràng, nhất là với attribute `MUST`.
+During updates, `null` on a domain object could stem from an omitted form field, a narrow projection, an ACL, or an actual removal intent. Model operational intent explicitly, especially for `MUST` attributes.
 
-### Chỉ bắt một exception chung rồi trả thông báo “thiếu field”
+### Catching a Generic Exception and Returning "Missing Field"
 
-Lỗi ghi LDAP có thể đến từ schema, ACL, DN, trùng entry, kết nối hoặc TLS. Quy trình xử lý lỗi nên dựa vào mã và ngữ cảnh thực tế, đồng thời tránh làm lộ dữ liệu nhạy cảm.
+LDAP write errors can stem from schema, ACLs, DNs, duplicate entries, connectivity, or TLS. Error handling should inspect actual codes and context while avoiding exposing sensitive data.
 
-## 12. Quy trình khuyến nghị trước khi vận hành
+## 12. Recommended Pre-Production Workflow
 
-1. Xác định object class và các `MUST`/`MAY` theo schema thật của server.
-2. Khai báo model ODM với `@Entry`, `@Id`, `@Attribute` phù hợp; chọn rõ quy ước DN tương đối với `ContextSource`.
-3. Dùng DTO riêng cho create và patch; kiểm tra đầy đủ trường bắt buộc của từng thao tác.
-4. Ở service, validate domain object trước `LdapTemplate.create` hoặc thao tác cập nhật.
-5. Khi cập nhật một phần, đọc đủ dữ liệu hoặc sửa attribute có chủ đích; không suy diễn ý nghĩa `null`.
-6. Gọi LDAP với tài khoản có ACL phù hợp, kết nối TLS/LDAPS và cơ chế xử lý exception rõ ràng.
-7. Kiểm thử thiếu `cn`, `sn`, trường tùy chọn và dữ liệu bị ẩn bởi ACL; sau ghi phải đọc lại từ server để xác nhận.
+1. Identify object classes and `MUST`/`MAY` attributes from the real server schema.
+2. Declare the ODM model with appropriate `@Entry`, `@Id`, and `@Attribute`; choose a clear DN convention relative to `ContextSource`.
+3. Use separate DTOs for create and patch; validate all required fields per operation.
+4. In the service layer, validate the domain object before `LdapTemplate.create` or update operations.
+5. For partial updates, load complete data or modify attributes deliberately; never infer `null` semantics blindly.
+6. Call LDAP with an appropriately ACL-scoped account, TLS/LDAPS, and clear exception handling.
+7. Test missing `cn`, `sn`, optional fields, and ACL-hidden fields; read back from the server after writes to confirm.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao `@Attribute(name = "sn")` không đủ để bảo đảm một `PersonEntry` có thể ghi bằng `create`?
-2. Với object class `inetOrgPerson` tiêu chuẩn, `cn` và `sn` bắt buộc vì lý do nào?
-3. `uid` có thể là attribute không bắt buộc của schema nhưng lại cần có trong ví dụ này vì sao?
-4. Khi một object ODM đọc từ LDAP có `surname == null`, cần phân biệt những nguyên nhân nào trước khi kết luận entry thiếu `sn`?
-5. Vì sao không nên dựng một `PersonEntry` mới chỉ có `dn` và `mail` rồi gọi `update` mà không kiểm tra?
-6. Mã lỗi LDAP `65` có luôn chứng minh thiếu `sn` không? Cần đối chiếu những thông tin nào?
-7. Có thể kết hợp Bean Validation, validation nghiệp vụ và kiểm tra schema trên LDAP server như thế nào?
+1. Why is `@Attribute(name = "sn")` insufficient to guarantee a `PersonEntry` can be persisted via `create`?
+2. Under standard `inetOrgPerson`, why are `cn` and `sn` mandatory?
+3. Why might `uid` be optional in schema yet required in this lesson's example?
+4. When an ODM object read from LDAP has `surname == null`, what causes must you distinguish before concluding the entry lacks `sn`?
+5. Why should you not construct a new `PersonEntry` with only `dn` and `mail` and call `update` without checking?
+6. Does LDAP error code `65` always prove `sn` is missing? What details should you cross-check?
+7. How can Bean Validation, business validation, and LDAP server schema checks work together?
 
-## 14. Kết luận
+## 14. Conclusion
 
-Trong **Spring LDAP ODM**, domain object thiếu attribute bắt buộc là vấn đề giao nhau giữa **model Java**, **quy tắc nghiệp vụ** và **LDAP schema**. Phương thức `create` hoặc `update` không biến object thiếu dữ liệu thành entry hợp lệ: khi yêu cầu vi phạm schema, server có quyền từ chối.
+In **Spring LDAP ODM**, domain objects missing required attributes sit at the intersection of **Java models**, **business rules**, and **LDAP schema**. Calling `create` or `update` does not turn an incomplete object into a valid entry: when a request violates schema, the server will reject it.
 
-Cách giải quyết bền vững là xác định `MUST` từ object class, validate trước khi ghi, phân biệt object đầy đủ với patch, kiểm soát thay đổi attribute và xử lý đúng lỗi LDAP. Với ví dụ `inetOrgPerson` tiêu chuẩn, hãy đặc biệt chú ý `cn` và `sn`, đồng thời nhớ rằng `uid`, `mail` và các ràng buộc khác còn phụ thuộc quy ước DN cùng chính sách ứng dụng.
-
+The sustainable solution is identifying `MUST` attributes from object classes, validating prior to writes, separating full objects from patches, controlling attribute changes, and handling LDAP errors properly. With standard `inetOrgPerson`, pay close attention to `cn` and `sn`, while remembering that `uid`, `mail`, and other constraints also depend on DN conventions and application policies.

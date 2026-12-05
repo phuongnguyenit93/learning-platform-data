@@ -1,35 +1,35 @@
-# Không có metric do thiếu registry hoặc auto-configuration
+# Missing Metrics Due to Missing Registry or Auto-Configuration
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG or tool-calling flow testing; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lỗi thiếu MeterRegistry, thiếu ObservationRegistry, thiếu observation handler và thiếu exporter/Actuator endpoint.
-2. Hiểu vai trò của Spring Boot auto-configuration và điều kiện classpath/bean/property khiến metrics không được tạo.
-3. Xác minh Spring AI VectorStore có phát Observation và Observation đó có được chuyển thành meter hay không.
-4. Kiểm tra dependencies, active profile, property, bean overrides và cấu hình registry theo đúng phiên bản.
-5. Dùng Actuator, Prometheus và một phép đo thử để xác định dữ liệu mất ở tầng nào.
-6. Viết kiểm thử để phát hiện hồi quy khi nâng Spring Boot, Spring AI, Micrometer hoặc thay đổi auto-configuration.
+1. Distinguish between errors caused by a missing MeterRegistry, a missing ObservationRegistry, a missing observation handler, and a missing exporter/Actuator endpoint.
+2. Understand the role of Spring Boot auto-configuration and the classpath/bean/property conditions that prevent metrics from being created.
+3. Verify whether Spring AI VectorStore emits an Observation and whether that Observation is converted into a meter.
+4. Check dependencies, active profiles, properties, bean overrides, and registry configuration according to the exact version.
+5. Use Actuator, Prometheus, and a controlled probe to identify which layer is dropping data.
+6. Write tests to detect regressions when upgrading Spring Boot, Spring AI, Micrometer, or changing auto-configuration.
 
-## 1. Triệu chứng: ứng dụng chạy nhưng không thấy metric
+## 1. Symptom: The Application Runs, but No Metrics Appear
 
-Một ứng dụng Spring AI gọi VectorStore thành công. Log không có exception, câu trả lời RAG vẫn đúng, nhưng dashboard không xuất hiện metric truy vấn vector. Có thể đang xảy ra một trong nhiều tình huống:
+A Spring AI application calls VectorStore successfully. The logs show no exceptions and the RAG answers are still correct, yet no vector query metrics appear on the dashboard. One of several situations may be occurring:
 
-- Code chưa phát Observation.
-- Spring AI adapter đang dùng không instrument operation đó hoặc instrumentation bị tắt.
-- Observation được tạo nhưng ObservationRegistry không có handler chuyển Observation thành meter.
-- Không có MeterRegistry phù hợp để nhận meter.
-- Meter đã có trong registry nhưng không có exporter hoặc endpoint scrape.
-- Actuator endpoint tồn tại nhưng không được expose, bị security chặn hoặc Prometheus scrape nhầm target.
-- Metric có tên/tag khác dự kiến, bị filter hoặc nằm trong profile khác.
-- Operation chưa chạy trong cửa sổ quan sát, hoặc dữ liệu bị sampling/aggregation che khuất.
+- The code has not emitted an Observation.
+- The Spring AI adapter in use does not instrument that operation, or instrumentation is disabled.
+- An Observation is created, but ObservationRegistry has no handler to convert the Observation into a meter.
+- There is no suitable MeterRegistry to receive the meter.
+- The meter exists in the registry, but there is no exporter or scrape endpoint.
+- The Actuator endpoint exists, but is not exposed, is blocked by security, or Prometheus is scraping the wrong target.
+- The metric has a different name or tag than expected, is filtered out, or belongs to a different profile.
+- The operation has not run within the observation window, or data is obscured by sampling/aggregation.
 
-**Không có metric trên dashboard chưa chứng minh rằng VectorStore không phát telemetry.** Cần kiểm tra từng chặng từ code đến backend.
+**The absence of metrics on a dashboard does not prove that VectorStore is not emitting telemetry.** You must inspect every hop from code to backend.
 
-### 1.1. Bản đồ đường đi của metric
+### 1.1. Metric Path Map
 
 ~~~mermaid
 flowchart TD
@@ -49,50 +49,50 @@ flowchart TD
   G -.-> P["Endpoint hidden or protected"]
 ~~~
 
-Mỗi thành phần có trách nhiệm riêng. Một ứng dụng có thể có trace nhưng không có metric, hoặc có metric trong process nhưng chưa export được. Việc cài một tracing exporter không tự động chứng minh rằng MeterRegistry và metrics exporter cũng đã được cấu hình.
+Each component has its own responsibility. An application can have traces without metrics, or have metrics in-process without exporting them. Installing a tracing exporter does not automatically prove that MeterRegistry and a metrics exporter are also configured.
 
-### 1.2. Bốn thành phần không thể thay thế cho nhau
+### 1.2. Four Irreplaceable Components
 
-| Thành phần | Vai trò | Dấu hiệu khi thiếu |
+| Component | Role | Sign When Missing |
 |---|---|---|
-| **ObservationRegistry** | Nhận và điều phối Observation do Spring AI/application phát ra | Observation không được ghi nhận qua registry dự kiến |
-| **ObservationHandler** | Xử lý lifecycle Observation; meter handler chuyển Observation thành meter, tracing handler tạo span | Có Observation nhưng không có meter hoặc trace tương ứng |
-| **MeterRegistry** | Lưu trữ meter/counter/timer trong process | Không có nơi nhận các phép đo metric |
-| **Exporter / Actuator endpoint** | Công bố dữ liệu ra hệ thống bên ngoài hoặc endpoint scrape | Meter có thể tồn tại trong process nhưng dashboard không thấy |
+| **ObservationRegistry** | Receives and coordinates Observations emitted by Spring AI/application | Observations are not recorded through the expected registry |
+| **ObservationHandler** | Handles Observation lifecycle; meter handler converts Observations into meters, tracing handler creates spans | Observations exist, but no corresponding meters or traces |
+| **MeterRegistry** | Stores meters/counters/timers in-process | Nowhere to receive metric measurements |
+| **Exporter / Actuator endpoint** | Publishes data to external systems or a scrape endpoint | Meters may exist in-process, but nothing appears on the dashboard |
 
-Một ObservationRegistry không phải là MeterRegistry. Tương tự, MeterRegistry không tự động bảo đảm mọi Observation đều được chuyển thành Timer/Counter; cần có handler phù hợp.
+An ObservationRegistry is not a MeterRegistry. Likewise, a MeterRegistry does not automatically guarantee every Observation is converted into a Timer/Counter; a suitable handler is required.
 
-## 2. Hiểu cơ chế Spring Boot auto-configuration
+## 2. Understanding Spring Boot Auto-Configuration
 
-Spring Boot cấu hình nhiều thành phần dựa trên classpath, property, environment và các bean đã tồn tại. Auto-configuration thường dùng điều kiện như:
+Spring Boot configures many components based on classpath, properties, environment, and existing beans. Auto-configuration commonly uses conditions such as:
 
-- Có hoặc không có một class trên classpath.
-- Có hoặc không có bean cùng kiểu.
-- Property có giá trị bật/tắt.
-- Ứng dụng đang chạy trong context/profile phù hợp.
-- Auto-configuration chưa bị exclude hoặc thay thế.
+- Presence or absence of a class on the classpath.
+- Presence or absence of a bean of the same type.
+- Whether a property is enabled or disabled.
+- Whether the application is running in a matching context/profile.
+- Whether auto-configuration has not been excluded or replaced.
 
-Vì vậy, cùng một source code nhưng hai deployment có dependency hoặc profile khác nhau có thể tạo ra hệ thống metrics khác nhau.
+Therefore, with the exact same source code, two deployments with different dependencies or profiles can produce different metrics setups.
 
-### 2.1. Dependency cần kiểm tra
+### 2.1. Dependencies to Check
 
-Trong một ứng dụng Spring Boot, những nhóm dependency thường liên quan:
+In a Spring Boot application, the commonly involved dependency groups are:
 
-| Dependency / nhóm | Mục đích |
+| Dependency / Group | Purpose |
 |---|---|
-| Spring Boot Actuator | Cung cấp management endpoints và tích hợp metrics |
-| Micrometer Observation | API ObservationRegistry và Observation |
-| Micrometer Core | MeterRegistry, Timer, Counter và các meter primitives |
-| Micrometer registry implementation | Export metrics sang Prometheus hoặc backend tương ứng |
-| Spring AI VectorStore starter/adapter | Cung cấp VectorStore implementation và tích hợp quan sát theo phiên bản |
-| JDBC / datasource instrumentation (nếu dùng) | Quan sát client/database operations ở tầng JDBC |
-| Tracing bridge/exporter (nếu cần trace) | Chuyển Observation thành spans và export trace |
+| Spring Boot Actuator | Provides management endpoints and metrics integration |
+| Micrometer Observation | ObservationRegistry and Observation APIs |
+| Micrometer Core | MeterRegistry, Timer, Counter, and meter primitives |
+| Micrometer registry implementation | Exports metrics to Prometheus or the corresponding backend |
+| Spring AI VectorStore starter/adapter | Provides the VectorStore implementation and version-specific observability integration |
+| JDBC / datasource instrumentation (if used) | Observes client/database operations at the JDBC layer |
+| Tracing bridge/exporter (if traces are needed) | Converts Observations into spans and exports traces |
 
-Trong Spring Boot starter thông thường, một phần Micrometer dependencies có thể đã được kéo bắc cầu. Không nên thêm nhiều phiên bản Micrometer thủ công để sửa lỗi. Hãy dùng Spring Boot dependency management và Spring AI BOM tương thích, rồi kiểm tra dependency tree khi có xung đột.
+In a typical Spring Boot starter setup, part of the Micrometer dependencies may already be pulled in transitively. Do not manually add multiple Micrometer versions to fix errors. Use Spring Boot dependency management and a compatible Spring AI BOM, then inspect the dependency tree when conflicts occur.
 
-### 2.2. Ví dụ Maven
+### 2.2. Maven Example
 
-Ví dụ tối giản cho ứng dụng Spring Boot dùng Actuator và Prometheus:
+Minimal example for a Spring Boot application using Actuator and Prometheus:
 
 ~~~xml
 <dependencies>
@@ -107,79 +107,79 @@ Ví dụ tối giản cho ứng dụng Spring Boot dùng Actuator và Prometheus
         <scope>runtime</scope>
     </dependency>
 
-    <!-- Spring AI VectorStore starter/adapter của dự án -->
+    <!-- Project's Spring AI VectorStore starter/adapter -->
 </dependencies>
 ~~~
 
-Đoạn trên chỉ minh họa các dependency liên quan đến Actuator và Prometheus; phải giữ đúng starter VectorStore và dependency management đang dùng trong dự án. Tên starter Spring AI phụ thuộc backend, không có một artifact VectorStore chung cho mọi nhà cung cấp.
+The snippet above only illustrates dependencies related to Actuator and Prometheus; you must keep the exact VectorStore starter and dependency management used in your project. The Spring AI starter name depends on the backend—there is no single generic VectorStore artifact for all providers.
 
-### 2.3. Ví dụ Gradle
+### 2.3. Gradle Example
 
 ~~~kotlin
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-actuator")
     runtimeOnly("io.micrometer:micrometer-registry-prometheus")
 
-    // Thêm Spring AI VectorStore starter/adapter của backend đang sử dụng.
+    // Add the Spring AI VectorStore starter/adapter for the backend in use.
 }
 ~~~
 
-Không pin phiên bản micrometer-core, micrometer-observation và registry riêng lẻ nếu Spring Boot BOM đã quản lý chúng, trừ khi có lý do tương thích được xác minh. Một registry version lệch với Micrometer Core có thể gây lỗi khởi tạo, NoSuchMethodError hoặc auto-configuration không hoạt động như mong đợi.
+Do not pin `micrometer-core`, `micrometer-observation`, and registry versions individually if the Spring Boot BOM already manages them, unless there is a verified compatibility reason. A registry version misaligned with Micrometer Core can cause initialization failures, `NoSuchMethodError`, or auto-configuration not behaving as expected.
 
-### 2.4. Kiểm tra dependency tree
+### 2.4. Inspecting the Dependency Tree
 
-Với Maven:
+With Maven:
 
 ~~~bash
 mvn dependency:tree
 ~~~
 
-Có thể lọc theo Micrometer/Actuator bằng plugin hoặc pipe phù hợp với shell đang dùng. Với Gradle:
+You can filter for Micrometer/Actuator using a plugin or pipe appropriate for your shell. With Gradle:
 
 ~~~bash
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Kiểm tra:
+Check:
 
-- Có spring-boot-starter-actuator nếu cần management endpoints.
-- Có Micrometer Core/Observation tương thích.
-- Có registry implementation nếu cần export metrics ra Prometheus hoặc backend cụ thể.
-- Có đúng Spring AI VectorStore adapter.
-- Không có nhiều phiên bản Micrometer khác nhau bị kéo vào runtime.
-- Dependency không chỉ nằm trong test scope khi ứng dụng production cần nó.
+- `spring-boot-starter-actuator` is present if management endpoints are needed.
+- Compatible Micrometer Core/Observation are present.
+- A registry implementation is present if metrics need to be exported to Prometheus or a specific backend.
+- The right Spring AI VectorStore adapter is present.
+- Multiple different Micrometer versions are not pulled into runtime.
+- The dependency is not only in `test` scope when the production application needs it.
 
-## 3. Phân biệt ObservationRegistry với MeterRegistry
+## 3. Distinguishing ObservationRegistry from MeterRegistry
 
-Đây là nguyên nhân dễ gây nhầm lẫn nhất.
+This is the most common source of confusion.
 
-### 3.1. ObservationRegistry điều phối sự kiện
+### 3.1. ObservationRegistry Coordinates Events
 
-Spring AI phát Observation quanh một hoạt động như query VectorStore. Observation chứa lifecycle và context, ví dụ:
+Spring AI emits an Observation around an operation such as a VectorStore query. An Observation contains lifecycle and context, for example:
 
 - Operation name.
 - Low-cardinality key values.
 - High-cardinality key values.
-- Start/stop và error.
+- Start/stop and error.
 
-Observation chỉ trở thành metric khi có handler phù hợp xử lý nó.
+An Observation only becomes a metric when a suitable handler processes it.
 
-### 3.2. MeterRegistry lưu meter
+### 3.2. MeterRegistry Stores Meters
 
-MeterRegistry giữ các meter như:
+MeterRegistry holds meters such as:
 
-- Counter: số lần một sự kiện xảy ra.
-- Timer: số phép đo và tổng thời gian, có thể thêm histogram.
-- DistributionSummary: phân phối giá trị như số document trả về.
-- Gauge: giá trị quan sát tại một thời điểm.
+- Counter: number of times an event occurs.
+- Timer: measurement count and total duration, optionally with a histogram.
+- DistributionSummary: distribution of values such as number of documents returned.
+- Gauge: observed value at a point in time.
 
-Một custom counter có thể được đăng ký trực tiếp vào MeterRegistry mà không đi qua ObservationRegistry.
+A custom counter can be registered directly with MeterRegistry without going through ObservationRegistry.
 
-### 3.3. MeterObservationHandler nối hai hệ thống
+### 3.3. MeterObservationHandler Connects the Two Systems
 
-Trong Micrometer, handler cho meter có thể chuyển Observation lifecycle thành meter. Spring Boot auto-configuration thường thiết lập các thành phần này khi điều kiện phù hợp. Nếu ứng dụng tự tạo ObservationRegistry hoặc thay thế cấu hình metrics, cần kiểm tra handler đã được đăng ký chưa.
+In Micrometer, a meter handler can translate Observation lifecycles into meters. Spring Boot auto-configuration normally sets up these components when conditions match. If the application creates its own ObservationRegistry or replaces metrics configuration, verify whether the handler has been registered.
 
-Một trường hợp dễ mắc:
+An easy mistake to make:
 
 ~~~java
 @Bean
@@ -188,13 +188,13 @@ ObservationRegistry observationRegistry() {
 }
 ~~~
 
-Bean tùy chỉnh có thể khiến auto-configuration mặc định lùi lại theo điều kiện ConditionalOnMissingBean. Registry mới tạo ở đây không tự có toàn bộ handler mà Spring Boot đã cấu hình cho ứng dụng. Kết quả có thể là code vẫn gọi Observation nhưng không có meter handler hoặc tracing handler.
+A custom bean can cause default auto-configuration to back off due to a `ConditionalOnMissingBean` condition. The newly created registry here does not automatically include all handlers that Spring Boot configures for the application. As a result, code may still invoke Observations while having no meter handler or tracing handler.
 
-**Trong ứng dụng Spring Boot, ưu tiên dùng ObservationRegistry do Boot cung cấp.** Chỉ tự tạo registry khi thật sự cần một registry độc lập và chủ động cấu hình tất cả handler cần thiết.
+**In a Spring Boot application, prefer using the ObservationRegistry provided by Boot.** Only create a registry yourself when you genuinely need an independent registry and proactively configure all required handlers.
 
-### 3.4. Ví dụ standalone có MeterObservationHandler
+### 3.4. Standalone Example with MeterObservationHandler
 
-Nếu chạy Micrometer ngoài Spring Boot, có thể kết nối registry và meter handler tường minh:
+If running Micrometer outside Spring Boot, you can wire the registry and meter handler explicitly:
 
 ~~~java
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -215,83 +215,83 @@ public class ObservationMeterProbe {
                         "app.telemetry.observation.probe", observations)
                 .lowCardinalityKeyValue("outcome", "success")
                 .observe(() -> {
-                    // Công việc thử nghiệm.
+                    // Test work.
                 });
 
         var timer = meters.find(
                 "app.telemetry.observation.probe").timer();
         if (timer == null || timer.count() != 1) {
             throw new IllegalStateException(
-                    "Observation chưa được chuyển thành meter");
+                    "Observation was not converted into a meter");
         }
     }
 }
 ~~~
 
-Đây là ví dụ standalone để minh họa đường nối Observation → meter. Trong Spring Boot, không tạo thêm một registry riêng như trên chỉ để thay registry đang được auto-configure; dùng bean đã inject hoặc viết test context riêng.
+This is a standalone example to illustrate the Observation → meter wiring. In Spring Boot, do not create an additional separate registry like this just to replace the auto-configured registry; use the injected bean or write a dedicated test context.
 
-## 4. Xác minh Spring AI VectorStore có phát Observation
+## 4. Verifying Spring AI VectorStore Emits an Observation
 
-Spring AI có observation cho các operation VectorStore, thường có tên:
+Spring AI provides observations for VectorStore operations, typically named:
 
 ~~~text
 db.vector.client.operation
 ~~~
 
-Operation name có thể là query, add, delete hoặc operation được adapter hỗ trợ. Các thuộc tính có thể gồm backend system, operation name, collection/namespace và thông tin query tùy implementation/version.
+The operation name can be `query`, `add`, `delete`, or an operation supported by the adapter. Attributes may include backend system, operation name, collection/namespace, and query details depending on the implementation/version.
 
-### 4.1. Không phải mọi code path đều tạo cùng một observation
+### 4.1. Not Every Code Path Creates the Same Observation
 
-Kiểm tra các điểm sau:
+Check the following points:
 
-1. Ứng dụng thực sự gọi VectorStore của Spring AI hay gọi trực tiếp SDK của backend?
-2. Adapter đang dùng có hỗ trợ Observation trong đúng phiên bản không?
-3. Operation cụ thể có được instrument không? Query và batch/indexing có thể đi qua code path khác.
-4. Observation có bị tắt bởi property, custom configuration hoặc convention không?
-5. Ứng dụng có inject đúng ObservationRegistry do Spring quản lý không?
-6. Có meter handler nhận Observation không?
+1. Is the application actually calling Spring AI's VectorStore, or calling the backend's SDK directly?
+2. Does the adapter in use support Observation in that exact version?
+3. Is the specific operation instrumented? Query and batch/indexing may go through different code paths.
+4. Is Observation disabled by a property, custom configuration, or convention?
+5. Is the application injecting the Spring-managed ObservationRegistry?
+6. Is there a meter handler receiving the Observation?
 
-Nếu code gọi trực tiếp SDK của database, Spring AI VectorStore observation sẽ không tự xuất hiện quanh lời gọi đó. Khi đó cần instrumentation của SDK/JDBC hoặc tạo Observation nghiệp vụ tại service boundary.
+If the code calls the database SDK directly, Spring AI VectorStore observations will not appear around that call automatically. In that case, you need SDK/JDBC instrumentation or a business Observation at the service boundary.
 
-### 4.2. Thử operation tối thiểu
+### 4.2. Try a Minimal Operation
 
-Thực hiện một thao tác query thực tế trong môi trường thử nghiệm:
+Run an actual query operation in a test environment:
 
 ~~~java
 var request = SearchRequest.builder()
-        .query("Câu hỏi fixture không chứa dữ liệu thật")
+        .query("Fixture question containing no real data")
         .topK(3)
         .build();
 
 var documents = vectorStore.similaritySearch(request);
 ~~~
 
-Sau khi gọi, kiểm tra meter name và tags được export. Đừng giả định mọi phiên bản đều tạo chính xác cùng một tag set. Dùng endpoint metrics để khám phá meter thực tế.
+After calling it, check the exported meter name and tags. Do not assume every version produces the exact same tag set. Use the metrics endpoint to discover the actual meters.
 
-### 4.3. Tách lỗi quan sát với lỗi VectorStore
+### 4.3. Separating Observability Errors from VectorStore Errors
 
-| Kết quả | Ý nghĩa |
+| Result | Meaning |
 |---|---|
-| Query thành công, không có Observation | Có thể adapter không instrument hoặc Observation bị tắt |
-| Có Observation nhưng không có meter | Kiểm tra MeterObservationHandler và MeterRegistry |
-| Có meter trong registry nhưng endpoint không thấy | Kiểm tra exporter/Actuator exposure |
-| Endpoint thấy meter nhưng Prometheus không có | Kiểm tra scrape target, path, network và scrape errors |
-| Prometheus có series nhưng dashboard không thấy | Kiểm tra query, label filter, time range và datasource |
-| Query thất bại trước khi vào adapter | Không kỳ vọng có operation query hoàn tất; xem error path và instrumentation behavior |
+| Query succeeds, no Observation | The adapter may not instrument it or Observation is disabled |
+| Observation exists, no meter | Check MeterObservationHandler and MeterRegistry |
+| Meter exists in registry, not visible on endpoint | Check exporter/Actuator exposure |
+| Endpoint shows meter, not in Prometheus | Check scrape target, path, network, and scrape errors |
+| Prometheus has series, dashboard does not | Check query, label filters, time range, and datasource |
+| Query fails before entering adapter | Do not expect a completed query operation; inspect error path and instrumentation behavior |
 
-Một query rỗng nhưng hoàn tất vẫn có thể tạo meter. Số document bằng 0 không đồng nghĩa meter không tồn tại.
+An empty query that completes can still produce a meter. Zero returned documents does not mean the meter does not exist.
 
-## 5. Kiểm tra auto-configuration và bean thực tế
+## 5. Checking Auto-Configuration and Actual Beans
 
-### 5.1. Bật condition evaluation report
+### 5.1. Enable the Condition Evaluation Report
 
-Khởi động ứng dụng với debug condition report:
+Start the application with the debug condition report:
 
 ~~~bash
 java -jar app.jar --debug
 ~~~
 
-Tìm các auto-configuration liên quan:
+Look for relevant auto-configurations:
 
 - Metrics/Micrometer.
 - Actuator endpoints.
@@ -299,21 +299,21 @@ Tìm các auto-configuration liên quan:
 - Observation.
 - Datasource/pool metrics.
 
-Condition evaluation report cho biết auto-configuration nào match hoặc không match và điều kiện nào thất bại. Đây là cách tìm nguyên nhân khi bean không được tạo do thiếu classpath, property hoặc bean khác đã tồn tại.
+The condition evaluation report shows which auto-configurations matched or did not match and which condition failed. This is how you find the root cause when a bean is not created due to missing classpath classes, properties, or another existing bean.
 
-### 5.2. Kiểm tra endpoint conditions
+### 5.2. Check the Conditions Endpoint
 
-Nếu Actuator endpoint conditions được expose và quyền truy cập cho phép, có thể xem:
+If the Actuator `conditions` endpoint is exposed and permissions allow, you can view:
 
 ~~~text
 /actuator/conditions
 ~~~
 
-Endpoint này cung cấp thông tin condition report ở runtime. Không expose rộng rãi endpoint diagnostics trên production; giới hạn bằng network policy và Spring Security.
+This endpoint provides runtime condition report information. Do not expose diagnostics endpoints broadly in production; restrict them using network policy and Spring Security.
 
-### 5.3. Kiểm tra bean trong ApplicationContext
+### 5.3. Inspect Beans in the ApplicationContext
 
-Một diagnostic runner có thể xác nhận các bean quan trọng đã tồn tại:
+A diagnostic runner can confirm that key beans exist:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -347,17 +347,17 @@ class TelemetryBeanDiagnostics {
 }
 ~~~
 
-Đoạn này chỉ chẩn đoán sự tồn tại và loại bean. Nó chưa chứng minh handler đã được đăng ký hoặc exporter đang hoạt động. Không log toàn bộ bean graph hay cấu hình chứa secret vào log production.
+This snippet only diagnoses bean existence and types. It does not prove handlers are registered or the exporter is working. Do not log the entire bean graph or configurations containing secrets into production logs.
 
-Nếu inject MeterRegistry hoặc ObservationRegistry thất bại ngay khi khởi động, đó là dấu hiệu dependency/auto-configuration/bean definition cần được xử lý trước khi kiểm tra metric name.
+If injecting MeterRegistry or ObservationRegistry fails right at startup, that is a sign of a dependency/auto-configuration/bean definition issue that must be resolved before checking metric names.
 
-## 6. Cấu hình Actuator và Prometheus
+## 6. Configuring Actuator and Prometheus
 
-Có MeterRegistry trong process không đồng nghĩa endpoint HTTP đã công bố meter.
+Having a MeterRegistry in-process does not mean an HTTP endpoint publishes the meters.
 
-### 6.1. Expose metrics endpoint
+### 6.1. Expose Metrics Endpoints
 
-Ví dụ cấu hình Actuator:
+Example Actuator configuration:
 
 ~~~yaml
 management:
@@ -371,108 +371,108 @@ management:
           - prometheus
 ~~~
 
-Danh sách endpoint expose phải phù hợp chính sách bảo mật. Không expose tất cả endpoints chỉ để debug. Nếu endpoint bị security filter, reverse proxy hoặc network policy chặn, request scrape có thể nhận 401/403/404 dù MeterRegistry vẫn hoạt động.
+The exposed endpoint list must comply with security policy. Do not expose all endpoints just for debugging. If an endpoint is blocked by a security filter, reverse proxy, or network policy, scrape requests can receive 401/403/404 even while MeterRegistry is still working.
 
-### 6.2. Kiểm tra metrics endpoint
+### 6.2. Check the Metrics Endpoint
 
-Mở:
+Open:
 
 ~~~text
 GET /actuator/metrics
 ~~~
 
-Endpoint thường liệt kê tên meter hiện có. Sau đó truy vấn một meter cụ thể:
+The endpoint typically lists existing meter names. Then query a specific meter:
 
 ~~~text
 GET /actuator/metrics/db.vector.client.operation
 ~~~
 
-Tên thực tế phụ thuộc convention và version. Nếu meter name có ký tự đặc biệt hoặc exporter chuẩn hóa tên, dùng tên được endpoint liệt kê thay vì tự đoán.
+The actual name depends on the convention and version. If a meter name has special characters or the exporter normalizes names, use the name listed by the endpoint instead of guessing.
 
-Endpoint metrics của Actuator là endpoint chẩn đoán, không phải giao thức scrape Prometheus. Nó có thể trả một snapshot/summary của meter trong process.
+The Actuator metrics endpoint is a diagnostic endpoint, not the Prometheus scrape protocol. It may return a snapshot/summary of in-process meters.
 
-### 6.3. Kiểm tra Prometheus endpoint
+### 6.3. Check the Prometheus Endpoint
 
-Khi đã thêm Prometheus registry implementation, kiểm tra:
+Once the Prometheus registry implementation has been added, check:
 
 ~~~text
 GET /actuator/prometheus
 ~~~
 
-Tìm metric liên quan đến VectorStore. Tên Micrometer có thể được chuẩn hóa thành dạng underscore trong Prometheus. Ví dụ observation name dạng dot có thể xuất thành một metric name khác theo naming convention/exporter.
+Search for metrics related to VectorStore. Micrometer names may be normalized into underscore format in Prometheus. For example, a dot-separated observation name may be exported as a different metric name depending on the naming convention/exporter.
 
-Nếu /actuator/metrics có meter nhưng /actuator/prometheus không có, kiểm tra:
+If `/actuator/metrics` has the meter but `/actuator/prometheus` does not, check:
 
-- Prometheus registry dependency có trên runtime classpath không?
-- Registry có được Spring Boot tạo và gắn vào composite registry không?
-- Exporter có bị disable bằng property không?
-- Meter có bị MeterFilter deny hoặc rename không?
-- Metric có bị lọc bởi cấu hình exporter hoặc naming convention không?
+- Is the Prometheus registry dependency on the runtime classpath?
+- Was the registry created by Spring Boot and attached to the composite registry?
+- Is the exporter disabled by a property?
+- Is the meter denied or renamed by a MeterFilter?
+- Is the metric filtered out by exporter configuration or naming convention?
 
-### 6.4. Kiểm tra Prometheus scrape
+### 6.4. Check Prometheus Scrape
 
-Trong Prometheus, xem trạng thái target và scrape error. Kiểm tra:
+In Prometheus, inspect target status and scrape errors. Check:
 
-- Target URL/host/port đúng.
-- Path là /actuator/prometheus.
-- Target đang UP.
-- HTTP status của scrape thành công.
-- Scrape interval và time range phù hợp.
-- Network/security cho phép Prometheus truy cập.
-- Không scrape nhầm instance hoặc môi trường.
+- Target URL/host/port are correct.
+- Path is `/actuator/prometheus`.
+- Target is UP.
+- Scrape HTTP status succeeds.
+- Scrape interval and time range are appropriate.
+- Network/security allows Prometheus access.
+- Not scraping the wrong instance or environment.
 
-Nếu endpoint trả metric đúng nhưng target DOWN, vấn đề nằm giữa Prometheus và ứng dụng, không phải Spring AI Observation.
+If the endpoint returns the right metrics but the target is DOWN, the problem lies between Prometheus and the application, not Spring AI Observation.
 
-## 7. Phân tích property, profile và cấu hình bị ghi đè
+## 7. Analyzing Properties, Profiles, and Overridden Configuration
 
-### 7.1. Kiểm tra cấu hình theo môi trường
+### 7.1. Check Environment-Specific Configuration
 
-Ứng dụng có thể có:
+An application may have:
 
-- application.yml
-- application-dev.yml
-- application-staging.yml
-- application-prod.yml
+- `application.yml`
+- `application-dev.yml`
+- `application-staging.yml`
+- `application-prod.yml`
 - Environment variables.
 - Command-line arguments.
-- Config server hoặc mounted config.
+- Config server or mounted config.
 
-Giá trị cuối cùng phụ thuộc precedence của Spring Boot configuration property sources. Đừng chỉ đọc file mặc định rồi kết luận property đang có hiệu lực.
+The final value depends on Spring Boot's configuration property source precedence. Do not read only the default file and conclude which property is in effect.
 
-Kiểm tra active profiles và giá trị property đã bind theo cách an toàn. Tránh in toàn bộ Environment vì có thể lộ credentials.
+Inspect active profiles and bound property values safely. Avoid printing the entire Environment because it may expose credentials.
 
-### 7.2. Property disable observation
+### 7.2. Properties That Disable Observation
 
-Một số component có property riêng để bật/tắt observations hoặc kiểm soát nội dung capture. Tên property và default có thể thay đổi theo Spring AI version. Hãy:
+Some components have dedicated properties to enable/disable observations or control content capture. Property names and defaults can change across Spring AI versions. You should:
 
-1. Đọc reference đúng phiên bản Spring AI trong dependency management.
-2. Tìm property có prefix của component đang điều tra.
-3. Kiểm tra profile/environment có override thành false không.
-4. Kiểm tra custom ObservationConvention/Filter có loại bỏ hoặc thay đổi data không.
-5. Thực hiện một operation test rồi quan sát span/meter thực tế.
+1. Read the reference documentation for the exact Spring AI version in dependency management.
+2. Search for properties with the prefix of the component under investigation.
+3. Check whether a profile/environment overrides it to `false`.
+4. Check whether a custom ObservationConvention/Filter drops or alters data.
+5. Execute a test operation and observe the actual span/meter.
 
-Không sao chép property từ một phiên bản Spring AI khác mà chưa xác minh. Đặc biệt, property tắt ghi nội dung response chỉ kiểm soát capture payload; nó không nhất thiết tắt hoặc bật toàn bộ metric.
+Do not copy properties from another Spring AI version without verifying. In particular, a property disabling response content logging only controls payload capture; it does not necessarily disable or enable all metrics.
 
-### 7.3. Custom bean làm auto-configuration lùi lại
+### 7.3. Custom Beans Causing Auto-Configuration to Back Off
 
-Các tình huống thường gặp:
+Common scenarios:
 
-- Tự khai báo ObservationRegistry nhưng không đăng ký meter/tracing handlers.
-- Tự khai báo MeterRegistry nhưng không gắn exporter mong muốn.
-- Tự tạo SimpleMeterRegistry trong production khiến metrics chỉ tồn tại trong memory.
-- Exclude một auto-configuration class để xử lý lỗi khác.
-- Dùng @TestConfiguration hoặc test slice thay thế registry.
-- Tạo nhiều ApplicationContext khiến code và endpoint đọc các registry khác nhau.
+- Declaring a custom `ObservationRegistry` without registering meter/tracing handlers.
+- Declaring a custom `MeterRegistry` without attaching the desired exporter.
+- Creating a `SimpleMeterRegistry` in production, leaving metrics in memory only.
+- Excluding an auto-configuration class to work around another error.
+- Using `@TestConfiguration` or a test slice that replaces the registry.
+- Creating multiple ApplicationContexts so application code and endpoints read different registries.
 
-Nếu có custom bean, kiểm tra condition report để biết auto-configuration nào đã back off. Chỉ xóa override khi đã xác định nó không còn cần thiết; có thể custom bean đang phục vụ một yêu cầu riêng của ứng dụng.
+If there is a custom bean, check the condition report to see which auto-configuration backed off. Only remove an override after confirming it is no longer needed; the custom bean may be serving a specific application requirement.
 
-## 8. Chẩn đoán bằng phép đo thử có kiểm soát
+## 8. Diagnosing with a Controlled Probe
 
-Một quy trình ngắn giúp phân biệt MeterRegistry với Observation path.
+A short procedure helps distinguish the MeterRegistry path from the Observation path.
 
-### 8.1. Probe trực tiếp MeterRegistry
+### 8.1. Probing MeterRegistry Directly
 
-Trong môi trường test/dev, đăng ký một counter và tăng một lần:
+In a test/dev environment, register a counter and increment it once:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -493,13 +493,13 @@ class MeterRegistryProbe {
 }
 ~~~
 
-Nếu meter probe xuất hiện trong /actuator/metrics hoặc exporter, MeterRegistry và đường export cơ bản đang hoạt động. Nếu bean inject được nhưng meter không xuất hiện, kiểm tra registry đang dùng, filter và endpoint.
+If the probe meter appears in `/actuator/metrics` or the exporter, MeterRegistry and the basic export path are working. If the bean can be injected but the meter does not appear, inspect the registry in use, filters, and endpoints.
 
-Chỉ dùng metric probe trong môi trường kiểm thử hoặc bỏ sau khi xác minh; tránh tạo metric rác trong production.
+Only use probe metrics in test environments or remove them after verification; avoid generating junk metrics in production.
 
-### 8.2. Probe Observation → meter
+### 8.2. Probing Observation → Meter
 
-Với ObservationRegistry được inject:
+With the injected ObservationRegistry:
 
 ~~~java
 import io.micrometer.observation.Observation;
@@ -517,40 +517,40 @@ class ObservationProbe {
                         "app.telemetry.observation.probe", observations)
                 .lowCardinalityKeyValue("probe", "startup")
                 .observe(() -> {
-                    // Không thực hiện I/O hoặc gọi model tại đây.
+                    // Do not perform I/O or call models here.
                 });
     }
 }
 ~~~
 
-Nếu counter probe xuất hiện nhưng Observation probe không tạo meter, tập trung kiểm tra ObservationRegistry và MeterObservationHandler. Nếu cả hai probe đều xuất hiện nhưng metric VectorStore không có, tập trung vào Spring AI adapter, property hoặc code path query.
+If the counter probe appears but the Observation probe does not create a meter, focus on inspecting ObservationRegistry and MeterObservationHandler. If both probes appear but VectorStore metrics are missing, focus on the Spring AI adapter, properties, or query code path.
 
-### 8.3. Không nhầm probe với bằng chứng của adapter
+### 8.3. Do Not Mistake a Probe for Proof of the Adapter
 
-Observation probe chỉ chứng minh registry/handler có thể chuyển một Observation tổng quát thành meter. Nó không chứng minh VectorStore adapter phát observation. Cần chạy một query qua đúng bean VectorStore và kiểm tra kết quả.
+The Observation probe only proves that the registry/handler can convert a generic Observation into a meter. It does not prove that the VectorStore adapter emits observations. You must run a query through the actual VectorStore bean and inspect the result.
 
-## 9. Bảng triệu chứng và nguyên nhân có khả năng
+## 9. Table of Symptoms and Likely Causes
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Bước xác minh |
+| Symptom | Causes to Check | Verification Step |
 |---|---|---|
-| Không inject được MeterRegistry | Thiếu Micrometer/Actuator hoặc cấu hình registry | Dependency tree, condition report |
-| Không inject được ObservationRegistry | Thiếu Observation integration hoặc custom config | Bean report, classpath, auto-config |
-| Có MeterRegistry nhưng không có meter nào | Chưa có operation, filter loại meter hoặc code không đăng ký | Counter probe, meter list |
-| Custom Counter có, Observation meter không có | Thiếu meter observation handler hoặc registry tùy chỉnh | Observation probe, handler config |
-| Observation probe có, VectorStore metric không có | Adapter không instrument, operation chưa chạy hoặc bị disable | Query thật, adapter/version, properties |
-| VectorStore metric có trong Actuator nhưng không có Prometheus | Thiếu registry exporter hoặc exporter config | Runtime dependency, /actuator/prometheus |
-| Prometheus endpoint có metric nhưng target DOWN | Scrape URL/network/security lỗi | Target status, HTTP scrape error |
-| Prometheus có series nhưng dashboard trống | Query/labels/time range/datasource sai | Explore raw series, label selectors |
-| Dev có metric, prod không có | Profile, env var, dependency packaging hoặc security khác | So sánh effective config và runtime classpath |
-| Chỉ thấy metric sau khi gọi query | Không có operation trong thời gian quan sát trước đó | Thực hiện fixture query có kiểm soát |
-| Timer count tăng nhưng p95 không có | Histogram/bucket chưa bật hoặc query sai tên series | Kiểm tra _bucket, registry config |
-| Meter bị mất sau nâng version | Convention, dependency alignment hoặc property thay đổi | Dependency diff, condition report, integration test |
+| Cannot inject MeterRegistry | Missing Micrometer/Actuator or registry configuration | Dependency tree, condition report |
+| Cannot inject ObservationRegistry | Missing Observation integration or custom config | Bean report, classpath, auto-config |
+| MeterRegistry exists, but no meters at all | No operations yet, filter drops meters, or code does not register | Counter probe, meter list |
+| Custom Counter exists, Observation meter does not | Missing meter observation handler or custom registry | Observation probe, handler config |
+| Observation probe exists, VectorStore metric does not | Adapter does not instrument, operation has not run, or disabled | Real query, adapter/version, properties |
+| VectorStore metric in Actuator, not in Prometheus | Missing registry exporter or exporter config | Runtime dependency, /actuator/prometheus |
+| Prometheus endpoint has metric, target is DOWN | Scrape URL/network/security error | Target status, HTTP scrape error |
+| Prometheus has series, dashboard is empty | Wrong query/labels/time range/datasource | Explore raw series, label selectors |
+| Dev has metrics, prod does not | Different profile, env var, dependency packaging, or security | Compare effective config and runtime classpath |
+| Metric only appears after running a query | No operation occurred in the previous observation window | Run a controlled fixture query |
+| Timer count increases, p95 is missing | Histogram/buckets not enabled or wrong series name queried | Check `_bucket`, registry config |
+| Meter disappears after version upgrade | Convention, dependency alignment, or property changed | Dependency diff, condition report, integration test |
 
-## 10. Kiểm thử trong Spring Boot
+## 10. Testing in Spring Boot
 
-### 10.1. Unit test MeterRegistry
+### 10.1. Unit Testing MeterRegistry
 
-Test một service custom có thể dùng SimpleMeterRegistry:
+Testing a custom service can use `SimpleMeterRegistry`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -576,11 +576,11 @@ class MeterRegistryTest {
 }
 ~~~
 
-Test này xác minh Micrometer counter hoạt động. Nó không xác minh Spring Boot auto-configuration, exporter hoặc Spring AI instrumentation.
+This test verifies that a Micrometer counter works. It does not verify Spring Boot auto-configuration, exporters, or Spring AI instrumentation.
 
-### 10.2. Unit test Observation handler
+### 10.2. Unit Testing the Observation Handler
 
-Test độc lập có thể kết nối handler:
+An isolated test can wire the handler:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -613,36 +613,36 @@ class ObservationToMeterTest {
 }
 ~~~
 
-Test này kiểm tra Micrometer Observation API và handler độc lập. Trong Spring Boot, integration test cần dùng context thực tế và kiểm tra registry/handlers do auto-configuration cung cấp.
+This test checks the Micrometer Observation API and handler in isolation. In Spring Boot, integration tests must use a real context and check the registries/handlers provided by auto-configuration.
 
-### 10.3. Integration test cho Spring AI adapter
+### 10.3. Integration Testing the Spring AI Adapter
 
-Một integration test đáng tin cậy nên:
+A reliable integration test should:
 
-1. Khởi động ApplicationContext với dependency và properties giống môi trường mục tiêu.
-2. Lấy VectorStore, ObservationRegistry và MeterRegistry từ context.
-3. Gọi query fixture qua đúng adapter.
-4. Xác minh operation hoàn tất hoặc phát lỗi theo fixture.
-5. Kiểm tra meter/observation xuất hiện với operation name tương ứng theo version.
-6. Kiểm tra tag set và privacy policy.
-7. Nếu dùng Prometheus, kiểm tra endpoint exporter có series tương ứng.
-8. Đảm bảo test không phụ thuộc dịch vụ ngoài nếu mục tiêu chỉ là kiểm tra auto-configuration; dùng test backend/stub phù hợp.
+1. Start an ApplicationContext with dependencies and properties matching the target environment.
+2. Obtain VectorStore, ObservationRegistry, and MeterRegistry from the context.
+3. Call a fixture query through the actual adapter.
+4. Verify the operation completes or emits an error according to the fixture.
+5. Check that the meter/observation appears with the version-appropriate operation name.
+6. Check the tag set and privacy policy.
+7. If using Prometheus, check that the exporter endpoint has the corresponding series.
+8. Ensure tests do not depend on external services if the goal is solely to verify auto-configuration; use an appropriate test backend/stub.
 
-Không chỉ assert rằng bean tồn tại. Một bean MeterRegistry rỗng không chứng minh observation pipeline đang hoạt động.
+Do not merely assert that the bean exists. An empty MeterRegistry bean does not prove the observation pipeline is working.
 
-## 11. Histogram và percentile: metric có nhưng p95 vẫn trống
+## 11. Histograms and Percentiles: Metrics Exist, Yet p95 Remains Empty
 
-Một trường hợp phổ biến là endpoint có timer count/sum nhưng PromQL histogram_quantile không trả kết quả.
+A common case is that the endpoint has timer count/sum, yet PromQL `histogram_quantile` returns no results.
 
-Nguyên nhân thường gặp:
+Common causes:
 
-- Histogram chưa được bật cho meter.
-- Prometheus registry không export bucket.
-- Dashboard dùng sai tên metric hoặc label.
-- Time window không có đủ samples.
-- MeterFilter hoặc exporter đã loại bucket series.
+- Histogram is not enabled for the meter.
+- Prometheus registry does not export buckets.
+- Dashboard uses the wrong metric name or labels.
+- Time window does not have enough samples.
+- A MeterFilter or exporter dropped the bucket series.
 
-Ví dụ PromQL khi bucket được export:
+PromQL example when buckets are exported:
 
 ~~~promql
 histogram_quantile(
@@ -655,127 +655,127 @@ histogram_quantile(
 )
 ~~~
 
-Nếu chỉ có _count, _sum và _max, chưa thể tính p95 từ các series đó. _max không phải p95. Hãy kiểm tra histogram configuration theo phiên bản Spring Boot/Micrometer và xác minh series _bucket thực tế trước khi sửa dashboard.
+If only `_count`, `_sum`, and `_max` exist, p95 cannot be computed from those series. `_max` is not p95. Check the histogram configuration for your Spring Boot/Micrometer version and verify actual `_bucket` series before modifying the dashboard.
 
-## 12. Runbook xử lý sự cố
+## 12. Troubleshooting Runbook
 
-Thực hiện theo thứ tự để tìm đúng tầng bị đứt:
+Follow these steps in order to find the exact broken layer:
 
-1. **Xác nhận operation:** gọi một VectorStore query fixture và xác minh code path thực sự được chạy.
-2. **Kiểm tra dependency:** xác minh Actuator, Micrometer, registry exporter và Spring AI adapter có mặt ở runtime.
-3. **Kiểm tra bean:** xác nhận MeterRegistry và ObservationRegistry được inject từ đúng ApplicationContext.
-4. **Kiểm tra handler:** chạy Observation probe; nếu Counter probe có nhưng Observation probe không có meter, điều tra meter handler.
-5. **Kiểm tra adapter:** xác minh phiên bản và operation đó có phát Observation; kiểm tra property disable.
-6. **Kiểm tra meter list:** mở /actuator/metrics và tìm meter name thực tế.
-7. **Kiểm tra exporter:** mở /actuator/prometheus nếu dùng Prometheus registry.
-8. **Kiểm tra scrape:** xác minh Prometheus target UP, URL/path và scrape errors.
-9. **Kiểm tra dashboard:** dùng Explore/raw series để xác minh tên, labels, time range và datasource.
-10. **Kiểm tra privacy/filters:** xác minh MeterFilter, ObservationFilter và exporter không vô tình loại metric cần thiết hoặc làm lộ nội dung.
-11. **Ghi lại nguyên nhân:** dependency, auto-config condition, custom bean, profile, adapter, handler, exporter hay scrape.
-12. **Thêm regression test:** kiểm tra meter/observation path trong context gần với runtime production.
+1. **Confirm the operation:** call a VectorStore fixture query and verify the code path actually executes.
+2. **Check dependencies:** verify Actuator, Micrometer, registry exporter, and Spring AI adapter are present at runtime.
+3. **Check beans:** confirm MeterRegistry and ObservationRegistry are injected from the intended ApplicationContext.
+4. **Check handlers:** run the Observation probe; if the Counter probe works but the Observation probe yields no meter, investigate the meter handler.
+5. **Check the adapter:** verify the version and that the operation emits an Observation; check disable properties.
+6. **Check the meter list:** open `/actuator/metrics` and find the actual meter name.
+7. **Check the exporter:** open `/actuator/prometheus` if using the Prometheus registry.
+8. **Check scrape:** verify the Prometheus target is UP, along with URL/path and scrape errors.
+9. **Check the dashboard:** use Explore/raw series to verify names, labels, time range, and datasource.
+10. **Check privacy/filters:** verify MeterFilter, ObservationFilter, and exporter are not accidentally dropping required metrics or leaking content.
+11. **Document the root cause:** dependency, auto-config condition, custom bean, profile, adapter, handler, exporter, or scrape.
+12. **Add a regression test:** test the meter/observation path in a context close to production runtime.
 
-### 12.1. Mẫu ghi nhận điều tra
+### 12.1. Investigation Record Template
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 |---|---|
-| Application build/profile | Build ID và profile đang hoạt động |
-| Spring Boot / Spring AI | Phiên bản đã pin |
-| VectorStore adapter | Artifact và phiên bản |
-| MeterRegistry | Bean class và registry implementation |
-| ObservationRegistry | Bean được inject từ context nào |
-| Observation handlers | Có meter handler/tracing handler cần thiết không |
+| Application build/profile | Build ID and active profile |
+| Spring Boot / Spring AI | Pinned versions |
+| VectorStore adapter | Artifact and version |
+| MeterRegistry | Bean class and registry implementation |
+| ObservationRegistry | Which context the bean was injected from |
+| Observation handlers | Whether required meter handler/tracing handler are present |
 | Counter probe | PASS/FAIL |
 | Observation probe | PASS/FAIL |
 | VectorStore query observation | PASS/FAIL |
-| Actuator metrics | Endpoint và meter name |
-| Prometheus exporter | Có/không có series |
-| Scrape target | UP/DOWN và lỗi |
-| Root cause | Tầng đã xác minh |
+| Actuator metrics | Endpoint and meter name |
+| Prometheus exporter | Series present/absent |
+| Scrape target | UP/DOWN and errors |
+| Root cause | Verified layer |
 
-Không đưa credentials, raw query, document content hoặc toàn bộ environment properties vào incident report.
+Do not include credentials, raw queries, document content, or full environment properties in an incident report.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-1. **Cho rằng có ObservationRegistry là đã có metrics.** Cần handler chuyển Observation thành meter.
-2. **Cho rằng có MeterRegistry là Spring AI tự phát mọi meter.** Adapter phải phát Observation và code path phải chạy.
-3. **Cài tracing exporter rồi mong Prometheus có metric.** Trace và metric là các tín hiệu khác nhau.
-4. **Chỉ thêm Actuator mà quên registry exporter.** Actuator metrics endpoint không thay thế Prometheus registry.
-5. **Tạo ObservationRegistry tùy chỉnh nhưng không thêm handlers.** Auto-configuration có thể đã back off.
-6. **Dùng SimpleMeterRegistry trong production rồi chờ dữ liệu ở backend.** Registry này chủ yếu lưu meter trong process, không tự export.
-7. **Chỉ kiểm tra file application.yml mặc định.** Active profile và environment variables có thể override.
-8. **Đoán tên metric.** Observation name và Prometheus series name có thể khác do convention.
-9. **Không chạy query fixture.** Không có operation thì không có timer count mới.
-10. **Dùng Actuator endpoint bị security chặn làm bằng chứng registry không tồn tại.** Kiểm tra bean và endpoint exposure riêng.
-11. **Bỏ qua MeterFilter.** Meter có thể bị deny, rename hoặc giới hạn tag.
-12. **Kỳ vọng p95 khi chưa export histogram buckets.** Count/sum/max không đủ để tính percentile.
-13. **Thêm phiên bản Micrometer thủ công không đồng bộ.** Có thể gây xung đột binary/runtime.
-14. **Chỉ test bean existence.** Bean rỗng không chứng minh Observation → meter → exporter hoạt động.
-15. **Expose mọi Actuator endpoint để debug.** Có thể mở rộng bề mặt thông tin vận hành ngoài ý muốn.
+1. **Assuming having ObservationRegistry means you already have metrics.** A handler is required to convert Observations into meters.
+2. **Assuming having MeterRegistry means Spring AI automatically emits all meters.** The adapter must emit Observations and the code path must run.
+3. **Installing a tracing exporter and expecting Prometheus to have metrics.** Traces and metrics are distinct signals.
+4. **Adding only Actuator and forgetting the registry exporter.** The Actuator metrics endpoint does not replace the Prometheus registry.
+5. **Creating a custom ObservationRegistry without adding handlers.** Auto-configuration may have backed off.
+6. **Using SimpleMeterRegistry in production and expecting data in the backend.** This registry primarily stores meters in-process and does not export automatically.
+7. **Checking only the default application.yml file.** Active profiles and environment variables can override it.
+8. **Guessing metric names.** Observation names and Prometheus series names may differ due to conventions.
+9. **Not running a fixture query.** Without an operation, there is no new timer count.
+10. **Treating an Actuator endpoint blocked by security as proof that the registry does not exist.** Check beans and endpoint exposure separately.
+11. **Overlooking MeterFilter.** Meters can be denied, renamed, or tag-limited.
+12. **Expecting p95 when histogram buckets are not exported.** Count/sum/max are insufficient for calculating percentiles.
+13. **Manually adding mismatched Micrometer versions.** This can cause binary/runtime conflicts.
+14. **Testing only bean existence.** An empty bean does not prove Observation → meter → exporter works.
+15. **Exposing every Actuator endpoint for debugging.** This can unintentionally expand the operational information surface.
 
-## 14. Bài thực hành tự luyện
+## 14. Self-Practice Exercise
 
-**Bối cảnh:** Ứng dụng Spring Boot và Spring AI gọi PostgreSQL VectorStore thành công. Nhóm vận hành không thấy metric VectorStore trên Prometheus, dù endpoint health vẫn hoạt động.
+**Scenario:** A Spring Boot and Spring AI application calls PostgreSQL VectorStore successfully. The operations team sees no VectorStore metrics in Prometheus, even though the health endpoint works.
 
-Yêu cầu:
+Tasks:
 
-1. Kiểm tra runtime dependency tree và xác nhận Actuator, Micrometer, Prometheus registry, Spring AI VectorStore adapter.
-2. Xác nhận MeterRegistry và ObservationRegistry được inject từ ApplicationContext.
-3. Kiểm tra có custom Bean ObservationRegistry hoặc Bean MeterRegistry làm auto-configuration back off không.
-4. Khởi động với condition evaluation report và tìm điều kiện auto-configuration không match.
-5. Chạy Counter probe để kiểm tra MeterRegistry.
-6. Chạy Observation probe để kiểm tra meter observation handler.
-7. Gọi một query fixture qua đúng VectorStore adapter.
-8. Kiểm tra /actuator/metrics và tên meter thực tế.
-9. Kiểm tra /actuator/prometheus, histogram bucket và naming convention.
-10. Kiểm tra Prometheus target, scrape URL/path và scrape errors.
-11. So sánh effective properties giữa dev và prod mà không xuất secret.
-12. Viết integration test để phát hiện lỗi khi nâng Spring Boot/Spring AI/Micrometer.
+1. Inspect the runtime dependency tree and confirm Actuator, Micrometer, Prometheus registry, and Spring AI VectorStore adapter.
+2. Confirm MeterRegistry and ObservationRegistry are injected from the ApplicationContext.
+3. Check whether any custom ObservationRegistry bean or MeterRegistry bean is causing auto-configuration to back off.
+4. Start with the condition evaluation report and look for auto-configuration conditions that did not match.
+5. Run the Counter probe to verify MeterRegistry.
+6. Run the Observation probe to verify the meter observation handler.
+7. Invoke a fixture query through the actual VectorStore adapter.
+8. Inspect `/actuator/metrics` and actual meter names.
+9. Inspect `/actuator/prometheus`, histogram buckets, and naming conventions.
+10. Inspect the Prometheus target, scrape URL/path, and scrape errors.
+11. Compare effective properties between dev and prod without outputting secrets.
+12. Write an integration test to catch failures when upgrading Spring Boot/Spring AI/Micrometer.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- MeterRegistry và ObservationRegistry khác nhau thế nào?
-- ObservationHandler có vai trò gì trong việc tạo meter?
-- Vì sao custom ObservationRegistry có thể khiến auto-configuration lùi lại?
-- Vì sao có Actuator không có nghĩa Prometheus registry đã tồn tại?
-- Nếu custom Counter xuất hiện nhưng VectorStore meter không có, nên kiểm tra gì tiếp?
-- Khi /actuator/metrics có meter nhưng Prometheus không có, lỗi nằm ở tầng nào?
-- Vì sao tracing exporter không thay thế metrics exporter?
-- Tại sao cần kiểm tra active profile và runtime dependency tree?
-- Vì sao _max không thể thay cho histogram p95?
-- Làm thế nào kiểm chứng adapter thực sự phát Observation?
+- How do MeterRegistry and ObservationRegistry differ?
+- What role does ObservationHandler play in creating meters?
+- Why can a custom ObservationRegistry cause auto-configuration to back off?
+- Why does having Actuator not mean the Prometheus registry exists?
+- If a custom Counter appears but VectorStore meters do not, what should you check next?
+- When `/actuator/metrics` has the meter but Prometheus does not, which layer is the fault at?
+- Why does a tracing exporter not replace a metrics exporter?
+- Why is it necessary to inspect active profiles and the runtime dependency tree?
+- Why cannot `_max` substitute for histogram p95?
+- How do you verify that the adapter actually emits an Observation?
 
-## 15. Checklist triển khai
+## 15. Deployment Checklist
 
-- [ ] Có Actuator nếu cần management endpoints.
-- [ ] Có Micrometer Core/Observation tương thích với Spring Boot BOM.
-- [ ] Có registry implementation nếu cần export sang Prometheus/backend.
-- [ ] Có đúng Spring AI VectorStore adapter và version hỗ trợ instrumentation.
-- [ ] MeterRegistry được tạo và inject từ ApplicationContext mong muốn.
-- [ ] ObservationRegistry được tạo và có MeterObservationHandler phù hợp.
-- [ ] Không có custom bean vô tình làm auto-configuration back off.
-- [ ] Không có property/profile disable observation hoặc metrics ngoài ý muốn.
-- [ ] Đã chạy một VectorStore query fixture qua đúng adapter.
-- [ ] Đã kiểm tra meter names thực tế qua Actuator.
-- [ ] Đã kiểm tra exporter endpoint và Prometheus scrape target.
-- [ ] Đã xác minh histogram buckets nếu dashboard cần p95/p99.
-- [ ] Đã kiểm tra MeterFilter, endpoint security và network exposure.
-- [ ] Có unit test cho MeterRegistry và Observation handler.
-- [ ] Có integration test cho Spring AI VectorStore observation trong context thật.
-- [ ] Có regression test sau khi nâng Spring Boot, Spring AI, Micrometer hoặc exporter.
+- [ ] Actuator is present if management endpoints are needed.
+- [ ] Micrometer Core/Observation compatible with the Spring Boot BOM are present.
+- [ ] A registry implementation is present if exporting to Prometheus/backend is needed.
+- [ ] The correct Spring AI VectorStore adapter and version supporting instrumentation are present.
+- [ ] MeterRegistry is created and injected from the intended ApplicationContext.
+- [ ] ObservationRegistry is created and has an appropriate MeterObservationHandler.
+- [ ] No custom bean unintentionally causes auto-configuration to back off.
+- [ ] No property/profile unintentionally disables observations or metrics.
+- [ ] A VectorStore fixture query has been executed through the actual adapter.
+- [ ] Actual meter names have been checked via Actuator.
+- [ ] The exporter endpoint and Prometheus scrape target have been checked.
+- [ ] Histogram buckets have been verified if dashboards require p95/p99.
+- [ ] MeterFilter, endpoint security, and network exposure have been checked.
+- [ ] Unit tests exist for MeterRegistry and the Observation handler.
+- [ ] An integration test exists for Spring AI VectorStore observation in a real context.
+- [ ] A regression test exists after upgrading Spring Boot, Spring AI, Micrometer, or the exporter.
 
-## Tổng kết
+## Summary
 
-Khi không thấy metric VectorStore, hãy tìm điểm đứt trong đường đi **VectorStore operation → Observation → ObservationRegistry → MeterObservationHandler → MeterRegistry → exporter → Actuator/scrape → metrics backend**. MeterRegistry và ObservationRegistry có vai trò khác nhau; có registry chưa đủ nếu handler không chuyển Observation thành meter. Tương tự, có meter trong process chưa đủ nếu thiếu exporter hoặc endpoint scrape không được expose.
+When VectorStore metrics are missing, look for the break in the path **VectorStore operation → Observation → ObservationRegistry → MeterObservationHandler → MeterRegistry → exporter → Actuator/scrape → metrics backend**. MeterRegistry and ObservationRegistry serve different roles; having a registry is not enough if no handler converts Observations into meters. Likewise, having meters in-process is not enough if an exporter is missing or the scrape endpoint is not exposed.
 
-Spring Boot auto-configuration phụ thuộc classpath, property, profile và bean hiện có. Một custom registry có thể khiến cấu hình mặc định lùi lại, còn dependency version lệch có thể gây lỗi runtime. Quy trình hiệu quả là kiểm tra dependency tree và condition report, xác nhận bean, chạy Counter probe và Observation probe, gọi query qua adapter thực, rồi lần lượt kiểm tra Actuator, Prometheus endpoint và scrape target. Khi có integration test cho toàn bộ đường đi, lỗi thiếu metrics sẽ dễ phát hiện ngay khi thay đổi cấu hình hoặc dependency.
+Spring Boot auto-configuration depends on classpath, properties, profiles, and existing beans. A custom registry can cause default configuration to back off, while mismatched dependency versions can cause runtime failures. An effective workflow is to inspect the dependency tree and condition report, confirm beans, run the Counter probe and Observation probe, invoke a query through the real adapter, and then inspect Actuator, the Prometheus endpoint, and the scrape target in turn. When integration tests cover the entire path, missing-metrics bugs are caught immediately whenever configurations or dependencies change.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registry và metrics auto-configuration.
-- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): expose và bảo vệ management endpoints.
-- [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html): điều kiện và condition evaluation report.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation của ChatClient, ChatModel, EmbeddingModel và VectorStore.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): ObservationRegistry, handlers và context.
-- [Micrometer — Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): MeterRegistry, composite registry và meter lifecycle.
-- [Micrometer — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry và export.
-- [Prometheus — Getting Started](https://prometheus.io/docs/prometheus/latest/getting_started/): scrape targets và metric collection.
+- [Spring Boot — Metrics](https://docs.spring.io/spring-boot/reference/actuator/metrics.html): Micrometer, registries, and metrics auto-configuration.
+- [Spring Boot — Actuator Endpoints](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html): exposing and securing management endpoints.
+- [Spring Boot — Auto-configuration](https://docs.spring.io/spring-boot/reference/using/auto-configuration.html): conditions and condition evaluation report.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observations for ChatClient, ChatModel, EmbeddingModel, and VectorStore.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): ObservationRegistry, handlers, and context.
+- [Micrometer — Meter Registry](https://docs.micrometer.io/micrometer/reference/concepts/registry.html): MeterRegistry, composite registry, and meter lifecycle.
+- [Micrometer — Prometheus](https://docs.micrometer.io/micrometer/reference/implementations/prometheus.html): Prometheus registry and export.
+- [Prometheus — Getting Started](https://prometheus.io/docs/prometheus/latest/getting_started/): scrape targets and metric collection.

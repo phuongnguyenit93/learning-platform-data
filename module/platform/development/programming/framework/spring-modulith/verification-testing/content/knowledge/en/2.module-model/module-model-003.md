@@ -1,38 +1,38 @@
-# JavaPackage và cách suy ra gốc module
+# JavaPackage and How Module Roots Are Derived
 
-Khi kiểm chứng kiến trúc của ứng dụng Spring Modulith, ta cần xác định chính xác **module bắt đầu ở package nào**, những lớp nào thuộc module đó và những package con có được coi là module riêng hay không. Spring Modulith sử dụng `JavaPackage` trong quá trình phân tích mã để mô hình hóa cấu trúc package, sau đó xác định các **base package** của application module.
+When verifying the architecture of a Spring Modulith application, we need to determine accurately **which package a module starts at**, which classes belong to that module, and whether sub-packages are treated as separate modules. Spring Modulith uses `JavaPackage` during code analysis to model package structure, and then determines the **base packages** of application modules.
 
-Bài học thuộc chương **Mô hình module** của **SPRING_MODULITH_VERIFICATION_TESTING**. Hiểu cách suy ra gốc module giúp dùng `ApplicationModules.verify()` đúng phạm vi, lý giải việc `@ApplicationModuleTest` khởi tạo một nhóm thành phần nhất định, và thiết kế quality gate CI phát hiện phụ thuộc sai trước khi phát sinh hồi quy trong kiểm thử sự kiện, cơ sở dữ liệu hoặc tích hợp.
+This lesson belongs to the **Module Model** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. Understanding how module roots are derived helps you use `ApplicationModules.verify()` with the right scope, explain why `@ApplicationModuleTest` initializes a specific group of components, and design CI quality gates that catch invalid dependencies before regressions occur in event, database, or integration tests.
 
-## 1. JavaPackage là gì?
+## 1. What Is JavaPackage?
 
-`org.springframework.modulith.core.JavaPackage` là **lớp biểu diễn một Java package trong mô hình phân tích mã của Spring Modulith**. Nó cung cấp thông tin về tên package, các package con và các kiểu Java nằm trong phạm vi được biểu diễn. Spring Modulith xây dựng mô hình này với sự hỗ trợ của **ArchUnit** để suy ra các ranh giới và quan hệ phụ thuộc.
+`org.springframework.modulith.core.JavaPackage` is **the class representing a Java package in Spring Modulith's code analysis model**. It provides information about the package name, sub-packages, and Java types within the represented scope. Spring Modulith builds this model with the help of **ArchUnit** to infer boundaries and dependency relationships.
 
-Không nên nhầm `JavaPackage` với hai khái niệm quen thuộc khác:
+Do not confuse `JavaPackage` with other familiar concepts:
 
-| Khái niệm | Vai trò | Điểm khác biệt |
+| Concept | Role | Difference |
 | --- | --- | --- |
-| Tên package trong mã Java | Khai báo không gian tên bằng `package com.acme.store.order;` | Là chuỗi định danh của kiểu Java |
-| `java.lang.Package` | Metadata của package mà JVM cung cấp tại runtime | Không phải mô hình cây package phục vụ kiểm chứng kiến trúc |
-| `org.springframework.modulith.core.JavaPackage` | Mô hình package, các kiểu và package con do Spring Modulith phân tích | Dùng để chọn gốc module và khảo sát phạm vi mã nguồn |
-| `ApplicationModule` | Một module nghiệp vụ, với định danh, API, phần nội bộ và phụ thuộc | Sử dụng một `JavaPackage` làm base package của module |
-| `ApplicationModules` | Tập các `ApplicationModule` cùng những package gốc đã phân tích | Cung cấp API truy vấn và `verify()` |
+| Package name in Java code | Declares a namespace with `package com.acme.store.order;` | An identifier string for Java types |
+| `java.lang.Package` | Package metadata provided by the JVM at runtime | Not a package tree model for architectural verification |
+| `org.springframework.modulith.core.JavaPackage` | Model of packages, types, and sub-packages analyzed by Spring Modulith | Used to select module roots and inspect source code scope |
+| `ApplicationModule` | A business module, with identity, API, internal parts, and dependencies | Uses a `JavaPackage` as the module's base package |
+| `ApplicationModules` | Collection of `ApplicationModule`s along with the analyzed root packages | Provides query APIs and `verify()` |
 
-**Một `JavaPackage` không tự động bằng một `ApplicationModule`.** Cùng là đối tượng `JavaPackage`, package `com.acme.store` có thể là **gốc ứng dụng**, `com.acme.store.order` là **gốc module**, còn `com.acme.store.order.internal` là **package nội bộ của module**.
+**A `JavaPackage` does not automatically equal an `ApplicationModule`.** Even as the same `JavaPackage` type, `com.acme.store` can be the **application root**, `com.acme.store.order` the **module base**, and `com.acme.store.order.internal` an **internal package of the module**.
 
-### “Gốc” là gốc nào?
+### Which "Root" Is It?
 
-Trong tài liệu và source code thường gặp ít nhất ba cách dùng chữ *root*:
+In documentation and source code, at least three uses of the word *root* commonly appear:
 
-1. **Source root:** thư mục của công cụ build, ví dụ `src/main/java`. Đây là vị trí file, **không** phải tên Java package.
-2. **Application root package:** package của lớp ứng dụng Spring Boot dùng làm điểm bắt đầu phát hiện module, ví dụ `com.acme.store`.
-3. **Module base package (gốc module):** package được chọn làm ranh giới đầu của một application module, ví dụ `com.acme.store.order`.
+1. **Source root:** a build tool directory, such as `src/main/java`. This is a file location, **not** a Java package name.
+2. **Application root package:** the package of the Spring Boot application class used as the starting point for module detection, such as `com.acme.store`.
+3. **Module base package (module root):** the package selected as the starting boundary of an application module, such as `com.acme.store.order`.
 
-Trong phạm vi bài này, **“suy ra gốc module”** nghĩa là tìm các **module base package** từ một hoặc nhiều **application root package**.
+Within this lesson, **"deriving module roots"** means finding **module base packages** from one or more **application root packages**.
 
-## 2. Ví dụ đầy đủ: từ lớp ứng dụng đến ba module
+## 2. Full Example: From the Application Class to Three Modules
 
-Giả sử ứng dụng thương mại điện tử được tổ chức như sau:
+Suppose an e-commerce application is organized as follows:
 
 ```text
 src/main/java/
@@ -57,7 +57,7 @@ src/main/java/
             └── InvoiceService.java
 ```
 
-Lớp ứng dụng nằm trong package `com.acme.store`:
+The application class resides in package `com.acme.store`:
 
 ```java
 package com.acme.store;
@@ -69,7 +69,7 @@ public class StoreApplication {
 }
 ```
 
-Tạo mô hình:
+Building the model:
 
 ```java
 package com.acme.store;
@@ -87,12 +87,12 @@ public class InspectModuleModel {
 }
 ```
 
-Với **chiến lược phát hiện mặc định**, Spring Modulith:
+With the **default detection strategy**, Spring Modulith:
 
-1. Xác định package của `StoreApplication` là `com.acme.store`.
-2. Xem các **package con trực tiếp** của `com.acme.store` là ứng viên gốc module.
-3. Tạo ba application module logic `order`, `inventory` và `billing`, tương ứng với ba gốc `com.acme.store.order`, `com.acme.store.inventory` và `com.acme.store.billing`.
-4. Xem các package sâu hơn như `order.internal.persistence` hoặc `inventory.events` là phần của module cha theo mặc định.
+1. Identifies `StoreApplication`'s package as `com.acme.store`.
+2. Treats **direct sub-packages** of `com.acme.store` as module root candidates.
+3. Creates three logical application modules—`order`, `inventory`, and `billing`—corresponding to the three roots `com.acme.store.order`, `com.acme.store.inventory`, and `com.acme.store.billing`.
+4. Treats deeper packages such as `order.internal.persistence` or `inventory.events` as part of the parent module by default.
 
 ```mermaid
 flowchart TB
@@ -104,26 +104,26 @@ flowchart TB
     OINT["order.internal<br/>order.internal.persistence"]
     IINT["inventory.events<br/>inventory.internal"]
     BINT["billing.internal"]
-    SRC -.->|"chứa mã Java"| APP
-    APP -->|"package con trực tiếp"| OR
-    APP -->|"package con trực tiếp"| IN
-    APP -->|"package con trực tiếp"| BI
-    OR -->|"package thuộc cùng module"| OINT
-    IN -->|"package thuộc cùng module"| IINT
-    BI -->|"package thuộc cùng module"| BINT
+    SRC -.->|"contains Java code"| APP
+    APP -->|"direct sub-package"| OR
+    APP -->|"direct sub-package"| IN
+    APP -->|"direct sub-package"| BI
+    OR -->|"packages in the same module"| OINT
+    IN -->|"packages in the same module"| IINT
+    BI -->|"packages in the same module"| BINT
 ```
 
-**Lưu ý:** các mũi tên trong sơ đồ thể hiện quan hệ **vị trí package**, không biểu thị chiều phụ thuộc giữa các module. Đồ thị phụ thuộc kiến trúc chỉ hình thành khi kiểu thuộc module này tham chiếu kiểu thuộc module khác.
+**Note:** the arrows in the diagram represent **package location** relationships, not dependency directions between modules. The architectural dependency graph is formed only when a type in one module references a type in another module.
 
-## 3. Quy tắc suy ra gốc module mặc định
+## 3. Default Rule for Deriving Module Roots
 
-Đặt:
+Let:
 
-- `R` là application root package: `com.acme.store`.
-- `D(R)` là tập package con **trực tiếp** của `R`.
-- `B` là tập module base package được chọn.
+- `R` be the application root package: `com.acme.store`.
+- `D(R)` be the set of **direct** sub-packages of `R`.
+- `B` be the set of selected module base packages.
 
-Với cấu hình mặc định:
+Under default configuration:
 
 ```text
 R = com.acme.store
@@ -137,15 +137,15 @@ D(R) = {
 B = D(R)
 ```
 
-Ta không lấy mọi package con ở **mọi độ sâu** làm module độc lập. Ví dụ:
+We do not turn sub-packages at **every depth** into independent modules. For example:
 
 ```text
-com.acme.store.order                  -> base package của order
-com.acme.store.order.internal         -> thuộc module order
-com.acme.store.order.internal.persistence -> vẫn thuộc module order
+com.acme.store.order                  -> base package of order
+com.acme.store.order.internal         -> belongs to module order
+com.acme.store.order.internal.persistence -> still belongs to module order
 ```
 
-Trường hợp không có cấu hình đặc biệt, việc một kiểu thuộc module nào được xác định theo ranh giới package:
+When there is no special configuration, which module a type belongs to is determined by package boundaries:
 
 ```text
 com.acme.store.order.OrderOperations
@@ -158,43 +158,43 @@ com.acme.store.inventory.InventoryQuery
     -> inventory
 ```
 
-Về nguyên tắc, phải so khớp **các đoạn tên package** (ngăn bởi dấu chấm), tránh suy luận bằng chuỗi tiền tố tùy tiện. Ví dụ `com.acme.store.ordering` **không** là package con của `com.acme.store.order` chỉ vì cả hai bắt đầu bằng các chữ “order”.
+In principle, **package name segments** (separated by dots) must match, avoiding arbitrary string-prefix matching. For instance, `com.acme.store.ordering` is **not** a sub-package of `com.acme.store.order` merely because both start with the letters "order".
 
-### Không nhầm “package được phát hiện” với “package được Spring scan”
+### Do Not Confuse "Discovered Package" with "Spring-Scanned Package"
 
-`@SpringBootApplication` thường kéo theo cơ chế component scan. Tuy vậy, **Spring component scan** và **Spring Modulith module discovery** là hai cơ chế phục vụ hai mục đích khác nhau:
+`@SpringBootApplication` typically brings in component scanning. However, **Spring component scan** and **Spring Modulith module discovery** are two mechanisms serving two different purposes:
 
-- Component scan quyết định những bean nào được tìm để đăng ký trong Spring context.
-- Module discovery xác định những **vùng mã nguồn** nào trở thành application module phục vụ kiểm chứng cấu trúc.
+- Component scan determines which beans are discovered to be registered in the Spring context.
+- Module discovery determines which **source code regions** become application modules for structural verification.
 
-Một `record`, entity JPA, class tiện ích hoặc interface có thể thuộc một module dù **không phải** Spring bean. Ngược lại, việc chỉnh `scanBasePackages` để tìm thêm Spring bean **không mặc nhiên đổi** application root package hoặc module base package dùng bởi `ApplicationModules.of(StoreApplication.class)`.
+A `record`, JPA entity, utility class, or interface can belong to a module even if it is **not** a Spring bean. Conversely, adjusting `scanBasePackages` to find additional Spring beans **does not implicitly change** the application root package or module base packages used by `ApplicationModules.of(StoreApplication.class)`.
 
-## 4. Những API JavaPackage cần biết
+## 4. JavaPackage APIs You Should Know
 
-Các API dưới đây thuộc `org.springframework.modulith.core.JavaPackage`. Một số hàm trả đối tượng hoặc tập hợp liên quan đến kiểu của **ArchUnit** (`JavaClass`), không phải chỉ đơn giản trả `java.lang.Class<?>` của reflection.
+The APIs below belong to `org.springframework.modulith.core.JavaPackage`. Several methods return objects or collections related to **ArchUnit**'s type (`JavaClass`), rather than simply returning reflection `java.lang.Class<?>`.
 
-| Phương thức | Tác dụng | Ví dụ kết quả |
+| Method | Purpose | Example Result |
 | --- | --- | --- |
-| `getName()` | Tên package đầy đủ | `com.acme.store.order` |
-| `getLocalName()` | Đoạn cuối của tên package | `order` |
-| `getDirectSubPackages()` | Tập package con trực tiếp | `order.internal` từ `order` |
-| `getTrailingName(child)` | Phần tên tương đối của package con | `internal.persistence` so với `order` |
-| `getClasses()` | Những kiểu Java nằm trong phạm vi `JavaPackage` được biểu diễn | Có thể gồm các kiểu ở package con tùy cách tạo phạm vi |
-| `stream()` | Duyệt các `JavaClass` trong phạm vi của đối tượng | Xem danh sách kiểu đã phân tích |
-| `getExposedClasses()` | Các kiểu Java `public` thuộc phạm vi đối tượng đang xét | Không tự quyết định quy tắc API ở cấp application module |
-| `toSingle()` | Thu hẹp đối tượng về riêng base package, không kèm các package con | Hữu ích khi cần xét riêng kiểu ở gốc |
+| `getName()` | Full package name | `com.acme.store.order` |
+| `getLocalName()` | Last segment of the package name | `order` |
+| `getDirectSubPackages()` | Set of direct sub-packages | `order.internal` from `order` |
+| `getTrailingName(child)` | Relative name part of a sub-package | `internal.persistence` relative to `order` |
+| `getClasses()` | Java types within the represented `JavaPackage` scope | May include types in sub-packages depending on how the scope was created |
+| `stream()` | Streams `JavaClass` instances within the object's scope | Inspect the list of analyzed types |
+| `getExposedClasses()` | `public` Java types within the scope under inspection | Does not itself decide API rules at the application module level |
+| `toSingle()` | Narrows the object to the base package alone, without sub-packages | Useful when inspecting only root-level types |
 
-**Cảnh báo về `getExposedClasses()`:** “exposed” trong ngữ cảnh `JavaPackage` là lọc các kiểu `public` theo phạm vi package được biểu diễn. Điều đó **không tương đương** việc lớp ấy được phép gọi từ mọi application module. Quy tắc API module còn phụ thuộc **base package**, **named interface** và kiểu module (đóng/mở).
+**Warning about `getExposedClasses()`:** "exposed" in the context of `JavaPackage` filters `public` types within the represented package scope. That **is not equivalent** to allowing that class to be called from any application module. Module API rules also depend on the **base package**, **named interfaces**, and module type (closed/open).
 
-Đồng thời, cần phân biệt:
+At the same time, distinguish:
 
-- `JavaPackage.getDirectSubPackages()`: tìm cấu trúc package.
-- `ApplicationModule.getBasePackage()`: xem package được **chọn làm gốc của một module cụ thể**.
-- `ApplicationModules.getRootPackages()`: xem **các gốc ứng dụng** được dùng khi phát hiện tập module.
+- `JavaPackage.getDirectSubPackages()`: inspects package structure.
+- `ApplicationModule.getBasePackage()`: inspects the package **chosen as the root of a specific module**.
+- `ApplicationModules.getRootPackages()`: inspects **the application roots** used when detecting the set of modules.
 
-## 5. Đọc gốc ứng dụng và gốc module bằng mã Java
+## 5. Reading Application Roots and Module Roots in Java Code
 
-Spring Modulith từ dòng **1.4 trở lên** cung cấp `ApplicationModules.getRootPackages()`. Ví dụ sau minh họa việc tra cứu gốc ứng dụng và gốc module sau khi mô hình đã được tạo:
+Spring Modulith from **1.4 onward** provides `ApplicationModules.getRootPackages()`. The following example illustrates looking up application roots and module roots once the model has been built:
 
 ```java
 package com.acme.store;
@@ -216,7 +216,7 @@ class PackageModelTest {
         ApplicationModules modules =
                 ApplicationModules.of(StoreApplication.class);
 
-        // Xác định gốc ứng dụng mà Spring Modulith đang phân tích.
+        // Identify the application root that Spring Modulith is analyzing.
         JavaPackage root = modules.getRootPackages().stream()
                 .filter(pkg -> pkg.getName().equals("com.acme.store"))
                 .findFirst()
@@ -229,7 +229,7 @@ class PackageModelTest {
         assertTrue(directChildren.containsAll(
                 Set.of("order", "inventory", "billing")));
 
-        // Xác định package thực sự được chọn làm gốc module order.
+        // Identify the package actually selected as the base of the order module.
         ApplicationModule order =
                 modules.getModuleByName("order").orElseThrow();
 
@@ -254,51 +254,51 @@ class PackageModelTest {
 }
 ```
 
-Các assertion này là **ví dụ dựa trên cấu trúc package đã nêu**; chúng không chạy được khi chưa tạo các lớp tương ứng trong dự án. Mục tiêu là xác nhận **mô hình nhận diện đúng vùng package**, chứ chưa khẳng định mọi chiều phụ thuộc giữa các module đều hợp lệ.
+These assertions are **examples based on the package structure shown above**; they will not run until the corresponding classes are created in the project. The goal is to confirm that **the model recognizes the right package regions**, not yet to assert that every dependency direction between modules is valid.
 
-Nếu dùng phiên bản Spring Modulith cũ hơn chưa có `getRootPackages()`, có thể vẫn khảo sát các module đã phát hiện bằng `ApplicationModules.of(...).forEach(...)` và lấy gốc của từng module qua `getBasePackage()`. Nên dùng bộ API phù hợp với phiên bản đang được quản lý trong dự án.
+If using an older Spring Modulith version without `getRootPackages()`, you can still inspect the discovered modules with `ApplicationModules.of(...).forEach(...)` and retrieve each module's root via `getBasePackage()`. Use the API set matching the version managed in your project.
 
-### Những phương thức truy vấn hữu ích của ApplicationModules
+### Useful Query Methods on ApplicationModules
 
-| Phương thức | Trả lời câu hỏi |
+| Method | Answers the Question |
 | --- | --- |
-| `ApplicationModules.of(StoreApplication.class)` | “Từ lớp ứng dụng này, những module nào được nhận diện?” |
-| `ApplicationModules.of("com.acme.store")` | “Nếu chỉ định tên package gốc, mô hình gồm những module nào?” |
-| `getRootPackages()` | “Các gốc ứng dụng nào đang được phân tích?” |
-| `getModuleByName("order")` | “Có module tên logic `order` không?” |
-| `getModuleForPackage("com.acme.store.order.internal")` | “Package này thuộc module nào?” |
-| `getModuleByType(SomeType.class)` | “Kiểu Java này thuộc module nào?” |
-| `getBasePackage()` trên `ApplicationModule` | “Ranh giới package bắt đầu của module này nằm ở đâu?” |
+| `ApplicationModules.of(StoreApplication.class)` | "From this application class, which modules are recognized?" |
+| `ApplicationModules.of("com.acme.store")` | "If specifying a root package name, which modules make up the model?" |
+| `getRootPackages()` | "Which application roots are being analyzed?" |
+| `getModuleByName("order")` | "Is there a module with logical name `order`?" |
+| `getModuleForPackage("com.acme.store.order.internal")` | "Which module does this package belong to?" |
+| `getModuleByType(SomeType.class)` | "Which module does this Java type belong to?" |
+| `getBasePackage()` on `ApplicationModule` | "Where does the starting package boundary of this module lie?" |
 
-Trong ứng dụng có cấu hình thêm package gốc, **`getRootPackages()` có thể trả nhiều package**. Vì vậy không nên mặc định dùng `getRootPackages().get(0)` rồi suy luận đó luôn là gốc duy nhất.
+In applications configured with additional root packages, **`getRootPackages()` can return multiple packages**. Therefore, do not assume `getRootPackages().get(0)` is always the sole root.
 
-## 6. Gốc module quyết định API và phần nội bộ
+## 6. Module Roots Determine the API and Internal Parts
 
-Với module `order`:
+For the `order` module:
 
 ```text
 com.acme.store.order
-├── OrderOperations.java                   (public, ở base package)
-├── OrderId.java                           (public, ở base package)
+├── OrderOperations.java                   (public, in base package)
+├── OrderId.java                           (public, in base package)
 └── internal
-    ├── DefaultOrderOperations.java        (cài đặt nội bộ)
+    ├── DefaultOrderOperations.java        (internal implementation)
     └── persistence
-        └── OrderRepository.java           (cài đặt nội bộ)
+        └── OrderRepository.java           (internal implementation)
 ```
 
-Theo mô hình module **đóng** mặc định:
+Under the default **closed** module model:
 
-1. Các kiểu `public` ở **base package** là thành phần API được công khai mặc định.
-2. Các kiểu ở **package con** là nội bộ theo mặc định, kể cả khi Java yêu cầu khai báo `public` để những package khác **trong cùng module** sử dụng.
-3. Module khác chỉ được tham chiếu API hợp lệ của `order`, trừ trường hợp cấu hình mở/khai báo API bổ sung.
+1. `public` types in the **base package** are the default exposed API members.
+2. Types in **sub-packages** are internal by default, even when Java requires declaring them `public` for other packages **within the same module** to use them.
+3. Other modules may reference only valid APIs of `order`, unless open configuration or additional API declarations apply.
 
-Ví dụ `billing` gọi `order.OrderOperations` là tham chiếu đến API ở base package. Nhưng `billing` gọi `order.internal.persistence.OrderRepository` là phụ thuộc xuyên ranh giới vào thành phần nội bộ, có thể bị `verify()` phát hiện nếu Java vẫn cho biên dịch.
+For example, `billing` calling `order.OrderOperations` is a reference to an API in the base package. But `billing` calling `order.internal.persistence.OrderRepository` is a cross-boundary dependency on an internal component, which `verify()` can detect even if Java compiles it.
 
-**Package con có tên `api` chưa tự động là API.** Nếu hợp đồng của module đặt tại `order.api`, cần cấu hình named interface hoặc đặt các kiểu công khai ngay ở `order`. Chỉ thay đổi tên package không đủ để thay đổi quy tắc công khai của Spring Modulith.
+**A sub-package named `api` is not automatically an API.** If a module's contract is placed in `order.api`, you must configure a named interface or place exposed types directly in `order`. Simply changing a package name is not enough to alter Spring Modulith's exposure rules.
 
-### Named interface không đổi gốc module
+### Named Interfaces Do Not Change the Module Root
 
-Chẳng hạn, muốn chia sẻ sự kiện `StockChanged` của module `inventory`:
+For instance, to share the `StockChanged` event of the `inventory` module:
 
 ```java
 // com/acme/store/inventory/events/package-info.java
@@ -306,25 +306,25 @@ Chẳng hạn, muốn chia sẻ sự kiện `StockChanged` của module `invento
 package com.acme.store.inventory.events;
 ```
 
-Vùng `inventory.events` lúc này được xuất bản thành **named interface** của module `inventory`; nó **không** tự trở thành một module thứ tư. Gốc module `inventory` vẫn là `com.acme.store.inventory`. Module khác chỉ được phép phụ thuộc vào phần API này nếu các ràng buộc phụ thuộc hiện có cho phép, chẳng hạn tham chiếu named interface `inventory :: events` trong `allowedDependencies`.
+The `inventory.events` region is now published as a **named interface** of the `inventory` module; it does **not** become a fourth module. The root of `inventory` remains `com.acme.store.inventory`. Other modules are only permitted to depend on this API part if existing dependency constraints allow it, such as referencing the `inventory :: events` named interface in `allowedDependencies`.
 
-## 7. Khi nào cách suy ra gốc module thay đổi?
+## 7. When Does Module Root Derivation Change?
 
-Quy tắc “sub-package trực tiếp của gốc ứng dụng là một module” chỉ là **chiến lược mặc định**. Có những cách tùy chỉnh hợp lệ:
+The rule "a direct sub-package of the application root is a module" is only the **default strategy**. There are valid ways to customize it:
 
-| Cách cấu hình | Ảnh hưởng tới cách xác định module base package |
+| Configuration | Effect on Determining Module Base Packages |
 | --- | --- |
-| Mặc định | Chọn các package con trực tiếp của gốc ứng dụng |
-| `spring.modulith.detection-strategy=explicitly-annotated` | Chọn các package được khai báo tường minh là module theo chiến lược này |
-| `ApplicationModuleDetectionStrategy` tự viết | Chọn module base package theo quy tắc riêng của dự án |
-| `@Modulithic(additionalPackages = ...)` | Bổ sung **application root package** khác để chạy phát hiện module |
-| Nested application module (Spring Modulith 1.3+) | Cho phép khai báo một package con thành module lồng nhau |
-| `@NamedInterface` | Công khai một phần API trong module, **không** tạo base package của module mới |
-| Open application module | Nới quy tắc đóng gói nội bộ, **không** tự đổi base package |
+| Default | Selects direct sub-packages of the application root |
+| `spring.modulith.detection-strategy=explicitly-annotated` | Selects packages explicitly declared as modules under this strategy |
+| Custom `ApplicationModuleDetectionStrategy` | Selects module base packages according to the project's custom rules |
+| `@Modulithic(additionalPackages = ...)` | Adds another **application root package** for running module detection |
+| Nested application module (Spring Modulith 1.3+) | Allows declaring a sub-package as a nested module |
+| `@NamedInterface` | Exposes an API portion inside a module; does **not** create a new module base package |
+| Open application module | Relaxes internal encapsulation rules; does **not** change the base package |
 
-### Chọn module gốc bằng chiến lược tùy biến
+### Selecting Module Roots with a Custom Strategy
 
-Trong một dự án, package `shared` ở sát `order`, `inventory` và `billing` có thể chỉ là vùng tiện ích được sử dụng rộng rãi. Nếu cần chiến lược phát hiện riêng, Spring Modulith cung cấp interface `ApplicationModuleDetectionStrategy` nhận đầu vào là `JavaPackage` của gốc ứng dụng:
+In a project, a `shared` package alongside `order`, `inventory`, and `billing` might merely be a widely used utility area. If a custom detection strategy is needed, Spring Modulith provides the `ApplicationModuleDetectionStrategy` interface taking the application root's `JavaPackage` as input:
 
 ```java
 package com.acme.store;
@@ -344,19 +344,19 @@ public class BusinessModuleDetection
 }
 ```
 
-Và cấu hình để Spring Modulith sử dụng:
+And configure Spring Modulith to use it:
 
 ```properties
 spring.modulith.detection-strategy=com.acme.store.BusinessModuleDetection
 ```
 
-Khi Spring Modulith gọi `getModuleBasePackages(rootPackage)`, kết quả là các `JavaPackage` **được chọn làm gốc module**. Mã ví dụ bỏ qua `shared`; quyết định này có tác động kiến trúc: các kiểu trong `shared` có thể nằm ngoài phạm vi kiểm tra ranh giới giữa những application module đã phát hiện. Do đó, phải thiết kế và kiểm tra chiến lược phát hiện cẩn thận.
+When Spring Modulith calls `getModuleBasePackages(rootPackage)`, the result is the `JavaPackage` instances **chosen as module roots**. The example code skips `shared`; this decision has an architectural consequence: types in `shared` may fall outside the boundary checks between the discovered application modules. Hence, detection strategies must be designed and tested carefully.
 
-Nếu dự án chỉ cần cách phát hiện mặc định, **không cần tạo chiến lược riêng**. Cấu hình tùy biến được đưa ra để làm rõ mối liên hệ giữa `JavaPackage` và bước chọn module base package.
+If a project only needs the default detection strategy, **there is no need to create a custom strategy**. Custom configuration is shown here to clarify the link between `JavaPackage` and the module base package selection step.
 
-### Trường hợp package có annotation @ApplicationModule
+### When a Package Has the @ApplicationModule Annotation
 
-Khi dùng chiến lược `explicitly-annotated`, package cần được khai báo rõ:
+When using the `explicitly-annotated` strategy, the package must be explicitly declared:
 
 ```java
 // com/acme/store/order/package-info.java
@@ -364,15 +364,15 @@ Khi dùng chiến lược `explicitly-annotated`, package cần được khai b�
 package com.acme.store.order;
 ```
 
-Đây là một ví dụ cơ bản về metadata ở package gốc. Cần lưu ý:
+This is a basic example of metadata at the base package. Keep in mind:
 
-- Trong cách phát hiện **mặc định**, không bắt buộc phải có `@ApplicationModule` cho từng package con trực tiếp.
-- Khi chuyển sang cách phát hiện **tường minh**, các module không được đánh dấu phù hợp có thể không được phát hiện như trước.
-- Khi có **nested module**, không thể suy ra quyền sở hữu của một kiểu chỉ bằng cách “lấy module ngoài cùng” trong cây package; nên dùng API truy vấn chính mô hình đã dựng.
+- Under **default** detection, `@ApplicationModule` is not required for every direct sub-package.
+- When switching to **explicit** detection, modules not properly annotated may no longer be detected as before.
+- When **nested modules** exist, you cannot infer ownership of a type simply by "taking the outermost module" in the package tree; use the query API on the built model instead.
 
-### Khi bổ sung application root package
+### When Adding Application Root Packages
 
-Giả sử một ứng dụng có hai vùng mã nguồn lớn:
+Suppose an application has two large source regions:
 
 ```text
 com.acme.store
@@ -385,15 +385,15 @@ com.acme.backoffice
 └── auditing
 ```
 
-Nếu chỉ dựng mô hình từ `com.acme.store` theo mặc định, `com.acme.backoffice` không nằm dưới gốc này. Có thể khai báo thêm gốc ứng dụng qua `@Modulithic(additionalPackages = "com.acme.backoffice")` trên lớp ứng dụng phù hợp. Sau đó cơ chế phát hiện cũng được áp dụng cho các package được cấu hình bổ sung; `getRootPackages()` giúp quan sát những gốc thực tế.
+If you only build the model from `com.acme.store` by default, `com.acme.backoffice` does not lie under this root. You can declare an additional application root via `@Modulithic(additionalPackages = "com.acme.backoffice")` on the appropriate application class. The detection mechanism is then also applied to the additionally configured packages; `getRootPackages()` helps observe the actual roots.
 
-**Thêm application root khác với khai báo thêm một module riêng lẻ**: gốc bổ sung là **điểm xuất phát để phát hiện**, còn từng module được chọn bằng chiến lược phát hiện áp dụng cho điểm xuất phát ấy.
+**Adding an application root differs from declaring a single extra module**: an additional root is a **starting point for detection**, while each module is selected by the detection strategy applied to that starting point.
 
-## 8. Liên hệ với kiểm chứng ranh giới và @ApplicationModuleTest
+## 8. Connection to Boundary Verification and @ApplicationModuleTest
 
-Khi đã biết các base package, Spring Modulith có thể xác định một kiểu thuộc module nào, rồi suy ra các cạnh phụ thuộc liên module.
+Once base packages are known, Spring Modulith can determine which module a type belongs to and then derive inter-module dependency edges.
 
-Ví dụ `DefaultOrderOperations` nằm trong `order.internal` và tham chiếu `InventoryQuery` thuộc `inventory`:
+For example, `DefaultOrderOperations` resides in `order.internal` and references `InventoryQuery` in `inventory`:
 
 ```java
 // com/acme/store/order/internal/DefaultOrderOperations.java
@@ -413,18 +413,18 @@ class DefaultOrderOperations {
 }
 ```
 
-Để ví dụ biên dịch, giả sử `InventoryQuery` là một `public interface` được khai báo tại `com.acme.store.inventory`. Spring Modulith có thể suy ra cạnh:
+For the example to compile, assume `InventoryQuery` is a `public interface` declared in `com.acme.store.inventory`. Spring Modulith can derive the edge:
 
 ```mermaid
 flowchart LR
     O["Module order<br/>Base: com.acme.store.order"]
     I["Module inventory<br/>Base: com.acme.store.inventory"]
-    O -->|"Tham chiếu InventoryQuery"| I
+    O -->|"References InventoryQuery"| I
 ```
 
-Nếu một lớp ở `order` tham chiếu `inventory.internal.DefaultInventoryQuery`, mô hình thấy module đích vẫn là `inventory`, nhưng kiểu đích nằm trong **package nội bộ**. Với mô hình đóng mặc định, đây là vi phạm ranh giới. Nếu `inventory` lại tham chiếu `order`, mô hình có thể phát hiện thêm **phụ thuộc vòng**.
+If a class in `order` references `inventory.internal.DefaultInventoryQuery`, the model sees the target module is still `inventory`, yet the target type lies in an **internal package**. Under the default closed model, this is a boundary violation. If `inventory` also references `order`, the model can additionally detect a **cyclic dependency**.
 
-Kiểm thử kiến trúc:
+Architectural test:
 
 ```java
 package com.acme.store;
@@ -441,27 +441,27 @@ class ArchitectureTest {
 }
 ```
 
-Phép kiểm tra này làm nhiệm vụ bảo vệ **cấu trúc package và quan hệ phụ thuộc**. Nó không cần khởi động toàn bộ Spring context, và không tự chứng minh logic nghiệp vụ, transaction, event listener hay repository đều hoạt động đúng.
+This test serves to protect **package structure and dependency relationships**. It does not need to boot the entire Spring context, and it does not on its own prove that business logic, transactions, event listeners, or repositories work properly.
 
-Với `@ApplicationModuleTest`, Spring Modulith sử dụng mô hình module để xác định phạm vi ứng dụng cần nạp cho bài kiểm thử tích hợp theo module. Khi gốc module bị phát hiện sai, phạm vi bootstrap và các phụ thuộc được xem là của module cũng có thể lệch khỏi mong đợi. Vì thế nên kiểm tra cây package và mô hình từ sớm trước khi viết kiểm thử sự kiện/cơ sở dữ liệu. Đưa `verify()` vào tập test CI giúp các thay đổi làm hỏng ranh giới kiến trúc khiến pipeline thất bại.
+With `@ApplicationModuleTest`, Spring Modulith uses the module model to determine the application scope to load for module integration tests. When module roots are detected incorrectly, the bootstrap scope and dependencies considered part of the module can also deviate from expectations. Therefore, check the package tree and model early before writing event/database tests. Including `verify()` in the CI test suite ensures that changes breaking architectural boundaries fail the pipeline.
 
-## 9. Các tình huống lỗi thường gặp
+## 9. Common Failure Scenarios
 
-| Triệu chứng | Vì sao xảy ra? | Cách kiểm tra/sửa |
+| Symptom | Why Does It Happen? | How to Check/Fix |
 | --- | --- | --- |
-| Không thấy `order` trong mô hình | Lớp gốc được truyền vào `of(...)` có package không bao trùm `order`, hoặc chiến lược phát hiện không chọn package này | In mô hình, xem `getRootPackages()` và `getModuleByName("order")` |
-| `order.internal` bị hiểu nhầm là module mới | Suy luận mọi cấp package đều là module, trái mặc định | Xem `getBasePackage()` của module sở hữu; phân biệt package con và base package |
-| `com.acme.store.common` đột ngột xuất hiện như module | `common` là sub-package trực tiếp nên được phát hiện theo mặc định | Xem lại trách nhiệm của `common` và thiết kế package, thay vì tùy tiện tắt kiểm chứng |
-| Một package được Spring scan nhưng không thành application module | Component scan và module discovery khác mục đích | Kiểm tra gốc ứng dụng và chiến lược phát hiện |
-| `getExposedClasses()` có kiểu `public` nhưng `verify()` vẫn báo truy cập nội bộ | `public` của Java không bảo đảm thuộc API của application module | Đưa API vào base package hoặc khai báo named interface phù hợp |
-| Gốc module phát hiện đúng nhưng CI vẫn lỗi | Có phụ thuộc vòng, truy cập internal hoặc vượt `allowedDependencies` | Đọc thông báo từ `verify()`, sửa chiều phụ thuộc hay hợp đồng public |
-| Package sâu thuộc module khác so với dự đoán | Có nested module hoặc chiến lược phát hiện tùy biến | Truy vấn `getModuleForPackage(...)` trên mô hình thực tế |
+| `order` missing from the model | The root class passed to `of(...)` has a package not enclosing `order`, or the detection strategy skips this package | Print the model, inspect `getRootPackages()` and `getModuleByName("order")` |
+| `order.internal` mistaken for a new module | Assuming every package level is a module, contrary to the default | Check `getBasePackage()` of the owning module; distinguish sub-packages and base packages |
+| `com.acme.store.common` suddenly appears as a module | `common` is a direct sub-package so it is detected by default | Re-evaluate `common`'s responsibility and package design instead of arbitrarily disabling verification |
+| A package is scanned by Spring but does not become an application module | Component scan and module discovery serve different purposes | Check the application root and detection strategy |
+| `getExposedClasses()` contains a `public` type yet `verify()` still reports internal access | Java `public` does not guarantee belonging to the application module's API | Move the API to the base package or declare an appropriate named interface |
+| Module roots are detected properly yet CI still fails | There is a cyclic dependency, internal access, or `allowedDependencies` violation | Read the `verify()` message, fix dependency direction or public contracts |
+| A deep package belongs to a different module than expected | There is a nested module or custom detection strategy | Query `getModuleForPackage(...)` on the actual model |
 
-Đặc biệt, việc đặt lớp khởi động quá sâu (ví dụ `com.acme.store.bootstrap.StoreApplication`) sẽ khiến package gốc theo mặc định là `com.acme.store.bootstrap`. Các package ngang hàng `com.acme.store.order` và `com.acme.store.inventory` khi đó **không còn nằm dưới gốc này**. Cách giải quyết thường là đặt lớp ứng dụng trong package chung phù hợp hoặc chủ động cấu hình những gốc cần phân tích.
+In particular, placing the startup class too deep (for example `com.acme.store.bootstrap.StoreApplication`) makes the default root package `com.acme.store.bootstrap`. Sibling packages `com.acme.store.order` and `com.acme.store.inventory` then **no longer lie under this root**. The solution is usually to place the application class in an appropriate common package or explicitly configure the roots to analyze.
 
-## 10. Bài thực hành: tự suy ra gốc module
+## 10. Hands-On Exercise: Deriving Module Roots Yourself
 
-Cho cấu trúc Java sau và giả sử ứng dụng dùng cách phát hiện module mặc định:
+Given the following Java structure and assuming the application uses default module detection:
 
 ```text
 com.acme.travel
@@ -482,37 +482,37 @@ com.acme.travel
         └── SmtpSender.java
 ```
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định `R` là application root package, sau đó liệt kê tập `D(R)` và các module base package được suy ra.
-2. `BookingRepository` và `BookingView` thuộc module nào? `BookingView` tự động là API công khai chỉ vì nằm trong package `api` không?
-3. Nếu `booking.internal.BookingRepository` là `public` và `payment.internal.StripePaymentAdapter` tham chiếu nó, `verify()` sẽ nhìn thấy vi phạm gì?
-4. Nếu thêm package `com.acme.travel.reporting.internal` với lớp nghiệp vụ mà không có package `reporting` chứa lớp riêng, liệu package `reporting` có còn là ứng viên gốc module theo cấu trúc package không?
-5. Muốn kiểm tra bằng code một package `com.acme.travel.notification.email` thuộc module nào, nên dùng API gì?
+1. Identify `R` as the application root package, then list the set `D(R)` and the derived module base packages.
+2. Which module do `BookingRepository` and `BookingView` belong to? Is `BookingView` automatically an exposed API just because it is in an `api` package?
+3. If `booking.internal.BookingRepository` is `public` and `payment.internal.StripePaymentAdapter` references it, what violation will `verify()` see?
+4. If you add package `com.acme.travel.reporting.internal` with business classes without a `reporting` package containing its own classes, is `reporting` still a module root candidate based on package structure?
+5. If you want to check in code which module `com.acme.travel.notification.email` belongs to, which API should you use?
 
-**Đáp án gợi ý:**
+**Suggested answers:**
 
-1. `R = com.acme.travel`; ba phần tử trực tiếp của `D(R)` là `booking`, `payment`, `notification`, do đó có ba gốc module tương ứng.
-2. Cả hai nằm trong module `booking`. `BookingView` ở package con `booking.api` nên mặc định **chưa được công khai cho module khác** nếu chưa khai báo named interface.
-3. Đó là phụ thuộc từ `payment` vào kiểu **nội bộ** của `booking`, dù kiểu Java được khai báo `public`. Sửa bằng API của module `booking`.
-4. Có. `reporting` là nhánh package trực tiếp dưới `R`; mô hình package có thể nhận diện package cha qua sự hiện diện của các kiểu ở package con. Khi có code thực tế và không có ràng buộc phát hiện đặc biệt, `reporting` là một base package ứng viên.
-5. Sử dụng `modules.getModuleForPackage("com.acme.travel.notification.email")`, rồi đọc `getBasePackage().getName()` của module trả về. Trong cấu hình này kết quả là `com.acme.travel.notification`.
+1. `R = com.acme.travel`; the three direct elements of `D(R)` are `booking`, `payment`, and `notification`, yielding three corresponding module roots.
+2. Both belong to the `booking` module. `BookingView` is in sub-package `booking.api`, so by default it **is not yet exposed to other modules** unless a named interface is declared.
+3. That is a dependency from `payment` on an **internal** type of `booking`, even though the Java type is declared `public`. Fix it using the `booking` module's API.
+4. Yes. `reporting` is a direct package branch under `R`; the package model can recognize the parent package through the presence of types in sub-packages. When real code exists and there are no special detection restrictions, `reporting` is a candidate base package.
+5. Use `modules.getModuleForPackage("com.acme.travel.notification.email")`, then read `getBasePackage().getName()` on the returned module. In this setup, the result is `com.acme.travel.notification`.
 
-**Bài thử mở rộng:** chuyển lớp `TravelApplication` sang `com.acme.travel.bootstrap` mà không cấu hình thêm gốc module. Hãy dự đoán kết quả phát hiện trước khi chạy test, sau đó sửa package chứa lớp ứng dụng hoặc cấu hình gốc phát hiện cho phù hợp.
+**Extension test:** move `TravelApplication` into `com.acme.travel.bootstrap` without configuring additional module roots. Predict the detection result before running the test, then move the application class back to an appropriate package or configure detection roots accordingly.
 
-## 11. Checklist trước khi bật quality gate
+## 11. Checklist Before Enabling the Quality Gate
 
-- Biết **application root package** thực tế của `ApplicationModules.of(...)`.
-- Phân biệt rõ **source root**, **application root** và **module base package**.
-- Nhìn vào cây package có thể suy ra ứng viên base package theo cách phát hiện mặc định.
-- Truy vấn được module sở hữu một package bằng `getModuleForPackage(...)` và xác minh gốc module bằng `getBasePackage()`.
-- Không nhầm `public` của Java hoặc tên package `api` với API được công khai của module.
-- Đã xét đến `@Modulithic(additionalPackages)`, phát hiện tường minh, chiến lược tùy biến và nested module nếu dự án sử dụng.
-- Có bài kiểm thử `ApplicationModules.of(...).verify()` trong tập test CI và bổ sung kiểm thử `@ApplicationModuleTest` cho hành vi tích hợp khi cần.
+- Know the actual **application root package** of `ApplicationModules.of(...)`.
+- Clearly distinguish **source root**, **application root**, and **module base package**.
+- Be able to derive candidate base packages from a package tree under default detection.
+- Be able to query the module owning a package using `getModuleForPackage(...)` and verify the module root with `getBasePackage()`.
+- Do not confuse Java `public` or a package named `api` with a module's exposed API.
+- Account for `@Modulithic(additionalPackages)`, explicit detection, custom strategies, and nested modules if used by the project.
+- Have an `ApplicationModules.of(...).verify()` test in the CI test suite and complement it with `@ApplicationModuleTest` tests for integration behavior when needed.
 
-**Ghi nhớ:** `JavaPackage` là **đơn vị mô hình hóa cấu trúc package**. Spring Modulith dùng các gốc ứng dụng và chiến lược phát hiện để chọn một số `JavaPackage` thành **base package của application module**. Gốc module quyết định vùng sở hữu mã nguồn, từ đó mới có thể kiểm chứng đúng API công khai, truy cập nội bộ và quan hệ phụ thuộc giữa các module.
+**Remember:** `JavaPackage` is **the unit for modeling package structure**. Spring Modulith uses application roots and detection strategies to select certain `JavaPackage`s as **application module base packages**. The module root defines the source ownership region, which makes it possible to accurately verify exposed APIs, internal access, and inter-module dependencies.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith Reference — Fundamentals: Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith API — JavaPackage](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/JavaPackage.html)

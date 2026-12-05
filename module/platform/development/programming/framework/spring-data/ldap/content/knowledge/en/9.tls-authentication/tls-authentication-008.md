@@ -1,41 +1,41 @@
-# Phân biệt sai mật khẩu, tài khoản bị khóa và tài khoản hết hạn
+# Distinguishing Wrong Passwords, Locked Accounts, and Expired Accounts
 
-Trong chương **TLS và xác thực** của **SPRING_DATA_LDAP**, một lần đăng nhập LDAP thất bại có thể xuất phát từ nhiều nguyên nhân: người dùng nhập sai mật khẩu, tài khoản bị khóa sau nhiều lần xác thực sai, mật khẩu đã hết hạn, tài khoản hết hạn theo ngày, hoặc tài khoản bị quản trị viên vô hiệu hóa. Các trường hợp này có thể cần quy trình xử lý khác nhau, nhưng **không phải LDAP server nào cũng trả cho client một mã lỗi riêng và đầy đủ cho từng trạng thái**.
+In the **TLS and Authentication** chapter of **SPRING_DATA_LDAP**, a failed LDAP login can stem from many causes: the user entered the wrong password, the account was locked after repeated failed attempts, the password expired, the account reached its expiration date, or an administrator disabled the account. These cases may require different handling flows, yet **not every LDAP server returns a distinct, complete error code for every state**.
 
-Một tình huống điển hình: ứng dụng dùng Spring Security LDAP để xác thực nhân viên. Người dùng nhập đúng tên đăng nhập nhưng sai mật khẩu nhiều lần. Directory áp chính sách khóa tài khoản. Lần tiếp theo, Bind tiếp tục thất bại. Nếu ứng dụng chỉ ghi nhận “sai mật khẩu” và tự động thử lại, nó có thể làm kéo dài trạng thái khóa. Nếu ứng dụng trả công khai “tài khoản này đã tồn tại nhưng bị khóa”, kẻ tấn công có thể dùng thông tin đó để dò danh sách tài khoản.
+A typical scenario: an application uses Spring Security LDAP to authenticate employees. A user enters the right username but the wrong password several times. The directory enforces an account lockout policy. On the next attempt, the Bind continues to fail. If the application only records "wrong password" and retries automatically, it can prolong the lockout state. If the application publicly replies "this account exists but is locked," an attacker can use that signal to enumerate valid accounts.
 
-Vì vậy, phải tách **kết quả LDAP Bind**, **trạng thái mật khẩu**, **trạng thái vòng đời tài khoản** và **quyết định hiển thị của ứng dụng**. LDAP result code `49 invalidCredentials` thường chỉ cho biết thông tin xác thực không được chấp nhận; server có thể cung cấp thêm chi tiết qua response control hoặc diagnostic data đặc thù. Cách biểu diễn phụ thuộc sản phẩm, schema, cấu hình và quyền truy cập.
+Therefore, you must separate **the LDAP Bind result**, **password state**, **account lifecycle state**, and **the application's display decision**. LDAP result code `49 invalidCredentials` usually only indicates that the credentials were not accepted; the server may provide further details via response controls or vendor-specific diagnostic data. How this is represented depends on the product, schema, configuration, and access permissions.
 
-**Mục tiêu:** phân biệt sai mật khẩu, khóa tài khoản, hết hạn mật khẩu, hết hạn tài khoản và vô hiệu hóa; hiểu mã LDAP và thông tin bổ sung của OpenLDAP/Active Directory; xử lý Bind qua JNDI/Spring Security; thiết kế thông báo không làm lộ tài khoản; bảo vệ TLS/credential; và kiểm thử từng trạng thái bằng directory test phù hợp.
+**Objectives:** distinguish wrong passwords, account lockout, password expiration, account expiration, and disabled accounts; understand LDAP codes and additional signals in OpenLDAP/Active Directory; handle Binds through JNDI/Spring Security; design messages that avoid account enumeration; protect TLS/credentials; and test each state using an appropriate test directory.
 
-## 1. Trước tiên, phân biệt năm trạng thái
+## 1. First, Distinguish Five States
 
-Những khái niệm sau thường bị gọi chung là “account lỗi”, nhưng ý nghĩa vận hành khác nhau:
+These concepts are often lumped together as "account error," yet their operational meanings differ:
 
-| Trạng thái | Điều gì xảy ra? | Ai/cơ chế nào thường gây ra? | Hướng xử lý |
+| State | What Happened? | Who / What Mechanism Usually Causes It? | Remediation |
 | --- | --- | --- | --- |
-| **Sai mật khẩu** | Secret người dùng gửi không khớp credential được directory chấp nhận | Người dùng nhập nhầm, client gửi sai secret, credential đã đổi | Cho phép thử lại có giới hạn; không log mật khẩu |
-| **Tài khoản bị khóa (locked)** | Directory tạm thời/nghiêm ngặt từ chối xác thực theo chính sách khóa | Số lần Bind sai, quản trị viên hoặc cơ chế bảo vệ | Chờ hết thời gian khóa hoặc quy trình unlock có thẩm quyền |
-| **Mật khẩu hết hạn (password expired)** | Account có thể vẫn tồn tại/được kích hoạt, nhưng credential đã quá tuổi theo password policy | Chính sách tuổi mật khẩu | Dẫn tới luồng đổi mật khẩu an toàn |
-| **Tài khoản hết hạn (account expired)** | Ngày/điều kiện vòng đời của account đã hết | Quản trị IAM, ngày kết thúc hợp đồng, policy account | Yêu cầu chủ sở hữu/quản trị gia hạn hoặc cấp lại |
-| **Tài khoản bị vô hiệu hóa (disabled)** | Account bị tắt bởi quản trị hoặc policy | Quản trị viên, quy trình nghỉ việc, incident response | Quy trình kích hoạt lại có phê duyệt |
+| **Wrong password** | The secret submitted by the user does not match the credential accepted by the directory | User typo, client sent wrong secret, credential rotated | Allow bounded retries; never log passwords |
+| **Account locked** | Directory temporarily or strictly rejects auth under a lockout policy | Failed Bind count, administrator, or protective mechanism | Wait out lockout duration or follow authorized unlock process |
+| **Password expired** | Account may still exist/be enabled, but the credential exceeded max age under password policy | Password age policy | Route to a secure password-change flow |
+| **Account expired** | Account lifecycle date/condition has elapsed | IAM admin, contract end date, account policy | Require owner/admin renewal or reprovisioning |
+| **Account disabled** | Account turned off by admin or policy | Administrator, offboarding flow, incident response | Approved reactivation workflow |
 
-Ngoài ra còn có **password phải đổi ngay (must change/reset)**, giới hạn giờ đăng nhập, giới hạn workstation/client, yêu cầu TLS mạnh hơn và trạng thái chưa được phép Bind. Chúng không nên bị gộp thành “sai mật khẩu”.
+There are also **must change/reset password**, logon-hour restrictions, workstation/client restrictions, stronger-TLS requirements, and states not yet permitted to Bind. They must not be collapsed into "wrong password."
 
 ```mermaid
 flowchart TD
-    A["Người dùng gửi credential"] --> B["LDAP Bind qua TLS"]
-    B --> C{"Server chấp nhận Bind?"}
-    C -->|Có| D["Xác thực thành công"]
-    C -->|Không| E{"Có trạng thái bổ sung đáng tin?"}
-    E -->|Không| F["Authentication failure chưa phân loại"]
-    E -->|Có| G{"Phân loại nội bộ"}
-    G --> H["Sai credential"]
+    A["User submits credentials"] --> B["LDAP Bind over TLS"]
+    B --> C{"Server accepts Bind?"}
+    C -->|Yes| D["Authentication succeeds"]
+    C -->|No| E{"Reliable extra state available?"}
+    E -->|No| F["Unclassified authentication failure"]
+    E -->|Yes| G{"Internal classification"}
+    G --> H["Invalid credentials"]
     G --> I["Account locked"]
     G --> J["Password expired / must change"]
     G --> K["Account expired / disabled"]
-    G --> L["Policy, TLS hoặc restriction khác"]
-    H --> M["Phản hồi công khai an toàn"]
+    G --> L["Policy, TLS, or other restriction"]
+    H --> M["Safe public response"]
     I --> M
     J --> M
     K --> M
@@ -43,37 +43,37 @@ flowchart TD
     F --> M
 ```
 
-**Không suy ra trạng thái chỉ từ một thông báo chung “Bind thất bại”.** Cần có nguồn dữ liệu được server xác nhận, đúng Bind identity và đúng directory đang phục vụ request.
+**Do not infer state solely from a generic "Bind failed" message.** You need server-confirmed data, the right Bind identity, and the exact directory serving the request.
 
-## 2. LDAP Bind và result code 49
+## 2. LDAP Bind and Result Code 49
 
-LDAP xác thực credential bằng **Bind operation**. Với simple Bind, client gửi Bind DN và password; server trả BindResponse. Nếu thông tin xác thực không được chấp nhận, một mã phổ biến là:
+LDAP verifies credentials using the **Bind operation**. With simple Bind, the client sends a Bind DN and password; the server returns a BindResponse. When credentials are rejected, a common result code is:
 
 ```text
 49  invalidCredentials
 ```
 
-Mã này **không có nghĩa duy nhất là người dùng gõ sai password**. Tùy directory, cùng mã 49 có thể bao phủ username không tồn tại, password sai, account bị khóa, password hết hạn, account disabled hoặc một số điều kiện xác thực khác. Server có thể cố ý không phân biệt để hạn chế dò tài khoản.
+This code **does not exclusively mean the user mistyped their password**. Depending on the directory, the same code 49 can cover a non-existent username, wrong password, locked account, expired password, disabled account, or other authentication conditions. A server may intentionally avoid distinguishing them to limit account enumeration.
 
-### 2.1. Những mã LDAP dễ nhầm
+### 2.1. Easily Confused LDAP Codes
 
-| Mã | Tên | Ý nghĩa khái quát | Không nên kết luận |
+| Code | Name | General Meaning | Do Not Conclude |
 | ---: | --- | --- | --- |
-| **0** | `success` | Operation thành công | Không có nghĩa người dùng được mọi quyền ứng dụng |
-| **8** | `strongerAuthRequired` | Cần cơ chế/mức xác thực mạnh hơn | Không phải sai mật khẩu |
-| **13** | `confidentialityRequired` | Cần bảo vệ tính bí mật của kết nối | Không phải account bị khóa |
-| **32** | `noSuchObject` | DN/base không tồn tại hoặc không thể thấy theo chính sách server | Không luôn chứng minh người dùng không tồn tại trong toàn directory |
-| **49** | `invalidCredentials` | Bind credentials không được chấp nhận | Không phân biệt duy nhất sai password/locked/expired |
-| **50** | `insufficientAccessRights` | Không đủ quyền cho operation | Không đồng nghĩa password sai |
-| **51** | `busy` | Server báo đang bận | Không phải password expired |
-| **52** | `unavailable` | Server báo dịch vụ không khả dụng | Không phải account expired |
-| **53** | `unwillingToPerform` | Server từ chối theo điều kiện/chính sách | Không tự chứng minh account bị khóa |
+| **0** | `success` | Operation succeeded | Does not mean user has all application permissions |
+| **8** | `strongerAuthRequired` | Stronger authentication mechanism/level required | Not a wrong password |
+| **13** | `confidentialityRequired` | Connection confidentiality required | Not a locked account |
+| **32** | `noSuchObject` | DN/base does not exist or is invisible per server policy | Does not always prove user does not exist anywhere in directory |
+| **49** | `invalidCredentials` | Bind credentials rejected | Does not uniquely distinguish wrong password/locked/expired |
+| **50** | `insufficientAccessRights` | Insufficient permissions for the operation | Does not mean wrong password |
+| **51** | `busy` | Server reports busy | Not password expired |
+| **52** | `unavailable` | Server reports service unavailable | Not account expired |
+| **53** | `unwillingToPerform` | Server refuses due to condition/policy | Does not by itself prove account locked |
 
-TLS handshake failure, DNS failure, TCP refusal và timeout trước khi nhận LDAP response **không nhất thiết có LDAP result code**. Đừng biến mọi exception kết nối thành mã 49 hoặc “sai mật khẩu”.
+TLS handshake failures, DNS failures, TCP refusals, and timeouts before receiving an LDAP response **do not necessarily have an LDAP result code**. Never turn every connection exception into code 49 or "wrong password."
 
-### 2.2. Vì sao LDAP không luôn trả lỗi chi tiết?
+### 2.2. Why Doesn't LDAP Always Return Detailed Errors?
 
-Nếu server nói rõ:
+If the server explicitly responds:
 
 ```text
 user does not exist
@@ -82,36 +82,36 @@ account is locked
 account is expired
 ```
 
-thì một endpoint đăng nhập có thể trở thành công cụ **enumeration**: kẻ tấn công biết username nào tồn tại, tài khoản nào đang hoạt động và người dùng nào bị khóa. Một số directory vì vậy trả kết quả xác thực chung cho nhiều trạng thái.
+then a login endpoint becomes an **enumeration** tool: an attacker can probe usernames in bulk to learn which exist, which are active, and which are locked. Some directories therefore return a uniform authentication failure across multiple states.
 
-Ứng dụng cần chấp nhận hai lớp thông tin:
+The application should separate two layers of information:
 
-- **Thông tin công khai:** thông báo chung, không xác nhận username tồn tại hoặc tiết lộ trạng thái nội bộ.
-- **Thông tin vận hành nội bộ:** mã lỗi/control/diagnostic được xác minh, chỉ lưu ở log hoặc audit có phân quyền.
+- **Public information:** a generic message that neither confirms username existence nor leaks internal state.
+- **Internal operational information:** verified error codes/controls/diagnostics stored only in access-controlled logs or audits.
 
-Không hy sinh bảo mật chỉ để hiển thị một thông báo “thân thiện” quá chi tiết.
+Never trade away security just to display an overly detailed "friendly" error message.
 
-## 3. Sai mật khẩu: credential không hợp lệ
+## 3. Wrong Password: Invalid Credentials
 
-Khi user nhập sai password:
+When a user enters the wrong password:
 
-1. Ứng dụng xác định DN/identity theo luồng đăng nhập đã được thiết kế.
-2. Client thực hiện Bind qua TLS đã xác minh.
-3. Server so sánh credential theo cơ chế xác thực của nó.
-4. Nếu không khớp, Bind thất bại; thường gặp result code 49.
-5. Server có thể cập nhật bộ đếm sai mật khẩu hoặc trạng thái policy.
+1. The application resolves the DN/identity per the designed login flow.
+2. The client performs Bind over verified TLS.
+3. The server compares credentials using its authentication mechanism.
+4. On mismatch, Bind fails; typically result code 49.
+5. The server may update its failed-attempt counter or policy state.
 
-Sai mật khẩu có thể đến từ:
+Wrong passwords can come from:
 
-- Người dùng gõ sai hoặc dùng mật khẩu cũ.
-- Ứng dụng gửi nhầm secret do lỗi encode, trim, chuyển đổi ký tự hoặc cấu hình.
-- Người dùng vừa đổi mật khẩu ở một nguồn khác nhưng session/client vẫn giữ credential cũ.
-- Một service account bị rotation secret nhưng deployment chưa cập nhật đồng bộ.
-- Username/DN được resolve sai và password đúng đang được thử trên một identity khác.
+- User typo or entering an old password.
+- Application sending the wrong secret due to encoding, trimming, character conversion, or configuration bugs.
+- User recently changed their password elsewhere while a session/client still holds old credentials.
+- Service account secret rotated without synchronized deployment updates.
+- Wrong username/DN resolved, causing a valid password to be tested against the wrong identity.
 
-### 3.1. Không tự động retry Bind với cùng password
+### 3.1. Never Automatically Retry Bind with the Same Password
 
-Một vòng lặp như sau rất nguy hiểm:
+A loop like this is very dangerous:
 
 ```java
 while (bindFailed) {
@@ -119,32 +119,32 @@ while (bindFailed) {
 }
 ```
 
-Nếu server có lockout policy, mỗi lần Bind sai có thể tăng bộ đếm thất bại, dẫn đến khóa tài khoản thật. Retry vô hạn còn làm tăng tải và tạo điều kiện denial of service.
+If the server enforces a lockout policy, each failed Bind increments the failure counter, causing an actual account lockout. Infinite retries also amplify load and create denial-of-service conditions.
 
-Quy tắc:
+Rules:
 
-- Một yêu cầu đăng nhập chỉ thực hiện số lần Bind cần thiết cho một lần xác thực.
-- Không retry tự động bằng cùng credential sau `invalidCredentials`.
-- Rate limit theo account và nguồn truy cập ở tầng ứng dụng, có xét NAT/proxy và nguy cơ khóa nhầm người dùng.
-- Không ghi password, token hoặc toàn bộ Bind request vào log.
-- Khi secret service account sai, sửa secret/configuration qua quy trình quản lý secret, không yêu cầu người dùng đổi mật khẩu cá nhân.
+- One login request executes only the Bind attempts needed for a single authentication.
+- Never automatically retry with the same credentials after `invalidCredentials`.
+- Rate limit per account and source at the application layer, accounting for NAT/proxies and accidental cross-user lockouts.
+- Never log passwords, tokens, or full Bind requests.
+- When a service account secret is wrong, fix the secret/configuration via secret management rather than asking users to reset personal passwords.
 
-### 3.2. Không trim hoặc biến đổi password tùy tiện
+### 3.2. Never Trim or Transform Passwords Arbitrarily
 
-Password là dữ liệu nhạy cảm, có thể chứa dấu cách ở đầu/cuối hoặc Unicode theo policy của hệ thống. Không tự gọi:
+Passwords are sensitive data that can contain leading/trailing spaces or Unicode per system policy. Never blindly call:
 
 ```java
 password = password.trim();
 password = password.toLowerCase();
 ```
 
-trước khi Bind. Việc biến đổi có thể khiến mật khẩu hợp lệ trở thành sai. Chỉ áp dụng encoding/chuyển đổi đúng hợp đồng của nguồn credential; không đoán charset.
+before Bind. Mutating the string can turn a valid password into a wrong one. Only apply encoding/conversions matching the credential source contract; never guess charsets.
 
-## 4. Tài khoản bị khóa (account locked)
+## 4. Locked Account
 
-Account lockout là cơ chế chống đoán mật khẩu hoặc bảo vệ danh tính. Directory có thể khóa khi số lần xác thực sai vượt ngưỡng, trong một khoảng thời gian hoặc đến khi quản trị viên mở khóa.
+Account lockout defends against password guessing and protects identities. The directory may lock an account when failed authentication attempts exceed a threshold, within a window, or until an administrator unlocks it.
 
-Ví dụ chính sách:
+Example policy:
 
 ```text
 Maximum failed binds: 5
@@ -153,197 +153,197 @@ Lockout duration:     20 minutes
 Unlock by:            expiry or authorized administrator
 ```
 
-Các giá trị chỉ để minh họa; **không có ngưỡng LDAP chung**. Chính sách có thể được áp theo domain, user, password policy, IP hoặc cơ chế identity provider.
+These values are illustrative only; **there is no universal LDAP threshold**. Policies may be scoped by domain, user, password policy, IP, or identity provider mechanism.
 
-### 4.1. Lockout khác sai mật khẩu
+### 4.1. Lockout Differs from Wrong Password
 
-| Sai mật khẩu | Account locked |
+| Wrong Password | Account Locked |
 | --- | --- |
-| Credential lần hiện tại không khớp | Directory từ chối vì trạng thái khóa |
-| Có thể làm tăng bộ đếm thất bại | Có thể tiếp tục từ chối dù người dùng đã nhập đúng password |
-| Có thể hết sau khi người dùng nhập đúng | Thường cần chờ lockout hết hạn hoặc quy trình unlock |
-| Không tự khẳng định account đang bị khóa | Là trạng thái policy riêng nếu có nguồn xác nhận |
+| Current attempt's credential does not match | Directory rejects due to lock state |
+| May increment the failure counter | Can continue rejecting even when the user enters the right password |
+| Resolves once the user enters the right password | Typically requires waiting for lockout expiry or an unlock workflow |
+| Does not imply the account is locked | Distinct policy state when confirmed by an authoritative signal |
 
-Một người dùng có thể **đã nhập đúng mật khẩu sau khi account bị khóa**, nhưng Bind vẫn thất bại. Nếu ứng dụng cứ nói “sai mật khẩu”, người dùng sẽ tiếp tục thử và có thể kéo dài tình trạng khóa hoặc tạo ticket hỗ trợ sai hướng.
+A user may **enter the right password after the account is locked**, yet Bind still fails. If the application keeps saying "wrong password," the user keeps retrying and may extend the lockout or file misdirected support tickets.
 
-### 4.2. Cần thận trọng với bộ đếm và trạng thái khóa
+### 4.2. Be Careful with Counters and Lock State
 
-Không dùng `badPwdCount` hoặc một thuộc tính tương tự như bằng chứng tuyệt đối rằng account hiện đang locked:
+Do not treat `badPwdCount` or a similar attribute as absolute proof that an account is currently locked:
 
-- Bộ đếm có thể được cập nhật theo thời gian/replication.
-- Server có thể không công bố thuộc tính cho account đọc thông thường.
-- Trạng thái khóa hiện tại có thể phụ thuộc thời điểm, lockout duration và cơ chế tính toán.
-- Một số server chỉ cung cấp trạng thái qua response control hoặc diagnostic.
+- Counters may reflect timing/replication lag.
+- The server may hide the attribute from normal read accounts.
+- Active lock state can depend on timestamps, lockout duration, and calculation rules.
+- Some servers expose state only via response controls or diagnostics.
 
-Đối với AD, `lockoutTime` và thuộc tính computed liên quan có semantics riêng. Đối với OpenLDAP ppolicy, `pwdAccountLockedTime` là một phần của policy overlay. Không coi hai mô hình này có cùng cách đọc/ghi.
+For AD, `lockoutTime` and related computed attributes carry specific semantics. For OpenLDAP ppolicy, `pwdAccountLockedTime` belongs to the policy overlay. Do not assume both models share identical read/write rules.
 
-### 4.3. Mở khóa không phải việc của endpoint đăng nhập
+### 4.3. Unlocking Is Not the Login Endpoint's Job
 
-Không tự xóa `pwdAccountLockedTime` hoặc đặt lại `lockoutTime` chỉ vì người dùng nhấn “Đăng nhập lại”. Unlock là thao tác quản trị có rủi ro và phải tuân thủ:
+Never clear `pwdAccountLockedTime` or reset `lockoutTime` merely because a user clicked "Try logging in again." Unlocking is a risky administrative action and must follow:
 
-- Danh tính người yêu cầu đã được xác minh bằng kênh hỗ trợ phù hợp.
-- Người thực hiện có quyền quản trị cụ thể.
-- Có audit về người mở khóa, thời điểm và lý do.
-- Không tiết lộ trạng thái account cho người chưa được phép.
-- Nếu nghi ngờ tấn công, cần xem xét nguồn IP, số lần thử và chính sách incident response.
+- Verification of the requester's identity through an appropriate support channel.
+- Specific administrative authorization for the operator.
+- Auditing of who unlocked, when, and why.
+- No disclosure of account state to unauthorized parties.
+- If an attack is suspected, review source IPs, attempt counts, and incident response policy.
 
-## 5. Mật khẩu hết hạn và tài khoản hết hạn là hai việc khác nhau
+## 5. Password Expiration and Account Expiration Are Two Different Things
 
-### 5.1. Password expired
+### 5.1. Password Expired
 
-Mật khẩu hết hạn khi credential đã vượt tuổi tối đa theo password policy hoặc server xác định cần đổi. Account có thể vẫn tồn tại và chưa bị disable. Server có thể:
+A password expires when the credential exceeds its maximum age under password policy or the server marks it for change. The account may still exist and remain enabled. The server may:
 
-- Từ chối Bind bằng mã 49.
-- Trả thêm password-policy response control.
-- Cho phép một số lần Bind grace theo policy.
-- Yêu cầu client đổi mật khẩu qua một luồng riêng.
-- Yêu cầu thay password trước khi cho phép truy cập ứng dụng.
+- Reject Bind with code 49.
+- Return a password-policy response control.
+- Allow a limited number of grace Binds per policy.
+- Require the client to change the password through a separate flow.
+- Require changing the password before allowing application access.
 
-### 5.2. Account expired
+### 5.2. Account Expired
 
-Tài khoản hết hạn là trạng thái vòng đời: ngày kết thúc hợp đồng, ngày hết quyền truy cập hoặc trường ngày hết hạn do directory/IAM quản lý đã tới. Nó **khác** password expiration. Thay password không tự gia hạn account đã hết hạn.
+Account expiration is a lifecycle state: contract end date, access end date, or an expiration timestamp managed by the directory/IAM has passed. It **differs** from password expiration. Changing the password does not renew an expired account.
 
 ### 5.3. Disabled
 
-Account disabled là hành động quản trị/policy tắt account. Một tài khoản disabled có thể không có password hết hạn, không bị lockout và chưa đến ngày account expiry. Đây là trạng thái riêng.
+A disabled account is an administrative/policy action turning off the account. A disabled account might not have an expired password, might not be locked out, and might not have reached an account expiry date. It is an independent state.
 
-### 5.4. Must change password
+### 5.4. Must Change Password
 
-Một account có thể phải đổi mật khẩu ở lần đăng nhập tiếp theo sau khi quản trị viên reset. Trạng thái này khác “mật khẩu đã quá tuổi” trong mọi hệ thống. Có server trả thông tin riêng như `changeAfterReset` hoặc vendor diagnostic; client cần luồng thay đổi credential phù hợp.
+An account may require changing its password at next login after an administrator reset. This state differs from "password exceeded max age" across many systems. Some servers return specific signals like `changeAfterReset` or vendor diagnostics; the client needs a matching credential-change flow.
 
-| Trạng thái | Đổi password có giải quyết không? | Cần hành động khác? |
+| State | Does Changing Password Fix It? | Is Another Action Needed? |
 | --- | --- | --- |
-| Sai password | Có thể, nếu người dùng dùng đúng credential hiện tại | Không nếu chỉ là nhập nhầm |
-| Account locked | Không nhất thiết | Chờ lockout hoặc unlock có thẩm quyền |
-| Password expired | Thường cần đổi password | Luồng password change/reset an toàn |
-| Account expired | **Không** | Gia hạn/kích hoạt lại account theo IAM |
-| Disabled | **Không** | Quản trị viên phải kích hoạt lại theo policy |
-| Must change password | Có, theo luồng bắt buộc | Có thể cần old password hoặc reset token/quyền quản trị |
+| Wrong password | Possibly, if user uses the right current credential | No, if just a typo |
+| Account locked | Not necessarily | Wait out lockout or authorized unlock |
+| Password expired | Usually requires changing password | Secure password change/reset flow |
+| Account expired | **No** | Renew/reactivate account via IAM |
+| Disabled | **No** | Administrator must re-enable per policy |
+| Must change password | Yes, via mandatory flow | May require old password, reset token, or admin privilege |
 
-## 6. OpenLDAP: Password Policy overlay và response control
+## 6. OpenLDAP: Password Policy Overlay and Response Controls
 
-OpenLDAP có thể triển khai password policy bằng **ppolicy overlay**. Khi được cấu hình, overlay có thể áp dụng các quy tắc như:
+OpenLDAP can enforce password policies via the **ppolicy overlay**. When configured, the overlay can apply rules such as:
 
-- Tuổi tối đa của password (`pwdMaxAge`).
-- Thời gian cảnh báo trước khi hết hạn (`pwdExpireWarning`).
-- Số lần xác thực sai cho phép (`pwdMaxFailure`).
-- Thời gian khóa (`pwdLockoutDuration`).
-- Có khóa sau số lần thất bại hay không (`pwdLockout`).
-- Thời gian grace authentication (`pwdGraceAuthNLimit`).
-- Bắt buộc đổi password sau reset (`pwdMustChange`, `pwdReset`).
+- Maximum password age (`pwdMaxAge`).
+- Warning period before expiration (`pwdExpireWarning`).
+- Allowed failed authentication attempts (`pwdMaxFailure`).
+- Lockout duration (`pwdLockoutDuration`).
+- Whether to lock after failures (`pwdLockout`).
+- Grace authentication limit (`pwdGraceAuthNLimit`).
+- Mandatory password change after reset (`pwdMustChange`, `pwdReset`).
 
-Đây là các thuộc tính/configuration của triển khai OpenLDAP ppolicy; **không phải mọi LDAP server đều có chúng** và không phải mọi deployment OpenLDAP đều bật overlay.
+These are attributes/settings of the OpenLDAP ppolicy implementation; **not every LDAP server has them**, and not every OpenLDAP deployment enables the overlay.
 
 ### 6.1. Password Policy Request/Response Control
 
-OpenLDAP ppolicy có thể sử dụng password-policy control với OID:
+OpenLDAP ppolicy can use the password-policy control with OID:
 
 ```text
 1.3.6.1.4.1.42.2.27.8.5.1
 ```
 
-Client gửi request control phù hợp trong Bind; server có thể trả response control cho biết warning/error theo policy. Các thông tin có thể gồm:
+The client attaches the appropriate request control to Bind; the server may return a response control indicating policy warnings/errors. Fields may include:
 
-| Thông tin response | Ý nghĩa |
+| Response Info | Meaning |
 | --- | --- |
-| `timeBeforeExpiration` | Thời gian còn lại trước khi password hết hạn |
-| `graceAuthNsRemaining` | Số lần xác thực grace còn lại, nếu policy hỗ trợ |
-| `passwordExpired` | Password đã hết hạn |
-| `accountLocked` | Account đang bị khóa |
-| `changeAfterReset` | Cần đổi password sau thao tác reset |
-| `passwordModNotAllowed` | Không được phép đổi password trong điều kiện hiện tại |
-| `insufficientPasswordQuality` | Password mới không đạt policy chất lượng |
-| `passwordTooShort` / `passwordTooYoung` | Vi phạm độ dài tối thiểu hoặc tuổi tối thiểu |
-| `passwordInHistory` | Password mới trùng lịch sử bị cấm |
+| `timeBeforeExpiration` | Time remaining before password expires |
+| `graceAuthNsRemaining` | Remaining grace authentications, if supported by policy |
+| `passwordExpired` | Password has expired |
+| `accountLocked` | Account is locked |
+| `changeAfterReset` | Password must be changed after reset |
+| `passwordModNotAllowed` | Password modification not permitted under current conditions |
+| `insufficientPasswordQuality` | New password fails quality policy |
+| `passwordTooShort` / `passwordTooYoung` | Violates minimum length or minimum age |
+| `passwordInHistory` | New password matches forbidden history |
 
-Tên enum/encoding chi tiết phải theo implementation và tài liệu của phiên bản overlay. **Không suy ra response control luôn có mặt**: server có thể chưa bật ppolicy, client không yêu cầu control, ACL hoặc Bind path khác, hay provider không expose response controls theo cách ứng dụng mong đợi.
+Exact enum/encoding details follow the overlay version's implementation and docs. **Do not assume the response control is always present**: the server may not enable ppolicy, the client may not request the control, ACLs or Bind paths may differ, or the provider may not expose response controls as expected.
 
-### 6.2. Password policy warning không nhất thiết là Bind failure
+### 6.2. A Password Policy Warning Is Not Necessarily a Bind Failure
 
-Một Bind có thể thành công nhưng response control báo password sắp hết hạn hoặc chỉ còn một số grace authentications. Ứng dụng cần phân biệt:
+A Bind can succeed while the response control warns that the password is about to expire or only a few grace authentications remain. The application must distinguish:
 
 ```text
 Bind resultCode = success
 Password policy response = warning
 
-Khác với:
+Different from:
 Bind resultCode = invalidCredentials
-Password policy response = error (ví dụ passwordExpired)
+Password policy response = error (e.g. passwordExpired)
 ```
 
-Không tự chuyển một warning thành login failure nếu policy cho phép đăng nhập. Ngược lại, không bỏ qua `passwordExpired` hoặc `changeAfterReset` nếu ứng dụng bắt buộc người dùng đổi password trước khi truy cập tài nguyên.
+Do not automatically turn a warning into a login failure when policy allows sign-in. Conversely, do not ignore `passwordExpired` or `changeAfterReset` if the application requires users to change passwords before accessing resources.
 
-### 6.3. Thuộc tính ppolicy không phải API phổ quát
+### 6.3. Ppolicy Attributes Are Not a Universal API
 
-OpenLDAP có thể lưu/duy trì các thuộc tính như `pwdAccountLockedTime`, `pwdFailureTime`, `pwdChangedTime`, `pwdReset` hoặc `pwdPolicySubentry`. Nhưng:
+OpenLDAP may store/maintain attributes such as `pwdAccountLockedTime`, `pwdFailureTime`, `pwdChangedTime`, `pwdReset`, or `pwdPolicySubentry`. However:
 
-- Chúng có thể là operational attributes hoặc bị bảo vệ theo ACL/schema.
-- Ứng dụng đọc thông thường có thể không thấy chúng.
-- Không nên trực tiếp sửa các trường lockout để bypass policy.
-- `pwdAccountLockedTime` phản ánh lock state theo overlay, không đồng nghĩa ngày account hết hạn.
-- Account lifecycle expiry có thể do hệ thống IAM/custom schema quản lý, không nhất thiết là ppolicy.
+- They may be operational attributes or protected by ACLs/schema.
+- Normal read accounts may not see them.
+- Never edit lockout fields directly to bypass policy.
+- `pwdAccountLockedTime` reflects lock state under the overlay, not an account expiration date.
+- Account lifecycle expiry may be managed by an IAM/custom schema rather than ppolicy.
 
-**Đừng viết code generic “nếu LDAP có pwdAccountLockedTime thì mọi server dùng cùng quy tắc”.** Chỉ sử dụng chúng trong adapter dành cho directory đã được xác minh.
+**Never write generic code assuming "if LDAP has pwdAccountLockedTime, every server follows the same rules."** Only use them in an adapter targeting a verified directory.
 
-## 7. Active Directory: mã 49 và diagnostic subcodes
+## 7. Active Directory: Code 49 and Diagnostic Subcodes
 
-Active Directory thường trả LDAP result code `49 invalidCredentials` cho nhiều lỗi Bind. Trong diagnostic message, AD có thể kèm phần `data` với **mã phụ đặc thù của AD**. Ví dụ thường gặp:
+Active Directory commonly returns LDAP result code `49 invalidCredentials` for many Bind errors. Inside the diagnostic message, AD may include a `data` section with an **AD-specific subcode**. Common examples:
 
-| Diagnostic data | Ý nghĩa thường gặp trong AD | Phân biệt |
+| Diagnostic Data | Common Meaning in AD | Distinction |
 | --- | --- | --- |
-| `525` | User không tìm thấy | Không khẳng định password sai |
-| `52e` | Invalid credentials | Thường là username/password không hợp lệ |
-| `52f` | Account restriction | Cần xem điều kiện hạn chế |
-| `530` | Không được đăng nhập vào thời điểm này | Restriction theo giờ |
-| `531` | Không được đăng nhập từ workstation này | Restriction theo máy |
-| `532` | Password expired | Password hết hạn, không phải account expiry |
-| `533` | Account disabled | Tài khoản bị vô hiệu hóa |
-| `701` | Account expired | Account hết hạn theo ngày |
-| `773` | User phải đổi password | Thường xuất hiện sau reset/đặt lại password |
-| `775` | Account locked | Tài khoản đang bị khóa |
+| `525` | User not found | Does not confirm wrong password |
+| `52e` | Invalid credentials | Typically invalid username/password |
+| `52f` | Account restriction | Inspect restriction conditions |
+| `530` | Not permitted to log on at this time | Logon-hours restriction |
+| `531` | Not permitted to log on at this workstation | Workstation restriction |
+| `532` | Password expired | Password expiry, not account expiry |
+| `533` | Account disabled | Account is disabled |
+| `701` | Account expired | Account reached expiration date |
+| `773` | User must change password | Typically appears after password reset |
+| `775` | Account locked | Account is locked out |
 
-Các giá trị trên là **diagnostic subcodes đặc thù của Active Directory**, không phải LDAP result code chuẩn. Chúng thường xuất hiện trong diagnostic string của response; không phải mọi client/provider đều expose chúng theo cùng cách. Không dùng bảng này để phân loại OpenLDAP hoặc một directory khác.
+These values are **Active Directory diagnostic subcodes**, not standard LDAP result codes. They typically appear in the response diagnostic string; not every client/provider exposes them identically. Never use this table to classify OpenLDAP or another directory.
 
-### 7.1. Mã phụ AD không phải HTTP status
+### 7.1. AD Subcodes Are Not HTTP Status Codes
 
-Một Bind thất bại có thể được quan sát dưới dạng:
+A failed Bind may be observed as:
 
 ```text
 LDAP result code: 49 (invalidCredentials)
 Diagnostic: ... data 775, ...
 ```
 
-Đây là **một LDAP Bind failure với thông tin phụ của AD**. `775` không phải một LDAP result code độc lập để trả thẳng thành HTTP 775. Tương tự `532` không phải HTTP “password expired” được chuẩn hóa cho mọi hệ thống.
+This is **an LDAP Bind failure with AD supplemental diagnostics**. `775` is not a standalone LDAP result code to map straight into HTTP 775. Likewise, `532` is not a universal HTTP "password expired" code across all systems.
 
-### 7.2. Thuộc tính AD liên quan đến trạng thái account
+### 7.2. AD Attributes Related to Account State
 
-AD có những thuộc tính như:
+AD exposes attributes such as:
 
-| Thuộc tính | Vai trò | Cảnh báo |
+| Attribute | Role | Caution |
 | --- | --- | --- |
-| `userAccountControl` | Các bit trạng thái/cấu hình account, gồm cờ disabled | Không phải tất cả trạng thái đều là cờ có thể đọc đơn giản từ giá trị này |
-| `accountExpires` | Thời điểm account hết hạn theo định dạng thời gian AD | Một số giá trị đặc biệt có nghĩa không hết hạn; cần decode đúng Windows FILETIME |
-| `lockoutTime` | Thời điểm liên quan đến lockout | Giá trị khác 0 không tự chứng minh account hiện vẫn đang locked |
-| `badPwdCount` | Bộ đếm password sai trong ngữ cảnh AD | Có semantics theo DC/replication/policy, không dùng làm bằng chứng độc lập |
-| `pwdLastSet` | Thời điểm đặt password; giá trị đặc biệt có thể yêu cầu đổi password | Không đồng nghĩa account expiry |
-| `msDS-User-Account-Control-Computed` | Một số trạng thái computed, tùy quyền/server | Cần đọc theo bit flag và đặc tả AD |
+| `userAccountControl` | Account status/config bitmask, including disabled flag | Not all states are simple flags readable from this value alone |
+| `accountExpires` | Account expiration timestamp in AD time format | Special sentinel values mean never expires; must decode Windows FILETIME accurately |
+| `lockoutTime` | Lockout timestamp | A non-zero value alone does not prove the account is currently locked |
+| `badPwdCount` | Wrong-password counter in AD context | Carries DC/replication/policy semantics; do not use as standalone proof |
+| `pwdLastSet` | Timestamp when password was last set; special values require change | Not the same as account expiry |
+| `msDS-User-Account-Control-Computed` | Computed status flags, depending on rights/server | Must read per bit flags and AD specification |
 
-Đối với AD, cờ disabled trong `userAccountControl` thường là `ACCOUNTDISABLE` (bit `0x0002`). Trạng thái lockout/expired và password phải đổi có những thuộc tính/quy tắc riêng. **Không tự decode toàn bộ trạng thái account bằng một phép so sánh chuỗi hoặc một bit duy nhất**.
+In AD, the disabled flag in `userAccountControl` is typically `ACCOUNTDISABLE` (bit `0x0002`). Lockout, expiration, and must-change-password states follow their own attributes/rules. **Never decode full account state with a naive string comparison or a single bit check**.
 
-### 7.3. Account expiry dùng FILETIME
+### 7.3. Account Expiry Uses FILETIME
 
-`accountExpires` của AD có thể được biểu diễn bằng số 64-bit theo Windows FILETIME (đơn vị 100 ns kể từ mốc 1601 UTC). Một số giá trị đặc biệt được dùng cho “never expires”, tùy schema/implementation. Vì vậy:
+AD's `accountExpires` may be represented as a 64-bit integer in Windows FILETIME (100-ns intervals since 1601 UTC). Certain special values signify "never expires," depending on schema/implementation. Therefore:
 
-- Không parse `accountExpires` như Unix timestamp giây.
-- Không so sánh với chuỗi ngày ISO.
-- Không coi giá trị 0 hoặc giá trị sentinel là ngày 1601 có nghĩa account đã hết hạn.
-- Dùng thư viện/logic chuyển đổi đã kiểm chứng và test cả giá trị đặc biệt.
+- Do not parse `accountExpires` as Unix epoch seconds.
+- Do not compare against ISO date strings.
+- Do not treat `0` or sentinel values as a 1601 date meaning the account expired.
+- Use verified conversion libraries/logic and test sentinel values.
 
-**Không cần đọc mọi thuộc tính AD để xử lý một lỗi Bind.** Chỉ truy vấn trạng thái account nếu ứng dụng có quyền và use case được phê duyệt; response Bind/diagnostic có thể đủ để phân loại nội bộ.
+**You do not need to read every AD attribute just to handle a Bind failure.** Query account status attributes only when the application has authorization and an approved use case; Bind responses/diagnostics may suffice for internal classification.
 
-## 8. Account expired, password expired và disabled trong logic ứng dụng
+## 8. Account Expired, Password Expired, and Disabled in Application Logic
 
-Một lớp domain có thể biểu diễn các trạng thái mà ứng dụng cần phân biệt:
+A domain layer can model the states the application needs to distinguish:
 
 ```java
 public enum DirectoryAuthenticationState {
@@ -361,20 +361,20 @@ public enum DirectoryAuthenticationState {
 }
 ```
 
-Đây là **enum của ứng dụng**, không phải danh sách LDAP result codes. Không gán trạng thái chi tiết nếu không có nguồn xác thực:
+This is an **application enum**, not a list of LDAP result codes. Never assign a granular state without an authoritative source:
 
-| Nguồn quan sát | Có thể kết luận gì? |
+| Observed Source | What Can Be Concluded? |
 | --- | --- |
-| Chỉ LDAP code 49 | Authentication thất bại; nguyên nhân chi tiết **UNKNOWN** nếu server không cung cấp dữ liệu đáng tin |
-| LDAP code 49 + AD diagnostic subcode đã xác minh | Có thể phân loại theo mapping AD nội bộ |
-| BindResponse có ppolicy response control được decode đúng | Có thể phân loại warning/error theo policy OpenLDAP đã cấu hình |
-| Search thấy cờ disabled/account expiry | Chỉ phản ánh thuộc tính đọc được và thời điểm đọc; phải kiểm tra semantics, replication và quyền |
-| TLS handshake exception | TLS failure, không phải password sai |
-| Connect timeout/DNS failure | Directory dependency/transport failure, không phải account locked |
+| Only LDAP code 49 | Authentication failed; specific cause is **UNKNOWN** unless the server gives trustworthy detail |
+| LDAP code 49 + verified AD diagnostic subcode | Can classify via internal AD mapping |
+| BindResponse with properly decoded ppolicy response control | Can classify warning/error per configured OpenLDAP policy |
+| Search shows disabled flag / account expiry | Reflects only readable attributes at query time; must verify semantics, replication, and permissions |
+| TLS handshake exception | TLS failure, not wrong password |
+| Connect timeout / DNS failure | Directory dependency/transport failure, not account locked |
 
-### 8.1. Không parse diagnostic message một cách tùy tiện
+### 8.1. Do Not Parse Diagnostic Messages Arbitrarily
 
-Không nên viết:
+Never write:
 
 ```java
 if (exception.getMessage().contains("775")) {
@@ -382,26 +382,26 @@ if (exception.getMessage().contains("775")) {
 }
 ```
 
-Chuỗi exception có thể thay đổi theo JDK, LDAP provider, server language, proxy hoặc cách Spring LDAP wrap exception. Một chuỗi chứa `775` cũng có thể là dữ liệu khác, không phải subcode AD.
+Exception strings can vary across JDKs, LDAP providers, server locales, proxies, or Spring LDAP exception wrapping. A string containing `775` could also be unrelated data rather than an AD subcode.
 
-Nếu cần phân loại AD:
+If AD classification is required:
 
-1. Chỉ bật adapter cho **directory đã xác định là Active Directory**.
-2. Lấy LDAP result code và diagnostic data từ nguồn response đáng tin cậy của provider.
-3. Parse theo cấu trúc diagnostic đã kiểm chứng, không dùng regex tùy tiện trên thông báo công khai.
-4. Lưu mapping theo phiên bản/endpoint và có fallback `UNKNOWN_FAILURE`.
-5. Không trả raw diagnostic cho client HTTP.
+1. Enable the adapter only for a **directory confirmed to be Active Directory**.
+2. Extract the LDAP result code and diagnostic data from a reliable provider response source.
+3. Parse against verified diagnostic syntax rather than ad-hoc regexes on public messages.
+4. Version/endpoint-scope the mapping with an `UNKNOWN_FAILURE` fallback.
+5. Never return raw diagnostics to HTTP clients.
 
-Nếu cần phân loại OpenLDAP ppolicy, hãy decode **response control** đúng OID/BER qua thư viện LDAP hỗ trợ, không đoán từ exception message.
+If OpenLDAP ppolicy classification is required, decode the **response control** by exact OID/BER via a supporting LDAP library rather than guessing from exception messages.
 
-## 9. Spring Security LDAP: Bind user và service Bind là hai danh tính khác nhau
+## 9. Spring Security LDAP: User Bind and Service Bind Are Two Different Identities
 
-Trong ứng dụng, thường có ít nhất hai kiểu LDAP connection:
+Applications commonly have at least two kinds of LDAP connections:
 
-1. **Service Bind:** application dùng một service account để Search user DN, đọc group hoặc thao tác directory.
-2. **User Bind:** ứng dụng xác thực người dùng bằng DN/password mà người đó cung cấp.
+1. **Service Bind:** the application uses a service account to search user DNs, read groups, or perform directory operations.
+2. **User Bind:** the application authenticates the user with the DN/password they supplied.
 
-Hai danh tính này có mục đích khác nhau:
+These two identities serve distinct roles:
 
 ```mermaid
 sequenceDiagram
@@ -409,16 +409,16 @@ sequenceDiagram
     participant U as User
     participant APP as Spring Security
     participant DIR as LDAP server
-    APP->>DIR: Search DN theo username (service Bind nếu cấu hình)
-    DIR-->>APP: DN của user, theo ACL
-    APP->>DIR: Bind bằng DN user + password người dùng
-    DIR-->>APP: BindResponse (success hoặc failure)
-    APP->>DIR: Group lookup (service Bind hoặc strategy cấu hình)
-    DIR-->>APP: Group data theo schema/ACL
+    APP->>DIR: Search DN by username (service Bind if configured)
+    DIR-->>APP: User DN, subject to ACLs
+    APP->>DIR: Bind with user DN + user password
+    DIR-->>APP: BindResponse (success or failure)
+    APP->>DIR: Group lookup (service Bind or configured strategy)
+    DIR-->>APP: Group data per schema/ACL
     APP-->>U: Authentication result + application policy
 ```
 
-Một cấu hình Spring Boot:
+A Spring Boot configuration:
 
 ```yaml
 spring:
@@ -429,23 +429,23 @@ spring:
     password: ${LDAP_SERVICE_BIND_PASSWORD}
 ```
 
-Các thuộc tính trên là **service Bind** dùng bởi ContextSource khi cấu hình như vậy. Chúng không phải mật khẩu của người dùng đang đăng nhập. Trong luồng Bind authentication, Spring Security có thể resolve user DN rồi thử Bind bằng credential của user.
+When configured this way, these properties define the **service Bind** used by `ContextSource`. They are not the logging-in user's password. In a Bind authentication flow, Spring Security can resolve the user DN and then attempt a Bind using the user's credentials.
 
-### 9.1. Lỗi service Bind khác lỗi user Bind
+### 9.1. Service Bind Errors Differ from User Bind Errors
 
-| Tình huống | Tác động | Cách xử lý |
+| Scenario | Impact | Handling |
 | --- | --- | --- |
-| User nhập sai password | Chỉ lần xác thực user đó thất bại, tùy policy | Phản hồi đăng nhập chung, không retry mù |
-| User account locked | Directory từ chối user Bind | Luồng hỗ trợ/unlock theo policy |
-| Service account password sai/expired | Search hoặc group lookup có thể thất bại cho **nhiều người dùng** | Sửa secret/configuration và giám sát dependency |
-| Service account bị locked/disabled | Toàn bộ ứng dụng có thể mất khả năng resolve user/authority | Incident xử lý credential dịch vụ, không yêu cầu từng user đổi password |
-| TLS certificate lỗi | Kết nối LDAP không được thiết lập an toàn | Sửa truststore/certificate/hostname, không downgrade |
+| User enters wrong password | Only that user's login attempt fails, per policy | Generic login response; no blind retries |
+| User account locked | Directory rejects user Bind | Support/unlock flow per policy |
+| Service account password wrong/expired | Search or group lookup may fail for **many users** | Fix secret/config and monitor dependency |
+| Service account locked/disabled | Entire application may lose ability to resolve users/authorities | Service credential incident; do not ask individual users to change passwords |
+| TLS certificate error | LDAP connection cannot be established securely | Fix truststore/certificate/hostname; no downgrade |
 
-Nếu mọi người dùng đồng loạt không đăng nhập được sau khi rotation secret, không kết luận hàng loạt account cá nhân bị khóa. Kiểm tra **service Bind** và kết nối trước.
+If all users suddenly fail to log in after a secret rotation, do not conclude every user account was locked en masse. Check the **service Bind** and connectivity first.
 
-### 9.2. Exception mapping không đồng nhất trên mọi phiên bản
+### 9.2. Exception Mapping Is Not Uniform Across Versions
 
-Spring Security LDAP có các thành phần như `LdapAuthenticationProvider`, `BindAuthenticator` và `DefaultLdapAuthoritiesPopulator`. Nhưng không nên mặc định mọi phiên bản/provider tự biến:
+Spring Security LDAP includes components such as `LdapAuthenticationProvider`, `BindAuthenticator`, and `DefaultLdapAuthoritiesPopulator`. However, do not assume every version/provider automatically translates:
 
 ```text
 AD data 775 -> LockedException
@@ -453,40 +453,40 @@ AD data 532 -> CredentialsExpiredException
 AD data 701 -> AccountExpiredException
 ```
 
-thành các exception Spring Security tương ứng. Việc chuyển đổi phụ thuộc authenticator, JNDI/provider, server diagnostic/response controls và custom code. Nhiều đường Bind chỉ đưa ra lỗi authentication chung khi nhận `invalidCredentials`.
+into the corresponding Spring Security exceptions. Translation depends on the authenticator, JNDI/provider, server diagnostics/response controls, and custom code. Many Bind paths emit only a generic authentication error on `invalidCredentials`.
 
-Nếu ứng dụng cần status chi tiết:
+If the application needs detailed statuses:
 
-- Tạo **adapter theo server** để phân tích response control/diagnostic đáng tin.
-- Chỉ phân loại khi có bằng chứng; nếu chỉ có mã 49, giữ `INVALID_CREDENTIALS` hoặc `UNKNOWN_FAILURE` theo contract.
-- Tách trạng thái nội bộ khỏi exception/response công khai.
-- Không tự tạo `LockedException` chỉ vì một message chứa từ “locked”.
+- Build a **per-server adapter** to parse reliable response controls/diagnostics.
+- Classify only with evidence; if only code 49 exists, keep `INVALID_CREDENTIALS` or `UNKNOWN_FAILURE` per contract.
+- Keep internal state separate from public exceptions/responses.
+- Never synthesize `LockedException` solely because a message contains the word "locked."
 
-## 10. Thiết kế thông báo đăng nhập để tránh account enumeration
+## 10. Designing Login Messages to Prevent Account Enumeration
 
-Một giao diện có thể bị khai thác nếu hiển thị:
-
-```text
-Username không tồn tại
-Password sai
-Account đang bị khóa
-Account đã hết hạn
-```
-
-cho người chưa xác thực. Người tấn công có thể kiểm tra hàng loạt username để xác định nhân viên nào đang tồn tại, nghỉ việc hoặc bị khóa.
-
-### 10.1. Phản hồi công khai nên thống nhất
-
-Ví dụ:
+An interface can be exploited if it displays:
 
 ```text
-Không thể đăng nhập bằng thông tin đã cung cấp.
-Nếu bạn cần hỗ trợ, hãy sử dụng kênh hỗ trợ tài khoản của tổ chức.
+Username does not exist
+Wrong password
+Account is locked
+Account has expired
 ```
 
-Thông điệp này không xác nhận username có tồn tại, password đúng hay account đang ở trạng thái nào.
+to unauthenticated callers. Attackers can test usernames in bulk to discover which employees exist, left the company, or are locked out.
 
-Trong nội bộ, có thể ghi sự kiện có phân loại:
+### 10.1. Public Responses Should Be Uniform
+
+Example:
+
+```text
+Unable to sign in with the provided credentials.
+If you need assistance, please use the organization's account support channel.
+```
+
+This message neither confirms whether the username exists, whether the password was right, nor what state the account is in.
+
+Internally, you can log a classified event:
 
 ```json
 {
@@ -500,105 +500,105 @@ Trong nội bộ, có thể ghi sự kiện có phân loại:
 }
 ```
 
-Đây là schema log **do ứng dụng tự định nghĩa**. Không đưa username/DN/password/raw diagnostic vào metric labels; nếu audit cần gắn định danh người dùng, dùng kho log được bảo vệ và chính sách retention phù hợp.
+This is an **application-defined log schema**. Never put usernames/DNs/passwords/raw diagnostics into metric labels; if audits require a user identifier, use a secured log store with an appropriate retention policy.
 
-### 10.2. Không làm lộ trạng thái qua HTTP status hoặc thời gian xử lý
+### 10.2. Do Not Leak State via HTTP Status Codes or Timing
 
-Nếu user không tồn tại trả HTTP 404, sai password trả 401, account locked trả 423 và account expired trả 410, endpoint có thể tiết lộ trạng thái qua mã phản hồi. Một chênh lệch thời gian xử lý lớn giữa các trạng thái cũng có thể trở thành side channel.
+If a missing user returns HTTP 404, wrong password returns 401, locked account returns 423, and expired account returns 410, the endpoint leaks state through response codes. Large processing-time differences between states can also become a side channel.
 
-Đối với endpoint đăng nhập công khai:
+For public login endpoints:
 
-- Dùng phản hồi chung theo contract xác thực.
-- Hạn chế khác biệt timing có thể quan sát khi hợp lý; tránh cố tạo delay quá lớn gây DoS.
-- Rate limit và giám sát credential stuffing.
-- Không cho client thử nhiều biến thể Bind song song để “đoán” trạng thái.
-- Quy trình unlock/đổi password chi tiết thực hiện qua kênh đã xác minh danh tính.
+- Use a generic response per the authentication contract.
+- Minimize observable timing discrepancies where reasonable; avoid injecting huge artificial delays that invite DoS.
+- Rate limit and monitor for credential stuffing.
+- Never let clients run parallel Bind variants to "probe" account state.
+- Handle detailed unlock/password-change workflows through identity-verified channels.
 
-## 11. Password change/reset: không nhầm với đăng nhập lại
+## 11. Password Change/Reset: Do Not Confuse with Re-Login
 
-Khi password hết hạn hoặc cần đổi sau reset, ứng dụng phải chuyển sang **luồng thay đổi credential** phù hợp directory:
+When a password has expired or must change after a reset, the application must transition to a directory-appropriate **credential-change flow**:
 
-1. Xác định server hỗ trợ Password Modify Extended Operation hay cơ chế riêng.
-2. Dùng TLS đã xác minh; không gửi password mới qua kết nối plaintext.
-3. Kiểm tra caller được phép đổi password của chính mình hay reset cho người khác.
-4. Tuân thủ old-password requirement, password quality, history, minimum age và reset policy.
-5. Không log password cũ/mới, requestValue hoặc LDIF chứa secret.
-6. Sau khi đổi thành công, xử lý session/token và yêu cầu xác thực lại theo policy.
+1. Determine whether the server supports Password Modify Extended Operation or a proprietary mechanism.
+2. Use verified TLS; never send new passwords over plaintext connections.
+3. Verify whether the caller is authorized to change their own password or reset someone else's.
+4. Respect old-password requirements, password quality, history, minimum age, and reset policies.
+5. Never log old/new passwords, `requestValue`, or LDIF payloads containing secrets.
+6. After a successful change, manage sessions/tokens and require re-authentication per policy.
 
 ### 11.1. RFC 3062 Password Modify
 
-LDAP Password Modify Extended Operation có OID:
+The LDAP Password Modify Extended Operation has OID:
 
 ```text
 1.3.6.1.4.1.4203.1.11.1
 ```
 
-Nó định nghĩa một request riêng để thay đổi password theo khả năng server. OpenLDAP có thể hỗ trợ cơ chế này cùng password policy. Nhưng **không mặc định mọi LDAP server đều hỗ trợ RFC 3062** hoặc xử lý reset/self-change giống nhau.
+It defines a dedicated request to change passwords per server capability. OpenLDAP can support this alongside password policy. However, **never assume every LDAP server supports RFC 3062** or handles resets and self-changes identically.
 
-### 11.2. Active Directory có cơ chế riêng
+### 11.2. Active Directory Uses Its Own Mechanism
 
-AD thường sử dụng thay đổi thuộc tính `unicodePwd` theo các điều kiện bảo mật và encoding riêng, qua kết nối được bảo vệ (TLS/LDAPS hoặc kênh tương đương được hỗ trợ). Không copy code Password Modify RFC 3062 cho AD rồi giả định hoạt động.
+AD typically updates the `unicodePwd` attribute under strict security and encoding rules over a protected connection (TLS/LDAPS or a supported equivalent channel). Do not copy RFC 3062 Password Modify code to AD and expect it to work.
 
-Việc reset password cho người khác và đổi password của chính người dùng có thể đòi quyền khác nhau. Hãy dùng API/thư viện được hỗ trợ, kiểm tra quyền reset, yêu cầu TLS và test trên AD test domain.
+Resetting someone else's password vs. changing one's own password may require different permissions. Use supported APIs/libraries, check reset privileges, enforce TLS, and test against an AD test domain.
 
-### 11.3. Không dùng repository.save để thay password một cách tùy tiện
+### 11.3. Do Not Use `repository.save` Arbitrarily to Change Passwords
 
-`@Attribute(name="userPassword")` hoặc `@Attribute(name="unicodePwd")` chỉ là mapping Java nếu được khai báo; nó không thay thế policy/password API của directory. Password có thể được mã hóa/so sánh/đặt theo cơ chế riêng, và AD `unicodePwd` là dữ liệu binary/quoted UTF-16LE theo quy tắc của sản phẩm.
+`@Attribute(name="userPassword")` or `@Attribute(name="unicodePwd")` is merely a Java mapping if declared; it does not replace directory password policies or APIs. Passwords may be hashed/compared/set via specialized mechanisms, and AD `unicodePwd` is binary/quoted UTF-16LE data governed by product rules.
 
-**Không**:
+**Never**:
 
-- Đọc password hash rồi trả về DTO.
-- Log thuộc tính password hoặc request LDIF.
-- Gọi `save(entity)` với password null vì projection không tải field.
-- Ghi một chuỗi hash tùy ý vào `userPassword` mà không hiểu scheme/schema.
-- Bỏ qua TLS để password modify thành công.
+- Read password hashes and return them in a DTO.
+- Log password attributes or LDIF modification requests.
+- Call `save(entity)` with a null password because a projection omitted the field.
+- Write an arbitrary hash string into `userPassword` without understanding schemes/schema.
+- Skip TLS just to make password modification succeed.
 
-## 12. Trạng thái tài khoản theo từng server
+## 12. Account States by Server Type
 
 ### 12.1. OpenLDAP ppolicy
 
-Nếu OpenLDAP ppolicy overlay được bật, các thuộc tính thường được kiểm tra trong quản trị/test gồm:
+When the OpenLDAP ppolicy overlay is enabled, attributes commonly inspected in admin/tests include:
 
-| Thuộc tính | Ý nghĩa trong ppolicy | Ghi chú |
+| Attribute | Meaning in ppolicy | Note |
 | --- | --- | --- |
-| `pwdChangedTime` | Thời điểm password thay đổi | Có thể phục vụ tính tuổi password |
-| `pwdFailureTime` | Các thời điểm xác thực thất bại | Dữ liệu policy; không phải audit đăng nhập đầy đủ |
-| `pwdAccountLockedTime` | Thời điểm/trạng thái account lock theo overlay | Do policy quản lý; không sửa tay để bypass |
-| `pwdReset` | Cần thay password sau reset | Phụ thuộc overlay/policy |
-| `pwdPolicySubentry` | Policy áp dụng cho entry | Có thể chỉ ra policy cụ thể |
+| `pwdChangedTime` | Timestamp of last password change | Used for computing password age |
+| `pwdFailureTime` | Timestamps of failed authentication attempts | Policy state; not a complete login audit |
+| `pwdAccountLockedTime` | Account lock timestamp/state under overlay | Managed by policy; do not edit manually to bypass |
+| `pwdReset` | Password change required after reset | Depends on overlay/policy |
+| `pwdPolicySubentry` | Policy applied to the entry | May point to a specific policy entry |
 
-Password expiry và lockout trong ppolicy không đồng nghĩa account lifecycle expiry theo ngày. Nếu tổ chức cần ngày hết hạn tài khoản, có thể phải dùng schema/custom IAM policy khác.
+Password expiry and lockout in ppolicy are not synonymous with date-based account lifecycle expiry. If the organization needs account expiration dates, a separate schema/custom IAM policy may be required.
 
 ### 12.2. Active Directory
 
-Một số thuộc tính AD thường dùng trong chẩn đoán:
+AD attributes commonly used in diagnostics:
 
-| Thuộc tính | Mục đích | Lưu ý |
+| Attribute | Purpose | Note |
 | --- | --- | --- |
-| `userAccountControl` | Cờ account, gồm disabled | Decode bit flags theo tài liệu AD |
-| `accountExpires` | Ngày account hết hạn | Windows FILETIME và giá trị sentinel |
-| `lockoutTime` | Thời điểm lockout | Cần xét lockout duration và trạng thái hiện tại |
-| `badPwdCount` | Bộ đếm password sai | Không phải chỉ báo locked phổ quát |
-| `pwdLastSet` | Thời điểm password đặt lần cuối | `0` có thể yêu cầu đổi password |
-| `msDS-User-Account-Control-Computed` | Các cờ trạng thái được tính toán | Có thể cần quyền và server phù hợp |
+| `userAccountControl` | Account flags, including disabled | Decode bit flags per AD docs |
+| `accountExpires` | Account expiration date | Windows FILETIME and sentinel values |
+| `lockoutTime` | Lockout timestamp | Must evaluate lockout duration and current state |
+| `badPwdCount` | Wrong-password counter | Not a universal locked indicator |
+| `pwdLastSet` | Last password set timestamp | `0` may require password change |
+| `msDS-User-Account-Control-Computed` | Computed status flags | Requires appropriate permissions and supporting server |
 
-Để kiểm tra trạng thái hiệu lực, cần kết hợp thông tin account, policy và diagnostic của Bind. Đọc một thuộc tính bằng service account không đảm bảo dữ liệu cập nhật tức thời trên mọi domain controller.
+To determine effective state, combine account attributes, policies, and Bind diagnostics. Reading an attribute with a service account does not guarantee instant consistency across every domain controller.
 
-### 12.3. Directory khác
+### 12.3. Other Directories
 
-389 DS, FreeIPA, OpenDJ/PingDirectory và các dịch vụ LDAP quản lý có thể có:
+389 DS, FreeIPA, OpenDJ/PingDirectory, and managed LDAP services may have:
 
-- Password policy controls hoặc attributes riêng.
-- Lockout counters/expiration fields riêng.
+- Distinct password policy controls or attributes.
+- Distinct lockout counters/expiration fields.
 - Virtual/computed attributes.
-- Cơ chế password reset/temporary password khác nhau.
-- Cấu hình trả mã lỗi chi tiết hay generic.
+- Different password reset/temporary password mechanisms.
+- Configurable detailed vs. generic error reporting.
 
-**Không viết một parser dùng chung dựa trên tên attribute hoặc diagnostic message** rồi áp dụng cho mọi server. Hãy có adapter capability rõ ràng theo loại directory, phiên bản và cấu hình.
+**Never write a single generic parser keyed on attribute names or diagnostic strings** and apply it across all servers. Maintain explicit per-directory, per-version, per-config adapter capabilities.
 
-## 13. JNDI và Spring LDAP: xử lý Bind thất bại
+## 13. JNDI and Spring LDAP: Handling Bind Failures
 
-JNDI dùng `InitialLdapContext`/`InitialDirContext` để tạo context và Bind theo environment. Một Bind đơn giản:
+JNDI uses `InitialLdapContext`/`InitialDirContext` to create a context and Bind per environment settings. A simple Bind:
 
 ```java
 import java.util.Hashtable;
@@ -623,8 +623,8 @@ public final class UserBindAuthenticator {
         LdapContext context = null;
         try {
             context = new InitialLdapContext(env, null);
-            // Context được tạo: Bind đã thành công.
-            // Tiếp tục bước ứng dụng cần thiết theo policy.
+            // Context created: Bind succeeded.
+            // Proceed with required application steps per policy.
         } finally {
             if (context != null) {
                 context.close();
@@ -634,34 +634,34 @@ public final class UserBindAuthenticator {
 }
 ```
 
-Đây là ví dụ **Bind bằng DN/password user**, không phải service Bind để tìm user. Nó minh họa LDAPS và timeout, nhưng chưa xử lý toàn bộ exception mapping, password policy control hoặc session management. Mật khẩu phải được nhận từ luồng xác thực an toàn, không ghi ra log.
+This example performs a **user DN/password Bind**, not a service Bind to search users. It illustrates LDAPS and timeouts, but does not cover full exception mapping, password policy controls, or session management. Passwords must arrive through a secure authentication flow and never be logged.
 
-### 13.1. Bind thất bại có thể không tạo ra context
+### 13.1. A Failed Bind May Not Produce a Context
 
-Khi Bind thất bại trong constructor `InitialLdapContext`, JNDI thường ném exception và không trả về context hoạt động để gọi `getResponseControls()`. Vì thế:
+When Bind fails inside the `InitialLdapContext` constructor, JNDI typically throws an exception without returning a live context on which to call `getResponseControls()`. Thus:
 
-- Không viết code giả định luôn lấy được response controls sau Bind failure từ một context đã tạo.
-- Cách provider đưa LDAP diagnostic/result code vào exception có thể khác nhau.
-- Nếu cần đọc password policy response control hoặc AD diagnostic chi tiết, cần xác minh API của provider/thư viện LDAP; một SDK LDAP chuyên dụng có thể expose Bind result/controls rõ hơn JNDI.
-- Nếu chỉ nhận `AuthenticationException` tổng quát, hãy giữ phân loại ở mức tổng quát.
+- Never write code assuming response controls are always retrievable from a context after a Bind failure.
+- How providers surface LDAP diagnostics/result codes inside exceptions varies.
+- If you need password policy response controls or detailed AD diagnostics, check your LDAP provider/library API; a dedicated LDAP SDK may expose Bind results/controls more cleanly than JNDI.
+- If you only receive a generic `AuthenticationException`, keep classification generic.
 
-### 13.2. Không dùng service account Bind để xác thực password user
+### 13.2. Never Use Service Account Bind to Authenticate User Passwords
 
-Một lỗi thiết kế:
+A flawed design:
 
 ```text
-Bind service-reader thành công
-Search user entry thành công
-=> kết luận user password đúng
+service-reader Bind succeeds
+user entry search succeeds
+=> conclude user password is valid
 ```
 
-Điều này sai. Service Bind chỉ chứng minh **service account** có credential hợp lệ. Muốn xác thực user password, cần Bind bằng DN/password của user hoặc cơ chế IdP đã được phê duyệt. Không đọc `userPassword` rồi tự so sánh hash.
+This is wrong. Service Bind only proves the **service account** holds valid credentials. To verify a user's password, Bind with the user's DN/password or use an approved IdP mechanism. Never read `userPassword` and compare hashes yourself.
 
-## 14. Mapping kết quả vào ứng dụng Spring Security
+## 14. Mapping Results into a Spring Security Application
 
-Spring Security có các exception như `BadCredentialsException`, `LockedException`, `AccountExpiredException`, `CredentialsExpiredException` và `DisabledException` trong hệ thống authentication chung. Nhưng việc `LdapAuthenticationProvider` có phân biệt được các trạng thái LDAP cụ thể hay không phụ thuộc authenticator/provider/server response.
+Spring Security provides exceptions such as `BadCredentialsException`, `LockedException`, `AccountExpiredException`, `CredentialsExpiredException`, and `DisabledException` in its standard authentication hierarchy. Whether `LdapAuthenticationProvider` distinguishes granular LDAP states depends on the authenticator/provider/server response.
 
-Một thiết kế hợp lý:
+A sound design:
 
 ```java
 public enum InternalAuthFailure {
@@ -683,173 +683,173 @@ public record DirectoryAuthDecision(
 ) {}
 ```
 
-Đây là **model nội bộ minh họa**. Adapter theo server chịu trách nhiệm tạo kết quả dựa trên Bind response/control/diagnostic đã được xác minh. Nếu chỉ có LDAP code 49, nó không nên tự chọn `ACCOUNT_LOCKED` hay `PASSWORD_EXPIRED`.
+This is an **illustrative internal model**. A server-specific adapter constructs the decision based on verified Bind responses/controls/diagnostics. If only LDAP code 49 is present, it must not guess `ACCOUNT_LOCKED` or `PASSWORD_EXPIRED`.
 
-### 14.1. Luồng xử lý khái niệm
+### 14.1. Conceptual Processing Flow
 
 ```text
 authenticate(username, password):
-    resolve user DN bằng cơ chế được phép
-    bind bằng credential của user qua TLS
+    resolve user DN via permitted mechanism
+    bind with user credentials over TLS
 
-    nếu Bind success:
-        đọc warning/password policy nếu được hỗ trợ
-        tạo Authentication theo policy
+    if Bind succeeds:
+        read password policy warning if supported
+        build Authentication per policy
 
-    nếu Bind thất bại:
-        lấy LDAP result/control/diagnostic đáng tin
-        nếu AD adapter + data 775 -> ACCOUNT_LOCKED
-        nếu AD adapter + data 532 -> PASSWORD_EXPIRED
-        nếu ppolicy response -> phân loại theo policy error
-        nếu chỉ LDAP 49 -> INVALID_CREDENTIALS hoặc UNKNOWN
-        nếu TLS/transport failure -> dependency failure
+    if Bind fails:
+        extract reliable LDAP result/control/diagnostic
+        if AD adapter + data 775 -> ACCOUNT_LOCKED
+        if AD adapter + data 532 -> PASSWORD_EXPIRED
+        if ppolicy response -> classify per policy error
+        if only LDAP 49 -> INVALID_CREDENTIALS or UNKNOWN
+        if TLS/transport failure -> dependency failure
 
-    trả phản hồi công khai chung
-    ghi audit nội bộ có phân quyền
+    return generic public response
+    record access-controlled internal audit
 ```
 
-### 14.2. Exception mapping phải giữ nguyên ranh giới
+### 14.2. Exception Mapping Must Preserve Boundaries
 
-| Kết quả nội bộ | Exception/flow có thể dùng | Lưu ý |
+| Internal Result | Possible Exception / Flow | Note |
 | --- | --- | --- |
-| Invalid credentials không phân biệt được | `BadCredentialsException` | Thông báo công khai chung |
-| Account locked được xác minh | `LockedException` hoặc trạng thái khóa riêng | Chỉ dùng khi có bằng chứng từ server |
-| Password expired/must change | `CredentialsExpiredException` hoặc password-change flow | Không tự mở quyền truy cập bình thường |
-| Account expired | `AccountExpiredException` hoặc flow hỗ trợ | Phải phân biệt password expiry |
-| Disabled | `DisabledException` | Cần nguồn trạng thái đáng tin |
-| Directory unavailable | Lỗi dependency/internal authentication | Không gọi là sai mật khẩu |
-| TLS failure | Security/configuration failure | Không downgrade |
-| Unknown Bind failure | `BadCredentialsException` hoặc generic authentication failure theo policy | Không suy đoán nguyên nhân |
+| Undifferentiated invalid credentials | `BadCredentialsException` | Generic public message |
+| Verified account locked | `LockedException` or dedicated lock state | Use only with server evidence |
+| Password expired / must change | `CredentialsExpiredException` or password-change flow | Do not grant normal access |
+| Account expired | `AccountExpiredException` or support flow | Distinguish from password expiry |
+| Disabled | `DisabledException` | Requires trustworthy status source |
+| Directory unavailable | Dependency / internal auth error | Never report as wrong password |
+| TLS failure | Security / configuration failure | No downgrade |
+| Unknown Bind failure | `BadCredentialsException` or generic auth failure per policy | Never guess root cause |
 
-**Không tạo exception chi tiết chỉ dựa vào message string.** Exception nội bộ không nên bị serialize trực tiếp thành JSON response; controller/AuthenticationFailureHandler phải áp chính sách chống enumeration.
+**Never construct granular exceptions solely from message substrings.** Internal exceptions must never be serialized straight into JSON responses; controllers/`AuthenticationFailureHandler` must enforce anti-enumeration policies.
 
-## 15. Bảo vệ thông tin xác thực và lockout policy
+## 15. Protecting Credentials and Lockout Policies
 
-### 15.1. Không tự khóa account bằng logic ứng dụng trùng với directory
+### 15.1. Do Not Duplicate Directory Lockout Logic in Application Code
 
-Nếu LDAP đã có lockout policy, không tạo thêm bộ đếm khác mà không có thiết kế thống nhất. Hai lớp lockout độc lập có thể dẫn đến:
+If LDAP already enforces a lockout policy, avoid adding a second independent counter without a unified design. Two separate lockout layers can cause:
 
-- Ứng dụng khóa trước khi directory khóa.
-- Directory khóa nhưng cache ứng dụng vẫn cho thử.
-- Một ứng dụng reset bộ đếm trong khi ứng dụng khác vẫn thấy account locked.
-- Một NAT/proxy làm nhiều người dùng bị tính chung theo IP.
+- Application locks out before the directory does.
+- Directory locks out while an app cache still permits attempts.
+- One app resets its counter while another app still sees the account locked.
+- NAT/proxies causing multiple users to share one IP bucket.
 
-Nếu cần rate limit, hãy xác định mục tiêu rõ: giảm credential stuffing, bảo vệ endpoint, tránh khóa nhầm user và đồng bộ với policy directory.
+If rate limiting is needed, define clear goals: curb credential stuffing, protect the endpoint, avoid locking out innocent users, and stay aligned with directory policy.
 
-### 15.2. Thông tin không được ghi log
+### 15.2. Information That Must Never Be Logged
 
-Không log:
+Never log:
 
-- Password plaintext hoặc password mới/cũ.
-- Token reset, OTP, recovery code.
-- Toàn bộ Bind request/response chứa dữ liệu nhạy cảm.
-- Raw `diagnosticMessage` nếu có DN, thông tin account hoặc dữ liệu nội bộ.
-- LDAP filter đầy đủ chứa username/email nếu log không được phép.
+- Plaintext passwords or old/new passwords.
+- Reset tokens, OTPs, or recovery codes.
+- Full Bind requests/responses carrying sensitive data.
+- Raw `diagnosticMessage` strings if they contain DNs, account details, or internal data.
+- Full LDAP filters containing usernames/emails if logs are not authorized for PII.
 
-Có thể log:
+Safe to log:
 
-- Alias directory endpoint (không chứa credential).
-- Loại Bind: user/service.
-- Kết quả success/failure và classification đã xác minh.
-- LDAP result code nếu có response đáng tin.
-- Mã AD subcode/ppolicy state đã chuẩn hóa trong trường nội bộ có kiểm soát.
-- Correlation ID không chứa dữ liệu nhận dạng trực tiếp.
+- Directory endpoint alias (without credentials).
+- Bind type: user/service.
+- Success/failure outcome and verified classification.
+- LDAP result code when a reliable response exists.
+- Normalized AD subcode/ppolicy state in controlled internal fields.
+- Correlation IDs containing no direct identifying data.
 
-### 15.3. TLS là điều kiện bảo vệ credential
+### 15.3. TLS Is a Prerequisite for Protecting Credentials
 
-Simple Bind gửi password trong payload LDAP. Vì vậy:
+Simple Bind transmits the password in the LDAP payload. Therefore:
 
-- Dùng **LDAPS** hoặc **StartTLS** theo cấu hình được hỗ trợ.
-- Xác minh CA chain và hostname; không dùng trust-all manager.
-- Nếu StartTLS thất bại, dừng Bind; không fallback về simple Bind plaintext.
-- Không gửi password trong URL, query string, command-line arguments hoặc log.
-- Dùng secret manager/configuration bảo vệ cho service Bind password.
-- Xoay vòng secret dịch vụ theo quy trình và giám sát trạng thái Bind.
+- Use **LDAPS** or **StartTLS** per supported configuration.
+- Verify CA chains and hostnames; never use a trust-all manager.
+- If StartTLS fails, abort the Bind; never fall back to plaintext simple Bind.
+- Never pass passwords in URLs, query strings, command-line arguments, or logs.
+- Use a secret manager/protected config for service Bind passwords.
+- Rotate service secrets via governed procedures and monitor Bind health.
 
-## 16. Kiểm thử sai mật khẩu, locked và expired account
+## 16. Testing Wrong Passwords, Locked, and Expired Accounts
 
-Không thể kiểm chứng các trạng thái này chỉ bằng mock `LdapTemplate`. Cần một directory test có password policy tương ứng hoặc môi trường AD test domain. **Không dùng tài khoản production thật** để thử sai mật khẩu nhiều lần vì có thể khóa người dùng.
+You cannot verify these states merely by mocking `LdapTemplate`. You need a test directory with matching password policies or an AD test domain. **Never use real production accounts** to test repeated wrong passwords, as you may lock out real users.
 
-### 16.1. Bộ account thử nghiệm
+### 16.1. Test Account Suite
 
-Chuẩn bị những account độc lập:
+Provision isolated accounts:
 
 ```text
-uid=normal-test       password hợp lệ, chưa hết hạn, enabled
-uid=bad-password-test password được biết trong test fixture
-uid=lock-test         dùng để kiểm tra lockout threshold
-uid=pwd-expired-test  password được policy đánh dấu hết hạn
-uid=must-change-test  password reset, yêu cầu đổi lần đăng nhập tiếp
-uid=account-exp-test  account expiry đã qua
+uid=normal-test       valid password, not expired, enabled
+uid=bad-password-test known password in test fixture
+uid=lock-test         used to test lockout threshold
+uid=pwd-expired-test  password marked expired by policy
+uid=must-change-test  password reset, requires change on next login
+uid=account-exp-test  account expiry in the past
 uid=disabled-test     account disabled
-uid=service-reader    service Bind riêng cho Search
+uid=service-reader    dedicated service Bind for Search
 ```
 
-Các account có thể được tạo bằng công cụ quản trị/LDIF phù hợp server; không phải mọi trạng thái đều có thể seed bằng cách ghi trực tiếp một attribute. Ví dụ AD lockout và OpenLDAP ppolicy thường cần kích hoạt policy hoặc dùng thao tác quản trị được hỗ trợ.
+Accounts can be provisioned with server-appropriate admin/LDIF tools; not every state can be seeded by writing an attribute directly. For instance, AD lockout and OpenLDAP ppolicy often require triggering policy enforcement or supported administrative actions.
 
-### 16.2. Ma trận test
+### 16.2. Test Matrix
 
-| Ca thử | Điều kiện | Kết quả cần xác minh |
+| Test Case | Condition | Outcome to Verify |
 | --- | --- | --- |
-| T01 | Bind user bình thường với password đúng | Bind success; application authentication đúng |
-| T02 | Bind user bình thường với password sai | Authentication failure; không retry tự động |
-| T03 | Username không tồn tại | Không lộ khác biệt công khai so với lỗi credential theo policy |
-| T04 | Bind nhiều lần sai dưới ngưỡng | Đếm/policy đúng, không phát sinh lock sớm ngoài ý muốn |
-| T05 | Vượt lockout threshold | Account bị khóa theo policy; phân loại nội bộ chỉ khi response xác nhận |
-| T06 | Nhập đúng password khi account còn locked | Vẫn bị từ chối theo server; không báo “password sai” như kết luận chắc chắn |
-| T07 | Lockout hết thời gian | Bind thành công trở lại nếu các điều kiện khác đều đúng |
-| T08 | Quản trị viên unlock trong test | Audit/role quản trị đúng; Bind được khôi phục theo policy |
-| T09 | Password hết hạn | Phân biệt password expiry với account expiry |
-| T10 | Password warning trước khi hết hạn | Bind/control warning được đọc nếu server hỗ trợ |
-| T11 | Password grace authentication | Số lần grace/điều kiện theo policy, không bỏ qua yêu cầu đổi password |
-| T12 | Password reset yêu cầu đổi ngay | Phát hiện `changeAfterReset`/vendor state nếu có |
-| T13 | Account hết hạn theo ngày | Đổi password không tự kích hoạt account |
-| T14 | Account disabled | Phân biệt disabled với locked/expired |
-| T15 | AD Bind lỗi với subcode 52e | Adapter AD phân loại invalid credentials khi dữ liệu đáng tin |
-| T16 | AD account locked, subcode 775 | Adapter chỉ đánh dấu locked theo diagnostic đã xác minh |
-| T17 | AD password expired, subcode 532 | Phân biệt với account expired |
-| T18 | AD account expired, subcode 701 | Không gộp với password expiry |
-| T19 | AD disabled, subcode 533 | Phân biệt trạng thái disabled |
-| T20 | OpenLDAP ppolicy response control | Decode warning/error đúng OID và BER |
-| T21 | OpenLDAP không bật ppolicy | Không giả định response control tồn tại |
-| T22 | Service Bind sai secret | Search/user lookup lỗi dependency; không đánh dấu mọi user sai password |
-| T23 | TLS CA/hostname sai | TLS failure; không gửi simple Bind plaintext |
-| T24 | Directory unavailable/timeout | Dependency failure; không trả invalid credentials giả |
-| T25 | Diagnostic không được expose | Client nhận thông báo chung; log nội bộ đã redaction |
-| T26 | Rate limit/credential stuffing | Throttle đúng, không tạo lockout hàng loạt không kiểm soát |
-| T27 | Cache/session cũ sau password change/disable | Session/token bị xử lý theo TTL/revocation policy |
-| T28 | Nhiều DC/replica | Kết quả được kiểm tra theo replication/topology thực |
+| T01 | Normal user Bind with valid password | Bind succeeds; app authentication accurate |
+| T02 | Normal user Bind with wrong password | Authentication fails; no automatic retry |
+| T03 | Non-existent username | No public difference leaked vs. credential failure per policy |
+| T04 | Repeated wrong Binds below threshold | Counter/policy accurate; no premature lock |
+| T05 | Exceeding lockout threshold | Account locks per policy; internal classification only when response confirms |
+| T06 | Entering valid password while still locked | Still rejected by server; never reported definitively as "wrong password" |
+| T07 | Lockout duration expires | Bind succeeds again if other conditions hold |
+| T08 | Admin unlocks in test | Audit/admin role accurate; Bind restored per policy |
+| T09 | Password expired | Password expiry distinguished from account expiry |
+| T10 | Pre-expiry password warning | Bind/control warning read when supported by server |
+| T11 | Password grace authentication | Grace count/conditions match policy; does not skip required change |
+| T12 | Password reset requiring immediate change | Detects `changeAfterReset`/vendor state if available |
+| T13 | Account expired by date | Password change does not reactivate account |
+| T14 | Account disabled | Disabled distinguished from locked/expired |
+| T15 | AD Bind error with subcode 52e | AD adapter classifies invalid credentials when data reliable |
+| T16 | AD account locked, subcode 775 | Adapter marks locked only from verified diagnostic |
+| T17 | AD password expired, subcode 532 | Distinguished from account expired |
+| T18 | AD account expired, subcode 701 | Not conflated with password expiry |
+| T19 | AD disabled, subcode 533 | Distinguished as disabled state |
+| T20 | OpenLDAP ppolicy response control | Decodes warning/error matching OID and BER |
+| T21 | OpenLDAP without ppolicy enabled | Does not assume response control exists |
+| T22 | Service Bind wrong secret | Search/lookup reports dependency error; does not blame user passwords |
+| T23 | Invalid TLS CA/hostname | TLS fails; never sends plaintext simple Bind |
+| T24 | Directory unavailable/timeout | Dependency failure; never emits false invalid credentials |
+| T25 | Diagnostics unexposed | Client receives generic message; internal logs redacted |
+| T26 | Rate limit/credential stuffing | Properly throttled without uncontrolled mass lockouts |
+| T27 | Stale cache/session after password change/disable | Sessions/tokens handled per TTL/revocation policy |
+| T28 | Multiple DCs/replicas | Behavior verified under actual replication/topology |
 
-### 16.3. Test OpenLDAP ppolicy
+### 16.3. Testing OpenLDAP ppolicy
 
-Trong test directory:
+In a test directory:
 
-1. Bật ppolicy overlay với policy riêng cho OU/account test.
-2. Cấu hình max failure, lockout duration, password age và reset behavior.
-3. Gửi Bind với password sai theo số lần được thiết kế.
-4. Quan sát BindResponse/result code và response control, nếu client hỗ trợ.
-5. Kiểm tra trạng thái lock bằng account quản trị/test phù hợp.
-6. Thử đúng password khi còn locked, sau khi hết lockout và sau unlock.
-7. Test password expired/must change bằng luồng password change được hỗ trợ.
+1. Enable the ppolicy overlay with a dedicated policy for the test OU/accounts.
+2. Configure max failures, lockout duration, password age, and reset behavior.
+3. Submit Binds with wrong passwords the designed number of times.
+4. Inspect BindResponse/result code and response controls, if supported by the client.
+5. Check lock state using an appropriate admin/test account.
+6. Test the right password while still locked, after lockout expiry, and after unlock.
+7. Test password expired/must change through a supported password-change flow.
 
-Không seed trạng thái lock bằng cách ghi trực tiếp operational attribute nếu mục tiêu là kiểm thử **cơ chế lockout**: điều đó có thể bỏ qua logic policy và không mô phỏng đúng một chuỗi Bind sai.
+Do not seed lock state by writing operational attributes directly if the goal is testing **the lockout mechanism**: doing so bypasses policy logic and fails to simulate a real sequence of failed Binds.
 
-### 16.4. Test Active Directory
+### 16.4. Testing Active Directory
 
-Trong AD test domain:
+In an AD test domain:
 
-- Tạo account riêng cho từng trạng thái.
-- Dùng domain policy/password policy test để tạo lockout/expiry phù hợp.
-- Kiểm tra diagnostic subcode của Bind bằng LDAP client/provider có thể quan sát response.
-- Đối chiếu trạng thái với thuộc tính AD qua account quản trị có quyền đọc phù hợp.
-- Test account expiry và password expiry độc lập.
-- Test primary DC/replica nếu ứng dụng kết nối nhiều endpoint.
+- Create dedicated accounts for each state.
+- Use test domain/password policies to trigger lockout/expiry appropriately.
+- Inspect Bind diagnostic subcodes using an LDAP client/provider able to observe the response.
+- Cross-check state against AD attributes via an appropriately authorized admin read account.
+- Test account expiry and password expiry independently.
+- Test primary DC/replicas if the application connects to multiple endpoints.
 
-Không thay đổi password policy hoặc khóa account trên production chỉ để tạo test case. Các thao tác đó có thể ảnh hưởng hàng loạt người dùng.
+Never alter password policies or lock accounts in production just to create test cases. Such actions can affect users across the organization.
 
-### 16.5. Unit test exception mapping
+### 16.5. Unit Testing Exception Mapping
 
-Có thể unit test adapter bằng response đã được chuẩn hóa:
+You can unit test an adapter using normalized responses:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -885,88 +885,88 @@ class DirectoryFailureMapperTest {
 }
 ```
 
-Đây là **skeleton** cho một mapper do ứng dụng định nghĩa, không phải class có sẵn của Spring LDAP. Method `fromVerifiedAdDiagnostic` chỉ được gọi sau khi adapter đã xác minh server là AD và trích subcode từ response đáng tin. Không đưa raw exception message vào hàm này.
+This is a **skeleton** for an application-defined mapper, not a built-in Spring LDAP class. `fromVerifiedAdDiagnostic` is called only after the adapter verifies the server is AD and extracts the subcode from a reliable response. Never pass raw exception messages into this method.
 
-## 17. Xử lý lỗi trong API và quy trình hỗ trợ
+## 17. Error Handling in APIs and Support Workflows
 
-Một luồng đăng nhập có thể hoạt động như sau:
+A login flow may operate as follows:
 
 ```text
 POST /login
     -> validate request
     -> rate limit
-    -> resolve DN (nếu cần)
-    -> user Bind qua TLS
-    -> phân loại nội bộ nếu có evidence
-    -> success hoặc generic authentication failure
+    -> resolve DN (if needed)
+    -> user Bind over TLS
+    -> internal classification if evidence exists
+    -> success or generic authentication failure
 
-Nếu cần đổi password:
-    -> chuyển sang flow xác minh/đổi credential riêng
-    -> không cấp session truy cập tài nguyên bình thường trước khi policy hoàn tất
+If password change is required:
+    -> transition to dedicated credential verification/change flow
+    -> do not issue normal resource-access session until policy completes
 ```
 
-### 17.1. Thông báo và hành động theo trạng thái
+### 17.1. Messages and Actions by State
 
-| Trạng thái nội bộ đã xác minh | Thông báo công khai | Hành động hỗ trợ |
+| Verified Internal State | Public Message | Support Action |
 | --- | --- | --- |
-| Invalid credentials | “Không thể đăng nhập bằng thông tin đã cung cấp.” | Người dùng thử lại có giới hạn hoặc dùng recovery flow |
-| Account locked | Thông báo chung | Hướng dẫn qua helpdesk đã xác minh hoặc chờ policy |
-| Password expired | Thông báo chung hoặc điều hướng password-change theo policy mà không tiết lộ account enumeration | Đổi mật khẩu qua kênh an toàn |
-| Account expired | Thông báo chung | Chủ sở hữu/quản trị IAM gia hạn |
-| Disabled | Thông báo chung | Quản trị viên xác minh và kích hoạt lại khi được phép |
-| Directory unavailable | Thông báo dịch vụ xác thực tạm thời không khả dụng | SRE/ops xử lý dependency |
-| TLS failure | Không thử lại bằng plaintext | Quản trị certificate/truststore |
+| Invalid credentials | "Unable to sign in with the provided credentials." | Bounded user retries or recovery flow |
+| Account locked | Generic message | Direct to verified helpdesk or wait out policy |
+| Password expired | Generic message or policy-compliant password-change flow without enabling enumeration | Change password over secure channel |
+| Account expired | Generic message | Owner/IAM admin renews account |
+| Disabled | Generic message | Admin verifies and re-enables when permitted |
+| Directory unavailable | Authentication service temporarily unavailable notice | SRE/ops resolves dependency |
+| TLS failure | Do not retry in plaintext | Certificate/truststore administration |
 
-Trong một ứng dụng nội bộ đã xác thực danh tính bằng kênh khác, giao diện hỗ trợ có thể hiển thị trạng thái chi tiết hơn **sau khi người yêu cầu được xác minh và được phép xem**. Không dùng thông báo chi tiết này cho endpoint login công khai.
+In an internal application where identity is already verified via another channel, support interfaces may display richer state details **after the requester is authenticated and authorized to view them**. Never expose those details on public login endpoints.
 
-### 17.2. Không cấp quyền bình thường sau khi password expired
+### 17.2. Never Grant Normal Access After Password Expiration
 
-Nếu server cho phép grace authentication hoặc báo `passwordExpired` nhưng vẫn có một phiên Bind, ứng dụng phải quyết định rõ:
+If the server permits grace authentication or reports `passwordExpired` while still granting a Bind session, the application must decide explicitly:
 
-- Có cho phép **chỉ vào trang đổi mật khẩu** không?
-- Có chặn mọi API dữ liệu khác không?
-- Session được tạo có authority hạn chế nào?
-- Sau khi đổi password có yêu cầu Bind lại không?
-- Có hủy token/session cũ không?
+- Allow access **only to the password-change page**?
+- Block all other data APIs?
+- Restrict authorities on the created session?
+- Require re-Bind after changing the password?
+- Invalidate old tokens/sessions?
 
-Không tạo session với `ROLE_USER` đầy đủ rồi chỉ hiển thị một banner “password sắp hết hạn” nếu policy yêu cầu đổi trước khi truy cập dữ liệu.
+Never create a session with full `ROLE_USER` and merely show a "password expiring soon" banner when policy requires changing the password before accessing data.
 
-## 18. Checklist vận hành và bảo mật
+## 18. Operational and Security Checklist
 
-1. **Xác định loại Bind:** user Bind hay service Bind; không nhầm credential của hai danh tính.
-2. **Dùng TLS đã xác minh:** LDAPS/StartTLS, CA và hostname đúng; không fallback plaintext.
-3. **Phân biệt trạng thái:** invalid credentials, locked, password expired, account expired, disabled và must-change.
-4. **Hiểu result code 49:** nó không đủ để kết luận duy nhất password sai.
-5. **Adapter theo server:** OpenLDAP ppolicy, AD diagnostic subcodes và vendor-specific policy phải có mapping riêng.
-6. **Không parse message tùy tiện:** lấy code/control/diagnostic từ nguồn response đáng tin, fallback UNKNOWN.
-7. **Chống enumeration:** phản hồi công khai chung, log nội bộ có phân quyền.
-8. **Không retry mù:** một lần Bind sai có thể tăng bộ đếm và khóa account.
-9. **Không tự unlock:** unlock/reset cần quy trình quản trị và audit.
-10. **Tách password change khỏi account renewal:** password expired không phải account expired.
-11. **Không ghi secret:** password, reset token và raw Bind data không xuất hiện trong log.
-12. **Kiểm thử theo server:** dùng test domain/DIT, policy riêng, account riêng và không tác động production.
-13. **Kiểm tra replication/cache:** trạng thái account có thể khác theo DC/replica hoặc session cũ.
-14. **Theo dõi service Bind:** nếu nhiều user cùng lỗi, kiểm tra secret và TLS của dependency.
+1. **Distinguish Bind types:** user Bind vs. service Bind; never confuse credentials of the two identities.
+2. **Use verified TLS:** proper LDAPS/StartTLS, CA, and hostname; no plaintext fallback.
+3. **Differentiate states:** invalid credentials, locked, password expired, account expired, disabled, and must-change.
+4. **Understand result code 49:** it is insufficient by itself to conclude wrong password.
+5. **Per-server adapters:** OpenLDAP ppolicy, AD diagnostic subcodes, and vendor-specific policies require separate mappings.
+6. **Never parse messages arbitrarily:** extract codes/controls/diagnostics from reliable response sources, falling back to UNKNOWN.
+7. **Prevent enumeration:** uniform public responses, access-controlled internal logs.
+8. **No blind retries:** a single wrong Bind can increment counters and lock accounts.
+9. **No automatic self-unlock:** unlocks/resets require governed admin workflows and auditing.
+10. **Separate password change from account renewal:** password expired is not account expired.
+11. **Never log secrets:** passwords, reset tokens, and raw Bind payloads must stay out of logs.
+12. **Test per server:** use test domains/DITs, isolated policies, and dedicated accounts without touching production.
+13. **Check replication/caches:** account state can differ across DCs/replicas or stale sessions.
+14. **Monitor service Bind:** if many users fail together, check dependency secrets and TLS first.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. **LDAP result code 49 có luôn nghĩa password sai không?** Không. Nó là `invalidCredentials` và có thể che nhiều trạng thái xác thực.
-2. **Account locked khác sai password thế nào?** Account đang ở trạng thái khóa; nhập đúng password vẫn có thể bị từ chối cho tới khi hết khóa/unlock.
-3. **Password expired có giống account expired không?** Không. Một là tuổi credential, một là vòng đời account.
-4. **Disabled khác locked thế nào?** Disabled thường do quản trị/policy vô hiệu hóa; locked thường do cơ chế lockout hoặc quản trị khóa.
-5. **OpenLDAP ppolicy dùng gì để cung cấp trạng thái bổ sung?** Overlay, thuộc tính policy và password-policy response control nếu được cấu hình/hỗ trợ.
-6. **OID của OpenLDAP password-policy control thường gặp là gì?** `1.3.6.1.4.1.42.2.27.8.5.1`.
-7. **AD data 775 là LDAP result code chuẩn không?** Không. Đó là diagnostic subcode đặc thù AD thường đi kèm Bind failure.
-8. **AD data 532 và 701 khác nhau thế nào?** 532 thường chỉ password expired; 701 chỉ account expired.
-9. **AD data 533 và 775 khác nhau thế nào?** 533 thường là account disabled; 775 thường là account locked.
-10. **Có thể map mọi LDAP 49 thành `LockedException` không?** Không. Cần evidence server-specific đáng tin.
-11. **Vì sao không parse `exception.getMessage().contains("775")`?** Message thay đổi theo provider/server và chuỗi có thể chứa số không liên quan.
-12. **Service Bind thành công có chứng minh user password đúng không?** Không. Phải Bind bằng credential của user hoặc dùng cơ chế IdP phù hợp.
-13. **Vì sao không retry liên tục password sai?** Có thể tăng bộ đếm thất bại và khóa tài khoản.
-14. **Có nên trả công khai “account bị khóa” không?** Không trên endpoint đăng nhập công khai; thông báo chung giảm account enumeration.
-15. **Password Modify RFC 3062 có được mọi directory hỗ trợ không?** Không. AD có cơ chế riêng; phải kiểm tra server và dùng TLS.
-16. **Có được xóa lockout operational attribute trực tiếp để unlock không?** Không nếu không có quy trình quản trị được phê duyệt; cần dùng cơ chế unlock của server.
-17. **TLS handshake failure có phải LDAP invalidCredentials không?** Không. Có thể chưa có BindRequest/LDAP response nào được xử lý.
-18. **Nếu chỉ có LDAP code 49 và không có diagnostic/control, phân loại thế nào?** Giữ lỗi xác thực tổng quát hoặc UNKNOWN theo contract; không đoán locked/expired.
+1. **Does LDAP result code 49 always mean wrong password?** No. It means `invalidCredentials` and can cover multiple authentication states.
+2. **How does a locked account differ from a wrong password?** The account is in a locked state; even entering the right password can still be rejected until lockout expires or it is unlocked.
+3. **Is password expired the same as account expired?** No. One is credential age; the other is account lifecycle.
+4. **How does disabled differ from locked?** Disabled is usually set by an admin or lifecycle policy; locked usually comes from lockout thresholds or protective locks.
+5. **What does OpenLDAP ppolicy use to expose extra status?** The overlay, policy attributes, and password-policy response control when configured/supported.
+6. **What is the common OID of the OpenLDAP password-policy control?** `1.3.6.1.4.1.42.2.27.8.5.1`.
+7. **Is AD data 775 a standard LDAP result code?** No. It is an AD-specific diagnostic subcode often accompanying a Bind failure.
+8. **How do AD data 532 and 701 differ?** 532 typically indicates password expired; 701 indicates account expired.
+9. **How do AD data 533 and 775 differ?** 533 typically indicates account disabled; 775 typically indicates account locked.
+10. **Can every LDAP 49 be mapped to `LockedException`?** No. Reliable server-specific evidence is required.
+11. **Why shouldn't you parse `exception.getMessage().contains("775")`?** Messages vary by provider/server and unrelated strings can contain that number.
+12. **Does a successful service Bind prove the user's password is correct?** No. You must Bind with the user's credentials or use an approved IdP mechanism.
+13. **Why shouldn't you repeatedly retry a wrong password?** It can increment failure counters and lock the account.
+14. **Should a public login endpoint return "account is locked"?** No on public endpoints; uniform messages mitigate account enumeration.
+15. **Is RFC 3062 Password Modify supported by every directory?** No. AD uses its own mechanism; verify server support and enforce TLS.
+16. **Can you delete lockout operational attributes directly to unlock an account?** Not without an approved administrative process; use the server's supported unlock mechanism.
+17. **Is a TLS handshake failure LDAP `invalidCredentials`?** No. No BindRequest/LDAP response may have even been processed yet.
+18. **If only LDAP code 49 exists with no diagnostic/control, how should it be classified?** Keep a generic authentication failure or UNKNOWN per contract; never guess locked/expired.
 
-**Ghi nhớ:** Sai mật khẩu, **account locked**, **password expired**, **account expired** và **disabled** là các trạng thái khác nhau. LDAP result code **49 invalidCredentials** thường không đủ để phân biệt chúng; OpenLDAP ppolicy có thể cung cấp response control/attributes riêng, còn Active Directory có diagnostic subcodes và thuộc tính trạng thái riêng. Với Spring Security LDAP, hãy tách user Bind khỏi service Bind, chỉ phân loại chi tiết khi có dữ liệu server đáng tin, giữ thông báo đăng nhập công khai chung, không retry gây lockout và không hạ cấp TLS. Mọi luồng unlock, reset, đổi password hoặc gia hạn account phải theo đúng policy của directory và được kiểm thử trên môi trường test tương ứng.
+**Remember:** Wrong passwords, **locked accounts**, **expired passwords**, **expired accounts**, and **disabled accounts** are distinct states. LDAP result code **49 invalidCredentials** is usually not enough to separate them; OpenLDAP ppolicy can provide dedicated response controls/attributes, while Active Directory has its own diagnostic subcodes and status attributes. With Spring Security LDAP, separate user Bind from service Bind, classify granularly only with trustworthy server data, keep public login responses uniform, avoid retries that trigger lockouts, and never downgrade TLS. Every unlock, reset, password change, or account renewal flow must follow directory policy and be tested in a matching test environment.

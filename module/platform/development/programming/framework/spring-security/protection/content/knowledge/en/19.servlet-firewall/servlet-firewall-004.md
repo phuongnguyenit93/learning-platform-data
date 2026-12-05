@@ -1,84 +1,84 @@
-# contextPath, servletPath, pathInfo và dữ liệu dùng để khớp
+# contextPath, servletPath, pathInfo, and Data Used for Matching
 
-## 1. Vì sao phải phân biệt các phần đường dẫn của Servlet request?
+## 1. Why must we distinguish the path components of a Servlet request?
 
-Trong chương **Firewall trên Servlet** thuộc module **SPRING_SECURITY_HTTP_PROTECTION**, ta học cách Spring Security xử lý HTTP request trước khi áp dụng những lớp phòng vệ như xác thực, phân quyền, CSRF, CORS, security headers, CSP, HSTS và bảo vệ session. Một quyết định bảo mật rất quan trọng là **chọn đúng `SecurityFilterChain` và `RequestMatcher` cho tài nguyên mà ứng dụng sẽ xử lý**.
+In the **Servlet Firewall** chapter of the **SPRING_SECURITY_HTTP_PROTECTION** module, we learn how Spring Security processes an HTTP request before applying defense layers such as authentication, authorization, CSRF, CORS, security headers, CSP, HSTS, and session protection. A critical security decision is **selecting the right `SecurityFilterChain` and `RequestMatcher` for the resource the application will handle**.
 
-Hãy xem một HTTP request đơn giản:
+Consider a simple HTTP request:
 
 ```http
 GET /portal/admin/reports/2026?format=pdf HTTP/1.1
 Host: app.example.test
 ```
 
-Ở đây, `/portal` có thể là **context path** của ứng dụng, còn `/admin/reports/2026` có thể là phần path dùng để định tuyến và kiểm tra quyền. Nhưng đó chỉ là một **khả năng**: kết quả thực tế phụ thuộc servlet mapping và những biến đổi do gateway/Servlet container thực hiện.
+Here, `/portal` could be the application's **context path**, while `/admin/reports/2026` could be the path portion used for routing and permission checks. Yet that is only one **possibility**: the actual outcome depends on servlet mappings and any transformations performed by the gateway/Servlet container.
 
-Nếu team viết rule:
+If a team writes the rule:
 
 ```java
 .requestMatchers("/portal/admin/**").hasRole("ADMIN")
 ```
 
-với suy nghĩ rằng phải khớp toàn bộ URL nhìn thấy trên browser, rule có thể **không khớp** trong một ứng dụng mà matcher xem đường dẫn **bên trong ứng dụng, không bao gồm context path**. Khi có fallback rule quá rộng như `permitAll`, sai lầm có thể ảnh hưởng đến phân quyền.
+thinking it must match the full URL visible in the browser, the rule may **fail to match** in an application where the matcher evaluates the path **inside the application, excluding the context path**. When an overly broad fallback rule like `permitAll` exists, this mistake can compromise authorization.
 
-Ngược lại, nếu dùng một servlet riêng được mount ở `/api/*`, `servletPath` và `pathInfo` có thể là hai phần khác nhau. Một matcher chỉ kiểm tra `servletPath` mà bỏ `pathInfo` có thể không phân biệt được `/api/public` với `/api/admin` nếu mọi request đều mang `servletPath=/api`.
+Conversely, if a dedicated servlet is mounted at `/api/*`, `servletPath` and `pathInfo` can be two separate parts. A matcher inspecting only `servletPath` while ignoring `pathInfo` may fail to distinguish `/api/public` from `/api/admin` if every request carries `servletPath=/api`.
 
-**Mục tiêu của bài:** hiểu chính xác những phần đường dẫn mà Servlet API cung cấp, dữ liệu mà matcher của Spring Security đọc, và vai trò của `HttpFirewall` trong việc tạo một góc nhìn đủ nhất quán trước khi chọn security chain.
+**Goal of this lesson:** understand precisely which path components the Servlet API provides, what data Spring Security matchers read, and the role of `HttpFirewall` in providing a sufficiently consistent view before selecting a security chain.
 
-### Kết quả học tập
+### Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt `getRequestURI()`, `getContextPath()`, `getServletPath()`, `getPathInfo()` và `getQueryString()`.
-2. Giải thích vì sao context path không nên được thêm tùy tiện vào pattern security khi matcher dùng path trong ứng dụng.
-3. Dự đoán cách servlet mappings như `/`, `/api/*` hoặc một servlet mapping cụ thể ảnh hưởng tới `servletPath` và `pathInfo`.
-4. Phân biệt hành vi của các matcher như `AntPathRequestMatcher`, `MvcRequestMatcher` và các matcher dựa trên `PathPattern` tùy phiên bản.
-5. Hiểu vai trò `StrictHttpFirewall`/`FirewalledRequest` trong việc từ chối đường dẫn mơ hồ trước khi matching.
-6. Viết unit test và MockMvc test để xác nhận chain selection, authorization và những thuộc tính Servlet path.
-7. Chẩn đoán khác biệt do reverse proxy, context root, servlet mapping, container, encoding và dispatcher type.
-8. Nhận biết phần nào thuộc Servlet, phần nào cần tiếp cận khác khi hệ thống sử dụng Reactive/WebFlux.
+1. Distinguish `getRequestURI()`, `getContextPath()`, `getServletPath()`, `getPathInfo()`, and `getQueryString()`.
+2. Explain why the context path should not be arbitrarily prepended to security patterns when matchers operate on in-application paths.
+3. Predict how servlet mappings such as `/`, `/api/*`, or a specific servlet mapping affect `servletPath` and `pathInfo`.
+4. Distinguish the behavior of matchers such as `AntPathRequestMatcher`, `MvcRequestMatcher`, and `PathPattern`-based matchers depending on version.
+5. Understand the role of `StrictHttpFirewall`/`FirewalledRequest` in rejecting ambiguous paths before matching.
+6. Write unit tests and MockMvc tests to verify chain selection, authorization, and Servlet path attributes.
+7. Diagnose discrepancies caused by reverse proxies, context roots, servlet mappings, containers, encoding, and dispatcher types.
+8. Recognize which parts belong to Servlet and which require a different approach when a system uses Reactive/WebFlux.
 
-## 2. Năm khái niệm phải tách biệt
+## 2. Five concepts that must be kept separate
 
-HTTP client gửi một **request-target**. Servlet container parse request đó rồi cung cấp các giá trị thông qua `HttpServletRequest`.
+The HTTP client sends a **request-target**. The Servlet container parses that request and exposes values via `HttpServletRequest`.
 
-Giả sử ứng dụng được triển khai ở context path `/portal`, một servlet có mapping `/api/*`, và client gửi:
+Suppose the application is deployed at context path `/portal`, a servlet has mapping `/api/*`, and the client sends:
 
 ```http
 GET /portal/api/orders/42?expand=items HTTP/1.1
 Host: app.example.test
 ```
 
-Một bộ giá trị minh họa có thể là:
+An illustrative set of values could be:
 
-| Giá trị | Ví dụ | Vai trò |
+| Value | Example | Role |
 | --- | --- | --- |
-| HTTP request-target | `/portal/api/orders/42?expand=items` | Chuỗi đích request ở tầng HTTP/1.1; có cả query. |
-| `getRequestURI()` | `/portal/api/orders/42` | Phần URI path do container cung cấp; **không** chứa query string. |
-| `getContextPath()` | `/portal` | Prefix mà ứng dụng Servlet được mount. |
-| `getServletPath()` | `/api` | Phần đường dẫn tương ứng servlet mapping `/api/*` trong ví dụ. |
-| `getPathInfo()` | `/orders/42` | Phần path còn lại sau phần servlet mapping, theo Servlet API. |
-| `getQueryString()` | `expand=items` | Query string, **không phải** một path segment. |
+| HTTP request-target | `/portal/api/orders/42?expand=items` | Request target string at the HTTP/1.1 layer; includes query. |
+| `getRequestURI()` | `/portal/api/orders/42` | URI path provided by the container; **does not** contain the query string. |
+| `getContextPath()` | `/portal` | Prefix where the Servlet application is mounted. |
+| `getServletPath()` | `/api` | Path portion matching servlet mapping `/api/*` in the example. |
+| `getPathInfo()` | `/orders/42` | Remaining path portion after the servlet mapping, per the Servlet API. |
+| `getQueryString()` | `expand=items` | Query string, **not** a path segment. |
 
-Đây là **một ví dụ ứng với mapping cụ thể**, không phải công thức cố định cho mọi servlet. Nếu `DispatcherServlet` dùng mapping `/`, giá trị `servletPath` thường phản ánh phần path ứng dụng dài hơn và `pathInfo` có thể là `null`.
+This is **an example for a specific mapping**, not a fixed formula for every servlet. If `DispatcherServlet` uses the `/` mapping, `servletPath` typically reflects the longer application path and `pathInfo` may be `null`.
 
-### 2.1. Trường `contextPath`
+### 2.1. The `contextPath` field
 
-`getContextPath()` biểu thị vị trí ứng dụng trong Servlet container:
+`getContextPath()` represents the application's location within the Servlet container:
 
-- Ứng dụng ở root context thường có `contextPath` là chuỗi **rỗng** `""`, không phải `"/"`.
-- Ứng dụng triển khai dưới `/portal` có `contextPath` là `"/portal"`.
-- Container được gọi qua reverse proxy có thể không biết prefix URL public mà gateway thêm ở bên ngoài.
+- An application at the root context typically has an **empty string** `""` as `contextPath`, not `"/"`.
+- An application deployed under `/portal` has `contextPath` `"/portal"`.
+- A container invoked via a reverse proxy may not know about an external public URL prefix added by the gateway.
 
-Context path **không tự động mang nghĩa “route bên trong ứng dụng”**. Nhiều matcher theo đường dẫn của Spring Security xét path **relative to context root**, vì vậy quy tắc `/admin/**` thường là điều cần viết ngay cả khi URL public là `/portal/admin/**`.
+The context path **does not automatically mean "route inside the application"**. Many Spring Security path matchers evaluate paths **relative to the context root**, so a rule `/admin/**` is usually what should be written even when the public URL is `/portal/admin/**`.
 
-Tuy nhiên, **không suy mọi `RequestMatcher` đều có cùng hợp đồng**: một matcher tùy biến hoàn toàn có thể đọc `getRequestURI()` và xử lý context path theo cách riêng. Hãy xác định loại matcher đang sử dụng.
+However, **do not assume every `RequestMatcher` shares the same contract**: a custom matcher can read `getRequestURI()` and handle context path its own way. Always identify which matcher implementation is in use.
 
-### 2.2. Trường `servletPath`
+### 2.2. The `servletPath` field
 
-`getServletPath()` liên quan cách Servlet container ánh xạ request đến servlet. Nó không đơn giản luôn bằng `getRequestURI().substring(getContextPath().length())`.
+`getServletPath()` relates to how the Servlet container maps the request to a servlet. It does not simply always equal `getRequestURI().substring(getContextPath().length())`.
 
-Nếu ứng dụng dùng một Servlet mapping kiểu `/api/*`, trong nhiều tình huống:
+If the application uses a Servlet mapping like `/api/*`, in many situations:
 
 ```text
 requestURI  = /portal/api/orders/42
@@ -87,7 +87,7 @@ servletPath = /api
 pathInfo    = /orders/42
 ```
 
-Nhưng với Servlet mapping `/` của DispatcherServlet trong ứng dụng MVC thông thường, một request có thể xuất hiện dưới dạng:
+Yet with DispatcherServlet's `/` Servlet mapping in a typical MVC application, a request may appear as:
 
 ```text
 requestURI  = /portal/api/orders/42
@@ -96,55 +96,55 @@ servletPath = /api/orders/42
 pathInfo    = null
 ```
 
-Hai bộ giá trị có cùng **URL từ client** nhưng khác **servlet mapping**. Đây là điều phải biết trước khi tự viết matcher.
+Two sets of values share the exact same **client URL** yet differ by **servlet mapping**. This is essential to know before writing custom matchers.
 
-### 2.3. Trường `pathInfo`
+### 2.3. The `pathInfo` field
 
-`getPathInfo()` là phần path mở rộng sau servlet path theo kiểu mapping tương ứng. Nó **có thể `null`**, không phải lúc nào cũng là chuỗi rỗng.
+`getPathInfo()` is the extra path portion following the servlet path for the corresponding mapping type. It **can be `null`**, not always an empty string.
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
-// Dễ sai: pathInfo có thể null.
+// Error-prone: pathInfo can be null.
 boolean looksPublic = request.getPathInfo().startsWith("/public/");
 ```
 
-Đây vừa là nguy cơ `NullPointerException`, vừa có thể bỏ qua `servletPath` của những servlet mà path info chỉ chứa phần đuôi. Đối với security matching, nên dùng matcher được framework hỗ trợ theo đúng servlet mapping thay vì tự ghép nhiều phần đường dẫn không rõ semantics.
+This risks both a `NullPointerException` and ignoring `servletPath` for servlets where path info only holds the trailing portion. For security matching, prefer framework-supported matchers aligned with the servlet mapping rather than concatenating path parts with unclear semantics.
 
-### 2.4. Trường `requestURI`
+### 2.4. The `requestURI` field
 
-`getRequestURI()` cung cấp URI path do container trình bày, bao gồm context path. Nó không bao gồm query string nhưng có thể mang những thông tin mã hóa hoặc path parameter khác với cách `servletPath`/`pathInfo` được container biểu diễn.
+`getRequestURI()` returns the URI path presented by the container, including the context path. It excludes the query string, yet may retain encoded information or path parameters that differ from how `servletPath`/`pathInfo` are represented by the container.
 
-**Không dùng `requestURI.startsWith("/public")` rồi kết luận request thuộc policy public** nếu ứng dụng được mount dưới context path khác hoặc có đường dẫn chưa được chuẩn hóa.
+**Do not use `requestURI.startsWith("/public")` to conclude a request belongs to public policy** if the application is mounted under another context path or receives unnormalized paths.
 
-### 2.5. Trường `queryString`
+### 2.5. The `queryString` field
 
-`GET /admin/reports?format=pdf` và `GET /admin/reports?format=csv` thường là **cùng một path route**, khác query parameters.
+`GET /admin/reports?format=pdf` and `GET /admin/reports?format=csv` are normally **the same path route**, differing only in query parameters.
 
-Nhiều matcher path tiêu chuẩn không đưa query string vào phép khớp path. Nhưng một `RequestMatcher` tùy chỉnh **có thể** kiểm tra cả method, query, header hoặc các thuộc tính request khác. Nếu một tham số thay đổi resource/tenant mà người dùng thực sự được phép truy cập, authorization ở tầng resource vẫn phải kiểm tra tham số đó.
+Many standard path matchers exclude the query string from path matching. However, a custom `RequestMatcher` **can** inspect method, query, headers, or other request properties. If a parameter alters which resource or tenant the user accesses, resource-layer authorization must still validate that parameter.
 
-## 3. Sơ đồ phân tách request path
+## 3. Path decomposition diagram
 
 ```mermaid
 flowchart TD
-    R["HTTP request-target: /portal/api/orders/42?expand=items"] --> Q["Bỏ phần query cho requestURI: /portal/api/orders/42"]
+    R["HTTP request-target: /portal/api/orders/42?expand=items"] --> Q["Strip query for requestURI: /portal/api/orders/42"]
     Q --> C["contextPath: /portal"]
-    Q --> S["Phần path thuộc ứng dụng: /api/orders/42"]
-    S --> M{"Servlet mapping nào?"}
+    Q --> S["In-application path portion: /api/orders/42"]
+    S --> M{"Which servlet mapping?"}
     M -->|"mapping /api/*"| A["servletPath=/api; pathInfo=/orders/42"]
-    M -->|"DispatcherServlet mapping /"| B["servletPath=/api/orders/42; pathInfo=null (ví dụ thường gặp)"]
+    M -->|"DispatcherServlet mapping /"| B["servletPath=/api/orders/42; pathInfo=null (common example)"]
     R --> Z["queryString: expand=items"]
 ```
 
-Sơ đồ giúp ghi nhớ **một request-target có thể được biểu diễn bằng nhiều cặp servlet path/path info**. Những phép phân tách thực tế do Servlet container quản lý; không nên dùng sơ đồ thay cho test đối với mapping của dự án.
+The diagram helps recall that **one request-target can be represented by multiple servlet path/path info pairs**. Actual splitting is governed by the Servlet container; do not substitute diagrams for tests against your project's mappings.
 
-## 4. Servlet mappings làm thay đổi dữ liệu matcher có thể nhìn thấy
+## 4. Servlet mappings change the data matchers can see
 
-Servlet API hỗ trợ nhiều dạng URL mapping. Trong một ứng dụng Java web, servlet có thể được đăng ký qua `web.xml`, `@WebServlet`, hoặc Servlet registration của Spring Boot.
+The Servlet API supports several URL mapping styles. In a Java web application, servlets may be registered via `web.xml`, `@WebServlet`, or Spring Boot Servlet registrations.
 
-### 4.1. Mapping `/` của Spring MVC
+### 4.1. Spring MVC `/` mapping
 
-Với `DispatcherServlet` được map `/`, request đến controller:
+With `DispatcherServlet` mapped to `/`, a request arrives at a controller:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -159,17 +159,17 @@ class ReportController {
 }
 ```
 
-Nếu context path là `/portal`, URL ngoài là:
+If the context path is `/portal`, the external URL is:
 
 ```text
 GET /portal/admin/reports
 ```
 
-Thông thường controller mapping `/admin/reports` và security path matcher cần quan tâm phần path **bên trong ứng dụng**, không phải thêm `/portal` vào mọi pattern.
+Typically the controller mapping `/admin/reports` and security path matcher focus on the path **inside the application**, rather than adding `/portal` to every pattern.
 
-### 4.2. Mapping kiểu `/api/*`
+### 4.2. `/api/*`-style mapping
 
-Giả sử có một servlet khác:
+Suppose there is another servlet:
 
 ```java
 import jakarta.servlet.annotation.WebServlet;
@@ -177,11 +177,11 @@ import jakarta.servlet.http.HttpServlet;
 
 @WebServlet("/api/*")
 public class ApiServlet extends HttpServlet {
-    // Có thể override doGet/doPost theo nhu cầu; đây chỉ là ví dụ mapping.
+    // Can override doGet/doPost as needed; this is only a mapping example.
 }
 ```
 
-Với URL `/portal/api/orders/42`:
+With URL `/portal/api/orders/42`:
 
 ```text
 getContextPath() = "/portal"
@@ -189,61 +189,61 @@ getServletPath() = "/api"
 getPathInfo()    = "/orders/42"
 ```
 
-Đây là kiểu ví dụ minh họa cho prefix mapping. Một matcher chỉ kiểm tra `getServletPath().equals("/api")` sẽ khớp **toàn bộ phần bên dưới `/api/*`** và không tự phân biệt `/orders/public` với `/orders/admin`.
+This is an illustrative example of prefix mapping. A matcher checking only `getServletPath().equals("/api")` will match **everything under `/api/*`** and will not distinguish `/orders/public` from `/orders/admin`.
 
-### 4.3. Exact mapping và extension mapping
+### 4.3. Exact mapping and extension mapping
 
-Một Servlet mapping đúng path như `/health` hoặc dạng extension như `*.do` có thể tạo các giá trị `servletPath`/`pathInfo` khác prefix mapping.
+An exact path Servlet mapping like `/health` or extension mapping like `*.do` can yield different `servletPath`/`pathInfo` values than prefix mappings.
 
-Do đó:
+Therefore:
 
-- Đừng đoán `pathInfo` dựa vào URL hiển thị trên browser.
-- Đừng mặc định mọi servlet có cùng cách tách như DispatcherServlet.
-- Khi có nhiều servlet registrations, hãy ghi rõ **mapping nào thuộc Spring MVC** và mapping nào thuộc một servlet khác.
+- Do not guess `pathInfo` based on the URL shown in the browser.
+- Do not assume every servlet splits paths the same way DispatcherServlet does.
+- When multiple servlet registrations exist, document **which mapping belongs to Spring MVC** and which belongs to another servlet.
 
-### 4.4. Bảng quan sát minh họa
+### 4.4. Illustrative observation table
 
-| Context | Servlet mapping | Request URI | `servletPath` thường gặp | `pathInfo` thường gặp |
+| Context | Servlet mapping | Request URI | Common `servletPath` | Common `pathInfo` |
 | --- | --- | --- | --- | --- |
 | Root `""` | `/` | `/admin/reports` | `/admin/reports` | `null` |
 | `/portal` | `/` | `/portal/admin/reports` | `/admin/reports` | `null` |
 | `/portal` | `/api/*` | `/portal/api/orders/42` | `/api` | `/orders/42` |
 | Root `""` | `/api/*` | `/api/health` | `/api` | `/health` |
-| `/portal` | Exact `/health` | `/portal/health` | `/health` | Thường `null` |
+| `/portal` | Exact `/health` | `/portal/health` | `/health` | Typically `null` |
 
-Bảng thể hiện **những kết quả phổ biến theo mapping**, không phải thay thế Servlet spec hoặc test trên container cụ thể. Request có path parameters, encoded separator hoặc forward có thể mang thêm đặc điểm cần kiểm tra.
+The table shows **common outcomes by mapping**, not a substitute for the Servlet specification or testing on a specific container. Requests with path parameters, encoded separators, or forwards can introduce additional details requiring verification.
 
-## 5. Spring Security lấy dữ liệu nào để khớp?
+## 5. What data does Spring Security pull for matching?
 
-Không có một câu trả lời duy nhất cho mọi loại `RequestMatcher`. Cần phân biệt:
+There is no single answer across all `RequestMatcher` types. Distinguish:
 
-1. **Matcher chọn `SecurityFilterChain`** — được cấu hình qua `http.securityMatcher(...)` hoặc cơ chế tương đương.
-2. **Matcher trong authorization rules** — được cấu hình qua `authorizeHttpRequests(...requestMatchers(...))`.
-3. **Matcher chuyên dụng khác** — chẳng hạn matcher cho CSRF exclusion hoặc một header writer có điều kiện.
-4. **Matcher tự viết** — có thể đọc bất cứ thuộc tính request nào bạn lựa chọn.
+1. **Matcher selecting `SecurityFilterChain`** — configured via `http.securityMatcher(...)` or an equivalent mechanism.
+2. **Matcher in authorization rules** — configured via `authorizeHttpRequests(...requestMatchers(...))`.
+3. **Other specialized matchers** — such as matchers for CSRF exclusions or conditional header writers.
+4. **Custom matchers** — can read whatever request attributes you choose.
 
-### 5.1. `FilterChainProxy` chạy `HttpFirewall` trước matcher
+### 5.1. `FilterChainProxy` runs `HttpFirewall` before matchers
 
 ```mermaid
 flowchart LR
     A[Servlet container] --> B[DelegatingFilterProxy]
     B --> C[FilterChainProxy]
-    C --> D[HttpFirewall kiểm tra và bọc request]
-    D --> E{Chọn SecurityFilterChain bằng matcher}
+    C --> D[HttpFirewall inspects and wraps request]
+    D --> E{Select SecurityFilterChain via matcher}
     E --> F[Auth/CSRF/HeaderWriter/Authorization filters]
     F --> G[Handler]
-    D -->|Request bị từ chối| X[RequestRejectedException]
+    D -->|Request rejected| X[RequestRejectedException]
 ```
 
-Vì vậy, khi nói “matcher thấy `servletPath`”, cần nhớ matcher thường đang làm việc trên **`FirewalledRequest`**, không trực tiếp với request raw do một HTTP client gửi.
+Thus, when we say "the matcher sees `servletPath`", remember the matcher is normally working on **`FirewalledRequest`**, not directly on the raw request sent by an HTTP client.
 
-Một request bị `StrictHttpFirewall` từ chối do path chưa chuẩn hóa **không được chọn vào bất kỳ security chain nào**. `permitAll` không chữa được rejection này.
+A request rejected by `StrictHttpFirewall` due to an unnormalized path **is not selected into any security chain**. `permitAll` does not cure this rejection.
 
 ### 5.2. `AntPathRequestMatcher`: `servletPath` + `pathInfo`
 
-Với matcher lịch sử `AntPathRequestMatcher` của Spring Security Servlet 6.x, phần path được khớp về cơ bản là **`servletPath + pathInfo`**, còn query string không quyết định phép khớp path. Khi `pathInfo` là `null`, matcher không coi chuỗi chữ `"null"` là một phần đường dẫn.
+In Spring Security Servlet 6.x's historical `AntPathRequestMatcher`, the matched path is essentially **`servletPath + pathInfo`**, while the query string does not decide path matching. When `pathInfo` is `null`, the matcher does not treat the literal string `"null"` as part of the path.
 
-Ví dụ một request Servlet có:
+For example, if a Servlet request has:
 
 ```text
 requestURI  = /portal/api/orders/42
@@ -252,17 +252,17 @@ servletPath = /api
 pathInfo    = /orders/42
 ```
 
-thì matcher `/api/orders/**` có thể khớp. Pattern `/portal/api/orders/**` không tự nhiên khớp chỉ vì đó là URI đầy đủ ở client.
+then the matcher `/api/orders/**` can match. The pattern `/portal/api/orders/**` will not match automatically just because that is the full client URI.
 
-**Lưu ý phiên bản:** `AntPathRequestMatcher` là API cũ, đã bị deprecate/định hướng thay thế ở một số phiên bản Spring Security hiện đại. Dùng nó để **hiểu semantics và test dự án hiện có**, không xem đây là lựa chọn bắt buộc cho mọi dự án mới.
+**Version note:** `AntPathRequestMatcher` is a legacy API, deprecated/slated for replacement in some modern Spring Security versions. Use it to **understand semantics and test existing projects**, not as a mandatory choice for every new project.
 
-### 5.3. `MvcRequestMatcher`: đặt ngữ cảnh MVC đúng
+### 5.3. `MvcRequestMatcher`: establishing the right MVC context
 
-`MvcRequestMatcher` dùng `HandlerMappingIntrospector` để khớp theo cách của Spring MVC. Nhờ đó, các quy tắc bảo mật MVC có thể bám sát cách MVC xử lý path, thay vì tự tái tạo logic của controller router.
+`MvcRequestMatcher` uses `HandlerMappingIntrospector` to match the way Spring MVC does. Consequently, MVC security rules stay aligned with how MVC processes paths rather than reimplementing controller router logic manually.
 
-Khi Spring MVC servlet **không được map tại `/`**, ví dụ DispatcherServlet ở `/mvc/*`, có thể cần chỉ rõ `servletPath` cho `MvcRequestMatcher`. Nếu không, matcher có thể diễn giải pattern theo ngữ cảnh khác dự kiến.
+When the Spring MVC servlet **is not mapped at `/`**, for instance DispatcherServlet at `/mvc/*`, you may need to explicitly specify `servletPath` on `MvcRequestMatcher`. Otherwise, the matcher may interpret patterns under an unexpected context.
 
-Ví dụ minh họa Spring Security 6.x:
+Illustrative Spring Security 6.x example:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -291,39 +291,39 @@ SecurityFilterChain mvcChain(
 }
 ```
 
-Ví dụ này giả định **DispatcherServlet thực sự được map ở `/mvc/*`**, Spring MVC có `HandlerMappingIntrospector` phù hợp và policy của dự án cần bảo vệ những route MVC bên dưới servlet đó. Nó không phải cấu hình dùng chung cho mọi servlet và không phải API bất biến qua mọi bản Spring Security.
+This example assumes **DispatcherServlet is actually mapped at `/mvc/*`**, Spring MVC provides an appropriate `HandlerMappingIntrospector`, and the project's policy protects MVC routes beneath that servlet. It is not a universal configuration for all servlets, nor is it an immutable API across all Spring Security releases.
 
-**Điểm quan trọng:** `servletPath("/mvc")` trong builder phục vụ việc xác định **Servlet mapping**. Nó không phải nơi ghi `contextPath="/portal"`.
+**Key point:** `servletPath("/mvc")` on the builder serves to specify the **Servlet mapping**. It is not where you write `contextPath="/portal"`.
 
-### 5.4. Matcher dựa trên `PathPattern`
+### 5.4. `PathPattern`-based matchers
 
-Các phiên bản Spring Security/Spring Framework mới có matcher dựa trên `PathPattern`, chẳng hạn `PathPatternRequestMatcher` theo API được hỗ trợ trong phiên bản tương ứng. Pattern matching dựa trên parsed path có semantics khác các matcher dùng string Ant-style, nhất là với segments và encoding.
+Newer Spring Security/Spring Framework versions include matchers based on `PathPattern`, such as `PathPatternRequestMatcher` depending on the API supported in the corresponding version. Pattern matching over parsed paths has different semantics from Ant-style string matchers, particularly regarding segments and encoding.
 
-Không chuyển từ Ant/MVC matcher sang PathPattern matcher bằng cách **copy nguyên tất cả pattern mà không kiểm thử**. Hãy xác định:
+Do not migrate from Ant/MVC matchers to PathPattern matchers by **copying all patterns verbatim without testing**. Verify:
 
-- Pattern là relative với context root hay có base/servlet path riêng?
-- Framework parse/decode path segments ở bước nào?
-- Servlet mapping có nhiều servlet không?
-- Có gateway rewrite hoặc context root khác nhau giữa môi trường không?
-- Những route nhạy cảm đã được test với matcher mới chưa?
+- Is the pattern relative to the context root or does it have a dedicated base/servlet path?
+- At what step does the framework parse/decode path segments?
+- Does the servlet mapping involve multiple servlets?
+- Are there gateway rewrites or different context roots across environments?
+- Have sensitive routes been tested with the new matcher?
 
-### 5.5. Matcher tùy chỉnh dễ tạo lỗ hổng nào?
+### 5.5. Which custom matchers easily introduce vulnerabilities?
 
 Anti-pattern:
 
 ```java
-// Không dùng như rule authorization cho tài nguyên nhạy cảm.
+// Do not use as an authorization rule for sensitive resources.
 RequestMatcher unsafePublic = request ->
     request.getRequestURI().startsWith("/public/");
 ```
 
-Rule này bỏ qua sự khác biệt context path và representation path, đồng thời dễ sai khi ứng dụng được deploy ở `/portal`. Nó cũng bỏ qua URL normalization, servlet mapping và khác biệt các tầng.
+This rule ignores differences in context path and path representation, and easily breaks if the application is deployed at `/portal`. It also bypasses URL normalization, servlet mapping, and cross-layer differences.
 
-Nếu bắt buộc viết matcher tùy chỉnh, hãy định nghĩa rõ đường dẫn ở tầng nào được đọc, cách path đã được firewall kiểm tra, semantics của segments, case/encoding và kiểm thử cả request hợp lệ lẫn request mơ hồ.
+If you must write a custom matcher, explicitly define which layer's path is read, how the path was checked by the firewall, segment semantics, case/encoding, and test both valid and ambiguous requests.
 
-## 6. `securityMatcher` và `requestMatchers` không cùng trách nhiệm
+## 6. `securityMatcher` and `requestMatchers` do not share the same responsibility
 
-Giả sử ứng dụng có API và web UI:
+Suppose an application has both an API and a web UI:
 
 ```java
 @Bean
@@ -352,19 +352,19 @@ SecurityFilterChain webChain(HttpSecurity http) throws Exception {
 }
 ```
 
-Đây là hai method minh họa trong class `@Configuration`, với các imports `Bean`, `Order`, `HttpSecurity`, `SecurityFilterChain` và `Customizer` thích hợp. Ví dụ không nên được dùng nguyên xi để thay cấu hình production; các URL login, CSRF, CORS và session vẫn cần được thiết kế đầy đủ.
+These are two illustrative methods in a `@Configuration` class, with appropriate imports for `Bean`, `Order`, `HttpSecurity`, `SecurityFilterChain`, and `Customizer`. The example should not be used verbatim to replace production config; login URLs, CSRF, CORS, and sessions still need full design.
 
-Phân biệt:
+Distinguish:
 
-- `securityMatcher("/api/**")`: **chain API có nhận request này hay không**.
-- `requestMatchers("/api/health").permitAll()`: **khi đã ở chain API**, endpoint này có được truy cập công khai không.
-- `anyRequest().authenticated()`: fallback **bên trong chain được chọn**, không tự động áp cho request không vào chain đó.
+- `securityMatcher("/api/**")`: **whether the API chain claims this request**.
+- `requestMatchers("/api/health").permitAll()`: **once inside the API chain**, whether this endpoint is publicly accessible.
+- `anyRequest().authenticated()`: fallback **inside the selected chain**, not automatically applied to requests that do not enter that chain.
 
-Một lỗi nguy hiểm là dùng `securityMatcher("/admin/**")` để tạo chain ADMIN, sau đó chain fallback đặt `permitAll()` quá rộng. Nếu path matching của chain ADMIN sai vì nhầm context path/servletPath, tài nguyên admin có thể bị đưa vào fallback không phù hợp. **Luôn có fallback policy bảo thủ và test chain selection trên đúng Servlet mapping.**
+A dangerous mistake is using `securityMatcher("/admin/**")` to build an ADMIN chain, and then giving the fallback chain an overly broad `permitAll()`. If the ADMIN chain's path matching fails due to confusing context path/`servletPath`, admin resources can fall into an unintended fallback. **Always keep a conservative fallback policy and test chain selection against real Servlet mappings.**
 
-## 7. Bảng ví dụ dữ liệu matcher dùng để quyết định
+## 7. Example table of data matchers use to decide
 
-| URI client/backend | Servlet mapping | `contextPath` | `servletPath` | `pathInfo` | Với Ant-style path của Servlet, đường dẫn cần khớp thường là |
+| Client/backend URI | Servlet mapping | `contextPath` | `servletPath` | `pathInfo` | For Servlet Ant-style paths, the path to match is typically |
 | --- | --- | --- | --- | --- | --- |
 | `/admin/reports` | `/` | `""` | `/admin/reports` | `null` | `/admin/reports` |
 | `/portal/admin/reports` | `/` | `/portal` | `/admin/reports` | `null` | `/admin/reports` |
@@ -373,13 +373,13 @@ Một lỗi nguy hiểm là dùng `securityMatcher("/admin/**")` để tạo cha
 | `/portal/api/health?verbose=true` | `/api/*` | `/portal` | `/api` | `/health` | `/api/health` |
 | `/portal/health` | Exact `/health` | `/portal` | `/health` | `null` | `/health` |
 
-**Giả định của bảng:** HTTP request đã qua container và firewall, các giá trị path có dạng thông thường và mapping tạo kết quả như minh họa. Khi dùng `MvcRequestMatcher` hoặc `PathPatternRequestMatcher`, cần xác nhận chính API matcher, không suy nó ghép chuỗi giống Ant matcher trong mọi trường hợp.
+**Table assumptions:** the HTTP request has passed the container and firewall, path values are ordinary, and mappings produce the illustrated results. When using `MvcRequestMatcher` or `PathPatternRequestMatcher`, verify the exact matcher API rather than assuming it concatenates strings identically to Ant matchers in all cases.
 
-## 8. Unit test: quan sát trực tiếp `contextPath`, `servletPath` và `pathInfo`
+## 8. Unit testing: directly observing `contextPath`, `servletPath`, and `pathInfo`
 
-`MockHttpServletRequest` của Spring Test cho phép dựng từng trường và kiểm tra matcher trên input đã biết. Đây là cách tốt để học semantics mà không cần chạy HTTP server thật.
+Spring Test's `MockHttpServletRequest` lets you populate each field and test matchers against known inputs. This is a good way to learn semantics without running a real HTTP server.
 
-### 8.1. Một request thuộc root context
+### 8.1. A request in the root context
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -406,9 +406,9 @@ class ServletPathComponentsTest {
 }
 ```
 
-Đây là **request object do test tự tạo**. `MockHttpServletRequest` không chạy thuật toán Servlet mapping của Tomcat/Jetty; ta đã khai báo `servletPath` bằng tay.
+This is a **test-constructed request object**. `MockHttpServletRequest` does not run Tomcat/Jetty's Servlet mapping algorithm; we declared `servletPath` manually.
 
-### 8.2. Một request trong context `/portal` với mapping `/api/*`
+### 8.2. A request in context `/portal` with mapping `/api/*`
 
 ```java
 @Test
@@ -429,11 +429,11 @@ void prefixMappedServletSeparatesServletPathAndPathInfo() {
 }
 ```
 
-Test này cho thấy vì sao không nên chỉ lấy `servletPath` để đại diện toàn bộ route `/api/orders/42` trong một servlet prefix mapping.
+This test shows why you should not take only `servletPath` to represent the entire `/api/orders/42` route in a prefix-mapped servlet.
 
-### 8.3. Test Ant matcher theo semantics của phiên bản đang dùng
+### 8.3. Testing Ant matcher according to the semantics of the version in use
 
-Trong ứng dụng còn dùng `AntPathRequestMatcher` ở Spring Security 6.x:
+In applications still using `AntPathRequestMatcher` in Spring Security 6.x:
 
 ```java
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
@@ -458,9 +458,9 @@ void antMatcherSeesServletPathPlusPathInfoButNotContextPath() {
 }
 ```
 
-**Giới hạn:** bài test này chứng minh **`AntPathRequestMatcher` của version test** xử lý đối tượng mock như đã dựng. Nó không chứng minh mọi matcher được chọn tự động từ DSL string `requestMatchers(...)` đều có cùng implementation.
+**Limitation:** this test proves **`AntPathRequestMatcher` of the tested version** handles the constructed mock object as shown. It does not prove that every matcher automatically chosen from the DSL string `requestMatchers(...)` uses the exact same implementation.
 
-### 8.4. Test query không làm đổi path matching
+### 8.4. Testing that query does not alter path matching
 
 ```java
 @Test
@@ -478,11 +478,11 @@ void queryStringIsNotPartOfAntPath() {
 }
 ```
 
-Tuy vậy, `admin=true` có thể tác động tới **nghiệp vụ hoặc resource** nếu controller sử dụng nó; việc query không quyết định path matcher **không có nghĩa query luôn an toàn**.
+Even so, `admin=true` can impact **business logic or resource selection** if a controller reads it; the query not deciding the path matcher **does not mean the query is always safe**.
 
-## 9. Unit test `StrictHttpFirewall`: kiểm tra đầu vào trước khi khớp
+## 9. Unit testing `StrictHttpFirewall`: inspecting inputs before matching
 
-Khi một request có đường dẫn bất thường, `HttpFirewall` xử lý trước chain matcher. Ví dụ:
+When a request has an abnormal path, `HttpFirewall` processes it before chain matchers. Example:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -532,21 +532,21 @@ class ServletPathFirewallUnitTest {
 }
 ```
 
-Kết quả kỳ vọng theo `StrictHttpFirewall` mặc định của nhiều bản Spring Security hiện đại. Nếu version khác hoặc đã bật tùy chọn nới lỏng, phải xác minh hành vi thực tế, không tự thay URL kiểm thử để làm “pass”.
+Expected results follow default `StrictHttpFirewall` behavior in many modern Spring Security versions. If a version differs or relaxing options were enabled, verify actual behavior instead of altering test URLs to force a "pass".
 
-### 9.1. Giới hạn quan trọng của mock
+### 9.1. Important limitation of mocks
 
-`MockHttpServletRequest` **không mô phỏng việc HTTP connector parse URL**. Tomcat/Jetty/Undertow hoặc reverse proxy có thể reject hoặc rewrite URL **trước khi** Spring Security nhìn thấy nó.
+`MockHttpServletRequest` **does not simulate HTTP connector URL parsing**. Tomcat/Jetty/Undertow or a reverse proxy may reject or rewrite a URL **before** Spring Security ever sees it.
 
-Vì vậy, test `RequestRejectedException` ở trên chỉ chứng minh firewall từ chối request object đã dựng. Muốn đánh giá ứng dụng production nhận status, chain và resource nào qua URI bất thường, cần test trên **Servlet HTTP server thật**.
+Therefore, the `RequestRejectedException` tests above only prove the firewall rejects the constructed request object. To evaluate which status, chain, and resource a production application produces for an abnormal URI, test against a **real Servlet HTTP server**.
 
-### 9.2. Khi nào `RequestRejectedException` trở thành HTTP 400?
+### 9.2. When does `RequestRejectedException` become HTTP 400?
 
-Điều này còn phụ thuộc `RequestRejectedHandler` và cách error handling được cấu hình trong Spring Security/container. Một unit test `assertThrows(...)` không tự chứng minh client HTTP luôn nhận `400`. Nếu request bị container từ chối trước filter, Spring Security có thể **không có log rejection**.
+That depends on `RequestRejectedHandler` and how error handling is configured in Spring Security/the container. An `assertThrows(...)` unit test alone does not prove HTTP clients always receive `400`. If the container rejects a request before filters run, Spring Security may have **no rejection log at all**.
 
-## 10. MockMvc: kiểm tra context path trong security rules
+## 10. MockMvc: testing context path in security rules
 
-Giả sử controller `ReportController` có `@GetMapping("/admin/reports")`, thêm một public endpoint:
+Suppose `ReportController` has `@GetMapping("/admin/reports")`, plus a public endpoint:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -567,7 +567,7 @@ class DemoResourceController {
 }
 ```
 
-Security configuration minh họa:
+Illustrative security configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -593,9 +593,9 @@ class DemoWebSecurityConfig {
 }
 ```
 
-Các rule biểu thị **đường dẫn của ứng dụng**, không thêm context path `/portal` vào pattern khi matcher của dự án có semantics tương ứng. Đây là ví dụ Servlet Spring Security 6.x trong một ứng dụng dùng mapping MVC thông thường; kiểm chứng loại matcher được DSL sử dụng theo runtime.
+Rules specify **in-application paths**, without adding context path `/portal` to patterns when the project's matcher follows those semantics. This is a Servlet Spring Security 6.x example in an application using standard MVC mappings; verify the matcher type used by the DSL at runtime.
 
-### 10.1. Kiểm thử context path mà không cấp quyền nhầm
+### 10.1. Testing context path without accidentally granting access
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -639,11 +639,11 @@ class ServletContextPathSecurityTest {
 }
 ```
 
-`user(...)` yêu cầu `spring-security-test`. Cấu hình test phải nạp security chain và controller đúng; `MockMvc` không tự trở thành HTTP server có TLS/proxy. Phần `servletPath(...)` được đặt rõ để ví dụ khớp các API path; ở ứng dụng thực nó đến từ Servlet mapping do container cung cấp.
+`user(...)` requires `spring-security-test`. The test configuration must load the security chain and controller properly; `MockMvc` does not become an HTTP server with TLS/proxy. `servletPath(...)` is set explicitly so the example aligns with the API paths; in a real app, it comes from the container's Servlet mapping.
 
-**Kết quả quan trọng nhất:** request admin dưới `/portal` vẫn bị yêu cầu role ADMIN. Nếu test chỉ kiểm tra `200` cho ADMIN mà không có ca `403` cho USER, có thể bỏ sót lỗi cấp quyền sai.
+**Most important result:** admin requests under `/portal` still require the ADMIN role. If tests only check `200` for ADMIN without a `403` case for USER, misconfigured authorization can go undetected.
 
-### 10.2. Những lỗi có thể che dấu bằng fallback quá rộng
+### 10.2. Errors that can be masked by an overly broad fallback
 
 Anti-pattern:
 
@@ -653,13 +653,13 @@ http.authorizeHttpRequests(auth -> auth
     .anyRequest().permitAll());
 ```
 
-Trong hệ thống mà matcher dùng path relative to context root, pattern có `/portal` có thể không khớp `/admin/reports`; `anyRequest().permitAll()` có thể khiến admin route công khai.
+In a system where matchers evaluate paths relative to the context root, a pattern containing `/portal` may fail to match `/admin/reports`; `anyRequest().permitAll()` can then expose admin routes publicly.
 
-**Tránh dùng fallback `permitAll`** ở ứng dụng cần bảo vệ. Với hệ thống có nhiều security chains, còn phải bảo đảm có fallback chain phù hợp nếu các `securityMatcher` chuyên biệt không khớp.
+**Avoid a `permitAll` fallback** in applications holding sensitive resources. In systems with multiple security chains, also ensure there is an appropriate fallback chain when specialized `securityMatcher`s do not match.
 
-## 11. Quan sát path qua controller để kiểm chứng mapping
+## 11. Observing paths via a controller to verify mappings
 
-Trong môi trường test/staging, có thể tạo endpoint **chỉ để chẩn đoán** các giá trị Servlet path:
+In test/staging environments, you can create an endpoint **solely for diagnosing** Servlet path values:
 
 ```java
 import java.util.LinkedHashMap;
@@ -687,9 +687,9 @@ class ServletPathDiagnosticController {
 }
 ```
 
-Đoạn này giúp hiểu container mapping nhưng **không nên mở công khai trong production**; đường dẫn có thể chứa thông tin nhạy cảm trong URI/query. Dùng endpoint trong profile test, hạn chế truy cập, không log token hoặc request headers không cần thiết.
+This helps understand container mapping, yet **should not be exposed publicly in production**; paths can contain sensitive information in the URI/query. Keep the endpoint in a test profile, restrict access, and avoid logging tokens or unnecessary request headers.
 
-Đối với request `GET /portal/demo/path?x=1` khi DispatcherServlet mapping `/`, response minh họa có thể chứa:
+For `GET /portal/demo/path?x=1` when DispatcherServlet maps `/`, an illustrative response might contain:
 
 ```json
 {
@@ -701,44 +701,44 @@ class ServletPathDiagnosticController {
 }
 ```
 
-Nếu servlet mapping khác, hãy coi kết quả thực quan sát **là dữ liệu**, không cố sửa output để khớp giả định.
+If the servlet mapping differs, treat observed real results **as data**, without forcing output to match assumptions.
 
-### 11.1. Tại sao không debug bằng cách ghi raw URI vào mọi log?
+### 11.1. Why not debug by writing raw URIs to every log?
 
-URL/query có thể chứa định danh cá nhân, token nhúng sai chỗ hoặc ký tự điều khiển nhằm làm hỏng log. Khi cần quan sát `requestURI`, hãy dùng endpoint được bảo vệ trong test, có escaping/correlation ID và giới hạn retention. Không ghi `Authorization`, cookie session hoặc CSRF token trong logs phục vụ bài học.
+URLs/queries can contain personal identifiers, misplaced embedded tokens, or control characters intended to corrupt logs. When `requestURI` observation is needed, use a protected test endpoint with escaping/correlation IDs and limited retention. Do not log `Authorization`, session cookies, or CSRF tokens in study logs.
 
-## 12. Multiple servlets: nguy cơ nhầm `servletPath` với một prefix route
+## 12. Multiple servlets: risk of mistaking `servletPath` for a route prefix
 
-Một Spring Boot app có thể vừa chạy MVC `DispatcherServlet` vừa đăng ký servlet khác, ví dụ một admin console, một servlet legacy hoặc một thư viện thứ ba.
+A Spring Boot app can run both an MVC `DispatcherServlet` and register another servlet, such as an admin console, a legacy servlet, or a third-party library.
 
-Ví dụ:
+Example:
 
 ```text
 DispatcherServlet  -> mapping /
 LegacyReportServlet -> mapping /legacy/*
 ```
 
-Request `/legacy/reports/42` có thể có:
+Request `/legacy/reports/42` can have:
 
 ```text
 servletPath = /legacy
 pathInfo    = /reports/42
 ```
 
-Nếu một custom matcher so `servletPath` với `/legacy/reports/42`, nó có thể không khớp, vì phần `/reports/42` nằm trong `pathInfo`.
+If a custom matcher compares `servletPath` against `/legacy/reports/42`, it will not match, because `/reports/42` lives in `pathInfo`.
 
-Một matcher được thiết kế cho Spring MVC, ngược lại, không tự động bảo vệ một non-MVC servlet theo cùng cách MVC route mapping. Với nhiều servlet registrations, nên:
+Conversely, a matcher designed for Spring MVC does not automatically protect a non-MVC servlet in the exact same way as MVC route mappings. With multiple servlet registrations, you should:
 
-1. Ghi rõ servlet mapping của từng thành phần.
-2. Chọn matcher phù hợp cho **MVC routes** và cho **non-MVC servlet**.
-3. Đảm bảo `SecurityFilterChain` bảo vệ toàn bộ phần URI nhạy cảm, không chỉ servlet prefix.
-4. Có fallback policy bảo thủ cho request không khớp chain chuyên biệt.
-5. Kiểm tra authorization theo resource ở servlet/handler cuối.
-6. Test request thật qua container, không chỉ dựng path object bằng mock.
+1. Explicitly document each component's servlet mapping.
+2. Choose appropriate matchers for **MVC routes** and for **non-MVC servlets**.
+3. Ensure `SecurityFilterChain` protects the entire sensitive URI, not merely the servlet prefix.
+4. Maintain a conservative fallback policy for requests not matching a specialized chain.
+5. Verify resource-level authorization inside the final servlet/handler.
+6. Test real requests through the container, not just mock path objects.
 
-### 12.1. Minh họa matcher xem cả `servletPath` và `pathInfo`
+### 12.1. Illustrating a matcher that inspects both `servletPath` and `pathInfo`
 
-Trong ứng dụng legacy dùng `AntPathRequestMatcher`:
+In a legacy app using `AntPathRequestMatcher`:
 
 ```java
 RequestMatcher legacyOrders = new AntPathRequestMatcher(
@@ -747,65 +747,65 @@ RequestMatcher legacyOrders = new AntPathRequestMatcher(
 boolean matched = legacyOrders.matches(request);
 ```
 
-Với `servletPath="/legacy"` và `pathInfo="/reports/42"`, matcher có thể khớp. Nhưng code sau **không tương đương**:
+With `servletPath="/legacy"` and `pathInfo="/reports/42"`, the matcher can match. However, the following code **is not equivalent**:
 
 ```java
-// Anti-pattern: bỏ pathInfo nên coi mọi request vào một servlet là giống nhau.
+// Anti-pattern: ignores pathInfo, treating every request to a servlet identically.
 boolean matched = request.getServletPath()
     .equals("/legacy/reports/42");
 ```
 
-Phần đuôi `/reports/42` không nhất thiết nằm trong `servletPath`. Hãy test đúng API matcher và version.
+The trailing `/reports/42` is not necessarily inside `servletPath`. Test the exact matcher API and version.
 
-## 13. Path parameters, encoded slash và dữ liệu trước/sau firewall
+## 13. Path parameters, encoded slashes, and data before/after the firewall
 
-`StrictHttpFirewall` của Spring Security Servlet thường từ chối một số dạng đường dẫn chưa chuẩn hóa hoặc có ký tự phân cách dễ gây khác biệt diễn giải.
+Spring Security Servlet's `StrictHttpFirewall` typically rejects several unnormalized path forms or separator characters prone to interpretation discrepancies.
 
-### 13.1. Semicolon và matrix parameters
+### 13.1. Semicolons and matrix parameters
 
-Ví dụ:
+Example:
 
 ```text
 /admin;view=compact/reports
 ```
 
-Một container có thể trình bày path parameter khác nhau trong `requestURI` so với `servletPath`/`pathInfo`. Nếu security matcher và handler không nhất quán, việc phân quyền theo string path dễ sai. Đó là một lý do `StrictHttpFirewall` thường từ chối semicolon theo mặc định.
+A container may present the path parameter differently in `requestURI` compared to `servletPath`/`pathInfo`. If the security matcher and handler disagree, string-based path authorization easily fails. That is one reason `StrictHttpFirewall` usually rejects semicolons by default.
 
-Không bật `setAllowSemicolon(true)` chỉ để một URL có `;` trả `200`. Khi có nhu cầu matrix variables thật, cần threat model và test từng route nhạy cảm.
+Do not enable `setAllowSemicolon(true)` merely to make a URL with `;` return `200`. When matrix variables are genuinely required, perform a threat model and test every sensitive route.
 
-### 13.2. Encoded slash và double decoding
+### 13.2. Encoded slashes and double decoding
 
 ```text
 /api/files/a%2Fb
 /api/files/a%252Fb
 ```
 
-Chuỗi `%2F` có thể được giữ nguyên, giải mã hoặc từ chối ở gateway/container tùy config. Với `%252F`, một tầng decode có thể tạo `%2F` rồi tầng sau decode thêm thành slash. Điều này thay **ranh giới segment**.
+`%2F` may be preserved, decoded, or rejected at the gateway/container depending on config. With `%252F`, one decoding pass can produce `%2F` and a later pass decodes it to a slash. This changes **segment boundaries**.
 
-Nếu một bước authorization kiểm tra raw URI nhưng bước mở file/storage decode thêm, có thể xuất hiện khác biệt tài nguyên được cấp quyền và tài nguyên được truy cập.
+If an authorization check inspects the raw URI while a file/storage step decodes again, a discrepancy arises between the authorized resource and the accessed resource.
 
-**Giải pháp khuyến nghị:** dùng opaque ID không chứa slash hoặc đưa dữ liệu có slash sang body/query đã được validate. Nếu giao thức buộc encoded slash, kiểm tra toàn bộ pipeline từ proxy đến handler và viết regression tests theo container/version cụ thể.
+**Recommended solution:** use opaque IDs without slashes or move slash-containing data into a validated body/query. If a protocol requires encoded slashes, verify the entire pipeline from proxy to handler and write regression tests per specific container/version.
 
-### 13.3. Dot segments và double slash
+### 13.3. Dot segments and double slashes
 
 ```text
 /public/../admin/reports
 /admin//reports
 ```
 
-Không được giả định một matcher trong Spring Security sẽ thấy cùng chuỗi raw mà client gửi. Client, proxy và Servlet container có thể normalize trước khi request đến `HttpFirewall`. `StrictHttpFirewall` có thể từ chối request chưa chuẩn hóa nếu còn nhìn thấy dạng đó.
+Never assume a Spring Security matcher sees the exact raw string sent by the client. Clients, proxies, and Servlet containers may normalize before the request reaches `HttpFirewall`. `StrictHttpFirewall` can reject unnormalized requests if it still sees those forms.
 
-`permitAll("/public/**")` không sửa được lỗi firewall rejection; cũng không nên cho phép request có dot segments chỉ vì người dùng biết URL.
+`permitAll("/public/**")` cannot fix a firewall rejection; nor should requests with dot segments be permitted merely because a user knows the URL.
 
-### 13.4. Firewall request wrapper và matching
+### 13.4. Firewall request wrapper and matching
 
-`HttpFirewall` có thể trả `FirewalledRequest`, cung cấp representation phù hợp cho quá trình security matching. Một số implementation xử lý path parameters hoặc các dạng URL nhất định khác nhau; `StrictHttpFirewall` thiên về reject request bất thường.
+`HttpFirewall` can return `FirewalledRequest`, providing a suitable representation for security matching. Implementations handle path parameters or certain URL forms differently; `StrictHttpFirewall` leans toward rejecting abnormal requests.
 
-**Không coi `FirewalledRequest` là dịch vụ canonicalize an toàn cho mọi resource.** Khi handler dùng file path, tenant ID hoặc object ID, vẫn phải validate và authorize chính **resource được chọn**, không dựa duy nhất vào việc request đã qua firewall.
+**Do not treat `FirewalledRequest` as a safe canonicalization service for all resources.** When a handler uses a file path, tenant ID, or object ID, still validate and authorize the **selected resource** itself rather than relying solely on the request having passed the firewall.
 
-## 14. Tác động của Servlet container và reverse proxy
+## 14. Impact of the Servlet container and reverse proxy
 
-Cùng một browser URL có thể trải qua:
+The same browser URL can go through:
 
 ```text
 Browser:  https://app.example.test/portal/admin/reports
@@ -813,262 +813,262 @@ Gateway:  /portal/admin/reports  -> upstream /admin/reports
 Backend:  http://127.0.0.1:8080/admin/reports
 ```
 
-Trong ví dụ, `/portal` là prefix do gateway quản lý, **chưa chắc** là `contextPath` của Java app. Backend có thể được mount ở root và thấy:
+In this example, `/portal` is a gateway-managed prefix, **not necessarily** the Java app's `contextPath`. The backend may be mounted at root and see:
 
 ```text
 contextPath = ""
 servletPath = /admin/reports
 ```
 
-Nếu nhóm phát triển dựa trên `X-Forwarded-Prefix` để suy rằng `contextPath` luôn là `/portal`, có thể sai: forwarded-prefix handling phụ thuộc cấu hình framework/proxy và không nhất thiết thay đổi tất cả Servlet path API như kỳ vọng.
+If the development team relies on `X-Forwarded-Prefix` assuming `contextPath` is always `/portal`, they may be mistaken: forwarded-prefix handling depends on framework/proxy config and does not necessarily alter every Servlet path API as expected.
 
-### 14.1. Hai kiến trúc có cùng public URL nhưng matcher khác nhau
+### 14.1. Two architectures with the same public URL yet different matchers
 
-| Public URL | Gateway/Backend deployment | Path thường cần matcher quan tâm |
+| Public URL | Gateway/Backend deployment | Path the matcher usually needs to target |
 | --- | --- | --- |
-| `/portal/admin/reports` | Ứng dụng thật được mount dưới context `/portal` | `/admin/reports` trong nhiều standard matchers. |
-| `/portal/admin/reports` | Gateway strip `/portal`, backend root context `""` | `/admin/reports`. |
-| `/portal/admin/reports` | Gateway giữ `/portal`, backend root context và MVC map path `/portal/admin/reports` | Có thể là `/portal/admin/reports`. |
-| `/portal/api/orders` | Gateway rewrite vào một servlet map `/api/*` | Cần biết `servletPath` + `pathInfo` thực tế. |
+| `/portal/admin/reports` | App truly mounted under context `/portal` | `/admin/reports` in many standard matchers. |
+| `/portal/admin/reports` | Gateway strips `/portal`, backend root context `""` | `/admin/reports`. |
+| `/portal/admin/reports` | Gateway keeps `/portal`, backend root context and MVC maps `/portal/admin/reports` | Likely `/portal/admin/reports`. |
+| `/portal/api/orders` | Gateway rewrites into a servlet mapped `/api/*` | Need to inspect actual `servletPath` + `pathInfo`. |
 
-Không suy từ public URL để tự viết matcher khi chưa biết **upstream URI, servlet mapping, context root và matcher implementation**.
+Do not deduce matcher patterns from the public URL without knowing **upstream URI, servlet mapping, context root, and matcher implementation**.
 
-### 14.2. Container không có một behavior chung bất biến
+### 14.2. Containers do not share one immutable behavior
 
-| Thành phần | Yếu tố thay đổi kết quả |
+| Component | Factors altering results |
 | --- | --- |
-| Tomcat | Connector/version, URI encoded slash policy, Servlet mapping và Spring Boot integration. |
+| Tomcat | Connector/version, URI encoded slash policy, Servlet mapping, and Spring Boot integration. |
 | Jetty | URI compliance/normalization settings, version, Servlet mapping. |
-| Undertow | URL decoding, encoded slash options, listener/handler config và version. |
-| NGINX/Ingress | Rewrite rules, URI normalization, encoded path handling và routing. |
-| CDN | Cache key, redirect, normalization và origin-request policy. |
+| Undertow | URL decoding, encoded slash options, listener/handler config, and version. |
+| NGINX/Ingress | Rewrite rules, URI normalization, encoded path handling, and routing. |
+| CDN | Cache key, redirects, normalization, and origin-request policy. |
 
-Không khẳng định kiểu “Tomcat luôn decode `%2F` nhưng Jetty luôn từ chối”. Phải đo trên **đúng phiên bản và cấu hình triển khai**.
+Never assert things like "Tomcat always decodes `%2F` whereas Jetty always rejects". Measure on the **exact running version and deployment configuration**.
 
-### 14.3. Vì sao MockMvc không thay được on-wire test?
+### 14.3. Why can MockMvc not replace on-wire tests?
 
-MockMvc dựng Servlet request object để chạy Spring MVC và security filters trong test context. Nó không chạy toàn bộ HTTP parser của Servlet container, không phải CDN, và không chứng minh proxy chuyển request-target nguyên vẹn.
+MockMvc constructs a Servlet request object to run Spring MVC and security filters in a test context. It does not run the Servlet container's full HTTP parser, is not a CDN, and does not prove a proxy forwards the request-target untouched.
 
-Với lỗi encoded slash, semicolon hoặc dot segments, cần kết hợp:
+For encoded slash, semicolon, or dot-segment bugs, combine:
 
-- **Unit test matcher/firewall** đối với request object đã dựng.
-- **MockMvc integration test** kiểm tra chain selection và quyền.
-- **HTTP integration test** qua Servlet container thực.
-- **Staging end-to-end test** qua proxy/gateway nếu hệ thống có một tầng như vậy.
+- **Matcher/firewall unit tests** on constructed request objects.
+- **MockMvc integration tests** verifying chain selection and permissions.
+- **HTTP integration tests** through a real Servlet container.
+- **Staging end-to-end tests** through the proxy/gateway if the system uses one.
 
-## 15. RequestDispatcher, forward, include và error dispatch
+## 15. RequestDispatcher, forward, include, and error dispatch
 
-Trong Servlet, một request có thể được forward/include đến thành phần khác hoặc đi qua error dispatch. Khi đó có thể xuất hiện sự khác biệt giữa **đường dẫn ban đầu** và **đường dẫn của dispatch hiện tại**, cùng các request attributes dành cho forward/include/error theo Servlet API.
+In Servlet, a request can be forwarded/included to another component or pass through an error dispatch. Differences can then emerge between the **original path** and the **current dispatch's path**, along with forward/include/error request attributes defined by the Servlet API.
 
-### 15.1. Vì sao cần quan tâm?
+### 15.1. Why does this matter?
 
-Ví dụ một handler ở `/router` forward nội bộ đến `/admin/reports`. Tùy filter mapping/dispatcher types và cấu hình Spring Security, request có thể đi qua một hoặc nhiều pha xử lý. Không giả định các security filters tự động chạy lại trên mọi dispatch type.
+Suppose a handler at `/router` internally forwards to `/admin/reports`. Depending on filter mappings/dispatcher types and Spring Security config, the request may traverse one or more processing phases. Do not assume security filters automatically re-run on every dispatch type.
 
-Một lỗi cấu hình khác là viết authorization dựa trên đường dẫn ban đầu nhưng controller thực tế được điều hướng đến resource nhạy cảm. Để giải quyết, cần xem:
+Another configuration bug is writing authorization based on the initial path while the controller actually dispatches to a sensitive resource. To prevent this, check:
 
-1. Dispatcher types mà Spring Security filter registration áp dụng.
-2. Quy tắc forward/include/error trong Servlet container.
-3. DispatcherServlet/handler mapping cuối cùng.
-4. Authorization cho resource thực.
-5. Test các đường forward nếu ứng dụng sử dụng chúng.
+1. Dispatcher types covered by the Spring Security filter registration.
+2. Forward/include/error rules in the Servlet container.
+3. Final DispatcherServlet/handler mapping.
+4. Authorization on the actual target resource.
+5. Tests for forward paths if the application uses them.
 
-Không dùng forward nội bộ như cách “bỏ qua” bảo mật URL. Đối với ứng dụng REST hiện đại, thường nên hạn chế những chuyển tiếp không cần thiết tới tài nguyên nhạy cảm.
+Do not use internal forwards as a way to "bypass" URL security. For modern REST applications, unnecessary forwards to sensitive resources should generally be avoided.
 
-### 15.2. Error page không nhất thiết mang cùng path APIs
+### 15.2. Error pages do not necessarily carry the same path APIs
 
-Khi request đi qua error dispatch, controller/error handler có thể nhận các thuộc tính request liên quan URI gốc và đường dẫn xử lý lỗi. Nếu debug một `404`/`500`, hãy xác định dispatcher type trước khi kết luận security matcher đã chọn sai.
+When a request goes through an error dispatch, the controller/error handler may receive request attributes related to the original URI and error handling path. When debugging a `404`/`500`, determine the dispatcher type before concluding that a security matcher picked the wrong chain.
 
-## 16. Kiểm tra policy qua dữ liệu thực, không chỉ một regex
+## 16. Testing policy against real data, not just a regex
 
-Một pattern `"/admin/**"` có thể bảo vệ namespace admin, nhưng **không đủ** để chứng minh mọi tài nguyên bên trong hợp lệ với người dùng hiện tại.
+A `"/admin/**"` pattern can protect the admin namespace, yet **is insufficient** to prove every resource inside is valid for the current user.
 
-Ví dụ:
+Example:
 
 ```text
 GET /api/files/tenant-a/report-42
 ```
 
-Dù path canonical, ứng dụng phải xác minh:
+Even with a canonical path, the application must verify:
 
-- Principal đã được xác thực chưa?
-- Người đó có quyền xem `report-42`?
-- Resource thuộc tenant nào?
-- Các tham số query hoặc body có làm chọn resource khác không?
-- Nếu POST/PUT/DELETE dùng cookie session, CSRF policy có áp đúng không?
+- Is the principal authenticated?
+- Is that user allowed to view `report-42`?
+- Which tenant does the resource belong to?
+- Can query or body parameters select a different resource?
+- If POST/PUT/DELETE uses cookie sessions, is CSRF policy enforced properly?
 
-Nên thực hiện authorization theo **resource identity đã được parser/router xác định** và thông tin người dùng, thay vì chỉ kiểm tra một tiền tố chuỗi.
+Authorization should be enforced against the **resource identity resolved by the parser/router** and user identity, rather than checking only a string prefix.
 
-### 16.1. CORS không sửa được sai path matching
+### 16.1. CORS cannot fix wrong path matching
 
-Nếu preflight `OPTIONS` bị từ chối vì HTTP method allowlist hoặc path không hợp lệ, browser có thể báo CORS error. Nhưng CORS là cơ chế dành cho browser cross-origin; nó không quyết định servlet mapping hoặc quyền truy cập một resource.
+If `OPTIONS` preflight is rejected due to the HTTP method allowlist or invalid path, the browser may report a CORS error. However, CORS is a browser cross-origin mechanism; it does not govern servlet mappings or access permissions for a resource.
 
-Đừng thêm `Access-Control-Allow-Origin: *` hay tắt CSRF để sửa lỗi servletPath/pathInfo.
+Never add `Access-Control-Allow-Origin: *` or disable CSRF to fix `servletPath`/`pathInfo` bugs.
 
-### 16.2. Security headers và HSTS cũng khác nhiệm vụ
+### 16.2. Security headers and HSTS also have different duties
 
-`X-Frame-Options`, CSP hoặc `Strict-Transport-Security` là response headers. Chúng không bảo đảm một request path được chọn đúng chain. HSTS còn phụ thuộc HTTPS public, không thay path normalization.
+`X-Frame-Options`, CSP, or `Strict-Transport-Security` are response headers. They do not guarantee a request path selected the right chain. HSTS also depends on public HTTPS and does not replace path normalization.
 
-Một request bị `HttpFirewall` từ chối sớm có thể chưa qua `HeaderWriterFilter`, vì vậy lỗi response có thể thiếu header mà response 200 từ controller có. Cần phân biệt tầng tạo response khi chẩn đoán.
+A request rejected early by `HttpFirewall` may not have passed `HeaderWriterFilter`, so error responses can lack headers present on controller 200 responses. Distinguish the response-emitting layer when diagnosing.
 
-## 17. Kiểm thử phản hồi theo cả chain selection và authorization
+## 17. Testing responses for both chain selection and authorization
 
-Chỉ thấy header `X-Demo-Chain: admin` trong response chưa chứng minh rule authorization bên trong chain đúng. Chỉ thấy HTTP `200` cũng chưa chứng minh controller trả đúng resource.
+Merely seeing `X-Demo-Chain: admin` in a response does not prove authorization rules inside the chain are correct. Merely seeing HTTP `200` does not prove the controller returned the right resource.
 
-Một ma trận kiểm thử mẫu:
+Sample test matrix:
 
-| Case | Path ở ứng dụng | Kỳ vọng |
+| Case | In-app path | Expectation |
 | --- | --- | --- |
-| Anonymous GET public | `/public/info` | `200`, route public đúng. |
-| User role USER GET admin | `/admin/reports` | `403`, không lộ dữ liệu. |
-| User role ADMIN GET admin | `/admin/reports` | `200`, resource đúng. |
-| Same admin under context root `/portal` | Matcher xét route admin relative to context | Vẫn yêu cầu ADMIN. |
-| Prefix servlet `/api/*` với `pathInfo=/orders/42` | Route API orders | Rule API đúng; không bỏ phần pathInfo. |
-| URI semicolon | `/admin;v=1/reports` | Reject theo strict policy hoặc xử lý theo ngoại lệ đã review; không được bypass. |
-| Encoded slash | `/files/a%2Fb` | Test theo policy/container; không đổi resource trái quyền. |
-| Double slash/dot segment | `/admin//reports`, `/public/../admin` | Không rơi vào chain/public rule sai. |
-| Gateway strip prefix | Public `/portal/admin/reports`, backend `/admin/reports` | Chain ADMIN và authorization đúng. |
-| CORS preflight | `OPTIONS /api/orders` | CORS đúng, không bị nhầm thành resource path khác. |
-| Request bị parser từ chối | URI malformed | Tầng tạo 4xx được xác định; không ép matcher chịu trách nhiệm khi chưa nhận request. |
+| Anonymous GET public | `/public/info` | `200`, correct public route. |
+| User with USER role GET admin | `/admin/reports` | `403`, no data leaked. |
+| User with ADMIN role GET admin | `/admin/reports` | `200`, right resource. |
+| Same admin under context root `/portal` | Matcher inspects admin route relative to context | Still requires ADMIN. |
+| Prefix servlet `/api/*` with `pathInfo=/orders/42` | API orders route | Correct API rules; do not drop pathInfo. |
+| Semicolon URI | `/admin;v=1/reports` | Reject per strict policy or handle via reviewed exception; never bypass. |
+| Encoded slash | `/files/a%2Fb` | Test per policy/container; no unauthorized resource switching. |
+| Double slash/dot segment | `/admin//reports`, `/public/../admin` | Never fall into wrong chain/public rule. |
+| Gateway strips prefix | Public `/portal/admin/reports`, backend `/admin/reports` | ADMIN chain and proper authorization. |
+| CORS preflight | `OPTIONS /api/orders` | Proper CORS, not mistaken for another resource path. |
+| Request rejected by parser | Malformed URI | Identify 4xx-emitting layer; do not blame matchers that never received the request. |
 
-### 17.1. Các phép thử âm tính quan trọng hơn test “có hoạt động không?”
+### 17.1. Negative tests matter more than "does it work?" tests
 
-Một cấu hình security cần chứng minh **người không đủ quyền không thể vào resource nhạy cảm**. Đừng dừng lại ở việc ADMIN vào được trang. Với nhiều context path/servlet mappings, hãy có test USER/anonymous cho admin namespace trên từng cấu hình.
+A security configuration must prove **unauthorized actors cannot reach sensitive resources**. Do not stop at ADMIN being able to load the page. Across multiple context paths/servlet mappings, include USER/anonymous tests targeting the admin namespace on each configuration.
 
-### 17.2. Không bỏ qua security chain fallback
+### 17.2. Do not omit a security chain fallback
 
-Khi có nhiều `SecurityFilterChain`, request chỉ đi qua chain khớp được chọn. Một chain chuyên `/api/**` và một chain chuyên `/admin/**` mà **không có chain fallback** có thể để những URL ngoài scope không được xử lý bởi Spring Security filters theo cách team dự định.
+When multiple `SecurityFilterChain`s exist, a request passes only through the matching selected chain. Having a chain for `/api/**` and a chain for `/admin/**` **without a fallback chain** can leave out-of-scope URLs unprotected by Spring Security filters in the way the team intended.
 
-Thiết kế fallback rõ ràng, thận trọng; nếu dùng `anyRequest().authenticated()` trong chain fallback, vẫn kiểm tra nó thực sự nhận những request còn lại.
+Design fallbacks explicitly and conservatively; even when using `anyRequest().authenticated()` in a fallback chain, verify it actually catches the remaining requests.
 
-## 18. Chẩn đoán lỗi phổ biến
+## 18. Diagnosing common errors
 
-| Triệu chứng | Giả thuyết | Phép kiểm hữu ích |
+| Symptom | Hypothesis | Useful check |
 | --- | --- | --- |
-| Đổi context root từ `""` sang `/portal` làm admin route bị công khai | Pattern chứa sai `/portal` hoặc fallback `permitAll`. | Test anonymous/USER trên `/portal/admin/**` và kiểm tra matcher. |
-| Controller map `/api/orders` nhưng custom matcher chỉ nhìn `servletPath="/api"` | Bỏ qua `pathInfo` của prefix servlet. | In path APIs trong staging/test và dùng matcher phù hợp. |
-| `MvcRequestMatcher` không khớp khi MVC servlet map `/mvc/*` | Chưa chỉ rõ `servletPath` trong builder. | Kiểm tra `HandlerMappingIntrospector` và servlet mapping. |
-| Ant matcher test pass, production dùng matcher khác | DSL chọn implementation khác theo version/config. | Kiểm tra matcher runtime và integration test. |
-| URI public có `/portal` nhưng backend contextPath rỗng | Gateway strip prefix. | So public URL, upstream path và servlet APIs. |
-| `X-Forwarded-Prefix` được gửi nhưng controller vẫn thấy contextPath rỗng | Forwarded header handling không tự đổi mọi Servlet API. | Xác minh trusted proxy config và behavior thực. |
-| `pathInfo` luôn null trong MVC | DispatcherServlet mapping `/` thường dẫn tới kết quả này. | Không ép API phải có pathInfo; xem mapping. |
-| encoded slash bị từ chối trước Java | HTTP connector/proxy policy. | So logs từng hop và container version. |
-| semicolon gây `RequestRejectedException` | `StrictHttpFirewall` policy. | Không sửa bằng `permitAll`; đánh giá nhu cầu matrix variable. |
-| request có `..` trả `404` thay vì `400` | Client/proxy đã normalize hoặc handler mapping khác. | Kiểm tra request-target thực và parser. |
-| MockMvc thấy một servletPath khác Tomcat | Mock tự set fields, không thực hiện HTTP parsing. | Dùng embedded server test. |
-| `401` cho admin dù có cookie | Authentication/session không hợp lệ, không hẳn matcher sai. | Xác định chain, auth entry point và session. |
-| `403` POST nhưng GET cùng URL pass | CSRF hoặc authorization/method policy. | Kiểm tra token, method và rule quyền. |
-| CSP thiếu trên lỗi 400 | Lỗi phát trước `HeaderWriterFilter`. | Tìm tầng tạo lỗi; kiểm tra edge policy. |
-| Forward tới admin handler nhưng auth thiếu | Dispatcher types, path/resource authorization. | Test forward dispatch và resource-level security. |
-| URL có query `?admin=true` vẫn vào public path | Query không làm đổi path matcher, nhưng có thể đổi nghiệp vụ. | Authorize resource sau parse query. |
-| Nâng Spring Security đổi path matching behavior | Matcher API/deprecation, path parsing, defaults. | Chạy regression across URL/method/container. |
+| Changing context root from `""` to `/portal` exposes admin routes | Pattern mistakenly contains `/portal` or fallback `permitAll`. | Test anonymous/USER on `/portal/admin/**` and check matchers. |
+| Controller maps `/api/orders` yet custom matcher checks only `servletPath="/api"` | Ignores `pathInfo` of prefix servlet. | Print path APIs in staging/test and use an appropriate matcher. |
+| `MvcRequestMatcher` misses when MVC servlet maps `/mvc/*` | Missing `servletPath` in builder. | Check `HandlerMappingIntrospector` and servlet mapping. |
+| Ant matcher test passes, production uses different matcher | DSL chooses another implementation by version/config. | Check runtime matcher and integration test. |
+| Public URI has `/portal` while backend contextPath is empty | Gateway strips prefix. | Compare public URL, upstream path, and servlet APIs. |
+| `X-Forwarded-Prefix` is sent yet controller still sees empty contextPath | Forwarded header handling does not auto-change all Servlet APIs. | Verify trusted proxy config and actual behavior. |
+| `pathInfo` is always null in MVC | DispatcherServlet `/` mapping usually produces this. | Do not force APIs to expect pathInfo; inspect mapping. |
+| Encoded slash rejected before Java | HTTP connector/proxy policy. | Compare per-hop logs and container version. |
+| Semicolon triggers `RequestRejectedException` | `StrictHttpFirewall` policy. | Do not fix with `permitAll`; evaluate matrix variable need. |
+| Request with `..` returns `404` instead of `400` | Client/proxy normalized or handler mapping differs. | Inspect actual request-target and parser. |
+| MockMvc sees a different servletPath than Tomcat | Mock sets fields directly without HTTP parsing. | Use embedded server tests. |
+| `401` on admin despite having cookie | Invalid authentication/session, not necessarily wrong matcher. | Identify chain, auth entry point, and session. |
+| `403` on POST while GET on same URL passes | CSRF or authorization/method policy. | Check token, method, and permission rules. |
+| CSP missing on 400 error | Error emitted before `HeaderWriterFilter`. | Find error-emitting layer; check edge policy. |
+| Forward to admin handler lacks auth | Dispatcher types, path/resource authorization. | Test forward dispatch and resource-level security. |
+| URL with `?admin=true` still hits public path | Query does not alter path matcher, yet can alter business logic. | Authorize resource after parsing query. |
+| Spring Security upgrade alters path matching behavior | Matcher API/deprecation, path parsing, defaults. | Run regression across URLs/methods/containers. |
 
-### Quy trình xử lý bảy bước
+### Seven-step resolution process
 
-1. **Ghi rõ request:** public URL, upstream URL, method, query, context root, proxy và thời điểm.
-2. **Đọc Servlet path APIs tại điểm được phép:** `requestURI`, `contextPath`, `servletPath`, `pathInfo` và dispatcher type.
-3. **Xác định servlet mapping:** `/`, `/api/*`, exact hoặc extension mapping.
-4. **Xác định matcher thực sự dùng:** Ant/MVC/PathPattern/custom, chain matcher và authorization matcher.
-5. **Kiểm tra firewall và container:** request có bị từ chối/chuẩn hóa trước matching không?
-6. **Test cả routing lẫn authorization:** role đúng/sai, anonymous, fallback, resource identity.
-7. **Sửa hẹp và test lại qua HTTP server/proxy**, bảo toàn CSRF, CORS, security headers, HSTS và session.
+1. **Document the actual request:** public URL, upstream URL, method, query, context root, proxy, and timestamp.
+2. **Read Servlet path APIs where permitted:** `requestURI`, `contextPath`, `servletPath`, `pathInfo`, and dispatcher type.
+3. **Identify servlet mapping:** `/`, `/api/*`, exact, or extension mapping.
+4. **Identify the actual matcher used:** Ant/MVC/PathPattern/custom, chain matcher, and authorization matcher.
+5. **Check firewall and container:** was the request rejected/normalized before matching?
+6. **Test both routing and authorization:** valid/invalid roles, anonymous, fallback, resource identity.
+7. **Apply a narrow fix and re-test through HTTP server/proxy**, preserving CSRF, CORS, security headers, HSTS, and sessions.
 
-## 19. Bài tập tình huống
+## 19. Practice exercises
 
-### Bài A — Context path không phải route prefix
+### Exercise A — Context path is not a route prefix
 
-App chạy ở `/portal`, `DispatcherServlet` map `/`, URL `/portal/admin/reports`. Một rule đặt `/portal/admin/**`, fallback `permitAll`.
+The app runs at `/portal`, `DispatcherServlet` maps `/`, URL `/portal/admin/reports`. One rule specifies `/portal/admin/**` with fallback `permitAll`.
 
-**Gợi ý:** nhiều standard matchers xem path trong ứng dụng là `/admin/reports`; rule có prefix context path có thể không khớp. Sửa pattern dựa trên matcher/version thực và đổi fallback thành chính sách thận trọng; test anonymous.
+**Hint:** many standard matchers view the in-app path as `/admin/reports`; a rule prefixed with the context path may fail to match. Fix the pattern based on the actual matcher/version and change the fallback to a conservative policy; test anonymously.
 
-### Bài B — Prefix servlet mapping
+### Exercise B — Prefix servlet mapping
 
-Servlet map `/api/*`, request `/portal/api/orders/42` có `servletPath=/api` và `pathInfo=/orders/42`.
+Servlet maps `/api/*`; request `/portal/api/orders/42` has `servletPath=/api` and `pathInfo=/orders/42`.
 
-**Gợi ý:** chỉ kiểm tra `servletPath` không đủ để phân biệt order path. Matcher phù hợp phải xét path mà API định nghĩa, gồm phần `pathInfo` khi semantics yêu cầu.
+**Hint:** checking only `servletPath` cannot distinguish order paths. An appropriate matcher must inspect the API-defined path, including `pathInfo` when semantics require it.
 
-### Bài C — Query string và resource-level authorization
+### Exercise C — Query string and resource-level authorization
 
-`GET /public/data?tenant=other` có path public nhưng query chỉ định tenant.
+`GET /public/data?tenant=other` has a public path while the query specifies a tenant.
 
-**Gợi ý:** query thường không quyết định path matcher; controller/service vẫn phải kiểm tra quyền đối với tenant/resource đã chọn.
+**Hint:** query strings normally do not decide path matchers; the controller/service must still enforce permissions on the selected tenant/resource.
 
-### Bài D — DispatcherServlet map `/mvc/*`
+### Exercise D — DispatcherServlet mapped `/mvc/*`
 
-Các controller MVC ở `/mvc/admin/**` không khớp `MvcRequestMatcher` như kỳ vọng.
+MVC controllers under `/mvc/admin/**` do not match `MvcRequestMatcher` as expected.
 
-**Gợi ý:** kiểm tra mapping thực, `HandlerMappingIntrospector` và `MvcRequestMatcher.Builder.servletPath("/mvc")` khi phù hợp; không nhầm `/mvc` với context path.
+**Hint:** check the real mapping, `HandlerMappingIntrospector`, and `MvcRequestMatcher.Builder.servletPath("/mvc")` where appropriate; do not confuse `/mvc` with context path.
 
-### Bài E — Reverse proxy strip prefix
+### Exercise E — Reverse proxy strips prefix
 
-Public URL `/portal/admin/reports`, gateway chuyển upstream `/admin/reports`, backend chạy root context.
+Public URL `/portal/admin/reports`, gateway forwards `/admin/reports` upstream, backend runs at root context.
 
-**Gợi ý:** backend `contextPath=""`, matcher theo path backend; không đặt `/portal` vào pattern chỉ vì public URL có prefix.
+**Hint:** backend `contextPath=""`, match against the backend path; do not put `/portal` in patterns merely because the public URL has a prefix.
 
-### Bài F — HTTP parser xử lý encoded slash
+### Exercise F — HTTP parser handles encoded slash
 
-MockMvc chấp nhận một request object có `%2F` nhưng Tomcat staging trả `400` trước khi vào Spring Security.
+MockMvc accepts a request object with `%2F` while Tomcat on staging returns `400` before entering Spring Security.
 
-**Gợi ý:** mock không có HTTP parser. Cần xem connector/gateway policy và thiết kế ID không dựa vào encoded separator.
+**Hint:** mocks have no HTTP parser. Inspect connector/gateway policy and design IDs that do not rely on encoded separators.
 
-### Bài G — Semicolon và firewall
+### Exercise G — Semicolon and firewall
 
-Request `/admin;v=1/reports` phát `RequestRejectedException`. Developer thêm `permitAll("/admin/**")`.
+Request `/admin;v=1/reports` throws `RequestRejectedException`. A developer adds `permitAll("/admin/**")`.
 
-**Gợi ý:** firewall từ chối trước chain selection; authorization không làm URL hợp lệ. Đánh giá semicolon có thật cần không.
+**Hint:** the firewall rejects before chain selection; authorization does not make a URL valid. Evaluate whether semicolons are truly necessary.
 
-### Bài H — Forward nội bộ
+### Exercise H — Internal forward
 
-Servlet handler forward từ `/router` tới `/admin/reports`. Security policy chỉ xét request ban đầu.
+A Servlet handler forwards from `/router` to `/admin/reports`. Security policy only checks the initial request.
 
-**Gợi ý:** kiểm tra dispatcher types, error/forward attributes và authorization resource đích; không dựa hoàn toàn vào path ban đầu khi có forward.
+**Hint:** verify dispatcher types, error/forward attributes, and target resource authorization; do not rely solely on the initial path when forwards are used.
 
-### Bài I — Nâng version đổi matcher
+### Exercise I — Version upgrade changes matcher
 
-Sau nâng Spring Security, nhóm thay Ant-based matcher bằng PathPattern-based matcher. Một số pattern cũ không khớp.
+After upgrading Spring Security, the team replaces Ant-based matchers with PathPattern-based matchers. Some old patterns no longer match.
 
-**Gợi ý:** semantics khác nhau theo implementation; kiểm tra matcher runtime và viết test cả ca được phép/không được phép cho các route quan trọng.
+**Hint:** semantics differ by implementation; verify the runtime matcher and write tests for both permitted and denied cases on critical routes.
 
-### Bài J — Header đẹp nhưng tài nguyên lộ
+### Exercise J — Nice headers yet leaked resource
 
-Response `200` có CSP/HSTS/`nosniff` đầy đủ nhưng một user thường vẫn đọc được report admin do rule `anyRequest().permitAll()`.
+A `200` response carries full CSP/HSTS/`nosniff`, yet an ordinary user can still read admin reports due to `anyRequest().permitAll()`.
 
-**Gợi ý:** HTTP response headers không thay authorization; phải sửa security matcher và fallback, kiểm tra quyền theo role và resource.
+**Hint:** HTTP response headers do not replace authorization; fix security matchers and fallbacks, and verify role- and resource-based permissions.
 
-## 20. Checklist triển khai an toàn
+## 20. Safe deployment checklist
 
-1. **Biết rõ Servlet context root** của ứng dụng và không nhầm nó với prefix do gateway thêm.
-2. **Biết rõ Servlet mapping**, nhất là khi có nhiều servlets hoặc DispatcherServlet không map ở `/`.
-3. **Phân biệt `requestURI`, `contextPath`, `servletPath`, `pathInfo` và `queryString`** trước khi viết rule.
-4. **Không tự ghép path string để cấp quyền** nếu có matcher framework đáp ứng đúng semantics.
-5. **Xem loại matcher runtime đang dùng**, không giả định tất cả DSL string luôn là Ant matcher.
-6. **Dùng `MvcRequestMatcher` với servletPath đúng** nếu MVC servlet mapping đòi hỏi.
-7. **Để `HttpFirewall` kiểm tra request trước chain matching**; không nới URL bất thường chỉ để test status 200 pass.
-8. **Không dùng fallback `permitAll` quá rộng** trên ứng dụng có tài nguyên nhạy cảm.
-9. **Test cả user có quyền và không có quyền**, kết hợp route đúng và resource-level authorization.
-10. **Không giải mã path nhiều lần sau authorization** rồi chọn resource khác.
-11. **Kiểm tra rewrite/normalization tại proxy và container**, không chỉ MockMvc.
-12. **Phân biệt xử lý forward/error dispatch** khi ứng dụng có nhiều pha xử lý Servlet.
-13. **Giữ CSRF, CORS, session, security headers/CSP/HSTS theo trách nhiệm riêng**; các cơ chế này không thay path matching.
-14. **Chạy regression khi thay context root, container, servlet mapping hoặc phiên bản Spring Security**.
-15. **Gỡ endpoint/marker debug trước production** và không log raw token/cookie/query nhạy cảm.
+1. **Know the Servlet context root** of the application and do not confuse it with a gateway-added prefix.
+2. **Know Servlet mappings**, especially with multiple servlets or when DispatcherServlet is not mapped at `/`.
+3. **Distinguish `requestURI`, `contextPath`, `servletPath`, `pathInfo`, and `queryString`** before writing rules.
+4. **Do not concatenate path strings manually to grant access** when a framework matcher handles the right semantics.
+5. **Check the runtime matcher type in use**, rather than assuming every DSL string is always an Ant matcher.
+6. **Use `MvcRequestMatcher` with the right servletPath** if the MVC servlet mapping requires it.
+7. **Let `HttpFirewall` inspect requests before chain matching**; do not relax abnormal URLs just to make a status 200 test pass.
+8. **Avoid an overly broad `permitAll` fallback** in applications with sensitive resources.
+9. **Test both authorized and unauthorized users**, combining correct routing with resource-level authorization.
+10. **Do not decode paths multiple times after authorization** and then select a different resource.
+11. **Verify rewrites/normalization at proxies and containers**, not only in MockMvc.
+12. **Distinguish forward/error dispatch handling** when the application uses multi-phase Servlet processing.
+13. **Keep CSRF, CORS, sessions, and security headers/CSP/HSTS in their own roles**; they do not replace path matching.
+14. **Run regressions when changing context root, container, servlet mapping, or Spring Security version**.
+15. **Remove debug endpoints/markers before production** and never log raw tokens/cookies/sensitive queries.
 
-## 21. Đối chiếu nhanh với Reactive/WebFlux
+## 21. Quick comparison with Reactive/WebFlux
 
-Dịch vụ **SPRING_SECURITY_HTTP_PROTECTION** bao gồm cả Servlet và Reactive. Tuy nhiên, `contextPath`, `servletPath`, `pathInfo` và `StrictHttpFirewall` trong bài này là những khái niệm/API đặc trưng cho **Servlet stack**.
+The **SPRING_SECURITY_HTTP_PROTECTION** service covers both Servlet and Reactive. However, `contextPath`, `servletPath`, `pathInfo`, and `StrictHttpFirewall` in this lesson are concepts/APIs specific to the **Servlet stack**.
 
-| Vấn đề | Servlet | Reactive/WebFlux |
+| Issue | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
 | Request abstraction | `HttpServletRequest` | `ServerWebExchange` / `ServerHttpRequest` |
-| Path decomposition | `contextPath`, `servletPath`, `pathInfo` | Reactive request path abstraction, context path theo API tương ứng |
+| Path decomposition | `contextPath`, `servletPath`, `pathInfo` | Reactive request path abstraction, context path via corresponding APIs |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
 | Matcher | `RequestMatcher` | `ServerWebExchangeMatcher` |
-| Firewall đang bàn | `HttpFirewall` / `StrictHttpFirewall` | Không phải cùng Servlet `HttpFirewall` API |
-| HTTP server | Servlet container như Tomcat/Jetty/Undertow tùy deployment | Reactive HTTP server như Reactor Netty/Jetty tùy deployment |
-| Kiểm thử chính | MockMvc và HTTP Servlet integration | WebTestClient và Reactive HTTP integration |
+| Firewall under review | `HttpFirewall` / `StrictHttpFirewall` | Not the same Servlet `HttpFirewall` API |
+| HTTP server | Servlet container such as Tomcat/Jetty/Undertow per deployment | Reactive HTTP server such as Reactor Netty/Jetty per deployment |
+| Primary testing | MockMvc and HTTP Servlet integration | WebTestClient and Reactive HTTP integration |
 
-WebFlux vẫn gặp nguy cơ proxy path rewrite, encoded separators và phân quyền sai route, nhưng không nên sao chép nguyên `getServletPath()` hoặc `MvcRequestMatcher` sang WebFlux. Phải sử dụng các API và kiểm thử phù hợp với Reactive stack.
+WebFlux still faces risks of proxy path rewrites, encoded separators, and misrouted authorization, yet you must not copy `getServletPath()` or `MvcRequestMatcher` verbatim into WebFlux. Use APIs and tests suited to the Reactive stack.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Servlet Security Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html)
 - [Spring Security Reference — Servlet HTTP Firewall](https://docs.spring.io/spring-security/reference/servlet/exploits/firewall.html)
@@ -1081,4 +1081,3 @@ WebFlux vẫn gặp nguy cơ proxy path rewrite, encoded separators và phân qu
 - [Jakarta Servlet API — HttpServletRequest](https://jakarta.ee/specifications/servlet/)
 - [RFC 3986 — URI Syntax](https://www.rfc-editor.org/rfc/rfc3986)
 - [Spring Framework Reference — WebTestClient](https://docs.spring.io/spring-framework/reference/testing/webtestclient.html)
-

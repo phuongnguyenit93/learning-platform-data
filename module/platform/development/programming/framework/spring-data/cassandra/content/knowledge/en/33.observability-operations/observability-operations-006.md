@@ -1,61 +1,61 @@
-# Hành vi ứng dụng khi node rời cụm hoặc mất datacenter trong Spring Data Cassandra
+# Application Behavior When a Node Leaves the Cluster or a Datacenter Is Lost in Spring Data Cassandra
 
-Một ứng dụng dùng **Spring Data Cassandra** có thể tiếp tục đọc và ghi khi một node Apache Cassandra dừng, nhưng điều đó không tự động đúng trong mọi trường hợp. Kết quả phụ thuộc **replication factor (RF)**, **consistency level (CL)**, datacenter mà driver đang chọn, các replica còn truy cập được và kiểu thao tác đang thực hiện. Khi toàn bộ datacenter bị mất, hệ thống còn phải giải quyết định tuyến ứng dụng, mức mất dữ liệu chấp nhận được, trạng thái các lệnh đang chạy và quá trình phục hồi.
+An application using **Spring Data Cassandra** can continue reading and writing when an Apache Cassandra node stops, yet that does not hold automatically in every situation. The outcome depends on the **replication factor (RF)**, **consistency level (CL)**, the datacenter chosen by the driver, reachable replicas, and the type of operation being executed. When an entire datacenter is lost, the system must also address application routing, acceptable data loss, the state of in-flight commands, and recovery procedures.
 
-Bài thuộc chương **Quan sát và vận hành** của module `SPRING_DATA_CASSANDRA`. Nội dung kết nối entity mapping, repository, `CassandraTemplate`, truy vấn CQL, partition key, paging và tính nhất quán với các tình huống node rời cluster, lỗi datacenter, giám sát và xử lý sự cố ở ứng dụng Spring.
+This lesson belongs to the **Observability and Operations** chapter of the `SPRING_DATA_CASSANDRA` module. It connects entity mapping, repositories, `CassandraTemplate`, CQL queries, partition keys, paging, and consistency to node-loss scenarios, datacenter outages, monitoring, and Spring application incident handling.
 
-## 1. Phân loại sự kiện trước khi đánh giá ảnh hưởng
+## 1. Classify the Event Before Assessing Impact
 
-Không nên gọi chung mọi biến động topology là “Cassandra bị down”. Tác động lên ứng dụng khác nhau đáng kể:
+Do not lump every topology change together as "Cassandra is down". The impact on the application differs significantly:
 
-| Sự kiện | Điều đang xảy ra | Điều ứng dụng cần quan sát |
+| Event | What is happening | What the application needs to observe |
 | --- | --- | --- |
-| **Node bị dừng đột ngột** | Một process/host mất khả dụng; replica trên node đó tạm thời không trả lời | Driver phát hiện host lỗi, thử node khác; truy vấn còn đủ replica theo CL hay không |
-| **Node rời cụm có kế hoạch** | Thực hiện quy trình decommission, chuyển token range và dữ liệu trước khi rời | Streaming, thay đổi topology, độ trễ, khả năng phục vụ khi chuyển dữ liệu |
-| **Node thay thế hoặc được khởi động lại** | Node quay lại, hoặc node mới tiếp quản phạm vi dữ liệu theo quy trình | Schema/topology hội tụ, dữ liệu được đồng bộ và node đủ điều kiện nhận tải |
-| **Mất kết nối giữa một số node** | Network partition có thể khiến các phía nhìn cluster khác nhau | Timeout/unavailable, consistency, các lệnh ghi có kết quả chưa xác định |
-| **Mất một datacenter** | Toàn bộ node, đường mạng hoặc hạ tầng trong DC đó không phục vụ được | App còn chạy ở đâu, remote DC có replica không, driver route ra sao và CL có khả dụng không |
-| **Ứng dụng mất đường đến Cassandra** | Cluster có thể vẫn khỏe nhưng app sai DNS, TLS, credentials hoặc network | Connection errors từ phía app; không vội kết luận replica đã chết |
+| **Sudden node stop** | A process/host becomes unavailable; replicas on that node temporarily stop responding | Driver detects the failed host, tries other nodes; whether queries still have enough replicas for CL |
+| **Planned node departure** | Executes a decommission procedure, streaming token ranges and data before leaving | Streaming, topology changes, latency, serving capability during data movement |
+| **Node replacement or restart** | A node returns, or a new node takes over a data range via procedure | Schema/topology convergence, data synchronization, and node eligibility for traffic |
+| **Partial network disconnect between nodes** | A network partition may cause different sides to see the cluster differently | Timeouts/unavailable, consistency, writes with indeterminate outcomes |
+| **Loss of an entire datacenter** | All nodes, network links, or infrastructure in that DC become unserviceable | Where the app still runs, whether remote DCs hold replicas, how the driver routes, and whether CL remains achievable |
+| **Application loses connectivity to Cassandra** | Cluster may remain healthy while the app has broken DNS, TLS, credentials, or networking | Client-side connection errors; do not prematurely assume replicas are dead |
 
-**Node còn tồn tại trong metadata nhưng tạm thời không trả lời** khác với **node đã rời ring và được thay đổi ownership đúng quy trình**. Ở tình huống thứ hai, kết quả phụ thuộc việc di chuyển dữ liệu và cấu hình RF sau thay đổi. Không suy luận mức chịu lỗi chỉ từ số container còn chạy.
+**A node still present in metadata yet temporarily unresponsive** differs from **a node that has properly left the ring with ownership reassigned**. In the second case, outcomes depend on data movement and post-change RF configuration. Never infer fault tolerance solely from the count of running containers.
 
-### 1.1. Phân biệt các lớp “còn sống”
+### 1.1. Distinguishing Layers of "Aliveness"
 
-Một request chỉ thành công khi đồng thời có đường truy cập và đủ điều kiện ở nhiều lớp:
+A request succeeds only when a route and valid conditions hold simultaneously across multiple layers:
 
 ```mermaid
 flowchart TD
-    A[Client / API] --> B[Ứng dụng Spring còn phục vụ?]
-    B --> C[Driver thấy coordinator khả dụng?]
-    C --> D[Coordinator liên hệ được replica?]
-    D --> E{Replica trả lời đủ CL?}
-    E -- Có --> F[Thao tác đọc hoặc ghi có kết quả]
-    E -- Không --> G[Unavailable / timeout / lỗi khác]
-    F --> H[Service kiểm tra trạng thái nghiệp vụ]
+    A[Client / API] --> B[Spring App still serving?]
+    B --> C[Driver sees an available coordinator?]
+    C --> D[Coordinator can reach replicas?]
+    D --> E{Replicas respond enough for CL?}
+    E -- Yes --> F[Read or write operation produces result]
+    E -- No --> G[Unavailable / timeout / other error]
+    F --> H[Service checks business state]
 ```
 
-`nodetool status` hiển thị node `UN` (Up/Normal) là một tín hiệu về cluster, nhưng **không thay thế** kiểm tra yêu cầu thực tế từ app với đúng keyspace, partition key và consistency level. Một cluster có node `UN` vẫn có thể trả timeout do quá tải, GC hoặc mạng; ngược lại driver có thể chưa cập nhật ngay metadata dù gossip đã phát hiện thay đổi.
+`nodetool status` showing a node as `UN` (Up/Normal) is a cluster signal, but **it does not replace** verifying actual requests from the app using the exact keyspace, partition key, and consistency level. A cluster with `UN` nodes can still return timeouts due to overload, GC, or network issues; conversely, the driver may lag slightly in updating metadata even after gossip detects a change.
 
-## 2. RF và CL quyết định còn phục vụ được hay không
+## 2. RF and CL Determine Whether Serving Continues
 
-### 2.1. Một datacenter, ba replica
+### 2.1. One Datacenter, Three Replicas
 
-Giả sử keyspace sử dụng `NetworkTopologyStrategy`, chỉ có `dc1` và RF=3. Partition đang kiểm tra có ba replica A, B, C. Quorum trong DC cần `floor(3/2) + 1 = 2` replica.
+Suppose a keyspace uses `NetworkTopologyStrategy` with only `dc1` and RF=3. The partition under test has three replicas A, B, and C. Quorum within the DC requires `floor(3/2) + 1 = 2` replicas.
 
-| Tình huống | `ONE` | `LOCAL_QUORUM` | `ALL` |
+| Situation | `ONE` | `LOCAL_QUORUM` | `ALL` |
 | --- | --- | --- | --- |
-| Cả A/B/C khỏe | Có thể thành công | Có thể thành công | Có thể thành công |
-| Một replica lỗi, còn A/B | Có thể thành công | Có thể thành công vì còn 2/3 | Không đủ 3 phản hồi |
-| Hai replica lỗi, còn A | Có thể thành công nếu replica A và đường truy cập phù hợp | Không đủ 2 phản hồi | Không đủ 3 phản hồi |
-| Không còn replica truy cập được | Không khả dụng | Không khả dụng | Không khả dụng |
+| A, B, C all healthy | Can succeed | Can succeed | Can succeed |
+| One replica fails, A/B remain | Can succeed | Can succeed because 2/3 remain | Insufficient (needs 3 responses) |
+| Two replicas fail, A remains | Can succeed if replica A and path are viable | Insufficient (needs 2 responses) | Insufficient (needs 3 responses) |
+| No reachable replicas | Unavailable | Unavailable | Unavailable |
 
-“Có thể thành công” nghĩa là **đủ điều kiện số replica**, chưa bảo đảm thành công tuyệt đối: coordinator, timeout, tải và trạng thái cluster vẫn có thể làm request lỗi. Kết quả read/write trên RF=1 không phải bằng chứng chịu lỗi replica, vì quorum ở RF=1 chỉ cần một node.
+"Can succeed" means **replica count requirements are met**, not an absolute guarantee of success: coordinators, timeouts, load, and cluster health can still cause requests to fail. A successful read/write with RF=1 is not evidence of replica fault tolerance, because quorum at RF=1 only requires one node.
 
-Số replica **không phải** số node của toàn cluster. Với RF=3 và cluster 20 node, Cassandra chọn ba replica cho mỗi token range theo chiến lược placement. Cần kiểm tra đúng replica của partition đang thử, nhất là khi mô phỏng lỗi một node.
+Replica count **is not** total cluster node count. With RF=3 in a 20-node cluster, Cassandra chooses three replicas per token range according to placement strategy. Verify the actual replicas for the partition under test, especially when simulating single-node failure.
 
-### 2.2. Hai datacenter, mỗi nơi ba replica
+### 2.2. Two Datacenters, Three Replicas Each
 
-Ví dụ có `dc1` và `dc2`, mỗi DC được khai báo RF=3:
+Suppose `dc1` and `dc2` both have RF=3 configured:
 
 ```sql
 CREATE KEYSPACE booking_service
@@ -76,43 +76,43 @@ CREATE TABLE booking_service.bookings_by_id (
 );
 ```
 
-`dc1`/`dc2` là tên minh họa; phải khớp tên datacenter thực tế do snitch và metadata cluster công bố. Không thể tạo RF=3 có ý nghĩa ở `dc2` nếu DC đó không đủ node phù hợp. Hai keyspace có RF khác nhau sẽ chịu lỗi khác nhau dù cùng chạy trên một cluster.
+`dc1`/`dc2` are illustrative names; they must match the actual datacenter names advertised by the snitch and cluster metadata. You cannot meaningfully achieve RF=3 in `dc2` if that DC lacks enough eligible nodes. Two keyspaces with different RFs will tolerate faults differently even on the same cluster.
 
-Giả sử **toàn bộ `dc1` bị mất**, ba replica tại `dc2` vẫn hoạt động:
+Suppose **all of `dc1` is lost**, while the three replicas in `dc2` remain operational:
 
-| CL hoặc giao thức | Kết quả kỳ vọng | Giải thích |
+| CL or protocol | Expected outcome | Explanation |
 | --- | --- | --- |
-| `LOCAL_ONE` từ ứng dụng định tuyến vào `dc2` | Có thể đọc/ghi | Chỉ cần một replica cục bộ ở `dc2` |
-| `LOCAL_QUORUM` từ ứng dụng có local DC là `dc2` | Có thể đọc/ghi | Cần hai trong ba replica ở `dc2` |
-| `QUORUM` toàn cluster với tổng RF=6 | Không đủ quorum khi chỉ còn 3/6 | Quorum toàn cục cần 4 replica |
-| `EACH_QUORUM` cho ghi với hai DC | Không đáp ứng khi mất hoàn toàn `dc1` | Cần quorum trong từng DC được khai báo |
-| `ALL` | Không đáp ứng | Cần đủ toàn bộ replica liên quan |
+| `LOCAL_ONE` from an app routed to `dc2` | Can read/write | Only needs one local replica in `dc2` |
+| `LOCAL_QUORUM` from an app with local DC `dc2` | Can read/write | Needs two of three replicas in `dc2` |
+| Cluster-wide `QUORUM` with total RF=6 | Lacks quorum with only 3/6 | Global quorum needs 4 replicas |
+| `EACH_QUORUM` for writes across two DCs | Fails when `dc1` is completely lost | Needs quorum in every declared DC |
+| `ALL` | Fails | Needs all involved replicas |
 
-Điểm dễ nhầm: **`LOCAL_QUORUM` được tính theo datacenter cục bộ của coordinator/driver**; nếu toàn bộ đường phục vụ vẫn gắn với `dc1` đã chết, ứng dụng không tự nhiên chuyển sang `dc2` chỉ vì keyspace có bản sao ở đó. Ứng dụng và hạ tầng phải có chiến lược chuyển lưu lượng thật sự.
+Common point of confusion: **`LOCAL_QUORUM` is evaluated relative to the coordinator/driver's local datacenter**; if the entire serving path remains pinned to the dead `dc1`, the application will not automatically switch over to `dc2` merely because the keyspace holds replicas there. Application and infrastructure must implement an explicit traffic-shifting strategy.
 
-### 2.3. “Phục vụ lại được” khác “không mất dữ liệu”
+### 2.3. "Able to Serve Again" Differs from "Zero Data Loss"
 
-Với ghi `LOCAL_QUORUM` ở `dc1`, một phản hồi thành công có thể đến trước khi các replica `dc2` cập nhật đầy đủ. Nếu `dc1` mất đột ngột sau đó, `dc2` **có thể chưa có mọi ghi đã được xác nhận ở `dc1`**. Chuyển app sang `dc2` và đọc `LOCAL_QUORUM` không tự bảo đảm recovery point objective (RPO) bằng 0.
+With `LOCAL_QUORUM` writes in `dc1`, a success response can return before `dc2` replicas finish updating. If `dc1` fails suddenly afterward, `dc2` **may not yet have every write acknowledged in `dc1`**. Shifting the app to `dc2` and reading at `LOCAL_QUORUM` does not automatically guarantee a Recovery Point Objective (RPO) of 0.
 
-Mức CL liên DC mạnh hơn có thể cải thiện bảo đảm ghi được sao chép qua DC, nhưng đánh đổi độ trễ và tính khả dụng khi lỗi. Chẳng hạn `EACH_QUORUM` đòi đủ quorum ở từng DC khi ghi nên khó tiếp tục ghi nếu một DC mất; việc chọn mức nào phải xuất phát từ yêu cầu nghiệp vụ. Không hứa “zero data loss” chỉ dựa vào RF cao hoặc một lần thử failover thành công.
+Stronger cross-DC CL levels improve guarantees that writes replicate across DCs, at the cost of higher latency and lower availability during outages. For instance, `EACH_QUORUM` requires quorum in every DC for writes, making continued writes difficult when one DC is down; selecting a level must stem from business requirements. Never promise "zero data loss" based solely on high RF or a single successful failover test.
 
-## 3. Java Driver và Spring Data Cassandra phản ứng ra sao?
+## 3. How Do the Java Driver and Spring Data Cassandra React?
 
-### 3.1. Driver theo dõi topology, chọn coordinator và quản lý kết nối
+### 3.1. Driver Tracks Topology, Picks Coordinators, and Manages Connections
 
-Spring Data Cassandra sử dụng Cassandra Java Driver bên dưới repository, `CassandraTemplate` và các lệnh CQL. Driver duy trì metadata về node, connection pool, load balancing và xử lý retry theo cấu hình. Khi một node ngừng phản hồi, request mới có thể được gửi qua coordinator khác được coi là khả dụng. Tuy nhiên:
+Spring Data Cassandra uses the Cassandra Java Driver beneath repositories, `CassandraTemplate`, and CQL statements. The driver maintains node metadata, connection pools, load balancing, and configured retry policies. When a node stops responding, new requests can be routed through another coordinator deemed available. However:
 
-- Request đang chạy có thể timeout hoặc trả lỗi; client **không thể suy ra** lệnh ghi chưa áp dụng chỉ vì không nhận được đáp ứng.
-- Metadata topology, heartbeat và driver health cần thời gian để cập nhật. Có một khoảng ngắn lỗi/độ trễ tăng khi node mới rời cluster.
-- Load-balancing policy thường ưu tiên node trong **local datacenter**; remote DC có bản sao dữ liệu chưa có nghĩa driver sẽ tự chuyển sang đó.
-- Coordinator có thể đang khỏe nhưng không liên hệ được đủ replica cho CL đã chọn.
-- Driver retry policy có giới hạn và không hiểu toàn bộ invariant nghiệp vụ; ứng dụng phải quản lý idempotency cho các lệnh quan trọng.
+- In-flight requests may time out or error; the client **cannot infer** a write was not applied solely from not receiving a response.
+- Topology metadata, heartbeats, and driver health take time to update. There is a brief spike in errors/latency when a node freshly leaves the cluster.
+- Load-balancing policies typically prefer nodes in the **local datacenter**; having replicas in a remote DC does not mean the driver will automatically fail over there.
+- A coordinator may be healthy yet unable to reach enough replicas for the requested CL.
+- Driver retry policies are bounded and unaware of full business invariants; the application must manage idempotency for critical commands.
 
-Một request `repository.findById(key)` có thể hoạt động ở một DC, trong khi một service khác gọi `CqlSession` với CL riêng và thất bại. Khi điều tra sự cố, kiểm tra **cấu hình thực tế của từng đường truy vấn**, không chỉ cấu hình session mặc định.
+A `repository.findById(key)` call might work in one DC while another service calling `CqlSession` with its own CL fails. During incident investigation, check the **actual configuration of each query path**, not just default session settings.
 
-### 3.2. Cấu hình local datacenter và nhiều contact point
+### 3.2. Configuring Local Datacenter and Multiple Contact Points
 
-Ví dụ với Spring Boot có hỗ trợ nhóm thuộc tính `spring.cassandra.*` (tên cụ thể phụ thuộc phiên bản Boot):
+Example with Spring Boot supporting `spring.cassandra.*` properties (exact keys depend on Boot version):
 
 ```yaml
 spring:
@@ -124,13 +124,13 @@ spring:
       timeout: 4s
 ```
 
-Đây là cấu hình **minh họa**, không phải cấu hình failover đa DC hoàn chỉnh. Contact points giúp driver khám phá cluster, nhưng danh sách contact points có nhiều host không tự bảo đảm các replica còn đủ CL. Một số tham số, cách khai báo endpoint và key `request.timeout` thay đổi theo phiên bản Spring Boot/Java Driver; khi triển khai phải kiểm tra tài liệu đúng phiên bản và quan sát cấu hình runtime.
+This is an **illustrative** configuration, not a complete multi-DC failover setup. Contact points help the driver discover the cluster, yet listing multiple hosts does not guarantee remaining replicas satisfy CL. Some parameters, endpoint syntax, and `request.timeout` keys vary across Spring Boot/Java Driver versions; check version-specific documentation and observe runtime configuration when deploying.
 
-Nếu toàn bộ `dc1` mất và kiến trúc cho phép phục vụ từ `dc2`, thông thường cần app instance tại `dc2` hoặc một kế hoạch xây dựng lại session/router với local DC thích hợp, các contact points có thể kết nối và chính sách kết nối/tin cậy tương ứng. **Chỉ đổi một chuỗi `dc1` thành `dc2` trong file cấu hình mà không kiểm tra topology, replication, ứng dụng và dữ liệu là không đủ**.
+If all of `dc1` is lost and the architecture permits serving from `dc2`, you typically need app instances in `dc2` or a plan to rebuild sessions/routers with the matching local DC, reachable contact points, and corresponding connection/trust policies. **Simply changing `dc1` to `dc2` in a config file without verifying topology, replication, application dependencies, and data is insufficient**.
 
-### 3.3. Chỉ định consistency ngay ở truy vấn cần kiểm chứng
+### 3.3. Specifying Consistency Directly on Queries Requiring Verification
 
-Để tránh phụ thuộc giá trị mặc định khó quan sát, có thể đặt CL rõ ràng khi dùng Java Driver 4:
+To avoid relying on hard-to-observe defaults, you can set CL explicitly with Java Driver 4:
 
 ```java
 SimpleStatement read = SimpleStatement.builder(
@@ -143,56 +143,56 @@ SimpleStatement read = SimpleStatement.builder(
 Row current = cqlSession.execute(read).one();
 ```
 
-Đoạn ví dụ thể hiện CL ở lệnh CQL. Repository hoặc `CassandraTemplate` cần được cấu hình theo cách phù hợp với phiên bản Spring Data Cassandra, execution profile hay API của dự án nếu muốn cùng mức nhất quán. Chạy CQL trực tiếp với `LOCAL_QUORUM` **không chứng minh** mọi repository method cũng dùng `LOCAL_QUORUM`.
+This snippet sets CL on the CQL statement. Repositories or `CassandraTemplate` must be configured according to your Spring Data Cassandra version, execution profiles, or project APIs if you want the same consistency level. Running direct CQL with `LOCAL_QUORUM` **does not prove** every repository method also uses `LOCAL_QUORUM`.
 
-## 4. Hành vi của các thao tác ứng dụng khi mất một node
+## 4. Behavior of Application Operations When a Node Fails
 
-### 4.1. Đọc theo khóa chính
+### 4.1. Reads by Primary Key
 
-Với bảng `bookings_by_id`, truy vấn đầy đủ `tenant_id` và `booking_id` định tuyến đến đúng partition. Khi một replica rời cluster:
+For `bookings_by_id`, a query supplying both `tenant_id` and `booking_id` routes directly to the target partition. When a replica leaves the cluster:
 
-1. Driver chọn một coordinator khả dụng theo load-balancing policy.
-2. Coordinator xác định các replica phục vụ partition và gửi đọc theo CL.
-3. Nếu nhận đủ phản hồi đúng thời gian, service nhận dữ liệu và tiếp tục kiểm tra quyền/trạng thái nghiệp vụ.
-4. Nếu không đạt CL hoặc quá timeout, service nhận lỗi hạ tầng; **không chuyển lỗi đọc thành “booking không tồn tại”**.
+1. The driver picks an available coordinator via its load-balancing policy.
+2. The coordinator locates replicas serving the partition and issues reads per CL.
+3. If enough responses arrive in time, the service receives the data and proceeds with authorization/business checks.
+4. If CL cannot be met or the request times out, the service receives an infrastructure error; **never turn a read error into "booking does not exist"**.
 
-`404 Not Found` có nghĩa khác với `503 Service Unavailable`. Không tìm thấy hàng sau một truy vấn thành công và không thể truy vấn thành công là hai tình huống phải được biểu diễn riêng ở API.
+`404 Not Found` has a completely different meaning from `503 Service Unavailable`. Finding no row after a successful query and being unable to query successfully are two distinct situations that must be represented separately at the API layer.
 
-### 4.2. Ghi thường và nguy cơ kết quả chưa xác định
+### 4.2. Standard Writes and the Risk of Indeterminate Outcomes
 
-Cassandra có thể ghi một mutation lên vài replica trước khi client thấy timeout. Một `UPDATE` thông thường là kiểu upsert, không mang ý nghĩa giao dịch nghiệp vụ “một lần duy nhất”. Nếu API làm việc quan trọng như cấp vé, xác nhận đơn hoặc phát sự kiện, việc gửi lại ngay sau timeout có thể tạo hiệu ứng lặp trong hệ thống ngoài.
+Cassandra may write a mutation to several replicas before the client hits a timeout. A standard `UPDATE` acts as an upsert and carries no "exactly-once" business transaction semantics. If an API performs critical actions such as issuing tickets, confirming orders, or publishing events, immediately resending after a timeout can cause duplicate side effects in external systems.
 
-Những câu hỏi cần trả lời khi nhận timeout của thao tác ghi:
+Questions to answer upon receiving a write timeout:
 
-- Request đã được gửi đến coordinator chưa, và có thể đã đến replica nào?
-- Lệnh có được định danh bằng `commandId`/idempotency key không?
-- Ghi lặp cùng mutation có gây thay đổi thêm TTL, timestamp, counter hoặc hiệu ứng ngoài không?
-- Có thể đọc trạng thái nguồn để **đối soát** lệnh đã áp dụng hay chưa không?
+- Did the request reach the coordinator, and which replicas might it have reached?
+- Is the command identified by a `commandId`/idempotency key?
+- Does replaying the same mutation alter TTL, timestamps, counters, or external side effects?
+- Can you read the source-of-truth state to **reconcile** whether the command already applied?
 
-Một số lệnh `INSERT`/`UPDATE` cùng key và cùng giá trị có thể được thiết kế idempotent ở cấp dữ liệu, nhưng không mặc định coi toàn bộ workflow là idempotent. Ví dụ viết lại TTL có thể kéo dài thời hạn, tăng counter không phải thao tác lặp an toàn, và gửi thông báo có thể xảy ra hai lần.
+Some `INSERT`/`UPDATE` statements with identical keys and values can be designed to be idempotent at the data layer, yet never assume the whole workflow is idempotent by default. For example, rewriting TTL may extend expiration, incrementing counters is unsafe to repeat, and sending notifications may fire twice.
 
-### 4.3. Repository, template và bảng theo truy vấn
+### 4.3. Repositories, Templates, and Query-Driven Tables
 
-Spring Data Cassandra mapping và repository không tự động đổi thiết kế phân tán: bảng `bookings_by_id` có thể được ghi thành công trong khi bảng `bookings_by_customer` chưa kịp cập nhật. Dù hai bảng có cùng RF/CL, không có giao dịch nguyên tử tổng quát giữa những partition khác nhau.
+Spring Data Cassandra mapping and repositories do not alter distributed storage semantics: `bookings_by_id` may be written successfully while `bookings_by_customer` has not yet been updated. Even if both tables share the same RF/CL, there is no general atomic transaction across different partitions.
 
-Khi một node hoặc DC lỗi giữa hai mutation, danh sách và màn hình chi tiết có thể không thống nhất. Các thao tác nhạy cảm nên kiểm tra trạng thái từ **bảng nguồn**; các bảng đọc cần cơ chế retry, đối soát hoặc đồng bộ bằng sự kiện có idempotency.
+When a node or DC fails between two mutations, list views and detail views can become inconsistent. Sensitive operations should verify state against the **source-of-truth table**; read/projection tables need retries, reconciliation, or idempotent event-driven synchronization.
 
-### 4.4. Paging khi topology thay đổi
+### 4.4. Paging During Topology Changes
 
-Paging state của Java Driver hoặc Spring Data chỉ mô tả vị trí tiếp tục truy vấn; nó **không phải snapshot nhất quán bất biến** qua nhiều request. Khi cluster thay đổi, dữ liệu được ghi/xóa trong lúc phân trang hoặc request chuyển coordinator:
+Paging state in the Java Driver or Spring Data only describes a cursor position to resume a query; it is **not an immutable consistent snapshot** across multiple requests. When the cluster shifts, data is written/deleted during pagination, or requests switch coordinators:
 
-- Một trang có thể timeout trong khi trang trước đã trả về.
-- Kết quả giữa các trang có thể khác nếu dữ liệu được thêm/xóa/sửa.
-- Nếu retry toàn bộ trang từ đầu không có hợp đồng continuation rõ ràng, ứng dụng có thể trả trùng hàng cho client.
-- Cần giữ paging state gắn với đúng truy vấn/tham số tương thích và bảo vệ token khỏi bị dùng sai; không tự chế `OFFSET` để quét partition lớn.
+- One page may time out even though earlier pages already returned.
+- Results across pages may shift if data is added/deleted/updated.
+- Retrying all pages from the start without a clear continuation contract can return duplicate rows to the client.
+- Keep paging state bound to matching queries/parameters and protect tokens from tampering or misuse; never invent SQL-style `OFFSET` to scan large partitions.
 
-Khi kiểm thử, tách **paging trên tập dữ liệu cố định** khỏi **paging trong lúc failover và mutation**; không coi việc đọc đủ trang trên một node là bằng chứng consistency trong cụm nhiều node.
+When testing, separate **paging over a fixed dataset** from **paging during failovers and concurrent mutations**; never treat reading all pages on a single node as proof of multi-node cluster consistency.
 
-## 5. LWT và `@Version` khi node hoặc DC gặp sự cố
+## 5. LWT and `@Version` During Node or DC Outages
 
-### 5.1. LWT là giao thức có điều kiện, không phải ghi thường
+### 5.1. LWT Is a Conditional Protocol, Not a Standard Write
 
-Với booking `PENDING`, cần bảo đảm chỉ một trong hai lệnh `CONFIRM` hoặc `CANCEL` thắng. LWT dùng cú pháp `IF`:
+For a `PENDING` booking, you must guarantee only one of `CONFIRM` or `CANCEL` wins. LWT uses `IF` syntax:
 
 ```sql
 UPDATE booking_service.bookings_by_id
@@ -203,9 +203,9 @@ WHERE tenant_id = ? AND booking_id = ?
 IF status = 'PENDING' AND version = 7;
 ```
 
-Các giá trị `7` và `8` chỉ minh họa một lần cập nhật; ở ứng dụng thực phải lấy từ version đã đọc và tăng có kiểm soát. LWT dùng pha đồng thuận với **serial consistency** (`SERIAL` hoặc `LOCAL_SERIAL`) và consistency thông thường. Khi thiếu replica tham gia hoặc timeout giữa các pha, client có thể **không biết chắc** thao tác đã được áp dụng hay chưa.
+Values `7` and `8` only illustrate one update step; real applications must read the current version and increment it in a controlled manner. LWT runs a consensus phase using **serial consistency** (`SERIAL` or `LOCAL_SERIAL`) alongside regular consistency. When participating replicas are missing or a timeout occurs mid-phase, the client may **not know for sure** whether the operation was applied.
 
-Ví dụ ghi rõ hai mức consistency bằng Java Driver 4:
+Example explicitly setting both consistency levels with Java Driver 4:
 
 ```java
 SimpleStatement confirm = SimpleStatement.builder(
@@ -221,265 +221,265 @@ SimpleStatement confirm = SimpleStatement.builder(
 
 Row result = cqlSession.execute(confirm).one();
 if (result == null) {
-    throw new IllegalStateException("LWT không có hàng kết quả");
+    throw new IllegalStateException("LWT returned no result row");
 }
 boolean applied = result.getBoolean("[applied]");
 ```
 
-`[applied] = false` là **kết quả điều kiện được kiểm tra và không đạt**; có thể đọc lại để giải thích xung đột theo nghiệp vụ. Timeout, unavailable hoặc lỗi kết nối **không tương đương** với `[applied] = false`. Không đổi sang ghi không điều kiện để vượt qua LWT lỗi.
+`[applied] = false` is a **checked condition outcome where the predicate did not hold**; you can re-read to explain the business conflict. Timeouts, unavailable errors, or connection failures **are not equivalent** to `[applied] = false`. Never fall back to an unconditional write just to bypass a failing LWT.
 
-### 5.2. `@Version` cũng chịu giới hạn hạ tầng
+### 5.2. `@Version` Also Faces Infrastructure Limits
 
-`@Version` ở entity Spring Data Cassandra giúp phát hiện stale update trong luồng đọc-sửa-lưu có optimistic locking; phiên bản thay đổi có thể dẫn tới `OptimisticLockingFailureException`. Nhưng khi driver timeout hoặc không còn quorum, service có thể nhận exception hạ tầng thay vì xung đột version có kết quả xác định. Ngoài ra, CQL thủ công không tham gia kiểm soát `@Version` nếu không tự đưa điều kiện tương ứng.
+`@Version` on Spring Data Cassandra entities helps detect stale updates in read-modify-save optimistic locking flows; version mismatches can throw `OptimisticLockingFailureException`. However, when the driver times out or loses quorum, the service can receive an infrastructure exception instead of a deterministic version conflict. Furthermore, manual CQL statements do not participate in `@Version` checks unless you explicitly include the matching conditional predicates.
 
-Phân loại kết quả:
+Classifying outcomes:
 
-| Kết quả | Diễn giải an toàn | Hành động nghiệp vụ |
+| Outcome | Safe interpretation | Business action |
 | --- | --- | --- |
-| `[applied] = true` hoặc save version thành công | Lệnh đã thành công theo hợp đồng mutation | Trả thành công, xử lý side effect theo quy trình idempotent |
-| `[applied] = false` hoặc optimistic-lock conflict rõ ràng | Điều kiện/version không còn phù hợp | Đọc lại và trả conflict hoặc kết quả idempotent của cùng command |
-| Driver timeout trong lúc gửi CAS/save | Trạng thái thực hiện **chưa xác định** | Đối soát `commandId`, trạng thái nguồn; retry có giới hạn nếu an toàn |
-| Không còn replica đáp ứng CL | Thao tác có thể không được phục vụ | Trả lỗi khả dụng phù hợp; xem xét đường recovery/failover |
+| `[applied] = true` or versioned save succeeds | Command succeeded per mutation contract | Return success; execute side effects via idempotent flow |
+| `[applied] = false` or explicit optimistic-lock conflict | Condition/version no longer holds | Re-read and return conflict or idempotent result of the same command |
+| Driver timeout while sending CAS/save | Execution state is **indeterminate** | Reconcile via `commandId` and source state; bounded retry if safe |
+| Not enough replicas for CL | Operation cannot currently be served | Return availability error; evaluate recovery/failover path |
 
-### 5.3. `LOCAL_SERIAL` trong ứng dụng nhiều DC
+### 5.3. `LOCAL_SERIAL` in Multi-DC Applications
 
-`LOCAL_SERIAL` giới hạn phạm vi serial consistency cục bộ. Không nên lấy bài kiểm thử LWT thành công ở `dc1` rồi kết luận các chuyển trạng thái cạnh tranh được tuần tự hóa trên toàn bộ hai DC ở mọi cấu hình. Nếu nghiệp vụ cần một invariant xuyên DC, phải thiết kế mức serial consistency, chính sách route writer, failover và cơ chế chống split-brain như **một giao thức thống nhất**. Không để hai tập writer độc lập tự nhận quyền ghi cùng khóa sau sự cố mạng mà chưa giải quyết cách phân xử.
+`LOCAL_SERIAL` scopes serial consistency locally to one datacenter. Do not run a successful LWT test in `dc1` and conclude concurrent state transitions are globally serialized across both DCs under all configurations. If business rules require a cross-DC invariant, design serial consistency, writer routing policies, failover, and split-brain prevention as **one unified protocol**. Never allow two independent writer pools to claim write authority over the same key after a network partition without arbitration.
 
-## 6. Mất datacenter: failover là quy trình ứng dụng và dữ liệu
+## 6. Losing a Datacenter: Failover Is Both an App and Data Procedure
 
-### 6.1. Vì sao DC thứ hai có replica vẫn chưa đủ?
+### 6.1. Why Replicas in a Second DC Are Not Enough
 
-Một failover vận hành được đòi hỏi nhiều điều kiện đồng thời:
+An operational failover requires multiple conditions simultaneously:
 
-1. Dữ liệu cần thiết có replica trong DC sống sót, schema/keyspace và RF phù hợp.
-2. Có app instance hoặc khả năng khởi động app ở DC sống sót; API gateway/DNS/load balancer chuyển lưu lượng tới đó.
-3. Driver của app mới nhìn thấy các coordinator khả dụng và có **local datacenter đúng**.
-4. CL của thao tác vẫn đáp ứng được trong DC đó, không vô tình giữ một mức đòi replica ở DC đã mất.
-5. Các dependency khác của ứng dụng (authentication, event broker, cache, secret store) cũng hoạt động.
-6. Business workflow chấp nhận tình trạng replica chưa kịp đồng bộ hoặc có cơ chế đối soát những lệnh đang xử lý.
+1. Necessary data has replicas in the surviving DC, with matching schema/keyspace and RF.
+2. App instances exist or can launch in the surviving DC; API gateway/DNS/load balancer shifts traffic there.
+3. The relocated app's driver sees healthy coordinators and uses the **correct local datacenter**.
+4. Operation CL remains satisfiable within that DC, without accidentally keeping a level requiring replicas in the lost DC.
+5. Other application dependencies (authentication, event brokers, caches, secret stores) also work.
+6. Business workflows tolerate potentially lagged replicas or provide reconciliation for in-flight commands.
 
-Nếu `dc2` có dữ liệu nhưng toàn bộ máy chạy Spring API ở `dc1` đều tắt, người dùng vẫn thấy dịch vụ không khả dụng. Nếu app chuyển được nhưng message broker chính nằm ở `dc1`, endpoint ghi có thể phải chuyển sang trạng thái xử lý tạm thời thay vì báo thành công đầy đủ.
+If `dc2` has data yet every Spring API instance in `dc1` is down, users still experience an outage. If the app fails over while the primary message broker remains in `dc1`, write endpoints may have to transition to a deferred/queued mode rather than reporting full completion.
 
-### 6.2. Lưu đồ xử lý failover
+### 6.2. Failover Workflow
 
 ```mermaid
 flowchart TD
-    A[Giám sát báo lỗi dc1] --> B[Đối chiếu app, driver và Cassandra]
-    B --> C{dc1 thật sự mất khả dụng?}
-    C -- Không --> D[Khoanh vùng node / mạng / ứng dụng]
-    C -- Có --> E[Kiểm tra dc2: replica, RF, schema, app, dependencies]
-    E --> F{dc2 đáp ứng quy tắc dữ liệu và CL?}
-    F -- Không --> G[Giới hạn chức năng / tiếp tục sự cố]
-    F -- Có --> H[Chuyển traffic và driver route sang dc2]
-    H --> I[Canary đọc/ghi theo key và CL thực tế]
-    I --> J[Giám sát error, độ trễ và đối soát lệnh]
-    J --> K[Khôi phục dc1 theo runbook riêng]
+    A[Monitoring alerts on dc1 failure] --> B[Cross-check app, driver, and Cassandra]
+    B --> C{Is dc1 truly unavailable?}
+    C -- No --> D[Isolate node / network / app issue]
+    C -- Yes --> E[Verify dc2: replicas, RF, schema, app, dependencies]
+    E --> F{Does dc2 satisfy data rules and CL?}
+    F -- No --> G[Degrade features / continue incident response]
+    F -- Yes --> H[Shift traffic and driver routing to dc2]
+    H --> I[Canary reads/writes with real keys and CL]
+    I --> J[Monitor errors, latency, and command reconciliation]
+    J --> K[Recover dc1 via separate runbook]
 ```
 
-Trong khi failover, một quyết định quan trọng là **cho phép ghi ở DC dự phòng hay chỉ đọc**. Chế độ chỉ đọc có thể giảm rủi ro khi không đủ bằng chứng về dữ liệu mới nhất hoặc khả năng đối soát. Chế độ ghi cần định nghĩa rõ RPO, chính sách idempotency và cách giải quyết lệnh chưa xác định.
+During failover, a critical decision is **whether to allow writes in the standby DC or operate read-only**. Read-only mode reduces risk when proof of latest state or reconciliation is insufficient. Read-write mode requires clearly defined RPO, idempotency policies, and resolution rules for indeterminate commands.
 
-### 6.3. Khi DC cũ hoạt động trở lại
+### 6.3. When the Old DC Comes Back Online
 
-Không lập tức đưa toàn bộ traffic về DC cũ chỉ vì node đã lên `UN`. Cần kiểm tra đồng bộ schema/topology, backlog repair, dữ liệu mới ghi ở DC dự phòng, trạng thái LWT/command ledger và consistency từng bảng. Tùy kiểu outage và thời gian dài, có thể cần thủ tục repair hoặc thay node đúng theo hướng dẫn Cassandra phiên bản đang triển khai.
+Do not immediately send all traffic back to the old DC simply because nodes show `UN`. Verify schema/topology convergence, repair backlogs, new writes accepted in the standby DC, LWT/command ledger states, and per-table consistency. Depending on outage type and duration, repair procedures or node replacements following your deployed Cassandra version's guidance may be required.
 
-TTL và xóa dữ liệu cần quan tâm đặc biệt: replica ngừng quá lâu, lỡ các tombstone đã được thu gom theo cấu hình có thể tạo nguy cơ dữ liệu xóa xuất hiện lại. Không tùy tiện giảm `gc_grace_seconds` để “xóa tombstone nhanh” hoặc cho node cũ quay lại mà không kiểm tra quy trình repair và cửa sổ an toàn. **Độ sẵn sàng phục hồi** khác **đã hoàn tất khôi phục nhất quán dữ liệu**.
+TTLs and deletes deserve special attention: if a replica was down too long and missed tombstones that have already been garbage-collected per config, deleted data risks resurrecting. Never arbitrarily lower `gc_grace_seconds` to "purge tombstones quickly" or bring an old node back into service without checking repair procedures and safety windows. **Readiness to recover** is not **completed data-consistency restoration**.
 
-## 7. Phân loại lỗi và chính sách phản hồi của API
+## 7. Error Classification and API Response Policy
 
-Driver Java và tầng Spring Data có thể ném các kiểu exception khác nhau tùy phiên bản. Thay vì bắt `Exception` và trả lỗi chung, service cần phân loại theo hành vi có thể cam kết:
+The Java Driver and Spring Data layer can throw different exception types depending on version. Instead of catching `Exception` and returning a generic error, the service must classify failures according to behaviors it can stand behind:
 
-| Nhóm lỗi/tín hiệu | Diễn giải | Phản hồi và hành động |
+| Error/signal group | Interpretation | Response and action |
 | --- | --- | --- |
-| Không có hàng sau `SELECT` thành công | Dữ liệu không tồn tại ở kết quả đọc hợp lệ | `404` hoặc lỗi domain phù hợp |
-| LWT trả `[applied] = false` | Điều kiện ghi không đạt | `409 Conflict` hoặc kết quả idempotent nếu đúng lệnh trước đó |
-| `OptimisticLockingFailureException` | Xung đột optimistic locking đã xác định | Phân loại stale version và trạng thái mới, hạn chế retry tự động |
-| `UnavailableException`/không đủ replica | Yêu cầu không đạt điều kiện khả dụng theo CL | `503`, điều tra RF/CL/topology; chỉ retry khi có lý do |
-| `ReadTimeoutException` | Không nhận đủ kết quả đọc trước deadline | Có thể retry đọc theo giới hạn; không đổi thành `404` |
-| `WriteTimeoutException` hoặc driver timeout khi ghi | Chưa chắc biết mutation đã thực hiện tới đâu | Đối soát trước khi tái gửi nghiệp vụ quan trọng |
-| Không có coordinator kết nối được | App/driver không đến được cluster phù hợp | `503`, kiểm tra mạng, driver, TLS, DC và contact points |
-| Lỗi mapping/CQL/schema | Vấn đề triển khai hoặc schema chưa phù hợp | Sửa nguyên nhân; retry không điều kiện thường vô ích |
+| No rows after successful `SELECT` | Data does not exist in a valid read | `404` or appropriate domain error |
+| LWT returns `[applied] = false` | Write condition not met | `409 Conflict` or idempotent result if matching prior command |
+| `OptimisticLockingFailureException` | Deterministic optimistic locking conflict | Classify stale version and current state; limit blind auto-retries |
+| `UnavailableException` / insufficient replicas | Request cannot meet availability per CL | `503`, investigate RF/CL/topology; retry only with sound reason |
+| `ReadTimeoutException` | Insufficient read responses before deadline | Bounded read retry allowed; never convert into `404` |
+| `WriteTimeoutException` or driver write timeout | Uncertain how far mutation progressed | Reconcile before re-sending critical business operations |
+| No reachable coordinator | App/driver cannot reach suitable cluster nodes | `503`, check network, driver, TLS, DC, and contact points |
+| Mapping/CQL/schema error | Implementation or schema mismatch | Fix root cause; unconditional retries are futile |
 
-Tên exception cụ thể có thể được Spring dịch sang lớp `DataAccessException` tùy API và phiên bản framework. Cần quan sát **cause gốc** và viết bộ phân loại có test theo stack đang sử dụng. Khi trả lỗi cho client, không phơi lộ địa chỉ node, keyspace nội bộ hoặc stack trace.
+Specific exception types may be translated by Spring into `DataAccessException` subclasses depending on API and framework version. Inspect the **root cause** and build a tested classifier for your stack. Never expose node addresses, internal keyspaces, or stack traces in client error responses.
 
-### 7.1. Retry nên có ngân sách và điều kiện
+### 7.1. Retries Need a Budget and Clear Conditions
 
-Chỉ tự retry khi vừa an toàn theo **ngữ nghĩa thao tác**, vừa không làm tình trạng cluster trầm trọng hơn. Một chính sách cần có số lần tối đa, deadline tổng, backoff kèm jitter và metric retry. Với outage diện rộng, circuit breaker/load shedding có thể hạn chế hàng đợi đổ dồn về Cassandra trong giai đoạn phục hồi.
+Auto-retry only when it is both safe under **operation semantics** and avoids worsening cluster health. A policy needs a max attempt count, overall deadline, backoff with jitter, and retry metrics. During widespread outages, circuit breakers/load shedding prevent request queues from slamming Cassandra as it recovers.
 
-- **Đọc idempotent:** có thể retry có giới hạn sau lỗi tạm thời, nhưng vẫn cần budget để tránh làm tăng tải.
-- **Ghi thường:** đánh giá xem ghi lặp có thật sự an toàn; không giả định với TTL, counter hoặc side effect.
-- **LWT trả false:** không lặp cùng điều kiện vô hạn; cần đọc lại và đưa ra quyết định nghiệp vụ.
-- **LWT timeout:** trạng thái có thể chưa xác định; dùng `commandId`/ledger, kiểm tra kết quả đã áp dụng trước khi thử lại.
-- **Thao tác nhiều bảng:** có kế hoạch đối soát các phần đã thành công và phần còn thiếu.
+- **Idempotent reads:** bounded retries after transient failures are acceptable, but still require a budget to avoid amplifying load.
+- **Standard writes:** evaluate whether repeated writes are truly safe; never assume safety with TTLs, counters, or external side effects.
+- **LWT returning false:** do not loop the same condition indefinitely; re-read and make a business decision.
+- **LWT timeout:** outcome may be indeterminate; use `commandId`/ledger to verify whether applied before retrying.
+- **Multi-table operations:** maintain a reconciliation plan for partially succeeded and missing tables.
 
-Đừng áp dụng retry ở cả driver, Spring service, API gateway và message consumer mà không tính **tổng số lần thực tế**. Ba lớp mỗi lớp retry ba lần có thể khuếch đại tải khi cluster đang yếu, tạo bão request đúng lúc node phục hồi.
+Do not stack retries across the driver, Spring service, API gateway, and message consumer without calculating the **total effective multiplier**. Three layers each retrying three times can amplify load sharply while the cluster is weak, triggering a request storm right as nodes recover.
 
-## 8. Quan sát theo lớp để tìm đúng nguyên nhân
+## 8. Layered Observability to Locate the True Root Cause
 
-Một dashboard chỉ có số `500` trên HTTP không giúp phân biệt lỗi một replica, thiếu quorum, ứng dụng mất connection pool hay bảng dữ liệu có hot partition. Thu thập và liên hệ tín hiệu theo ba lớp:
+A dashboard showing only HTTP `500` counts cannot distinguish a single-replica failure, lost quorum, an exhausted application connection pool, or a hot-partition table. Collect and correlate signals across layers:
 
-| Lớp | Tín hiệu quan trọng | Câu hỏi vận hành |
+| Layer | Key signals | Operational questions |
 | --- | --- | --- |
-| **Ứng dụng Spring** | Request rate, error rate, p95/p99 latency, timeout, retry, circuit breaker, số lệnh trạng thái `UNKNOWN` | Người dùng đang lỗi API nào, có bị trùng lệnh hoặc hàng đợi tăng không? |
-| **Java Driver** | Trạng thái node, reconnect, pool, in-flight requests, lỗi theo CL, coordinator và DC | Driver còn route được vào đâu, các request gửi với mức nhất quán nào? |
-| **Cluster Cassandra** | Node UN/DN, dropped messages, read/write latency, pending tasks, compaction, GC, repair, network/streaming | Lỗi do replica, topology, quá tải, compaction hay quá trình rời cụm? |
-| **Dữ liệu/nghiệp vụ** | Xung đột LWT, độ trễ cập nhật bảng đọc, lệch trạng thái, lệnh chưa đối soát, dữ liệu hết hạn | Dịch vụ có đáp ứng invariant và mức phục hồi đã cam kết không? |
+| **Spring application** | Request rate, error rate, p95/p99 latency, timeouts, retries, circuit breakers, `UNKNOWN`-outcome commands | Which APIs are failing for users; are duplicate commands or queues growing? |
+| **Java Driver** | Node state, reconnects, pools, in-flight requests, per-CL errors, coordinators, and DCs | Where can the driver still route, and at what consistency levels are requests sent? |
+| **Cassandra cluster** | `UN`/`DN` nodes, dropped messages, read/write latency, pending tasks, compaction, GC, repair, network/streaming | Is the issue replicas, topology, overload, compaction, or node departure? |
+| **Data/business** | LWT conflicts, read-table update lag, state drift, unreconciled commands, expired data | Is the service upholding invariants and committed recovery targets? |
 
-Với Spring Boot, Micrometer/Actuator và hệ thống tracing có thể cung cấp metric request, lỗi và độ trễ; Driver 4 cũng có cơ chế metric riêng nếu bật/cấu hình phù hợp. Ở Cassandra, có thể thu thập JMX/Prometheus exporter và sử dụng lệnh đọc trạng thái để xác minh. Không giả định mọi metric đều được bật sẵn trong mọi phiên bản.
+With Spring Boot, Micrometer/Actuator and tracing provide request, error, and latency metrics; Driver 4 also provides built-in metrics when appropriately enabled/configured. On Cassandra, collect via JMX/Prometheus exporter and verify with read-only status commands. Never assume all metrics are enabled by default in every version.
 
-### 8.1. Cần gắn ngữ cảnh gì vào log/trace?
+### 8.1. What Context Should Logs/Traces Carry?
 
-Mỗi sự kiện thất bại quan trọng nên có `requestId`, `commandId` (nếu có), tên thao tác nghiệp vụ, loại truy vấn, regular CL, serial CL khi là LWT, DC phục vụ, loại lỗi, số lần retry và thời gian thực hiện. `tenantId` hoặc primary key có thể được hash/anonymize theo chính sách bảo mật. Tránh log toàn bộ CQL với thông tin nhạy cảm, credential hay dữ liệu cá nhân.
+Each significant failure event should include `requestId`, `commandId` (if any), business operation name, query type, regular CL, serial CL for LWTs, serving DC, error type, retry count, and elapsed time. `tenantId` or primary keys can be hashed/anonymized per security policy. Avoid logging full CQL containing sensitive info, credentials, or personal data.
 
-Đừng sử dụng raw partition key làm nhãn metric có cardinality cao: có thể tạo hàng triệu chuỗi thời gian. Dùng nhãn hữu hạn như `operation=confirm`, `cluster=prod`, `dc=dc2`, `error=write_timeout`, `consistency=LOCAL_QUORUM`; dùng trace hoặc log có kiểm soát để chẩn đoán một key cụ thể.
+Never use raw partition keys as high-cardinality metric labels: that can spawn millions of time series. Use bounded labels like `operation=confirm`, `cluster=prod`, `dc=dc2`, `error=write_timeout`, `consistency=LOCAL_QUORUM`; use controlled traces or logs to diagnose a specific key.
 
-### 8.2. Bộ cảnh báo có hành động
+### 8.2. Actionable Alert Sets
 
-Ví dụ các nhóm cảnh báo cần có (ngưỡng do hệ thống thực tế đo và hiệu chỉnh):
+Examples of essential alert groups (thresholds measured and calibrated on your actual system):
 
-1. **Khả dụng:** tỷ lệ API `5xx` và timeout tăng kéo dài cùng lúc Cassandra mất node hoặc driver không tìm được coordinator.
-2. **Consistency:** `UnavailableException`, read/write timeout theo CL và DC tăng; kiểm tra RF và node state trước khi cân nhắc thay CL.
-3. **LWT:** tỉ lệ xung đột và latency CAS tăng; phân biệt contention nghiệp vụ với lỗi Paxos/replica.
-4. **Hàng đợi phục hồi:** số command có outcome chưa rõ, backlog đối soát, retry/dead-letter tăng.
-5. **Sức khỏe dữ liệu:** compaction, tombstone, pending repair, streaming và dropped messages tăng vượt baseline.
+1. **Availability:** sustained rise in API `5xx` and timeouts coinciding with Cassandra node loss or driver failing to find coordinators.
+2. **Consistency:** rising `UnavailableException` and read/write timeouts by CL and DC; inspect RF and node states before considering CL changes.
+3. **LWT:** rising CAS conflict rate and latency; separate business contention from Paxos/replica errors.
+4. **Recovery backlog:** rising commands with indeterminate outcomes, reconciliation backlogs, and retries/dead-letters.
+5. **Data health:** compaction, tombstones, pending repairs, streaming, and dropped messages exceeding baseline.
 
-Không báo động chỉ vì một node ngắt kết nối vài giây nếu cluster vẫn đáp ứng SLO; nhưng cũng không bỏ qua cảnh báo mất cả DC chỉ vì vài request đọc cũ vẫn thành công. Kết hợp **tác động người dùng** và **tín hiệu hạ tầng** để đánh giá mức nghiêm trọng.
+Do not page on a brief few-second disconnect of one node if the cluster still meets SLOs; conversely, do not ignore a full-DC outage alert merely because a few stale reads still succeed. Combine **user impact** and **infrastructure signals** to judge severity.
 
-## 9. Runbook khi một node rời cluster
+## 9. Runbook When a Node Leaves the Cluster
 
-### 9.1. Phân loại: planned decommission hay unexpected down
+### 9.1. Classify: Planned Decommission vs. Unexpected Down
 
-**Rời cụm có kế hoạch:** xác nhận mục tiêu giảm/thay node, nguồn lực còn đủ RF/CL, dữ liệu cần streaming, kế hoạch rollback/khôi phục và thông báo tới các hệ liên quan. Theo dõi streaming, CPU, network, latency và compaction trong quá trình vận hành. Sau khi thành công, kiểm tra membership, token ownership, các truy vấn ứng dụng và bảo đảm mới về mức chịu lỗi.
+**Planned departure:** confirm scale-down/replacement goals, remaining resources sufficient for RF/CL, data requiring streaming, rollback/recovery plans, and notifications to dependent systems. Monitor streaming, CPU, network, latency, and compaction throughout the operation. Afterward, verify membership, token ownership, application queries, and updated fault tolerance.
 
-**Node mất đột ngột:** kiểm tra đây là mất host, mất đường mạng, OOM/GC hay chỉ lỗi kết nối của một ứng dụng. Ghi thời điểm, node/DC, token range bị ảnh hưởng, trạng thái replica và ảnh hưởng request. Không tùy tiện chạy decommission hoặc xóa node khỏi ring khi chưa xác định node chỉ tạm thời mất liên lạc.
+**Unexpected node loss:** check whether it is a lost host, network partition, OOM/GC pause, or just one app's connectivity fault. Record timestamp, node/DC, affected token ranges, replica states, and request impact. Never arbitrarily run decommission or remove a node from the ring before confirming it is not merely temporarily unreachable.
 
-### 9.2. Các bước xử lý sự cố
+### 9.2. Incident Handling Steps
 
 ```text
-1. Ghi nhận tác động: API nào lỗi, từ thời điểm nào, tỉ lệ lỗi và latency.
-2. Xác minh trạng thái node/cluster: membership, datacenter, RF, CL.
-3. Kiểm tra driver: coordinator, reconnect, pool, routing và timeout.
-4. Phân loại request: đọc, ghi thường, LWT; đánh dấu các outcome chưa rõ.
-5. Giảm tải nếu cần: rate limiting, queue, ngừng retry quá mức.
-6. Khôi phục/thay node theo quy trình cluster được phê duyệt.
-7. Kiểm tra schema, streaming/repair và khả năng đọc/ghi trên các key tiêu biểu.
-8. Đối soát lệnh nghiệp vụ, cập nhật bảng đọc và kiểm tra side effect.
-9. Chỉ đóng sự cố khi SLO và tính đúng dữ liệu được xác minh.
+1. Record impact: which APIs are failing, since when, error rate, and latency.
+2. Verify node/cluster state: membership, datacenter, RF, CL.
+3. Inspect driver: coordinators, reconnects, pools, routing, and timeouts.
+4. Classify requests: reads, standard writes, LWTs; flag indeterminate outcomes.
+5. Shed load if needed: rate limiting, queuing, curb excessive retries.
+6. Recover/replace node following approved cluster procedures.
+7. Verify schema, streaming/repair, and read/write ability on representative keys.
+8. Reconcile business commands, update read tables, and check side effects.
+9. Close the incident only after SLOs and data correctness are verified.
 ```
 
-Các lệnh quan sát thường dùng trong môi trường có quyền vận hành là `nodetool status`, `nodetool describecluster`, `nodetool netstats` và các bảng metadata phù hợp; kết quả phải đối chiếu với metrics và query thực tế. Những lệnh làm thay đổi topology hay repair có thể tốn tài nguyên và cần runbook riêng theo phiên bản Cassandra. Không thực hiện thao tác phá hủy trên production để “thử một cảnh báo”.
+Common read-only commands where operational access permits are `nodetool status`, `nodetool describecluster`, `nodetool netstats`, and relevant metadata tables; cross-check outputs against metrics and live queries. Commands altering topology or running repair can consume heavy resources and require Cassandra-version-specific runbooks. Never run destructive actions in production just to "test an alert".
 
-## 10. Runbook khi mất toàn bộ datacenter
+## 10. Runbook When an Entire Datacenter Is Lost
 
-Thử nghiệm DR (disaster recovery) và sự cố thật cần phân vai rõ ai quyết định **failover**, ai xác nhận **dữ liệu đủ tin cậy**, ai chịu trách nhiệm **failback**. Các bước thực hành:
+DR (disaster recovery) drills and real outages must clearly assign who decides **failover**, who certifies **data trustworthiness**, and who owns **failback**. Operational phases:
 
-| Giai đoạn | Hành động | Điều kiện tiếp tục |
+| Phase | Action | Criteria to proceed |
 | --- | --- | --- |
-| Nhận diện | Kiểm tra DC lỗi thật, tuyến mạng, app, các dependency ngoài Cassandra | Có dấu hiệu rõ, tránh switch nhầm vì lỗi DNS cục bộ |
-| Đánh giá DC dự phòng | Kiểm tra app, Cassandra, RF/schema, CL, đường mạng, dữ liệu gần nhất và RPO | Có phương án phục vụ phù hợp tính đúng nghiệp vụ |
-| Chuyển lưu lượng | Định tuyến API tới app tại DC sống; cấu hình local DC/contact points phù hợp | Canary endpoint quan trọng thành công |
-| Kiểm soát ghi | Quyết định chế độ read-only hay read-write, idempotency và command reconciliation | Không có writer cạnh tranh thiếu kiểm soát ở DC khác |
-| Giám sát trong failover | Theo dõi error rate, p95/p99, LWT, backlog và consistency errors | SLO tạm thời đạt mức được chấp nhận |
-| Khôi phục DC cũ | Đối soát dữ liệu và repair theo runbook, kiểm tra app/driver và dependency | Không đưa traffic trở lại khi chưa xác minh |
-| Failback và tổng kết | Chuyển traffic có kiểm soát, tiếp tục giám sát, đo RTO/RPO thực tế | Không còn lệnh chưa rõ outcome ngoài ngân sách cho phép |
+| Detection | Verify true DC outage, network paths, apps, and non-Cassandra dependencies | Clear evidence; avoid switching mistakenly over a local DNS glitch |
+| Standby DC evaluation | Check apps, Cassandra, RF/schema, CL, networking, freshest data, and RPO | Viable serving plan preserving business correctness |
+| Traffic shift | Route APIs to surviving DC apps; configure matching local DC/contact points | Critical canary endpoints succeed |
+| Write control | Decide read-only vs. read-write mode, idempotency, and command reconciliation | No uncontrolled competing writers in the other DC |
+| Monitoring during failover | Track error rate, p95/p99, LWT, backlogs, and consistency errors | Interim SLOs meet acceptable bounds |
+| Old DC recovery | Reconcile data and repair per runbook; verify app/driver and dependencies | Never restore traffic before verification |
+| Failback and review | Shift traffic back cleanly, continue monitoring, measure actual RTO/RPO | No indeterminate commands beyond allowed budget |
 
-**RTO (Recovery Time Objective)** là khoảng thời gian chấp nhận được để khôi phục dịch vụ; **RPO (Recovery Point Objective)** là mức dữ liệu có thể mất. Test chỉ nêu được RTO/RPO đo trong kịch bản đã chạy, không thể lấy từ replication factor rồi tự suy ra.
+**RTO (Recovery Time Objective)** is the acceptable time to restore service; **RPO (Recovery Point Objective)** is the acceptable level of data loss. Tests only report RTO/RPO measured under the exercised scenario; they cannot simply be deduced from replication factor.
 
-Khi DC cũ quay lại, cần đặc biệt tránh cùng lúc có hai phía tự coi mình là writer chính cho một invariant nghiệp vụ. Phải thống nhất quyền ghi, trạng thái command và mức serial consistency trước khi mở lại các endpoint thay đổi dữ liệu.
+When the old DC returns, take special care to avoid two sides simultaneously acting as primary writer for a business invariant. Align write authority, command state, and serial consistency before reopening data-mutating endpoints.
 
-## 11. Kiểm thử sự cố có thể tái hiện
+## 11. Reproducible Failure Testing
 
-### 11.1. Hai môi trường thử nghiệm khác nhau
+### 11.1. Two Different Test Environments
 
-**Một Cassandra node** (ví dụ Testcontainers) phù hợp để kiểm tra entity mapping, repository, `CassandraTemplate`, câu CQL, LWT cơ bản, TTL và mapping exception. Nhưng RF=1 không có replica độc lập; một container dừng thì **không thể** chứng minh dịch vụ chịu lỗi một replica ở RF=3.
+**A single Cassandra node** (such as Testcontainers) is well suited for testing entity mapping, repositories, `CassandraTemplate`, CQL statements, basic LWT, TTL, and exception mapping. However, RF=1 has no independent replicas; stopping one container **cannot** prove service survival when one replica fails at RF=3.
 
-Để kiểm tra khả năng chịu lỗi node và DC, cần môi trường nhiều node thực sự cùng cluster:
+To verify node and DC fault tolerance, you need a true multi-node cluster environment:
 
-- **Một DC, RF=3:** tối thiểu ba node để đo `ONE`, `LOCAL_QUORUM`, `ALL` khi một/hai node down.
-- **Hai DC:** có replication theo từng DC, ứng dụng định tuyến được vào cả hai và có khả năng mô phỏng mất trọn một DC.
-- **LWT nhiều coordinator:** tạo hai client có cùng snapshot/version và xác minh mỗi request đến coordinator dự kiến; kết quả thành công/xung đột, timeout và retry được phân loại.
-- **Network partition:** tách khỏi kịch bản stop container; mô phỏng mất liên lạc một chiều/giữa DC nếu đó là rủi ro cần đánh giá.
+- **One DC, RF=3:** at least three nodes to measure `ONE`, `LOCAL_QUORUM`, and `ALL` when one or two nodes go down.
+- **Two DCs:** per-DC replication, app routing into both, and ability to simulate losing an entire DC.
+- **Multi-coordinator LWT:** spin up two clients holding the same snapshot/version and verify each hits its intended coordinator; classify success/conflict, timeout, and retry outcomes.
+- **Network partition:** distinct from stopping containers; simulate one-way or inter-DC disconnects if that is an assessed risk.
 
-Không dùng hai container Cassandra độc lập để kết luận đã kiểm thử “cluster hai node”. Phải xác minh cluster membership, `nodetool status`, datacenter và replication strategy. Dùng polling readiness có deadline, thay vì ngủ một khoảng cố định rồi giả định schema/topology đã hội tụ.
+Do not spin up two independent single-node Cassandra containers and claim you tested a "two-node cluster". Verify cluster membership, `nodetool status`, datacenters, and replication strategy. Use readiness polling with deadlines rather than sleeping a fixed interval and assuming schema/topology converged.
 
-### 11.2. Ma trận thử nghiệm tối thiểu
+### 11.2. Minimum Test Matrix
 
-| Ca | Fault và thao tác | Kỳ vọng kiểm tra | Phạm vi bằng chứng |
+| Case | Fault and operation | Verification expectation | Scope of evidence |
 | --- | --- | --- | --- |
-| A | RF=3, một node down, đọc/ghi `LOCAL_QUORUM` | Có thể hoàn tất với hai replica còn lại | Khả dụng khi mất một replica trong DC thử |
-| B | RF=3, một node down, ghi `ALL` | Không nhận đủ phản hồi, lỗi được phân loại đúng | Mức đánh đổi khả dụng của `ALL` |
-| C | RF=3, hai node down, đọc `ONE` và `LOCAL_QUORUM` | `ONE` có thể trả lời; quorum không đủ | Hành vi theo số replica thực sự còn |
-| D | RF=3, hai CAS cùng version qua coordinator khác nhau | Một lệnh thắng nếu kết quả đều xác định | Invariant dưới cạnh tranh đã thử |
-| E | Gây timeout sau khi gửi CAS | Không biến timeout thành conflict; có đối soát `commandId` | Xử lý outcome chưa xác định |
-| F | Hai DC, RF=3 mỗi DC, mất `dc1`; app chuyển `dc2` | Endpoint canary dùng local CL phục vụ theo kế hoạch | Khả năng phục vụ của cấu hình failover đã thử |
-| G | Hai DC, mất `dc1`; thử global `QUORUM` tổng RF=6 | Không đủ 4/6 replica | Giới hạn của global quorum khi mất một DC |
-| H | DC cũ hồi phục sau ghi tại DC dự phòng | Kiểm tra đồng bộ, repair, invariant, không trùng side effect | Quy trình recovery/failback đã thử |
+| A | RF=3, one node down, `LOCAL_QUORUM` read/write | Can complete using two surviving replicas | Availability upon losing one replica in test DC |
+| B | RF=3, one node down, `ALL` write | Fails to collect enough responses; error classified properly | Availability trade-off of `ALL` |
+| C | RF=3, two nodes down, `ONE` and `LOCAL_QUORUM` read | `ONE` can answer; quorum insufficient | Behavior under actual surviving replica count |
+| D | RF=3, two CAS requests with same version via different coordinators | One wins if both outcomes are deterministic | Invariant verified under tested contention |
+| E | Inject timeout after sending CAS | Does not turn timeout into conflict; `commandId` reconciles | Indeterminate outcome handling |
+| F | Two DCs, RF=3 each, `dc1` lost; app shifts to `dc2` | Canary endpoints using local CL serve as planned | Serviceability of tested failover configuration |
+| G | Two DCs, `dc1` lost; attempt global `QUORUM` over total RF=6 | Insufficient 4/6 replicas | Limit of global quorum when one DC is lost |
+| H | Old DC recovers after writes in standby DC | Verify sync, repair, invariants, no duplicate side effects | Exercised recovery/failback procedure |
 
-Mỗi ca cần ghi **topology, phiên bản Cassandra/driver/Spring, CL thường, serial CL, partition key, coordinator, thời gian fault, loại lỗi, retry, trạng thái cuối và giới hạn kết luận**. Với kết quả lỗi hạ tầng, không tự động gán một lần write timeout thành “ghi thất bại chắc chắn”; dùng kiểm tra `commandId` và đối soát.
+Each test case must record **topology, Cassandra/driver/Spring versions, regular CL, serial CL, partition key, coordinator, fault duration, error type, retries, final state, and scope limitations**. For infrastructure errors, never automatically mark a write timeout as "guaranteed write failure"; use `commandId` checks and reconciliation.
 
-### 11.3. Mẫu kiểm tra hành vi API
+### 11.3. API Behavior Test Pattern
 
-Một ví dụ có thể áp dụng cho endpoint `POST /bookings/{id}/confirm`:
+An example applicable to `POST /bookings/{id}/confirm`:
 
 ```text
 GIVEN:
-  booking đang PENDING, version = 7
-  commandId = C-123 không đổi giữa các lần retry
-  RF = 3 tại dc1, request dùng LOCAL_QUORUM + LOCAL_SERIAL
+  booking is PENDING, version = 7
+  commandId = C-123 unchanged across retries
+  RF = 3 in dc1, request uses LOCAL_QUORUM + LOCAL_SERIAL
 
 WHEN:
-  một replica dừng trước request
+  one replica stops before the request
 
 THEN:
-  nếu còn đủ replica: LWT có kết quả xác định
-  applied=true => booking CONFIRMED đúng một lần
+  if enough replicas remain: LWT produces a deterministic result
+  applied=true => booking CONFIRMED exactly once
   applied=false => domain conflict/idempotency result
-  timeout => API/worker đưa lệnh vào nhánh đối soát, không kết luận rollback
+  timeout => API/worker routes command to reconciliation branch, does not assume rollback
 
 AFTER RECOVERY:
-  đọc trạng thái nguồn, version và commandId
-  xác minh bảng đọc và side effect không nhân đôi
+  read source-of-truth state, version, and commandId
+  verify read table and side effects were not duplicated
 ```
 
-Kịch bản này vẫn phải ghi rõ phiên bản Cassandra, routing thực tế và điều kiện thử. Nếu chỉ thử một node, không được giữ câu kết luận về “đủ replica khi một node dừng” vì trường hợp đó không xảy ra trong môi trường thử.
+This scenario must still record the Cassandra version, actual routing, and test conditions. If tested against only one node, never retain a conclusion about "enough replicas when one node stops" because that condition never occurred in the test environment.
 
-## 12. Những ngộ nhận phổ biến
+## 12. Common Misconceptions
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | More accurate reality |
 | --- | --- |
-| “Cassandra tự failover toàn bộ ứng dụng” | Cassandra và driver chỉ là một phần; app, traffic routing, credentials, dependencies và chính sách dữ liệu cũng phải chuyển được |
-| “RF=3 thì chịu được mọi hai node lỗi” | Còn tùy những node nào là replica của partition, CL, đường mạng và tải |
-| “`QUORUM` luôn sống khi một DC mất” | Với RF=3 ở mỗi DC, global quorum của 6 replica cần 4; một DC sống chỉ còn 3 |
-| “`LOCAL_QUORUM` bảo đảm RPO=0 giữa hai DC” | Ghi local có thể thành công trước khi DC khác nhận đủ dữ liệu |
-| “Node `UN` nghĩa là toàn bộ request khỏe” | Vẫn có thể timeout do tải, mạng, compaction và dependency |
-| “Timeout nghĩa là ghi chắc chắn thất bại” | Mutation có thể đã áp dụng; outcome cần đối soát |
-| “LWT false và timeout giống nhau” | `false` là điều kiện không đạt; timeout có thể chưa rõ kết quả |
-| “Có `@Version` thì mọi CQL đều chống ghi đè” | CQL trực tiếp không tự dùng optimistic-lock protocol của Spring |
-| “Đổi local DC của driver là đủ” | Phải đảm bảo replica, CL, app, routing và dữ liệu ở DC dự phòng |
-| “Sau khi DC trở lại là có thể mở ghi ngay” | Cần kiểm tra hội tụ, lệnh còn treo, repair và tránh writer cạnh tranh |
+| "Cassandra automatically fails over the whole application" | Cassandra and the driver are only part of it; apps, traffic routing, credentials, dependencies, and data policies must also shift |
+| "RF=3 survives any two failed nodes" | Depends on which nodes hold the partition's replicas, CL, network paths, and load |
+| "`QUORUM` always survives losing one DC" | With RF=3 per DC, global quorum of 6 replicas needs 4; one surviving DC only has 3 |
+| "`LOCAL_QUORUM` guarantees RPO=0 between two DCs" | Local writes can succeed before the remote DC receives all data |
+| "Node `UN` means all requests are healthy" | Requests can still time out from load, network, compaction, and dependencies |
+| "Timeout means the write definitely failed" | The mutation may have applied; outcome requires reconciliation |
+| "LWT false and timeout mean the same thing" | `false` is an unmet condition; timeout may leave outcome unknown |
+| "Having `@Version` prevents overwrites in all CQL" | Direct CQL does not automatically invoke Spring's optimistic-lock protocol |
+| "Changing the driver's local DC is enough" | Must ensure replicas, CL, apps, routing, and data in the standby DC |
+| "Once a DC returns you can immediately open writes" | Must check convergence, pending commands, repair, and prevent competing writers |
 
-## 13. Bài tập: thiết kế phản ứng cho một dịch vụ đặt chỗ
+## 13. Exercise: Designing Incident Response for a Booking Service
 
-**Bối cảnh:** Dịch vụ Spring Data Cassandra dùng bảng `bookings_by_id` với composite partition key `(tenant_id, booking_id)`, `status`, `version` và `last_command_id`. Có hai DC, mỗi nơi RF=3. Endpoint đọc chi tiết dùng `LOCAL_QUORUM`; endpoint xác nhận booking dùng LWT với `LOCAL_QUORUM` và `LOCAL_SERIAL`. Bảng danh sách khách hàng được cập nhật sau bảng nguồn.
+**Context:** A Spring Data Cassandra service uses `bookings_by_id` with composite partition key `(tenant_id, booking_id)`, `status`, `version`, and `last_command_id`. There are two DCs, RF=3 in each. The detail read endpoint uses `LOCAL_QUORUM`; the booking confirmation endpoint uses LWT with `LOCAL_QUORUM` and `LOCAL_SERIAL`. A customer list table is updated after the source table.
 
-Hãy xây dựng kế hoạch theo ba tình huống:
+Design a response plan across three scenarios:
 
-1. **Mất một node trong `dc1`:** dự đoán đường đọc/ghi nào còn khả dụng, metric nào tăng, khi nào nên trả `503`, khi nào nên coi là xung đột trạng thái. Ghi rõ replica và CL.
-2. **Mất toàn bộ `dc1`:** thiết kế chuyển API sang `dc2`, quyết định chỉ đọc hay tiếp tục ghi; nêu cách đo RTO/RPO và xử lý lệnh xác nhận đã gửi ngay trước outage.
-3. **`dc1` phục hồi:** kiểm tra version, command ID, dữ liệu ở bảng danh sách, repair và quy trình mở lại traffic để không phát hành booking hai lần.
+1. **One node fails in `dc1`:** predict which read/write paths remain available, which metrics rise, when to return `503`, and when to treat outcomes as state conflicts. Specify replicas and CL.
+2. **Entire `dc1` is lost:** design API failover to `dc2`, decide read-only vs. continued writes; explain how to measure RTO/RPO and handle confirmation commands submitted right before the outage.
+3. **`dc1` recovers:** check versions, command IDs, list-table data, repairs, and the traffic restoration flow so bookings are never issued twice.
 
-Trong báo cáo, phân tách **quan sát trực tiếp** (lệnh thực sự chạy, số node, kết quả, lỗi, log) và **suy luận có điều kiện** (khả năng mất dữ liệu, giới hạn failover, mức đáp ứng SLO). Đừng dùng trạng thái một node đang khỏe để chứng minh toàn bộ nghiệp vụ đã phục hồi.
+In your report, separate **direct observations** (commands actually run, node counts, results, errors, logs) from **conditional inferences** (potential data loss, failover limits, SLO compliance). Never use one healthy node's status to prove the entire business workflow has recovered.
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-- Xác minh RF của đúng keyspace, DC, số replica của partition và CL cho từng đường đọc/ghi.
-- Phân biệt node down, decommission, lỗi mạng, mất datacenter và lỗi kết nối chỉ ở ứng dụng.
-- Quan sát cả Spring API, Java Driver và Cassandra; có metric cho retry, timeout, LWT và lệnh chưa rõ kết quả.
-- Không coi lỗi read timeout là `404`, không coi write timeout là chắc chắn rollback, không coi LWT false là lỗi hạ tầng.
-- Bảo đảm các writer cùng tham gia giao thức version/LWT và có idempotency cho hiệu ứng nghiệp vụ quan trọng.
-- Có phương án app traffic failover, local DC, contact points, consistency và các dependency khác ngoài Cassandra.
-- Định nghĩa RTO/RPO bằng yêu cầu nghiệp vụ và xác minh qua thử nghiệm nhiều DC.
-- Có runbook repair, đối soát lệnh, đồng bộ bảng đọc và xử lý TTL/tombstone khi node/DC trở lại.
-- Kiểm thử một node cho mapping/CQL; kiểm thử nhiều node để kết luận về quorum, lỗi replica và phục hồi datacenter.
-- Lưu bằng chứng đủ tái hiện: phiên bản, topology, CL, fault, trạng thái trước/sau, metric và giới hạn kết luận.
+- Verify RF of the exact keyspace, DC, partition replica count, and CL for every read/write path.
+- Distinguish node down, decommission, network partition, datacenter loss, and app-only connection errors.
+- Observe Spring API, Java Driver, and Cassandra together; track metrics for retries, timeouts, LWTs, and indeterminate commands.
+- Never treat read timeouts as `404`, write timeouts as guaranteed rollbacks, or LWT `false` as an infrastructure error.
+- Ensure all writers participate in the version/LWT protocol and enforce idempotency for critical business side effects.
+- Maintain plans for app traffic failover, local DC, contact points, consistency, and non-Cassandra dependencies.
+- Define RTO/RPO from business requirements and verify them through multi-DC testing.
+- Maintain runbooks for repair, command reconciliation, read-table sync, and TTL/tombstone handling when nodes/DCs return.
+- Use single-node tests for mapping/CQL; use multi-node tests to validate quorum, replica loss, and datacenter recovery.
+- Preserve reproducible evidence: versions, topology, CL, injected faults, before/after state, metrics, and conclusion boundaries.
 
-**Kết luận:** khi node rời cụm hoặc datacenter mất khả dụng, hành vi của ứng dụng Spring Data Cassandra hình thành từ **RF, CL, routing của driver, kiểu truy vấn, trạng thái nghiệp vụ và quy trình vận hành**. Một ứng dụng được thiết kế tốt biết khi nào tiếp tục phục vụ, khi nào từ chối hoặc chuyển chế độ, khi nào kết quả ghi chưa rõ và cần đối soát. Quan sát đúng các lớp và kiểm thử trên topology thực tế là nền tảng để phục hồi mà vẫn giữ được tính đúng của dữ liệu phân tán.
+**Conclusion:** When a node leaves the cluster or a datacenter goes down, a Spring Data Cassandra application's behavior emerges from **RF, CL, driver routing, query shape, business state, and operational procedures**. A well-engineered application knows when to keep serving, when to reject or degrade mode, and when write outcomes are indeterminate and require reconciliation. Layered observability and testing against realistic topologies form the foundation for recovering while preserving distributed data correctness.

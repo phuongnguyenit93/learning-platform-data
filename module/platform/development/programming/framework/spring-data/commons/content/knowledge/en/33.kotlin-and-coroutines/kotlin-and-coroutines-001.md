@@ -1,67 +1,67 @@
-# Phạm vi dùng Kotlin bên cạnh mô hình Java trong Spring Data
+# Scope of Using Kotlin Alongside the Java Model in Spring Data
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Spring Data được xây dựng trên nền JVM và các abstraction như repository, mapping metadata, query method, projection và auditing. Kotlin có thể sử dụng những abstraction đó cùng với Java trong một ứng dụng.
+Spring Data is built on the JVM and abstractions such as repositories, mapping metadata, query methods, projections, and auditing. Kotlin can use those abstractions alongside Java within a single application.
 
-Một dự án có thể giữ entity và repository bằng Java, viết service hoặc DTO bằng Kotlin, rồi chuyển từng phần khác khi có nhu cầu. Việc sử dụng Kotlin cũng có thể mở đường cho coroutine, nhưng lựa chọn ngôn ngữ và lựa chọn mô hình truy cập dữ liệu là hai quyết định riêng.
+A project can keep its entities and repositories in Java, write services or DTOs in Kotlin, and then migrate other parts as needed. Using Kotlin can also pave the way for coroutines, but language choice and data access model choice are two separate decisions.
 
-Bài học giúp bạn xác định:
+This lesson helps you determine:
 
-- Những phần nào có thể viết bằng Kotlin trong một dự án Spring Data đang dùng Java.
-- Cách đọc hợp đồng nullability khi đi qua ranh giới Java–Kotlin.
-- Điều kiện mapping của Kotlin class và giới hạn của từng store.
-- Khi nào dùng repository đồng bộ, reactive repository hoặc coroutine repository.
-- Cách đưa Kotlin vào dự án theo từng bước mà vẫn giữ rõ hợp đồng dữ liệu.
+- Which parts can be written in Kotlin in a Spring Data project currently using Java.
+- How to read nullability contracts across the Java–Kotlin boundary.
+- Mapping conditions for Kotlin classes and the limitations of each store.
+- When to use synchronous repositories, reactive repositories, or coroutine repositories.
+- How to introduce Kotlin into a project incrementally while keeping data contracts clear.
 
-Các ví dụ JPA và R2DBC là hai lựa chọn triển khai riêng. Không cần bật cả hai để sử dụng Kotlin. Ví dụ cũng giả định cấu hình dependency, compiler và database của từng lựa chọn đã được thiết lập phù hợp.
+The JPA and R2DBC examples are two separate implementation choices. You do not need to enable both to use Kotlin. The examples also assume that the dependency, compiler, and database configurations for each choice are properly set up.
 
-## 1. Tách ba quyết định trước khi chọn cách triển khai
+## 1. Separating Three Decisions Before Choosing an Implementation
 
-Khi thiết kế một phần truy cập dữ liệu, hãy xét ba trục:
+When designing a data access layer, consider three axes:
 
-| Trục quyết định | Ví dụ | Điều nó chi phối |
+| Decision Axis | Examples | What It Governs |
 |---|---|---|
-| Ngôn ngữ mã nguồn | Java, Kotlin | Cú pháp, nullability, đặc tính kiểu và cách khai báo |
-| Module store và mapping | JPA, MongoDB, JDBC, R2DBC | Cách đối tượng được lưu, query và lifecycle |
-| Mô hình thực thi | Đồng bộ, reactive, coroutine trên hạ tầng phù hợp | Cách chờ kết quả, truyền lỗi, quản lý luồng xử lý |
+| Source language | Java, Kotlin | Syntax, nullability, type characteristics, and declarations |
+| Store module and mapping | JPA, MongoDB, JDBC, R2DBC | How objects are persisted, queried, and lifecycle-managed |
+| Execution model | Synchronous, reactive, coroutine on appropriate infrastructure | How results are awaited, errors are propagated, and execution flow is managed |
 
-Một service Kotlin gọi `JpaRepository` vẫn sử dụng đường truy cập JPA đồng bộ. Một coroutine repository dựa trên R2DBC dùng driver và transaction infrastructure khác.
+A Kotlin service calling a `JpaRepository` still uses the synchronous JPA access path. A coroutine repository based on R2DBC uses a different driver and transaction infrastructure.
 
-Có thể đưa Kotlin vào lớp service mà chưa thay đổi store. Cũng có thể giữ entity Java và viết repository interface Kotlin. Các quyết định này không buộc toàn bộ ứng dụng phải chuyển sang coroutine.
+You can introduce Kotlin at the service layer without changing the store. You can also keep Java entities and write Kotlin repository interfaces. These decisions do not force the entire application to switch to coroutines.
 
-Cần xác định rõ mục tiêu của thay đổi:
+Clearly identify the goal of the change:
 
-- Muốn code biểu đạt nullability và DTO rõ hơn.
-- Muốn giảm mã lặp khi xây dựng mô hình giá trị.
-- Muốn dùng API Kotlin tiện dụng hơn.
-- Muốn thiết kế một đường truy cập non-blocking với coroutine.
+- Want code to express nullability and DTOs more clearly.
+- Want to reduce boilerplate when building value models.
+- Want to use more idiomatic Kotlin APIs.
+- Want to design a non-blocking access path with coroutines.
 
-Mỗi mục tiêu có phạm vi cấu hình và kiểm chứng khác nhau.
+Each goal has a different configuration and verification scope.
 
-## 2. Kotlin có thể tham gia ở những lớp nào?
+## 2. Which Layers Can Kotlin Participate In?
 
-| Thành phần | Cách dùng Kotlin bên cạnh Java | Điều cần giữ rõ |
+| Component | How Kotlin Is Used Alongside Java | What Must Remain Clear |
 |---|---|---|
-| DTO và mô hình giá trị | Khai báo class hoặc data class Kotlin | Hợp đồng null, serialization và validation |
-| Application service | Gọi repository và entity Java | Tính blocking, transaction và API Java được gọi |
-| Repository interface | Kế thừa interface Spring Data | Kiểu trả về, query derivation và khả năng store |
-| Domain model | Class Kotlin được store mapping | Constructor, property, annotation và tính bất biến |
-| Projection | Interface hoặc DTO Kotlin khi store hỗ trợ | Thuộc tính cần chọn, constructor và cách ánh xạ |
-| Repository tùy biến | Viết implementation bằng Kotlin | Quy ước discovery và hợp đồng interface |
-| Coroutine repository | Dùng `suspend`, `Flow` với module phù hợp | Hạ tầng reactive và coroutine integration |
+| DTOs and value models | Declare Kotlin classes or data classes | Null contracts, serialization, and validation |
+| Application services | Call Java repositories and entities | Blocking behavior, transactions, and Java APIs called |
+| Repository interfaces | Extend Spring Data interfaces | Return types, query derivation, and store capabilities |
+| Domain models | Kotlin classes mapped by the store | Constructors, properties, annotations, and immutability |
+| Projections | Kotlin interfaces or DTOs when supported by the store | Selected properties, constructors, and mapping behavior |
+| Custom repositories | Write implementations in Kotlin | Discovery conventions and interface contracts |
+| Coroutine repositories | Use `suspend`, `Flow` with a suitable module | Reactive infrastructure and coroutine integration |
 
-Kotlin không thay thế quy tắc derived query. Một phương thức tên `findByEmail` vẫn được phân tích theo property của mô hình và khả năng của store.
+Kotlin does not replace derived query rules. A method named `findByEmail` is still parsed according to the model's properties and the store's capabilities.
 
-Tương tự, một kiểu DTO Kotlin không tự trở thành projection được mọi module tối ưu. Việc lựa chọn cột, document field hoặc cách tạo DTO vẫn do store implementation quyết định.
+Similarly, a Kotlin DTO type does not automatically become a projection optimized by every module. Column selection, document fields, or DTO instantiation still depend on the store implementation.
 
-`Sort`, `Pageable`, `Example` và các metadata chung có thể được sử dụng từ Kotlin khi API tương ứng hỗ trợ. Khả năng áp dụng của chúng vẫn theo loại repository và module đang dùng.
+`Sort`, `Pageable`, `Example`, and common metadata can be used from Kotlin when the corresponding API supports them. Their applicability still depends on the repository type and module in use.
 
-## 3. Giữ entity và repository Java, viết service Kotlin
+## 3. Keeping Java Entities and Repositories, Writing Kotlin Services
 
-Đây là một cách bắt đầu có phạm vi nhỏ: giữ nguyên mô hình lưu trữ Java, cho Kotlin sử dụng API đã có.
+This is a small-scope way to start: keep the Java persistence model intact and let Kotlin consume the existing APIs.
 
-### 3.1. Entity Java với mapping JPA
+### 3.1. Java Entity with JPA Mapping
 
 ```java
 import java.util.Objects;
@@ -108,7 +108,7 @@ public class Customer {
 }
 ```
 
-Repository Java:
+Java repository:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -118,9 +118,9 @@ public interface CustomerRepository
 }
 ```
 
-Hai kiểu public được hiểu là các đơn vị mã nguồn riêng. Cấu hình JPA và schema vẫn là những phần cần có của ứng dụng.
+The two public types are understood as separate source units. JPA configuration and schema remain necessary parts of the application.
 
-### 3.2. DTO và service Kotlin
+### 3.2. Kotlin DTO and Service
 
 ```kotlin
 data class CustomerView(
@@ -129,7 +129,7 @@ data class CustomerView(
 )
 ```
 
-Kotlin có thể truy cập getter Java bằng cú pháp property, chẳng hạn `customer.id` và `customer.displayName`.
+Kotlin can access Java getters using property syntax, such as `customer.id` and `customer.displayName`.
 
 ```kotlin
 import java.util.NoSuchElementException
@@ -178,22 +178,22 @@ class CustomerService(
 }
 ```
 
-Những điểm đáng chú ý:
+Notable points:
 
-- `findByIdOrNull` là extension của Spring Data giúp chuyển kết quả `Optional` của repository đồng bộ thành giá trị nullable trong Kotlin.
-- `CustomerView?` biểu diễn rõ khả năng không tìm thấy.
-- `rename` chọn chính sách báo lỗi khi không có khách hàng.
-- Service vẫn gọi JPA đồng bộ; thread thực thi vẫn có thể chờ database.
-- Việc kiểm tra tên rỗng là quy tắc ứng dụng. Kotlin `String` chỉ loại khả năng null ở hợp đồng kiểu, không tự loại chuỗi rỗng.
-- Service dùng kết quả trả về từ `save`; đây là thói quen phù hợp khi thao tác lưu có thể trả instance khác.
+- `findByIdOrNull` is a Spring Data extension that converts the `Optional` result of a synchronous repository into a nullable value in Kotlin.
+- `CustomerView?` explicitly represents the possibility of not being found.
+- `rename` chooses an error-reporting policy when the customer does not exist.
+- The service still calls JPA synchronously; the executing thread can still block waiting on the database.
+- Checking for a blank name is an application rule. Kotlin's `String` only excludes null at the type-contract level, not blank strings.
+- The service uses the return value from `save`; this is good practice when a save operation may return a different instance.
 
-Ví dụ giả định cấu hình Kotlin cho Spring cho phép tạo proxy cần thiết của service. Phần cấu hình đó được bàn ở mục sau.
+The example assumes the Kotlin configuration for Spring allows creating the necessary proxy for the service. That configuration is discussed in a later section.
 
-## 4. Hiểu extension Kotlin trước khi thay đổi repository
+## 4. Understanding Kotlin Extensions Before Changing Repositories
 
-Extension giúp viết cách gọi phù hợp hơn với Kotlin trong khi vẫn sử dụng hợp đồng repository đã có.
+Extensions allow writing more idiomatic Kotlin calls while still using the existing repository contract.
 
-Ví dụ:
+For example:
 
 ```kotlin
 import org.springframework.data.repository.findByIdOrNull
@@ -201,30 +201,30 @@ import org.springframework.data.repository.findByIdOrNull
 val customer: Customer? = customers.findByIdOrNull(id)
 ```
 
-Ở mức ý nghĩa, extension chuyển:
+Conceptually, the extension converts:
 
 ```text
 Optional<Customer>
-    -> Customer hoặc null
+    -> Customer or null
 ```
 
-Nó không tự:
+It does not automatically:
 
-- Chuyển query blocking thành non-blocking.
-- Thêm một truy vấn mới vào repository.
-- Bổ sung transaction ngoài cấu hình hiện có.
-- Thay đổi semantics không tìm thấy của store.
-- Tạo một Kotlin entity thay cho entity Java.
+- Convert a blocking query into a non-blocking one.
+- Add a new query to the repository.
+- Add transactions beyond the existing configuration.
+- Change the not-found semantics of the store.
+- Create a Kotlin entity in place of a Java entity.
 
-Extension cần import đúng và cần có dependency chứa extension đó. Không nên tạo một method mới trùng ý nghĩa chỉ vì IDE chưa tự đề xuất import.
+Extensions require the right import and the dependency containing that extension. Do not create a new method with the same meaning just because the IDE does not automatically suggest the import.
 
-Kotlin còn có extension theo từng module, đôi khi tận dụng generic reified để giảm việc truyền `Class`. Phải phân biệt extension của Commons với extension riêng của store; sự tiện dụng ở cú pháp không mở rộng khả năng mà implementation chưa hỗ trợ.
+Kotlin also has module-specific extensions, sometimes leveraging reified generics to avoid passing `Class`. Distinguish between Commons extensions and store-specific extensions; syntactic convenience does not extend capabilities that the implementation does not yet support.
 
-## 5. Viết repository interface Kotlin trên domain Java
+## 5. Writing a Kotlin Repository Interface on a Java Domain
 
-Có thể khai báo repository bằng Kotlin trong khi kiểu domain vẫn là Java.
+You can declare a repository in Kotlin while the domain type remains Java.
 
-Ví dụ lựa chọn khác:
+An alternative example:
 
 ```kotlin
 import org.springframework.data.repository.CrudRepository
@@ -240,75 +240,75 @@ interface KotlinCustomerRepository :
 }
 ```
 
-Query một kết quả cần có dữ liệu và ràng buộc phù hợp. Nếu nhiều khách hàng cùng tên, `findByDisplayName` không có hợp đồng “tùy ý chọn một người”; cần chọn kiểu kết quả nhiều hoặc một khóa nghiệp vụ duy nhất khi đó là yêu cầu thực tế.
+A single-result query requires appropriate data and constraints. If multiple customers share the same name, `findByDisplayName` does not have a contract to "arbitrarily pick one"; choose a multi-result return type or a unique business key when that is the actual requirement.
 
-Những điểm cần hiểu:
+Key points to understand:
 
-- Dấu `:` trong Kotlin biểu diễn việc kế thừa interface.
-- Chữ ký kế thừa từ Java vẫn giữ hợp đồng Java tương ứng.
-- `findById` của `CrudRepository` vẫn trả `Optional<Customer>`.
-- Không thể chỉ override `findById` thành `Customer?` và coi đó là cùng một chữ ký với kiểu trả về tương thích.
-- Có thể sử dụng `findByIdOrNull` ở nơi gọi để viết code nullable tự nhiên hơn.
+- The `:` symbol in Kotlin denotes interface inheritance.
+- Signatures inherited from Java retain their corresponding Java contracts.
+- `findById` from `CrudRepository` still returns `Optional<Customer>`.
+- You cannot simply override `findById` to return `Customer?` and treat it as the same signature with a compatible return type.
+- You can use `findByIdOrNull` at the call site to write more natural nullable code.
 
-Repository Kotlin ở đây là một biến thể minh họa. Khi đưa vào ứng dụng, tổ chức interface, component scan và injection rõ ràng; không cần tạo thêm repository cho cùng domain chỉ để đổi ngôn ngữ.
+The Kotlin repository here is an illustrative variant. When introducing it into an application, organize interfaces, component scanning, and injection clearly; there is no need to create an extra repository for the same domain just to switch languages.
 
-Với fragment hoặc repository base interface tùy biến, Kotlin vẫn phải tuân theo quy ước và metadata của Spring Data. Tên một class Kotlin không tự làm nó trở thành implementation được repository factory sử dụng.
+With custom fragments or repository base interfaces, Kotlin must still follow Spring Data conventions and metadata. A Kotlin class name alone does not make it an implementation used by the repository factory.
 
-## 6. Nullability tại ranh giới Java–Kotlin
+## 6. Nullability at the Java–Kotlin Boundary
 
-Kotlin có sự khác biệt ở mức kiểu:
+Kotlin makes a distinction at the type level:
 
 ```kotlin
 val requiredName: String
 val optionalName: String?
 ```
 
-Với mã Java, mức thông tin mà compiler Kotlin nhìn thấy phụ thuộc annotation nullability và metadata có sẵn. Một API Java thiếu thông tin có thể được nhìn dưới dạng platform type.
+For Java code, how much information the Kotlin compiler sees depends on nullability annotations and available metadata. A Java API lacking this information may be seen as a platform type.
 
-Platform type cho phép cách dùng linh hoạt để tương tác với Java, nhưng cũng có thể đẩy lỗi null sang runtime. Không coi mọi getter Java được gọi bằng cú pháp property là một hợp đồng non-null đã được xác minh.
+Platform types allow flexible interop with Java, but can also defer null errors to runtime. Do not assume every Java getter called with property syntax is a verified non-null contract.
 
-### 6.1. Hợp đồng repository cần có chủ đích
+### 6.1. Intentional Repository Contracts
 
-| Khai báo/kiểu nhìn từ Kotlin | Ý nghĩa cần thiết kế |
+| Declaration / Type Seen from Kotlin | Intended Design Meaning |
 |---|---|
-| `Customer?` | Không tìm thấy có thể được biểu diễn bằng null |
-| `Customer` | Bên gọi kỳ vọng một giá trị, thiếu kết quả phải được xử lý theo hợp đồng |
-| `Optional<Customer>` | Sự vắng mặt nằm trong wrapper Java |
-| `List<Customer>` | Không có kết quả thường được biểu diễn bằng list rỗng |
-| `Flow<Customer>` | Không có kết quả có thể là flow hoàn tất mà không phát phần tử |
-| `Boolean` | `false` là một giá trị hợp lệ, không đồng nghĩa thiếu giá trị |
+| `Customer?` | Not found can be represented by null |
+| `Customer` | Caller expects a value; missing results must be handled per contract |
+| `Optional<Customer>` | Absence is wrapped in a Java wrapper |
+| `List<Customer>` | No results are typically represented by an empty list |
+| `Flow<Customer>` | No results may be a flow completing without emitting elements |
+| `Boolean` | `false` is a valid value, not equivalent to missing a value |
 
-Với hạ tầng kiểm tra nullability của repository Kotlin được hỗ trợ, một query không có kết quả nhưng khai báo kiểu trả về non-null có thể bị báo lỗi thay vì trả null, chẳng hạn bằng `EmptyResultDataAccessException`.
+With supported Kotlin repository nullability checking infrastructure, a query returning no result that declares a non-null return type may raise an error instead of returning null, such as via `EmptyResultDataAccessException`.
 
-Không khai báo non-null chỉ để tránh viết nhánh xử lý không tìm thấy. Hãy chọn đúng hợp đồng nghiệp vụ.
+Do not declare non-null just to avoid writing a not-found branch. Choose the right business contract.
 
-### 6.2. Nullability không thay thế schema hoặc validation
+### 6.2. Nullability Does Not Replace Schema or Validation
 
-Các ràng buộc sau ở những lớp khác nhau:
+The following constraints live at different layers:
 
 ```text
 Kotlin String
-    -> hợp đồng kiểu trong mã Kotlin
+    -> type contract in Kotlin code
 
-Validation nghiệp vụ
-    -> chuỗi phải có nội dung hoặc đúng định dạng
+Business validation
+    -> string must have content or match a format
 
-Mapping và schema
-    -> cách lưu, cột có cho phép NULL hay không
+Mapping and schema
+    -> how it is stored, whether the column allows NULL
 
-Dữ liệu hiện hữu
-    -> giá trị thực tế đang có trong store
+Existing data
+    -> actual values currently in the store
 ```
 
-Một property Kotlin non-null không tự sửa các hàng cũ đang có dữ liệu không hợp lệ. Nếu store trả null cho một constructor parameter non-null, quá trình materialization có thể lỗi.
+A non-null Kotlin property does not automatically fix old rows containing invalid data. If the store returns null for a non-null constructor parameter, materialization can fail.
 
-Cũng cần thống nhất cấu hình compiler khi đọc annotation nullability từ Java theo bộ phiên bản Spring và Kotlin đang dùng. Không áp dụng máy móc một tùy chọn compiler từ dự án khác mà chưa xem nó phù hợp với metadata của dependency hay không.
+Also align compiler configuration for reading nullability annotations from Java according to the Spring and Kotlin versions in use. Do not mechanically copy a compiler option from another project without checking whether it matches your dependencies' metadata.
 
-## 7. Kotlin domain model và materialization của Spring Data
+## 7. Kotlin Domain Models and Spring Data Materialization
 
-Ngoài service và repository, Kotlin có thể biểu diễn domain model bằng primary constructor và các property bất biến.
+Beyond services and repositories, Kotlin can represent domain models with primary constructors and immutable properties.
 
-Ví dụ cho mapping quan hệ của Spring Data R2DBC:
+Example for Spring Data R2DBC relational mapping:
 
 ```kotlin
 import org.springframework.data.annotation.Id
@@ -323,30 +323,30 @@ data class CustomerProfile(
 )
 ```
 
-Ví dụ chọn:
+Choices in the example:
 
-- `Long?` cho ID vì đối tượng mới chưa được store cấp ID.
-- `val` để code ứng dụng không gán lại property sau khi tạo.
-- Primary constructor để biểu đạt dữ liệu cần khi tạo object.
-- Use-site target `@field:Id` để chỉ rõ annotation gắn vào backing field.
+- `Long?` for ID because a new object has not yet been assigned an ID by the store.
+- `val` so application code does not reassign properties after creation.
+- Primary constructor to express the data required when creating the object.
+- Use-site target `@field:Id` to explicitly attach the annotation to the backing field.
 
-Đây là mapping quan hệ của lựa chọn R2DBC, không phải một JPA entity. JPA sử dụng annotation ID và quy tắc entity của JPA.
+This is relational mapping for the R2DBC option, not a JPA entity. JPA uses its own ID annotation and JPA entity rules.
 
-### 7.1. Constructor là một phần của hợp đồng lưu trữ
+### 7.1. Constructors Are Part of the Persistence Contract
 
-Spring Data có cơ chế tạo đối tượng từ dữ liệu store, bao gồm hỗ trợ mô hình Kotlin trong các module phù hợp.
+Spring Data has mechanisms for instantiating objects from store data, including support for Kotlin models in supported modules.
 
-Nếu class có nhiều constructor hoặc factory tham gia việc tạo persistent object, cần tổ chức đường tạo đối tượng rõ ràng. `@PersistenceCreator` có thể được dùng để chỉ định creator trong những cơ chế mapping hỗ trợ annotation này.
+If a class has multiple constructors or factories involved in creating persistent objects, organize the object-creation path clearly. `@PersistenceCreator` can be used to designate the creator in mapping mechanisms that support this annotation.
 
-Không thêm annotation chỉ để che một mô hình constructor mâu thuẫn. Constructor được chọn phải nhận đủ dữ kiện cần thiết và có tên/thông tin parameter phù hợp để mapping làm việc.
+Do not add the annotation just to mask a conflicting constructor model. The chosen constructor must accept all necessary data and have parameter names/info suitable for mapping to work.
 
-`@PersistenceCreator` cũng không thay thế các yêu cầu của JPA về constructor entity.
+`@PersistenceCreator` also does not replace JPA's entity constructor requirements.
 
-### 7.2. Giá trị mặc định Kotlin khác với default ở database
+### 7.2. Kotlin Default Values Differ from Database Defaults
 
-Spring Data có hỗ trợ sử dụng default parameter Kotlin trong quá trình materialization phù hợp. Khi dữ liệu không cung cấp giá trị hoặc giá trị được xử lý như không có đối số theo cơ chế hỗ trợ, constructor có thể dùng default.
+Spring Data supports using Kotlin default parameters during materialization where supported. When data does not supply a value or a value is treated as absent under the supported mechanism, the constructor can use the default.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```kotlin
 data class Preferences(
@@ -354,121 +354,121 @@ data class Preferences(
 )
 ```
 
-Default này là hành vi khi tạo object Kotlin. Nó không tự tạo `DEFAULT 'vi'` trong database và không nên bị dùng để che một field bắt buộc đang thiếu dữ liệu.
+This default is behavior when instantiating a Kotlin object. It does not automatically create `DEFAULT 'vi'` in the database and should not be used to mask a required field that is missing data.
 
-Cần phân biệt:
+Distinguish between:
 
-- Giá trị mặc định khi ứng dụng tạo object.
-- Giá trị mặc định khi mapping đọc dữ liệu.
-- Giá trị mặc định mà database áp dụng khi insert.
-- Quy tắc migration cho dữ liệu cũ.
+- Default values when application code instantiates an object.
+- Default values when mapping reads data.
+- Default values applied by the database on insert.
+- Migration rules for legacy data.
 
-### 7.3. Dùng kết quả trả về sau save
+### 7.3. Using the Returned Result After Save
 
-Một model bất biến có thể cần instance mới để mang ID hoặc metadata do store gán.
+An immutable model may require a new instance to carry the ID or metadata assigned by the store.
 
-Với repository phù hợp:
+With a suitable repository:
 
 ```kotlin
 val draft = CustomerProfile(
     email = "an@example.test",
-    displayName = "Nguyễn An"
+    displayName = "An Nguyen"
 )
 
 val saved = profiles.save(draft)
 val persistedId = requireNotNull(saved.id)
 ```
 
-Đoạn này đặt trong một hàm suspend khi `profiles` là coroutine repository ở phần sau.
+This snippet is placed inside a suspend function when `profiles` is a coroutine repository in a later section.
 
-Không giả định rằng `draft.id` đã tự đổi sau save. Kiểu `val` và data class cần được hiểu cùng cách store thực hiện mapping và trả kết quả.
+Do not assume that `draft.id` mutates after save. `val` properties and data classes must be understood together with how the store performs mapping and returns results.
 
-`val` cũng không làm toàn bộ đồ thị object bất biến. Một property `val items: MutableList<...>` vẫn có nội dung thay đổi được.
+`val` also does not make the entire object graph immutable. A property `val items: MutableList<...>` still has mutable contents.
 
-## 8. Những lưu ý riêng khi dùng Kotlin với JPA
+## 8. Specific Considerations When Using Kotlin with JPA
 
-JPA có yêu cầu và cơ chế khác với constructor mapping của R2DBC hoặc MongoDB. Khi chuyển một JPA entity sang Kotlin, cần xét:
+JPA has different requirements and mechanisms from the constructor mapping of R2DBC or MongoDB. When migrating a JPA entity to Kotlin, consider:
 
-- Constructor không tham số phù hợp cho JPA.
-- Điều kiện để provider tạo proxy hoặc thực hiện cơ chế hỗ trợ của nó.
-- Class và member Kotlin có tính final theo mặc định.
-- Cách truy cập field/property của mapping.
-- ID, version và các thuộc tính do persistence infrastructure quản lý.
-- Hành vi của `equals`, `hashCode` và `toString`.
+- A no-argument constructor suitable for JPA.
+- Conditions for the provider to create proxies or perform its supporting mechanisms.
+- Kotlin classes and members being final by default.
+- How mapping accesses fields/properties.
+- IDs, versions, and attributes managed by the persistence infrastructure.
+- Behavior of `equals`, `hashCode`, and `toString`.
 
-Data class sinh các method dựa trên property trong primary constructor. Với entity JPA, việc đưa association lazy hoặc ID thay đổi sau persist vào các method đó có thể tạo hành vi không mong muốn.
+Data classes generate methods based on properties in the primary constructor. For JPA entities, including lazy associations or IDs that change after persist in those methods can produce unintended behavior.
 
-Ví dụ:
+For example:
 
-- `toString` có thể truy cập association mà ứng dụng chưa định tải.
-- `equals` và `hashCode` có thể phụ thuộc những thuộc tính chưa ổn định.
-- Tính final có thể không phù hợp với chiến lược proxy đang dùng.
+- `toString` may access an association the application did not intend to load.
+- `equals` and `hashCode` may depend on attributes that are not yet stable.
+- Finality may not align with the proxy strategy in use.
 
-Vì vậy, không dùng data class làm khuôn mặc định cho mọi JPA entity. DTO và value object thường có nhu cầu khác với entity có lifecycle persistence.
+Therefore, do not use data classes as a default template for every JPA entity. DTOs and value objects usually have different needs from entities with a persistence lifecycle.
 
-Một lựa chọn thực tế là giữ JPA entity Java ở giai đoạn đầu, dùng Kotlin cho service và DTO, rồi chuyển entity khi đã thống nhất chiến lược mapping.
+A practical choice is to keep JPA entities in Java initially, use Kotlin for services and DTOs, and then migrate entities once the mapping strategy is agreed upon.
 
-Plugin hoặc cấu hình compiler cho JPA có thể hỗ trợ đáp ứng yêu cầu constructor và class. Hãy kiểm tra đầy đủ nhu cầu no-arg và khả năng proxy của provider, thay vì chỉ thêm một plugin rồi mặc định mọi entity Kotlin đã hợp lệ.
+Compiler plugins or configurations for JPA can help satisfy constructor and class requirements. Thoroughly verify no-arg needs and provider proxy capabilities rather than just adding a plugin and assuming all Kotlin entities are valid.
 
-## 9. Cấu hình Kotlin cần xét theo thành phần đang dùng
+## 9. Kotlin Configuration to Consider by Component Used
 
-Những thành phần thường liên quan:
+Commonly involved components:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Kotlin compiler cho JVM | Biên dịch mã Kotlin để tương tác với Java/JVM |
-| Kotlin standard library | Các kiểu và API Kotlin cơ bản |
-| `kotlin-reflect` | Hỗ trợ đọc cấu trúc, constructor và thông tin Kotlin khi framework cần |
-| Cấu hình/plugin Kotlin cho Spring | Hỗ trợ các class Spring cần được mở cho proxy |
-| Cấu hình/plugin cho JPA nếu dùng JPA | Hỗ trợ các yêu cầu riêng của entity |
-| Module Jackson cho Kotlin nếu dùng JSON | Hỗ trợ serialization/deserialization Kotlin theo cấu hình web |
-| Thư viện coroutine nếu dùng coroutine | Cung cấp `suspend` runtime, `Flow` và adapter cần thiết |
+| Kotlin compiler for JVM | Compiles Kotlin code to interoperate with Java/JVM |
+| Kotlin standard library | Core Kotlin types and APIs |
+| `kotlin-reflect` | Supports reading structure, constructors, and Kotlin info when needed by the framework |
+| Kotlin configuration/plugin for Spring | Supports Spring classes that need to be open for proxies |
+| Configuration/plugin for JPA if using JPA | Supports entity-specific requirements |
+| Jackson module for Kotlin if using JSON | Supports Kotlin serialization/deserialization per web configuration |
+| Coroutines library if using coroutines | Provides `suspend` runtime, `Flow`, and required adapters |
 
-Không phải mọi thành phần đều cần cho một mục đích giống nhau. Module Jackson phục vụ JSON; nó không phải cơ chế mapping của database. Thư viện coroutine không thay thế driver của store.
+Not every component serves the same purpose. The Jackson module serves JSON; it is not a database mapping mechanism. The coroutines library does not replace the store driver.
 
-Kotlin class final theo mặc định. Nếu một Spring service cần proxy dựa trên class cho transaction hoặc tính năng khác, phải có cấu hình phù hợp, chẳng hạn plugin Kotlin cho Spring hoặc khai báo mở theo chủ đích.
+Kotlin classes are final by default. If a Spring service needs class-based proxies for transactions or other features, appropriate configuration must be in place, such as the Kotlin Spring plugin or explicit open declarations.
 
-Trong dự án Java–Kotlin hỗn hợp, cũng cần cấu hình thứ tự/source set biên dịch và JVM target tương thích. Compiler Java và Kotlin phải nhìn thấy các kiểu mà chúng tham chiếu.
+In mixed Java–Kotlin projects, also configure compatible compilation order/source sets and JVM targets. Java and Kotlin compilers must be able to see the types they reference.
 
-Nên để bộ dependency của ứng dụng quản lý các phiên bản tương thích, thay vì chọn độc lập từng thư viện Spring Data, Kotlin và coroutine mà không xét tương thích.
+Let the application's dependency management handle compatible versions rather than picking Spring Data, Kotlin, and coroutine library versions independently without checking compatibility.
 
-## 10. Coroutine là lựa chọn bổ sung của mô hình thực thi
+## 10. Coroutines as an Optional Execution Model
 
-Coroutine giúp viết luồng bất đồng bộ bằng cú pháp tuần tự. Một hàm `suspend` có thể tạm ngừng coroutine khi chờ kết quả thông qua API phù hợp.
+Coroutines allow writing asynchronous flows with sequential syntax. A `suspend` function can suspend the coroutine while awaiting results through a suitable API.
 
-Tuy nhiên, bản thân từ khóa `suspend` không sửa cách một thư viện thực hiện I/O.
+However, the `suspend` keyword itself does not change how a library performs I/O.
 
 ```kotlin
 suspend fun loadWithJpa(id: Long): Customer? =
     jpaRepository.findByIdOrNull(id)
 ```
 
-Nếu repository bên trong là JPA đồng bộ, lời gọi vẫn có thể chặn thread trong thời gian chờ database. Việc đặt nó vào một hàm suspend không tạo driver non-blocking.
+If the underlying repository is synchronous JPA, the call can still block the thread while waiting for the database. Putting it inside a suspend function does not create a non-blocking driver.
 
-Với coroutine repository dựa trên hạ tầng reactive được hỗ trợ, cách sử dụng thường là:
+With coroutine repositories built on supported reactive infrastructure, typical usage is:
 
-| Dạng reactive | Dạng coroutine thường tương ứng | Ý nghĩa |
+| Reactive Form | Typical Coroutine Equivalent | Meaning |
 |---|---|---|
-| `Mono<T>` với kết quả bắt buộc | `suspend fun ...: T` | Một giá trị hoặc lỗi |
-| `Mono<T>` cho phép không có kết quả | `suspend fun ...: T?` | Giá trị hoặc null |
-| `Flux<T>` | `fun ...: Flow<T>` | Chuỗi không đến nhiều giá trị |
-| `Mono<Void>` | `suspend fun ...: Unit` | Hoàn tất hoặc lỗi |
+| `Mono<T>` with required result | `suspend fun ...: T` | A single value or error |
+| `Mono<T>` allowing no result | `suspend fun ...: T?` | Value or null |
+| `Flux<T>` | `fun ...: Flow<T>` | Asynchronous sequence of multiple values |
+| `Mono<Void>` | `suspend fun ...: Unit` | Completion or error |
 
-Kiểu trả về phải phản ánh hợp đồng thực tế. Chọn `T` hay `T?` quyết định cách biểu diễn không tìm thấy.
+The return type must reflect the actual contract. Choosing `T` vs. `T?` determines how not-found is represented.
 
-`Flow` là abstraction của Kotlin coroutines; nó không phải `java.util.stream.Stream` và cũng không phải trực tiếp cùng interface với Reactive Streams `Publisher`. Adapter có thể nối các mô hình khi có dependency phù hợp.
+`Flow` is a Kotlin coroutines abstraction; it is neither `java.util.stream.Stream` nor directly the same interface as Reactive Streams `Publisher`. Adapters can bridge the models when appropriate dependencies are present.
 
-Coroutine không buộc mỗi lời gọi tạo một thread mới. Non-blocking còn phụ thuộc đường I/O bên dưới và cách ứng dụng kết hợp công việc.
+Coroutines do not force every call to spawn a new thread. Non-blocking behavior also depends on the underlying I/O path and how the application composes work.
 
-## 11. CoroutineCrudRepository và ví dụ R2DBC
+## 11. CoroutineCrudRepository and R2DBC Example
 
-Interface của Commons:
+Commons interface:
 
 ```kotlin
 import org.springframework.data.repository.kotlin.CoroutineCrudRepository
 ```
 
-Repository cho `CustomerProfile`:
+Repository for `CustomerProfile`:
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -488,11 +488,11 @@ interface ProfileRepository :
 }
 ```
 
-Ví dụ giả định module R2DBC và các thư viện coroutine/adapter cần thiết đã được cấu hình, đồng thời query derivation được module hỗ trợ.
+The example assumes the R2DBC module and required coroutine/adapter libraries are configured, and query derivation is supported by the module.
 
-Việc khai báo interface này không tự bổ sung khả năng coroutine repository cho một store không có tích hợp tương ứng. Với JPA, không suy rằng thay `JpaRepository` bằng `CoroutineCrudRepository` là một phép chuyển đổi tương đương.
+Declaring this interface does not automatically add coroutine repository capabilities to a store without corresponding integration. With JPA, do not infer that replacing `JpaRepository` with `CoroutineCrudRepository` is an equivalent conversion.
 
-Một service:
+A service:
 
 ```kotlin
 import java.util.NoSuchElementException
@@ -544,43 +544,43 @@ class ProfileService(
 }
 ```
 
-Các điểm cần đọc đúng:
+Points to read accurately:
 
-- `create` và `requireProfile` phải được gọi từ ngữ cảnh coroutine phù hợp.
-- `findById` của coroutine repository cho phép null khi không có đối tượng theo hợp đồng của nó.
-- `search` trả về flow, không tự thu thập toàn bộ dữ liệu trong service.
-- Trong đường repository flow được trì hoãn thông thường, collection mới thực hiện công việc nguồn.
-- Data class được lưu qua cơ chế của R2DBC, không qua JPA persistence context.
+- `create` and `requireProfile` must be called from an appropriate coroutine context.
+- `findById` of a coroutine repository allows null when the object does not exist according to its contract.
+- `search` returns a flow and does not collect all data eagerly in the service.
+- In a typical cold/deferred repository flow path, collection triggers the underlying source work.
+- The data class is persisted through R2DBC mechanisms, not through a JPA persistence context.
 
-Ví dụ không thiết lập một transaction cho nhiều thao tác. Nếu nghiệp vụ cần tính nguyên tử giữa các bước, phải bổ sung transaction infrastructure và cách tích hợp coroutine được store hỗ trợ.
+The example does not establish a transaction across multiple operations. If business logic requires atomicity across steps, transaction infrastructure and store-supported coroutine integration must be added.
 
-## 12. Giữ rõ ranh giới Java, Reactor và coroutine
+## 12. Keeping Boundaries Clear Between Java, Reactor, and Coroutines
 
-Một dự án có thể có cả API đồng bộ, Reactor và coroutine. Cần chọn ranh giới chuyển đổi rõ ràng.
+A project may have synchronous, Reactor, and coroutine APIs together. Choose clear conversion boundaries.
 
-### 12.1. Java gọi Kotlin thông thường
+### 12.1. Java Calling Regular Kotlin
 
-Java có thể sử dụng nhiều class và method Kotlin qua bytecode JVM. Với API hướng đến bên gọi Java, nên xét:
+Java can use many Kotlin classes and methods via JVM bytecode. For APIs aimed at Java callers, consider:
 
-- Constructor và parameter mặc định.
-- Cách gọi property/getter.
-- Các kiểu collection và nullability.
-- Việc cần overload hoặc factory dễ sử dụng.
-- Các annotation tương tác JVM khi thật sự cần.
+- Constructors and default parameters.
+- Property/getter invocation.
+- Collection types and nullability.
+- Whether overloads or convenient factories are needed.
+- JVM interoperability annotations when genuinely needed.
 
-Không giả định default parameter Kotlin tự tạo mọi overload mà Java muốn gọi.
+Do not assume Kotlin default parameters automatically generate every overload Java callers want.
 
-### 12.2. Java gọi suspend cần một hợp đồng phù hợp
+### 12.2. Java Calling Suspend Requires an Appropriate Contract
 
-Hàm suspend có biểu diễn JVM liên quan đến continuation. Bên gọi Java không sử dụng nó giống một method đồng bộ trả `CustomerProfile`.
+Suspend functions have a JVM representation involving a continuation. Java callers cannot use them like a synchronous method returning `CustomerProfile`.
 
-Nếu cần API dùng thuận tiện từ Java, có thể thiết kế một lớp biên giữ hợp đồng Java thích hợp, chẳng hạn API reactive hoặc một facade đồng bộ có ranh giới chờ được xác định rõ.
+If an API needs to be convenient from Java, design a boundary layer that preserves an appropriate Java contract, such as a reactive API or a synchronous facade with a clearly defined waiting boundary.
 
-Không thêm `runBlocking` vào mọi method chỉ để che sự khác biệt. Làm vậy thay đổi đặc tính thực thi và có thể chặn thread của một server reactive.
+Do not add `runBlocking` to every method just to hide the difference. Doing so changes execution characteristics and can block threads of a reactive server.
 
-### 12.3. Chuyển từ Mono sang suspend bằng adapter
+### 12.3. Converting Mono to Suspend via Adapters
 
-Với reactive repository đã có, có thể dùng adapter coroutine thay vì `block()`:
+With an existing reactive repository, you can use coroutine adapters instead of `block()`:
 
 ```kotlin
 import kotlinx.coroutines.reactor.awaitSingleOrNull
@@ -589,114 +589,114 @@ suspend fun findProfile(id: Long): CustomerProfile? =
     reactiveProfiles.findById(id).awaitSingleOrNull()
 ```
 
-Ví dụ giả định `reactiveProfiles` là repository reactive trả `Mono<CustomerProfile>`.
+The example assumes `reactiveProfiles` is a reactive repository returning `Mono<CustomerProfile>`.
 
-`awaitSingleOrNull` phù hợp khi nguồn có thể hoàn tất rỗng. `awaitSingle` phù hợp với hợp đồng bắt buộc có một phần tử và sẽ không coi nguồn rỗng là một giá trị hợp lệ.
+`awaitSingleOrNull` is appropriate when the source may complete empty. `awaitSingle` suits a contract requiring an element and will not treat an empty source as a valid value.
 
-Đặc biệt, `Mono<Void>` không phát một phần tử dữ liệu. Không chờ một phần tử bắt buộc từ nó chỉ để xác nhận thao tác thành công.
+In particular, `Mono<Void>` emits no data element. Do not await a required element from it just to confirm the operation succeeded.
 
-Adapter giữ sự liên hệ với cơ chế coroutine theo hỗ trợ của thư viện. Nó không biến một nguồn có mã blocking bên trong thành I/O non-blocking.
+Adapters preserve integration with coroutine mechanisms as supported by the library. They do not turn a source containing blocking code into non-blocking I/O.
 
-## 13. Transaction, context và cancellation
+## 13. Transactions, Context, and Cancellation
 
-Khi đưa coroutine vào ứng dụng Spring Data, cần xét context của đường thực thi.
+When introducing coroutines into a Spring Data application, consider the execution path's context.
 
-### 13.1. Transaction phải phù hợp với mô hình
+### 13.1. Transactions Must Match the Model
 
-Transaction đồng bộ thường gắn với ngữ cảnh thread theo hạ tầng tương ứng. Transaction reactive dùng cơ chế context của pipeline và cần transaction manager phù hợp.
+Synchronous transactions typically bind to thread context per the corresponding infrastructure. Reactive transactions use pipeline context mechanisms and require an appropriate transaction manager.
 
-Một hàm Kotlin có `@Transactional` không đủ để kết luận rằng mọi sự kết hợp JPA, coroutine và việc đổi dispatcher đều giữ cùng semantics.
+A Kotlin function with `@Transactional` is not enough to conclude that any combination of JPA, coroutines, and dispatcher switching preserves the same semantics.
 
-Cần kiểm tra:
+Verify:
 
-- Transaction manager nào thực sự được chọn.
-- Module store hỗ trợ cách thực thi nào.
-- Toàn bộ thao tác cần nguyên tử có nằm trong ranh giới quản lý hay không.
-- Việc suspension và chuyển context có được hạ tầng đang dùng hỗ trợ đúng không.
+- Which transaction manager is actually selected.
+- Which execution models the store module supports.
+- Whether all operations requiring atomicity lie within the managed boundary.
+- Whether suspension and context switching are properly supported by the infrastructure in use.
 
-`withContext(Dispatchers.IO)` có thể bố trí mã blocking lên dispatcher thích hợp, nhưng vẫn sử dụng thread trong thời gian chờ. Cũng không nên coi nó là cách tự chuyển một transaction ThreadLocal từ thread khác sang.
+`withContext(Dispatchers.IO)` can place blocking code onto a suitable dispatcher, but still consumes a thread while waiting. Nor should it be treated as a way to automatically transfer a ThreadLocal transaction from another thread.
 
-### 13.2. Giữ công việc trong vòng đời của bên gọi
+### 13.2. Keeping Work Within the Caller's Lifecycle
 
-Không tự tạo `GlobalScope.launch` để thực hiện thao tác repository rồi trả kết quả như công việc đã hoàn tất. Công việc tách rời có thể vượt khỏi vòng đời request và ranh giới transaction dự kiến.
+Do not spawn `GlobalScope.launch` to perform repository operations and return results as completed work. Detached work can outlive the request lifecycle and intended transaction boundary.
 
-Với flow, không collect ở service rồi lại trả cùng nguồn để framework collect thêm nếu ứng dụng chỉ định thực hiện một lần. Nguồn cold có thể chạy lại khi được collect lại.
+With flows, do not collect in the service and then return the same source for the framework to collect again if the application intends single execution. A cold source may re-execute when collected again.
 
-### 13.3. Cancellation cần được truyền đúng
+### 13.3. Propagating Cancellation Properly
 
-Coroutine có cơ chế cancellation. Không bắt mọi exception rồi đổi thành null nếu điều đó nuốt cả `CancellationException`.
+Coroutines have a cancellation mechanism. Do not catch all exceptions and turn them into null if doing so swallows `CancellationException`.
 
-Việc biến lỗi thành “không tìm thấy” còn làm sai hợp đồng repository. Hãy phân biệt:
+Turning errors into "not found" also breaks the repository contract. Distinguish between:
 
-- Kết quả không có dữ liệu.
-- Lỗi truy cập store.
-- Lỗi nghiệp vụ.
-- Yêu cầu hủy công việc.
+- Empty data result.
+- Store access error.
+- Business error.
+- Work cancellation request.
 
-Cancellation cũng không tự là bằng chứng mọi thao tác database đã rollback; điều đó thuộc transaction và khả năng của driver.
+Cancellation is also not automatic proof that all database operations rolled back; that depends on the transaction and driver capabilities.
 
-## 14. Chọn phạm vi đưa Kotlin vào dự án
+## 14. Choosing the Scope for Introducing Kotlin
 
-Có thể tiến hành theo các bước có kết quả quan sát được:
+You can proceed in steps with observable results:
 
-| Bước | Thay đổi | Điều nên xác minh |
+| Step | Change | What to Verify |
 |---|---|---|
-| 1 | Thêm DTO hoặc value object Kotlin | Java gọi được khi cần, JSON và validation đúng |
-| 2 | Viết service Kotlin gọi repository Java | Nullability, exception và transaction được giữ rõ |
-| 3 | Viết một repository interface Kotlin | Query method và kiểu trả về đúng hợp đồng |
-| 4 | Chuyển một domain model phù hợp | Constructor, ID, mapping và round-trip dữ liệu đúng |
-| 5 | Thêm một đường coroutine có mục tiêu | Store, driver, adapter và transaction phù hợp |
-| 6 | Mở rộng sau khi có bằng chứng | Không tạo hai mô hình thực thi khó phân biệt cho cùng use case |
+| 1 | Add Kotlin DTOs or value objects | Java can call when needed; JSON and validation are correct |
+| 2 | Write a Kotlin service calling a Java repository | Nullability, exceptions, and transactions remain clear |
+| 3 | Write a Kotlin repository interface | Query methods and return types match contracts |
+| 4 | Migrate a suitable domain model | Constructors, IDs, mapping, and data round-trips are correct |
+| 5 | Add a targeted coroutine path | Store, driver, adapters, and transactions align |
+| 6 | Expand based on evidence | Avoid creating two hard-to-distinguish execution models for the same use case |
 
-Khi chọn entity đầu tiên để chuyển, nên xem độ phức tạp mapping, association và lifecycle. Một DTO độc lập hoặc model constructor-based đơn giản có ít ràng buộc hơn một JPA entity có nhiều association lazy và inheritance.
+When choosing the first entity to migrate, evaluate mapping complexity, associations, and lifecycle. An independent DTO or simple constructor-based model has fewer constraints than a JPA entity with many lazy associations and inheritance.
 
-Phạm vi coroutine nên được quyết định từ đường xử lý thực tế. Nếu cả ứng dụng đang sử dụng JPA đồng bộ và mục tiêu chỉ là viết service dễ đọc, Kotlin thông thường có thể đáp ứng mà không cần thay đổi mô hình I/O.
+Coroutine scope should be decided from the actual processing path. If the entire application uses synchronous JPA and the goal is simply more readable services, regular Kotlin can meet that need without changing the I/O model.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Cách đánh giá đúng |
+| Misconception | Accurate Assessment |
 |---|---|
-| Viết Kotlin thì phải chuyển toàn bộ entity Java | Có thể đưa Kotlin vào từng lớp |
-| `suspend` làm mọi repository non-blocking | Cần hạ tầng I/O và module hỗ trợ |
-| Data class luôn là entity phù hợp | Phải xét constructor, equality, lifecycle và proxy |
-| `val` làm object cùng mọi thành phần bất biến | Các object hoặc collection bên trong vẫn có thể thay đổi |
-| `String` bảo đảm database không chứa null | Schema và dữ liệu thực tế vẫn phải nhất quán |
-| `findById` kế thừa từ Java tự trả `T?` | Hợp đồng `Optional` vẫn tồn tại; extension giúp chuyển cách gọi |
-| Default parameter tương đương default cột | Đây là các cơ chế ở những lớp khác nhau |
-| Có Jackson Kotlin module là mapping database đã đủ | JSON và persistence là hai cơ chế riêng |
-| Có coroutine library là mọi store hỗ trợ coroutine repository | Khả năng phụ thuộc module và implementation |
-| Đổi dispatcher tự giữ transaction JPA | Context và transaction phải được thiết kế phù hợp |
-| `Flow` tự có tổng trang và số bản ghi | Metadata phân trang phải được xây dựng theo API hỗ trợ |
-| Query DTO Kotlin luôn được tối ưu giống nhau | Khả năng projection và mapping phụ thuộc store |
+| Using Kotlin requires converting all Java entities | Kotlin can be introduced layer by layer |
+| `suspend` makes every repository non-blocking | Requires supporting I/O infrastructure and module |
+| Data classes are always suitable entities | Must evaluate constructors, equality, lifecycle, and proxies |
+| `val` makes an object and all its parts immutable | Nested objects or collections can still be mutated |
+| `String` guarantees the database contains no nulls | Schema and actual data must still be consistent |
+| `findById` inherited from Java automatically returns `T?` | The `Optional` contract remains; extensions adapt the call style |
+| Default parameters are equivalent to column defaults | These are mechanisms at different layers |
+| Having the Jackson Kotlin module is enough for database mapping | JSON and persistence are two separate mechanisms |
+| Having the coroutines library means every store supports coroutine repositories | Capabilities depend on the module and implementation |
+| Switching dispatchers automatically preserves JPA transactions | Context and transactions must be designed appropriately |
+| `Flow` automatically carries total pages and record counts | Pagination metadata must be built with supported APIs |
+| Kotlin DTO queries are always optimized identically | Projection and mapping capabilities depend on the store |
 
-## 16. Kiểm chứng trước khi mở rộng phạm vi
+## 16. Verifying Before Expanding Scope
 
-Với một phần Kotlin mới, nên xác minh những hợp đồng quan trọng:
+For a new Kotlin piece, verify key contracts:
 
-- Java và Kotlin cùng biên dịch, bên gọi nhìn đúng constructor và method.
-- Repository vẫn được phát hiện và gắn đúng module.
-- Query tìm thấy, không tìm thấy và có nhiều kết quả phản ánh đúng kiểu khai báo.
-- Entity hoặc document được lưu rồi đọc lại đúng dữ liệu.
-- ID và version do store quản lý được lấy từ kết quả lưu.
-- Proxy transaction của service hoạt động theo cấu hình.
-- JSON của DTO giữ đúng tên field và chính sách null nếu có lớp web.
-- Với coroutine, kết quả nullable, flow rỗng, lỗi và cancellation được xử lý rõ.
+- Java and Kotlin compile together, and callers see the right constructors and methods.
+- Repositories are still discovered and bound to the right module.
+- Queries returning found, not found, and multiple results match declared return types.
+- Entities or documents round-trip accurately when saved and read back.
+- Store-managed IDs and versions are obtained from the save result.
+- Service transaction proxies work as configured.
+- DTO JSON retains the expected field names and null policies if a web layer exists.
+- With coroutines, nullable results, empty flows, errors, and cancellation are handled cleanly.
 
-Mock một repository không đủ để chứng minh constructor mapping hoặc transaction integration của store. Khi chuyển domain model hay mô hình thực thi, cần có kiểm chứng tích hợp phù hợp với thay đổi đó.
+Mocking a repository is insufficient to prove constructor mapping or store transaction integration. When changing domain models or execution models, perform integration verification matching those changes.
 
-Bài học này tập trung vào phạm vi sử dụng ngôn ngữ; những kiểm chứng trên giúp xác định phần nào vẫn giữ hợp đồng cũ và phần nào đã thật sự thay đổi cách truy cập dữ liệu.
+This lesson focuses on the scope of language adoption; the verifications above help distinguish what retains the old contract from what genuinely changes data access behavior.
 
-## 17. Bài thực hành
+## 17. Practice Exercise
 
-Chọn một chức năng đang dùng repository Java:
+Choose a feature currently using a Java repository:
 
-1. Giữ entity và repository hiện có.
-2. Viết một DTO Kotlin và một service Kotlin gọi repository đó.
-3. Dùng `findByIdOrNull` và chọn rõ chính sách khi không tìm thấy.
-4. Giải thích platform type nào còn xuất hiện ở API Java và cách kiểm soát nó.
-5. Đề xuất một domain model Kotlin phù hợp, ghi rõ store và yêu cầu constructor/mapping.
-6. Nếu muốn dùng coroutine, chỉ ra module reactive, driver và adapter cần thiết.
-7. So sánh semantics của `Customer?`, `Optional<Customer>`, `Mono<Customer>` và `Flow<Customer>`.
-8. Xác định ranh giới transaction trước khi thay đổi cách thực thi.
+1. Keep the existing entity and repository.
+2. Write a Kotlin DTO and a Kotlin service that calls that repository.
+3. Use `findByIdOrNull` and explicitly choose a policy for not-found cases.
+4. Explain which platform types remain in the Java API and how to control them.
+5. Propose a suitable Kotlin domain model, specifying the store and constructor/mapping requirements.
+6. If you want to use coroutines, identify the necessary reactive module, driver, and adapters.
+7. Compare the semantics of `Customer?`, `Optional<Customer>`, `Mono<Customer>`, and `Flow<Customer>`.
+8. Define transaction boundaries before changing the execution model.
 
-Kết quả cần giải thích được là: **Kotlin bổ sung cách biểu đạt kiểu và API trên JVM; Spring Data giữ các abstraction chung; mapping và mô hình thực thi vẫn do lựa chọn store cùng hạ tầng tương ứng quyết định**.
+The outcome you should be able to explain is: **Kotlin adds type expressiveness and APIs on the JVM; Spring Data retains its shared abstractions; mapping and execution models remain governed by the store choice and corresponding infrastructure**.

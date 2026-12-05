@@ -1,152 +1,152 @@
-# Tách luồng quản lý vòng đời khỏi luồng ứng dụng sử dụng dịch vụ
+# Separating Lifecycle Management Flow from Service Consumption Flow
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, service broker được xây dựng theo Open Service Broker API (OSB API) bằng Spring Cloud để công bố catalog, service plan và thực hiện các thao tác cấp phát, cập nhật, thu hồi, binding tài nguyên. Một quyết định kiến trúc quan trọng là tách luồng quản lý vòng đời dịch vụ khỏi luồng ứng dụng sử dụng dịch vụ.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, a service broker is built according to the Open Service Broker API (OSB API) using Spring Cloud to publish a catalog, service plans, and execute resource provisioning, updating, reclaiming, and binding operations. An important architectural decision is separating the service lifecycle management flow from the application service consumption flow.
 
-Hai luồng này có mục tiêu, tải xử lý và yêu cầu bảo mật khác nhau. Nền tảng gọi broker để yêu cầu tạo hoặc thay đổi tài nguyên; ứng dụng nhận thông tin kết nối rồi giao tiếp trực tiếp với dịch vụ được cấp phát. Broker điều phối vòng đời và quyền truy cập, còn dịch vụ thực tế xử lý lưu lượng nghiệp vụ.
+These two flows have different goals, workloads, and security requirements. The platform calls the broker to request creating or modifying resources; the application receives connection details and then communicates directly with the provisioned service. The broker orchestrates the lifecycle and access permissions, while the actual service handles business traffic.
 
-## 1. Vì sao phải tách hai luồng?
+## 1. Why Separate the Two Flows?
 
-Hãy xét một ứng dụng cần cơ sở dữ liệu PostgreSQL. Khi triển khai, nền tảng yêu cầu broker cấp phát một service instance, sau đó tạo binding để cấp thông tin kết nối cho ứng dụng. Broker có thể gọi API của nhà cung cấp hạ tầng, tạo database, tạo user và trả về endpoint cùng thông tin xác thực. Khi ứng dụng chạy, nó gửi truy vấn SQL trực tiếp đến PostgreSQL.
+Consider an application that needs a PostgreSQL database. During deployment, the platform asks the broker to provision a service instance, then creates a binding to supply connection details to the application. The broker may call an infrastructure provider's API, create a database, create a user, and return the endpoint along with authentication details. When the application runs, it sends SQL queries directly to PostgreSQL.
 
-Nếu mọi truy vấn SQL đều phải đi qua broker, broker sẽ trở thành proxy dữ liệu ngoài ý muốn. Lưu lượng đọc ghi của ứng dụng có thể lớn hơn rất nhiều so với số lần tạo, cập nhật hoặc xóa dịch vụ. Broker khi đó phải gánh thêm yêu cầu về độ trễ, thông lượng, kết nối dài hạn, định tuyến, cân bằng tải và xử lý giao thức riêng của từng loại dịch vụ. Một sự cố ở broker còn có thể làm gián đoạn cả những ứng dụng đang sử dụng các dịch vụ đã được cấp phát thành công.
+If all SQL queries had to pass through the broker, the broker would unintentionally become a data proxy. An application's read/write traffic can be far larger than the number of times a service is created, updated, or deleted. The broker would then have to bear additional requirements for latency, throughput, long-lived connections, routing, load balancing, and protocol handling specific to each service type. An outage in the broker could also disrupt applications already using successfully provisioned services.
 
-OSB API giải quyết một bài toán khác: cung cấp giao diện chuẩn để nền tảng yêu cầu broker quản lý dịch vụ. API này là giao diện điều khiển vòng đời, không phải giao thức truy cập dữ liệu nghiệp vụ. Vì vậy, kiến trúc nên giữ broker trên đường điều khiển và để ứng dụng kết nối trực tiếp đến endpoint của dịch vụ.
+The OSB API solves a different problem: providing a standard interface for the platform to ask the broker to manage services. This API is a lifecycle control interface, not a business data access protocol. Therefore, the architecture should keep the broker on the control path and let applications connect directly to the service's endpoint.
 
-Việc tách hai luồng đem lại một số lợi ích:
+Separating the two flows brings several benefits:
 
-- **Độc lập mở rộng:** broker mở rộng theo số lượng yêu cầu quản lý và tác vụ nền; dịch vụ dữ liệu mở rộng theo tải truy cập của ứng dụng.
-- **Giảm độ trễ:** truy vấn và thông điệp của ứng dụng không phải đi qua thêm một lớp trung gian.
-- **Giới hạn ảnh hưởng khi có sự cố:** broker tạm ngừng vẫn có thể khiến thao tác cấp phát mới thất bại, nhưng không nhất thiết làm mất kết nối của các ứng dụng đang hoạt động.
-- **Phân quyền rõ ràng:** broker có quyền quản lý tài nguyên; ứng dụng chỉ nhận credential với quyền sử dụng cần thiết.
-- **Dễ thay đổi nhà cung cấp:** broker có thể thay adapter cấp phát mà không buộc ứng dụng thay đổi cách truy cập, miễn là hợp đồng endpoint và binding được giữ ổn định.
+- **Independent scaling:** the broker scales with the volume of management requests and background tasks; the data service scales with application access load.
+- **Reduced latency:** application queries and messages do not pass through an extra intermediary layer.
+- **Fault isolation:** a temporary broker outage may cause new provisioning operations to fail, but does not necessarily break connections of already running applications.
+- **Clear permission separation:** the broker holds resource administration privileges; the application receives only credentials with the necessary usage permissions.
+- **Easy provider replacement:** the broker can swap provisioning adapters without forcing applications to change how they connect, as long as the endpoint and binding contract remain stable.
 
-## 2. Hai mặt phẳng kiến trúc
+## 2. Two Architectural Planes
 
-Có thể mô hình hóa hệ thống thành hai mặt phẳng: control plane quản lý vòng đời và data plane phục vụ lưu lượng sử dụng dịch vụ.
+The system can be modeled as two planes: the control plane managing lifecycle and the data plane serving service consumption traffic.
 
-| Khía cạnh | Control plane — quản lý vòng đời | Data plane — sử dụng dịch vụ |
+| Aspect | Control plane — lifecycle management | Data plane — service consumption |
 |---|---|---|
-| Chủ thể gọi | Cloud Foundry, Kubernetes controller hoặc nền tảng tương thích OSB API | Ứng dụng và các thành phần nghiệp vụ |
-| Giao tiếp | HTTP API theo OSB API | Giao thức của dịch vụ như SQL, Redis, AMQP hoặc HTTPS |
-| Nhiệm vụ | Catalog, provision, update, bind, unbind, deprovision và theo dõi operation | Đọc ghi dữ liệu, gửi nhận thông điệp, gọi API nghiệp vụ |
-| Thành phần chính | Broker API, bộ điều phối vòng đời, worker, operation store, provider adapter | Ứng dụng, endpoint dịch vụ, mạng dữ liệu và cơ chế xác thực |
-| Nhịp tải | Thường ít yêu cầu hơn nhưng có thể có thao tác kéo dài | Có thể rất lớn, liên tục và nhạy với độ trễ |
-| Dữ liệu nhạy cảm | Thông tin quản trị nhà cung cấp, metadata tài nguyên, credential khi tạo binding | Credential được cấp cho ứng dụng và dữ liệu nghiệp vụ |
-| Yêu cầu sẵn sàng | Cần sẵn sàng khi nền tảng thực hiện thao tác quản lý | Cần sẵn sàng trong suốt thời gian ứng dụng sử dụng dịch vụ |
+| Caller | Cloud Foundry, Kubernetes controller, or OSB API-compatible platform | Applications and business components |
+| Protocol | HTTP API per OSB API | Service protocols such as SQL, Redis, AMQP, or HTTPS |
+| Responsibilities | Catalog, provision, update, bind, unbind, deprovision, and operation tracking | Reading/writing data, sending/receiving messages, calling business APIs |
+| Key components | Broker API, lifecycle coordinator, worker, operation store, provider adapter | Applications, service endpoints, data network, and authentication mechanism |
+| Load pattern | Usually fewer requests, though operations may be long-running | Can be very high volume, continuous, and latency-sensitive |
+| Sensitive data | Provider admin credentials, resource metadata, credentials during binding creation | Credentials issued to applications and business data |
+| Availability needs | Must be available when the platform performs management operations | Must be available throughout the time applications use the service |
 
-### 2.1. Control plane quản lý tài nguyên
+### 2.1. Resource Management Control Plane
 
-Control plane tiếp nhận yêu cầu từ nền tảng, kiểm tra quyền, xác thực service offering và plan, sau đó điều phối thao tác đến hệ thống quản lý tài nguyên tương ứng. Nó lưu trạng thái service instance, binding và operation để có thể xử lý retry, truy vấn trạng thái và phục hồi sau khi tiến trình broker khởi động lại.
+The control plane receives requests from the platform, checks permissions, validates the service offering and plan, and then orchestrates operations to the corresponding resource management system. It stores service instance, binding, and operation state so it can handle retries, status polling, and recovery after the broker process restarts.
 
-Một service instance đại diện cho tài nguyên dịch vụ đã được cấp phát, chẳng hạn một database, một cụm cache hoặc một namespace hàng đợi. Service plan mô tả cấu hình hoặc cấp dịch vụ mà người dùng chọn, ví dụ dung lượng, giới hạn kết nối, vùng triển khai hoặc tính năng được bật.
+A service instance represents a provisioned service resource, such as a database, a cache cluster, or a queue namespace. A service plan describes the configuration or service tier chosen by the user, such as storage capacity, connection limits, deployment region, or enabled features.
 
-Binding đại diện cho mối quan hệ giữa service instance và một ứng dụng hoặc một consumer. Khi tạo binding, broker thường cấp một credential riêng và trả về các thông tin cần thiết để consumer kết nối. Tách binding khỏi instance giúp nhiều ứng dụng có thể dùng chung một instance nhưng vẫn có danh tính và quyền truy cập riêng.
+A binding represents the relationship between a service instance and an application or consumer. When creating a binding, the broker typically issues dedicated credentials and returns the information required for the consumer to connect. Separating bindings from instances enables multiple applications to share a single instance while retaining distinct identities and access permissions.
 
-### 2.2. Data plane phục vụ ứng dụng
+### 2.2. Application-Serving Data Plane
 
-Data plane gồm ứng dụng, endpoint của dịch vụ và đường truyền dữ liệu. Sau khi nhận binding, nền tảng cung cấp thông tin kết nối cho ứng dụng theo cơ chế của nền tảng đó. Ứng dụng đọc endpoint, tên database, username, password, certificate hoặc các thuộc tính tương ứng rồi kết nối trực tiếp.
+The data plane consists of the application, the service endpoint, and the data transport path. After receiving a binding, the platform supplies connection details to the application via that platform's mechanism. The application reads the endpoint, database name, username, password, certificate, or corresponding properties and connects directly.
 
-Trong luồng này, broker không cần nhận truy vấn SQL, lệnh Redis hay thông điệp AMQP. Broker cũng không nên lưu dữ liệu nghiệp vụ chỉ để chuyển tiếp lưu lượng. Nếu một sản phẩm thực sự cần gateway hoặc proxy dữ liệu, thành phần đó nên được thiết kế như một dịch vụ data plane độc lập, có cơ chế mở rộng và vận hành riêng; không nên mặc định biến API quản lý OSB thành proxy.
+In this flow, the broker does not need to receive SQL queries, Redis commands, or AMQP messages. Nor should the broker store business data just to forward traffic. If a product genuinely requires a data gateway or proxy, that component should be designed as an independent data plane service with its own scaling and operational mechanisms; the OSB management API should not be turned into a proxy by default.
 
-## 3. Kiến trúc thành phần đề xuất
+## 3. Recommended Component Architecture
 
-Một triển khai có thể chia thành các thành phần sau:
+An implementation can be divided into the following components:
 
-1. **Platform client:** Cloud Foundry hoặc controller/operator tích hợp với OSB API. Thành phần này gửi yêu cầu quản lý và nhận kết quả từ broker.
-2. **Broker API:** tiếp nhận HTTP request, xác thực nền tảng, kiểm tra phiên bản API, giải mã payload và trả response đúng hợp đồng OSB.
-3. **Catalog service:** cung cấp danh sách service offering, plan và metadata mà nền tảng dùng để hiển thị lựa chọn.
-4. **Lifecycle coordinator:** kiểm tra điều kiện nghiệp vụ, điều phối provision/update/deprovision và quản lý trạng thái instance.
-5. **Binding coordinator:** tạo hoặc thu hồi credential, lưu metadata binding và trả thông tin kết nối cho nền tảng.
-6. **Operation store:** lưu operation đang chạy, trạng thái, thời điểm, loại thao tác, số lần thử và thông tin lỗi đã được làm sạch.
-7. **Queue hoặc outbox cùng worker:** thực thi những thao tác cần thời gian dài mà không giữ request HTTP mở trong suốt quá trình.
-8. **Provider adapter:** chuyển lệnh nghiệp vụ thành thao tác cụ thể trên nhà cung cấp database, cache, message broker hoặc hạ tầng khác.
-9. **Secret store:** bảo vệ credential và bí mật quản trị. Tùy mô hình triển khai, bí mật binding có thể được trả về nền tảng để nền tảng lưu trong kho secret của mình.
-10. **Data plane endpoint:** endpoint thực tế mà ứng dụng kết nối để sử dụng dịch vụ.
+1. **Platform client:** Cloud Foundry or a controller/operator integrating with the OSB API. This component sends management requests and receives results from the broker.
+2. **Broker API:** accepts HTTP requests, authenticates the platform, validates the API version, decodes payloads, and returns responses conforming to the OSB contract.
+3. **Catalog service:** provides the list of service offerings, plans, and metadata that the platform uses to display options.
+4. **Lifecycle coordinator:** validates business rules, orchestrates provision/update/deprovision, and manages instance state.
+5. **Binding coordinator:** creates or revokes credentials, stores binding metadata, and returns connection details to the platform.
+6. **Operation store:** stores running operations, status, timestamps, operation types, attempt counts, and sanitized error details.
+7. **Queue or outbox with worker:** executes long-running operations without holding HTTP requests open throughout the process.
+8. **Provider adapter:** translates business commands into specific operations on the database, cache, message broker, or other infrastructure provider.
+9. **Secret store:** protects credentials and administrative secrets. Depending on the deployment model, binding secrets may be returned to the platform so the platform stores them in its own secret store.
+10. **Data plane endpoint:** the actual endpoint that applications connect to in order to use the service.
 
-Sơ đồ sau thể hiện ranh giới giữa hai luồng. Đường từ ứng dụng đến endpoint dịch vụ là đường dữ liệu trực tiếp; đường qua broker chỉ phục vụ quản lý và cấp thông tin binding.
+The following diagram illustrates the boundary between the two flows. The path from the application to the service endpoint is the direct data path; the path through the broker is strictly for management and supplying binding information.
 
 ~~~mermaid
 flowchart LR
-    subgraph CP["Control plane — quản lý vòng đời"]
+    subgraph CP["Control plane — lifecycle management"]
         P["Cloud Foundry / Kubernetes controller"]
         API["Spring Cloud OSB API"]
         CAT["Catalog service"]
-        LC["Lifecycle và binding coordinator"]
-        DB[("Instance, binding và operation store")]
+        LC["Lifecycle and binding coordinator"]
+        DB[("Instance, binding, and operation store")]
         Q[["Queue / outbox"]]
         W["Background worker"]
         AD["Provider adapter"]
-        PROVIDER["Nhà cung cấp tài nguyên"]
+        PROVIDER["Resource provider"]
         P --> API
         API --> CAT
         API --> LC
         LC <--> DB
         LC --> Q --> W --> AD --> PROVIDER
-        API -->|"Trả binding details / trạng thái"| P
+        API -->|"Return binding details / status"| P
     end
 
-    subgraph DP["Data plane — sử dụng dịch vụ"]
-        APP["Ứng dụng"]
-        SECRET["Platform Secret / cấu hình runtime"]
-        ENDPOINT["Endpoint dịch vụ"]
-        APP -->|"Đọc thông tin kết nối"| SECRET
+    subgraph DP["Data plane — service consumption"]
+        APP["Application"]
+        SECRET["Platform Secret / runtime config"]
+        ENDPOINT["Service endpoint"]
+        APP -->|"Read connection info"| SECRET
         APP -->|"SQL / Redis / AMQP / HTTPS"| ENDPOINT
     end
 
-    LC -.->|"Cấp hoặc thu hồi credential"| PROVIDER
-    P -.->|"Đưa binding vào môi trường ứng dụng"| SECRET
+    LC -.->|"Issue or revoke credentials"| PROVIDER
+    P -.->|"Inject binding into application environment"| SECRET
 ~~~
 
-Trong sơ đồ, provider adapter che giấu khác biệt giữa các nhà cung cấp. Lifecycle coordinator chỉ làm việc với các khái niệm nghiệp vụ như provision, update và deprovision; nó không cần biết chi tiết lệnh CLI hoặc API riêng của từng nhà cung cấp. Đây là ranh giới giúp mở rộng catalog mà không làm broker API phụ thuộc vào một sản phẩm cụ thể.
+In the diagram, the provider adapter hides differences among providers. The lifecycle coordinator works only with business concepts such as provision, update, and deprovision; it does not need to know details of each provider's specific CLI commands or APIs. This boundary makes it possible to expand the catalog without coupling the broker API to a specific product.
 
-## 4. Luồng xử lý từ catalog đến ứng dụng đang chạy
+## 4. Processing Flow from Catalog to Running Application
 
-### 4.1. Công bố catalog
+### 4.1. Publishing the Catalog
 
-Nền tảng gọi endpoint catalog, thường là **GET /v2/catalog**, để lấy các service offering và plan mà broker hỗ trợ. Catalog cần mô tả ổn định các thuộc tính như service ID, tên hiển thị, plan ID, đặc tính có thể bind, khả năng cập nhật và các giới hạn liên quan.
+The platform calls the catalog endpoint, typically **GET /v2/catalog**, to fetch the service offerings and plans supported by the broker. The catalog must stably describe attributes such as service ID, display name, plan ID, bindable capability, updateability, and relevant limits.
 
-Catalog là metadata mô tả khả năng cung cấp dịch vụ. Nó không phải danh sách mọi database hoặc credential đang tồn tại. Thông tin về từng instance được lưu và quản lý riêng trong control plane.
+The catalog is metadata describing service provisioning capabilities. It is not a list of every existing database or credential. Information about individual instances is stored and managed separately in the control plane.
 
-Việc tách catalog khỏi adapter cấp phát giúp broker có thể công bố nhiều plan mà không phải gọi nhà cung cấp mỗi khi nền tảng tải catalog. Nếu metadata được lưu hoặc cache, cần có quy trình cập nhật rõ ràng để tránh công bố plan đã ngừng hỗ trợ.
+Decoupling the catalog from provisioning adapters allows the broker to publish multiple plans without calling the provider every time the platform fetches the catalog. If metadata is stored or cached, a clear update process is needed to avoid advertising discontinued plans.
 
-### 4.2. Cấp phát service instance
+### 4.2. Provisioning a Service Instance
 
-Khi người dùng chọn một plan, nền tảng gửi yêu cầu provision đến endpoint instance, ví dụ:
+When a user selects a plan, the platform sends a provision request to the instance endpoint, for example:
 
 **PUT /v2/service_instances/{instance_id}**
 
-Broker cần thực hiện các bước chính:
+The broker must perform the key steps:
 
-1. Xác thực caller và kiểm tra service ID, plan ID có trong catalog.
-2. Kiểm tra context của nền tảng để xác định tenant, organization, space hoặc phạm vi sở hữu tương ứng.
-3. Kiểm tra instance ID đã được xử lý hay chưa để bảo đảm retry không tạo tài nguyên trùng.
-4. Lưu yêu cầu và operation vào kho trạng thái.
-5. Thực hiện provision trực tiếp nếu thao tác hoàn tất nhanh, hoặc đưa công việc vào hàng đợi nếu cần xử lý bất đồng bộ.
-6. Trả kết quả theo hợp đồng OSB API và cung cấp operation key khi cần theo dõi.
+1. Authenticate the caller and verify that the service ID and plan ID exist in the catalog.
+2. Inspect the platform context to identify the corresponding tenant, organization, space, or ownership scope.
+3. Check whether the instance ID has already been processed to ensure retries do not create duplicate resources.
+4. Save the request and operation to the state store.
+5. Execute provisioning directly if the operation finishes quickly, or enqueue the work if asynchronous processing is needed.
+6. Return the result according to the OSB API contract and provide an operation key when tracking is required.
 
-Một số thao tác tạo database hoặc cụm dịch vụ có thể kéo dài do phải gọi nhiều API hạ tầng, chờ tài nguyên được khởi tạo hoặc cấu hình mạng. Khi nền tảng cho phép xử lý bất đồng bộ qua tham số **accepts_incomplete=true**, broker có thể chấp nhận yêu cầu, trả response bất đồng bộ và cho nền tảng truy vấn trạng thái qua endpoint last operation, ví dụ:
+Some database or service cluster creation operations can take a long time because they invoke multiple infrastructure APIs, wait for resources to initialize, or configure networking. When the platform permits asynchronous processing via the **accepts_incomplete=true** parameter, the broker can accept the request, return an asynchronous response, and let the platform poll status via the last operation endpoint, for example:
 
 **GET /v2/service_instances/{instance_id}/last_operation**
 
-Trạng thái bên ngoài cần được ánh xạ nhất quán thành các giá trị mà OSB API hỗ trợ như **in progress**, **succeeded** hoặc **failed**. Không nên trả **succeeded** ngay khi mới ghi nhận công việc vào queue; chỉ trả thành công khi tài nguyên đã đạt điều kiện sẵn sàng mà broker cam kết.
+External status must be mapped consistently to values supported by the OSB API such as **in progress**, **succeeded**, or **failed**. Do not return **succeeded** as soon as the job is recorded in the queue; only return success once the resource meets the readiness criteria promised by the broker.
 
-### 4.3. Tạo binding
+### 4.3. Creating a Binding
 
-Sau khi instance sẵn sàng, nền tảng yêu cầu tạo binding, ví dụ:
+Once the instance is ready, the platform requests creating a binding, for example:
 
 **PUT /v2/service_instances/{instance_id}/service_bindings/{binding_id}**
 
-Broker kiểm tra instance có tồn tại, có thuộc phạm vi caller được phép quản lý và có hỗ trợ binding hay không. Binding coordinator yêu cầu provider tạo credential hoặc quyền truy cập phù hợp, sau đó lưu metadata liên kết giữa binding ID, instance ID và danh tính consumer.
+The broker checks that the instance exists, belongs to a scope the caller is authorized to manage, and supports binding. The binding coordinator asks the provider to create appropriate credentials or access permissions, then stores metadata linking the binding ID, instance ID, and consumer identity.
 
-Response binding thường chứa các thuộc tính kết nối và credential mà ứng dụng cần. Ví dụ với database, dữ liệu có thể gồm hostname, port, database name, username và password. Với message broker, dữ liệu có thể gồm endpoint, virtual host, username, password hoặc certificate. Cấu trúc cụ thể phụ thuộc loại dịch vụ và hợp đồng binding đã công bố.
+The binding response typically contains the connection properties and credentials needed by the application. For a database, the data may include hostname, port, database name, username, and password. For a message broker, the data may include endpoint, virtual host, username, password, or certificate. The exact structure depends on the service type and the published binding contract.
 
-Credential nên có phạm vi quyền nhỏ nhất đủ cho ứng dụng. Nếu hai ứng dụng cùng dùng một instance, nên cân nhắc tạo hai binding với hai danh tính riêng. Khi một ứng dụng bị gỡ bỏ, broker có thể thu hồi đúng credential của binding đó mà không làm gián đoạn consumer còn lại.
+Credentials should follow the principle of least privilege sufficient for the application. If two applications share an instance, consider creating two bindings with two separate identities. When one application is removed, the broker can revoke only that binding's credentials without disrupting the remaining consumer.
 
-### 4.4. Ứng dụng truy cập data plane
+### 4.4. Application Accessing the Data Plane
 
-Sau khi nhận response binding, nền tảng đưa thông tin kết nối vào runtime của ứng dụng. Trên Cloud Foundry, thông tin dịch vụ thường được cung cấp trong cấu hình môi trường như **VCAP_SERVICES**. Với tích hợp Kubernetes, controller/operator có thể chuyển thông tin binding thành Kubernetes Secret hoặc một tài nguyên cấu hình tương đương.
+After receiving the binding response, the platform injects connection details into the application's runtime. On Cloud Foundry, service information is typically supplied in environment configuration such as **VCAP_SERVICES**. With Kubernetes integration, a controller/operator may turn binding details into a Kubernetes Secret or equivalent configuration resource.
 
-Ứng dụng đọc thông tin kết nối và tạo client đến endpoint dịch vụ. Ví dụ:
+The application reads the connection details and creates a client to the service endpoint. For example:
 
 ~~~java
 String jdbcUrl = environment.getRequiredProperty("SERVICE_JDBC_URL");
@@ -156,21 +156,21 @@ String password = environment.getRequiredProperty("SERVICE_PASSWORD");
 DataSource dataSource = createDataSource(jdbcUrl, username, password);
 ~~~
 
-Đoạn mã chỉ minh họa cách ứng dụng lấy cấu hình runtime; trong hệ thống thực tế, nên dùng cơ chế cấu hình và quản lý secret phù hợp với framework đang chạy. Ứng dụng không cần gọi broker mỗi khi thực hiện truy vấn. Nếu endpoint hoặc credential thay đổi, việc cập nhật cấu hình cần đi qua quy trình rotation/rebind hoặc cơ chế đồng bộ mà nền tảng và broker đã thống nhất.
+This snippet only illustrates how an application retrieves runtime configuration; in a real system, use the configuration and secret management mechanism appropriate for the running framework. The application does not need to call the broker each time it executes a query. If the endpoint or credentials change, configuration updates must go through a rotation/rebind process or synchronization mechanism agreed upon by the platform and the broker.
 
-### 4.5. Cập nhật, unbind và thu hồi instance
+### 4.5. Updating, Unbinding, and Reclaiming an Instance
 
-Khi plan hoặc tham số cấu hình thay đổi, nền tảng gửi yêu cầu update. Broker kiểm tra thay đổi có được plan cho phép, có tương thích với tài nguyên hiện tại và có cần thao tác dài hay không. Những thay đổi có nguy cơ phá vỡ kết nối cần có quy trình chuyển đổi, kiểm tra khả năng tương thích và kế hoạch phục hồi.
+When a plan or configuration parameter changes, the platform sends an update request. The broker checks whether the change is allowed by the plan, compatible with the current resource, and requires a long-running operation. Changes that risk breaking connections require a migration workflow, compatibility checks, and a recovery plan.
 
-Khi một consumer không còn cần dịch vụ, nền tảng gửi yêu cầu unbind. Broker thu hồi credential của binding và cập nhật trạng thái binding. Khi service instance không còn được sử dụng, nền tảng gửi yêu cầu deprovision để broker giải phóng tài nguyên. Broker nên kiểm tra các binding còn tồn tại theo chính sách và hợp đồng API, tránh xóa instance khi vẫn còn consumer hợp lệ.
+When a consumer no longer needs the service, the platform sends an unbind request. The broker revokes the binding's credentials and updates the binding state. When the service instance is no longer used, the platform sends a deprovision request so the broker releases the resource. The broker should check remaining bindings according to policy and API contract, avoiding deleting an instance while valid consumers still exist.
 
-Thứ tự thông thường là thu hồi các binding cần thiết trước, sau đó mới deprovision instance. Hai thao tác này phải được ghi nhận độc lập để có thể retry và kiểm tra lịch sử. Việc xóa tài nguyên ở nhà cung cấp và việc cập nhật metadata trong broker không phải một transaction phân tán duy nhất; cần thiết kế xử lý lỗi và đối soát cho khoảng thời gian giữa hai bước.
+The standard order is to revoke required bindings first, then deprovision the instance. These two operations must be recorded independently so they can be retried and audited. Deleting resources at the provider and updating metadata in the broker do not form a single distributed transaction; error handling and reconciliation must be designed for the window between the two steps.
 
-## 5. Quản lý trạng thái và xử lý bất đồng bộ
+## 5. State Management and Asynchronous Processing
 
-Tách request API khỏi công việc dài giúp broker phản hồi nhanh và chịu được các thao tác kéo dài. Tuy nhiên, điều đó đòi hỏi trạng thái operation phải được lưu bền vững, thay vì chỉ nằm trong bộ nhớ của một request hoặc một thread.
+Decoupling API requests from long-running work helps the broker respond quickly and tolerate lengthy operations. However, this requires operation state to be persisted rather than living only in the memory of a request or thread.
 
-Có thể quản lý trạng thái nội bộ theo các bước sau:
+Internal state can be managed along the following transitions:
 
 ~~~mermaid
 stateDiagram-v2
@@ -185,80 +185,80 @@ stateDiagram-v2
     FAILED --> [*]
 ~~~
 
-Đây là trạng thái nội bộ minh họa. Khi trả về nền tảng, broker ánh xạ chúng sang trạng thái operation theo OSB API. Ví dụ **ACCEPTED**, **IN_PROGRESS** và **RETRYING** có thể được trả là **in progress**; **SUCCEEDED** trả là **succeeded**; **FAILED** trả là **failed**.
+These are illustrative internal states. When responding to the platform, the broker maps them to OSB API operation states. For example, **ACCEPTED**, **IN_PROGRESS**, and **RETRYING** can be returned as **in progress**; **SUCCEEDED** as **succeeded**; and **FAILED** as **failed**.
 
-Một bản ghi operation nên có tối thiểu:
+An operation record should contain at minimum:
 
-- operation ID và khóa định danh yêu cầu;
-- service instance ID hoặc binding ID liên quan;
-- loại thao tác: provision, update, deprovision hoặc thao tác binding;
-- trạng thái hiện tại, thời điểm bắt đầu và kết thúc;
-- số lần thử và thời điểm retry tiếp theo;
-- correlation ID để liên kết log, trace và yêu cầu từ nền tảng;
-- mã lỗi cùng thông điệp đã được làm sạch để phục vụ chẩn đoán.
+- operation ID and request identifier key;
+- related service instance ID or binding ID;
+- operation type: provision, update, deprovision, or binding operation;
+- current state, start timestamp, and end timestamp;
+- attempt count and next retry timestamp;
+- correlation ID to link logs, traces, and platform requests;
+- error code along with a sanitized message for diagnostics.
 
-Không lưu password, token hoặc toàn bộ payload nhạy cảm trong trường lỗi hay log. Khi operation thất bại, thông tin trả cho nền tảng cần đủ để nhận biết và xử lý lỗi nhưng không tiết lộ bí mật nội bộ của nhà cung cấp.
+Do not store passwords, tokens, or full sensitive payloads in error fields or logs. When an operation fails, information returned to the platform must be sufficient to recognize and handle the error without exposing internal provider secrets.
 
-Worker đọc công việc từ queue, gọi provider adapter rồi cập nhật operation store. Nếu broker khởi động lại, worker khác có thể tiếp tục các công việc còn tồn tại. Vì vậy, việc nhận message cần có cơ chế xác nhận, retry và chống xử lý lặp. Một message có thể được giao lại sau timeout; hệ thống phải giả định điều đó sẽ xảy ra.
+A worker reads jobs from the queue, calls the provider adapter, and then updates the operation store. If the broker restarts, another worker can resume remaining jobs. Therefore, message consumption needs acknowledgment, retry, and duplicate-processing prevention mechanisms. A message may be redelivered after a timeout; the system must assume that will happen.
 
-Không phải mọi thao tác đều cần bất đồng bộ. Đọc catalog hoặc tạo một binding hoàn tất nhanh có thể xử lý đồng bộ. Provision hoặc deprovision có thể cần worker nếu phải chờ hạ tầng. Quyết định dựa trên thời gian thực tế, giới hạn của nền tảng và khả năng của provider adapter; không nên biến tất cả request thành job nền nếu điều đó làm tăng độ phức tạp mà không đem lại lợi ích.
+Not every operation needs to be asynchronous. Fetching the catalog or creating a fast-completing binding can be handled synchronously. Provisioning or deprovisioning may need a worker if waiting on infrastructure. Decisions should be based on actual duration, platform limits, and provider adapter capabilities; do not turn every request into a background job if doing so adds complexity without benefit.
 
-## 6. Idempotency và tính nhất quán
+## 6. Idempotency and Consistency
 
-Nền tảng có thể gửi lại request khi timeout, mất kết nối hoặc không nhận được response dù broker đã xử lý xong. Nếu broker coi mỗi lần nhận request là một thao tác hoàn toàn mới, retry có thể tạo hai database, hai credential hoặc hai tài nguyên tính phí.
+The platform may resend requests upon timeout, connection loss, or failure to receive a response even after the broker has finished processing. If the broker treats every incoming request as a brand-new operation, retries can create two databases, two credentials, or two billable resources.
 
-OSB API cung cấp các định danh như service instance ID và binding ID. Broker nên dùng chúng làm khóa nghiệp vụ ổn định, kết hợp với kiểm tra nội dung yêu cầu:
+The OSB API provides identifiers such as service instance ID and binding ID. The broker should use them as stable business keys combined with request content verification:
 
-- Với cùng instance ID và cùng service/plan, yêu cầu provision lặp lại phải trả về kết quả hoặc operation đã tồn tại theo quy tắc idempotency của broker.
-- Nếu instance ID đã gắn với service hoặc plan khác, broker phải phát hiện xung đột thay vì âm thầm thay đổi tài nguyên.
-- Với cùng binding ID, broker không được tạo thêm credential mới ở mỗi lần retry.
-- Update cần kiểm tra phiên bản hoặc trạng thái hiện tại để hai yêu cầu đồng thời không ghi đè lẫn nhau.
-- Deprovision lặp lại cần xử lý trạng thái đã xóa theo hợp đồng OSB và chính sách của broker.
+- With the same instance ID and the same service/plan, repeated provision requests must return the existing result or operation according to the broker's idempotency rules.
+- If the instance ID is already associated with a different service or plan, the broker must detect a conflict rather than silently altering the resource.
+- With the same binding ID, the broker must not generate new credentials on every retry.
+- Update must check the current version or state so two concurrent requests do not overwrite each other.
+- Repeated deprovision must handle the already-deleted state per the OSB contract and broker policy.
 
-Một cách triển khai là lưu khóa idempotency, loại thao tác, định danh tài nguyên và hash của các tham số có ý nghĩa. Ràng buộc unique trong database giúp chặn hai request đồng thời cùng tạo một bản ghi. Khi request đến lần nữa, broker tra cứu bản ghi cũ và trả về trạng thái phù hợp.
+One implementation approach is storing the idempotency key, operation type, resource identifier, and a hash of meaningful parameters. A unique constraint in the database prevents two concurrent requests from creating duplicate records. When the request arrives again, the broker looks up the previous record and returns the appropriate status.
 
-Idempotency ở tầng broker chưa đủ nếu provider adapter tạo tài nguyên bằng một API không idempotent. Adapter cần truyền idempotency key hoặc một tên tài nguyên xác định đến nhà cung cấp nếu có thể. Nếu nhà cung cấp không hỗ trợ, adapter cần có bước tra cứu trước khi tạo và cơ chế đối soát để phát hiện tài nguyên đã tạo nhưng broker chưa kịp ghi nhận.
+Idempotency at the broker layer is not enough if the provider adapter creates resources via a non-idempotent API. The adapter needs to pass an idempotency key or a deterministic resource name to the provider whenever possible. If the provider does not support this, the adapter needs a lookup step before creation and a reconciliation mechanism to detect resources that were created before the broker recorded them.
 
-Không nên giữ một transaction database mở trong suốt thời gian gọi API hạ tầng. Thay vào đó, broker có thể dùng transaction ngắn để lưu operation cùng sự kiện outbox; worker đọc sự kiện rồi gọi provider. Kết quả từ provider được ghi vào transaction khác. Cách làm này giảm thời gian khóa dữ liệu và tránh tình huống database rollback trong khi thao tác bên ngoài đã thành công.
+Do not hold a database transaction open for the entire duration of calling an infrastructure API. Instead, the broker can use a short transaction to save the operation together with an outbox event; the worker reads the event and calls the provider. The provider result is written in another transaction. This reduces lock duration and avoids rolling back the database while the external operation has already succeeded.
 
-Một số thao tác gồm nhiều bước, ví dụ tạo database, cấu hình user, gắn firewall rule và ghi endpoint. Đây là quy trình kiểu saga: mỗi bước có trạng thái và có thể có hành động bù trừ. Nếu bước sau thất bại, broker quyết định retry, chạy compensation hoặc đánh dấu tài nguyên cần can thiệp. Không thể giả định một transaction ACID duy nhất bao phủ cả database của broker lẫn API của nhà cung cấp.
+Some operations consist of multiple steps, such as creating a database, configuring a user, attaching a firewall rule, and recording an endpoint. This is a saga-style workflow: each step has a state and may have a compensating action. If a later step fails, the broker decides whether to retry, run compensation, or flag the resource for manual intervention. One cannot assume a single ACID transaction spans both the broker's database and the provider's API.
 
-Ngoài luồng xử lý chính, nên có tác vụ reconciliation định kỳ để so sánh trạng thái broker với trạng thái tài nguyên thực tế. Tác vụ này giúp phát hiện tài nguyên mồ côi, operation bị kẹt, credential chưa được thu hồi hoặc trạng thái cập nhật không đồng nhất. Reconciliation cần có giới hạn tốc độ và quy tắc an toàn để không tự ý xóa tài nguyên hợp lệ.
+Beyond the main processing flow, a periodic reconciliation job should compare broker state with actual resource state. This job helps detect orphaned resources, stuck operations, unrevoked credentials, or inconsistent update states. Reconciliation needs rate limits and safety rules so it never arbitrarily deletes valid resources.
 
-## 7. Bảo mật tại ranh giới giữa hai luồng
+## 7. Security at the Boundary Between the Two Flows
 
-Broker thường có quyền quản trị cao hơn ứng dụng. Nếu credential quản trị của nhà cung cấp bị lộ, kẻ tấn công có thể tác động đến nhiều instance. Vì vậy, ranh giới control plane cần được bảo vệ chặt:
+A broker typically holds higher administrative privileges than applications. If the provider's administrative credentials are leaked, an attacker could impact many instances. Therefore, the control plane boundary must be tightly secured:
 
-- **Xác thực nền tảng:** chỉ cho phép platform client đã đăng ký gọi OSB API; sử dụng TLS và cơ chế xác thực được triển khai thống nhất, chẳng hạn HTTP Basic Auth qua TLS hoặc cơ chế xác thực bổ sung của môi trường.
-- **Phân quyền theo context:** kiểm tra organization, space, namespace, tenant hoặc phạm vi sở hữu trước khi đọc, cập nhật hay xóa instance và binding.
-- **Tách credential:** credential quản trị của broker không được trả cho ứng dụng. Mỗi binding chỉ nhận credential với quyền và phạm vi cần thiết.
-- **Bảo vệ secret:** mã hóa khi lưu, giới hạn người có quyền đọc, tránh ghi secret vào log, trace, exception hoặc metric label.
-- **Thu hồi có kiểm soát:** unbind phải thu hồi đúng credential của binding; rotation cần có thời gian chuyển tiếp và quy trình cập nhật runtime để tránh làm ứng dụng mất kết nối đột ngột.
-- **Giới hạn mạng:** chỉ mở broker API cho nền tảng hoặc mạng quản trị cần thiết. Endpoint dữ liệu được bảo vệ theo cơ chế riêng của dịch vụ.
-- **Audit:** ghi lại ai yêu cầu thao tác nào, trên instance/binding nào, kết quả và correlation ID; không ghi giá trị bí mật.
+- **Platform authentication:** allow only registered platform clients to call the OSB API; use TLS and a consistently implemented authentication mechanism, such as HTTP Basic Auth over TLS or an additional environment-specific authentication mechanism.
+- **Context-based authorization:** verify organization, space, namespace, tenant, or ownership scope before reading, updating, or deleting instances and bindings.
+- **Credential separation:** the broker's administrative credentials must never be returned to applications. Each binding receives only credentials with the required permissions and scope.
+- **Secret protection:** encrypt at rest, restrict read access, and avoid writing secrets to logs, traces, exceptions, or metric labels.
+- **Controlled revocation:** unbind must revoke the exact credentials of that binding; rotation needs a transition window and runtime update procedure to avoid abruptly disconnecting applications.
+- **Network restriction:** expose the broker API only to the platform or required management networks. Data endpoints are protected by each service's own security mechanisms.
+- **Audit:** log who requested which operation, on which instance/binding, the outcome, and the correlation ID; do not log secret values.
 
-Data plane cũng cần bảo mật độc lập. Ứng dụng nên kết nối qua mạng riêng hoặc kênh mã hóa phù hợp, xác minh chứng thư khi cần và sử dụng credential theo nguyên tắc quyền tối thiểu. Việc broker xác thực thành công một request provision không có nghĩa ứng dụng được phép truy cập mọi dữ liệu trong instance.
+The data plane also needs independent security. Applications should connect over private networks or appropriate encrypted channels, verify certificates when required, and use credentials under the principle of least privilege. The fact that the broker successfully authenticated a provision request does not mean an application should be allowed to access all data inside the instance.
 
-## 8. Áp dụng kiến trúc trong Spring Cloud Service Broker
+## 8. Applying the Architecture in Spring Cloud Service Broker
 
-Spring Cloud Open Service Broker cung cấp lớp tích hợp OSB API với ứng dụng Spring. Nên xem các service của thư viện là lớp adapter ở biên hệ thống: chúng nhận request theo hợp đồng OSB, chuyển đổi sang command nghiệp vụ và trả response tương ứng. Logic cấp phát thật sự nên nằm trong các application service độc lập để có thể kiểm thử và thay provider mà không phải thay đổi giao diện API.
+Spring Cloud Open Service Broker provides an integration layer between the OSB API and Spring applications. The library's services should be treated as an adapter layer at the system boundary: they receive requests per the OSB contract, convert them into business commands, and return corresponding responses. Actual provisioning logic should reside in independent application services so they can be tested and providers swapped without changing the API interface.
 
-Có thể phân chia trách nhiệm theo các nhóm sau:
+Responsibilities can be divided into the following groups:
 
-| Nhóm triển khai | Trách nhiệm |
+| Implementation group | Responsibility |
 |---|---|
-| Catalog service | Đọc catalog offering/plan từ cấu hình hoặc kho metadata và trả về nền tảng |
-| Service instance service | Tiếp nhận provision, update, deprovision, truy vấn instance và last operation |
-| Service instance binding service | Tiếp nhận bind/unbind, tạo và thu hồi credential |
-| Lifecycle coordinator | Điều phối quy tắc nghiệp vụ, trạng thái và idempotency |
-| Operation repository | Lưu trạng thái operation bền vững |
-| Outbox publisher / worker | Đưa công việc vào hàng đợi và thực hiện tác vụ nền |
-| Provider adapter | Gọi API quản lý tài nguyên của nhà cung cấp |
-| Secret adapter | Lưu hoặc truy xuất bí mật theo chính sách bảo mật |
+| Catalog service | Read catalog offerings/plans from configuration or metadata store and return them to the platform |
+| Service instance service | Handle provision, update, deprovision, instance retrieval, and last operation |
+| Service instance binding service | Handle bind/unbind, create and revoke credentials |
+| Lifecycle coordinator | Enforce business rules, state transitions, and idempotency |
+| Operation repository | Persist operation state durably |
+| Outbox publisher / worker | Enqueue jobs and execute background tasks |
+| Provider adapter | Call the provider's resource management API |
+| Secret adapter | Store or retrieve secrets according to security policy |
 
-Các service tích hợp thường gặp của thư viện gồm **CatalogService**, **ServiceInstanceService** và **ServiceInstanceBindingService**. Tên và chữ ký phương thức cụ thể cần theo phiên bản Spring Cloud Open Service Broker mà dự án sử dụng. Điều quan trọng ở cấp kiến trúc là không nhồi toàn bộ thao tác hạ tầng vào lớp xử lý HTTP; lớp tích hợp chỉ nên điều phối đến use case tương ứng.
+Commonly used integration services from the library include **CatalogService**, **ServiceInstanceService**, and **ServiceInstanceBindingService**. Exact method names and signatures must follow the version of Spring Cloud Open Service Broker used by the project. What matters architecturally is avoiding cramming all infrastructure operations into the HTTP handling layer; the integration layer should simply delegate to the corresponding use cases.
 
-Ví dụ, provider adapter có thể được định nghĩa bằng một hợp đồng nội bộ như sau:
+For example, provider adapters can be defined using an internal contract such as:
 
 ~~~java
 public interface ServiceResourceProvisioner {
@@ -276,9 +276,9 @@ public interface BindingCredentialService {
 }
 ~~~
 
-Đây là hợp đồng minh họa cho tầng nghiệp vụ, không phải interface của OSB API. Mỗi nhà cung cấp có thể có một implementation riêng. Lifecycle coordinator làm việc với hợp đồng này để không phụ thuộc trực tiếp vào SDK hoặc HTTP client của nhà cung cấp.
+This is an illustrative contract for the business layer, not an OSB API interface. Each provider can have its own implementation. The lifecycle coordinator works against this contract so it does not depend directly on a specific provider's SDK or HTTP client.
 
-Với thao tác dài, coordinator nên ghi nhận operation trước khi worker thực hiện tác vụ bên ngoài. Ví dụ dưới đây mô tả ý tưởng transaction ngắn giữa operation và outbox:
+For long-running operations, the coordinator should record the operation before the worker performs external work. The example below illustrates the idea of a short transaction between the operation and the outbox:
 
 ~~~java
 @Transactional
@@ -296,56 +296,56 @@ public Operation acceptProvision(ProvisionCommand command) {
 }
 ~~~
 
-Worker đọc sự kiện **ProvisionRequested**, gọi **ServiceResourceProvisioner**, sau đó cập nhật trạng thái operation. Trong triển khai thực tế, cần bảo đảm việc tạo operation và outbox có ràng buộc duy nhất phù hợp; worker phải xử lý message giao lặp; lỗi phải được phân loại thành lỗi có thể retry hoặc lỗi kết thúc. Không để request thread giữ kết nối HTTP trong lúc chờ một thao tác hạ tầng kéo dài.
+The worker reads the **ProvisionRequested** event, invokes **ServiceResourceProvisioner**, and then updates the operation status. In a real implementation, ensure operation and outbox creation have appropriate unique constraints; the worker must handle redelivered messages; and errors must be classified into retryable or terminal errors. Do not let a request thread hold an HTTP connection while waiting on a long-running infrastructure operation.
 
-Có thể dùng Spring transaction cho phần ghi metadata nội bộ, Spring scheduling hoặc một hệ thống message broker cho worker, và adapter riêng cho kho secret. Việc chọn công nghệ queue, database hay secret manager phụ thuộc môi trường triển khai. Dù chọn công nghệ nào, operation store phải tồn tại độc lập với vòng đời của process broker để trạng thái không biến mất khi ứng dụng Spring khởi động lại.
+You can use Spring transactions for writing internal metadata, Spring scheduling or a message broker for workers, and a dedicated adapter for the secret store. Choosing the queue, database, or secret manager technology depends on the deployment environment. Regardless of the technology chosen, the operation store must exist independently of the broker process lifecycle so state does not vanish when the Spring application restarts.
 
-## 9. Tích hợp Cloud Foundry và Kubernetes
+## 9. Cloud Foundry and Kubernetes Integration
 
 ### 9.1. Cloud Foundry
 
-Cloud Foundry sử dụng broker đã đăng ký để hiển thị service offering và plan. Khi người dùng tạo service instance hoặc bind instance vào ứng dụng, nền tảng gọi OSB API. Broker cấp phát tài nguyên và trả binding credentials; Cloud Foundry cung cấp thông tin binding cho ứng dụng thông qua môi trường runtime, thường là **VCAP_SERVICES**.
+Cloud Foundry uses a registered broker to display service offerings and plans. When a user creates a service instance or binds an instance to an application, the platform calls the OSB API. The broker provisions the resource and returns binding credentials; Cloud Foundry supplies binding details to the application via its runtime environment, typically **VCAP_SERVICES**.
 
-Ứng dụng dùng thông tin đó để kết nối đến dịch vụ. Các request nghiệp vụ đi trực tiếp đến endpoint, không qua Cloud Foundry broker. Broker chỉ được gọi lại khi cần thao tác quản lý như update, unbind hoặc deprovision.
+The application uses those details to connect to the service. Business requests go directly to the endpoint, not through the Cloud Foundry broker. The broker is only called again when management operations such as update, unbind, or deprovision are needed.
 
 ### 9.2. Kubernetes
 
-Trong Kubernetes, một controller, operator hoặc thành phần tích hợp OSB API có thể theo dõi tài nguyên khai báo và chuyển thay đổi thành yêu cầu đến broker. Sau khi nhận binding, thành phần tích hợp có thể lưu thông tin kết nối trong Kubernetes Secret và đưa tham chiếu Secret vào Pod hoặc workload.
+In Kubernetes, a controller, operator, or OSB API integration component can watch declarative resources and translate changes into requests to the broker. After receiving a binding, the integration component can store connection details in a Kubernetes Secret and inject a Secret reference into a Pod or workload.
 
-Cần xác định rõ thành phần nào chịu trách nhiệm đồng bộ trạng thái giữa Custom Resource, broker và Secret. Nếu controller bị khởi động lại giữa một thao tác, nó phải có thể đọc lại trạng thái và tiếp tục reconcile. Không nên dựa vào trạng thái tạm trong bộ nhớ của controller hoặc broker.
+It must be clearly defined which component is responsible for synchronizing state between the Custom Resource, the broker, and the Secret. If the controller restarts mid-operation, it must be able to read the state again and continue reconciling. Do not rely on ephemeral in-memory state in the controller or broker.
 
-Cả Cloud Foundry và Kubernetes đều có context riêng. Nên chuẩn hóa context thành một mô hình tenant/consumer nội bộ trước khi chuyển vào logic nghiệp vụ. Các adapter nền tảng chịu trách nhiệm chuyển đổi cấu trúc riêng; lifecycle coordinator không nên phụ thuộc trực tiếp vào tên biến môi trường của Cloud Foundry hay cấu trúc object Kubernetes.
+Both Cloud Foundry and Kubernetes have their own contexts. Context should be normalized into an internal tenant/consumer model before passing into business logic. Platform adapters are responsible for translating platform-specific structures; the lifecycle coordinator should not depend directly on Cloud Foundry environment variable names or Kubernetes object structures.
 
-## 10. Các quyết định thiết kế cần giữ nhất quán
+## 10. Design Decisions to Keep Consistent
 
-| Quyết định | Cách thực hiện nên chọn | Vấn đề cần tránh |
+| Decision | Recommended approach | Pitfall to avoid |
 |---|---|---|
-| Ranh giới lưu lượng | Broker xử lý yêu cầu quản lý; ứng dụng kết nối endpoint dịch vụ | Chuyển toàn bộ lưu lượng ứng dụng qua broker API |
-| Ranh giới nghiệp vụ | OSB adapter gọi lifecycle/binding coordinator | Đặt logic provider và xử lý retry trong controller/API handler |
-| Tác vụ dài | Lưu operation, phát sự kiện và xử lý bằng worker | Giữ request HTTP mở trong thời gian dài |
-| Trạng thái | Lưu bền vững instance, binding và operation | Chỉ lưu trạng thái trong memory |
-| Retry | Dùng instance ID, binding ID và idempotency key ổn định | Mỗi retry lại tạo tài nguyên hoặc credential mới |
-| Tính nhất quán | Transaction ngắn, outbox, compensation và reconciliation | Giả định transaction database bao phủ cả nhà cung cấp |
-| Bí mật | Tách credential quản trị khỏi credential binding | Dùng chung credential quản trị cho mọi ứng dụng |
-| Mở rộng nhà cung cấp | Dùng provider adapter theo hợp đồng nội bộ | Để domain service phụ thuộc SDK của một nhà cung cấp |
-| Tích hợp nền tảng | Chuẩn hóa context qua platform adapter | Đưa cấu trúc Cloud Foundry/Kubernetes vào mọi lớp nghiệp vụ |
+| Traffic boundary | Broker handles management requests; apps connect to service endpoints | Routing all application traffic through the broker API |
+| Business boundary | OSB adapter invokes lifecycle/binding coordinator | Placing provider logic and retry handling in controllers/API handlers |
+| Long-running tasks | Persist operation, emit event, and process via worker | Keeping HTTP requests open for long durations |
+| State | Durably persist instances, bindings, and operations | Storing state only in memory |
+| Retries | Use stable instance IDs, binding IDs, and idempotency keys | Creating new resources or credentials on every retry |
+| Consistency | Short transactions, outbox, compensation, and reconciliation | Assuming a database transaction spans the provider |
+| Secrets | Separate admin credentials from binding credentials | Sharing admin credentials across all applications |
+| Provider extensibility | Use provider adapters via internal contracts | Letting domain services depend on a single provider's SDK |
+| Platform integration | Normalize context through platform adapters | Spreading Cloud Foundry/Kubernetes structures across all business layers |
 
-Một ngoại lệ có thể xuất hiện khi sản phẩm cung cấp chức năng proxy, gateway hoặc route service. Khi đó, proxy là một phần được thiết kế có chủ đích của data plane, với endpoint, xác thực, giám sát và năng lực mở rộng riêng. Nó không làm thay đổi vai trò cơ bản của OSB broker trong control plane.
+An exception can occur when a product intentionally provides a proxy, gateway, or route service feature. In that case, the proxy is an intentionally designed component of the data plane with its own endpoints, authentication, monitoring, and scaling capacity. It does not change the fundamental role of the OSB broker in the control plane.
 
-## 11. Kiểm tra kiến trúc trước khi triển khai
+## 11. Pre-Deployment Architecture Checklist
 
-Trước khi đưa broker vào môi trường thật, cần kiểm tra các câu hỏi sau:
+Before deploying the broker to production, verify the following questions:
 
-- Ứng dụng có thể tiếp tục kết nối đến dịch vụ khi broker tạm thời không sẵn sàng hay không?
-- Broker có lưu trạng thái instance, binding và operation đủ bền vững để phục hồi sau restart hay không?
-- Request provision lặp lại với cùng instance ID có tạo thêm tài nguyên không?
-- Request bind lặp lại với cùng binding ID có tạo thêm credential không?
-- Operation bất đồng bộ có thể được truy vấn đến trạng thái kết thúc qua last operation hay không?
-- Worker có thể retry an toàn khi nhà cung cấp đã thực hiện thao tác nhưng broker chưa nhận được response hay không?
-- Unbind có thu hồi đúng credential và giữ nguyên quyền truy cập của binding khác hay không?
-- Deprovision có xử lý rõ ràng các binding còn tồn tại và tài nguyên chưa giải phóng hay không?
-- Credential quản trị và credential ứng dụng có được tách biệt, mã hóa và giới hạn quyền truy cập hay không?
-- Cloud Foundry hoặc Kubernetes có thể đồng bộ binding vào runtime/Secret và phục hồi sau khi controller khởi động lại hay không?
-- Log, trace và audit có correlation ID nhưng không chứa password, token hoặc dữ liệu nhạy cảm hay không?
+- Can applications continue connecting to the service when the broker is temporarily unavailable?
+- Does the broker store instance, binding, and operation state durably enough to recover after restarts?
+- Does a repeated provision request with the same instance ID avoid creating extra resources?
+- Does a repeated bind request with the same binding ID avoid creating extra credentials?
+- Can asynchronous operations be polled to a terminal state via last operation?
+- Can workers retry safely when the provider has executed the operation but the broker did not receive the response?
+- Does unbind revoke the exact credentials while preserving access for other bindings?
+- Does deprovision clearly handle remaining bindings and unreleased resources?
+- Are administrative credentials and application credentials separated, encrypted, and access-restricted?
+- Can Cloud Foundry or Kubernetes synchronize bindings into runtime/Secrets and recover after a controller restart?
+- Do logs, traces, and audits include correlation IDs without containing passwords, tokens, or sensitive data?
 
-Khi các ranh giới này được xác định rõ, service broker có thể đảm nhiệm việc cung cấp dịch vụ theo một API thống nhất, theo dõi được vòng đời và tích hợp với nhiều nền tảng. Ứng dụng vẫn sử dụng dịch vụ qua endpoint chuyên dụng với giao thức phù hợp, trong khi broker tập trung vào catalog, cấp phát, binding, cập nhật, thu hồi và trạng thái operation.
+When these boundaries are clearly defined, the service broker can take responsibility for provisioning services under a unified API, tracking lifecycles, and integrating with multiple platforms. Applications continue using services via dedicated endpoints with appropriate protocols, while the broker focuses on catalog, provisioning, binding, updating, reclaiming, and operation status.

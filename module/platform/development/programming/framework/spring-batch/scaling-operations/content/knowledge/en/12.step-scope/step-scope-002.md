@@ -1,25 +1,25 @@
-# Bean stateful theo từng StepExecution với Spring Batch Step Scope
+# Stateful Beans per StepExecution with Spring Batch Step Scope
 
-Một `ItemReader` thường giữ vị trí đọc hiện tại; `ItemWriter` có thể giữ bộ đệm, tên tệp đầu ra hoặc trạng thái tài nguyên đang mở. Nếu đưa các thành phần này vào Spring singleton và cho nhiều lần chạy Job dùng chung, một lần chạy có thể thay đổi trạng thái của lần chạy khác. **`@StepScope` giúp tạo một đối tượng bean mục tiêu riêng cho mỗi `StepExecution`**, đồng thời hỗ trợ lấy JobParameters, Job ExecutionContext và Step ExecutionContext ngay lúc Step thực sự chạy.
+An `ItemReader` typically maintains the current read position; an `ItemWriter` may hold an open buffer, output file name, or open resource state. If you register these components as Spring singletons and share them across multiple Job runs, one run can mutate the state of another. **`@StepScope` creates a dedicated target bean instance for each `StepExecution`**, while also supporting late retrieval of JobParameters, Job ExecutionContext, and Step ExecutionContext right when the Step actually executes.
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, cơ chế này rất quan trọng khi một Job xử lý dữ liệu lớn bằng parallel steps và partitioning: các StepExecution cần trạng thái riêng, ranh giới phục hồi rõ ràng và không được vô tình dùng chung con trỏ đọc hoặc đường dẫn xuất dữ liệu. Nhưng cần nhớ ngay từ đầu: **một bean riêng theo StepExecution không có nghĩa là một bean riêng cho mỗi thread**, và **trạng thái trường Java của bean không tự được lưu để restart**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, this mechanism is critical when a Job processes large volumes of data via parallel steps and partitioning: StepExecutions need isolated state, clear recovery boundaries, and must never accidentally share read cursors or output paths. However, remember from the start: **a dedicated bean per StepExecution does not mean a dedicated bean per thread**, and **Java field state on the bean is not automatically persisted for restart**.
 
-Bài học đi từ vòng đời của Step Scope đến cấu hình Java, checkpoint, phân vùng, thread safety và cách kiểm tra.
+This lesson walks through the Step Scope lifecycle, Java configuration, checkpointing, partitioning, thread safety, and testing.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích phạm vi của `@StepScope` và phân biệt nó với singleton, prototype và `@JobScope`.
-2. Phân biệt `Step` (cấu hình), `StepExecution` (một lần thực thi) và trạng thái thực thi của bean.
-3. Tạo `ItemReader` stateful theo từng StepExecution, lấy tham số chạy bằng `@Value` và Spring Expression Language (SpEL).
-4. Giải thích cách proxy của Step Scope và `ItemStream.open/update/close` kết hợp với `ExecutionContext` khi checkpoint và restart.
-5. Dùng Step Scope trong partitioning hoặc các Flow song song mà không nhầm lẫn về khả năng thread-safe.
-6. Nhận diện lỗi do tên context, phạm vi tài nguyên, chia sẻ bean và vòng đời kiểm thử.
+1. Explain the scope of `@StepScope` and distinguish it from singleton, prototype, and `@JobScope`.
+2. Distinguish between `Step` (configuration), `StepExecution` (a single execution), and the runtime state of a bean.
+3. Create a stateful `ItemReader` per StepExecution that retrieves runtime parameters using `@Value` and Spring Expression Language (SpEL).
+4. Explain how Step Scope proxies and `ItemStream.open/update/close` work together with `ExecutionContext` during checkpointing and restarts.
+5. Use Step Scope in partitioning or parallel Flows without misconceptions regarding thread safety.
+6. Identify bugs caused by context naming, resource scoping, bean sharing, and testing lifecycles.
 
-## 2. Vì sao singleton không phù hợp cho nhiều thành phần stateful?
+## 2. Why Singletons Are Unsuitable for Many Stateful Components
 
-Giả sử `readOrdersStep` cần đọc file CSV và đang giữ offset hiện tại. Nếu trạng thái mutable được khai báo mặc định là singleton:
+Suppose `readOrdersStep` needs to read a CSV file and holds the current offset. If mutable state is declared as a default singleton:
 
 ```java
 public static class MutableCursorState {
@@ -32,68 +32,68 @@ public static class MutableCursorState {
 
 @Bean
 public MutableCursorState sharedCursorState() {
-    return new MutableCursorState(); // Singleton theo mặc định.
+    return new MutableCursorState(); // Singleton by default.
 }
 ```
 
-Ví dụ trên minh họa một bean giữ cursor nhưng không tách phạm vi; phương thức `nextOffset()` cũng không thread-safe. Khi bean được khai báo singleton, một instance có thể bị nhiều lần thực thi cùng Step cùng truy cập. Điều đó đặc biệt rủi ro nếu nhiều JobExecution, nhiều partition hoặc Flow khác nhau dùng lại reader có trạng thái tương tự.
+The example above illustrates a bean holding a cursor without scope isolation; the `nextOffset()` method is also not thread-safe. When the bean is declared as a singleton, a single instance can be accessed simultaneously by multiple executions of the same Step. This is especially risky if multiple JobExecutions, multiple partitions, or different Flows reuse a similarly stateful reader.
 
-Các trường hợp không mong muốn:
+Unwanted scenarios include:
 
-- **Chạy hai JobExecution đồng thời:** một reader cùng lưu con trỏ, file hiện tại hoặc tài nguyên mở cho cả hai lần chạy.
-- **Chạy partition:** mỗi partition cần dải dữ liệu riêng, nhưng một instance nhận cấu hình của partition này rồi bị partition kia dùng chung.
-- **Restart:** một StepExecution mới có thể sử dụng bean vẫn mang trạng thái trong bộ nhớ của lần chạy khác; không có gì bảo đảm đối tượng đã reset đúng.
-- **Late binding:** đọc tham số Job ở lúc Spring tạo singleton có thể xảy ra trước khi JobExecution/StepExecution tồn tại.
+- **Running two JobExecutions concurrently:** a single reader stores the cursor, current file, or open resource for both runs.
+- **Running partitions:** each partition needs its own data range, yet one instance receives configuration for one partition and ends up shared by another.
+- **Restart:** a new StepExecution might use a bean that still holds in-memory state from a previous run; there is no guarantee the object has been properly reset.
+- **Late binding:** reading Job parameters when Spring constructs singletons may happen before any JobExecution/StepExecution exists.
 
-Giải pháp thông thường là khai báo reader hoặc writer stateful bằng `@StepScope`, rồi thiết kế checkpoint thông qua `ItemStream` và Step ExecutionContext.
+The standard solution is to declare stateful readers or writers with `@StepScope`, and then design checkpointing via `ItemStream` and Step ExecutionContext.
 
-## 3. Step, StepExecution và Step Scope
+## 3. Step, StepExecution, and Step Scope
 
-Ba khái niệm sau không thể thay thế cho nhau:
+The following three concepts are not interchangeable:
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| `Step` | Định nghĩa công việc, thường là bean cấu hình được dùng lại | `importOrdersStep` |
-| `StepExecution` | Một lần thực thi Step cụ thể trong một `JobExecution`; có trạng thái, counter và context riêng | Lần chạy đầu `importOrdersStep` thất bại, lần restart có StepExecution khác |
-| **Step-scoped target bean** | Instance bean được tạo cho phạm vi **một StepExecution đang hoạt động** | Reader xử lý riêng file hoặc range của StepExecution đó |
+| `Step` | Work definition, typically a reused configuration bean | `importOrdersStep` |
+| `StepExecution` | A concrete Step execution inside a `JobExecution`; has its own status, counters, and context | First run of `importOrdersStep` fails; restart gets a new StepExecution |
+| **Step-scoped target bean** | Bean instance created for the scope of **an active StepExecution** | Reader handling the specific file or range of that StepExecution |
 
-Với `@StepScope`, Spring đăng ký một **scoped proxy** cho bean. Những Step/Job được cấu hình lúc ứng dụng khởi động có thể giữ tham chiếu đến proxy, còn bean **mục tiêu** được khởi tạo khi Step thực sự chạy và Step Scope đang hoạt động.
+With `@StepScope`, Spring registers a **scoped proxy** for the bean. Steps and Jobs configured at application startup can hold a reference to the proxy, while the **target** bean is instantiated only when the Step actually runs and Step Scope is active.
 
 ```mermaid
 flowchart TB
-    APP["Ứng dụng khởi động"] --> PROXY["Scoped proxy của customerReader"]
+    APP["Application startup"] --> PROXY["Scoped proxy for customerReader"]
     PROXY --> A["StepExecution A"]
     PROXY --> B["StepExecution B"]
-    A --> RA["Reader target A: offset riêng"]
-    B --> RB["Reader target B: offset riêng"]
+    A --> RA["Reader target A: dedicated offset"]
+    B --> RB["Reader target B: dedicated offset"]
     RA --> EA["Step ExecutionContext A"]
     RB --> EB["Step ExecutionContext B"]
 ```
 
-**Điều cần hiểu:** proxy là điểm tham chiếu được cấu hình và có thể được dùng lại; khi gọi bean trong Step Scope đang hoạt động, proxy tìm target tương ứng với **StepExecution hiện tại**. Vì thế nhìn qua injection bạn có thể thấy một proxy, nhưng các lần thực thi Step lại làm việc với các target khác nhau.
+**Key point:** the proxy is a configured reference point that can be reused; when invoking the bean within an active Step Scope, the proxy resolves the target corresponding to the **current StepExecution**. Therefore, through injection you appear to see one proxy, yet different Step executions operate on separate target instances.
 
-### 3.1. So sánh các scope
+### 3.1. Comparing Scopes
 
-| Scope | Thời điểm/vùng tồn tại của target | Hợp với thành phần nào? | Giới hạn cần nhớ |
+| Scope | Target lifetime / boundary | Best suited for | Limitations to remember |
 | --- | --- | --- | --- |
-| Singleton (mặc định) | Một instance trong ApplicationContext | Service không trạng thái, mapper dùng chung an toàn | State mutable có thể bị nhiều execution dùng chung |
-| Prototype | Thường tạo mới mỗi lần container được yêu cầu lấy bean | Đối tượng dùng ngắn hạn, được quản lý rõ lifecycle | Không tự có ngữ cảnh Step, không tự thay target theo mỗi StepExecution khi inject một lần vào singleton |
-| **`@StepScope`** | Một target trên mỗi StepExecution đang hoạt động | Reader/writer stateful, tasklet cần JobParameters và Step context | Không tự thread-safe; state trong RAM không tự checkpoint |
-| `@JobScope` | Một target cho mỗi JobExecution | Trạng thái cấp Job, thành phần được late bind theo Job | Không phù hợp để tùy tiện dùng trong các worker thread mà framework không kiểm soát |
+| Singleton (default) | One instance in ApplicationContext | Stateless services, mappers safe to share | Mutable state can be shared across multiple executions |
+| Prototype | Typically creates a new instance each time the bean is requested from the container | Short-lived objects with explicitly managed lifecycles | Does not automatically carry Step context or switch targets per StepExecution when injected once into a singleton |
+| **`@StepScope`** | One target per active StepExecution | Stateful readers/writers, tasklets needing JobParameters and Step context | Not automatically thread-safe; in-memory state does not auto-checkpoint |
+| `@JobScope` | One target per JobExecution | Job-level state, components late-bound at the Job level | Unsuitable for arbitrary use across worker threads not managed by the framework |
 
-**Scope được xác định theo execution, không theo tên Step.** Cùng tên `importOrdersStep` nhưng ở hai JobExecution khác nhau có hai StepExecution khác nhau, vì vậy các target Step Scope cũng khác nhau. Khi restart đúng JobInstance, Step được thực thi lại thường có StepExecution mới.
+**Scope is determined per execution, not by Step name.** The same `importOrdersStep` name across two different JobExecutions produces two distinct StepExecutions, and thus distinct Step Scope targets. When restarting the same JobInstance, the re-executed Step normally receives a new StepExecution.
 
-### 3.2. Có phải mọi bean trong Step đều cần `@StepScope`?
+### 3.2. Should Every Bean in a Step Use `@StepScope`?
 
-Không. Một `ItemProcessor` thuần hàm, một `DataSource` được quản lý tốt hoặc service stateless có thể là singleton để tái sử dụng. Chỉ thêm Step Scope khi thực sự cần **trạng thái riêng theo StepExecution** hoặc **late binding** theo tham số/context của Step.
+No. A pure `ItemProcessor`, a properly managed `DataSource`, or a stateless service can remain a singleton for reuse. Only add Step Scope when you genuinely need **state isolated per StepExecution** or **late binding** to Step parameters/context.
 
-Lạm dụng scope làm tăng độ phức tạp kiểm thử và khó theo dõi vòng đời; việc khai báo `@StepScope` cho một service không có state cũng không tự làm Job chạy nhanh hơn.
+Overusing the scope increases testing complexity and makes lifecycle tracking harder; annotating a stateless service with `@StepScope` does not make a Job run any faster.
 
-## 4. Cấu hình stateful reader theo từng StepExecution
+## 4. Configuring a Stateful Reader per StepExecution
 
-Ví dụ sau minh họa một Job đọc CSV khách hàng và ghi vào bảng staging. `FlatFileItemReader` là thành phần giữ vị trí đọc và tài nguyên file nên được cấu hình `@StepScope`; writer ghi DB theo chunk. Ví dụ sử dụng Spring Batch 5.x, Java 17+ và giả định Spring Batch/transaction/database đã được cấu hình.
+The following example illustrates a Job that reads a customer CSV file and writes to a staging table. `FlatFileItemReader` holds the read position and file resource, so it is configured with `@StepScope`; the writer writes to the DB per chunk. The example uses Spring Batch 5.x, Java 17+, and assumes Spring Batch/transactions/database are already configured.
 
-File input minh họa:
+Sample input file:
 
 ```csv
 id,email
@@ -101,7 +101,7 @@ id,email
 102,bob@example.test
 ```
 
-Bảng đích minh họa:
+Sample target table:
 
 ```sql
 CREATE TABLE customer_staging (
@@ -145,7 +145,7 @@ public class ScopedCustomerImportConfig {
 
         if (inputFile == null || inputFile.isBlank()) {
             throw new IllegalArgumentException(
-                    "Cần JobParameter inputFile");
+                    "JobParameter inputFile is required");
         }
 
         return new FlatFileItemReaderBuilder<Customer>()
@@ -201,28 +201,28 @@ public class ScopedCustomerImportConfig {
 }
 ```
 
-**Các điểm quan trọng:**
+**Key points:**
 
-1. `customerReader` được khai báo `@StepScope`; mỗi StepExecution có target reader với cursor riêng.
-2. Biểu thức `@Value("#{jobParameters['inputFile']}")` được đánh giá **khi target được khởi tạo trong Step Scope**, nên lấy đúng tham số của lần thực thi tương ứng.
-3. Bean `Step` chứa proxy của reader; việc cấu hình Job/Step lúc ứng dụng khởi động không cần mở file.
-4. Reader có `.name("customerCsvReader")` để định danh trạng thái của `ItemStream` trong Step ExecutionContext. Tên phải ổn định qua các lần restart và tránh xung đột với stream khác trong cùng Step.
-5. `FlatFileItemReader` hỗ trợ checkpoint bằng `ItemStream`; khi Step đăng ký reader đúng cách và `saveState` được bật (mặc định), framework có thể lưu vị trí đọc theo chu kỳ chunk.
-6. Writer trong ví dụ chỉ dùng state cấu hình cố định và có thể là singleton nếu đáp ứng hợp đồng thread safety. Nếu writer cần đường dẫn file, buffer hoặc tham số riêng của từng StepExecution thì cân nhắc `@StepScope` cho writer.
+1. `customerReader` is declared with `@StepScope`; each StepExecution gets a target reader with its own cursor.
+2. The expression `@Value("#{jobParameters['inputFile']}")` is evaluated **when the target is instantiated in Step Scope**, ensuring it reads the parameter of the corresponding execution.
+3. The `Step` bean holds the reader proxy; configuring the Job/Step at application startup does not require opening the file.
+4. The reader specifies `.name("customerCsvReader")` to identify `ItemStream` state in Step ExecutionContext. The name must remain stable across restarts and avoid colliding with other streams in the same Step.
+5. `FlatFileItemReader` supports checkpointing via `ItemStream`; when the Step registers the reader properly and `saveState` is enabled (the default), the framework can save the read position on each chunk cycle.
+6. The writer in this example uses only fixed configuration state and can be a singleton if it satisfies thread-safety contracts. If the writer needs a file path, buffer, or parameter specific to each StepExecution, consider `@StepScope` for the writer.
 
-**Giới hạn của ví dụ:** bảng `customer_staging` và chính sách chống trùng chưa được thiết kế đầy đủ cho production. Nếu phải xử lý lại bản ghi hoặc ghi ra hệ thống khác transaction của checkpoint, dùng khóa nghiệp vụ duy nhất, upsert/idempotency và đối soát dữ liệu; Step Scope không tự bảo đảm exactly-once.
+**Limitations of the example:** the `customer_staging` table and deduplication policy are not fully hardened for production. If records may be reprocessed or written to a system outside the checkpoint transaction, use unique business keys, upsert/idempotency, and data reconciliation; Step Scope does not guarantee exactly-once delivery on its own.
 
-## 5. Late binding: giá trị chỉ biết khi Step chạy
+## 5. Late Binding: Values Known Only When the Step Runs
 
-Spring Batch hỗ trợ đọc ba nguồn dữ liệu thường gặp qua SpEL trong bean step-scoped:
+Spring Batch supports reading three common data sources via SpEL in step-scoped beans:
 
-| Biểu thức | Đọc từ đâu? | Ví dụ sử dụng |
+| Expression | Where it reads from | Usage example |
 | --- | --- | --- |
-| `#{jobParameters['businessDate']}` | JobParameters của lần chạy | Ngày nghiệp vụ đầu vào |
-| `#{jobExecutionContext['snapshotPath']}` | Context cấp Job | Artifact do Step trước chuẩn bị |
-| `#{stepExecutionContext['minId']}` | Context của StepExecution đang chạy | Ranh giới dữ liệu của một partition |
+| `#{jobParameters['businessDate']}` | JobParameters of the current run | Input business date |
+| `#{jobExecutionContext['snapshotPath']}` | Job-level Context | Artifact prepared by a prior Step |
+| `#{stepExecutionContext['minId']}` | Context of the running StepExecution | Data boundary of a partition |
 
-Bạn có thể dùng nhiều tham số trên cùng một bean:
+You can bind multiple parameters on the same bean:
 
 ```java
 @Bean
@@ -235,25 +235,25 @@ public SomeStatefulReader reader(
 }
 ```
 
-`SomeStatefulReader` ở đây là **lớp giả định để minh họa cách inject**, cần được thay bằng reader thật trong dự án. Không nên gọi trực tiếp phương thức `reader(...)` để tự tạo đối tượng ngoài Spring; như vậy có thể bỏ qua proxy và cơ chế Step Scope.
+`SomeStatefulReader` here is a **hypothetical class to illustrate injection**, and must be replaced with a real reader in a project. Never call the `reader(...)` method directly to construct an object outside Spring; doing so bypasses the proxy and Step Scope mechanism.
 
-**Nếu một key không tồn tại:** giá trị có thể là `null` và khiến cấu hình hỏng khi sử dụng. Hãy kiểm tra đầu vào và báo lỗi có ngữ cảnh. Đừng để reader âm thầm dùng toàn bộ dữ liệu khi thiếu `minId/maxId` hoặc đường dẫn file vì một partition có thể vô tình đọc lại mọi bản ghi.
+**If a key does not exist:** the value can be `null` and break configuration when used. Validate inputs and throw contextual errors. Never let a reader silently process the entire dataset when `minId/maxId` or a file path is missing, as one partition could accidentally re-read every record.
 
-### 5.1. Bật Step Scope như thế nào?
+### 5.1. How Is Step Scope Enabled?
 
-Trong ứng dụng Spring Batch đã cấu hình bằng `@EnableBatchProcessing` hoặc cơ chế Spring Boot phù hợp, scope thường được đăng ký theo cấu hình batch. Không tự khai báo nhiều bean `StepScope` trùng nhau nếu framework đã đăng ký. Khi viết ứng dụng Spring thuần, hãy kiểm tra cơ chế bật scope của phiên bản đang dùng trước khi tạo bean step-scoped.
+In a Spring Batch application configured with `@EnableBatchProcessing` or the appropriate Spring Boot auto-configuration, the scope is usually registered automatically by the batch configuration. Do not declare duplicate `StepScope` beans if the framework has already registered one. When writing plain Spring applications, check how your specific version enables the scope before creating step-scoped beans.
 
-Step Scope là một **scope đặc biệt**, khác với constructor injection của bean singleton thông thường. Nó yêu cầu `StepExecution` đang được framework quản lý khi target được truy cập. Nếu thử lấy target ở lúc khởi động ứng dụng hoặc trong một thread tự tạo không có Step context, bạn có thể gặp lỗi không có scope hoạt động.
+Step Scope is a **special scope**, distinct from regular singleton constructor injection. It requires an active `StepExecution` managed by the framework when the target is accessed. Attempting to retrieve the target at application startup or inside a manually spawned thread without a Step context will result in an error indicating no active scope.
 
-### 5.2. Vì sao nên trả về kiểu triển khai của ItemStream?
+### 5.2. Why Return the Concrete ItemStream Implementation Type?
 
-Khi dùng `@Bean @StepScope` cho reader hoặc writer có `ItemStream`, **chữ ký phương thức bean phải biểu lộ khả năng ItemStream**. Trả về `FlatFileItemReader<Customer>` như ví dụ là an toàn. Trả về giao diện chung `ItemReader<Customer>` có thể làm scoped proxy không lộ giao diện `ItemStream` trong quá trình Spring Batch đăng ký callback `open/update/close`.
+When using `@Bean @StepScope` on a reader or writer that implements `ItemStream`, **the bean method signature must expose the ItemStream capability**. Returning `FlatFileItemReader<Customer>` as shown in the example is safe. Returning the generic `ItemReader<Customer>` interface can prevent the scoped proxy from exposing the `ItemStream` interface when Spring Batch registers `open/update/close` callbacks.
 
-Nếu Step không nhận ra reader như ItemStream, vị trí checkpoint có thể không được lưu/khôi phục đúng. Có thể trả về kiểu triển khai hoặc giao diện `ItemStreamReader<T>`; cũng cần bảo đảm các stream phụ được đăng ký với Step.
+If the Step does not recognize the reader as an ItemStream, checkpoint positions may not be saved or restored properly. You can return either the concrete implementation type or the `ItemStreamReader<T>` interface; also ensure auxiliary streams are registered with the Step.
 
-## 6. Stateful theo StepExecution không đồng nghĩa tự checkpoint
+## 6. Stateful per StepExecution Does Not Mean Auto-Checkpointing
 
-Một bean step-scoped có thể chứa field Java như sau:
+A step-scoped bean can hold Java fields like this:
 
 ```java
 @Component
@@ -271,33 +271,33 @@ public class SimpleCounter {
 }
 ```
 
-Biến `seen` là **trạng thái trong RAM của một target Step Scope**. Khi StepExecution kết thúc hoặc JVM mất tiến trình, trạng thái đó không được Spring Batch tự ghi xuống `JobRepository` chỉ vì class có `@StepScope`.
+The `seen` variable is **in-memory state of one Step Scope target**. When the StepExecution finishes or the JVM dies, Spring Batch does not automatically persist that state to `JobRepository` merely because the class is annotated with `@StepScope`.
 
-Muốn phục hồi trong một Step chunk-oriented, component cần tuân thủ hợp đồng checkpoint:
+To support recovery in a chunk-oriented Step, the component must adhere to the checkpoint contract:
 
 ```mermaid
 flowchart LR
-    A["Step bắt đầu"] --> B["ItemStream.open(context)"]
+    A["Step starts"] --> B["ItemStream.open(context)"]
     B --> C["read / process / write chunk"]
     C --> D["ItemStream.update(context)"]
-    D --> E["Lưu Step ExecutionContext<br/>và commit chunk"]
-    E --> F{"Còn dữ liệu?"}
-    F -- Có --> C
-    F -- Hết --> G["ItemStream.close()"]
+    D --> E["Persist Step ExecutionContext<br/>and commit chunk"]
+    E --> F{"More data?"}
+    F -- Yes --> C
+    F -- No --> G["ItemStream.close()"]
 ```
 
-Trong thực tế, thứ tự và tần suất callback còn tùy loại Step và transaction manager; sơ đồ biểu diễn trách nhiệm chính, không phải mô tả từng câu lệnh nội bộ của framework.
+In practice, exact callback ordering and frequency depend on the Step type and transaction manager; the diagram depicts core responsibilities rather than every internal framework statement.
 
-- `open(ExecutionContext)`: mở tài nguyên/khôi phục vị trí từ checkpoint đã được lưu.
-- `update(ExecutionContext)`: ghi **trạng thái cần phục hồi** vào Step context trong các thời điểm cập nhật phù hợp.
-- `close()`: giải phóng tài nguyên sau khi xử lý.
-- `JobRepository` duy trì metadata để Step có thể tiếp tục từ trạng thái phù hợp khi restart.
+- `open(ExecutionContext)`: opens resources and restores position from a previously saved checkpoint.
+- `update(ExecutionContext)`: writes **recoverable state** into the Step context at appropriate update points.
+- `close()`: releases resources after processing completes.
+- `JobRepository` persists metadata so the Step can resume from the proper state on restart.
 
-**Điểm cốt lõi:** `@StepScope` quyết định **ai sở hữu instance**; `ItemStream` và `ExecutionContext` quyết định **trạng thái nào được lưu và phục hồi**. Hai cơ chế giải quyết hai vấn đề khác nhau.
+**Core principle:** `@StepScope` determines **who owns the instance**; `ItemStream` and `ExecutionContext` determine **which state is saved and restored**. The two mechanisms solve two distinct problems.
 
-### 6.1. Tự viết ItemStream thì cần gì?
+### 6.1. What Is Required When Writing a Custom ItemStream?
 
-Một component custom có thể triển khai `ItemStream`, lưu offset hoặc mã trang trong `ExecutionContext`:
+A custom component can implement `ItemStream` and store an offset or page number in `ExecutionContext`:
 
 ```java
 import org.springframework.batch.item.ExecutionContext;
@@ -319,7 +319,7 @@ public class PageCheckpoint implements ItemStream {
 
     @Override
     public void close() {
-        // Đóng các tài nguyên nếu component có mở.
+        // Close resources if the component opened any.
     }
 
     public long nextPage() {
@@ -328,24 +328,24 @@ public class PageCheckpoint implements ItemStream {
 }
 ```
 
-Đây là **minh họa trách nhiệm checkpoint**, không phải thuật toán đọc trang production. Cần gọi `nextPage()` tại thời điểm phù hợp với transaction, kiểm soát rollback và cập nhật checkpoint sau khi xử lý thành công. Nếu tăng offset trong RAM trước khi writer commit rồi chunk thất bại, offset và dữ liệu đã commit có thể lệch nhau. Với `ItemStream` custom không tự là reader/writer của Step, phải đăng ký nó qua `.stream(pageCheckpoint)` để framework gọi lifecycle methods.
+This is an **illustration of checkpoint responsibilities**, not a production pagination algorithm. You must invoke `nextPage()` at a point aligned with transactions, handle rollbacks, and update the checkpoint only after successful processing. Incrementing the in-memory offset before the writer commits when a chunk later fails can cause the offset and committed data to drift out of sync. For a custom `ItemStream` that is not directly the Step's reader or writer, you must register it via `.stream(pageCheckpoint)` so the framework invokes its lifecycle methods.
 
-Nếu component đã được Step tự đăng ký như reader/writer có `ItemStream`, thường không cần thêm một lần `.stream(...)`. Tránh đăng ký trùng vì có thể làm callback chạy hai lần.
+If the component is already auto-registered by the Step as an `ItemStream`-implementing reader or writer, you normally do not need an extra `.stream(...)` call. Avoid duplicate registration, as it can cause callbacks to execute twice.
 
-### 6.2. Restart tạo instance mới nhưng đọc checkpoint cũ
+### 6.2. Restart Creates a New Instance That Reads the Old Checkpoint
 
-Giả sử:
+Suppose:
 
-1. `StepExecution #100` đọc và commit dữ liệu tới checkpoint trang 30.
-2. Step tiếp tục đọc trang 31 nhưng thất bại trước khi commit chunk tương ứng.
-3. Restart **cùng JobInstance** tạo `StepExecution #101` mới cho Step cần chạy lại.
-4. Scoped proxy tìm target mới của `StepExecution #101`; `ItemStream.open(...)` đọc checkpoint bền đã lưu và tiếp tục theo hợp đồng reader.
+1. `StepExecution #100` reads and commits data up to the page 30 checkpoint.
+2. The Step continues reading page 31 but fails before committing that chunk.
+3. Restarting **the same JobInstance** creates a new `StepExecution #101` for the Step being retried.
+4. The scoped proxy resolves a brand-new target for `StepExecution #101`; `ItemStream.open(...)` reads the persisted checkpoint and resumes according to the reader's contract.
 
-Target Java mới **không được sao chép field** từ target cũ; giá trị cần phục hồi đến từ Step ExecutionContext. Những ghi ra nguồn ngoài không nằm trong cùng transaction với checkpoint vẫn cần idempotency.
+The new Java target **does not copy fields** from the old target; recoverable values come from Step ExecutionContext. Writes to external systems outside the checkpoint transaction still require idempotency.
 
-## 7. Áp dụng Step Scope trong partitioning
+## 7. Applying Step Scope in Partitioning
 
-Partitioning thường có một manager Step phân công nhiều worker `StepExecution`. Mỗi worker sở hữu một vùng dữ liệu được đặt vào Step ExecutionContext của nó, chẳng hạn `minId` và `maxIdExclusive`.
+Partitioning typically uses a manager Step that assigns multiple worker `StepExecution` instances. Each worker owns a slice of data placed in its Step ExecutionContext, such as `minId` and `maxIdExclusive`.
 
 ```mermaid
 flowchart TB
@@ -360,7 +360,7 @@ flowchart TB
     R3 --> X3["Checkpoint partition2"]
 ```
 
-Ví dụ reader truy vấn một vùng ID theo tham số do `Partitioner` cung cấp:
+Example of a reader querying an ID range using parameters supplied by a `Partitioner`:
 
 ```java
 @Bean
@@ -374,7 +374,7 @@ public JdbcCursorItemReader<Customer> partitionCustomerReader(
     if (minId == null || maxIdExclusive == null
             || minId >= maxIdExclusive) {
         throw new IllegalArgumentException(
-                "Khoảng ID của partition không hợp lệ");
+                "Invalid partition ID range");
     }
 
     return new JdbcCursorItemReaderBuilder<Customer>()
@@ -394,132 +394,132 @@ public JdbcCursorItemReader<Customer> partitionCustomerReader(
 }
 ```
 
-Mã này **nối tiếp** ví dụ `Customer` và Java Configuration ở mục 4; cần bổ sung các import `JdbcCursorItemReader`, `JdbcCursorItemReaderBuilder` tương ứng và định nghĩa `Partitioner`/manager-worker Step trong dự án. Nó tập trung vào đặc điểm mỗi StepExecution được inject dải ID khác nhau.
+This code **builds upon** the `Customer` and Java Configuration example in Section 4; you must add the corresponding `JdbcCursorItemReader` and `JdbcCursorItemReaderBuilder` imports and define the `Partitioner` and manager/worker Steps in the project. It focuses on how each StepExecution gets injected with a distinct ID range.
 
-Để partitioning đúng và tái chạy ổn định:
+For correct partitioning and reliable reruns:
 
-- Chia dải **không chồng lấn** bằng biên dưới bao gồm và biên trên loại trừ, chẳng hạn `[0, 1000)`, `[1000, 2000)`.
-- Đảm bảo mọi bản ghi thuộc **đúng một vùng**, kể cả các khoảng trống ID và dữ liệu biên.
-- Các worker có Step ExecutionContext **riêng**, nên checkpoint của worker này không ghi đè checkpoint worker khác chỉ vì cùng tên reader.
-- Tập dữ liệu nên ổn định trong suốt lần xử lý hoặc có quy tắc snapshot; thay đổi dữ liệu nguồn giữa các lần restart có thể dẫn đến bỏ sót/lặp.
-- Không giả định mỗi partition có cùng thời lượng: hot key và dữ liệu lệch có thể khiến một partition chậm vượt trội.
+- Split ranges **without overlap** using inclusive lower bounds and exclusive upper bounds, such as `[0, 1000)`, `[1000, 2000)`.
+- Ensure every record belongs to **exactly one range**, including ID gaps and boundary values.
+- Workers have **separate** Step ExecutionContexts, so one worker's checkpoint will not overwrite another's simply because they share the same reader name.
+- The dataset should remain stable throughout processing or follow snapshot rules; mutating source data between restarts can lead to missed or duplicate records.
+- Do not assume all partitions take the same amount of time: hot keys and skewed data can cause one partition to lag dramatically behind others.
 
-**Remote partitioning:** Step Scope cũng thuộc ngữ cảnh StepExecution **tại tiến trình worker**. Không coi bean hoặc biến RAM ở manager là trạng thái chia sẻ sang các JVM khác; dùng metadata, message và storage bền theo thiết kế của hệ thống.
+**Remote partitioning:** Step Scope also belongs to the StepExecution context **inside the worker process**. Never treat beans or in-memory variables on the manager as shared state across different JVMs; use metadata, messaging, and durable storage as designed for your architecture.
 
-## 8. Cảnh báo quan trọng: multi-threaded Step vẫn chia sẻ một target
+## 8. Crucial Warning: A Multi-threaded Step Still Shares a Single Target
 
-Một **StepExecution** có thể xử lý chunk trên nhiều thread khi Step được cấu hình chạy đồng thời. Trong tình huống đó, nếu các thread cùng truy cập một reader step-scoped của chính StepExecution ấy, chúng **có thể dùng chung một target bean**.
+A single **StepExecution** can process chunks across multiple threads when a Step is configured for concurrent execution. In that situation, if those threads access a step-scoped reader belonging to that same StepExecution, they **will share the same target bean**.
 
-| Tình huống | Số StepExecution | Số target step-scoped của một bean | Hệ quả |
+| Scenario | Number of StepExecutions | Number of step-scoped targets per bean | Consequence |
 | --- | ---: | ---: | --- |
-| Một Step tuần tự | 1 | 1 | Reader giữ cursor riêng cho Step đó |
-| Hai Flow có hai StepExecution độc lập | 2 | 2 | Target tách theo StepExecution |
-| Hai partition/worker StepExecution | 2 | 2 | Mỗi partition có reader riêng |
-| Một multi-threaded Step dùng 4 thread | **1** | **1** | Các thread có thể tranh nhau state của cùng reader |
+| One sequential Step | 1 | 1 | Reader keeps a dedicated cursor for that Step |
+| Two Flows with two independent StepExecutions | 2 | 2 | Targets are separated by StepExecution |
+| Two partition/worker StepExecutions | 2 | 2 | Each partition gets its own reader |
+| One multi-threaded Step using 4 threads | **1** | **1** | Threads can contend over the state of the same reader |
 
-Vì vậy, khai báo `@StepScope` cho `FlatFileItemReader` **không biến nó thành thread-safe**. Nếu đưa cùng reader không thread-safe vào multi-threaded Step, có thể gặp cursor sai, đọc trùng/bỏ sót hoặc checkpoint không nhất quán.
+Therefore, annotating `FlatFileItemReader` with `@StepScope` **does not make it thread-safe**. Using the same non-thread-safe reader in a multi-threaded Step can result in corrupted cursors, duplicate/skipped reads, or inconsistent checkpoints.
 
-Khi cần xử lý song song:
+When parallel processing is needed:
 
-1. Ưu tiên partitioning nếu dữ liệu có thể chia thành các vùng độc lập, để mỗi worker có StepExecution và reader riêng.
-2. Nếu chọn multi-threaded Step, kiểm tra các bảo đảm thread safety cụ thể của reader, processor, writer và cách Spring Batch phiên bản đang dùng điều phối chunk.
-3. Đồng bộ hóa một reader có thể giúp tránh race trong một số trường hợp, nhưng có thể làm reader thành nút thắt; việc đồng bộ **không tự giải quyết** tính đúng của restart nếu thứ tự xử lý khác thứ tự checkpoint.
-4. Không tự tạo các thread gọi bean step-scoped bên ngoài Step context. Framework cần thiết lập và truyền ngữ cảnh thực thi phù hợp; tùy mô hình, thread mới không có context hoặc không được hỗ trợ scope đúng cách.
+1. Prefer partitioning if the data can be split into independent ranges, giving each worker its own StepExecution and reader.
+2. If you choose a multi-threaded Step, verify the specific thread-safety guarantees of your reader, processor, writer, and how your Spring Batch version coordinates chunks.
+3. Synchronizing a reader may prevent races in some cases, but can turn the reader into a bottleneck; synchronization **does not automatically solve** restart correctness if processing order differs from checkpoint order.
+4. Do not spawn custom threads that invoke step-scoped beans outside the Step context. The framework must set up and propagate the proper execution context; depending on the model, new threads lack context or proper scope support.
 
-Một singleton processor stateless có thể dùng an toàn hơn một reader giữ cursor. **Scope** và **thread safety** là hai đặc tính độc lập.
+A stateless singleton processor can be safer to share than a cursor-holding reader. **Scope** and **thread safety** are two independent properties.
 
-## 9. Khi dùng parallel steps và Flow
+## 9. When Using Parallel Steps and Flows
 
-Với split flow, Spring Batch điều phối các **Flow độc lập**. Nếu mỗi Flow chứa Step của mình, các StepExecution tách biệt có target step-scoped riêng; không phải vì Flow chạy song song mà toàn bộ target Step Scope được chia sẻ.
+With split flows, Spring Batch orchestrates **independent Flows**. If each Flow contains its own Steps, separate StepExecutions receive separate step-scoped targets; running Flows in parallel does not mean all Step Scope targets are shared.
 
-Nhưng vẫn còn tài nguyên chung ngoài scope:
+However, shared resources outside the scope still exist:
 
-- Hai reader khác target nhưng truy vấn **cùng bản ghi DB** có thể gặp lock hoặc đọc không ổn định.
-- Hai writer khác target nhưng xuất **cùng đường dẫn file** có thể ghi đè kết quả.
-- Hai service singleton được reader gọi chung có thể chứa state mutable không thread-safe.
-- Các Flow có thể cùng sửa **Job ExecutionContext**; đọc–sửa–ghi lên cùng key không phải phép cộng nguyên tử.
-- Connection pool, bộ nhớ, file handle, CPU và quota API vẫn là giới hạn chung.
+- Two readers with different targets querying **the same DB rows** can encounter locks or inconsistent reads.
+- Two writers with different targets writing to **the same file path** can overwrite each other's output.
+- A singleton service called by both readers may hold non-thread-safe mutable state.
+- Flows may concurrently modify **Job ExecutionContext**; read-modify-write on the same key is not an atomic operation.
+- Connection pools, memory, file handles, CPU, and API quotas remain shared constraints.
 
-Ví dụ, hai StepExecution có hai target `reportWriter` step-scoped nhưng cùng inject `outputPath=/tmp/report.csv` thì **vẫn ghi chung một file**. Cần đặt đường dẫn riêng theo partition/run hoặc hợp nhất dữ liệu ở Step sau điểm join.
+For example, if two StepExecutions have separate step-scoped `reportWriter` targets but both inject `outputPath=/tmp/report.csv`, they **still write to the same file**. Assign distinct paths per partition/run or merge outputs in a Step after the join point.
 
-## 10. Kiểm thử bean stateful theo StepExecution
+## 10. Testing Stateful Beans Scoped to StepExecution
 
-Kiểm thử scope không chỉ là khởi tạo context Spring. Cần chạy trong một `StepExecution` giả lập hoặc thực tế để xác nhận bean lấy được tham số và lưu checkpoint.
+Testing scope involves more than just starting the Spring context. You need to run within a simulated or real `StepExecution` to verify that the bean resolves parameters and saves checkpoints.
 
-### 10.1. Kiểm thử late binding
+### 10.1. Testing Late Binding
 
-Spring Batch Test cung cấp tiện ích như `@SpringBatchTest`, `StepScopeTestExecutionListener` và `MetaDataInstanceFactory` để hỗ trợ kiểm thử các bean cần Step Scope. Một kịch bản kiểm thử:
+Spring Batch Test provides utilities such as `@SpringBatchTest`, `StepScopeTestExecutionListener`, and `MetaDataInstanceFactory` to assist in testing step-scoped beans. A typical test scenario:
 
-1. Tạo `StepExecution A` với JobParameters `inputFile=A.csv`.
-2. Kích hoạt Step Scope theo cơ chế kiểm thử; lấy target `customerReader` và xác nhận đọc A.
-3. Tạo `StepExecution B` với `inputFile=B.csv`; xác nhận target nhận giá trị B, không giữ cursor hoặc tham số của A.
-4. Trong từng StepExecution, gọi các lifecycle methods qua Step hoặc test fixture đúng cách; tránh tự gọi target ở ngoài scope đang hoạt động.
+1. Create `StepExecution A` with JobParameters `inputFile=A.csv`.
+2. Activate Step Scope via the test harness; obtain the `customerReader` target and verify it reads A.
+3. Create `StepExecution B` with `inputFile=B.csv`; verify the target receives value B without retaining A's cursor or file.
+4. Inside each StepExecution, invoke lifecycle methods through the Step or proper test fixture; avoid calling the target outside an active scope.
 
-### 10.2. Kiểm thử checkpoint và restart
+### 10.2. Testing Checkpoints and Restarts
 
-- Chuẩn bị 1.000 dòng, chunk size 100, cố ý gây lỗi sau khi một số chunk đã commit.
-- Xác nhận các StepExecution metadata và Step ExecutionContext có checkpoint hợp lệ.
-- Restart **cùng JobInstance**; StepExecution mới phải dùng target reader mới và khôi phục trạng thái đã lưu.
-- Kiểm tra tổng bản ghi đích và khóa nghiệp vụ, không chỉ số `readCount`.
-- Với partitioning, gây lỗi chỉ một worker rồi xác minh đúng chính sách restart của các worker đã `COMPLETED`.
+- Prepare 1,000 rows with a chunk size of 100, and intentionally throw an error after several chunks commit.
+- Verify that StepExecution metadata and Step ExecutionContext contain a valid checkpoint.
+- Restart **the same JobInstance**; the new StepExecution must use a new reader target and restore the saved state.
+- Verify total destination records and business keys, not just `readCount`.
+- With partitioning, fail only one worker and verify the restart policy behavior for workers that already reached `COMPLETED`.
 
-Để quan sát vòng đời của target trong môi trường thử, có thể ghi log tạo/đóng reader cùng `stepExecutionId` tại nơi có context thực thi. **Không** coi `System.identityHashCode(...)` là định danh nghiệp vụ hoặc kết luận duy nhất về object vì mã hash có thể trùng; dùng nó nhiều nhất như tín hiệu debug bổ sung.
+To observe target lifecycles in a test environment, you can log reader creation/destruction along with `stepExecutionId` where an execution context is active. **Do not** treat `System.identityHashCode(...)` as a business identifier or sole proof of object identity because hash codes can collide; use it at most as a supplemental debugging signal.
 
-### 10.3. Tải lớn và tài nguyên
+### 10.3. High Load and Resources
 
-Khi có 100 partition, Step Scope có thể tạo nhiều target reader/writer đồng thời. Hãy đo số kết nối mở, handle file, heap, thời gian `ItemStream.open/close` và tốc độ commit. Scope đúng giúp tách trạng thái, nhưng **không tự giới hạn** số worker hoặc resource mà chúng tiêu thụ.
+With 100 partitions, Step Scope can instantiate many concurrent reader/writer targets. Measure open connections, file handles, heap usage, `ItemStream.open/close` times, and commit throughput. Proper scoping isolates state, but **does not automatically limit** the number of workers or the resources they consume.
 
-Một phép thử đạt yêu cầu phải đồng thời: xử lý đúng dữ liệu, đáp ứng SLA, restart đúng và không vượt giới hạn của DB/heap/API khi nhiều worker chạy.
+A passing test must simultaneously achieve: accurate data processing, SLA compliance, correct restarts, and staying within DB/heap/API limits under multi-worker load.
 
-## 11. Các lỗi thường gặp và cách sửa
+## 11. Common Errors and How to Fix Them
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng kiểm tra/sửa |
+| Symptom | Possible Cause | Troubleshooting / Fix |
 | --- | --- | --- |
-| `jobParameters['inputFile']` thành `null` lúc startup | Bean được tạo sớm hoặc thiếu Step Scope | Kiểm tra `@StepScope`, cấu hình scope và tham số Job |
-| Lỗi không có Step Scope đang hoạt động | Target được truy cập ngoài StepExecution | Để Spring Batch gọi trong Step, dùng Batch Test fixture khi kiểm thử |
-| Partition cùng đọc toàn bộ bảng | Không nhận `minId/maxIdExclusive` đúng từng StepExecution | Kiểm tra Partitioner, Step context và tham số query |
-| Restart đọc lại từ đầu | Reader không triển khai/không đăng ký `ItemStream`, sai name hoặc `saveState=false` | Kiểm tra kiểu trả về proxy, callback `open/update`, trạng thái repository |
-| Restart tạo output trùng | Tác dụng phụ không idempotent hoặc nguồn/đích không nằm trong cùng transaction | Thiết kế khóa nghiệp vụ, upsert, staging và reconciliation |
-| Dùng `@StepScope` nhưng multi-threaded Step vẫn lỗi | Cùng StepExecution chia sẻ target giữa nhiều thread | Xem lại thread safety và lựa chọn partitioning |
-| Hai Flow xuất trùng file | Scope tách instance nhưng không tách tài nguyên | Đặt path theo run/partition, hợp nhất sau join |
-| Lỗi khi nâng phiên bản reader | Serialized context thay đổi hoặc key checkpoint đổi | Đặt tên stream ổn định, kiểm tra tương thích trước deploy |
-| Bean custom có state nhưng restart mất số đếm | Chỉ lưu field Java, không có checkpoint | Sử dụng `ItemStream`/Step ExecutionContext đúng transaction |
+| `jobParameters['inputFile']` is `null` at startup | Bean created eagerly or missing Step Scope | Check `@StepScope`, scope configuration, and Job parameters |
+| Error saying no active Step Scope | Target accessed outside a StepExecution | Let Spring Batch invoke it inside the Step, or use Batch Test fixtures in tests |
+| Partitions all read the entire table | `minId/maxIdExclusive` not bound per StepExecution | Check Partitioner, Step context, and query parameters |
+| Restart reads from the beginning again | Reader does not implement/register `ItemStream`, wrong name, or `saveState=false` | Check proxy return type, `open/update` callbacks, and repository state |
+| Restart produces duplicate output | Non-idempotent side effects or source/destination not in the same transaction | Design unique business keys, upserts, staging, and reconciliation |
+| Using `@StepScope` yet multi-threaded Step still fails | Same StepExecution shares target across multiple threads | Review thread safety and consider partitioning |
+| Two Flows write to the same file | Scope isolates instances, not external resources | Parameterize path per run/partition, merge after join |
+| Errors after upgrading reader version | Serialized context changed or checkpoint keys changed | Keep stream names stable, verify compatibility before deploying |
+| Custom stateful bean loses counts on restart | State kept only in Java fields without checkpointing | Use `ItemStream`/Step ExecutionContext aligned with transactions |
 
-## 12. Bài thực hành
+## 12. Hands-on Exercise
 
-Hãy tạo Job nhập CSV khách hàng dựa trên ví dụ ở mục 4. Mục tiêu là nhìn thấy **cách Step Scope tách state**, không chỉ nhận một kết quả chạy thành công.
+Build a customer CSV import Job based on the example in Section 4. The goal is to observe **how Step Scope isolates state**, rather than merely seeing a successful run.
 
-**Phần A — Một StepExecution:**
+**Part A — Single StepExecution:**
 
-1. Chuẩn bị hai file `customers-A.csv` và `customers-B.csv` có nội dung khác nhau.
-2. Chạy Job lần đầu với `inputFile=A.csv`; ghi lại JobExecution ID, StepExecution ID, số đọc/ghi và kết quả.
-3. Chạy một JobInstance khác với `inputFile=B.csv`; xác nhận reader dùng B chứ không giữ cursor hoặc file A.
-4. Quan sát bean proxy và target trong các lần chạy (qua log thực thi ở trong Step), giải thích tại sao proxy vẫn được inject vào cùng định nghĩa Step.
+1. Prepare two files `customers-A.csv` and `customers-B.csv` with different contents.
+2. Run the Job the first time with `inputFile=A.csv`; record the JobExecution ID, StepExecution ID, read/write counts, and output.
+3. Run a different JobInstance with `inputFile=B.csv`; verify the reader uses B rather than holding onto A's cursor or file.
+4. Observe the proxy bean and target across runs (via execution logs inside the Step), and explain why the proxy remains injected into the same Step definition.
 
-**Phần B — Restart:**
+**Part B — Restart:**
 
-1. Cho reader đọc 1.000 dòng theo chunk size 100; tạo lỗi có chủ đích sau một số chunk thành công.
-2. Khởi chạy lại **cùng JobInstance** và kiểm tra checkpoint được khôi phục cho StepExecution mới.
-3. Đối soát bảng đích theo khóa nghiệp vụ. Nếu gặp trùng, xác định transaction và chiến lược idempotency cần bổ sung.
+1. Configure the reader to read 1,000 rows with a chunk size of 100; inject an intentional failure after several chunks succeed.
+2. Restart **the same JobInstance** and verify the checkpoint is restored for the new StepExecution.
+3. Reconcile the destination table by business key. If duplicates appear, identify the transaction boundaries and idempotency strategy needed.
 
-**Phần C — Partitioning:**
+**Part C — Partitioning:**
 
-1. Định nghĩa ba partition `[0,1000)`, `[1000,2000)`, `[2000,3000)`.
-2. Cấp `minId`, `maxIdExclusive` qua Step ExecutionContext, dùng reader ở mục 7.
-3. Xác nhận mỗi partition có StepExecution/context riêng, tổng đầu ra đúng, không trùng ranh giới.
-4. Thử tăng worker rồi đo thời gian và connection pool. Đánh giá hiệu năng cùng với tính đúng và restart.
+1. Define three partitions: `[0,1000)`, `[1000,2000)`, `[2000,3000)`.
+2. Provide `minId` and `maxIdExclusive` via Step ExecutionContext, using the reader in Section 7.
+3. Verify each partition gets its own StepExecution/context, total output is accurate, and boundaries do not overlap.
+4. Experiment with increasing workers and measure duration and connection pool usage. Evaluate performance alongside correctness and restart behavior.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao hai JobExecution cùng dùng một bean `Step` vẫn có thể dùng hai target `@StepScope` khác nhau?
-2. Nếu một multi-threaded Step chạy 8 thread, `@StepScope` có tạo 8 target reader không?
-3. Vì sao field `private long offset` trong bean stateful không đủ để restart?
-4. Khi nào nên dùng `#{stepExecutionContext['minId']}` thay vì `#{jobParameters['minId']}`?
-5. Điều gì có thể xảy ra nếu phương thức `@Bean @StepScope` trả về `ItemReader<T>` nhưng bean thực tế có `ItemStream`?
-6. Nếu hai target writer khác nhau cùng ghi file `result.csv`, Step Scope có tự chống tranh chấp không?
-7. Partition worker thất bại sau khi ghi dữ liệu ngoài DB: ngoài Step Scope, bạn cần điều kiện gì để chạy lại an toàn?
+1. Why can two JobExecutions sharing the same `Step` bean still use two distinct `@StepScope` targets?
+2. If a multi-threaded Step runs with 8 threads, does `@StepScope` create 8 reader targets?
+3. Why is a `private long offset` field in a stateful bean insufficient for restarts?
+4. When should you use `#{stepExecutionContext['minId']}` instead of `#{jobParameters['minId']}`?
+5. What can happen if a `@Bean @StepScope` method returns `ItemReader<T>` when the concrete bean implements `ItemStream`?
+6. If two separate writer targets both write to `result.csv`, does Step Scope automatically prevent contention?
+7. A partition worker fails after writing data outside the DB: beyond Step Scope, what conditions are required to rerun safely?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Batch Reference — Late Binding of Job and Step Attributes](https://docs.spring.io/spring-batch/reference/step/late-binding.html).
 - [Spring Batch Reference — ItemStream](https://docs.spring.io/spring-batch/reference/readers-and-writers/item-stream.html).

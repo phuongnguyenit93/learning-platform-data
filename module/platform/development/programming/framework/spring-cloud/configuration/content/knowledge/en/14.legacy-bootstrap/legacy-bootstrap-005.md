@@ -1,27 +1,27 @@
-# Tìm Config Server qua Service Discovery và chi phí khởi động
+# Locating Config Server via Service Discovery and Startup Overhead
 
-Trong mô hình Config First Bootstrap cũ, Config Client cần biết địa chỉ Config Server trước khi tạo application context chính. Nếu địa chỉ máy chủ thay đổi theo môi trường hoặc có nhiều instance, việc ghi cứng `spring.cloud.config.uri` trong từng ứng dụng làm tăng công việc vận hành. Discovery First Bootstrap giải quyết vấn đề này bằng cách dùng `DiscoveryClient` để tìm Config Server qua service registry như Eureka hoặc Consul.
+In the legacy Config First Bootstrap model, the Config Client needs to know the Config Server address before creating the main application context. If the server address varies across environments or has multiple instances, hardcoding `spring.cloud.config.uri` in every application increases operational overhead. Discovery First Bootstrap solves this by using `DiscoveryClient` to locate the Config Server through a service registry such as Eureka or Consul.
 
-Đổi lại, client phải liên hệ service registry trước khi gọi Config Server. Spring Cloud mô tả đây là một network round trip bổ sung trong quá trình khởi động. Vì vậy, discovery-first giúp tách client khỏi địa chỉ host/port cố định, nhưng cũng đưa registry vào đường khởi động và làm tăng độ trễ ban đầu.
+In exchange, the client must contact the service registry before calling the Config Server. Spring Cloud describes this as an extra network round trip during startup. Thus, discovery-first decouples clients from fixed host/port addresses, while placing the registry on the startup critical path and increasing initial latency.
 
-## 1. Config First và Discovery First khác nhau thế nào?
+## 1. How Do Config First and Discovery First Differ?
 
-Hai cách đều lấy cấu hình từ Config Server, nhưng khác nhau ở cách xác định địa chỉ máy chủ:
+Both approaches fetch configuration from the Config Server, but they differ in how the server address is determined:
 
-| Cách khởi động | Cách tìm Config Server | Ưu điểm | Chi phí/điều kiện |
+| Startup mode | How Config Server is located | Advantages | Cost/conditions |
 |---|---|---|---|
-| Config First | Client dùng URI cố định trong `bootstrap.yml`, biến môi trường hoặc system property | Đường đi đơn giản, không cần tra cứu registry | Phải quản lý địa chỉ khi host/port thay đổi; cần cơ chế riêng nếu có nhiều instance |
-| Discovery First | Client dùng `DiscoveryClient` tra cứu service ID trong Eureka, Consul hoặc registry tương thích | Config Server có thể đổi địa chỉ mà client không phải cập nhật URI | Thêm một lần tra cứu mạng khi khởi động; registry phải sẵn sàng và có thể truy cập |
+| Config First | Client uses a fixed URI in `bootstrap.yml`, environment variables, or system properties | Simple path, no registry lookup needed | Must manage addresses when host/port changes; requires separate load-balancing/DNS mechanism for multiple instances |
+| Discovery First | Client uses `DiscoveryClient` to look up a service ID in Eureka, Consul, or a compatible registry | Config Server can change addresses without updating client URIs | Adds a network lookup at startup; registry must be available and reachable |
 
-Với Config First, client thường gọi trực tiếp `http://config-server:8888`. Với Discovery First, client hỏi registry: “Có instance nào đăng ký dưới service ID `configserver`?” Sau khi nhận thông tin instance, client mới gọi endpoint cấu hình của instance đó.
+With Config First, the client typically calls `http://config-server:8888` directly. With Discovery First, the client asks the registry: "Which instances are registered under service ID `configserver`?" Only after receiving instance details does the client call that instance's configuration endpoint.
 
-Discovery First không thay thế Config Server. Service registry chỉ giúp tìm địa chỉ và metadata của máy chủ. Cấu hình ứng dụng vẫn được đọc từ Environment Repository mà Config Server đang sử dụng, chẳng hạn Git.
+Discovery First does not replace the Config Server. The service registry only helps locate the server's address and metadata. Application configuration is still read from the Environment Repository used by the Config Server, such as Git.
 
-## 2. Discovery First trong legacy bootstrap
+## 2. Discovery First in Legacy Bootstrap
 
-Legacy bootstrap là cơ chế khởi tạo cấu hình từ xa trước application context chính. Ở các phiên bản Spring Cloud hiện đại, bootstrap không còn tự bật chỉ vì có Config Client trên classpath. Có thể kích hoạt bằng cách thêm `spring-cloud-starter-bootstrap` hoặc đặt `spring.cloud.bootstrap.enabled=true` bằng biến môi trường hay Java system property.
+Legacy bootstrap is the mechanism for initializing remote configuration before the main application context. In modern Spring Cloud versions, bootstrap is no longer enabled automatically merely by having Config Client on the classpath. It can be enabled by adding `spring-cloud-starter-bootstrap` or setting `spring.cloud.bootstrap.enabled=true` via an environment variable or Java system property.
 
-Ví dụ dependency Maven ở phía Config Client, không ghi phiên bản riêng khi dự án đã dùng Spring Cloud BOM:
+Maven dependency example on the Config Client side, omitting explicit versions when the project already uses the Spring Cloud BOM:
 
 ```xml
 <dependencies>
@@ -40,13 +40,13 @@ Ví dụ dependency Maven ở phía Config Client, không ghi phiên bản riên
 </dependencies>
 ```
 
-Nếu dùng Consul, thay Eureka Discovery Client bằng starter discovery tương ứng. Không thêm đồng thời nhiều implementation nếu không có chủ đích kết hợp chúng.
+If using Consul, replace the Eureka Discovery Client with the corresponding discovery starter. Do not include multiple implementations simultaneously unless intentionally combining them.
 
-Khi bootstrap đã được bật, `bootstrap.yml` được nạp sớm để cung cấp các thông tin cần thiết cho việc tìm Config Server. Đây là nơi thích hợp để khai báo service registry mà client cần liên hệ trước khi nhận cấu hình từ xa.
+Once bootstrap is enabled, `bootstrap.yml` is loaded early to supply the information needed to locate the Config Server. This is the appropriate place to declare the service registry that the client must contact before receiving remote configuration.
 
-## 3. Cấu hình Config Client tìm Config Server qua Eureka
+## 3. Configuring Config Client to Locate Config Server via Eureka
 
-Ví dụ `bootstrap.yml` ở phía `order-service`:
+Example `bootstrap.yml` on the `order-service` side:
 
 ```yaml
 spring:
@@ -67,22 +67,22 @@ eureka:
       defaultZone: http://eureka-server:8761/eureka/
 ```
 
-Ý nghĩa các thuộc tính:
+Meaning of the properties:
 
-- `spring.application.name` là tên dịch vụ client. Config Server thường dùng tên này để chọn file cấu hình như `order-service.yml` và `order-service-prod.yml`.
-- `spring.cloud.config.discovery.enabled: true` bật tra cứu Config Server qua `DiscoveryClient`; mặc định thuộc tính này là `false`.
-- `spring.cloud.config.discovery.service-id` là tên dịch vụ mà client yêu cầu registry tìm. Giá trị mặc định là `configserver`.
-- `eureka.client.serviceUrl.defaultZone` cung cấp địa chỉ registry. Địa chỉ này phải có sẵn trong bootstrap hoặc nguồn cục bộ trước khi client tải cấu hình từ Config Server. Với Eureka, `defaultZone` là khóa map phân biệt chữ hoa/chữ thường; giữ đúng camelCase này.
-- `fail-fast: true` yêu cầu client dừng khởi động nếu không lấy được cấu hình từ xa.
-- `request-connect-timeout` và `request-read-timeout` đặt giới hạn cho kết nối/đọc phản hồi Config Server; chúng không nên được hiểu là timeout của mọi thao tác trong Eureka.
+- `spring.application.name` is the client service name. Config Server typically uses this name to select configuration files such as `order-service.yml` and `order-service-prod.yml`.
+- `spring.cloud.config.discovery.enabled: true` enables Config Server lookup via `DiscoveryClient`; by default this property is `false`.
+- `spring.cloud.config.discovery.service-id` is the service name the client asks the registry to find. The default value is `configserver`.
+- `eureka.client.serviceUrl.defaultZone` provides the registry address. This address must be available in bootstrap or local sources before the client downloads configuration from the Config Server. For Eureka, `defaultZone` is a case-sensitive map key; keep this exact camelCase.
+- `fail-fast: true` tells the client to halt startup if remote configuration cannot be fetched.
+- `request-connect-timeout` and `request-read-timeout` set limits for connecting to and reading responses from the Config Server; they should not be interpreted as timeouts for all Eureka operations.
 
-Nếu Config Server đăng ký bằng tên khác, ví dụ `central-config`, client phải dùng `service-id: central-config`. Service ID cần khớp với tên đăng ký thực tế của server, thường được xác định bởi `spring.application.name` trên Config Server.
+If the Config Server registers under another name, such as `central-config`, the client must use `service-id: central-config`. The service ID must match the actual registered name of the server, usually determined by `spring.application.name` on the Config Server.
 
-Không đặt duy nhất địa chỉ Eureka trong cấu hình từ xa của Config Server. Client cần địa chỉ registry để tìm Config Server; nếu chính địa chỉ registry lại phải lấy từ Config Server thì sẽ tạo vòng phụ thuộc không thể khởi động.
+Do not place the Eureka address solely in remote configuration on the Config Server. The client needs the registry address to find the Config Server; if the registry address itself had to be fetched from the Config Server, it would create an unstartable circular dependency.
 
-## 4. Đăng ký Config Server vào service registry
+## 4. Registering the Config Server with the Service Registry
 
-Config Server cũng cần có Discovery Client và đăng ký với cùng registry. Ví dụ dependency Eureka ở phía Config Server:
+The Config Server also needs a Discovery Client and must register with the same registry. Eureka dependency example on the Config Server side:
 
 ```xml
 <dependency>
@@ -91,7 +91,7 @@ Config Server cũng cần có Discovery Client và đăng ký với cùng regist
 </dependency>
 ```
 
-Ví dụ cấu hình ứng dụng Config Server:
+Example Config Server application configuration:
 
 ```yaml
 server:
@@ -112,9 +112,9 @@ eureka:
       defaultZone: http://eureka-server:8761/eureka/
 ```
 
-Ở đây `spring.application.name: configserver` làm tên đăng ký mặc định trùng với `service-id` phía client. Nếu Config Server chạy dưới context path, hoặc cần cung cấp thông tin kết nối bổ sung, có thể khai báo metadata trong service registration.
+Here, `spring.application.name: configserver` sets the default registration name to match the client-side `service-id`. If the Config Server runs under a context path or needs to provide additional connection details, metadata can be declared in the service registration.
 
-Ví dụ Config Server phục vụ API dưới context path `/config`:
+Example of Config Server serving APIs under the `/config` context path:
 
 ```yaml
 server:
@@ -127,92 +127,92 @@ eureka:
       configPath: /config
 ```
 
-Config Client có thể đọc `configPath` từ metadata để gọi đúng đường dẫn. Nếu Config Server dùng HTTP Basic Authentication, Spring Cloud Config cũng hỗ trợ metadata `user` và `password` để cung cấp thông tin xác thực cho client. Chỉ sử dụng cách này khi registry được bảo vệ chặt chẽ và metadata không bị lộ cho các client không liên quan; ưu tiên cơ chế secret và xác thực phù hợp với nền tảng.
+The Config Client can read `configPath` from metadata to call the correct path. If the Config Server uses HTTP Basic Authentication, Spring Cloud Config also supports `user` and `password` metadata to supply authentication credentials to clients. Only use this approach when the registry is tightly secured and metadata is not exposed to unrelated clients; prefer secret and authentication mechanisms aligned with your platform.
 
-Metadata của registry có thể được nhiều service consumer đọc. Không đưa password hoặc token dạng rõ vào metadata nếu quyền truy cập registry không được giới hạn. Với cơ chế xác thực phức tạp hơn, có thể cần tùy chỉnh HTTP client của Config Client để cấp header hoặc bearer token.
+Registry metadata can be read by many service consumers. Do not put plaintext passwords or tokens into metadata if registry read access is unrestricted. For more complex authentication mechanisms, you may need to customize the Config Client's HTTP client to supply headers or bearer tokens.
 
-### Độ trễ đăng ký và trạng thái health trong Eureka
+### Registration delay and health status in Eureka
 
-Một Config Server vừa khởi động có thể chưa xuất hiện ngay trong kết quả tra cứu của mọi Eureka client. Eureka dùng heartbeat và registry cache để đồng bộ registration; tài liệu Spring Cloud Netflix lưu ý quá trình này có thể mất vài chu kỳ heartbeat (mặc định heartbeat là 30 giây). Vì vậy, nếu client khởi động ngay sau server, lần tra cứu đầu tiên có thể chưa thấy instance dù Config Server đã mở cổng.
+A newly started Config Server may not appear immediately in lookup results for all Eureka clients. Eureka uses heartbeats and registry caches to synchronize registrations; Spring Cloud Netflix documentation notes that this process can take several heartbeat intervals (the default heartbeat is 30 seconds). Therefore, if a client starts immediately after the server, the first lookup may not see the instance yet even though the Config Server port is open.
 
-Eureka mặc định xác định instance còn sống dựa trên heartbeat; trạng thái Actuator không tự động được truyền sang registry. Nếu cần Eureka phản ánh health indicator của ứng dụng, có thể bật `eureka.client.healthcheck.enabled: true` trong `application.yml` của Config Server. Không đặt thuộc tính này trong `bootstrap.yml`, vì cấu hình health check quá sớm có thể khiến instance được đăng ký với trạng thái `UNKNOWN`.
+By default, Eureka determines whether an instance is alive based on heartbeats; Actuator status is not automatically propagated to the registry. If Eureka needs to reflect the application's health indicators, you can enable `eureka.client.healthcheck.enabled: true` in the Config Server's `application.yml`. Do not put this property in `bootstrap.yml`, because configuring health checks too early can cause the instance to register with status `UNKNOWN`.
 
-Khi điều tra lỗi “No instances available”, hãy kiểm tra service ID, registration, heartbeat, registry fetch/cache và health status. Với Consul hoặc registry khác, thời gian cập nhật catalog và health check có cơ chế riêng; không áp dụng máy móc chu kỳ của Eureka.
+When investigating "No instances available" errors, check the service ID, registration, heartbeat, registry fetch/cache, and health status. With Consul or other registries, catalog update timing and health checks have their own mechanisms; do not mechanically apply Eureka's intervals.
 
-## 5. Luồng khởi động Discovery First
+## 5. Discovery First Startup Flow
 
-Thứ tự khái quát khi một client dùng legacy bootstrap và Discovery First:
+General sequence when a client uses legacy bootstrap and Discovery First:
 
 ```text
-JVM khởi chạy
+JVM starts
       |
       v
-Kích hoạt legacy bootstrap
+Enable legacy bootstrap
       |
       v
-Đọc bootstrap.yml / biến môi trường / system property
+Read bootstrap.yml / environment variables / system properties
       |
       v
-Khởi tạo DiscoveryClient với địa chỉ registry
+Initialize DiscoveryClient with registry address
       |
       v
-Tra cứu service ID: configserver
+Look up service ID: configserver
       |
       v
-Nhận host, port và metadata của Config Server
+Receive Config Server host, port, and metadata
       |
       v
-Gọi Config Server lấy Environment từ application/profile/label
+Call Config Server to fetch Environment for application/profile/label
       |
       v
-Thêm remote property sources vào Environment
+Add remote property sources to Environment
       |
       v
-Khởi tạo application context chính
+Initialize main application context
       |
       v
-Ứng dụng sẵn sàng phục vụ
+Application ready to serve
 ```
 
-Các bước chi tiết và cách khởi tạo Discovery Client có thể khác nhau theo implementation và phiên bản, nhưng điểm cốt lõi không đổi: client phải biết cách truy cập registry trước khi registry có thể chỉ cho nó địa chỉ Config Server.
+Exact steps and how the Discovery Client initializes can vary by implementation and version, but the core point remains unchanged: the client must know how to reach the registry before the registry can tell it the Config Server's address.
 
-## 6. Chi phí khởi động phát sinh ở đâu?
+## 6. Where Does Startup Overhead Come From?
 
-Với Config First, client đã có URI nên có thể bắt đầu kết nối Config Server trực tiếp. Với Discovery First, client cần thêm bước tra cứu service registration. Tài liệu Spring Cloud mô tả chi phí này là một network round trip bổ sung khi khởi động.
+With Config First, the client already has the URI and can connect to the Config Server directly. With Discovery First, the client needs an additional step to look up the service registration. Spring Cloud documentation describes this cost as an extra network round trip at startup.
 
-Thời gian khởi động có thể hình dung bằng mô hình:
+Startup time can be modeled as:
 
 \[
 T_{startup} \approx T_{bootstrap} + T_{registry} + T_{config-fetch} + T_{backend} + T_{retry} + T_{context}
 \]
 
-Trong đó:
+Where:
 
-- `T_bootstrap`: đọc và khởi tạo bootstrap context cùng các client cần thiết.
-- `T_registry`: kết nối và tra cứu service registration.
-- `T_config-fetch`: gọi HTTP đến Config Server và nhận Environment.
-- `T_backend`: thời gian Config Server đọc backend, ví dụ Git fetch/clone nếu cache chưa sẵn sàng.
-- `T_retry`: thời gian chờ cộng dồn nếu có lỗi tạm thời và retry được bật.
-- `T_context`: phần còn lại để tạo bean, chạy kiểm tra khởi động và sẵn sàng phục vụ.
+- `T_bootstrap`: reading and initializing the bootstrap context and required clients.
+- `T_registry`: connecting to and querying the service registration.
+- `T_config-fetch`: making the HTTP call to the Config Server and receiving the Environment.
+- `T_backend`: time for the Config Server to read its backend, e.g., Git fetch/clone if cache is not warm.
+- `T_retry`: cumulative wait time if transient errors occur and retry is enabled.
+- `T_context`: remaining work to create beans, run startup checks, and become ready to serve.
 
-Đây là mô hình phân tích, không phải công thức đo thời gian chính xác. Một số thao tác có thể chồng lấp hoặc được cache. Phần tăng thêm do discovery phụ thuộc độ trễ mạng, thời gian phản hồi registry, số lần thử và trạng thái kết nối.
+This is an analytical model, not an exact timing formula. Some operations may overlap or be cached. The additional overhead from discovery depends on network latency, registry response time, retry count, and connection health.
 
-### Các nguồn gây chậm thường gặp
+### Common sources of slowness
 
-1. **Registry phản hồi chậm:** DNS, TLS, mạng nội bộ hoặc registry đang quá tải làm tra cứu instance mất thời gian.
-2. **Không tìm thấy service ID:** client chờ registry cập nhật registration hoặc retry đến khi hết thời gian.
-3. **Config Server chưa sẵn sàng:** registry đã trả instance nhưng server chưa phục vụ HTTP hoặc chưa đọc xong Git repository.
-4. **Git backend lạnh:** Config Server cần clone/fetch repository hoặc truy cập Git host chậm.
-5. **Nhiều client khởi động đồng thời:** sau khi triển khai, nhiều instance cùng tra cứu registry và gọi Config Server, tạo tải tăng đột biến.
-6. **Retry/backoff quá dài:** retry cải thiện khả năng chịu lỗi tạm thời nhưng kéo dài thời gian khởi động khi dependency vẫn lỗi.
+1. **Slow registry responses:** DNS, TLS, internal networking, or an overloaded registry makes instance lookups slow.
+2. **Service ID not found:** the client waits for the registry to update registration or retries until timeout.
+3. **Config Server not ready yet:** the registry already returns an instance, but the server is not yet serving HTTP or has not finished reading the Git repository.
+4. **Cold Git backend:** the Config Server must clone/fetch the repository or Git host access is slow.
+5. **Concurrent client startups:** after deployment, many instances query the registry and call the Config Server simultaneously, causing a traffic spike.
+6. **Excessively long retry/backoff:** retry improves resilience to transient failures but prolongs startup when a dependency remains down.
 
-Discovery First vì thế có thể làm thời gian khởi động dài hơn Config First, nhất là khi registry và Config Server nằm ở các vùng mạng khác nhau. Lợi ích là client không phải biết địa chỉ cố định của từng instance Config Server.
+Discovery First can therefore make startup slower than Config First, especially when the registry and Config Server sit in different network zones. The benefit is that clients do not need to know fixed addresses for individual Config Server instances.
 
-## 7. Fail-fast, timeout và retry
+## 7. Fail-Fast, Timeout, and Retry
 
-Ứng dụng cần quyết định có được phép khởi động khi không lấy được cấu hình hay không. Nếu endpoint database, khóa bảo mật hoặc giới hạn nghiệp vụ bắt buộc phải lấy từ Config Server, tiếp tục khởi động với cấu hình thiếu có thể tạo lỗi khó phát hiện. Khi đó, `spring.cloud.config.fail-fast: true` giúp dừng startup nếu không lấy được cấu hình.
+An application must decide whether it is allowed to start when configuration cannot be retrieved. If database endpoints, security keys, or business limits must come from the Config Server, continuing startup with missing configuration can create hard-to-detect bugs. In that case, `spring.cloud.config.fail-fast: true` halts startup if configuration cannot be fetched.
 
-Ví dụ giới hạn thời gian kết nối và đọc phản hồi:
+Example connection and read timeout limits:
 
 ```yaml
 spring:
@@ -223,11 +223,11 @@ spring:
       request-read-timeout: 5000
 ```
 
-Các giá trị trong ví dụ tính bằng mili giây và chỉ là điểm bắt đầu để minh họa. Cần đo độ trễ thực tế và đặt timeout theo SLO của hệ thống. Timeout Config Server không tự động cấu hình timeout cho Eureka hoặc Consul; registry có cấu hình kết nối và retry riêng.
+Values in the example are in milliseconds and are only an illustrative starting point. Measure actual latency and set timeouts according to your system's SLOs. Config Server timeouts do not automatically configure timeouts for Eureka or Consul; the registry has its own connection and retry settings.
 
-Nếu Config Server có thể tạm thời chưa sẵn sàng trong lúc triển khai, retry có giới hạn giúp client thử lại trước khi thất bại. Cách cấu hình retry phụ thuộc phiên bản Spring Cloud Config:
+If the Config Server may be temporarily unavailable during deployments, bounded retry allows the client to try again before failing. How retry is configured depends on the Spring Cloud Config version:
 
-**Với Spring Cloud Config 5.1 trở lên**, retry dùng hỗ trợ của Spring Framework, không cần thêm Spring Retry dependency, và có thể bật như sau:
+**With Spring Cloud Config 5.1 and later**, retry uses Spring Framework's built-in support without needing the Spring Retry dependency, and can be enabled as follows:
 
 ```yaml
 spring:
@@ -242,118 +242,118 @@ spring:
         multiplier: 1.5
 ```
 
-`max-attempts` tính cả lần gọi đầu tiên. Với sáu lần thử, client gọi ban đầu một lần và có tối đa năm lần retry. Backoff tăng dần giúp giảm áp lực lên server khi nhiều client cùng gặp lỗi.
+`max-attempts` includes the initial call. With six attempts, the client makes one initial call and up to five retries. Exponential backoff reduces pressure on the server when many clients fail simultaneously.
 
-**Với các phiên bản trước 5.1**, retry truyền thống cần Spring Retry trên classpath; tài liệu của các phiên bản này yêu cầu thêm `spring-retry` và `spring-boot-starter-aop`, cùng `fail-fast: true`. Hãy dùng hướng dẫn đúng với release train đang quản lý trong BOM; không chép cấu hình dependency của phiên bản cũ sang phiên bản mới mà không kiểm tra.
+**With versions prior to 5.1**, traditional retry requires Spring Retry on the classpath; documentation for those versions requires adding `spring-retry` and `spring-boot-starter-aop`, along with `fail-fast: true`. Follow the guide matching the release train managed in your BOM; do not copy dependency configurations from older versions into newer ones without checking.
 
-Retry của Config Client tập trung vào quá trình lấy cấu hình. Tra cứu registry có timeout và cơ chế thử lại riêng theo Discovery Client. Cần đo cả hai đoạn để biết startup chậm do service registry hay do HTTP request tới Config Server.
+Config Client retry focuses on the configuration fetch process. Registry lookups have their own timeouts and retry mechanisms defined by the Discovery Client. Measure both segments to know whether slow startup is caused by the service registry or by the HTTP request to the Config Server.
 
-## 8. Service ID, nhiều instance và metadata
+## 8. Service ID, Multiple Instances, and Metadata
 
-Service ID là tên logic, không phải hostname hoặc IP. Ví dụ client yêu cầu `configserver`, registry trả về một hoặc nhiều instance đã đăng ký dưới tên đó. Khi chuyển Config Server sang máy khác hoặc thay đổi port, client vẫn có thể tìm thấy nó nếu registration được cập nhật đúng.
+A service ID is a logical name, not a hostname or IP. For example, the client requests `configserver`, and the registry returns one or more instances registered under that name. When moving the Config Server to another host or changing its port, clients can still find it if registration is updated properly.
 
-Nếu Config Server có nhiều instance, registry có thể trả về nhiều service instance. Việc chọn instance, cân bằng tải, lọc instance chưa healthy và failover phụ thuộc Discovery Client, tích hợp load balancer và phiên bản thư viện. Không nên giả định rằng chỉ cần đăng ký nhiều instance là mọi client sẽ tự động retry sang instance khác trong mọi lỗi HTTP.
+If the Config Server has multiple instances, the registry can return multiple service instances. Instance selection, load balancing, filtering unhealthy instances, and failover depend on the Discovery Client, load balancer integration, and library versions. Do not assume that merely registering multiple instances means every client will automatically fail over to another instance on every HTTP error.
 
-Metadata giúp client hoàn thiện địa chỉ kết nối. Các khóa thường gặp gồm:
+Metadata helps the client construct the complete connection address. Common keys include:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| `configPath` | Context path của Config Server nếu API không nằm ở root |
-| `user` | Username HTTP Basic khi server yêu cầu |
-| `password` | Password HTTP Basic khi server yêu cầu |
+| `configPath` | Context path of the Config Server if the API is not at root |
+| `user` | HTTP Basic username when required by the server |
+| `password` | HTTP Basic password when required by the server |
 
-Metadata key và cách đọc phụ thuộc Discovery Client. Với Eureka, các giá trị này thường được đặt trong `eureka.instance.metadataMap`. Với Consul, cách khai báo metadata và cách Config Client đọc có thể khác. Luôn xác minh metadata mà client nhận được trong registry thay vì giả định mọi implementation giống nhau.
+Metadata keys and how they are read depend on the Discovery Client. With Eureka, these values are typically placed under `eureka.instance.metadataMap`. With Consul, how metadata is declared and how the Config Client reads it may differ. Always verify what metadata the client actually receives from the registry rather than assuming all implementations behave identically.
 
-## 9. Bảo mật kết nối Discovery First
+## 9. Securing Discovery First Connections
 
-Discovery First thêm một nguồn thông tin quan trọng vào luồng cấu hình: service registry. Cần bảo vệ cả kết nối registry lẫn kết nối Config Server.
+Discovery First introduces another critical information source into the configuration flow: the service registry. Both registry connections and Config Server connections must be protected.
 
-- Cấp quyền đọc service registration theo danh tính ứng dụng nếu registry hỗ trợ ACL.
-- Bảo vệ endpoint registry bằng TLS và xác thực; không để mọi workload đọc toàn bộ metadata nếu không cần thiết.
-- Không lưu secret dạng rõ trong `bootstrap.yml`, source control hoặc metadata công khai.
-- Nếu phải dùng metadata `user`/`password` theo cơ chế HTTP Basic của Config Client, hạn chế quyền đọc registry và dùng biến môi trường/secret store để cấp giá trị.
-- Bảo vệ Config Server bằng TLS, xác thực và phân quyền cho từng client.
-- Không coi việc service ID khó đoán là một cơ chế bảo mật.
-- Theo dõi thay đổi registration để phát hiện instance lạ hoặc địa chỉ không mong đợi.
+- Grant read permissions on service registrations by application identity if the registry supports ACLs.
+- Secure registry endpoints with TLS and authentication; do not allow every workload to read all metadata unnecessarily.
+- Do not store plaintext secrets in `bootstrap.yml`, source control, or public metadata.
+- If `user`/`password` metadata must be used with Config Client's HTTP Basic mechanism, restrict registry read access and use environment variables/secret stores to inject values.
+- Protect the Config Server with TLS, authentication, and per-client authorization.
+- Never treat an obscure service ID as a security mechanism.
+- Monitor registration changes to detect rogue instances or unexpected addresses.
 
-Vì bootstrap xảy ra trước khi lấy cấu hình từ xa, thông tin cần thiết để kết nối registry và xác thực ban đầu phải có sẵn từ nguồn cục bộ được bảo vệ. Không thể dùng một secret chỉ tồn tại trong Config Server để xác thực lần đầu tới chính Config Server đó.
+Because bootstrap occurs before remote configuration is fetched, information needed to connect to the registry and perform initial authentication must come from protected local sources. You cannot use a secret that exists only inside the Config Server to authenticate the initial request to that same Config Server.
 
-## 10. Đo và tối ưu chi phí khởi động
+## 10. Measuring and Optimizing Startup Overhead
 
-Không nên chỉ đo tổng thời gian từ lúc chạy JVM đến lúc ứng dụng báo ready. Hãy tách các mốc để biết phần nào đang chiếm thời gian:
+Do not measure only the total time from JVM launch until the application reports ready. Break down milestones to see which stage consumes time:
 
-1. JVM bắt đầu và bootstrap context được tạo.
-2. Discovery Client kết nối registry.
-3. Request tìm service ID hoàn tất và trả instance.
-4. Config Client kết nối Config Server.
-5. Config Server hoàn thành request lấy Environment.
-6. Application context chính hoàn tất và health/readiness chuyển sang trạng thái sẵn sàng.
+1. JVM starts and bootstrap context is created.
+2. Discovery Client connects to the registry.
+3. Service ID lookup request completes and returns instances.
+4. Config Client connects to the Config Server.
+5. Config Server completes the Environment fetch request.
+6. Main application context finishes and health/readiness transitions to ready.
 
-Có thể dùng log thời gian của Spring Boot, log Discovery Client, HTTP access log của Config Server và metric của registry để đối chiếu. Gắn correlation/request ID nếu hệ thống hỗ trợ để nối các sự kiện qua nhiều service.
+You can correlate Spring Boot startup timing logs, Discovery Client logs, Config Server HTTP access logs, and registry metrics. Attach correlation/request IDs if supported by your system to trace events across services.
 
-Một số cách giảm thời gian:
+Ways to reduce startup time:
 
-- Đặt registry gần các workload client và Config Server theo topology mạng.
-- Dùng DNS, connection pool và TLS configuration phù hợp; tránh lookup lặp lại do cấu hình registry sai.
-- Đảm bảo Config Server đăng ký trạng thái healthy trước khi client phụ thuộc vào nó.
-- Với Eureka, tính đến thời gian heartbeat và registry cache trước khi cho client khởi động; chỉ bật health propagation trong `application.yml` nếu cần.
-- Giữ Git repository có kích thước hợp lý và dùng chiến lược cache/clone phù hợp trên Config Server.
-- Đặt timeout rõ ràng, retry có giới hạn và backoff tăng dần.
-- Tránh để nhiều client restart đồng loạt; dùng rolling deployment hoặc phân tán thời điểm khởi động.
-- Đo riêng thời gian discovery và config fetch trước khi thay đổi kiến trúc.
+- Place the registry close to client workloads and Config Server in terms of network topology.
+- Use proper DNS, connection pooling, and TLS configuration; avoid repeated lookups caused by misconfigured registry settings.
+- Ensure the Config Server registers as healthy before clients depend on it.
+- With Eureka, account for heartbeat intervals and registry caching before starting clients; only enable health propagation in `application.yml` if needed.
+- Keep the Git repository reasonably sized and use appropriate caching/cloning strategies on the Config Server.
+- Set explicit timeouts, bounded retries, and progressive backoff.
+- Avoid restarting many clients simultaneously; use rolling deployments or stagger startup times.
+- Measure discovery time and config fetch time separately before changing architecture.
 
-Không nên tối ưu bằng cách bỏ fail-fast nếu cấu hình từ xa là bắt buộc. Nếu cho phép khởi động khi Config Server không sẵn sàng, phải có default an toàn, validation và cảnh báo khi ứng dụng chạy mà thiếu property source từ xa.
+Do not optimize by disabling fail-fast if remote configuration is mandatory. If startup is allowed when the Config Server is unavailable, ensure safe defaults, validation, and alerts when running without remote property sources.
 
-## 11. Khi nào nên dùng Discovery First?
+## 11. When Should You Use Discovery First?
 
-Discovery First thường phù hợp khi:
+Discovery First is generally suitable when:
 
-- Config Server có thể thay đổi host/port hoặc chạy nhiều instance.
-- Hệ thống đã vận hành Eureka, Consul hoặc service registry ổn định.
-- Các ứng dụng cần tự tìm endpoint theo tên logic thay vì cấu hình địa chỉ từng môi trường.
-- Tổ chức có quy trình đăng ký, health check, bảo mật và giám sát registry rõ ràng.
+- The Config Server may change host/port or run multiple instances.
+- The system already runs Eureka, Consul, or a reliable service registry.
+- Applications need to resolve endpoints by logical name rather than configuring per-environment addresses.
+- The organization has clear registration, health-check, security, and monitoring processes for the registry.
 
-Config First thường đơn giản hơn khi:
+Config First is usually simpler when:
 
-- Config Server có endpoint ổn định qua DNS, load balancer hoặc Kubernetes Service.
-- Không có service registry hoặc registry không nằm trong đường khởi động.
-- Yêu cầu startup latency rất chặt và một địa chỉ ổn định là đủ.
-- Hệ thống muốn giảm số dependency cần sẵn sàng trước khi ứng dụng khởi động.
+- The Config Server has a stable endpoint via DNS, a load balancer, or a Kubernetes Service.
+- There is no service registry, or the registry is not on the startup path.
+- Startup latency requirements are strict and a single stable address is sufficient.
+- The system aims to minimize dependencies that must be ready before an application starts.
 
-Trong Kubernetes, một Service DNS ổn định như `config-server.default.svc` có thể cung cấp địa chỉ cố định cho client. Khi đó, discovery client riêng có thể không đem lại lợi ích tương xứng với chi phí và dependency bổ sung. Quyết định cần dựa trên cách nền tảng định vị service và yêu cầu vận hành thực tế.
+In Kubernetes, a stable Service DNS such as `config-server.default.svc` can provide a fixed address to clients. In that scenario, a separate discovery client may not deliver benefits worth the added cost and dependencies. Base the decision on how the platform locates services and actual operational requirements.
 
-## 12. Checklist triển khai
+## 12. Implementation Checklist
 
-| Hạng mục | Điều kiện cần xác nhận |
+| Item | Condition to confirm |
 |---|---|
-| Legacy bootstrap | Bootstrap được bật bằng starter hoặc property ở system/environment |
-| Discovery dependency | Config Client có đúng Discovery Client implementation |
-| Registry bootstrap | Địa chỉ, credential và TLS của registry có sẵn cục bộ trước khi tải remote config |
-| Config Server registration | Server đăng ký với đúng service ID và trạng thái health phù hợp |
-| Service ID | `spring.cloud.config.discovery.service-id` khớp tên đăng ký; mặc định là `configserver` |
-| Metadata | `configPath` và thông tin auth được khai báo đúng nếu cần |
-| Timeout | Timeout discovery và Config Server được cấu hình, đo riêng |
-| Fail-fast | Có quyết định rõ về việc ứng dụng được phép khởi động khi thiếu remote config hay không |
-| Retry | Retry có giới hạn, backoff và cấu hình tương thích với phiên bản Spring Cloud |
-| Startup metrics | Có mốc thời gian cho registry lookup, config fetch và application readiness |
-| Security | Registry và Config Server đều có xác thực, TLS và quyền truy cập phù hợp |
+| Legacy bootstrap | Bootstrap is enabled via starter or system/environment property |
+| Discovery dependency | Config Client has the right Discovery Client implementation |
+| Registry bootstrap | Registry address, credentials, and TLS are available locally before loading remote config |
+| Config Server registration | Server registers under the right service ID and appropriate health status |
+| Service ID | `spring.cloud.config.discovery.service-id` matches registered name; default is `configserver` |
+| Metadata | `configPath` and auth details are declared accurately if needed |
+| Timeout | Discovery and Config Server timeouts are configured and measured separately |
+| Fail-fast | Clear decision on whether the app may start without remote config |
+| Retry | Bounded retry, backoff, and configuration compatible with the Spring Cloud version |
+| Startup metrics | Timestamps captured for registry lookup, config fetch, and application readiness |
+| Security | Both registry and Config Server enforce authentication, TLS, and proper access control |
 
-## 13. Nguyên tắc cần ghi nhớ
+## 13. Key Principles to Remember
 
-- Discovery First dùng `DiscoveryClient` để tìm Config Server qua service ID; thuộc tính `spring.cloud.config.discovery.enabled` mặc định là `false`.
-- Service ID mặc định là `configserver`; có thể đổi bằng `spring.cloud.config.discovery.service-id` và phải khớp tên đăng ký của Config Server.
-- Legacy bootstrap phải được bật rõ ràng bằng `spring-cloud-starter-bootstrap` hoặc `spring.cloud.bootstrap.enabled=true`.
-- Địa chỉ và thông tin xác thực của registry phải có sẵn trước khi Config Client lấy cấu hình từ xa.
-- Discovery First thêm một network round trip lúc startup nhưng giúp Config Server đổi host/port mà client không cần sửa URI.
-- `fail-fast` quyết định ứng dụng có dừng khi không lấy được cấu hình hay không; retry giúp chịu lỗi tạm thời nhưng làm startup kéo dài.
-- Timeout của Config Server và timeout của service registry là hai nhóm cấu hình khác nhau.
-- Metadata `configPath`, `user` và `password` có thể hỗ trợ xây dựng URL và xác thực; phải bảo vệ registry để tránh lộ dữ liệu nhạy cảm.
-- Đo riêng thời gian tra cứu registry, lấy cấu hình và tạo application context trước khi tối ưu startup.
+- Discovery First uses `DiscoveryClient` to locate the Config Server by service ID; `spring.cloud.config.discovery.enabled` defaults to `false`.
+- The default service ID is `configserver`; it can be changed via `spring.cloud.config.discovery.service-id` and must match the Config Server's registered name.
+- Legacy bootstrap must be enabled explicitly via `spring-cloud-starter-bootstrap` or `spring.cloud.bootstrap.enabled=true`.
+- Registry address and authentication details must be available before the Config Client fetches remote configuration.
+- Discovery First adds an extra network round trip at startup but allows the Config Server to change host/port without updating client URIs.
+- `fail-fast` determines whether the app stops when configuration cannot be retrieved; retry helps survive transient failures but lengthens startup.
+- Config Server timeouts and service registry timeouts are two separate configuration groups.
+- Metadata keys `configPath`, `user`, and `password` can assist with URL construction and authentication; secure the registry to avoid exposing sensitive data.
+- Measure registry lookup, config fetch, and application context creation times separately before optimizing startup.
 
-Discovery First Bootstrap đổi một địa chỉ Config Server cố định thành tên dịch vụ được tra cứu tại thời điểm khởi động. Cách này tăng tính linh hoạt khi triển khai nhiều instance hoặc thay đổi vị trí server, đồng thời thêm registry vào đường phụ thuộc khởi động. Khi bootstrap data, service ID, metadata, timeout và retry được thiết kế rõ ràng, nhóm có thể cân bằng giữa khả năng tìm dịch vụ, độ sẵn sàng và thời gian đưa ứng dụng vào trạng thái ready.
+Discovery First Bootstrap turns a fixed Config Server address into a service name resolved at startup time. This increases flexibility when deploying multiple instances or relocating the server, while adding the registry to the startup dependency path. When bootstrap data, service ID, metadata, timeouts, and retries are designed clearly, teams can balance service discoverability, availability, and time to readiness.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Cloud Config Client — Config First Bootstrap và Discovery First Lookup](https://docs.spring.io/spring-cloud-config/reference/client.html)
-- [Spring Cloud Config Client 4.3 — Discovery First và retry](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
+- [Spring Cloud Config Client — Config First Bootstrap and Discovery First Lookup](https://docs.spring.io/spring-cloud-config/reference/client.html)
+- [Spring Cloud Config Client 4.3 — Discovery First and retry](https://docs.spring.io/spring-cloud-config/reference/4.3/client.html)
 - [Spring Cloud Netflix Eureka — Service Discovery](https://docs.spring.io/spring-cloud-netflix/reference/spring-cloud-netflix.html)

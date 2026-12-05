@@ -1,25 +1,25 @@
-# AccessDeniedHandler và phản hồi không đủ quyền
+# AccessDeniedHandler and Insufficient-Permission Responses
 
-## 1. Khi người dùng đã đăng nhập nhưng không được phép
+## 1. When a User Is Logged In but Not Permitted
 
-Một người dùng có thể đăng nhập thành công nhưng vẫn không được phép thực hiện mọi thao tác. Ví dụ, tài khoản **lan** có quyền **REPORT_READ** nên đọc được báo cáo, nhưng không có quyền **REPORT_DELETE** nên không được xóa báo cáo. Ứng dụng cần phản hồi nhất quán khi yêu cầu bị từ chối, đồng thời không làm lộ chi tiết bảo mật nội bộ.
+A user may log in successfully yet still not be allowed to perform every operation. For example, account **lan** has **REPORT_READ** so she can read reports, but lacks **REPORT_DELETE** so she cannot delete them. The application needs to respond consistently when requests are denied, without exposing internal security details.
 
-Trong Spring Security Servlet, **AccessDeniedHandler** chịu trách nhiệm xử lý một yêu cầu bị từ chối do không đủ quyền. Đây là phần cuối quan trọng của luồng phân quyền HTTP: sau khi security filter hoặc method security phát hiện người gọi không được phép, handler có thể trả **403 Forbidden**, tạo response JSON hoặc chuyển hướng đến trang lỗi.
+In Servlet Spring Security, **AccessDeniedHandler** is responsible for handling a request rejected due to insufficient permissions. It is a key final stage of HTTP authorization: once a security filter or method security determines the caller is not permitted, the handler can return **403 Forbidden**, produce a JSON response, or redirect to an error page.
 
-Bài học thuộc chương **Kiểm thử thành phần** của mô-đun **SPRING_SECURITY_TESTING**. Mô-đun hướng tới kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng **spring-security-test** trên ứng dụng Servlet và Reactive, với **MockMvc**, **WebTestClient**, **@WithMockUser**, **SecurityContext** và JWT/OAuth2/OIDC giả lập. Bài này tập trung vào phản hồi khi người gọi **đã được xác thực nhưng thiếu quyền**, đồng thời phân biệt trường hợp anonymous cần **AuthenticationEntryPoint**.
+This lesson belongs to the **Component Testing** chapter of the **SPRING_SECURITY_TESTING** module. The module targets real verification of authentication, authorization, and HTTP protection using **spring-security-test** on Servlet and Reactive applications, with **MockMvc**, **WebTestClient**, **@WithMockUser**, **SecurityContext**, and simulated JWT/OAuth2/OIDC. This lesson focuses on responses when a caller is **authenticated but lacks permission**, contrasting that with anonymous callers who need **AuthenticationEntryPoint**.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích hợp đồng **AccessDeniedHandler.handle(...)** và vị trí của nó trong filter chain.
-- Phân biệt **AccessDeniedHandler**, **AuthenticationEntryPoint** và **AuthenticationFailureHandler**.
-- Kiểm thử handler mặc định và handler JSON tùy chỉnh trực tiếp.
-- Kiểm tra response **403**, nội dung JSON và header qua **MockMvc**.
-- Phân biệt lỗi authorization với lỗi CSRF cũng trả **403**.
-- Kiểm thử tương ứng trong WebFlux bằng **ServerAccessDeniedHandler** và **WebTestClient**.
+- Explain the **AccessDeniedHandler.handle(...)** contract and its place in the filter chain.
+- Distinguish **AccessDeniedHandler**, **AuthenticationEntryPoint**, and **AuthenticationFailureHandler**.
+- Test both the default handler and a custom JSON handler directly.
+- Verify **403** responses, JSON payloads, and headers via **MockMvc**.
+- Separate authorization errors from CSRF errors that also return **403**.
+- Write corresponding tests in WebFlux using **ServerAccessDeniedHandler** and **WebTestClient**.
 
-## 2. AccessDeniedHandler làm gì?
+## 2. What Does AccessDeniedHandler Do?
 
-Giao diện Servlet **org.springframework.security.web.access.AccessDeniedHandler** có phương thức:
+The Servlet interface **org.springframework.security.web.access.AccessDeniedHandler** defines a single method:
 
 ~~~java
 public interface AccessDeniedHandler {
@@ -31,43 +31,43 @@ public interface AccessDeniedHandler {
 }
 ~~~
 
-Khi được gọi, handler nhận request, response và **AccessDeniedException**. Nó quyết định cách biểu diễn việc từ chối truy cập ra HTTP. Handler không cấp quyền, không xác thực lại mật khẩu và không tự thay đổi authorities của người dùng.
+When invoked, the handler receives the request, response, and **AccessDeniedException**. It decides how access denial is represented over HTTP. The handler does not grant permissions, re-verify passwords, or alter the user's authorities.
 
-Triển khai mặc định phổ biến là **AccessDeniedHandlerImpl**. Nếu không cấu hình trang lỗi, nó gửi lỗi **403**. Nếu được cấu hình error page, nó đặt ngoại lệ vào request attribute rồi forward đến trang đó. Với REST API, nhiều ứng dụng dùng handler tùy chỉnh để trả JSON theo schema lỗi thống nhất.
+The common default implementation is **AccessDeniedHandlerImpl**. If no error page is configured, it sends a **403** error. If an error page is configured, it places the exception in a request attribute and forwards to that page. For REST APIs, many applications use a custom handler to return JSON matching a unified error schema.
 
-| Thành phần | Khi nào được dùng | Phản hồi điển hình |
+| Component | When It Is Used | Typical Response |
 | --- | --- | --- |
-| **AccessDeniedHandler** | Người gọi đã xác thực đầy đủ nhưng không có quyền | **403 Forbidden**, trang lỗi hoặc JSON |
-| **AuthenticationEntryPoint** | Người gọi chưa xác thực và cần bắt đầu cơ chế đăng nhập | **401** challenge hoặc redirect login |
-| **AuthenticationFailureHandler** | Một lần đăng nhập chủ động, ví dụ form login, thất bại | Redirect trang lỗi hoặc response theo cấu hình |
-| **AuthorizationManager** | Đưa ra quyết định cho phép/từ chối truy cập | Cho phép hoặc ném/tạo quyết định từ chối; không trực tiếp định dạng response HTTP |
+| **AccessDeniedHandler** | Caller is fully authenticated but lacks permission | **403 Forbidden**, error page, or JSON |
+| **AuthenticationEntryPoint** | Caller is unauthenticated and needs to initiate login | **401** challenge or login redirect |
+| **AuthenticationFailureHandler** | An active login attempt, such as form login, fails | Redirect to error page or configured response |
+| **AuthorizationManager** | Makes the allow/deny access decision | Grants or throws/produces a denial decision; does not format HTTP responses directly |
 
-### Luồng ExceptionTranslationFilter
+### The ExceptionTranslationFilter Flow
 
-Trong Servlet, **ExceptionTranslationFilter** bắt các ngoại lệ bảo mật phát sinh ở phần filter chain phía sau nó. Khi gặp **AccessDeniedException**, nó kiểm tra trạng thái xác thực:
+In Servlet apps, **ExceptionTranslationFilter** catches security exceptions thrown further down the filter chain. When it encounters an **AccessDeniedException**, it checks the authentication state:
 
-- Nếu người gọi là anonymous hoặc chưa được xác thực đầy đủ, filter thường gọi **AuthenticationEntryPoint** để yêu cầu đăng nhập.
-- Nếu người gọi đã xác thực đầy đủ, filter gọi **AccessDeniedHandler** để trả phản hồi không đủ quyền.
+- If the caller is anonymous or not fully authenticated, the filter typically invokes **AuthenticationEntryPoint** to request login.
+- If the caller is fully authenticated, the filter invokes **AccessDeniedHandler** to return an insufficient-permission response.
 
 ~~~mermaid
 flowchart TD
-    A["Request tới tài nguyên được bảo vệ"] --> B["Authorization rule / method security"]
-    B --> C{"Người gọi có đủ quyền?"}
-    C -- "Có" --> D["Tiếp tục xử lý request"]
-    C -- "Không" --> E["AccessDeniedException"]
+    A["Request to a protected resource"] --> B["Authorization rule / method security"]
+    B --> C{"Does caller have sufficient permission?"}
+    C -- "Yes" --> D["Continue processing request"]
+    C -- "No" --> E["AccessDeniedException"]
     E --> F["ExceptionTranslationFilter"]
-    F --> G{"Đã xác thực đầy đủ?"}
-    G -- "Chưa / anonymous" --> H["AuthenticationEntryPoint"]
-    H --> I["401 challenge hoặc redirect"]
-    G -- "Rồi" --> J["AccessDeniedHandler.handle(...)"]
-    J --> K["403 / JSON / trang lỗi"]
+    F --> G{"Fully authenticated?"}
+    G -- "No / anonymous" --> H["AuthenticationEntryPoint"]
+    H --> I["401 challenge or redirect"]
+    G -- "Yes" --> J["AccessDeniedHandler.handle(...)"]
+    J --> K["403 / JSON / error page"]
 ~~~
 
-Đây là luồng phổ biến khi ngoại lệ đi qua **ExceptionTranslationFilter**. Một filter khác có thể tự xử lý từ chối trước đó. CSRF filter cũng có handler riêng để xử lý **AccessDeniedException** do token CSRF thiếu hoặc không hợp lệ. Vì vậy, nhận được **403** không tự động chứng minh rule role/authority đã từ chối request.
+This is the common path when exceptions pass through **ExceptionTranslationFilter**. Another filter may handle a rejection earlier. The CSRF filter also has its own handler for **AccessDeniedException** caused by missing or invalid CSRF tokens. Therefore, receiving **403** does not automatically prove a role/authority rule rejected the request.
 
-## 3. Kiểm thử AccessDeniedHandler mặc định
+## 3. Testing the Default AccessDeniedHandler
 
-Có thể dùng trực tiếp **AccessDeniedHandlerImpl** khi ứng dụng chỉ cần phản hồi **403** hoặc forward đến trang lỗi:
+You can use **AccessDeniedHandlerImpl** directly when the application only needs a **403** response or an error-page forward:
 
 ~~~java
 import org.springframework.security.web.access.AccessDeniedHandlerImpl;
@@ -75,7 +75,7 @@ import org.springframework.security.web.access.AccessDeniedHandlerImpl;
 AccessDeniedHandlerImpl handler = new AccessDeniedHandlerImpl();
 ~~~
 
-Để kiểm thử hành vi mặc định không cấu hình error page:
+To test the default behavior with no error page configured:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -104,11 +104,11 @@ class AccessDeniedHandlerImplTest {
 }
 ~~~
 
-Test trên xác minh status, không xác minh JSON body hay trang HTML. Nếu cấu hình **setErrorPage(...)**, handler sẽ forward đến trang đã chọn; khi đó cần kiểm thử hành vi forward và request attribute tương ứng, không kỳ vọng cùng cách xử lý như REST API.
+This test verifies the status code, not a JSON body or HTML page. If **setErrorPage(...)** is configured, the handler forwards to the chosen page; in that case, test the forward target and corresponding request attributes rather than expecting REST API behavior.
 
-## 4. Xây dựng AccessDeniedHandler trả JSON
+## 4. Building an AccessDeniedHandler That Returns JSON
 
-REST API thường cần response lỗi ổn định để client xử lý. Ví dụ dưới đây trả **403**, content type JSON và một mã lỗi công khai. Nội dung ngoại lệ nội bộ không được trả trực tiếp cho client.
+REST APIs usually need a stable error response for clients to parse. The example below returns **403**, a JSON content type, and a public error code. Internal exception contents must not be returned directly to clients.
 
 ~~~java
 import java.io.IOException;
@@ -150,7 +150,7 @@ final class JsonAccessDeniedHandler implements AccessDeniedHandler {
 }
 ~~~
 
-Response ví dụ:
+Example response:
 
 ~~~json
 {
@@ -160,9 +160,9 @@ Response ví dụ:
 }
 ~~~
 
-Không đưa **exception.getMessage()** hoặc stack trace vào response công khai. Nội dung ngoại lệ có thể chứa tên tài nguyên, quy tắc nội bộ hoặc thông tin nhạy cảm. Nếu cần ghi log, hãy dùng logging có kiểm soát và không ghi token hay credentials.
+Do not put **exception.getMessage()** or stack traces into public responses. Exception messages may contain resource names, internal rules, or sensitive data. If logging is needed, use controlled logging and never log tokens or credentials.
 
-### Kiểm thử JSON handler trực tiếp
+### Testing the JSON Handler Directly
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -203,11 +203,11 @@ class JsonAccessDeniedHandlerTest {
 }
 ~~~
 
-Test xác nhận status, content type, các trường response ổn định và việc không rò rỉ thông báo nội bộ. Nếu thứ tự thuộc tính JSON không thuộc hợp đồng, tránh so sánh toàn bộ body như chuỗi; parse JSON rồi kiểm tra từng field.
+The test verifies status, content type, stable response fields, and that internal messages do not leak. If JSON property ordering is not part of the contract, avoid comparing the entire body as a string; parse the JSON and assert each field.
 
-## 5. Cấu hình handler trong SecurityFilterChain
+## 5. Configuring the Handler in SecurityFilterChain
 
-Đăng ký handler cho các request HTTP bị từ chối:
+Registering the handler for denied HTTP requests:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -245,20 +245,20 @@ class ApiAuthorizationConfiguration {
 }
 ~~~
 
-Đoạn cấu hình minh họa ứng dụng Servlet; cần có **Authentication** hợp lệ được tạo bởi cơ chế xác thực của ứng dụng. Khi người đã đăng nhập thiếu quyền, **ExceptionTranslationFilter** có thể gọi handler đã cấu hình. Nếu người gọi anonymous, entry point vẫn có thể được gọi thay vì handler này.
+This configuration illustrates a Servlet application; a valid **Authentication** created by the application's authentication mechanism is required. When a logged-in user lacks permissions, **ExceptionTranslationFilter** can invoke the configured handler. If the caller is anonymous, the entry point may still be invoked instead of this handler.
 
-Một số filter như **CsrfFilter** có thể được cấu hình dùng **AccessDeniedHandler** riêng. Nếu muốn cùng schema JSON cho lỗi CSRF, cần kiểm tra cách cấu hình CSRF của ứng dụng và bảo đảm handler tương ứng được sử dụng. Không giả định **exceptionHandling().accessDeniedHandler(...)** tự động thay thế mọi handler bên trong tất cả filter.
+Some filters, such as **CsrfFilter**, can be configured with their own **AccessDeniedHandler**. If you want the same JSON schema for CSRF errors, check how CSRF is configured in the application and ensure the corresponding handler is used. Do not assume **exceptionHandling().accessDeniedHandler(...)** automatically replaces handlers inside every filter.
 
-## 6. Kiểm thử HTTP bằng MockMvc
+## 6. HTTP Testing with MockMvc
 
-Giả sử ứng dụng có:
+Suppose the application has:
 
-- Endpoint **GET /api/reports/42** yêu cầu authority **REPORT_READ**.
-- Endpoint **GET /api/admin/reports** yêu cầu role **ADMIN**.
-- **JsonAccessDeniedHandler** được cấu hình như mục 5.
-- Spring Boot test context đã bật Spring Security và controller tương ứng tồn tại.
+- Endpoint **GET /api/reports/42** requiring authority **REPORT_READ**.
+- Endpoint **GET /api/admin/reports** requiring role **ADMIN**.
+- **JsonAccessDeniedHandler** configured as in Section 5.
+- A Spring Boot test context with Spring Security enabled and the corresponding controller present.
 
-Ta có thể dùng **@WithMockUser** để kiểm tra nhánh đã xác thực nhưng thiếu quyền:
+We can use **@WithMockUser** to test the authenticated-but-unauthorized branch:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -310,11 +310,11 @@ class AccessDeniedHttpTest {
 }
 ~~~
 
-Các test giả định endpoint được triển khai và trả **200** khi controller chạy thành công. **@WithMockUser** dựng **Authentication** trong **SecurityContext**; nó không kiểm tra mật khẩu, **UserDetailsService**, **AuthenticationProvider** hay JWT signature. Mục tiêu của nhóm test này là chứng minh quy tắc phân quyền và handler phản hồi đúng khi user đã được xác thực.
+These tests assume the endpoints are implemented and return **200** when the controller succeeds. **@WithMockUser** sets up an **Authentication** in **SecurityContext**; it does not test passwords, **UserDetailsService**, **AuthenticationProvider**, or JWT signatures. The goal of this test group is to prove authorization rules and the handler respond properly when the user is already authenticated.
 
-### Kiểm tra anonymous đi qua entry point
+### Testing Anonymous Requests Going Through the Entry Point
 
-Một request không đăng nhập đến endpoint yêu cầu quyền thường cần **AuthenticationEntryPoint**, không phải handler này. Nếu ứng dụng dùng HTTP Basic, có thể kiểm thử riêng:
+An unauthenticated request to a protected endpoint usually needs **AuthenticationEntryPoint**, not this handler. If the application uses HTTP Basic, you can test that separately:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.httpBasic;
@@ -333,13 +333,13 @@ void invalidCredentialsDoNotBecomeAccessDeniedResponse() throws Exception {
 }
 ~~~
 
-Hai ca này kiểm tra nhánh xác thực và entry point. Mã **401** giả định ứng dụng cấu hình HTTP Basic với entry point phù hợp. Nếu dùng form login, response anonymous có thể là redirect **302**; nếu dùng JSON entry point, body có thể là JSON **401**. Không gộp các test này vào test **403** rồi kết luận cùng một handler tạo ra mọi response.
+These two cases test the authentication branch and the entry point. Status **401** assumes the application configures HTTP Basic with an appropriate entry point. With form login, an anonymous response might be a **302** redirect; with a JSON entry point, the body might be JSON **401**. Do not lump these tests into **403** tests and assume the same handler produces every response.
 
-## 7. Phân biệt 403 do authorization với 403 do CSRF
+## 7. Distinguishing 403 from Authorization vs. 403 from CSRF
 
-Một trong những nguyên nhân phổ biến khiến test phân quyền sai là bỏ quên CSRF. Khi CSRF đang bật, request **POST**, **PUT**, **PATCH** hoặc **DELETE** có thể bị chặn trước khi đến controller hoặc quy tắc quyền nghiệp vụ.
+One of the most common reasons authorization tests fail or mislead is forgetting CSRF. When CSRF is enabled, a **POST**, **PUT**, **PATCH**, or **DELETE** request can be blocked before reaching the controller or business authorization rules.
 
-Ví dụ, người dùng có quyền **REPORT_WRITE** nhưng request thiếu CSRF token:
+For example, a user has **REPORT_WRITE** permission, yet the request lacks a CSRF token:
 
 ~~~java
 @Test
@@ -350,7 +350,7 @@ void postWithoutCsrfIsRejectedByCsrfProtection() throws Exception {
 }
 ~~~
 
-Để chứng minh người dùng **thiếu quyền ghi**, phải cung cấp CSRF token hợp lệ trước:
+To prove a user **lacks write permission**, supply a valid CSRF token first:
 
 ~~~java
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -364,13 +364,13 @@ void readerWithoutWriteAuthorityIsDeniedAfterCsrfPasses()
 }
 ~~~
 
-Ở test đầu, **403** có thể được tạo bởi handler CSRF của **CsrfFilter**; test thứ hai mới cô lập quy tắc authorization sau khi CSRF hợp lệ. Nếu ứng dụng tắt CSRF cho API stateless, hành vi sẽ khác và test phải phản ánh cấu hình thực tế.
+In the first test, **403** may be produced by **CsrfFilter**'s CSRF handler; only the second test isolates the authorization rule after CSRF passes. If the application disables CSRF for a stateless API, behavior will differ and tests must reflect the actual configuration.
 
-## 8. AccessDeniedHandler cho OAuth2 Resource Server
+## 8. AccessDeniedHandler for OAuth2 Resource Server
 
-Với bearer token, Spring Security có **BearerTokenAccessDeniedHandler** để tạo phản hồi từ chối theo giao thức OAuth2. Khi token hợp lệ nhưng thiếu scope cần thiết, server thường trả **403** và header **WWW-Authenticate** có thông tin **insufficient_scope**.
+For bearer tokens, Spring Security provides **BearerTokenAccessDeniedHandler** to create an OAuth2-compliant denial response. When a token is valid yet lacks the required scope, the server typically returns **403** and a **WWW-Authenticate** header containing **insufficient_scope**.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -402,9 +402,9 @@ class ResourceServerSecurityConfiguration {
 }
 ~~~
 
-Đây là cấu hình minh họa; resource server còn cần cấu hình decoder/issuer phù hợp. **BearerTokenAccessDeniedHandler** dành cho trường hợp đã xác thực bearer nhưng không đủ quyền. Token thiếu hoặc không hợp lệ thường đi qua **BearerTokenAuthenticationEntryPoint** và trả **401**.
+This is an illustrative configuration; a resource server also needs an appropriate decoder/issuer configuration. **BearerTokenAccessDeniedHandler** handles cases where the bearer token authenticated successfully but lacks permission. Missing or invalid tokens usually pass through **BearerTokenAuthenticationEntryPoint** and return **401**.
 
-Trong test authorization, **jwt()** của **spring-security-test** tạo ngữ cảnh JWT giả lập:
+In authorization tests, **jwt()** from **spring-security-test** creates a simulated JWT context:
 
 ~~~java
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
@@ -419,11 +419,11 @@ void validJwtWithoutRequiredScopeIsForbidden() throws Exception {
 }
 ~~~
 
-Test này chứng minh người dùng giả lập đã xác thực nhưng thiếu scope **SCOPE_reports.read**. Nó không xác minh chữ ký, issuer, audience hoặc thời hạn của JWT thật. Muốn kiểm tra **BearerTokenAccessDeniedHandler** được gọi với token thật, cần test resource server/decoder phù hợp; đừng coi **jwt()** là bằng chứng cho bước xác minh token.
+This test proves the simulated user is authenticated yet lacks **SCOPE_reports.read**. It does not verify the signature, issuer, audience, or expiration of a real JWT. To test that **BearerTokenAccessDeniedHandler** is invoked with real tokens, write an appropriate resource-server/decoder test; do not treat **jwt()** as proof of token verification.
 
-## 9. Kiểm thử method security và AccessDeniedException
+## 9. Testing Method Security and AccessDeniedException
 
-Phân quyền không chỉ xuất hiện ở URL. Một service có thể dùng **@PreAuthorize** để bảo vệ hành động nghiệp vụ:
+Authorization does not live only on URLs. A service can use **@PreAuthorize** to guard business actions:
 
 ~~~java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -434,12 +434,12 @@ class ReportService {
 
     @PreAuthorize("hasAuthority('REPORT_DELETE')")
     public void deleteReport(String reportId) {
-        // Thực hiện thao tác xóa sau khi được cấp quyền.
+        // Perform the deletion once authorized.
     }
 }
 ~~~
 
-Để test annotation, ứng dụng cần bật method security (ví dụ **@EnableMethodSecurity**) và gọi bean thông qua Spring proxy. Nếu tự tạo **new ReportService()**, test sẽ bỏ qua proxy và không kích hoạt kiểm tra bảo mật.
+To test the annotation, the application must enable method security (e.g., **@EnableMethodSecurity**) and invoke the bean through its Spring proxy. Instantiating **new ReportService()** directly bypasses the proxy and does not trigger security checks.
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -471,11 +471,11 @@ class ReportServiceMethodSecurityTest {
 }
 ~~~
 
-Test method trực tiếp khẳng định **AccessDeniedException** được ném khi thiếu quyền. Nó chưa khẳng định response HTTP JSON vì chưa có request đi qua servlet filter chain. Khi gọi service từ controller trong một request HTTP, ngoại lệ có thể được **ExceptionTranslationFilter** chuyển thành response **403**, trừ khi một lớp xử lý khác như exception resolver của MVC xử lý trước. Cần test HTTP nếu response cuối cùng là hợp đồng cần bảo vệ.
+Direct method tests assert that **AccessDeniedException** is thrown when permissions are missing. They do not assert a JSON HTTP response because no request runs through the servlet filter chain. When a controller calls the service during an HTTP request, **ExceptionTranslationFilter** can turn the exception into a **403** response unless another layer—such as an MVC exception resolver—handles it first. Write HTTP tests if the final HTTP response is the contract you need to protect.
 
-## 10. AccessDeniedHandler trong Spring WebFlux
+## 10. AccessDeniedHandler in Spring WebFlux
 
-Reactive stack sử dụng **ServerAccessDeniedHandler**, nhận **ServerWebExchange** và **AccessDeniedException**, rồi trả **Mono<Void>**:
+The Reactive stack uses **ServerAccessDeniedHandler**, receiving **ServerWebExchange** and **AccessDeniedException** and returning **Mono<Void>**:
 
 ~~~java
 public interface ServerAccessDeniedHandler {
@@ -485,7 +485,7 @@ public interface ServerAccessDeniedHandler {
 }
 ~~~
 
-Một handler mặc định là **HttpStatusServerAccessDeniedHandler**, thường trả **403**. Handler JSON tùy chỉnh có thể ghi response qua **ServerHttpResponse**:
+A default handler is **HttpStatusServerAccessDeniedHandler**, which typically returns **403**. A custom JSON handler can write the response via **ServerHttpResponse**:
 
 ~~~java
 import java.util.Map;
@@ -532,9 +532,9 @@ final class JsonServerAccessDeniedHandler
 }
 ~~~
 
-Đây là ví dụ tối giản. Trong ứng dụng thực, cần bảo đảm response chưa được commit, chỉ ghi body một lần và có chính sách xử lý lỗi serialization rõ ràng.
+This is a minimal example. In production applications, ensure the response has not already been committed, write the body only once, and define a clear serialization error policy.
 
-### Kiểm thử Reactive handler
+### Testing the Reactive Handler
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -570,11 +570,11 @@ class JsonServerAccessDeniedHandlerTest {
 }
 ~~~
 
-Test này kiểm tra status và header; nếu cần xác minh body, dùng response buffer được ghi trong exchange hoặc test tích hợp **WebTestClient**.
+This test verifies status and headers; to verify the body, inspect the response buffer written into the exchange or use a **WebTestClient** integration test.
 
-### Kiểm thử HTTP Reactive bằng WebTestClient
+### Testing Reactive HTTP with WebTestClient
 
-Giả sử ứng dụng WebFlux có **SecurityWebFilterChain** cấu hình **ServerAccessDeniedHandler** JSON, endpoint **/api/admin/reports** yêu cầu **ROLE_ADMIN**, và endpoint thực sự tồn tại:
+Suppose a WebFlux application has a **SecurityWebFilterChain** configured with the JSON **ServerAccessDeniedHandler**, endpoint **/api/admin/reports** requires **ROLE_ADMIN**, and the endpoint actually exists:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -606,36 +606,36 @@ class ReactiveAccessDeniedHttpTest {
 }
 ~~~
 
-Test này giả lập người dùng đã xác thực trong Reactive Security context, nên tập trung vào authorization và handler. Nếu cần kiểm tra credentials thật, phải dùng cơ chế đăng nhập thực của ứng dụng và cấu hình provider tương ứng.
+This test simulates an authenticated user in the Reactive Security context, focusing on authorization and the handler. If you need to test real credentials, use the application's actual login mechanism and matching provider configuration.
 
-## 11. Các lỗi thường gặp
+## 11. Common Pitfalls
 
-**Gọi AccessDeniedHandler cho anonymous.** Anonymous truy cập tài nguyên cần đăng nhập thường được chuyển đến **AuthenticationEntryPoint**. Handler từ chối quyền chủ yếu xử lý người đã xác thực đầy đủ nhưng không được phép.
+**Calling AccessDeniedHandler for anonymous users.** Anonymous callers hitting protected resources are normally routed to **AuthenticationEntryPoint**. Access denied handlers primarily handle callers who are fully authenticated yet unauthorized.
 
-**Nhầm 403 với 401.** **401** yêu cầu client xác thực hoặc cung cấp credentials hợp lệ; **403** cho biết danh tính đã được xác nhận nhưng không đủ quyền. Entry point và access denied handler có nhiệm vụ khác nhau.
+**Confusing 403 with 401.** **401** asks the client to authenticate or supply valid credentials; **403** indicates identity is established but permission is lacking. Entry points and access denied handlers have distinct jobs.
 
-**Coi mọi 403 là lỗi authorization.** CSRF, method security, URL rule hoặc handler tùy chỉnh đều có thể tạo **403**. Cần xác định lớp nào từ chối request trước khi viết assertion.
+**Treating every 403 as an authorization error.** CSRF, method security, URL rules, or custom handlers can all produce **403**. Identify which layer rejected the request before writing assertions.
 
-**Chỉ test handler trực tiếp.** Test **handle(...)** không chứng minh handler đã được cấu hình trong **SecurityFilterChain**. Thêm một test **MockMvc** với user đã xác thực và thiếu quyền.
+**Testing only the handler directly.** Testing **handle(...)** does not prove the handler is configured in **SecurityFilterChain**. Add a **MockMvc** test with an authenticated user lacking permissions.
 
-**Dùng @WithMockUser để kiểm tra mật khẩu.** Annotation tạo sẵn **Authentication**, không chạy **UserDetailsService** hoặc **PasswordEncoder**. Dùng HTTP Basic/form login với provider thật khi cần kiểm tra xác thực.
+**Using @WithMockUser to test passwords.** The annotation pre-builds **Authentication** without running **UserDetailsService** or **PasswordEncoder**. Use HTTP Basic/form login with a real provider when testing authentication.
 
-**Trả exception message cho client.** Nội dung ngoại lệ có thể tiết lộ rule nội bộ hoặc dữ liệu nhạy cảm. Response nên dùng mã lỗi công khai ổn định.
+**Returning exception messages to clients.** Exception text can expose internal rules or sensitive data. Responses should use stable public error codes.
 
-**Dùng handler Servlet trong Reactive.** **AccessDeniedHandler** dùng servlet request/response; WebFlux cần **ServerAccessDeniedHandler** với **ServerWebExchange** và **Mono<Void>**.
+**Using Servlet handlers in Reactive apps.** **AccessDeniedHandler** relies on servlet request/response types; WebFlux requires **ServerAccessDeniedHandler** with **ServerWebExchange** and **Mono<Void>**.
 
-**Không kiểm tra quyền ở method security.** URL có thể được bảo vệ nhưng một lời gọi nội bộ đến service vẫn thiếu kiểm soát. Dùng **@PreAuthorize** cho nghiệp vụ cần thiết và test bean qua Spring proxy.
+**Skipping method security checks.** A URL may be protected while an internal service call remains unguarded. Use **@PreAuthorize** on sensitive business methods and test beans through their Spring proxy.
 
-**Không xác nhận response body/header.** Test chỉ kiểm tra status **403** có thể bỏ sót response HTML thay vì JSON hoặc thiếu header giao thức. Kiểm tra đúng hợp đồng client cần sử dụng.
+**Skipping response body/header assertions.** A test checking only status **403** can miss an HTML page returned instead of JSON or a missing protocol header. Assert the full client contract.
 
-## 12. Bài thực hành
+## 12. Practice Exercises
 
-1. Viết **JsonAccessDeniedHandler** trả **403** và JSON ổn định. Kiểm tra trực tiếp status, content type, path và việc không lộ thông báo ngoại lệ.
-2. Cấu hình handler trong **SecurityFilterChain**. Dùng **MockMvc** với **@WithMockUser(authorities = "REPORT_READ")** gọi endpoint chỉ cho **ADMIN**; xác minh JSON **403**.
-3. Gửi cùng request ở trạng thái anonymous và xác minh **AuthenticationEntryPoint** tạo phản hồi theo cấu hình. Giải thích vì sao handler từ chối quyền không được gọi.
-4. Tạo request **POST** có CSRF và thiếu quyền ghi; so sánh với request không có CSRF để nhận diện hai nguyên nhân **403**.
-5. Dùng **BearerTokenAccessDeniedHandler** cho resource server; kiểm tra trường hợp JWT giả lập hợp lệ nhưng thiếu scope. Sau đó mô tả test cần có để xác minh JWT thật.
-6. Bật method security cho một service và kiểm tra lời gọi bị từ chối bằng **AccessDeniedException**; xác minh lời gọi HTTP trả response như hợp đồng API.
-7. Viết **ServerAccessDeniedHandler** Reactive trả JSON, kiểm tra trực tiếp và qua **WebTestClient**.
+1. Write **JsonAccessDeniedHandler** returning **403** and stable JSON. Test status, content type, path, and absence of leaked exception messages directly.
+2. Configure the handler in **SecurityFilterChain**. Use **MockMvc** with **@WithMockUser(authorities = "REPORT_READ")** against an **ADMIN**-only endpoint and verify the JSON **403**.
+3. Send the same request anonymously and verify **AuthenticationEntryPoint** creates the configured response. Explain why the access denied handler is not called.
+4. Create a **POST** request with CSRF and missing write permission; compare it against a request without CSRF to distinguish the two causes of **403**.
+5. Use **BearerTokenAccessDeniedHandler** on a resource server; test a simulated valid JWT lacking the required scope. Then describe what test is needed to verify real JWTs.
+6. Enable method security on a service and verify denied calls throw **AccessDeniedException**; verify HTTP calls return responses matching the API contract.
+7. Write a Reactive JSON **ServerAccessDeniedHandler**, testing it both directly and via **WebTestClient**.
 
-Một bộ kiểm thử tốt xác minh được **đúng người gọi bị từ chối, đúng thành phần xử lý ngoại lệ và đúng response mà client nhận được**. Kết hợp test component của handler với test HTTP giúp phân biệt rõ lỗi thiếu quyền, lỗi chưa xác thực và lỗi CSRF trong Spring Security.
+A solid test suite verifies **the right caller is denied, the right component handles the exception, and the client receives the expected response**. Combining handler component tests with HTTP tests clearly separates insufficient-permission errors, unauthenticated errors, and CSRF errors in Spring Security.

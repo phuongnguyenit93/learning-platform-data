@@ -1,36 +1,36 @@
-# WebFilter và cơ chế xác thực tùy biến trong Reactive
+# WebFilter and custom authentication mechanisms in Reactive
 
-## 1. Bài toán: thêm cơ chế xác thực mà vẫn kiểm thử được toàn bộ đường đi
+## 1. The problem: adding a custom authentication mechanism that stays testable end to end
 
-Một ứng dụng Spring WebFlux có API dành cho đối tác: `GET /api/secure/report`. Đối tác phải gửi khóa thử nghiệm qua header `X-API-Key`, sau đó Spring Security tạo danh tính `partner-service` và cấp authority `REPORT_READ`. Một endpoint khác, `GET /api/secure/admin`, yêu cầu role `ADMIN` nên khóa đối tác không được phép truy cập.
+A Spring WebFlux application exposes a partner API: `GET /api/secure/report`. Partners must send a test key via the `X-API-Key` header, after which Spring Security establishes identity `partner-service` with authority `REPORT_READ`. Another endpoint, `GET /api/secure/admin`, requires role `ADMIN`, so the partner key must not be allowed to access it.
 
-Khi viết test, có hai con đường rất khác nhau:
+When writing tests, there are two very different paths:
 
-- Dùng `mockUser()` hoặc `@WithMockUser` để đưa sẵn một `Authentication` vào ngữ cảnh. Cách này kiểm tra **phân quyền** nhưng có thể bỏ qua cơ chế đọc và kiểm tra API key.
-- Gửi header `X-API-Key` qua `WebTestClient` mà **không gắn mock authentication**. Khi đó request phải đi qua `ServerAuthenticationConverter`, `ReactiveAuthenticationManager`, `AuthenticationWebFilter` và cuối cùng mới đến authorization rule.
+- Using `mockUser()` or `@WithMockUser` to pre-populate an `Authentication` in the context. This tests **authorization**, yet can bypass the logic that reads and verifies the API key.
+- Sending the `X-API-Key` header via `WebTestClient` **without attaching mock authentication**. The request must then traverse `ServerAuthenticationConverter`, `ReactiveAuthenticationManager`, `AuthenticationWebFilter`, and finally authorization rules.
 
-Trong module `SPRING_SECURITY_TESTING`, người học kiểm chứng xác thực, phân quyền và bảo vệ HTTP với `spring-security-test` trên Servlet và Reactive, bao gồm MockMvc, WebTestClient, SecurityContext, JWT/OAuth2/OIDC giả lập. Bài học này tập trung vào chương **Filter và cơ chế tùy biến** ở WebFlux: cách xây dựng một cơ chế xác thực Reactive có thể kiểm thử, không nhầm `WebFilter` thông thường với cơ chế authentication của Spring Security.
+In the `SPRING_SECURITY_TESTING` module, you verify authentication, authorization, and HTTP protection with `spring-security-test` on Servlet and Reactive, including MockMvc, WebTestClient, SecurityContext, and mocked JWT/OAuth2/OIDC. This lesson focuses on the **Custom Filters and Mechanisms** chapter in WebFlux: how to build a testable Reactive authentication mechanism without confusing an ordinary `WebFilter` with Spring Security's authentication pipeline.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích vai trò của `WebFilter`, `SecurityWebFilterChain` và `AuthenticationWebFilter`.
-2. Tách bước **đọc credential** (converter) khỏi bước **xác minh credential** (manager).
-3. Đặt filter ở vị trí phù hợp với `SecurityWebFiltersOrder` và sử dụng `ReactiveSecurityContextHolder` đúng cách.
-4. Kiểm tra các nhánh `200`, `401`, `403`, header bị thiếu, API key sai và quyền không đủ bằng `WebTestClient`.
-5. Phân biệt test dùng mock principal với test thực sự chạy cơ chế xác thực tùy biến.
-6. Nhận diện rủi ro khi dùng `subscribe()` thủ công, tắt CSRF tùy tiện, đăng ký filter hai lần hoặc tự triển khai xác thực JWT/OIDC thay cho thành phần chuẩn.
+1. Explain the roles of `WebFilter`, `SecurityWebFilterChain`, and `AuthenticationWebFilter`.
+2. Separate **credential extraction** (converter) from **credential verification** (manager).
+3. Position filters appropriately using `SecurityWebFiltersOrder` and use `ReactiveSecurityContextHolder` properly.
+4. Test `200`, `401`, `403`, missing headers, wrong API keys, and insufficient permissions using `WebTestClient`.
+5. Distinguish tests using mocked principals from tests genuinely exercising custom authentication.
+6. Identify risks around manual `subscribe()`, disabling CSRF carelessly, registering a filter twice, or hand-rolling JWT/OIDC verification instead of standard components.
 
-## 2. `WebFilter` khác gì `AuthenticationWebFilter`?
+## 2. How does `WebFilter` differ from `AuthenticationWebFilter`?
 
-### 2.1. `WebFilter` là điểm chặn chung của WebFlux
+### 2.1. `WebFilter` is WebFlux's general interception hook
 
-Trong Spring WebFlux, một `WebFilter` có thể quan sát hoặc thay đổi request/response trước hoặc sau các thành phần downstream. Phương thức chính là:
+In Spring WebFlux, a `WebFilter` can observe or modify requests/responses before or after downstream components. Its primary method is:
 
 ~~~java
 Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain);
 ~~~
 
-Ví dụ một filter thêm header chẩn đoán:
+Example filter adding a diagnostic header:
 
 ~~~java
 import org.springframework.stereotype.Component;
@@ -54,47 +54,47 @@ class DiagnosticHeaderWebFilter implements WebFilter {
 }
 ~~~
 
-Đoạn trên chỉ minh họa một `WebFilter` thông thường. Header này **không phải bằng chứng danh tính đã được xác minh**. Filter cũng không nên đọc hoặc ghi log credentials chỉ để phục vụ chẩn đoán.
+This snippet only illustrates an ordinary `WebFilter`. Such a header **is not proof of verified identity**. Filters should also never read or log credentials merely for diagnostics.
 
-### 2.2. Authentication là một quy trình có cấu trúc
+### 2.2. Authentication is a structured pipeline
 
-Spring Security WebFlux cung cấp `AuthenticationWebFilter` để phối hợp nhiều thành phần:
+Spring Security WebFlux provides `AuthenticationWebFilter` to coordinate multiple components:
 
-| Thành phần | Công việc |
+| Component | Responsibility |
 | --- | --- |
-| `ServerWebExchangeMatcher` | Quyết định request nào cần thử cơ chế xác thực |
-| `ServerAuthenticationConverter` | Đọc HTTP request và chuyển credential thành `Authentication` **chưa được xác thực** |
-| `ReactiveAuthenticationManager` | Xác minh credential và trả `Authentication` đã được xác thực, hoặc phát lỗi xác thực |
-| `ServerSecurityContextRepository` | Quyết định cách đọc/lưu security context khi cần persistence |
-| `ServerAuthenticationSuccessHandler` | Xử lý sau xác thực thành công; mặc định có thể tiếp tục filter chain |
-| `ServerAuthenticationFailureHandler` | Xử lý lỗi xác thực; trả phản hồi phù hợp thay vì cho request tiếp tục |
-| `SecurityWebFilterChain` | Định vị filter và áp dụng CSRF, authentication, authorization, xử lý exception |
+| `ServerWebExchangeMatcher` | Decides which requests should attempt this authentication mechanism |
+| `ServerAuthenticationConverter` | Reads the HTTP request and turns credentials into an **unauthenticated** `Authentication` |
+| `ReactiveAuthenticationManager` | Verifies credentials and returns an authenticated `Authentication`, or emits an authentication error |
+| `ServerSecurityContextRepository` | Determines how the security context is read/saved when persistence is needed |
+| `ServerAuthenticationSuccessHandler` | Handles post-authentication success; by default can continue the filter chain |
+| `ServerAuthenticationFailureHandler` | Handles authentication failures; writes an appropriate response rather than letting the request continue |
+| `SecurityWebFilterChain` | Positions filters and enforces CSRF, authentication, authorization, and exception handling |
 
-Luồng tổng quát:
+Overall flow:
 
 ~~~mermaid
 flowchart TD
     A["GET /api/secure/report"] --> B["SecurityWebFilterChain"]
-    B --> C{"AuthenticationWebFilter matcher khớp?"}
-    C -- "Không" --> G["Bộ lọc downstream"]
-    C -- "Có" --> D["ServerAuthenticationConverter đọc X-API-Key"]
-    D --> E{"Có credential?"}
-    E -- "Không" --> G
-    E -- "Có" --> F["ReactiveAuthenticationManager"]
-    F -- "Sai" --> H["Authentication failure handler: 401"]
-    F -- "Đúng" --> I["Authentication ghi vào Reactor SecurityContext"]
+    B --> C{"AuthenticationWebFilter matcher matches?"}
+    C -- "No" --> G["Downstream filters"]
+    C -- "Yes" --> D["ServerAuthenticationConverter reads X-API-Key"]
+    D --> E{"Credentials present?"}
+    E -- "No" --> G
+    E -- "Yes" --> F["ReactiveAuthenticationManager"]
+    F -- "Invalid" --> H["Authentication failure handler: 401"]
+    F -- "Valid" --> I["Authentication written to Reactor SecurityContext"]
     I --> G
     G --> J{"Authorization rule"}
-    J -- "Chưa xác thực" --> K["Authentication entry point: 401"]
-    J -- "Thiếu quyền" --> L["Access denied: 403"]
-    J -- "Đủ quyền" --> M["Controller: 200"]
+    J -- "Unauthenticated" --> K["Authentication entry point: 401"]
+    J -- "Insufficient permissions" --> L["Access denied: 403"]
+    J -- "Authorized" --> M["Controller: 200"]
 ~~~
 
-**Quy tắc thiết kế:** bước converter chưa được coi credential là đáng tin; bước manager mới quyết định có xác thực hay không. Không chỉ đọc `X-API-Key` rồi gắn trực tiếp principal `authenticated=true` trong một `WebFilter` tùy ý.
+**Design rule:** the converter step must not treat credentials as trusted; the manager step decides whether to authenticate. Never read `X-API-Key` and attach an `authenticated=true` principal directly inside an arbitrary `WebFilter`.
 
-## 3. Reactive SecurityContext được truyền như thế nào?
+## 3. How is Reactive SecurityContext propagated?
 
-Spring Security trong WebFlux sử dụng `ReactiveSecurityContextHolder` để lưu/truy xuất `SecurityContext` qua **Reactor Context**, không dựa vào một `ThreadLocal` cố định cho toàn bộ vòng đời request.
+Spring Security in WebFlux uses `ReactiveSecurityContextHolder` to store and retrieve `SecurityContext` via **Reactor Context**, rather than relying on a fixed `ThreadLocal` across the entire request lifecycle.
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -108,27 +108,27 @@ Mono<String> currentClientName() {
 }
 ~~~
 
-Một `AuthenticationWebFilter` được cấu hình đúng sẽ đưa authentication đã xác minh vào ngữ cảnh phù hợp để authorization và downstream controller/service nhìn thấy principal.
+A properly configured `AuthenticationWebFilter` puts the verified authentication into the appropriate context so authorization and downstream controllers/services see the principal.
 
-Không gọi `SecurityContextHolder.getContext().setAuthentication(...)` từ một WebFlux filter rồi mặc định các publisher ở thread khác sẽ nhìn thấy identity đó. Cũng không tự `subscribe()` trong filter để tạo một luồng độc lập: hãy **trả về** `Mono<Void>` từ `chain.filter(exchange)` hoặc pipeline tương ứng, để Spring điều phối subscription, lỗi và context.
+Do not call `SecurityContextHolder.getContext().setAuthentication(...)` from a WebFlux filter expecting publishers on other threads to see that identity. Nor should you call `subscribe()` inside a filter to spin off an independent stream: **return** `Mono<Void>` from `chain.filter(exchange)` or the composed pipeline so Spring drives subscription, error handling, and context propagation.
 
-Khi dùng `NoOpServerSecurityContextRepository`, authentication được áp dụng trong request hiện tại nhưng **không được lưu thành session authentication** cho request tiếp theo. “Không lưu security context” không đồng nghĩa hệ thống tự chặn mọi hình thức session/cookie ở các thành phần khác.
+When using `NoOpServerSecurityContextRepository`, authentication applies to the current request without **being saved as session authentication** for the next request. "Not saving security context" does not automatically mean every other component blocks all forms of sessions or cookies.
 
-## 4. Thiết kế API key demo và hợp đồng HTTP
+## 4. Designing the demo API key and HTTP contract
 
-Chúng ta dùng hai endpoint bảo vệ và một endpoint công khai:
+We use two protected endpoints and one public endpoint:
 
-| Request | Quy tắc | Kết quả |
+| Request | Rule | Result |
 | --- | --- | --- |
-| `GET /api/public` | `permitAll()` | `200` khi không gửi khóa |
-| `GET /api/secure/report` | `hasAuthority('REPORT_READ')` | `200` với API key đúng |
-| `GET /api/secure/admin` | `hasRole('ADMIN')` | `403` với khóa đối tác chỉ có `REPORT_READ` |
-| `GET /api/secure/report` thiếu `X-API-Key` | Yêu cầu đã xác thực | `401` |
-| `GET /api/secure/report` với khóa sai | Manager từ chối credential | `401` |
+| `GET /api/public` | `permitAll()` | `200` without sending a key |
+| `GET /api/secure/report` | `hasAuthority('REPORT_READ')` | `200` with valid API key |
+| `GET /api/secure/admin` | `hasRole('ADMIN')` | `403` with partner key having only `REPORT_READ` |
+| `GET /api/secure/report` missing `X-API-Key` | Requires authenticated | `401` |
+| `GET /api/secure/report` with wrong key | Manager rejects credentials | `401` |
 
-API key là một **bearer secret**: ai sở hữu giá trị đúng có thể chứng minh mình là đối tác theo chính sách hiện tại. Không sử dụng header `X-User` hoặc tên đối tác do client tự khai để quyết định authentication. Trong ứng dụng sản xuất, khóa phải đủ entropy, được lưu an toàn (ưu tiên hash có chính sách phù hợp), xoay vòng/thu hồi được và chỉ truyền qua HTTPS. Ví dụ dùng một khóa hardcode **duy nhất cho bài kiểm thử**, tuyệt đối không được dùng trong sản phẩm.
+An API key is a **bearer secret**: anyone holding the valid value proves they are the partner under the current policy. Never use an `X-User` header or client-asserted partner name to decide authentication. In production, keys must have sufficient entropy, be stored securely (preferring hashes with an appropriate policy), support rotation/revocation, and travel strictly over HTTPS. The example uses a hardcoded key **strictly for tests**—never use it in production.
 
-Ví dụ controller WebFlux:
+Example WebFlux controller:
 
 ~~~java
 import java.security.Principal;
@@ -160,7 +160,7 @@ class PartnerApiController {
 }
 ~~~
 
-Các dependencies Gradle thường cần:
+Typical Gradle dependencies:
 
 ~~~groovy
 dependencies {
@@ -172,11 +172,11 @@ dependencies {
 }
 ~~~
 
-Ví dụ sử dụng Spring Boot WebFlux và Spring Security có hỗ trợ `AuthenticationWebFilter`, `ServerAuthenticationConverter` và `SecurityWebFiltersOrder`. Một dự án có cả starter Servlet và WebFlux phải kiểm tra loại application đã được khởi tạo; nếu Spring MVC đang được chọn, không thể giả định Reactive filter chain chạy.
+The example uses Spring Boot WebFlux and Spring Security supporting `AuthenticationWebFilter`, `ServerAuthenticationConverter`, and `SecurityWebFiltersOrder`. A project having both Servlet and WebFlux starters must verify which application type booted; if Spring MVC is active, you cannot assume the Reactive filter chain runs.
 
-## 5. Bước 1: `ServerAuthenticationConverter` đọc header
+## 5. Step 1: `ServerAuthenticationConverter` reads the header
 
-Converter nhận `ServerWebExchange` và trả một `Mono<Authentication>` chưa được xác thực, hoặc `Mono.empty()` khi request không cung cấp credential.
+The converter receives `ServerWebExchange` and returns an unauthenticated `Mono<Authentication>`, or `Mono.empty()` when the request supplies no credentials.
 
 ~~~java
 import org.springframework.security.authentication
@@ -199,11 +199,11 @@ final class ApiKeyHeaderConverter
                 .getFirst(HEADER);
 
         if (rawKey == null) {
-            // Không có credential để thử xác thực.
+            // No credentials to attempt authentication.
             return Mono.empty();
         }
 
-        // CHƯA công nhận caller là authenticated tại bước này.
+        // Do NOT mark the caller authenticated at this step.
         return Mono.just(
                 UsernamePasswordAuthenticationToken.unauthenticated(
                         "api-key-candidate", rawKey));
@@ -211,19 +211,19 @@ final class ApiKeyHeaderConverter
 }
 ~~~
 
-Ở đây `UsernamePasswordAuthenticationToken` chỉ được mượn làm vật mang credential cho demo. Trong hệ thống lớn, có thể định nghĩa một loại `Authentication` riêng, chẳng hạn `ApiKeyAuthenticationToken`, để tránh nhầm API key với password và giảm nguy cơ một manager khác xử lý nhầm.
+Here `UsernamePasswordAuthenticationToken` is borrowed solely as a credential carrier for the demo. In larger systems, define a dedicated `Authentication` type such as `ApiKeyAuthenticationToken` to avoid confusing API keys with passwords and reduce the risk of another manager mishandling it.
 
-**Phân biệt ba kết quả:**
+**Distinguishing three outcomes:**
 
-- **Không có header** → `Mono.empty()`: filter không thử xác thực, request đi tiếp và authorization layer quyết định có cần identity không.
-- **Có header nhưng giá trị trống/sai** → tạo authentication **chưa xác thực**; manager phải từ chối.
-- **Có header hợp lệ** → converter vẫn chỉ tạo authentication chưa xác thực; manager phải kiểm tra rồi mới trả authentication đã xác thực.
+- **Missing header** → `Mono.empty()`: the filter skips authentication, the request proceeds, and the authorization layer decides whether an identity is required.
+- **Header present with blank/wrong value** → creates an **unauthenticated** authentication; the manager must reject it.
+- **Header present with valid value** → the converter still creates only an unauthenticated authentication; the manager must verify it before returning an authenticated one.
 
-Production nên từ chối headers trùng lặp, giá trị không đúng định dạng, quá dài và các dạng nhập mơ hồ. Ví dụ dùng `getFirst()` để giữ logic giảng dạy ngắn gọn; đây **không phải** parser hoàn chỉnh cho API key ở môi trường mở.
+Production should reject duplicate headers, malformed values, oversized values, and ambiguous inputs. The example uses `getFirst()` to keep instructional logic brief; it is **not** a complete parser for API keys in open environments.
 
-## 6. Bước 2: `ReactiveAuthenticationManager` xác thực credential
+## 6. Step 2: `ReactiveAuthenticationManager` validates credentials
 
-Manager chịu trách nhiệm kiểm tra key và chỉ trả principal đã xác thực khi giá trị hợp lệ. Ví dụ dưới dùng một secret fixture cố định trong code test:
+The manager is responsible for verifying the key and returning an authenticated principal only when valid. The example below uses a fixed secret fixture inside test code:
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -269,27 +269,27 @@ class ApiKeyAuthenticationConfiguration {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `candidate` đến từ converter; ban đầu nó chưa được xác thực.
-2. Manager kiểm tra nội dung credential. `MessageDigest.isEqual(...)` tránh so sánh chuỗi bằng vòng lặp dừng ở ký tự sai đầu tiên; trong production vẫn cần lưu secret an toàn, kiểm tra chiều dài, áp dụng chính sách tạo key và xoay vòng.
-3. Với khóa sai, manager phát `BadCredentialsException`. Filter sẽ chuyển lỗi này qua authentication failure handler.
-4. Với khóa đúng, constructor `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` tạo authentication đã xác thực. Credentials được đặt `null` để tránh giữ bản sao key trên principal lưu hành trong request.
-5. Authority của đối tác chỉ là `REPORT_READ`; **không** mặc định có `ROLE_ADMIN`.
+1. `candidate` arrives from the converter; initially it is unauthenticated.
+2. The manager checks credential contents. `MessageDigest.isEqual(...)` avoids short-circuiting string comparisons on the first mismatched character; production still needs secure secret storage, length checks, key generation policies, and rotation.
+3. For an invalid key, the manager emits `BadCredentialsException`. The filter routes this error through the authentication failure handler.
+4. For a valid key, the `UsernamePasswordAuthenticationToken(principal, credentials, authorities)` constructor builds an authenticated token. Credentials are set to `null` to avoid retaining a copy of the key on the principal circulating during the request.
+5. The partner's authority is strictly `REPORT_READ`; it does **not** automatically get `ROLE_ADMIN`.
 
-Đừng viết manager kiểu `return Mono.just(new UsernamePasswordAuthenticationToken(rawKey, rawKey, allRoles))` trước khi kiểm tra key: thao tác đó vô tình cấp quyền cho credential do client tự cung cấp.
+Never write a manager like `return Mono.just(new UsernamePasswordAuthenticationToken(rawKey, rawKey, allRoles))` before validating the key: that grants permissions directly to unverified client input.
 
-### 6.1. Lỗi xác thực khác với thiếu quyền
+### 6.1. Authentication error vs. missing permissions
 
-- Sai key: **authentication thất bại** → phản hồi `401 Unauthorized` theo failure handler.
-- Đúng key nhưng thiếu `ROLE_ADMIN`: authentication thành công, **authorization thất bại** → `403 Forbidden`.
-- Không có key ở endpoint `permitAll()`: không cần authentication → `200 OK`.
+- Wrong key: **authentication failure** → `401 Unauthorized` response via failure handler.
+- Valid key lacking `ROLE_ADMIN`: authentication succeeds, **authorization failure** → `403 Forbidden`.
+- Missing key on a `permitAll()` endpoint: authentication not required → `200 OK`.
 
-Trong hệ thống thật, cách trả mã lỗi/body phải thống nhất với hợp đồng bảo mật. Không trả lại key đã nhận, hash của key hoặc mô tả chi tiết giúp suy đoán khóa trong response.
+In a real system, error codes and bodies must align with the security contract. Never echo back the received key, a hash of the key, or details that help guess keys in responses.
 
-## 7. Bước 3: lắp `AuthenticationWebFilter` vào `SecurityWebFilterChain`
+## 7. Step 3: wiring `AuthenticationWebFilter` into `SecurityWebFilterChain`
 
-Thay vì tự quản lý `SecurityContext` trong một `WebFilter` thường, ta cấu hình `AuthenticationWebFilter` của Spring Security rồi đặt nó tại vị trí `SecurityWebFiltersOrder.AUTHENTICATION`.
+Instead of managing `SecurityContext` manually inside a plain `WebFilter`, configure Spring Security's `AuthenticationWebFilter` and place it at `SecurityWebFiltersOrder.AUTHENTICATION`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -366,35 +366,35 @@ class PartnerApiSecurityConfiguration {
 }
 ~~~
 
-**Giải thích những quyết định cấu hình:**
+**Explanation of configuration decisions:**
 
-- `setRequiresAuthenticationMatcher("/api/secure/**")`: chỉ yêu cầu filter API key thử xác thực trên nhóm endpoint được chọn. Với `/api/public`, converter không cần chạy.
-- `addFilterAt(..., SecurityWebFiltersOrder.AUTHENTICATION)`: đưa filter vào **bên trong** Spring Security filter chain tại vị trí dành cho authentication; không chỉ đăng ký một WebFilter tùy ý có thứ tự mơ hồ.
-- `NoOpServerSecurityContextRepository`: ứng dụng không lưu authentication API key cho request tiếp theo; mỗi request bảo vệ phải tự mang credential.
-- `authenticationEntryPoint(401)` và `accessDeniedHandler(403)`: tạo hợp đồng phản hồi rõ ràng cho client HTTP.
-- `anyExchange().denyAll()`: những đường HTTP chưa được liệt kê không vô tình được phép truy cập.
-- `httpBasic` và `formLogin` bị tắt trong **demo API key độc lập**, tránh trộn thêm một cơ chế xác thực không nằm trong phạm vi ví dụ.
-- `csrf` bị tắt **chỉ với giả định demo là API stateless không dựa vào cookie/session của trình duyệt để chứng thực**. Nếu ứng dụng hỗ trợ form/session/browser credentials, phải đánh giá CSRF và thường giữ bảo vệ phù hợp; không lấy ví dụ này làm quy tắc tắt CSRF cho mọi ứng dụng.
+- `setRequiresAuthenticationMatcher("/api/secure/**")`: asks the API key filter to attempt authentication only on the selected endpoints. For `/api/public`, the converter does not need to run.
+- `addFilterAt(..., SecurityWebFiltersOrder.AUTHENTICATION)`: places the filter **inside** the Spring Security filter chain at the authentication slot, rather than registering an arbitrary WebFilter with ambiguous ordering.
+- `NoOpServerSecurityContextRepository`: the app does not persist API-key authentication for subsequent requests; each protected request must present its own credentials.
+- `authenticationEntryPoint(401)` and `accessDeniedHandler(403)`: establish a clear response contract for HTTP clients.
+- `anyExchange().denyAll()`: unlisted HTTP routes cannot be accessed inadvertently.
+- `httpBasic` and `formLogin` are disabled in this **standalone API-key demo** to avoid mixing extra authentication mechanisms outside the example's scope.
+- `csrf` is disabled **strictly under the demo assumption of a stateless API not relying on browser cookies/sessions**. If an application supports forms, sessions, or browser credentials, evaluate CSRF and generally retain appropriate protection; never treat this example as a blanket rule to disable CSRF everywhere.
 
-### 7.1. Vì sao không khai báo `AuthenticationWebFilter` như một WebFilter bean toàn cục?
+### 7.1. Why not declare `AuthenticationWebFilter` as a global WebFilter bean?
 
-Trong WebFlux, các bean `WebFilter` có thể được áp dụng như **global web filters**. Nếu bạn vừa đăng ký `AuthenticationWebFilter` làm bean `WebFilter` toàn cục, vừa chèn cùng instance vào `SecurityWebFilterChain`, có nguy cơ nó chạy **hai lần** hoặc sai vị trí.
+In WebFlux, `WebFilter` beans can be applied as **global web filters**. If you both register `AuthenticationWebFilter` as a global `WebFilter` bean and insert the same instance into `SecurityWebFilterChain`, it risks running **twice** or in the wrong position.
 
-Ví dụ trên **khởi tạo filter bên trong factory method của `SecurityWebFilterChain`**, không xuất bản nó thành một bean `WebFilter` riêng. Chỉ `ReactiveAuthenticationManager` được quản lý bằng bean. Cách này giúp filter thuộc đúng security chain và giữ thứ tự có chủ đích.
+The example above **instantiates the filter inside the `SecurityWebFilterChain` factory method** without exposing it as a standalone `WebFilter` bean. Only `ReactiveAuthenticationManager` is managed as a bean. This keeps the filter inside the right security chain with intentional ordering.
 
-### 7.2. Khi có nhiều security chains
+### 7.2. When multiple security chains exist
 
-Ứng dụng có thể cần:
+An application might need:
 
-- Một chain riêng cho `/api/**` dùng API key/Bearer token.
-- Một chain khác cho trình duyệt dùng form/OIDC login với CSRF và session.
-- Một fallback chain từ chối các path không được công bố.
+- One chain for `/api/**` using API keys / Bearer tokens.
+- Another chain for browsers using form/OIDC login with CSRF and sessions.
+- A fallback chain denying unpublished paths.
 
-Khi đó dùng `securityMatcher(...)` và `@Order` để chọn chain phù hợp, bảo đảm **mọi request** thuộc một chain mong muốn. Không tạo chain chỉ match `/api/**` rồi mặc định các path còn lại cũng được bảo vệ; nếu không có fallback chain thì những path không match có thể không được áp dụng security chain đó.
+Use `securityMatcher(...)` and `@Order` to select the right chain, ensuring **every request** falls into an intended chain. Never create a chain matching only `/api/**` and assume remaining paths are protected automatically; without a fallback chain, unmatched paths may bypass that security chain.
 
-## 8. Kiểm thử bằng `WebTestClient`, không giả lập authentication
+## 8. Testing with `WebTestClient` without mocking authentication
 
-Để xác minh chính cơ chế API key, request phải gửi **header thực** tới filter trong application context. Đừng dùng `mockUser()` cho các ca dưới đây, bởi mock principal có thể vượt qua phần converter/manager cần kiểm tra.
+To verify the API key mechanism itself, requests must send **real headers** to the filter inside the application context. Do not use `mockUser()` for the cases below, because a mocked principal bypasses the converter/manager under test.
 
 ~~~java
 import org.junit.jupiter.api.BeforeEach;
@@ -496,25 +496,25 @@ class ApiKeyWebFluxSecurityTests {
 }
 ~~~
 
-Test context giả định đang nạp các lớp `PartnerApiController`, `ApiKeyAuthenticationConfiguration`, `PartnerApiSecurityConfiguration` của mục 4–7. Cách bind ở đây chạy toàn bộ WebFlux handler/filter trong Spring application context, nhưng **không mở TCP port**. Nếu project có controller/service khác hoặc nhiều security chains, cần kiểm soát test context để request đi qua đúng chain.
+The test context assumes `PartnerApiController`, `ApiKeyAuthenticationConfiguration`, and `PartnerApiSecurityConfiguration` from Sections 4–7 are loaded. Binding this way exercises all WebFlux handlers/filters inside the Spring application context, **without opening a TCP port**. If a project has other controllers/services or multiple security chains, control the test context so requests pass through the right chain.
 
-### 8.1. Ý nghĩa của từng ca
+### 8.1. Meaning of each case
 
-| Test | Converter | Manager | Authorization | Dự kiến |
+| Test | Converter | Manager | Authorization | Expected |
 | --- | --- | --- | --- | --- |
-| Public không key | Không match / không cần | Không chạy | `permitAll` | `200` |
-| Report không key | `Mono.empty()` | Không chạy | Cần authentication | `401` |
-| Report key sai | Tạo candidate | `BadCredentialsException` | Không cấp principal | `401` |
-| Report key rỗng | Tạo candidate rỗng | Từ chối | Không cấp principal | `401` |
-| Report key đúng | Tạo candidate | Trả principal `partner-service` | Có `REPORT_READ` | `200` |
-| Admin key đúng | Tạo candidate | Trả principal `partner-service` | Thiếu `ROLE_ADMIN` | `403` |
-| Giả mạo `X-User` | Không có API key | Không chạy | Không xác thực | `401` |
+| Public without key | Unmatched / not needed | Does not run | `permitAll` | `200` |
+| Report without key | `Mono.empty()` | Does not run | Requires authentication | `401` |
+| Report with wrong key | Creates candidate | `BadCredentialsException` | No principal granted | `401` |
+| Report with blank key | Creates blank candidate | Rejects | No principal granted | `401` |
+| Report with valid key | Creates candidate | Returns principal `partner-service` | Has `REPORT_READ` | `200` |
+| Admin with valid key | Creates candidate | Returns principal `partner-service` | Lacks `ROLE_ADMIN` | `403` |
+| Spoofed `X-User` | No API key | Does not run | Unauthenticated | `401` |
 
-Đặc biệt, ca **key sai `401`** và ca **key đúng `200`** phải cùng tồn tại. Nếu mọi request đều bị `401` do filter bị cấu hình sai, chỉ có test âm sẽ không chứng minh cơ chế xác thực hoạt động đúng.
+Specifically, both **wrong key `401`** and **valid key `200`** must exist together. If all requests return `401` due to a misconfigured filter, negative tests alone fail to prove the authentication mechanism actually works.
 
-### 8.2. Một lỗi khó phát hiện: mock principal che lỗi filter
+### 8.2. A subtle bug: mocked principals mask filter bugs
 
-Một test kiểu sau vẫn có thể xanh ngay cả khi manager API key bị hỏng:
+A test like the following can still pass even when the API key manager is broken:
 
 ~~~java
 import static org.springframework.security.test.web.reactive.server
@@ -527,15 +527,15 @@ client.mutateWith(mockUser("pretend-admin").roles("ADMIN"))
       .expectStatus().isOk();
 ~~~
 
-Vì mock principal đã có `ROLE_ADMIN`, bộ lọc API key không cần có credential để endpoint nhận đủ quyền. Kết quả đó chỉ chứng minh **authorization chấp nhận một principal giả có vai trò ADMIN**; nó **không chứng minh** key đã được đọc, đối chiếu hay bị từ chối khi sai.
+Because the mocked principal already carries `ROLE_ADMIN`, the API key filter needs no credentials for the endpoint to see the required role. That result only proves **authorization accepts a fake principal with the ADMIN role**; it **does not prove** keys are read, compared, or rejected when invalid.
 
-Với mục tiêu kiểm thử **custom authentication**, luôn có các ca request thật chứa credential hợp lệ và không hợp lệ **mà không gắn mock principal**. Với mục tiêu kiểm thử policy thuần túy, `mockUser()` vẫn hữu ích và tiết kiệm chi phí tạo fixture.
+When testing **custom authentication**, always include real requests with valid and invalid credentials **without attaching a mocked principal**. When testing pure authorization policy, `mockUser()` remains useful and avoids fixture overhead.
 
-## 9. Unit test cho converter và manager
+## 9. Unit tests for converter and manager
 
-HTTP integration test là bằng chứng mạnh nhất cho đường filter, nhưng các thành phần nhỏ vẫn nên có unit tests để xác định lỗi nhanh.
+HTTP integration tests are the strongest proof of filter wiring, yet small components should still have unit tests to pinpoint failures quickly.
 
-### 9.1. Converter không có header phải trả `Mono.empty()`
+### 9.1. Converter without header must return `Mono.empty()`
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -555,9 +555,9 @@ void converterIgnoresRequestWithoutApiKey() {
 }
 ~~~
 
-Đây là test chỉ dành cho converter: không có key không tự tạo authentication, chưa kết luận HTTP sẽ trả `401` vì authorization layer không tham gia.
+This test targets only the converter: missing keys produce no authentication, without concluding HTTP returns `401` since the authorization layer is not involved.
 
-### 9.2. Converter phải giữ authentication ở trạng thái chưa xác thực
+### 9.2. Converter must keep authentication unauthenticated
 
 ~~~java
 @Test
@@ -576,9 +576,9 @@ void converterProducesUnauthenticatedCandidate() {
 }
 ~~~
 
-Test này cần `org.junit.jupiter.api.Assertions.assertFalse` và `assertEquals`. Nó chứng minh converter **không tự công nhận credential**, giúp bắt lỗi nếu converter vô tình tạo token 3 tham số đã authenticated.
+This test requires `org.junit.jupiter.api.Assertions.assertFalse` and `assertEquals`. It proves the converter **does not auto-verify credentials**, catching bugs if someone accidentally uses the 3-argument authenticated constructor inside the converter.
 
-### 9.3. Unit test cho manager
+### 9.3. Unit testing the manager
 
 ~~~java
 @Test
@@ -620,11 +620,11 @@ void managerGrantsOnlyReportRead() {
 }
 ~~~
 
-Thêm imports cho `ReactiveAuthenticationManager`, `UsernamePasswordAuthenticationToken`, `BadCredentialsException`, `StepVerifier` và JUnit assertions. Unit tests chỉ xác nhận converter/manager riêng lẻ; hãy giữ các WebTestClient tests ở mục 8 để bảo đảm chúng **được nối đúng vào security chain**.
+Add imports for `ReactiveAuthenticationManager`, `UsernamePasswordAuthenticationToken`, `BadCredentialsException`, `StepVerifier`, and JUnit assertions. Unit tests verify the converter/manager individually; keep the `WebTestClient` tests from Section 8 to ensure they are **wired properly into the security chain**.
 
-## 10. Kiểm thử qua HTTP server thật
+## 10. Testing through a real HTTP server
 
-`WebTestClient.bindToApplicationContext(...)` kiểm tra được web filter và authentication manager thực trong **một tiến trình mock server**. Nếu cần xác nhận HTTP headers/cookies đi qua socket, dùng server thật với cổng động:
+`WebTestClient.bindToApplicationContext(...)` verifies real web filters and authentication managers inside an **in-process mock server**. When you need to confirm HTTP headers/cookies cross a socket, use a real server on a random port:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -664,26 +664,26 @@ class ApiKeyRealHttpTests {
 }
 ~~~
 
-Kiểu test này không dùng `@WithMockUser` và không truyền một `SecurityContext` giả từ JUnit qua socket; request thực tự mang key. Kết quả chứng minh thêm HTTP binding và đường request đi vào WebFlux server đang chạy.
+This style of test does not use `@WithMockUser` and does not pass a fake `SecurityContext` from JUnit across a socket; the real request carries the key. It additionally proves HTTP binding and request flow into a running WebFlux server.
 
-Nó **chưa** xác nhận reverse proxy, TLS, load balancer hoặc kho API key của production. Các thành phần đó cần integration/end-to-end test ở môi trường phù hợp, với secret thử nghiệm riêng và chính sách không ghi log credentials.
+It does **not** yet verify reverse proxies, TLS, load balancers, or production API-key stores. Those components require environment-appropriate integration/end-to-end tests with dedicated test secrets and policies against logging credentials.
 
-## 11. Lỗi thường gặp trong filter Reactive
+## 11. Common pitfalls in Reactive filters
 
-### 11.1. Gọi `subscribe()` hoặc `block()` bên trong filter
+### 11.1. Calling `subscribe()` or `block()` inside a filter
 
-Sai:
+Wrong:
 
 ~~~java
 @Override
 public Mono<Void> filter(
         ServerWebExchange exchange, WebFilterChain chain) {
-    chain.filter(exchange).subscribe(); // Sai: tách khỏi pipeline
+    chain.filter(exchange).subscribe(); // Wrong: detaches from pipeline
     return Mono.empty();
 }
 ~~~
 
-Lời gọi tự `subscribe()` có thể làm mất khả năng điều phối lỗi, context và vòng đời request, thậm chí tạo xử lý chồng chéo. Cũng không nên `block()` trong event-loop để truy vấn dữ liệu xác thực. Đúng là **trả về pipeline**:
+Manual `subscribe()` breaks error coordination, context propagation, and request lifecycle, and can even cause overlapping processing. Likewise, never call `block()` on an event-loop thread to look up authentication data. Correctly **return the pipeline**:
 
 ~~~java
 @Override
@@ -693,110 +693,110 @@ public Mono<Void> filter(
 }
 ~~~
 
-Với kiểm tra key từ database hoặc cache, dùng repository/client Reactive (trả `Mono`) bên trong `ReactiveAuthenticationManager`, bảo đảm lỗi và cancellation được xử lý theo chuỗi hiện tại.
+For database or cache key lookups, use a Reactive repository or client (returning `Mono`) inside `ReactiveAuthenticationManager`, ensuring errors and cancellation follow the active chain.
 
-### 11.2. Đặt authentication tùy tiện vào `SecurityContextHolder`
+### 11.2. Setting authentication arbitrarily on `SecurityContextHolder`
 
-Một custom `WebFilter` tự gọi:
+A custom `WebFilter` calling:
 
 ~~~java
 SecurityContextHolder.getContext()
         .setAuthentication(authentication);
 ~~~
 
-không đảm bảo WebFlux downstream ở thread khác đọc được identity đó. Dùng `AuthenticationWebFilter` và cơ chế Reactor Context của Spring Security. Chỉ khi có lý do đặc biệt mới tự xây authentication propagation, và phải kiểm thử cả subscriber context lẫn HTTP authorization.
+does not guarantee downstream WebFlux operators on other threads will see that identity. Use `AuthenticationWebFilter` and Spring Security's Reactor Context mechanism. Only build custom propagation when there is an explicit reason, and test both subscriber context and HTTP authorization.
 
-### 11.3. Dùng sai vị trí hoặc đăng ký filter hai lần
+### 11.3. Wrong placement or duplicate filter registration
 
-- Một `@Component WebFilter` thông thường được đăng ký trên global chain; `@Order` cho global filter **không** đồng nhất với `SecurityWebFiltersOrder` bên trong Spring Security.
-- `AuthenticationWebFilter` cần được chèn với `addFilterAt`/`addFilterBefore`/`addFilterAfter` theo nhu cầu, không gắn ngẫu nhiên.
-- Tránh xuất bản cùng authentication filter vừa thành global `WebFilter` bean vừa thành thành phần bên trong `SecurityWebFilterChain`.
+- A plain `@Component WebFilter` is registered on the global chain; `@Order` for global filters is **not** aligned with `SecurityWebFiltersOrder` inside Spring Security.
+- `AuthenticationWebFilter` must be inserted via `addFilterAt`/`addFilterBefore`/`addFilterAfter` intentionally, not randomly.
+- Avoid exposing the same authentication filter both as a global `WebFilter` bean and inside `SecurityWebFilterChain`.
 
-### 11.4. Converter trả `Mono.empty()` cho mọi key sai
+### 11.4. Converter returning `Mono.empty()` for invalid keys
 
-Nếu converter coi cả key sai là “không có credential” và filter cho request tiếp tục, việc phản hồi có thể phụ thuộc vào anonymous authorization rule. Hãy phân biệt **không có credential** với **credential đã cung cấp nhưng sai**: trường hợp thứ hai phải được xử lý như authentication failure, không âm thầm rơi về một cơ chế danh tính khác.
+If the converter treats an invalid key as "no credentials" and lets the filter pass the request along, responses can fall back to anonymous authorization rules. Distinguish **absent credentials** from **supplied but invalid credentials**: the latter must be handled as an authentication failure rather than silently falling back to another identity mechanism.
 
-### 11.5. Xử lý lỗi không nhất quán
+### 11.5. Inconsistent error handling
 
-Không tự trả `200` và ghi body “invalid key” trong authentication failure handler. Hãy dùng status phù hợp (`401` cho key sai/chưa xác thực, `403` cho đã xác thực nhưng thiếu quyền), response body không tiết lộ secret và xử lý exception không làm lộ stack trace.
+Never return `200` with an `"invalid key"` body in an authentication failure handler. Use proper status codes (`401` for bad key/unauthenticated, `403` for authenticated lacking permission), response bodies that hide secrets, and exception handling that never leaks stack traces.
 
-### 11.6. Vô tình cấp quyền cho tất cả API keys
+### 11.6. Accidentally granting permissions to all API keys
 
-Ví dụ demo chỉ có một đối tác và một authority. Trong hệ thống thực, manager nên lấy thông tin principal và authorities từ dữ liệu tin cậy tương ứng với key đã xác thực. **Không** ánh xạ tất cả khóa hợp lệ thành `ROLE_ADMIN` hay dùng claim/header do request tự khai để cấp quyền.
+The demo example has one partner and one authority. In a real system, the manager should load principal details and authorities from trusted data tied to the verified key. **Never** map all valid keys to `ROLE_ADMIN` or trust self-asserted request claims/headers to grant permissions.
 
-## 12. Trường hợp cần OAuth2, OIDC hoặc JWT thay vì API key tự viết
+## 12. When to use OAuth2, OIDC, or JWT instead of a hand-rolled API key
 
-API key là ví dụ dễ thấy cách kết nối converter/manager; không phải khuyến nghị thay thế những giao thức đã có.
+API keys clearly illustrate connecting a converter and manager; they are not a recommendation to replace established protocols.
 
-| Nhu cầu | Cơ chế thường nên dùng | Kiểm thử phù hợp |
+| Need | Preferred mechanism | Appropriate testing |
 | --- | --- | --- |
-| HTTP Basic với username/password | `httpBasic()` và authentication manager/provider phù hợp | Gửi Basic credentials đúng/sai qua WebTestClient |
-| Bearer JWT access token | `oauth2ResourceServer().jwt()` và `ReactiveJwtDecoder` | JWS thật ký đúng/sai, `exp`/`iss`/`aud` và scopes |
-| OAuth2 Login | `oauth2Login()` với client registrations | Mock login cho controller, integration test callback/token exchange |
-| OpenID Connect Login | `oauth2Login()` với OIDC provider | `mockOidcLogin()` cho mapping; integration test ID token validation |
-| Khóa API nội bộ độc lập | Converter + `ReactiveAuthenticationManager` tùy biến | Test header thiếu/sai/đúng, 401/403/200 và rotation/revocation |
-| Đa cơ chế trên nhiều đường HTTP | Nhiều security chains có matcher/ordering rõ ràng | Test từng chain và fallback, cả trường hợp cơ chế bị trộn |
+| HTTP Basic with username/password | `httpBasic()` and appropriate authentication manager/provider | Send valid/invalid Basic credentials via `WebTestClient` |
+| Bearer JWT access token | `oauth2ResourceServer().jwt()` and `ReactiveJwtDecoder` | Real JWS validly/invalidly signed, `exp`/`iss`/`aud`, and scopes |
+| OAuth2 Login | `oauth2Login()` with client registrations | Mock login for controllers, integration tests for callback/token exchange |
+| OpenID Connect Login | `oauth2Login()` with OIDC provider | `mockOidcLogin()` for mapping; integration tests for ID token validation |
+| Standalone internal API key | Custom converter + `ReactiveAuthenticationManager` | Test missing/invalid/valid headers, 401/403/200, and rotation/revocation |
+| Multiple mechanisms across HTTP paths | Multiple security chains with clear matchers/ordering | Test each chain and fallback, including mixed-mechanism cases |
 
-Nếu một ứng dụng dùng `mockJwt()` hoặc `mockOidcLogin()` trong WebTestClient, nó đang cấp một principal **giả** cho test. Điều đó không chứng minh JWT đã được decoder kiểm tra chữ ký, OIDC ID token được xác minh hay authorization code được đổi tại token endpoint. Tương tự, `mockUser()` không chứng minh converter API key đã nhận header.
+Using `mockJwt()` or `mockOidcLogin()` in `WebTestClient` injects a **mocked** principal into the test. It does not prove a JWT's signature was verified by a decoder, an OIDC ID token was validated, or an authorization code was exchanged at a token endpoint. Similarly, `mockUser()` does not prove an API key converter read a header.
 
-Đối với JWT/OIDC, đừng tự viết một `WebFilter` chỉ Base64-decode payload rồi cấp quyền từ `scope` hoặc `role`: payload chưa được xác minh có thể do bất kỳ client nào tạo. Hãy sử dụng các authentication mechanisms chuẩn và thêm validator/authorization converter khi cần.
+For JWT/OIDC, never write a `WebFilter` that merely Base64-decodes the payload and grants roles from `scope` or `role`: unverified payloads can be forged by any client. Use standard authentication mechanisms and add validators or authorization converters as needed.
 
-## 13. Checklist về an toàn và khả năng quan sát
+## 13. Safety and observability checklist
 
-Trước khi kết luận custom reactive authentication đã sẵn sàng, kiểm tra:
+Before concluding custom reactive authentication is ready, check:
 
-1. **Phạm vi filter:** Matcher đúng paths/methods; không bỏ sót endpoint mới và không gây ảnh hưởng ngoài ý muốn cho endpoint công khai.
-2. **Đầu vào:** Header credential thiếu, rỗng, trùng lặp, quá dài hoặc sai định dạng được xử lý theo chính sách rõ ràng.
-3. **Xác thực:** Chỉ manager sau khi kiểm tra key với nguồn tin cậy mới trả `Authentication` có `isAuthenticated=true`.
-4. **Phân quyền:** Principal chỉ có authorities cần thiết; test cả ca đủ quyền và ca thiếu từng quyền.
-5. **Context:** Danh tính đúng trong Reactor Context, không rò rỉ sang request khác, không phụ thuộc ThreadLocal Servlet.
-6. **Thứ tự:** Filter nằm đúng `SecurityWebFiltersOrder`, không bị chạy hai lần do global registration.
-7. **Bảo mật transport:** HTTPS khi truyền secret thật; không ghi access token/API key vào log, metrics tags hoặc trace.
-8. **Lưu trữ credential:** Khóa được sinh đủ mạnh, lưu an toàn, hỗ trợ xoay vòng, hết hạn và thu hồi.
-9. **Lỗi:** Credential sai → `401`; key đúng nhưng thiếu quyền → `403`; ca key đúng và đủ quyền → `200`.
-10. **CSRF/session:** Chỉ tắt CSRF khi kiến trúc thực sự phù hợp; không đánh đồng no-op security context repository với việc mọi hình thức session đều biến mất.
-11. **Thử nghiệm âm:** Không chỉ có test `200`, phải có test thiếu key, key sai, thiếu quyền, đường dẫn không được công bố.
-12. **Tích hợp ngoài tiến trình:** Nếu cần xác minh HTTP server, proxy, TLS hoặc secret store thực, thêm integration tests phù hợp môi trường.
+1. **Filter scope:** Matcher covers the right paths/methods; no newly added endpoints missed and no unintended impact on public endpoints.
+2. **Inputs:** Missing, blank, duplicate, oversized, or malformed credential headers follow an explicit policy.
+3. **Authentication:** Only the manager, after checking the key against a trusted source, returns an `Authentication` with `isAuthenticated=true`.
+4. **Authorization:** Principal receives only required authorities; test both sufficient permissions and each missing permission.
+5. **Context:** Identity stays inside Reactor Context, never leaks across requests, and never relies on Servlet ThreadLocals.
+6. **Ordering:** Filter sits at the right `SecurityWebFiltersOrder` and does not execute twice via global registration.
+7. **Transport security:** HTTPS when carrying real secrets; never log access tokens or API keys in logs, metric tags, or traces.
+8. **Credential storage:** Keys are generated with sufficient strength, stored securely, and support rotation, expiry, and revocation.
+9. **Errors:** Bad credentials → `401`; valid key lacking permission → `403`; valid key with permission → `200`.
+10. **CSRF/session:** Disable CSRF only when the architecture truly permits it; do not equate a no-op security context repository with all forms of session disappearing.
+11. **Negative tests:** Include not only `200` tests, but also missing key, wrong key, missing permissions, and unpublished paths.
+12. **Out-of-process integration:** When verifying real HTTP servers, proxies, TLS, or secret stores, add environment-appropriate integration tests.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-### Bài tập 1: Phân biệt lỗi xác thực và thiếu quyền
+### Exercise 1: Distinguish authentication failure from insufficient permissions
 
-Giữ cấu hình ở mục 7. Viết ba ca WebTestClient đối với `GET /api/secure/report`: không có key, key sai, key đúng. Khẳng định `401`, `401`, `200`. Sau đó gọi `GET /api/secure/admin` bằng key đúng và chứng minh `403` xuất hiện **sau khi** key được chấp nhận.
+Keep the configuration from Section 7. Write three `WebTestClient` tests for `GET /api/secure/report`: missing key, wrong key, and valid key. Assert `401`, `401`, and `200`. Then call `GET /api/secure/admin` with the valid key and prove `403` occurs **after** the key is accepted.
 
-### Bài tập 2: Bắt lỗi converter công nhận credential quá sớm
+### Exercise 2: Catch a converter that trusts credentials too early
 
-Thay `UsernamePasswordAuthenticationToken.unauthenticated(...)` bằng một token đã authenticated ngay trong converter ở nhánh thực hành riêng. Viết unit test khẳng định converter phải trả `isAuthenticated=false`. Giải thích nguy cơ nếu converter gán authorities từ header do client kiểm soát.
+Replace `UsernamePasswordAuthenticationToken.unauthenticated(...)` with an already-authenticated token directly inside the converter on a separate practice branch. Write a unit test asserting the converter must return `isAuthenticated=false`. Explain the risk if a converter assigns authorities from a client-controlled header.
 
-### Bài tập 3: Xác thực từ Reactive repository
+### Exercise 3: Authenticating from a Reactive repository
 
-Thay hằng `DEMO_KEY` bằng `ReactiveApiKeyRepository.findByKeyId(...)` và một bộ kiểm tra secret/hash đáng tin. Viết test khi key không tồn tại, bị thu hồi, hết hạn và hợp lệ có `REPORT_READ`; bảo đảm không dùng `block()` hoặc gọi `subscribe()` thủ công.
+Replace the `DEMO_KEY` constant with `ReactiveApiKeyRepository.findByKeyId(...)` and a trusted secret/hash verifier. Write tests for non-existent, revoked, expired, and valid keys with `REPORT_READ`; ensure no `block()` or manual `subscribe()` is used.
 
-### Bài tập 4: Nhiều cơ chế xác thực
+### Exercise 4: Multiple authentication mechanisms
 
-Một ứng dụng có `/api/partner/**` dùng API key và `/web/**` dùng form login. Thiết kế các `SecurityWebFilterChain` có matcher, thứ tự và fallback rõ ràng. Giải thích chain nào có CSRF, chain nào stateless và cách ngăn API key được dùng cho trang admin.
+An application has `/api/partner/**` using API keys and `/web/**` using form login. Design `SecurityWebFilterChain` beans with explicit matchers, ordering, and fallback. Explain which chain enables CSRF, which is stateless, and how to prevent API keys from accessing admin pages.
 
-### Bài tập 5: Đối chứng với mock principal
+### Exercise 5: Contrasting with mocked principals
 
-Viết test `mockUser("admin").roles("ADMIN")` cho endpoint `/api/secure/admin`. Test có thể trả `200` dù không gửi API key. Giải thích vì sao nó chỉ phù hợp cho **authorization test**, và dùng test header thực để kiểm tra custom authentication.
+Write a `mockUser("admin").roles("ADMIN")` test for `/api/secure/admin`. The test may pass `200` even without sending an API key. Explain why this is only suitable for **authorization tests**, and use real header tests to verify custom authentication.
 
-### Bài tập 6: So sánh mock WebFlux và HTTP server thật
+### Exercise 6: Comparing mock WebFlux with a real HTTP server
 
-Chạy cùng hai ca key đúng/sai bằng `bindToApplicationContext(...).apply(springSecurity())` và bằng `bindToServer()` với `RANDOM_PORT`. Nêu thành phần đã được kiểm chứng trong mỗi cách, và những thứ cả hai vẫn chưa chứng minh về cơ sở dữ liệu key hoặc hạ tầng sản xuất.
+Run the same valid/invalid key cases using `bindToApplicationContext(...).apply(springSecurity())` and `bindToServer()` with `RANDOM_PORT`. Identify what each approach verifies, and what neither proves about key databases or production infrastructure.
 
-## 15. Tổng kết
+## 15. Summary
 
-**`WebFilter` là điểm chặn Reactive tổng quát; `AuthenticationWebFilter` là thành phần Spring Security dành cho quy trình xác thực.** Một cơ chế tùy biến nên tách rõ việc trích credential (`ServerAuthenticationConverter`), xác minh credential (`ReactiveAuthenticationManager`), quản lý security context, xử lý lỗi và phân quyền.
+**`WebFilter` is a general Reactive interception point; `AuthenticationWebFilter` is Spring Security's dedicated authentication pipeline component.** A custom mechanism should cleanly separate credential extraction (`ServerAuthenticationConverter`), credential verification (`ReactiveAuthenticationManager`), security context management, error handling, and authorization.
 
-Trong kiểm thử, `mockUser()`, `mockJwt()` hay OAuth2/OIDC principal giả rất hữu ích để đánh giá policy nhưng **không thay thế** request mang credential thật. Muốn chứng minh cơ chế API key hoạt động, phải có các ca thiếu key, key sai, key hợp lệ và key hợp lệ nhưng thiếu quyền, chạy qua đúng filter chain bằng `WebTestClient`. Cách kết hợp này giúp phát hiện cả lỗi xây dựng danh tính lẫn lỗi phân quyền.
+In testing, `mockUser()`, `mockJwt()`, and mocked OAuth2/OIDC principals are great for evaluating policies yet **do not replace** requests carrying real credentials. To prove an API key mechanism works, test missing keys, invalid keys, valid keys, and valid keys lacking permissions through the real filter chain using `WebTestClient`. Combining these catches both identity-construction bugs and authorization bugs.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): cấu hình `ServerHttpSecurity` và `SecurityWebFilterChain`.
-- [Spring Security — AuthenticationWebFilter API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/AuthenticationWebFilter.html): matcher, converter, manager và handlers.
-- [Spring Security — ServerAuthenticationConverter API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/ServerAuthenticationConverter.html): chuyển `ServerWebExchange` thành authentication candidate.
-- [Spring Security — ReactiveAuthenticationManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/ReactiveAuthenticationManager.html): xác minh authentication trong Reactive.
-- [Spring Security — Reactive Authentication Architecture](https://docs.spring.io/spring-security/reference/reactive/authentication/architecture.html): Reactor Context và bảo mật Reactive.
-- [Spring Security — Reactive Test Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` và `springSecurity()`.
-- [Spring Security — Testing Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` và giới hạn của principal giả.
-- [Spring Framework — Web Filters](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html): `WebFilter`, `WebFilterChain` và phản hồi Reactive.
+- [Spring Security — WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html): `ServerHttpSecurity` and `SecurityWebFilterChain` configuration.
+- [Spring Security — AuthenticationWebFilter API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/AuthenticationWebFilter.html): matchers, converters, managers, and handlers.
+- [Spring Security — ServerAuthenticationConverter API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/authentication/ServerAuthenticationConverter.html): turning `ServerWebExchange` into an authentication candidate.
+- [Spring Security — ReactiveAuthenticationManager API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/authentication/ReactiveAuthenticationManager.html): verifying authentication in Reactive.
+- [Spring Security — Reactive Authentication Architecture](https://docs.spring.io/spring-security/reference/reactive/authentication/architecture.html): Reactor Context and Reactive security.
+- [Spring Security — Reactive Test Setup](https://docs.spring.io/spring-security/reference/reactive/test/web/setup.html): `WebTestClient` and `springSecurity()`.
+- [Spring Security — Testing Authentication](https://docs.spring.io/spring-security/reference/reactive/test/web/authentication.html): `mockUser()` and limits of mocked principals.
+- [Spring Framework — Web Filters](https://docs.spring.io/spring-framework/reference/web/webflux/filters.html): `WebFilter`, `WebFilterChain`, and Reactive responses.

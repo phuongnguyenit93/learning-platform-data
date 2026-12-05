@@ -1,27 +1,27 @@
-# Kiểm thử vòng đời token khi WebSession thay đổi
+# Testing Token Lifecycle When WebSession Changes
 
-> **Chương:** CSRF trên Reactive  
-> **Trọng tâm:** Kiểm thử một CSRF token từ khi được cấp cho `WebSession`, tái sử dụng ở các HTTP request tiếp theo, đến khi session đổi ID, bị vô hiệu hóa, hết hạn hoặc token bị xóa. Phân biệt rõ **token kỳ vọng** trong repository, **token đã masking** được xuất cho client và **session ID**.
+> **Chapter:** Reactive CSRF  
+> **Focus:** Testing a CSRF token from when it is issued to a `WebSession`, reused across subsequent HTTP requests, until the session changes its ID, is invalidated, expires, or the token is deleted. Clearly distinguishing the **expected token** in the repository, the **masked token** exposed to the client, and the **session ID**.
 
-Trong module `SPRING_SECURITY_HTTP_PROTECTION`, người học áp dụng các lớp phòng vệ HTTP và trình duyệt của Spring Security: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session. Module hướng đến cả Servlet và Reactive, thực hành kiểm thử các tình huống tấn công web và xử lý xung đột bảo mật khi triển khai. Bài này tập trung vào **Spring WebFlux** và câu hỏi thường gặp khi tích hợp SPA hoặc biểu mẫu: *Tại sao form vừa tải vẫn POST được, nhưng form giữ lâu lại trả `403`? Khi ID của session đổi thì có bắt buộc CSRF token cũng đổi không?*
+In the `SPRING_SECURITY_HTTP_PROTECTION` module, learners apply Spring Security's HTTP and browser defense layers: CSRF, CORS, security headers, CSP, HSTS, HTTP firewall, and session protection. The module targets both Servlet and Reactive, practicing web attack tests and resolving security conflicts during deployment. This article focuses on **Spring WebFlux** and a frequent question when integrating SPAs or forms: *Why does a freshly loaded form POST successfully, while a form kept open for a long time returns `403`? When the session ID changes, must the CSRF token also change?*
 
-## 1. Ba đối tượng dễ bị nhầm với nhau
+## 1. Three Easily Confused Objects
 
-Trong Spring Security WebFlux, `CsrfWebFilter` mặc định dùng `WebSessionServerCsrfTokenRepository` để lưu **token kỳ vọng** bên trong `WebSession`. Khi client gửi request thay đổi trạng thái, server tải token kỳ vọng rồi so với token thực tế client chủ động gửi qua header hoặc form parameter.
+In Spring Security WebFlux, `CsrfWebFilter` defaults to `WebSessionServerCsrfTokenRepository` to store the **expected token** inside `WebSession`. When the client sends a state-changing request, the server loads the expected token and compares it with the actual token explicitly sent by the client via a header or form parameter.
 
-| Đối tượng | Bản chất | Đổi trong trường hợp nào? |
+| Object | Nature | When Does It Change? |
 | --- | --- | --- |
-| **`WebSession.getId()`** | Định danh session mà browser thường tham chiếu bằng cookie phiên. | Khi session được tạo, ID được thay qua `changeSessionId()`, session hết hạn hoặc client chuyển session. |
-| **Raw CSRF token** | Bí mật do `ServerCsrfTokenRepository` tạo và lưu như thuộc tính trong `WebSession`. | Khi chưa có token và cần tạo mới, token bị xóa/thu hồi, session bị thay bằng session mới, hoặc chính sách ứng dụng chủ động tạo lại. |
-| **Token xuất cho view/client** | Giá trị `CsrfToken.getToken()` sau khi `ServerCsrfTokenRequestHandler` xử lý. | Có thể thay đổi giữa hai lần GET **chỉ vì XOR masking**, dù raw token không đổi. |
+| **`WebSession.getId()`** | Session identifier typically referenced by the browser via a session cookie. | When a session is created, its ID is rotated via `changeSessionId()`, the session expires, or the client switches sessions. |
+| **Raw CSRF token** | Secret created by `ServerCsrfTokenRepository` and stored as an attribute in `WebSession`. | When no token exists and one must be generated, the token is deleted/revoked, the session is replaced with a new one, or application policy explicitly regenerates it. |
+| **Token exposed to view/client** | Value of `CsrfToken.getToken()` after processing by `ServerCsrfTokenRequestHandler`. | Can change between two GET requests **solely due to XOR masking**, even if the raw token did not change. |
 
-**Đổi session ID không tự động đồng nghĩa xóa token.** Hợp đồng `WebSession.changeSessionId()` đổi định danh của **cùng session**, không tuyên bố xóa thuộc tính. Ngược lại, `WebSession.invalidate()` vô hiệu hóa session và xóa trạng thái lưu trữ. Vì vậy cần kiểm thử **ID thay đổi** và **session bị thay thế/vô hiệu hóa** như hai sự kiện riêng biệt.
+**Changing the session ID does not automatically mean deleting the token.** The `WebSession.changeSessionId()` contract rotates the identifier of **the same session** without specifying attribute deletion. By contrast, `WebSession.invalidate()` invalidates the session and clears its stored state. Therefore, test **ID rotation** and **session replacement/invalidation** as two distinct events.
 
-Từ Spring Security **6.0**, `XorServerCsrfTokenRequestAttributeHandler` là handler mặc định để giảm nguy cơ BREACH. Nó có thể tạo một **masked token** khác nhau ở mỗi lần xuất. Nếu chỉ gọi `GET /csrf` hai lần và thấy chuỗi token khác nhau, bạn **chưa chứng minh** raw token trong `WebSession` đã bị thay.
+Since Spring Security **6.0**, `XorServerCsrfTokenRequestAttributeHandler` is the default handler to reduce BREACH risk. It can emit a different **masked token** on each call. Merely calling `GET /csrf` twice and seeing different token strings **does not prove** the raw token in `WebSession` changed.
 
-## 2. Vòng đời token thông thường
+## 2. Standard Token Lifecycle
 
-Luồng lý tưởng đối với người dùng mở form rồi gửi POST:
+The ideal flow for a user opening a form and submitting a POST:
 
 ```mermaid
 sequenceDiagram
@@ -31,71 +31,71 @@ sequenceDiagram
     participant S as WebSession
     participant A as Controller
 
-    B->>F: GET /csrf (chưa có token)
-    F->>A: Mono<CsrfToken> trong exchange
-    A->>A: Consume publisher để tạo response
-    A->>R: Tải token, hoặc sinh mới nếu chưa có
-    R->>S: Lưu raw CSRF token khi cần
-    A-->>B: Masked token + session cookie tương ứng
+    B->>F: GET /csrf (no token yet)
+    F->>A: Mono<CsrfToken> in exchange
+    A->>A: Consume publisher to build response
+    A->>R: Load token, or generate new if absent
+    R->>S: Save raw CSRF token as needed
+    A-->>B: Masked token + matching session cookie
     B->>F: POST /profile + session cookie + masked token
     F->>R: loadToken(exchange)
-    R->>S: Đọc raw token từ WebSession
+    R->>S: Read raw token from WebSession
     R-->>F: Expected raw token
-    F->>F: Resolver bỏ XOR masking; so actual và expected
-    F->>A: Nếu khớp, cho request tiếp tục
-    A-->>B: HTTP 2xx nếu nghiệp vụ thành công
+    F->>F: Resolver unmasks XOR; compare actual vs. expected
+    F->>A: If matched, allow request to continue
+    A-->>B: HTTP 2xx if business logic succeeds
 ```
 
-`CsrfWebFilter` công bố `Mono<CsrfToken>` trong `ServerWebExchange` dưới key **`CsrfToken.class.getName()`**. Token mới chỉ cần được sinh/lưu khi publisher được **subscribe** trong pipeline. Một GET chỉ đọc dữ liệu, không xuất token, có thể không cần tạo token. Ngược lại, GET render form hoặc `GET /csrf` trả JSON phải consume publisher.
+`CsrfWebFilter` exposes `Mono<CsrfToken>` in `ServerWebExchange` under key **`CsrfToken.class.getName()`**. A new token only needs to be generated/saved when the publisher is **subscribed** in the pipeline. A read-only GET that does not output a token may not need to create a token. Conversely, a GET rendering a form or `GET /csrf` returning JSON must consume the publisher.
 
-**Hai HTTP request dùng chung session** khi cookie phiên ở request thứ hai trỏ tới đúng state mà request thứ nhất đã lưu. Dùng chung một chuỗi token mà **không** gửi đúng cookie/session không phải là một phép kiểm thử thành công.
+**Two HTTP requests share a session** when the session cookie on the second request points to the exact state stored by the first request. Reusing the same token string **without** sending the matching cookie/session is not a valid test pass.
 
-### Ma trận trạng thái cần kiểm tra
+### State Matrix to Test
 
-| Trạng thái ban đầu | Hành động | Raw token kỳ vọng sau hành động | Hành vi với token cũ |
+| Initial State | Action | Expected Raw Token After Action | Behavior with Old Token |
 | --- | --- | --- | --- |
-| Chưa có token | GET cấp token và consume `Mono` | Được tạo/lưu khi cần | Request kế tiếp có thể gửi token vừa cấp. |
-| Session A có token A | GET/POST khác trên **cùng session A** | Thường vẫn là A | Token hợp lệ nếu gửi đúng dạng header/form. |
-| Session A có token A | Gọi `changeSessionId()` trên **cùng session A** | Thuộc tính token thường vẫn là A | Token A vẫn tương ứng session đó; **cập nhật cookie theo ID mới**. |
-| Session A có token A | `saveToken(exchange, null)` | Không còn token kỳ vọng A trong repository | Token A không còn hợp lệ sau thu hồi. |
-| Session A có token A | `invalidate()`, thay bằng session B | B không chứa token A | POST dùng A với session B bị CSRF từ chối. |
-| Session A hết hạn trong session store | Browser gửi cookie cũ | Session store không tải được token A | Token A không được chấp nhận; cần cấp token mới cho session mới. |
-| Người dùng logout | Logout handler xóa token và/hoặc session theo cấu hình | Token cũ không còn là token kỳ vọng | Form cũ cần lấy token mới trước khi ghi dữ liệu. |
-| Client gọi GET lần hai khi XOR bật | Handler tạo masking mới | Raw token có thể vẫn là A | Chuỗi masked có thể khác, nhưng hai chuỗi hợp lệ vẫn liên quan đến A. |
+| No token yet | GET issuing token and consuming `Mono` | Created/saved as needed | Next request can submit the newly issued token. |
+| Session A has token A | Another GET/POST on **same session A** | Usually remains A | Token is valid if sent in the proper header/form format. |
+| Session A has token A | Call `changeSessionId()` on **same session A** | Token attribute usually remains A | Token A still belongs to that session; **update cookie to new ID**. |
+| Session A has token A | `saveToken(exchange, null)` | Expected token A is no longer in repository | Token A is no longer valid after revocation. |
+| Session A has token A | `invalidate()`, replaced by session B | B does not contain token A | POST using A with session B is rejected by CSRF. |
+| Session A expires in session store | Browser sends old cookie | Session store cannot load token A | Token A is rejected; must issue a new token for the new session. |
+| User logs out | Logout handler clears token and/or session per config | Old token is no longer the expected token | Stale forms must fetch a new token before writing data. |
+| Client calls GET a second time with XOR enabled | Handler applies fresh masking | Raw token may still be A | Masked strings may differ, yet both valid strings resolve to A. |
 
-**Lưu ý:** Một `POST` sai token vẫn có thể khiến framework chuẩn bị token mới theo cơ chế deferred token. **Đừng kết luận “không có token trong session sau POST lỗi” là điều kiện bắt buộc.** Điều bất biến cần kiểm tra là request không được thực hiện thao tác ghi khi actual token không hợp lệ.
+**Note:** A `POST` with a wrong token may still cause the framework to prepare a new token under the deferred-token mechanism. **Do not treat "no token in session after a failed POST" as a mandatory invariant.** The invariant to verify is that the request must not perform write operations when the actual token is invalid.
 
-## 3. Phân biệt đổi ID, xóa token, invalidate và timeout
+## 3. Distinguishing ID Rotation, Token Deletion, Invalidation, and Timeout
 
 ### 3.1. `WebSession.changeSessionId()`
 
-`changeSessionId()` tạo **định danh mới cho cùng session**, phục vụ các chính sách liên quan tới vòng đời session, chẳng hạn chống session fixation. API không yêu cầu xóa toàn bộ attributes. Nếu token CSRF đang nằm trong attributes và không bị một thành phần khác thu hồi, token có thể tiếp tục hợp lệ.
+`changeSessionId()` creates a **new identifier for the same session**, supporting lifecycle policies such as preventing session fixation. The API does not require clearing all attributes. If the CSRF token is stored in attributes and not revoked by another component, the token can remain valid.
 
-**Điều cần test:** ID trước và sau khác nhau, repository vẫn tải được raw token, và browser dùng **cookie phiên mới** ở request sau. Không cố gắn cookie ID cũ sau khi server đã đổi ID rồi xem đó là tình huống “cùng session”.
+**What to test:** the before and after IDs differ, the repository can still load the raw token, and the browser uses the **new session cookie** on subsequent requests. Do not keep sending the old cookie ID after the server rotated the ID and treat it as a "same session" scenario.
 
-Một số phiên bản/triển khai repository có thể xoay ID session khi lưu hoặc xóa token. Vì vậy **không viết assertion rằng `saveToken(...)` phải giữ nguyên `WebSession.getId()`**. Kiểm thử hợp đồng bền vững hơn là: token có được lưu/tải hay không và request với session hiện hành có hợp lệ hay không.
+Some repository versions/implementations may rotate the session ID when saving or deleting tokens. Therefore, **do not write an assertion that `saveToken(...)` must keep `WebSession.getId()` unchanged**. A more resilient contract test checks whether the token can be saved/loaded and whether requests with the active session succeed.
 
 ### 3.2. `WebSession.invalidate()`
 
-`invalidate()` làm session hiện tại không còn được dùng và xóa state của nó. Nếu một client được gắn với session **mới**, `WebSessionServerCsrfTokenRepository.loadToken(...)` không thể tải token vốn nằm trong session cũ. Token cũ không được hợp lệ hóa chỉ vì client biết chuỗi ký tự.
+`invalidate()` retires the current session and clears its state. If a client receives a **new** session, `WebSessionServerCsrfTokenRepository.loadToken(...)` cannot load the token from the old session. Knowing the old token string does not make it valid.
 
-**Điều cần test:** Session B mới không có expected token A; POST kèm token A và session B phải bị CSRF từ chối. Việc yêu cầu GET tiếp theo sẽ tạo/lưu token B khi publisher được consume.
+**What to test:** the new session B does not contain expected token A; a POST with token A and session B must be rejected by CSRF. A subsequent GET request will generate/save token B when the publisher is consumed.
 
-### 3.3. Hết hạn do idle timeout
+### 3.3. Expiration via Idle Timeout
 
-Session hết hạn khi session store quyết định không còn phục vụ session dựa trên thời gian và chính sách TTL/idle. Trong WebFlux, `WebSession.setMaxIdleTime(Duration)` điều chỉnh chính sách của session, nhưng **không đồng nghĩa chỉ gọi setter là session đã hết hạn**. Với hệ lưu trữ thực, expiry phải được xử lý qua `WebSessionStore`/`WebSessionManager` hoặc Spring Session.
+A session expires when the session store decides to stop serving it based on elapsed time and TTL/idle policy. In WebFlux, `WebSession.setMaxIdleTime(Duration)` adjusts the session's policy, yet **calling the setter alone does not immediately expire the session**. With real storage, expiration must be exercised through `WebSessionStore`/`WebSessionManager` or Spring Session.
 
-**Điều cần test:** Để thời gian của store vượt ngưỡng một cách kiểm soát, request với cookie cũ không khôi phục lại expected token A; POST token A bị chặn. Không dùng `Thread.sleep(...)` khiến CI chậm, chập chờn; nên dùng clock kiểm thử có thể điều khiển hoặc store cấu hình TTL ngắn trong một integration test riêng.
+**What to test:** advance store time past the threshold in a controlled way; requests carrying the old cookie do not restore expected token A; POST with token A is blocked. Avoid `Thread.sleep(...)`, which makes CI slow and flaky; use a controllable test clock or a short-TTL store in a dedicated integration test.
 
-### 3.4. Xóa token mà không nhất thiết hủy session
+### 3.4. Deleting the Token Without Necessarily Destroying the Session
 
-Hợp đồng `ServerCsrfTokenRepository.saveToken(exchange, null)` có ý nghĩa **xóa token**. Session có thể tiếp tục tồn tại để giữ những dữ liệu khác, nhưng token CSRF cũ không còn là expected token.
+The `ServerCsrfTokenRepository.saveToken(exchange, null)` contract means **delete the token**. The session may remain alive holding other data, while the old CSRF token is no longer the expected token.
 
-Trong luồng logout, Spring Security có `CsrfServerLogoutHandler` dùng repository để **xóa CSRF token**. Một lần logout thường còn liên quan đến security context/session; khi cấu hình logout tùy chỉnh, phải kiểm tra thực tế những handler nào được giữ lại. Không tự giả định một login thành công luôn xóa token theo cùng cách của Servlet; chính sách xác thực và vòng đời session có thể khác nhau theo cấu hình WebFlux.
+In the logout flow, Spring Security includes `CsrfServerLogoutHandler`, which uses the repository to **clear the CSRF token** on logout; other logout handlers may clear the security context or session depending on configuration. With custom logout configurations, verify which handlers remain active. Do not assume a successful login always clears tokens the exact same way as Servlet; authentication policies and session lifecycles can differ depending on WebFlux configuration.
 
-## 4. Cấu hình ứng dụng để kiểm thử
+## 4. Application Configuration for Testing
 
-Trong Spring Security WebFlux, mặc định có CSRF filter, `WebSessionServerCsrfTokenRepository` và (từ Spring Security 6+) handler XOR. Ví dụ dùng session login và cho phép GET lấy token:
+In Spring Security WebFlux, the defaults include the CSRF filter, `WebSessionServerCsrfTokenRepository`, and (from Spring Security 6+) the XOR handler. Example using session login and permitting GET to fetch tokens:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -122,11 +122,11 @@ public class ReactiveSecurityConfig {
 }
 ```
 
-`csrf(Customizer.withDefaults())` chỉ nói rõ chủ đích; CSRF vốn bật mặc định. `permitAll()` cho `GET /csrf` không tự tắt CSRF trên `POST /login`, `POST /profile` hoặc `POST /logout`. Người dùng phải gửi token hợp lệ nếu request là method unsafe theo matcher mặc định.
+`csrf(Customizer.withDefaults())` merely states intent; CSRF is enabled by default. `permitAll()` for `GET /csrf` does not disable CSRF on `POST /login`, `POST /profile`, or `POST /logout`. Users must send a valid token whenever the request uses an unsafe method per the default matcher.
 
-### 4.1. Endpoint cấp token cho client
+### 4.1. Endpoint Issuing Tokens to Clients
 
-Controller sau trả **token do request handler công bố**, không truy cập raw token của repository:
+The following controller returns the **token exposed by the request handler**, without accessing the repository's raw token directly:
 
 ```java
 import org.springframework.http.CacheControl;
@@ -148,7 +148,7 @@ class CsrfTokenController {
 
         if (publisher == null) {
             return Mono.error(new IllegalStateException(
-                "CsrfWebFilter chưa công bố token trên exchange"));
+                "CsrfWebFilter has not exposed token on exchange"));
         }
 
         return publisher.map(csrf -> ResponseEntity.ok()
@@ -161,11 +161,11 @@ class CsrfTokenController {
 }
 ```
 
-`map` làm việc nhận token trở thành một phần của `Mono<ResponseEntity<...>>` mà WebFlux sẽ subscribe. Không `subscribe()` thủ công vì response có thể commit trước khi token mới được lưu. `Cache-Control: no-store` tránh vô tình cache giá trị theo session.
+`map` makes obtaining the token part of the `Mono<ResponseEntity<...>>` that WebFlux subscribes to. Never call `subscribe()` manually, as the response may commit before the new token is saved. `Cache-Control: no-store` prevents accidentally caching session-specific values.
 
-### 4.2. Endpoint POST dùng để xác nhận CSRF
+### 4.2. POST Endpoint Used to Verify CSRF
 
-Ví dụ đơn giản: chỉ cần endpoint trả `204` nếu mọi security filter cho request tiếp tục.
+Simple example: an endpoint returning `204` once all security filters allow the request through.
 
 ```java
 import org.springframework.http.ResponseEntity;
@@ -182,22 +182,22 @@ class ProfileController {
 }
 ```
 
-Đây chỉ là endpoint demo, không lưu dữ liệu. Trong thực tế cần authentication/authorization và validation; `204` chỉ chứng minh request vượt qua các lớp bảo vệ đã cấu hình.
+This is solely a demo endpoint and persists no data. Production code requires authentication/authorization and validation; `204` merely proves the request passed the configured security layers.
 
-## 5. Unit test repository: dùng `MockWebSession` đúng cách
+## 5. Repository Unit Tests: Using `MockWebSession` Correctly
 
-Muốn kiểm tra **logic lưu token theo session**, dùng `WebSessionServerCsrfTokenRepository` thật với `MockServerWebExchange.Builder.session(WebSession)` và `MockWebSession`. Quan trọng: **tạo exchange mới cho request mới**, nhưng dùng **cùng đối tượng `MockWebSession`** khi mô phỏng cùng session.
+To test **session-scoped token storage logic**, use the real `WebSessionServerCsrfTokenRepository` with `MockServerWebExchange.Builder.session(WebSession)` and `MockWebSession`. Crucial rule: **create a new exchange for each new request**, while passing **the same `MockWebSession` instance** when simulating the same session.
 
-Phụ thuộc cần thiết: `spring-security-web`, `spring-test`, `reactor-test` và JUnit 5. Ví dụ sau không khởi động web server.
+Required dependencies: `spring-security-web`, `spring-test`, `reactor-test`, and JUnit 5. The examples below do not start a web server.
 
-### 5.1. Tạo helper cho exchange theo session
+### 5.1. Creating a Session-Scoped Exchange Helper
 
 ```java
 import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
 import org.springframework.mock.web.server.MockServerWebExchange;
 import org.springframework.mock.web.server.MockWebSession;
 
-// Trong class test:
+// Inside test class:
 static MockServerWebExchange getExchange(MockWebSession session) {
     return MockServerWebExchange.builder(
             MockServerHttpRequest.get("/csrf"))
@@ -206,9 +206,9 @@ static MockServerWebExchange getExchange(MockWebSession session) {
 }
 ```
 
-`MockServerWebExchange.from(request)` là cách tạo nhanh một exchange, nhưng nếu bạn gọi nó **hai lần không truyền session**, đừng mặc định hai exchange dùng cùng trạng thái. `builder(...).session(session)` làm rõ chủ đích của bài test.
+`MockServerWebExchange.from(request)` is a shortcut for creating an exchange, yet if you call it **twice without passing a session**, do not assume the two exchanges share state. `builder(...).session(session)` makes the test's intent explicit.
 
-### 5.2. Test token được lưu và tải qua request mới của cùng session
+### 5.2. Testing That a Saved Token Is Loaded Across New Requests in the Same Session
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
@@ -236,7 +236,7 @@ class WebSessionCsrfLifecycleTest {
         var repository = new WebSessionServerCsrfTokenRepository();
         var session = new MockWebSession();
         var firstGet = exchange(session);
-        var secondGet = exchange(session); // Request khác, cùng session.
+        var secondGet = exchange(session); // Different request, same session.
         var generated = new AtomicReference<CsrfToken>();
 
         StepVerifier.create(repository.generateToken(firstGet)
@@ -256,11 +256,11 @@ class WebSessionCsrfLifecycleTest {
 }
 ```
 
-Ở đây `generateToken` và `saveToken` được gọi **thủ công trong test repository** để kiểm tra hợp đồng độc lập; controller production nên dùng `Mono<CsrfToken>` của `CsrfWebFilter` thay vì tự sinh/lưu lại.
+Here `generateToken` and `saveToken` are called **manually in the repository test** to verify the standalone contract; production controllers should use `CsrfWebFilter`'s `Mono<CsrfToken>` rather than generating/saving tokens manually.
 
-### 5.3. Test thay session ID nhưng không mất token
+### 5.3. Testing Session ID Rotation Without Losing the Token
 
-Thêm phương thức sau vào cùng class `WebSessionCsrfLifecycleTest` (dùng helper `exchange(...)` ở trên):
+Add the following method to the same `WebSessionCsrfLifecycleTest` class (using the `exchange(...)` helper above):
 
 ```java
 @Test
@@ -276,7 +276,7 @@ void changingSessionIdDoesNotDiscardStoredCsrfToken() {
         .assertNext(issued::set)
         .verifyComplete();
 
-    // Đo ID ngay sau khi lưu; không giả định saveToken giữ nguyên ID.
+    // Capture ID right after saving; do not assume saveToken preserves the ID.
     String oldId = session.getId();
     StepVerifier.create(session.changeSessionId()).verifyComplete();
     assertNotEquals(oldId, session.getId());
@@ -288,9 +288,9 @@ void changingSessionIdDoesNotDiscardStoredCsrfToken() {
 }
 ```
 
-**Điểm mấu chốt:** `changeSessionId()` làm thay đổi ID nhưng `MockWebSession` vẫn là session đã lưu token. Test đọc lại **thuộc tính repository** thay vì so chuỗi masked trên HTML. Trong HTTP thực, cookie mới phải được browser gửi đúng; nếu cố sử dụng ID cũ sau khi ID được đổi, request có thể bị gắn với session mới và token A không còn phù hợp.
+**Key takeaway:** `changeSessionId()` changes the ID, yet `MockWebSession` remains the session holding the token. The test reads back **the repository attribute** instead of comparing masked HTML strings. In real HTTP, the browser must send the new cookie properly; if it keeps sending the old ID after rotation, the request may map to a new session where token A no longer fits.
 
-### 5.4. Test xóa token và session mới không có token cũ
+### 5.4. Testing Token Deletion and That New Sessions Lack Old Tokens
 
 ```java
 @Test
@@ -310,7 +310,7 @@ void deletingTokenDoesNotRequireReusingOldToken() {
     StepVerifier.create(repository.saveToken(exchange, null))
         .verifyComplete();
 
-    // Sau khi xóa, loadToken không phát CsrfToken.
+    // After deletion, loadToken emits no CsrfToken.
     StepVerifier.create(repository.loadToken(exchange(session)))
         .verifyComplete();
 }
@@ -330,7 +330,7 @@ void freshSessionDoesNotContainPreviousSessionToken() {
         .expectNextCount(1)
         .verifyComplete();
 
-    // Không copy attributes của A sang B.
+    // Never copy A's attributes over to B.
     StepVerifier.create(repository.loadToken(exchange(sessionB)))
         .verifyComplete();
 }
@@ -349,17 +349,17 @@ void invalidatingWebSessionRemovesStoredToken() {
     StepVerifier.create(session.invalidate()).verifyComplete();
     assertTrue(session.getAttributes().isEmpty());
 
-    // Sau invalidate, mô phỏng session mới mà manager sẽ cấp.
+    // After invalidation, simulate a fresh session issued by the manager.
     StepVerifier.create(repository.loadToken(exchange(new MockWebSession())))
         .verifyComplete();
 }
 ```
 
-`saveToken(exchange, null)` là thao tác **xóa token** theo hợp đồng repository. `MockWebSession` B mới có thể dùng làm đại diện cho một session mới sau expiry/invalidation, nhưng nó **không tự chứng minh cơ chế TTL của session store hoạt động**. Hãy kiểm thử expiry thật ở tầng integration riêng.
+`saveToken(exchange, null)` is the **token deletion** operation under the repository contract. A fresh `MockWebSession` B can represent a new session after expiry/invalidation, though it **does not verify the session store's TTL mechanism itself**. Test real expiration in a separate integration layer.
 
-## 6. Test `CsrfWebFilter`: token từ session A không dùng được ở session B
+## 6. Testing `CsrfWebFilter`: Session A's Token Cannot Be Used in Session B
 
-Test repository chứng minh token nằm ở đâu; một **test filter** cần chứng minh request unsafe bị chặn khi token không khớp với session hiện tại. Để tách vấn đề session khỏi XOR masking, ví dụ này chủ động dùng `ServerCsrfTokenRequestAttributeHandler` (plain) **chỉ trong unit test**.
+Repository tests prove where tokens are stored; a **filter test** must prove unsafe requests are blocked when the token mismatches the current session. To isolate session boundaries from XOR masking, this example intentionally uses `ServerCsrfTokenRequestAttributeHandler` (plain) **only inside this unit test**.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -400,7 +400,7 @@ class CsrfFilterSessionBoundaryTest {
 
         var filter = new CsrfWebFilter();
         filter.setCsrfTokenRepository(repository);
-        // Dùng plain handler để test raw token; production có thể dùng XOR.
+        // Use plain handler to test raw token; production can use XOR.
         filter.setRequestHandler(new ServerCsrfTokenRequestAttributeHandler());
 
         var hits = new AtomicInteger();
@@ -409,7 +409,7 @@ class CsrfFilterSessionBoundaryTest {
             return Mono.empty();
         };
 
-        // POST có token A nhưng session B hoàn toàn khác.
+        // POST carries token A, yet session B is completely different.
         var wrong = MockServerWebExchange.builder(
                 MockServerHttpRequest.post("/profile")
                     .header(tokenA.get().getHeaderName(),
@@ -420,9 +420,9 @@ class CsrfFilterSessionBoundaryTest {
         StepVerifier.create(filter.filter(wrong, protectedController))
             .verifyComplete();
         assertEquals(HttpStatus.FORBIDDEN, wrong.getResponse().getStatusCode());
-        assertEquals(0, hits.get()); // Controller không được thực thi.
+        assertEquals(0, hits.get()); // Controller was never executed.
 
-        // Cùng token A nhưng request gắn session A đúng.
+        // Same token A, now attached to the matching session A.
         var right = MockServerWebExchange.builder(
                 MockServerHttpRequest.post("/profile")
                     .header(tokenA.get().getHeaderName(),
@@ -438,17 +438,17 @@ class CsrfFilterSessionBoundaryTest {
 }
 ```
 
-Trong phép thử, `hits` chỉ tăng nếu filter đã gọi tiếp chuỗi xử lý. Một request token sai có thể bị filter từ chối **mà không ném exception ra StepVerifier**, vì `ServerAccessDeniedHandler` đã chuyển lỗi thành response `403`. Vì vậy phải kiểm tra **HTTP status và số lần controller được gọi**, không chỉ `verifyComplete()`.
+In this test, `hits` increments only if the filter delegates down the chain. A request with a bad token can be rejected by the filter **without throwing an exception to `StepVerifier`**, because `ServerAccessDeniedHandler` translates the error into a `403` response. Therefore, always assert **HTTP status and controller invocation count**, not just `verifyComplete()`.
 
-Test này xác minh **phân tách phiên** trên repository và filter với plain token. Ứng dụng thật dùng XOR cần test thêm việc frontend lấy masked token từ GET và gửi lại; không đổi production handler sang plain chỉ để làm test pass.
+This test verifies **session isolation** across the repository and filter using a plain token. Real applications using XOR must also test the frontend fetching masked tokens from GET and submitting them back; never switch the production handler to plain just to make a test pass.
 
-## 7. Kiểm thử HTTP từ GET cấp token đến POST cùng phiên
+## 7. HTTP Testing from Token GET to Same-Session POST
 
-Unit test repository với `MockWebSession` **chưa** chứng minh cookie phiên thực sự được cấp và browser gửi lại. Để kiểm tra toàn bộ security chain, sử dụng `WebTestClient` bind vào application context và **truyền cookie lấy từ response GET sang request POST**. Không thay thế test này bằng việc gọi hai HTTP request không chia sẻ cookie.
+Unit testing the repository with `MockWebSession` **does not** prove session cookies are actually issued and sent back by a browser. To test the full security chain, use `WebTestClient` bound to the application context and **pass cookies from the GET response to the POST request**. Never substitute two HTTP requests that do not share cookies.
 
-### 7.1. Cấu hình WebTestClient
+### 7.1. Configuring WebTestClient
 
-Ví dụ class tích hợp dùng Spring Security Test:
+Example integration test class using Spring Security Test:
 
 ```java
 import org.junit.jupiter.api.BeforeEach;
@@ -474,11 +474,11 @@ class CsrfSessionHttpTest {
 }
 ```
 
-Đoạn code là **khung class tích hợp**: cần có application context chứa `SecurityWebFilterChain` ở mục 4 và hai controller ví dụ. Nếu test dùng `@SpringBootTest`/`@AutoConfigureWebTestClient`, có thể nhận `WebTestClient` do Spring tạo; không cần tạo một client thứ hai.
+This code is an **integration class skeleton**: it requires an application context containing the `SecurityWebFilterChain` from Section 4 and the two example controllers. If the test uses `@SpringBootTest`/`@AutoConfigureWebTestClient`, you can inject the Spring-created `WebTestClient` directly without building a second one.
 
-### 7.2. Kịch bản lấy masked token và gửi lại bằng đúng cookie
+### 7.2. Scenario: Fetching the Masked Token and Sending It Back with the Matching Cookie
 
-Ví dụ sau là **phương thức bổ sung** trong `CsrfSessionHttpTest`. Nó dùng tên cookie `SESSION`, là mặc định thường gặp của `CookieWebSessionIdResolver` trong WebFlux; nếu ứng dụng đổi tên cookie session hoặc có cấu hình gateway đặc thù, cập nhật test theo resolver thực tế.
+The following example is an **additional method** inside `CsrfSessionHttpTest`. It uses the cookie name `SESSION`, the common default of WebFlux's `CookieWebSessionIdResolver`; if your app changes the session cookie name or uses a custom gateway setup, update the test to match your actual resolver.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -490,7 +490,7 @@ import static org.springframework.security.test.web.reactive.server.SecurityMock
 
 record CsrfPayload(String headerName, String parameterName, String token) {}
 
-// Đưa phương thức dưới đây vào CsrfSessionHttpTest.
+// Add the method below inside CsrfSessionHttpTest.
 @Test
 void csrfFromGetWorksOnPostWithSameSessionCookie() {
     EntityExchangeResult<CsrfPayload> get = client
@@ -508,8 +508,8 @@ void csrfFromGetWorksOnPostWithSameSessionCookie() {
     assertNotNull(sessionCookie);
     assertNotNull(payload.token());
 
-    // Đây là POST thực gửi header mà GET đã cấp.
-    // mockUser() chỉ tạo authentication cho test, không tạo CSRF token.
+    // Real POST sending the header issued by GET.
+    // mockUser() only provides authentication for the test; it does not supply a CSRF token.
     client.mutateWith(mockUser())
         .post().uri("/profile")
         .cookie(sessionCookie.getName(), sessionCookie.getValue())
@@ -519,34 +519,34 @@ void csrfFromGetWorksOnPostWithSameSessionCookie() {
 }
 ```
 
-**Điểm then chốt:** `getResponseBody()` lấy token **đã đi qua request handler**, thường là masked token trong Spring Security 6+. Header POST dùng **chính giá trị đó**. Cookie POST lấy từ response GET, không hardcode ID mới. `mockUser()` chỉ mô phỏng authentication và **không phải** tiện ích `csrf()`; vì vậy test vẫn thật sự kiểm tra CSRF filter/repository.
+**Key point:** `getResponseBody()` retrieves the token **processed by the request handler**, typically a masked token in Spring Security 6+. The POST header sends **that exact value**. The POST cookie comes from the GET response rather than hardcoding a new ID. `mockUser()` only simulates authentication and is **not** the `csrf()` helper; thus the test genuinely exercises the CSRF filter and repository.
 
-Nếu nhận `403` dù đã gửi token, kiểm tra xem GET có sinh `Set-Cookie`, tên cookie đúng chưa, và code có thật sự gửi cùng cookie khi POST. Trong ứng dụng có login thật, kiểm tra riêng luồng authentication/session persistence thay vì chỉ dựa vào mock user.
+If you get `403` despite sending the token, check whether GET emitted `Set-Cookie`, whether the cookie name matches, and whether your test actually sends the same cookie on POST. In apps with real login, test the real authentication/session persistence flow separately rather than relying solely on mock users.
 
-### 7.3. Kịch bản lấy token ở session A nhưng gửi cùng cookie session B
+### 7.3. Scenario: Fetching a Token in Session A and Submitting with Session B's Cookie
 
-Một test bổ sung có thể gọi `GET /csrf` **hai lần không gửi lại cookie cũ** để nhận hai session độc lập. Lưu riêng token A/cookie A và token B/cookie B. Sau đó:
+An additional test can call `GET /csrf` **twice without sending the old cookie** to obtain two independent sessions. Save token A/cookie A and token B/cookie B separately. Then:
 
 ```text
 GET /csrf (browser A) -> tokenA + cookieA
-GET /csrf (browser B, không gửi cookieA) -> tokenB + cookieB
+GET /csrf (browser B, without sending cookieA) -> tokenB + cookieB
 
-POST /profile: cookieA + tokenA -> qua CSRF
+POST /profile: cookieA + tokenA -> passes CSRF
 POST /profile: cookieB + tokenA -> CSRF 403
-POST /profile: cookieB + tokenB -> qua CSRF
-POST /profile: thiếu cookie + tokenA -> CSRF 403
+POST /profile: cookieB + tokenB -> passes CSRF
+POST /profile: missing cookie + tokenA -> CSRF 403
 ```
 
-Đây là **ma trận HTTP request**, không phải mã chạy độc lập. Khi thử nghiệm, cần giữ authentication giống nhau (hoặc dùng test authentication), để sự khác biệt `403` xuất phát từ CSRF chứ không phải phân quyền.
+This is an **HTTP request matrix**, not standalone runnable code. During testing, keep authentication identical (or use test authentication) so any `403` difference stems from CSRF rather than authorization.
 
-**Không so riêng tokenA.token và tokenB.token để kết luận**: XOR masking khiến chuỗi xuất ra khác nhau ngay cả khi raw token cùng session chưa thay. Phép kiểm chứng quan trọng hơn là **sự kết hợp giữa token, cookie và kết quả của unsafe request**.
+**Never compare `tokenA.token` and `tokenB.token` alone to draw conclusions**: XOR masking makes exposed strings differ even when the raw token in the same session has not changed. The meaningful check is **the combination of token, cookie, and unsafe request outcome**.
 
-### 7.4. Khi nào dùng `csrf()` test mutator?
+### 7.4. When to Use the `csrf()` Test Mutator
 
-Trong `spring-security-test`, có thể kiểm tra nhanh luồng filter:
+With `spring-security-test`, you can quickly test filter enforcement:
 
 ```java
-// Ví dụ trong test với WebTestClient gắn springSecurity().
+// Example inside a test with WebTestClient configured with springSecurity().
 client.mutateWith(mockUser())
     .post().uri("/profile")
     .exchange()
@@ -558,20 +558,20 @@ client.mutateWith(mockUser()).mutateWith(csrf())
     .expectStatus().isNoContent();
 ```
 
-Đoạn trên cần import static `SecurityMockServerConfigurers.csrf`. Nó phù hợp kiểm tra **request thiếu token và token hợp lệ** ở mức filter. Tuy nhiên `csrf()` cấp dữ liệu giả cho test, **không xác minh được quy trình cấp `Set-Cookie` hoặc giữ `WebSession` giữa hai request**. Vì thế bài học này phải có thêm HTTP test như mục 7.2.
+This requires static importing `SecurityMockServerConfigurers.csrf`. It works well for testing **missing token vs. valid token** at the filter level. However, `csrf()` injects synthetic test data and **cannot verify `Set-Cookie` issuance or `WebSession` persistence across two requests**. Therefore, this lesson requires adding real HTTP tests like Section 7.2.
 
-## 8. Kiểm thử khi session hết hạn
+## 8. Testing When a Session Expires
 
-**Hết hạn theo thời gian khác với gọi `invalidate()` trực tiếp.** Một `MockWebSession` được truyền thẳng vào `MockServerWebExchange.Builder.session(...)` vẫn là đối tượng cụ thể mà test đã cung cấp; test đó không tự mô phỏng `WebSessionManager` đọc cookie cũ, tra cứu session store rồi nhận ra TTL hết hạn.
+**Time-based expiration differs from calling `invalidate()` directly.** A `MockWebSession` passed directly into `MockServerWebExchange.Builder.session(...)` remains the exact object supplied by the test; that test does not simulate `WebSessionManager` reading an old cookie, querying the session store, and discovering the TTL expired.
 
-Muốn test expiry một cách đáng tin cậy, cần:
+To test expiration reliably, you need to:
 
-1. Sử dụng `WebSessionManager`/`WebSessionStore` hoặc **Spring Session Reactive** thực trong integration test, không chỉ một `MockWebSession` tái sử dụng.
-2. Cấu hình idle timeout ngắn **chỉ cho test**, hoặc sử dụng clock/store có thể điều khiển.
-3. Gọi GET để tạo session A và token A, ghi lại cookie session (không ghi giá trị cookie vào log).
-4. Làm store hết hạn A, xác minh session cũ không còn được khôi phục khi nhận cookie A.
-5. Gửi POST kèm **cookie cũ + token A** và xác nhận `403` do CSRF; không có side effect trong controller.
-6. Lấy token mới qua GET trong session hiện hành, rồi POST với cookie/token mới để xác nhận hệ thống phục hồi đúng.
+1. Use a real `WebSessionManager`/`WebSessionStore` or **Spring Session Reactive** in an integration test, not just a reused `MockWebSession`.
+2. Configure a short idle timeout **for tests only**, or use a controllable clock/store.
+3. Send a GET to create session A and token A, capturing the session cookie (without logging the cookie value).
+4. Let the store expire A and verify the old session is no longer restored upon receiving cookie A.
+5. Send a POST with **old cookie + token A** and assert `403` due to CSRF with zero side effects in the controller.
+6. Fetch a new token via GET in the active session, then POST with the new cookie/token to confirm proper recovery.
 
 ```mermaid
 sequenceDiagram
@@ -580,156 +580,156 @@ sequenceDiagram
     participant F as CsrfWebFilter
     participant A as Controller
 
-    U->>M: GET /csrf (khởi tạo session A)
-    M-->>U: Cookie session A + token A từ response
-    Note over M: Session A hết hạn trong store
+    U->>M: GET /csrf (initialize session A)
+    M-->>U: Session A cookie + token A in response
+    Note over M: Session A expires in store
     U->>F: POST /profile + cookie A + token A
-    F->>M: Tìm WebSession từ cookie A
-    M-->>F: Không còn state của A / session mới
-    F-->>U: 403 CSRF, không gọi controller
-    U->>F: GET /csrf theo phiên hiện tại
-    F-->>U: Token mới + cookie phiên hiện tại
-    U->>F: POST /profile + cookie/token mới
-    F->>A: Cho qua sau kiểm tra CSRF
+    F->>M: Look up WebSession from cookie A
+    M-->>F: State of A gone / new session
+    F-->>U: 403 CSRF, controller not invoked
+    U->>F: GET /csrf in current session
+    F-->>U: New token + current session cookie
+    U->>F: POST /profile + new cookie/token
+    F->>A: Pass through after CSRF check
 ```
 
-**Không dùng thời gian ngủ cố định trong CI nếu có thể tránh**: `Thread.sleep(...)` có thể làm test chậm và không ổn định do scheduler, thời gian hệ thống, cache/store phân tán. Tùy implementation, có thể inject `Clock` hoặc fake/session store điều khiển được, rồi kích hoạt expiry theo cách được hỗ trợ.
+**Avoid fixed sleep durations in CI whenever possible**: `Thread.sleep(...)` makes tests slow and flaky due to schedulers, wall-clock drift, and distributed caches/stores. Depending on the implementation, inject a `Clock` or a controllable fake/session store and trigger expiration via a supported mechanism.
 
-Điểm cần ghi nhận là **repository không tìm được token A gắn với phiên hiện tại**. `CsrfWebFilter` có thể chuẩn bị token mới khi phải kiểm tra POST, nhưng token vừa tạo không được coi là token A hợp lệ; controller phải không được chạy.
+The key point to note is that **the repository cannot find token A attached to the current session**. `CsrfWebFilter` may prepare a new token while verifying the POST, yet that newly created token must never validate token A; the controller must not execute.
 
-## 9. Logout, login và chính sách thu hồi token
+## 9. Logout, Login, and Token Revocation Policies
 
-### 9.1. Logout nên được kiểm thử như một hành động unsafe
+### 9.1. Logout Should Be Tested as an Unsafe Action
 
-Spring Security WebFlux mặc định bảo vệ **POST /logout** bằng CSRF. `CsrfServerLogoutHandler` có trách nhiệm xóa CSRF token qua `ServerCsrfTokenRepository` khi logout; các logout handler khác có thể xóa security context hoặc session tùy cấu hình.
+Spring Security WebFlux protects **POST /logout** with CSRF by default. `CsrfServerLogoutHandler` is responsible for deleting the CSRF token via `ServerCsrfTokenRepository` on logout; other logout handlers may clear the security context or session depending on configuration.
 
-Kịch bản test nên gồm:
+A test suite should include:
 
-| Bước | Yêu cầu | Kỳ vọng |
+| Step | Request | Expectation |
 | --- | --- | --- |
-| 1 | GET trang logout/form hoặc `/csrf` với session A | Nhận token A và cookie A. |
-| 2 | POST `/logout` với cookie A, **thiếu token** | Bị CSRF từ chối, không hoàn tất logout chỉ vì cookie có mặt. |
-| 3 | POST `/logout` với cookie A và token A | Qua CSRF và hoàn tất luồng logout đã cấu hình. |
-| 4 | Kiểm tra repository/session sau logout | Token A đã bị xóa theo logout handler, hoặc toàn bộ session A bị vô hiệu hóa. |
-| 5 | GET trang mới hoặc `/csrf` | Cấp token phù hợp với session hiện tại nếu cần. |
-| 6 | POST với **token A cũ**, dù dùng cookie mới | Không được chấp nhận khi expected token tương ứng đã bị thu hồi. |
+| 1 | GET logout page/form or `/csrf` with session A | Receive token A and cookie A. |
+| 2 | POST `/logout` with cookie A, **missing token** | Rejected by CSRF; does not complete logout merely because the cookie is present. |
+| 3 | POST `/logout` with cookie A and token A | Passes CSRF and completes the configured logout flow. |
+| 4 | Inspect repository/session after logout | Token A was deleted by the logout handler, or all of session A was invalidated. |
+| 5 | GET a new page or `/csrf` | Issues a token matching the current session if needed. |
+| 6 | POST with **old token A**, even with a new cookie | Rejected since the corresponding expected token was revoked. |
 
-Nếu ứng dụng **tùy chỉnh logout handler**, hãy kiểm tra có còn áp dụng thành phần xóa CSRF token hay không. Không sửa `GET /logout` để thực hiện logout cho tiện: GET không được matcher CSRF mặc định yêu cầu token, khiến thao tác này dễ bị giả mạo.
+If the application **customizes logout handlers**, verify that the CSRF token-clearing component is still applied. Never change logout to `GET /logout` for convenience: GET is excluded by the default CSRF matcher, making logout vulnerable to forgery.
 
-### 9.2. Login không đồng nghĩa với mọi phiên bản đều xóa token
+### 9.2. Login Does Not Mean Every Setup Clears Tokens
 
-CSRF cũng nên bảo vệ request đăng nhập để chống login CSRF. Sau login, một ứng dụng có thể xoay session ID nhằm giảm nguy cơ session fixation, thay session hoặc thay đổi state của authentication.
+CSRF should also protect login requests to prevent login CSRF. After login, an application may rotate the session ID to mitigate session fixation, swap sessions, or update authentication state.
 
-**Không khẳng định “cứ login là raw CSRF token đổi”** như quy tắc bất biến. Với WebFlux, phải kiểm tra **cấu hình authentication, session manager, repository và các hook thu hồi token** của ứng dụng. Nếu chỉ đổi session ID của cùng session, thuộc tính token có thể vẫn còn. Nếu thay bằng session mới hoặc xóa token, form/SPAs giữ token cũ phải yêu cầu token mới.
+**Do not assert "login always changes the raw CSRF token" as an absolute rule.** In WebFlux, inspect **your authentication config, session manager, repository, and token revocation hooks**. If only the session ID of the same session rotates, the token attribute may remain intact. If a new session replaces it or the token is cleared, forms/SPAs holding old tokens must fetch a fresh one.
 
-Một bài test chất lượng cần kiểm tra:
+A thorough test should verify:
 
-- POST login **thiếu CSRF token** bị chặn trước xác thực (trừ khi có ngoại lệ cố ý đã được đánh giá an ninh).
-- Login hợp lệ có CSRF token và credential chính xác hoàn tất.
-- Cookie/session sau login thuộc session nào? Có đổi ID mà vẫn giữ attributes hay tạo session mới?
-- Lấy lại token từ `GET /csrf` hoặc form sau login, rồi POST unsafe với cookie/token hiện hành thành công.
-- Token cũ chỉ bị từ chối khi thật sự đã bị thu hồi hoặc không còn thuộc expected state. Không dự đoán dựa trên việc chuỗi masked hay cookie ID thay đổi.
+- Login POST **missing a CSRF token** is blocked before authentication (unless an intentional, security-reviewed exception exists).
+- Valid login with a CSRF token and valid credentials succeeds.
+- Which session does the post-login cookie/session point to? Did the ID rotate while keeping attributes, or was a new session created?
+- Fetching a token from `GET /csrf` or a form after login and submitting an unsafe POST with the active cookie/token succeeds.
+- Old tokens are rejected only when genuinely revoked or no longer part of expected state. Never infer behavior solely because a masked string or cookie ID changed.
 
-### 9.3. Nhiều tab, thao tác đồng thời và race condition
+### 9.3. Multiple Tabs, Concurrent Actions, and Race Conditions
 
-Khi người dùng mở **hai tab** của cùng một session, mỗi tab có thể nhận masked token khác nhau vì XOR dù raw token giống nhau. Nếu một tab logout hoặc session hết hạn, tab kia giữ form cũ sẽ không còn gửi request hợp lệ.
+When a user opens **two tabs** in the same session, each tab may receive a different masked token due to XOR even though the raw token is identical. If one tab logs out or the session expires, the other tab holding a stale form can no longer send valid requests.
 
-Nếu `changeSessionId` xảy ra trong khi browser đang có các request song song, cookie cũ/mới có thể không đến server theo thứ tự bạn dự đoán. Test end-to-end nên xác minh sau khi cookie mới được nhận, nhưng **không dựa vào giả định rằng session ID luôn giữ nguyên từ GET đến GET**, đặc biệt khi repository hoặc chính sách đăng nhập có thể đổi ID.
+If `changeSessionId` occurs while the browser has parallel requests in flight, old/new cookies may arrive at the server out of the order you expect. End-to-end tests should verify behavior after the new cookie is received, yet **do not assume the session ID always stays unchanged from GET to GET**, especially when repositories or login policies rotate IDs.
 
-Đối với request ghi dữ liệu, chỉ retry sau khi có trạng thái phiên/token rõ ràng và người dùng xác nhận nếu nghiệp vụ nhạy cảm. Không tự động replay giao dịch thanh toán/xóa dữ liệu vô hạn khi nhận `403`.
+For state-changing requests, retry only after establishing clean session/token state and obtaining user confirmation for sensitive operations. Never automatically replay payments or deletions indefinitely upon receiving `403`.
 
-## 10. Điều gì thay đổi khi dùng CookieServerCsrfTokenRepository?
+## 10. What Changes When Using CookieServerCsrfTokenRepository?
 
-Khi cấu hình `CookieServerCsrfTokenRepository`, expected token không còn được giữ **trong `WebSession` theo cách mặc định** mà ở cookie `XSRF-TOKEN`. Vì thế:
+When configuring `CookieServerCsrfTokenRepository`, the expected token is no longer stored **inside `WebSession` by default**, but in the `XSRF-TOKEN` cookie. Consequently:
 
-| Kiểm thử | WebSession repository | Cookie repository |
+| Check | WebSession Repository | Cookie Repository |
 | --- | --- | --- |
-| Tạo expected token | Lưu trong `WebSession` | Gửi `Set-Cookie: XSRF-TOKEN=...` |
-| POST cùng phiên | Cần đúng session + header/form token | Cần cookie token + header/form token phù hợp |
-| `changeSessionId()` | Chưa đủ kết luận token đổi | Việc đổi session ID có thể không động đến cookie CSRF riêng |
-| Session timeout | Token cũ mất cùng session A | CSRF cookie có thể tồn tại lâu hơn session, tùy cookie policy |
-| Logout/thu hồi token | Xóa thuộc tính hoặc invalidation theo handler | Cần bảo đảm cookie token được xóa/thu hồi theo policy |
-| SPA đọc token | Thường lấy từ view/`GET /csrf` | Có thể đọc cookie nếu `HttpOnly=false`, với handler tương thích |
+| Creating expected token | Stored in `WebSession` | Sends `Set-Cookie: XSRF-TOKEN=...` |
+| Same-session POST | Needs matching session + header/form token | Needs token cookie + matching header/form token |
+| `changeSessionId()` | Not enough to assume token changed | Rotating session ID may leave the separate CSRF cookie untouched |
+| Session timeout | Old token disappears with session A | CSRF cookie may outlive the session depending on cookie policy |
+| Logout/token revocation | Deletes attribute or invalidates via handler | Must ensure the CSRF cookie is deleted/revoked per policy |
+| SPA reading token | Usually fetched from view/`GET /csrf` | Can read cookie if `HttpOnly=false`, with compatible handler |
 
-Không coi cookie repository là cách “sửa” session timeout không có đánh đổi. Cookie token nằm ở client có vòng đời và thuộc tính riêng (`Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`), không nhất thiết đồng bộ với vòng đời authentication. Nếu JavaScript đọc token thô từ cookie, handler XOR mặc định có thể không chấp nhận raw token trong header; cần cấu hình plain hoặc hybrid handler phù hợp và đánh giá BREACH.
+Do not treat the cookie repository as a trade-off-free "fix" for session timeouts. Client-side token cookies have their own lifecycle and attributes (`Secure`, `HttpOnly`, `SameSite`, `Path`, `Domain`) that do not automatically sync with authentication lifecycles. If JavaScript reads the raw token from the cookie, the default XOR handler may reject raw tokens in headers; configure a suitable plain or hybrid handler and evaluate BREACH exposure.
 
-Với bài **“Kiểm thử vòng đời token khi WebSession thay đổi”**, dùng `WebSessionServerCsrfTokenRepository` làm đối tượng chính. Chuyển sang cookie repository chỉ để đối chiếu **ranh giới của các phép kiểm thử**, không phải thay thế chủ đề.
+For this lesson (**"Testing Token Lifecycle When WebSession Changes"**), use `WebSessionServerCsrfTokenRepository` as the primary subject. Switch to the cookie repository only to contrast **testing boundaries**, not as a replacement for the topic.
 
-## 11. Bộ kiểm thử hồi quy sau nâng cấp hoặc thay đổi session store
+## 11. Regression Test Suite After Upgrades or Session Store Changes
 
-Đối với ứng dụng có xác thực cookie, nên duy trì ma trận sau qua mỗi lần đổi Spring Security, WebFlux, Spring Session/Redis hoặc gateway:
+For applications using cookie authentication, maintain the following matrix across every upgrade to Spring Security, WebFlux, Spring Session/Redis, or gateways:
 
-| ID | Điều kiện | Thao tác | Kết quả cần xác minh |
+| ID | Precondition | Action | Verification |
 | --- | --- | --- | --- |
-| S01 | Session mới, chưa cấp token | GET `/csrf` | Trả token; session lưu expected token mới khi được consume. |
-| S02 | Session A có token A | GET rồi POST đúng cookie/token A | Qua CSRF, controller được gọi. |
-| S03 | Session A có token A | POST thiếu actual token | `403`, controller không chạy. |
-| S04 | Session A có token A | POST token ngẫu nhiên | `403`, không có side effect. |
-| S05 | Session A có token A | `changeSessionId()` của cùng session, tiếp tục với cookie mới | Token expected vẫn được xác minh theo state thực; không tự xem ID mới là token mới. |
-| S06 | Session A có token A | `saveToken(exchange, null)` | Repository không tải được token A nữa. |
-| S07 | Session A có token A | Invalidated A → tạo B | Token A không được chấp nhận trong B. |
-| S08 | Session A hết hạn | POST với cookie A cũ và token A | CSRF từ chối, controller không chạy. |
-| S09 | Session mới sau timeout | GET token B rồi POST cùng cookie/token B | Qua CSRF nếu xác thực phù hợp. |
-| S10 | Session có nhiều tab | Hai GET nhận masked token khác nhau, POST hợp lệ | Không so chuỗi masked để kết luận raw token đã đổi. |
-| S11 | Session A hợp lệ | POST logout có token; thử lại token A | Token bị thu hồi/không còn thuộc expected state. |
-| S12 | Session A trước login | POST login hợp lệ; kiểm tra cookie/attributes/token sau login | Hành vi theo cấu hình xác thực cụ thể, không áp quy tắc xoay token máy móc. |
-| S13 | GET và POST có cookie khác nhau | Dùng token A với cookie B | `403` do CSRF, không bị nhầm với authorization. |
-| S14 | API nhận JSON | JSON body chỉ có `"_csrf"`, không header | Bị CSRF từ chối; client phải gửi header. |
-| S15 | Đổi session store/backend | Dùng cookie được cấp ở node A tại node B | Không mất CSRF token nếu state thực sự được chia sẻ/persist đúng. |
+| S01 | New session, no token issued yet | GET `/csrf` | Returns token; session stores new expected token when consumed. |
+| S02 | Session A has token A | GET then POST with matching cookie/token A | Passes CSRF; controller is invoked. |
+| S03 | Session A has token A | POST missing actual token | `403`, controller does not run. |
+| S04 | Session A has token A | POST with random token | `403`, no side effects. |
+| S05 | Session A has token A | `changeSessionId()` on same session, continue with new cookie | Expected token still verified against actual state; do not confuse new ID with new token. |
+| S06 | Session A has token A | `saveToken(exchange, null)` | Repository can no longer load token A. |
+| S07 | Session A has token A | Invalidate A → create B | Token A is rejected in B. |
+| S08 | Session A expired | POST with old cookie A and token A | Rejected by CSRF, controller does not run. |
+| S09 | New session after timeout | GET token B then POST with cookie/token B | Passes CSRF if authentication is valid. |
+| S10 | Session with multiple tabs | Two GETs receive different masked tokens, valid POSTs | Do not compare masked strings to conclude raw token changed. |
+| S11 | Valid session A | POST logout with token; retry token A | Token revoked / no longer in expected state. |
+| S12 | Session A before login | Valid login POST; inspect cookie/attributes/token post-login | Matches specific auth config; do not assume mechanical token rotation rules. |
+| S13 | GET and POST have different cookies | Send token A with cookie B | `403` due to CSRF, not confused with authorization. |
+| S14 | JSON API | JSON body contains only `"_csrf"`, no header | Rejected by CSRF; client must send header. |
+| S15 | Change session store/backend | Use cookie issued on node A at node B | CSRF token preserved if state is properly shared/persisted. |
 
-**Không chỉ assert HTTP status:** Với request bị từ chối, cần kiểm tra endpoint **không ghi dữ liệu**, ví dụ qua spy service, mock repository nghiệp vụ hoặc số bản ghi trước/sau. Ngược lại, khi test token hợp lệ, bảo đảm request vượt CSRF nhưng vẫn tôn trọng authentication/authorization.
+**Do not assert only HTTP status:** For rejected requests, verify the endpoint **wrote no data**, e.g., via a spy service, mock business repository, or before/after record counts. Conversely, when testing valid tokens, ensure the request passes CSRF while still respecting authentication and authorization.
 
-### Phân biệt unit test và integration test
+### Distinguishing Unit Tests vs. Integration Tests
 
-| Lớp test | Thứ nó xác minh tốt | Điều nó **không** tự xác minh |
+| Test Layer | What It Verifies Well | What It Does **Not** Verify by Itself |
 | --- | --- | --- |
-| `WebSessionServerCsrfTokenRepository` + `MockWebSession` | Lưu, tải, xóa token; cùng hay khác WebSession. | Cookie thật, timeout TTL trong store, security chain. |
-| `CsrfWebFilter` + `MockServerWebExchange` | Request hợp lệ/sai token có qua filter hay bị 403. | Login/logout toàn chain, browser cookie jar, proxy. |
-| `WebTestClient` + Spring Security | Token GET → POST, CSRF filter và endpoint. | Session store phân tán nếu test chỉ dùng in-memory. |
-| Test với Spring Session/Redis hoặc session store tương đương | TTL, persistence, nhiều node và stale session cookie. | Không tự thay thế test UI/browser/CORS. |
-| Browser E2E | Form, fetch header, cookie policy, redirect, hai tab. | Không đủ để chứng minh logic repository nếu thiếu test kỹ thuật. |
+| `WebSessionServerCsrfTokenRepository` + `MockWebSession` | Saving, loading, deleting tokens; same vs. different `WebSession`. | Real cookies, store TTL expiration, security chain. |
+| `CsrfWebFilter` + `MockServerWebExchange` | Whether valid/invalid token requests pass the filter or get `403`. | Full-chain login/logout, browser cookie jar, proxies. |
+| `WebTestClient` + Spring Security | GET → POST token flow, CSRF filter, and endpoints. | Distributed session stores if tests run in-memory only. |
+| Tests with Spring Session/Redis or equivalent session store | TTL, persistence, multi-node routing, and stale session cookies. | Does not replace UI/browser/CORS tests. |
+| Browser E2E | Forms, fetch headers, cookie policies, redirects, two tabs. | Insufficient to prove repository contract details without lower-level tests. |
 
-## 12. Chẩn đoán lỗi `403` liên quan WebSession
+## 12. Diagnosing WebSession-Related `403` Errors
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Cách xác minh |
+| Symptom | Hypothesis to Check | How to Verify |
 | --- | --- | --- |
-| POST đầu tiên sau GET `/csrf` bị `403` | Cookie session từ GET không được gửi lại; hoặc token chưa được subscribe/lưu | Quan sát `Set-Cookie` ở GET và `Cookie` ở POST; kiểm tra endpoint trả `Mono`. |
-| POST chỉ lỗi sau khi form mở lâu | WebSession hết hạn; expected token cũ không còn | Test với timeout kiểm soát, xác minh store đã bỏ session A. |
-| Sau đổi session ID, token “không còn hợp lệ” | Client vẫn gửi **cookie ID cũ**, bị map sang session mới | Kiểm tra cookie response mới và request sau; đừng chỉ so ID. |
-| Sau `changeSessionId()`, unit test bảo raw token phải đổi rồi thất bại | Nhầm đổi ID với thay session/thu hồi token | Đọc lại thuộc tính từ repository trong **cùng session**; token có thể giữ nguyên. |
-| Sau logout, form ở tab khác bị `403` | Logout đã xóa CSRF token hoặc session | Đây thường là hành vi mong đợi; lấy token mới cho phiên hiện tại. |
-| Sau login, token trên HTML trông khác | XOR masking hoặc token thực sự được cấp lại | Kiểm tra raw token trong repository ở test; không so mỗi masked token. |
-| Cùng một test pass ở memory nhưng fail với Redis | Session persistence/TTL, cookie resolver, serialization hoặc cluster routing | Test nhiều request/nhiều node với store thật và đúng session cookie. |
-| `GET /csrf` không có session cookie | Publisher chưa được consume, session chưa start, response commit sớm hoặc cookie policy | Đảm bảo `map`/`then` nằm trong HTTP pipeline và xem headers. |
-| Token header đúng nhưng POST `403` | XOR handler mong masked token, client gửi raw; hoặc cookie không khớp | Kiểm tra `CsrfToken.getHeaderName()`, dạng token và repository. |
-| Có `403` mà không có lỗi CSRF cụ thể | Authorization cũng có thể trả 403 | Phân biệt handler CSRF và authorization trong log/test. |
-| Session ID đổi trong quá trình lưu token | Repository hoặc session strategy có thể xoay ID | Không assert ID bất biến; kiểm tra cookie ID hiện hành và expected token. |
+| First POST after `GET /csrf` returns `403` | Session cookie from GET was not sent back; or token was never subscribed/saved | Inspect `Set-Cookie` on GET and `Cookie` on POST; check endpoint returns `Mono`. |
+| POST fails only after form stays open a long time | `WebSession` expired; old expected token is gone | Test with controlled timeout; verify store evicted session A. |
+| After session ID rotation, token "stops working" | Client keeps sending **old cookie ID**, mapped to a fresh session | Check new response cookies and subsequent requests; do not just compare IDs. |
+| After `changeSessionId()`, unit test asserting raw token must change fails | Confused ID rotation with session replacement/token revocation | Read attribute back from repository in the **same session**; token can remain intact. |
+| After logout, form in another tab gets `403` | Logout cleared CSRF token or session | Often expected behavior; fetch a fresh token for the current session. |
+| After login, token in HTML looks different | XOR masking or token genuinely reissued | Inspect raw token in repository during tests; do not compare masked tokens alone. |
+| Same test passes in-memory yet fails with Redis | Session persistence/TTL, cookie resolver, serialization, or cluster routing | Run multi-request/multi-node tests against real store and session cookies. |
+| `GET /csrf` emits no session cookie | Publisher not consumed, session not started, early commit, or cookie policy | Ensure `map`/`then` stays in HTTP pipeline and inspect headers. |
+| Token header looks right, yet POST returns `403` | XOR handler expects masked token, client sends raw; or cookie mismatch | Check `CsrfToken.getHeaderName()`, token format, and repository. |
+| `403` occurs with no specific CSRF failure | Authorization can also return `403` | Separate CSRF and authorization handlers in logs/tests. |
+| Session ID changes while saving token | Repository or session strategy may rotate ID | Do not assert immutable IDs; verify active cookie ID and expected token. |
 
-Khi điều tra, đi theo thứ tự **security chain → CSRF matcher → cookie của GET và POST → `WebSession` thực được tải → repository expected token → raw/masked handler → actual token trong header/form → kết quả filter/controller**. Không log token, session ID nguyên vẹn, cookie hoặc thông điệp chứa bí mật. Có thể log request ID, route template, HTTP method, loại lỗi và session-state category đã được ẩn danh phù hợp.
+When investigating, follow the order: **security chain → CSRF matcher → GET and POST cookies → actual `WebSession` loaded → repository expected token → raw/masked handler → actual token in header/form → filter/controller result**. Never log raw tokens, full session IDs, cookies, or messages containing secrets. You may log request IDs, route templates, HTTP methods, error categories, and suitably anonymized session-state categories.
 
-## 13. Bài thực hành
+## 13. Hands-on Practice
 
-1. Viết unit test với `MockWebSession` như mục 5: tạo/lưu token A, đọc từ request thứ hai của cùng session và xác minh raw token vẫn giữ.
-2. Thực hiện `changeSessionId()` sau khi lưu token; xác nhận session ID mới khác ID ngay trước thao tác và token vẫn tải được. Sau đó xóa token bằng `saveToken(exchange, null)` và xác nhận `loadToken` rỗng.
-3. Tạo session B mới; test `CsrfWebFilter` từ chối POST với token A + session B, còn POST với token A + session A qua được CSRF.
-4. Dùng `WebTestClient` thực hiện `GET /csrf` → lấy token/cookie → `POST /profile`. Thử cố ý bỏ cookie, thay cookie của client khác, thiếu token và sử dụng token sai.
-5. Thử logout và một phiên được cho hết hạn trong session store; xác minh request với token cũ không thực hiện tác dụng phụ, sau đó GET token mới rồi POST thành công.
-6. Lặp lại với hai tab, login và Spring Session store (nếu có), ghi **trạng thái và HTTP status**, không ghi giá trị token hoặc cookie bí mật.
+1. Write unit tests with `MockWebSession` as in Section 5: create/save token A, read from a second request on the same session, and verify the raw token is preserved.
+2. Call `changeSessionId()` after saving the token; confirm the new session ID differs from the ID immediately prior and the token still loads. Then delete the token with `saveToken(exchange, null)` and confirm `loadToken` is empty.
+3. Create a new session B; test that `CsrfWebFilter` rejects POST with token A + session B, while POST with token A + session A passes CSRF.
+4. Use `WebTestClient` to execute `GET /csrf` → capture token/cookie → `POST /profile`. Intentionally omit the cookie, swap in another client's cookie, omit the token, and send a wrong token.
+5. Test logout and an expired session in the session store; verify requests with the old token trigger no side effects, then GET a new token and POST successfully.
+6. Repeat with two tabs, login, and a Spring Session store (if available), recording **states and HTTP statuses**, without recording token values or secret cookies.
 
-**Câu hỏi tự kiểm tra:** Vì sao `WebSession.changeSessionId()` không nhất thiết làm token CSRF đổi? Vì sao `invalidate()` và timeout là hai cách làm mất expected state của session? Vì sao hai masked token khác nhau qua hai GET vẫn có thể hợp lệ với cùng raw token? Vì sao test chỉ dùng `csrf()` không chứng minh vòng đời cookie?
+**Self-check questions:** Why does `WebSession.changeSessionId()` not necessarily change the CSRF token? Why are `invalidate()` and timeout two ways that lose a session's expected state? Why can two different masked tokens across two GETs still be valid for the same raw token? Why do tests using only `csrf()` not prove the cookie lifecycle?
 
-## 14. Tổng kết
+## 14. Summary
 
-- **Raw CSRF token mặc định thuộc về `WebSession`** qua `WebSessionServerCsrfTokenRepository`; request khác muốn dùng lại token phải gắn đúng session state.
-- **`changeSessionId()` không đồng nghĩa `invalidate()`**: xoay ID giữ session hiện hành; invalidate hoặc expiry làm session cũ không còn phục vụ request. Đừng coi chuỗi cookie ID và token là cùng một giá trị.
-- **`saveToken(exchange, null)` xóa token kỳ vọng**; logout có thể thu hồi token. Không mặc định login luôn xoay raw token; kiểm tra cấu hình thực tế.
-- **XOR masking có thể thay chuỗi token được công bố ở mỗi GET**, không chứng minh raw token thay đổi.
-- **Kiểm thử có phân tầng**: repository + mock session, CSRF filter + mock exchange, WebTestClient với cookie GET → POST, rồi session store thực cho timeout/cluster.
-- **CSRF không thay các lớp khác**: xác thực, phân quyền, CORS, CSP, HTTPS/HSTS và bảo vệ session phải tiếp tục phối hợp trong module `SPRING_SECURITY_HTTP_PROTECTION`.
+- **By default, the raw CSRF token belongs to `WebSession`** via `WebSessionServerCsrfTokenRepository`; subsequent requests reusing the token must bind to the same session state.
+- **`changeSessionId()` is not `invalidate()`**: rotating the ID keeps the active session; invalidation or expiration prevents the old session from serving requests. Do not treat cookie ID strings and tokens as the same value.
+- **`saveToken(exchange, null)` deletes the expected token**; logout may revoke the token. Do not assume login always rotates raw tokens; verify your actual configuration.
+- **XOR masking can change the exposed token string on every GET**, which does not prove the raw token changed.
+- **Layer your tests**: repository + mock session, CSRF filter + mock exchange, `WebTestClient` with GET → POST cookies, and real session stores for timeouts/clusters.
+- **CSRF does not replace other layers**: authentication, authorization, CORS, CSP, HTTPS/HSTS, and session protection must continue working together in `SPRING_SECURITY_HTTP_PROTECTION`.
 
-## Tài liệu tham khảo chính thức
+## Official Documentation
 
-- [Spring Security — CSRF trong WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
+- [Spring Security — CSRF in WebFlux](https://docs.spring.io/spring-security/reference/reactive/exploits/csrf.html)
 - [Spring Security — CsrfWebFilter API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/CsrfWebFilter.html)
 - [Spring Security — WebSessionServerCsrfTokenRepository API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/WebSessionServerCsrfTokenRepository.html)
 - [Spring Security — ServerCsrfTokenRepository API](https://docs.spring.io/spring-security/reference/api/java/org/springframework/security/web/server/csrf/ServerCsrfTokenRepository.html)

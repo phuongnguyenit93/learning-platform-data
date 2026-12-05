@@ -1,45 +1,45 @@
-# Point, Box, Circle và Polygon trong mô hình không gian
+# Point, Box, Circle, and Polygon in spatial modeling
 
-## 1. Các kiểu dùng chung mô tả hình dạng, không thay thế hệ thống GIS
+## 1. Shared types describe shapes, not a replacement for a GIS system
 
-Trong chương **Kiểu dữ liệu dùng chung** của module **SPRING_DATA_COMMONS**, package org.springframework.data.geo cung cấp các giá trị như Point, Box, Circle và Polygon để diễn đạt dữ liệu hoặc vùng truy vấn không gian.
+In the **Shared Data Types** chapter of the **SPRING_DATA_COMMONS** module, the org.springframework.data.geo package provides value types such as Point, Box, Circle, and Polygon to express spatial data or query regions.
 
-Chúng giúp chữ ký Java thể hiện rõ ý định hơn một mảng double không có ngữ nghĩa. Tuy nhiên, việc tạo được một object không chứng minh:
+They make Java signatures express intent more clearly than an unsemantic double array. However, creating an object does not prove that:
 
-- Tọa độ đang thuộc hệ quy chiếu đúng.
-- Đơn vị khoảng cách đã được hiểu đúng.
-- Hình học hợp lệ theo yêu cầu nghiệp vụ.
-- Store có thể lưu hoặc truy vấn trực tiếp kiểu đó.
-- Một derived query có cùng ý nghĩa trên mọi module.
+- The coordinates belong to the right coordinate reference system.
+- Distance units are interpreted correctly.
+- The geometry is valid according to business requirements.
+- The store can directly persist or query that type.
+- A derived query has the same meaning across every module.
 
-Luồng cần phân biệt:
+Flow to distinguish:
 
 ~~~mermaid
 flowchart LR
-    A["Tọa độ và yêu cầu nghiệp vụ"] --> B["Kiểm tra hệ tọa độ, đơn vị, hình học"]
+    A["Coordinates and business requirements"] --> B["Validate coordinate system, units, and geometry"]
     B --> C["Point / Box / Circle / Polygon"]
-    C --> D["Mapping và query của module dữ liệu"]
-    D --> E["Toán tử, index và dữ liệu của backend"]
+    C --> D["Data module mapping and queries"]
+    D --> E["Backend operators, indexes, and data"]
 ~~~
 
-Bài viết minh họa API Spring Data Commons 3.5.1. Các ví dụ trên mặt phẳng được tách khỏi ví dụ longitude/latitude để tránh trộn ngữ nghĩa.
+This article illustrates the Spring Data Commons 3.5.1 API. Planar examples are separated from longitude/latitude examples to avoid mixing semantics.
 
-## 2. Chọn kiểu theo câu hỏi cần biểu diễn
+## 2. Choosing a type based on the question to express
 
-| Kiểu | Thành phần chính | Ví dụ ý định |
+| Type | Core components | Example intent |
 | --- | --- | --- |
-| Point | Hai tọa độ x, y | Một vị trí cửa hàng hoặc một điểm trên sơ đồ kho |
-| Box | Hai điểm xác định góc đối diện | Khung nhìn hình chữ nhật theo trục tọa độ |
-| Circle | Tâm và bán kính dạng Distance | Vùng quanh một vị trí |
-| Polygon | Danh sách điểm có thứ tự | Một vùng ranh giới không nhất thiết là hình chữ nhật |
+| Point | Two coordinates x, y | A store location or a point on a warehouse map |
+| Box | Two points defining opposite corners | An axis-aligned rectangular viewport |
+| Circle | Center and radius as Distance | An area around a location |
+| Polygon | Ordered list of points | A boundary region that is not necessarily rectangular |
 
-Box, Circle và Polygon triển khai Shape. Point là giá trị tọa độ và không phải cùng một kiểu Shape trong API này.
+Box, Circle, and Polygon implement Shape. Point is a coordinate value and is not the same Shape type in this API.
 
-Đừng suy rằng Shape cung cấp sẵn mọi phép toán hình học. Những class trong bài chủ yếu mang dữ liệu; các phép kiểm tra chứa điểm, giao nhau, tính diện tích hoặc biến đổi hệ tọa độ cần một cơ chế khác phù hợp.
+Do not assume Shape comes with every geometric operation built in. The classes in this article primarily carry data; point-in-shape checks, intersections, area calculations, or coordinate system transformations require another suitable mechanism.
 
-## 3. Chốt hệ tọa độ trước khi tạo Point
+## 3. Locking down the coordinate system before creating a Point
 
-### 3.1. x, y chưa nói lên đơn vị
+### 3.1. x and y do not convey units on their own
 
 ~~~java
 import org.springframework.data.geo.Point;
@@ -50,63 +50,63 @@ double x = position.getX();
 double y = position.getY();
 ~~~
 
-Point chỉ giữ x và y; nó không có thuộc tính CRS/SRID hoặc đơn vị để tự xác định hai số trên là longitude/latitude, mét hay ô trên sơ đồ.
+Point only holds x and y; it has no CRS/SRID or unit property to self-identify whether those two numbers represent longitude/latitude, meters, or grid cells on a map.
 
-Trong quy ước địa lý được ứng dụng chọn, có thể đặt x là longitude và y là latitude. Khi dữ liệu đi qua GeoJSON theo RFC 7946, thứ tự hai tọa độ là longitude rồi latitude, với WGS 84 và đơn vị độ thập phân. [API Point](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Point.html), [RFC 7946](https://www.rfc-editor.org/rfc/rfc7946.html)
+Under a geographic convention chosen by the application, x can be set to longitude and y to latitude. When data flows through GeoJSON per RFC 7946, the coordinate order is longitude then latitude, using WGS 84 and decimal degrees. [Point API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Point.html), [RFC 7946](https://www.rfc-editor.org/rfc/rfc7946.html)
 
-Không áp dụng quy ước này cho mọi Point. Một sơ đồ kho nội bộ có thể dùng x và y tính bằng mét từ một gốc cục bộ.
+Do not apply this convention to every Point. An internal warehouse floor plan might use x and y in meters from a local origin.
 
-| Ngữ cảnh | x | y | Cách hiểu khoảng cách |
+| Context | x | y | How distance is interpreted |
 | --- | --- | --- | --- |
-| Sơ đồ cục bộ đã quy ước mét | Tọa độ ngang | Tọa độ dọc | Theo hình học mặt phẳng trong hệ đó |
-| Địa lý longitude/latitude | Kinh độ | Vĩ độ | Cần mô hình khoảng cách địa lý phù hợp |
-| Tọa độ từ một nguồn chưa rõ | Chưa xác định | Chưa xác định | Chưa đủ thông tin để truy vấn đáng tin cậy |
+| Local floor plan in meters | Horizontal coordinate | Vertical coordinate | Planar geometry within that system |
+| Geographic longitude/latitude | Longitude | Latitude | Requires an appropriate geographic distance model |
+| Coordinates from an unknown source | Undefined | Undefined | Insufficient information for reliable querying |
 
-### 3.2. Không đổi hệ tọa độ bằng cách đổi nhãn
+### 3.2. Do not change coordinate systems by changing labels
 
-Nếu một nguồn trả tọa độ theo mét còn nguồn khác trả độ, cùng tạo new Point(x, y) không làm chúng trở nên tương thích.
+If one source returns coordinates in meters and another returns degrees, calling new Point(x, y) for both does not make them compatible.
 
-Ứng dụng cần xác định:
+The application must determine:
 
-- Nguồn và hệ tọa độ của dữ liệu.
-- Thứ tự trục.
-- Đơn vị.
-- Việc biến đổi có cần thiết không và được thực hiện ở đâu.
-- Hệ tọa độ mà backend/query mong đợi.
+- The source and coordinate system of the data.
+- Axis order.
+- Units.
+- Whether transformation is needed and where it happens.
+- The coordinate system expected by the backend/query.
 
-Nếu ứng dụng chứa nhiều không gian tọa độ, có thể dùng DTO hoặc wrapper có tên thể hiện ngữ nghĩa, thay vì để mọi method nhận hai double không phân biệt.
+If an application works with multiple coordinate spaces, use DTOs or wrappers whose names convey semantics instead of passing two undifferentiated doubles to every method.
 
-Point của Commons chỉ có hai chiều. Không giấu altitude vào một trong hai giá trị rồi tiếp tục gọi đó là longitude/latitude.
+Commons' Point is two-dimensional only. Do not hide altitude in one of the two values and still call it longitude/latitude.
 
-## 4. Point: vị trí và cách so sánh
+## 4. Point: position and comparison
 
-Có thể tạo bản sao từ một Point khác:
+You can create a copy from another Point:
 
 ~~~java
 Point original = new Point(2.0, 3.0);
 Point copy = new Point(original);
 ~~~
 
-Tuy nhiên, copy không biến đổi hệ tọa độ, không làm tròn và không tính lại vị trí.
+However, copying does not transform the coordinate system, round values, or recompute the position.
 
-Trong bản 3.5.1, constructor nhận hai double gán trực tiếp giá trị. Nó không tự kiểm tra miền longitude/latitude hoặc bắt buộc số hữu hạn. Việc kiểm tra tại biên ứng dụng là cần thiết khi hợp đồng yêu cầu. [Mã nguồn Point 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Point.java)
+In version 3.5.1, the constructor taking two doubles assigns the values directly. It does not validate longitude/latitude bounds or enforce finite numbers. Validation at application boundaries is required when the contract demands it. [Point 3.5.1 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Point.java)
 
-### 4.1. Equality không phải phép đo “đủ gần”
+### 4.1. Equality is not a "close enough" measurement
 
-Point.equals trong phiên bản minh họa so biểu diễn double của các tọa độ, không dùng sai số khoảng cách theo nghiệp vụ.
+Point.equals in the illustrated version compares the double representation of the coordinates; it does not apply a business distance tolerance.
 
-Vì vậy:
+Therefore:
 
-- Dùng equals khi cần so đúng giá trị theo hợp đồng của type.
-- Dùng assertion có sai số thích hợp khi kiểm tra kết quả tính toán số thực.
-- Không dùng một epsilon tùy ý trên longitude/latitude để thay thế một khoảng cách tính bằng mét.
-- Không coi hai điểm cùng ô làm tròn là cùng vị trí nếu nghiệp vụ cần độ chính xác cao hơn.
+- Use equals when you need exact value comparison according to the type's contract.
+- Use assertions with an appropriate tolerance when verifying floating-point computation results.
+- Do not use an arbitrary epsilon on longitude/latitude as a substitute for a distance measured in meters.
+- Do not treat two points in the same rounding grid cell as the same location if the business requires higher precision.
 
-Ngưỡng sai số cần gắn với dữ liệu và phép toán. Nó không được chọn chỉ để làm test qua.
+Tolerance thresholds must be tied to the data and operation. They must not be chosen just to make tests pass.
 
-## 5. Box: khung hình chữ nhật theo hai trục
+## 5. Box: axis-aligned rectangular bounding frame
 
-Ví dụ trên mặt phẳng cục bộ:
+Example on a local plane:
 
 ~~~java
 import org.springframework.data.geo.Box;
@@ -120,7 +120,7 @@ Point first = viewport.getFirst();
 Point second = viewport.getSecond();
 ~~~
 
-Một cách đọc theo chính sách min/max của ứng dụng:
+One reading according to the application's min/max policy:
 
 ~~~text
 y
@@ -132,15 +132,15 @@ y
     0                  6  → x
 ~~~
 
-Box phù hợp cho khung nhìn hoặc vùng chữ nhật song song với các trục trong không gian đang xét. Nó không trực tiếp mô tả một hình chữ nhật xoay tự do.
+Box is suitable for viewports or rectangular regions parallel to the axes in the space under consideration. It does not directly describe an arbitrarily rotated rectangle.
 
-Có constructor nhận hai mảng double, mỗi mảng chứa hai phần tử. Cách dùng Point thường dễ đọc hơn vì tránh nhầm vị trí phần tử.
+There is a constructor taking two double arrays of two elements each. The Point-based constructor is usually more readable because it avoids mixing up element positions.
 
-### 5.1. Constructor không tự chuẩn hóa hai góc
+### 5.1. The constructor does not normalize the two corners
 
-Trong Box 3.5.1, constructor nhận Point kiểm tra null rồi giữ nguyên first và second. Nó không tự đổi chúng thành cặp min/max. [Mã nguồn Box 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Box.java)
+In Box 3.5.1, the constructor taking Points checks for null and preserves first and second as passed. It does not swap them into a min/max pair. [Box 3.5.1 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Box.java)
 
-Ví dụ:
+For example:
 
 ~~~java
 Box direct = new Box(
@@ -152,9 +152,9 @@ Box reversed = new Box(
         new Point(0.0, 0.0));
 ~~~
 
-Không dựa vào giả định rằng hai object sẽ bằng nhau hoặc được mọi adapter diễn giải giống nhau.
+Do not rely on an assumption that the two objects will be equal or interpreted identically by every adapter.
 
-Nếu hợp đồng chỉ dùng mặt phẳng thông thường, ứng dụng có thể chuẩn hóa:
+If the contract only uses a standard plane, the application can normalize them:
 
 ~~~text
 minX = min(x1, x2)
@@ -163,19 +163,19 @@ maxX = max(x1, x2)
 maxY = max(y1, y2)
 ~~~
 
-Việc cho phép Box có chiều rộng hoặc chiều cao bằng 0 là một quyết định khác. Một API vùng tìm kiếm có thể từ chối trường hợp đó dù type vẫn tạo được.
+Whether to allow a Box with zero width or height is a separate decision. A search-area API may reject that case even though the type allows constructing it.
 
-### 5.2. Không chuẩn hóa mù quáng vùng qua đường đổi ngày
+### 5.2. Do not blindly normalize regions crossing the antimeridian
 
-Với longitude, một vùng nhỏ đi qua kinh tuyến đổi ngày không nhất thiết có thể biểu diễn bằng cách lấy min/max số học như một khung không cắt.
+With longitude, a small region crossing the antimeridian (date line) cannot necessarily be represented by taking arithmetic min/max like a non-crossing frame.
 
-Nếu hợp đồng có trường hợp này, cần quy tắc tách vùng hoặc biểu diễn địa lý mà backend hỗ trợ. Đổi chỗ west/east để làm số nhỏ đứng trước có thể vô tình biến một vùng nhỏ thành một vùng rất lớn.
+If the contract includes this case, you need a region-splitting rule or a geographic representation supported by the backend. Swapping west/east so the smaller number comes first can accidentally turn a small region into a huge one.
 
-Helper chuẩn hóa mặt phẳng ở phần sau không giải quyết trường hợp địa lý đó.
+The planar normalization helper later in this article does not solve that geographic case.
 
-## 6. Circle: tâm, bán kính và metric
+## 6. Circle: center, radius, and metric
 
-### 6.1. Circle trên mặt phẳng cục bộ
+### 6.1. Circle on a local plane
 
 ~~~java
 import org.springframework.data.geo.Circle;
@@ -184,11 +184,11 @@ import org.springframework.data.geo.Point;
 Circle localArea = new Circle(new Point(3.0, 2.0), 2.0);
 ~~~
 
-Trong ví dụ này, ứng dụng quy ước tọa độ và bán kính dùng cùng đơn vị của mặt phẳng cục bộ.
+In this example, the application defines coordinates and radius to share the same unit on the local plane.
 
-Constructor nhận bán kính double dùng Distance có metric trung tính. Số 2.0 không tự mang nghĩa 2 km hoặc 2 m.
+The constructor taking a double radius uses Distance with a neutral metric. The number 2.0 does not inherently mean 2 km or 2 m.
 
-### 6.2. Circle có bán kính ghi rõ metric
+### 6.2. Circle with an explicit radius metric
 
 ~~~java
 import org.springframework.data.geo.Circle;
@@ -203,9 +203,9 @@ Circle requestedArea = new Circle(
         new Distance(5.0, Metrics.KILOMETERS));
 ~~~
 
-Object diễn đạt một tâm và bán kính mang metric kilometer. Nó chưa tự chạy truy vấn, chưa tính quãng đường giữa hai vị trí và chưa bảo đảm adapter sẽ dùng phép toán cầu đúng yêu cầu.
+This object expresses a center and a radius carrying the kilometer metric. It does not run a query, compute distances between two locations, or guarantee that an adapter will use the required spherical calculations.
 
-Circle.getRadius trả Distance. Khi đọc giá trị, phải giữ cả metric:
+Circle.getRadius returns Distance. When reading the value, preserve the metric as well:
 
 ~~~java
 Distance radius = requestedArea.getRadius();
@@ -214,11 +214,11 @@ double value = radius.getValue();
 String unit = radius.getUnit();
 ~~~
 
-Không chỉ lấy getValue rồi truyền sang một API khác đang mong đơn vị khác. [API Circle](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Circle.html), [API Distance](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Distance.html)
+Do not just take getValue and pass it to another API expecting a different unit. [Circle API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Circle.html), [Distance API](https://docs.spring.io/spring-data/commons/docs/3.5.1/api/org/springframework/data/geo/Distance.html)
 
-### 6.3. Không mặc định có Metrics.METERS
+### 6.3. Do not assume Metrics.METERS exists
 
-Trong Metrics của bản 3.5.1 có KILOMETERS, MILES và NEUTRAL. Nếu input của API là mét, một cách chuyển đổi có chủ đích sang kilometer là:
+Metrics in version 3.5.1 includes KILOMETERS, MILES, and NEUTRAL. If the API input is in meters, an explicit conversion to kilometers is:
 
 ~~~java
 double radiusMeters = 1500.0;
@@ -228,19 +228,19 @@ Distance radius = new Distance(
         Metrics.KILOMETERS);
 ~~~
 
-Đây là đổi đơn vị của bán kính, không phải biến đổi tọa độ tâm. [Metrics 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Metrics.java)
+This converts the radius unit, not the center coordinates. [Metrics 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Metrics.java)
 
-### 6.4. Giới hạn của kiểm tra constructor
+### 6.4. Limits of constructor validation
 
-Circle kiểm tra tâm, radius không null và giá trị bán kính không âm. Bán kính 0 được type cho phép, nhưng API nghiệp vụ có thể chọn yêu cầu lớn hơn 0.
+Circle checks that center and radius are non-null and that the radius value is non-negative. A radius of 0 is permitted by the type, though a business API may choose to require greater than 0.
 
-Ứng dụng vẫn cần kiểm tra giá trị hữu hạn và giới hạn tối đa khi phù hợp. Không coi “constructor không ném lỗi” là toàn bộ validation của vùng truy vấn. [Mã nguồn Circle 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Circle.java)
+The application still needs to check for finite values and maximum bounds when appropriate. Do not treat "the constructor threw no error" as complete query-region validation. [Circle 3.5.1 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Circle.java)
 
-Không lấy công thức khoảng cách Euclid trên hai giá trị longitude/latitude rồi gọi kết quả là kilometer. Cần giữ đúng mô hình không gian từ dữ liệu đến toán tử của backend.
+Do not compute Euclidean distance on two longitude/latitude values and call the result kilometers. Keep the spatial model consistent from stored data through backend operators.
 
-## 7. Polygon: các đỉnh phải có thứ tự
+## 7. Polygon: vertices must be ordered
 
-Ví dụ một vùng hình thang trong hệ tọa độ cục bộ:
+Example of a trapezoidal region in a local coordinate system:
 
 ~~~java
 import java.util.List;
@@ -256,83 +256,83 @@ Point d = new Point(1.0, 4.0);
 Polygon serviceArea = new Polygon(List.of(a, b, c, d));
 ~~~
 
-Thứ tự A → B → C → D mô tả đường đi theo biên. Một tập cùng các điểm nhưng nối theo thứ tự khác có thể tạo hình khác hoặc tự cắt.
+The order A → B → C → D describes the perimeter path. Connecting the same set of points in a different order can produce a different shape or self-intersect.
 
-Có thể dùng constructor nhận ba Point đầu tiên cùng varargs các điểm tiếp theo:
+You can use the constructor taking the first three Points plus varargs for subsequent points:
 
 ~~~java
 Polygon sameSequence = new Polygon(a, b, c, d);
 ~~~
 
-getPoints và iterator cho phép đọc chuỗi điểm. Không dùng Collections.sort lên các đỉnh để “chuẩn hóa” polygon: sắp theo x hoặc y có thể thay đổi các cạnh.
+getPoints and iterator allow reading the point sequence. Do not use Collections.sort on vertices to "normalize" a polygon: sorting by x or y can alter the edges.
 
-### 7.1. Tạo object chưa đồng nghĩa polygon hợp lệ
+### 7.1. Creating an object does not mean the polygon is valid
 
-Constructor Polygon(List) của bản 3.5.1 kiểm tra danh sách và từng phần tử không null rồi giữ một bản danh sách chỉ đọc. Nó không tự kiểm tra đủ ba đỉnh, diện tích, tự giao hoặc toàn bộ quy tắc topology.
+The Polygon(List) constructor in version 3.5.1 checks that the list and each element are non-null and retains an unmodifiable copy of the list. It does not automatically check for at least three vertices, area, self-intersection, or full topology rules.
 
-Constructor varargs buộc caller cung cấp ba điểm đầu tiên theo chữ ký, nhưng điều đó cũng chưa chứng minh ba điểm phân biệt hoặc không thẳng hàng. [Mã nguồn Polygon 3.5.1](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Polygon.java)
+The varargs constructor requires the caller to supply the first three points by signature, yet that still does not prove the three points are distinct or non-collinear. [Polygon 3.5.1 source](https://raw.githubusercontent.com/spring-projects/spring-data-commons/3.5.1/src/main/java/org/springframework/data/geo/Polygon.java)
 
-Một chính sách vùng nghiệp vụ thường phải xét:
+A business region policy typically needs to check:
 
-- Đủ số đỉnh phân biệt.
-- Mọi tọa độ hợp lệ trong hệ đang dùng.
-- Không có cạnh hoặc diện tích suy biến ngoài hợp đồng.
-- Không tự cắt nếu chỉ hỗ trợ polygon đơn.
-- Quy tắc đóng vòng và hướng vòng theo định dạng/backend.
-- Giới hạn số đỉnh và độ phức tạp.
+- Enough distinct vertices.
+- Every coordinate is valid in the active coordinate system.
+- No degenerate edges or area outside the contract.
+- No self-intersection if only simple polygons are supported.
+- Ring-closure and winding-order rules required by the format/backend.
+- Limits on vertex count and complexity.
 
-Không nên tự viết vài phép so sánh rồi gọi đó là validator hình học đầy đủ cho mọi hệ tọa độ. Với topology phức tạp, dùng cơ chế hình học phù hợp và kiểm thử theo backend thực tế.
+Do not write a few comparisons and call it a complete geometry validator for all coordinate systems. For complex topology, use a suitable geometry library and test against the actual backend.
 
-### 7.2. Đóng vòng không phải một hành vi tự động chung
+### 7.2. Ring closure is not a universal automatic behavior
 
-Trong ví dụ List.of(a, b, c, d), danh sách của Commons Polygon có bốn điểm đã truyền; nó không tự thêm a vào cuối.
+In the List.of(a, b, c, d) example, Commons Polygon's list contains the four passed points; it does not automatically append a at the end.
 
-Điều kiện của representation đích có thể yêu cầu khác. Adapter phải chuyển rõ ràng, không dựa vào việc mọi kiểu Polygon đều dùng cùng quy tắc.
+The target representation may require otherwise. The adapter must transform explicitly rather than assuming every Polygon type shares the same rule.
 
-Equality của Polygon trong phiên bản minh họa dựa trên danh sách điểm. Hai chuỗi quay vòng điểm bắt đầu hoặc đảo chiều có thể mô tả cùng miền hình học nhưng không được coi là cùng giá trị Java theo cách so đó.
+Polygon equality in the illustrated version is based on the point list. Two sequences with a rotated starting vertex or reversed orientation can describe the same geometric region yet not be considered equal Java values under that comparison.
 
-Nếu cần cache key hoặc so tương đương hình học, phải có chính sách chuẩn hóa riêng thích hợp.
+If you need cache keys or geometric equivalence comparison, establish an appropriate normalization policy.
 
-## 8. Phân biệt hình dạng, phép toán và điều kiện biên
+## 8. Distinguishing shapes, operations, and boundary conditions
 
-Một vùng có thể được dùng cho các câu hỏi khác nhau:
+A region can be used for different questions:
 
-| Ý định | Câu hỏi |
+| Intent | Question |
 | --- | --- |
-| Chứa một điểm | Điểm có thuộc vùng không? |
-| Nằm hoàn toàn trong vùng | Toàn bộ hình cần xét có nằm trong vùng không? |
-| Giao nhau | Hai hình có phần giao không? |
-| Gần một điểm | Khoảng cách có trong ngưỡng và có cần xếp theo độ gần không? |
+| Contains a point | Is the point inside the region? |
+| Completely within region | Does the entire candidate shape lie inside the region? |
+| Intersects | Do the two shapes share an intersection? |
+| Near a point | Is the distance within threshold, and is sorting by proximity needed? |
 
-Không đổi các ý định trên chỉ bằng cách thay kiểu tham số. Within, intersects và near là những semantics truy vấn khác nhau, còn lớp Commons chủ yếu mô tả giá trị đầu vào.
+Do not confuse these intents just by changing parameter types. Within, intersects, and near are distinct query semantics, whereas Commons classes primarily describe input values.
 
-Với polygon hình thang ở phần trước, Box bao của nó có thể là từ (0, 0) tới (6, 4). Điểm (0.5, 3.8) nằm trong Box đó nhưng ở ngoài phần hình thang theo mô hình mặt phẳng đã chọn.
+For the trapezoidal polygon in the previous section, its bounding Box might span from (0, 0) to (6, 4). The point (0.5, 3.8) lies inside that Box yet outside the trapezoid under the chosen planar model.
 
-Vì vậy, dùng bounding box để lọc sơ bộ không đồng nghĩa đã thực hiện kiểm tra polygon chính xác. Nếu backend hoặc thiết kế query dùng hai bước, phải giữ bước kiểm tra hình học cuối cùng khi nghiệp vụ yêu cầu.
+Therefore, using a bounding box for coarse pre-filtering is not equivalent to performing an exact polygon check. If the backend or query design uses two stages, retain the final geometric check when the business requires it.
 
-### 8.1. Điểm trên biên cần một hợp đồng riêng
+### 8.1. Points on boundaries need an explicit contract
 
-Các ca biên nên được chỉ rõ:
+Boundary cases should be specified:
 
-- Điểm đúng trên cạnh Box.
-- Điểm trùng một đỉnh Polygon.
-- Điểm nằm trên một cạnh Polygon.
-- Điểm cách tâm đúng bằng bán kính Circle.
-- Hai vùng chỉ chạm nhau tại một điểm hoặc một cạnh.
+- A point directly on a Box edge.
+- A point coinciding with a Polygon vertex.
+- A point lying on a Polygon edge.
+- A point at distance equal to the Circle radius from the center.
+- Two regions touching only at a point or along an edge.
 
-Không suy rằng mọi toán tử cùng tên ở các backend đều có cùng quy tắc bao gồm biên. Kết luận phải gắn với kiểu dữ liệu được lưu, toán tử và mô hình hình học thực tế.
+Do not assume operators with the same name across different backends share identical boundary-inclusion rules. Conclusions must be tied to the stored data type, operator, and actual geometric model.
 
-Nếu ranh giới nghiệp vụ có dung sai, dung sai cần được xác định theo đơn vị và mục đích của dữ liệu, không phải một số epsilon đặt tùy ý trong mọi phép so sánh.
+If a business boundary has a tolerance, that tolerance must be defined in terms of the data's units and purpose, not an arbitrary epsilon applied to every comparison.
 
-## 9. Helper kiểm tra đầu vào theo một chính sách cụ thể
+## 9. Input validation helper for a specific policy
 
-Ví dụ sau chọn ba chính sách:
+The following example chooses three policies:
 
-1. Điểm địa lý nhận longitude/latitude theo miền giá trị đã quy định.
-2. Box cục bộ được chuẩn hóa min/max và phải có diện tích dương.
-3. Vùng tìm kiếm địa lý có bán kính lớn hơn 0 và không quá 50 km.
+1. Geographic points accept longitude/latitude within defined value ranges.
+2. Local Boxes are normalized to min/max and must have positive area.
+3. Geographic search areas have a radius greater than 0 and at most 50 km.
 
-Mốc 50 km là quyết định của API minh họa, không phải giới hạn của Circle.
+The 50 km cap is a decision of the example API, not a limitation of Circle.
 
 ~~~java
 package com.example.geo;
@@ -357,12 +357,12 @@ public final class GeoInputs {
 
         if (longitude < -180 || longitude > 180) {
             throw new IllegalArgumentException(
-                    "Longitude ngoài miền cho phép");
+                    "Longitude out of allowed range");
         }
 
         if (latitude < -90 || latitude > 90) {
             throw new IllegalArgumentException(
-                    "Latitude ngoài miền cho phép");
+                    "Latitude out of allowed range");
         }
 
         return new Point(longitude, latitude);
@@ -383,7 +383,7 @@ public final class GeoInputs {
 
         if (minX == maxX || minY == maxY) {
             throw new IllegalArgumentException(
-                    "Box phải có chiều rộng và chiều cao dương");
+                    "Box must have positive width and height");
         }
 
         return new Box(
@@ -398,7 +398,7 @@ public final class GeoInputs {
 
         if (radiusKm <= 0 || radiusKm > 50) {
             throw new IllegalArgumentException(
-                    "Bán kính phải trong khoảng (0, 50] km");
+                    "Radius must be in range (0, 50] km");
         }
 
         return new Circle(
@@ -410,22 +410,22 @@ public final class GeoInputs {
         for (double value : values) {
             if (!Double.isFinite(value)) {
                 throw new IllegalArgumentException(
-                        "Tọa độ và bán kính phải là số hữu hạn");
+                        "Coordinates and radius must be finite numbers");
             }
         }
     }
 }
 ~~~
 
-Helper wgs84 kiểm tra input theo hợp đồng, không chuyển một hệ tọa độ khác sang WGS 84. Caller vẫn phải biết nguồn dữ liệu thực sự dùng hệ nào.
+The wgs84 helper validates input against the contract; it does not transform another coordinate system into WGS 84. The caller must still know which system the data source actually uses.
 
-localBox không nên được dùng để xử lý vùng longitude cắt qua đường đổi ngày. Vì Point không mang context, helper không thể tự phát hiện một Point cục bộ đã bị thay bằng một Point địa lý. Ở ứng dụng có nhiều không gian tọa độ, nên bổ sung type hoặc context đủ mạnh để hạn chế dùng nhầm.
+localBox should not be used to handle longitude regions crossing the antimeridian. Because Point carries no context, the helper cannot detect when a local Point has been swapped for a geographic Point. In applications with multiple coordinate spaces, add types or context strong enough to prevent accidental misuse.
 
-Code trên không có validator topology cho Polygon. Phần đó cần được thiết kế theo loại vùng mà ứng dụng cho phép, thay vì tạo cảm giác rằng một kiểm tra số đỉnh là đã đủ.
+The code above does not include a topology validator for Polygon. That part must be designed around the region types the application permits, rather than creating the impression that a vertex-count check is enough.
 
-## 10. Commons types và GeoJSON là hai lớp khác nhau
+## 10. Commons types and GeoJSON are two distinct layers
 
-Một GeoJSON Point có thể có hình thức:
+A GeoJSON Point can look like:
 
 ~~~json
 {
@@ -434,30 +434,30 @@ Một GeoJSON Point có thể có hình thức:
 }
 ~~~
 
-Đây không phải lời hứa rằng serialize một Commons Point bằng mọi mapper sẽ tự tạo JSON như trên.
+This is not a promise that serializing a Commons Point with any mapper will automatically produce JSON like the above.
 
-GeoJSON Polygon chứa các vòng; một vòng cần ít nhất bốn vị trí và vị trí cuối trùng vị trí đầu. Circle và Box không phải geometry type độc lập của GeoJSON. Một Box của Commons cũng không đồng nhất với field bbox của GeoJSON. [Quy tắc geometry của GeoJSON](https://www.rfc-editor.org/rfc/rfc7946.html)
+A GeoJSON Polygon contains rings; a ring requires at least four positions with the last position matching the first. Circle and Box are not standalone GeoJSON geometry types. A Commons Box is also not identical to GeoJSON's bbox field. [GeoJSON geometry rules](https://www.rfc-editor.org/rfc/rfc7946.html)
 
-Ứng dụng cần phân biệt:
+The application must distinguish:
 
-| Giá trị trong Java | Representation đích có thể cần |
+| Value in Java | Target representation that may be needed |
 | --- | --- |
-| Commons Point | Một cặp x/y theo mapping, hoặc GeoJSON Point khi adapter hỗ trợ |
-| Commons Box | Vùng truy vấn chữ nhật, không mặc nhiên là một GeoJSON geometry |
-| Commons Circle | Truy vấn tâm/bán kính hoặc một biểu diễn vùng được thiết kế riêng |
-| Commons Polygon | Danh sách đỉnh; adapter có thể cần đóng vòng và biểu diễn theo định dạng đích |
+| Commons Point | An x/y pair per mapping, or GeoJSON Point when adapter supports it |
+| Commons Box | Rectangular query region, not implicitly a GeoJSON geometry |
+| Commons Circle | Center/radius query or a custom-designed region representation |
+| Commons Polygon | Vertex list; adapter may need to close the ring and format for target |
 
-Polygon của Commons trong bài chỉ cung cấp một danh sách điểm, không cung cấp mô hình đầy đủ cho nhiều vòng, lỗ hoặc nhiều polygon rời nhau.
+Commons' Polygon in this article only provides a list of points; it does not provide a full model for multiple rings, holes, or multi-polygons.
 
-Nếu xấp xỉ Circle bằng một Polygon để chuyển qua một định dạng, số đỉnh và sai số xấp xỉ trở thành một phần của thiết kế. Không gọi đó là phép chuyển đổi giữ nguyên hình học tuyệt đối.
+If you approximate a Circle with a Polygon to transfer across a format, the vertex count and approximation error become part of the design. Do not call it an exact geometry-preserving conversion.
 
-Các kiểu chuyên biệt của module, chẳng hạn GeoJsonPoint hoặc GeoJsonPolygon trong Spring Data MongoDB, có hợp đồng khác với các kiểu dùng chung. Kiểm tra đúng type, package và representation được backend nhận.
+Module-specific types, such as GeoJsonPoint or GeoJsonPolygon in Spring Data MongoDB, have different contracts from shared types. Verify the exact type, package, and representation accepted by the backend.
 
-## 11. Ví dụ sử dụng trong một module có hỗ trợ: MongoDB
+## 11. Example in a supporting module: MongoDB
 
-Spring Data MongoDB có hỗ trợ các query không gian với Near và Within. Tài liệu của module minh họa Within với Box, Circle và Polygon. Đây là khả năng của module MongoDB, không phải lời bảo đảm từ CrudRepository cho mọi store. [Query methods của Spring Data MongoDB](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html)
+Spring Data MongoDB supports spatial queries with Near and Within. The module documentation illustrates Within with Box, Circle, and Polygon. This is a capability of the MongoDB module, not a guarantee from CrudRepository across all stores. [Spring Data MongoDB Query methods](https://docs.spring.io/spring-data/mongodb/reference/mongodb/repositories/query-methods.html)
 
-Giả sử Store là document đã được mapping, có property location theo representation phù hợp:
+Suppose Store is a mapped document with a location property using an appropriate representation:
 
 ~~~java
 import java.util.List;
@@ -478,35 +478,35 @@ public interface StoreRepository
 }
 ~~~
 
-Đoạn code mô tả các chữ ký theo tính năng của module. Để thực thi đúng, cần xác nhận:
+The snippet shows signatures according to the module's features. For proper execution, verify:
 
-- Property location thực sự được lưu theo kiểu nào.
-- Query sử dụng mô hình phẳng hay địa lý phù hợp.
-- Radius/metric được chuyển sang đơn vị toán tử mong đợi.
-- Index không gian cần thiết đã được tạo đúng.
-- Fixture thuộc cùng quy ước tọa độ với vùng truy vấn.
+- Which type the location property is actually stored as.
+- Whether the query uses an appropriate planar or geographic model.
+- That radius/metric is converted to the unit expected by the operator.
+- That the required spatial index has been properly created.
+- That fixtures follow the same coordinate conventions as the query region.
 
-Đặc biệt, một Circle mang Distance kilometer không tự chứng minh mọi đường Within sẽ có cùng semantics với truy vấn khoảng cách địa lý mà bạn cần. Phải kiểm tra query được module sinh và kết quả trên backend.
+In particular, a Circle carrying a kilometer Distance does not prove every Within path will have the exact geographic distance semantics you need. You must inspect the generated query and backend results.
 
-Trong MongoDB, dữ liệu tọa độ legacy, GeoJSON và các toán tử không gian có những khác biệt về representation, khoảng cách và index. Không chỉ đổi Java type rồi mặc định dữ liệu đã lưu tương thích.
+In MongoDB, legacy coordinate pairs, GeoJSON, and spatial operators differ in representation, distance behavior, and indexing. Do not merely change Java types and assume stored data is compatible.
 
-### 11.1. Khi dùng store khác
+### 11.1. When using other stores
 
-| Nền tảng | Điều cần xác minh trước khi dùng |
+| Platform | What to verify before use |
 | --- | --- |
-| Spring Data MongoDB | Representation, toán tử Within/Near, metric và index phù hợp |
-| JPA/SQL có tính năng không gian | Kiểu geometry của provider/database và đường query được hỗ trợ |
-| JDBC/R2DBC | Mapping cột, converter hoặc query tùy biến cho backend |
-| Một store có tập lệnh GEO riêng | Những hình dạng và phép toán mà module thực sự cung cấp |
-| Bộ nhớ ứng dụng | Thuật toán/engine hình học và đơn vị được dùng |
+| Spring Data MongoDB | Representation, Within/Near operators, metrics, and proper indexes |
+| JPA/SQL with spatial extensions | Provider/database geometry types and supported query paths |
+| JDBC/R2DBC | Column mapping, converters, or custom queries for the backend |
+| A store with dedicated GEO commands | The shapes and operations actually provided by the module |
+| Application memory | Geometric algorithm/engine and units used |
 
-Không khai báo findByLocationWithin trên một repository bất kỳ rồi coi việc có method đó trong source là bằng chứng backend hỗ trợ.
+Do not declare findByLocationWithin on an arbitrary repository and treat the presence of that method in source code as proof that the backend supports it.
 
-Nếu module không có abstraction trực tiếp cho kiểu truy vấn cần thiết, có thể cần repository fragment hoặc adapter query riêng. Phải giữ rõ phần nào dùng chung và phần nào phụ thuộc store.
+If the module lacks a direct abstraction for the required query style, a custom repository fragment or query adapter may be needed. Keep clear what is shared and what is store-dependent.
 
-## 12. Kiểm thử chính sách tọa độ và đơn vị của ứng dụng
+## 12. Testing the application's coordinate and unit policies
 
-Ví dụ JUnit 5 cho GeoInputs:
+JUnit 5 example for GeoInputs:
 
 ~~~java
 package com.example.geo;
@@ -524,8 +524,8 @@ class GeoInputsTest {
 
     @Test
     void keepsLongitudeInXAndLatitudeInY() {
-        // Cả hai số đều nằm trong miền latitude;
-        // chỉ kiểm tra range không phát hiện được việc đổi chỗ.
+        // Both numbers lie within latitude bounds;
+        // a range check alone cannot detect swapped axes.
         Point point = GeoInputs.wgs84(20.1, 40.2);
 
         assertEquals(20.1, point.getX(), 1e-12);
@@ -576,46 +576,46 @@ class GeoInputsTest {
 }
 ~~~
 
-Các test trên bảo vệ lựa chọn của ứng dụng về trục, min/max và giới hạn bán kính. Chúng không chứng minh một Circle đã được backend truy vấn đúng về mặt địa lý.
+These tests protect the application's choices regarding axes, min/max normalization, and radius limits. They do not prove that a Circle is queried geographically accurately by the backend.
 
-Các đoạn code trong bài là tài liệu minh họa thiết kế và kiểm thử, không xác nhận đã chạy thành công trong một môi trường cụ thể.
+Code snippets in this article are design and testing illustrations, not confirmation of having run successfully in a specific environment.
 
-### 12.1. Test tích hợp phải có các điểm phân biệt kết quả
+### 12.1. Integration tests must include discriminating points
 
-Một bộ fixture hữu ích:
+A useful fixture set:
 
-| Fixture | Mục tiêu |
+| Fixture | Goal |
 | --- | --- |
-| Điểm chắc chắn ở trong vùng | Chứng minh đường query tìm được dữ liệu đúng |
-| Điểm chắc chắn ở ngoài vùng | Phát hiện sai radius hoặc vùng quá rộng |
-| Điểm trong Box bao nhưng ngoài Polygon | Phát hiện việc chỉ dùng bounding box |
-| Điểm trên cạnh và tại đỉnh | Xác nhận quy tắc biên |
-| Tọa độ cùng hợp lệ khi đảo trục | Phát hiện mapping longitude/latitude bị đổi |
-| Hai bán kính khác nhau rõ rệt | Phát hiện sai đơn vị |
-| Vùng suy biến hoặc tự giao | Xác nhận chính sách từ chối/chuẩn hóa |
-| Vùng gần đường đổi ngày khi API hỗ trợ | Xác nhận semantics địa lý đặc biệt |
-| Dữ liệu của tenant khác | Kiểm tra query không gian vẫn giữ phạm vi quyền |
+| Point clearly inside region | Proves the query path finds valid data |
+| Point clearly outside region | Detects wrong radius or overly broad region |
+| Point inside bounding Box but outside Polygon | Detects bounding-box-only filtering |
+| Point on edge and at vertex | Verifies boundary rules |
+| Coordinates valid under both axis orders | Detects swapped longitude/latitude mapping |
+| Two significantly different radii | Detects wrong units |
+| Degenerate or self-intersecting region | Verifies rejection/normalization policy |
+| Region near antimeridian when API supports it | Verifies special geographic semantics |
+| Data belonging to another tenant | Ensures spatial query still enforces authorization scope |
 
-Nên xác nhận cả representation đã lưu, query thực tế và tập ID kết quả. Một mock repository trả sẵn danh sách không kiểm tra được converter hoặc toán tử không gian.
+Verify the persisted representation, actual query, and returned ID set. A mock repository returning a canned list does not test converters or spatial operators.
 
-Với các ca đo khoảng cách, chọn dữ liệu và ngưỡng có ý nghĩa theo mô hình backend. Không đặt mọi fixture sát ranh giới rồi dùng sai số lớn để làm kết quả qua.
+For distance cases, choose data and thresholds meaningful under the backend model. Do not place all fixtures right near the boundary and then use a large tolerance to make results pass.
 
-## 13. Lưu trữ và trao đổi dữ liệu cần giữ đủ ngữ nghĩa
+## 13. Persistence and data exchange must preserve full semantics
 
-Một dữ liệu không gian có thể cần thông tin ngoài chính object Commons:
+Spatial data may need information beyond the Commons object itself:
 
-| Nội dung | Ví dụ |
+| Content | Example |
 | --- | --- |
-| Không gian tọa độ | Mặt phẳng kho nội bộ hay longitude/latitude |
-| Thứ tự trục | x/y hoặc longitude/latitude theo hợp đồng |
-| Đơn vị | Mét cục bộ, degree hoặc kilometer cho bán kính |
-| Representation | Cặp tọa độ, GeoJSON hoặc kiểu geometry của database |
-| Precision và dung sai | Theo nhu cầu của vị trí hoặc phép đo |
-| Nguồn/thời điểm | Vị trí được ghi nhận từ đâu và lúc nào nếu nghiệp vụ cần |
+| Coordinate space | Internal warehouse plane or longitude/latitude |
+| Axis order | x/y or longitude/latitude per contract |
+| Units | Local meters, degrees, or kilometers for radius |
+| Representation | Coordinate pair, GeoJSON, or database geometry type |
+| Precision and tolerance | According to location or measurement needs |
+| Source/timestamp | Where and when location was recorded if business requires |
 
-Hai tọa độ bằng nhau nhưng đến từ hai không gian khác nhau không tự là cùng một vị trí.
+Two equal coordinates originating from two different coordinate spaces are not automatically the same location.
 
-Đối với API tìm theo tâm và bán kính, DTO có thể chọn hình thức tường minh:
+For a center-and-radius search API, a DTO can choose an explicit shape:
 
 ~~~json
 {
@@ -630,61 +630,61 @@ Hai tọa độ bằng nhau nhưng đến từ hai không gian khác nhau không
 }
 ~~~
 
-Đây là payload do ứng dụng thiết kế, không phải GeoJSON Circle.
+This is an application-designed payload, not a GeoJSON Circle.
 
-Không dùng toString của Point, Circle hoặc Polygon làm định dạng lưu trữ hay hợp đồng HTTP lâu dài. Getter hoặc serializer mặc định cũng không thay thế việc quyết định hợp đồng dữ liệu.
+Do not use toString of Point, Circle, or Polygon as a persistence format or long-term HTTP contract. Default getters or serializers also do not substitute for explicitly deciding the data contract.
 
-Nếu dùng Spring Data Jackson modules, cần bật đúng tích hợp và kiểm thử mapper/converter đang thực sự dùng. Serialization đọc lại được object chưa đủ chứng minh store hiểu đúng hệ tọa độ hoặc toán tử.
+If using Spring Data Jackson modules, enable the proper integration and test the mapper/converter actually in use. Round-trip serialization of the object alone is not enough to prove the store understands the coordinate system or operators.
 
-## 14. Chi phí truy vấn, giới hạn kết quả và quyền truy cập
+## 14. Query cost, result limits, and access control
 
-Các shape chỉ là dữ liệu đầu vào; một vùng hợp lệ về hình học vẫn có thể tạo truy vấn quá rộng.
+Shapes are only input values; a geometrically valid region can still produce an overly broad query.
 
-Một API tìm kiếm nên xác định:
+A search API should define:
 
-- Giới hạn bán kính hoặc phạm vi vùng theo nghiệp vụ.
-- Giới hạn số đỉnh và độ phức tạp Polygon.
-- Giới hạn kết quả, phân trang hoặc cách duyệt tiếp được module hỗ trợ.
-- Có cần tổng số kết quả hay chỉ cần phần tiếp theo.
-- Có cần sắp xếp theo khoảng cách hay một sort nghiệp vụ khác.
-- Phạm vi tenant/quyền phải đi cùng predicate không gian.
+- Business limits on radius or region extent.
+- Limits on Polygon vertex count and complexity.
+- Result limits, pagination, or module-supported continuation mechanisms.
+- Whether total result count is needed or only the next slice.
+- Whether sorting by distance or another business sort is required.
+- Tenant/permission scope accompanying the spatial predicate.
 
-Within không tự có nghĩa “trả gần nhất trước”. Nếu cần độ gần hoặc khoảng cách trong kết quả, phải chọn đường truy vấn và kiểu kết quả phù hợp với module.
+Within does not automatically mean "return nearest first". If proximity or distance in results is needed, choose the query path and result type appropriate to the module.
 
-Không đọc toàn bộ cửa hàng rồi lọc bằng Java chỉ vì đã có Point và Polygon, trừ khi phạm vi dữ liệu và chi phí của thiết kế đó đã được lựa chọn rõ ràng.
+Do not load all stores and filter in Java just because you have Point and Polygon, unless the data scale and cost of that design have been explicitly chosen.
 
-Query by Example không tự biến một Point trong probe thành phép tìm gần hoặc phép nằm trong vùng. Cần dùng đúng khả năng query của store thay vì suy từ tên type.
+Query by Example does not automatically turn a Point inside a probe into a proximity or containment query. Use the store's actual query capabilities rather than inferring from type names.
 
-Một projection chỉ trả ID và tên có thể giảm dữ liệu được đưa ra API, nhưng không tự sửa một predicate không gian sai hoặc một query thiếu giới hạn quyền.
+A projection returning only ID and name can reduce data exposed by the API, but it will not fix a wrong spatial predicate or a query missing authorization bounds.
 
-## 15. Các lỗi thường gặp
+## 15. Common mistakes
 
-| Biểu hiện | Nguyên nhân có thể |
+| Symptom | Possible cause |
 | --- | --- |
-| Vị trí xuất hiện rất xa nơi dự định | Đảo longitude/latitude hoặc dùng sai hệ tọa độ |
-| Radius nhỏ nhưng kết quả bao trùm vùng lớn | Nhầm unit hoặc metric không được adapter hiểu đúng |
-| Box đảo góc tạo kết quả khác dự kiến | Dựa vào chuẩn hóa mà constructor không thực hiện |
-| Polygon tạo được nhưng backend từ chối | Không đủ đỉnh hợp lệ, tự giao hoặc sai representation |
-| Điểm nằm trong Box nhưng query Polygon không trả | Box bao rộng hơn miền Polygon |
-| Hai Polygon cùng vùng nhưng equals trả false | Chuỗi đỉnh hoặc hướng/start point khác nhau |
-| Circle nhận được nhưng không có query phù hợp | Module không hỗ trợ đường truy vấn đang khai báo |
-| JSON có x/y nhưng backend chờ coordinates | Nhầm Java representation với định dạng đích |
-| Kết quả Within không theo độ gần | Nhầm predicate vùng với truy vấn nearest |
-| Chỉ sai ở dữ liệu thực tế | Test chưa đi qua mapping, index và engine của store |
+| Locations appear far from intended spot | Swapped longitude/latitude or wrong coordinate system |
+| Small radius returns results across a wide area | Wrong unit or metric misunderstood by adapter |
+| Reversed-corner Box produces unexpected results | Relied on normalization the constructor does not do |
+| Polygon constructs fine but backend rejects it | Insufficient valid vertices, self-intersection, or wrong representation |
+| Point inside Box not returned by Polygon query | Bounding box is larger than Polygon region |
+| Two Polygons covering same area return equals false | Different vertex sequence, winding, or starting point |
+| Circle accepted but no suitable query | Module does not support the declared query path |
+| JSON has x/y while backend expects coordinates | Confused Java representation with target format |
+| Within results not ordered by proximity | Confused region predicate with nearest query |
+| Fails only on real data | Tests bypassed store mapping, indexes, and engine |
 
-Khi chẩn đoán, ghi nhận có kiểm soát hệ tọa độ, đơn vị, kiểu representation và toán tử đã dùng. Không chỉ nhìn giá trị double rồi kết luận lớp Commons đã “tính sai”.
+When diagnosing, explicitly verify the coordinate system, units, representation type, and operators used. Do not look only at double values and conclude that the Commons class "calculated wrong".
 
-## 16. Tự kiểm tra
+## 16. Self-check
 
-1. Point giữ thông tin gì và thiếu những metadata nào để tự xác định hệ tọa độ?
-2. Khi dùng longitude/latitude theo hợp đồng trong bài, x và y tương ứng với giá trị nào?
-3. Vì sao Circle(point, 5) không tự có nghĩa là bán kính 5 km?
-4. Box có tự đổi hai góc sang min/max không? Khi nào chuẩn hóa min/max là sai về ý nghĩa địa lý?
-5. Constructor Polygon(List) có đủ để xác nhận một polygon nghiệp vụ hợp lệ không?
-6. Vì sao không nên sort các đỉnh Polygon theo x để chuẩn hóa?
-7. GeoJSON Polygon và Commons Polygon có thể khác nhau ở quy tắc đóng vòng như thế nào?
-8. Vì sao test tạo được object chưa chứng minh backend truy vấn đúng?
-9. Một query Within có tự trả kết quả theo khoảng cách không?
-10. Cần giữ những điều kiện gì khi kết hợp vùng không gian với tenant và phân trang?
+1. What information does Point hold and what metadata does it lack to identify a coordinate system on its own?
+2. When using longitude/latitude per the contract in this article, which values correspond to x and y?
+3. Why does Circle(point, 5) not automatically mean a 5 km radius?
+4. Does Box automatically swap two corners into min/max? When is min/max normalization geographically wrong?
+5. Is the Polygon(List) constructor sufficient to confirm a valid business polygon?
+6. Why shouldn't Polygon vertices be sorted by x to normalize them?
+7. How can GeoJSON Polygon and Commons Polygon differ in ring-closure rules?
+8. Why does a test constructing the object not prove the backend queries accurately?
+9. Does a Within query automatically return results ordered by distance?
+10. What conditions must be preserved when combining a spatial region with tenant scope and pagination?
 
-Point, Box, Circle và Polygon cung cấp một ngôn ngữ giá trị chung để diễn đạt vị trí và vùng. Chúng phát huy tác dụng khi hệ tọa độ, đơn vị, validation và semantics truy vấn được xác định xuyên suốt từ đầu vào đến mapping và backend của từng module.
+Point, Box, Circle, and Polygon provide a shared value vocabulary for expressing locations and regions. They work effectively when coordinate systems, units, validation, and query semantics are defined end-to-end from input through each module's mapping and backend.

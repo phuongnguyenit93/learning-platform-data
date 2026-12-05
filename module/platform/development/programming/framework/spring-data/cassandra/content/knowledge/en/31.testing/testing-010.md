@@ -1,28 +1,28 @@
-# Kiểm thử TTL, timestamp, null và UNSET
+# Testing TTL, Timestamps, `null`, and `UNSET`
 
-Trong **Spring Data Cassandra**, các thao tác lưu qua `CassandraRepository`, `CassandraTemplate` hoặc truy vấn CQL đều đi đến **Apache Cassandra**, nơi dữ liệu được quản lý theo từng ô (*cell*) với timestamp và có thể có thời gian sống (TTL). Bốn khái niệm **TTL**, **timestamp**, **`null`** và **`UNSET`** ảnh hưởng trực tiếp đến kết quả ghi/đọc, xung đột giữa các bản ghi và hành vi khi cập nhật từng trường.
+In **Spring Data Cassandra**, save operations via `CassandraRepository`, `CassandraTemplate`, or CQL queries all go to **Apache Cassandra**, where data is managed at the cell (*cell*) level with timestamps and optional time-to-live (TTL). The four concepts **TTL**, **timestamp**, **`null`**, and **`UNSET`** directly affect read/write results, conflicts between records, and per-field update behavior.
 
-Vì Cassandra là hệ cơ sở dữ liệu phân tán, một bài test chỉ xác nhận “`save()` không ném exception” chưa đủ. Bài thuộc chương **Kiểm thử** này hướng dẫn xây dựng kiểm thử tích hợp cho các ngữ nghĩa đó, từ câu CQL đến entity mapping của Spring Data Cassandra. Chúng ta sử dụng khóa phân vùng rõ ràng, quan sát `TTL(...)`/`WRITETIME(...)`, phân biệt giá trị rỗng với cập nhật bị bỏ qua, và hạn chế những assertion dễ lỗi do thời gian hoặc cấu hình cluster.
+Because Cassandra is a distributed database, a test that merely confirms "`save()` does not throw an exception" is not enough. This lesson in the **Testing** chapter guides you through building integration tests for those semantics, from CQL statements to Spring Data Cassandra entity mapping. We use explicit partition keys, inspect `TTL(...)`/`WRITETIME(...)`, distinguish empty values from skipped updates, and avoid flaky assertions caused by timing or cluster configuration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Kiểm tra một cột có TTL, hết hạn đúng kỳ vọng và không ảnh hưởng các cột không được cập nhật.
-- Kiểm chứng thứ tự ghi theo **write timestamp** thay vì dựa vào thứ tự thực thi lời gọi Java.
-- Viết test phân biệt **CQL `null`** (xóa giá trị/tạo tombstone) với **`UNSET`** (không gửi cập nhật cho cột).
-- Kiểm thử hành vi mapping của Spring Data Cassandra trên cluster thật, xác định giới hạn của unit test và mock.
+- Verify that a column with a TTL expires as expected without affecting columns that were not updated.
+- Verify write ordering by **write timestamp** rather than relying on Java call execution order.
+- Write tests distinguishing **CQL `null`** (deleting a value / creating a tombstone) from **`UNSET`** (sending no update for the column).
+- Test Spring Data Cassandra mapping behavior against a real cluster, understanding the limits of unit tests and mocks.
 
-## 1. Nắm đúng ngữ nghĩa trước khi viết test
+## 1. Understand the Semantics Before Writing Tests
 
-| Khái niệm | Khi ghi | Khi đọc hoặc kiểm tra | Lỗi thường gặp |
+| Concept | On Write | On Read or Inspection | Common Mistakes |
 | --- | --- | --- | --- |
-| **TTL** | Giới hạn thời gian sống của cell, thường truyền bằng `USING TTL` hoặc cấu hình mặc định ở bảng | `TTL(column)` trả số giây còn lại của cell có TTL, nếu cell còn tồn tại | Assertion phải bằng chính xác TTL vừa gán; ngủ đúng N giây rồi giả định đã hết hạn |
-| **Write timestamp** | Cassandra dùng timestamp của mutation để phân xử giá trị cạnh tranh, thường tính bằng **microsecond** | `WRITETIME(column)` trả timestamp của cell hiện còn hiển thị | Nhầm với `createdAt` hoặc `Instant` trong entity; nhầm mili giây và micro giây |
-| **CQL `null`** | Ghi `null` vào cột thông thường biểu diễn xóa giá trị, tạo **tombstone** | `SELECT` không cho thấy dữ liệu cũ; cột được đọc là `null` | Tưởng `null` nghĩa là “không sửa trường này” |
-| **`UNSET`** | Driver truyền trạng thái “không cung cấp giá trị” cho một bind marker; Cassandra bỏ qua cập nhật cột tương ứng ở ngữ cảnh được hỗ trợ | Giá trị cũ của cột được giữ nguyên | Tưởng `UNSET` tương đương `null` hoặc có thể dùng cho mọi vị trí bind |
+| **TTL** | Limits a cell's lifetime, usually via `USING TTL` or table default | `TTL(column)` returns remaining seconds of a TTL cell while it still exists | Asserting exact equality to the assigned TTL; sleeping exactly N seconds and assuming expiration |
+| **Write timestamp** | Cassandra uses mutation timestamps to arbitrate competing values, typically in **microseconds** | `WRITETIME(column)` returns the timestamp of the currently visible cell | Confusing with entity `createdAt` or `Instant`; confusing milliseconds and microseconds |
+| **CQL `null`** | Writing `null` to a regular column represents deleting the value, creating a **tombstone** | `SELECT` no longer shows old data; column reads as `null` | Assuming `null` means "do not modify this field" |
+| **`UNSET`** | Driver sends a "no value provided" state for a bind marker; Cassandra skips updating that column in supported contexts | The column's old value is preserved | Assuming `UNSET` equals `null` or can be used in every bind position |
 
-**Phạm vi của các phép thử:** dùng cột kiểu vô hướng như `text`, không thuộc primary key, không phải counter. `TTL()` và `WRITETIME()` không dùng như phép đo tương đương cho mọi kiểu cột (ví dụ primary key và counter). Với collection không frozen, thao tác mutation và timestamp/TTL có thể có ngữ nghĩa theo phần tử; cần bộ test riêng.
+**Scope of these tests:** use scalar columns like `text` that are not part of the primary key and not counters. `TTL()` and `WRITETIME()` cannot be used identically across all column types (such as primary keys and counters). For non-frozen collections, mutations and timestamps/TTLs can have per-element semantics and require dedicated tests.
 
-### 1.1. Bảng mẫu thiết kế cho từng phép thử
+### 1.1. Sample Table Designed for Each Test
 
 ```sql
 CREATE KEYSPACE IF NOT EXISTS lesson_testing
@@ -38,26 +38,26 @@ CREATE TABLE IF NOT EXISTS lesson_testing.cell_probe (
 );
 ```
 
-Đây là schema **chỉ dành cho kiểm thử trên cluster một node**. Trong ứng dụng thật, keyspace và chiến lược replication phải tuân theo topology (ví dụ `NetworkTopologyStrategy` cho nhiều datacenter); bảng nghiệp vụ phải được thiết kế từ truy vấn, partition key và đặc tính tải. Mỗi test dùng một `UUID` mới để không bị dữ liệu của test trước ảnh hưởng.
+This schema is **solely for single-node cluster testing**. In real applications, keyspace and replication strategy must fit topology (such as `NetworkTopologyStrategy` for multiple datacenters); business tables must be designed from queries, partition keys, and workload traits. Each test uses a fresh `UUID` to avoid interference from previous tests' data.
 
-## 2. Chọn mức kiểm thử phù hợp
+## 2. Choosing the Right Testing Level
 
-Không phải mọi điều kiện cần khởi động Cassandra, nhưng các ngữ nghĩa được thực thi bên trong Cassandra phải được kiểm chứng trên database thật.
+Not every check needs to boot Cassandra, but semantics enforced inside Cassandra must be verified against a real database.
 
-| Mức kiểm thử | Có thể chứng minh | Không thể chứng minh đầy đủ |
+| Testing Level | Can Prove | Cannot Fully Prove |
 | --- | --- | --- |
-| Unit test service với mock repository | Service chọn thao tác nào, xử lý kết quả hoặc exception ra sao | Cassandra tạo tombstone hay không; TTL hết hạn; luật timestamp |
-| Test mapping và statement | Tên bảng/cột, khóa, truy vấn CQL và cách bind tham số | Cell thật trong cluster đã nhận mutation và trả kết quả ra sao |
-| **Integration test với Cassandra thật** | TTL, `WRITETIME`, `null`/`UNSET`, đọc lại qua Spring Data | Hành vi khi một số replica mất kết nối, clock skew lớn hoặc sự cố nhiều DC nếu chỉ dùng một node |
-| Test cluster nhiều node và fault injection | Consistency level, replica divergence, thời gian hội tụ, failure mode | Không cần chạy trong mọi vòng unit-test nhanh |
+| Service unit test with mocked repository | Which operation the service chooses, how it handles results or exceptions | Whether Cassandra creates a tombstone; TTL expiration; timestamp rules |
+| Mapping and statement tests | Table/column names, keys, CQL queries, and parameter binding | How real cells in the cluster received the mutation and returned results |
+| **Integration test with real Cassandra** | TTL, `WRITETIME`, `null`/`UNSET`, reading back via Spring Data | Behavior when some replicas disconnect, large clock skew, or multi-DC failures if single-node |
+| Multi-node cluster & fault-injection tests | Consistency levels, replica divergence, convergence time, failure modes | No need to run in every fast unit-test cycle |
 
-Một cấu hình thực tế là dùng **JUnit 5 + Testcontainers Cassandra** để tạo cluster riêng cho suite. Kiểm tra phiên bản Testcontainers và Spring Boot đang dùng: vị trí package `CassandraContainer`, API service connection và cách khởi tạo keyspace có thể thay đổi theo phiên bản. Ví dụ dưới đây dùng dạng API phổ biến của **Testcontainers 1.x** (`org.testcontainers.containers.CassandraContainer`), **Java Driver 4.x** (`com.datastax.oss.driver.api...`), JUnit Jupiter và Awaitility.
+A practical setup uses **JUnit 5 + Testcontainers Cassandra** to spin up a dedicated cluster for the suite. Check your Testcontainers and Spring Boot versions: the `CassandraContainer` package, service connection API, and keyspace setup can vary by version. The examples below use the common APIs of **Testcontainers 1.x** (`org.testcontainers.containers.CassandraContainer`), **Java Driver 4.x** (`com.datastax.oss.driver.api...`), JUnit Jupiter, and Awaitility.
 
-Dependency kiểm thử thường cần: `org.testcontainers:cassandra`, `org.testcontainers:junit-jupiter`, `org.junit.jupiter:junit-jupiter` và `org.awaitility:awaitility`. Cần Docker có thể chạy container. Không dùng H2 hoặc mock để thay thế kiểm thử ngữ nghĩa CQL.
+Typical test dependencies: `org.testcontainers:cassandra`, `org.testcontainers:junit-jupiter`, `org.junit.jupiter:junit-jupiter`, and `org.awaitility:awaitility`. Docker must be available to run containers. Never use H2 or mocks as a substitute for testing CQL semantics.
 
-## 3. Kiểm thử tích hợp trực tiếp ngữ nghĩa CQL
+## 3. Direct Integration Testing of CQL Semantics
 
-Đoạn mã sau sử dụng Driver trực tiếp để tách bạch hành vi của **Cassandra** khỏi cơ chế mapping của Spring Data. Sau khi nhóm test này chạy thành công, ta mới thêm test thông qua repository/template để kiểm tra adapter của ứng dụng.
+The snippet below uses the driver directly to isolate **Cassandra** behavior from Spring Data's mapping mechanism. Once this test group passes, add tests going through repositories/templates to verify the application adapter.
 
 ```java
 import static org.awaitility.Awaitility.await;
@@ -180,7 +180,7 @@ class CassandraCellSemanticsIT {
             "UPDATE lesson_testing.cell_probe " +
             "SET optional_note = ? WHERE id = ?");
 
-        // UNSET: bỏ qua cập nhật cột optional_note.
+        // UNSET: skip updating the optional_note column.
         session.execute(update.boundStatementBuilder()
             .unset(0)
             .setUuid(1, id)
@@ -192,7 +192,7 @@ class CassandraCellSemanticsIT {
         assertNotNull(afterUnset);
         assertEquals("keep-me", afterUnset.getString("optional_note"));
 
-        // NULL: yêu cầu xóa giá trị optional_note, tạo tombstone.
+        // NULL: explicitly delete optional_note value, creating a tombstone.
         session.execute(update.boundStatementBuilder()
             .setToNull(0)
             .setUuid(1, id)
@@ -201,28 +201,28 @@ class CassandraCellSemanticsIT {
         Row afterNull = session.execute(SimpleStatement.newInstance(
             "SELECT value_text, optional_note " +
             "FROM lesson_testing.cell_probe WHERE id = ?", id)).one();
-        assertNotNull(afterNull); // value_text vẫn tồn tại.
+        assertNotNull(afterNull); // value_text still exists.
         assertEquals("anchor", afterNull.getString("value_text"));
         assertTrue(afterNull.isNull("optional_note"));
     }
 }
 ```
 
-**Tại sao thiết kế như vậy?**
+**Why design it this way?**
 
-1. **Khóa phân vùng mới cho từng test:** không cần `TRUNCATE` bảng chung và tránh tác động ngẫu nhiên giữa các test chạy song song.
-2. **Kiểm thử TTL có điều kiện đợi:** kết quả dựa vào đồng hồ/tiến trình trong Cassandra thật. `await()` đợi cho tới khi query phản ánh hết hạn, thay vì giả định `Thread.sleep(5_000)` đúng tuyệt đối.
-3. **Timestamp cố định:** bỏ phụ thuộc vào thời điểm gọi `System.currentTimeMillis()`; test khẳng định timestamp lớn hơn thắng ngay cả khi statement có timestamp nhỏ hơn được gửi sau.
-4. **Một cột “anchor” không đổi:** sau khi `optional_note` thành `null`, hàng vẫn tồn tại nhờ `value_text`. Điều này cho phép phân biệt “cột đã bị xóa” với “không có hàng”.
-5. **UNSET/NULL trên cùng prepared statement:** cô lập khác biệt giữa hai cách bind; không tự suy luận từ một entity Java có property `null`.
+1. **New partition key per test:** avoids `TRUNCATE` on a shared table and eliminates accidental cross-test interference in parallel runs.
+2. **Conditional waiting for TTL tests:** outcomes depend on real Cassandra clocks and processes. `await()` polls until queries reflect expiration instead of assuming `Thread.sleep(5_000)` is exact.
+3. **Fixed timestamps:** eliminates dependence on when `System.currentTimeMillis()` runs; asserts that the larger timestamp wins even when a lower-timestamp statement arrives later.
+4. **An unchanged "anchor" column:** after `optional_note` becomes `null`, the row still exists thanks to `value_text`. This distinguishes "column deleted" from "no row."
+5. **UNSET/NULL on the same prepared statement:** isolates the difference between the two binding modes rather than inferring it from a Java entity with a `null` property.
 
-Lưu ý: test `afterNull.isNull(...)` cho thấy **kết quả logic** sau khi xóa. Nó **không đo trực tiếp số tombstone trong SSTable**; muốn quan sát chi phí tombstone, cần công cụ/metric phù hợp và bài test hiệu năng riêng. Expired TTL cũng có thể để lại tombstone cho đến khi Cassandra thực hiện cơ chế dọn dẹp thích hợp.
+Note: `afterNull.isNull(...)` checks the **logical result** after deletion. It **does not directly measure tombstone count in SSTables**; observing tombstone overhead requires appropriate tools/metrics and dedicated performance tests. Expired TTLs can also leave tombstones behind until Cassandra runs the appropriate cleanup/compaction process.
 
-## 4. Kiểm thử TTL chi tiết
+## 4. Testing TTL in Detail
 
-### 4.1. TTL là thời gian sống của cell
+### 4.1. TTL Is Cell Lifetime
 
-Ví dụ hai cột được ghi tại những thời điểm khác nhau:
+Example of two columns written at different times:
 
 ```sql
 INSERT INTO lesson_testing.cell_probe (id, value_text, optional_note)
@@ -239,52 +239,52 @@ FROM lesson_testing.cell_probe
 WHERE id = 11111111-1111-1111-1111-111111111111;
 ```
 
-Ngay sau mutation thứ hai, kỳ vọng:
+Immediately after the second mutation, expectations are:
 
-- `value_text` bằng `temporary` và `value_ttl` dương, đang giảm dần.
-- `optional_note` vẫn là `stable`; `note_ttl` bằng `null` nếu cell đó không có TTL.
-- Sau khi TTL của `value_text` hết, `value_text` biến mất khi đọc; `optional_note` vẫn còn, nên hàng có thể vẫn xuất hiện.
+- `value_text` equals `temporary` and `value_ttl` is positive and decreasing.
+- `optional_note` remains `stable`; `note_ttl` is `null` since that cell has no TTL.
+- Once `value_text`'s TTL expires, `value_text` disappears on read; `optional_note` remains, so the row can still appear.
 
-**Không kết luận TTL của cả hàng chỉ từ TTL của một cột.** `INSERT ... USING TTL` và `UPDATE ... USING TTL` có thể áp TTL cho các cell được ghi trong statement; việc cập nhật một cột không nhất thiết làm mới TTL của các cột khác. Với bảng cấu hình `default_time_to_live`, phải kiểm tra cả mặc định của bảng và TTL đặt trên statement. `TTL(column)` là phép quan sát thích hợp với cột thường còn tồn tại; không lấy TTL của partition key.
+**Do not infer the entire row's TTL from a single column's TTL.** `INSERT ... USING TTL` and `UPDATE ... USING TTL` apply TTLs to the cells written in that statement; updating one column does not necessarily refresh other columns' TTLs. For tables configured with `default_time_to_live`, inspect both the table default and statement-level TTLs. `TTL(column)` is suitable for inspecting regular live columns; do not request TTL on a partition key.
 
-### 4.2. Những assertion nên và không nên viết
+### 4.2. Assertions to Write and Avoid
 
-| Không bền vững | Nên viết |
+| Brittle | Better to Write |
 | --- | --- |
-| `assertEquals(30, row.getInt("ttl"))` ngay sau ghi | `assertTrue(ttl > 0 && ttl <= 31)`, với biên dung sai hợp lý |
-| `Thread.sleep(30_000); assertNull(...)` | Poll đến trạng thái cuối trong giới hạn `atMost` có dự phòng |
-| Giả định xóa vật lý khỏi SSTable ngay khi TTL hết | Chỉ khẳng định dữ liệu không còn nhìn thấy ở mức query |
-| Dựa vào đồng hồ JVM để ước lượng TTL chính xác | Xem `TTL(column)` từ Cassandra, kiểm tra dạng khoảng/thay đổi |
-| Cho các test TTL dùng chung một hàng | Mỗi test một khóa riêng; cleanup theo vòng đời môi trường |
+| `assertEquals(30, row.getInt("ttl"))` right after write | `assertTrue(ttl > 0 && ttl <= 31)`, with a sensible tolerance range |
+| `Thread.sleep(30_000); assertNull(...)` | Poll until final state within a buffered `atMost` deadline |
+| Assuming physical deletion from SSTables immediately upon TTL expiry | Assert only that data is no longer visible at query level |
+| Using the JVM clock to estimate exact TTL | Query `TTL(column)` from Cassandra, checking range/decreasing trend |
+| Sharing a single row across TTL tests | One unique key per test; clean up per environment lifecycle |
 
-Trường hợp cần bổ sung tùy nghiệp vụ: ghi lại giá trị với TTL mới, ghi một cột có TTL và một cột không TTL, TTL mặc định ở bảng, TTL bằng 0 theo phiên bản Cassandra đang chạy, và đọc sau khi TTL hết bằng consistency level thực tế. Với thao tác cập nhật TTL, luôn kiểm tra *cột nào* được cập nhật; đừng mặc định mỗi lần gọi `save()` đều làm mới TTL của toàn entity.
+Additional cases depending on business needs: overwriting a value with a new TTL, writing one column with TTL and one without, table default TTL, TTL of 0 on your Cassandra version, and reading after TTL expiry at real consistency levels. On TTL-updating operations, always check *which columns* get updated; never assume every `save()` refreshes TTL for the whole entity.
 
-## 5. Kiểm thử timestamp và luật ghi thắng
+## 5. Testing Timestamps and Last-Write-Wins Rules
 
-### 5.1. Phân biệt ba loại thời gian
+### 5.1. Distinguishing Three Kinds of Time
 
-| Giá trị | Được dùng để làm gì? | Đơn vị thường gặp |
+| Value | What Is It Used For? | Typical Unit |
 | --- | --- | --- |
-| `Instant createdAt` hoặc `updatedAt` của entity | Thông tin nghiệp vụ, chỉ là một cột dữ liệu nếu được mapping | Java `Instant` có độ chính xác nanosecond ở API |
-| Timestamp của CQL mutation | Cassandra xác định giá trị nào thắng khi nhiều mutation cạnh tranh cùng cell | **Microsecond** từ epoch |
-| `WRITETIME(column)` | Quan sát write timestamp của cell đã đọc | **Microsecond** từ epoch |
+| Entity `Instant createdAt` or `updatedAt` | Business information; merely a regular data column if mapped | Java `Instant` has nanosecond precision at the API |
+| CQL mutation timestamp | Cassandra decides which value wins when concurrent mutations target the same cell | **Microseconds** since epoch |
+| `WRITETIME(column)` | Observes the write timestamp of the read cell | **Microseconds** since epoch |
 
-Trong Java, `System.currentTimeMillis()` trả **millisecond**. Nếu muốn chủ động truyền một timestamp mang nghĩa thời gian thực, phép đổi cơ bản là:
+In Java, `System.currentTimeMillis()` returns **milliseconds**. To explicitly pass a real-time-meaningful timestamp, the basic conversion is:
 
 ```java
 long timestampMicros = Math.multiplyExact(
     System.currentTimeMillis(), 1_000L);
 ```
 
-Đừng dùng phép đổi này để tạo “timestamp luôn duy nhất” khi nhiều ghi xảy ra trong cùng một millisecond hoặc trên nhiều tiến trình. Với kiểm thử luật phân xử, **chọn hai hằng số microsecond cố định, khác nhau**, như ví dụ `higher` và `lower` ở phần 3. Một giá trị `WRITETIME` có thể không bằng thời điểm tường thực tại JVM do độ trễ mạng, đồng hồ coordinator và việc dùng timestamp client cung cấp.
+Do not use this conversion to generate "always unique timestamps" when multiple writes occur within the same millisecond or across processes. When testing arbitration rules, **pick two fixed, distinct microsecond constants**, like `higher` and `lower` in Section 3. A `WRITETIME` value may differ from JVM wall-clock time due to network latency, coordinator clocks, and client-supplied timestamps.
 
-### 5.2. Vì sao cần kiểm tra thứ tự timestamp?
+### 5.2. Why Test Timestamp Ordering?
 
-Giả sử message A mang trạng thái cũ nhưng được xử lý sau message B. Nếu hệ thống ghi Cassandra với timestamp đến từ event, Cassandra có thể giữ B khi B có timestamp cao hơn. Test nên mô phỏng đúng thứ tự gửi/nhận:
+Suppose message A carries older state yet arrives after message B. If the system writes to Cassandra with timestamps derived from events, Cassandra keeps B when B has a higher timestamp. Tests should accurately simulate the send/receive order:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng
+    participant App as Application
     participant C as Cassandra
     App->>C: UPDATE value='B' USING TIMESTAMP 200
     C-->>App: OK
@@ -294,41 +294,41 @@ sequenceDiagram
     C-->>App: B, 200
 ```
 
-Các số `100`/`200` trong sơ đồ chỉ diễn tả thứ tự tương đối; trong code thực, CQL timestamp có đơn vị microsecond. Test phải đọc lại **giá trị và `WRITETIME`**, không chỉ khẳng định hai `UPDATE` đều thành công. Cũng cần test khi một cột bị xóa với timestamp cạnh tranh: tombstone có timestamp và ảnh hưởng đến giá trị nào còn hiển thị. Trường hợp timestamp **bằng nhau** có quy tắc giải quyết xung đột riêng, vì vậy không nên dựa vào thứ tự request khi hai mutation cùng timestamp.
+The numbers `100`/`200` in the diagram express relative order; in real code, CQL timestamps are in microseconds. Tests must read back **both the value and `WRITETIME`**, not just assert that both `UPDATE` calls succeeded. Also test deleting a column under competing timestamps: tombstones carry timestamps and govern which value stays visible. Equal timestamps have specific tie-breaking rules, so never rely on request arrival order when two mutations share the exact same timestamp.
 
-Không dùng `USING TIMESTAMP` cho thao tác mà Cassandra không cho phép, chẳng hạn một số dạng câu lệnh đặc biệt. Hãy kiểm tra loại statement, phiên bản server và API Spring Data hỗ trợ trước khi đưa timestamp tùy chỉnh vào sản phẩm.
+Do not use `USING TIMESTAMP` on operations Cassandra forbids, such as certain special statement types. Check statement types, server version, and Spring Data API support before introducing custom timestamps in production.
 
-## 6. Kiểm thử `null` và `UNSET`
+## 6. Testing `null` and `UNSET`
 
-### 6.1. Bốn trạng thái cần tách biệt
+### 6.1. Four States to Separate
 
-Trong Java và Cassandra, “không có giá trị” có thể mang nhiều nghĩa:
+In Java and Cassandra, "absent value" can carry several meanings:
 
-1. **Không có hàng:** `SELECT ... WHERE id = ?` trả không có bản ghi.
-2. **Có hàng, cột không tồn tại hoặc đã bị xóa:** row có thể được trả về nhờ các cột khác, nhưng cột đích đọc ra `null`.
-3. **`SET col = null` hoặc bind `setToNull`:** tạo mutation xóa giá trị cũ, thường tương ứng với tombstone.
-4. **Bind marker ở trạng thái `UNSET`:** khi được phép, cột đích không bị mutation bởi statement đó, giữ lại giá trị trước đó.
+1. **No row:** `SELECT ... WHERE id = ?` returns zero records.
+2. **Row exists, column missing or deleted:** row returns because of other columns, while the target column reads as `null`.
+3. **`SET col = null` or binding `setToNull`:** creates a mutation deleting the old value, usually corresponding to a tombstone.
+4. **Bind marker in `UNSET` state:** where supported, the target column is not mutated by that statement, keeping its prior value.
 
-Hai trạng thái (3) và (4) có thể cùng làm property Java trông như “thiếu dữ liệu”, nhưng tác động ở Cassandra khác nhau. `UNSET` chỉ là trạng thái bind của Driver ở vị trí được hỗ trợ; không được dùng tùy tiện thay cho mọi giá trị trong `WHERE`, primary key, điều kiện LWT hay các biểu thức không chấp nhận UNSET.
+States (3) and (4) can both make a Java property look like "missing data," yet their effect in Cassandra differs. `UNSET` is strictly a driver bind state in supported positions; never use it arbitrarily in `WHERE`, primary keys, LWT conditions, or expressions that reject UNSET.
 
-### 6.2. Luồng kiểm thử nên bắt đầu bằng dữ liệu cũ
+### 6.2. Test Flow Should Start with Existing Data
 
 ```mermaid
 flowchart TD
-    A[INSERT optional_note='old'] --> B{Thao tác cập nhật}
+    A[INSERT optional_note='old'] --> B{Update operation}
     B --> C[Bind UNSET]
     B --> D[Bind NULL]
-    C --> E[SELECT: optional_note vẫn là 'old']
-    D --> F[SELECT: optional_note là null]
-    E --> G[PASS nếu giữ nguyên dữ liệu]
-    F --> H[PASS nếu giá trị cũ bị xóa]
+    C --> E[SELECT: optional_note is still 'old']
+    D --> F[SELECT: optional_note is null]
+    E --> G[PASS if data is preserved]
+    F --> H[PASS if old value is deleted]
 ```
 
-**Đừng test UNSET trên một cột vốn đã `null`.** Khi đó cả “giữ nguyên” và “xóa” đều có thể đọc lại thành `null`, test vẫn xanh dù logic sai. Phải seed một giá trị cũ khác `null`, thực hiện mutation rồi quan sát giá trị sau đó. Với kiểm thử xóa cột, giữ một cột “anchor” để hàng không biến mất hoàn toàn.
+**Never test UNSET on a column that is already `null`.** Both "preserve" and "delete" would read back `null`, letting the test pass despite broken logic. Seed a non-`null` initial value, run the mutation, and observe the resulting value. When testing column deletion, keep an "anchor" column so the entire row does not vanish.
 
-### 6.3. Spring Data Cassandra mapping có thể làm khác với suy đoán
+### 6.3. Spring Data Cassandra Mapping May Differ from Assumptions
 
-Giả sử entity:
+Suppose an entity:
 
 ```java
 import java.util.UUID;
@@ -347,72 +347,72 @@ public class CellProbe {
     @Column("optional_note")
     private String optionalNote;
 
-    // Constructor không tham số, getters và setters theo dự án.
+    // No-arg constructor, getters, and setters per project conventions.
 }
 ```
 
-Một property `optionalNote == null` không tự cho biết SQL cuối cùng sẽ **bỏ cột**, bind `UNSET` hay bind `NULL`. Cách tạo statement có thể khác giữa `insert`, `update`, `save`, repository query, CQL tùy chỉnh, và giữa các phiên bản/framework configuration. Bởi vậy, cần **test hành vi thực tế của con đường ứng dụng đang dùng** thay vì suy luận từ trạng thái object.
+Having `optionalNote == null` does not automatically tell you whether the generated CQL **omits the column**, binds `UNSET`, or binds `NULL`. Statement generation can vary across `insert`, `update`, `save`, repository queries, custom CQL, and across framework versions/configurations. Therefore, **test the actual behavior of the code path your application uses** rather than guessing from object state.
 
-Một ví dụ kiểm thử qua Spring Data (giả định `CassandraTemplate` trỏ đến keyspace `lesson_testing` và schema đã tạo):
+An example testing via Spring Data (assuming `CassandraTemplate` points to keyspace `lesson_testing` and schema exists):
 
 ```java
-// Dữ liệu được seed bằng CQL hoặc một fixture đã xác nhận.
+// Data seeded via CQL or a verified fixture.
 UUID id = UUID.randomUUID();
 cqlSession.execute(SimpleStatement.newInstance(
     "INSERT INTO lesson_testing.cell_probe " +
     "(id, value_text, optional_note) VALUES (?, ?, ?)",
     id, "anchor", "before"));
 
-// Gọi đúng API Spring Data mà service thực sự sử dụng.
+// Call the exact Spring Data API the service actually uses.
 CellProbe entity = cassandraTemplate.selectOneById(id, CellProbe.class);
 assertNotNull(entity);
 assertEquals("before", entity.getOptionalNote());
 
-// Sau khi thực hiện một update qua repository/template của hệ thống:
-// 1) Đọc trực tiếp CQL để biết cell thực tế thay đổi ra sao.
-// 2) Đọc lại entity để xác minh kết quả mapping.
-// 3) So sánh với ngữ nghĩa mong muốn: giữ nguyên (UNSET) hay xóa (NULL).
+// After executing an update through the system's repository/template:
+// 1) Read directly via CQL to see how the actual cell changed.
+// 2) Read back the entity to verify mapping results.
+// 3) Compare against intended semantics: preserve (UNSET) or delete (NULL).
 ```
 
-Muốn chứng minh một code path dùng `UNSET`, hãy tạo entity có giá trị cũ, gọi đúng thao tác cập nhật, rồi kiểm chứng dữ liệu vẫn còn; nếu cần bằng chứng về cách bind, quan sát statement/query execution theo cơ chế logging/driver test đã được kiểm soát. Với thao tác xóa, cần khẳng định dữ liệu cũ không còn hiển thị. Hai phép thử này phát hiện khác biệt giữa kỳ vọng nghiệp vụ và mapping mà mock không thể phát hiện.
+To prove a code path uses `UNSET`, seed an entity with an existing value, invoke the exact update operation, and verify the old data persists; if binding proof is needed, inspect statement/query execution via controlled test logging/driver hooks. For delete operations, assert the old value is no longer visible. These two checks uncover discrepancies between business expectations and mapping behavior that mocks cannot detect.
 
-Khi dùng `@DataCassandraTest`, nên nối test context với **cùng Cassandra Testcontainer** và tạo schema/keyspace trước khi test repository. Cách dùng `@ServiceConnection` (Spring Boot phiên bản hỗ trợ) hoặc `@DynamicPropertySource` phụ thuộc phiên bản Boot/Testcontainers; đừng để test vô tình trỏ sang Cassandra đang chạy ở môi trường phát triển. Một test đúng phải chứng minh cả kết quả ở tầng **Spring Data** và tầng **CQL**, khi cần khẳng định TTL hoặc tombstone semantics.
+When using `@DataCassandraTest`, point the test context to **the same Cassandra Testcontainer** and create schema/keyspace before testing repositories. Using `@ServiceConnection` (on supported Spring Boot versions) or `@DynamicPropertySource` depends on your Boot/Testcontainers version; avoid accidentally pointing tests at a locally running dev Cassandra instance. A sound test verifies both **Spring Data** and **CQL** layers when asserting TTL or tombstone semantics.
 
-## 7. Những trường hợp biên dễ bỏ sót
+## 7. Easily Missed Edge Cases
 
-| Tình huống | Điều cần kiểm tra | Vì sao quan trọng |
+| Scenario | What to Check | Why It Matters |
 | --- | --- | --- |
-| Ghi một cột có TTL rồi cập nhật lại cột đó | TTL sau mutation có được thay thế/làm mới đúng yêu cầu không | Retry hoặc `save()` có thể kéo dài thời gian sống ngoài ý muốn |
-| Hai cột có TTL khác nhau | Cột thứ nhất hết hạn không làm cột thứ hai mất theo | Cassandra quản lý TTL ở mức cell |
-| Cột không có TTL trong cùng hàng | `TTL(column)` trả `null`, giá trị vẫn tồn tại | Tránh hiểu `null` TTL là “đã hết hạn” |
-| Viết timestamp thấp hơn timestamp cũ | Giá trị mới gửi không thắng giá trị đang có | Cassandra không lấy “request cuối” làm chuẩn |
-| Viết timestamp bằng nhau | Không khẳng định thứ tự request là thứ tự thắng | Quy tắc hòa timestamp không dựa trên arrival order |
-| Ghi `NULL` sau khi cột có dữ liệu | Dữ liệu cũ không còn hiển thị; không khẳng định đã dọn vật lý | Tombstone và compaction có vòng đời riêng |
-| Ghi `UNSET` sau khi cột có dữ liệu | Dữ liệu cũ còn nguyên | Phân biệt bỏ qua cập nhật với xóa |
-| Ghi `UNSET` vào thành phần khóa | Driver/server báo lỗi thay vì lặng lẽ tạo dữ liệu | Chỉ dùng UNSET ở vị trí được hỗ trợ |
-| Đọc qua repository sau TTL | Không còn entity, hoặc cột thiếu theo các cell còn sống | Mapper có thể trả `Optional.empty()` hoặc entity với cột `null` tùy trường hợp |
-| Reactive repository và test TTL | Assertion chờ Cassandra thật thay đổi, không dùng thời gian ảo để “đẩy nhanh TTL” | `StepVerifier.withVirtualTime` chỉ điều khiển scheduler Reactor, không điều khiển đồng hồ Cassandra |
+| Write a column with TTL, then update it again | Is the TTL replaced/refreshed after mutation as required? | Retries or `save()` can unintentionally extend lifetimes |
+| Two columns with different TTLs | Expiration of the first column does not remove the second | Cassandra tracks TTL at the cell level |
+| Column without TTL in the same row | `TTL(column)` returns `null`, value remains present | Avoid interpreting `null` TTL as "expired" |
+| Write a timestamp lower than existing timestamp | Newly sent value does not beat existing value | Cassandra does not treat "last request" as authoritative |
+| Write equal timestamps | Do not assert arrival order determines winner | Timestamp tie-breaking does not follow arrival order |
+| Write `NULL` after column has data | Old data is no longer visible; do not assert physical cleanup | Tombstones and compaction have their own lifecycles |
+| Write `UNSET` after column has data | Old data stays intact | Distinguishes skipped updates from deletions |
+| Write `UNSET` to a key component | Driver/server throws an error instead of silently creating data | Use UNSET only in supported positions |
+| Read via repository after TTL | Entity disappears or column becomes null depending on live cells | Mapper may return `Optional.empty()` or entity with `null` fields |
+| Reactive repository and TTL tests | Assertions wait for real Cassandra changes; do not use virtual time to "fast-forward TTL" | `StepVerifier.withVirtualTime` controls Reactor schedulers, not Cassandra clocks |
 
-Đặc biệt với **paging** và các bảng được thiết kế theo truy vấn, TTL có thể khiến số hàng còn sống trong các partition thay đổi trong lúc duyệt trang. Test paging nên mô phỏng dữ liệu hết hạn để xác minh xử lý trang rỗng/ít bản ghi mà không đánh đồng với lỗi phân trang. Với **consistency level** khác nhau, kiểm thử một node chỉ xác nhận logic cơ bản; test nhiều replica mới kiểm chứng được hành vi đọc/ghi khi node chậm hoặc không đồng bộ.
+Especially with **paging** and query-driven tables, TTL can cause live row counts across partitions to shrink mid-traversal. Paging tests should simulate expiring data to verify handling of empty/partial pages without confusing them with pagination errors. With varying **consistency levels**, single-node tests verify only basic logic; multi-replica tests are required to verify read/write behavior when nodes lag or desynchronize.
 
-## 8. Tránh flaky test và cô lập dữ liệu
+## 8. Avoiding Flaky Tests and Isolating Data
 
-Các bài test trên có thời gian thực và phụ thuộc hạ tầng. Những nguyên tắc sau giúp suite đáng tin hơn:
+The tests above involve real time and infrastructure. These practices keep the suite dependable:
 
-1. **Dùng Testcontainers với phiên bản Cassandra được pin:** tránh môi trường developer và CI chạy khác phiên bản server. Khi cần kiểm chứng các phiên bản hỗ trợ khác nhau, chạy một ma trận CI có chủ đích.
-2. **Tạo keyspace/bảng ở setup, mỗi test dùng UUID riêng:** giảm xung đột khi test song song. Không chia sẻ cùng hàng giữa test TTL, timestamp và null.
-3. **Cấu hình timeout/polling có giới hạn:** kiểm thử TTL đủ thời gian dự phòng cho scheduler và độ trễ cluster. Không biến test thành vòng chờ vô hạn.
-4. **Không dùng đồng hồ giả của JVM thay cho đồng hồ Cassandra:** clock giả hữu ích để unit test service, nhưng không làm thời gian TTL ở Cassandra trôi nhanh.
-5. **Test bằng CQL trước, mapping sau:** khi một assertion về repository thất bại, biết được nguyên nhân đến từ CQL semantics hay converter/mapper.
-6. **Giảm phụ thuộc vào thứ tự test:** không yêu cầu `@TestMethodOrder` để một test ghi dữ liệu cho test khác; fixture phải tự tạo trạng thái cần thiết.
-7. **Phân biệt timeout với kết quả không xác định:** một phép ghi timeout có thể đã được áp dụng. Nếu thêm test retry, cần cùng idempotency key và xác minh trạng thái cuối, tránh tạo dữ liệu trùng.
+1. **Pin Cassandra version with Testcontainers:** avoid developer machines and CI running different server versions. To test across supported versions, run an intentional CI matrix.
+2. **Create keyspace/tables in setup, give each test a unique UUID:** reduces collisions in parallel runs. Never share the same row across TTL, timestamp, and null tests.
+3. **Configure bounded timeouts and polling:** give TTL tests enough headroom for schedulers and cluster latency. Never turn tests into infinite wait loops.
+4. **Never substitute a fake JVM clock for Cassandra's clock:** fake clocks are great for service unit tests, but they do not advance TTL inside Cassandra.
+5. **Test CQL first, mapping second:** when a repository assertion fails, you immediately know whether the root cause is CQL semantics or converter/mapper behavior.
+6. **Eliminate test-order dependencies:** never require `@TestMethodOrder` so one test writes data for another; fixtures must create their own required state.
+7. **Distinguish timeouts from unknown outcomes:** a timed-out write may still have been applied. If testing retries, reuse the same idempotency key and verify final state to avoid duplicate data.
 
-### Ví dụ về cấu trúc bộ test
+### Example Test Suite Structure
 
 ```text
 Unit
  └─ ServiceUpdatePolicyTest
-     └─ null input được hiểu là xóa hay bỏ qua theo nghiệp vụ?
+     └─ Is null input interpreted as delete or ignore per business rules?
 
 Integration — Cassandra Testcontainer
  ├─ CassandraCellSemanticsIT
@@ -424,37 +424,37 @@ Integration — Cassandra Testcontainer
      ├─ templateUpdateNullBehavior
      └─ customQueryUnsetBehavior
 
-Cluster/multi-node (suite riêng)
+Cluster/multi-node (separate suite)
  ├─ readAtConfiguredConsistencyAfterMutation
  └─ behaviorDuringReplicaFailureAndClockSkew
 ```
 
-Lịch kiểm thử nên phân biệt bộ test nhanh cho pull request và bộ test hạ tầng nhiều node chạy theo kế hoạch CI phù hợp. Tính đúng đắn của null/UNSET cần được kiểm tra qua API thực tế của hệ thống, nhất là khi chuyển phiên bản Spring Data Cassandra hoặc Java Driver.
+Test schedules should separate fast pull-request suites from multi-node infrastructure suites run on an appropriate CI cadence. Null/`UNSET` correctness should be checked through the system's real APIs, especially when upgrading Spring Data Cassandra or Java Driver versions.
 
-## 9. Quy trình kiểm tra lỗi khi test thất bại
+## 9. Troubleshooting Flow When Tests Fail
 
 ```mermaid
 flowchart TD
-    A[Test TTL/timestamp/null/UNSET thất bại] --> B{CQL trực tiếp có cho kết quả mong muốn?}
-    B -- Không --> C[Kiểm tra schema, bind marker, TTL và timestamp, version Cassandra]
-    B -- Có --> D{Spring Data đọc/ghi đúng CQL và mapping?}
-    D -- Không --> E[Kiểm tra entity mapping, template/repository method và statement]
-    D -- Có --> F{Assertion phụ thuộc thời gian hoặc thứ tự?}
-    F -- Có --> G[Đổi sang polling có deadline, khóa test riêng và timestamp cố định]
-    F -- Không --> H[Kiểm tra consistency, replica, concurrent write và quy tắc nghiệp vụ]
+    A[TTL/timestamp/null/UNSET test fails] --> B{Does direct CQL give expected result?}
+    B -- No --> C[Check schema, bind markers, TTL and timestamp, Cassandra version]
+    B -- Yes --> D{Does Spring Data read/write right CQL and mapping?}
+    D -- No --> E[Check entity mapping, template/repository methods, and statements]
+    D -- Yes --> F{Does assertion depend on timing or ordering?}
+    F -- Yes --> G[Switch to bounded polling, isolated test keys, and fixed timestamps]
+    F -- No --> H[Check consistency, replicas, concurrent writes, and business rules]
 ```
 
-Các lỗi nên được phân loại cụ thể: `TTL` đã hết trước khi kiểm tra; `WRITETIME` đo bằng microsecond nhưng test so với millisecond; test `UNSET` không seed dữ liệu cũ; thao tác `null` chỉ khiến cột trống nhưng hàng vẫn còn; hoặc Spring Data bỏ qua property `null` theo cơ chế tạo statement đang dùng.
+Failures should be categorized specifically: `TTL` expired before inspection; `WRITETIME` is in microseconds while test compared against milliseconds; `UNSET` test failed to seed prior data; `null` cleared a column while leaving the row alive; or Spring Data omitted `null` properties under the current statement builder.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-1. Vì sao kiểm thử `TTL(column)` cần khoảng giá trị thay vì khẳng định chính xác số giây đã ghi?
-2. Sau `UPDATE value_text ... USING TTL`, vì sao `optional_note` có thể tiếp tục tồn tại lâu hơn `value_text`?
-3. Một mutation được gửi sau nhưng có write timestamp thấp hơn có chắc ghi đè mutation trước không? Tại sao?
-4. Giá trị do `WRITETIME(column)` trả về khác gì với property `updatedAt` của entity?
-5. Nếu cột ban đầu là `null`, vì sao test so sánh `setToNull` với `unset` sẽ không phát hiện được bug?
-6. Khi một lần lưu entity `optionalNote == null`, cần xác minh điều gì trước khi kết luận Cassandra đã nhận tombstone?
-7. Vì sao một test dùng `StepVerifier.withVirtualTime` không thể tự khiến TTL ở Cassandra hết hạn?
-8. Test Testcontainers một node chứng minh được điều gì, và cần thêm test gì nếu ứng dụng có nhiều replica hoặc datacenter?
+1. Why does testing `TTL(column)` require a range check instead of asserting the exact number of seconds written?
+2. After `UPDATE value_text ... USING TTL`, why can `optional_note` outlive `value_text`?
+3. Does a mutation sent later with a lower write timestamp overwrite an earlier mutation? Why?
+4. How does the value returned by `WRITETIME(column)` differ from an entity's `updatedAt` property?
+5. If a column starts as `null`, why will a test comparing `setToNull` against `unset` fail to catch bugs?
+6. When saving an entity with `optionalNote == null`, what must you verify before concluding Cassandra received a tombstone?
+7. Why cannot a test using `StepVerifier.withVirtualTime` advance TTL expiration inside Cassandra?
+8. What does a single-node Testcontainers test prove, and what extra tests are needed if the application runs multiple replicas or datacenters?
 
-**Ghi nhớ:** Kiểm thử Cassandra phải khẳng định **trạng thái cell sau mutation**, không chỉ kết quả trả về của phương thức Spring Data. Với TTL, kiểm tra thời gian sống bằng polling có giới hạn; với timestamp, kiểm tra `WRITETIME` bằng microsecond; với `null` và `UNSET`, luôn bắt đầu bằng giá trị cũ khác `null` để chứng minh thao tác **xóa** hay **giữ nguyên** dữ liệu.
+**Key takeaway:** Cassandra tests must assert **cell state after mutation**, not merely Spring Data method return values. For TTL, verify lifetime with bounded polling; for timestamps, check `WRITETIME` in microseconds; for `null` and `UNSET`, always start from a non-`null` initial value to prove whether the operation **deletes** or **preserves** data.

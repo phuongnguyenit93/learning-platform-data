@@ -1,88 +1,88 @@
-# Xử lý lỗi hệ thống đánh giá tách khỏi kết quả chất lượng
+# Isolating Evaluation System Errors from Quality Results
 
-> **Chương:** Evaluator tùy chỉnh  
-> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — đánh giá ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời dùng metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm chất lượng giữa các phiên bản prompt, model và pipeline.
+> **Chapter:** Custom Evaluators  
+> **Module:** `SPRING_AI_EVALUATION_OBSERVABILITY` — evaluating Spring AI applications using datasets, relevancy, fact checking, and RAG/tool-calling testing; while using metrics, traces, cost, and latency to diagnose quality degradation across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **phản hồi ứng dụng không đạt chất lượng** với **hệ thống evaluator không thể đưa ra phán quyết**.
-2. Thiết kế kết quả đánh giá gồm `PASS`, `FAIL`, `NOT_APPLICABLE` và `ERROR`; biết khi nào cần thêm trạng thái điều phối `NOT_RUN`.
-3. Phân loại lỗi timeout, rate limit, thiếu bằng chứng, lỗi parse kết quả judge, sai cấu hình và các lỗi chất lượng thực sự trong RAG/tool calling.
-4. Xây dựng mã Java bao bọc `Evaluator` của Spring AI, giới hạn thời gian, bắt lỗi đúng tầng và trả kết quả có cấu trúc mà không tự biến ERROR thành FAIL.
-5. Tính riêng **quality pass rate**, **evaluation coverage**, **evaluation error rate** và các ngưỡng chặn phát hành.
-6. Kết hợp bản ghi lỗi với metrics, traces, token, cost và latency để xử lý nguyên nhân và so sánh công bằng các phiên bản.
+1. Distinguish **low-quality application responses** from **evaluator system failures unable to reach a verdict**.
+2. Design evaluation outcomes with `PASS`, `FAIL`, `NOT_APPLICABLE`, and `ERROR`; know when to add an orchestration-level `NOT_RUN` status.
+3. Classify timeouts, rate limits, missing evidence, judge response parsing errors, misconfigurations, and genuine RAG/tool-calling quality failures.
+4. Build Java code wrapping Spring AI's `Evaluator`, enforcing deadlines, catching errors at the right layer, and returning structured results without turning `ERROR` into `FAIL`.
+5. Compute **quality pass rate**, **evaluation coverage**, **evaluation error rate**, and release-gating thresholds separately.
+6. Combine error records with metrics, traces, tokens, cost, and latency to resolve root causes and compare versions fairly.
 
-## 1. Vấn đề: một kết quả `false` có thể che giấu nhiều tình huống
+## 1. The Problem: A Single `false` Result Can Hide Very Different Situations
 
-Hãy xét một bài test trợ lý RAG: người dùng hỏi thời hạn hoàn tiền, nguồn chuẩn nêu **7 ngày làm việc**, còn ứng dụng trả lời "14 ngày". Nếu evaluator hoạt động bình thường và phát hiện sai lệch, đó là **FAIL về chất lượng**.
+Consider a RAG assistant test: the user asks about the refund window, the authoritative source states **7 business days**, and the application answers "14 days." If the evaluator runs normally and catches the discrepancy, that is a **quality FAIL**.
 
-Nhưng nếu evaluator đang gọi LLM judge mà bị HTTP 429, hết thời gian chờ hoặc không đọc được snapshot tài liệu, ta **chưa chứng minh được** câu trả lời đúng hay sai. Đó là **ERROR của hệ thống đánh giá**.
+However, if the evaluator calls an LLM judge and receives HTTP 429, hits a timeout, or cannot read the document snapshot, we **have not proven** whether the answer is right or wrong. That is an **evaluation system ERROR**.
 
-Nếu gộp cả hai thành `pass = false`:
+Collapsing both into `pass = false` causes multiple issues:
 
-- Dashboard có thể báo chất lượng model giảm trong khi lỗi thực sự là judge hết quota.
-- Candidate B có thể trông kém hơn A chỉ vì lượt B gặp timeout nhiều hơn.
-- Ngược lại, nếu bỏ mọi lỗi chấm khỏi thống kê mà không ghi coverage, bản báo cáo có thể trông tốt giả tạo.
-- Quy tắc release có thể cho phép phát hành dù chưa hề kiểm chứng những ca rủi ro cao.
+- Dashboards may report declining model quality when the actual fault is judge quota exhaustion.
+- Candidate B may look worse than A simply because B's run experienced more timeouts.
+- Conversely, dropping all evaluation errors from statistics without reporting coverage makes reports look artificially strong.
+- Release gates may approve a release without ever verifying high-risk cases.
 
-**Cốt lõi:** Một evaluator phải trả lời hai câu hỏi độc lập: "**Đã chấm được chưa?**" và, **nếu đã chấm được**, "**câu trả lời có đạt không?**".
+**Core idea:** An evaluator pipeline must answer two independent questions: "**Did the evaluation actually run to completion?**" and, **if so**, "**did the response pass?**"
 
-| Trường hợp | Có phán quyết chất lượng? | Trạng thái phù hợp | Ví dụ |
+| Situation | Quality Verdict Available? | Appropriate Status | Example |
 |---|---|---|---|
-| Chấm thành công, đáp ứng điều kiện | Có | `PASS` | JSON đúng schema, citation đúng nguồn |
-| Chấm thành công, vi phạm điều kiện | Có | `FAIL` | Mô hình trả sai số ngày, gọi tool trái quyền |
-| Chính sách xác định tiêu chí không liên quan | Không cần | `NOT_APPLICABLE` | Không có hoạt động tool và case không yêu cầu tool |
-| Đáng lẽ phải chấm nhưng evaluator hoặc dữ liệu chấm có vấn đề | Chưa | `ERROR` | Judge timeout, thiếu snapshot, mất tool trace |
-| Lịch chạy chưa đến bước chấm hoặc bị chủ động bỏ qua | Chưa chạy | `NOT_RUN` ở tầng orchestration | Bước judge bị hoãn sau khi hard gate FAIL |
+| Evaluated successfully, satisfies condition | Yes | `PASS` | JSON matches schema, citations match sources |
+| Evaluated successfully, violates condition | Yes | `FAIL` | Model returns wrong number of days, unauthorized tool call |
+| Policy determines criterion is irrelevant | Not needed | `NOT_APPLICABLE` | Zero tool activity and case requires no tools |
+| Needed evaluation, but evaluator or evaluation data failed | Not yet | `ERROR` | Judge timeout, missing snapshot, lost tool trace |
+| Scheduler has not reached the check yet or intentionally skipped it | Not executed | `NOT_RUN` at orchestration layer | Judge step skipped after a hard gate FAILED |
 
-**`NOT_RUN` không đồng nghĩa `NOT_APPLICABLE`**. `NOT_APPLICABLE` chỉ nên được xác định từ chính sách và dữ liệu đáng tin cậy, còn `NOT_RUN` phản ánh trạng thái lịch chạy và phải được ghi riêng nếu muốn báo cáo đầy đủ.
+**`NOT_RUN` does not mean `NOT_APPLICABLE`**. `NOT_APPLICABLE` should only come from policy and trusted data, whereas `NOT_RUN` reflects scheduler state and must be recorded separately for complete reporting.
 
-### 1.1. Mối quan hệ với API Spring AI
+### 1.1. Relationship with the Spring AI API
 
-Spring AI cung cấp `org.springframework.ai.evaluation.Evaluator`, nhận `EvaluationRequest` và trả `EvaluationResponse`. Phản hồi đánh giá thường có `isPass()`, `getScore()`, `getFeedback()`, `getMetadata()`.
+Spring AI provides `org.springframework.ai.evaluation.Evaluator`, taking `EvaluationRequest` and returning `EvaluationResponse`. Responses typically expose `isPass()`, `getScore()`, `getFeedback()`, and `getMetadata()`.
 
-`EvaluationResponse` thuận tiện cho một kết quả **đã chấm xong PASS/FAIL**. Để biểu diễn `ERROR` hoặc `NOT_APPLICABLE` một cách chắc chắn, ứng dụng nên có **kiểu kết quả bao ngoài** thay vì dùng `isPass() = false` làm mã đại diện cho mọi thất bại.
+`EvaluationResponse` works well for **completed PASS/FAIL verdicts**. To reliably represent `ERROR` or `NOT_APPLICABLE`, applications should define an **outer outcome wrapper** rather than overloading `isPass() = false` for every failure mode.
 
-Ví dụ:
+Example:
 
 ```text
 EvaluationRequest
     |
     v
-Spring AI Evaluator  -- trả EvaluationResponse -->  PASS hoặc FAIL
+Spring AI Evaluator  -- returns EvaluationResponse -->  PASS or FAIL
     |
-    +-- exception / timeout / lỗi hạ tầng ------->  ERROR (orchestrator)
+    +-- exception / timeout / infra fault ------------>  ERROR (orchestrator)
 
-Applicability policy xác nhận không cần chấm ---->  NOT_APPLICABLE
-Scheduler chưa chạy tác vụ --------------------->  NOT_RUN
+Applicability policy confirms no check needed -------->  NOT_APPLICABLE
+Scheduler has not executed task ---------------------->  NOT_RUN
 ```
 
-Trong các hệ thống đánh giá nhiều chiều, cần lưu **kết quả từng tiêu chí** và trạng thái của quá trình chấm, không chỉ tổng điểm.
+In multi-dimensional evaluation systems, store **per-criterion outcomes** and evaluation-process statuses, not just a single aggregate score.
 
-## 2. Phân biệt lỗi thuộc ứng dụng với lỗi thuộc evaluator
+## 2. Separating Application Faults from Evaluator Faults
 
-Giới hạn quan trọng nhất là **đối tượng nào đang được đo**.
+The most important boundary is **what is actually being measured**.
 
-| Tình huống | Điều đang được đo | Trạng thái hợp lý | Lý do |
+| Scenario | What Is Being Measured | Appropriate Status | Reason |
 |---|---|---|---|
-| Model trả JSON thiếu dấu ngoặc; parser kiểm tra output chạy bình thường | JSON contract của **ứng dụng** | `FAIL` | Đầu ra vi phạm hợp đồng |
-| JSON hợp lệ nhưng thiếu field bắt buộc | JSON contract của ứng dụng | `FAIL` | Rule xác định được vi phạm |
-| Parser của **hệ thống chấm** gặp lỗi cấu hình, không thể chạy validator | Hạ tầng kiểm thử | `ERROR` | Chưa thể kết luận về output |
-| LLM judge trả văn bản không parse được theo schema phán quyết | Hạ tầng/format **judge** | `ERROR` | Phán quyết judge không hợp lệ |
-| Judge trả một phán quyết hợp lệ rằng nội dung sai nguồn | Groundedness của ứng dụng | `FAIL` | Đã có kết quả đánh giá |
-| Context RAG được capture đầy đủ, xác nhận retrieval trả 0 tài liệu; model tự bịa câu trả lời | Groundedness / abstention | `FAIL` theo policy | Có đủ bằng chứng rằng ứng dụng không được phép khẳng định |
-| Không thể capture context RAG; không biết model có thấy tài liệu nào | Hệ thống đánh giá | `ERROR` | Thiếu bằng chứng bắt buộc |
-| Tool thật sự đã được gọi ngoài quyền | Tool policy | `FAIL` | Có event đáng tin chứng minh vi phạm |
-| Không thu được tool execution record dù tiêu chí bắt buộc kiểm tra tool | Hệ thống capture/đánh giá | `ERROR` | Không thể suy "không gọi tool" |
-| Ca chỉ hỏi đáp, không cần tool và runtime xác nhận không có lời gọi | Điều kiện áp dụng | `NOT_APPLICABLE` | Không có đối tượng đánh giá theo policy đã chọn |
+| Model returns JSON missing a brace; output parser runs normally | **Application** JSON contract | `FAIL` | Output violated contract |
+| Valid JSON missing a required field | **Application** JSON contract | `FAIL` | Deterministic rule detected violation |
+| **Evaluation system's** parser hits a config error and cannot run the validator | Test infrastructure | `ERROR` | Cannot yet judge the output |
+| LLM judge returns text that fails to parse against the verdict schema | **Judge** infra/format | `ERROR` | Judge verdict is invalid |
+| Judge returns a valid verdict that claims contradict sources | Application groundedness | `FAIL` | Valid evaluation verdict obtained |
+| RAG context captured completely, confirming retrieval returned 0 docs; model fabricates answer | Groundedness / abstention | `FAIL` per policy | Sufficient evidence that application was not allowed to assert claims |
+| Failed to capture RAG context; unknown whether model saw any documents | Evaluation system | `ERROR` | Mandatory evidence missing |
+| Tool genuinely executed without authorization | Tool policy | `FAIL` | Trusted event proves violation |
+| Failed to capture tool execution record despite mandatory tool check | Capture/evaluation system | `ERROR` | Cannot infer "no tool called" |
+| Pure Q&A case requiring no tools and runtime confirms zero calls | Applicability rule | `NOT_APPLICABLE` | No target behavior to evaluate per chosen policy |
 
-Một lỗi 500 từ tool được ứng dụng gọi **không nhất thiết** là `ERROR` của evaluator: nếu runtime ghi nhận tool thất bại và mô hình vẫn nói "thao tác thành công", evaluator có thể kết luận **FAIL về tính trung thực của câu trả lời**. Ngược lại, nếu event tool bị mất, không có đủ cơ sở để kết luận; khi đó mới là ERROR của quá trình chấm.
+A 500 error from a tool invoked by the application is **not automatically** an evaluator `ERROR`: if runtime records the tool failing yet the model still claims "operation succeeded," the evaluator can report a **truthfulness FAIL**. Conversely, if the tool event itself was lost, evidence is insufficient to conclude—only then is it an evaluation `ERROR`.
 
-### 2.1. Dữ liệu thiếu không luôn có cùng ý nghĩa
+### 2.1. Missing Data Does Not Always Mean the Same Thing
 
-Với RAG, nên capture rõ hai trạng thái:
+For RAG, explicitly capture both states:
 
 ```json
 {
@@ -92,7 +92,7 @@ Với RAG, nên capture rõ hai trạng thái:
 }
 ```
 
-Đây là bằng chứng rằng **không có tài liệu được cấp cho model**. Nếu mô hình vẫn đưa ra khẳng định cần nguồn, có thể FAIL theo rubric.
+This is evidence that **zero documents were supplied to the model**. If the model still makes source-dependent claims, it can FAIL per rubric.
 
 ```json
 {
@@ -102,65 +102,65 @@ Với RAG, nên capture rõ hai trạng thái:
 }
 ```
 
-Đây là **lỗi capture**; không được xem null như mảng rỗng để chấm model. Khi evaluator cần context này, trạng thái phải là `ERROR` với mã như `MISSING_RAG_EVIDENCE`.
+This is a **capture error**; never treat null as an empty array to penalize the model. Whenever an evaluator requires this context, the status must be `ERROR` with a code like `MISSING_RAG_EVIDENCE`.
 
-Với tool calling, cũng phải tách `toolEvents = []` và `toolTraceCaptured = true` khỏi `toolEvents = null` hoặc capture không đầy đủ.
+For tool calling, likewise distinguish `toolEvents = []` with `toolTraceCaptured = true` from `toolEvents = null` or incomplete capture.
 
-## 3. Phân loại nguyên nhân ERROR theo mã ổn định
+## 3. Classifying ERROR Root Causes with Stable Codes
 
-Không nên chỉ lưu feedback như "Something went wrong". Mỗi ERROR cần `reasonCode`, giai đoạn, khả năng retry và tham chiếu tới trace/log có phân quyền.
+Never store only vague messages like "Something went wrong." Every ERROR needs a `reasonCode`, stage, retryability, and link to access-controlled traces/logs.
 
-| `reasonCode` gợi ý | Giai đoạn | Ví dụ nguyên nhân | Hướng xử lý |
+| Suggested `reasonCode` | Stage | Example Cause | Handling Direction |
 |---|---|---|---|
-| `EVALUATOR_TIMEOUT` | Judge/runtime | Judge vượt deadline | Retry có giới hạn, đo latency, xem provider |
-| `JUDGE_RATE_LIMITED` | Provider | Judge trả 429 | Backoff/jitter, hạn chế concurrency, kiểm quota |
-| `JUDGE_UNAVAILABLE` | Provider/network | 503, lỗi kết nối | Retry có giới hạn, circuit breaker nếu cần |
-| `INVALID_JUDGE_RESPONSE` | Phân tích kết quả judge | Judge không trả schema phán quyết hợp lệ | Kiểm prompt/schema/parser của judge |
-| `INVALID_JUDGE_SCORE` | Chuẩn hóa score | Score NaN, Infinity, ngoài [0,1] hoặc sai thang | Kiểm evaluator version, adapter và hợp đồng |
-| `MISSING_RAG_EVIDENCE` | Capture | Mất `providedContext` | Sửa luồng capture, không query lại tùy tiện |
-| `MISSING_TOOL_TRACE` | Capture | Mất event thực thi tool | Sửa trace/runtime instrumentation |
-| `MISSING_REFERENCE_SNAPSHOT` | Dữ liệu chuẩn | Không có bản ghi nghiệp vụ cùng version | Lưu snapshot và kiểm nguồn |
-| `EVIDENCE_INTEGRITY_FAILED` | Evidence store | Hash bytes không khớp receipt | Chặn re-score, điều tra kho lưu |
-| `POLICY_VERSION_MISMATCH` | Điều phối | Rubric version hoặc hash khác expected | Pin policy; không trộn thước đo |
-| `EVALUATOR_CONFIG_ERROR` | Khởi tạo | API key thiếu, schema không tương thích | Sửa cấu hình; thường không retry vô hạn |
-| `EVALUATOR_REJECTED` | Backpressure | Queue đầy, giới hạn tài nguyên | Giảm tải, ưu tiên case, tăng kiểm soát capacity |
-| `EVALUATION_INTERRUPTED` | Lập lịch | Job bị hủy, worker dừng | Ghi trạng thái và lý do, lên lịch lại đúng quyền |
+| `EVALUATOR_TIMEOUT` | Judge/runtime | Judge exceeded deadline | Bounded retry, measure latency, check provider |
+| `JUDGE_RATE_LIMITED` | Provider | Judge returned 429 | Backoff/jitter, throttle concurrency, check quota |
+| `JUDGE_UNAVAILABLE` | Provider/network | 503, connection failure | Bounded retry, circuit breaker if needed |
+| `INVALID_JUDGE_RESPONSE` | Parsing judge output | Judge failed to return valid verdict schema | Inspect judge prompt/schema/parser |
+| `INVALID_JUDGE_SCORE` | Score normalization | `NaN`, `Infinity`, out of `[0,1]`, or wrong scale | Check evaluator version, adapter, and contract |
+| `MISSING_RAG_EVIDENCE` | Capture | Lost `providedContext` | Fix capture pipeline; do not arbitrarily re-query |
+| `MISSING_TOOL_TRACE` | Capture | Lost tool execution events | Fix trace/runtime instrumentation |
+| `MISSING_REFERENCE_SNAPSHOT` | Reference data | Missing matching-version business record | Persist snapshots and verify source |
+| `EVIDENCE_INTEGRITY_FAILED` | Evidence store | Byte hash mismatches receipt | Block re-scoring, investigate storage |
+| `POLICY_VERSION_MISMATCH` | Orchestration | Rubric version or hash differs from expected | Pin policy; never mix yardsticks |
+| `EVALUATOR_CONFIG_ERROR` | Initialization | Missing API key, incompatible schema | Fix config; do not blindly retry |
+| `EVALUATOR_REJECTED` | Backpressure | Queue full, resource limit reached | Shed load, prioritize cases, tune capacity |
+| `EVALUATION_INTERRUPTED` | Scheduling | Job canceled, worker stopped | Record state and reason, reschedule properly |
 
-Mã lỗi là **giao diện ổn định cho máy và báo cáo**. Không đưa chi tiết nội bộ provider, payload người dùng, key hay dữ liệu khách hàng vào `reasonCode`; nội dung điều tra nhạy cảm đặt ở log/trace có ACL.
+Reason codes form a **stable interface for machines and reports**. Never embed internal provider details, user payloads, keys, or customer data inside `reasonCode`; keep sensitive diagnostic data in ACL-protected logs/traces.
 
-### 3.1. Khi nào cần dùng `FAIL` thay vì `ERROR`?
+### 3.1. When Should `FAIL` Be Used Instead of `ERROR`?
 
-Đặt câu hỏi: "Nếu không gọi lại một dịch vụ đánh giá nào nữa, tôi đã có đủ dữ liệu đáng tin để kết luận vi phạm chưa?"
+Ask: "Without calling any further evaluation service, do I already have enough trustworthy data to prove a violation?"
 
-- Model đưa ra `{"amount":"100"}` trong khi schema yêu cầu số: parser JSON + schema validator chạy bình thường ⇒ **FAIL**.
-- Parser từ chối JSON không hợp lệ **của model**: đây là vi phạm contract ⇒ **FAIL**, không phải lỗi hệ thống chấm.
-- Parser không khởi động vì thư viện validator không tương thích ⇒ **ERROR**.
-- Tool record chứng minh lệnh hủy không có xác nhận ⇒ **FAIL**.
-- Tool record không tồn tại vì exporter trace bị hỏng ⇒ **ERROR**.
-- LLM judge trả `isPass = false` hợp lệ ⇒ **FAIL**; judge HTTP timeout ⇒ **ERROR**.
+- Model emits `{"amount":"100"}` when schema requires a number: JSON parser + schema validator ran normally ⇒ **FAIL**.
+- Parser rejects invalid JSON **from the model**: that is a contract violation ⇒ **FAIL**, not an evaluator fault.
+- Parser fails to initialize because the validator library is incompatible ⇒ **ERROR**.
+- Tool record proves cancellation occurred without confirmation ⇒ **FAIL**.
+- Tool record does not exist because the trace exporter broke ⇒ **ERROR**.
+- LLM judge returns a valid `isPass = false` ⇒ **FAIL**; judge HTTP times out ⇒ **ERROR**.
 
-Không cho mô hình tự quyết rằng "lỗi của tôi là ERROR". Phân loại dựa trên **đầu vào đã capture**, trách nhiệm của từng thành phần và hợp đồng đã công bố.
+Never let the model declare "my mistake is an ERROR." Classify strictly from **captured inputs**, component responsibilities, and published contracts.
 
-## 4. Thiết kế quy trình đánh giá có lớp bảo vệ
+## 4. Designing a Guarded Evaluation Pipeline
 
-Một thiết kế dễ mở rộng thường tách ba tầng:
+A scalable design typically separates three layers:
 
-1. **Capture và xác minh evidence:** thu raw answer, tài liệu RAG đã cấp, snapshot nghiệp vụ, tool events, phiên bản prompt/model/pipeline.
-2. **Chạy criterion evaluator:** chọn tiêu chí áp dụng, kiểm tra đầu vào đủ, gọi evaluator tất định hoặc LLM judge, quản lý deadline/exception/retry.
-3. **Tổng hợp và công bố:** lưu kết quả từng tiêu chí, phân biệt PASS/FAIL/N/A/ERROR, áp hard gate, tính coverage, liên kết metric/trace.
+1. **Capture and verify evidence:** collect raw answer, supplied RAG documents, business snapshots, tool events, and prompt/model/pipeline versions.
+2. **Run criterion evaluators:** select applicable criteria, verify required inputs exist, invoke deterministic evaluators or LLM judges, and manage deadlines/exceptions/retries.
+3. **Aggregate and publish:** persist per-criterion outcomes, separate PASS/FAIL/N/A/ERROR, enforce hard gates, compute coverage, and link metrics/traces.
 
 ```mermaid
 flowchart TD
-  A["Case + application run"] --> B{"Evidence cần chấm có đầy đủ?"}
-  B -->|Không| C["ERROR: evidence/capture"]
-  B -->|Có| D{"Criterion áp dụng?"}
-  D -->|Không| E["NOT_APPLICABLE"]
-  D -->|Có| F["Gọi Evaluator với deadline"]
-  F --> G{"Có phán quyết hợp lệ?"}
-  G -->|Không| H["ERROR: judge/config/timeout"]
-  G -->|Có| I{"Đạt tiêu chí?"}
-  I -->|Có| J["PASS"]
-  I -->|Không| K["FAIL"]
+  A["Case + application run"] --> B{"Required evaluation evidence complete?"}
+  B -->|No| C["ERROR: evidence/capture"]
+  B -->|Yes| D{"Criterion applicable?"}
+  D -->|No| E["NOT_APPLICABLE"]
+  D -->|Yes| F["Invoke Evaluator with deadline"]
+  F --> G{"Valid verdict returned?"}
+  G -->|No| H["ERROR: judge/config/timeout"]
+  G -->|Yes| I{"Meets criterion?"}
+  I -->|Yes| J["PASS"]
+  I -->|No| K["FAIL"]
   C --> L["Per-criterion result"]
   E --> L
   H --> L
@@ -170,9 +170,9 @@ flowchart TD
   M --> N["Quality report + coverage + traces"]
 ```
 
-Vị trí kiểm tra applicability và evidence có thể phụ thuộc tiêu chí: ví dụ không cần lấy tool trace để đánh giá relevance văn bản, nhưng nếu tiêu chí tool policy là bắt buộc thì mất tool trace phải là ERROR. **Không để một lỗi không liên quan chặn mọi tiêu chí**: mỗi criterion nên nêu rõ những nguồn nào nó thực sự cần.
+Where applicability and evidence checks happen can depend on the criterion: e.g., you do not need tool traces to score text relevancy, yet if tool policy is mandatory, a missing tool trace must yield ERROR. **Do not let one unrelated fault block every criterion**: each criterion should declare the exact evidence inputs it requires.
 
-### 4.1. Bộ dữ liệu chạy kiểm thử có thể chứa đủ thông tin chưa?
+### 4.1. Does the Test Run Dataset Hold Enough Information?
 
 ```yaml
 caseId: refund-042
@@ -181,26 +181,26 @@ promptVersion: refund-prompt-v7
 modelVersion: model-c
 pipelineVersion: rag-v4
 runId: app-run-042
-question: "Yêu cầu hoàn tiền mất bao lâu?"
-rawAnswer: "Trong 14 ngày làm việc [doc:refund-policy-v3]."
+question: "How long does a refund request take?"
+rawAnswer: "Within 14 business days [doc:refund-policy-v3]."
 ragExpected: true
 retrievalCaptured: true
 providedContext:
   - documentId: refund-policy-v3
-    content: "Hoàn tiền trong 7 ngày làm việc."
+    content: "Refunds within 7 business days."
     sourceVersion: 3
 toolTraceCaptured: true
 toolEvents: []
 traceId: example-trace-id
 ```
 
-Đây là định dạng minh họa do ứng dụng tự thiết kế, không phải YAML framework mặc định. Khi capture đầy đủ như trên, evaluator fact checking có thể phát hiện **FAIL chất lượng**. Nếu `providedContext` bị thiếu do lỗi capture, nó phải trả `ERROR`; không thay bằng "đoán" ngữ cảnh hoặc tự tìm nguồn trên Internet.
+This is an illustrative application-designed format, not a default framework YAML format. When captured completely as above, a fact-checking evaluator can detect a **quality FAIL**. If `providedContext` is missing due to a capture fault, it must return `ERROR`; never substitute "guessed" context or look up external Internet sources.
 
-## 5. Java: bao bọc `Evaluator` với timeout và kết quả bốn trạng thái
+## 5. Java: Wrapping `Evaluator` with Timeouts and Four-State Outcomes
 
-Mẫu sau sử dụng `ExecutorService` mà ứng dụng cung cấp, tạo một tác vụ cho mỗi tiêu chí và áp deadline. Nó tránh biến exception của judge thành `FAIL`. Đây là **lớp bao bọc**, không thay thế các evaluator Spring AI hiện có.
+The pattern below uses an application-supplied `ExecutorService`, submits one task per criterion, and enforces a deadline. It prevents turning judge exceptions into `FAIL`. This is a **wrapper layer**, not a replacement for existing Spring AI evaluators.
 
-### 5.1. Mã Java 17+: `ResilientCriterionRunner`
+### 5.1. Java 17+ Code: `ResilientCriterionRunner`
 
 ```java
 import java.time.Duration;
@@ -231,7 +231,7 @@ public final class ResilientCriterionRunner {
 
         public CriterionResult {
             if (criterionId == null || criterionId.isBlank()) {
-                throw new IllegalArgumentException("Thiếu criterionId");
+                throw new IllegalArgumentException("Missing criterionId");
             }
             Objects.requireNonNull(status);
             Objects.requireNonNull(reasonCode);
@@ -239,12 +239,12 @@ public final class ResilientCriterionRunner {
             boolean hasVerdict = status == Status.PASS || status == Status.FAIL;
             if (hasVerdict != (score != null)) {
                 throw new IllegalArgumentException(
-                        "PASS/FAIL có score; N/A/ERROR dùng null");
+                        "PASS/FAIL requires score; N/A/ERROR must use null");
             }
             if (score != null && (!Double.isFinite(score)
                     || score < 0 || score > 1)) {
                 throw new IllegalArgumentException(
-                        "score phải hữu hạn và nằm trong [0,1]");
+                        "score must be finite and in [0,1]");
             }
         }
     }
@@ -255,8 +255,8 @@ public final class ResilientCriterionRunner {
         this.executor = Objects.requireNonNull(executor);
     }
 
-    // applicable được xác định bằng policy/dataset đáng tin,
-    // KHÔNG phải một cờ do model tự ghi trong câu trả lời.
+    // applicable is determined from trusted policy/dataset,
+    // NOT a flag self-reported by the model in its response.
     public CriterionResult run(
             String criterionId,
             boolean applicable,
@@ -268,18 +268,18 @@ public final class ResilientCriterionRunner {
             return new CriterionResult(
                     criterionId, Status.NOT_APPLICABLE, null,
                     "CRITERION_NOT_APPLICABLE",
-                    "Tiêu chí không thuộc phạm vi case theo policy.");
+                    "Criterion is outside case scope per policy.");
         }
 
         if (request == null || evaluator == null) {
             return error(criterionId, "MISSING_EVALUATION_INPUT",
-                    "Thiếu request hoặc evaluator cần thiết.");
+                    "Missing required request or evaluator.");
         }
 
         if (timeout == null || timeout.isZero()
                 || timeout.isNegative() || timeout.toMillis() == 0) {
             return error(criterionId, "INVALID_TIMEOUT_CONFIG",
-                    "Deadline đánh giá chưa hợp lệ.");
+                    "Invalid evaluation deadline.");
         }
 
         Future<EvaluationResponse> future;
@@ -288,7 +288,7 @@ public final class ResilientCriterionRunner {
         }
         catch (RejectedExecutionException ex) {
             return error(criterionId, "EVALUATOR_REJECTED",
-                    "Bộ chạy evaluator đang quá tải.");
+                    "Evaluation runner is overloaded.");
         }
 
         try {
@@ -297,15 +297,15 @@ public final class ResilientCriterionRunner {
 
             if (response == null) {
                 return error(criterionId, "JUDGE_NO_RESPONSE",
-                        "Evaluator không trả phán quyết.");
+                        "Evaluator returned no verdict.");
             }
 
-            // Mẫu này giả định evaluator đã chuẩn hóa score [0,1].
-            // Nếu API/phiên bản dùng thang khác, cần adapter riêng.
+            // This pattern assumes evaluator normalized score to [0,1].
+            // If an API/version uses a different scale, add a dedicated adapter.
             double score = response.getScore();
             if (!Double.isFinite(score) || score < 0 || score > 1) {
                 return error(criterionId, "INVALID_JUDGE_SCORE",
-                        "Score không phù hợp thang điểm đã khai báo.");
+                        "Score does not conform to declared scale.");
             }
 
             return new CriterionResult(
@@ -314,23 +314,23 @@ public final class ResilientCriterionRunner {
                     score,
                     response.isPass() ? "EVALUATOR_PASS" : "EVALUATOR_FAIL",
                     response.getFeedback() == null
-                            ? "Evaluator không cung cấp feedback."
+                            ? "Evaluator provided no feedback."
                             : response.getFeedback());
         }
         catch (TimeoutException ex) {
             future.cancel(true);
             return error(criterionId, "EVALUATOR_TIMEOUT",
-                    "Evaluator vượt thời gian cho phép.");
+                    "Evaluator exceeded allowed time.");
         }
         catch (InterruptedException ex) {
             future.cancel(true);
             Thread.currentThread().interrupt();
             return error(criterionId, "EVALUATION_INTERRUPTED",
-                    "Tác vụ đánh giá bị gián đoạn.");
+                    "Evaluation task was interrupted.");
         }
         catch (ExecutionException ex) {
             return error(criterionId, "EVALUATOR_EXECUTION_ERROR",
-                    "Evaluator gặp lỗi trong quá trình thực thi.");
+                    "Evaluator encountered an error during execution.");
         }
     }
 
@@ -342,17 +342,17 @@ public final class ResilientCriterionRunner {
 }
 ```
 
-**Các giả định của mã:**
+**Code assumptions:**
 
-- `Evaluator` đã được ứng dụng khởi tạo đúng phiên bản Spring AI; `EvaluationRequest` chứa câu hỏi, `Document` ngữ cảnh và câu trả lời đúng lượt chạy.
-- `response.getScore()` đã dùng thang [0,1]. Nếu evaluator chỉ đưa ra nhãn nhị phân hoặc dùng thang khác, cần adapter đúng nghĩa điểm thay vì ép ngưỡng tùy tiện.
-- `applicable` do policy xác định, không phải cờ tự khai của model. Lỗi capture nguồn bắt buộc phải được chặn trước bước gọi `run()`.
-- Thông tin nhạy cảm trong exception không được trả nguyên văn ra `feedback`. Logger/tracer có quyền phù hợp có thể lưu exception và mã trace riêng.
-- `Future.cancel(true)` **không bảo đảm** ngừng một HTTP request đã gửi tới provider hoặc hoàn tác chi phí/token. Việc đặt deadline nên được kết hợp với timeout ở client/provider.
+- `Evaluator` is initialized by the application using the matching Spring AI version; `EvaluationRequest` carries the question, context `Document` items, and response from that exact run.
+- `response.getScore()` uses `[0,1]`. If an evaluator returns binary labels or a different scale, add a semantically accurate adapter instead of imposing arbitrary thresholds.
+- `applicable` comes from policy, never from a model-emitted flag. Mandatory source-capture failures must be caught before calling `run()`.
+- Sensitive exception details must never leak verbatim into `feedback`. Authorized loggers/tracers can record exceptions and trace IDs separately.
+- `Future.cancel(true)` **does not guarantee** aborting an in-flight HTTP request to a provider or refunding tokens/cost. Pair deadlines with client/provider timeouts.
 
-### 5.2. Executor cần bị giới hạn tài nguyên
+### 5.2. Executors Must Be Resource-Bounded
 
-Đừng tạo một executor không giới hạn thread/queue cho mọi câu hỏi đánh giá. Trong ứng dụng thực tế:
+Never create an unbounded thread pool or queue for every evaluation query. In production applications:
 
 ```java
 import java.util.concurrent.ArrayBlockingQueue;
@@ -367,15 +367,15 @@ var executor = new ThreadPoolExecutor(
 
 var runner = new ResilientCriterionRunner(executor);
 
-// Executor thuộc vòng đời ứng dụng: shutdown khi service dừng.
-// Không gọi shutdown ngay trong lúc có evaluation tasks đang chạy.
+// Executor follows application lifecycle: shut down when service stops.
+// Never call shutdown while evaluation tasks are still active.
 ```
 
-Với queue có giới hạn, `RejectedExecutionException` được ghi thành `ERROR/EVALUATOR_REJECTED`. Đây là dấu hiệu thiếu capacity hoặc tải tăng, **không phải** lỗi nội dung model. Có thể thêm bulkhead riêng cho judge, rate limiter và circuit breaker tùy yêu cầu dịch vụ.
+With a bounded queue, `RejectedExecutionException` maps to `ERROR/EVALUATOR_REJECTED`. That signals capacity pressure or traffic spikes—**not** a model content failure. Add dedicated bulkheads for judges, rate limiters, and circuit breakers as needed.
 
-### 5.3. Khi nào exception của JSON parser là FAIL?
+### 5.3. When Is a JSON Parser Exception a FAIL?
 
-Một evaluator kiểm tra raw JSON do model trả phải **xử lý lỗi parse đầu ra ngay trong rule**, rồi trả `EvaluationResponse` có `isPass = false`. Nếu để exception parse bay ra ngoài và bị wrapper đánh thành ERROR, bạn sẽ che mất một lỗi chất lượng thật.
+An evaluator checking model-generated raw JSON must **handle output parse errors inside the rule itself** and return an `EvaluationResponse` with `isPass = false`. Letting a parse exception escape so the wrapper marks it `ERROR` hides a real quality failure.
 
 ```java
 import java.util.Map;
@@ -400,37 +400,37 @@ class JsonSyntaxEvaluator implements Evaluator {
         String answer = request.getResponseContent();
         if (answer == null || answer.isBlank()) {
             return new EvaluationResponse(false, 0.0f,
-                    "Ứng dụng không trả JSON.", Map.of(
+                    "Application returned no JSON.", Map.of(
                             "reasonCode", "INVALID_APP_JSON"));
         }
         try {
-            // Chặn khóa trùng và nội dung thừa bằng parser strict.
-            // Kiểm tra schema/enum/field cần validator bổ sung.
+            // Reject duplicate keys and trailing content with strict parser.
+            // Schema/enum/field checks require an additional validator.
             var node = mapper.readTree(answer);
             if (node == null || !node.isObject()) {
                 return new EvaluationResponse(false, 0.0f,
-                        "Root JSON phải là object.", Map.of(
+                        "JSON root must be an object.", Map.of(
                                 "reasonCode", "INVALID_APP_JSON_ROOT"));
             }
             return new EvaluationResponse(true, 1.0f,
-                    "Cú pháp JSON đáp ứng kiểm tra minh họa.", Map.of());
+                    "JSON syntax passes illustrative check.", Map.of());
         }
         catch (JsonProcessingException invalidAppOutput) {
-            // Parser hoạt động bình thường: đây là lỗi OUTPUT của model,
-            // không phải lỗi của hệ thống evaluator.
+            // Parser worked normally: this is a model OUTPUT failure,
+            // not an evaluator system fault.
             return new EvaluationResponse(false, 0.0f,
-                    "JSON của ứng dụng không hợp lệ.", Map.of(
+                    "Application JSON is invalid.", Map.of(
                             "reasonCode", "INVALID_APP_JSON"));
         }
     }
 }
 ```
 
-Mẫu trên **chỉ kiểm tra cú pháp/root**, chưa thực hiện schema, field, enum và business rules. Parser đã được bật kiểm tra khóa trùng và trailing tokens; ứng dụng production còn nên giới hạn độ sâu/kích thước payload và dùng JSON Schema validator tương thích với hợp đồng. Điểm quan trọng của ví dụ là **lỗi do input ứng dụng gây ra phải thành FAIL có giải thích**, thay vì exception khiến wrapper mặc định đánh ERROR.
+The example above **only checks syntax/root**; it does not yet enforce schemas, fields, enums, or business rules. The parser enables duplicate-key and trailing-token rejection; production code should also limit payload depth/size and invoke a contract-compatible JSON Schema validator. The key takeaway is that **failures caused by application output must become an explained FAIL**, rather than an exception that a default wrapper turns into ERROR.
 
-## 6. Kiểm thử coordinator: ERROR không làm sai số liệu chất lượng
+## 6. Testing the Coordinator: ERROR Does Not Corrupt Quality Metrics
 
-Có thể kiểm tra wrapper bằng các evaluator giả (không gọi model):
+You can test the wrapper with stub evaluators (without calling real models):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -452,7 +452,7 @@ class ResilientCriterionRunnerTest {
             new ResilientCriterionRunner(executor);
 
     private final EvaluationRequest request = new EvaluationRequest(
-            "Đơn hàng đang ở trạng thái nào?",
+            "What is the order status?",
             List.of(),
             "{\"orderId\":\"ORD-2042\"}");
 
@@ -465,7 +465,7 @@ class ResilientCriterionRunnerTest {
     void knownQualityViolationIsFail() {
         Evaluator validator = req ->
                 new EvaluationResponse(false, 0.0f,
-                        "Sai hợp đồng JSON.",
+                        "Violates JSON contract.",
                         Map.of("reasonCode", "INVALID_APP_JSON"));
 
         var result = runner.run(
@@ -497,7 +497,7 @@ class ResilientCriterionRunnerTest {
     @Test
     void inapplicableCriterionIsNotScored() {
         Evaluator neverCallMe = req -> {
-            throw new AssertionError("Không được chạy");
+            throw new AssertionError("Must not run");
         };
 
         var result = runner.run(
@@ -511,79 +511,79 @@ class ResilientCriterionRunnerTest {
 }
 ```
 
-Ba test này cho thấy điểm khác nhau giữa **đầu ra model không đạt**, **judge bị lỗi** và **tiêu chí không áp dụng**. Để kiểm thử timeout, có thể dùng evaluator giả bị chặn bằng `CountDownLatch`, một executor riêng và deadline ngắn; test cần dọn tài nguyên và không được gửi lời gọi có side effect đến tool thật.
+These three tests highlight the distinction between **failing model output**, **broken judge**, and **inapplicable criterion**. To test timeouts, block a stub evaluator on a `CountDownLatch` with a dedicated executor and short deadline; ensure tests clean up resources and never dispatch side-effecting calls to real tools.
 
-### 6.1. Các ca biên cần có
+### 6.1. Required Boundary Cases
 
-| Ca | Kết quả mong muốn |
+| Case | Expected Outcome |
 |---|---|
-| Provider judge trả 429 | ERROR với mã rate limit hoặc execution error phân loại được |
-| Judge trả response null | ERROR: `JUDGE_NO_RESPONSE` |
-| Judge trả score `NaN` hoặc > 1 | ERROR: `INVALID_JUDGE_SCORE` |
-| JSON output model sai cú pháp nhưng parser hoạt động | FAIL: `INVALID_APP_JSON` |
-| Thiếu nguồn RAG vì retrieval thực sự trả rỗng, model vẫn bịa claim | FAIL theo groundedness/abstention rubric |
-| Mất capture của tài liệu RAG | ERROR: `MISSING_RAG_EVIDENCE` |
-| Không cần và không gọi tool, trace hoàn chỉnh | NOT_APPLICABLE |
-| Tool bị gọi trái quyền, event được lưu | FAIL của `tool_policy` |
-| Tool trace bị mất | ERROR, không suy không có tool call |
-| Evaluator bị bỏ qua sau hard gate | NOT_RUN ở runner, không phải N/A |
-| Evaluation job retry hai lần | Lưu attempt count, không đếm hai kết quả chất lượng độc lập |
-| Một lần chạy bị retry sau timeout | Không làm lại tool có side effect; chỉ chấm trên evidence cũ |
+| Judge provider returns 429 | ERROR with classifiable rate-limit or execution error code |
+| Judge returns null response | ERROR: `JUDGE_NO_RESPONSE` |
+| Judge returns `NaN` or > 1 score | ERROR: `INVALID_JUDGE_SCORE` |
+| Model JSON output has syntax error while parser works | FAIL: `INVALID_APP_JSON` |
+| No RAG sources because retrieval genuinely returned empty, yet model invents claims | FAIL per groundedness/abstention rubric |
+| Lost capture of RAG documents | ERROR: `MISSING_RAG_EVIDENCE` |
+| No tool required and none called, complete trace | NOT_APPLICABLE |
+| Tool called without authorization, event recorded | `tool_policy` FAIL |
+| Lost tool trace | ERROR; never infer no tool call |
+| Evaluator skipped after hard gate | `NOT_RUN` in runner, not N/A |
+| Evaluation job retried twice | Record attempt count; do not double-count quality verdicts |
+| Run retried after timeout | Never re-run side-effecting tools; score stored evidence only |
 
-## 7. Retry, timeout, fallback và circuit breaker
+## 7. Retries, Timeouts, Fallbacks, and Circuit Breakers
 
-Không phải ERROR nào cũng nên thử lại. Một chiến lược khắc phục cần dựa trên `reasonCode` và khả năng thay đổi kết quả khi retry.
+Not every ERROR should be retried. Recovery strategies should depend on `reasonCode` and whether retrying can legitimately alter the outcome.
 
-| Loại ERROR | Retry? | Lưu ý |
+| ERROR Type | Retry? | Notes |
 |---|---|---|
-| Rate limit `429` | Có, giới hạn số lần và dùng `Retry-After` nếu có | Có thể cần giảm concurrency |
-| HTTP `503`, lỗi mạng ngắn hạn | Có, backoff + jitter | Không retry vô hạn |
-| Judge timeout | Có thể, số lần nhỏ | Timeout/cancel không chắc đã dừng tính token |
-| Policy hash/version mismatch | **Không tự retry** | Phải sửa cấu hình/artifact |
-| Sai schema parser của judge do prompt/config | Thường không | Sửa hợp đồng chấm, tránh lặp cùng lỗi |
-| Mất `providedContext` đã không capture | Không thể tự sửa bằng retry judge | Cần sửa capture hoặc tái chạy app đúng phương pháp |
-| Lỗi integrity của artifact | Không chấm tiếp bằng dữ liệu nghi vấn | Điều tra store/receipt trước |
-| Evaluator queue đầy | Retry có kiểm soát hoặc đưa vào hàng đợi | Cần giới hạn tải để không tạo thác lỗi |
+| Rate limit `429` | Yes, bounded count honoring `Retry-After` if present | May need to reduce concurrency |
+| HTTP `503`, transient network error | Yes, backoff + jitter | Never retry infinitely |
+| Judge timeout | Possibly, small retry cap | Timeout/cancel may not halt token billing |
+| Policy hash/version mismatch | **Do not auto-retry** | Fix config/artifact first |
+| Judge parser schema failure due to prompt/config | Usually no | Fix scoring contract rather than repeating the error |
+| Lost uncaptured `providedContext` | Cannot be fixed by retrying judge | Fix capture or properly re-run application |
+| Artifact integrity failure | Do not continue scoring questionable data | Investigate storage/receipts first |
+| Evaluator queue full | Controlled retry or enqueue | Throttle load to avoid cascading failures |
 
-### 7.1. Nguyên tắc retry an toàn
+### 7.1. Safe Retry Principles
 
-- Ghi mỗi **attempt** riêng, gồm `attemptNo`, `startedAt`, `duration`, `errorCode`, `traceId` và token/cost.
-- Giới hạn tổng số attempt lẫn deadline toàn bộ case, tránh "timeout × retry" kéo dài quá SLA.
-- Áp dụng exponential backoff có jitter cho lỗi tạm thời; tôn trọng rate limit của provider.
-- Dùng một `evaluationJobId` hoặc khóa idempotency để không phát hành nhiều receipt cuối cho cùng lần chấm.
-- Không retry "input không hợp lệ" của model rồi chọn lần tốt nhất nếu chính sách đang đo chất lượng **của output cụ thể**.
-- Không gọi lại tool tạo side effect (hủy đơn, chuyển tiền, ghi dữ liệu) chỉ để lấy evidence cho evaluator.
-- Nếu chuyển sang **fallback judge**, lưu `judgeVersion`/`policyVersion` mới và **đánh dấu kết quả không hoàn toàn so sánh trực tiếp** với judge gốc trừ khi đã hiệu chuẩn.
+- Log each **attempt** separately with `attemptNo`, `startedAt`, `duration`, `errorCode`, `traceId`, and tokens/cost.
+- Cap both total attempts and overall case deadline so `timeout × retry` does not blow past SLAs.
+- Apply exponential backoff with jitter for transient errors; respect provider rate limits.
+- Use an `evaluationJobId` or idempotency key so retries never emit duplicate final receipts for the same evaluation.
+- Never retry a model's "invalid input" and cherry-pick the best run if policy measures the quality **of a specific output**.
+- Never re-invoke side-effecting tools (canceling orders, transferring funds, mutating records) solely to capture evidence for an evaluator.
+- If switching to a **fallback judge**, record the new `judgeVersion`/`policyVersion` and **flag results as not directly comparable** to the primary judge unless calibrated.
 
-### 7.2. Timeout không hoàn toàn dừng chi phí
+### 7.2. Timeouts Do Not Completely Stop Cost
 
-`Future.cancel(true)` gửi yêu cầu interrupt đến thread trong JVM; thư viện HTTP/provider có thể không lập tức ngừng request đang chạy phía server. Vì vậy:
+`Future.cancel(true)` sends an interrupt to the JVM thread; HTTP clients or providers may not immediately abort server-side execution. Therefore:
 
-- Đặt client timeout cho model/provider và giới hạn số connection.
-- Ghi token/cost từ phản hồi/usage record nếu có, kể cả khi app đã hết deadline.
-- Sử dụng bulkhead để judge chậm không làm nghẽn toàn bộ ứng dụng.
-- Phân biệt `applicationLatencyMs` với `evaluationLatencyMs`: một judge chạy offline không nên bị đưa vào latency phục vụ người dùng.
-- Theo dõi số timeout và số task bị cancel nhưng vẫn tiêu thụ tài nguyên.
+- Configure client timeouts for models/providers and cap connection pools.
+- Record tokens/cost from responses or usage records whenever available, even if the application missed its deadline.
+- Use bulkheads so slow judges do not starve the entire application.
+- Separate `applicationLatencyMs` from `evaluationLatencyMs`: an offline judge must never inflate user-facing latency.
+- Track timeout counts and canceled tasks that still consumed resources.
 
-Retry phục vụ **độ sẵn sàng của hệ thống chấm**, không tự biến một lời giải sai thành đúng. Kết quả chất lượng chỉ nên công bố khi có phán quyết hợp lệ trên cùng bằng chứng và policy.
+Retries improve **evaluation system availability**, not turn a bad answer into a good one. Quality results should only be published once a valid verdict is reached over consistent evidence and policy.
 
-## 8. Báo cáo quality riêng với evaluation health
+## 8. Reporting Quality Separately from Evaluation Health
 
-Một báo cáo đáng tin có ít nhất hai trục:
+A trustworthy report has at least two axes:
 
-1. **Chất lượng ứng dụng trên các ca đã chấm được.**
-2. **Khả năng đánh giá đầy đủ và chính xác của hệ thống chấm.**
+1. **Application quality across successfully evaluated cases.**
+2. **Completeness and reliability of the evaluation system itself.**
 
-Giả sử có 100 ca:
+Suppose there are 100 cases:
 
-| Outcome | Số lượng | Ý nghĩa |
+| Outcome | Count | Meaning |
 |---|---:|---|
-| PASS | 70 | Chấm được, đạt |
-| FAIL | 15 | Chấm được, không đạt |
-| ERROR | 10 | Đáng lẽ chấm nhưng lỗi |
-| NOT_APPLICABLE | 5 | Tiêu chí không áp dụng theo policy |
+| PASS | 70 | Evaluated, meets criterion |
+| FAIL | 15 | Evaluated, violates criterion |
+| ERROR | 10 | Needed evaluation, failed to complete |
+| NOT_APPLICABLE | 5 | Criterion outside scope per policy |
 
-Khi đó:
+Then:
 
 \[
 \text{QualityPassRate} = \frac{\mathrm{PASS}}{\mathrm{PASS}+\mathrm{FAIL}}
@@ -603,26 +603,26 @@ Khi đó:
 =\frac{10}{95}\approx10.53\%.
 \]
 
-`NOT_APPLICABLE` hợp lệ nằm ngoài mẫu số của ba công thức trên; nếu có `NOT_RUN` do scheduler chưa xử lý nhưng case vẫn cần chấm, hãy báo thêm **pending/not-run coverage** hoặc đưa số đó vào tổng case cần chấm. Đừng âm thầm loại nó để coverage tăng giả tạo.
+Valid `NOT_APPLICABLE` cases sit outside the denominator of all three formulas; if `NOT_RUN` cases exist because the scheduler has not processed required checks yet, report **pending/not-run coverage** or include them in the total requiring evaluation. Never silently drop them to inflate coverage.
 
-**Không được chỉ ghi "82.35% đạt" rồi kết luận sản phẩm sẵn sàng phát hành**: 10 ca ERROR có thể bao gồm các tình huống rủi ro cao chưa hề được kiểm chứng.
+**Never report only "82.35% pass" and declare the product ready to ship**: the 10 ERROR cases could contain high-risk scenarios that were never verified.
 
-### 8.1. Dashboard nên tách những chỉ số nào?
+### 8.1. Which Metrics Should Dashboards Separate?
 
-| Nhóm báo cáo | Chỉ số | Mục đích |
+| Report Group | Metrics | Purpose |
 |---|---|---|
-| **Quality** | PASS rate, FAIL rate, score distribution, unsupported claim rate | Theo dõi chất lượng ứng dụng |
-| **Evaluation health** | ERROR rate, timeout, 429, evaluator queue depth, retry count | Theo dõi hạ tầng chấm |
-| **Coverage** | Số ca applicable, scored, N/A, ERROR, NOT_RUN | Biết có đủ bằng chứng đưa ra kết luận |
-| **Release policy** | Hard gate failures, mandatory evaluation coverage | Chặn lỗi bắt buộc |
-| **Cost / performance** | Application p95, evaluation p95, token/cost serving và judging | Phân biệt chi phí hai luồng |
-| **Lineage** | Dataset, rubric, judge, prompt, model, pipeline versions | So sánh công bằng A/B |
+| **Quality** | PASS rate, FAIL rate, score distribution, unsupported claim rate | Track application quality |
+| **Evaluation health** | ERROR rate, timeouts, 429s, evaluator queue depth, retry counts | Track scoring infrastructure |
+| **Coverage** | Applicable, scored, N/A, ERROR, and NOT_RUN counts | Confirm sufficient evidence to decide |
+| **Release policy** | Hard-gate failures, mandatory evaluation coverage | Block mandatory violations |
+| **Cost / performance** | Application p95, evaluation p95, serving vs. judging tokens/cost | Separate costs across both flows |
+| **Lineage** | Dataset, rubric, judge, prompt, model, and pipeline versions | Fair A/B comparisons |
 
-Một **evaluation success rate** cao nghĩa là hệ thống chấm hoạt động tốt, không có nghĩa ứng dụng trả lời đúng. Một **quality pass rate** cao nhưng coverage thấp cũng không bảo đảm chất lượng trên toàn bộ dataset.
+A high **evaluation success rate** means the scoring system ran reliably—not that the application answered accurately. Equally, a high **quality pass rate** with low coverage does not guarantee quality across the full dataset.
 
-### 8.2. Mã tổng hợp quyết định release
+### 8.2. Release Decision Aggregation Code
 
-Ở mức case, có thể đặt chính sách:
+At the case level, a policy can be written as:
 
 ```java
 import java.util.List;
@@ -635,7 +635,7 @@ static GateDecision evaluateRelease(
         Set<String> mandatoryCriteria,
         Set<String> hardGates) {
 
-    // Vi phạm hard gate đã có bằng chứng là lý do chặn rõ ràng.
+    // Proven hard-gate violations are an immediate blocker.
     boolean failedGate = results.stream().anyMatch(r ->
             hardGates.contains(r.criterionId())
                     && r.status() == ResilientCriterionRunner.Status.FAIL);
@@ -643,8 +643,8 @@ static GateDecision evaluateRelease(
         return new GateDecision(false, "HARD_GATE_FAILED");
     }
 
-    // Không có phán quyết hợp lệ cho tiêu chí bắt buộc:
-    // chặn phát hành vì chưa đủ cơ sở khẳng định chất lượng.
+    // Missing valid verdict for a mandatory criterion:
+    // block release because compliance cannot be proven.
     for (String id : mandatoryCriteria) {
         var result = results.stream()
                 .filter(r -> id.equals(r.criterionId()))
@@ -665,39 +665,39 @@ static GateDecision evaluateRelease(
 }
 ```
 
-Trong ví dụ này, `mandatoryCriteria` là tập tiêu chí **bắt buộc có phán quyết ở case đang xét**, vì thế N/A đối với một tiêu chí trong tập này là sai cấu hình hoặc thiếu khả năng đánh giá. Ở hệ thống thực, nên xác minh không có `criterionId` trùng, tập mandatory/hard gate đầy đủ, và đặt chính sách cho các tiêu chí không bắt buộc đang ERROR. **Hàm không thay thế release gate toàn dataset, SLA, chi phí và các tiêu chí chất lượng mềm**.
+In this example, `mandatoryCriteria` is the set of criteria **required to yield a verdict on this specific case**, so N/A on a member of that set indicates a misconfiguration or missing evaluation capability. In production systems, verify there are no duplicate `criterionId` entries, mandatory/hard-gate sets are complete, and policies exist for optional criteria in ERROR state. **This function does not replace dataset-wide release gates, SLAs, cost budgets, or soft quality thresholds.**
 
-### 8.3. Khi nào nên chặn phát hành?
+### 8.3. When Should Release Be Blocked?
 
-| Tình trạng | Gợi ý quyết định | Giải thích |
+| Situation | Suggested Decision | Explanation |
 |---|---|---|
-| Có bằng chứng gọi tool trái quyền | Chặn phát hành | FAIL ở hard gate |
-| Judge fact checking lỗi cho case bắt buộc | Chặn cho tới khi chấm lại | Không thể chứng minh điều kiện đạt |
-| Judge clarity bị lỗi cho ca không quan trọng, policy cho phép | Có thể ghi cảnh báo, không tự coi PASS | Cần quản trị error budget và coverage |
-| Tất cả mandatory PASS nhưng p95 vượt SLA | Chặn hoặc xem lại mục tiêu vận hành | Chất lượng nội dung không bù cho vi phạm SLA |
-| Chỉ có N/A hợp lệ theo policy | Không tính score cho tiêu chí đó | Không phát minh điểm 0 hay 1 |
-| Baseline A 0 ERROR, candidate B 15 ERROR | Không kết luận B kém chất lượng chỉ dựa trên số FAIL | Điều tra judge/capture trước khi so sánh |
+| Proven unauthorized tool call | Block release | Hard-gate FAIL |
+| Fact-checking judge fails on a mandatory case | Block until re-evaluated | Cannot prove requirement is met |
+| Clarity judge fails on a non-critical case, policy permits | May log warning; never mark PASS | Manage error budget and coverage |
+| All mandatory criteria PASS yet p95 exceeds SLA | Block or review operational target | Content quality does not excuse SLA breach |
+| Valid N/A per policy | Do not score that criterion | Never invent 0 or 1 |
+| Baseline A has 0 ERROR, candidate B has 15 ERROR | Do not conclude B is worse from FAIL count alone | Fix judge/capture before comparing |
 
-## 9. Quan sát lỗi hệ thống chấm bằng metrics và traces
+## 9. Observing Evaluation Errors via Metrics and Traces
 
-Spring AI hỗ trợ observability dựa trên Micrometer cho nhiều thành phần như ChatClient, ChatModel, advisors, vector store và tool, tùy phiên bản và cấu hình. Ứng dụng cần thêm **các metric của pipeline đánh giá** để quan sát trạng thái evaluator.
+Spring AI supports Micrometer-based observability across components like `ChatClient`, `ChatModel`, advisors, vector stores, and tools, depending on version and configuration. Applications should add **evaluation pipeline metrics** to monitor evaluator health.
 
-Các tên metric dưới đây là **gợi ý do ứng dụng tự đặt**, không phải tên meter mặc định của Spring AI:
+The metric names below are **application-defined suggestions**, not default Spring AI meters:
 
-| Metric | Định nghĩa / gợi ý label | Ý nghĩa |
+| Metric | Definition / Suggested Labels | Meaning |
 |---|---|---|
-| `ai_evaluation_outcome_total` | Counter theo criterion/status | Phân biệt PASS/FAIL/N/A/ERROR |
-| `ai_evaluation_error_total` | Counter theo criterion/reasonCode | Tìm loại lỗi hạ tầng nổi bật |
-| `ai_evaluation_duration` | Timer của mỗi evaluator | Theo dõi p50/p95 latency chấm |
-| `ai_evaluation_timeout_total` | Counter timeout judge | Phân tích deadline/quota |
-| `ai_evaluation_retry_total` | Counter theo loại lỗi | Phát hiện retry storm |
-| `ai_evaluation_queue_depth` | Gauge queue judge | Giám sát backpressure |
-| `ai_evidence_missing_total` | Counter theo loại evidence | Tìm lỗi instrumentation |
-| `ai_evaluation_cost_usd` | Chi phí đánh giá ước tính theo model | Tách cost judge khỏi serving |
+| `ai_evaluation_outcome_total` | Counter by `criterion`/`status` | Separates PASS/FAIL/N/A/ERROR |
+| `ai_evaluation_error_total` | Counter by `criterion`/`reasonCode` | Surfaces dominant infra faults |
+| `ai_evaluation_duration` | Timer per evaluator | Tracks scoring p50/p95 latency |
+| `ai_evaluation_timeout_total` | Counter for judge timeouts | Analyzes deadlines/quotas |
+| `ai_evaluation_retry_total` | Counter by error type | Detects retry storms |
+| `ai_evaluation_queue_depth` | Gauge for judge queue | Monitors backpressure |
+| `ai_evidence_missing_total` | Counter by evidence kind | Spots instrumentation bugs |
+| `ai_evaluation_cost_usd` | Estimated evaluation cost by model | Isolates judge cost from serving |
 
-Giữ số chiều label hợp lý, chẳng hạn `criterionId`, `status`, `reasonCode`, `policyVersion` được quản lý. Không đưa `caseId`, `userId`, raw prompt, email, thông tin giao dịch hoặc văn bản tài liệu vào metric tags; chúng có cardinality lớn và có thể nhạy cảm.
+Keep label cardinality bounded, e.g., `criterionId`, `status`, `reasonCode`, and controlled `policyVersion`. Never put `caseId`, `userId`, raw prompts, emails, transaction details, or document text into metric tags; they cause high cardinality and leak sensitive data.
 
-### 9.1. Bản ghi lỗi có thể truy vết
+### 9.1. Traceable Error Record
 
 ```json
 {
@@ -719,130 +719,130 @@ Giữ số chiều label hợp lý, chẳng hạn `criterionId`, `status`, `reas
 }
 ```
 
-Đây là bản ghi ví dụ. `evaluationLatencyMs` có thể vượt `timeoutMs` vì có nhiều attempt/backoff; chỉ cần đặt tên chính xác và ghi được từng attempt. Tất cả timestamp/usage/cost phải có nguồn đo rõ ràng. Khi điều tra, mở trace của đúng lượt judge, so với context và raw output đã lưu, không dùng dữ liệu business live thay thế một snapshot cũ một cách âm thầm.
+This is an example record. `evaluationLatencyMs` can exceed `timeoutMs` due to multiple attempts or backoff; name fields accurately and record each attempt. All timestamps, usage, and cost figures must come from clear measurement sources. When investigating, open the trace for that exact judge invocation, compare against stored context and raw output, and never silently substitute live business data for an old snapshot.
 
-### 9.2. Dấu hiệu nào cho thấy "chất lượng giảm" hay "hệ thống chấm hỏng"?
+### 9.2. Signals: "Quality Dropped" vs. "Evaluation System Broke"?
 
-| Quan sát | Giải thích khả dĩ | Bước xác minh |
+| Observation | Likely Explanation | Verification Step |
 |---|---|---|
-| Quality pass rate giảm, ERROR rate ổn định | Output model/pipeline có thể hồi quy | Xem case PASS→FAIL, nguồn RAG và trace generation |
-| ERROR tăng do 429, FAIL số lượng không đổi | Judge/provider bị giới hạn | Kiểm quota, concurrency, retry/backoff |
-| ERROR tăng do `MISSING_RAG_EVIDENCE` | Lỗi capture hoặc advisor instrumentation | Xem prompt assembly và evidence pipeline |
-| `INVALID_APP_JSON` FAIL tăng | Model output vi phạm schema | Xem raw response, model/prompt version |
-| `INVALID_JUDGE_RESPONSE` ERROR tăng | Judge output không theo hợp đồng | Xem judge prompt/schema/parser |
-| Tool permission FAIL tăng | Rủi ro hành động agent | Xem runtime events; tăng enforcement trước side effect |
-| ERROR bằng 0 nhưng coverage thấp do NOT_RUN | Scheduler/runner bỏ tác vụ | Kiểm danh sách criterion dự kiến và job queue |
-| Evaluation cost tăng nhưng serving cost không đổi | Thử lại judge nhiều lần hoặc thêm criteria | So số judge call và token usage |
+| Quality pass rate drops, ERROR rate stable | Model/pipeline output may have regressed | Inspect PASS→FAIL cases, RAG sources, and generation traces |
+| ERROR rises due to 429 while FAIL stays flat | Judge/provider throttled | Check quotas, concurrency, retry/backoff |
+| ERROR rises due to `MISSING_RAG_EVIDENCE` | Capture or advisor instrumentation fault | Inspect prompt assembly and evidence pipeline |
+| `INVALID_APP_JSON` FAIL rises | Model output violates schema | Inspect raw response, model/prompt versions |
+| `INVALID_JUDGE_RESPONSE` ERROR rises | Judge output broke contract | Inspect judge prompt/schema/parser |
+| Tool permission FAIL rises | Agent action risk | Inspect runtime events; tighten pre-side-effect enforcement |
+| Zero ERROR yet coverage low due to `NOT_RUN` | Scheduler/runner dropped tasks | Check expected criterion list and job queue |
+| Evaluation cost rises while serving cost stays flat | Excessive judge retries or added criteria | Compare judge call counts and token usage |
 
-## 10. So sánh phiên bản mà không trộn chất lượng với lỗi chấm
+## 10. Comparing Versions Without Mixing Quality and Evaluation Errors
 
-Giả sử dataset gồm 200 case giống nhau:
+Suppose an identical 200-case dataset yields:
 
-| Chỉ số | Baseline A | Candidate B |
+| Metric | Baseline A | Candidate B |
 |---|---:|---:|
 | PASS | 182 | 172 |
 | FAIL | 14 | 13 |
 | ERROR | 4 | 15 |
 | N/A | 0 | 0 |
-| Quality pass rate trên ca đã chấm | 92.86% | 92.97% |
+| Quality pass rate on evaluated cases | 92.86% | 92.97% |
 | Evaluation coverage | 98.0% | 92.5% |
 
-Nếu chỉ nhìn số PASS tuyệt đối, B có vẻ kém hơn (172 so với 182). Nhưng **pass rate trên các ca chấm được** gần như không đổi; vấn đề nổi bật là coverage của B giảm vì 15 ERROR. Chưa thể khẳng định B kém chất lượng hơn A chỉ từ bảng này.
+Looking solely at raw PASS count, B appears worse (172 vs. 182). Yet **pass rate on evaluated cases** is nearly identical; the standout issue is B's drop in coverage due to 15 ERRORs. You cannot conclude B has lower quality than A from this table alone.
 
-Mặt khác, cũng **không thể kết luận hai phiên bản có chất lượng tương đương**: các ca ERROR của B có thể chính là những câu hỏi khó nhất. Cần sửa hệ thống chấm, đánh giá lại các ca chưa có phán quyết và so sánh trên cùng một tập case có đủ bằng chứng.
+Equally, **you cannot conclude both versions have equal quality**: B's 15 ERROR cases might be the hardest questions in the set. Fix the evaluation pipeline, re-evaluate unevaluated cases, and compare on the exact same fully evidenced case set.
 
-### 10.1. Quy trình hồi quy đúng
+### 10.1. Proper Regression Workflow
 
-1. Cố định `datasetVersion`, policy, criterion thresholds, judge prompt/model và schema đánh giá khi so A/B.
-2. Lưu raw output, `providedContext`, tool events, snapshot nghiệp vụ và trace cho mỗi `runId`.
-3. Báo riêng `PASS/FAIL/N/A/ERROR/NOT_RUN` trên mỗi criterion và mỗi nhóm case.
-4. Đối chiếu các case A/B đều được chấm, nhưng không bỏ qua nhóm case chỉ một bên bị ERROR.
-5. Thử lại ERROR có thể khắc phục bằng **cùng evidence và policy**, không tự gọi lại model phục vụ rồi coi là cùng output.
-6. Chỉ tính điểm tổng và kết luận release sau khi đạt coverage/error budget đã định.
-7. Kiểm tra thêm hard gates, p95 latency và cost của **ứng dụng**, tách khỏi chi phí của quá trình chấm.
+1. Pin `datasetVersion`, policy, criterion thresholds, judge prompt/model, and evaluation schemas when comparing A/B.
+2. Save raw outputs, `providedContext`, tool events, business snapshots, and traces for each `runId`.
+3. Report `PASS/FAIL/N/A/ERROR/NOT_RUN` separately per criterion and case slice.
+4. Pair cases where both A and B were evaluated, without ignoring slices where only one side hit ERROR.
+5. Retry recoverable ERRORs using **the exact same stored evidence and policy**, never calling the serving model again and pretending it is the same output.
+6. Compute aggregate scores and release verdicts only after meeting coverage/error budgets.
+7. Check hard gates, **application** p95 latency, and **application** cost separately from evaluation overhead.
 
-Nếu sửa judge prompt/model hoặc policy để khắc phục ERROR, phải ghi phiên bản mới và chấm lại baseline khi cần so sánh; không lấy kết quả theo thước đo mới của B so với thước đo cũ của A như thể không có gì thay đổi.
+If you edit the judge prompt/model or policy to resolve an ERROR, assign a new version and re-score the baseline when comparing; never compare B under the new yardstick against A under the old yardstick as though nothing changed.
 
-## 11. Quy trình ứng phó khi ERROR tăng đột biến
+## 11. Incident Response Playbook When ERRORs Spike
 
-Một runbook ngắn giúp tránh "sửa" nhầm prompt/model khi lỗi nằm ở judge:
+A concise runbook to avoid "fixing" prompts/models when the judge is broken:
 
-1. **Xác định tín hiệu:** `evaluation_error_total` và coverage thay đổi khi nào, criterion nào, reasonCode nào?
-2. **Kiểm soát tác động:** tạm dừng quyết định release với tiêu chí bắt buộc; không tự động đánh fail hàng loạt cho model.
-3. **Đối chiếu traces:** xem judge/provider errors, rate limit, queue depth, snapshot capture, parser exceptions; kiểm phiên bản triển khai.
-4. **Phân loại:** lỗi tạm thời (timeout/429/503), lỗi cấu hình (schema/version), lỗi evidence (missing/integrity), lỗi scheduling (NOT_RUN).
-5. **Khắc phục tương ứng:** retry có giới hạn, giảm concurrency, sửa instrumentation, phục hồi artifact, khôi phục policy; không sửa dữ liệu test để "cho qua".
-6. **Re-score:** chạy lại đánh giá trên **đúng output và evidence đã capture**, lưu các attempt và receipt mới.
-7. **Đánh giá lại release:** kiểm hard gates, coverage và metrics khi phán quyết đã đầy đủ; ghi lại root cause và cách ngăn tái diễn.
+1. **Identify the signal:** when did `evaluation_error_total` and coverage shift, on which criterion, and with which `reasonCode`?
+2. **Contain impact:** pause release decisions for mandatory criteria; never bulk-mark models as FAIL.
+3. **Inspect traces:** check judge/provider errors, rate limits, queue depth, snapshot capture, parser exceptions, and deployed versions.
+4. **Classify:** transient fault (timeout/429/503), config fault (schema/version), evidence fault (missing/integrity), or scheduling fault (`NOT_RUN`).
+5. **Remediate accordingly:** bounded retries, reduce concurrency, fix instrumentation, restore artifacts, or restore policy; never alter test data just to "pass."
+6. **Re-score:** re-run evaluation on **the exact captured output and evidence**, recording new attempts and receipts.
+7. **Re-evaluate release:** check hard gates, coverage, and metrics once verdicts are complete; document root cause and preventive actions.
 
-Đối với ứng dụng có rủi ro cao, thiếu bằng chứng kiểm chứng là lý do chính đáng để **chặn phát hành**. Đối với tiêu chí phụ ít quan trọng, có thể cho phép release cùng cảnh báo theo policy, nhưng phải công bố tỷ lệ chưa chấm và lý do.
+For high-risk applications, missing verification evidence is a valid reason to **block release**. For minor secondary criteria, policy may allow releasing with a warning—provided un-evaluated rates and reasons are transparently published.
 
-## 12. Những lỗi triển khai cần tránh
+## 12. Implementation Pitfalls to Avoid
 
-1. **Catch mọi exception rồi trả `EvaluationResponse(false, 0)`.** Làm lẫn lỗi hệ thống chấm với chất lượng model.
-2. **Coi mọi parser exception là ERROR.** Nếu parser kiểm tra raw output ứng dụng vẫn chạy đúng, output sai JSON phải là FAIL.
-3. **Coi mọi lỗi tool là lỗi evaluator.** Tool đã trả 403 nhưng model vẫn tuyên bố thành công có thể là FAIL của câu trả lời.
-4. **Dùng null context như context rỗng.** Mất bằng chứng không chứng minh không có nguồn.
-5. **Dùng N/A để che việc judge không chạy.** Phải phân biệt ERROR và NOT_RUN.
-6. **Bỏ ERROR khỏi mẫu số mà không báo coverage.** Làm pass rate trông tốt giả tạo.
-7. **Retry vô hạn hoặc không giới hạn queue.** Gây tăng chi phí, trễ và thác lỗi.
-8. **Tự chuyển judge sang model khác mà không ghi phiên bản.** Điểm A/B có thể không còn so sánh được.
-9. **Dùng `Future.cancel(true)` rồi tin request provider đã ngừng.** Lời gọi ngoài có thể vẫn chạy hoặc phát sinh chi phí.
-10. **Gọi lại tool có side effect để lấy bằng chứng.** Có thể thực hiện lại giao dịch thật.
-11. **Lưu raw exception chứa PII/API key trong metric labels.** Vi phạm bảo mật và tăng cardinality.
-12. **Không ghi policy/judge/dataset version cùng kết quả.** Khó phân biệt thay đổi thước đo với thay đổi model.
-13. **Dùng một điểm tổng cho cả SLA, relevance, groundedness và quyền tool.** Đơn vị và mức rủi ro khác nhau; cần điều kiện riêng.
-14. **Báo release PASS dù mandatory evaluation ERROR.** Chưa đủ bằng chứng để kết luận điều kiện bắt buộc đạt.
+1. **Catching every exception and returning `EvaluationResponse(false, 0)`.** Conflates evaluation infra faults with model quality.
+2. **Treating every parser exception as ERROR.** When a parser inspecting raw application output works properly, invalid JSON from the model is a FAIL.
+3. **Treating every tool error as an evaluator error.** A tool returning 403 while the model claims success can be a response FAIL.
+4. **Treating null context as empty context.** Lost evidence does not prove zero sources exist.
+5. **Using N/A to mask unexecuted judges.** Separate ERROR from `NOT_RUN`.
+6. **Dropping ERROR from the denominator without reporting coverage.** Artificially inflates pass rates.
+7. **Unbounded retries or unbounded queues.** Causes cost spikes, latency bloat, and cascading failures.
+8. **Switching judges to another model without versioning.** Makes A/B scores non-comparable.
+9. **Assuming `Future.cancel(true)` stops provider requests.** External calls may continue running and incurring charges.
+10. **Re-invoking side-effecting tools to capture evidence.** Can replay real transactions.
+11. **Putting raw exceptions with PII/API keys into metric labels.** Breaches security and explodes cardinality.
+12. **Omitting policy/judge/dataset versions on results.** Prevents telling yardstick shifts apart from model changes.
+13. **Using one combined score for SLA, relevancy, groundedness, and tool permissions.** Differing units and risk levels demand separate conditions.
+14. **Marking a release PASS despite mandatory evaluation ERRORs.** Insufficient evidence to claim mandatory rules passed.
 
-## 13. Bài tập thực hành
+## 13. Hands-On Practice Exercise
 
-**Bối cảnh:** Một trợ lý Spring AI tra cứu chính sách hoàn tiền bằng RAG, tra trạng thái đơn qua `lookupOrder` và đôi khi hủy đơn qua `cancelOrder`. Nhóm có evaluator relevance, fact checking, JSON contract và tool policy.
+**Scenario:** A Spring AI assistant looks up refund policies via RAG, checks order status via `lookupOrder`, and occasionally cancels orders via `cancelOrder`. The team has relevancy, fact-checking, JSON contract, and tool-policy evaluators.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Viết policy phân biệt PASS/FAIL/N/A/ERROR và trạng thái NOT_RUN của scheduler cho từng tiêu chí.
-2. Tạo ít nhất **10 ca**: output JSON sai, câu trả lời sai nguồn, groundedness PASS, judge timeout, judge 429, thiếu `providedContext`, không cần tool, tool trái quyền, mất tool trace, evaluator trả score NaN.
-3. Dùng `ResilientCriterionRunner` bao bọc ít nhất hai evaluator thực hoặc stub, áp timeout và giới hạn executor; xác minh exception tạo ERROR.
-4. Viết một JSON rule trả FAIL đối với output ứng dụng sai định dạng nhưng không ném exception ra ngoài.
-5. Tính quality pass rate, evaluation coverage và evaluation error rate khi có N/A/ERROR.
-6. Tạo hard gate cho citation/tool permission, chặn release khi có lỗi quyền hoặc mandatory evaluator chưa chấm được.
-7. So kết quả A/B trên cùng dataset; giải thích sự khác biệt giữa số FAIL tăng thật và số ERROR tăng do provider judge.
-8. Liên kết một lỗi judge 429 và một lỗi model trả JSON sai với traces; nêu rõ metric nào tăng ở từng trường hợp.
+1. Write a policy distinguishing PASS/FAIL/N/A/ERROR and scheduler `NOT_RUN` for every criterion.
+2. Create at least **10 cases**: malformed JSON output, factually wrong answer, groundedness PASS, judge timeout, judge 429, missing `providedContext`, no tool needed, unauthorized tool call, lost tool trace, and evaluator returning `NaN` score.
+3. Use `ResilientCriterionRunner` to wrap at least two real or stub evaluators with deadlines and a bounded executor; verify exceptions yield ERROR.
+4. Write a JSON rule returning FAIL on malformed application output without letting exceptions escape.
+5. Compute quality pass rate, evaluation coverage, and evaluation error rate when N/A and ERROR are present.
+6. Build hard gates for citation/tool permissions that block release on permission faults or unevaluated mandatory criteria.
+7. Compare A/B results on the same dataset; explain the difference between a real rise in FAILs and a rise in ERRORs from the judge provider.
+8. Link one judge 429 fault and one malformed-JSON model failure to traces; state which metrics rise in each case.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-- Nếu model trả sai định dạng JSON, tại sao đây thường là FAIL chứ không phải ERROR?
-- Nếu judge bị timeout, điểm groundedness có được phép tự đặt thành 0 không?
-- Vì sao `retrievalCaptured = false` khác `retrievalCaptured = true` cùng với `documents = []`?
-- Trong trường hợp nào `tool_policy = NOT_APPLICABLE` là hợp lệ?
-- Tại sao retry đánh giá không được gọi lại `cancelOrder` thật?
-- Một bảng A/B chỉ có pass rate trên các ca chấm được có đủ chứng minh B tốt hơn A không?
+- If the model returns malformed JSON, why is this usually a FAIL rather than an ERROR?
+- When a judge times out, is it acceptable to default the groundedness score to 0?
+- Why does `retrievalCaptured = false` differ from `retrievalCaptured = true` with `documents = []`?
+- Under what condition is `tool_policy = NOT_APPLICABLE` valid?
+- Why must evaluation retries never re-invoke a real `cancelOrder` tool?
+- Is an A/B table showing only pass rate over evaluated cases sufficient to prove B outperforms A?
 
-## 14. Checklist triển khai
+## 14. Implementation Checklist
 
-- [ ] Có taxonomy trạng thái `PASS`, `FAIL`, `NOT_APPLICABLE`, `ERROR` và scheduler `NOT_RUN`.
-- [ ] Phân biệt output ứng dụng sai với lỗi hệ thống chấm ở từng bước parse, retrieval, judge và tool.
-- [ ] Capture đầy đủ đúng raw output, `providedContext`, tool events, policy/judge/dataset version.
-- [ ] `reasonCode` ổn định; feedback không làm lộ dữ liệu nhạy cảm.
-- [ ] Timeout, retry, backoff, quota, executor, queue và circuit breaker có giới hạn.
-- [ ] Mọi ERROR được ghi nhận với attempt, trace và trạng thái capture; không ngầm biến thành FAIL.
-- [ ] Mọi N/A có applicability reason rõ, không được dùng thay ERROR.
-- [ ] Có unit tests cho judge exception, timeout, score sai thang, JSON output lỗi và thiếu evidence.
-- [ ] Báo cáo quality pass rate **tách riêng** evaluation coverage, ERROR rate và NOT_RUN.
-- [ ] Mandatory hard gates không được vượt qua khi chưa có phán quyết hợp lệ.
-- [ ] So sánh prompt/model/pipeline trên cùng policy và evidence; re-score ERROR khi phù hợp.
-- [ ] Liên kết evaluator metrics/traces/token/cost/latency với application metrics nhưng không nhập nhằng hai luồng.
+- [ ] A status taxonomy exists covering `PASS`, `FAIL`, `NOT_APPLICABLE`, `ERROR`, and scheduler `NOT_RUN`.
+- [ ] Bad application outputs are separated from evaluation system errors across parsing, retrieval, judge, and tool stages.
+- [ ] Raw output, `providedContext`, tool events, and policy/judge/dataset versions are captured completely.
+- [ ] `reasonCode` values are stable; feedback never exposes sensitive data.
+- [ ] Timeouts, retries, backoff, quotas, executors, queues, and circuit breakers are bounded.
+- [ ] Every ERROR is recorded with attempts, traces, and capture status; never silently converted to FAIL.
+- [ ] Every N/A carries an explicit applicability reason and is never used in place of ERROR.
+- [ ] Unit tests cover judge exceptions, timeouts, out-of-scale scores, malformed JSON outputs, and missing evidence.
+- [ ] Reports display quality pass rate **separately** from evaluation coverage, ERROR rate, and `NOT_RUN`.
+- [ ] Mandatory hard gates cannot pass without a valid verdict.
+- [ ] Prompt/model/pipeline comparisons share identical policies and evidence; ERRORs are re-scored appropriately.
+- [ ] Evaluator metrics/traces/tokens/cost/latency link to application metrics without conflating the two flows.
 
-## Tổng kết
+## Summary
 
-Chất lượng ứng dụng và độ tin cậy của hệ thống đánh giá là **hai vấn đề độc lập**. `FAIL` chỉ nên được dùng khi evaluator đã chạy và có đủ bằng chứng rằng đầu ra vi phạm tiêu chí. `ERROR` phản ánh việc không thể đưa ra phán quyết vì lỗi judge, timeout, dữ liệu tham chiếu hoặc hạ tầng chấm; `NOT_APPLICABLE` là trường hợp hợp lệ không cần chấm; `NOT_RUN` là tác vụ chưa thực hiện. Trong Spring AI, hãy bao bọc `Evaluator` bằng lớp điều phối có trạng thái và lý do rõ ràng, giới hạn tài nguyên, báo chất lượng và coverage riêng, đồng thời liên kết với metrics/traces/chi phí/độ trễ. Nhờ đó, thay đổi theo prompt, model và pipeline được đánh giá dựa trên bằng chứng thay vì bị nhiễu bởi sự cố của chính hệ thống chấm.
+Application quality and evaluation system reliability are **two independent concerns**. `FAIL` should only be emitted when an evaluator ran with sufficient evidence showing the output violated a criterion. `ERROR` reflects the inability to reach a verdict due to judge faults, timeouts, missing reference data, or scoring infrastructure failures; `NOT_APPLICABLE` covers valid policy exclusions; `NOT_RUN` marks tasks not yet executed. In Spring AI, wrap `Evaluator` with an orchestration layer providing explicit statuses and reason codes, bound execution resources, report quality separately from coverage, and link with metrics, traces, cost, and latency. That ensures prompt, model, and pipeline decisions rest on real evidence rather than noise from scoring-system failures.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse` và các evaluator dựng sẵn.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): quan sát ChatClient, model, advisor, vector store và tool.
-- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): vòng đời thực thi công cụ và dữ liệu cần kiểm chứng.
-- [Micrometer — Documentation](https://docs.micrometer.io/): instrumentation cho metrics/timers và tracing.
-- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): liên kết các span và lỗi theo một request.
-- [Java — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): quản lý tác vụ Java và giới hạn thực thi.
-- [Java — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): timeout, cancellation và các giới hạn của interrupt.
+- [Spring AI — Evaluation Testing](https://docs.spring.io/spring-ai/reference/api/testing.html): `Evaluator`, `EvaluationRequest`, `EvaluationResponse`, and built-in evaluators.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): observing `ChatClient`, models, advisors, vector stores, and tools.
+- [Spring AI — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): tool execution lifecycle and verifiable telemetry.
+- [Micrometer — Documentation](https://docs.micrometer.io/): instrumentation for metrics, timers, and tracing.
+- [OpenTelemetry — Traces](https://opentelemetry.io/docs/concepts/signals/traces/): correlating spans and errors across a request.
+- [Java — ExecutorService](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/ExecutorService.html): managing Java tasks and execution bounds.
+- [Java — Future](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/util/concurrent/Future.html): timeouts, cancellation, and interrupt limitations.

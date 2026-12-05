@@ -1,18 +1,18 @@
-# Issuer hợp lệ hoặc không khớp
+# Valid and Mismatched Issuers
 
-Trong ứng dụng Spring Security dùng JWT làm bearer token, máy chủ tài nguyên (Resource Server) cần biết **ai được phép phát hành token**. Trường `iss` (*issuer*) trong JWT mô tả bên phát hành; token có chữ ký đúng nhưng khai báo issuer khác với nguồn được tin cậy vẫn phải bị từ chối. Đây là phép kiểm tra độc lập với việc đọc được JWT hay xác minh được chữ ký.
+In a Spring Security application using JWTs as bearer tokens, the Resource Server needs to know **who is allowed to issue tokens**. The `iss` (*issuer*) claim inside a JWT identifies the issuing party; a token with a valid signature that declares an issuer different from the trusted source must still be rejected. This check is independent of being able to parse the JWT or verify its signature.
 
-Bài học thuộc chương **JWT và token thực** của **SPRING_SECURITY_TESTING**. Mục tiêu là kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng **spring-security-test**, đặc biệt phân biệt bài test gắn sẵn một `JwtAuthenticationToken` giả lập với bài test gửi **JWT đã được ký** qua luồng xử lý HTTP thật. Ví dụ chính sử dụng Spring Security Resource Server trên **Servlet** với **MockMvc**; cuối bài liên hệ tới **WebTestClient** cho Reactive và các nhà cung cấp OAuth2/OIDC.
+This lesson belongs to the **JWT and Real Tokens** chapter of **SPRING_SECURITY_TESTING**. The goal is to verify authentication, authorization, and HTTP protection using **spring-security-test**, specifically distinguishing tests that attach a mocked `JwtAuthenticationToken` from tests that send a **signed JWT** through the real HTTP processing flow. The main examples use Spring Security Resource Server on **Servlet** with **MockMvc**; the end of the lesson connects to **WebTestClient** for Reactive and OAuth2/OIDC providers.
 
-## 1. Issuer là gì và kiểm tra ở đâu?
+## 1. What Is an Issuer and Where Is It Checked?
 
-Một JWT điển hình có ba phần:
+A typical JWT has three parts:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Payload ví dụ (đã giải mã để dễ đọc):
+Example payload (decoded for readability):
 
 ```json
 {
@@ -24,58 +24,58 @@ Payload ví dụ (đã giải mã để dễ đọc):
 }
 ```
 
-- **`iss`**: danh tính bên phát hành. Với OIDC, thường trùng chính xác giá trị `issuer` trong tài liệu discovery của nhà cung cấp. Đây là một định danh dạng URL, **không phải địa chỉ tùy ý mà API chấp nhận**.
-- **`sub`**: chủ thể của token, ví dụ người dùng `alice`. `sub` không dùng thay cho `iss`.
-- **`aud`**: đối tượng sử dụng token. Token từ issuer tin cậy vẫn có thể không dành cho API hiện tại nếu audience sai.
-- **`iat`, `exp`, `nbf`**: thông tin thời gian. Token hết hạn hoặc chưa đến thời điểm sử dụng phải bị xử lý theo chính sách xác thực.
-- **Chữ ký**: giúp kiểm tra token có bị thay đổi và có được ký bằng khóa mà bộ giải mã tin cậy hay không.
+- **`iss`**: identity of the issuing party. With OIDC, this usually matches the exact `issuer` value in the provider's discovery document. It is a URL-style identifier, **not an arbitrary address that the API accepts**.
+- **`sub`**: subject of the token, such as the user `alice`. `sub` is not a substitute for `iss`.
+- **`aud`**: intended recipient of the token. A token from a trusted issuer may still not be meant for the current API if the audience is wrong.
+- **`iat`, `exp`, `nbf`**: timing metadata. Tokens that are expired or not yet valid must be handled according to the authentication policy.
+- **Signature**: verifies that the token has not been tampered with and was signed by a key trusted by the decoder.
 
-Đọc payload bằng Base64URL chỉ là **giải mã dữ liệu**, không xác minh chữ ký, issuer, thời hạn hay audience. Một kẻ tấn công cũng có thể tự viết chuỗi `"iss": "https://identity.example.test/realms/training"`. API chỉ được tin giá trị đó **sau khi** token đã qua xác minh mật mã và bộ kiểm tra claim.
+Decoding the payload with Base64URL is merely **data decoding**—it does not verify the signature, issuer, expiration, or audience. An attacker could easily write `"iss": "https://identity.example.test/realms/training"`. The API may trust that value **only after** the token has passed cryptographic verification and the claim validators.
 
-Giả sử API tin cậy một issuer duy nhất:
+Suppose the API trusts a single issuer:
 
 ```text
 EXPECTED_ISSUER = https://identity.example.test/realms/training
 ```
 
-| Token | Chữ ký hợp lệ? | `iss` | Kết quả dự kiến |
+| Token | Valid Signature? | `iss` | Expected Result |
 | --- | --- | --- | --- |
-| A | Có | `https://identity.example.test/realms/training` | Qua bước issuer; còn phải qua các kiểm tra khác |
-| B | Có | `https://identity.example.test/realms/other` | **401 Unauthorized** do issuer không khớp |
-| C | Có | Thiếu `iss` | **401 Unauthorized** khi bật validator yêu cầu issuer |
-| D | Không | Đúng issuer | **401 Unauthorized** do chữ ký sai; issuer đúng không cứu được token |
-| E | Có | Đúng issuer nhưng hết hạn | **401 Unauthorized** do thời hạn không hợp lệ |
+| A | Yes | `https://identity.example.test/realms/training` | Passes the issuer check; still must pass remaining checks |
+| B | Yes | `https://identity.example.test/realms/other` | **401 Unauthorized** due to issuer mismatch |
+| C | Yes | Missing `iss` | **401 Unauthorized** when an issuer-requiring validator is enabled |
+| D | No | Correct issuer | **401 Unauthorized** due to invalid signature; a valid issuer cannot save the token |
+| E | Yes | Correct issuer but expired | **401 Unauthorized** due to invalid validity window |
 
-Trong các thử nghiệm bên dưới, JWT A và B được ký bằng **cùng khóa thử nghiệm**, có cùng `sub` và đều còn hạn. Ta chỉ thay đổi `iss` để cô lập nguyên nhân từ chối: **issuer không khớp**.
+In the experiments below, JWT A and JWT B are signed with the **same test key**, share the same `sub`, and are both unexpired. We vary only `iss` to isolate the rejection reason: **mismatched issuer**.
 
-## 2. Luồng kiểm tra của Spring Security Resource Server
+## 2. Spring Security Resource Server Validation Flow
 
-Với Servlet và cấu hình `oauth2ResourceServer().jwt()`, request điển hình được xử lý như sau:
+With Servlet and `oauth2ResourceServer().jwt()`, a typical request is processed as follows:
 
 ```mermaid
 flowchart TD
-    A["GET /api/me với Authorization: Bearer ..."] --> B["BearerTokenAuthenticationFilter"]
+    A["GET /api/me with Authorization: Bearer ..."] --> B["BearerTokenAuthenticationFilter"]
     B --> C["JwtAuthenticationProvider / JwtDecoder"]
-    C --> D{"Chữ ký, thuật toán, thời hạn có hợp lệ?"}
-    D -- "Không" --> E["401 Unauthorized"]
-    D -- "Có" --> F{"iss bằng issuer tin cậy?"}
-    F -- "Không" --> E
-    F -- "Có" --> G["Tạo JwtAuthenticationToken"]
-    G --> H{"Có đủ quyền truy cập endpoint?"}
-    H -- "Không" --> I["403 Forbidden"]
-    H -- "Có" --> J["Controller: 200 OK"]
+    C --> D{"Signature, algorithm, and timestamps valid?"}
+    D -- "No" --> E["401 Unauthorized"]
+    D -- "Yes" --> F{"Does iss match trusted issuer?"}
+    F -- "No" --> E
+    F -- "Yes" --> G["Create JwtAuthenticationToken"]
+    G --> H{"Has required endpoint permissions?"}
+    H -- "No" --> I["403 Forbidden"]
+    H -- "Yes" --> J["Controller: 200 OK"]
 ```
 
-Sơ đồ là mô hình khái niệm. Trong triển khai thực tế, `JwtDecoder` kiểm tra chữ ký, còn `OAuth2TokenValidator<Jwt>` áp dụng các ràng buộc claim; các khâu có thể được thực thi theo thứ tự nội bộ khác. Phân biệt hai kết quả quan trọng:
+The diagram is a conceptual model. In the actual implementation, `JwtDecoder` verifies the signature while `OAuth2TokenValidator<Jwt>` enforces claim constraints; steps may execute in a different internal order. Distinguish the two key outcomes:
 
-- **401**: request chưa có một token được chấp nhận để xác thực, ví dụ chữ ký hoặc `iss` sai.
-- **403**: request đã xác thực nhưng không đủ quyền theo quy tắc authorization của endpoint, chẳng hạn thiếu role hoặc scope.
+- **401**: the request lacks an accepted token for authentication, e.g., invalid signature or wrong `iss`.
+- **403**: the request is authenticated, but lacks sufficient permissions under the endpoint's authorization rules, such as a missing role or scope.
 
-Không nên dùng một bài test trả 403 vì thiếu scope để kết luận rằng issuer đã bị từ chối; yêu cầu kiểm tra issuer cần đi vào phần **authentication**.
+Do not use a test returning 403 for a missing scope to conclude that the issuer was rejected; issuer validation tests must target the **authentication** phase.
 
-### Cấu hình ứng dụng thường gặp
+### Common Application Configuration
 
-Spring Boot Resource Server có thể nhận issuer qua cấu hình:
+Spring Boot Resource Server can receive the issuer via configuration:
 
 ```yaml
 spring:
@@ -86,13 +86,13 @@ spring:
           issuer-uri: https://identity.example.test/realms/training
 ```
 
-Khi Boot tự cấu hình `JwtDecoder` dựa trên `issuer-uri`, Spring Security dùng thông tin của nhà phát hành để tìm khóa xác minh và kiểm tra issuer tương ứng. Tùy cách cấu hình, việc lấy metadata hoặc JWKS có thể cần kết nối tới Identity Provider. **Không** phụ thuộc vào Identity Provider thật để tạo một bài kiểm thử logic issuer: ở phần sau ta cung cấp một `JwtDecoder` thử nghiệm với khóa RSA nội bộ và `JwtValidators.createDefaultWithIssuer(...)`.
+When Boot auto-configures `JwtDecoder` from `issuer-uri`, Spring Security uses the provider's metadata to locate verification keys and validate the corresponding issuer. Depending on the setup, fetching metadata or JWKS may require connecting to the Identity Provider. **Do not** depend on a real Identity Provider to test issuer validation logic: later in this lesson we supply a test `JwtDecoder` with an in-memory RSA key and `JwtValidators.createDefaultWithIssuer(...)`.
 
-Nếu ứng dụng chỉ khai báo `jwk-set-uri` hoặc tự cấp một `JwtDecoder`, phải kiểm tra rõ **issuer validator có được thiết lập hay chưa**. Biết khóa công khai để kiểm chữ ký không tự động chứng minh được mọi claim issuer được chấp nhận theo chính sách sản phẩm.
+If the application only sets `jwk-set-uri` or provides its own `JwtDecoder`, explicitly check **whether an issuer validator is configured**. Knowing the public key to verify a signature does not automatically ensure that only approved issuers are accepted under product policy.
 
-## 3. Thiết lập endpoint cần bearer token (Servlet)
+## 3. Setting Up an Endpoint Requiring a Bearer Token (Servlet)
 
-Ví dụ sử dụng dự án Spring Boot Servlet đã có ứng dụng khởi động và các dependency:
+The example uses a Spring Boot Servlet project with starter dependencies:
 
 ```gradle
 dependencies {
@@ -105,7 +105,7 @@ dependencies {
 }
 ```
 
-Tạo một `SecurityFilterChain` yêu cầu xác thực bằng JWT đối với `/api/me` và controller trả về subject của token đã được chấp nhận:
+Create a `SecurityFilterChain` that requires JWT authentication for `/api/me` and a controller that returns the subject of the accepted token:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -143,21 +143,21 @@ class MeController {
 }
 ```
 
-Điểm cần nhớ: controller chỉ chạy sau khi token đã được bộ lọc và `JwtDecoder` chấp nhận. Trong test tích hợp, ta gửi HTTP header `Authorization: Bearer <token>` để sử dụng **đường đi thực tế này**.
+Key point: the controller runs only after the filter and `JwtDecoder` have accepted the token. In integration tests, we send the HTTP header `Authorization: Bearer <token>` to exercise **this real execution path**.
 
-## 4. Tạo JWT có chữ ký thật nhưng không gọi Identity Provider
+## 4. Generating a Real Signed JWT Without Calling an Identity Provider
 
-Trong test, ta tự sinh cặp RSA 2048 bit. Khóa **private** ký JWT, khóa **public** cho `NimbusJwtDecoder` kiểm chữ ký. Cả hai đều tồn tại trong bộ kiểm thử; đây là khóa dùng một lần, **không** dùng cho môi trường thật.
+In the test, we generate a 2048-bit RSA key pair ourselves. The **private** key signs the JWT, and the **public** key lets `NimbusJwtDecoder` verify the signature. Both live inside the test suite; these are disposable keys, **not** for production environments.
 
-Một `JwtDecoder` mặc định tạo từ public key cần được gắn validator issuer để bảo đảm mục tiêu của bài. Đoạn cấu hình sau sử dụng:
+A default `JwtDecoder` created from a public key must have an issuer validator attached to fulfill this lesson's goal. The following configuration uses:
 
-- `NimbusJwtEncoder` ký token bằng RSA `RS256`;
-- `NimbusJwtDecoder.withPublicKey(...)` xác minh chữ ký;
-- `JwtValidators.createDefaultWithIssuer(TRUSTED_ISSUER)` kiểm tra issuer và các ràng buộc mặc định như thời gian;
-- `@TestConfiguration` tạo bean thử nghiệm để chạy offline, không phụ thuộc mạng.
+- `NimbusJwtEncoder` to sign tokens with RSA `RS256`;
+- `NimbusJwtDecoder.withPublicKey(...)` to verify the signature;
+- `JwtValidators.createDefaultWithIssuer(TRUSTED_ISSUER)` to check the issuer and default constraints such as timestamps;
+- `@TestConfiguration` to provide test beans that run offline with no network dependencies.
 
 ```java
-// Đặt cùng package test với ứng dụng; lớp cấu hình được @Import ở mục 5.
+// Place in the same test package as the application; this configuration class is imported via @Import in section 5.
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.KeyUse;
@@ -211,7 +211,7 @@ class LocalJwtTestConfig {
             .withPublicKey(key.toRSAPublicKey())
             .build();
 
-        // Dòng này chính là quy tắc issuer mà các test sẽ kiểm chứng.
+        // This line is the exact issuer rule that the tests will verify.
         decoder.setJwtValidator(
             JwtValidators.createDefaultWithIssuer(TRUSTED_ISSUER));
 
@@ -220,11 +220,11 @@ class LocalJwtTestConfig {
 }
 ```
 
-Vì cấu hình test tự cung cấp bean `JwtDecoder`, nó kiểm soát rõ việc xác minh issuer và không cần gọi endpoint discovery hay JWKS từ mạng. Nó được dùng **thay** decoder tự cấu hình từ `issuer-uri` trong ngữ cảnh test; nếu sản phẩm có decoder riêng phức tạp, nên kiểm thử đúng decoder đó bằng cấu hình thử nghiệm tương ứng.
+Because the test configuration provides its own `JwtDecoder` bean, it explicitly controls issuer verification and does not need to call discovery or JWKS endpoints over the network. It is used **instead of** the auto-configured `issuer-uri` decoder in the test context; if your production app uses a complex custom decoder, test that actual decoder with an appropriate test configuration.
 
-## 5. Kiểm thử issuer hợp lệ và không khớp bằng MockMvc
+## 5. Testing Valid and Mismatched Issuers with MockMvc
 
-Các ca kiểm thử dùng cùng RSA key. Hàm `signedToken(...)` cho phép kiểm soát độc lập `iss`, `iat`, `exp`. Chỉ cần thay issuer, cùng một bộ lọc sẽ chấp nhận token A và từ chối token B.
+The test cases share the same RSA key. The `signedToken(...)` helper provides independent control over `iss`, `iat`, and `exp`. Changing only the issuer causes the same filter chain to accept token A and reject token B.
 
 ```java
 import java.time.Instant;
@@ -350,28 +350,28 @@ class JwtIssuerIntegrationTests {
 }
 ```
 
-### Đọc kết quả mà không nhầm lẫn
+### Reading Results Without Confusion
 
-| Test | Đặc điểm request | Kết quả | Phát biểu đúng |
+| Test | Request Characteristics | Result | Accurate Statement |
 | --- | --- | --- | --- |
-| `validIssuerAndSignatureAreAccepted` | Bearer JWT được ký, issuer đúng, chưa hết hạn | **200** | Đã qua các bước xác thực cho token này |
-| `mismatchedIssuerIsRejectedEvenWithValidSignature` | Bearer JWT cùng khóa, issuer khác | **401** | Issuer sai bị từ chối trong luồng xác thực thật |
-| `missingIssuerIsRejectedWhenIssuerValidationIsRequired` | JWT ký hợp lệ nhưng không có `iss` | **401** | Validator yêu cầu issuer tin cậy |
-| `expiredTokenIsRejectedEvenWithTrustedIssuer` | Issuer đúng nhưng `exp` quá khứ | **401** | Issuer đúng chưa đủ để token được chấp nhận |
-| `mockJwtDoesNotProveRealIssuerValidation` | Không gửi JWT ký thật; gắn Jwt giả lập với issuer sai | **200** | Đã giả lập authentication; decoder không được kiểm chứng |
+| `validIssuerAndSignatureAreAccepted` | Signed Bearer JWT, matching issuer, unexpired | **200** | Passed authentication checks for this token |
+| `mismatchedIssuerIsRejectedEvenWithValidSignature` | Bearer JWT with same key, different issuer | **401** | Wrong issuer rejected in the real authentication flow |
+| `missingIssuerIsRejectedWhenIssuerValidationIsRequired` | Validly signed JWT without `iss` | **401** | Validator requires a trusted issuer |
+| `expiredTokenIsRejectedEvenWithTrustedIssuer` | Matching issuer, but `exp` in the past | **401** | A matching issuer alone is not enough for token acceptance |
+| `mockJwtDoesNotProveRealIssuerValidation` | No real signed JWT sent; mocked Jwt attached with wrong issuer | **200** | Authentication was mocked; the decoder was not tested |
 
-Test cuối **cố tình chấp nhận issuer sai** trong luồng giả lập. Nó minh họa giới hạn của `SecurityMockMvcRequestPostProcessors.jwt()`: helper đặt `JwtAuthenticationToken` vào ngữ cảnh kiểm thử mà không đi qua bước xác minh JWT thật của `JwtDecoder`. Vì vậy kết quả 200 của test này **không phải lỗ hổng issuer trong decoder**.
+The last test **deliberately accepts a wrong issuer** in the mocked flow. It illustrates the limitation of `SecurityMockMvcRequestPostProcessors.jwt()`: the helper places a `JwtAuthenticationToken` into the test context without going through real JWT verification in `JwtDecoder`. Therefore, the 200 response from this test is **not an issuer bug in the decoder**.
 
-Trong một bộ test thực tế, nên giữ hai loại kiểm thử có nhiệm vụ riêng:
+In a real test suite, keep two kinds of tests with distinct responsibilities:
 
-1. **Kiểm thử authorization giả lập:** dùng `jwt()`, `@WithMockUser` hoặc `@WithSecurityContext` để nhanh chóng kiểm tra quyền truy cập theo role/scope; chủ động không kiểm chứng việc giải mã chữ ký/issuer.
-2. **Kiểm thử token thật:** gửi chuỗi Bearer JWT qua header, chạy SecurityFilterChain và decoder cùng các validator thực tế; bắt buộc có ca issuer đúng, issuer sai và các điều kiện token cần thiết.
+1. **Mocked authorization tests:** use `jwt()`, `@WithMockUser`, or `@WithSecurityContext` to quickly verify role/scope access rules; intentionally skip signature/issuer decoding.
+2. **Real token tests:** send a Bearer JWT string in the header, exercising SecurityFilterChain and the real decoder with validators; always include matching issuer, mismatched issuer, and necessary token condition cases.
 
-Khi test 401, có thể kiểm tra thêm `WWW-Authenticate: Bearer` và mã lỗi `invalid_token` tùy cơ chế xử lý lỗi và hợp đồng HTTP của ứng dụng. Tuy nhiên đừng phụ thuộc vào toàn bộ chuỗi thông báo lỗi nội bộ khi điều cần xác minh chỉ là việc request bị từ chối.
+When testing 401 responses, you can also assert `WWW-Authenticate: Bearer` and the `invalid_token` error code depending on your error handler and application HTTP contract. However, do not couple tests to the entire internal error message string when all you need to verify is that the request is rejected.
 
-## 6. Các lỗi cấu hình thường làm test đánh lừa
+## 6. Common Configuration Mistakes That Mislead Tests
 
-### Chỉ tạo JWT bằng mock postprocessor
+### Building JWTs Only with a Mock Post-Processor
 
 ```java
 mvc.perform(get("/api/me")
@@ -380,29 +380,29 @@ mvc.perform(get("/api/me")
     .andExpect(status().isOk());
 ```
 
-Câu lệnh này phù hợp để mô phỏng một người dùng đã xác thực. Nó **không truyền Bearer JWT đã ký đến JwtDecoder**. Nếu toàn bộ bài test về issuer chỉ dùng `jwt()` hoặc `@WithMockUser`, chưa có bằng chứng rằng ứng dụng thật từ chối token sai `iss`.
+This statement is suitable for simulating an already-authenticated user. It **does not pass a signed Bearer JWT to JwtDecoder**. If all of your issuer tests rely solely on `jwt()` or `@WithMockUser`, you have no evidence that the real application rejects tokens with a wrong `iss`.
 
-### Chỉ thiết lập khóa xác minh mà quên issuer validator
+### Setting Only the Verification Key and Forgetting the Issuer Validator
 
 ```java
 NimbusJwtDecoder decoder =
     NimbusJwtDecoder.withPublicKey(publicKey).build();
 ```
 
-Decoder có thể kiểm tra chữ ký và thời hạn; nhưng nếu ứng dụng đòi hỏi chỉ một nhà phát hành được tin cậy, cần cấu hình validator issuer rõ ràng, ví dụ:
+The decoder can verify the signature and timestamps; however, if the application requires a single trusted issuer, you must configure the issuer validator explicitly, for example:
 
 ```java
 decoder.setJwtValidator(
     JwtValidators.createDefaultWithIssuer(TRUSTED_ISSUER));
 ```
 
-Trong bài test kiểm chứng issuer, **việc thiếu dòng này có thể khiến token khác issuer vẫn được chấp nhận**, tùy cấu hình decoder và các validator đã được gắn.
+In a test suite verifying issuer enforcement, **omitting this line can allow tokens from another issuer to be accepted**, depending on the decoder configuration and attached validators.
 
-### Kiểm thử issuer bằng token có quá nhiều lỗi cùng lúc
+### Testing Issuer with a Token That Has Too Many Errors at Once
 
-Nếu JWT sai chữ ký **và** sai issuer, HTTP 401 không cho biết điều kiện nào gây lỗi. Muốn chứng minh việc so sánh issuer, hãy giữ nguyên khóa ký, thuật toán, thời hạn, endpoint, subject và scope; chỉ đổi `iss`. Tương tự, dùng token hết hạn sẽ kiểm tra thêm expiry và làm kết luận về issuer kém rõ ràng.
+If a JWT has both a bad signature **and** a wrong issuer, an HTTP 401 does not tell you which condition failed. To prove issuer comparison, keep the signing key, algorithm, validity window, endpoint, subject, and scopes identical; change only `iss`. Likewise, using an expired token also tests expiry and clouds conclusions about the issuer check.
 
-### So sánh issuer theo kiểu “gần giống”
+### "Close Enough" Issuer Comparisons
 
 ```text
 https://identity.example.test/realms/training
@@ -410,26 +410,26 @@ https://identity.example.test/realms/training/
 https://identity.example.test/realms/other
 ```
 
-Ba giá trị trên là ba chuỗi issuer khác nhau. `JwtIssuerValidator` so sánh giá trị `iss` với issuer cấu hình; không tự suy luận dấu `/` cuối, tenant khác hay domain gần giống là tương đương. Hãy lấy issuer chuẩn từ nhà cung cấp danh tính và bảo đảm cấu hình khớp với token phát hành thực tế.
+These three values are three distinct issuer strings. `JwtIssuerValidator` compares `iss` against the configured issuer; never assume a trailing `/`, a different tenant, or a similar domain is equivalent. Obtain the canonical issuer from your identity provider and ensure the configuration matches issued tokens verbatim.
 
-### Nhầm issuer với audience hoặc quyền
+### Confusing Issuer with Audience or Permissions
 
-Issuer trả lời “token được phát hành bởi ai?”, audience trả lời “token dành cho API nào?”, còn scopes/authorities ảnh hưởng tới “token được làm gì?”. Một token issuer đúng vẫn cần **audience validator** khi API phải giới hạn audience, cùng bộ kiểm tra thời hạn, chữ ký và quy tắc phân quyền. Không mặc định mọi decoder sẽ kiểm tra audience theo nhu cầu ứng dụng; hãy cấu hình rõ nếu đó là yêu cầu bảo mật.
+Issuer answers "who issued the token?", audience answers "which API is this token meant for?", and scopes/authorities govern "what can this token do?". A token with a valid issuer still needs an **audience validator** when the API must restrict audience, alongside expiration checks, signature verification, and authorization rules. Never assume every decoder automatically checks audience per application needs; configure it explicitly if required by security policy.
 
-## 7. OIDC, nhiều issuer và Reactive
+## 7. OIDC, Multiple Issuers, and Reactive
 
 ### OAuth2/OIDC
 
-Nếu hệ thống dùng OpenID Connect, giá trị `issuer` trong metadata của Provider là căn cứ cấu hình Resource Server. Trong kiến trúc nhiều tenant, có thể tồn tại nhiều issuer hợp lệ, nhưng danh sách đó phải **được tin cậy và quản lý trước**. Không tạo decoder theo bất kỳ chuỗi `iss` nào mà client đưa lên, rồi mặc định xem token là đáng tin. Với từng issuer, cần bộ khóa và các chính sách claim tương ứng.
+If the system uses OpenID Connect, the `issuer` value in the Provider's metadata is the source of truth for Resource Server configuration. In multi-tenant architectures, multiple valid issuers may exist, but that list must be **pre-trusted and explicitly managed**. Never construct a decoder dynamically from whatever `iss` string a client sends and blindly trust the token. Each issuer requires its own key set and corresponding claim policies.
 
-Tài khoản có `sub: alice` tại issuer A chưa chắc là cùng danh tính với `sub: alice` tại issuer B. Trong hệ thống nhiều issuer, kết hợp `iss` và `sub` thường cần thiết khi định danh principal trên toàn hệ thống.
+An account with `sub: alice` at issuer A is not guaranteed to be the same identity as `sub: alice` at issuer B. In multi-issuer systems, combining `iss` and `sub` is often necessary to identify a principal globally.
 
-### Reactive và WebTestClient
+### Reactive and WebTestClient
 
-Với Spring WebFlux, Resource Server dùng chuỗi `SecurityWebFilterChain` và `ReactiveJwtDecoder`; kiểm thử HTTP bằng `WebTestClient`. Tư duy kiểm thử tương tự:
+With Spring WebFlux, the Resource Server uses `SecurityWebFilterChain` and `ReactiveJwtDecoder`; HTTP tests use `WebTestClient`. The testing mindset is identical:
 
 ```java
-// Minh họa khi client đã được cấu hình cho ứng dụng WebFlux.
+// Illustration assuming the client is already configured for a WebFlux application.
 webTestClient.get()
     .uri("/api/me")
     .headers(headers ->
@@ -438,24 +438,23 @@ webTestClient.get()
     .expectStatus().isUnauthorized();
 ```
 
-`SecurityMockServerConfigurers.mockJwt()` trong spring-security-test hữu ích để kiểm tra authorization WebFlux, nhưng cũng giả lập xác thực. Muốn chứng minh issuer validation, hãy đi qua `ReactiveJwtDecoder` bằng bearer token thật và có validator issuer tương ứng.
+`SecurityMockServerConfigurers.mockJwt()` in spring-security-test is useful for testing WebFlux authorization, but it also mocks authentication. To prove issuer validation, route a real bearer token through `ReactiveJwtDecoder` configured with the matching issuer validator.
 
-## 8. Bài tập thực hành
+## 8. Hands-On Exercises
 
-1. Chạy hai ca `validIssuerAndSignatureAreAccepted` và `mismatchedIssuerIsRejectedEvenWithValidSignature`. Giải thích vì sao kết quả lần lượt là 200 và 401 khi chữ ký của cả hai JWT đều hợp lệ.
-2. Bỏ `decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(...))` trong cấu hình test, chạy lại ca issuer sai và ghi lại sự thay đổi. Khôi phục validator sau khi quan sát.
-3. Giữ issuer đúng nhưng đặt `exp` ở quá khứ. Giải thích vì sao test vẫn phải trả 401 và không thể dùng kết quả đó làm bằng chứng issuer bị sai.
-4. Dùng `jwt()` gắn `iss` sai và so sánh với bearer token thật có cùng claim. Xác định điểm khác nhau trong đường đi của request.
-5. Thêm yêu cầu audience `spring-security-testing-api`: tạo validator audience riêng và ca thử `aud` sai. Kiểm tra rằng issuer đúng không có nghĩa audience tự động hợp lệ.
-6. Thêm endpoint yêu cầu authority `SCOPE_profile:read`. So sánh một token được xác thực nhưng thiếu scope (thường 403) với token issuer sai (401).
+1. Run `validIssuerAndSignatureAreAccepted` and `mismatchedIssuerIsRejectedEvenWithValidSignature`. Explain why the results are 200 and 401 respectively even though both JWT signatures are valid.
+2. Remove `decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(...))` in the test configuration, re-run the mismatched-issuer test, and record what changes. Restore the validator afterward.
+3. Keep the issuer valid but set `exp` in the past. Explain why the test must still return 401 and why that result cannot be used as evidence that a wrong issuer was rejected.
+4. Use `jwt()` with a wrong `iss` and compare it against a real bearer token with the same claims. Pinpoint where their request paths diverge.
+5. Add an audience requirement for `spring-security-testing-api`: create a custom audience validator and a wrong-`aud` test case. Verify that a valid issuer does not automatically make the audience valid.
+6. Add an endpoint requiring the `SCOPE_profile:read` authority. Compare an authenticated token lacking the scope (typically 403) against a token with a mismatched issuer (401).
 
-## 9. Những điều cần nhớ
+## 9. Key Takeaways
 
-- **`iss` đúng là điều kiện cần, chưa phải điều kiện đủ.** API còn phải kiểm tra chữ ký, thuật toán, thời gian, audience và quyền theo chính sách.
-- **Issuer sai cần được kiểm tra ở luồng bearer token thật.** Tạo JWT ký bằng cùng khóa nhưng thay đổi riêng `iss` giúp test có ý nghĩa rõ ràng.
-- **`jwt()` và `@WithMockUser` phục vụ giả lập Authentication.** Chúng kiểm tra authorization rất tốt, nhưng không chứng minh decoder xác minh chữ ký và issuer.
-- **Cấu hình validator phải tường minh khi tự tạo decoder.** `JwtValidators.createDefaultWithIssuer(...)` là công cụ trực tiếp để ràng buộc issuer được tin cậy.
-- **Kết quả HTTP cần được hiểu đúng ngữ cảnh.** `401` cho token không được chấp nhận; `403` dành cho một principal đã xác thực nhưng thiếu quyền trong cấu hình thông thường.
+- **A valid `iss` is a necessary condition, not a sufficient one.** The API must also verify the signature, algorithm, timestamps, audience, and policy-required permissions.
+- **Mismatched issuers must be tested in the real bearer token flow.** Signing JWTs with the same key while varying only `iss` yields clear, unambiguous tests.
+- **`jwt()` and `@WithMockUser` are for mocking Authentication.** They test authorization very well, but they do not prove that the decoder verifies signatures and issuers.
+- **Validator configuration must be explicit when building decoders manually.** `JwtValidators.createDefaultWithIssuer(...)` is the direct tool for enforcing a trusted issuer.
+- **HTTP results must be interpreted in context.** `401` signals an unaccepted token; `403` is for an already-authenticated principal lacking permissions in standard configurations.
 
-Khi viết kiểm thử cho **SPRING_SECURITY_TESTING**, câu hỏi quan trọng là: **“JWT được chấp nhận vì đã đi qua mọi bước kiểm tra token thật, hay chỉ vì test đã gắn sẵn một principal?”** Phân biệt hai tình huống đó mới giúp phát hiện cấu hình chấp nhận sai issuer trước khi ứng dụng được triển khai.
-
+When writing tests for **SPRING_SECURITY_TESTING**, the key question is: **"Was the JWT accepted because it passed every real token check, or merely because the test pre-installed a principal?"** Only by distinguishing those two scenarios can you catch configurations that accept the wrong issuer before deployment.

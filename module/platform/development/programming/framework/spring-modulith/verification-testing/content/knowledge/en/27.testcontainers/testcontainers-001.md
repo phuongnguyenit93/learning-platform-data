@@ -1,112 +1,112 @@
-# Khi dùng Testcontainers cho module test
+# When to Use Testcontainers for Module Tests
 
-## 1. Mục tiêu học tập và câu trả lời ngắn
+## 1. Learning Objectives and Short Answer
 
-Trong học phần **SPRING_MODULITH_VERIFICATION_TESTING**, người học rèn kỹ năng kiểm chứng **ranh giới kiến trúc** bằng `ApplicationModules` và các quy tắc phụ thuộc module, đồng thời viết `@ApplicationModuleTest` kiểm tra sự kiện, cơ sở dữ liệu, tích hợp và dựng quality gate trong CI.
+In the **SPRING_MODULITH_VERIFICATION_TESTING** module, learners practice verifying **architectural boundaries** using `ApplicationModules` and module dependency rules, while writing `@ApplicationModuleTest` tests for events, databases, integration, and building quality gates in CI.
 
-Chương **Testcontainers** trả lời câu hỏi: **Khi nào một module test của Spring Modulith cần một PostgreSQL, Kafka, RabbitMQ hoặc dịch vụ hạ tầng thật chạy trong container?**
+The **Testcontainers** chapter answers the question: **When does a Spring Modulith module test need a real PostgreSQL, Kafka, RabbitMQ, or infrastructure service running in a container?**
 
-**Nên dùng Testcontainers khi tính đúng đắn cần phụ thuộc vào hành vi của một hệ thống hạ tầng thật**, ví dụ:
+**Use Testcontainers when correctness depends on the behavior of a real infrastructure system**, for example:
 
-- Transaction commit/rollback, isolation, khóa, unique constraint hoặc UPSERT theo PostgreSQL;
-- Migration Flyway/Liquibase và mapping JPA/JDBC với database engine thực tế;
-- Event Publication Registry có persistence, event listener ghi DB rồi đọc lại từ transaction khác;
-- Kafka/RabbitMQ: topic, routing key, serialization, acknowledgment, consumer behavior;
-- MongoDB, Redis, Elasticsearch hoặc service mà test double/H2 không mô phỏng đủ ngữ nghĩa.
+- Transaction commit/rollback, isolation, locking, unique constraints, or PostgreSQL-specific UPSERTs;
+- Flyway/Liquibase migrations and JPA/JDBC mapping with the actual database engine;
+- Persisted Event Publication Registry, event listeners writing to the DB and being read back from another transaction;
+- Kafka/RabbitMQ: topics, routing keys, serialization, acknowledgments, consumer behavior;
+- MongoDB, Redis, Elasticsearch, or services whose semantics cannot be adequately simulated by test doubles/H2.
 
-**Không nên dùng Testcontainers chỉ vì một test có annotation `@ApplicationModuleTest`.** Nếu mục tiêu là kiểm chứng phụ thuộc module, business rule thuần Java hoặc một lời gọi collaborator qua interface, test không container có thể nhanh, rõ và đủ giá trị hơn.
+**Do not use Testcontainers merely because a test is annotated with `@ApplicationModuleTest`.** If the goal is to verify module dependencies, pure Java business rules, or a call to a collaborator through an interface, a containerless test can be faster, clearer, and equally valuable.
 
-> **Spring Modulith module test quyết định phạm vi Spring beans cần chạy. Testcontainers quyết định dịch vụ hạ tầng nào được chạy thật. Hai khái niệm bổ sung nhau, không thay thế nhau.**
+> **Spring Modulith module tests decide the scope of Spring beans to boot. Testcontainers decides which infrastructure services run for real. The two concepts complement each other; they do not replace one another.**
 
-Một test module tốt có thể **chạy riêng module `shipping` nhưng nối tới PostgreSQL thật**, đồng thời mock một client của hãng vận chuyển. Đó không phải là một end-to-end test toàn hệ thống.
+A good module test can **boot only the `shipping` module while connecting to a real PostgreSQL instance**, while mocking a carrier client. That is not a full-system end-to-end test.
 
-## 2. Ma trận quyết định: có cần container không?
+## 2. Decision Matrix: Do You Need a Container?
 
-| Mục tiêu kiểm thử | Testcontainers? | Lý do |
+| Testing Goal | Testcontainers? | Reason |
 | --- | --- | --- |
-| `ApplicationModules.of(App.class).verify()` | **Không** | Kiểm chứng cấu trúc phụ thuộc code, không cần Docker. |
-| Tính phí vận chuyển thuần Java | **Không** | Unit test thuần Java đủ và nhanh. |
-| Một service gọi port `CarrierClient` | **Thường không** | Dùng mock/fake ở biên ngoài nếu chỉ kiểm tra cách phối hợp. |
-| `@EventListener` phát event Spring đồng bộ không ghi DB | **Thường không** | Dùng `@ApplicationModuleTest` và `PublishedEvents` / `Scenario`. |
-| JPA entity với PostgreSQL `jsonb`, UUID, custom query | **Có** | H2 không bảo đảm tương thích kiểu dữ liệu và SQL dialect. |
-| Transaction rollback, isolation và unique constraint | **Có** | Phải kiểm tra bằng database engine thật của production. |
-| `@ApplicationModuleListener` ghi DB trong transaction mới | **Nên dùng** | Phải xác minh commit và trạng thái quan sát được từ transaction độc lập. |
-| Flyway/Liquibase migration hoạt động trên PostgreSQL | **Có** | Migration phải chạy được trên đúng database engine. |
-| Kafka/RabbitMQ routing, serialization hoặc consumer | **Có** | Mock `ApplicationEventPublisher` không kiểm tra broker. |
-| Full order→payment→shipping→external carrier | **Có thể cần nhiều container + integration scope khác** | Một `STANDALONE` module test không tự khởi động mọi module hay đối tác bên ngoài. |
+| `ApplicationModules.of(App.class).verify()` | **No** | Verifies code dependency structure; no Docker needed. |
+| Pure Java shipping fee calculation | **No** | Pure Java unit tests are sufficient and fast. |
+| A service calling a `CarrierClient` port | **Usually no** | Use a mock/fake at the outer boundary if only verifying collaboration. |
+| `@EventListener` publishing a synchronous Spring event without DB writes | **Usually no** | Use `@ApplicationModuleTest` and `PublishedEvents` / `Scenario`. |
+| JPA entity with PostgreSQL `jsonb`, UUID, custom queries | **Yes** | H2 does not guarantee data type or SQL dialect compatibility. |
+| Transaction rollback, isolation, and unique constraints | **Yes** | Must be verified against the real production database engine. |
+| `@ApplicationModuleListener` writing to DB in a new transaction | **Recommended** | Must verify commit and state observable from an independent transaction. |
+| Flyway/Liquibase migrations working on PostgreSQL | **Yes** | Migrations must run against the exact database engine. |
+| Kafka/RabbitMQ routing, serialization, or consumers | **Yes** | Mocking `ApplicationEventPublisher` does not test the broker. |
+| Full order→payment→shipping→external carrier | **May need multiple containers + a different integration scope** | A `STANDALONE` module test does not automatically boot all modules or external partners. |
 
-**Câu hỏi quyết định:** “Nếu thay dịch vụ thật bằng fake/H2, test này có thể pass dù production sai không?” Nếu câu trả lời là **có**, Testcontainers thường mang lại giá trị đáng kể.
+**Decision question:** "If I replace the real service with a fake/H2, could this test pass even though production is broken?" If the answer is **yes**, Testcontainers usually adds significant value.
 
-Ngược lại, nếu mục tiêu chỉ là bảo đảm `shipping` không phụ thuộc `order.internal`, việc dựng PostgreSQL làm tăng thời gian chạy mà không tăng khả năng phát hiện loại lỗi đó.
+Conversely, if the goal is solely to ensure `shipping` does not depend on `order.internal`, spinning up PostgreSQL increases execution time without increasing the ability to catch that class of error.
 
-## 3. Testcontainers và `@ApplicationModuleTest` giải quyết hai trục khác nhau
+## 3. Testcontainers and `@ApplicationModuleTest` Address Two Different Axes
 
-`@ApplicationModuleTest` là test tích hợp kiểu Spring Boot có **giới hạn bootstrap theo application module**. Các chế độ cơ bản:
+`@ApplicationModuleTest` is a Spring Boot-style integration test with **bootstrapping scoped by application module**. Basic modes:
 
-| Bootstrap mode | Spring beans được khởi động |
+| Bootstrap mode | Spring beans booted |
 | --- | --- |
-| `STANDALONE` (mặc định) | Module chứa lớp test. |
-| `DIRECT_DEPENDENCIES` | Module hiện tại và các module mà nó phụ thuộc trực tiếp. |
-| `ALL_DEPENDENCIES` | Module hiện tại và toàn bộ cây module upstream mà nó phụ thuộc. |
+| `STANDALONE` (default) | The module containing the test class. |
+| `DIRECT_DEPENDENCIES` | The current module and the modules it directly depends on. |
+| `ALL_DEPENDENCIES` | The current module and the entire upstream module dependency tree. |
 
-**Không suy luận** rằng `ALL_DEPENDENCIES` sẽ bật tất cả module **tiêu thụ event** theo chiều ngược lại. Ví dụ test nằm trong module `order` và listener ở `shipping` không tự được khởi động chỉ vì shipping sử dụng `OrderPaid`.
+**Do not assume** that `ALL_DEPENDENCIES` will boot all downstream modules **consuming events** in the reverse direction. For example, a test located in the `order` module will not automatically boot a listener in `shipping` just because shipping consumes `OrderPaid`.
 
-Một database Testcontainers thật **không thay đổi** phạm vi component scan của `@ApplicationModuleTest`. Nếu listener không nằm trong context, tạo thêm PostgreSQL container cũng không làm listener xuất hiện.
+A real Testcontainers database **does not change** the component scan scope of `@ApplicationModuleTest`. If a listener is not in the context, adding a PostgreSQL container will not make the listener appear.
 
 ```mermaid
 flowchart TD
-    A["Chọn mục tiêu module test"] --> B["@ApplicationModuleTest (STANDALONE / dependencies)"]
-    B --> C{"Nghiệp vụ cần hạ tầng thật?"}
-    C -->|"Không"| D["Unit / module test với fake/mock thích hợp"]
-    C -->|"Có"| E["Testcontainers khởi động DB/broker đúng engine"]
-    E --> F["Spring Boot kết nối @ServiceConnection hoặc @DynamicPropertySource"]
-    F --> G["Migration/schema + fixture"]
-    G --> H["Kích hoạt module service/event"]
-    H --> I["Kiểm chứng event hoặc state đã commit"]
-    D --> J["Quality gate CI"]
+    A["Choose module test goal"] --> B["@ApplicationModuleTest (STANDALONE / dependencies)"]
+    B --> C{"Does behavior require real infrastructure?"}
+    C -->|"No"| D["Unit / module test with appropriate fake/mock"]
+    C -->|"Yes"| E["Testcontainers boots DB/broker with exact engine"]
+    E --> F["Spring Boot connects via @ServiceConnection or @DynamicPropertySource"]
+    F --> G["Migrations/schema + fixtures"]
+    G --> H["Trigger module service/event"]
+    H --> I["Verify event or committed state"]
+    D --> J["CI quality gate"]
     I --> J
-    J --> K["ApplicationModules.verify() độc lập"]
+    J --> K["Independent ApplicationModules.verify()"]
 ```
 
-**Lựa chọn thiết kế tốt:** giữ **module scope nhỏ nhất có thể** và chỉ dựng đúng **dependency hạ tầng** cần kiểm tra. External HTTP API của carrier có thể được thay bằng `@MockitoBean`, trong khi PostgreSQL chạy thật để bắt lỗi transaction.
+**Good design choice:** keep the **module scope as small as possible** and only spin up the exact **infrastructure dependencies** needed for verification. External carrier HTTP APIs can be replaced with `@MockitoBean`, while PostgreSQL runs for real to catch transaction bugs.
 
-## 4. Một ví dụ thực tế: shipping ghi PostgreSQL sau event
+## 4. A Practical Example: Shipping Writing to PostgreSQL After an Event
 
-Giả sử hệ thống có:
+Suppose the system has:
 
-- Module `order` công bố `OrderPaid(orderId)`;
-- Module `shipping` có listener `@ApplicationModuleListener` nhận event và tạo shipment;
-- Dữ liệu shipment được lưu trong PostgreSQL;
-- Một test cần chứng minh trạng thái `READY` đã **commit**, không chỉ là event xuất hiện.
+- An `order` module publishing `OrderPaid(orderId)`;
+- A `shipping` module with an `@ApplicationModuleListener` receiving the event and creating a shipment;
+- Shipment data persisted in PostgreSQL;
+- A test that needs to prove the `READY` state has **committed**, not merely that the event was published.
 
 ```mermaid
 sequenceDiagram
     participant T as @ApplicationModuleTest / Scenario
-    participant O as Transaction nguồn
+    participant O as Source transaction
     participant L as Shipping @ApplicationModuleListener
     participant P as PostgreSQL Testcontainer
     T->>O: publish OrderPaid(orderId)
-    O-->>T: commit nguồn
-    O->>L: sau commit, async dispatch
-    L->>P: UPSERT shipment READY (transaction listener)
-    Note over L,P: transaction listener commit
-    T->>P: query status(orderId) qua polling
+    O-->>T: source commit
+    O->>L: after commit, async dispatch
+    L->>P: UPSERT shipment READY (listener transaction)
+    Note over L,P: listener transaction commit
+    T->>P: query status(orderId) via polling
     P-->>T: READY
-    Note over T: assert READY, dọn theo orderId
+    Note over T: assert READY, cleanup by orderId
 ```
 
-Tại sao không dùng H2 ở ví dụ này? PostgreSQL hỗ trợ `ON CONFLICT` và kiểu `UUID`, và có quy tắc isolation/lock tương ứng. Một H2 chạy ở compatibility mode vẫn không nhất thiết tái hiện đủ những đặc tính đó.
+Why not use H2 in this example? PostgreSQL supports `ON CONFLICT` and the `UUID` type, and has corresponding isolation/locking rules. Even H2 running in compatibility mode does not necessarily reproduce all of those semantics.
 
-Ở bài này, mã tham chiếu dùng **Testcontainers Java 2.x** và kiểu container mới `org.testcontainers.postgresql.PostgreSQLContainer`. Dự án dùng Testcontainers **1.x** phải sử dụng artifact/import tương ứng phiên bản cũ; không trộn API hai dòng.
+In this lesson, the reference code uses **Testcontainers Java 2.x** and the new container type `org.testcontainers.postgresql.PostgreSQLContainer`. Projects using Testcontainers **1.x** must use the corresponding legacy artifacts/imports; do not mix APIs from the two lines.
 
-## 5. Dependency: chọn bộ phiên bản tương thích
+## 5. Dependencies: Choosing a Compatible Version Set
 
-### 5.1. Maven cho Spring Boot và Testcontainers 2.x
+### 5.1. Maven for Spring Boot and Testcontainers 2.x
 
-Giả sử dự án đã quản lý dependency bằng **Spring Boot BOM/parent** tương thích và **Spring Modulith BOM** phù hợp:
+Assuming the project already manages dependencies via a compatible **Spring Boot BOM/parent** and an appropriate **Spring Modulith BOM**:
 
 ```xml
-<!-- Dependency runtime nếu module dùng JDBC/PostgreSQL -->
+<!-- Runtime dependencies if the module uses JDBC/PostgreSQL -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-jdbc</artifactId>
@@ -117,14 +117,14 @@ Giả sử dự án đã quản lý dependency bằng **Spring Boot BOM/parent**
     <scope>runtime</scope>
 </dependency>
 
-<!-- Test JUnit/Spring Modulith -->
+<!-- JUnit/Spring Modulith test -->
 <dependency>
     <groupId>org.springframework.modulith</groupId>
     <artifactId>spring-modulith-starter-test</artifactId>
     <scope>test</scope>
 </dependency>
 
-<!-- Testcontainers integration và PostgreSQL module 2.x -->
+<!-- Testcontainers integration and PostgreSQL module 2.x -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-testcontainers</artifactId>
@@ -137,9 +137,9 @@ Giả sử dự án đã quản lý dependency bằng **Spring Boot BOM/parent**
 </dependency>
 ```
 
-`spring-boot-starter-test` (JUnit 5, AssertJ, Spring Test) cũng phải có trong cấu hình kiểm thử nếu project chưa bổ sung. Nếu Spring Boot BOM của dự án **không** quản lý Testcontainers 2.x, cần khai báo BOM phiên bản 2.x nhất quán thay vì bỏ `<version>` một cách tùy tiện.
+`spring-boot-starter-test` (JUnit 5, AssertJ, Spring Test) must also be present in the test configuration if the project has not added it yet. If the project's Spring Boot BOM does **not** manage Testcontainers 2.x, declare a consistent 2.x BOM version instead of arbitrarily omitting `<version>`.
 
-**Nếu dùng extension `@Testcontainers`/`@Container`**, bổ sung module JUnit 5 của Testcontainers 2.x:
+**If using the `@Testcontainers`/`@Container` extension**, add the Testcontainers 2.x JUnit 5 module:
 
 ```xml
 <dependency>
@@ -149,20 +149,20 @@ Giả sử dự án đã quản lý dependency bằng **Spring Boot BOM/parent**
 </dependency>
 ```
 
-Trong ví dụ chính của bài, container là **Spring bean** do `@TestConfiguration` quản lý, nên không bắt buộc dùng JUnit extension `@Testcontainers`.
+In the main example of this lesson, the container is a **Spring bean** managed by `@TestConfiguration`, so the JUnit `@Testcontainers` extension is not required.
 
-### 5.2. Phân biệt Testcontainers Java 1.x và 2.x
+### 5.2. Distinguishing Testcontainers Java 1.x and 2.x
 
-| Thành phần | Testcontainers 1.x | Testcontainers 2.x |
+| Component | Testcontainers 1.x | Testcontainers 2.x |
 | --- | --- | --- |
 | PostgreSQL artifact | `org.testcontainers:postgresql` | `org.testcontainers:testcontainers-postgresql` |
 | JUnit Jupiter artifact | `org.testcontainers:junit-jupiter` | `org.testcontainers:testcontainers-junit-jupiter` |
 | PostgreSQL import | `org.testcontainers.containers.PostgreSQLContainer` | `org.testcontainers.postgresql.PostgreSQLContainer` |
-| Kiểu container | `PostgreSQLContainer<?>` (generic) | `PostgreSQLContainer` (không dùng generic) |
+| Container type | `PostgreSQLContainer<?>` (generic) | `PostgreSQLContainer` (non-generic) |
 
-Một số class cũ có thể tồn tại để hỗ trợ chuyển đổi và được đánh dấu deprecated; **không nên** dựa vào chúng khi viết mã mới cho 2.x. Chọn một version set tương thích Spring Boot và Testcontainers mà dự án đang quản lý, không tự thêm các version khác nhau vào từng dependency.
+Some legacy classes may exist for migration support and are marked deprecated; **do not** rely on them when writing new code for 2.x. Choose a compatible Spring Boot and Testcontainers version set managed by the project rather than manually adding mismatched versions to individual dependencies.
 
-### 5.3. Gradle tương đương (tham khảo)
+### 5.3. Gradle Equivalent (Reference)
 
 ```groovy
 dependencies {
@@ -176,15 +176,15 @@ dependencies {
 }
 ```
 
-Đoạn Gradle này giả định plugins/BOM của dự án quản lý version phù hợp. Cần thêm `testImplementation 'org.testcontainers:testcontainers-junit-jupiter'` **chỉ nếu** dùng JUnit extension trong mục 8.
+This Gradle snippet assumes the project's plugins/BOM manage compatible versions. Add `testImplementation 'org.testcontainers:testcontainers-junit-jupiter'` **only if** using the JUnit extension in Section 8.
 
-## 6. Spring-managed container: `@TestConfiguration` + `@ServiceConnection`
+## 6. Spring-Managed Container: `@TestConfiguration` + `@ServiceConnection`
 
-Spring Boot hỗ trợ khai báo Testcontainers làm **bean của test context**. Khi bean dùng `@ServiceConnection`, Boot tạo `ConnectionDetails` cho dịch vụ tương ứng và tự động cấu hình datasource.
+Spring Boot supports declaring Testcontainers as **beans in the test context**. When a bean uses `@ServiceConnection`, Boot creates `ConnectionDetails` for the corresponding service and automatically configures the datasource.
 
-Đây là cách **ưu tiên trong ví dụ này** vì lifecycle container gắn với vòng đời Spring context. Nó giúp tránh một lỗi khó chịu: JUnit extension dừng `static @Container` ở cuối lớp test, trong khi TestContext cache vẫn giữ một `ApplicationContext` đang trỏ tới database đã tắt.
+This is the **preferred approach in this example** because the container lifecycle is tied to the Spring context lifecycle. It prevents a nasty bug: the JUnit extension stops a `static @Container` at the end of a test class while the TestContext cache still retains an `ApplicationContext` pointing to the stopped database.
 
-### 6.1. Test configuration
+### 6.1. Test Configuration
 
 File `src/test/java/com/acme/shipping/PostgresTestConfiguration.java`:
 
@@ -210,18 +210,18 @@ class PostgresTestConfiguration {
 }
 ```
 
-Các điểm chính:
+Key points:
 
-1. `PostgreSQLContainer` là type Testcontainers Java 2.x, không có dấu generic `<?>`.
-2. `@TestConfiguration` là cấu hình **cho test**, không đưa vào cấu hình production.
-3. `@Bean` cho phép Spring Boot quản lý việc start/stop container trước/sau các bean cần kết nối.
-4. `@ServiceConnection` tạo thông tin kết nối, ví dụ JDBC connection details cho `DataSource`.
-5. Host port của container được Testcontainers cấp phát; **không** cố định `localhost:5432`.
-6. Credentials `test/test` dành cho container thử nghiệm, không phải secret production.
+1. `PostgreSQLContainer` is the Testcontainers Java 2.x type, without the `<?>` generic parameter.
+2. `@TestConfiguration` is a configuration **for tests**, not included in production configuration.
+3. `@Bean` allows Spring Boot to manage starting/stopping the container before/after beans that need to connect.
+4. `@ServiceConnection` creates connection metadata, such as JDBC connection details for `DataSource`.
+5. The container's host port is dynamically allocated by Testcontainers; **do not** hardcode `localhost:5432`.
+6. The `test/test` credentials are for the test container, not production secrets.
 
-**Lưu ý:** Testcontainers cần Docker-compatible container runtime khả dụng trên máy hoặc CI. `@ServiceConnection` không thể làm PostgreSQL hoạt động khi không có runtime.
+**Note:** Testcontainers requires a Docker-compatible container runtime available locally or in CI. `@ServiceConnection` cannot make PostgreSQL run without a container runtime.
 
-### 6.2. Import vào module test
+### 6.2. Importing into the Module Test
 
 ```java
 package com.acme.shipping;
@@ -236,25 +236,25 @@ class ShippingRepositoryModuleTests {
 
     @Test
     void startsWithRealPostgres() {
-        // Ứng dụng đã bootstrap module shipping và kết nối PostgreSQL.
+        // The application has bootstrapped the shipping module and connected to PostgreSQL.
     }
 }
 ```
 
-`@Import` giúp cấu hình container được nạp một cách có chủ đích, ngay cả khi `@ApplicationModuleTest` giới hạn component scanning. **Không cần thêm `@SpringBootTest`** vì `@ApplicationModuleTest` đã tích hợp cách bootstrap Spring Boot test.
+`@Import` ensures the container configuration is intentionally loaded, even though `@ApplicationModuleTest` restricts component scanning. **Do not add `@SpringBootTest`** because `@ApplicationModuleTest` already integrates Spring Boot test bootstrapping.
 
-**Không nhầm:**
+**Do not confuse:**
 
-- `@ApplicationModuleTest`: chọn module cần khởi động;
-- `@ServiceConnection`: nối bean cần dịch vụ tới container;
-- `@Import`: đưa test configuration vào context;
-- `@Testcontainers`: JUnit extension, **không cần** nếu lifecycle do Spring bean quản lý.
+- `@ApplicationModuleTest`: selects the module(s) to boot;
+- `@ServiceConnection`: wires beans requiring the service to the container;
+- `@Import`: brings test configuration into the context;
+- `@Testcontainers`: JUnit extension, **not needed** if lifecycle is managed by a Spring bean.
 
-## 7. Dữ liệu kiểm thử: migration thật trước khi chạy assertion
+## 7. Test Data: Real Migrations Before Running Assertions
 
-Có PostgreSQL container chưa đủ; test phải có **schema giống ứng dụng đang dùng**. Nên dùng Flyway/Liquibase migration của dự án thay vì viết SQL tùy ý trong mọi method.
+Having a PostgreSQL container is not enough; the test must have **the same schema the application uses**. Use the project's Flyway/Liquibase migrations instead of writing ad-hoc SQL in every method.
 
-Ví dụ migration `src/main/resources/db/migration/V1__create_shipments.sql` (tên và version minh họa):
+Example migration `src/main/resources/db/migration/V1__create_shipments.sql` (illustrative name and version):
 
 ```sql
 CREATE TABLE shipments (
@@ -264,20 +264,20 @@ CREATE TABLE shipments (
 );
 ```
 
-Nếu dự án đang có migration version khác, dùng version kế tiếp phù hợp; đừng tạo thêm một `V1` trùng. Với Spring Boot và Flyway/Liquibase được cấu hình đúng, migration chạy vào PostgreSQL container trong quá trình bootstrap.
+If the project already has other migration versions, use the next appropriate version; do not create a duplicate `V1`. With Spring Boot and Flyway/Liquibase properly configured, migrations run against the PostgreSQL container during bootstrap.
 
-**Vì sao chạy migration thật?**
+**Why run real migrations?**
 
-- Phát hiện syntax SQL không tương thích;
-- Phát hiện thiếu index, constraint, quan hệ khóa ngoại;
-- Phát hiện mapping sai giữa Java `UUID` và PostgreSQL `uuid`;
-- Phát hiện thay đổi schema mà unit test với mock repository không thấy.
+- Catch incompatible SQL syntax;
+- Catch missing indexes, constraints, foreign key relationships;
+- Catch mismatched mappings between Java `UUID` and PostgreSQL `uuid`;
+- Catch schema changes that unit tests with mock repositories miss.
 
-Không nên dựa vào `hibernate.hbm2ddl.auto=create-drop` như phép thay thế cho việc kiểm chứng migration production nếu mục tiêu của test là tương thích schema thật.
+Do not rely on `hibernate.hbm2ddl.auto=create-drop` as a substitute for verifying production migrations if the test goal is real schema compatibility.
 
-## 8. Ví dụ hoàn chỉnh: module shipping với PostgreSQL thật
+## 8. Complete Example: Shipping Module with Real PostgreSQL
 
-### 8.1. Event public của module order
+### 8.1. Public Event of the Order Module
 
 File `src/main/java/com/acme/order/OrderPaid.java`:
 
@@ -289,9 +289,9 @@ import java.util.UUID;
 public record OrderPaid(UUID orderId) {}
 ```
 
-Event ở package gốc `com.acme.order` là API công khai mặc định của module `order`. Nếu event được đặt trong subpackage, hãy công bố qua named interface phù hợp để không vi phạm ranh giới Spring Modulith.
+An event in the root package `com.acme.order` is part of the `order` module's default public API. If the event is placed in a subpackage, expose it via an appropriate named interface so Spring Modulith boundaries are not violated.
 
-### 8.2. Repository JDBC của module shipping
+### 8.2. JDBC Repository of the Shipping Module
 
 File `src/main/java/com/acme/shipping/ShipmentRepository.java`:
 
@@ -349,11 +349,11 @@ class ShipmentRepository {
 }
 ```
 
-`INSERT ... ON CONFLICT` là **cú pháp PostgreSQL**. Đây chính là một ví dụ mà H2/SQLite có thể có hành vi, syntax hoặc constraint semantics khác. Testcontainers giúp xác nhận query thực sự chạy trên PostgreSQL.
+`INSERT ... ON CONFLICT` is **PostgreSQL syntax**. This is precisely an example where H2/SQLite may have different behavior, syntax, or constraint semantics. Testcontainers verifies that the query actually executes on PostgreSQL.
 
-`upsertReady` còn mang ý nghĩa **idempotent effect** ở cấp bản ghi: nếu event được xử lý lại cho cùng `orderId`, database giữ một shipment, không tạo thêm record thứ hai.
+`upsertReady` also provides **record-level idempotency**: if the event is reprocessed for the same `orderId`, the database retains a single shipment rather than inserting a duplicate row.
 
-### 8.3. Listener giao dịch sau commit
+### 8.3. After-Commit Transactional Listener
 
 File `src/main/java/com/acme/shipping/ShippingHandler.java`:
 
@@ -380,11 +380,11 @@ class ShippingHandler {
 }
 ```
 
-`@ApplicationModuleListener` đại diện cho listener giao dịch, chạy bất đồng bộ sau khi transaction nguồn commit, và xử lý trong transaction mới. Nếu handler ghi DB, sự hoàn tất nghiệp vụ được quan sát qua **trạng thái đã commit**, không phải chỉ qua việc gọi `publishEvent`.
+`@ApplicationModuleListener` represents a transactional listener that runs asynchronously after the source transaction commits and executes inside a new transaction. If the handler writes to the DB, business completion is observed via **committed state**, not merely by calling `publishEvent`.
 
-Ứng dụng thực phải có cấu hình event/async phù hợp. Nếu module test không bật listener hoặc thiếu transaction manager, Testcontainers **không tự khắc phục** vấn đề đó.
+The real application must have proper event/async configuration. If a module test fails to enable listeners or lacks a transaction manager, Testcontainers **will not automatically fix** that issue.
 
-### 8.4. Module test: một stimulus, một trạng thái DB đã commit
+### 8.4. Module Test: One Stimulus, One Committed DB State
 
 File `src/test/java/com/acme/shipping/ShippingPostgresModuleTest.java`:
 
@@ -415,10 +415,10 @@ class ShippingPostgresModuleTest {
     void persistsShipmentAfterOrderPaid(Scenario scenario) {
         UUID orderId = UUID.randomUUID();
 
-        // GIVEN: Không có shipment cũ cho ID của test.
+        // GIVEN: No existing shipment for the test's ID.
         assertThat(shipments.findStatus(orderId)).isEmpty();
 
-        // WHEN: phát một event trong transaction do Scenario quản lý.
+        // WHEN: Publish an event in a transaction managed by Scenario.
         scenario.publish(new OrderPaid(orderId))
                 .andCleanup(() ->
                         transactions.executeWithoutResult(tx ->
@@ -437,25 +437,25 @@ class ShippingPostgresModuleTest {
 }
 ```
 
-**Luồng chạy:**
+**Execution flow:**
 
-1. Spring Boot khởi động PostgreSQL container, tạo `DataSource` qua `@ServiceConnection` và áp dụng migration.
-2. Spring Modulith khởi động **module shipping** trong phạm vi `@ApplicationModuleTest`.
-3. `Scenario.publish(...)` gửi `OrderPaid` trong transaction mới.
-4. `@ApplicationModuleListener` của shipping xử lý sau commit trong transaction riêng.
-5. `forStateChange(...)` poll PostgreSQL cho đến khi tìm thấy `READY`.
-6. `andVerify(...)` assert trạng thái cùng số bản ghi đúng ID.
-7. `andCleanup(...)` dọn record mà listener đã commit, qua transaction hợp lệ.
+1. Spring Boot starts the PostgreSQL container, creates the `DataSource` via `@ServiceConnection`, and applies migrations.
+2. Spring Modulith boots the **shipping module** within the `@ApplicationModuleTest` scope.
+3. `Scenario.publish(...)` dispatches `OrderPaid` in a new transaction.
+4. Shipping's `@ApplicationModuleListener` executes after commit in its own transaction.
+5. `forStateChange(...)` polls PostgreSQL until `READY` is found.
+6. `andVerify(...)` asserts the status and the row count for that exact ID.
+7. `andCleanup(...)` deletes the record committed by the listener within a proper transaction.
 
-**Điểm then chốt:** test không dùng `Thread.sleep(...)`, và không giả định event đã được phát đồng nghĩa với DB đã commit. `Duration.ofSeconds(8)` chỉ là deadline minh họa, cần điều chỉnh bằng số đo của CI.
+**Key takeaway:** the test does not use `Thread.sleep(...)`, and does not assume that publishing an event means the DB has committed. `Duration.ofSeconds(8)` is only an illustrative deadline and should be tuned based on CI measurements.
 
-**Ràng buộc vận hành:** test trên cần JUnit/Spring dependencies, PostgreSQL JDBC driver, schema migration, transaction infrastructure và Docker-compatible runtime. Không chạy được chỉ bằng một file Java độc lập.
+**Operational constraints:** the test above requires JUnit/Spring dependencies, the PostgreSQL JDBC driver, schema migrations, transaction infrastructure, and a Docker-compatible runtime. It cannot run as a standalone single Java file.
 
-## 9. Khi nào nên dùng `Scenario`, khi nào assert repository trực tiếp?
+## 9. When to Use `Scenario` vs. Direct Repository Assertions
 
-Testcontainers phục vụ **infrastructure fidelity**. Nó không bắt buộc DSL `Scenario` trong mọi test.
+Testcontainers provides **infrastructure fidelity**. It does not mandate the `Scenario` DSL in every test.
 
-### Kiểm thử repository trực tiếp
+### Testing the Repository Directly
 
 ```java
 @Test
@@ -477,13 +477,13 @@ void upsertsWithoutDuplicate() {
 }
 ```
 
-Đặt method này trong lớp `@ApplicationModuleTest` có container và repository như ví dụ trước.
+Place this method in an `@ApplicationModuleTest` class with a container and repository as in the previous example.
 
-**Nó chứng minh:** SQL UPSERT và unique constraint hoạt động trên PostgreSQL thật.
+**What it proves:** the SQL UPSERT and unique constraint work on real PostgreSQL.
 
-**Nó chưa chứng minh:** event `OrderPaid` được shipping listener xử lý đúng. Để kiểm chứng luồng event/transaction sau commit, dùng `Scenario.publish` hoặc `stimulate`.
+**What it does not prove:** that the `OrderPaid` event is handled properly by the shipping listener. To verify the after-commit event/transaction flow, use `Scenario.publish` or `stimulate`.
 
-### Kiểm thử module event + DB
+### Testing Module Event + DB
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -493,17 +493,17 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(status -> assertThat(status).contains("READY"));
 ```
 
-**Nó chứng minh:** luồng module từ event đầu vào đến state đã quan sát được.
+**What it proves:** the module flow from incoming event to observable persisted state.
 
-**Nó chưa chứng minh:** gateway của hãng vận chuyển đã nhận request hay một Kafka consumer bên ngoài đã hoàn tất.
+**What it does not prove:** that the carrier gateway received an HTTP request or that an external Kafka consumer completed processing.
 
-Hãy chọn kiểu test theo **rủi ro cần phát hiện**, không theo số annotation có thể sử dụng.
+Choose the test style based on the **risk you want to detect**, not the number of annotations you can apply.
 
-## 10. `@DynamicPropertySource`: lựa chọn khi không dùng `@ServiceConnection`
+## 10. `@DynamicPropertySource`: An Option When Not Using `@ServiceConnection`
 
-Spring Boot hỗ trợ cách đăng ký connection properties thủ công. Phương pháp này vẫn hữu ích khi dự án có phiên bản Boot cũ, dịch vụ chưa được `ServiceConnection` hỗ trợ, hoặc cần cấu hình đặc biệt.
+Spring Boot supports manually registering connection properties. This approach remains useful when a project uses an older Boot version, a service not yet supported by `ServiceConnection`, or requires custom configuration.
 
-Ví dụ **thay thế**, không dùng cùng lúc với cấu hình `@ServiceConnection` ở mục 6:
+**Alternative** example—do not use simultaneously with the `@ServiceConnection` configuration in Section 6:
 
 ```java
 package com.acme.shipping;
@@ -533,56 +533,56 @@ class ShippingDynamicPropertiesTest {
 
     @Test
     void canUsePostgres() {
-        // Repository tests chạy trên datasource từ container.
+        // Repository tests run against the container datasource.
     }
 }
 ```
 
-**Lưu ý:**
+**Notes:**
 
-- Cần `testcontainers-junit-jupiter` của Testcontainers 2.x;
-- `@Testcontainers` + `@Container` chịu trách nhiệm lifecycle theo **JUnit test class**;
-- `@DynamicPropertySource` nối URL, username, password tới Spring Environment;
-- Không hard-code host port: lấy `getJdbcUrl()` từ container;
-- Nếu nhiều lớp test dùng Spring TestContext cache, có nguy cơ **context được giữ lại sau khi class-level container đã dừng**. Cân nhắc Spring-managed `@Bean @ServiceConnection` cho test cần lifecycle bền với context.
+- Requires `testcontainers-junit-jupiter` from Testcontainers 2.x;
+- `@Testcontainers` + `@Container` manages the lifecycle per **JUnit test class**;
+- `@DynamicPropertySource` binds URL, username, and password to the Spring Environment;
+- Do not hardcode the host port: obtain `getJdbcUrl()` from the container;
+- If multiple test classes share the Spring TestContext cache, there is a risk of a **cached context pointing to a class-level container that has already stopped**. Consider Spring-managed `@Bean @ServiceConnection` for tests needing a lifecycle aligned with the context.
 
-**Không nhầm `@ServiceConnection` và `@DynamicPropertySource`:** đây là hai cách cung cấp thông tin kết nối, không phải hai bước bắt buộc cùng thực hiện.
+**Do not confuse `@ServiceConnection` and `@DynamicPropertySource`:** these are two ways of supplying connection details, not two mandatory steps to perform together.
 
-## 11. Đời sống container, Spring context và dữ liệu giữa các test
+## 11. Container Lifecycle, Spring Context, and Data Across Tests
 
-Để test ổn định, cần hiểu ba vòng đời khác nhau:
+For reliable tests, understand three distinct lifecycles:
 
-| Vòng đời | Ví dụ | Ai quản lý? |
+| Lifecycle | Examples | Managed by |
 | --- | --- | --- |
-| **Container process** | PostgreSQL, Kafka, RabbitMQ | Spring Boot khi container là bean; JUnit extension khi dùng `@Container` |
-| **Spring `ApplicationContext`** | Beans, datasource pool, listener, caches | Spring TestContext cache |
-| **Database data** | Rows, schema, event registry publications | SQL/migration/transaction/cleanup của test |
+| **Container process** | PostgreSQL, Kafka, RabbitMQ | Spring Boot when the container is a bean; JUnit extension when using `@Container` |
+| **Spring `ApplicationContext`** | Beans, datasource pool, listeners, caches | Spring TestContext cache |
+| **Database data** | Rows, schema, event registry publications | Test SQL/migrations/transactions/cleanup |
 
-Một `PostgreSQLContainer` được tái sử dụng có thể giúp giảm thời gian startup, nhưng **dữ liệu bên trong cũng được giữ lại**. Không giả định “container vẫn chạy” nghĩa là mỗi method có DB trắng.
+Reusing a `PostgreSQLContainer` can reduce startup time, but **the data inside it is also retained**. Do not assume "container is still running" means each method starts with a blank DB.
 
-### Những anti-pattern nguy hiểm
+### Dangerous Anti-Patterns
 
-- Mỗi test dùng cùng `orderId = 1` hoặc cùng UUID cố định;
-- Test B phụ thuộc dữ liệu do test A tạo;
-- Gọi `deleteAll()` trong `@AfterEach` khi test song song cùng DB;
-- `@Transactional` trên test rồi giả định rollback sẽ undo transaction của `Scenario.publish` và `@ApplicationModuleListener`;
-- Dọn DB ngay khi thấy event đầu ra nhưng transaction listener chưa commit;
-- Bật container reuse không kiểm soát trong CI.
+- Every test reusing the same `orderId = 1` or the same fixed UUID;
+- Test B depending on data created by Test A;
+- Calling `deleteAll()` in `@AfterEach` when tests run in parallel against the same DB;
+- Putting `@Transactional` on a test and assuming rollback will undo transactions from `Scenario.publish` and `@ApplicationModuleListener`;
+- Cleaning up the DB as soon as an output event is seen before the transactional listener has committed;
+- Enabling uncontrolled container reuse in CI.
 
-### Chiến lược cách ly đáng tin
+### Reliable Isolation Strategies
 
-1. **Mỗi test có `UUID.randomUUID()`/business key riêng.**
-2. **Mọi query, event matcher và cleanup lọc đúng business key đó.**
-3. Nếu cần Given ở DB, **commit fixture trước khi listener chạy trong transaction khác**.
-4. **Chờ state cuối đã commit**, rồi cleanup.
-5. Khi test cần database trống tuyệt đối, cấp schema/database/container riêng theo suite phù hợp.
-6. Khi chạy song song, bảo đảm không test nào xóa/đổi global fixture của test khác.
+1. **Give each test its own `UUID.randomUUID()` / business key.**
+2. **Scope every query, event matcher, and cleanup strictly to that business key.**
+3. If DB Given fixtures are needed, **commit the fixture before the listener runs in another transaction**.
+4. **Wait for the final committed state**, then clean up.
+5. When a test requires an absolutely empty database, provision a dedicated schema/database/container per suite as appropriate.
+6. When running in parallel, ensure no test deletes or mutates global fixtures belonging to other tests.
 
-`@DirtiesContext` có thể làm Spring xây lại context, nhưng nó **không tự xóa database** hoặc message ngoài. Không dùng nó làm giải pháp dọn dữ liệu mặc định.
+`@DirtiesContext` forces Spring to rebuild the context, but it **does not automatically wipe the database** or external messages. Do not use it as a default data-cleanup solution.
 
-## 12. Transaction: PostgreSQL container làm lộ lỗi mà H2 có thể che
+## 12. Transactions: PostgreSQL Containers Expose Bugs H2 May Hide
 
-Ví dụ `@ApplicationModuleListener` vừa ghi DB vừa phát event:
+Consider an `@ApplicationModuleListener` that both writes to the DB and publishes an event:
 
 ```java
 @ApplicationModuleListener
@@ -593,9 +593,9 @@ public void on(OrderPaid paid) {
 }
 ```
 
-Khi event `ShipmentPrepared` được phát **bên trong transaction listener**, một test `Scenario.andWaitForEventOfType(...)` có thể bắt được event **trước khi transaction ghi DB commit**.
+When `ShipmentPrepared` is published **inside the listener transaction**, a `Scenario.andWaitForEventOfType(...)` test may observe the event **before the DB write transaction commits**.
 
-**Nếu hợp đồng là “DB đã READY”**, dùng:
+**If the contract is "the DB is already READY"**, use:
 
 ```java
 scenario.publish(new OrderPaid(orderId))
@@ -605,104 +605,104 @@ scenario.publish(new OrderPaid(orderId))
         .andVerify(value -> assertThat(value).contains("READY"));
 ```
 
-Test trên kiểm tra bằng chính PostgreSQL thật. Truy vấn qua transaction đọc riêng có thể thấy state sau commit, thay vì suy ra từ thời điểm một Java event được phân phối.
+This test verifies against real PostgreSQL. Querying in a separate read transaction observes post-commit state rather than inferring it from when a Java event was dispatched.
 
-### `@Transactional` trên method test không đủ rollback
+### `@Transactional` on a Test Method Is Not Enough to Roll Back
 
-Spring TestContext rollback transaction **do test quản lý** sau phương thức `@Transactional`. Nhưng `Scenario.publish(...)` chạy stimulus trong transaction mới và `@ApplicationModuleListener` xử lý trong transaction riêng. Dữ liệu đã commit từ các transaction độc lập không tự rollback theo test-managed transaction.
+Spring TestContext rolls back **test-managed** transactions after a `@Transactional` method. However, `Scenario.publish(...)` executes the stimulus in a new transaction, and `@ApplicationModuleListener` processes in a separate transaction. Data committed by independent transactions does not automatically roll back with the test-managed transaction.
 
-Vì vậy, dùng `andCleanup(...)` hoặc chiến lược dọn DB có chủ đích, và lưu ý listener còn chạy nền có thể tái tạo row sau cleanup nếu điều kiện chờ quá yếu.
+Therefore, use `andCleanup(...)` or an explicit DB cleanup strategy, and watch out for background listeners recreating rows after cleanup if the wait condition is too weak.
 
-## 13. Dùng container broker: khác Spring application event
+## 13. Using Broker Containers vs. Spring Application Events
 
-`Scenario.publish(new OrderPaid(...))` phát **Spring application event trong `ApplicationContext`**. Nó không tự là Kafka producer/RabbitMQ publisher.
+`Scenario.publish(new OrderPaid(...))` publishes a **Spring application event inside the `ApplicationContext`**. It does not automatically act as a Kafka producer or RabbitMQ publisher.
 
-Nếu module có contract cần xác minh **serialize event rồi gửi Kafka**, dùng một Kafka Testcontainer và một producer/consumer test thực tế. Nếu contract cần xác minh **routing/exchange/queue**, dùng RabbitMQ container thật.
+If a module contract requires verifying **event serialization and Kafka delivery**, use a Kafka Testcontainer and real producer/consumer tests. If the contract requires verifying **routing/exchanges/queues**, use a real RabbitMQ container.
 
-### So sánh
+### Comparison
 
-| Hành vi cần chứng minh | Hạ tầng test thích hợp |
+| Behavior to Prove | Appropriate Test Infrastructure |
 | --- | --- |
-| `@EventListener` đã nhận Spring event trong một module | Có thể chỉ cần `@ApplicationModuleTest`, không container. |
-| Module ghi Spring event publication registry vào DB thật | PostgreSQL (hoặc DB production tương ứng) Testcontainer. |
-| Event externalization đến Kafka topic đúng, consumer nhận payload | Kafka container + Spring Kafka client + assertion consumer. |
-| RabbitMQ exchange/routing key/binding hoạt động | RabbitMQ container + client/Spring AMQP. |
-| Gọi carrier REST API theo hợp đồng | Mock/fake HTTP server cho module test; integration contract test ở biên thích hợp. |
+| `@EventListener` received a Spring event within a module | `@ApplicationModuleTest` alone may suffice, no container needed. |
+| Module persists the Spring event publication registry to a real DB | PostgreSQL (or corresponding production DB) Testcontainer. |
+| Event externalization to the right Kafka topic, consumer receives payload | Kafka container + Spring Kafka client + consumer assertion. |
+| RabbitMQ exchange/routing key/binding works | RabbitMQ container + client/Spring AMQP. |
+| Calling carrier REST API according to contract | Mock/fake HTTP server for module tests; integration contract tests at the appropriate boundary. |
 
-**Không nên chạy tất cả broker** trong mọi module test nếu chỉ một số test liên quan. Container đắt hơn test thuần code; đặt chúng trong profile/suite tích hợp có chủ đích.
+**Do not run every broker** in every module test if only a subset of tests need them. Containers are heavier than pure-code tests; place them in dedicated integration profiles/suites.
 
-Nếu viết test cho externalized events, kết quả `PublishedEvents` của Spring Modulith chỉ phản ánh Spring application events đã ghi nhận. Nó **không thay thế** quan sát broker hoặc effect của consumer.
+When writing tests for externalized events, Spring Modulith's `PublishedEvents` only reflects recorded Spring application events. It **does not replace** observing the broker or consumer effects.
 
-## 14. CI: runtime, image, resource và bảo mật
+## 14. CI: Runtime, Images, Resources, and Security
 
-Testcontainers dùng Docker-compatible runtime. Trên CI, trước khi chạy test, kiểm tra:
+Testcontainers uses a Docker-compatible runtime. In CI, before running tests, verify:
 
-- Runner có quyền dùng container runtime và có thể pull image;
-- Java/Testcontainers version khớp Spring Boot/test starter;
-- PostgreSQL image tag được pin (ví dụ `postgres:17-alpine`), không dùng `latest`;
-- Có đủ RAM/CPU/disk cho DB và các test khác;
-- Network/rate limit của registry không khiến pull image thất bại thường xuyên;
-- Container cleanup hoạt động, tránh rò rỉ resource;
-- Nếu CI chạy job song song, ID/DB/schema của mỗi job không va chạm.
+- The runner has permission to use the container runtime and pull images;
+- Java/Testcontainers versions match the Spring Boot/test starters;
+- PostgreSQL image tags are pinned (e.g., `postgres:17-alpine`), never `latest`;
+- Sufficient RAM/CPU/disk are available for the DB and concurrent tests;
+- Registry network/rate limits will not cause frequent image pull failures;
+- Container cleanup works to prevent resource leaks;
+- If CI runs parallel jobs, each job's IDs/DBs/schemas do not collide.
 
-**Lưu ý an toàn:** việc cấp quyền truy cập Docker daemon/socket cho job CI không đáng tin có rủi ro bảo mật. Thiết kế runner tách biệt, chỉ cấp quyền cần thiết, không gắn Docker socket production vào pipeline chạy mã chưa được kiểm tra.
+**Security note:** granting Docker daemon/socket access to untrusted CI jobs carries security risks. Design isolated runners, grant least-privilege permissions, and never mount a production Docker socket into pipelines running unverified code.
 
-### Nên chia test theo tầng
+### Stratify Tests by Layer
 
 ```text
-Quality gate ví dụ
-├── 1. Unit test thuần Java (nhanh, không Docker)
-├── 2. ApplicationModules.verify() (kiến trúc)
-├── 3. @ApplicationModuleTest không container
+Example quality gate
+├── 1. Pure Java unit tests (fast, no Docker)
+├── 2. ApplicationModules.verify() (architecture)
+├── 3. Containerless @ApplicationModuleTest
 ├── 4. @ApplicationModuleTest + PostgreSQL Testcontainer
-└── 5. Broker / full integration tests khi cần
+└── 5. Broker / full integration tests when needed
 ```
 
-Có thể chạy các tầng 1–3 trên mỗi thay đổi, và tầng 4–5 ở CI stage có container runtime. Quyết định bắt buộc/chọn lọc tùy mức rủi ro của dự án; **không** bỏ qua test DB/broker ở release gate nếu chính hành vi đó là trọng tâm production.
+Layers 1–3 can run on every change, and layers 4–5 in a CI stage with a container runtime. Making stages mandatory or selective depends on project risk; **never** skip DB/broker tests in a release gate if those behaviors are core to production.
 
-Một pipeline Maven có thể dùng `./mvnw test` nếu mọi test thuộc lifecycle đó, hoặc tách nhóm integration test bằng Surefire/Failsafe cấu hình trong dự án. Với Gradle có thể dùng `./gradlew test` và một integrationTest task riêng. Tên task phải dựa trên cấu hình build thực tế, không mặc định dự án đã có task tích hợp.
+A Maven pipeline can run `./mvnw test` if all tests belong to that lifecycle, or separate integration tests using Surefire/Failsafe configured in the project. With Gradle, you can use `./gradlew test` and a separate integrationTest task. Task names must reflect the actual build configuration—do not assume the project already has an integration task.
 
-### Cân bằng tốc độ và độ tin cậy
+### Balancing Speed and Reliability
 
-- **Ưu tiên container do Spring quản lý** khi TestContext cache được tái sử dụng;
-- Tránh khởi động nhiều PostgreSQL tương đương cho những test có thể chia sẻ một cấu hình;
-- Dữ liệu **không được chia sẻ** chỉ vì container được chia sẻ;
-- Pin image, tận dụng image cache CI khi có thể;
-- Dùng readiness mechanism của Testcontainers, không `Thread.sleep(...)` để đợi DB;
-- Sau container readiness, vẫn dùng `Scenario` để **chờ nghiệp vụ async** đạt event/state;
-- Dùng deadline hữu hạn và log theo correlation ID để điều tra timeout.
+- **Prefer Spring-managed containers** when the TestContext cache can be reused;
+- Avoid starting multiple equivalent PostgreSQL containers for tests that can share one configuration;
+- Data **must not be shared** just because the container is shared;
+- Pin images and leverage CI image caches where possible;
+- Use Testcontainers' readiness mechanisms instead of `Thread.sleep(...)` to wait for the DB;
+- After container readiness, still use `Scenario` to **wait for async business behavior** to reach the target event/state;
+- Use finite deadlines and log with correlation IDs to investigate timeouts.
 
-## 15. Các lỗi thường gặp và cách chẩn đoán
+## 15. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| `Could not find a valid Docker environment` | Container runtime không chạy/không được phép truy cập | Kiểm tra Docker daemon/runner permissions. |
-| Docker pull thất bại | Sai tag image, rate limit, registry/network | Pin tag, kiểm tra registry và cache. |
-| `NoClassDefFoundError` với `PostgreSQLContainer` | Trộn Testcontainers 1.x/2.x artifact/import | Kiểm tra dependency tree, dùng đúng package/bộ version. |
-| `No qualifying bean of type DataSource` | Thiếu JDBC starter/driver hoặc service connection config | Kiểm tra dependency và `@Import(TestConfiguration)`. |
-| `Connection refused` dù container có vẻ đã chạy | Datasource trỏ localhost cố định hoặc container đã dừng | Dùng `@ServiceConnection`/URL động, kiểm tra lifecycle. |
-| `relation "shipments" does not exist` | Migration chưa chạy hoặc sai schema | Kiểm tra Flyway/Liquibase, schema hiện tại. |
-| `syntax error at or near ON CONFLICT` | Test không thực sự nối PostgreSQL hoặc SQL sai | In datasource metadata, kiểm tra image/dialect. |
-| Duplicate key khi chạy suite | ID cố định, cleanup thiếu, retry không idempotent | UUID riêng, cleanup theo ID, UPSERT/ràng buộc DB. |
-| Event test timeout, DB không thay đổi | Listener không được boot, transaction sai hoặc lỗi async | Kiểm tra `@ApplicationModuleTest` scope, commit, log listener. |
-| Event test pass nhưng DB test fail | Event đến trước commit của listener | Chờ state DB đã commit bằng `andWaitForStateChange`. |
-| Test pass riêng nhưng fail khi chạy cùng lớp khác | Context cache đang trỏ tới container JUnit đã stop | Chuyển container thành Spring bean hoặc quản lý lifecycle phù hợp. |
-| Test chạy rất chậm | Pull/start container lặp lại, migration nặng, quá nhiều services | Tái sử dụng context hợp lệ, tách test levels và tối ưu setup. |
+| `Could not find a valid Docker environment` | Container runtime not running / access denied | Check Docker daemon / runner permissions. |
+| Docker pull failure | Bad image tag, rate limit, registry/network | Pin tags, check registry and cache. |
+| `NoClassDefFoundError` for `PostgreSQLContainer` | Mixing Testcontainers 1.x/2.x artifacts/imports | Inspect dependency tree, use matching package/version set. |
+| `No qualifying bean of type DataSource` | Missing JDBC starter/driver or service connection config | Check dependencies and `@Import(TestConfiguration)`. |
+| `Connection refused` even though container seems up | Datasource pointing to hardcoded localhost or stopped container | Use `@ServiceConnection`/dynamic URL, check lifecycle. |
+| `relation "shipments" does not exist` | Migrations did not run or wrong schema | Check Flyway/Liquibase and active schema. |
+| `syntax error at or near ON CONFLICT` | Test not actually connected to PostgreSQL or invalid SQL | Log datasource metadata, check image/dialect. |
+| Duplicate key during suite run | Hardcoded IDs, missing cleanup, non-idempotent retries | Unique UUIDs, cleanup by ID, UPSERT/DB constraints. |
+| Event test times out, DB unchanged | Listener not booted, wrong transaction, or async error | Check `@ApplicationModuleTest` scope, commits, listener logs. |
+| Event test passes but DB test fails | Event arrived before listener committed | Wait for committed DB state using `andWaitForStateChange`. |
+| Test passes alone but fails with other classes | Context cache pointing to a stopped JUnit container | Switch container to a Spring bean or manage lifecycle properly. |
+| Tests run very slowly | Repeated container pull/start, heavy migrations, too many services | Reuse valid contexts, split test layers, optimize setup. |
 
-### Runbook ngắn khi module test PostgreSQL lỗi
+### Short Runbook When a PostgreSQL Module Test Fails
 
-1. **Container có start không?** Kiểm tra Docker runtime, image, Testcontainers logs.
-2. **Spring có dùng đúng datasource không?** Kiểm tra `@ServiceConnection` hoặc `@DynamicPropertySource`.
-3. **Schema có đúng không?** Xác nhận migration và table/column cần test.
-4. **Bean listener có trong context không?** `@ApplicationModuleTest` giới hạn module.
-5. **Transaction đã commit chưa?** Nhất là `@ApplicationModuleListener` sau commit.
-6. **Query/predicate có đúng `orderId` và state đích không?** Không đợi sai event type.
-7. **Cleanup và test isolation có đầy đủ không?** Kiểm tra các test chạy song song.
-8. **Lỗi phát sinh ở code production hay hạ tầng?** Đọc root cause, không chỉ tăng timeout.
+1. **Did the container start?** Check Docker runtime, image, and Testcontainers logs.
+2. **Is Spring using the right datasource?** Check `@ServiceConnection` or `@DynamicPropertySource`.
+3. **Is the schema right?** Verify migrations and the target table/columns.
+4. **Is the listener bean in the context?** `@ApplicationModuleTest` restricts module scope.
+5. **Did the transaction commit?** Especially for after-commit `@ApplicationModuleListener`.
+6. **Do the query and predicate match the right `orderId` and target state?** Don't wait on the wrong event type.
+7. **Are cleanup and test isolation solid?** Check tests running in parallel.
+8. **Is the failure in production code or infrastructure?** Read the root cause rather than blindly increasing timeouts.
 
-## 16. Kiểm chứng kiến trúc phải độc lập với Docker
+## 16. Architectural Verification Must Remain Independent of Docker
 
-Một phép kiểm kiến trúc mẫu:
+A sample architectural check:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -717,59 +717,59 @@ class ModuleArchitectureTests {
 }
 ```
 
-`Application.class` là lớp Spring Boot application của dự án, cần thay bằng class thật. Test này kiểm tra cấu trúc module, phụ thuộc vòng, API package và các luật được khai báo; **không** cần PostgreSQL hay Kafka.
+`Application.class` is the project's Spring Boot application class and must be replaced with the actual class. This test verifies module structure, cyclic dependencies, API packages, and declared rules; it does **not** need PostgreSQL or Kafka.
 
-`@ApplicationModuleTest` có thể tự kích hoạt kiểm chứng cấu trúc tùy version/cấu hình, nhưng một test kiến trúc minh bạch trong quality gate vẫn hữu ích để tách lỗi cấu trúc khỏi lỗi môi trường Docker.
+`@ApplicationModuleTest` may trigger structural verification automatically depending on version/configuration, yet having an explicit architecture test in the quality gate remains valuable to separate structural errors from Docker environment errors.
 
-Không thay `ApplicationModules.verify()` bằng Testcontainers. Ngược lại, phép kiểm kiến trúc không cho biết SQL `ON CONFLICT` đúng hay transaction listener đã commit; hai loại kiểm thử giải quyết những rủi ro khác nhau.
+Do not replace `ApplicationModules.verify()` with Testcontainers. Conversely, architectural verification cannot tell whether `ON CONFLICT` SQL is valid or whether a transactional listener committed; the two test types address different risks.
 
-## 17. Checklist chọn Testcontainers cho một module
+## 17. Checklist for Adopting Testcontainers in a Module
 
-- [ ] Đã xác định rủi ro nghiệp vụ cần engine DB/broker thật, thay vì chỉ muốn tăng “integration coverage”.
-- [ ] `@ApplicationModuleTest` đặt trong đúng package module và có bootstrap mode thích hợp.
-- [ ] External dependencies không liên quan được mock ở **biên** để test chỉ dựng hạ tầng cần thiết.
-- [ ] Đã chọn bộ phiên bản Spring Boot/Spring Modulith/Testcontainers tương thích.
-- [ ] Testcontainers 2.x dùng `testcontainers-postgresql` và `org.testcontainers.postgresql.PostgreSQLContainer`.
-- [ ] Có Docker-compatible runtime trên local và CI.
-- [ ] Container được nối bằng `@ServiceConnection` hoặc `@DynamicPropertySource` đúng cách, không cứng host port.
-- [ ] Đã kiểm chứng container lifecycle phù hợp Spring TestContext cache.
-- [ ] Schema migration production chạy trong test container.
-- [ ] Fixture dùng ID riêng và đã commit nếu listener async cần đọc.
-- [ ] Kiểm chứng **event** khi contract là event, **state DB** khi contract là dữ liệu đã commit.
-- [ ] `Scenario` có deadline hữu hạn và matcher/predicate theo correlation ID.
-- [ ] Cleanup dữ liệu đã commit và không xóa của test khác.
-- [ ] Test kết quả idempotent khi event có thể retry/resubmit.
-- [ ] Quality gate có `ApplicationModules.verify()` độc lập với container test.
-- [ ] Container images được pin và CI đủ tài nguyên, quyền và giám sát lỗi.
+- [ ] Identified business risks requiring a real DB/broker engine rather than just wanting higher "integration coverage".
+- [ ] `@ApplicationModuleTest` placed in the right module package with the proper bootstrap mode.
+- [ ] Unrelated external dependencies mocked at the **boundary** so tests only boot needed infrastructure.
+- [ ] Compatible Spring Boot / Spring Modulith / Testcontainers version set selected.
+- [ ] Testcontainers 2.x uses `testcontainers-postgresql` and `org.testcontainers.postgresql.PostgreSQLContainer`.
+- [ ] Docker-compatible runtime available locally and in CI.
+- [ ] Container wired properly with `@ServiceConnection` or `@DynamicPropertySource`, without hardcoded host ports.
+- [ ] Verified container lifecycle aligns with the Spring TestContext cache.
+- [ ] Production schema migrations run inside the test container.
+- [ ] Fixtures use unique IDs and are committed before async listeners need to read them.
+- [ ] Verified **events** when the contract is an event, and **DB state** when the contract is committed data.
+- [ ] `Scenario` uses a finite deadline and matchers/predicates scoped by correlation ID.
+- [ ] Committed test data is cleaned up without deleting other tests' data.
+- [ ] Tested idempotent outcomes when events may be retried/resubmitted.
+- [ ] Quality gate includes `ApplicationModules.verify()` independent of container tests.
+- [ ] Container images are pinned and CI has sufficient resources, permissions, and failure monitoring.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-1. **Chọn tầng kiểm thử:** Một module `pricing` tính giá từ tham số thuần Java. Có nên khởi động PostgreSQL container để kiểm tra công thức? Vì sao?
-2. **Kiến trúc vs hạ tầng:** Module `shipping` import `com.acme.order.internal.OrderRepositoryImpl`. Testcontainers có phát hiện sai ranh giới không? Phép kiểm nào cần?
-3. **SQL thật:** Repository dùng `INSERT ... ON CONFLICT` và kiểu PostgreSQL `uuid`. Viết lý do H2 có thể cho tín hiệu sai và vì sao nên dùng Postgres Testcontainer.
-4. **@ServiceConnection:** Giải thích vai trò của `@TestConfiguration`, `@Bean`, `@ServiceConnection` và `@Import` trong module test.
-5. **Version migration:** Chuyển một test từ Testcontainers 1.x sang 2.x. Đổi artifact PostgreSQL, JUnit Jupiter và import như thế nào?
-6. **Context cache:** Một `static @Container` dừng sau test class A nhưng Spring context có thể được tái dùng trong test class B. Lỗi nào xảy ra, có giải pháp lifecycle nào tốt?
-7. **Event và DB:** Listener xử lý `OrderPaid`, upsert shipment rồi commit. Viết `Scenario.publish` với `andWaitForStateChange(...)` chờ `READY` mà không dùng `Thread.sleep`.
-8. **Idempotency:** Phát lại `OrderPaid` cùng `orderId`. Viết test chứng minh PostgreSQL có đúng một shipment.
-9. **Fixture:** Vì sao việc insert order trong `@Transactional` test chưa commit có thể khiến listener `@ApplicationModuleListener` không đọc được?
-10. **Broker:** Một test `PublishedEvents` thấy `ShipmentRequested`. Cần bổ sung gì để chứng minh Kafka consumer đã nhận message?
-11. **Docker trên CI:** Liệt kê ít nhất bốn điều kiện runner cần có để chạy Testcontainers ổn định và an toàn.
-12. **Timeout:** Container đã “ready” nhưng test vẫn timeout chờ shipment. Nêu ba nguyên nhân ở tầng Spring Modulith không liên quan tới container startup.
-13. **Cleanup:** Hai test chạy song song cùng PostgreSQL container. Vì sao `deleteAll()` sau mỗi test nguy hiểm? Cách thay thế?
-14. **Quality gate:** Thiết kế một pipeline có unit test, architecture verify, module test không Docker và module test có PostgreSQL; nêu mục đích mỗi tầng.
+1. **Choosing test layers:** A `pricing` module computes prices from pure Java parameters. Should you start a PostgreSQL container to test the formula? Why or why not?
+2. **Architecture vs. infrastructure:** Module `shipping` imports `com.acme.order.internal.OrderRepositoryImpl`. Will Testcontainers catch this boundary violation? Which check is needed?
+3. **Real SQL:** A repository uses `INSERT ... ON CONFLICT` and PostgreSQL's `uuid` type. Explain why H2 might give a false signal and why a Postgres Testcontainer should be used.
+4. **@ServiceConnection:** Explain the roles of `@TestConfiguration`, `@Bean`, `@ServiceConnection`, and `@Import` in a module test.
+5. **Version migration:** Migrate a test from Testcontainers 1.x to 2.x. How do the PostgreSQL artifact, JUnit Jupiter artifact, and import change?
+6. **Context cache:** A `static @Container` stops after test class A, yet the Spring context may be reused in test class B. What error occurs, and what is a better lifecycle solution?
+7. **Events and DB:** A listener processes `OrderPaid`, upserts a shipment, and commits. Write a `Scenario.publish` using `andWaitForStateChange(...)` to wait for `READY` without `Thread.sleep`.
+8. **Idempotency:** Republish `OrderPaid` with the same `orderId`. Write a test proving PostgreSQL holds exactly one shipment.
+9. **Fixtures:** Why might inserting an order inside an uncommitted `@Transactional` test prevent an `@ApplicationModuleListener` from reading it?
+10. **Broker:** A `PublishedEvents` test observes `ShipmentRequested`. What else is needed to prove a Kafka consumer received the message?
+11. **Docker in CI:** List at least four runner requirements for running Testcontainers reliably and securely.
+12. **Timeouts:** The container is "ready" yet the test still times out waiting for the shipment. Name three Spring Modulith-layer causes unrelated to container startup.
+13. **Cleanup:** Two tests run in parallel against the same PostgreSQL container. Why is `deleteAll()` after each test dangerous? What is the alternative?
+14. **Quality gate:** Design a pipeline with unit tests, architecture verification, containerless module tests, and PostgreSQL module tests; state the purpose of each layer.
 
-**Gợi ý:** (1) không, unit test đủ; (2) `ApplicationModules.verify()`; (3) dialect/isolation/mapping; (4) Spring-managed container + connection details; (5) `testcontainers-postgresql`, `testcontainers-junit-jupiter`, import mới; (6) Spring bean container hoặc lifecycle có kiểm soát; (7) state predicate READY; (8) assert count = 1; (9) transaction khác không thấy uncommitted data; (10) broker test; (11) runtime/permissions/image/resources/security; (12) listener scope, commit, matcher; (13) cleanup theo ID; (14) mỗi tầng bắt loại lỗi khác nhau.
+**Hints:** (1) no, unit tests suffice; (2) `ApplicationModules.verify()`; (3) dialect/isolation/mapping; (4) Spring-managed container + connection details; (5) `testcontainers-postgresql`, `testcontainers-junit-jupiter`, new imports; (6) Spring bean container or controlled lifecycle; (7) `READY` state predicate; (8) assert count = 1; (9) another transaction cannot see uncommitted data; (10) broker test; (11) runtime/permissions/images/resources/security; (12) listener scope, commit, matcher; (13) cleanup by ID; (14) each layer catches a distinct class of defects.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes và phạm vi module.
-- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, event publication và transaction.
-- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): kiểm chứng kiến trúc độc lập bằng `ApplicationModules.verify()`.
-- [Spring Boot — Testcontainers Integration](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container beans, JUnit extension, `@ServiceConnection`, lifecycle và caching.
-- [Spring Boot — Development-time Services](https://docs.spring.io/spring-boot/reference/features/dev-services.html): `@TestConfiguration` và Spring-managed container.
-- [Testcontainers for Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container, module dependency và JDBC.
-- [Testcontainers for Java — JUnit 5 Quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/): `@Testcontainers` và `@Container`.
-- [Testcontainers Java 2.0 Release Notes](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0): đổi tên artifact và package module.
-- [Spring Framework — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): cấu hình datasource động trong test.
-- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring context cache và giới hạn lifecycle.
+- [Spring Modulith — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, bootstrap modes, and module scoping.
+- [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html): `@ApplicationModuleListener`, event publication, and transactions.
+- [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): independent architectural verification with `ApplicationModules.verify()`.
+- [Spring Boot — Testcontainers Integration](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): container beans, JUnit extension, `@ServiceConnection`, lifecycle, and caching.
+- [Spring Boot — Development-time Services](https://docs.spring.io/spring-boot/reference/features/dev-services.html): `@TestConfiguration` and Spring-managed containers.
+- [Testcontainers for Java — PostgreSQL Module](https://java.testcontainers.org/modules/databases/postgres/): PostgreSQL container, module dependency, and JDBC.
+- [Testcontainers for Java — JUnit 5 Quickstart](https://java.testcontainers.org/quickstart/junit_5_quickstart/): `@Testcontainers` and `@Container`.
+- [Testcontainers Java 2.0 Release Notes](https://github.com/testcontainers/testcontainers-java/releases/tag/2.0.0): module artifact and package renaming.
+- [Spring Framework — Dynamic Property Sources](https://docs.spring.io/spring-framework/reference/testing/annotations/integration-spring/annotation-dynamicpropertysource.html): dynamic datasource configuration in tests.
+- [Spring Framework — Context Caching](https://docs.spring.io/spring-framework/reference/testing/testcontext-framework/ctx-management/caching.html): Spring context caching and lifecycle boundaries.

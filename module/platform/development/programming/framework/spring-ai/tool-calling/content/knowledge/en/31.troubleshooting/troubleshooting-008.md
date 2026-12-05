@@ -1,65 +1,65 @@
-# Streaming bị treo, mất ngữ cảnh hoặc chặn luồng reactive
+# Streaming Hangs, Loses Context, or Blocks the Reactive Thread
 
-Trong hệ thống dùng Spring AI Tool Calling, giao diện có thể ngừng nhận token dù ứng dụng vẫn đang làm việc; một tool có thể thấy `tenantId` rỗng sau khi chuyển thread; hoặc WebFlux báo lỗi khi callback gọi `block()` trên luồng xử lý non-blocking. Ba biểu hiện này nhìn giống “stream bị treo”, nhưng cách khắc phục khác nhau. Bài học hướng dẫn truy vết từ HTTP/SSE qua Reactor, `ChatClient`, `ToolCallingAdvisor`, `ToolCallback` đến dịch vụ ngoài và bộ nhớ hội thoại.
+In a system using Spring AI Tool Calling, the UI may stop receiving tokens even while the application is still working; a tool may see an empty `tenantId` after switching threads; or WebFlux may throw an error when a callback invokes `block()` on a non-blocking thread. These three symptoms look like "the stream hung," yet their fixes are completely different. This lesson walks through tracing from HTTP/SSE across Reactor, `ChatClient`, `ToolCallingAdvisor`, and `ToolCallback` to external services and conversation memory.
 
-Giả định Spring AI **2.1.x**: `ChatClient.stream()` dùng đường streaming/reactive của model, nhưng tool calling vẫn chứa phần thực thi **imperative** có thể blocking. `ToolCallingAdvisor` quản lý các vòng mô hình → callback → mô hình, còn việc giữ trạng thái giữa các lượt hội thoại thuộc session memory hoặc lớp điều phối ứng dụng. Không nên xem “có Flux” là bằng chứng mọi phần bên trong đều non-blocking.
+Assuming Spring AI **2.1.x**: `ChatClient.stream()` uses the model's streaming/reactive path, yet tool calling still involves **imperative** execution that can block. `ToolCallingAdvisor` manages the model → callback → model rounds, while preserving state across conversation turns belongs to session memory or the application orchestration layer. Do not treat "it returns a `Flux`" as proof that everything inside is non-blocking.
 
-## 1. Xác định chính xác luồng nào bị dừng
+## 1. Pinpoint Which Exact Pipeline Stopped
 
-Một request streaming thường đi qua các tầng:
+A streaming request typically traverses these layers:
 
 ~~~mermaid
 flowchart TD
-    UI[Trình duyệt / SSE client] --> HTTP[WebFlux endpoint]
+    UI[Browser / SSE client] --> HTTP[WebFlux endpoint]
     HTTP --> RX[Reactor Flux]
     RX --> CLIENT[ChatClient + advisor chain]
     CLIENT --> MODEL[ChatModel streaming]
-    MODEL --> LOOP{Có tool call hoàn chỉnh?}
-    LOOP -->|Không| TOKENS[Text chunks đến subscriber]
-    LOOP -->|Có| MGR[ToolCallingManager]
-    MGR --> TOOL[ToolCallback đồng bộ]
-    TOOL --> SERVICE[DB / HTTP / nghiệp vụ]
+    MODEL --> LOOP{Complete tool call?}
+    LOOP -->|No| TOKENS[Text chunks to subscriber]
+    LOOP -->|Yes| MGR[ToolCallingManager]
+    MGR --> TOOL[Synchronous ToolCallback]
+    TOOL --> SERVICE[DB / HTTP / business logic]
     SERVICE --> MGR
     MGR --> CLIENT
     TOKENS --> UI
 ~~~
 
-Để điều tra, thu thập `requestId`, `sessionId` (sau khi xác thực quyền sở hữu), model name, `toolName`, thời gian bắt đầu/kết thúc mỗi model round, callback, HTTP connection và trạng thái subscription. Không log raw tool arguments, tool results, access token hoặc nội dung nhạy cảm.
+To investigate, collect `requestId`, `sessionId` (after verifying ownership), model name, `toolName`, start/end timestamps of each model round, callbacks, HTTP connections, and subscription state. Never log raw tool arguments, tool results, access tokens, or sensitive content.
 
-| Biểu hiện quan sát | Giả thuyết đầu tiên | Dấu hiệu phân biệt |
+| Observed Symptom | First Hypothesis | Distinguishing Clue |
 | --- | --- | --- |
-| Chưa nhận một token nào | Stream chưa subscribe, provider chậm, callback đang chạy hoặc proxy buffer | Có log subscribe? Có tool.started? Có dữ liệu trên network? |
-| Nhận vài token rồi đứng | Model chuyển sang tool call, tool blocking, upstream mất kết nối hoặc downstream không đọc | Có tool.started nhưng không có tool.finished? |
-| Câu trả lời mất thông tin lượt trước | Thiếu session ID, memory advisor đặt sai vòng hoặc lịch sử tool không đầy đủ | Prompt round kế tiếp và active history có gì? |
-| `block()` báo lỗi trên `reactor-http-nio-*` | Blocking ở event-loop | Stack trace và tên thread khi lỗi |
-| Không có lỗi nhưng browser mãi loading | Flux không complete, side subscription không được dispose, SSE/proxy buffer | Có `doFinally`? Client nhận event nào? |
-| Hai request dùng chung lịch sử sai | Session ID/cache mutable dùng chung, hai turn cùng session chạy đồng thời | Có session overlap và message xen kẽ? |
+| Zero tokens received yet | Stream unsubscribed, slow provider, callback running, or proxy buffering | Is there a subscribe log? `tool.started`? Any bytes on the wire? |
+| Received a few tokens then stalled | Model switched to a tool call, blocking tool, upstream drop, or downstream stopped reading | Is `tool.started` present without `tool.finished`? |
+| Reply loses prior turn information | Missing session ID, memory advisor in wrong round, or incomplete tool history | What is in the next round's prompt and active history? |
+| `block()` fails on `reactor-http-nio-*` | Blocking on the event loop | Stack trace and thread name at failure |
+| No error, yet browser keeps loading forever | `Flux` never completes, side subscription undisposed, or SSE/proxy buffer | Is `doFinally` logged? Which events reached the client? |
+| Two requests mix wrong history | Shared mutable session ID/cache, or two turns on one session ran concurrently | Do sessions overlap with interleaved messages? |
 
-Điều đầu tiên cần làm là **xác định tầng cuối cùng có tiến độ**. Đừng tăng timeout hoặc thay model ngay khi chưa biết callback, mạng hay SSE đang giữ luồng.
+The very first step is **identifying the last layer that made progress**. Do not raise timeouts or swap models before knowing whether the callback, network, or SSE is holding the stream.
 
-## 2. Hiểu khoảng lặng hợp lệ trong một vòng tool calling
+## 2. Understand Legitimate Pauses Inside a Tool-Calling Loop
 
-`ChatClient.prompt().stream().content()` trả `Flux<String>` chứa **phần văn bản**. Khi model tạo tool call, nó có thể không tạo text; `ToolCallingAdvisor` nhận tool call hoàn chỉnh, chạy callback, đưa kết quả về model và chờ model tiếp tục. Trong thời gian callback chạy, `content()` không nhất thiết phát bất kỳ token mới nào.
+`ChatClient.prompt().stream().content()` returns a `Flux<String>` containing **text content**. While the model generates a tool call, it may emit zero text; `ToolCallingAdvisor` collects the complete tool call, runs the callback, feeds the result back to the model, and waits for the model to resume. While the callback executes, `content()` will not emit any new tokens.
 
-Ví dụ thời gian:
+Timeline example:
 
 ~~~text
-00.000s  Client subscribe
-00.240s  Model round 1 bắt đầu
-00.900s  Model trả tool call: lookup_delivery
-00.910s  Callback bắt đầu
-05.800s  Dịch vụ vận chuyển trả kết quả
-05.820s  Callback kết thúc
-05.900s  Model round 2 bắt đầu với tool result
-06.150s  Assistant.delta đầu tiên
+00.000s  Client subscribes
+00.240s  Model round 1 starts
+00.900s  Model returns tool call: lookup_delivery
+00.910s  Callback starts
+05.800s  Shipping service returns result
+05.820s  Callback finishes
+05.900s  Model round 2 starts with tool result
+06.150s  First assistant.delta
 06.700s  Assistant.completed
 ~~~
 
-Nếu chỉ đo `assistant.delta`, UI thấy khoảng lặng gần sáu giây dù vòng lặp đang hoạt động bình thường. Gửi event trạng thái tool qua một kênh quan sát riêng khi cần giao diện hiển thị “đang tra cứu”; không tự tạo token giả để che việc callback mất nhiều thời gian.
+If you monitor only `assistant.delta`, the UI sees a nearly six-second pause even though the loop is working normally. Emit tool status events on a separate observation channel when the UI should show "looking up data"; never fabricate fake tokens to mask a slow callback.
 
-### Tool-call argument delta và complete call
+### Tool-Call Argument Deltas vs. Complete Calls
 
-Spring AI 2.1 có `ToolCallPart` cho các model/provider hỗ trợ stream arguments. Các part đánh dấu partial bởi `StreamingParts.isPartial(part)` chỉ là những mảnh arguments đang được sinh:
+Spring AI 2.1 exposes `ToolCallPart` for models/providers that stream arguments. Parts marked partial by `StreamingParts.isPartial(part)` are merely argument fragments being generated:
 
 ~~~java
 Flux<ChatResponse> chunks = chatClient.prompt()
@@ -80,15 +80,15 @@ return chunks.doOnNext(response ->
     }));
 ~~~
 
-Đoạn minh họa quan sát chunk (cần import các lớp message/part của Spring AI). **Partial part không phải yêu cầu thực thi tool**: `AssistantMessage.hasToolCalls()` và `getToolCalls()` bỏ qua chúng. JSON của một delta đơn lẻ thường chưa hoàn chỉnh; không parse hoặc gọi callback từ từng fragment. Model sau đó phát tool call hoàn chỉnh để advisor thực thi. Một số provider không stream arguments, nên UI có thể không nhận event preparing nào.
+This snippet illustrates chunk observation (import the Spring AI message/part classes). **A partial part is not a tool-execution request**: `AssistantMessage.hasToolCalls()` and `getToolCalls()` ignore them. JSON in an individual delta is usually incomplete; never parse or invoke callbacks from single fragments. The model later emits a complete tool call for the advisor to execute. Some providers do not stream arguments, so the UI may receive no preparing events.
 
-Tool call hoàn chỉnh được `ToolCallingAdvisor` xử lý và lọc khỏi stream ngoài; nếu cần nhìn thấy request tool ở từng model round, phải quan sát **bên trong** vòng advisor.
+Complete tool calls are handled and filtered from the outer stream by `ToolCallingAdvisor`; to observe tool requests per model round, observe **inside** the advisor loop.
 
-## 3. Phân biệt Flux chưa subscribe với Flux đang chờ
+## 3. Distinguish an Unsubscribed `Flux` From a Waiting `Flux`
 
-Reactor `Flux` là mô tả luồng xử lý; nó không tự chạy khi chưa được subscribe. Một controller chỉ tạo `Flux` và không có subscriber sẽ không gọi model. Với WebFlux, framework tự subscribe khi endpoint trả reactive body. Trong service, đừng tạo một `Flux` rồi bỏ qua giá trị trả về hoặc chỉ gắn `map` mà không trả chuỗi đã gắn operator.
+A Reactor `Flux` is a pipeline description; it does nothing until subscribed. A controller that merely constructs a `Flux` without a subscriber never calls the model. In WebFlux, the framework subscribes automatically when the endpoint returns a reactive body. Inside services, never create a `Flux` and discard its return value, or attach `map` without returning the chained publisher.
 
-Ví dụ quan sát lifecycle ở ranh giới request:
+Example lifecycle logging at the request boundary:
 
 ~~~java
 Flux<String> tokens = chatClient.prompt()
@@ -110,21 +110,21 @@ return tokens
         "stream finalized requestId={} signal={}", requestId, signal));
 ~~~
 
-Giải thích:
+Interpretation:
 
-- Không thấy `doOnSubscribe`: controller/client có thể chưa đăng ký luồng, route không được gọi hoặc subscription bị chặn trước đó.
-- Có subscribe, không có `doOnNext`: kiểm tra provider, advisor/tool loop và callback; chưa thể kết luận bị treo.
-- Có `doOnCancel`: browser hoặc tầng khác đã hủy, hoặc timeout operator phát cancellation.
-- Có `doFinally(CANCEL)` nhưng HTTP call của tool vẫn chạy: callback blocking không nhất thiết bị dừng ngay.
-- Có `doOnComplete`/`doFinally(ON_COMPLETE)` ở server nhưng client vẫn loading: kiểm tra buffering, cách parse SSE và lifecycle phía browser.
+- Missing `doOnSubscribe`: the controller/client never subscribed, the route was not hit, or subscription was blocked earlier.
+- Subscribed, no `doOnNext`: inspect provider, advisor/tool loop, and callback; do not immediately assume a hang.
+- `doOnCancel` logged: browser or an intermediate layer cancelled, or a timeout operator triggered cancellation.
+- `doFinally(CANCEL)` logged yet the tool's HTTP call keeps running: blocking callbacks do not necessarily abort immediately.
+- `doOnComplete`/`doFinally(ON_COMPLETE)` on server yet browser still spinning: check buffering, SSE parsing, and browser lifecycle.
 
-Đừng gọi `subscribe()` bên trong service/controller để “kích hoạt stream” rồi đồng thời trả lại cùng `Flux` cho WebFlux. Hai subscription có thể phát sinh hai model requests và lặp side effect của tool. Mỗi user request cần một đường subscription được quản lý rõ ràng.
+Never call `subscribe()` inside a service/controller to "kick off the stream" while also returning the same `Flux` to WebFlux. Two subscriptions can trigger two model requests and duplicate tool side effects. Each user request must have one clearly managed subscription path.
 
-## 4. Streaming từ WebFlux ra SSE
+## 4. Streaming From WebFlux to SSE
 
-Spring WebFlux hỗ trợ `Flux<ServerSentEvent<T>>`; từng event được ghi khi phát sinh. Với browser `EventSource` chuẩn, URL phải dùng GET. Nếu gửi prompt bằng POST và nhận `text/event-stream`, dùng `fetch()` cùng reader SSE, hoặc tách POST tạo request và GET subscribe theo request ID.
+Spring WebFlux supports `Flux<ServerSentEvent<T>>`; each event flushes as emitted. Standard browser `EventSource` requires GET URLs. If you submit prompts via POST and consume `text/event-stream`, use `fetch()` with an SSE stream reader, or split into a POST creating the request and a GET subscribing by request ID.
 
-Ví dụ endpoint POST được client đọc bằng `fetch()`:
+Example POST endpoint read via `fetch()` on the client:
 
 ~~~java
 import java.security.Principal;
@@ -191,41 +191,41 @@ class AssistantStreamController {
 }
 ~~~
 
-Đây là một ví dụ ghép hai vấn đề: `access.requireOwned(...)` là thao tác **có thể blocking** ở repository nên được đặt vào `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`; còn `ChatClient.stream()` vẫn trả các delta theo từng chunk. `SessionAdvisors.session(sessionId)` giả định `ChatClient` đã được cấu hình SessionAdvisors. Trong ứng dụng thật, bảo vệ endpoint bằng authentication và authorization, giới hạn input, xử lý error event có cấu trúc và tránh dùng một instance tool chứa state mutable cho nhiều user.
+This example combines two concerns: `access.requireOwned(...)` is a **potentially blocking** repository check, so it is wrapped in `Mono.fromCallable(...).subscribeOn(Schedulers.boundedElastic())`; meanwhile, `ChatClient.stream()` emits deltas chunk by chunk. `SessionAdvisors.session(sessionId)` assumes `ChatClient` is configured with `SessionAdvisors`. In production, protect the endpoint with authentication and authorization, validate/bound inputs, emit structured error events, and avoid sharing a single stateful mutable tool instance across users.
 
-**Giới hạn của ví dụ:** offload việc xác minh quyền sang boundedElastic **không có nghĩa** các tool callbacks bên trong vòng chat đã tự chuyển sang boundedElastic. Callback blocking cần thiết kế scheduler, timeout và isolation riêng theo đường thực thi thực tế. Không được chuyển `.stream()` thành `.call()` chỉ để hết lỗi event-loop nếu UI vẫn cần stream token.
+**Limitation of this example:** offloading the authorization check to `boundedElastic` **does not mean** tool callbacks inside the chat loop automatically run on `boundedElastic`. Blocking callbacks need their own scheduler, timeout, and isolation strategy aligned with the actual execution path. Never downgrade `.stream()` to `.call()` just to silence event-loop errors when the UI needs streamed tokens.
 
-### Kiểm tra bằng client và proxy
+### Test With an Unbuffered Client and Proxy Check
 
-Thử endpoint trong môi trường test với client không buffer:
+Test the endpoint in a test environment using an unbuffered client:
 
 ~~~bash
 curl -N -i \
   -H "Accept: text/event-stream" \
   -H "Content-Type: application/json" \
-  -d '{"conversationId":"conv-test","question":"Tra cứu đơn ORD-100"}' \
+  -d '{"conversationId":"conv-test","question":"Look up order ORD-100"}' \
   http://localhost:8080/api/chat/stream
 ~~~
 
-- Nếu curl thấy từng event còn browser không thấy, kiểm tra frontend parser, `fetch` reader, buffering hoặc timeout ở reverse proxy.
-- Nếu cả curl và browser đều không thấy event, kiểm tra subscribe/model/tool.
-- Nếu server đã gửi nhưng proxy dồn đến cuối, cân nhắc cấu hình proxy cho SSE: tắt buffering với đúng route, dùng `text/event-stream`, giữ kết nối không bị idle-timeout bất hợp lý; một số proxy cần cấu hình riêng như `proxy_buffering off`.
-- Đừng truyền dữ liệu nhạy cảm trong query string GET; nếu dùng `EventSource`, tạo request bằng POST và nhận một request ID đã được kiểm tra quyền trước khi subscribe.
+- If `curl` receives events incrementally while the browser does not, inspect the frontend parser, `fetch` reader, buffering, or timeouts in a reverse proxy.
+- If neither `curl` nor the browser receives events, inspect subscription, model, and tools.
+- If the server sends events yet the proxy buffers them until the end, configure the proxy for SSE: disable buffering on that route, preserve `text/event-stream`, keep connections open past short idle timeouts; some proxies need explicit directives such as `proxy_buffering off`.
+- Never pass sensitive data in GET query strings; if using `EventSource`, create the request via POST and subscribe with an authorization-checked request ID.
 
-## 5. Chặn luồng reactive: nơi nào đang gọi API blocking?
+## 5. Blocking the Reactive Thread: Where Are Blocking APIs Called?
 
-Reactor thường xử lý HTTP bằng ít event-loop threads, ví dụ `reactor-http-nio-3`. Một callback đồng bộ chạy JDBC, `RestClient`, `Thread.sleep(...)` hoặc gọi `block()` có thể chiếm thread này nếu đường điều phối thực thi nó ngay trên event-loop. Kết quả là không chỉ một chat chậm; nhiều request khác cũng mất khả năng tiến triển.
+Reactor handles HTTP on a small pool of event-loop threads, e.g., `reactor-http-nio-3`. A synchronous callback invoking JDBC, `RestClient`, `Thread.sleep(...)`, or `block()` can hijack this thread if orchestration runs it on the event loop. Consequently, not only is that chat slow, other concurrent requests stall as well.
 
-| Tình huống | Dấu hiệu | Hành động |
+| Situation | Symptom | Action |
 | --- | --- | --- |
-| `Mono.block()` trên non-blocking thread | `IllegalStateException: block()/blockFirst()/blockLast() are blocking...` | Bỏ block trong đường reactive; compose bằng `flatMap` |
-| JDBC hoặc HTTP sync ở `map/doOnNext` | Thread dump giữ `reactor-http-nio-*` lâu | Dời blocking call sang boundedElastic hoặc service async |
-| `Thread.sleep(...)` trong callback/adapter | Không có token, event-loop chậm | Dùng scheduler/timer phù hợp; tuyệt đối không sleep trên event-loop |
-| `Flux.collectList()` trước SSE | UI nhận tất cả token ở cuối | Trả Flux để stream từng event |
-| `blockLast()` trong controller | Controller giữ thread đợi stream kết thúc | Trả reactive publisher trực tiếp |
-| Đồng bộ hóa bằng `synchronized` rộng | Nhiều request đứng ở cùng monitor | Thu hẹp lock; serialize đúng theo session hoặc operation |
+| `Mono.block()` on a non-blocking thread | `IllegalStateException: block()/blockFirst()/blockLast() are blocking...` | Remove `block()` from reactive path; compose with `flatMap` |
+| Sync JDBC or HTTP inside `map`/`doOnNext` | Thread dumps show `reactor-http-nio-*` pinned | Move blocking call to `boundedElastic` or an async service |
+| `Thread.sleep(...)` in callback/adapter | Zero tokens, sluggish event loop | Use proper schedulers/timers; never sleep on event loop |
+| `Flux.collectList()` before SSE | UI gets all tokens at the very end | Return `Flux` to stream event by event |
+| `blockLast()` in controller | Controller thread blocks waiting for stream end | Return the reactive publisher directly |
+| Coarse `synchronized` blocks | Multiple requests pile up on one monitor | Narrow lock scope; serialize per session or operation |
 
-Reactor khuyến nghị bọc **nguồn blocking** bằng `Mono.fromCallable` và đặt `subscribeOn(Schedulers.boundedElastic())` sát nguồn:
+Reactor recommends wrapping the **blocking source** in `Mono.fromCallable` with `subscribeOn(Schedulers.boundedElastic())` right at the source:
 
 ~~~java
 Mono<Order> loadOrder(String tenantId, String orderId) {
@@ -236,20 +236,20 @@ Mono<Order> loadOrder(String tenantId, String orderId) {
 
 Mono<String> summary(String tenantId, String orderId) {
     return loadOrder(tenantId, orderId)
-        .map(order -> "Trạng thái: " + order.status());
+        .map(order -> "Status: " + order.status());
 }
 ~~~
 
-`boundedElastic` dùng lượng thread giới hạn cho công việc blocking; nó không tạo năng lực vô hạn. Nếu database chậm hoặc lượng job vượt queue, latency vẫn tăng. Đặt pool/database/HTTP timeouts và giới hạn concurrency theo downstream.
+`boundedElastic` uses a bounded thread pool for blocking work; it does not grant infinite capacity. If the database slows down or jobs exceed queue bounds, latency still climbs. Configure pool/database/HTTP timeouts and downstream concurrency limits.
 
-**Không hiểu nhầm các operator:**
+**Do not misunderstand these operators:**
 
-- `subscribeOn` quyết định scheduler cho quá trình subscription của phần upstream, nhưng một provider async vẫn có thể phát sự kiện trên thread khác.
-- `publishOn` chuyển xử lý của các operator **sau** nó sang scheduler. Đặt `publishOn(boundedElastic())` **sau** `chatClient.stream().content()` không chứng minh `ToolCallingManager`/callback trước đó đã chạy trên boundedElastic.
-- `doOnNext` nên dùng để ghi metric/log nhẹ; không đặt DB query blocking tại đây.
-- Trả `Mono<T>` từ phương thức `@Tool` đồng bộ không mặc nhiên biến callback thành non-blocking hoặc bảo đảm framework sẽ await kết quả. Thiết kế theo contract ToolCallback và version cụ thể.
+- `subscribeOn` sets the scheduler for upstream subscription, yet an async provider can still emit signals on another thread.
+- `publishOn` switches execution for operators **after** it. Putting `publishOn(boundedElastic())` **after** `chatClient.stream().content()` does not mean upstream `ToolCallingManager`/callbacks ran on `boundedElastic`.
+- `doOnNext` is for lightweight metrics/logging; never put blocking DB queries inside it.
+- Returning `Mono<T>` from a synchronous `@Tool` method does not automatically make the callback non-blocking or guarantee the framework awaits it. Design per your exact `ToolCallback` contract and version.
 
-Nếu workflow chỉ cần câu trả lời **một lần** và cố ý dùng `ChatClient.call()` blocking, có thể offload toàn bộ lời gọi sang scheduler:
+If a workflow only needs a **one-shot** answer and deliberately uses blocking `ChatClient.call()`, offload the entire call to a scheduler:
 
 ~~~java
 Mono<String> answer = Mono.fromCallable(() ->
@@ -261,24 +261,24 @@ Mono<String> answer = Mono.fromCallable(() ->
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Đây là một `Mono` trả đáp án cuối; **không phải** giải pháp giữ token streaming. Với streaming tool calling, cần kiểm tra scheduler của advisor/callback, dùng I/O có thời hạn, hoặc tự điều phối những đoạn blocking trên scheduler riêng theo đúng thiết kế.
+This yields a `Mono` with the final answer; it is **not** a solution for preserving token streaming. For streaming tool calling, verify the scheduler of advisors/callbacks, apply bounded I/O timeouts, or orchestrate blocking segments on a dedicated scheduler deliberately.
 
-## 6. Mất ngữ cảnh: có ít nhất ba loại context khác nhau
+## 6. Context Loss: At Least Three Distinct Kinds of "Context" Exist
 
-Trong một pipeline reactive có tool calling, “context” có thể chỉ những đối tượng không giống nhau:
+In a reactive pipeline with tool calling, "context" can refer to very different objects:
 
-| Context | Nơi lưu | Mục đích | Có tự đi theo thread khác không? |
+| Context | Where Stored | Purpose | Follows Across Thread Hops? |
 | --- | --- | --- | --- |
-| Reactor `Context` | Theo subscriber | Correlation ID, request-scoped metadata trong chain reactive | Đi theo subscription khi dùng operator Reactor đúng cách |
-| ChatClient advisor context | Trong `ChatClientRequest` và advisor chain | Session ID, event filter, dữ liệu advisor đọc | Theo request/advisor; không đồng nghĩa Reactor Context |
-| `ToolContext` | Trong tool calling options | Tenant/actor/request metadata chuyển tới callback | Được chuyển qua callback theo Spring AI; không tự tạo quyền |
-| `SecurityContextHolder`, MDC | ThreadLocal ở nhiều cấu hình imperative | Auth, trace/log correlation | Có thể mất khi đổi thread nếu không propagate |
+| Reactor `Context` | Per subscriber | Correlation ID, request-scoped metadata across reactive operators | Propagates with subscription when Reactor operators are used properly |
+| `ChatClient` advisor context | Inside `ChatClientRequest` and advisor chain | Session ID, event filters, advisor-read data | Follows request/advisor; distinct from Reactor `Context` |
+| `ToolContext` | Inside tool-calling options | Tenant/actor/request metadata passed to callbacks | Passed to callbacks by Spring AI; does not grant authority itself |
+| `SecurityContextHolder`, MDC | ThreadLocal in many imperative setups | Auth, trace/log correlation | Can be lost across thread hops unless explicitly propagated |
 
-Không suy rằng một `requestId` được đặt vào Reactor `Context` sẽ tự hiện diện trong `ToolContext`; cũng không suy rằng `SessionAdvisors.session(id)` tạo security context cho service nghiệp vụ. Mỗi ranh giới cần mapping rõ ràng.
+Never assume a `requestId` placed in Reactor `Context` automatically appears in `ToolContext`; nor assume `SessionAdvisors.session(id)` establishes a security context for business services. Each boundary needs explicit mapping.
 
-### Ví dụ mapping context có chủ đích
+### Explicit Context Mapping Example
 
-Giả sử một `RequestScope` được tạo từ principal đã xác thực:
+Suppose a `RequestScope` is built from an authenticated principal:
 
 ~~~java
 record RequestScope(
@@ -302,26 +302,26 @@ Flux<String> startChat(ChatClient chatClient, String question) {
     });
 }
 
-// scope do lớp xác thực/quản lý conversation tạo tại server
+// scope constructed by server-side auth/conversation management
 Flux<String> tokens = startChat(chatClient, question)
     .contextWrite(context -> context.put(RequestScope.class, scope));
 ~~~
 
-`Flux.deferContextual` đọc metadata của đúng subscriber khi subscription bắt đầu; nó không cần ThreadLocal. `ToolContext` chỉ nhận các giá trị đã lựa chọn từ `RequestScope`. Scope này **phải do server xây dựng và kiểm tra quyền**, không lấy tenant/role từ lời nhắc hoặc arguments do model sinh.
+`Flux.deferContextual` reads the subscriber's metadata upon subscription without relying on ThreadLocal. `ToolContext` receives only vetted fields from `RequestScope`. This scope **must be built and authorized by the server**—never pull tenant/role from prompts or model-generated arguments.
 
-Với `SecurityContextHolder`/MDC ở code imperative, nếu cần sang scheduler khác thì dùng cơ chế context propagation phù hợp của Spring Security, Reactor hoặc Micrometer, hoặc truyền explicit context do server xác thực. Đừng tự thêm principal vào một singleton field `currentUser` vì nhiều stream đồng thời sẽ ghi đè lên nhau.
+For `SecurityContextHolder`/MDC in imperative code, if crossing schedulers, use proper Spring Security, Reactor, or Micrometer context propagation, or pass an explicit server-verified context. Never store the principal in a singleton `currentUser` field, as concurrent streams will overwrite one another.
 
-## 7. Mất hội thoại vì thiếu session memory hoặc sai advisor order
+## 7. Lost Conversation State From Missing Session Memory or Wrong Advisor Order
 
-Lịch sử bên trong một vòng tool calling và bộ nhớ giữa nhiều lượt người dùng có phạm vi khác nhau:
+History inside one tool-calling turn and memory across multiple user turns have different scopes:
 
-- `ToolCallingAdvisor` mặc định giữ lịch sử các model rounds **trong một turn**, đưa assistant tool call + tool response sang round tiếp theo.
-- Session Memory khôi phục lịch sử qua **nhiều turn**, phân vùng bằng session ID.
-- `ToolExecutionResult.conversationHistory()` dùng để tiếp tục vòng khi tự điều phối; nó không tự persist lịch sử qua request mới.
+- `ToolCallingAdvisor` by default maintains model-round history **within a single turn**, carrying assistant tool calls + tool responses to the next round.
+- Session Memory restores history across **multiple turns**, partitioned by session ID.
+- `ToolExecutionResult.conversationHistory()` continues a manual loop; it does not persist history across new requests.
 
-Trong Spring AI 2.1, cấu hình `SessionAdvisors` kết hợp `SessionMemoryAdvisor` (bên trong tool loop, order mặc định `HIGHEST_PRECEDENCE + 1000`) và `SessionTurnAdvisor` (bên ngoài loop, `+200`). `ToolCallingAdvisor` ở `+300`.
+In Spring AI 2.1, `SessionAdvisors` combines `SessionMemoryAdvisor` (inside the tool loop, default order `HIGHEST_PRECEDENCE + 1000`) and `SessionTurnAdvisor` (outside the loop, `+200`). `ToolCallingAdvisor` sits at `+300`.
 
-Ví dụ cấu hình:
+Configuration example:
 
 ~~~java
 @Bean
@@ -342,32 +342,32 @@ Flux<String> ask(ChatClient client, String sessionId, String question) {
 }
 ~~~
 
-`SessionAdvisors.session(sessionId)` phải có trong **mỗi** request. Nếu thiếu ID, SessionMemoryAdvisor báo lỗi thay vì dùng session mặc định. Nếu mỗi lần lại tạo một session ID mới, model sẽ không thấy turn trước; nếu mọi user dùng chung một ID, hội thoại có thể bị trộn và lộ dữ liệu.
+`SessionAdvisors.session(sessionId)` must be passed on **every** request. If omitted, `SessionMemoryAdvisor` fails rather than falling back to a default session. Generating a brand-new session ID each turn prevents the model from seeing prior turns; sharing one ID across all users mixes conversations and leaks data.
 
-### Kiểm tra chính xác cái gì đã được lưu
+### Verify Exactly What Was Stored
 
-Với Session Memory 2.1, phân biệt:
+In Session Memory 2.1, distinguish:
 
-- **Event log**: mọi message/event đã append, bao gồm phần lịch sử bị compaction che khỏi prompt.
-- **Active view**: những message memory advisor thực sự đưa lại vào prompt.
-- **Prompt của model round**: active view đã kết hợp với message mới của turn hiện tại.
+- **Event log**: every appended message/event, including history hidden from prompts by compaction.
+- **Active view**: the messages the memory advisor actually injects into the prompt.
+- **Model-round prompt**: active view combined with the current turn's new messages.
 
-Tool-call integrity rất quan trọng: assistant message có tool call phải được theo sau bởi tool response phù hợp; nếu cắt giữa cặp, provider có thể từ chối prompt. Session Memory giữ cửa sổ theo turn và có read guard phát `WARN` khi cặp tool call/result không đầy đủ. Nếu một `EventFilter` loại `TOOL` message nhưng vẫn giữ assistant tool call, read guard có thể loại cả cặp khỏi prompt, khiến người dùng thấy “mất kết quả tool”.
+Tool-call integrity is critical: an assistant message with tool calls must be followed by matching tool responses; splitting a pair can cause the provider to reject the prompt. Session Memory preserves turn windows and has a read guard emitting a `WARN` when a tool call/result pair is incomplete. If an `EventFilter` drops `TOOL` messages while keeping assistant tool calls, the read guard may strip the whole pair from the prompt, making users see "lost tool results."
 
-Nếu tự gắn `ToolCallingAdvisor` và memory advisor, kiểm tra `conversationHistoryEnabled`/`disableInternalConversationHistory()`. Với auto-registered advisor, Spring AI nhận diện `MemoryAdvisor` nằm trong loop và tắt internal history tương ứng để tránh ghi lặp. Một custom advisor sai order hoặc một memory adapter tự viết có thể tạo lịch sử trùng hay bỏ sót.
+If wiring `ToolCallingAdvisor` and memory advisors manually, check `conversationHistoryEnabled`/`disableInternalConversationHistory()`. With auto-registered advisors, Spring AI detects an inner `MemoryAdvisor` and disables internal history accordingly to prevent duplicate writes. A misordered custom advisor or custom memory adapter can duplicate or drop history.
 
-### Hai turn cùng session đang chạy song song
+### Two Concurrent Turns on the Same Session
 
-Session Memory không tự serialize request theo session. Nếu hai tool loops cùng ghi vào một session, message có thể xen kẽ hoặc turn sau đóng một tool call của turn trước khi nó còn đang chạy. Ứng dụng phải **xếp hàng/serialize** theo session ID hoặc từ chối request mới khi turn trước chưa kết thúc. Đừng dùng `synchronized` trên toàn bộ ChatClient vì như vậy mọi user phải chờ nhau; khóa/queue phải theo từng session.
+Session Memory does not automatically serialize requests per session. If two tool loops write to the same session concurrently, messages can interleave or a later turn can close an earlier turn's still-running tool call. The application must **queue/serialize** per session ID or reject new requests while a turn is active. Never put `synchronized` across the whole `ChatClient`, which forces all users to wait on one another; lock or queue per session.
 
-## 8. ToolContext đúng nhưng callback vẫn thấy null
+## 8. `ToolContext` Set Properly Yet Callback Still Sees `null`
 
-Nếu `@Tool` có tham số `ToolContext`:
+If `@Tool` declares a `ToolContext` parameter:
 
 ~~~java
-@Tool(name = "lookup_delivery", description = "Tra cứu giao hàng")
+@Tool(name = "lookup_delivery", description = "Look up delivery")
 public String lookupDelivery(
-        @ToolParam(description = "Mã đơn hàng") String orderId,
+        @ToolParam(description = "Order ID") String orderId,
         ToolContext context) {
 
     String tenantId = (String) context.getContext().get("tenantId");
@@ -378,7 +378,7 @@ public String lookupDelivery(
 }
 ~~~
 
-Phải truyền context ở request:
+Pass context on the request:
 
 ~~~java
 chatClient.prompt()
@@ -392,21 +392,21 @@ chatClient.prompt()
     .content();
 ~~~
 
-Nếu callback nhìn thấy null, kiểm tra:
+If the callback sees `null`, check:
 
-1. `toolContext(...)` có được thêm vào **đúng ChatClient prompt** hay không.
-2. Callback có đúng signature cho `ToolContext` và có chuyển tiếp context khi bọc `ToolCallback` không.
-3. Có tự tạo `Prompt`/`ToolCallingChatOptions` ở model round sau mà quên chuyển context không.
-4. Có gọi lại model/tool từ một nested `subscribe()` khác hoặc scheduler với context mới không.
-5. Dữ liệu trong context có thật sự đến từ principal/tenant đã xác thực không.
+1. Whether `toolContext(...)` was attached to the **exact `ChatClient` prompt** invoked.
+2. Whether the callback has the right `ToolContext` signature and forwards context when wrapping `ToolCallback`.
+3. Whether manual code builds a new `Prompt`/`ToolCallingChatOptions` on a later model round and forgets to forward context.
+4. Whether another nested `subscribe()` or scheduler launches a model/tool call with a fresh context.
+5. Whether context values genuinely originate from an authenticated principal/tenant.
 
-Không sửa bằng cách cho model tự điền `tenantId` trong tool schema: đó là lỗ hổng cross-tenant access. Service vẫn phải kiểm tra authorization trên tài nguyên thực tế.
+Never "fix" this by letting the model populate `tenantId` in the tool schema: that creates a cross-tenant access vulnerability. The service must still enforce authorization on actual resources.
 
-## 9. Truy vết vòng tool bằng advisor đúng vị trí
+## 9. Trace the Tool Loop With an Advisor at the Right Position
 
-`ToolCallingAdvisor` có order mặc định `HIGHEST_PRECEDENCE + 300`. Một `StreamAdvisor` order `+400` nằm **bên trong** vòng và nhìn thấy các chunk của từng model iteration, kể cả những tool-call chunks mà stream bên ngoài đã lọc.
+`ToolCallingAdvisor` defaults to `HIGHEST_PRECEDENCE + 300`. A `StreamAdvisor` at order `+400` sits **inside** the loop and observes chunks from every model iteration, including tool-call chunks filtered out of the outer stream.
 
-Ví dụ advisor quan sát lightweight:
+Lightweight observer advisor example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClientRequest;
@@ -447,42 +447,42 @@ public final class StreamDiagnosticsAdvisor implements StreamAdvisor {
 }
 ~~~
 
-`ChatProgressSink` là interface do ứng dụng định nghĩa; nó nên publish event nhỏ, non-blocking và được gắn với request cụ thể. Không dùng một sink mutable singleton toàn cục khiến user A nhận trạng thái của user B. Không ghi toàn bộ chunk/arguments vào logs.
+`ChatProgressSink` is an application-defined interface; it should publish small, non-blocking events scoped to the specific request. Never use a single global mutable sink where user A receives user B's status. Never write full chunks/arguments into logs.
 
-**Advisor không chứng minh callback đã chạy.** Quan sát `tool.call.requested` chỉ cho biết mô hình đề xuất tool; tool có thể chưa được thực thi vì cần confirmation, bị chặn quyền hoặc chưa được resolve. Để biết trạng thái `tool.started`/`tool.succeeded`/`tool.failed`, instrument bên trong `ToolCallback` hoặc service nghiệp vụ.
+**An advisor does not prove callbacks ran.** Observing `tool.call.requested` only shows the model proposed a tool; execution may still wait on confirmation, be blocked by permissions, or fail resolution. To track `tool.started`/`tool.succeeded`/`tool.failed`, instrument inside `ToolCallback` or the business service.
 
-Nếu ứng dụng đã custom `ToolAdvisor`, đừng đăng ký thêm một tool advisor để quan sát: `DefaultChatClient` chỉ chấp nhận một tool advisor trong chain. Observer nên triển khai `StreamAdvisor` thông thường.
+If your application already has a custom `ToolAdvisor`, do not register a second tool advisor just for observation: `DefaultChatClient` allows only one tool advisor in the chain. Observers should implement standard `StreamAdvisor`.
 
-## 10. Tại sao lỗi reactive chỉ xảy ra khi có tool?
+## 10. Why Do Reactive Errors Happen Only When Tools Are Used?
 
-Ở nhánh không gọi tool, model có thể stream non-blocking bình thường. Ở nhánh có tool:
+On the no-tool branch, the model can stream non-blocking end to end. On the tool branch:
 
 ~~~text
 model streaming
-   -> tool call hoàn chỉnh
+   -> complete tool call
    -> ToolCallingManager
    -> ToolCallback.call(...)
-   -> repository/JDBC, RestClient hoặc code blocking khác
+   -> repository/JDBC, RestClient, or other blocking code
    -> result
-   -> model streaming round kế tiếp
+   -> next model streaming round
 ~~~
 
-Vì thế cùng endpoint có thể chạy tốt với câu hỏi dễ nhưng đứng khi truy vấn nghiệp vụ. Trong Spring AI 2.1, đường tool calling còn imperative, dù `ChatClient.stream()` là reactive. Dùng thread dump, tracing và timed callback để xác định thread nào thực sự thực thi `ToolCallback.call(...)` trong bản Spring AI/provider đang dùng.
+Thus the same endpoint can handle simple questions smoothly while stalling on business queries. In Spring AI 2.1, the tool-calling path remains imperative even though `ChatClient.stream()` is reactive. Use thread dumps, tracing, and timed callbacks to see which exact thread executes `ToolCallback.call(...)` in your Spring AI/provider version.
 
-Các biện pháp:
+Mitigations:
 
-- Nếu provider có client bất đồng bộ thực sự, ưu tiên API non-blocking ở những phần điều phối do ứng dụng sở hữu.
-- Nếu callback buộc phải dùng JDBC/REST sync, chạy nó trong executor/scheduler được quản lý đúng tại ranh giới blocking, tránh event-loop; kiểm tra thực tế bằng thread name và test dưới tải.
-- Đặt deadline/timeout tại client HTTP/DB cụ thể, không chỉ timeout cho SSE.
-- Dùng bulkhead hoặc giới hạn concurrency với external service chậm.
-- Theo dõi queue length và số request đang chờ boundedElastic, vì chuyển blocking sang pool riêng không loại bỏ quá tải.
-- Với workflow dài, trả request ID và stream event tiến độ từ job/service; không bắt HTTP connection giữ vô hạn khi một side effect cần chờ nhiều phút.
+- Where a provider offers a genuinely asynchronous client, prefer non-blocking APIs in application-owned orchestration.
+- If a callback must use synchronous JDBC/REST, run it on a bounded executor/scheduler right at the blocking boundary, keeping it off the event loop; verify with thread names and load tests.
+- Set deadlines/timeouts on specific HTTP/DB clients, not just on the SSE stream.
+- Apply bulkheads or concurrency caps around slow external services.
+- Monitor queue depth and waiting tasks on `boundedElastic`, since offloading blocking work to another pool does not eliminate overload.
+- For long workflows, return a request ID and stream progress events from a job/service instead of holding an HTTP connection open indefinitely while a side effect runs for minutes.
 
-Không đơn giản thêm `publishOn(Schedulers.boundedElastic())` ở cuối Flux rồi kết luận tool callback đã được cách ly. Cần quan sát scheduling tại **đúng đoạn thực thi**.
+Do not simply tack `publishOn(Schedulers.boundedElastic())` onto the end of a `Flux` and assume upstream tool callbacks are isolated. Observe scheduling at the **exact execution segment**.
 
-## 11. Timeout, retry và cancel phải giữ đúng kết quả nghiệp vụ
+## 11. Timeouts, Retries, and Cancellation Must Preserve Business Truth
 
-Một operator như:
+An operator such as:
 
 ~~~java
 Flux<String> limited = chatClient.prompt()
@@ -493,50 +493,50 @@ Flux<String> limited = chatClient.prompt()
     .timeout(Duration.ofSeconds(30));
 ~~~
 
-`timeout(Duration)` trên Flux thường đo **khoảng im lặng giữa các tín hiệu onNext**. Nếu tool cần 35 giây nhưng không có token, stream có thể timeout ngay cả khi callback vẫn chạy và side effect có thể đã được commit. Timeout ở đường UI không chứng minh external operation thất bại.
+`timeout(Duration)` on a `Flux` usually measures the **idle gap between `onNext` signals**. If a tool takes 35 seconds without emitting tokens, the stream can time out even while the callback is still running and may already have committed side effects. A UI-level timeout does not prove an external operation failed.
 
-Phân biệt:
+Distinguish:
 
-- **Idle timeout**: không có tín hiệu mới trong một khoảng thời gian; có thể điều chỉnh khi tool đang chạy.
-- **Deadline tổng request**: thời hạn kết thúc toàn bộ workflow; phải quản lý riêng và truyền đến service/tool theo khả năng.
-- **HTTP connect/read timeout**: cấu hình tại client provider.
-- **Cancellation**: downstream ngừng nhận; không bảo đảm interrupt một callback blocking hoặc rollback một external transaction.
+- **Idle timeout**: no new signals for a period; can be tuned while tools run.
+- **Total request deadline**: end-to-end cap for the whole workflow; manage separately and propagate to services/tools where supported.
+- **HTTP connect/read timeout**: configured on the provider client.
+- **Cancellation**: downstream stops listening; does not guarantee interrupting a blocking callback or rolling back external transactions.
 
-Khi một tool thay đổi dữ liệu bị timeout, dùng trạng thái nghiệp vụ `UNKNOWN`, operation ID/idempotency key do server quản lý và cơ chế đối soát. Đừng tự `retry()` toàn bộ `chatClient.prompt().stream()`: resubscribe có thể phát lại model call, các tool đã chạy và gửi side effect lần nữa.
+When a data-mutating tool times out, record business state `UNKNOWN`, use a server-managed operation ID/idempotency key, and reconcile. Never attach `.retry()` to the entire `chatClient.prompt().stream()`: resubscribing can replay model calls, already-executed tools, and duplicate side effects.
 
-Nếu cần retry, chỉ retry tại tầng sở hữu operation với giới hạn attempts, backoff và idempotency. Với tool chỉ đọc, có thể dùng chính sách khác tool ghi. Khi client hủy SSE, tiếp tục quản lý trạng thái job/operation phía server nếu side effect có thể vẫn đang chạy; client kết nối lại để truy vấn trạng thái.
+If retries are required, retry only at the layer owning the operation with bounded attempts, backoff, and idempotency. Read-only tools can use a different policy from write tools. When the client cancels SSE, continue tracking server-side job/operation state if side effects may still be in flight; let the client reconnect and query status.
 
-## 12. SSE, WebSocket và backpressure
+## 12. SSE, WebSockets, and Backpressure
 
-Trong SSE hoặc WebSocket, client chậm có thể khiến buffer tăng:
+With SSE or WebSockets, slow clients can cause buffering growth:
 
-- Đừng giữ toàn bộ token vào `collectList()` để rồi mới gửi.
-- Nếu cần kênh event riêng cho tool status, dùng queue/broker theo request có giới hạn kích thước.
-- Tách event có thể gộp (token/progress) khỏi event không nên mất (operation succeeded/failed). Với sự kiện quan trọng, lưu bền vững hoặc cho client tra cứu trạng thái.
-- Không lưu một `Sinks.Many` cho tất cả người dùng rồi broadcast dữ liệu nhạy cảm.
-- Định nghĩa hành vi khi queue đầy: drop/coalesce những tiến độ không quan trọng hoặc kết thúc stream có mã lỗi rõ ràng.
-- Ghi nhận số subscriber, bytes/event đã gửi, overflow và canceled streams.
+- Never buffer all tokens with `collectList()` before sending.
+- If a dedicated event channel is needed for tool status, use a bounded per-request queue/broker.
+- Separate droppable/coalescable events (tokens/progress) from must-not-lose events (operation succeeded/failed). Persist critical events or let clients query status.
+- Never share one `Sinks.Many` across all users and broadcast sensitive data.
+- Define full-queue behavior: drop/coalesce non-critical progress or terminate the stream with a clear error code.
+- Track subscriber counts, emitted bytes/events, overflows, and cancelled streams.
 
-`ServerSentEvent` có `id` và `event`; nếu ứng dụng yêu cầu resume sau reconnect, lưu sequence per request và hỗ trợ `Last-Event-ID`. Một Reactor sink trong bộ nhớ không tự replay sau restart. WebSocket cần xử lý reconnect/resubscribe ở client, authentication và destination authorization ở server.
+`ServerSentEvent` supports `id` and `event`; if the app requires resuming after reconnects, persist per-request sequence numbers and support `Last-Event-ID`. An in-memory Reactor sink does not replay across restarts. WebSockets must handle client reconnect/resubscribe plus server authentication and destination authorization.
 
-## 13. Quy trình chẩn đoán từ ngoài vào trong
+## 13. Outside-In Troubleshooting Procedure
 
-Thực hiện theo thứ tự để tìm ranh giới lỗi nhanh:
+Follow this order to isolate the failing boundary fast:
 
-1. **Client:** xem Network tab hoặc `curl -N`. Có status 200 và `text/event-stream`? Response có từng frame `data:` hay dồn tới cuối? Client dùng `EventSource` GET hay POST `fetch`?
-2. **Controller:** có request log và `doOnSubscribe`? Có hơn một subscription? Có `block()`, `collectList()`, `last()` hoặc `subscribe()` tự gọi?
-3. **ChatClient:** có chạy `.stream()` không? `ToolCallingAdvisor` có được auto-register không? Có custom `ToolAdvisor` hay disable auto-registration?
-4. **Model:** round nào bắt đầu, chunk cuối ở thời điểm nào, model có trả complete tool call hay chỉ partial arguments? Provider có hỗ trợ streaming tool calls không?
-5. **Tool:** callback nào bắt đầu? Thread name là gì? Có kết thúc? Timeout của DB/HTTP provider bao lâu? Có worker pool bị nghẽn?
-6. **Memory:** session ID của từng turn có giống nhau không? Có quyền sở hữu không? Active history chứa tool result không? Có `WARN` về incomplete tool-call pair?
-7. **Transport:** response đã flush ra socket chưa? Reverse proxy có buffering, idle timeout hoặc số kết nối tối đa gây nghẽn không?
-8. **Cancellation/retry:** ai hủy publisher? Có thao tác side effect đang `UNKNOWN`? Có request nào bị replay bởi retry chung không?
+1. **Client:** inspect the Network tab or `curl -N`. Status 200 and `text/event-stream`? Do `data:` frames arrive incrementally or all at once? Is the client using GET `EventSource` or POST `fetch`?
+2. **Controller:** are request logs and `doOnSubscribe` firing? More than one subscription? Any `block()`, `collectList()`, `last()`, or manual `subscribe()`?
+3. **ChatClient:** calling `.stream()`? Is `ToolCallingAdvisor` auto-registered? Any custom `ToolAdvisor` or disabled auto-registration?
+4. **Model:** which round started, when did the last chunk arrive, did the model emit a complete tool call or only partial arguments? Does the provider support streaming tool calls?
+5. **Tool:** which callback started? What is the thread name? Did it finish? What are DB/HTTP provider timeouts? Is a worker pool saturated?
+6. **Memory:** are session IDs consistent and ownership-verified across turns? Does active history contain tool results? Any `WARN` for incomplete tool-call pairs?
+7. **Transport:** are responses flushing to the socket? Is a reverse proxy buffering, enforcing idle timeouts, or hitting connection limits?
+8. **Cancellation/retry:** who cancelled the publisher? Are any side-effect operations `UNKNOWN`? Did an outer retry replay requests?
 
-Ghi kết luận theo mẫu:
+Record findings in a structured summary:
 
 ~~~text
 requestId=req-44
-sessionId=conv-12 (đã xác thực)
+sessionId=conv-12 (verified)
 modelRound=2
 lastModelChunkAt=10:00:02.100
 toolName=lookup_delivery
@@ -545,86 +545,86 @@ toolFinishedAt=10:00:07.440
 streamLastEmitAt=10:00:07.610
 streamFinalSignal=ON_COMPLETE
 threadAtTool=boundedElastic-3
-diagnosis=Độ trễ provider 5.32s; không phải deadlock Reactor
+diagnosis=5.32s provider latency; not a Reactor deadlock
 ~~~
 
-Trên production, dùng request/tool IDs và timestamp đã được xác thực/lọc, không log raw credentials hay thông tin đơn hàng. Timestamp đơn giản có thể chưa đủ nếu các instance lệch đồng hồ; dùng monotonic duration cho latency và trace IDs cho tương quan chéo service.
+In production, log only verified/sanitized request and tool IDs with timestamps—never raw credentials or order details. Wall-clock timestamps across instances can suffer clock skew; use monotonic durations for latency and trace IDs for cross-service correlation.
 
-## 14. Ma trận lỗi thường gặp
+## 14. Common Failure Matrix
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra/khắc phục |
+| Symptom | Likely Cause | Check / Fix |
 | --- | --- | --- |
-| SSE không có token tới khi kết thúc | `collectList`, `blockLast` hoặc proxy buffering | Trả `Flux` trực tiếp; kiểm tra flush và proxy |
-| UI im lặng trong lúc tra cứu | `content()` chỉ phát text, callback đang chạy | Phát tool progress riêng; đo latency callback |
-| Model có tool call nhưng callback không chạy | Auto ToolCallingAdvisor tắt hoặc thiếu tool | Kiểm tra advisor chain/registration |
-| Partial tool-call JSON không gọi callback | Chưa có complete ToolCallPart | Chờ complete call; không parse delta |
-| `block()` lỗi trên event-loop | Sync operation trong reactive thread | Compose non-blocking hoặc offload đúng nguồn |
-| Đã thêm boundedElastic mà vẫn nghẽn | Chỉ chuyển downstream `publishOn`; upstream tool còn blocking | Instrument thread ở callback; chuyển đúng execution boundary |
-| Có token nhưng browser không hiện dần | Frontend parser, fetch reader hoặc proxy | So sánh `curl -N` với Network tab |
-| ToolContext mất tenant | Không truyền `toolContext` ở round sau, wrapper bỏ context | Propagate explicit context và validate server-side |
-| Turn 2 quên kết quả | Session ID mới, memory chưa cấu hình | `SessionAdvisors` + ID ổn định đã authorize |
-| Prompt bị loại tool result | Lịch sử thiếu cặp call/result, EventFilter bỏ TOOL | Kiểm tra event log, active view, read guard WARN |
-| Hai chat xen kẽ lịch sử | Hai turn cùng session chạy song song | Serialize theo session |
-| Stream cancel nhưng tool vẫn làm | Callback blocking không bị interrupt ngay | Theo dõi operation và reconcile, không retry mù |
-| Stream kết thúc dù tool đang chờ duyệt | Tool Call Confirmation cố ý pause | Kiểm tra metadata awaiting decision và luồng resume |
-| Nhiều lần gửi email sau lỗi | `retry` cả ChatClient turn | Idempotency và retry có scope theo operation |
+| SSE delivers zero tokens until the very end | `collectList`, `blockLast`, or proxy buffering | Return `Flux` directly; check flushing and proxy |
+| UI goes quiet during lookup | `content()` emits text only while callback runs | Emit tool progress separately; measure callback latency |
+| Model emits tool call, callback never runs | Auto `ToolCallingAdvisor` disabled or tool missing | Inspect advisor chain/registration |
+| Partial tool-call JSON does not invoke callback | No complete `ToolCallPart` yet | Wait for complete call; do not parse deltas |
+| `block()` fails on event loop | Synchronous operation on reactive thread | Compose non-blocking or offload right at source |
+| Added `boundedElastic` yet still stalls | Only shifted downstream `publishOn`; upstream tool still blocks | Instrument thread inside callback; move execution boundary |
+| Tokens exist yet browser stalls rendering | Frontend parser, `fetch` reader, or proxy | Compare `curl -N` against Network tab |
+| `ToolContext` loses tenant | `toolContext` omitted in next round, wrapper dropped context | Propagate context explicitly and validate server-side |
+| Turn 2 forgets results | Fresh session ID or memory unconfigured | `SessionAdvisors` + stable authorized ID |
+| Prompt drops tool results | Broken call/result pair, `EventFilter` dropped `TOOL` | Inspect event log, active view, read guard `WARN` |
+| Two chats interleave history | Two concurrent turns on one session | Serialize per session |
+| Stream cancelled yet tool still runs | Blocking callback isn't interrupted immediately | Track operation and reconcile; no blind retry |
+| Stream ends while tool awaits approval | Tool Call Confirmation paused intentionally | Inspect awaiting-decision metadata and resume flow |
+| Multiple emails sent after failure | Retried entire `ChatClient` turn | Per-operation idempotency and scoped retry |
 
-## 15. Kiểm thử tái hiện và xác nhận sửa lỗi
+## 15. Tests to Reproduce and Verify Fixes
 
-Kiểm thử nên tái hiện từng dạng lỗi bằng fake model, fake callback và HTTP test client:
+Tests should reproduce each failure mode using a fake model, fake callbacks, and an HTTP test client:
 
-| Kịch bản | Kiểm tra |
+| Scenario | Verification |
 | --- | --- |
-| Stream chỉ có text | Subscriber nhận nhiều token và `ON_COMPLETE` |
-| Tool call rồi text | Callback chạy một lần; round sau nhận tool result |
-| Tool chạy chậm nhưng không lỗi | Tool progress vẫn có; stream không bị coi là failed chỉ vì không có token |
-| Callback blocking trên event-loop | Test phát hiện thread blocking hoặc BlockHound trong môi trường phù hợp |
-| Callback timeout sau side effect | Ghi `UNKNOWN`; không chạy lại operation với key mới |
-| Model chỉ gửi partial tool call | Callback chưa chạy; complete call mới trigger thực thi |
-| Không cung cấp session ID | SessionMemoryAdvisor báo lỗi có chủ đích |
-| Hai turn liên tiếp cùng ID | Turn sau nhận active view đúng |
-| Hai turn đồng thời cùng session | App serialize hoặc từ chối turn thứ hai |
-| ToolContext qua scheduler/wrapper | Tenant/request ID không mất; callback không nhận actor ID do model tạo |
-| SSE client disconnect | Phát `CANCEL`; cleanup subscription; operation có trạng thái rõ |
-| Proxy buffering | Integration test xác nhận mỗi SSE event được flush khi phát sinh |
-| Queue bị đầy | Không mất event nghiệp vụ quan trọng, không tăng RAM vô hạn |
+| Text-only stream | Subscriber receives multiple tokens and `ON_COMPLETE` |
+| Tool call then text | Callback runs once; next round receives tool result |
+| Slow non-failing tool | Tool progress emits; stream is not marked failed solely due to token gap |
+| Blocking callback on event loop | Test catches blocking thread or BlockHound detects it in test env |
+| Callback timeout after side effect | Records `UNKNOWN`; never retries operation with a new key |
+| Model sends partial tool calls only | Callback does not run; only complete call triggers execution |
+| Session ID omitted | `SessionMemoryAdvisor` intentionally errors |
+| Two consecutive turns same ID | Second turn receives accurate active view |
+| Two concurrent turns same session | App serializes or rejects the second turn |
+| `ToolContext` across scheduler/wrapper | Tenant/request ID preserved; callback rejects model-supplied actor IDs |
+| SSE client disconnect | Emits `CANCEL`; cleans up subscription; operation state stays clear |
+| Proxy buffering | Integration test confirms SSE events flush as emitted |
+| Full queue | No critical business events lost; no unbounded memory growth |
 
-Với Reactor, dùng `StepVerifier` để kiểm tra số chunk, completion và error; dùng `StepVerifier.withVirtualTime(...)` cho timeout/timer khi có thể. Với WebFlux, dùng `WebTestClient` để xác minh media type, SSE event name/ID, cancellation và thời điểm nhận. Khi muốn xác định thread thực thi callback, fake tool có thể ghi tên thread và duration; test dưới tải nhỏ sẽ phát hiện việc event-loop bị giữ bất thường.
+With Reactor, use `StepVerifier` to assert chunk counts, completion, and errors; use `StepVerifier.withVirtualTime(...)` for timeouts/timers where applicable. With WebFlux, use `WebTestClient` to verify media types, SSE event names/IDs, cancellation, and delivery timing. To check which thread runs callbacks, a fake tool can record thread name and duration; small load tests catch event-loop starvation quickly.
 
-### Minh họa StepVerifier cho Flux có timeout
+### `StepVerifier` Illustration for a `Flux` With Timeout
 
 ~~~java
 StepVerifier.withVirtualTime(() ->
         Flux.concat(
-            Mono.just("token đầu"),
-            Mono.delay(Duration.ofSeconds(10)).map(i -> "token sau")
+            Mono.just("first token"),
+            Mono.delay(Duration.ofSeconds(10)).map(i -> "later token")
         )
         .timeout(Duration.ofSeconds(5)))
-    .expectNext("token đầu")
+    .expectNext("first token")
     .thenAwait(Duration.ofSeconds(5))
     .expectError(TimeoutException.class)
     .verify();
 ~~~
 
-Ví dụ này chỉ chứng minh **idle timeout của Flux**; nó chưa kiểm thử Spring AI hay tool callback. Để kiểm thử nghiệp vụ, thêm fake `ChatModel` trả tool call và fake provider có thể commit trước khi mất response, rồi assert operation ledger, không phát sinh side effect trùng.
+This snippet demonstrates only a **Flux idle timeout**; it does not test Spring AI or tool callbacks. To test business behavior, add a fake `ChatModel` returning a tool call and a fake provider that commits before dropping the response, then assert the operation ledger shows zero duplicate side effects.
 
-## Bài thực hành
+## Hands-On Exercise
 
-Xây dựng assistant tra cứu đơn hàng có `lookup_order` và `lookup_delivery`, dùng `ChatClient.stream()`, Spring WebFlux SSE và Session Memory 2.1. Tạo ba lỗi có chủ đích trong môi trường test:
+Build an order-lookup assistant with `lookup_order` and `lookup_delivery`, using `ChatClient.stream()`, Spring WebFlux SSE, and Session Memory 2.1. Introduce three deliberate faults in a test environment:
 
-1. Thêm một lời gọi repository blocking trực tiếp vào `doOnNext` để quan sát độ trễ/luồng; sau đó bọc đúng nguồn bằng `Mono.fromCallable(...).subscribeOn(boundedElastic())` và so sánh.
-2. Bỏ `SessionAdvisors.session(sessionId)` ở turn thứ hai; xem lỗi và so sánh với việc giữ session ID ổn định. Tiếp tục giả lập hai turn cùng session chạy đồng thời và chứng minh cơ chế serialize.
-3. Cho fake provider chậm rồi model trả tool call trong khi `.stream().content()` không phát text; thêm observer advisor và callback events để phân biệt khoảng lặng hợp lệ với callback không kết thúc.
+1. Place a blocking repository call directly inside `doOnNext` to observe latency/thread pinning; then wrap the source properly with `Mono.fromCallable(...).subscribeOn(boundedElastic())` and compare.
+2. Omit `SessionAdvisors.session(sessionId)` on the second turn; observe the failure and compare against passing a stable session ID. Next, simulate two concurrent turns on the same session and verify serialization.
+3. Slow down the fake provider while the model returns a tool call and `.stream().content()` emits no text; add an observer advisor and callback events to distinguish a legitimate pause from a hung callback.
 
-Viết test xác minh cả số model rounds, tool execution count, lịch sử tool result, Reactor final signal và event stream phía client. Với tool có side effect, giả lập timeout sau commit và xác nhận hệ thống trả trạng thái chưa xác minh, không retry toàn bộ chat.
+Write tests verifying model round count, tool execution count, tool result history, final Reactor signal, and client-side event stream. For a side-effecting tool, simulate a post-commit timeout and confirm the system reports an unverified state rather than retrying the whole chat.
 
-Sau khi hoàn thành, hãy giải thích: Vì sao `.stream()` không bảo đảm callback non-blocking? Vì sao `publishOn(boundedElastic())` cuối Flux có thể không sửa được luồng upstream đang bị chặn? Vì sao một session ID và một Reactor Context không phải cùng một loại dữ liệu?
+After completing the exercise, explain: Why doesn't `.stream()` guarantee non-blocking callbacks? Why might putting `publishOn(boundedElastic())` at the end of a `Flux` fail to fix a blocked upstream thread? Why are a session ID and a Reactor `Context` not the same kind of state?
 
-## Ghi nhớ
+## Key Takeaways
 
-Streaming bị “treo” có thể là khoảng chờ tool hợp lệ, provider không phát text, publisher chưa subscribe, proxy buffering, một callback blocking giữ event-loop hoặc tool loop đang chờ confirmation. Hãy đo các ranh giới rõ ràng từ subscription đến model round, callback, session và transport. Trong Spring AI 2.1, `ToolCallingAdvisor` quản lý vòng tool, `.stream().content()` chỉ chuyển text, Session Memory giữ ngữ cảnh giữa các turn và `ToolContext` mang metadata cho callback. Offload **đúng nguồn blocking**, propagate identity/context có chủ đích, serialize theo session, phân biệt timeout với side effect failure và kiểm thử cả cancellation lẫn tool-call integrity.
+A "hung" stream can be a legitimate tool wait, a model emitting no text yet, an unsubscribed publisher, proxy buffering, a blocking callback pinning the event loop, or a tool loop paused for confirmation. Measure clear boundaries from subscription through model rounds, callbacks, sessions, and transport. In Spring AI 2.1, `ToolCallingAdvisor` drives the tool loop, `.stream().content()` carries text only, Session Memory preserves multi-turn context, and `ToolContext` carries callback metadata. Offload **the actual blocking source**, propagate identity/context intentionally, serialize per session, separate timeouts from side-effect failures, and test both cancellation and tool-call integrity.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)

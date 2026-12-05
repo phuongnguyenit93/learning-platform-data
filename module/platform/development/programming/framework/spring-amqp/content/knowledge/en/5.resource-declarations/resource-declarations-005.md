@@ -1,28 +1,28 @@
-# RabbitAdmin và tự động khai báo tài nguyên khi có kết nối
+# RabbitAdmin and Automatic Resource Declaration on Connection
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong **SPRING_AMQP**, ứng dụng dùng `RabbitTemplate` để gửi message và `@RabbitListener` để nhận message từ RabbitMQ. Trước khi định tuyến message qua exchange, queue và binding, broker cần có các tài nguyên đó. Spring AMQP cung cấp **`AmqpAdmin`** và triển khai **`RabbitAdmin`** để khai báo tài nguyên bằng Java, đồng thời hỗ trợ **tự động khai báo khi ứng dụng tạo kết nối tới RabbitMQ**.
+In **SPRING_AMQP**, an application uses `RabbitTemplate` to send messages and `@RabbitListener` to receive messages from RabbitMQ. Before routing messages through exchanges, queues, and bindings, the broker needs those resources to exist. Spring AMQP provides **`AmqpAdmin`** and its **`RabbitAdmin`** implementation to declare resources in Java, while supporting **automatic declaration when the application establishes a connection to RabbitMQ**.
 
-Bài này thuộc phần **Khai báo tài nguyên**, tập trung vào thời điểm khai báo, cách Spring Boot tạo admin, những gì được tự động khai báo và cách kiểm soát cơ chế này. Đây là bước nền để các bài tiếp theo thiết kế xác nhận giao nhận, retry, dead-letter, giao dịch và quan sát hệ thống mà không phụ thuộc vào việc người vận hành tạo queue thủ công.
+This lesson belongs to the **Resource Declarations** section, focusing on when declaration happens, how Spring Boot creates the admin, what gets auto-declared, and how to control this mechanism. This lays the groundwork for subsequent lessons on designing delivery acknowledgements, retries, dead-lettering, transactions, and system observability without relying on operators manually creating queues.
 
-Sau khi học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khai báo bean trong Spring** với **tạo tài nguyên thực trên RabbitMQ broker**.
-- Giải thích vai trò của `AmqpAdmin`, `RabbitAdmin` và vòng đời auto-declaration theo kết nối.
-- Khai báo `Exchange`, `Queue`, `Binding` dưới dạng `@Bean` để admin tự tạo topology.
-- Điều khiển auto-declaration trong Spring Boot; biết khi nào cần gọi admin thủ công.
-- Chẩn đoán lỗi sai tên queue, sai thuộc tính, thiếu kết nối hoặc nhiều `RabbitAdmin`.
+- Distinguish **declaring beans in Spring** from **creating actual resources on the RabbitMQ broker**.
+- Explain the role of `AmqpAdmin`, `RabbitAdmin`, and the connection-driven auto-declaration lifecycle.
+- Declare `Exchange`, `Queue`, and `Binding` as `@Bean`s so the admin automatically builds the topology.
+- Control auto-declaration in Spring Boot; know when to call the admin manually.
+- Diagnose errors involving wrong queue names, wrong properties, missing connections, or multiple `RabbitAdmin` instances.
 
-## 1. Khai báo trong ứng dụng khác gì khai báo trên broker?
+## 1. How Does Application Declaration Differ from Broker Declaration?
 
-Xét một ứng dụng xử lý đơn hàng:
+Consider an order-processing application:
 
-- Publisher gửi sự kiện `order.created` vào topic exchange `app.orders.events`.
-- Exchange định tuyến tới queue `app.billing.orders` qua binding key `order.created`.
-- Consumer dùng `@RabbitListener` đọc từ `app.billing.orders`.
+- The producer sends the `order.created` event to the topic exchange `app.orders.events`.
+- The exchange routes to the queue `app.billing.orders` via binding key `order.created`.
+- The consumer uses `@RabbitListener` to read from `app.billing.orders`.
 
-Bạn có thể tạo exchange, queue và binding qua giao diện quản trị RabbitMQ, qua script triển khai hoặc khai báo bằng Spring AMQP. Với cách cuối cùng, khi viết:
+You can create exchanges, queues, and bindings through the RabbitMQ management UI, deployment scripts, or Spring AMQP declarations. With the last approach, when you write:
 
 ```java
 @Bean
@@ -31,38 +31,38 @@ Queue billingQueue() {
 }
 ```
 
-Spring mới chỉ có **đối tượng `Queue` trong application context**. Broker chưa nhất thiết có queue đó, vì việc khai báo thực lên RabbitMQ đòi hỏi một **kết nối AMQP** và lệnh `queue.declare`.
+Spring only has a **`Queue` object in the application context**. The broker does not necessarily have that queue yet, because actually declaring it on RabbitMQ requires an **AMQP connection** and a `queue.declare` command.
 
 ```mermaid
 flowchart LR
     A["Spring ApplicationContext<br/>Exchange / Queue / Binding beans"] --> B["RabbitAdmin"]
-    B -->|"Khi có connection AMQP"| C["RabbitMQ broker"]
-    C --> E["Exchange thực"]
-    C --> Q["Queue thực"]
-    C --> D["Binding thực"]
+    B -->|"When an AMQP connection exists"| C["RabbitMQ broker"]
+    C --> E["Actual exchange"]
+    C --> Q["Actual queue"]
+    C --> D["Actual binding"]
 ```
 
-Điểm cần nhớ:
+Key points to remember:
 
-| Khái niệm | Nằm ở đâu? | Chức năng |
+| Concept | Where Does It Live? | Function |
 |---|---|---|
-| `Queue` / `Exchange` / `Binding` bean | Bộ nhớ của ứng dụng Spring | Mô tả tài nguyên mong muốn và thuộc tính cấu hình. |
-| `ConnectionFactory` | Ứng dụng Spring | Tạo kết nối tới RabbitMQ, dùng chung cho publisher, listener và admin. |
-| `AmqpAdmin` | API Spring AMQP | Giao diện thao tác khai báo, kiểm tra và xóa tài nguyên. |
-| `RabbitAdmin` | Ứng dụng Spring | Triển khai `AmqpAdmin` cho RabbitMQ, có thể khai báo tự động khi kết nối được tạo. |
-| Exchange, queue, binding thực | RabbitMQ broker | Topology mà broker thực sự sử dụng để định tuyến và lưu giữ message. |
+| `Queue` / `Exchange` / `Binding` bean | Spring application memory | Describes the desired resource and configuration properties. |
+| `ConnectionFactory` | Spring application | Creates connections to RabbitMQ, shared by publishers, listeners, and admin. |
+| `AmqpAdmin` | Spring AMQP API | Interface for declaring, inspecting, and deleting resources. |
+| `RabbitAdmin` | Spring application | `AmqpAdmin` implementation for RabbitMQ; can auto-declare when a connection is established. |
+| Actual exchange, queue, binding | RabbitMQ broker | The topology the broker actually uses to route and store messages. |
 
-**Tên bean không nhất thiết là tên tài nguyên trên broker.** Trong ví dụ, `billingQueue` là tên bean mặc định; `app.billing.orders` mới là tên queue mà RabbitMQ biết. `@RabbitListener(queues = "app.billing.orders")` tham chiếu tới **tên queue trên broker**.
+**Bean name is not necessarily the resource name on the broker.** In the example, `billingQueue` is the default bean name; `app.billing.orders` is the queue name RabbitMQ knows. `@RabbitListener(queues = "app.billing.orders")` references the **queue name on the broker**.
 
-## 2. `RabbitAdmin` làm gì?
+## 2. What Does `RabbitAdmin` Do?
 
-`RabbitAdmin` là triển khai `AmqpAdmin` của Spring AMQP. Nó sử dụng `ConnectionFactory` để phát các lệnh khai báo của giao thức AMQP 0-9-1, trong đó có:
+`RabbitAdmin` is Spring AMQP's implementation of `AmqpAdmin`. It uses a `ConnectionFactory` to issue AMQP 0-9-1 protocol declaration commands, including:
 
-- `exchange.declare`: tạo exchange với tên, loại và các thuộc tính mong muốn.
-- `queue.declare`: tạo queue với tên và các thuộc tính mong muốn.
-- `queue.bind`: nối queue vào exchange bằng binding và routing/binding key.
+- `exchange.declare`: creates an exchange with the desired name, type, and properties.
+- `queue.declare`: creates a queue with the desired name and properties.
+- `queue.bind`: connects a queue to an exchange with a binding and routing/binding key.
 
-Trong code ứng dụng, bạn có thể dùng API tổng quát `AmqpAdmin`:
+In application code, you can use the general `AmqpAdmin` API:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -83,22 +83,22 @@ public class QueueProvisioner {
 }
 ```
 
-Lời gọi `declareQueue(...)` là **khai báo chủ động**: bạn yêu cầu broker tạo/xác minh queue ngay khi phương thức chạy và kết nối thành công. Nếu queue đã tồn tại với thuộc tính tương thích, thao tác khai báo là idempotent ở mức topology. Nếu thuộc tính xung đột, broker sẽ từ chối.
+Calling `declareQueue(...)` is an **imperative declaration**: you instruct the broker to create/verify the queue right when the method executes and connects successfully. If the queue already exists with compatible properties, the declaration is idempotent at the topology level. If properties conflict, the broker rejects it.
 
-Tuy nhiên, nhiều ứng dụng không cần gọi `declareQueue(...)` cho từng tài nguyên. `RabbitAdmin` có cơ chế đọc các bean khai báo tài nguyên trong context và khai báo chúng tự động.
+However, many applications do not need to call `declareQueue(...)` for every resource. `RabbitAdmin` has a mechanism to inspect resource declaration beans in the context and declare them automatically.
 
-## 3. Cơ chế tự động khai báo theo vòng đời kết nối
+## 3. Connection-Lifecycle Auto-Declaration Mechanism
 
-Một điểm thường bị hiểu nhầm là **`@Bean Queue` không làm queue xuất hiện ngay tại thời điểm đối tượng Java được khởi tạo**.
+A common misconception is that **`@Bean Queue` makes the queue appear immediately when the Java object is instantiated**.
 
-Với `RabbitAdmin` có `autoStartup = true`, luồng điển hình là:
+For a `RabbitAdmin` with `autoStartup = true`, the typical flow is:
 
-1. Spring Boot tạo `ConnectionFactory` và `RabbitAdmin` (nếu cấu hình auto-configuration cho phép).
-2. Spring khởi tạo các bean `Exchange`, `Queue`, `Binding` hoặc `Declarables`.
-3. `RabbitAdmin` đăng ký lắng nghe sự kiện tạo kết nối từ `ConnectionFactory`.
-4. Khi `RabbitTemplate`, listener container hoặc thành phần khác thực sự cần một kết nối, connection được mở tới RabbitMQ.
-5. `RabbitAdmin` tìm các khai báo phù hợp trong Spring context và gửi lệnh tới broker, thông thường theo thứ tự **exchange → queue → binding**.
-6. Sau khi topology hợp lệ, ứng dụng có thể publish/consume theo routing và queue tương ứng.
+1. Spring Boot creates `ConnectionFactory` and `RabbitAdmin` (if auto-configuration allows it).
+2. Spring initializes `Exchange`, `Queue`, `Binding`, or `Declarables` beans.
+3. `RabbitAdmin` registers to listen for connection-creation events from `ConnectionFactory`.
+4. When `RabbitTemplate`, a listener container, or another component actually needs a connection, a connection is opened to RabbitMQ.
+5. `RabbitAdmin` finds matching declarations in the Spring context and sends commands to the broker, typically in the order **exchange → queue → binding**.
+6. Once the topology is valid, the application can publish/consume using the corresponding routing and queues.
 
 ```mermaid
 sequenceDiagram
@@ -108,39 +108,39 @@ sequenceDiagram
     participant Broker as RabbitMQ
     participant App as RabbitTemplate / Listener
 
-    Spring->>Admin: Tạo admin, đăng ký listener kết nối
-    Spring->>Spring: Tạo Exchange, Queue, Binding beans
-    App->>Factory: Yêu cầu kết nối AMQP
-    Factory->>Broker: Mở kết nối
-    Factory-->>Admin: Có kết nối mới
+    Spring->>Admin: Create admin, register connection listener
+    Spring->>Spring: Create Exchange, Queue, Binding beans
+    App->>Factory: Request AMQP connection
+    Factory->>Broker: Open connection
+    Factory-->>Admin: New connection established
     Admin->>Broker: exchange.declare
     Admin->>Broker: queue.declare
     Admin->>Broker: queue.bind
-    Broker-->>Admin: Khai báo thành công
-    App->>Broker: Publish hoặc consume
+    Broker-->>Admin: Declaration succeeded
+    App->>Broker: Publish or consume
 ```
 
-Sơ đồ mô tả cơ chế thông dụng; chi tiết khởi tạo và xử lý listener có thể phụ thuộc cấu hình và phiên bản Spring AMQP. Ý nghĩa quan trọng nhất: **việc khai báo lên broker cần kết nối**. Nếu ứng dụng chỉ tạo context nhưng không thành phần nào mở kết nối tới RabbitMQ, bạn không nên mặc định rằng các queue đã xuất hiện trên broker.
+The diagram depicts the common mechanism; initialization and listener details can depend on configuration and Spring AMQP version. The most important takeaway: **declaring on the broker requires a connection**. If an application only boots its context and no component opens a connection to RabbitMQ, you should not assume the queues have appeared on the broker.
 
-### Điều gì kích hoạt kết nối?
+### What triggers a connection?
 
-- Một `@RabbitListener` được kích hoạt: listener container cần kết nối để đăng ký consumer.
-- Một lời gọi `RabbitTemplate.convertAndSend(...)`: template cần kết nối để publish.
-- Ứng dụng chủ động gọi API `AmqpAdmin` hoặc các thao tác dùng `RabbitTemplate`.
+- A `@RabbitListener` is activated: the listener container needs a connection to register a consumer.
+- A call to `RabbitTemplate.convertAndSend(...)`: the template needs a connection to publish.
+- The application explicitly calls the `AmqpAdmin` API or operations using `RabbitTemplate`.
 
-Không phải mỗi message đều kích hoạt một vòng khai báo. Admin hoạt động theo vòng đời kết nối/khởi tạo, còn các thao tác publish thông thường sử dụng kết nối đã được quản lý.
+Not every message triggers a declaration pass. The admin operates along the connection/initialization lifecycle, while normal publish operations reuse managed connections.
 
-### Điều gì xảy ra khi kết nối mất rồi được tạo lại?
+### What happens when a connection drops and is recreated?
 
-`RabbitAdmin` có thể tự động khai báo lại topology khi `ConnectionFactory` tạo kết nối mới, hữu ích cho các queue tạm thời hoặc sau khi broker bị khởi động lại. Nhưng **tự khai báo lại không đồng nghĩa khôi phục dữ liệu đã mất**. Các thông điệp trong queue còn tồn tại hay không phụ thuộc vào tính durable/persistent, loại queue, tình trạng broker và chính sách bảo đảm giao nhận.
+`RabbitAdmin` can automatically redeclare the topology when `ConnectionFactory` establishes a new connection, which is useful for temporary queues or after a broker restart. However, **automatic redeclaration does not mean lost data is recovered**. Whether messages in the queue still exist depends on durability/persistence, queue type, broker state, and delivery-guarantee policies.
 
-Không nên dựa vào `RabbitAdmin` như một công cụ migration tự động cho các thay đổi topology không tương thích.
+Do not rely on `RabbitAdmin` as an automatic migration tool for incompatible topology changes.
 
-## 4. Spring Boot tự cấu hình `RabbitAdmin` như thế nào?
+## 4. How Does Spring Boot Auto-Configure `RabbitAdmin`?
 
-Với dependency `spring-boot-starter-amqp`, Spring Boot thông thường tự cấu hình `CachingConnectionFactory`, `RabbitTemplate` và một `AmqpAdmin` dạng `RabbitAdmin` khi các điều kiện auto-configuration được đáp ứng.
+With the `spring-boot-starter-amqp` dependency, Spring Boot normally auto-configures `CachingConnectionFactory`, `RabbitTemplate`, and an `AmqpAdmin` of type `RabbitAdmin` when auto-configuration conditions are met.
 
-Cấu hình trong `application.yml`:
+Configuration in `application.yml`:
 
 ```yaml
 spring:
@@ -153,24 +153,24 @@ spring:
     dynamic: true
 ```
 
-Thuộc tính `spring.rabbitmq.dynamic` thường có giá trị mặc định **`true`** trong Spring Boot; nó điều khiển việc **Boot tự tạo `AmqpAdmin`**. Nếu ứng dụng đã khai báo một `AmqpAdmin` riêng, Boot thường không tạo bean mặc định khác.
+The `spring.rabbitmq.dynamic` property typically defaults to **`true`** in Spring Boot; it controls whether **Boot automatically creates `AmqpAdmin`**. If the application already defines its own `AmqpAdmin`, Boot usually does not create another default bean.
 
-| Thiết lập | Ý nghĩa trong cấu hình Boot thông dụng |
+| Setting | Meaning in Standard Boot Configuration |
 |---|---|
-| Có starter và `spring.rabbitmq.dynamic=true` | Boot có thể tạo `AmqpAdmin` tự động; các bean topology đủ điều kiện được khai báo khi có kết nối. |
-| `spring.rabbitmq.dynamic=false` | Boot không tự cấu hình `AmqpAdmin` theo cơ chế dynamic này. Một `RabbitAdmin` do bạn **tự khai báo** vẫn có thể hoạt động. |
-| Tự tạo bean `RabbitAdmin` | Chủ động tùy chỉnh `autoStartup`, lựa chọn `ConnectionFactory` và các thiết lập của admin. |
-| `RabbitAdmin.setAutoStartup(false)` | Admin đó không tự chạy cơ chế khai báo theo sự kiện kết nối; bạn vẫn có thể thực hiện các lệnh admin chủ động. |
+| Starter present and `spring.rabbitmq.dynamic=true` | Boot can create `AmqpAdmin` automatically; eligible topology beans are declared when a connection opens. |
+| `spring.rabbitmq.dynamic=false` | Boot does not auto-configure `AmqpAdmin` via this dynamic mechanism. A `RabbitAdmin` that you **define yourself** can still operate. |
+| Defining your own `RabbitAdmin` bean | Explicitly customize `autoStartup`, choose `ConnectionFactory`, and configure admin settings. |
+| `RabbitAdmin.setAutoStartup(false)` | That admin does not run auto-declaration on connection events; you can still invoke imperative admin commands. |
 
-**Phân biệt hai công tắc:** `spring.rabbitmq.dynamic=false` ảnh hưởng tới **auto-configuration của Spring Boot**; `RabbitAdmin.setAutoStartup(false)` ảnh hưởng tới **hành vi tự khai báo của một instance admin**. Không xem hai cấu hình này là đồng nhất.
+**Distinguish the two switches:** `spring.rabbitmq.dynamic=false` affects **Spring Boot auto-configuration**; `RabbitAdmin.setAutoStartup(false)` affects **the auto-declaration behavior of an admin instance**. Do not treat these two settings as identical.
 
-Nếu ứng dụng có nhiều `ConnectionFactory` hoặc nhiều `AmqpAdmin`, việc Boot tự cấu hình phụ thuộc các điều kiện bean cụ thể. Khi đó bạn cần chỉ rõ admin nào có quyền khai báo lên broker nào, thay vì giả định mọi admin đều quản lý tất cả tài nguyên.
+If an application has multiple `ConnectionFactory` or multiple `AmqpAdmin` beans, Boot's auto-configuration depends on specific bean conditions. In that case, you must specify which admin has authority to declare onto which broker, rather than assuming every admin manages all resources.
 
-## 5. Ví dụ hoàn chỉnh: để admin tự tạo exchange, queue và binding
+## 5. Complete Example: Letting Admin Auto-Create Exchange, Queue, and Binding
 
-Ví dụ này dùng một Spring Boot application đã thêm `spring-boot-starter-amqp`, RabbitMQ local đang chạy ở `localhost:5672`, và cấu hình kết nối như mục trước.
+This example uses a Spring Boot application with `spring-boot-starter-amqp`, local RabbitMQ running at `localhost:5672`, and connection configuration as in the previous section.
 
-Để thử bằng Gradle Groovy DSL, dependency chính:
+To try with Gradle Groovy DSL, the primary dependency is:
 
 ```groovy
 dependencies {
@@ -178,7 +178,7 @@ dependencies {
 }
 ```
 
-Trong Maven, dependency tương đương:
+In Maven, the equivalent dependency:
 
 ```xml
 <dependency>
@@ -187,9 +187,9 @@ Trong Maven, dependency tương đương:
 </dependency>
 ```
 
-Spring Boot parent/BOM hoặc hệ thống quản lý dependency của dự án sẽ chọn phiên bản tương thích. Nếu đang dùng RabbitMQ local với account `guest/guest`, tài khoản mặc định chỉ nên dùng cho phát triển trên loopback.
+The Spring Boot parent/BOM or your project's dependency management system selects compatible versions. If using local RabbitMQ with the `guest/guest` account, the default account should only be used for loopback development.
 
-Tạo một lớp `MessagingApplication.java`:
+Create a `MessagingApplication.java` class:
 
 ```java
 package com.example.messaging;
@@ -250,13 +250,13 @@ public class MessagingApplication {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. Ba phương thức `@Bean` mô tả một **topic exchange durable**, một **queue durable**, một binding từ exchange đến queue với key `order.created`.
-2. Không có chỗ nào trong đoạn mã gọi trực tiếp `declareExchange`, `declareQueue` hoặc `declareBinding`.
-3. Khi listener container khởi động hoặc `RabbitTemplate` mở connection, `RabbitAdmin` đủ điều kiện sẽ khai báo các bean này lên RabbitMQ.
-4. `sendDemoEvent` gửi `orderId=42` qua exchange `app.orders.events`. RabbitMQ dùng binding key `order.created` để định tuyến tới `app.billing.orders`.
-5. Listener đọc từ **tên queue của broker**, và output dự kiến là `Billing received: orderId=42`.
+1. Three `@Bean` methods describe a **durable topic exchange**, a **durable queue**, and a binding from the exchange to the queue with key `order.created`.
+2. Nowhere in the code are `declareExchange`, `declareQueue`, or `declareBinding` called directly.
+3. When the listener container starts or `RabbitTemplate` opens a connection, an eligible `RabbitAdmin` declares these beans on RabbitMQ.
+4. `sendDemoEvent` sends `orderId=42` through exchange `app.orders.events`. RabbitMQ uses binding key `order.created` to route to `app.billing.orders`.
+5. The listener reads from **the broker's queue name**, and the expected output is `Billing received: orderId=42`.
 
 ```text
 Spring @Bean objects                  RabbitMQ broker
@@ -274,13 +274,13 @@ RabbitTemplate --order.created--> app.orders.events
                             @RabbitListener
 ```
 
-Để chứng kiến việc tạo tài nguyên, bạn có thể mở RabbitMQ Management (thường là `http://localhost:15672` nếu dùng image quản trị và đã publish cổng 15672). Kiểm tra tên, loại, thuộc tính durable và binding của từng tài nguyên.
+To observe resource creation, you can open RabbitMQ Management (usually `http://localhost:15672` if using a management image with port 15672 published). Check the name, type, durable property, and binding of each resource.
 
-Nếu queue đã có consumer, message thử nghiệm có thể được lấy đi ngay; giá trị `Ready = 0` trên giao diện không có nghĩa là queue chưa được tạo hay publish bị lỗi.
+If the queue already has a consumer, the test message may be consumed immediately; seeing `Ready = 0` in the UI does not mean the queue was not created or publishing failed.
 
-## 6. Khai báo chủ động và `initialize()`
+## 6. Imperative Declaration and `initialize()`
 
-Auto-declaration phù hợp với topology cố định, được mô tả qua bean Spring. Khi cần tạo tài nguyên có điều kiện tại thời điểm chạy, bạn có thể gọi các phương thức trên `AmqpAdmin`:
+Auto-declaration suits static topologies described via Spring beans. When you need to create resources conditionally at runtime, you can call methods on `AmqpAdmin`:
 
 ```java
 import org.springframework.amqp.core.AmqpAdmin;
@@ -310,22 +310,22 @@ public class ReportTopologyProvisioner {
 }
 ```
 
-Thứ tự khai báo rất quan trọng khi thao tác thủ công: exchange và queue phải tồn tại trước khi binding được tạo. Khác với bean tự động, các đối tượng cục bộ trong `declareNow()` **không tự động được admin tìm thấy trong Spring context**; chúng chỉ được gửi lên broker khi phương thức `declareNow()` được gọi.
+Declaration order matters when operating manually: the exchange and queue must exist before the binding is created. Unlike auto-declared beans, local objects inside `declareNow()` **are not automatically discovered by the admin in the Spring context**; they are only sent to the broker when `declareNow()` is invoked.
 
-Với một `RabbitAdmin` cụ thể, phương thức `initialize()` có thể yêu cầu admin tiến hành quy trình khai báo đối với các bean topology mà nó quản lý. Chẳng hạn:
+With a specific `RabbitAdmin`, the `initialize()` method can instruct the admin to run the declaration process for the topology beans it manages. For example:
 
 ```java
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 
-// Dùng khi chủ động muốn chạy vòng khai báo của admin.
+// Use when you want to explicitly run the admin's declaration pass.
 rabbitAdmin.initialize();
 ```
 
-Không cần gọi `initialize()` sau mỗi lần publish. Nó hữu ích trong một số quy trình quản trị hoặc khi bạn chủ động kiểm soát thời điểm khai báo. Khi broker không truy cập được hoặc topology xung đột, lệnh khai báo vẫn có thể thất bại; `initialize()` không phải cơ chế “tự chữa” mọi lỗi kết nối.
+You do not need to call `initialize()` after every publish. It is useful in certain administrative workflows or when you explicitly control declaration timing. When the broker is unreachable or the topology conflicts, declaration commands can still fail; `initialize()` is not a mechanism that "self-heals" every connection error.
 
-## 7. `Declarables`: gom một nhóm tài nguyên
+## 7. `Declarables`: Grouping a Set of Resources
 
-Khi một tính năng có nhiều exchange, queue và binding liên quan, Spring AMQP cung cấp `Declarables` để gom các định nghĩa vào cùng một bean.
+When a feature involves multiple related exchanges, queues, and bindings, Spring AMQP provides `Declarables` to group definitions into a single bean.
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -352,11 +352,11 @@ public class AuditTopologyConfiguration {
 }
 ```
 
-Admin có thể đọc các đối tượng `Declarable` trong `Declarables` và khai báo chúng như các bean độc lập. `Declarables` giúp một nhóm topology có cấu trúc rõ ràng; nó **không tạo giao dịch nguyên tử** giữa các thao tác declare. Nếu lệnh cuối cùng thất bại, các khai báo trước đó có thể đã tồn tại trên broker.
+The admin can inspect the `Declarable` objects inside `Declarables` and declare them as if they were standalone beans. `Declarables` keeps a topology group clearly structured; it **does not create an atomic transaction** across declare operations. If the last command fails, earlier declarations may already exist on the broker.
 
-## 8. Kiểm soát tự động khai báo cho từng tài nguyên
+## 8. Controlling Auto-Declaration per Resource
 
-Không phải mọi `Queue`/`Exchange`/`Binding` bean đều phải được một admin tự động khai báo. Các kiểu này hỗ trợ cấu hình thông qua giao diện `Declarable`, chẳng hạn `setShouldDeclare(false)`.
+Not every `Queue`/`Exchange`/`Binding` bean has to be auto-declared by an admin. These types support configuration through the `Declarable` interface, such as `setShouldDeclare(false)`.
 
 ```java
 @Bean
@@ -367,15 +367,15 @@ Queue externallyManagedQueue() {
 }
 ```
 
-Queue trên vẫn được mô tả trong Spring context nhưng admin sẽ **không tự declare nó**. Cách này phù hợp khi queue được quản trị bởi nền tảng hạ tầng và ứng dụng chỉ được phép đọc hoặc ghi vào một tài nguyên đã tồn tại.
+The queue above is still described in the Spring context, yet the admin will **not auto-declare it**. This approach fits when a queue is managed by infrastructure platform tooling and the application is only permitted to read from or write to an existing resource.
 
-Với **nhiều `RabbitAdmin`**, mỗi admin gắn với một kết nối/broker hoặc virtual host, cần phân chia quyền sở hữu topology. Bạn có thể:
+With **multiple `RabbitAdmin` instances**, each bound to a connection/broker or virtual host, topology ownership must be partitioned. You can:
 
-- Chọn rõ `ConnectionFactory` cho từng `RabbitAdmin`.
-- Giới hạn admin được phép khai báo từng `Declarable` bằng `setAdminsThatShouldDeclare(...)` khi phù hợp.
-- Tránh để tất cả admin tự động khai báo mọi tài nguyên vào nhiều broker một cách vô ý.
+- Explicitly assign a `ConnectionFactory` to each `RabbitAdmin`.
+- Restrict which admins are allowed to declare each `Declarable` using `setAdminsThatShouldDeclare(...)` when appropriate.
+- Avoid letting every admin unintentionally auto-declare all resources onto multiple brokers.
 
-Ví dụ tự tạo một admin cho connection factory đã được cấu hình:
+Example of defining an admin manually for a configured connection factory:
 
 ```java
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
@@ -394,35 +394,35 @@ public class RabbitAdminConfiguration {
 }
 ```
 
-**Đây là phương án tùy biến**, không phải bean bạn bắt buộc phải tự tạo trong mọi ứng dụng Spring Boot. Nếu Boot đã tự cấu hình `AmqpAdmin` phù hợp, bạn chỉ cần khai báo các bean topology. Nếu tự tạo admin, cần kiểm tra không có cấu hình nào khác vô tình tạo thêm admin cạnh tranh.
+**This is a customization option**, not a bean you are required to define manually in every Spring Boot app. If Boot already auto-configures an appropriate `AmqpAdmin`, you only need to declare your topology beans. If you create an admin yourself, verify no other configuration accidentally creates a competing admin.
 
-### Tài nguyên tạm thời và khai báo lại
+### Temporary resources and redeclaration
 
-Queue `durable`, `exclusive` và `auto-delete` có ý nghĩa khác nhau:
+Queue `durable`, `exclusive`, and `auto-delete` flags have distinct meanings:
 
-| Thuộc tính | Ảnh hưởng |
+| Property | Impact |
 |---|---|
-| `durable=true` | Định nghĩa queue có thể tồn tại qua broker restart. Không đủ để khẳng định message đã được lưu an toàn. |
-| `exclusive=true` | Queue chỉ được sử dụng bởi kết nối sở hữu và bị xóa khi kết nối đó đóng. |
-| `autoDelete=true` | Broker có thể xóa queue khi consumer cuối cùng hủy đăng ký, nếu queue đã từng có consumer. |
-| `arguments` | Cấu hình bổ sung như TTL, dead-letter exchange hoặc queue type (phụ thuộc broker). |
+| `durable=true` | Queue definition can survive broker restarts. Insufficient to guarantee messages are safely persisted. |
+| `exclusive=true` | Queue can only be used by the owning connection and is deleted when that connection closes. |
+| `autoDelete=true` | Broker may delete the queue when the last consumer unsubscribes, if the queue has had a consumer. |
+| `arguments` | Additional settings such as TTL, dead-letter exchange, or queue type (broker-dependent). |
 
-`RabbitAdmin` hỗ trợ kịch bản tự khai báo lại sau khi connection được tạo mới, đặc biệt hữu ích cho tài nguyên tạm thời. Dù vậy, khi sử dụng queue exclusive hoặc auto-delete, cần thiết kế cách consumer khôi phục, thời điểm tạo queue và quyền truy cập tương ứng.
+`RabbitAdmin` supports automatic redeclaration after a new connection is established, especially useful for temporary resources. Even so, when using exclusive or auto-delete queues, you must design consumer recovery, queue creation timing, and permissions accordingly.
 
-## 9. Những lỗi thường gặp khi khai báo tài nguyên
+## 9. Common Errors When Declaring Resources
 
-### 9.1. Bean đã có nhưng queue không xuất hiện
+### 9.1. Bean exists, yet queue does not appear
 
-Hãy kiểm tra theo thứ tự:
+Check in order:
 
-1. Ứng dụng đã thực sự mở kết nối RabbitMQ chưa? Nếu không có publisher/listener nào dùng broker, auto-declaration có thể chưa chạy.
-2. `spring.rabbitmq.dynamic` có bật để Boot tạo admin không? Có bean `RabbitAdmin` do ứng dụng tự cấu hình không?
-3. `RabbitAdmin` có đang bật `autoStartup` không?
-4. Bean `Queue` có thực sự được tạo trong application context không (ví dụ có `@Profile`, `@ConditionalOnProperty` đang vô hiệu hóa)?
-5. Tài nguyên có `setShouldDeclare(false)` hoặc bị giới hạn cho admin khác không?
-6. Bạn có đang nhìn đúng RabbitMQ **host**, **virtual host** và đúng instance broker không?
+1. Has the application actually opened a RabbitMQ connection? If no publisher or listener uses the broker, auto-declaration may not have run yet.
+2. Is `spring.rabbitmq.dynamic` enabled so Boot creates an admin? Is there a custom `RabbitAdmin` bean configured by the app?
+3. Does `RabbitAdmin` have `autoStartup` enabled?
+4. Was the `Queue` bean actually created in the application context (e.g., disabled by `@Profile` or `@ConditionalOnProperty`)?
+5. Does the resource have `setShouldDeclare(false)` or is it restricted to another admin?
+6. Are you looking at the right RabbitMQ **host**, **virtual host**, and broker instance?
 
-Thông thường, khi bắt đầu dùng `RabbitAdmin` nên bật log phù hợp để xem broker declaration và lỗi khi khởi tạo:
+Typically, when starting out with `RabbitAdmin`, enable appropriate logging to inspect broker declarations and startup errors:
 
 ```yaml
 logging:
@@ -430,11 +430,11 @@ logging:
     org.springframework.amqp.rabbit.core.RabbitAdmin: DEBUG
 ```
 
-Đây là cấu hình chẩn đoán; không nên bật DEBUG quá rộng trong production nếu gây log lớn hoặc lộ metadata không cần thiết.
+This is a diagnostic configuration; avoid leaving overly broad DEBUG logging enabled in production if it produces large logs or exposes unnecessary metadata.
 
-### 9.2. Queue đã tồn tại nhưng khai báo bị lỗi
+### 9.2. Queue already exists, yet declaration fails
 
-Giả sử broker đã có queue `app.billing.orders` được tạo với `durable=false`. Trong code, bạn sửa:
+Suppose the broker already has the queue `app.billing.orders` created with `durable=false`. In code, you change it to:
 
 ```java
 @Bean
@@ -443,20 +443,20 @@ Queue billingOrdersQueue() {
 }
 ```
 
-Nếu cùng một queue name nhưng thuộc tính thực tế không tương thích, broker có thể trả lỗi `PRECONDITION_FAILED - inequivalent arg ...`. Với AMQP, thao tác khai báo queue/exchange **không cập nhật tùy ý thuộc tính** của tài nguyên đã tồn tại.
+If the queue name is the same but actual properties are incompatible, the broker may return `PRECONDITION_FAILED - inequivalent arg ...`. In AMQP, declaring a queue/exchange **does not arbitrarily update properties** of an existing resource.
 
-Cách xử lý là kiểm tra trạng thái topology đang chạy, đánh giá tác động dữ liệu và consumer, rồi thực hiện migration tài nguyên theo kế hoạch. **Không xóa queue đang chứa message chỉ để ứng dụng khởi động được**. Tương tự, đổi exchange từ `direct` sang `topic` với cùng tên có thể gây xung đột.
+The resolution is to inspect the running topology state, assess data and consumer impact, and execute a planned resource migration. **Do not delete a queue holding messages just to let the application start.** Similarly, changing an exchange from `direct` to `topic` under the same name can cause conflicts.
 
-### 9.3. Khai báo exchange và queue thành công nhưng binding không có
+### 9.3. Exchange and queue declared successfully, yet binding is missing
 
-Các nguyên nhân có thể:
+Possible causes:
 
-- Chưa tạo bean `Binding` hoặc bean nằm ngoài phạm vi component scan.
-- Binding trỏ nhầm **tên exchange/queue**, hoặc phụ thuộc resource chưa được declare.
-- Admin không được phép tạo binding do phân quyền user trên virtual host.
-- Có lỗi khai báo trước đó khiến quá trình không hoàn tất.
+- No `Binding` bean was created or the bean sits outside component scan scope.
+- The binding references the wrong **exchange/queue name**, or depends on a resource not yet declared.
+- The admin lacks permission to create bindings due to user permissions on the virtual host.
+- An earlier declaration error prevented the pass from completing.
 
-Ví dụ code đúng cho topic exchange:
+Example of valid code for a topic exchange:
 
 ```java
 @Bean
@@ -467,23 +467,23 @@ Binding billingOrdersBinding(
 }
 ```
 
-Ở đây `order.created` là **binding key**, không phải tên queue. Khi publish, `RabbitTemplate` phải gửi đến đúng exchange với routing key phù hợp.
+Here `order.created` is the **binding key**, not a queue name. When publishing, `RabbitTemplate` must send to the right exchange with a matching routing key.
 
-### 9.4. Những hiểu lầm về độ tin cậy
+### 9.4. Misconceptions about reliability
 
-| Phát biểu | Điều cần hiểu |
+| Statement | What to Understand |
 |---|---|
-| “RabbitAdmin đã khai báo queue thì message chắc chắn không mất.” | Admin xử lý **topology**. Độ bền message cần xét publisher confirms, persistent message, loại queue và tình trạng broker. |
-| “Listener chạy xong nghĩa là RabbitAdmin xác nhận message.” | Consumer acknowledgement thuộc cơ chế giao nhận của listener container, **không phải RabbitAdmin**. |
-| “Bật auto-declare sẽ tự tạo DLQ và retry cho mọi queue.” | Chỉ các tài nguyên được khai báo hoặc cấu hình rõ ràng mới xuất hiện; retry/DLX cần chính sách riêng. |
-| “Có thể sửa mọi thuộc tính queue bằng cách thay bean rồi restart.” | Broker chỉ chấp nhận khai báo lại **tương thích**; thay đổi xung đột cần migration. |
-| “Ứng dụng không mở connection nhưng mọi `@Bean Queue` đều tồn tại trên broker.” | Bean Java và tài nguyên broker là hai giai đoạn khác nhau. |
+| "RabbitAdmin declared the queue, so messages are guaranteed not to be lost." | Admin handles **topology**. Message durability requires considering publisher confirms, persistent messages, queue type, and broker health. |
+| "Listener finished running, meaning RabbitAdmin acknowledged the message." | Consumer acknowledgement belongs to the listener container's delivery mechanism, **not RabbitAdmin**. |
+| "Enabling auto-declare will automatically create DLQ and retries for every queue." | Only explicitly declared or configured resources appear; retry/DLX require separate policies. |
+| "You can modify any queue property by changing the bean and restarting." | The broker only accepts **compatible** redeclarations; conflicting changes require migration. |
+| "The app hasn't opened a connection yet, but all `@Bean Queue`s exist on the broker." | Java beans and broker resources are two separate stages. |
 
-## 10. Thực hành kiểm chứng tự động khai báo
+## 10. Hands-On Verification of Auto-Declaration
 
-Thử với môi trường RabbitMQ dùng riêng cho học tập:
+Try with a RabbitMQ environment dedicated to learning:
 
-1. Khởi chạy RabbitMQ. Nếu có Docker, có thể dùng:
+1. Start RabbitMQ. If using Docker, you can run:
 
    ```bash
    docker run -d --name rabbitmq-admin-lab \
@@ -491,35 +491,35 @@ Thử với môi trường RabbitMQ dùng riêng cho học tập:
      rabbitmq:4-management
    ```
 
-2. Chạy ứng dụng ở **mục 5** và kiểm tra log. Vì listener/container mở connection, `RabbitAdmin` có thể tự tạo topology.
-3. Vào RabbitMQ Management, kiểm tra exchange `app.orders.events`, queue `app.billing.orders` và binding `order.created`.
-4. Đổi routing key lúc publish thành `order.shipped` nhưng giữ binding `order.created`; quan sát listener không nhận message này. Điều đó chứng minh binding tham gia định tuyến, không phải việc có queue tự động tạo là đủ.
-5. Đặt `spring.rabbitmq.dynamic=false` **trong môi trường lab mới, không có admin tự định nghĩa**, rồi chạy lại sau khi bảo đảm topology lab đã được xóa theo cách an toàn. Quan sát rằng Boot không còn tự tạo admin qua thuộc tính dynamic. Nếu broker vẫn còn exchange/queue từ lần chạy trước, chúng có thể tiếp tục tồn tại; đừng lấy sự tồn tại đó làm bằng chứng auto-declaration đang chạy.
-6. Bật lại `spring.rabbitmq.dynamic=true` và kiểm tra lần đầu connection được mở, tài nguyên có thể được khai báo lại.
+2. Run the application from **section 5** and inspect the logs. Because the listener/container opens a connection, `RabbitAdmin` can automatically create the topology.
+3. Open RabbitMQ Management and inspect exchange `app.orders.events`, queue `app.billing.orders`, and binding `order.created`.
+4. Change the routing key when publishing to `order.shipped` while keeping binding `order.created`; observe that the listener does not receive this message. This proves the binding participates in routing—merely having an auto-created queue is not enough.
+5. Set `spring.rabbitmq.dynamic=false` **in a fresh lab environment without a custom admin**, then run again after ensuring the lab topology has been safely removed. Observe that Boot no longer auto-creates an admin via the dynamic property. If the broker still has exchanges/queues from an earlier run, they may remain; do not mistake their presence as proof that auto-declaration ran.
+6. Re-enable `spring.rabbitmq.dynamic=true` and verify that on first connection open, resources can be declared again.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** Đã có `@Bean Queue` trong Spring context nhưng broker chưa chạy. Queue tồn tại trên broker chưa?
+**Question 1.** `@Bean Queue` exists in the Spring context, but the broker is not running yet. Does the queue exist on the broker?
 
-**Đáp án:** Chưa thể kết luận tồn tại. Bean chỉ là định nghĩa trong ứng dụng; nếu broker chưa có queue từ trước thì Spring chưa thể tạo được tài nguyên thực vì không kết nối được.
+**Answer:** You cannot conclude it exists. The bean is only an in-app definition; if the broker did not already have the queue, Spring cannot create the actual resource yet because it cannot connect.
 
-**Câu 2.** `RabbitAdmin` có tự đặt message vào dead-letter queue sau khi listener ném exception không?
+**Question 2.** Does `RabbitAdmin` automatically place a message into a dead-letter queue after a listener throws an exception?
 
-**Đáp án:** Không. RabbitAdmin phụ trách khai báo; việc reject/requeue và dead-letter do consumer acknowledgement, cấu hình listener và chính sách broker quyết định.
+**Answer:** No. RabbitAdmin handles declarations; reject/requeue and dead-lettering are determined by consumer acknowledgements, listener configuration, and broker policies.
 
-**Câu 3.** Khi Spring Boot có `spring.rabbitmq.dynamic=false`, ta tự khai báo `@Bean RabbitAdmin` với `autoStartup=true`. Có khả năng vẫn auto-declare không?
+**Question 3.** When Spring Boot has `spring.rabbitmq.dynamic=false`, we manually declare `@Bean RabbitAdmin` with `autoStartup=true`. Could auto-declaration still happen?
 
-**Đáp án:** Có. `dynamic=false` chặn Boot tạo admin mặc định; nó không vô hiệu hóa một `RabbitAdmin` do chính ứng dụng tạo và cấu hình.
+**Answer:** Yes. `dynamic=false` prevents Boot from creating the default admin; it does not disable a `RabbitAdmin` created and configured by the application itself.
 
-**Câu 4.** Queue đang có `durable=false` trên broker. Đổi bean sang `durable=true` rồi restart sẽ tự nâng cấp queue đó chứ?
+**Question 4.** A queue currently has `durable=false` on the broker. Changing the bean to `durable=true` and restarting will automatically upgrade that queue, right?
 
-**Đáp án:** Không. Broker thường từ chối khai báo lại với thuộc tính không tương thích. Phải thiết kế thay đổi topology có kiểm soát.
+**Answer:** No. The broker usually rejects redeclarations with incompatible properties. You must design a controlled topology change.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`@Bean Exchange` / `Queue` / `Binding` mô tả topology**; `RabbitAdmin` mới gửi lệnh khai báo để broker tạo tài nguyên thực.
-- Auto-declaration thông thường gắn với **sự kiện tạo kết nối**, không phải thời điểm bạn viết hoặc khởi tạo bean Java.
-- Spring Boot thường tự tạo `AmqpAdmin` khi có starter và `spring.rabbitmq.dynamic=true`. `RabbitAdmin.setAutoStartup(false)` là một cấu hình khác, trên chính admin.
-- `AmqpAdmin` hỗ trợ khai báo chủ động; `Declarables` dùng để gom topology; `setShouldDeclare(false)` và lựa chọn admin giúp kiểm soát phạm vi.
-- Khai báo lại với cấu hình **tương thích** thường an toàn; cấu hình **xung đột** gây lỗi và cần migration.
-- RabbitAdmin quản lý **tài nguyên**, còn độ tin cậy xử lý bất đồng bộ cần kết hợp routing, publisher confirms, consumer acknowledgements, retry, dead-letter và giám sát thực tế.
+- **`@Bean Exchange` / `Queue` / `Binding` describe topology**; `RabbitAdmin` is what sends declaration commands so the broker creates actual resources.
+- Auto-declaration is normally tied to **connection creation events**, not the moment you write or instantiate Java beans.
+- Spring Boot normally auto-creates `AmqpAdmin` when the starter is present and `spring.rabbitmq.dynamic=true`. `RabbitAdmin.setAutoStartup(false)` is a different setting on the admin itself.
+- `AmqpAdmin` supports imperative declarations; `Declarables` groups topology beans; `setShouldDeclare(false)` and admin selection help control scope.
+- Redeclaring with **compatible** configuration is generally safe; **conflicting** configuration causes errors and requires migration.
+- RabbitAdmin manages **resources**, while asynchronous processing reliability requires combining routing, publisher confirms, consumer acknowledgements, retries, dead-lettering, and real-world monitoring.

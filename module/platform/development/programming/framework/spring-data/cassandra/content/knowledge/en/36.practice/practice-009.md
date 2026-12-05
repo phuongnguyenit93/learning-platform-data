@@ -1,35 +1,35 @@
-# So sánh batch một partition với ghi bất đồng bộ có giới hạn
+# Comparing Single-Partition Batches with Bounded Asynchronous Writes
 
-Trong **SPRING_DATA_CASSANDRA**, “ghi nhiều bản ghi” không đồng nghĩa với “gom mọi `INSERT` thành một `BATCH`”. Apache Cassandra tổ chức dữ liệu theo **partition key** và phân phối bản sao qua các node; một batch vượt nhiều partition có thể khiến coordinator phải điều phối nhiều nơi, làm độ trễ và tải tăng. Ngược lại, ghi từng câu lệnh bất đồng bộ mà không giới hạn số request đang chờ có thể làm đầy hàng đợi driver hoặc khiến cluster quá tải.
+In **SPRING_DATA_CASSANDRA**, "writing many records" does not mean "packing every `INSERT` into one `BATCH`." Apache Cassandra organizes data by **partition key** and distributes replicas across nodes; a batch spanning multiple partitions forces the coordinator to coordinate across multiple nodes, driving up latency and load. Conversely, firing individual asynchronous statements without bounding in-flight requests can overflow driver queues or overload the cluster.
 
-Bài thực hành thuộc chương **Bài thực hành** và so sánh hai chiến lược cụ thể:
+This exercise belongs to the **Practice** chapter and compares two specific strategies:
 
-- **Batch một partition:** gom một số `INSERT` có **cùng partition key** thành một `UNLOGGED BATCH` nhỏ, gửi dưới dạng một CQL request.
-- **Ghi bất đồng bộ có giới hạn:** gửi từng `INSERT` qua `CqlSession.executeAsync(...)`, giữ tối đa `maxInFlight` request chưa hoàn tất bằng `Semaphore`.
+- **Single-partition batch:** grouping several `INSERT`s sharing **the same partition key** into a small `UNLOGGED BATCH` sent as one CQL request.
+- **Bounded asynchronous writes:** sending individual `INSERT`s via `CqlSession.executeAsync(...)`, capping active pending requests at `maxInFlight` using a `Semaphore`.
 
-Chúng ta sẽ thiết kế dữ liệu, viết mã Java minh họa, đo throughput/latency, kiểm tra kết quả ghi và rút ra điều kiện lựa chọn. Ví dụ dùng **Java 17+**, API Java Driver 4.x tương thích với phiên bản Spring Data Cassandra trong dự án, và một keyspace thử nghiệm. `CassandraRepository` và `CassandraTemplate` vẫn phù hợp với nghiệp vụ CRUD thông thường; việc gọi driver trực tiếp ở đây nhằm quan sát rõ cấu trúc batch, số request đang thực thi và thời gian hoàn tất.
+We will design the data model, write illustrative Java code, measure throughput/latency, verify persisted results, and derive selection criteria. Examples use **Java 17+**, Java Driver 4.x APIs compatible with your project's Spring Data Cassandra version, and a test keyspace. `CassandraRepository` and `CassandraTemplate` remain suitable for regular CRUD; calling the driver directly here lets us observe batch structure, in-flight request counts, and completion timing clearly.
 
-> **Mục tiêu:** tự đo để trả lời “khi ghi nhiều sự kiện vào một partition, batch nhỏ hay các request async có giới hạn phù hợp hơn với tải và yêu cầu nhất quán của ứng dụng?”. Không giả định trước phương án nào luôn nhanh hơn.
+> **Goal:** measure empirically to answer "when writing many events into one partition, do small batches or bounded async requests better match our workload and consistency needs?" Do not assume upfront that one option is always faster.
 
-## 1. Kết quả cần đạt và điều kiện so sánh
+## 1. Expected Outcomes and Comparison Conditions
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `BATCH` của Cassandra với transaction của cơ sở dữ liệu quan hệ và với lời gọi `saveAll()` của repository.
-2. Viết truy vấn `INSERT` có prepared statement đúng partition key và kiểu CQL.
-3. Gom đúng các mutation **cùng partition** vào `UNLOGGED BATCH` nhỏ.
-4. Giới hạn số lệnh async đang chờ kết quả, xử lý cả lỗi khi submit lẫn khi hoàn tất, không gọi `join()` trong vòng lặp.
-5. Đo công bằng số hàng ghi/giây, số CQL requests, p95/p99 latency, lỗi/timeout và tác động trên replica.
-6. Kiểm tra dữ liệu sau ghi và lựa chọn chiến lược theo throughput, độ trễ, tính đúng, chi phí và giới hạn vận hành.
+1. Distinguish Cassandra `BATCH` from relational database transactions and repository `saveAll()` calls.
+2. Write prepared `INSERT` statements matching the partition key and CQL types.
+3. Group mutations sharing **the same partition** into small `UNLOGGED BATCH`es.
+4. Bound in-flight async requests, handle both submission errors and completion errors, and avoid calling `join()` inside loops.
+5. Fairly measure rows written/sec, CQL requests/sec, p95/p99 latency, errors/timeouts, and replica impact.
+6. Verify persisted data and choose a strategy based on throughput, latency, correctness, cost, and operational limits.
 
-Thử nghiệm cần tối thiểu hai vòng có cùng tổng số mutation, kích thước row, consistency level, replication, driver configuration và mức tải từ bên ngoài. Một batch gồm 8 rows vẫn là **8 mutations**, nhưng thường là **1 request** gửi đến driver/coordinator. Vì vậy, đếm số lần gọi `execute(...)` không đủ để kết luận throughput ghi cao hơn.
+The experiment requires at least two runs sharing the same total mutation count, row size, consistency level, replication, driver configuration, and external load. A batch of 8 rows is still **8 mutations**, though typically **1 request** sent to the driver/coordinator. Therefore, counting `execute(...)` calls alone cannot prove higher write throughput.
 
-## 2. Thiết kế bảng theo truy vấn và partition
+## 2. Designing the Table Around Queries and Partitions
 
-Ứng dụng thu thập sự kiện của từng tenant theo ngày. API cần đọc sự kiện của một tenant trong khoảng thời gian, nên dùng bảng:
+The application collects per-tenant events by day. The API reads a tenant's events over a time span, so use this table:
 
 ```sql
--- Keyspace lab đã tồn tại, replication được cấu hình phù hợp với DC thử nghiệm.
+-- Lab keyspace already exists, with replication configured for the test DC.
 CREATE TABLE IF NOT EXISTS lab.events_by_tenant_day (
     tenant_id uuid,
     bucket_day date,
@@ -40,17 +40,17 @@ CREATE TABLE IF NOT EXISTS lab.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at ASC, event_id ASC);
 ```
 
-Ở đây:
+Here:
 
-| Cột | Vai trò | Ý nghĩa đối với thử nghiệm |
+| Column | Role | Significance for the Experiment |
 | --- | --- | --- |
-| `tenant_id` và `bucket_day` | **Composite partition key** | Các hàng có cùng **cả hai giá trị** thuộc cùng một partition logic. |
-| `occurred_at`, `event_id` | Clustering columns | Sắp thứ tự và định danh hàng bên trong partition. |
-| `payload` | Cột thường | Kích thước payload tác động băng thông, storage, compaction và latency. |
+| `tenant_id` and `bucket_day` | **Composite partition key** | Rows sharing **both values** belong to the same logical partition. |
+| `occurred_at`, `event_id` | Clustering columns | Orders and uniquely identifies rows within the partition. |
+| `payload` | Regular column | Payload size affects bandwidth, storage, compaction, and latency. |
 
-Trong Cassandra, “cùng tenant” **chưa đủ** để kết luận cùng partition nếu `bucket_day` khác nhau. Ví dụ tenant A ngày 01 và tenant A ngày 02 thuộc **hai partition**, vì partition key là `(tenant_id, bucket_day)`.
+In Cassandra, "same tenant" **is not enough** to mean same partition if `bucket_day` differs. For example, Tenant A on day 01 and Tenant A on day 02 belong to **two different partitions**, because the partition key is `(tenant_id, bucket_day)`.
 
-Truy vấn đọc để xác minh một partition:
+Read query to verify one partition:
 
 ```sql
 SELECT tenant_id, bucket_day, occurred_at, event_id, payload
@@ -59,17 +59,17 @@ WHERE tenant_id = ?
   AND bucket_day = ?;
 ```
 
-Dấu `?` là bind marker dùng với Java Driver; khi chạy bằng `cqlsh` phải thay bằng literal phù hợp. Đây là truy vấn đã cung cấp đủ partition key; với nhiều kết quả cần đọc từng **page**, không gọi `SELECT *` rồi giữ toàn bộ dữ liệu trong bộ nhớ. Bảng này không đòi hỏi secondary index hoặc `ALLOW FILTERING` cho kiểu truy cập đã thiết kế.
+`?` is a bind marker for the Java Driver; replace with appropriate literals when running in `cqlsh`. This query supplies the full partition key; for large results, read page by page rather than running `SELECT *` and holding everything in memory. This table requires neither secondary indexes nor `ALLOW FILTERING` for the designed access pattern.
 
-### 2.1. Dữ liệu thử nghiệm phải so sánh được
+### 2.1. Comparable Test Data
 
-Giả sử mỗi phương án ghi **10.000 sự kiện**, payload khoảng 256 ký tự ASCII, vào **một tenant/ngày** thử nghiệm. Chọn `event_id` duy nhất và mốc thời gian phân biệt rõ. Để tránh những lần chạy sau chỉ cập nhật lại hàng của lần chạy trước (vì `INSERT` trong Cassandra có semantics upsert), dùng **partition thử nghiệm mới cho mỗi lượt**, cùng quy mô và phân bố dữ liệu. Không trộn dữ liệu thử nghiệm với tenant production.
+Assume each approach writes **10,000 events**, each with roughly 256 ASCII characters of payload, into **one test tenant/day**. Pick unique `event_id`s and distinct timestamps. To prevent later runs from merely updating rows from earlier runs (since `INSERT` in Cassandra has upsert semantics), use a **fresh test partition per run** with identical scale and distribution. Never mix test data with production tenants.
 
-Ngoài kịch bản một partition, nên thử biến thể **nhiều partition**, ví dụ 100 tenant/ngày. Lúc đó batch vẫn chỉ gom các rows cùng `(tenant_id, bucket_day)`; không dùng một `UNLOGGED BATCH` lớn để gộp tùy ý toàn bộ 100 partition.
+Beyond the single-partition scenario, also test a **multi-partition** variant, such as 100 tenants/days. Even then, each batch must still group only rows sharing `(tenant_id, bucket_day)`; never dump all 100 partitions into one large `UNLOGGED BATCH`.
 
-## 3. Hiểu chính xác về CQL BATCH
+## 3. Understanding CQL BATCH Accurately
 
-Cassandra `BATCH` là một cơ chế gửi **nhóm mutations**, không phải công cụ mặc định để đẩy nhanh mọi `INSERT`.
+Cassandra `BATCH` is a mechanism to send **a group of mutations**, not a default accelerator for every `INSERT`.
 
 ```sql
 BEGIN UNLOGGED BATCH
@@ -89,56 +89,56 @@ BEGIN UNLOGGED BATCH
 APPLY BATCH;
 ```
 
-Hai mutation trên có cùng composite partition key, nên đây là **batch một partition**. Trong mã Java thực tế, phải bind giá trị qua prepared statements, không xây CQL bằng phép nối chuỗi từ dữ liệu đầu vào.
+Both mutations above share the same composite partition key, making this a **single-partition batch**. In real Java code, bind values via prepared statements rather than building CQL via string concatenation from input data.
 
-| Loại gửi | Mục đích/chú ý | Có phù hợp với thử nghiệm? |
+| Submission Type | Purpose / Caveat | Suitable for This Experiment? |
 | --- | --- | --- |
-| `UNLOGGED BATCH` cùng partition | Giảm số lần submit/round trip cho nhóm nhỏ mutations; tránh batchlog dùng cho logged batch. | **Có**, đây là biến thể được đo. |
-| `LOGGED BATCH` | Dùng batchlog để hỗ trợ bảo đảm các mutation của batch có thể được phát lại sau một số dạng lỗi; vẫn không có transaction isolation/rollback kiểu RDBMS. | Có thể thử riêng khi nhu cầu nghiệp vụ cần semantics của logged batch; không dùng làm mặc định để tối ưu throughput. |
-| `UNLOGGED BATCH` nhiều partition | Có thể gây cảnh báo và làm coordinator phải làm việc trên nhiều partition/node; không phải công cụ nạp dữ liệu hàng loạt tối ưu. | **Không** gộp cross-partition trong bài đo chính. |
-| `COUNTER BATCH` | Dành cho counter mutations và các quy tắc riêng của counter. | Không dùng cho bảng sự kiện thông thường. |
-| Từng `INSERT` async | Nhiều request độc lập, có thể chạy song song và phân phối theo token. | **Có**, nhưng phải giới hạn số đang xử lý. |
+| Single-partition `UNLOGGED BATCH` | Reduces round-trips/submissions for a small mutation group; avoids logged-batch batchlog overhead. | **Yes**, this is the measured variant. |
+| `LOGGED BATCH` | Uses a batchlog to help ensure batch mutations replay after certain failures; still lacks RDBMS transaction isolation/rollback. | Test separately if business semantics require logged batches; do not default to it for throughput. |
+| Multi-partition `UNLOGGED BATCH` | Can trigger warnings and force coordinators across multiple partitions/nodes; poor bulk-load tool. | **No**, do not mix cross-partition in the main benchmark. |
+| `COUNTER BATCH` | Dedicated to counter mutations and counter-specific rules. | Not applicable to regular event tables. |
+| Individual async `INSERT`s | Independent requests capable of concurrent token-aware routing. | **Yes**, provided in-flight requests are bounded. |
 
-**Các điểm quan trọng:**
+**Key points:**
 
-- Batch **không tạo phép ghi nhanh hơn theo tỷ lệ số rows**. 8 mutations trong batch vẫn cần được Cassandra áp dụng trên replica. Có thể giảm overhead request/coordinator, nhưng cũng tăng kích thước/chi phí của một request.
-- Logged batch có overhead liên quan đến batchlog; dùng batch cross-partition để tăng tốc thường là thiết kế sai. Không mặc định batch cho các hàng nằm ở nhiều partition.
-- Batch **không phải** giao dịch SQL có rollback và cách ly toàn bộ đọc/ghi. Một lỗi/timeout khi gửi batch vẫn có thể để lại kết quả ghi **chưa xác định**; phải có chiến lược kiểm tra lại.
-- Không dùng một batch rất lớn để thay thế backpressure. Giữ kích thước mutation tính cả **bytes**, không chỉ số hàng; một payload dài có thể làm batch nhỏ về số row nhưng lớn về network/heap.
-- Batching không giải quyết vấn đề **hot partition**: mọi mutation của cùng key vẫn tác động đến tập replica giữ key ấy. Tăng lượng batch/đồng thời có thể làm partition đang nóng càng nóng.
-- Chọn `LOGGED`, `UNLOGGED` và kích thước batch dựa trên semantics và benchmark phiên bản Cassandra thực tế; không suy ra atomicity/isolation đầy đủ chỉ từ chữ “batch”.
+- Batching **does not speed up writes linearly with row count**. 8 mutations inside a batch still must be applied by Cassandra across replicas. It may cut request/coordinator overhead while increasing per-request size and cost.
+- Logged batches incur batchlog overhead; using cross-partition batches to chase speed is usually a design flaw. Never batch rows spread across many partitions by default.
+- A batch **is not** a SQL transaction with rollback and full read/write isolation. A timeout/error sending a batch can leave write outcomes **indeterminate**; you need a verification strategy.
+- Never replace backpressure with giant batches. Track mutation size in **bytes**, not just row count; large payloads can make a batch small in rows yet huge in network/heap cost.
+- Batching does not solve **hot partitions**: every mutation for the same key still hits the same replica set. Increasing batch size or concurrency can make a hot partition even hotter.
+- Choose `LOGGED`, `UNLOGGED`, and batch sizes based on semantics and benchmarks on your actual Cassandra version; never infer full atomicity/isolation from the word "batch."
 
-## 4. Ghi bất đồng bộ có giới hạn là gì?
+## 4. What Is a Bounded Asynchronous Write?
 
-Mô hình cơ bản:
+Basic model:
 
 ```mermaid
 flowchart TD
-    P[Producer: danh sách sự kiện] --> S{Có permit trống?}
-    S -->|Có| Q[Bind 1 INSERT và executeAsync]
-    S -->|Không| W[Chờ permit trên worker/harness]
+    P[Producer: event list] --> S{Free permit?}
+    S -->|Yes| Q[Bind 1 INSERT and executeAsync]
+    S -->|No| W[Wait for permit on worker/harness]
     W --> S
     Q --> C[Driver/coordinator/replicas]
-    C --> R[CompletionStage hoàn tất hoặc lỗi]
-    R --> U[Đo kết quả, nhả permit]
+    C --> R[CompletionStage succeeds or fails]
+    R --> U[Record outcome, release permit]
     U --> S
 ```
 
-Giả sử `maxInFlight = 32`. Khi đã gửi 32 request nhưng chưa có callback hoàn thành, producer **không gửi thêm**; nó chờ một permit. Cách này giữ giới hạn phía ứng dụng đối với số request đang chờ và tránh tăng hàng đợi vô hạn. Nó **không** đảm bảo cluster chỉ có tối đa 32 thao tác vật lý: replication, retry, speculative execution, request đồng thời từ các service khác và driver internals vẫn tác động.
+Suppose `maxInFlight = 32`. Once 32 requests are pending without completion callbacks, the producer **stops sending more** and waits for a permit. This bounds application-side pending requests and prevents unbounded queue growth. It **does not** guarantee the cluster handles at most 32 physical operations: replication, retries, speculative executions, concurrent traffic from other services, and driver internals still apply.
 
-Có ba mô hình dễ nhầm:
+Three easily confused patterns:
 
-1. **Sequential:** gọi `execute(...)` rồi chờ kết quả từng lệnh; ít áp lực nhưng có thể lãng phí thời gian chờ mạng.
-2. **Unbounded async:** tạo và submit hàng chục nghìn `CompletionStage` ngay lập tức; dễ áp lực lên pool/queue và gây timeout.
-3. **Bounded async:** chỉ submit khi còn permit, hoàn tất thì nhả permit; đạt mức song song có giới hạn và khả năng điều chỉnh.
+1. **Sequential:** call `execute(...)` and wait for each command one by one; low pressure, but wastes network round-trip time.
+2. **Unbounded async:** create and submit tens of thousands of `CompletionStage`s immediately; easily saturates pools/queues and causes timeouts.
+3. **Bounded async:** submit only when a permit is available, release on completion; achieves tunable bounded concurrency.
 
-Ví dụ này dùng `Semaphore.acquire()` ở **worker hoặc chương trình benchmark**, nên việc chờ permit có thể **chặn chính thread chạy producer**. Không gọi trực tiếp phiên bản chặn này trên event loop của WebFlux/Reactor. Trong ứng dụng reactive, dùng `flatMap` với giới hạn concurrency hoặc cơ chế điều tiết tương đương mà không làm nghẽn event loop.
+This example calls `Semaphore.acquire()` on a **worker or benchmark driver**, so waiting for a permit **blocks the producer thread**. Never call this blocking version directly on a WebFlux/Reactor event loop. In reactive apps, use `flatMap` with a concurrency cap or equivalent non-blocking backpressure so the event loop is never stalled.
 
-## 5. Chuẩn bị mã Java chung cho hai phương án
+## 5. Common Java Code Shared by Both Approaches
 
-Các đoạn mã bên dưới tập trung vào Java Driver 4.x (nhánh `com.datastax.oss.driver.api.*`). Trong ứng dụng Spring Boot, hãy **tái sử dụng** `CqlSession` do cấu hình quản lý thay vì tạo/đóng session cho mỗi request. Bảo đảm tính tương thích giữa Spring Data Cassandra và Java Driver theo dependency thực tế.
+The snippets below focus on Java Driver 4.x (`com.datastax.oss.driver.api.*`). In a Spring Boot application, **reuse** the managed `CqlSession` rather than opening/closing sessions per request. Verify compatibility between Spring Data Cassandra and the Java Driver per your project dependencies.
 
-Các import chính:
+Main imports:
 
 ```java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -160,7 +160,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicInteger;
 ```
 
-Một sự kiện có cấu trúc:
+Event structure:
 
 ```java
 record DemoEvent(
@@ -172,7 +172,7 @@ record DemoEvent(
 ) {}
 ```
 
-Chuẩn bị statement **một lần**, tái sử dụng trên cả hai phương án:
+Prepare the statement **once** and reuse it across both approaches:
 
 ```java
 PreparedStatement insert = session.prepare(
@@ -181,9 +181,9 @@ PreparedStatement insert = session.prepare(
   + "VALUES (?, ?, ?, ?, ?)");
 ```
 
-Giả sử `session` là `CqlSession` đang hoạt động và keyspace `lab` đã được cấu hình với replication phù hợp. Không dựng `PreparedStatement` mới bên trong mỗi vòng lặp; preparing và metadata lookup có chi phí.
+Assume `session` is an active `CqlSession` and keyspace `lab` is configured with appropriate replication. Never create a new `PreparedStatement` inside every loop iteration; preparing and metadata lookups have overhead.
 
-Hàm tạo một câu `INSERT` đã bind:
+Helper to bind one `INSERT`:
 
 ```java
 static BoundStatement bindInsert(
@@ -200,17 +200,17 @@ static BoundStatement bindInsert(
 }
 ```
 
-Các kiểu Java `UUID`, `LocalDate`, `Instant`, `String` tương ứng với `uuid`, `date`, `timestamp` và `text`. `LOCAL_QUORUM` chỉ hoạt động như dự kiến khi topology, RF và số replica đang sống phù hợp; thử nghiệm phải dùng **cùng consistency level** cho mọi biến thể. Có thể chọn mức khác theo môi trường, nhưng không đổi giữa các phương án rồi kết luận về throughput.
+Java types `UUID`, `LocalDate`, `Instant`, and `String` map to `uuid`, `date`, `timestamp`, and `text`. `LOCAL_QUORUM` works as expected only when topology, RF, and live replicas align; benchmarks must use **the same consistency level** across all variants. You may pick a different level for your environment, but never change CL between approaches and compare throughput.
 
-### 5.1. Vì sao cần ID và timestamp ổn định?
+### 5.1. Why Are Stable IDs and Timestamps Needed?
 
-Trong Cassandra, `INSERT` thông thường là **upsert**, không phải câu lệnh từ chối khi khóa đã tồn tại. Nếu chạy lại test với cùng khóa, bạn đang đo cập nhật cell có sẵn thay vì thêm hàng mới, và kết quả dễ bị nhiễu. Dùng tập khóa mới cho mỗi lần chạy; nếu cần kiểm tra retry, giữ **cùng định danh sự kiện** và xác định semantics idempotency của phép ghi.
+In Cassandra, a normal `INSERT` is an **upsert**, not a statement that rejects duplicate keys. Re-running a test with the same keys measures updating existing cells instead of inserting new rows, skewing results. Use fresh keys for each run; when testing retries, keep **the same event identifier** and define the write's idempotency semantics.
 
-Nếu thao tác có TTL, server-generated timestamps, counter increments hoặc side effect ở service, retry có thể thay đổi kết quả. Không mặc định mọi `INSERT` là idempotent trong mọi ngữ cảnh; hãy phân tích loại mutation và cách xác định timestamp/TTL trước khi bật retry.
+If an operation uses TTL, server-generated timestamps, counter increments, or service-side effects, retries can change outcomes. Never assume every `INSERT` is idempotent in every context; analyze the mutation type and timestamp/TTL rules before enabling retries.
 
-## 6. Phương án A: UNLOGGED batch nhỏ trong **một partition**
+## 6. Approach A: Small UNLOGGED Batches Within **One Partition**
 
-Trong ví dụ này, `batchSize = 8`. Hàm dưới đây nhận một danh sách có **cùng tenantId và bucketDay**; nếu dữ liệu lẫn partition, hàm từ chối để tránh vô tình tạo multi-partition batch.
+In this example, `batchSize = 8`. The helper below accepts a list sharing **the same `tenantId` and `bucketDay`**; if data mixes partitions, it fails fast to prevent accidentally creating multi-partition batches.
 
 ```java
 static List<BatchStatement> makeSinglePartitionBatches(
@@ -219,7 +219,7 @@ static List<BatchStatement> makeSinglePartitionBatches(
         int batchSize
 ) {
     if (batchSize <= 0) {
-        throw new IllegalArgumentException("batchSize phải > 0");
+        throw new IllegalArgumentException("batchSize must be > 0");
     }
     List<BatchStatement> batches = new ArrayList<>();
     if (events.isEmpty()) {
@@ -233,7 +233,7 @@ static List<BatchStatement> makeSinglePartitionBatches(
         if (!tenantId.equals(e.tenantId())
                 || !day.equals(e.bucketDay())) {
             throw new IllegalArgumentException(
-                "Chỉ gom các mutation cùng composite partition key");
+                "Only group mutations sharing the same composite partition key");
         }
     }
 
@@ -253,9 +253,9 @@ static List<BatchStatement> makeSinglePartitionBatches(
 }
 ```
 
-`bindInsert` đã thiết lập consistency cho từng bound statement để có thể dùng ở phương án ghi đơn; batch cũng được đặt consistency trên **BatchStatement**. Khi dùng batch, cấu hình ở cấp batch là điều quyết định đối với request; kiểm tra quy tắc consistency override của driver/phiên bản đang chạy.
+`bindInsert` sets consistency on each bound statement for single-write mode; the batch also sets consistency on the **`BatchStatement`**. When using batches, batch-level settings govern the request; check the consistency-override rules of your running driver version.
 
-Với `events.size() = 10_000` và `batchSize = 8`, tạo khoảng **1.250 CQL requests**, mỗi request chứa tối đa tám mutation. Nếu chia không hết, batch cuối có ít hơn tám. Một vòng chạy đồng bộ minh họa:
+With `events.size() = 10_000` and `batchSize = 8`, this produces roughly **1,250 CQL requests**, each carrying up to eight mutations. If not evenly divisible, the last batch holds fewer than eight. An illustrative synchronous loop:
 
 ```java
 List<BatchStatement> batches =
@@ -268,15 +268,15 @@ for (BatchStatement batch : batches) {
 long elapsedNanos = System.nanoTime() - startNanos;
 ```
 
-Đây là **batch đồng bộ**, được dùng như một biến thể tham chiếu. Không dùng nó để kết luận riêng hiệu quả của batch so với async, vì hai phương án còn khác **mức concurrency**. Ở phần thí nghiệm, ta sẽ đo thêm **async batch có giới hạn** để tách ảnh hưởng của grouping khỏi tác dụng của concurrency.
+This is a **synchronous batch**, used as a reference baseline. Do not use it alone to draw conclusions about batching vs. async, because the two runs also differ in **concurrency level**. In the benchmark section, we will also measure **bounded async batches** to isolate the effect of grouping from the effect of concurrency.
 
-**Giới hạn thực tế:** không biến `batchSize = 8` thành quy tắc chung. Nếu `payload` lớn hoặc số row tăng, một batch có thể vượt ngân sách byte/giới hạn nội bộ, gây cảnh báo hoặc từ chối. Kiểm tra kích thước serialized của batch, cảnh báo từ server và các cấu hình `batch_size_warn_threshold`/`batch_size_fail_threshold` **theo phiên bản Cassandra triển khai**. Đối với ghi trải nhiều partition, nên gửi các mutation độc lập có giới hạn hoặc thiết kế lại mô hình, thay vì gom một batch to.
+**Practical limits:** never treat `batchSize = 8` as a universal rule. If `payload` grows or row counts increase, a batch can exceed byte budgets or internal thresholds, triggering warnings or rejections. Monitor serialized batch byte size, server warnings, and `batch_size_warn_threshold`/`batch_size_fail_threshold` settings **for your deployed Cassandra version**. For writes spanning many partitions, send bounded individual mutations or redesign the model instead of sending giant batches.
 
-## 7. Phương án B: Ghi từng câu lệnh async với giới hạn in-flight
+## 7. Approach B: Async Single Statements with Bounded In-Flight Count
 
-Java Driver 4.x trả về `CompletionStage<AsyncResultSet>` từ `CqlSession.executeAsync(...)`. `CompletionStage` là tín hiệu hoàn tất hoặc lỗi của thao tác, không có nghĩa mọi callback sẽ chạy trên cùng thread với caller. Với `INSERT`, không có các rows cần duyệt như ở `SELECT`; bài này dùng callback để thống kê thành công/thất bại.
+Java Driver 4.x returns `CompletionStage<AsyncResultSet>` from `CqlSession.executeAsync(...)`. `CompletionStage` signals completion or failure of the operation, without guaranteeing callbacks run on the caller's thread. For `INSERT`, there are no rows to iterate as in `SELECT`; here the callback records success/failure statistics.
 
-Để không submit vô hạn, áp dụng `Semaphore` với `maxInFlight`:
+To avoid unbounded submission, enforce `maxInFlight` with a `Semaphore`:
 
 ```java
 record RunStats(
@@ -295,7 +295,7 @@ static RunStats runAsyncBounded(
         int maxInFlight
 ) throws InterruptedException {
     if (maxInFlight <= 0) {
-        throw new IllegalArgumentException("maxInFlight phải > 0");
+        throw new IllegalArgumentException("maxInFlight must be > 0");
     }
 
     Semaphore permits = new Semaphore(maxInFlight);
@@ -304,7 +304,7 @@ static RunStats runAsyncBounded(
     long started = System.nanoTime();
 
     for (Statement<?> request : requests) {
-        // Chạy trên producer/benchmark worker, không ở Reactor event loop.
+        // Run on a producer/benchmark worker, not on a Reactor event loop.
         permits.acquire();
         try {
             session.executeAsync(request).whenComplete((ignored, error) -> {
@@ -318,7 +318,7 @@ static RunStats runAsyncBounded(
                 }
             });
         } catch (RuntimeException submitError) {
-            // Cả lỗi đồng bộ khi submit lẫn lỗi async đều phải nhả permit.
+            // Release permits on both synchronous submit errors and async failures.
             failures.incrementAndGet();
             permits.release();
             finished.countDown();
@@ -333,17 +333,17 @@ static RunStats runAsyncBounded(
 }
 ```
 
-Đây là **hàm chạy workload thử nghiệm có kích thước hữu hạn**. Nó giả định:
+This is a **bounded-size benchmark runner**. It assumes:
 
-- Java Driver đã được cấu hình request timeout ở mức phù hợp để thao tác bất thường không treo vô hạn; khi ứng dụng production cần thêm deadline/watchdog và kế hoạch xử lý producer bị ngắt.
-- `finished.await()` được gọi từ **benchmark worker**, không phải thread xử lý request WebFlux.
-- Danh sách `requests` đã nằm trong bộ nhớ, nên **tổng số statement chưa được giới hạn bộ nhớ theo đầu vào**. Semaphore chỉ giới hạn **số request đang chờ kết quả**, không giới hạn lượng dữ liệu đã chuẩn bị. Với ingestion lớn, dùng nguồn phát sinh có giới hạn/bounded queue hoặc luồng reactive có backpressure và giữ số record chưa xử lý ở mức nhỏ.
-- Callback chỉ cập nhật counter và nhả permit; không parse payload lớn, gọi blocking I/O hoặc thực hiện tác vụ nặng trên thread hoàn tất của driver.
-- `failures` đếm **request** thất bại. Với async batch, một request có thể chứa nhiều mutations; cần báo cáo thêm `mutationCount` và kiểm tra lại dữ liệu, không coi một lỗi request luôn tương đương một hàng chắc chắn ghi hỏng.
+- The Java Driver has an appropriate request timeout configured so stalled operations do not hang forever; production apps need a deadline/watchdog and a plan for interrupted producers.
+- `finished.await()` runs on a **benchmark worker**, not a WebFlux request-handling thread.
+- `requests` is already held in memory, so **total statements are not input-bounded in memory**. The semaphore bounds **in-flight requests awaiting completion**, not pre-built data. For large ingestion pipelines, use a bounded source/queue or reactive stream with backpressure and keep buffered records small.
+- The callback only updates counters and releases the permit; never parse huge payloads, run blocking I/O, or do heavy work on driver completion threads.
+- `failures` counts failed **requests**. For async batches, one failed request can contain multiple mutations; report `mutationCount` too and verify persisted data rather than assuming one failed request always equals one failed row.
 
-**Điểm cần đọc trong mã:** `permits.acquire()` nằm **trước** `executeAsync()`; `permits.release()` ở nhánh hoàn tất **và** nhánh lỗi khi submit. Nếu quên nhả permit, producer có thể bị kẹt. Nếu gọi `stage.toCompletableFuture().join()` trong từng lượt, biến thể async này thực chất đã quay về đợi từng request và không đo được concurrency mong muốn.
+**Key details to read in the code:** `permits.acquire()` executes **before** `executeAsync()`; `permits.release()` runs in both the completion path **and** the synchronous submit-error catch block. Forgetting to release a permit can deadlock the producer. Calling `stage.toCompletableFuture().join()` inside each iteration degrades this async runner back into sequential waiting and fails to exercise concurrency.
 
-### 7.1. Chuẩn bị danh sách insert đơn lẻ
+### 7.1. Preparing the Single-Insert List
 
 ```java
 List<BoundStatement> singleInserts = new ArrayList<>();
@@ -355,76 +355,76 @@ RunStats asyncSingles = runAsyncBounded(
     session, singleInserts, 32);
 ```
 
-Với `events.size() = 10_000`, phương án này gửi **10.000 request**, tối đa **32 request đang chờ** tại một thời điểm, mỗi request chứa một mutation.
+With `events.size() = 10_000`, this sends **10,000 requests** with at most **32 in-flight requests** at once, each carrying one mutation.
 
-Số `32` chỉ là giá trị khởi đầu để đo. Thử các mức nhỏ, vừa và lớn (ví dụ 4, 16, 32, 64) khi cluster có khả năng phục vụ; tìm điểm mà throughput không còn tăng hoặc p99/timeout/queue bắt đầu xấu đi. Không suy ra “nhiều in-flight hơn luôn nhanh hơn”.
+`32` is only a starting point for measurement. Test smaller, medium, and larger levels (e.g., 4, 16, 32, 64) if the cluster can handle them; identify where throughput plateaus or p99/timeouts/queues start degrading. Never assume "more in-flight is always faster."
 
-### 7.2. Biến thể kiểm soát: async batch có giới hạn
+### 7.2. Control Variant: Bounded Async Batches
 
-Để tách ảnh hưởng **batching** khỏi ảnh hưởng **concurrency**, dùng lại chính hàm giới hạn để gửi từng batch:
+To isolate **batching** from **concurrency**, reuse the exact same bounded runner to send batches:
 
 ```java
 List<BatchStatement> batches =
     makeSinglePartitionBatches(insert, events, 8);
 
-// Tối đa 4 batch đang chờ: tối đa 4 x 8 = 32 mutation đã gửi.
+// Up to 4 batches in flight: at most 4 x 8 = 32 mutations submitted.
 RunStats asyncBatches = runAsyncBounded(
     session, batches, 4);
 ```
 
-Hai phương án có số mutation đang chờ **xấp xỉ cùng giới hạn 32** theo cách đếm tối đa: 32 insert đơn lẻ và 4 batch × 8 rows. Tuy nhiên chúng **không hoàn toàn tương đương** về resource: kích thước request, thời gian coordinator xử lý, overhead batch và độ phân tán có thể khác. Thử thêm cùng `maxInFlight` theo **số requests** nếu muốn kiểm tra một trục khác.
+Both runs cap in-flight mutations at **approximately 32** by maximum count: 32 single inserts vs. 4 batches × 8 rows. Yet they are **not strictly equivalent** in resource usage: request sizes, coordinator processing times, batch overhead, and spread differ. You can also test equal `maxInFlight` measured by **request count** to examine another axis.
 
-## 8. Thiết kế ma trận benchmark công bằng
+## 8. Designing a Fair Benchmark Matrix
 
-Để trả lời đúng câu hỏi trong tiêu đề, đừng chỉ chạy một lần `batch sync` rồi một lần `async singles`. Sự khác biệt có thể đến từ batch, concurrency, cache hoặc việc upsert lại dữ liệu. Ma trận đề xuất:
+To properly answer the title's question, do not run just one `batch sync` and one `async singles` trial. Differences can stem from batching, concurrency, caching, or upserting over existing rows. Proposed matrix:
 
-| Mã | Phương án | Số mutations với 10.000 hàng | Số CQL requests | In-flight giới hạn |
+| Code | Strategy | Mutations per 10,000 rows | CQL Requests | In-Flight Bound |
 | --- | --- | ---: | ---: | --- |
-| **A0** | `INSERT` đồng bộ từng hàng (baseline) | 10.000 | 10.000 | 1 request |
-| **A1** | `UNLOGGED BATCH` 8 hàng, gửi đồng bộ | 10.000 | 1.250 | 1 batch |
-| **B1** | `INSERT` async đơn lẻ | 10.000 | 10.000 | 32 requests |
-| **B2** | `UNLOGGED BATCH` 8 hàng, async | 10.000 | 1.250 | 4 batches (~32 mutations) |
+| **A0** | Synchronous single-row `INSERT` (baseline) | 10,000 | 10,000 | 1 request |
+| **A1** | Sync `UNLOGGED BATCH` of 8 rows | 10,000 | 1,250 | 1 batch |
+| **B1** | Async single-row `INSERT` | 10,000 | 10,000 | 32 requests |
+| **B2** | Async `UNLOGGED BATCH` of 8 rows | 10,000 | 1,250 | 4 batches (~32 mutations) |
 
-Nếu muốn nghiên cứu sâu, lặp lại B1 tại `maxInFlight` 4/16/64 và B2 với batch size 2/4/8/16, nhưng **không thay quá nhiều tham số cùng lúc**. Dừng tăng tải khi bắt đầu tăng lỗi timeout/unavailable, áp lực node, kích thước batch hoặc latency vượt giới hạn đã chọn.
+For deeper study, repeat B1 at `maxInFlight` 4/16/64 and B2 with batch sizes 2/4/8/16, while **not changing too many parameters at once**. Stop ramping load once timeouts/unavailable errors climb, node saturation hits, or batch size/latency crosses your threshold.
 
-### 8.1. Chuẩn bị các vòng chạy
+### 8.1. Preparing Runs
 
-1. **Cụm thử nghiệm**: không benchmark trực tiếp trên dữ liệu nhạy cảm/production. Ghi lại Apache Cassandra version, Java Driver version, Spring Data/Boot version, RF, DC, node count, cấu hình server và driver.
-2. **Thống nhất điều kiện**: cùng table schema, `LOCAL_QUORUM` (hoặc CL đã chọn), payload, số rows, partition size kỳ vọng, kiểu statement, thời gian thử và client resources.
-3. **Chuẩn bị statement**: dùng một prepared `INSERT` tái sử dụng; không đưa thời gian `prepare()` vào một chiến lược mà không đưa vào chiến lược kia.
-4. **Tách dữ liệu giữa các vòng**: tạo tenant/day mới có cấu trúc tương đương cho mỗi lần chạy hoặc reset dữ liệu trong môi trường lab bằng quy trình kiểm soát. Không chạy A1 lên cùng tập key vừa được B1 ghi rồi coi cả hai là insert mới.
-5. **Warm-up**: chạy thử một lượng dữ liệu nhỏ riêng để ổn định driver/connection/VM, loại bỏ kết quả warm-up. Thực hiện nhiều vòng, đảo thứ tự các phương án để giảm lệch vì cache, GC và cluster temperature.
-6. **Đo song song**: ghi thời gian từ lúc bắt đầu submit tới khi tất cả callbacks hoàn tất, request latency histogram và metric Cassandra/node trong đúng khoảng đo.
-7. **Kiểm chứng dữ liệu**: chỉ coi là thành công nếu không có lỗi chưa xử lý và dữ liệu đúng. Với timeout, phải xem kết quả ghi có thể **chưa xác định** trước khi retry hoặc kết luận thất bại.
+1. **Test cluster:** never benchmark directly against sensitive or production data. Record Apache Cassandra version, Java Driver version, Spring Data/Boot version, RF, DC, node count, and server/driver configurations.
+2. **Consistent conditions:** identical table schema, `LOCAL_QUORUM` (or chosen CL), payload, row count, expected partition size, statement type, test duration, and client resources.
+3. **Prepared statements:** reuse a single prepared `INSERT`; never include `prepare()` time in one strategy without the other.
+4. **Isolate data per run:** generate a fresh equivalent tenant/day per run or reset lab data via a controlled procedure. Never run A1 over the same keys just written by B1 and treat both as fresh inserts.
+5. **Warm-up:** run a small separate dataset to stabilize drivers/connections/JVM and discard warm-up results. Execute multiple rounds, alternating strategy order to reduce bias from caches, GC, and cluster temperature.
+6. **Parallel measurements:** measure elapsed time from submission start until all callbacks complete, request latency histograms, and Cassandra/node metrics over the exact measurement window.
+7. **Data verification:** mark a run successful only when there are zero unhandled errors and persisted data matches. On timeouts, treat write outcomes as **indeterminate** before retrying or claiming failure.
 
-### 8.2. Công thức đo throughput
+### 8.2. Throughput Formulas
 
-Đặt `N` là số mutations đã xác nhận hợp lệ sau kiểm tra; `T` là elapsed seconds của một vòng hoàn tất:
+Let `N` be the number of mutations verified valid after inspection, and `T` be elapsed seconds of a completed run:
 
 ```text
 throughput_mutations_per_second = N / T
 
-throughput_requests_per_second  = số CQL requests / T
+throughput_requests_per_second  = CQL requests / T
 
-average_mutations_per_request  = số mutations / số CQL requests
+average_mutations_per_request   = mutations / CQL requests
 
-error_request_rate            = số requests báo lỗi / số requests đã submit
+error_request_rate              = failed requests / submitted requests
 ```
 
-Ví dụ **thuần phép tính**, chưa phải kết quả thực tế: nếu hoàn thành 10.000 mutation trong 5 giây, throughput là 2.000 mutations/s; nếu đây là batch 8 rows, số CQL requests vào khoảng 1.250, tức 250 requests/s. Đừng báo cáo 250 requests/s như 250 events/s.
+Purely **arithmetic example** (not real measured output): completing 10,000 mutations in 5 seconds yields 2,000 mutations/s; with 8-row batches, CQL requests are about 1,250, or 250 requests/s. Never report 250 requests/s as 250 events/s.
 
-**Latency phải xác định đơn vị đo:**
+**Specify the latency unit:**
 
-- Với insert đơn lẻ: latency request gần tương ứng latency một mutation khi không có queue ở ứng dụng.
-- Với batch 8 rows: latency request là độ trễ để **một batch** được xác nhận, không phải latency độc lập của từng row.
-- Với cả hai: latency nhìn từ nghiệp vụ có thể gồm thời gian chờ permit/queue, bind giá trị, request và việc đợi callback; nên đo thêm **end-to-end event latency** nếu SLO của API/ingestion là theo sự kiện.
-- Đo **p50/p95/p99**, throughput, error/timeout rate và độ lệch giữa các node. Không chỉ so sánh trung bình.
+- For single inserts: request latency closely reflects single-mutation latency when no app-side queuing occurs.
+- For 8-row batches: request latency is the time for **an entire batch** to be acknowledged, not individual row latency.
+- For both: business-perceived latency may include waiting for permits/queues, binding, the request itself, and callback handling; measure **end-to-end event latency** too if API/ingestion SLOs are per-event.
+- Capture **p50/p95/p99**, throughput, error/timeout rates, and inter-node skew. Never compare means alone.
 
-Để tính p95/p99 request chính xác, thêm `long sentAtNanos = System.nanoTime()` ngay trước `executeAsync()` và ghi `System.nanoTime() - sentAtNanos` trong callback vào timer/histogram có thread-safety. Bộ đếm lỗi hoặc log nên giữ số sample có giới hạn; không tạo một metrics label riêng cho mỗi tenant/event ID.
+To measure request p95/p99 accurately, capture `long sentAtNanos = System.nanoTime()` right before `executeAsync()` and record `System.nanoTime() - sentAtNanos` inside the callback to a thread-safe timer/histogram. Keep bounded samples for error counters/logs; never create per-tenant or per-event-ID metric labels.
 
-## 9. Kiểm tra dữ liệu sau ghi
+## 9. Verifying Data After Writing
 
-Request được Cassandra xác nhận ở consistency level đã chọn là một tín hiệu hữu ích, nhưng để đánh giá đúng bài thực hành cần kiểm tra **số hàng và giá trị** trên partition thử nghiệm. Với tập có giới hạn 10.000 events, có thể duyệt kết quả theo paging và đối chiếu `event_id` kỳ vọng:
+Cassandra acknowledging requests at the chosen consistency level is a useful signal, yet completing the practice accurately requires verifying **row counts and values** in the test partition. For a bounded 10,000-event test set, page through results and compare against expected `event_id`s:
 
 ```java
 PreparedStatement select = session.prepare(
@@ -444,58 +444,58 @@ for (com.datastax.oss.driver.api.core.cql.Row row
     observedIds.add(row.getUuid("event_id"));
 }
 
-// So sánh observedRows, observedIds với tập eventId đã ghi ở vòng test.
+// Compare observedRows and observedIds with the eventIds written in this test run.
 ```
 
-Đoạn này dùng `ResultSet` đồng bộ của Java Driver 4.x; lúc duyệt, driver có thể fetch các trang tiếp theo và chặn benchmark worker. Thực hiện **sau khi** dừng đồng hồ đo ghi, trên partition thử nghiệm đã biết kích thước. Không quét toàn keyspace để xác minh và không chạy `COUNT(*)` trên partition không giới hạn ở production. Khi cần khẳng định payload đúng, so sánh thêm giá trị `payload` cho mẫu hoặc toàn bộ tập test theo yêu cầu.
+This snippet uses Java Driver 4.x's synchronous `ResultSet`; iterating it may fetch subsequent pages and block the benchmark worker. Run this **after** stopping the write timer, on a test partition of known bounded size. Never scan the entire keyspace to verify, and never run `COUNT(*)` on unbounded production partitions. When payload integrity must be checked, compare `payload` values for a sample or the entire test set as required.
 
-Bài thử này có `PRIMARY KEY ((tenant_id, bucket_day), occurred_at, event_id)`; do đó cùng một `event_id` nhưng `occurred_at` khác vẫn có thể là **hai hàng khác nhau**. Đối chiếu tập khóa **đầy đủ** nếu dữ liệu test có nguy cơ trùng `event_id`.
+This exercise uses `PRIMARY KEY ((tenant_id, bucket_day), occurred_at, event_id)`; thus the same `event_id` with a different `occurred_at` creates **two distinct rows**. Verify the **full key** set if test data could collide on `event_id`.
 
-### 9.1. Đọc sự kiện theo nhiều partition
+### 9.1. Reading Events Across Multiple Partitions
 
-Với workload thực gồm nhiều tenant/ngày, cần đọc từng partition phù hợp, có pagination theo truy vấn, tránh `ALLOW FILTERING`. Nếu ứng dụng cần paging nối tiếp qua nhiều bucket, phải duy trì cursor cho từng luồng dữ liệu và trộn thứ tự phía service. Bài thực hành này tập trung vào **đường ghi**, nên không nên vô tình dùng cách xác minh đắt hơn workload cần đo.
+For real workloads spanning many tenants/days, read each matching partition with query-level pagination, avoiding `ALLOW FILTERING`. If the application must page continuously across buckets, maintain cursors per stream and merge order in the service layer. Because this practice focuses on the **write path**, avoid accidentally making verification heavier than the measured workload.
 
-## 10. Lỗi, timeout và retry có thể làm sai kết luận
+## 10. Errors, Timeouts, and Retries Can Skew Conclusions
 
-Hai đường ghi có semantics retry khác nhau về **đơn vị yêu cầu**. Một request async đơn lẻ lỗi chỉ báo trạng thái không chắc chắn của mutation tương ứng; một request batch lỗi có thể để lại trạng thái không chắc chắn đối với **nhiều mutations**. Với Cassandra, timeout **không chứng minh chắc chắn dữ liệu chưa được áp dụng**.
+The two write paths have different retry semantics at the **request unit** level. A failed single async request leaves only its single mutation uncertain; a failed batch request can leave **multiple mutations** in an uncertain state. In Cassandra, a timeout **never proves the data was not applied**.
 
-| Tình huống | Phải kiểm tra | Tránh làm |
+| Scenario | What to Check | What to Avoid |
 | --- | --- | --- |
-| `InvalidQueryException` hoặc mismatch kiểu CQL | Schema, partition key, kiểu `uuid/date/timestamp/text`, mapping | Tăng batch size/concurrency để “sửa” query. |
-| `WriteTimeoutException` / request timeout | Loại statement, CL, replica, request outcome, idempotency | Retry vô hạn và kết luận mọi mutation chắc chắn thất bại. |
-| `UnavailableException` | Replica khả dụng và consistency level; có đúng RF/DC không | Đổ lỗi cho batch khi cluster không đủ replica. |
-| Driver queue/pool bão hòa | In-flight, pending requests, concurrency của toàn ứng dụng | Submit async không giới hạn để “tăng throughput”. |
-| Batch size warning/failure | Kích thước bytes và số mutations trong batch; giới hạn server | Dùng batch lớn hơn để giảm số request bằng mọi giá. |
-| Hot partition/write p99 cao | Tốc độ ghi vào cùng composite key, replica metrics | Cho rằng batch một partition sẽ tự phân tán dữ liệu qua cluster. |
-| Kết quả có ít hàng hơn dự kiến | Callback errors, timeout, khóa trùng/upsert, partition đọc sai, TTL | Chỉ nhìn counter `requests completed`. |
+| `InvalidQueryException` or CQL type mismatch | Schema, partition key, `uuid/date/timestamp/text` types, mapping | Increasing batch size/concurrency to "fix" the query. |
+| `WriteTimeoutException` / request timeout | Statement type, CL, replicas, request outcome, idempotency | Retrying infinitely and assuming all mutations definitely failed. |
+| `UnavailableException` | Available replicas vs. consistency level; check RF/DC | Blaming batching when the cluster lacks replicas. |
+| Saturated driver queue/pool | In-flight count, pending requests, app-wide concurrency | Submitting unbounded async requests to "boost throughput." |
+| Batch size warning/failure | Byte size and mutation count in batch; server thresholds | Using huge batches to minimize request counts at all costs. |
+| Hot partition / high write p99 | Write rate to same composite key, replica metrics | Assuming single-partition batching distributes writes across the cluster. |
+| Fewer rows found than expected | Callback errors, timeouts, duplicate keys/upserts, wrong partition read, TTL | Looking only at `requests completed` counters. |
 
-**Idempotency cần được thiết kế:**
+**Idempotency must be designed intentionally:**
 
-- Chọn `event_id` ổn định cho cùng sự kiện và quản lý timestamp/TTL theo quy tắc rõ ràng.
-- Nếu lập lại `INSERT` cùng key, Cassandra thường upsert theo quy tắc timestamp và last-write-wins; không suy ra rằng điều đó an toàn với mọi side effect hoặc mọi kiểu update.
-- Không đánh dấu `Statement.setIdempotent(true)` theo thói quen khi nghiệp vụ sử dụng counter, TTL phụ thuộc thời điểm thực thi hoặc thao tác không có tính lặp an toàn.
-- Nếu là ghi nhiều bảng phục vụ các mẫu truy vấn khác nhau, cần cơ chế đối soát và xử lý thất bại từng phần; `UNLOGGED BATCH` một partition không bao phủ nhiều partition.
-- Với batch chứa một số điều kiện đặc biệt (LWT, counter), phải theo các quy tắc CQL riêng; không trộn chúng tùy ý vào batch demo.
+- Assign stable `event_id`s per event and manage timestamps/TTLs via clear rules.
+- Repeating an `INSERT` with the same key normally upserts by timestamp and last-write-wins; never assume that is safe for every side effect or update type.
+- Never blindly mark `Statement.setIdempotent(true)` when operations involve counters, execution-time-dependent TTLs, or non-idempotent mutations.
+- When writing to multiple tables for different query patterns, implement reconciliation and partial-failure handling; a single-partition `UNLOGGED BATCH` does not cover multiple partitions.
+- Batches involving special features (LWT, counters) obey strict CQL rules; do not mix them arbitrarily into demo batches.
 
-## 11. Quan sát ở cả ứng dụng và Cassandra
+## 11. Observing Both Application and Cassandra
 
-Trong Spring Data Cassandra, repository/`CassandraTemplate` là tầng API tiện lợi, nhưng benchmark nên nhìn xuống **CQL requests thực sự** và hoạt động replica. Tập metrics gợi ý:
+In Spring Data Cassandra, repositories/`CassandraTemplate` provide convenient APIs, yet benchmarks should inspect **actual CQL requests** and replica behavior. Suggested metrics:
 
-| Vị trí | Chỉ số | Ý nghĩa |
+| Layer | Metric | Meaning |
 | --- | --- | --- |
-| Ứng dụng | Mutations/s, CQL requests/s, p50/p95/p99, errors/timeouts | Tách tốc độ ghi hàng khỏi số request. |
-| Ứng dụng | Số in-flight, thời gian chờ permit, queue size, heap, CPU, GC | Đánh giá backpressure và áp lực của producer. |
-| Driver | Request latency, throttling/connection metrics nếu có, retries | Phát hiện giới hạn phía client, không chỉ server. |
-| Cassandra | Write latency, write timeouts, pending tasks, CPU, disk I/O, compaction | Xem replica/coordinator có quá tải hay không. |
-| Cassandra | Partition size, top hot partitions, tombstones/SSTables | Kiểm tra partition đang bị dồn tải hoặc lớn bất thường. |
+| Application | Mutations/s, CQL requests/s, p50/p95/p99, errors/timeouts | Separates row write rate from request rate. |
+| Application | In-flight count, permit wait time, queue size, heap, CPU, GC | Evaluates backpressure and producer pressure. |
+| Driver | Request latency, throttling/connection metrics if available, retries | Detects client-side bottlenecks, not just server-side ones. |
+| Cassandra | Write latency, write timeouts, pending tasks, CPU, disk I/O, compaction | Checks whether coordinators/replicas are overloaded. |
+| Cassandra | Partition size, top hot partitions, tombstones/SSTables | Detects overloaded or abnormally large partitions. |
 
-Tùy phiên bản Cassandra và quyền vận hành, có thể dùng `nodetool tablestats lab`, `nodetool tablehistograms lab events_by_tenant_day` và monitoring tương ứng; dữ liệu trong `nodetool` đôi khi là ước lượng hoặc giá trị tổng hợp. Không dùng một lệnh `nodetool` làm bằng chứng duy nhất rằng batch nhanh hơn. Với một partition test, chính việc ghi đều tập trung vào replica của partition ấy có thể trở thành nút thắt: **tối ưu ở client không thay được partition key**.
+Depending on Cassandra version and operator privileges, tools like `nodetool tablestats lab`, `nodetool tablehistograms lab events_by_tenant_day`, and cluster monitoring can help; note that `nodetool` values can be estimates or aggregates. Never treat one `nodetool` command as sole proof that batching is faster. For a single-partition test, directing all writes to that partition's replica set often becomes the bottleneck: **client-side optimization cannot fix a partition key bottleneck**.
 
-Để giảm nhiễu, so sánh cùng DC, node có phần cứng tương đương, cùng thời điểm workload gần tương đương và theo nhiều lượt. Không đưa UUID của mọi sự kiện vào nhãn metric vì cardinality quá cao.
+To reduce noise, compare within the same DC, on equivalent node hardware, under comparable background load, across multiple rounds. Never put per-event UUIDs into metric labels because of excessive cardinality.
 
-## 12. Spring Data Repository và CassandraTemplate có vai trò gì?
+## 12. What Role Do Spring Data Repository and CassandraTemplate Play?
 
-Ví dụ một repository:
+Example repository:
 
 ```java
 public interface EventRepository
@@ -503,64 +503,62 @@ public interface EventRepository
 }
 ```
 
-Trong đó `EventEntity` và `EventKey` ánh xạ đúng bảng `events_by_tenant_day`, với `tenantId` và `bucketDay` cùng thuộc partition key. `repository.save(entity)` là một thao tác ghi thuận tiện; `saveAll(entities)` **không nên mặc định được hiểu** thành một `UNLOGGED BATCH` duy nhất, cũng không có nghĩa thư viện tự giới hạn async concurrency. Cần kiểm tra đúng implementation/phiên bản và CQL được phát sinh.
+Here `EventEntity` and `EventKey` map to `events_by_tenant_day`, with both `tenantId` and `bucketDay` in the partition key. `repository.save(entity)` is a convenient write operation; `saveAll(entities)` **must not be assumed** to execute as a single `UNLOGGED BATCH`, nor does it imply the library automatically caps async concurrency. Inspect your exact implementation/version and generated CQL.
 
-`CassandraTemplate` hỗ trợ mapping, conversion và thao tác CQL theo Spring Data; thư viện có các khả năng batch/bulk tùy phiên bản nhưng không thay được việc xác định **cùng partition key**, semantics và giới hạn request. Để so sánh hai kỹ thuật ở mức driver, bài này chủ động dùng `CqlSession` và prepared statement.
+`CassandraTemplate` supports Spring Data mapping, conversion, and CQL operations; the library offers batch/bulk capabilities depending on version, yet cannot replace verifying **shared partition keys**, semantics, and request bounds. To compare both techniques at the driver level, this practice intentionally uses `CqlSession` and prepared statements.
 
-Khi ứng dụng dùng `ReactiveCassandraTemplate` hoặc `ReactiveCassandraRepository`, vẫn cần giới hạn concurrency. Ví dụ ý tưởng với Project Reactor:
+When using `ReactiveCassandraTemplate` or `ReactiveCassandraRepository`, you still need bounded concurrency. Conceptual Project Reactor example:
 
 ```java
-// Ý tưởng cho đường ghi reactive, tùy API Spring Data/version cụ thể.
+// Conceptual reactive write path, depending on your Spring Data API/version.
 Flux.fromIterable(events)
     .flatMap(event -> reactiveCassandraTemplate.insert(toEntity(event)), 32)
     .then();
 ```
 
-`toEntity(event)` là hàm ánh xạ do ứng dụng cung cấp. Pipeline trên cần được **subscribe/return** từ boundary reactive để thực thi; số `32` giới hạn các publisher đồng thời trong `flatMap`, nhưng điều này không tương đương với việc tạo `BATCH` CQL. Phải theo dõi backpressure, tài nguyên, side effects và không gọi `block()` trong event loop. Nếu không dùng Reactor hoặc reactive module, có thể dùng chương trình bounded async driver như phần trên.
+`toEntity(event)` is an application-provided mapper. The pipeline above must be **subscribed to or returned** from a reactive boundary to execute; `32` caps concurrent inner publishers in `flatMap`, which is not equivalent to building a CQL `BATCH`. Monitor backpressure, resources, and side effects, and never call `block()` on an event loop. Without Reactor or the reactive module, use the bounded async driver loop shown earlier.
 
-## 13. Khi nào nên chọn cách nào?
+## 13. When Should You Choose Which?
 
-| Tình huống | Cách tiếp cận ưu tiên để thử | Vì sao |
+| Scenario | Preferred Approach to Test | Why |
 | --- | --- | --- |
-| Ghi nhỏ, cần code đơn giản | Repository/`CassandraTemplate` thông thường | Ít moving parts, ưu tiên correctness và maintainability. |
-| Nhiều rows **cùng partition**, nhóm mutation nhỏ, muốn giảm overhead request | `UNLOGGED BATCH` nhỏ; benchmark với async | Có cơ hội giảm network/coordinator overhead nhưng vẫn có giới hạn bytes và tải trên replica. |
-| Nhiều rows ở **nhiều partition** với key được phân tán tốt | Individual async **có giới hạn** | Cho driver định tuyến theo token, tránh multi-partition batch lớn; cần backpressure. |
-| Một hot key ghi rất nhiều, replica bão hòa | Giảm tải/bucket/shard theo mẫu truy vấn, kết hợp giới hạn concurrent writes | Batch/async không tự chuyển một partition sang node khác. |
-| Cần nhóm mutation có yêu cầu nghiệp vụ về atomicity | Xem xét semantics `LOGGED BATCH`/LWT hoặc tái thiết kế nghiệp vụ | Bảo đảm cụ thể của Cassandra khác transaction isolation/rollback của SQL. |
-| Ingestion liên tục với SLO nghiêm ngặt | Pipeline được điều tiết, batch size/concurrency theo benchmark, quan sát queue và retry | Đạt throughput trong khi bảo vệ p99 và tránh vượt tài nguyên. |
+| Small writes, simple code needed | Standard Repository/`CassandraTemplate` | Fewer moving parts; prioritizes correctness and maintainability. |
+| Many rows in **the same partition**, small mutation groups, reducing request overhead | Small `UNLOGGED BATCH`; benchmark against async | May reduce network/coordinator overhead while respecting byte limits and replica load. |
+| Many rows across **many partitions** with well-distributed keys | **Bounded** individual async | Enables token-aware routing, avoids large multi-partition batches; preserves backpressure. |
+| One very hot key, saturated replicas | Shard/bucket by query pattern plus bounded concurrent writes | Neither batching nor async moves a single partition onto extra nodes. |
+| Mutation group with business atomicity needs | Evaluate `LOGGED BATCH`/LWT semantics or redesign workflow | Cassandra's specific guarantees differ from SQL transaction isolation/rollback. |
+| Continuous ingestion under strict SLOs | Throttled pipeline, benchmarked batch size/concurrency, queue and retry monitoring | Achieves throughput while protecting p99 latency and avoiding resource exhaustion. |
 
-Không có kết luận “batch luôn thắng” hoặc “async luôn thắng”. Batch nhỏ cùng partition có thể giảm số request nhưng tăng latency mỗi batch; async từng mutation có thể đạt throughput tốt ở mức concurrency phù hợp nhưng làm nóng partition hoặc tạo retry/timeout khi vượt ngưỡng. Quyết định phải dựa trên **độ trễ, số mutations/s, correctness và chi phí cluster**, trong cùng điều kiện tải.
+There is no universal conclusion that "batch always wins" or "async always wins." Small single-partition batches can reduce request counts yet increase per-batch latency; async individual mutations can achieve strong throughput at the right concurrency yet overheat a partition or trigger retries/timeouts past a threshold. Base your choice on **latency, mutations/s, correctness, and cluster cost** under matching load conditions.
 
-## 14. Bài mở rộng tự làm
+## 14. Self-Directed Extension Exercises
 
-Thực hiện lần lượt trên môi trường thử nghiệm; ghi bảng kết quả mỗi lượt:
+Run these sequentially in your test environment and record results per run:
 
-1. Giữ cố định số mutation, payload và CL. Thử B1 với `maxInFlight` 4, 16, 32, 64. Khi nào throughput bắt đầu bão hòa, p99 hoặc error rate tăng?
-2. Giữ số mutation, so sánh A1/B2 với batch size 2, 4, 8, 16. Kích thước batch theo bytes và write latency trên Cassandra thay đổi ra sao?
-3. Giữ số mutation nhưng chia dữ liệu qua 100 partition. Chỉ batch **nội bộ từng partition**. Phương án nào tận dụng phân bố token tốt hơn?
-4. Thử tải hot partition lớn hơn nhưng dừng nếu cluster báo saturation. Batch size/concurrency có cứu được hot partition không?
-5. Lặp bài đo với payload lớn hơn, cùng CL và RF. Có batch size nào từng ổn với payload nhỏ giờ trở thành vấn đề?
-6. Mô phỏng một số request timeout trong môi trường test; quan sát liệu tất cả mutations có chắc chắn vắng mặt không, và xác định cách kiểm tra trước khi retry.
-7. Viết báo cáo nêu rõ giả thuyết, thông số cluster, phương pháp, biểu đồ throughput/p99, số lỗi, kiểm chứng dữ liệu, kết luận và giới hạn phép đo.
+1. Keep mutation count, payload, and CL fixed. Run B1 with `maxInFlight` at 4, 16, 32, and 64. Where does throughput saturate, and when do p99 or error rates rise?
+2. Keep mutation count fixed and compare A1/B2 with batch sizes 2, 4, 8, and 16. How do batch byte size and Cassandra write latency shift?
+3. Keep total mutations fixed, but spread data across 100 partitions. Batch **only within each partition**. Which approach better utilizes token distribution?
+4. Increase load on a hot partition, stopping if the cluster signals saturation. Does tweaking batch size or concurrency rescue a hot partition?
+5. Repeat measurements with a larger payload at the same CL and RF. Does a batch size that worked for small payloads become problematic?
+6. Simulate several request timeouts in a test environment; observe whether all mutations are guaranteed absent, and define how to verify before retrying.
+7. Write a report stating hypotheses, cluster specs, methodology, throughput/p99 charts, error counts, data verification, conclusions, and measurement limitations.
 
-### Mẫu bảng để điền kết quả thật
+### Template Table for Recording Real Results
 
-| Run | Kích thước batch | maxInFlight | Mutations/s | CQL requests/s | p95/p99 mỗi request | Errors/timeouts | Dữ liệu hợp lệ |
+| Run | Batch size | maxInFlight | Mutations/s | CQL requests/s | Per-request p95/p99 | Errors/timeouts | Data verified |
 | --- | ---: | ---: | ---: | ---: | --- | ---: | --- |
-| A0 | 1 | 1 | _(đo)_ | _(đo)_ | _(đo)_ | _(đo)_ | _(kiểm)_ |
-| A1 | 8 | 1 | _(đo)_ | _(đo)_ | _(đo)_ | _(đo)_ | _(kiểm)_ |
-| B1 | 1 | 32 | _(đo)_ | _(đo)_ | _(đo)_ | _(đo)_ | _(kiểm)_ |
-| B2 | 8 | 4 | _(đo)_ | _(đo)_ | _(đo)_ | _(đo)_ | _(kiểm)_ |
+| A0 | 1 | 1 | _(measured)_ | _(measured)_ | _(measured)_ | _(measured)_ | _(checked)_ |
+| A1 | 8 | 1 | _(measured)_ | _(measured)_ | _(measured)_ | _(measured)_ | _(checked)_ |
+| B1 | 1 | 32 | _(measured)_ | _(measured)_ | _(measured)_ | _(measured)_ | _(checked)_ |
+| B2 | 8 | 4 | _(measured)_ | _(measured)_ | _(measured)_ | _(measured)_ | _(checked)_ |
 
-Khi báo cáo, ghi rõ p95/p99 là **latency của CQL request** hay **latency nhìn từ mỗi sự kiện**. Nếu không thống nhất định nghĩa, so sánh giữa B1 và B2 dễ sai dù các số liệu trông có vẻ thuyết phục.
+In your report, state explicitly whether p95/p99 refers to **CQL request latency** or **per-event latency**. Without consistent definitions, comparing B1 and B2 easily misleads even when numbers look convincing.
 
-## Ghi nhớ
+## Takeaways
 
-- `UNLOGGED BATCH` nhỏ trong **một partition** có thể giảm số CQL requests, nhưng không tự bảo đảm tăng throughput hay phân tán hot key; batch lớn/multi-partition là rủi ro về hiệu năng.
-- Ghi async cần **giới hạn in-flight** và xử lý đủ các nhánh success, failure, timeout. Chỉ submit bằng `executeAsync()` không có nghĩa hệ thống đã có backpressure.
-- Dùng **cùng schema, dữ liệu tương đương, replication, consistency, môi trường và giới hạn tài nguyên**; chạy nhiều lượt rồi đo mutations/s, request latency, p99, errors và cluster load.
-- Tách ảnh hưởng batch khỏi concurrency bằng cách thêm biến thể **async batch có giới hạn**; không lấy kết quả batch sync so trực tiếp với async singles để kết luận chỉ về batch.
-- Kiểm tra dữ liệu sau ghi và semantics khi timeout/upsert/retry; một request báo lỗi **không luôn** đồng nghĩa mọi mutation chưa được ghi.
-- Spring Data Cassandra cung cấp entity mapping, repository và `CassandraTemplate`; hiệu năng thực tế vẫn bị chi phối bởi **partition key, consistency, paging, kích thước dữ liệu và phân bố tải**.
-
-
+- Small `UNLOGGED BATCH`es within **one partition** can reduce CQL request counts, but do not automatically boost throughput or spread out a hot key; large or multi-partition batches carry performance risks.
+- Async writes require **bounding in-flight work** and handling success, failure, and timeout paths. Simply calling `executeAsync()` does not give the system backpressure.
+- Hold **schema, equivalent data, replication, consistency, environment, and resource bounds** constant; run multiple trials and measure mutations/s, request latency, p99, errors, and cluster load.
+- Isolate batching effects from concurrency effects by including a **bounded async batch** variant; never compare synchronous batches directly against async singles to draw conclusions solely about batching.
+- Verify persisted data after writes and understand timeout/upsert/retry semantics; a failed request **does not always** mean every mutation went unapplied.
+- Spring Data Cassandra provides entity mapping, repositories, and `CassandraTemplate`; real-world performance remains governed by **partition keys, consistency, paging, data size, and load distribution**.

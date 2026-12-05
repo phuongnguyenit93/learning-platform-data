@@ -1,48 +1,48 @@
-# Giới hạn lưu kết quả khi mô hình lỗi hoặc không có nội dung
+# Limiting Persisted Results When the Model Errors or Returns Empty Content
 
-> **Chương:** MessageChatMemoryAdvisor  
+> **Chapter:** MessageChatMemoryAdvisor  
 > **Module:** SPRING_AI_MEMORY_ADVISORS  
-> **Phạm vi:** Quản lý ngữ cảnh bằng `ChatMemory`, `ChatMemoryRepository` và các Advisor gắn với `ChatClient`; chú trọng cửa sổ message, quyền riêng tư, chi phí, bộ nhớ ngữ nghĩa `VectorStore` và tính nhất quán.  
-> **Nhánh API thực hành:** Spring AI **2.0.x** với Java 17+. Spring AI 2.1.x đã đánh dấu các API chat memory truyền thống là deprecated; xem cuối bài.
+> **Scope:** Context management with `ChatMemory`, `ChatMemoryRepository`, and Advisors attached to `ChatClient`; emphasis on message windows, privacy, cost, `VectorStore` semantic memory, and consistency.  
+> **Hands-on API branch:** Spring AI **2.0.x** with Java 17+. Spring AI 2.1.x marked legacy chat memory APIs as deprecated; see the end of this lesson.
 
-## 1. Một câu hỏi không nhất thiết có câu trả lời
+## 1. A Question Does Not Always Have an Answer
 
-Trong trường hợp bình thường, một lượt hội thoại được lưu thành hai thông điệp có vai trò rõ ràng:
+In the normal case, a conversation turn is saved as two messages with clear roles:
 
 ```text
-USER:      "MessageChatMemoryAdvisor dùng để làm gì?"
-ASSISTANT: "Nó nạp và cập nhật lịch sử hội thoại."
+USER:      "What is MessageChatMemoryAdvisor used for?"
+ASSISTANT: "It loads and updates conversation history."
 ```
 
-Nhưng một yêu cầu tới mô hình có thể **timeout**, bị giới hạn tốc độ, trả HTTP 500, bị lọc bởi chính sách, ngắt luồng streaming hoặc trả về kết quả không có nội dung hữu ích. Nếu cứ coi mỗi lần gọi `ChatClient` là một lượt hoàn thành, kho memory có thể chứa **USER không có ASSISTANT tương ứng**, hoặc có `AssistantMessage` với text trống.
+Yet a model request can **time out**, hit rate limits, return HTTP 500, get policy-filtered, drop mid-stream, or return a result with no useful content. If every `ChatClient` call is treated as a completed turn, the memory store can end up with a **USER lacking a corresponding ASSISTANT**, or an `AssistantMessage` with blank text.
 
-Hậu quả có thể là:
+Consequences can include:
 
-- Lượt tiếp theo nhìn thấy câu hỏi chưa được trả lời và mô hình hiểu nhầm trạng thái của cuộc hội thoại.
-- `MessageWindowChatMemory` mất chỗ cho một câu hỏi thất bại, làm rơi những lượt cũ.
-- Một số model provider từ chối message có cấu trúc không hợp lệ hoặc nội dung rỗng.
-- Việc retry lặp lại cùng câu hỏi làm memory dài hơn, tăng token và chi phí.
-- Ứng dụng báo thành công cho người dùng dù dữ liệu chưa lưu được hoặc câu trả lời không có nội dung.
+- The next turn sees an unanswered question and the model misreads the conversation state.
+- `MessageWindowChatMemory` loses slots to a failed question, evicting older turns.
+- Some model providers reject messages with invalid structure or blank content.
+- Retries repeating the same question lengthen memory, increasing tokens and cost.
+- The application reports success to the user even though persistence failed or the answer was empty.
 
-**Mục tiêu của bài:** xác định chính xác `MessageChatMemoryAdvisor` đã lưu gì tại từng bước; chọn chính sách ghi memory phù hợp, kiểm tra lỗi và response rỗng; đồng thời kiểm soát retry, streaming, quyền riêng tư và đồng thời ghi.
+**Lesson objective:** determine precisely what `MessageChatMemoryAdvisor` saves at each step; choose an appropriate memory-writing policy, check for errors and empty responses; and control retries, streaming, privacy, and concurrent writes.
 
-## 2. Vòng đời của MessageChatMemoryAdvisor trong Spring AI 2.0.x
+## 2. Lifecycle of MessageChatMemoryAdvisor in Spring AI 2.0.x
 
-`MessageChatMemoryAdvisor` lấy conversation ID qua tham số `ChatMemory.CONVERSATION_ID` của Advisor context. Không có ID mặc định:
+`MessageChatMemoryAdvisor` retrieves the conversation ID from the Advisor context parameter `ChatMemory.CONVERSATION_ID`. There is no default ID:
 
 ```java
 String answer = chatClient.prompt()
-        .user("Lần trước tôi học chủ đề gì?")
+        .user("Which topic did I study last time?")
         .advisors(a -> a.param(
                 ChatMemory.CONVERSATION_ID, conversationId))
         .call()
         .content();
 ```
 
-Hai phần của Advisor cần phân biệt:
+Two parts of the Advisor must be distinguished:
 
-1. **`before()`:** đọc memory của conversation, ghép với prompt, rồi **ghi USER hiện tại vào `ChatMemory` trước khi gọi model**.
-2. **`after()`:** khi chuỗi Advisor trả về `ChatClientResponse` bình thường, lấy các output từ `ChatResponse.getResults()` và đưa vào `ChatMemory`.
+1. **`before()`:** reads the conversation's memory, merges it into the prompt, and **writes the current USER to `ChatMemory` before calling the model**.
+2. **`after()`:** when the Advisor chain returns a `ChatClientResponse` normally, extracts outputs from `ChatResponse.getResults()` and adds them to `ChatMemory`.
 
 ```mermaid
 sequenceDiagram
@@ -52,25 +52,25 @@ sequenceDiagram
     participant Model as ChatModel
     Service->>Advisor: Request + conversationId
     Advisor->>Memory: get(conversationId)
-    Memory-->>Advisor: message window hiện tại
+    Memory-->>Advisor: current message window
     Advisor->>Memory: add(USER)
-    Advisor->>Model: Prompt gồm history + USER
-    alt Model trả response
+    Advisor->>Model: Prompt with history + USER
+    alt Model returns response
         Model-->>Advisor: ChatResponse
         Advisor->>Memory: add(ASSISTANT outputs)
         Advisor-->>Service: ChatClientResponse
-    else Model ném exception
+    else Model throws exception
         Model--xAdvisor: Exception
         Advisor--xService: Propagate error
-        Note over Memory: USER có thể đã được ghi
+        Note over Memory: USER may already be saved
     end
 ```
 
-**Điểm mấu chốt:** lưu USER và lưu ASSISTANT **không phải một transaction nghiệp vụ duy nhất**. Lỗi ở bước model xảy ra *sau khi* `before()` đã ghi USER, nên không được mặc định memory tự rollback.
+**Core point:** saving USER and saving ASSISTANT **do not form a single business transaction**. Model-step failures occur *after* `before()` has already written USER, so never assume memory rolls back automatically.
 
-### 2.1. Pseudocode của hai bước
+### 2.1. Pseudocode of Both Steps
 
-Đây là **mô tả giản lược của luồng xử lý**, không phải mã nguồn nguyên vẹn hay một API để sao chép:
+This is a **simplified description of the processing flow**, not verbatim source code or an API to copy:
 
 ```java
 // before()
@@ -78,7 +78,7 @@ String id = getConversationId(request.context());
 List<Message> old = chatMemory.get(id);
 ChatClientRequest enriched = mergePromptWithHistory(request, old);
 Message user = enriched.prompt().getLastUserOrToolResponseMessage();
-chatMemory.add(id, user); // Trước model
+chatMemory.add(id, user); // Before model
 return enriched;
 
 // after()
@@ -92,49 +92,49 @@ chatMemory.add(getConversationId(response.context()), assistantOutputs);
 return response;
 ```
 
-Với `MessageWindowChatMemory`, `add(id, List.of())` không thêm một assistant mới nhưng vẫn có thể đọc và lưu lại snapshot. **Khác biệt quan trọng:** nếu một generation thực sự chứa `AssistantMessage("")`, Advisor có thể đưa chính message rỗng đó vào memory vì đoạn `after()` không có bộ lọc `getText().isBlank()`.
+With `MessageWindowChatMemory`, `add(id, List.of())` adds no new assistant message, yet may still read and re-save the snapshot. **Important distinction:** if a generation actually contains `AssistantMessage("")`, the Advisor can insert that empty message into memory because `after()` has no `getText().isBlank()` filter.
 
-## 3. Bảng hành vi: model lỗi, thiếu response và text rỗng
+## 3. Behavior Table: Model Errors, Missing Responses, and Blank Text
 
-Giả sử conversation ID hợp lệ và `before()` đã ghi USER thành công:
+Assume the conversation ID is valid and `before()` successfully wrote USER:
 
-| Trường hợp | `after()` có chạy? | Trạng thái có thể còn trong memory | Chính sách cần xem xét |
+| Case | Does `after()` Run? | Possible State Left in Memory | Policy to Consider |
 | --- | --- | --- | --- |
-| Model trả assistant text hợp lệ | Có | USER và ASSISTANT | Công nhận lượt thành công |
-| Model ném exception trong `ChatModel.call` | Thường không | USER chưa có assistant | Đánh dấu `FAILED`, cân nhắc retry |
-| HTTP 429, 5xx hoặc timeout thành exception | Thường không | USER chưa có assistant | Backoff, idempotency, giới hạn chi phí |
-| Wrapper `ChatClientResponse` có `chatResponse() == null` | Có nếu chain trả wrapper bình thường | Thêm danh sách output rỗng | Đánh dấu `NO_RESPONSE` |
-| `ChatResponse.getResults()` rỗng | Có nếu chain trả response | Không có assistant mới | Không báo “đã trả lời” |
-| `AssistantMessage` tồn tại nhưng `getText()` trống | Có nếu không lỗi khác | **Có thể lưu assistant rỗng** | Kiểm tra theo loại payload |
-| Nhiều generations, một output rỗng | Có | Có thể lưu nhiều output, gồm cả output rỗng | Kiểm soát candidate được chấp nhận |
-| Assistant là tool call hoặc media không có text | Phụ thuộc tool flow | Payload có thể có ý nghĩa dù text rỗng | Đừng gạt bỏ tất cả theo text |
-| Stream bị lỗi hoặc client hủy | Không được giả định có `after()` hoàn chỉnh | USER có thể đã lưu, ASSISTANT tùy diễn tiến luồng | Kiểm tra cancel/error/complete |
-| Thiếu conversation ID ngay đầu `before()` | Không | Thông thường chưa thêm USER | Truyền ID trong từng request |
+| Model returns valid assistant text | Yes | USER and ASSISTANT | Recognize turn as successful |
+| Model throws exception in `ChatModel.call` | Typically no | USER without assistant | Mark `FAILED`, consider retry |
+| HTTP 429, 5xx, or timeout throwing exception | Typically no | USER without assistant | Backoff, idempotency, cost caps |
+| `ChatClientResponse` wrapper has `chatResponse() == null` | Yes if chain returns wrapper normally | Appends empty output list | Mark `NO_RESPONSE` |
+| `ChatResponse.getResults()` is empty | Yes if chain returns response | No new assistant | Do not report “answered” |
+| `AssistantMessage` exists but `getText()` is blank | Yes if no other error | **May persist blank assistant** | Validate by payload type |
+| Multiple generations, one blank output | Yes | May persist multiple outputs, including blank | Govern accepted candidates |
+| Assistant is a tool call or non-text media | Depends on tool flow | Payload may be meaningful despite blank text | Do not discard solely by text |
+| Stream errors or client cancels | Do not assume a complete `after()` | USER may be saved, ASSISTANT depends on stream progress | Track cancel/error/complete |
+| Missing conversation ID at start of `before()` | No | Normally USER not added yet | Pass ID on every request |
 
-Ba trường hợp sau **không đồng nhất**:
+These three cases are **not identical**:
 
-- **Không có `ChatResponse`**: hoàn toàn chưa có kết quả chat từ chain.
-- **Có response nhưng `getResults()` rỗng**: không có generation để chuyển thành assistant.
-- **Có generation nhưng assistant text rỗng**: đối tượng `AssistantMessage` vẫn tồn tại và có thể đã được lưu.
+- **No `ChatResponse`**: no chat result returned by the chain at all.
+- **Response present but `getResults()` empty**: no generation to convert into an assistant message.
+- **Generation present but assistant text blank**: the `AssistantMessage` object still exists and may have been persisted.
 
-Do vậy, `.call().content()` trả `null` hoặc chuỗi rỗng **không chứng minh** trong repository không có assistant message. Muốn biết chính xác, kiểm tra `ChatResponse` và nội dung thực tế trong `ChatMemoryRepository`.
+Therefore, `.call().content()` returning `null` or an empty string **does not prove** the repository lacks an assistant message. To know for sure, inspect `ChatResponse` and the actual contents of `ChatMemoryRepository`.
 
-## 4. Lỗi có thể xảy ra trước hoặc sau khi model chạy
+## 4. Failures Can Occur Before or After the Model Runs
 
-| Vị trí lỗi | Ví dụ | Trạng thái có thể xảy ra |
+| Failure Point | Example | Possible Resulting State |
 | --- | --- | --- |
-| `getConversationId` | Tham số thiếu/null | Từ chối trước khi lưu USER |
-| `chatMemory.get` | DB/Redis không sẵn sàng | Chưa ghi USER; model chưa gọi |
-| `chatMemory.add(id, USER)` | Repository ghi lỗi | Model có thể chưa gọi; không chắc DB đã commit nếu lỗi mạng |
-| `ChatModel.call` | Timeout, lỗi provider | USER đã ghi nếu `before` hoàn tất |
-| `chatMemory.add(id, ASSISTANT)` | Repository lỗi ở `after` | Model đã tạo response, nhưng lưu câu trả lời không thành công |
-| HTTP connection đến client bị cắt | Response gửi ra chậm, mạng mất | Model và memory có thể đã hoàn tất dù phía client thấy lỗi |
+| `getConversationId` | Missing/null parameter | Rejected before saving USER |
+| `chatMemory.get` | DB/Redis unavailable | USER not written; model not called |
+| `chatMemory.add(id, USER)` | Repository write failure | Model likely not called; DB commit uncertain on network error |
+| `ChatModel.call` | Timeout, provider error | USER already written if `before` completed |
+| `chatMemory.add(id, ASSISTANT)` | Repository fails in `after` | Model generated response, yet saving answer failed |
+| HTTP connection to client drops | Slow response delivery, network loss | Model and memory may have completed even though client saw an error |
 
-**Lỗi ở HTTP client không đồng nghĩa model chưa chạy**, vì lỗi có thể đến *sau* khi nhà cung cấp đã xử lý và tính phí. Nếu retry, phải có khóa idempotency của lượt riêng với conversation ID.
+**An error at the HTTP client does not mean the model did not run**, because the failure can happen *after* the provider processed and billed the request. When retrying, use a per-turn idempotency key separate from the conversation ID.
 
-## 5. ChatClient với Advisor mặc định: điều gì được bảo đảm?
+## 5. ChatClient with Default Advisor: What Is Guaranteed?
 
-Một cấu hình Spring Boot điển hình:
+A typical Spring Boot configuration:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -165,47 +165,47 @@ class MemoryAdvisorConfiguration {
 }
 ```
 
-Với client này, bạn có thể kiểm tra text trước khi đưa tới UI:
+With this client, you can validate text before sending it to the UI:
 
 ```java
 try {
     String text = chatClient.prompt()
-            .user("Hãy giải thích Memory Advisor.")
+            .user("Please explain Memory Advisor.")
             .advisors(a -> a.param(
                     ChatMemory.CONVERSATION_ID, conversationId))
             .call()
             .content();
 
     if (text == null || text.isBlank()) {
-        // Phản hồi không đủ văn bản để hiển thị như câu trả lời.
-        // KHÔNG có nghĩa là memory chưa ghi USER/ASSISTANT.
-        System.out.println("Không có câu trả lời văn bản.");
+        // Response lacks sufficient text to display as an answer.
+        // Does NOT mean memory skipped writing USER/ASSISTANT.
+        System.out.println("No text answer available.");
     }
 }
 catch (RuntimeException error) {
-    // Không log prompt hoặc dữ liệu cá nhân khi ghi nhận lỗi.
-    System.out.println("Yêu cầu chưa hoàn tất.");
+    // Do not log prompts or personal data when recording errors.
+    System.out.println("Request did not complete.");
 }
 ```
 
-Việc kiểm tra `text.isBlank()` **sau `.call().content()` không chặn** thao tác lưu mà Advisor đã thực hiện. Do đó giải pháp này phù hợp để **kiểm soát kết quả hiển thị**, không phải chính sách “chỉ commit sau khi có câu trả lời hợp lệ”.
+Checking `text.isBlank()` **after `.call().content()` does not prevent** writes the Advisor already performed. Thus this pattern suits **controlling UI display**, not enforcing a “commit only after a valid answer” policy.
 
-## 6. Chọn chính sách ghi memory trước khi viết xử lý lỗi
+## 6. Choose a Memory-Writing Policy Before Writing Error Handling
 
-| Chính sách | Khi mô hình lỗi | Điểm mạnh | Giới hạn |
+| Policy | When the Model Errors | Strengths | Limitations |
 | --- | --- | --- | --- |
-| **Giữ USER đã gửi** | USER có thể nằm trong active memory | Trợ lý biết người dùng từng hỏi gì | Có thể thiếu assistant và gây eviction sớm |
-| **Chỉ commit lượt hoàn tất** | Không thêm USER/ASSISTANT mới | Memory giữ các lượt thành công | Cần tự quản lý luồng ghi và concurrency |
-| **Lưu trạng thái lượt riêng** | Event `FAILED` hoặc `EMPTY` trong kho audit | Theo dõi retry và giải thích lỗi cho UI | Không phải prompt memory; cần retention/phân quyền |
-| **Trả lỗi nghiệp vụ không lưu thành lời assistant** | UI hiển thị mã lỗi và nút thử lại | Không khiến mô hình hiểu lỗi hạ tầng là câu trả lời | Phải quyết định có giữ USER trong memory không |
+| **Keep sent USER** | USER may remain in active memory | Assistant knows what the user tried asking | May lack assistant reply and cause early eviction |
+| **Commit completed turns only** | Neither USER nor ASSISTANT added | Memory retains successful turns | Must manage write flow and concurrency manually |
+| **Store turn status separately** | `FAILED` or `EMPTY` event in audit store | Tracks retries and explains errors to UI | Not prompt memory; requires retention/authorization |
+| **Return business error without saving as assistant speech** | UI shows error code and retry button | Prevents model from treating infra errors as replies | Must decide whether to keep USER in memory |
 
-Nên tách **active memory** khỏi **full chat history/event log**. Event log có thể chứa `requestId`, trạng thái `PENDING / SUCCEEDED / FAILED / EMPTY / CANCELLED` và thời điểm xử lý theo chính sách, còn `ChatMemory` chỉ chứa message được phép dùng làm ngữ cảnh.
+Separate **active memory** from **full chat history/event log**. The event log can store `requestId`, statuses `PENDING / SUCCEEDED / FAILED / EMPTY / CANCELLED`, and timestamps per policy, while `ChatMemory` holds only messages approved for context.
 
-Không lưu lỗi dạng “HTTP 503” thành `AssistantMessage` như thể đó là phát ngôn của model. Cũng không xóa toàn bộ history chỉ vì một request lỗi.
+Never save errors like “HTTP 503” as an `AssistantMessage` as if the model said it. And never wipe the entire history just because a single request failed.
 
-## 7. Ví dụ: chỉ commit cặp USER/ASSISTANT khi đã có văn bản hợp lệ
+## 7. Example: Commit the USER/ASSISTANT Pair Only After Valid Text Arrives
 
-Đối với **chat text-only không gọi tool**, nếu yêu cầu nghiệp vụ là không thêm lượt thất bại vào memory, có thể gọi `ChatModel` trực tiếp rồi tự lưu hai message **sau khi** response vượt kiểm tra. **Không gắn `MessageChatMemoryAdvisor` vào luồng này**, vì Advisor sẽ ghi USER trước model.
+For **text-only chat without tool calls**, if business requirements forbid adding failed turns to memory, you can call `ChatModel` directly and manually save both messages **after** the response passes validation. **Do not attach `MessageChatMemoryAdvisor` to this flow**, because the Advisor would write USER before the model runs.
 
 ```java
 package com.example.memory;
@@ -244,13 +244,13 @@ public final class SuccessfulTurnService {
         UserMessage user = new UserMessage(question);
         prompt.add(user);
 
-        // Exception từ model -> không gọi memory.add trong method này.
+        // Exception from model -> memory.add is not called in this method.
         ChatResponse response = chatModel.call(new Prompt(prompt));
         Generation first = response == null ? null : response.getResult();
         AssistantMessage assistant =
                 first == null ? null : first.getOutput();
 
-        // Chỉ chấp nhận đúng một câu trả lời TEXT không có tool/media.
+        // Accept only a single TEXT answer with no tool calls or media.
         if (assistant == null
                 || assistant.getText() == null
                 || assistant.getText().isBlank()
@@ -266,19 +266,19 @@ public final class SuccessfulTurnService {
 }
 ```
 
-**Giới hạn của ví dụ:**
+**Limitations of this example:**
 
-1. Nếu model ném exception hoặc trả kết quả thiếu text hợp lệ, method chưa gọi `memory.add` cho lượt mới.
-2. Hai message được gửi trong **một lời gọi logic** `memory.add(id, List.of(user, assistant))`, tránh mẫu ghi USER trước, rồi ghi ASSISTANT sau.
-3. Điều này **chưa** tạo transaction nguyên tử giữa nhiều request. `MessageWindowChatMemory` vẫn phải đọc–ghép–cắt–lưu; hai request đồng thời cùng ID có thể lost update.
-4. Đoạn code chỉ dành cho câu trả lời **text-only**; nó cố ý từ chối output có tool calls hoặc media vì những loại đó cần workflow/repository hỗ trợ payload cấu trúc.
-5. Khi chuyển từ `ChatClient` sang `ChatModel` trực tiếp, bạn không còn tự động có tất cả Advisor, tool loop, RAG, prompt options hoặc cơ chế streaming của client; muốn dùng chúng, phải xây lại một pipeline phù hợp.
+1. If the model throws an exception or returns a response lacking valid text, the method never calls `memory.add` for the new turn.
+2. Both messages are passed in **one logical call** `memory.add(id, List.of(user, assistant))`, avoiding the pattern of writing USER first and ASSISTANT later.
+3. This does **not** create an atomic transaction across concurrent requests. `MessageWindowChatMemory` still performs read–merge–trim–save; two concurrent requests for the same ID can suffer lost updates.
+4. This code handles **text-only** answers; it intentionally rejects outputs with tool calls or media because those require workflows/repositories supporting structured payloads.
+5. Moving from `ChatClient` to `ChatModel` directly loses automatic client Advisors, tool loops, RAG, prompt options, and streaming; to use them, you must rebuild an appropriate pipeline.
 
-Ở ứng dụng thật, trước `memory.get` cần kiểm tra conversation ID thuộc tenant/user đã xác thực. Cấu hình `maxMessages` phải đủ giữ các lượt quan trọng, nhưng cũng cần giám sát token và chi phí theo provider.
+In production apps, verify the conversation ID belongs to the authenticated tenant/user before `memory.get`. Configure `maxMessages` large enough to keep essential turns while monitoring provider token usage and costs.
 
-### Vì sao không rollback bằng clear()?
+### Why Shouldn't You Roll Back with clear()?
 
-Đoạn sau **sai**:
+The following code is **wrong**:
 
 ```java
 try {
@@ -288,18 +288,18 @@ try {
             .call().content();
 }
 catch (RuntimeException ex) {
-    memory.clear(conversationId);  // SAI: xóa tất cả lượt cũ!
+    memory.clear(conversationId);  // WRONG: wipes all previous turns!
 }
 ```
 
-`clear(id)` xóa memory cả conversation, không phải một lượt. Hơn nữa, `before()` thêm USER có thể khiến `MessageWindowChatMemory` đã eviction các lượt cũ; việc xóa một USER cuối **không khôi phục** lịch sử cũ. Nếu nghiệp vụ cần rollback chính xác, phải có event version, transaction/locking và cơ chế khôi phục có kiểm soát. Không ghi lại một snapshot cũ lên repository nếu request khác có thể đã thêm dữ liệu mới.
+`clear(id)` deletes memory for the entire conversation, not a single turn. Moreover, `before()` adding USER may already have triggered `MessageWindowChatMemory` to evict older turns; deleting the trailing USER **does not restore** evicted history. If business logic requires exact rollback, you need event versioning, transactions/locking, and controlled restoration. Never overwrite the repository with an old snapshot if another request could have written newer data.
 
-## 8. Dữ liệu rỗng: hãy kiểm tra theo kiểu, không chỉ getText()
+## 8. Empty Data: Inspect by Type, Not Just getText()
 
-Một `ChatResponse` có thể thiếu generation, còn `AssistantMessage` có thể có text rỗng nhưng chứa tool calls hoặc media. Ví dụ chỉ xét phần văn bản:
+A `ChatResponse` can lack generations, and an `AssistantMessage` can have blank text yet contain tool calls or media. Example inspecting text-level conditions:
 
 ```java
-// Giả sử chatModel và prompt đã được tạo trong ứng dụng/test.
+// Assumes chatModel and prompt were created in the app/test.
 ChatResponse response = chatModel.call(prompt);
 
 boolean missingResponse = response == null;
@@ -313,47 +313,47 @@ boolean blankFirstOutput = response != null
             || response.getResult().getOutput().getText().isBlank());
 ```
 
-| Output | Có thể có ý nghĩa không? | Hành động |
+| Output | Could It Be Meaningful? | Action |
 | --- | --- | --- |
-| `AssistantMessage("Xin chào")` | Có | Xem là text response ứng viên hợp lệ |
-| `AssistantMessage("")` không có payload khác | Thường không | Không coi là lượt đã trả lời |
-| Assistant text trống nhưng có `toolCalls` | Có, là bước gọi tool | Chờ tool result/câu trả lời cuối, không lưu như text answer |
-| Response audio/image không có text | Có thể | Dùng schema hỗ trợ media, không lọc mù quáng |
-| Response có finish reason bị lọc | Không phải phản hồi thành công | Xử lý theo chính sách provider và ứng dụng |
-| Nhiều generations | Có thể | Định nghĩa rõ candidate nào được UI và memory công nhận |
+| `AssistantMessage("Hello")` | Yes | Treat as a valid candidate text response |
+| `AssistantMessage("")` with no other payload | Typically no | Do not treat as an answered turn |
+| Blank assistant text but has `toolCalls` | Yes, it is a tool-calling step | Wait for tool result/final answer; do not save as text answer |
+| Audio/image response without text | Possibly | Use a media-aware schema; do not filter blindly |
+| Response with content-filtered finish reason | Not a successful reply | Handle per provider and application policy |
+| Multiple generations | Possibly | Define clearly which candidate the UI and memory accept |
 
-`MessageChatMemoryAdvisor.after()` chuyển **các generation trong `getResults()`** thành message, không nhất thiết chỉ lưu candidate được `.content()` hiển thị. Khi provider trả nhiều results, cần test riêng cho trường hợp một output rỗng, một output có text. Một số repository truyền thống lọc tool messages; việc loại bỏ tool payload có thể biến lịch sử sau đó thành không hợp lệ.
+`MessageChatMemoryAdvisor.after()` converts **the generations in `getResults()`** into messages, not necessarily only the single candidate displayed by `.content()`. When a provider returns multiple results, test specifically for one blank output alongside one text output. Some traditional repositories filter out tool messages; stripping tool payloads can leave subsequent history invalid.
 
-## 9. Streaming: hoàn tất, lỗi, hủy và các chunk chưa hoàn chỉnh
+## 9. Streaming: Completion, Errors, Cancellation, and Incomplete Chunks
 
-Khi dùng `chatClient.prompt().stream()`, Advisor thực hiện `before()` trong đường reactive rồi chuyển luồng kết quả qua `ChatClientMessageAggregator` để tạo response tổng hợp và gọi `after()`. Cần phân biệt:
+When using `chatClient.prompt().stream()`, the Advisor runs `before()` on the reactive path and passes the result stream through `ChatClientMessageAggregator` to build an aggregated response and call `after()`. Distinguish:
 
-- **Subscribe:** luồng bắt đầu xử lý; USER có thể được thêm vào memory trước khi phát token đầu tiên.
-- **Complete:** dữ liệu đã hoàn tất bình thường; aggregator có thể tổng hợp và truyền cho `after()`.
-- **Error:** luồng bị ngắt do exception; không mặc định đã có response hoàn chỉnh cho `after()`.
-- **Cancel:** phía client/người dùng hủy subscription; không mặc định assistant được lưu hoàn chỉnh.
-- **Partial response:** một số chunk có text không có nghĩa final answer đã hợp lệ hay đã được ghi vào repository.
+- **Subscribe:** stream begins processing; USER may be added to memory before the first token arrives.
+- **Complete:** stream completes normally; the aggregator can combine chunks and invoke `after()`.
+- **Error:** stream terminates with an exception; do not assume a complete response reached `after()`.
+- **Cancel:** client/user cancels the subscription; do not assume the assistant message was saved completely.
+- **Partial response:** receiving some text chunks does not mean a valid final answer exists or was written to the repository.
 
 ```mermaid
 flowchart TD
-    START["Subscribe stream"] --> BEFORE["Advisor.before()<br/>ghi USER"]
-    BEFORE --> DECIDE{"Tín hiệu kết thúc?"}
-    DECIDE -->|Complete| AGG["Aggregator<br/>response tổng hợp nếu có"]
-    AGG --> AFTER["Advisor.after()<br/>có thể lưu ASSISTANT"]
-    DECIDE -->|Error| FAILED["Ghi nhận FAILED<br/>tại service"]
-    DECIDE -->|Cancel| CANCEL["Ghi nhận CANCELLED<br/>tại service"]
-    FAILED -.-> LEFT["USER có thể còn trong memory"]
+    START["Subscribe stream"] --> BEFORE["Advisor.before()<br/>writes USER"]
+    BEFORE --> DECIDE{"Terminal signal?"}
+    DECIDE -->|Complete| AGG["Aggregator<br/>aggregated response if available"]
+    AGG --> AFTER["Advisor.after()<br/>may persist ASSISTANT"]
+    DECIDE -->|Error| FAILED["Record FAILED<br/>in service"]
+    DECIDE -->|Cancel| CANCEL["Record CANCELLED<br/>in service"]
+    FAILED -.-> LEFT["USER may remain in memory"]
     CANCEL -.-> LEFT
 ```
 
-Ví dụ **quan sát**, không can thiệp chính sách lưu memory:
+**Observation-only** example without altering memory persistence policy:
 
 ```java
 import java.util.concurrent.atomic.AtomicReference;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SignalType;
 
-// Tạo biến riêng cho mỗi request/stream, không dùng global field.
+// Create a dedicated variable per request/stream; never use a global field.
 AtomicReference<SignalType> termination = new AtomicReference<>();
 
 Flux<String> chunks = chatClient.prompt()
@@ -364,130 +364,130 @@ Flux<String> chunks = chatClient.prompt()
         .content()
         .doFinally(termination::set);
 
-// Sau khi có subscriber và luồng kết thúc, termination có thể là:
-// ON_COMPLETE, ON_ERROR hoặc CANCEL.
+// Once subscribed and the stream finishes, termination can be:
+// ON_COMPLETE, ON_ERROR, or CANCEL.
 ```
 
-`doFinally` được gọi khi complete, error hoặc cancel, nhưng **không làm USER và ASSISTANT trở thành một giao dịch ghi nguyên tử**. Không tự ghi từng chunk thành một `AssistantMessage` mới: sẽ tạo nhiều message không hoàn chỉnh, khiến cửa sổ đầy bất thường và có thể sai thứ tự tool call.
+`doFinally` runs on complete, error, or cancel, yet **does not make USER and ASSISTANT an atomic write**. Never manually save each chunk as a new `AssistantMessage`: that creates many fragmented messages, bloats the window abnormally, and can break tool-call ordering.
 
-Khi cần commit response streaming theo điều kiện “đã nhận đủ”, ứng dụng phải có cơ chế buffer có giới hạn, đánh dấu hoàn tất, xác định nội dung hợp lệ và **chỉ ghi một lần**. Thực hiện theo đường xử lý event có kiểm soát hoặc kiến trúc Session Memory phù hợp; tránh chỉ dựa vào `doFinally` để sửa trạng thái memory đã bị ghi ở `before()`.
+When streaming responses must be committed only upon “complete valid content received,” the application needs a bounded buffer, completion tracking, content validation, and **single-write commit**. Implement this via controlled event processing or an appropriate Session Memory architecture; avoid relying solely on `doFinally` to undo memory written during `before()`.
 
-## 10. Retry và idempotency: một câu hỏi có thể xuất hiện hai lần
+## 10. Retries and Idempotency: One Question Can Appear Twice
 
-Xét một yêu cầu với `requestId=R1`:
+Consider a request with `requestId=R1`:
 
 ```text
-R1: USER được lưu -> provider timeout -> API trả lỗi
-R2: cùng nội dung được retry -> USER lại được lưu -> model trả ASSISTANT
+R1: USER saved -> provider timeout -> API returns error
+R2: same content retried -> USER saved again -> model returns ASSISTANT
 ```
 
-Nếu không có chính sách retry, memory có thể trở thành:
+Without a retry policy, memory can become:
 
 ```text
-USER: "Tôi đang học gì?"
-USER: "Tôi đang học gì?"
-ASSISTANT: "Bạn đang học Spring AI."
+USER: "What am I studying?"
+USER: "What am I studying?"
+ASSISTANT: "You are studying Spring AI."
 ```
 
-Đây không nhất thiết là lỗi thứ tự của repository: chính các lần thử đã được ghi thành những USER khác nhau. Lời hỏi trùng gây tăng token, chiếm cửa sổ và có thể khiến model hiểu đó là yêu cầu nhấn mạnh.
+This is not necessarily an ordering bug in the repository: the retry attempts themselves were recorded as separate USER messages. Repeated questions increase tokens, occupy window space, and can lead the model to interpret repetition as emphasis.
 
-**Thiết kế chống lặp nên có:**
+**Recommended anti-duplication design:**
 
-1. `conversationId` dùng để **phân vùng hội thoại**; `requestId` hoặc `turnId` dùng để **nhận diện một lần hỏi logic**. Hai ID có chức năng khác nhau.
-2. Bảng trạng thái riêng theo `(tenantId, conversationId, requestId)` với các trạng thái như `PENDING`, `SUCCEEDED`, `FAILED`, `EMPTY`, `CANCELLED`.
-3. Chính sách nhận diện retry cùng idempotency key: trả lại kết quả đã có hoặc tiếp tục lượt lỗi mà không ghi thành lượt mới trùng.
-4. Giới hạn số lần retry, backoff cho lỗi tạm thời, timeout và circuit breaker theo nhà cung cấp.
-5. Kiểm soát kết quả đến muộn: response từ request cũ không tự ghi đè nội dung của lượt mới hơn.
+1. Use `conversationId` to **partition conversations**; use `requestId` or `turnId` to **identify one logical question submission**. Both IDs serve different purposes.
+2. Maintain a dedicated status table keyed by `(tenantId, conversationId, requestId)` with states such as `PENDING`, `SUCCEEDED`, `FAILED`, `EMPTY`, `CANCELLED`.
+3. Define a policy for retries with the same idempotency key: return the existing result or resume the failed turn without recording a duplicate turn.
+4. Cap retry attempts, apply backoff for transient errors, and enforce timeouts and per-provider circuit breakers.
+5. Guard against late arrivals: a response from an older request must not overwrite content from a newer turn.
 
-Không lấy nội dung câu hỏi làm idempotency key duy nhất: người dùng có thể cố ý hỏi lại cùng câu sau khi ngữ cảnh đã đổi. Không dùng cùng một `conversationId` làm khóa cho *tất cả* lần thử của hội thoại.
+Do not use the raw question text as the sole idempotency key: a user may intentionally ask the same question again after context changes. Never use a single `conversationId` as the key across *all* retries of a conversation.
 
-## 11. Cửa sổ memory có thể bị cắt ngay khi model lỗi
+## 11. The Memory Window Can Evict Turns Even When the Model Fails
 
-Giả sử `MessageWindowChatMemory` có `maxMessages=5` và memory ban đầu:
+Suppose `MessageWindowChatMemory` has `maxMessages=5` and initial memory:
 
 ```text
 SYSTEM | U1 A1 | U2 A2
 ```
 
-Ở `before()`, USER mới U3 được ghi; tổng sẽ thành 6 message. Thuật toán giữ `SystemMessage` và cắt theo ranh giới lượt, nên bộ nhớ có thể trở thành:
+In `before()`, new USER `U3` is written; the total becomes 6 messages. The algorithm preserves `SystemMessage` and trims along turn boundaries, so memory can become:
 
 ```text
 SYSTEM | U2 A2 | U3
 ```
 
-Nếu model timeout, **U3 còn trong memory mà chưa có A3**, trong khi U1/A1 đã bị eviction. Vì thế:
+If the model times out, **`U3` remains in memory without `A3`**, while `U1`/`A1` have already been evicted. Consequently:
 
-- Một câu hỏi thất bại vẫn có thể làm mất ngữ cảnh cũ.
-- Việc xóa riêng U3 không tự khôi phục U1/A1 nếu repository không giữ lịch sử đầy đủ.
-- Tăng `maxMessages` không bảo đảm an toàn tuyệt đối: một message dài vẫn tiêu tốn nhiều token.
-- JDBC/NoSQL repository có thể giúp memory tồn tại sau restart, nhưng không tự biến cửa sổ thành full chat history hoặc khôi phục được mọi lượt đã loại.
+- A failed question can still cause loss of older context.
+- Deleting `U3` alone does not restore `U1`/`A1` if the repository does not retain full history.
+- Increasing `maxMessages` does not guarantee absolute safety: one long message still consumes many tokens.
+- A JDBC/NoSQL repository helps memory survive restarts, yet does not turn the window into full chat history or recover evicted turns.
 
-### Concurrent requests làm tăng rủi ro
+### Concurrent Requests Amplify the Risk
 
-Khi hai request cùng `conversationId` chạy đồng thời, chúng có thể đều đọc cùng snapshot rồi gọi `saveAll` với các danh sách đã xử lý khác nhau:
+When two requests with the same `conversationId` run concurrently, both can read the same snapshot and call `saveAll` with differently updated lists:
 
 ```text
 Request A: read -> add(U3) -> call slow model -> add(A3)
 Request B: read -> add(U4) -> call fast model -> add(A4)
 ```
 
-Kết quả có thể lệch thứ tự logic hoặc mất cập nhật tùy repository và thời điểm ghi. `ConcurrentHashMap` không bảo đảm toàn bộ chuỗi read–modify–write là atomic, và database có transaction cũng cần khóa/version phù hợp.
+Results can break logical order or lose updates depending on repository and write timing. `ConcurrentHashMap` does not make the entire read–modify–write cycle atomic, and transactional databases still require proper locking/versioning.
 
-Khi tính nhất quán cao là yêu cầu bắt buộc, tuần tự hóa theo conversation ID ở tầng service/queue hoặc dùng optimistic locking, transactional event log và cơ chế retry có idempotency. Không dựa vào việc ChatClient có thể chia sẻ giữa thread để suy ra memory tự tuần tự.
+When strong consistency is mandatory, serialize by conversation ID at the service/queue layer or use optimistic locking, transactional event logs, and idempotent retries. Never assume `ChatClient` being thread-safe means memory updates are automatically serialized.
 
-## 12. Tool calling và bộ nhớ ngữ nghĩa: không chỉ có text
+## 12. Tool Calling and Semantic Memory: Not Only Text
 
-Trong Spring AI 2.0.x, `MessageChatMemoryAdvisor` mặc định có thứ tự ưu tiên **`Ordered.HIGHEST_PRECEDENCE + 200`**, đứng ngoài `ToolCallingAdvisor` (mặc định **`HIGHEST_PRECEDENCE + 300`**). Nó thường chỉ thấy câu hỏi người dùng và **câu trả lời cuối** của vòng tool calling, không lưu toàn bộ `ASSISTANT(tool_call)` và `TOOL(tool_result)` trung gian.
+In Spring AI 2.0.x, `MessageChatMemoryAdvisor` defaults to order **`Ordered.HIGHEST_PRECEDENCE + 200`**, sitting outside `ToolCallingAdvisor` (default **`HIGHEST_PRECEDENCE + 300`**). It typically sees only the user question and the **final answer** of the tool-calling loop, without saving all intermediate `ASSISTANT(tool_call)` and `TOOL(tool_result)` messages.
 
-Một message tool call có thể **không có text** nhưng vẫn mang `toolCallId`, tên tool và JSON arguments. Nếu cần lưu/replay toàn bộ workflow, không được coi “text rỗng” là tiêu chí loại mọi message; cần chọn repository và API hỗ trợ dữ liệu có cấu trúc. Một số `ChatMemoryRepository` truyền thống lọc tool messages.
+A tool-call message may **have blank text** while still carrying `toolCallId`, tool name, and JSON arguments. If the full workflow must be saved or replayed, never use “blank text” as a criterion to discard every message; choose repositories and APIs that support structured payloads. Some traditional `ChatMemoryRepository` implementations filter out tool messages.
 
-Khi kết hợp `VectorStoreChatMemoryAdvisor`:
+When combining with `VectorStoreChatMemoryAdvisor`:
 
-- Vector retrieval chọn ký ức theo tương đồng ngữ nghĩa, **không** bảo đảm thứ tự hội thoại.
-- Việc loại message lỗi khỏi window memory **không** tự xóa bản embedding tương ứng trong vector index.
-- Không lưu tự động các câu hỏi lỗi, secret, output rỗng hoặc dữ liệu không có quyền sử dụng vào Vector Store chỉ để “nhớ lâu”.
-- Muốn xóa dữ liệu theo yêu cầu, đồng bộ retention và ACL giữa memory repository, full history, vector store, audit log và backup.
+- Vector retrieval selects memories by semantic similarity, **not** guaranteed conversation chronology.
+- Evicting failed messages from windowed memory **does not** automatically delete their embeddings from the vector index.
+- Do not automatically index failed questions, secrets, blank outputs, or unauthorized data into a Vector Store just to “remember longer.”
+- To honor deletion requests, synchronize retention and ACLs across the memory repository, full history, vector store, audit logs, and backups.
 
-## 13. Quan sát lỗi mà không log dữ liệu riêng tư
+## 13. Observing Failures Without Logging Private Data
 
-Khi điều tra, ưu tiên **metadata** thay vì prompt và câu trả lời nguyên văn:
+When investigating, prioritize **metadata** over verbatim prompts and answers:
 
-| Thông tin | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `requestId`, `conversationId` nội bộ hoặc đã hash | Ghép sự kiện của đúng lượt |
-| Trạng thái model `SUCCEEDED/FAILED/FILTERED/TIMEOUT` | Phân biệt lỗi provider với nội dung rỗng |
-| Số `generations` và độ dài text | Phát hiện response thiếu/blank |
-| Số message theo role trước/sau | Phát hiện USER chưa có ASSISTANT hoặc eviction |
-| Kết thúc stream `COMPLETE/ERROR/CANCEL` | Biết response có được hoàn tất không |
-| Trạng thái ghi memory và độ trễ repository | Phân biệt thành công model với lỗi lưu |
-| Số lượt retry, model calls, input/output tokens | Quản lý chi phí kể cả khi client timeout |
+| `requestId`, internal or hashed `conversationId` | Correlate events for the exact turn |
+| Model status `SUCCEEDED/FAILED/FILTERED/TIMEOUT` | Separate provider errors from blank content |
+| Number of `generations` and text length | Detect missing or blank responses |
+| Message counts by role before/after | Detect unpaired USER or eviction |
+| Stream termination `COMPLETE/ERROR/CANCEL` | Know whether the response finished |
+| Memory write status and repository latency | Separate model success from persistence failure |
+| Retry count, model calls, input/output tokens | Track cost even when clients time out |
 
-Không log nguyên `ChatResponse`, assistant tool arguments hoặc toàn bộ context ở môi trường production trừ khi có chính sách dữ liệu và quyền hạn rõ ràng. Các bản ghi lỗi cần TTL/retention, phân quyền và quy trình xóa; conversation ID không nên lộ email, số điện thoại hay API key.
+Do not log raw `ChatResponse` payloads, assistant tool arguments, or full contexts in production unless governed by explicit data policies and access controls. Error records need TTL/retention, authorization, and deletion workflows; conversation IDs should never expose emails, phone numbers, or API keys.
 
-## 14. Kiểm thử failure path có thể dự đoán
+## 14. Predictable Failure-Path Testing
 
-### 14.1. Ma trận test cần có
+### 14.1. Essential Test Matrix
 
-| Ca kiểm thử | Thiết lập | Điều cần xác minh |
+| Test Case | Setup | What to Verify |
 | --- | --- | --- |
-| Thành công | Model trả text | USER và ASSISTANT được lưu đúng thứ tự |
-| Model ném exception | Fake ChatModel ném lỗi | Advisor mặc định có thể đã lưu USER |
-| Response wrapper không có ChatResponse | `chatResponse() == null` | Không có ASSISTANT mới, nếu path `after()` vẫn chạy |
-| Không có generation | `getResults()` là list rỗng | Không có assistant output mới |
-| Generation text rỗng | `AssistantMessage("")` | Bản ghi rỗng có thể vào memory |
-| Nhiều generation | Kết quả gồm text và output rỗng | Kiểm tra tất cả outputs được xử lý thế nào |
-| Thiếu conversation ID | Bỏ Advisor parameter | `IllegalArgumentException` trước khi lưu |
-| Lỗi repository ở `before()` | Ghi USER thất bại | Model chưa được gọi hoặc trạng thái commit không chắc chắn |
-| Lỗi repository ở `after()` | Model thành công nhưng lưu ASSISTANT lỗi | Client không được báo memory đã lưu chắc chắn |
-| Stream complete | Có đầy đủ chunk | Aggregator và memory có câu trả lời cuối mong đợi |
-| Stream cancel/error | Hủy trước khi hoàn tất | Không giả định có ASSISTANT hoàn chỉnh |
-| Timeout rồi retry | Cùng idempotency key | Không ghi trùng USER/ASSISTANT theo chính sách |
-| Cửa sổ gần đầy | USER mới rồi model lỗi | Xác minh lượt cũ có bị eviction |
-| Hai request cùng ID | Concurrent calls | Không lost update sau khi đã áp dụng bảo vệ |
+| Success | Model returns text | USER and ASSISTANT saved in right order |
+| Model throws exception | Fake `ChatModel` throws error | Default Advisor may already have saved USER |
+| Response wrapper without `ChatResponse` | `chatResponse() == null` | No new ASSISTANT if `after()` still runs |
+| No generations | `getResults()` is empty list | No new assistant output |
+| Blank-text generation | `AssistantMessage("")` | Blank record may enter memory |
+| Multiple generations | Results include text and blank output | Verify how all outputs are handled |
+| Missing conversation ID | Omit Advisor parameter | `IllegalArgumentException` before saving |
+| Repository fails in `before()` | Writing USER fails | Model not called or commit state uncertain |
+| Repository fails in `after()` | Model succeeds but saving ASSISTANT fails | Client is not told memory persisted safely |
+| Stream complete | All chunks arrive | Aggregator and memory hold expected final answer |
+| Stream cancel/error | Cancelled before completion | Do not assume a complete ASSISTANT exists |
+| Timeout then retry | Same idempotency key | No duplicate USER/ASSISTANT per policy |
+| Nearly full window | New USER then model error | Check whether older turn was evicted |
+| Two requests same ID | Concurrent calls | No lost updates after safeguards are applied |
 
-### 14.2. JUnit 5: service chỉ commit khi thành công
+### 14.2. JUnit 5: Service That Commits Only on Success
 
-Test sau xác minh **service tự quản `SuccessfulTurnService` của mục 7**, không phải Advisor mặc định:
+The following test verifies **the custom `SuccessfulTurnService` from Section 7**, not the default Advisor:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -516,55 +516,54 @@ class SuccessfulTurnServiceTest {
         String conversationId = "test:thread-1";
 
         assertThrows(IllegalStateException.class,
-                () -> service.ask(conversationId, "Tôi học gì?"));
+                () -> service.ask(conversationId, "What am I studying?"));
         assertTrue(memory.get(conversationId).isEmpty());
     }
 }
 ```
 
-Nếu muốn chứng minh **Advisor mặc định** lưu USER trước khi model lỗi, hãy tạo `ChatClient` có fake `ChatModel` ném exception và `MessageChatMemoryAdvisor` gắn với memory in-memory. Sau khi lời gọi ném lỗi, đọc `memory.get(conversationId)`: với nhánh API và đường lỗi đã mô tả, USER có thể đã nằm trong kết quả. Đừng dùng kết quả của test service tự quản để suy ra hành vi Advisor mặc định.
+To prove the **default Advisor** saves USER before the model errors, create a `ChatClient` with a fake `ChatModel` throwing an exception and a `MessageChatMemoryAdvisor` backed by in-memory memory. After the call throws, read `memory.get(conversationId)`: on the API branch and failure path described, USER may already be present. Do not use a custom service test to infer default Advisor behavior.
 
-Thêm các test integration riêng cho repository JDBC/NoSQL qua restart, phần text rỗng, nhiều generations, tool calling và cancellation của Reactor `Flux`. Chỉ assert chuỗi `.content()` là chưa đủ; hãy assert **danh sách message thực tế theo role và thứ tự** trong memory.
+Add separate integration tests for JDBC/NoSQL repositories across restarts, blank text handling, multiple generations, tool calling, and Reactor `Flux` cancellation. Asserting only `.content()` strings is not enough; assert **the actual message list by role and order** in memory.
 
-## 15. Bài tập ứng dụng
+## 15. Applied Exercise
 
-**Tình huống:** Trợ giảng Spring AI có `MessageWindowChatMemory.maxMessages(6)`. Memory trước yêu cầu:
+**Scenario:** A Spring AI teaching assistant has `MessageWindowChatMemory.maxMessages(6)`. Memory before the request:
 
 ```text
-SYSTEM:    Trả lời bằng tiếng Việt.
-USER:      Tôi đang học ChatClient.
-ASSISTANT: ChatClient quản lý lời gọi tới model.
-USER:      Advisor là gì?
-ASSISTANT: Advisor bao quanh request/response.
+SYSTEM:    Reply in English.
+USER:      I am learning ChatClient.
+ASSISTANT: ChatClient manages calls to the model.
+USER:      What is an Advisor?
+ASSISTANT: An Advisor wraps request/response processing.
 ```
 
-Học viên hỏi: “`MessageChatMemoryAdvisor` có lưu khi model lỗi không?”. Bước `before()` ghi câu USER, nhưng provider ném timeout.
+A student asks: “Does `MessageChatMemoryAdvisor` save anything when the model errors?”. The `before()` step writes the USER message, then the provider times out.
 
-1. Sau lỗi, nếu `before()` hoàn tất và không có request đồng thời, cửa sổ có bao nhiêu message? Message cuối thuộc role nào?
-2. Vì sao không được kết luận “request lỗi thì repository không thay đổi”?
-3. Nếu cửa sổ đã đầy từ trước, mô tả một lượt cũ có thể bị eviction chỉ vì USER của một request thất bại.
-4. Giải thích sự khác nhau giữa `chatResponse() == null`, `getResults().isEmpty()` và một `AssistantMessage("")`.
-5. Thiết kế `requestId` khác `conversationId` để tránh ghi trùng khi người dùng retry.
-6. Từ `SuccessfulTurnService`, nêu những chức năng ChatClient/Advisor nào cần xây bổ sung nếu ứng dụng có tool calls, RAG và streaming.
-7. Đề xuất các trường log giúp chẩn đoán mà không lộ dữ liệu người học; giải thích cách xóa dữ liệu ở memory, event log và Vector Store.
+1. After the error, assuming `before()` finished and no concurrent requests ran, how many messages are in the window? What role is the last message?
+2. Why can't you conclude “if a request errors, the repository never changes”?
+3. If the window had already been full, describe how an older turn could get evicted solely because of a failed request's USER message.
+4. Explain the difference between `chatResponse() == null`, `getResults().isEmpty()`, and an `AssistantMessage("")`.
+5. Design a `requestId` separate from `conversationId` to prevent duplicate writes when users retry.
+6. Looking at `SuccessfulTurnService`, list which `ChatClient`/Advisor capabilities would need to be rebuilt if the app used tool calls, RAG, and streaming.
+7. Propose log fields that aid diagnostics without exposing learner data; explain how to delete data across memory, event logs, and Vector Store.
 
-**Đối chiếu câu 1:** có 5 message lúc đầu. Nếu thêm một USER thành công, tổng là **6 message**, message cuối là `USER` và chưa có ASSISTANT mới. Đây là kết quả khi không có lỗi repository, không có request đồng thời và không có cơ chế rollback riêng. Những giả định này phải được nêu rõ khi kết luận.
+**Answer check for Question 1:** there were 5 messages initially. If adding one USER succeeds, the total is **6 messages**, the last message has role `USER`, and there is no new ASSISTANT. This holds when there is no repository error, no concurrent requests, and no custom rollback mechanism. These assumptions must be stated clearly in the conclusion.
 
-## 16. Nguồn chính thức và lưu ý phiên bản
+## 16. Official Sources and Version Notes
 
-Bài sử dụng API `ChatMemory`/`MessageChatMemoryAdvisor` của Spring AI **2.0.x**. Từ **2.1.0**, `ChatMemory`, các repository truyền thống và `MessageChatMemoryAdvisor` được đánh dấu **deprecated**, hướng thay thế là **Session Memory**. Session lưu các event có cấu trúc và tách phần sự kiện khỏi view dùng để tạo prompt; nhưng ứng dụng vẫn phải thiết kế quy tắc commit, xử lý lỗi, retries và retention. Không tự giả định kiến trúc mới sẽ giải quyết mọi lỗi nghiệp vụ.
+This lesson uses the `ChatMemory`/`MessageChatMemoryAdvisor` API of Spring AI **2.0.x**. Starting in **2.1.0**, `ChatMemory`, traditional repositories, and `MessageChatMemoryAdvisor` are marked **deprecated**, with **Session Memory** as the replacement direction. Session stores structured events and separates stored events from the view used to build prompts; however, the application still must design commit rules, error handling, retries, and retention. Do not assume the new architecture solves all business edge cases automatically.
 
-Nguồn đối chiếu:
+Reference sources:
 
-- [Spring AI 2.0 — Chat Memory và MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
-- [Spring AI 2.0 — ChatClient và Advisor context](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
+- [Spring AI 2.0 — Chat Memory and MessageChatMemoryAdvisor](https://docs.spring.io/spring-ai/reference/2.0/api/chat-memory.html)
+- [Spring AI 2.0 — ChatClient and Advisor context](https://docs.spring.io/spring-ai/reference/2.0/api/chatclient.html)
 - [Spring AI 2.0 — Advisors API](https://docs.spring.io/spring-ai/reference/2.0/api/advisors.html)
-- [Spring AI — Mã nguồn MessageChatMemoryAdvisor.java (before, after, stream)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java)
-- [Spring AI — Mã nguồn MessageWindowChatMemory.java (add, process, eviction)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
-- [Spring AI — Tool Calling, memory bên ngoài vòng gọi tool](https://docs.spring.io/spring-ai/reference/api/tools.html)
-- [Spring AI — Upgrade Notes: deprecated chat memory và Session Memory](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
-- [Spring AI — Chat Memory hiện hành và hướng dẫn migration](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
+- [Spring AI — MessageChatMemoryAdvisor.java source (before, after, stream)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-client-chat/src/main/java/org/springframework/ai/chat/client/advisor/MessageChatMemoryAdvisor.java)
+- [Spring AI — MessageWindowChatMemory.java source (add, process, eviction)](https://github.com/spring-projects/spring-ai/blob/main/spring-ai-model/src/main/java/org/springframework/ai/chat/memory/MessageWindowChatMemory.java)
+- [Spring AI — Tool Calling, memory outside the tool-calling loop](https://docs.spring.io/spring-ai/reference/api/tools.html)
+- [Spring AI — Upgrade Notes: deprecated chat memory and Session Memory](https://docs.spring.io/spring-ai/reference/upgrade-notes.html)
+- [Spring AI — Current Chat Memory and migration guide](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 
-**Kết luận:** `MessageChatMemoryAdvisor` tự động nạp và ghi memory nhưng **không cung cấp transaction cho toàn bộ lượt USER–ASSISTANT**. USER có thể được lưu trước khi model lỗi; response rỗng có nhiều dạng với tác động khác nhau. Muốn hạn chế kết quả được lưu, ứng dụng cần quy tắc công nhận câu trả lời, commit/idempotency theo lượt, kiểm thử đúng error path và chính sách dữ liệu rõ ràng — không chỉ kiểm tra `.content()` có rỗng hay không.
-
+**Conclusion:** `MessageChatMemoryAdvisor` automatically loads and persists memory, yet **does not provide a transaction across the full USER–ASSISTANT turn**. USER can be saved before the model fails; empty responses take several forms with different impacts. To restrict what results get saved, an application needs response acceptance rules, per-turn commit/idempotency logic, targeted error-path tests, and clear data policies—not merely checking whether `.content()` is empty.
 

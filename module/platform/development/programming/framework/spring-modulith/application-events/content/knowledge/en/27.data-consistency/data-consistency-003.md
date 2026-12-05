@@ -1,58 +1,58 @@
 # Consistency boundary
 
-Trong một ứng dụng Spring Modulith, nhiều module cùng tham gia vào một nghiệp vụ nhưng mỗi module nên sở hữu dữ liệu và quy tắc nghiệp vụ của mình. Khi một module thay đổi trạng thái, các module khác có thể cần biết để cập nhật dữ liệu hoặc tiếp tục quy trình. Câu hỏi quan trọng là: phần dữ liệu nào phải nhất quán ngay trong cùng một transaction, và phần nào có thể cập nhật sau khi sự kiện được công bố?
+In a Spring Modulith application, multiple modules participate in a business workflow, yet each module should own its own data and business rules. When one module changes state, other modules may need to know in order to update their data or continue the workflow. The key question is: which data must be consistent immediately within the same transaction, and which parts can be updated later after an event is published?
 
-**Consistency boundary** là phạm vi mà trong đó một tập thay đổi dữ liệu phải cùng thành công hoặc cùng rollback để bảo vệ một invariant nghiệp vụ. Ranh giới này giúp xác định nơi cần strong consistency, nơi có thể chấp nhận eventual consistency và module nào chịu trách nhiệm đưa dữ liệu về trạng thái hợp lệ.
+A **consistency boundary** is the scope within which a set of data changes must succeed together or roll back together to protect a business invariant. This boundary helps determine where strong consistency is required, where eventual consistency is acceptable, and which module is responsible for bringing data to a valid state.
 
-Trong kiến trúc hướng module, consistency boundary thường nằm quanh aggregate và transaction do module sở hữu. Module phát event sau khi thay đổi nghiệp vụ được commit; module nhận cập nhật dữ liệu riêng trong transaction của nó. Vì vậy, hệ thống có thể nhất quán mạnh bên trong từng boundary và nhất quán cuối cùng giữa các boundary thông qua application events, publication persistence, retry và các quy trình điều phối khi cần.
+In a modular architecture, consistency boundaries typically sit around the aggregates and transactions owned by a module. A module publishes events after business changes are committed; receiving modules update their own data in their own transactions. Consequently, the system can remain strongly consistent within each boundary and eventually consistent across boundaries through application events, publication persistence, retries, and orchestration workflows when needed.
 
-## 1. Consistency boundary bảo vệ điều gì?
+## 1. What does a consistency boundary protect?
 
-Một invariant là điều kiện nghiệp vụ phải luôn đúng. Ví dụ:
+An invariant is a business condition that must always hold true. For example:
 
-- Số lượng tồn kho không được âm.
-- Một đơn hàng chỉ được xác nhận thanh toán một lần.
-- Tổng tiền của đơn hàng phải bằng tổng các dòng hàng theo quy tắc tính giá.
-- Một reservation chỉ được giải phóng nếu reservation đó đang tồn tại và còn hiệu lực.
-- Một tài khoản không được chi tiêu vượt số dư khả dụng theo quy tắc của sản phẩm.
+- Inventory quantity must not be negative.
+- An order can be confirmed as paid only once.
+- The order total must equal the sum of its line items according to pricing rules.
+- A reservation can be released only if it exists and is still active.
+- An account must not spend beyond its available balance under product rules.
 
-Nếu nhiều bản ghi cùng tham gia một invariant, việc cập nhật chúng cần được bảo vệ bởi cùng một cơ chế nhất quán. Trong relational database, transaction có thể bảo đảm các thao tác nằm trong transaction cùng commit hoặc rollback. Optimistic locking, row locking, unique constraint và các ràng buộc database bổ sung bảo vệ trước cập nhật đồng thời.
+If multiple records participate in an invariant, updating them must be protected by the same consistency mechanism. In a relational database, a transaction ensures operations inside the transaction commit or roll back together. Optimistic locking, row locking, unique constraints, and additional database constraints guard against concurrent updates.
 
-Consistency boundary trả lời ba câu hỏi:
+A consistency boundary answers three questions:
 
-1. **Invariant nào cần được giữ?** Mô tả bằng quy tắc nghiệp vụ có thể kiểm tra.
-2. **Ai sở hữu invariant?** Xác định aggregate hoặc module chịu trách nhiệm quyết định trạng thái hợp lệ.
-3. **Những thay đổi nào phải nguyên tử?** Xác định dữ liệu và thao tác cần cùng commit để invariant không bị vi phạm.
+1. **Which invariant must be preserved?** Describe it as a testable business rule.
+2. **Who owns the invariant?** Identify the aggregate or module responsible for deciding valid state.
+3. **Which changes must be atomic?** Identify the data and operations that must commit together so the invariant is not violated.
 
-Nếu không trả lời được ba câu hỏi này, việc đặt `@Transactional` hoặc phát event chỉ là lựa chọn kỹ thuật chưa có cơ sở nghiệp vụ.
+Without answering these three questions, placing `@Transactional` or publishing events is merely a technical choice lacking business grounding.
 
-## 2. Phân biệt module boundary, aggregate boundary và consistency boundary
+## 2. Distinguishing module boundary, aggregate boundary, and consistency boundary
 
-Ba loại ranh giới có liên quan nhưng không đồng nghĩa:
+These three boundaries are related but not synonymous:
 
-| Ranh giới | Trả lời câu hỏi | Vai trò |
+| Boundary | Answers the question | Role |
 |---|---|---|
-| Module boundary | Thành phần nào được phép sử dụng API và dữ liệu của module? | Đóng gói trách nhiệm, bảo vệ phụ thuộc và quyền sở hữu |
-| Aggregate boundary | Những entity/value object nào được thay đổi qua một aggregate root? | Bảo vệ invariant của mô hình domain trong một transaction |
-| Consistency boundary | Những thay đổi nào phải cùng được commit để invariant nghiệp vụ đúng? | Xác định phạm vi strong consistency |
+| Module boundary | Which components are allowed to use the module's APIs and data? | Encapsulates responsibilities, protects dependencies and ownership |
+| Aggregate boundary | Which entities/value objects are modified through an aggregate root? | Protects domain model invariants within a transaction |
+| Consistency boundary | Which changes must commit together so business invariants hold? | Defines the scope of strong consistency |
 
-Một module có thể chứa nhiều aggregate, mỗi aggregate có consistency boundary riêng. Một thao tác nghiệp vụ trong module có thể cập nhật nhiều aggregate trong cùng transaction nếu invariant thực sự yêu cầu điều đó và database hỗ trợ. Tuy nhiên, không nên mặc định toàn bộ dữ liệu của module luôn phải được cập nhật trong một transaction lớn.
+A module can contain multiple aggregates, each with its own consistency boundary. A business operation within a module may update multiple aggregates in the same transaction if the invariant genuinely requires it and the database supports it. However, you should not assume all data in a module must always be updated in one large transaction.
 
-Trong Spring Modulith, module boundary giúp thể hiện quyền sở hữu và API công khai. Aggregate boundary thuộc thiết kế domain. Consistency boundary được xác định từ invariant và cách giao dịch được thực thi. Các ranh giới này cần hỗ trợ lẫn nhau: module sở hữu dữ liệu mà nó có thể bảo vệ, còn module khác quan sát thay đổi thông qua API hoặc event contract.
+In Spring Modulith, module boundaries express ownership and public APIs. Aggregate boundaries belong to domain design. Consistency boundaries are determined by invariants and how transactions execute. These boundaries should reinforce one another: a module owns the data it can protect, while other modules observe changes through APIs or event contracts.
 
-## 3. Ví dụ: đơn hàng và kho
+## 3. Example: orders and inventory
 
-Giả sử ứng dụng có module `orders` và module `inventory`.
+Suppose an application has an `orders` module and an `inventory` module.
 
-- `orders` sở hữu đơn hàng, dòng hàng, giá và trạng thái xác nhận đơn.
-- `inventory` sở hữu số lượng tồn, reservation và quy tắc giữ hàng.
-- Khi đơn hàng được tạo, `orders` cần thông báo cho `inventory` để giữ hàng.
+- `orders` owns orders, line items, pricing, and order confirmation status.
+- `inventory` owns stock quantities, reservations, and stock-holding rules.
+- When an order is created, `orders` needs to notify `inventory` to reserve stock.
 
-Invariant của đơn hàng như tổng tiền và trạng thái hợp lệ cần được bảo vệ trong transaction của `orders`. Invariant tồn kho như không giữ vượt số lượng khả dụng cần được bảo vệ trong transaction của `inventory`.
+Order invariants such as total amount and valid status must be protected in `orders`'s transaction. Inventory invariants such as not reserving beyond available quantity must be protected in `inventory`'s transaction.
 
-Không nên để module `orders` tự cập nhật bảng tồn kho để tạo cảm giác hai module nhất quán ngay lập tức. Làm như vậy khiến `orders` phụ thuộc schema và quy tắc nội bộ của `inventory`; nếu một module thay đổi cách quản lý tồn kho, module kia cũng phải thay đổi.
+Do not let the `orders` module directly update inventory tables just to create the illusion that both modules are immediately consistent. Doing so couples `orders` to `inventory`'s internal schema and rules; if one module changes how it manages inventory, the other module has to change as well.
 
-Thay vào đó, luồng có thể diễn ra như sau:
+Instead, the flow can work as follows:
 
 ```mermaid
 sequenceDiagram
@@ -61,32 +61,32 @@ sequenceDiagram
     participant E as Application events
     participant I as Inventory module
     participant DB2 as Inventory database state
-    O->>DB1: Lưu đơn hàng mới
-    O->>E: Publish OrderPlaced trong transaction
-    Note over O,DB1: Commit transaction của Orders
-    E-->>I: Giao OrderPlaced sau commit
-    I->>DB2: Kiểm tra và giữ tồn kho
-    I->>E: Publish InventoryReserved hoặc InventoryRejected
-    Note over I,DB2: Commit transaction của Inventory
-    E-->>O: Giao kết quả giữ hàng
-    O->>DB1: Cập nhật trạng thái đơn hàng
+    O->>DB1: Save new order
+    O->>E: Publish OrderPlaced in transaction
+    Note over O,DB1: Commit Orders transaction
+    E-->>I: Deliver OrderPlaced after commit
+    I->>DB2: Check and reserve stock
+    I->>E: Publish InventoryReserved or InventoryRejected
+    Note over I,DB2: Commit Inventory transaction
+    E-->>O: Deliver reservation result
+    O->>DB1: Update order status
 ```
 
-Trong khoảng thời gian giữa hai transaction, đơn hàng có thể ở trạng thái `PENDING_INVENTORY`. Đây là trạng thái nghiệp vụ được thiết kế rõ ràng, không phải dữ liệu sai. Khi nhận kết quả, `orders` chuyển đơn hàng sang `READY_FOR_PAYMENT` hoặc `REJECTED`.
+During the interval between the two transactions, the order can be in the `PENDING_INVENTORY` state. This is an explicitly designed business state, not corrupt data. Upon receiving the outcome, `orders` transitions the order to `READY_FOR_PAYMENT` or `REJECTED`.
 
-## 4. Strong consistency bên trong boundary
+## 4. Strong consistency inside the boundary
 
-Strong consistency trong ngữ cảnh này nghĩa là sau khi transaction commit, mọi thay đổi thuộc invariant được bảo vệ đều đã được ghi nhận như một đơn vị nguyên tử theo semantics của database.
+Strong consistency in this context means that after a transaction commits, all changes belonging to the protected invariant have been recorded as an atomic unit under database semantics.
 
-Ví dụ, module Inventory giữ hàng cần:
+For example, the Inventory module reserving stock needs to:
 
-1. Đọc hoặc khóa số lượng khả dụng.
-2. Kiểm tra số lượng yêu cầu.
-3. Giảm số lượng khả dụng hoặc tăng số lượng đã giữ.
-4. Tạo reservation gắn với đơn hàng.
-5. Commit tất cả thay đổi cùng nhau.
+1. Read or lock the available quantity.
+2. Validate the requested quantity.
+3. Decrement available quantity or increment reserved quantity.
+4. Create a reservation linked to the order.
+5. Commit all changes together.
 
-Nếu bước tạo reservation thất bại, cập nhật số lượng cũng phải rollback. Nếu hai request cùng giữ mặt hàng cuối cùng, database concurrency control phải bảo đảm chỉ một request thành công.
+If creating the reservation fails, the quantity update must also roll back. If two requests concurrently try to reserve the last item, database concurrency control must ensure only one request succeeds.
 
 ```java
 @Service
@@ -130,44 +130,44 @@ class InventoryReservationService {
 }
 ```
 
-Đây là ví dụ minh họa; repository, command và event là contract do ứng dụng định nghĩa. `findForUpdate` đại diện cho một cách khóa phù hợp với database, không phải method chuẩn của Spring. Một thiết kế khác có thể dùng optimistic locking hoặc một câu lệnh cập nhật có điều kiện.
+This is an illustrative example; the repository, command, and event are application-defined contracts. `findForUpdate` represents a locking approach appropriate for the database, not a standard Spring method. Another design could use optimistic locking or a conditional update statement.
 
-Điểm quan trọng là số lượng tồn và reservation được thay đổi trong cùng transaction của module Inventory. Event mô tả kết quả chỉ được công bố như một sự kiện đã xảy ra khi transaction đó commit thành công.
+The key point is that stock quantity and reservation are modified in the same transaction within the Inventory module. The event describing the result is published as a fact that occurred only when that transaction commits successfully.
 
-## 5. Vì sao không giữ một transaction cho toàn bộ quy trình?
+## 5. Why not keep one transaction for the entire workflow?
 
-Một cách tiếp cận tưởng như đơn giản là mở transaction khi tạo đơn hàng, gọi module Inventory, Payment và Shipping, rồi commit khi tất cả hoàn tất. Cách này có thể hoạt động trong một số ứng dụng nhỏ nếu tất cả thao tác cùng database và cùng transaction manager, nhưng nó tạo ra coupling và giới hạn vận hành:
+A seemingly simple approach is to open a transaction when creating an order, call Inventory, Payment, and Shipping modules, and commit when everything finishes. This may work in small applications if all operations share the same database and transaction manager, but it creates coupling and operational limitations:
 
-- Transaction có thể kéo dài khi chờ network hoặc hệ thống ngoài.
-- Database connection và lock bị giữ lâu.
-- Một module có thể vô tình phụ thuộc vào transaction nội bộ của module khác.
-- Khi participant được tách thành service riêng, transaction cục bộ không thể bao trùm tất cả hệ thống.
-- Một lỗi ở bước cuối có thể rollback các thay đổi trước đó dù chúng thuộc những trách nhiệm nghiệp vụ khác nhau.
+- Transactions can drag on while waiting on the network or external systems.
+- Database connections and locks are held for long periods.
+- One module can accidentally depend on another module's internal transaction.
+- When participants are extracted into separate services, a local transaction cannot span all systems.
+- A failure in the final step can roll back earlier changes even though they belong to different business responsibilities.
 
-Trong modular monolith, một transaction xuyên module vẫn có thể tồn tại về mặt kỹ thuật. Tuy nhiên, nên dùng nó khi invariant thực sự cần atomicity đó và quyền sở hữu nghiệp vụ được thiết kế rõ. Không nên dùng transaction chung chỉ để tránh biểu diễn trạng thái chờ hoặc xử lý thất bại.
+In a modular monolith, a cross-module transaction can still exist technically. However, use it only when the invariant truly needs that atomicity and business ownership is clearly designed. Do not use a shared transaction merely to avoid modeling pending states or failure handling.
 
-Nếu một invariant thường xuyên đòi hỏi dữ liệu của hai module cùng commit, đó có thể là dấu hiệu ranh giới module chưa phù hợp. Hãy cân nhắc chuyển quyền sở hữu invariant và dữ liệu liên quan về một module hoặc aggregate có trách nhiệm rõ ràng.
+If an invariant frequently requires data from two modules to commit together, that may signal poorly aligned module boundaries. Consider moving ownership of the invariant and related data into a single module or aggregate with clear responsibility.
 
-## 6. Event tạo eventual consistency giữa các boundary
+## 6. Events create eventual consistency across boundaries
 
-Event cho phép module sở hữu thay đổi công bố một sự kiện sau khi commit. Module nhận xử lý event trong transaction của chính nó. Vì hai transaction xảy ra ở các thời điểm khác nhau, dữ liệu giữa các module có thể tạm thời khác nhau.
+Events allow the module owning a change to announce what happened after commit. Receiving modules process the event in their own transactions. Because the two transactions occur at different times, data across modules may temporarily differ.
 
-**Eventual consistency** có nghĩa là nếu các event được giao và xử lý thành công, các mô hình dữ liệu liên quan sẽ hội tụ về trạng thái nhất quán theo quy tắc nghiệp vụ. Nó không có nghĩa là mọi dữ liệu luôn cập nhật cùng thời điểm hoặc có thể bỏ qua lỗi giao nhận.
+**Eventual consistency** means that if events are delivered and processed successfully, the related data models will converge to a consistent state according to business rules. It does not mean all data updates simultaneously or that delivery failures can be ignored.
 
-Ví dụ, sau khi `OrderPlaced` commit:
+For example, after `OrderPlaced` commits:
 
-- Orders đã biết đơn hàng tồn tại và đang chờ giữ hàng.
-- Inventory chưa nhận event nên chưa có reservation.
-- Khi Inventory xử lý event, nó tạo reservation hoặc từ chối.
-- Orders nhận kết quả và cập nhật trạng thái đơn hàng.
+- Orders already knows the order exists and is awaiting stock reservation.
+- Inventory has not yet received the event, so no reservation exists yet.
+- When Inventory processes the event, it creates a reservation or rejects it.
+- Orders receives the result and updates the order status.
 
-Khoảng thời gian chờ cần được thể hiện bằng state rõ ràng như `PENDING_INVENTORY`, `INVENTORY_RESERVED` hoặc `INVENTORY_REJECTED`. API đọc đơn hàng phải hiểu và trả về những trạng thái này, thay vì giả định mọi dữ liệu đã được đồng bộ ngay khi request tạo đơn trả về.
+The waiting period should be modeled with explicit states such as `PENDING_INVENTORY`, `INVENTORY_RESERVED`, or `INVENTORY_REJECTED`. Order-reading APIs must understand and return these states rather than assuming all data is synchronized the moment the create-order request returns.
 
-## 7. Chọn nơi phát event: sau commit
+## 7. Choosing when to publish events: after commit
 
-Nếu event được phát trước khi transaction nghiệp vụ commit, listener có thể nhìn thấy một thay đổi sau đó bị rollback. Điều này tạo ra sự kiện mô tả một việc chưa từng xảy ra.
+If an event is emitted before the business transaction commits, a listener could observe a change that is later rolled back. That produces an event describing something that never happened.
 
-Spring cung cấp `@TransactionalEventListener` để gắn listener với transaction phase. Phase mặc định là `AFTER_COMMIT`. Ví dụ:
+Spring provides `@TransactionalEventListener` to bind a listener to a transaction phase. The default phase is `AFTER_COMMIT`. For example:
 
 ```java
 @Component
@@ -187,15 +187,15 @@ class OrderProjectionListener {
 }
 ```
 
-Listener trên chỉ được kích hoạt khi transaction gắn với event commit. `REQUIRES_NEW` tạo transaction riêng cho cập nhật projection. Nếu listener không dùng transaction mới, các thao tác ghi dữ liệu sau commit không còn nằm trong transaction đã kết thúc; cần thiết kế transaction boundary phù hợp với thao tác thực tế.
+The listener above is triggered only when the transaction associated with the event commits. `REQUIRES_NEW` creates a separate transaction for updating the projection. If the listener does not start a new transaction, post-commit write operations no longer run inside the already-ended transaction; design the transaction boundary appropriately for the actual operations.
 
-Một `@EventListener` thông thường được gọi đồng bộ trong thread phát event. Nếu phát event bên trong transaction, listener thông thường có thể chạy trước khi transaction commit. Vì vậy, cần phân biệt rõ listener đồng bộ, transactional event listener và listener bất đồng bộ.
+A plain `@EventListener` is invoked synchronously on the event-publishing thread. If an event is published inside a transaction, a plain listener may run before the transaction commits. Therefore, clearly distinguish synchronous listeners, transactional event listeners, and asynchronous listeners.
 
-## 8. `@ApplicationModuleListener` trong Spring Modulith
+## 8. `@ApplicationModuleListener` in Spring Modulith
 
-Spring Modulith cung cấp `@ApplicationModuleListener` để biểu diễn listener ở ranh giới module. Annotation này được thiết kế cho xử lý event bất đồng bộ và transaction riêng theo semantics của Spring Modulith/Spring Framework tương ứng. Trong các phiên bản phổ biến, nó kết hợp cơ chế async với transactional event listener sau commit và propagation `REQUIRES_NEW`.
+Spring Modulith provides `@ApplicationModuleListener` to express a listener at a module boundary. This annotation is designed for asynchronous event processing and a dedicated transaction under the corresponding Spring Modulith/Spring Framework semantics. In common versions, it combines async execution with an after-commit transactional event listener and `REQUIRES_NEW` propagation.
 
-Ví dụ:
+Example:
 
 ```java
 @Component
@@ -214,31 +214,31 @@ class InventoryOrderListener {
 }
 ```
 
-Hãy kiểm tra semantics của đúng phiên bản Spring Modulith đang dùng, cấu hình executor và transaction manager. Bất đồng bộ có nghĩa caller không chờ listener hoàn tất; nó không tự bảo đảm listener sẽ luôn chạy nếu process dừng đột ngột. Để xử lý publication đáng tin cậy, cần persistence và cơ chế phục hồi phù hợp.
+Verify the exact semantics of the Spring Modulith version you are using, as well as the executor and transaction manager configuration. Asynchronous means the caller does not wait for the listener to finish; it does not by itself guarantee the listener will always run if the process crashes abruptly. For reliable publication processing, durable persistence and an appropriate recovery mechanism are required.
 
-## 9. Event Publication Registry và độ tin cậy
+## 9. Event Publication Registry and reliability
 
-Event Publication Registry theo dõi publication của application event tới các listener được quản lý. Với persistence implementation phù hợp, registry ghi nhận publication và trạng thái hoàn tất để ứng dụng nhận diện publication chưa xử lý xong sau lỗi hoặc restart.
+The Event Publication Registry tracks application event publications to managed listeners. With a suitable persistence implementation, the registry records publications and their completion status so the application can identify incomplete publications after errors or restarts.
 
-Registry giúp giảm khoảng trống giữa việc transaction nghiệp vụ commit và listener xử lý event. Khi một listener chưa hoàn tất, ứng dụng có thể phục hồi publication theo cơ chế được hỗ trợ. Điều này đặc biệt quan trọng khi event là cầu nối giữa các consistency boundary.
+The registry helps narrow the gap between when a business transaction commits and when a listener processes the event. When a listener has not finished, the application can recover the publication using supported mechanisms. This is especially important when events bridge consistency boundaries.
 
-Tuy nhiên, registry không tạo một transaction phân tán bao trùm mọi module và hệ thống ngoài. Nó không làm cho database của Orders và database của Inventory cùng commit nguyên tử. Mỗi listener vẫn có transaction cục bộ; event có thể được giao lại nên consumer phải idempotent.
+However, the registry does not create a distributed transaction spanning all modules and external systems. It does not make the Orders database and the Inventory database commit atomically together. Each listener still has its own local transaction; events may be redelivered, so consumers must be idempotent.
 
-Khi dùng registry, cần xác định:
+When using the registry, determine:
 
-- Persistence implementation có bền vững qua restart hay chỉ dùng trong bộ nhớ.
-- Publication nào được registry theo dõi và listener nào tham gia lifecycle đó.
-- Điều kiện nào khiến publication được đánh dấu hoàn tất.
-- Cách phục hồi publication incomplete và cách quan sát backlog.
-- Cách xử lý event không thể deserialize hoặc listener thất bại liên tục.
+- Whether the persistence implementation survives restarts or is in-memory only.
+- Which publications the registry tracks and which listeners participate in that lifecycle.
+- What conditions cause a publication to be marked completed.
+- How incomplete publications are recovered and how backlog is observed.
+- How events that fail deserialization or listeners that fail repeatedly are handled.
 
-Không cập nhật trực tiếp bảng nội bộ của registry để bỏ qua publication lỗi. Dùng API và cơ chế recovery công khai phù hợp với phiên bản đang chạy.
+Do not update internal registry tables directly to skip failing publications. Use public APIs and recovery mechanisms appropriate for the version in use.
 
-## 10. Outbox khi cần ghi event cùng dữ liệu nghiệp vụ
+## 10. Outbox when events must be written alongside business data
 
-Một rủi ro khác là ứng dụng commit dữ liệu nhưng không ghi được event vào nơi gửi. Ví dụ, Orders commit đơn hàng rồi process dừng trước khi gửi message tới broker. Khi đó, dữ liệu nghiệp vụ đã tồn tại nhưng module nhận không biết để tiếp tục.
+Another risk is that the application commits data but fails to record or send the event. For instance, Orders commits an order and then the process crashes before sending a message to the broker. In that case, the business data exists, but receiving modules never learn about it to continue.
 
-Transactional outbox giải quyết vấn đề bằng cách ghi một bản ghi event/outbox trong cùng database transaction với thay đổi nghiệp vụ. Một dispatcher đọc các bản ghi chưa gửi và chuyển chúng tới broker hoặc hệ thống nhận.
+Transactional outbox solves this by writing an event/outbox record in the same database transaction as the business change. A dispatcher reads unsent records and forwards them to the broker or receiving system.
 
 ```mermaid
 flowchart TD
@@ -247,68 +247,68 @@ flowchart TD
     B --> D[Commit]
     C --> D
     D --> E[Outbox dispatcher]
-    E --> F[Broker hoặc module listener]
+    E --> F[Broker or module listener]
     F --> G[Mark published]
 ```
 
-Nếu transaction rollback, cả order update và outbox row đều rollback. Nếu transaction commit, dispatcher có thể gửi event sau đó, kể cả khi ứng dụng đã restart. Dispatcher cần claim an toàn, retry, xử lý message gửi trùng và đánh dấu publication theo kết quả được xác nhận.
+If the transaction rolls back, both the order update and the outbox row roll back. If the transaction commits, the dispatcher can send the event afterward, even if the application restarts. The dispatcher must support safe claiming, retries, duplicate delivery handling, and marking publications based on confirmed results.
 
-Event Publication Registry và outbox có mục đích liên quan nhưng không phải lúc nào cũng là cùng một cơ chế. Registry theo dõi publication tới listener trong Spring Modulith; outbox thường là mô hình lưu intent gửi tới broker hoặc hệ thống ngoài. Hãy dùng đúng persistence/integration được hỗ trợ và tránh tạo hai tầng retry chồng lấn mà không có quy tắc rõ.
+The Event Publication Registry and outbox serve related purposes but are not always the same mechanism. The registry tracks publications to listeners within Spring Modulith; an outbox is typically a pattern for storing intent to publish to a broker or external system. Use the supported persistence/integration mechanisms properly and avoid creating two overlapping retry layers without clear rules.
 
-## 11. Consistency boundary và quyền sở hữu dữ liệu
+## 11. Consistency boundary and data ownership
 
-Module cần là owner duy nhất của dữ liệu mà nó quản lý. Module khác không nên cập nhật trực tiếp bảng hoặc entity nội bộ để ép trạng thái đồng bộ.
+A module should be the sole owner of the data it manages. Other modules should not directly update its internal tables or entities to force synchronized state.
 
-Ví dụ:
+For example:
 
-| Dữ liệu | Owner | Module khác tương tác qua |
+| Data | Owner | How other modules interact |
 |---|---|---|
-| Đơn hàng, trạng thái đơn | Orders | API công khai hoặc event từ Orders |
-| Tồn kho, reservation | Inventory | Command/API yêu cầu giữ hàng và event kết quả |
-| Thanh toán, refund | Payments | Command/API thanh toán và event kết quả |
-| Shipment, tracking | Shipping | Yêu cầu tạo shipment và event cập nhật |
+| Orders, order status | Orders | Public API or events from Orders |
+| Inventory, reservations | Inventory | Commands/APIs requesting stock reservation and outcome events |
+| Payments, refunds | Payments | Payment commands/APIs and outcome events |
+| Shipments, tracking | Shipping | Shipment creation requests and update events |
 
-Quyền sở hữu này làm rõ nơi invariant được kiểm tra. Nếu Payments cần biết đơn hàng có hợp lệ hay không, nó nên nhận thông tin hoặc gọi contract công khai phù hợp; không tự đọc bảng `orders` để suy ra quy tắc nội bộ.
+This ownership clarifies where invariants are checked. If Payments needs to know whether an order is valid, it should receive that information or call the appropriate public contract; it should not query the `orders` table directly to infer internal rules.
 
-Một module có thể cung cấp query API cho module khác nếu cần đọc dữ liệu có thẩm quyền. Nhưng query không đồng nghĩa với quyền ghi. Với truy vấn cần độ trễ thấp hoặc không muốn gọi qua module owner mỗi lần, có thể duy trì projection/read model riêng, chấp nhận eventual consistency và hiển thị rõ thời điểm cập nhật.
+A module can expose a query API to other modules if authoritative data reads are needed. However, query access does not imply write permission. For queries needing low latency or when you want to avoid calling the owning module every time, you can maintain a dedicated projection/read model, accept eventual consistency, and clearly expose the last-updated timestamp.
 
-## 12. Read model và consistency lag
+## 12. Read models and consistency lag
 
-Một read model là cấu trúc dữ liệu được tối ưu cho truy vấn, có thể được xây dựng từ event của module sở hữu dữ liệu. Read model thường không phải nguồn dữ liệu có thẩm quyền; nó có thể trễ so với write model.
+A read model is a data structure optimized for queries, which can be built from events emitted by the data-owning module. A read model is usually not the authoritative source of data; it can lag behind the write model.
 
-Ví dụ, module Reporting duy trì màn hình tổng hợp đơn hàng bằng cách nghe `OrderPlaced`, `OrderCompleted` và `OrderCancelled`. Nếu event đến trễ, báo cáo có thể chưa phản ánh trạng thái mới nhất. API hoặc giao diện nên xác định rõ mức độ freshness mà người dùng có thể kỳ vọng.
+For example, a Reporting module maintains an order summary view by listening to `OrderPlaced`, `OrderCompleted`, and `OrderCancelled`. If events arrive late, the report may not yet reflect the latest state. The API or UI should clearly define the level of freshness users can expect.
 
-Có thể theo dõi consistency lag bằng:
+You can monitor consistency lag using:
 
-- Thời gian từ `occurredAt` đến lúc projection cập nhật.
-- Tuổi event đang chờ xử lý lâu nhất.
-- Số publication incomplete.
-- Số event bị retry hoặc chuyển sang trạng thái lỗi.
-- Chênh lệch giữa số bản ghi nguồn và projection khi chạy đối soát.
+- Time elapsed from `occurredAt` to when the projection updates.
+- Age of the oldest pending event.
+- Number of incomplete publications.
+- Number of retried events or events transitioned to an error state.
+- Discrepancies between source record counts and projection counts during reconciliation.
 
-Nếu một thao tác cần dữ liệu mới nhất để quyết định invariant, không dùng projection có thể trễ làm nguồn quyết định duy nhất. Hãy gọi module owner hoặc thực hiện quyết định trong consistency boundary có thẩm quyền.
+If an operation needs the latest data to enforce an invariant, do not use a potentially lagging projection as the sole source of decision. Call the owning module or make the decision inside the authoritative consistency boundary.
 
-## 13. Xử lý lỗi giữa các boundary
+## 13. Error handling across boundaries
 
-Event có thể không được xử lý vì lỗi tạm thời, lỗi dữ liệu hoặc lỗi code. Mỗi boundary cần chính sách riêng:
+Events may fail to process due to transient errors, data errors, or code bugs. Each boundary needs its own policy:
 
-| Loại lỗi | Ví dụ | Cách xử lý |
+| Error type | Example | Handling |
 |---|---|---|
-| Tạm thời | Database timeout, executor tạm quá tải | Retry có backoff và giới hạn |
-| Lỗi contract | Consumer không đọc được schema version | Compatibility mapping, quarantine hoặc triển khai consumer mới |
-| Lỗi nghiệp vụ | Hết hàng, thanh toán bị từ chối | Phát event kết quả nghiệp vụ và chuyển process sang nhánh phù hợp |
-| Lỗi lập trình | Null không mong đợi, invariant bị vi phạm | Ghi nhận, cảnh báo và sửa code; không retry vô hạn |
-| Publication bị kẹt | Listener không hoàn tất qua nhiều lần thử | Quan sát registry, điều tra và phục hồi có kiểm soát |
+| Transient | Database timeout, temporarily overloaded executor | Retry with backoff and limits |
+| Contract error | Consumer cannot parse schema version | Compatibility mapping, quarantine, or deploy updated consumer |
+| Business error | Out of stock, payment declined | Emit business outcome event and transition process to the appropriate branch |
+| Programming error | Unexpected null, invariant violation | Log, alert, and fix code; do not retry indefinitely |
+| Stuck publication | Listener fails to complete across multiple attempts | Inspect registry, investigate, and recover in a controlled manner |
 
-Không biến lỗi nghiệp vụ thành exception kỹ thuật để retry liên tục. Ví dụ hết hàng là kết quả hợp lệ của nghiệp vụ; Inventory nên phát `InventoryRejected` với reason code thay vì ném exception khiến listener lặp vô hạn.
+Do not turn business errors into technical exceptions for continuous retries. For example, out-of-stock is a valid business outcome; Inventory should publish `InventoryRejected` with a reason code rather than throwing an exception that causes the listener to loop indefinitely.
 
-Nếu event đã được xử lý ở module nhận nhưng sender không ghi nhận được kết quả, event có thể được giao lại. Vì vậy, consumer phải xử lý duplicate an toàn. Nếu event không thể xử lý sau số lần retry quy định, cần trạng thái cần can thiệp và quy trình replay sau khi sửa nguyên nhân.
+If an event was already processed in the receiving module but the sender failed to record the outcome, the event may be redelivered. Therefore, consumers must handle duplicates safely. If an event cannot be processed after the configured number of retries, move it to a state requiring intervention and provide a replay workflow once the root cause is fixed.
 
-## 14. Idempotency tại mỗi consistency boundary
+## 14. Idempotency at each consistency boundary
 
-Idempotency bảo đảm việc xử lý cùng một event hoặc command nhiều lần không tạo tác động nghiệp vụ lặp. Đây là yêu cầu quan trọng vì event publication, broker delivery và recovery thường theo semantics at-least-once.
+Idempotency ensures that processing the same event or command multiple times does not produce duplicate business effects. This is essential because event publication, broker delivery, and recovery typically follow at-least-once semantics.
 
-Một consumer có thể lưu event đã xử lý trong Inbox:
+A consumer can record processed events in an Inbox table:
 
 ```sql
 CREATE TABLE processed_event (
@@ -319,81 +319,81 @@ CREATE TABLE processed_event (
 );
 ```
 
-Consumer ghi Inbox và thay đổi dữ liệu nghiệp vụ trong cùng transaction. Nếu event ID đã tồn tại, consumer bỏ qua tác động lặp. Nếu chưa tồn tại, consumer xử lý nghiệp vụ rồi commit cả hai.
+The consumer writes to the Inbox and updates business data in the same transaction. If the event ID already exists, the consumer skips the duplicate effect. If it does not exist, the consumer executes the business logic and commits both.
 
-Idempotency cũng cần ở participant khi nhận command. Ví dụ, `ReserveInventoryCommand` có thể được gửi lại sau timeout; Inventory cần command ID hoặc reservation ID ổn định để không giữ cùng một lượng hàng hai lần.
+Idempotency is also needed on participants receiving commands. For example, `ReserveInventoryCommand` might be resent after a timeout; Inventory needs a stable command ID or reservation ID so it does not reserve the same stock twice.
 
-Không chỉ dựa vào event ID để bảo vệ invariant. Database vẫn cần unique constraint, optimistic locking hoặc điều kiện cập nhật phù hợp. Event deduplication bảo vệ lần xử lý, còn invariant và constraint bảo vệ dữ liệu trước mọi đường ghi có thể xảy ra.
+Do not rely solely on event IDs to protect invariants. The database still needs unique constraints, optimistic locking, or appropriate conditional updates. Event deduplication protects processing attempts, while invariants and constraints protect data across all possible write paths.
 
-## 15. Ordering và consistency giữa các event
+## 15. Ordering and consistency across events
 
-Event được phát từ cùng aggregate có thể cần được xử lý theo thứ tự. Ví dụ, `OrderPlaced` phải được áp dụng trước `OrderCancelled`. Nhưng khi listener bất đồng bộ, nhiều worker, retry hoặc broker partition cùng tham gia, thứ tự xử lý toàn cục không được đảm bảo tự động.
+Events emitted from the same aggregate may need to be processed in order. For instance, `OrderPlaced` must be applied before `OrderCancelled`. However, when asynchronous listeners, multiple workers, retries, or broker partitions are involved, global processing order is not automatically guaranteed.
 
-Các biện pháp thường dùng:
+Common measures:
 
-- Gắn `aggregateId` và sequence tăng dần vào event.
-- Dùng aggregate ID làm partition/routing key nếu broker hỗ trợ ordering trong phạm vi partition.
-- Consumer kiểm tra sequence trước khi cập nhật projection hoặc process state.
-- Giữ event đến sau ở trạng thái pending nếu thiếu event trước đó.
-- Thiết kế transition để từ chối hoặc xử lý event stale/duplicate rõ ràng.
+- Attach `aggregateId` and a monotonically increasing sequence to events.
+- Use aggregate ID as the partition/routing key if the broker supports per-partition ordering.
+- Have consumers check the sequence before updating projections or process state.
+- Hold later events in a pending state if an earlier event is missing.
+- Design transitions to reject or handle stale/duplicate events explicitly.
 
-Không cần ordering toàn cục cho mọi event. Hãy xác định đúng phạm vi invariant: theo aggregate, theo đơn hàng, theo tài khoản hay theo tenant. Ordering quá rộng làm giảm khả năng xử lý song song và tạo bottleneck.
+Global ordering is not necessary for every event. Define the exact invariant scope: per aggregate, per order, per account, or per tenant. Overly broad ordering reduces parallelism and creates bottlenecks.
 
-## 16. Khi invariant vượt qua module boundary
+## 16. When invariants cross module boundaries
 
-Đôi khi một quy tắc nghiệp vụ dường như cần dữ liệu của nhiều module. Ví dụ, việc xác nhận đơn hàng cần biết cả trạng thái thanh toán và reservation tồn kho.
+Sometimes a business rule appears to require data from multiple modules. For example, confirming an order requires knowing both payment status and inventory reservation status.
 
-Trước hết, hãy xem invariant đó thuộc về module nào. Có thể một module sở hữu quyết định cuối cùng và nhận các kết quả từ participant khác. Khi đó, process manager hoặc aggregate điều phối sẽ lưu trạng thái cần thiết và chỉ xác nhận đơn hàng khi tất cả điều kiện đã được thỏa mãn.
+First, examine which module owns that invariant. One module may own the final decision and receive outcomes from other participants. In that case, a process manager or coordinating aggregate stores the required state and confirms the order only when all conditions are met.
 
-Nếu không thể có một owner duy nhất cho quyết định tức thời, cần chấp nhận quy trình nhiều bước với eventual consistency và định nghĩa trạng thái trung gian. Một Saga/process manager có thể điều phối:
+If there cannot be a single owner for an immediate decision, accept a multi-step workflow with eventual consistency and define intermediate states. A Saga/process manager can coordinate:
 
-1. Nhận `OrderPlaced`.
-2. Yêu cầu Inventory giữ hàng.
-3. Chờ `InventoryReserved`.
-4. Yêu cầu Payments xác nhận thanh toán.
-5. Chờ `PaymentAuthorized`.
-6. Xác nhận đơn hàng hoặc chạy compensation nếu một bước thất bại.
+1. Receive `OrderPlaced`.
+2. Request Inventory to reserve stock.
+3. Wait for `InventoryReserved`.
+4. Request Payments to authorize payment.
+5. Wait for `PaymentAuthorized`.
+6. Confirm the order or run compensation if any step fails.
 
-Không nên dùng distributed transaction/XA như lựa chọn mặc định để giữ invariant xuyên qua các hệ thống độc lập. Distributed transaction có thể có chỗ dùng phù hợp, nhưng làm tăng coupling, yêu cầu hỗ trợ từ các resource manager và ảnh hưởng khả năng sẵn sàng. Với event-driven architecture, local transaction cộng với process manager và compensation thường dễ mở rộng và vận hành hơn.
+Do not use distributed transactions/XA as the default choice to enforce invariants across independent systems. Distributed transactions may have valid uses, but they increase coupling, require resource manager support, and impact availability. With event-driven architecture, local transactions combined with a process manager and compensation are usually easier to scale and operate.
 
-## 17. Đọc dữ liệu trong thời gian eventual consistency
+## 17. Reading data during eventual consistency
 
-API tạo đơn có thể trả về trạng thái `PENDING_INVENTORY` ngay sau khi transaction Orders commit. Client không nên suy ra rằng tồn kho đã được giữ chỉ vì đơn hàng đã được tạo.
+An order-creation API can return `PENDING_INVENTORY` immediately after the Orders transaction commits. Clients should not infer that inventory has been reserved simply because the order was created.
 
-Một số cách thiết kế trải nghiệm đọc:
+Ways to design the read experience:
 
-- Trả về trạng thái tiến trình và cho client truy vấn lại bằng order ID.
-- Cung cấp endpoint trạng thái quy trình hoặc trạng thái xử lý event.
-- Dùng notification khi trạng thái chuyển sang bước tiếp theo.
-- Hiển thị thời điểm cập nhật gần nhất cho read model có thể trễ.
-- Với thao tác yêu cầu quyết định tức thời, gọi module owner thay vì dựa trên projection cũ.
+- Return progress status and allow clients to re-query by order ID.
+- Provide a workflow status or event processing status endpoint.
+- Use notifications when the status advances to the next step.
+- Display the last-updated timestamp for read models that may lag.
+- For operations requiring an immediate decision, call the owning module instead of relying on a stale projection.
 
-Đừng che giấu consistency lag bằng cách trả về trạng thái `COMPLETED` quá sớm. Trạng thái trung gian chính xác giúp người dùng và hệ thống tích hợp hiểu điều gì đã được xác nhận và điều gì vẫn đang chờ.
+Do not hide consistency lag by returning `COMPLETED` prematurely. Accurate intermediate states help users and integrating systems understand what has been confirmed and what is still pending.
 
-## 18. Kiểm thử consistency boundary
+## 18. Testing consistency boundaries
 
-Kiểm thử cần xác minh invariant ở bên trong boundary và hành vi giao tiếp giữa các boundary.
+Tests should verify invariants inside boundaries as well as communication behavior across boundaries.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 |---|---|
-| Transaction thành công | Mọi thay đổi thuộc invariant cùng commit |
-| Transaction rollback | Không còn thay đổi một phần hoặc event mô tả kết quả chưa commit |
-| Hai request đồng thời | Invariant vẫn đúng nhờ locking/constraint/version |
-| Event được phát sau commit | Listener không nhìn thấy dữ liệu đã rollback |
-| Listener lỗi | Publication còn có thể phục hồi theo persistence configuration |
-| Event được giao lại | Consumer idempotent, không lặp tác động |
-| Event đến sai thứ tự | State machine hoặc projection phát hiện và xử lý đúng |
-| Read model trễ | API thể hiện trạng thái và freshness đúng |
-| Module khác truy cập dữ liệu | Chỉ dùng API/contract công khai, không ghi trực tiếp dữ liệu owner |
-| Quy trình liên module thất bại | Saga/process manager thực hiện nhánh lỗi hoặc compensation |
+| Transaction succeeds | All changes belonging to the invariant commit together |
+| Transaction rolls back | No partial changes or events describing uncommitted outcomes remain |
+| Two concurrent requests | Invariants still hold via locking/constraints/versioning |
+| Event published after commit | Listeners never observe rolled-back data |
+| Listener fails | Publication remains recoverable according to persistence configuration |
+| Event redelivered | Consumer is idempotent with no duplicated effects |
+| Out-of-order events | State machine or projection detects and handles them properly |
+| Lagging read model | API reflects status and freshness accurately |
+| Other module accesses data | Uses only public APIs/contracts, never writes owner data directly |
+| Cross-module workflow fails | Saga/process manager executes failure branch or compensation |
 
-Trong Spring Modulith, có thể dùng module integration tests để kiểm tra event publication và tương tác module. Kiểm thử persistence registry cần dùng persistence implementation phù hợp. Kiểm thử transaction và concurrency nên chạy trên database tương ứng với môi trường, vì mock không thể xác minh row lock, isolation hoặc unique constraint.
+In Spring Modulith, module integration tests can verify event publications and module interactions. Testing registry persistence requires an appropriate persistence implementation. Transaction and concurrency tests should run against a database matching the target environment, because mocks cannot verify row locks, isolation, or unique constraints.
 
-## 19. Kiểm tra module boundary trong Spring Modulith
+## 19. Checking module boundaries in Spring Modulith
 
-Spring Modulith hỗ trợ mô tả cấu trúc module và kiểm tra các phụ thuộc giữa module. Việc kiểm tra kiến trúc giúp phát hiện module truy cập package nội bộ hoặc tạo phụ thuộc vòng không phù hợp.
+Spring Modulith supports describing module structure and verifying dependencies between modules. Architecture checks help detect modules accessing internal packages or introducing inappropriate circular dependencies.
 
-Một test kiến trúc có thể sử dụng `ApplicationModules`:
+An architecture test can use `ApplicationModules`:
 
 ```java
 class ModularityTests {
@@ -405,52 +405,52 @@ class ModularityTests {
 }
 ```
 
-Đây là ví dụ theo API Spring Modulith phổ biến; package và cách khởi tạo application type cần khớp cấu trúc project. Kiểm tra module dependency không tự chứng minh consistency boundary đúng. Nhóm phát triển vẫn phải xác định invariant, owner, transaction scope và event contract bằng thiết kế domain cùng kiểm thử nghiệp vụ.
+This is an example using the common Spring Modulith API; packages and application type initialization must match your project structure. Checking module dependencies does not by itself prove consistency boundaries are right. The development team must still define invariants, owners, transaction scopes, and event contracts through domain design and business tests.
 
-## 20. Quan sát consistency và publication
+## 20. Observing consistency and publications
 
-Một hệ thống có eventual consistency cần đo được độ trễ và trạng thái chờ. Nên theo dõi:
+A system with eventual consistency must measure lag and pending work. Monitor:
 
-- Số event publication đang chờ và publication incomplete.
-- Tuổi của event lâu nhất chưa được xử lý.
-- Thời gian từ commit của module phát tới khi listener hoàn tất.
-- Số lần retry, lỗi deserialize và publication cần can thiệp.
-- Số event duplicate, stale hoặc sai thứ tự.
-- Số process/saga đang chờ participant hoặc quá deadline.
-- Độ trễ cập nhật read model và chênh lệch khi đối soát.
+- Number of pending and incomplete event publications.
+- Age of the oldest unprocessed event.
+- Time from publishing module commit to listener completion.
+- Retry counts, deserialization errors, and publications requiring intervention.
+- Duplicate, stale, or out-of-order event counts.
+- Number of processes/sagas waiting on participants or past deadline.
+- Read model update lag and reconciliation discrepancies.
 
-Log và trace nên có `eventId`, aggregate/business ID, module phát, listener nhận, correlation ID, thời điểm commit và thời điểm xử lý. Tránh ghi payload nhạy cảm hoặc dùng ID từng entity làm metric label có cardinality cao.
+Logs and traces should include `eventId`, aggregate/business ID, publishing module, receiving listener, correlation ID, commit timestamp, and processing timestamp. Avoid logging sensitive payloads or using per-entity IDs as high-cardinality metric labels.
 
-Khi điều tra một dữ liệu không nhất quán, cần lần theo các mốc: transaction nguồn đã commit chưa, publication đã được ghi nhận chưa, listener đã nhận chưa, transaction consumer đã commit chưa và có event nào bị retry hoặc chuyển trạng thái lỗi không. Điều này giúp phân biệt lỗi mất event, lỗi listener, projection lag và lỗi nghiệp vụ.
+When investigating a data inconsistency, trace these milestones: did the source transaction commit, was the publication recorded, did the listener receive it, did the consumer transaction commit, and were any events retried or moved to an error state? This helps distinguish lost events, listener errors, projection lag, and business errors.
 
-## 21. Chọn consistency boundary phù hợp
+## 21. Choosing the right consistency boundary
 
-Một số nguyên tắc giúp chọn ranh giới:
+Several principles help choose boundaries:
 
-1. Đặt invariant cùng với dữ liệu và hành vi có thẩm quyền để bảo vệ invariant đó.
-2. Giữ transaction ngắn và chỉ bao gồm các thay đổi cần atomicity.
-3. Không cho module khác ghi trực tiếp dữ liệu nội bộ của owner.
-4. Dùng event để thông báo sự kiện đã commit và cho phép module khác cập nhật trạng thái riêng.
-5. Chấp nhận eventual consistency khi nghiệp vụ có thể biểu diễn trạng thái chờ và kết quả bất đồng bộ.
-6. Dùng process manager/Saga khi có nhiều bước, timeout, nhánh lỗi hoặc compensation.
-7. Bảo đảm event delivery bền vững, consumer idempotent và có khả năng quan sát.
-8. Nếu invariant xuyên module cần atomicity liên tục, xem xét lại ownership và ranh giới module trước khi mở rộng transaction.
+1. Place invariants together with the authoritative data and behavior that protect them.
+2. Keep transactions short and include only changes requiring atomicity.
+3. Prevent other modules from writing directly to the owner's internal data.
+4. Use events to announce committed facts and allow other modules to update their own state.
+5. Accept eventual consistency when the business can model pending states and asynchronous outcomes.
+6. Use a process manager/Saga when workflows involve multiple steps, timeouts, failure branches, or compensation.
+7. Ensure durable event delivery, idempotent consumers, and observability.
+8. If a cross-module invariant continually demands atomicity, revisit ownership and module boundaries before widening transactions.
 
-## 22. Checklist thiết kế
+## 22. Design checklist
 
-- [ ] Invariant nghiệp vụ được mô tả rõ và có thể kiểm thử.
-- [ ] Module/aggregate sở hữu invariant được xác định.
-- [ ] Dữ liệu cần atomicity nằm trong transaction boundary có chủ sở hữu.
-- [ ] Locking, version và database constraints bảo vệ cập nhật đồng thời.
-- [ ] Event chỉ biểu diễn thay đổi đã commit.
-- [ ] Listener có transaction boundary phù hợp và không phụ thuộc transaction đã kết thúc.
-- [ ] Event Publication Registry hoặc outbox được cấu hình bền vững khi cần.
-- [ ] Consumer idempotent và có chính sách retry/recovery.
-- [ ] Event ordering được xác định theo đúng phạm vi invariant.
-- [ ] Trạng thái trung gian và consistency lag được thể hiện rõ qua API.
-- [ ] Read model không được dùng làm nguồn quyết định invariant nếu có thể trễ.
-- [ ] Quy trình liên module có process manager/Saga và compensation khi cần.
-- [ ] Module boundary được kiểm tra bằng test kiến trúc.
-- [ ] Có metric, log, trace và quy trình xử lý publication bị kẹt.
+- [ ] Business invariants are clearly described and testable.
+- [ ] The module/aggregate owning each invariant is identified.
+- [ ] Data requiring atomicity sits inside a transaction boundary with a clear owner.
+- [ ] Locking, versioning, and database constraints protect concurrent updates.
+- [ ] Events represent only committed changes.
+- [ ] Listeners have appropriate transaction boundaries and do not depend on already-ended transactions.
+- [ ] Event Publication Registry or outbox is durably configured when needed.
+- [ ] Consumers are idempotent and have retry/recovery policies.
+- [ ] Event ordering is defined according to the exact invariant scope.
+- [ ] Intermediate states and consistency lag are clearly exposed through APIs.
+- [ ] Read models are not used as the decision source for invariants if they can lag.
+- [ ] Cross-module workflows have a process manager/Saga and compensation where needed.
+- [ ] Module boundaries are verified with architectural tests.
+- [ ] Metrics, logs, traces, and procedures for stuck publications are in place.
 
-Consistency boundary xác định nơi dữ liệu cần được thay đổi nguyên tử để bảo vệ invariant nghiệp vụ. Trong Spring Modulith, module sở hữu boundary thực hiện transaction cục bộ và công bố event sau commit; module nhận cập nhật dữ liệu của mình trong transaction riêng. Kết hợp ranh giới module rõ ràng, Event Publication Registry hoặc outbox, idempotency và process manager giúp hệ thống giữ strong consistency ở nơi cần thiết và eventual consistency ở những luồng có thể chấp nhận xử lý bất đồng bộ.
+Consistency boundaries define where data must be changed atomically to protect business invariants. In Spring Modulith, the module owning a boundary executes a local transaction and publishes events after commit; receiving modules update their data in their own transactions. Combining clear module boundaries, the Event Publication Registry or outbox, idempotency, and process managers enables the system to preserve strong consistency where needed and eventual consistency in flows that can tolerate asynchronous processing.

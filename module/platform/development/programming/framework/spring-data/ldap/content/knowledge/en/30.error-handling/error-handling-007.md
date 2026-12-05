@@ -1,57 +1,57 @@
-# ReferralException, PartialResultException và kết quả chưa đầy đủ
+# ReferralException, PartialResultException, and Incomplete Results
 
-Trong **SPRING_DATA_LDAP**, ứng dụng Java truy cập dịch vụ thư mục LDAP bằng Spring Data LDAP repository, `LdapTemplate` và các entity được ánh xạ từ entry có DN (*Distinguished Name*), `objectClass`, schema và thuộc tính. Khi tìm kiếm trong một nhánh nhỏ của directory, ứng dụng thường nhận các entry rồi ánh xạ thành DTO. Nhưng trong directory nhiều miền, nhiều naming context hoặc có phân tuyến tới LDAP server khác, một truy vấn còn có thể gặp **referral** hoặc **continuation reference**.
+In **SPRING_DATA_LDAP**, Java applications access LDAP directory services using Spring Data LDAP repositories, `LdapTemplate`, and entities mapped from entries with a DN (*Distinguished Name*), `objectClass`, schema, and attributes. When searching a small branch of a directory, an application normally receives entries and maps them to DTOs. However, in a directory spanning multiple domains, multiple naming contexts, or routing references to other LDAP servers, a query can also encounter a **referral** or a **continuation reference**.
 
-Điều nguy hiểm không chỉ là một exception xuất hiện: **ứng dụng có thể chỉ nhìn thấy một phần kết quả và vẫn tưởng đó là danh sách đầy đủ**. Đối với danh bạ hiển thị, kết quả thiếu có thể gây khó hiểu; với kiểm kê tài khoản, đồng bộ người dùng, ánh xạ nhóm để phân quyền hoặc quyết định xóa dữ liệu, việc coi “thiếu dữ liệu” thành “không có dữ liệu” có thể gây lỗi nghiêm trọng.
+The danger is not merely that an exception is thrown: **the application may see only part of the results and still assume the list is complete**. For a directory display, missing results are confusing; for account inventories, user syncs, group mapping for authorization, or data deletion decisions, treating "missing data" as "data does not exist" can cause severe bugs.
 
-Bài thuộc chương **Xử lý lỗi**, giải thích chính xác sự khác biệt giữa `javax.naming.ReferralException`, `javax.naming.PartialResultException` và các runtime exception đã được Spring LDAP chuyển đổi; ý nghĩa của ba chế độ `ignore`/`follow`/`throw`; cách cấu hình `LdapContextSource`, `LdapTemplate`; ranh giới tin cậy khi theo referral; cách xử lý kết quả chưa đầy đủ mà không báo thành công giả.
+This lesson belongs to the **Error Handling** chapter and clearly explains the difference between `javax.naming.ReferralException`, `javax.naming.PartialResultException`, and the runtime exceptions translated by Spring LDAP; the meaning of the three modes `ignore`/`follow`/`throw`; how to configure `LdapContextSource` and `LdapTemplate`; trust boundaries when following referrals; and how to handle incomplete results without reporting false success.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Hiểu referral response và search continuation reference trong LDAPv3.
-- Biết vì sao `ReferralException` có thể xuất hiện khi **duyệt** `NamingEnumeration`, không chỉ khi gọi `search()`.
-- Phân biệt `PartialResultException` với search rỗng và các lỗi size/time limit.
-- Biết tác dụng **và rủi ro** của `setIgnorePartialResultException(true)`.
-- Thiết kế chính sách **strict completeness** hoặc **best effort có nhãn rõ**, phù hợp từng nghiệp vụ.
-- Xác minh endpoint, TLS, credential, ACL, phạm vi DN, referral hop khi có nhiều directory.
-- Viết integration test chứng minh cả tình huống đầy đủ và không đầy đủ.
+- Understand referral responses and search continuation references in LDAPv3.
+- Know why `ReferralException` can appear while **iterating** `NamingEnumeration`, not only when calling `search()`.
+- Distinguish `PartialResultException` from an empty search and from size/time limit errors.
+- Understand the effect **and risks** of `setIgnorePartialResultException(true)`.
+- Design a **strict completeness** or **explicitly labeled best-effort** policy tailored to each business case.
+- Verify endpoints, TLS, credentials, ACLs, DN scope, and referral hops across multiple directories.
+- Write integration tests proving both complete and incomplete scenarios.
 
-## 1. Referral là gì và nó xuất hiện khi nào?
+## 1. What Is a Referral and When Does It Appear?
 
-LDAP tổ chức directory thành cây entry. Một server không nhất thiết nắm toàn bộ dữ liệu của mọi domain hoặc naming context. Nếu thao tác cần đi tới phần cây do server khác quản lý, server có thể trả về một **LDAP URL** để client biết nơi cần tiếp tục tìm.
+LDAP organizes a directory as a tree of entries. A single server does not necessarily hold all data for every domain or naming context. If an operation reaches into a part of the tree managed by another server, the server can return an **LDAP URL** telling the client where to continue.
 
-Ví dụ topology:
+Example topology:
 
 ```text
-                     Client Java
+                     Java Client
                           |
                           v
               LDAP server A (dc=example,dc=org)
                     /               \
                    v                 v
         ou=employees             ou=partners
-        dữ liệu tại A           referral tới server B
+        data on A                referral to server B
                                       |
                                       v
                         LDAP server B (dc=partner,dc=org)
 ```
 
-Một LDAP URL được server trả về có thể trông như:
+An LDAP URL returned by the server may look like:
 
 ```text
 ldap://ldap-partner.example.org:389/ou=people,dc=partner,dc=org
 ```
 
-URL đó là **hướng dẫn đi tới directory khác**, không phải một entry người dùng thông thường. Nó có thể mang host, port, base DN, thuộc tính, scope hoặc filter tùy LDAP URL syntax. Client phải quyết định có theo hay không và theo bằng identity nào.
+That URL is **a pointer to another directory**, not an ordinary user entry. It can carry a host, port, base DN, attributes, scope, or filter per LDAP URL syntax. The client must decide whether to follow it and with which identity.
 
-Trong LDAPv3 có hai tình huống liên quan nhưng không giống nhau:
+In LDAPv3 there are two related but distinct situations:
 
-| Loại | Thời điểm | Nội dung |
+| Type | Timing | Content |
 |---|---|---|
-| **Referral result** | Server không thể thực hiện operation tại vị trí được yêu cầu và trả result code `referral (10)` | LDAP result có danh sách referral URLs |
-| **SearchResultReference** (*continuation reference*) | Trong lúc đang duyệt một **search** có nhiều nhánh | Kết quả search gồm các entry thông thường **xen kẽ** tham chiếu tới nơi tìm tiếp |
+| **Referral result** | Server cannot execute the operation at the requested location and returns result code `referral (10)` | LDAP result containing a list of referral URLs |
+| **SearchResultReference** (*continuation reference*) | While iterating a **search** spanning multiple branches | Search results consist of normal entries **interleaved** with references to places to keep searching |
 
-Ví dụ:
+Example:
 
 ```text
 Search dc=example,dc=org, scope=SUBTREE
@@ -62,61 +62,61 @@ Search dc=example,dc=org, scope=SUBTREE
    +-- SearchResultDone
 ```
 
-**Không phải cứ thấy hai entry là đã đọc hết directory.** Nếu có continuation reference chưa được theo, danh sách nhận từ server A chỉ đầy đủ **trong phạm vi server A đã xử lý**, không đầy đủ cho mục tiêu “mọi user ở mọi nhánh”.
+**Seeing two entries does not mean you have read the whole directory.** If there is an unfollowed continuation reference, the list received from server A is complete only **within the scope server A processed**, not complete for the goal of "every user across every branch."
 
-### 1.1. Referral khác alias và DN
+### 1.1. Referrals Differ from Aliases and DNs
 
-- **DN:** tên của entry trong LDAP namespace, ví dụ `uid=lan,ou=people,dc=example,dc=org`.
-- **Alias:** một entry có thể dẫn đến entry khác trong cùng namespace theo semantics alias dereferencing; cấu hình alias khác referral.
-- **Referral:** cơ chế trả đường dẫn LDAP URL, thường tới một server/naming context khác.
-- **LDAP URL:** bao gồm endpoint và thông tin search, **không** thể thay thế trực tiếp bằng `LdapName`.
+- **DN:** an entry's name in the LDAP namespace, e.g., `uid=lan,ou=people,dc=example,dc=org`.
+- **Alias:** an entry pointing to another entry in the same namespace under alias dereferencing semantics; alias configuration differs from referrals.
+- **Referral:** a mechanism returning LDAP URLs, typically pointing to another server or naming context.
+- **LDAP URL:** includes endpoint and search details, and **cannot** be directly replaced by `LdapName`.
 
-Không nhầm `ContextSource.base` với referral target. Việc chọn một base DN trong Spring LDAP chỉ định phần cây mà context gọi tương đối; nó **không đảm bảo** toàn bộ subtree đó được phục vụ trên cùng một physical server.
+Do not confuse `ContextSource.base` with a referral target. Setting a base DN in Spring LDAP specifies the tree portion relative to which the context runs; it **does not guarantee** the entire subtree is served on one physical server.
 
-## 2. JNDI xử lý referral bằng ignore, follow hoặc throw
+## 2. JNDI Handles Referrals via ignore, follow, or throw
 
-LDAP provider của JNDI đọc cấu hình `Context.REFERRAL`, tương đương khóa environment `java.naming.referral`:
+The JNDI LDAP provider reads the `Context.REFERRAL` setting, corresponding to the environment key `java.naming.referral`:
 
 ```java
 import javax.naming.Context;
 import java.util.Hashtable;
 
 Hashtable<String, Object> env = new Hashtable<>();
-env.put(Context.REFERRAL, "ignore"); // Hoặc "follow", "throw".
+env.put(Context.REFERRAL, "ignore"); // Or "follow", "throw".
 ```
 
-Ba chế độ:
+Three modes:
 
-| Chế độ | Ý nghĩa | Đánh đổi |
+| Mode | Meaning | Trade-off |
 |---|---|---|
-| `ignore` | Bảo provider không theo referral | Kết quả có thể thiếu nhánh; một số server/provider vẫn trả `PartialResultException` |
-| `follow` | Provider thử tự động theo referral | Có thể truy cập thêm LDAP host, tốn thời gian, đụng ACL/TLS/DNS/credentials; cần kiểm soát ranh giới tin cậy |
-| `throw` | Ném JNDI `ReferralException` để ứng dụng tự quyết | Cần tự quản lý context, referral URLs, giới hạn hop, credential và resource |
+| `ignore` | Tells the provider not to follow referrals | Results may miss branches; some servers/providers still throw `PartialResultException` |
+| `follow` | Provider tries to follow referrals automatically | May contact extra LDAP hosts, take extra time, hit ACL/TLS/DNS/credential issues; requires strict trust-boundary controls |
+| `throw` | Throws JNDI `ReferralException` for the application to decide | Must manually manage contexts, referral URLs, hop limits, credentials, and resources |
 
-Theo tài liệu JNDI, mặc định là `ignore` nếu không cấu hình. Khi `ignore` với LDAPv3, provider có thể gửi **Manage Referral/ManageDsaIT control** tới server để yêu cầu xem referral entry như entry thông thường. Nếu server vẫn trả referral/continuation reference mà không tuân theo control, provider có thể ném `PartialResultException`. Vì vậy:
+Per JNDI documentation, the default is `ignore` if unconfigured. When set to `ignore` with LDAPv3, the provider may send the **Manage Referral / ManageDsaIT control** to the server to treat referral entries as ordinary entries. If the server still returns referrals or continuation references without honoring the control, the provider may throw `PartialResultException`. Therefore:
 
-> `ignore` không phải lời hứa rằng search luôn thành công hoặc dữ liệu được trả về đầy đủ.
+> `ignore` is not a promise that searches will always succeed or return complete data.
 
-Với `follow`, provider có thể theo referral sau khi đã trả các local entry của search. Với `throw`, `ReferralException` liên quan continuation reference có thể xuất hiện **ở cuối vòng duyệt**, sau một số entry bình thường. Cách ứng xử này khác với referral result làm operation bị chuyển hướng ngay.
+With `follow`, the provider can follow referrals after returning local search entries. With `throw`, a `ReferralException` associated with a continuation reference may occur **at the end of iteration**, after several normal entries. This behavior differs from a referral result that immediately redirects the operation.
 
-### 2.1. Cấu hình trong Spring LDAP
+### 2.1. Configuration in Spring LDAP
 
-`LdapContextSource` kế thừa `AbstractContextSource` và hỗ trợ:
+`LdapContextSource` extends `AbstractContextSource` and supports:
 
 ```java
 LdapContextSource source = new LdapContextSource();
 source.setUrl("ldaps://ldap.example.org:636");
 source.setBase("dc=example,dc=org");
-source.setReferral("ignore"); // "follow" hoặc "throw" khi thiết kế đã duyệt.
+source.setReferral("ignore"); // "follow" or "throw" when approved by design.
 ```
 
-`source.setReferral("ignore")` tác động đến **provider/JNDI context**, không phải nút bật/tắt hoàn toàn mọi ngoại lệ của `LdapTemplate`. Sau đó `LdapTemplate` còn có cờ riêng để quyết định có **bỏ qua** `PartialResultException` đã phát sinh hay không.
+`source.setReferral("ignore")` affects the **provider/JNDI context**; it is not an on/off switch for all `LdapTemplate` exceptions. Downstream, `LdapTemplate` also has its own flag deciding whether to **ignore** a `PartialResultException` once raised.
 
-Không tạo một `LdapContextSource` mới cho từng request chỉ để đổi referral mode. Chọn chính sách theo **loại nghiệp vụ, directory và ranh giới quyền**; cấu hình qua bean/qualifier rõ ràng. Nếu phải dùng mode khác nhau, nên có context/template chuyên biệt thay vì thay đổi thuộc tính shared bean trong khi nhiều request đang chạy.
+Do not create a new `LdapContextSource` per request just to switch referral modes. Choose the policy by **business use case, directory, and permission boundary**, and configure explicit beans/qualifiers. If different modes are required, use dedicated contexts/templates instead of mutating shared bean properties while requests are in flight.
 
-## 3. ReferralException: yêu cầu xử lý chuyển hướng
+## 3. ReferralException: Request to Handle Redirection
 
-Trong JNDI:
+In JNDI:
 
 ```text
 javax.naming.ReferralException
@@ -124,20 +124,20 @@ javax.naming.ReferralException
     +-- javax.naming.ldap.LdapReferralException (provider/JNDI)
 ```
 
-`ReferralException` là ngoại lệ có API để xử lý referral:
+`ReferralException` provides APIs to handle referrals:
 
-- `getReferralInfo()`: lấy thông tin hướng dẫn tham chiếu, thường là LDAP URL hoặc cấu trúc provider cung cấp.
-- `getReferralContext()` hoặc `getReferralContext(env)`: lấy context tới referral target.
-- `skipReferral()`: bỏ qua referral đang xét và xem có referral khác không.
-- `retryReferral()`: thử lại referral hiện tại sau khi điều chỉnh thông tin.
+- `getReferralInfo()`: retrieves reference details, typically an LDAP URL or provider-supplied structure.
+- `getReferralContext()` or `getReferralContext(env)`: obtains a context to the referral target.
+- `skipReferral()`: skips the current referral and checks if another referral remains.
+- `retryReferral()`: retries the current referral after adjusting details.
 
-Đây là các API **ở JNDI layer**. Khi dùng Spring `LdapTemplate`, `NamingException` checked của JNDI thường được chuyển sang **runtime exception** trong package `org.springframework.ldap`; ví dụ `org.springframework.ldap.ReferralException` hoặc `org.springframework.ldap.LdapReferralException`. Runtime wrapper không có cùng hợp đồng xử lý referral context như JNDI checked exception.
+These are **JNDI-layer** APIs. When using Spring `LdapTemplate`, checked JNDI `NamingException`s are usually converted into **runtime exceptions** in package `org.springframework.ldap`, such as `org.springframework.ldap.ReferralException` or `org.springframework.ldap.LdapReferralException`. The runtime wrapper does not share the same referral-context handling contract as the checked JNDI exception.
 
-**Không viết code `catch (javax.naming.ReferralException)` quanh `ldapTemplate.search(...)` rồi kỳ vọng bắt được mọi referral**. Với đường xử lý chuẩn của Spring LDAP, hãy kiểm tra loại Spring runtime exception hoặc nguyên nhân gốc. Muốn kiểm soát vòng đời referral bằng `getReferralContext()`, thường cần đường JNDI trực tiếp hoặc một tích hợp provider chuyên biệt.
+**Do not write `catch (javax.naming.ReferralException)` around `ldapTemplate.search(...)` expecting to catch every referral.** On standard Spring LDAP paths, check the Spring runtime exception type or root cause. To control the referral lifecycle via `getReferralContext()`, you generally need a direct JNDI path or a specialized provider integration.
 
-### 3.1. ReferralException có thể phát sinh giữa lúc duyệt
+### 3.1. ReferralException Can Occur Mid-Iteration
 
-Ví dụ JNDI **cố ý không tự follow** để quan sát đúng điểm lỗi:
+JNDI example that **intentionally avoids auto-following** to observe the exact failure point:
 
 ```java
 import java.util.Hashtable;
@@ -178,19 +178,19 @@ public final class ReferralProbe {
                     "(objectClass=inetOrgPerson)",
                     controls);
 
-            // hasMore() HOẶC next() có thể ném NamingException/referral.
+            // hasMore() OR next() may throw NamingException/referral.
             while (results.hasMore()) {
                 SearchResult entry = results.next();
                 System.out.println("local entry: " + entry.getName());
             }
         } catch (ReferralException ex) {
-            // Đã thấy local entry chưa có nghĩa đã đọc hết directory.
-            // Không tự follow URL chưa được xác minh!
+            // Seeing local entries does not mean the whole directory was read.
+            // Do not blindly follow unverified URLs!
             throw new IllegalStateException(
-                    "Cần xử lý referral theo chính sách tin cậy", ex);
+                    "Referral must be handled under trust policy", ex);
         } catch (PartialResultException ex) {
             throw new IllegalStateException(
-                    "JNDI chỉ có một phần kết quả", ex);
+                    "JNDI returned only partial results", ex);
         } finally {
             if (results != null) {
                 results.close();
@@ -201,112 +201,112 @@ public final class ReferralProbe {
 }
 ```
 
-Ví dụ dành cho **LDAP test directory**, giả định đã cấp đúng server URL, CA/truststore và password qua biến môi trường. Không bật debug in credential. Code cố ý **dừng** khi gặp referral, không theo referral; đây là một trình quan sát lỗi, **không phải bộ search xuyên directory hoàn chỉnh**.
+This example targets an **LDAP test directory**, assuming a valid server URL, CA/truststore, and password via environment variable. Do not enable debug logging that prints credentials. The code intentionally **stops** upon encountering a referral rather than following it; it is an error observer, **not a complete cross-directory search engine**.
 
-Điểm đáng nhớ: `try/catch` bao quanh cả `context.search(...)` và vòng `while (results.hasMore())`. Nếu chỉ bắt lỗi ở lệnh gọi `search`, có thể bỏ sót `ReferralException` đến **sau các entry đầu tiên**.
+Key takeaway: `try/catch` wraps both `context.search(...)` and the `while (results.hasMore())` loop. Catching errors only on `search` can miss a `ReferralException` arriving **after the initial entries**.
 
-### 3.2. Khi phải tự theo referral bằng JNDI
+### 3.2. When You Must Follow Referrals Manually with JNDI
 
-Quy trình an toàn ở mức thiết kế:
+Safe design-level workflow:
 
-1. Nhận `ReferralException`, đọc referral information từ provider nhưng xem đó là **dữ liệu chưa tin cậy**.
-2. Parse LDAP URL và áp dụng **allowlist host/port/protocol/naming context**; bảo đảm TLS certificate và hostname được xác minh.
-3. Giới hạn số hop, số target, thời gian tìm kiếm, kích thước kết quả và xử lý vòng lặp.
-4. Chọn **credential riêng có quyền tối thiểu** cho target; không mặc định chuyển bind password của server A sang server B.
-5. Gọi `getReferralContext(env)` chỉ sau khi policy đã chấp nhận target; chạy lại operation với tham số phù hợp.
-6. Đóng context/enumeration đúng cách, đánh dấu từng partition thành công/thất bại.
-7. Nếu có target không đọc được, trả trạng thái **INCOMPLETE/FAILED**, không gộp vào thành “không có user”.
+1. Catch `ReferralException`, read referral information from the provider, and treat it as **untrusted data**.
+2. Parse the LDAP URL and enforce an **allowlist of hosts/ports/protocols/naming contexts**; ensure TLS certificate and hostname verification are enabled.
+3. Cap hop counts, target counts, search time, and result size, and handle cycles.
+4. Pick **least-privilege credentials specific** to the target; never forward server A's bind password to server B by default.
+5. Call `getReferralContext(env)` only after policy approves the target; re-run the operation with appropriate parameters.
+6. Close contexts/enumerations properly and track success/failure per partition.
+7. If any target cannot be read, return an **INCOMPLETE/FAILED** status rather than collapsing it into "user not found."
 
-Oracle JNDI nêu rõ `getReferralContext()` không tham số có thể kế thừa environment từ context cũ, **bao gồm các thông tin bảo mật**. Với `follow` tự động, provider cũng có thể dùng credential gốc cho referral target theo cấu hình. Vì vậy, **credential forwarding** là vấn đề an toàn thực tế, không phải chỉ là lỗi mạng.
+Oracle JNDI documents that parameterless `getReferralContext()` can inherit the environment from the prior context, **including security credentials**. With automatic `follow`, the provider may also reuse original credentials on referral targets depending on configuration. Therefore, **credential forwarding** is a real security concern, not merely a network quirk.
 
-**Không triển khai logic thủ công dựa vào `ex.getReferralInfo().toString()` rồi nối với một URL tùy ý.** Referral info có cấu trúc do provider quyết định; một LDAP URL cần được parse đúng và kiểm chứng. Với workload nhạy cảm, chủ động cấu hình danh sách directory được phép rồi search từng endpoint có thể dễ audit hơn việc follow referral động.
+**Do not build manual logic using `ex.getReferralInfo().toString()` concatenated with arbitrary URLs.** Referral info structure is provider-defined; an LDAP URL must be parsed and validated properly. For sensitive workloads, explicitly configuring a list of permitted directories and querying each endpoint can be easier to audit than dynamic referral following.
 
-## 4. PartialResultException: đã trả đủ kết quả hay chưa?
+## 4. PartialResultException: Were Complete Results Returned?
 
-Trong JNDI:
+In JNDI:
 
 ```text
 javax.naming.PartialResultException
 ```
 
-Đây là một `NamingException` cho biết provider **không thể trả toàn bộ kết quả lẽ ra có thể có**. Với LDAP, nó thường xuất hiện khi không thể xử lý referral, ví dụ server vẫn trả continuation references dù mode là `ignore`.
+This is a `NamingException` indicating that the provider **could not return all results that might exist**. With LDAP, it typically appears when referrals cannot be resolved—for example, when the server still returns continuation references despite `ignore` mode.
 
-Trong Spring LDAP, lỗi được chuyển thành runtime:
+In Spring LDAP, the error is translated to runtime:
 
 ```text
 org.springframework.ldap.PartialResultException
 ```
 
-Hai lớp có **tên giống nhau nhưng ở hai package khác nhau**. Khi viết code catch ở tầng service đang dùng `LdapTemplate`, cần import đúng loại **Spring**:
+The two classes have **the same name in two different packages**. When catching it in a service layer using `LdapTemplate`, import the **Spring** type:
 
 ```java
 import org.springframework.ldap.PartialResultException;
 ```
 
-### 4.1. “Partial” khác “không tìm thấy”
+### 4.1. "Partial" Is Different from "Not Found"
 
-Ví dụ query tìm thành viên nhóm `cn=admins`:
+Example query finding members of `cn=admins`:
 
 ```text
 LDAP partition A:
   uid=lan,ou=employees,...
   uid=binh,ou=employees,...
 
-LDAP partition B (được referral đến):
+LDAP partition B (referred to):
   uid=mai,ou=partners,...
 
-Nếu chỉ lấy partition A, kết quả = [lan, binh].
-Nếu mục tiêu là toàn bộ A + B, kết quả này là INCOMPLETE.
+If only partition A is read, results = [lan, binh].
+If the goal is all of A + B, this result is INCOMPLETE.
 ```
 
-Không được suy ra:
+Do not infer:
 
 ```text
-Không thấy uid=mai trong list
-=> uid=mai không tồn tại
-=> chắc chắn có thể xóa tài khoản/cấp quyền/thu hồi dữ liệu
+uid=mai not seen in list
+=> uid=mai does not exist
+=> safe to delete account / grant access / revoke data
 ```
 
-Đúng hơn:
+Instead:
 
 ```text
-Không thấy uid=mai trong nguồn đã khảo sát
-+ có referral chưa xử lý
-=> CHƯA ĐỦ THÔNG TIN để kết luận uid=mai không tồn tại.
+uid=mai not seen in scanned sources
++ unresolved referral present
+=> NOT ENOUGH INFORMATION to conclude uid=mai does not exist.
 ```
 
-Đối với API “tìm chính xác người trong OU nội bộ”, nếu OU nội bộ là **nguồn authoritative** và không cần đi theo referral ngoài OU, ứng dụng có thể chấp nhận phạm vi đó là đầy đủ **cho contract đã định nghĩa**. Nhưng với API “tìm mọi người trên cả forest”, không thể chấp nhận cùng một danh sách như kết quả toàn cục.
+For an API whose contract is "find users strictly within the internal OU", if the internal OU is **authoritative** and external referrals need not be followed, the application may treat that scope as complete **for that defined contract**. However, for an API claiming "find everyone across the entire forest", that same list cannot be treated as a global result.
 
-### 4.2. PartialResultException không nói rõ tỷ lệ kết quả còn thiếu
+### 4.2. PartialResultException Does Not Tell You How Much Is Missing
 
-Đừng coi tên lỗi là “đã trả đúng 50% dữ liệu” hay “chỉ thiếu một entry”. Exception không chứa tỷ lệ phần trăm đáng tin cậy. Dữ liệu có thể đã được trả đến callback hoặc enumeration **trước khi lỗi xuất hiện**, song không có bảo đảm nó bao phủ mọi partition.
+Do not assume the error means "50% of data was returned" or "only one entry is missing." The exception carries no reliable percentage. Data may have been delivered to callbacks or the enumeration **before the error surfaced**, with no guarantee it covers all partitions.
 
-Một ngoại lệ khác có thể dẫn đến thiếu kết quả, ví dụ size/time limit, ACL, referral loop, server down, paged-results cookie lỗi. **Không dựa vào mỗi loại `PartialResultException` để chứng minh kết quả hoàn chỉnh**.
+Other exceptions can also lead to missing results, such as size/time limits, ACLs, referral loops, server downtime, or expired paged-results cookies. **Do not rely solely on the absence of `PartialResultException` to prove result completeness.**
 
-## 5. LdapTemplate.setIgnorePartialResultException(true): tác dụng và rủi ro
+## 5. LdapTemplate.setIgnorePartialResultException(true): Effects and Risks
 
-Spring LDAP có phương thức:
+Spring LDAP provides:
 
 ```java
 LdapTemplate ldapTemplate = new LdapTemplate(contextSource);
 ldapTemplate.setIgnorePartialResultException(true);
 ```
 
-Theo Javadoc Spring LDAP, cờ mặc định là **`false`**. Khi bật `true`, `LdapTemplate` bỏ qua JNDI `PartialResultException` trong quá trình search — một workaround từng được dùng với một số topology Active Directory có hành vi referral khó xử lý.
+Per Spring LDAP Javadoc, the default flag is **`false`**. When set to `true`, `LdapTemplate` ignores JNDI `PartialResultException` during searches—a workaround historically used for Active Directory topologies with tricky referral behavior.
 
-**Điều cờ này KHÔNG làm:**
+**What this flag does NOT do:**
 
-- Không tự động follow referral tới target khác.
-- Không bổ sung entry từ partition không truy cập được.
-- Không sửa lỗi DNS, TLS, ACL hoặc sai bind credential.
-- Không đảm bảo `List<T>` trả về là **toàn bộ** kết quả mong đợi.
-- Không cung cấp một cờ `partial=true` cho caller khi exception bị bỏ qua.
+- Does not automatically follow referrals to other targets.
+- Does not fetch entries from unreachable partitions.
+- Does not fix DNS, TLS, ACL, or wrong bind credential errors.
+- Does not guarantee the returned `List<T>` contains **all** expected results.
+- Does not expose a `partial=true` flag to callers when an exception was ignored.
 
-Khi bỏ qua, template có thể trả về **những entry đã thu thập được tới thời điểm lỗi**, hoặc không có entry phù hợp trong phần nó đã khảo sát. Caller không nên coi đó là một danh sách hoàn chỉnh của directory.
+When ignored, the template may return **whatever entries were collected up to the error**, or no matching entries from the portion scanned. Callers must not treat that as a complete directory listing.
 
-### 5.1. Hai cấu hình, hai contract khác nhau
+### 5.1. Two Configurations, Two Different Contracts
 
-**Cấu hình strict (mặc định đề xuất cho nghiệp vụ đòi completeness):**
+**Strict configuration (recommended default for workflows requiring completeness):**
 
 ```java
 LdapTemplate strictTemplate = new LdapTemplate(contextSource);
@@ -315,60 +315,60 @@ strictTemplate.setIgnoreSizeLimitExceededException(false);
 strictTemplate.setIgnoreNameNotFoundException(false);
 ```
 
-**Cấu hình cho màn hình best-effort có chủ đích:**
+**Configuration for an intentional best-effort screen:**
 
 ```java
 LdapTemplate bestEffortTemplate = new LdapTemplate(contextSource);
 bestEffortTemplate.setIgnorePartialResultException(true);
 
-// Không gọi template này từ luồng kiểm kê/cấp quyền cần dữ liệu đầy đủ.
+// Do not call this template from inventory/authorization flows requiring full data.
 ```
 
-Nếu bật `ignorePartialResultException=true`, **caller không biết chắc lần gọi vừa rồi có bị partial hay không** chỉ từ return value. Vì vậy API phải có contract cố định kiểu “danh sách trong vùng local / không đảm bảo toàn bộ forest”; không nên gắn cờ `complete=true` cho từng invocation mà bạn không thể chứng minh.
+If `ignorePartialResultException=true` is enabled, **callers cannot tell from the return value whether a given call was partial**. Therefore, the API must have a fixed contract like "local region listing / does not guarantee full forest", and should never emit `complete=true` per invocation unless provable.
 
-Đừng sửa một bean `LdapTemplate` toàn ứng dụng sang `ignore=true` chỉ để hết exception trên một màn hình; hành vi đó có thể thay đổi ngầm ý nghĩa của các chức năng khác, như đồng bộ danh bạ hay xác thực quyền nhóm.
+Do not change an application-wide `LdapTemplate` bean to `ignore=true` just to silence exceptions on one UI screen; doing so silently changes the semantics of other features such as directory sync or group authorization checks.
 
-### 5.2. Cảnh báo mặc định liên quan SizeLimitExceededException
+### 5.2. Default Warning Regarding SizeLimitExceededException
 
-`LdapTemplate` còn có:
+`LdapTemplate` also has:
 
 ```java
 ldapTemplate.setIgnoreSizeLimitExceededException(false);
 ```
 
-Javadoc Spring LDAP hiện hành nêu mặc định của **`ignoreSizeLimitExceededException` là `true`** (vì một số search chủ ý đặt count limit). Do đó, **một phép search không ném `PartialResultException` không đủ để bảo đảm completeness**: quá trình có thể bị giới hạn kết quả mà người viết không phát hiện theo chính sách mặc định.
+Current Spring LDAP Javadoc states that **`ignoreSizeLimitExceededException` defaults to `true`** (because some searches deliberately set a count limit). Consequently, **a search that does not throw `PartialResultException` is not enough to guarantee completeness**: results may have been truncated under the default policy without the author noticing.
 
-Nếu nghiệp vụ cần biết **toàn bộ entry trong scope**, hãy kiểm tra cả `SearchControls.countLimit`, server-side administrative size limit, time limit, paging policy và cách hạ tầng trả các lỗi liên quan. Cờ `ignoreSizeLimitExceededException=false` giúp không âm thầm nuốt lỗi size limit khi server/provider phát sinh exception, nhưng không thay thế cơ chế phân trang hoặc snapshot consistency.
+If business logic needs **every entry in scope**, verify `SearchControls.countLimit`, server-side administrative size limits, time limits, paging policies, and how infrastructure reports limit errors. Setting `ignoreSizeLimitExceededException=false` prevents silently swallowing size-limit errors when the server/provider raises an exception, though it does not replace pagination or snapshot consistency.
 
-**Ví dụ:** `.countLimit(100)` cố tình đặt trần 100 kết quả. Ngay cả khi không có exception, nó chỉ có nghĩa “tối đa 100 entry”, **không** phải “directory chỉ có 100 entry”.
+**Example:** `.countLimit(100)` deliberately caps results at 100. Even with no exception thrown, it only means "at most 100 entries", **not** "the directory only has 100 entries."
 
-## 6. Chọn chính sách cho từng loại nghiệp vụ
+## 6. Choosing a Policy per Business Use Case
 
-Đề xuất phân biệt:
+Recommended distinctions:
 
-| Nghiệp vụ | Mức hoàn chỉnh yêu cầu | Chiến lược hợp lý |
+| Business Case | Required Completeness Level | Sensible Strategy |
 |---|---|---|
-| Autocomplete tên trong OU nội bộ | Có thể chấp nhận best effort | Giới hạn base rõ, trả tối đa N gợi ý, không suy ra uniqueness toàn forest |
-| Trang danh bạ trong một domain authoritative | Đầy đủ **trong domain đó** | Search trực tiếp domain, kiểm tra ACL/limit, không hứa toàn forest |
-| Danh sách tài khoản phục vụ audit | Cần đầy đủ theo scope audit | Strict; nếu một partition fail, báo incomplete/failed |
-| Đồng bộ mọi tài khoản từ nhiều domain | Cần đầy đủ hoặc có checkpoint rõ | Fan-out tới nguồn tin cậy, ghi completion per source, reconciliation |
-| Kiểm tra “user X không tồn tại trong tổ chức” | Cần dữ liệu đầy đủ toàn bộ nguồn liên quan | Không kết luận `false` chỉ từ một search partial |
-| Tính thành viên nhóm để cấp quyền | Yêu cầu bảo mật cao | Dùng nguồn authoritative, fail closed nếu lookup nhóm thiếu; quy tắc nested/primary group rõ |
-| Xóa bản ghi đích không còn tồn tại ở LDAP | Cực kỳ nhạy cảm với false negative | Không xóa nếu bất kỳ source liên quan chưa hoàn tất |
+| Name autocomplete inside an internal OU | Best effort acceptable | Clear base limit, return at most N suggestions, never infer forest-wide uniqueness |
+| Directory page within one authoritative domain | Complete **within that domain** | Query domain directly, check ACLs/limits, do not promise whole forest |
+| Account listing for audit | Complete within audit scope | Strict; if a partition fails, report incomplete/failed |
+| Sync all accounts across multiple domains | Complete or explicitly checkpointed | Fan out to trusted sources, record completion per source, reconcile |
+| Checking "user X does not exist in organization" | Complete data across all relevant sources | Never conclude `false` from a partial search |
+| Computing group membership for authorization | High security requirement | Use authoritative source, fail closed if group lookup is incomplete; clear nested/primary group rules |
+| Deleting target records absent from LDAP | Extremely sensitive to false negatives | Do not delete if any relevant source did not complete |
 
-Điểm quan trọng là **định nghĩa completeness theo hợp đồng**:
+The key is **defining completeness by contract**:
 
 ```text
-complete = tất cả nguồn có trách nhiệm cho phạm vi đã định
-           được truy vấn/kiểm tra thành công
-           với filter/scope/ACL/limit đã xác minh.
+complete = all sources responsible for the defined scope
+           were queried/checked successfully
+           with verified filter/scope/ACLs/limits.
 ```
 
-Không nhất thiết phải tìm **mọi entry trên mọi LDAP server** trong tất cả API. Nhưng phải biết rõ **nguồn nào authoritative** đối với từng yêu cầu và không gắn nhãn “đủ” khi còn referral/partition chưa được giải quyết.
+Not every API needs to search **every entry on every LDAP server**. However, you must know clearly **which source is authoritative** for each request and never label results "complete" when referrals or partitions remain unresolved.
 
-## 7. Cấu hình Spring LDAP: mặc định nghiêm ngặt
+## 7. Spring LDAP Configuration: Strict Defaults
 
-Ví dụ Spring Boot + Java 17 với `LdapContextSource` riêng cho directory nội bộ, endpoint LDAPS, một tài khoản chỉ đọc và `LdapTemplate` có chính sách phát hiện lỗi.
+Example with Spring Boot + Java 17 using a dedicated `LdapContextSource` for an internal directory, an LDAPS endpoint, a read-only account, and an `LdapTemplate` configured to surface errors.
 
 **`DirectoryConfiguration.java`**
 
@@ -399,7 +399,7 @@ public class DirectoryConfiguration {
         source.setUserDn(bindDn);
         source.setPassword(password);
         source.setReferral("ignore");
-        source.setPooled(false); // Không trộn native JNDI pooling ngoài ý muốn.
+        source.setPooled(false); // Avoid unintentionally mixing native JNDI pooling.
         source.setBaseEnvironmentProperties(Map.of(
                 "com.sun.jndi.ldap.connect.timeout", "3000",
                 "com.sun.jndi.ldap.read.timeout", "5000"));
@@ -420,7 +420,7 @@ public class DirectoryConfiguration {
 }
 ```
 
-**`application.yml` — chỉ minh họa secret reference**
+**`application.yml` — illustrates secret references only**
 
 ```yaml
 app:
@@ -431,13 +431,13 @@ app:
     bind-password: ${LDAP_BIND_PASSWORD}
 ```
 
-**Phải hiểu ý nghĩa cấu hình:** `source.setReferral("ignore")` nghĩa là scope của service **không chủ động theo referral**. Kết hợp `setIgnorePartialResultException(false)` cho phép báo lỗi khi provider nhận referral mà không xử lý được. Tuy nhiên, việc `ignore` cùng ManageDsaIT khiến provider/server không báo mọi referral là một exception trong mọi trường hợp; một search trả về bình thường **chỉ đủ cơ sở kết luận cho nguồn đã xác minh là authoritative**.
+**Understand what the configuration means:** `source.setReferral("ignore")` means the service's scope **does not actively follow referrals**. Combining it with `setIgnorePartialResultException(false)` allows surfacing an error when the provider receives a referral it cannot handle. Still, `ignore` together with ManageDsaIT does not make every referral throw an exception in all scenarios; a normal return **only supports conclusions for a verified authoritative source**.
 
-Không dùng một câu lệnh `source.setReferral("follow")` để biến toàn bộ hệ thống thành “cross-domain search an toàn” trước khi kiểm tra TLS, credential forwarding, hop limit, ACL và tính duy nhất của DN.
+Do not use a single `source.setReferral("follow")` setting to turn the whole system into "safe cross-domain search" before checking TLS, credential forwarding, hop limits, ACLs, and DN uniqueness.
 
-### 7.1. Nếu có hai chính sách, dùng hai bean
+### 7.1. If You Have Two Policies, Use Two Beans
 
-Để tránh side effect của việc thay đổi flags lúc runtime:
+To avoid side effects from mutating flags at runtime:
 
 ```java
 @Bean("suggestionLdapTemplate")
@@ -450,31 +450,31 @@ LdapTemplate suggestionLdapTemplate(
 }
 ```
 
-Đoạn này là **method bổ sung trong class cấu hình** ở trên. Việc tạo hai template không tự tạo hai LDAP endpoints; cả hai dùng một `ContextSource` nên có cùng `Context.REFERRAL` policy. Để chọn `follow`/`throw` theo nghiệp vụ, cần context source **riêng** được cấu hình rõ.
+This snippet is an **additional method inside the configuration class** above. Creating two templates does not create two LDAP endpoints; both share one `ContextSource` and therefore share the same `Context.REFERRAL` policy. To use `follow`/`throw` for a specific use case, define a **separate** explicitly configured context source.
 
-`suggestionLdapTemplate` chỉ hợp lý cho API có hợp đồng **best effort** và biết rõ không cần dữ liệu từ các referral. **Không** dùng cho tổng hợp số lượng user toàn tổ chức, quyết định cấp quyền hoặc xóa dữ liệu dựa trên việc không tìm thấy entry.
+`suggestionLdapTemplate` is only appropriate for **best-effort** APIs that clearly do not need data from referrals. **Never** use it for organization-wide user counts, authorization decisions, or deleting records based on entry absence.
 
-## 8. Service phân loại lỗi thay vì trả list rỗng
+## 8. Service Classifies Errors Instead of Returning an Empty List
 
-Một lỗi phổ biến:
+A common mistake:
 
 ```java
-// KHÔNG làm thế này:
+// DO NOT do this:
 try {
     return ldapTemplate.search(query, mapper);
 } catch (Exception ex) {
-    return List.of(); // Biến LDAP outage/referral thành "không có user".
+    return List.of(); // Turns an LDAP outage/referral into "no users".
 }
 ```
 
-Thiết kế tốt hơn là chuyển exception từ tầng kết nối thành **lỗi có nghĩa với nghiệp vụ**, rồi phân biệt được:
+A better design translates connection-layer exceptions into **business-meaningful errors**, distinguishing:
 
-- Tìm không có entry **sau một query hoàn chỉnh trong nguồn authoritative**.
-- Không đọc được toàn bộ do referral, giới hạn hoặc timeout.
-- Bind/ACL/schema sai.
-- LDAP server tạm ngắt, có thể retry có kiểm soát.
+- No matching entries found **after a complete query against an authoritative source**.
+- Incomplete read due to referrals, limits, or timeouts.
+- Misconfigured bind/ACL/schema.
+- Transient LDAP server disconnect, eligible for controlled retry.
 
-### 8.1. Domain exception báo incompleteness
+### 8.1. Domain Exception Signaling Incompleteness
 
 **`DirectoryIncompleteException.java`**
 
@@ -517,7 +517,7 @@ public class DirectorySearchService {
 
     public List<String> findUidsWithinAuthoritativeOu(String surname) {
         if (surname == null || surname.isBlank()) {
-            throw new IllegalArgumentException("surname không được rỗng");
+            throw new IllegalArgumentException("surname must not be blank");
         }
 
         LdapQuery search = query()
@@ -532,44 +532,44 @@ public class DirectorySearchService {
             return ldapTemplate.search(search, mapper);
         } catch (PartialResultException | ReferralException ex) {
             throw new DirectoryIncompleteException(
-                    "Truy vấn LDAP không bao phủ đầy đủ phạm vi", ex);
+                    "LDAP query did not cover the full scope", ex);
         } catch (SizeLimitExceededException | TimeLimitExceededException ex) {
             throw new DirectoryIncompleteException(
-                    "Truy vấn LDAP bị giới hạn trước khi hoàn tất", ex);
+                    "LDAP query hit a limit before completing", ex);
         }
     }
 }
 ```
 
-Trong code trên:
+In the code above:
 
-1. `PartialResultException` và `ReferralException` là các **runtime exception thuộc `org.springframework.ldap`**, khác các lớp `javax.naming.*` ở JNDI.
-2. `.where("sn").is(surname)` xây filter đúng cú pháp từ dữ liệu input, tránh LDAP filter injection do nối chuỗi.
-3. Service không trả một danh sách rỗng khi có lỗi; caller biết **không được dùng kết quả để kết luận người dùng vắng mặt**.
-4. Những lỗi khác như `CommunicationException`, `AuthenticationException` hay `NoPermissionException` **không được biến thành “không tìm thấy”**; lớp API/global error handler phân loại riêng.
-5. Phương thức vẫn chỉ có nghĩa **“trong OU authoritative”**. Một truy vấn chạy thành công không tự đảm bảo đầy đủ toàn forest nếu search policy không bao phủ các partition khác.
+1. `PartialResultException` and `ReferralException` are **runtime exceptions in `org.springframework.ldap`**, distinct from JNDI's `javax.naming.*` classes.
+2. `.where("sn").is(surname)` builds a properly escaped filter from input data, preventing LDAP filter injection from string concatenation.
+3. The service never returns an empty list on error; callers know **not to use the result to conclude a user is absent**.
+4. Other errors such as `CommunicationException`, `AuthenticationException`, or `NoPermissionException` are **not turned into "not found"**; the API/global error handler classifies them separately.
+5. The method still means **"within the authoritative OU"** only. A successful query does not automatically ensure forest-wide completeness if search policy does not cover other partitions.
 
-Ví dụ giả định entry có `uid` đơn trị, được trả về cho tài khoản bind. Khi `uid` thiếu/ẩn bởi ACL, mapper có thể phát sinh lỗi và phải được xử lý như lỗi dữ liệu/quyền, không tự trả `null` rồi coi entry không tồn tại.
+The example assumes entries have a single-valued `uid` visible to the bind account. When `uid` is missing or hidden by ACLs, the mapper may throw an error and should be handled as a data/permission error rather than silently returning `null` and assuming the entry does not exist.
 
-### 8.2. Không biến incomplete thành 404
+### 8.2. Do Not Turn Incomplete Results into 404
 
-Với một HTTP API:
+For an HTTP API:
 
 ```text
 GET /api/people?sn=Nguyen
     |
-    +-- LDAP search complete, list=[] -> 200 [] (không khớp trong scope)
+    +-- LDAP search complete, list=[] -> 200 [] (no matches in scope)
     |
-    +-- LDAP partial/referral chưa giải quyết -> lỗi có ý nghĩa, ví dụ 503
+    +-- Unresolved LDAP partial/referral -> meaningful error, e.g., 503
     |
-    +-- LDAP ACL không đủ quyền -> lỗi hệ thống/permission, không giả 404
+    +-- Insufficient LDAP ACLs -> system/permission error, do not fake 404
     |
-    +-- Query sai do input -> 400 theo validation của API
+    +-- Invalid query due to input -> 400 per API validation
 ```
 
-`503 Service Unavailable` có thể phù hợp với phụ thuộc directory không thể cung cấp dữ liệu cần thiết tại thời điểm đó. `502 Bad Gateway` cũng có thể phù hợp với một gateway tùy kiến trúc; đây là **quy ước API**, không phải LDAP result code. Nếu client được phép nhận dữ liệu một phần, thiết kế response kiểu `complete=false`, `coveredSources` và `failedSources` rõ ràng, không chỉ trả HTTP 200 cùng một danh sách trần.
+`503 Service Unavailable` can be suitable when the directory dependency cannot supply the required data at that time. `502 Bad Gateway` may also fit a gateway depending on architecture; this is an **API convention**, not an LDAP result code. If clients are permitted to consume partial data, design an explicit response contract with fields like `complete=false`, `coveredSources`, and `failedSources`, rather than returning HTTP 200 with a bare list.
 
-Ví dụ contract JSON best effort:
+Example best-effort JSON contract:
 
 ```json
 {
@@ -583,58 +583,58 @@ Ví dụ contract JSON best effort:
 }
 ```
 
-**Không dùng response trên làm đầu vào duy nhất cho kiểm kê hay xóa tài khoản** nếu `complete=false`. Các trường được chọn là contract minh họa do ứng dụng định nghĩa, không phải response mặc định của `LdapTemplate`.
+**Do not use that response as the sole input for account audits or deletions** when `complete=false`. The chosen fields are an illustrative application-defined contract, not a default response from `LdapTemplate`.
 
-## 9. Không phải mọi kết quả thiếu đều ném PartialResultException
+## 9. Not Every Missing Result Throws PartialResultException
 
-Một bộ kiểm tra độ đầy đủ cần xét nhiều nguyên nhân:
+A completeness checklist must consider multiple causes:
 
-| Tình huống | Lỗi/biểu hiện thường gặp | Cần hiểu |
+| Scenario | Common Error / Symptom | What to Understand |
 |---|---|---|
-| JNDI mode `ignore` nhưng vẫn gặp continuation reference | `javax.naming.PartialResultException`; Spring chuyển thành runtime tương ứng | Một phần kết quả chưa được duyệt |
-| Mode `throw` gặp referral | `javax.naming.ReferralException` (JNDI) | Cần xử lý referral hoặc tuyên bố incomplete |
-| Mode `follow` nhưng referral target không truy cập được | Có thể có communication/authentication/naming error | Không suy ra empty; cần xác định partition nào fail |
-| Server áp đặt size limit | `SizeLimitExceededException` hoặc tập kết quả bị chặn theo provider | Chưa chắc có toàn bộ entry |
-| Server time limit | `TimeLimitExceededException` hoặc request timeout | Không coi phần đã nhận là hoàn tất |
-| Client chủ động `countLimit(100)` | Tối đa 100 entry, có thể không có exception | Hợp đồng query có giới hạn; không kết luận chỉ có 100 |
-| Paged-results cookie hết hạn | Lỗi control/cookie hoặc kết nối không còn cùng phiên | Batch chưa hoàn tất dù đã đọc vài trang |
-| ACL không cho xem entry/attribute | Có thể search không trả entry hoặc thiếu thuộc tính | “Không nhìn thấy” khác “không tồn tại” |
-| Base DN không tồn tại | `NameNotFoundException` nếu không bị bỏ qua | Search cấu hình sai hoặc nhánh đã đổi |
-| Referral loop/hop limit | Lỗi provider hoặc vượt giới hạn referral | Không retry vô hạn |
-| Entry đổi DN trong khi duyệt | Entry có thể bị bỏ sót/lặp tùy server và paging | Không có snapshot toàn cục mặc định |
+| JNDI mode `ignore` still hits continuation reference | `javax.naming.PartialResultException`; Spring translates to runtime counterpart | Part of results was not traversed |
+| Mode `throw` hits referral | `javax.naming.ReferralException` (JNDI) | Must handle referral or declare incomplete |
+| Mode `follow` with unreachable referral target | Communication/authentication/naming error may occur | Do not infer empty; identify which partition failed |
+| Server enforces size limit | `SizeLimitExceededException` or provider-truncated results | Not guaranteed to have all entries |
+| Server time limit | `TimeLimitExceededException` or request timeout | Do not treat received portion as complete |
+| Client sets `countLimit(100)` | At most 100 entries, possibly no exception | Query contract is bounded; do not conclude only 100 exist |
+| Paged-results cookie expired | Control/cookie error or connection no longer in same session | Batch incomplete despite reading several pages |
+| ACL hides entry/attribute | Search may return no entry or omit attributes | "Not visible" differs from "does not exist" |
+| Base DN does not exist | `NameNotFoundException` if not ignored | Search misconfigured or branch moved |
+| Referral loop / hop limit | Provider error or referral limit exceeded | Do not retry infinitely |
+| Entry DN changed mid-scan | Entry may be skipped or duplicated depending on server/paging | No global snapshot by default |
 
-Đặc biệt, `ignoreSizeLimitExceededException=true` mặc định ở `LdapTemplate` có thể làm workflow bị giới hạn mà không được xử lý theo mong đợi. Khi cần kiểm kê đầy đủ, phải **đặt rõ policy cho mọi giới hạn** và kiểm thử trên server thực.
+In particular, `LdapTemplate`'s default `ignoreSizeLimitExceededException=true` can silently truncate workflows unexpectedly. When a full inventory is required, **explicitly configure policies for every limit** and test against a real server.
 
-**Một API có ít kết quả không đồng nghĩa với một API bị lỗi**: nếu hợp đồng chỉ tìm tối đa 20 gợi ý trong một nhánh cố định, list 20 có thể là phản hồi đúng **cho API gợi ý**. Vấn đề là dùng list đó như một bản sao đầy đủ của directory.
+**An API with fewer results is not necessarily a broken API**: if the contract only asks for up to 20 suggestions from a fixed branch, a list of 20 is a valid response **for a suggestion API**. The problem is treating that list as a full copy of the directory.
 
-## 10. Active Directory, nhiều domain và Global Catalog
+## 10. Active Directory, Multiple Domains, and Global Catalog
 
-Trong Active Directory (AD), một forest có thể gồm nhiều domain/naming context. Search theo subtree qua một domain controller có thể gặp referral sang domain khác. Spring LDAP từng ghi rõ trường hợp AD tự động theo referral không hoạt động như kỳ vọng, dẫn đến `PartialResultException`.
+In Active Directory (AD), a forest can contain multiple domains/naming contexts. A subtree search through one domain controller can encounter referrals to other domains. Spring LDAP specifically documents cases where automatic AD referral following does not behave as expected, resulting in `PartialResultException`.
 
-**Không nên dùng workaround `ignorePartialResultException(true)` làm thiết kế chính cho tác vụ yêu cầu toàn forest.** Một số hướng tiếp cận:
+**Do not use the `ignorePartialResultException(true)` workaround as the primary design for tasks requiring the whole forest.** Better approaches include:
 
-- **Search đúng domain/naming context authoritative** khi nghiệp vụ chỉ cần domain đó.
-- **Search qua Global Catalog** (thường LDAP ports 3268 hoặc LDAPS 3269) nếu hạ tầng AD và yêu cầu thuộc tính phù hợp. GC có **partial attribute set** và hành vi nhóm/quyền phụ thuộc AD; không mặc định mọi thuộc tính của mọi entry đều có.
-- **Khai báo các domain endpoints tin cậy** và truy vấn từng domain bằng credential/ACL được phê duyệt, tổng hợp kết quả và completion state theo nguồn.
-- Với đồng bộ yêu cầu không bỏ sót thay đổi, dùng **cơ chế change tracking/incremental sync** do AD/backend hỗ trợ và đối soát, không chỉ một lần search toàn cây.
-- Với nested group, primary group hoặc group membership đặc thù AD, xác minh matching rules, `memberOf`/`tokenGroups` và giới hạn ACL trước khi dùng làm quyền.
+- **Search the exact authoritative domain/naming context** when business logic only needs that domain.
+- **Search via Global Catalog** (commonly LDAP port 3268 or LDAPS port 3269) if AD infrastructure and attribute requirements fit. GC holds a **partial attribute set** and has AD-specific group/permission behavior; do not assume every attribute of every entry is present.
+- **Declare trusted domain endpoints explicitly**, query each domain with approved credentials/ACLs, and aggregate results alongside per-source completion state.
+- For syncs that must not miss changes, use **change tracking / incremental sync mechanisms** supported by AD/the backend plus reconciliation, not a single full-tree search alone.
+- For nested groups, primary groups, or AD-specific group memberships, verify matching rules, `memberOf`/`tokenGroups`, and ACL limits before using them for authorization.
 
-Một DN đầy đủ có thể **không duy nhất trên hai directory độc lập** theo cách một ứng dụng multi-tenant kỳ vọng. Khi tổng hợp nhiều nguồn, định danh kết quả nên đi kèm **directory/source ID** và, nếu có, stable entry ID theo backend; không gộp mọi entry theo `uid` đơn lẻ.
+A full DN may **not be unique across two independent directories** in the way a multi-tenant application expects. When aggregating multiple sources, attach a **directory/source ID** and, where available, a backend-stable entry ID to each result; do not merge entries solely by `uid`.
 
-### 10.1. Khi nào dùng follow?
+### 10.1. When Is follow Appropriate?
 
-`source.setReferral("follow")` có thể phù hợp khi:
+`source.setReferral("follow")` can be appropriate when:
 
-- Referral targets **đều nằm trong mạng/tập endpoint được tin cậy**.
-- Chính sách TLS/hostname và credential forwarding đã được rà soát.
-- Referral depth, retry, timeout, kết quả đa nguồn và ACL có kiểm soát.
-- Test chứng minh kết quả thực sự đầy đủ trong phạm vi nghiệp vụ.
+- Referral targets **all reside within a trusted network/endpoint set**.
+- TLS/hostname validation and credential-forwarding policies have been reviewed.
+- Referral depth, retries, timeouts, multi-source results, and ACLs are controlled.
+- Tests prove results are genuinely complete within the business scope.
 
-Không nên bật `follow` từ một search input tùy ý với tài khoản bind có quyền cao. Referral URL được server trả về và có thể dẫn tới endpoint không mong đợi. Chọn `follow` không thay thế network allowlist, TLS và monitoring.
+Do not enable `follow` for arbitrary search input using a high-privilege bind account. Referral URLs come from the server and could point to unexpected endpoints. Choosing `follow` does not replace network allowlists, TLS, and monitoring.
 
-## 11. Thiết kế fan-out: tránh phụ thuộc referral động
+## 11. Fan-Out Design: Avoiding Dynamic Referral Dependencies
 
-Khi cần tổng hợp từ nhiều directory **đã biết trước**, một giải pháp dễ audit là cấu hình danh sách nguồn:
+When aggregating across multiple **known** directories, an auditable approach is configuring an explicit list of sources:
 
 ```text
                          DirectoryAggregationService
@@ -649,19 +649,19 @@ Khi cần tổng hợp từ nhiều directory **đã biết trước**, một gi
                    +------------------+----------------+
                                       |
                                       v
-                Overall result: INCOMPLETE (không báo SUCCESS)
+                Overall result: INCOMPLETE (do not report SUCCESS)
 ```
 
-Thay vì một `LdapTemplate` bí mật follow URL bất kỳ, mỗi source có:
+Instead of one `LdapTemplate` opaque-following arbitrary URLs, each source has:
 
-1. LDAP endpoint/naming context và source ID cố định.
-2. Bind identity/credential tối thiểu, TLS policy riêng.
-3. Search base, filter, returning attributes và giới hạn được kiểm chứng.
-4. Status từng nguồn: `COMPLETE`, `INCOMPLETE` hoặc `FAILED`.
-5. Chính sách dedup theo source/entry identity, không chỉ theo `uid`.
-6. Timeout, retry, circuit breaker và quan sát từng source.
+1. A fixed LDAP endpoint/naming context and source ID.
+2. Least-privilege bind identity/credentials and its own TLS policy.
+3. Verified search base, filter, returning attributes, and limits.
+4. Per-source status: `COMPLETE`, `INCOMPLETE`, or `FAILED`.
+5. Deduplication policy based on source/entry identity, not just `uid`.
+6. Per-source timeouts, retries, circuit breakers, and observability.
 
-Ví dụ mô hình Java chỉ diễn tả **hợp đồng dữ liệu**, không phải một LDAP aggregator hoàn chỉnh:
+Example Java model illustrating **the data contract only**, not a complete LDAP aggregator:
 
 ```java
 public enum SourceStatus {
@@ -682,65 +682,65 @@ public record AggregationReport<T>(
 ) {}
 ```
 
-Một báo cáo có `complete=true` chỉ khi **mọi source bắt buộc** đều complete theo chính sách nghiệp vụ; đừng bỏ một source bị timeout khỏi danh sách rồi báo mọi nguồn còn lại đã thành công.
+A report has `complete=true` only when **every required source** is complete under business policy; never drop a timed-out source from the list and report that all remaining sources succeeded.
 
-**Cẩn trọng với side effects:** nếu đang duyệt một stream LDAP và ghi lần lượt vào database đích, `PartialResultException` xuất hiện ở cuối enumeration có thể khiến một số entry đã được ghi. Cần staging, batch status, checkpoint, idempotency và cơ chế commit/reconciliation; không chỉ catch exception ở cuối rồi giả sử hệ thống đích chưa thay đổi.
+**Be careful with side effects:** if you iterate an LDAP stream and write entries one by one into a target database, a `PartialResultException` at the end of the enumeration leaves some entries already written. Use staging, batch status, checkpoints, idempotency, and commit/reconciliation mechanisms; do not just catch an exception at the end and assume the destination system is untouched.
 
-## 12. Kết quả partial và nguy cơ phân quyền sai
+## 12. Partial Results and the Risk of Wrong Authorization Decisions
 
-Một ví dụ nhạy cảm: ứng dụng xác định người dùng có thuộc `cn=app_editors` hay không bằng cách tìm nhóm LDAP. Nếu nguồn chứa nhóm được referral đến domain khác:
+A sensitive example: an application checks whether a user belongs to `cn=app_editors` by searching LDAP groups. If the source holding the group is referred to another domain:
 
 ```text
-LDAP A: tìm thấy user Lan
-LDAP B: giữ nhóm app_editors, nhưng không truy cập được
+LDAP A: finds user Lan
+LDAP B: holds group app_editors, but is unreachable
 
-Sai:
+Wrong:
   findGroups(Lan) -> []
-  "không có dữ liệu" = "không thuộc nhóm"
+  "no data" = "not a member of the group"
 
-Đúng:
-  tìm nhóm chưa đầy đủ
-  -> không kết luận quyền một cách khẳng định
-  -> áp dụng chính sách fail closed + báo lỗi hệ thống
+Right:
+  group lookup incomplete
+  -> do not make an affirmative permission conclusion
+  -> fail closed + report system error
 ```
 
-**Fail closed** khi cấp quyền thường là không cấp quyền chưa được chứng minh. Nhưng cũng phải phân biệt:
+**Fail closed** in authorization generally means not granting unverified permissions. Yet you should also distinguish:
 
-- Không cấp thêm quyền đặc biệt vì nguồn chưa xác minh được là phù hợp.
-- Không tự động **xóa vĩnh viễn** membership/hồ sơ đích chỉ vì LDAP search rỗng.
-- Không dùng “missing due to partial” để suy ra một tài khoản không tồn tại.
-- Không gán mọi LDAP outage là “sai mật khẩu”. Authentication server không sẵn sàng là tình huống khác `invalidCredentials`.
+- Do not grant special privileges because an unverified source looks empty.
+- Do not automatically **permanently delete** memberships or destination profiles just because an LDAP search returned empty.
+- Do not use "missing due to partial" to conclude an account does not exist.
+- Do not label every LDAP outage "wrong password." An unavailable authentication server is different from `invalidCredentials`.
 
-Đối với các thao tác xác thực, cập nhật session/authority cache hoặc thu hồi quyền, cần xác định TTL, replication delay và chính sách đọc nguồn authoritative. LDAP search hoàn chỉnh ở một replica cũng không tự có nghĩa đã nhìn thấy thay đổi mới nhất từ writable server.
+For authentication, session/authority cache updates, or permission revocation, define TTLs, replication lag tolerances, and policies for reading authoritative sources. Even a complete LDAP search on a replica does not automatically include the very latest changes from the writable server.
 
-## 13. Xử lý exception theo từng lớp
+## 13. Layer-by-Layer Exception Handling
 
-Hãy phân biệt lỗi có cùng tên ở JNDI và Spring LDAP:
+Distinguish errors sharing names between JNDI and Spring LDAP:
 
-| Tình huống | JNDI checked exception | Spring LDAP runtime counterpart |
+| Scenario | JNDI Checked Exception | Spring LDAP Runtime Counterpart |
 |---|---|---|
-| Referral cần xử lý | `javax.naming.ReferralException` | `org.springframework.ldap.ReferralException` (có thể có `LdapReferralException`) |
-| Kết quả bị thiếu | `javax.naming.PartialResultException` | `org.springframework.ldap.PartialResultException` |
-| Vượt size limit | `javax.naming.SizeLimitExceededException` | `org.springframework.ldap.SizeLimitExceededException` |
-| Vượt time limit | `javax.naming.TimeLimitExceededException` | `org.springframework.ldap.TimeLimitExceededException` |
-| Search base/entry không tồn tại | `javax.naming.NameNotFoundException` | `org.springframework.ldap.NameNotFoundException` |
-| ACL từ chối | `javax.naming.NoPermissionException` | `org.springframework.ldap.NoPermissionException` |
-| Giao tiếp lỗi | `javax.naming.CommunicationException` | `org.springframework.ldap.CommunicationException` |
+| Referral requiring handling | `javax.naming.ReferralException` | `org.springframework.ldap.ReferralException` (possibly `LdapReferralException`) |
+| Incomplete results | `javax.naming.PartialResultException` | `org.springframework.ldap.PartialResultException` |
+| Size limit exceeded | `javax.naming.SizeLimitExceededException` | `org.springframework.ldap.SizeLimitExceededException` |
+| Time limit exceeded | `javax.naming.TimeLimitExceededException` | `org.springframework.ldap.TimeLimitExceededException` |
+| Missing search base/entry | `javax.naming.NameNotFoundException` | `org.springframework.ldap.NameNotFoundException` |
+| ACL denial | `javax.naming.NoPermissionException` | `org.springframework.ldap.NoPermissionException` |
+| Communication error | `javax.naming.CommunicationException` | `org.springframework.ldap.CommunicationException` |
 
-Các lớp Spring là runtime wrapper theo cơ chế exception translation. Trong Spring Data LDAP repository, lỗi có thể đi qua proxy/abstraction khác hoặc được bọc trong `DataAccessException` tùy đường xử lý; khi viết catch đặc thù, hãy kiểm tra loại thực tế và **root cause** của phiên bản Spring LDAP đang dùng.
+Spring classes are runtime wrappers produced by exception translation. In Spring Data LDAP repositories, errors may pass through additional proxies/abstractions or be wrapped in `DataAccessException` depending on the call path; when writing specific catch blocks, verify the actual runtime types and **root causes** for your Spring LDAP version.
 
-### 13.1. Đừng dựa vào message để phân loại
+### 13.1. Do Not Classify by Exception Message
 
-Không nên:
+Avoid:
 
 ```java
-// Sai: messages thay đổi theo provider, bản địa hóa và phiên bản.
+// Wrong: messages vary across providers, locales, and versions.
 if (ex.getMessage().contains("PartialResultException")) {
     return List.of();
 }
 ```
 
-Nên dựa vào **type + cause + operation context**, sau đó map thành error code riêng, ví dụ:
+Classify by **type + cause + operation context**, then map to explicit application error codes such as:
 
 ```text
 DIRECTORY_REFERRAL_UNRESOLVED
@@ -752,39 +752,39 @@ DIRECTORY_UNAVAILABLE
 DIRECTORY_ENTRY_NOT_FOUND
 ```
 
-Các mã trên là **mã ứng dụng đề xuất**, không phải LDAP result code. Dùng error code ổn định cho HTTP response, audit và metric, không xuất DN/credential/referral URL chưa kiểm duyệt cho người dùng cuối.
+These are **suggested application codes**, not LDAP result codes. Use stable error codes for HTTP responses, audits, and metrics, without exposing DNs, credentials, or unvetted referral URLs to end users.
 
-### 13.2. Retry phải dựa vào bản chất lỗi
+### 13.2. Retries Must Reflect the Nature of the Error
 
-| Lỗi | Retry? | Lưu ý |
+| Error | Retry? | Notes |
 |---|---|---|
-| Communication timeout thoáng qua | Có thể, với backoff/jitter và giới hạn | Query đọc có thể retry; tránh storm khi directory down |
-| Referral cần theo nhưng target không được duyệt | **Không retry mù** | Cần cấu hình topology/allowlist/credential |
-| `PartialResultException` do mode `ignore` | Không sửa được bằng retry vô hạn | Điều chỉnh scope/referral policy hoặc nguồn dữ liệu |
-| Size limit | Không retry y nguyên query | Thu hẹp scope, projection, paging, tăng quota có kiểm soát |
-| Time limit do filter đắt | Đầu tiên tối ưu filter/index/scope | Retry liên tục có thể làm server quá tải |
-| ACL bị từ chối | Không retry với cùng identity | Cần quyền/config phù hợp |
-| Search base không tồn tại | Không retry mù | Kiểm tra DN, naming context, rename, tenant |
-| Truy vấn nhóm phục vụ phân quyền | Chỉ retry có giới hạn nếu tạm lỗi | Không cấp quyền khi chưa xác minh được |
+| Transient communication timeout | Maybe, with backoff/jitter and cap | Read queries can retry; avoid storms when directory is down |
+| Referral encountered with unapproved target | **Do not retry blindly** | Fix topology/allowlist/credentials configuration |
+| `PartialResultException` under `ignore` mode | Cannot be fixed by infinite retries | Adjust scope/referral policy or data source |
+| Size limit | Do not retry the identical query | Narrow scope, projection, paginate, or raise quota deliberately |
+| Time limit from expensive filter | Optimize filter/index/scope first | Continuous retries can overload the server |
+| ACL denied | Do not retry with same identity | Fix permissions/configuration |
+| Non-existent search base | Do not retry blindly | Check DN, naming context, renames, tenant |
+| Group lookup for authorization | Bounded retry only if transient | Never grant permissions without verification |
 
-Với một thao tác **ghi** LDAP như Add/Modify/Delete, lỗi mạng sau khi gửi yêu cầu có thể xảy ra **sau khi server đã commit**. Không áp dụng chính sách retry của search đọc cho ghi mà không có idempotency, revision guard hoặc kiểm tra outcome.
+For an LDAP **write** operation such as Add/Modify/Delete, a network failure after sending the request can happen **after the server has already committed**. Do not apply read-search retry policies to writes without idempotency, revision guards, or outcome verification.
 
-## 14. Quan sát kết quả chưa đầy đủ
+## 14. Observing Incomplete Results
 
-Không thể vận hành an toàn nếu mọi exception đều bị nuốt và chỉ còn danh sách trống.
+Safe operations are impossible if every exception is swallowed and only an empty list remains.
 
-Metric/log nên có:
+Metrics/logs to collect:
 
-- Tổng số LDAP searches theo `sourceId`, `operation`, `resultStatus`.
-- `referral_encountered`, `referral_follow_failed`, `partial_result_ignored` nếu instrumentation thực sự quan sát được.
-- `ldap_search_duration` p50/p95/p99 và số entry trả về/trang.
+- Total LDAP searches by `sourceId`, `operation`, and `resultStatus`.
+- `referral_encountered`, `referral_follow_failed`, `partial_result_ignored` if instrumentation actually observes them.
+- `ldap_search_duration` p50/p95/p99 and entries returned per page.
 - `size_limit_exceeded`, `time_limit_exceeded`, `communication_error`, `authentication_error`.
-- Số partition bắt buộc, thành công, chưa hoàn tất trong aggregation job.
-- Số job audit/sync ở trạng thái `COMPLETE`, `INCOMPLETE`, `FAILED`.
+- Count of required, succeeded, and incomplete partitions in aggregation jobs.
+- Count of audit/sync jobs in `COMPLETE`, `INCOMPLETE`, and `FAILED` states.
 
-Khi `setIgnorePartialResultException(true)`, Spring LDAP có thể chỉ log ở mức debug rằng lỗi đã bị bỏ qua. **Không giả định có counter `partial_result_ignored` mặc định**; nếu cần metric chính xác, phải bổ sung instrumentation ở lớp phù hợp hoặc chọn strict mode để quan sát exception.
+When `setIgnorePartialResultException(true)` is set, Spring LDAP may only log at debug level that the error was ignored. **Do not assume a `partial_result_ignored` counter exists by default**; if you need accurate metrics, add instrumentation at the appropriate layer or use strict mode so exceptions are observable.
 
-Ví dụ structured log:
+Structured log example:
 
 ```text
 event=directory_search
@@ -796,15 +796,15 @@ entry_count_so_far=25
 request_id=abc123
 ```
 
-Đây là mẫu log do ứng dụng định nghĩa. Không đưa full DN người dùng, LDAP bind password, raw LDAP filter có input cá nhân hoặc referral credentials vào metrics/tags/log không được bảo vệ. Referral URLs có thể làm lộ topology nên cần bảo vệ tương tự.
+This is an application-defined log template. Never put full user DNs, LDAP bind passwords, raw LDAP filters containing personal input, or referral credentials into unprotected metrics, tags, or logs. Referral URLs can reveal topology and require similar protection.
 
-**Lưu ý về count:** `entry_count_so_far` chỉ là số đã quan sát trước lỗi. Nó không thể dùng làm `total_users`. Thậm chí một batch đã hoàn thành khi directory đang đổi liên tục cũng không mặc nhiên là một **snapshot có tính nhất quán tuyệt đối**.
+**Note on counts:** `entry_count_so_far` is only the count observed before the error. It cannot be used as `total_users`. Even a completed batch when the directory is changing continuously is not automatically an **absolutely consistent snapshot**.
 
-## 15. Kiểm thử tích hợp có referral và partial results
+## 15. Integration Testing Referrals and Partial Results
 
-Một unit test mock `LdapTemplate` ném `PartialResultException` kiểm tra được mapping ngoại lệ, nhưng **không chứng minh** LDAP provider hoạt động đúng khi referral xen kẽ với search result. Cần **directory test** hoặc test fixture mà bạn chủ động cấu hình referral/continuation reference.
+A unit test mocking `LdapTemplate` to throw `PartialResultException` tests exception mapping, but **does not prove** how the LDAP provider behaves when referrals are interleaved with search results. You need a **test directory** or test fixture where you explicitly configure referrals/continuation references.
 
-### 15.1. Topology test
+### 15.1. Test Topology
 
 ```text
 LDAP-A (ldaps://ldap-a.test:636)
@@ -820,28 +820,28 @@ LDAP-B (ldaps://ldap-b.test:636)
     uid=mai
 ```
 
-Các server test phải hỗ trợ tạo referral entry hoặc cấu hình continuation reference phù hợp. Không mặc định embedded LDAP server tự tạo referral khi bạn thêm một entry mang thuộc tính `ref`; cần cấu hình đúng schema và behavior của backend.
+Test servers must support creating referral entries or configuring continuation references properly. Do not assume an embedded LDAP server automatically creates referrals just because you add an entry with a `ref` attribute; configure the backend's schema and behavior properly.
 
-Test với từng chế độ:
+Tests per mode:
 
-| Kịch bản | Điều phải xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| `ignore`, server hỗ trợ ManageDsaIT | Kết quả có thể chỉ thuộc partition A; không khẳng định đã bao phủ B |
-| `ignore`, provider vẫn nhận referral | Có thể xuất hiện `PartialResultException` |
-| `throw` | JNDI `ReferralException` xuất hiện tại invocation hoặc enumeration |
-| `follow`, B online và đáng tin | Kết quả gồm đúng các nguồn được phép, không chuyển credential tới host ngoài allowlist |
-| `follow`, B down hoặc TLS lỗi | Query báo lỗi/incomplete, không trả list rỗng như thành công |
-| `ignorePartialResultException=false` | Spring surface exception phù hợp, service chuyển thành lỗi nghiệp vụ |
-| `ignorePartialResultException=true` | Spring có thể trả local results; caller không được tự gắn `complete=true` |
-| `ignoreSizeLimitExceededException=false` | Lỗi size limit nếu phát sinh không bị nuốt |
-| Count limit 2 với 3+ entry | Không tuyên bố toàn directory chỉ có 2 user |
-| Referral loop A → B → A | Có giới hạn hop/time và báo lỗi thay vì treo |
-| Sai ACL trên B | Không coi user ở B là không tồn tại |
-| DN giống nhau ở hai directory | Không dedup nhầm nếu source ID khác |
+| `ignore`, server supports ManageDsaIT | Results may come only from partition A; do not claim B was covered |
+| `ignore`, provider still receives referral | `PartialResultException` may occur |
+| `throw` | JNDI `ReferralException` appears at invocation or during enumeration |
+| `follow`, B online and trusted | Results include only permitted sources; credentials are not sent to hosts outside allowlist |
+| `follow`, B down or TLS error | Query reports error/incomplete; does not return an empty list as success |
+| `ignorePartialResultException=false` | Spring surfaces the appropriate exception; service translates it to a business error |
+| `ignorePartialResultException=true` | Spring may return local results; caller must not hardcode `complete=true` |
+| `ignoreSizeLimitExceededException=false` | Size-limit errors, if raised, are not swallowed |
+| Count limit 2 with 3+ entries | Never claim the entire directory has only 2 users |
+| Referral loop A → B → A | Hop/time limits apply and report an error instead of hanging |
+| Wrong ACL on B | Do not treat users in B as non-existent |
+| Same DN in two directories | Do not deduplicate mistakenly when source IDs differ |
 
-### 15.2. Kiểm thử service strict
+### 15.2. Testing a Strict Service
 
-Ví dụ **JUnit 5 + Mockito** (đoạn minh họa logic exception; cần dependency `spring-boot-starter-test` hoặc JUnit/Mockito phù hợp):
+**JUnit 5 + Mockito** example (illustrating exception logic; requires `spring-boot-starter-test` or equivalent JUnit/Mockito dependencies):
 
 ```java
 package com.example.ldap;
@@ -878,49 +878,49 @@ class DirectorySearchServiceTest {
 }
 ```
 
-Test này xác minh service **không biến exception thành danh sách rỗng**. Cần xác nhận signature của constructor runtime wrapper và overload Mockito với dependency thực tế của dự án; nếu phiên bản Mockito không resolve generic matcher, có thể thay bằng test double đơn giản. Nó **không thay** integration test nhiều server với JNDI referral.
+This test verifies that the service **does not turn the exception into an empty list**. Confirm the runtime wrapper's constructor signature and Mockito overload against your project's actual dependencies; if your Mockito version does not resolve the generic matcher, replace it with a simple test double. It **does not replace** multi-server integration tests with JNDI referrals.
 
-### 15.3. Kiểm thử mất dữ liệu sau khi callback có side effect
+### 15.3. Testing Data Loss After a Callback Has Side Effects
 
-Thiết kế test:
+Test design:
 
-1. Directory A trả hai entry, tiếp theo continuation reference tới B.
-2. Callback xử lý từng entry và ghi vào một staging store riêng.
-3. B bị ngắt hoặc từ chối ACL.
-4. Search báo lỗi incomplete.
-5. Assert staging batch có status `INCOMPLETE`, **chưa publish/commit như snapshot đầy đủ**.
-6. Khi B hồi phục, chạy lại hoặc reconcile theo stable identity; không nhân bản dữ liệu đã xử lý.
+1. Directory A returns two entries, followed by a continuation reference to B.
+2. Callback processes each entry and writes to a separate staging store.
+3. B disconnects or rejects via ACLs.
+4. Search reports an incomplete error.
+5. Assert the staging batch has status `INCOMPLETE` and is **not published/committed as a complete snapshot**.
+6. Once B recovers, re-run or reconcile by stable identity without duplicating already-processed records.
 
-Trường hợp này cho thấy một function call ném exception **không đồng nghĩa mọi side effect đã được rollback**. LDAP search và database đích thường không nằm trong cùng transaction ACID.
+This case demonstrates that a method throwing an exception **does not mean all side effects were rolled back**. An LDAP search and a target database normally do not share an ACID transaction.
 
-## 16. Câu hỏi tự đánh giá
+## 16. Self-Assessment Questions
 
-1. Referral result khác `SearchResultReference` trong một LDAP search như thế nào?
-2. Vì sao `ReferralException` có thể xuất hiện khi `NamingEnumeration.hasMore()` được gọi, dù `search()` đã thành công?
-3. `Context.REFERRAL="ignore"` có luôn đảm bảo không phát sinh `PartialResultException` không? Vì sao?
-4. `follow` khác `throw` về quyền xử lý referral như thế nào?
-5. Vì sao không nên để provider tự forward service bind credential tới một referral URL chưa được phê duyệt?
-6. `javax.naming.PartialResultException` khác `org.springframework.ldap.PartialResultException` ở điểm nào?
-7. Tác động của `LdapTemplate.setIgnorePartialResultException(true)` là gì? Nó có làm kết quả đầy đủ hơn không?
-8. Vì sao `ignoreSizeLimitExceededException` cũng ảnh hưởng khả năng phát hiện dữ liệu thiếu?
-9. Nếu API tìm user trả list rỗng sau một referral chưa xử lý, có thể kết luận user không tồn tại không?
-10. Khi nào autocomplete được phép best effort, nhưng kiểm kê hoặc phân quyền phải fail closed?
-11. Đâu là điều kiện để một truy vấn được gọi là complete theo **phạm vi authoritative** của ứng dụng?
-12. Vì sao Global Catalog của Active Directory không tự bảo đảm mọi thuộc tính và mọi loại membership đều đã được lấy đầy đủ?
-13. Khi job đã ghi các entry từ LDAP A trước khi gặp lỗi với LDAP B, vì sao cần staging/reconciliation?
-14. Thiết kế integration test nào chứng minh provider thực sự trả continuation reference và service không báo thành công giả?
+1. How does a referral result differ from a `SearchResultReference` during an LDAP search?
+2. Why can `ReferralException` appear when `NamingEnumeration.hasMore()` is called, even though `search()` succeeded?
+3. Does `Context.REFERRAL="ignore"` always guarantee no `PartialResultException` will be thrown? Why or why not?
+4. How do `follow` and `throw` differ in who controls referral handling?
+5. Why should the provider not automatically forward service bind credentials to an unapproved referral URL?
+6. How does `javax.naming.PartialResultException` differ from `org.springframework.ldap.PartialResultException`?
+7. What is the effect of `LdapTemplate.setIgnorePartialResultException(true)`? Does it make results more complete?
+8. Why does `ignoreSizeLimitExceededException` also affect the ability to detect missing data?
+9. If a user-lookup API returns an empty list after an unresolved referral, can you conclude the user does not exist?
+10. When is autocomplete allowed to be best-effort while inventory or authorization must fail closed?
+11. What are the conditions for a query to be considered complete within the application's **authoritative scope**?
+12. Why does Active Directory's Global Catalog not automatically guarantee that all attributes and all membership types were retrieved completely?
+13. When a job has already written entries from LDAP A before failing on LDAP B, why are staging and reconciliation required?
+14. What integration test design proves the provider actually returned a continuation reference and the service did not report false success?
 
-**Ghi nhớ:** referral là lời chỉ dẫn sang nguồn LDAP khác; `ReferralException` xuất hiện khi JNDI được cấu hình để ứng dụng tự xử lý, còn `PartialResultException` báo rằng **chưa thể thu đủ kết quả** theo cơ chế provider. `LdapTemplate.setIgnorePartialResultException(true)` chỉ **bỏ qua lỗi**, không theo referral và không bảo đảm completeness. Muốn ra quyết định quan trọng từ dữ liệu LDAP, hãy xác định nguồn authoritative, kiểm soát TLS/credential/referral endpoints, không nuốt size/time limit, phân loại lỗi rõ ràng và chỉ công bố kết quả **COMPLETE** khi tất cả nguồn bắt buộc đã được xác minh.
+**Key takeaway:** A referral is a pointer to another LDAP source; `ReferralException` appears when JNDI is configured for the application to handle referrals itself, whereas `PartialResultException` reports that **complete results could not be gathered** under the provider's mechanism. `LdapTemplate.setIgnorePartialResultException(true)` only **ignores the error**—it neither follows referrals nor guarantees completeness. To make critical decisions from LDAP data, identify authoritative sources, enforce TLS/credential/referral endpoint controls, never swallow size/time limits, classify errors clearly, and report **COMPLETE** only when every required source has been verified.
 
-### Tài liệu tham khảo
+### References
 
-- IETF [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchResultEntry`, `SearchResultReference`, referral result và SearchResultDone.
-- IETF [RFC 4516 — LDAP URL Format](https://www.rfc-editor.org/rfc/rfc4516): cấu trúc LDAP URL dùng trong referral.
-- IETF [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296): Manage Referral/ManageDsaIT control.
-- Oracle JNDI Tutorial — [Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): ba mode `ignore`/`follow`/`throw`, continuation references và `PartialResultException`.
-- Oracle JNDI Tutorial — [Manually Following Referrals](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/throw.html): xử lý `ReferralException`, `getReferralContext`, vòng enumeration và chuyển credential.
-- Spring LDAP API — [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `setIgnorePartialResultException`, `setIgnoreSizeLimitExceededException` và search error handling.
-- Spring LDAP API — [`AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setReferral` và `setBaseEnvironmentProperties`.
-- Spring LDAP Reference — [Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): cấu hình referral và bỏ qua PartialResultException.
-- Spring LDAP API — [`PartialResultException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/PartialResultException.html), [`ReferralException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/ReferralException.html): runtime exceptions của Spring.
+- IETF [RFC 4511 — Lightweight Directory Access Protocol (LDAP): The Protocol](https://www.rfc-editor.org/rfc/rfc4511): `SearchResultEntry`, `SearchResultReference`, referral result, and SearchResultDone.
+- IETF [RFC 4516 — LDAP URL Format](https://www.rfc-editor.org/rfc/rfc4516): LDAP URL syntax used in referrals.
+- IETF [RFC 3296 — Named Subordinate References in LDAP Directories](https://www.rfc-editor.org/rfc/rfc3296): Manage Referral / ManageDsaIT control.
+- Oracle JNDI Tutorial — [Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html): the three `ignore`/`follow`/`throw` modes, continuation references, and `PartialResultException`.
+- Oracle JNDI Tutorial — [Manually Following Referrals](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/throw.html): handling `ReferralException`, `getReferralContext`, enumeration loops, and credential forwarding.
+- Spring LDAP API — [`LdapTemplate`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `setIgnorePartialResultException`, `setIgnoreSizeLimitExceededException`, and search error handling.
+- Spring LDAP API — [`AbstractContextSource`](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/support/AbstractContextSource.html): `setReferral` and `setBaseEnvironmentProperties`.
+- Spring LDAP Reference — [Configuration](https://docs.spring.io/spring-ldap/reference/configuration.html): configuring referrals and ignoring PartialResultException.
+- Spring LDAP API — [`PartialResultException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/PartialResultException.html), [`ReferralException`](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/ReferralException.html): Spring runtime exceptions.
 - Oracle Java SE — [`javax.naming.ReferralException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/ReferralException.html), [`javax.naming.PartialResultException`](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/PartialResultException.html).

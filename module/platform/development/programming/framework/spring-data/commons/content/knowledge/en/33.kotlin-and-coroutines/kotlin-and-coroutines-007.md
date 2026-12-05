@@ -1,12 +1,12 @@
-# Ngữ cảnh coroutine, hủy tác vụ và tích hợp với reactive store
+# Coroutine Context, Cancellation, and Reactive Store Integration
 
-Một lời gọi repository dạng `suspend` có thể trông giống mã tuần tự, nhưng bên dưới vẫn có subscription, context, tài nguyên kết nối và tín hiệu hủy. Nếu bỏ qua các lớp đó, ứng dụng có thể mất auditor, chạy công việc ngoài transaction hoặc hiểu nhầm rằng timeout đã làm một thao tác ghi chưa từng xảy ra.
+A `suspend` repository call may look like sequential code, yet underneath there are still subscriptions, contexts, connection resources, and cancellation signals. Ignoring those layers can cause an application to lose its auditor, run work outside a transaction, or mistakenly assume a timeout means a write never happened.
 
-Trong phần **Kotlin và coroutine** của **Spring Data Commons**, bài học này nối ba vấn đề: ngữ cảnh thực thi của coroutine, cancellation theo vòng đời công việc và cách coroutine repository tích hợp với module lưu trữ reactive. Commons cung cấp hợp đồng dùng chung; việc truy cập không chặn, quản lý connection và transaction còn phụ thuộc module cùng driver cụ thể.
+Within the **Kotlin and Coroutines** section of **Spring Data Commons**, this lesson connects three concerns: coroutine execution context, lifecycle-bound cancellation, and how coroutine repositories integrate with reactive storage modules. Commons supplies shared contracts; non-blocking access, connection management, and transactions still depend on the specific module and driver.
 
-## 1. Coroutine repository là một hợp đồng tích hợp
+## 1. Coroutine Repositories Are an Integration Contract
 
-Ví dụ dùng Spring Data R2DBC làm module persistence minh họa:
+Example using Spring Data R2DBC as the illustrative persistence module:
 
 ```kotlin
 import kotlinx.coroutines.flow.Flow
@@ -28,78 +28,78 @@ interface NoteRepository : CoroutineCrudRepository<Note, Long> {
 }
 ```
 
-Ví dụ giả định schema, mapping và phần triển khai repository của module đã được cấu hình phù hợp. `CoroutineCrudRepository` cho phép các thao tác đơn giá trị dùng hàm suspend và các thao tác nhiều phần tử dùng `Flow` theo hợp đồng tương ứng.
+The example assumes the module's schema, mapping, and repository implementation are configured appropriately. `CoroutineCrudRepository` allows single-value operations to use suspend functions and multi-element operations to use `Flow` per the corresponding contract.
 
-Một service có thể viết:
+A service might write:
 
 ```kotlin
 suspend fun requireNote(repository: NoteRepository, id: Long): Note =
     repository.findById(id)
-        ?: throw IllegalArgumentException("Không tìm thấy ghi chú $id")
+        ?: throw IllegalArgumentException("Note not found: $id")
 ```
 
-Điều này không có nghĩa `CoroutineCrudRepository` tự cung cấp driver hoặc rằng mọi module Spring Data đều hỗ trợ cùng một bộ tính năng coroutine. Derived query, projection, sorting, auditing và transaction cần được đối chiếu với module đang dùng.
+This does not mean `CoroutineCrudRepository` supplies its own driver or that every Spring Data module supports the same coroutine feature set. Derived queries, projections, sorting, auditing, and transactions must be checked against the module in use.
 
-Các thành phần runtime liên quan thường gồm Kotlin reflection theo yêu cầu Spring Data, thư viện coroutine và phần tích hợp coroutine với Reactive Streams/Reactor. Cần dùng bộ dependency tương thích với ứng dụng, thay vì chỉ thêm từ khóa `suspend` rồi kỳ vọng một repository imperative tự chuyển thành reactive.
+Runtime components typically include Kotlin reflection as required by Spring Data, coroutine libraries, and coroutine integration with Reactive Streams/Reactor. Use a compatible dependency set for the application rather than merely adding the `suspend` keyword and expecting an imperative repository to turn reactive.
 
-## 2. Suspend không đồng nghĩa chuyển thread hoặc I/O không chặn
+## 2. Suspend Does Not Mean Thread Switching or Non-Blocking I/O
 
-Một hàm suspend có thể tạm dừng coroutine mà không giữ thread chỉ để đợi một kết quả bất đồng bộ. Nhưng chính từ khóa `suspend` không chuyển mọi đoạn mã bên trong thành không chặn.
+A suspend function can suspend a coroutine without holding a thread just to await an asynchronous result. Yet the `suspend` keyword itself does not turn everything inside it into non-blocking code.
 
-Ví dụ:
+For example:
 
 ```kotlin
 suspend fun loadLegacy(id: Long): LegacyDto =
     legacyJdbcService.loadDto(id)
 ```
 
-Nếu `loadDto` gọi JDBC đồng bộ, thread đang chạy vẫn có thể bị giữ trong thời gian chờ. Mã này chưa có một điểm chuyển đổi I/O không chặn chỉ vì hàm ngoài là suspend.
+If `loadDto` calls synchronous JDBC, the executing thread can still be held while waiting. This code gains no non-blocking I/O boundary merely because the outer function is suspend.
 
-Với module reactive thực sự, coroutine repository có thể chờ kết quả từ publisher của hạ tầng lưu trữ. Thread được dùng khi có công việc sẵn sàng, thay vì một thread riêng phải chờ mỗi truy vấn mạng.
+With a genuinely reactive module, a coroutine repository can await results from the storage infrastructure's publisher. Threads are used when work is ready rather than dedicating a thread to block on each network query.
 
-Tách ba câu hỏi:
+Separate three questions:
 
-| Câu hỏi | Thành phần liên quan |
+| Question | Involved Component |
 |---|---|
-| API có thể được gọi bằng coroutine không? | Hợp đồng suspend/Flow và adapter |
-| Công việc chạy trong context nào? | `CoroutineContext`, dispatcher và cầu nối Reactor |
-| I/O có không chặn không? | Module persistence, client/driver và đường gọi thực tế |
+| Can the API be called from coroutines? | Suspend/Flow contracts and adapters |
+| In which context does the work run? | `CoroutineContext`, dispatchers, and Reactor bridge |
+| Is the I/O non-blocking? | Persistence module, client/driver, and actual call path |
 
-Một câu trả lời đúng ở cột đầu không tự bảo đảm hai cột còn lại.
+An affirmative answer in the first column does not automatically guarantee the other two.
 
-## 3. CoroutineContext chứa những gì?
+## 3. What Does CoroutineContext Contain?
 
-`CoroutineContext` là tập các phần tử mô tả ngữ cảnh của coroutine. Những phần tử thường gặp gồm:
+`CoroutineContext` is a set of elements describing a coroutine's context. Common elements include:
 
-| Phần tử | Vai trò |
+| Element | Role |
 |---|---|
-| `Job` | Quan hệ cha–con, trạng thái hoạt động và cancellation |
-| Dispatcher | Chính sách thực thi hoặc tiếp tục công việc trên thread |
-| `CoroutineName` | Đặt tên phục vụ quan sát và chẩn đoán |
-| Phần tử context tùy biến | Dữ liệu/ngữ nghĩa bổ sung theo thiết kế |
-| `ReactorContext` khi có tích hợp | Mang Reactor Context qua ranh giới coroutine–Reactor |
+| `Job` | Parent–child relationships, active state, and cancellation |
+| Dispatcher | Policy for executing or resuming work on threads |
+| `CoroutineName` | Naming for observability and diagnostics |
+| Custom context elements | Additional design-specific data/semantics |
+| `ReactorContext` when integrated | Carries Reactor Context across the coroutine–Reactor boundary |
 
-Dispatcher không phải danh tính người dùng, và Job không phải transaction. Chúng có thể cùng tồn tại trong một context nhưng có trách nhiệm khác nhau.
+A Dispatcher is not user identity, and a Job is not a transaction. They can coexist in the same context while serving distinct responsibilities.
 
-Một coroutine có thể tạm dừng trên thread A rồi tiếp tục trên thread B. Bởi vậy, không được mặc định rằng một `ThreadLocal` tùy ý sẽ tự có giá trị đúng sau mọi lần suspend/resume.
+A coroutine can suspend on thread A and resume on thread B. Consequently, do not assume an arbitrary `ThreadLocal` automatically holds the expected value across every suspend/resume point.
 
-Các cơ chế truyền context có thể hỗ trợ một số ThreadLocal được đăng ký rõ ràng. Điều đó không cho phép sao chép tùy tiện toàn bộ trạng thái transaction imperative sang nhiều thread rồi xem là một giao dịch coroutine hợp lệ.
+Context-propagation mechanisms can support explicitly registered ThreadLocals. That does not license copying arbitrary imperative transaction state across threads and treating it as a valid coroutine transaction.
 
-## 4. Cầu nối với Reactor và reactive store
+## 4. Bridging to Reactor and Reactive Stores
 
-Một đường truy cập dữ liệu có thể được mô tả như sau:
+A data access path can be depicted as follows:
 
 ```mermaid
 flowchart TD
-    A[Coroutine của request hoặc công việc] --> B[Coroutine repository]
-    B --> C[Cầu nối coroutine và publisher]
-    C --> D[Repository hoặc template reactive của module]
-    D --> E[Reactive driver và connection pool]
-    E --> F[Kho dữ liệu]
-    C --> G[Truyền context và tín hiệu hủy]
+    A[Request or task coroutine] --> B[Coroutine repository]
+    B --> C[Coroutine and publisher bridge]
+    C --> D[Reactive repository or template of module]
+    D --> E[Reactive driver and connection pool]
+    E --> F[Data store]
+    C --> G[Context and cancellation signal propagation]
 ```
 
-Khi cần tích hợp trực tiếp một API Reactor thay vì coroutine repository, có thể dùng các extension phù hợp:
+When integrating directly with a Reactor API instead of a coroutine repository, use appropriate extensions:
 
 ```kotlin
 import kotlinx.coroutines.reactor.awaitSingle
@@ -112,21 +112,21 @@ suspend fun loadOptional(id: Long): Note? =
     reactiveRepository.findById(id).awaitSingleOrNull()
 ```
 
-Ví dụ giả định `reactiveRepository.findById(id)` trả `Mono<Note>`:
+Assuming `reactiveRepository.findById(id)` returns `Mono<Note>`:
 
-- `awaitSingle()` yêu cầu một phần tử; nguồn hoàn tất rỗng dẫn tới lỗi thay vì tạo một entity giả.
-- `awaitSingleOrNull()` biểu diễn nguồn hoàn tất rỗng bằng null.
-- Khi coroutine đang chờ bị hủy, cầu nối hỗ trợ cancellation sẽ hủy subscription tương ứng.
+- `awaitSingle()` requires one element; an empty source leads to an error rather than creating a fake entity.
+- `awaitSingleOrNull()` represents an empty completing source as null.
+- When the awaiting coroutine is cancelled, a cancellation-aware bridge cancels the corresponding subscription.
 
-Không cần gọi `block()` để lấy giá trị từ `Mono` bên trong một hàm suspend. `block()` giữ thread và tạo ranh giới chờ không phù hợp với cách hợp thành coroutine/reactive thông thường.
+There is no need to call `block()` to extract a value from `Mono` inside a suspend function. `block()` holds the thread and creates a waiting boundary incompatible with standard coroutine/reactive composition.
 
-Cũng không cần tự `subscribe()` rồi tự cất kết quả vào biến bên ngoài. Cách đó tách vòng đời publisher khỏi coroutine đang đợi, khiến lỗi, context và cancellation khó được truyền đúng.
+Nor should you call `subscribe()` manually and stash the result in an external variable. That decouples the publisher lifecycle from the awaiting coroutine, making errors, context, and cancellation hard to propagate properly.
 
-## 5. Reactor Context không phải một Map toàn cục
+## 5. Reactor Context Is Not a Global Map
 
-Reactive transaction, security context hoặc auditing có thể dựa vào Reactor Context. Khi module và cầu nối hỗ trợ, phần context này được mang qua coroutine bằng `ReactorContext`.
+Reactive transactions, security contexts, or auditing may rely on Reactor Context. When supported by the module and bridge, this context is carried through coroutines via `ReactorContext`.
 
-Có thể quan sát phần context hiện tại:
+You can inspect the current context:
 
 ```kotlin
 import kotlinx.coroutines.currentCoroutineContext
@@ -139,11 +139,11 @@ suspend fun currentActorOrNull(): String? {
 }
 ```
 
-Hàm này chỉ đọc một khóa minh họa của ứng dụng. Nó không tự xác thực người dùng và không tự tạo context nếu request chưa có nó.
+This function only reads an illustrative application key. It does not authenticate users or create context if the request lacks it.
 
-### 5.1. Bổ sung một actor mà vẫn giữ context đã có
+### 5.1. Adding an Actor While Preserving Existing Context
 
-Trong một ứng dụng cần cầu nối rõ ràng, có thể dùng helper sau:
+In an application needing an explicit bridge, a helper like the following can be used:
 
 ```kotlin
 import kotlinx.coroutines.currentCoroutineContext
@@ -158,7 +158,7 @@ suspend fun <T> withVerifiedActor(
     actor: String,
     block: suspend () -> T
 ): T {
-    require(actor.isNotBlank()) { "Actor không được rỗng" }
+    require(actor.isNotBlank()) { "Actor must not be blank" }
 
     val existing = currentCoroutineContext()[ReactorContext]?.context
         ?: Context.empty()
@@ -169,15 +169,15 @@ suspend fun <T> withVerifiedActor(
 }
 ```
 
-`actor` phải đến từ nguồn đã xác thực hoặc danh tính hệ thống được ứng dụng quy định. Không lấy một giá trị tùy ý từ request rồi coi nó là bằng chứng danh tính.
+`actor` must come from an authenticated source or a system identity defined by the application. Do not take an arbitrary value from a request and treat it as proof of identity.
 
-Helper bổ sung khóa vào Reactor Context hiện có, thay vì thay toàn bộ context bằng một Map chỉ chứa actor. Khi dùng `withContext` với phần tử Reactor Context này, Job và dispatcher hiện tại vẫn được kế thừa theo phép kết hợp context thông thường.
+The helper adds the key to the existing Reactor Context instead of replacing the entire context with a map holding only the actor. When calling `withContext` with this Reactor Context element, the current `Job` and dispatcher remain inherited per standard context combination.
 
-Không nên tự tạo lại Reactor Context trống rồi ghi đè context đang chứa transaction/security metadata. Cũng không cần thêm helper nếu framework đã cung cấp đúng danh tính và cơ chế truyền context theo cấu hình của ứng dụng.
+Do not recreate an empty Reactor Context and overwrite one already carrying transaction/security metadata. Nor is a custom helper needed if the framework already supplies the identity and context propagation per application configuration.
 
-### 5.2. Nguồn auditor reactive có thể đọc cùng khóa
+### 5.2. A Reactive Auditor Source Can Read the Same Key
 
-Một provider minh họa:
+An illustrative provider:
 
 ```kotlin
 import org.springframework.data.domain.ReactiveAuditorAware
@@ -191,13 +191,13 @@ fun auditorAware(): ReactiveAuditorAware<String> =
     }
 ```
 
-Để provider tham gia persistence, nó còn phải được đăng ký thành bean và được cấu hình auditing reactive của module chọn sử dụng. Ví dụ trả publisher rỗng khi thiếu actor; nếu actor bắt buộc, ứng dụng cần chính sách lỗi hoặc danh tính hệ thống rõ ràng.
+For the provider to participate in persistence, it must also be registered as a bean and configured with reactive auditing in the chosen module. The example returns an empty publisher when the actor is missing; if an actor is mandatory, the application needs an explicit error policy or system identity.
 
-`deferContextual` đọc context tại subscription. Một giá trị được chụp quá sớm hoặc cache dùng chung có thể gắn sai auditor cho các request khác nhau.
+`deferContextual` reads context at subscription time. A value captured too early or cached globally could attach the wrong auditor across different requests.
 
-## 6. Phạm vi context phải bao phủ lúc công việc thực sự chạy
+## 6. Context Scope Must Cover When Work Actually Runs
 
-Với hàm suspend đơn giá trị, có thể bao lời gọi thực thi:
+For a single-value suspend function, you can wrap the execution call:
 
 ```kotlin
 suspend fun createNote(
@@ -209,7 +209,7 @@ suspend fun createNote(
 }
 ```
 
-Nếu trả về một `Flow`, cần chú ý thời điểm collect. Mẫu sau không đủ để kết luận truy vấn sẽ được collect trong context vừa đặt:
+When returning a `Flow`, pay attention to collection timing. The following pattern is insufficient to guarantee the query will be collected within the newly set context:
 
 ```kotlin
 suspend fun prepareNotes(
@@ -221,9 +221,9 @@ suspend fun prepareNotes(
     }
 ```
 
-Đối với flow truy vấn cold thường gặp, đoạn trên chủ yếu tạo hoặc trả flow. Lúc caller collect sau đó, phạm vi `withVerifiedActor` đã kết thúc. Việc một API cụ thể có chụp context khi tạo hay không không nên bị suy đoán từ tên hàm.
+For typical cold query flows, the snippet above mainly creates or returns the flow. When the caller collects it later, the `withVerifiedActor` scope has already exited. Whether a specific API captures context on creation should not be guessed from the function name.
 
-Nếu mục tiêu là xử lý flow trong context đó, hãy bao cả collection:
+If the goal is to process the flow within that context, wrap collection as well:
 
 ```kotlin
 import kotlinx.coroutines.flow.collect
@@ -240,13 +240,13 @@ suspend fun processNotes(
 }
 ```
 
-`processOne` là hàm nghiệp vụ của ứng dụng, cần giữ cùng quy tắc về cancellation và các ranh giới I/O. Nếu muốn trả flow cho tầng khác, hãy thiết kế rõ context được cung cấp hoặc kế thừa ở thời điểm collection, thay vì gắn vào một phạm vi đã kết thúc.
+`processOne` is an application business function that must follow the same rules for cancellation and I/O boundaries. If you want to return a flow to another layer, explicitly design how context is supplied or inherited at collection time rather than relying on an already-ended scope.
 
-## 7. Structured concurrency giữ vòng đời công việc nhất quán
+## 7. Structured Concurrency Keeps Work Lifecycles Consistent
 
-Coroutine repository nên được gọi từ scope thuộc request hoặc một công việc do ứng dụng quản lý. Structured concurrency nối công việc con với Job của công việc cha.
+Coroutine repositories should be called from a request scope or an application-managed task scope. Structured concurrency links child tasks to the parent task's `Job`.
 
-Ví dụ hai phép đọc độc lập ngoài một transaction dùng chung:
+Example of two independent reads outside a shared transaction:
 
 ```kotlin
 import kotlinx.coroutines.async
@@ -264,46 +264,46 @@ suspend fun loadPair(
 }
 ```
 
-Trong scope thông thường này, lỗi của một công việc con có thể làm scope thất bại và hủy công việc con còn lại. Khi request cha bị hủy, các công việc con thuộc scope cũng được yêu cầu hủy.
+In this standard scope, failure of one child task can fail the scope and cancel the sibling child task. When the parent request is cancelled, child tasks in the scope are also requested to cancel.
 
-Tính đồng thời có chi phí: hai truy vấn có thể cần tài nguyên riêng từ pool và không tự có chung một snapshot dữ liệu. Không dùng mẫu này để suy ra rằng chạy song song luôn nhanh hơn hoặc luôn giữ tính nhất quán mong muốn.
+Concurrency carries costs: two queries may require separate resources from the pool and do not automatically share a single data snapshot. Do not use this pattern to assume parallel execution is always faster or always preserves desired consistency.
 
-Cần tránh khởi chạy bằng `GlobalScope.launch` chỉ để thao tác lưu “tiếp tục ở nền”. Công việc bị tách khỏi vòng đời request và có thể không còn context/transaction mong muốn. Nếu nghiệp vụ thực sự cần công việc nền, hãy giao cho một scope được quản lý với chính sách lỗi, dừng ứng dụng và độ bền phù hợp.
+Avoid launching with `GlobalScope.launch` just so a save operation "continues in the background." The work is detached from the request lifecycle and may lose desired context/transactions. If business logic genuinely requires background jobs, delegate to a managed scope with proper error handling, shutdown policies, and durability.
 
-Một scope trong bộ nhớ cũng không phải hàng đợi bền vững. Công việc bắt buộc phải tiếp tục sau restart cần cơ chế lưu và phục hồi riêng.
+An in-memory scope is also not a durable queue. Work that must survive restarts requires dedicated persistence and recovery mechanisms.
 
-## 8. Cancellation là yêu cầu hợp tác, không phải quay ngược thời gian
+## 8. Cancellation Is Cooperative, Not Time Travel
 
-Khi Job bị hủy, coroutine thường nhận `CancellationException` tại các điểm suspend có hỗ trợ hủy. Một vòng tính toán dài chỉ chạy CPU cần kiểm tra trạng thái hoạt động hoặc nhường thực thi phù hợp để phản ứng kịp.
+When a `Job` is cancelled, the coroutine typically receives `CancellationException` at cancellable suspension points. A long CPU-bound loop must check active status or yield appropriately to respond promptly.
 
-Ở đường truy cập reactive, tín hiệu hủy có thể truyền như sau:
+Along a reactive access path, the cancellation signal can propagate as follows:
 
 ```text
-Request hoặc Job cha bị hủy
-    → coroutine đang chờ bị hủy
-    → adapter hủy subscription
-    → module/driver xử lý hủy và giải phóng tài nguyên theo khả năng
-    → kho dữ liệu có thể nhận yêu cầu hủy tương ứng
+Request or parent Job cancelled
+    → awaiting coroutine cancelled
+    → adapter cancels subscription
+    → module/driver handles cancellation and releases resources per capabilities
+    → data store may receive corresponding cancellation request
 ```
 
-Các bước cuối không có cùng mức bảo đảm trên mọi driver và giao thức. Không được suy luận rằng subscription đã bị cancel thì câu lệnh chắc chắn chưa được gửi hoặc chưa tạo tác dụng phụ.
+The final steps do not carry identical guarantees across all drivers and protocols. Never deduce that because a subscription was cancelled, the statement was definitely not sent or produced no side effects.
 
-| Nhận định | Giải thích |
+| Statement | Explanation |
 |---|---|
-| Coroutine đã dừng chờ | Bên gọi không tiếp tục đợi theo luồng cũ |
-| Subscription đã nhận cancel | Nguồn được yêu cầu dừng cung cấp dữ liệu |
-| Connection được giải phóng | Hạ tầng đã xử lý vòng đời tài nguyên theo trạng thái của nó |
-| Câu lệnh máy chủ đã dừng | Cần khả năng và xác nhận tương ứng của driver/kho dữ liệu |
-| Transaction chưa commit | Không thể kết luận chỉ từ cancellation phía caller |
+| Coroutine stopped waiting | Caller does not continue awaiting on the old flow |
+| Subscription received cancel | Source is requested to stop delivering data |
+| Connection released | Infrastructure managed resource lifecycle per its state |
+| Server statement stopped | Requires corresponding driver/store support and confirmation |
+| Transaction did not commit | Cannot be concluded solely from caller-side cancellation |
 
-Cancellation giúp kiểm soát vòng đời và tài nguyên. Nó không phải cơ chế hoàn tác mọi tác dụng phụ đã xảy ra.
+Cancellation helps control lifecycles and resources. It is not a mechanism that undoes side effects that have already occurred.
 
-## 9. Không nuốt CancellationException
+## 9. Do Not Swallow CancellationException
 
-Một khối bắt lỗi quá rộng có thể biến hủy tác vụ thành thành công giả:
+An overly broad catch block can turn cancellation into a false success:
 
 ```kotlin
-// Mẫu cần tránh.
+// Pattern to avoid.
 try {
     repository.save(note)
 } catch (error: Exception) {
@@ -311,9 +311,9 @@ try {
 }
 ```
 
-Trong coroutine, `CancellationException` cũng có thể bị khối đó bắt. Nếu trả fallback, tầng ngoài có thể hiểu rằng nghiệp vụ đã hoàn tất trong khi Job đã bị hủy.
+In coroutines, `CancellationException` can also be caught by that block. Returning a fallback can lead outer layers to think business work completed while the `Job` was actually cancelled.
 
-Khi cần ánh xạ lỗi, giữ cancellation đi qua:
+When mapping errors, let cancellation pass through:
 
 ```kotlin
 import kotlinx.coroutines.CancellationException
@@ -324,17 +324,17 @@ suspend fun saveNote(repository: NoteRepository, note: Note): Note =
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
-        throw IllegalStateException("Không thể lưu ghi chú", failure)
+        throw IllegalStateException("Unable to save note", failure)
     }
 ```
 
-Đây là ví dụ ánh xạ lỗi tối giản. Ứng dụng thực tế nên phân biệt các lỗi có ý nghĩa như xung đột version hoặc lỗi ràng buộc thay vì bọc tất cả theo cùng một chính sách.
+This is a minimal error-mapping example. Production applications should distinguish meaningful failures such as version conflicts or constraint violations rather than wrapping everything under one policy.
 
-Các helper bắt lỗi như `runCatching` cũng cần được dùng cẩn thận nếu bao lời gọi suspend: không tự xem mọi thất bại là lý do để retry hoặc trả giá trị mặc định. Việc cancellation đã được yêu cầu cần được bảo toàn.
+Error-catching helpers like `runCatching` must also be used carefully around suspend calls: do not treat every failure as a reason to retry or return a default value. Requested cancellation must be preserved.
 
-## 10. Timeout không chứng minh thao tác ghi thất bại
+## 10. Timeout Does Not Prove a Write Failed
 
-Có thể giới hạn thời gian chờ ở mức coroutine:
+You can bound wait time at the coroutine level:
 
 ```kotlin
 import kotlinx.coroutines.withTimeout
@@ -347,22 +347,22 @@ suspend fun saveWithTimeout(
 }
 ```
 
-`800L` chỉ là con số minh họa bằng mili giây, không phải cấu hình khuyến nghị cho mọi hệ thống. Hết thời gian tạo cancellation cho khối công việc, nhưng trạng thái phía kho dữ liệu có thể thuộc nhiều trường hợp:
+`800L` is merely an illustrative number in milliseconds, not a recommended setting for every system. Expiring triggers cancellation for the work block, while data store state can fall into several cases:
 
 ```text
-A. Chưa gửi câu lệnh.
-B. Đã gửi và đang thực thi.
-C. Đã thực thi nhưng transaction chưa commit.
-D. Đã commit nhưng phản hồi chưa tới caller.
+A. Statement not yet sent.
+B. Sent and executing.
+C. Executed, but transaction not yet committed.
+D. Committed, but response has not yet reached caller.
 ```
 
-Đối với ghi dữ liệu, trường hợp D khiến retry mù có nguy cơ thực hiện nghiệp vụ lần hai. Cần xét khóa yêu cầu, idempotency, unique constraint hoặc cơ chế đối soát phù hợp.
+For writes, case D creates the risk that blind retries execute the business action a second time. Consider request keys, idempotency, unique constraints, or appropriate reconciliation mechanisms.
 
-Timeout coroutine, timeout lấy connection và timeout truy vấn phía driver là các tầng khác nhau. Chúng có thể phối hợp, nhưng không thay thế lẫn nhau và không cùng chứng minh một kết quả giao dịch.
+Coroutine timeouts, connection acquisition timeouts, and driver query timeouts operate at different layers. They can complement one another, but do not replace one another and do not jointly prove a single transactional outcome.
 
-## 11. Reactive transaction cần đúng manager và context
+## 11. Reactive Transactions Require the Right Manager and Context
 
-Với Spring hỗ trợ coroutine cùng reactive transaction, `TransactionalOperator.executeAndAwait` có thể bao một đơn vị công việc suspend:
+With Spring supporting coroutines alongside reactive transactions, `TransactionalOperator.executeAndAwait` can wrap a suspending unit of work:
 
 ```kotlin
 import org.springframework.transaction.reactive.TransactionalOperator
@@ -375,34 +375,34 @@ suspend fun renameInTransaction(
     newTitle: String
 ): Note = transaction.executeAndAwait {
     val existing = repository.findById(id)
-        ?: throw IllegalArgumentException("Không tìm thấy ghi chú $id")
+        ?: throw IllegalArgumentException("Note not found: $id")
 
     repository.save(existing.copy(title = newTitle))
 }
 ```
 
-Ví dụ giả định operator dùng reactive transaction manager phù hợp với tài nguyên của repository. Các thao tác cần tham gia giao dịch phải được thực thi trong khối và đường context đó.
+The example assumes the operator uses a reactive transaction manager matching the repository's resource. Operations participating in the transaction must run inside that block and context path.
 
-Điểm cần phân biệt:
+Points to distinguish:
 
-- Reactive transaction dựa vào hạ tầng context của chuỗi thực thi, không thể chỉ suy ra từ tên thread.
-- Transaction imperative gắn tài nguyên theo thread không tự trở thành transaction reactive khi hàm ngoài có `suspend`.
-- Một operator không tự tạo giao dịch phân tán cho nhiều kho dữ liệu hoặc lời gọi HTTP.
-- Gọi `launch` tách scope hoặc tự `subscribe()` có thể làm công việc không còn thuộc đơn vị công việc đang chờ.
+- Reactive transactions rely on the execution chain's context infrastructure, not merely thread names.
+- An imperative transaction binding resources per thread does not become a reactive transaction just because the outer function is `suspend`.
+- A single operator does not create a distributed transaction across multiple data stores or HTTP calls.
+- Calling `launch` in a detached scope or manual `subscribe()` can remove work from the awaited unit of work.
 
-Với reactive transaction đang hoạt động, cancellation được hạ tầng xử lý theo ngữ nghĩa transaction và dọn tài nguyên tương ứng; thiết kế phải tính tới rollback khi luồng bị hủy trước khi hoàn tất. Tuy nhiên, cancellation đến sau commit không đảo ngược được dữ liệu đã commit.
+With an active reactive transaction, cancellation is handled by infrastructure per transaction semantics and cleans up corresponding resources; design must account for rollback if the flow cancels before completion. However, cancellation arriving after commit cannot reverse already-committed data.
 
-Nếu dùng annotation transaction trên hàm suspend, vẫn phải có hỗ trợ coroutine đúng phiên bản, chọn đúng transaction manager và đi qua cơ chế proxy hợp lệ. Không dùng annotation như bằng chứng duy nhất rằng mọi thao tác bên trong đã cùng transaction.
+If using declarative transaction annotations on suspend functions, proper version coroutine support, the right transaction manager, and a valid proxy path are still required. Do not treat an annotation as sole proof that all operations inside share one transaction.
 
-### Không mặc định chạy song song trên một connection transaction
+### Do Not Assume Parallel Execution on One Transaction Connection
 
-Một transaction reactive có thể gắn nhiều thao tác với cùng connection. Không nên tự đưa các câu lệnh của một đơn vị ghi vào nhiều `async` rồi cho rằng driver hỗ trợ thực thi đồng thời trên connection đó.
+A reactive transaction can bind multiple operations to the same connection. Do not wrap statements of a single write unit in multiple `async` blocks assuming the driver supports concurrent execution on that connection.
 
-Thực hiện tuần tự thường giúp mô tả rõ phụ thuộc và phạm vi rollback. Chỉ tăng đồng thời khi driver, transaction semantics và nghiệp vụ thật sự cho phép. Optimistic locking bằng version vẫn cần được xử lý riêng khi có nhiều đơn vị công việc cạnh tranh.
+Sequential execution typically clarifies dependencies and rollback scope. Increase concurrency only when the driver, transaction semantics, and business rules truly allow it. Optimistic locking via `version` must still be handled explicitly when multiple units of work compete.
 
-## 12. Flow: collection, áp lực ngược và vòng đời tài nguyên
+## 12. Flow: Collection, Backpressure, and Resource Lifecycles
 
-Một `Flow<Note>` truy vấn thường được thực thi khi collect. Với flow cold, collect lần nữa có thể chạy truy vấn lần nữa; không coi flow như một List đã có sẵn dữ liệu.
+A query `Flow<Note>` is typically executed upon collection. With a cold flow, collecting again can re-run the query; do not treat a flow as a pre-populated `List`.
 
 ```kotlin
 val notes = repository.findAllByArchived(false)
@@ -411,9 +411,9 @@ notes.collect { firstPass(it) }
 notes.collect { secondPass(it) }
 ```
 
-Hai lần collection có thể đọc hai trạng thái dữ liệu khác nhau và tạo hai lần sử dụng tài nguyên. Nếu cần snapshot để dùng nhiều lần, phải chủ động chọn cách lưu kết quả với giới hạn kích thước và yêu cầu nhất quán phù hợp.
+Two collections may read two different data states and consume resources twice. If you need a reusable snapshot, deliberately store the results with appropriate size bounds and consistency requirements.
 
-### 12.1. toList tích lũy kết quả
+### 12.1. toList Accumulates Results
 
 ```kotlin
 import kotlinx.coroutines.flow.toList
@@ -421,45 +421,45 @@ import kotlinx.coroutines.flow.toList
 val allNotes = repository.findAllByArchived(false).toList()
 ```
 
-Dù đường I/O không chặn, `toList()` vẫn tích lũy dữ liệu trong bộ nhớ. Với tập lớn, cần giới hạn truy vấn, phân trang theo khả năng module hoặc xử lý từng phần tử.
+Even though the I/O path is non-blocking, `toList()` still accumulates data in memory. For large datasets, bound queries, paginate per module capabilities, or stream element by element.
 
-### 12.2. buffer và flowOn không làm tài nguyên vô hạn
+### 12.2. buffer and flowOn Do Not Make Resources Infinite
 
-`buffer` có thể cho phép producer và consumer tiến triển với một khoảng đệm. `flowOn` điều chỉnh context của phần upstream theo ngữ nghĩa Flow. Chúng có thể thay đổi cách thực thi và mức dữ liệu đang chờ, nhưng không tự tăng dung lượng pool hoặc biến driver chặn thành không chặn.
+`buffer` allows producer and consumer to progress with a buffer window. `flowOn` changes the context of the upstream portion per Flow semantics. They can change execution and pending data volume, but do not increase pool capacity or turn a blocking driver into a non-blocking one.
 
-Một collector chậm có thể làm thời gian giữ cursor/connection dài hơn, tùy cách module và driver đọc dữ liệu. Backpressure phía ứng dụng cũng không bảo đảm mỗi yêu cầu phần tử được ánh xạ thành đúng một đơn vị công việc ở máy chủ.
+A slow collector may keep a cursor or connection open longer, depending on how the module and driver read data. Application-side backpressure also does not guarantee each element demand maps one-to-one to a single unit of server work.
 
-### 12.3. Kết thúc sớm cần xét phạm vi transaction
+### 12.3. Early Termination Must Account for Transaction Scope
 
-Các toán tử như `take` hoặc `first` có thể ngừng tiêu thụ upstream sớm. Khi có transaction bao quanh, vị trí đặt toán tử và cơ chế chuyển đổi ảnh hưởng cách luồng hoàn tất hoặc bị hủy.
+Operators such as `take` or `first` can stop consuming upstream early. When wrapped in a transaction, operator placement and adaptation mechanisms affect how the stream completes or cancels.
 
-Không dùng việc “chỉ lấy một phần flow” làm cách điều khiển hoàn tất một transaction ghi. Đơn vị ghi nên có kết quả hoàn tất rõ ràng mà caller chờ đến cùng.
+Do not use "taking only part of a flow" as a way to control completion of a write transaction. A write unit should have an explicit completion outcome awaited by the caller.
 
-Nếu trả Flow ra ngoài một phạm vi transaction đã kết thúc trước lúc collect, không thể mặc định các phần tử sau đó vẫn được đọc trong transaction ấy. Với Spring có extension phù hợp, có thể gắn `TransactionalOperator` vào Flow bằng API `transactional` để ranh giới thực thi bám theo collection; vẫn cần hiểu thời gian transaction tồn tại và cách consumer kết thúc luồng.
+If a Flow is returned out of a transaction scope that already ended before collection, subsequent elements cannot be assumed to still be read within that transaction. Where Spring provides appropriate extensions, `TransactionalOperator` can be attached to a Flow via the `transactional` API so the execution boundary follows collection; still evaluate how long the transaction remains open and how consumers terminate the stream.
 
-## 13. Dọn tài nguyên khi coroutine bị hủy
+## 13. Resource Cleanup When a Coroutine Is Cancelled
 
-`try/finally` vẫn là công cụ quan trọng cho tài nguyên mà ứng dụng tự sở hữu. Tuy nhiên, thao tác suspend trong cleanup có thể gặp context đã bị hủy.
+`try/finally` remains essential for resources owned by the application. However, suspending cleanup operations may encounter an already-cancelled context.
 
-Một đoạn cleanup ngắn, bắt buộc, đôi khi cần phạm vi `NonCancellable` được giới hạn rõ. Không dùng `NonCancellable` bao toàn bộ truy vấn hoặc cả nghiệp vụ để ép công việc chạy tiếp sau khi request đã bị hủy.
+A short, mandatory cleanup block may occasionally need a tightly scoped `NonCancellable` context. Do not wrap entire queries or whole business flows in `NonCancellable` to force work to continue after a request is cancelled.
 
-Với connection, cursor hoặc tài nguyên do template/repository quản lý, nên để hạ tầng quản lý vòng đời theo API của nó. Không tự đóng connection đang thuộc transaction chỉ vì một coroutine con kết thúc.
+For connections, cursors, or resources managed by templates/repositories, let infrastructure manage lifecycles via its APIs. Do not manually close a connection belonging to a transaction simply because a child coroutine finishes.
 
-Cần xác định ai sở hữu từng tài nguyên:
+Identify who owns each resource:
 
-| Tài nguyên | Chủ thể cần quản lý |
+| Resource | Managing Owner |
 |---|---|
-| Job của request | Framework hoặc scope sở hữu request |
-| Công việc con có cấu trúc | Scope cha và các coroutine con |
-| Connection thuộc transaction | Transaction manager và hạ tầng persistence |
-| Stream/tài nguyên tự mở ngoài framework | Mã ứng dụng mở tài nguyên đó |
-| Công việc nền phải sống qua restart | Cơ chế lưu công việc bền vững, không chỉ coroutine scope |
+| Request Job | Framework or request-owning scope |
+| Structured child tasks | Parent scope and child coroutines |
+| Transaction-bound connection | Transaction manager and persistence infrastructure |
+| Stream/resource opened manually outside framework | Application code that opened that resource |
+| Background work that must survive restarts | Persistent job storage, not merely a coroutine scope |
 
-Dọn tài nguyên thành công không đồng nghĩa tác dụng phụ nghiệp vụ đã được hoàn tác. Hai việc phải được quan sát và xử lý riêng.
+Successful resource cleanup does not mean business side effects were undone. Both must be observed and handled separately.
 
-## 14. Tích hợp với thư viện blocking khi cần thiết
+## 14. Integrating with Blocking Libraries When Necessary
 
-Nếu một dependency chỉ có API chặn, có thể cách ly nó ở ranh giới rõ ràng:
+If a dependency only offers a blocking API, isolate it behind a clear boundary:
 
 ```kotlin
 import kotlinx.coroutines.Dispatchers
@@ -471,71 +471,71 @@ suspend fun loadLegacyDto(id: Long): LegacyDto =
     }
 ```
 
-Ví dụ giả định service imperative thực hiện toàn bộ đơn vị truy cập dữ liệu và chuyển sang DTO trong transaction của nó khi cần. Không chuyển entity có lazy loading ra ngoài rồi vô tình kích hoạt JDBC ở một bước khác.
+The example assumes the imperative service performs the entire data access unit and maps to a DTO inside its own transaction when needed. Do not pass out entities with lazy loading that accidentally trigger JDBC in another step.
 
-Điểm giới hạn:
+Limitations:
 
-- Thread thực thi blocking call vẫn phải chờ I/O.
-- Việc chuyển dispatcher không tự làm tài nguyên transaction theo thread được truyền từ nơi khác sang.
-- Cancellation không bảo đảm mọi API blocking đang chạy sẽ dừng ngay.
-- Vẫn cần ngân sách đồng thời, pool và timeout phù hợp.
+- The thread executing the blocking call still waits on I/O.
+- Switching dispatchers does not carry thread-bound transaction resources from elsewhere.
+- Cancellation does not guarantee every running blocking API stops immediately.
+- Appropriate concurrency budgets, pools, and timeouts are still needed.
 
-Nếu gọi một service imperative qua proxy transactional ngay trong khối blocking, transaction của service đó là một ranh giới riêng được thiết kế rõ. Không coi nó là một phần của reactive transaction chỉ vì hai lời gọi xuất hiện trong cùng hàm suspend.
+If calling an imperative service through a transactional proxy inside the blocking block, that service's transaction is a separate, explicitly designed boundary. Do not treat it as part of a reactive transaction merely because both calls appear inside the same suspend function.
 
-`runBlocking` có thể phù hợp ở một ranh giới imperative được chủ động thiết kế, nhưng không nên đặt vào giữa request coroutine/reactive để đợi repository. Nó giữ thread và làm mất lợi ích của cách chờ suspend.
+`runBlocking` can be appropriate at a deliberately designed imperative boundary, but should not be placed inside a coroutine/reactive request path to await a repository. It holds a thread and defeats the benefits of suspending waits.
 
-## 15. Những dấu hiệu cần chẩn đoán
+## 15. Signals to Diagnose
 
-| Hiện tượng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Cause to Investigate | Resolution |
 |---|---|---|
-| Mất auditor sau bước suspend | Dựa vào ThreadLocal hoặc context không được bridge | Dùng nguồn context được hỗ trợ và giữ phạm vi thực thi đúng |
-| Đã gắn actor nhưng Flow không đọc được | Context chỉ bao lúc tạo flow, không bao collection | Thiết kế context tại thời điểm collect |
-| Request bị hủy nhưng công việc nền vẫn ghi | Scope bị tách hoặc có subscription riêng | Giữ structured concurrency hoặc thiết kế job nền rõ ràng |
-| Timeout nhưng dữ liệu đã xuất hiện | Ghi đã commit trước khi cancellation có hiệu lực | Đối soát và dùng chính sách idempotency cho retry |
-| Giao dịch không bao phủ thao tác | Sai manager, mất context hoặc thực thi ngoài khối | Kiểm tra ranh giới transaction thật sự |
-| Pool cạn khi collect chậm | Giữ tài nguyên lâu hoặc concurrency quá cao | Giới hạn truy vấn, đồng thời và thời gian xử lý |
-| Lỗi cancellation bị đổi thành kết quả bình thường | Catch quá rộng hoặc fallback không phù hợp | Truyền lại `CancellationException` |
-| Nhiều truy vấn hơn dự kiến | Flow cold bị collect lại hoặc publisher được subscribe thêm | Chọn rõ vòng đời kết quả và điểm thực thi |
-| Có suspend nhưng event loop vẫn bị giữ | API blocking hoặc CPU nặng nằm trong đường gọi | Cách ly điểm chặn hoặc dùng API phù hợp |
+| Auditor lost after a suspend point | Relied on ThreadLocal or unbridged context | Use supported context sources and keep execution scope intact |
+| Actor attached but Flow cannot read it | Context wrapped Flow creation, not collection | Provide context at collection time |
+| Request cancelled yet background task still writes | Detached scope or separate subscription | Preserve structured concurrency or design explicit background jobs |
+| Timeout occurred yet data appeared | Write committed before cancellation took effect | Reconcile state and use idempotency policies for retries |
+| Transaction does not cover operations | Wrong manager, lost context, or executed outside block | Verify actual transaction boundary |
+| Pool exhausted during slow collection | Resources held too long or concurrency too high | Bound queries, concurrency, and processing duration |
+| Cancellation error turned into normal result | Overly broad catch or improper fallback | Rethrow `CancellationException` |
+| More queries than expected | Cold Flow re-collected or publisher re-subscribed | Clarify result lifecycle and execution points |
+| Event loop stalled despite suspend | Blocking API or heavy CPU work in the call path | Isolate blocking points or use appropriate APIs |
 
-Khi quan sát runtime, nên kết hợp Job/scope, context cần thiết, trạng thái pool, thời gian truy vấn và kết quả transaction. Một tên thread hoặc một log “đã cancel” không đủ để kết luận toàn bộ vòng đời persistence.
+When observing runtime behavior, correlate Job/scope, required context, pool status, query duration, and transaction outcomes. A single thread name or "cancelled" log entry is insufficient to conclude the entire persistence lifecycle.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-### Tình huống 1: Request bị hủy lúc đang await Mono
+### Scenario 1: Request Cancelled While Awaiting Mono
 
-Coroutine đang chờ `awaitSingleOrNull()`, sau đó Job cha bị hủy.
+A coroutine is awaiting `awaitSingleOrNull()`, then the parent `Job` is cancelled.
 
-**Phân tích:** cầu nối có hỗ trợ cancellation hủy subscription và coroutine không tiếp tục như một lần đọc thành công. Việc câu lệnh phía máy chủ có dừng ngay hay không còn phụ thuộc driver/giao thức và thời điểm thực thi.
+**Analysis:** a cancellation-aware bridge cancels the subscription and the coroutine does not proceed as a successful read. Whether the server-side statement halts immediately depends on the driver/protocol and execution timing.
 
-### Tình huống 2: Hết timeout ngay sau khi dữ liệu commit
+### Scenario 2: Timeout Fires Right After Data Commits
 
-Caller nhận lỗi timeout nhưng thao tác ghi đã commit trước khi phản hồi tới nó.
+The caller receives a timeout error, yet the write already committed before the response reached it.
 
-**Phân tích:** timeout mô tả việc chờ ở caller, không chứng minh dữ liệu chưa được ghi. Retry phải xét khả năng thực thi lặp và dùng khóa nghiệp vụ/idempotency phù hợp.
+**Analysis:** timeout describes caller-side waiting, not proof that data was not written. Retries must consider duplicate execution and use appropriate business keys/idempotency.
 
-### Tình huống 3: Flow được tạo trong context có actor rồi trả ra ngoài
+### Scenario 3: Flow Created Inside an Actor Context and Returned
 
-Hàm kết thúc phạm vi `withVerifiedActor` và caller collect flow sau đó.
+A function exits the `withVerifiedActor` scope and the caller collects the flow later.
 
-**Phân tích:** không thể dựa vào phạm vi đã kết thúc để bảo đảm context lúc collection. Cần bao collection hoặc thiết kế cách truyền context rõ ràng tại điểm thực thi.
+**Analysis:** you cannot rely on an exited scope to guarantee context at collection time. Wrap collection or design explicit context propagation at execution time.
 
-### Tình huống 4: Hai async cùng ghi trong một reactive transaction
+### Scenario 4: Two async Calls Write Together in One Reactive Transaction
 
-Hai coroutine con sử dụng cùng transaction nhưng ứng dụng chưa kiểm tra khả năng chạy song song trên connection của driver.
+Two child coroutines share a transaction, yet the application has not verified whether the driver supports parallel execution on one connection.
 
-**Phân tích:** structured concurrency giữ quan hệ vòng đời, nhưng không tự làm connection hỗ trợ thực thi đồng thời. Cần tuần tự hóa hoặc thiết kế mô hình transaction/tài nguyên phù hợp.
+**Analysis:** structured concurrency preserves lifecycle relationships, not connection concurrency support. Serialize the writes or design an appropriate transaction/resource model.
 
-### Tình huống 5: Bắt Exception rồi trả entity cũ
+### Scenario 5: Catching Exception and Returning the Old Entity
 
-Một hàm save bắt mọi Exception, kể cả cancellation, rồi trả lại entity đầu vào.
+A save function catches all `Exception`s, including cancellation, and returns the input entity.
 
-**Phân tích:** caller có thể nhận thành công giả trong khi công việc đã bị hủy hoặc dữ liệu chưa lưu. Phải giữ cancellation đi qua và ánh xạ lỗi persistence theo chính sách rõ ràng.
+**Analysis:** callers may receive a false success while work was cancelled or data remained unsaved. Let cancellation propagate and map persistence errors according to an explicit policy.
 
-### Tình huống 6: Đưa JDBC vào Dispatchers.IO
+### Scenario 6: Wrapping JDBC in Dispatchers.IO
 
-Ứng dụng dùng `withContext(Dispatchers.IO)` cho một truy vấn JDBC và gọi đó là reactive store.
+An application uses `withContext(Dispatchers.IO)` for a JDBC query and calls it a reactive store.
 
-**Phân tích:** công việc blocking đã được cách ly khỏi context thực thi trước đó, nhưng driver vẫn chặn và có transaction/pool riêng. Đây là cầu nối tới dependency imperative, không phải sự thay đổi bản chất I/O.
+**Analysis:** blocking work is isolated from the previous execution context, yet the driver still blocks and uses its own transaction/pool. This is an adapter to an imperative dependency, not a change in underlying I/O nature.
 
-Coroutine giúp mô tả thao tác dữ liệu bằng mã dễ theo dõi, còn độ chính xác của luồng phụ thuộc vào context, scope, cancellation và transaction được nối đúng. Khi tích hợp reactive store, hãy giữ công việc trong vòng đời có cấu trúc, truyền context qua cầu nối được hỗ trợ và phân biệt việc ngừng chờ với trạng thái bền vững của dữ liệu.
+Coroutines let you express data operations in readable code, while flow correctness depends on properly connected context, scope, cancellation, and transactions. When integrating a reactive store, keep work within structured lifecycles, propagate context through supported bridges, and distinguish stopping waiting from durable data state.

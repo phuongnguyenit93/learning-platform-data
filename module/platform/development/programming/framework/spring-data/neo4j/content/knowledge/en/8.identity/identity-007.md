@@ -1,16 +1,16 @@
-# Tùy chỉnh IdGenerator bằng generatorClass hoặc generatorRef
+# Customizing IdGenerator with generatorClass or generatorRef
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi lưu node entity bằng Spring Data Neo4j (SDN), ứng dụng cần một định danh để nhận diện node trong những lần đọc và cập nhật tiếp theo. Với các trường hợp đơn giản, cơ chế sinh ID mặc định có thể đủ dùng. Khi hệ thống cần mã nghiệp vụ, UUID hoặc một quy tắc sinh ID riêng, SDN cho phép khai báo bộ sinh tùy chỉnh thông qua `@GeneratedValue`.
+When saving a node entity with Spring Data Neo4j (SDN), the application needs an identifier to recognize the node in subsequent reads and updates. For simple cases, the default ID generation mechanism may suffice. When the system requires business codes, UUIDs, or a custom ID generation rule, SDN lets you declare a custom generator via `@GeneratedValue`.
 
-Bài học này giải thích cách triển khai `IdGenerator<T>`, cách gắn generator vào trường `@Id` bằng `generatorClass` hoặc `generatorRef`, và cách lựa chọn giữa hai cách cấu hình. Bạn cũng sẽ biết cách bảo vệ tính duy nhất của ID, kiểm thử generator và tránh những lỗi thường gặp khi chạy ứng dụng trên nhiều instance.
+This lesson explains how to implement `IdGenerator<T>`, how to attach a generator to an `@Id` field using `generatorClass` or `generatorRef`, and how to choose between the two configuration styles. You will also learn how to enforce ID uniqueness, test generators, and avoid common pitfalls when running applications across multiple instances.
 
-## 1. Vai trò của IdGenerator trong Spring Data Neo4j
+## 1. Role of IdGenerator in Spring Data Neo4j
 
-Một node thường có các thuộc tính nghiệp vụ như tên, email hoặc trạng thái. Ngoài những thuộc tính đó, ứng dụng cần một định danh ổn định để tìm đúng node. Trong SDN, trường được đánh dấu `@Id` là trường định danh của entity. `@GeneratedValue` yêu cầu SDN sinh giá trị cho trường này khi tạo entity mới mà ứng dụng chưa cung cấp ID.
+A node typically has business properties such as name, email, or status. Beyond those properties, the application needs a stable identifier to locate the right node. In SDN, the field annotated with `@Id` is the entity's identifier field. `@GeneratedValue` instructs SDN to generate a value for this field when creating a new entity for which the application has not supplied an ID.
 
-Ví dụ entity dùng ID chuỗi:
+Example of an entity using a string ID:
 
 ```java
 @Node("Customer")
@@ -22,11 +22,11 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-Khi cần quy tắc riêng, ta triển khai `org.springframework.data.neo4j.core.schema.IdGenerator<T>`. Generator nhận nhãn chính của node và entity đang được lưu, sau đó trả về giá trị có kiểu tương thích với trường ID.
+When a custom rule is needed, implement `org.springframework.data.neo4j.core.schema.IdGenerator<T>`. The generator receives the node's primary label and the entity being saved, then returns a value compatible with the ID field type.
 
 ```java
 public interface IdGenerator<T> {
@@ -35,17 +35,17 @@ public interface IdGenerator<T> {
 }
 ```
 
-Trong đó:
+Where:
 
-- `T` là kiểu giá trị ID mà generator trả về, ví dụ `String`, `Long` hoặc kiểu phù hợp khác.
-- `primaryLabel` là nhãn chính mà SDN dùng cho node entity.
-- `entity` là object entity đang được xử lý; generator có thể đọc dữ liệu cần thiết từ object này nếu quy tắc sinh ID phụ thuộc vào dữ liệu nghiệp vụ.
+- `T` is the ID value type returned by the generator, such as `String`, `Long`, or another suitable type.
+- `primaryLabel` is the primary label that SDN uses for the node entity.
+- `entity` is the entity object being processed; the generator can read needed data from this object if the ID generation rule depends on business data.
 
-Generator tùy chỉnh thay thế cách sinh ID mặc định cho trường được khai báo. Nó không tạo thêm một loại node hay relationship mới. Giá trị trả về được dùng làm định danh của entity và được SDN lưu theo chiến lược ID đã cấu hình.
+A custom generator replaces the default ID generation mechanism for the declared field. It does not create any new node or relationship type. The returned value is used as the entity's identifier and stored by SDN according to the configured ID strategy.
 
-## 2. Viết một IdGenerator tùy chỉnh
+## 2. Writing a Custom IdGenerator
 
-Một trường hợp phổ biến là sinh UUID dạng chuỗi. UUID phù hợp khi nhiều ứng dụng hoặc nhiều instance có thể tạo node đồng thời mà không cần xin số thứ tự từ một bộ đếm dùng chung.
+A common use case is generating string UUIDs. UUIDs fit well when multiple applications or instances can create nodes concurrently without requesting sequence numbers from a shared counter.
 
 ```java
 import java.util.UUID;
@@ -61,9 +61,9 @@ public class CustomerIdGenerator implements IdGenerator<String> {
 }
 ```
 
-Generator trên trả về mã có tiền tố `CUS-`, theo sau là UUID. Tiền tố giúp ID dễ nhận biết khi quan sát log hoặc trao đổi giữa các hệ thống. UUID cung cấp phần ngẫu nhiên có xác suất va chạm rất thấp; nếu hệ thống yêu cầu bảo đảm duy nhất ở tầng dữ liệu, vẫn cần tạo uniqueness constraint trong Neo4j.
+The generator above returns a code prefixed with `CUS-`, followed by a UUID. The prefix makes IDs easy to recognize in logs or cross-system exchanges. The UUID provides a random component with a very low collision probability; if the system requires uniqueness guarantees at the data layer, you still need a uniqueness constraint in Neo4j.
 
-Tham số `primaryLabel` hữu ích khi một generator được dùng chung cho nhiều loại entity. Ví dụ, generator có thể chọn tiền tố dựa trên nhãn chính. Hãy chuẩn hóa quy tắc chuyển nhãn thành tiền tố và xử lý trường hợp nhãn không nằm trong danh sách hỗ trợ.
+The `primaryLabel` parameter is useful when a generator is shared across multiple entity types. For instance, the generator can choose a prefix based on the primary label. Standardize the rule converting labels to prefixes and handle labels not in the supported list.
 
 ```java
 public class LabelBasedIdGenerator implements IdGenerator<String> {
@@ -81,13 +81,13 @@ public class LabelBasedIdGenerator implements IdGenerator<String> {
 }
 ```
 
-Đoạn mã dùng switch expression của Java hiện đại. Nếu dự án dùng phiên bản Java cũ hơn, hãy thay bằng `switch` statement hoặc các nhánh `if` tương ứng.
+This snippet uses modern Java switch expressions. If the project uses an older Java version, replace it with a `switch` statement or corresponding `if` branches.
 
-Nên giữ generator đơn giản, nhanh và có thể dự đoán. Tránh thực hiện thao tác mạng, truy vấn database riêng hoặc thay đổi trạng thái nghiệp vụ trong `generateId`. Việc sinh ID nên hoàn tất nhanh và không tạo ra side effect khó phục hồi nếu transaction lưu node thất bại.
+Keep generators simple, fast, and predictable. Avoid performing network calls, separate database queries, or business state mutations inside `generateId`. ID generation should finish quickly and avoid creating hard-to-rollback side effects if the node-saving transaction fails.
 
-## 3. Đăng ký generator bằng generatorClass
+## 3. Registering a Generator with generatorClass
 
-Cách thứ nhất là chỉ định trực tiếp class triển khai `IdGenerator` trong annotation `@GeneratedValue`:
+The first approach is to specify the class implementing `IdGenerator` directly in the `@GeneratedValue` annotation:
 
 ```java
 @Node("Customer")
@@ -99,21 +99,21 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-SDN dùng class được khai báo để tạo generator. Cách này phù hợp với bộ sinh độc lập, không cần các dependency do Spring quản lý. Hãy cung cấp constructor mà cơ chế khởi tạo của framework có thể sử dụng và không thiết kế generator này dựa vào constructor injection của Spring.
+SDN uses the declared class to instantiate the generator. This fits standalone generators that do not need Spring-managed dependencies. Provide a constructor that the framework's instantiation mechanism can invoke, and do not design this generator around Spring constructor injection.
 
-Ưu điểm của `generatorClass` là cấu hình nằm ngay tại entity, dễ nhìn thấy generator nào đang áp dụng. Nhược điểm là class generator khó nhận các dependency từ Spring như service, cấu hình hoặc client bên ngoài. Nếu generator cần những dependency đó, hãy cân nhắc đăng ký nó thành bean và dùng `generatorRef`.
+The advantage of `generatorClass` is that the configuration sits right on the entity, making it immediately clear which generator applies. The drawback is that the generator class cannot easily receive Spring dependencies such as services, configuration, or external clients. If the generator needs those dependencies, consider registering it as a bean and using `generatorRef`.
 
-Có thể tái sử dụng một class generator cho nhiều entity nếu quy tắc sinh ID giống nhau. Tuy nhiên, hãy kiểm tra nhãn và kiểu ID để tránh tạo mã không phù hợp với entity đích.
+You can reuse one generator class across multiple entities if the ID generation rule is the same. However, check the label and ID type to avoid producing codes incompatible with the target entity.
 
-## 4. Đăng ký generator bằng generatorRef
+## 4. Registering a Generator with generatorRef
 
-Cách thứ hai là đăng ký generator thành Spring bean, rồi tham chiếu bean bằng tên trong `@GeneratedValue`. Cách này hữu ích khi generator cần cấu hình hoặc dependency được Spring quản lý.
+The second approach is to register the generator as a Spring bean, then reference the bean by name in `@GeneratedValue`. This is useful when the generator requires Spring-managed configuration or dependencies.
 
-Đăng ký bean:
+Registering the bean:
 
 ```java
 @Configuration
@@ -126,7 +126,7 @@ public class IdGeneratorConfiguration {
 }
 ```
 
-Entity tham chiếu bean đó:
+Entity referencing that bean:
 
 ```java
 @Node("Customer")
@@ -138,13 +138,13 @@ public class Customer {
 
     private String name;
 
-    // Constructor, getter và setter được lược bỏ.
+    // Constructors, getters, and setters are omitted.
 }
 ```
 
-Tên trong `generatorRef` phải khớp với tên bean đã đăng ký trong Spring ApplicationContext. Nếu bean được khai báo bằng `@Component("customerIdGenerator")`, tên tham chiếu cũng phải đúng như vậy.
+The name in `generatorRef` must match the bean name registered in the Spring `ApplicationContext`. If the bean is declared with `@Component("customerIdGenerator")`, the reference name must match that exact name.
 
-Khi generator cần dependency, có thể đăng ký chính implementation đó bằng component scanning. Đây là cách đăng ký thay thế cho factory method ở ví dụ trước; không đăng ký đồng thời hai bean cùng tên:
+When the generator needs dependencies, you can register the implementation itself via component scanning. This is an alternative to the factory method in the previous example; do not register two beans with the same name simultaneously:
 
 ```java
 @Component("customerIdGenerator")
@@ -163,30 +163,30 @@ public class CustomerIdGenerator implements IdGenerator<String> {
 }
 ```
 
-Trong ví dụ này, `CustomerCodePolicy` là thành phần nghiệp vụ do ứng dụng cung cấp. Generator lấy mã theo chính sách được tiêm vào, còn SDN chỉ cần tìm đúng bean theo tên tham chiếu. Nếu chọn factory method thay cho `@Component`, hãy khai báo tham số `CustomerCodePolicy` trên method `@Bean` rồi truyền nó vào constructor của generator.
+In this example, `CustomerCodePolicy` is a business component provided by the application. The generator obtains the code according to the injected policy, while SDN simply looks up the matching bean by reference name. If you choose a factory method instead of `@Component`, declare a `CustomerCodePolicy` parameter on the `@Bean` method and pass it into the generator's constructor.
 
-Một bean generator thường được dùng chung trong application context. Vì vậy, hãy thiết kế nó stateless hoặc bảo đảm thread-safe. Không lưu bộ đếm tăng dần trong một biến instance thông thường vì nhiều request có thể gọi đồng thời và nhiều application instance có thể chạy song song.
+A generator bean is typically shared across the application context. Therefore, design it to be stateless or ensure it is thread-safe. Do not store an incrementing counter in a regular instance variable because multiple requests can call it concurrently and multiple application instances can run in parallel.
 
-## 5. So sánh generatorClass và generatorRef
+## 5. Comparing generatorClass and generatorRef
 
-Hai thuộc tính đều cho phép SDN dùng một triển khai `IdGenerator` tùy chỉnh, nhưng cách cung cấp generator khác nhau:
+Both attributes let SDN use a custom `IdGenerator` implementation, but how the generator is supplied differs:
 
-| Tiêu chí | `generatorClass` | `generatorRef` |
+| Criterion | `generatorClass` | `generatorRef` |
 |---|---|---|
-| Cách cấu hình | Truyền class trong annotation | Truyền tên bean Spring |
-| Nguồn tạo instance | Framework khởi tạo class generator | Spring quản lý bean |
-| Dependency injection | Không phù hợp với constructor injection của Spring | Hỗ trợ dependency injection |
-| Cấu hình | Gắn trực tiếp với entity | Khai báo bean ở cấu hình Spring |
-| Phù hợp khi | Generator đơn giản, tự đủ | Generator cần service, policy hoặc cấu hình |
-| Điều cần kiểm tra | Khả năng khởi tạo class | Tên bean và bean type |
+| Configuration style | Pass the class in the annotation | Pass the Spring bean name |
+| Instance creation source | Framework instantiates the generator class | Spring manages the bean |
+| Dependency injection | Not suitable for Spring constructor injection | Supports dependency injection |
+| Configuration location | Attached directly to the entity | Bean declared in Spring configuration |
+| Suitable when | Simple, self-contained generator | Generator needs services, policies, or configuration |
+| What to check | Class instantiability | Bean name and bean type |
 
-Chọn `generatorClass` cho generator đơn giản như UUID hoặc quy tắc tự chứa. Chọn `generatorRef` khi muốn tận dụng Spring dependency injection, cấu hình theo môi trường hoặc thay thế implementation qua cấu hình bean.
+Choose `generatorClass` for simple generators like UUIDs or self-contained rules. Choose `generatorRef` when you want to leverage Spring dependency injection, environment-specific configuration, or swap implementations via bean configuration.
 
-Trên một trường ID, hãy cấu hình một cách tham chiếu generator rõ ràng. Không khai báo hai chiến lược cùng lúc cho một trường vì chúng biểu diễn hai cách chọn generator khác nhau và làm cấu hình trở nên mơ hồ.
+On a single ID field, configure one clear way to reference the generator. Do not declare both strategies at the same time on one field because they represent two different generator selection mechanisms and make the configuration ambiguous.
 
-## 6. Kiểu ID, tính duy nhất và ràng buộc trong Neo4j
+## 6. ID Types, Uniqueness, and Constraints in Neo4j
 
-Kiểu generic của generator phải tương thích với kiểu trường ID. Ví dụ:
+The generator's generic type must be compatible with the ID field type. For example:
 
 ```java
 @Id
@@ -194,40 +194,40 @@ Kiểu generic của generator phải tương thích với kiểu trường ID. 
 private String id;
 ```
 
-phải đi cùng generator triển khai `IdGenerator<String>`. Nếu trường ID là `Long`, generator cần trả về `Long` và phải có quy tắc tạo giá trị phù hợp.
+must be paired with a generator implementing `IdGenerator<String>`. If the ID field is `Long`, the generator must return `Long` and have an appropriate value generation rule.
 
-Không nên nhầm ID nghiệp vụ do ứng dụng sinh với internal ID của Neo4j. Internal ID là chi tiết quản lý node của database; ứng dụng thường nên dùng mã nghiệp vụ ổn định như UUID khi cần công khai định danh, đồng bộ dữ liệu hoặc tham chiếu node từ hệ thống khác. Không nên dùng internal ID như một mã nghiệp vụ lâu dài.
+Do not confuse an application-generated business ID with Neo4j's internal ID. The internal ID is a database node-management detail; applications should generally use a stable business code such as a UUID when exposing identifiers publicly, synchronizing data, or referencing nodes from other systems. Do not use internal IDs as long-lived business codes.
 
-Generator không thay thế ràng buộc duy nhất trong database. Ví dụ, để bảo đảm `Customer.id` không trùng trong các node mang nhãn `Customer`, có thể tạo uniqueness constraint:
+A generator does not replace uniqueness constraints in the database. For instance, to ensure `Customer.id` does not duplicate among nodes with the `Customer` label, create a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
 FOR (c:Customer) REQUIRE c.id IS UNIQUE;
 ```
 
-Constraint giúp Neo4j từ chối dữ liệu vi phạm tính duy nhất ngay cả khi có lỗi trong generator, dữ liệu được ghi bởi một ứng dụng khác hoặc nhiều request cạnh tranh. Tạo constraint phù hợp với phiên bản Neo4j và dữ liệu hiện có trước khi đưa thay đổi vào môi trường production.
+The constraint lets Neo4j reject data violating uniqueness even if there is a bug in the generator, data is written by another application, or multiple requests race. Create constraints matching your Neo4j version and existing data before rolling changes out to production.
 
-Nếu generator dùng tiền tố theo loại node, vẫn nên có constraint riêng cho từng nhãn và thuộc tính tương ứng. Tiền tố giúp giảm nguy cơ trùng giữa các miền ID, nhưng không phải cơ chế bảo đảm duy nhất.
+If the generator uses prefixes by node type, you should still have separate constraints for each corresponding label and property. Prefixes reduce the risk of collisions across ID domains, but they are not a uniqueness enforcement mechanism.
 
-## 7. Khi nào generator được gọi và những điểm cần lưu ý
+## 7. When the Generator Is Invoked and Key Considerations
 
-Generator tùy chỉnh phục vụ việc tạo ID cho entity mới. Với entity đã có ID, SDN sử dụng định danh hiện có để nhận diện entity theo chiến lược mapping. Do đó, không nên tự ý thay đổi ID của một entity đã được lưu như thể đó là thuộc tính thông thường.
+A custom generator handles ID creation for new entities. For entities that already have an ID, SDN uses the existing identifier to recognize the entity according to the mapping strategy. Therefore, do not arbitrarily change the ID of an already persisted entity as if it were a regular property.
 
-Một số điểm cần kiểm soát:
+Key points to control:
 
-- **Giá trị trả về:** Không trả về `null`, chuỗi rỗng hoặc giá trị không đúng kiểu trường ID.
-- **Tính duy nhất:** Chọn thuật toán phù hợp với số lượng node và số instance; tạo uniqueness constraint để database bảo vệ dữ liệu.
-- **Tính ổn định:** ID đã phát hành phải giữ nguyên trong vòng đời node. Không sinh ID mới mỗi lần cập nhật.
-- **Tính đồng thời:** Không dựa vào biến đếm trong bộ nhớ nếu ứng dụng có nhiều thread hoặc nhiều instance.
-- **Hiệu năng:** Tránh gọi dịch vụ ngoài hoặc thực hiện công việc tốn thời gian trong generator.
-- **Phạm vi:** Nếu generator dùng chung cho nhiều entity, hãy kiểm tra `primaryLabel` và kiểu ID của từng entity.
-- **Cấu hình Spring:** Với `generatorRef`, xác minh bean tồn tại, đúng tên và triển khai đúng `IdGenerator<T>`.
+- **Return value:** Do not return `null`, an empty string, or a value incompatible with the ID field type.
+- **Uniqueness:** Choose an algorithm suited to the node count and instance count; create a uniqueness constraint so the database protects the data.
+- **Stability:** An issued ID must stay unchanged throughout the node's lifecycle. Do not generate a new ID on every update.
+- **Concurrency:** Do not rely on an in-memory counter if the application runs multiple threads or multiple instances.
+- **Performance:** Avoid calling external services or performing expensive work inside the generator.
+- **Scope:** If a generator is shared across multiple entities, inspect `primaryLabel` and each entity's ID type.
+- **Spring configuration:** With `generatorRef`, verify the bean exists, has the exact name, and implements `IdGenerator<T>`.
 
-Nếu yêu cầu ID tăng tuần tự hoặc cấp phát theo một miền nghiệp vụ, hãy dùng một cơ chế cấp phát có tính nguyên tử và dùng chung giữa các instance. Một biến `AtomicLong` trong một process không thể bảo đảm không trùng sau khi ứng dụng khởi động lại hoặc khi có nhiều instance.
+If sequential or domain-scoped allocation is required, use an atomic allocation mechanism shared across instances. An `AtomicLong` variable in a single process cannot guarantee uniqueness across application restarts or multiple instances.
 
-## 8. Kiểm thử IdGenerator và entity mapping
+## 8. Testing IdGenerator and Entity Mapping
 
-Có thể kiểm thử generator độc lập để xác nhận giá trị trả về hợp lệ:
+You can unit-test the generator independently to verify its output is valid:
 
 ```java
 class CustomerIdGeneratorTest {
@@ -253,39 +253,39 @@ class CustomerIdGeneratorTest {
 }
 ```
 
-Với generator dựa trên UUID, kiểm thử không trùng trong hai lần gọi là kiểm tra hành vi cơ bản; nó không phải chứng minh toán học rằng không thể va chạm.
+For a UUID-based generator, asserting non-equality across two calls checks basic behavior; it is not a mathematical proof against collisions.
 
-Ngoài unit test, nên có integration test với Neo4j để kiểm tra toàn bộ luồng:
+Alongside unit tests, add integration tests with Neo4j to verify the full flow:
 
-1. Lưu một entity mới có trường `@Id` và `@GeneratedValue`.
-2. Xác nhận SDN gán ID theo generator đã cấu hình.
-3. Đọc lại entity bằng repository và xác nhận dữ liệu được tìm thấy bằng ID đó.
-4. Lưu nhiều entity và xác nhận ID không bị trùng.
-5. Kiểm tra uniqueness constraint từ database khi có dữ liệu xung đột.
-6. Với `generatorRef`, khởi tạo application context để xác nhận bean name và dependency injection hoạt động.
+1. Save a new entity with `@Id` and `@GeneratedValue`.
+2. Confirm SDN assigns the ID according to the configured generator.
+3. Read the entity back via the repository and confirm the data is found by that ID.
+4. Save multiple entities and confirm IDs do not collide.
+5. Verify the database uniqueness constraint when conflicting data occurs.
+6. With `generatorRef`, initialize the application context to verify the bean name and dependency injection work.
 
-Nếu thay đổi từ generator mặc định sang ID nghiệp vụ, hãy xem xét dữ liệu đã tồn tại và chiến lược migration. Việc thêm generator mới không tự động chuyển đổi ID của những node cũ.
+If switching from the default generator to a business ID, consider existing data and a migration strategy. Adding a new generator does not automatically convert IDs on old nodes.
 
-## 9. Lỗi thường gặp
+## 9. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Resolution |
 |---|---|---|
-| Generator không được tìm thấy | Tên `generatorRef` không khớp tên bean | Kiểm tra tên bean trong cấu hình Spring và annotation |
-| Không khởi tạo được generator class | Class không đáp ứng yêu cầu khởi tạo của framework | Dùng class generator tự đủ hoặc chuyển sang bean qua `generatorRef` |
-| Sai kiểu ID | Generic của `IdGenerator<T>` không khớp trường ID | Đồng bộ kiểu trả về và kiểu trường |
-| ID bị trùng khi tải cao | Thuật toán sinh ID dựa trên trạng thái cục bộ hoặc miền giá trị nhỏ | Dùng UUID hoặc cơ chế cấp phát phân tán có tính nguyên tử; thêm uniqueness constraint |
-| ID thay đổi khi cập nhật | Generator được gọi hoặc gán lại không đúng vòng đời | Chỉ sinh ID cho entity mới và giữ ID ổn định |
-| Generator thực hiện nhiều thao tác ngoài | Logic sinh ID phụ thuộc dịch vụ bên ngoài hoặc database khác | Tách việc cấp phát ID khỏi side effect nghiệp vụ |
-| Dùng internal ID làm mã công khai | Nhầm chi tiết lưu trữ với định danh nghiệp vụ | Dùng ID ứng dụng ổn định nếu cần tham chiếu từ bên ngoài |
+| Generator not found | `generatorRef` name does not match bean name | Check bean name in Spring configuration and annotation |
+| Cannot instantiate generator class | Class does not meet framework instantiation requirements | Use a self-contained generator class or switch to a bean via `generatorRef` |
+| Wrong ID type | Generic type of `IdGenerator<T>` does not match ID field | Align return type and field type |
+| Duplicate IDs under high load | ID generation algorithm relies on local state or small value space | Use UUID or an atomic distributed allocation mechanism; add a uniqueness constraint |
+| ID changes on update | Generator is invoked or reassigned at the wrong lifecycle stage | Generate IDs only for new entities and keep IDs stable |
+| Generator performs heavy external operations | ID generation logic depends on external services or another database | Separate ID allocation from business side effects |
+| Using internal ID as a public code | Confusing storage details with business identity | Use a stable application ID if external references are needed |
 
-## 10. Tự kiểm tra
+## 10. Self-Check
 
-1. `IdGenerator<T>` nhận những tham số nào trong phương thức `generateId`?
-2. Khi nào nên chọn `generatorClass` thay vì `generatorRef`?
-3. Vì sao generator cần dependency từ Spring thường phù hợp với `generatorRef`?
-4. Nếu trường ID có kiểu `String`, generator nên triển khai `IdGenerator` với kiểu generic nào?
-5. Vì sao dùng bộ đếm trong bộ nhớ có thể tạo ID trùng khi triển khai nhiều instance?
-6. Generator có thay thế được uniqueness constraint của Neo4j không?
-7. Khi một entity đã có ID và được cập nhật, vì sao không nên sinh lại ID cho nó?
+1. Which parameters does `IdGenerator<T>` receive in the `generateId` method?
+2. When should you choose `generatorClass` instead of `generatorRef`?
+3. Why is a generator that needs Spring dependencies usually suited for `generatorRef`?
+4. If the ID field has type `String`, which generic type should the generator implement `IdGenerator` with?
+5. Why can using an in-memory counter produce duplicate IDs when deploying multiple instances?
+6. Can a generator replace Neo4j's uniqueness constraint?
+7. When an entity already has an ID and is being updated, why should you not regenerate its ID?
 
-Hãy thử triển khai một generator UUID bằng `generatorClass`, sau đó chuyển sang bean có tên bằng `generatorRef`. Lưu nhiều entity qua repository, đọc lại bằng ID và kiểm tra constraint trong Neo4j để xác nhận chiến lược định danh hoạt động đúng.
+Try implementing a UUID generator using `generatorClass`, then switch to a named bean using `generatorRef`. Save multiple entities through the repository, read them back by ID, and verify the constraint in Neo4j to confirm the identity strategy works properly.

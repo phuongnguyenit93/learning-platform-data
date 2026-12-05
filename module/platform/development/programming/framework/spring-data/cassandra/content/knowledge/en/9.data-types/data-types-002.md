@@ -1,67 +1,67 @@
-# UUID, timeuuid và các kiểu định danh
+# UUID, timeuuid, and Identifier Types
 
-## 1. Vì sao kiểu định danh ảnh hưởng đến thiết kế Cassandra?
+## 1. Why Does Identifier Type Affect Cassandra Design?
 
-Trong hệ thống sử dụng **Spring Data Cassandra**, một định danh không chỉ dùng để phân biệt đối tượng nghiệp vụ. Khi định danh tham gia **partition key** hoặc **clustering key** của bảng Apache Cassandra, kiểu dữ liệu và cách sinh giá trị sẽ ảnh hưởng trực tiếp đến phân bố tải, khả năng tra cứu, thứ tự hiển thị và cách phân trang API.
+In a system built with **Spring Data Cassandra**, an identifier does more than distinguish business objects. When an identifier participates in the **partition key** or **clustering key** of an Apache Cassandra table, its data type and generation strategy directly affect load distribution, lookup capability, display ordering, and API pagination.
 
-Chẳng hạn, ứng dụng ghi nhận dữ liệu đo từ thiết bị có hai nhu cầu:
+For example, an application recording device measurements has two requirements:
 
-- Tra cứu một bản ghi cụ thể bằng `readingId`.
-- Liệt kê các bản ghi của một thiết bị trong một ngày, mới nhất trước.
+- Look up a specific record by `readingId`.
+- List a device's records for a given day, newest first.
 
-Hai nhu cầu này có thể dẫn tới **hai bảng theo truy vấn** dù cùng sử dụng một định danh:
+These two requirements can lead to **two query-driven tables** even though both use the same identifier:
 
 ```mermaid
 flowchart LR
-    A["Dữ liệu đo có readingId"] --> B["readings_by_id<br/>PRIMARY KEY (reading_id)"]
+    A["Measurement data with readingId"] --> B["readings_by_id<br/>PRIMARY KEY (reading_id)"]
     A --> C["readings_by_device_day<br/>PRIMARY KEY ((device_id, day_bucket), reading_id)"]
     B --> D["GET /readings/{readingId}"]
     C --> E["GET /devices/{id}/readings?day=..."]
 ```
 
-Chọn `uuid`, `timeuuid`, `text` hay `bigint` phải xuất phát từ **ý nghĩa định danh**, **quy tắc tạo ID** và **đường truy cập dữ liệu**, không chỉ vì một kiểu có thể lưu được giá trị.
+Choosing `uuid`, `timeuuid`, `text`, or `bigint` must stem from **identifier semantics**, **ID generation rules**, and **data access paths**, not merely because a type can store the value.
 
-## 2. So sánh các kiểu định danh thông dụng
+## 2. Comparing Common Identifier Types
 
-| Kiểu CQL | Kiểu Java thường dùng | Tính chất | Trường hợp phù hợp |
+| CQL Type | Common Java Type | Characteristics | Best Suited For |
 | --- | --- | --- | --- |
-| `uuid` | `java.util.UUID` | Giá trị UUID 128 bit, không bắt buộc mang thông tin thời gian | ID đối tượng, tenant, customer, order; tra cứu chính xác |
-| `timeuuid` | `java.util.UUID` | UUID **phiên bản 1**, chứa thành phần thời gian; Cassandra có thứ tự so sánh theo thời gian | Sự kiện được sắp xếp theo thời điểm tạo trong một partition |
-| `text` / `varchar` | `String` | Định danh do nghiệp vụ hoặc hệ ngoài quy định; linh hoạt nhưng cần chuẩn hóa | SKU, mã quốc gia, external ID, mã đơn có định dạng |
-| `ascii` | `String` | Chuỗi ASCII, không dùng cho ký tự Unicode | ID kỹ thuật chỉ có ký tự ASCII theo hợp đồng cố định |
-| `bigint` | `Long` | Số nguyên có dấu 64 bit | ID số đã được cấp từ hệ thống khác, sequence/distributed ID được quản lý ngoài Cassandra |
-| `int` | `Integer` | Số nguyên có dấu 32 bit | Khóa phân loại/tập giá trị nhỏ đã biết; tránh cho bộ đếm ID tăng liên tục |
-| `varint` | `BigInteger` | Số nguyên độ dài biến đổi | Định danh số lớn đặc thù, không phổ biến làm khóa ứng dụng |
+| `uuid` | `java.util.UUID` | 128-bit UUID value; does not necessarily carry time information | Object, tenant, customer, or order IDs; exact-match lookups |
+| `timeuuid` | `java.util.UUID` | **Version 1** UUID containing a time component; Cassandra orders and compares it chronologically | Events ordered by creation time within a partition |
+| `text` / `varchar` | `String` | Business-defined or externally issued identifier; flexible but requires normalization | SKU, country code, external ID, formatted order codes |
+| `ascii` | `String` | ASCII-only string; not for Unicode characters | Technical IDs restricted to ASCII by a fixed contract |
+| `bigint` | `Long` | 64-bit signed integer | Numeric IDs issued by another system, sequences/distributed IDs managed outside Cassandra |
+| `int` | `Integer` | 32-bit signed integer | Category keys or small known value sets; avoid for continuously growing ID counters |
+| `varint` | `BigInteger` | Variable-length integer | Specialized large numeric identifiers; uncommon as application keys |
 
-**Không có kiểu định danh tốt nhất cho mọi API.** `uuid` và `timeuuid` thường là lựa chọn thuận tiện khi hệ thống cần sinh ID phân tán; `text` phù hợp khi ID có cấu trúc nghiệp vụ ổn định; `bigint` thích hợp khi đã có hệ cấp ID riêng. Các ràng buộc về unique, thứ tự và khả năng truy vấn của Cassandra vẫn phụ thuộc vào **toàn bộ primary key**.
+**There is no single best identifier type for every API.** `uuid` and `timeuuid` are typically convenient when the system needs distributed ID generation; `text` fits when IDs have a stable business structure; `bigint` fits when an external ID generator already exists. Cassandra's guarantees around uniqueness, ordering, and queryability still depend on the **entire primary key**.
 
-Đặc biệt, `timestamp` biểu diễn một mốc thời gian, **không tự tạo tính duy nhất**. Nhiều sự kiện có thể xảy ra ở cùng một timestamp. Khi cần vừa thứ tự thời gian vừa một ID phân biệt, có thể dùng `timeuuid` làm clustering column hoặc kết hợp `timestamp` với một `uuid` riêng.
+In particular, `timestamp` represents a point in time and **does not guarantee uniqueness on its own**. Multiple events can occur at the exact same timestamp. When you need both chronological ordering and a unique tie-breaking ID, you can use `timeuuid` as a clustering column or pair `timestamp` with a separate `uuid`.
 
-## 3. Kiểu `uuid`: định danh 128 bit không phụ thuộc thời gian
+## 3. The `uuid` Type: Time-Independent 128-Bit Identifiers
 
-### 3.1. UUID và các phiên bản UUID
+### 3.1. UUIDs and UUID Versions
 
-UUID có độ dài 128 bit, thường hiển thị thành chuỗi gồm các nhóm ký tự hex:
+A UUID is 128 bits long, typically displayed as a string of hyphen-separated hex groups:
 
 ```text
 550e8400-e29b-41d4-a716-446655440000
 ```
 
-Java biểu diễn UUID bằng `java.util.UUID`; CQL có kiểu `uuid`. Một trường hợp phổ biến là **UUID phiên bản 4 (UUIDv4)**, được tạo từ nguồn ngẫu nhiên phù hợp, giúp các tiến trình độc lập tạo ID với xác suất trùng rất thấp mà không cần gọi bộ cấp sequence tập trung.
+Java represents UUIDs with `java.util.UUID`; CQL provides the `uuid` type. A common variant is **UUID version 4 (UUIDv4)**, generated from an appropriate random source, allowing independent processes to generate IDs with an extremely low collision probability without calling a centralized sequence generator.
 
 ```java
 import java.util.UUID;
 
 UUID orderId = UUID.randomUUID();
 System.out.println(orderId);
-System.out.println(orderId.version()); // Thông thường là 4
+System.out.println(orderId.version()); // Typically 4
 ```
 
-`UUID.randomUUID()` trong Java tạo UUID phiên bản 4. Không có bảo đảm toán học tuyệt đối rằng mọi UUID tạo ở mọi hệ thống đều không bao giờ trùng; nếu nghiệp vụ cần **kiểm tra điều kiện khi tạo**, có thể kết hợp thao tác ghi điều kiện của Cassandra (LWT) và cơ chế idempotency thích hợp.
+`UUID.randomUUID()` in Java generates a version 4 UUID. There is no absolute mathematical guarantee that UUIDs generated across all systems will never collide; if the business requires **conditional checks upon creation**, combine Cassandra lightweight transactions (LWT) with an appropriate idempotency mechanism.
 
-**Không suy ra UUID nào cũng có thứ tự thời gian.** UUIDv4 không mang timestamp tạo đối tượng; sắp xếp theo giá trị UUIDv4 không đồng nghĩa sắp xếp theo thời gian. Các thế hệ UUID có thông tin thời gian khác, chẳng hạn UUIDv7, cũng không tự biến thành kiểu CQL `timeuuid` (vốn có quy tắc dành riêng cho UUID phiên bản 1).
+**Do not assume every UUID is time-ordered.** UUIDv4 carries no creation timestamp; sorting by UUIDv4 values does not sort by creation time. Other time-carrying UUID generations, such as UUIDv7, also do not automatically become the CQL `timeuuid` type (which enforces rules specific to version 1 UUIDs).
 
-### 3.2. Lưu và tra cứu UUID bằng CQL
+### 3.2. Storing and Querying UUIDs with CQL
 
 ```sql
 CREATE TABLE IF NOT EXISTS orders_by_id (
@@ -84,57 +84,57 @@ FROM orders_by_id
 WHERE order_id = 550e8400-e29b-41d4-a716-446655440000;
 ```
 
-Trong bảng trên, `order_id` là **partition key duy nhất**; truy vấn biết `order_id` có thể định vị partition trực tiếp. Cassandra cũng có hàm CQL `uuid()` để sinh một UUID ngẫu nhiên; ứng dụng thường **tự tạo ID trước khi ghi** nếu cần trả ID đó cho người gọi hoặc thực hiện nhiều thao tác cùng một định danh.
+In the table above, `order_id` is the **sole partition key**; queries knowing `order_id` locate the partition directly. Cassandra also provides the CQL `uuid()` function to generate a random UUID; applications usually **generate the ID before writing** if they need to return it to the caller or perform multiple writes with the same identifier.
 
 ```sql
--- Hợp lệ cho cột kiểu uuid; ID được tạo trong lúc thực thi CQL.
+-- Valid for a uuid column; the ID is generated during CQL execution.
 INSERT INTO orders_by_id (order_id, customer_id, status)
 VALUES (uuid(), 11111111-1111-4111-8111-111111111111, 'PENDING');
 ```
 
-Nhược điểm của việc tạo ID ngay trong `INSERT` là ứng dụng không sẵn biết giá trị vừa sinh để trả về trong response hoặc cập nhật các bảng đọc khác. Với API `POST /orders`, lựa chọn rõ ràng hơn thường là sinh `orderId` ở tầng service, dùng cùng ID trong các câu ghi và trả nó cho client.
+The drawback of generating the ID inside `INSERT` is that the application does not immediately know the generated value to return in the response or update other read tables. For a `POST /orders` API, the cleaner choice is usually generating `orderId` in the service layer, using that same ID across write statements, and returning it to the client.
 
-### 3.3. UUIDv4 trong partition key: lợi ích và giới hạn
+### 3.3. UUIDv4 in a Partition Key: Benefits and Limitations
 
-Nếu mỗi đơn có UUIDv4 làm partition key của bảng `orders_by_id`, các khóa ngẫu nhiên giúp tránh tình huống toàn bộ đơn mới cùng đổ về một giá trị partition key. Tuy nhiên:
+If every order has a UUIDv4 as the partition key of `orders_by_id`, random keys prevent all new orders from funneling into a single partition key value. However:
 
-- Điều đó không có nghĩa **mọi** truy vấn sẽ được phân tán đều: bảng `orders_by_customer` với partition key `customer_id` vẫn có thể bị hot partition nếu một khách tạo quá nhiều đơn.
-- Chỉ có `orderId` thì đọc chính xác được một đơn trong bảng lookup, nhưng không thể tự động lấy "20 đơn mới nhất của một khách". Cần bảng có partition/clustering key phục vụ truy vấn danh sách.
-- UUID khó đoán **không phải cơ chế phân quyền**. API vẫn phải xác thực và kiểm tra quyền truy cập đối tượng theo tenant/user.
+- That does not mean **all** queries are evenly distributed: an `orders_by_customer` table partitioned by `customer_id` can still suffer a hot partition if one customer places too many orders.
+- Knowing only `orderId` lets you read one exact order from the lookup table, but cannot automatically fetch "the 20 most recent orders for a customer." You need a table with partition/clustering keys designed for list queries.
+- Hard-to-guess UUIDs **are not an authorization mechanism**. The API must still authenticate callers and enforce object access permissions by tenant/user.
 
-## 4. Kiểu `timeuuid`: UUID phiên bản 1 có thông tin thời gian
+## 4. The `timeuuid` Type: Version 1 UUID with Time Information
 
-### 4.1. Điểm khác biệt quan trọng
+### 4.1. Key Differences
 
-Trong Cassandra, `timeuuid` là kiểu dành cho **UUID phiên bản 1 (version 1)**. UUIDv1 chứa thành phần timestamp với độ phân giải biểu diễn 100 nano giây, cùng các thành phần dùng để phân biệt các ID được tạo ra. Vì vậy Cassandra có thể **sắp xếp và so sánh `timeuuid` theo thời gian UUID**.
+In Cassandra, `timeuuid` is specifically for **version 1 UUIDs**. A UUIDv1 embeds a timestamp component with 100-nanosecond resolution along with fields that disambiguate generated IDs. Consequently, Cassandra can **sort and compare `timeuuid` values by UUID timestamp**.
 
 ```text
-uuid (ví dụ UUIDv4):
+uuid (e.g., UUIDv4):
   order_id = 550e8400-e29b-41d4-a716-446655440000
-  Không suy ra thứ tự thời gian tạo từ ID.
+  Creation time order cannot be inferred from the ID.
 
 timeuuid (UUIDv1):
-  reading_id = UUID phiên bản 1 được sinh tại thời điểm ghi
-  Có thể ORDER BY / so sánh dải thời gian khi là clustering column.
+  reading_id = Version 1 UUID generated at write time
+  Supports ORDER BY / time-range comparisons when used as a clustering column.
 ```
 
-`timeuuid` có thể được ánh xạ thành **cùng kiểu Java `UUID`** như `uuid`, nhưng sự khác biệt là **kiểu CQL và phiên bản UUID**. Một `UUID.randomUUID()` từ Java là v4, nên **không được dùng làm giá trị `timeuuid`**: nó không thỏa quy tắc phiên bản mà Cassandra yêu cầu cho cột `timeuuid`.
+`timeuuid` can map to the **same Java `UUID` type** as `uuid`, but the difference lies in the **CQL type and UUID version**. A `UUID.randomUUID()` in Java produces v4, so **it must not be used for a `timeuuid` column**: it violates the version rule Cassandra requires for `timeuuid`.
 
-| Tiêu chí | `uuid` chứa UUIDv4 | `timeuuid` chứa UUIDv1 |
+| Criterion | `uuid` holding UUIDv4 | `timeuuid` holding UUIDv1 |
 | --- | --- | --- |
 | Java object | `UUID` | `UUID` |
-| ID mang timestamp? | Không | Có, theo thời điểm sinh UUIDv1 |
-| CQL tạo ID | `uuid()` | `now()` |
-| Java tạo ID | `UUID.randomUUID()` | Generator **time-based UUIDv1**, ví dụ tiện ích của Cassandra Java Driver |
-| Dùng làm ID tra cứu chính xác | Có | Có |
-| Hỗ trợ lọc khoảng thời gian trên clustering column | Không dựa vào thời gian của UUIDv4 | Có, bằng phép so sánh và hàm `minTimeuuid`/`maxTimeuuid` |
-| Có đảm bảo thứ tự sự kiện thực tế tuyệt đối giữa nhiều máy? | Không | **Không**; clock skew và thời điểm cấp ID vẫn quan trọng |
+| Does the ID carry a timestamp? | No | Yes, reflecting UUIDv1 generation time |
+| CQL ID generation | `uuid()` | `now()` |
+| Java ID generation | `UUID.randomUUID()` | **Time-based UUIDv1** generator, e.g., Cassandra Java Driver utility |
+| Suitable as an exact-lookup ID | Yes | Yes |
+| Supports time-range filtering on clustering column | Not based on UUIDv4 time | Yes, via comparisons and `minTimeuuid`/`maxTimeuuid` functions |
+| Guarantees absolute real-world event order across machines? | No | **No**; clock skew and ID issuance timing still matter |
 
-Số bit thể hiện thời gian của UUIDv1 không đồng nghĩa Cassandra biết chính xác **thời điểm nghiệp vụ xảy ra**. Nếu sự kiện phát sinh lúc 08:00 nhưng đến server lúc 10:00 và được tạo `timeuuid` lúc 10:00, ID phản ánh thời điểm tạo **10:00**, không phải mốc sự kiện 08:00. Khi cần thời gian sự kiện gốc, hãy lưu thêm cột `occurred_at timestamp` và thiết kế đường đọc tương ứng.
+The timestamp bits in UUIDv1 do not mean Cassandra knows the exact **business occurrence time**. If an event occurs at 08:00, arrives at the server at 10:00, and gets a `timeuuid` generated at 10:00, the ID reflects the **10:00** generation time, not the 08:00 event time. When you need the original event timestamp, store an additional `occurred_at timestamp` column and design read paths accordingly.
 
-### 4.2. Tạo `timeuuid`
+### 4.2. Generating `timeuuid`
 
-Cassandra hỗ trợ hàm CQL `now()` trả về một `timeuuid` tại thời điểm sinh ID:
+Cassandra provides the CQL `now()` function, which returns a `timeuuid` at ID generation time:
 
 ```sql
 CREATE TABLE IF NOT EXISTS readings_by_device_day (
@@ -156,9 +156,9 @@ VALUES (
 );
 ```
 
-**`now()` ở đây khác với thời điểm hệ thống tự đánh dấu `WRITETIME` của dữ liệu.** Hàm `now()` tạo một UUIDv1 để lưu trong chính cột `reading_id`; write timestamp của Cassandra là một cơ chế khác liên quan đến giải quyết xung đột theo từng giá trị ghi.
+**`now()` here is different from Cassandra's internal `WRITETIME` metadata.** `now()` generates a UUIDv1 stored in the `reading_id` column itself; Cassandra's write timestamp is a separate mechanism used for per-cell conflict resolution.
 
-Khi cần biết `readingId` **trước khi** ghi, nên tạo UUIDv1 ở phía ứng dụng. Ví dụ với tiện ích của Cassandra Java Driver 4.x:
+When you need to know `readingId` **before** writing, generate the UUIDv1 on the application side. For example, using Cassandra Java Driver 4.x utilities:
 
 ```java
 import java.util.UUID;
@@ -166,22 +166,22 @@ import com.datastax.oss.driver.api.core.uuid.Uuids;
 
 UUID readingId = Uuids.timeBased();
 if (readingId.version() != 1) {
-    throw new IllegalStateException("readingId phải là UUID phiên bản 1");
+    throw new IllegalStateException("readingId must be a version 1 UUID");
 }
 ```
 
-Ví dụ dùng **`Uuids.timeBased()`** minh họa bộ sinh UUIDv1 của Java Driver; khi dự án chọn phiên bản driver cụ thể, cần đối chiếu package/API thực có trong dependency đang dùng. Dù client hay server sinh ID, cần thống nhất quy ước thời gian với `day_bucket` và xử lý clock skew giữa các bên tạo dữ liệu.
+The example using **`Uuids.timeBased()`** illustrates the Java Driver's UUIDv1 generator; when selecting a specific driver version in a project, verify the actual package/API available in your dependency. Regardless of whether the client or server generates the ID, align the time convention with `day_bucket` and account for clock skew across producers.
 
-### 4.3. `timeuuid` phù hợp nhất ở vị trí clustering key
+### 4.3. `timeuuid` Fits Best as a Clustering Key
 
-Với bảng `readings_by_device_day`, hàng được nhóm theo:
+In `readings_by_device_day`, rows are grouped by:
 
 ```text
 Partition key = (device_id, day_bucket)
 Clustering key = reading_id timeuuid DESC
 ```
 
-Ứng dụng có thể đọc **50 bản ghi mới nhất trong một ngày của một thiết bị**:
+The application can read the **50 latest records for a device on a given day**:
 
 ```sql
 SELECT reading_id, temperature
@@ -191,9 +191,9 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-Thứ tự trả về theo clustering order đã định nghĩa, mới nhất theo thời gian trong UUIDv1 trước. Không cần thêm `ORDER BY` nếu thứ tự mặc định của bảng đã đúng nhu cầu.
+The returned order follows the defined clustering order, newest first by UUIDv1 time. No extra `ORDER BY` is required when the table's default clustering order already matches the query.
 
-Ngược lại, nếu dùng bảng:
+Conversely, if you use a table:
 
 ```sql
 CREATE TABLE readings_by_id (
@@ -203,13 +203,13 @@ CREATE TABLE readings_by_id (
 );
 ```
 
-thì việc tra cứu **theo một `reading_id` đầy đủ** vẫn hiệu quả. Tuy nhiên, `timeuuid` là **partition key đơn** nên không thể chỉ dựa vào khoảng timestamp của ID để đọc "mọi bản ghi trong một giờ" như một truy vấn clustering range. Muốn truy vấn theo thiết bị và thời gian, cần thiết kế partition key tương ứng và đưa `timeuuid` vào vị trí clustering column phù hợp.
+then looking up **by a complete `reading_id`** remains efficient. However, since `timeuuid` is the **sole partition key**, you cannot rely on the ID's timestamp range to read "all records within one hour" like a clustering range scan. To query by device and time, design an appropriate partition key and place `timeuuid` in a suitable clustering column.
 
-## 5. Truy vấn khoảng thời gian bằng `minTimeuuid` và `maxTimeuuid`
+## 5. Time-Range Queries with `minTimeuuid` and `maxTimeuuid`
 
-Cassandra cung cấp các hàm `minTimeuuid(timestamp)` và `maxTimeuuid(timestamp)` để tạo **mốc biên dùng khi so sánh** với cột `timeuuid`. Các giá trị biên này không phải ID sự kiện thật và **không nên lưu vào cột như một định danh**.
+Cassandra provides `minTimeuuid(timestamp)` and `maxTimeuuid(timestamp)` to create **boundary values for comparisons** against a `timeuuid` column. These boundary values are not real event IDs and **should never be stored in a column as an identifier**.
 
-Ví dụ đọc dữ liệu từ 09:00 (bao gồm) đến 10:00 (không bao gồm) UTC của một thiết bị:
+Example reading data for a device from 09:00 (inclusive) to 10:00 (exclusive) UTC:
 
 ```sql
 SELECT reading_id, temperature
@@ -221,20 +221,20 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 100;
 ```
 
-Điều kiện này định vị **một partition** trước bằng `(device_id, day_bucket)`, sau đó truy vấn khoảng trên clustering column `reading_id`. Phạm vi thời gian sử dụng quy ước khoảng nửa mở **`[from, to)`** nên kết quả từ hai cửa sổ liền nhau có ranh giới rõ ràng.
+This predicate locates **a single partition** first using `(device_id, day_bucket)`, then performs a range scan on the clustering column `reading_id`. Using the half-open interval convention **`[from, to)`** keeps boundaries clean between adjacent time windows.
 
-Một số mẫu biên thường gặp:
+Common boundary patterns:
 
-| Ý định | Điều kiện trên `reading_id` |
+| Intent | Condition on `reading_id` |
 | --- | --- |
-| Từ mốc T, bao gồm mọi ID có thời gian T | `reading_id >= minTimeuuid(T)` |
-| Sau T, loại mọi ID có thời gian chính xác T | `reading_id > maxTimeuuid(T)` |
-| Trước T, loại mọi ID có thời gian chính xác T | `reading_id < minTimeuuid(T)` |
-| Đến T, gồm mọi ID có thời gian T | `reading_id <= maxTimeuuid(T)` |
+| From timestamp T, including all IDs at T | `reading_id >= minTimeuuid(T)` |
+| After T, excluding all IDs at exact time T | `reading_id > maxTimeuuid(T)` |
+| Before T, excluding all IDs at exact time T | `reading_id < minTimeuuid(T)` |
+| Up to T, including all IDs at T | `reading_id <= maxTimeuuid(T)` |
 
-Các hàm mốc biên chỉ nên dùng cho **điều kiện so sánh**. Không dùng `minTimeuuid(...)` hoặc `maxTimeuuid(...)` để tạo ID cho một sự kiện mới. Độ chính xác của timestamp đầu vào, độ phân giải biểu diễn và phiên bản Cassandra cũng cần được kiểm thử với dữ liệu ranh giới.
+Boundary functions should only be used in **comparison predicates**. Never use `minTimeuuid(...)` or `maxTimeuuid(...)` to generate an ID for a new event. Input timestamp precision, representation resolution, and Cassandra version behavior should also be tested against boundary data.
 
-Nếu cần lấy timestamp từ `timeuuid`, có thể dùng:
+If you need to extract the timestamp from a `timeuuid`, use:
 
 ```sql
 SELECT reading_id,
@@ -246,19 +246,19 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 50;
 ```
 
-`toTimestamp` chuyển phần thời gian trong UUIDv1 thành kiểu CQL `timestamp`. Nó **không tạo timestamp nghiệp vụ mới** và không có nghĩa `generated_at` luôn bằng thời gian cảm biến ghi nhận sự kiện. Nếu cần giữ cả thời điểm phát sinh và thời điểm ingest, lưu chúng thành các cột `timestamp` riêng.
+`toTimestamp` converts the time portion of a UUIDv1 into a CQL `timestamp`. It **does not invent a business timestamp** and does not mean `generated_at` always equals the time the sensor recorded the event. If you must preserve both occurrence time and ingestion time, store them in separate `timestamp` columns.
 
-### Giới hạn quan trọng khi truy vấn thời gian
+### Important Limitation When Querying Time Ranges
 
-Một điều kiện `timeuuid` chỉ phát huy lợi ích khi **đường truy cập chính hợp lệ**. Nếu `reading_id` là clustering column thì câu `WHERE` vẫn phải biết đủ partition key theo schema. Cassandra không tự cung cấp một chỉ mục thời gian toàn cụm chỉ vì cột mang kiểu `timeuuid`.
+A `timeuuid` predicate only helps when the **primary access path is valid**. If `reading_id` is a clustering column, the `WHERE` clause must still supply the full partition key defined in the schema. Cassandra does not automatically provide a cluster-wide time index just because a column has type `timeuuid`.
 
-Với dữ liệu trải qua nhiều ngày, service phải truy vấn các partition tương ứng rồi gộp kết quả. Cursor cấp API cho nhiều partition cần theo dõi ngày/bucket và trạng thái paging tương ứng, không thể giả định paging state của một CQL query là offset toàn bộ lịch sử.
+For data spanning multiple days, the service must query the corresponding partitions and merge the results. An API-level cursor across multiple partitions needs to track the day/bucket and corresponding paging state; you cannot assume a single CQL query's paging state acts as an offset across the entire history.
 
-## 6. Hai cách mô hình hóa thời gian và định danh: `timeuuid` hoặc `timestamp + uuid`
+## 6. Two Ways to Model Time and Identifiers: `timeuuid` vs `timestamp + uuid`
 
-Cùng một use case lịch sử sự kiện có thể dùng hai schema:
+The same event-history use case can be modeled with two schemas:
 
-**Phương án A: một `timeuuid` làm clustering key**
+**Option A: A single `timeuuid` as the clustering key**
 
 ```sql
 CREATE TABLE events_by_device_day_timeuuid (
@@ -270,7 +270,7 @@ CREATE TABLE events_by_device_day_timeuuid (
 ) WITH CLUSTERING ORDER BY (event_id DESC);
 ```
 
-**Phương án B: thời gian tách riêng khỏi UUID**
+**Option B: Time separated from UUID**
 
 ```sql
 CREATE TABLE events_by_device_day_timestamp (
@@ -283,22 +283,22 @@ CREATE TABLE events_by_device_day_timestamp (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-| Tiêu chí | Phương án A: `timeuuid` | Phương án B: `timestamp + uuid` |
+| Criterion | Option A: `timeuuid` | Option B: `timestamp + uuid` |
 | --- | --- | --- |
-| Nơi chứa thứ tự thời gian | Nằm trong UUIDv1 | Cột `occurred_at` riêng |
-| Kiểu ID | Phải dùng UUIDv1 khi ghi | Có thể dùng UUIDv4 cho `event_id` |
-| Truy vấn khoảng thời gian | So sánh `timeuuid`, dùng `minTimeuuid`/`maxTimeuuid` | Điều kiện trên clustering `occurred_at` |
-| Sự kiện được xử lý đến muộn | ID phản ánh thời điểm tạo UUIDv1 nếu cấp tại ingest | Có thể lưu thời điểm phát sinh thực tế |
-| Khi nhiều sự kiện cùng timestamp | Thành phần khác của UUIDv1 hỗ trợ phân biệt ID | `event_id` phân biệt các hàng trùng timestamp |
-| Cách sinh ID trước khi ghi | Cần generator UUIDv1 | `UUID.randomUUID()` thường đủ cho ID |
+| Where time ordering lives | Embedded inside UUIDv1 | Separate `occurred_at` column |
+| ID type | Must use UUIDv1 on write | Can use UUIDv4 for `event_id` |
+| Time-range queries | Compare `timeuuid` using `minTimeuuid`/`maxTimeuuid` | Range predicates on clustering column `occurred_at` |
+| Late-arriving events | ID reflects UUIDv1 creation time if assigned at ingest | Can store the actual occurrence time |
+| Multiple events with identical timestamp | Other UUIDv1 fields help disambiguate IDs | `event_id` distinguishes rows sharing the same timestamp |
+| Pre-write ID generation | Requires a UUIDv1 generator | `UUID.randomUUID()` is usually sufficient |
 
-**Chọn A** khi thời điểm cấp ID chính là thời điểm có ý nghĩa cho thứ tự sự kiện và ứng dụng muốn dùng một khóa clustering duy nhất. **Chọn B** khi phải phân biệt rõ thời điểm nghiệp vụ với thời điểm ingest, cần nhận sự kiện quá khứ hoặc đã có UUIDv4 làm ID chuẩn trong hệ thống.
+**Choose Option A** when the ID issuance time is the meaningful timestamp for event ordering and the application wants a single clustering key. **Choose Option B** when business occurrence time must be strictly separated from ingestion time, when ingesting historical/late events, or when UUIDv4 is already standardized across the system.
 
-Trong cả hai schema, **`day_bucket` cần nhất quán với mốc thời gian được dùng để truy vấn**. Nếu bucket tính theo `occurred_at` nhưng `event_id` cấp tại thời điểm ingest muộn hơn nhiều ngày, thứ tự trong một partition không còn đại diện cho thứ tự phát sinh nghiệp vụ. Hãy ghi rõ quy tắc tính bucket ở tầng service và kiểm thử sự kiện đến muộn.
+In both schemas, **`day_bucket` must stay consistent with the timestamp used for querying**. If buckets are computed from `occurred_at` while `event_id` is assigned at ingestion several days later, the order within a partition no longer reflects business occurrence order. Document the bucketing rule in the service layer and test late-arriving events.
 
-## 7. Ánh xạ `uuid` và `timeuuid` với Spring Data Cassandra
+## 7. Mapping `uuid` and `timeuuid` with Spring Data Cassandra
 
-### 7.1. Entity có khóa `uuid` đơn
+### 7.1. Entity with a Single `uuid` Key
 
 ```java
 import java.util.UUID;
@@ -345,11 +345,11 @@ public interface OrderByIdRepository
 }
 ```
 
-Trường ID có `@PrimaryKey` kiểu `UUID`; generic ID của repository **cũng là `UUID`**. Spring Data không tự gọi `UUID.randomUUID()` khi lưu. Ứng dụng phải cấp ID hợp lệ trước khi `save`.
+The ID field has `@PrimaryKey` of type `UUID`; the repository's ID generic parameter is **also `UUID`**. Spring Data does not automatically call `UUID.randomUUID()` on save. The application must assign a valid ID before calling `save`.
 
-### 7.2. Khóa ghép chứa một clustering column `timeuuid`
+### 7.2. Composite Key Containing a `timeuuid` Clustering Column
 
-Với bảng `readings_by_device_day`, dùng `@PrimaryKeyClass` và `@PrimaryKeyColumn`:
+For `readings_by_device_day`, use `@PrimaryKeyClass` and `@PrimaryKeyColumn`:
 
 ```java
 import java.io.Serializable;
@@ -381,7 +381,7 @@ public class ReadingKey implements Serializable {
         name = "reading_id", ordinal = 2,
         type = PrimaryKeyType.CLUSTERED,
         ordering = Ordering.DESCENDING)
-    private UUID readingId; // CQL timeuuid, phải truyền UUID phiên bản 1.
+    private UUID readingId; // CQL timeuuid; must pass a version 1 UUID.
 
     protected ReadingKey() {
     }
@@ -392,7 +392,7 @@ public class ReadingKey implements Serializable {
         this.readingId = Objects.requireNonNull(readingId);
 
         if (readingId.version() != 1) {
-            throw new IllegalArgumentException("readingId phải là UUIDv1");
+            throw new IllegalArgumentException("readingId must be a UUIDv1");
         }
     }
 
@@ -428,7 +428,7 @@ public class ReadingKey implements Serializable {
 }
 ```
 
-Entity dùng **một** field `@PrimaryKey` chứa đối tượng khóa:
+The entity uses **one** `@PrimaryKey` field holding the key class:
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -462,7 +462,7 @@ public class ReadingByDeviceDay {
 }
 ```
 
-Repository có ID là **toàn bộ lớp khóa**, không chỉ `UUID readingId`:
+The repository ID type is the **entire key class**, not just `UUID readingId`:
 
 ```java
 import java.time.LocalDate;
@@ -485,15 +485,15 @@ public interface ReadingRepository
 }
 ```
 
-`findById(new ReadingKey(...))` tra cứu đúng **một hàng** bằng đầy đủ primary key. `findLatest(deviceId, day, limit)` là truy vấn **nhiều hàng trong một partition**. Không thể thay `findLatest` bằng `findById(readingId)` khi bảng có khóa ghép như trên.
+`findById(new ReadingKey(...))` fetches **one exact row** by the full primary key. `findLatest(deviceId, day, limit)` queries **multiple rows within one partition**. You cannot replace `findLatest` with `findById(readingId)` when the table has a composite key like this.
 
-Mặc dù field `readingId` trong Java là `UUID`, kiểu dữ liệu thật vẫn được xác định bởi **cột CQL `reading_id timeuuid`**. Spring Data mapping **không tự biến UUIDv4 thành UUIDv1** và cũng không tự suy ra phiên bản UUID chỉ từ tên field.
+Even though `readingId` in Java is `UUID`, the actual data type is determined by the **CQL column `reading_id timeuuid`**. Spring Data mapping **does not automatically convert UUIDv4 to UUIDv1** and does not infer the UUID version from the field name.
 
-### 7.3. Dùng `CassandraTemplate` hoặc CQL trực tiếp
+### 7.3. Using `CassandraTemplate` or Direct CQL
 
-Spring Data Cassandra có thể ánh xạ cùng entity thông qua `CassandraTemplate`, bên cạnh repository. Khi cần câu CQL tùy chỉnh, dùng **bind parameters / prepared statements**, không nối chuỗi ID/timestamp do client gửi vào CQL.
+Spring Data Cassandra can map the same entity via `CassandraTemplate` alongside repositories. When custom CQL is needed, use **bind parameters / prepared statements** instead of concatenating client-supplied IDs or timestamps into CQL strings.
 
-Ví dụ CQL cần bind:
+Example CQL requiring parameter binding:
 
 ```sql
 SELECT reading_id, temperature
@@ -505,17 +505,17 @@ WHERE device_id = ?
 LIMIT 100;
 ```
 
-Nếu driver/phiên bản CQL được chọn không hỗ trợ đúng cách truyền timestamp vào hàm qua bind marker, có thể tạo giá trị biên bằng API hỗ trợ của driver rồi bind các giá trị `timeuuid` tương ứng. Nên kiểm thử tính hợp lệ của prepared statement và kiểu giá trị bind trên đúng phiên bản Cassandra sử dụng; **không nối thẳng timestamp đầu vào để né lỗi bind**.
+If the chosen driver/CQL version does not support passing a timestamp directly into the function via a bind marker, construct the boundary values with the driver's utility API and bind the resulting `timeuuid` values. Test prepared statement validity and bind parameter types against the exact Cassandra version in use; **never concatenate raw input timestamps directly to work around a binding error**.
 
-## 8. Thiết kế API và phân trang khi dùng ID có thời gian
+## 8. API Design and Pagination When Using Time-Based IDs
 
-Ví dụ endpoint:
+Example endpoint:
 
 ```http
 GET /devices/11111111-1111-4111-8111-111111111111/readings?day=2026-11-25&limit=50
 ```
 
-Kết quả trả về có thể gồm ID và thời gian đã chuyển đổi:
+The response can return both the ID and the extracted timestamp:
 
 ```json
 {
@@ -530,45 +530,45 @@ Kết quả trả về có thể gồm ID và thời gian đã chuyển đổi:
 }
 ```
 
-Trong ví dụ JSON, `"<timeuuid-v1>"` và `"<opaque-token>"` chỉ là ký hiệu minh họa, **không phải UUID hoặc cursor hợp lệ**.
+In this JSON example, `"<timeuuid-v1>"` and `"<opaque-token>"` are illustrative placeholders, **not valid UUIDs or cursors**.
 
-Khi thiết kế API:
+When designing the API:
 
-1. **Parse và validate:** nhận chuỗi UUID theo định dạng chuẩn, chuyển thành `UUID` ở tầng Java; nếu trường CQL yêu cầu `timeuuid`, kiểm tra `.version() == 1` trước khi ghi.
-2. **Giới hạn phân vùng:** yêu cầu `deviceId`, ngày hoặc khoảng thời gian hợp lý để xác định partition. Chỉ có `readingId` thì dùng bảng lookup theo ID hoặc metadata đã thiết kế, không quét bảng lịch sử.
-3. **Thứ tự:** ghi rõ "mới nhất theo thời điểm sinh `timeuuid`", không mặc nhiên đồng nghĩa "mới nhất theo thời điểm nghiệp vụ" trong trường hợp dữ liệu đến muộn.
-4. **Paging:** dùng `Slice`/paging state của Cassandra trong một đường đọc phù hợp; cursor trả cho API nên là giá trị opaque, ràng buộc với tenant, thiết bị, bucket, bộ lọc và thứ tự.
-5. **Nhiều bucket:** API đọc nhiều ngày phải gộp kết quả đúng thứ tự và duy trì trạng thái các partition; không có một offset rẻ để nhảy tới trang bất kỳ.
-6. **Phân quyền:** ID khó đoán không loại bỏ yêu cầu xác thực và kiểm tra quyền truy cập tài nguyên.
+1. **Parse and validate:** accept standard UUID strings and parse them into `UUID` in Java; if the CQL field requires `timeuuid`, verify `.version() == 1` before writing.
+2. **Scope partitions:** require `deviceId`, day, or a reasonable time window to identify the partition. If only `readingId` is known, use a dedicated ID lookup table or designed metadata—do not scan the history table.
+3. **Ordering:** clearly state "newest by `timeuuid` generation time," which does not automatically mean "newest by business occurrence time" when late-arriving data exists.
+4. **Paging:** use Cassandra's `Slice`/paging state along a single appropriate read path; the cursor returned by the API should be an opaque token bound to tenant, device, bucket, filters, and sort order.
+5. **Multiple buckets:** APIs reading across multiple days must merge results in order and maintain state across partitions; there is no cheap offset to jump to an arbitrary page.
+6. **Authorization:** hard-to-guess IDs do not eliminate the need for authentication and resource access checks.
 
-### `timeuuid` và độ nhất quán của thứ tự
+### `timeuuid` and Ordering Consistency
 
-Một UUIDv1 thường được cấp dựa trên đồng hồ của bên sinh ID. Nếu nhiều máy lệch đồng hồ, giá trị `timeuuid` không nhất thiết phản ánh thứ tự **request được Cassandra nhận**, thời điểm dữ liệu được commit hay thứ tự nghiệp vụ.
+A UUIDv1 is typically issued using the clock of the ID-generating host. If multiple machines experience clock skew, `timeuuid` values do not necessarily reflect the order in which **Cassandra received requests**, the commit time, or the business order.
 
-Ngoài ra, khi API đang duyệt nhiều trang và dữ liệu được thêm/xóa đồng thời, paging state không đảm bảo một snapshot tĩnh của toàn bộ bảng. Phải xác định quy tắc hiển thị khi có bản ghi mới, đặc biệt ở giao điểm hai ngày hoặc nhiều bucket.
+Additionally, while an API paginates across pages during concurrent inserts or deletes, paging state does not guarantee a static snapshot of the entire table. Define display rules for newly arriving records, especially at the boundary between two days or across multiple buckets.
 
-## 9. Các lỗi thường gặp và cách phát hiện
+## 9. Common Errors and How to Detect Them
 
-| Lỗi | Hiện tượng | Cách sửa |
+| Error | Symptom | Fix |
 | --- | --- | --- |
-| Ghi `UUID.randomUUID()` vào cột `timeuuid` | UUIDv4 không hợp lệ cho cột yêu cầu UUIDv1 | Dùng generator UUIDv1 hoặc đổi schema về `uuid` nếu không cần thời gian trong ID |
-| Coi `uuid` luôn sắp xếp theo thời gian | Danh sách sai thứ tự tạo | Dùng clustering `timestamp` hoặc `timeuuid` phù hợp |
-| Dùng `timeuuid` làm partition key rồi lọc khoảng timestamp toàn bảng | Truy vấn không có đường truy cập theo partition | Thiết kế partition theo thiết bị/tenant + bucket, `timeuuid` ở clustering |
-| Dùng `now()` nhưng nghiệp vụ cần giờ phát sinh gốc | Thứ tự sự kiện đến muộn bị sai | Lưu `occurred_at` và chọn khóa theo thời điểm nghiệp vụ |
-| Lưu kết quả `minTimeuuid()` làm ID thật | ID biên không được sinh để định danh sự kiện | Chỉ dùng `minTimeuuid`/`maxTimeuuid` trong điều kiện so sánh |
-| Quên `day_bucket` trong query | Thiếu một phần partition key | Tính bucket và truyền đủ partition key |
-| Dùng `findById(readingId)` trên repository có khóa ghép | ID repository sai kiểu và thiếu thành phần khóa | Dùng `ReadingKey` đầy đủ hoặc thêm bảng lookup theo ID |
-| Đồng nhất `uuid`, `timeuuid` vì cùng map sang Java `UUID` | Lỗi phiên bản UUID khi ghi | Dựa vào DDL thực tế và validate ID theo kiểu CQL |
-| Dùng UUID như token bảo mật | Người có ID có thể truy cập đối tượng không thuộc quyền | Xác thực và phân quyền độc lập |
-| Dựa vào `timeuuid` để phân trang qua nhiều partition | Thiếu/thừa bản ghi hoặc thứ tự tổng hợp sai | Thiết kế merge và cursor cấp API có state phù hợp |
-| Tin rằng mọi node có đồng hồ tuyệt đối đồng bộ | Thứ tự toàn cục sai kỳ vọng | Đo clock skew, xác định nguồn thời gian và lưu thời điểm nghiệp vụ |
+| Writing `UUID.randomUUID()` into a `timeuuid` column | UUIDv4 is rejected by a column requiring UUIDv1 | Use a UUIDv1 generator or change the schema to `uuid` if time is not needed in the ID |
+| Assuming `uuid` always sorts chronologically | List is out of creation order | Use a `timestamp` or `timeuuid` clustering column as appropriate |
+| Using `timeuuid` as the partition key and filtering a table-wide timestamp range | Query lacks a partition-routed access path | Partition by device/tenant + bucket, with `timeuuid` in clustering |
+| Using `now()` when the domain needs original occurrence time | Late-arriving events appear out of order | Store `occurred_at` and key by business time |
+| Storing `minTimeuuid()` output as a real ID | Boundary IDs are not meant to identify events | Use `minTimeuuid`/`maxTimeuuid` only in comparison predicates |
+| Forgetting `day_bucket` in queries | Missing part of the partition key | Compute the bucket and supply the full partition key |
+| Calling `findById(readingId)` on a composite-key repository | Repository ID type mismatch and missing key components | Use the full `ReadingKey` or add an ID lookup table |
+| Treating `uuid` and `timeuuid` identically because both map to Java `UUID` | UUID version errors on write | Check the actual DDL and validate IDs against the CQL type |
+| Treating UUIDs as security tokens | Anyone possessing an ID can access unauthorized objects | Enforce authentication and authorization independently |
+| Relying on `timeuuid` alone to paginate across multiple partitions | Missing/duplicate items or wrong merged order | Design stateful multi-partition merging and API-level cursors |
+| Assuming all nodes have perfectly synchronized clocks | Global ordering violates expectations | Measure clock skew, clarify the time source, and store business timestamps |
 
-### Kiểm tra đúng kiểu ngay từ dữ liệu thật
+### Verifying Types Directly Against Real Data
 
-Trước khi sửa repository, kiểm tra DDL của bảng và chạy CQL:
+Before modifying a repository, inspect the table DDL and run CQL:
 
 ```sql
--- Trong cqlsh:
+-- In cqlsh:
 DESCRIBE TABLE readings_by_device_day;
 
 SELECT reading_id, toTimestamp(reading_id) AS generated_at
@@ -578,35 +578,35 @@ WHERE device_id = 11111111-1111-4111-8111-111111111111
 LIMIT 10;
 ```
 
-`DESCRIBE TABLE` là lệnh của **cqlsh**, không phải CQL chuẩn gửi trực tiếp qua Java Driver. Sau khi xác nhận schema và dữ liệu, kiểm thử tiếp bằng repository/`CassandraTemplate`, đặc biệt với dữ liệu tại ranh giới thời gian và nhiều bản ghi gần như đồng thời.
+`DESCRIBE TABLE` is a **cqlsh** command, not standard CQL sent directly through the Java Driver. After confirming the schema and data, test via your repository/`CassandraTemplate`, especially with boundary timestamps and nearly simultaneous records.
 
-## 10. Thực hành: chọn kiểu ID cho ba yêu cầu
+## 10. Practice: Choosing ID Types for Three Requirements
 
-### Tình huống A: tra cứu đơn hàng theo ID
+### Scenario A: Order Lookup by ID
 
-Ứng dụng nhận `GET /orders/{orderId}`, không cần suy ra thời gian từ ID. Có thể dùng `uuid` với UUIDv4 làm `PRIMARY KEY` cho bảng `orders_by_id`. Giải thích vì sao không thể chỉ dựa vào bảng này để tìm mọi đơn gần đây của khách.
+The application receives `GET /orders/{orderId}` and does not need to infer time from the ID. You can use `uuid` with UUIDv4 as `PRIMARY KEY` for `orders_by_id`. Explain why this table alone cannot find all recent orders for a customer.
 
-### Tình huống B: lịch sử sự kiện theo thiết bị
+### Scenario B: Device Event History
 
-API hiển thị 50 sự kiện mới nhất của một thiết bị trong ngày. Thiết kế bảng có partition key `(device_id, day_bucket)` và clustering column `event_id timeuuid DESC`; viết CQL lấy sự kiện trong khoảng 08:00–09:00 UTC với ranh giới `[from, to)`.
+An API displays a device's 50 most recent events for a day. Design a table with partition key `(device_id, day_bucket)` and clustering column `event_id timeuuid DESC`; write CQL to fetch events between 08:00 and 09:00 UTC using `[from, to)` bounds.
 
-Sau đó thử trả lời: khi thiết bị gửi dữ liệu phát sinh lúc 08:00 nhưng hệ thống đến 09:30 mới nhận, nếu tạo `timeuuid` ở 09:30 thì API đang sắp xếp theo thời gian nào? Nếu cần theo thời gian thực tế của thiết bị, sẽ sửa schema ra sao?
+Then answer: when a device emits an event at 08:00 that the system receives at 09:30, if `timeuuid` is generated at 09:30, which timestamp is the API sorting by? If sorting must reflect the device's actual event time, how would you revise the schema?
 
-### Tình huống C: ID do hệ thống khác cấp
+### Scenario C: Externally Issued IDs
 
-Hệ thống thanh toán ngoài cấp mã `"PAY-2026-000123"` hoặc `1234567890123`. Xem xét `text` hoặc `bigint` tùy hợp đồng dữ liệu. Không cố ép mã có ký tự `PAY-` thành UUID; nếu cần đồng thời ID nội bộ và ID ngoại, hãy lưu hai cột và thiết kế đường lookup riêng khi truy vấn theo external ID là thường xuyên.
+An external payment system issues codes like `"PAY-2026-000123"` or `1234567890123`. Consider `text` or `bigint` depending on the data contract. Do not force a `PAY-` string into a UUID; if both an internal ID and external ID are needed, store both columns and design a separate lookup path when querying by external ID is frequent.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `uuid` và `timeuuid` khác nhau ở đâu khi cả hai cùng ánh xạ thành `java.util.UUID`?
-2. Vì sao `UUID.randomUUID()` không phù hợp cho cột CQL `timeuuid`?
-3. Tại sao `timeuuid` có thể phục vụ truy vấn thời gian tốt khi là clustering key nhưng không tự cho phép range scan hiệu quả nếu là partition key?
-4. `minTimeuuid` và `maxTimeuuid` dùng để làm gì, có nên lưu kết quả của chúng như ID thật không?
-5. Khi nào nên chọn `(occurred_at timestamp, event_id uuid)` thay cho một `event_id timeuuid`?
-6. Với entity có primary key ghép, generic ID của `CassandraRepository` phải là kiểu gì?
-7. Nếu dữ liệu trải nhiều ngày, cursor phân trang phải chứa hoặc liên kết với những thông tin nào?
-8. Vì sao UUID khó đoán vẫn không thể thay thế cơ chế phân quyền?
+1. How do `uuid` and `timeuuid` differ when both map to `java.util.UUID`?
+2. Why is `UUID.randomUUID()` unsuitable for a CQL `timeuuid` column?
+3. Why does `timeuuid` support time-range queries well as a clustering key yet fail to allow efficient range scans as a partition key?
+4. What are `minTimeuuid` and `maxTimeuuid` used for, and should their return values be stored as real IDs?
+5. When should you choose `(occurred_at timestamp, event_id uuid)` instead of a single `event_id timeuuid`?
+6. For an entity with a composite primary key, what type must the ID generic parameter of `CassandraRepository` be?
+7. If data spans multiple days, what information must a pagination cursor contain or reference?
+8. Why can hard-to-guess UUIDs never replace an authorization mechanism?
 
-## Kết luận
+## Conclusion
 
-Trong **Spring Data Cassandra**, `uuid` phù hợp với định danh 128 bit để tra cứu chính xác, còn `timeuuid` là UUID phiên bản 1 mang thành phần thời gian và đặc biệt hữu ích làm **clustering key** của dữ liệu sự kiện được chia partition hợp lý. Dù cùng được ánh xạ thành `java.util.UUID` trong Java, chúng có quy tắc sinh ID và khả năng truy vấn khác nhau. Chọn kiểu ID cùng với partition key, clustering order, cách tính bucket và hợp đồng API; kiểm soát thời điểm cấp ID, paging, consistency và hiệu năng trên dữ liệu phân tán thực tế thay vì dựa vào tên kiểu dữ liệu.
+In **Spring Data Cassandra**, `uuid` fits 128-bit identifiers for exact lookups, whereas `timeuuid` is a version 1 UUID carrying a time component that is especially useful as a **clustering key** for properly partitioned event data. Even though both map to `java.util.UUID` in Java, they have distinct generation rules and query capabilities. Choose identifier types alongside partition keys, clustering order, bucketing strategy, and API contracts; control ID issuance timing, paging, consistency, and performance on real distributed data rather than relying solely on type names.

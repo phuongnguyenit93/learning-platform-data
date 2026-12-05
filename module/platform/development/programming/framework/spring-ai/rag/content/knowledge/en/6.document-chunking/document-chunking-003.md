@@ -1,25 +1,25 @@
-# Cấu hình TokenTextSplitter và kiểm tra kết quả chia đoạn
+# Configuring TokenTextSplitter and Inspecting Split Results
 
-Trong ứng dụng Retrieval-Augmented Generation (RAG) bằng Spring AI, chất lượng truy xuất phụ thuộc nhiều vào cách tài liệu được chia thành các đoạn nhỏ (chunk). Chunk quá dài có thể chứa nhiều chủ đề và vượt ngân sách ngữ cảnh; chunk quá ngắn có thể làm mất định nghĩa, điều kiện hoặc phần giải thích cần thiết để trả lời câu hỏi. Một ranh giới chunk đặt sai còn có thể tách tiêu đề khỏi nội dung, tách một hàng khỏi tiêu đề cột hoặc làm mất vị trí nguồn dùng để dẫn chứng.
+In a Spring AI Retrieval-Augmented Generation (RAG) application, retrieval quality heavily depends on how documents are split into smaller segments (chunks). Chunks that are too long can mix multiple topics and exceed the context budget; chunks that are too short can lose definitions, conditions, or explanations needed to answer a question. A misplaced chunk boundary can also separate a heading from its body, separate a row from its column headers, or lose source location info needed for citations.
 
-Spring AI cung cấp `TokenTextSplitter` để chia `Document` theo giới hạn token. Thành phần này giúp chuẩn hóa kích thước đầu vào cho embedding và mô hình ngôn ngữ, đồng thời tạo ra các `Document` nhỏ hơn để lập chỉ mục. Tuy nhiên, cấu hình splitter chỉ là một phần của bài toán. Nhóm phát triển cần quan sát kết quả thực tế, kiểm tra metadata, phát hiện chunk bất thường và đánh giá khả năng tìm lại bằng chứng bằng các câu hỏi đại diện.
+Spring AI provides `TokenTextSplitter` to split `Document`s by token limits. This component helps standardize input sizes for embeddings and language models while producing smaller `Document`s for indexing. However, configuring the splitter is only part of the problem. Development teams need to observe actual outputs, inspect metadata, detect anomalous chunks, and evaluate evidence retrieval using representative questions.
 
-Bài học này hướng dẫn cách cấu hình `TokenTextSplitter`, hiểu các tham số chính, kiểm tra chunk sau khi chia và điều chỉnh dựa trên chất lượng retrieval của ứng dụng SPRING_AI_RAG.
+This lesson guides you through configuring `TokenTextSplitter`, understanding its key parameters, inspecting chunks after splitting, and tuning based on retrieval quality in a SPRING_AI_RAG application.
 
-## 1. Vì sao cần chia tài liệu theo token?
+## 1. Why Split Documents by Tokens?
 
-Một `Document` sau khi reader trích xuất có thể chứa toàn bộ một chương sách, một hợp đồng hoặc hàng chục trang hướng dẫn. Nếu đưa nguyên tài liệu vào embedding hoặc context, hệ thống có thể gặp các vấn đề:
+A `Document` extracted by a reader may contain an entire book chapter, a contract, or dozens of pages of instructions. If you pass the entire document into embedding or context, the system may encounter these issues:
 
-- Nội dung quá dài so với giới hạn của embedding model hoặc context window của LLM.
-- Một vector đại diện cho nhiều chủ đề, khiến truy vấn chỉ liên quan đến một phần nhưng kết quả trả về cả phần không cần thiết.
-- Khi tìm thấy tài liệu, ứng dụng khó chỉ ra đoạn nào thực sự hỗ trợ câu trả lời.
-- Một thay đổi nhỏ trong tài liệu có thể khiến phải tạo lại embedding cho một khối nội dung rất lớn.
+- Content is too long for the embedding model's limit or the LLM's context window.
+- A single vector represents many topics, so a query about one part returns lots of unnecessary sections.
+- Even when the document is found, the application struggles to pinpoint which passage actually supports the answer.
+- A small edit to the document may require re-embedding a massive block of content.
 
-Chunking chia tài liệu thành những đơn vị nhỏ hơn. Mỗi chunk có thể được embedding và truy xuất độc lập, nhưng vẫn phải giữ liên kết với tài liệu nguồn, phiên bản và vị trí ban đầu.
+Chunking divides documents into smaller units. Each chunk can be embedded and retrieved independently while still retaining links to its source document, version, and original location.
 
 ```mermaid
 flowchart LR
-    A[Document dài] --> B[TokenTextSplitter]
+    A[Long Document] --> B[TokenTextSplitter]
     B --> C[Chunk 1]
     B --> D[Chunk 2]
     B --> E[Chunk 3]
@@ -29,32 +29,32 @@ flowchart LR
     F --> G[(Vector store)]
 ```
 
-Chunking không tự làm nội dung chính xác hơn. Nếu reader trích xuất sai thứ tự, bảng bị mất cấu trúc hoặc tiêu đề không được giữ, splitter chỉ chia nhỏ dữ liệu lỗi. Vì vậy, hãy kiểm tra nội dung sau reader và chuẩn hóa trước khi chia đoạn.
+Chunking does not automatically make content more accurate. If the reader extracts text in the wrong order, tables lose structure, or headings are dropped, the splitter merely fragments flawed data. Therefore, inspect reader output and normalize content before splitting.
 
-## 2. Token khác ký tự như thế nào?
+## 2. How Do Tokens Differ From Characters?
 
-Token là đơn vị mà mô hình sử dụng để xử lý văn bản. Một token có thể tương ứng với một từ, một phần của từ, dấu câu hoặc chuỗi ký tự. Số token không bằng số ký tự và cũng không luôn bằng số từ. Với tiếng Việt, một cụm từ có dấu cách có thể được tách thành nhiều token theo cách tokenizer xử lý.
+A token is the unit a model uses to process text. One token may correspond to a word, part of a word, punctuation, or a character sequence. Token count does not equal character count and does not always equal word count. In Vietnamese, a space-separated phrase can be split into multiple tokens depending on how the tokenizer works.
 
-Do đó, cấu hình `chunkSize` theo token không thể được kiểm tra bằng cách chỉ đếm `String.length()`. Số ký tự vẫn hữu ích để phát hiện chunk rỗng hoặc quá ngắn, nhưng không thay thế phép đếm token bằng tokenizer tương thích.
+Thus, a token-based `chunkSize` cannot be verified simply by checking `String.length()`. Character counts remain useful for spotting empty or overly short chunks, but they do not replace token counting with a compatible tokenizer.
 
-Ba giới hạn cần phân biệt:
+Three limits to distinguish:
 
-- **Kích thước chunk:** lượng nội dung tối đa mà splitter cố gắng đưa vào một đoạn, thường được cấu hình theo token.
-- **Giới hạn embedding:** số token tối đa mà embedding model nhận trong một request hoặc một input, theo tài liệu của model được chọn.
-- **Ngân sách context:** tổng token dành cho system instruction, câu hỏi, các chunk truy xuất và phần trả lời trong context window của LLM.
+- **Chunk size:** the maximum amount of content the splitter aims to put into one segment, usually configured in tokens.
+- **Embedding limit:** the maximum tokens an embedding model accepts per request or per input, per the chosen model's documentation.
+- **Context budget:** total tokens reserved for system instructions, the question, retrieved chunks, and the answer within the LLM's context window.
 
-Chunk phải phù hợp với cả bước embedding và bước dựng context. Một chunk vừa giới hạn embedding vẫn có thể quá lớn nếu truy xuất nhiều chunk cùng lúc. Ngược lại, chia chunk quá nhỏ có thể làm tăng số vector, chi phí lập chỉ mục và số kết quả cần ghép lại.
+Chunks must fit both the embedding step and the context-assembly step. A chunk that fits the embedding limit can still be too large if many chunks are retrieved together. Conversely, splitting too small can inflate vector counts, indexing costs, and the number of results that must be reassembled.
 
-## 3. TokenTextSplitter trong Spring AI
+## 3. TokenTextSplitter in Spring AI
 
-`TokenTextSplitter` là một document transformer: nó nhận danh sách `Document` và trả về danh sách document đã được chia nhỏ. Cách dùng khái niệm:
+`TokenTextSplitter` is a document transformer: it takes a list of `Document`s and returns a list of split documents. Conceptual usage:
 
 ```java
 TokenTextSplitter splitter = new TokenTextSplitter();
 List<Document> chunks = splitter.apply(sourceDocuments);
 ```
 
-Ở các phiên bản Spring AI có builder, có thể cấu hình tường minh các tham số trước khi tạo splitter:
+In Spring AI versions that provide a builder, you can explicitly configure parameters before instantiating the splitter:
 
 ```java
 TokenTextSplitter splitter = TokenTextSplitter.builder()
@@ -68,59 +68,59 @@ TokenTextSplitter splitter = TokenTextSplitter.builder()
 List<Document> chunks = splitter.apply(sourceDocuments);
 ```
 
-Đây là cấu hình minh họa để bắt đầu thử nghiệm, không phải bộ giá trị tối ưu cho mọi tài liệu. API builder, tên phương thức, giá trị mặc định và thuật toán tokenization có thể thay đổi theo phiên bản Spring AI. Hãy đối chiếu dependency đang dùng trước khi sao chép mã vào dự án. Nếu phiên bản cung cấp constructor hoặc API cấu hình khác, giữ nguyên ý nghĩa các tham số và điều chỉnh cách khởi tạo.
+This is an illustrative configuration for starting experiments, not an optimal parameter set for every document. Builder APIs, method names, defaults, and tokenization algorithms may vary by Spring AI version. Check your active dependency before copying code into a project. If your version provides a different constructor or configuration API, preserve the intent of the parameters and adapt initialization accordingly.
 
-### 3.1. Ý nghĩa các tham số thường gặp
+### 3.1. Meaning of Common Parameters
 
-| Tham số | Vai trò | Cách cân nhắc |
+| Parameter | Role | Considerations |
 |---|---|---|
-| `chunkSize` | Kích thước mục tiêu của chunk theo token | Chọn theo embedding model, cấu trúc tài liệu và ngân sách context |
-| `minChunkSizeChars` | Ngưỡng ký tự tối thiểu để tránh tạo các phần quá nhỏ trong quá trình chia | Tăng nếu tài liệu thường tạo ra nhiều đoạn vụn; kiểm tra ảnh hưởng đến ranh giới |
-| `minChunkLengthToEmbed` | Ngưỡng độ dài tối thiểu để một phần được đưa vào bước embedding | Tránh lập chỉ mục các đoạn chỉ có vài ký tự hoặc nội dung không có giá trị |
-| `maxNumChunks` | Giới hạn số chunk được tạo trong một lần xử lý tài liệu | Bảo vệ tài nguyên và phát hiện tài liệu bất thường; cần ghi nhận khi chạm giới hạn |
-| `keepSeparator` | Quyết định có giữ dấu phân cách được dùng khi chia hay không | Giữ dấu phân cách có thể giúp văn bản đầu ra tự nhiên và không mất dấu câu/ranh giới |
+| `chunkSize` | Target chunk size in tokens | Choose based on embedding model, document structure, and context budget |
+| `minChunkSizeChars` | Minimum character threshold to avoid creating tiny fragments during splitting | Increase if documents tend to produce many tiny fragments; check impact on boundaries |
+| `minChunkLengthToEmbed` | Minimum length threshold for a segment to be passed to embedding | Avoids indexing segments with just a few characters or no meaningful content |
+| `maxNumChunks` | Limit on the number of chunks produced in one document-processing pass | Protects resources and detects anomalous documents; log when hit |
+| `keepSeparator` | Controls whether separators used for splitting are retained | Keeping separators can keep output natural and preserve punctuation/boundaries |
 
-Tên tham số và hành vi chi tiết phải được xác nhận theo phiên bản. Đặc biệt, `minChunkSizeChars` và `minChunkLengthToEmbed` là các ngưỡng liên quan đến ký tự, không nên hiểu chúng là giới hạn token.
+Parameter names and exact behavior must be confirmed against your version. In particular, `minChunkSizeChars` and `minChunkLengthToEmbed` are character-related thresholds and should not be mistaken for token limits.
 
-### 3.2. Chọn chunkSize ban đầu
+### 3.2. Choosing an Initial chunkSize
 
-Có thể bắt đầu với một kích thước vừa phải, chẳng hạn cấu hình minh họa 800 token ở trên, rồi đo kết quả trên bộ câu hỏi thật. Kích thước cần điều chỉnh theo nội dung:
+You can start with a moderate size, such as the 800-token illustrative config above, and measure results on a real question set. Tune size according to content:
 
-- Tài liệu hướng dẫn có mục ngắn, câu trả lời thường dựa trên một điều khoản: thử chunk nhỏ hơn để kết quả tập trung.
-- Tài liệu giải thích khái niệm cần nhiều câu liên kết: thử chunk lớn hơn để giữ đủ lập luận.
-- Bảng hoặc dữ liệu dạng bản ghi: ưu tiên giữ một hàng cùng header và ngữ cảnh cần thiết, thay vì chỉ chọn số token cố định.
-- Mã nguồn hoặc cấu hình: cần giữ block, tên class, hàm và thông tin phụ thuộc liên quan.
+- Reference docs with short sections where answers typically rely on a single clause: try smaller chunks for more focused results.
+- Conceptual explanations requiring multiple linked sentences: try larger chunks to preserve the full argument.
+- Tables or record-like data: prioritize keeping a row with its headers and required context rather than sticking rigidly to a token count.
+- Source code or configs: keep blocks, class names, functions, and related dependencies intact.
 
-Không nên tăng `chunkSize` chỉ vì thấy một câu trả lời thiếu thông tin. Nguyên nhân có thể nằm ở reader, metadata, truy xuất, reranking hoặc cách ghép context. Hãy kiểm tra chunk và kết quả retrieval trước khi thay đổi tham số.
+Do not increase `chunkSize` just because an answer looks incomplete. The root cause could be the reader, metadata, retrieval, reranking, or context assembly. Inspect chunks and retrieval results before changing parameters.
 
-### 3.3. Ranh giới và dấu phân cách
+### 3.3. Boundaries and Separators
 
-Một splitter có thể tận dụng xuống dòng, dấu câu hoặc dấu phân cách để chọn vị trí chia phù hợp. `keepSeparator` ảnh hưởng việc giữ dấu phân cách được dùng trong kết quả. Với tài liệu tiếng Việt, dấu chấm, dấu hai chấm, dấu chấm phẩy và xuống dòng có thể mang ý nghĩa cấu trúc; loại bỏ chúng thiếu kiểm soát làm câu văn khó hiểu.
+A splitter can leverage newlines, punctuation, or separators to pick clean split points. `keepSeparator` affects whether those separators remain in the output. In Vietnamese documents, periods, colons, semicolons, and newlines often carry structural meaning; stripping them carelessly makes text hard to understand.
 
-Không phải mọi cấu trúc đều có thể xử lý bằng một splitter token tổng quát. Bảng, danh sách nhiều cấp, tiêu đề mục, code block hoặc dữ liệu biểu mẫu có thể cần tiền xử lý hoặc splitter chuyên biệt trước khi áp dụng giới hạn token.
+Not every structure can be handled by a general-purpose token splitter. Tables, nested lists, section headings, code blocks, or form data may require preprocessing or specialized splitters before applying token limits.
 
-### 3.4. Overlap không phải lúc nào cũng là tham số của TokenTextSplitter
+### 3.4. Overlap Is Not Always a Parameter of TokenTextSplitter
 
-Overlap là phần nội dung được lặp lại giữa hai chunk liên tiếp để giảm nguy cơ một khái niệm bị tách đúng tại ranh giới. Nó hữu ích khi câu trả lời cần kết hợp câu trước và câu sau. Tuy nhiên, overlap làm tăng số token được embedding và lưu trữ, đồng thời có thể tạo nhiều kết quả gần như trùng nhau.
+Overlap is content repeated between two consecutive chunks to reduce the risk of a concept being sliced across a boundary. It helps when an answer requires combining the end of one passage and the start of the next. However, overlap increases embedded tokens and storage, and can produce near-duplicate search results.
 
-Không nên giả định mọi phiên bản `TokenTextSplitter` có tham số overlap. Nếu yêu cầu sản phẩm cần overlap cụ thể, hãy kiểm tra API phiên bản đang dùng hoặc triển khai transformer bổ sung. Dù chọn cách nào, phải kiểm tra chunk thực tế để tránh lặp quá nhiều và phải giữ đúng metadata vị trí.
+Do not assume every version of `TokenTextSplitter` exposes an overlap parameter. If product requirements demand explicit overlap, verify the API of your version or implement a supplementary transformer. Either way, inspect actual chunks to avoid excessive duplication and ensure positional metadata remains accurate.
 
-## 4. Chuẩn bị Document trước khi chia
+## 4. Preparing Documents Before Splitting
 
-Trước khi gọi splitter, cần xác nhận mỗi `Document` đầu vào có nội dung và metadata nguồn phù hợp. Một hợp đồng tối thiểu có thể gồm:
+Before calling the splitter, verify that each input `Document` has valid content and source metadata. A minimal contract might include:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `document_id` | Nhận diện tài liệu gốc |
-| `document_version` | Phân biệt nội dung hiện tại và phiên bản cũ |
-| `source_uri` | Dẫn về tài liệu gốc |
-| `source_type` | Nhận biết PDF, HTML, DOCX hoặc loại nguồn khác |
-| `tenant_id`, `access_groups` | Giữ phạm vi quyền truy cập |
-| `page_number` hoặc `section_path` | Hỗ trợ định vị bằng chứng |
+| `document_id` | Identifies the original document |
+| `document_version` | Distinguishes current content from older versions |
+| `source_uri` | Links back to the source document |
+| `source_type` | Identifies PDF, HTML, DOCX, or other source types |
+| `tenant_id`, `access_groups` | Preserves access-control scope |
+| `page_number` or `section_path` | Supports locating evidence |
 
-Các trường quyền phải được bổ sung từ hệ thống quản lý tài liệu đã xác thực. Không lấy tenant hoặc access group từ text tài liệu hay request do client tự khai báo.
+Permission fields must be populated from an authenticated document management system. Never take tenant or access group values from document text or self-declared client requests.
 
-Ví dụ tạo `Document` đầu vào:
+Example of creating an input `Document`:
 
 ```java
 Map<String, Object> metadata = new HashMap<>();
@@ -138,11 +138,11 @@ Document source = new Document(
 );
 ```
 
-Đoạn mã minh họa hợp đồng dữ liệu. Constructor và cách truy cập `Document` cần khớp phiên bản Spring AI của dự án. Nếu reader trả một `Document` cho nhiều trang, hãy lưu vị trí ở mức đủ chi tiết để transformer có thể xác định chunk thuộc trang hoặc phạm vi nào.
+This snippet illustrates the data contract. Constructors and accessors on `Document` should match your project's Spring AI version. If a reader returns one `Document` spanning multiple pages, store location info at a granular enough level so downstream transformers can determine which page or range a chunk belongs to.
 
-## 5. Chia tài liệu và kiểm tra đầu ra
+## 5. Splitting Documents and Inspecting Output
 
-Sau khi tạo splitter, chạy trên một tập tài liệu đại diện và giữ lại kết quả để kiểm tra trước khi lập chỉ mục.
+After configuring the splitter, run it on a representative document set and inspect the results before indexing.
 
 ```java
 List<Document> chunks = splitter.apply(sourceDocuments);
@@ -161,35 +161,35 @@ for (int index = 0; index < chunks.size(); index++) {
 }
 ```
 
-Đoạn mã cho thấy cách quan sát ID, độ dài ký tự và metadata. Getter hoặc constructor có thể thay đổi theo phiên bản. Trong môi trường thật, không nên in toàn bộ text và metadata nhạy cảm ra log; chỉ ghi ID, độ dài, loại nguồn, số trang, số chunk và cảnh báo cần thiết. Có thể lưu một số mẫu đã che dữ liệu trong môi trường kiểm thử để người phát triển xem ranh giới.
+This snippet demonstrates inspecting IDs, character lengths, and metadata. Getters or constructors may vary by version. In production environments, avoid printing full text and sensitive metadata to logs; log only IDs, lengths, source types, page numbers, chunk counts, and necessary warnings. You can store masked samples in test environments so developers can inspect boundaries.
 
-### 5.1. Kiểm tra số lượng và nội dung
+### 5.1. Checking Counts and Content
 
-Với mỗi tài liệu đầu vào, cần kiểm tra:
+For each input document, check:
 
-- Có tạo chunk hay không.
-- Số chunk có nằm trong giới hạn dự kiến hay không.
-- Không có chunk rỗng hoặc chỉ chứa dấu câu, header/footer lặp lại.
-- Chunk không bị cắt giữa một mã định danh, số hiệu điều khoản hoặc giá trị bảng quan trọng.
-- Các câu và đoạn văn ở ranh giới vẫn có thể hiểu được.
-- Nội dung quan trọng của tài liệu nguồn không bị mất trong quá trình chia.
+- Whether chunks were produced at all.
+- Whether the chunk count stays within expected bounds.
+- That there are no empty chunks or chunks containing only punctuation or repeated headers/footers.
+- That chunks are not cut in the middle of an identifier, clause number, or critical table value.
+- That sentences and paragraphs at boundaries remain intelligible.
+- That important content from the source document was not dropped during splitting.
 
-Đếm ký tự giúp thống kê phân bố độ dài, nhưng không chứng minh chunk nằm trong `chunkSize` token. Nếu cần xác nhận giới hạn token chính xác, hãy dùng tokenizer tương thích với thuật toán và phiên bản splitter đang chạy. Không so sánh số ký tự trực tiếp với cấu hình token.
+Character counts help summarize length distributions, but they do not prove a chunk is within `chunkSize` tokens. When you need exact token-limit verification, use a tokenizer compatible with the active splitter algorithm and version. Never compare character counts directly against token settings.
 
-### 5.2. Kiểm tra metadata và lineage
+### 5.2. Checking Metadata and Lineage
 
-Sau khi chia, mỗi chunk cần còn đủ thông tin để truy ngược nguồn và áp dụng quyền. Tùy reader và splitter, cần xác nhận:
+After splitting, each chunk must still carry enough information to trace back to its source and enforce permissions. Depending on the reader and splitter, verify:
 
-- `document_id`, `document_version` và `source_uri` được giữ đúng.
-- `tenant_id` và `access_groups` không bị mất hoặc thay đổi.
-- ID chunk là duy nhất trong phạm vi collection/index.
-- `chunk_index` phản ánh đúng thứ tự nếu ứng dụng tự bổ sung trường này.
-- Vị trí trang hoặc section phù hợp với nội dung chunk.
-- Không gán metadata của document đầu vào đầu tiên cho tất cả chunk từ các tài liệu khác nhau.
+- `document_id`, `document_version`, and `source_uri` are preserved accurately.
+- `tenant_id` and `access_groups` are not lost or altered.
+- Chunk IDs are unique within the collection/index scope.
+- `chunk_index` reflects the true order if the application appends this field itself.
+- Page or section location matches the chunk's content.
+- Metadata from the first input document is not accidentally stamped onto chunks from other documents.
 
-Một số transformer có thể sao chép metadata đầu vào, nhưng ứng dụng vẫn phải kiểm tra hành vi đó bằng contract test của phiên bản đang sử dụng. Nếu cần ID chunk ổn định hoặc metadata bổ sung, có thể dùng một bước hậu xử lý sau splitter để tạo ID và kiểm tra lineage.
+Some transformers copy input metadata, yet applications must still verify this behavior with contract tests for the pinned version. If you need deterministic chunk IDs or extra metadata, add a post-processing step after the splitter to assign IDs and validate lineage.
 
-### 5.3. Ví dụ hậu xử lý gắn ID chunk
+### 5.3. Example Post-Processing to Assign Chunk IDs
 
 ```java
 List<Document> addChunkIds(List<Document> chunks) {
@@ -204,7 +204,7 @@ List<Document> addChunkIds(List<Document> chunks) {
         String version = (String) metadata.get("document_version");
         if (documentId == null || version == null) {
             throw new IllegalStateException(
-                "Chunk thiếu định danh tài liệu hoặc phiên bản"
+                "Chunk is missing document identifier or version"
             );
         }
 
@@ -220,72 +220,72 @@ List<Document> addChunkIds(List<Document> chunks) {
 }
 ```
 
-Đây là ví dụ hậu xử lý đơn giản khi danh sách chunk chỉ thuộc một tài liệu. Nếu `chunks` chứa nhiều tài liệu, cần nhóm theo `document_id` và `document_version` trước khi đánh số; nếu không, thứ tự và ID có thể không phản ánh đúng phạm vi. API `Document` cần được điều chỉnh theo phiên bản Spring AI.
+This is a simple post-processing example when the chunk list belongs to a single document. If `chunks` spans multiple documents, group by `document_id` and `document_version` before numbering; otherwise, order and IDs will not reflect the proper scope. Adapt the `Document` API to your Spring AI version.
 
-## 6. Đánh giá chunk có phù hợp với câu hỏi không?
+## 6. Evaluating Whether Chunks Fit User Questions
 
-Một chunk nhìn có vẻ gọn gàng chưa chắc hữu ích cho RAG. Hãy đánh giá trên các câu hỏi mà người dùng thật sẽ đặt ra. Mỗi câu hỏi trong bộ kiểm thử nên có tài liệu hoặc đoạn bằng chứng mong đợi.
+A chunk that looks tidy is not automatically useful for RAG. Evaluate against real questions users will actually ask. Every question in your test suite should identify expected ground-truth documents or evidence spans.
 
-Ví dụ với tài liệu chính sách nhân sự:
+Example with an HR policy document:
 
-| Câu hỏi | Đặc điểm chunk cần có |
+| Question | Required Chunk Characteristics |
 |---|---|
-| Nhân viên được nghỉ phép năm bao nhiêu ngày? | Giữ được con số, đơn vị, đối tượng áp dụng và điều kiện liên quan |
-| Thời gian báo trước khi nghỉ là bao lâu? | Không tách thời hạn khỏi trường hợp ngoại lệ hoặc quy định áp dụng |
-| Nhân viên thử việc có được áp dụng chính sách không? | Giữ tiêu đề hoặc phạm vi đối tượng cùng phần nội dung quy định |
-| Quy trình xin nghỉ gồm những bước nào? | Giữ danh sách bước và thứ tự thực hiện |
+| How many days of annual leave do employees get? | Preserves the number, unit, eligible group, and related conditions |
+| How far in advance must leave be requested? | Does not separate notice period from exceptions or applicability rules |
+| Does the policy apply to probationary employees? | Keeps the heading or scope of applicability together with the rule text |
+| What are the steps to request leave? | Preserves the step list and execution order |
 
-Nếu chunk chỉ chứa con số mà không có đối tượng hoặc điều kiện, retrieval có thể tìm đúng từ khóa nhưng LLM không đủ căn cứ để trả lời. Có thể giải quyết bằng cách điều chỉnh ranh giới, giữ heading trong text, thêm ngữ cảnh cha hoặc lấy các chunk liền kề ở bước retrieval.
+If a chunk contains only a number without the target group or conditions, retrieval might match the keywords while the LLM lacks sufficient grounds to answer. You can solve this by adjusting boundaries, embedding headings into text, adding parent context, or fetching adjacent chunks at retrieval time.
 
-### 6.1. Chỉ số nên theo dõi
+### 6.1. Metrics to Track
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần xem xét |
+| Metric | Meaning | Warning Signs |
 |---|---|---|
-| Số chunk trên mỗi tài liệu | Mức độ phân mảnh | Tăng bất thường có thể do parser tạo text lặp hoặc chunk quá nhỏ |
-| Độ dài ký tự trung bình và phân vị | Phân bố kích thước đầu ra | Nhiều chunk rất ngắn hoặc một số chunk quá dài |
-| Tỷ lệ chunk rỗng hoặc bị loại | Chất lượng đầu vào | Có thể reader hoặc chuẩn hóa đang tạo dữ liệu không hữu ích |
-| Metadata completeness | Tỷ lệ chunk đủ trường bắt buộc | Thiếu nguồn, phiên bản hoặc quyền làm hỏng citation và filter |
-| Recall@K | Bằng chứng đúng có xuất hiện trong top K không | Thấp có thể do chunk boundary, embedding hoặc retrieval |
-| Precision@K | Kết quả top K có thực sự liên quan không | Thấp có thể do chunk chứa nhiều chủ đề hoặc truy vấn quá rộng |
-| Citation validity | Nguồn có tồn tại và định vị đúng không | Thấp thường liên quan metadata lineage hoặc ánh xạ nguồn |
+| Chunks per document | Fragmentation level | Sudden spikes may indicate parser text duplication or overly small chunks |
+| Mean character length and percentiles | Output size distribution | Many very short chunks or a few excessively long chunks |
+| Empty or filtered chunk rate | Input quality | Reader or normalization may be producing unusable output |
+| Metadata completeness | Share of chunks with required fields | Missing source, version, or permissions breaks citations and filters |
+| Recall@K | Whether true evidence appears in top K | Low values may stem from chunk boundaries, embeddings, or retrieval |
+| Precision@K | Whether top K results are truly relevant | Low values may stem from multi-topic chunks or overly broad queries |
+| Citation validity | Whether cited sources exist and point accurately | Low values usually relate to metadata lineage or source mapping |
 
-Không quy mọi chỉ số retrieval thấp cho chunk size. Khi điều chỉnh, thay đổi từng yếu tố có kiểm soát: giữ embedding model và retrieval settings cố định để so sánh chunking; sau đó mới thử kết hợp các yếu tố khác.
+Do not blame chunk size for every low retrieval score. Adjust one variable at a time in a controlled manner: keep the embedding model and retrieval settings fixed while comparing chunking; only later test combinations with other factors.
 
-### 6.2. Thử nghiệm nhiều cấu hình
+### 6.2. Testing Multiple Configurations
 
-Tạo một bộ dữ liệu đánh giá có cùng tài liệu và câu hỏi, sau đó chạy nhiều cấu hình splitter, ví dụ:
+Create an evaluation dataset with identical documents and questions, then run multiple splitter configurations, for example:
 
-| Thử nghiệm | Chunk size mục tiêu | Mục đích |
+| Experiment | Target Chunk Size | Purpose |
 |---|---:|---|
-| A | 400 token | Kiểm tra khả năng tìm đoạn tập trung |
-| B | 800 token | Baseline cân bằng để so sánh |
-| C | 1.200 token | Kiểm tra khả năng giữ ngữ cảnh dài hơn |
+| A | 400 tokens | Test focused passage retrieval |
+| B | 800 tokens | Balanced baseline for comparison |
+| C | 1,200 tokens | Test retention of longer context |
 
-Các con số trên chỉ là cấu hình thử nghiệm. Chọn giá trị cuối cùng dựa trên Recall@K, Precision@K, chất lượng câu trả lời, citation, số lượng vector và chi phí embedding. Một cấu hình có Recall cao nhưng Precision thấp có thể đưa quá nhiều nội dung nhiễu vào context.
+These numbers are only experimental configurations. Pick the final value based on Recall@K, Precision@K, answer quality, citations, vector count, and embedding cost. A config with high Recall but low Precision may flood the context with noisy content.
 
-Khi so sánh, ghi lại phiên bản Spring AI, tokenizer hoặc model liên quan, cấu hình splitter, parser version và checksum tài liệu. Nếu không giữ các yếu tố này, kết quả giữa hai lần chạy có thể không so sánh được.
+When comparing runs, record the Spring AI version, relevant tokenizer or model, splitter configuration, parser version, and document checksums. Without tracking these variables, results across runs cannot be reliably compared.
 
-## 7. Các loại nội dung cần xử lý riêng
+## 7. Content Types Requiring Special Handling
 
-### 7.1. Tiêu đề và nội dung nhiều cấp
+### 7.1. Headings and Multi-Level Content
 
-Nếu chunk chứa phần thân nhưng thiếu heading, người đọc và mô hình có thể không biết đoạn nói về chủ đề nào. Có thể thêm đường dẫn heading vào text của chunk hoặc giữ `section_path` trong metadata. Khi ghép context, ưu tiên hiển thị tiêu đề ngắn có ích để mô hình hiểu phạm vi.
+If a chunk contains body text without its heading, readers and models may not know what topic the passage covers. You can prepend the heading path to the chunk's text or retain `section_path` in metadata. When assembling context, display concise helpful headings so the model understands the scope.
 
-### 7.2. Bảng và dữ liệu có cấu trúc
+### 7.2. Tables and Structured Data
 
-Không nên chia bảng theo số token một cách mù quáng. Hãy giữ header cùng các dòng dữ liệu tương ứng, hoặc chuyển mỗi hàng thành một đoạn có tên trường. Với bảng dài, tạo chunk theo nhóm hàng và giữ `sheet_name`, `row_start`, `row_end` hoặc vị trí tương ứng.
+Do not blindly split tables by token count. Keep headers paired with their corresponding data rows, or serialize each row into labeled prose. For long tables, chunk by groups of rows and retain `sheet_name`, `row_start`, `row_end`, or equivalent coordinates.
 
-### 7.3. Code block và cấu hình
+### 7.3. Code Blocks and Configuration
 
-Mã nguồn thường cần giữ nguyên block, tên file, class hoặc hàm. Nếu một block dài vượt giới hạn, có thể chia theo cấu trúc cú pháp hoặc hàm và giữ metadata đường dẫn file. Chunk không nên tách một dòng cấu hình khỏi tên thuộc tính hoặc section chứa nó.
+Source code usually needs to keep blocks, file names, classes, or functions intact. If a block exceeds the limit, split along syntactic or function boundaries and retain file-path metadata. Chunks should not separate a config line from its property prefix or enclosing section.
 
-### 7.4. Danh sách và quy trình
+### 7.4. Lists and Procedures
 
-Với quy trình nhiều bước, cần giữ số thứ tự và mối liên hệ giữa các bước. Nếu một danh sách bị chia, thêm heading hoặc nhãn quy trình vào từng chunk để không làm mất ngữ cảnh. Tránh ghép các bước của hai quy trình khác nhau chỉ vì chúng nằm gần nhau trong tài liệu.
+For multi-step procedures, preserve step numbering and relationships between steps. If a list must be split, attach the heading or workflow label to each chunk so context is not lost. Avoid merging steps from two different workflows merely because they appear next to each other in the document.
 
-## 8. Đưa chunk vào vector store
+## 8. Writing Chunks to the Vector Store
 
-Chỉ lập chỉ mục sau khi chunk đã qua kiểm tra nội dung và metadata. Ví dụ:
+Only index chunks after they pass content and metadata validation. Example:
 
 ```java
 List<Document> chunks = splitter.apply(sourceDocuments);
@@ -295,95 +295,95 @@ assertChunkContract(indexedChunks);
 vectorStore.add(indexedChunks);
 ```
 
-`assertChunkContract` là hàm kiểm tra của ứng dụng, không phải API Spring AI. Trong môi trường sản xuất, có thể đưa validation vào ingestion pipeline và chuyển tài liệu không đạt sang trạng thái lỗi hoặc quarantine. Không tiếp tục lập chỉ mục nếu chunk thiếu metadata phân quyền bắt buộc.
+`assertChunkContract` is an application validation helper, not a Spring AI API. In production, wire validation into the ingestion pipeline and route non-compliant documents to an error or quarantine state. Never proceed with indexing if a chunk lacks mandatory access-control metadata.
 
-Khi cập nhật tài liệu, cần xóa hoặc vô hiệu hóa chunk thuộc phiên bản cũ theo `document_id` và `document_version`. ID chunk nên ổn định trong cùng một lần nạp để thao tác retry không tạo bản sao. Nếu thay đổi splitter hoặc chunk size, cấu trúc chunk mới có thể khác; hãy lập chỉ mục theo phiên bản hoặc collection mới, kiểm tra xong rồi mới chuyển retrieval sang dữ liệu mới.
+When updating a document, delete or invalidate chunks from previous versions by `document_id` and `document_version`. Chunk IDs should be deterministic within a single ingestion pass so retries do not create duplicates. If you change the splitter or chunk size, the new chunk layout will differ; index into a new version or collection, validate, and only then cut retrieval traffic over to the new data.
 
-## 9. Kiểm thử TokenTextSplitter
+## 9. Testing TokenTextSplitter
 
-Một bộ test hữu ích cần kiểm tra hành vi của splitter trên nhiều loại nội dung, thay vì chỉ kiểm tra một đoạn văn ngắn.
+A useful test suite verifies splitter behavior across diverse content types rather than checking just one short paragraph.
 
-Các fixture nên gồm:
+Test fixtures should include:
 
-- Văn bản tiếng Việt có dấu, dấu câu và đoạn văn dài.
-- Tài liệu có heading, danh sách nhiều cấp và các đoạn ngắn.
-- Bảng có header, nhiều dòng và đơn vị đo lường.
-- Code block, JSON hoặc cấu hình có dấu ngoặc và ký hiệu.
-- Văn bản có nhiều khoảng trắng, dòng trống và ký tự Unicode.
-- Document rỗng hoặc chỉ có header/footer.
-- Tài liệu rất dài để kiểm tra giới hạn số chunk.
+- Vietnamese text with diacritics, punctuation, and long paragraphs.
+- Documents with headings, nested lists, and short paragraphs.
+- Tables with headers, multiple rows, and units of measurement.
+- Code blocks, JSON, or configs with brackets and special symbols.
+- Text with extra whitespace, blank lines, and Unicode characters.
+- Empty documents or documents containing only headers/footers.
+- Very long documents to test chunk-count limits.
 
-Ví dụ kiểm tra bất biến cơ bản:
+Example basic invariant check:
 
 ```java
 void verifyChunks(List<Document> chunks) {
     Set<String> ids = new HashSet<>();
 
     if (chunks.isEmpty()) {
-        throw new IllegalStateException("Không tạo được chunk");
+        throw new IllegalStateException("No chunks were created");
     }
 
     for (Document chunk : chunks) {
         if (chunk.getId() == null || chunk.getId().isBlank()) {
-            throw new IllegalStateException("Chunk thiếu ID");
+            throw new IllegalStateException("Chunk is missing ID");
         }
         if (!ids.add(chunk.getId())) {
-            throw new IllegalStateException("Chunk ID bị trùng");
+            throw new IllegalStateException("Duplicate chunk ID");
         }
         if (chunk.getText() == null || chunk.getText().isBlank()) {
-            throw new IllegalStateException("Chunk rỗng");
+            throw new IllegalStateException("Chunk is empty");
         }
         if (!chunk.getMetadata().containsKey("document_id")) {
-            throw new IllegalStateException("Chunk thiếu document_id");
+            throw new IllegalStateException("Chunk is missing document_id");
         }
     }
 }
 ```
 
-Tên getter và constructor trong ví dụ cần điều chỉnh theo phiên bản Spring AI. Test đầy đủ nên xác nhận thêm metadata quyền, phiên bản, vị trí nguồn, ID duy nhất và phân bố độ dài. Nếu splitter hoặc transformer có hành vi giới hạn số chunk, cần kiểm tra hệ thống có ghi cảnh báo khi chạm giới hạn thay vì coi tài liệu đã được xử lý toàn bộ.
+Adjust getter and constructor names in the example to match your Spring AI version. Comprehensive tests should also verify permission metadata, version, source location, ID uniqueness, and length distributions. If the splitter or transformer enforces a chunk-count cap, verify the system logs a warning when hitting the cap rather than treating the document as fully processed.
 
-### 9.1. Kiểm tra nội dung không bị mất
+### 9.1. Verifying No Content Is Lost
 
-Với một tài liệu văn bản đơn giản, có thể kiểm tra các đoạn quan trọng xuất hiện trong tập chunk đầu ra. Không nên luôn nối chunk rồi so sánh bằng chuỗi tuyệt đối, vì splitter có thể chuẩn hóa dấu phân cách hoặc xử lý khoảng trắng. Thay vào đó, tạo các assertion cho heading, mã điều khoản, con số và câu quan trọng mà retrieval cần tìm.
+For a plain text document, verify that critical passages appear in the output chunks. Avoid always concatenating chunks and asserting exact string equality, since splitters may normalize separators or whitespace. Instead, assert the presence of headings, clause codes, numbers, and key sentences that retrieval needs to find.
 
-Với bảng hoặc code, kiểm tra quan hệ giữa các trường và block. Với PDF theo trang, kiểm tra chunk còn gắn đúng trang. Những kiểm tra này phản ánh giá trị sử dụng thực tế tốt hơn chỉ so sánh số lượng chunk.
+For tables or code, verify relationships between fields and blocks. For paginated PDFs, verify chunks retain the correct page numbers. These checks reflect real-world utility far better than comparing chunk counts alone.
 
-### 9.2. Kiểm tra khả năng truy xuất
+### 9.2. Verifying Retrieval Capability
 
-Sau khi ghi chunk vào vector store kiểm thử, chạy các câu hỏi đã biết và kiểm tra bằng chứng mong đợi có xuất hiện trong top K. Kiểm tra cả trường hợp không có câu trả lời trong tài liệu để hệ thống không truy xuất những đoạn chỉ gần chủ đề rồi suy diễn.
+After writing chunks to a test vector store, run known queries and confirm that expected evidence appears in top K. Also test cases where no answer exists in the documents so the system does not retrieve topically adjacent passages and hallucinate.
 
-Nếu kết quả không đạt, hãy kiểm tra theo thứ tự: text đầu vào sau reader, ranh giới chunk, metadata, embedding model, filter quyền, top K và reranking. Thay đổi chunk size chỉ khi có bằng chứng cho thấy cách chia đoạn là nguyên nhân.
+If results fall short, inspect in order: reader output text, chunk boundaries, metadata, embedding model, permission filters, top K, and reranking. Change chunk size only when evidence shows the splitting strategy is the culprit.
 
-## 10. Các lỗi thường gặp và cách điều chỉnh
+## 10. Common Pitfalls and How to Tune
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Remediation |
 |---|---|---|
-| Chunk quá ngắn và nhiều | Ngưỡng chia hoặc nội dung đầu vào có nhiều đoạn ngắn | Kiểm tra reader, dấu phân cách và ngưỡng tối thiểu |
-| Chunk chứa nhiều chủ đề | Kích thước quá lớn hoặc tài liệu thiếu heading rõ | Giảm chunk size hoặc chia theo cấu trúc trước |
-| Câu trả lời thiếu điều kiện | Ranh giới tách điều kiện khỏi quy tắc chính | Giữ heading/ngữ cảnh, tăng kích thước hợp lý hoặc lấy chunk lân cận |
-| Bảng khó truy xuất | Header tách khỏi dòng dữ liệu | Chuyển hàng thành text có nhãn hoặc dùng table-aware splitter |
-| Citation sai trang | Metadata vị trí không được cập nhật sau chia | Gắn vị trí ở mức trang/section và contract test |
-| Chunk bị lặp nhiều | Overlap quá lớn hoặc reader tạo nội dung lặp | Giảm phần lặp, loại trùng và kiểm tra header/footer |
-| Số chunk tăng đột biến | Parser thay đổi, tài liệu lặp hoặc cấu hình quá nhỏ | So sánh parser version, checksum và phân bố kích thước |
-| Một số tài liệu bị cắt | Chạm `maxNumChunks` hoặc giới hạn xử lý | Ghi cảnh báo, tăng giới hạn có kiểm soát hoặc chia ingestion thành phần |
+| Chunks too short and numerous | Split thresholds or input contains many short paragraphs | Inspect reader, separators, and minimum thresholds |
+| Chunks contain multiple topics | Size too large or document lacks clear headings | Reduce chunk size or split by structure first |
+| Answers miss conditions | Boundary separated condition from main rule | Retain heading/context, increase size appropriately, or fetch neighboring chunks |
+| Tables hard to retrieve | Headers separated from data rows | Convert rows to labeled text or use a table-aware splitter |
+| Citations point to wrong page | Location metadata not updated after split | Attach location at page/section level and add contract tests |
+| Heavy chunk duplication | Excessive overlap or reader produces duplicate content | Reduce repetition, deduplicate, and check headers/footers |
+| Sudden spike in chunk count | Parser changed, duplicated docs, or overly small config | Compare parser versions, checksums, and size distributions |
+| Some documents truncated | Hit `maxNumChunks` or processing limit | Log warning, raise limit safely, or split ingestion into parts |
 
-Không có một cấu hình tối ưu cho mọi nguồn. Hãy lưu cấu hình theo nhóm tài liệu nếu cần, ví dụ tài liệu chính sách, hướng dẫn kỹ thuật và bảng dữ liệu có thể cần chiến lược chia khác nhau. Việc chọn cấu hình phải có bộ câu hỏi và chỉ số để kiểm chứng.
+There is no single optimal configuration for every source. Store configurations per document group when needed—for instance, policy documents, technical guides, and data tables may each need different splitting strategies. Selecting a configuration must be backed by benchmark questions and metrics.
 
-## 11. Quy trình thực hành đề xuất
+## 11. Recommended Workflow
 
-Khi tích hợp `TokenTextSplitter` vào một ingestion pipeline Spring AI, có thể làm theo trình tự:
+When integrating `TokenTextSplitter` into a Spring AI ingestion pipeline, follow this sequence:
 
-1. Chọn tài liệu đại diện cho từng loại nguồn và kiểm tra kết quả reader.
-2. Xác định giới hạn token của embedding model và ngân sách context của LLM.
-3. Cấu hình `TokenTextSplitter` với kích thước ban đầu cùng các ngưỡng phù hợp phiên bản.
-4. Chạy splitter và lưu thống kê về số chunk, độ dài, ID và metadata.
-5. Đọc mẫu đầu/cuối và các ranh giới để phát hiện đoạn bị cắt sai.
-6. Xác nhận lineage, tenant, phiên bản và vị trí nguồn được giữ đúng.
-7. Lập chỉ mục trong vector store kiểm thử và chạy bộ câu hỏi đánh giá.
-8. So sánh các cấu hình, ghi lại kết quả rồi mới chọn cấu hình dùng cho ingestion chính thức.
+1. Pick representative documents for each source type and inspect reader output.
+2. Identify the embedding model's token limit and the LLM's context budget.
+3. Configure `TokenTextSplitter` with an initial size and version-appropriate thresholds.
+4. Run the splitter and record stats on chunk counts, lengths, IDs, and metadata.
+5. Read start/end samples and boundary regions to spot broken splits.
+6. Confirm lineage, tenant, version, and source location are preserved accurately.
+7. Index into a test vector store and run the evaluation question set.
+8. Compare configurations, record results, and only then select a config for production ingestion.
 
-Mỗi lần thay đổi chunk size, parser, tokenizer hoặc phiên bản Spring AI đều có thể làm thay đổi số lượng và nội dung chunk. Hãy lưu phiên bản cấu hình cùng `ingestion_id` để có thể tái tạo và điều tra kết quả.
+Any change to chunk size, parser, tokenizer, or Spring AI version can alter chunk counts and content. Persist the configuration version alongside `ingestion_id` so results remain reproducible and traceable.
 
-## Kết luận
+## Conclusion
 
-`TokenTextSplitter` giúp chia `Document` thành các chunk theo giới hạn token để chuẩn bị embedding và retrieval. Cấu hình `chunkSize`, các ngưỡng tối thiểu, giới hạn số chunk và cách giữ dấu phân cách cần được hiểu đúng theo API của phiên bản Spring AI. Sau khi chia, hãy kiểm tra nội dung, ranh giới, metadata, ID và vị trí nguồn; tiếp đó đánh giá bằng các câu hỏi thực tế và chỉ số retrieval. Chunk tốt là chunk giữ đủ ngữ cảnh để tìm đúng bằng chứng, có thể truy vết và phù hợp với ngân sách xử lý của toàn pipeline.
+`TokenTextSplitter` splits `Document`s into chunks by token limits in preparation for embedding and retrieval. Settings such as `chunkSize`, minimum thresholds, max chunk caps, and separator retention must be understood according to your Spring AI version's API. After splitting, inspect content, boundaries, metadata, IDs, and source locations, then evaluate with real questions and retrieval metrics. Good chunks preserve enough context to locate exact evidence, remain traceable, and fit the processing budget of the entire pipeline.

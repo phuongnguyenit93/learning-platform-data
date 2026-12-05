@@ -1,20 +1,20 @@
-# Phân biệt tên thuộc tính LDAP với tên thành phần DN
+# Distinguishing LDAP Attribute Names from DN Component Names
 
-Trong chương **Ánh xạ thực thể** của **SPRING_DATA_LDAP**, một lỗi thiết kế thường gặp là xem tên thuộc tính LDAP, thành phần của Distinguished Name (DN) và tên field Java như ba cách viết của cùng một dữ liệu. Chúng có liên hệ, nhưng **đảm nhiệm ba vai trò khác nhau**:
+In the **Entity Mapping** chapter of **SPRING_DATA_LDAP**, a common design mistake is treating an LDAP attribute name, a Distinguished Name (DN) component, and a Java field name as three ways of writing the exact same thing. They are related, yet **they perform three distinct roles**:
 
-- **Tên thuộc tính LDAP** xác định một attribute type trên entry, ví dụ `uid`, `cn`, `mail`.
-- **Thành phần DN** là một Attribute Value Assertion (AVA) nằm trong Relative Distinguished Name (RDN), ví dụ `uid=lan` trong DN `uid=lan,ou=people,dc=example,dc=org`.
-- **Tên field Java** là tên thuộc tính của lớp ứng dụng, ví dụ `loginName` hoặc `emailAddress`; nó có thể khác tên attribute LDAP và được ánh xạ bằng annotation/cấu hình.
+- **An LDAP attribute name** identifies an attribute type on an entry, such as `uid`, `cn`, `mail`.
+- **A DN component** is an Attribute Value Assertion (AVA) inside a Relative Distinguished Name (RDN), such as `uid=lan` in the DN `uid=lan,ou=people,dc=example,dc=org`.
+- **A Java field name** is a property name on an application class, such as `loginName` or `emailAddress`; it can differ from the LDAP attribute name and is mapped via annotations/configuration.
 
-Một DN còn mô tả **vị trí của entry trong cây directory**. Trong ví dụ trên, `uid=lan` là RDN của entry nhân viên, còn `ou=people` và `dc=example,dc=org` là các thành phần thuộc đường dẫn cha. Chúng không tự động trở thành các thuộc tính `ou` và `dc` của chính entry nhân viên.
+A DN also describes **the entry's position in the directory tree**. In the example above, `uid=lan` is the RDN of the employee entry, while `ou=people` and `dc=example,dc=org` are components belonging to parent paths. They do not automatically become `ou` and `dc` attributes on the employee entry itself.
 
-Điều này quan trọng khi dùng Spring LDAP ODM và Spring Data LDAP. `@Entry` mô tả loại entry/base; `@Id` ánh xạ DN; `@Attribute(name = "...")` ánh xạ attribute của entry; và `@DnAttribute` có thể ánh xạ một giá trị lấy từ thành phần DN vào field Java. Nếu nhầm các vai trò này, ứng dụng có thể tạo filter sai, map sai dữ liệu, ghép DN lỗi, hoặc cố sửa RDN bằng LDAP Modify thông thường.
+This matters when using Spring LDAP ODM and Spring Data LDAP. `@Entry` describes the entry type/base; `@Id` maps the DN; `@Attribute(name = "...")` maps an entry attribute; and `@DnAttribute` can map a value extracted from a DN component into a Java field. Confusing these roles can lead the application to build wrong filters, mis-map data, assemble broken DNs, or attempt to alter an RDN with a regular LDAP Modify.
 
-**Mục tiêu:** đọc được cấu trúc DN/RDN/AVA; phân biệt thuộc tính của entry với thành phần tên; hiểu quan hệ giữa attribute type, schema và field Java; dùng đúng `@Id`, `@Attribute` và `@DnAttribute`; tạo Search filter an toàn; và chọn đúng LDAP Modify hay Modify DN khi thay đổi dữ liệu hoặc vị trí entry.
+**Objectives:** read DN/RDN/AVA structure; distinguish entry attributes from name components; understand the relationship between attribute types, schemas, and Java fields; use `@Id`, `@Attribute`, and `@DnAttribute` properly; build safe Search filters; and pick LDAP Modify vs. Modify DN appropriately when changing data or entry location.
 
-## 1. Ba khái niệm cần tách riêng
+## 1. Three Concepts to Separate
 
-Xét entry:
+Consider the entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -28,44 +28,44 @@ sn: Nguyen
 mail: lan@example.org
 ```
 
-Ta có thể đọc entry này theo ba góc nhìn:
+We can view this entry from three perspectives:
 
-| Góc nhìn | Giá trị trong ví dụ | Ý nghĩa |
+| Perspective | Value in Example | Meaning |
 | --- | --- | --- |
-| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Tên đầy đủ xác định entry trong DIT |
-| **RDN của entry** | `uid=lan` | Thành phần tương đối phân biệt entry với các entry cùng cấp |
-| **Attribute của entry** | `uid: lan`, `cn: Lan Nguyen`, `sn: Nguyen`, `mail: ...` | Các attribute/value được lưu trên entry theo schema |
-| **Field Java** | `loginName`, `commonName`, `emailAddress` | Tên field của lớp Java, do lập trình viên chọn |
+| **DN** | `uid=lan,ou=people,dc=example,dc=org` | Full name locating the entry in the DIT |
+| **Entry RDN** | `uid=lan` | Relative component distinguishing the entry from sibling entries |
+| **Entry attributes** | `uid: lan`, `cn: Lan Nguyen`, `sn: Nguyen`, `mail: ...` | Attributes/values stored on the entry per schema |
+| **Java fields** | `loginName`, `commonName`, `emailAddress` | Field names on the Java class, chosen by the developer |
 
-Một điểm tinh tế: trong ví dụ, `uid=lan` xuất hiện **vừa trong DN, vừa dưới dạng attribute/value của entry**. Hai cách xuất hiện có liên hệ vì `uid` là thuộc tính dùng để đặt tên entry, nhưng chúng vẫn là hai cách nhìn:
+A subtle point: in this example, `uid=lan` appears **both in the DN and as an attribute/value of the entry**. These two appearances are related because `uid` is the attribute used to name the entry, yet they remain two distinct views:
 
-- Trong DN, `uid=lan` là một **AVA thuộc RDN**.
-- Trong nội dung entry, `uid: lan` là một **attribute/value**.
+- In the DN, `uid=lan` is an **AVA belonging to the RDN**.
+- In the entry content, `uid: lan` is an **attribute/value**.
 
-Ngược lại, `ou=people` là RDN của **entry OU cha**; nó không có nghĩa entry nhân viên phải chứa `ou: people`. Tương tự, `dc=example` và `dc=org` thuộc các entry cha trong cây.
+Conversely, `ou=people` is the RDN of the **parent OU entry**; it does not mean the employee entry must contain `ou: people`. Likewise, `dc=example` and `dc=org` belong to parent entries in the tree.
 
-### 1.1. Sơ đồ một DN
+### 1.1. Diagram of a DN
 
 ```mermaid
 flowchart LR
     A["uid=lan"] --> B["ou=people"] --> C["dc=example"] --> D["dc=org"]
-    A -. "RDN của entry nhân viên" .-> E["Entry uid=lan"]
+    A -. "RDN of employee entry" .-> E["Entry uid=lan"]
     E --> F["Attributes:\nuid=lan\ncn=Lan Nguyen\nsn=Nguyen\nmail=..."]
-    B -. "RDN của entry OU cha" .-> G["Entry ou=people"]
+    B -. "RDN of parent OU entry" .-> G["Entry ou=people"]
 ```
 
-Chuỗi DN được viết theo thứ tự **từ entry cụ thể ra phía gốc**. Mỗi RDN là một thành phần tên; DN đầy đủ là chuỗi các RDN nối với nhau. Đừng coi DN là một chuỗi phẳng chứa mọi thuộc tính của entry.
+A DN string is written in order **from the specific entry outward to the root**. Each RDN is a name component; the full DN is the sequence of RDNs joined together. Do not treat a DN as a flat string holding all attributes of the entry.
 
-## 2. LDAP attribute là gì?
+## 2. What Is an LDAP Attribute?
 
-Một LDAP entry chứa một tập các **attribute**. Mỗi attribute có:
+An LDAP entry contains a set of **attributes**. Each attribute has:
 
-- **Attribute description:** tên loại thuộc tính và có thể có các options.
-- **Một hoặc nhiều giá trị:** số lượng giá trị phụ thuộc schema và dữ liệu.
-- **Quy tắc so khớp/syntax:** định nghĩa trong schema, ví dụ Directory String, Integer, DN, Generalized Time hoặc dữ liệu binary.
-- **Quyền truy cập:** directory ACL quyết định ai có thể đọc, thêm, sửa hoặc xóa.
+- **Attribute description:** attribute type name and optional options.
+- **One or more values:** the number of values depends on the schema and data.
+- **Matching rules/syntax:** defined in the schema, such as Directory String, Integer, DN, Generalized Time, or binary data.
+- **Access permissions:** directory ACLs decide who can read, add, modify, or delete.
 
-Ví dụ:
+Example:
 
 ```ldif
 uid: lan
@@ -75,34 +75,34 @@ mail: lan@example.org
 telephoneNumber: +842839001234
 ```
 
-Ở đây:
+Here:
 
-| Attribute type | Giá trị | Vai trò |
+| Attribute Type | Value | Role |
 | --- | --- | --- |
-| `uid` | `lan` | Login/định danh nghiệp vụ theo schema của hệ thống |
+| `uid` | `lan` | Login/business identifier per the system schema |
 | `cn` | `Lan Nguyen` | Common name |
 | `sn` | `Nguyen` | Surname |
 | `mail` | `lan@example.org` | Email |
-| `telephoneNumber` | `+842839001234` | Số điện thoại |
+| `telephoneNumber` | `+842839001234` | Phone number |
 
-Attribute type được định nghĩa trong **LDAP schema**, không phải do tên field Java tạo ra. Ví dụ `mail` có thể được schema định nghĩa với syntax, equality matching rule và cardinality riêng. Đổi field Java từ `email` sang `emailAddress` không làm schema LDAP đổi tên attribute.
+Attribute types are defined in the **LDAP schema**, not created by Java field names. For example, `mail` may be defined in the schema with its own syntax, equality matching rule, and cardinality. Renaming a Java field from `email` to `emailAddress` does not rename the attribute in the LDAP schema.
 
-### 2.1. Tên attribute và OID
+### 2.1. Attribute names and OIDs
 
-Schema có thể công bố một attribute type bằng descriptor và OID:
+A schema can publish an attribute type via a descriptor and an OID:
 
 ```text
 NAME: "uid"
 OID: 0.9.2342.19200300.100.1.1
 ```
 
-Tên descriptor `uid` giúp con người đọc; OID định danh attribute type theo schema. Tên khác nhau có thể là alias của cùng loại thuộc tính theo định nghĩa schema, và server có thể xử lý descriptor/OID theo các quy tắc của nó.
+The descriptor name `uid` is human-readable; the OID identifies the attribute type in the schema. Different names may alias the same attribute type per schema definition, and the server handles descriptors/OIDs according to its rules.
 
-Không tự tạo tên thuộc tính tùy ý như `employeeLogin` rồi gửi Search/Modify nếu server chưa có attribute type tương ứng. Server có thể trả `undefinedAttributeType (17)`. Muốn thêm attribute type mới phải quản lý schema theo quy trình của directory, không chỉ thêm một field Java.
+Do not invent arbitrary attribute names like `employeeLogin` and send Search/Modify requests if the server lacks that attribute type. The server may return `undefinedAttributeType (17)`. Adding a new attribute type requires directory schema management, not just adding a Java field.
 
-### 2.2. Attribute description có thể có options
+### 2.2. Attribute descriptions can include options
 
-Trong Search/attribute selection, attribute description có thể bao gồm options:
+In Search/attribute selection, an attribute description may include options:
 
 ```text
 cn
@@ -110,77 +110,77 @@ cn;lang-en
 userCertificate;binary
 ```
 
-`cn`, `cn;lang-en` và `userCertificate;binary` minh họa attribute descriptions/options trong ngữ cảnh LDAP. Options như ngôn ngữ hoặc binary transfer có ý nghĩa ở **attribute description**, không phải một RDN component thông thường trong DN.
+`cn`, `cn;lang-en`, and `userCertificate;binary` illustrate attribute descriptions/options in LDAP. Options such as language or binary transfer apply to **attribute descriptions**, not to ordinary RDN components in a DN.
 
-Theo cú pháp DN (RFC 4514), AVA dùng **attribute type** (descriptor hoặc OID) cùng giá trị; không đưa các attribute options kiểu `;lang-en` vào DN như thể chúng là thành phần RDN. Khi mapping một attribute có options, phải xác minh hỗ trợ của thư viện/server và không tự biến option thành field Java.
+Per DN syntax (RFC 4514), an AVA uses an **attribute type** (descriptor or OID) with a value; do not place attribute options like `;lang-en` into a DN as if they were RDN components. When mapping an attribute with options, verify library/server support and do not turn an option into a Java field by assumption.
 
-## 3. DN, RDN và AVA
+## 3. DN, RDN, and AVA
 
-### 3.1. DN là tên đầy đủ của entry
+### 3.1. DN is the entry's full name
 
-DN (*Distinguished Name*) xác định một entry trong Directory Information Tree (DIT). Ví dụ:
+A DN (*Distinguished Name*) identifies an entry in the Directory Information Tree (DIT). Example:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 ```
 
-Đọc từ trái sang phải:
+Reading left to right:
 
-1. `uid=lan`: RDN của entry nhân viên.
-2. `ou=people`: RDN của entry OU cha.
-3. `dc=example`: RDN của entry domain tiếp theo.
-4. `dc=org`: RDN ở cấp cao hơn trong ví dụ.
+1. `uid=lan`: RDN of the employee entry.
+2. `ou=people`: RDN of the parent OU entry.
+3. `dc=example`: RDN of the next domain entry.
+4. `dc=org`: RDN at the higher level in the example.
 
-DN là tên theo cấu trúc cây; nó không phải primary key bất biến. Nếu entry được rename hoặc move, DN thay đổi.
+A DN is a tree-structured name; it is not an immutable primary key. If the entry is renamed or moved, its DN changes.
 
-### 3.2. RDN là thành phần phân biệt entry với các entry cùng cấp
+### 3.2. RDN distinguishes an entry from its siblings
 
-RDN (*Relative Distinguished Name*) là tên tương đối của entry trong parent context. Trong:
+An RDN (*Relative Distinguished Name*) is the entry's relative name within its parent context. In:
 
 ```text
 uid=lan,ou=people,dc=example,dc=org
 uid=nam,ou=people,dc=example,dc=org
 ```
 
-hai entry cùng parent `ou=people,dc=example,dc=org`, nhưng có RDN khác nhau: `uid=lan` và `uid=nam`.
+the two entries share parent `ou=people,dc=example,dc=org`, yet have different RDNs: `uid=lan` and `uid=nam`.
 
-RDN không bắt buộc chỉ có một AVA. Một **multi-valued RDN** có thể chứa nhiều AVA nối bằng dấu `+`:
+An RDN does not have to contain only a single AVA. A **multi-valued RDN** can hold multiple AVAs joined with `+`:
 
 ```text
 cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 ```
 
-Trong ví dụ này, RDN đầu tiên chứa hai assertion:
+In this example, the first RDN contains two assertions:
 
 - `cn=Lan Nguyen`
 - `uid=lan`
 
-Đây vẫn là **một RDN**, không phải hai cấp entry khác nhau. Đừng tách DN bằng `+` hoặc dấu phẩy bằng string operations đơn giản.
+This is still **one RDN**, not two separate tree levels. Do not split DNs by `+` or commas with simple string operations.
 
-### 3.3. AVA gồm attribute type và assertion value
+### 3.3. AVA consists of an attribute type and an assertion value
 
-AVA (*Attribute Value Assertion*) là một cặp:
+An AVA (*Attribute Value Assertion*) is a pair:
 
 ```text
 attributeType = attributeValue
 ```
 
-Ví dụ `uid=lan` có:
+For example, `uid=lan` has:
 
 - Attribute type: `uid`.
 - Assertion value: `lan`.
 
-Trong DN, `uid` không phải tên field Java; `lan` không phải một entry con. Đây là cặp tên/giá trị dùng để cấu thành RDN.
+In a DN, `uid` is not a Java field name; `lan` is not a child entry. It is a name/value pair forming an RDN.
 
-## 4. Thành phần DN không phải tất cả attribute của entry
+## 4. DN Components Are Not All Attributes of the Entry
 
-Đây là khác biệt quan trọng nhất khi ánh xạ:
+This is the most critical distinction when mapping:
 
 ```text
-DN entry nhân viên:
+Employee entry DN:
     uid=lan,ou=people,dc=example,dc=org
 
-Attributes của entry nhân viên:
+Employee entry attributes:
     objectClass
     uid
     cn
@@ -189,7 +189,7 @@ Attributes của entry nhân viên:
     telephoneNumber
 ```
 
-Entry OU cha có DN và attribute riêng:
+The parent OU entry has its own DN and attributes:
 
 ```ldif
 dn: ou=people,dc=example,dc=org
@@ -199,7 +199,7 @@ ou: people
 description: Employee directory
 ```
 
-Entry domain trong ví dụ có thể là:
+The domain entry in the example could be:
 
 ```ldif
 dn: dc=example,dc=org
@@ -208,35 +208,35 @@ objectClass: domain
 dc: example
 ```
 
-Vì vậy:
+Therefore:
 
-- `ou=people` trong DN nhân viên nói entry nằm dưới OU `people`.
-- Nó **không tự thêm** attribute `ou: people` vào entry nhân viên.
-- `dc=example,dc=org` trong DN nói naming context/đường dẫn cha.
-- Nó **không tự thêm** hai attribute `dc` vào entry nhân viên.
-- Nếu ứng dụng cần tên phòng ban/OU của nhân viên, phải xác định nguồn dữ liệu: đọc RDN/ancestor DN, đọc một attribute nghiệp vụ như `departmentNumber`, hoặc lookup entry cha. Không tự coi chúng tương đương.
+- `ou=people` in the employee's DN says the entry sits under the `people` OU.
+- It **does not automatically add** an `ou: people` attribute to the employee entry.
+- `dc=example,dc=org` in the DN indicates the naming context/parent path.
+- It **does not automatically add** two `dc` attributes to the employee entry.
+- If the application needs the employee's department/OU name, determine the data source: read the RDN/ancestor DN, read a business attribute like `departmentNumber`, or look up the parent entry. Do not assume they are equivalent.
 
-### 4.1. Khi RDN attribute cũng là attribute của entry
+### 4.1. When the RDN attribute is also an entry attribute
 
-Trong entry `uid=lan,...`, thuộc tính `uid` thường có giá trị `lan` tương ứng với RDN. Điều này cho phép Search bằng filter:
+In entry `uid=lan,...`, the `uid` attribute typically has value `lan` matching the RDN. This allows Searching with a filter:
 
 ```text
 (uid=lan)
 ```
 
-Nhưng filter và DN lookup khác nhau:
+However, filters and DN lookups differ:
 
-| Cách truy vấn | Điều kiện |
+| Query Approach | Condition |
 | --- | --- |
-| **Lookup theo DN** | Xác định chính xác tên entry `uid=lan,ou=people,...` |
-| **Search filter `(uid=lan)`** | Tìm entry trong base/scope đã chọn có attribute `uid` khớp giá trị `lan` |
-| **Search filter `(cn=Lan Nguyen)`** | Tìm entry có attribute `cn` khớp tên, không phụ thuộc RDN dùng `uid` hay `cn` |
+| **Lookup by DN** | Targets the exact entry name `uid=lan,ou=people,...` |
+| **Search filter `(uid=lan)`** | Finds entries in the chosen base/scope whose `uid` attribute matches `lan` |
+| **Search filter `(cn=Lan Nguyen)`** | Finds entries whose `cn` attribute matches the name, regardless of whether RDN uses `uid` or `cn` |
 
-Không được kết luận một entry chỉ có thể tìm bằng attribute đang nằm trong RDN. Ngược lại, một attribute như `mail` có thể được tìm dù nó không xuất hiện trong DN.
+Do not conclude an entry can only be searched by the attribute appearing in its RDN. Conversely, an attribute such as `mail` can be searched even though it never appears in the DN.
 
-### 4.2. Attribute cùng tên ở entry cha và entry con
+### 4.2. Same attribute name on parent and child entries
 
-Nhiều entry khác cấp có thể cùng attribute type:
+Entries at different levels can share an attribute type:
 
 ```text
 OU entry:
@@ -248,11 +248,11 @@ Person entry:
     attribute: uid=lan
 ```
 
-Một tên attribute như `ou` có thể xuất hiện trong DN của person như **RDN của parent**, nhưng không vì thế mà `ou` trở thành attribute của person. Khi Search tại `ou=people` với scope `SUBTREE`, kết quả có thể bao gồm entry con; mỗi kết quả vẫn có attributes riêng.
+An attribute name like `ou` can appear in a person's DN as the **parent's RDN**, without making `ou` an attribute of the person. When Searching at `ou=people` with `SUBTREE` scope, results may include child entries; each result still has its own attributes.
 
-## 5. Tên field Java không nhất thiết trùng tên attribute LDAP
+## 5. Java Field Names Do Not Have to Match LDAP Attribute Names
 
-Lớp Java có thể dùng tên theo ngôn ngữ nghiệp vụ:
+A Java class can use domain-language names:
 
 ```java
 public class Employee {
@@ -262,7 +262,7 @@ public class Employee {
 }
 ```
 
-Trong LDAP schema, các attribute tương ứng có thể là `uid`, `cn` và `mail`. Spring LDAP ODM cho phép khai báo mapping tường minh:
+In the LDAP schema, the corresponding attributes might be `uid`, `cn`, and `mail`. Spring LDAP ODM allows explicit mapping declarations:
 
 ```java
 import javax.naming.Name;
@@ -300,47 +300,47 @@ public class PersonEntry {
 }
 ```
 
-Đọc mapping:
+Reading the mapping:
 
-| Thành phần Java | Annotation | Attribute/DN được ánh xạ |
+| Java Member | Annotation | Mapped Attribute/DN |
 | --- | --- | --- |
-| `dn` | `@Id` | DN của entry |
+| `dn` | `@Id` | Entry DN |
 | `loginName` | `@Attribute(name="uid")` | Attribute `uid` |
 | `commonName` | `@Attribute(name="cn")` | Attribute `cn` |
 | `surname` | `@Attribute(name="sn")` | Attribute `sn` |
 | `emailAddress` | `@Attribute(name="mail")` | Attribute `mail` |
 
-Tên Java có thể thay đổi mà không cần đổi schema LDAP, miễn mapping được cập nhật đúng. Ngược lại, đổi `@Attribute(name="mail")` thành `@Attribute(name="emailAddress")` chỉ đúng nếu directory thực sự có attribute type `emailAddress`; tên field Java không tự tạo attribute type mới.
+Java names can change without touching the LDAP schema, provided the mapping is updated properly. Conversely, changing `@Attribute(name="mail")` to `@Attribute(name="emailAddress")` is only valid if the directory actually has an `emailAddress` attribute type; a Java field name does not create a new attribute type.
 
-### 5.1. @Id ánh xạ DN, không phải một attribute tên dn
+### 5.1. `@Id` maps the DN, not an attribute named `dn`
 
-`@Id` trong Spring LDAP ODM dùng để ánh xạ **định danh DN** của entry. DN không phải một attribute thông thường có tên `dn` được lưu trong entry như `mail` hoặc `cn`.
+`@Id` in Spring LDAP ODM maps the entry's **DN identifier**. A DN is not a regular attribute named `dn` stored inside the entry like `mail` or `cn`.
 
-Một entity có:
+An entity with:
 
 ```java
 @Id
 private Name dn;
 ```
 
-không có nghĩa directory cần:
+does not mean the directory needs:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
 dn: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Trong LDIF, dòng `dn: ...` là **dòng chỉ định tên entry**, đứng ngoài tập attributes của entry. Không tạo thêm một attribute `dn` để lưu lại toàn bộ DN.
+In LDIF, the `dn: ...` line is **the entry-naming header**, outside the entry's attributes. Do not create an extra attribute named `dn` to duplicate the full DN.
 
-### 5.2. @DnAttribute ánh xạ giá trị từ RDN
+### 5.2. `@DnAttribute` maps a value from the RDN
 
-Spring LDAP ODM còn có `@DnAttribute` để ánh xạ một giá trị nằm trong DN vào field Java. Nó khác `@Attribute`:
+Spring LDAP ODM also provides `@DnAttribute` to map a value contained in the DN into a Java field. It differs from `@Attribute`:
 
-- `@Attribute(name="uid")` đọc/ghi attribute `uid` của entry theo mapping và operation tương ứng.
-- `@DnAttribute` lấy một AVA trong RDN của DN, theo attribute type và vị trí RDN được cấu hình.
-- `@Id` đại diện DN của entry.
+- `@Attribute(name="uid")` reads/writes the entry's `uid` attribute according to the mapping and operation.
+- `@DnAttribute` extracts an AVA from an RDN in the DN, according to the configured attribute type and RDN position.
+- `@Id` represents the entry's DN.
 
-Ví dụ về ý định mapping:
+Example of mapping intent:
 
 ```text
 DN:
@@ -350,19 +350,19 @@ DN:
     Name dn
 
 @DnAttribute:
-    loginNameFromRdn <- giá trị "lan" của AVA uid trong RDN
+    loginNameFromRdn <- value "lan" of AVA uid in the RDN
 
 @Attribute(name="uid"):
-    loginName <- giá trị attribute uid của entry
+    loginName <- value of the entry's uid attribute
 ```
 
-`@DnAttribute` có tham số xác định attribute type và vị trí RDN theo API ODM. **Quy tắc chỉ số/vị trí cần đối chiếu tài liệu đúng phiên bản Spring LDAP**, đặc biệt khi DN có base context và nhiều RDN. Không tự giả định index là cùng thứ tự với chuỗi DN hiển thị; viết test cho DN thực tế của ứng dụng.
+`@DnAttribute` has parameters specifying the attribute type and RDN position per the ODM API. **Index/position rules should be checked against the exact Spring LDAP version's documentation**, especially when the DN has a context base and multiple RDNs. Do not assume indices follow the display order of the DN string; write tests against your application's actual DNs.
 
-Không ánh xạ cùng một ý nghĩa vào nhiều field rồi để chúng tự cập nhật lẫn nhau. Nếu vừa cần attribute `uid` vừa cần giá trị RDN `uid`, xác định rõ field nào là nguồn dữ liệu ghi và field nào chỉ phục vụ đọc/hiển thị.
+Do not map the same concept into multiple fields and expect them to keep each other in sync automatically. If you need both the `uid` attribute and the `uid` RDN value, clearly establish which field is the authoritative write source and which is read/display-only.
 
-## 6. @Entry.base và ContextSource.base không phải thành phần field
+## 6. `@Entry.base` and `ContextSource.base` Are Not Field Components
 
-Spring LDAP có thể cấu hình base DN chung:
+Spring LDAP can configure a shared base DN:
 
 ```yaml
 spring:
@@ -373,7 +373,7 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-Với entity:
+With entity:
 
 ```java
 @Entry(
@@ -386,7 +386,7 @@ public class PersonEntry {
 }
 ```
 
-Ta có thể hiểu phạm vi base theo cấu hình:
+We can interpret the base scope according to configuration:
 
 ```text
 ContextSource.base = dc=example,dc=org
@@ -394,25 +394,25 @@ ContextSource.base = dc=example,dc=org
 Effective entry base = ou=people,dc=example,dc=org
 ```
 
-`ContextSource.base` và `@Entry.base` mô tả **phạm vi DN tương đối** trong mapping/search, không phải các attributes của mỗi person entry. Cần theo đúng convention relative/full DN của API đang gọi: có API nhận DN tương đối với ContextSource base, có API thao tác với DN đầy đủ. Không nối suffix bằng chuỗi thủ công nếu thư viện đã áp dụng base context, tránh nhân đôi `dc=example,dc=org`.
+`ContextSource.base` and `@Entry.base` describe **relative DN scope** in mapping/searching, not attributes of each person entry. Follow the exact relative/full DN convention of the API being called: some APIs expect DNs relative to `ContextSource.base`, while others operate on full DNs. Do not append suffixes manually with strings when the library already applies the context base, avoiding duplicating `dc=example,dc=org`.
 
-### 6.1. DN tương đối và DN đầy đủ
+### 6.1. Relative DN and full DN
 
-Hai biểu diễn sau có thể cùng chỉ entry trong hai ngữ cảnh API khác nhau:
+The following two representations can refer to the same entry in two different API contexts:
 
 ```text
-DN đầy đủ:
+Full DN:
     uid=lan,ou=people,dc=example,dc=org
 
-DN tương đối với ContextSource base dc=example,dc=org:
+DN relative to ContextSource base dc=example,dc=org:
     uid=lan,ou=people
 ```
 
-Không tự cắt suffix bằng `substring` hoặc `replace`. Hãy sử dụng `Name`/`LdapName` và quy tắc base của ContextSource/operation cụ thể. Test phải xác minh DN hiệu lực được gửi tới server.
+Do not strip suffixes manually with `substring` or `replace`. Use `Name`/`LdapName` and the base rules of the specific `ContextSource`/operation. Tests must verify the effective DN sent to the server.
 
-## 7. Phân biệt attribute name trong filter với AVA trong DN
+## 7. Distinguishing Attribute Names in Filters from AVAs in DNs
 
-Filter LDAP và DN có cú pháp riêng:
+LDAP filters and DNs have separate syntaxes:
 
 ```text
 DN:
@@ -422,21 +422,21 @@ Search filter:
     (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Trong DN, `uid=lan` là AVA trong RDN. Trong filter, `(uid=lan)` là assertion kiểm tra attribute `uid` của từng entry. Chúng có thể sử dụng cùng attribute type/value nhưng không thể thay thế cho nhau.
+In the DN, `uid=lan` is an AVA within an RDN. In the filter, `(uid=lan)` is an assertion checking each entry's `uid` attribute. They may use the same attribute type/value, yet cannot substitute for one another.
 
-| Nhu cầu | Dữ liệu/API |
+| Need | Data/API |
 | --- | --- |
-| Lấy chính xác entry theo tên | DN + Lookup/Base OBJECT search |
-| Tìm entry theo UID | Filter `(uid=...)` với base/scope |
-| Tìm entry theo email | Filter `(mail=...)` |
-| Xác định entry thuộc OU nào | DN/parent context hoặc thuộc tính nghiệp vụ riêng |
-| Đổi email | LDAP Modify `mail` |
-| Đổi UID nếu UID nằm trong RDN | LDAP Modify DN, xử lý naming attribute |
-| Di chuyển entry sang OU khác | LDAP Modify DN với new superior |
+| Fetch exact entry by name | DN + Lookup/Base OBJECT search |
+| Find entry by UID | Filter `(uid=...)` with base/scope |
+| Find entry by email | Filter `(mail=...)` |
+| Determine which OU an entry belongs to | DN/parent context or a dedicated business attribute |
+| Change email | LDAP Modify `mail` |
+| Change UID when UID is in the RDN | LDAP Modify DN, handling naming attribute |
+| Move entry to another OU | LDAP Modify DN with new superior |
 
-### 7.1. Search filter không phải phép parse DN
+### 7.1. A Search filter is not DN parsing
 
-Ví dụ Search:
+Search example:
 
 ```java
 LdapQuery query = LdapQueryBuilder.query()
@@ -446,45 +446,45 @@ LdapQuery query = LdapQueryBuilder.query()
     .and("uid").is(uid);
 ```
 
-Filter ở đây tìm attribute `uid` trong các entry thuộc phạm vi Search. Giá trị `uid` đi qua builder để được xử lý như assertion value; không nối raw input vào filter.
+Here the filter searches the `uid` attribute on entries within the Search scope. The `uid` value passes through the builder to be treated as an assertion value; do not concatenate raw input into the filter.
 
-Nếu muốn tìm đúng entry theo DN, dùng API Lookup/OBJECT scope phù hợp với DN đã xác minh. Không tạo filter bằng cách nhét cả DN vào `(uid=...)`.
+If you want to retrieve a known entry by DN, use Lookup/OBJECT-scope APIs with a verified DN. Do not build a filter by stuffing an entire DN into `(uid=...)`.
 
-### 7.2. Filter escaping khác DN escaping
+### 7.2. Filter escaping differs from DN escaping
 
-| Ngữ cảnh | Chuẩn | Ví dụ ký tự cần chú ý |
+| Context | Standard | Examples of Characters Requiring Attention |
 | --- | --- | --- |
 | LDAP Search filter assertion value | RFC 4515 | `*`, `(`, `)`, `\`, NUL |
-| DN/RDN string representation | RFC 4514 | `,`, `+`, `"`, `\`, `<`, `>`, `;`, `=` và khoảng trắng ở vị trí đặc biệt |
+| DN/RDN string representation | RFC 4514 | `,`, `+`, `"`, `\`, `<`, `>`, `;`, `=`, and leading/trailing spaces |
 
-Ví dụ DN:
+DN example:
 
 ```text
 cn=Smith\, John,ou=people,dc=example,dc=org
 ```
 
-Dấu phẩy trong `Smith\, John` là dữ liệu của RDN value, không phải dấu phẩy phân tách RDN. Nếu dùng `split(",")`, code sẽ tách sai DN.
+The comma in `Smith\, John` is data inside the RDN value, not an RDN separator comma. Using `split(",")` will split the DN incorrectly.
 
-Ví dụ filter literal:
+Filter literal example:
 
 ```text
 (cn=Smith\2c John)
 ```
 
-Dấu phẩy trong filter value được escape theo RFC 4515. Không dùng cùng một hàm escape cho cả hai chuỗi.
+The comma in the filter value is escaped per RFC 4515. Do not use the same escape function for both strings.
 
-## 8. Parse DN bằng Name/LdapName, không xử lý bằng string split
+## 8. Parse DNs with `Name`/`LdapName`, Not String Split
 
-DN có thể chứa:
+A DN can contain:
 
-- Dấu phẩy được escape trong value.
-- Dấu cộng trong multi-valued RDN.
-- Backslash và chuỗi hex escape.
-- Khoảng trắng đặc biệt ở đầu/cuối.
-- Attribute type được viết bằng descriptor hoặc OID.
-- Nhiều RDN có cùng attribute type ở các cấp khác nhau.
+- Escaped commas inside values.
+- Plus signs in multi-valued RDNs.
+- Backslashes and hex escape sequences.
+- Special leading/trailing whitespace.
+- Attribute types written as descriptors or OIDs.
+- Multiple RDNs sharing the same attribute type at different levels.
 
-Ví dụ:
+Examples:
 
 ```text
 cn=Smith\, John,ou=people,dc=example,dc=org
@@ -492,16 +492,16 @@ cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 uid=lan,ou=engineering,ou=people,dc=example,dc=org
 ```
 
-Không được:
+Never do:
 
 ```java
 String[] parts = dn.split(",");
 String uid = parts[0].split("=")[1];
 ```
 
-Code này hỏng khi value chứa dấu phẩy escaped, khi RDN có nhiều AVA, khi value có dấu bằng hoặc khi DN dùng OID.
+This code breaks when a value contains an escaped comma, when an RDN has multiple AVAs, when a value contains an equals sign, or when the DN uses an OID.
 
-### 8.1. Dùng javax.naming.ldap.LdapName
+### 8.1. Using `javax.naming.ldap.LdapName`
 
 ```java
 import javax.naming.InvalidNameException;
@@ -517,70 +517,70 @@ public final class DnReader {
 }
 ```
 
-`LdapName` parse cú pháp DN thành các RDN; `Rdn` cung cấp API để xem type/value của một RDN. Cách đánh chỉ số trong danh sách RDN của JNDI có quy ước riêng; đọc API docs và viết test thay vì tự giả định index 0 là phần bên trái nhất của chuỗi.
+`LdapName` parses DN syntax into RDNs; `Rdn` provides APIs to inspect an RDN's type/value. JNDI's RDN list indexing follows its own convention; read the API docs and write tests instead of assuming index 0 is the leftmost element in the string.
 
-### 8.2. Đọc RDN có nhiều AVA
+### 8.2. Reading RDNs with multiple AVAs
 
-Một RDN có thể chứa nhiều thành phần. Không giả định một RDN luôn có đúng một type/value. Khi cần phân tích multi-valued RDN, dùng API `Rdn`/`Attributes` phù hợp để xem toàn bộ AVA, hoặc dùng thư viện DN có hỗ trợ rõ ràng.
+An RDN can contain multiple components. Do not assume an RDN always has a single type/value. When analyzing multi-valued RDNs, use appropriate `Rdn`/`Attributes` APIs to inspect all AVAs, or a DN library with explicit support.
 
-Ví dụ:
+Example:
 
 ```text
 cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 ```
 
-RDN đầu tiên có cả `cn` và `uid`. Nếu code chỉ lấy “phần trước dấu bằng đầu tiên” thì nó sẽ bỏ mất AVA còn lại.
+The first RDN has both `cn` and `uid`. If code only grabs "everything before the first equals sign", it drops the other AVA.
 
-### 8.3. So sánh DN không nên dùng raw String.equals
+### 8.3. Do not compare DNs with raw `String.equals`
 
-Hai chuỗi DN có thể khác cách viết/escape nhưng biểu diễn cùng tên theo quy tắc DN. Ngoài ra, matching còn liên quan attribute type, schema và quy tắc matching của giá trị. Vì vậy:
+Two DN strings may differ in formatting/escaping while representing the same name under DN rules. Furthermore, matching involves attribute types, schemas, and value matching rules. Therefore:
 
-- Không dùng raw string equality như cách duy nhất để xác định hai DN có giống nhau.
-- Parse DN thành `Name`/`LdapName` và dùng API phù hợp khi so sánh cú pháp.
-- Khi cần xác nhận danh tính entry, cân nhắc ID ổn định do directory cấp nếu server hỗ trợ.
-- Với yêu cầu matching liên quan schema/replication/vendor, kiểm chứng trên directory đích; parser Java không thay thế toàn bộ semantics matching của server.
+- Never use raw string equality as the sole check to determine whether two DNs are equal.
+- Parse DNs into `Name`/`LdapName` and use appropriate APIs for syntactic comparison.
+- When confirming entry identity, consider a stable directory-issued ID if supported by the server.
+- For matching requirements involving schemas/replication/vendors, verify against the target directory; a Java parser does not replace full server-side matching semantics.
 
-## 9. RDN attribute và cập nhật entry
+## 9. RDN Attributes and Updating Entries
 
-Một quy tắc quan trọng: **nếu thay đổi giá trị đang được dùng trong RDN, bạn đang thay đổi tên entry**. Không thể luôn chỉ gửi LDAP Modify để thay attribute.
+An important rule: **if you change a value used inside the RDN, you are renaming the entry**. You cannot always just send an LDAP Modify to change the attribute.
 
-Ví dụ:
+Example:
 
 ```text
-DN cũ:
+Old DN:
     uid=lan,ou=people,dc=example,dc=org
 
-DN mới:
+New DN:
     uid=lan.nguyen,ou=people,dc=example,dc=org
 ```
 
-Nếu `uid` là attribute dùng làm RDN, thay `uid: lan` thành `uid: lan.nguyen` bằng Modify thông thường có thể bị server từ chối với **`notAllowedOnRDN (67)`**. Cần sử dụng **LDAP Modify DN operation** để thay RDN, sau đó kiểm tra naming attribute và các tham chiếu liên quan.
+If `uid` is the attribute used as the RDN, changing `uid: lan` to `uid: lan.nguyen` via a regular Modify may be rejected by the server with **`notAllowedOnRDN (67)`**. You must use an **LDAP Modify DN operation** to change the RDN, then verify the naming attribute and related references.
 
 ### 9.1. LDAP Modify DN
 
-Modify DN có thể:
+Modify DN can:
 
-- Thay RDN của entry.
-- Di chuyển entry sang parent khác bằng new superior khi server cho phép.
-- Kiểm soát việc xóa giá trị RDN cũ qua cờ `deleteOldRDN` theo protocol.
+- Change an entry's RDN.
+- Move an entry to another parent using new superior when permitted by the server.
+- Control removal of the old RDN value via the `deleteOldRDN` protocol flag.
 
-Khi `deleteOldRDN=true`, server xử lý giá trị naming attribute cũ theo semantics Modify DN; khi false, giá trị cũ có thể được giữ lại như một giá trị attribute nếu phù hợp schema. Hành vi cụ thể còn chịu schema và implementation.
+When `deleteOldRDN=true`, the server processes the old naming attribute value per Modify DN semantics; when false, the old value may be retained as an attribute value if valid under the schema. Exact behavior also depends on schema and server implementation.
 
-Ví dụ chuyển nhân viên sang OU contractors:
+Example moving an employee to the contractors OU:
 
 ```text
-DN cũ:
+Old DN:
     uid=lan,ou=people,dc=example,dc=org
 
-DN mới:
+New DN:
     uid=lan,ou=contractors,dc=example,dc=org
 ```
 
-Đây là **move entry**. OU đích phải tồn tại, server phải cho phép operation, ACL ở DN cũ/parent mới phải phù hợp và ứng dụng cần cập nhật các tham chiếu theo mô hình directory.
+This is an **entry move**. The target OU must exist, the server must allow the operation, ACLs on the old DN/new parent must allow it, and the application must update references per the directory model.
 
 ### 9.2. Spring LDAP rename
 
-Spring LDAP cung cấp API rename qua `LdapTemplate`:
+Spring LDAP provides a rename API via `LdapTemplate`:
 
 ```java
 import javax.naming.Name;
@@ -599,11 +599,11 @@ public final class PersonDnChanger {
 }
 ```
 
-Ví dụ là một adapter đơn giản; phải truyền đúng dạng DN theo ContextSource/base và API version đang dùng. Không dùng method này để thay email hoặc field không thuộc RDN.
+This example is a simple adapter; pass DNs in the right format according to `ContextSource`/base and the API version in use. Do not use this method to change an email or non-RDN field.
 
-### 9.3. Tham chiếu nhóm có thể bị ảnh hưởng
+### 9.3. Group references may be affected
 
-Nếu group dùng DN-based membership:
+If a group uses DN-based membership:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -613,11 +613,11 @@ cn: engineering
 member: uid=lan,ou=people,dc=example,dc=org
 ```
 
-Sau khi đổi DN của Lan, giá trị `member` trong group có thể cần được directory/plugin duy trì hoặc quy trình ứng dụng đối soát. Không mặc định mọi LDAP server tự sửa mọi reference. Với POSIX `memberUid`, giá trị là username nên đổi `uid` có thể cần cập nhật các nhóm theo một luồng khác.
+After changing Lan's DN, the `member` value in the group may need to be maintained by a directory/plugin or reconciled by an application workflow. Never assume every LDAP server automatically updates all references. For POSIX `memberUid`, values are usernames, so changing `uid` may require updating groups through a separate flow.
 
-## 10. Spring Data LDAP: @Id, @Attribute và @DnAttribute trong cùng mô hình
+## 10. Spring Data LDAP: `@Id`, `@Attribute`, and `@DnAttribute` in the Same Model
 
-Một entity minh họa:
+An illustrative entity:
 
 ```java
 import javax.naming.Name;
@@ -646,8 +646,8 @@ public class PersonEntry {
     @Attribute(name = "mail")
     private String emailAddress;
 
-    // Nếu cần map một RDN component riêng, có thể dùng @DnAttribute
-    // với attribute type và vị trí được cấu hình theo ODM/version.
+    // If a separate RDN component needs mapping, @DnAttribute can be used
+    // with the attribute type and position configured per ODM/version.
 
     public PersonEntry() {}
 }
@@ -657,25 +657,25 @@ interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Trong ví dụ này, `loginName` được map tới LDAP attribute `uid` vì `@Attribute(name="uid")` chỉ rõ. Derived query `findByLoginName` dùng tên property Java theo quy tắc repository/ODM, không có nghĩa LDAP schema phải có attribute tên `loginName`. Cần kiểm tra property resolution theo phiên bản Spring Data LDAP.
+In this example, `loginName` maps to LDAP attribute `uid` because `@Attribute(name="uid")` explicitly declares it. The derived query `findByLoginName` uses the Java property name per repository/ODM rules, which does not mean the LDAP schema must have an attribute named `loginName`. Verify property resolution for your Spring Data LDAP version.
 
-### 10.1. @DnAttribute có nên map cùng một giá trị với @Attribute?
+### 10.1. Should `@DnAttribute` map the same value as `@Attribute`?
 
-Nếu DN có `uid=lan` và entry có `uid: lan`, cả DN và attribute có thể chứa cùng một thông tin. Nhưng hai nguồn có mục đích khác:
+If a DN has `uid=lan` and the entry has `uid: lan`, both the DN and the attribute can hold the same information. Yet the two sources serve different purposes:
 
-| Field | Nguồn | Ý nghĩa |
+| Field | Source | Meaning |
 | --- | --- | --- |
-| `dn` với `@Id` | Toàn bộ DN | Định danh entry |
-| `loginName` với `@Attribute(name="uid")` | Attribute `uid` của entry | Dữ liệu LDAP có thể được truy vấn/sửa theo schema và ACL |
-| Field map bằng `@DnAttribute` | AVA `uid=lan` trong RDN | Giá trị được suy ra từ tên entry |
+| `dn` with `@Id` | Entire DN | Entry identifier |
+| `loginName` with `@Attribute(name="uid")` | Entry's `uid` attribute | LDAP data queryable/modifiable per schema and ACLs |
+| Field mapped with `@DnAttribute` | AVA `uid=lan` in the RDN | Value derived from the entry name |
 
-Nếu ứng dụng chỉ cần đọc login name, một mapping có thể đủ. Nếu cần cả attribute và RDN value, xác định rõ nguồn nào là chuẩn, kiểm tra chúng nhất quán và tránh hai field cùng ghi đè nhau.
+If the application only needs to read the login name, one mapping may suffice. If both the attribute and the RDN value are needed, clearly define which source is authoritative, verify consistency between them, and avoid two fields overwriting each other.
 
-**Không suy ra** rằng cập nhật field có `@DnAttribute` sẽ tự thực hiện Modify DN trong mọi luồng `repository.save`. Muốn đổi DN, dùng API Modify DN có chủ đích và integration test hành vi ODM.
+**Do not infer** that updating a field with `@DnAttribute` will automatically perform a Modify DN in every `repository.save` flow. To change a DN, use Modify DN APIs intentionally and integration-test ODM behavior.
 
-## 11. objectClass không phải DN component
+## 11. `objectClass` Is Not a DN Component
 
-Một nhầm lẫn khác là xem `objectClass` như thành phần đặt tên:
+Another misconception is treating `objectClass` as a naming component:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -688,27 +688,27 @@ cn: Lan Nguyen
 sn: Nguyen
 ```
 
-Ở đây:
+Here:
 
-- `objectClass` là attribute đa trị mô tả loại entry theo schema.
-- `uid`, `cn`, `sn` là attributes chứa dữ liệu.
-- DN/RDN xác định tên/vị trí của entry.
-- `@Entry(objectClasses=...)` khai báo loại entry cho ODM; không thay đổi DN.
+- `objectClass` is a multi-valued attribute describing the entry's type per schema.
+- `uid`, `cn`, `sn` are attributes holding data.
+- DN/RDN defines the entry's name/position.
+- `@Entry(objectClasses=...)` declares the entry type for ODM; it does not change the DN.
 
-Một entry có thể có `objectClass=inetOrgPerson` nhưng RDN dùng `cn` thay vì `uid`:
+An entry can have `objectClass=inetOrgPerson` while using `cn` instead of `uid` for its RDN:
 
 ```text
 cn=Lan Nguyen,ou=people,dc=example,dc=org
 ```
 
-Vì thế, không suy ra RDN luôn là `uid` chỉ vì entity có field `uid`. Cũng không suy ra `objectClass` xuất hiện trong DN.
+Therefore, do not assume the RDN is always `uid` just because the entity has a `uid` field. Also do not assume `objectClass` appears in the DN.
 
-## 12. Attribute name, DN component và Java property trong query
+## 12. Attribute Name, DN Component, and Java Property in Queries
 
-Hãy xem một use case tìm nhân viên:
+Consider an employee lookup use case:
 
 ```text
-HTTP field:        loginName
+HTTP field:       loginName
 Java property:    loginName
 LDAP attribute:   uid
 DN AVA:           uid=lan
@@ -717,20 +717,20 @@ Search base:      ou=people
 Search filter:    (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-Các tên/giá trị trên có quan hệ nhưng không thể thay thế tùy tiện:
+These names/values are related, yet cannot be swapped arbitrarily:
 
-1. HTTP contract dùng `loginName` vì đó là tên nghiệp vụ của API.
-2. Java entity dùng `loginName` để code dễ hiểu.
-3. `@Attribute(name="uid")` nối Java property với LDAP attribute.
-4. DN có AVA `uid=lan` vì server dùng `uid` để đặt tên entry.
-5. Search base `ou=people` giới hạn phạm vi cây.
-6. Filter `(uid=lan)` kiểm tra attribute trên entry, không parse DN.
+1. The HTTP contract uses `loginName` because that is the API's business name.
+2. The Java entity uses `loginName` for code readability.
+3. `@Attribute(name="uid")` connects the Java property to the LDAP attribute.
+4. The DN contains AVA `uid=lan` because the server uses `uid` to name entries.
+5. Search base `ou=people` bounds the tree scope.
+6. Filter `(uid=lan)` checks the attribute on the entry; it does not parse the DN.
 
-Nếu thay field Java thành `accountName`, mapping vẫn có thể là `uid`. Nếu directory đổi naming convention sang `cn=Lan Nguyen`, attribute `uid` vẫn có thể tồn tại và filter `(uid=lan)` vẫn có thể tìm được entry.
+If the Java field is renamed to `accountName`, the mapping can still target `uid`. If the directory switches its naming convention to `cn=Lan Nguyen`, the `uid` attribute can still exist and filter `(uid=lan)` can still find the entry.
 
-### 12.1. Derived query và tên property
+### 12.1. Derived queries and property names
 
-Ví dụ:
+Example:
 
 ```java
 interface PersonRepository extends LdapRepository<PersonEntry> {
@@ -739,23 +739,23 @@ interface PersonRepository extends LdapRepository<PersonEntry> {
 }
 ```
 
-Repository method sử dụng **tên property Java** theo mapping, còn ODM xác định LDAP attribute được liên kết. Không viết:
+Repository methods use **Java property names** per the mapping, while ODM resolves the linked LDAP attributes. Do not write:
 
 ```java
 findByUid(...)
 ```
 
-chỉ vì LDAP attribute tên `uid` nếu entity property thực tế tên `loginName`, trừ khi mapping/repository method của phiên bản dự án hỗ trợ rõ cách đó. Kiểm tra derived query bằng integration test.
+just because the LDAP attribute is named `uid` when the entity property is actually named `loginName`, unless your project version's mapping/repository methods explicitly support it. Verify derived queries with integration tests.
 
-## 13. Base DN, search scope và DN component không phải cùng một điều
+## 13. Base DN, Search Scope, and DN Components Are Not the Same Thing
 
-Search LDAP có ba thành phần chính:
+An LDAP Search has three main parts:
 
-- **Base DN:** điểm bắt đầu tìm kiếm.
-- **Scope:** tìm đúng entry (OBJECT), con trực tiếp (ONELEVEL) hay toàn subtree (SUBTREE).
-- **Filter:** điều kiện entry phải thỏa.
+- **Base DN:** starting point for the search.
+- **Scope:** match only the base entry (`OBJECT`), immediate children (`ONELEVEL`), or the entire subtree (`SUBTREE`).
+- **Filter:** condition an entry must satisfy.
 
-Ví dụ:
+Example:
 
 ```text
 Base:   ou=people,dc=example,dc=org
@@ -763,46 +763,46 @@ Scope:  SUBTREE
 Filter: (&(objectClass=inetOrgPerson)(uid=lan))
 ```
 
-`ou=people` trong base là DN của entry OU, không phải filter attribute `ou=people` trên mọi nhân viên. Filter `(ou=people)` sẽ kiểm tra attribute `ou` của entry đang xét, và có thể không trả person entry như mong đợi.
+`ou=people` in the base is the DN of the OU entry, not an attribute filter `ou=people` applied to every employee. A filter `(ou=people)` checks each candidate entry's `ou` attribute, and may not return person entries as expected.
 
-### 13.1. Search OU cha khác Search person theo OU attribute
+### 13.1. Searching a parent OU vs. searching persons by an OU attribute
 
-Ví dụ:
+Example:
 
 ```text
 Search base = ou=people,dc=example,dc=org
 Filter = (objectClass=inetOrgPerson)
 ```
 
-nghĩa là tìm các entry kiểu person dưới OU people theo scope. Còn:
+means searching for `inetOrgPerson` entries under the `people` OU within scope. Whereas:
 
 ```text
 Search base = dc=example,dc=org
 Filter = (ou=people)
 ```
 
-nghĩa là tìm entry có attribute `ou` mang giá trị `people` dưới base domain. Nó có thể trả entry OU `ou=people` chứ không tự trả mọi người bên trong OU đó.
+means searching for entries with attribute `ou` equal to `people` under the domain base. That may return the `ou=people` OU entry itself rather than all people inside that OU.
 
-### 13.2. Tránh lặp ContextSource base
+### 13.2. Avoid duplicating the `ContextSource` base
 
-Nếu:
+If:
 
 ```text
 ContextSource.base = dc=example,dc=org
-Search base tương đối = ou=people
+Relative search base = ou=people
 ```
 
-thì effective base thường là `ou=people,dc=example,dc=org` theo cấu hình Spring LDAP. Nếu truyền lại full DN vào API vốn mong DN tương đối, có thể tạo DN sai hoặc nhân đôi suffix. Ngược lại, API JNDI không dùng ContextSource base như Spring wrapper có thể cần DN đầy đủ. Đọc hợp đồng method đang gọi và test bằng request thực tế.
+then the effective base is usually `ou=people,dc=example,dc=org` per Spring LDAP configuration. Passing a full DN to an API expecting a relative DN can produce a wrong DN or duplicate the suffix. Conversely, JNDI APIs not using a Spring-wrapped `ContextSource` base may require a full DN. Read the contract of the method being called and test with real requests.
 
-## 14. Các trường hợp DN đặc biệt và lỗi parse
+## 14. Special DN Cases and Parsing Errors
 
-### 14.1. Giá trị có dấu phẩy
+### 14.1. Values containing commas
 
 ```text
 cn=Smith\, John,ou=people,dc=example,dc=org
 ```
 
-`Smith\, John` là một giá trị CN có dấu phẩy; dấu phẩy escaped không phân tách RDN.
+`Smith\, John` is a single CN value containing a comma; the escaped comma does not split the RDN.
 
 ### 14.2. Multi-valued RDN
 
@@ -810,35 +810,35 @@ cn=Smith\, John,ou=people,dc=example,dc=org
 cn=Lan Nguyen+uid=lan,ou=people,dc=example,dc=org
 ```
 
-Dấu `+` nối nhiều AVA trong cùng RDN. Không coi `cn` và `uid` là hai cấp entry.
+The `+` joins multiple AVAs within the same RDN. Do not treat `cn` and `uid` as two tree levels.
 
-### 14.3. Attribute type dạng OID
+### 14.3. OID attribute types
 
 ```text
 0.9.2342.19200300.100.1.1=lan,ou=people,dc=example,dc=org
 ```
 
-DN có thể dùng OID thay descriptor theo schema. Code không nên chỉ chấp nhận một chuỗi tên attribute cụ thể nếu directory có thể biểu diễn bằng OID.
+A DN can use an OID instead of a descriptor per schema. Code should not assume only a single hardcoded attribute name string if the directory may represent it by OID.
 
-### 14.4. RDN cùng attribute type ở nhiều cấp
+### 14.4. RDNs with the same attribute type at multiple levels
 
 ```text
 ou=people,ou=departments,dc=example,dc=org
 ```
 
-DN có hai AVA `ou` ở hai RDN khác nhau. Không thể lấy “giá trị ou đầu tiên” mà không xác định cấp RDN muốn đọc.
+The DN has two `ou` AVAs in two different RDNs. You cannot just grab "the first `ou` value" without specifying which RDN level you want to read.
 
-### 14.5. Khoảng trắng và escape
+### 14.5. Whitespace and escaping
 
-DN có quy tắc biểu diễn khoảng trắng ở đầu/cuối và ký tự đặc biệt. Không trim toàn bộ DN trước khi parse, không tự decode `\xx` bằng regex và không chuyển escape thành ký tự trước khi parser nhận chuỗi. Dùng parser DN phù hợp RFC 4514.
+DNs have rules for leading/trailing whitespace and special characters. Do not trim an entire DN before parsing, do not decode `\xx` manually with regex, and do not unescape sequences before the parser sees the string. Use an RFC 4514-compliant DN parser.
 
-## 15. Kiểm thử entity mapping
+## 15. Testing Entity Mappings
 
-Unit test có thể xác minh mapping annotation/logic DTO; nhưng **integration test với LDAP server** mới chứng minh schema, DN, RDN và attribute được hiểu đúng theo server.
+Unit tests can verify annotation mappings and DTO logic, but **integration tests against an LDAP server** are what prove schemas, DNs, RDNs, and attributes are interpreted consistently with the server.
 
-### 15.1. Bộ dữ liệu kiểm thử
+### 15.1. Test dataset
 
-Seed một cây tối thiểu:
+Seed a minimal tree:
 
 ```ldif
 dn: dc=example,dc=org
@@ -872,37 +872,37 @@ uid: smithj
 mail: smithj@example.org
 ```
 
-LDIF này minh họa person có RDN dùng `uid` và person có RDN dùng `cn`; cả hai vẫn có attribute `uid`/`cn` theo dữ liệu seed. Đảm bảo schema server cho phép các objectClass/attribute và naming attribute tương ứng.
+This LDIF illustrates a person with a `uid` RDN and a person with a `cn` RDN; both still carry `uid`/`cn` attributes in the seed data. Ensure the server schema permits the corresponding objectClasses, attributes, and naming attributes.
 
-### 15.2. Ma trận test
+### 15.2. Test matrix
 
-| Ca thử | Thao tác | Kỳ vọng |
+| Test Case | Operation | Expectation |
 | --- | --- | --- |
-| Attribute mapping | Đọc `uid`, `cn`, `mail` vào các field Java khác tên | Mapping đúng theo `@Attribute(name=...)` |
-| DN mapping | Đọc `@Id Name dn` | Nhận DN đúng theo base/context |
-| RDN mapping | Đọc giá trị `uid` từ DN qua cơ chế `@DnAttribute` nếu dùng | Giá trị đúng RDN được chỉ định |
-| Parent OU | Đọc person nằm dưới `ou=people` | Không tự map `ou=people` thành attribute của person |
-| Parent domain | Đọc DN có `dc=example,dc=org` | Không tạo field `dc` giả trên person |
-| RDN dùng cn | Entry có DN `cn=Smith\, John,...` | Không giả định mọi person có RDN `uid` |
-| Multi-valued RDN | Entry `cn=Lan+uid=lan` | Parser/mapping xử lý cả AVA |
-| Escaped comma | CN chứa `Smith\, John` | Parse đúng một RDN value |
-| OID descriptor | DN dùng OID attribute type | Parser/schema xử lý theo server |
-| Duplicate OU name | Nhiều OU có tên tương tự ở nhánh khác | Base DN phân biệt đúng entry |
-| Search vs lookup | Filter `(uid=lan)` và lookup DN | Hiểu hai kết quả theo hai contract |
-| Base context | ContextSource base + @Entry base | Không nhân đôi suffix |
-| Derived query | `findByLoginName("lan")` | Dùng property mapping đúng |
-| Modify non-RDN attr | Thay `mail` | DN giữ nguyên |
-| Modify RDN attr | Thay `uid` đang nằm trong RDN | Không Modify thường; dùng Modify DN |
-| Rename | Đổi `uid=lan` thành `uid=lan.nguyen` | DN mới đúng, naming attribute phù hợp |
-| Move | Chuyển person sang OU khác | Parent DN mới tồn tại, quyền phù hợp |
-| DN references | Rename user có group `member` tham chiếu DN | Đối soát tham chiếu theo server behavior |
-| Filter escaping | UID chứa ký tự đặc biệt | Filter builder escape theo RFC 4515 |
-| DN escaping | CN có dấu phẩy/backslash | Name API parse/build đúng RFC 4514 |
-| Case/alias | Descriptor/OID/case theo schema | Không so sánh raw string một cách mù quáng |
+| Attribute mapping | Read `uid`, `cn`, `mail` into differently named Java fields | Mapped accurately per `@Attribute(name=...)` |
+| DN mapping | Read `@Id Name dn` | Receives right DN per base/context |
+| RDN mapping | Read `uid` value from DN via `@DnAttribute` if used | Value of the designated RDN |
+| Parent OU | Read person residing under `ou=people` | Does not map `ou=people` as an attribute on the person |
+| Parent domain | Read DN with `dc=example,dc=org` | Does not create fake `dc` fields on the person |
+| RDN using `cn` | Entry with DN `cn=Smith\, John,...` | Does not assume every person has a `uid` RDN |
+| Multi-valued RDN | Entry `cn=Lan+uid=lan` | Parser/mapping handles both AVAs |
+| Escaped comma | CN containing `Smith\, John` | Parsed as a single RDN value |
+| OID descriptor | DN using OID attribute type | Parser/schema handles per server |
+| Duplicate OU name | Multiple OUs with similar names in different branches | Base DN distinguishes entries accurately |
+| Search vs. lookup | Filter `(uid=lan)` and DN lookup | Understand both results per their contracts |
+| Base context | ContextSource base + @Entry base | Does not duplicate suffix |
+| Derived query | `findByLoginName("lan")` | Uses proper property mapping |
+| Modify non-RDN attr | Change `mail` | DN remains unchanged |
+| Modify RDN attr | Change `uid` currently used in RDN | Not regular Modify; use Modify DN |
+| Rename | Change `uid=lan` to `uid=lan.nguyen` | Right new DN, consistent naming attribute |
+| Move | Move person to another OU | New parent DN exists, permissions suffice |
+| DN references | Rename user referenced by group `member` DN | Reconcile references per server behavior |
+| Filter escaping | UID containing special characters | Filter builder escapes per RFC 4515 |
+| DN escaping | CN with commas/backslashes | Name API parses/builds per RFC 4514 |
+| Case/alias | Descriptor/OID/case per schema | Never compare raw strings blindly |
 
-### 15.3. Test Java với LdapName
+### 15.3. Java test with `LdapName`
 
-Ví dụ kiểm tra DN có escaped comma:
+Example testing a DN with an escaped comma:
 
 ```java
 import javax.naming.ldap.LdapName;
@@ -932,11 +932,11 @@ class DistinguishedNameTest {
 }
 ```
 
-Trong Java source, `"cn=Smith\\\\, John..."` tạo chuỗi có hai backslash trước dấu phẩy ở runtime? Khi viết literal Java cho DN có một backslash escape, source cần `"cn=Smith\\, John..."`. Hãy kiểm tra chính xác literal trong test project và giữ **một backslash trong chuỗi DN runtime**. Ví dụ trên tập trung vào API parse; chỉ số RDN được chọn không được dùng làm assertion rằng phần tử đó là RDN bên trái nhất.
+In Java source, `"cn=Smith\\\\, John..."` produces a string with two backslashes before the comma at runtime. When writing a Java string literal for a DN with a single backslash escape, the source needs `"cn=Smith\\, John..."`. Double-check the exact literal in your test project and preserve **one backslash in the runtime DN string**. The example above focuses on the parsing API; the chosen RDN index must not be used to assert that element is the leftmost RDN.
 
-### 15.4. Integration test mapping repository
+### 15.4. Repository mapping integration test
 
-Một test tích hợp có thể kiểm tra:
+An integration test can verify:
 
 ```java
 import java.util.List;
@@ -959,63 +959,63 @@ class PersonMappingIntegrationTest {
 }
 ```
 
-Đây là skeleton; cần cấu hình Spring test context, repository bean, directory seed và cleanup. Ngoài kết quả đúng, phải có entry đối chứng dùng RDN `cn` để xác minh repository không giả định RDN luôn là `uid`.
+This is a skeleton; Spring test context configuration, repository bean, seeded directory, and cleanup are required. Beyond the happy-path result, include a control entry using a `cn` RDN to verify the repository does not assume RDNs always use `uid`.
 
-## 16. Lỗi thường gặp khi nhầm tên attribute với DN component
+## 16. Common Errors When Confusing Attribute Names with DN Components
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | How to Handle |
 | --- | --- | --- |
-| Field Java `loginName` không đọc được | Mapping không chỉ rõ `@Attribute(name="uid")` hoặc derived property sai | Kiểm tra ODM annotation/property mapping |
-| Code tìm attribute `ou` trên person không có kết quả | `ou=people` chỉ là RDN của parent OU | Đọc DN/OU entry cha hoặc thuộc tính nghiệp vụ đúng |
-| Query filter lấy DN làm giá trị `uid` | Nhầm DN với attribute | Dùng filter attribute/value đúng hoặc lookup theo DN |
-| DN bị tách sai ở dấu phẩy trong CN | Dùng `split(",")` | Parse bằng `LdapName` |
-| DN multi-valued RDN bị mất thành phần | Giả định một RDN có một AVA | Dùng API hỗ trợ multi-valued RDN |
-| DN tương đối bị nhân đôi base | Ghép ContextSource base thủ công | Theo đúng contract relative/full DN của API |
-| Rename UID bị mã 67 | Modify thường trên attribute đang là RDN | Dùng Modify DN |
-| Repository save làm DN không như mong đợi | Nhầm field attribute với RDN/Id | Kiểm tra `@Id`/`@DnAttribute` và semantics ODM |
-| OU name hiển thị sai | Lấy nhầm RDN theo index | Xác định đúng cấp và test parser |
-| Filter injection khi UID chứa ngoặc | Nối chuỗi raw | Dùng builder/parameterized search |
-| DN injection khi UID chứa dấu phẩy | Ghép DN bằng string | Dùng `LdapNameBuilder`/`LdapName` |
-| So sánh hai DN bằng String.equals cho kết quả sai | Khác cách viết/escape/case | Parse Name và hiểu matching semantics |
-| Đổi attribute Java làm LDAP schema lỗi | Nghĩ field Java tự tạo attribute | Giữ mapping tên LDAP đúng schema |
-| Đọc RDN value nhưng attribute không khớp | Dữ liệu naming attribute/entry không đồng bộ hoặc server/schema đặc thù | Đọc entry và kiểm tra server thực tế |
+| Java field `loginName` cannot be read | Mapping does not specify `@Attribute(name="uid")` or derived property is wrong | Check ODM annotations/property mapping |
+| Code querying `ou` attribute on person returns nothing | `ou=people` is only the parent OU's RDN | Read the DN/parent OU entry or the right business attribute |
+| Query filter passes a DN as the `uid` value | Confused DN with attribute | Use the proper attribute/value filter or DN lookup |
+| DN splits incorrectly at a comma inside CN | Used `split(",")` | Parse with `LdapName` |
+| Multi-valued RDN loses a component | Assumed one RDN holds one AVA | Use APIs supporting multi-valued RDNs |
+| Relative DN duplicates base | Manually appended `ContextSource` base | Follow the API's relative/full DN contract |
+| Renaming UID fails with code 67 | Regular Modify on an attribute acting as RDN | Use Modify DN |
+| Repository save produces unexpected DN | Confused attribute field with RDN/Id | Check `@Id`/`@DnAttribute` and ODM semantics |
+| Displayed OU name is wrong | Grabbed wrong RDN by index | Identify the exact level and test the parser |
+| Filter injection when UID contains parentheses | Raw string concatenation | Use builders/parameterized search |
+| DN injection when UID contains commas | String concatenation for DN | Use `LdapNameBuilder`/`LdapName` |
+| Comparing two DNs with `String.equals` gives wrong result | Formatting/escaping/case differences | Parse `Name` and understand matching semantics |
+| Renaming Java field causes LDAP schema error | Thought Java field creates an attribute | Keep LDAP name mapped accurately to schema |
+| Read RDN value does not match entry attribute | Naming attribute/entry data out of sync or server/schema specifics | Read the entry and inspect the actual server |
 
-## 17. Checklist thiết kế mapping
+## 17. Mapping Design Checklist
 
-1. **Xác định DN đầy đủ:** biết entry nằm ở RDN nào và parent path nào.
-2. **Tách RDN khỏi attributes:** không map các OU/DC của parent thành field của leaf entry nếu chúng không có trong entry.
-3. **Xác định attribute type theo schema:** dùng descriptor/OID đúng, matching rule và syntax phù hợp.
-4. **Đặt tên Java theo domain:** dùng `@Attribute(name="...")` để ánh xạ tên LDAP khác tên field.
-5. **Dùng `@Id` cho DN:** không tạo attribute giả tên `dn`.
-6. **Dùng `@DnAttribute` khi thực sự cần AVA:** xác định attribute type và RDN position theo đúng ODM version.
-7. **Không mặc định RDN dùng uid:** entry có thể dùng cn hoặc multi-valued RDN.
-8. **Dùng Name/LdapName:** không split, replace hoặc ghép DN bằng string tùy tiện.
-9. **Tách filter và DN:** RFC 4515 cho filter, RFC 4514 cho DN.
-10. **Chọn đúng operation:** Modify cho attributes; Modify DN cho RDN/move.
-11. **Kiểm soát base context:** tránh nối suffix hai lần.
-12. **Test escaped/multi-valued DN:** dữ liệu đặc biệt và nhiều cấp OU.
-13. **Kiểm tra group references:** rename/move có thể ảnh hưởng member DN.
-14. **Kiểm chứng repository:** derived method dùng property Java và mapping LDAP đúng phiên bản.
+1. **Identify full DN:** know which RDN and parent path the entry lives at.
+2. **Separate RDNs from attributes:** do not map parent OUs/DCs onto leaf entity fields if they do not exist on the entry.
+3. **Identify attribute types per schema:** use the exact descriptor/OID, matching rules, and syntax.
+4. **Name Java fields after the domain:** use `@Attribute(name="...")` to map differing LDAP names.
+5. **Use `@Id` for DN:** do not create a fake attribute named `dn`.
+6. **Use `@DnAttribute` only when an AVA is truly needed:** specify attribute type and RDN position per the exact ODM version.
+7. **Do not assume RDNs use `uid`:** entries may use `cn` or multi-valued RDNs.
+8. **Use `Name`/`LdapName`:** never split, replace, or concatenate DNs as arbitrary strings.
+9. **Separate filters from DNs:** RFC 4515 for filters, RFC 4514 for DNs.
+10. **Pick the right operation:** Modify for attributes; Modify DN for RDNs/moves.
+11. **Control base context:** avoid appending suffixes twice.
+12. **Test escaped/multi-valued DNs:** edge-case data and multi-level OUs.
+13. **Check group references:** rename/move can affect `member` DNs.
+14. **Verify repositories:** derived methods use Java properties and version-accurate LDAP mappings.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. **`uid` trong DN `uid=lan,ou=people,...` là gì?** Attribute type trong AVA của RDN, với assertion value `lan`.
-2. **`ou=people` trong DN person có nghĩa person có attribute `ou: people` không?** Không. Nó thường là RDN của entry OU cha.
-3. **DN khác attribute như thế nào?** DN đặt tên/vị trí entry; attribute là dữ liệu của entry theo schema.
-4. **RDN khác DN như thế nào?** RDN là một thành phần tương đối; DN gồm chuỗi RDN từ entry đến gốc.
-5. **AVA gồm những gì?** Attribute type và assertion value.
-6. **Một RDN có thể có nhiều AVA không?** Có, multi-valued RDN dùng dấu `+`.
-7. **Tên field Java có bắt buộc trùng attribute LDAP không?** Không; `@Attribute(name="uid")` có thể map field `loginName`.
-8. **`@Id` đại diện cho gì?** DN của entry, không phải một attribute `dn` thông thường.
-9. **`@DnAttribute` khác `@Attribute` thế nào?** Một cái lấy giá trị từ thành phần DN/RDN; cái kia map attribute của entry.
-10. **Filter `(uid=lan)` có tương đương lookup DN không?** Không. Filter tìm attribute trong phạm vi base/scope; lookup DN xác định entry theo tên.
-11. **Có thể dùng filter escaping để tạo DN an toàn không?** Không. Filter dùng RFC 4515; DN dùng RFC 4514.
-12. **Vì sao không dùng `split(",")` để parse DN?** Dấu phẩy có thể được escape trong value và DN có multi-valued RDN.
-13. **Muốn đổi attribute mail thì dùng gì?** LDAP Modify trên `mail`.
-14. **Muốn đổi uid nếu uid là RDN thì dùng gì?** LDAP Modify DN, sau đó kiểm tra naming attribute và reference.
-15. **`@Entry(base="ou=people")` có tạo attribute ou cho person không?** Không; nó mô tả base DN của mapping.
-16. **ContextSource base và DN entry có thể ở dạng tương đối không?** Có tùy API/context; phải tuân thủ convention của operation và tránh lặp suffix.
-17. **Có nên dùng raw String.equals để so DN không?** Không nên làm cách duy nhất; parse Name và hiểu matching semantics.
-18. **Nếu field Java đổi từ `email` sang `emailAddress`, schema LDAP có cần đổi không?** Không nếu mapping vẫn trỏ tới cùng attribute `mail`.
+1. **What is `uid` in DN `uid=lan,ou=people,...`?** An attribute type inside an RDN's AVA, with assertion value `lan`.
+2. **Does `ou=people` in a person's DN mean the person has an `ou: people` attribute?** No. It is normally the parent OU entry's RDN.
+3. **How does a DN differ from an attribute?** A DN names/locates the entry; an attribute holds entry data per schema.
+4. **How does an RDN differ from a DN?** An RDN is a single relative component; a DN is the chain of RDNs from the entry to the root.
+5. **What makes up an AVA?** An attribute type and an assertion value.
+6. **Can one RDN have multiple AVAs?** Yes, a multi-valued RDN uses `+`.
+7. **Must a Java field name match the LDAP attribute name?** No; `@Attribute(name="uid")` can map field `loginName`.
+8. **What does `@Id` represent?** The entry's DN, not a regular `dn` attribute.
+9. **How does `@DnAttribute` differ from `@Attribute`?** One extracts a value from a DN/RDN component; the other maps an attribute of the entry.
+10. **Is filter `(uid=lan)` equivalent to a DN lookup?** No. A filter searches attributes within a base/scope; a DN lookup identifies an entry by name.
+11. **Can filter escaping be used to build safe DNs?** No. Filters use RFC 4515; DNs use RFC 4514.
+12. **Why should `split(",")` not be used to parse DNs?** Commas can be escaped in values and DNs can have multi-valued RDNs.
+13. **What should be used to change the `mail` attribute?** LDAP Modify on `mail`.
+14. **What should be used to change `uid` if `uid` is the RDN?** LDAP Modify DN, followed by checking the naming attribute and references.
+15. **Does `@Entry(base="ou=people")` create an `ou` attribute on the person?** No; it describes the mapping's base DN.
+16. **Can `ContextSource` base and entry DNs be relative?** Yes, depending on the API/context; follow the operation's convention and avoid duplicating suffixes.
+17. **Should raw `String.equals` be used to compare DNs?** Not as the sole check; parse `Name` and understand matching semantics.
+18. **If a Java field changes from `email` to `emailAddress`, must the LDAP schema change?** No, as long as the mapping still points to the same `mail` attribute.
 
-**Ghi nhớ:** **Tên attribute LDAP** xác định dữ liệu nằm trên entry; **AVA/RDN** tạo thành tên của entry trong DN; **field Java** là mô hình ứng dụng và được nối với LDAP qua mapping. Trong `uid=lan,ou=people,dc=example,dc=org`, `uid=lan` là RDN của person, còn `ou=people` và `dc=example,dc=org` là đường dẫn cha, không tự biến thành attributes của person. Với Spring Data LDAP, dùng `@Id` cho DN, `@Attribute` cho attribute và `@DnAttribute` cho giá trị RDN khi cần; parse DN bằng `LdapName`, giữ filter/DN escaping riêng biệt, và dùng Modify DN khi thay RDN hoặc di chuyển entry. Kiểm thử cả mapping lẫn thao tác trên directory thật để tránh nhầm tên, mất dữ liệu và cập nhật sai vị trí.
+**Key takeaway:** **LDAP attribute names** identify data stored on an entry; **AVAs/RDNs** form the entry's name in the DN; **Java fields** belong to the application model and connect to LDAP via mappings. In `uid=lan,ou=people,dc=example,dc=org`, `uid=lan` is the person's RDN, while `ou=people` and `dc=example,dc=org` are the parent path and do not automatically become attributes of the person. With Spring Data LDAP, use `@Id` for DNs, `@Attribute` for attributes, and `@DnAttribute` for RDN values when needed; parse DNs with `LdapName`, keep filter and DN escaping separate, and use Modify DN when changing an RDN or moving an entry. Test both mappings and operations against a real directory to avoid name confusion, data loss, and mislocated updates.

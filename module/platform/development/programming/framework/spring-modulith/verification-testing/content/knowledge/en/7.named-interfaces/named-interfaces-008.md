@@ -1,47 +1,47 @@
-# Quan hệ giữa named interface và facade
+# Relationship between named interfaces and facades
 
-Trong Spring Modulith, **facade** (façade, lớp hoặc giao diện mặt tiền) là một **mẫu thiết kế API**: nó cung cấp một điểm vào đơn giản cho một tập chức năng phía sau module. **Named interface** là một **khái niệm kiến trúc của Spring Modulith**: nó xác định nhóm kiểu mà một application module công bố cho các module khác. Hai khái niệm thường được dùng cùng nhau: đặt **hợp đồng facade** trong package được đánh dấu `@NamedInterface`, giữ implementation/repository nội bộ, rồi kiểm chứng module tiêu thụ chỉ phụ thuộc vào hợp đồng đã công bố.
+In Spring Modulith, a **facade** (a front-facing class or interface) is an **API design pattern**: it provides a simplified entry point for a set of capabilities behind a module. A **named interface** is a **Spring Modulith architectural concept**: it defines a group of types that an application module exposes to other modules. The two concepts are commonly used together: place the **facade contract** in a package annotated with `@NamedInterface`, keep implementations/repositories internal, and verify that consuming modules depend solely on the exposed contract.
 
-Bài thuộc chương **Named interfaces** của **SPRING_MODULITH_VERIFICATION_TESTING**. Mục tiêu xuyên suốt là kiểm chứng ranh giới kiến trúc với `ApplicationModules` và quy tắc phụ thuộc, kết hợp `@ApplicationModuleTest`, kiểm thử sự kiện, cơ sở dữ liệu/tích hợp và quality gate CI để ngăn phụ thuộc sai và hồi quy.
+This lesson belongs to the **Named interfaces** chapter of **SPRING_MODULITH_VERIFICATION_TESTING**. The overarching goal is verifying architectural boundaries with `ApplicationModules` and dependency rules, combined with `@ApplicationModuleTest`, event tests, database/integration tests, and CI quality gates to prevent invalid dependencies and regressions.
 
-> **Phân biệt ngắn:** *Facade* trả lời **“module khác nên gọi thao tác nào, qua điểm vào nào?”**; *named interface* trả lời **“những kiểu nào được công bố như API của module và mang tên gì?”**. Một named interface có thể chứa facade, DTO và sự kiện; nó không bắt buộc chỉ chứa một Java `interface`.
+> **Brief distinction:** *Facade* answers **"which operation should other modules call, and through what entry point?"**; *named interface* answers **"which types are exposed as a module's API, and under what name?"**. A named interface can contain facades, DTOs, and events; it is not required to contain only a single Java `interface`.
 
-## 1. Vấn đề: một module khác cần chức năng, không cần nội tạng
+## 1. Problem: another module needs a capability, not the internals
 
-Giả sử ứng dụng bán hàng có:
+Suppose an e-commerce application has:
 
-- `inventory`: quản lý tồn kho, dữ liệu, quy tắc giữ hàng và giao dịch.
-- `order`: tạo đơn và cần yêu cầu `inventory` đặt giữ hàng trước khi xác nhận.
+- `inventory`: manages stock, data, reservation rules, and transactions.
+- `order`: creates orders and needs to ask `inventory` to reserve stock before confirming.
 
-Một thiết kế phụ thuộc trực tiếp sẽ để `order` gọi `StockRepository`, cập nhật `StockEntity` hoặc biết `StockAllocationPolicy`. Khi đó `order` phải hiểu schema lưu trữ, chính sách đồng thời, ngoại lệ kỹ thuật và chi tiết triển khai của `inventory`. Những thay đổi bên trong `inventory` sẽ lan sang `order`.
+A tightly coupled design would let `order` call `StockRepository`, update `StockEntity`, or know `StockAllocationPolicy`. Then `order` would have to understand storage schemas, concurrency policies, technical exceptions, and `inventory`'s implementation details. Internal changes in `inventory` would ripple into `order`.
 
-Facade giảm vấn đề này bằng cách cho `order` một thao tác có nghĩa trong nghiệp vụ:
+A facade reduces this problem by giving `order` a business-meaningful operation:
 
 ```java
 ReservationResult reserve(String sku, int quantity);
 ```
 
-Bên trong `inventory`, facade có thể phối hợp repository, kiểm tra quy tắc số lượng, transaction và chuyển kết quả sang DTO. Bên ngoài chỉ cần hợp đồng `reserve` và `ReservationResult`.
+Inside `inventory`, the facade can coordinate repositories, check quantity rules, manage transactions, and map results to a DTO. Externally, callers only need the `reserve` contract and `ReservationResult`.
 
-**Nhưng có facade chưa đủ để bảo vệ kiến trúc.** Nếu `order` vẫn được phép import tùy ý các kiểu `public` trong `inventory.internal`, đồng đội có thể bỏ qua facade vào một lần sửa mã khác. Spring Modulith cho phép biểu diễn ranh giới và xác minh các phụ thuộc đó.
+**However, having a facade alone is not enough to protect the architecture.** If `order` is still free to import `public` types in `inventory.internal`, teammates could bypass the facade in a future edit. Spring Modulith lets you express boundaries and verify those dependencies.
 
-## 2. Facade và named interface khác nhau ở đâu?
+## 2. How do facades and named interfaces differ?
 
-| Góc nhìn | Facade | Named interface |
+| Perspective | Facade | Named interface |
 | --- | --- | --- |
-| Bản chất | Mẫu thiết kế, điểm vào cho một hoặc nhiều chức năng | Nhóm kiểu API có tên trong mô hình application module |
-| Thường được thể hiện bằng | Java `interface` cùng implementation, hoặc một class public làm điểm vào | `@NamedInterface("...")` trên package chứa các kiểu API |
-| Mục đích | Che giấu điều phối nghiệp vụ và sự phức tạp bên trong | Khai báo bề mặt được công bố để kiểm chứng phụ thuộc chéo module |
-| Thành viên | Những phương thức facade định nghĩa | Có thể gồm một/nhiều facade, command, DTO, record, enum, event |
-| Quyết định quyền phụ thuộc? | Không tự đặt ra chính sách kiến trúc | Kết hợp với `allowedDependencies` để xác định phần module tiêu thụ được phép dùng |
-| Tự chạy hành vi? | Implementation facade có thể chạy logic thật | Annotation chỉ mô tả API, không tự tạo bean hoặc thực thi logic |
-| Có bắt buộc phải đi cùng nhau? | Không; facade có thể ở API mặc định của module | Không; named interface có thể chỉ chứa các kiểu sự kiện hoặc DTO |
+| Nature | Design pattern, entry point for one or more capabilities | Named group of API types in the application module model |
+| Commonly expressed by | A Java `interface` plus implementation, or a public entry-point class | `@NamedInterface("...")` on the package containing API types |
+| Purpose | Hide internal business orchestration and complexity | Declare the exposed surface to verify cross-module dependencies |
+| Members | Methods defined by the facade | May contain one or more facades, commands, DTOs, records, enums, events |
+| Determines dependency permissions? | Does not impose architectural policy by itself | Combines with `allowedDependencies` to specify what consuming modules may use |
+| Executes behavior directly? | The facade implementation can execute real logic | The annotation only describes the API; it does not create beans or run logic |
+| Must they always be used together? | No; a facade can reside in a module's default API | No; a named interface might contain only event types or DTOs |
 
-Trong Java, `public` là điều kiện truy cập của ngôn ngữ. Với một **closed application module**, Spring Modulith còn phân biệt API mặc định của package gốc, named interface công bố trong subpackage, và các subpackage nội bộ chưa được công bố. Do đó một class `public` trong `inventory.internal` **có thể biên dịch khi module khác tham chiếu**, nhưng vẫn bị test kiến trúc phát hiện là phụ thuộc sai.
+In Java, `public` is a language-level accessibility condition. With a **closed application module**, Spring Modulith also distinguishes the root package's default API, named interfaces exposed in subpackages, and unexposed internal subpackages. Consequently, a `public` class in `inventory.internal` **can compile when referenced by another module**, yet still be flagged by architecture tests as an invalid dependency.
 
-## 3. Thiết kế: facade là hợp đồng thuộc named interface
+## 3. Design: facade as a contract inside a named interface
 
-Giả sử `ShopApplication` là lớp `@SpringBootApplication` ở `com.example.shop`. Với cách phát hiện module mặc định, `inventory` và `order` là hai application module con:
+Suppose `ShopApplication` is the `@SpringBootApplication` class in `com.example.shop`. Under default module detection, `inventory` and `order` are two application modules:
 
 ```text
 com.example.shop
@@ -62,45 +62,45 @@ com.example.shop
     └── OrderPlacementService.java
 ```
 
-Phần giao tiếp được công bố là **`inventory::reservations`**. Tên này ghép tên application module `inventory` và tên named interface `reservations` bằng `::`. Nó **không phải** cú pháp Java `import` hay đường dẫn package.
+The exposed interface is **`inventory::reservations`**. This name joins the application module name `inventory` and the named interface name `reservations` with `::`. It is **not** Java `import` syntax or a package path.
 
-### Bước 1: khai báo package API
+### Step 1: declare the API package
 
-Tạo `src/main/java/com/example/shop/inventory/api/reservations/package-info.java`:
+Create `src/main/java/com/example/shop/inventory/api/reservations/package-info.java`:
 
 ```java
 /**
- * Hợp đồng đặt giữ tồn kho dành cho các application module khác.
+ * Inventory reservation contract for other application modules.
  *
- * <p>Người tiêu thụ dùng InventoryReservationFacade và
- * ReservationResult; repository, entity và thuật toán phân bổ
- * luôn thuộc phần hiện thực nội bộ của inventory.
+ * <p>Consumers use InventoryReservationFacade and ReservationResult;
+ * repositories, entities, and allocation algorithms always remain
+ * internal implementation details of inventory.
  */
 @org.springframework.modulith.NamedInterface("reservations")
 package com.example.shop.inventory.api.reservations;
 ```
 
-File `package-info.java` phải khai báo **đúng package** chứa API. `@NamedInterface("reservations")` công bố các kiểu phù hợp trong package này như một giao diện có tên của module `inventory`. Chỉ đặt folder tên `reservations` hoặc chỉ khai báo Java `public` **chưa đủ** để một subpackage của closed module trở thành named interface.
+`package-info.java` must declare the **exact package** containing the API. `@NamedInterface("reservations")` exposes eligible types in this package as a named interface of the `inventory` module. Merely naming a folder `reservations` or declaring Java `public` is **not enough** for a closed module's subpackage to become a named interface.
 
-### Bước 2: định nghĩa facade và DTO công khai
+### Step 2: define the facade and public DTO
 
 ```java
 // InventoryReservationFacade.java
 package com.example.shop.inventory.api.reservations;
 
 /**
- * Điểm vào yêu cầu giữ tồn kho cho đơn hàng.
+ * Entry point for requesting stock reservations for orders.
  *
- * <p>Implementation chịu trách nhiệm kiểm tra quy tắc và tính nhất quán.
+ * <p>Implementations are responsible for validating rules and consistency.
  */
 public interface InventoryReservationFacade {
 
     /**
-     * Thử giữ quantity đơn vị của SKU.
+     * Attempt to reserve quantity units of the SKU.
      *
-     * @param sku định danh hàng hóa, không rỗng
-     * @param quantity số lượng dương
-     * @return kết quả chấp nhận hoặc mã lý do từ chối
+     * @param sku item identifier, must not be blank
+     * @param quantity positive quantity
+     * @return acceptance outcome or rejection reason code
      */
     ReservationResult reserve(String sku, int quantity);
 }
@@ -110,20 +110,20 @@ public interface InventoryReservationFacade {
 // ReservationResult.java
 package com.example.shop.inventory.api.reservations;
 
-/** DTO kết quả không phụ thuộc entity hay repository. */
+/** Result DTO independent of entities or repositories. */
 public record ReservationResult(
         boolean accepted,
         String reasonCode
 ) {}
 ```
 
-Ở đây, **facade** là `InventoryReservationFacade`: người dùng module nhìn thấy một thao tác `reserve` với ngữ nghĩa nghiệp vụ. **Named interface** là `inventory::reservations`: tập kiểu được công bố gồm `InventoryReservationFacade` và `ReservationResult` trong package được đánh dấu.
+Here, the **facade** is `InventoryReservationFacade`: module consumers see a `reserve` operation with business semantics. The **named interface** is `inventory::reservations`: the set of exposed types comprising `InventoryReservationFacade` and `ReservationResult` in the marked package.
 
-Không đặt `StockEntity`, `StockRepository` hoặc `StockAllocationPolicy` trong package `api.reservations`. Nếu một public type mới được thêm vào package đã công bố, nó có thể vô tình mở rộng bề mặt API. Cần review cả **thành viên package** và **chữ ký public** của các kiểu trong package.
+Do not place `StockEntity`, `StockRepository`, or `StockAllocationPolicy` inside `api.reservations`. If a new public type is added to an exposed package, it can inadvertently widen the API surface. Review both **package members** and **public signatures** of types in the package.
 
-### Bước 3: giữ implementation phía sau facade
+### Step 3: keep the implementation behind the facade
 
-Ví dụ `inventory` tự hiện thực facade:
+For example, `inventory` implements the facade itself:
 
 ```java
 // InventoryReservationService.java
@@ -150,8 +150,8 @@ class InventoryReservationService implements InventoryReservationFacade {
             return new ReservationResult(false, "INVALID_REQUEST");
         }
 
-        // Hợp đồng của repository nội bộ phải cập nhật tồn kho
-        // một cách an toàn dưới transaction khi có cạnh tranh.
+        // The internal repository contract must update stock
+        // safely under a transaction when contention occurs.
         boolean reserved = stocks.reserveIfAvailable(sku, quantity);
 
         return reserved
@@ -161,7 +161,7 @@ class InventoryReservationService implements InventoryReservationFacade {
 }
 ```
 
-Repository nội bộ mà ví dụ trên sử dụng có một hợp đồng tối thiểu:
+The internal repository used by the example has a minimal contract:
 
 ```java
 // StockRepository.java
@@ -172,13 +172,13 @@ interface StockRepository {
 }
 ```
 
-Các đoạn này minh họa **sự phân chia trách nhiệm**, chưa tạo đầy đủ một ứng dụng chạy được: hệ thống thật cần một bean hiện thực `StockRepository`, lưu dữ liệu, xử lý lỗi, idempotency và kiểm tra tranh chấp tồn kho. Phải đảm bảo `reserveIfAvailable` cập nhật có điều kiện/khóa đúng cách; đặt `@Transactional` đơn thuần không tự ngăn mọi race condition.
+These snippets illustrate **separation of responsibilities**, not a complete runnable application: a real system needs a bean implementing `StockRepository`, persistence, error handling, idempotency, and concurrency checks on stock. Ensure `reserveIfAvailable` uses proper conditional updates or locking; adding `@Transactional` alone does not prevent all race conditions.
 
-Spring có thể quản lý `InventoryReservationService` như bean `@Service` và inject thông qua **interface public** `InventoryReservationFacade` ở phía module khác. Không cần chuyển class implementation lên package API để Spring nhìn thấy nó.
+Spring can manage `InventoryReservationService` as a `@Service` bean and inject it via the **public interface** `InventoryReservationFacade` into other modules. There is no need to move the implementation class up into the API package for Spring to see it.
 
 ```mermaid
 flowchart LR
-    subgraph O["order (module tiêu thụ)"]
+    subgraph O["order (consuming module)"]
         OrderService["OrderPlacementService"]
     end
     subgraph I["inventory (closed module)"]
@@ -191,13 +191,13 @@ flowchart LR
         Facade --- DTO
     end
     OrderService -->|"inventory::reservations"| Facade
-    OrderService -.->|"không được dùng"| Impl
-    OrderService -.->|"không được dùng"| Repo
+    OrderService -.->|"not allowed"| Impl
+    OrderService -.->|"not allowed"| Repo
 ```
 
-## 4. Module tiêu thụ chỉ phụ thuộc vào facade được công bố
+## 4. Consuming modules depend only on the exposed facade
 
-Định nghĩa quyền phụ thuộc từ phía `order` bằng `src/main/java/com/example/shop/order/package-info.java`:
+Define dependency permissions on `order`'s side in `src/main/java/com/example/shop/order/package-info.java`:
 
 ```java
 @org.springframework.modulith.ApplicationModule(
@@ -206,9 +206,9 @@ flowchart LR
 package com.example.shop.order;
 ```
 
-`allowedDependencies` thu hẹp quan hệ của `order`: nó chỉ được tham chiếu nhóm API `reservations` của `inventory`. Nếu `inventory` sau này thêm `inventory::events` hoặc API mặc định ở package gốc thì `order` **không tự được phép** sử dụng các phần ấy.
+`allowedDependencies` narrows `order`'s relationships: it may only reference `inventory`'s `reservations` API group. If `inventory` later adds `inventory::events` or a default API in the root package, `order` is **not automatically allowed** to use those parts.
 
-Ví dụ một service ở `order`:
+Example of a service in `order`:
 
 ```java
 // OrderPlacementService.java
@@ -234,26 +234,26 @@ public class OrderPlacementService {
 }
 ```
 
-Tên `tryReserveForOrder` phản ánh thao tác **có thể làm thay đổi trạng thái tồn kho**, khác với một hàm chỉ kiểm tra khả dụng. Trong luồng tạo đơn thực tế, khi giữ hàng thành công nhưng tạo đơn thất bại, phải có cơ chế giải phóng giữ hàng hoặc bù trừ phù hợp; không coi đoạn mã ngắn này là giải pháp giao dịch liên module hoàn chỉnh.
+The name `tryReserveForOrder` reflects an operation that **can change stock state**, unlike a read-only availability check. In real order-creation flows, when stock reservation succeeds but order creation fails, there must be reservation release or compensating logic; do not treat this short snippet as a complete cross-module transaction solution.
 
-| Tham chiếu từ `order` | Nằm ở phần nào của `inventory`? | Với `allowedDependencies = "inventory::reservations"` |
+| Reference from `order` | Which part of `inventory`? | With `allowedDependencies = "inventory::reservations"` |
 | --- | --- | --- |
-| `api.reservations.InventoryReservationFacade` | Named interface `reservations` | **Hợp lệ** |
-| `api.reservations.ReservationResult` | Named interface `reservations` | **Hợp lệ** |
-| `internal.InventoryReservationService` | Implementation nội bộ | **Vi phạm** nếu `order` phụ thuộc trực tiếp |
-| `internal.StockRepository` | Repository nội bộ | **Vi phạm** nếu `order` phụ thuộc trực tiếp |
-| Kiểu public ở package gốc `inventory` | API mặc định (*unnamed interface*) | **Vi phạm** do không nằm trong quyền `reservations` |
-| Kiểu trong `inventory::events` (nếu tồn tại) | Named interface khác | **Vi phạm** do chưa được cho phép |
+| `api.reservations.InventoryReservationFacade` | Named interface `reservations` | **Valid** |
+| `api.reservations.ReservationResult` | Named interface `reservations` | **Valid** |
+| `internal.InventoryReservationService` | Internal implementation | **Violation** if `order` depends directly |
+| `internal.StockRepository` | Internal repository | **Violation** if `order` depends directly |
+| Public type in root package `inventory` | Default API (*unnamed interface*) | **Violation** because it is outside the `reservations` permission |
+| Type in `inventory::events` (if present) | Another named interface | **Violation** because it is not permitted |
 
-Nếu một implementation nội bộ là package-private, Java chặn tham chiếu từ `order` ngay từ bước biên dịch. Nếu implementation là `public` vì lý do framework/kiến trúc nội bộ, Spring Modulith vẫn kiểm chứng phụ thuộc chéo module ở mức kiến trúc.
+If an internal implementation is package-private, Java blocks references from `order` at compilation time. If the implementation is `public` for framework or internal architectural reasons, Spring Modulith still verifies cross-module dependencies at the architectural level.
 
-**Hai câu hỏi cần hỏi trong code review:** (1) kiểu đang dùng có thuộc API được `inventory` công bố không; (2) `order` có được phép dùng chính phần API đó không? Một `public` class hoặc bean sẵn có không tự bảo đảm cả hai điều kiện.
+**Two questions to ask during code review:** (1) does the used type belong to an API exposed by `inventory`; (2) is `order` permitted to use that exact API part? A `public` class or an available bean alone does not guarantee both conditions.
 
-## 5. Những biến thể hợp lệ của facade và named interface
+## 5. Valid variations of facades and named interfaces
 
-### Biến thể A: facade ở package gốc, dùng API mặc định
+### Variation A: facade in the root package, using the default API
 
-Spring Modulith coi các kiểu public ở **package gốc** của closed module là API mặc định. Nếu ứng dụng có `com.example.shop.inventory.InventoryFacade`, module tiêu thụ có thể được phép gọi nó thông qua `allowedDependencies = "inventory"`. Khi đó không nhất thiết cần `@NamedInterface` chỉ để công bố class này.
+Spring Modulith treats public types in the **root package** of a closed module as the default API. If an application has `com.example.shop.inventory.InventoryFacade`, consuming modules can be permitted to call it via `allowedDependencies = "inventory"`. In that case, `@NamedInterface` is not strictly needed just to expose this class.
 
 ```java
 // src/main/java/com/example/shop/order/package-info.java
@@ -263,37 +263,37 @@ Spring Modulith coi các kiểu public ở **package gốc** của closed module
 package com.example.shop.order;
 ```
 
-Cách này phù hợp với một module có **rất ít điểm vào công khai**, tất cả thuộc API gốc đã được thiết kế cẩn thận. Tuy nhiên, nếu package gốc chứa nhiều kiểu public khác, tên `inventory` biểu thị quyền phụ thuộc vào **API mặc định** nói chung, không riêng một facade cụ thể.
+This fits a module with **very few public entry points**, all belonging to a carefully designed root API. However, if the root package contains several other public types, the name `inventory` grants dependency permission to the **default API** as a whole, not just one specific facade.
 
-### Biến thể B: facade ở named interface
+### Variation B: facade in a named interface
 
-Đây là ví dụ chính: `InventoryReservationFacade` nằm ở `inventory.api.reservations` và được công bố bằng `@NamedInterface("reservations")`. Người tiêu thụ giới hạn bằng `inventory::reservations`. Phù hợp khi module có nhiều kiểu giao tiếp hoặc muốn tách quyền theo năng lực.
+This is the main example: `InventoryReservationFacade` lives in `inventory.api.reservations` and is exposed with `@NamedInterface("reservations")`. Consumers restrict themselves via `inventory::reservations`. This suits modules with multiple communication styles or needing per-capability permissions.
 
-### Biến thể C: một named interface có nhiều hợp đồng
+### Variation C: one named interface with multiple contracts
 
-Một named interface có thể chứa nhiều façade/port và DTO nếu chúng cùng phục vụ một năng lực, ví dụ `InventoryReservationFacade` và `ReservationQueries` trong `reservations`. Tuy nhiên, mỗi kiểu được thêm vào cũng mở rộng API có thể được tiêu thụ. Nếu chức năng đọc và ghi có người dùng hoặc quyền khác nhau, có thể tách thành `inventory::reservations` và `inventory::queries`.
+A named interface can contain multiple facades/ports and DTOs if they serve the same capability—for instance, `InventoryReservationFacade` and `ReservationQueries` in `reservations`. However, each added type also expands the consumable API. If read and write capabilities have different users or permissions, split them into `inventory::reservations` and `inventory::queries`.
 
-### Biến thể D: named interface không chứa facade
+### Variation D: a named interface without a facade
 
-Ví dụ `inventory::events` chỉ chứa `StockReserved` hoặc `StockDepleted` dạng record sự kiện. Module khác được phép tham chiếu **kiểu sự kiện** mà không cần gọi facade đồng bộ. Điều đó chứng minh named interface là nhóm kiểu API, không đồng nghĩa với mẫu facade.
+For example, `inventory::events` contains only `StockReserved` or `StockDepleted` as event records. Other modules may reference **event types** without calling a synchronous facade. That proves a named interface is a group of API types, not synonymous with the facade pattern.
 
-| Thiết kế | Facade? | Named interface? | Khi nào hợp lý? |
+| Design | Facade? | Named interface? | When does it make sense? |
 | --- | --- | --- | --- |
-| `inventory.InventoryFacade` trong package gốc | Có | Không bắt buộc | Một API mặc định nhỏ và ổn định |
-| `inventory.api.reservations.InventoryReservationFacade` | Có | Có, `reservations` | Cần giới hạn một năng lực cụ thể |
-| `inventory.events.StockReserved` | Không | Có, `events` | Giao tiếp qua sự kiện đã công bố |
-| `inventory.internal.InventoryReservationService` | Có thể điều phối sau facade | Không công bố | Chi tiết triển khai không cho gọi xuyên module |
+| `inventory.InventoryFacade` in root package | Yes | Optional | A small, stable default API |
+| `inventory.api.reservations.InventoryReservationFacade` | Yes | Yes, `reservations` | Need to scope a specific capability |
+| `inventory.events.StockReserved` | No | Yes, `events` | Communication via exposed events |
+| `inventory.internal.InventoryReservationService` | Can orchestrate behind facade | Not exposed | Implementation detail disallowed across modules |
 
-> **Không đồng nhất annotation với mẫu thiết kế:** thêm `@NamedInterface` không tự sinh facade; tạo một class `*Facade` cũng không tự công bố package con trong mô hình Spring Modulith.
+> **Do not conflate annotations with design patterns:** adding `@NamedInterface` does not generate a facade; creating a `*Facade` class does not automatically expose a subpackage in the Spring Modulith model.
 
-## 6. Facade cần giữ ranh giới DTO và giao dịch
+## 6. Facades must guard DTO and transaction boundaries
 
-Một facade thiết kế tốt che giấu implementation nhưng **không làm lộ kiểu nội bộ qua chữ ký**.
+A well-designed facade hides implementation details while **not leaking internal types through signatures**.
 
-Ví dụ sau gây rò rỉ hợp đồng:
+The following example leaks the contract:
 
 ```java
-// KHÔNG NÊN THIẾT KẾ NHƯ VẬY
+// DO NOT DESIGN IT THIS WAY
 package com.example.shop.inventory.api.reservations;
 
 import com.example.shop.inventory.internal.StockEntity;
@@ -303,21 +303,21 @@ public interface InventoryReservationFacade {
 }
 ```
 
-Dù interface nằm trong named interface hợp lệ, module tiêu thụ bị kéo theo `StockEntity` từ package `internal`. Đổi schema hoặc lazy-loading có thể phá mã tiêu thụ. Nên trả `ReservationResult` hoặc DTO/event công khai ổn định, chỉ chứa dữ liệu cần dùng.
+Even though the interface sits in a valid named interface, consuming modules are pulled into `StockEntity` from the `internal` package. Schema changes or lazy loading can break consumer code. Return `ReservationResult` or a stable public DTO/event containing only the required data.
 
-Những điểm cần cân nhắc khi thiết kế facade:
+Key points when designing a facade:
 
-1. **Tên tác vụ theo nghiệp vụ:** `reserve(...)`, `release(...)`, `confirm(...)`, tránh chuyển nguyên CRUD repository thành API liên module.
-2. **Đầu vào/đầu ra tối thiểu:** dùng định danh, kiểu giá trị và DTO công bố; tránh nhận/trả JPA entity, repository, persistence-specific exception.
-3. **Ngữ nghĩa tác dụng phụ:** ghi rõ thao tác đọc hay ghi, đơn vị giao dịch, idempotency, cách báo từ chối và xử lý lỗi.
-4. **Ranh giới trách nhiệm:** facade của `inventory` chịu trách nhiệm giữ hàng; `order` điều phối quy trình tạo đơn và xử lý tình huống thất bại.
-5. **Thay đổi có kiểm soát:** sửa code nội bộ không nhất thiết sửa API; thêm phương thức hoặc kiểu public là thay đổi hợp đồng cần review và test.
+1. **Business-oriented operation names:** `reserve(...)`, `release(...)`, `confirm(...)`; avoid turning raw CRUD repositories into cross-module APIs.
+2. **Minimal inputs/outputs:** use identifiers, value types, and exposed DTOs; avoid accepting/returning JPA entities, repositories, or persistence-specific exceptions.
+3. **Side-effect semantics:** document whether operations are read or write, transaction boundaries, idempotency, rejection reporting, and error handling.
+4. **Responsibility boundaries:** `inventory`'s facade owns reserving stock; `order` orchestrates order placement and failure recovery.
+5. **Controlled evolution:** changing internal code does not require changing the API; adding methods or public types is a contract change needing review and tests.
 
-Spring Modulith có thể xác minh **các đường phụ thuộc tĩnh giữa application module**, nhưng không tự chứng minh một thao tác giữ hàng là atomic hoặc giao dịch xuyên module có cơ chế bù trừ. Đây là phần cần test database và tích hợp.
+Spring Modulith can verify **static dependency paths between application modules**, but cannot by itself prove a reservation operation is atomic or that cross-module transactions have compensation logic. That requires database and integration tests.
 
-## 7. Kiểm chứng ranh giới bằng `ApplicationModules.verify()`
+## 7. Verifying boundaries with `ApplicationModules.verify()`
 
-Tạo test kiến trúc JUnit tại package chứa lớp ứng dụng:
+Create a JUnit architecture test in the package containing the application class:
 
 ```java
 // src/test/java/com/example/shop/ModulithArchitectureTest.java
@@ -335,30 +335,30 @@ class ModulithArchitectureTest {
 }
 ```
 
-`verify()` kiểm tra **toàn bộ mô hình application module** được xác định từ `ShopApplication`, không chỉ module `order` dù method test có tên như vậy. Những kiểm tra cốt lõi bao gồm chu trình phụ thuộc, truy cập phần API không công bố của closed module và giới hạn `allowedDependencies`.
+`verify()` checks the **entire application module model** discovered from `ShopApplication`, not just the `order` module despite the test method's name. Core checks include dependency cycles, access to unexposed APIs of closed modules, and `allowedDependencies` constraints.
 
-Thử lần lượt các thay đổi, mỗi lần chỉ thêm **một phụ thuộc tạm thời**:
+Try each change sequentially, adding only **one temporary dependency** at a time:
 
-| Thử nghiệm | Tình huống | Kỳ vọng |
+| Experiment | Scenario | Expectation |
 | --- | --- | --- |
-| **A — Hợp lệ** | `order` chỉ tham chiếu `InventoryReservationFacade` và `ReservationResult` | PASS nếu các module còn lại hợp lệ |
-| **B — Bỏ facade** | `order` tham chiếu trực tiếp một kiểu `public` thuộc `inventory.internal` | FAIL do truy cập phần nội bộ không công bố |
-| **C — Sai named interface** | `order` tham chiếu kiểu `inventory.api.events.StockReserved` đã công bố nhưng chưa được cho phép | FAIL do vượt `allowedDependencies` |
-| **D — Nhầm API gốc** | `order` dùng `inventory.InventoryAdministration` công khai ở package gốc | FAIL với quyền chỉ cho `inventory::reservations` |
-| **E — Bỏ annotation** | Tạm xóa `@NamedInterface("reservations")`, giữ code `order` | FAIL vì package con không còn được công bố |
-| **F — Sửa đúng** | Khôi phục annotation, giữ quyền `inventory::reservations`, bỏ import sai | PASS nếu toàn bộ kiến trúc hợp lệ |
+| **A — Valid** | `order` references only `InventoryReservationFacade` and `ReservationResult` | PASS if remaining modules are valid |
+| **B — Bypassing facade** | `order` directly references a `public` type in `inventory.internal` | FAIL due to accessing unexposed internal types |
+| **C — Wrong named interface** | `order` references an exposed but unpermitted `inventory.api.events.StockReserved` | FAIL due to exceeding `allowedDependencies` |
+| **D — Mistaking root API** | `order` uses public `inventory.InventoryAdministration` in the root package | FAIL when permission is only `inventory::reservations` |
+| **E — Removing annotation** | Temporarily delete `@NamedInterface("reservations")`, keep `order` code | FAIL because the subpackage is no longer exposed |
+| **F — Proper fix** | Restore annotation, keep `inventory::reservations`, remove invalid imports | PASS if the whole architecture is valid |
 
-Để thử trường hợp B và nhìn thấy **vi phạm Spring Modulith** thay vì lỗi biên dịch Java, hãy dùng một kiểu `public` giả lập trong package `internal` và tham chiếu thật ở field/constructor/phương thức của `order`. Một dòng `import` không được sử dụng chưa chắc tạo phụ thuộc trong bytecode để phép kiểm chứng báo lỗi. Sau thí nghiệm phải bỏ mã cố ý vi phạm.
+To test scenario B and observe a **Spring Modulith violation** rather than a Java compilation error, use a simulated `public` type in the `internal` package and actually reference it in a field, constructor, or method in `order`. An unused `import` statement might not produce a bytecode dependency strong enough for verification to report. Remove the intentional violation after the experiment.
 
-**Đừng sửa lỗi bằng cách đưa repository vào package API hoặc chuyển module thành open** chỉ để test qua. Việc đó làm yếu ranh giới nghiệp vụ. Sửa đúng bằng một thao tác facade phù hợp, giữ implementation phía module sở hữu.
+**Do not fix errors by moving repositories into API packages or switching the module to open** just to pass tests. That weakens business boundaries. Fix it properly with a suitable facade operation, keeping implementations on the owning module's side.
 
-Các kết quả PASS/FAIL trên là **kỳ vọng theo thiết kế mẫu**, chưa phải kết quả thực thi trên repository của người học.
+The PASS/FAIL results above are **design-based expectations**, not test execution output from a learner's repository.
 
-## 8. `@ApplicationModuleTest` kiểm tra facade vận hành thế nào?
+## 8. How does `@ApplicationModuleTest` verify facade behavior?
 
-Test kiến trúc chỉ cho biết **mã phụ thuộc đúng ranh giới**, chưa chứng minh Spring tạo bean hoặc hành vi giữ hàng đúng. `@ApplicationModuleTest` giúp bootstrapping và kiểm thử một application module trong ngữ cảnh phù hợp.
+Architecture tests only confirm **code respects dependency boundaries**; they do not prove Spring creates beans or that reservation behavior is right. `@ApplicationModuleTest` helps bootstrap and test an application module in the proper context.
 
-Ví dụ kiểm tra bean facade có mặt khi khởi tạo module `inventory`:
+Example checking that the facade bean is present when booting `inventory`:
 
 ```java
 // src/test/java/com/example/shop/inventory/InventoryModuleTest.java
@@ -384,94 +384,94 @@ class InventoryModuleTest {
 }
 ```
 
-Test minh họa này cần cấu hình module test, repository bean/datasource hoặc test double thích hợp để application context nạp được. Nó chứng minh **điểm vào facade được cung cấp trong runtime**, không khẳng định mọi trường hợp giữ hàng đúng.
+This illustrative test requires module test setup, repository beans/datasources, or suitable test doubles so the application context can load. It proves **the facade entry point is provided at runtime**, not that every reservation case behaves properly.
 
-Để kiểm tra hợp đồng `reserve`, bổ sung các tình huống có dữ liệu kiểm soát:
+To verify the `reserve` contract, add scenarios with controlled data:
 
-| Trường hợp | Kỳ vọng hành vi | Nhóm test |
+| Case | Behavioral expectation | Test category |
 | --- | --- | --- |
-| SKU hợp lệ và còn đủ hàng | `ReservationResult.accepted() == true`; dữ liệu giữ hàng được lưu đúng | Module + database/integration |
-| SKU không tồn tại hoặc không đủ hàng | Kết quả từ chối ổn định; số lượng không bị trừ | Module + database |
-| Số lượng bằng 0/âm | `INVALID_REQUEST`; repository không bị gọi | Unit/module |
-| Hai yêu cầu đồng thời vượt số lượng thực | Không được giữ vượt tồn kho | Integration/concurrency |
-| Tạo đơn thất bại sau khi đã giữ hàng | Có xử lý hoàn tác/bù trừ theo thiết kế | Integration liên module |
-| Cập nhật tồn kho tạo sự kiện | Event phù hợp được phát và listener xử lý đúng, kể cả trường hợp lặp | Event/integration |
+| Valid SKU with sufficient stock | `ReservationResult.accepted() == true`; reservation data persisted properly | Module + database/integration |
+| Missing SKU or insufficient stock | Stable rejection outcome; stock is not deducted | Module + database |
+| Zero or negative quantity | `INVALID_REQUEST`; repository is not invoked | Unit/module |
+| Two concurrent requests exceeding real stock | Must not over-reserve stock | Integration/concurrency |
+| Order creation fails after reserving stock | Undo/compensation runs as designed | Cross-module integration |
+| Stock update emits event | Appropriate event published and handled properly, including duplicates | Event/integration |
 
-Nếu module `inventory` công bố sự kiện qua `inventory::events`, người tiêu thụ sự kiện phải được phép dùng interface ấy và có test phát/nhận riêng. **Event là một hợp đồng giao tiếp khác với facade đồng bộ**; chọn cơ chế nào phụ thuộc vào độ ghép nối và yêu cầu thời gian/transaction của luồng nghiệp vụ.
+If `inventory` publishes events via `inventory::events`, event consumers must be permitted to use that interface and have separate publish/receive tests. **Events are a different communication contract from synchronous facades**; choosing between them depends on coupling and timing/transaction requirements of the business flow.
 
-## 9. Quality gate CI: kiểm tra cả ranh giới lẫn hành vi
+## 9. CI quality gate: verifying both boundaries and behavior
 
-Lồng bài test `ModulithArchitectureTest` vào test suite bình thường của dự án, cùng các test facade và database/tích hợp phù hợp.
+Include `ModulithArchitectureTest` in the project's regular test suite alongside appropriate facade and database/integration tests.
 
-Ví dụ với Gradle:
+Example with Gradle:
 
 ```bash
 ./gradlew test
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 mvn test
 ```
 
-Một quality gate CI tối thiểu cần xác nhận:
+A minimal CI quality gate should verify:
 
-1. **Biên dịch đúng:** public API types có thể được người tiêu thụ sử dụng theo luật Java.
-2. **Kiến trúc đúng:** `ApplicationModules.verify()` PASS; `order` không dùng `inventory.internal` hoặc named interface chưa cấp phép.
-3. **Wiring đúng:** `@ApplicationModuleTest` xác nhận có bean facade và module khởi tạo ở phạm vi test phù hợp.
-4. **Hành vi đúng:** test repository, transaction, event và tích hợp xác nhận facade thực hiện đúng cam kết nghiệp vụ.
-5. **Review hợp đồng:** thay đổi `@NamedInterface`, `allowedDependencies` hoặc DTO/facade public có lý do rõ và đánh giá được ảnh hưởng người tiêu thụ.
+1. **Clean compilation:** public API types are usable by consumers under Java rules.
+2. **Valid architecture:** `ApplicationModules.verify()` PASSES; `order` does not use `inventory.internal` or unpermitted named interfaces.
+3. **Correct wiring:** `@ApplicationModuleTest` confirms the facade bean exists and the module initializes in the appropriate test scope.
+4. **Correct behavior:** repository, transaction, event, and integration tests confirm the facade fulfills business commitments.
+5. **Contract review:** changes to `@NamedInterface`, `allowedDependencies`, or public DTOs/facades have clear justification and consumer impact assessment.
 
-Khi một bài test bắt buộc thất bại, job CI cần thất bại để chặn hồi quy. Test `verify()` nên chạy mỗi lần đổi mã, vì một import trực tiếp vào implementation có thể xuất hiện trong thay đổi rất nhỏ mà không làm hỏng test hành vi hiện có.
+When a mandatory test fails, the CI job must fail to block regressions. The `verify()` test should run on every code change, because a direct import to an implementation can appear in a tiny commit without breaking existing behavioral tests.
 
-## 10. Các hiểu lầm thường gặp
+## 10. Common misconceptions
 
-**“Named interface chính là facade.”** Không. Named interface là một **nhóm kiểu công bố**; facade là **mẫu thiết kế điểm vào cho hành vi**. Một named interface có thể chứa nhiều façade/DTO hoặc chỉ chứa sự kiện.
+**"A named interface is a facade."** No. A named interface is an **exposed group of types**; a facade is an **entry-point design pattern for behavior**. A named interface can hold multiple facades/DTOs or only events.
 
-**“Chỉ cần tạo class `InventoryFacade` là `order` dùng hợp lệ.”** Chưa đủ. Nếu class nằm ở subpackage của closed module và chưa được công bố, `verify()` vẫn có thể từ chối phụ thuộc đó. Đặt facade ở API mặc định hoặc package `@NamedInterface` phù hợp.
+**"Just create an `InventoryFacade` class and `order` can use it validly."** Insufficient. If the class sits in an unexposed subpackage of a closed module, `verify()` may still reject that dependency. Place the facade in the default API or an appropriate `@NamedInterface` package.
 
-**“`@NamedInterface` tự đăng ký bean facade.”** Không. Spring tạo bean qua cơ chế dependency injection/component scan/configuration riêng. Interface API phải có implementation thực tế nếu module tiêu thụ cần inject nó.
+**"`@NamedInterface` automatically registers the facade bean."** No. Spring creates beans via separate dependency injection, component scanning, or configuration mechanisms. An API interface must have a real implementation if consuming modules need to inject it.
 
-**“Facade nghĩa là công bố cả implementation.”** Không. Có thể công bố interface facade và DTO, giữ lớp `@Service` hiện thực cùng repository ở `internal`.
+**"Using a facade means exposing the implementation too."** No. You can expose the facade interface and DTOs while keeping the implementing `@Service` class and repositories in `internal`.
 
-**“Thêm `inventory::reservations` thì được quyền dùng mọi kiểu của `inventory`.”** Không. Đó là quyền đến một named interface cụ thể. Các API mặc định, named interface khác và phần nội bộ là những phần khác nhau.
+**"Adding `inventory::reservations` grants access to all types in `inventory`."** No. That grants permission only to a specific named interface. Default APIs, other named interfaces, and internals are distinct surfaces.
 
-**“`ApplicationModules.verify()` PASS thì nghiệp vụ được bảo đảm.”** Không. Phép thử kiến trúc kiểm chứng quan hệ giữa các module; database, transaction, concurrency và phát/nhận event cần các test riêng.
+**"If `ApplicationModules.verify()` PASSES, the business logic is guaranteed."** No. Architecture tests check inter-module relationships; databases, transactions, concurrency, and event publishing/handling require dedicated tests.
 
-**“Facade càng nhiều phương thức càng tốt.”** Một facade quá rộng thành API tổng hợp khó ổn định; mỗi người tiêu thụ nhìn thấy quyền quá lớn. Hãy nhóm thao tác theo năng lực nghiệp vụ, cân nhắc nhiều named interface khi trách nhiệm và người dùng khác nhau.
+**"The more methods a facade has, the better."** An overly broad facade becomes a hard-to-stabilize catch-all API; every consumer sees excessive capabilities. Group operations by business capability and consider multiple named interfaces when responsibilities and consumers differ.
 
-## 11. Bài thực hành: đưa một phụ thuộc repository về facade
+## 11. Practice exercise: routing a repository dependency back to a facade
 
-### Bối cảnh
+### Context
 
-Ban đầu, `order` gọi trực tiếp `inventory.internal.StockRepository` để giữ hàng. Khi refactor, cần giữ `inventory` ở chế độ **closed module** và chỉ công bố năng lực đặt giữ hàng.
+Initially, `order` directly called `inventory.internal.StockRepository` to reserve stock. During refactoring, keep `inventory` as a **closed module** and expose only the stock reservation capability.
 
-### Yêu cầu thực hiện
+### Tasks
 
-1. **Xác định ranh giới:** ghi rõ `inventory` sở hữu repository, entity, luật đặt giữ hàng và transaction; `order` chỉ yêu cầu kết quả giữ hàng.
-2. **Thiết kế hợp đồng:** tạo `InventoryReservationFacade.reserve(...)` và `ReservationResult` trong package `inventory.api.reservations`, không trả về entity/repository nội bộ.
-3. **Công bố package:** khai báo `@NamedInterface("reservations")` trong đúng `package-info.java`.
-4. **Chuyển implementation:** dùng `InventoryReservationService` ở `inventory.internal` để hiện thực facade, thao tác repository phía sau.
-5. **Giới hạn module tiêu thụ:** đặt `allowedDependencies = "inventory::reservations"` ở `order`, thay import repository bằng facade.
-6. **Viết test kiến trúc:** tạo JUnit test `ApplicationModules.of(ShopApplication.class).verify()`; chạy baseline, tạo phụ thuộc sai và khôi phục.
-7. **Viết test hành vi:** kiểm tra giữ hàng thành công/thất bại, yêu cầu không hợp lệ, giao dịch và trường hợp đồng thời; bổ sung `@ApplicationModuleTest` để xác nhận wiring của facade.
-8. **Khóa hồi quy:** chạy test trong CI; review mỗi thay đổi bổ sung kiểu public trong named interface hoặc nới `allowedDependencies`.
+1. **Define boundaries:** state explicitly that `inventory` owns repositories, entities, reservation rules, and transactions; `order` only requests reservation outcomes.
+2. **Design the contract:** create `InventoryReservationFacade.reserve(...)` and `ReservationResult` in `inventory.api.reservations`, without returning internal entities or repositories.
+3. **Expose the package:** declare `@NamedInterface("reservations")` in the matching `package-info.java`.
+4. **Move implementation:** use `InventoryReservationService` in `inventory.internal` to implement the facade and interact with the repository behind it.
+5. **Restrict the consuming module:** set `allowedDependencies = "inventory::reservations"` on `order` and replace repository imports with the facade.
+6. **Write the architecture test:** create the `ApplicationModules.of(ShopApplication.class).verify()` JUnit test; run the baseline, introduce invalid dependencies, and restore.
+7. **Write behavioral tests:** test reservation success/failure, invalid requests, transactions, and concurrency; add `@ApplicationModuleTest` to confirm facade wiring.
+8. **Lock against regression:** run tests in CI; review every change adding public types to named interfaces or widening `allowedDependencies`.
 
-### Tự kiểm tra
+### Self-check
 
-- **Facade làm gì mà named interface không làm?** Facade định nghĩa điểm vào hành vi và có implementation; named interface xác định nhóm kiểu công khai phục vụ kiểm chứng kiến trúc.
-- **Vì sao `ReservationResult` nằm trong named interface cùng facade?** Vì nó là kiểu kết quả trong chữ ký public mà module tiêu thụ cần tham chiếu.
-- **Có bắt buộc named interface chỉ chứa một facade không?** Không. Có thể có nhiều kiểu hợp đồng, nhưng phải kiểm soát phạm vi để tránh công bố dư.
-- **Vì sao `order` không được inject `InventoryReservationService` trực tiếp?** Vì đó là implementation thuộc `inventory.internal`; dependency phải hướng vào `InventoryReservationFacade` được công bố.
-- **`verify()` phát hiện gì và còn thiếu gì?** Nó phát hiện phụ thuộc kiến trúc sai; cần test module, database, sự kiện và tích hợp để xác nhận hành vi.
+- **What does a facade do that a named interface does not?** A facade defines a behavioral entry point backed by an implementation; a named interface identifies a group of public types for architectural verification.
+- **Why is `ReservationResult` in the named interface alongside the facade?** Because it is the return type in the public signature that consuming modules must reference.
+- **Must a named interface contain only one facade?** No. It can contain multiple contract types, though scope must be controlled to avoid over-exposing.
+- **Why shouldn't `order` inject `InventoryReservationService` directly?** Because that is an implementation in `inventory.internal`; dependencies must target the exposed `InventoryReservationFacade`.
+- **What does `verify()` catch, and what is still missing?** It catches invalid architectural dependencies; module, database, event, and integration tests are needed to confirm behavior.
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-**Facade** tạo một điểm vào hành vi có ngữ nghĩa nghiệp vụ và che giấu chi tiết nội bộ. **Named interface** gắn tên cho phần API module công bố, có thể chứa facade cùng các DTO/sự kiện cần thiết. Khi đặt facade trong package có **`@NamedInterface`**, giữ implementation/repository ở `internal`, và hạn chế module tiêu thụ bằng **`allowedDependencies = "module::interface"`**, ứng dụng có một hợp đồng dễ hiểu và có thể kiểm chứng. **`ApplicationModules.verify()`** bảo vệ quan hệ phụ thuộc trong CI; **`@ApplicationModuleTest`** và các test sự kiện, database, tích hợp bảo vệ chức năng thật.
+A **facade** creates a business-meaningful behavioral entry point that hides internal details. A **named interface** names the part of a module's API exposed to others, which may include facades along with required DTOs and events. Placing the facade in a **`@NamedInterface`** package, keeping implementations/repositories in `internal`, and restricting consumers with **`allowedDependencies = "module::interface"`** gives the application a clear, verifiable contract. **`ApplicationModules.verify()`** protects dependency relationships in CI, while **`@ApplicationModuleTest`** and event, database, and integration tests protect real functionality.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith Reference — Application Modules và Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith Reference — Application Modules and Named Interfaces](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith Reference — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
 - [Spring Modulith Reference — Integration Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html)

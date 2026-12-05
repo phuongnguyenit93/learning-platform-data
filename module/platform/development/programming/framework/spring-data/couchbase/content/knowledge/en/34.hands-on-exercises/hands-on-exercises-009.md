@@ -1,89 +1,89 @@
-# Thực hiện giao dịch chuyển tiền giữa nhiều tài liệu trong Spring Data Couchbase
+# Performing Multi-Document Money Transfers with Transactions in Spring Data Couchbase
 
-## 1. Bối cảnh bài thực hành
+## 1. Exercise Context
 
-Giả sử hệ thống nội bộ có hai ví tiền được biểu diễn bằng **hai document độc lập** trong Couchbase. Người dùng yêu cầu chuyển 250.000 VND từ ví A sang ví B. Nếu chương trình trừ tiền A trước rồi cộng tiền B ở một thao tác KV khác, lỗi mạng hoặc crash giữa hai bước có thể khiến A bị trừ nhưng B chưa được cộng. Nếu client timeout rồi gửi lại cùng yêu cầu, chương trình có thể trừ tiền thêm một lần nữa.
+Suppose an internal system maintains two wallets represented as **two independent documents** in Couchbase. A user requests transferring 250,000 VND from wallet A to wallet B. If the application debits A first and then credits B in a separate KV operation, a network failure or process crash between the two steps can leave A debited without crediting B. If the client times out and retries the same request, the application might debit the funds a second time.
 
-Để xử lý tình huống này, bài lab dùng **Couchbase transactions** thực hiện trong cùng một giao dịch: đọc hai Account, kiểm tra quy tắc nghiệp vụ, cập nhật cả hai số dư và tạo một **transfer record có ID xác định** nhằm giúp nhận diện yêu cầu trùng. Khi giao dịch không thể commit, không được báo “đã chuyển tiền”. Khi kết quả commit không rõ ràng vì timeout/mất kết nối, không được bắt đầu một giao dịch chuyển mới với ID khác; phải kiểm tra trạng thái giao dịch cũ và giải quyết theo chính sách.
+To handle this, the lab uses **Couchbase transactions** to execute within one transaction: read both Accounts, verify business rules, update both balances, and create a **deterministic-ID transfer record** to detect duplicate requests. When the transaction fails to commit, it must never report "transferred." When the commit outcome is ambiguous due to a timeout or disconnect, it must never start a brand-new transfer under a different ID; it must check the prior transaction's state and resolve it per policy.
 
-Bài thuộc chương **Bài thực hành** của module **SPRING_DATA_COUCHBASE**: xây dựng tầng truy cập Couchbase bằng document mapping, repository, `CouchbaseTemplate` và SQL++, đồng thời học bucket/scope/collection, chỉ mục, TTL, CAS, giao dịch, lựa chọn synchronous/reactive API, tính nhất quán và khả năng vận hành. Để quan sát cơ chế nhiều document rõ nhất, đường ghi chính sẽ dùng **Couchbase Java SDK Transactions API**; phần cuối phân tích ranh giới tích hợp với Spring Data.
+This lesson belongs to the **Hands-on Exercises** chapter of the **SPRING_DATA_COUCHBASE** module: building a Couchbase access layer with document mapping, repositories, `CouchbaseTemplate`, and SQL++, while learning buckets/scopes/collections, indexes, TTL, CAS, transactions, synchronous/reactive API choices, consistency, and operability. To make the multi-document mechanism clearest, the primary write path uses the **Couchbase Java SDK Transactions API**; a later section analyzes integration boundaries with Spring Data.
 
-> **Phạm vi an toàn:** Đây là bài lab **chuyển số dư nội bộ giả lập**, không phải thiết kế đủ điều kiện sử dụng cho hệ thống ngân hàng, ví điện tử thực tế, thanh toán liên ngân hàng hay một sổ cái kế toán tuân thủ quy định. Các hệ thống ấy cần thêm double-entry ledger bất biến, đối soát độc lập, quy định kế toán, AML/fraud, kiểm toán, phục hồi và đánh giá bảo mật. Không thực hiện thử nghiệm phá lỗi hoặc chuyển tiền trên dữ liệu tài chính thật.
+> **Safety scope:** This lab models **simulated internal balance transfers**, not a design qualified for real banking systems, production e-wallets, interbank clearing, or compliant accounting ledgers. Such systems additionally require immutable double-entry ledgers, independent reconciliation, accounting regulations, AML/fraud controls, auditing, disaster recovery, and security assessments. Never run fault-injection tests or transfer tests on real financial data.
 
-Mọi dòng “kỳ vọng” là kết quả toán học từ dữ liệu mẫu, **không** phải kết quả đã chạy trên cluster. Tên class/method/options thay đổi theo tổ hợp Couchbase Server, Java SDK và Spring Data; cần đối chiếu tài liệu chính thức của phiên bản đang dùng trước khi copy code.
+Every "expected" value is a mathematical consequence of the sample data—**not** output captured from a live cluster. Class, method, and option names vary across Couchbase Server, Java SDK, and Spring Data combinations; verify against official documentation for your exact versions before copying code.
 
-## 2. Mục tiêu học tập
+## 2. Learning Objectives
 
-Sau bài thực hành, bạn cần làm được:
+After this exercise, you should be able to:
 
-1. Mô tả rõ vì sao hai lệnh KV `replace` liên tiếp **không tạo ra một giao dịch chuyển tiền nguyên tử**.
-2. Xác định các bất biến: số tiền phải dương, cùng tenant và currency, đủ số dư, đúng trạng thái tài khoản, tổng tiền được bảo toàn, một yêu cầu không thực thi trùng.
-3. Thiết kế ba document `Account A`, `Account B`, `Transfer` và ID có quy tắc rõ trong bucket/scope/collection.
-4. Viết callback `cluster.transactions().run(ctx -> ...)` để đọc/cập nhật hai Account và tạo transfer marker **trong cùng transaction**.
-5. Tách validation nghiệp vụ, conflict/retry, transaction failure và **commit ambiguous**; không bắt mọi lỗi rồi gửi lại tiền.
-6. Giải thích vì sao callback transaction có thể được SDK chạy lại, và tác dụng phụ bên ngoài callback (email, payment API, message broker) cần outbox/idempotency.
-7. Phân biệt CAS/`@Version` trên một Account với transaction đảm bảo một tập mutation nhiều document.
-8. Thử hai giao dịch đồng thời trừ cùng Account, bảo đảm không chi vượt mức theo business rule khi mọi writer dùng đúng protocol.
-9. Kiểm tra trước/sau bằng KV, SQL++ và số liệu đối soát; hiểu giới hạn GSI consistency và các phép đọc tại thời điểm khác nhau.
-10. Thiết kế retry an toàn, kiểm thử mất kết nối, hoạt động idempotent, phục hồi sự cố, rollback/compensation và giám sát.
+1. Explain clearly why two consecutive KV `replace` commands **do not form an atomic money transfer**.
+2. Define key invariants: positive amount, matching tenant and currency, sufficient funds, valid account state, conservation of total funds, and no duplicate execution per request.
+3. Design three documents (`Account A`, `Account B`, `Transfer`) and deterministic IDs across buckets/scopes/collections.
+4. Write a `cluster.transactions().run(ctx -> ...)` callback to read/update both Accounts and insert a transfer marker **within one transaction**.
+5. Separate business validation, conflicts/retries, definite transaction failures, and **ambiguous commits**—never catching every error and resending money.
+6. Explain why a transaction callback may be retried by the SDK, and why external side effects (email, payment APIs, message brokers) require outbox/idempotency.
+7. Distinguish single-Account CAS/`@Version` from transactions protecting a multi-document set of mutations.
+8. Test two concurrent transactions debiting the same Account, ensuring no overdraft per business rules when all writers follow the protocol.
+9. Verify before/after state via KV, SQL++, and reconciliation totals, understanding GSI consistency limits and multi-point reads.
+10. Design safe retries, disconnect testing, idempotent execution, incident recovery, rollback/compensation, and monitoring.
 
-### 2.1. Bài cần nộp
+### 2.1. Deliverables
 
-| Artefact | Bằng chứng cần có |
+| Artifact | Required Evidence |
 | --- | --- |
-| Mô hình dữ liệu | JSON Account A/B và Transfer, document ID, tenant/currency |
-| Baseline | Số dư từng account, tổng tiền và transfer record trước thao tác |
-| Anti-pattern | Kịch bản ghi hai document rời rạc và cửa sổ lỗi |
-| Transaction source | Code callback + validation + ID ổn định |
-| Happy path | Hai số dư cuối, transfer record, bất biến tổng tiền |
-| Idempotency | Gửi lại cùng request ID không trừ/cộng tiền thêm |
-| Failure tests | Thiếu tiền, sai tenant, cùng account, conflict, timeout |
-| Concurrent transfers | Hai request cùng nguồn, một test tranh chấp có kiểm soát |
-| Đối soát | SQL++/KV, metrics, anomaly/report |
-| Runbook | Quy trình canary, dừng, xử lý ambiguous và cleanup lab |
+| Data model | JSON for Account A/B and Transfer, document IDs, tenant/currency |
+| Baseline | Account balances, sum total, and absent transfer record pre-run |
+| Anti-pattern | Two-separate-document scenario and its failure window |
+| Transaction source | Callback code + validation + deterministic IDs |
+| Happy path | Final balances, transfer record, total-conservation invariant |
+| Idempotency | Resending the same request ID does not double-debit/credit |
+| Failure tests | Insufficient funds, wrong tenant, same account, conflict, timeout |
+| Concurrent transfers | Two requests from the same source, controlled contention test |
+| Reconciliation | SQL++/KV checks, metrics, anomaly/report |
+| Runbook | Canary, halt, ambiguous-outcome resolution, and lab cleanup steps |
 
-**Definition of Done:** Chỉ đánh dấu PASS khi hai account và transfer record đạt trạng thái nhất quán, tổng tiền được bảo toàn, request trùng không làm chuyển thêm, dữ liệu tenant khác không bị ảnh hưởng, và các tình huống lỗi được phân loại rõ. Không đạt chỉ vì chương trình chạy hết mà không ném exception.
+**Definition of Done:** Mark PASS only when both Accounts and the transfer record reach a consistent state, total funds are conserved, duplicate requests cause no extra transfer, other tenants' data remain untouched, and all error paths are classified clearly. Passing does not mean merely running to completion without throwing an exception.
 
-## 3. Điều kiện môi trường và quyền hạn
+## 3. Environment Requirements and Permissions
 
-### 3.1. Chuẩn bị lab
+### 3.1. Lab Setup
 
-- Couchbase Server hỗ trợ **distributed ACID transactions** của Java SDK phiên bản được chọn. Xác minh phiên bản/edition, tính năng và cấu hình giao dịch trên cluster trước khi thực hành.
-- Bucket `commerce`, scope `banking_lab`, collection `accounts` và `transfers` trong một **workspace thử nghiệm**; tùy môi trường dùng tên khác, thay đồng bộ tất cả câu lệnh.
-- Java 17+ và Couchbase Java SDK 3.x phiên bản tương thích; nếu dùng Spring Boot/Spring Data, chọn BOM/driver version nhất quán.
-- Service account có quyền KV cần thiết trên cả hai collection, quyền/phạm vi transactions và quyền Query/Index cho phần đối soát.
-- Một client Query Workbench/SQL++ để seed và xem kế hoạch truy vấn; không bắt buộc SQL++ khi cập nhật account theo document ID.
-- Có quy trình backup/restore lab, dữ liệu riêng, khả năng reset **đúng ID lab**, logging đã che thông tin nhạy cảm.
+- Couchbase Server supporting **distributed ACID transactions** for your chosen Java SDK version. Verify version/edition, features, and transaction configuration on the cluster beforehand.
+- Bucket `commerce`, scope `banking_lab`, collections `accounts` and `transfers` in an **isolated test workspace**; if using different names, update every command consistently.
+- Java 17+ and a compatible Couchbase Java SDK 3.x; with Spring Boot/Spring Data, choose a consistent BOM and driver version.
+- Service account with required KV permissions on both collections, transaction/ATR metadata permissions, and Query/Index permissions for reconciliation.
+- Query Workbench/SQL++ client for seeding and plan inspection; SQL++ is not required to update Accounts by document ID.
+- Lab backup/restore procedures, isolated test data, ability to reset **strictly lab IDs**, and sanitized logging.
 
-Các thao tác transaction cần cấu hình thời gian tối đa, khả năng truy cập metadata/transaction ATR và yêu cầu durability đúng theo SDK/Server. Nếu thiếu quyền hoặc không hỗ trợ Transactions API, ghi `BLOCKED_BY_ENVIRONMENT` trong bảng thực hành; **không thay bằng hai KV replace rồi tự gọi đó là giao dịch**.
+Transactions require configured timeouts, metadata/ATR collection access, and appropriate durability per SDK/Server. If permissions or Transactions API support are missing, record `BLOCKED_BY_ENVIRONMENT` in your worksheet—**never replace it with two KV replaces and call it a transaction**.
 
-### 3.2. Phiếu phiên bản
+### 3.2. Version Sheet
 
-| Thành phần | Giá trị cần điền trước khi chạy |
+| Component | Value to Fill Before Running |
 | --- | --- |
-| Couchbase Server/edition | Chưa xác minh |
-| Couchbase Java SDK | Chưa xác minh |
-| Spring Boot/Spring Data | Chưa xác minh |
-| Bucket/scope/collections | `commerce.banking_lab.accounts` và `commerce.banking_lab.transfers` |
-| Transaction metadata location | Chưa xác minh theo SDK/config |
-| Transaction timeout/durability | Chưa cấu hình trong lab |
-| Số luồng concurrent | Chưa đo |
-| Có writer ngoài transaction? | Phải kiểm kê |
-| Người chịu trách nhiệm cleanup | Chưa chỉ định |
+| Couchbase Server/edition | Unverified |
+| Couchbase Java SDK | Unverified |
+| Spring Boot/Spring Data | Unverified |
+| Bucket/scope/collections | `commerce.banking_lab.accounts` and `commerce.banking_lab.transfers` |
+| Transaction metadata location | Unverified per SDK/config |
+| Transaction timeout/durability | Unconfigured in lab |
+| Concurrent thread count | Unmeasured |
+| Are any non-transactional writers active? | Must audit |
+| Cleanup owner | Unassigned |
 
-### 3.3. Nguyên tắc thao tác
+### 3.3. Operational Rules
 
-1. Chỉ dùng tenant `LAB-TRANSFER-A` và document giả có tiền tố `account::LAB-TRANSFER-A::`, `transfer::LAB-TRANSFER-A::`.
-2. Không tạo/ghi đè tài khoản thật hoặc dùng credential của hệ thống thanh toán.
-3. Không `DELETE FROM accounts` trên một collection dùng chung; chỉ cleanup ID lab theo danh sách đã lưu.
-4. Tách quyền **khởi tạo chuyển tiền**, **xem số dư**, **đối soát** và **thực hiện DDL**.
-5. Không in raw token, thông tin định danh cá nhân, credentials hoặc nội dung giao dịch thật vào logs.
-6. Không đặt TTL ngắn lên Account hoặc transfer idempotency marker, vì expiration có thể làm hỏng lịch sử và cho phép chuyển trùng.
-7. Không tuyên bố “đã chuyển thành công” từ một result ambiguous chỉ vì retry không ném lỗi.
+1. Use only tenant `LAB-TRANSFER-A` and synthetic documents prefixed `account::LAB-TRANSFER-A::` and `transfer::LAB-TRANSFER-A::`.
+2. Never create/overwrite real accounts or use payment-system credentials.
+3. Never run `DELETE FROM accounts` on a shared collection; clean up strictly from your saved list of lab IDs.
+4. Separate permissions for **transfer initiation**, **balance reads**, **reconciliation**, and **DDL**.
+5. Never print raw tokens, PII, credentials, or real transaction details in logs.
+6. Never set short TTLs on Accounts or transfer idempotency markers, because expiration breaks history and re-enables duplicate transfers.
+7. Never declare "transfer succeeded" after an ambiguous result merely because a retry did not throw.
 
-## 4. Mô hình dữ liệu và bất biến giao dịch
+## 4. Data Model and Transaction Invariants
 
-### 4.1. Tài khoản nguồn
+### 4.1. Source Account
 
 ID `account::LAB-TRANSFER-A::A`, collection `accounts`:
 
@@ -99,9 +99,9 @@ ID `account::LAB-TRANSFER-A::A`, collection `accounts`:
 }
 ```
 
-### 4.2. Tài khoản đích
+### 4.2. Destination Account
 
-ID `account::LAB-TRANSFER-A::B`, cùng collection:
+ID `account::LAB-TRANSFER-A::B`, same collection:
 
 ```json
 {
@@ -115,9 +115,9 @@ ID `account::LAB-TRANSFER-A::B`, cùng collection:
 }
 ```
 
-Hai account cùng currency VND và tenant A. `balanceMinor` là **số nguyên theo đơn vị tiền nhỏ nhất đã thống nhất cho VND trong lab**, không dùng `double` hoặc tự nhân/chia 100. Nếu hệ thống hỗ trợ nhiều currency, phải dùng quy tắc định lượng/rounding chính xác theo từng currency; **không** làm conversion trong giao dịch demo.
+Both Accounts share currency `VND` and tenant A. `balanceMinor` is an **integer in the agreed VND minor unit for the lab**, never `double` or arbitrary `*100`/`/100` scaling. Multi-currency systems must apply exact currency-specific precision/rounding rules—**never** perform FX conversion inside this demo transaction.
 
-### 4.3. Transfer record sẽ được tạo khi commit
+### 4.3. Transfer Record Created on Commit
 
 ID `transfer::LAB-TRANSFER-A::REQ-0001`, collection `transfers`:
 
@@ -135,61 +135,61 @@ ID `transfer::LAB-TRANSFER-A::REQ-0001`, collection `transfers`:
 }
 ```
 
-`createdAt` là mốc **minh họa**. Trong code, thời gian do application cấp một lần cho **logical request**, không gọi đồng hồ tùy tiện trong callback có thể retry.
+`createdAt` is **illustrative**. In code, the timestamp is assigned once per **logical request** by the application, rather than calling the clock inside a retryable callback.
 
-Transfer document ở đây kiêm **receipt/idempotency record**: nó chỉ xuất hiện cùng hai cập nhật số dư nếu transaction commit hoàn tất. Trong hệ thống tài chính thực, thường cần thêm **immutable double-entry journal** (ít nhất hai posting cân bằng debit/credit) để làm nguồn chân lý kế toán, không xem mỗi current balance + một receipt là sổ cái đầy đủ.
+Here, the Transfer document serves as both **receipt and idempotency record**: it appears alongside both balance updates only when the transaction commits completely. Real financial systems typically also require an **immutable double-entry journal** (at least two balanced debit/credit postings) as the accounting source of truth rather than treating current balances plus one receipt as a full ledger.
 
-### 4.4. Định nghĩa yêu cầu chuyển tiền
+### 4.4. Transfer Request Definition
 
 ```text
-tenantId      = LAB-TRANSFER-A       (từ context đáng tin cậy)
-requestId     = REQ-0001             (ổn định qua mọi retry)
+tenantId      = LAB-TRANSFER-A       (from trusted context)
+requestId     = REQ-0001             (stable across all retries)
 sourceId      = account::LAB-TRANSFER-A::A
 destinationId = account::LAB-TRANSFER-A::B
 amountMinor   = 250000
 currency      = VND
 ```
 
-Không lấy tenant từ JSON do client tự khai để suy quyền. Trong hệ thống thật, principal được xác thực và policy định nghĩa **ai được phép debit** tài khoản nguồn; biết document ID hoặc CAS không đồng nghĩa được quyền chuyển tiền.
+Never take `tenant` from client-supplied JSON to infer authorization. In real systems, the authenticated principal and authorization policy decide **who may debit** the source account; knowing a document ID or CAS grants zero transfer rights.
 
-### 4.5. Bất biến cần giữ
+### 4.5. Invariants to Preserve
 
-| Bất biến | Công thức/điều kiện | Mức cần kiểm |
+| Invariant | Formula / Condition | Where Checked |
 | --- | --- | --- |
-| Số tiền hợp lệ | `amountMinor > 0` | Trước transaction |
-| Không tự chuyển cho mình | `sourceId != destinationId` | Trước transaction |
-| Cùng tenant | `source.tenantId = dest.tenantId = trustedTenant` | Trong transaction |
-| Cùng currency | Cả hai là VND và request currency VND | Trong transaction |
-| Trạng thái cho phép | `source.state = dest.state = ACTIVE` | Trong transaction |
-| Không âm số dư nguồn | `source.balanceMinor >= amountMinor` | Trong transaction |
-| Bảo toàn tiền | `A_after + B_after = A_before + B_before` | Hậu kiểm |
-| Tránh overflow | `Math.addExact`/`subtractExact` | Trong transaction |
-| Không chuyển trùng | Mỗi `tenantId+requestId` chỉ một logical transfer | Marker ID + xử lý retry |
-| Mutation đồng bộ | Hai Account và transfer record commit/abort như một đơn vị | SDK transaction |
-| Không trộn ngoài giao thức | Tất cả writer quan trọng dùng protocol được kiểm soát | Kiểm kê writer |
+| Valid amount | `amountMinor > 0` | Before transaction |
+| No self-transfer | `sourceId != destinationId` | Before transaction |
+| Same tenant | `source.tenantId = dest.tenantId = trustedTenant` | Inside transaction |
+| Same currency | Both VND and request currency VND | Inside transaction |
+| Allowed state | `source.state = dest.state = ACTIVE` | Inside transaction |
+| Non-negative source balance | `source.balanceMinor >= amountMinor` | Inside transaction |
+| Money conservation | `A_after + B_after = A_before + B_before` | Post-check |
+| Overflow guard | `Math.addExact`/`subtractExact` | Inside transaction |
+| No duplicate transfer | One logical transfer per `tenantId+requestId` | Marker ID + retry handling |
+| Atomic mutation | Both Accounts and transfer record commit/abort as one unit | SDK transaction |
+| No off-protocol writers | All critical writers follow controlled protocol | Writer audit |
 
-Khi dữ liệu đang có nhiều transfer đồng thời, invariant tổng tiền chỉ áp dụng cho **phạm vi dòng tiền mà bạn đang đo**; account có thể nhận/gửi tiền từ các nguồn khác. Trong lab cô lập không có deposit/withdrawal khác, tổng A+B là một baseline hữu ích.
+When concurrent transfers run elsewhere, total-balance conservation applies only to the **scope of cash flows you control**; accounts might receive or send funds from other sources. In an isolated lab with no external deposits or withdrawals, `A + B` is a clean baseline.
 
-## 5. Bảng tính kỳ vọng trước/sau
+## 5. Before/After Expectations Table
 
-Đối với một lần chuyển 250.000 VND từ A sang B:
+For one transfer of 250,000 VND from A to B:
 
-| Chỉ số | Trước | Sau thành công | Thay đổi |
+| Metric | Before | After Success | Delta |
 | --- | ---: | ---: | ---: |
-| Số dư A | 1.500.000 | 1.250.000 | −250.000 |
-| Số dư B | 400.000 | 650.000 | +250.000 |
-| Tổng A+B | **1.900.000** | **1.900.000** | **0** |
-| Transfer record REQ-0001 | Không tồn tại | Có, `COMMITTED` | +1 |
+| Account A balance | 1,500,000 | 1,250,000 | −250,000 |
+| Account B balance | 400,000 | 650,000 | +250,000 |
+| Sum A + B | **1,900,000** | **1,900,000** | **0** |
+| Transfer record REQ-0001 | Absent | Present, `COMMITTED` | +1 |
 
-Nếu request lặp lại **cùng `REQ-0001` với payload giống nhau**, kỳ vọng A vẫn 1.250.000, B vẫn 650.000, và chỉ có **một** logical transfer record.
+If the request replays **the same `REQ-0001` with the identical payload**, A remains 1,250,000, B remains 650,000, and only **one** logical transfer record exists.
 
-Nếu request lặp lại `REQ-0001` với amount khác, đó là **tái sử dụng sai idempotency key**, phải trả conflict/reject, không tự hiểu như yêu cầu chuyển bổ sung.
+If the request replays `REQ-0001` with a different amount, that is **idempotency key misuse**: return conflict/reject rather than treating it as an additional transfer.
 
-## 6. Seed dữ liệu trong collection lab
+## 6. Seeding Data in the Lab Collections
 
-### 6.1. Tạo hai Account
+### 6.1. Create Both Accounts
 
-Trong Query Workbench được cấp quyền:
+In an authorized Query Workbench:
 
 ```sql
 INSERT INTO `commerce`.`banking_lab`.`accounts` (KEY, VALUE)
@@ -218,19 +218,19 @@ VALUES (
 );
 ```
 
-`INSERT` bảo vệ khỏi việc ghi đè ID đã có. Nếu bài đã chạy một lần, **không đổi `INSERT` thành `UPSERT` và ghi đè dữ liệu thật**; chọn tenant/ID test mới hoặc dùng quy trình reset được quản lý.
+`INSERT` protects against overwriting an existing ID. If the lab already ran once, **never change `INSERT` to `UPSERT` and overwrite real data**; pick a new test tenant/ID or follow a managed reset procedure.
 
-### 6.2. Không seed transfer record REQ-0001
+### 6.2. Do Not Seed Transfer Record `REQ-0001`
 
-Trước khi chạy giao dịch, document ID `transfer::LAB-TRANSFER-A::REQ-0001` phải **không tồn tại**. Nếu đã có record từ lần chạy trước, đó là trường hợp **idempotent replay**: chạy lại cùng request nên không chuyển nữa. Muốn thực hành từ đầu, dùng một run ID mới, không xóa dấu vết tiền mà chưa kiểm tra/điều chỉnh số dư đồng bộ.
+Before running the transaction, document ID `transfer::LAB-TRANSFER-A::REQ-0001` must **not exist**. If a record already exists from an earlier run, that triggers **idempotent replay**: re-running the same request will not transfer again. To practice fresh, use a new run ID rather than deleting money records without synchronously reconciling balances.
 
-### 6.3. Kiểm tra Account theo ID bằng KV
+### 6.3. Inspecting Accounts by ID via KV
 
 ```java
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.Collection;
 
-// cluster do môi trường Spring Boot/lab cấu hình.
+// cluster configured by the Spring Boot/lab environment.
 Collection accounts = cluster.bucket("commerce")
     .scope("banking_lab")
     .collection("accounts");
@@ -246,104 +246,104 @@ System.out.println("A=" + a.contentAsObject());
 System.out.println("B=" + b.contentAsObject());
 ```
 
-Đây là hai GET riêng. Ở thời điểm **không có writer khác**, chúng đủ để chụp baseline lab. Trong hệ thống concurrent thật, hai lần GET độc lập **không bảo đảm ảnh chụp nguyên tử chung**; muốn đối soát theo thời điểm cần giải pháp snapshot/ledger/watermark tương ứng.
+These are two separate `GET` calls. When **no other writers exist**, they suffice to capture a lab baseline. In real concurrent systems, two independent `GET`s **do not provide a shared atomic snapshot**; point-in-time reconciliation requires snapshots, ledgers, or watermarks.
 
-### 6.4. Nếu query SQL++ chưa chạy vì thiếu index
+### 6.4. If SQL++ Fails Due to Missing Indexes
 
-Đường KV GET theo **ID** không cần primary/GSI. Nếu bạn dùng SQL++ `SELECT` theo field tenant/currency trong phần đối soát, Query Service có thể cần secondary index phù hợp. Đừng tạo một primary index rộng trên production chỉ để bài thực hành chạy.
+KV `GET` by **ID** requires no primary or GSI index. If you run SQL++ `SELECT` queries by tenant or currency during reconciliation, the Query Service may need suitable secondary indexes. Never create a broad primary index in production just to run this exercise.
 
-## 7. Anti-pattern: trừ tiền rồi cộng tiền bằng hai KV mutation
+## 7. Anti-Pattern: Debiting Then Crediting with Two KV Mutations
 
-### 7.1. Luồng sai
+### 7.1. Broken Flow
 
 ```text
-T0  Account A = 1.500.000, Account B = 400.000
-T1  GET A; kiểm tra đủ tiền
-T2  REPLACE A.balanceMinor = 1.250.000  -> thành công
-T3  Process crash / mất mạng trước khi ghi B
-T4  B vẫn 400.000
+T0  Account A = 1,500,000, Account B = 400,000
+T1  GET A; verify sufficient funds
+T2  REPLACE A.balanceMinor = 1,250,000  -> succeeds
+T3  Process crash / network drop before writing B
+T4  B stays 400,000
 ----------------------------------------------
-Tổng A+B giảm từ 1.900.000 xuống 1.650.000
+Sum A + B drops from 1,900,000 to 1,650,000
 ```
 
-Mỗi KV mutation riêng có thể được thực hiện thành công, nhưng **đơn vị nghiệp vụ “chuyển tiền” chưa được hoàn tất**.
+Each KV mutation succeeded individually, yet **the business unit "transfer money" remained incomplete**.
 
-### 7.2. Ví dụ Java không an toàn — chỉ để đọc/phân tích
+### 7.2. Unsafe Java Example — For Reading and Analysis Only
 
 ```java
-// PSEUDOCODE KHÔNG CHẠY TRÊN DỮ LIỆU THẬT:
+// PSEUDOCODE — NEVER RUN ON REAL DATA:
 //
 // var a = accounts.get(sourceId);
 // accounts.replace(sourceId, debit(a, amount));
-// // crash/timeout tại đây => A bị trừ, B chưa được cộng
+// // crash/timeout here => A debited, B not yet credited
 // var b = accounts.get(destinationId);
 // accounts.replace(destinationId, credit(b, amount));
 //
-// Không có distributed transaction bao cả hai replace.
+// No distributed transaction wraps both replaces.
 ```
 
-Ngay cả nếu cả hai lệnh đều dùng CAS, bạn chỉ bảo vệ từng Account khỏi **lost update trên chính document đó**; CAS không biến hai mutation rời rạc thành commit/abort một đơn vị.
+Even if both commands use CAS, CAS protects each individual Account against **lost updates on that single document**; CAS does not turn two separate mutations into an atomic commit/abort unit.
 
-### 7.3. Retry có thể nhân đôi chuyển tiền
+### 7.3. Retries Can Double the Transfer
 
 ```text
-Request REQ-0001 -> debit A thành công
-                    credit B thành công
-                    response từ server bị mất
-Client không biết kết quả, gửi lại REQ-0001
-Server không kiểm tra idempotency -> debit A, credit B lần nữa
+Request REQ-0001 -> debit A succeeds
+                    credit B succeeds
+                    response from server is lost
+Client unknown outcome, resends REQ-0001
+Server lacks idempotency check -> debits A and credits B again
 ```
 
-Vì vậy, “bọc hai write trong transaction” là **cần thiết nhưng chưa đủ** cho hợp đồng API: phải gắn request ID ổn định và quy tắc xử lý khi client retry.
+Therefore, "wrapping both writes in a transaction" is **necessary but insufficient** for an API contract: you must also attach a stable request ID and client-retry handling rules.
 
-## 8. Transaction của Couchbase: phạm vi và những gì không tự có
+## 8. Couchbase Transactions: Scope and What Is Not Included Automatically
 
-### 8.1. Transaction đọc/ghi nhiều document
+### 8.1. Multi-Document Read/Write Transaction
 
-Trong Java SDK có Transactions API, callback transaction có thể:
+Using the Java SDK Transactions API, a transaction callback can:
 
-1. `ctx.get` Account A trong collection `accounts`.
+1. `ctx.get` Account A in `accounts`.
 2. `ctx.get` Account B.
-3. Validate số dư, currency, tenant và trạng thái.
-4. `ctx.insert` transfer marker ID xác định trong `transfers`.
-5. `ctx.replace` Account A với số dư giảm.
-6. `ctx.replace` Account B với số dư tăng.
-7. Transaction engine thực hiện quy trình commit/rollback theo khả năng cấu hình và retry khi cần.
+3. Validate balance, currency, tenant, and state.
+4. `ctx.insert` a deterministic-ID transfer marker in `transfers`.
+5. `ctx.replace` Account A with the debited balance.
+6. `ctx.replace` Account B with the credited balance.
+7. The transaction engine handles commit/rollback per configured capabilities and retries when needed.
 
-**Không** lấy một object account bằng KV ngoài transaction rồi cho rằng `ctx.replace` trên object đó tự bảo vệ cùng snapshot; hãy dùng result từ `ctx.get` trong giao dịch đang thực hiện.
+**Never** fetch an Account via KV outside the transaction and assume `ctx.replace` on it protects the same snapshot; always use results loaded via `ctx.get` inside the active transaction.
 
-### 8.2. Atomicity không đồng nghĩa toàn bộ thế giới bất động
+### 8.2. Atomicity Does Not Freeze the Entire World
 
-Một transaction nhiều document bảo vệ tập mutation tham gia theo cơ chế được hỗ trợ, nhưng:
+A multi-document transaction protects participating mutations under its supported guarantees, yet:
 
-- Không có foreign key check tự động.
-- Không tự xác thực quyền debit tài khoản của user.
-- Không tự ngăn một writer khác **cố ý bỏ qua business protocol**.
-- Không tự rollback lệnh gọi ngân hàng/broker/email bên ngoài.
-- Không tạo một snapshot nguyên tử xuyên **hai GET riêng ở client ngoài transaction**.
-- Không tự làm mọi query GSI có độ mới tức thời ngoài yêu cầu consistency của chúng.
+- It provides no automatic foreign-key checks.
+- It does not automatically verify whether a user is authorized to debit an account.
+- It cannot stop another writer that **intentionally bypasses the business protocol**.
+- It does not roll back external calls to banks, message brokers, or email servers.
+- It does not create an atomic snapshot across **two separate client `GET`s outside a transaction**.
+- It does not make every GSI query instantly fresh beyond its configured scan consistency.
 
-Vì vậy cần kết hợp **transaction + validation + idempotency + quyền + đối soát**.
+Combine **transactions + validation + idempotency + authorization + reconciliation**.
 
-### 8.3. Isolation và conflict theo phiên bản
+### 8.3. Isolation and Version Conflicts
 
-Transaction dùng optimistic conflict handling và cơ chế isolation/visibility được Server/SDK hỗ trợ. Trong một trường hợp cạnh tranh, callback có thể bị retry hoặc transaction thất bại. Đừng thiết kế logic phụ thuộc callback **chỉ chạy đúng một lần**, cũng đừng suy chắc một loại exception cụ thể trên mọi release.
+Transactions use optimistic conflict handling and isolation/visibility rules supported by your Server/SDK. Under contention, the callback may be retried or the transaction may fail. Never write logic assuming the callback **runs exactly once**, and never assume one specific exception class across every release.
 
-Đối với account nóng, cần đo conflict/attempts và đặt ngân sách thời gian. “Bật transaction” không làm contention biến mất; nó chuyển failure mode từ **mất tiền im lặng** sang **conflict/retry có thể quan sát**.
+For hot accounts, measure conflict/attempt counts and set time budgets. "Enabling transactions" does not eliminate contention; it shifts the failure mode from **silent money loss** to **observable conflicts/retries**.
 
-## 9. Thiết kế idempotency record
+## 9. Designing the Idempotency Record
 
-### 9.1. Tại sao marker phải cùng transaction?
+### 9.1. Why Must the Marker Commit in the Same Transaction?
 
-Nếu tạo marker sau khi đã debit/credit:
+If the marker is written after debit/credit:
 
 ```text
 transfer accounts commit -> success
-crash before insert marker
+crash before inserting marker
 retry sees no marker -> transfers again
 ```
 
-Nếu tạo marker trước rồi transaction tài khoản thất bại:
+If the marker is inserted beforehand and the account transaction fails:
 
 ```text
 insert marker -> success
@@ -351,43 +351,43 @@ debit/credit failure
 retry sees marker -> falsely reports complete
 ```
 
-Do đó **marker xác nhận đã chuyển phải commit cùng hai số dư**. Không xem một marker `PENDING` được ghi ngoài transaction là bằng chứng tiền đã chuyển.
+Hence **the committed transfer marker must commit atomically with both balances**. Never treat an out-of-transaction `PENDING` marker as proof that funds moved.
 
-### 9.2. Khóa idempotency có phạm vi
+### 9.2. Scoped Idempotency Key
 
 ```text
 transfer::<trustedTenant>::<requestId>
 ```
 
-Trong lab:
+In this lab:
 
 ```text
 transfer::LAB-TRANSFER-A::REQ-0001
 ```
 
-`requestId` phải ổn định khi client retry, nhưng không mang PII hoặc có ký tự/format gây va chạm. Trong production, chuẩn hóa/encode ID và kiểm soát chiều dài, phạm vi tenant/operation, collision và lifecycle.
+`requestId` must remain stable across client retries while avoiding PII or colliding characters/formats. In production, normalize/encode IDs and enforce length, tenant/operation scoping, collision guards, and lifecycle rules.
 
-### 9.3. So request cũ và mới
+### 9.3. Comparing Old and New Requests
 
-Nếu marker đã tồn tại, cần so với request hiện tại:
+If the marker already exists, compare it against the incoming request:
 
-| Trường | Chính sách |
+| Field | Policy |
 | --- | --- |
-| `tenantId` | Phải cùng tenant đã xác thực |
-| `requestId` | Cùng logical request |
-| `sourceAccountId` | Phải giống |
-| `destinationAccountId` | Phải giống |
-| `amountMinor` | Phải giống |
-| `currency` | Phải giống |
-| `state` | Chỉ `COMMITTED` đáng tin theo hợp đồng lab |
+| `tenantId` | Must match authenticated tenant |
+| `requestId` | Same logical request |
+| `sourceAccountId` | Must match |
+| `destinationAccountId` | Must match |
+| `amountMinor` | Must match |
+| `currency` | Must match |
+| `state` | Only `COMMITTED` is trusted under lab contract |
 
-Nếu dữ liệu khớp, trả `ALREADY_APPLIED` hoặc trả kết quả đã lưu **không mutate Account**. Nếu cùng key nhưng payload khác, trả `IDEMPOTENCY_KEY_REUSED`/conflict.
+If all match, return `ALREADY_APPLIED` or the stored result **without mutating Accounts**. If the same key arrives with a different payload, return `IDEMPOTENCY_KEY_REUSED`/conflict.
 
-### 9.4. Idempotency retention
+### 9.4. Idempotency Retention
 
-Transfer record phải sống đủ lâu cho các retry, audit và quy định nghiệp vụ. **Không đặt TTL vài phút** cho marker nếu client vẫn có thể retry sau vài giờ/ngày. Nếu retention bắt buộc phải xóa, cần một cơ chế chống replay khác hoặc hợp đồng giới hạn thời gian chặt, được đánh giá theo rủi ro.
+Transfer records must outlive all possible retries, audits, and business retention windows. **Never set a short TTL of a few minutes** on markers if clients can still retry hours or days later. If retention mandates deletion, pair it with an alternate anti-replay mechanism or strict time-bounded contract evaluated for risk.
 
-## 10. Giao thức tổng thể khi nhận một yêu cầu
+## 10. Overall Protocol for Handling a Transfer Request
 
 ```mermaid
 flowchart TD
@@ -409,11 +409,11 @@ flowchart TD
     O --> D
 ```
 
-Kiểm tra marker bằng KV ở đầu **giúp phát hiện replays nhanh**, nhưng **không khóa** tất cả request song song cùng key. Hai request có thể cùng thấy marker chưa tồn tại. Chính `ctx.insert` marker **với ID xác định bên trong transaction** và conflict handling là phần làm cho nhiều writer cùng key phải tranh chấp một document, thay vì tự tạo hai transfer receipts.
+The initial KV marker lookup **quickly catches replays**, yet it **does not lock** concurrent requests sharing the same key. Two requests can both observe an absent marker. It is `ctx.insert` of the marker **with a deterministic ID inside the transaction** plus conflict handling that forces concurrent writers with the same key to contend on a single document rather than minting two receipts.
 
-Một failure transaction **không chứng minh** có marker; một marker không khớp **không được** coi thành công. Mọi kết quả ambiguous cần kiểm tra lại và/hoặc đưa vào hàng đợi đối soát có thời hạn, không mù quáng chạy lại với request ID mới.
+A failed transaction **does not guarantee** the marker is absent; a mismatched marker **must never** count as success. Ambiguous outcomes must be re-checked and/or queued for bounded reconciliation rather than blindly retried under a new request ID.
 
-## 11. Tách domain request và validation trước transaction
+## 11. Separating Domain Requests and Pre-Transaction Validation
 
 ### 11.1. Request DTO
 
@@ -427,9 +427,9 @@ public record InternalTransferCommand(
 ) {}
 ```
 
-`tenantId` **không** lấy từ command chưa được tin cậy; service nhận nó từ security context hoặc job context được phê duyệt.
+`tenantId` is **never** taken from an untrusted command; the service receives it from the authenticated security context or an approved job context.
 
-### 11.2. Validation không cần I/O
+### 11.2. Validation Without I/O
 
 ```java
 import java.util.Objects;
@@ -460,17 +460,17 @@ public static void validateCommand(InternalTransferCommand c) {
 }
 ```
 
-Với production, bổ sung giới hạn amount/velocity, allowlist định danh, xác nhận nguồn tài khoản/role, chống fraud, hạn mức theo ngày, policy privacy và request signature nếu cần. Validation ở ngoài transaction chỉ loại đầu vào không hợp lệ; **account state và balance phải được đọc/validate bên trong** transaction vì có thể thay đổi.
+In production, add amount/velocity caps, identifier allowlists, source-account ownership/role checks, fraud controls, daily limits, privacy policies, and request signing where needed. Pre-transaction validation only rejects malformed inputs; **account state and balances must be read and validated inside** the transaction because they can change concurrently.
 
-## 12. Chuẩn bị cấu hình transaction
+## 12. Transaction Configuration Setup
 
-### 12.1. Cluster và collection
+### 12.1. Cluster and Collections
 
 ```java
 import com.couchbase.client.java.Cluster;
 import com.couchbase.client.java.Collection;
 
-// Trong ứng dụng Spring Boot, lấy Cluster từ bean cấu hình.
+// In Spring Boot, obtain Cluster from the configured bean.
 Cluster cluster = configuredCluster;
 Collection accounts = cluster.bucket("commerce")
     .scope("banking_lab")
@@ -480,11 +480,11 @@ Collection transfers = cluster.bucket("commerce")
     .collection("transfers");
 ```
 
-`configuredCluster` là biến biểu diễn kết nối đã được tạo và cấu hình bảo mật ở môi trường lab; đây **không phải** một biến Java có sẵn. Không tạo/đóng Cluster cho mỗi lần chuyển tiền. Không hardcode username/password trong bài hay source code.
+`configuredCluster` represents an already-initialized, secured lab connection; it is **not** a built-in Java variable. Never create and close `Cluster` per transfer. Never hardcode usernames or passwords in lessons or source files.
 
-### 12.2. Kiểm tra Transactions API của phiên bản thật
+### 12.2. Verify Your Version's Transactions API
 
-Ví dụ dùng mẫu API Java SDK 3.x:
+Examples follow the Java SDK 3.x API style:
 
 ```java
 cluster.transactions().run(ctx -> {
@@ -494,15 +494,15 @@ cluster.transactions().run(ctx -> {
 });
 ```
 
-Trước khi chạy, đối chiếu Javadoc/hướng dẫn Transactions của **đúng SDK** và kiểm tra cấu hình transactions, timeout, durability, quyền metadata/ATR, giới hạn số operation và behavior khi callback bị retry.
+Before running, consult Javadoc and Transactions guides for **your exact SDK**, verifying transaction settings, timeouts, durability, metadata/ATR permissions, operation limits, and callback retry behavior.
 
-Nếu ứng dụng còn dùng Spring Data repository, **không coi** annotation `@Transactional` bất kỳ trên một method gồm hai `repository.save` là bằng chứng các thao tác đang tham gia Couchbase transaction. Phải xác minh transaction manager và đường gọi được framework hỗ trợ, hoặc dùng SDK Transaction Context rõ ràng.
+If your app also uses Spring Data repositories, **never assume** putting `@Transactional` on a method calling two `repository.save`s automatically enrolls both in a Couchbase transaction. Verify the configured transaction manager and framework support—or use the SDK Transaction Context explicitly.
 
-## 13. Mã Java: chuyển tiền trong một SDK transaction
+## 13. Java Code: Transferring Money Inside One SDK Transaction
 
-Ví dụ dưới đây cố ý dùng hai document Account và một transfer record, tất cả ở **hai collection cùng bucket/scope lab**. Mã dựa trên kiểu API Java SDK 3.x phổ biến; hãy xác minh chữ ký, loại exception và version ở dự án thật. Những phần HTTP, quản trị connection, dependency injection và persistence cho job state được lược bớt.
+The example below intentionally uses two Account documents and one transfer record across **two collections in the same lab bucket/scope**. Code reflects common Java SDK 3.x patterns; verify exact signatures, exception classes, and versions in a real project. HTTP controllers, connection management, DI wiring, and persistent job state are omitted.
 
-### 13.1. Class mô tả lỗi nghiệp vụ
+### 13.1. Business Rejection Exception
 
 ```java
 public final class TransferRejectedException
@@ -513,9 +513,9 @@ public final class TransferRejectedException
 }
 ```
 
-Trong ứng dụng thật, dùng **reason code** ổn định thay vì text nội bộ để ánh xạ API và metrics. Không trả toàn bộ nội dung lỗi SDK/transaction metadata ra client.
+In real applications, use stable **reason codes** rather than internal prose for API responses and metrics. Never return raw SDK/transaction metadata errors to clients.
 
-### 13.2. Service minh họa
+### 13.2. Illustrative Service
 
 ```java
 import java.math.BigDecimal;
@@ -555,17 +555,17 @@ public final class LabTransferService {
         final String receiptId = "transfer::" + trustedTenant
             + "::" + c.requestId();
 
-        // Fast path cho retry sau lần commit đã được xác nhận.
+        // Fast path for retries after a confirmed commit.
         Optional<JsonObject> oldReceipt = findReceipt(receiptId);
         if (oldReceipt.isPresent()) {
             return classifyReplay(oldReceipt.get(), c);
         }
 
-        // Giá trị stable cho một logical attempt.
+        // Stable value for a single logical attempt.
         final String createdAt = Instant.now().toString();
 
         cluster.transactions().run(ctx -> {
-            // Luôn đọc hai Account trong transaction context.
+            // Always read both Accounts inside the transaction context.
             var sourceResult = ctx.get(
                 accounts, c.sourceAccountId()
             );
@@ -623,8 +623,8 @@ public final class LabTransferService {
                 .put("state", "COMMITTED")
                 .put("createdAt", createdAt);
 
-            // Cả ba mutation tham gia CÙNG transaction.
-            // ID receipt ổn định là điểm tranh chấp khi replay.
+            // All three mutations participate in the SAME transaction.
+            // Deterministic receipt ID is the contention point on replay.
             ctx.insert(transfers, receiptId, receipt);
 
             source.put("balanceMinor", newFrom);
@@ -633,11 +633,11 @@ public final class LabTransferService {
             ctx.replace(sourceResult, source);
             ctx.replace(destinationResult, destination);
 
-            // Không gửi email, gọi payment gateway hoặc publish
-            // message broker bên trong callback có thể retry này.
+            // Never send emails, call payment gateways, or publish to
+            // message brokers inside this retryable callback.
         });
 
-        // Chỉ trả success khi SDK xác nhận transaction thành công.
+        // Return success only after the SDK confirms transaction commit.
         return TransferOutcome.TRANSFERRED;
     }
 
@@ -743,37 +743,37 @@ public final class LabTransferService {
 }
 ```
 
-**Giới hạn triển khai cần bổ sung:** Ví dụ là **lõi transaction**, không phải một dịch vụ thanh toán hoàn chỉnh. `trustedTenant` phải đến từ context đáng tin; cần kiểm quyền debit/credit trên Account ID, chuẩn hóa ID nguồn/đích, giới hạn amount, fraud rules, chống rate abuse, log có phân quyền. Việc nhận diện transaction failure hoặc ambiguous outcome và kiểm tra lại receipt **ở lớp gọi** cần triển khai theo exception model đúng phiên bản SDK. Không được coi mọi exception từ `run` đều là “chuyển thất bại chắc chắn”.
+**Implementation additions needed for production:** This example is the **transaction core**, not a complete payment service. `trustedTenant` must come from a trusted context; enforce debit/credit permissions per Account ID, normalize source/destination IDs, apply amount limits, fraud checks, rate limits, and permissioned logging. Detecting transaction failures or ambiguous outcomes and re-checking the receipt **at the caller boundary** must match your SDK version's exception model. Never assume every exception thrown by `run` means "the transfer definitely failed."
 
-### 13.3. Vì sao đọc Account trong callback?
+### 13.3. Why Read Accounts Inside the Callback?
 
-Source/destination có thể đổi số dư hoặc trạng thái giữa request chuẩn bị và callback được SDK retry. Mỗi attempt cần đọc trạng thái hợp lệ của chính attempt và tính `newFrom`/`newTo` từ đó. Nếu tính số dư mới **trước** transaction từ dữ liệu stale, transaction không thể sửa phép tính nghiệp vụ đã sai.
+Source and destination balances or states can change between request preparation and a retried SDK callback. Each attempt must load the attempt-local state and compute `newFrom`/`newTo` fresh from it. Computing new balances **before** the transaction from stale data cannot be corrected by the transaction engine.
 
-### 13.4. Vì sao dùng `Math.addExact`?
+### 13.4. Why Use `Math.addExact`?
 
-Nếu `balanceMinor` là `long`, phép cộng bình thường có thể overflow và trở thành số âm/dữ liệu sai. `Math.addExact`/`subtractExact` ném lỗi khi vượt phạm vi nguyên 64 bit. Với tiền, nên dùng integer minor units hoặc `BigDecimal` chuẩn hóa theo currency/business constraints, **không dùng `double`**.
+If `balanceMinor` is a `long`, plain addition can silently overflow into negative/corrupt numbers. `Math.addExact`/`subtractExact` throw on 64-bit integer overflow. For monetary amounts, always use integer minor units or properly scaled `BigDecimal` per currency/business rules—**never `double`**.
 
-### 13.5. Tại sao marker được stage trước hai replace?
+### 13.5. Why Stage the Marker Before Both Replaces?
 
-Không quan trọng thứ tự **stage** của ba operation bằng cách nào khi tất cả nằm trong cùng transaction được hỗ trợ; chúng phải commit/abort theo transaction. Stage marker đầu tiên giúp thấy điểm tranh chấp ID rõ trong code; không có chuyện marker được phép ghi durable độc lập rồi mới cập nhật số dư.
+The **staging order** of the three operations does not affect atomicity when all belong to the same transaction; they commit or abort together. Staging the marker first highlights the ID contention point in code—never imagine the marker commits durably on its own before balances update.
 
-### 13.6. Tại sao không catch mọi lỗi trong callback?
+### 13.6. Why Never Swallow Exceptions Inside the Callback?
 
-Không bao:
+Never write:
 
 ```java
 try {
     // ctx.get/insert/replace
 } catch (Exception ignored) {
-    // Sai: tiếp tục callback hoặc trả success giả.
+    // Wrong: lets the callback continue or return false success.
 }
 ```
 
-Nếu validation hoặc thao tác transaction fail, phải để cơ chế transaction abort/retry theo contract. Chỉ catch và dịch những lỗi domain/runtime được phân biệt rõ ở **ranh giới service**, không che mất trạng thái commit.
+If validation or a transaction step fails, let the transaction engine abort or retry per contract. Catch and translate well-defined domain/runtime exceptions only at the **service boundary** without hiding commit status.
 
-## 14. Chạy một giao dịch từ command mẫu
+## 14. Running a Transfer from a Sample Command
 
-### 14.1. Đường gọi
+### 14.1. Invocation
 
 ```java
 LabTransferService service = new LabTransferService(
@@ -792,9 +792,9 @@ var outcome = service.transfer(command);
 System.out.println("outcome=" + outcome);
 ```
 
-`cluster` là kết nối từ ứng dụng lab. Khi chạy lần đầu thành công, expected outcome là `TRANSFERRED`. Nếu transfer record `REQ-0001` đã tồn tại với payload khớp từ lần chạy trước, expected outcome là `ALREADY_APPLIED`.
+`cluster` is the lab app's connection. On the first successful run, expected outcome is `TRANSFERRED`. If transfer record `REQ-0001` already exists with a matching payload from an earlier run, expected outcome is `ALREADY_APPLIED`.
 
-### 14.2. Kiểm tra trực tiếp bằng KV
+### 14.2. Direct KV Verification
 
 ```java
 var afterA = accounts.get(
@@ -814,7 +814,7 @@ System.out.println("B=" + afterB.getLong("balanceMinor"));
 System.out.println("Transfer=" + receipt.getString("state"));
 ```
 
-Trong môi trường lab **đã cô lập writers**, sau transaction thành công kỳ vọng:
+In a lab environment with **isolated writers**, after a successful transaction expect:
 
 ```text
 A=1250000
@@ -822,39 +822,39 @@ B=650000
 Transfer=COMMITTED
 ```
 
-Đây là expected output, không phải kết quả thực thi. Nếu có hai transfer đồng thời khác, tổng số dư cuối có thể khác theo các giao dịch bổ sung; sử dụng transfer receipt và nhật ký đối soát để giải thích thay vì dựa duy nhất vào snapshot một lần.
+This is expected output, not observed execution output. If other concurrent transfers run, final balances reflect those additional transactions; rely on transfer receipts and reconciliation logs rather than a single snapshot alone.
 
-### 14.3. Bảng ghi nhận sau lượt đầu
+### 14.3. First-Run Recording Table
 
-| Hạng mục | Expected | Observed |
+| Item | Expected | Observed |
 | --- | --- | --- |
-| Account A.balanceMinor | 1.250.000 | Chưa đo |
-| Account B.balanceMinor | 650.000 | Chưa đo |
-| Sum A+B | 1.900.000 | Chưa đo |
-| Receipt ID | `transfer::LAB-TRANSFER-A::REQ-0001` | Chưa kiểm |
-| Receipt state | `COMMITTED` | Chưa kiểm |
-| Source/Destination/Currency | Khớp command | Chưa kiểm |
-| Ghi ngoài tenant lab | Không có | Chưa kiểm |
+| Account `A.balanceMinor` | 1,250,000 | Unmeasured |
+| Account `B.balanceMinor` | 650,000 | Unmeasured |
+| Sum `A+B` | 1,900,000 | Unmeasured |
+| Receipt ID | `transfer::LAB-TRANSFER-A::REQ-0001` | Unchecked |
+| Receipt state | `COMMITTED` | Unchecked |
+| Source/Destination/Currency | Matches command | Unchecked |
+| Cross-tenant writes | None | Unchecked |
 
-## 15. Thử request lặp: idempotency không phải lời hứa suông
+## 15. Testing Duplicate Requests: Idempotency Is Not an Empty Promise
 
-### 15.1. Gửi lại chính command cũ
+### 15.1. Resending the Exact Same Command
 
 ```java
 var firstOrReplay = service.transfer(command);
 System.out.println(firstOrReplay);
 ```
 
-Khi `REQ-0001` đã commit và marker còn tồn tại, expected outcome `ALREADY_APPLIED`. **Không có mutation mới** trên hai Account.
+Once `REQ-0001` has committed and its marker exists, expected outcome is `ALREADY_APPLIED`, with **zero new mutations** on either Account.
 
-Kiểm tra:
+Verify:
 
-1. CAS của Account A/B trước và sau replay không đổi **do lần replay**, nếu không có writer khác.
-2. Số dư không trừ/cộng lần hai.
-3. Transfer record vẫn đúng một ID, không tạo `REQ-0001-RETRY`.
-4. Side effects (nếu có) không được thực hiện lại chỉ vì client gửi request lần nữa.
+1. Account A/B CAS values remain unchanged **across the replay** (assuming no other writers).
+2. Balances are not debited/credited a second time.
+3. Only one transfer record ID exists—never `REQ-0001-RETRY`.
+4. Side effects (if any) do not re-execute merely because the client resent the request.
 
-### 15.2. Gửi cùng ID với amount khác
+### 15.2. Resending the Same ID with a Different Amount
 
 ```java
 var conflictCommand = new InternalTransferCommand(
@@ -865,51 +865,49 @@ var conflictCommand = new InternalTransferCommand(
     "VND"
 );
 
-// Kỳ vọng bị từ chối vì cùng requestId nhưng payload khác.
+// Expected to reject because requestId matches while payload differs.
 service.transfer(conflictCommand);
 ```
 
-Đây là test **phải bắt/kiểm tra exception trong runner**; không để một exception dự kiến làm hỏng toàn bộ suite. Outcome có thể là domain exception `IDEMPOTENCY_KEY_REUSED` ánh xạ 409, không phải lệnh chuyển thêm 300.000.
+This test **must catch and assert the exception in your test runner**; never let an expected rejection crash the whole suite. The outcome should be a domain exception `IDEMPOTENCY_KEY_REUSED` mapped to `409`, never transferring an additional 300,000.
 
-### 15.3. Hai request cùng ID được gửi đồng thời
+### 15.3. Two Concurrent Requests Sharing the Same ID
 
-Hai client có thể đồng thời kiểm tra marker và đều thấy vắng. Cả hai không được tự coi mình độc quyền. Vì callback dùng `ctx.insert` **chung ID marker** trong transaction, một luồng phải xử lý xung đột/transaction failure. Sau đó:
+Two clients can check the marker simultaneously and both see it absent. Neither may assume exclusivity. Because the callback runs `ctx.insert` **on the shared marker ID** inside the transaction, one thread will hit a conflict/transaction failure. Afterward:
 
-- Re-read marker bằng KV có quyền hợp lệ.
-- Nếu `COMMITTED` và payload khớp, xử lý như một replay thành công.
-- Nếu marker khác payload, trả conflict.
-- Nếu marker chưa xuất hiện và trạng thái commit không rõ, **không báo thất bại chắc chắn hoặc chuyển lại bằng ID khác**; theo luồng resolve/reconciliation.
+- Re-read the marker via authorized KV `get`.
+- If `COMMITTED` with a matching payload, treat it as a successful replay.
+- If the marker payload differs, return conflict.
+- If the marker is not yet visible and commit status is uncertain, **never report definite failure or resend under a new ID**; follow resolution/reconciliation.
 
-SDK có thể tự retry một số transaction conflicts; không assert số lần callback đã chạy mà chỉ assert **trạng thái nghiệp vụ cuối**.
+The SDK may retry certain transaction conflicts automatically; never assert exact callback attempt counts—assert the **final business state**.
 
-## 16. Tranh chấp tiền: hai giao dịch debit cùng Account A
+## 16. Contention on Funds: Two Transactions Debiting the Same Account A
 
-### 16.1. Kịch bản thử thiếu tiền
+### 16.1. Insufficient-Funds Contention Scenario
 
-Reset bộ dữ liệu lab về số dư A=1.500.000, B=400.000; tạo thêm Account C (ID `account::LAB-TRANSFER-A::C`) với số dư 0. Hai request khác nhau:
+Reset the lab dataset to A=1,500,000, B=400,000; create Account C (ID `account::LAB-TRANSFER-A::C`) with balance 0. Send two distinct requests:
 
 ```text
 REQ-0101: A -> B, amountMinor=1000000
 REQ-0102: A -> C, amountMinor=1000000
 ```
 
-Nếu cả hai dựa trên cùng snapshot A=1.500.000, từng request riêng lẻ đều có vẻ đủ tiền. Nhưng **cả hai không thể được commit** khi quy tắc không cho A âm: tổng debit mong muốn 2.000.000 vượt 1.500.000.
+If both read the initial snapshot A=1,500,000, each looks affordable in isolation. Yet **both cannot commit** when rules forbid negative balances: total requested debit 2,000,000 exceeds 1,500,000.
 
-### 16.2. Điều phải bảo đảm
+### 16.2. Guarantees When All Writers Follow the Transaction Protocol
 
-Khi mọi writer đi qua transaction protocol:
+1. One transaction can commit, leaving A at 500,000.
+2. The other retries under transaction mechanics and observes insufficient funds or concludes with a classifiable conflict.
+3. A never ends at −500,000.
+4. No `COMMITTED` receipt exists for a transfer whose debit/credit did not complete.
+5. No money is "created out of thin air" in B or C.
 
-1. Một giao dịch có thể commit và đưa A còn 500.000.
-2. Giao dịch còn lại phải đọc lại/được retry theo cơ chế transaction, rồi thấy không đủ tiền hoặc kết thúc conflict có thể phân loại.
-3. Không có trạng thái cuối A = −500.000.
-4. Không có receipt `COMMITTED` cho một request mà debit/credit của request ấy không hoàn tất.
-5. Không có tiền “sinh thêm” ở B hoặc C.
+Never assert **`REQ-0101` always wins**: thread scheduling varies. If both fail due to contention/timeouts, classify and apply bounded retries before judging invariant correctness.
 
-Không assert **REQ-0101 luôn thắng**: lịch thực thi không cố định. Nếu kết quả thực đều fail vì conflict/timeout, cần phân loại và retry có giới hạn rồi mới kết luận đúng/sai của invariant.
+### 16.3. Barrier-Based Test Harness Pattern
 
-### 16.3. Mẫu test harness có barrier
-
-Một cách kiểm thử hai request được phát gần đồng thời:
+One way to launch two requests nearly simultaneously:
 
 ```java
 import java.util.concurrent.CountDownLatch;
@@ -930,8 +928,8 @@ try {
     });
 
     start.countDown();
-    // Runner thực cần thu cả success và exception từng future,
-    // deadline có giới hạn; không giả định cả hai đều success.
+    // A real runner must capture both successes and exceptions per future
+    // with bounded deadlines; never assume both succeed.
     var outcome1 = future1.get(15, TimeUnit.SECONDS);
     var outcome2 = future2.get(15, TimeUnit.SECONDS);
 } finally {
@@ -940,137 +938,137 @@ try {
 }
 ```
 
-`command101`/`command102` là request tương ứng ở đầu mục. **Đây là mẫu điều phối**: nếu một future ném exception, lệnh `get` có thể ném `ExecutionException`; runner thực nên thu từng outcome độc lập, không để mất báo cáo của future còn lại. Barrier tại điểm phát request **không buộc** hai transaction cùng đọc Account A trước commit; muốn chủ động kiểm thử interleaving sâu, cần hook/test-double được hỗ trợ trong lab, không chèn side effect/busy wait vào callback transaction production.
+`command101`/`command102` correspond to the requests above. **This is a coordination template**: if one future throws, `get` throws `ExecutionException`; a real runner must capture each outcome independently without losing the second future's report. A barrier at request submission **does not force** both transactions to read Account A simultaneously before commit; testing deep interleaving actively requires lab-supported test hooks rather than injecting side effects or busy-waits into production transaction callbacks.
 
-### 16.4. Phép cộng bảo toàn
+### 16.4. Conservation Arithmetic
 
-Nếu REQ-0101 thắng, tài khoản sẽ có:
+If `REQ-0101` wins, balances become:
 
 ```text
 A=500000, B=1400000, C=0
 Total A+B+C = 1900000
 ```
 
-Nếu REQ-0102 thắng:
+If `REQ-0102` wins:
 
 ```text
 A=500000, B=400000, C=1000000
 Total A+B+C = 1900000
 ```
 
-Hai trạng thái đều hợp lệ; trạng thái A âm hoặc tổng tiền thay đổi là **FAIL**. Mô hình trước/sau cần được cô lập; không trộn với transfer `REQ-0001` còn tồn tại nếu chưa reset/đổi run ID.
+Both final states are valid; a negative A or altered total sum is a **FAIL**. Keep before/after runs isolated—never mix with a lingering `REQ-0001` without resetting or switching run IDs.
 
-## 17. Failure semantics: transaction thất bại, đã abort hay commit chưa rõ?
+## 17. Failure Semantics: Failed, Definitely Aborted, or Commit Ambiguous?
 
-### 17.1. Ba lớp kết quả
+### 17.1. Three Outcome Classes
 
-| Outcome | Bằng chứng | Ứng xử |
+| Outcome | Evidence | Handling |
 | --- | --- | --- |
-| **COMMITTED confirmed** | SDK trả transaction success, receipt/balances phù hợp | Trả chuyển thành công |
-| **BUSINESS REJECTED** | Invalid amount, thiếu tiền, frozen, currency/tenant mismatch | Không chuyển; trả lý do nghiệp vụ được phép |
-| **UNKNOWN/AMBIGUOUS** | Timeout, network, transaction commit ambiguity | Không tự báo success/failure chắc; kiểm marker và đối soát |
+| **COMMITTED confirmed** | SDK returns transaction success; receipt/balances match | Return transfer succeeded |
+| **BUSINESS REJECTED** | Invalid amount, insufficient funds, frozen, currency/tenant mismatch | No transfer; return approved business reason |
+| **UNKNOWN / AMBIGUOUS** | Timeout, network drop, transaction commit ambiguity | Never claim definite success or failure; check marker and reconcile |
 
-Ở SDK có thể có nhiều loại exception cho failure, expired, commit ambiguous, conflict hoặc transient error. **Phân loại dựa trên exception model của phiên bản thật**; không suy từ tên một exception rằng transaction chắc chắn rollback nếu tài liệu SDK không xác nhận.
+The SDK defines distinct exceptions for failure, expiry, commit ambiguity, conflicts, and transient errors. **Classify strictly using your actual SDK version's exception model**; never assume from an exception name that a transaction definitely rolled back unless SDK docs guarantee it.
 
-### 17.2. Callback transaction có thể được chạy lại
+### 17.2. Transaction Callbacks Can Re-Execute
 
-SDK transactions có cơ chế retry trong những tình huống được hỗ trợ. Vì thế callback:
+SDK transactions retry callbacks in supported scenarios. Therefore callbacks:
 
 ```java
 cluster.transactions().run(ctx -> {
-    // KHÔNG gửi email / chuyển tiền ngoài Couchbase ở đây.
-    // KHÔNG tăng counter in-memory dùng để kết luận một lần.
-    // KHÔNG tạo requestId mới ở mỗi attempt.
+    // NEVER send emails or transfer external funds here.
+    // NEVER increment an in-memory counter to assert single execution.
+    // NEVER generate a fresh requestId per attempt.
 });
 ```
 
-phải tránh tác dụng phụ không idempotent nằm ngoài transaction. Có thể log kỹ thuật theo attempt nhưng không dùng số lần log callback làm số lần chuyển tiền.
+must avoid non-idempotent side effects outside the transaction. Technical logging per attempt is fine, as long as callback log counts are never treated as transfer counts.
 
-### 17.3. Ambiguous commit không được giải quyết bằng request ID mới
+### 17.3. Ambiguous Commits Must Never Be Resolved with a New Request ID
 
-Sai:
+Wrong:
 
 ```text
-REQ-0001 timeout -> không thấy 200
-client gửi REQ-0002 với cùng amount
-server commit cả REQ-0001 và REQ-0002 -> chuyển hai lần
+REQ-0001 timeout -> caller sees no 200
+client sends REQ-0002 with the same amount
+server commits both REQ-0001 and REQ-0002 -> double transfer
 ```
 
-Đúng về mặt hợp đồng:
+Contract-compliant:
 
 ```text
 REQ-0001 timeout/ambiguous
    |
-   +--> lưu trạng thái "PENDING_RESOLUTION" ở lớp API/workflow
-   +--> KV GET transfer::tenant::REQ-0001 theo deadline
-   +--> nếu COMMITTED + đúng payload -> trả kết quả cũ
-   +--> nếu chưa tìm thấy -> KHÔNG tự kết luận chắc abort
-   +--> tra transaction SDK outcome/telemetry và retry/resolution policy
-   +--> nếu quá deadline -> queue review/reconciliation
+   +--> record "PENDING_RESOLUTION" in API/workflow tracking layer
+   +--> KV GET transfer::tenant::REQ-0001 under deadline
+   +--> if COMMITTED + matching payload -> return prior result
+   +--> if not found -> DO NOT assume definite abort
+   +--> inspect SDK transaction outcome/telemetry and retry/resolution policy
+   +--> if deadline passes -> queue for review/reconciliation
 ```
 
-Không in một marker `PENDING_RESOLUTION` vào cùng ID `transfer::...` như là receipt `COMMITTED` khi chưa phân biệt namespace và nguồn dữ liệu. Có thể lưu **request tracking record riêng** (ví dụ `transfer_request::<...>`) với trạng thái chờ; nội dung tracker không được khiến service nhầm rằng tiền đã chuyển.
+Never write a `PENDING_RESOLUTION` marker under the same `transfer::...` ID used for `COMMITTED` receipts without clear namespace/state separation. You may store a **separate request tracking record** (e.g., `transfer_request::<...>`) for pending state, ensuring the service never mistakes a tracker for completed funds movement.
 
-### 17.4. Transaction failure trong một số trường hợp không có marker
+### 17.4. Transaction Failure May Leave No Marker
 
-Nếu `ctx.insert` marker bị conflict với request khác cùng ID, SDK có thể trả transaction failure theo đường retry/conflict riêng. **Không tự động** diễn giải mọi failure thành duplicate. Phải re-read marker:
+If `ctx.insert` of the marker hits a conflict with a parallel request sharing the ID, the SDK can throw a transaction failure along its conflict/retry path. **Never automatically** assume every failure means duplicate. Re-read the marker:
 
-- Nếu marker có và payload khớp, có bằng chứng request đã áp dụng.
-- Nếu marker có nhưng payload khác, conflict khóa idempotency.
-- Nếu không có marker, chỉ có bằng chứng **chưa thấy** ở lần đọc đó; thêm phân loại/đợi/resolution trước khi quyết định retry cùng ID.
+- If present with matching payload, you have proof the request already applied.
+- If present with differing payload, idempotency key conflict.
+- If absent, that proves only **not visible on that read**; classify, wait, or reconcile before deciding whether to retry with the same ID.
 
-Nếu một service **ngoài protocol** hard delete marker, trạng thái idempotency có thể bị phá; cần giới hạn quyền và retention.
+If an **off-protocol** process hard-deletes markers, idempotency breaks; enforce strict permissions and retention.
 
-## 18. Phân biệt rollback transaction và giao dịch đảo ngược
+## 18. Transaction Rollback vs. Reversal Transactions
 
-### 18.1. Abort trước commit
+### 18.1. Abort Before Commit
 
-Khi business validation thất bại trong transaction và SDK thực hiện abort đúng quy trình, không có debit/credit/transfer receipt được commit như một logical transfer.
+When business validation fails inside a transaction and the SDK aborts properly, zero debit, credit, or transfer receipt documents commit as a logical transfer.
 
-Ví dụ A còn 100.000, yêu cầu chuyển 250.000: phải bị từ chối; không được tạo một record `COMMITTED` và không trừ A. Kiểm tra trên data lab sau khi lỗi thực sự được xử lý và trạng thái transaction đã rõ.
+For example, if A holds 100,000 and requests transferring 250,000: reject it, create no `COMMITTED` receipt, and leave A untouched. Verify against lab data once the error is handled and transaction state settles.
 
-### 18.2. Đã commit không thể “rollback bằng sửa JSON”
+### 18.2. Committed Transfers Cannot Be "Rolled Back by Editing JSON"
 
-Sau khi transfer thành công, nghiệp vụ muốn hoàn tiền/đảo chiều:
+Once a transfer commits, if the business needs a refund or reversal:
 
-- Đó là **một logical transaction mới** có request ID riêng, lý do/phê duyệt riêng.
-- Có thể chuyển B → A, nhưng phải kiểm tra B hiện còn đủ tiền và policy cho phép.
-- Lưu liên kết tới transfer gốc (`reversalOf`) và đảm bảo không đảo nhiều lần ngoài chính sách.
-- Không xóa transfer receipt ban đầu để giả như giao dịch chưa xảy ra.
-- Với hệ thống tài chính thực, dùng bút toán điều chỉnh có kiểm toán thay vì sửa lịch sử.
+- Execute **a brand-new logical transaction** with its own request ID, reason, and authorization.
+- Transfer B → A while checking B currently has sufficient funds and policy permits it.
+- Link back to the original transfer (`reversalOf`) and prevent duplicate reversals outside policy.
+- Never delete the original transfer receipt pretending the transfer never happened.
+- In real financial systems, post audited adjusting entries instead of rewriting history.
 
-### 18.3. Restore từ backup không phải compensation
+### 18.3. Restoring from Backup Is Not Compensation
 
-Phục hồi cả collection từ backup cũ có thể làm mất những mutation hợp lệ sau snapshot. RPO/RTO, danh sách giao dịch đã commit, journal và event replay phải được xác định trước. Không dùng restore production để “hủy” một lần chuyển tiền đã được chấp nhận.
+Restoring an entire collection from an older backup wipes out unrelated valid mutations committed after the snapshot. RPO/RTO, committed transaction lists, journals, and event replay must be planned upfront. Never restore production backups to "undo" an accepted transfer.
 
-## 19. TTL, CAS và durability trong bài chuyển tiền
+## 19. TTL, CAS, and Durability in Money Transfers
 
-### 19.1. Tại sao không đặt TTL lên Account/Transfer?
+### 19.1. Why Never Set Short TTLs on Accounts or Transfers?
 
-Nếu Account có TTL, nó có thể biến mất khi đang được sử dụng. Nếu transfer marker hết TTL trước thời hạn retry, cùng request ID có thể bị chuyển lại như request mới.
+If an Account has a TTL, it can vanish while active. If a transfer marker expires before the client retry window closes, the same request ID can trigger a second transfer as if brand new.
 
-Vì vậy trong lab này:
+Therefore in this lab:
 
-- Account và `COMMITTED` transfer receipt **không đặt TTL ngắn**.
-- Nếu phải có retention theo chính sách, quy tắc xóa/anonymize phải được thiết kế toàn diện với nguồn chứng cứ chống replay khác.
-- Một transaction sửa Account không được vô tình thay expiry do mutation options/collection policy.
-- Không dùng CAS làm cách “gia hạn” Account.
+- Accounts and `COMMITTED` transfer receipts **do not use short TTLs**.
+- If retention policies require pruning or anonymization, pair them with separate anti-replay records.
+- Transactions updating Accounts must not accidentally reset expiry via options or collection defaults.
+- Never use CAS as a way to "extend" Account lifetimes.
 
-### 19.2. CAS ở đâu trong SDK transaction?
+### 19.2. Where Does CAS Fit Inside SDK Transactions?
 
-Với một KV `replace` thông thường, lập trình viên có thể truyền `ReplaceOptions.cas(result.cas())` để bảo vệ một document. Trong **transaction context**, SDK quản lý concurrency/staged mutations theo API của nó; không tự thêm một CAS token lấy từ đường KV bên ngoài vào `ctx.replace` khi API không yêu cầu.
+In regular KV `replace`, developers pass `ReplaceOptions.cas(result.cas())` to guard a single document. Inside a **transaction context**, the SDK manages concurrency and staged mutations through its own API—do not manually pass external KV CAS tokens into `ctx.replace` when the API does not expect it.
 
-CAS không thay transaction nhiều document, và transaction không xóa nhu cầu thiết kế optimistic concurrency/lock conflict cho các writer khác. Nếu có một import job `upsert` Account ngoài protocol, phải kiểm kê và hạn chế quyền/hoạt động của nó.
+CAS does not replace multi-document transactions, and transactions do not remove the need for optimistic concurrency or protocol discipline across other writers. Any off-protocol import job calling `upsert` on Accounts must be inventoried and restricted.
 
-### 19.3. Durability level
+### 19.3. Durability Level
 
-Durability giúp xác định điều kiện xác nhận mutation trước failure theo năng lực cluster/version. Đây là **yêu cầu tính bền vững**, không phải validation nghiệp vụ hay chứng minh “số dư A+B không đổi”. Các giao dịch quan trọng cần đánh giá durability/timeout/replication/availability theo SLA; không chọn cấu hình nhẹ chỉ vì lab benchmark chạy nhanh hơn.
+Durability defines mutation acknowledgment conditions against node/disk failures per cluster capabilities and Server version. It is a **persistence guarantee**, not business validation or proof that `A+B` stayed constant. Critical transfers must evaluate durability, timeouts, replication, and availability against SLAs—never pick a weaker setting just to make lab benchmarks look faster.
 
-### 19.4. Expiry preservation
+### 19.4. Expiry Preservation
 
-Nếu app có chính sách expiry thực sự, xác minh transaction mutation bảo toàn/thiết lập expiry theo behavior của API và phiên bản. Không giả định `ctx.replace` có các option giống `Collection.replace` hoặc tự tiện gọi `preserveExpiry(true)` bên trong transaction nếu SDK không hỗ trợ chữ ký đó.
+If your app genuinely uses expiry policies on documents, verify how transaction mutations preserve or set expiry in your API and version. Never assume `ctx.replace` shares identical options with `Collection.replace` or call `preserveExpiry(true)` inside transactions unless your SDK supports that signature.
 
-## 20. Spring Data Couchbase: mapping và ranh giới transaction
+## 20. Spring Data Couchbase: Mapping and Transaction Boundaries
 
 ### 20.1. Mapping Account
 
@@ -1100,13 +1098,13 @@ public class WalletAccount {
     private String state;
     private String ownerRef;
 
-    // Constructor/getters/setters được lược bỏ.
+    // Constructor/getters/setters omitted.
 }
 ```
 
-`@Version` ánh xạ optimistic locking/CAS theo cơ chế Spring Data Couchbase được hỗ trợ. Nó **không** thay thế trạng thái tài khoản, không tự tạo ledger, và không có nghĩa hai lời gọi repository `save(accountA)`/`save(accountB)` độc lập sẽ commit nguyên tử.
+`@Version` maps optimistic locking/CAS per supported Spring Data Couchbase mechanisms. It **does not** replace account state validation, create a ledger, or make two separate `save(accountA)`/`save(accountB)` repository calls commit atomically.
 
-### 20.2. Repository mẫu
+### 20.2. Sample Repository
 
 ```java
 import org.springframework.data.couchbase.repository.CouchbaseRepository;
@@ -1116,11 +1114,11 @@ public interface WalletAccountRepository
 }
 ```
 
-Repository hữu ích cho nhiều tác vụ đọc/ghi domain, nhưng **đường transfer** trong lab chủ động dùng SDK transaction context và JSON để bảo vệ hai Account + receipt trong một transaction. Không lấy hai entity bằng repository ngoài context rồi dùng hai `save` và gọi đó là “transfer atomic”.
+Repositories are great for many domain CRUD tasks, yet the **transfer path** in this lab deliberately uses the SDK transaction context and JSON to guard both Accounts plus the receipt in one transaction. Never load two entities via repository outside a transaction context, call two `save`s, and call it an "atomic transfer."
 
-### 20.3. `@Transactional` phải được xác minh cụ thể
+### 20.3. `@Transactional` Must Be Verified Explicitly
 
-Đoạn pseudocode sau **không phải chứng minh** tính atomic:
+The following pseudocode **does not prove** atomicity:
 
 ```java
 @Transactional
@@ -1130,29 +1128,29 @@ public void transferWithRepositories(...) {
 }
 ```
 
-Annotation `@Transactional` chỉ có tác dụng khi transaction manager, resource binding và đường thực thi đúng với stack/version được cấu hình. Có thể app đang dùng transaction manager cho một database khác, hoặc repository operations không tham gia Couchbase SDK transaction đã tạo.
+`@Transactional` works only when the right transaction manager, resource binding, and execution path match your configured stack and version. An app might have a transaction manager wired to a different database, or repository calls might not join the active Couchbase SDK transaction.
 
-Nếu muốn dùng Spring transaction abstraction, phải:
+To use Spring transaction abstractions:
 
-1. Xác định manager hỗ trợ Couchbase transactions trên version đang chạy.
-2. Kiểm tra tất cả repository/template calls thực sự tham gia **cùng** transaction.
-3. Test ép lỗi sau debit A để xem B có được rollback đồng bộ không.
-4. Kiểm tra retry/ambiguous semantics và side effects.
-5. So kết quả với đường SDK `ctx.get/insert/replace` đã biết.
+1. Identify the transaction manager supporting Couchbase transactions on your running version.
+2. Verify all participating repository/template calls actually join **the same** transaction.
+3. Inject a failure after debiting A to prove B and A roll back together.
+4. Test retry, ambiguity semantics, and side effects.
+5. Cross-check results against the explicit SDK `ctx.get/insert/replace` path.
 
-### 20.4. `CouchbaseTemplate` và `@Query`
+### 20.4. `CouchbaseTemplate` and `@Query`
 
-`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, repository và native SQL++ có thể dùng các đường thao tác khác nhau. Một custom `@Query` `UPDATE` không tự suy diễn rằng nó tham gia cùng Java SDK Transactions Context với hai KV writes. Kiểm tra API, transaction binding, consistency và integration test thật, **không** trộn đường ghi chỉ vì cùng bucket.
+`CouchbaseTemplate`, `ReactiveCouchbaseTemplate`, repositories, and native SQL++ can take different execution paths. A custom `@Query` `UPDATE` cannot be assumed to join the same Java SDK Transaction Context as two KV writes. Check APIs, transaction bindings, consistency, and real integration tests—never mix write paths merely because they share a bucket.
 
-### 20.5. `schemaVersion` và CAS là hai vấn đề khác
+### 20.5. `schemaVersion` and CAS Are Distinct Concerns
 
-Nếu account JSON có `schemaVersion = 2`, field đó mô tả định dạng, không phải token optimistic lock. `casVersion` từ `@Version` quản lý concurrency và thường được ánh xạ metadata CAS theo Spring Data. Không gán `schemaVersion` + 1 mỗi lần chuyển tiền hay coi cùng schema version là cùng document revision.
+If an account JSON includes `schemaVersion = 2`, that describes payload format, not an optimistic lock token. `casVersion` via `@Version` manages concurrency and maps Couchbase CAS metadata. Never increment `schemaVersion` per transfer or mistake matching schema versions for unchanged document revisions.
 
-## 21. Reactive và transaction nhiều document
+## 21. Reactive Execution and Multi-Document Transactions
 
-### 21.1. Reactive không tự chuyển hai operation thành atomic
+### 21.1. Reactive Does Not Automatically Make Two Operations Atomic
 
-Mã:
+Code like:
 
 ```java
 return reactiveAccountRepository.findById(sourceId)
@@ -1167,25 +1165,25 @@ return reactiveAccountRepository.findById(sourceId)
     });
 ```
 
-là **pseudocode rút gọn** để nhận diện sai lầm: Reactor `then/flatMap` sắp thứ tự xử lý trong pipeline, **không tự tạo transaction xuyên hai document**. Nếu bước debit đã commit và bước credit lỗi, nghiệp vụ vẫn bị dở.
+is a **condensed anti-pattern pseudocode**: Reactor `then`/`flatMap` sequence steps in a pipeline—they **do not create a cross-document transaction**. If the debit commits and the credit fails, the transfer stays half-done.
 
-### 21.2. Lựa chọn triển khai
+### 21.2. Implementation Choices
 
-- **Lab đồng bộ:** dùng `cluster.transactions().run(ctx -> ...)` theo API được hỗ trợ, dễ quan sát từng thao tác.
-- **Reactive transaction SDK:** nếu Java SDK version có Transactions reactive API, dùng đúng callback/reactive context của nó, không tự bọc hai `save` độc lập.
-- **Spring reactive transaction abstraction:** chỉ sử dụng nếu phiên bản Spring Data/transaction manager thực sự hỗ trợ việc tham gia cùng transaction, đã qua integration test failure injection.
+- **Synchronous lab:** use `cluster.transactions().run(ctx -> ...)` per supported API, keeping every step easy to trace.
+- **Reactive SDK transactions:** when your Java SDK version exposes a reactive Transactions API, use its reactive callback/context rather than chaining two independent `save` calls.
+- **Spring reactive transaction abstraction:** use only when your Spring Data/transaction manager release genuinely supports reactive transaction participation, verified with failure-injection integration tests.
 
-`Mono.defer` và `retryWhen` không thay thế transaction. Chúng chỉ giúp mô hình resubscribe/retry; cần bảo đảm mỗi retry giữ **cùng requestId**, xử lý ambiguous và không nhân side effect.
+`Mono.defer` and `retryWhen` do not replace transactions. They merely manage resubscription/retries; ensure every retry preserves **the same `requestId`**, handles ambiguous commits, and avoids duplicating side effects.
 
-### 21.3. Backpressure và cancellation
+### 21.3. Backpressure and Cancellation
 
-Với nhiều transfer chạy đồng thời, giới hạn `flatMap` concurrency, timeout và resource usage. Client hủy HTTP request sau khi đã gửi transaction **không chứng minh server đã abort**. Transaction có thể vẫn tiếp tục/commit theo semantics SDK. Phải dùng request tracking/receipt để biết outcome, không suy từ cancellation là tiền chưa chuyển.
+Under concurrent transfers, bound `flatMap` concurrency, timeouts, and resource usage. Client HTTP cancellation after submitting a transaction **does not prove the server aborted**. The transaction may continue and commit per SDK semantics. Always inspect request tracking/receipts to determine outcomes—never assume cancellation means funds stayed untouched.
 
-## 22. Kiểm tra bằng SQL++ và giới hạn GSI consistency
+## 22. Checking with SQL++ and GSI Consistency Limits
 
-### 22.1. Index cho báo cáo — không phải cho KV transfer
+### 22.1. Indexes for Reporting — Not for KV Transfers
 
-Transfer transaction truy cập Account theo **document ID**, nên không cần secondary index cho `ctx.get(accounts,id)` hoặc `ctx.replace`. Nhưng nếu muốn liệt kê tài khoản/receipt theo tenant bằng SQL++, cần đường query/index phù hợp:
+Transfer transactions access Accounts by **document ID**, requiring no secondary index for `ctx.get(accounts,id)` or `ctx.replace`. However, listing accounts or receipts by tenant via SQL++ requires suitable queries and indexes:
 
 ```sql
 CREATE INDEX ix_accounts_lab_tenant_currency
@@ -1199,9 +1197,9 @@ ON `commerce`.`banking_lab`.`transfers`(
 );
 ```
 
-Đây là DDL **chỉ cho lab** khi được cấp quyền. Cần kiểm tên/index đang tồn tại, tránh tạo trùng và chờ `online` trước query. **GSI index không tự tạo unique constraint** cho `requestId` và không thay `ctx.insert` marker.
+Run this DDL **strictly in an authorized lab**. Check existing index names first to avoid duplicates, and wait for `online` before querying. **A GSI index does not enforce a unique constraint** on `requestId` and never replaces `ctx.insert` of the marker.
 
-### 22.2. Chờ index sẵn sàng
+### 22.2. Waiting for Indexes to Come Online
 
 ```sql
 SELECT name, state, index_key, condition,
@@ -1212,9 +1210,9 @@ WHERE bucket_id = "commerce"
   AND keyspace_id IN ["accounts", "transfers"];
 ```
 
-Nếu tên/schema khác trong môi trường lab, chỉnh keyspace đúng trước khi chạy. Không dùng Query/index endpoint thay KV receipt lookup trong bước giải quyết outcome mơ hồ nếu chưa kiểm soát scan consistency và thời điểm commit.
+If names or schemas differ in your lab, adjust keyspaces before running. Never substitute Query/index lookups for KV receipt checks during ambiguous-outcome resolution without controlling scan consistency and commit timing.
 
-### 22.3. Báo cáo số dư
+### 22.3. Balance Report
 
 ```sql
 SELECT META(a).id AS accountId,
@@ -1228,7 +1226,7 @@ WHERE a.tenantId = "LAB-TRANSFER-A"
 ORDER BY accountId;
 ```
 
-### 22.4. Báo cáo tổng số dư
+### 22.4. Total Balance Report
 
 ```sql
 SELECT a.tenantId,
@@ -1241,9 +1239,9 @@ WHERE a.tenantId = "LAB-TRANSFER-A"
 GROUP BY a.tenantId, a.currency;
 ```
 
-Khi chỉ có A/B và một transfer như phần 5, expected `sumBalanceMinor = 1900000`. Nếu lab đang thêm Account C hoặc reset chưa đồng bộ, phải tính lại baseline theo **tập Account được kiểm**.
+With only A/B and one transfer as in section 5, expected `sumBalanceMinor = 1900000`. If Account C was added or resets were incomplete, recompute the baseline for the **exact checked Account set**.
 
-### 22.5. Kiểm tra transfer marker
+### 22.5. Inspecting Transfer Markers
 
 ```sql
 SELECT META(t).id AS transferId,
@@ -1258,33 +1256,33 @@ WHERE t.tenantId = "LAB-TRANSFER-A"
 ORDER BY transferId;
 ```
 
-SQL++ report là một công cụ hậu kiểm, không thay thế việc xác định commit outcome bằng transaction response + KV receipt read có chính sách đúng.
+SQL++ reports are post-hoc audit tools; they never replace determining commit status via the transaction response plus policy-compliant KV receipt reads.
 
-### 22.6. `NOT_BOUNDED`, `REQUEST_PLUS` và snapshot
+### 22.6. `NOT_BOUNDED`, `REQUEST_PLUS`, and Snapshots
 
-| Chế độ/đường đọc | Ý nghĩa | Giới hạn |
+| Mode / Read Path | Meaning | Limitation |
 | --- | --- | --- |
-| KV GET theo account ID | Đọc document hiện hành trực tiếp | Hai GET riêng vẫn có thể ở hai thời điểm |
-| SQL++ GSI `NOT_BOUNDED` | Không yêu cầu chờ index bắt kịp mutation | Có thể tạm không thấy mới ghi |
-| SQL++ `REQUEST_PLUS` | Yêu cầu index bắt kịp mutation liên quan trước truy vấn | Có thể tăng latency; không khóa các writer tương lai |
-| Transaction context reads | Đọc trong phạm vi isolation/visibility của transaction được hỗ trợ | Không thay một ledger/audit toàn hệ thống |
+| KV `GET` by account ID | Direct read of current document | Two separate `GET`s can still see different instants |
+| SQL++ GSI `NOT_BOUNDED` | Does not wait for indexes to catch up | May temporarily miss recent commits |
+| SQL++ `REQUEST_PLUS` | Waits for indexes up to query consistency point | Increases latency; does not lock future writers |
+| Transaction-context reads | Reads within supported transaction isolation/visibility | Does not replace a system-wide ledger or audit |
 
-Với dữ liệu đang thay đổi liên tục, một SELECT sum ngoài transaction có thể phản ánh các thời điểm/ảnh chụp khác nhau theo semantics query/Server. Không dựa vào một SELECT sum và tuyên bố tài khoản không mất tiền trong mọi race. Đối soát tài chính cần journal/watermark/batch consistency và bằng chứng transaction, được thiết kế riêng.
+With continuously mutating data, an out-of-transaction `SELECT SUM` can reflect inconsistent instants per query/Server semantics. Never rely on one `SELECT SUM` alone to claim zero money loss across arbitrary races. Financial reconciliation requires journals, watermarks, batch consistency, and transaction evidence.
 
-## 23. Mở rộng: journal hai bút toán và đối soát từng transfer
+## 23. Extension: Double-Entry Journal and Per-Transfer Reconciliation
 
-### 23.1. Vì sao số dư cộng dồn chưa đủ?
+### 23.1. Why Cumulative Balances Alone Are Insufficient
 
-Một số dư Account hiện tại là **trạng thái đã tổng hợp**. Khi tìm một giao dịch sai, chỉ biết A có bao nhiêu tiền không giải thích **tại sao**. Với hệ thống tài chính thật, cần nhật ký bút toán bất biến, thời điểm nghiệp vụ, transaction ID, nguồn phát sinh và cơ chế chống sửa/xóa trái phép.
+An Account's current balance is a **materialized summary state**. When investigating a discrepancy, knowing A's current balance does not explain **why**. Real financial systems need immutable posting entries, business timestamps, transaction IDs, origin metadata, and tamper protection.
 
-Trong bài lab, một bản ghi `Transfer` đã giúp biết source/destination/amount và idempotency. Bài nâng cao có thể bổ sung:
+In this lab, the `Transfer` record already captures source, destination, amount, and idempotency. An advanced exercise can add:
 
 ```text
 ledger::<tenantId>::<requestId>::DEBIT
 ledger::<tenantId>::<requestId>::CREDIT
 ```
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -1310,277 +1308,277 @@ Ví dụ:
 }
 ```
 
-Đây là **định dạng bút toán minh họa**. Tên debit/credit, dấu dương/âm và cách hạch toán thực phải theo chính sách kế toán của sản phẩm. Trong lab, invariant đơn giản là:
+This is an **illustrative posting schema**. Debit/credit naming, signs, and accounting rules must follow your product's accounting standards. In the lab, the simple invariant is:
 
 \[
 \text{debit.amountMinor}+\text{credit.amountMinor}=0.
 \]
 
-### 23.2. Nếu bổ sung ledger, thêm nó vào cùng transaction
+### 23.2. If Adding a Ledger, Include It in the Same Transaction
 
-Không ghi hai posting sau khi Account đã commit bằng các KV insert rời rạc rồi gọi đó là journal nguyên tử. Nếu bài mở rộng yêu cầu cả Account balances và postings cùng nhất quán, phải cân nhắc:
+Never insert two postings separately after Accounts commit and call it an atomic journal. If an extension requires Account balances and postings to stay consistent together:
 
-- Stage hai posting bằng ID xác định **trong cùng SDK transaction**, theo giới hạn/tính năng đã kiểm chứng.
-- Mọi writer đều giữ cùng transaction protocol hoặc một workflow kế toán có nguồn chân lý duy nhất.
-- Không sửa/xóa posting đã commit bằng API người dùng thông thường; reversal là posting mới.
-- Có reconciliation phát hiện bất đối xứng posting/receipt/balance.
-- Bảo vệ retention, audit log, metadata, quyền sửa và backup.
+- Stage both postings with deterministic IDs **inside the same SDK transaction**, within verified feature/size limits.
+- Ensure every writer follows the same transaction protocol or a single-source-of-truth accounting workflow.
+- Never edit or delete committed postings from normal user APIs; reversals are new postings.
+- Run reconciliation jobs checking postings, receipts, and balances for mismatches.
+- Protect retention, audit logs, metadata, write permissions, and backups.
 
-Trong các sản phẩm lớn, **ledger thường là nguồn chân lý**, balance là materialized view được đối soát; bài chính dùng Account balances để giải thích ACID, không ngầm khẳng định đó là kiến trúc sổ cái chuẩn.
+In large systems, **the ledger is typically the source of truth** and balances are reconciled materialized views; the core lesson uses Account balances to demonstrate ACID mechanics without claiming it is a full accounting architecture.
 
-### 23.3. Quy tắc phân loại sự cố
+### 23.3. Incident Classification Rules
 
-| Quan sát | Đánh giá |
+| Observation | Assessment |
 | --- | --- |
-| Hai posting cân bằng, Account balances khớp | Kỳ vọng trong lab nếu mọi dữ liệu đã commit |
-| Receipt `COMMITTED` nhưng thiếu một posting | Lỗi dữ liệu/workflow nếu ledger là invariant bắt buộc |
-| Hai posting có cùng ID được tạo lặp | Phải ngăn bằng ID xác định/idempotency |
-| Tổng posting bằng 0 nhưng balance sai | Cần đối soát tăng/giảm số dư và lịch sử |
-| Balance đúng nhưng receipt trùng logical request | Dữ liệu/idempotency không đạt |
+| Balanced postings matching Account balances | Expected in lab once committed cleanly |
+| `COMMITTED` receipt missing a posting | Data/workflow bug if ledger is a mandatory invariant |
+| Duplicate postings for the same ID | Must be blocked via deterministic IDs / idempotency |
+| Postings sum to 0 yet balance disagrees | Reconcile balance mutations and posting history |
+| Balances match yet duplicate receipt for logical request | Data/idempotency violation |
 
-## 24. Kiểm thử lỗi có chủ đích: fail trước khi commit
+## 24. Intentional Failure Testing: Failing Before Commit
 
-### 24.1. Throw sau khi stage debit nhưng trước credit
+### 24.1. Throwing After Staging Debit but Before Credit
 
-Với **phiên bản code thử riêng trong lab**, đặt một exception trước khi callback hoàn tất:
+In an **isolated lab test build**, throw an exception before the callback completes:
 
 ```java
 cluster.transactions().run(ctx -> {
     var a = ctx.get(accounts, sourceId);
     var b = ctx.get(accounts, destinationId);
 
-    // Stage debit và receipt theo logic lab.
+    // Stage debit and receipt per lab logic.
     ctx.replace(a, debitBody);
 
-    // Chỉ dùng cho phép thử rollback.
+    // Strictly for rollback testing.
     throw new IllegalStateException("LAB_FORCE_ABORT");
 
-    // Không có bước credit được stage sau dòng này.
+    // No credit step is staged past this line.
 });
 ```
 
-`debitBody` là JSON được dựng/validate trong đoạn code test; snippet trên là **pseudocode điều khiển lỗi**, không phải một class Java độc lập compile nguyên vẹn vì dòng `throw` làm phần sau không truy cập. Ý nghĩa là: nếu callback abort trước commit, mutation đã stage không được trở thành một lần debit được công nhận thành công.
+`debitBody` is validated JSON built in the test; this snippet is **fault-control pseudocode**, not a standalone compilable class because `throw` makes subsequent statements unreachable. The point is: when a callback aborts before commit, staged mutations never become an accepted debit.
 
-### 24.2. Expected state
+### 24.2. Expected State
 
-| Thành phần | Trước test | Sau transaction abort được xác nhận |
+| Component | Before Test | After Confirmed Transaction Abort |
 | --- | ---: | ---: |
-| A | 1.500.000 | 1.500.000 |
-| B | 400.000 | 400.000 |
-| Tổng | 1.900.000 | 1.900.000 |
-| Receipt test ID | Không có | Không có `COMMITTED` |
+| A | 1,500,000 | 1,500,000 |
+| B | 400,000 | 400,000 |
+| Sum | 1,900,000 | 1,900,000 |
+| Test receipt ID | Absent | No `COMMITTED` receipt |
 
-Đừng dùng cùng `REQ-0001` đang có receipt từ test trước; chọn ID mới/seed mới để tách case.
+Do not reuse `REQ-0001` if a receipt from an earlier test exists; pick a fresh ID/seed to keep cases isolated.
 
-### 24.3. Không giả lập network ambiguity bằng cách throw business exception
+### 24.3. Do Not Simulate Network Ambiguity by Throwing a Business Exception
 
-`throw new IllegalStateException("LAB_FORCE_ABORT")` mô phỏng abort **trước commit** chứ không mô phỏng mất kết nối sau khi Server đã commit. Để thử ambiguous outcome cần một công cụ fault injection hoặc môi trường có kiểm soát theo SDK/cluster version, quan sát transaction metadata/receipt và yêu cầu khôi phục. Không cắt mạng production hoặc kill cluster bừa bãi.
+`throw new IllegalStateException("LAB_FORCE_ABORT")` simulates an abort **before commit**, not a dropped connection after the Server committed. Testing ambiguous commits requires controlled fault-injection tooling per SDK/cluster version, observing transaction metadata/receipts and recovery paths. Never cut production networks or kill cluster nodes recklessly.
 
-## 25. Kiểm thử đủ tiền, âm tiền, overflow và dữ liệu hỏng
+## 25. Testing Sufficient Funds, Negative Amounts, Overflows, and Corrupt Data
 
-### 25.1. Thiếu số dư
+### 25.1. Insufficient Balance
 
-Tạo A=100.000, B=400.000, command chuyển 250.000. Kỳ vọng:
+Set A=100,000, B=400,000, and request transferring 250,000. Expect:
 
-- Domain validation báo `INSUFFICIENT_FUNDS`.
-- Không có transfer record `COMMITTED` của request ấy.
-- Hai số dư không đổi.
+- Domain validation rejects with `INSUFFICIENT_FUNDS`.
+- No `COMMITTED` transfer record exists for that request.
+- Both balances remain unchanged.
 
-Đừng cố “cho âm tạm rồi cộng sau” nếu domain quy định không được âm. Nếu sản phẩm có hạn mức thấu chi, đó là invariant khác phải được định nghĩa và kiểm thử.
+Never "allow temporary negative balance and fix later" when domain rules forbid negatives. If a product supports overdraft limits, model and test that invariant explicitly.
 
-### 25.2. Amount bằng 0 hoặc âm
+### 25.2. Zero or Negative Amounts
 
 ```text
 amountMinor=0   -> reject
 amountMinor=-10 -> reject
 ```
 
-Chuyển âm có thể đảo hướng debit/credit và bị lợi dụng nếu validation thiếu. Số âm cần được xử lý bằng **một loại nghiệp vụ riêng** có authorization/audit, không phải payload chuyển tiền bình thường.
+Negative transfers invert debit/credit direction and can be exploited if validation is missing. Refunds/reversals must be **separate business operations** with dedicated authorization and audit trails—never negative transfer amounts.
 
-### 25.3. Destination overflow
+### 25.3. Destination Overflow
 
-Cho B có `balanceMinor` gần `Long.MAX_VALUE`, chuyển thêm tiền khiến phép cộng vượt phạm vi. `Math.addExact` phải từ chối trước khi stage transfer được commit; không lưu số âm do overflow hoặc làm tròn qua `double`.
+Give B a `balanceMinor` near `Long.MAX_VALUE` and transfer enough to overflow. `Math.addExact` must reject before the transfer stages and commits; never store wrapped negative numbers or round through `double`.
 
-### 25.4. Dữ liệu JSON sai kiểu
+### 25.4. Wrong JSON Data Types
 
-Ví dụ `balanceMinor = "400000"` dạng chuỗi, hoặc `balanceMinor = 100.5` trong JSON. Migrator/domain validator không được âm thầm cast và coi số nguyên hợp lệ. Đưa case lỗi vào dữ liệu cần review; không “sửa” số dư chỉ để test qua.
+For example, `balanceMinor = "400000"` as a string or `balanceMinor = 100.5` in JSON. Domain validators and migrators must never silently cast and treat them as valid integers. Quarantine malformed records for review rather than patching balances just to pass tests.
 
-### 25.5. Account bị khóa
+### 25.5. Frozen Accounts
 
-Nếu `state = FROZEN`, transfer phải bị từ chối theo rule. Khi transaction retry do xung đột, phải **đọc lại state**; request không được dùng snapshot ACTIVE cũ để chuyển tiền sau khi account đã bị khóa.
+If `state = FROZEN`, transfers must reject per rule. When a transaction retries on conflict, it must **re-read `state`**—never transfer using a stale `ACTIVE` snapshot after an account was frozen.
 
-### 25.6. Sai tenant/currency
+### 25.6. Tenant or Currency Mismatch
 
-Tạo Account `account::LAB-TRANSFER-B::Z` trong tenant khác với currency VND, hoặc Account C trong tenant A nhưng currency USD. Request tenant A trỏ tới B/Z hoặc A/C:
+Create `account::LAB-TRANSFER-B::Z` in another tenant in VND, or Account C in tenant A in USD. A tenant A request targeting B/Z or A/C must:
 
-- Không debit/credit bất kỳ Account nào.
-- Không xuất số dư/ownerRef của tenant khác ra API.
-- Không tự convert currency theo tỷ giá tùy ý.
-- Log audit có reason code, không chứa PII.
+- Neither debit nor credit any Account.
+- Never expose another tenant's balance or `ownerRef` in API responses.
+- Never convert currencies automatically at arbitrary rates.
+- Emit an audit log with a reason code and zero PII.
 
-## 26. Kiểm thử nhiều request đồng thời: case matrix
+## 26. Multi-Request Concurrency Case Matrix
 
-| Case | Setup | Kỳ vọng nghiệp vụ |
+| Case | Setup | Business Expectation |
 | --- | --- | --- |
-| Happy path | A 1.500.000, B 400.000, chuyển 250.000 | A 1.250.000, B 650.000, receipt COMMITTED |
-| Request replay | Cùng `REQ-0001`/payload | Không thay số dư lần hai |
-| Reuse ID sai payload | `REQ-0001` nhưng 300.000 | Conflict, không chuyển |
-| Hai request cùng ID chạy cùng lúc | Cùng key và payload | Chỉ một logical transfer |
-| Hai request ID khác, cùng nguồn | Mỗi request 1.000.000 từ A 1.500.000 | Không âm số dư; tối đa một được áp dụng |
-| Thiếu tiền | A 100.000, chuyển 250.000 | Abort/reject |
-| Amount 0/âm | 0 hoặc −1 | Reject trước I/O |
-| Source=destination | Cùng document ID | Reject |
-| Cross-tenant | A trỏ Account của tenant B | Chặn, không lộ thông tin |
-| Currency mismatch | VND vs USD | Reject, không exchange ngầm |
-| Account frozen | State nguồn bị đổi | Reject, không dùng state cũ |
-| Overflow | B gần `Long.MAX_VALUE` | Reject, không wrap |
-| Invalid JSON amount | String/double không integral | Quarantine/reject |
-| Abort có chủ đích trước commit | Throw trong callback | Không có chuyển nửa chừng |
-| SDK retry callback | Conflict transient | Không lặp side effect, marker ID ổn định |
-| Timeout trước commit | Operation failure rõ theo SDK | Resolve theo semantics, không chuyển trùng |
-| Lost response sau commit | Commit có thể đã xảy ra | Re-read receipt, không dùng ID mới |
-| Transfer record bị mất | Marker bị xóa ngoài protocol | Phát hiện/khóa dữ liệu, điều tra |
-| GSI lag | Query ngay sau commit | Không kết luận chưa chuyển từ SELECT stale |
-| Concurrent writer bypass | Import sửa balance trực tiếp | Phát hiện bằng policy/audit, sửa giao thức |
-| Reactive cancellation | Client hủy request giữa operation | Không suy cancellation là abort |
+| Happy path | A 1,500,000, B 400,000, transfer 250,000 | A 1,250,000, B 650,000, `COMMITTED` receipt |
+| Request replay | Same `REQ-0001`/payload | No second balance change |
+| Reuse ID, wrong payload | `REQ-0001` with 300,000 | Conflict, no transfer |
+| Concurrent identical ID | Same key and payload | At most one logical transfer |
+| Concurrent distinct IDs, same source | Two 1,000,000 requests from A 1,500,000 | Non-negative balance; at most one commits |
+| Insufficient funds | A 100,000, transfer 250,000 | Abort/reject |
+| Zero/negative amount | 0 or −1 | Rejected before I/O |
+| Source equals destination | Identical document ID | Rejected |
+| Cross-tenant | A targets tenant B's Account | Blocked without leaking info |
+| Currency mismatch | VND vs. USD | Rejected without silent FX |
+| Frozen account | Source state changed | Rejected; stale state never used |
+| Overflow | B near `Long.MAX_VALUE` | Rejected without wraparound |
+| Invalid JSON amount | String or fractional double | Quarantined/rejected |
+| Intentional abort pre-commit | Throw inside callback | No partial transfer |
+| SDK callback retry | Transient conflict | No duplicated side effects; stable marker ID |
+| Pre-commit timeout | Definite failure per SDK | Resolved per semantics; no double transfer |
+| Lost response post-commit | Commit may have succeeded | Re-read receipt; never mint a new ID |
+| Deleted transfer record | Marker removed off-protocol | Detected/locked for investigation |
+| GSI lag | Query right after commit | Never conclude un-transferred from stale `SELECT` |
+| Off-protocol concurrent writer | Import edits balance directly | Caught by policy/audit; fix writer protocol |
+| Reactive cancellation | Client cancels mid-operation | Never treat cancellation as definite abort |
 
-### 26.1. Một test pass cần nhiều hơn response code
+### 26.1. Passing a Test Requires More Than an HTTP Status Code
 
-Với mỗi case:
+For every case:
 
-1. Lưu **initial balances** và transfer IDs.
-2. Chạy request trong lab.
-3. Thu outcome (bao gồm exception chain đã phân loại).
-4. Đọc Account/receipt theo đường KV/consistency phù hợp.
-5. Kiểm tra tổng tiền và receipt khớp **cùng một logical request**.
-6. Đối chiếu CAS/trace/version nếu cần, không suy diễn CAS như số đếm.
-7. Ghi trạng thái **PASS/FAIL/BLOCKED/NOT_RUN** cùng lý do.
+1. Record **initial balances** and transfer IDs.
+2. Execute the request in the lab.
+3. Capture outcomes (including classified exception chains).
+4. Read back Accounts/receipt via KV and appropriate consistency.
+5. Verify total funds and receipt match **one logical request**.
+6. Cross-check CAS/traces/versions where needed without treating CAS as a counter.
+7. Record **PASS / FAIL / BLOCKED / NOT_RUN** with rationale.
 
-Nếu test được thực hiện trên dataset có writer đồng thời ngoài kiểm soát, không kết luận invariant toàn hệ thống chỉ dựa một SELECT sum; cần cách quy chiếu mutation/watermark.
+If tests run on a dataset with uncontrolled concurrent writers, never claim system-wide conservation from one `SELECT SUM`; tie checks to mutations or watermarks.
 
-## 27. Kịch bản thực hành theo trạm
+## 27. Station-by-Station Practice Scenario
 
-### Trạm A — Preflight môi trường
+### Station A — Environment Preflight
 
-1. Ghi phiên bản Couchbase/SDK/Spring Data và quyền.
-2. Xác nhận `commerce.banking_lab.accounts/transfers` đúng scope/collection.
-3. Xác nhận Transactions API và metadata/ATR được cấu hình, timeout/durability phù hợp.
-4. Chuẩn bị tenant ID riêng và backup/cleanup plan.
-5. Chỉ tiếp tục nếu mọi điều kiện tài nguyên/thẩm quyền được đáp ứng.
+1. Record Couchbase/SDK/Spring Data versions and permissions.
+2. Verify `commerce.banking_lab.accounts/transfers` scope and collections.
+3. Verify Transactions API and metadata/ATR configuration, timeouts, and durability.
+4. Prepare isolated tenant ID and backup/cleanup plans.
+5. Proceed only once all resource and permission checks pass.
 
-### Trạm B — Seed và baseline
+### Station B — Seed and Baseline
 
-1. Insert hai Account như mục 6.
-2. KV GET cả hai và ghi số dư/CAS.
-3. Xác nhận không có transfer receipt `REQ-0001`.
-4. Ghi tổng A+B=1.900.000.
-5. Không thay đổi dữ liệu trong lúc chạy happy path.
+1. Insert both Accounts per section 6.
+2. KV `GET` both and record balances/CAS.
+3. Confirm transfer receipt `REQ-0001` does not exist.
+4. Record sum `A+B = 1,900,000`.
+5. Keep data untouched before running the happy path.
 
-### Trạm C — Phân tích anti-pattern
+### Station C — Anti-Pattern Analysis
 
-1. Vẽ hai thao tác `debit A` và `credit B` tách rời.
-2. Xác định chính xác lỗi xảy ra giữa hai mutation.
-3. Tính tổng tiền sau khi chỉ debit thành công.
-4. Giải thích vì sao CAS trên mỗi document vẫn chưa đủ.
-5. Không cần chạy anti-pattern phá dữ liệu nếu môi trường không có reset an toàn.
+1. Diagram separate `debit A` and `credit B` operations.
+2. Pinpoint failures occurring between the two mutations.
+3. Compute total funds if only the debit succeeds.
+4. Explain why per-document CAS alone is insufficient.
+5. Skip destructive anti-pattern runs if your environment lacks safe resets.
 
-### Trạm D — Viết transaction SDK
+### Station D — Write the SDK Transaction
 
-1. Tạo `InternalTransferCommand` và service như mục 11–13.
-2. Đọc Account **trong** callback.
-3. Validate tenant/currency/state/amount đủ tiền.
-4. Tính số dư bằng integer exact arithmetic.
-5. Stage marker cùng hai replace bằng context.
-6. Chạy một request `REQ-0001`.
-7. Ghi transaction outcome và hai KV reads hậu kiểm.
+1. Implement `InternalTransferCommand` and the service from sections 11–13.
+2. Read Accounts **inside** the callback.
+3. Validate tenant, currency, state, and sufficient funds.
+4. Compute new balances with exact integer arithmetic.
+5. Stage the marker and both replaces via `ctx`.
+6. Execute one `REQ-0001` request.
+7. Record the transaction outcome and two post-check KV reads.
 
-### Trạm E — Idempotency/replay
+### Station E — Idempotency / Replay
 
-1. Gửi lại cùng `REQ-0001` và payload.
-2. Xác minh trả `ALREADY_APPLIED`, không mutate Account.
-3. Dùng cùng ID với amount khác, xác minh conflict.
-4. Thử hai request cùng ID gần đồng thời ở lab cô lập.
-5. Kiểm chứng không có hai logical receipts/transfer cho cùng key.
+1. Resend the same `REQ-0001` and payload.
+2. Confirm `ALREADY_APPLIED` with zero Account mutations.
+3. Resend the same ID with a different amount; confirm conflict.
+4. Send two concurrent requests with the same ID in an isolated lab.
+5. Verify zero duplicate logical receipts or transfers for that key.
 
-### Trạm F — Insufficient funds và validation
+### Station F — Insufficient Funds and Validation
 
-1. Chọn một run ID mới với A=100.000.
-2. Thử chuyển 250.000: bị từ chối.
-3. Thử 0/âm, same source/destination, sai tenant/currency.
-4. Thử overflow và account `FROZEN` nếu có quyền seed tương ứng.
-5. Ghi nguyên nhân được phân loại, kiểm tra không có receipt COMMITTED.
+1. Pick a fresh run ID with A=100,000.
+2. Attempt transferring 250,000: rejected.
+3. Test 0/negative amounts, same source/destination, wrong tenant/currency.
+4. Test overflow and `FROZEN` accounts if seed permissions allow.
+5. Log classified reasons and verify no `COMMITTED` receipt exists.
 
-### Trạm G — Concurrent spend
+### Station G — Concurrent Spend
 
-1. Reset bộ account A/B/C theo mục 16.
-2. Phát `REQ-0101` và `REQ-0102` đồng thời.
-3. Thu cả success và exceptions, không bỏ mất outcome của future thứ hai.
-4. Đợi transaction outcome rõ/resolve đúng chính sách.
-5. Kiểm tổng A+B+C=1.900.000 và A không âm.
-6. Kiểm receipts phù hợp với transfer thực sự được chấp nhận.
+1. Reset Accounts A/B/C per section 16.
+2. Dispatch `REQ-0101` and `REQ-0102` concurrently.
+3. Collect both successes and exceptions without losing the second future's result.
+4. Wait for clear outcomes or resolve per policy.
+5. Verify `A+B+C = 1,900,000` and A is non-negative.
+6. Confirm receipts match strictly the accepted transfers.
 
-### Trạm H — Fault injection an toàn
+### Station H — Safe Fault Injection
 
-1. Trên bản code lab có riêng run ID, gây lỗi **trước** commit.
-2. Xác minh abort không debit/credit nửa chừng.
-3. Nếu có fault injection hỗ trợ, mô phỏng mất response/ambiguous commit.
-4. Quan sát workflow `PENDING_RESOLUTION` và resolve bằng cùng ID/receipt.
-5. Không gửi request mới với ID khác, không kill production cluster.
+1. On an isolated lab build with a dedicated run ID, trigger an error **before** commit.
+2. Verify abort leaves no partial debit or credit.
+3. If fault injection is available, simulate response loss / ambiguous commit.
+4. Observe the `PENDING_RESOLUTION` workflow and resolve using the same ID/receipt.
+5. Never resend with a new ID and never kill production nodes.
 
-### Trạm I — SQL++ và đối soát
+### Station I — SQL++ and Reconciliation
 
-1. Tạo index chỉ khi được phép trong môi trường lab.
-2. Đợi index online; chạy query Accounts/Transfers.
-3. Ghi consistency và thời điểm query.
-4. So kết quả SQL++ với KV theo ID.
-5. Kiểm source/destination/amount mỗi receipt; ghi anomaly.
-6. Nếu dùng ledger postings mở rộng, kiểm tổng postings=0.
+1. Create indexes only if authorized in the lab.
+2. Wait for indexes `online`; query `accounts` and `transfers`.
+3. Record scan consistency and query timestamps.
+4. Compare SQL++ output against KV reads by ID.
+5. Verify source/destination/amount on every receipt; log anomalies.
+6. If testing the ledger extension, verify postings sum to 0.
 
-### Trạm J — Báo cáo, runbook và cleanup
+### Station J — Reporting, Runbook, and Cleanup
 
-1. Điền bảng kết quả mục 32, rubric mục 33.
-2. Ghi các trường hợp chưa test do version/permission.
-3. Xác định policy retry/timeout/ambiguous của phiên bản thật.
-4. Nêu hạn chế về sổ cái, quyền và quy định tài chính.
-5. Cleanup đúng tài nguyên lab sau khi đối soát và được phép, không xóa marker trước khi đã xử lý số dư.
+1. Complete section 32 results table and section 33 rubric.
+2. Document any cases skipped due to versions or permissions.
+3. Define retry, timeout, and ambiguity policies for your real stack.
+4. Document limitations regarding ledgers, authorization, and financial regulations.
+5. Clean up lab resources strictly after reconciliation and approval—never delete markers before balances are reconciled.
 
-## 28. Observability: theo dõi commit, conflict và chống chuyển trùng
+## 28. Observability: Tracking Commits, Conflicts, and Preventing Double Transfers
 
-### 28.1. Metric gợi ý
+### 28.1. Suggested Metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `transfer.request.attempts` | Số request logic nhận được |
-| `transfer.committed` | Số logical transfers xác nhận commit |
-| `transfer.already_applied` | Số retry khớp marker |
-| `transfer.idempotency_conflict` | Cùng key nhưng payload khác |
-| `transfer.rejected_insufficient_funds` | Không đủ tiền |
-| `transfer.rejected_invalid` | Amount/tenant/state/currency sai |
-| `transfer.transaction_conflict` | Conflict transaction/concurrent mutation |
-| `transfer.transaction_retry_attempts` | Những lần retry được SDK/app báo |
-| `transfer.transaction_expired` | Transaction quá thời hạn theo SDK |
-| `transfer.commit_ambiguous` | Kết quả commit chưa xác định |
-| `transfer.pending_resolution_age` | Tuổi backlog cần resolve |
-| `transfer.invariant_violations` | Phát hiện tổng tiền/journal sai |
-| `transfer.latency` | p50/p95/p99 end-to-end |
-| `transfer.kv_latency` | GET/replace staging/commit theo tracing |
-| `transfer.outbox_delivery_lag` | Độ trễ phát event sau commit |
+| `transfer.request.attempts` | Total logical transfer requests received |
+| `transfer.committed` | Logical transfers confirmed committed |
+| `transfer.already_applied` | Retries matching existing markers |
+| `transfer.idempotency_conflict` | Same key reused with differing payload |
+| `transfer.rejected_insufficient_funds` | Rejected due to insufficient balance |
+| `transfer.rejected_invalid` | Invalid amount, tenant, state, or currency |
+| `transfer.transaction_conflict` | Transaction / concurrent mutation conflicts |
+| `transfer.transaction_retry_attempts` | Retries reported by SDK or app |
+| `transfer.transaction_expired` | Transactions exceeding SDK time bounds |
+| `transfer.commit_ambiguous` | Transfers with uncertain commit outcome |
+| `transfer.pending_resolution_age` | Age of unresolved reconciliation backlog |
+| `transfer.invariant_violations` | Detected total-balance or journal mismatches |
+| `transfer.latency` | End-to-end p50/p95/p99 |
+| `transfer.kv_latency` | Tracing for GET/replace staging and commit |
+| `transfer.outbox_delivery_lag` | Event publication lag post-commit |
 
-Không gắn request ID, Account ID, ownerRef hay raw currency amount vào metric labels có cardinality cao. Nếu cần điều tra, dùng trace/correlation ID trong hệ thống log có quyền, chỉ lưu các field được phép.
+Never attach `requestId`, Account ID, `ownerRef`, or raw amounts to high-cardinality metric labels. For investigations, log trace/correlation IDs in access-controlled logging systems containing only permitted fields.
 
-### 28.2. Một callback nhiều lần không phải nhiều transfer
+### 28.2. Multiple Callback Executions Are Not Multiple Transfers
 
-SDK có thể retry callback. Metrics đếm `callback_attempts` phải khác `logical_transfers_committed`. Khi hai request cùng ID chạy song song, một marker được commit là một logical transfer; không cộng các lần fail/retry thành doanh số.
+The SDK may retry callbacks. Metrics tracking `callback_attempts` must stay distinct from `logical_transfers_committed`. When two concurrent requests share an ID, one committed marker equals one logical transfer—never count failed attempts or retries as transfer volume.
 
-### 28.3. Cảnh báo theo rủi ro
+### 28.3. Risk-Based Alerting
 
-Với dữ liệu tài chính thực, **một invariant violation xác nhận** đã là nghiêm trọng; không chờ tỷ lệ 5% mới báo. Các cảnh báo khác theo baseline/SLA có thể dựa trên backlog ambiguous, latency, retries, conflict rate và error rate.
+On real financial data, **even one confirmed invariant violation** is critical—never wait for a 5% error rate. Other alerts can follow baselines/SLAs for ambiguous backlog age, latency, retries, conflict rates, and errors.
 
-## 29. Rollout, khả năng khôi phục và quyền thay đổi
+## 29. Rollout, Recovery, and Change Permissions
 
-### 29.1. Chỉ công bố success sau commit
+### 29.1. Announce Success Only After Commit
 
-API điều phối:
+Orchestration API:
 
 ```text
 POST /internal/transfers
@@ -1594,263 +1592,263 @@ POST /internal/transfers
     -> ambiguous: return pending + reconciliation reference
 ```
 
-Với HTTP, các status như `200/201` (confirmed/replay), `400/409` (validation/business conflict), `403/404` (authorization), `202` (pending resolution theo contract) hoặc `503` (unavailable) tùy API. **Không trả `200 success` khi commit chưa được xác nhận.** Không tiết lộ account existence/amount cho caller không có quyền.
+HTTP statuses might include `200/201` (confirmed/replay), `400/409` (validation/business conflict), `403/404` (authorization), `202` (pending resolution per contract), or `503` (unavailable). **Never return `200 success` while commit remains unconfirmed.** Never leak account existence or balances to unauthorized callers.
 
-### 29.2. Canary chuyển đổi từ code cũ
+### 29.2. Canary Migration from Legacy Code
 
-Nếu một hệ thống đang dùng hai KV replace không transaction:
+If an existing system uses two non-transactional KV replaces:
 
-1. Kiểm kê toàn bộ writer Account (API, consumer, batch, admin script).
-2. Chuẩn hóa request ID và ID marker, xác định retention.
-3. Bổ sung validation/transaction code, integration tests và telemetry.
-4. Dùng feature flag/canary theo tenant lab hoặc nhóm có quyền.
-5. Giám sát conflict/ambiguous/latency/invariants, không vội bật toàn traffic.
-6. Fence/tắt writer cũ có thể ghi Account ngoài protocol.
-7. Đối soát lịch sử nếu từng có cửa sổ lost update/partial transfer.
+1. Inventory every Account writer (APIs, consumers, batch jobs, admin scripts).
+2. Standardize request IDs, marker IDs, and retention policies.
+3. Add validation, transaction logic, integration tests, and telemetry.
+4. Roll out behind a feature flag / canary on a lab tenant or authorized cohort.
+5. Monitor conflicts, ambiguity, latency, and invariants before enabling full traffic.
+6. Fence/disable legacy writers able to mutate Accounts off-protocol.
+7. Reconcile historical balances if prior windows suffered lost updates or partial transfers.
 
-### 29.3. Rollback feature không đồng nghĩa rollback tiền
+### 29.3. Rolling Back a Feature Does Not Roll Back Money
 
-Nếu canary có lỗi, có thể dừng **nhận lệnh mới** hoặc trả pending/reject có kiểm soát; không rollback về đường ghi hai KV replace không an toàn. Những transfer đã commit phải được giữ/đối soát. Một lỗi giao dịch đã commit cần reversal/compensation được phê duyệt, không sửa lại balance tùy tiện.
+If a canary misbehaves, pause **new transfer intake** or return controlled pending/reject errors rather than rolling back to unsafe two-KV-replace writes. Committed transfers must remain preserved and reconciled. Fixing an erroneous committed transfer requires an approved reversal/compensation transaction—never arbitrary balance edits.
 
-### 29.4. Quyền tối thiểu
+### 29.4. Least Privilege
 
-| Vai trò | Được phép | Không được |
+| Role | Allowed | Forbidden |
 | --- | --- | --- |
-| Transfer service | Đọc/ghi Account + transfer receipt qua protocol | DDL rộng, thao tác tenant khác |
-| Query/report service | Đọc dữ liệu được phép | Sửa số dư |
-| Reconciliation worker | Đối soát, tạo case và sửa theo phê duyệt | Xóa marker/xóa ledger vô điều kiện |
-| DDL operator | Quản lý index theo quy trình | Chuyển tiền |
-| Test runner | Seed/cleanup **ID lab** | Đụng tài khoản thật |
+| Transfer service | Read/write Accounts + transfer receipts via protocol | Broad DDL, cross-tenant operations |
+| Query/report service | Read authorized data | Modify balances |
+| Reconciliation worker | Reconcile, open cases, apply approved fixes | Unconditionally delete markers or ledgers |
+| DDL operator | Manage indexes per process | Initiate money transfers |
+| Test runner | Seed/clean up **lab IDs** | Touch real accounts |
 
-Trong hệ thống nghiêm ngặt, có thể cần phân tách người kiểm toán và người sửa, lưu dấu phê duyệt và chứng cứ phục hồi. Đừng để một admin script `UPSERT` Account ngoài protocol trở thành lỗ hổng vòng đời.
+In strict environments, enforce separation of duties between auditors and operators, recording approvals and recovery evidence. Never let an ad-hoc admin `UPSERT` script bypass the lifecycle protocol.
 
-## 30. Cleanup môi trường lab
+## 30. Cleaning Up the Lab Environment
 
-### 30.1. Phạm vi được phép xóa
+### 30.1. Permitted Deletion Scope
 
-Chỉ khi môi trường là lab riêng và người thực hành đã được cấp phép, thu hồi tài nguyên do **chính bài thực hành** tạo:
+Strictly when running in an isolated lab with authorization, remove only resources created by **this exercise**:
 
 ```text
 account::LAB-TRANSFER-A::A
 account::LAB-TRANSFER-A::B
-account::LAB-TRANSFER-A::C      (nếu đã tạo)
+account::LAB-TRANSFER-A::C      (if created)
 transfer::LAB-TRANSFER-A::REQ-0001
 transfer::LAB-TRANSFER-A::REQ-0101
 transfer::LAB-TRANSFER-A::REQ-0102
-... các ID lab được ghi rõ trong run manifest
+... lab IDs explicitly listed in your run manifest
 ```
 
-**Không** xóa transfer markers riêng trong khi giữ accounts đã chuyển rồi chạy lại yêu cầu. Điều đó phá idempotency. Nếu cần reset, hãy cô lập lab, lưu report, khôi phục Account và receipts thành **một bộ test state nhất quán** hoặc dùng run ID mới.
+**Never** delete transfer markers while keeping transferred Account balances and then replay the same requests—that breaks idempotency. To reset, isolate the lab, archive reports, restore Accounts and receipts together as **one consistent test state**, or use a fresh run ID.
 
-### 30.2. Thu hồi index tùy chọn
+### 30.2. Dropping Optional Indexes
 
-Nếu bạn tự tạo hai index lab trong mục 22 và không còn query/report phụ thuộc:
+If you created the two lab indexes in section 22 and no queries/reports depend on them:
 
 ```sql
 DROP INDEX `commerce`.`banking_lab`.`accounts`.`ix_accounts_lab_tenant_currency`;
 DROP INDEX `commerce`.`banking_lab`.`transfers`.`ix_transfers_lab_tenant_request`;
 ```
 
-Kiểm tra **đúng collection, name, owner** và cú pháp DROP INDEX theo Server version. Không drop index do người khác tạo hoặc bất kỳ index production nào. Việc drop index không xóa Account JSON, nhưng có thể làm report SQL++ mất đường query.
+Verify the **exact collection, name, owner**, and `DROP INDEX` syntax for your Server version. Never drop someone else's index or any production index. Dropping indexes leaves Account JSON intact, though SQL++ reports lose those query paths.
 
-### 30.3. Bằng chứng cleanup
+### 30.3. Cleanup Evidence
 
-Ghi tên tenant/run ID lab, danh sách tài nguyên đã tạo, trạng thái cleanup và người có quyền xác nhận. Không để một script reset tài khoản thật được tái sử dụng chỉ bằng thay tham số tenant từ command line.
+Record the lab tenant/run ID, list of created resources, cleanup status, and authorized reviewer. Never parameterize a reset script by tenant on the command line where a real account could be wiped by mistake.
 
-## 31. Chẩn đoán lỗi thường gặp
+## 31. Common Troubleshooting Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra/khắc phục |
+| Symptom | Possible Cause | Investigation / Fix |
 | --- | --- | --- |
-| A bị trừ nhưng B chưa cộng | Hai KV mutation rời, không transaction | Thiết kế lại cùng SDK transaction, đối soát dữ liệu cũ |
-| Callback `run` thành công nhưng thiếu transfer receipt | Receipt ghi ngoài transaction hoặc bị xóa | Bảo vệ ID/collection/protocol và audit |
-| Gửi lại cùng request làm chuyển lần hai | Mỗi retry tạo requestId mới hoặc marker hết TTL | Stable ID + marker commit cùng transfer, retention |
-| `REQ-0001` payload khác vẫn được chấp nhận | Chỉ kiểm marker tồn tại, không so payload | Kiểm source/dest/amount/currency/tenant |
-| Hai request cùng ID đều chạy qua precheck | Precheck không phải lock | `ctx.insert` marker với ID chung và resolve conflict |
-| Account âm sau hai transfer | Validation ngoài transaction hoặc writer bypass | Đọc/validate trong ctx, conflict protocol, audit writers |
-| Tổng số dư biến đổi | Mutation thiếu hoặc bên ngoài phát sinh | So journal/receipts, xác định phạm vi/ảnh chụp |
-| Transfer có hai Account khác tenant | Không kiểm tenant trên cả hai document | Validate trong transaction, RBAC/app authorization |
-| Transfer từ VND sang USD mà không đổi tỷ giá | Không kiểm currency | Reject khác currency; FX workflow riêng |
-| Số dư thành âm lớn do overflow | Dùng `long +` không kiểm tràn hoặc `double` | `Math.addExact`, integer units/domain validation |
-| Transaction nhiều lần gọi email | Side effect nằm trong callback được retry | Outbox/idempotent consumer sau commit |
-| Timeout nhưng service báo chuyển chưa xảy ra | Nhầm ambiguous với definite abort | Tra trạng thái/receipt/transaction SDK, pending resolution |
-| SQL++ không thấy transfer mới | GSI chưa bắt kịp | KV lookup receipt, `REQUEST_PLUS` nếu cần report mới |
-| Query SUM thay đổi trong lúc chạy | Writers đồng thời, đọc không cùng snapshot | Đo theo watermark/ledger, cô lập lab |
-| `@Transactional` không rollback cả hai `save` | Transaction manager/operations không tham gia đúng | Kiểm version/config và integration test |
-| Transaction fail do quyền | Thiếu quyền collection/metadata/ATR | Kiểm RBAC/cấu hình theo SDK Server version |
-| Conflict tăng đột biến | Account nóng, retry, nhiều writers | Giới hạn concurrency, điều chỉnh data model, observability |
-| Test concurrent thỉnh thoảng fail | Test không reset/timeout/tập writer chưa cô lập | Run ID riêng, barrier/deadline và thu cả hai outcomes |
-| Transfer record bị xóa khi cleanup | Cleanup lẫn với state đang dùng | Reset account+receipts nhất quán, không xóa marker riêng |
-| Restore backup làm mất transfer mới | Snapshot quá cũ | RPO/RTO, journal/event replay, restore rehearsal |
-| Reversal ghi trực tiếp balance | Không có bút toán/record reversal | Tạo nghiệp vụ mới có phê duyệt và idempotency |
-| API trả 200 cho transaction ambiguous | Handler coi mọi kết thúc là success | Ánh xạ pending/error rõ, resolve trước confirmed |
-| Trùng logical transfer khác IDs | Key không được tái sử dụng qua retry | Idempotency-Key bắt buộc và quản trị ở API boundary |
-| Account khóa trong khi chuyển | State bị đọc từ snapshot cũ hoặc callback không validate lại | Kiểm state từ `ctx.get` trong mỗi attempt |
-| Transaction không kết thúc trong SLA | Timeout/capacity/metadata/compaction | Metrics/trace, giới hạn tải và cơ chế resolve |
+| A debited yet B not credited | Two separate KV mutations, no transaction | Rebuild with SDK transaction; reconcile historical state |
+| Callback `run` succeeds yet receipt missing | Receipt written outside transaction or deleted | Protect ID/collection/protocol and audit |
+| Replaying same request transfers twice | New `requestId` per retry or expired marker | Stable ID + marker committed with transfer; long retention |
+| `REQ-0001` with different amount accepted | Checked marker existence only, skipped payload check | Compare source/dest/amount/currency/tenant |
+| Concurrent identical IDs both pass precheck | Precheck is not a lock | `ctx.insert` marker on shared ID and resolve conflicts |
+| Negative balance after two transfers | Validation outside transaction or off-protocol writer | Read/validate inside `ctx`, enforce conflict protocol, audit writers |
+| Total balance changes | Missing mutation or external write | Compare journals/receipts; define snapshot scope |
+| Transfer crosses tenants | Missing tenant check on both documents | Validate inside transaction; enforce RBAC/app auth |
+| VND transferred to USD without FX | Missing currency check | Reject mismatched currencies; dedicated FX workflow |
+| Balance wraps to large negative | Unchecked `long +` overflow or `double` | Use `Math.addExact`, integer units, and domain validation |
+| Transaction sends duplicate emails | Side effect inside retryable callback | Move to post-commit outbox + idempotent consumer |
+| Timeout yet service claims no transfer occurred | Confused ambiguous timeout with definite abort | Check status/receipt/SDK outcome; enter pending resolution |
+| SQL++ misses newly committed transfer | GSI lag | Use KV lookup for receipt; `REQUEST_PLUS` for fresh reports |
+| `SELECT SUM` shifts mid-run | Concurrent writers, non-snapshot reads | Reconcile via watermarks/ledgers; isolate lab |
+| `@Transactional` fails to roll back both `save`s | Transaction manager/operations not wired | Check versions/config and failure-injection ITs |
+| Transaction fails with permission error | Missing collection/metadata/ATR RBAC | Verify RBAC/config per SDK and Server version |
+| Sudden spike in conflicts | Hot account, retries, high concurrency | Limit concurrency, adjust data model, monitor |
+| Concurrent test occasionally fails | Unreset state, tight timeouts, external writers | Fresh run IDs, barriers/deadlines, collect both futures |
+| Transfer record deleted during cleanup | Cleanup mixed with active test state | Reset Accounts + receipts together; never delete markers alone |
+| Backup restore loses recent transfers | Stale snapshot | Align RPO/RTO, journals/event replay, and restore drills |
+| Reversal edits balance directly | Missing reversal posting/record | Issue approved reversal transaction with idempotency |
+| API returns 200 for ambiguous transaction | Handler treats any termination as success | Map pending/error distinctly; resolve before confirming |
+| Duplicate logical transfers with distinct IDs | Key not preserved across retries | Require `Idempotency-Key` at API boundary |
+| Account frozen mid-transfer | Stale snapshot or callback skipped re-validation | Read `state` via `ctx.get` on every attempt |
+| Transactions miss SLA | Timeouts, capacity, metadata/compaction load | Inspect metrics/traces, bound load, implement resolution |
 
-## 32. Phiếu ghi kết quả và đối soát
+## 32. Results and Reconciliation Worksheet
 
-### 32.1. Kết quả theo từng trạm
+### 32.1. Station-by-Station Results
 
-| Trạm | Tiêu chí | Expected | Actual | Status |
+| Station | Criterion | Expected | Actual | Status |
 | --- | --- | --- | --- | --- |
-| A | Transactions API + quyền sẵn sàng | PASS | Chưa kiểm | NOT_RUN |
-| B | A/B/marker baseline | 1.500.000 / 400.000 / absent | Chưa đo | NOT_RUN |
-| C | Phân tích hai KV writes rời | Có partial-write risk | Chưa phân tích | NOT_RUN |
-| D | Transaction REQ-0001 | A=1.250.000, B=650.000 | Chưa đo | NOT_RUN |
-| D | Tổng sau commit | 1.900.000 | Chưa đo | NOT_RUN |
-| D | Transfer receipt | COMMITTED, đúng payload | Chưa kiểm | NOT_RUN |
-| E | Replay cùng key | ALREADY_APPLIED, không ghi lại | Chưa đo | NOT_RUN |
-| E | Reuse key sai payload | CONFLICT | Chưa đo | NOT_RUN |
-| F | Insufficient funds | Abort/reject, không thay balance | Chưa đo | NOT_RUN |
-| F | Cross-tenant/currency | Reject | Chưa đo | NOT_RUN |
-| G | Hai transfer cùng nguồn | Không âm, tối đa một đủ tiền | Chưa đo | NOT_RUN |
-| H | Force abort trước commit | Không có partial debit | Chưa đo | NOT_RUN |
-| H | Ambiguous commit | Pending/resolution, không double debit | Chưa đo | NOT_RUN |
-| I | SQL++ vs KV | Không lệch trong điều kiện đo | Chưa đo | NOT_RUN |
-| J | Cleanup lab | Chỉ ID/index thuộc lab | Chưa kiểm | NOT_RUN |
+| A | Transactions API + permissions ready | PASS | Unchecked | NOT_RUN |
+| B | A/B/marker baseline | 1,500,000 / 400,000 / absent | Unmeasured | NOT_RUN |
+| C | Analysis of two separate KV writes | Partial-write risk identified | Unanalyzed | NOT_RUN |
+| D | Transaction `REQ-0001` | A=1,250,000, B=650,000 | Unmeasured | NOT_RUN |
+| D | Post-commit sum | 1,900,000 | Unmeasured | NOT_RUN |
+| D | Transfer receipt | `COMMITTED`, matching payload | Unchecked | NOT_RUN |
+| E | Replay same key | `ALREADY_APPLIED`, no re-write | Unmeasured | NOT_RUN |
+| E | Reuse key, wrong payload | CONFLICT | Unmeasured | NOT_RUN |
+| F | Insufficient funds | Abort/reject, balances unchanged | Unmeasured | NOT_RUN |
+| F | Cross-tenant/currency | Rejected | Unmeasured | NOT_RUN |
+| G | Two transfers, same source | Non-negative, at most one funded | Unmeasured | NOT_RUN |
+| H | Forced abort pre-commit | No partial debit | Unmeasured | NOT_RUN |
+| H | Ambiguous commit | Pending/resolution, no double debit | Unmeasured | NOT_RUN |
+| I | SQL++ vs. KV | Consistent under test settings | Unmeasured | NOT_RUN |
+| J | Lab cleanup | Strictly lab IDs/indexes | Unchecked | NOT_RUN |
 
-Học viên phải thay **Actual** bằng dữ liệu thật, link tới run log/trace phù hợp và trạng thái PASS/FAIL/BLOCKED. Không dùng `PASS` cho một case chỉ được giải thích bằng lý thuyết.
+Learners must replace **Actual** with real observed data, link to run logs/traces, and record `PASS`/`FAIL`/`BLOCKED`. Never mark `PASS` for a case supported only by theoretical explanation.
 
-### 32.2. Bảng mẫu hậu kiểm hai Account
+### 32.2. Two-Account Post-Check Table
 
-| Account | Trước | Sau REQ-0001 | Sau replay | Sai lệch ngoài chủ đích |
+| Account | Before | After `REQ-0001` | After Replay | Unintended Drift |
 | --- | ---: | ---: | ---: | --- |
-| A | 1.500.000 | 1.250.000 (kỳ vọng) | 1.250.000 (kỳ vọng) | Chưa đo |
-| B | 400.000 | 650.000 (kỳ vọng) | 650.000 (kỳ vọng) | Chưa đo |
-| Tổng | 1.900.000 | 1.900.000 (kỳ vọng) | 1.900.000 (kỳ vọng) | Chưa đo |
+| A | 1,500,000 | 1,250,000 (expected) | 1,250,000 (expected) | Unmeasured |
+| B | 400,000 | 650,000 (expected) | 650,000 (expected) | Unmeasured |
+| Total | 1,900,000 | 1,900,000 (expected) | 1,900,000 (expected) | Unmeasured |
 
-### 32.3. Mẫu báo cáo kết luận case
+### 32.3. Case Conclusion Report Template
 
-> Trong lượt thực hành `RUN-ID`, request `REQ-0001` được gửi với source A, destination B, amount 250.000 VND. Transaction outcome: **[điền kết quả thật]**. KV hậu kiểm thấy số dư A **[điền]**, B **[điền]**, receipt **[điền]**. Tổng tiền của tập tài khoản cô lập bằng **[điền]**. Khi gửi lại cùng idempotency key, outcome **[điền]** và Account balances **[có/không]** thay đổi thêm. Mọi timeout/conflict đã được phân loại, các case chưa thực hiện được ghi rõ.
+> During practice run `RUN-ID`, request `REQ-0001` was submitted with source A, destination B, and amount 250,000 VND. Transaction outcome: **[insert real outcome]**. Post-check KV reads showed balance A **[insert]**, B **[insert]**, and receipt **[insert]**. Sum of the isolated account set equaled **[insert]**. Upon resending the same idempotency key, outcome was **[insert]** and Account balances **[did/did not]** change again. All timeouts/conflicts were classified, and unexecuted cases are noted explicitly.
 
-Khuôn này là hướng dẫn ghi nhận, **không** thể được dùng để tuyên bố kết quả thực nghiệm khi chưa chạy cluster.
+This template is a reporting guide and **must not** be used to claim experimental outcomes without running against a cluster.
 
-## 33. Checklist nghiệm thu và rubric
+## 33. Acceptance Checklist and Rubric
 
-### 33.1. Checklist từng điểm
+### 33.1. Itemized Checklist
 
-- [ ] Dùng đúng bucket/scope/collection và tenant lab riêng.
-- [ ] Xác minh Couchbase Server/Java SDK hỗ trợ Transactions API, quyền metadata/ATR.
-- [ ] Không dùng hai KV `replace` rời như một giao dịch.
-- [ ] Source/destination khác nhau, amount dương, không overflow.
-- [ ] Validate tenant/currency/state/số dư **trong transaction**.
-- [ ] Debit A, credit B và receipt được stage/commit cùng transaction.
-- [ ] Có request ID xác định, ổn định qua mọi retry.
-- [ ] Replay cùng payload không chuyển thêm; replay sai payload bị từ chối.
-- [ ] Không có email/payment API/message broker side effect trong callback được retry.
-- [ ] Có cơ chế nhận diện commit ambiguous, không suy từ timeout rằng chắc abort.
-- [ ] Test thiếu tiền, frozen, tenant khác, currency khác, amount sai.
-- [ ] Test hai transfer cùng nguồn, không cho số dư âm.
-- [ ] Test abort chủ đích trước commit và hậu kiểm dữ liệu.
-- [ ] Phân biệt CAS/`@Version` một document với ACID transaction nhiều document.
-- [ ] Tách Spring Data repository calls khỏi SDK transaction nếu chưa có binding được kiểm chứng.
-- [ ] Không gán TTL ngắn cho Account/transfer marker hoặc hết hạn guard.
-- [ ] Chạy KV verify và SQL++ report với consistency phù hợp; giải thích GSI lag.
-- [ ] Có journal/reconciliation plan cho hệ thống tài chính cần audit.
-- [ ] Có metrics/trace/retry budgets và runbook xử lý pending.
-- [ ] Có canary/rollback feature và phương án reversal giao dịch đã commit.
-- [ ] Số liệu thật được ghi rõ; chưa chạy thì để `NOT_RUN`, không tạo số giả.
-- [ ] Cleanup chỉ đúng ID/index lab, không xóa marker còn dùng.
+- [ ] Uses exact lab bucket/scope/collections and isolated tenant.
+- [ ] Confirmed Couchbase Server/Java SDK support Transactions API and metadata/ATR permissions.
+- [ ] Never treats two separate KV `replace` calls as a transaction.
+- [ ] Source/destination differ, amount positive, overflow guarded.
+- [ ] Tenant, currency, state, and balance validated **inside the transaction**.
+- [ ] Debit A, credit B, and receipt staged and committed in the same transaction.
+- [ ] Deterministic request ID preserved across all retries.
+- [ ] Identical replay causes no extra transfer; payload mismatch is rejected.
+- [ ] Zero email, payment API, or message broker side effects inside retryable callbacks.
+- [ ] Ambiguous commits detected without assuming timeouts mean definite abort.
+- [ ] Tested insufficient funds, frozen state, cross-tenant, currency mismatch, and bad amounts.
+- [ ] Tested two transfers from the same source with zero negative balances.
+- [ ] Tested intentional pre-commit abort and verified post-check data.
+- [ ] Distinguished single-document CAS/`@Version` from multi-document ACID transactions.
+- [ ] Kept Spring Data repository calls separate from SDK transactions unless binding is verified.
+- [ ] Avoided short TTLs on Accounts or transfer markers that could expire guards.
+- [ ] Ran KV verification and SQL++ reporting with appropriate consistency; explained GSI lag.
+- [ ] Documented journal/reconciliation plan for audited financial systems.
+- [ ] Included metrics, tracing, retry budgets, and pending-resolution runbooks.
+- [ ] Defined canary/feature rollback and approved reversal procedures for committed transfers.
+- [ ] Real metrics recorded; unexecuted items marked `NOT_RUN` without fabricated numbers.
+- [ ] Cleanup removes strictly lab IDs/indexes without deleting active markers.
 
-### 33.2. Rubric 100 điểm gợi ý
+### 33.2. Suggested 100-Point Rubric
 
-| Hạng mục | Điểm tối đa | Tiêu chí |
+| Category | Max Points | Criteria |
 | --- | ---: | --- |
-| Mô hình dữ liệu và invariant | 15 | Tenant/currency/amount/total/idempotency rõ |
-| Transaction SDK | 25 | Hai account + receipt cùng transaction, validation trong ctx |
-| Replay/idempotency | 15 | Cùng key không double debit, payload khác conflict |
-| Concurrency và failure injection | 15 | Test đủ tiền/chồng chéo/abort/ambiguous có bằng chứng |
-| Hậu kiểm và đối soát | 10 | KV/SQL++ consistency, total/receipt khớp |
-| Spring Data/Reactive boundaries | 5 | Không nhầm `@Version` hoặc `flatMap` với transaction |
-| Security/operability | 10 | RBAC/TTL/retry/monitoring/rollback |
-| Báo cáo/cleanup | 5 | Evidence rõ, lab an toàn |
-| **Tổng** | **100** | |
+| Data model and invariants | 15 | Tenant, currency, amount, total, idempotency clear |
+| SDK transaction | 25 | Both Accounts + receipt in one transaction; validation inside `ctx` |
+| Replay / idempotency | 15 | Same key never double-debits; mismatched payload conflicts |
+| Concurrency and failure injection | 15 | Evidence for funds contention, overlap, abort, ambiguity |
+| Post-check and reconciliation | 10 | KV/SQL++ consistency, totals and receipts match |
+| Spring Data / Reactive boundaries | 5 | Never confuses `@Version` or `flatMap` with transactions |
+| Security / operability | 10 | RBAC, TTL, retries, monitoring, rollback |
+| Report / cleanup | 5 | Clear evidence, safe lab |
+| **Total** | **100** | |
 
-Không cộng điểm cho một transaction “nhanh nhất” nếu nó bỏ idempotency hoặc validation. Với bài tài chính giả lập, **correctness đứng trước benchmark**.
+Never award points for a "fastest" transaction that skips idempotency or validation. In simulated financial exercises, **correctness comes before benchmarks**.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-1. Vì sao hai `replace` KV liên tiếp có thể làm tổng tiền giảm khi một bước thất bại?
-2. Dùng CAS riêng trên A và B có làm hai mutation thành atomic không?
-3. Vì sao account balance phải dùng integer minor units hoặc số thập phân chính xác?
-4. Với A=1.500.000, B=400.000, chuyển 250.000, kết quả đúng và tổng là bao nhiêu?
-5. Vì sao receipt/idempotency marker phải commit cùng debit/credit?
-6. Nếu transfer marker được tạo trước nhưng debit thất bại, lỗi gì xảy ra khi retry?
-7. Nếu receipt được tạo sau commit nhưng crash trước insert, lỗi gì có thể xảy ra?
-8. Vì sao phải dùng ID marker xác định theo tenant + request ID?
-9. Tại sao precheck marker ngoài transaction không phải khóa chống hai request đồng thời?
-10. `ctx.insert` cùng transfer ID giúp tạo điểm tranh chấp như thế nào?
-11. Khi receipt tồn tại nhưng amount khác, nên làm gì?
-12. Vì sao callback transaction cần tránh gửi email hoặc gọi payment gateway?
-13. Khi callback được SDK retry, có được lấy timestamp/request ID mới không?
-14. Vì sao validation số dư/trạng thái phải ở bên trong transaction?
-15. Trong hai request cùng muốn debit 1.000.000 từ A có 1.500.000, có thể cả hai thành công và vẫn không âm không?
-16. Nếu Account A đang ACTIVE lúc chuẩn bị request nhưng bị FROZEN trước retry, điều gì cần kiểm tra?
-17. `Math.addExact` giúp phòng lỗi nào trên số dư?
-18. Khi source và destination thuộc hai tenant khác nhau, vì sao chỉ kiểm CAS không đủ?
-19. CAS từ một KV GET bên ngoài có được dùng thay `ctx.get` của transaction không?
-20. Sự khác nhau giữa business rejection, transaction failure chắc chắn và ambiguous commit?
-21. Vì sao timeout response không đồng nghĩa tiền chưa chuyển?
-22. Retry với request ID mới sau ambiguous có thể gây điều gì?
-23. Khi marker chưa thấy qua KV sau timeout, có được kết luận chắc chắn abort không?
-24. `@Version` trên Spring Data entity có tự biến hai repository `save` thành distributed transaction không?
-25. Vì sao `@Transactional` trên một method không đủ chứng minh đã bind đúng Couchbase transaction manager?
-26. `Mono.then`/`flatMap` có mang lại atomicity giữa hai document không?
-27. Vì sao client cancellation không chắc chắn làm abort transaction đang chạy?
-28. KV GET theo document ID cần GSI không?
-29. GSI `REQUEST_PLUS` giúp gì trong báo cáo transfer, và không thay thế điều gì?
-30. Vì sao hai GET Account ở client riêng không tự tạo một snapshot nguyên tử?
-31. Trong hệ thống tài chính thật, vì sao ledger hai bút toán có thể cần làm nguồn chân lý?
-32. Đảo ngược một transfer đã commit khác abort trước commit như thế nào?
-33. Vì sao restore backup cũ không nên dùng làm cách hoàn tiền một transaction?
-34. Tại sao không đặt TTL ngắn cho transfer receipt?
-35. Có nên đếm số callback attempts làm số giao dịch đã chuyển không?
-36. Một write path dùng `upsert` ngoài protocol có thể làm hỏng những bất biến nào?
-37. Khi conflict rate tăng nhưng không có sai số dư, đó là thất bại hay tín hiệu nào cần phân tích?
-38. Những metrics quan trọng nhất khi pending resolution backlog tăng?
-39. Tại sao query SQL++ trả 0 transfer vừa commit chưa đủ kết luận chuyển thất bại?
-40. Ba điều kiện nào phải có trước khi công bố bước lab đã PASS?
+1. Why can two consecutive KV `replace` calls reduce the total money sum when one step fails?
+2. Does using CAS individually on A and B make both mutations atomic together?
+3. Why must account balances use integer minor units or exact decimal representations?
+4. With A=1,500,000, B=400,000, transferring 250,000, what are the correct final balances and total?
+5. Why must the receipt/idempotency marker commit in the same transaction as debit and credit?
+6. If the transfer marker is created first and the debit fails, what bug occurs on retry?
+7. If the receipt is created after commit and the app crashes before inserting it, what bug occurs?
+8. Why derive the marker ID deterministically from tenant + request ID?
+9. Why is an out-of-transaction marker precheck not a lock against two concurrent requests?
+10. How does `ctx.insert` on the shared transfer ID create a contention point?
+11. When a receipt exists with a different amount, what must happen?
+12. Why must transaction callbacks avoid sending emails or calling payment gateways?
+13. When the SDK retries a callback, may it generate a new timestamp or request ID?
+14. Why must balance and state validation execute inside the transaction?
+15. Given two requests each debiting 1,000,000 from A with 1,500,000, can both succeed without going negative?
+16. If Account A was `ACTIVE` during request prep yet became `FROZEN` before a retry, what must be checked?
+17. Which balance bug does `Math.addExact` prevent?
+18. When source and destination belong to different tenants, why is CAS alone insufficient?
+19. May CAS from an external KV `GET` replace `ctx.get` inside a transaction?
+20. What distinguishes business rejection, definite transaction failure, and an ambiguous commit?
+21. Why does a timeout response not prove no money was transferred?
+22. What can retrying with a brand-new request ID after an ambiguous outcome cause?
+23. If KV does not yet see the marker after a timeout, can you conclude it definitely aborted?
+24. Does `@Version` on a Spring Data entity turn two repository `save`s into a distributed transaction?
+25. Why is `@Transactional` on a method insufficient proof that the right Couchbase transaction manager is bound?
+26. Do `Mono.then`/`flatMap` provide atomicity across two documents?
+27. Why does client cancellation not guarantee an in-flight transaction aborted?
+28. Does KV `GET` by document ID require a GSI?
+29. What does GSI `REQUEST_PLUS` help with in transfer reporting, and what does it not replace?
+30. Why do two separate client Account `GET`s fail to form an atomic snapshot?
+31. In real financial systems, why is a double-entry ledger often required as the source of truth?
+32. How does reversing a committed transfer differ from aborting pre-commit?
+33. Why should restoring an old backup never be used to refund a transaction?
+34. Why avoid setting short TTLs on transfer receipts?
+35. Should callback attempt counts be reported as completed transfer counts?
+36. Which invariants can an off-protocol `upsert` writer break?
+37. If conflict rates rise without any balance errors, is that a failure or what signal should you investigate?
+38. Which metrics matter most when the pending-resolution backlog grows?
+39. Why is a SQL++ query returning 0 recent transfers insufficient to conclude a transfer failed?
+40. What three conditions must hold before marking a lab step `PASS`?
 
-## 35. Bài tập mở rộng
+## 35. Extension Exercises
 
-### A. Sổ cái bất biến theo transaction
+### A. Transactional Immutable Ledger
 
-Thêm collection `ledger_postings` và tạo hai posting debit/credit có ID xác định trong cùng transaction với hai Account + receipt. Viết query đối soát mỗi `requestId` có tổng posting bằng 0; kiểm tra đúng tenant/currency và không có posting trùng.
+Add a `ledger_postings` collection and create two deterministic-ID debit/credit postings inside the same transaction as both Accounts and the receipt. Write a reconciliation query confirming each `requestId` has postings summing to 0, verifying tenant/currency and zero duplicate postings.
 
-### B. Nhiều currency
+### B. Multiple Currencies
 
-Tạo Account VND và USD, nhưng **không chuyển trực tiếp** bằng cách copy amount. Thiết kế workflow FX có tỷ giá từ nguồn tin cậy, quote expiration, rounding quy định, audit và risk approval. So sánh khác biệt với chuyển cùng currency trong bài.
+Create VND and USD Accounts, **never transferring directly** by copying amounts. Design an FX workflow using trusted rate feeds, quote expiration, explicit rounding, audits, and risk approvals. Contrast this with same-currency transfers in the core exercise.
 
-### C. Retry after ambiguous với request tracker
+### C. Retry After Ambiguity with a Request Tracker
 
-Thiết kế `transfer_request::<tenant>::<requestId>` ở namespace **khác** với receipt COMMITTED, trạng thái `PENDING/RESOLVING/CONFIRMED/REJECTED`. Viết job đối soát lấy receipt, phân loại conflict/unknown, retry có giới hạn và không chuyển hai lần khi actor restart.
+Design `transfer_request::<tenant>::<requestId>` in a **distinct namespace** from `COMMITTED` receipts, tracking states `PENDING`/`RESOLVING`/`CONFIRMED`/`REJECTED`. Write a reconciliation job reading receipts, classifying conflicts/unknowns, performing bounded retries, and avoiding double transfers across actor restarts.
 
-### D. Thử hai debit cạnh tranh trong reactive service
+### D. Competing Debits in a Reactive Service
 
-Thiết kế Reactor pipeline gọi **Transactions reactive API được SDK hỗ trợ**, giới hạn concurrency và đo p95/conflict. Không dùng hai `ReactiveCouchbaseRepository.save` độc lập. Thử client cancellation sau khi request bắt đầu.
+Build a Reactor pipeline invoking the **SDK-supported reactive Transactions API**, bounding concurrency and measuring p95 latency and conflicts. Never chain two independent `ReactiveCouchbaseRepository.save` calls. Test client cancellation after request submission.
 
-### E. Audit writer cũ
+### E. Auditing a Legacy Off-Protocol Writer
 
-Giả lập một import job viết trực tiếp `accounts.upsert` ngoài protocol. Quan sát các khả năng làm lệch số dư khi transaction đang chạy, rồi thiết kế RBAC, writer fencing, runbook và metric phát hiện. Chỉ làm trên dataset lab được phép.
+Simulate an import job calling `accounts.upsert` directly off-protocol. Observe how it can skew balances during active transactions, then design RBAC restrictions, writer fencing, runbooks, and detection metrics—strictly on an authorized lab dataset.
 
-## 36. Tài liệu tham khảo và lưu ý theo phiên bản
+## 36. References and Version Notes
 
-Trước khi triển khai trên môi trường thực, đối chiếu tài liệu chính thức theo **đúng phiên bản** SDK/Server/framework:
+Before deploying to real environments, check official documentation for **your exact** SDK, Server, and framework versions:
 
-- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): callback `transactions().run`, `ctx.get/insert/replace`, retry, failure và durability.
-- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `replace`, document ID, CAS và expiry.
-- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): nguyên lý giao dịch, giới hạn và quản trị.
-- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSI dùng cho query/report và chi phí duy trì.
-- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): kiểm tra plan của truy vấn đối soát.
-- [Spring Data Couchbase — Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, `@Version`, repository/operations và ranh giới tích hợp.
-- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): truy cập theo ID và query semantics.
+- [Couchbase Java SDK — Transactions](https://docs.couchbase.com/java-sdk/current/howtos/distributed-acid-transactions-from-the-sdk.html): `transactions().run` callbacks, `ctx.get/insert/replace`, retries, failures, and durability.
+- [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): `get`, `insert`, `replace`, document IDs, CAS, and expiry.
+- [Couchbase Server — Transactions](https://docs.couchbase.com/server/current/learn/data/transactions.html): transaction fundamentals, limits, and administration.
+- [Couchbase Server SQL++ — CREATE INDEX](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/createindex.html): GSIs for queries/reports and maintenance costs.
+- [Couchbase Server SQL++ — EXPLAIN](https://docs.couchbase.com/server/current/n1ql/n1ql-language-reference/explain.html): inspecting reconciliation query plans.
+- [Spring Data Couchbase — Reference](https://docs.spring.io/spring-data/couchbase/reference/): document mapping, `@Version`, repositories/operations, and integration boundaries.
+- [Spring Data Couchbase — Repositories](https://docs.spring.io/spring-data/couchbase/reference/couchbase/repository.html): ID-based access and query semantics.
 
-Những cú pháp SDK dùng trong bài là **mẫu cần compile/integration test** trên tổ hợp phiên bản có thật. Đặc biệt xác minh transaction retry/exception classes, commit ambiguity, Java SDK API, metadata/ATR RBAC, tính năng transactions trên Server/edition, isolation và câu SQL++ quản trị index. **Không tự coi tài liệu hướng dẫn lab là bằng chứng triển khai tài chính production đã được kiểm định.**
+SDK syntax in this lesson provides **templates needing compilation and integration tests** on your actual dependency stack. Specifically verify transaction retry/exception classes, commit ambiguity, Java SDK APIs, metadata/ATR RBAC, Server edition transaction support, isolation, and SQL++ index management syntax. **Never treat a lab guide as a verified production financial implementation.**
 
-## 37. Kết luận
+## 37. Conclusion
 
-Chuyển tiền giữa hai Account trong Couchbase là ví dụ điển hình cho việc **một nghiệp vụ không thể được bảo vệ bằng hai KV mutation độc lập**, dù mỗi mutation đều thành công. Một thiết kế có kiểm soát phải kiểm tra số dư, tenant, currency và trạng thái trong transaction, stage cả debit, credit và transfer receipt trong **cùng transaction**, dùng request ID xác định để chống replay và có quy trình giải quyết commit ambiguous.
+Transferring money between two Accounts in Couchbase is a classic example of **a business operation that cannot be protected by two independent KV mutations**, even when each individual mutation succeeds. A controlled design validates balances, tenant, currency, and state inside the transaction, stages debit, credit, and transfer receipt within **the same transaction**, uses a deterministic request ID to prevent replays, and implements a resolution workflow for ambiguous commits.
 
-**CAS/`@Version`** giúp phát hiện ghi cạnh tranh trên một document; **Transactions API** cung cấp cơ chế commit/abort cho một tập thao tác theo phạm vi hỗ trợ; **ledger/idempotency/outbox** bổ sung lịch sử, chống trùng và tích hợp bên ngoài; **SQL++/GSI** giúp báo cáo nhưng không thay thế KV receipt lookup và đối soát đúng thời điểm. Trong Spring Data Couchbase, tuyệt đối không giả định hai repository `save` hoặc một reactive pipeline đã tự tham gia distributed transaction chỉ vì có `@Transactional` hoặc `flatMap`.
+**CAS/`@Version`** detects concurrent edits on a single document; the **Transactions API** provides atomic commit/abort across participating operations within supported bounds; **ledgers/idempotency/outboxes** add audit history, deduplication, and safe external integration; and **SQL++/GSI** supports reporting without replacing KV receipt lookups and point-in-time reconciliation. In Spring Data Couchbase, never assume two repository `save` calls or a reactive pipeline join a distributed transaction automatically just because `@Transactional` or `flatMap` is present.
 
-Bài lab chỉ đạt khi người học có **bằng chứng số dư được bảo toàn, không chi vượt mức, không chuyển trùng, không phát success khi commit chưa rõ và có khả năng kiểm tra–phục hồi an toàn sau tranh chấp hoặc sự cố**. Những bất biến đó, cùng phân quyền, giám sát và nhật ký đối soát, là nền tảng để tiến tới thiết kế giao dịch nhiều document đáng tin cậy.
+This lab succeeds only when you produce **evidence that total funds are conserved, overdrafts are blocked, duplicates cannot re-transfer, unconfirmed commits never report success, and state can be audited and recovered safely after contention or failures**. Those invariants—combined with authorization, observability, and reconciliation—form the foundation for reliable multi-document transactions.

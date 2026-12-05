@@ -1,35 +1,35 @@
-# Dùng Testcontainers cho broker, Vault, Consul hoặc Zookeeper
+# Using Testcontainers for Brokers, Vault, Consul, or ZooKeeper
 
-Spring Cloud Config thường tích hợp với các hệ thống bên ngoài: Git hoặc secret store làm nguồn cấu hình, Consul/ZooKeeper cung cấp service discovery hay KV, RabbitMQ/Kafka vận chuyển Spring Cloud Bus event. Unit test có thể kiểm tra binding và logic bằng mock, nhưng không chứng minh ứng dụng tương tác đúng với giao thức, authentication, port mapping hoặc phiên bản dịch vụ thật.
+Spring Cloud Config frequently integrates with external systems: Git or secret stores as configuration sources, Consul/ZooKeeper providing service discovery or KV, and RabbitMQ/Kafka transporting Spring Cloud Bus events. Unit tests can verify binding and logic using mocks, but they do not prove the application interacts properly with real protocols, authentication, port mapping, or actual service versions.
 
-**Testcontainers** cho phép kiểm thử tích hợp bằng cách khởi động dependency thật trong container dùng riêng cho test, cấp endpoint động cho Spring Boot rồi hủy container sau khi hoàn tất. Cách này giúp kiểm tra đường đi thực tế của cấu hình và message mà vẫn giữ môi trường test có thể tái tạo, cô lập và không phụ thuộc vào một dịch vụ dùng chung lâu dài.
+**Testcontainers** enables integration testing by launching real dependencies in dedicated test containers, supplying dynamic endpoints to Spring Boot, and tearing down containers afterward. This tests the real path of configuration and messages while keeping the test environment reproducible, isolated, and independent of any long-lived shared service.
 
-## 1. Khi nào cần Testcontainers?
+## 1. When Is Testcontainers Needed?
 
-Nên dùng Testcontainers khi kết quả kiểm thử phụ thuộc vào hành vi thực của một hệ thống bên ngoài:
+Use Testcontainers when test outcomes depend on the real behavior of an external system:
 
-- RabbitMQ/Kafka: exchange, queue/topic, consumer group, acknowledgment, retry và delivery.
-- Vault: KV engine, path, policy, token, lease và phản hồi lỗi quyền truy cập.
-- Consul: KV path, ACL, service registration và Config Client integration.
-- ZooKeeper: namespace, znode, ACL, connection session và context lookup.
-- Config Server/Git: HTTP response, application/profile/label, clone/fetch và revision metadata.
+- RabbitMQ/Kafka: exchanges, queues/topics, consumer groups, acknowledgments, retries, and delivery.
+- Vault: KV engines, paths, policies, tokens, leases, and access-denied responses.
+- Consul: KV paths, ACLs, service registration, and Config Client integration.
+- ZooKeeper: namespaces, znodes, ACLs, connection sessions, and context lookups.
+- Config Server/Git: HTTP responses, application/profile/label, clone/fetch, and revision metadata.
 
-Mock hữu ích để kiểm tra logic đơn vị và lỗi có thể mô phỏng dễ dàng. Nhưng mock không thể phát hiện sai tên queue, khác biệt API giữa các phiên bản server, lỗi TLS, quyền ACL thiếu hoặc một client gửi request tới sai port. Testcontainers bổ sung lớp kiểm thử với dịch vụ thật.
+Mocks are useful for unit logic and easily simulated errors. However, mocks cannot detect wrong queue names, API differences between server versions, TLS errors, missing ACL permissions, or a client sending requests to the wrong port. Testcontainers adds a verification layer against real services.
 
-| Loại test | Dependency | Mục tiêu |
+| Test Type | Dependencies | Objective |
 | --- | --- | --- |
-| Unit test | Mock/stub | Logic nghiệp vụ, mapping và nhánh xử lý |
-| Binding test | Spring context nhỏ | `@ConfigurationProperties`, conversion, validation |
-| Integration test | Testcontainers | Giao tiếp thật với broker, Vault, Consul, ZooKeeper hoặc Config Server |
-| End-to-end/staging | Hệ thống triển khai gần production | Luồng nhiều service, network policy, TLS, HA và vận hành |
+| Unit test | Mock/stub | Business logic, mapping, and control branches |
+| Binding test | Small Spring context | `@ConfigurationProperties`, conversion, validation |
+| Integration test | Testcontainers | Real communication with brokers, Vault, Consul, ZooKeeper, or Config Server |
+| End-to-end/staging | Production-like deployment | Multi-service flows, network policies, TLS, HA, and operations |
 
-Testcontainers không thay thế test đơn vị. Chỉ đưa những dependency cần thiết vào container để mỗi test vẫn nhanh và có mục tiêu rõ ràng.
+Testcontainers does not replace unit tests. Only put necessary dependencies into containers so each test stays fast and sharply focused.
 
-## 2. Dependency và môi trường chạy
+## 2. Dependencies and Runtime Environment
 
-Với JUnit 5, dependency cốt lõi là Testcontainers JUnit Jupiter. Các module chuyên biệt có thể cung cấp container class cho một số dịch vụ; nếu module hoặc API không có trong phiên bản đang dùng, có thể dùng `GenericContainer` với image chính thức.
+With JUnit 5, the core dependency is Testcontainers JUnit Jupiter. Dedicated modules may provide container classes for specific services; if a module or API is unavailable in the version in use, `GenericContainer` can be used with official images.
 
-Ví dụ Maven với BOM và JUnit Jupiter:
+Maven example with BOM and JUnit Jupiter:
 
 ```xml
 <dependencyManagement>
@@ -58,7 +58,7 @@ Ví dụ Maven với BOM và JUnit Jupiter:
 </dependencies>
 ```
 
-Ví dụ Gradle:
+Gradle example:
 
 ```kotlin
 dependencies {
@@ -68,13 +68,13 @@ dependencies {
 }
 ```
 
-Quản lý phiên bản Testcontainers bằng một BOM để các module dùng cùng dòng. Artifact và package của module chuyên biệt có thể thay đổi theo major version; xác nhận với tài liệu của đúng phiên bản đã khóa trong dự án. Không kéo phiên bản mới nhất riêng lẻ vào một dự án đang dùng Spring Boot/Spring Cloud cũ mà chưa kiểm tra tương thích.
+Manage Testcontainers versions with a single BOM so all modules share the same release line. Artifacts and packages of specialized modules can change across major versions; check the documentation for the exact version pinned in your project. Never pull the latest individual version into a project running an older Spring Boot/Spring Cloud version without verifying compatibility.
 
-Testcontainers cần một Docker-compatible container runtime có thể truy cập từ tiến trình test, ví dụ Docker Engine hoặc môi trường tương thích được hỗ trợ. Trong CI, runner phải có quyền kết nối tới daemon/socket hoặc endpoint runtime. Nếu không có runtime, test cần được đánh dấu/skip theo cấu hình môi trường rõ ràng; không biến lỗi thiếu Docker thành một test pass giả.
+Testcontainers requires a Docker-compatible container runtime accessible from the test process, such as Docker Engine or a supported compatible environment. In CI, the runner must have permission to connect to the daemon/socket or runtime endpoint. If no runtime is available, tests must be explicitly marked/skipped via clear environment configuration; never turn a missing Docker error into a false passing test.
 
-## 3. Vòng đời container với JUnit 5
+## 3. Container Lifecycle with JUnit 5
 
-JUnit Jupiter extension quản lý container qua `@Testcontainers` và `@Container`:
+The JUnit Jupiter extension manages containers via `@Testcontainers` and `@Container`:
 
 ```java
 @Testcontainers
@@ -92,18 +92,18 @@ class BrokerIntegrationTests {
 }
 ```
 
-- Container field `static` được khởi động một lần cho class test và dừng sau class.
-- Container field không `static` được khởi động/dừng theo vòng đời từng test method.
-- Container dùng chung giúp tiết kiệm thời gian, nhưng test phải cô lập dữ liệu và queue/key để không phụ thuộc thứ tự chạy.
-- Container riêng cho từng test tăng isolation nhưng làm suite chậm hơn.
+- A `static` container field starts once for the test class and stops after the class completes.
+- A non-`static` container field starts/stops per test method lifecycle.
+- Shared containers save time, but tests must isolate data and queues/keys so they do not depend on execution order.
+- Per-test containers increase isolation but slow down the suite.
 
-Chọn vòng đời theo loại dữ liệu. Nếu test thay đổi cấu hình broker, xóa KV path hoặc tạo policy Vault, cần cleanup rõ ràng hoặc container riêng để test không ảnh hưởng nhau.
+Choose the lifecycle based on data type. If tests alter broker configuration, delete KV paths, or create Vault policies, use explicit cleanup or separate containers so tests do not interfere with one another.
 
-## 4. Cấp endpoint động cho Spring Boot
+## 4. Supplying Dynamic Endpoints to Spring Boot
 
-Testcontainers thường ánh xạ port trong container sang một host port ngẫu nhiên. Không hard-code `localhost:5672`, `8200`, `8500` hoặc `2181` vì host port có thể thay đổi giữa các lần chạy và giữa các máy.
+Testcontainers usually maps container ports to random host ports. Do not hardcode `localhost:5672`, `8200`, `8500`, or `2181` because host ports can change across runs and machines.
 
-`@DynamicPropertySource` đăng ký giá trị runtime vào Spring `Environment`:
+`@DynamicPropertySource` registers runtime values into the Spring `Environment`:
 
 ```java
 @Testcontainers
@@ -125,9 +125,9 @@ class BillingMessagingIntegrationTests {
 }
 ```
 
-Các giá trị được lấy sau khi container khởi động. Với các dịch vụ khác, có thể đăng ký tương tự:
+Values are retrieved after the container starts. Other services can be registered similarly:
 
-| Dịch vụ | Thuộc tính Spring thường cần cấp |
+| Service | Spring Properties Typically Required |
 | --- | --- |
 | RabbitMQ | `spring.rabbitmq.host`, `spring.rabbitmq.port`, username/password |
 | Kafka | `spring.kafka.bootstrap-servers` |
@@ -135,15 +135,15 @@ Các giá trị được lấy sau khi container khởi động. Với các dị
 | Consul | `spring.cloud.consul.host`, `spring.cloud.consul.port` |
 | ZooKeeper | `spring.cloud.zookeeper.connect-string` |
 
-Một số Spring Boot version hỗ trợ `@ServiceConnection` cho các loại container được nhận diện. Khi container/module có service connection factory tương thích, annotation này có thể tự cung cấp `ConnectionDetails` cho auto-configuration. Không phải mọi `GenericContainer` hoặc mọi Spring Cloud integration đều có service connection tự động; `@DynamicPropertySource` vẫn là cách tường minh và phổ biến.
+Some Spring Boot versions support `@ServiceConnection` for recognized container types. When a container/module has a compatible service connection factory, this annotation can automatically provide `ConnectionDetails` to auto-configuration. Not every `GenericContainer` or Spring Cloud integration has automatic service connections; `@DynamicPropertySource` remains the explicit and universal approach.
 
-**Lưu ý về Config Data import:** `spring.config.import` được xử lý rất sớm trong quá trình chuẩn bị `Environment`. Nếu địa chỉ container cần thiết để resolver tìm location, hãy bảo đảm giá trị import location có sẵn trước giai đoạn Config Data resolution. Có thể truyền qua thuộc tính test/system property được thiết lập trước khi Spring Boot khởi động hoặc dùng initializer phù hợp với phiên bản; không giả định mọi dynamic property được thêm sau đó đều có thể thay đổi một import đã được xử lý.
+**Note on Config Data import:** `spring.config.import` is processed very early while preparing the `Environment`. If the container address is needed by the resolver to locate an import, ensure the import location value is available prior to the Config Data resolution phase. You can pass it via test/system properties set before Spring Boot starts or use an initializer suitable for your version; do not assume every dynamic property added later can alter an import that has already been processed.
 
-## 5. Kiểm thử RabbitMQ cho Spring Cloud Bus
+## 5. Testing RabbitMQ for Spring Cloud Bus
 
-RabbitMQ là broker thường dùng với Spring Cloud Bus. Test có thể khởi động container, cấp host/port và xác minh producer/consumer thực sự trao đổi được message.
+RabbitMQ is a common broker for Spring Cloud Bus. Tests can start the container, supply host/port, and verify producers/consumers actually exchange messages.
 
-Ví dụ cấu hình test:
+Example test configuration:
 
 ```java
 @Testcontainers
@@ -167,27 +167,27 @@ class BusRabbitIntegrationTests {
     @Test
     void applicationConnectsToRealBroker() {
         assertThat(rabbit.isRunning()).isTrue();
-        // Assert bean/health của integration thực tế trong ứng dụng.
+        // Assert actual integration bean/health in the application.
     }
 }
 ```
 
-Để kiểm tra Bus đầy đủ, không chỉ assert container đang chạy. Nên kiểm tra:
+To test Bus thoroughly, do not merely assert the container is running. Verify:
 
-1. Ứng dụng tạo được kết nối tới broker.
-2. Exchange/queue hoặc topology cần thiết được tạo.
-3. Một instance phát refresh event hoặc message thử nghiệm.
-4. Consumer nhận được event trong thời gian giới hạn.
-5. Event đi tới đúng destination và không bị xử lý lặp gây side effect.
-6. Khi broker dừng hoặc kết nối bị ngắt, ứng dụng ghi nhận lỗi và phục hồi theo chính sách retry/reconnect.
+1. The application establishes a connection to the broker.
+2. Required exchanges/queues or topology are created.
+3. One instance publishes a refresh event or test message.
+4. Consumers receive the event within a bounded time.
+5. The event reaches the intended destination and is not processed repeatedly with unintended side effects.
+6. When the broker stops or the connection drops, the application logs errors and recovers per retry/reconnect policy.
 
-Nếu kiểm thử `/actuator/busrefresh`, cần bật endpoint và cấu hình Spring Cloud Bus trong test application. Response HTTP thành công từ endpoint phát event không chứng minh mọi consumer đã refresh; test nên quan sát kết quả ở consumer hoặc revision của từng client.
+If testing `/actuator/busrefresh`, enable the endpoint and configure Spring Cloud Bus in the test application. An HTTP success response from the publishing endpoint does not prove every consumer refreshed; tests must observe results on consumers or each client's revision.
 
-## 6. Kiểm thử Kafka broker
+## 6. Testing a Kafka Broker
 
-Nếu production dùng Kafka, hãy test bằng Kafka broker thật thay vì giả định RabbitMQ và Kafka có cùng semantics. Khác biệt về topic, partition, consumer group, offset, acknowledgment và redelivery có thể ảnh hưởng cách Bus event được phân phối.
+If production uses Kafka, test with a real Kafka broker rather than assuming RabbitMQ and Kafka share identical semantics. Differences in topics, partitions, consumer groups, offsets, acknowledgments, and redelivery can affect how Bus events are distributed.
 
-Testcontainers có module Kafka trong các phiên bản tương ứng. Ví dụ khái quát:
+Testcontainers provides a Kafka module in corresponding versions. General example:
 
 ```java
 @Testcontainers
@@ -206,15 +206,15 @@ class KafkaIntegrationTests {
 }
 ```
 
-Package/class và image compatibility của Kafka container phụ thuộc Testcontainers major version. Với một số dòng cũ, API có thể dùng package khác hoặc image Confluent; hãy theo đúng module documentation và cấu hình compatibility strategy của phiên bản đang dùng.
+Package/class names and image compatibility for the Kafka container depend on the Testcontainers major version. On some older lines, the API may use a different package or Confluent images; follow the exact module documentation and compatibility strategy for the version in use.
 
-Các test nên tạo topic/consumer group riêng theo test run, chờ consumer assignment bằng điều kiện có giới hạn và kiểm tra message key/payload/correlation ID. Tránh dùng `Thread.sleep` cố định để chờ consumer vì làm test chậm và dễ flaky; dùng Awaitility hoặc polling assertion với timeout rõ ràng.
+Tests should create dedicated topics/consumer groups per test run, wait for consumer assignment with a bounded condition, and verify message keys/payloads/correlation IDs. Avoid fixed `Thread.sleep` calls to wait for consumers because they slow tests down and cause flakiness; use Awaitility or polling assertions with explicit timeouts.
 
-## 7. Kiểm thử Vault bằng container
+## 7. Testing Vault with a Container
 
-Vault phù hợp để kiểm tra Spring Cloud Vault Config Data, KV path, token và policy. Có thể dùng Vault container chuyên biệt nếu module đang khóa cung cấp, hoặc `GenericContainer` với image Vault chính thức.
+Vault is well suited for testing Spring Cloud Vault Config Data, KV paths, tokens, and policies. Use a dedicated Vault container if provided by the pinned module, or `GenericContainer` with the official Vault image.
 
-Ví dụ môi trường phát triển trong test bằng `GenericContainer`:
+Example dev-mode setup in tests using `GenericContainer`:
 
 ```java
 static final String TEST_VAULT_TOKEN = "test-root-token";
@@ -231,31 +231,31 @@ static final GenericContainer<?> vault =
                         .forStatusCode(200));
 ```
 
-Lấy URI động:
+Retrieve the dynamic URI:
 
 ```java
 String vaultUri = "http://" + vault.getHost() + ":" +
         vault.getMappedPort(8200);
 ```
 
-Dev mode sử dụng token đặc quyền và cấu hình không phù hợp production. Chỉ dùng token giả trong container test cô lập; không dùng Vault root token thật, không mount dữ liệu production và không mở cổng container ra mạng không tin cậy.
+Dev mode uses a privileged token and settings unsuitable for production. Only use dummy tokens inside isolated test containers; never use real Vault root tokens, mount production data, or expose container ports to untrusted networks.
 
-Một test Vault có thể kiểm tra:
+A Vault test can verify:
 
-- Config Client đọc đúng KV context/path.
-- KV v1 hoặc KV v2 được cấu hình đúng với backend mount.
-- Token có quyền `read` đúng path.
-- Token thiếu policy bị từ chối.
-- Secret được bind vào property mà không in plaintext ra log.
-- Lease/renewal hoặc token renewal hoạt động theo cấu hình nếu ứng dụng sử dụng các tính năng đó.
+- Config Client reads the expected KV context/path.
+- KV v1 or KV v2 is configured to match the backend mount.
+- Tokens with `read` permission access the right paths.
+- Tokens lacking policies are rejected.
+- Secrets bind into properties without printing plaintext to logs.
+- Lease/renewal or token renewal works as configured if the application uses those features.
 
-Nếu test cần kiểm tra policy, hãy khởi tạo KV engine, secret và policy riêng trong container trước khi Spring context được tạo. Sau test, container bị hủy để loại bỏ dữ liệu thử nghiệm.
+If a test needs to verify policies, initialize dedicated KV engines, secrets, and policies inside the container before creating the Spring context. After the test, the container is destroyed to wipe test data.
 
-## 8. Kiểm thử Consul Config
+## 8. Testing Consul Config
 
-Consul container cho phép kiểm tra KV context, profile và ACL với một Consul Agent thật. Có thể dùng module Consul chuyên biệt hoặc `GenericContainer`.
+A Consul container enables testing KV contexts, profiles, and ACLs against a real Consul Agent. Use the specialized Consul module or `GenericContainer`.
 
-Ví dụ với Consul dev agent:
+Example with a Consul dev agent:
 
 ```java
 @Container
@@ -268,7 +268,7 @@ static final GenericContainer<?> consul =
                         .forStatusCode(200));
 ```
 
-Đăng ký endpoint:
+Register the endpoint:
 
 ```java
 @DynamicPropertySource
@@ -279,21 +279,21 @@ static void consulProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Consul dev mode thường tắt ACL và dùng cấu hình đơn giản để test. Nếu cần kiểm tra ACL, phải khởi động Consul với ACL enabled, bootstrap policy/token riêng và truyền token test vào ứng dụng. Không dùng dev mode để kết luận policy production an toàn.
+Consul dev mode usually disables ACLs and uses simplified settings for testing. To test ACLs, start Consul with ACLs enabled, bootstrap dedicated policies/tokens, and pass a test token to the application. Never rely on dev mode to conclude production policies are secure.
 
-Các ca test nên bao gồm:
+Test cases should include:
 
-- Ghi key vào `prefix/application,profile` và xác nhận Config Client đọc đúng.
-- Kiểm tra default context và application-specific context có thứ tự ưu tiên mong muốn.
-- Kiểm tra profile separator đúng với path.
-- Kiểm tra missing key, optional import và lỗi ACL.
-- Xác minh thay đổi KV được client nhận sau refresh theo chính sách của phiên bản.
+- Writing keys to `prefix/application,profile` and verifying Config Client reads them properly.
+- Checking default context and application-specific context precedence order.
+- Verifying the profile separator matches the path.
+- Testing missing keys, optional imports, and ACL failures.
+- Confirming KV updates are picked up by the client after refresh per version policy.
 
-## 9. Kiểm thử ZooKeeper Config
+## 9. Testing ZooKeeper Config
 
-ZooKeeper container giúp kiểm tra znode path, context và ACL thực tế. Có thể dùng `ZookeeperContainer` nếu module Testcontainers đang dùng hỗ trợ, hoặc `GenericContainer` với image ZooKeeper.
+A ZooKeeper container tests real znode paths, contexts, and ACLs. Use `ZookeeperContainer` if supported by the Testcontainers module in use, or `GenericContainer` with a ZooKeeper image.
 
-Ví dụ:
+Example:
 
 ```java
 @Container
@@ -304,9 +304,9 @@ static final GenericContainer<?> zookeeper =
                 .waitingFor(Wait.forListeningPort());
 ```
 
-`Wait.forListeningPort()` chỉ xác nhận port client đã mở, chưa chứng minh session ZooKeeper có thể được thiết lập. Sau khi container start, nên dùng chính ZooKeeper client/Curator của ứng dụng để kết nối và chờ trạng thái `SyncConnected` trong một timeout hữu hạn. Nếu image cung cấp health check hoặc log startup đáng tin cậy, có thể kết hợp thêm wait strategy tương ứng.
+`Wait.forListeningPort()` only confirms the client port is open, not that a ZooKeeper session can be established. After the container starts, use the application's own ZooKeeper client/Curator to connect and wait for the `SyncConnected` state within a finite timeout. If the image provides a reliable health check or startup log, combine it with an appropriate wait strategy.
 
-Đăng ký connect string:
+Register the connect string:
 
 ```java
 @DynamicPropertySource
@@ -316,20 +316,20 @@ static void zookeeperProperties(DynamicPropertyRegistry registry) {
 }
 ```
 
-Kiểm tra các context tự động theo root/application/profile, explicit context nếu ứng dụng dùng, key precedence, ACL và hành vi khi session bị mất. Với test ACL, cần khởi động ZooKeeper với cấu hình xác thực phù hợp; một container mặc định không chứng minh ACL production đã được thiết lập.
+Test automatic contexts by root/application/profile, explicit contexts if used by the application, key precedence, ACLs, and behavior on session loss. For ACL tests, start ZooKeeper with appropriate authentication settings; a default container does not prove production ACLs are enforced.
 
-## 10. Chờ container sẵn sàng đúng cách
+## 10. Waiting for Containers to Be Ready Properly
 
-Container ở trạng thái running chưa chắc dịch vụ bên trong đã sẵn sàng nhận request. Docker chỉ xác nhận tiến trình/container đang chạy; ứng dụng có thể chưa mở port, chưa hoàn tất bootstrap hoặc chưa tạo topology.
+A container in the running state does not guarantee the service inside is ready to accept requests. Docker only confirms the process/container is running; the application may not have opened ports, finished bootstrapping, or created topology yet.
 
-Testcontainers cung cấp các wait strategy:
+Testcontainers provides wait strategies:
 
-- `Wait.forHttp(...)`: chờ HTTP endpoint trả status mong muốn.
-- `Wait.forListeningPort()`: chờ port lắng nghe.
-- `Wait.forLogMessage(...)`: chờ log startup đặc trưng.
-- Health check của image/container nếu được cấu hình đáng tin cậy.
+- `Wait.forHttp(...)`: waits for an HTTP endpoint to return the expected status.
+- `Wait.forListeningPort()`: waits for a listening port.
+- `Wait.forLogMessage(...)`: waits for a characteristic startup log line.
+- Container/image health checks if reliably configured.
 
-Ví dụ:
+Example:
 
 ```java
 new GenericContainer<>(DockerImageName.parse("hashicorp/consul:1.18"))
@@ -339,144 +339,144 @@ new GenericContainer<>(DockerImageName.parse("hashicorp/consul:1.18"))
                 .forStatusCode(200));
 ```
 
-Không dùng `Thread.sleep(5000)` như readiness check. Máy CI chậm hoặc nhanh khác nhau; sleep cố định vừa làm suite chậm vừa có thể vẫn chạy trước khi service sẵn sàng. Nếu dịch vụ cần thêm bước bootstrap như tạo KV mount hoặc queue, hãy chờ endpoint ready rồi chạy bước initialization rõ ràng.
+Do not use `Thread.sleep(5000)` as a readiness check. CI machines vary in speed; fixed sleeps both slow the suite down and can still execute before the service is ready. If a service requires extra bootstrap steps like creating a KV mount or queue, wait for endpoint readiness first and then run an explicit initialization step.
 
-## 11. Khởi tạo dữ liệu và dọn dẹp
+## 11. Data Initialization and Cleanup
 
-Test cần dữ liệu xác định và không phụ thuộc vào thứ tự chạy. Có thể dùng `@BeforeAll` hoặc helper khởi tạo để tạo:
+Tests need deterministic data independent of execution order. Use `@BeforeAll` or initialization helpers to create:
 
-- RabbitMQ exchange/queue/binding riêng.
-- Kafka topic và consumer group có suffix theo test run.
-- Vault KV mount, secret path và policy test.
-- Consul KV prefix riêng.
-- ZooKeeper znode namespace riêng.
+- Dedicated RabbitMQ exchanges/queues/bindings.
+- Kafka topics and consumer groups suffixed per test run.
+- Vault KV mounts, secret paths, and test policies.
+- Dedicated Consul KV prefixes.
+- Dedicated ZooKeeper znode namespaces.
 
-Khi container được tạo mới cho từng class, việc hủy container sẽ loại bỏ dữ liệu. Nếu dùng container tĩnh chung cho nhiều test, phải xóa key/queue/topic sau test hoặc dùng namespace duy nhất để tránh test trước làm ảnh hưởng test sau.
+When a fresh container is created per class, destroying the container wipes the data. When sharing a static container across multiple tests, delete keys/queues/topics after tests or use unique namespaces so earlier tests do not affect later ones.
 
-Không dùng container reuse như mặc định trong CI vì trạng thái cũ có thể tồn tại giữa các lần chạy. Reuse có thể hữu ích cho phát triển local, nhưng test phải tự làm sạch và không được dựa vào dữ liệu từ lần chạy trước.
+Do not enable container reuse by default in CI because stale state can persist across runs. Reuse can help during local development, but tests must clean up after themselves and never rely on data from prior runs.
 
-## 12. Kiểm thử Spring Cloud Config Client cùng backend
+## 12. Testing Spring Cloud Config Client Together with a Backend
 
-Để kiểm tra Config Client thực sự nhận cấu hình từ một backend, có thể kết hợp Testcontainers với `@SpringBootTest` hoặc một context integration riêng.
+To verify that Config Client actually loads configuration from a backend, combine Testcontainers with `@SpringBootTest` or a dedicated integration context.
 
-Ví dụ cho Consul Config:
+Example for Consul Config:
 
-1. Khởi động Consul container.
-2. Ghi các key cần thiết vào context test, ví dụ `config/billing-api,prod`.
-3. Cung cấp Consul host/port và active profile cho ứng dụng.
-4. Khởi động Config Client với Config Data import tương ứng.
-5. Lấy `@ConfigurationProperties` bean và assert giá trị đã bind.
-6. Thay đổi key, kích hoạt refresh nếu feature được dùng và xác minh bean/Environment theo lifecycle thực tế.
+1. Start the Consul container.
+2. Write required keys into the test context, e.g., `config/billing-api,prod`.
+3. Supply the Consul host/port and active profile to the application.
+4. Start Config Client with the corresponding Config Data import.
+5. Retrieve the `@ConfigurationProperties` bean and assert bound values.
+6. Update keys, trigger refresh if the feature is used, and verify beans/Environment per actual lifecycle.
 
-Với Vault hoặc ZooKeeper, quy trình tương tự nhưng phần chuẩn bị dữ liệu và authentication khác nhau. Đừng chỉ assert HTTP 200 của backend; hãy xác nhận property cuối cùng mà ứng dụng sử dụng và nguồn property source.
+With Vault or ZooKeeper, the flow is similar while data preparation and authentication differ. Do not assert only HTTP 200 from the backend; confirm the final properties used by the application and their property sources.
 
-Khi kiểm tra Config Server dùng Git backend, có thể thêm Git repository test riêng hoặc một repository fixture local. Test cần xác nhận application/profile/label, revision metadata và cách server phản ứng khi branch/label không tồn tại.
+When testing Config Server with a Git backend, attach a dedicated test Git repository or local fixture repository. Tests should verify application/profile/label, revision metadata, and how the server responds when a branch/label does not exist.
 
-## 13. Kiểm thử lỗi và phục hồi
+## 13. Testing Failures and Recovery
 
-Testcontainers cho phép tạo failure condition có kiểm soát:
+Testcontainers enables controlled failure conditions:
 
-| Tình huống | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Outcome |
 | --- | --- | --- |
-| Broker dừng | Stop container hoặc ngắt network | Producer/consumer ghi nhận lỗi, reconnect theo policy |
-| Vault token thiếu quyền | Dùng token không có policy đọc path | Request bị từ chối, ứng dụng không dùng nhầm secret khác |
-| Consul context không tồn tại | Không tạo key hoặc dùng sai path | Optional/fail-fast theo cấu hình |
-| ZooKeeper mất session | Restart container hoặc ngắt kết nối | Client reconnect và đọc lại context theo policy |
-| Backend khởi động chậm | Tăng startup delay có kiểm soát | Wait strategy/startup retry hoạt động, không dùng sleep cố định |
-| Config Server mất kết nối | Dừng server hoặc chặn network | Client startup/refresh phản ứng đúng với optional, retry và fallback |
+| Broker stops | Stop container or sever network | Producer/consumer logs error and reconnects per policy |
+| Vault token lacks permission | Use a token without read policy on path | Request rejected; application does not mistakenly use another secret |
+| Consul context missing | Omit key creation or use wrong path | Optional/fail-fast behavior as configured |
+| ZooKeeper loses session | Restart container or drop connection | Client reconnects and reloads context per policy |
+| Slow backend startup | Inject controlled startup delay | Wait strategy/startup retry works without fixed sleeps |
+| Config Server disconnected | Stop server or block network | Client startup/refresh reacts properly to optional, retry, and fallback settings |
 
-Failure test phải có timeout, stop condition và cleanup. Không làm test treo vô hạn nếu dependency không sẵn sàng. Với các thử nghiệm phá hủy như restart broker hoặc backend, dùng container riêng cho test class để không ảnh hưởng test song song.
+Failure tests must have timeouts, stop conditions, and cleanup. Never let tests hang indefinitely when a dependency is unavailable. For destructive tests like restarting a broker or backend, use a dedicated container per test class to avoid disrupting parallel tests.
 
-## 14. Parallel tests và chia sẻ container
+## 14. Parallel Tests and Container Sharing
 
-JUnit có thể chạy test song song. Nếu nhiều test dùng cùng một container tĩnh, chúng có thể ghi đè key, xóa queue hoặc thay đổi policy của nhau.
+JUnit can run tests in parallel. If multiple tests share a static container, they can overwrite each other's keys, delete queues, or alter policies.
 
-Một số cách cô lập:
+Ways to isolate:
 
-- Tạo container riêng theo class hoặc test khi cần trạng thái sạch.
-- Đặt suffix cho topic, queue, KV path và znode theo test identifier.
-- Tránh thao tác xóa toàn bộ namespace khi test khác vẫn đang chạy.
-- Nếu phải chia sẻ container, dùng helper quản lý fixture và đồng bộ thao tác thay đổi trạng thái.
-- Không phụ thuộc thứ tự test hoặc giá trị được ghi từ test trước.
+- Create separate containers per class or test when clean state is required.
+- Suffix topics, queues, KV paths, and znodes with a test identifier.
+- Avoid deleting entire namespaces while other tests are running.
+- If a container must be shared, use fixture management helpers and synchronize state-mutating operations.
+- Never depend on test ordering or values written by an earlier test.
 
-Đối với broker, topic/queue riêng là lựa chọn tốt để kiểm tra consumer độc lập. Với Vault/Consul/ZooKeeper, namespace riêng giúp cleanup chính xác và giảm rủi ro xóa nhầm dữ liệu test khác.
+For brokers, separate topics/queues are a solid way to test consumers independently. For Vault/Consul/ZooKeeper, separate namespaces make cleanup exact and reduce the risk of deleting another test's data.
 
-## 15. Tích hợp vào CI
+## 15. CI Integration
 
-CI runner cần Docker-compatible runtime và quyền truy cập image registry. Một pipeline điển hình:
+CI runners require a Docker-compatible runtime and access to image registries. A typical pipeline:
 
-1. Build ứng dụng và test unit/binding trước.
-2. Chạy nhóm integration test cần Testcontainers.
-3. Pull image đã pin version/digest.
-4. Khởi động container và chờ readiness.
-5. Chạy test với endpoint port động.
-6. Thu thập log container khi test fail.
-7. Dừng và xóa container/network/volume theo lifecycle.
-8. Xuất test report và phân loại lỗi code, infrastructure hay thiếu container runtime.
+1. Build the application and run unit/binding tests first.
+2. Run the integration test suite requiring Testcontainers.
+3. Pull version/digest-pinned images.
+4. Start containers and wait for readiness.
+5. Run tests with dynamic endpoint ports.
+6. Collect container logs when tests fail.
+7. Stop and remove containers/networks/volumes according to lifecycle.
+8. Publish test reports and classify failures as code issues, infrastructure issues, or missing container runtime.
 
-Trong CI, tránh dùng tag image `latest` vì thay đổi image ngoài ý muốn có thể làm test hôm nay khác test hôm qua. Pin image tag cụ thể hoặc digest, cập nhật có chủ đích và chạy lại suite khi nâng cấp.
+In CI, avoid using the `latest` image tag because unexpected image updates can make today's tests behave differently from yesterday's. Pin explicit image tags or digests, update deliberately, and re-run the suite when upgrading.
 
-Nếu CI chạy trong môi trường không cho phép Docker-in-Docker, có thể dùng remote Docker daemon hoặc runner có runtime được hỗ trợ. Cần bảo vệ socket/daemon vì quyền điều khiển Docker thường tương đương quyền cao trên host.
+If CI runs in an environment that forbids Docker-in-Docker, use a remote Docker daemon or a runner with a supported runtime. Secure the socket/daemon because control over Docker is typically equivalent to elevated privileges on the host.
 
-## 16. Chẩn đoán test flaky
+## 16. Diagnosing Flaky Tests
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Container running nhưng test connection refused | Service chưa ready hoặc port mapping sai | Thêm wait strategy theo protocol/health endpoint |
-| Test pass local, fail CI | Runtime, CPU, DNS, architecture hoặc image pull khác | Pin image, kiểm tra daemon và tăng timeout hợp lý |
-| Test phụ thuộc thứ tự | Dữ liệu trong container dùng chung chưa cleanup | Namespace riêng hoặc container riêng |
-| Kafka consumer không nhận message | Topic/group chưa sẵn sàng, offset hoặc assignment chưa hoàn tất | Chờ điều kiện consumer, kiểm tra topic/group và timeout |
-| Vault test 403 | Token hoặc policy sai | Kiểm tra auth path, mount, policy và token test |
-| Consul/ZooKeeper test đọc sai key | Context path/profile/root khác dự kiến | In metadata/path an toàn và kiểm tra fixture KV/znode |
-| Port cố định bị chiếm | Nhiều test hoặc process khác dùng cùng host port | Dùng mapped port động từ Testcontainers |
-| Container không dừng | Test bị kill hoặc lifecycle cấu hình sai | Dùng JUnit extension, xem container logs và CI cleanup |
+| Container running but test gets connection refused | Service not ready yet or wrong port mapping | Add a wait strategy matching the protocol/health endpoint |
+| Tests pass locally, fail in CI | Different runtime, CPU, DNS, architecture, or image pull | Pin images, check daemon, and increase timeouts reasonably |
+| Tests depend on ordering | Data in shared container not cleaned up | Use separate namespaces or separate containers |
+| Kafka consumer receives no messages | Topic/group not ready, or offset/assignment incomplete | Wait for consumer condition; check topic/group and timeout |
+| Vault test gets 403 | Wrong token or policy | Check auth path, mount, policy, and test token |
+| Consul/ZooKeeper test reads wrong key | Context path/profile/root differs from expectation | Safely log metadata/path and inspect KV/znode fixtures |
+| Fixed port already in use | Another test or process uses the same host port | Use dynamically mapped ports from Testcontainers |
+| Container does not stop | Test killed or misconfigured lifecycle | Use the JUnit extension, inspect container logs, and check CI cleanup |
 
-Khi test fail, thu thập log container, image/tag, startup duration, mapped port và request path. Không in token, password hoặc secret plaintext trong test output.
+When a test fails, collect container logs, image/tag, startup duration, mapped ports, and request paths. Never print tokens, passwords, or plaintext secrets in test output.
 
-## 17. Bảo mật trong integration test
+## 17. Security in Integration Tests
 
-Container test vẫn có thể làm lộ dữ liệu nếu dùng credential thật hoặc log response nhạy cảm:
+Containerized tests can still leak data if real credentials are used or sensitive responses are logged:
 
-- Dùng token/password giả, chỉ có hiệu lực trong container test.
-- Không mount secret production hoặc Docker credential cá nhân không cần thiết.
-- Không expose container port ra mạng công cộng; dùng port mapping local của Testcontainers.
-- Dùng image chính thức hoặc image nội bộ đã được kiểm tra và pin version.
-- Không log toàn bộ response Config Server, Vault secret hoặc Actuator `env`.
-- Dùng ACL/policy test nếu cần xác minh authorization, không mặc định dev mode tương đương production.
-- Cleanup dữ liệu, volume và network theo lifecycle; tránh để test container chứa secret sau khi test kết thúc.
+- Use dummy tokens/passwords valid only inside test containers.
+- Do not mount production secrets or personal Docker credentials unnecessarily.
+- Never expose container ports to public networks; use Testcontainers' local port mapping.
+- Use official images or vetted internal images with pinned versions.
+- Do not log full Config Server responses, Vault secrets, or Actuator `env` outputs.
+- Use test ACLs/policies when authorization must be verified; never treat dev mode as equivalent to production.
+- Clean up data, volumes, and networks according to lifecycle; avoid leaving test containers holding secrets after tests finish.
 
-Dev mode của Vault/Consul thường được cấu hình đơn giản, có thể tắt ACL hoặc dùng token đặc quyền. Chúng hữu ích cho test luồng cơ bản nhưng không thay thế test riêng cho TLS, ACL, policy và auth method của môi trường thật.
+Vault/Consul dev mode usually uses simplified settings, may disable ACLs, or uses privileged tokens. They are useful for basic flow tests but do not replace dedicated tests for TLS, ACLs, policies, and production authentication methods.
 
-## 18. Checklist chọn dịch vụ và phạm vi test
+## 18. Checklist for Selecting Services and Test Scope
 
-| Dependency production | Testcontainers nên kiểm tra |
+| Production Dependency | What Testcontainers Should Verify |
 | --- | --- |
-| RabbitMQ | Connection, exchange/queue, Bus event, reconnect và redelivery |
-| Kafka | Bootstrap servers, topic, consumer group, offsets và Bus event |
-| Vault | KV path/version, token, policy, secret binding và renewal nếu dùng |
-| Consul | KV context, profile, ACL, service/config integration |
-| ZooKeeper | Znode context, profile, ACL, session và reconnect |
+| RabbitMQ | Connections, exchanges/queues, Bus events, reconnects, and redelivery |
+| Kafka | Bootstrap servers, topics, consumer groups, offsets, and Bus events |
+| Vault | KV paths/versions, tokens, policies, secret binding, and renewal if used |
+| Consul | KV contexts, profiles, ACLs, service/config integration |
+| ZooKeeper | Znode contexts, profiles, ACLs, sessions, and reconnects |
 
-Trước khi thêm container vào test suite, hãy trả lời:
+Before adding a container to the test suite, answer:
 
-- [ ] Có cần giao thức/server thật hay mock đủ để kiểm tra mục tiêu?
-- [ ] Đã pin Testcontainers module/API và image version tương thích chưa?
-- [ ] CI có Docker-compatible runtime không?
-- [ ] Container có wait strategy đúng readiness không?
-- [ ] Port được lấy động, không hard-code?
-- [ ] Spring property được cấp trước đúng giai đoạn khởi tạo?
-- [ ] Dữ liệu test có namespace riêng và cleanup không?
-- [ ] Test có timeout, assertion và failure diagnostics rõ ràng không?
-- [ ] Token/credential có phải dữ liệu giả và không xuất hiện trong log không?
-- [ ] Có test negative case cho lỗi kết nối, quyền và context không tồn tại không?
+- [ ] Is a real protocol/server needed, or is a mock sufficient for the test objective?
+- [ ] Are compatible Testcontainers modules/APIs and image versions pinned?
+- [ ] Does CI provide a Docker-compatible runtime?
+- [ ] Does the container have a wait strategy aligned with service readiness?
+- [ ] Are ports retrieved dynamically instead of hardcoded?
+- [ ] Are Spring properties supplied before the right initialization phase?
+- [ ] Does test data have isolated namespaces and cleanup?
+- [ ] Do tests have clear timeouts, assertions, and failure diagnostics?
+- [ ] Are tokens/credentials dummy data omitted from logs?
+- [ ] Are negative cases tested for connection errors, permissions, and missing contexts?
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-- [Testcontainers for Java](https://java.testcontainers.org/): JUnit 5, container lifecycle, wait strategies và module documentation.
-- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): tích hợp Testcontainers và `@ServiceConnection`.
-- [Spring Cloud Bus Reference](https://docs.spring.io/spring-cloud-bus/reference/): cấu hình broker và phân phối event.
-- [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/): Vault authentication, Config Data và secret backend.
-- [Spring Cloud Consul Reference](https://docs.spring.io/spring-cloud-consul/reference/): Consul Config và service discovery.
-- [Spring Cloud Zookeeper Reference](https://docs.spring.io/spring-cloud-zookeeper/reference/): Zookeeper Config và discovery.
+- [Testcontainers for Java](https://java.testcontainers.org/): JUnit 5, container lifecycle, wait strategies, and module documentation.
+- [Spring Boot — Testcontainers](https://docs.spring.io/spring-boot/reference/testing/testcontainers.html): Testcontainers integration and `@ServiceConnection`.
+- [Spring Cloud Bus Reference](https://docs.spring.io/spring-cloud-bus/reference/): broker configuration and event distribution.
+- [Spring Cloud Vault Reference](https://docs.spring.io/spring-cloud-vault/reference/): Vault authentication, Config Data, and secret backends.
+- [Spring Cloud Consul Reference](https://docs.spring.io/spring-cloud-consul/reference/): Consul Config and service discovery.
+- [Spring Cloud Zookeeper Reference](https://docs.spring.io/spring-cloud-zookeeper/reference/): ZooKeeper Config and discovery.
 
-Testcontainers tạo ra một môi trường tích hợp gần thực tế, có thể tái tạo cho broker và backend cấu hình. Khi pin image, chờ readiness đúng giao thức, cấp port động, cô lập dữ liệu và kiểm tra cả trường hợp lỗi, nhóm có thể phát hiện sớm khác biệt giữa mock và dịch vụ thật. Bộ test nên tập trung vào contract mà ứng dụng sử dụng: kết nối, quyền, path/context, message delivery, binding và khả năng phục hồi.
+Testcontainers creates a realistic, reproducible integration environment for brokers and configuration backends. By pinning images, waiting for protocol-level readiness, allocating dynamic ports, isolating data, and testing failure cases, teams can catch discrepancies between mocks and real services early. The test suite should focus on the contracts used by the application: connectivity, permissions, paths/contexts, message delivery, binding, and resilience.

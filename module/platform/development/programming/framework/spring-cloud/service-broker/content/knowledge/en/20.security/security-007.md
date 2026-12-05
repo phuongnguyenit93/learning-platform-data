@@ -1,39 +1,39 @@
-# Kiểm tra originating identity và context trong ranh giới tin cậy
+# Validating Originating Identity and Context Across the Trust Boundary
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, broker nhận request từ platform để provision service instance, update, tạo binding và thu hồi tài nguyên. Những request này có thể mang thông tin về người dùng đã khởi tạo thao tác và môi trường platform nơi tài nguyên được tạo. Hai nguồn dữ liệu quan trọng là header **X-Broker-API-Originating-Identity** và trường **context** trong request body.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, the broker receives requests from the platform to provision service instances, update, create bindings, and deprovision resources. These requests can carry information about the user who initiated the operation and the platform environment where the resource is created. Two critical data sources are the **X-Broker-API-Originating-Identity** header and the **context** field in the request body.
 
-Hai dữ liệu này phục vụ những mục đích khác nhau. Originating identity mô tả danh tính người dùng hoặc tác nhân khởi tạo request theo cách platform cung cấp. Context mô tả phạm vi triển khai, chẳng hạn organization, space, cluster, namespace hoặc tenant metadata. Cả hai đều đi qua ranh giới giữa platform và broker, vì vậy broker phải xác định ai đã gửi chúng, mức độ tin cậy của nguồn, cách xác thực nội dung và phạm vi sử dụng.
+These two pieces of data serve different purposes. Originating identity describes the user or actor who initiated the request as supplied by the platform. Context describes the deployment scope, such as organization, space, cluster, namespace, or tenant metadata. Both cross the boundary between the platform and the broker, so the broker must determine who sent them, how trustworthy the source is, how to validate their contents, and the scope in which they may be used.
 
-Điểm cốt lõi là không đồng nhất thông tin nhận dạng do platform chuyển tiếp với thông tin xác thực của kết nối HTTP. Broker vẫn phải xác thực platform client, kiểm tra quyền trên resource và đối chiếu context với dữ liệu sở hữu đã lưu. Một header hoặc JSON object không tự chứng minh caller có quyền truy cập service instance.
+The key principle is never to equate platform-forwarded identification details with HTTP connection authentication. The broker must still authenticate the platform client, verify resource permissions, and cross-check context against persisted ownership data. A header or JSON object does not by itself prove that the caller is authorized to access a service instance.
 
-## 1. Hai loại dữ liệu và hai câu hỏi khác nhau
+## 1. Two Types of Data and Two Different Questions
 
-Khi nhận request OSB API, broker có thể nhận:
+When receiving an OSB API request, the broker may receive:
 
-- **Originating identity:** ai là người dùng hoặc tác nhân đã khởi tạo hành động ở phía platform?
-- **Context:** request đang diễn ra trong organization, space, cluster, namespace hoặc phạm vi platform nào?
+- **Originating identity:** Who is the user or actor that initiated the action on the platform side?
+- **Context:** Which organization, space, cluster, namespace, or platform scope is the request taking place in?
 
-Ví dụ một người dùng trong organization payments yêu cầu tạo PostgreSQL instance cho ứng dụng billing. Originating identity có thể cho biết user GUID hoặc username mà Cloud Foundry chuyển tiếp. Context có thể cho biết organization GUID và space GUID. Broker dùng identity để audit actor và áp dụng policy người dùng; dùng context để xác định tenant scope và định tuyến tài nguyên.
+For example, a user in the `payments` organization requests provisioning a PostgreSQL instance for the `billing` application. Originating identity may indicate the user GUID or username forwarded by Cloud Foundry. Context may indicate the organization GUID and space GUID. The broker uses identity for actor auditing and user policies; it uses context for tenant scoping and resource routing.
 
-| Tiêu chí | Originating identity | Context |
+| Criterion | Originating identity | Context |
 |---|---|---|
-| Vị trí | HTTP header | Trường trong request JSON |
-| Mục đích | Nhận diện actor khởi tạo thao tác | Mô tả môi trường/phạm vi platform |
-| Nguồn tạo | Platform identity subsystem | Platform orchestration/context |
-| Phạm vi | Người dùng hoặc tác nhân | Organization, space, cluster, namespace, tenant metadata |
-| Cách dùng | Audit, policy, mapping actor | Tenant scoping, routing, quota, ownership checks |
-| Có thay thế authentication không? | Không | Không |
-| Có thể thiếu không? | Có, tùy platform và request | Có thể không có hoặc có cấu trúc khác theo platform |
+| Location | HTTP header | Field in JSON request |
+| Purpose | Identify the actor initiating the operation | Describe the platform environment/scope |
+| Origin | Platform identity subsystem | Platform orchestration/context |
+| Scope | User or actor | Organization, space, cluster, namespace, tenant metadata |
+| Usage | Auditing, policy, actor mapping | Tenant scoping, routing, quota, ownership checks |
+| Replaces authentication? | No | No |
+| May be absent? | Yes, depending on platform and request | May be omitted or structured differently by platform |
 
-Không lấy tenant ID từ originating identity nếu đó là một claim người dùng có thể thay đổi. Cũng không dùng context làm bằng chứng duy nhất rằng caller sở hữu instance. Broker cần liên kết các giá trị này với platform client đã xác thực và registry tài nguyên nội bộ.
+Never derive the tenant ID from originating identity if it is a mutable user claim. Also never use context as sole proof that the caller owns the instance. The broker must link these values to the authenticated platform client and its internal resource registry.
 
-## 2. Ranh giới tin cậy từ platform đến broker
+## 2. Trust Boundary from Platform to Broker
 
-Một kiến trúc điển hình:
+A typical architecture:
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng / Workload"] --> P["Platform"]
+    U["User / Workload"] --> P["Platform"]
     P -->|"TLS + platform credentials"| B["Spring Cloud Service Broker"]
     B --> A["Authentication / Authorization"]
     A --> I["Identity parser"]
@@ -45,66 +45,66 @@ flowchart LR
     F --> R["Provider adapter"]
 ~~~
 
-Broker cần phân biệt ít nhất các lớp sau:
+The broker must distinguish at least the following layers:
 
-1. **Transport trust:** kết nối TLS và các proxy/gateway được phép đứng trước broker.
-2. **Platform authentication:** xác minh platform client đang gọi broker.
-3. **Originating identity:** dữ liệu actor mà platform chuyển tiếp trong header.
-4. **Context validation:** kiểm tra cấu trúc và ý nghĩa của context.
-5. **Resource authorization:** xác minh actor/platform được phép thao tác đúng instance hoặc binding.
-6. **Provider credentials:** danh tính kỹ thuật broker dùng để gọi cloud provider hoặc Kubernetes API.
+1. **Transport trust:** The TLS connection and the proxies/gateways permitted to sit in front of the broker.
+2. **Platform authentication:** Verifying the platform client calling the broker.
+3. **Originating identity:** Actor data forwarded by the platform in the header.
+4. **Context validation:** Validating the structure and semantics of context.
+5. **Resource authorization:** Verifying that the actor/platform is permitted to act on the right instance or binding.
+6. **Provider credentials:** The technical identity the broker uses to call the cloud provider or Kubernetes API.
 
-Các lớp này không được gộp thành một. Ví dụ, platform client xác thực thành công không có nghĩa user trong originating identity được quyền xóa mọi instance. Ngược lại, originating identity hợp lệ cũng không thay thế xác thực platform client.
+These layers must not be collapsed into one. For example, a platform client authenticating successfully does not mean the user in originating identity is allowed to delete every instance. Conversely, a valid originating identity does not replace platform client authentication.
 
-## 3. Xác thực platform client trước khi tin dữ liệu chuyển tiếp
+## 3. Authenticating the Platform Client Before Trusting Forwarded Data
 
-OSB API thường được triển khai sau một cơ chế xác thực broker-client, chẳng hạn HTTP Basic Authentication qua TLS hoặc cơ chế authentication do platform và broker thống nhất. Spring Security có thể bảo vệ các endpoint broker, xác thực credential platform và áp dụng policy cho request.
+The OSB API is typically deployed behind a broker-client authentication mechanism, such as HTTP Basic Authentication over TLS or another authentication mechanism agreed between the platform and the broker. Spring Security can protect broker endpoints, validate platform credentials, and enforce request policies.
 
-Một luồng xử lý an toàn:
+A safe processing flow:
 
-1. Kết thúc TLS tại broker hoặc trusted ingress.
-2. Nếu có reverse proxy, chỉ chấp nhận forwarded headers từ proxy đã được cấu hình tin cậy.
-3. Xác thực platform client bằng credential hoặc cơ chế đã thỏa thuận.
-4. Kiểm tra header phiên bản OSB API.
-5. Parse originating identity và context sau khi xác định nguồn request.
-6. Resolve tenant và resource ownership.
-7. Kiểm tra quyền cho operation cụ thể.
-8. Chỉ sau đó mới gọi application service và provider adapter.
+1. Terminate TLS at the broker or a trusted ingress.
+2. If behind a reverse proxy, accept forwarded headers only from explicitly configured trusted proxies.
+3. Authenticate the platform client using the agreed credentials or mechanism.
+4. Validate the OSB API version header.
+5. Parse originating identity and context after establishing the request source.
+6. Resolve tenant and resource ownership.
+7. Check permissions for the specific operation.
+8. Only then invoke the application service and provider adapter.
 
-Không cho phép client bên ngoài gọi trực tiếp broker với một header originating identity tùy ý rồi coi đó là danh tính đã xác thực. Nếu kiến trúc cho phép request đi qua nhiều gateway, phải xác định gateway nào có quyền thêm hoặc thay header này, và ingress nào sẽ loại bỏ header giả từ phía client.
+Never allow external clients to call the broker directly with an arbitrary originating identity header and treat it as an authenticated identity. If the architecture routes requests through multiple gateways, define which gateway is authorized to add or replace this header, and which ingress strips forged headers sent by clients.
 
-Không ghi credential Basic Auth, access token hoặc client secret vào log. TLS bảo vệ dữ liệu trên đường truyền; nó không thay thế authorization ở tầng ứng dụng.
+Never write Basic Auth credentials, access tokens, or client secrets to logs. TLS protects data in transit; it does not replace application-layer authorization.
 
-## 4. Định dạng và cách xử lý X-Broker-API-Originating-Identity
+## 4. Format and Handling of X-Broker-API-Originating-Identity
 
-Header **X-Broker-API-Originating-Identity** được dùng để platform chuyển tiếp thông tin về actor khởi tạo request. Định dạng OSB API sử dụng tên platform và payload JSON được Base64 encode, thường có dạng:
+The **X-Broker-API-Originating-Identity** header is used by the platform to forward information about the actor initiating the request. The OSB API format uses the platform name and a Base64-encoded JSON payload, typically shaped like:
 
 ~~~http
 X-Broker-API-Originating-Identity: cloudfoundry eyJ1c2VyX2lkIjoi...
 ~~~
 
-Phần trước dấu phân cách cho biết platform; phần sau là Base64 representation của JSON identity payload. Cấu trúc cụ thể của payload phụ thuộc platform. Ví dụ Cloud Foundry có thể chuyển user GUID hoặc các claim identity mà platform hỗ trợ.
+The part before the separator indicates the platform; the part after is the Base64 representation of the JSON identity payload. The exact payload structure depends on the platform. For example, Cloud Foundry may forward a user GUID or identity claims supported by the platform.
 
-Base64 chỉ là encoding, không phải encryption, chữ ký số hoặc bằng chứng chống giả mạo. Nếu bất kỳ client nào có thể gửi header này trực tiếp đến broker, họ có thể tự tạo payload. Broker chỉ nên xem header là platform assertion khi request đến từ platform đã xác thực và kiến trúc mạng bảo đảm client không thể giả mạo header được platform tin cậy.
+Base64 is only an encoding—not encryption, a digital signature, or tamper-evident proof. If any client can send this header directly to the broker, it can fabricate the payload. The broker should treat the header as a platform assertion only when the request comes from an authenticated platform and network architecture ensures clients cannot spoof platform-trusted headers.
 
-### 4.1. Decode có kiểm soát
+### 4.1. Controlled Decoding
 
-Khi parse header, broker nên:
+When parsing the header, the broker should:
 
-- Giới hạn tổng độ dài header và payload sau decode.
-- Kiểm tra tên platform thuộc danh sách adapter được hỗ trợ.
-- Decode Base64 theo đúng format; từ chối payload malformed.
-- Parse JSON với giới hạn độ sâu và kích thước.
-- Chỉ nhận các claim cần thiết theo platform adapter.
-- Kiểm tra kiểu dữ liệu, định dạng và giới hạn độ dài của từng claim.
-- Không thực thi nội dung hoặc dùng claim làm đường dẫn, URL hay câu lệnh.
-- Không log toàn bộ payload nếu có PII hoặc dữ liệu nhạy cảm.
+- Limit the total header length and decoded payload size.
+- Verify the platform name is in the allowlist of supported adapters.
+- Decode Base64 strictly per format; reject malformed payloads.
+- Parse JSON with depth and size limits.
+- Accept only required claims per platform adapter.
+- Validate data types, formats, and length limits for each claim.
+- Never execute contents or use claims directly as file paths, URLs, or commands.
+- Never log the full payload if it contains PII or sensitive data.
 
-Nếu header không có, broker cần có policy rõ: dùng platform service identity cho audit, yêu cầu header cho một số operation, hoặc từ chối khi sản phẩm yêu cầu actor cụ thể. Không tự suy đoán người dùng từ parameters hoặc context.
+If the header is absent, the broker needs an explicit policy: use the platform service identity for auditing, require the header for certain operations, or reject when the product requires a specific actor. Never guess the user from `parameters` or `context`.
 
-### 4.2. Ví dụ payload identity
+### 4.2. Example Identity Payload
 
-Ví dụ minh họa payload JSON sau khi decode:
+Illustrative decoded JSON payload:
 
 ~~~json
 {
@@ -114,9 +114,9 @@ Ví dụ minh họa payload JSON sau khi decode:
 }
 ~~~
 
-Các field chỉ là ví dụ, không phải schema chung bắt buộc của mọi platform. Broker không nên giả định mọi platform đều gửi username hoặc email. Hãy dùng platform adapter để chuyển payload thành mô hình nội bộ với các trường tùy chọn và nguồn gốc rõ ràng.
+These fields are examples, not a mandatory universal schema across all platforms. The broker must not assume every platform sends `username` or `email`. Use a platform adapter to map the payload into an internal model with optional fields and an explicit origin.
 
-Ví dụ model nội bộ:
+Example internal model:
 
 ~~~java
 public record OriginatingActor(
@@ -128,20 +128,20 @@ public record OriginatingActor(
 ) {}
 ~~~
 
-Nếu không có email hoặc username, subject ID vẫn có thể đủ để audit. Tránh dùng email làm khóa ổn định nếu platform cung cấp một subject identifier không thay đổi.
+If email or username is absent, `subjectId` may still suffice for auditing. Avoid using email as a stable key when the platform provides an immutable subject identifier.
 
-## 5. Context trong request OSB API
+## 5. Context in OSB API Requests
 
-Context là object platform gửi trong request để mô tả môi trường mà service instance hoặc binding thuộc về. Tùy platform, context có thể chứa:
+Context is an object sent by the platform in a request to describe the environment to which a service instance or binding belongs. Depending on the platform, context may contain:
 
-- Platform name hoặc platform instance.
-- Organization, space hoặc project identifiers.
-- Cluster và namespace.
-- Tenant hoặc account reference.
-- Metadata về application/workload.
-- Các thuộc tính phục vụ routing hoặc policy tích hợp.
+- Platform name or platform instance.
+- Organization, space, or project identifiers.
+- Cluster and namespace.
+- Tenant or account reference.
+- Application/workload metadata.
+- Attributes used for routing or integration policies.
 
-Ví dụ context theo một integration Cloud Foundry:
+Example context from a Cloud Foundry integration:
 
 ~~~json
 {
@@ -151,7 +151,7 @@ Ví dụ context theo một integration Cloud Foundry:
 }
 ~~~
 
-Ví dụ context của một integration Kubernetes:
+Example context from a Kubernetes integration:
 
 ~~~json
 {
@@ -162,13 +162,13 @@ Ví dụ context của một integration Kubernetes:
 }
 ~~~
 
-Đây là ví dụ platform context; không phải mọi platform gửi cùng key hoặc cùng cấu trúc. Broker nên có adapter riêng để parse context theo platform, sau đó ánh xạ về mô hình tenant và deployment nội bộ.
+These are example platform contexts; not every platform sends the same keys or structure. The broker should have dedicated adapters to parse context per platform, then map it to internal tenant and deployment models.
 
-Context không phải nơi gửi password, access token, private key hoặc credential provider. Nếu context có dữ liệu nhạy cảm ngoài dự kiến, broker cần từ chối hoặc loại bỏ theo policy, đồng thời tránh log raw body.
+Context is not a place for passwords, access tokens, private keys, or provider credentials. If context contains unexpected sensitive data, the broker must reject or strip it per policy while avoiding logging raw bodies.
 
-## 6. Context không phải authorization claim
+## 6. Context Is Not an Authorization Claim
 
-Một request có thể chứa:
+A request may contain:
 
 ~~~json
 {
@@ -180,57 +180,57 @@ Một request có thể chứa:
 }
 ~~~
 
-Các giá trị này giúp broker xác định phạm vi request, nhưng không chứng minh caller có quyền trên tenant-42. Một client có thể thử thay namespace hoặc tenant_ref để truy cập tài nguyên của tenant khác nếu broker tin JSON trực tiếp.
+These values help the broker determine the request scope, but they do not prove the caller has rights on `tenant-42`. A client could try altering `namespace` or `tenant_ref` to access another tenant's resources if the broker trusts the JSON directly.
 
-Broker nên thực hiện các bước:
+The broker should perform these steps:
 
-1. Xác thực platform client.
-2. Resolve platform/cluster từ cấu hình trust đã biết, không chỉ từ chuỗi do caller gửi.
-3. Ánh xạ context vào tenant registry.
-4. Tải instance hoặc binding theo ID.
-5. So sánh tenant owner đã lưu với tenant được resolve từ context.
-6. Kiểm tra actor/platform có quyền thực hiện operation.
-7. Từ chối nếu có mismatch hoặc context không thuộc platform đã xác thực.
+1. Authenticate the platform client.
+2. Resolve the platform/cluster from known trust configuration, not solely from caller-supplied strings.
+3. Map context into the tenant registry.
+4. Load the instance or binding by ID.
+5. Compare the persisted owner tenant with the tenant resolved from context.
+6. Verify the actor/platform is authorized to perform the operation.
+7. Reject if there is a mismatch or if context does not belong to the authenticated platform.
 
-Một rule quan trọng: **resource ownership đã được lưu trong broker là nguồn dữ liệu chuẩn cho quyền sở hữu**. Context request là bằng chứng bổ sung để xác minh scope hiện tại. Không tự đổi owner chỉ vì context mới chứa tenant ID khác.
+One critical rule: **resource ownership persisted inside the broker is the canonical source of truth for ownership**. Request context is corroborating evidence to verify current scope. Never change ownership merely because a new context contains a different tenant ID.
 
-## 7. Lưu context và bảo vệ tính nhất quán của ownership
+## 7. Persisting Context and Protecting Ownership Consistency
 
-Khi provision thành công, broker nên lưu snapshot context cần thiết cùng service instance. Khi tạo binding, broker có thể lưu context hoặc consumer identity liên quan tới binding. Những dữ liệu này giúp broker xác minh request sau, thực hiện audit và đối soát tenant.
+When provisioning succeeds, the broker should persist the necessary context snapshot alongside the service instance. When creating a binding, the broker may persist context or consumer identity associated with the binding. This data helps the broker verify subsequent requests, perform audits, and reconcile tenants.
 
-Một record instance có thể gồm:
+An instance record may contain:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| **instance_id** | Định danh service instance từ platform |
-| **tenant_id** | Tenant nội bộ đã resolve và xác minh |
-| **platform_type** | Loại platform adapter |
-| **platform_instance_id** | Định danh platform/cluster đã được trust |
-| **organization_id / space_id** | Scope platform nếu có |
-| **cluster_id / namespace** | Scope Kubernetes nếu có |
-| **context_snapshot** | Phần context đã chuẩn hóa và được phép lưu |
-| **created_by_subject** | Actor subject ID nếu platform cung cấp |
-| **created_at** | Thời điểm tạo |
+| **instance_id** | Service instance identifier from the platform |
+| **tenant_id** | Resolved and verified internal tenant |
+| **platform_type** | Platform adapter type |
+| **platform_instance_id** | Trusted platform/cluster identifier |
+| **organization_id / space_id** | Platform scope if applicable |
+| **cluster_id / namespace** | Kubernetes scope if applicable |
+| **context_snapshot** | Normalized context fields permitted for storage |
+| **created_by_subject** | Actor subject ID if supplied by the platform |
+| **created_at** | Creation timestamp |
 
-Không cần lưu toàn bộ raw context nếu chỉ một số field có ý nghĩa. Lưu dữ liệu tối thiểu cần thiết, có retention và access policy. Nếu cần giữ raw payload để audit hoặc điều tra, hãy mã hóa, giới hạn quyền truy cập và loại bỏ secret/PII không cần thiết.
+There is no need to store the entire raw context if only a subset of fields is meaningful. Store the minimum necessary data under retention and access policies. If raw payloads must be kept for auditing or investigation, encrypt them, restrict access, and scrub unnecessary secrets/PII.
 
-Tenant ownership không nên thay đổi theo cách ghi đè context. Nếu sản phẩm hỗ trợ chuyển instance giữa tenant, hãy thiết kế một workflow riêng có authorization, kiểm tra quota hai phía, audit và migration dữ liệu.
+Tenant ownership must not change by overwriting context. If the product supports transferring instances between tenants, design a dedicated workflow with authorization, quota checks on both sides, auditing, and data migration.
 
-## 8. Context update và allow_context_updates
+## 8. Context Updates and allow_context_updates
 
-Một số phiên bản OSB API hỗ trợ capability **allow_context_updates** trong service definition để broker cho biết nó có chấp nhận cập nhật context trong update service instance hay không.
+Some OSB API versions support the **allow_context_updates** capability in the service definition so the broker can declare whether it accepts context updates during service instance update requests.
 
-Chỉ công bố capability này khi broker có semantics rõ ràng và implementation thực sự xử lý context update. Khi capability không được hỗ trợ hoặc là false, broker không nên âm thầm nhận một context mới rồi thay owner hoặc routing metadata.
+Advertise this capability only when the broker has clear semantics and the implementation genuinely handles context updates. When the capability is unsupported or `false`, the broker must not silently accept a new context and alter ownership or routing metadata.
 
-Khi hỗ trợ, cần phân biệt:
+When supported, distinguish carefully:
 
-- Context không được gửi: giữ snapshot đã lưu theo policy.
-- Context được gửi lại với giá trị tương đương: không tạo thay đổi sở hữu.
-- Context có metadata bổ sung được phép cập nhật: merge theo allowlist và lưu audit.
-- Context thay đổi cluster/namespace hoặc tenant scope: yêu cầu policy riêng; không mặc định cho phép.
-- Context mâu thuẫn với owner hoặc platform đã xác thực: từ chối.
+- Context omitted: retain the stored snapshot per policy.
+- Context resent with equivalent values: produce no ownership change.
+- Context with additional updatable metadata: merge per allowlist and audit.
+- Context changing cluster/namespace or tenant scope: requires a dedicated policy; never allow by default.
+- Context conflicting with stored owner or authenticated platform: reject.
 
-Ví dụ request update:
+Example update request:
 
 ~~~json
 {
@@ -247,23 +247,23 @@ Ví dụ request update:
 }
 ~~~
 
-Context trong update phải được đối chiếu với snapshot đã lưu. Nếu chỉ namespace đổi, broker cần xác định đó là metadata refresh, thay đổi workload placement hay một yêu cầu chuyển ownership. Không dùng một phép merge JSON chung cho mọi field.
+Context in an update must be compared against the stored snapshot. If only the namespace changes, the broker must determine whether that represents a metadata refresh, a workload placement change, or an ownership transfer request. Never apply a blanket JSON merge across all fields.
 
-## 9. Phân biệt context với bind_resource và parameters
+## 9. Distinguishing Context from bind_resource and parameters
 
-OSB request có thể có nhiều object chứa dữ liệu platform hoặc caller. Broker cần hiểu đúng mục đích:
+An OSB request can contain several objects holding platform or caller data. The broker must understand each one's purpose:
 
-| Trường | Vai trò | Ví dụ |
+| Field | Role | Example |
 |---|---|---|
-| **context** | Môi trường và scope do platform cung cấp | organization, space, cluster, namespace |
-| **bind_resource** | Thông tin resource consumer cần cho binding | app GUID, route hoặc workload reference |
-| **parameters** | Cấu hình service/binding do caller gửi theo schema | role, storage, backup |
-| **X-Broker-API-Originating-Identity** | Actor do platform chuyển tiếp qua header | user subject, username |
-| **service_id / plan_id** | Offering và plan được chọn | PostgreSQL, standard |
+| **context** | Environment and scope supplied by the platform | organization, space, cluster, namespace |
+| **bind_resource** | Consumer resource details needed for binding | app GUID, route, or workload reference |
+| **parameters** | Service/binding configuration sent by the caller per schema | role, storage, backup |
+| **X-Broker-API-Originating-Identity** | Actor forwarded by the platform in header | user subject, username |
+| **service_id / plan_id** | Selected service offering and plan | PostgreSQL, standard |
 
-Không lấy app GUID trong bind_resource làm bằng chứng duy nhất cho user identity. Không coi parameters.role là quyền đã được xác thực. Broker cần resolve consumer và permission profile bằng policy, đối chiếu context và authenticated platform.
+Never take the app GUID in `bind_resource` as sole proof of user identity. Never treat `parameters.role` as an already-authorized permission. The broker must resolve the consumer and permission profile by policy, cross-checking context and the authenticated platform.
 
-Một ví dụ binding request:
+An example binding request:
 
 ~~~json
 {
@@ -283,73 +283,73 @@ Một ví dụ binding request:
 }
 ~~~
 
-Broker kiểm tra app thuộc scope hợp lệ, caller có quyền bind, role nằm trong tập policy cho phép và instance thuộc đúng tenant. Không chỉ vì request gửi role read_write mà broker tự cấp quyền đó.
+The broker checks that the app belongs to a valid scope, the caller is allowed to bind, the role falls within the policy's allowed set, and the instance belongs to the right tenant. Never grant `read_write` solely because the request passed `role: read_write`.
 
-## 10. Trust boundary qua reverse proxy và gateway
+## 10. Trust Boundaries Through Reverse Proxies and Gateways
 
-Nhiều broker chạy phía sau ingress, API gateway hoặc load balancer. Các proxy có thể thêm header như X-Forwarded-For, X-Forwarded-Proto hoặc chuyển tiếp originating identity. Nếu broker tin mọi header từ mọi nguồn, attacker có thể giả địa chỉ IP, scheme hoặc actor.
+Many brokers run behind an ingress, API gateway, or load balancer. Proxies can add headers like `X-Forwarded-For`, `X-Forwarded-Proto`, or forward originating identity. If the broker trusts every header from every source, an attacker can spoof IP addresses, schemes, or actors.
 
-Một số nguyên tắc:
+Key principles:
 
-- Chỉ tin forwarded headers từ IP/network hoặc identity của proxy được cấu hình.
-- Ingress cần loại bỏ header originating identity do client tự gửi trước khi platform assertion được thêm.
-- Không expose broker trực tiếp ra Internet nếu chỉ dự định nhận traffic từ platform.
-- Dùng network policy/firewall hoặc mTLS giữa platform/ingress và broker khi phù hợp.
-- Không dùng X-Forwarded-For làm actor identity.
-- Xác định proxy nào chịu trách nhiệm ghi đè header và kiểm tra chuỗi proxy.
-- Giới hạn request size và header size.
-- Ghi lại nguồn kết nối theo metadata đã được ingress xác thực, không tin giá trị client tự khai.
+- Trust forwarded headers only from configured proxy IPs/networks or identities.
+- The ingress must strip any client-supplied originating identity header before adding platform assertions.
+- Never expose the broker directly to the Internet if it is intended only for platform traffic.
+- Use network policies/firewalls or mTLS between the platform/ingress and broker where appropriate.
+- Never use `X-Forwarded-For` as an actor identity.
+- Define which proxy is responsible for overwriting headers and validate the proxy chain.
+- Limit request sizes and header sizes.
+- Record the connection source using ingress-verified metadata rather than trusting client-declared values.
 
-Nếu broker dùng Spring Boot forwarded-header support, cấu hình phải khớp với topology proxy. Không bật trust tất cả forwarded headers trong môi trường mà client có thể gọi trực tiếp ứng dụng.
+If the broker uses Spring Boot forwarded-header support, configuration must match the proxy topology. Never enable trusting all forwarded headers in environments where clients can call the application directly.
 
-## 11. Identity propagation xuống provider
+## 11. Identity Propagation Downstream to Providers
 
-Broker thường dùng service account hoặc cloud credential riêng để gọi provider. Danh tính người dùng từ originating identity không nên được chuyển thẳng thành credential provider nếu chưa có cơ chế delegation được thiết kế rõ.
+The broker usually uses its own service account or cloud credentials to call providers. User identity from originating identity should not be passed straight through as a provider credential without a well-designed delegation mechanism.
 
-Có ba mô hình phổ biến:
+Three common models:
 
-| Mô hình | Cách hoạt động | Điều cần kiểm soát |
+| Model | How It Works | What Must Be Controlled |
 |---|---|---|
-| Broker service identity | Broker gọi provider bằng service account của mình | Broker thực hiện authorization và audit actor ở application layer |
-| Delegated identity | Platform cấp token có thể trao đổi hoặc delegate theo user | Audience, scope, expiry và token exchange |
-| Per-tenant provider identity | Mỗi tenant có credential/role riêng | Mapping tenant, secret rotation và least privilege |
+| Broker service identity | The broker calls the provider using its own service account | The broker enforces authorization and actor auditing at the application layer |
+| Delegated identity | The platform issues tokens exchangeable or delegatable per user | Audience, scope, expiration, and token exchange |
+| Per-tenant provider identity | Each tenant has separate credentials/roles | Tenant mapping, secret rotation, and least privilege |
 
-Không gửi raw originating identity header tới provider như một access token. Header đó là metadata nhận dạng, không nhất thiết là token có thể dùng để xác thực với provider. Nếu cần delegated access, dùng cơ chế token exchange hoặc federation được provider hỗ trợ và giới hạn audience/scope.
+Never send the raw originating identity header to a provider as an access token. That header is identification metadata, not necessarily a token valid for authenticating to a provider. When delegated access is needed, use a provider-supported token exchange or federation mechanism and restrict audience/scope.
 
-Với Kubernetes, broker có thể dùng service account riêng và RBAC giới hạn namespace. Với cloud provider, dùng workload identity hoặc role theo account/project. Không dùng một credential quản trị toàn tổ chức nếu broker chỉ cần tạo database trong một project.
+With Kubernetes, the broker can use a dedicated service account and namespace-scoped RBAC. With cloud providers, use workload identity or per-account/project roles. Never use an organization-wide admin credential if the broker only needs to create databases in one project.
 
-## 12. Các kiểu tấn công và cách phòng vệ
+## 12. Attack Types and Defenses
 
-| Rủi ro | Cách xảy ra | Biện pháp |
+| Risk | How It Happens | Mitigation |
 |---|---|---|
-| Identity spoofing | Client tự gửi header originating identity giả | Authenticate platform; ingress strip/overwrite header |
-| Tenant spoofing | Client sửa tenant hoặc namespace trong context | Resolve context qua trusted platform registry và đối chiếu owner |
-| Confused deputy | Broker dùng quyền provider rộng để thực hiện request trái tenant | Authorization trước provider call, tenant-scoped adapter |
-| Context injection | Giá trị context được dùng trực tiếp trong SQL, command hoặc path | Validate, encode theo ngữ cảnh, dùng API có kiểu |
-| SSRF/routing abuse | Context chứa URL/host do caller kiểm soát | Không dùng URL tự do; allowlist endpoint/cluster |
-| PII leakage | Log toàn bộ identity payload/context | Data minimization, redaction và access control |
-| Header smuggling | Proxy và broker diễn giải header khác nhau | Chuẩn hóa header tại ingress, từ chối duplicate/malformed |
-| Replay | Request hợp lệ bị phát lại trong scope khác | Idempotency, resource ownership và authorization |
-| Cross-tenant access | Instance ID đoán được và thiếu tenant check | Kiểm tra owner trên mọi endpoint |
-| Privilege escalation | Parameters hoặc bind_resource yêu cầu role cao | Permission policy server-side và least privilege |
+| Identity spoofing | Client sends a forged originating identity header | Authenticate the platform; ingress strips/overwrites headers |
+| Tenant spoofing | Client modifies tenant or namespace in context | Resolve context via trusted platform registry and verify owner |
+| Confused deputy | Broker uses broad provider permissions to execute a cross-tenant request | Authorize before calling provider, tenant-scoped adapters |
+| Context injection | Context values are interpolated into SQL, commands, or paths | Validate, contextually encode, use typed APIs |
+| SSRF/routing abuse | Context contains caller-controlled URLs/hosts | Never accept arbitrary URLs; allowlist endpoints/clusters |
+| PII leakage | Logging full identity payloads/contexts | Data minimization, redaction, and access control |
+| Header smuggling | Proxy and broker interpret headers differently | Normalize headers at ingress, reject duplicates/malformed |
+| Replay | Valid request replayed in another scope | Idempotency, resource ownership, and authorization |
+| Cross-tenant access | Guessable instance ID without tenant check | Verify ownership on every endpoint |
+| Privilege escalation | Parameters or `bind_resource` request a high role | Server-side permission policies and least privilege |
 
-Base64 không bảo vệ tính toàn vẹn. TLS bảo vệ kênh truyền nhưng nếu một proxy được cấu hình sai hoặc client có thể bypass platform, header vẫn có thể bị giả. Trust cần dựa trên toàn bộ đường đi của request, không chỉ một format payload.
+Base64 does not protect integrity. TLS protects the transport channel, but if a proxy is misconfigured or clients can bypass the platform, headers can still be spoofed. Trust must rest on the entire request path, not just a payload format.
 
-## 13. Thiết kế platform adapter
+## 13. Designing Platform Adapters
 
-Để hỗ trợ Cloud Foundry, Kubernetes và các platform khác, không nên để domain service phụ thuộc trực tiếp vào tên field của từng platform.
+To support Cloud Foundry, Kubernetes, and other platforms, avoid letting domain services depend directly on each platform's field names.
 
-Một adapter có thể cung cấp các chức năng:
+An adapter can provide capabilities such as:
 
-- Parse originating identity header theo platform.
-- Parse context theo schema hoặc contract platform.
-- Xác định platform instance đã được trust.
-- Resolve tenant nội bộ.
-- Chuẩn hóa actor subject.
-- Xác minh ownership và scope.
-- Tạo audit metadata đã làm sạch.
+- Parsing the originating identity header per platform.
+- Parsing context according to the platform schema or contract.
+- Identifying the trusted platform instance.
+- Resolving the internal tenant.
+- Normalizing the actor subject.
+- Verifying ownership and scope.
+- Producing sanitized audit metadata.
 
-Interface nội bộ minh họa:
+Illustrative internal interface:
 
 ~~~java
 public interface PlatformTrustAdapter {
@@ -368,29 +368,29 @@ public interface PlatformTrustAdapter {
 }
 ~~~
 
-Adapter Cloud Foundry có thể ánh xạ organization GUID và space GUID. Adapter Kubernetes có thể ánh xạ cluster và namespace theo cấu hình trust của broker. Cả hai đều trả về một mô hình nội bộ chung, giúp lifecycle service không phải chứa nhiều nhánh platform-specific.
+A Cloud Foundry adapter can map organization GUID and space GUID. A Kubernetes adapter can map cluster and namespace per the broker's trust configuration. Both return a common internal model, keeping lifecycle services free of platform-specific branches.
 
-Không để adapter tự quyết định mọi quyền nghiệp vụ. Adapter xác minh và chuẩn hóa nguồn; authorization policy quyết định actor đó có được thực hiện provision, update, bind hoặc deprovision trên resource cụ thể hay không.
+Do not let adapters decide all business permissions on their own. Adapters verify and normalize the source; the authorization policy decides whether that actor may provision, update, bind, or deprovision the specific resource.
 
-## 14. Ánh xạ vào Spring Cloud Open Service Broker
+## 14. Mapping to Spring Cloud Open Service Broker
 
-Spring Cloud Open Service Broker cung cấp model request cho các thao tác OSB và có thể expose originating identity cùng context theo cách phụ thuộc phiên bản thư viện. Ở tầng tích hợp, broker nên lấy dữ liệu từ request model đã parse, sau đó chuyển thành trusted request context nội bộ.
+Spring Cloud Open Service Broker provides request models for OSB operations and can expose originating identity and context in ways that vary slightly by library version. At the integration layer, the broker should extract data from the parsed request model and translate it into a trusted internal request context.
 
-Một kiến trúc gợi ý:
+Suggested architecture:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Spring Security filter chain | Xác thực platform client |
-| Trusted proxy configuration | Kiểm soát forwarded headers và nguồn kết nối |
-| OSB request adapter | Nhận request model và header giao thức |
-| Originating identity parser | Decode và validate actor assertion |
-| Platform context adapter | Chuẩn hóa context theo platform |
-| Tenant resolver | Ánh xạ scope platform sang tenant nội bộ |
-| Authorization service | Kiểm tra quyền trên instance/binding |
-| Audit service | Ghi actor, tenant, resource và quyết định |
-| Provider adapter | Gọi hạ tầng bằng credential kỹ thuật được giới hạn |
+| Spring Security filter chain | Authenticates the platform client |
+| Trusted proxy configuration | Controls forwarded headers and connection origins |
+| OSB request adapter | Receives request models and protocol headers |
+| Originating identity parser | Decodes and validates actor assertions |
+| Platform context adapter | Normalizes context per platform |
+| Tenant resolver | Maps platform scope to an internal tenant |
+| Authorization service | Verifies permissions on instances/bindings |
+| Audit service | Logs actor, tenant, resource, and decision |
+| Provider adapter | Calls infrastructure with scoped technical credentials |
 
-Pseudocode minh họa:
+Illustrative pseudocode:
 
 ~~~java
 public ProvisionCommand toCommand(
@@ -431,17 +431,17 @@ public ProvisionCommand toCommand(
 }
 ~~~
 
-Đây là pseudocode mô tả trách nhiệm, không khẳng định getter hoặc kiểu request giống nhau ở mọi phiên bản Spring Cloud Open Service Broker. Hãy đối chiếu API model của dependency đang sử dụng. Nếu originating identity không có trong request model hoặc được expose qua một abstraction khác, lấy từ extension point chính thức của thư viện và giữ cùng quy tắc trust.
+This is pseudocode illustrating responsibilities, not asserting identical getters or request types across every Spring Cloud Open Service Broker version. Check the API models of the dependency in use. If originating identity is absent from the request model or exposed via another abstraction, retrieve it from the library's official extension point while keeping the same trust rules.
 
-### 14.1. Không đặt authorization chỉ trong controller
+### 14.1. Do Not Place Authorization Only in Controllers
 
-Mọi use case có thể được gọi từ handler khác, worker hoặc tác vụ nội bộ. Vì vậy, authorization cần được thực hiện trong application service/domain policy với trusted actor và tenant scope đã chuẩn hóa.
+Any use case can be invoked from another handler, a worker, or an internal job. Therefore, authorization must be enforced inside the application service/domain policy using a trusted actor and normalized tenant scope.
 
-Worker bất đồng bộ phải lưu actor/tenant context tối thiểu cùng operation để audit và thực hiện policy cần thiết. Không serialize raw HTTP request hoặc access token vào queue. Worker nên nhận command đã chuẩn hóa và tham chiếu tới dữ liệu cần thiết từ store an toàn.
+Asynchronous workers must persist minimal actor/tenant context alongside the operation for auditing and required policy checks. Never serialize raw HTTP requests or access tokens onto queues. Workers should receive normalized commands and look up needed data from a secure store.
 
-### 14.2. Lưu audit có nguồn gốc
+### 14.2. Recording Provenance in Audits
 
-Một audit event có thể có:
+An audit event can include:
 
 ~~~json
 {
@@ -456,70 +456,70 @@ Một audit event có thể có:
 }
 ~~~
 
-Không đưa email, raw identity payload, access token hoặc context đầy đủ vào audit nếu không cần. Audit nên cho biết ai đã thực hiện hành động, trên tài nguyên nào, theo tenant nào và quyết định ra sao. Quyền đọc audit phải được giới hạn và có retention phù hợp.
+Avoid putting email addresses, raw identity payloads, access tokens, or full contexts into audits unnecessarily. Audits should state who performed the action, on which resource, for which tenant, and with what decision. Audit read access must be restricted and governed by an appropriate retention policy.
 
-## 15. Chính sách khi identity hoặc context thiếu và không hợp lệ
+## 15. Policies When Identity or Context Is Missing or Invalid
 
-Không phải platform nào cũng gửi cùng dữ liệu. Broker cần phân loại tình huống:
+Not every platform sends the same data. The broker must classify each situation:
 
-| Tình huống | Hành vi gợi ý |
+| Situation | Recommended Behavior |
 |---|---|
-| Originating identity hợp lệ | Chuẩn hóa actor và dùng cho audit/policy |
-| Originating identity không có | Dùng platform service identity hoặc từ chối theo yêu cầu sản phẩm |
-| Originating identity malformed | Từ chối request theo contract; không fallback sang actor tự suy đoán |
-| Platform type không được hỗ trợ | Từ chối hoặc dùng adapter được cấu hình rõ |
-| Context hợp lệ và khớp owner | Tiếp tục authorization |
-| Context thiếu field tùy chọn | Dùng policy mặc định đã định nghĩa |
-| Context thiếu tenant scope bắt buộc | Từ chối vì không thể xác định ownership |
-| Context không khớp tenant owner | Từ chối và ghi audit security event |
-| Context có field lạ | Bỏ qua hoặc từ chối theo schema/compatibility policy; không dùng field lạ cho quyết định bảo mật |
-| Context thay đổi trong update | Chỉ xử lý theo allow_context_updates và policy đã công bố |
+| Valid originating identity | Normalize actor and use for auditing/policy |
+| Missing originating identity | Use platform service identity or reject per product requirements |
+| Malformed originating identity | Reject request per contract; never fall back to a guessed actor |
+| Unsupported platform type | Reject or route via explicitly configured adapter |
+| Valid context matching owner | Proceed with authorization |
+| Context missing optional fields | Apply defined default policy |
+| Context missing required tenant scope | Reject because ownership cannot be determined |
+| Context mismatches owner tenant | Reject and log security audit event |
+| Context has unknown fields | Ignore or reject per schema/compatibility policy; never use unknown fields for security decisions |
+| Context changes during update | Process only per `allow_context_updates` and published policy |
 
-Không fallback từ context không hợp lệ sang tenant mặc định. Điều đó có thể làm request của một tenant bị xử lý dưới quyền của tenant khác.
+Never fall back from an invalid context to a default tenant. Doing so could execute one tenant's request under another tenant's authority.
 
-## 16. Kiểm thử trust boundary
+## 16. Testing the Trust Boundary
 
-Kiểm thử cần bao phủ header, context, proxy và authorization ở nhiều lớp.
+Tests must cover headers, context, proxies, and multi-layer authorization.
 
-| Nhóm | Trường hợp | Kết quả mong đợi |
+| Group | Case | Expected Result |
 |---|---|---|
-| Platform authentication | Credential platform sai | Request bị từ chối trước business side effect |
-| Originating identity | Header hợp lệ từ platform tin cậy | Actor được chuẩn hóa đúng |
-| Spoofing | Client gửi header giả qua ingress | Ingress loại bỏ hoặc broker từ chối |
-| Base64 | Payload malformed | Không parse hoặc authorize bằng dữ liệu lỗi |
-| JSON payload | Payload quá lớn/độ sâu bất thường | Bị giới hạn an toàn |
-| Unknown platform | Platform type ngoài allowlist | Từ chối theo policy |
-| Missing identity | Platform không gửi header | Dùng policy đã định nghĩa, không suy đoán actor |
-| Context ownership | Tenant context khớp instance owner | Authorization tiếp tục |
-| Tenant mismatch | Context trỏ tenant khác owner | Từ chối, không gọi provider |
-| Context injection | Namespace hoặc URL chứa giá trị độc hại | Không tạo path/URL/command tùy ý |
-| Context update | Capability không cho phép thay đổi | Từ chối thay đổi context |
-| Cross-tenant ID | Caller đoán instance ID tenant khác | Không truy cập resource |
-| Provider identity | Broker dùng role thiếu quyền | Provider call bị giới hạn đúng scope |
-| Audit | Request chứa PII/secret | Audit không ghi dữ liệu nhạy cảm |
-| Async worker | Worker chạy sau HTTP request kết thúc | Dùng actor/tenant snapshot an toàn, không dùng token hết hạn |
+| Platform authentication | Wrong platform credentials | Request rejected before business side effects |
+| Originating identity | Valid header from trusted platform | Actor normalized accurately |
+| Spoofing | Client sends forged header through ingress | Ingress strips it or broker rejects |
+| Base64 | Malformed payload | Not parsed or used for authorization |
+| JSON payload | Oversized or abnormally deep payload | Safely bounded |
+| Unknown platform | Platform type outside allowlist | Rejected per policy |
+| Missing identity | Platform omits header | Applies defined policy, never guesses actor |
+| Context ownership | Tenant context matches instance owner | Authorization proceeds |
+| Tenant mismatch | Context points to a different owner tenant | Rejected, provider not called |
+| Context injection | Namespace or URL contains malicious value | Produces no arbitrary paths/URLs/commands |
+| Context update | Capability disallows changes | Rejects context changes |
+| Cross-tenant ID | Caller guesses another tenant's instance ID | No resource access |
+| Provider identity | Broker uses an under-privileged role | Provider call properly scoped |
+| Audit | Request contains PII/secrets | Audit excludes sensitive data |
+| Async worker | Worker runs after HTTP request ends | Uses safe actor/tenant snapshot, never expired tokens |
 
-Một integration test quan trọng là gửi request với platform credential hợp lệ nhưng context tenant sai. Kết quả phải bị từ chối trước khi provider adapter được gọi. Một test khác gửi originating identity giả qua đường truy cập không đi qua platform; broker không được tin payload đó.
+One vital integration test is sending a request with valid platform credentials but the wrong tenant context. The result must be rejected before the provider adapter is called. Another test sends a forged originating identity over a path bypassing the platform; the broker must not trust that payload.
 
-## 17. Checklist triển khai
+## 17. Implementation Checklist
 
-Trước khi phát hành tích hợp identity và context, hãy xác nhận:
+Before releasing identity and context integration, confirm:
 
-- [ ] Platform client được xác thực qua TLS và cơ chế credential đã thỏa thuận.
-- [ ] Originating identity được xem là platform assertion, không phải credential tự xác thực.
-- [ ] Ingress loại bỏ hoặc ghi đè header originating identity do client tự gửi.
-- [ ] Header được parse theo đúng format và platform adapter.
-- [ ] Base64/JSON có giới hạn kích thước, độ sâu và kiểu dữ liệu.
-- [ ] Context được validate theo platform-specific schema/allowlist.
-- [ ] Tenant được resolve qua registry và gắn với authenticated platform scope.
-- [ ] Resource owner trong broker là nguồn chuẩn để authorization.
-- [ ] Mọi endpoint instance và binding đều kiểm tra tenant ownership.
-- [ ] Context không được dùng làm secret store hoặc lệnh provider.
-- [ ] Context update chỉ được chấp nhận khi capability và policy cho phép.
-- [ ] Bind resource, parameters và originating identity được xử lý riêng.
-- [ ] Provider adapter dùng service identity/delegation có scope tối thiểu.
-- [ ] Worker async chỉ nhận trusted command và tham chiếu an toàn.
-- [ ] Audit lưu actor, tenant, resource và decision nhưng không lưu secret/PII thừa.
-- [ ] Có test spoofing, malformed header, tenant mismatch, cross-tenant access và proxy trust.
+- [ ] Platform clients are authenticated over TLS via the agreed credential mechanism.
+- [ ] Originating identity is treated as a platform assertion, not a self-authenticating credential.
+- [ ] Ingress strips or overwrites client-supplied originating identity headers.
+- [ ] Headers are parsed strictly per format and platform adapter.
+- [ ] Base64/JSON parsing enforces size, depth, and data-type limits.
+- [ ] Context is validated against a platform-specific schema/allowlist.
+- [ ] Tenants are resolved via registry and bound to the authenticated platform scope.
+- [ ] The resource owner stored in the broker is the canonical source for authorization.
+- [ ] Every instance and binding endpoint checks tenant ownership.
+- [ ] Context is never used as a secret store or provider command.
+- [ ] Context updates are accepted only when capability and policy permit.
+- [ ] `bind_resource`, `parameters`, and originating identity are handled distinctly.
+- [ ] Provider adapters use least-privilege service identities/delegation.
+- [ ] Async workers receive only trusted commands and safe references.
+- [ ] Audits record actor, tenant, resource, and decision without excess secrets/PII.
+- [ ] Tests cover spoofing, malformed headers, tenant mismatches, cross-tenant access, and proxy trust.
 
-Originating identity và context giúp broker hiểu ai khởi tạo request và request thuộc môi trường nào. Chúng chỉ trở thành dữ liệu đáng tin khi được tiếp nhận qua platform đã xác thực, parse theo adapter được kiểm soát và đối chiếu với resource ownership đã lưu. Khi Spring Cloud Service Broker tách authentication, identity resolution, context resolution, authorization và provider identity thành các lớp rõ ràng, broker tránh được identity spoofing, tenant confusion và confused-deputy trong môi trường nhiều platform.
+Originating identity and context help the broker understand who initiated a request and which environment it belongs to. They become trustworthy only when received through an authenticated platform, parsed by controlled adapters, and cross-checked against persisted resource ownership. When Spring Cloud Service Broker separates authentication, identity resolution, context resolution, authorization, and provider identity into clear layers, the broker prevents identity spoofing, tenant confusion, and confused-deputy vulnerabilities in multi-platform environments.

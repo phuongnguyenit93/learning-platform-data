@@ -1,57 +1,57 @@
-# Quản lý bí mật, chi phí và điều kiện chạy kiểm thử trong CI
+# Managing Secrets, Costs, and Test Execution Conditions in CI
 
-Kiểm thử ứng dụng Spring AI có một khác biệt quan trọng so với kiểm thử service thông thường: một số test có thể gửi dữ liệu tới provider bên ngoài, dùng credential thật, tiêu thụ token/ảnh có tính phí và bị ảnh hưởng bởi rate limit hoặc chất lượng mạng. Nếu chạy toàn bộ test này trong mỗi pull request, CI có thể làm lộ secret, phát sinh chi phí khó dự đoán hoặc thất bại ngẫu nhiên khi provider tạm thời không khả dụng.
+Testing Spring AI applications differs from testing ordinary services in one key respect: some tests may send data to external providers, use real credentials, consume billed tokens/images, and be affected by rate limits or network conditions. Running all such tests on every pull request can expose secrets in CI, generate unpredictable costs, or cause random failures whenever a provider is temporarily unavailable.
 
-Một pipeline tốt phân chia rõ test không cần provider, test hợp đồng với stub, test tích hợp có kiểm soát và smoke test dùng provider thật. Credential được cấp qua secret store của CI, chỉ cho job cần thiết và không xuất hiện trong log. Live test phải có điều kiện bật rõ ràng, giới hạn số request/token và dữ liệu tổng hợp; khi được yêu cầu chạy mà thiếu credential hoặc vượt budget, job cần báo lỗi cấu hình có ý nghĩa thay vì âm thầm coi như đã kiểm thử thành công.
+A well-structured pipeline cleanly separates provider-free tests, stub-based contract tests, controlled integration tests, and live-provider smoke tests. Credentials are supplied via the CI secret store, granted only to jobs that need them, and never appear in logs. Live tests require explicit opt-in flags, strict request/token limits, and synthetic data; when a live run is requested without credentials or beyond budget, the job must fail with a meaningful configuration error rather than silently reporting success.
 
-Bài học này tập trung vào quản lý secret, kiểm soát chi phí và điều kiện chạy kiểm thử Spring AI trong CI: từ test profile, fake provider, credential isolation, PR/fork security tới quota, rate limit, test gating, log redaction và báo cáo kết quả.
+This lesson focuses on managing secrets, controlling costs, and gating Spring AI test execution in CI: from test profiles, fake providers, credential isolation, and PR/fork security to quotas, rate limits, test gating, log redaction, and result reporting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân chia unit, contract, integration và live-provider tests.
-- Cấu hình test profile để unit test không gọi mạng/provider thật.
-- Quản lý API key bằng secret store và biến môi trường của CI.
-- Hạn chế quyền truy cập secret theo job, branch và môi trường.
-- Bảo vệ credential khỏi log, artifact, exception và test report.
-- Đặt điều kiện bật live test và phân biệt skipped với passed.
-- Giới hạn request, token, output, concurrency, retry và chi phí trong CI.
-- Dùng dữ liệu tổng hợp, project/test account riêng và provider allowlist.
-- Xử lý rate limit, timeout và lỗi provider mà không làm unit suite chập chờn.
-- Thiết kế pipeline CI có kết quả dễ hiểu và có thể kiểm toán.
+- Separate unit, contract, integration, and live-provider tests.
+- Configure test profiles so unit tests make no network or real-provider calls.
+- Manage API keys via CI secret stores and environment variables.
+- Restrict secret access by job, branch, and environment.
+- Protect credentials from leaking into logs, artifacts, exceptions, and test reports.
+- Gate live tests explicitly and distinguish skipped from passed results.
+- Bound requests, tokens, output size, concurrency, retries, and costs in CI.
+- Use synthetic data, dedicated test projects/accounts, and provider allowlists.
+- Handle rate limits, timeouts, and provider errors without making the unit suite flaky.
+- Design CI pipelines with clear, auditable outcomes.
 
-## 1. Vì sao test Spring AI cần điều kiện riêng?
+## 1. Why Do Spring AI Tests Need Dedicated Conditions?
 
-Một test gọi model thật có thể phụ thuộc vào nhiều yếu tố ngoài code của ứng dụng:
+A test calling a real model can depend on many factors outside application code:
 
-- API key, project, quota và quyền của provider.
-- Model ID, deployment, region và khả năng endpoint.
-- Kết nối internet, DNS, TLS, proxy và rate limit.
-- Thời gian xếp hàng và xử lý của provider.
-- Thay đổi model version hoặc output không tất định.
-- Chi phí theo token, ảnh, request hoặc loại media.
-- Chính sách retention và xử lý dữ liệu của nhà cung cấp.
+- Provider API keys, projects, quotas, and permissions.
+- Model IDs, deployments, regions, and endpoint availability.
+- Internet connectivity, DNS, TLS, proxies, and rate limits.
+- Provider queuing and processing latency.
+- Model version changes or non-deterministic output.
+- Costs per token, image, request, or media type.
+- Provider data retention and processing policies.
 
-Vì vậy, một test thất bại không nhất thiết có nghĩa logic ứng dụng sai. Ngược lại, một unit test chỉ mock `ChatModel` cũng không chứng minh credential, adapter hay endpoint thật đang cấu hình đúng.
+Therefore, a test failure does not necessarily mean application logic is broken. Conversely, a unit test mocking `ChatModel` does not prove real credentials, adapters, or endpoints are configured properly.
 
-### Tách loại test theo mục tiêu
+### Separating Test Types by Goal
 
-| Loại test | Provider thật? | Chạy ở đâu | Mục tiêu |
+| Test Type | Real Provider? | Where It Runs | Goal |
 |---|---|---|---|
-| Unit test | Không | Mọi pull request | Kiểm tra logic, mapping, policy, validation |
-| Contract/adapter test | Không, dùng stub/mock server | Pull request và main | Kiểm tra request/response mapping, headers, error handling |
-| Integration test nội bộ | Không bắt buộc | Pull request hoặc main | Kiểm tra Spring context, wiring, database/vector store test |
-| Live provider integration | Có | Job được bật có kiểm soát | Xác minh credential, endpoint, model và adapter thực tế |
-| Scheduled smoke test | Có | Theo lịch hoặc sau deploy | Phát hiện credential hết hạn, model/deployment hoặc provider thay đổi |
+| Unit test | No | Every pull request | Verify logic, mapping, policies, validation |
+| Contract/adapter test | No, uses stub/mock server | Pull requests and `main` | Verify request/response mapping, headers, error handling |
+| Internal integration test | Not required | Pull requests or `main` | Verify Spring context, wiring, database/vector store tests |
+| Live provider integration | Yes | Controlled opt-in job | Verify real credentials, endpoints, models, and adapters |
+| Scheduled smoke test | Yes | Scheduled or post-deploy | Detect expired credentials, model/deployment, or provider changes |
 
-Không dùng live provider test để thay thế unit test. Test logic phải nhanh, ổn định và không cần internet; live test chỉ xác minh những phần không thể mô phỏng đáng tin cậy.
+Never use live-provider tests to replace unit tests. Logic tests must be fast, deterministic, and offline; live tests verify only what cannot be reliably simulated.
 
-## 2. Thiết kế test profile không phụ thuộc provider
+## 2. Designing a Provider-Independent Test Profile
 
-Spring Boot có thể dùng profile riêng cho kiểm thử, ví dụ `test`, để cấu hình các bean giả hoặc adapter test. Unit test không nên cần API key thật để khởi động application context.
+Spring Boot can use a dedicated test profile—such as `test`—to wire fake beans or test adapters. Unit tests should never need a real API key to start the application context.
 
-Ví dụ `application-test.yml`:
+Example `application-test.yml`:
 
 ```yaml
 app:
@@ -65,11 +65,11 @@ spring:
     banner-mode: off
 ```
 
-Các property `app.ai.*` ở đây do ứng dụng định nghĩa, không phải property mặc định của Spring AI. Test profile nên cung cấp bean test thay cho provider bean nếu test chỉ cần kiểm tra business logic.
+These `app.ai.*` properties are application-defined, not built-in Spring AI properties. The test profile should supply test beans in place of provider beans whenever tests only check business logic.
 
-### Dùng fake `ChatModel` hoặc mock service
+### Using a Fake `ChatModel` or Mocked Service
 
-Ví dụ service phụ thuộc `ChatModel`:
+Example service depending on `ChatModel`:
 
 ```java
 @Service
@@ -86,7 +86,7 @@ public class AnswerService {
 }
 ```
 
-Trong unit test, mock model để kiểm tra service gọi đúng contract:
+In unit tests, mock the model to verify the service calls the contract properly:
 
 ```java
 @ExtendWith(MockitoExtension.class)
@@ -111,54 +111,54 @@ class AnswerServiceTest {
 }
 ```
 
-Đoạn code minh họa phương thức `ChatModel.call(String)`; với test dùng `Prompt`/`ChatResponse`, hãy mock đúng overload hoặc bọc model sau một interface ứng dụng để test ít phụ thuộc API hơn.
+This snippet illustrates the `ChatModel.call(String)` method; for tests using `Prompt`/`ChatResponse`, mock the corresponding overload or wrap the model behind an application interface so tests are less coupled to the API.
 
-### Test adapter bằng stub server
+### Testing Adapters with a Stub Server
 
-Khi cần kiểm tra HTTP request thực tế của provider adapter, dùng mock web server hoặc stub server để xác minh:
+When verifying actual HTTP requests produced by a provider adapter, use a mock web server or stub server to verify:
 
-- URL/path, method và content type.
-- Authentication header có được gắn hay không mà không in giá trị secret.
-- Request body/options được serialize đúng.
-- Response body được ánh xạ thành response Spring AI.
-- HTTP 400, 401, 429, 5xx, timeout và response lỗi được xử lý.
+- URL/path, HTTP method, and content type.
+- Whether authentication headers are attached without printing secret values.
+- Request body/options serialize properly.
+- Response bodies map into Spring AI responses.
+- HTTP 400, 401, 429, 5xx, timeouts, and error responses are handled properly.
 
-Stub server không phát sinh chi phí model và cho phép kiểm thử các lỗi khó tái hiện từ provider thật.
+A stub server incurs zero model cost and enables testing failures that are hard to reproduce against a real provider.
 
-## 3. Phân vùng test theo profile và tag
+## 3. Partitioning Tests by Profile and Tag
 
-Có thể dùng JUnit tags hoặc Maven/Gradle test task để tách suite:
+Use JUnit tags or Maven/Gradle test tasks to split suites:
 
-| Tag/suite | Ví dụ | Điều kiện |
+| Tag/Suite | Examples | Condition |
 |---|---|---|
-| `unit` | Prompt builder, router, quota policy | Luôn chạy; không cần secret/network |
-| `contract` | Serialization và error mapping | Chạy với stub server |
-| `integration` | Spring wiring, persistence, vector store test | Dùng dependency cô lập hoặc container test |
-| `live-ai` | Gọi `ChatModel` thật, embedding hoặc moderation thật | Chỉ chạy khi bật rõ và credential có sẵn |
-| `smoke-ai` | Một request nhỏ xác minh provider sau deploy | Chạy theo lịch hoặc release gate có kiểm soát |
+| `unit` | Prompt builder, router, quota policy | Always runs; no secrets/network needed |
+| `contract` | Serialization and error mapping | Runs with stub server |
+| `integration` | Spring wiring, persistence, vector store tests | Uses isolated dependencies or test containers |
+| `live-ai` | Calls real `ChatModel`, embeddings, or moderation | Runs only when explicitly enabled and credentials are present |
+| `smoke-ai` | One small request verifying provider post-deploy | Runs on schedule or controlled release gates |
 
-Ví dụ JUnit:
+JUnit example:
 
 ```java
 @Tag("live-ai")
 class LiveChatProviderTest {
-    // Test này gọi provider thật; chỉ chạy trong job đã được cấp credential.
+    // This test calls a real provider; only run in jobs provisioned with credentials.
 }
 ```
 
-Ví dụ Maven có thể chọn tag theo cấu hình Surefire/Failsafe của dự án. Cú pháp cụ thể phụ thuộc build plugin và cấu trúc build hiện tại; không giả định mọi project đều dùng cùng task.
+In Maven, tags can be selected via the project's Surefire/Failsafe configuration. Exact syntax depends on your build plugins and structure; do not assume every project uses identical task names.
 
-### Phân biệt skipped và passed
+### Distinguishing Skipped from Passed
 
-Nếu live test bị bỏ qua vì không có secret, báo cáo phải thể hiện `SKIPPED` hoặc `NOT_RUN`, không tính là `PASSED`. Điều này giúp reviewer hiểu pipeline đã kiểm tra logic cục bộ nhưng chưa xác minh provider thật.
+If live tests are skipped because secrets are absent, reports must show `SKIPPED` or `NOT_RUN`, never `PASSED`. This makes clear to reviewers that local logic was tested while the live provider was not verified.
 
-Ngược lại, nếu job được cấu hình rõ là bắt buộc chạy live test mà credential bị thiếu, job nên fail fast với thông báo `missing required CI secret` thay vì tự skip. Như vậy, lỗi cấu hình môi trường không bị che giấu.
+Conversely, if a job is explicitly configured to require live tests and credentials are missing, the job should fail fast with a message like `missing required CI secret` rather than silently skipping. That prevents environment misconfigurations from going unnoticed.
 
-## 4. Quản lý API key bằng secret store của CI
+## 4. Managing API Keys with the CI Secret Store
 
-Không lưu API key trong source code, `application.yml`, file `.env` được commit, test fixture hoặc command line. Dùng secret store của CI hoặc secret manager được CI cấp quyền truy cập.
+Never store API keys in source code, `application.yml`, committed `.env` files, test fixtures, or command-line arguments. Use the CI secret store or a secret manager accessible to CI.
 
-Spring Boot thường đọc cấu hình từ environment variables. Ví dụ property minh họa cho một provider:
+Spring Boot commonly reads configuration from environment variables. Illustrative provider property:
 
 ```yaml
 spring:
@@ -167,9 +167,9 @@ spring:
       api-key: ${SPRING_AI_OPENAI_API_KEY:}
 ```
 
-Tên property/provider starter cần khớp phiên bản Spring AI và adapter đang dùng. Giá trị rỗng mặc định chỉ phù hợp khi application context có thể khởi động mà không cần live provider; không được coi đó là credential hợp lệ.
+Property and starter names must match the Spring AI version and adapter in use. An empty default value is appropriate only when the application context can start without a live provider; never treat it as a valid credential.
 
-Trong CI, chỉ map secret vào environment của job/step thực sự cần gọi provider:
+In CI, map secrets only into the environment of jobs/steps that genuinely need to call the provider:
 
 ```yaml
 env:
@@ -177,76 +177,76 @@ env:
   AI_LIVE_TESTS_ENABLED: "true"
 ```
 
-Đây là cú pháp minh họa kiểu GitHub Actions. Với CI khác, dùng secret variables/secret manager tương ứng. Không ghi giá trị secret vào file cấu hình được upload làm artifact.
+This illustrates GitHub Actions syntax. In other CI systems, use the corresponding secret variables or secret manager integration. Never write secret values into config files uploaded as build artifacts.
 
-### Nguyên tắc cấp quyền tối thiểu
+### Least-Privilege Principles
 
-- Dùng project hoặc credential riêng cho CI thay vì key cá nhân của developer.
-- Chỉ cấp quyền tới model/deployment cần test.
-- Đặt quota thấp và budget riêng cho test environment.
-- Dùng credential riêng cho dev, staging và production.
-- Rotate key theo lịch và thu hồi key khi runner/job bị nghi lộ.
-- Ưu tiên credential ngắn hạn hoặc OIDC federation nếu provider/cloud hỗ trợ.
-- Không cấp secret production cho unit test hoặc pull request không đáng tin cậy.
+- Use a dedicated CI project or credential instead of a developer's personal key.
+- Grant permissions only to the models/deployments needed for testing.
+- Set low quotas and a separate budget for the test environment.
+- Use separate credentials for dev, staging, and production.
+- Rotate keys on a schedule and revoke them immediately if a runner/job is suspected compromised.
+- Prefer short-lived credentials or OIDC federation when supported by the provider/cloud.
+- Never grant production secrets to unit tests or untrusted pull requests.
 
-Secret nên được inject ở runtime. Nếu CI hỗ trợ OIDC, có thể cấp token ngắn hạn từ cloud secret manager thay vì lưu một credential dài hạn trong CI. Khả năng này phụ thuộc nền tảng CI và provider.
+Secrets should be injected at runtime. If CI supports OIDC, fetch short-lived tokens from a cloud secret manager instead of storing long-lived credentials in CI. Availability depends on your CI platform and provider.
 
-## 5. Bảo vệ secret trong log, artifact và test report
+## 5. Protecting Secrets in Logs, Artifacts, and Test Reports
 
-CI log thường được nhiều người có quyền đọc hơn secret store. Một API key bị in ra log có thể tồn tại trong artifact, log retention hoặc bản sao thông báo lỗi lâu sau khi job kết thúc.
+CI logs are usually readable by far more people than the secret store. An API key printed to logs can persist in artifacts, log retention, or failure notification copies long after the job finishes.
 
-Không làm các việc sau:
+Never do any of the following:
 
-- `echo`, `Write-Host` hoặc `print` giá trị secret.
-- Chạy `env`, `printenv` hoặc dump toàn bộ process environment khi job có secret.
-- Bật shell tracing như `set -x` quanh lệnh có credential.
-- Đưa key vào command line argument có thể xuất hiện trong process list.
-- Ghi HTTP Authorization header hoặc request object đầy đủ.
-- Upload file config đã resolve placeholder thành artifact.
-- Đưa secret vào assertion message, exception hoặc test report.
+- `echo`, `Write-Host`, or `print` secret values.
+- Run `env`, `printenv`, or dump the full process environment while a job holds secrets.
+- Enable shell tracing like `set -x` around commands carrying credentials.
+- Pass keys in command-line arguments that can appear in process listings.
+- Log HTTP `Authorization` headers or full raw request objects.
+- Upload config files with resolved placeholders as artifacts.
+- Include secrets in assertion messages, exceptions, or test reports.
 
-### Redaction và log an toàn
+### Redaction and Safe Logging
 
-Log nên ghi metadata đủ để điều tra:
+Logs should record sufficient metadata for investigation:
 
 - Provider/model profile.
-- Test name và correlation ID không nhạy cảm.
+- Test name and non-sensitive correlation ID.
 - HTTP status/error category.
-- Thời gian, số attempt và usage nếu có.
-- Kết quả `PASSED`, `FAILED`, `SKIPPED`.
+- Duration, attempt count, and usage if available.
+- Outcome: `PASSED`, `FAILED`, `SKIPPED`.
 
-Không ghi raw prompt/response nếu có thể chứa dữ liệu cá nhân hoặc nội dung bí mật. Nếu cần debug payload, dùng fixture tổng hợp, redaction theo schema và quyền truy cập hạn chế.
+Do not log raw prompts/responses if they could contain personal data or confidential content. When payload debugging is needed, use synthetic fixtures, schema-based redaction, and restricted access.
 
-Masking của CI là lớp phòng vệ bổ sung; nó không thay thế việc tránh in secret. Masker có thể không nhận diện biến đổi, encoding hoặc một phần credential.
+CI secret masking is only a secondary defense; it does not replace avoiding printing secrets in the first place. Maskers can fail to recognize transformed, encoded, or partial credentials.
 
-## 6. Bảo vệ pull request và fork
+## 6. Securing Pull Requests and Forks
 
-Pull request từ fork hoặc nguồn không đáng tin có thể sửa test/build script để đọc environment hoặc gửi secret ra ngoài. Không cấp provider key cho job chạy code không được tin cậy.
+Pull requests from forks or untrusted sources can modify test/build scripts to read environment variables or exfiltrate secrets. Never expose provider keys to jobs running untrusted code.
 
-Một chính sách an toàn thường là:
+A typical safe policy includes:
 
-- Unit/contract tests chạy trên mọi pull request mà không có provider secret.
-- Live-provider tests chạy trên branch/release được bảo vệ hoặc environment cần approval.
-- Pull request từ fork không nhận secret.
-- Job có secret chỉ checkout/chạy code đã qua điều kiện tin cậy của repository.
-- Quyền token CI và quyền đọc secret được giới hạn theo job.
-- Workflow không chạy script từ artifact hoặc dependency không tin cậy với secret còn trong environment.
+- Unit/contract tests run on every pull request with zero provider secrets.
+- Live-provider tests run on protected branches/releases or environments requiring approval.
+- Pull requests from forks receive no secrets.
+- Jobs with secrets only check out and run code that meets repository trust rules.
+- CI token permissions and secret-read scopes are scoped per job.
+- Workflows never execute scripts from untrusted artifacts or dependencies while secrets remain in the environment.
 
-Trong GitHub Actions, không dùng `pull_request_target` một cách tùy tiện để chạy code từ fork trong context có quyền secret. Nếu cần workflow đặc biệt, phải kiểm soát chặt checkout ref và không thực thi nội dung PR không tin cậy với credential.
+In GitHub Actions, never recklessly use `pull_request_target` to run fork code in a context with secret access. If a special workflow is required, strictly control the checkout ref and never execute untrusted PR content with credentials.
 
-## 7. Điều kiện bật live-provider tests
+## 7. Conditions for Enabling Live-Provider Tests
 
-Live test nên được bật bằng một cờ tường minh, ví dụ `AI_LIVE_TESTS_ENABLED=true`. Cần kiểm tra đồng thời:
+Live tests should be gated behind an explicit flag, such as `AI_LIVE_TESTS_ENABLED=true`. Check all of the following together:
 
-1. Job thuộc branch/environment được phép.
-2. Live test đã được bật rõ ràng.
-3. Credential bắt buộc có mặt.
-4. Provider/model profile nằm trong allowlist test.
-5. Budget request/token/cost còn đủ.
-6. Test dataset là dữ liệu tổng hợp hoặc đã được phê duyệt.
-7. Network/region đáp ứng điều kiện của provider.
+1. The job is running on an authorized branch/environment.
+2. Live tests are explicitly enabled.
+3. Required credentials are present.
+4. The provider/model profile is on the test allowlist.
+5. Request/token/cost budgets are sufficient.
+6. The test dataset consists of synthetic or approved data.
+7. Network/region satisfies provider requirements.
 
-Ví dụ guard ở test:
+Example test guard:
 
 ```java
 static void requireLiveTestConfiguration(
@@ -267,88 +267,88 @@ static void requireLiveTestConfiguration(
 }
 ```
 
-`TestAbortedException` có thể được dùng để đánh dấu test aborted/skipped trong JUnit 5. Cần phân biệt trường hợp feature không bật (skip hợp lệ) với trường hợp feature đã bật nhưng thiếu secret (fail cấu hình). Trong thực tế, nên dùng configuration object và không đưa API key vào exception hoặc log.
+`TestAbortedException` can mark a test aborted/skipped in JUnit 5. Distinguish between the feature being disabled (valid skip) and the feature being enabled with a missing secret (configuration failure). In practice, use a configuration object and never include the API key in exceptions or logs.
 
-### Không tự động chạy live test chỉ vì secret tồn tại
+### Do Not Automatically Run Live Tests Just Because a Secret Exists
 
-Việc CI có secret không có nghĩa mọi job đều được phép sử dụng nó. Cờ bật, branch protection, environment approval và allowlist provider phải cùng quyết định. Điều này giảm nguy cơ một workflow không chủ đích phát sinh request có tính phí.
+Having a secret in CI does not mean every job is permitted to use it. Enablement flags, branch protection, environment approvals, and provider allowlists should all gate execution together. This reduces the risk of an unintended workflow generating billed requests.
 
-## 8. Giới hạn chi phí của live tests
+## 8. Limiting the Cost of Live Tests
 
-Live test nên có ngân sách cố định và nhỏ. Trước khi viết test, xác định số request tối đa, token tối đa, model profile và tần suất chạy.
+Live tests should have a small, fixed budget. Before writing tests, define maximum requests, maximum tokens, model profiles, and run frequency.
 
-Một bảng budget ví dụ:
+Example budget table:
 
-| Hạng mục | Giới hạn CI minh họa |
+| Item | Illustrative CI Limit |
 |---|---:|
-| Chat calls trong một job | Tối đa 3 |
-| Output tokens mỗi call | Tối đa 128 |
-| Input fixture | Một đoạn văn bản ngắn, tổng hợp |
-| Embedding batch | Tối đa 5 đoạn |
-| Image generation | Tắt trong PR; nếu cần thì một smoke test riêng |
-| Retry | Tắt hoặc tối đa một lần với lỗi tạm thời đã chọn |
-| Concurrency | 1 cho live provider suite nhỏ |
-| Tổng cost cap | Giới hạn bằng budget của CI project |
+| Chat calls per job | Max 3 |
+| Output tokens per call | Max 128 |
+| Input fixture | One short, synthetic paragraph |
+| Embedding batch | Max 5 snippets |
+| Image generation | Disabled on PRs; dedicated smoke test if needed |
+| Retries | Disabled or max 1 for selected transient errors |
+| Concurrency | 1 for small live-provider suites |
+| Total cost cap | Bounded by CI project budget |
 
-Đây là giá trị minh họa, cần tính theo bảng giá và quota hiện hành. Một job có thể gọi ít request nhưng vẫn tốn nhiều tiền nếu prompt hoặc output quá dài.
+These are illustrative values; calculate real limits from current pricing and quotas. A job making few requests can still become expensive if prompts or outputs are huge.
 
-### Giảm chi phí
+### Reducing Costs
 
-- Dùng model nhỏ/chi phí thấp nhưng đủ capability cho smoke test.
-- Đặt output token limit thấp.
-- Dùng input fixture cố định, ngắn và tổng hợp.
-- Không chạy lại live test trong mọi retry của pipeline.
-- Không gọi image generation hoặc tool có side effect nếu test không cần.
-- Tắt concurrency cao để tránh burst và rate limit.
-- Chạy live test theo lịch, release hoặc manual dispatch thay vì mỗi commit.
-- Cache dependency/build artifact, không cache response provider theo cách làm test bỏ qua xác minh endpoint.
+- Use small, low-cost models with sufficient capability for smoke tests.
+- Set low output token limits.
+- Use fixed, short, synthetic input fixtures.
+- Do not re-run live tests across every pipeline retry.
+- Do not invoke image generation or side-effecting tools if the test does not need them.
+- Disable high concurrency to avoid bursts and rate limits.
+- Run live tests on schedules, releases, or manual dispatch rather than on every commit.
+- Cache dependencies/build artifacts, never provider responses in a way that skips endpoint verification.
 
-### Hard cap và đối soát
+### Hard Caps and Reconciliation
 
-Giới hạn trong test code không thay thế quota phía provider. Dùng project/test account có hard quota hoặc billing budget riêng nếu provider hỗ trợ. Theo dõi usage sau job và đặt cảnh báo ở mức tài khoản. Nếu provider không cung cấp hard spend cap, dùng hạn mức request/token trong CI và kiểm tra hóa đơn/usage định kỳ.
+Limits in test code do not replace provider-side quotas. Use a dedicated test project/account with a hard quota or billing budget if supported by the provider. Monitor post-job usage and set account-level alerts. If the provider offers no hard spend cap, enforce request/token limits in CI and audit invoices/usage periodically.
 
-## 9. Rate limit, retry và parallel test execution
+## 9. Rate Limits, Retries, and Parallel Test Execution
 
-Nhiều test chạy song song có thể cùng dùng một API key và vượt RPM/TPM dù mỗi test riêng lẻ rất nhỏ.
+Multiple tests running in parallel can share a single API key and exceed RPM/TPM limits even if each individual test is tiny.
 
-Để tránh:
+To prevent this:
 
-- Giới hạn concurrency của live test suite.
-- Không bật parallel execution cho provider tests nếu quota thấp.
-- Dùng một job/queue điều phối các test cần cùng provider quota.
-- Tách credential/project nếu cần cô lập quota.
-- Tôn trọng `Retry-After` khi provider trả 429.
-- Đặt deadline tổng và số retry thấp.
-- Không retry lỗi authentication, invalid model hoặc input sai.
+- Limit concurrency for the live test suite.
+- Disable parallel execution for provider tests when quotas are tight.
+- Coordinate tests sharing a provider quota through a single job/queue.
+- Isolate credentials/projects when quota isolation is needed.
+- Respect `Retry-After` when the provider returns 429.
+- Enforce an overall deadline and low retry count.
+- Never retry authentication failures, invalid models, or malformed inputs.
 
-Retry làm tăng chi phí và số request. Unit/contract test có thể mô phỏng 429/5xx để xác minh logic mà không cần provider thật. Live test nên xác minh một đường đi thành công tối thiểu, không dùng để stress test provider.
+Retries increase both cost and request volume. Unit/contract tests can simulate 429/5xx to verify logic without a real provider. Live tests should verify a minimal happy path, never stress-test the provider.
 
-## 10. Dùng dữ liệu test an toàn
+## 10. Using Safe Test Data
 
-Không đưa dữ liệu production, tài liệu khách hàng hoặc prompt chứa secret vào CI chỉ để kiểm tra model. Dùng fixture tổng hợp có cấu trúc tương tự workload.
+Never feed production data, customer documents, or prompts containing secrets into CI just to test a model. Use synthetic fixtures structured similarly to real workloads.
 
-Với RAG:
+For RAG:
 
-- Tạo tài liệu test giả lập và vector store cô lập.
-- Không index kho tài liệu production trong CI.
-- Kiểm tra tenant filter bằng dữ liệu synthetic nhiều tenant.
-- Dọn dữ liệu sau test.
+- Create synthetic test documents and isolated vector stores.
+- Never index production document repositories in CI.
+- Test tenant filters with multi-tenant synthetic data.
+- Clean up data after tests finish.
 
-Với moderation:
+For moderation:
 
-- Dùng bộ input tổng hợp được phê duyệt.
-- Không lưu raw content nhạy cảm vào report.
-- Kiểm tra cấu trúc response và policy mapping bằng stub cho phần lớn trường hợp.
+- Use an approved synthetic input set.
+- Do not store sensitive raw content in reports.
+- Test response structure and policy mapping via stubs for most cases.
 
-Với image/audio:
+For image/audio:
 
-- Dùng media nhỏ, đã được phép và có định dạng xác định.
-- Giới hạn byte size, thời lượng và số lượng.
-- Tránh upload ảnh cá nhân hoặc dữ liệu khách hàng lên provider test.
+- Use small, licensed/permitted media in well-defined formats.
+- Cap byte size, duration, and item count.
+- Avoid uploading personal photos or customer data to test providers.
 
-## 11. Ví dụ pipeline CI nhiều tầng
+## 11. Example Multi-Stage CI Pipeline
 
-Một pipeline có thể chia thành các job độc lập:
+A pipeline can be split into independent jobs:
 
 ```mermaid
 flowchart TD
@@ -364,11 +364,11 @@ flowchart TD
     J --> K[Record usage and redact reports]
 ```
 
-Các job không cần secret nên chạy trước và không được inherit credential. Live job có thể chạy riêng sau approval hoặc theo lịch, với quyền secret tối thiểu.
+Jobs that do not need secrets should run first and must never inherit credentials. Live jobs can run separately after approval or on a schedule with minimal secret scope.
 
-### Ví dụ workflow kiểu GitHub Actions
+### Example GitHub Actions Workflow
 
-Đây là cấu trúc minh họa; tên task, test tag và đường dẫn wrapper cần khớp build của dự án:
+This structure is illustrative; task names, test tags, and wrapper paths must match your project's build:
 
 ```yaml
 name: spring-ai-tests
@@ -414,41 +414,41 @@ jobs:
         run: ./mvnw -B -DskipTests=false -Dgroups=live-ai test
 ```
 
-Ví dụ trên dùng GitHub Actions syntax và Maven làm minh họa. Cấu hình thực tế cần xác minh cách Surefire/Failsafe chọn tag, tên property của provider và điều kiện branch/environment của repository. Với test bắt buộc trên branch khác, điều chỉnh gate theo branch protection và approval policy.
+The example above uses GitHub Actions syntax and Maven for illustration. Actual configuration must verify how Surefire/Failsafe selects tags, provider property names, and repository branch/environment rules. For required tests on other branches, adjust gates according to branch protection and approval policies.
 
-Không cấp secret cho job `pull_request` từ fork. Điều kiện `if` ở ví dụ chỉ là một lớp gate; repository vẫn cần kiểm tra quyền workflow, environment protection, token permissions và code được checkout. Không dùng `pull_request_target` để chạy code không tin cậy trong môi trường có secret.
+Never grant secrets to `pull_request` jobs from forks. The `if` condition in the example is only one gating layer; repositories must still audit workflow permissions, environment protections, token scopes, and checked-out code. Never use `pull_request_target` to run untrusted code in an environment with secrets.
 
-## 12. Kiểm tra cấu hình live test fail-fast
+## 12. Fail-Fast Live Test Configuration Checks
 
-Trước khi suite bắt đầu, có thể chạy một preflight nhỏ:
+Before the suite starts, run a small preflight check:
 
-- Cờ live test có được bật rõ ràng không?
-- API key có hiện diện không? Chỉ kiểm tra boolean/blank, không in giá trị.
-- Model profile có nằm trong allowlist CI không?
-- Budget request/token có hợp lệ và đủ không?
-- Provider endpoint có đúng môi trường test không?
-- Không có production project/credential bị chọn nhầm.
+- Is the live-test flag explicitly enabled?
+- Is the API key present? Check boolean/blank only—never print the value.
+- Is the model profile on the CI allowlist?
+- Are request/token budgets valid and sufficient?
+- Does the provider endpoint point to the right test environment?
+- Was a production project/credential accidentally selected?
 
-Nếu live test không được yêu cầu, suite nên được đánh dấu skip. Nếu live test được yêu cầu nhưng thiếu key, model profile hoặc budget, job cần fail fast trước khi gửi request. Không gửi request thử để “xem key có chạy không” trước khi xác nhận budget và endpoint.
+If live tests are not requested, the suite should be marked skipped. If live tests are requested while missing a key, model profile, or budget, the job must fail fast before sending any request. Never send a test request just to "see if the key works" before validating budgets and endpoints.
 
-### Phân biệt thiếu secret với secret sai
+### Distinguishing Missing Secrets from Invalid Secrets
 
-- **Missing**: biến môi trường không có hoặc rỗng; lỗi cấu hình CI.
-- **Invalid**: provider từ chối credential; lỗi credential/permission.
-- **Expired/revoked**: credential đã hết hạn hoặc bị thu hồi.
-- **Insufficient quota**: credential hợp lệ nhưng project hết quota.
+- **Missing:** environment variable absent or blank; CI configuration error.
+- **Invalid:** provider rejects credential; credential/permission error.
+- **Expired/revoked:** credential expired or was revoked.
+- **Insufficient quota:** credential is valid, but the project ran out of quota.
 
-Không ghi credential hoặc toàn bộ response header vào log khi phân biệt các trường hợp này. Chỉ ghi error category, status code an toàn và request/correlation ID đã được provider cho phép chia sẻ.
+Never log credentials or full response headers when diagnosing these cases. Log only the error category, safe status code, and provider-approved request/correlation IDs.
 
-## 13. Quản lý test profile và cấu hình Spring Boot
+## 13. Managing Test Profiles and Spring Boot Configuration
 
-Có thể tách cấu hình theo profile:
+Separate configuration by profile:
 
-- `test`: fake model, stub, không cần secret.
-- `ci-live`: provider test thật, secret được inject từ CI.
-- `local-live`: credential developer qua secret manager/local environment, chỉ bật thủ công.
+- `test`: fake model, stubs, no secrets required.
+- `ci-live`: real test provider, secrets injected from CI.
+- `local-live`: developer credentials via secret manager/local environment, manually enabled only.
 
-Ví dụ cấu hình ứng dụng:
+Example application configuration:
 
 ```yaml
 # application-ci-live.yml
@@ -466,117 +466,117 @@ spring:
       api-key: ${SPRING_AI_OPENAI_API_KEY:}
 ```
 
-`app.ai.*` là property do ứng dụng tự định nghĩa. Phần provider property cần đối chiếu với starter và phiên bản Spring AI thực tế. Không đưa secret đã resolve vào `application-ci-live.yml`; file này chỉ chứa placeholder.
+`app.ai.*` are application-defined properties. Provider properties must be cross-checked against your actual starter and Spring AI version. Never put resolved secrets into `application-ci-live.yml`; keep placeholders only.
 
-### Tránh profile chồng chéo ngoài ý muốn
+### Avoiding Unintended Profile Overlaps
 
-Spring profile có thể được kích hoạt từ nhiều nguồn cấu hình. CI cần đặt profile rõ ràng và kiểm tra active profiles trong preflight. Tránh để `test` và `ci-live` cùng kích hoạt các bean provider thật và bean fake theo cách không xác định.
+Spring profiles can be activated from multiple configuration sources. CI should set profiles explicitly and verify active profiles during preflight. Avoid letting `test` and `ci-live` simultaneously activate real provider beans and fake beans unpredictably.
 
-Có thể dùng `@Profile`, `@ConditionalOnProperty` hoặc cấu hình test bean để chọn implementation. Nếu thiếu điều kiện, application context nên fail rõ ràng thay vì âm thầm dùng provider mặc định.
+Use `@Profile`, `@ConditionalOnProperty`, or test bean configurations to select implementations. If required conditions are missing, the application context should fail clearly instead of silently falling back to a default provider.
 
-## 14. Test output không tất định
+## 14. Testing Non-Deterministic Outputs
 
-Live model có thể trả nội dung khác nhau giữa các lần chạy, ngay cả khi input giống nhau. Test không nên so sánh toàn bộ câu trả lời với một chuỗi dài cố định trừ khi đang kiểm tra một contract deterministic của adapter.
+A live model can return different content across runs even for identical inputs. Tests should not compare entire answers against a long fixed string unless testing a deterministic adapter contract.
 
-Ưu tiên kiểm tra:
+Prefer checking:
 
-- Response không rỗng và có cấu trúc hợp lệ.
-- JSON/structured output parse được và thỏa invariant.
-- Kết quả có các trường bắt buộc.
-- Moderation output có schema và category hợp lệ.
-- Streaming phát ít nhất một chunk và kết thúc đúng trạng thái.
-- Embedding có số chiều phù hợp với model profile.
-- Image output có media type/kích thước hợp lệ.
+- Response is non-empty and structurally valid.
+- JSON/structured output parses cleanly and satisfies invariants.
+- Results contain required fields.
+- Moderation output has valid schema and categories.
+- Streaming emits at least one chunk and terminates in the expected state.
+- Embeddings have dimensionality matching the model profile.
+- Image output has valid media type/dimensions.
 
-Với semantic quality, dùng rubric, tập đánh giá và tolerance; không dùng một câu chữ duy nhất làm oracle. Ghi model/profile/version và options để có thể giải thích khi output thay đổi.
+For semantic quality, use rubrics, evaluation sets, and tolerances; never treat a single wording as an oracle. Record model/profile/version and options so changes can be explained.
 
-## 15. Quản lý test parallelism và CI cache
+## 15. Managing Test Parallelism and CI Caches
 
-Unit test có thể chạy song song nếu không chia sẻ mutable state. Live test nên có concurrency thấp hoặc chạy tuần tự để kiểm soát provider quota và cost.
+Unit tests can run in parallel if they share no mutable state. Live tests should use low concurrency or run sequentially to control provider quotas and costs.
 
-Không cache:
+Never cache:
 
-- API key hoặc file cấu hình đã resolve secret.
-- Response chứa dữ liệu nhạy cảm.
-- Artifact có prompt/response production.
-- Trạng thái quota hoặc token budget giữa các job theo cách làm sai accounting.
+- API keys or config files with resolved secrets.
+- Responses containing sensitive data.
+- Artifacts containing production prompts/responses.
+- Quota or token-budget state across jobs in ways that skew accounting.
 
-Có thể cache Maven/Gradle dependencies và build outputs theo cơ chế CI an toàn. Cache dependency không được làm bỏ qua test cần chạy; cache test result chỉ nên dùng khi hệ thống build có invalidation chính xác và job live vẫn được thực thi theo gate riêng.
+You may cache Maven/Gradle dependencies and build outputs using safe CI caching mechanisms. Dependency caching must never cause required tests to be skipped; test-result caching should be used only when the build system enforces accurate invalidation and live jobs remain gated separately.
 
-## 16. Báo cáo test và audit
+## 16. Test Reporting and Auditing
 
-Một báo cáo CI tốt nên phân biệt:
+A good CI report should distinguish:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 |---|---|
-| `PASSED` | Test đã chạy và assertions thành công |
-| `FAILED` | Test đã chạy nhưng có lỗi/assertion fail |
-| `SKIPPED` | Test không chạy vì điều kiện không bật hoặc không áp dụng |
-| `NOT_RUN` | Suite chưa được gọi trong pipeline |
-| `BLOCKED` | Suite được yêu cầu nhưng thiếu prerequisite như secret/budget/approval |
+| `PASSED` | Test ran and assertions succeeded |
+| `FAILED` | Test ran and encountered an error/assertion failure |
+| `SKIPPED` | Test did not run because opt-in condition was off or inapplicable |
+| `NOT_RUN` | Suite was not invoked in the pipeline |
+| `BLOCKED` | Suite was required but lacked prerequisites such as secrets/budget/approval |
 
-Với live test, lưu metadata đủ để audit:
+For live tests, store sufficient metadata for auditing:
 
-- Commit SHA và CI run ID.
-- Provider/model profile và test suite version.
-- Thời gian chạy và outcome.
-- Số request/attempt và usage nếu provider trả.
-- Budget cap đã áp dụng.
-- Lý do skip/block/fail.
+- Commit SHA and CI run ID.
+- Provider/model profile and test suite version.
+- Execution time and outcome.
+- Request/attempt count and usage if returned by the provider.
+- Applied budget cap.
+- Reason for skip/block/fail.
 
-Không lưu secret, raw Authorization header hoặc dữ liệu nhạy cảm vào report. Nếu lưu prompt/response mẫu, dùng fixture tổng hợp và retention ngắn.
+Never store secrets, raw `Authorization` headers, or sensitive data in reports. If storing sample prompts/responses, use synthetic fixtures with short retention.
 
-## 17. Kiểm thử chi phí và giới hạn trong CI
+## 17. Testing Cost and Limit Guardrails in CI
 
-Tạo test cho chính các guardrails:
+Write tests for the guardrails themselves:
 
-- Cờ live test tắt thì không có provider request.
-- Thiếu secret khi live test bật thì fail trước khi gọi provider.
-- Model ngoài allowlist bị từ chối.
-- Request count/token/output vượt cap bị từ chối.
-- Retry không làm vượt max attempts.
-- Parallel live tests không vượt concurrency limit.
-- Cost estimate vượt budget bị chặn.
-- Actual usage được ghi nhận hoặc đánh dấu unavailable.
-- Job fail vẫn tạo summary không chứa secret.
+- When the live-test flag is off, zero provider requests are made.
+- When live tests are enabled without secrets, execution fails before calling the provider.
+- Models outside the allowlist are rejected.
+- Request counts/tokens/outputs exceeding caps are rejected.
+- Retries do not exceed max attempts.
+- Parallel live tests do not exceed concurrency limits.
+- Cost estimates exceeding budget are blocked.
+- Actual usage is recorded or marked unavailable.
+- Failed jobs still produce a summary free of secrets.
 
-Dùng fake provider để xác nhận request count và budget logic. Chỉ một số smoke test tối thiểu cần gọi provider thật.
+Use a fake provider to verify request counts and budget logic. Only minimal smoke tests need to call a real provider.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-| Lỗi | Hậu quả | Cách điều chỉnh |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Commit API key vào config/test fixture | Secret bị lộ và khó thu hồi triệt để | Secret store và environment injection |
-| Cấp secret cho mọi PR | Code không tin cậy có thể exfiltrate key | Tách unit job khỏi live job; bảo vệ fork PR |
-| In environment để debug | Credential xuất hiện trong log | Chỉ log tên biến/trạng thái presence |
-| Unit test gọi provider thật | Test chậm, tốn phí và chập chờn | Fake model hoặc stub server |
-| Live test tự skip khi thiếu key nhưng báo xanh | CI không thực sự xác minh provider | Phân biệt skip hợp lệ với missing-secret failure |
-| Chạy live tests song song không giới hạn | Vượt RPM/TPM và quota | Giới hạn concurrency và request count |
-| Không đặt output token cap | Một test có thể sinh output dài và tốn phí | Giới hạn output và total budget |
-| Dùng dữ liệu production trong CI | Rủi ro lộ dữ liệu tới provider/log | Synthetic fixtures và test tenant riêng |
-| Retry nhiều tầng | Số request/chi phí nhân bội | Một retry owner, attempt cap và deadline |
-| So sánh nguyên văn output model | Test flaky do non-determinism | Assert schema, invariant và rubric |
-| Dùng secret production cho CI | Rủi ro lớn khi runner/job bị xâm nhập | Credential/project riêng, quyền tối thiểu |
+| Committing API keys into configs/fixtures | Secret exposed and hard to revoke thoroughly | Use secret store and environment injection |
+| Granting secrets to all PRs | Untrusted code can exfiltrate keys | Separate unit jobs from live jobs; protect fork PRs |
+| Printing environment for debugging | Credentials appear in logs | Log only variable names/presence status |
+| Unit tests calling real providers | Slow, costly, and flaky tests | Use fake models or stub servers |
+| Live tests auto-skipping on missing keys while reporting green | CI fails to actually verify the provider | Distinguish valid skips from missing-secret failures |
+| Running live tests in unbounded parallel | Exceeds RPM/TPM and quotas | Cap concurrency and request counts |
+| Omitting output token caps | A single test can generate long, costly output | Cap output tokens and total budget |
+| Using production data in CI | Risk of leaking data to providers/logs | Use synthetic fixtures and dedicated test tenants |
+| Stacked multi-layer retries | Request counts and costs multiply | Enforce a single retry owner, attempt cap, and deadline |
+| Matching model outputs verbatim | Tests become flaky due to non-determinism | Assert schemas, invariants, and rubrics |
+| Using production secrets in CI | High blast radius if runner/job is compromised | Dedicated credential/project with least privilege |
 
-## 19. Quy trình triển khai CI an toàn cho Spring AI
+## 19. Safe CI Rollout Workflow for Spring AI
 
-Khi đưa test Spring AI vào CI, có thể làm theo thứ tự:
+When adopting Spring AI tests in CI, proceed in this order:
 
-1. Phân loại test thành unit, contract, integration, live provider và scheduled smoke.
-2. Tạo test profile dùng fake/stub, bảo đảm unit suite không cần mạng hoặc secret.
-3. Tạo test project/provider credential riêng với quota và quyền tối thiểu.
-4. Đưa secret vào secret store của CI và chỉ inject vào live job được bảo vệ.
-5. Chặn secret khỏi fork PR và code không tin cậy.
-6. Bật live suite bằng cờ tường minh, branch/environment gate và provider allowlist.
-7. Fail fast khi live test được yêu cầu nhưng thiếu secret, model profile hoặc budget.
-8. Đặt request/token/output/concurrency/retry/cost caps.
-9. Dùng synthetic fixtures, log redaction và report không chứa raw secret.
-10. Chạy unit/contract thường xuyên; chạy live smoke theo lịch, release hoặc manual gate.
-11. Ghi rõ passed/failed/skipped/blocked, usage và model profile.
-12. Rotate/revoke credential và rà soát quyền/usage định kỳ.
+1. Classify tests into unit, contract, integration, live provider, and scheduled smoke suites.
+2. Create a test profile using fakes/stubs so the unit suite needs no network or secrets.
+3. Provision a dedicated test project/provider credential with minimal quota and permissions.
+4. Store secrets in the CI secret store and inject them only into protected live jobs.
+5. Block secrets from fork PRs and untrusted code.
+6. Gate live suites behind an explicit flag, branch/environment gate, and provider allowlist.
+7. Fail fast when live tests are required but missing secrets, model profiles, or budget.
+8. Set request, token, output, concurrency, retry, and cost caps.
+9. Use synthetic fixtures, log redaction, and secret-free reports.
+10. Run unit/contract tests frequently; run live smoke tests on schedules, releases, or manual gates.
+11. Clearly report passed/failed/skipped/blocked counts, usage, and model profile.
+12. Rotate/revoke credentials and audit permissions/usage periodically.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Spring AI trong CI cần tách phần logic có thể kiểm tra bằng fake/stub khỏi phần thật sự cần provider. Unit và contract tests nên chạy thường xuyên mà không có secret hoặc network; live tests chỉ chạy trong job được bật rõ ràng, có credential riêng, provider allowlist và ngân sách nhỏ.
+Testing Spring AI in CI requires separating logic verifiable via fakes/stubs from behavior that genuinely needs a provider. Unit and contract tests should run frequently with no secrets or network access; live tests should run only in explicitly enabled jobs with dedicated credentials, provider allowlists, and tight budgets.
 
-Secret phải đến từ secret store, chỉ được cấp cho job đáng tin cậy và không xuất hiện trong log/artifact. Mỗi live suite cần giới hạn request, token, output, concurrency, retry và cost; dùng dữ liệu tổng hợp; phân biệt rõ passed, skipped và blocked. Với các điều kiện này, CI có thể xác minh integration thật khi cần mà vẫn giữ pipeline ổn định, bảo vệ credential và kiểm soát chi phí.
+Secrets must come from a secret store, be granted only to trusted jobs, and never appear in logs or artifacts. Every live suite needs request, token, output, concurrency, retry, and cost limits; synthetic data; and clear separation between passed, skipped, and blocked states. Under these conditions, CI can verify real integrations when needed while keeping pipelines reliable, protecting credentials, and controlling costs.

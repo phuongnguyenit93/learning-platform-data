@@ -1,28 +1,28 @@
-# Serialize PagedModel
+# Serializing PagedModel
 
-`PagedModel<T>` là kiểu representation của Spring HATEOAS dành cho collection có metadata phân trang và các liên kết hypermedia. Khi serialize thành HAL JSON, một response phân trang thường có ba phần chính: các phần tử được nhúng trong `_embedded`, các link điều hướng trong `_links` và thông tin trang trong `page`.
+`PagedModel<T>` is Spring HATEOAS's representation type for a collection with pagination metadata and hypermedia links. When serialized to HAL JSON, a paginated response typically has three main parts: embedded elements in `_embedded`, navigation links in `_links`, and page info in `page`.
 
-Điểm cần phân biệt là `Page<T>` của Spring Data mô tả kết quả truy vấn ở phía server, còn `PagedModel<T>` mô tả representation HTTP mà client nhận được. `PagedResourcesAssembler` giúp chuyển từ `Page<T>` sang `PagedModel` và tạo các link phân trang; Spring HATEOAS cùng message converter chịu trách nhiệm serialize model theo media type đã chọn.
+The key distinction is that Spring Data's `Page<T>` describes the server-side query result, whereas `PagedModel<T>` describes the HTTP representation received by the client. `PagedResourcesAssembler` handles converting from `Page<T>` to `PagedModel` and generating pagination links; Spring HATEOAS along with message converters are responsible for serializing the model according to the negotiated media type.
 
-## Từ Page đến PagedModel
+## From Page to PagedModel
 
-`Page<T>` thường được repository trả về khi truy vấn có `Pageable`. Nó chứa nội dung của trang hiện tại và metadata như số phần tử, tổng số phần tử, tổng số trang và số trang hiện tại. Đây là đối tượng phục vụ xử lý dữ liệu ở server.
+`Page<T>` is typically returned by a repository when querying with `Pageable`. It holds the current page's content and metadata such as element count, total elements, total pages, and current page number. This is an object for server-side data processing.
 
-`PagedModel<T>` là representation model có thể chứa các model phần tử, `PageMetadata` và link. Nó đưa thông tin cần thiết để client hiểu collection đang ở trang nào và điều hướng tới trang khác. Client không cần biết repository, câu SQL hoặc cách server tính offset.
+`PagedModel<T>` is a representation model that can hold element models, `PageMetadata`, and links. It provides the information clients need to understand which page of the collection they are on and navigate to other pages. Clients do not need to know about repositories, SQL queries, or how the server computes offsets.
 
-| Kiểu | Mục đích | Nơi thường sử dụng |
+| Type | Purpose | Where typically used |
 | --- | --- | --- |
-| `Page<T>` | Kết quả truy vấn có phân trang, gồm nội dung và metadata trang | Repository và service |
-| `Pageable` | Mô tả yêu cầu trang, kích thước và sắp xếp | Tham số đầu vào của controller/service |
-| `PagedModel<T>` | Representation hypermedia cho collection phân trang | Controller và HTTP response |
-| `PagedModel.PageMetadata` | Metadata của trang được công bố cho client | Bên trong `PagedModel` |
-| `PagedResourcesAssembler<T>` | Chuyển `Page<T>` thành `PagedModel` và tạo link phân trang | Controller hoặc lớp trình bày |
+| `Page<T>` | Paginated query result, containing content and page metadata | Repository and service |
+| `Pageable` | Describes requested page, size, and sorting | Controller/service input parameter |
+| `PagedModel<T>` | Hypermedia representation for a paginated collection | Controller and HTTP response |
+| `PagedModel.PageMetadata` | Page metadata exposed to the client | Inside `PagedModel` |
+| `PagedResourcesAssembler<T>` | Converts `Page<T>` into `PagedModel` and builds pagination links | Controller or presentation layer |
 
-Với Spring Data, `Page<T>` thường cần biết tổng số phần tử để tính `totalPages`; tùy repository và cách truy vấn, việc này có thể phát sinh thêm count query. Nếu ứng dụng không cần tổng số trang, có thể cân nhắc mô hình dạng `Slice` hoặc cursor pagination và tự thiết kế representation/link phù hợp thay vì công bố metadata tổng mà server không có.
+With Spring Data, `Page<T>` usually needs to know total elements to calculate `totalPages`; depending on the repository and query, this may trigger an extra count query. If the application does not need total page count, consider a `Slice`-style model or cursor pagination and design appropriate representations/links rather than exposing fake totals the server does not have.
 
-## Cấu trúc HAL JSON khi serialize
+## HAL JSON structure when serialized
 
-Với media type `application/hal+json`, representation phân trang thường có cấu trúc như sau:
+With the `application/hal+json` media type, a paginated representation typically has the following structure:
 
 ```json
 {
@@ -73,15 +73,15 @@ Với media type `application/hal+json`, representation phân trang thường c�
 }
 ```
 
-Ý nghĩa từng phần:
+Meaning of each part:
 
-- `_embedded.orders` chứa các phần tử của trang hiện tại. Mỗi phần tử có thể là một `EntityModel` với dữ liệu và link riêng.
-- `_links` ở cấp ngoài mô tả collection/trang hiện tại và các trang có thể điều hướng tới.
-- `page` chứa metadata phân trang. `size` là kích thước trang, `totalElements` là tổng số phần tử, `totalPages` là tổng số trang và `number` là chỉ số trang hiện tại, thường bắt đầu từ `0`.
+- `_embedded.orders` holds the elements of the current page. Each element can be an `EntityModel` with its own data and links.
+- `_links` at the outer level describes the current collection/page and pages that can be navigated to.
+- `page` holds pagination metadata. `size` is the page size, `totalElements` is the total element count, `totalPages` is the total page count, and `number` is the current page index, typically starting from `0`.
 
-Các link `prev` hoặc `next` chỉ xuất hiện khi có trang tương ứng để điều hướng. Ví dụ ở trang đầu không có `prev`; ở trang cuối không có `next`. Link `first`, `last` cũng phụ thuộc khả năng xác định trang đầu và cuối. Client nên kiểm tra sự tồn tại của relation thay vì giả định mọi response đều có đủ tất cả link.
+`prev` or `next` links only appear when a corresponding page exists to navigate to. For example, the first page has no `prev`; the last page has no `next`. `first` and `last` links also depend on whether the first and last pages can be determined. Clients should check for relation existence rather than assuming every response has all links.
 
-Tên `orders` trong `_embedded` phụ thuộc relation provider và cấu hình relation của ứng dụng. Có thể công bố tên item và collection một cách rõ ràng bằng `@Relation` trên kiểu representation:
+The name `orders` inside `_embedded` depends on the relation provider and the application's relation configuration. You can explicitly declare item and collection names using `@Relation` on the representation type:
 
 ```java
 import java.math.BigDecimal;
@@ -96,11 +96,11 @@ public record OrderRepresentation(
 ) {}
 ```
 
-Khi dùng `EntityModel<OrderRepresentation>` trong `PagedModel`, relation collection được dùng làm tên phần nhúng. Hãy giữ relation ổn định vì client có thể dựa vào nó để tìm danh sách phần tử trong `_embedded`.
+When using `EntityModel<OrderRepresentation>` inside `PagedModel`, the collection relation is used as the embedded key name. Keep the relation stable since clients may rely on it to locate the list of elements inside `_embedded`.
 
-## Tạo representation phần tử
+## Building element representations
 
-Mỗi phần tử nên được ánh xạ thành model riêng, thường bằng `RepresentationModelAssembler`. Assembler tạo nội dung và link `self` cho từng đơn hàng, dùng lại `OrderRepresentation` đã định nghĩa ở trên:
+Each element should be mapped to its own model, typically via a `RepresentationModelAssembler`. The assembler builds the content and `self` link for each order, reusing `OrderRepresentation` defined above:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -129,11 +129,11 @@ class OrderModelAssembler implements
 }
 ```
 
-`Order` và `OrderController` là các kiểu thuộc ứng dụng minh họa. Assembler kiểm soát dữ liệu được công bố và link của từng phần tử. `PagedResourcesAssembler` sẽ gọi assembler này cho nội dung của trang khi tạo representation phân trang.
+`Order` and `OrderController` are types belonging to the illustrative application. The assembler controls exposed data and each element's links. `PagedResourcesAssembler` invokes this assembler for page content when building the paginated representation.
 
-## Serialize bằng PagedResourcesAssembler trong controller
+## Serializing with PagedResourcesAssembler in a controller
 
-Controller nhận `Pageable`, truy vấn `Page<Order>` và chuyển page thành `PagedModel`:
+The controller receives `Pageable`, queries `Page<Order>`, and converts the page into `PagedModel`:
 
 ```java
 import org.springframework.data.domain.Page;
@@ -176,24 +176,24 @@ class OrderController {
 }
 ```
 
-Ví dụ giả định `OrderRepository` hỗ trợ `findAll(Pageable)` và `OrderModelAssembler` triển khai `RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>>`. `PagedResourcesAssembler.toModel(page, assembler)` thực hiện hai việc quan trọng: ánh xạ từng phần tử bằng assembler và tạo metadata cùng link phân trang cho `PagedModel`.
+The example assumes `OrderRepository` supports `findAll(Pageable)` and `OrderModelAssembler` implements `RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>>`. `PagedResourcesAssembler.toModel(page, assembler)` performs two key tasks: mapping each element using the assembler and creating metadata plus pagination links for `PagedModel`.
 
-Client có thể gọi `/orders?page=0&size=20&sort=createdAt,desc`. `Pageable` nhận tham số trang, kích thước và sắp xếp; response được trả theo HAL JSON do `produces` chỉ định. Trong cấu hình Spring Boot có Spring Data web support, resolver có thể chuyển query parameter thành `Pageable`. Với cấu hình không dùng Boot, cần bật cấu hình Spring Data web phù hợp để có resolver cho `Pageable` và `PagedResourcesAssembler`.
+Clients can call `/orders?page=0&size=20&sort=createdAt,desc`. `Pageable` captures page, size, and sort parameters; the response is returned as HAL JSON as specified by `produces`. In a Spring Boot setup with Spring Data web support, the resolver converts query parameters into `Pageable`. In non-Boot setups, enable the appropriate Spring Data web configuration to get resolvers for `Pageable` and `PagedResourcesAssembler`.
 
-Không cần tự tạo chuỗi JSON, tự thêm `page` hoặc tự tính link `next`. Hãy trả về `PagedModel` từ controller và để bộ chuyển đổi hypermedia của Spring HATEOAS serialize model.
+There is no need to build JSON strings manually, add `page` manually, or compute `next` links manually. Return `PagedModel` from the controller and let Spring HATEOAS's hypermedia converters serialize the model.
 
-## Cấu hình media type và serializer
+## Media type and serializer configuration
 
-Serialization của hypermedia phụ thuộc media type và các module Jackson mà Spring HATEOAS cung cấp. Trong ứng dụng Spring Boot, `spring-boot-starter-hateoas` là cách thông dụng để tích hợp Spring HATEOAS với Spring MVC và cấu hình hỗ trợ HAL. Request có thể yêu cầu HAL bằng header:
+Hypermedia serialization depends on media types and the Jackson modules provided by Spring HATEOAS. In Spring Boot applications, `spring-boot-starter-hateoas` is the standard way to integrate Spring HATEOAS with Spring MVC and configure HAL support. Requests can ask for HAL using a header:
 
 ```http
 GET /orders?page=0&size=20 HTTP/1.1
 Accept: application/hal+json
 ```
 
-Response tương ứng nên có `Content-Type: application/hal+json`. Header `Accept` thể hiện định dạng client muốn nhận; `Content-Type` cho biết định dạng response thực tế. Nếu endpoint khai báo `produces = "application/hal+json"`, Spring MVC có thể dùng thông tin này trong content negotiation.
+The corresponding response should have `Content-Type: application/hal+json`. The `Accept` header expresses the format the client wants; `Content-Type` indicates the actual response format. If the endpoint declares `produces = "application/hal+json"`, Spring MVC can use that information during content negotiation.
 
-Trong ứng dụng không dùng Spring Boot, có thể bật hỗ trợ hypermedia HAL bằng cấu hình:
+In applications without Spring Boot, HAL hypermedia support can be enabled via configuration:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -205,32 +205,32 @@ class HypermediaConfiguration {
 }
 ```
 
-Nếu serialize thủ công ngoài luồng Spring MVC, không nên tạo một `new ObjectMapper()` trống rồi kỳ vọng nó tự hiểu `PagedModel`, `_links` và `_embedded`. Hãy dùng `ObjectMapper` đã được cấu hình với các module hypermedia phù hợp của ứng dụng. Trong controller thông thường, trả về model để message converter thực hiện serialization giúp cấu hình nhất quán hơn.
+If serializing manually outside Spring MVC's flow, do not create an empty `new ObjectMapper()` and expect it to understand `PagedModel`, `_links`, and `_embedded` automatically. Use an `ObjectMapper` configured with the application's hypermedia modules. In standard controllers, returning the model so message converters handle serialization keeps configuration more consistent.
 
-## Metadata và link phân trang
+## Pagination metadata and links
 
-`PagedModel.PageMetadata` cung cấp thông tin trang đã được chọn để công bố. Các trường có ý nghĩa như sau:
+`PagedModel.PageMetadata` provides selected page information to expose. The fields have the following meanings:
 
-| Trường JSON | Ý nghĩa | Ví dụ |
+| JSON Field | Meaning | Example |
 | --- | --- | --- |
-| `size` | Kích thước trang được yêu cầu/áp dụng | `20` |
-| `totalElements` | Tổng số phần tử thỏa điều kiện truy vấn | `45` |
-| `totalPages` | Tổng số trang theo kích thước trang | `3` |
-| `number` | Chỉ số trang hiện tại, bắt đầu từ `0` | `0` |
+| `size` | Requested/applied page size | `20` |
+| `totalElements` | Total number of elements matching the query criteria | `45` |
+| `totalPages` | Total number of pages for the page size | `3` |
+| `number` | Current page index, starting from `0` | `0` |
 
-Các link điều hướng thường gồm:
+Navigation links typically include:
 
-- `first`: quay về trang đầu.
-- `prev`: đến trang trước nếu trang hiện tại lớn hơn trang đầu.
-- `self`: truy cập lại trang hiện tại với bộ lọc, sắp xếp và tham số trang tương ứng.
-- `next`: đến trang sau nếu còn dữ liệu.
-- `last`: đến trang cuối khi tổng số trang được xác định.
+- `first`: return to the first page.
+- `prev`: go to the previous page if the current page is greater than the first page.
+- `self`: revisit the current page with matching filters, sorting, and page parameters.
+- `next`: go to the next page if more data remains.
+- `last`: go to the last page when total pages are determined.
 
-Link là nguồn điều hướng đáng tin cậy hơn việc client tự dựng URL. Server có thể thay đổi tên query parameter, cơ chế phân trang hoặc cấu trúc route mà vẫn giữ relation và cập nhật `href` tương ứng. Nếu dùng cursor pagination, URI link có thể mang cursor thay vì `page`; client vẫn theo relation `next` hoặc `prev`.
+Links are a more reliable navigation source than having clients build URLs themselves. The server can change query parameter names, pagination mechanisms, or route structures while preserving relations and updating `href` accordingly. If cursor pagination is used, link URIs can carry a cursor instead of `page`; clients still follow `next` or `prev` relations.
 
-## Kiểm thử response PagedModel
+## Testing PagedModel responses
 
-Nên kiểm thử qua HTTP để xác nhận cả quá trình tạo model lẫn serialization. Ví dụ với MockMvc:
+Tests should go through HTTP to verify both model creation and serialization. Example with MockMvc:
 
 ```java
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -252,18 +252,18 @@ mockMvc.perform(get("/orders")
     .andExpect(jsonPath("$._links.self.href").exists());
 ```
 
-Tùy dữ liệu fixture, có thể kiểm tra thêm `totalElements`, `totalPages`, link `next` ở trang đầu và link `prev` ở trang kế tiếp. Với trang cuối, xác nhận `next` không còn xuất hiện. Kiểm tra cả link `self` và `next` có giữ tham số lọc/sắp xếp cần thiết hay không.
+Depending on fixture data, you can also assert `totalElements`, `totalPages`, the `next` link on the first page, and the `prev` link on subsequent pages. For the last page, verify `next` is no longer present. Also check whether `self` and `next` links preserve required filter/sort parameters.
 
-Không nên phụ thuộc vào thứ tự các thuộc tính JSON. Hãy kiểm tra theo đường dẫn JSON và ý nghĩa của relation. Nếu relation nhúng là `orders`, test cần khớp với cấu hình relation mà ứng dụng công bố; khi đổi tên relation, cần xem đó là thay đổi hợp đồng và cập nhật client/test có chủ đích.
+Do not depend on JSON property order. Assert via JSON paths and relation semantics. If the embedded relation is `orders`, tests must match the relation configuration advertised by the application; when renaming a relation, treat it as a contract change and update clients/tests intentionally.
 
-## Những lỗi thường gặp khi serialize PagedModel
+## Common mistakes when serializing PagedModel
 
-- **Trả `Page<T>` trực tiếp:** response có thể phơi bày cấu trúc nội bộ của Spring Data và thiếu hypermedia link như mong muốn. Chuyển thành `PagedModel` khi hợp đồng API cần representation hypermedia.
-- **Tự serialize bằng ObjectMapper trống:** thiếu module hypermedia có thể khiến `_links`, `_embedded` hoặc metadata không được biểu diễn đúng. Dùng cấu hình Jackson do Spring HATEOAS tích hợp.
-- **Chọn sai media type:** client yêu cầu HAL nhưng server trả JSON thường hoặc không thương lượng được. Kiểm tra `Accept`, `produces` và `Content-Type`.
-- **Thiếu relation cho phần nhúng:** `_embedded` có tên mặc định không phù hợp hoặc không ổn định. Định nghĩa relation rõ ràng và kiểm tra response.
-- **Tự ghép link phân trang:** dễ làm mất filter, sort hoặc context path. Dùng `PagedResourcesAssembler` hoặc cơ chế URI builder phù hợp.
-- **Nhầm chỉ số trang:** `number` thường bắt đầu từ `0`; giao diện người dùng có thể hiển thị số thứ tự bắt đầu từ `1`, nhưng không nên thay đổi ý nghĩa metadata của API.
-- **Công bố tổng số không cần thiết:** count query có thể tốn kém với tập dữ liệu lớn. Chọn `Page`, `Slice` hoặc cursor pagination theo nhu cầu thực tế.
+- **Returning `Page<T>` directly:** the response can leak Spring Data's internal structure and lack expected hypermedia links. Convert to `PagedModel` when the API contract requires a hypermedia representation.
+- **Serializing manually with a blank ObjectMapper:** missing hypermedia modules can cause `_links`, `_embedded`, or metadata to be represented improperly. Use Spring HATEOAS's configured Jackson setup.
+- **Choosing the wrong media type:** client asks for HAL but server returns plain JSON or fails content negotiation. Check `Accept`, `produces`, and `Content-Type`.
+- **Missing relation for embedded items:** `_embedded` gets an unsuitable or unstable default name. Define relations explicitly and test responses.
+- **Manually concatenating pagination links:** easily drops filters, sorting, or context paths. Use `PagedResourcesAssembler` or an appropriate URI builder mechanism.
+- **Confusing page index:** `number` usually starts at `0`; UIs can display 1-based ordinal numbers, but do not alter the API's metadata semantics.
+- **Advertising unnecessary total counts:** count queries can be expensive on large datasets. Choose `Page`, `Slice`, or cursor pagination according to real needs.
 
-Serialize `PagedModel` đúng cách giúp client nhận dữ liệu của trang hiện tại, hiểu metadata và khám phá các trang kế tiếp bằng hypermedia. Khi dùng `PagedResourcesAssembler`, relation ổn định, media type phù hợp và kiểm thử response HTTP, Spring HATEOAS có thể giữ cho hợp đồng phân trang rõ ràng dù cách truy vấn hoặc cấu trúc nội bộ của server thay đổi.
+Serializing `PagedModel` properly lets clients receive current page data, understand metadata, and discover subsequent pages via hypermedia. When using `PagedResourcesAssembler`, stable relations, proper media types, and HTTP response tests, Spring HATEOAS keeps the pagination contract clear even when querying strategies or internal server structures evolve.

@@ -1,50 +1,50 @@
-# Định dạng và ý nghĩa dữ liệu khám phá được trả về
+# Format and Meaning of Returned Discovery Data
 
-## 1. Dữ liệu Discovery Server giúp trả lời câu hỏi nào?
+## 1. What Questions Does Discovery Server Data Help Answer?
 
-Trong chương **Discovery Server** của module **SPRING_CLOUD_KUBERNETES**, đối tượng cần hiểu là dữ liệu mô tả dịch vụ và các instance mà một ứng dụng có thể tìm thấy qua HTTP. Đọc đúng dữ liệu này giúp ứng dụng chọn đích gọi, đối chiếu namespace và cổng, đồng thời phát hiện thông tin đã cũ hoặc không đủ điều kiện sử dụng.
+In the **Discovery Server** chapter of the **SPRING_CLOUD_KUBERNETES** module, what must be understood is the data describing services and instances that an application can look up over HTTP. Reading this data accurately helps the application pick call targets, cross-check namespaces and ports, and detect stale or ineligible information.
 
-Discovery Server đứng giữa Kubernetes API và ứng dụng dùng HTTP discovery:
+Discovery Server sits between the Kubernetes API and applications using HTTP discovery:
 
 ```text
-Service, Pod, Endpoints hoặc EndpointSlice
+Service, Pod, Endpoints, or EndpointSlice
                     |
            Kubernetes API + RBAC
                     |
               Discovery Server
                     |
-         HTTP + dữ liệu JSON khám phá
+         HTTP + discovery JSON data
                     |
-      HTTP DiscoveryClient / công cụ chẩn đoán
+      HTTP DiscoveryClient / diagnostic tools
                     |
-       danh sách ServiceInstance cho ứng dụng
+       ServiceInstance list for the application
 ```
 
-Đường truyền dữ liệu khám phá và đường gọi nghiệp vụ là hai kết nối khác nhau. Nhận JSON từ Discovery Server thành công chỉ chứng minh ứng dụng đọc được danh mục ở thời điểm đó; chưa chứng minh ứng dụng kết nối được đến các địa chỉ backend trong JSON.
+The discovery data path and the business call path are two separate connections. Successfully receiving JSON from Discovery Server only proves the application can read the catalog at that moment; it does not prove the application can connect to the backend addresses inside the JSON.
 
-Bài này tập trung vào cấu trúc phản hồi, ý nghĩa trường, cách đọc và cách kiểm tra dữ liệu. ConfigMap, Secret và Configuration Watcher thuộc luồng cấu hình; chúng không tự trở thành nội dung nghiệp vụ của phản hồi discovery. Spring Cloud LoadBalancer có thể dùng danh sách instance để chọn đích, nhưng bản thân JSON không chứa một chính sách cân bằng tải hoàn chỉnh.
+This lesson focuses on response structure, field meanings, how to read the data, and how to validate it. ConfigMap, Secret, and Configuration Watcher belong to the configuration flow; they do not automatically become business content in discovery responses. Spring Cloud LoadBalancer can use the instance list to pick targets, but the JSON itself does not contain a complete load-balancing policy.
 
-Các địa chỉ, UUID, tên dịch vụ và phản hồi trong bài là dữ liệu minh họa. Không có kết quả nào được trình bày như một lần gọi cụm Kubernetes đã thực hiện.
+The addresses, UUIDs, service names, and responses in this lesson are illustrative data. No output is presented as an actual call executed against a real Kubernetes cluster.
 
-## 2. Ba cấp truy vấn và hình dạng JSON
+## 2. Three Query Levels and JSON Shapes
 
-### 2.1. Chốt phiên bản trước khi chốt đường dẫn
+### 2.1. Pin Down the Version Before Pinning Down Paths
 
-Hai truy vấn cơ bản là:
+Two foundational queries are:
 
-| Request | Dữ liệu nhận được | Kiểu ở gốc JSON |
+| Request | Data received | Type at JSON root |
 | --- | --- | --- |
-| `GET /apps` | Danh mục các dịch vụ, mỗi dịch vụ có danh sách instance | Mảng các object dịch vụ |
-| `GET /apps/orders` | Các instance của dịch vụ `orders` | Mảng các object instance |
-| `GET /apps/orders/{instanceId}` | Một instance cụ thể trong phiên bản 5.1.0 | Object instance khi tìm thấy |
+| `GET /apps` | Catalog of services, each having an instance list | Array of service objects |
+| `GET /apps/orders` | Instances of the `orders` service | Array of instance objects |
+| `GET /apps/orders/{instanceId}` | A specific instance in version 5.1.0 | Instance object when found |
 
-Mã nguồn controller ở tag **v5.1.0** khai báo đường lấy một instance bằng `/apps/{name}/{instanceId}`. Tag **v3.3.3** có cả đường đó và `/app/{name}/{instanceId}`, trong đó đường số ít đã bị đánh dấu deprecated. Vì ví dụ trong trang hướng dẫn có thể vẫn ghi `/app/...`, hãy dùng hợp đồng của đúng image server đang triển khai. [Controller v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/src/main/java/org/springframework/cloud/kubernetes/discoveryserver/DiscoveryServerController.java), [controller v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/src/main/java/org/springframework/cloud/kubernetes/discoveryserver/DiscoveryServerController.java).
+The controller source code at tag **v5.1.0** declares the single-instance path as `/apps/{name}/{instanceId}`. Tag **v3.3.3** has both that path and `/app/{name}/{instanceId}`, where the singular path is marked deprecated. Because documentation examples may still show `/app/...`, use the contract of the exact server image being deployed. [Controller v5.1.0](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/src/main/java/org/springframework/cloud/kubernetes/discoveryserver/DiscoveryServerController.java), [controller v3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-controllers/spring-cloud-kubernetes-discoveryserver/src/main/java/org/springframework/cloud/kubernetes/discoveryserver/DiscoveryServerController.java).
 
-Phần thực hành bên dưới dùng đường `/apps/...` của 5.1.0 làm mốc đọc hợp đồng, không yêu cầu nâng phiên bản dự án. Khi áp dụng, ghi lại image tag hoặc digest và giữ server/client trong bộ phiên bản tương thích của dự án.
+The hands-on section below uses the `/apps/...` path from 5.1.0 as the reference contract without requiring a project version upgrade. When applying, record the image tag or digest and keep server/client within your project's compatible version set.
 
-### 2.2. Phản hồi danh mục `/apps`
+### 2.2. The `/apps` Catalog Response
 
-Giả sử server quan sát namespace `shop`, Service `orders` có hai endpoint HTTP đã được chọn. Một phản hồi minh họa:
+Suppose the server observes the `shop` namespace, and the `orders` Service has two selected HTTP endpoints. An illustrative response:
 
 ```json
 [
@@ -94,81 +94,81 @@ Giả sử server quan sát namespace `shop`, Service `orders` có hai endpoint 
 ]
 ```
 
-Ví dụ đã chọn prefix metadata để dễ nhận diện nguồn; không phải cam kết rằng mọi server mặc định trả về đúng các khóa đó. Tùy phiên bản và cấu hình serialization, một số trường tùy chọn có thể rỗng, `null` hoặc không xuất hiện.
+The example chose metadata prefixes to make key sources easy to identify; it is not a promise that every server returns those exact keys by default. Depending on version and serialization configuration, some optional fields may be empty, `null`, or absent.
 
-Ở lớp ngoài:
+At the outer layer:
 
-- `name` là tên dịch vụ được khám phá, ở đây là `orders`.
-- `serviceInstances` là một danh sách. Một Service không đồng nghĩa với chỉ một instance.
-- Thông tin namespace nằm ở instance; object bọc trong ví dụ không có trường namespace riêng.
+- `name` is the discovered service name, here `orders`.
+- `serviceInstances` is a list. One Service does not mean only one instance.
+- Namespace information resides on the instance; the wrapper object in the example has no separate namespace field.
 
-Mô hình bọc của Spring là một tên và một danh sách instance. Không nhầm nó với `ServiceList` của Kubernetes có `apiVersion`, `kind`, `items`. [Mô hình Service của Discovery Server](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/Service.java).
+Spring's wrapper model is a name and a list of instances. Do not confuse it with Kubernetes's `ServiceList` that has `apiVersion`, `kind`, and `items`. [Discovery Server Service model](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/Service.java).
 
-### 2.3. Danh sách instance và một instance
+### 2.3. Instance List and Single Instance
 
-`GET /apps/orders` trả trực tiếp mảng instance, không bọc thêm `name` và `serviceInstances`:
+`GET /apps/orders` directly returns the instance array, without wrapping it in `name` and `serviceInstances`:
 
 ```text
 /apps                  -> [ { name, serviceInstances: [instance, ...] }, ... ]
 /apps/orders           -> [ instance, instance, ... ]
-/apps/orders/<id>      -> instance, nếu tìm được theo hợp đồng server
+/apps/orders/<id>      -> instance, if found per server contract
 ```
 
-Vì vậy một parser của `/apps` không thể được dùng nguyên xi cho `/apps/orders`. Đối với truy vấn một instance, cần xử lý trường hợp không có kết quả theo HTTP status và body thực tế của phiên bản triển khai; không tự giả định server luôn trả `404`, `null` hay `[]`.
+Therefore, a parser for `/apps` cannot be used verbatim for `/apps/orders`. For single-instance queries, handle not-found cases according to the actual HTTP status and body of the deployed version; do not assume the server always returns `404`, `null`, or `[]`.
 
-Trước khi giải mã JSON, kiểm tra request thành công, Content-Type phù hợp và body không phải trang HTML từ proxy. Một object lỗi có các trường như `status`, `error`, `path` không phải object instance chỉ vì nó cũng là JSON.
+Before decoding JSON, verify the request succeeded, Content-Type is appropriate, and the body is not an HTML page from a proxy. An error object with fields like `status`, `error`, and `path` is not an instance object merely because it is also JSON.
 
-## 3. Từ điển các trường instance
+## 3. Dictionary of Instance Fields
 
-Các trường nền tảng của một instance thường được đọc như sau:
+The foundational fields of an instance are typically read as follows:
 
-| Trường | Kiểu JSON thông thường | Cách sử dụng |
+| Field | Typical JSON type | Usage |
 | --- | --- | --- |
-| `instanceId` | Chuỗi | Định danh instance trong dữ liệu khám phá; coi là giá trị opaque |
-| `serviceId` | Chuỗi | Tên dịch vụ logic dùng trong truy vấn discovery |
-| `host` | Chuỗi | Địa chỉ backend hoặc tên được khám phá; kiểm tra khả năng truy cập |
-| `port` | Số nguyên | Cổng được chọn cho instance |
-| `uri` | Chuỗi URI | Biểu diễn đích kết nối do server tạo |
-| `secure` | Boolean | Chỉ dấu sử dụng kết nối secure theo quy tắc discovery |
-| `scheme` | Chuỗi | Scheme, thông thường `http` hoặc `https` |
+| `instanceId` | String | Instance identifier in discovery data; treat as an opaque value |
+| `serviceId` | String | Logical service name used in discovery queries |
+| `host` | String | Discovered backend address or hostname; check reachability |
+| `port` | Integer | Port selected for the instance |
+| `uri` | URI string | Connection target representation generated by the server |
+| `secure` | Boolean | Indicator to use a secure connection per discovery rules |
+| `scheme` | String | Scheme, typically `http` or `https` |
 
-Các trường này thuộc biểu diễn ServiceInstance; không có trường nào trong nhóm trên tự chứng minh request nghiệp vụ sẽ thành công. [Mô tả dữ liệu DiscoveryClient](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+These fields belong to the ServiceInstance representation; none of them alone proves a business request will succeed. [DiscoveryClient data description](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Các thông tin mở rộng trong mô hình Kubernetes:
+Extended information in the Kubernetes model:
 
-| Trường | Kiểu JSON thông thường | Cách đọc |
+| Field | Typical JSON type | How to read |
 | --- | --- | --- |
-| `metadata` | Object có giá trị chuỗi | Thuộc tính bổ sung; khóa phụ thuộc cấu hình |
-| `namespace` | Chuỗi hoặc giá trị chưa có | Namespace của instance, không phải namespace của máy gọi |
-| `cluster` | Chuỗi hoặc `null` | Thông tin cluster khi được cung cấp |
-| `podMetadata` | Object lồng các map chuỗi | Metadata Pod khi tính năng tương ứng được bật và có dữ liệu |
+| `metadata` | Object with string values | Additional attributes; keys depend on configuration |
+| `namespace` | String or absent | Instance's namespace, not the caller's namespace |
+| `cluster` | String or `null` | Cluster information when provided |
+| `podMetadata` | Nested object of string maps | Pod metadata when the corresponding feature is enabled and populated |
 
-Mô hình có thể có các trường mở rộng này nhưng không bảo đảm chúng luôn chứa dữ liệu. Client nên phân biệt “trường được hỗ trợ” với “giá trị có mặt trong phản hồi cụ thể”. [Mô hình DefaultKubernetesServiceInstance](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
+The model may define these extended fields without guaranteeing they always contain data. Consumers should distinguish "field is supported" from "value is present in a given response." [DefaultKubernetesServiceInstance model](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
 
-### 3.1. `serviceId` và `instanceId` có vòng đời khác nhau
+### 3.1. `serviceId` and `instanceId` Have Different Lifecycles
 
-Giả sử `orders` được rollout:
+Suppose `orders` undergoes a rollout:
 
 ```text
-Trước: serviceId=orders, instanceId=A, host=10.42.1.15
-Sau:   serviceId=orders, instanceId=B, host=10.42.3.44
+Before: serviceId=orders, instanceId=A, host=10.42.1.15
+After:  serviceId=orders, instanceId=B, host=10.42.3.44
 ```
 
-Tên dịch vụ có thể giữ nguyên, còn backend và định danh thay đổi. Không lưu `instanceId` vào cơ sở dữ liệu như mã nghiệp vụ của đơn hàng, không phân tích UUID để suy ra namespace và không coi ID là một địa chỉ để kết nối.
+The service name can stay the same while backends and identifiers change. Do not store `instanceId` in a database as a business order ID, do not parse UUIDs to infer namespaces, and do not treat the ID as an address to connect to.
 
-Cũng không khẳng định `instanceId` luôn bằng Pod name hoặc Pod UID cho mọi client và mọi kiểu Service. Khi cần đối chiếu Pod, dùng thêm trạng thái Kubernetes và địa chỉ endpoint.
+Nor assert that `instanceId` always equals the Pod name or Pod UID across all clients and all Service types. When cross-checking Pods, also inspect Kubernetes state and endpoint addresses.
 
-### 3.2. `host` không phải luôn là ClusterIP
+### 3.2. `host` Is Not Always a ClusterIP
 
-Trong luồng khám phá endpoint của Service có selector, `host` có thể là IP backend. Không thay nó bằng ClusterIP chỉ vì `metadata.type` có giá trị `ClusterIP`: trường type mô tả loại Service, không phải kiểu của mọi địa chỉ instance.
+In endpoint discovery flows for a Service with a selector, `host` can be a backend IP. Do not replace it with ClusterIP just because `metadata.type` has the value `ClusterIP`: the `type` field describes the Service type, not the type of every instance address.
 
-Với kiểu ExternalName được hỗ trợ và bật trong discovery, địa chỉ có thể là tên bên ngoài. Do đó parser không nên bắt buộc `host` luôn khớp biểu thức IPv4. Cần xác định ca sử dụng nào cho phép DNS, IPv6 hoặc địa chỉ ngoài cụm.
+With ExternalName supported and enabled in discovery, the address can be an external hostname. Therefore parsers should not require `host` to always match an IPv4 regex. Define which use cases allow DNS, IPv6, or external addresses.
 
-## 4. Đọc cổng và giao thức như một hợp đồng kết nối
+## 4. Reading Port and Protocol as a Connection Contract
 
-### 4.1. Cổng instance và cổng Service có thể khác nhau
+### 4.1. Instance Port and Service Port Can Differ
 
-Xét phần manifest của Service `orders`:
+Consider the manifest snippet for Service `orders`:
 
 ```yaml
 spec:
@@ -180,9 +180,9 @@ spec:
       targetPort: 8080
 ```
 
-Trong đường gọi qua Service, ứng dụng dùng tên Service với cổng 80. Trong đường gọi trực tiếp backend, cặp đích có thể là Pod IP với 8080. Kubernetes cho phép ánh xạ `port` sang `targetPort` như vậy. [Cổng của Kubernetes Service](https://kubernetes.io/docs/concepts/services-networking/service/).
+When calling via the Service, an application uses the Service name with port 80. When calling the backend directly, the target pair may be the Pod IP with 8080. Kubernetes supports mapping `port` to `targetPort` this way. [Kubernetes Service ports](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-Vì thế JSON sau có thể hoàn toàn phù hợp với manifest trên:
+Thus the following JSON can match the manifest above completely:
 
 ```json
 {
@@ -194,49 +194,49 @@ Vì thế JSON sau có thể hoàn toàn phù hợp với manifest trên:
 }
 ```
 
-Đây là **trích riêng nhóm trường kết nối**, không phải phản hồi instance đầy đủ. Khi đọc kết quả, luôn giữ cặp `host` và `port` cùng nhau; không lấy Pod IP từ JSON rồi ghép với cổng Service 80 theo suy đoán.
+This is an **excerpt of the connection field group**, not a full instance response. When reading results, always keep the `host` and `port` pair together; do not take the Pod IP from JSON and pair it with Service port 80 by guesswork.
 
-Service nhiều cổng cũng không có nghĩa mỗi instance sẽ tự trở thành một danh sách socket. Trường `port` biểu diễn cổng được chọn. Metadata có thể mô tả thêm các cổng khác, nhưng đó không phải chỉ thị tự động gửi request nghiệp vụ đến mọi cổng tìm thấy.
+A multi-port Service also does not mean each instance turns into a list of sockets automatically. The `port` field represents the selected port. Metadata may describe additional ports, but that is not an instruction to send business requests automatically to every port found.
 
-Nếu manifest có cổng `http` và `management`, cần biết server chọn cổng nào. Một request đến management có thể trả health 200 dù đường API nghiệp vụ không tồn tại ở đó. Kiểm tra thêm đường dẫn và phản hồi ứng dụng.
+If the manifest defines both `http` and `management` ports, know which port the server selects. A request to management may return health 200 even though business API paths do not exist there. Check the application's paths and responses too.
 
-### 4.2. `secure`, `scheme` và `uri` phải được đọc cùng nhau
+### 4.2. `secure`, `scheme`, and `uri` Must Be Read Together
 
-Với một backend HTTP thông thường:
+For a typical HTTP backend:
 
 ```text
 secure=false, scheme=http, uri=http://10.42.1.15:8080
 ```
 
-Với một backend HTTPS thông thường:
+For a typical HTTPS backend:
 
 ```text
 secure=true, scheme=https, uri=https://orders.internal.example:8443
 ```
 
-`secure: true` là thông tin dùng để hình thành kết nối; nó không chứng nhận rằng TLS handshake đã thành công, certificate còn hạn hoặc tên trên certificate khớp đích gọi. Nếu gọi Pod IP trong khi chứng thư chỉ cấp cho tên DNS, JSON hợp lệ vẫn có thể dẫn tới lỗi xác minh tên.
+`secure: true` is information used to form the connection; it does not certify that the TLS handshake will succeed, that the certificate is unexpired, or that the certificate's subject matches the target. If calling a Pod IP while the certificate is issued only for a DNS name, valid JSON can still lead to hostname verification failure.
 
-Khi kiểm tra một instance HTTP/HTTPS có cổng dương, có thể yêu cầu URI nhất quán với trường host, port và scheme. Nếu dữ liệu mâu thuẫn, ghi nhận lỗi hợp đồng, thay vì âm thầm chọn một trường để “sửa” thông tin còn lại.
+When validating an HTTP/HTTPS instance with a positive port, you can require `uri` to be consistent with `host`, `port`, and `scheme`. If the fields conflict, record a contract error instead of silently picking one field to "fix" the rest.
 
-Không áp dụng bất biến này máy móc cho mọi giá trị đặc biệt: mô hình 5.1.0 xử lý riêng trường hợp không có cổng và ExternalName. Một consumer chỉ hỗ trợ backend HTTP có cổng xác định có thể từ chối `port <= 0` theo chính sách của mình; đó là giới hạn consumer, không phải khẳng định mọi phản hồi như vậy đều sai giao thức. [Cách mô hình tạo URI](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
+Do not apply this invariant mechanically to special cases: the 5.1.0 model handles missing ports and ExternalName specially. A consumer supporting only HTTP backends with an explicit port can reject `port <= 0` per its own policy; that is a consumer boundary, not a claim that all such responses violate the protocol. [How the model builds URI](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v5.1.0/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/discovery/DefaultKubernetesServiceInstance.java).
 
-### 4.3. Phân tích URI bằng thư viện
+### 4.3. Parsing URIs with a Library
 
-Không dùng phép tách chuỗi theo dấu `:` để đọc đích. URI IPv6 hợp lệ cần dấu ngoặc vuông quanh địa chỉ khi biểu diễn cùng cổng, ví dụ:
+Do not split strings on `:` to read the target. Valid IPv6 URIs require square brackets around the address when written with a port, for example:
 
 ```text
 http://[fd00:42::15]:8080
 ```
 
-Parser nên dùng kiểu URI/URL, kiểm tra scheme được phép và xử lý lỗi có thông tin. Nếu server ở phiên bản đang dùng tạo URI IPv6 không hợp lệ, báo lỗi tương thích; không nối chuỗi mới một cách tùy tiện rồi bỏ qua hợp đồng.
+Parsers should use a URI/URL type, validate allowed schemes, and report errors informatively. If the server in the deployed version generates an invalid IPv6 URI, report a compatibility bug; do not arbitrarily re-concatenate strings and bypass the contract.
 
-Base URI của instance cũng không mặc định chứa `/api/orders`, `/actuator/health` hoặc đường dẫn Ingress. Đường dẫn nghiệp vụ do consumer xây dựng theo API của dịch vụ. Tiền tố URL được thêm ở gateway không tự xuất hiện trên backend trực tiếp.
+The instance's base URI also does not by default include `/api/orders`, `/actuator/health`, or Ingress paths. Business paths are constructed by the consumer according to the service's API. URL prefixes added at a gateway do not automatically appear on the backend directly.
 
-## 5. Metadata: object JSON nhưng giá trị thường là chuỗi
+## 5. Metadata: A JSON Object Whose Values Are Usually Strings
 
-### 5.1. Kiểu dữ liệu có ý nghĩa
+### 5.1. Data Types Matter
 
-Trong một instance:
+In an instance:
 
 ```json
 {
@@ -249,18 +249,18 @@ Trong một instance:
 }
 ```
 
-- `port` ngoài cùng là số.
-- `secure` ngoài cùng là Boolean.
-- `metadata["port.http"]` là chuỗi `"8080"`.
-- `metadata["annotation.feature-enabled"]` là chuỗi `"false"`, không phải Boolean JSON.
+- Top-level `port` is a number.
+- Top-level `secure` is a Boolean.
+- `metadata["port.http"]` is the string `"8080"`.
+- `metadata["annotation.feature-enabled"]` is the string `"false"`, not a JSON Boolean.
 
-Nếu consumer cần dùng metadata làm số hoặc Boolean, phải chuyển kiểu và xác thực rõ ràng. Không ép kiểu theo “có chuỗi nghĩa là true”; cách đó sẽ biến chuỗi `"false"` thành một quyết định sai trong nhiều ngôn ngữ.
+If a consumer needs to use metadata as a number or Boolean, parse and validate explicitly. Do not coerce by "non-empty string means true"; that turns the string `"false"` into the wrong decision in many languages.
 
-Object metadata cũng không phải một bản sao nguyên vẹn `metadata` của tài nguyên Kubernetes. Nó là tập dữ liệu mà discovery quyết định xuất ra, có thể chứa các giá trị đã thêm prefix và các khóa phục vụ framework.
+The `metadata` object is also not a verbatim copy of the Kubernetes resource's `metadata`. It is the dataset discovery decides to export, which may include prefixed values and framework-internal keys.
 
-### 5.2. Prefix giúp phân biệt nguồn khóa
+### 5.2. Prefixes Distinguish Key Sources
 
-Có thể cấu hình trên **Discovery Server** để cách đặt tên metadata rõ ràng hơn:
+You can configure **Discovery Server** to make metadata naming clearer:
 
 ```yaml
 spring:
@@ -278,19 +278,19 @@ spring:
           add-pod-annotations: false
 ```
 
-Đây là cách đặt cấu hình trong ứng dụng server; nếu triển khai bằng image có sẵn, truyền các thuộc tính qua cơ chế cấu hình mà image hỗ trợ. Không giả định cấu hình ở ứng dụng HTTP client sẽ tự sửa những gì server đã xuất ra.
+This is how configuration is set inside the server application; if deploying with a prebuilt image, pass these properties through whatever configuration mechanism the image supports. Do not assume configuration on the HTTP client application modifies what the server exports.
 
-Với quy ước trên, label `app: orders` trở thành khóa `label.app`, còn annotation `owner: checkout-team` trở thành `annotation.owner`. Các thuộc tính bật/tắt và prefix có trong danh mục cấu hình Spring Cloud Kubernetes; mặc định `ports-prefix` được tài liệu hiện hành ghi là `port.`. [Các thuộc tính metadata](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+With the convention above, label `app: orders` becomes key `label.app`, and annotation `owner: checkout-team` becomes `annotation.owner`. The enable/disable and prefix properties appear in the Spring Cloud Kubernetes configuration reference; the default `ports-prefix` is documented as `port.`. [Metadata properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Khi đọc một ví dụ cũ có khóa `http` thay vì `port.http`, không kết luận ngay có lỗi JSON. So sánh phiên bản và cấu hình prefix. Đồng thời, nếu không có prefix cho labels và annotations, các khóa cùng tên có thể gây nhập nhằng nguồn; consumer không nên gán ý nghĩa nghiệp vụ cho khóa chưa có quy ước rõ ràng.
+When reading an older example containing key `http` instead of `port.http`, do not immediately conclude there is a JSON bug. Compare versions and prefix settings. Also, without prefixes for labels and annotations, identical key names can cause source ambiguity; consumers should not assign business meaning to keys without a clear convention.
 
-### 5.3. Metadata Service và metadata Pod khác nhau
+### 5.3. Service Metadata and Pod Metadata Differ
 
-Label gắn trên Service có thể nói dịch vụ thuộc nhóm `checkout`; label của Pod có thể nói instance chạy revision `v2`. Hai dữ liệu đó có mức chi tiết khác nhau.
+A label on a Service may state the service belongs to the `checkout` group; a Pod label may state the instance runs revision `v2`. Those two pieces of data have different levels of granularity.
 
-`metadata` thường phục vụ các thuộc tính của Service và thông tin discovery bổ sung. `podMetadata`, khi được bật và thu thập, là cấu trúc lồng thay vì một chuỗi JSON phẳng. Không coi hai object này là hai cách viết tương đương của cùng một tập labels.
+`metadata` typically carries Service attributes and additional discovery info. `podMetadata`, when enabled and collected, is a nested structure rather than a flat JSON map. Do not treat these two objects as equivalent ways of writing the same label set.
 
-Khi thấy:
+When seeing:
 
 ```json
 {
@@ -299,11 +299,11 @@ Khi thấy:
 }
 ```
 
-chỉ có thể kết luận phản hồi không mang dữ liệu Pod trong object đó. Không thể suy ra Pod thực tế không có label. Việc thu thập có thể chưa bật hoặc chưa có dữ liệu khả dụng.
+you can only conclude the response does not carry Pod data in that object. You cannot infer that the actual Pod has no labels. Collection may not be enabled or no data may be available yet.
 
-### 5.4. Annotation chứa JSON vẫn là một chuỗi
+### 5.4. An Annotation Containing JSON Is Still a String
 
-Một annotation có thể chứa dữ liệu cấu trúc được escape:
+An annotation may contain escaped structured data:
 
 ```json
 {
@@ -313,95 +313,95 @@ Một annotation có thể chứa dữ liệu cấu trúc được escape:
 }
 ```
 
-Ở đây `metadata["annotation.example.com/hint"]` vẫn có kiểu chuỗi sau lần parse JSON đầu tiên. Chỉ parse lần thứ hai nếu consumer có hợp đồng riêng cho khóa đó. Không tự động coi mọi chuỗi bắt đầu bằng `{` là object, và không thực thi nội dung annotation như biểu thức hoặc mã lệnh.
+Here `metadata["annotation.example.com/hint"]` still has string type after the first JSON parse. Perform a second parse only if the consumer has an explicit contract for that key. Do not automatically treat every string starting with `{` as an object, and never evaluate annotation contents as expressions or code.
 
-Metadata có thể làm lộ tên nội bộ, topology hoặc annotation dài. Chỉ ghi log các khóa được chọn, hạn chế quyền đọc API discovery theo nhu cầu. Việc Secret không thuộc payload chuẩn không bảo đảm annotation của tổ chức chưa vô tình chứa thông tin nhạy cảm.
+Metadata can expose internal names, topology, or lengthy annotations. Log only selected keys and restrict discovery API read access according to need. Keeping Secrets out of the standard payload does not guarantee an organization's annotations have not inadvertently included sensitive info.
 
-## 6. Namespace và định danh khi có nhiều môi trường
+## 6. Namespace and Identity Across Multiple Environments
 
-Tên `orders` có thể tồn tại đồng thời trong namespace `shop-dev` và `shop-prod`. Khi phạm vi server gồm nhiều namespace, chỉ nhìn `serviceId` không đủ để biết instance thuộc môi trường nào.
+The name `orders` can exist simultaneously in `shop-dev` and `shop-prod`. When server scope spans multiple namespaces, looking only at `serviceId` is insufficient to tell which environment an instance belongs to.
 
-Một nhóm dịch vụ theo tên có thể chứa các instance cùng tên nhưng khác namespace. Khi kiểm tra dữ liệu, luôn xem namespace ở từng instance và đối chiếu phạm vi discovery đã cấu hình. Không tự đổi truy vấn thành `/apps/orders.shop-prod` hoặc thêm tham số `?namespace=...` nếu API của phiên bản đó không quy định cách lọc này.
+A service group by name can contain instances sharing the same name but differing in namespace. When inspecting data, always check `namespace` on each instance and cross-check against configured discovery scope. Do not rewrite queries to `/apps/orders.shop-prod` or append `?namespace=...` unless the API of that version defines such filtering.
 
-Với HTTP discovery, phạm vi namespace cần đặt phía server. Tài liệu cũng lưu ý danh sách tên dịch vụ được loại trùng theo tên dù có cùng tên ở nhiều namespace. [Phạm vi namespace và tên dịch vụ](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+With HTTP discovery, namespace scope must be set on the server. Documentation also notes that the service name list is deduplicated by name even if the same name exists in multiple namespaces. [Namespace scope and service names](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Trong màn hình giám sát hoặc log, một khóa do **consumer tự định nghĩa** có thể là:
-
-```text
-nguồn-server + cluster-đã-xác-định + namespace + serviceId + instanceId
-```
-
-Đây là khóa phục vụ đối chiếu của hệ thống bạn, không phải một trường được API chuẩn cam kết trả về. Nếu `cluster` là `null`, giữ lại nguồn Discovery Server hoặc định danh cụm từ cấu hình tin cậy; không biến `null` thành tên cụm thật và không dùng trường chưa có dữ liệu để gộp các môi trường.
-
-Nếu có cả `namespace` và `metadata.k8s_namespace`, kiểm tra chúng nhất quán theo hợp đồng đã chọn. Một consumer hỗ trợ phiên bản chỉ có khóa metadata có thể dùng fallback được ghi rõ; khi cả hai có mặt nhưng mâu thuẫn, nên báo lỗi thay vì âm thầm chọn dữ liệu thuận tiện hơn.
-
-## 7. Phản hồi là ảnh chụp quan sát, không phải cam kết sức khỏe
-
-Giả sử các sự kiện xảy ra liên tiếp:
+In monitoring screens or logs, a **consumer-defined** key might look like:
 
 ```text
-T0: một Pod rời trạng thái Ready
-T1: nguồn endpoint được cập nhật
-T2: Discovery Server nhận thay đổi
-T3: consumer nhận phản hồi mới
-T4: consumer gửi request nghiệp vụ
+server-source + resolved-cluster + namespace + serviceId + instanceId
 ```
 
-Giữa các mốc có độ trễ. Một instance xuất hiện ở T3 vẫn có thể mất kết nối ở T4. Vì vậy cần timeout cho request, cơ chế xử lý thất bại phù hợp và giới hạn thời gian giữ cache; không cache danh sách IP vĩnh viễn.
+This is a correlation key for your own system, not a field guaranteed by the standard API. If `cluster` is `null`, retain the Discovery Server source or cluster identifier from trusted configuration; do not turn `null` into a real cluster name and do not use an unpopulated field to merge environments.
 
-Đồng thời, phản hồi discovery thông thường không có các trường sau theo hợp đồng ví dụ của bài:
+If both `namespace` and `metadata.k8s_namespace` are present, check them consistently according to your chosen contract. A consumer supporting a version with only the metadata key may use a documented fallback; when both are present and conflict, raise an error rather than silently picking whichever feels convenient.
 
-- Trạng thái `UP`/`DOWN` đã đo bằng request nghiệp vụ tại lúc consumer sử dụng.
-- `observedAt`, TTL hoặc Kubernetes `resourceVersion` cho toàn bộ kết quả.
-- Cam kết giao dịch nguyên tử rằng tất cả dịch vụ trong `/apps` cùng đến từ một thời điểm.
-- Token truy cập backend hoặc xác nhận ứng dụng đã nạp ConfigMap/Secret revision nào.
+## 7. Responses Are an Observation Snapshot, Not a Health Guarantee
 
-Nếu consumer cần timestamp, nó có thể tự gắn `receivedAt` khi nhận phản hồi. Giá trị đó có nghĩa “thời điểm nhận ở client”, không được đổi tên thành “thời điểm Pod được kiểm tra khỏe”.
+Suppose events occur in sequence:
 
-Điều kiện readiness của endpoint là dữ liệu nguồn quan trọng, nhưng payload instance không nhất thiết xuất mọi condition của Kubernetes. Muốn điều tra terminating hoặc not-ready, đọc nguồn endpoint tương ứng. EndpointSlice có các condition như `ready`, `serving`, `terminating`; không suy diễn chúng chỉ từ việc JSON có một địa chỉ. [Điều kiện endpoint trong Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+```text
+T0: a Pod leaves Ready state
+T1: endpoint source is updated
+T2: Discovery Server receives the change
+T3: consumer receives the new response
+T4: consumer sends a business request
+```
 
-## 8. Rỗng, thiếu trường và lỗi là những trạng thái khác nhau
+There is latency between milestones. An instance present at T3 can still lose connectivity at T4. Therefore, enforce request timeouts, appropriate failure handling, and cache retention limits; do not cache IP lists forever.
 
-| Dữ liệu hoặc hiện tượng | Cách hiểu ban đầu | Điều cần kiểm tra tiếp |
+At the same time, a typical discovery response does not contain the following fields under this lesson's example contract:
+
+- Measured `UP`/`DOWN` status from a business request at the moment the consumer uses it.
+- `observedAt`, TTL, or Kubernetes `resourceVersion` for the entire result.
+- An atomic transactional guarantee that all services in `/apps` come from the exact same instant.
+- Backend access tokens or confirmation of which ConfigMap/Secret revision the application has loaded.
+
+If a consumer needs a timestamp, it can attach `receivedAt` itself upon receiving the response. That value means "time received at client", and must not be renamed "time Pod was verified healthy."
+
+Endpoint readiness conditions are important source data, but the instance payload does not necessarily export every Kubernetes condition. To investigate terminating or not-ready states, inspect the underlying endpoint source. EndpointSlice has conditions such as `ready`, `serving`, and `terminating`; do not infer them solely from the JSON containing an address. [Endpoint conditions in Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+
+## 8. Empty, Missing Fields, and Errors Are Distinct States
+
+| Data or symptom | Initial interpretation | What to check next |
 | --- | --- | --- |
-| `/apps` trả `[]` | Danh mục đang đọc không có mục nào | Phạm vi server, bộ lọc, nguồn dữ liệu và log |
-| Một mục có `serviceInstances: []` | Tên dịch vụ có trong danh mục nhưng chưa có instance được trả về | Selector, endpoint, readiness và quá trình hội tụ |
-| `/apps/orders` trả `[]` | Không có instance được truy vấn trả về lúc đó | Chưa đủ kết luận Service đã bị xóa |
-| `metadata: {}` | Map hiện tại không có thuộc tính | Có thể do cấu hình xuất metadata |
-| Một khóa metadata không tồn tại | Không có dữ liệu cho khóa đó | Áp dụng quy tắc thiếu khóa đã định nghĩa |
-| `cluster: null` | Không có giá trị cluster ở trường đó | Dùng nguồn định danh tin cậy khác nếu cần |
-| Body HTTP rỗng | Chưa có JSON để parse | Status, loại truy vấn và hành vi phiên bản |
-| HTTP 401/403 | Quyền gọi HTTP API bị từ chối ở một lớp | Auth của server, ingress hoặc proxy |
-| HTTP 5xx, timeout, body không hợp lệ | Lỗi lấy dữ liệu hoặc lỗi dịch vụ trung gian | Không chuyển thành danh sách rỗng im lặng |
+| `/apps` returns `[]` | The catalog being read has no entries | Server scope, filters, data sources, and logs |
+| An entry has `serviceInstances: []` | Service name is in catalog, but no instances returned yet | Selector, endpoints, readiness, and convergence |
+| `/apps/orders` returns `[]` | No instances returned for the queried service then | Not enough to conclude the Service was deleted |
+| `metadata: {}` | The map currently has no attributes | Possibly due to metadata export configuration |
+| A metadata key does not exist | No data for that key | Apply defined missing-key rule |
+| `cluster: null` | No cluster value in that field | Use another trusted identifier source if needed |
+| Empty HTTP body | No JSON to parse | Status, query type, and version behavior |
+| HTTP 401/403 | HTTP API call permission denied at some layer | Auth on server, ingress, or proxy |
+| HTTP 5xx, timeout, invalid body | Data-retrieval error or intermediary service error | Do not silently convert into an empty list |
 
-Một chính sách vận hành có thể cho phép dùng cache cũ trong thời gian ngắn khi discovery lỗi. Khi đó phải đánh dấu nguồn dữ liệu đang cũ, giới hạn tuổi cache và ghi nhận lỗi gốc. Không biến lỗi parse thành “không có dịch vụ” rồi báo hệ thống bình thường.
+An operational policy may allow using a stale cache briefly when discovery fails. In that case, flag the data source as stale, bound cache age, and log the root error. Never turn a parse failure into "no services" and report the system as healthy.
 
-Tương tự, lỗi HTTP 403 mà consumer nhận từ endpoint discovery không tự chứng minh ServiceAccount của server thiếu quyền Kubernetes. Đây là hai chặng phân quyền khác nhau. Muốn kết luận server thiếu RBAC, cần log hoặc bằng chứng lỗi gọi Kubernetes API ở phía server.
+Similarly, an HTTP 403 received by a consumer from the discovery endpoint does not by itself prove the server's ServiceAccount lacks Kubernetes permissions. Those are two different authorization hops. To conclude the server lacks RBAC, obtain server logs or evidence of Kubernetes API errors on the server side.
 
-## 9. Đọc phản hồi thực tế bằng PowerShell
+## 9. Reading Actual Responses with PowerShell
 
-### 9.1. Chuẩn bị một đường truy cập chẩn đoán
+### 9.1. Prepare a Diagnostic Access Path
 
-Giả sử cụm đã có Service tên `spring-cloud-kubernetes-discoveryserver` trong namespace `discovery-system`, công bố cổng 80. Giữ lệnh sau trong một terminal:
+Suppose the cluster has a Service named `spring-cloud-kubernetes-discoveryserver` in the `discovery-system` namespace exposing port 80. Keep the following command running in one terminal:
 
 ```powershell
 kubectl port-forward service/spring-cloud-kubernetes-discoveryserver -n discovery-system 18761:80
 ```
 
-Tên, namespace và cổng trong lệnh là giả định của ví dụ; thay bằng tài nguyên được triển khai thực tế. Port-forward giúp lấy phản hồi trên máy phát triển nhưng không làm cho địa chỉ Pod trong JSON trở nên truy cập được từ máy đó.
+The name, namespace, and port in the command are example assumptions; replace them with the actually deployed resources. Port-forward lets you fetch the response on a development machine, but does not make Pod addresses in the JSON reachable from that machine.
 
-Ở terminal khác:
+In another terminal:
 
 ```powershell
 $discoveryBase = 'http://127.0.0.1:18761'
 curl.exe --silent --show-error --fail-with-body --max-time 10 -H 'Accept: application/json' "$discoveryBase/apps"
 ```
 
-Dùng `curl.exe` để tránh nhầm với alias của PowerShell cũ. Cờ `--fail-with-body` cần bản curl hỗ trợ; có thể dùng `Invoke-WebRequest` như bước sau nếu môi trường không có cờ này. Không đưa credential vào lệnh mẫu hoặc lịch sử shell; nếu API có xác thực, dùng cơ chế quản lý credential của môi trường thực hành.
+Use `curl.exe` to avoid confusion with the legacy PowerShell alias. The `--fail-with-body` flag requires a supporting curl version; you can use `Invoke-WebRequest` as in the next step if the environment lacks this flag. Do not put credentials into sample commands or shell history; if the API requires authentication, use the credential management mechanism of your practice environment.
 
-### 9.2. Kiểm tra hình dạng trước khi duyệt
+### 9.2. Validate Shape Before Iterating
 
-Ví dụ đọc `/apps` và liệt kê các instance của `orders`:
+Example reading `/apps` and listing instances of `orders`:
 
 ```powershell
 $response = Invoke-WebRequest `
@@ -412,34 +412,34 @@ $response = Invoke-WebRequest `
 
 $contentType = [string]$response.Headers['Content-Type']
 if ($contentType -notmatch '^application/json(?:\s*;|$)') {
-    throw "Content-Type không đúng hợp đồng: $contentType"
+    throw "Content-Type does not match contract: $contentType"
 }
 $body = [string]$response.Content
 if ([string]::IsNullOrWhiteSpace($body)) {
-    throw 'Body rỗng, không thể coi là danh mục JSON'
+    throw 'Empty body, cannot be treated as a JSON catalog'
 }
 if (-not $body.TrimStart().StartsWith('[')) {
-    throw 'Đang chờ mảng danh mục ở gốc JSON'
+    throw 'Expected a catalog array at the JSON root'
 }
 $catalog = @($body | ConvertFrom-Json -ErrorAction Stop)
 $orders = @($catalog | Where-Object { $_.name -eq 'orders' })
 if ($orders.Count -ne 1) {
-    throw 'Không tìm thấy đúng một nhóm tên orders trong phản hồi'
+    throw 'Did not find exactly one group named orders in the response'
 }
 $instances = @($orders[0].serviceInstances)
 if ($instances.Count -eq 0) {
-    throw 'Có nhóm orders nhưng ca thử cần ít nhất một instance'
+    throw 'Group orders exists, but the test case requires at least one instance'
 }
 $instances | Select-Object serviceId, instanceId, namespace, host, port, secure, uri
 ```
 
-Đây là bước thăm dò cho một hợp đồng cụ thể, không phải bộ kiểm tra schema tổng quát. Đặc biệt, `@(...)` giúp xử lý kết quả có 0, 1 hoặc nhiều phần tử trong PowerShell; nó không chứng minh từng phần tử đúng kiểu.
+This is a probing step for a specific contract, not a general-purpose schema validator. In particular, `@(...)` handles results with 0, 1, or many elements in PowerShell; it does not prove each element has the right type.
 
-Nếu cần `/apps/orders`, bỏ bước đọc object bọc và duyệt trực tiếp mảng instance của endpoint đó. Không truy cập `.serviceInstances` trên kết quả `/apps/orders`.
+If `/apps/orders` is needed, skip reading the wrapper object and iterate directly over that endpoint's instance array. Do not access `.serviceInstances` on the `/apps/orders` result.
 
-### 9.3. Đi từ danh sách đến chi tiết
+### 9.3. Moving from List to Detail
 
-Sau khi có `$instances` từ bước trước, dùng một ID vừa đọc để minh họa truy vấn chi tiết:
+After obtaining `$instances` from the previous step, use one read ID to illustrate a detail query:
 
 ```powershell
 $serviceSegment = [uri]::EscapeDataString('orders')
@@ -451,13 +451,13 @@ $detail = Invoke-RestMethod `
 $detail | Select-Object serviceId, instanceId, namespace, host, port, uri
 ```
 
-Việc dùng phần tử đầu ở đây chỉ phục vụ ví dụ chuyển từ danh sách sang một bản ghi chi tiết. Đây không phải thuật toán cân bằng tải và không cam kết phần tử đầu ổn định qua các lần đọc.
+Taking the first element here only illustrates moving from a list to one detail record. It is not a load-balancing algorithm and does not guarantee the first element remains stable across reads.
 
-Instance có thể biến mất giữa hai request. Khi đó xử lý tình huống không tìm thấy theo hợp đồng server, rồi có thể đọc lại danh sách với số lần thử hữu hạn. Không giữ ID cũ và lặp vô hạn.
+An instance can disappear between two requests. Handle not-found cases per server contract, and optionally re-read the list with a bounded retry count. Do not keep an old ID and loop endlessly.
 
-### 9.4. Đối chiếu khi dữ liệu gây nghi ngờ
+### 9.4. Cross-Checking When Data Looks Suspicious
 
-Khi có quyền đọc namespace chứa ứng dụng:
+When you have read permissions in the application's namespace:
 
 ```powershell
 kubectl get service orders -n shop -o yaml
@@ -465,21 +465,21 @@ kubectl get pods -n shop -l app=orders -o wide
 kubectl get endpointslices.discovery.k8s.io -n shop -l kubernetes.io/service-name=orders -o yaml
 ```
 
-Nếu server đang dùng nguồn Endpoints, đối chiếu thêm đúng nguồn đó:
+If the server uses the Endpoints source, cross-check that exact source as well:
 
 ```powershell
 kubectl get endpoints orders -n shop -o yaml
 ```
 
-Nguồn endpoint phải phù hợp cấu hình server. Không coi việc EndpointSlice đúng là bằng chứng server chắc chắn đã đọc được slice; server có thể đang dùng Endpoints hoặc thiếu quyền ở API group tương ứng.
+The endpoint source must match the server's configuration. Do not treat a valid EndpointSlice as proof the server definitely read that slice; the server might be using Endpoints or lack permissions on the corresponding API group.
 
-Khi đối chiếu nhiều slice, giữ quan hệ địa chỉ–cổng trong từng slice. Hai IP thuộc hai nhóm cổng khác nhau không được ghép chéo để tạo ra một instance chưa từng tồn tại.
+When cross-checking multiple slices, keep address–port relationships within each slice. Two IPs belonging to two different port groups must not be cross-combined to invent an instance that never existed.
 
-## 10. Dùng dữ liệu qua DiscoveryClient trong ứng dụng Spring
+## 10. Using Data via DiscoveryClient in a Spring Application
 
-Ứng dụng Spring có thể dùng starter HTTP discovery `spring-cloud-starter-kubernetes-discoveryclient` rồi làm việc với abstraction `DiscoveryClient`, thay vì tự duy trì parser REST. Starter này phục vụ luồng HTTP Discovery Server. [Tài liệu Discovery Server](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
+A Spring application can use the HTTP discovery starter `spring-cloud-starter-kubernetes-discoveryclient` and work with the `DiscoveryClient` abstraction, instead of maintaining a custom REST parser. This starter serves the HTTP Discovery Server flow. [Discovery Server documentation](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-discoveryserver.html).
 
-Ví dụ thuộc tính client, với tên Service và domain cụm phù hợp triển khai giả định:
+Example client property, with Service name and cluster domain matching the hypothetical deployment:
 
 ```yaml
 spring:
@@ -489,9 +489,9 @@ spring:
         discovery-server-url: http://spring-cloud-kubernetes-discoveryserver.discovery-system.svc.cluster.local
 ```
 
-Thuộc tính trên chỉ định URL server; không làm client nhận quyền đọc Kubernetes API hoặc thay đổi phạm vi namespace mà server quan sát. Trong môi trường có domain cụm khác, proxy hoặc TLS, dùng URL thực tế của hệ thống. [Thuộc tính discovery-server-url](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+The property above specifies the server URL; it does not grant the client Kubernetes API read permissions or change the namespace scope observed by the server. In environments with a different cluster domain, proxy, or TLS, use the system's actual URL. [discovery-server-url property](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-Một component chỉ đọc các URI được khám phá có thể viết:
+A component that only reads discovered URIs can be written as:
 
 ```java
 package example.discovery;
@@ -518,56 +518,56 @@ public class OrdersDiscoveryView {
 }
 ```
 
-Ví dụ giả định dự án đã cấu hình bộ phiên bản tương thích và có bean discovery. Phương thức chỉ trả danh sách hiện tại; nó chưa chọn backend, chưa gọi HTTP và chưa thực hiện kiểm tra sức khỏe.
+The example assumes the project is configured with compatible versions and has a discovery bean. The method only returns the current list; it does not select a backend, make HTTP calls, or perform health checks.
 
-Dùng abstraction giảm phụ thuộc vào chi tiết serialization. Tuy vậy consumer vẫn phải quyết định cách xử lý danh sách rỗng, namespace mong muốn, URI không dùng được và lỗi request. Nếu cần đọc JSON trực tiếp vì viết công cụ đa ngôn ngữ, hãy quản lý schema như một hợp đồng phiên bản riêng.
+Using the abstraction reduces coupling to serialization details. Even so, consumers must still decide how to handle an empty list, expected namespace, unusable URIs, and request failures. If direct JSON reading is required for a polyglot tool, manage the schema as a versioned contract of its own.
 
-## 11. Quy tắc cho consumer đọc JSON trực tiếp
+## 11. Rules for Consumers Reading JSON Directly
 
-Một consumer bền vững cần tách ba bước: lấy phản hồi, xác thực hợp đồng, rồi mới dùng dữ liệu.
+A resilient consumer must separate three steps: fetch response, validate contract, then use data.
 
-1. **Xác thực giao vận:** đặt timeout, kiểm tra HTTP status, Content-Type, giới hạn kích thước body phù hợp số dịch vụ.
-2. **Xác thực hình dạng:** gốc là mảng hay object theo endpoint; phân biệt mảng instance với object bọc dịch vụ.
-3. **Xác thực kiểu cốt lõi:** chuỗi cho định danh/host, số nguyên cho cổng, Boolean cho secure. Không âm thầm dùng cổng 0 hoặc secure=false chỉ vì trường bắt buộc bị thiếu.
-4. **Xác thực ngữ nghĩa:** serviceId, namespace, nguồn server và URI thuộc phạm vi consumer được phép sử dụng.
-5. **Dung nạp mở rộng có kiểm soát:** trường lạ có thể được bỏ qua, nhưng trường cốt lõi sai kiểu phải tạo lỗi có thể quan sát.
-6. **Giữ phân biệt trạng thái:** không có instance, lỗi đọc discovery và dữ liệu không hợp lệ phải có cách xử lý riêng.
+1. **Validate transport:** set timeouts, check HTTP status, Content-Type, and a body size limit appropriate for the number of services.
+2. **Validate shape:** root is an array or object per endpoint; distinguish an instance array from a service wrapper object.
+3. **Validate core types:** strings for identifiers/host, integer for port, Boolean for secure. Do not silently default to port 0 or `secure=false` merely because a required field is missing.
+4. **Validate semantics:** `serviceId`, `namespace`, server source, and URI fall within the consumer's permitted scope.
+5. **Controlled extensibility tolerance:** unknown fields may be ignored, but wrong types on core fields must produce an observable error.
+6. **Preserve state distinctions:** zero instances, discovery read errors, and invalid payloads must each have distinct handling.
 
-Với consumer chỉ hỗ trợ backend HTTP/HTTPS trực tiếp, một chính sách tối thiểu là: có serviceId và host, cổng trong 1–65535, URI tuyệt đối thuộc scheme được phép, không chứa userinfo, namespace đúng môi trường và không mâu thuẫn giữa các trường kết nối. Đối với ExternalName hoặc mô hình cổng đặc biệt, phải có nhánh hợp đồng riêng trước khi chấp nhận.
+For a consumer supporting only direct HTTP/HTTPS backends, a minimal policy is: `serviceId` and `host` present, port within 1–65535, absolute URI with an allowed scheme, no userinfo, expected environment `namespace`, and no conflicts across connection fields. For ExternalName or special port models, require an explicit contract branch before accepting.
 
-Metadata thuộc quyền thay đổi của các chủ tài nguyên và cấu hình server. Không dùng một annotation tùy ý làm bằng chứng phân quyền người dùng. Nếu có logic routing theo metadata, xác định rõ danh sách khóa, kiểu giá trị và bên được phép sửa chúng.
+Metadata is mutable by resource owners and server configuration. Do not use an arbitrary annotation as proof of user authorization. If routing logic depends on metadata, specify the allowed keys, value types, and who is permitted to modify them.
 
-Thứ tự phần tử JSON object không có ý nghĩa lựa chọn backend. Thứ tự instance trong mảng cũng không nên được nâng thành độ ưu tiên nếu server không có cam kết về thứ tự. Khi so sánh hai phản hồi, dùng khóa nhận diện và tập dữ liệu có ý nghĩa thay vì so nguyên chuỗi JSON.
+JSON object key order carries no backend selection meaning. Instance order in an array should likewise not be promoted to priority if the server makes no ordering guarantee. When comparing two responses, compare by identity keys and meaningful field sets rather than comparing raw JSON strings.
 
-## 12. Các tình huống nên dùng để kiểm chứng cách đọc
+## 12. Scenarios to Use for Verifying Parsing Logic
 
-Các phép kiểm chứng sau phục vụ consumer của bạn; không phải yêu cầu sửa payload server để làm vừa parser.
+The following checks test your consumer; they are not requests to modify server payloads to fit a parser.
 
-| Tình huống đầu vào | Kết quả consumer cần thể hiện |
+| Input scenario | Expected consumer outcome |
 | --- | --- |
-| Hai instance hợp lệ của cùng dịch vụ | Giữ đủ hai đích; không mất phần tử do giả định chỉ có một |
-| Cùng serviceId nhưng khác namespace | Nhận diện môi trường, lọc hoặc từ chối theo chính sách |
-| Instance bị thay trong lần đọc kế tiếp | Cập nhật tập đích, không dùng IP cũ vô hạn |
-| `metadata` rỗng hoặc thiếu khóa tùy chọn | Xử lý được và không bịa giá trị nghiệp vụ |
-| Có thêm trường mở rộng chưa biết | Đọc được phần hợp đồng đang hỗ trợ |
-| `secure` là chuỗi `"false"` trong hợp đồng yêu cầu Boolean | Báo dữ liệu sai kiểu |
-| Danh sách rỗng hợp lệ | Đi vào nhánh không có instance, không báo parse lỗi |
-| HTTP lỗi hoặc body HTML | Đi vào nhánh lỗi lấy dữ liệu, không giả thành `[]` |
-| URI không hợp lệ hoặc cổng không hỗ trợ | Từ chối có nguyên nhân trước khi gửi request |
-| Instance có mặt nhưng backend không phản hồi | Ghi nhận lỗi đường gọi nghiệp vụ, không kết luận JSON sai chỉ vì kết nối thất bại |
+| Two valid instances of the same service | Keep both targets; do not drop elements by assuming there is only one |
+| Same `serviceId` in different namespaces | Identify environment, filter or reject per policy |
+| Instance replaced on subsequent read | Update target set, do not keep old IP indefinitely |
+| Empty `metadata` or missing optional key | Handle cleanly without inventing business values |
+| Unknown extension fields present | Read the supported portion of the contract |
+| `secure` is string `"false"` in a contract requiring Boolean | Report type mismatch error |
+| Valid empty list | Enter no-instance branch, do not report a parse error |
+| HTTP error or HTML body | Enter data-retrieval error branch, do not fake `[]` |
+| Invalid URI or unsupported port | Reject with reason before sending requests |
+| Instance present but backend unresponsive | Record business-call error, do not conclude JSON is invalid solely because connection failed |
 
-Đối với bài toán thực tế, chọn một instance và đối chiếu đủ bốn lớp: Service định nghĩa gì, nguồn endpoint công bố gì, Discovery Server trả gì và ứng dụng gọi nhận được gì. Chỉ khi các lớp đó thống nhất mới có bằng chứng đầy đủ cho một đường gọi.
+For a real-world check, pick one instance and cross-check all four layers: what the Service defines, what the endpoint source publishes, what Discovery Server returns, and what the calling application receives. Only when those layers agree is there complete evidence for a call path.
 
-## 13. Ranh giới với cấu hình và sức khỏe ứng dụng
+## 13. Boundaries with Configuration and Application Health
 
-Trong phạm vi module, ba câu hỏi thường bị trộn lẫn:
+Within the module's scope, three questions are often conflated:
 
-| Câu hỏi | Nguồn bằng chứng thích hợp |
+| Question | Appropriate source of evidence |
 | --- | --- |
-| Dịch vụ có những đích nào được khám phá? | JSON Discovery Server hoặc DiscoveryClient |
-| Ứng dụng đã nhận ConfigMap/Secret mới chưa? | Cơ chế nạp cấu hình, revision và trạng thái ứng dụng |
-| Backend có xử lý được request hiện tại không? | Readiness phù hợp và phép gọi nghiệp vụ thực tế |
+| Which targets are discovered for the service? | Discovery Server JSON or DiscoveryClient |
+| Has the application received the new ConfigMap/Secret? | Configuration loading mechanism, revision, and application state |
+| Can the backend handle current requests? | Appropriate readiness and actual business calls |
 
-Configuration Watcher hỗ trợ luồng thông báo thay đổi cấu hình theo cách triển khai của hệ thống. Không có cơ sở coi một instance vẫn xuất hiện trong `/apps` là xác nhận refresh đã thành công. Tương tự, phản hồi discovery không phải kho phân phối nội dung Secret cho consumer.
+Configuration Watcher supports the configuration change notification flow according to the system's deployment setup. There is no basis to treat an instance still appearing in `/apps` as confirmation that a refresh succeeded. Similarly, discovery responses are not a distribution store for Secret contents to consumers.
 
-Nếu ứng dụng chỉ cần gọi một Service ổn định qua DNS, không nhất thiết phải đọc danh sách từng Pod. Chọn HTTP Discovery Server khi kiến trúc cần dữ liệu instance qua HTTP, metadata hoặc tích hợp abstraction discovery. Hiểu đúng dữ liệu trả về giúp dùng đúng tính năng cần thiết và giữ việc chẩn đoán dựa trên bằng chứng cụ thể.
+If an application only needs to call one stable Service via DNS, reading a list of individual Pods is unnecessary. Choose HTTP Discovery Server when the architecture needs instance data over HTTP, metadata, or discovery abstraction integration. Understanding the returned data accurately helps you use only the features you need and keeps diagnostics grounded in concrete evidence.

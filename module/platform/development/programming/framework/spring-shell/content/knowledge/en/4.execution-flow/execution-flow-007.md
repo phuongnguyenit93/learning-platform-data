@@ -1,32 +1,32 @@
-# Gọi phương thức xử lý rồi chuyển kết quả thành nội dung hiển thị
+# Invoking the Handler Method and Converting the Result into Display Output
 
-## 1. Luồng từ câu lệnh đến kết quả
+## 1. Flow from Command to Output
 
-Một command thường bắt đầu bằng dòng văn bản do người dùng nhập, ví dụ `product show SKU-001`. Spring Shell phân tích dòng lệnh, tìm command tương ứng, chuyển các đối số và option thành tham số Java, rồi gọi phương thức xử lý. Sau khi phương thức hoàn tất, kết quả được đưa ra shell để người dùng đọc.
+A command typically begins with a line of text entered by the user, such as `product show SKU-001`. Spring Shell parses the command line, looks up the corresponding command, converts arguments and options into Java parameters, and invokes the handler method. Once the method completes, the result is written to the shell so the user can read it.
 
-Trong mô hình annotation của Spring Shell 4.x, phương thức có `@Command` là điểm vào của nghiệp vụ. Spring Shell tạo một command adapter cho phương thức đó. Adapter nhận `CommandContext`, ánh xạ dữ liệu đầu vào vào các tham số phương thức, gọi phương thức trên Spring bean và xử lý kết quả thực thi.
+In Spring Shell 4.x's annotation model, a method annotated with `@Command` is the business entry point. Spring Shell creates a command adapter for that method. The adapter receives `CommandContext`, maps input data into the method's parameters, invokes the method on the Spring bean, and handles the execution result.
 
 ~~~mermaid
 flowchart TD
-    A[Người dùng nhập command] --> B[CommandParser phân tích input]
-    B --> C[CommandRegistry tìm command]
-    C --> D[CommandContext chứa input đã phân tích]
-    D --> E[MethodInvokerCommandAdapter ánh xạ tham số]
-    E --> F[Gọi phương thức @Command]
-    F --> G[Phương thức gọi service và xử lý nghiệp vụ]
-    G --> H{Kiểu kết quả}
-    H -->|Có giá trị trả về| I[Adapter ghi giá trị vào shell output]
-    H -->|void| J[Phương thức ghi qua outputWriter]
-    I --> K[Command adapter trả ExitStatus]
+    A[User enters command] --> B[CommandParser parses input]
+    B --> C[CommandRegistry finds command]
+    C --> D[CommandContext holds parsed input]
+    D --> E[MethodInvokerCommandAdapter maps parameters]
+    E --> F[Invoke @Command method]
+    F --> G[Method calls service and runs business logic]
+    G --> H{Return type}
+    H -->|Has return value| I[Adapter writes value to shell output]
+    H -->|void| J[Method writes via outputWriter]
+    I --> K[Command adapter returns ExitStatus]
     J --> K
-    K --> L[CommandExecutor chuyển trạng thái cho ShellRunner]
+    K --> L[CommandExecutor passes status to ShellRunner]
 ~~~
 
-Điểm cần phân biệt là **giá trị trả về của phương thức command** và **ExitStatus của command** có mục đích khác nhau. Ví dụ, phương thức có thể trả về `String` để hiển thị lời nhắn, trong khi command adapter trả về `ExitStatus` cho bộ thực thi biết thao tác thành công hay thất bại.
+An important distinction is that a **command method's return value** and a **command's `ExitStatus`** serve different purposes. For example, the method might return a `String` to display a message, while the command adapter returns `ExitStatus` to inform the executor whether the operation succeeded or failed.
 
-## 2. Spring Shell gọi phương thức `@Command` như thế nào?
+## 2. How Does Spring Shell Invoke a `@Command` Method?
 
-Ví dụ khai báo một command xem thông tin sản phẩm:
+Example of declaring a command to inspect product details:
 
 ~~~java
 package com.example.inventory;
@@ -46,170 +46,170 @@ public class ProductCommands {
 
     @Command(
             name = "product show",
-            description = "Hiển thị thông tin một sản phẩm",
+            description = "Display information for a product",
             group = "Inventory")
     public String show(
-            @Argument(index = 0, description = "Mã sản phẩm") String sku) {
+            @Argument(index = 0, description = "Product SKU") String sku) {
         Product product = productService.findBySku(sku);
 
-        return "Mã: " + product.sku()
-                + "\nTên: " + product.name()
-                + "\nTồn kho: " + product.quantity();
+        return "SKU: " + product.sku()
+                + "\nName: " + product.name()
+                + "\nStock: " + product.quantity();
     }
 }
 ~~~
 
-Giả sử người dùng nhập:
+Suppose the user enters:
 
 ~~~text
 shell:>product show SKU-001
 ~~~
 
-Spring Shell thực hiện các bước sau:
+Spring Shell performs the following steps:
 
-1. Phân tích `product show` là tên command và `SKU-001` là argument ở vị trí 0.
-2. Tra cứu command đã đăng ký trong `CommandRegistry`.
-3. Đưa giá trị argument vào tham số `sku` theo khai báo `@Argument`.
-4. Gọi phương thức `show(...)` trên bean `ProductCommands` do Spring quản lý.
-5. Phương thức gọi `ProductService` để lấy dữ liệu, sau đó tạo chuỗi kết quả.
-6. Giá trị `String` trả về được ghi vào output của shell.
+1. Parses `product show` as the command name and `SKU-001` as the argument at index 0.
+2. Looks up the registered command in `CommandRegistry`.
+3. Binds the argument value into the `sku` parameter according to the `@Argument` declaration.
+4. Invokes `show(...)` on the Spring-managed `ProductCommands` bean.
+5. The method calls `ProductService` to retrieve data, then builds the result string.
+6. The returned `String` value is written to the shell's output.
 
-Kết quả minh họa:
+Sample output:
 
 ~~~text
-Mã: SKU-001
-Tên: Bàn phím cơ
-Tồn kho: 18
+SKU: SKU-001
+Name: Mechanical keyboard
+Stock: 18
 ~~~
 
-Lớp command không cần tự phân tích chuỗi `product show SKU-001`. Spring Shell đảm nhiệm việc tìm command và ánh xạ argument vào tham số. Phương thức có thể tập trung vào việc gọi service và quyết định nội dung cần hiển thị.
+The command class does not need to manually split `product show SKU-001`. Spring Shell handles finding the command and mapping arguments to parameters. The method can focus on calling the service and deciding what content to display.
 
-## 3. Phương thức trả về giá trị: shell hiển thị kết quả
+## 3. Methods Returning a Value: The Shell Displays the Result
 
-Với command khai báo bằng annotation, nếu phương thức trả về một giá trị, Spring Shell đưa giá trị đó ra shell output. Với thông báo đơn giản, `String` là kiểu trả về dễ kiểm soát và dễ đọc nhất.
+For annotation-declared commands, if a method returns a value, Spring Shell sends that value to the shell output. For simple messages, `String` is the easiest return type to control and read.
 
 ~~~java
-@Command(name = "hello", description = "Chào người dùng")
+@Command(name = "hello", description = "Greet user")
 public String hello(
-        @Option(longName = "name", defaultValue = "bạn") String name) {
-    return "Xin chào, " + name + "!";
+        @Option(longName = "name", defaultValue = "friend") String name) {
+    return "Hello, " + name + "!";
 }
 ~~~
 
-Khi gọi `hello --name=Lan`, shell hiển thị:
+When invoking `hello --name=Lan`, the shell displays:
 
 ~~~text
-Xin chào, Lan!
+Hello, Lan!
 ~~~
 
-Có thể trả về một số kiểu dữ liệu khác nếu nội dung của chúng phù hợp với mục đích hiển thị. Tuy nhiên, với kết quả nghiệp vụ phức tạp, không nên phụ thuộc vào cách `toString()` mặc định của một đối tượng để tạo giao diện ổn định. Hãy chủ động định dạng thành chuỗi có nhãn, thứ tự và cách xuống dòng rõ ràng.
+Other data types can be returned if their content is suitable for display. However, for complex business results, do not rely on an object's default `toString()` to provide a stable UI. Explicitly format a string with clear labels, field ordering, and line breaks.
 
-Ví dụ, thay vì trả về trực tiếp một đối tượng `Product` có thể tạo chuỗi hiển thị:
+For example, instead of returning a `Product` object directly, you can construct a display string:
 
 ~~~java
 @Command(name = "product status")
 public String status() {
     Product product = productService.findFeaturedProduct();
-    return "Sản phẩm: " + product.name()
-            + "\nMã: " + product.sku()
-            + "\nSố lượng: " + product.quantity();
+    return "Product: " + product.name()
+            + "\nSKU: " + product.sku()
+            + "\nQuantity: " + product.quantity();
 }
 ~~~
 
-Kết quả trả về là nội dung dành cho người sử dụng CLI. Nếu command cần trả dữ liệu cho một hệ thống khác tiêu thụ, cần định nghĩa định dạng đầu ra ổn định và xử lý mã thoát riêng; không nên xem dòng chữ được in ra là giao thức dữ liệu mặc định.
+The returned value is content intended for a CLI user. If a command needs to produce data for another system to consume, define a stable output format and handle exit codes explicitly; do not treat printed text as an implicit data protocol.
 
-## 4. Phương thức `void`: chủ động ghi nội dung qua CommandContext
+## 4. `void` Methods: Actively Writing Content via CommandContext
 
-Nếu phương thức trả về `void`, không có giá trị trả về để Spring Shell hiển thị tự động. Trong trường hợp này, command có thể nhận `CommandContext` và ghi nội dung qua `outputWriter()`.
+If a method returns `void`, there is no return value for Spring Shell to display automatically. In this case, the command can accept `CommandContext` and write content via `outputWriter()`.
 
 ~~~java
 import java.io.PrintWriter;
 import org.springframework.shell.core.command.CommandContext;
 import org.springframework.shell.core.command.annotation.Command;
 
-@Command(name = "product list", description = "Liệt kê sản phẩm")
+@Command(name = "product list", description = "List products")
 public void list(CommandContext context) {
     PrintWriter writer = context.outputWriter();
 
-    writer.println("SKU-001  Bàn phím cơ  18");
-    writer.println("SKU-002  Chuột không dây  32");
+    writer.println("SKU-001  Mechanical keyboard  18");
+    writer.println("SKU-002  Wireless mouse  32");
     writer.flush();
 }
 ~~~
 
-`CommandContext` chứa thông tin của lần gọi hiện tại. Trong Spring Shell 4.x, context cung cấp các thành phần như:
+`CommandContext` holds information for the current invocation. In Spring Shell 4.x, the context provides components such as:
 
-- `parsedInput()`: dữ liệu dòng lệnh sau khi đã được phân tích.
-- `commandRegistry()`: registry chứa các command của ứng dụng.
-- `outputWriter()`: `PrintWriter` để ghi nội dung ra shell.
-- `inputReader()`: thành phần đọc dữ liệu nhập trong phiên shell.
-- Các phương thức `getOptionByName(...)`, `getOptionByLongName(...)`, `getOptionByShortName(...)` và `getArgumentByIndex(...)` để tự đọc option hoặc argument đã phân tích khi command cần truy cập dữ liệu qua context.
+- `parsedInput()`: the command-line data after parsing.
+- `commandRegistry()`: the registry holding the application's commands.
+- `outputWriter()`: a `PrintWriter` for writing content to the shell.
+- `inputReader()`: the component for reading input within the shell session.
+- Methods such as `getOptionByName(...)`, `getOptionByLongName(...)`, `getOptionByShortName(...)`, and `getArgumentByIndex(...)` to manually read parsed options or arguments when the command accesses data through the context.
 
-Đối với command annotation, nên khai báo `@Option` và `@Argument` trên tham số phương thức khi muốn Spring Shell ánh xạ đầu vào trực tiếp. `CommandContext` hữu ích khi cần đọc thông tin runtime hoặc ghi output tùy chỉnh.
+For annotated commands, declare `@Option` and `@Argument` on method parameters when you want Spring Shell to map inputs directly. `CommandContext` is useful when reading runtime metadata or writing custom output.
 
-Nên dùng `PrintWriter` từ context thay vì ghi trực tiếp bằng `System.out`, vì writer này gắn với cơ chế output của shell và dễ kiểm soát hơn trong kiểm thử. Gọi `flush()` sau khi ghi để bảo đảm nội dung được đẩy ra luồng output khi cần.
+Use the `PrintWriter` from the context rather than writing directly to `System.out`, because this writer is wired into the shell's output mechanism and is much easier to control in tests. Call `flush()` after writing to ensure content is pushed to the output stream when needed.
 
-## 5. Chọn giữa return value và outputWriter
+## 5. Choosing Between a Return Value and outputWriter
 
-Hai cách đều có thể đưa kết quả ra terminal, nhưng phù hợp với các tình huống khác nhau.
+Both approaches send results to the terminal, but they suit different situations.
 
-| Nhu cầu | Cách nên dùng | Lý do |
+| Need | Recommended approach | Reason |
 |---|---|---|
-| Trả một thông báo ngắn hoặc kết quả tính toán | Phương thức trả `String` hoặc giá trị phù hợp | Mã ngắn, kết quả tập trung tại câu lệnh `return`. |
-| Trình bày nhiều dòng theo từng bước | `void` và `CommandContext.outputWriter()` | Có thể ghi từng phần trong lúc xử lý. |
-| In bảng hoặc danh sách dài | `outputWriter()` kết hợp logic định dạng | Chủ động căn cột, tiêu đề và cách xuống dòng. |
-| Cần hiển thị tiến trình khi tác vụ đang chạy | `outputWriter()` | Có thể ghi và flush nhiều lần trong quá trình xử lý. |
-| Tạo output cần kiểm soát chính xác | Tạo chuỗi đã định dạng hoặc dùng writer | Chủ động về nhãn, thứ tự trường và định dạng. |
+| Returning a short message or computed result | Method returning `String` or an appropriate value | Concise code; the output is centered at the `return` statement. |
+| Presenting multiple lines incrementally | `void` and `CommandContext.outputWriter()` | Allows writing parts step by step during processing. |
+| Printing tables or long lists | `outputWriter()` combined with formatting logic | Full control over column alignment, headers, and line wrapping. |
+| Displaying progress while a task is running | `outputWriter()` | Allows writing and flushing multiple times while processing. |
+| Producing tightly controlled output | Building a formatted string or using the writer | Full control over labels, field ordering, and formatting. |
 
-Không nên vừa `return` một kết quả vừa ghi lại cùng nội dung qua `outputWriter()`, vì người dùng có thể nhìn thấy dữ liệu lặp hai lần. Hãy chọn một đường xuất kết quả chính cho mỗi command.
+Avoid both returning a value and writing the same content through `outputWriter()`, as the user might see duplicate output. Choose one primary output channel per command.
 
-## 6. Phân biệt kết quả hiển thị với ExitStatus
+## 6. Distinguishing Display Output from ExitStatus
 
-Trong Spring Shell 4.x, hợp đồng thực thi ở tầng `Command` là:
+In Spring Shell 4.x, the execution contract at the `Command` layer is:
 
 ~~~java
 ExitStatus execute(CommandContext commandContext) throws Exception;
 ~~~
 
-`ExitStatus` mô tả trạng thái thực thi của command, bao gồm mã và mô tả. Nó không phải chuỗi kết quả mà người dùng muốn xem. Với command khai báo bằng annotation, `MethodInvokerCommandAdapter` thực hiện lời gọi phương thức và chuyển kết quả thực thi thành hợp đồng `Command`; `CommandExecutor` nhận `ExitStatus` từ command.
+`ExitStatus` describes the execution status of a command, consisting of a code and a description. It is not the result string the user wants to read. For annotation-declared commands, `MethodInvokerCommandAdapter` performs the method invocation and adapts the result into the `Command` contract; `CommandExecutor` receives the `ExitStatus` from the command.
 
-Ví dụ về sự khác nhau:
+Example of the difference:
 
 ~~~java
 @Command(name = "stock check")
 public String checkStock() {
-    return "Tồn kho còn đủ hàng";
+    return "Stock is sufficient";
 }
 ~~~
 
-Ở đây:
+Here:
 
-- `"Tồn kho còn đủ hàng"` là giá trị trả về của phương thức, được dùng làm nội dung hiển thị.
-- `ExitStatus` là trạng thái do command adapter trả cho `CommandExecutor` để thể hiện việc thực thi thành công hay có lỗi.
+- `"Stock is sufficient"` is the method's return value, used as display content.
+- `ExitStatus` is the status returned by the command adapter to `CommandExecutor` to indicate whether execution succeeded or errored.
 
-Nếu tự tạo command bằng `AbstractCommand`, bạn trực tiếp triển khai `doExecute(CommandContext)` và trả về `ExitStatus`:
+If you build a command manually with `AbstractCommand`, you directly implement `doExecute(CommandContext)` and return an `ExitStatus`:
 
 ~~~java
 @Bean
 Command stockCheckCommand(StockService stockService) {
-    return new AbstractCommand("stock check", "Kiểm tra tồn kho") {
+    return new AbstractCommand("stock check", "Check stock") {
         @Override
         public ExitStatus doExecute(CommandContext context) {
             int quantity = stockService.availableQuantity();
-            println("Số lượng khả dụng: " + quantity, context);
+            println("Available quantity: " + quantity, context);
             return ExitStatus.OK;
         }
     };
 }
 ~~~
 
-Với cách programmatic này, `println(...)` ghi nội dung và `ExitStatus.OK` báo command hoàn tất thành công. Đây là một mô hình khác với phương thức annotation trả `String`, dù cả hai cuối cùng đều được đưa về hợp đồng `Command` để shell thực thi.
+With this programmatic style, `println(...)` writes the output content and `ExitStatus.OK` indicates the command finished successfully. This is a different model from an annotated method returning `String`, though both ultimately converge onto the `Command` contract for shell execution.
 
-## 7. Xử lý ngoại lệ trong quá trình gọi phương thức
+## 7. Handling Exceptions During Method Invocation
 
-Phương thức command có thể gặp lỗi khi gọi service, đọc tệp, truy cập cơ sở dữ liệu hoặc giao tiếp với hệ thống bên ngoài. Nếu ngoại lệ thoát khỏi phương thức, quá trình thực thi command sẽ đi vào nhánh lỗi.
+Command methods can encounter errors when calling services, reading files, accessing databases, or communicating with external systems. If an exception escapes the method, command execution enters the error branch.
 
-Với Spring Shell 4.x, có thể dùng `ExitStatusExceptionMapper` để chuyển ngoại lệ thành `ExitStatus` có mã và mô tả phù hợp. Mapper có thể được khai báo thành Spring bean và tham chiếu theo tên trong `@Command`.
+In Spring Shell 4.x, you can use `ExitStatusExceptionMapper` to translate exceptions into an `ExitStatus` with an appropriate code and description. The mapper can be declared as a Spring bean and referenced by name in `@Command`.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -224,7 +224,7 @@ class ShellErrorConfiguration {
     ExitStatusExceptionMapper commandErrorMapper() {
         return exception -> {
             if (exception instanceof ProductNotFoundException) {
-                return new ExitStatus(4, "Không tìm thấy sản phẩm");
+                return new ExitStatus(4, "Product not found");
             }
             return ExitStatus.EXECUTION_ERROR;
         };
@@ -232,54 +232,54 @@ class ShellErrorConfiguration {
 }
 ~~~
 
-Gắn mapper vào command:
+Attach the mapper to the command:
 
 ~~~java
 @Command(
         name = "product show",
-        description = "Hiển thị thông tin sản phẩm",
+        description = "Display product information",
         exitStatusExceptionMapper = "commandErrorMapper")
 public String show(@Argument(index = 0) String sku) {
     Product product = productService.findBySku(sku);
-    return "Sản phẩm: " + product.name();
+    return "Product: " + product.name();
 }
 ~~~
 
-Trong ứng dụng thực tế, nên phân biệt lỗi người dùng có thể xử lý, chẳng hạn mã sản phẩm không tồn tại hoặc dữ liệu nhập sai, với lỗi hạ tầng như mất kết nối cơ sở dữ liệu. Không hiển thị stack trace hoặc thông tin bí mật như thông tin kết nối và token cho người dùng cuối. Có thể ghi chi tiết kỹ thuật vào log và trả về thông báo ngắn gọn cùng mã trạng thái phù hợp.
+In production applications, distinguish user-recoverable errors, such as a nonexistent product code or invalid input, from infrastructure errors such as a lost database connection. Do not expose stack traces or secrets like connection strings and tokens to end users. Technical details can be written to logs while returning a concise message and appropriate status code.
 
-Mapper quyết định `ExitStatus`; nếu muốn in thêm hướng dẫn cụ thể ra terminal, hãy chủ động ghi thông báo bằng output writer ở nơi phù hợp hoặc tổ chức lớp xử lý lỗi theo quy ước thống nhất của ứng dụng.
+The mapper determines `ExitStatus`; if you want to print additional specific guidance to the terminal, write the message via the output writer where appropriate or organize an error-handling layer following a consistent application convention.
 
-## 8. Định dạng nội dung hiển thị
+## 8. Formatting Display Output
 
-Kết quả command nên được thiết kế theo người đọc. Một thông báo đơn giản có thể chỉ cần một dòng. Khi hiển thị dữ liệu nghiệp vụ, nên giữ thứ tự trường nhất quán và dùng nhãn để tránh gây nhầm lẫn.
+Command results should be designed for the reader. A simple message may need only one line. When displaying business data, keep field ordering consistent and use labels to avoid confusion.
 
-Ví dụ định dạng một sản phẩm:
+Example of formatting a product:
 
 ~~~java
 private String formatProduct(Product product) {
-    return "Mã sản phẩm : " + product.sku() + "\n"
-            + "Tên         : " + product.name() + "\n"
-            + "Tồn kho     : " + product.quantity() + "\n"
-            + "Trạng thái  : " + product.status();
+    return "Product SKU : " + product.sku() + "\n"
+            + "Name        : " + product.name() + "\n"
+            + "Stock       : " + product.quantity() + "\n"
+            + "Status      : " + product.status();
 }
 ~~~
 
-Nếu kết quả gồm nhiều bản ghi, cần tránh nối chuỗi tùy tiện trong nhiều lớp nghiệp vụ. Hãy tách phần định dạng thành một phương thức riêng hoặc một formatter chuyên trách để có thể thay đổi cách trình bày mà không sửa quy tắc nghiệp vụ.
+When output includes many records, avoid ad-hoc string concatenation scattered across business classes. Extract formatting into a dedicated method or specialized formatter so presentation can change without altering business rules.
 
-Một số nguyên tắc hữu ích:
+Some helpful principles:
 
-- Đưa đơn vị đo vào output, ví dụ `18 sản phẩm`, `2.5 GB` hoặc `350 ms`.
-- Dùng nhãn rõ ràng cho các giá trị dễ nhầm lẫn.
-- Với danh sách dài, in tiêu đề cột và căn chỉnh cột nhất quán.
-- Khi không có dữ liệu, hiển thị trạng thái rỗng rõ nghĩa thay vì để output trống.
-- Giữ output dành cho máy đọc ổn định nếu command được gọi từ script; tránh thêm banner hoặc dòng trang trí vào định dạng mà script đang phân tích.
-- Không đưa mật khẩu, token, thông tin cá nhân hoặc dữ liệu nhạy cảm vào kết quả thông thường.
+- Include units of measurement in output, such as `18 items`, `2.5 GB`, or `350 ms`.
+- Use clear labels for easily confused values.
+- For long lists, print column headers and align columns consistently.
+- When there is no data, display a clear empty state instead of blank output.
+- Keep machine-readable output stable if the command is called from scripts; avoid adding banners or decorative lines to formats that scripts parse.
+- Do not include passwords, tokens, personal information, or sensitive data in ordinary output.
 
-## 9. Kiểm thử phương thức xử lý và nội dung output
+## 9. Testing the Handler Method and Output Content
 
-Nên kiểm tra riêng hai phần: nghiệp vụ do service thực hiện và hành vi của command khi gọi service rồi tạo output.
+Test two parts separately: the business logic performed by the service, and the command's behavior when calling the service and producing output.
 
-Với command Spring Shell, có thể sử dụng các tiện ích kiểm thử của Spring Shell như `@ShellTest`, `ShellTestClient` và `ShellAssertions` để gửi command và kiểm tra nội dung hiển thị. Ví dụ minh họa:
+For Spring Shell commands, you can use Spring Shell testing utilities such as `@ShellTest`, `ShellTestClient`, and `ShellAssertions` to send commands and inspect the rendered display. Illustrative example:
 
 ~~~java
 @SpringBootApplication
@@ -308,32 +308,32 @@ class GreetingCommandTests {
 }
 ~~~
 
-Kiểm thử nên bao gồm:
+Testing should cover:
 
-1. Gọi command với đầu vào hợp lệ và xác nhận phương thức xử lý được thực thi.
-2. Kiểm tra nội dung trả về được hiển thị đúng, bao gồm xuống dòng và nhãn.
-3. Với command dùng `outputWriter()`, xác nhận toàn bộ nội dung đã được ghi ra shell.
-4. Giả lập service ném ngoại lệ và xác nhận lỗi được chuyển thành thông báo hoặc `ExitStatus` theo cấu hình.
-5. Kiểm tra trường hợp không tìm thấy dữ liệu và trường hợp danh sách rỗng.
+1. Invoking the command with valid input and verifying the handler method executes.
+2. Verifying returned content renders properly, including line breaks and labels.
+3. For commands using `outputWriter()`, confirming all content was written to the shell.
+4. Simulating the service throwing an exception and confirming the error maps to a message or `ExitStatus` as configured.
+5. Testing not-found cases and empty-list cases.
 
-Khi kiểm thử toàn bộ ứng dụng Spring Boot, cần chọn chế độ shell phù hợp để runner không chờ nhập liệu tương tác trong môi trường test tự động. Các bài kiểm thử command riêng bằng `ShellTestClient` giúp gửi nhiều lệnh trong cùng test context và xác nhận màn hình sau từng lần gọi.
+When testing a full Spring Boot application, pick an appropriate shell mode so the runner does not block waiting for interactive input in an automated test environment. Focused command tests with `ShellTestClient` let you send multiple commands in the same test context and assert on the screen after each invocation.
 
-## 10. Quy trình triển khai một command có output rõ ràng
+## 10. Workflow for Implementing a Command with Clear Output
 
-Khi tạo command mới, có thể áp dụng trình tự sau:
+When creating a new command, you can follow this sequence:
 
-1. Xác định dữ liệu đầu vào mà người dùng cung cấp và khai báo bằng `@Argument` hoặc `@Option`.
-2. Gọi service nghiệp vụ từ phương thức command; giữ các quy tắc nghiệp vụ ở service.
-3. Chọn kiểu trả về. Dùng `String` khi chỉ cần trả một kết quả hiển thị; dùng `void` và `CommandContext.outputWriter()` khi cần ghi nhiều phần hoặc điều khiển luồng output.
-4. Định dạng dữ liệu thành thông báo có nhãn, đơn vị và thứ tự trường rõ ràng.
-5. Quy định cách xử lý ngoại lệ và mã `ExitStatus` để script có thể nhận biết thành công hoặc thất bại.
-6. Kiểm thử cả nội dung hiển thị lẫn trạng thái thực thi.
+1. Identify the inputs provided by the user and declare them with `@Argument` or `@Option`.
+2. Call the business service from the command method; keep business rules in the service.
+3. Choose the return style. Use `String` when returning a single display result; use `void` and `CommandContext.outputWriter()` when writing multiple parts or controlling the output stream.
+4. Format data into messages with clear labels, units, and field ordering.
+5. Define exception handling and `ExitStatus` codes so scripts can detect success or failure.
+6. Test both display content and execution status.
 
-## Kết luận
+## Conclusion
 
-Spring Shell 4.x phân tích dòng lệnh, tìm command và gọi phương thức xử lý thông qua command adapter. Với phương thức `@Command`, giá trị trả về được đưa ra shell output; phương thức `void` có thể chủ động ghi qua `CommandContext.outputWriter()`. `ExitStatus` là trạng thái thực thi của command, tách biệt với nội dung người dùng nhìn thấy. Khi phân chia rõ nghiệp vụ, định dạng output và trạng thái kết thúc, command sẽ dễ đọc, dễ kiểm thử và đáng tin cậy khi chạy tương tác hoặc trong script.
+Spring Shell 4.x parses the command line, finds the command, and invokes the handler method via a command adapter. For `@Command` methods, the return value is sent to the shell output; `void` methods can actively write via `CommandContext.outputWriter()`. `ExitStatus` represents the command's execution status, separate from the text visible to the user. By cleanly separating business logic, output formatting, and exit status, commands remain readable, testable, and reliable both interactively and in scripts.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.x – Command Registration](https://docs.spring.io/spring-shell/reference/commands/registration.html)
 - [Spring Shell 4.x – Command Syntax](https://docs.spring.io/spring-shell/reference/commands/syntax.html)

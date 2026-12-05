@@ -1,57 +1,57 @@
-# Tra cứu bằng partition key đơn và ghép trong Spring Data Cassandra
+# Lookups by Single and Composite Partition Keys in Spring Data Cassandra
 
-Khi khai báo repository với Spring Data Cassandra, lập trình viên có thể viết `findByCustomerId(...)` hoặc `findByKey_TenantIdAndKey_EventDay(...)` và để framework suy ra truy vấn từ tên phương thức (**derived query**). Nhưng **Cassandra không phải cơ sở dữ liệu quan hệ**: việc Spring Data phân tích được tên method **không có nghĩa CQL tương ứng được Cassandra chấp nhận hoặc chạy hiệu quả**.
+When declaring a repository with Spring Data Cassandra, a developer can write `findByCustomerId(...)` or `findByKey_TenantIdAndKey_EventDay(...)` and let the framework derive the query from the method name (**derived query**). However, **Cassandra is not a relational database**: the fact that Spring Data can parse a method name **does not mean the corresponding CQL will be accepted by Cassandra or execute efficiently**.
 
-Bài thuộc chương **Truy vấn dẫn xuất** của module **SPRING_DATA_CASSANDRA**. Ta sẽ học cách tra cứu theo **partition key đơn** và **partition key ghép**, phân biệt chúng với **full primary key**, định nghĩa entity và `CassandraRepository`, sử dụng `@PrimaryKeyClass`, giới hạn truy vấn khi có clustering columns, cùng những lỗi thiết kế thường gặp khi triển khai `CassandraTemplate` hoặc CQL trực tiếp.
+This lesson is part of the **Derived Queries** chapter in the **SPRING_DATA_CASSANDRA** module. You will learn how to perform lookups by **single partition key** and **composite partition key**, distinguish them from a **full primary key**, define entities and `CassandraRepository`, use `@PrimaryKeyClass`, handle query restrictions when clustering columns are present, and avoid common design pitfalls when working with `CassandraTemplate` or direct CQL.
 
-Mục tiêu sau bài học: nhìn vào một câu `PRIMARY KEY` trong schema, xác định được những tham số mà derived query phải nhận, viết được tên method theo **tên thuộc tính Java**, và biết khi nào cần chuyển sang `@Query` hoặc thiết kế bảng khác.
+Goal after this lesson: by looking at a `PRIMARY KEY` clause in a schema, identify which parameters a derived query must take, write method names based on **Java property names**, and know when to switch to `@Query` or redesign the table.
 
-## 1. Phân biệt partition key và full primary key
+## 1. Distinguishing Partition Keys from Full Primary Keys
 
-Trong Cassandra, **primary key** có cấu trúc:
+In Cassandra, a **primary key** consists of:
 
-- **Partition key:** một hoặc nhiều cột; toàn bộ tổ hợp giá trị được băm thành token để xác định replica giữ partition.
-- **Clustering columns:** các cột theo sau partition key, dùng để sắp xếp và phân biệt các hàng bên trong một partition.
+- **Partition key:** one or more columns; the entire combination of values is hashed into a token to determine the replicas holding the partition.
+- **Clustering columns:** columns following the partition key, used to sort and uniquely identify rows within a partition.
 
-Ba ví dụ CQL:
+Three CQL examples:
 
 ```sql
--- A. Một partition key, không có clustering column.
+-- A. Single partition key, no clustering columns.
 PRIMARY KEY (customer_id)
 
--- B. Một partition key, hai clustering columns.
+-- B. Single partition key, two clustering columns.
 PRIMARY KEY (device_id, recorded_at, event_id)
 
--- C. Partition key ghép gồm tenant_id và event_day;
---    occurred_at và event_id là clustering columns.
+-- C. Composite partition key consisting of tenant_id and event_day;
+--    occurred_at and event_id are clustering columns.
 PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)
 ```
 
-| Định nghĩa | Partition key | Clustering columns | Full primary key |
+| Definition | Partition key | Clustering columns | Full primary key |
 | --- | --- | --- | --- |
-| A | `customer_id` | Không có | `customer_id` |
-| B | `device_id` | `recorded_at`, `event_id` | Cả ba cột |
-| C | `tenant_id`, `event_day` | `occurred_at`, `event_id` | Cả bốn cột |
+| A | `customer_id` | None | `customer_id` |
+| B | `device_id` | `recorded_at`, `event_id` | All three columns |
+| C | `tenant_id`, `event_day` | `occurred_at`, `event_id` | All four columns |
 
-**Điểm mấu chốt:** Ở ví dụ B, partition key vẫn là **đơn**, mặc dù full primary key có **ba cột**. Ở ví dụ C, **hai cặp ngoặc** `((tenant_id, event_day), ...)` mới thể hiện partition key ghép.
+**Key point:** In example B, the partition key is still **single**, even though the full primary key has **three columns**. In example C, the **nested parentheses** `((tenant_id, event_day), ...)` are what denote a composite partition key.
 
 ```mermaid
 flowchart TB
     PK["PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)"]
     PK --> PART["Partition key: tenant_id + event_day"]
     PK --> CL["Clustering: occurred_at + event_id"]
-    PART --> TOKEN["Hash cả tổ hợp thành token"]
-    TOKEN --> REPLICA["Xác định replica"]
-    CL --> ROW["Phân biệt và sắp xếp hàng trong partition"]
+    PART --> TOKEN["Hash entire combination into token"]
+    TOKEN --> REPLICA["Determine replicas"]
+    CL --> ROW["Identify and sort rows within partition"]
 ```
 
-Với bảng B và C, **tra cứu một hàng** thường cần đầy đủ primary key; **tra cứu một nhóm hàng cùng partition** chỉ cần đầy đủ partition key, có thể thêm điều kiện hợp lệ trên clustering columns.
+For tables B and C, **looking up a single row** usually requires the full primary key; **looking up a group of rows in the same partition** only requires the full partition key, optionally with valid conditions on clustering columns.
 
-## 2. Derived query hoạt động như thế nào?
+## 2. How Do Derived Queries Work?
 
-Spring Data phân tích tên phương thức repository theo mẫu `findBy<Property>And<Property>...`. Phần sau `By` dựa trên **tên thuộc tính Java của entity**, không phải tên cột CQL viết kiểu snake_case.
+Spring Data parses repository method names using the pattern `findBy<Property>And<Property>...`. The part after `By` is based on **the entity's Java property names**, not snake_case CQL column names.
 
-Ví dụ:
+Example:
 
 ```java
 public interface CustomerRepository
@@ -61,33 +61,33 @@ public interface CustomerRepository
 }
 ```
 
-Nếu entity có thuộc tính `customerId` với `@PrimaryKey("customer_id")`, Spring Data hiểu `CustomerId` trong tên method là property `customerId` và ánh xạ sang cột CQL `customer_id`.
+If the entity has a `customerId` property annotated with `@PrimaryKey("customer_id")`, Spring Data interprets `CustomerId` in the method name as property `customerId` and maps it to the CQL column `customer_id`.
 
-Quá trình logic:
+Logical process:
 
 ```mermaid
 flowchart LR
     API["Repository method: findByCustomerId(UUID)"]
-    API --> PARSE["Phân tích property customerId"]
+    API --> PARSE["Parse property customerId"]
     PARSE --> MAP["Entity mapping: customerId → customer_id"]
     MAP --> CQL["CQL WHERE customer_id = ?"]
-    CQL --> DB["Cassandra xử lý theo partition key"]
+    CQL --> DB["Cassandra routes by partition key"]
 ```
 
-Những điều **không tự xảy ra**:
+Things that **do not happen automatically**:
 
-1. Spring Data không tự tạo partition key hoặc secondary index để thỏa mọi tên method.
-2. Không có phép JOIN tự động hay truy vấn hiệu quả tùy ý theo một cột thường.
-3. Một method có thể được parser chấp nhận, nhưng CQL phát sinh có thể bị Cassandra từ chối vì thiếu partition key hoặc vi phạm điều kiện clustering.
-4. Tên `findBy...` không thay đổi consistency level, replication factor hoặc kích thước partition.
-5. Với tên thuộc tính lồng nhau hoặc mô hình version-specific, cần kiểm tra CQL thực tế bằng integration test.
+1. Spring Data does not automatically create partition keys or secondary indexes to satisfy arbitrary method names.
+2. There are no automatic JOINs or arbitrary efficient queries by a regular column.
+3. A method may be accepted by the parser, yet the generated CQL can still be rejected by Cassandra for missing a partition key or violating clustering restrictions.
+4. A `findBy...` name does not change the consistency level, replication factor, or partition size.
+5. For nested property names or version-specific models, you must verify the actual CQL using integration tests.
 
-## 3. Tra cứu bằng partition key đơn: bảng hồ sơ khách hàng
+## 3. Lookup by Single Partition Key: Customer Profile Table
 
-Yêu cầu: API lấy một hồ sơ bằng `customer_id`. Schema:
+Requirement: an API to fetch a single profile by `customer_id`. Schema:
 
 ```sql
--- Giả sử keyspace commerce đã được tạo.
+-- Assume the commerce keyspace has already been created.
 CREATE TABLE commerce.customer_profile (
     customer_id uuid PRIMARY KEY,
     display_name text,
@@ -104,7 +104,7 @@ INSERT INTO commerce.customer_profile (
 );
 ```
 
-`customer_id` là một cột partition key và cũng là **toàn bộ primary key**. Truy vấn tương ứng:
+`customer_id` is a single-column partition key and also the **entire primary key**. Corresponding query:
 
 ```sql
 SELECT *
@@ -112,7 +112,7 @@ FROM commerce.customer_profile
 WHERE customer_id = 11111111-1111-1111-1111-111111111111;
 ```
 
-### 3.1. Định nghĩa entity
+### 3.1. Defining the Entity
 
 ```java
 import java.time.Instant;
@@ -152,9 +152,9 @@ public class CustomerProfile {
 }
 ```
 
-Ở đây thuộc tính Java là `customerId`, còn tên cột vật lý là `customer_id`. Method derived query phải dựa trên `customerId`; không viết `findByCustomer_id` chỉ vì CQL dùng dấu gạch dưới.
+Here, the Java property is `customerId`, while the physical column name is `customer_id`. A derived query method must be based on `customerId`; do not write `findByCustomer_id` just because CQL uses an underscore.
 
-### 3.2. Repository và hai cách lấy một hàng
+### 3.2. Repository and Two Ways to Fetch One Row
 
 ```java
 import java.util.Optional;
@@ -168,7 +168,7 @@ public interface CustomerRepository
 }
 ```
 
-Trong service:
+In a service:
 
 ```java
 import java.util.Optional;
@@ -193,32 +193,32 @@ public class CustomerLookupService {
 }
 ```
 
-Vì full primary key chỉ có một cột, cả `findByCustomerId` và `findById` đều giải quyết tra cứu một hàng theo khóa. **`findById` đã được repository kế thừa và thường là lựa chọn đơn giản nhất** khi caller đã có toàn bộ primary key.
+Because the full primary key has only one column, both `findByCustomerId` and `findById` perform a single-row lookup by key. **`findById` is already inherited by the repository and is usually the simplest choice** when the caller already has the complete primary key.
 
-Derived query hữu ích hơn khi API cần diễn đạt ý nghĩa nghiệp vụ, thêm tiêu chí hợp lệ hoặc cung cấp các phương thức khác nhau trên những bảng có clustering columns.
+Derived queries become more useful when the API needs to express business intent, add valid criteria, or expose distinct lookup methods on tables with clustering columns.
 
-### 3.3. Method viết được nhưng không phù hợp schema
+### 3.3. A Method That Compiles but Does Not Fit the Schema
 
-Ví dụ:
+Example:
 
 ```java
-// Tên method có thể phân tích được thành property email,
-// nhưng bảng customer_profile không được định tuyến theo email.
+// The method name can be parsed into property email,
+// but the customer_profile table is not routed by email.
 Optional<CustomerProfile> findByEmail(String email);
 ```
 
-CQL ý tưởng:
+Intended CQL:
 
 ```sql
 SELECT * FROM commerce.customer_profile
 WHERE email = 'an@example.test';
 ```
 
-Vì `email` không phải partition key và chưa có index/access path phù hợp, Cassandra không thể thực hiện nó như một point lookup hiệu quả. **Derived query không tự tạo index**. Nếu tra cứu bằng email là yêu cầu chính, có thể cần bảng `customer_by_email` với email là partition key (cùng quy tắc uniqueness và đồng bộ nhiều bảng do nghiệp vụ quản lý).
+Because `email` is not a partition key and has no suitable index/access path, Cassandra cannot execute this as an efficient point lookup. **Derived queries do not automatically create indexes**. If lookup by email is a primary requirement, you may need a `customer_by_email` table with email as the partition key (along with business-managed uniqueness rules and multi-table synchronization).
 
-## 4. Partition key đơn nhưng có nhiều hàng: cần phân biệt full ID
+## 4. Single Partition Key with Multiple Rows: Distinguishing the Full ID
 
-Xét bài toán “lấy các mẫu đo của một thiết bị”. Schema:
+Consider the problem "retrieve measurements for a device". Schema:
 
 ```sql
 CREATE TABLE commerce.readings_by_device (
@@ -230,14 +230,14 @@ CREATE TABLE commerce.readings_by_device (
 ) WITH CLUSTERING ORDER BY (recorded_at DESC, reading_id ASC);
 ```
 
-Ở đây:
+Here:
 
-- Partition key: **chỉ `device_id`**.
+- Partition key: **`device_id` only**.
 - Clustering columns: `recorded_at`, `reading_id`.
-- Full primary key: **cả ba cột**.
-- Một thiết bị có thể có nhiều hàng, nhưng những hàng cùng `device_id` thuộc một partition logic.
+- Full primary key: **all three columns**.
+- One device can have many rows, and all rows sharing the same `device_id` belong to one logical partition.
 
-### 4.1. Lớp khóa đầy đủ
+### 4.1. The Full Key Class
 
 ```java
 import java.io.Serializable;
@@ -291,9 +291,9 @@ public class DeviceReadingKey implements Serializable {
 }
 ```
 
-`@PrimaryKeyClass` biểu diễn toàn bộ full primary key; annotation `PARTITIONED` và `CLUSTERED` phân biệt vai trò của từng cột. Bảng đã được tạo bằng CQL với `recorded_at DESC`; nếu ứng dụng tự sinh schema bằng mapping, cần bảo đảm cấu hình ordering khớp với thứ tự đó.
+`@PrimaryKeyClass` models the entire full primary key; the `PARTITIONED` and `CLUSTERED` annotations distinguish each column's role. The table was created in CQL with `recorded_at DESC`; if the application auto-generates schemas from mappings, ensure the ordering configuration matches that order.
 
-### 4.2. Entity và derived query theo partition key
+### 4.2. Entity and Derived Query by Partition Key
 
 ```java
 import java.math.BigDecimal;
@@ -328,48 +328,48 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 public interface DeviceReadingRepository
         extends CassandraRepository<DeviceReading, DeviceReadingKey> {
 
-    // Key_DeviceId diễn đạt đường dẫn property: key.deviceId.
+    // Key_DeviceId expresses the property path: key.deviceId.
     List<DeviceReading> findByKey_DeviceId(UUID deviceId);
 }
 ```
 
-**Tại sao `Key_DeviceId`?** Java entity có trường `key` thuộc kiểu `DeviceReadingKey`, bên trong có `deviceId`. Dấu gạch dưới trong tên derived query là tín hiệu **định hướng phân tích property path** của Spring Data: `key.deviceId`. Nó không phải dấu gạch dưới của tên cột CQL `device_id`.
+**Why `Key_DeviceId`?** The Java entity has a `key` field of type `DeviceReadingKey`, which contains `deviceId`. The underscore in the derived query name is a signal **guiding Spring Data's property path parser**: `key.deviceId`. It is not the underscore from the CQL column name `device_id`.
 
-Tùy quy tắc parsing và tên các property khác, `findByKeyDeviceId(...)` có thể cũng phân giải đúng. **Dùng `Key_DeviceId` giúp người đọc thấy rõ ranh giới thuộc tính lồng nhau**, giảm mơ hồ; vẫn cần chạy integration test cho phiên bản Spring Data Cassandra được dùng.
+Depending on parsing rules and other property names, `findByKeyDeviceId(...)` might also resolve properly. **Using `Key_DeviceId` makes nested property boundaries explicit to readers**, reducing ambiguity; you should still run integration tests for your Spring Data Cassandra version.
 
-### 4.3. Khác biệt giữa `findById` và `findByKey_DeviceId`
+### 4.3. Difference Between `findById` and `findByKey_DeviceId`
 
 ```java
-// Tìm chính xác MỘT hàng: yêu cầu full primary key.
+// Find exactly ONE row: requires the full primary key.
 DeviceReadingKey fullKey = new DeviceReadingKey();
-// set đủ deviceId, recordedAt, readingId trước khi gọi:
+// set deviceId, recordedAt, and readingId before calling:
 repository.findById(fullKey);
 
-// Tìm NHIỀU hàng của một partition: chỉ cần deviceId.
+// Find MULTIPLE rows in one partition: only needs deviceId.
 repository.findByKey_DeviceId(deviceId);
 ```
 
-`findById` không chấp nhận chỉ `deviceId` rồi ngầm hiểu hai clustering columns còn lại là “mọi giá trị”. Ngược lại, `findByKey_DeviceId` phải có khả năng trả nhiều hàng vì một partition có thể chứa nhiều lần đo.
+`findById` does not accept just `deviceId` and implicitly treat the remaining two clustering columns as "any value". Conversely, `findByKey_DeviceId` must be prepared to return multiple rows because a partition can hold many readings.
 
-CQL tương ứng:
+Corresponding CQL:
 
 ```sql
--- Đọc toàn bộ hàng của một partition logic (cần giới hạn nếu dữ liệu lớn).
+-- Read all rows of a logical partition (bound results if data is large).
 SELECT * FROM commerce.readings_by_device
 WHERE device_id = 11111111-1111-1111-1111-111111111111;
 
--- Đọc một hàng đầy đủ.
+-- Read one complete row.
 SELECT * FROM commerce.readings_by_device
 WHERE device_id = 11111111-1111-1111-1111-111111111111
   AND recorded_at = '2026-11-25T09:00:00Z'
   AND reading_id = 22222222-2222-2222-2222-222222222222;
 ```
 
-**Lưu ý hiệu năng:** Method trả `List` không giới hạn trên một partition dữ liệu lớn có thể tải quá nhiều hàng vào bộ nhớ. Trong sản phẩm thực tế, hãy giới hạn theo thời gian, truy vấn với `LIMIT`, sử dụng paging hoặc thiết kế bucket phù hợp.
+**Performance note:** A method returning an unbounded `List` over a large partition can load too many rows into memory. In production, bound by time, query with `LIMIT`, use paging, or design appropriate buckets.
 
-## 5. Partition key ghép: tra cứu theo đầy đủ tổ hợp khóa
+## 5. Composite Partition Keys: Lookups by the Full Key Combination
 
-Một ứng dụng multi-tenant muốn đọc sự kiện của **một tenant trong một ngày**. Chọn `(tenant_id, event_day)` làm partition key ghép:
+A multi-tenant application wants to read events for **one tenant on one day**. Choose `(tenant_id, event_day)` as the composite partition key:
 
 ```sql
 CREATE TABLE commerce.events_by_tenant_day (
@@ -383,21 +383,21 @@ CREATE TABLE commerce.events_by_tenant_day (
 ) WITH CLUSTERING ORDER BY (occurred_at DESC, event_id ASC);
 ```
 
-Mỗi tổ hợp `('shop-42', '2026-11-25')` là **một partition logic**. Trong partition, `occurred_at` sắp xếp sự kiện theo thời gian và `event_id` phân biệt những bản ghi có timestamp trùng.
+Each combination `('shop-42', '2026-11-25')` is **one logical partition**. Within the partition, `occurred_at` orders events chronologically and `event_id` distinguishes records that share the same timestamp.
 
 ```mermaid
 flowchart LR
     A["tenant=shop-42, day=25"] --> P1["Partition 1"]
     B["tenant=shop-42, day=26"] --> P2["Partition 2"]
     C["tenant=shop-99, day=25"] --> P3["Partition 3"]
-    P1 --> R1["Sự kiện theo occurred_at"]
-    P2 --> R2["Sự kiện theo occurred_at"]
-    P3 --> R3["Sự kiện theo occurred_at"]
+    P1 --> R1["Events ordered by occurred_at"]
+    P2 --> R2["Events ordered by occurred_at"]
+    P3 --> R3["Events ordered by occurred_at"]
 ```
 
-Những partition này **có thể** được băm tới token khác nhau, nhưng không bảo đảm nằm trên các node vật lý khác nhau; việc đặt replica tùy thuộc token map và replication strategy.
+These partitions **can** hash to different tokens, though they are not guaranteed to reside on different physical nodes; replica placement depends on the token map and replication strategy.
 
-### 5.1. Lớp primary key gồm bốn cột
+### 5.1. Four-Column Primary Key Class
 
 ```java
 import java.io.Serializable;
@@ -468,9 +468,9 @@ public class TenantEventKey implements Serializable {
 }
 ```
 
-`ordinal` xác định thứ tự cột khóa, còn `type = PARTITIONED` chỉ định hai thành phần partition key. Không nhầm **bốn field trong full key** với **bốn thành phần partition key**.
+`ordinal` specifies key column order, while `type = PARTITIONED` designates the two partition key components. Do not confuse **four fields in the full key** with **four partition key components**.
 
-### 5.2. Entity và repository
+### 5.2. Entity and Repository
 
 ```java
 import org.springframework.data.cassandra.core.mapping.Column;
@@ -510,7 +510,7 @@ import org.springframework.data.cassandra.repository.CassandraRepository;
 public interface TenantEventRepository
         extends CassandraRepository<TenantEvent, TenantEventKey> {
 
-    // Hai đường dẫn property lồng nhau trong key:
+    // Two nested property paths inside key:
     // key.tenantId AND key.eventDay.
     List<TenantEvent> findByKey_TenantIdAndKey_EventDay(
         String tenantId, LocalDate eventDay
@@ -518,7 +518,7 @@ public interface TenantEventRepository
 }
 ```
 
-CQL mà phương thức này **hướng tới**:
+The CQL this method **targets**:
 
 ```sql
 SELECT *
@@ -527,13 +527,13 @@ WHERE tenant_id = 'shop-42'
   AND event_day = '2026-11-25';
 ```
 
-Vì `tenant_id` và `event_day` đều là partition key components, Cassandra có đủ thông tin để xác định một partition. Kết quả có thể gồm nhiều sự kiện, theo thứ tự clustering của bảng khi đọc trong partition đó.
+Because both `tenant_id` and `event_day` are partition key components, Cassandra has enough information to locate a single partition. The result can include multiple events, ordered by the table's clustering order within that partition.
 
-**Điểm khác biệt:** Generic `TenantEventKey` của `CassandraRepository<TenantEvent, TenantEventKey>` là **full primary key**; còn method derived query ở trên **chỉ yêu cầu hai field partition key** để đọc các hàng trong partition.
+**Key distinction:** The generic `TenantEventKey` of `CassandraRepository<TenantEvent, TenantEventKey>` is the **full primary key**; whereas the derived query method above **requires only the two partition key fields** to read rows within the partition.
 
-### 5.3. Nếu muốn đọc một sự kiện cụ thể
+### 5.3. If You Want to Read One Specific Event
 
-Có thể gọi `findById` với **đủ bốn giá trị**:
+You can call `findById` with **all four values**:
 
 ```java
 TenantEventKey exactId = new TenantEventKey(
@@ -546,45 +546,45 @@ TenantEventKey exactId = new TenantEventKey(
 Optional<TenantEvent> one = repository.findById(exactId);
 ```
 
-`findById` dùng full primary key; nó không tự mở rộng `eventDay` thành mọi ngày hoặc giả định clustering columns có thể để `null`.
+`findById` uses the full primary key; it does not expand `eventDay` to all days or assume clustering columns can be left `null`.
 
-## 6. Vì sao không thể bỏ bớt một cột partition key ghép?
+## 6. Why Cannot You Drop a Column from a Composite Partition Key?
 
-Với `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, hai method sau **không tạo được đường đọc một partition đầy đủ**:
+With `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`, the following two methods **do not form a complete single-partition read path**:
 
 ```java
-// Thiếu eventDay.
+// Missing eventDay.
 List<TenantEvent> findByKey_TenantId(String tenantId);
 
-// Thiếu tenantId.
+// Missing tenantId.
 List<TenantEvent> findByKey_EventDay(LocalDate day);
 ```
 
-Các tên method có thể hợp lệ về mặt cú pháp Java và Spring Data property parsing, nhưng Cassandra không thể tra cứu một partition bằng **một phần tổ hợp partition key** trong truy vấn CQL thông thường.
+The method names may be valid in terms of Java syntax and Spring Data property parsing, yet Cassandra cannot look up a partition using **only part of a composite partition key** in a standard CQL query.
 
 ```sql
--- Không đủ full partition key.
+-- Incomplete partition key.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE tenant_id = 'shop-42';
 
--- Không đủ full partition key.
+-- Incomplete partition key.
 SELECT * FROM commerce.events_by_tenant_day
 WHERE event_day = '2026-11-25';
 ```
 
-Nếu ứng dụng cần tất cả sự kiện của tenant trong một tuần, có các hướng:
+If the application needs all events for a tenant over a week, there are several approaches:
 
-1. **Biết trước các ngày cần đọc:** gửi các truy vấn riêng theo cặp `(tenantId, day)` cho từng ngày, giới hạn số partition và hợp nhất dữ liệu phía ứng dụng.
-2. **Tạo bảng phục vụ truy vấn khác:** ví dụ bảng có partition key `tenant_id` với bucket thời gian phù hợp, nếu khối lượng dữ liệu cho phép.
-3. **Dùng hệ tổng hợp/phân tích riêng:** khi cần quét nhiều tenant/ngày trên tập dữ liệu lớn.
+1. **Known set of days to read:** send separate queries per `(tenantId, day)` pair for each day, cap the partition count, and merge data on the application side.
+2. **Create a table serving a different query:** for instance, a table partitioned by `tenant_id` with an appropriate time bucket, if data volume permits.
+3. **Use a dedicated aggregation/analytics system:** when scanning across many tenants/days on large datasets.
 
-Tránh thêm `ALLOW FILTERING` như một cách mặc định để “lách” thiếu khóa, vì có thể dẫn tới chi phí quét rất lớn và khó đoán. Secondary index hoặc các hệ tìm kiếm tích hợp có thể giải quyết một số access pattern, nhưng không biến mọi query thành truy cập partition hiệu quả; cần đánh giá workload, phiên bản Cassandra và giới hạn tài nguyên cụ thể.
+Avoid adding `ALLOW FILTERING` as a default way to "work around" a missing key, because it can incur massive and unpredictable scan costs. Secondary indexes or integrated search engines can address some access patterns, but they do not turn every query into efficient partition access; evaluate the specific workload, Cassandra version, and resource limits.
 
-## 7. Kết hợp điều kiện clustering với partition key
+## 7. Combining Clustering Conditions with the Partition Key
 
-Khi biết đầy đủ partition key, Cassandra còn cho phép dùng các cột clustering **theo thứ tự và quy tắc mà CQL hỗ trợ**.
+Once the full partition key is known, Cassandra also allows clustering columns **in the order and under the rules supported by CQL**.
 
-Ví dụ với bảng `events_by_tenant_day`, tìm sự kiện từ một thời điểm trong ngày:
+For example, with `events_by_tenant_day`, finding events from a point in time on a given day:
 
 ```sql
 SELECT *
@@ -595,9 +595,9 @@ WHERE tenant_id = 'shop-42'
 LIMIT 50;
 ```
 
-`occurred_at` là clustering column đầu tiên, nên điều kiện phạm vi trên cột này là một đường truy vấn tự nhiên khi partition key đã đầy đủ.
+`occurred_at` is the first clustering column, so a range condition on this column is a natural query path once the full partition key is supplied.
 
-Có thể biểu diễn phương thức theo property path:
+You can express the method via property paths:
 
 ```java
 import java.time.Instant;
@@ -615,9 +615,9 @@ public interface TenantEventRepository
 }
 ```
 
-Đây là **cách diễn đạt dự định truy vấn** bằng derived query khi version Spring Data Cassandra hỗ trợ toán tử tương ứng. Cần kiểm tra method parser, CQL tạo ra và khả năng thực thi trên đúng schema; tên method dài và nhiều điều kiện có thể là tín hiệu nên dùng `@Query` để kiểm soát rõ `LIMIT` và kết quả.
+This is **one way to express the intended query** as a derived query when your Spring Data Cassandra version supports the corresponding operator. Verify the method parser, generated CQL, and execution against the exact schema; long method names with many conditions can be a sign to use `@Query` for explicit `LIMIT` and result control.
 
-Ví dụ `@Query` tường minh (dùng như **phương án thay thế** trong cùng repository):
+Explicit `@Query` example (used as an **alternative** in the same repository):
 
 ```java
 import java.time.Instant;
@@ -638,99 +638,99 @@ public interface TenantEventRepository
 }
 ```
 
-Đặt các ví dụ repository trùng tên ở phần khác nhau của bài vào **một interface duy nhất khi triển khai**, không định nghĩa nhiều public interface cùng tên trong một package.
+Place repository examples sharing the same name across different sections of this lesson into **a single interface when implementing**, rather than defining multiple public interfaces with the same name in one package.
 
-**Không tùy ý lọc theo clustering column thứ hai** `event_id` khi không có điều kiện phù hợp trên `occurred_at`. Quy tắc Cassandra thường yêu cầu đi từ trái sang phải theo thứ tự clustering columns; điều kiện phạm vi cũng giới hạn những cột có thể tiếp tục lọc.
+**Do not arbitrarily filter on the second clustering column** `event_id` without a suitable condition on `occurred_at`. Cassandra rules generally require progressing left-to-right along clustering columns; range conditions also restrict which subsequent columns can be filtered.
 
-## 8. Derived query, `@Query` và `findById`: chọn đúng công cụ
+## 8. Derived Queries, `@Query`, and `findById`: Choosing the Right Tool
 
-| Nhu cầu | Cách viết phù hợp | Nhận xét |
+| Requirement | Appropriate Approach | Remarks |
 | --- | --- | --- |
-| Tìm một khách hàng theo `customer_id` | `findById(UUID)` hoặc `findByCustomerId(UUID)` | Full primary key một cột. |
-| Đọc các mẫu đo của một thiết bị | `findByKey_DeviceId(UUID)` | Partition key đơn; có nhiều clustering rows. |
-| Đọc các sự kiện của tenant trong ngày | `findByKey_TenantIdAndKey_EventDay(...)` | Bắt buộc đủ composite partition key. |
-| Đọc đúng một sự kiện | `findById(TenantEventKey)` | Cần full primary key gồm bốn cột. |
-| Đọc 50 sự kiện mới nhất có điều kiện thời gian | `@Query` có full partition key và `LIMIT` | Tường minh và dễ kiểm soát giới hạn. |
-| Đọc mọi sự kiện không biết tenant/ngày | Không nên tạo method scan mặc định | Cần mô hình truy cập hoặc nền tảng xử lý dữ liệu khác. |
+| Find one customer by `customer_id` | `findById(UUID)` or `findByCustomerId(UUID)` | Single-column full primary key. |
+| Read measurements for one device | `findByKey_DeviceId(UUID)` | Single partition key; multiple clustering rows. |
+| Read events for a tenant on a day | `findByKey_TenantIdAndKey_EventDay(...)` | Must include full composite partition key. |
+| Read one exact event | `findById(TenantEventKey)` | Needs four-column full primary key. |
+| Read 50 latest events with time filter | `@Query` with full partition key and `LIMIT` | Explicit and easy to control limits. |
+| Read all events without knowing tenant/day | Do not create a default scan method | Needs a different access model or data processing platform. |
 
-Derived query có lợi khi điều kiện **đơn giản, ổn định, khớp khóa**. `@Query` hữu ích khi cần CQL có `LIMIT`, ràng buộc clustering cụ thể hoặc muốn kiểm soát rõ từng cột. `CassandraTemplate` và `CqlTemplate` được cân nhắc khi cần API query động, options, statement-level consistency hay kiểm soát paging, nhưng **đều bị ràng buộc bởi schema Cassandra**.
+Derived queries shine when conditions are **simple, stable, and aligned with keys**. `@Query` helps when you need CQL with `LIMIT`, specific clustering constraints, or explicit control over selected columns. `CassandraTemplate` and `CqlTemplate` are considered when you need dynamic query APIs, options, statement-level consistency, or paging control, yet **all are constrained by the Cassandra schema**.
 
-Một phương thức tên dài không chứng minh nó tối ưu; chi phí phụ thuộc số partition, số replica, lượng dữ liệu mỗi partition, kết cấu clustering và độ nóng của khóa.
+A long method name does not prove it is optimal; cost depends on partition count, replica count, data volume per partition, clustering structure, and key hotness.
 
-## 9. LIMIT, paging và rủi ro partition quá lớn
+## 9. LIMIT, Paging, and Oversized Partition Risks
 
-Một partition `(tenant_id, event_day)` có thể chứa hàng trăm hoặc hàng triệu sự kiện. Gọi phương thức trả `List<TenantEvent>` không giới hạn có thể gây:
+A `(tenant_id, event_day)` partition can hold hundreds or millions of events. Calling a method returning an unbounded `List<TenantEvent>` can cause:
 
-- Tăng độ trễ request và dữ liệu truyền qua mạng.
-- Dồn bộ nhớ ở service nếu gom kết quả vào `List`.
-- Tăng tải coordinator/replica khi partition rất lớn hoặc đang được ghi liên tục.
-- Khó phân trang ổn định nếu kết quả thay đổi giữa những lần gọi.
+- Higher request latency and network payload size.
+- Service memory pressure from buffering results into a `List`.
+- Higher coordinator/replica load when the partition is huge or under heavy write load.
+- Unstable pagination if results change between calls.
 
-Những giải pháp thường dùng:
+Common solutions:
 
-1. **Giới hạn CQL:** thêm `LIMIT 50` với truy vấn phù hợp.
-2. **Paging state:** dùng cơ chế Cassandra/driver hoặc `Slice<T>` và `Pageable` nếu API Spring Data Cassandra phiên bản đang dùng hỗ trợ đúng yêu cầu. Không giả định có `OFFSET` tùy ý.
-3. **Điều kiện clustering:** truy vấn các sự kiện mới hơn/cũ hơn một mốc thời gian, lưu ý các bản ghi cùng timestamp cần tie-breaker `event_id`.
-4. **Bucket partition:** nếu một tenant/ngày quá lớn, cân nhắc thêm bucket/giờ vào partition key; việc đọc một ngày khi ấy phải fan-out có kiểm soát.
-5. **Giám sát tải:** đo số hàng và byte trên partition nóng, request latency, timeout, số page được đọc và giới hạn bộ nhớ.
+1. **CQL limit:** add `LIMIT 50` on suitable queries.
+2. **Paging state:** use Cassandra/driver mechanisms or `Slice<T>` and `Pageable` if your Spring Data Cassandra version supports your exact needs. Do not assume arbitrary `OFFSET`.
+3. **Clustering conditions:** query events newer or older than a timestamp boundary, keeping in mind records with identical timestamps need tie-breaker `event_id`.
+4. **Partition bucketing:** if one tenant/day grows too large, consider adding a bucket/hour to the partition key; reading a full day then requires controlled fan-out.
+5. **Load monitoring:** track row counts and bytes on hot partitions, request latency, timeouts, pages read, and memory limits.
 
-**Page size khác `LIMIT`:** page size kiểm soát lượng dữ liệu mỗi lần fetch, còn `LIMIT` hạn chế tổng số hàng câu truy vấn trả. Kể cả đã dùng page size nhỏ, method thu thập hết thành `List` vẫn có thể tốn bộ nhớ lớn.
+**Page size differs from `LIMIT`:** page size controls how much data is fetched per round-trip, whereas `LIMIT` caps the total number of rows returned by the query. Even with a small page size, a method collecting everything into a `List` can still consume huge memory.
 
-Khi dùng derived method với tiền tố `findFirst...`/`findTop...`, cần kiểm tra phiên bản Spring Data Cassandra có hỗ trợ cú pháp limiting tương ứng và giới hạn CQL thực tế; không suy luận rằng mọi khả năng query derivation ở JPA đều được chuyển nguyên xi sang Cassandra.
+When using derived methods with `findFirst...`/`findTop...` prefixes, verify whether your Spring Data Cassandra version supports the corresponding limiting syntax and actual CQL limit; do not assume all JPA query derivation features carry over verbatim to Cassandra.
 
-## 10. Tên thuộc tính Java, tên cột CQL và khóa ghép
+## 10. Java Property Names, CQL Column Names, and Composite Keys
 
-Một nguồn lỗi thường gặp là trộn lẫn ba cách biểu diễn:
+A common source of bugs is mixing up three representations:
 
-| Thành phần | Ví dụ | Vai trò |
+| Element | Example | Role |
 | --- | --- | --- |
-| Tên thuộc tính entity | `key` | Trường Java chứa full primary key. |
-| Tên thuộc tính trong key class | `tenantId`, `eventDay` | Property path của method: `key.tenantId`, `key.eventDay`. |
-| Tên cột CQL | `tenant_id`, `event_day` | Tên lưu trong bảng Cassandra. |
-| Annotation mapping | `@PrimaryKeyColumn(name="tenant_id", ...)` | Nối property Java với cột CQL. |
-| Derived method | `findByKey_TenantIdAndKey_EventDay` | Parser làm việc trên **property path Java**. |
+| Entity property name | `key` | Java field holding the full primary key. |
+| Property names in key class | `tenantId`, `eventDay` | Method property paths: `key.tenantId`, `key.eventDay`. |
+| CQL column names | `tenant_id`, `event_day` | Names stored in the Cassandra table. |
+| Mapping annotation | `@PrimaryKeyColumn(name="tenant_id", ...)` | Bridges Java property to CQL column. |
+| Derived method | `findByKey_TenantIdAndKey_EventDay` | Parser operates on **Java property paths**. |
 
-Nếu schema dùng cột quoted/mixed-case, annotation `@Table`, `@Column` và `@PrimaryKeyColumn` phải phản ánh đúng identifier CQL. Đổi tên trong annotation **không tự thay đổi schema Cassandra**; cần migration riêng khi thật sự đổi cột.
+If the schema uses quoted/mixed-case columns, `@Table`, `@Column`, and `@PrimaryKeyColumn` annotations must reflect the exact CQL identifiers. Renaming annotations **does not automatically alter the Cassandra schema**; a separate migration is needed when columns actually change.
 
-Ví dụ sai phổ biến:
+Common anti-pattern:
 
 ```java
-// Không đặt tên method bằng snake_case của CQL:
+// Do not name methods using CQL snake_case:
 List<TenantEvent> findByTenant_idAndEvent_day(
     String tenantId, LocalDate day
 );
 ```
 
-Nếu entity không có các property Java tương ứng như cấu trúc tên parser đang hiểu, method có thể không tạo được repository query hoặc tạo truy vấn sai. Cách đáng tin cậy là theo đúng đường dẫn `key.tenantId` và `key.eventDay`; khi cần tính tường minh tuyệt đối, dùng `@Query` với `tenant_id` và `event_day` trong CQL.
+If the entity lacks matching Java properties structured the way the parser expects, the method may fail to create a repository query or generate the wrong query. The reliable approach is following the `key.tenantId` and `key.eventDay` paths; when absolute explicitness is desired, use `@Query` with `tenant_id` and `event_day` in CQL.
 
-## 11. Xử lý lỗi: phương thức tạo được nhưng truy vấn không chạy
+## 11. Error Handling: Method Compiles Yet Query Fails
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Startup báo lỗi không tìm thấy property trong method | Tên derived method không khớp thuộc tính Java/nested key. | Kiểm tra class entity, key class và tên property; dùng `Key_TenantId` cho đường dẫn lồng nhau. |
-| `InvalidQueryException` hoặc lỗi CQL khi chỉ lọc `tenant_id` | Thiếu `event_day` của composite partition key. | Bổ sung đầy đủ thành phần khóa hoặc đổi thiết kế bảng. |
-| `findById` không thể gọi bằng UUID của `deviceId` | Repository ID thật là `DeviceReadingKey` gồm clustering columns. | Dùng full key cho một hàng, hoặc derived query theo partition key cho nhiều hàng. |
-| Method lọc `event_type` bị Cassandra từ chối | `event_type` không nằm trong khóa/index truy vấn phù hợp. | Thiết kế bảng theo access pattern hoặc chọn index có chủ đích. |
-| Result quá lớn, API timeout | Partition lớn, query không giới hạn. | Thêm `LIMIT`/paging, điều kiện clustering, bucket. |
-| Derived query có `OrderBy` nhưng bị từ chối | CQL không cho ORDER BY tùy ý trên toàn cluster. | Dùng clustering order trong bảng và điều kiện partition key hợp lệ. |
-| Đổi tên cột trong Java nhưng query vẫn sai | Mapping/schema không khớp, hoặc CQL viết tay chưa cập nhật. | Kiểm tra `system_schema` và migration. |
-| Đọc thấy dữ liệu cũ ngay sau ghi | Consistency đọc/ghi và replica convergence. | Kiểm tra RF, local DC, CL và nhu cầu đọc sau ghi. |
-| Repository hoạt động nhưng một vài partition rất chậm | Hot partition hoặc kích thước partition mất cân đối. | Đo lưu lượng/partition, điều chỉnh key/bucket theo workload. |
+| Startup error reporting property not found in method | Derived method name does not match Java property/nested key. | Check entity, key class, and property names; use `Key_TenantId` for nested paths. |
+| `InvalidQueryException` or CQL error when filtering only `tenant_id` | Missing `event_day` from composite partition key. | Supply all key components or redesign the table. |
+| `findById` cannot be called with just `deviceId` UUID | Actual repository ID is `DeviceReadingKey` including clustering columns. | Use full key for one row, or derived query by partition key for multiple rows. |
+| Method filtering `event_type` rejected by Cassandra | `event_type` is not part of a valid query key/index. | Design table per access pattern or choose an intentional index. |
+| Result too large, API times out | Huge partition, unbounded query. | Add `LIMIT`/paging, clustering filters, or bucketing. |
+| Derived query with `OrderBy` rejected | CQL does not allow arbitrary cluster-wide ORDER BY. | Use table clustering order and valid partition key conditions. |
+| Renamed column in Java but query still fails | Mapping/schema mismatch, or hand-written CQL not updated. | Inspect `system_schema` and migrations. |
+| Stale data read immediately after write | Read/write consistency and replica convergence. | Check RF, local DC, CL, and read-after-write requirements. |
+| Repository works, yet a few partitions are very slow | Hot partition or skewed partition sizes. | Measure traffic/partition, adjust keys/buckets for the workload. |
 
-Một cách debug có hệ thống:
+A systematic debugging approach:
 
-1. **Xem schema CQL thực tế** — tách đúng partition key và clustering columns.
-2. **Xem entity mapping** — xác minh tên property, `@PrimaryKey`, `@PrimaryKeyColumn`, kiểu Java.
-3. **Xem method parser** — tên method biểu đạt property path nào?
-4. **Xem CQL sinh ra** — có đủ full partition key, điều kiện clustering hợp lệ và giới hạn kết quả không?
-5. **Chạy integration test** với dữ liệu đại diện — kết quả, thứ tự, paging, timeout, số partition truy cập.
-6. **Xem consistency và topology** nếu schema/query đúng nhưng kết quả chưa đáp ứng kỳ vọng.
+1. **Inspect actual CQL schema** — clearly separate partition key and clustering columns.
+2. **Inspect entity mapping** — verify property names, `@PrimaryKey`, `@PrimaryKeyColumn`, Java types.
+3. **Inspect method parser** — which property paths does the method name express?
+4. **Inspect generated CQL** — does it have the full partition key, valid clustering conditions, and result limits?
+5. **Run integration tests** with representative data — results, ordering, paging, timeouts, partitions accessed.
+6. **Inspect consistency and topology** if schema/query are right yet results still miss expectations.
 
-Không “chữa” tất cả lỗi bằng `ALLOW FILTERING`, tăng timeout hoặc thêm index tùy tiện. Đây thường chỉ che giấu vấn đề mô hình truy cập.
+Do not "fix" every error with `ALLOW FILTERING`, longer timeouts, or arbitrary indexes. Those usually only mask an access-model problem.
 
-## 12. Kiểm tra tích hợp với Spring Data Cassandra
+## 12. Integration Testing with Spring Data Cassandra
 
-Một thử nghiệm tối thiểu cần dữ liệu từ **hai tenant** và **hai ngày** để chứng minh truy vấn không lẫn partition:
+A minimal test needs data from **two tenants** and **two days** to prove the query does not cross partitions:
 
 ```sql
 INSERT INTO commerce.events_by_tenant_day (
@@ -749,7 +749,7 @@ INSERT INTO commerce.events_by_tenant_day (
           33333333-3333-3333-3333-333333333333, 'CREATED');
 ```
 
-Gọi:
+Invoke:
 
 ```java
 List<TenantEvent> events =
@@ -757,7 +757,7 @@ List<TenantEvent> events =
         "shop-42", LocalDate.parse("2026-11-25")
     );
 
-// Kỳ vọng chỉ các hàng thuộc ('shop-42', '2026-11-25').
+// Expect only rows belonging to ('shop-42', '2026-11-25').
 for (TenantEvent event : events) {
     assert "shop-42".equals(event.getKey().getTenantId());
     assert LocalDate.parse("2026-11-25")
@@ -765,31 +765,31 @@ for (TenantEvent event : events) {
 }
 ```
 
-Đoạn code cuối dùng Java `assert` để diễn giải điều kiện kỳ vọng; production test nên dùng assertion framework (JUnit/AssertJ) và môi trường Cassandra thật tương thích với phiên bản dự án, không phụ thuộc việc bật/tắt Java assertions.
+The final snippet uses Java `assert` to illustrate expected conditions; production tests should use an assertion framework (JUnit/AssertJ) and a real Cassandra environment matching the project's version, rather than depending on whether Java assertions are enabled.
 
-Cần kiểm tra cả hai chiều: method query được Spring Data parse thành CQL như dự định **và** Cassandra thực sự thực thi được câu lệnh trên schema đã tạo. Bài test này cũng nên xác minh `findById` với full `TenantEventKey` và một case thiếu partition key (kỳ vọng truy vấn bị từ chối nếu không có access path đặc biệt).
+Both sides must be verified: the query method is parsed by Spring Data into the intended CQL **and** Cassandra actually executes the statement against the created schema. This test suite should also verify `findById` with a full `TenantEventKey` and a missing-partition-key case (expecting the query to be rejected when no special access path exists).
 
-## 13. Bài tập tình huống
+## 13. Scenario Exercises
 
-**Tình huống A — Khóa đơn:** Bảng `profile_by_user` có `PRIMARY KEY (user_id)`. Entity có `userId`. Khi nào nên dùng `findByUserId(UUID)` và khi nào `findById(UUID)` đã đủ?
+**Scenario A — Single key:** Table `profile_by_user` has `PRIMARY KEY (user_id)`. Entity has `userId`. When should you use `findByUserId(UUID)` and when is `findById(UUID)` sufficient?
 
-**Tình huống B — Một partition có nhiều hàng:** Bảng `readings_by_device` dùng `PRIMARY KEY (device_id, recorded_at, reading_id)`. Có thể truyền riêng `device_id` vào `findById` để lấy mọi mẫu đo không? Nếu không, method nào thích hợp?
+**Scenario B — Single partition, multiple rows:** Table `readings_by_device` uses `PRIMARY KEY (device_id, recorded_at, reading_id)`. Can you pass just `device_id` into `findById` to get all readings? If not, which method is appropriate?
 
-**Tình huống C — Khóa ghép:** Bảng `events_by_tenant_day` có `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. API chỉ biết `tenant_id`. Vì sao `findByKey_TenantId(...)` không đủ? Có những phương án gì nếu cần đọc 7 ngày gần nhất?
+**Scenario C — Composite key:** Table `events_by_tenant_day` has `PRIMARY KEY ((tenant_id, event_day), occurred_at, event_id)`. The API only knows `tenant_id`. Why is `findByKey_TenantId(...)` insufficient? What options exist if you need to read the last 7 days?
 
-**Tình huống D — Derived query và CQL:** Một developer thêm `findByEventType(String)` vào repository nhưng Cassandra từ chối. Vì sao tên method hợp lệ không bảo đảm đường truy vấn hiệu quả?
+**Scenario D — Derived query and CQL:** A developer adds `findByEventType(String)` to the repository, but Cassandra rejects it. Why does a valid method name not guarantee an efficient query path?
 
-**Tình huống E — Tên property:** Entity có trường `key` kiểu `TenantEventKey`; class này có field `eventDay`. Vì sao tên `findByKey_EventDay` dễ hiểu hơn `findByEvent_day`?
+**Scenario E — Property name:** Entity has field `key` of type `TenantEventKey`; this class has field `eventDay`. Why is `findByKey_EventDay` clearer than `findByEvent_day`?
 
-**Tình huống F — Paging:** Một method trả về `List` cho toàn bộ sự kiện của một tenant/ngày và gây timeout. Khi nào nên thêm `LIMIT`, paging hoặc bucket, và page size khác gì LIMIT?
+**Scenario F — Paging:** A method returning `List` for all events of a tenant/day times out. When should you add `LIMIT`, paging, or bucketing, and how does page size differ from LIMIT?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Cả hai đều phù hợp vì primary key chỉ có một cột; `findById` là method kế thừa thuận tiện nhất khi caller có đầy đủ ID.
-2. Không. `findById` cần full key gồm ba cột; `findByKey_DeviceId(UUID)` biểu diễn truy vấn theo partition key và trả nhiều hàng.
-3. Phải đủ `tenant_id` và `event_day`. Có thể gửi tối đa 7 truy vấn theo ngày, điều chỉnh mô hình bảng hoặc dùng bảng tổng hợp/analytics cho yêu cầu rộng.
-4. Cassandra vẫn yêu cầu đường truy vấn phù hợp schema hoặc index, Spring không tự tạo index từ tên method.
-5. Derived parser xử lý **property path Java** `key.eventDay`; dấu gạch dưới ở đây tách đường dẫn thuộc tính lồng nhau, không mang nghĩa snake_case CQL.
-6. `LIMIT` hạn chế tổng số hàng query trả; page size giới hạn lượng dữ liệu fetch mỗi trang. Khi partition lớn hoặc nóng, thiết kế bucket và giới hạn đọc có thể cần thiết.
+1. Both work because the primary key has only one column; `findById` is the most convenient inherited method when the caller has the full ID.
+2. No. `findById` requires the three-column full key; `findByKey_DeviceId(UUID)` expresses a partition-key query and returns multiple rows.
+3. Both `tenant_id` and `event_day` are required. You can issue up to 7 per-day queries, adjust the table model, or use an aggregation/analytics table for broad queries.
+4. Cassandra still requires a query path aligned with the schema or an index; Spring does not create indexes automatically from method names.
+5. The derived parser resolves the **Java property path** `key.eventDay`; the underscore here separates nested property paths, not CQL snake_case.
+6. `LIMIT` caps total rows returned by a query; page size limits how much data is fetched per page. When partitions are large or hot, bucketing and read limits may be necessary.
 
-**Ghi nhớ:** Với **Spring Data Cassandra**, derived query là tiện ích chuyển **tên method và property Java** thành truy vấn, không phải cách vượt qua quy tắc Cassandra. **Khóa đơn** chỉ cần giá trị partition key duy nhất; **khóa ghép** phải có **đầy đủ các thành phần** để truy cập một partition. `findById` định vị một hàng bằng **full primary key**, còn method theo partition key có thể trả nhiều hàng. Hãy luôn đối chiếu schema CQL, giới hạn số hàng và kiểm tra hiệu năng trước khi triển khai.
+**Key takeaway:** With **Spring Data Cassandra**, derived queries are a convenience that turns **method names and Java properties** into queries, not a way to bypass Cassandra rules. A **single key** requires only the single partition key value; a **composite key** must include **all components** to access a partition. `findById` locates one row using the **full primary key**, whereas a partition-key method can return multiple rows. Always check the CQL schema, bound row counts, and test performance before deploying.

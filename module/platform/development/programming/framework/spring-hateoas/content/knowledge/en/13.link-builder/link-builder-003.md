@@ -1,47 +1,47 @@
 # methodOn
 
-Khi một API trả về đơn hàng, response thường cần link `self` để mở lại chính đơn hàng đó. Đường dẫn chi tiết có thể được ánh xạ bằng `@GetMapping("/{id}")`, còn controller có thể được đổi prefix trong tương lai. Nếu viết URL bằng cách nối chuỗi, logic tạo link sẽ phải cập nhật mỗi khi mapping thay đổi.
+When an API returns an order, the response typically needs a `self` link to reopen that exact order. The detail path might be mapped with `@GetMapping("/{id}")`, while the controller prefix might change in the future. If URLs are written using string concatenation, link-building logic will have to be updated every time a mapping changes.
 
-Spring HATEOAS cung cấp `methodOn(...)` để tham chiếu một phương thức controller theo mapping đã khai báo. Khi kết hợp với `linkTo(...)`, lời gọi này giúp tạo URI từ annotation của controller và các tham số truyền vào, thay vì tự ghép đường dẫn. Đây là cách thường dùng để tạo link `self`, link đến resource liên quan hoặc link cho một hành động nghiệp vụ.
+Spring HATEOAS provides `methodOn(...)` to reference a controller method by its declared mapping. When combined with `linkTo(...)`, this call builds a URI from the controller's annotations and the passed arguments, rather than manually concatenating paths. This is the standard way to create `self` links, links to related resources, or links for business actions.
 
-## methodOn là gì?
+## What is methodOn?
 
-`methodOn(Class<T> controllerType)` là phương thức tĩnh trong `WebMvcLinkBuilder`. Nó tạo một proxy đặc biệt cho controller được chỉ định. Khi gọi một phương thức trên proxy, Spring HATEOAS ghi nhận phương thức và các đối số để xác định mapping cần dùng khi xây dựng link.
+`methodOn(Class<T> controllerType)` is a static method in `WebMvcLinkBuilder`. It creates a special proxy for the specified controller. When a method is invoked on the proxy, Spring HATEOAS records the method and its arguments to determine the mapping to use when building the link.
 
-Ví dụ:
+Example:
 
 ```java
 linkTo(methodOn(OrderController.class).one(orderId)).withSelfRel();
 ```
 
-Lời gọi trên thể hiện rằng link cần trỏ đến mapping của phương thức `one(...)` trong `OrderController`, với `orderId` là tham số tương ứng. `linkTo(...)` dùng thông tin invocation để tạo link builder; `withSelfRel()` gắn relation `self` cho link cuối cùng.
+The call above expresses that the link should point to the mapping of the `one(...)` method in `OrderController`, with `orderId` as its corresponding argument. `linkTo(...)` uses the invocation information to create a link builder; `withSelfRel()` attaches the `self` relation to the final link.
 
-Điểm cần nhớ: `methodOn(...)` không gọi phương thức controller thật để thực hiện nghiệp vụ. Proxy chỉ ghi nhận lời gọi nhằm tìm metadata mapping. Service, truy vấn cơ sở dữ liệu và logic trong thân phương thức controller không chạy chỉ vì biểu thức `methodOn(...).one(...)` được dùng để tạo link.
+Key point to remember: `methodOn(...)` does not invoke the real controller method to execute business logic. The proxy only records the invocation to locate mapping metadata. Services, database queries, and logic inside the controller method body do not run just because `methodOn(...).one(...)` is used to build a link.
 
-## Vì sao dùng methodOn?
+## Why use methodOn?
 
-Giả sử controller ban đầu có mapping `/api/orders/{id}`. Sau đó nhóm phát triển chuyển prefix thành `/v2/orders/{id}`. Nếu các nơi tạo link đều nối chuỗi `"/api/orders/" + id`, mỗi nơi phải được tìm và sửa. Nếu link được tạo dựa trên phương thức controller, Spring HATEOAS có thể lấy đường dẫn từ mapping mới.
+Suppose a controller initially has the mapping `/api/orders/{id}`. Later, the development team changes the prefix to `/v2/orders/{id}`. If every place creating links concatenated `"/api/orders/" + id`, each place would have to be found and fixed. If links are generated based on the controller method, Spring HATEOAS can derive the path from the new mapping.
 
-`methodOn` hữu ích vì:
+`methodOn` is useful because:
 
-- **Tái sử dụng mapping:** link được tạo từ `@RequestMapping`, `@GetMapping`, `@PostMapping` và các annotation mapping liên quan.
-- **Gắn tham số đúng vị trí:** giá trị `@PathVariable` được dùng để điền phần biến trong path.
-- **Giảm URL viết cứng:** controller và assembler không phải tự nối path bằng chuỗi.
-- **Tăng tính nhất quán:** nhiều representation có thể tham chiếu cùng một phương thức controller để tạo link.
-- **Hỗ trợ tiến hóa API:** khi mapping đổi, các link dựa trên mapping có thể cập nhật theo mà không phải sửa mọi nơi tạo link.
+- **Reuses mappings:** links are generated from `@RequestMapping`, `@GetMapping`, `@PostMapping`, and related mapping annotations.
+- **Binds arguments in the right place:** `@PathVariable` values are used to populate variable path segments.
+- **Reduces hardcoded URLs:** controllers and assemblers do not have to manually concatenate path strings.
+- **Improves consistency:** multiple representations can reference the same controller method to generate links.
+- **Supports API evolution:** when mappings change, mapping-based links can update automatically without editing every link-creation site.
 
-`methodOn` không tự bảo đảm mọi thay đổi API đều tương thích ngược. Nếu client phụ thuộc vào relation, cấu trúc dữ liệu hoặc quy tắc nghiệp vụ đã thay đổi, client vẫn có thể cần cập nhật. Nó giải quyết việc xây dựng URI theo mapping hiện có.
+`methodOn` does not automatically guarantee that every API change is backward compatible. If clients depend on relations, payload structures, or business rules that have changed, clients may still need updates. It solves URI construction based on existing mappings.
 
-## Cách dùng cơ bản với linkTo
+## Basic usage with linkTo
 
-`methodOn(...)` thường được dùng cùng `linkTo(...)` qua static import:
+`methodOn(...)` is commonly used alongside `linkTo(...)` via static imports:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.methodOn;
 ```
 
-Giả sử controller có endpoint đọc một đơn hàng:
+Suppose the controller has an endpoint to read a single order:
 
 ```java
 @RestController
@@ -56,25 +56,25 @@ class OrderController {
 }
 ```
 
-Tạo link `self` cho một đơn hàng:
+Creating a `self` link for an order:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(order.id()))
     .withSelfRel();
 ```
 
-Trong đó:
+Where:
 
-1. `OrderController.class` xác định controller có mapping cần tham chiếu.
-2. `.one(order.id())` xác định phương thức controller và giá trị tham số.
-3. `linkTo(...)` tạo link builder dựa trên mapping được tìm thấy.
-4. `withSelfRel()` tạo `Link` với relation `self`.
+1. `OrderController.class` identifies the controller whose mapping is referenced.
+2. `.one(order.id())` identifies the controller method and argument value.
+3. `linkTo(...)` creates a link builder based on the resolved mapping.
+4. `withSelfRel()` creates a `Link` with the `self` relation.
 
-Kết quả là một `Link` có `href` tương ứng với URI của đơn hàng và relation `self`. Không cần ghi cứng `/api/orders/` trong assembler hoặc controller.
+The result is a `Link` with an `href` matching the order's URI and the `self` relation. There is no need to hardcode `/api/orders/` in the assembler or controller.
 
-## methodOn với PathVariable
+## methodOn with PathVariable
 
-Trường hợp phổ biến nhất là endpoint có biến đường dẫn:
+The most common case is an endpoint with a path variable:
 
 ```java
 @GetMapping("/{orderId}")
@@ -84,16 +84,16 @@ EntityModel<OrderView> one(@PathVariable("orderId") UUID id) {
 }
 ```
 
-Tạo link bằng đúng giá trị cần thay vào `orderId`:
+Create the link using the exact value to substitute into `orderId`:
 
 ```java
 Link self = linkTo(methodOn(OrderController.class).one(order.id()))
     .withSelfRel();
 ```
 
-Spring HATEOAS đọc mapping của phương thức và ánh xạ đối số `order.id()` vào path variable. Việc đặt tên rõ ràng trong `@PathVariable("orderId")` giúp mapping không phụ thuộc vào tên tham số được lưu trong bytecode.
+Spring HATEOAS reads the method mapping and maps the `order.id()` argument into the path variable. Specifying an explicit name in `@PathVariable("orderId")` avoids relying on parameter names preserved in bytecode.
 
-Với nested resource, có thể truyền nhiều path variable:
+For nested resources, multiple path variables can be passed:
 
 ```java
 @GetMapping("/{orderId}/items/{itemId}")
@@ -104,7 +104,7 @@ EntityModel<OrderItemView> item(
 }
 ```
 
-Tạo link tới một dòng hàng cụ thể:
+Creating a link to a specific order item:
 
 ```java
 Link itemLink = linkTo(methodOn(OrderController.class)
@@ -112,11 +112,11 @@ Link itemLink = linkTo(methodOn(OrderController.class)
     .withRel("item");
 ```
 
-Thứ tự đối số trong lời gọi `methodOn` phải khớp với chữ ký phương thức Java. Khi có nhiều path variable cùng kiểu, hãy dùng tên annotation rõ ràng và truyền đúng thứ tự để tránh tạo link đến resource khác.
+The order of arguments in the `methodOn` call must match the Java method signature. When multiple path variables share the same type, use explicit annotation names and pass them in the right order to avoid linking to the wrong resource.
 
-## methodOn với RequestParam
+## methodOn with RequestParam
 
-Một phương thức controller có thể nhận tham số query để lọc hoặc sắp xếp collection:
+A controller method can accept query parameters to filter or sort a collection:
 
 ```java
 @GetMapping
@@ -128,7 +128,7 @@ CollectionModel<OrderView> all(
 }
 ```
 
-Có thể tham chiếu phương thức đó để tạo link collection:
+You can reference that method to build a collection link:
 
 ```java
 Link pendingOrders = linkTo(methodOn(OrderController.class)
@@ -136,13 +136,13 @@ Link pendingOrders = linkTo(methodOn(OrderController.class)
     .withRel("pending-orders");
 ```
 
-Các đối số được truyền cho lời gọi proxy giúp Spring HATEOAS xây URI theo mapping và các tham số request của phương thức. Nhờ vậy link có thể giữ filter và sort mà client cần. Khi tạo link cho chính collection đang được yêu cầu, hãy truyền các giá trị filter/sort hiện tại thay vì giá trị mặc định cố định.
+Arguments passed to the proxy invocation let Spring HATEOAS construct the URI from the method's mapping and request parameters. This allows links to preserve the filter and sort criteria clients need. When creating a link to the currently requested collection itself, pass the current filter/sort values rather than fixed defaults.
 
-Ví dụ, nếu response được tạo từ request `?status=SHIPPED&sort=createdAt,asc`, self link cần phản ánh đúng hai giá trị đó. Nếu link bỏ mất filter, client theo link sẽ nhận một collection khác với representation hiện tại.
+For example, if a response was generated from `?status=SHIPPED&sort=createdAt,asc`, the self link should reflect those exact two values. If the link drops the filter, a client following it receives a different collection than the current representation.
 
-## Kết hợp methodOn với class-level mapping
+## Combining methodOn with class-level mappings
 
-Controller thường có mapping ở cấp lớp và cấp phương thức:
+Controllers typically have both class-level and method-level mappings:
 
 ```java
 @RestController
@@ -156,31 +156,31 @@ class OrderController {
 }
 ```
 
-Khi dùng:
+When using:
 
 ```java
 linkTo(methodOn(OrderController.class).one(orderId)).withSelfRel();
 ```
 
-Spring HATEOAS kết hợp mapping cấp lớp `/api/v2/orders` với mapping cấp phương thức `/{id}`. Nếu prefix đổi, link builder dựa trên controller mapping sẽ lấy giá trị mới.
+Spring HATEOAS combines the class-level `/api/v2/orders` mapping with the method-level `/{id}` mapping. If the prefix changes, the link builder based on the controller mapping picks up the new value.
 
-Mapping có thể bao gồm path prefix, nhiều path pattern hoặc cấu hình theo framework. Hãy để annotation mapping là nguồn sự thật cho endpoint và kiểm thử link sinh ra trong ứng dụng thực tế.
+Mappings can include path prefixes, multiple path patterns, or framework-level configurations. Keep mapping annotations as the source of truth for endpoints and test generated links in the running application.
 
-## Phân biệt methodOn với linkTo trực tiếp
+## Distinguishing methodOn from direct linkTo
 
-`linkTo(...)` và `methodOn(...)` thường được dùng cùng nhau, nhưng có vai trò riêng:
+`linkTo(...)` and `methodOn(...)` are commonly used together, but each has a distinct role:
 
-| Cách viết | Ý nghĩa | Khi phù hợp |
+| Syntax | Meaning | When appropriate |
 | --- | --- | --- |
-| `linkTo(OrderController.class)` | Tạo link builder từ mapping cấp controller | Cần link đến root mapping của controller hoặc tiếp tục bổ sung path theo cách có chủ đích. |
-| `linkTo(methodOn(OrderController.class).one(id))` | Tạo link builder từ mapping của một phương thức cụ thể và đối số | Cần trỏ đến endpoint có method-level mapping và path/query parameters. |
-| `linkTo(currentMethod)` | Tạo link builder từ đối tượng invocation đã được ghi nhận | Khi invocation đã được tạo trước và cần tái sử dụng. |
+| `linkTo(OrderController.class)` | Creates a link builder from the controller-level mapping | Need a link to the controller's root mapping or intentionally appending path segments. |
+| `linkTo(methodOn(OrderController.class).one(id))` | Creates a link builder from a specific method's mapping and arguments | Need to point to an endpoint with a method-level mapping and path/query parameters. |
+| `linkTo(currentMethod)` | Creates a link builder from a previously recorded invocation object | When an invocation has already been created and needs to be reused. |
 
-Ví dụ dùng `linkTo(OrderController.class).slash(id)` có thể tạo path theo cách nối thêm segment, nhưng không tham chiếu trực tiếp mapping phương thức như `methodOn`. Nếu endpoint có path phức tạp hoặc nhiều biến, `methodOn` thường diễn đạt rõ phương thức đích hơn.
+For instance, `linkTo(OrderController.class).slash(id)` can construct a path by appending segments, but it does not directly reference a method mapping like `methodOn`. When an endpoint has a complex path or multiple variables, `methodOn` generally expresses the target method more clearly.
 
-## Dùng methodOn trong RepresentationModelAssembler
+## Using methodOn in RepresentationModelAssembler
 
-Logic tạo link thường được đặt trong assembler để controller không phải lặp lại mapping cho từng item.
+Link-building logic is typically placed in an assembler so controllers do not repeat mapping logic for each item.
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -205,9 +205,9 @@ class OrderModelAssembler
 }
 ```
 
-Assembler trên tạo link `self` đến item và link `orders` đến collection. Ví dụ giả định controller có phương thức `all(String status, String sort)` như phần trước. Trong ứng dụng thật, không nên cố định filter/sort của collection nếu cần quay về đúng collection mà client đang xem; hãy truyền ngữ cảnh request hoặc để controller tạo link collection.
+The assembler above creates a `self` link to the item and an `orders` link to the collection. The example assumes the controller has an `all(String status, String sort)` method as shown earlier. In a real application, avoid hardcoding collection filters/sorts if you need to return to the exact collection the client is viewing; pass the request context or let the controller build the collection link.
 
-`methodOn` cũng hữu ích khi tạo affordance cho hành động. Ví dụ, một đơn hàng đang chờ có thể có affordance gắn với link `self` để mô tả phương thức hủy:
+`methodOn` is also useful when creating action affordances. For example, a pending order can attach an affordance to the `self` link describing the cancel method:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -223,43 +223,43 @@ if (order.status() == OrderStatus.PENDING) {
 }
 ```
 
-Trong trường hợp này, `methodOn` chỉ ra mapping của thao tác `cancel(...)`; `afford(...)` lấy thông tin mapping để mô tả affordance. Nó vẫn không gọi logic hủy đơn hàng. Server phải kiểm tra quyền và trạng thái khi request hủy thật sự đến endpoint.
+In this case, `methodOn` points to the mapping of the `cancel(...)` operation; `afford(...)` extracts mapping information to describe the affordance. It still does not invoke the order cancellation logic. The server must check permissions and state when an actual cancel request arrives at the endpoint.
 
-## methodOn không thực thi nghiệp vụ
+## methodOn does not execute business logic
 
-Một hiểu nhầm phổ biến là biểu thức:
+A common misconception is that the expression:
 
 ```java
 methodOn(OrderController.class).one(orderId)
 ```
 
-sẽ gọi `one(orderId)` giống như gọi một object Java thông thường. Thực tế, `methodOn` tạo proxy ghi nhận invocation để Spring HATEOAS phân tích mapping. Thân phương thức controller không được thực thi như một request HTTP bình thường.
+calls `one(orderId)` just like invoking a regular Java object. In reality, `methodOn` creates a proxy that records the invocation so Spring HATEOAS can analyze the mapping. The controller method body is not executed as it would be during a normal HTTP request.
 
-Do đó:
+Therefore:
 
-- Không đặt kỳ vọng side effect xảy ra khi tạo link.
-- Không dùng giá trị trả về giả lập của lời gọi proxy làm dữ liệu nghiệp vụ.
-- Không đặt logic quan trọng trong thân controller với giả định `methodOn` sẽ chạy nó.
-- Chỉ dùng lời gọi proxy để chỉ ra phương thức mapping và các tham số cần tạo URI.
+- Do not expect side effects to occur when building links.
+- Do not use the mock return value of the proxy invocation as business data.
+- Do not place critical logic in a controller body assuming `methodOn` will execute it.
+- Only use the proxy call to specify the mapped method and arguments needed to generate the URI.
 
-Nếu cần lấy dữ liệu, hãy gọi service thực sự trong request handler hoặc assembler theo thiết kế ứng dụng. `methodOn` chỉ giải quyết việc tham chiếu endpoint.
+To fetch data, call the actual service inside the request handler or assembler according to your application design. `methodOn` only solves endpoint referencing.
 
-## Những giới hạn và lưu ý khi dùng methodOn
+## Limitations and caveats when using methodOn
 
-`methodOn` dựa vào metadata mapping và chữ ký phương thức. Vì vậy:
+`methodOn` relies on mapping metadata and method signatures. Therefore:
 
-1. **Phương thức phải có mapping phù hợp:** một phương thức không được ánh xạ bằng annotation request mapping sẽ không cung cấp endpoint rõ ràng để tạo link.
-2. **Truyền đúng tham số:** giá trị path variable, request parameter hoặc các đối số khác cần tương ứng với chữ ký và annotation của phương thức.
-3. **Chú ý overload:** nếu controller có nhiều phương thức cùng tên, hãy gọi đúng overload với kiểu và thứ tự đối số rõ ràng.
-4. **Không phụ thuộc vào thân phương thức:** lời gọi proxy không thực thi nghiệp vụ hoặc kiểm tra quyền.
-5. **Xử lý URI công khai khi chạy sau proxy:** link builder sử dụng request context và cấu hình forwarded headers để tạo host/scheme đúng. Cấu hình sai có thể tạo URL nội bộ.
-6. **Tránh gọi methodOn ngoài request context mà thiếu base URI:** khi tạo link trong batch job hoặc tiến trình nền, cần cung cấp base URI phù hợp hoặc dùng cơ chế tạo link tương ứng với ngữ cảnh đó.
+1. **The method must have a valid mapping:** a method without a request mapping annotation does not provide an explicit endpoint for link generation.
+2. **Pass matching arguments:** path variables, request parameters, or other arguments must align with the method signature and annotations.
+3. **Watch out for overloads:** if a controller has multiple methods with the same name, call the exact overload using unambiguous argument types and order.
+4. **Do not rely on the method body:** proxy calls do not execute business logic or authorization checks.
+5. **Handle public URIs behind proxies:** the link builder uses the request context and forwarded header configuration to construct the right host/scheme. Misconfiguration can produce internal URLs.
+6. **Avoid calling methodOn outside a request context without a base URI:** when generating links in batch jobs or background processes, provide a suitable base URI or use a context-appropriate link-building mechanism.
 
-Nếu endpoint có nhiều tham số phức tạp hoặc request body, hãy kiểm tra link sinh ra trong response và dùng affordance/media type phù hợp khi client cần biết cách thực hiện thao tác. Không phải mọi thông tin request đều nên được mã hóa vào URI.
+If an endpoint has many complex parameters or a request body, inspect the generated links in responses and use affordances or an appropriate media type when clients need to know how to perform the operation. Not every piece of request information belongs encoded in a URI.
 
-## Kiểm thử link được tạo bằng methodOn
+## Testing links created with methodOn
 
-Kiểm thử nên xác nhận link cuối cùng có đúng relation và URI. Với MockMvc, có thể kiểm tra response HAL:
+Tests should verify that the final link has the correct relation and URI. With MockMvc, you can inspect the HAL response:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId)
@@ -269,9 +269,9 @@ mockMvc.perform(get("/api/orders/{id}", orderId)
         .value(org.hamcrest.Matchers.endsWith("/api/orders/" + orderId)));
 ```
 
-Kiểm tra này giúp phát hiện trường hợp mapping hoặc path variable bị sai. Nếu API có prefix `/api/v2`, hãy xác nhận link chứa prefix công khai đó theo hợp đồng.
+This check catches mismatched mappings or path variables. If the API uses a `/api/v2` prefix, verify that the link includes that public prefix as specified in the contract.
 
-Với unit test cho assembler, có thể kiểm tra relation và URI của model:
+In unit tests for an assembler, you can verify the model's relation and URI:
 
 ```java
 EntityModel<OrderView> model = assembler.toModel(order);
@@ -280,39 +280,39 @@ assertThat(model.getRequiredLink(IanaLinkRelations.SELF).getHref())
     .endsWith("/api/orders/" + order.id());
 ```
 
-Để tránh test phụ thuộc hostname động, có thể kiểm tra path suffix hoặc cấu hình base URI cố định trong test. Với test tích hợp, nên xác nhận cả host, scheme và path khi ứng dụng chạy sau reverse proxy.
+To avoid brittle tests tied to dynamic hostnames, check the path suffix or configure a fixed base URI in tests. In integration tests, verify the full host, scheme, and path when the application runs behind a reverse proxy.
 
-Ngoài ra, hãy kiểm thử khi:
+Additionally, test cases where:
 
-- Path variable có giá trị đặc biệt cần được encode.
-- Mapping cấp lớp hoặc cấp phương thức thay đổi.
-- Controller có nhiều method mapping hoặc overload.
-- Query parameter có filter/sort và self link cần giữ ngữ cảnh.
-- Relation hành động chỉ xuất hiện theo trạng thái nghiệp vụ.
+- Path variables contain special values requiring encoding.
+- Class-level or method-level mappings change.
+- A controller has multiple method mappings or overloads.
+- Query parameters include filters/sorts and the self link needs to preserve context.
+- Action relations only appear based on business state.
 
-## Lỗi thường gặp
+## Common Mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nối URL bằng chuỗi thay vì tham chiếu mapping | Link dễ sai khi controller đổi path. | Dùng `linkTo(methodOn(...))`. |
-| Nghĩ methodOn gọi controller thật | Kỳ vọng sai về side effect hoặc giá trị trả về. | Xem nó là proxy ghi nhận invocation, chỉ dùng để tạo URI. |
-| Truyền nhầm thứ tự path variable | Link trỏ đến resource sai hoặc URI không đúng. | Giữ thứ tự tham số theo chữ ký và khai báo tên `@PathVariable` rõ ràng. |
-| Bỏ filter/sort khi tạo self link collection | Client theo link nhận tập kết quả khác. | Truyền giá trị truy vấn hiện tại vào lời gọi `methodOn`. |
-| Dùng linkTo(controller).slash(...) cho mapping phức tạp | Path có thể không phản ánh đầy đủ mapping của phương thức. | Tham chiếu method-level mapping bằng `methodOn`. |
-| Tạo link trong tác vụ nền nhưng giả định có request context | URI có thể thiếu host/scheme hoặc không tạo được. | Dùng base URI cấu hình hoặc cơ chế tạo link phù hợp ngữ cảnh. |
-| Không kiểm thử URI cuối cùng | Sai mapping hoặc prefix có thể lọt vào response. | Kiểm tra `href`, `rel` và media type trong test. |
+| Concatenating URLs as strings instead of referencing mappings | Links break easily when controller paths change. | Use `linkTo(methodOn(...))`. |
+| Thinking methodOn invokes the real controller | Wrong expectations about side effects or return values. | Treat it as an invocation-recording proxy used solely to build URIs. |
+| Passing path variables in the wrong order | Link points to the wrong resource or invalid URI. | Follow signature parameter order and declare explicit `@PathVariable` names. |
+| Dropping filters/sorts when building collection self links | Clients following the link receive a different result set. | Pass current query values into the `methodOn` call. |
+| Using linkTo(controller).slash(...) for complex mappings | Path may not accurately reflect the method-level mapping. | Reference the method-level mapping with `methodOn`. |
+| Building links in background tasks assuming a request context | URI may lack host/scheme or fail to build. | Use a configured base URI or a context-appropriate link-building mechanism. |
+| Not testing the final URI | Wrong mappings or prefixes slip into responses. | Assert `href`, `rel`, and media type in tests. |
 
-## Ghi nhớ
+## Key Takeaways
 
-- `methodOn(...)` tạo proxy để ghi nhận lời gọi phương thức controller và các đối số; nó không thực thi thân phương thức.
-- Kết hợp `linkTo(methodOn(...))` để tạo link từ mapping controller.
-- Dùng `methodOn` để điền path variable, tham chiếu query parameter và tạo link cho method-level mapping.
-- `withSelfRel()`, `withRel(...)` và `andAffordance(...)` bổ sung quan hệ hoặc mô tả hành động cho link.
-- Dùng trong assembler để tái sử dụng logic tạo link, nhưng giữ đúng ngữ cảnh filter/sort của collection.
-- Chú ý thứ tự tham số, overload, request context và forwarded headers.
-- Kiểm thử URI cuối cùng cùng relation trong response HAL để bảo vệ hợp đồng hypermedia.
+- `methodOn(...)` creates a proxy to record a controller method invocation and its arguments; it does not execute the method body.
+- Combine `linkTo(methodOn(...))` to build links from controller mappings.
+- Use `methodOn` to populate path variables, reference query parameters, and build links for method-level mappings.
+- `withSelfRel()`, `withRel(...)`, and `andAffordance(...)` attach relations or action descriptions to a link.
+- Use inside assemblers to reuse link-building logic while preserving collection filter/sort context.
+- Pay attention to parameter order, overloads, request context, and forwarded headers.
+- Test final URIs and relations in HAL responses to protect the hypermedia contract.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference Documentation](https://docs.spring.io/spring-hateoas/docs/current/reference/html/)
 - [Spring HATEOAS API – WebMvcLinkBuilder](https://docs.spring.io/spring-hateoas/docs/current/api/org/springframework/hateoas/server/mvc/WebMvcLinkBuilder.html)

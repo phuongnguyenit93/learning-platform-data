@@ -1,35 +1,35 @@
-# Link đến tài liệu lỗi trong Spring HATEOAS
+# Links to Error Documentation in Spring HATEOAS
 
-Khi API trả lỗi, client cần biết lỗi thuộc loại nào và có thể tìm hướng xử lý ở đâu. Một response chỉ có HTTP status và thông báo ngắn thường chưa đủ để ứng dụng hoặc người vận hành hiểu lỗi theo cách nhất quán.
+When an API returns an error, the client needs to know what kind of error occurred and where to find resolution guidance. A response containing only an HTTP status and a brief message is often not enough for applications or operators to understand errors consistently.
 
-Với Problem Details, mỗi loại lỗi có thể được định danh bằng một URI ổn định. URI này có thể dẫn tới trang tài liệu giải thích nguyên nhân, điều kiện phát sinh và cách khắc phục. API cũng có thể công bố link relation **describedby** trong HTTP response header để client nhận biết liên kết tài liệu mà không phải tự suy luận từ nội dung thông báo.
+With Problem Details, each error type can be identified by a stable URI. This URI can lead to a documentation page explaining the cause, triggering conditions, and how to recover. The API can also advertise the **describedby** link relation in an HTTP response header so clients recognize the documentation link without having to infer it from the message text.
 
-Bài này tập trung vào cách thiết kế link đến tài liệu lỗi bằng RFC 9457, Spring MVC và Spring HATEOAS. Ví dụ sử dụng lỗi xung đột trạng thái đơn hàng khi client cố hủy một đơn đã được giao.
+This lesson focuses on how to design links to error documentation using RFC 9457, Spring MVC, and Spring HATEOAS. The example uses an order state conflict error when a client attempts to cancel an order that has already been shipped.
 
-## 1. Vì sao response lỗi cần link đến tài liệu?
+## 1. Why Do Error Responses Need Links to Documentation?
 
-HTTP status mô tả nhóm kết quả ở mức giao thức. Ví dụ:
+The HTTP status describes the outcome category at the protocol level. For example:
 
-- **400 Bad Request** cho biết request không hợp lệ.
-- **401 Unauthorized** cho biết request cần xác thực.
-- **403 Forbidden** cho biết máy chủ từ chối quyền truy cập.
-- **404 Not Found** cho biết không tìm thấy tài nguyên.
-- **409 Conflict** cho biết request xung đột với trạng thái hiện tại.
-- **422 Unprocessable Content** cho biết nội dung request có cú pháp hợp lệ nhưng không thể xử lý theo quy tắc nghiệp vụ.
+- **400 Bad Request** indicates an invalid request.
+- **401 Unauthorized** indicates the request requires authentication.
+- **403 Forbidden** indicates the server denied access.
+- **404 Not Found** indicates the resource was not found.
+- **409 Conflict** indicates the request conflicts with the current state.
+- **422 Unprocessable Content** indicates the request content is syntactically valid but cannot be processed under business rules.
 
-Status giúp client chọn cách xử lý tổng quát, nhưng chưa giải thích một lỗi nghiệp vụ cụ thể. Ví dụ hai lỗi đều trả **409 Conflict** nhưng có thể có cách khắc phục khác nhau: đơn hàng đã được giao nên không thể hủy; phiên bản dữ liệu đã cũ nên client cần tải lại resource; hoặc một thao tác khác đang giữ quyền cập nhật tài nguyên.
+The status helps the client pick a general handling branch, but it does not explain a specific business error. For example, two errors that both return **409 Conflict** may have different resolutions: the order has already been shipped and cannot be canceled; the data version is stale so the client must reload the resource; or another operation currently holds an update lock on the resource.
 
-Một trang tài liệu lỗi có thể giải thích điều kiện phát sinh, cách khắc phục và các quy tắc nghiệp vụ liên quan. Khi response cung cấp URI đến tài liệu, client, công cụ hỗ trợ và người vận hành có một điểm tham chiếu ổn định.
+An error documentation page can explain the triggering conditions, remediation steps, and related business rules. When a response provides a URI to the documentation, clients, support tools, and operators have a stable reference point.
 
-## 2. Problem Details và các trường tiêu chuẩn
+## 2. Problem Details and Standard Fields
 
-RFC 9457 định nghĩa Problem Details để mô tả lỗi HTTP bằng dữ liệu có cấu trúc. JSON representation sử dụng media type:
+RFC 9457 defines Problem Details for describing HTTP errors using structured data. The JSON representation uses the media type:
 
 ~~~http
 Content-Type: application/problem+json
 ~~~
 
-Một response ví dụ:
+An example response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -44,25 +44,25 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Các trường tiêu chuẩn có vai trò riêng:
+Each standard field has its own role:
 
-| Trường | Vai trò |
+| Field | Role |
 |---|---|
-| **type** | URI định danh loại lỗi |
-| **title** | Tên ngắn, ổn định của loại lỗi |
-| **status** | HTTP status code được mô tả trong body |
-| **detail** | Giải thích cụ thể cho lần lỗi hiện tại |
-| **instance** | URI nhận diện lần xuất hiện lỗi cụ thể |
+| **type** | URI identifying the error type |
+| **title** | Short, stable name of the error type |
+| **status** | HTTP status code described in the body |
+| **detail** | Specific explanation for the current occurrence |
+| **instance** | URI identifying the specific error occurrence |
 
-Trong đó, **type** là trường quan trọng nhất khi thiết kế tài liệu lỗi. Client dùng URI này làm định danh chính của problem type. Nếu URI dùng HTTP hoặc HTTPS và có thể truy cập, RFC 9457 khuyến nghị URI đó cung cấp tài liệu HTML giải thích lỗi và cách khắc phục.
+Among these, **type** is the most important field when designing error documentation. Clients use this URI as the primary identifier of the problem type. If the URI uses HTTP or HTTPS and is dereferenceable, RFC 9457 recommends that it serve HTML documentation explaining the error and how to resolve it.
 
-Nếu không có trường **type**, giá trị mặc định được hiểu là **about:blank**. Loại này chỉ mang semantics của HTTP status code, không bổ sung ý nghĩa nghiệp vụ riêng.
+If the **type** field is omitted, its default value is understood to be **about:blank**. This type carries only the semantics of the HTTP status code without adding domain-specific meaning.
 
-## 3. Phân biệt type URI và instance URI
+## 3. Distinguishing the type URI and instance URI
 
-Hai trường này thường bị dùng nhầm.
+These two fields are frequently misused.
 
-**Type URI** định danh một loại lỗi. Nhiều request khác nhau có thể gặp cùng problem type.
+The **Type URI** identifies an error category. Many different requests can encounter the same problem type.
 
 ~~~json
 {
@@ -70,7 +70,7 @@ Hai trường này thường bị dùng nhầm.
 }
 ~~~
 
-**Instance URI** nhận diện một lần xảy ra lỗi cụ thể. Mỗi lần lỗi có thể có một instance khác nhau.
+The **Instance URI** identifies a specific occurrence of an error. Each occurrence can have a distinct instance.
 
 ~~~json
 {
@@ -78,28 +78,28 @@ Hai trường này thường bị dùng nhầm.
 }
 ~~~
 
-Một ví dụ khác:
+Another comparison:
 
-| URI | Ý nghĩa | Có nên dẫn tới tài liệu chung? |
+| URI | Meaning | Should it lead to general documentation? |
 |---|---|---|
-| /problems/order-state-conflict | Loại lỗi nghiệp vụ | Có |
-| urn:uuid:... | Một lần lỗi cụ thể | Không bắt buộc |
-| /problem-occurrences/12345 | Hồ sơ của một lần lỗi nếu API cung cấp | Có thể, với quyền truy cập phù hợp |
+| `/problems/order-state-conflict` | Business error category | Yes |
+| `urn:uuid:...` | A specific error occurrence | Not required |
+| `/problem-occurrences/12345` | Record of a specific occurrence if provided by the API | Possible, with appropriate access control |
 
-Không đặt URI tài liệu vào **instance** chỉ vì muốn tạo một link trợ giúp. Làm vậy khiến client hiểu nhầm tài liệu chung là một lần lỗi cụ thể.
+Do not put the documentation URI into **instance** just to provide a help link. Doing so misleads clients into treating general documentation as a specific error occurrence.
 
-## 4. Thiết kế type URI ổn định
+## 4. Designing a Stable type URI
 
-Một type URI nên có các đặc điểm:
+A type URI should have the following characteristics:
 
-- Ổn định trong suốt vòng đời của problem type.
-- Dùng URI tuyệt đối khi có thể.
-- Không phụ thuộc vào host nội bộ hoặc đường dẫn triển khai tạm thời.
-- Có thể truy cập từ môi trường mà client cần đọc tài liệu.
-- Trỏ tới tài liệu giải thích đúng loại lỗi.
-- Không chứa thông tin cá nhân, token hoặc dữ liệu của lần request cụ thể.
+- Stable throughout the lifecycle of the problem type.
+- Uses an absolute URI whenever possible.
+- Independent of internal hosts or temporary deployment paths.
+- Accessible from environments where clients need to read documentation.
+- Points to documentation that explains the exact error type.
+- Free of personal data, tokens, or request-specific details.
 
-Ví dụ:
+Examples:
 
 ~~~text
 https://api.example.com/problems/order-state-conflict
@@ -107,34 +107,34 @@ https://api.example.com/problems/insufficient-credit
 https://api.example.com/problems/invalid-shipping-address
 ~~~
 
-Không nên dùng một URI chung như **https://api.example.com/errors** cho tất cả loại lỗi nếu URI đó không giúp client phân biệt problem type. Nếu mọi lỗi cùng trỏ đến một trang index, client vẫn phải tìm kiếm thủ công loại lỗi cần đọc.
+Do not use a single generic URI like **https://api.example.com/errors** for all error types if that URI does not help clients distinguish problem types. If every error points to the same index page, clients still have to manually search for the right error type to read.
 
-Cũng không nên tạo type URI có query parameter thay đổi theo request:
+Likewise, do not construct a type URI with query parameters that change per request:
 
 ~~~text
 https://api.example.com/problems/order-state-conflict?orderId=42
 ~~~
 
-Thông tin định danh loại lỗi cần tách biệt với dữ liệu của lần lỗi cụ thể. Đặt order ID trong **instance** hoặc một extension member phù hợp nếu client thực sự cần thông tin đó.
+Error type identification must be kept separate from data about a specific occurrence. Place the order ID in **instance** or an appropriate extension member if the client actually needs that information.
 
-## 5. Nội dung của trang tài liệu lỗi
+## 5. Content of an Error Documentation Page
 
-Khi type URI được mở trong trình duyệt, tài liệu nên giúp người đọc hiểu và xử lý lỗi.
+When a type URI is opened in a browser, the documentation should help readers understand and resolve the error.
 
-Một trang tài liệu cho **order-state-conflict** có thể gồm:
+A documentation page for **order-state-conflict** might include:
 
-1. Tên lỗi và type URI chính thức.
-2. HTTP status code thường dùng.
-3. Mô tả ngắn về điều kiện phát sinh.
-4. Các nguyên nhân nghiệp vụ thường gặp.
-5. Cách client có thể khôi phục.
-6. Trường hợp nào cần người vận hành can thiệp.
-7. Ví dụ Problem Details response.
-8. Các extension member có thể xuất hiện.
-9. Các link relation hoặc hành động liên quan.
-10. Chính sách tương thích và thay đổi của problem type.
+1. Error name and official type URI.
+2. Commonly returned HTTP status code.
+3. Brief description of triggering conditions.
+4. Common business causes.
+5. How the client can recover.
+6. When operator intervention is needed.
+7. Example Problem Details response.
+8. Extension members that may appear.
+9. Related link relations or actions.
+10. Compatibility and change policy for the problem type.
 
-Ví dụ nội dung:
+Example content:
 
 ~~~text
 Problem type: Order state conflict
@@ -153,29 +153,29 @@ If the order has already shipped, contact the support workflow for
 a return or cancellation exception.
 ~~~
 
-Tài liệu cần phân biệt thao tác client có thể tự thực hiện và thao tác cần người dùng hoặc nhân viên hỗ trợ. Không hướng dẫn client thử lại vô hạn nếu trạng thái nghiệp vụ không thể tự thay đổi.
+The documentation should distinguish between actions the client can take automatically and actions requiring a user or support staff. Do not instruct clients to retry indefinitely if the business state cannot change on its own.
 
-## 6. Link relation describedby
+## 6. The describedby Link Relation
 
-HTTP Web Linking định nghĩa các link relation để mô tả mối quan hệ giữa response và tài nguyên đích.
+HTTP Web Linking defines link relations to describe the relationship between a response and a target resource.
 
-Relation **describedby** có ý nghĩa: đích của link cung cấp thông tin mô tả cho tài nguyên ở ngữ cảnh hiện tại.
+The **describedby** relation means: the link target provides descriptive information about the resource in the current context.
 
-Ví dụ response header:
+Example response header:
 
 ~~~http
 Link: <https://api.example.com/problems/order-state-conflict>; rel="describedby"; type="text/html"
 ~~~
 
-Header này cho client biết có một tài liệu HTML mô tả lỗi hiện tại.
+This header tells the client there is an HTML document describing the current error.
 
-Spring HATEOAS cung cấp relation tương ứng:
+Spring HATEOAS provides the corresponding relation:
 
 ~~~java
 IanaLinkRelations.DESCRIBED_BY
 ~~~
 
-Có thể tạo Link object:
+You can construct a `Link` object:
 
 ~~~java
 Link documentationLink = Link.of(
@@ -185,26 +185,26 @@ Link documentationLink = Link.of(
  .withTitle("Order state conflict documentation");
 ~~~
 
-Relation **help** cũng là relation chuẩn và phù hợp khi đích là tài nguyên trợ giúp theo ngữ cảnh. Hai relation có sắc thái khác nhau:
+The **help** relation is also a standard relation and fits when the target is a context-sensitive help resource. The two relations have different nuances:
 
-| Relation | Khi sử dụng |
+| Relation | When to use |
 |---|---|
-| describedby | Tài liệu mô tả problem type hoặc response |
-| help | Trang trợ giúp theo ngữ cảnh, hướng dẫn người dùng |
-| about | Tài nguyên là chủ đề được đề cập trong ngữ cảnh link |
+| `describedby` | Documentation describing the problem type or response |
+| `help` | Context-sensitive help page guiding the user |
+| `about` | Resource that is the subject referred to in the link context |
 
-Với trang tài liệu định nghĩa problem type, **describedby** thường diễn đạt chính xác hơn.
+For a documentation page defining a problem type, **describedby** is usually more accurate.
 
-## 7. Dùng type URI và Link header cùng nhau
+## 7. Using the type URI and Link Header Together
 
-**type** và HTTP **Link** header có thể cùng trỏ tới tài liệu nhưng không có cùng vai trò.
+**type** and the HTTP **Link** header can both point to documentation, yet they do not serve the same role.
 
-- **type** là định danh chính của problem type theo RFC 9457.
-- **Link: rel="describedby"** công bố một liên kết có quan hệ mô tả theo RFC 8288.
+- **type** is the primary identifier of the problem type under RFC 9457.
+- **Link: rel="describedby"** advertises a link with a descriptive relation under RFC 8288.
 
-Nếu type URI có thể truy cập và chính nó phục vụ tài liệu lỗi, hai URI có thể giống nhau. Nếu API có trang định danh problem type riêng và trang hướng dẫn hỗ trợ riêng, chúng có thể khác nhau.
+If the type URI is dereferenceable and serves the error documentation directly, both URIs can be identical. If the API has a dedicated page identifying the problem type and a separate support guide page, they can differ.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -220,13 +220,13 @@ Link: <https://api.example.com/docs/order-state-conflict>; rel="describedby"; ty
 }
 ~~~
 
-Client có thể dùng **type** để phân loại lỗi và dùng relation **describedby** để hiển thị tài liệu hướng dẫn. Không nên bắt client phân tích nội dung **detail** để suy ra URL tài liệu.
+Clients can use **type** to classify the error and use the **describedby** relation to display the documentation guide. Do not force clients to parse **detail** text to infer the documentation URL.
 
-## 8. Tạo ProblemDetail trong Spring MVC
+## 8. Creating ProblemDetail in Spring MVC
 
-Spring Framework hỗ trợ RFC 9457 qua **ProblemDetail**, **ErrorResponse**, **ErrorResponseException** và **ResponseEntityExceptionHandler**.
+Spring Framework supports RFC 9457 via **ProblemDetail**, **ErrorResponse**, **ErrorResponseException**, and **ResponseEntityExceptionHandler**.
 
-Ví dụ dùng **@RestControllerAdvice** để xử lý một lỗi nghiệp vụ:
+Example using **@RestControllerAdvice** to handle a business error:
 
 ~~~java
 import java.net.URI;
@@ -279,19 +279,19 @@ class ApiProblemHandler {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- **ProblemDetail** giữ các trường tiêu chuẩn của RFC 9457.
-- **type** trỏ tới URI tài liệu ổn định.
-- **instance** được tạo riêng cho mỗi lần lỗi.
-- Header **Link** công bố relation **describedby**.
-- **MediaTypes.HTTP_PROBLEM_DETAILS_JSON** xác định media type **application/problem+json**.
+- **ProblemDetail** holds the standard RFC 9457 fields.
+- **type** points to a stable documentation URI.
+- **instance** is generated separately for each error occurrence.
+- The **Link** header advertises the **describedby** relation.
+- **MediaTypes.HTTP_PROBLEM_DETAILS_JSON** specifies the **application/problem+json** media type.
 
-Nếu ứng dụng đã có **@ControllerAdvice** kế thừa **ResponseEntityExceptionHandler**, có thể đặt logic bổ sung vào exception handler hoặc phương thức xử lý phù hợp. Spring MVC cũng cung cấp **ErrorResponse** để exception mang theo status, headers và body Problem Details.
+If the application already has a **@ControllerAdvice** extending **ResponseEntityExceptionHandler**, you can place the additional logic inside an exception handler or appropriate handler method. Spring MVC also provides **ErrorResponse** so exceptions can carry status, headers, and a Problem Details body.
 
-## 9. Dùng Link object để xây HTTP Link header
+## 9. Using Link Objects to Build the HTTP Link Header
 
-Khi API có nhiều loại lỗi, nên tập trung việc tạo link tài liệu vào một helper để tránh lặp chuỗi relation và header.
+When an API has many error types, centralize documentation link creation in a helper to avoid repeating relation strings and header formatting.
 
 ~~~java
 import org.springframework.hateoas.IanaLinkRelations;
@@ -330,7 +330,7 @@ final class ProblemDocumentationLinks {
 }
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 HttpHeaders headers = new HttpHeaders();
@@ -341,15 +341,15 @@ ProblemDocumentationLinks.addTo(
 );
 ~~~
 
-Helper này tạo Link bằng API Spring HATEOAS, sau đó serialize các thuộc tính cần thiết thành cú pháp HTTP Link header. Nếu mở rộng để nhận URI hoặc title động, cần bảo đảm giá trị được kiểm soát và escape đúng cú pháp header.
+This helper builds a `Link` with the Spring HATEOAS API, then serializes the required attributes into HTTP `Link` header syntax. If extended to accept dynamic URIs or titles, ensure the values are validated and properly escaped according to header syntax.
 
-## 10. Thêm link như extension member trong Problem Details
+## 10. Adding Links as an Extension Member in Problem Details
 
-HTTP Link header là cách chuẩn để công bố link ngoài response body. Một API cũng có thể định nghĩa extension member nếu client cần đọc danh sách link trực tiếp từ JSON.
+The HTTP `Link` header is the standard way to advertise links outside the response body. An API can also define an extension member if clients need to read the link list directly from JSON.
 
-RFC 9457 cho phép problem type định nghĩa các extension member, trong đó có thể chứa typed links để hệ thống máy móc sử dụng.
+RFC 9457 allows problem types to define extension members, which may contain typed links for automated systems to consume.
 
-Ví dụ extension **links**:
+Example **links** extension:
 
 ~~~json
 {
@@ -369,9 +369,9 @@ Ví dụ extension **links**:
 }
 ~~~
 
-**links** ở đây là extension do API định nghĩa, không phải một trường tiêu chuẩn có cấu trúc cố định của RFC 9457. API phải công bố schema của extension để client biết cách đọc rel, href, type và title.
+**links** here is an API-defined extension, not a standard RFC 9457 field with a fixed structure. The API must publish the extension schema so clients know how to read `rel`, `href`, `type`, and `title`.
 
-Trong Spring MVC, có thể thêm extension bằng **ProblemDetail.setProperty**:
+In Spring MVC, you can add the extension via **ProblemDetail.setProperty**:
 
 ~~~java
 Link documentationLink =
@@ -388,15 +388,15 @@ problem.setProperty(
 );
 ~~~
 
-Spring Framework với Jackson hỗ trợ map properties của ProblemDetail thành các top-level extension member trong JSON. Vì vậy, property links được serialize ngang hàng với type, title, status, detail và instance.
+Spring Framework with Jackson maps `ProblemDetail` properties as top-level extension members in JSON. Therefore, the `links` property is serialized alongside `type`, `title`, `status`, `detail`, and `instance`.
 
-Không đặt tên extension là **_links** rồi mặc định cho rằng response sẽ trở thành HAL. **application/problem+json** vẫn là Problem Details; extension links chỉ có semantics do API công bố.
+Do not name the extension **_links** and assume the response will become HAL. **application/problem+json** remains Problem Details; extension links only carry the semantics published by the API.
 
-## 11. Spring HATEOAS Problem và extension links
+## 11. Spring HATEOAS Problem and Extension Links
 
-Spring HATEOAS có lớp **org.springframework.hateoas.mediatype.problem.Problem** để tạo representation theo định dạng Problem Details kiểu RFC 7807. RFC 9457 kế nhiệm RFC 7807 và giữ mô hình các trường cốt lõi này.
+Spring HATEOAS provides the **org.springframework.hateoas.mediatype.problem.Problem** class to build representations in the RFC 7807 Problem Details format. RFC 9457 succeeds RFC 7807 and retains this core field model.
 
-Có thể xây dựng Problem và bổ sung extension:
+You can construct a `Problem` and add extensions:
 
 ~~~java
 import java.net.URI;
@@ -443,50 +443,50 @@ Problem.ExtendedProblem<Map<String, Object>> problem =
     ));
 ~~~
 
-**Problem** cung cấp builder cho các trường problem tiêu chuẩn và **withProperties** để thêm extension. Lưu ý **Problem** không kế thừa **RepresentationModel** và không có collection Links để gọi **add(Link)** trực tiếp. Khi cần link trong body, hãy dùng extension member có schema rõ ràng; khi cần link chuẩn ngoài body, dùng HTTP **Link** header.
+**Problem** provides a builder for standard problem fields and **withProperties** for adding extensions. Note that **Problem** does not extend **RepresentationModel** and does not have a `Links` collection to call **add(Link)** directly. When you need links in the body, use an extension member with a clear schema; when you need standard links outside the body, use the HTTP **Link** header.
 
-Trong dự án Spring MVC mới, **ProblemDetail** của Spring Framework là lựa chọn trực tiếp để xây dựng RFC 9457 response. **Problem** của Spring HATEOAS vẫn hữu ích khi ứng dụng đang dùng abstraction này hoặc cần builder cho extension properties.
+In new Spring MVC projects, Spring Framework's **ProblemDetail** is the direct choice for building RFC 9457 responses. Spring HATEOAS's **Problem** remains useful when an application already uses this abstraction or needs its builder for extension properties.
 
-## 12. Tài liệu lỗi là một resource có thể content negotiate
+## 12. Error Documentation Is a Content-Negotiable Resource
 
-Type URI không nhất thiết chỉ trả một trang HTML tĩnh. API có thể cung cấp nhiều representation cho cùng URI tài liệu:
+A type URI does not have to return only a static HTML page. The API can serve multiple representations for the same documentation URI:
 
 ~~~http
 GET /problems/order-state-conflict
 Accept: text/html
 ~~~
 
-Server trả trang giải thích cho người dùng hoặc developer:
+The server returns an explanatory page for users or developers:
 
 ~~~http
 HTTP/1.1 200 OK
 Content-Type: text/html
 ~~~
 
-Một công cụ tích hợp có thể yêu cầu tài liệu dạng JSON:
+An integration tool might request documentation in JSON format:
 
 ~~~http
 GET /problems/order-state-conflict
 Accept: application/json
 ~~~
 
-Nếu API cung cấp representation JSON, response có thể mô tả schema, nguyên nhân và remediation metadata.
+If the API provides a JSON representation, the response can describe schema, causes, and remediation metadata.
 
-Điều quan trọng là type URI phải giữ nguyên định danh problem type. Nội dung tài liệu có thể được cải thiện hoặc mở rộng mà không thay đổi identity của lỗi.
+The important point is that the type URI must preserve the problem type's identity. Documentation content can be improved or expanded without changing the error's identity.
 
-Không bắt buộc mọi type URI phải được dereference bằng máy. RFC 9457 cho phép URI không thể truy cập, nhưng khuyến khích URI có thể phân giải để có thể bổ sung công cụ khám phá tài liệu về sau.
+Not every type URI is required to be machine-dereferenceable. RFC 9457 permits non-dereferenceable URIs, though resolvable URIs are encouraged so documentation discovery tooling can be added later.
 
-## 13. Nội dung tài liệu và remediation link là hai việc khác nhau
+## 13. Documentation Content and Remediation Links Are Different Things
 
-Tài liệu giải thích lỗi không nhất thiết là endpoint để sửa lỗi.
+Documentation explaining an error is not necessarily the endpoint to fix the error.
 
-Ví dụ lỗi thiếu phương thức thanh toán:
+For example, a missing payment method error:
 
-- **describedby** trỏ tới tài liệu giải thích vì sao cần phương thức thanh toán hợp lệ.
-- **payment** hoặc một extension relation có thể trỏ tới endpoint cho phép người dùng cập nhật phương thức thanh toán.
-- **instance** định danh lần lỗi hiện tại.
+- **describedby** points to documentation explaining why a valid payment method is required.
+- **payment** or an extension relation can point to the endpoint allowing the user to update their payment method.
+- **instance** identifies the current error occurrence.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -510,15 +510,15 @@ Ví dụ:
 }
 ~~~
 
-Relation URI **https://api.example.com/rels/payment-method** là relation mở rộng do API định nghĩa. Tài liệu cần mô tả ý nghĩa relation và cách sử dụng endpoint đích.
+The relation URI **https://api.example.com/rels/payment-method** is an API-defined extension relation. Documentation must describe the meaning of the relation and how to use the target endpoint.
 
-Không biến mọi link trong lỗi thành action có thể thực hiện. Một link tài liệu chỉ giúp hiểu vấn đề; một link remediation mới chỉ ra endpoint có thể thay đổi trạng thái. Server vẫn phải kiểm tra quyền và điều kiện nghiệp vụ khi client gọi endpoint hành động.
+Do not turn every link in an error into an executable action. A documentation link only helps explain the issue; a remediation link indicates an endpoint capable of changing state. The server must still check permissions and business preconditions when the client calls the action endpoint.
 
-## 14. Giữ tài liệu ổn định khi API thay đổi
+## 14. Keeping Documentation Stable When the API Evolves
 
-Problem type URI là một phần contract. Nếu đổi URI chỉ vì đổi tên trang hoặc cấu trúc website, client có thể không còn nhận diện được loại lỗi.
+A problem type URI is part of the contract. Changing the URI simply because a page was renamed or a website was restructured can break clients' ability to recognize the error type.
 
-Nên tách định danh problem type khỏi đường dẫn file triển khai:
+Separate the problem type identifier from deployment file paths:
 
 ~~~text
 /problem-types/order-state-conflict
@@ -526,15 +526,15 @@ Nên tách định danh problem type khỏi đường dẫn file triển khai:
 /static/content/errors/order-state-conflict.html
 ~~~
 
-Có thể dùng redirect từ type URI đến vị trí tài liệu hiện tại, nhưng cần giữ URI định danh lâu dài và kiểm soát redirect. Tốt nhất là thiết kế type URI ngay từ đầu để có thể giữ ổn định.
+You can use redirects from the type URI to the current documentation location, but keep the identifier URI long-lived and manage redirects carefully. Ideally, design the type URI from the start so it can remain stable.
 
-Khi semantics của lỗi thay đổi đáng kể, hãy cân nhắc tạo problem type mới thay vì thay đổi ý nghĩa của URI cũ. Ví dụ, nếu **order-state-conflict** ban đầu chỉ áp dụng khi đơn đã giao nhưng sau này được dùng cho mọi xung đột dữ liệu, client có thể hiểu sai nếu vẫn dùng cùng type URI.
+When the semantics of an error change significantly, consider creating a new problem type instead of altering the meaning of an existing URI. For instance, if **order-state-conflict** originally applied only when an order had already shipped, but is later used for any data conflict, clients could misinterpret it if the same type URI is reused.
 
-## 15. Localization cho trang tài liệu lỗi
+## 15. Localization for Error Documentation Pages
 
-Tài liệu có thể hỗ trợ nhiều ngôn ngữ. URI định danh problem type vẫn ổn định, còn server chọn ngôn ngữ dựa trên **Accept-Language**.
+Documentation can support multiple languages. The URI identifying the problem type stays stable, while the server selects the language based on **Accept-Language**.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /problems/order-state-conflict
@@ -542,41 +542,41 @@ Accept: text/html
 Accept-Language: vi
 ~~~
 
-Server có thể trả trang tiếng Việt:
+The server can return the Vietnamese page:
 
 ~~~http
 Content-Language: vi
 Vary: Accept-Language
 ~~~
 
-Nếu cùng URI phục vụ nhiều ngôn ngữ, cache cần phân biệt theo Accept-Language. Không đưa locale vào type URI chỉ để chọn bản dịch, trừ khi API thực sự định nghĩa các problem type khác nhau theo ngôn ngữ.
+If the same URI serves multiple languages, caches must vary by `Accept-Language`. Do not embed the locale into the type URI solely to select a translation, unless the API genuinely defines distinct problem types per language.
 
-Trường **title** và **detail** trong Problem Details cũng có thể được quốc tế hóa. title cần giữ semantics ổn định, còn câu chữ có thể được dịch theo ngôn ngữ client yêu cầu.
+The **title** and **detail** fields in Problem Details can also be internationalized. `title` should preserve stable semantics, while the wording can be translated according to the language requested by the client.
 
-## 16. Không để tài liệu lỗi tiết lộ thông tin nội bộ
+## 16. Do Not Let Error Documentation Expose Internal Information
 
-Trang tài liệu lỗi là tài nguyên công khai hoặc bán công khai tùy API. Hãy chỉ đưa thông tin cần thiết để người gọi hiểu và khắc phục lỗi.
+Error documentation pages are public or semi-public resources depending on the API. Include only the information needed for callers to understand and resolve the error.
 
-Không công bố:
+Do not publish:
 
-- Stack trace hoặc tên class nội bộ.
-- SQL, tên bảng và cấu trúc database.
-- Internal hostname, private IP hoặc đường dẫn máy chủ.
-- Access token, session ID hoặc credential.
-- Dữ liệu cá nhân của người dùng khác.
-- Thông tin bảo mật có thể giúp dò tìm hệ thống.
+- Stack traces or internal class names.
+- SQL, table names, and database structures.
+- Internal hostnames, private IPs, or server paths.
+- Access tokens, session IDs, or credentials.
+- Personal data of other users.
+- Security details that could aid system reconnaissance.
 
-Trường **detail** nên hướng dẫn client khắc phục request. Thông tin chẩn đoán dành cho support nên được truy xuất bằng instance ID qua một hệ thống đã xác thực và phân quyền.
+The **detail** field should guide the client in fixing the request. Diagnostic information meant for support should be retrieved using the instance ID through an authenticated and authorized system.
 
-Nếu instance URI có thể truy cập, endpoint đó phải kiểm tra quyền trước khi trả dữ liệu chi tiết của lần lỗi. UUID khó đoán không thay thế authorization.
+If the instance URI is dereferenceable, that endpoint must verify permissions before returning details of the occurrence. An unguessable UUID is not a substitute for authorization.
 
-## 17. Tích hợp với ErrorResponse và ResponseEntityExceptionHandler
+## 17. Integrating with ErrorResponse and ResponseEntityExceptionHandler
 
-Spring MVC có thể trả Problem Details từ **@ExceptionHandler** hoặc **@RequestMapping**. Với lỗi framework, các exception tích hợp Spring MVC có thể triển khai **ErrorResponse**.
+Spring MVC can return Problem Details from **@ExceptionHandler** or **@RequestMapping**. For framework errors, built-in Spring MVC exceptions can implement **ErrorResponse**.
 
-Nếu cần xử lý tập trung nhiều exception, có thể kế thừa **ResponseEntityExceptionHandler** trong một **@ControllerAdvice**. Tại đó, ứng dụng có thể thêm type URI hoặc header Link theo loại lỗi.
+To centralize handling of multiple exceptions, extend **ResponseEntityExceptionHandler** inside a **@ControllerAdvice**. There, the application can attach the type URI or `Link` header per error type.
 
-Một cách tổ chức là tạo registry cho problem metadata:
+One way to organize this is to create a registry for problem metadata:
 
 ~~~java
 record ProblemDocumentation(
@@ -603,15 +603,15 @@ final class ProblemCatalog {
 }
 ~~~
 
-Handler dùng catalog để tạo body và header. Khi nhiều exception chia sẻ cùng problem type, chúng có thể dùng cùng metadata. Nếu một exception cần type URI riêng, thêm một entry mới và tài liệu tương ứng.
+Handlers use the catalog to build the body and headers. When multiple exceptions share the same problem type, they can share the same metadata. If an exception needs its own type URI, add a new entry and corresponding documentation.
 
-Cách tập trung metadata giúp tránh tình trạng body dùng type URI này trong khi Link header lại trỏ tới tài liệu khác.
+Centralizing metadata prevents situations where the body uses one type URI while the `Link` header points to different documentation.
 
-## 18. Kiểm thử type URI và documentation link bằng MockMvc
+## 18. Testing type URI and Documentation Links with MockMvc
 
-Test cần kiểm tra cả Problem Details body lẫn HTTP Link header.
+Tests should verify both the Problem Details body and the HTTP `Link` header.
 
-Ví dụ các assertion chính:
+Example key assertions:
 
 ~~~java
 mockMvc.perform(
@@ -635,7 +635,7 @@ mockMvc.perform(
     ));
 ~~~
 
-Có thể kiểm tra chính xác href của documentation link:
+You can assert the exact `href` of the documentation link:
 
 ~~~java
 .andExpect(header().string(
@@ -646,7 +646,7 @@ Có thể kiểm tra chính xác href của documentation link:
 ));
 ~~~
 
-Nếu API định nghĩa extension **links**, hãy kiểm tra cả relation và href trong body:
+If the API defines a **links** extension, verify both the relation and `href` in the body:
 
 ~~~java
 .andExpect(jsonPath("$.links[0].rel").value("describedby"))
@@ -654,64 +654,64 @@ Nếu API định nghĩa extension **links**, hãy kiểm tra cả relation và 
     .value("https://api.example.com/problems/order-state-conflict"));
 ~~~
 
-Nên có test riêng cho trang tài liệu:
+Write separate tests for the documentation page:
 
-- Type URI trả HTTP 200.
-- Content-Type tương thích với text/html.
-- Trang có tiêu đề và problem type chính xác.
-- Nội dung mô tả cách khắc phục lỗi.
-- Bản dịch có Content-Language phù hợp.
-- Cache có Vary: Accept-Language khi representation thay đổi theo ngôn ngữ.
+- The type URI returns HTTP 200.
+- `Content-Type` is compatible with `text/html`.
+- The page has the correct heading and problem type.
+- The content describes how to resolve the error.
+- Translations include the appropriate `Content-Language`.
+- Caches include `Vary: Accept-Language` when the representation varies by language.
 
-## 19. Cách client sử dụng link tài liệu lỗi
+## 19. How Clients Use Error Documentation Links
 
-Client nên xử lý lỗi theo trình tự:
+Clients should process errors in sequence:
 
-1. Đọc HTTP status để chọn nhánh xử lý tổng quát.
-2. Nếu body là Problem Details, đọc type để phân loại problem type.
-3. Dùng extension member hoặc HTTP Link header để tìm tài liệu liên quan.
-4. Hiển thị detail như thông tin hướng dẫn cho request hiện tại.
-5. Chỉ gọi remediation link khi client hiểu relation và người dùng có quyền thực hiện.
-6. Ghi lại instance để hỗ trợ tra cứu khi cần.
+1. Read the HTTP status to pick the general handling branch.
+2. If the body is Problem Details, read `type` to classify the problem type.
+3. Use the extension member or HTTP `Link` header to locate related documentation.
+4. Display `detail` as guidance for the current request.
+5. Only follow a remediation link when the client understands the relation and the user is authorized.
+6. Log `instance` to aid support lookup when needed.
 
-RFC 9457 khuyến nghị client không tự động dereference type URI trong mọi tình huống. Công cụ developer, trang quản trị hoặc giao diện support có thể cung cấp nút mở tài liệu để người dùng chủ động xem hướng dẫn.
+RFC 9457 advises clients not to automatically dereference the type URI in every situation. Developer tools, admin consoles, or support interfaces can offer a button to open documentation so users can view guidance intentionally.
 
-Client không nên phân tích nội dung detail để suy ra action hoặc URL. Nếu cần dữ liệu máy có thể xử lý, hãy công bố extension member hoặc typed link có schema rõ ràng.
+Clients should not parse `detail` text to infer actions or URLs. If machine-processable data is required, publish an extension member or typed link with an explicit schema.
 
-## 20. Những lỗi thường gặp
+## 20. Common Pitfalls
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Dùng instance làm link tài liệu | Mỗi lỗi bị nhầm thành một loại lỗi | Dùng type để định danh problem type |
-| Dùng cùng một type cho mọi lỗi | Client không phân biệt được lỗi nghiệp vụ | Định nghĩa type URI theo problem type |
-| Dùng URI tương đối không rõ base | Client phân giải ra URI khác nhau | Ưu tiên URI tuyệt đối |
-| Đổi type URI khi đổi vị trí file HTML | Client mất định danh ổn định | Duy trì URI và dùng redirect có kiểm soát |
-| Đưa stack trace vào detail | Lộ cấu trúc nội bộ | Chỉ trả hướng dẫn an toàn cho client |
-| Coi links là field chuẩn của RFC 9457 | Client không biết schema extension | Công bố extension contract hoặc dùng Link header |
-| Coi ProblemDetail là HAL resource | Client chờ _links nhưng không có | Dùng Problem Details và extension links đúng cách |
-| Tự động tải mọi type URI | Có thể tạo request không cần thiết | Chỉ mở tài liệu trong ngữ cảnh developer/support |
-| Dùng describedby cho action cập nhật | Client hiểu sai mục đích link | Dùng relation mô tả action riêng |
-| Công bố remediation link nhưng không kiểm tra quyền | Có thể lộ hoặc gọi thao tác trái phép | Kiểm tra authorization tại endpoint đích |
+| Using `instance` as a documentation link | Every error looks like a separate error type | Use `type` to identify the problem type |
+| Using the same `type` for all errors | Clients cannot distinguish business errors | Define a `type` URI per problem type |
+| Using relative URIs without a clear base | Clients resolve to different URIs | Prefer absolute URIs |
+| Changing the `type` URI when moving HTML files | Clients lose a stable identifier | Maintain the URI and use controlled redirects |
+| Putting stack traces into `detail` | Exposes internal structure | Return only safe guidance for clients |
+| Treating `links` as a standard RFC 9457 field | Clients do not know the extension schema | Document the extension contract or use the `Link` header |
+| Treating `ProblemDetail` as a HAL resource | Clients expect `_links` that are absent | Use Problem Details and extension links properly |
+| Automatically fetching every `type` URI | Can trigger unnecessary requests | Only open documentation in developer/support contexts |
+| Using `describedby` for an update action | Clients misunderstand the link's purpose | Use a dedicated relation describing the action |
+| Publishing remediation links without checking permissions | May leak or trigger unauthorized operations | Enforce authorization on the target endpoint |
 
-## 21. Quy trình thiết kế link đến tài liệu lỗi
+## 21. Workflow for Designing Links to Error Documentation
 
-Khi xây dựng error representation cho Spring HATEOAS, hãy thực hiện theo trình tự:
+When building error representations for Spring HATEOAS, follow these steps:
 
-1. Xác định problem type riêng cho từng lỗi nghiệp vụ cần phân biệt.
-2. Chọn type URI tuyệt đối và giữ ổn định.
-3. Xuất bản tài liệu HTML giải thích nguyên nhân và cách khắc phục tại type URI.
-4. Dùng ProblemDetail hoặc Problem để tạo response theo Problem Details.
-5. Đặt type URI vào trường type và instance URI riêng cho lần lỗi cụ thể.
-6. Công bố tài liệu bằng Link header với relation describedby.
-7. Nếu cần link trong JSON body, định nghĩa extension member và schema của nó.
-8. Dùng relation riêng cho remediation action, không nhầm với link tài liệu.
-9. Kiểm tra bảo mật, quyền truy cập và thông tin được công bố.
-10. Kiểm thử body, type URI, Link header, docs endpoint và localization.
-11. Giữ type URI tương thích khi website hoặc cấu trúc tài liệu thay đổi.
+1. Identify a distinct problem type for each business error that needs differentiation.
+2. Choose an absolute `type` URI and keep it stable.
+3. Publish HTML documentation explaining causes and resolutions at the `type` URI.
+4. Use `ProblemDetail` or `Problem` to construct responses per Problem Details.
+5. Set the `type` URI in the `type` field and a unique `instance` URI for the specific occurrence.
+6. Advertise documentation using the `Link` header with the `describedby` relation.
+7. If links are needed in the JSON body, define an extension member and its schema.
+8. Use a separate relation for remediation actions; do not confuse them with documentation links.
+9. Audit security, access control, and disclosed information.
+10. Test the body, `type` URI, `Link` header, docs endpoint, and localization.
+11. Keep the `type` URI compatible as the website or documentation layout evolves.
 
-Link đến tài liệu lỗi giúp response HTTP trở nên dễ hiểu và có thể khám phá hơn. RFC 9457 cung cấp type URI để định danh problem type; RFC 8288 cung cấp relation describedby để công bố liên kết mô tả; Spring MVC và Spring HATEOAS cung cấp các abstraction để tạo Problem Details và link có cấu trúc. Khi type URI ổn định, tài liệu rõ ràng và link được công bố đúng semantics, client có thể xử lý lỗi nhất quán qua nhiều phiên bản API.
+Links to error documentation make HTTP responses more understandable and discoverable. RFC 9457 provides the `type` URI to identify the problem type; RFC 8288 provides the `describedby` relation to advertise descriptive links; Spring MVC and Spring HATEOAS provide the abstractions to construct Problem Details and structured links. When `type` URIs are stable, documentation is clear, and links carry accurate semantics, clients can handle errors consistently across API versions.
 
-## Tài liệu tham khảo
+## References
 
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)
 - [RFC 8288 — Web Linking](https://www.rfc-editor.org/rfc/rfc8288.html)

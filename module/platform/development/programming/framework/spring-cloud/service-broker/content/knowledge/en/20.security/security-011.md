@@ -1,76 +1,76 @@
-# Nhật ký kiểm toán, che dữ liệu nhạy cảm và giới hạn bề mặt tấn công
+# Audit Logging, Sensitive Data Redaction, and Attack Surface Reduction
 
-Một Spring Cloud service broker đứng giữa platform và các hệ thống cung cấp tài nguyên. Broker nhận request để đọc catalog, provision, update, bind, unbind hoặc deprovision service instance; đồng thời giữ thông tin tenant, mapping tới provider resource, credentials và trạng thái operation. Vì vậy, broker cần bảo vệ cả API công khai, dữ liệu nội bộ, thông tin xác thực và các luồng gọi ra bên ngoài.
+A Spring Cloud service broker sits between the platform and resource-providing systems. The broker receives requests to read the catalog, provision, update, bind, unbind, or deprovision service instances, while also holding tenant info, mappings to provider resources, credentials, and operation state. Therefore, the broker must protect public APIs, internal data, authentication information, and outbound calls.
 
-Ba nhóm kiểm soát bổ trợ cho nhau:
+Three complementary control groups reinforce one another:
 
-- **Nhật ký kiểm toán (audit log):** ghi lại ai hoặc thành phần nào đã thực hiện hành động gì, trên tài nguyên nào, vào thời điểm nào và kết quả ra sao.
-- **Che dữ liệu nhạy cảm (redaction):** ngăn password, token, private key, credential và dữ liệu nhạy cảm xuất hiện trong log, audit event, trace hoặc error response.
-- **Giới hạn bề mặt tấn công (attack surface reduction):** chỉ mở những endpoint và quyền cần thiết, giới hạn truy cập mạng, cấu hình, dependency và thao tác mà broker có thể thực hiện.
+- **Audit logging:** Recording who or which component performed what action, on which resource, when, and with what outcome.
+- **Redaction:** Preventing passwords, tokens, private keys, credentials, and sensitive data from appearing in logs, audit events, traces, or error responses.
+- **Attack surface reduction:** Exposing only required endpoints and permissions, restricting network access, configuration, dependencies, and actions the broker can execute.
 
-Audit log giúp điều tra và chứng minh hoạt động; redaction giảm nguy cơ lộ dữ liệu; hardening thu hẹp khả năng kẻ tấn công tiếp cận hoặc khai thác hệ thống. Một broker an toàn cần triển khai cả ba theo cùng một mô hình đe dọa và chính sách vận hành.
+Audit logs support investigation and accountability; redaction lowers data exposure risk; hardening shrinks an attacker's ability to reach or exploit the system. A secure broker must implement all three under a unified threat model and operational policy.
 
-## 1. Xác định dữ liệu và tài sản cần bảo vệ
+## 1. Identifying Data and Assets Requiring Protection
 
-Trước khi thiết kế audit và logging, cần lập danh sách tài sản mà broker đang quản lý. Không phải mọi dữ liệu trong request đều có mức độ nhạy cảm như nhau.
+Before designing auditing and logging, list the assets managed by the broker. Not all data in a request carries the same sensitivity.
 
-| Tài sản | Ví dụ | Rủi ro khi bị lộ hoặc sửa |
+| Asset | Example | Risk If Exposed or Modified |
 |---|---|---|
-| Broker credentials | Basic Auth secret, client secret, API token | Kẻ tấn công gọi API broker trái phép |
-| Provider credentials | Cloud access key, client certificate, kubeconfig token | Truy cập hoặc phá hủy tài nguyên hạ tầng |
-| Binding credentials | Database password, URI có mật khẩu, access token | Ứng dụng hoặc người không được phép truy cập backing service |
-| Tenant context | Organization, space, project, tenant ID | Rò rỉ quan hệ giữa khách hàng và tài nguyên |
-| Resource mapping | OSB instance ID, provider resource ID, account, region | Tấn công nhắm vào tài nguyên cụ thể hoặc thao tác nhầm |
-| Operation state | Provision, update, deprovision operation | Làm sai lệch trạng thái và vòng đời dịch vụ |
-| Audit history | Actor, hành động, thời gian, kết quả | Mất khả năng điều tra hoặc phủ nhận hành động |
-| Service parameters | Database name, network setting, user metadata | Có thể chứa dữ liệu cá nhân hoặc secret do người dùng nhập |
+| Broker credentials | Basic Auth secrets, client secrets, API tokens | Attackers call broker APIs without authorization |
+| Provider credentials | Cloud access keys, client certificates, kubeconfig tokens | Unauthorized access or destruction of infrastructure resources |
+| Binding credentials | Database passwords, URIs with passwords, access tokens | Unauthorized apps or actors access backing services |
+| Tenant context | Organization, space, project, tenant ID | Leaks relationships between customers and resources |
+| Resource mappings | OSB instance ID, provider resource ID, account, region | Targeted attacks on specific resources or erroneous operations |
+| Operation state | Provision, update, deprovision operations | Corrupts service state and lifecycle |
+| Audit history | Actor, action, timestamp, outcome | Loss of investigative capability or non-repudiation |
+| Service parameters | Database names, network settings, user metadata | May contain personal data or user-entered secrets |
 
-Cần phân biệt dữ liệu định danh với dữ liệu xác thực. Instance ID hoặc tenant ID có thể không phải secret, nhưng vẫn có thể là dữ liệu nhạy cảm theo chính sách tổ chức. Provider resource ID có thể giúp người vận hành tìm tài nguyên, do đó cần giới hạn quyền đọc và tránh đưa vào metric label có cardinality cao.
+Distinguish identification data from authentication secrets. An instance ID or tenant ID may not be a secret, yet still be sensitive under organizational policy. A provider resource ID helps operators locate resources, so restrict read access and avoid placing it in high-cardinality metric labels.
 
-Một nguyên tắc hữu ích là phân loại dữ liệu thành public, internal, confidential và secret. Mỗi mức cần quy định nơi được lưu, ai được đọc, thời gian lưu và cách xuất hiện trong log.
+A helpful rule is classifying data into public, internal, confidential, and secret. Each tier should specify where it may be stored, who may read it, retention duration, and how it may appear in logs.
 
-## 2. Phân biệt application log, audit log và security event
+## 2. Distinguishing Application Logs, Audit Logs, and Security Events
 
-Ba loại bản ghi thường được dùng cùng nhau nhưng phục vụ mục đích khác nhau.
+These three record types are often used together but serve different purposes.
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Example |
 |---|---|---|
-| Application log | Chẩn đoán luồng thực thi và lỗi kỹ thuật | Provider call timeout, retry attempt |
-| Audit log | Ghi lại hành động có ý nghĩa nghiệp vụ và trách nhiệm | Operator yêu cầu deprovision instance |
-| Security event | Ghi nhận sự kiện liên quan tới xác thực, phân quyền hoặc dấu hiệu tấn công | Nhiều lần xác thực thất bại, truy cập bị từ chối |
+| Application log | Diagnosing execution flows and technical errors | Provider call timed out, retry attempt |
+| Audit log | Recording business-significant and accountable actions | Operator requested deprovisioning an instance |
+| Security event | Recording events tied to authentication, authorization, or attack indicators | Repeated authentication failures, denied access |
 
-Một log dòng thông báo "request received" chưa đủ để làm audit record. Audit cần có actor, action, target, thời điểm, kết quả và correlation reference. Ngược lại, audit log không nên trở thành bản sao của toàn bộ application log.
+A log line stating `"request received"` is not sufficient as an audit record. Audits require actor, action, target, timestamp, outcome, and correlation reference. Conversely, audit logs must not become a copy of the entire application log.
 
-Ví dụ:
+Examples:
 
-- Application log: provider adapter nhận HTTP 503 và sẽ retry sau 2 giây.
-- Audit log: platform đã gửi yêu cầu provision cho instance X; broker chấp nhận operation Y.
-- Security event: client credential không hợp lệ khi gọi endpoint broker.
+- Application log: provider adapter received HTTP 503 and will retry in 2 seconds.
+- Audit log: platform submitted a provision request for instance X; broker accepted operation Y.
+- Security event: invalid client credentials when calling a broker endpoint.
 
-Tách các loại bản ghi giúp đặt retention, quyền truy cập và mức chi tiết phù hợp. Application log có thể có khối lượng lớn; audit log thường cần tính toàn vẹn và lưu giữ theo chính sách; security event có thể cần cảnh báo gần thời gian thực.
+Separating these record types lets you set appropriate retention, access permissions, and detail levels. Application logs can be high-volume; audit logs typically require integrity and policy-driven retention; security events may require near-real-time alerting.
 
-## 3. Thiết kế audit event có cấu trúc
+## 3. Designing Structured Audit Events
 
-Audit event nên có schema ổn định để có thể tìm kiếm, tổng hợp và đối chiếu. Một event có thể chứa:
+Audit events should follow a stable schema so they can be searched, aggregated, and reconciled. An event may contain:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| event_id | ID duy nhất của audit event |
-| occurred_at | Thời điểm sự kiện xảy ra |
-| actor_type | PLATFORM, USER, OPERATOR, SYSTEM hoặc WORKER |
-| actor_id | Định danh actor đã được xác thực |
-| action | PROVISION, UPDATE, BIND, UNBIND, DEPROVISION, LOGIN hoặc CONFIG_CHANGE |
-| target_type | SERVICE_INSTANCE, SERVICE_BINDING, PLAN hoặc BROKER_CONFIG |
-| target_id | ID mục tiêu phù hợp với chính sách dữ liệu |
-| tenant_ref | Tham chiếu tenant đã được xác minh |
-| outcome | ACCEPTED, SUCCEEDED, FAILED hoặc DENIED |
-| reason_code | Mã lý do đã chuẩn hóa |
-| operation_id | Operation liên quan nếu có |
-| correlation_id | ID nối các log và trace liên quan |
-| source | Thành phần hoặc endpoint tạo event |
-| schema_version | Phiên bản schema audit |
+| `event_id` | Unique ID of the audit event |
+| `occurred_at` | Timestamp when the event occurred |
+| `actor_type` | `PLATFORM`, `USER`, `OPERATOR`, `SYSTEM`, or `WORKER` |
+| `actor_id` | Verified actor identifier |
+| `action` | `PROVISION`, `UPDATE`, `BIND`, `UNBIND`, `DEPROVISION`, `LOGIN`, or `CONFIG_CHANGE` |
+| `target_type` | `SERVICE_INSTANCE`, `SERVICE_BINDING`, `PLAN`, or `BROKER_CONFIG` |
+| `target_id` | Target ID matching data classification policy |
+| `tenant_ref` | Verified tenant reference |
+| `outcome` | `ACCEPTED`, `SUCCEEDED`, `FAILED`, or `DENIED` |
+| `reason_code` | Standardized reason code |
+| `operation_id` | Related operation if any |
+| `correlation_id` | ID linking related logs and traces |
+| `source` | Component or endpoint emitting the event |
+| `schema_version` | Audit schema version |
 
-Ví dụ event đã loại bỏ dữ liệu bí mật:
+Example event with secret data stripped:
 
 ~~~json
 {
@@ -91,41 +91,41 @@ Ví dụ event đã loại bỏ dữ liệu bí mật:
 }
 ~~~
 
-Audit event không nên chứa password, token, full request body hoặc toàn bộ provider response. Nếu cần lưu một tham số để điều tra, hãy xác định rõ mục đích, phân loại dữ liệu và giới hạn quyền truy cập.
+Audit events must never contain passwords, tokens, full request bodies, or full provider responses. If a parameter must be stored for investigation, clearly define its purpose, classify it, and restrict read access.
 
-Actor phải được lấy từ danh tính đã xác thực hoặc từ metadata nội bộ đáng tin cậy. Không dùng trường actor_id do client tự gửi làm bằng chứng danh tính.
+Actors must come from the authenticated identity or trusted internal metadata. Never treat a client-supplied `actor_id` field as proof of identity.
 
-## 4. Ghi nhận hành động theo vòng đời OSB
+## 4. Recording Actions Across the OSB Lifecycle
 
-Audit cần phản ánh các thao tác quan trọng của broker, không chỉ request HTTP.
+Auditing must reflect significant broker operations, not just HTTP requests.
 
-| Hành động | Thời điểm nên ghi nhận |
+| Action | When to Record |
 |---|---|
-| Catalog access | Khi cần theo dõi truy cập hoặc phát hiện lạm dụng; tránh ghi mọi lần đọc nếu khối lượng quá lớn |
-| Provision | Khi request được chấp nhận, khi provider tạo tài nguyên và khi operation kết thúc |
-| Update | Khi bắt đầu thay đổi plan/parameters và khi kết quả được xác minh |
-| Bind | Khi binding được tạo và credentials/endpoint được cấp |
-| Unbind | Khi quyền truy cập hoặc attachment được thu hồi |
-| Deprovision | Khi nhận yêu cầu, khi provider xóa tài nguyên và khi hoàn tất |
-| Authentication | Khi xác thực thất bại hoặc có dấu hiệu bất thường |
-| Authorization | Khi thao tác bị từ chối do tenant hoặc quyền không phù hợp |
-| Configuration change | Khi thay đổi catalog, provider routing, quota hoặc policy |
-| Administrative action | Khi operator thực hiện retry, reconcile hoặc can thiệp thủ công |
+| Catalog access | When access tracking or abuse detection is needed; avoid logging every read if volume is huge |
+| Provision | When the request is accepted, when the provider creates the resource, and when the operation ends |
+| Update | When changing plan/parameters starts and when the result is verified |
+| Bind | When the binding is created and credentials/endpoints are issued |
+| Unbind | When access permissions or attachments are revoked |
+| Deprovision | When requested, when the provider deletes the resource, and when completed |
+| Authentication | When authentication fails or exhibits anomalous patterns |
+| Authorization | When an action is denied due to tenant or insufficient permissions |
+| Configuration change | When catalog, provider routing, quotas, or policies change |
+| Administrative action | When an operator executes a retry, reconciliation, or manual intervention |
 
-Với thao tác bất đồng bộ, nên ghi nhận ít nhất hai mốc riêng:
+For asynchronous operations, record at least two distinct milestones:
 
-1. Request được broker chấp nhận và operation ID được tạo.
-2. Operation hoàn tất hoặc thất bại sau khi worker xử lý.
+1. Request accepted by the broker and operation ID created.
+2. Operation completed or failed after worker processing.
 
-Có thể ghi thêm các transition quan trọng như provider request submitted, resource ready hoặc recovery required. Không cần ghi từng polling tick nếu không tạo giá trị điều tra; có thể dùng application log và metric cho các bước lặp nhiều lần.
+Important transitions such as provider request submitted, resource ready, or recovery required can also be recorded. Avoid writing audit events for every polling tick unless it adds investigative value; use application logs and metrics for high-frequency polling steps.
 
-Không ghi audit event SUCCEEDED chỉ vì provider trả HTTP 202. Broker chỉ đánh dấu thành công khi trạng thái tài nguyên đáp ứng tiêu chí hoàn tất.
+Never record a `SUCCEEDED` audit event merely because the provider returned HTTP 202. The broker marks success only when resource state satisfies completion criteria.
 
-## 5. Gắn audit với operation journal và transactional outbox
+## 5. Coupling Audits with Operation Journals and Transactional Outboxes
 
-Audit record cần tồn tại ngay cả khi broker restart hoặc worker xử lý lại message. Nếu audit là yêu cầu bắt buộc cho một thay đổi nghiệp vụ, việc ghi audit nên được phối hợp transaction với thay đổi dữ liệu tương ứng.
+Audit records must survive broker restarts or worker message redelivery. When auditing is mandatory for a business change, coordinate writing the audit record transactionally with the corresponding data change.
 
-Ví dụ khi tiếp nhận provision:
+Example upon accepting provision:
 
 ~~~text
 BEGIN TRANSACTION
@@ -136,9 +136,9 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Sau commit, broker mới trả HTTP 202 nếu platform đã chấp nhận asynchronous operation. Nếu transaction rollback, cả operation, audit event và outbox event đều không được coi là đã tiếp nhận.
+Only after commit does the broker return HTTP 202 if the platform accepted an asynchronous operation. If the transaction rolls back, the operation, audit event, and outbox event are all treated as unaccepted.
 
-Khi worker hoàn tất:
+When the worker finishes:
 
 ~~~text
 BEGIN TRANSACTION
@@ -148,64 +148,64 @@ BEGIN TRANSACTION
 COMMIT
 ~~~
 
-Transactional outbox giúp chuyển event sang queue mà không tạo khoảng trống giữa database commit và publish. Audit event có thể được ghi cùng transaction hoặc được phát qua outbox tới audit sink. Nếu audit sink nằm ngoài database, cần thiết kế retry và dead-letter riêng; không giả định một lời gọi HTTP tới SIEM có thể commit nguyên tử với database broker.
+A transactional outbox forwards events to queues without creating a gap between database commit and publishing. Audit events can be written in the same transaction or emitted through the outbox to an audit sink. If the audit sink lives outside the database, design dedicated retries and dead-letter handling; never assume an HTTP call to a SIEM commits atomically with the broker database.
 
-Không để audit bắt buộc chỉ nằm trong một listener in-memory. Process có thể dừng sau commit trước khi listener gửi event. Nếu dùng event listener để đánh thức publisher, database outbox vẫn phải là nguồn dữ liệu bền vững.
+Never keep mandatory audits solely inside an in-memory listener. The process can crash after commit before the listener dispatches the event. If an event listener wakes a publisher, the database outbox must remain the durable source of truth.
 
-## 6. Bảo đảm tính toàn vẹn và khả năng kiểm chứng của audit
+## 6. Ensuring Audit Integrity and Verifiability
 
-Audit log chỉ hữu ích nếu người có quyền vận hành không thể âm thầm sửa hoặc xóa lịch sử mà không để lại dấu vết.
+Audit logs are useful only if privileged operators cannot quietly edit or delete history without leaving traces.
 
-Các biện pháp có thể kết hợp:
+Measures that can be combined:
 
-- Dùng tài khoản database riêng cho ghi audit; ứng dụng thông thường không có quyền UPDATE hoặc DELETE bản ghi đã ghi.
-- Dùng bảng append-only hoặc API chỉ cho phép insert.
-- Chuyển bản sao audit tới hệ thống lưu trữ độc lập với quyền quản trị khác.
-- Dùng storage có retention lock hoặc WORM khi yêu cầu tuân thủ đòi hỏi.
-- Gắn chữ ký hoặc hash chain nếu cần phát hiện chỉnh sửa.
-- Đồng bộ thời gian giữa broker, database và hệ thống log.
-- Ghi audit cho hành động thay đổi cấu hình, quyền và retention policy.
+- Use a dedicated database account for audit writes; normal application accounts lack `UPDATE` or `DELETE` privileges on written records.
+- Use append-only tables or insert-only APIs.
+- Ship audit copies to an independent storage system under separate administrative control.
+- Use storage with retention locks or WORM when compliance demands it.
+- Attach digital signatures or hash chains if tamper detection is required.
+- Synchronize clocks across the broker, database, and logging systems.
+- Audit configuration, permission, and retention policy changes themselves.
 
-Hash chain có thể tính từ hash của event hiện tại và hash event trước đó:
+A hash chain can be computed from the current event and the previous event's hash:
 
 ~~~text
 event_hash = H(previous_hash || canonical_event)
 ~~~
 
-Cách này giúp phát hiện một số dạng sửa hoặc xóa ở giữa chuỗi nếu bản hash neo được bảo vệ. Tuy nhiên, hash chain không đủ nếu cùng một kẻ tấn công có thể sửa toàn bộ event và tính lại toàn bộ hash. Cần lưu checkpoint hoặc bản sao hash ở một hệ thống có quyền quản trị độc lập.
+This helps detect mid-chain modifications or deletions if the anchor hash is protected. However, hash chains alone are insufficient if the same attacker can rewrite all events and recompute all hashes. Store checkpoints or hash copies in a system with independent administrative control.
 
-Không nên tự tuyên bố audit là immutable chỉ vì bảng không có endpoint DELETE. Người có quyền trực tiếp trên database hoặc storage vẫn có thể thay đổi dữ liệu nếu không có lớp bảo vệ bổ sung.
+Never claim audits are immutable solely because tables lack a DELETE endpoint. Anyone with direct database or storage privileges can still alter data without additional safeguards.
 
-## 7. Đồng bộ thời gian và thứ tự sự kiện
+## 7. Time Synchronization and Event Ordering
 
-Audit cần thời gian đáng tin cậy để dựng lại trình tự thao tác. Nên:
+Audits require trustworthy timestamps to reconstruct action sequences. Best practices:
 
-- Dùng timestamp UTC theo định dạng chuẩn.
-- Đồng bộ máy chủ bằng NTP hoặc dịch vụ thời gian được quản trị.
-- Lưu thời điểm event xảy ra và thời điểm event được ghi nếu hai mốc khác nhau.
-- Dùng operation sequence hoặc aggregate version khi cần xác định thứ tự trên cùng instance.
-- Không dựa duy nhất vào timestamp để quyết định thứ tự khi nhiều node ghi đồng thời.
+- Use UTC timestamps in a standardized format.
+- Synchronize hosts using NTP or a managed time service.
+- Store both occurrence time and persistence time when those timestamps differ.
+- Use operation sequences or aggregate versions when ordering events on the same instance.
+- Never rely solely on timestamps to determine order when multiple nodes write concurrently.
 
-Ví dụ một worker có thể xử lý event muộn hơn nhưng ghi timestamp từ đồng hồ bị lệch. Sequence number hoặc version tăng đơn điệu theo instance giúp xác định transition hợp lệ.
+For example, a worker might process an event later yet record a timestamp from a skewed clock. A monotonically increasing sequence number or version per instance establishes valid transitions.
 
-Correlation ID nối các log trong một request; operation ID nối các request và worker trong suốt vòng đời thao tác. Hai ID này không thay thế event ID duy nhất của từng audit record.
+Correlation IDs link logs within a single request; operation IDs link requests and workers across an operation's lifecycle. Neither replaces the unique event ID of each audit record.
 
-## 8. Che dữ liệu nhạy cảm trước khi ghi log
+## 8. Redacting Sensitive Data Before Logging
 
-Nguyên tắc quan trọng nhất là không đưa secret vào logging pipeline ngay từ đầu. Redaction là lớp bảo vệ bổ sung, không phải lý do để log toàn bộ request rồi cố che sau.
+The foremost rule is never letting secrets enter the logging pipeline in the first place. Redaction is an additional safeguard, not an excuse to log full requests and try masking them afterward.
 
-Các dữ liệu thường phải loại bỏ hoặc che:
+Data that must routinely be stripped or masked:
 
-- Authorization header, Basic Auth password và bearer token.
-- API key, OAuth refresh token, client secret.
-- Database password, JDBC URL có credential và connection string.
-- Private key, certificate private material và kubeconfig token.
-- Binding credentials, access token và signed URL có quyền truy cập.
-- Cookie, session ID và CSRF token.
-- Request parameter có thể chứa dữ liệu cá nhân hoặc secret.
-- Provider response body có thể phản chiếu credential.
+- `Authorization` headers, Basic Auth passwords, and bearer tokens.
+- API keys, OAuth refresh tokens, client secrets.
+- Database passwords, JDBC URLs with credentials, and connection strings.
+- Private keys, certificate private material, and kubeconfig tokens.
+- Binding credentials, access tokens, and privileged signed URLs.
+- Cookies, session IDs, and CSRF tokens.
+- Request parameters that may contain personal data or secrets.
+- Provider response bodies that may echo credentials.
 
-Ví dụ redaction:
+Redaction example:
 
 ~~~text
 Authorization: Bearer [REDACTED]
@@ -215,13 +215,13 @@ private_key: [REDACTED]
 database_url: jdbc:postgresql://db.internal:5432/orders
 ~~~
 
-Nếu cần biết một secret có thay đổi hay không, có thể lưu một fingerprint được tạo bằng HMAC với key quản lý riêng. Không dùng hash không khóa cho password hoặc token có entropy thấp, vì người đọc log có thể thử dò giá trị. Thông thường, broker không cần lưu fingerprint của secret trong audit; lưu secret reference hoặc phiên bản secret là đủ.
+If you need to know whether a secret changed, store a fingerprint generated via HMAC using a separately managed key. Never use unkeyed hashes for low-entropy passwords or tokens, as log readers could brute-force values. Typically, the broker does not need secret fingerprints in audits; recording the secret reference or secret version suffices.
 
-## 9. Allowlist tốt hơn denylist cho log request
+## 9. Allowlists Beat Denylists for Request Logging
 
-Một cách nguy hiểm là serialize toàn bộ request rồi dùng regex để thay những key có tên password hoặc token. Secret có thể xuất hiện dưới tên khác, nằm sâu trong object, trong URL, nested JSON hoặc message exception.
+A dangerous practice is serializing entire requests and running regexes to replace keys named `password` or `token`. Secrets can appear under other names, nested inside objects, in URLs, nested JSON, or exception messages.
 
-Ưu tiên allowlist các field được phép ghi:
+Prefer an allowlist of fields permitted for logging:
 
 ~~~java
 public record SafeProvisionLog(
@@ -240,15 +240,15 @@ SafeProvisionLog safe = new SafeProvisionLog(
 log.info("Provision request accepted: {}", safe);
 ~~~
 
-Ví dụ này chỉ log các trường đã chọn. Không log command gốc nếu command có parameters mở hoặc có thể chứa credential.
+This example logs only selected fields. Never log raw commands if commands carry open `parameters` or may contain credentials.
 
-Nếu buộc phải dùng redaction theo key, cần xử lý cả nested object, collection, header, query string và exception message. Regex đơn giản trên chuỗi JSON thường không đủ tin cậy. Redaction phải diễn ra trước khi dữ liệu đi tới appender, tracing exporter hoặc external log collector.
+If key-based redaction is unavoidable, handle nested objects, collections, headers, query strings, and exception messages. Simple regexes over JSON strings are rarely reliable. Redaction must happen before data reaches appenders, tracing exporters, or external log collectors.
 
-## 10. Redaction trong structured logging
+## 10. Redaction in Structured Logging
 
-Structured logging giúp hệ thống phân tích event theo field thay vì phải parse chuỗi tự do. Tuy nhiên, structured logging không tự làm dữ liệu an toàn.
+Structured logging lets systems analyze events by field rather than parsing free-form strings. However, structured logging does not automatically make data safe.
 
-Một log record phù hợp:
+An appropriate log record:
 
 ~~~json
 {
@@ -264,7 +264,7 @@ Một log record phù hợp:
 }
 ~~~
 
-Không nên log:
+What not to log:
 
 ~~~json
 {
@@ -276,34 +276,34 @@ Không nên log:
 }
 ~~~
 
-Các quy tắc nên được áp dụng thống nhất trong logging library hoặc wrapper:
+Rules should be enforced consistently in logging libraries or wrappers:
 
-- Chỉ nhận DTO đã được làm sạch cho log.
-- Có danh sách field được phép.
-- Redact header nhạy cảm ở HTTP client/server logging.
-- Tắt body logging ở endpoint có secret nếu không có lý do rõ ràng.
-- Kiểm soát exception serialization.
-- Kiểm thử log output bằng dữ liệu giả có marker secret.
+- Accept only sanitized DTOs for logging.
+- Maintain an explicit allowlist of permitted fields.
+- Redact sensitive headers in HTTP client/server logging.
+- Disable body logging on endpoints handling secrets unless clearly justified.
+- Control exception serialization.
+- Test log output using synthetic data containing secret markers.
 
-Không dựa vào cấu hình của log collector để che secret sau khi log đã rời khỏi process. Secret có thể đã được ghi vào file cục bộ, buffer, console hoặc agent trước khi tới collector.
+Do not rely on log collector configuration to mask secrets after logs leave the process. Secrets may already have been written to local files, buffers, consoles, or agents before reaching the collector.
 
-## 11. Bảo vệ binding credentials và secret store
+## 11. Protecting Binding Credentials and the Secret Store
 
-Khi bind database, broker có thể tạo username/password hoặc token rồi trả credentials cho platform. Các giá trị này thường được lưu ở platform hoặc chuyển cho ứng dụng.
+When binding a database, the broker may create a username/password or token and return credentials to the platform. These values are typically stored on the platform or forwarded to applications.
 
-Một số nguyên tắc:
+Key principles:
 
-- Sinh credential đủ mạnh bằng nguồn ngẫu nhiên an toàn.
-- Mỗi binding nên có credential riêng nếu backing service hỗ trợ.
-- Chỉ trả credential trong binding response cần thiết.
-- Không ghi response binding vào application log hoặc audit.
-- Không lưu password dạng rõ trong bảng service_binding.
-- Lưu secret trong secret manager và chỉ giữ secret reference trong database.
-- Thu hồi credential khi unbind.
-- Xoay vòng credential theo chính sách và ghi audit sự kiện rotation mà không ghi giá trị secret.
-- Giới hạn quyền đọc secret theo service account và tenant scope.
+- Generate sufficiently strong credentials using a secure random source.
+- Issue per-binding credentials when supported by the backing service.
+- Return credentials only in required binding responses.
+- Never write binding responses to application logs or audits.
+- Never store plaintext passwords in the `service_binding` table.
+- Store secrets in a secret manager and keep only secret references in the database.
+- Revoke credentials on unbind.
+- Rotate credentials per policy and audit rotation events without logging secret values.
+- Restrict secret read permissions by service account and tenant scope.
 
-Ví dụ bản ghi binding chỉ lưu tham chiếu:
+Example binding record storing only a reference:
 
 ~~~json
 {
@@ -314,18 +314,18 @@ Ví dụ bản ghi binding chỉ lưu tham chiếu:
 }
 ~~~
 
-Secret reference cũng có thể nhạy cảm nếu nó tiết lộ cấu trúc tenant hoặc naming scheme. Hãy áp dụng quyền đọc phù hợp và không đưa nó vào public response nếu platform không cần.
+Secret references can also be sensitive if they expose tenant structure or naming schemes. Enforce appropriate read permissions and omit them from public responses if the platform does not need them.
 
-## 12. Không để error response làm rò rỉ dữ liệu
+## 12. Preventing Data Leaks Through Error Responses
 
-Khi provider hoặc database lỗi, exception message có thể chứa URL, account, query, request body hoặc credential. Không nên trả nguyên message này cho platform.
+When a provider or database fails, exception messages can contain URLs, accounts, queries, request bodies, or credentials. Never return those raw messages to the platform.
 
-Nên tách hai nội dung:
+Separate two payloads:
 
-- Public error: mã lỗi ổn định, mô tả ngắn và correlation ID nếu cần.
-- Internal diagnostic: exception cause, provider error code, stack trace đã kiểm soát và context không nhạy cảm.
+- Public error: stable error code, brief description, and correlation ID if needed.
+- Internal diagnostic: exception cause, provider error code, controlled stack trace, and non-sensitive context.
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -334,152 +334,152 @@ Ví dụ response:
 }
 ~~~
 
-Log nội bộ có thể ghi provider error code và operation ID nhưng vẫn phải redaction. Không đưa stack trace vào trường description, không trả tên host nội bộ hoặc đường dẫn file cấu hình.
+Internal logs can capture provider error codes and operation IDs while still applying redaction. Never put stack traces in `description`, and never return internal hostnames or configuration file paths.
 
-Cũng cần kiểm soát dữ liệu trả về từ validation. Nếu error message phản chiếu input do người dùng gửi, input đó có thể chứa secret hoặc dữ liệu độc hại. Hãy tạo message theo field và reason code, không echo toàn bộ giá trị.
+Also control data returned from validation errors. If an error message echoes user-supplied input, that input may contain secrets or malicious payloads. Construct messages by field name and reason code rather than echoing full values.
 
-## 13. Xác thực và phân quyền trên OSB endpoint
+## 13. Authentication and Authorization on OSB Endpoints
 
-Service broker cần xác thực platform client trước khi cho phép truy cập endpoint. Cơ chế cụ thể phụ thuộc platform và cách triển khai broker; có thể là HTTP Basic Authentication, mTLS hoặc cơ chế xác thực được platform hỗ trợ.
+A service broker must authenticate platform clients before allowing endpoint access. The exact mechanism depends on the platform and broker deployment—such as HTTP Basic Authentication, mTLS, or another platform-supported authentication mechanism.
 
-Các nguyên tắc:
+Principles:
 
-- Chỉ cho phép kết nối qua TLS trong môi trường triển khai.
-- Lưu broker credential trong secret manager hoặc hệ thống quản lý secret.
-- Không dùng chung credential cho môi trường development, staging và production.
-- Xoay vòng credential và ghi audit metadata của lần rotation.
-- Giới hạn quyền theo client hoặc platform nếu broker phục vụ nhiều platform.
-- Áp dụng rate limit và theo dõi xác thực thất bại.
-- Trả lỗi xác thực theo contract và chính sách bảo mật, không tiết lộ credential nào sai.
+- Permit connections only over TLS in deployed environments.
+- Store broker credentials in a secret manager or secret management system.
+- Never share credentials across development, staging, and production environments.
+- Rotate credentials and record audit metadata for each rotation.
+- Scope permissions per client or platform if the broker serves multiple platforms.
+- Apply rate limiting and monitor failed authentications.
+- Return authentication errors per contract and security policy without revealing which credential element was wrong.
 
-Authentication chỉ xác minh caller. Authorization vẫn phải kiểm tra caller có quyền thao tác service instance, binding hoặc tenant cụ thể hay không. Không được tin tenant ID trong request body như bằng chứng quyền sở hữu.
+Authentication verifies only the caller. Authorization must still check whether the caller is permitted to act on the specific service instance, binding, or tenant. Never trust a tenant ID in the request body as proof of ownership.
 
-Với mỗi request vòng đời, broker cần kiểm tra mapping instance, tenant context đã xác minh, service/plan và trạng thái hiện tại. Một instance ID khó đoán không thay thế authorization.
+For every lifecycle request, the broker must verify instance mapping, verified tenant context, service/plan, and current state. An unguessable instance ID does not replace authorization.
 
-## 14. Giới hạn bề mặt endpoint và management interface
+## 14. Limiting Endpoint Surface and Management Interfaces
 
-Chỉ công khai những endpoint mà platform hoặc người vận hành thực sự cần.
+Expose only the endpoints that the platform or operators genuinely need.
 
-Đối với OSB API:
+For the OSB API:
 
-- Chỉ expose các route theo phiên bản API được hỗ trợ.
-- Bảo vệ catalog và lifecycle endpoint theo yêu cầu của platform.
-- Không expose repository, debug controller hoặc internal worker endpoint ra mạng công khai.
-- Giới hạn method HTTP theo contract.
-- Kiểm tra content type, body size và request parsing.
-- Đặt timeout và rate limit phù hợp.
-- Không cho phép truy cập trực tiếp provider API thông qua một proxy endpoint tổng quát.
+- Expose only routes matching supported API versions.
+- Protect catalog and lifecycle endpoints per platform requirements.
+- Never expose repositories, debug controllers, or internal worker endpoints on public networks.
+- Restrict HTTP methods per contract.
+- Validate content types, body sizes, and request parsing.
+- Configure appropriate timeouts and rate limits.
+- Never allow direct provider API access through a generic proxy endpoint.
 
-Với Spring Boot Actuator, chỉ expose các endpoint quản trị cần thiết. Các endpoint như env, configprops, heapdump, threaddump hoặc mappings có thể tiết lộ thông tin nhạy cảm hoặc cấu trúc nội bộ. Nếu cần health check, chỉ expose health/info tối thiểu theo chính sách; bảo vệ management port bằng network policy, authentication và firewall riêng.
+For Spring Boot Actuator, expose only essential management endpoints. Endpoints like `env`, `configprops`, `heapdump`, `threaddump`, or `mappings` can reveal sensitive details or internal structure. If health checks are needed, expose minimal `health`/`info` per policy; protect the management port with dedicated network policies, authentication, and firewalls.
 
-Không nên chạy management endpoint trên cùng network zone công khai với OSB API nếu có thể tách riêng. Tắt debug mode và endpoint thử nghiệm trước khi triển khai production.
+Avoid running management endpoints in the same public network zone as the OSB API whenever they can be separated. Disable debug modes and experimental endpoints before production deployment.
 
-## 15. Bảo vệ provider integration và chống SSRF
+## 15. Protecting Provider Integrations and Preventing SSRF
 
-Provider adapter thường gọi URL hoặc API của cloud provider, Kubernetes API hoặc hệ thống nội bộ. Đây là vùng cần kiểm soát để tránh Server-Side Request Forgery (SSRF) và truy cập mạng trái phép.
+Provider adapters frequently call URLs or APIs of cloud providers, Kubernetes APIs, or internal systems. This boundary must be controlled to prevent Server-Side Request Forgery (SSRF) and unauthorized network access.
 
-Các nguyên tắc:
+Principles:
 
-- Provider endpoint lấy từ cấu hình đã quản trị, không lấy URL tùy ý từ request parameters.
-- Dùng allowlist hostname, scheme và port khi cấu hình provider.
-- Không cho người dùng gửi URL callback hoặc image reference rồi broker tự fetch nếu chưa kiểm tra.
-- Chặn truy cập tới metadata endpoint hoặc địa chỉ link-local/private không được phép theo kiến trúc.
-- Kiểm tra DNS resolution và redirect nếu client HTTP có thể theo redirect.
-- Giới hạn egress network theo provider endpoint cần thiết.
-- Dùng timeout, response size limit và TLS certificate validation.
-- Không tắt hostname verification để "sửa nhanh" lỗi TLS.
+- Obtain provider endpoints from managed configuration, never arbitrary URLs from request parameters.
+- Use allowlists of hostnames, schemes, and ports when configuring providers.
+- Never let users submit callback URLs or image references that the broker fetches without validation.
+- Block access to metadata endpoints or architecture-disallowed link-local/private addresses.
+- Validate DNS resolution and redirects if the HTTP client can follow redirects.
+- Restrict network egress to required provider endpoints.
+- Enforce timeouts, response size limits, and TLS certificate validation.
+- Never disable hostname verification to "quick-fix" a TLS error.
 
-Nếu broker hỗ trợ nhiều provider, mỗi adapter nên có cấu hình endpoint và network policy riêng. Một lỗi cấu hình ở adapter không nên cho phép request platform khiến broker gọi tới địa chỉ tùy ý.
+If the broker supports multiple providers, each adapter should maintain its own endpoint configuration and network policy. A misconfiguration in one adapter must not let platform requests cause the broker to call arbitrary addresses.
 
-## 16. Least privilege cho provider credential
+## 16. Least Privilege for Provider Credentials
 
-Broker thường cần quyền tạo, cập nhật và xóa tài nguyên ở provider. Không nên cấp quyền quản trị toàn bộ tài khoản cloud nếu chỉ cần quản lý một loại dịch vụ.
+Brokers typically need rights to create, update, and delete resources on providers. Never grant full cloud-account admin rights if only one service type needs management.
 
-Ví dụ:
+Example:
 
-| Adapter | Quyền nên giới hạn |
+| Adapter | Permissions to Restrict To |
 |---|---|
-| Managed PostgreSQL | Tạo, đọc, sửa và xóa database instance trong project/region được phép |
-| Kubernetes database operator | Tạo và quản lý đúng Custom Resource trong namespace cho phép |
-| Object storage | Tạo bucket/prefix, cấu hình policy và xóa trong phạm vi được quản lý |
-| Log ingestion | Tạo endpoint/token và thu hồi binding tương ứng |
+| Managed PostgreSQL | Create, read, modify, and delete database instances in the permitted project/region |
+| Kubernetes database operator | Create and manage only the specific Custom Resource in permitted namespaces |
+| Object storage | Create buckets/prefixes, configure policies, and delete within managed scope |
+| Log ingestion | Create endpoints/tokens and revoke corresponding bindings |
 
-Tách credential theo môi trường, provider và loại workload khi phù hợp. Dùng workload identity hoặc short-lived credential nếu provider hỗ trợ. Không lưu key lâu dài trong application.yml hoặc source control.
+Separate credentials by environment, provider, and workload type when appropriate. Use workload identity or short-lived credentials if supported by the provider. Never store long-lived keys in `application.yml` or source control.
 
-Nếu một broker quản lý nhiều tenant, cần xác định có dùng account provider chung hay account riêng theo tenant. Dù dùng mô hình nào, adapter phải kiểm tra tenant-to-provider-scope mapping trước khi gọi provider.
+If one broker manages multiple tenants, decide whether to use a shared provider account or separate accounts per tenant. Regardless of model, adapters must check the tenant-to-provider-scope mapping before calling the provider.
 
-## 17. Giới hạn quyền truy cập database và dữ liệu nội bộ
+## 17. Restricting Database Access and Internal Data
 
-Database broker chứa instance mapping, operation state, binding reference, audit và có thể chứa metadata tenant. Hãy áp dụng:
+The broker database stores instance mappings, operation state, binding references, audits, and possibly tenant metadata. Enforce:
 
-- Tài khoản database runtime chỉ có quyền cần thiết trên schema ứng dụng.
-- Migration dùng tài khoản riêng, không dùng credential runtime có quyền DDL rộng.
-- Audit table có quyền insert riêng và hạn chế update/delete.
-- Secret không lưu dạng rõ trong bảng nghiệp vụ.
-- Mã hóa kết nối tới database và storage.
-- Backup được mã hóa và quyền restore được kiểm soát.
-- Phân quyền truy vấn theo tenant ở service layer và, khi phù hợp, database row-level security.
-- Dùng prepared statement hoặc ORM parameter binding để tránh SQL injection.
+- Runtime database accounts hold only required privileges on the application schema.
+- Migrations use a separate account rather than runtime credentials with broad DDL privileges.
+- Audit tables grant insert-only access separately and restrict updates/deletes.
+- Secrets are never stored in plaintext inside business tables.
+- Encrypt connections to databases and storage.
+- Encrypt backups and restrict restore permissions.
+- Enforce tenant-scoped queries in the service layer and, where appropriate, database row-level security.
+- Use prepared statements or ORM parameter binding to prevent SQL injection.
 
-Không chỉ dựa vào việc repository nhận instance ID để bảo đảm phân tách tenant. Truy vấn cần ràng buộc cả instance ID và tenant scope đã xác minh. Với thao tác update/delete, kiểm tra số hàng ảnh hưởng và state transition để tránh thay đổi tài nguyên ngoài quyền.
+Do not rely solely on repositories taking an instance ID to guarantee tenant isolation. Queries must bind both instance ID and verified tenant scope. For updates/deletes, verify affected row counts and state transitions to avoid altering out-of-scope resources.
 
-## 18. Giới hạn request, abuse và resource exhaustion
+## 18. Limiting Requests, Abuse, and Resource Exhaustion
 
-Broker có thể bị lạm dụng bằng request quá lớn, tần suất cao hoặc thao tác tạo tài nguyên liên tục. Các biện pháp cần cân nhắc:
+Brokers can be abused through oversized requests, high request rates, or continuous resource creation. Controls to consider:
 
-- Giới hạn kích thước HTTP body và số lượng parameters.
-- Giới hạn số binding trên mỗi instance hoặc tenant.
-- Rate limit theo client, tenant và loại thao tác.
-- Giới hạn concurrency của provider calls và worker.
-- Đặt quota cho số operation đang chạy.
-- Áp dụng timeout và bulkhead để provider chậm không làm cạn thread/connection pool.
-- Dùng backpressure trong reactive pipeline.
-- Giới hạn số lần retry và thời gian retry tổng.
-- Chặn payload lồng quá sâu hoặc collection quá lớn.
-- Giám sát số request thất bại và pattern bất thường.
+- Limit HTTP body size and parameter counts.
+- Limit bindings per instance or tenant.
+- Rate limit by client, tenant, and operation type.
+- Cap concurrency of provider calls and workers.
+- Set quotas on active in-flight operations.
+- Apply timeouts and bulkheads so slow providers cannot exhaust thread/connection pools.
+- Use backpressure in reactive pipelines.
+- Bound retry counts and total retry duration.
+- Reject deeply nested payloads or oversized collections.
+- Monitor failed request counts and anomalous patterns.
 
-Rate limit và quota có mục đích khác nhau. Rate limit kiểm soát tốc độ request; quota kiểm soát lượng tài nguyên được cấp. Cần cả hai để giảm nguy cơ một client làm cạn năng lực xử lý hoặc tài nguyên cloud.
+Rate limits and quotas serve different goals. Rate limits control request velocity; quotas control allocated resource volume. Both are needed to curb a single client exhausting processing capacity or cloud resources.
 
-Không nên phản hồi lỗi quá chi tiết cho request bị rate limit nếu điều đó giúp kẻ tấn công dò cấu hình nội bộ. Có thể trả thông báo ổn định và ghi reason code trong security log.
+Do not return overly detailed errors for rate-limited requests if that helps attackers probe internal limits. Return a consistent message and log the reason code in security logs.
 
-## 19. Bảo vệ cấu hình, dependency và chuỗi cung ứng
+## 19. Securing Configuration, Dependencies, and Supply Chain
 
-Bề mặt tấn công còn đến từ cấu hình và dependency.
+Attack surfaces also arise from configuration and dependencies.
 
-- Không commit secret vào repository hoặc file cấu hình mẫu.
-- Dùng secret manager và phân quyền truy cập.
-- Tách cấu hình theo môi trường; production không kế thừa credential development.
-- Pin hoặc quản lý dependency qua BOM/lock strategy phù hợp.
-- Theo dõi CVE và cập nhật Spring, Reactor, HTTP client, database driver và provider SDK.
-- Quét dependency và container image trong CI.
-- Dùng base image tối giản, cập nhật và chạy container bằng non-root user.
-- Giới hạn Linux capabilities và filesystem write access.
-- Ký và kiểm tra nguồn gốc artifact theo chính sách tổ chức.
-- Bảo vệ pipeline deploy, registry và quyền thay đổi cấu hình.
+- Never commit secrets to repositories or sample configuration files.
+- Use secret managers with access control.
+- Separate configuration by environment; production never inherits development credentials.
+- Pin or manage dependencies via an appropriate BOM/lock strategy.
+- Track CVEs and update Spring, Reactor, HTTP clients, database drivers, and provider SDKs.
+- Scan dependencies and container images in CI.
+- Use minimal, up-to-date base images and run containers as a non-root user.
+- Restrict Linux capabilities and filesystem write access.
+- Sign and verify artifact provenance per organizational policy.
+- Protect deployment pipelines, registries, and configuration-change permissions.
 
-Một provider SDK có quyền gọi cloud API rất rộng. Lỗ hổng hoặc dependency bị thay thế có thể biến broker thành điểm truy cập hạ tầng. Vì vậy cần quản lý dependency, quyền build và quyền deploy cùng với bảo mật runtime.
+A provider SDK often wields broad cloud API privileges. A vulnerability or compromised dependency can turn the broker into an infrastructure pivot point. Therefore, manage dependencies, build permissions, and deploy permissions alongside runtime security.
 
-## 20. Bảo vệ log và audit storage
+## 20. Protecting Log and Audit Storage
 
-Audit log chứa thông tin về actor, tenant, tài nguyên và hành động. Nếu mọi người vận hành đều có thể đọc mọi audit record, log có thể trở thành nguồn rò rỉ dữ liệu.
+Audit logs contain details about actors, tenants, resources, and actions. If every operator can read every audit record, logs become a data-leak vector.
 
-Nên áp dụng:
+Enforce:
 
-- RBAC cho quyền xem, tìm kiếm, export và quản trị retention.
-- Tách quyền ghi audit khỏi quyền xóa hoặc thay đổi retention.
-- Mã hóa khi truyền và khi lưu.
-- Giới hạn truy cập theo tenant hoặc phạm vi công việc khi phù hợp.
-- Ghi audit cho thao tác đọc/export audit nếu yêu cầu.
-- Chuyển bản sao tới hệ thống lưu trữ độc lập.
-- Đặt retention theo mục đích, quy định và hợp đồng.
-- Xóa hoặc ẩn danh dữ liệu khi hết thời hạn hợp lệ.
-- Kiểm tra backup và khả năng phục hồi.
+- RBAC for viewing, searching, exporting, and managing retention.
+- Separating audit-write permissions from deletion or retention-modification permissions.
+- Encryption in transit and at rest.
+- Restricting access by tenant or job scope where appropriate.
+- Auditing audit-read/export actions when required.
+- Shipping copies to independent storage.
+- Setting retention based on purpose, regulations, and contracts.
+- Deleting or anonymizing data after valid retention expires.
+- Testing backups and recovery procedures.
 
-Không nên lưu dữ liệu vô thời hạn chỉ vì có thể hữu ích cho điều tra. Cần cân bằng yêu cầu audit với nguyên tắc tối thiểu hóa dữ liệu và chính sách lưu giữ.
+Do not retain data indefinitely merely because it might aid investigations. Balance audit requirements with data minimization principles and retention policies.
 
-## 21. Ví dụ triển khai AuditService trong Spring
+## 21. Example AuditService Implementation in Spring
 
-Có thể định nghĩa một DTO chỉ chứa các trường audit được phép:
+Define a DTO containing only permitted audit fields:
 
 ~~~java
 public record AuditEvent(
@@ -498,7 +498,7 @@ public record AuditEvent(
 }
 ~~~
 
-Một service ghi event:
+A service recording events:
 
 ~~~java
 @Service
@@ -534,13 +534,13 @@ public class AuditService {
 }
 ~~~
 
-Đây là ví dụ đơn giản. Trong ứng dụng thực tế, cần quyết định AuditService tham gia transaction nào. Với audit bắt buộc gắn với một thay đổi nghiệp vụ, hãy ghi event cùng transaction hoặc dùng outbox. Nếu AuditService chỉ publish qua một executor in-memory, process có thể dừng trước khi event được lưu.
+This is a simple example. In production applications, decide which transaction `AuditService` participates in. For mandatory audits tied to a business change, persist the event in the same transaction or via an outbox. If `AuditService` only publishes through an in-memory executor, the process can terminate before the event is persisted.
 
-Clock được inject để kiểm thử thời gian dễ dàng và tránh phụ thuộc trực tiếp vào system clock trong logic nghiệp vụ. Actor và tenant reference phải được tạo từ security context đã xác minh.
+`Clock` is injected to simplify time testing and avoid direct coupling to the system clock in business logic. Actor and tenant references must be populated from the verified security context.
 
-## 22. Ví dụ redaction và kiểm thử không lộ secret
+## 22. Example Redaction and Testing for Zero Secret Leakage
 
-Có thể xây dựng log DTO riêng cho request binding:
+Create a dedicated log DTO for binding requests:
 
 ~~~java
 public record SafeBindingLog(
@@ -561,107 +561,106 @@ SafeBindingLog safeLog = new SafeBindingLog(
 log.info("Service binding requested: {}", safeLog);
 ~~~
 
-Không serialize BindingResponse vì response có thể chứa username, password, certificate hoặc URL có token.
+Never serialize `BindingResponse` because responses may contain usernames, passwords, certificates, or tokenized URLs.
 
-Kiểm thử redaction nên dùng marker dễ tìm:
+Redaction tests should use easily searchable markers:
 
 ~~~text
 password = TEST_SECRET_9f3a
 token = TEST_TOKEN_8b21
 ~~~
 
-Sau khi chạy request test, kiểm tra toàn bộ log output và xác nhận các marker không xuất hiện. Kiểm tra cả:
+After running test requests, inspect all log outputs and confirm markers never appear. Check all of:
 
-- Application log.
+- Application logs.
 - HTTP request/response logging.
-- Exception message.
+- Exception messages.
 - Trace span attributes.
-- Audit event.
-- Test report và CI artifact.
+- Audit events.
+- Test reports and CI artifacts.
 
-Không chỉ kiểm tra chuỗi đã được thay thành [REDACTED]; tốt hơn là xác nhận secret gốc hoàn toàn không xuất hiện ở bất kỳ sink nào.
+Do not merely assert that a string was replaced with `[REDACTED]`; verify that the original secret never appears in any sink whatsoever.
 
-## 23. Quy trình phản ứng khi phát hiện credential bị lộ
+## 23. Incident Response Workflow When Credential Exposure Is Detected
 
-Nếu secret xuất hiện trong log hoặc audit, chỉ xóa dòng log không giải quyết được rủi ro vì bản sao có thể đã được gửi tới collector, backup hoặc hệ thống tìm kiếm.
+If a secret appears in logs or audits, simply deleting the log line does not eliminate risk because copies may already have been shipped to collectors, backups, or search indices.
 
-Quy trình xử lý nên gồm:
+Response workflow should include:
 
-1. Xác định loại secret, scope và thời gian có khả năng bị lộ.
-2. Thu hồi hoặc rotate credential ở provider/platform.
-3. Kiểm tra audit và access log để tìm hành vi sử dụng bất thường.
-4. Giới hạn quyền truy cập tới log có chứa dữ liệu bị lộ.
-5. Xử lý bản sao trong log storage, backup và export theo chính sách incident response.
-6. Xác định nguồn ghi secret: request logger, exception, binding response hay provider SDK.
-7. Sửa redaction/allowlist và thêm test ngăn tái diễn.
-8. Ghi audit về việc rotate/revoke, chỉ lưu secret reference hoặc version, không lưu giá trị secret mới.
-9. Đánh giá phạm vi ảnh hưởng tới tenant và tài nguyên.
-10. Đóng sự cố sau khi xác minh credential cũ không còn hiệu lực và dữ liệu được xử lý theo quy định.
+1. Identify secret type, scope, and potential exposure window.
+2. Revoke or rotate the credential at the provider/platform.
+3. Inspect audit and access logs for anomalous usage.
+4. Restrict access to logs containing exposed data.
+5. Handle copies in log storage, backups, and exports per incident response policy.
+6. Identify the logging source: request logger, exception, binding response, or provider SDK.
+7. Fix redaction/allowlists and add regression tests.
+8. Audit the rotation/revocation, recording only secret reference or version, never the new secret value.
+9. Assess impact across tenants and resources.
+10. Close the incident after verifying the old credential no longer works and exposed data has been handled per policy.
 
-Không đưa giá trị secret bị lộ vào ticket, chat hoặc báo cáo sự cố. Dùng secret reference, fingerprint có khóa hoặc ID sự cố để trao đổi.
+Never paste exposed secret values into tickets, chat, or incident reports. Reference them by secret reference, keyed fingerprint, or incident ID.
 
-## 24. Threat modeling cho service broker
+## 24. Threat Modeling for a Service Broker
 
-Một cách thực tế để rà soát bảo mật là liệt kê tài sản, actor, trust boundary và đường tấn công.
+A practical way to review security is listing assets, actors, trust boundaries, and attack paths.
 
-| Actor hoặc thành phần | Mối đe dọa | Kiểm soát chính |
+| Actor or Component | Threat | Primary Control |
 |---|---|---|
-| Platform client | Credential bị đánh cắp, request giả mạo | TLS, authentication, rotation, rate limit |
-| Tenant/user | Truy cập instance tenant khác | Authorization, tenant scoping, audit |
-| Application consumer | Lạm dụng binding credential | Credential riêng, secret store, revoke |
-| Provider API | Outage, response độc hại hoặc timeout | Adapter validation, timeout, retry có kiểm soát |
-| Malicious parameters | SSRF, injection, resource exhaustion | Schema validation, allowlist, size limits |
-| Operator | Thay đổi cấu hình hoặc xóa audit | RBAC, separation of duties, audit integrity |
-| Compromised dependency | Thực thi mã hoặc đánh cắp provider credential | Dependency scanning, least privilege, image hardening |
-| Log pipeline | Rò rỉ hoặc sửa audit | Redaction, encryption, immutable copy, access control |
+| Platform client | Stolen credentials, forged requests | TLS, authentication, rotation, rate limits |
+| Tenant/user | Accessing another tenant's instances | Authorization, tenant scoping, auditing |
+| Application consumer | Misusing binding credentials | Per-binding credentials, secret store, revocation |
+| Provider API | Outages, malicious responses, or timeouts | Adapter validation, timeouts, bounded retries |
+| Malicious parameters | SSRF, injection, resource exhaustion | Schema validation, allowlists, size limits |
+| Operator | Unauthorized config changes or audit tampering | RBAC, separation of duties, audit integrity |
+| Compromised dependency | Code execution or provider credential theft | Dependency scanning, least privilege, image hardening |
+| Log pipeline | Audit leakage or tampering | Redaction, encryption, immutable copies, access control |
 
-Có thể dùng STRIDE để đặt câu hỏi:
+Use STRIDE to guide review questions:
 
-- Spoofing: caller có thể giả mạo platform hoặc tenant không?
-- Tampering: request, operation state hoặc audit record có thể bị sửa không?
-- Repudiation: có đủ audit để xác định ai đã thực hiện thao tác không?
-- Information disclosure: secret có xuất hiện trong log, response hoặc trace không?
-- Denial of service: một tenant có thể làm cạn worker, queue hoặc quota không?
-- Elevation of privilege: broker/provider credential có quyền rộng hơn cần thiết không?
+- Spoofing: Can a caller spoof a platform or tenant?
+- Tampering: Can requests, operation state, or audit records be altered?
+- Repudiation: Is auditing sufficient to establish who performed an action?
+- Information disclosure: Can secrets appear in logs, responses, or traces?
+- Denial of service: Can one tenant exhaust workers, queues, or quotas?
+- Elevation of privilege: Do broker/provider credentials hold broader rights than required?
 
-Threat model cần được cập nhật khi thêm provider, endpoint, capability hoặc loại binding mới.
+Update the threat model whenever adding new providers, endpoints, capabilities, or binding types.
 
-## 25. Checklist triển khai production
+## 25. Production Readiness Checklist
 
-**Audit và truy vết**
+**Auditing and Traceability**
 
-- [ ] Audit event có event ID, actor, action, target, timestamp, outcome và correlation reference.
-- [ ] Actor được lấy từ security context đã xác thực.
-- [ ] Provision, update, bind, unbind, deprovision và administrative action được ghi nhận.
-- [ ] Operation accepted và operation completed/failed được phân biệt.
-- [ ] Audit bắt buộc được ghi bền vững cùng transaction hoặc qua outbox.
-- [ ] Quyền sửa/xóa audit được tách biệt và có bản sao độc lập.
-- [ ] Timestamp được đồng bộ và có sequence/version khi cần.
-- [ ] Retention, export và quyền đọc audit được quy định.
+- [ ] Audit events include event ID, actor, action, target, timestamp, outcome, and correlation reference.
+- [ ] Actors come from verified security contexts.
+- [ ] Provision, update, bind, unbind, deprovision, and administrative actions are recorded.
+- [ ] Operation accepted and operation completed/failed are distinguished.
+- [ ] Mandatory audits are durably persisted within the same transaction or via an outbox.
+- [ ] Audit modify/delete rights are separated and independent copies exist.
+- [ ] Timestamps are synchronized and sequence/version numbers exist where needed.
+- [ ] Retention, export, and audit read permissions are defined.
 
-**Redaction và secret**
+**Redaction and Secrets**
 
-- [ ] Không log Authorization, cookie, password, token hoặc private key.
-- [ ] Không log binding response hoặc provider response chứa credential.
-- [ ] Dùng allowlist DTO cho structured logging.
-- [ ] Redaction áp dụng trước mọi log/trace sink.
-- [ ] Error description không chứa stack trace hoặc raw provider body.
-- [ ] Secret được lưu trong secret manager; database giữ reference.
-- [ ] Có test xác nhận marker secret không xuất hiện trong log, audit và trace.
-- [ ] Có quy trình revoke/rotate khi phát hiện lộ secret.
+- [ ] Never log `Authorization`, cookies, passwords, tokens, or private keys.
+- [ ] Never log binding responses or provider responses containing credentials.
+- [ ] Use allowlisted DTOs for structured logging.
+- [ ] Redaction applies before every log/trace sink.
+- [ ] Error descriptions contain no stack traces or raw provider bodies.
+- [ ] Secrets are stored in a secret manager; the database holds references.
+- [ ] Tests verify secret markers never appear in logs, audits, or traces.
+- [ ] Revoke/rotate runbooks exist when secret exposure is detected.
 
-**Attack surface**
+**Attack Surface**
 
-- [ ] OSB endpoint được bảo vệ bằng TLS và authentication.
-- [ ] Authorization kiểm tra tenant ownership ở mọi thao tác instance/binding.
-- [ ] Management endpoint được giới hạn và bảo vệ riêng.
-- [ ] Provider endpoint lấy từ cấu hình tin cậy, có egress allowlist.
-- [ ] Không cho request tùy ý điều khiển URL mà broker fetch.
-- [ ] Provider credentials theo least privilege và tách môi trường.
-- [ ] Request size, rate, concurrency và retry có giới hạn.
-- [ ] Database runtime có quyền tối thiểu và kết nối được mã hóa.
-- [ ] Dependency, container image và deployment pipeline được kiểm soát.
-- [ ] Có cảnh báo cho authentication failure, authorization denial và hành vi bất thường.
+- [ ] OSB endpoints are protected by TLS and authentication.
+- [ ] Authorization checks tenant ownership on every instance/binding operation.
+- [ ] Management endpoints are restricted and protected separately.
+- [ ] Provider endpoints come from trusted config with egress allowlists.
+- [ ] Requests cannot arbitrarily dictate URLs fetched by the broker.
+- [ ] Provider credentials follow least privilege and are separated by environment.
+- [ ] Request size, rate, concurrency, and retries are bounded.
+- [ ] Runtime database accounts have minimal privileges and encrypted connections.
+- [ ] Dependencies, container images, and deployment pipelines are controlled.
+- [ ] Alerts exist for authentication failures, authorization denials, and anomalous behavior.
 
-Audit log, redaction và hardening phải được thiết kế cùng nhau. Audit cung cấp bằng chứng về hành động và kết quả; redaction bảo vệ dữ liệu trong quá trình ghi và phân tích; giới hạn bề mặt tấn công giảm khả năng truy cập trái phép vào broker và provider. Khi các kiểm soát này gắn với operation journal, tenant authorization, secret management và quy trình vận hành, service broker có thể hỗ trợ vòng đời dịch vụ mà vẫn giữ được khả năng truy vết và bảo vệ tài nguyên.
-
+Audit logging, redaction, and hardening must be designed together. Audits provide evidence of actions and outcomes; redaction protects data during logging and analysis; attack surface reduction lowers the likelihood of unauthorized access to the broker and providers. When tied to operation journals, tenant authorization, secret management, and operational workflows, the service broker supports the full service lifecycle while preserving traceability and resource protection.

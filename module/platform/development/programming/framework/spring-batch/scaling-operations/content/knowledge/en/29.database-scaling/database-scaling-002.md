@@ -1,12 +1,12 @@
-# Partition theo primary key khi mở rộng Spring Batch
+# Primary Key Partitioning When Scaling Spring Batch
 
-Trong các job Spring Batch đọc hàng triệu bản ghi từ cơ sở dữ liệu, một worker duy nhất thường không tận dụng hết CPU và khả năng xử lý song song của hệ thống. **Partition theo primary key (PK)** là cách chia tập bản ghi thành nhiều phần độc lập theo khóa chính, sau đó giao mỗi phần cho một worker step. Kỹ thuật này thuộc nhóm **database scaling** ở tầng xử lý batch: nó giúp tăng độ song song, cô lập tiến độ của mỗi phần dữ liệu và hỗ trợ restart khi một partition thất bại.
+In Spring Batch jobs reading millions of records from a database, a single worker often underutilizes CPU and the system's parallel processing capacity. **Primary key (PK) partitioning** splits a record set into multiple independent slices by primary key and assigns each slice to a worker step. This technique belongs to **database scaling** at the batch processing layer: it increases parallelism, isolates progress per data slice, and supports restarting when a partition fails.
 
-Bài học thuộc module `SPRING_BATCH_SCALING_OPERATIONS`, nơi mục tiêu là mở rộng Spring Batch bằng multi-threaded step, parallel steps, partitioning và xử lý phân tán, đồng thời đo nút thắt, đảm bảo thread safety và vận hành restart/retry theo tài nguyên thực tế. Ở đây, ta tập trung vào quyết định chia dữ liệu **theo PK** và hệ quả đối với SQL, chỉ mục, tính đúng đắn, hiệu năng và JobRepository.
+This lesson belongs to the `SPRING_BATCH_SCALING_OPERATIONS` module, where the goal is to scale Spring Batch using multi-threaded steps, parallel steps, partitioning, and distributed processing while profiling bottlenecks, ensuring thread safety, and managing restarts/retries within real resource limits. Here, we focus on the decision to partition **by PK** and its implications for SQL, indexes, correctness, performance, and `JobRepository`.
 
-## 1. Hiểu đúng phạm vi: chia workload, không phải chia bảng vật lý
+## 1. Understanding the Scope: Partitioning Workload, Not Physical Tables
 
-Giả sử bảng `invoices` có khóa chính dạng số nguyên tăng dần:
+Suppose the `invoices` table has a monotonically increasing integer primary key:
 
 ```sql
 CREATE TABLE invoices (
@@ -16,7 +16,7 @@ CREATE TABLE invoices (
 );
 ```
 
-Một truy vấn tuần tự có thể là:
+A sequential query might look like:
 
 ```sql
 SELECT id, amount
@@ -25,9 +25,9 @@ WHERE id BETWEEN 1 AND 20
 ORDER BY id;
 ```
 
-Nếu chia bốn partition theo PK, các worker đọc những đoạn không giao nhau:
+If we split into four partitions by PK, workers read non-overlapping segments:
 
-| Partition | Khoảng PK bao gồm hai đầu | Điều kiện SQL | Tên worker `StepExecution` ví dụ |
+| Partition | Inclusive PK range | SQL predicate | Example worker `StepExecution` name |
 | --- | --- | --- | --- |
 | `p000` | `1–5` | `id >= 1 AND id <= 5` | `invoiceWorker:p000` |
 | `p001` | `6–10` | `id >= 6 AND id <= 10` | `invoiceWorker:p001` |
@@ -37,7 +37,7 @@ Nếu chia bốn partition theo PK, các worker đọc những đoạn không gi
 ```mermaid
 flowchart TD
     J["invoiceJob"] --> M["Manager: invoiceManager"]
-    M --> P["Partitioner: tách khoảng ID"]
+    M --> P["Partitioner: split ID ranges"]
     P --> A["p000: ID 1..5"]
     P --> B["p001: ID 6..10"]
     P --> C["p002: ID 11..15"]
@@ -46,58 +46,58 @@ flowchart TD
     B --> W2["invoiceWorker:p001"]
     C --> W3["invoiceWorker:p002"]
     D --> W4["invoiceWorker:p003"]
-    W1 --> DB[("Cùng bảng invoices")]
+    W1 --> DB[("Same invoices table")]
     W2 --> DB
     W3 --> DB
     W4 --> DB
 ```
 
-Các worker cùng truy cập **một bảng vật lý**. Đây là *application-level partitioning* cho một job, khác với:
+All workers access **one physical table**. This is *application-level partitioning* for a job, distinct from:
 
-- **Database table partitioning**: DBMS quản lý các phân vùng vật lý của bảng (ví dụ range partition theo ngày), ảnh hưởng đến lưu trữ và query planning.
-- **Sharding**: dữ liệu được phân phối sang nhiều máy/cụm cơ sở dữ liệu, thường cần quy tắc định tuyến và xử lý giao dịch xuyên shard.
-- **Multi-threaded step**: nhiều thread cùng thực thi trong một step; không mặc nhiên có các `StepExecution` độc lập cho từng dải PK.
+- **Database table partitioning**: the DBMS manages physical table partitions (e.g., range partitions by date), affecting storage and query planning.
+- **Sharding**: data is distributed across multiple database nodes/clusters, typically requiring routing rules and cross-shard transaction handling.
+- **Multi-threaded step**: multiple threads execute within a single step; there are no separate `StepExecution` instances per PK range by default.
 
-Partition theo PK trong Spring Batch có thể hoạt động dù bảng chưa được DBMS partition vật lý. Nếu bảng đã được chia vật lý, nên thiết kế điều kiện truy vấn để DBMS vẫn áp dụng được partition pruning khi có liên quan.
+PK partitioning in Spring Batch works even when the table is not physically partitioned by the DBMS. If the table is physically partitioned, design your query predicates so the DBMS can still perform partition pruning where relevant.
 
-## 2. Điều kiện để dùng PK range hiệu quả
+## 2. Prerequisites for Effective PK Range Partitioning
 
-Một phương án chia theo khoảng PK thường phù hợp khi:
+A PK-range partitioning scheme is generally appropriate when:
 
-1. PK có **thứ tự toàn phần, ổn định**, dễ so sánh và đặt điều kiện range; trường hợp điển hình là `BIGINT`.
-2. Mỗi bản ghi được gán vào **đúng một khoảng** và phạm vi quét được xác định trước.
-3. Truy vấn dùng chỉ mục PK hoặc chỉ mục phù hợp, tránh quét toàn bảng cho từng worker.
-4. Mỗi worker có thể xử lý bản ghi của mình độc lập; tác vụ ghi không tạo tranh chấp quá lớn trên cùng một tài nguyên.
-5. Có chiến lược ghi idempotent và restart; tên partition và ranh giới dữ liệu có thể tái tạo ổn định.
+1. The PK has a **stable total order**, making comparisons and range predicates straightforward; `BIGINT` is the typical example.
+2. Every record maps to **exactly one range** and the scan scope is predetermined.
+3. Queries use the PK index or an appropriate composite index, avoiding full table scans per worker.
+4. Each worker can process its records independently; writes do not cause excessive contention on a shared resource.
+5. An idempotent write and restart strategy is in place; partition names and data boundaries can be reproduced deterministically.
 
-**Không có yêu cầu PK phải liên tục.** Nếu bảng có ID `1, 2, 8, 13, 20` thì khoảng `1–5` chứa hai dòng, còn khoảng `6–10` chứa một dòng. Khoảng vẫn đúng về mặt bao phủ, nhưng **khối lượng giữa các worker có thể lệch nhau**.
+**There is no requirement that PKs be contiguous.** If a table has IDs `1, 2, 8, 13, 20`, range `1–5` contains two rows while range `6–10` contains one row. Coverage remains exact, though **workloads across workers may become skewed**.
 
-Không nên áp dụng máy móc phép chia khoảng số cho UUID ngẫu nhiên, PK dạng chuỗi hoặc khóa ghép. Khi đó nên cân nhắc gán key theo danh sách, hash bucket có chỉ mục hỗ trợ, hoặc partition dựa trên tập khóa đã được lưu trước.
+Do not mechanically apply numeric range splitting to random UUIDs, string PKs, or composite keys. Instead, consider list-based key assignment, indexed hash buckets, or partitioning over a pre-materialized key set.
 
-## 3. Tính các khoảng PK không giao nhau
+## 3. Computing Non-Overlapping PK Ranges
 
-Cho:
+Given:
 
-- `minId`: giá trị PK nhỏ nhất thuộc phạm vi xử lý.
-- `maxId`: giá trị PK lớn nhất thuộc phạm vi xử lý.
-- `gridSize`: số partition mong muốn.
-- `total = maxId - minId + 1`: **độ rộng miền số**, không phải số bản ghi thực có.
+- `minId`: minimum PK value in the processing scope.
+- `maxId`: maximum PK value in the processing scope.
+- `gridSize`: desired number of partitions.
+- `total = maxId - minId + 1`: **keyspace width**, not the actual row count.
 
-Đặt `n = min(gridSize, total)` (khi `total > 0`). Chia `total` thành `n` đoạn; mỗi đoạn có độ dài cơ bản `total / n` và tối đa một đơn vị dư. Với `1..20` và `n = 4` ta nhận bốn khoảng bằng nhau; với `1..11` và `n = 3` ta nhận `1..4`, `5..8`, `9..11`.
+Let `n = min(gridSize, total)` (when `total > 0`). Divide `total` into `n` segments; each segment gets base length `total / n` plus at most one extra unit from the remainder. For `1..20` and `n = 4`, we get four equal ranges; for `1..11` and `n = 3`, we get `1..4`, `5..8`, `9..11`.
 
-Mỗi cặp khoảng kế tiếp phải thỏa:
+Every adjacent pair of ranges must satisfy:
 
 ```text
 partition[i].maxId + 1 == partition[i + 1].minId
-partition[0].minId == toànBộ.minId
-partition[last].maxId == toànBộ.maxId
+partition[0].minId == overall.minId
+partition[last].maxId == overall.maxId
 ```
 
-Đây là quy tắc cho các khoảng **đóng** `[minId, maxId]`; có thể thay bằng khoảng nửa mở `[startInclusive, endExclusive)` nhưng phải nhất quán trong cả Partitioner lẫn SQL. Nhầm `<` với `<=` ở biên là nguyên nhân phổ biến làm bỏ sót hoặc xử lý trùng hàng.
+This rule applies to **closed** intervals `[minId, maxId]`; you may use half-open intervals `[startInclusive, endExclusive)` instead, provided the convention is consistent across both the `Partitioner` and SQL. Confusing `<` and `<=` at boundaries is a common cause of skipped or duplicate rows.
 
-### Partitioner tạo khoảng theo PK
+### PK Range Partitioner
 
-`Partitioner` tạo `Map<String, ExecutionContext>`: **key** là định danh logic của partition; **context** là tham số để worker đọc dữ liệu. Lớp sau xử lý cả trường hợp miền nhỏ hơn số worker, đồng thời kiểm tra phép tính số học để tránh overflow:
+`Partitioner` produces a `Map<String, ExecutionContext>`: the **key** is the logical partition identifier; the **context** supplies parameters for the worker to read data. The following class also handles keyspaces smaller than the worker count and checks arithmetic for overflow:
 
 ```java
 import java.util.LinkedHashMap;
@@ -112,10 +112,10 @@ public final class IdRangePartitioner implements Partitioner {
     private final long minId;
     private final long maxId;
 
-    // minId/maxId là phạm vi đã chốt cho một lần chạy của job.
+    // minId/maxId is the fixed range for a job run.
     public IdRangePartitioner(long minId, long maxId) {
         if (minId > maxId) {
-            throw new IllegalArgumentException("Khoảng PK rỗng hoặc không hợp lệ");
+            throw new IllegalArgumentException("Empty or invalid PK range");
         }
         this.minId = minId;
         this.maxId = maxId;
@@ -124,10 +124,10 @@ public final class IdRangePartitioner implements Partitioner {
     @Override
     public Map<String, ExecutionContext> partition(int gridSize) {
         if (gridSize <= 0) {
-            throw new IllegalArgumentException("gridSize phải > 0");
+            throw new IllegalArgumentException("gridSize must be > 0");
         }
 
-        // Kiểm tra tràn số nếu phạm vi long quá rộng.
+        // Check for arithmetic overflow if the long range is too wide.
         long total = Math.addExact(Math.subtractExact(maxId, minId), 1L);
         int count = (int) Math.min((long) gridSize, total);
         long baseSize = total / count;
@@ -144,11 +144,11 @@ public final class IdRangePartitioner implements Partitioner {
             context.putLong("minId", start);
             context.putLong("maxId", end);
 
-            // Ví dụ: p000, p001, p002, ... (ổn định khi restart).
+            // Example: p000, p001, p002, ... (stable across restarts).
             String key = String.format(Locale.ROOT, "p%03d", i);
             result.put(key, context);
 
-            // Tránh cộng 1 sau partition cuối khi end == Long.MAX_VALUE.
+            // Avoid adding 1 after the last partition when end == Long.MAX_VALUE.
             if (i + 1 < count) {
                 start = Math.addExact(end, 1L);
             }
@@ -159,9 +159,9 @@ public final class IdRangePartitioner implements Partitioner {
 }
 ```
 
-Lớp mẫu giả định `minId <= maxId` và miền số có thể biểu diễn bằng `long`. Một bảng rỗng nên được phát hiện trước khi khởi tạo `IdRangePartitioner`; không tạo partition giả với `minId=0, maxId=0` nếu ID 0 không nằm trong tập cần xử lý.
+This sample class assumes `minId <= maxId` and a keyspace width representable in a `long`. An empty table should be detected before instantiating `IdRangePartitioner`; do not create a dummy partition with `minId=0, maxId=0` unless ID 0 is actually part of the target set.
 
-Với `new IdRangePartitioner(1, 20).partition(4)`, kết quả là:
+Calling `new IdRangePartitioner(1, 20).partition(4)` produces:
 
 ```text
 p000 -> {minId=1,  maxId=5}
@@ -170,18 +170,18 @@ p002 -> {minId=11, maxId=15}
 p003 -> {minId=16, maxId=20}
 ```
 
-Nếu miền `1..20` có nhiều lỗ trống, Partitioner vẫn tạo đúng các khoảng trên. Nó chia **độ rộng keyspace**, chưa bảo đảm cân bằng **số bản ghi** hay thời gian chạy.
+If `1..20` has many gaps, the `Partitioner` still emits the exact ranges above. It splits **keyspace width**, not **record count** or execution duration.
 
-## 4. Gắn Partitioner với Spring Batch 5.x
+## 4. Wiring the Partitioner in Spring Batch 5.x
 
-Ví dụ sau xây dựng job xử lý hóa đơn bằng bốn worker song song trên cùng JVM:
+The following example builds an invoice processing job with four parallel workers in the same JVM:
 
-- Manager `invoiceManager` yêu cầu bốn partition.
-- Worker `invoiceWorker` xử lý các dòng có `id` nằm trong khoảng riêng.
-- `JdbcPagingItemReader` đọc theo `id` tăng dần; `JdbcBatchItemWriter` đánh dấu `processed = TRUE` theo PK.
-- Reader được khai báo `@StepScope` để mỗi `StepExecution` có trạng thái và tham số `ExecutionContext` riêng.
+- Manager `invoiceManager` requests four partitions.
+- Worker `invoiceWorker` processes rows whose `id` falls in its assigned range.
+- `JdbcPagingItemReader` reads in ascending `id` order; `JdbcBatchItemWriter` marks `processed = TRUE` by PK.
+- The reader is declared `@StepScope` so each `StepExecution` gets its own state and `ExecutionContext` parameters.
 
-Ví dụ dùng bảng `invoices` ở đầu bài, có dữ liệu `id = 1..20`, và sử dụng các bean hạ tầng `DataSource`, `JobRepository`, `PlatformTransactionManager` đã được Spring Batch/Spring Boot cấu hình. Lớp `IdRangePartitioner` là lớp vừa định nghĩa ở mục 3.
+The example uses the `invoices` table from the beginning of the lesson, populated with `id = 1..20`, and relies on `DataSource`, `JobRepository`, and `PlatformTransactionManager` infrastructure beans configured by Spring Batch/Spring Boot. `IdRangePartitioner` is the class defined in Section 3.
 
 ```java
 import java.math.BigDecimal;
@@ -216,7 +216,7 @@ public class InvoiceJobConfiguration {
 
     @Bean
     public Partitioner invoicePartitioner() {
-        // Demo cố định 1..20. Production cần chốt phạm vi cho JobInstance.
+        // Fixed 1..20 for demo. Production must lock the range for the JobInstance.
         return new IdRangePartitioner(1L, 20L);
     }
 
@@ -253,7 +253,7 @@ public class InvoiceJobConfiguration {
                      "WHERE id = :id AND processed = FALSE")
                 .itemSqlParameterSourceProvider(item ->
                         new MapSqlParameterSource("id", item.id()))
-                // Một dòng đã xử lý có thể ảnh hưởng 0 rows khi chạy lại.
+                // An already processed row may affect 0 rows on re-run.
                 .assertUpdates(false)
                 .build();
     }
@@ -310,29 +310,29 @@ public class InvoiceJobConfiguration {
 }
 ```
 
-**Lưu ý về dữ liệu thực:** ví dụ chỉ đọc `id` và `amount` rồi cập nhật trạng thái. Khi xử lý nghiệp vụ phức tạp, đặt xử lý vào `ItemProcessor` và kiểm soát các side effect trong `ItemWriter`. Truy vấn mẫu không lọc `processed = FALSE` ở reader, vì vậy retry có thể đọc cả dòng đã xử lý nhưng câu `UPDATE` được bảo vệ bằng điều kiện trạng thái. `assertUpdates(false)` là lựa chọn có chủ đích cho minh họa idempotence; trong nghiệp vụ đòi hỏi cập nhật chính xác một dòng, cần xử lý kết quả `0 rows` theo quy tắc riêng, không mặc định bỏ qua.
+**Production data notes:** this example only reads `id` and `amount` and updates a status flag. For complex business logic, place transformations in an `ItemProcessor` and control side effects in the `ItemWriter`. The sample query does not filter `processed = FALSE` in the reader, so a retry may re-read already processed rows while the `UPDATE` remains guarded by the status condition. `assertUpdates(false)` is an intentional choice to illustrate idempotence; in business workflows requiring exactly one row updated, handle `0 rows` explicitly per business rules rather than silently ignoring it.
 
-Trong ứng dụng thực, `id` và `amount` có thể được chuyển sang DTO phù hợp, SQL phải được điều chỉnh theo dialect DBMS và schema. `gridSize(4)` là số partition yêu cầu; cùng lúc có bao nhiêu worker chạy còn do executor, connection pool và giới hạn DB quyết định. Mỗi worker cần tối thiểu một kết nối đọc/ghi khi cần; nên dành thêm kết nối cho JobRepository, manager và các tác vụ hệ thống.
+In real applications, `id` and `amount` map to an appropriate DTO, and SQL must match your DBMS dialect and schema. `gridSize(4)` is the requested partition count; how many workers actually execute concurrently depends on the executor, connection pool, and DB capacity. Each worker requires at least one connection for reading/writing as needed; reserve extra connections for `JobRepository`, the manager, and system tasks.
 
-### Tại sao dùng `@StepScope`?
+### Why Use `@StepScope`?
 
-`ExecutionContext` của `invoiceWorker:p000` chứa `minId=1`, `maxId=5`, trong khi `invoiceWorker:p001` nhận `6..10`. Annotation `@StepScope` cho phép Spring tạo reader đúng theo context của từng `StepExecution`, thay vì dùng chung một reader có vị trí đọc mutable giữa các thread. Tên reader `invoiceReader` vẫn có thể giống nhau, vì metadata restart của reader được lưu trong context **riêng từng step execution**.
+The `ExecutionContext` of `invoiceWorker:p000` contains `minId=1`, `maxId=5`, whereas `invoiceWorker:p001` receives `6..10`. The `@StepScope` annotation lets Spring instantiate a reader bound to each `StepExecution`'s context rather than sharing a single reader with a mutable read cursor across threads. The reader bean name `invoiceReader` can stay identical because the reader's restart metadata is stored in each step execution's **separate context**.
 
-Sử dụng `JdbcPagingItemReader` với sort key `id` duy nhất, thứ tự ổn định và điều kiện range giúp tránh vấn đề phân trang thiếu thứ tự. Không dựa vào `OFFSET` lớn cho mỗi truy vấn nghiệp vụ vì chi phí thường tăng theo độ sâu; phải kiểm tra SQL thực tế mà JDBC paging provider sinh cho dialect đang chạy.
+Using `JdbcPagingItemReader` with a unique, stably ordered `id` sort key and range predicates avoids unordered pagination bugs. Do not rely on deep `OFFSET` queries for large workloads because cost typically grows with offset depth; always inspect the actual SQL generated by the JDBC paging provider for your active dialect.
 
-## 5. Chốt tập dữ liệu trước khi chia: điểm sống còn của restart
+## 5. Locking the Dataset Before Splitting: Crucial for Restarts
 
-Với dữ liệu đang thay đổi, đọc `MIN(id), MAX(id)` rồi chia ngay chỉ xác định **biên số**, không tự tạo một snapshot nhất quán về các dòng đang tồn tại. Giữa lúc xác định biên và lúc chạy worker, transaction khác có thể thêm hoặc sửa bản ghi. PK tăng dần cũng không chứng minh rằng mọi transaction có ID nhỏ đã commit.
+With mutable data, querying `MIN(id), MAX(id)` and immediately partitioning only defines **numeric bounds**—it does not create a consistent snapshot of existing rows. Between boundary discovery and worker execution, other transactions may insert or update rows. Monotonically increasing PKs also do not guarantee that all transactions with smaller IDs have already committed.
 
-Một lộ trình thiết kế ổn định:
+A stable design approach:
 
-1. **Xác định tập bản ghi hợp lệ** theo một `business cutoff` hoặc snapshot nghiệp vụ có ý nghĩa (ví dụ ngày chốt dữ liệu hoặc batch ID), thay vì chỉ tin vào `MAX(id)`.
-2. **Đóng băng ranh giới** và thông tin lọc cho `JobInstance`: truyền qua identifying `JobParameters` hoặc lưu lại bằng bước chuẩn bị và `ExecutionContext` được persist.
-3. Tạo map partition với **key và range không thay đổi** giữa các lần retry/restart của cùng `JobInstance`.
-4. Để writer có thể thực thi lại một cách an toàn; nếu có message hoặc API bên ngoài, dùng idempotency key/outbox hay cơ chế giao nhận phù hợp.
-5. Nếu cần xử lý một snapshot thực sự bất biến, cân nhắc staging table/materialized ID list hoặc kỹ thuật snapshot/locking theo DBMS và SLA, thay vì giả định mọi lần đọc live table sẽ thấy cùng một tập dòng.
+1. **Define the eligible record set** via a meaningful `business cutoff` or snapshot (such as a cutoff date or batch ID), rather than trusting `MAX(id)` alone.
+2. **Freeze boundaries** and filter parameters per `JobInstance`: pass them via identifying `JobParameters` or compute them in a preparation step and persist them in `ExecutionContext`.
+3. Generate the partition map with **unchanged keys and ranges** across retries and restarts of the same `JobInstance`.
+4. Ensure the writer can safely re-execute; if external messages or APIs are involved, use idempotency keys, outbox patterns, or appropriate delivery guarantees.
+5. If a truly immutable snapshot is required, consider a staging table/materialized ID list or DBMS-appropriate snapshot/locking techniques per your SLA, rather than assuming live table reads always see the same row set.
 
-Ví dụ lấy biên ban đầu:
+Example of fetching initial bounds:
 
 ```sql
 SELECT MIN(id) AS min_id, MAX(id) AS max_id
@@ -340,19 +340,19 @@ FROM invoices
 WHERE processed = FALSE;
 ```
 
-Truy vấn này **chỉ dùng để minh họa cách tìm biên**, chưa đủ để bảo đảm không bỏ sót dữ liệu khi các transaction cùng lúc ghi bảng. Nếu `processed` thay đổi trong quá trình chạy, truy vấn lại lúc restart có thể trả về biên khác. Tốt hơn là lưu biên đã chốt ngay từ đầu và dùng lại khi restart.
+This query **only illustrates finding initial bounds**; it is insufficient by itself to guarantee zero missed rows if concurrent transactions write to the table. If `processed` changes during execution, re-running this query on restart could return different bounds. It is far safer to persist the locked bounds up front and reuse them on restart.
 
-Thử nghĩ lần chạy đầu đã có ba partition `p000`, `p001`, `p002`. Nếu `p001` thất bại và hai partition còn lại hoàn thành, Spring Batch có thể dựa vào trạng thái đã lưu để chạy lại phần cần thiết. Nhưng nếu bạn đổi tên worker, đổi key `p001`, đổi biên ID hoặc chuyển `p001` sang một tập dữ liệu khác, lịch sử `StepExecution` trở nên khó đối chiếu và có thể dẫn đến bỏ sót/trùng công việc.
+Consider a first run that created three partitions `p000`, `p001`, `p002`. If `p001` fails while the other two succeed, Spring Batch uses saved metadata to re-run only what is needed. However, if you rename the worker, change key `p001`, shift ID boundaries, or point `p001` at a different dataset, `StepExecution` history becomes inconsistent and can cause skipped or duplicated work.
 
-**Không nên đổi `gridSize` để “chia lại cho nhanh” khi đang restart cùng JobInstance.** Cơ chế splitter thường phục hồi partition và kích thước lưới từ metadata trước đó. Nếu cần chia tập dữ liệu theo chiến lược khác, hãy thiết kế một lần chạy mới và quy tắc xử lý trùng rõ ràng.
+**Do not change `gridSize` to "re-split faster" when restarting the same `JobInstance`.** The splitter normally restores partitions and grid metadata from the prior execution. If you need to partition the dataset with a different strategy, start a new job run with explicit deduplication rules.
 
-## 6. Từ chia đều ID đến cân bằng khối lượng thực tế
+## 6. From Equal ID Width to Real Workload Balancing
 
-Chia đều **miền số** nhanh, dễ cài đặt và tận dụng index trên PK. Tuy nhiên, một worker xử lý 100 dòng còn worker khác xử lý 1 triệu dòng thì tổng thời gian vẫn bị worker chậm nhất chi phối.
+Equal-width **keyspace** splitting is fast, simple to implement, and leverages the PK index. Still, if one worker processes 100 rows while another processes 1 million rows, total runtime is dictated by the slowest worker.
 
-### 6.1. Đo độ lệch trước khi tăng số partition
+### 6.1. Measuring Skew Before Increasing Partition Count
 
-Có thể đếm số dòng theo khoảng để phát hiện skew:
+You can count rows per range to detect skew:
 
 ```sql
 SELECT COUNT(*) AS row_count
@@ -360,56 +360,56 @@ FROM invoices
 WHERE id >= :minId AND id <= :maxId;
 ```
 
-Quan sát mỗi partition ít nhất các số sau: số dòng đọc/ghi, thời gian chạy, throughput (dòng/giây), lỗi/retry, thời gian chờ connection, lock wait, CPU, disk I/O. Một nhóm partition có cùng số dòng nhưng thời gian xử lý chênh nhau vẫn có thể do join, dữ liệu lớn, contention hoặc xử lý nghiệp vụ không đồng đều.
+Track at least the following per partition: rows read/written, runtime, throughput (rows/sec), errors/retries, connection wait time, lock waits, CPU, and disk I/O. Even partitions with identical row counts can show uneven runtimes due to joins, payload sizes, contention, or variable per-row business logic.
 
-### 6.2. Chiến lược khi phân bố PK thưa hoặc lệch
+### 6.2. Strategies When PK Distribution Is Sparse or Skewed
 
-| Chiến lược | Cách làm | Khi nên chọn | Lưu ý |
+| Strategy | How it works | When to choose | Notes |
 | --- | --- | --- | --- |
-| Equal-width PK range | Chia đều khoảng `[minId,maxId]` | PK số tăng tương đối đều, dữ liệu đơn giản | Không cân bằng nếu nhiều lỗ trống |
-| Equal-row-count boundaries | Tìm các mốc PK sao cho mỗi khoảng có số dòng gần nhau | Dữ liệu lệch mạnh, partition ít nhưng tương đối lớn | Tính mốc có chi phí; phải lưu mốc để restart |
-| Nhiều range nhỏ, nhiều partition hơn worker | Tạo nhiều partition logic và để executor nhận dần | Thời gian xử lý mỗi vùng khó đoán | Tăng số `StepExecution` và metadata; cần benchmark |
-| Phân theo shard/bucket có index | Định tuyến từ cột bucket đã tính hoặc bảng ánh xạ | PK không thể range hiệu quả, UUID hoặc phân bố phức tạp | `MOD(id,N)` trực tiếp có thể khó dùng B-tree index |
-| Materialized ID list | Chụp tập ID đủ điều kiện vào bảng staging, chia theo dãy hoặc batch ID | Cần snapshot ổn định, điều kiện lọc phức tạp | Phải quản lý vòng đời staging và dọn dẹp |
+| Equal-width PK range | Split `[minId, maxId]` evenly | Numeric PK grows relatively evenly, simple dataset | Unbalanced if many ID gaps exist |
+| Equal-row-count boundaries | Find PK milestones so each range holds roughly equal rows | Heavily skewed data, fewer but relatively large partitions | Computing milestones has cost; milestones must be saved for restart |
+| Many small ranges, more partitions than workers | Create many logical partitions and let the executor pull them gradually | Per-range processing time is unpredictable | Increases `StepExecution` count and metadata; requires benchmarking |
+| Indexed shard/bucket split | Route via a precomputed bucket column or mapping table | PK cannot be ranged cleanly, UUIDs, or complex distribution | Direct `MOD(id, N)` often defeats B-tree indexes |
+| Materialized ID list | Snapshot eligible IDs into a staging table, split by sequence or batch ID | Needs a stable snapshot and complex filter predicates | Must manage staging table lifecycle and cleanup |
 
-Ví dụ, nếu tồn tại ID trong `1..100` và `900001..900100`, chia bốn equal-width range gần như chắc chắn có các worker rỗng. Cách đặt ranh giới theo số dòng thực tế sẽ hợp lý hơn. Tuy vậy, ranh giới theo quantile chỉ giúp cân bằng số dòng, không bảo đảm cân bằng thời gian khi từng dòng có chi phí khác nhau.
+For example, if IDs exist only in `1..100` and `900001..900100`, splitting into four equal-width ranges almost certainly leaves some workers empty. Setting boundaries by actual row counts is more effective. Still, quantile boundaries only balance row counts—not execution time if individual rows vary in processing cost.
 
-Với workload biến động, có thể cân nhắc chia thành 100–200 partition logic cho một pool chỉ có 8–16 worker thay vì cố tạo 8 partition rất lớn. Đây là **ví dụ để benchmark**, không phải tỉ lệ tối ưu cố định; quá nhiều partition gây tăng metadata, câu query mở đầu và overhead của framework.
+For variable workloads, you might create 100–200 logical partitions for a pool of 8–16 workers instead of 8 huge partitions. This is **an example to benchmark**, not a fixed optimal ratio; too many partitions increase metadata volume, startup queries, and framework overhead.
 
-## 7. Thiết kế SQL và tài nguyên DB cho partition theo PK
+## 7. SQL and Database Resource Design for PK Partitioning
 
-PK range chỉ tăng tốc khi truy vấn và cơ sở dữ liệu thực sự hỗ trợ:
+PK-range partitioning only improves speed when queries and the database actually support it:
 
-**Chỉ mục và kế hoạch thực thi**
+**Indexes and Execution Plans**
 
 ```sql
--- Ví dụ: điều kiện có thể tận dụng index PK.
+-- Example: condition that can leverage the PK index.
 SELECT id, amount
 FROM invoices
 WHERE id >= :minId AND id <= :maxId
 ORDER BY id;
 ```
 
-Chỉ mục PK thường hỗ trợ range scan; nếu còn lọc theo `tenant_id`, `status`, `created_at` hoặc có join, hãy kiểm tra index tổng hợp và kế hoạch thực thi trên DBMS cụ thể. Không giả định cứ có PK index là mọi truy vấn song song đều tối ưu. Với PostgreSQL, có thể dùng `EXPLAIN (ANALYZE, BUFFERS)` trên truy vấn mẫu trong môi trường kiểm thử để xem row count thực, index scan/seq scan và số block đọc.
+The PK index normally supports range scans; if you also filter on `tenant_id`, `status`, `created_at`, or join other tables, inspect composite indexes and execution plans on your specific DBMS. Do not assume having a PK index makes every parallel query optimal. On PostgreSQL, run `EXPLAIN (ANALYZE, BUFFERS)` against sample queries in a test environment to verify actual row counts, index vs. sequential scans, and buffer reads.
 
-**Transaction và khóa**
+**Transactions and Locking**
 
-- Tránh khoảng PK chồng nhau. Điều này giảm nguy cơ hai worker cập nhật cùng bản ghi, nhưng vẫn có thể tranh chấp ở bảng khác, unique index, trigger hoặc khóa nghiệp vụ chung.
-- Đặt `chunkSize` đủ nhỏ để kiểm soát thời gian giữ transaction và lượng dữ liệu đệm; đủ lớn để giảm overhead commit. Ví dụ `chunk(5)` ở trên dùng để quan sát, không phải cấu hình production.
-- Nếu writer cập nhật lại bảng nguồn trong lúc reader paging, xem xét tác động của filter, isolation level và thứ tự sort; keyset paging theo PK duy nhất thường dễ reasoning hơn paging bằng offset.
-- Retry cho lỗi deadlock/timeout phải có giới hạn và backoff phù hợp; retry không tự làm cho cập nhật bên ngoài DB trở nên idempotent.
+- Avoid overlapping PK ranges. This reduces the chance of two workers updating the same row, though contention can still occur on secondary tables, unique indexes, triggers, or shared business locks.
+- Choose a `chunkSize` small enough to bound transaction duration and memory buffering, yet large enough to amortize commit overhead. The `chunk(5)` example above is for observability, not production sizing.
+- If the writer updates the source table while the reader pages through it, analyze filter interactions, isolation level, and sort order; keyset paging on a unique PK is typically easier to reason about than offset paging.
+- Retries for deadlocks/timeouts must have bounded limits and appropriate backoff; retries do not automatically make external non-DB updates idempotent.
 
-**Connection pool và giới hạn đồng thời**
+**Connection Pools and Concurrency Limits**
 
-Giả sử có `N = 8` partition chạy đồng thời. Reader/writer và JobRepository có thể cùng cần nhiều kết nối trong các thời điểm khác nhau; sizing cần đo theo cách dùng transaction và cấu hình pool thực tế. Bắt đầu từ khả năng cung cấp đủ kết nối cho worker cộng phần dự phòng, sau đó quan sát connection wait, DB CPU, lock và I/O. Tăng `gridSize`, thread pool và JDBC pool vô hạn dễ làm DB chậm hơn do tranh chấp.
+Suppose `N = 8` partitions run concurrently. Readers, writers, and `JobRepository` may need multiple connections at different moments; size the pool based on actual transaction usage and configuration. Start with enough connections for all active workers plus headroom, then watch connection wait time, DB CPU, locks, and I/O. Increasing `gridSize`, thread pool size, and JDBC pool size indefinitely can slow the database down due to contention.
 
-**Phân tán nhiều máy**
+**Multi-Node Distribution**
 
-Ở remote partitioning, manager vẫn chia PK range và gửi `StepExecution`/`ExecutionContext` tương ứng cho các worker. Mỗi máy cần kết nối được DB/JobRepository theo kiến trúc triển khai, và lượng kết nối **tổng của cả cụm** phải nằm trong giới hạn DB. ID range phải ổn định dù partition được xử lý ở máy nào; hostname/thread name không nên là một phần của partition key.
+In remote partitioning, the manager still divides PK ranges and sends corresponding `StepExecution`/`ExecutionContext` metadata to workers. Every node must reach the DB and `JobRepository` per your deployment topology, and **cluster-wide** connections must stay within DB limits. ID ranges must stay deterministic regardless of which node runs a partition; hostnames or thread names must never be part of the partition key.
 
-## 8. Theo dõi kết quả và phát hiện partition bị nghẽn
+## 8. Monitoring Results and Detecting Stalled Partitions
 
-Các tên `StepExecution` của ví dụ được tạo dưới dạng `invoiceWorker:p000`, `invoiceWorker:p001`, v.v. Truy vấn metadata để đối chiếu trạng thái và thời gian:
+In the example, `StepExecution` names are created as `invoiceWorker:p000`, `invoiceWorker:p001`, etc. Query the metadata tables to inspect statuses and timings:
 
 ```sql
 SELECT STEP_NAME,
@@ -425,9 +425,9 @@ WHERE JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY STEP_NAME;
 ```
 
-Nếu một worker luôn chậm, dùng `STEP_NAME` tra ngược context `minId/maxId` của nó trong `BATCH_STEP_EXECUTION_CONTEXT` thông qua `STEP_EXECUTION_ID` (context thường được serialize vào metadata; cách đọc phụ thuộc serializer/schema của phiên bản Spring Batch). Nên log thêm `jobExecutionId`, `stepExecutionId`, `stepName`, `minId`, `maxId` và metrics theo partition thay vì dựa vào thread name.
+If one worker is consistently slow, use `STEP_NAME` to look up its `minId/maxId` context in `BATCH_STEP_EXECUTION_CONTEXT` via `STEP_EXECUTION_ID` (context data is serialized in metadata; how to decode it depends on your Spring Batch version's serializer/schema). Log `jobExecutionId`, `stepExecutionId`, `stepName`, `minId`, `maxId`, and per-partition metrics rather than relying on thread names.
 
-Ví dụ trạng thái sau một lỗi:
+Example status after a failure:
 
 ```text
 invoiceManager       FAILED
@@ -437,60 +437,60 @@ invoiceWorker:p002   FAILED
 invoiceWorker:p003   COMPLETED
 ```
 
-Trong một `JobInstance` có restart được, partition lỗi có thể được chạy lại theo metadata đã lưu. Các partition hoàn thành thường được bỏ qua theo chính sách mặc định, trừ khi bạn chủ ý cấu hình chạy lại. Đừng xóa metadata để ép restart: có thể mất context/checkpoint của reader.
+In a restartable `JobInstance`, failed partitions can be re-executed using saved metadata. Completed partitions are typically skipped by default unless explicitly configured to re-run. Never delete metadata to force a restart: you risk losing reader contexts and checkpoints.
 
-### Checklist xử lý sự cố
+### Troubleshooting Checklist
 
-| Hiện tượng | Kiểm tra ưu tiên | Hướng xử lý |
+| Symptom | Check first | Remediation |
 | --- | --- | --- |
-| Thiếu bản ghi ở ranh giới | `>=`, `<=`, dấu biên và map context | Thống nhất khoảng đóng hoặc nửa mở; kiểm tra độ phủ |
-| Một partition luôn chậm | Số dòng thực, lock wait, query plan, dữ liệu lệch | Đổi ranh giới hoặc tăng số partition logic khi đã đo |
-| CPU ứng dụng rảnh nhưng job chậm | JDBC pool, DB CPU/IO, network, slow query | Tối ưu SQL/index và giảm concurrency gây nghẽn |
-| Kết quả thay đổi sau restart | Key partition, snapshot, filter và biên có ổn định không | Lưu ranh giới và tập dữ liệu hợp lệ cho JobInstance |
-| Dòng bị xử lý hai lần | Cập nhật không idempotent, retry hoặc dữ liệu overlap | Viết idempotent, khóa nghiệp vụ và kiểm soát giao nhận |
-| Reader báo trạng thái sai giữa các worker | Reader mutable bị chia sẻ, thiếu `@StepScope` | Tạo reader stateful cho mỗi `StepExecution` |
-| Metadata quá nhiều | Số partition nhỏ quá, tạo quá nhiều `StepExecution` | Gộp khoảng, đo overhead và giảm số partition |
-| Deadlock nhiều hơn khi tăng thread | Ghi vào tài nguyên chung, index/trigger và thứ tự khóa | Tối ưu thứ tự ghi, giảm parallelism, retry có backoff |
+| Missing records at boundaries | `>=`, `<=`, boundary math, and context mapping | Standardize on closed or half-open intervals; verify full coverage |
+| One partition consistently slow | Actual row count, lock waits, query plan, data skew | Adjust boundaries or increase logical partition count after profiling |
+| App CPU idle while job is slow | JDBC pool, DB CPU/IO, network, slow queries | Tune SQL/indexes and reduce concurrency causing contention |
+| Output changes after restart | Stability of partition keys, snapshot, filters, and bounds | Persist boundaries and eligible dataset for the `JobInstance` |
+| Rows processed twice | Non-idempotent writes, retries, or overlapping ranges | Make writes idempotent, use business keys, and control delivery |
+| Reader reports wrong state across workers | Shared mutable reader, missing `@StepScope` | Instantiate a stateful reader per `StepExecution` |
+| Excessive metadata | Partitions too small, creating too many `StepExecution` rows | Merge ranges, measure overhead, and reduce partition count |
+| More deadlocks as threads increase | Writes to shared resources, indexes/triggers, lock ordering | Align write order, lower parallelism, retry with backoff |
 
-## 9. Chọn partition theo PK hay một phương án khác?
+## 9. PK Partitioning or Another Approach?
 
-Không phải cứ bảng có PK là nên chia theo PK range. Cân nhắc cả **cách đọc**, **cách ghi** và **ranh giới tính đúng đắn**.
+Not every table with a PK should be split by PK range. Evaluate **how you read**, **how you write**, and **correctness boundaries**.
 
-| Đặc điểm workload | Hướng đi thường phù hợp |
+| Workload characteristic | Typical suitable approach |
 | --- | --- |
-| Bảng lớn, PK `BIGINT`, đọc nhiều dòng độc lập | PK range partitioning với reader theo keyset |
-| Bản ghi phân bố cực lệch theo PK | Boundary theo số dòng hoặc nhiều chunk/range nhỏ |
-| Chỉ một phần nhỏ dữ liệu hợp lệ trong bảng rất lớn | Staging danh sách PK, hoặc index theo bộ lọc rồi phân vùng |
-| PK là UUID ngẫu nhiên | Phân theo bucket/index phụ trợ hoặc danh sách ID; tránh chia chuỗi tùy tiện |
-| Công việc phụ thuộc thứ tự toàn cục hoặc phải cập nhật một tài nguyên duy nhất | Xem xét giảm song song, tuần tự hóa đoạn nhạy cảm hoặc đổi mô hình dữ liệu |
-| Mỗi dòng cần gọi API ngoài có giới hạn rate | Batch giới hạn throughput, idempotency và backoff; số worker bị chi phối bởi API |
-| Nhiều máy worker, dữ liệu chung | Remote partitioning với context bền vững và quản lý tải DB toàn cụm |
+| Large table, `BIGINT` PK, reading many independent rows | PK range partitioning with a keyset-based reader |
+| Extremely skewed record distribution across PK | Row-count-balanced boundaries or many small chunks/ranges |
+| Only a small fraction of a huge table is eligible | Staging PK list, or filter-indexed query followed by partitioning |
+| PK is a random UUID | Secondary bucket/indexed column or ID list; avoid arbitrary string range splits |
+| Work depends on global ordering or updates a single shared resource | Consider lower parallelism, serializing critical sections, or redesigning the data model |
+| Every row calls a rate-limited external API | Throughput-limited batching, idempotency, and backoff; worker count is governed by the API |
+| Multiple worker nodes, shared dataset | Remote partitioning with durable context and cluster-wide DB load management |
 
-Nên bắt đầu từ một job tuần tự có baseline rõ ràng, chạy thử với 2, 4, 8 partition rồi so sánh throughput, thời gian xử lý, tỷ lệ lỗi, DB CPU/IO và connection wait. Điểm tối ưu thường xuất hiện **trước** khi sử dụng hết số core của tất cả máy, vì database có thể trở thành nút thắt.
+Start from a single sequential job with a clear baseline, benchmark 2, 4, and 8 partitions, and compare throughput, runtime, error rate, DB CPU/I/O, and connection wait time. The optimal operating point often arrives **before** saturating all CPU cores across every machine, because the database itself becomes the bottleneck.
 
-## 10. Bài tập kiểm tra hiểu biết
+## 10. Knowledge Check Exercises
 
-**Bài 1 – Chia khoảng.** Dữ liệu cần xử lý nằm trong `id=10..22`, `gridSize=4`. Theo thuật toán `IdRangePartitioner` ở mục 3, các khoảng là gì?
+**Exercise 1 – Splitting ranges.** Target records span `id=10..22` with `gridSize=4`. Using the `IdRangePartitioner` algorithm in Section 3, what are the resulting ranges?
 
-**Gợi ý/đáp án:** `total = 13`, `baseSize = 3`, `remainder = 1`; các khoảng tương ứng: `p000=10..13`, `p001=14..16`, `p002=17..19`, `p003=20..22`. Mỗi ID thuộc đúng một khoảng.
+**Hint/Answer:** `total = 13`, `baseSize = 3`, `remainder = 1`; the ranges are `p000=10..13`, `p001=14..16`, `p002=17..19`, `p003=20..22`. Every ID belongs to exactly one range.
 
-**Bài 2 – PK thưa.** Một bảng có 100 triệu hàng nhưng ID nằm rải rác trên miền từ 1 đến 1 nghìn tỷ. Chia đều theo độ rộng ID có chắc giúp worker cân bằng không?
+**Exercise 2 – Sparse PKs.** A table has 100 million rows scattered across IDs 1 through 1 trillion. Will equal-width ID splitting guarantee balanced workers?
 
-**Gợi ý/đáp án:** Không. Cần đo `COUNT(*)`/throughput của từng khoảng; cân nhắc boundary theo số dòng hoặc staging danh sách ID.
+**Hint/Answer:** No. Measure `COUNT(*)`/throughput per range; consider row-count-based boundaries or staging an ID list.
 
-**Bài 3 – Restart.** Sau khi partition `p000` và `p001` hoàn thành, `p002` thất bại. Có nên khởi động lại với bộ key partition sinh bằng UUID ngẫu nhiên mỗi lần?
+**Exercise 3 – Restarts.** After partitions `p000` and `p001` complete, `p002` fails. Should you restart using partition keys generated from random UUIDs on each run?
 
-**Gợi ý/đáp án:** Không. Key và phạm vi dữ liệu phải ổn định để khớp lịch sử trong `JobRepository`. Side effect cũng phải chịu được việc thực thi lại.
+**Hint/Answer:** No. Keys and data ranges must remain stable to match history in `JobRepository`. Side effects must also tolerate re-execution.
 
-**Bài 4 – Tăng tốc.** Đổi `gridSize` từ 8 lên 32 nhưng throughput giảm. Bạn sẽ đo gì trước?
+**Exercise 4 – Scaling up.** Changing `gridSize` from 8 to 32 caused throughput to drop. What would you measure first?
 
-**Gợi ý/đáp án:** Query plan, tốc độ mỗi partition, JDBC pool wait, DB CPU/I/O, lock contention, commit/rollback, thời gian đọc/ghi và overhead metadata. Giảm concurrency nếu DB đang bị quá tải.
+**Hint/Answer:** Query plans, per-partition speed, JDBC pool wait times, DB CPU/I/O, lock contention, commit/rollback times, read/write latency, and metadata overhead. Lower concurrency if the DB is overloaded.
 
-## 11. Tài liệu tham khảo
+## 11. References
 
-- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning và remote partitioning.
-- [Spring Batch Reference — Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers.html): các kiểu item reader/writer, trong đó có JDBC.
-- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): đầu ra `Map<String, ExecutionContext>` của việc chia partition.
-- [Spring Batch API — JdbcPagingItemReader](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/database/JdbcPagingItemReader.html): truy vấn phân trang và trạng thái reader để restart.
+- [Spring Batch Reference — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/scalability.html): multi-threaded steps, partitioning, and remote partitioning.
+- [Spring Batch Reference — Readers and Writers](https://docs.spring.io/spring-batch/reference/readers-and-writers.html): item reader and writer types, including JDBC.
+- [Spring Batch API — Partitioner](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/core/partition/support/Partitioner.html): `Map<String, ExecutionContext>` output of partitioning.
+- [Spring Batch API — JdbcPagingItemReader](https://docs.spring.io/spring-batch/docs/current/api/org/springframework/batch/item/database/JdbcPagingItemReader.html): paged queries and reader state for restarts.
 
-**Điểm cần ghi nhớ:** Partition theo primary key là cách giao những dải khóa riêng cho nhiều worker Spring Batch. Nó phát huy hiệu quả khi khoảng PK được tính đúng, key/range ổn định qua restart, reader có trạng thái riêng, SQL tận dụng index và database chịu được mức đồng thời. **Đúng dữ liệu trước, đo nút thắt sau, rồi mới tăng số worker.**
+**Key Takeaway:** Primary key partitioning assigns disjoint key ranges to multiple Spring Batch workers. It excels when PK ranges are computed accurately, keys/ranges remain stable across restarts, readers hold isolated state, SQL leverages indexes, and the database sustains the concurrency level. **Get data correctness right first, measure bottlenecks second, and scale worker count last.**

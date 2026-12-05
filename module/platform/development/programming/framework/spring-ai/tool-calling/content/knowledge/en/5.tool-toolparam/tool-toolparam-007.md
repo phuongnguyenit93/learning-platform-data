@@ -1,22 +1,22 @@
-# Quan hệ giữa lời gọi qua bean, proxy Spring và xử lý nghiệp vụ
+# Relationship Between Bean Calls, Spring Proxies, and Business Processing
 
-Một phương thức được đánh dấu `@Tool` có thể trở thành điểm vào để mô hình yêu cầu ứng dụng thực hiện một chức năng. Khi chức năng đó cần đọc cơ sở dữ liệu, kiểm tra quyền hoặc mở transaction, điều quan trọng là lời gọi phải đi qua đúng các bean do Spring quản lý. Nếu tạo đối tượng bằng `new`, giữ tham chiếu tới target chưa được proxy hoặc gọi nội bộ bằng `this`, các cơ chế như dependency injection, `@Transactional` và method security có thể không hoạt động như mong đợi.
+A method annotated with `@Tool` can become an entry point for the model to request that the application perform an operation. When that operation needs to read a database, verify permissions, or open a transaction, it is essential that the call passes through the proper Spring-managed beans. If you instantiate objects with `new`, hold references to an unproxied target, or make internal calls via `this`, mechanisms such as dependency injection, `@Transactional`, and method security may fail to work as expected.
 
-Trong Spring AI, `@Tool` mô tả một phương thức mà mô hình có thể yêu cầu gọi; `@ToolParam` mô tả các tham số trong schema đầu vào. Spring AI chuyển phương thức thành `ToolCallback` để xử lý yêu cầu và gọi mã Java. Bản thân annotation không tạo transaction, không xác thực người dùng và không áp dụng quy tắc nghiệp vụ. Những trách nhiệm đó thuộc các bean service và cơ chế bảo vệ của ứng dụng.
+In Spring AI, `@Tool` describes a method that the model can request to invoke; `@ToolParam` describes the parameters in the input schema. Spring AI converts the method into a `ToolCallback` to process requests and invoke Java code. The annotations themselves do not create transactions, authenticate users, or enforce business rules. Those responsibilities belong to service beans and the application's protective layers.
 
-## Nhìn toàn bộ đường đi của một tool call
+## Seeing the Full Path of a Tool Call
 
-Một thiết kế dễ kiểm soát thường có các lớp sau:
+A well-controlled design typically has the following layers:
 
-1. **ChatClient và Spring AI:** gửi câu hỏi cùng định nghĩa công cụ tới model, nhận yêu cầu gọi công cụ và điều phối việc thực thi.
-2. **Tool adapter:** bean chứa phương thức `@Tool`, chuyển đối số từ model thành lời gọi phù hợp tới service.
-3. **Spring service proxy:** nhận lời gọi từ tool adapter và áp dụng các interceptor như kiểm tra quyền, transaction, cache hoặc audit.
-4. **Business service và repository:** thực hiện quy tắc miền, truy cập dữ liệu và trả về kết quả có cấu trúc.
-5. **ToolCallback:** chuyển kết quả thực thi thành nội dung mà Spring AI có thể gửi lại model.
+1. **ChatClient and Spring AI:** send the prompt and tool definitions to the model, receive tool call requests, and coordinate execution.
+2. **Tool adapter:** a bean containing `@Tool` methods that translates model arguments into an appropriate service call.
+3. **Spring service proxy:** receives the call from the tool adapter and applies interceptors such as permission checks, transactions, caching, or auditing.
+4. **Business service and repository:** enforce domain rules, access data, and return structured results.
+5. **ToolCallback:** converts the execution result into content that Spring AI can send back to the model.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant C as ChatClient / Spring AI
     participant CB as ToolCallback
     participant T as InventoryTools bean
@@ -24,41 +24,41 @@ sequenceDiagram
     participant A as AOP advisors
     participant S as Business service
     participant R as Repository
-    U->>C: Hỏi số lượng tồn kho
-    C-->>CB: Yêu cầu thực thi lookupStock(sku)
-    CB->>T: Gọi phương thức lookupStock(sku)
+    U->>C: Ask for stock quantity
+    C-->>CB: Request execution of lookupStock(sku)
+    CB->>T: Call lookupStock(sku) method
     T->>P: inventoryService.findStock(sku)
-    P->>A: Intercept lời gọi qua proxy
-    A->>A: Kiểm tra quyền và mở transaction
-    A->>S: Thực thi phương thức nghiệp vụ
-    S->>R: Truy vấn dữ liệu
-    R-->>S: Bản ghi tồn kho
+    P->>A: Intercept call via proxy
+    A->>A: Check permissions and open transaction
+    A->>S: Execute business method
+    S->>R: Query data
+    R-->>S: Inventory record
     S-->>A: StockSummary
-    A-->>P: Kết quả và kết thúc transaction
+    A-->>P: Result and complete transaction
     P-->>T: StockSummary
     T-->>CB: StockSummary
-    CB-->>C: Kết quả tool
-    C-->>U: Câu trả lời sau khi model xử lý kết quả
+    CB-->>C: Tool result
+    C-->>U: Answer after model processes result
 ```
 
-Trong ví dụ này, tool adapter giữ vai trò cổng vào mỏng. Quy tắc nghiệp vụ và các annotation AOP nằm ở service bean riêng. Khi `InventoryTools` gọi `inventoryService.findStock(...)`, biến `inventoryService` là tham chiếu Spring inject; nếu bean có proxy thì lời gọi đi qua proxy trước khi tới phương thức thật.
+In this example, the tool adapter acts as a thin entry gate. Business rules and AOP annotations live on a separate service bean. When `InventoryTools` calls `inventoryService.findStock(...)`, the `inventoryService` variable is a Spring-injected reference; if the bean is proxied, the call passes through the proxy before reaching the actual method.
 
-## `@Tool` và `@ToolParam` mô tả hợp đồng với mô hình
+## `@Tool` and `@ToolParam` Describe the Contract with the Model
 
-`@Tool` cho Spring AI biết phương thức nào có thể được công bố cho model. Một số thuộc tính thường dùng:
+`@Tool` tells Spring AI which methods can be exposed to the model. Commonly used attributes include:
 
-- `name`: tên công cụ trong tool definition. Nếu bỏ trống, Spring AI dùng tên phương thức. Tên phải duy nhất trong tập công cụ được cung cấp cho một request.
-- `description`: mô tả công cụ làm gì và khi nào nên dùng. Đây là thông tin quan trọng giúp model chọn đúng công cụ.
-- `returnDirect`: cho phép trả kết quả công cụ thẳng về caller thay vì gửi lại model.
-- `requiresConfirmation`: khai báo công cụ cần được xác nhận trước khi thực thi trong luồng có hỗ trợ xác nhận.
+- `name`: tool name in the tool definition. If left empty, Spring AI uses the method name. The name must be unique within the tool set provided for a request.
+- `description`: describes what the tool does and when it should be used. This is key information helping the model pick the right tool.
+- `returnDirect`: allows returning the tool result directly to the caller instead of sending it back to the model.
+- `requiresConfirmation`: declares that the tool requires confirmation before execution in flows that support confirmation.
 
-`@ToolParam` mô tả từng tham số, ví dụ ý nghĩa, định dạng và việc tham số có bắt buộc hay không. Theo mặc định, tham số là bắt buộc; có thể đặt `required = false` hoặc dùng `@Nullable` cho tham số tùy chọn.
+`@ToolParam` describes each parameter, such as its meaning, format, and whether it is required. By default, parameters are required; you can set `required = false` or use `@Nullable` for optional parameters.
 
-Schema được tạo từ khai báo phương thức giúp model biết cần cung cấp đối số nào. Tuy nhiên, schema chỉ là hợp đồng giao tiếp với model. Nó không thay thế việc kiểm tra đầu vào ở server. Model vẫn có thể gửi chuỗi rỗng, mã không tồn tại, giá trị vượt giới hạn hoặc một tham số không phù hợp với trạng thái nghiệp vụ. Tool adapter hoặc service phải xác thực lại trước khi thao tác.
+The schema generated from the method declaration tells the model which arguments to provide. However, the schema is only a communication contract with the model. It does not replace server-side input validation. The model can still send blank strings, nonexistent IDs, out-of-range values, or parameters incompatible with current business state. The tool adapter or service must revalidate before acting.
 
-## Đặt tool adapter trong Spring context
+## Placing the Tool Adapter in the Spring Context
 
-Khi phương thức cần dependency do Spring quản lý, hãy khai báo lớp chứa `@Tool` như một bean, thường dùng `@Component`, rồi inject bean đó vào nơi tạo lời gọi chat. Ví dụ:
+When a method needs Spring-managed dependencies, declare the class containing `@Tool` as a bean—typically using `@Component`—and inject that bean where chat calls are constructed. For example:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -76,12 +76,12 @@ public class InventoryTools {
 
     @Tool(
             name = "lookupStock",
-            description = "Tra cứu số lượng tồn kho hiện tại theo mã SKU. Dùng khi người dùng hỏi số lượng tồn thực tế.")
+            description = "Look up current inventory stock quantity by SKU code. Use when the user asks about actual available stock.")
     public StockSummary lookupStock(
-            @ToolParam(description = "Mã SKU của sản phẩm cần tra cứu") String sku) {
+            @ToolParam(description = "SKU code of the product to look up") String sku) {
 
         if (sku == null || sku.isBlank()) {
-            throw new IllegalArgumentException("Mã SKU không được để trống.");
+            throw new IllegalArgumentException("SKU code must not be blank.");
         }
 
         return inventoryService.findStock(sku.trim());
@@ -89,7 +89,7 @@ public class InventoryTools {
 }
 ```
 
-Spring tạo `InventoryTools` và inject `InventoryService` vào constructor. Khi cấu hình lời gọi, hãy truyền bean được inject:
+Spring creates `InventoryTools` and injects `InventoryService` into its constructor. When configuring the call, pass the injected bean:
 
 ```java
 @Service
@@ -113,19 +113,19 @@ public class InventoryAssistant {
 }
 ```
 
-`ChatClient` chấp nhận các object có phương thức `@Tool` và các `ToolCallback`/`ToolCallbackProvider`. Spring AI tạo callback từ object được truyền vào và dùng callback để thực thi phương thức khi model yêu cầu. Không tạo `new InventoryTools(...)` ở nơi gọi chat: cách đó bỏ qua vòng đời bean, dependency injection và mọi proxy có thể được Spring áp dụng cho chính object đó.
+`ChatClient` accepts objects containing `@Tool` methods as well as `ToolCallback`/`ToolCallbackProvider` instances. Spring AI creates callbacks from the passed object and uses them to execute methods when requested by the model. Never do `new InventoryTools(...)` at the chat call site: doing so bypasses the bean lifecycle, dependency injection, and any proxy Spring might apply to that object itself.
 
-## Vì sao nên đặt quy tắc nghiệp vụ ở service riêng?
+## Why Put Business Rules in a Separate Service?
 
-Tool adapter là lớp giao tiếp giữa model và ứng dụng. Nó nên làm các việc ngắn gọn:
+The tool adapter is an interface layer between the model and the application. It should perform concise tasks:
 
-- Nhận và kiểm tra sơ bộ đối số.
-- Chuyển đối số sang lời gọi service rõ nghĩa.
-- Chuyển kết quả thành DTO phù hợp để gửi lại model.
+- Receive and perform preliminary validation on arguments.
+- Translate arguments into a clear service call.
+- Convert results into a DTO suitable for sending back to the model.
 
-Service nghiệp vụ chịu trách nhiệm kiểm tra trạng thái dữ liệu, quyền truy cập, quy tắc miền, transaction và các thao tác ghi. Thiết kế này cho phép cùng một service được gọi từ REST controller, batch job, message listener hoặc tool mà vẫn dùng chung quy tắc.
+The business service is responsible for checking data state, access permissions, domain rules, transactions, and write operations. This design allows the same service to be called from REST controllers, batch jobs, message listeners, or tools while sharing the same rules.
 
-Ví dụ service tra cứu tồn kho:
+Example inventory lookup service:
 
 ```java
 public interface InventoryService {
@@ -160,16 +160,16 @@ public class DefaultInventoryService implements InventoryService {
 }
 ```
 
-`InventoryRepository`, `InventoryItem`, `InventoryNotFoundException` và `StockSummary` là kiểu miền của ví dụ. `StockSummary` nên là DTO có các trường cần thiết, chẳng hạn mã SKU và số lượng khả dụng. Tránh trả thẳng JPA entity có thể chứa quan hệ lazy, dữ liệu nội bộ hoặc trường không nên đưa vào ngữ cảnh model.
+`InventoryRepository`, `InventoryItem`, `InventoryNotFoundException`, and `StockSummary` are domain types in this example. `StockSummary` should be a DTO holding only the necessary fields, such as SKU code and available quantity. Avoid returning JPA entities directly, as they may contain lazy associations, internal data, or fields that should not enter model context.
 
-Ví dụ DTO trả về có thể là một record đơn giản:
+The returned DTO example can be a simple record:
 
 ```java
 public record StockSummary(String sku, int availableQuantity) {
 }
 ```
 
-Để `@PreAuthorize` hoạt động, ứng dụng cần bật method security:
+For `@PreAuthorize` to take effect, the application must enable method security:
 
 ```java
 import org.springframework.context.annotation.Configuration;
@@ -181,38 +181,38 @@ public class MethodSecurityConfiguration {
 }
 ```
 
-Spring Boot Starter Security không tự bật method-level authorization. `@EnableMethodSecurity` đăng ký cơ chế interceptor để các lời gọi qua bean proxy được kiểm tra theo `@PreAuthorize`, `@PostAuthorize` và các annotation liên quan. Transaction annotation cũng cần transaction infrastructure cùng `PlatformTransactionManager`; Spring Boot thường tự cấu hình khi ứng dụng có dependency và datasource phù hợp. Với cấu hình Spring thuần, bật transaction management tường minh.
+Spring Boot Starter Security does not enable method-level authorization automatically. `@EnableMethodSecurity` registers the interceptor mechanism so calls through bean proxies are checked against `@PreAuthorize`, `@PostAuthorize`, and related annotations. Transaction annotations likewise require transaction infrastructure along with a `PlatformTransactionManager`; Spring Boot usually auto-configures this when the application has the right dependencies and datasource. In plain Spring setups, enable transaction management explicitly.
 
-## Proxy Spring làm gì khi service được gọi?
+## What Does a Spring Proxy Do When a Service Is Called?
 
-Spring AOP thường tạo một proxy bao quanh bean. Khi một bean khác gọi phương thức qua tham chiếu proxy, các advisor/interceptor phù hợp có thể chạy trước và sau phương thức đích. Ví dụ:
+Spring AOP usually creates a proxy wrapping the bean. When another bean invokes a method through the proxy reference, matching advisors/interceptors can run before and after the target method. For example:
 
-- Method security đọc `Authentication` hiện tại và đánh giá biểu thức `@PreAuthorize`.
-- Transaction interceptor mở hoặc tham gia transaction trước khi phương thức nghiệp vụ chạy, sau đó commit hoặc rollback theo kết quả.
-- Cache hoặc audit advisor có thể đọc tham số, kết quả và ghi nhận hoạt động theo cấu hình.
+- Method security reads the current `Authentication` and evaluates the `@PreAuthorize` expression.
+- The transaction interceptor opens or joins a transaction before the business method runs, then commits or rolls back based on the outcome.
+- Cache or audit advisors can inspect parameters and results and record activity according to configuration.
 
-Proxy chỉ tham gia khi lời gọi thực sự đi qua proxy. Nếu ứng dụng giữ target object và gọi trực tiếp target, các interceptor sẽ bị bỏ qua. Vì vậy, việc inject service bean qua constructor quan trọng hơn việc chỉ đặt annotation lên một phương thức.
+Proxies only participate when the call actually passes through the proxy. If the application holds the target object and invokes it directly, interceptors are bypassed. That is why injecting service beans via constructor is more important than merely placing annotations on a method.
 
-Spring AOP có hai kiểu proxy thường gặp:
+Spring AOP has two common proxy types:
 
-| Kiểu proxy | Cách hoạt động | Điều cần lưu ý |
+| Proxy Type | How It Works | Things to Note |
 |---|---|---|
-| JDK dynamic proxy | Tạo proxy triển khai các interface của bean | Client nên gọi qua interface được proxy công bố; phương thức không có trên interface không thể được gọi qua tham chiếu interface proxy |
-| CGLIB class proxy | Tạo lớp con runtime của lớp đích | Không proxy được `final` class; không advise được `final` hoặc `private` method; method không nhìn thấy cũng có giới hạn |
+| JDK dynamic proxy | Creates a proxy implementing the bean's interfaces | Clients should call through the interface exposed by the proxy; methods not on the interface cannot be called via the proxy interface reference |
+| CGLIB class proxy | Creates a runtime subclass of the target class | Cannot proxy `final` classes; cannot advise `final` or `private` methods; non-visible methods also have limitations |
 
-Vì vậy, với các service cần transaction hoặc method security, hãy dùng phương thức public, không final, gọi qua bean được inject. Nếu service có interface, có thể inject và gọi qua interface. Đừng ép loại proxy chỉ để làm cho một thiết kế không rõ ràng hoạt động; trước hết xác minh kiểu proxy và chữ ký phương thức thực tế.
+Therefore, for services requiring transactions or method security, use non-final public methods called through an injected bean. If the service has an interface, you can inject and call via the interface. Do not force a proxy mode just to make an unclear design work; verify the actual proxy type and method signatures first.
 
-## Đừng nhầm khả năng đọc annotation với khả năng chạy AOP
+## Do Not Confuse Annotation Discovery with AOP Execution
 
-Spring AI có thể phát hiện `@Tool` trên phương thức và tạo `MethodToolCallback` để gọi phương thức đó. Tài liệu Spring AI cho phép phương thức `@Tool` có nhiều mức visibility, kể cả private hoặc package-private. Đó là khả năng tìm và gọi phương thức bằng cơ chế reflection của Spring AI.
+Spring AI can detect `@Tool` on a method and build a `MethodToolCallback` to invoke that method. Spring AI documentation allows `@Tool` methods with multiple visibility levels, including private or package-private. That is Spring AI's ability to discover and invoke methods via reflection.
 
-Spring AOP có quy tắc khác: proxy dựa trên lời gọi phương thức qua proxy và khả năng override/phơi bày của phương thức. Một phương thức private có thể được Spring AI tìm thấy, nhưng không thể được CGLIB advise như một public method. Tương tự, phương thức final không thể được CGLIB override để gắn advice.
+Spring AOP follows different rules: proxies rely on method calls going through the proxy and on the method being overridable/exposed. A private method can be discovered by Spring AI, yet cannot be advised by CGLIB the way a public method can. Similarly, a final method cannot be overridden by CGLIB to attach advice.
 
-Để tránh nhập nhằng, hãy dùng một public `@Tool` method mỏng làm adapter và đặt `@Transactional`, `@PreAuthorize` trên service bean riêng. Khi đó, Spring AI gọi tool method; tool method gọi service qua tham chiếu Spring inject; lời gọi service đi qua proxy và các interceptor chạy ở đúng ranh giới nghiệp vụ.
+To avoid ambiguity, use a thin public `@Tool` method as an adapter and place `@Transactional` and `@PreAuthorize` on a separate service bean. Then Spring AI invokes the tool method; the tool method calls the service via a Spring-injected reference; the service call goes through the proxy and interceptors execute at the right business boundary.
 
-## Self-invocation có thể bỏ qua proxy
+## Self-Invocation Can Bypass the Proxy
 
-Một lỗi phổ biến là một phương thức trong cùng class gọi phương thức khác qua `this`:
+A common mistake is one method inside the same class calling another method via `this`:
 
 ```java
 @Service
@@ -225,7 +225,7 @@ public class InventoryServiceImpl {
     }
 
     public StockSummary refreshAndRead(String sku) {
-        // Lời gọi này là this.findStock(...), không đi qua proxy.
+        // This call is this.findStock(...), bypassing the proxy.
         return this.findStock(sku);
     }
 
@@ -238,13 +238,13 @@ public class InventoryServiceImpl {
 }
 ```
 
-Nếu `refreshAndRead` được gọi qua proxy, lời gọi bên ngoài có thể được intercept. Nhưng lời gọi nội bộ `this.findStock(...)` chạy trực tiếp trên target object, vì vậy advice gắn với `findStock` không được kích hoạt trong proxy mode. Điều này áp dụng cho transaction và các cơ chế Spring AOP dựa trên proxy, bao gồm method security.
+If `refreshAndRead` is invoked through the proxy, the outer call can be intercepted. However, the internal call `this.findStock(...)` runs directly on the target object, so advice attached to `findStock` is not triggered in proxy mode. This applies to transactions and proxy-based Spring AOP mechanisms, including method security.
 
-Giải pháp dễ bảo trì là tách thao tác cần advice sang một bean khác rồi inject bean đó. Self-injection hoặc `AopContext.currentProxy()` có thể giải quyết một số trường hợp đặc biệt, nhưng làm mã phụ thuộc chặt vào AOP và khó kiểm thử hơn. Chỉ dùng khi đã cân nhắc rõ trade-off.
+The maintainable solution is to extract the advised operation into another bean and inject that bean. Self-injection or `AopContext.currentProxy()` can address certain special cases, but they tightly couple code to AOP and make testing harder. Use them only after carefully weighing the trade-offs.
 
-## Đăng ký callback theo cách lập trình
+## Registering Callbacks Programmatically
 
-Khi cần kiểm soát rõ tên, schema hoặc cách gọi, có thể tạo `FunctionToolCallback` từ method reference của service. Điểm quan trọng là method reference phải lấy từ bean được Spring inject, vì nó giữ lại chính tham chiếu đó:
+When you need explicit control over name, schema, or invocation behavior, you can create a `FunctionToolCallback` from a service method reference. The key is that the method reference must be taken from a Spring-injected bean, because it retains that exact reference:
 
 ```java
 public record StockLookupRequest(String sku) {
@@ -265,69 +265,69 @@ public class InventoryToolConfiguration {
         return FunctionToolCallback.builder(
                         "lookupStock",
                         (StockLookupRequest request) -> inventoryService.findStock(request.sku()))
-                .description("Tra cứu số lượng tồn kho hiện tại theo mã SKU.")
+                .description("Look up current stock quantity by SKU code.")
                 .inputType(StockLookupRequest.class)
                 .build();
     }
 }
 ```
 
-Sau đó inject callback và truyền cho ChatClient bằng `.tools(lookupStockTool)`. `FunctionToolCallback` phù hợp khi muốn dùng lambda, function hoặc method reference. Nếu lambda gọi phương thức của `inventoryService` được inject, lời gọi vẫn đi qua proxy của service. Nếu lambda đóng trên một target được tạo bằng `new`, transaction và method security có thể không được áp dụng.
+Then inject the callback and pass it to `ChatClient` using `.tools(lookupStockTool)`. `FunctionToolCallback` fits well when you want to use lambdas, functions, or method references. If the lambda calls a method on the injected `inventoryService`, the call still passes through the service proxy. If the lambda closes over a target created with `new`, transactions and method security may not be applied.
 
-Với Spring AI 2.x, nên đăng ký `ToolCallback` tường minh khi chọn kiểu function-based. Cách cũ dùng bare `Function` bean và `toolNames(...)` đã bị loại bỏ. Với phương thức Java có sẵn, `@Tool` thường ngắn gọn hơn; `MethodToolCallback` phù hợp khi cần cấu hình callback dựa trên `Method` và `toolObject` một cách tường minh.
+With Spring AI 2.x, register `ToolCallback` explicitly when choosing the function-based approach. The older approach using bare `Function` beans and `toolNames(...)` has been removed. For existing Java methods, `@Tool` is usually more concise; `MethodToolCallback` fits when you need to configure callbacks explicitly from a `Method` and `toolObject`.
 
-## Quyền truy cập và ngữ cảnh người dùng
+## Access Control and User Context
 
-Model chỉ tạo tên công cụ và đối số. Model không phải nguồn đáng tin cậy cho danh tính hoặc quyền. Không cho phép model tự khai báo `userId`, `tenantId`, role hay authority rồi dùng các giá trị đó để quyết định truy cập.
+The model only generates tool names and arguments. The model is not a trusted source for identity or permissions. Never let the model declare `userId`, `tenantId`, roles, or authorities and use those values to make access decisions.
 
-Với một yêu cầu đến từ HTTP, ứng dụng xác thực người dùng ở security filter chain. Khi tool được thực thi đồng bộ trong cùng request, service có thể dùng `SecurityContext` hiện tại để áp dụng method security. Service cũng phải kiểm tra quyền trên chính tài nguyên cần truy cập, ví dụ người dùng có được xem SKU thuộc tenant của họ hay không.
+For an incoming HTTP request, the application authenticates the user in the security filter chain. When the tool executes synchronously within that same request, the service can use the current `SecurityContext` to enforce method security. The service must also check permissions on the specific resource being accessed—for instance, whether the user is allowed to view SKUs belonging to their tenant.
 
-Nếu luồng tool chạy bất đồng bộ, qua executor hoặc được tiếp tục từ một job nền, không mặc định rằng `SecurityContext` sẽ tự truyền sang thread khác. Cần thiết kế việc truyền context và danh tính đã xác thực một cách tường minh, hoặc tạo một service principal có quyền giới hạn cho job đó. Không lấy danh tính từ nội dung do model sinh.
+If the tool flow runs asynchronously, via an executor, or is resumed by a background job, do not assume `SecurityContext` propagates automatically to another thread. Explicitly design context and authenticated identity propagation, or create a service principal with scoped permissions for that job. Never take identity from model-generated content.
 
-Spring AI có `ToolContext` để chuyển dữ liệu do ứng dụng cung cấp tới lúc thực thi công cụ; dữ liệu này không được gửi cho model như tool schema. Có thể dùng nó cho correlation ID, tenant context đã được ứng dụng xác thực hoặc metadata request. Tuy nhiên, `ToolContext` không tự xác thực danh tính và không thay thế `SecurityContext`, method security hoặc kiểm tra quyền trong service.
+Spring AI provides `ToolContext` to carry application-supplied data to tool execution; this data is not sent to the model as part of the tool schema. It can be used for correlation IDs, application-authenticated tenant context, or request metadata. However, `ToolContext` does not authenticate identity on its own and does not replace `SecurityContext`, method security, or permission checks inside the service.
 
-## Transaction phải bao quanh thao tác nghiệp vụ
+## Transactions Should Scope Business Operations
 
-Một vòng tool calling có thể gồm nhiều lần gọi model và nhiều tool execution. Không nên mở một transaction cơ sở dữ liệu rồi giữ nó trong suốt vòng hội thoại, vì thời gian chờ model hoặc mạng có thể kéo dài và giữ connection/lock không cần thiết.
+A tool-calling loop can involve multiple model calls and multiple tool executions. Do not open a database transaction and hold it across the entire conversation loop, because model or network wait times can be long and hold connections/locks unnecessarily.
 
-Hãy đặt transaction ở service method thực hiện một đơn vị công việc nhất quán:
+Place transactions on the service method that executes a cohesive unit of work:
 
-- Tra cứu chỉ đọc có thể dùng `@Transactional(readOnly = true)` nếu cần transaction.
-- Cập nhật một aggregate hoặc ghi nhiều bảng trong cùng nghiệp vụ nên nằm trong một service method có transaction rõ ràng.
-- Không để model quyết định commit, rollback hoặc truyền đối tượng transaction.
-- Nếu service ném exception, để transaction interceptor áp dụng chính sách rollback; nhớ rằng mặc định rollback thường áp dụng với unchecked exception và `Error`, còn checked exception cần cấu hình `rollbackFor` khi cần.
+- Read-only lookups can use `@Transactional(readOnly = true)` when a transaction is needed.
+- Updating an aggregate or writing multiple tables within one business operation should live in a single service method with an explicit transaction.
+- Never let the model decide commit, rollback, or pass transaction objects.
+- If a service throws an exception, let the transaction interceptor apply rollback policy; remember that default rollback typically applies to unchecked exceptions and `Error`, whereas checked exceptions require configuring `rollbackFor` when needed.
 
-Nếu thao tác có tác động bên ngoài như gửi email hoặc gọi thanh toán, transaction cơ sở dữ liệu không thể tự rollback tác động đó. Dùng outbox, idempotency key, workflow hoặc cơ chế bù trừ phù hợp với nghiệp vụ thay vì giả định một transaction duy nhất bao trùm mọi hệ thống.
+If an operation has external side effects such as sending emails or calling payment gateways, a database transaction cannot automatically roll back those side effects. Use outbox patterns, idempotency keys, workflows, or domain-appropriate compensation mechanisms rather than assuming a single transaction spans every system.
 
-## Xử lý lỗi từ tool và service
+## Handling Errors from Tools and Services
 
-Service nên ném exception nghiệp vụ có ý nghĩa cho ứng dụng, ví dụ `InventoryNotFoundException` hoặc `AccessDeniedException`. Tool layer và Spring AI sau đó cần xử lý theo chính sách đã chọn.
+Services should throw meaningful business exceptions for the application, such as `InventoryNotFoundException` or `AccessDeniedException`. The tool layer and Spring AI then handle them according to the chosen policy.
 
-Spring AI có `ToolExecutionExceptionProcessor`. Theo cấu hình mặc định trong Spring AI 2.x, thông điệp của `RuntimeException` có thể được gửi lại model để model giải thích hoặc điều chỉnh; checked exception và `Error` được ném lại. Có thể đặt `spring.ai.tools.throw-exception-on-error=true` để chuyển lỗi về caller, hoặc cung cấp processor tùy chỉnh.
+Spring AI provides `ToolExecutionExceptionProcessor`. Under the default configuration in Spring AI 2.x, the message of a `RuntimeException` can be sent back to the model so the model can explain or adjust; checked exceptions and `Error` are rethrown. You can set `spring.ai.tools.throw-exception-on-error=true` to propagate errors to the caller, or supply a custom processor.
 
-Không đưa SQL, stack trace, tên bảng, token, thông tin xác thực hoặc dữ liệu người dùng khác vào exception message có thể gửi cho model. Dùng mã lỗi và thông báo đã làm sạch, chẳng hạn “Không tìm thấy sản phẩm theo mã SKU đã cung cấp”. Với lỗi phân quyền, tránh tiết lộ tài nguyên có tồn tại hay không nếu chính sách yêu cầu che giấu thông tin đó.
+Do not include SQL, stack traces, table names, tokens, credentials, or other users' data in exception messages that might be sent to the model. Use error codes and sanitized messages, such as "No product found for the provided SKU code." For authorization errors, avoid revealing whether a resource exists if policy requires hiding that information.
 
-Khi method security từ chối lời gọi, service body không nên chạy. Hãy bảo đảm exception được xử lý ở tầng chat/application để người dùng nhận được phản hồi phù hợp. Một tool call thất bại không nên được diễn giải thành thao tác nghiệp vụ thành công.
+When method security denies a call, the service body must not execute. Ensure exceptions are handled at the chat/application layer so the user receives an appropriate response. A failed tool call must never be interpreted as a successful business action.
 
-## Kiểm thử đường đi qua bean và proxy
+## Testing the Path Through Beans and Proxies
 
-Kiểm thử chỉ gọi trực tiếp `new InventoryTools(...)` không xác minh được Spring context, proxy hoặc transaction. Nên có kiểm thử tích hợp khởi tạo ApplicationContext thật và xác nhận đường đi qua các bean được quản lý.
+Tests that only call `new InventoryTools(...)` directly do not verify the Spring context, proxies, or transactions. You should have integration tests that boot a real `ApplicationContext` and verify execution paths through managed beans.
 
-Các nhóm kiểm thử nên có:
+Recommended test groups:
 
-| Kiểm thử | Điều cần xác nhận |
+| Test | What to Verify |
 |---|---|
-| Tool registration | ChatClient nhận đúng bean hoặc ToolCallback và model thấy tên/schema dự kiến |
-| Dependency injection | Tool adapter dùng service bean do Spring inject, không tự tạo target bằng `new` |
-| Proxy invocation | Service bean được proxy khi có transaction/method security; lời gọi từ tool đi qua proxy |
-| Authorization allow | Người dùng có authority phù hợp gọi được service và nhận DTO hợp lệ |
-| Authorization deny | Người dùng thiếu authority bị từ chối trước khi repository thực hiện truy vấn/ghi dữ liệu |
-| Transaction rollback | Khi thao tác nghiệp vụ thất bại, dữ liệu thay đổi trong transaction được rollback theo cấu hình |
-| Self-invocation | Test phát hiện lời gọi nội bộ không kích hoạt advice; cấu trúc service được tách bean nếu cần |
-| Input validation | SKU rỗng, sai định dạng hoặc không hợp lệ bị từ chối ở server dù model đã tạo JSON hợp lệ |
-| Error conversion | Tool error được chuyển thành thông báo an toàn hoặc được ném về caller theo cấu hình |
+| Tool registration | `ChatClient` receives the expected bean or `ToolCallback` and the model sees the expected names/schemas |
+| Dependency injection | Tool adapter uses the Spring-injected service bean rather than instantiating a target with `new` |
+| Proxy invocation | Service bean is proxied when transaction/method security is active; calls from the tool pass through the proxy |
+| Authorization allow | Users with matching authorities can invoke the service and receive valid DTOs |
+| Authorization deny | Users lacking authorities are rejected before the repository executes queries or writes |
+| Transaction rollback | When a business operation fails, changes within the transaction roll back per configuration |
+| Self-invocation | Tests catch internal calls that fail to trigger advice; service structure is split into separate beans if needed |
+| Input validation | Blank, malformed, or invalid SKUs are rejected on the server even when the model produces valid JSON |
+| Error conversion | Tool errors are converted into safe messages or rethrown to the caller as configured |
 
-Ví dụ kiểm tra proxy trong một integration test:
+Example checking a proxy in an integration test:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -354,29 +354,29 @@ class InventoryToolIntegrationTest {
 }
 ```
 
-Test này chỉ xác nhận bean service đang là proxy trong cấu hình test. Cần thêm test hành vi để xác minh quyền bị từ chối, transaction rollback và lời gọi repository. Một test chỉ assert `isAopProxy` không chứng minh mọi annotation đã được áp dụng đúng.
+This test only confirms that the service bean is a proxy under the test configuration. Additional behavioral tests are needed to verify denied permissions, transaction rollbacks, and repository calls. A test asserting only `isAopProxy` does not prove all annotations were applied properly.
 
-## Checklist khi thiết kế một tool nghiệp vụ
+## Checklist When Designing a Business Tool
 
-Trước khi cung cấp tool cho model, hãy tự kiểm tra:
+Before exposing a tool to the model, verify:
 
-1. `@Tool` có mô tả rõ mục đích và trường hợp nên dùng không?
-2. `@ToolParam` có mô tả tên, kiểu và tính bắt buộc của từng tham số không?
-3. Tool adapter có phải bean Spring được inject, và có tránh giữ state riêng theo người dùng trong singleton không?
-4. Business service có được gọi qua tham chiếu bean/proxy do Spring quản lý không?
-5. Quyền truy cập được kiểm tra ở service hoặc policy layer dựa trên danh tính đã xác thực không?
-6. Transaction chỉ bao quanh một đơn vị nghiệp vụ và có rollback semantics phù hợp không?
-7. Đầu vào có được xác thực ở server, kết quả có được giới hạn thành DTO an toàn không?
-8. Exception gửi về model hoặc caller có được làm sạch, không lộ chi tiết nội bộ không?
-9. Có test tích hợp xác minh đường đi qua proxy, quyền và transaction không?
+1. Does `@Tool` clearly describe its purpose and when it should be used?
+2. Does `@ToolParam` describe the name, type, and requiredness of each parameter?
+3. Is the tool adapter an injected Spring bean, and does it avoid holding per-user state in a singleton?
+4. Is the business service invoked through a Spring-managed bean/proxy reference?
+5. Are access permissions checked in the service or policy layer based on an authenticated identity?
+6. Does each transaction scope a single business unit of work with appropriate rollback semantics?
+7. Are inputs validated on the server, and are outputs restricted to safe DTOs?
+8. Are exceptions sent to the model or caller sanitized so no internal details leak?
+9. Are there integration tests verifying the path through proxies, authorization, and transactions?
 
-## Kết luận
+## Conclusion
 
-`@Tool` và `@ToolParam` tạo hợp đồng để model yêu cầu một chức năng Java với đối số có cấu trúc. Spring AI chuyển lời gọi thành `ToolCallback` và thực thi phương thức. Để transaction, method security và các cơ chế AOP hoạt động đúng, tool cần dùng bean do Spring quản lý và gọi business service qua tham chiếu proxy được inject. Đặt quy tắc nghiệp vụ ở service riêng, tránh tự tạo target hoặc self-invocation, xác thực lại mọi đối số và kiểm thử hành vi proxy trong ApplicationContext thật. Cách tổ chức này giữ phần tích hợp AI mỏng và duy trì các bảo đảm nghiệp vụ ở đúng tầng ứng dụng.
+`@Tool` and `@ToolParam` establish the contract for the model to request a Java capability with structured arguments. Spring AI turns calls into `ToolCallback` instances and executes the methods. For transactions, method security, and AOP mechanisms to work properly, tools must use Spring-managed beans and call business services through injected proxy references. Place business rules in separate services, avoid manual target instantiation or self-invocation, revalidate every argument, and test proxy behavior in a real `ApplicationContext`. This organization keeps the AI integration thin while preserving business guarantees at the proper application layer.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — `@Tool`, `@ToolParam`, `MethodToolCallback`, `FunctionToolCallback`, `ToolCallback`, `ToolContext` và exception processing.
-- [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html) — JDK/CGLIB proxy, giới hạn final/private method và self-invocation.
-- [Spring Framework — Using `@Transactional`](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) — transaction annotation và proxy mode.
-- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — bật `@EnableMethodSecurity` và áp dụng `@PreAuthorize` trên service bean.
+- [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/2.1/api/tools.html) — `@Tool`, `@ToolParam`, `MethodToolCallback`, `FunctionToolCallback`, `ToolCallback`, `ToolContext`, and exception processing.
+- [Spring Framework — Proxying Mechanisms](https://docs.spring.io/spring-framework/reference/core/aop/proxying.html) — JDK/CGLIB proxies, final/private method limitations, and self-invocation.
+- [Spring Framework — Using `@Transactional`](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/annotations.html) — transaction annotations and proxy mode.
+- [Spring Security — Method Security](https://docs.spring.io/spring-security/reference/servlet/authorization/method-security.html) — enabling `@EnableMethodSecurity` and applying `@PreAuthorize` on service beans.

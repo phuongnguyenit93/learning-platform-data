@@ -1,45 +1,45 @@
-# Kiểm tra tồn tại, quyền truy cập và loại của đường dẫn
+# Checking Path Existence, Permissions, and Type
 
-Một command Spring Shell nhận đường dẫn thường cần trả lời ba câu hỏi trước khi xử lý: mục được chỉ định có tồn tại không, tiến trình có thể thực hiện thao tác cần thiết không và mục đó có đúng loại mà command mong đợi không. Ví dụ, command nhập dữ liệu cần một file thường có thể đọc; command liệt kê cần một thư mục có thể mở; command xuất báo cáo cần một đường dẫn đích mà tiến trình có thể tạo hoặc ghi.
+A Spring Shell command that accepts a path typically needs to answer three questions before processing: does the specified target exist, can the process perform the required operation, and is the target of the type the command expects? For example, a data import command needs a readable regular file; a listing command needs an openable directory; a report export command needs a destination path the process can create or write.
 
-Spring Shell nhận option và chuyển giá trị vào command target. Việc một chuỗi có thể biểu diễn thành đường dẫn chỉ cho biết cú pháp đầu vào có thể phân tích được; nó không chứng minh file tồn tại, có quyền truy cập hoặc là file thường. Những kiểm tra này thuộc về Java NIO, đặc biệt là lớp Files và thao tác I/O thực tế của ứng dụng.
+Spring Shell receives the option and passes the value into the command target. Just because a string can be represented as a path only tells you the input syntax can be parsed; it does not prove the file exists, is accessible, or is a regular file. These checks belong to Java NIO, specifically the `Files` class and the application's actual I/O operations.
 
-Spring Shell hỗ trợ khai báo command, xử lý đối số, validation, trợ giúp và tự hoàn thành. Bài này tập trung vào kiểm tra đường dẫn trước khi đọc, liệt kê hoặc ghi dữ liệu, đồng thời giải thích cách báo lỗi rõ ràng và xử lý các thay đổi có thể xảy ra giữa lúc kiểm tra với lúc thao tác.
+Spring Shell supports command declarations, argument handling, validation, help, and completion. This lesson focuses on checking paths before reading, listing, or writing data, while explaining how to report clear errors and handle changes that may occur between checking time and operation time.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận đường dẫn từ option của Spring Shell và chuyển thành Path.
-- Phân biệt đường dẫn không hợp lệ, không tồn tại, không truy cập được và sai loại.
-- Dùng Files.readAttributes, isRegularFile, isDirectory, isReadable và isWritable.
-- Kiểm tra đường dẫn đầu vào và đường dẫn đầu ra theo yêu cầu của command.
-- Xử lý InvalidPathException, NoSuchFileException, AccessDeniedException và IOException.
-- Hiểu giới hạn của kiểm tra quyền trước thao tác và tránh lỗi TOCTOU.
-- Giới hạn đường dẫn trong thư mục được phép khi ứng dụng cần vùng dữ liệu an toàn.
+- Receive a path from a Spring Shell option and convert it into a `Path`.
+- Distinguish invalid syntax, non-existent, inaccessible, and wrong-type paths.
+- Use `Files.readAttributes`, `isRegularFile`, `isDirectory`, `isReadable`, and `isWritable`.
+- Validate input and output paths according to command requirements.
+- Handle `InvalidPathException`, `NoSuchFileException`, `AccessDeniedException`, and `IOException`.
+- Understand the limitations of pre-operation permission checks and avoid TOCTOU bugs.
+- Confine paths within an allowed directory when the application needs a safe data area.
 
-> Các ví dụ command dùng API annotation legacy @ShellComponent, @ShellMethod và @ShellOption có trong Spring Shell 3.x. Phần kiểm tra filesystem dùng Java NIO (Path, Files) và áp dụng độc lập với mô hình đăng ký command.
+> The command examples use the legacy annotation API `@ShellComponent`, `@ShellMethod`, and `@ShellOption` available in Spring Shell 3.x. The filesystem validation uses Java NIO (`Path`, `Files`) and applies independently of the command registration model.
 
-## 1. Ba nhóm kiểm tra đường dẫn
+## 1. Three Groups of Path Checks
 
-Một đường dẫn hợp lệ về mặt cú pháp vẫn có thể không dùng được cho mục đích của command. Hãy kiểm tra riêng ba nhóm:
+A syntactically valid path may still be unusable for the command's purpose. Check three groups separately:
 
-| Nhóm | Câu hỏi | API thường dùng |
+| Group | Question | Common APIs |
 |---|---|---|
-| Tồn tại | Mục được chỉ định có tồn tại không? | Files.exists, Files.notExists, Files.readAttributes |
-| Quyền truy cập | Tiến trình có thể đọc, ghi hoặc thực thi không? | Files.isReadable, Files.isWritable, Files.isExecutable; sau đó thực hiện I/O thật |
-| Loại mục | Đó là file thường, thư mục, symbolic link hay loại khác? | Files.isRegularFile, Files.isDirectory, Files.isSymbolicLink, BasicFileAttributes |
+| Existence | Does the specified item exist? | `Files.exists`, `Files.notExists`, `Files.readAttributes` |
+| Permissions | Can the process read, write, or execute? | `Files.isReadable`, `Files.isWritable`, `Files.isExecutable`; followed by actual I/O |
+| Item type | Is it a regular file, directory, symbolic link, or something else? | `Files.isRegularFile`, `Files.isDirectory`, `Files.isSymbolicLink`, `BasicFileAttributes` |
 
-Yêu cầu của từng command quyết định loại nào được chấp nhận:
+Each command's requirements determine which types are accepted:
 
-- file import thường yêu cầu file thường, tồn tại và đọc được.
-- directory list yêu cầu thư mục, đồng thời tiến trình có thể mở và liệt kê nội dung.
-- report export có thể yêu cầu thư mục cha tồn tại và có quyền tạo file; file đích nếu đã tồn tại phải đúng loại và có thể ghi.
-- script run có thể yêu cầu file thường, đọc được và có phần mở rộng phù hợp nếu ứng dụng đặt quy ước đó.
+- `file import` typically requires an existing, readable regular file.
+- `directory list` requires a directory that the process can open and list.
+- `report export` may require the parent directory to exist with permission to create files; if the destination file already exists, it must be the right type and writable.
+- `script run` may require a regular, readable file with an appropriate extension if the application enforces such a convention.
 
-Không có một kiểm tra chung như exists() có thể thay thế tất cả các điều kiện trên.
+No single check like `exists()` can replace all of these conditions.
 
-## 2. Nhận chuỗi và chuyển thành Path
+## 2. Receiving a String and Converting to `Path`
 
-Trong command, có thể nhận đường dẫn dưới dạng String, sau đó chuyển bằng Path.of(...). Cách này giúp ứng dụng kiểm soát rõ lỗi cú pháp và cách xử lý đường dẫn tương đối.
+In a command, you can receive the path as a `String`, then convert it with `Path.of(...)`. This lets the application cleanly control syntax errors and relative path handling.
 
 ~~~java
 import java.nio.file.InvalidPathException;
@@ -47,43 +47,43 @@ import java.nio.file.Path;
 
 public Path parsePath(String rawPath) {
     if (rawPath == null || rawPath.isBlank()) {
-        throw new IllegalArgumentException("Bạn phải cung cấp đường dẫn.");
+        throw new IllegalArgumentException("You must provide a path.");
     }
 
     try {
         return Path.of(rawPath).toAbsolutePath().normalize();
     } catch (InvalidPathException ex) {
         throw new IllegalArgumentException(
-                "Đường dẫn không hợp lệ: " + rawPath, ex);
+                "Invalid path: " + rawPath, ex);
     }
 }
 ~~~
 
-Path.of(...) tạo đối tượng biểu diễn đường dẫn theo file system provider hiện tại. Nó không truy cập filesystem để xác nhận mục có tồn tại hay không.
+`Path.of(...)` creates a path representation using the current filesystem provider. It does not access the filesystem to verify whether the item exists.
 
-toAbsolutePath() chuyển đường dẫn tương đối thành đường dẫn tuyệt đối dựa trên thư mục làm việc hiện tại của tiến trình Java. normalize() loại bỏ các thành phần dư thừa về mặt cú pháp như . và một số cặp ..; phương thức này không kiểm tra filesystem và không giải quyết symbolic link.
+`toAbsolutePath()` converts a relative path into an absolute path based on the Java process's current working directory. `normalize()` strips syntactically redundant segments such as `.` and certain `..` pairs; it does not check the filesystem and does not resolve symbolic links.
 
-Ví dụ, nếu ứng dụng chạy với thư mục làm việc là C:/apps/my-shell, đầu vào tương đối data/orders.csv được phân giải dựa trên thư mục đó. Khi cần thư mục gốc cố định, hãy cấu hình rõ ràng trong ứng dụng thay vì phụ thuộc thư mục người dùng đang mở terminal.
+For example, if the application runs with a working directory of `C:/apps/my-shell`, relative input `data/orders.csv` resolves against that directory. When a fixed root directory is needed, configure it explicitly in the application instead of relying on whichever directory the user happened to open the terminal in.
 
-Trong terminal, đường dẫn có dấu cách nên được đặt trong dấu nháy:
+In the terminal, paths containing spaces should be wrapped in quotes:
 
 ~~~text
 file inspect --path "data/import files/orders.csv"
 ~~~
 
-Đường dẫn Windows có dấu gạch chéo ngược và đường dẫn Unix có dấu gạch chéo xuôi được xử lý theo file system provider đang dùng. Không tự nối chuỗi bằng dấu phân cách cố định; dùng Path.resolve(...) để ghép các thành phần.
+Windows paths with backslashes and Unix paths with forward slashes are handled according to the active filesystem provider. Do not manually concatenate strings with hardcoded separators; use `Path.resolve(...)` to join path segments.
 
-## 3. Kiểm tra file đầu vào tồn tại và đúng loại
+## 3. Checking Input File Existence and Type
 
-Giả sử command file count-lines cần đọc một file văn bản. Điều kiện tối thiểu:
+Suppose a `file count-lines` command needs to read a text file. Minimum requirements:
 
-1. Đường dẫn có thể phân tích.
-2. Mục tồn tại và đọc được thuộc tính.
-3. Mục là file thường, không phải thư mục.
-4. Tiến trình có quyền đọc theo kiểm tra hiện tại.
-5. Khi mở file thật, thao tác đọc phải thành công.
+1. The path can be parsed.
+2. The target exists and its attributes can be read.
+3. The target is a regular file, not a directory.
+4. The process has read permission according to the current check.
+5. When actually opening the file, the read operation succeeds.
 
-Có thể gom logic kiểm tra vào service dùng chung:
+Validation logic can be placed in a shared service:
 
 ~~~java
 import java.io.IOException;
@@ -108,43 +108,43 @@ public class FilePathService {
 
             if (!attributes.isRegularFile()) {
                 throw new IllegalArgumentException(
-                        "Đường dẫn phải trỏ tới một file thường: " + path);
+                        "Path must point to a regular file: " + path);
             }
 
             if (!Files.isReadable(path)) {
                 throw new IllegalArgumentException(
-                        "Tiến trình hiện không có quyền đọc file: " + path);
+                        "Current process does not have read permission for file: " + path);
             }
 
             return path;
         } catch (NoSuchFileException ex) {
             throw new IllegalArgumentException(
-                    "Không tìm thấy file: " + path, ex);
+                    "File not found: " + path, ex);
         } catch (AccessDeniedException ex) {
             throw new IllegalArgumentException(
-                    "Không có quyền truy cập file: " + path, ex);
+                    "Access denied for file: " + path, ex);
         } catch (IOException ex) {
             throw new IllegalArgumentException(
-                    "Không thể kiểm tra file: " + path, ex);
+                    "Unable to inspect file: " + path, ex);
         }
     }
 
     private Path parsePath(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
-            throw new IllegalArgumentException("Bạn phải cung cấp đường dẫn.");
+            throw new IllegalArgumentException("You must provide a path.");
         }
         try {
             return Path.of(rawPath).toAbsolutePath().normalize();
         } catch (InvalidPathException ex) {
-            throw new IllegalArgumentException("Đường dẫn không hợp lệ.", ex);
+            throw new IllegalArgumentException("Invalid path.", ex);
         }
     }
 }
 ~~~
 
-Files.readAttributes(...) đọc thuộc tính filesystem và có thể phân biệt trường hợp không tìm thấy mục với lỗi I/O hoặc từ chối truy cập. BasicFileAttributes.isRegularFile() xác nhận mục là file thường. Files.isReadable() kiểm tra quyền đọc hiệu lực mà JVM có thể xác định tại thời điểm gọi.
+`Files.readAttributes(...)` reads filesystem attributes and distinguishes missing items from I/O errors or access denials. `BasicFileAttributes.isRegularFile()` verifies the item is a regular file. `Files.isReadable()` checks the effective read access the JVM can determine at the moment of the call.
 
-### Dùng kiểm tra trong command
+### Using the Check in a Command
 
 ~~~java
 import org.springframework.shell.standard.ShellComponent;
@@ -161,19 +161,19 @@ public class FileCommands {
         this.filePathService = filePathService;
     }
 
-    @ShellMethod(key = "file inspect", value = "Kiểm tra file đầu vào.")
+    @ShellMethod(key = "file inspect", value = "Inspect input file.")
     public String inspect(@ShellOption("--path") String rawPath) {
         Path path = filePathService.requireReadableRegularFile(rawPath);
-        return "File hợp lệ để đọc: " + path;
+        return "File is valid for reading: " + path;
     }
 }
 ~~~
 
-Phương thức command chỉ điều phối đầu vào và gọi service. Khi có thêm REST endpoint hoặc batch job cần đọc cùng loại file, chúng có thể tái sử dụng FilePathService mà không phải sao chép điều kiện filesystem.
+The command method simply coordinates input and calls the service. When REST endpoints or batch jobs also need to read the same type of file, they can reuse `FilePathService` without duplicating filesystem checks.
 
-## 4. Kiểm tra thư mục
+## 4. Checking Directories
 
-Một command liệt kê thư mục cần kiểm tra thư mục tồn tại và đúng loại. Sau đó, thao tác liệt kê mới xác nhận tiến trình thực sự có thể mở thư mục:
+A directory-listing command must check that the directory exists and has the right type. Afterward, the actual listing operation confirms the process can truly open the directory:
 
 ~~~java
 import java.io.IOException;
@@ -188,11 +188,11 @@ import java.util.List;
 public List<String> listDirectory(Path directory) {
     if (!Files.isDirectory(directory)) {
         throw new IllegalArgumentException(
-                "Đường dẫn không phải thư mục: " + directory);
+                "Path is not a directory: " + directory);
     }
     if (!Files.isReadable(directory)) {
         throw new IllegalArgumentException(
-                "Không có quyền đọc thư mục: " + directory);
+                "No read permission for directory: " + directory);
     }
 
     List<String> names = new ArrayList<>();
@@ -202,29 +202,29 @@ public List<String> listDirectory(Path directory) {
         }
         return names;
     } catch (NotDirectoryException ex) {
-        throw new IllegalArgumentException("Đường dẫn không phải thư mục.", ex);
+        throw new IllegalArgumentException("Path is not a directory.", ex);
     } catch (AccessDeniedException ex) {
-        throw new IllegalArgumentException("Không có quyền liệt kê thư mục.", ex);
+        throw new IllegalArgumentException("No permission to list directory.", ex);
     } catch (IOException ex) {
-        throw new IllegalArgumentException("Không thể đọc thư mục.", ex);
+        throw new IllegalArgumentException("Unable to read directory.", ex);
     }
 }
 ~~~
 
-DirectoryStream được đóng bằng try-with-resources để giải phóng tài nguyên sau khi duyệt.
+`DirectoryStream` is closed with try-with-resources to release resources after traversal.
 
-Trên một số filesystem, quyền liệt kê thư mục còn phụ thuộc quyền search/traverse trên thư mục và các thư mục cha. Vì vậy, isReadable() chỉ là kiểm tra sơ bộ; Files.newDirectoryStream(...) mới thực hiện thao tác mở thư mục mà command cần.
+On some filesystems, directory listing also depends on search/traverse permissions on the directory and its parent directories. Therefore, `isReadable()` is only a preliminary check; `Files.newDirectoryStream(...)` performs the actual directory open required by the command.
 
-## 5. Kiểm tra đường dẫn đầu ra
+## 5. Checking Output Paths
 
-Đường dẫn đầu ra khác đường dẫn đầu vào. File đích có thể chưa tồn tại; trong trường hợp đó, cần kiểm tra thư mục cha và chính sách tạo file.
+Output paths differ from input paths. The destination file might not exist yet; in that case, check the parent directory and file-creation policy.
 
-Giả sử command xuất báo cáo tới reports/monthly.csv. Có thể áp dụng các điều kiện:
+Suppose a command exports a report to `reports/monthly.csv`. You can apply these conditions:
 
-- Thư mục cha phải tồn tại và là thư mục.
-- Tiến trình phải có quyền tạo file trong thư mục cha.
-- Nếu file đích đã tồn tại, nó phải là file thường và có thể ghi.
-- Nếu không xác định được trạng thái tồn tại do lỗi truy cập metadata, từ chối xử lý và báo rõ.
+- The parent directory must exist and be a directory.
+- The process must have permission to create files in the parent directory.
+- If the destination file already exists, it must be a regular file and writable.
+- If existence cannot be determined due to metadata access errors, reject processing and report clearly.
 
 ~~~java
 import java.io.IOException;
@@ -236,24 +236,24 @@ import java.nio.file.attribute.BasicFileAttributes;
 
 public Path requireWritableTarget(String rawPath) {
     if (rawPath == null || rawPath.isBlank()) {
-        throw new IllegalArgumentException("Bạn phải cung cấp đường dẫn đầu ra.");
+        throw new IllegalArgumentException("You must provide an output path.");
     }
 
     final Path target;
     try {
         target = Path.of(rawPath).toAbsolutePath().normalize();
     } catch (InvalidPathException ex) {
-        throw new IllegalArgumentException("Đường dẫn đầu ra không hợp lệ.", ex);
+        throw new IllegalArgumentException("Invalid output path.", ex);
     }
 
     Path parent = target.getParent();
     if (parent == null || !Files.isDirectory(parent)) {
         throw new IllegalArgumentException(
-                "Thư mục cha không tồn tại, không phải thư mục hoặc không thể xác định: " + parent);
+                "Parent directory does not exist, is not a directory, or cannot be determined: " + parent);
     }
     if (!Files.isWritable(parent)) {
         throw new IllegalArgumentException(
-                "Không có quyền tạo file trong thư mục: " + parent);
+                "No permission to create files in directory: " + parent);
     }
 
     if (Files.notExists(target)) {
@@ -261,7 +261,7 @@ public Path requireWritableTarget(String rawPath) {
     }
     if (!Files.exists(target)) {
         throw new IllegalArgumentException(
-                "Không thể xác định trạng thái của đường dẫn đầu ra: " + target);
+                "Unable to determine status of output path: " + target);
     }
 
     try {
@@ -269,28 +269,28 @@ public Path requireWritableTarget(String rawPath) {
                 Files.readAttributes(target, BasicFileAttributes.class);
         if (!attributes.isRegularFile()) {
             throw new IllegalArgumentException(
-                    "Đường dẫn đầu ra đã tồn tại nhưng không phải file thường: " + target);
+                    "Output path already exists and is not a regular file: " + target);
         }
         if (!Files.isWritable(target)) {
             throw new IllegalArgumentException(
-                    "Không có quyền ghi file hiện tại: " + target);
+                    "No write permission for existing file: " + target);
         }
         return target;
     } catch (AccessDeniedException ex) {
         throw new IllegalArgumentException(
-                "Không có quyền kiểm tra file đầu ra: " + target, ex);
+                "No permission to inspect output file: " + target, ex);
     } catch (IOException ex) {
         throw new IllegalArgumentException(
-                "Không thể kiểm tra file đầu ra: " + target, ex);
+                "Unable to inspect output file: " + target, ex);
     }
 }
 ~~~
 
-Files.exists() và Files.notExists() không phải hai kết quả luôn đối nghịch. Khi filesystem không thể xác định trạng thái, cả hai có thể trả về false. Vì vậy, code trên chỉ coi đường dẫn là chắc chắn chưa tồn tại khi notExists() trả về true; nếu cả hai đều false, command dừng lại thay vì giả định có thể tạo file.
+`Files.exists()` and `Files.notExists()` are not strict logical opposites. When the filesystem cannot determine status, both may return `false`. Hence, the code above only treats a path as definitely absent when `notExists()` returns `true`; if both return `false`, the command stops rather than assuming it can create the file.
 
-### Thực hiện ghi thật
+### Performing the Actual Write
 
-Sau khi kiểm tra, ứng dụng vẫn phải mở hoặc tạo file và xử lý IOException:
+After validation, the application must still open or create the file and handle `IOException`:
 
 ~~~java
 import java.io.BufferedWriter;
@@ -312,42 +312,42 @@ public void writeReport(Path target, String content) throws IOException {
 }
 ~~~
 
-Tổ hợp CREATE và TRUNCATE_EXISTING tạo file nếu chưa có, hoặc xóa nội dung cũ trước khi ghi nếu file đã tồn tại. Đây là chính sách ghi đè; nếu command không được phép ghi đè, hãy dùng CREATE_NEW để thao tác thất bại khi đích đã tồn tại. Cần công bố chính sách này trong trợ giúp command và chỉ ghi sau khi người dùng đã xác nhận nếu thao tác có thể làm mất dữ liệu.
+Combining `CREATE` and `TRUNCATE_EXISTING` creates the file if absent, or erases existing content before writing if the file already exists. This is an overwrite policy; if the command must not overwrite, use `CREATE_NEW` so the operation fails when the target already exists. Document this policy in command help and only write after user confirmation if the operation can cause data loss.
 
-## 6. Hiểu quyền truy cập trên filesystem
+## 6. Understanding Filesystem Permissions
 
-Files.isReadable, Files.isWritable và Files.isExecutable kiểm tra quyền hiệu lực mà JVM có thể xác định cho tiến trình hiện tại:
+`Files.isReadable`, `Files.isWritable`, and `Files.isExecutable` check effective permissions the JVM can determine for the current process:
 
-| API | Ý nghĩa | Ví dụ sử dụng |
+| API | Meaning | Usage Example |
 |---|---|---|
-| Files.isReadable(path) | Có thể mở mục để đọc theo kiểm tra hiện tại | File nguồn cần import; thư mục cần liệt kê |
-| Files.isWritable(path) | Có thể mở mục để ghi theo kiểm tra hiện tại | File đích đã tồn tại; thư mục cha cần tạo file |
-| Files.isExecutable(path) | Có thể thực thi hoặc truy cập theo quyền execute của filesystem | Script hoặc chương trình cần được thực thi |
+| `Files.isReadable(path)` | Target can be opened for reading according to current check | Source file to import; directory to list |
+| `Files.isWritable(path)` | Target can be opened for writing according to current check | Existing destination file; parent directory for file creation |
+| `Files.isExecutable(path)` | Target can be executed or accessed per filesystem execute permission | Script or program to execute |
 
-Các kiểm tra này không chỉ đọc bit quyền POSIX. Tùy filesystem và hệ điều hành, kết quả có thể phụ thuộc ACL, quyền của tài khoản chạy JVM, mount option, container và các cơ chế kiểm soát truy cập khác.
+These checks do not inspect POSIX permission bits alone. Depending on the filesystem and operating system, results may depend on ACLs, the privileges of the account running the JVM, mount options, containers, and other access-control mechanisms.
 
-Không nên đọc permission bit rồi tự kết luận người dùng có thể thao tác. Ví dụ trên hệ thống Unix, quyền đọc file có thể được cấp cho group hoặc ACL; trên Windows, quyền truy cập có thể được điều khiển bởi ACL thay vì bộ bit POSIX.
+Do not read permission bits manually and conclude the user can perform an operation. On Unix systems, read access might be granted via groups or ACLs; on Windows, access can be governed by ACLs rather than POSIX bit sets.
 
-### Quyền của file và quyền của thư mục
+### File Permissions vs. Directory Permissions
 
-Để đọc một file, tiến trình cần quyền truy cập file và quyền đi qua các thư mục cha. Để tạo file mới, tiến trình thường cần quyền ghi và quyền traverse trên thư mục cha. Để liệt kê thư mục, tiến trình cần quyền mở thư mục và đọc danh sách entry. Vì vậy, kiểm tra file cuối cùng mà không xét thư mục cha có thể chưa đủ để giải thích lỗi.
+To read a file, a process needs access to the file and traverse permissions on parent directories. To create a new file, a process typically needs write and traverse permissions on the parent directory. To list a directory, a process needs permission to open the directory and read its entry list. Consequently, inspecting only the leaf file without considering parent directories may be insufficient to explain errors.
 
-Nếu cần chẩn đoán sâu trên POSIX filesystem, có thể đọc quyền bằng Files.getPosixFilePermissions(path). API này không được hỗ trợ trên mọi filesystem, nên không dùng làm cơ chế kiểm tra khả năng truy cập đa nền tảng. Với ứng dụng CLI đa nền tảng, ưu tiên API Files và xử lý lỗi I/O thực tế.
+If deeper diagnostics on a POSIX filesystem are needed, you can read permissions with `Files.getPosixFilePermissions(path)`. That API is not supported on every filesystem, so do not use it as a cross-platform accessibility check. For cross-platform CLI applications, prefer `Files` APIs and handle actual I/O errors.
 
-## 7. Phân biệt file thường, thư mục và symbolic link
+## 7. Distinguishing Regular Files, Directories, and Symbolic Links
 
-Một đường dẫn có thể trỏ tới nhiều loại mục. Các phương thức kiểm tra loại phổ biến:
+A path can point to different kinds of items. Common type-checking methods:
 
-| API | Kết quả |
+| API | Result |
 |---|---|
-| Files.isRegularFile(path) | Mục được xem là file thường |
-| Files.isDirectory(path) | Mục được xem là thư mục |
-| Files.isSymbolicLink(path) | Chính mục được chỉ định là symbolic link |
-| Files.readAttributes(path, BasicFileAttributes.class) | Đọc thuộc tính như regular file, directory, symbolic link và thời gian sửa đổi |
+| `Files.isRegularFile(path)` | Item is considered a regular file |
+| `Files.isDirectory(path)` | Item is considered a directory |
+| `Files.isSymbolicLink(path)` | The target item itself is a symbolic link |
+| `Files.readAttributes(path, BasicFileAttributes.class)` | Reads attributes such as regular file, directory, symbolic link, and modification times |
 
-Mặc định, nhiều thao tác kiểm tra thuộc tính theo symbolic link để xem mục đích cuối cùng của link. Ví dụ, một symbolic link trỏ tới file thường có thể khiến Files.isRegularFile(link) trả về true, trong khi Files.isSymbolicLink(link) cũng trả về true.
+By default, many attribute checks follow symbolic links to inspect the link's final target. For example, a symbolic link pointing to a regular file causes `Files.isRegularFile(link)` to return `true`, while `Files.isSymbolicLink(link)` also returns `true`.
 
-Nếu ứng dụng cần kiểm tra chính link thay vì đích của nó, dùng LinkOption.NOFOLLOW_LINKS:
+If the application needs to inspect the link itself rather than its target, use `LinkOption.NOFOLLOW_LINKS`:
 
 ~~~java
 import java.nio.file.Files;
@@ -361,17 +361,17 @@ BasicFileAttributes attributes = Files.readAttributes(
         LinkOption.NOFOLLOW_LINKS);
 
 if (attributes.isSymbolicLink()) {
-    throw new IllegalArgumentException("Không chấp nhận symbolic link.");
+    throw new IllegalArgumentException("Symbolic links are not accepted.");
 }
 ~~~
 
-Quyết định có chấp nhận symbolic link hay không tùy vào use case. Một CLI xử lý file cá nhân có thể chấp nhận link; công cụ chạy trên thư mục dữ liệu giới hạn hoặc thực hiện thao tác nhạy cảm có thể cần từ chối link hoặc xác minh đích thật.
+Whether to accept symbolic links depends on the use case. A CLI managing personal files might allow links; a tool operating inside a restricted data folder or performing sensitive actions may need to reject links or verify the true destination.
 
-## 8. Giới hạn đường dẫn trong thư mục được phép
+## 8. Confining Paths Within an Allowed Directory
 
-Nếu command chỉ được đọc hoặc ghi bên trong một thư mục gốc, không nên chỉ nối chuỗi kiểu root + userInput. Người dùng có thể truyền ../ để đi ra ngoài thư mục, hoặc dùng symbolic link trỏ tới nơi khác.
+If a command may only read or write inside a root directory, never concatenate strings like `root + userInput`. A user could pass `../` to escape the directory, or use a symbolic link pointing elsewhere.
 
-Với đường dẫn tương đối, có thể chuẩn hóa và kiểm tra nó vẫn nằm dưới root:
+For relative paths, you can normalize and verify the result remains under root:
 
 ~~~java
 Path root = configuredRoot.toRealPath();
@@ -379,36 +379,36 @@ Path candidate = root.resolve(userInput).normalize();
 
 if (!candidate.startsWith(root)) {
     throw new IllegalArgumentException(
-            "Đường dẫn phải nằm trong thư mục dữ liệu được phép.");
+            "Path must remain inside the allowed data directory.");
 }
 ~~~
 
-normalize() loại bỏ các thành phần . và .. trong biểu diễn đường dẫn, còn startsWith(root) kiểm tra quan hệ theo thành phần Path, không phải so sánh chuỗi tiền tố. Ví dụ /data/app-backup không được coi là nằm trong /data/app chỉ vì chuỗi bắt đầu giống nhau.
+`normalize()` eliminates `.` and `..` components in the path representation, while `startsWith(root)` checks path-component hierarchy rather than raw string prefix matching. For example, `/data/app-backup` is not treated as being inside `/data/app` merely because the string prefix matches.
 
-Kiểm tra này chưa xử lý hết symbolic link. Với file đã tồn tại, có thể gọi toRealPath() rồi kiểm tra đường dẫn thật nằm dưới root thật. Với file đầu ra chưa tồn tại, kiểm tra thư mục cha bằng toRealPath() và xác minh nó nằm dưới root; sau đó vẫn phải thực hiện thao tác tạo file và xử lý lỗi.
+This check alone does not address all symbolic link cases. For existing files, call `toRealPath()` and verify the real path lies under the real root. For output files that do not yet exist, verify the parent directory with `toRealPath()` under root; then still execute the file creation step and handle errors.
 
-Không dựa vào normalize() để chống traversal trong ứng dụng có yêu cầu bảo mật cao. Hãy xác minh đường dẫn thật, chính sách symbolic link và quyền truy cập tại thời điểm mở file. Nếu cần thao tác chống race condition trên filesystem có hỗ trợ, cân nhắc API như SecureDirectoryStream.
+Do not rely solely on `normalize()` to prevent traversal in security-sensitive applications. Verify the real path, symbolic link policy, and permissions at file-open time. When race-resistant operations are needed on supported filesystems, consider APIs such as `SecureDirectoryStream`.
 
-## 9. Tổ chức validation trong Spring Shell
+## 9. Organizing Validation in Spring Shell
 
-Spring Shell tích hợp Bean Validation để kiểm tra constraint trên tham số command trước khi gọi target. Có thể dùng constraint chuẩn để kiểm tra đầu vào rỗng:
+Spring Shell integrates Bean Validation to check constraints on command parameters before invoking the target. You can use standard constraints to reject blank input:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
 import org.springframework.shell.standard.ShellMethod;
 import org.springframework.shell.standard.ShellOption;
 
-@ShellMethod(key = "file inspect", value = "Kiểm tra file đầu vào.")
+@ShellMethod(key = "file inspect", value = "Inspect input file.")
 public String inspect(
         @ShellOption("--path") @NotBlank String rawPath) {
     Path path = filePathService.requireReadableRegularFile(rawPath);
-    return "File hợp lệ: " + path;
+    return "Valid file: " + path;
 }
 ~~~
 
-Ứng dụng Spring Boot cần có implementation Bean Validation, thường được thêm bằng dependency spring-boot-starter-validation. Spring Shell thực hiện validation constraint trước khi chạy command target.
+A Spring Boot application needs a Bean Validation implementation, usually added via `spring-boot-starter-validation`. Spring Shell validates constraints before running the command target.
 
-Ví dụ khai báo dependency Maven:
+Example Maven dependency declaration:
 
 ~~~xml
 <dependency>
@@ -417,57 +417,57 @@ Ví dụ khai báo dependency Maven:
 </dependency>
 ~~~
 
-@NotBlank chỉ xác nhận chuỗi có nội dung. Nó không kiểm tra file có tồn tại, file có thể đọc hoặc đường dẫn có trỏ tới thư mục hay không. Các điều kiện phụ thuộc filesystem nên được kiểm tra trong service hoặc một custom constraint riêng. Dù dùng custom constraint, vẫn phải xử lý lỗi I/O ở thao tác thật vì trạng thái filesystem có thể thay đổi sau validation.
+`@NotBlank` only confirms the string has content. It does not check whether the file exists, is readable, or points to a directory. Filesystem-dependent conditions should be checked in a service or a dedicated custom constraint. Even with a custom constraint, you must still handle I/O errors during the actual operation because filesystem state can change after validation.
 
-### Đặt trách nhiệm theo tầng
+### Assigning Responsibilities by Layer
 
-| Tầng | Trách nhiệm |
+| Layer | Responsibility |
 |---|---|
-| Spring Shell command | Nhận option, kiểm tra đầu vào cơ bản, gọi service và chuyển lỗi thành thông báo CLI dễ hiểu |
-| Path validation service | Phân tích đường dẫn, kiểm tra loại, thuộc tính và quyền truy cập dự kiến |
-| Tầng thao tác I/O | Mở, đọc, liệt kê, tạo hoặc ghi file; xử lý lỗi thực tế từ filesystem |
-| Domain/application service | Áp dụng quy tắc nghiệp vụ như loại file được phép import, thư mục export được phép và giới hạn dữ liệu |
+| Spring Shell command | Receive options, perform basic input checks, call services, and translate errors into readable CLI messages |
+| Path validation service | Parse paths, check item types, attributes, and expected permissions |
+| I/O operation layer | Open, read, list, create, or write files; handle actual filesystem errors |
+| Domain/application service | Enforce business rules such as allowed import file types, allowed export directories, and data limits |
 
-Không nên để command chỉ kiểm tra một lần rồi service khác giả định file chắc chắn còn tồn tại. Tầng thực hiện I/O phải luôn xử lý exception từ chính thao tác đó.
+Do not have a command validate once and let another service assume the file is guaranteed to exist. The layer performing I/O must always handle exceptions from the operation itself.
 
-## 10. Lỗi filesystem và thông báo phù hợp
+## 10. Filesystem Errors and Appropriate Messages
 
-Các exception thường gặp:
+Common exceptions:
 
-| Exception | Tình huống thường gặp | Thông báo gợi ý |
+| Exception | Typical Situation | Suggested Message |
 |---|---|---|
-| InvalidPathException | Chuỗi không thể chuyển thành đường dẫn trên provider hiện tại | “Đường dẫn không hợp lệ.” |
-| NoSuchFileException | Không tìm thấy file hoặc thư mục khi đọc thuộc tính hoặc mở | “Không tìm thấy đường dẫn được chỉ định.” |
-| AccessDeniedException | Hệ điều hành hoặc filesystem từ chối thao tác | “Tiến trình không có quyền truy cập đường dẫn.” |
-| NotDirectoryException | Command cần thư mục nhưng đường dẫn là file hoặc mục khác | “Đường dẫn phải là thư mục.” |
-| FileAlreadyExistsException | Dùng CREATE_NEW nhưng file đích đã tồn tại | “File đích đã tồn tại; hãy chọn tên khác.” |
-| IOException | Lỗi I/O khác, thiết bị, mạng, filesystem hoặc thao tác bị gián đoạn | “Không thể hoàn thành thao tác file.” |
+| `InvalidPathException` | String cannot be parsed as a path on the current provider | “Invalid path.” |
+| `NoSuchFileException` | File or directory not found when reading attributes or opening | “Specified path was not found.” |
+| `AccessDeniedException` | OS or filesystem denies the operation | “Process does not have permission to access path.” |
+| `NotDirectoryException` | Command requires a directory but path is a file or other item | “Path must be a directory.” |
+| `FileAlreadyExistsException` | Using `CREATE_NEW` when destination file already exists | “Destination file already exists; please choose another name.” |
+| `IOException` | Other I/O, device, network, filesystem, or interrupted operation errors | “Unable to complete file operation.” |
 
-Không nên bắt mọi exception rồi chỉ in “đường dẫn không hợp lệ”. Một đường dẫn có thể hợp lệ nhưng file không tồn tại; một file có thể tồn tại nhưng tiến trình không có quyền đọc; hoặc một thư mục có thể được truyền vào command chỉ chấp nhận file thường. Thông báo phân biệt đúng nguyên nhân giúp người dùng sửa đầu vào nhanh hơn.
+Do not catch every exception and simply print “invalid path”. A path may be valid while the file does not exist; a file may exist while the process lacks read access; or a directory may be passed to a command that only accepts regular files. Messages that distinguish root causes help users fix input faster.
 
-Không đưa stack trace, thông tin nhạy cảm hoặc chi tiết nội bộ của máy chủ vào output mặc định. Ghi exception đầy đủ ở log phù hợp, còn CLI hiển thị thông báo có thể hành động.
+Do not expose stack traces, sensitive information, or internal server details in default output. Log full exceptions appropriately while showing actionable messages on the CLI.
 
-## 11. Kiểm tra trước thao tác không thay thế thao tác thật
+## 11. Pre-Operation Checks Do Not Replace the Actual Operation
 
-Có một khoảng thời gian giữa lúc kiểm tra Files.exists, Files.isReadable hoặc Files.isWritable và lúc mở file. Trong khoảng đó, file có thể bị xóa, thay thế, đổi quyền hoặc đổi symbolic link. Đây là dạng race condition thường được gọi là TOCTOU (time of check to time of use).
+A time gap exists between calling `Files.exists`, `Files.isReadable`, or `Files.isWritable` and opening the file. During that window, the file may be deleted, replaced, have its permissions changed, or have a symbolic link altered. This race condition is known as TOCTOU (time of check to time of use).
 
-Ví dụ:
+Example:
 
-1. Command kiểm tra Files.isReadable(path) và nhận true.
-2. Một tiến trình khác thay file hoặc thay quyền truy cập.
-3. Command gọi Files.newBufferedReader(path) và nhận AccessDeniedException hoặc một lỗi I/O khác.
+1. Command checks `Files.isReadable(path)` and gets `true`.
+2. Another process replaces the file or alters its permissions.
+3. Command calls `Files.newBufferedReader(path)` and receives `AccessDeniedException` or another I/O error.
 
-Do đó:
+Therefore:
 
-- Dùng kiểm tra thuộc tính để đưa ra thông báo sớm và dễ hiểu.
-- Mở hoặc tạo file bằng API I/O thực tế và bắt IOException.
-- Giữ file handle/stream mở trong lúc xử lý thay vì kiểm tra rồi mở lại nhiều lần không cần thiết.
-- Với thao tác nhạy cảm, hạn chế symbolic link và kiểm soát thư mục cha.
-- Không xem Files.isReadable() hoặc Files.isWritable() là cam kết rằng thao tác kế tiếp chắc chắn thành công.
+- Use attribute checks to provide early, understandable feedback.
+- Open or create files with real I/O APIs and catch `IOException`.
+- Keep the file handle/stream open during processing rather than checking and reopening unnecessarily.
+- For sensitive operations, restrict symbolic links and control the parent directory.
+- Never treat `Files.isReadable()` or `Files.isWritable()` as a guarantee that the subsequent operation will succeed.
 
-## 12. Ví dụ luồng xử lý command hoàn chỉnh
+## 12. Complete Command Processing Flow Example
 
-Một command nhập file có thể phối hợp kiểm tra đầu vào và thao tác đọc như sau:
+A file import command can coordinate input validation and reading as follows:
 
 ~~~java
 import java.io.BufferedReader;
@@ -491,7 +491,7 @@ public class ImportCommands {
         this.filePathService = filePathService;
     }
 
-    @ShellMethod(key = "data import", value = "Đọc file dữ liệu đầu vào.")
+    @ShellMethod(key = "data import", value = "Read input data file.")
     public String importData(@ShellOption("--source") String rawPath) {
         Path source = filePathService.requireReadableRegularFile(rawPath);
 
@@ -501,21 +501,21 @@ public class ImportCommands {
             while (reader.readLine() != null) {
                 lineCount++;
             }
-            return "Đã đọc " + lineCount + " dòng từ " + source;
+            return "Read " + lineCount + " lines from " + source;
         } catch (NoSuchFileException ex) {
-            return "File không còn tồn tại: " + source;
+            return "File no longer exists: " + source;
         } catch (AccessDeniedException ex) {
-            return "Không có quyền đọc file: " + source;
+            return "No permission to read file: " + source;
         } catch (IOException ex) {
-            return "Không thể đọc file: " + source;
+            return "Unable to read file: " + source;
         }
     }
 }
 ~~~
 
-Ví dụ trên minh họa luồng xử lý; trong ứng dụng thật, service có thể trả về lỗi miền hoặc exception riêng để command xử lý thống nhất. Nếu command nhập dữ liệu lớn, hãy xử lý theo stream hoặc theo từng dòng thay vì tải toàn bộ file vào bộ nhớ.
+This example illustrates the processing flow; in a production application, the service can throw domain errors or custom exceptions for uniform handling by commands. When importing large files, stream or process line by line instead of loading the entire file into memory.
 
-Thử các tình huống:
+Test scenarios:
 
 ~~~text
 data import --source "data/orders.csv"
@@ -524,42 +524,42 @@ data import --source "data"
 data import --source "data/restricted.csv"
 ~~~
 
-Kết quả phụ thuộc filesystem, hệ điều hành, quyền của tài khoản chạy ứng dụng và nội dung thư mục kiểm thử. Mục tiêu là mỗi trường hợp được phân loại rõ ràng và không làm command tiếp tục đọc một mục sai loại.
+Results depend on the filesystem, operating system, privileges of the account running the app, and test directory contents. The goal is classifying every case clearly and preventing the command from attempting to read an item of the wrong type.
 
-## 13. Checklist kiểm tra đường dẫn
+## 13. Path Validation Checklist
 
-- Kiểm tra chuỗi rỗng trước khi chuyển đổi.
-- Dùng Path.of(...) và xử lý InvalidPathException.
-- Xác định rõ đường dẫn tương đối được tính từ thư mục làm việc nào.
-- Kiểm tra tồn tại và đọc thuộc tính filesystem.
-- Kiểm tra đúng loại: file thường hay thư mục.
-- Kiểm tra quyền phù hợp với thao tác: đọc, ghi, liệt kê hoặc thực thi.
-- Kiểm tra thư mục cha khi tạo file đầu ra.
-- Quyết định rõ có chấp nhận symbolic link hay không.
-- Nếu giới hạn trong thư mục gốc, xác minh đường dẫn thật và chống traversal.
-- Thực hiện I/O thật và xử lý IOException, không dựa hoàn toàn vào kiểm tra trước.
-- Dùng thông báo lỗi phân biệt nguyên nhân và hướng khắc phục.
-- Kiểm thử trên hệ điều hành và filesystem mà ứng dụng sẽ hỗ trợ.
+- Check for blank strings before conversion.
+- Use `Path.of(...)` and handle `InvalidPathException`.
+- Clarify which working directory relative paths resolve against.
+- Check existence and read filesystem attributes.
+- Verify the exact type: regular file or directory.
+- Check permissions appropriate to the operation: read, write, list, or execute.
+- Check the parent directory when creating output files.
+- Decide explicitly whether to accept symbolic links.
+- If confined to a root directory, verify real paths and prevent traversal.
+- Perform actual I/O and handle `IOException`, without relying solely on pre-checks.
+- Use error messages that distinguish causes and suggest fixes.
+- Test on the operating systems and filesystems the application will support.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercise
 
-Xây dựng nhóm command data để nhập và xuất dữ liệu:
+Build a `data` command group for importing and exporting data:
 
-1. data inspect --path <path> hiển thị đường dẫn tuyệt đối, loại mục và trạng thái đọc được.
-2. data import --source <path> chỉ chấp nhận file thường tồn tại và đọc được.
-3. data list --directory <path> chỉ chấp nhận thư mục có thể liệt kê.
-4. data export --output <path> chấp nhận file đích chưa tồn tại nếu thư mục cha có thể ghi; nếu file đã tồn tại, chỉ cho phép ghi đè khi người dùng truyền --overwrite.
-5. Phân biệt đường dẫn sai cú pháp, không tồn tại, bị từ chối truy cập, sai loại và lỗi I/O xảy ra khi thao tác.
-6. Thử symbolic link trỏ tới file thường, symbolic link trỏ tới thư mục và symbolic link bị hỏng.
-7. Thử đường dẫn tương đối, đường dẫn tuyệt đối và đường dẫn có dấu cách.
-8. Nếu command chỉ được làm việc trong một thư mục gốc, thử đầu vào có ../ và symbolic link dẫn ra ngoài thư mục đó.
+1. `data inspect --path <path>` displays the absolute path, item type, and readable status.
+2. `data import --source <path>` accepts only an existing, readable regular file.
+3. `data list --directory <path>` accepts only a listable directory.
+4. `data export --output <path>` accepts a non-existent destination file if the parent directory is writable; if the file already exists, allow overwriting only when the user passes `--overwrite`.
+5. Distinguish syntax errors, non-existent targets, access denials, wrong types, and I/O errors during execution.
+6. Test a symbolic link pointing to a regular file, a symbolic link pointing to a directory, and a broken symbolic link.
+7. Test relative paths, absolute paths, and paths containing spaces.
+8. If the command is confined to a root directory, test inputs containing `../` and symbolic links pointing outside that directory.
 
-Khi hoàn thành, hãy giải thích vì sao kiểm tra quyền trước thao tác chỉ mang tính dự báo và vì sao command vẫn cần bắt lỗi khi mở hoặc ghi file.
+Once complete, explain why pre-operation permission checks are only advisory and why commands must still catch errors when opening or writing files.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Shell 3.3 – Validation](https://docs.spring.io/spring-shell/reference/3.3/options/validation.html): Bean Validation trên tham số command và thời điểm validation trước khi target được gọi.
-- [Spring Shell 3.3 – Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): cách Spring Shell xử lý các kiểu dữ liệu option được hỗ trợ.
-- [Java SE 21 – Files API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): kiểm tra tồn tại, loại file, quyền truy cập và thao tác I/O.
-- [Java SE 21 – Path API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): tạo, chuẩn hóa, phân giải và so sánh đường dẫn.
-- [Java SE 21 – BasicFileAttributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): thuộc tính cơ bản của file và thư mục.
+- [Spring Shell 3.3 – Validation](https://docs.spring.io/spring-shell/reference/3.3/options/validation.html): Bean Validation on command parameters and validation timing before invoking the target.
+- [Spring Shell 3.3 – Types](https://docs.spring.io/spring-shell/reference/3.3/options/types.html): how Spring Shell handles supported option data types.
+- [Java SE 21 – Files API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html): checking existence, file types, permissions, and performing I/O operations.
+- [Java SE 21 – Path API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Path.html): creating, normalizing, resolving, and comparing paths.
+- [Java SE 21 – BasicFileAttributes API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/attribute/BasicFileAttributes.html): basic attributes of files and directories.

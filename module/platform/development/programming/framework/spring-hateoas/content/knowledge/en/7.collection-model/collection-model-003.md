@@ -1,64 +1,64 @@
-# Link của collection
+# Collection Links
 
-Trong REST API, một **collection resource** đại diện cho một tập hợp tài nguyên cùng loại, ví dụ `/orders` đại diện cho tập hợp đơn hàng. Representation của collection thường chứa các phần tử hoặc thông tin về chúng, đồng thời có thể cung cấp các link mô tả chính collection, cách tìm kiếm, cách tạo phần tử mới và cách chuyển giữa các trang.
+In a REST API, a **collection resource** represents a group of resources of the same type—for example, `/orders` represents the collection of orders. The collection's representation typically contains the elements or information about them, and can also provide links describing the collection itself, how to search it, how to create a new element, and how to move between pages.
 
-Spring HATEOAS dùng `CollectionModel<T>` để biểu diễn một tập hợp các representation model. Các link gắn trực tiếp vào `CollectionModel` mô tả collection ở cấp tập hợp; link nằm trong từng `EntityModel` mô tả từng phần tử. Phân biệt hai cấp này giúp client hiểu mình đang điều hướng collection hay đang thao tác với một tài nguyên cụ thể.
+Spring HATEOAS uses `CollectionModel<T>` to represent a collection of representation models. Links attached directly to `CollectionModel` describe the collection at the set level; links inside each `EntityModel` describe individual elements. Distinguishing these two levels helps clients understand whether they are navigating the collection or operating on a specific resource.
 
-## Link cấp collection và link cấp phần tử
+## Collection-Level Links vs. Element-Level Links
 
-Giả sử API quản lý đơn hàng có hai URI:
+Suppose an order management API has two URIs:
 
-- `/orders`: collection resource chứa các đơn hàng.
-- `/orders/42`: tài nguyên đơn hàng có mã `42`.
+- `/orders`: the collection resource containing orders.
+- `/orders/42`: the order resource with ID `42`.
 
-Collection có thể có link `self` trỏ tới `/orders`. Mỗi phần tử trong collection có thể có link `self` trỏ tới URI riêng của nó. Nếu collection có link `create`, link đó mô tả điểm vào để tạo một đơn hàng mới. Nếu collection có link `search`, client có thể khám phá cách tìm kiếm hoặc lọc tập hợp.
+The collection can have a `self` link pointing to `/orders`. Each element in the collection can have a `self` link pointing to its own URI. If the collection has a `create` link, that link describes the entry point for creating a new order. If the collection has a `search` link, the client can discover how to search or filter the collection.
 
-| Vị trí của link | Link thường mô tả | Ví dụ relation |
+| Link Location | What the Link Usually Describes | Example Relations |
 | --- | --- | --- |
-| Trên `CollectionModel` | Chính collection, thao tác trên tập hợp, tìm kiếm, phân trang | `self`, `search`, `create`, `next` |
-| Trên từng `EntityModel` | Một phần tử cụ thể và các thao tác trên phần tử đó | `self`, `customer`, `cancel`, `update` |
+| On `CollectionModel` | The collection itself, collection-level operations, search, pagination | `self`, `search`, `create`, `next` |
+| On each `EntityModel` | A specific element and operations on that element | `self`, `customer`, `cancel`, `update` |
 
-Một collection có thể chứa hàng trăm phần tử, nhưng link `self` của collection vẫn chỉ một URI đại diện cho tập hợp. Không nên dùng link `self` của collection thay cho link `self` của từng đơn hàng. Client cần relation đúng cấp để biết nó đang truy cập danh sách hay một đơn hàng cụ thể.
+A collection may contain hundreds of elements, but the collection's `self` link still points to a single URI representing the collection. Do not use the collection's `self` link in place of each order's `self` link. Clients need relations at the proper level to know whether they are accessing the list or a specific order.
 
-## Các relation thường gặp trên collection
+## Common Relations on a Collection
 
-### `self`: chính collection hiện tại
+### `self`: the current collection itself
 
-`self` trỏ tới representation collection đang được trả về. Nếu request có tham số lọc hoặc phân trang, URI `self` nên nhận diện đúng collection view hiện tại, bao gồm những tham số có ảnh hưởng tới kết quả.
+`self` points to the collection representation being returned. If the request has filter or pagination parameters, the `self` URI should identify the current collection view accurately, including the parameters that affect the results.
 
-Ví dụ, `/orders?status=PENDING&page=1&size=20` là một view của collection đơn hàng. Link `self` trong response nên giúp client truy cập lại đúng view đó. Khi client đi theo link `next`, server có thể trả một representation khác với link `self` mới tương ứng trang mới.
+For example, `/orders?status=PENDING&page=1&size=20` is a view of the orders collection. The `self` link in the response should allow the client to access that exact view again. When the client follows the `next` link, the server can return another representation with a new `self` link corresponding to the new page.
 
-### `search`: khám phá khả năng tìm kiếm
+### `search`: discovering search capabilities
 
-`search` có thể trỏ tới một URI template hoặc tài nguyên mô tả cách tìm kiếm collection. URI template cho phép client điền các biến như trạng thái, ngày tạo hoặc từ khóa. Ví dụ:
+`search` can point to a URI template or a resource describing how to search the collection. A URI template allows the client to fill in variables such as status, creation date, or keyword. For example:
 
 ```text
 /orders{?status,createdAfter,page,size}
 ```
 
-Đây là URI template với các biến query tùy chọn. Trong HAL, một link template có thể được biểu diễn với thuộc tính `templated: true`. Client cần hiểu URI template theo định dạng được API công bố trước khi mở rộng nó.
+This is a URI template with optional query variables. In HAL, a templated link can be represented with the `templated: true` attribute. Clients must understand the URI template according to the format advertised by the API before expanding it.
 
-### `create`: điểm vào tạo phần tử mới
+### `create`: entry point to create a new element
 
-Một collection thường là điểm vào phù hợp để tạo phần tử mới bằng `POST`. API có thể công bố relation `create` trỏ tới URI collection hoặc một tài nguyên biểu mẫu tạo mới. `create` trong ví dụ là relation do API quy ước; nếu nhiều hệ thống cần dùng chung relation này, nên công bố một định nghĩa relation ổn định, chẳng hạn bằng URI tài liệu.
+A collection is often the right entry point for creating a new element via `POST`. The API can advertise a `create` relation pointing to the collection URI or a creation form resource. `create` in this example is an API-defined relation; if multiple systems need to share this relation, publish a stable relation definition, such as via a documentation URI.
 
-Một link đơn thuần chỉ cho biết đích đến. Nó không tự mô tả đầy đủ HTTP method, request body hoặc các trường bắt buộc. Nếu client cần mô tả tương tác tạo mới, có thể gắn affordance với link và dùng media type có khả năng biểu diễn affordance, chẳng hạn HAL-FORMS.
+A plain link only indicates the target destination. It does not fully describe the HTTP method, request body, or required fields by itself. If the client needs a description of the creation interaction, you can attach an affordance to the link and use a media type capable of expressing affordances, such as HAL-FORMS.
 
-### Link phân trang: `first`, `prev`, `next`, `last`
+### Pagination links: `first`, `prev`, `next`, `last`
 
-Khi collection được chia thành nhiều trang, response có thể cung cấp các relation điều hướng:
+When a collection is split into multiple pages, the response can provide navigation relations:
 
-- `first`: trang đầu tiên.
-- `prev`: trang ngay trước trang hiện tại, nếu có.
-- `next`: trang kế tiếp, nếu có.
-- `last`: trang cuối cùng, nếu server có thể xác định.
-- `self`: trang hiện tại.
+- `first`: the first page.
+- `prev`: the page immediately before the current page, if available.
+- `next`: the next page, if available.
+- `last`: the last page, if the server can determine it.
+- `self`: the current page.
 
-Các relation này giúp client điều hướng theo link server trả về thay vì tự tính số trang hoặc ghép query parameter. Ở trang đầu, `prev` thường không xuất hiện; ở trang cuối, `next` thường không xuất hiện. Client cần xử lý trường hợp link không có như một phần bình thường của hợp đồng hypermedia.
+These relations allow clients to navigate by following links returned by the server rather than calculating page numbers or assembling query parameters themselves. On the first page, `prev` typically does not appear; on the last page, `next` typically does not appear. Clients must treat the absence of a link as a normal part of the hypermedia contract.
 
-## Tạo link collection bằng Spring HATEOAS
+## Creating Collection Links with Spring HATEOAS
 
-`CollectionModel<T>` có thể được tạo từ danh sách model và các link dành cho collection. Ví dụ dưới đây dùng assembler để tạo representation cho từng đơn hàng, sau đó gắn các link cấp collection:
+`CollectionModel<T>` can be created from a list of models and links intended for the collection. The example below uses an assembler to build the representation for each order, then attaches collection-level links:
 
 ```java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.afford;
@@ -108,17 +108,17 @@ class OrderController {
 
     @PostMapping
     ResponseEntity<?> create(@RequestBody CreateOrderRequest request) {
-        // Gọi application service để tạo đơn hàng và trả kết quả phù hợp.
+        // Call the application service to create the order and return the appropriate result.
         return ResponseEntity.accepted().build();
     }
 }
 ```
 
-`OrderRepository`, `OrderModelAssembler`, `OrderRepresentation` và `CreateOrderRequest` là các kiểu thuộc ứng dụng. Phần thân của `create` được lược giản để tập trung vào cách xây link. `methodOn(...)` mô phỏng lời gọi phương thức controller để Spring HATEOAS suy ra URI từ mapping; nó không thực thi nghiệp vụ tạo đơn hàng.
+`OrderRepository`, `OrderModelAssembler`, `OrderRepresentation`, and `CreateOrderRequest` are application-specific types. The body of `create` is simplified to focus on how links are constructed. `methodOn(...)` simulates a controller method call so Spring HATEOAS can infer the URI from the mapping; it does not execute the order creation logic.
 
-`self` được tạo từ phương thức GET `all()`. Link `create` trỏ tới cùng URI collection nhưng gắn quan hệ tạo mới; affordance lấy metadata tương tác từ phương thức POST `create(...)`. Nếu response dùng HAL JSON thông thường, client nhận được link nhưng định dạng này không nhất thiết biểu diễn toàn bộ affordance. Khi cần mô tả method và request body cho client, hãy chọn media type hỗ trợ affordance và cấu hình tương ứng.
+`self` is built from the GET `all()` method. The `create` link points to the same collection URI but attaches the creation relation; the affordance extracts interaction metadata from the POST `create(...)` method. If the response uses plain HAL JSON, the client receives the link, though this format does not necessarily represent the full affordance. When you need to describe the method and request body for clients, choose a media type that supports affordances and configure it accordingly.
 
-Với một collection không cần affordance, có thể tạo link đơn giản:
+For a collection that does not need affordances, you can build simple links:
 
 ```java
 CollectionModel<EntityModel<OrderRepresentation>> model =
@@ -127,11 +127,11 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
         linkTo(methodOn(CustomerController.class).all()).withRel("customers"));
 ```
 
-Link `customers` ở ví dụ này cho phép client điều hướng từ collection đơn hàng tới một collection liên quan. Relation cần phản ánh ý nghĩa của đích đến và được duy trì ổn định trong hợp đồng API.
+The `customers` link in this example allows clients to navigate from the orders collection to a related collection. The relation should reflect the meaning of the target and remain stable in the API contract.
 
-## Link tìm kiếm và URI template
+## Search Links and URI Templates
 
-Nếu collection hỗ trợ lọc theo trạng thái và phân trang, API có thể công bố một link `search` dạng template. Ví dụ sau minh họa một URI template tương đối từ gốc ứng dụng:
+If the collection supports status filtering and pagination, the API can advertise a templated `search` link. The following example illustrates a URI template relative to the application root:
 
 ```java
 import org.springframework.hateoas.Link;
@@ -142,9 +142,9 @@ CollectionModel<EntityModel<OrderRepresentation>> model =
     CollectionModel.of(items, self, search);
 ```
 
-Khi triển khai thực tế, cần bảo đảm URI template phản ánh đúng route, query parameter và context path của ứng dụng. Client có thể mở rộng template bằng giá trị phù hợp, ví dụ `status=PENDING` và `page=0`. Server vẫn phải xác thực và kiểm tra các giá trị lọc, giới hạn kích thước trang, đồng thời áp dụng phân quyền cho kết quả trả về.
+In a real implementation, ensure the URI template reflects the application's actual route, query parameters, and context path. Clients can expand the template with appropriate values, such as `status=PENDING` and `page=0`. The server must still validate and check filter values, limit the page size, and enforce authorization on the returned results.
 
-Ví dụ HAL rút gọn cho link template:
+Abbreviated HAL example for a templated link:
 
 ```json
 {
@@ -160,11 +160,11 @@ Ví dụ HAL rút gọn cho link template:
 }
 ```
 
-Link template mô tả cách tạo URI theo một mẫu được công bố. Client không nên đoán tên tham số hoặc tự thêm tham số ngoài hợp đồng.
+A templated link describes how to build a URI from a published pattern. Clients should not guess parameter names or add parameters outside the contract.
 
-## Phân trang và link điều hướng collection
+## Pagination and Collection Navigation Links
 
-Với collection lớn, không nên tải tất cả phần tử trong một response. Spring Data và Spring HATEOAS có thể phối hợp để tạo `PagedModel` từ một `Page<T>`. `PagedResourcesAssembler` giúp chuyển page thành representation phân trang và tạo các link điều hướng tương ứng. Nếu endpoint cần phân trang, dùng phương thức `all(...)` dưới đây thay cho phương thức `all()` đơn giản ở ví dụ trước; hai phương thức không phải hai mapping đồng thời trên cùng route.
+For large collections, avoid loading all elements in a single response. Spring Data and Spring HATEOAS can work together to create a `PagedModel` from a `Page<T>`. `PagedResourcesAssembler` converts a page into a paged representation and builds the corresponding navigation links. If the endpoint needs pagination, use the `all(...)` method below instead of the simple `all()` method from the previous example; the two methods are not simultaneous mappings on the same route.
 
 ```java
 import org.springframework.data.domain.Page;
@@ -182,13 +182,13 @@ PagedModel<EntityModel<OrderRepresentation>> all(
 }
 ```
 
-Ví dụ giả định `OrderModelAssembler` triển khai `RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>>`, còn repository hỗ trợ truy vấn theo `Pageable`. `PagedResourcesAssembler` tạo `PagedModel` có metadata phân trang và các link điều hướng phù hợp với trang hiện tại. Các link phổ biến gồm `first`, `prev`, `self`, `next` và `last` khi trang tương ứng tồn tại.
+The example assumes `OrderModelAssembler` implements `RepresentationModelAssembler<Order, EntityModel<OrderRepresentation>>` and the repository supports querying with `Pageable`. `PagedResourcesAssembler` builds a `PagedModel` containing pagination metadata and navigation links appropriate to the current page. Common links include `first`, `prev`, `self`, `next`, and `last` when the corresponding page exists.
 
-Không nên buộc client tự tăng `page` hoặc tính `last` bằng tổng số phần tử. Server có thể thay đổi chiến lược phân trang hoặc cấu trúc URI; client theo link sẽ ít phụ thuộc hơn vào cách triển khai. Với cursor pagination, relation vẫn có thể là `next` và `prev`, dù giá trị trong URI là cursor thay vì số trang.
+Do not force clients to increment `page` themselves or calculate `last` from the total element count. The server can change its pagination strategy or URI structure; clients that follow links will be less coupled to implementation details. With cursor pagination, the relations can still be `next` and `prev`, even though the value in the URI is a cursor instead of a page number.
 
-## Collection link trong HAL JSON
+## Collection Links in HAL JSON
 
-Trong HAL JSON, link của collection nằm dưới `_links`. Các phần tử được nhúng có thể nằm dưới `_embedded`; relation dùng làm tên phần tử nhúng phụ thuộc cấu hình relation của model. Ví dụ minh họa sau tập trung vào các link cấp collection và lược bỏ phần tử:
+In HAL JSON, collection links appear under `_links`. Embedded elements can appear under `_embedded`; the relation used as the embedded entry name depends on the model's relation configuration. The following illustrative example focuses on collection-level links and omits the elements:
 
 ```json
 {
@@ -210,21 +210,21 @@ Trong HAL JSON, link của collection nằm dưới `_links`. Các phần tử �
 }
 ```
 
-`create` và `self` có thể cùng trỏ tới một URI nhưng biểu thị quan hệ khác nhau. `self` nhận diện collection; `create` biểu thị tương tác tạo phần tử mới theo hợp đồng do API công bố. Nếu client cần biết `create` dùng POST và yêu cầu body nào, hãy dùng affordance với định dạng hỗ trợ thay vì suy ra chỉ từ URL.
+`create` and `self` can point to the same URI while expressing different relations. `self` identifies the collection; `create` expresses the interaction for creating a new element according to the API contract. If clients need to know that `create` uses POST and what body it requires, use affordances with a supporting format rather than inferring it solely from the URL.
 
-## Nguyên tắc thiết kế link collection
+## Principles for Designing Collection Links
 
-- **Đặt link đúng cấp:** link của collection nằm trên `CollectionModel`; link của phần tử nằm trên model phần tử.
-- **Chọn relation theo ý nghĩa:** `self`, `next`, `prev`, `first`, `last` có ngữ nghĩa điều hướng rõ; relation nghiệp vụ tùy chỉnh cần được định nghĩa và giữ ổn định.
-- **Tạo URI từ mapping:** ưu tiên `linkTo(...)` và `methodOn(...)` để hạn chế ghép chuỗi URL thủ công.
-- **Không phát link vô nghĩa:** chỉ công bố `next` khi còn trang tiếp theo; chỉ công bố thao tác khi nó khả dụng với ngữ cảnh hiện tại.
-- **Phân biệt link và affordance:** link chỉ ra đích đến; affordance có thể mô tả phương thức và dữ liệu tương tác nếu media type hỗ trợ.
-- **Giữ hợp đồng nhất quán:** thay đổi relation hoặc ý nghĩa của link có thể ảnh hưởng client dù dữ liệu collection không đổi.
-- **Kiểm soát dữ liệu:** link không thay thế xác thực, phân quyền hoặc kiểm tra đầu vào ở endpoint đích.
+- **Place links at the right level:** collection links go on `CollectionModel`; element links go on the element model.
+- **Choose relations by semantics:** `self`, `next`, `prev`, `first`, `last` have clear navigation semantics; custom domain relations must be defined and kept stable.
+- **Build URIs from mappings:** prefer `linkTo(...)` and `methodOn(...)` to avoid manual URL string concatenation.
+- **Do not emit meaningless links:** only advertise `next` when a next page exists; only advertise an operation when it is available in the current context.
+- **Distinguish links from affordances:** a link indicates a target destination; an affordance can describe the interaction method and data if the media type supports it.
+- **Keep the contract consistent:** changing a relation or the meaning of a link can affect clients even if the collection data has not changed.
+- **Enforce data controls:** links do not replace authentication, authorization, or input validation on the target endpoint.
 
-## Kiểm thử link của collection
+## Testing Collection Links
 
-Nên kiểm thử response HTTP thực tế thay vì chỉ kiểm tra danh sách link trong unit test. Với MockMvc và HAL JSON, có thể xác nhận link collection và link phân trang:
+You should test the actual HTTP response rather than only checking the link list in unit tests. With MockMvc and HAL JSON, you can verify collection links and pagination links:
 
 ```java
 mockMvc.perform(get("/orders?page=0&size=20")
@@ -234,6 +234,6 @@ mockMvc.perform(get("/orders?page=0&size=20")
     .andExpect(jsonPath("$._links.create.href").exists());
 ```
 
-Với endpoint phân trang, kiểm tra `next` xuất hiện khi còn trang sau và vắng mặt ở trang cuối. Kiểm tra thêm rằng URI `self` giữ các bộ lọc và tham số trang hiện tại, URI `next` chuyển đúng trang, và link của từng phần tử trỏ tới đúng tài nguyên. Nếu dùng URI template, xác nhận `templated` được tuần tự hóa và tên biến đúng với contract.
+For paginated endpoints, verify that `next` appears when a subsequent page exists and is absent on the last page. Also verify that the `self` URI preserves the current filters and page parameters, that the `next` URI advances to the right page, and that each element's link points to the correct resource. If using a URI template, confirm that `templated` is serialized and that the variable names match the contract.
 
-Một collection representation tốt cho client biết collection hiện tại là gì, có thể tìm kiếm hoặc tạo phần tử ra sao, và tiếp tục điều hướng thế nào. Khi dùng `CollectionModel`, hãy thiết kế link ở cấp tập hợp một cách có chủ đích, giữ link từng phần tử riêng biệt và để client khám phá đường đi qua relation thay vì phụ thuộc vào cách server ghép URL.
+A good collection representation tells the client what the current collection is, how to search or create elements, and how to continue navigating. When using `CollectionModel`, design collection-level links intentionally, keep per-element links separate, and let clients discover paths through relations rather than depending on how the server constructs URLs.

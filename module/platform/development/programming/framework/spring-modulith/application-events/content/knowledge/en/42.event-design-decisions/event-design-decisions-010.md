@@ -1,100 +1,100 @@
-# Ghi lại quyết định
+# Documenting Decisions
 
-Trong module SPRING_MODULITH_APPLICATION_EVENTS, application events tạo ra các ranh giới giao tiếp giữa module phát và module nhận. Những lựa chọn như event nào được công bố, payload chứa dữ liệu gì, listener chạy khi nào, có externalize hay không, retry ra sao và ai sở hữu contract đều ảnh hưởng tới khả năng bảo trì của hệ thống. Khi chỉ lưu code mà không ghi lại lý do, người phát triển sau này khó biết lựa chọn nào là chủ ý kiến trúc, lựa chọn nào chỉ là chi tiết triển khai tạm thời.
+In the SPRING_MODULITH_APPLICATION_EVENTS module, application events establish communication boundaries between emitting modules and receiving modules. Choices such as which events are published, what data payloads contain, when listeners run, whether events are externalized, how retries work, and who owns the contract all affect system maintainability. When only code is saved without recording the rationale, future developers struggle to distinguish intentional architectural choices from temporary implementation details.
 
-Ghi lại quyết định bằng Architecture Decision Record (ADR) giúp lưu bối cảnh, lựa chọn đã cân nhắc, quyết định được chấp nhận và hệ quả của nó. ADR tạo ra lịch sử có thể tra cứu để nhóm phát triển hiểu vì sao event được thiết kế theo cách hiện tại, biết giới hạn cần giữ và có cơ sở đánh giá khi bối cảnh thay đổi.
+Documenting decisions with an Architecture Decision Record (ADR) preserves context, options considered, the accepted decision, and its consequences. ADRs create a searchable history so the development team understands why events were designed the way they are, knows which boundaries must be preserved, and has a baseline for re-evaluating when context changes.
 
-## 1. ADR là gì?
+## 1. What is an ADR?
 
-Architecture Decision Record là tài liệu ngắn ghi lại một quyết định kiến trúc quan trọng tại thời điểm quyết định được đưa ra. ADR tập trung vào một câu hỏi cụ thể, ví dụ:
+An Architecture Decision Record is a short document capturing a significant architectural decision at the time the decision is made. An ADR focuses on a specific question, for example:
 
-- Module Orders phát `OrderConfirmed` sau khi transaction commit hay trước commit?
-- Event contract dùng immutable DTO hay truyền JPA entity?
-- Consumer nhận snapshot dữ liệu hay chỉ nhận aggregate ID?
-- Event nội bộ có được externalize sang broker không?
-- Hệ thống xử lý publication chưa hoàn tất bằng retry, resubmit hay quy trình vận hành?
-- Event version được biểu diễn trong type name hay schema metadata?
+- Does the Orders module emit `OrderConfirmed` after transaction commit or before commit?
+- Does the event contract use an immutable DTO or pass a JPA entity?
+- Do consumers receive a data snapshot or only an aggregate ID?
+- Is an internal event externalized to a broker?
+- Does the system handle incomplete publications via retries, resubmission, or an operational procedure?
+- Is the event version represented in the type name or in schema metadata?
 
-ADR không phải tài liệu mô tả toàn bộ hệ thống, không phải biên bản họp theo trình tự thời gian và cũng không phải event payload được gửi tới listener. Nó lưu lại lý do và hệ quả của một quyết định để người đọc có thể hiểu, áp dụng và xem xét lại quyết định đó.
+An ADR is not a full-system overview, not chronological meeting minutes, and not an event payload sent to listeners. It records the rationale and consequences of a decision so readers can understand, apply, and revisit that decision.
 
-## 2. Vì sao cần ghi lại quyết định về application events?
+## 2. Why document application event decisions?
 
-Event-driven design có nhiều lựa chọn liên quan chặt chẽ với nhau. Một thay đổi nhỏ ở publisher có thể ảnh hưởng listener, transaction boundary, Event Publication Registry, externalization, broker và consumer.
+Event-driven design involves many tightly interrelated choices. A small change in a publisher can affect listeners, transaction boundaries, the Event Publication Registry, externalization, brokers, and consumers.
 
-ADR giúp:
+ADRs help to:
 
-- **Giữ bối cảnh:** giải thích vấn đề nghiệp vụ hoặc kỹ thuật khiến nhóm cần quyết định.
-- **Làm rõ trade-off:** ghi cả lợi ích, chi phí và rủi ro của lựa chọn được chọn.
-- **Giảm tranh luận lặp lại:** người mới có thể đọc lý do đã được cân nhắc thay vì suy đoán.
-- **Giữ ranh giới module:** chỉ rõ module nào sở hữu event contract và consumer được phép phụ thuộc vào phần nào.
-- **Hỗ trợ vận hành:** lưu các giả định về retry, idempotency, retention, ordering và phục hồi.
-- **Hỗ trợ migration:** biết consumer nào bị ảnh hưởng khi contract hoặc cơ chế giao event thay đổi.
+- **Preserve context:** explain the business or technical problem that forced the team to decide.
+- **Clarify trade-offs:** document benefits, costs, and risks of the chosen option.
+- **Reduce repeated debates:** newcomers can read the reasoning already weighed instead of guessing.
+- **Protect module boundaries:** specify which module owns the event contract and what consumers are allowed to depend on.
+- **Support operations:** record assumptions about retries, idempotency, retention, ordering, and recovery.
+- **Support migrations:** identify which consumers are affected when contracts or event delivery mechanisms change.
 
-Một ADR tốt giúp trả lời câu hỏi “Vì sao hệ thống làm như vậy?” và “Điều gì sẽ bị ảnh hưởng nếu thay đổi?”.
+A good ADR answers "Why does the system work this way?" and "What is affected if this changes?".
 
-## 3. Khi nào nên tạo ADR?
+## 3. When should you create an ADR?
 
-Không cần tạo ADR cho mọi thay đổi code. Hãy ghi lại khi quyết định có tác động lâu dài, ảnh hưởng nhiều module hoặc khó đảo ngược.
+You do not need an ADR for every code change. Document when a decision has long-term impact, affects multiple modules, or is hard to reverse.
 
-| Tình huống | Có nên ghi ADR? | Lý do |
+| Situation | Should write an ADR? | Reason |
 | --- | --- | --- |
-| Chọn event DTO làm contract giữa hai module | Nên | Ảnh hưởng coupling và cách consumer sử dụng dữ liệu |
-| Chọn xử lý listener sau commit và bất đồng bộ | Nên | Ảnh hưởng transaction, độ trễ và cách kiểm thử |
-| Chọn Event Publication Registry có persistence | Nên | Ảnh hưởng khả năng phục hồi publication sau restart |
-| Chọn externalize event sang Kafka hoặc broker khác | Nên | Ảnh hưởng topology, contract, bảo mật và vận hành |
-| Chọn chính sách retry, idempotency và dead-letter | Nên | Ảnh hưởng độ tin cậy và side effect |
-| Thay tên biến cục bộ trong listener | Thường không | Không làm thay đổi kiến trúc hoặc contract |
-| Chỉnh format log theo convention đã thống nhất | Thường không | Có thể theo coding guideline thông thường |
-| Thay serializer hoặc schema theo cách ảnh hưởng consumer | Nên | Có thể phá vỡ tương thích và replay |
+| Choosing an event DTO as the contract between two modules | Yes | Affects coupling and how consumers use data |
+| Choosing after-commit and asynchronous listener execution | Yes | Affects transactions, latency, and testing approach |
+| Choosing a persistent Event Publication Registry | Yes | Affects publication recovery across restarts |
+| Choosing to externalize events to Kafka or another broker | Yes | Affects topology, contracts, security, and operations |
+| Choosing retry, idempotency, and dead-letter policies | Yes | Affects reliability and side effects |
+| Renaming a local variable inside a listener | Usually no | Does not alter architecture or contracts |
+| Adjusting log formatting to match an agreed convention | Usually no | Can follow standard coding guidelines |
+| Changing serializers or schemas in a way that affects consumers | Yes | Can break compatibility and replay |
 
-Quyết định nhỏ vẫn có thể được ghi trong một ADR hiện có nếu nó là hệ quả của quyết định đó. Tránh tạo quá nhiều tài liệu cho các lựa chọn không có tác động kiến trúc.
+Smaller decisions can still be noted inside an existing ADR if they are consequences of that decision. Avoid creating excessive documentation for choices with no architectural impact.
 
-## 4. Nguyên tắc viết ADR
+## 4. Principles for writing ADRs
 
-Một ADR hữu ích nên tuân theo các nguyên tắc:
+A useful ADR should follow these principles:
 
-1. **Một quyết định chính:** mỗi ADR giải quyết một câu hỏi có phạm vi rõ ràng. Nếu có hai quyết định độc lập, tách thành hai ADR và liên kết chúng.
-2. **Ghi tại thời điểm quyết định:** lưu bối cảnh và các phương án khi nhóm còn nhớ vì sao chúng được cân nhắc.
-3. **Nêu lựa chọn thay thế:** ghi phương án đã xem xét và lý do không chọn, tránh chỉ ghi kết quả cuối cùng.
-4. **Ghi hệ quả thực tế:** bao gồm cả chi phí, giới hạn, công việc vận hành và rủi ro.
-5. **Dùng ngôn ngữ cụ thể:** nêu module, event type, transaction boundary, consumer và điều kiện áp dụng.
-6. **Giữ lịch sử:** khi quyết định thay đổi, tạo ADR mới supersede ADR cũ thay vì viết lại quá khứ.
-7. **Có thể truy vết:** liên kết ADR với code, schema, test, dashboard hoặc issue liên quan.
+1. **One primary decision:** each ADR addresses one clearly scoped question. If two decisions are independent, split them into two ADRs and link them.
+2. **Write at decision time:** capture context and options while the team still remembers why they were evaluated.
+3. **State alternatives:** record considered options and why they were rejected, avoiding recording only the final outcome.
+4. **Document practical consequences:** include costs, constraints, operational work, and risks.
+5. **Use concrete language:** name modules, event types, transaction boundaries, consumers, and applicability conditions.
+6. **Preserve history:** when a decision changes, create a new ADR superseding the old one rather than rewriting the past.
+7. **Keep traceable:** link the ADR to related code, schemas, tests, dashboards, or issues.
 
-ADR không cần dài. Một quyết định đơn giản có thể chỉ cần một trang, nhưng phải đủ thông tin để người đọc hiểu bối cảnh và hệ quả.
+An ADR does not need to be long. A straightforward decision may need only one page, provided it gives readers enough information to understand context and consequences.
 
-## 5. Cấu trúc chuẩn của một ADR
+## 5. Standard structure of an ADR
 
-Một cấu trúc thực tế có thể gồm:
+A practical structure may include:
 
-| Phần | Câu hỏi cần trả lời |
+| Section | Question to answer |
 | --- | --- |
-| ID và tiêu đề | Đây là quyết định nào? |
-| Status | Đề xuất, đã chấp nhận, bị từ chối hay đã được thay thế? |
-| Date và deciders | Quyết định được ghi khi nào và ai chịu trách nhiệm? |
-| Context | Vấn đề và bối cảnh hiện tại là gì? |
-| Decision drivers | Những tiêu chí nào quan trọng? |
-| Options considered | Các phương án nào đã được cân nhắc? |
-| Decision | Nhóm chọn phương án nào và phạm vi áp dụng ra sao? |
-| Consequences | Lợi ích, chi phí, rủi ro và công việc tiếp theo là gì? |
-| Validation | Làm sao xác minh quyết định được triển khai đúng? |
-| References | Code, schema, test, dashboard hoặc ADR liên quan nằm ở đâu? |
+| ID and title | What is this decision? |
+| Status | Proposed, accepted, rejected, or superseded? |
+| Date and deciders | When was the decision recorded and who is accountable? |
+| Context | What is the current problem and background? |
+| Decision drivers | Which criteria matter? |
+| Options considered | Which alternatives were evaluated? |
+| Decision | Which option did the team choose and what is its scope? |
+| Consequences | What are the benefits, costs, risks, and follow-up tasks? |
+| Validation | How do we verify the decision is implemented properly? |
+| References | Where are related code, schemas, tests, dashboards, or ADRs located? |
 
-Không bắt buộc mọi ADR phải có cùng độ dài. Có thể bỏ phần không liên quan, nhưng Context, Decision, Consequences và Status nên luôn rõ ràng.
+Not every ADR needs the same length. Irrelevant sections can be omitted, yet Context, Decision, Consequences, and Status should always remain clear.
 
-## 6. Vòng đời và trạng thái ADR
+## 6. ADR lifecycle and statuses
 
-Trạng thái giúp người đọc biết quyết định đang ở giai đoạn nào:
+Statuses tell readers what stage a decision is in:
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Proposed | Đang được đề xuất và chờ xem xét |
-| Accepted | Đã được chấp nhận và là hướng triển khai hiện hành |
-| Rejected | Đã xem xét nhưng không chọn |
-| Deprecated | Không còn khuyến nghị áp dụng cho phần mới, nhưng vẫn có thể tồn tại trong hệ thống |
-| Superseded | Đã được thay thế bởi một ADR khác |
+| Proposed | Currently proposed and awaiting review |
+| Accepted | Approved and represents the active implementation direction |
+| Rejected | Considered and not chosen |
+| Deprecated | No longer recommended for new work, though it may still exist in the system |
+| Superseded | Replaced by another ADR |
 
-Một luồng thông thường:
+A typical flow:
 
 ~~~mermaid
 stateDiagram-v2
@@ -106,107 +106,107 @@ stateDiagram-v2
     Deprecated --> Superseded
 ~~~
 
-Không dùng `Accepted` chỉ vì code đã được merge nếu quyết định chưa được người có trách nhiệm xem xét. Ngược lại, nếu quyết định đã được chấp nhận nhưng triển khai chưa hoàn tất, ADR vẫn có thể là Accepted và ghi rõ implementation status hoặc follow-up.
+Do not mark an ADR `Accepted` merely because code was merged if responsible stakeholders have not reviewed the decision. Conversely, if a decision has been accepted while implementation is still underway, the ADR can still be Accepted with implementation status or follow-ups explicitly noted.
 
-Khi ADR cũ bị thay thế, cập nhật trạng thái của ADR cũ và thêm liên kết tới ADR mới. Giữ nguyên phần Context, Decision và Consequences lịch sử để người đọc biết hệ thống đã đi qua những lựa chọn nào.
+When an older ADR is replaced, update the old ADR's status and add a link to the new ADR. Keep the historical Context, Decision, and Consequences intact so readers can see which choices the system went through.
 
-## 7. Ghi bối cảnh và tiêu chí quyết định
+## 7. Documenting context and decision drivers
 
-Context cần mô tả tình huống đủ cụ thể để người đọc hiểu vì sao cần quyết định. Với application events, có thể nêu:
+Context should describe the situation concretely enough for readers to understand why a decision was needed. For application events, you can include:
 
-- Module phát và các module hoặc service tiêu thụ.
-- Luồng nghiệp vụ và invariant cần bảo vệ.
-- Event hiện tại, payload và transaction boundary.
-- Lưu lượng, độ trễ và yêu cầu phục hồi.
-- Hạn chế về bảo mật, dữ liệu cá nhân và retention.
-- Những consumer hoặc phiên bản đang tồn tại.
+- Emitting module and consuming modules or services.
+- Business flow and invariants to protect.
+- Current events, payloads, and transaction boundaries.
+- Traffic volume, latency, and recovery requirements.
+- Security, personal data, and retention constraints.
+- Existing consumers or deployed versions.
 
-Decision drivers là tiêu chí dùng để so sánh phương án. Ví dụ:
+Decision drivers are the criteria used to compare options. For example:
 
-- Giữ ranh giới module và giảm compile-time coupling.
-- Không phát event cho transaction đã rollback.
-- Có thể phục hồi listener sau khi ứng dụng restart.
-- Consumer không tạo side effect trùng khi retry.
-- Hỗ trợ thay đổi schema mà không buộc mọi consumer deploy đồng thời.
-- Có thể quan sát backlog và điều tra event lỗi.
+- Preserve module boundaries and reduce compile-time coupling.
+- Never emit events for rolled-back transactions.
+- Recover listeners after application restarts.
+- Prevent consumers from producing duplicate side effects on retries.
+- Support schema changes without forcing all consumers to deploy simultaneously.
+- Observe backlogs and investigate failed events.
 
-Tránh ghi Context chung chung như “cần hệ thống linh hoạt hơn”. Hãy mô tả vấn đề quan sát được và tác động nếu không giải quyết.
+Avoid generic Context statements such as "the system needs more flexibility." Describe the observable problem and the impact of leaving it unsolved.
 
-## 8. So sánh phương án và ghi trade-off
+## 8. Comparing options and recording trade-offs
 
-ADR cần cho thấy nhóm đã cân nhắc những lựa chọn thực tế. Ví dụ khi thiết kế payload event:
+An ADR should show that the team evaluated realistic alternatives. For example, when designing an event payload:
 
-| Phương án | Lợi ích | Chi phí hoặc rủi ro |
+| Option | Benefits | Costs or risks |
 | --- | --- | --- |
-| Publish trực tiếp JPA entity | Ít code chuyển đổi ban đầu | Rò rỉ persistence model, lazy loading, serialization và coupling |
-| Chỉ publish aggregate ID | Payload nhỏ, ít lộ dữ liệu | Consumer phải query lại; dữ liệu đọc có thể đã thay đổi so với thời điểm event |
-| Publish immutable DTO với snapshot tối thiểu | Contract rõ, consumer có dữ liệu tại thời điểm event | Cần quản lý schema/version và chọn field cẩn thận |
+| Publish JPA entity directly | Minimal initial mapping code | Leaks persistence model, lazy loading, serialization, and coupling |
+| Publish aggregate ID only | Small payload, minimal data exposure | Consumers must re-query; read data may reflect state newer than event time |
+| Publish immutable DTO with minimal snapshot | Clear contract, consumers have event-time data | Requires schema/version management and careful field selection |
 
-Đừng chỉ liệt kê ưu điểm của phương án được chọn. Ghi cả điều phải đánh đổi, ví dụ DTO cần được duy trì khi nghiệp vụ thay đổi hoặc snapshot có thể chứa dữ liệu nhạy cảm cần bảo vệ.
+Do not list only the advantages of the chosen option. Record what is traded off as well—for instance, DTOs must be maintained as business rules evolve, or snapshots may contain sensitive data requiring protection.
 
-## 9. Các quyết định event thường cần ghi lại
+## 9. Event decisions commonly worth documenting
 
-Trong module Spring Modulith, những chủ đề sau thường đáng có ADR riêng khi chúng ảnh hưởng nhiều thành phần:
+In a Spring Modulith module, the following topics often warrant their own ADRs when they affect multiple components:
 
-### 9.1. Ranh giới và quyền sở hữu event
+### 9.1. Event boundaries and ownership
 
-Ghi rõ module nào sở hữu sự thật nghiệp vụ và contract nào được công bố. Consumer nên phụ thuộc vào event DTO hoặc API công khai; không phụ thuộc entity, repository hay implementation nội bộ của module phát.
+Specify which module owns the business fact and which contract is published. Consumers should depend on event DTOs or public APIs; they must not depend on internal entities, repositories, or implementations of the emitting module.
 
-### 9.2. Thời điểm publish và transaction
+### 9.2. Publication timing and transactions
 
-Ghi rõ event được publish trong transaction nào, listener chạy đồng bộ hay bất đồng bộ, có yêu cầu sau commit hay không và điều gì xảy ra khi transaction rollback. Với listener dùng `@ApplicationModuleListener`, cần mô tả hành vi sau commit và transaction xử lý listener theo cấu hình Spring Modulith đang áp dụng.
+Specify which transaction publishes the event, whether listeners run synchronously or asynchronously, whether post-commit execution is required, and what happens on rollback. For listeners using `@ApplicationModuleListener`, describe post-commit behavior and listener transaction handling per the active Spring Modulith configuration.
 
-### 9.3. Payload và schema
+### 9.3. Payloads and schemas
 
-Ghi lý do chọn ID hay snapshot, các field được công bố, đơn vị, timezone, nullability, dữ liệu nhạy cảm và quy tắc versioning. Nếu có integration event, ghi type identifier và serialization contract.
+Document why IDs or snapshots were chosen, published fields, units, timezones, nullability, sensitive data, and versioning rules. For integration events, record type identifiers and serialization contracts.
 
-### 9.4. Độ tin cậy và phục hồi
+### 9.4. Reliability and recovery
 
-Ghi cơ chế publication tracking, persistence, retry budget, backoff, idempotency, ordering, quarantine và cách resubmit. Phân biệt retry lời gọi dependency bên trong listener với phục hồi publication của registry.
+Document publication tracking mechanisms, persistence, retry budgets, backoff, idempotency, ordering, quarantine, and resubmission procedures. Distinguish retrying dependency calls inside a listener from recovering publications via the registry.
 
-### 9.5. Externalization và routing
+### 9.5. Externalization and routing
 
-Ghi event nào được externalize, destination logic, broker/topic, partition key hoặc routing key, consumer sở hữu và cách xử lý message không hỗ trợ version.
+Record which events are externalized, logical destinations, brokers/topics, partition keys or routing keys, consumer owners, and handling of unsupported message versions.
 
-### 9.6. Bảo mật và retention
+### 9.6. Security and retention
 
-Ghi dữ liệu nào được phép xuất khỏi module, cách mã hóa, quyền truy cập, retention của publication/message/DLT và cách loại bỏ dữ liệu nhạy cảm khỏi log.
+Record which data is permitted to leave the module, encryption, access controls, retention for publications/messages/DLTs, and how sensitive data is kept out of logs.
 
 ### 9.7. Observability
 
-Ghi các metric, log field, trace context, SLO và alert cần có. Xác định ai theo dõi pending publication, oldest pending age, listener failure và consumer lag.
+Document required metrics, log fields, trace context, SLOs, and alerts. Define who monitors pending publications, oldest pending age, listener failures, and consumer lag.
 
-## 10. Ví dụ ADR: công bố OrderConfirmed dưới dạng DTO bất biến
+## 10. Example ADR: publishing OrderConfirmed as an immutable DTO
 
-Ví dụ sau minh họa một ADR hoàn chỉnh cho quyết định payload. ID, ngày và tên nhóm chỉ là dữ liệu mẫu; dự án thực tế cần dùng quy ước và người chịu trách nhiệm của mình.
+The following example illustrates a complete ADR for a payload decision. IDs, dates, and team names are sample data; real projects should use their own conventions and accountable owners.
 
-### ADR-017 — Dùng immutable DTO cho event OrderConfirmed
+### ADR-017 — Use an immutable DTO for the OrderConfirmed event
 
 **Status:** Accepted  
 **Date:** 2026-11-25  
-**Deciders:** Nhóm Orders và nhóm Inventory  
-**Scope:** Contract event giữa module Orders và các consumer nội bộ cần biết đơn hàng đã được xác nhận
+**Deciders:** Orders team and Inventory team  
+**Scope:** Event contract between the Orders module and internal consumers needing to know an order was confirmed
 
 #### Context
 
-Module Orders phát event khi đơn hàng chuyển sang trạng thái CONFIRMED. Module Inventory và một số projection cần biết mã đơn hàng, thời điểm xác nhận và số tiền tại thời điểm đó. Trước đây, listener nhận trực tiếp JPA entity `Order`, khiến consumer phụ thuộc association `Customer` và `OrderLine`, đồng thời có nguy cơ lazy loading sau khi transaction nguồn kết thúc.
+The Orders module emits an event when an order transitions to CONFIRMED. The Inventory module and several projections need the order ID, confirmation timestamp, and amount at that moment. Previously, listeners received the JPA entity `Order` directly, coupling consumers to `Customer` and `OrderLine` associations and risking lazy-loading failures after the source transaction ended.
 
 #### Decision drivers
 
-- Consumer không phụ thuộc persistence model của Orders.
-- Event có thể được xử lý bất đồng bộ và retry.
-- Consumer cần snapshot số tiền tại thời điểm xác nhận.
-- Payload chỉ chứa dữ liệu cần thiết và không đưa thông tin cá nhân không liên quan.
+- Consumers must not depend on the Orders persistence model.
+- Events must be safe for asynchronous processing and retries.
+- Consumers need a snapshot of the amount at confirmation time.
+- Payloads must contain only required data and exclude unrelated personal details.
 
 #### Options considered
 
-1. Publish JPA entity `Order`: ít code mapping nhưng tạo coupling và rủi ro lazy loading/serialization.
-2. Publish riêng `orderId`: payload nhỏ nhưng consumer cần query lại; kết quả có thể phản ánh trạng thái mới hơn thời điểm event phát.
-3. Publish immutable DTO với ID và snapshot tối thiểu: cần duy trì contract nhưng giữ được ý nghĩa sự kiện tại thời điểm phát.
+1. Publish the JPA entity `Order`: less mapping code, but creates coupling and lazy-loading/serialization risks.
+2. Publish `orderId` only: small payload, but consumers must re-query; results may reflect state newer than when the event fired.
+3. Publish an immutable DTO with ID and minimal snapshot: requires maintaining a contract, yet preserves event meaning at emission time.
 
 #### Decision
 
-Chọn phương án 3. Event contract V1 dùng immutable record:
+Select option 3. The V1 event contract uses an immutable record:
 
 ~~~java
 import java.math.BigDecimal;
@@ -223,96 +223,96 @@ public record OrderConfirmedV1(
 }
 ~~~
 
-Publisher tạo DTO từ aggregate trong transaction sau khi xác nhận đơn hàng. Listener nhận DTO và không truy cập entity hoặc repository nội bộ của Orders. Nếu một consumer cần trạng thái hiện tại, nó sử dụng query API công khai của Orders; nếu cần giá trị tại thời điểm event, nó dùng snapshot trong payload.
+The publisher constructs the DTO from the aggregate inside the transaction after confirming the order. Listeners receive the DTO and do not access internal Orders entities or repositories. If a consumer needs current state, it uses the public Orders query API; if it needs values at event time, it uses the snapshot in the payload.
 
 #### Consequences
 
-**Tích cực:**
+**Positive:**
 
-- Consumer không phụ thuộc entity hoặc quan hệ JPA của Orders.
-- Payload độc lập với persistence context và có thể serialize.
-- Snapshot giữ đúng số tiền tại thời điểm xác nhận.
-- Event ID và aggregate version hỗ trợ idempotency và phát hiện thứ tự.
+- Consumers do not depend on Orders entities or JPA relationships.
+- The payload is independent of persistence contexts and is serializable.
+- The snapshot preserves the exact amount at confirmation time.
+- Event ID and aggregate version support idempotency and ordering detection.
 
-**Đánh đổi và trách nhiệm:**
+**Trade-offs and responsibilities:**
 
-- Nhóm Orders phải duy trì contract và quản lý version khi thay đổi không tương thích.
-- Consumer cần xác định rõ field nào dùng snapshot, field nào cần query trạng thái hiện tại.
-- Payload vẫn cần được kiểm soát quyền truy cập và retention.
-- Listener phải xử lý event trùng một cách idempotent.
+- The Orders team must maintain the contract and manage versions on incompatible changes.
+- Consumers must clearly distinguish which fields use the snapshot vs. which require querying current state.
+- Payloads still require access controls and retention governance.
+- Listeners must handle duplicate events idempotently.
 
 #### Validation
 
-- Module test xác minh publisher tạo đúng DTO và không publish entity.
-- Serialization contract test xác minh payload V1 có thể đọc lại.
-- Listener test xác minh xử lý DTO sau commit.
-- Retry test xác minh event ID không tạo side effect trùng.
-- Module boundary test xác minh consumer không phụ thuộc repository nội bộ của Orders.
+- Module tests verify the publisher emits the expected DTO and does not publish entities.
+- Serialization contract tests verify V1 payloads can be deserialized.
+- Listener tests verify DTO processing after commit.
+- Retry tests verify repeating an event ID creates no duplicate side effects.
+- Module boundary tests verify consumers do not depend on internal Orders repositories.
 
 #### References
 
 - Event type: `OrderConfirmedV1`.
-- Publisher: use case xác nhận đơn hàng trong module Orders.
-- Consumer: projection/listener thuộc module Inventory.
-- Contract test và module boundary test của event.
+- Publisher: order confirmation use case in the Orders module.
+- Consumer: projection/listener in the Inventory module.
+- Event contract tests and module boundary tests.
 
-ADR này quyết định hình dạng contract. Các quyết định độc lập như externalize sang broker nào, retry policy bao nhiêu lần hoặc retention bao lâu có thể được ghi ở ADR riêng và liên kết với ADR-017.
+This ADR decides contract shape. Independent decisions—such as which broker to externalize to, how many retries to configure, or retention duration—can be recorded in separate ADRs linked to ADR-017.
 
-## 11. Mẫu ADR để tái sử dụng
+## 11. Reusable ADR template
 
-Có thể dùng mẫu sau cho quyết định event tiếp theo:
+You can use the following template for upcoming event decisions:
 
 ~~~markdown
-# ADR-NNN — <Tiêu đề quyết định>
+# ADR-NNN — <Decision title>
 
 **Status:** Proposed | Accepted | Rejected | Deprecated | Superseded
 **Date:** YYYY-MM-DD
-**Deciders:** <Vai trò hoặc nhóm chịu trách nhiệm>
-**Scope:** <Module, event hoặc consumer bị ảnh hưởng>
+**Deciders:** <Accountable roles or teams>
+**Scope:** <Affected modules, events, or consumers>
 
 ## Context
 
-<Vấn đề, bối cảnh hiện tại và lý do cần quyết định.>
+<The problem, current background, and why a decision is needed.>
 
 ## Decision drivers
 
-- <Tiêu chí 1>
-- <Tiêu chí 2>
+- <Criterion 1>
+- <Criterion 2>
 
 ## Options considered
 
-1. <Phương án A>: lợi ích và hạn chế.
-2. <Phương án B>: lợi ích và hạn chế.
+1. <Option A>: benefits and limitations.
+2. <Option B>: benefits and limitations.
 
 ## Decision
 
-<Phương án được chọn, phạm vi áp dụng và quy tắc cụ thể.>
+<Chosen option, scope of applicability, and concrete rules.>
 
 ## Consequences
 
 ### Positive
-- <Lợi ích>
+- <Benefits>
 
 ### Negative / trade-offs
-- <Chi phí, giới hạn hoặc rủi ro>
+- <Costs, constraints, or risks>
 
 ### Operational impact
-- <Metrics, retry, retention, runbook hoặc migration>
+- <Metrics, retries, retention, runbooks, or migrations>
 
 ## Validation
 
-- <Test hoặc tiêu chí xác minh>
+- <Tests or verification criteria>
 
 ## References
 
-- <Code, contract, schema, dashboard hoặc ADR liên quan>
+- <Related code, contracts, schemas, dashboards, or ADRs>
 ~~~
 
-Mẫu là điểm bắt đầu, không phải biểu mẫu bắt buộc. Hãy điều chỉnh các mục để phù hợp với quyết định, nhưng không bỏ qua bối cảnh, phương án thay thế và hệ quả.
+The template is a starting point, not a rigid form. Adapt sections to fit the decision, without omitting context, alternatives, and consequences.
 
-## 12. Tổ chức ADR trong repository
+## 12. Organizing ADRs in a repository
 
-Đặt ADR ở vị trí dễ tìm và có lịch sử version control. Ví dụ:
+Place ADRs in a discoverable location under version control. For example:
 
 ~~~text
 docs/
@@ -324,69 +324,69 @@ docs/
     ADR-017-order-confirmed-immutable-dto.md
 ~~~
 
-Index `README.md` có thể liệt kê ID, tiêu đề, status và liên kết tới ADR. Tên file và ID nên ổn định; không đổi ID chỉ vì tiêu đề được chỉnh sửa.
+A `README.md` index can list IDs, titles, statuses, and links to ADRs. File names and IDs should remain stable; do not change an ID simply because a title was edited.
 
-Với module lớn, có thể đặt ADR gần tài liệu kiến trúc của module hoặc dùng thư mục ADR chung cho toàn repository. Điều quan trọng là nhóm biết một quyết định được lưu ở đâu và có thể tìm theo event type, module hoặc chủ đề.
+For large modules, ADRs can live alongside the module's architecture docs or in a repository-wide ADR directory. What matters is that the team knows where decisions live and can search by event type, module, or topic.
 
-Không lưu ADR chỉ trong chat, email hoặc biên bản họp không được quản lý version. Những nơi đó có thể hỗ trợ thảo luận, nhưng bản quyết định được chấp nhận cần có một nguồn chuẩn.
+Do not leave ADRs solely in unversioned chats, emails, or meeting notes. Those channels support discussion, whereas accepted decisions need an authoritative source.
 
-## 13. Liên kết ADR với code và vận hành
+## 13. Linking ADRs to code and operations
 
-ADR chỉ có giá trị khi có thể đối chiếu với hệ thống thực tế. Hãy liên kết tới:
+An ADR is only valuable when it can be cross-checked against the running system. Link to:
 
-- Event record hoặc schema được quyết định.
-- Publisher và listener có liên quan.
-- Cấu hình `@ApplicationModuleListener`, `@Externalized` hoặc adapter tương ứng.
-- Module boundary test và contract test.
-- Dashboard, metric, alert và runbook.
-- ADR trước đó hoặc ADR thay thế.
+- The decided event record or schema.
+- Relevant publishers and listeners.
+- Configuration for `@ApplicationModuleListener`, `@Externalized`, or corresponding adapters.
+- Module boundary tests and contract tests.
+- Dashboards, metrics, alerts, and runbooks.
+- Prior or superseding ADRs.
 
-Khi triển khai khác với quyết định, cần làm rõ đó là sai lệch tạm thời, implementation chưa hoàn tất hay một quyết định mới. Không để ADR Accepted mô tả một hệ thống đã thay đổi mà không có liên kết cập nhật.
+When implementation diverges from a decision, clarify whether it is a temporary deviation, an unfinished rollout, or a new decision. Never leave an Accepted ADR describing a changed system without an updated link.
 
-## 14. Xem xét lại và thay thế quyết định
+## 14. Revisiting and superseding decisions
 
-Quyết định có thể cần xem xét lại khi:
+A decision may need re-evaluation when:
 
-- Lưu lượng hoặc yêu cầu độ trễ thay đổi đáng kể.
-- Xuất hiện consumer mới hoặc hệ thống bên ngoài mới.
-- Event contract cần version mới.
-- Chính sách bảo mật hoặc retention thay đổi.
-- Một dependency hoặc broker không còn phù hợp.
-- Retry/backlog thường xuyên vượt SLO.
-- Framework hoặc persistence adapter thay đổi cách xử lý publication.
+- Traffic volume or latency requirements shift significantly.
+- New consumers or new external systems appear.
+- Event contracts require a new version.
+- Security or retention policies change.
+- A dependency or broker no longer fits.
+- Retries/backlogs frequently breach SLOs.
+- Frameworks or persistence adapters change how publications are handled.
 
-Khi xem xét lại, dùng ADR cũ làm bối cảnh. Nếu giữ quyết định, ghi nhận lý do tiếp tục giữ khi cần. Nếu thay đổi, tạo ADR mới, giải thích yếu tố mới và đánh dấu ADR trước là Superseded. Cập nhật liên kết từ ADR cũ sang ADR mới.
+When revisiting, use the old ADR as context. If keeping the decision, document why it continues to hold as needed. If changing, create a new ADR, explain the new factors, and mark the previous ADR Superseded. Update the link from the old ADR to the new ADR.
 
-Không sửa nội dung lịch sử để khiến quyết định cũ trông như đã chọn phương án hiện tại ngay từ đầu. Lịch sử trung thực giúp nhóm hiểu vì sao kiến trúc thay đổi.
+Do not edit historical content to make an old decision look as though it chose the current option from the start. Honest history helps teams understand why the architecture evolved.
 
-## 15. Những sai lầm cần tránh
+## 15. Mistakes to avoid
 
-- Ghi quyết định mà không ghi bối cảnh hoặc vấn đề cần giải quyết.
-- Chỉ ghi phương án được chọn, bỏ qua lựa chọn thay thế.
-- Không ghi trade-off, chi phí vận hành hoặc rủi ro.
-- Gộp nhiều quyết định độc lập vào một ADR quá lớn.
-- Tạo ADR cho mọi thay đổi code nhỏ khiến tài liệu khó tìm.
-- Để ADR Proposed nhưng người đọc tưởng đó là quyết định đã được chấp nhận.
-- Viết lại ADR cũ khi kiến trúc thay đổi, làm mất lịch sử.
-- Không liên kết ADR với code, schema, test và runbook.
-- Ghi lựa chọn như `@ApplicationModuleListener` mà không nêu lý do, transaction boundary và hệ quả.
-- Nhầm ADR với event log hoặc payload application event.
+- Recording a decision without recording context or the problem being solved.
+- Recording only the chosen option while omitting alternatives.
+- Omitting trade-offs, operational costs, or risks.
+- Cramming multiple independent decisions into one oversized ADR.
+- Creating an ADR for every minor code change, making docs hard to browse.
+- Leaving an ADR as Proposed while readers assume it is already accepted.
+- Rewriting old ADRs when architecture changes, erasing history.
+- Failing to link ADRs with code, schemas, tests, and runbooks.
+- Recording a choice like `@ApplicationModuleListener` without stating rationale, transaction boundaries, and consequences.
+- Confusing ADRs with event logs or application event payloads.
 
-## 16. Checklist trước khi chấp nhận ADR
+## 16. Checklist before accepting an ADR
 
-Trước khi chuyển ADR sang Accepted, hãy xác nhận:
+Before moving an ADR to Accepted, confirm:
 
-- Vấn đề và phạm vi quyết định được mô tả cụ thể.
-- Module sở hữu event và các consumer bị ảnh hưởng được xác định.
-- Tiêu chí quyết định phản ánh yêu cầu nghiệp vụ và vận hành.
-- Các phương án thực tế đã được cân nhắc.
-- Lý do chọn và trade-off được ghi rõ.
-- Hệ quả với transaction, listener, registry, externalization hoặc broker đã được đánh giá nếu liên quan.
-- Retry, idempotency, ordering, versioning và bảo mật được đề cập khi có ảnh hưởng.
-- Có cách xác minh bằng test, metric hoặc tiêu chí vận hành.
-- Có owner và liên kết tới tài liệu/code liên quan.
-- Người chịu trách nhiệm đã xem xét và chấp nhận quyết định.
+- The problem and decision scope are described concretely.
+- The event-owning module and affected consumers are identified.
+- Decision drivers reflect business and operational requirements.
+- Realistic alternatives were evaluated.
+- Rationale and trade-offs are stated clearly.
+- Consequences for transactions, listeners, registry, externalization, or brokers are evaluated where relevant.
+- Retries, idempotency, ordering, versioning, and security are addressed when impacted.
+- Verification exists via tests, metrics, or operational criteria.
+- Accountable owners and links to related docs/code are included.
+- Responsible reviewers have reviewed and accepted the decision.
 
-## Kết luận
+## Conclusion
 
-Ghi lại quyết định giúp kiến trúc application events giữ được bối cảnh và lý do qua nhiều lần thay đổi. Dùng ADR để mô tả một quyết định có phạm vi rõ, nêu bối cảnh, tiêu chí, phương án thay thế, lựa chọn và hệ quả. Với Spring Modulith, ưu tiên ghi các quyết định ảnh hưởng tới ranh giới module, transaction, listener, payload, publication registry, externalization, retry, versioning và vận hành. Giữ ADR trong repository, liên kết với code và test, đồng thời tạo ADR mới khi quyết định cũ bị thay thế. Nhờ đó, nhóm có thể hiểu không chỉ hệ thống đang làm gì mà còn vì sao nó được thiết kế như vậy.
+Documenting decisions preserves context and rationale across many changes to an application-events architecture. Use ADRs to describe a cleanly scoped decision, stating context, criteria, alternatives, the chosen option, and consequences. With Spring Modulith, prioritize documenting decisions affecting module boundaries, transactions, listeners, payloads, the publication registry, externalization, retries, versioning, and operations. Keep ADRs in the repository, linked to code and tests, and create a new ADR whenever an older decision is superseded. That way, teams understand not only what the system does, but why it was designed that way.

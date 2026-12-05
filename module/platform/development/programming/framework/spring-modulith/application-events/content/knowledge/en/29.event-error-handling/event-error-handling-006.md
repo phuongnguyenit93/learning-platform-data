@@ -1,57 +1,57 @@
-# Bắt và ghi nhận exception
+# Catching and Recording Exceptions
 
-Trong một ứng dụng Spring Modulith, application event thường được xử lý bởi listener đồng bộ hoặc bất đồng bộ. Khi listener gặp lỗi, hệ thống cần biết event nào thất bại, listener nào gây lỗi, lỗi có thể tự phục hồi hay không và publication cần được retry hay chuyển sang điều tra. Nếu exception bị bỏ qua hoặc log thiếu ngữ cảnh, một event có thể bị coi là đã xử lý dù nghiệp vụ chưa hoàn tất.
+In a Spring Modulith application, application events are typically handled by synchronous or asynchronous listeners. When a listener fails, the system needs to know which event failed, which listener raised the error, whether the error can self-recover, and whether the publication should be retried or routed for investigation. If an exception is ignored or logs lack context, an event may be treated as processed even though the business operation did not finish.
 
-**Bắt và ghi nhận exception** là việc xử lý lỗi tại đúng ranh giới, giữ nguyên nguyên nhân gốc, bổ sung ngữ cảnh đủ để chẩn đoán và truyền kết quả thất bại tới cơ chế transaction hoặc event publication. Với Spring Modulith, cách listener được gọi ảnh hưởng trực tiếp tới nơi exception xuất hiện và khả năng phục hồi publication.
+**Catching and recording exceptions** means handling errors at the right boundary, preserving the root cause, adding sufficient context for diagnosis, and propagating the failure outcome to the transaction or event publication mechanism. With Spring Modulith, how a listener is invoked directly affects where exceptions surface and how publications can recover.
 
-## 1. Phân biệt lỗi nghiệp vụ và exception kỹ thuật
+## 1. Distinguishing Business Errors from Technical Exceptions
 
-Không phải mọi kết quả không thành công đều là exception. Một module có thể từ chối yêu cầu vì quy tắc nghiệp vụ bình thường, ví dụ kho không đủ hàng hoặc thanh toán bị từ chối. Đây là kết quả nghiệp vụ mà consumer có thể xử lý bằng một event khác.
+Not every unsuccessful outcome is an exception. A module may reject a request due to normal business rules—for example, insufficient inventory or a declined payment. These are business outcomes that consumers can handle via another event.
 
-Ngược lại, database timeout, mất kết nối tới dịch vụ thanh toán, lỗi deserialize hoặc vi phạm invariant ngoài dự kiến là lỗi kỹ thuật cần được ghi nhận và xử lý theo chính sách phục hồi.
+Conversely, a database timeout, lost connection to a payment service, deserialization failure, or unexpected invariant violation are technical errors that must be recorded and handled under a recovery policy.
 
-| Loại kết quả | Ví dụ | Cách biểu diễn phù hợp |
+| Outcome Type | Examples | Appropriate Representation |
 |---|---|---|
-| Kết quả nghiệp vụ hợp lệ | Hết hàng, thanh toán bị từ chối, đơn hàng không đủ điều kiện | Event kết quả như `InventoryRejected` hoặc `PaymentDeclined` |
-| Lỗi kỹ thuật tạm thời | Database deadlock, network timeout, broker tạm mất kết nối | Exception có thể retry |
-| Lỗi dữ liệu/hợp đồng | Payload thiếu field bắt buộc, schema không hỗ trợ | Exception không retry vô hạn; quarantine hoặc sửa contract |
-| Lỗi lập trình | Null ngoài dự kiến, invariant bị phá vỡ | Ghi nhận đầy đủ, cảnh báo và sửa nguyên nhân |
-| Lỗi cấu hình | Thiếu credential, sai destination, bean chưa được cấu hình | Ghi nhận và khắc phục cấu hình; tránh retry dày đặc |
+| Valid business outcome | Out of stock, payment declined, order ineligible | Outcome event such as `InventoryRejected` or `PaymentDeclined` |
+| Transient technical error | Database deadlock, network timeout, broker temporarily disconnected | Retryable exception |
+| Data/contract error | Payload missing required field, unsupported schema | Exception without infinite retry; quarantine or fix contract |
+| Programming error | Unexpected null, broken invariant | Record fully, alert, and fix root cause |
+| Configuration error | Missing credentials, wrong destination, unconfigured bean | Record and fix configuration; avoid tight retry loops |
 
-Ví dụ, nếu một đơn hàng không giữ được hàng vì tồn kho bằng không, module Inventory nên phát `InventoryRejected` với reason code. Không nên ném `RuntimeException` chỉ để buộc listener retry một kết quả không thể thay đổi bằng cách thử lại.
+For example, if an order cannot reserve stock because inventory is zero, the Inventory module should publish `InventoryRejected` with a reason code. Do not throw `RuntimeException` just to force a listener to retry an outcome that retrying cannot change.
 
-## 2. Exception đi qua những ranh giới nào?
+## 2. Which Boundaries Do Exceptions Cross?
 
-Trong Spring Modulith, exception có thể xuất hiện ở nhiều giai đoạn:
+In Spring Modulith, exceptions can arise at several stages:
 
-1. **Publisher:** lỗi khi tạo event, serialize payload hoặc publish application event.
-2. **Event dispatch:** lỗi khi framework gọi listener.
-3. **Listener:** lỗi trong logic xử lý, truy cập database hoặc gọi dependency.
-4. **Publication persistence:** lỗi khi ghi nhận hoặc cập nhật trạng thái publication.
-5. **Externalization:** lỗi khi chuyển event sang broker hoặc hệ thống bên ngoài.
-6. **Recovery:** lỗi khi đọc lại publication chưa hoàn tất hoặc thử xử lý lại.
+1. **Publisher:** errors when creating an event, serializing a payload, or publishing an application event.
+2. **Event dispatch:** errors when the framework invokes the listener.
+3. **Listener:** errors in handler logic, database access, or dependency calls.
+4. **Publication persistence:** errors when recording or updating publication status.
+5. **Externalization:** errors when forwarding an event to a broker or external system.
+6. **Recovery:** errors when reading incomplete publications or attempting reprocessing.
 
 ```mermaid
 flowchart TD
-    A[Publisher phát application event] --> B[Event Publication Registry]
-    B --> C[Dispatch tới listener]
-    C --> D[Listener xử lý]
-    D --> E{Hoàn tất?}
-    E -->|Có| F[Publication được đánh dấu hoàn tất]
-    E -->|Không| G[Exception được truyền tới infrastructure]
-    G --> H[Ghi log và phân loại]
-    H --> I{Có thể retry?}
-    I -->|Có| J[Giữ incomplete và phục hồi theo policy]
-    I -->|Không| K[Quarantine hoặc cần can thiệp]
+    A[Publisher emits application event] --> B[Event Publication Registry]
+    B --> C[Dispatch to listener]
+    C --> D[Listener processes]
+    D --> E{Completed?}
+    E -->|Yes| F[Publication marked complete]
+    E -->|No| G[Exception propagated to infrastructure]
+    G --> H[Log and classify]
+    H --> I{Retryable?}
+    I -->|Yes| J[Keep incomplete and recover per policy]
+    I -->|No| K[Quarantine or intervention needed]
 ```
 
-Hãy xác định lỗi phát sinh ở bước nào trước khi thay đổi retry. Ví dụ, lỗi serialize xảy ra trước khi listener chạy; retry listener không sửa được payload không thể deserialize. Tương tự, exception trong một listener bất đồng bộ không nhất thiết truyền về thread đã phát event.
+Determine which step raised the error before changing retry settings. For example, serialization errors occur before the listener runs; retrying the listener will not fix an undeserializable payload. Similarly, an exception inside an asynchronous listener does not necessarily propagate back to the thread that emitted the event.
 
-## 3. Hành vi exception của các loại listener
+## 3. Exception Behavior by Listener Type
 
-### `@EventListener` đồng bộ
+### Synchronous `@EventListener`
 
-Listener đồng bộ được gọi trong luồng xử lý event. Nếu listener ném exception và không có tầng xử lý phù hợp, exception có thể truyền ngược về nơi gọi `publishEvent()`. Khi event được phát trong transaction, exception có thể khiến transaction rollback tùy loại exception và cấu hình transaction.
+Synchronous listeners run inline in the event-dispatch flow. If the listener throws an exception and no appropriate handler intercepts it, the exception can propagate back to the `publishEvent()` caller. When the event is published inside a transaction, the exception may trigger a transaction rollback depending on the exception type and transaction configuration.
 
 ```java
 @Component
@@ -64,11 +64,11 @@ class OrderAuditListener {
 }
 ```
 
-Nếu `auditService.record()` thất bại, publisher đồng bộ có thể nhận exception. Điều này phù hợp khi listener là một phần bắt buộc của thao tác hiện tại và caller cần biết thất bại ngay. Nếu listener chỉ là tác vụ phụ, cần cân nhắc transaction phase và cơ chế publication bền vững.
+If `auditService.record()` fails, the synchronous publisher may receive the exception. This is suitable when the listener is a mandatory part of the current operation and the caller must know immediately upon failure. If the listener is merely secondary work, consider the transaction phase and a durable publication mechanism.
 
 ### `@TransactionalEventListener`
 
-`@TransactionalEventListener` gắn listener với transaction phase, mặc định là `AFTER_COMMIT`. Khi listener chạy sau commit, transaction nguồn đã hoàn tất. Nếu listener ném exception, không thể rollback transaction nguồn đã commit. Lỗi cần được ghi nhận và phục hồi ở phía listener.
+`@TransactionalEventListener` binds the listener to a transaction phase, defaulting to `AFTER_COMMIT`. When the listener runs after commit, the source transaction has already completed. If the listener throws an exception, the committed source transaction cannot be rolled back. The error must be recorded and recovered on the listener side.
 
 ```java
 @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
@@ -77,11 +77,11 @@ void on(OrderPlaced event) {
 }
 ```
 
-Nếu listener cần ghi database sau commit, hãy xác định transaction riêng phù hợp, chẳng hạn một service được gọi với `REQUIRES_NEW`. Không giả định transaction nguồn vẫn mở để bao bọc các thao tác ghi của listener.
+If the listener needs to write to the database after commit, specify an appropriate dedicated transaction, such as calling a service annotated with `REQUIRES_NEW`. Do not assume the source transaction remains open to wrap the listener's writes.
 
 ### `@ApplicationModuleListener`
 
-Spring Modulith cung cấp `@ApplicationModuleListener` cho listener ở ranh giới module. Annotation này được thiết kế cho xử lý bất đồng bộ và transaction riêng theo semantics của phiên bản Spring Modulith/Spring Framework đang dùng; các phiên bản phổ biến kết hợp async, `AFTER_COMMIT` và `REQUIRES_NEW`.
+Spring Modulith provides `@ApplicationModuleListener` for listeners at module boundaries. This annotation is designed for asynchronous execution and separate transactions according to the semantics of the Spring Modulith/Spring Framework version in use; common versions combine async, `AFTER_COMMIT`, and `REQUIRES_NEW`.
 
 ```java
 @Component
@@ -100,13 +100,13 @@ class InventoryListener {
 }
 ```
 
-Do listener chạy bất đồng bộ, caller phát event không chờ listener hoàn tất và không thể dựa vào exception để nhận kết quả trực tiếp. Exception phải được xử lý tại listener infrastructure, publication registry hoặc cơ chế quan sát lỗi tương ứng. Hãy kiểm tra executor, transaction manager và persistence configuration của phiên bản đang sử dụng.
+Because the listener runs asynchronously, the caller publishing the event does not wait for the listener to finish and cannot rely on exceptions to observe the outcome directly. Exceptions must be handled by the listener infrastructure, the publication registry, or the corresponding error-observability mechanism. Check the executor, transaction manager, and persistence configuration for your version.
 
-## 4. Chỉ bắt exception khi có hành động cụ thể
+## 4. Only Catch Exceptions When Taking Specific Action
 
-Một `catch` có ích khi nó làm được ít nhất một việc: bổ sung ngữ cảnh, chuyển exception sang loại phù hợp, thực hiện compensation, ghi nhận lỗi bền vững hoặc quyết định retry/quarantine. Bắt exception chỉ để log rồi tiếp tục bình thường thường làm mất tín hiệu thất bại.
+A `catch` block is useful when it does at least one concrete thing: add context, translate the exception to an appropriate type, execute compensation, durably record the failure, or decide on retry/quarantine. Catching an exception only to log it and continue normally usually erases the failure signal.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ```java
 @ApplicationModuleListener
@@ -119,9 +119,9 @@ void on(OrderPlaced event) {
 }
 ```
 
-Trong ví dụ này, listener kết thúc bình thường sau khi log. Infrastructure có thể xem lần xử lý là thành công và đánh dấu publication hoàn tất, mặc dù tồn kho chưa được giữ. Event có thể bị mất khỏi luồng phục hồi.
+In this example, the listener exits normally after logging. The infrastructure may treat the execution as successful and mark the publication complete, even though inventory was not reserved. The event can disappear from the recovery flow.
 
-Nếu lỗi cần được retry, hãy truyền exception ra ngoài sau khi bổ sung ngữ cảnh:
+If the error needs to be retried, rethrow the exception after adding context:
 
 ```java
 @ApplicationModuleListener
@@ -140,11 +140,11 @@ void on(OrderPlaced event) {
 }
 ```
 
-Việc ném lại exception cho phép listener infrastructure nhận biết lần xử lý thất bại. Cơ chế retry hoặc phục hồi cụ thể còn phụ thuộc cấu hình Spring Modulith và ứng dụng; không mặc định mọi exception đều tự được retry ngay lập tức.
+Rethrowing the exception lets the listener infrastructure recognize the execution failed. The exact retry or recovery mechanism still depends on Spring Modulith and application configuration; do not assume every exception is automatically retried immediately.
 
-## 5. Bảo toàn nguyên nhân gốc khi chuyển exception
+## 5. Preserve the Root Cause When Translating Exceptions
 
-Đôi khi cần chuyển exception từ thư viện hoặc module phụ thuộc thành exception có ý nghĩa trong module hiện tại. Hãy giữ exception gốc làm `cause` để không mất stack trace và chi tiết chẩn đoán.
+Sometimes an exception from a library or dependent module must be translated into an exception meaningful to the current module. Keep the original exception as the `cause` so stack traces and diagnostic details are not lost.
 
 ```java
 try {
@@ -157,9 +157,9 @@ try {
 }
 ```
 
-Không tạo exception mới chỉ với message rồi bỏ mất `cause`. Cũng không nên đưa toàn bộ nội dung response, token hoặc dữ liệu thanh toán vào exception message vì message thường được ghi vào log.
+Do not construct a new exception with only a message and drop the `cause`. Also avoid embedding full response bodies, tokens, or payment details into exception messages because messages are routinely written to logs.
 
-Một exception tùy chỉnh có thể mang metadata an toàn:
+A custom exception can carry safe metadata:
 
 ```java
 public class EventHandlingException extends RuntimeException {
@@ -188,11 +188,11 @@ public class EventHandlingException extends RuntimeException {
 }
 ```
 
-Metadata nên giới hạn ở định danh và loại event cần cho chẩn đoán. Payload đầy đủ nên được lấy từ nguồn có phân quyền khi cần điều tra.
+Metadata should be limited to identifiers and event types needed for diagnosis. Full payloads should be retrieved from an access-controlled source when investigation is required.
 
-## 6. Phân loại exception để quyết định retry
+## 6. Classifying Exceptions for Retry Decisions
 
-Một cách rõ ràng là dùng các loại exception riêng cho lỗi tạm thời và lỗi không thể tự phục hồi:
+A clean pattern is to use distinct exception types for transient errors versus errors that cannot self-recover:
 
 ```java
 public class RetryableEventException extends RuntimeException {
@@ -208,32 +208,32 @@ public class InvalidEventPayloadException extends RuntimeException {
 }
 ```
 
-Chính sách có thể được mô tả như sau:
+Policies can be described as follows:
 
-| Exception | Retry? | Hành động |
+| Exception | Retry? | Action |
 |---|---|---|
-| `RetryableEventException` | Có giới hạn | Giữ publication chưa hoàn tất và thử lại theo policy |
-| `InvalidEventPayloadException` | Không retry vô hạn | Quarantine payload, ghi reason code và cảnh báo |
-| `AccessDeniedException` do cấu hình | Không retry dày đặc | Báo động, sửa ACL/credential rồi phục hồi có kiểm soát |
-| Business rejection | Không phải lỗi kỹ thuật | Phát event kết quả nghiệp vụ |
-| Lỗi lập trình ngoài dự kiến | Không nên lặp vô hạn | Ghi nhận, cảnh báo và điều tra |
+| `RetryableEventException` | Bounded | Keep publication incomplete and retry per policy |
+| `InvalidEventPayloadException` | No infinite retry | Quarantine payload, record reason code, and alert |
+| `AccessDeniedException` due to config | No rapid retry | Alert, fix ACL/credentials, and recover cleanly |
+| Business rejection | Not a technical error | Emit business outcome event |
+| Unexpected programming bug | Must not loop infinitely | Record, alert, and investigate |
 
-Không dùng tên exception thay cho policy. Một lỗi network có thể retry được ở lần đầu nhưng cần chuyển sang trạng thái cần can thiệp sau khi vượt quá thời gian hoặc số lần thử. Ngược lại, một exception có tên `RuntimeException` không đủ thông tin để quyết định retry.
+Do not use exception names as a substitute for policy. A network error may be retryable on the first attempt yet require transitioning to an intervention state once duration or attempt limits are exceeded. Conversely, a generic `RuntimeException` lacks enough signal to decide on retries.
 
-## 7. Ghi nhận lỗi có cấu trúc
+## 7. Structured Error Recording
 
-Log cần giúp người vận hành xác định event, listener, process và lần thử mà không phải đọc toàn bộ payload. Với event handler, các trường hữu ích gồm:
+Logs should help operators identify the event, listener, process, and attempt without reading the full payload. Useful fields for event handlers include:
 
-- `eventId`: định danh event ổn định qua retry.
-- `eventType`: loại event theo hợp đồng nghiệp vụ.
-- `listener`: tên listener hoặc handler.
-- `aggregateId` hoặc business key: định danh nghiệp vụ liên quan.
-- `correlationId` và `causationId`: liên kết chuỗi xử lý.
-- `attempt`: lần thử nếu ứng dụng quản lý bộ đếm.
-- `durationMs`: thời gian xử lý trước khi thất bại.
-- `exceptionType` và root cause: loại lỗi và nguyên nhân sâu nhất.
+- `eventId`: stable event identifier across retries.
+- `eventType`: event type per business contract.
+- `listener`: listener or handler name.
+- `aggregateId` or business key: related business identifier.
+- `correlationId` and `causationId`: links the processing chain.
+- `attempt`: attempt number if the application tracks counters.
+- `durationMs`: processing time prior to failure.
+- `exceptionType` and root cause: error type and deepest cause.
 
-Ví dụ dùng SLF4J với placeholder:
+Example using SLF4J with placeholders:
 
 ```java
 try {
@@ -251,11 +251,11 @@ try {
 }
 ```
 
-Truyền exception làm đối số cuối để logger ghi stack trace. Placeholder giúp log có cấu trúc và tránh tạo chuỗi tốn kém khi log level không được bật. Không log cùng một stack trace ở mọi tầng nếu mỗi tầng không bổ sung thông tin; điều đó tạo log trùng và làm khó tìm lỗi gốc.
+Pass the exception as the final argument so the logger writes the stack trace. Placeholders keep logs structured and avoid costly string concatenation when the log level is disabled. Do not log the same stack trace at every layer if intermediate layers add no new information; doing so duplicates logs and obscures the root failure.
 
-## 8. Correlation ID và MDC trong xử lý bất đồng bộ
+## 8. Correlation IDs and MDC in Asynchronous Processing
 
-`correlationId` giúp liên kết log của một luồng nghiệp vụ qua nhiều listener hoặc module. Có thể đưa ID vào MDC để logger tự thêm vào mỗi dòng log trong phạm vi xử lý.
+`correlationId` ties together logs of a business flow across multiple listeners or modules. You can place IDs into MDC so the logger automatically includes them in every log line during processing.
 
 ```java
 @ApplicationModuleListener
@@ -279,15 +279,15 @@ void on(OrderPlaced event) {
 }
 ```
 
-Đoạn code minh họa việc đặt và xóa MDC trong thread xử lý. Với thread pool, luôn xóa context trong `finally` để tránh dữ liệu của event trước rò sang event tiếp theo trên cùng thread. MDC không tự động được truyền qua mọi executor; nếu cần truyền context qua async boundary, cấu hình `TaskDecorator` hoặc cơ chế context propagation phù hợp. Cách đáng tin cậy nhất vẫn là đưa correlation metadata vào event contract hoặc header đã được kiểm soát.
+The snippet illustrates setting and clearing MDC on the worker thread. With thread pools, always clear context in `finally` to avoid leaking data from one event into the next event on the same thread. MDC does not automatically propagate across every executor; if context propagation across async boundaries is required, configure a `TaskDecorator` or appropriate context-propagation mechanism. The most reliable practice remains carrying correlation metadata directly in the event contract or governed headers.
 
-Không dùng `ThreadLocal` hoặc MDC làm nguồn dữ liệu nghiệp vụ. Chúng chỉ phục vụ quan sát trong thời gian xử lý; event phải chứa định danh cần thiết để phục hồi sau restart.
+Do not use `ThreadLocal` or MDC as a source of business data. They only serve observability during execution; events must carry the identifiers required to recover after restarts.
 
-## 9. Exception trong listener bất đồng bộ
+## 9. Exceptions in Asynchronous Listeners
 
-Với phương thức `@Async` trả về `void`, exception không thể được truyền về caller như lời gọi đồng bộ. Spring có `AsyncUncaughtExceptionHandler` để nhận exception chưa được biểu diễn qua `Future` hoặc `CompletableFuture`.
+For `@Async` methods returning `void`, exceptions cannot propagate back to the caller like synchronous calls. Spring provides `AsyncUncaughtExceptionHandler` to receive exceptions not represented via `Future` or `CompletableFuture`.
 
-Ví dụ cấu hình cho async methods sử dụng executor tương ứng:
+Example configuration for async methods using the corresponding executor:
 
 ```java
 @Configuration
@@ -306,32 +306,32 @@ class AsyncConfiguration implements AsyncConfigurer {
 }
 ```
 
-Đây là cơ chế xử lý exception cho các async invocation phù hợp với cấu hình Spring. Không mặc định `AsyncConfigurer` là nơi duy nhất nhận lỗi từ mọi `@ApplicationModuleListener`; listener infrastructure và Event Publication Registry có lifecycle riêng. Hãy xác định executor thực tế mà Spring Modulith sử dụng và cấu hình error handling theo đúng phiên bản.
+This is the exception-handling mechanism for async invocations under Spring configuration. Do not assume `AsyncConfigurer` is the sole place catching errors from every `@ApplicationModuleListener`; the listener infrastructure and Event Publication Registry have their own lifecycles. Identify the actual executor used by Spring Modulith and configure error handling for your exact version.
 
-Nếu async method trả về `CompletableFuture`, lỗi thường được thể hiện qua trạng thái exceptional completion và phải được quan sát bằng `whenComplete`, `handle` hoặc `exceptionally`. Không bỏ qua future đã hoàn tất lỗi.
+If an async method returns `CompletableFuture`, failures are usually represented as exceptional completion and must be observed via `whenComplete`, `handle`, or `exceptionally`. Never discard a failed future.
 
-## 10. Event Publication Registry và exception
+## 10. Event Publication Registry and Exceptions
 
-Event Publication Registry theo dõi publication của application event tới các listener được quản lý. Với persistence implementation phù hợp, registry lưu publication và trạng thái hoàn tất để ứng dụng có thể nhận biết publication chưa xử lý xong.
+The Event Publication Registry tracks application event publications to managed listeners. With an appropriate persistence implementation, the registry stores publications and completion state so the application can detect unfinished publications.
 
-Khi listener ném exception, publication tương ứng không nên bị đánh dấu hoàn tất như một lần xử lý thành công. Registry có thể giữ publication ở trạng thái chưa hoàn tất để ứng dụng quan sát và phục hồi theo cơ chế được hỗ trợ. Hành vi chi tiết và API recovery cần được kiểm tra theo phiên bản Spring Modulith cùng persistence implementation đang dùng.
+When a listener throws an exception, the corresponding publication should not be marked complete as a successful execution. The registry can keep the publication incomplete so the application can observe and recover it via supported mechanisms. Detailed behavior and recovery APIs must be verified against your specific Spring Modulith version and persistence implementation.
 
-Các điểm cần lưu ý:
+Key points to keep in mind:
 
-- Registry không tự sửa exception hoặc payload không hợp lệ.
-- Publication incomplete không có nghĩa là framework sẽ retry liên tục ngay lập tức trong mọi cấu hình.
-- Cần xác định cách phát hiện, resubmit và giới hạn số lần phục hồi.
-- Nếu listener bắt exception rồi trả về bình thường, infrastructure có thể xem listener đã hoàn tất.
-- Không đánh dấu publication hoàn tất chỉ để xóa lỗi khỏi backlog.
-- Không cập nhật trực tiếp bảng registry để bỏ qua một publication thất bại.
+- The registry does not automatically fix exceptions or invalid payloads.
+- An incomplete publication does not mean the framework retries continuously right away in all configurations.
+- Define how to detect, resubmit, and cap recovery attempts.
+- If the listener catches an exception and returns normally, the infrastructure may consider the listener completed.
+- Do not mark publications complete solely to clear errors from the backlog.
+- Do not update registry tables directly to skip a failed publication.
 
-Khi dùng registry bền vững, hãy theo dõi số publication incomplete, tuổi publication lâu nhất và số lần phục hồi. Khi lỗi đã được sửa, dùng API recovery/resubmission được hỗ trợ thay vì sửa trạng thái lưu trữ bằng SQL thủ công.
+When using a persistent registry, monitor incomplete publication counts, oldest publication age, and recovery counts. Once the root cause is fixed, use supported recovery/resubmission APIs instead of manually editing stored state with SQL.
 
-## 11. Ghi nhận lỗi không làm mất transaction
+## 11. Recording Errors Without Losing Transactions
 
-Nếu listener cần lưu thông tin lỗi vào database nhưng sau đó vẫn ném exception để publication được coi là thất bại, cần chú ý transaction boundary. Nếu bản ghi lỗi nằm trong cùng transaction bị rollback, thông tin điều tra cũng có thể biến mất.
+If a listener needs to save error information to the database yet still throw an exception so the publication is treated as failed, watch transaction boundaries. If the error record participates in the same transaction that rolls back, the diagnostic data will also vanish.
 
-Một lựa chọn là ghi error record trong transaction riêng:
+One option is writing the error record in a separate transaction:
 
 ```java
 @Service
@@ -350,7 +350,7 @@ class EventFailureRecorder {
 }
 ```
 
-Listener có thể ghi nhận ngữ cảnh rồi ném lại lỗi:
+The listener can record context and then rethrow:
 
 ```java
 @ApplicationModuleListener
@@ -364,135 +364,135 @@ void on(OrderPlaced event) {
 }
 ```
 
-`REQUIRES_NEW` giúp bản ghi lỗi commit độc lập với transaction xử lý event. Đây là ví dụ cần điều chỉnh theo transaction manager và cách listener được cấu hình. Nếu việc ghi error record cũng thất bại, không được che giấu lỗi đó; cần ghi log dự phòng và để publication tiếp tục ở trạng thái chưa hoàn tất.
+`REQUIRES_NEW` lets the error record commit independently of the event-processing transaction. Adjust this example to your transaction manager and listener configuration. If writing the error record also fails, do not hide that failure; log a fallback error and leave the publication incomplete.
 
-Đối với lỗi không thể retry, một lựa chọn khác là lưu payload/metadata vào quarantine bền vững rồi kết thúc listener bình thường. Khi đó, publication được xem là hoàn tất vì trách nhiệm tiếp nhận đã được chuyển sang kho lỗi. Chỉ làm vậy sau khi bản ghi quarantine đã commit và có quy trình replay rõ ràng. Nếu lưu quarantine thất bại, hãy ném exception để không làm mất event.
+For non-retryable errors, another option is saving the payload/metadata into durable quarantine and then returning normally from the listener. The publication is then considered complete because intake responsibility has been transferred to the error store. Only do this after the quarantine record has committed and a clear replay workflow exists. If saving to quarantine fails, throw the exception so the event is not lost.
 
-## 12. Quarantine và lỗi không thể phục hồi
+## 12. Quarantine and Unrecoverable Errors
 
-Quarantine là nơi lưu event không thể xử lý tự động để người vận hành hoặc một quy trình sửa lỗi xem xét. Bản ghi nên có:
+Quarantine is where events that cannot be processed automatically are stored for review by operators or a remediation workflow. Each record should include:
 
-- Event ID và event type.
-- Listener hoặc consumer gặp lỗi.
-- Schema version và payload reference/checksum.
-- Exception type, reason code và thời điểm thất bại.
-- Số lần thử và phiên bản ứng dụng.
-- Trạng thái điều tra, người xử lý và lịch sử replay.
+- Event ID and event type.
+- Listener or consumer that failed.
+- Schema version and payload reference/checksum.
+- Exception type, reason code, and failure timestamp.
+- Attempt count and application version.
+- Investigation status, assignee, and replay history.
 
-Không lưu payload nhạy cảm không cần thiết. Nếu cần giữ payload gốc, dùng kho lưu trữ có phân quyền và retention phù hợp; log chỉ nên chứa reference hoặc checksum.
+Do not store unnecessary sensitive payloads. If retaining the original payload is required, use an access-controlled store with proper retention; logs should contain only references or checksums.
 
-Khi replay, giữ nguyên event ID của cùng một sự kiện nghiệp vụ để consumer idempotency nhận diện được duplicate. Nếu payload cần được chuyển đổi, lưu lại schema version cũ/mới và lịch sử migration. Không tạo event ID mới chỉ để né cơ chế chống trùng.
+When replaying, preserve the event ID of the same business event so consumer idempotency recognizes duplicates. If the payload must be transformed, record old/new schema versions and migration history. Do not generate a new event ID merely to bypass deduplication.
 
-## 13. Retry và backoff
+## 13. Retries and Backoff
 
-Retry phù hợp với lỗi tạm thời như network timeout hoặc dependency quá tải. Dùng số lần thử tối đa và exponential backoff có jitter:
+Retries suit transient errors such as network timeouts or overloaded dependencies. Use a maximum attempt count and exponential backoff with jitter:
 
 ```text
 delay = min(max_delay, initial_delay * multiplier^(attempt - 1))
 next_attempt = now + delay + random_jitter
 ```
 
-Chính sách retry cần xác định:
+A retry policy must define:
 
-- Những exception nào được retry.
-- Số lần thử tối đa hoặc tổng thời gian tối đa.
-- Khoảng chờ và jitter.
-- Nơi lưu attempt count để không mất sau restart.
-- Điều kiện chuyển sang quarantine hoặc manual intervention.
-- Cách replay sau khi sửa nguyên nhân.
+- Which exceptions are retryable.
+- Maximum attempts or maximum total duration.
+- Backoff interval and jitter.
+- Where attempt counts are persisted so they survive restarts.
+- Conditions for routing to quarantine or manual intervention.
+- How to replay after fixing the root cause.
 
-Không retry vô hạn các lỗi như payload sai schema, thiếu class, enum không hỗ trợ hoặc ACL sai. Những lỗi này cần sửa nguyên nhân trước khi resubmit. Cũng không để retry ở nhiều tầng cùng chạy không giới hạn, ví dụ listener retry, broker redelivery và application scheduler retry mà không có một giới hạn tổng thể.
+Do not infinitely retry errors such as malformed schemas, missing classes, unsupported enums, or wrong ACLs. Fix those root causes before resubmitting. Also avoid unbounded multi-layer retries—such as listener retries, broker redeliveries, and application scheduler retries—without an overall cap.
 
-## 14. Phân biệt exception và lỗi khi externalize event
+## 14. Distinguishing Exceptions When Externalizing Events
 
-Khi event được chuyển ra Kafka, RabbitMQ hoặc hệ thống ngoài, cần phân biệt listener exception với publish failure:
+When events are forwarded to Kafka, RabbitMQ, or external systems, distinguish listener exceptions from publish failures:
 
-| Lỗi | Nơi phát sinh | Cách ghi nhận |
+| Error | Origin | How to Record |
 |---|---|---|
-| Listener exception | Logic consumer/listener | Event ID, listener, process state và root cause |
-| Serialization exception | Chuyển object thành payload | Event type, schema version, serializer và field gây lỗi |
-| Broker publish failure | Kết nối hoặc broker từ chối | Destination, correlation ID, confirm/return và attempt |
-| Consumer deserialize failure | Consumer giải mã payload | Message ID, content type, schema và payload checksum |
-| Publication persistence failure | Ghi trạng thái registry/outbox | Publication ID, transaction và database error |
+| Listener exception | Consumer/listener logic | Event ID, listener, process state, and root cause |
+| Serialization exception | Converting object to payload | Event type, schema version, serializer, and offending field |
+| Broker publish failure | Connection or broker rejection | Destination, correlation ID, confirm/return, and attempt |
+| Consumer deserialize failure | Consumer decoding payload | Message ID, content type, schema, and payload checksum |
+| Publication persistence failure | Writing registry/outbox state | Publication ID, transaction, and database error |
 
-Publisher confirm chỉ phản ánh broker xử lý publish theo semantics của broker; nó không chứng minh listener đã xử lý nghiệp vụ. Consumer acknowledgement cũng không tự chứng minh transaction của module phát đã commit. Mỗi tầng phải ghi nhận trạng thái của chính nó.
+Publisher confirms reflect only how the broker handled the publish under broker semantics; they do not prove a listener completed business processing. Consumer acknowledgements likewise do not prove the publishing module's transaction committed. Each layer must record its own status.
 
-## 15. Không ghi log trùng và không làm lộ dữ liệu
+## 15. Avoid Duplicate Logging and Data Exposure
 
-Một exception có thể đi qua nhiều tầng: repository, service, listener, executor và framework. Nếu mỗi tầng đều log cùng stack trace ở mức ERROR, một lỗi đơn lẻ tạo ra nhiều bản log giống nhau.
+An exception can traverse multiple layers: repository, service, listener, executor, and framework. If every layer logs the same stack trace at `ERROR` level, a single failure produces multiple identical logs.
 
-Nguyên tắc hữu ích:
+Useful principles:
 
-- Ghi stack trace tại tầng có đủ event/listener/process context.
-- Tầng thấp hơn có thể thêm metadata hoặc chuyển exception nhưng không nhất thiết log lại.
-- Dùng WARN cho lỗi tạm thời được retry theo policy; dùng ERROR cho lỗi cần điều tra hoặc đã vượt ngưỡng.
-- Không log toàn bộ payload, token, password, payment details hoặc dữ liệu cá nhân không cần thiết.
-- Chuẩn hóa reason code để dashboard nhóm lỗi ổn định.
-- Tránh đặt event ID, order ID hoặc customer ID làm metric label có cardinality không giới hạn.
+- Log the stack trace at the layer that has full event/listener/process context.
+- Lower layers may add metadata or translate exceptions without necessarily logging again.
+- Use `WARN` for transient errors retried under policy; use `ERROR` for errors needing investigation or exceeding thresholds.
+- Never log full payloads, tokens, passwords, payment details, or unnecessary personal data.
+- Standardize reason codes so dashboards group errors consistently.
+- Avoid putting event IDs, order IDs, or customer IDs into metric labels with unbounded cardinality.
 
-Log message nên mô tả hành động thất bại và định danh cần tra cứu. Stack trace giữ nguyên cause để người phát triển có thể tìm đúng dòng code.
+Log messages should describe the failed action and lookup identifiers. Stack traces preserve causes so developers can locate the exact line of code.
 
-## 16. HTTP exception handler không xử lý listener async
+## 16. HTTP Exception Handlers Do Not Handle Async Listeners
 
-`@ControllerAdvice` hoặc `@RestControllerAdvice` xử lý exception trong luồng xử lý HTTP request qua Spring MVC. Nó không phải nơi xử lý exception của listener bất đồng bộ chạy sau khi request đã kết thúc.
+`@ControllerAdvice` or `@RestControllerAdvice` handles exceptions in the Spring MVC HTTP request flow. It is not the place for exceptions from asynchronous listeners running after the HTTP request has ended.
 
-Ví dụ, nếu API tạo đơn trả về thành công rồi `@ApplicationModuleListener` thất bại vài giây sau, HTTP response đã được gửi. Không thể dùng `@ExceptionHandler` để đổi response đó. Lỗi phải được xử lý trong listener, publication registry, error recorder hoặc quy trình vận hành event.
+For instance, if an order-creation API returns success and an `@ApplicationModuleListener` fails a few seconds later, the HTTP response has already been sent. `@ExceptionHandler` cannot alter that response. Failures must be handled inside the listener, publication registry, error recorder, or event operations workflow.
 
-Nếu API cần thông báo trạng thái xử lý, hãy trả về process/order ID và trạng thái như `PENDING`, sau đó cung cấp endpoint hoặc notification để client theo dõi kết quả. Không giữ HTTP request mở chỉ để chờ một quy trình bất đồng bộ kéo dài nếu nghiệp vụ không yêu cầu.
+If the API needs to communicate processing status, return a process/order ID and a state such as `PENDING`, and provide an endpoint or notification so clients can track the outcome. Do not hold an HTTP request open waiting on a long asynchronous workflow unless business requirements explicitly demand it.
 
-## 17. Kiểm thử exception handling
+## 17. Testing Exception Handling
 
-Kiểm thử cần xác nhận cả exception được ghi nhận và trạng thái publication/transaction được xử lý đúng.
+Tests must verify both that exceptions are recorded and that publication/transaction states are handled accurately.
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Listener đồng bộ ném exception | Exception truyền về publisher theo semantics mong đợi |
-| Transaction rollback | Thay đổi nghiệp vụ và event không tạo kết quả đã commit giả |
-| `AFTER_COMMIT` listener lỗi | Transaction nguồn vẫn đã commit; lỗi listener được quan sát riêng |
-| `@ApplicationModuleListener` lỗi | Caller không giả định nhận exception; listener/publication failure được ghi nhận |
-| Exception tạm thời | Được retry theo giới hạn và backoff |
-| Exception không phục hồi | Được quarantine hoặc chuyển trạng thái cần can thiệp |
-| Catch rồi rethrow | Root cause và stack trace được giữ nguyên |
-| Catch rồi return | Chỉ xảy ra sau khi có hành động xử lý lỗi bền vững |
-| Ghi error record thất bại | Publication không bị đánh dấu thành công nhầm |
-| Replay event | Event ID ổn định và consumer idempotent |
-| MDC trong thread pool | Context được xóa, không rò giữa các event |
+| Synchronous listener throws exception | Exception propagates to publisher per expected semantics |
+| Transaction rollback | Business changes and events do not produce false committed state |
+| `AFTER_COMMIT` listener fails | Source transaction remains committed; listener error is observed separately |
+| `@ApplicationModuleListener` fails | Caller does not assume exception delivery; listener/publication failure is recorded |
+| Transient exception | Retried per limit and backoff |
+| Unrecoverable exception | Quarantined or transitioned to requires-intervention state |
+| Catch then rethrow | Root cause and stack trace are preserved |
+| Catch then return | Occurs only after a durable error-handling action |
+| Writing error record fails | Publication is not falsely marked succeeded |
+| Event replay | Stable event ID and idempotent consumer |
+| MDC in thread pool | Context is cleared and does not leak between events |
 
-Ở unit test, kiểm tra phân loại exception, reason code và log context nếu cần. Ở integration test, dùng persistence implementation của Event Publication Registry để xác nhận publication không bị đánh dấu hoàn tất khi listener thất bại và có thể phục hồi theo API được hỗ trợ. Không chỉ mock listener rồi kết luận behavior transaction/registry chính xác.
+In unit tests, verify exception classification, reason codes, and log context if needed. In integration tests, use a persistent Event Publication Registry implementation to confirm publications are not marked complete when a listener fails and can be recovered via supported APIs. Do not merely mock the listener and conclude transaction/registry behavior is correct.
 
-## 18. Quan sát và cảnh báo
+## 18. Observability and Alerting
 
-Nên theo dõi các chỉ số:
+Track these metrics:
 
-- Số listener failure theo event type và listener.
-- Số publication incomplete và tuổi publication lâu nhất.
-- Tỷ lệ exception retryable/non-retryable.
-- Số lần retry, retry exhaustion và quarantine.
-- Thời gian xử lý listener và thời gian phục hồi publication.
-- Số lỗi serialize/deserialize và publish transport.
-- Số event được replay và tỷ lệ replay thành công.
+- Listener failures by event type and listener.
+- Incomplete publication count and age of the oldest publication.
+- Ratio of retryable vs. non-retryable exceptions.
+- Retry counts, retry exhaustion, and quarantine counts.
+- Listener execution latency and publication recovery time.
+- Serialization/deserialization errors and publish transport failures.
+- Replayed event count and replay success rate.
 
-Log và trace nên có event ID, event type, listener, correlation ID, aggregate/business key, attempt, exception type và root cause. Đặt cảnh báo khi publication tồn đọng quá lâu, lỗi listener tăng sau deploy hoặc một event type liên tục bị quarantine.
+Logs and traces should include event ID, event type, listener, correlation ID, aggregate/business key, attempt, exception type, and root cause. Set alerts when publications linger incomplete too long, listener errors spike after deployment, or an event type repeatedly enters quarantine.
 
-Khi điều tra, cần trả lời: event nào thất bại, listener nào nhận, transaction nguồn đã commit chưa, listener transaction có rollback không, publication còn incomplete không, lỗi có retry được không và lần phục hồi tiếp theo sẽ xảy ra khi nào.
+During investigation, answer: which event failed, which listener received it, whether the source transaction committed, whether the listener transaction rolled back, whether the publication remains incomplete, whether the error is retryable, and when the next recovery attempt will run.
 
-## 19. Checklist bắt và ghi nhận exception
+## 19. Catching and Recording Exceptions Checklist
 
-- [ ] Phân biệt kết quả nghiệp vụ với lỗi kỹ thuật.
-- [ ] Xác định exception phát sinh ở publisher, listener, persistence hay externalization.
-- [ ] Hiểu listener là đồng bộ, `AFTER_COMMIT` hay bất đồng bộ.
-- [ ] Chỉ catch khi có hành động xử lý cụ thể.
-- [ ] Rethrow lỗi cần retry để infrastructure nhận biết thất bại.
-- [ ] Giữ nguyên root cause khi chuyển exception.
-- [ ] Phân loại retryable và non-retryable rõ ràng.
-- [ ] Log event ID, event type, listener, correlation ID và stack trace cần thiết.
-- [ ] Không log payload nhạy cảm hoặc credential.
-- [ ] MDC/context được dọn trong `finally` và truyền qua async theo cơ chế rõ ràng.
-- [ ] Error record/quarantine được lưu bền vững trước khi kết thúc listener.
-- [ ] Event Publication Registry được dùng qua API và recovery mechanism được hỗ trợ.
-- [ ] Retry có giới hạn, backoff và quy trình xử lý khi hết retry.
-- [ ] Consumer idempotent khi event được gửi lại hoặc replay.
-- [ ] Có kiểm thử cho transaction, async failure, retry, quarantine và recovery.
-- [ ] Có metric, log và cảnh báo cho publication bị kẹt.
+- [ ] Distinguish business outcomes from technical errors.
+- [ ] Identify whether the exception originated at publisher, listener, persistence, or externalization.
+- [ ] Know whether the listener is synchronous, `AFTER_COMMIT`, or asynchronous.
+- [ ] Catch only when taking a concrete handling action.
+- [ ] Rethrow retryable errors so the infrastructure recognizes the failure.
+- [ ] Preserve the root cause when translating exceptions.
+- [ ] Separate retryable and non-retryable exceptions clearly.
+- [ ] Log event ID, event type, listener, correlation ID, and necessary stack traces.
+- [ ] Never log sensitive payloads or credentials.
+- [ ] Clear MDC/context in `finally` and propagate across async boundaries explicitly.
+- [ ] Persist error records/quarantine durably before exiting the listener.
+- [ ] Use the Event Publication Registry through supported APIs and recovery mechanisms.
+- [ ] Keep retries bounded with backoff and an exhaustion handling procedure.
+- [ ] Ensure consumers are idempotent on redelivery or replay.
+- [ ] Maintain tests covering transactions, async failures, retries, quarantine, and recovery.
+- [ ] Maintain metrics, logs, and alerts for stuck publications.
 
-Bắt và ghi nhận exception đúng cách giúp phân biệt một kết quả nghiệp vụ bình thường với một lần xử lý event thực sự thất bại. Trong Spring Modulith, cần hiểu exception của listener đồng bộ, `AFTER_COMMIT` và `@ApplicationModuleListener` có đường đi khác nhau. Giữ nguyên nguyên nhân gốc, bổ sung event context, không nuốt lỗi cần retry và lưu quarantine bền vững khi không thể phục hồi giúp Event Publication Registry cùng quy trình vận hành xử lý event đáng tin cậy.
+Properly catching and recording exceptions distinguishes a normal business outcome from a genuine event-processing failure. In Spring Modulith, understand that synchronous, `AFTER_COMMIT`, and `@ApplicationModuleListener` exceptions follow different paths. Preserving root causes, adding event context, avoiding swallowing retryable errors, and durably storing unrecoverable events in quarantine allow the Event Publication Registry and operations workflows to handle events reliably.

@@ -1,20 +1,20 @@
-# Đánh dấu entity bằng @Node và nhận diện lớp trong mapping context
+# Marking Entities with @Node and Discovering Classes in the Mapping Context
 
-## Mục tiêu
+## Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của `@Node` trong việc ánh xạ một lớp Java thành node của Neo4j.
-- Xác định nhãn node mặc định và cách đặt nhãn tường minh.
-- Mô tả cách Spring Data Neo4j nhận diện domain class và xây dựng metadata trong mapping context.
-- Phân biệt metadata ánh xạ trong ứng dụng với dữ liệu node đang tồn tại trong cơ sở dữ liệu.
-- Tổ chức entity, định danh và repository để việc ánh xạ nhất quán.
+- Explain the role of `@Node` in mapping a Java class to a Neo4j node.
+- Identify the default node label and how to specify an explicit label.
+- Describe how Spring Data Neo4j discovers domain classes and builds metadata in the mapping context.
+- Distinguish between mapping metadata in the application and existing node data in the database.
+- Organize entities, identifiers, and repositories for consistent mapping.
 
-## 1. Từ lớp Java đến node trong Neo4j
+## 1. From Java Classes to Neo4j Nodes
 
-Trong Java, ta mô tả dữ liệu bằng lớp và đối tượng. Trong Neo4j, dữ liệu được lưu dưới dạng node, relationship và property. Spring Data Neo4j (SDN) cần một quy tắc để biết lớp nào đại diện cho node, thuộc tính nào là property, và cách chuyển đổi giữa đối tượng Java với dữ liệu đồ thị.
+In Java, we describe data using classes and objects. In Neo4j, data is stored as nodes, relationships, and properties. Spring Data Neo4j (SDN) needs a set of rules to know which classes represent nodes, which fields represent properties, and how to convert between Java objects and graph data.
 
-Ví dụ, ứng dụng quản lý người dùng có lớp `Person`. Khi lưu một đối tượng `Person`, SDN ánh xạ nó thành một node mang nhãn phù hợp, với các property tương ứng với những trường được ánh xạ:
+For example, a user management application has a `Person` class. When saving a `Person` object, SDN maps it to a node carrying the appropriate label, with properties corresponding to the mapped fields:
 
 ~~~java
 @Node("Person")
@@ -28,7 +28,7 @@ public class Person {
 }
 ~~~
 
-Một node được lưu có thể có hình dạng khái niệm như sau:
+A saved node can be conceptualized as having the following shape:
 
 ~~~cypher
 (:Person {
@@ -38,21 +38,21 @@ Một node được lưu có thể có hình dạng khái niệm như sau:
 })
 ~~~
 
-Ở đây:
+Here:
 
-- `Person` là nhãn node (label).
-- `personId`, `fullName` và `email` là các property.
-- `Person` trong Java là kiểu domain mà SDN dùng để chuyển đổi node thành đối tượng và ngược lại.
+- `Person` is the node label.
+- `personId`, `fullName`, and `email` are the properties.
+- `Person` in Java is the domain type that SDN uses to convert nodes into objects and vice versa.
 
-Nhãn giúp phân loại node trong đồ thị. Property lưu dữ liệu mô tả node. Một nhãn không phải là tên bảng, và một node có thể mang nhiều nhãn trong Neo4j. Relationship được dùng để biểu diễn liên kết giữa các node.
+Labels help categorize nodes in the graph. Properties store data describing the node. A label is not a table name, and a single node can carry multiple labels in Neo4j. Relationships are used to represent links between nodes.
 
-## 2. Vai trò của annotation @Node
+## 2. Role of the @Node Annotation
 
-`@Node` là annotation ở cấp lớp, dùng để đánh dấu một domain class được SDN ánh xạ thành node. Annotation này cũng cho phép chỉ định nhãn chính mà SDN sử dụng khi đọc và ghi node.
+`@Node` is a class-level annotation used to mark a domain class to be mapped by SDN as a node. This annotation also allows specifying the primary label that SDN uses when reading and writing the node.
 
-### Dùng nhãn mặc định
+### Using the Default Label
 
-Nếu lớp được đánh dấu bằng `@Node` mà không chỉ định nhãn, SDN sử dụng tên lớp làm nhãn chính theo quy tắc mặc định:
+If a class is annotated with `@Node` without specifying a label, SDN uses the class name as the primary label by default:
 
 ~~~java
 @Node
@@ -64,11 +64,11 @@ public class Person {
 }
 ~~~
 
-Với lớp trên, nhãn chính mặc định là `Person`. Tên lớp vì vậy có ảnh hưởng đến cách SDN nhận diện node nếu ta dựa vào quy tắc mặc định.
+With the class above, the default primary label is `Person`. Therefore, the class name affects how SDN identifies the node if you rely on the default convention.
 
-### Chỉ định nhãn tường minh
+### Specifying an Explicit Label
 
-Có thể đặt nhãn rõ ràng bằng giá trị của annotation:
+You can explicitly set the label using the annotation value:
 
 ~~~java
 @Node("Customer")
@@ -80,9 +80,9 @@ public class Person {
 }
 ~~~
 
-Lớp Java vẫn tên là `Person`, nhưng node được ánh xạ theo nhãn chính `Customer`. Cách này hữu ích khi tên lớp trong mã nguồn khác với thuật ngữ của mô hình đồ thị, hoặc khi muốn giữ nhãn ổn định trong lúc tái cấu trúc tên lớp.
+The Java class is still named `Person`, but the node is mapped using the primary label `Customer`. This is useful when the class name in source code differs from the graph model's terminology, or when you want to keep the label stable while refactoring the class name.
 
-Trong các phiên bản SDN có thuộc tính `primaryLabel`, có thể dùng tên thuộc tính này để diễn đạt rõ ý nghĩa của nhãn chính:
+In SDN versions that have the `primaryLabel` attribute, you can use this attribute name to clearly express the meaning of the primary label:
 
 ~~~java
 @Node(primaryLabel = "Customer")
@@ -93,21 +93,21 @@ public class Person {
 }
 ~~~
 
-Hãy dùng cú pháp tương ứng với phiên bản Spring Data Neo4j của dự án. Dạng rút gọn `@Node("Customer")` là cách khai báo phổ biến và dễ đọc.
+Use the syntax corresponding to your project's Spring Data Neo4j version. The shorthand `@Node("Customer")` is a common and readable declaration style.
 
-### Chọn nhãn có chủ đích
+### Choosing Labels Intentionally
 
-Nhãn là một phần của mô hình dữ liệu. Vì vậy, hãy chọn tên có ý nghĩa nghiệp vụ, thống nhất cách viết và tránh thay đổi tùy tiện. Neo4j phân biệt chữ hoa và chữ thường trong tên nhãn; `Person` và `person` là hai nhãn khác nhau.
+Labels are part of the data model. Therefore, choose business-meaningful names, keep naming consistent, and avoid arbitrary changes. Neo4j is case-sensitive with label names; `Person` and `person` are two different labels.
 
-Nếu để nhãn mặc định, việc đổi tên lớp có thể làm thay đổi nhãn mà ứng dụng mong đợi. Nếu nhãn là một phần của schema đồ thị được chia sẻ với các ứng dụng hoặc truy vấn Cypher khác, nên khai báo nhãn tường minh để giảm sự phụ thuộc vào tên lớp Java.
+If you rely on the default label, renaming the class can change the label that the application expects. If the label is part of a graph schema shared with other applications or Cypher queries, you should declare the label explicitly to reduce coupling to Java class names.
 
-Không nên dùng cùng một nhãn chính cho nhiều domain class không cùng ý nghĩa chỉ để tái sử dụng tên. Khi nhiều lớp cùng ánh xạ vào một loại node, cần thiết kế rõ cách SDN phân biệt kiểu đích khi đọc dữ liệu và cách các truy vấn trả về node đó.
+You should not use the same primary label for multiple domain classes that do not share the same meaning just to reuse a name. When multiple classes map to the same type of node, you need to clearly design how SDN distinguishes the target type when reading data and how queries return that node.
 
-## 3. Định danh của node là một phần bắt buộc của entity mapping
+## 3. Node Identity as a Required Part of Entity Mapping
 
-Một domain entity cần có thuộc tính định danh được đánh dấu bằng `@Id`. SDN dùng định danh này để nhận diện entity trong các thao tác lưu, cập nhật và tải dữ liệu.
+A domain entity requires an identifier property annotated with `@Id`. SDN uses this identifier to recognize the entity during save, update, and load operations.
 
-Ví dụ trên dùng mã nghiệp vụ do ứng dụng cấp:
+The example above uses an application-assigned business key:
 
 ~~~java
 @Node("Person")
@@ -133,9 +133,9 @@ public class Person {
 }
 ~~~
 
-Mã nghiệp vụ như `personId` có thể ổn định khi dữ liệu được trao đổi giữa các hệ thống, miễn là ứng dụng bảo đảm tính duy nhất và quản lý vòng đời của mã đó.
+A business identifier such as `personId` can remain stable when data is exchanged across systems, provided the application guarantees uniqueness and manages the identifier's lifecycle.
 
-SDN cũng hỗ trợ định danh nội bộ do Neo4j tạo thông qua `@GeneratedValue`:
+SDN also supports internal identifiers generated by Neo4j via `@GeneratedValue`:
 
 ~~~java
 @Node("Person")
@@ -149,23 +149,23 @@ public class Person {
 }
 ~~~
 
-Định danh nội bộ phù hợp khi ứng dụng chỉ cần một khóa kỹ thuật để làm việc với node trong cơ sở dữ liệu. Nếu cần tham chiếu bền vững từ hệ thống bên ngoài, mã nghiệp vụ do ứng dụng quản lý thường là lựa chọn dễ kiểm soát hơn. Không nên xem internal ID như mã nghiệp vụ lâu dài.
+An internal identifier is suitable when the application only needs a technical key to work with nodes inside the database. If stable references from external systems are needed, an application-managed business key is usually easier to control. You should not treat an internal ID as a long-term business identifier.
 
-Điểm quan trọng là kiểu ID trong repository phải khớp với kiểu của trường `@Id`. Ví dụ, entity dùng `String personId` thì repository có thể khai báo `Neo4jRepository<Person, String>`.
+An important point is that the ID type in the repository must match the type of the `@Id` field. For example, if the entity uses `String personId`, the repository can declare `Neo4jRepository<Person, String>`.
 
-## 4. Mapping context nhận diện domain class như thế nào?
+## 4. How Does the Mapping Context Discover Domain Classes?
 
-SDN không dựa vào tên biến hoặc suy đoán tùy ý khi chuyển đổi đối tượng. Framework xây dựng metadata mô tả các lớp domain và thuộc tính được ánh xạ. Thành phần quản lý metadata này được gọi là mapping context; trong SDN, triển khai tương ứng là `Neo4jMappingContext`.
+SDN does not rely on variable names or arbitrary guessing when converting objects. The framework builds metadata describing the domain classes and mapped properties. The component that manages this metadata is called the mapping context; in SDN, the corresponding implementation is `Neo4jMappingContext`.
 
-Có thể hình dung quá trình như sau:
+You can picture the process as follows:
 
-1. Spring khởi tạo cấu hình Spring Data Neo4j và các repository được khai báo trong ứng dụng.
-2. SDN nhận biết domain type mà repository quản lý, ví dụ `Person` trong `Neo4jRepository<Person, String>`.
-3. Mapping context phân tích lớp domain và các metadata liên quan, bao gồm annotation `@Node`, trường định danh và các thuộc tính được ánh xạ.
-4. Khi gặp thuộc tính tham chiếu đến domain type khác qua quan hệ, metadata của kiểu liên quan cũng được xem xét để mô tả đồ thị đối tượng.
-5. Mapping metadata được sử dụng trong quá trình chuyển đổi giữa node/relationship của Neo4j và đối tượng Java.
+1. Spring initializes the Spring Data Neo4j configuration and the repositories declared in the application.
+2. SDN identifies the domain type managed by a repository, for example `Person` in `Neo4jRepository<Person, String>`.
+3. The mapping context inspects the domain class and related metadata, including the `@Node` annotation, identifier field, and mapped properties.
+4. When encountering a property that references another domain type through a relationship, the metadata of the related type is also examined to describe the object graph.
+5. The mapping metadata is used during conversion between Neo4j nodes/relationships and Java objects.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~text
 PersonRepository<Person, String>
@@ -190,21 +190,21 @@ PersonRepository<Person, String>
       Neo4j node / properties
 ~~~
 
-Mapping context lưu thông tin về cấu trúc domain class, chẳng hạn:
+The mapping context stores information about domain class structure, such as:
 
-- Lớp được ánh xạ thành node và nhãn chính của nó.
-- Thuộc tính nào là định danh.
-- Tên thuộc tính Java và thông tin ánh xạ tương ứng.
-- Kiểu dữ liệu của từng thuộc tính.
-- Thuộc tính nào mô tả liên kết với domain type khác.
+- The class mapped as a node and its primary label.
+- Which property is the identifier.
+- Java property names and their corresponding mapping information.
+- The data type of each property.
+- Which properties describe links to other domain types.
 
-Các metadata này được biểu diễn thông qua mô hình persistent entity và persistent property của Spring Data. Trong SDN, các kiểu tương ứng thường được gọi là `Neo4jPersistentEntity` và `Neo4jPersistentProperty`.
+This metadata is represented through Spring Data's persistent entity and persistent property model. In SDN, the corresponding types are typically `Neo4jPersistentEntity` and `Neo4jPersistentProperty`.
 
-Mapping context là metadata phía ứng dụng. Nó không phải bản sao dữ liệu của Neo4j, không tự tạo node chỉ vì một lớp có annotation `@Node`, và cũng không phải một công cụ tự động quét mọi lớp Java trong toàn bộ project rồi lưu chúng vào database. Node được tạo hoặc cập nhật khi ứng dụng thực hiện thao tác ghi, chẳng hạn thông qua repository hoặc client phù hợp.
+The mapping context is application-side metadata. It is not a replica of Neo4j data, it does not automatically create nodes simply because a class has `@Node`, and it is not a tool that automatically scans every Java class in the entire project and saves them to the database. Nodes are created or updated when the application performs write operations, such as through an appropriate repository or client.
 
-## 5. Domain class được đưa vào mapping context qua đâu?
+## 5. Where Do Domain Classes Enter the Mapping Context?
 
-Trong ứng dụng Spring Data Neo4j thông thường, repository là một đầu mối quan trọng để SDN biết domain type cần quản lý.
+In a typical Spring Data Neo4j application, a repository is an important entry point for SDN to learn which domain types to manage.
 
 ~~~java
 import org.springframework.data.neo4j.repository.Neo4jRepository;
@@ -214,9 +214,9 @@ public interface PersonRepository
 }
 ~~~
 
-Khai báo trên cho SDN biết repository quản lý entity `Person` với kiểu định danh `String`. Trong quá trình cấu hình repository, SDN cần metadata của `Person` để thực hiện các thao tác như lưu entity, tìm theo ID và chuyển kết quả truy vấn thành đối tượng.
+The declaration above tells SDN that the repository manages the `Person` entity with identifier type `String`. During repository configuration, SDN needs the metadata of `Person` to perform operations such as saving entities, finding by ID, and converting query results into objects.
 
-Nếu entity có thuộc tính liên kết đến một domain type khác, SDN cũng cần metadata của kiểu được tham chiếu để hiểu cấu trúc đồ thị. Ví dụ, một lớp `Person` có thể liên kết đến `Department`; khi đó cả hai kiểu cần được mô tả đúng trong mapping.
+If an entity has a property linking to another domain type, SDN also needs the metadata of the referenced type to understand the graph structure. For example, a `Person` class may link to `Department`; in that case, both types need to be properly described in the mapping.
 
 ~~~java
 @Node("Department")
@@ -241,13 +241,13 @@ public class Person {
 }
 ~~~
 
-Ví dụ này cho thấy mapping context phải hiểu cả domain type gốc lẫn kiểu node được tham chiếu. Annotation `@Relationship` mô tả liên kết; annotation `@Node` trên `Department` mô tả kiểu node ở đầu còn lại. Chi tiết về ánh xạ relationship sẽ được học ở phần riêng.
+This example shows that the mapping context must understand both the root domain type and the referenced node type. The `@Relationship` annotation describes the link; the `@Node` annotation on `Department` describes the node type at the other end. Details about relationship mapping will be covered in a dedicated section.
 
-Trong ứng dụng có cấu hình tùy chỉnh, tập entity ban đầu có thể được cung cấp cho mapping context qua cơ chế cấu hình của SDN. Phần lớn ứng dụng dùng Spring Boot và repository tiêu chuẩn không cần tự tạo mapping context bằng tay.
+In applications with custom configurations, the initial set of entities can be provided to the mapping context through SDN's configuration mechanism. Most applications using Spring Boot and standard repositories do not need to construct the mapping context manually.
 
-## 6. Từ metadata đến thao tác repository
+## 6. From Metadata to Repository Operations
 
-Khi metadata đã sẵn sàng, repository có thể dùng nó để lưu và đọc entity:
+Once metadata is ready, the repository can use it to save and read entities:
 
 ~~~java
 @Service
@@ -270,9 +270,9 @@ public class PersonService {
 }
 ~~~
 
-Trong thao tác `save`, SDN dựa vào metadata của `Person` để biết nhãn node, thuộc tính định danh và các property cần ghi. Khi `findById` trả về kết quả, SDN dùng metadata tương ứng để tạo đối tượng Java từ node đọc được.
+In the `save` operation, SDN relies on the metadata of `Person` to know the node label, the identifier property, and the properties to write. When `findById` returns a result, SDN uses the corresponding metadata to construct a Java object from the retrieved node.
 
-Có thể truy vấn trực tiếp bằng Cypher và trả về node có nhãn phù hợp:
+You can also query directly with Cypher and return a node with the matching label:
 
 ~~~java
 public interface PersonRepository
@@ -286,44 +286,44 @@ public interface PersonRepository
 }
 ~~~
 
-Vì truy vấn trả về node `p`, SDN có thể ánh xạ node đó thành `Person` dựa trên metadata và cấu trúc kết quả. Nếu truy vấn chỉ trả về một property như `p.fullName`, kết quả là một giá trị đơn hoặc projection phù hợp, không phải một entity `Person` đầy đủ.
+Because the query returns node `p`, SDN can map that node to `Person` based on the metadata and result structure. If the query only returns a single property such as `p.fullName`, the result is a scalar value or an appropriate projection, not a full `Person` entity.
 
-Nhãn và tên property trong Cypher cần khớp với mô hình đồ thị mà entity mapping sử dụng. Ví dụ, truy vấn `MATCH (p:Person ...)` sẽ không tìm được node chỉ mang nhãn `Customer` nếu không có nhãn `Person` tương ứng.
+Labels and property names in Cypher must match the graph model used by the entity mapping. For example, the query `MATCH (p:Person ...)` will not find a node that only carries the label `Customer` if it does not have the corresponding `Person` label.
 
-## 7. Phân biệt ba khái niệm thường bị nhầm
+## 7. Distinguishing Three Commonly Confused Concepts
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 |---|---|---|
-| Java domain class | Kiểu đối tượng trong mã nguồn | `Person` |
-| Node label | Nhãn phân loại node trong Neo4j | `Person`, `Customer` |
-| Mapping context | Metadata giúp SDN hiểu cách ánh xạ class và property | `Neo4jMappingContext` |
+| Java domain class | Object type in source code | `Person` |
+| Node label | Label classifying nodes in Neo4j | `Person`, `Customer` |
+| Mapping context | Metadata helping SDN understand how to map classes and properties | `Neo4jMappingContext` |
 
-Một lớp Java có thể mang tên `Person` nhưng ánh xạ đến nhãn `Customer`. Mapping context lưu thông tin về mối liên hệ này để converter và repository thực hiện việc đọc, ghi. Nó không phải node và cũng không phải label.
+A Java class may be named `Person` while mapping to the `Customer` label. The mapping context stores information about this relationship so that converters and repositories can perform reads and writes. It is neither a node nor a label.
 
-Cũng cần phân biệt annotation với thao tác lưu dữ liệu:
+You should also distinguish annotations from data persistence operations:
 
-- Thêm `@Node` giúp SDN nhận diện cách ánh xạ domain class.
-- Khai báo repository giúp ứng dụng có điểm truy cập các thao tác trên entity.
-- Gọi `save` hoặc thực thi thao tác ghi mới làm dữ liệu được tạo hoặc cập nhật trong Neo4j.
+- Adding `@Node` helps SDN recognize how to map the domain class.
+- Declaring a repository gives the application an entry point for operations on the entity.
+- Calling `save` or executing a write operation is what actually creates or updates data in Neo4j.
 
-Chỉ thêm annotation không tự động ghi một node xuống cơ sở dữ liệu.
+Adding an annotation alone does not automatically write a node to the database.
 
-## 8. Lỗi thường gặp và cách xử lý
+## 8. Common Issues and How to Handle Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Repository không khởi tạo được do thiếu metadata entity | Domain type chưa được nhận diện hoặc khai báo chưa đúng | Kiểm tra generic type của repository và annotation `@Node` |
-| Không tìm thấy node khi truy vấn | Nhãn trong Cypher khác nhãn mà entity mapping sử dụng | Kiểm tra nhãn thực tế trong Neo4j và giá trị của `@Node` |
-| Lỗi khi lưu entity vì thiếu ID | Lớp entity chưa khai báo trường `@Id` hợp lệ | Kiểm tra trường định danh và kiểu ID của repository |
-| Entity đọc về thiếu property | Property trong graph không trùng với tên ánh xạ hoặc truy vấn không trả về node đầy đủ | Kiểm tra property và hình dạng kết quả Cypher |
-| Đổi tên lớp làm truy vấn cũ không còn khớp | Ứng dụng đang dựa vào nhãn mặc định theo tên lớp | Khai báo nhãn tường minh và lập kế hoạch điều chỉnh dữ liệu/truy vấn |
-| Repository dùng sai kiểu ID | Kiểu ID generic không khớp trường `@Id` | Đối chiếu `Neo4jRepository<Person, String>` với trường ID thực tế |
+| Repository fails to initialize due to missing entity metadata | Domain type is not discovered or declared incorrectly | Check the repository generic types and the `@Node` annotation |
+| Node not found when querying | The label in Cypher differs from the label used by entity mapping | Check actual labels in Neo4j and the value of `@Node` |
+| Error saving entity due to missing ID | Entity class does not declare a valid `@Id` field | Check the identifier field and the repository ID type |
+| Retrieved entity is missing properties | Properties in the graph do not match mapped names or query does not return the full node | Check property names and Cypher result shape |
+| Renaming a class breaks existing queries | The application relies on default labels derived from class names | Declare explicit labels and plan data/query updates |
+| Repository uses wrong ID type | Generic ID type does not match the `@Id` field | Compare `Neo4jRepository<Person, String>` against the actual ID field |
 
-Khi gặp lỗi mapping, hãy kiểm tra theo thứ tự: domain class có được đánh dấu đúng không, nhãn chính là gì, trường `@Id` có tồn tại không, repository dùng đúng domain type và ID type không, rồi mới kiểm tra dữ liệu thực tế và truy vấn Cypher.
+When encountering mapping errors, check in this order: whether the domain class is properly annotated, what the primary label is, whether the `@Id` field exists, whether the repository uses the correct domain type and ID type, and finally check the actual data and Cypher queries.
 
-## 9. Thực hành: ánh xạ lớp Person
+## 9. Practice: Mapping the Person Class
 
-Hãy tạo một entity đơn giản để quản lý người dùng:
+Let's create a simple entity to manage users:
 
 ~~~java
 @Node("Person")
@@ -355,7 +355,7 @@ public class Person {
 }
 ~~~
 
-Khai báo repository:
+Declare the repository:
 
 ~~~java
 public interface PersonRepository
@@ -363,7 +363,7 @@ public interface PersonRepository
 }
 ~~~
 
-Sau khi ứng dụng được cấu hình kết nối Neo4j và repository được khởi tạo, thử lưu một entity:
+Once the application is configured to connect to Neo4j and the repository is initialized, try saving an entity:
 
 ~~~java
 Person person = new Person(
@@ -375,26 +375,26 @@ Person person = new Person(
 people.save(person);
 ~~~
 
-Kiểm tra node trong Neo4j bằng Cypher:
+Verify the node in Neo4j using Cypher:
 
 ~~~cypher
 MATCH (p:Person {personId: "person-104"})
 RETURN p
 ~~~
 
-Kết quả mong đợi là một node mang nhãn `Person` với ba property `personId`, `fullName` và `email`. Giá trị cụ thể phụ thuộc vào dữ liệu mà ứng dụng đã lưu.
+The expected result is a node carrying the `Person` label with three properties: `personId`, `fullName`, and `email`. Specific values depend on the data saved by the application.
 
-Tự kiểm tra:
+Self-check:
 
-1. Nếu bỏ `@Node("Person")` và dùng `@Node`, nhãn chính mặc định của lớp `Person` là gì?
-2. Nếu đổi thành `@Node("Customer")`, truy vấn `MATCH (p:Person)` còn khớp node chỉ mang nhãn `Customer` không?
-3. Vì sao repository có kiểu `Neo4jRepository<Person, String>` trong ví dụ này?
-4. Mapping context có tự tạo node ngay khi đọc annotation `@Node` không?
+1. If you remove `@Node("Person")` and use `@Node`, what is the default primary label of the `Person` class?
+2. If you change it to `@Node("Customer")`, does the query `MATCH (p:Person)` still match a node carrying only the `Customer` label?
+3. Why does the repository have the type `Neo4jRepository<Person, String>` in this example?
+4. Does the mapping context automatically create nodes as soon as it reads the `@Node` annotation?
 
-Đáp án cần nắm: nhãn mặc định theo tên lớp là `Person`; truy vấn theo nhãn `Person` không khớp node chỉ mang nhãn `Customer`; kiểu ID repository phải khớp trường `@Id`; mapping context quản lý metadata, còn node chỉ được ghi khi ứng dụng thực hiện thao tác lưu.
+Key takeaways: the default label from the class name is `Person`; a query for the `Person` label does not match a node carrying only the `Customer` label; the repository ID type must match the `@Id` field; the mapping context manages metadata, whereas nodes are only written when the application performs a save operation.
 
-## Kết luận
+## Conclusion
 
-`@Node` đánh dấu domain class được ánh xạ thành node và xác định nhãn chính mà SDN sử dụng. Tên lớp có thể trở thành nhãn mặc định, hoặc nhãn có thể được khai báo tường minh để mô hình Java và schema đồ thị giữ được sự ổn định.
+`@Node` marks a domain class to be mapped as a node and determines the primary label that SDN uses. The class name can become the default label, or the label can be explicitly declared so that the Java model and graph schema remain stable.
 
-Mapping context của Spring Data Neo4j quản lý metadata về entity và property để repository cùng bộ chuyển đổi có thể đọc, ghi dữ liệu đồ thị thành đối tượng Java. Khi xây dựng entity, hãy khai báo nhãn có chủ đích, định nghĩa trường `@Id` đúng kiểu, và bảo đảm repository, Cypher cùng dữ liệu Neo4j sử dụng cùng một mô hình nhãn và property.
+Spring Data Neo4j's mapping context manages metadata about entities and properties so that repositories and converters can read and write graph data as Java objects. When building entities, declare labels intentionally, define the `@Id` field with the right type, and ensure repositories, Cypher queries, and Neo4j data share the same label and property model.

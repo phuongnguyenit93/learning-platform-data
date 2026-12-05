@@ -1,20 +1,20 @@
-# Giảm payload
+# Reducing Payload Size
 
-Một representation HATEOAS thường chứa dữ liệu resource, các resource được nhúng trong phần _embedded và những link trong phần _links. Khi API trả một object nhỏ, phần hypermedia thường không đáng kể. Nhưng một collection lớn có thể nhân bản nhiều field, nhúng cả object liên quan và tạo hàng loạt link cho từng item. Kết quả là response nặng, thời gian serialize tăng và client phải tải nhiều dữ liệu mà màn hình hiện tại không dùng.
+A HATEOAS representation typically contains resource data, embedded resources in the `_embedded` section, and links in the `_links` section. When an API returns a small object, the hypermedia portion is usually negligible. However, a large collection can duplicate many fields, embed entire related objects, and generate numerous links for every item. The result is a heavy response, increased serialization time, and clients downloading substantial data that the current screen does not use.
 
-Giảm payload trong Spring HATEOAS là chọn đúng lượng dữ liệu và metadata cần thiết cho một thao tác. Hãy bắt đầu bằng DTO hoặc projection gọn, chỉ embed phần tóm tắt có ích, giới hạn số item trả về, giữ những link cần cho việc điều hướng và bật HTTP compression khi phù hợp. Mỗi thay đổi cần được đo bằng số byte thực tế cùng thời gian truy vấn, serialize và truyền response.
+Reducing payload size in Spring HATEOAS means selecting the right amount of data and metadata needed for an operation. Start with lean DTOs or projections, embed only useful summaries, limit the number of returned items, keep the links needed for navigation, and enable HTTP compression when appropriate. Each change should be measured by actual byte count alongside query, serialization, and response transfer times.
 
-Bài học này tập trung vào việc giảm kích thước representation HAL mà vẫn giữ được khả năng khám phá API. Các ví dụ dùng đơn hàng, khách hàng và collection đơn hàng để minh họa cách giảm field, embedded resource, link metadata và kích thước response.
+This lesson focuses on shrinking HAL representation sizes while preserving API discoverability. Examples use orders, customers, and order collections to demonstrate how to reduce fields, embedded resources, link metadata, and response size.
 
-## 1. Payload HATEOAS gồm những gì?
+## 1. What Makes Up a HATEOAS Payload?
 
-Một HAL representation thường có ba phần chính:
+A HAL representation typically has three main parts:
 
-- **Resource data**: các field mô tả đối tượng hiện tại, chẳng hạn id, status, total.
-- **_links**: các link giúp client điều hướng tới resource hoặc action khác.
-- **_embedded**: các representation liên quan được server đưa vào response hiện tại.
+- **Resource data**: fields describing the current object, such as `id`, `status`, and `total`.
+- **_links**: links enabling the client to navigate to other resources or actions.
+- **_embedded**: related representations included by the server inside the current response.
 
-Ví dụ một đơn hàng có thể chứa toàn bộ thông tin khách hàng, danh sách dòng hàng và các link:
+For example, an order might contain complete customer details, a list of order lines, and links:
 
 ~~~json
 {
@@ -61,13 +61,13 @@ Ví dụ một đơn hàng có thể chứa toàn bộ thông tin khách hàng, 
 }
 ~~~
 
-Nếu client chỉ cần hiển thị mã đơn, trạng thái, tổng tiền và tên khách hàng, phần địa chỉ, tồn kho và thông tin thanh toán là dư thừa. Những field đó làm response lớn hơn và có thể khiến server phải tải thêm dữ liệu từ database.
+If the client only needs to display order number, status, total, and customer name, the address, inventory, and payment details are redundant. Those fields inflate the response and can force the server to fetch extra data from the database.
 
-Kích thước payload không chỉ là số field. Nó còn phụ thuộc số item, độ dài chuỗi, số link, độ sâu của object nhúng và metadata của từng link. Vì vậy, cần đo response thực tế thay vì chỉ đếm số property trong DTO.
+Payload size is not just about field count. It also depends on item count, string lengths, link count, nesting depth of embedded objects, and per-link metadata. Therefore, measure the actual response instead of merely counting DTO properties.
 
-## 2. Bắt đầu bằng DTO tóm tắt
+## 2. Start with a Summary DTO
 
-Không nên serialize trực tiếp entity persistence thành representation API. Entity thường có quan hệ hai chiều, field nội bộ, collection lớn hoặc dữ liệu chỉ một số màn hình cần. Hãy định nghĩa DTO riêng cho từng nhu cầu đọc:
+Do not serialize persistence entities directly as API representations. Entities often have bidirectional associations, internal fields, large collections, or data needed by only a few screens. Define a dedicated DTO for each read need:
 
 ~~~java
 import java.math.BigDecimal;
@@ -82,9 +82,9 @@ public record OrderSummary(
 }
 ~~~
 
-OrderSummary chỉ mang dữ liệu cần cho danh sách đơn hàng. Trang chi tiết có thể dùng một DTO khác với các field phong phú hơn. Việc tách representation theo use case giúp API không phải gửi mọi field trong mọi response.
+`OrderSummary` carries only the data needed for an order list. A detail page can use a different DTO with richer fields. Splitting representations by use case prevents the API from sending every field in every response.
 
-Một assembler có thể chuyển domain object sang DTO rồi thêm link:
+An assembler can convert a domain object to a DTO and add links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -115,15 +115,15 @@ public class OrderSummaryAssembler {
 }
 ~~~
 
-Ở đây mỗi item chỉ mang một link self. Nếu client cần mở chi tiết khách hàng, representation có thể cung cấp thêm relation customer; không cần nhúng toàn bộ customer entity vào danh sách đơn hàng.
+Here each item carries only a `self` link. If the client needs to open customer details, the representation can also provide a `customer` relation; there is no need to embed the entire customer entity in the order list.
 
-DTO không chỉ giúp giảm byte truyền đi. Nó còn xác định rõ dữ liệu công khai, giảm nguy cơ vô tình serialize field nhạy cảm và tránh phụ thuộc vào cấu trúc entity.
+DTOs do not just save transferred bytes. They also clearly define public data, reduce the risk of accidentally serializing sensitive fields, and avoid coupling to entity structure.
 
-## 3. Dùng DTO projection để chỉ tải field cần thiết
+## 3. Use DTO Projections to Load Only Necessary Fields
 
-Nếu repository tải cả entity rồi assembler mới bỏ field, payload giảm nhưng database và bộ nhớ vẫn có thể phải xử lý object lớn. Spring Data JPA hỗ trợ projection để truy vấn một tập thuộc tính cụ thể.
+If the repository loads the entire entity and the assembler drops fields afterward, the payload shrinks, yet the database and memory may still process large objects. Spring Data JPA supports projections to query a specific subset of attributes.
 
-Ví dụ repository trả DTO projection cho danh sách đơn hàng:
+Example repository returning a DTO projection for an order list:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -143,9 +143,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 }
 ~~~
 
-Trong query này, thay `com.example.api.OrderSummary` bằng package thực tế của record. Constructor expression phải khớp thứ tự và kiểu tham số của constructor DTO. Với interface projection có nested property, cần kiểm tra SQL được sinh ra vì nested property có thể khiến join và materialize nhiều dữ liệu hơn dự kiến; DTO projection với query chọn rõ cột giúp kiểm soát tốt hơn.
+In this query, replace `com.example.api.OrderSummary` with the record's actual package. The constructor expression must match the parameter order and types of the DTO constructor. For interface projections with nested properties, inspect the generated SQL because nested properties can join and materialize more data than expected; DTO projections with explicit column selection offer tighter control.
 
-Assembler có thể nhận DTO projection trực tiếp thay cho entity. Đây là một overload của phương thức toModel trong ví dụ assembler ở mục trước:
+The assembler can accept the DTO projection directly instead of an entity. Below is an overload of the `toModel` method from the assembler example in the previous section:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -162,13 +162,13 @@ public EntityModel<OrderSummary> toModel(OrderSummary summary) {
 }
 ~~~
 
-Như vậy, dữ liệu được giới hạn từ query, DTO và cuối cùng là JSON. Đo cả SQL/query count và payload vì một response nhỏ vẫn có thể được tạo ra từ một truy vấn quá tốn kém.
+Thus, data is constrained from the query, through the DTO, and finally to JSON. Measure both SQL/query count and payload because a small response can still be produced by an overly expensive query.
 
-## 4. Embed bản tóm tắt và giữ link tới resource đầy đủ
+## 4. Embed a Summary and Keep a Link to the Full Resource
 
-HAL cho phép embed representation liên quan. Embed rất hữu ích khi client cần hiển thị nhanh một phần dữ liệu, nhưng nhúng cả resource đầy đủ có thể làm response phình lớn. Một lựa chọn cân bằng là embed summary và cung cấp link tới resource chi tiết.
+HAL allows embedding related representations. Embedding is very helpful when the client needs to render part of the data immediately, but embedding full resources can bloat responses. A balanced option is embedding a summary while providing a link to the detailed resource.
 
-Spring HATEOAS có HalModelBuilder để tạo HAL representation với preview:
+Spring HATEOAS includes `HalModelBuilder` to create HAL representations with previews:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -227,9 +227,9 @@ public class OrderController {
 }
 ~~~
 
-preview(customer).forLink(customerLink) đưa CustomerSummary vào _embedded.customer và công bố link customer trong _links. Client có thể hiển thị tên khách hàng ngay, đồng thời theo link khi cần chi tiết đầy đủ.
+`preview(customer).forLink(customerLink)` places `CustomerSummary` inside `_embedded.customer` and advertises the `customer` link in `_links`. The client can display the customer name immediately while following the link when full details are needed.
 
-Representation nhận được có dạng:
+The resulting representation looks like:
 
 ~~~json
 {
@@ -255,19 +255,19 @@ Representation nhận được có dạng:
 }
 ~~~
 
-Trong ví dụ này customerName và customer.displayName đang lặp lại cùng thông tin. Nếu client chỉ cần tên qua embedded relation, hãy bỏ customerName khỏi OrderSummary; nếu client cần field phẳng để render danh sách, có thể giữ field đó nhưng cân nhắc bỏ preview. Tránh gửi cùng một dữ liệu ở nhiều vị trí mà không có lý do rõ ràng.
+In this example, `customerName` and `customer.displayName` duplicate the same information. If the client only needs the name through the embedded relation, remove `customerName` from `OrderSummary`; if the client needs a flat field for rendering a list, keep that field and consider dropping the preview. Avoid sending the same data in multiple places without a clear reason.
 
-## 5. Chỉ embed những quan hệ client thật sự cần
+## 5. Embed Only Relationships the Client Actually Needs
 
-Không phải quan hệ domain nào cũng cần xuất hiện trong _embedded. Trước khi embed, hãy trả lời:
+Not every domain relationship needs to appear in `_embedded`. Before embedding, answer:
 
-- Client có cần dữ liệu này ngay trong màn hình hiện tại không?
-- Có cần toàn bộ resource hay chỉ vài field tóm tắt?
-- Quan hệ này có được dùng ở hầu hết request hay chỉ một số luồng?
-- Việc embed có làm nhân số lượng object theo từng item không?
-- Client có thể theo link khi cần mà không làm trải nghiệm bị chậm đáng kể không?
+- Does the client need this data immediately on the current screen?
+- Does it need the full resource or only a few summary fields?
+- Is this relationship used in most requests or only in certain flows?
+- Does embedding multiply the number of objects per item?
+- Can the client follow a link on demand without noticeably slowing down the experience?
 
-Ví dụ danh sách đơn hàng có thể embed customer summary nhưng không embed toàn bộ payments, shipments, auditEvents và inventoryMovements. Các quan hệ ít dùng có thể chỉ công bố link:
+For example, an order list may embed a customer summary without embedding all payments, shipments, auditEvents, and inventoryMovements. Infrequently used relationships can expose only links:
 
 ~~~json
 {
@@ -288,20 +288,20 @@ Ví dụ danh sách đơn hàng có thể embed customer summary nhưng không e
 }
 ~~~
 
-Client có thể gọi resource liên quan khi người dùng mở tab thanh toán hoặc giao hàng. Server tránh phải tải và serialize các collection lớn cho mọi request.
+The client can fetch the related resource when the user opens the payments or shipments tab. The server avoids loading and serializing large collections on every request.
 
-Đừng biến quy tắc này thành “không embed gì cả”. Nếu client luôn cần một số field để render và dữ liệu đó nhỏ, embed summary có thể giảm số request và tổng thời gian tải. Hãy so sánh tổng bytes của một response lớn với nhiều response nhỏ, bao gồm cả header và round-trip.
+Do not turn this rule into "embed nothing at all." If clients always need a few fields to render and that data is small, embedding a summary can reduce request count and total load time. Compare total bytes of one larger response against multiple smaller responses, including headers and round trips.
 
-## 6. Tránh nhúng collection không giới hạn
+## 6. Avoid Embedding Unbounded Collections
 
-Một lỗi phổ biến là trả tất cả item của một quan hệ:
+A common mistake is returning every item of a relationship:
 
 ~~~java
-// Không nên trả toàn bộ lịch sử giao dịch trong mọi representation.
+// Do not return the entire transaction history in every representation.
 List<Payment> payments = paymentRepository.findByOrderId(orderId);
 ~~~
 
-Nếu một đơn hàng có hàng nghìn payment events, response chi tiết có thể rất lớn. Hãy phân trang collection và chỉ embed một tập nhỏ khi use case cần:
+If an order has thousands of payment events, the detail response can become huge. Paginate the collection and only embed a small subset when the use case requires it:
 
 ~~~java
 Page<PaymentSummary> payments =
@@ -311,13 +311,13 @@ Page<PaymentSummary> payments =
         );
 ~~~
 
-Client có thể theo link payments để mở collection đầy đủ, sau đó theo các link next/prev. Giới hạn phải được áp dụng ở query/database, không chỉ cắt list sau khi đã tải toàn bộ dữ liệu vào bộ nhớ.
+The client can follow the `payments` link to open the full collection and then follow `next`/`prev` links. The limit must be applied at the query/database level, not by slicing a list after loading all data into memory.
 
-Với collection lớn, cần giới hạn cả page size tối đa. Nếu client gửi size=100000, server không nên chấp nhận vô điều kiện. Một giới hạn phù hợp giúp giữ response trong ngân sách byte và giảm áp lực lên database.
+For large collections, also cap the maximum page size. If a client sends `size=100000`, the server should not accept it unconditionally. An appropriate cap keeps responses within byte budgets and reduces database pressure.
 
-## 7. Dùng PagedModel để trả collection có giới hạn
+## 7. Use PagedModel to Return Bounded Collections
 
-PagedModel biểu diễn collection cùng metadata phân trang và các link điều hướng. Spring Data cung cấp PagedResourcesAssembler để chuyển Page thành PagedModel và tạo các link trang theo cấu hình Pageable resolver. Ví dụ sau minh họa cách giới hạn page size tối đa:
+`PagedModel` represents a collection together with pagination metadata and navigation links. Spring Data provides `PagedResourcesAssembler` to turn a `Page` into a `PagedModel` and create page links according to the `Pageable` resolver configuration. The following example shows how to cap maximum page size:
 
 ~~~java
 import org.springframework.data.domain.Page;
@@ -348,9 +348,9 @@ public PagedModel<EntityModel<OrderSummary>> list(
 }
 ~~~
 
-Đây là phần thân của controller minh họa; orderRepository, orderSummaryAssembler và query findSummaries(...) cần được khai báo trong ứng dụng. Với Spring Boot, Spring Data web support thường được auto-configure; ứng dụng Spring không dùng Boot có thể bật hỗ trợ bằng cấu hình Spring Data web phù hợp. PagedResourcesAssembler chuyển Page thành PagedModel, tạo PageMetadata và bổ sung các link phân trang theo Pageable resolver hiện tại. Trong API thực tế, hãy giữ lại filter và sort hiện tại khi tạo link trang tiếp theo để client không mất ngữ cảnh tìm kiếm.
+This is an illustrative controller body; `orderRepository`, `orderSummaryAssembler`, and the `findSummaries(...)` query must be declared in the application. With Spring Boot, Spring Data web support is usually auto-configured; non-Boot Spring applications can enable support using the appropriate Spring Data web configuration. `PagedResourcesAssembler` converts `Page` into `PagedModel`, creates `PageMetadata`, and adds pagination links according to the active `Pageable` resolver. In a real API, preserve current filters and sorting when generating next-page links so clients do not lose search context.
 
-Với ứng dụng Spring không dùng Spring Boot, có thể bật các resolver và assembler cho tham số web bằng cấu hình:
+For Spring applications not using Spring Boot, resolvers and assemblers for web parameters can be enabled with:
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -362,26 +362,26 @@ class SpringDataWebConfiguration {
 }
 ~~~
 
-PagedModel giúp client khám phá các trang thay vì buộc server gửi toàn bộ collection. Metadata như totalElements và totalPages cũng chiếm byte; chỉ cung cấp loại metadata mà client thực sự dùng. Nếu use case không cần tổng số bản ghi, cân nhắc Slice kết hợp SlicedResourcesAssembler hoặc cursor-based pagination để tránh truy vấn count và metadata không cần thiết.
+`PagedModel` helps clients explore pages instead of forcing the server to send the entire collection. Metadata such as `totalElements` and `totalPages` also consumes bytes; only provide the metadata that clients actually use. If the use case does not require total record counts, consider `Slice` combined with `SlicedResourcesAssembler` or cursor-based pagination to avoid count queries and unnecessary metadata.
 
-## 8. Giữ link cần thiết, tránh metadata lặp
+## 8. Keep Necessary Links and Avoid Duplicate Metadata
 
-Link thường nhỏ hơn dữ liệu embedded, nhưng số lượng link lớn vẫn làm response tăng đáng kể. Một collection 50 item, mỗi item có 8 link, có thể tạo ra hàng trăm link object.
+Links are usually smaller than embedded data, yet a large number of links still inflates the response noticeably. A collection of 50 items with 8 links each creates hundreds of link objects.
 
-Hãy giữ những link có giá trị cho client:
+Keep links that add value for the client:
 
-- self để xác định resource hiện tại.
-- Link collection hoặc pagination cần để tiếp tục điều hướng.
-- Action link mà client có thể thực hiện ở trạng thái hiện tại.
-- Link quan hệ mà client cần truy cập trong use case hiện tại.
+- `self` to identify the current resource.
+- Collection or pagination links required for continued navigation.
+- Action links that the client can execute in the current state.
+- Relationship links the client needs to follow in the current use case.
 
-Tránh tạo nhiều link khác relation nhưng cùng một target và cùng ý nghĩa chỉ vì mỗi layer tự thêm link riêng. Đặt quy tắc link trong assembler hoặc một component nhất quán để không bị trùng giữa controller, service và RepresentationModelProcessor.
+Avoid creating multiple links with different relations pointing to the same target and carrying the same meaning simply because each layer adds its own links. Place link rules inside an assembler or a single consistent component so controllers, services, and `RepresentationModelProcessor` implementations do not duplicate them.
 
-Không xóa link chỉ vì nó chiếm vài chục byte nếu link đó là cách client khám phá action hoặc resource. Hypermedia có giá trị chính ở khả năng điều hướng; tối ưu cần giữ nguyên vocabulary và semantics mà client phụ thuộc.
+Do not remove a link just because it costs a few dozen bytes if that link is how clients discover actions or resources. Hypermedia's primary value lies in navigability; optimizations must preserve the vocabulary and semantics clients rely on.
 
-## 9. Tận dụng cách serialize link gọn của HAL
+## 9. Leverage HAL's Compact Single-Link Serialization
 
-HAL cho phép một relation chứa một link object hoặc một mảng link object. Khi một relation chỉ có một link, Spring HATEOAS mặc định dùng dạng object đơn:
+HAL allows a relation to hold either a single link object or an array of link objects. When a relation has only one link, Spring HATEOAS defaults to a single object:
 
 ~~~json
 {
@@ -393,7 +393,7 @@ HAL cho phép một relation chứa một link object hoặc một mảng link o
 }
 ~~~
 
-Dạng này ngắn hơn mảng một phần tử:
+This form is shorter than a single-element array:
 
 ~~~json
 {
@@ -407,9 +407,9 @@ Dạng này ngắn hơn mảng một phần tử:
 }
 ~~~
 
-Nếu ứng dụng cấu hình HalConfiguration để mọi relation đơn đều serialize thành array, hãy kiểm tra xem client có thực sự cần chính sách đó không. Cấu hình array có thể giúp client parser có một shape cố định, nhưng tăng payload và thay đổi hợp đồng JSON. Chỉ thay đổi sau khi cân nhắc tương thích client.
+If the application configures `HalConfiguration` to serialize every single link as an array, verify whether clients truly require that policy. Array configuration can give client parsers a fixed shape, but it increases payload size and changes the JSON contract. Only change this after considering client compatibility.
 
-Ví dụ cấu hình ép một relation đơn thành array:
+Example configuration forcing a single relation to render as an array:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -432,11 +432,11 @@ class HalRenderingConfiguration {
 }
 ~~~
 
-Ví dụ trên cho thấy một cấu hình làm tăng kích thước link relation item. Nếu mục tiêu là response nhỏ, giữ hành vi mặc định dạng object cho relation chỉ có một link, trừ khi hợp đồng client yêu cầu khác.
+The example above shows a configuration that increases the size of the `item` link relation. If the goal is smaller responses, keep the default object representation for single-link relations unless the client contract demands otherwise.
 
-## 10. CURIE có thể rút gọn extension relation
+## 10. CURIEs Can Shorten Extension Relations
 
-Extension relation thường được biểu diễn bằng URI tuyệt đối. Với nhiều custom relation, các URI dài lặp lại có thể làm _links lớn. HAL CURIE cho phép serialize relation dưới dạng compact URI:
+Extension relations are often represented as absolute URIs. With many custom relations, long repeated URIs can enlarge `_links`. HAL CURIEs allow serializing relations as compact URIs:
 
 ~~~json
 {
@@ -456,13 +456,13 @@ Extension relation thường được biểu diễn bằng URI tuyệt đối. V
 }
 ~~~
 
-Spring HATEOAS có CurieProvider để cấu hình prefix và URI template. CURIE có thể tiết kiệm byte khi nhiều extension relation cùng dùng một base URI, nhưng nó cũng thêm một link curies và yêu cầu client hiểu cách resolve prefix. Với response chỉ có một custom relation, phần tiết kiệm có thể không đáng kể.
+Spring HATEOAS provides `CurieProvider` to configure prefixes and URI templates. CURIEs can save bytes when many extension relations share one base URI, though they also add a `curies` link and require clients to understand prefix resolution. For responses with only one custom relation, the savings may be negligible.
 
-Chỉ dùng CURIE khi nó phù hợp với vocabulary của API và đã được client hỗ trợ. Không thay relation URI bằng tên ngắn tùy ý mà không cung cấp mapping.
+Only use CURIEs when they fit the API's vocabulary and are supported by clients. Do not replace relation URIs with arbitrary short names without providing a mapping.
 
-## 11. Chỉ serialize field có giá trị khi hợp đồng cho phép
+## 11. Omit Null Fields Only When the Contract Allows
 
-Một số field optional có thể là null. Jackson cho phép bỏ qua chúng khi serialize:
+Some optional fields can be null. Jackson allows omitting them during serialization:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonInclude;
@@ -477,15 +477,15 @@ public record OrderSummary(
 }
 ~~~
 
-Khi note là null, field đó không xuất hiện trong JSON. Cách này hữu ích nếu field thực sự optional và client đã được thiết kế để xử lý trường hợp field vắng mặt.
+When `note` is null, the field does not appear in JSON. This helps when the field is genuinely optional and clients are designed to handle missing fields.
 
-NON_EMPTY còn bỏ qua collection rỗng và chuỗi rỗng. Hãy dùng cẩn thận: một mảng rỗng có thể mang ý nghĩa “đã tải collection và hiện không có phần tử”, trong khi field vắng mặt có thể mang ý nghĩa “không cung cấp dữ liệu này”. Không xóa khác biệt đó chỉ để giảm vài byte.
+`NON_EMPTY` also omits empty collections and empty strings. Use it carefully: an empty array can mean "the collection was loaded and currently has zero items," whereas an omitted field can mean "this data was not provided." Do not erase that distinction just to save a few bytes.
 
-Không cấu hình bỏ qua null toàn cục trước khi xem xét hợp đồng API. Một thay đổi serialization toàn cục có thể ảnh hưởng đến mọi representation và làm client cũ hiểu sai field.
+Do not configure global null omission before reviewing the API contract. A global serialization change can affect every representation and cause older clients to misinterpret fields.
 
-## 12. Tránh field lớn và lặp trong embedded model
+## 12. Avoid Large or Repeated Fields in Embedded Models
 
-Khi embed nhiều resource, hãy tạo summary model riêng thay vì dùng lại DTO chi tiết. Ví dụ ProductSummary có thể chỉ chứa id, name và thumbnailUrl; representation chi tiết mới chứa mô tả dài, thông số kỹ thuật và danh sách ảnh.
+When embedding multiple resources, create dedicated summary models instead of reusing detail DTOs. For instance, `ProductSummary` might contain only `id`, `name`, and `thumbnailUrl`, while the detail representation holds long descriptions, specifications, and image galleries.
 
 ~~~java
 public record ProductSummary(
@@ -496,7 +496,7 @@ public record ProductSummary(
 }
 ~~~
 
-Một order line có thể embed ProductSummary cùng link tới sản phẩm:
+An order line can embed `ProductSummary` alongside a link to the product:
 
 ~~~java
 public record OrderLineSummary(
@@ -507,28 +507,28 @@ public record OrderLineSummary(
 }
 ~~~
 
-Không lặp lại toàn bộ product description cho từng order line nếu nhiều dòng tham chiếu cùng sản phẩm. Khi một collection có nhiều item trỏ tới cùng resource, cân nhắc chỉ trả product ID/name tóm tắt và link duy nhất phù hợp ở cấp representation, hoặc để client truy cập chi tiết qua resource sản phẩm.
+Do not repeat the entire product description for each order line if multiple lines reference the same product. When a collection has many items pointing to the same resource, consider returning only a summary product ID/name and an appropriate single link at the representation level, or letting clients access details via the product resource.
 
-Nếu cần hiển thị ảnh thumbnail, dùng URL thumbnail đã được tối ưu kích thước. Không nhúng binary/base64 image vào JSON HAL; hãy công bố URL tới tài nguyên media.
+If thumbnails must be shown, use size-optimized thumbnail URLs. Do not embed binary/base64 images inside HAL JSON; publish URLs to media resources instead.
 
-## 13. Cân nhắc affordance và metadata link
+## 13. Weigh Affordances and Link Metadata
 
-Affordance, HAL-FORMS template, link title, type, hreflang và các thuộc tính link khác có thể giúp client hiểu cách tương tác. Chúng cũng làm response dài hơn.
+Affordances, HAL-FORMS templates, link `title`, `type`, `hreflang`, and other link attributes help clients understand how to interact. They also lengthen the response.
 
-Hãy đưa metadata vào khi nó giải quyết một nhu cầu thực:
+Include metadata when it solves a real need:
 
-- Client cần biết method và payload shape để thực hiện action động: dùng affordance hoặc HAL-FORMS.
-- Client cần hiển thị label trực tiếp từ server: cung cấp title.
-- Link trả về media type khác: cung cấp type.
-- Link phụ thuộc ngôn ngữ: cân nhắc hreflang.
+- Clients need to discover HTTP methods and payload shapes for dynamic actions: use affordances or HAL-FORMS.
+- Clients need to display server-supplied labels directly: provide `title`.
+- A link returns a different media type: provide `type`.
+- A link varies by language: consider `hreflang`.
 
-Nếu client đã có UI và schema ổn định, không cần lặp lại mô tả dài trong từng link. Có thể giữ relation và target cần thiết, còn tài liệu hoặc profile mô tả vocabulary dùng chung.
+If clients already have stable UIs and schemas, repeating long descriptions on every link is unnecessary. Keep the required relations and targets, and let documentation or profiles describe the shared vocabulary.
 
-Không bỏ affordance quan trọng chỉ để giảm byte nếu client dựa vào metadata đó để gửi request đúng. Hãy đo phần tăng thêm và cân nhắc chỉ công bố affordance cho những action khả dụng ở resource hiện tại.
+Do not strip important affordances just to save bytes if clients rely on that metadata to build valid requests. Measure the overhead and consider publishing affordances only for actions available on the current resource.
 
-## 14. Nén HTTP response sau khi đã tối ưu representation
+## 14. Compress HTTP Responses After Optimizing the Representation
 
-Payload JSON/HAL thường có nhiều key lặp lại, vì vậy gzip có thể giảm đáng kể số byte truyền qua mạng. Spring Boot hỗ trợ response compression cho embedded Tomcat, Jetty và Reactor Netty:
+JSON/HAL payloads often contain many repeated keys, so gzip can markedly reduce bytes transferred over the network. Spring Boot supports response compression for embedded Tomcat, Jetty, and Reactor Netty:
 
 ~~~properties
 server.compression.enabled=true
@@ -536,30 +536,30 @@ server.compression.min-response-size=2KB
 server.compression.additional-mime-types=application/hal+json
 ~~~
 
-Mặc định, response phải đạt tối thiểu 2048 byte mới được nén. Danh sách MIME type mặc định có application/json, nhưng không liệt kê application/hal+json; dùng additional-mime-types để bổ sung HAL mà vẫn giữ các loại mặc định. Nếu dùng mime-types, danh sách mặc định sẽ bị thay thế, vì vậy cần khai báo lại các MIME type muốn nén.
+By default, a response must be at least 2048 bytes to be compressed. The default MIME type list includes `application/json` but omits `application/hal+json`; use `additional-mime-types` to add HAL while keeping the defaults. If you set `mime-types`, the default list is replaced, so you must redeclare every MIME type you want compressed.
 
-Client phải gửi header:
+The client must send the header:
 
 ~~~http
 Accept-Encoding: gzip
 ~~~
 
-Server có thể trả:
+The server can respond with:
 
 ~~~http
 Content-Encoding: gzip
 Vary: Accept-Encoding
 ~~~
 
-Compression giảm bytes truyền qua mạng, nhưng không làm JSON representation logic nhỏ đi. Nó tiêu thụ CPU để nén/giải nén và không có lợi đáng kể với response rất nhỏ. Đo tỷ lệ nén và latency trước khi điều chỉnh ngưỡng.
+Compression reduces bytes on the wire, but does not make the logical JSON representation smaller. It consumes CPU for compression/decompression and provides little benefit for very small responses. Measure compression ratios and latency before tuning thresholds.
 
-Không nén response đã được proxy hoặc gateway nén lần nữa. Kiểm tra cấu hình toàn tuyến để tránh double compression hoặc header Content-Encoding không khớp body.
+Do not re-compress responses already compressed by a proxy or gateway. Check the full pipeline configuration to avoid double compression or `Content-Encoding` headers that mismatch the body.
 
-## 15. Đo payload trước và sau khi tối ưu
+## 15. Measure Payloads Before and After Optimization
 
-Đừng dựa vào cảm giác rằng response nhẹ hơn. Hãy đo cùng một resource, cùng dữ liệu fixture, cùng Accept và cùng page size trước và sau thay đổi.
+Do not rely on intuition that a response feels lighter. Measure the same resource, same fixture data, same `Accept` header, and same page size before and after changes.
 
-Với MockMvc, có thể lấy số byte của body chưa nén:
+With MockMvc, you can capture the uncompressed body byte count:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -606,26 +606,26 @@ class OrderPayloadSizeTest {
 }
 ~~~
 
-Ngưỡng 8 * 1024 chỉ là ví dụ cho một representation nhỏ. Hãy đặt budget dựa trên dữ liệu thật, yêu cầu sản phẩm và kích thước p95/p99. Test slice cần mock service và fixture để response ổn định; TestOrders.order42() là factory minh họa, hãy thay bằng fixture builder của ứng dụng.
+The `8 * 1024` threshold is only an example for a small representation. Set budgets based on real data, product requirements, and p95/p99 sizes. Slice tests need mocked services and stable fixtures; `TestOrders.order42()` is an illustrative factory—replace it with your application's fixture builder.
 
-MockMvc đo body JSON trước HTTP compression; nó không thay thế kiểm thử server thực với gzip. Để đo bytes truyền đi, chạy ứng dụng trên embedded server hoặc qua môi trường staging và so sánh response khi có/không có Accept-Encoding: gzip. Với cache dùng chung, bảo đảm response được phân biệt theo Accept-Encoding bằng Vary: Accept-Encoding.
+MockMvc measures the JSON body before HTTP compression; it does not replace testing a real server with gzip. To measure transferred bytes, run the application on an embedded server or in a staging environment and compare responses with and without `Accept-Encoding: gzip`. With shared caches, ensure responses vary by `Accept-Encoding` via `Vary: Accept-Encoding`.
 
-Một lần đo tốt nên ghi:
+A thorough measurement should record:
 
-| Chỉ số | Điều cần biết |
+| Metric | What to Know |
 | --- | --- |
-| Body bytes chưa nén | Kích thước JSON/HAL sau serialization |
-| Transfer bytes | Số byte thực truyền sau compression |
-| Số item và số link | Thành phần nào làm payload tăng |
-| Query count và thời gian DB | Giảm payload có làm query nặng hơn không |
-| Serialization time | Chi phí tạo JSON/HAL |
-| p50/p95/p99 response size | Kích thước ở tải thực tế, không chỉ một fixture |
+| Uncompressed body bytes | JSON/HAL size after serialization |
+| Transfer bytes | Actual bytes transmitted after compression |
+| Item count and link count | Which components drive payload growth |
+| Query count and DB time | Whether shrinking payload made queries heavier |
+| Serialization time | Cost of generating JSON/HAL |
+| p50/p95/p99 response size | Size under realistic load, not just one fixture |
 
-Khi so sánh, dùng cùng dữ liệu và cùng điều kiện. Nếu response mới có ít item hơn, ghi rõ page size; nếu thay đổi cả gzip, tách riêng hiệu quả của payload shaping và compression.
+When comparing, use the same data and conditions. If the new response has fewer items, note the page size; if gzip was also changed, separate the effects of payload shaping from compression.
 
-## 16. Dùng cURL để kiểm tra compression
+## 16. Using cURL to Verify Compression
 
-Sau khi bật compression, có thể kiểm tra response từ server:
+After enabling compression, you can verify the server response:
 
 ~~~bash
 curl -sS -D headers.txt \
@@ -635,58 +635,58 @@ curl -sS -D headers.txt \
   https://localhost:8080/api/orders/42
 ~~~
 
-Kiểm tra headers.txt để xác nhận server trả Content-Encoding: gzip và Content-Type phù hợp. Đo kích thước file nén:
+Inspect `headers.txt` to confirm the server returns `Content-Encoding: gzip` and the expected `Content-Type`. Measure the compressed file size:
 
 ~~~bash
 wc -c response.gz
 ~~~
 
-Để so sánh với body chưa nén, gửi request không có Accept-Encoding: gzip và lưu vào file khác. Khi đo trong môi trường có reverse proxy, cần xác định thành phần nào thực hiện compression vì embedded server có thể không phải nơi nén cuối cùng.
+To compare against the uncompressed body, send a request without `Accept-Encoding: gzip` and save to a different file. When measuring behind a reverse proxy, verify which component performs compression because the embedded server may not be the final compressor.
 
-## 17. Những tối ưu dễ gây phản tác dụng
+## 17. Optimizations That Easily Backfire
 
-**Bỏ mọi link để response ngắn.** Client mất khả năng khám phá và phải hard-code URI. Chỉ bỏ link thật sự dư thừa, giữ relation cần thiết cho điều hướng.
+**Removing all links to shorten responses.** Clients lose discoverability and must hard-code URIs. Only remove genuinely redundant links, keeping relations needed for navigation.
 
-**Embed toàn bộ resource để giảm số request.** Một request lớn có thể tốn nhiều byte và thời gian serialize hơn nhiều request nhỏ. Embed summary theo use case.
+**Embedding full resources to cut request counts.** One huge request can consume more bytes and serialization time than several smaller requests. Embed summaries per use case.
 
-**Chỉ cắt collection sau khi đã tải tất cả entity.** Payload giảm nhưng database và bộ nhớ vẫn chịu chi phí. Giới hạn query trước khi materialize.
+**Slicing collections only after loading all entities.** The payload shrinks, yet the database and memory still pay the cost. Limit the query before materializing entities.
 
-**Dùng NON_EMPTY toàn cục.** Field vắng mặt và collection rỗng có thể mang ý nghĩa khác nhau. Giữ semantics của hợp đồng.
+**Applying `NON_EMPTY` globally.** An absent field and an empty collection can carry different meanings. Preserve contract semantics.
 
-**Ép tất cả single link thành array.** HAL mặc định dùng object cho một link, dạng này gọn hơn. Chỉ đổi khi client yêu cầu.
+**Forcing all single links into arrays.** HAL defaults to an object for a single link, which is more compact. Change only if clients require it.
 
-**Thêm CURIE cho mọi API.** CURIE hữu ích với nhiều custom relation, nhưng có overhead của link curies. Đo trước khi dùng vì mục đích giảm byte.
+**Adding CURIEs to every API.** CURIEs help with many custom relations, but incur the overhead of the `curies` link. Measure before adopting them purely to save bytes.
 
-**Nén response nhỏ.** Chi phí CPU có thể lớn hơn lợi ích truyền tải. Dùng ngưỡng kích thước hợp lý.
+**Compressing tiny responses.** CPU overhead can outweigh transfer savings. Set a sensible size threshold.
 
-**Tối ưu payload nhưng bỏ qua N+1 query.** Body nhỏ không bảo đảm request nhanh. Đo cả truy vấn, serialization và network.
+**Optimizing payload while ignoring N+1 queries.** A small body does not guarantee a fast request. Measure queries, serialization, and network together.
 
-## 18. Quy trình tối ưu payload
+## 18. Payload Optimization Workflow
 
-Có thể thực hiện theo thứ tự sau:
+You can proceed in this order:
 
-1. Chụp một response mẫu và đo body bytes, transfer bytes cùng số item/link.
-2. Xác định field, embedded object và metadata chiếm nhiều byte nhất.
-3. Tạo DTO/projection theo use case để chỉ tải field cần thiết.
-4. Thay embedded entity lớn bằng summary và link tới resource đầy đủ.
-5. Phân trang collection và áp dụng giới hạn ở tầng query.
-6. Loại bỏ link/metadata thực sự trùng lặp, giữ các relation cần cho client.
-7. Kiểm tra HAL rendering mặc định, CURIE và affordance theo nhu cầu.
-8. Bật compression cho media type phù hợp và kiểm tra header thực tế.
-9. Đo lại p95/p99, query count, serialization time và transfer bytes.
-10. Thêm regression test cho payload budget và các relation client cần.
+1. Capture a sample response and measure body bytes, transfer bytes, and item/link counts.
+2. Identify the fields, embedded objects, and metadata consuming the most bytes.
+3. Create use-case-specific DTOs/projections to load only needed fields.
+4. Replace large embedded entities with summaries and links to full resources.
+5. Paginate collections and enforce limits at the query layer.
+6. Remove genuinely duplicate links/metadata while preserving relations needed by clients.
+7. Review default HAL rendering, CURIEs, and affordances as needed.
+8. Enable compression for appropriate media types and inspect actual response headers.
+9. Re-measure p95/p99, query count, serialization time, and transfer bytes.
+10. Add regression tests for payload budgets and client-required relations.
 
-Tối ưu từng thay đổi riêng giúp biết được phần nào mang lại lợi ích và tránh làm mất khả năng tương thích. Khi bỏ field hoặc link khỏi representation công khai, xem đó là thay đổi hợp đồng và kiểm thử client trước khi phát hành.
+Optimizing one change at a time clarifies what actually helps and prevents breaking compatibility. When removing fields or links from public representations, treat it as a contract change and test clients before releasing.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Payload HATEOAS tăng chủ yếu do field dư, embedded resource quá sâu, collection không giới hạn và link metadata lặp lại. Hãy định nghĩa DTO/projection gọn theo use case, embed summary khi client cần dữ liệu ngay và cung cấp link tới resource đầy đủ khi cần điều hướng sâu hơn.
+HATEOAS payloads grow primarily from excess fields, deeply embedded resources, unbounded collections, and duplicated link metadata. Define lean DTOs/projections per use case, embed summaries when clients need data immediately, and provide links to full resources when deeper navigation is needed.
 
-PagedModel giúp client khám phá các trang thay vì buộc server gửi toàn bộ collection. HAL mặc định render một link đơn dưới dạng object gọn; CURIE, affordance và link metadata chỉ nên dùng khi có giá trị với client. Spring Boot có thể nén application/hal+json bằng response compression sau khi bổ sung MIME type phù hợp.
+`PagedModel` lets clients traverse pages instead of forcing the server to send entire collections. HAL renders single links as compact objects by default; CURIEs, affordances, and extra link metadata should be added only when valuable to clients. Spring Boot can compress `application/hal+json` via response compression once the appropriate MIME type is added.
 
-Đo body bytes chưa nén, transfer bytes sau nén, số query và thời gian serialize. Giảm payload tốt là giảm dữ liệu không cần thiết mà vẫn giữ nguyên semantics, relation và khả năng điều hướng mà client cần.
+Measure uncompressed body bytes, compressed transfer bytes, query counts, and serialization time. Effective payload reduction eliminates unnecessary data while preserving the semantics, relations, and navigability clients depend on.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring HATEOAS Reference – Building HAL representation models](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal)
 - [Spring HATEOAS Reference – Configuring link rendering](https://docs.spring.io/spring-hateoas/docs/current/reference/html/#mediatypes.hal.link-rendering)

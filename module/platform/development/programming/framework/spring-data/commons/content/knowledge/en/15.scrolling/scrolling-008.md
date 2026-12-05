@@ -1,52 +1,52 @@
-# WindowIterator và vòng lặp qua nhiều cửa sổ
+# WindowIterator and Looping Across Multiple Windows
 
-Trong chương **Scrolling** của Spring Data Commons (`SPRING_DATA_COMMONS`), một lượt duyệt thường phải lặp lại ba việc: lấy một Window, tiêu thụ nội dung rồi chuyển vị trí để lấy Window tiếp theo.
+In the **Scrolling** chapter of Spring Data Commons (`SPRING_DATA_COMMONS`), a traversal pass typically repeats three steps: fetch a Window, consume its content, and then advance the position to fetch the next Window.
 
-`WindowIterator<T>` đóng gói phần điều khiển này thành một Iterator của từng phần tử T. Ứng dụng cung cấp hàm lấy Window; tiện ích giữ vị trí hiện tại và gọi hàm khi cần thêm dữ liệu.
+`WindowIterator<T>` encapsulates this control logic into an Iterator over individual T elements. The application provides a Window-fetching function; the utility tracks the current position and invokes the function when more data is needed.
 
-Bài này tập trung vào vòng đời của iterator, thời điểm phát sinh truy cập repository, cách dừng sớm và giới hạn của nó đối với xử lý lỗi hoặc checkpoint. Các ví dụ duyệt theo chiều tiến và giả định module store hỗ trợ scroll query tương ứng.
+This lesson focuses on the iterator's lifecycle, when repository access occurs, early stopping, and its limitations regarding error handling or checkpoints. The examples traverse forward and assume the store module supports the corresponding scroll query.
 
-## 1. Iterator trả từng phần tử, callback trả từng Window
+## 1. Iterator yields one element at a time, callback returns one Window at a time
 
-Hai hợp đồng nằm ở hai phía khác nhau:
+Two contracts sit on opposite sides:
 
 ```text
 Callback:
     ScrollPosition -> Window<T>
 
 WindowIterator:
-    hasNext() / next() -> lần lượt nhận từng T
+    hasNext() / next() -> receive one T at a time
 ```
 
-Ví dụ về mặt ý tưởng:
+Conceptual example:
 
 ```text
-Callback lần 1 -> [101, 102, 103]
-Callback lần 2 -> [104, 105, 106]
-Callback lần 3 -> [107]
+Callback call 1 -> [101, 102, 103]
+Callback call 2 -> [104, 105, 106]
+Callback call 3 -> [107]
 
-Iterator đưa cho caller:
+Iterator gives caller:
 101 -> 102 -> 103 -> 104 -> 105 -> 106 -> 107
 ```
 
-`WindowIterator<T>` không phải `Iterator<Window<T>>`. Caller xử lý từng ticket, không tự nhận từng Window từ `next()`.
+`WindowIterator<T>` is not an `Iterator<Window<T>>`. The caller processes one ticket at a time, rather than receiving a Window from `next()`.
 
-Lớp thuộc package `org.springframework.data.support`, triển khai `Iterator<T>` và có từ Commons 3.1. Xem [API WindowIterator](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
+The class belongs to the `org.springframework.data.support` package, implements `Iterator<T>`, and has been available since Commons 3.1. See [WindowIterator API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.html).
 
-Khi use case cần biết ranh giới từng batch, chẳng hạn ghi checkpoint sau một Window, vòng lặp Window tường minh vẫn có thể phù hợp hơn.
+When a use case needs to know batch boundaries—such as recording a checkpoint after a Window—an explicit Window loop may still be a better fit.
 
-## 2. Tạo iterator bằng hàm lấy dữ liệu và vị trí ban đầu
+## 2. Creating an iterator with a fetch function and initial position
 
-Giả sử `Ticket` có các thuộc tính Java:
+Assume `Ticket` has the following Java properties:
 
-| Thuộc tính | Kiểu | Ý nghĩa |
+| Property | Type | Meaning |
 | --- | --- | --- |
-| `id` | `Long` | Định danh duy nhất. |
-| `tenantId` | `String` | Tenant sở hữu ticket. |
-| `status` | `TicketStatus` | Ví dụ OPEN hoặc CLOSED. |
-| `createdAt` | `Instant` | Thời điểm tạo. |
+| `id` | `Long` | Unique identifier. |
+| `tenantId` | `String` | Tenant that owns the ticket. |
+| `status` | `TicketStatus` | For example, OPEN or CLOSED. |
+| `createdAt` | `Instant` | Creation timestamp. |
 
-Trong ví dụ, ID và createdAt không null, domain mapping và cấu hình store đã được chuẩn bị.
+In the example, ID and createdAt are non-null, and domain mapping and store configuration are already set up.
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -63,7 +63,7 @@ public interface TicketRepository extends CrudRepository<Ticket, Long> {
 }
 ```
 
-Tạo iterator:
+Creating the iterator:
 
 ```java
 import org.springframework.data.domain.ScrollPosition;
@@ -79,20 +79,20 @@ WindowIterator<Ticket> iterator = WindowIterator.of(
 ).startingAt(ScrollPosition.keyset());
 ```
 
-Có hai bước:
+There are two steps:
 
-1. `of(...)` nhận hàm tải Window và trả builder.
-2. `startingAt(...)` tạo iterator với vị trí bắt đầu.
+1. `of(...)` accepts a Window-loading function and returns a builder.
+2. `startingAt(...)` creates the iterator with the starting position.
 
-Trong ví dụ, query cần hỗ trợ keyset. Nếu chọn offset cho một query có hỗ trợ, dùng `ScrollPosition.offset()` làm vị trí ban đầu.
+In the example, the query must support keyset. If choosing offset for a supported query, use `ScrollPosition.offset()` as the initial position.
 
-Builder và phương thức startingAt được mô tả trong [API WindowIteratorBuilder](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.WindowIteratorBuilder.html).
+The builder and startingAt method are described in [WindowIteratorBuilder API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/support/WindowIterator.WindowIteratorBuilder.html).
 
-Không thay điểm bắt đầu offset bằng `ScrollPosition.offset(0)`: đó là vị trí của phần tử đầu tiên, và ngữ nghĩa tiếp tục exclusive sẽ bắt đầu sau phần tử ấy.
+Do not replace the offset starting point with `ScrollPosition.offset(0)`: that is the position of the first element, and exclusive continuation semantics will start after that element.
 
-## 3. Callback phải dùng vị trí được iterator truyền vào
+## 3. Callback must use the position passed in by the iterator
 
-Phần quan trọng nhất của callback là chuyển đúng `position` tới repository:
+The most important part of the callback is forwarding `position` to the repository:
 
 ```java
 position -> repository.findFirst3ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
@@ -102,7 +102,7 @@ position -> repository.findFirst3ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
 )
 ```
 
-Một callback sai:
+A broken callback:
 
 ```java
 position -> repository.findFirst3ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
@@ -112,46 +112,46 @@ position -> repository.findFirst3ByTenantIdAndStatusOrderByCreatedAtAscIdAsc(
 )
 ```
 
-Ở dạng sai, mỗi lần tải đều quay về điểm bắt đầu. Nếu Window đầu báo còn dữ liệu, vòng duyệt có thể nhận lặp lại cùng phần dữ liệu.
+In the broken version, every load goes back to the starting point. If the first Window reports more data exists, the loop can repeatedly receive the same chunk of data.
 
-Hàm tải cần giữ hợp đồng:
+The loader function must uphold the contract:
 
-- Dùng đúng vị trí đầu vào.
-- Giữ cùng điều kiện nghiệp vụ và thứ tự trong một lượt.
-- Trả một Window hợp lệ; khi không có kết quả thì dùng Window rỗng theo hợp đồng của nguồn.
-- Cung cấp metadata `hasNext` chính xác.
-- Cung cấp vị trí cần thiết để tiếp tục khi còn phần sau.
+- Use the exact input position.
+- Keep the same business conditions and ordering throughout a pass.
+- Return a valid Window; when there are no results, use an empty Window per the source contract.
+- Provide accurate `hasNext` metadata.
+- Provide the position needed to continue when more chunks follow.
 
-Với một Window rỗng kết thúc lượt, `hasNext` phải phản ánh việc không còn phần tiếp theo. Không tự tạo Window rỗng nhưng vẫn báo còn phần sau khi không có phần tử để xác định vị trí tiếp tục.
+For an empty Window ending a pass, `hasNext` must reflect that no next chunk exists. Do not construct an empty Window yourself that still claims more chunks exist when there is no element to determine the continuation position.
 
-Commons cung cấp cơ chế duyệt; callback và module vẫn chịu trách nhiệm về tính đúng của từng Window.
+Commons provides the traversal mechanism; the callback and module remain responsible for the correctness of each Window.
 
-## 4. hasNext có thể thực hiện truy vấn
+## 4. hasNext may execute a query
 
-Một lời gọi `hasNext()` không nhất thiết chỉ kiểm tra một biến trong bộ nhớ. Khi chưa có Window hoặc đã tiêu thụ hết Window hiện tại, iterator có thể gọi callback để lấy dữ liệu.
+A call to `hasNext()` does not necessarily check only an in-memory variable. When no Window is held yet or the current Window has been exhausted, the iterator may invoke the callback to fetch data.
 
-Trong triển khai Commons 4.1.0 được tham chiếu:
+In the referenced Commons 4.1.0 implementation:
 
-| Thao tác | Hành vi điển hình |
+| Operation | Typical behavior |
 | --- | --- |
-| Tạo builder rồi gọi startingAt | Lưu hàm tải và vị trí; chưa tải Window. |
-| hasNext lần đầu | Có thể gọi callback để tải Window đầu. |
-| next khi Window còn phần tử | Trả phần tử tiếp theo của Window đang giữ. |
-| hasNext sau khi Window đã hết và còn phần sau | Lấy vị trí tiếp tục rồi tải Window mới. |
-| hasNext sau Window cuối đã hết | Trả false, không tự tải một Window rỗng bổ sung. |
+| Create builder then call startingAt | Stores the loader function and position; does not load a Window yet. |
+| First hasNext | May invoke the callback to load the first Window. |
+| next while Window still has elements | Returns the next element of the currently held Window. |
+| hasNext after Window is exhausted and has more | Obtains continuation position then loads a new Window. |
+| hasNext after final Window is exhausted | Returns false, without loading an extra empty Window on its own. |
 
-`next()` cũng kiểm tra khả năng còn phần tử, nên nó có thể gây việc tải Window nếu caller chưa gọi hasNext ở thời điểm đó.
+`next()` also checks whether elements remain, so it can trigger loading a Window if the caller has not called hasNext at that point.
 
-Khi Window đang giữ vẫn còn phần tử, nhiều lần gọi hasNext không làm callback được gọi lại cho mỗi phần tử. Cấu trúc điều khiển có thể xem ở [mã nguồn WindowIterator tại tag Commons 4.1.0](https://github.com/spring-projects/spring-data-commons/blob/4.1.0/src/main/java/org/springframework/data/support/WindowIterator.java).
+While the currently held Window still has elements, multiple calls to hasNext do not cause the callback to be invoked again for every element. The control structure can be viewed in [WindowIterator source at Commons tag 4.1.0](https://github.com/spring-projects/spring-data-commons/blob/4.1.0/src/main/java/org/springframework/data/support/WindowIterator.java).
 
-Điều này có hai hệ quả thực tế:
+This has two practical consequences:
 
-- Lỗi truy cập store có thể xuất hiện ở hasNext hoặc next.
-- Thời gian tiêu thụ iterator là một phần thời gian đọc dữ liệu; chỉ đo thời gian tạo iterator sẽ bỏ lỡ công việc chính.
+- Store access errors can occur during hasNext or next.
+- Consuming the iterator is part of data-reading time; measuring only iterator creation time misses the main work.
 
-## 5. Vòng lặp xử lý toàn bộ dữ liệu
+## 5. Loop for processing all data
 
-Một service minh họa:
+An illustrative service:
 
 ```java
 import java.util.Objects;
@@ -197,25 +197,25 @@ public final class TicketVisitor {
 }
 ```
 
-`processed` là số phần tử được consumer xử lý thành công trước khi method trả về bình thường. Nếu một thao tác ném lỗi, method không tự trả số đếm như thể công việc đã hoàn tất.
+`processed` is the number of elements successfully processed by the consumer before the method returns normally. If an operation throws an error, the method does not return a count as if the work completed.
 
-Số ba trong tên method là kích thước mỗi lần tải, không phải tổng số ticket tối đa mà service được phép xử lý. Với bảy ticket khớp, vòng lặp có thể xử lý cả bảy qua ba Window.
+The number three in the method name is the per-load size, not the maximum total number of tickets the service is allowed to process. With seven matching tickets, the loop can process all seven across three Windows.
 
-Nếu không cần biến đếm hoặc logic điều khiển riêng, có thể dùng:
+If no counter or custom control logic is needed, you can use:
 
 ```java
 iterator.forEachRemaining(this::process);
 ```
 
-`process(...)` là xử lý của ứng dụng. Đây vẫn là quá trình tiêu thụ có thể gọi repository nhiều lần.
+`process(...)` is application processing. This is still a consumption process that can call the repository multiple times.
 
-WindowIterator là Iterator, không phải một collection có thể đọc lại tùy ý. Muốn bắt đầu một lượt mới, cần tạo iterator mới với vị trí phù hợp.
+WindowIterator is an Iterator, not a collection that can be re-read at will. To start a new pass, you must create a new iterator with an appropriate position.
 
-## 6. Dừng sớm và giới hạn số phần tử đã xử lý
+## 6. Early stopping and limiting the number of processed elements
 
-Giới hạn Window khác với giới hạn tổng công việc.
+Window limit differs from total work limit.
 
-Giả sử mỗi Window có tối đa ba ticket nhưng lần chạy chỉ được xử lý tối đa bốn ticket:
+Suppose each Window has at most three tickets, yet this run may process at most four tickets:
 
 ```java
 long processed = 0;
@@ -228,9 +228,9 @@ while (processed < maxItems && iterator.hasNext()) {
 }
 ```
 
-Đặt điều kiện giới hạn trước hasNext giúp tránh tải thêm Window khi đã đạt mức công việc và đang ở đúng ranh giới Window.
+Placing the limit condition before hasNext avoids loading an extra Window once the work budget is reached right at a Window boundary.
 
-Nếu viết:
+If you write:
 
 ```java
 while (iterator.hasNext() && processed < maxItems) {
@@ -238,29 +238,29 @@ while (iterator.hasNext() && processed < maxItems) {
 }
 ```
 
-hasNext được đánh giá trước. Sau khi đã xử lý đủ, nó vẫn có thể tải Window kế tiếp rồi mới biết điều kiện giới hạn là false.
+hasNext is evaluated first. Even after enough items have been processed, it may still load the next Window before discovering the limit condition is false.
 
-### Dừng giữa Window không hoàn tác phần đã tải
+### Stopping mid-Window does not undo what was loaded
 
-Với giới hạn xử lý bốn phần tử và Window ba phần tử:
+With a processing limit of four elements and a three-element Window:
 
 ```text
-Đã tải:   [101, 102, 103]
-Đã xử lý: 101, 102, 103
+Loaded:    [101, 102, 103]
+Processed: 101, 102, 103
 
-Đã tải:   [104, 105, 106]
-Đã xử lý: 104
+Loaded:    [104, 105, 106]
+Processed: 104
 
-Dừng vì đủ bốn phần tử.
+Stop because four elements have been reached.
 ```
 
-105 và 106 có thể đã được tải vào Window nhưng chưa được consumer xử lý. Đây là khác biệt giữa lượng dữ liệu đã lấy và tiến độ nghiệp vụ.
+105 and 106 may have already been loaded into the Window yet not processed by the consumer. This is the difference between data fetched and business progress.
 
-Tương tự, maxItems bằng 0 nên không cần gọi callback nếu kiểm tra ngân sách trước hasNext và iterator chưa được tiêu thụ ở nơi khác.
+Similarly, maxItems equal to 0 should not invoke the callback at all if the budget is checked before hasNext and the iterator has not been consumed elsewhere.
 
-## 7. Theo dấu các ranh giới trên dữ liệu cố định
+## 7. Tracing boundaries on fixed data
 
-Giả sử có bảy ticket khớp, được sắp xếp theo createdAt ASC rồi ID ASC:
+Suppose there are seven matching tickets, ordered by createdAt ASC then ID ASC:
 
 | id | createdAt |
 | --- | --- |
@@ -272,34 +272,34 @@ Giả sử có bảy ticket khớp, được sắp xếp theo createdAt ASC rồ
 | 106 | 10:04 |
 | 107 | 10:05 |
 
-Các thời điểm cùng ngày, cùng múi giờ.
+All timestamps are on the same day, in the same time zone.
 
-Callback cần cung cấp:
+The callback needs to supply:
 
-| Window | Nội dung | hasNext |
+| Window | Content | hasNext |
 | --- | --- | --- |
 | 1 | 101, 102, 103. | true. |
 | 2 | 104, 105, 106. | true. |
 | 3 | 107. | false. |
 
-Ở chiều tiến, iterator lấy vị trí phần tử cuối của Window đã tiêu thụ để yêu cầu phần sau. Nhờ tiêu chí ID, Ticket 104 có cùng createdAt với 103 vẫn nằm sau ranh giới tương ứng.
+Moving forward, the iterator takes the position of the last element of the consumed Window to request what follows. Thanks to the ID criterion, Ticket 104 sharing createdAt with 103 still falls after the corresponding boundary.
 
-Các kỳ vọng về số lần gọi callback, với dữ liệu cố định và metadata đúng:
+Expectations for callback invocation counts, with fixed data and accurate metadata:
 
-| Phạm vi tiêu thụ từ một iterator mới | Phần tử được xử lý | Callback được gọi |
+| Consumption scope from a fresh iterator | Elements processed | Callback invoked |
 | --- | --- | --- |
-| Không tiêu thụ, ngân sách 0. | 0. | 0 lần. |
-| Dừng sau 3 phần tử, kiểm tra ngân sách trước hasNext. | 3. | 1 lần. |
-| Dừng sau 4 phần tử. | 4. | 2 lần. |
-| Tiêu thụ hết. | 7. | 3 lần. |
+| No consumption, budget 0. | 0. | 0 times. |
+| Stop after 3 elements, budget checked before hasNext. | 3. | 1 time. |
+| Stop after 4 elements. | 4. | 2 times. |
+| Consume all. | 7. | 3 times. |
 
-Đây là số lần callback, không phải bảo đảm tuyệt đối về số câu lệnh vật lý ở mọi module. Provider, mapping hoặc xử lý liên quan có thể tạo thêm công việc cần quan sát riêng.
+These are callback counts, not an absolute guarantee of physical statement counts in every module. Providers, mappings, or related processing can generate extra work that must be observed separately.
 
-## 8. Ví dụ trong bộ nhớ để quan sát vòng duyệt
+## 8. In-memory example to observe the traversal loop
 
-Có thể tách việc học cơ chế iterator khỏi cấu hình database bằng một nguồn nhỏ dùng `Window.from(...)`.
+You can separate learning the iterator mechanism from database configuration using a small source via `Window.from(...)`.
 
-Ví dụ Java đầy đủ:
+Complete Java example:
 
 ```java
 import java.util.Arrays;
@@ -358,7 +358,7 @@ public class WindowIteratorDemo {
 }
 ```
 
-Kỳ vọng khi chạy ví dụ:
+Expected output when running the example:
 
 ```text
 101
@@ -371,151 +371,151 @@ Kỳ vọng khi chạy ví dụ:
 windowLoads=3
 ```
 
-Cách đọc nguồn mô phỏng:
+How to read the simulated source:
 
-- Initial position bắt đầu tại index 0.
-- Một offset cụ thể là vị trí đã trả, nên lần tiếp bắt đầu tại offset cộng 1.
-- Hàm position gắn index cục bộ của Window với offset trong danh sách nguồn.
-- Tham số `hasNext` bằng `end < ids.size()` phản ánh còn phần tử sau Window hiện tại.
+- Initial position starts at index 0.
+- A specific offset is a returned position, so the next pass starts at offset plus 1.
+- The position function links the Window's local index to the offset in the source list.
+- The `hasNext` argument `end < ids.size()` reflects whether elements remain after the current Window.
 
-Overload `Window.from(items, positionFunction, hasNext)` và hợp đồng vị trí có trong [API Window](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
+The `Window.from(items, positionFunction, hasNext)` overload and position contract are documented in [Window API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Window.html).
 
-Nguồn này chỉ minh họa điều khiển vòng lặp trên bảy ID. Nó không kiểm chứng query, mapping, index hay hiệu năng của một store thực tế.
+This source only illustrates loop control over seven IDs. It does not verify queries, mappings, indexes, or performance of a real store.
 
-## 9. Lỗi tải Window và lỗi xử lý phần tử là hai thời điểm khác nhau
+## 9. Window loading errors and element processing errors happen at different times
 
-### Lỗi khi lấy dữ liệu
+### Errors while fetching data
 
-Callback có thể ném lỗi trong quá trình hasNext hoặc next cần tải Window mới.
+The callback can throw an error during hasNext or next when a new Window must be loaded.
 
-Vì vậy, nếu có ranh giới dịch lỗi ứng dụng, phạm vi đó phải bao trùm quá trình tiêu thụ. Chỉ bắt lỗi quanh dòng tạo iterator không bao phủ các truy vấn diễn ra sau đó.
+Therefore, if there is an application error-translation boundary, its scope must cover consumption. Catching errors only around the line creating the iterator does not cover queries that occur later.
 
-Không chuyển lỗi tải thành một Window rỗng để âm thầm kết thúc nếu hợp đồng yêu cầu báo rằng lượt duyệt thất bại.
+Do not turn a load failure into an empty Window to silently terminate if the contract requires reporting that the traversal pass failed.
 
-### Lỗi sau khi next đã trả phần tử
+### Errors after next has returned an element
 
-Xét:
+Consider:
 
 ```java
 Ticket ticket = iterator.next();
 process(ticket);
 ```
 
-Nếu process ném lỗi, iterator đã đưa Ticket đó ra khỏi vị trí đọc hiện tại. Gọi next lần nữa không có nghĩa thử lại cùng Ticket.
+If process throws an error, the iterator has already advanced past that Ticket from the current read position. Calling next again does not mean retrying the same Ticket.
 
-Ứng dụng cần giữ phần tử đang xử lý nếu muốn retry nó, hoặc khởi động lại theo một checkpoint được thiết kế có chủ đích.
+The application must hold onto the element being processed if it wants to retry it, or restart from an intentionally designed checkpoint.
 
-Không mặc định catch rồi continue sẽ bảo đảm mọi phần tử đã thành công.
+Do not assume catching and continuing guarantees every element succeeded.
 
-### Iterator không tự cung cấp retry nghiệp vụ
+### Iterator does not provide business retries on its own
 
-WindowIterator không tự quyết định:
+WindowIterator does not decide:
 
-- Lỗi nào có thể thử lại.
-- Thử lại phần tử hay cả Window.
-- Ghi nhận tiến độ ở đâu.
-- Xử lý tác động đã thực hiện trước khi lỗi ra sao.
+- Which errors are retryable.
+- Whether to retry one element or the entire Window.
+- Where to record progress.
+- How to handle side effects performed prior to the error.
 
-Những quyết định đó thuộc use case. Nếu bắt đầu lại từ đầu, cần tính đến khả năng gặp lại các ticket đã xử lý.
+Those decisions belong to the use case. If restarting from the beginning, account for the possibility of re-encountering already-processed tickets.
 
-## 10. Khi cần checkpoint theo Window, dùng ranh giới tường minh
+## 10. When checkpoints per Window are needed, use explicit boundaries
 
-WindowIterator làm phẳng các Window thành luồng phần tử. API công khai không cung cấp một getter tiến độ nghiệp vụ hoặc một callback mặc định “Window này đã được xử lý thành công”.
+WindowIterator flattens Windows into an element stream. Its public API does not provide a business-progress getter or a built-in callback saying "this Window has been processed successfully".
 
-Nếu cần commit theo batch hoặc lưu vị trí sau từng Window, có thể giữ vòng lặp Window:
+If you need batch commits or saving positions after each Window, keep a Window loop:
 
 ```text
-Lấy Window bằng vị trí đã lưu
-  -> xử lý nội dung Window
-  -> xác nhận đơn vị công việc đã thành công
-  -> lấy vị trí tương ứng để lưu checkpoint
-  -> chuyển sang Window sau
+Fetch Window using saved position
+  -> process Window content
+  -> confirm unit of work succeeded
+  -> obtain corresponding position to save checkpoint
+  -> move to next Window
 ```
 
-Với chiều tiến, vị trí cuối Window có thể được lấy bằng:
+Moving forward, the end-of-Window position can be obtained via:
 
 ```java
 ScrollPosition completedPosition =
     window.positionAt(window.size() - 1);
 ```
 
-Cần kiểm tra Window không rỗng và cơ chế có cung cấp vị trí tương ứng.
+Check that the Window is non-empty and the mechanism supplies a corresponding position.
 
-### Không đánh dấu hoàn tất ngay trong callback tải
+### Do not mark completion inside the load callback
 
-Callback chỉ chứng minh rằng dữ liệu đã được lấy. Khi callback trả về, consumer có thể chưa xử lý phần tử nào của Window đó.
+The callback only proves data has been fetched. When the callback returns, the consumer may not have processed a single element of that Window yet.
 
-Nếu lưu vị trí cuối Window ngay lúc tải như một checkpoint thành công, rồi tiến trình lỗi trước khi xử lý xong, lần chạy sau có thể bỏ qua công việc còn thiếu.
+If you save the Window's last position at load time as a success checkpoint, and then the process fails before finishing processing, a subsequent run may skip missing work.
 
-Checkpoint và tác động nghiệp vụ cần có một chính sách phối hợp phù hợp. Chỉ giữ một ScrollPosition không tự tạo ngữ nghĩa exactly-once.
+Checkpoints and business side effects need an appropriate coordination policy. Holding a ScrollPosition alone does not create exactly-once semantics.
 
-Vị trí cũng cần được gắn với bộ lọc và thứ tự của lượt duyệt. Không dùng `toString()` như một định dạng lưu trữ công khai mặc định mà chưa thiết kế biểu diễn tương ứng.
+Positions must also be tied to the traversal pass's filter and ordering. Do not use `toString()` as a default public storage format without designing a proper representation.
 
-## 11. Những bất biến cần giữ khi callback truy cập repository
+## 11. Invariants to preserve when the callback accesses a repository
 
-### Giữ bộ lọc và thứ tự
+### Preserve filters and ordering
 
-Trong một iterator, không tự đổi tenant, trạng thái hoặc thứ tự theo số lần callback được gọi.
+Within one iterator, do not change tenant, status, or ordering based on how many times the callback was invoked.
 
-Với keyset, query phải trả được các khóa cần trích và dùng thuộc tính sort phù hợp, không nullable theo yêu cầu của cơ chế. Với offset, vị trí sâu có thể làm tăng công việc ở store.
+With keyset, the query must return the keys needed for extraction and use suitable sort properties that are non-nullable as required by the mechanism. With offset, deep positions can increase work at the store.
 
-Các điều kiện về sort, giới hạn và vị trí được giải thích trong [Spring Data Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
+Requirements on sorts, limits, and positions are explained in [Spring Data Commons — Scrolling](https://docs.spring.io/spring-data/commons/reference/repositories/scrolling.html).
 
-### Xét cả việc consumer thay đổi tập khớp
+### Also consider consumers mutating the matching set
 
-Nếu đang duyệt ticket OPEN bằng offset rồi consumer đổi chúng sang CLOSED, tập dữ liệu khớp sẽ thu nhỏ giữa các lần query. Offset cũ có thể khiến những ticket chưa xử lý bị bỏ qua.
+If traversing OPEN tickets with offset and the consumer transitions them to CLOSED, the matching dataset shrinks between queries. Old offsets can cause unprocessed tickets to be skipped.
 
-Keyset có cách xác định ranh giới khác nhưng cũng không mặc nhiên tạo snapshot. Khi chính công việc làm thay đổi điều kiện hoặc khóa sort, cần thiết kế cách duyệt phù hợp với thay đổi đó.
+Keyset determines boundaries differently yet also does not inherently create a snapshot. When the work itself changes filter conditions or sort keys, design a traversal approach suited to those changes.
 
-### Giữ một luồng điều khiển rõ ràng
+### Keep a clear control flow
 
-WindowIterator có trạng thái tiến độ. Không dùng chung một instance như một nguồn thread-safe cho nhiều worker.
+WindowIterator holds progress state. Do not share a single instance as a thread-safe source across multiple workers.
 
-Nếu cần xử lý song song, nên thiết kế các phần dữ liệu độc lập và cơ chế phối hợp riêng, thay vì chỉ gọi hasNext/next đồng thời trên cùng iterator.
+If parallel processing is needed, design independent data partitions and a separate coordination mechanism, rather than calling hasNext/next concurrently on the same iterator.
 
-### Quản lý tài nguyên theo module
+### Manage resources per module
 
-WindowIterator không triển khai AutoCloseable như Java Stream. Việc giữ một instance không đồng nghĩa có một database cursor mở xuyên suốt cả lượt.
+WindowIterator does not implement AutoCloseable like Java Stream. Holding an instance does not mean an open database cursor spans the entire pass.
 
-Transaction, persistence context, tài nguyên query và truy cập thuộc tính lazy vẫn cần được quản lý theo module. Một transaction dài giữ nhiều entity có thể làm bộ nhớ tăng dù mỗi Window nhỏ.
+Transactions, persistence contexts, query resources, and lazy property access still must be managed per module. A long transaction holding many entities can grow memory even if each Window is small.
 
-## 12. Chọn WindowIterator hay vòng lặp Window
+## 12. Choosing WindowIterator or a Window loop
 
-| Nhu cầu | Cách tổ chức nên cân nhắc |
+| Need | Structure to consider |
 | --- | --- |
-| Xử lý tuần tự từng phần tử, ít quan tâm ranh giới batch | WindowIterator. |
-| Muốn dùng while hoặc forEachRemaining để tiêu thụ toàn bộ | WindowIterator. |
-| Cần biết chính xác mỗi Window đã hoàn tất | Vòng lặp Window tường minh. |
-| Cần transaction hoặc checkpoint theo batch | Vòng lặp Window và chính sách tiến độ phù hợp. |
-| Cần dừng theo số lượng đã xử lý | Có thể dùng iterator với điều kiện dừng đặt trước hasNext. |
-| Cần tổng số hoặc nhảy tới một số trang | Xem lại hợp đồng Page/Pageable thay vì suy từ iterator. |
+| Sequential element-by-element processing, little concern for batch boundaries | WindowIterator. |
+| Want to use while or forEachRemaining to consume all | WindowIterator. |
+| Need to know precisely when each Window finished | Explicit Window loop. |
+| Need per-batch transactions or checkpoints | Window loop and suitable progress policy. |
+| Need to stop by processed count | Can use iterator with stop condition placed before hasNext. |
+| Need total count or jumping to a page number | Revisit Page/Pageable contract rather than inferring from iterator. |
 
-Dù chọn cách nào, tránh tích lũy mọi phần tử vào một List lớn nếu mục tiêu là xử lý theo từng phần.
+Whichever approach you choose, avoid accumulating every element into a large List if the goal is chunked processing.
 
-Kích thước Window chỉ giới hạn phần được lấy mỗi lần. Consumer, bộ đệm đầu ra và tầng persistence cũng phải giữ chính sách bộ nhớ phù hợp.
+Window size only limits what is fetched per call. Consumers, output buffers, and persistence layers must also maintain suitable memory policies.
 
-## 13. Thực hành với nguồn mô phỏng
+## 13. Practice with the simulated source
 
-Từ ví dụ bảy ID, hãy thay đổi riêng cách tiêu thụ:
+Starting from the seven-ID example, vary only how it is consumed:
 
-1. Gọi hasNext hai lần trước next đầu tiên.
-2. Tiêu thụ đúng ba phần tử rồi dừng trước khi gọi hasNext thêm.
-3. Tiêu thụ bốn phần tử.
-4. Tiêu thụ hết.
-5. Đổi danh sách thành đúng sáu ID và tiêu thụ hết.
-6. Dùng danh sách rỗng.
+1. Call hasNext twice before the first next.
+2. Consume exactly three elements then stop before calling hasNext again.
+3. Consume four elements.
+4. Consume all.
+5. Change the list to exactly six IDs and consume all.
+6. Use an empty list.
 
-Kỳ vọng cần kiểm chứng:
+Expectations to verify:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 | --- | --- |
-| Hai lần hasNext khi Window đầu còn dữ liệu | Không tải lại Window cho mỗi lời kiểm tra. |
-| Dừng đúng ranh giới ba phần tử | Không tải Window sau nếu chưa yêu cầu thêm dữ liệu. |
-| Dừng ở phần tử thứ tư | Window thứ hai đã được tải, nhưng chưa được xử lý hết. |
-| Bảy ID, kích thước ba | Ba Window được tải khi duyệt hết. |
-| Sáu ID, kích thước ba | Hai Window; không cần Window rỗng thứ ba nếu metadata đúng. |
-| Nguồn rỗng | hasNext false; không gọi next để lấy một phần tử giả. |
+| Two hasNext calls while first Window still has data | Does not reload the Window for every check. |
+| Stop right at the three-element boundary | Does not load the next Window if no more data is requested. |
+| Stop at the fourth element | Second Window has been loaded, yet not fully processed. |
+| Seven IDs, size three | Three Windows loaded when traversing all. |
+| Six IDs, size three | Two Windows; no third empty Window needed if metadata is accurate. |
+| Empty source | hasNext is false; do not call next to get a dummy element. |
 
-Sau đó tách riêng các tình huống lỗi của callback và consumer. Hãy xác định phần tử nào đã được lấy, phần nào đã xử lý thành công và checkpoint nào được phép sử dụng.
+Then isolate failure scenarios in the callback and the consumer. Identify which elements were fetched, which succeeded processing, and which checkpoint is allowed to be used.
 
-Cách theo dõi đó giúp dùng WindowIterator như một bộ điều khiển duyệt dữ liệu rõ ràng, đồng thời giữ tiến độ nghiệp vụ và tính đúng của truy vấn trong hợp đồng của ứng dụng.
+Tracing this way helps you use WindowIterator as an explicit data-traversal controller while keeping business progress and query correctness within the application's contract.

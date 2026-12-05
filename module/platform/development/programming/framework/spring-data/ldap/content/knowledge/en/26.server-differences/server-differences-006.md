@@ -1,40 +1,40 @@
-# memberOf, nhóm lồng nhau và giới hạn của suy luận quyền
+# memberOf, Nested Groups, and the Limits of Permission Inference
 
-Trong chương **Khác biệt máy chủ** của **SPRING_DATA_LDAP**, một lỗi thiết kế dễ gặp là đọc thuộc tính `memberOf` của một tài khoản LDAP rồi mặc định rằng danh sách đó chứa **mọi nhóm và mọi quyền ứng dụng** của người dùng. Thực tế, `memberOf` không phải thuộc tính thành viên nhóm có hành vi đồng nhất trên mọi LDAP server. Có directory sinh giá trị bằng cơ chế liên kết ngược, có directory phải bật plugin/overlay, có server không cung cấp thuộc tính này, và việc lồng nhóm hoặc xác định **primary group** còn có quy tắc riêng.
+In the **Server Differences** chapter of **SPRING_DATA_LDAP**, a common design mistake is reading an LDAP account's `memberOf` attribute and assuming that list contains **all of the user's groups and application permissions**. In reality, `memberOf` does not behave uniformly across every LDAP server. Some directories compute it via a backlink mechanism, some require enabling a plugin/overlay, some do not provide it at all, and nested groups or **primary groups** follow their own rules.
 
-Giả sử tài khoản `uid=lan` là thành viên nhóm `engineering`; `engineering` lại thuộc `platform`; `platform` lại thuộc `app-readers`. Nếu người học nhìn thấy đúng một giá trị `memberOf: cn=engineering,...` rồi kết luận “Lan không thuộc `app-readers`”, ứng dụng có thể từ chối quyền sai. Ngược lại, nếu chỉ thấy tên nhóm chứa chữ `admin` rồi tự cấp `ROLE_ADMIN`, ứng dụng có thể cấp quyền vượt quá chính sách.
+Suppose account `uid=lan` is a member of `engineering`; `engineering` belongs to `platform`; and `platform` belongs to `app-readers`. If you see only one value `memberOf: cn=engineering,...` and conclude "Lan does not belong to `app-readers`," the application may wrongly deny access. Conversely, if you see a group name containing `admin` and automatically grant `ROLE_ADMIN`, the application may grant excessive privileges beyond policy.
 
-Bài học này phân biệt **membership trực tiếp**, **membership bắc cầu qua nhóm lồng nhau**, **nhóm chính/nhóm bổ sung** và **authorization của ứng dụng**. Đồng thời, bài đặt các khác biệt OpenLDAP, Active Directory và các LDAP server khác vào đúng ngữ cảnh Spring Data LDAP repository, `LdapTemplate`, schema, DN, ACL, filter an toàn, TLS và kiểm thử trên directory thực.
+This lesson distinguishes **direct membership**, **transitive membership via nested groups**, **primary vs. supplementary groups**, and **application authorization**. It also places differences across OpenLDAP, Active Directory, and other LDAP servers in the proper context of Spring Data LDAP repositories, `LdapTemplate`, schemas, DNs, ACLs, safe filters, TLS, and testing against real directories.
 
-**Mục tiêu:** không coi `memberOf` là nguồn chân lý toàn cục; biết cách hỏi directory “người dùng thuộc những nhóm nào?” theo từng schema và topology; giới hạn thuật toán lồng nhóm; chuyển kết quả membership thành quyền nghiệp vụ bằng quy tắc được phê duyệt, với trạng thái dữ liệu đầy đủ hay chưa đầy đủ rõ ràng.
+**Objective:** never treat `memberOf` as a global source of truth; know how to ask a directory "which groups does this user belong to?" per schema and topology; bound nested-group traversal algorithms; and map membership results to business permissions through approved rules with explicit complete/incomplete status tracking.
 
-## 1. Bốn câu hỏi khác nhau thường bị gộp làm một
+## 1. Four Distinct Questions Often Lumped Into One
 
-Trước khi chọn một LDAP filter, hãy tách bốn câu hỏi:
+Before choosing an LDAP filter, separate these four questions:
 
-| Câu hỏi | Ví dụ | Nguồn thông tin thường liên quan |
+| Question | Example | Typical Source of Truth |
 | --- | --- | --- |
-| **Ai đang đăng nhập?** | Người gửi mật khẩu có phải Lan không? | LDAP Bind hoặc hệ thống xác thực được tổ chức phê duyệt |
-| **Thành viên trực tiếp của nhóm nào?** | Lan có nằm trong `engineering` không? | `member`, `uniqueMember`, `memberUid` hoặc `memberOf` nếu server hỗ trợ |
-| **Thành viên hiệu lực qua nhóm lồng nhau?** | Lan có thuộc `app-readers` thông qua `engineering → platform` không? | Matching rule chuyên biệt của server hoặc thuật toán duyệt đồ thị nhóm |
-| **Được phép làm gì trong ứng dụng?** | Lan có được đọc hợp đồng khách hàng không? | Authentication, mapping nhóm sang authority, policy ứng dụng, ngữ cảnh tài nguyên |
+| **Who is signing in?** | Is the person presenting the password really Lan? | LDAP Bind or an organization-approved authentication system |
+| **Direct member of which groups?** | Is Lan listed in `engineering`? | `member`, `uniqueMember`, `memberUid`, or `memberOf` if supported by server |
+| **Effective member via nested groups?** | Does Lan belong to `app-readers` via `engineering → platform`? | Server-specific matching rule or group graph traversal algorithm |
+| **Allowed to do what in the application?** | May Lan read customer contracts? | Authentication, group-to-authority mapping, app policy, resource context |
 
-Hai người cùng thuộc một nhóm LDAP không nhất thiết có mọi quyền giống nhau: quyền có thể phụ thuộc trạng thái account, tenant, nguồn danh tính, môi trường, thuộc tính tài nguyên hoặc chính sách thời gian. **LDAP group membership là một tín hiệu đầu vào cho authorization, không phải toàn bộ quyết định authorization.**
+Two people in the same LDAP group do not necessarily share identical permissions: permissions may depend on account status, tenant, identity provider, environment, resource attributes, or time-based policies. **LDAP group membership is one input signal for authorization, not the complete authorization decision.**
 
-### 1.1. Thuật ngữ quan trọng
+### 1.1. Key Terminology
 
-- **DN (Distinguished Name):** tên đầy đủ của entry, ví dụ `uid=lan,ou=people,dc=example,dc=org`.
-- **RDN (Relative Distinguished Name):** thành phần đặt tên entry, ví dụ `uid=lan`.
-- **`objectClass`:** loại entry LDAP theo schema, ví dụ `inetOrgPerson`, `groupOfNames`, `posixGroup` hoặc `group` trong Active Directory.
-- **Forward membership:** trên **entry nhóm** có thuộc tính lưu thành viên, ví dụ `member: uid=lan,...`.
-- **Reverse membership / backlink:** trên **entry thành viên** có thể xuất hiện `memberOf: cn=engineering,...` do server/overlay xây dựng.
-- **Direct membership:** nhóm chứa trực tiếp DN hoặc username của người dùng theo schema.
-- **Transitive/effective membership:** nhóm được kế thừa qua một hay nhiều lớp nhóm lồng nhau.
-- **Authority/role:** khái niệm ứng dụng hoặc Spring Security dùng để cấp phép; không phải đồng nghĩa mặc định với một LDAP group.
+- **DN (Distinguished Name):** full name of an entry, e.g., `uid=lan,ou=people,dc=example,dc=org`.
+- **RDN (Relative Distinguished Name):** naming component of an entry, e.g., `uid=lan`.
+- **`objectClass`:** LDAP entry type defined by schema, e.g., `inetOrgPerson`, `groupOfNames`, `posixGroup`, or `group` in Active Directory.
+- **Forward membership:** an attribute on the **group entry** listing members, e.g., `member: uid=lan,...`.
+- **Reverse membership / backlink:** `memberOf: cn=engineering,...` appearing on the **member entry**, maintained by the server/overlay.
+- **Direct membership:** the group directly lists the user's DN or username according to schema.
+- **Transitive/effective membership:** groups inherited through one or more layers of nested groups.
+- **Authority/role:** an application or Spring Security concept used for authorization; not inherently synonymous with an LDAP group.
 
-## 2. Ví dụ minh họa: ba tầng nhóm lồng nhau
+## 2. Illustrative Example: Three Levels of Nested Groups
 
-Giả sử một LDAP directory có cấu trúc:
+Suppose an LDAP directory has the following structure:
 
 ```text
 dc=example,dc=org
@@ -48,7 +48,7 @@ dc=example,dc=org
     └── cn=hr
 ```
 
-Với schema `groupOfNames`, quan hệ nhóm được mô tả bằng **`member` chứa DN đầy đủ**:
+With the `groupOfNames` schema, group relationships are expressed via **`member` holding full DNs**:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -95,136 +95,136 @@ cn: hr
 member: uid=nam,ou=people,dc=example,dc=org
 ```
 
-Mỗi khối LDIF trên là một entry độc lập. Trong ví dụ này, `groupOfNames` có thuộc tính bắt buộc `cn` và ít nhất một giá trị `member`, nên không dùng nhóm rỗng làm test data nếu schema không cho phép.
+Each LDIF block above is a separate entry. In this example, `groupOfNames` requires `cn` and at least one `member` value, so do not use empty groups as test data unless the schema permits it.
 
 ```mermaid
 flowchart BT
-    L["uid=lan"] -->|"member trực tiếp"| E["cn=engineering"]
-    E -->|"group là member"| P["cn=platform"]
-    P -->|"group là member"| R["cn=app-readers"]
+    L["uid=lan"] -->|"direct member"| E["cn=engineering"]
+    E -->|"group as member"| P["cn=platform"]
+    P -->|"group as member"| R["cn=app-readers"]
     N["uid=nam"] --> H["cn=hr"]
 ```
 
-Từ dữ liệu trên:
+From this data:
 
-| Người dùng | Nhóm trực tiếp | Nhóm theo quan hệ bắc cầu |
+| User | Direct Groups | Transitive Groups |
 | --- | --- | --- |
 | Lan | `engineering` | `engineering`, `platform`, `app-readers` |
 | Nam | `hr` | `hr` |
 
-Đây là **đồ thị membership được suy ra từ các giá trị `member`**. Việc LDAP server có tự trả sẵn danh sách bắc cầu trên `memberOf` hay không là câu hỏi khác. Cùng một DIT có thể cho ra các giá trị `memberOf` rất khác tùy phần mềm và cấu hình.
+This is the **membership graph derived from `member` values**. Whether the LDAP server automatically exposes the transitive list in `memberOf` is a separate question. The exact same DIT can yield very different `memberOf` values depending on server software and configuration.
 
-## 3. memberOf thực sự là gì?
+## 3. What Is memberOf Really?
 
-`memberOf` thường được dùng làm **backlink**: nếu entry nhóm `engineering` có `member` tham chiếu DN của Lan, directory có thể làm xuất hiện trên entry Lan giá trị:
+`memberOf` is typically implemented as a **backlink**: if the `engineering` group entry has a `member` attribute referencing Lan's DN, the directory may expose on Lan's entry:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
 memberOf: cn=engineering,ou=groups,dc=example,dc=org
 ```
 
-Giá trị trên nói rằng Lan có quan hệ thành viên với `engineering` trong cơ chế server đang hỗ trợ. Nó **không mặc nhiên** tạo thêm hai dòng:
+This value states that Lan has a membership link to `engineering` under the server's active mechanism. It **does not automatically** generate the next two lines:
 
 ```text
 memberOf: cn=platform,ou=groups,dc=example,dc=org
 memberOf: cn=app-readers,ou=groups,dc=example,dc=org
 ```
 
-Hai dòng này là **quan hệ bắc cầu**, trong khi nhiều implementation `memberOf` chỉ công bố **liên kết trực tiếp**. Chúng có thể được tính bởi một truy vấn riêng, một matching rule đặc thù, một dịch vụ Identity Management hoặc logic ứng dụng.
+Those two lines represent **transitive relationships**, whereas many `memberOf` implementations only publish **direct links**. Transitive memberships may need to be computed via a separate query, a specialized matching rule, an Identity Management service, or application logic.
 
-### 3.1. member và memberOf không đối xứng theo cách lưu trữ
+### 3.1. member and memberOf Are Asymmetric in How They Are Stored
 
-| Thuộc tính | Thường nằm ở entry | Giá trị | Ai duy trì? |
+| Attribute | Usually Found on Entry | Value | Who Maintains It? |
 | --- | --- | --- | --- |
-| `member` | Nhóm kiểu `groupOfNames` hoặc AD `group` | DN của user **hoặc của nhóm con** | Thao tác thêm/xóa thành viên và cơ chế directory |
-| `uniqueMember` | Nhóm kiểu `groupOfUniqueNames` | DN theo cú pháp `NameAndOptionalUID` | Ứng dụng quản lý nhóm hoặc server |
-| `memberUid` | Nhóm `posixGroup` | Login name như `lan`, **không phải DN** | Ứng dụng/đồng bộ POSIX |
-| `memberOf` | User hoặc group là thành viên của nhóm khác, nếu được hỗ trợ | DN của nhóm chứa entry này | Cơ chế backlink, plugin, overlay hoặc dịch vụ phụ trợ |
+| `member` | Groups like `groupOfNames` or AD `group` | DN of user **or child group** | Add/remove member operations and directory mechanisms |
+| `uniqueMember` | Groups like `groupOfUniqueNames` | DN in `NameAndOptionalUID` syntax | Group management apps or server |
+| `memberUid` | `posixGroup` entries | Login name such as `lan`, **not a DN** | POSIX management apps/sync |
+| `memberOf` | User or group that is a member of another group, if supported | DN of the group containing this entry | Backlink mechanism, plugin, overlay, or auxiliary service |
 
-Với mô hình `groupOfNames`, `member` thường là liên kết **tiến** để sửa membership; `memberOf` thường được **tính hoặc duy trì** từ các liên kết tiến, không nên coi là thuộc tính ứng dụng có thể sửa trực tiếp để “thêm user vào nhóm”.
+In the `groupOfNames` model, `member` is the **forward** link used to modify membership; `memberOf` is **computed or maintained** from forward links and should not be treated as an application attribute to edit directly to "add a user to a group."
 
-**Cập nhật membership đúng chỗ:** nếu directory sử dụng `groupOfNames`, thao tác thường là Modify `member` của entry nhóm, với account được cấp ACL thích hợp. Thay `memberOf` trực tiếp trên user có thể bị từ chối, không có tác dụng hoặc chỉ thay một dữ liệu khác với quan hệ thực, tùy server.
+**Update membership in the right place:** if the directory uses `groupOfNames`, the operation is typically a Modify on the group entry's `member` attribute using an account with appropriate ACLs. Modifying `memberOf` directly on a user may be rejected, ignored, or alter something separate from the true membership link depending on the server.
 
-### 3.2. Có thể không thấy memberOf vì nhiều lý do
+### 3.2. memberOf May Be Missing for Many Reasons
 
-Một entry không trả `memberOf` **không đủ** để kết luận “người dùng không thuộc nhóm nào”, vì:
+An entry returning no `memberOf` **is insufficient** to conclude "the user belongs to no groups," because:
 
-1. Server không triển khai hoặc chưa bật khả năng tạo backlink.
-2. Plugin/overlay chỉ theo dõi một loại nhóm và một tên thuộc tính thành viên cụ thể.
-3. `memberOf` là **operational/computed attribute** và không nằm trong danh sách thuộc tính trả mặc định của một số server.
-4. Bind account thiếu quyền đọc thuộc tính hoặc entry liên quan.
-5. Nhóm/entry nằm ở naming context hoặc server khác chưa được truy vấn.
-6. Replication, cache hoặc quá trình cập nhật backlink chưa đồng bộ.
-7. Primary group hoặc nhóm POSIX được biểu diễn theo cách **không đi qua `memberOf`**.
-8. Search bị giới hạn thời gian/kích thước hoặc gặp referral chưa được xử lý hoàn chỉnh.
+1. The server does not implement or has not enabled backlink generation.
+2. The plugin/overlay only tracks a specific group objectClass and member attribute name.
+3. `memberOf` is an **operational/computed attribute** and is excluded from default returned attributes on some servers.
+4. The bind account lacks permission to read the attribute or related entries.
+5. The group/entry resides in another naming context or server that was not queried.
+6. Replication, caches, or asynchronous backlink updates have not yet synced.
+7. Primary groups or POSIX groups are represented in a way that **does not populate `memberOf`**.
+8. The search hit a time/size limit or encountered an unhandled referral.
 
-Sự vắng mặt của `memberOf` có thể do schema, triển khai, quyền hoặc hạ tầng; không được mặc định biến thành `ROLE_NONE` mà không hiểu phạm vi dữ liệu của hệ thống.
+The absence of `memberOf` can stem from schema, deployment, permissions, or infrastructure; never silently map it to `ROLE_NONE` without understanding the system's data scope.
 
-## 4. Khác biệt OpenLDAP, Active Directory và các directory khác
+## 4. Differences Across OpenLDAP, Active Directory, and Other Directories
 
-LDAP là **giao thức**, còn `memberOf`/nhóm lồng nhau là kết quả của **schema và implementation**. Không có một thuật toán truy vấn nhóm phù hợp mặc định cho mọi server.
+LDAP is a **protocol**, while `memberOf`/nested groups result from **schemas and implementations**. No single group query algorithm works out of the box across every server.
 
-| Khía cạnh | OpenLDAP | Microsoft Active Directory Domain Services | Directory khác |
+| Aspect | OpenLDAP | Microsoft Active Directory Domain Services | Other Directories |
 | --- | --- | --- | --- |
-| Kiểu nhóm thông dụng | `groupOfNames`/`groupOfUniqueNames`, `posixGroup` tùy schema | `group`, có thuộc tính `member`/`memberOf` và thông tin nhóm theo AD | Phụ thuộc sản phẩm, schema và plugin |
-| Backlink `memberOf` | Thường cần **memberof overlay** được cấu hình cho kiểu nhóm/thuộc tính cụ thể | Có cơ chế liên kết ngược `memberOf` đối với membership tương ứng | Có thể là plugin, computed attribute hoặc không hỗ trợ |
-| Nhóm lồng nhau | Có thể biểu diễn bằng DN nhóm trong `member`; cách tính closure không đồng nhất | Có hỗ trợ nesting với các **group scopes/types** và quy tắc của AD | Cần xác nhận khả năng và policy thực |
-| Tìm membership bắc cầu phía server | Không mặc định hỗ trợ matching rule in-chain của AD | Có matching rule **LDAP_MATCHING_RULE_IN_CHAIN** OID `1.2.840.113556.1.4.1941` cho tình huống phù hợp | Không giả định hỗ trợ OID của AD |
-| Nhóm chính | Với POSIX thường qua `gidNumber`/`memberUid` | `primaryGroupID` của user không được phản ánh như membership `memberOf` thông thường | Phụ thuộc identity model |
-| Độ đầy đủ membership | Tùy overlay/ACL/scope/topology | Tùy token, group scope, domain/forest, ACL và replication | Phải có integration test với cấu hình cụ thể |
+| Common group types | `groupOfNames`/`groupOfUniqueNames`, `posixGroup` depending on schema | `group`, with `member`/`memberOf` and AD group metadata | Depends on product, schema, and plugins |
+| `memberOf` backlink | Typically requires **memberof overlay** configured for specific group/member types | Has `memberOf` backlink mechanism for corresponding memberships | May be a plugin, virtual attribute, or unsupported |
+| Nested groups | Representable via group DNs in `member`; closure evaluation varies | Supports nesting subject to AD **group scopes/types** and rules | Verify actual capabilities and policy |
+| Server-side transitive lookup | Does not support AD's in-chain matching rule by default | Supports **LDAP_MATCHING_RULE_IN_CHAIN** OID `1.2.840.113556.1.4.1941` in applicable scenarios | Do not assume support for AD OIDs |
+| Primary group | For POSIX, typically via `gidNumber`/`memberUid` | A user's `primaryGroupID` is not reflected in standard `memberOf` | Depends on identity model |
+| Completeness of membership | Depends on overlay/ACL/scope/topology | Depends on token, group scope, domain/forest, ACLs, and replication | Requires integration tests with actual configuration |
 
-Trong hệ sinh thái **389 Directory Server/FreeIPA**, khả năng memberOf hoặc nhóm lồng nhau thường liên quan plugin và mô hình identity riêng của triển khai; không thể suy luận hành vi chỉ từ tên sản phẩm. Các directory khác như OpenDJ/PingDirectory cũng có thể cung cấp thuộc tính ảo hoặc tính năng mở rộng, nhưng API phải căn cứ vào schema và khả năng **thực sự bật trên endpoint đích**.
+In the **389 Directory Server/FreeIPA** ecosystem, `memberOf` and nested group capabilities typically tie into plugins and deployment-specific identity models; behavior cannot be guessed solely from the product name. Other directories such as OpenDJ/PingDirectory may also offer virtual attributes or extensions, so APIs must target schemas and features **actually enabled on the destination endpoint**.
 
-### 4.1. OpenLDAP: memberof overlay không tự thành quyền bắc cầu
+### 4.1. OpenLDAP: The memberof Overlay Does Not Automatically Compute Transitive Permissions
 
-Với OpenLDAP, muốn có `memberOf` tương ứng các nhóm `groupOfNames` thường phải bật và cấu hình **memberof overlay**. Overlay có các lựa chọn như loại objectClass nhóm, tên thuộc tính chứa member và tên backlink, tùy phiên bản/cấu hình.
+In OpenLDAP, exposing `memberOf` for `groupOfNames` groups generally requires enabling and configuring the **memberof overlay**. The overlay has options such as group objectClass, member attribute name, and backlink attribute name depending on version/configuration.
 
-Điều đó có nghĩa:
+This means:
 
-- Một OpenLDAP server không bật overlay có thể trả nhóm `member` bình thường nhưng **không trả `memberOf`** trên user.
-- Nếu overlay theo dõi `groupOfNames.member`, nó không mặc nhiên giải thích `posixGroup.memberUid` hay mọi `uniqueMember`.
-- Nếu `platform.member` chứa DN `engineering`, một backlink trực tiếp thường xuất hiện trên **entry engineering**, không làm Lan có `memberOf=platform` như một kết quả closure tự động.
-- Với cấu hình được bật sau khi dữ liệu đã tồn tại, cần xác minh cơ chế khởi tạo/đối soát backlink; không nên giả định mọi entry cũ tự được cập nhật đầy đủ.
-- Referential integrity khi xóa/rename DN thành viên có thể cần cấu hình/cơ chế khác; chỉ bật memberOf overlay không bảo đảm tất cả tham chiếu group cũ sẽ được sửa đúng.
+- An OpenLDAP server without the overlay enabled can return `member` on groups normally yet **omit `memberOf`** on users.
+- If the overlay tracks `groupOfNames.member`, it does not automatically interpret `posixGroup.memberUid` or `uniqueMember`.
+- If `platform.member` contains `engineering`'s DN, a direct backlink normally appears on the **engineering entry**, rather than giving Lan `memberOf=platform` as an automatic closure.
+- If enabled after data already exists, verify how backlinks are initialized/reconciled; do not assume existing entries are automatically backfilled.
+- Referential integrity when deleting/renaming member DNs may require separate configuration/overlays; enabling the memberOf overlay alone does not guarantee stale group references are updated cleanly.
 
-**Kết luận:** OpenLDAP cung cấp khả năng xây dựng mô hình nhóm, nhưng ứng dụng không được mặc định rằng đọc `memberOf` là truy vấn toàn bộ nhóm lồng nhau hoặc thay thế kiểm tra quan hệ `member`.
+**Conclusion:** OpenLDAP provides the building blocks for group modeling, but applications must not assume reading `memberOf` queries all nested groups or replaces querying `member` directly.
 
-### 4.2. Active Directory: memberOf và matching rule in chain
+### 4.2. Active Directory: memberOf and the In-Chain Matching Rule
 
-Trong Active Directory, `memberOf` thường biểu diễn **membership trực tiếp** vào các nhóm có quan hệ tương ứng; AD cũng hỗ trợ cơ chế truy vấn **liên kết bắc cầu** cho một số thuộc tính liên kết DN.
+In Active Directory, `memberOf` typically represents **direct membership** in corresponding groups; AD also supports **transitive link** queries for certain DN-linked attributes.
 
-Một filter đặc thù AD để hỏi “những user nào thuộc `app-readers` trực tiếp hoặc qua nhóm trung gian?” là:
+An AD-specific filter asking "which users belong to `app-readers` directly or via intermediate groups?" is:
 
 ```text
 (&(objectCategory=person)(objectClass=user)
   (memberOf:1.2.840.113556.1.4.1941:=cn=app-readers,ou=groups,dc=example,dc=org))
 ```
 
-Trong ứng dụng thực, nối các dòng trên thành **một filter hợp lệ**:
+In actual code, join those lines into **one valid filter**:
 
 ```text
 (&(objectCategory=person)(objectClass=user)(memberOf:1.2.840.113556.1.4.1941:=cn=app-readers,ou=groups,dc=example,dc=org))
 ```
 
-OID `1.2.840.113556.1.4.1941` là **LDAP_MATCHING_RULE_IN_CHAIN** (một khả năng của AD), không phải cú pháp chuẩn bảo đảm hoạt động với mọi LDAP server. Nó được dùng để đánh giá quan hệ bắc cầu theo **DN-linked attributes** có hỗ trợ; **không** giải quyết mọi dạng group (ví dụ POSIX `memberUid` là username) và không bỏ qua quy tắc group scope hay ACL.
+OID `1.2.840.113556.1.4.1941` is **LDAP_MATCHING_RULE_IN_CHAIN** (an AD capability), not standard syntax guaranteed to work on every LDAP server. It evaluates transitive relationships across supported **DN-linked attributes**; it **does not** solve every group model (such as POSIX `memberUid` usernames) and does not bypass group scope rules or ACLs.
 
-Các giới hạn khác trong AD:
+Other AD limitations:
 
-- `memberOf` không liệt kê **primary group** theo cơ chế thông thường; tài khoản có `primaryGroupID` riêng.
-- **Security group** và **distribution group** không có cùng ý nghĩa trong access token/authorization. Cần kiểm tra thuộc tính/group type theo chính sách AD, không coi mọi nhóm đều là security role.
-- Nested membership có thể phụ thuộc group scope (domain local, global, universal), domain/forest và những ranh giới mà AD cho phép.
-- `tokenGroups` là một hướng cung cấp các SID nhóm bảo mật hiệu lực trong một số tình huống AD, nhưng đó là thuộc tính tính toán có điều kiện và chi phí/quyền/khả năng sử dụng riêng; **không phải** một thuộc tính DN `memberOf` có thể so sánh như nhau trên mọi server.
-- Global Catalog có phạm vi và bộ thuộc tính phục vụ khác một domain controller; replication/ACL hoặc domain trust có thể ảnh hưởng quyết định sau cùng.
+- `memberOf` does not list the **primary group** via standard membership; accounts carry a separate `primaryGroupID`.
+- **Security groups** and **distribution groups** do not behave identically in access tokens or authorization. Check group type attributes per AD policy rather than treating every group as a security role.
+- Nested membership can depend on group scope (domain local, global, universal), domain/forest boundaries, and AD rules.
+- `tokenGroups` is one mechanism providing effective security group SIDs in certain AD scenarios, but it is a conditional computed attribute with specific costs, permissions, and usage constraints—it is **not** a portable DN `memberOf` attribute across servers.
+- The Global Catalog serves a different scope and attribute set than a domain controller; replication, ACLs, or domain trusts can affect final results.
 
-Không kết luận “AD có matching rule in chain, vậy mọi phép phân quyền qua mọi forest đều đã đúng”. Hãy kiểm tra **đúng domain, group type/scope, identity và quyền đọc**, và không dựa riêng vào filter khi chính sách cần access token/nhóm bảo mật thực tế.
+Never conclude "AD has the in-chain matching rule, so every authorization check across all forests is automatically complete." Verify **the exact domain, group type/scope, identity, and read permissions**, and do not rely solely on a filter when policy requires real access tokens/security groups.
 
-### 4.3. memberOf không tự chứng minh nhóm tồn tại vĩnh viễn
+### 4.3. memberOf Does Not Prove a Group Exists Permanently
 
-DN của group có thể đổi sau rename/move, group bị xóa hoặc entry được đồng bộ giữa các server. Một backlink được tính toán có thể thay đổi theo thời điểm và quyền truy cập; một thuộc tính được lưu/đồng bộ có thể bị lỗi thời. Vì vậy ứng dụng quan trọng cần có **định danh nhóm ổn định khi phù hợp**, đối soát tham chiếu và chính sách cache rõ ràng.
+A group's DN can change after a rename/move, a group can be deleted, or entries can sync across servers. A computed backlink can change over time and by access privileges; a stored/synced attribute can become stale. Critical applications therefore need **stable group identifiers where appropriate**, reference reconciliation, and clear caching policies.
 
-## 5. POSIX group: memberUid và primary GID là một mô hình khác
+## 5. POSIX Groups: memberUid and Primary GID Are a Different Model
 
-Trong schema RFC 2307, `posixGroup` thường chứa:
+In the RFC 2307 schema, a `posixGroup` typically contains:
 
 ```ldif
 dn: cn=engineering,ou=groups,dc=example,dc=org
@@ -236,7 +236,7 @@ memberUid: lan
 memberUid: nam
 ```
 
-`memberUid` là **username**, không phải DN. User POSIX có thể có:
+`memberUid` holds a **username**, not a DN. A POSIX user may look like:
 
 ```ldif
 dn: uid=lan,ou=people,dc=example,dc=org
@@ -253,21 +253,21 @@ gidNumber: 21000
 homeDirectory: /home/lan
 ```
 
-Quan hệ nhóm chính (primary group) được xác định bởi **`posixAccount.gidNumber` tương ứng `posixGroup.gidNumber`**, không nhất thiết có giá trị `memberUid: lan` trên nhóm. Do đó:
+Primary group membership is determined by matching **`posixAccount.gidNumber` with `posixGroup.gidNumber`**, without necessarily listing `memberUid: lan` on the group. Consequently:
 
-| Chỉ truy vấn | Có thể thiếu |
+| Querying Only | May Miss |
 | --- | --- |
-| `(memberUid=lan)` | Primary group nếu username không được liệt kê trong `memberUid` |
-| `(memberOf=cn=engineering,...)` | Cả supplementary POSIX groups nếu server không xây backlink từ `memberUid` |
-| `(gidNumber=21000)` trên nhóm | Supplementary groups có `memberUid=lan` nhưng GID khác |
+| `(memberUid=lan)` | The primary group if the username is not duplicated in `memberUid` |
+| `(memberOf=cn=engineering,...)` | Even supplementary POSIX groups if the server does not build backlinks from `memberUid` |
+| `(gidNumber=21000)` on groups | Supplementary groups listing `memberUid=lan` with a different GID |
 
-Muốn liệt kê đủ theo **mô hình POSIX** trong phạm vi một namespace, cần đọc `gidNumber` của account, tra primary group và tìm supplementary groups qua `memberUid`, rồi hợp nhất/đối soát. Không áp dụng filter in-chain của AD trực tiếp lên `memberUid`.
+To list all groups in the **POSIX model** within a namespace, read the account's `gidNumber` to look up the primary group and search supplementary groups by `memberUid`, then merge/reconcile them. Do not apply AD's in-chain filter directly to `memberUid`.
 
-**Không gọi mọi nhóm POSIX là nhóm có nesting.** Schema `memberUid` tự nó chỉ định username thành viên; việc một chuỗi trùng tên nhóm có ý nghĩa “nhóm nằm trong nhóm” phải do extension/policy riêng định nghĩa, không phải quan hệ DN bắc cầu của `groupOfNames`.
+**Do not assume POSIX groups support nesting.** The `memberUid` schema itself only names member usernames; any notion of "group inside a group" must be defined by a separate extension/policy, not the transitive DN links of `groupOfNames`.
 
-## 6. Đọc memberOf bằng LDAP Search: những điều phải kiểm tra
+## 6. Reading memberOf with LDAP Search: What to Check
 
-Một phép đọc trực tiếp thành viên có thể dùng:
+A direct membership read might use:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -276,16 +276,16 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" dn uid objectClass memberOf
 ```
 
-Nếu `memberOf` không xuất hiện, thử tiếp:
+If `memberOf` does not appear, check further:
 
-1. Kiểm tra entry user và `objectClass` thật.
-2. Đọc **entry nhóm** để xem giá trị `member`/`uniqueMember`/`memberUid` chứa gì.
-3. Xác minh directory server có hỗ trợ `memberOf` và overlay/plugin đã được bật.
-4. Kiểm tra thuộc tính là operational/computed và có cần **yêu cầu tường minh** hay không; một số server cho phép yêu cầu operational attributes bằng `+`.
-5. So Bind identity/ACL và search base/scope, đặc biệt khi dùng account chỉ đọc.
-6. Xác minh đã tìm đúng naming context, không gặp referral/partial result, size/time limit hay dữ liệu replication chậm.
+1. Inspect the user entry and its actual `objectClass` values.
+2. Read the **group entry** to see what values `member`/`uniqueMember`/`memberUid` hold.
+3. Verify the directory server supports `memberOf` and that the overlay/plugin is enabled.
+4. Check whether the attribute is operational/computed and must be **explicitly requested**; some servers allow requesting all operational attributes via `+`.
+5. Verify Bind identity/ACLs and search base/scope, especially when using a read-only account.
+6. Confirm you queried the right naming context without hitting unhandled referrals/partial results, size/time limits, or stale replication.
 
-Trên một số server, có thể yêu cầu:
+On some servers, you can request:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -294,11 +294,11 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   "(objectClass=*)" memberOf "+"
 ```
 
-Tùy chọn `+` yêu cầu tập operational attributes theo khả năng server, **không** làm server tạo một `memberOf` chưa được triển khai. Dấu `+` cũng không tự cấp quyền đọc.
+The `+` option requests server-supported operational attributes; it **does not** cause the server to synthesize `memberOf` if none is configured, nor does `+` grant read permissions.
 
-### 6.1. Search group theo member thay vì chỉ đọc memberOf
+### 6.1. Searching Groups by member Instead of Only Reading memberOf
 
-Với `groupOfNames`, có thể tìm những nhóm chứa **DN đầy đủ** của Lan:
+With `groupOfNames`, you can search for groups containing Lan's **full DN**:
 
 ```bash
 ldapsearch -x -H ldaps://directory.example.org:636 \
@@ -308,20 +308,20 @@ ldapsearch -x -H ldaps://directory.example.org:636 \
   dn cn member
 ```
 
-Đây là phép kiểm tra **direct membership** theo `member`. Nếu Lan chỉ được ghi là member của `engineering`, query trên sẽ không tự trả `platform` và `app-readers`. Muốn biết nhóm cha của `engineering`, cần truy vấn tiếp:
+This checks **direct membership** via `member`. If Lan is only listed as a member of `engineering`, that query will not automatically return `platform` and `app-readers`. To find `engineering`'s parent groups, query next:
 
 ```text
 (&(objectClass=groupOfNames)(member=cn=engineering,ou=groups,dc=example,dc=org))
 ```
 
-**Chú ý encoding:** ví dụ sử dụng DN hằng để học cú pháp. Khi DN hoặc UID đến từ input, đừng nối chuỗi filter: dùng `LdapQueryBuilder`, `EqualsFilter` hoặc cơ chế filter parameterization để escape giá trị theo RFC 4515; dùng `LdapNameBuilder` cho DN theo RFC 4514.
+**Note on encoding:** examples use constant DNs to illustrate syntax. When a DN or UID comes from input, never concatenate filter strings: use `LdapQueryBuilder`, `EqualsFilter`, or filter parameterization to escape values per RFC 4515; use `LdapNameBuilder` for DNs per RFC 4514.
 
-## 7. Spring LDAP: truy vấn group bằng LdapTemplate
+## 7. Spring LDAP: Querying Groups with LdapTemplate
 
-Giả sử ứng dụng Spring Boot có LDAP directory dùng base chung:
+Suppose a Spring Boot application connects to an LDAP directory with a shared base:
 
 ```yaml
-# application.yml — endpoint và Bind account để minh họa
+# application.yml — illustrative endpoint and Bind account
 spring:
   ldap:
     urls: ldaps://directory.example.org:636
@@ -330,11 +330,11 @@ spring:
     password: ${LDAP_BIND_PASSWORD}
 ```
 
-`spring.ldap.urls` là endpoint, `spring.ldap.base` là DN gốc của `ContextSource`, còn `username` là **service Bind DN**. Search base tương đối `ou=groups` sẽ được hiểu dưới `dc=example,dc=org` trong đường đi API tương ứng; không nhân đôi suffix. Kết nối phải dùng LDAPS hoặc StartTLS với chứng chỉ/hostname được xác minh.
+`spring.ldap.urls` is the endpoint, `spring.ldap.base` is the `ContextSource` root DN, and `username` is the **service Bind DN**. A relative search base `ou=groups` resolves under `dc=example,dc=org` in the corresponding API calls; do not duplicate the suffix. Connections must use LDAPS or StartTLS with verified certificates and hostnames.
 
-### 7.1. Tìm nhóm trực tiếp bằng DN của thành viên
+### 7.1. Finding Direct Groups by Member DN
 
-Đoạn Java dùng `LdapTemplate` để thực hiện direct search trên `groupOfNames.member`:
+Java snippet using `LdapTemplate` to run a direct search on `groupOfNames.member`:
 
 ```java
 import java.util.List;
@@ -358,8 +358,8 @@ public final class DirectGroupLookup {
 
     public record GroupSummary(String name) {}
 
-    // memberFullDn là DN đầy đủ lấy từ nguồn đã được xác minh,
-    // không phải chuỗi DN do HTTP client tự cung cấp.
+    // memberFullDn is a full DN obtained from a verified source,
+    // not a raw DN string supplied directly by an HTTP client.
     public List<GroupSummary> findDirectGroups(Name memberFullDn) {
         LdapQuery query = LdapQueryBuilder.query()
             .base("ou=groups")
@@ -386,17 +386,17 @@ public final class DirectGroupLookup {
 }
 ```
 
-Điểm quan trọng:
+Key points:
 
-- `memberFullDn` là **DN thực** của user hoặc của một group, không phải chuỗi `uid` đơn lẻ.
-- `LdapQueryBuilder` escape giá trị filter; tên thuộc tính `member`/`objectClass` do code quyết định, không do caller tùy ý chọn.
-- `countLimit(100)` giới hạn kết quả **không phải dấu hiệu đã tìm đủ 100 nhóm**. Nếu có hơn giới hạn, thuật toán không được tự coi List là complete.
-- `GroupSummary` chỉ chứa `cn` để minh họa giao diện hiển thị. **Không dùng `cn` làm định danh duy nhất khi duyệt nhóm lồng nhau**: cùng tên có thể nằm ở hai OU/naming context. Adapter dùng cho graph traversal phải trả **DN đầy đủ của group**.
-- Chữ ký `Name` từ JNDI có thể là `LdapName`. Hãy chuẩn hóa và xác minh DN qua API tên LDAP, không tự ghép `"uid=" + name + ",..."`.
+- `memberFullDn` is the **actual DN** of a user or group, not a bare `uid` string.
+- `LdapQueryBuilder` escapes the filter value; attribute names `member`/`objectClass` are fixed in code, never chosen by callers.
+- `countLimit(100)` caps results and **does not prove only 100 groups exist**. If results hit the limit, the algorithm must not treat the `List` as complete.
+- `GroupSummary` holds `cn` only for display illustration. **Never use `cn` as a unique key during nested-group traversal**: two OUs or naming contexts can share the same group name. Graph traversal adapters must return the **group's full DN**.
+- A `Name` returned from JNDI may be an `LdapName`. Normalize and verify DNs via LDAP name APIs instead of string-concatenating `"uid=" + name + ",..."`.
 
-### 7.2. Muốn đọc memberOf trên user bằng LdapTemplate?
+### 7.2. Reading memberOf on a User with LdapTemplate?
 
-Nếu server có `memberOf` và cho đọc, có thể yêu cầu projection tường minh:
+If the server supports `memberOf` and permits reading it, request an explicit projection:
 
 ```java
 import org.springframework.ldap.query.LdapQuery;
@@ -416,16 +416,16 @@ List<Attributes> entries =
         query,
         (AttributesMapper<Attributes>) attrs -> attrs
     );
-// Đọc Attribute "memberOf" dưới dạng đa trị nếu server trả.
+// Read the "memberOf" Attribute as multi-valued if returned by the server.
 ```
 
-Đây là đoạn code trong một method đã có `ldapTemplate` và `uid`; `Attributes`, `LdapTemplate` và các import liên quan cần có trong lớp chứa code. Nó cố ý **không** khẳng định tất cả kết quả có `memberOf`: có thể null/đa trị, ACL ẩn hoặc directory không triển khai. Nếu dùng kết quả sau khi context đóng, nên **sao chép các giá trị cần thiết sang DTO** trong mapper thay vì giữ raw LDAP `Attributes` lâu dài.
+This snippet lives inside a method that already has `ldapTemplate` and `uid`; `Attributes`, `LdapTemplate`, and related imports belong in the enclosing class. It intentionally **does not** assume every result includes `memberOf`: it may be null/multi-valued, hidden by ACLs, or unimplemented by the directory. When using results after the context closes, **copy needed values into a DTO** inside the mapper rather than retaining raw LDAP `Attributes` long-term.
 
-Nếu một directory dùng `memberOf` như operational attribute và không trả khi projection mặc định, `.attributes("uid", "memberOf")` có thể giúp yêu cầu nó **khi server có hỗ trợ và cho phép đọc**. Không dùng một field DTO null để kết luận “tài khoản không có nhóm”.
+If a directory treats `memberOf` as an operational attribute omitted from default projections, `.attributes("uid", "memberOf")` can retrieve it **when supported by the server and allowed by ACLs**. Never treat a null DTO field as proof that "the account has no groups."
 
-## 8. Spring Data LDAP: @Entry và repository không tự tính nhóm lồng nhau
+## 8. Spring Data LDAP: @Entry and Repositories Do Not Compute Nested Groups Automatically
 
-Spring Data LDAP ánh xạ entry thành object Java bằng các annotation của Spring LDAP ODM:
+Spring Data LDAP maps entries to Java objects via Spring LDAP ODM annotations:
 
 ```java
 import java.util.Set;
@@ -458,40 +458,40 @@ interface LdapGroupRepository extends LdapRepository<LdapGroupEntry> {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@Entry` mô tả nhóm có `objectClass=groupOfNames` dưới `ou=groups`; `@Id` là DN, không phải tên role.
-- `@Attribute(name="member")` ánh xạ các DN thành viên về tập giá trị. Kiểu `Set<String>` minh họa đa trị; cần xác minh mapping/conversion với phiên bản thư viện và dữ liệu thật.
-- `findByCn` tìm group theo tên trong phạm vi repository. Nó **không duyệt đệ quy** các group có `member` trỏ tới nhau.
-- `save(...)` hoặc `delete(...)` không tự duy trì mọi liên kết nhóm/`memberOf` trên các server khác. Nếu directory có referential integrity plugin thì hành vi phụ thuộc cấu hình, không phải một bảo đảm của `LdapRepository`.
+- `@Entry` models groups with `objectClass=groupOfNames` under `ou=groups`; `@Id` is the DN, not a role name.
+- `@Attribute(name="member")` maps member DNs into a set of values. `Set<String>` illustrates multi-valued mapping; verify mapping/conversion behavior with your library version and real data.
+- `findByCn` finds groups by name within repository scope. It **does not recursively traverse** nested groups whose `member` points to other groups.
+- `save(...)` or `delete(...)` do not automatically maintain every group/`memberOf` link across different servers. If a directory has a referential integrity plugin, behavior depends on server configuration, not a `LdapRepository` guarantee.
 
-**Không ghép role nghiệp vụ vào lớp entity bằng cách coi mọi giá trị `memberOf` hoặc `cn` là `GrantedAuthority` ngay trong mapper.** Ranh giới repository chỉ nên cung cấp dữ liệu directory; ứng dụng có tầng riêng quyết định nhóm nào thực sự có ý nghĩa phân quyền.
+**Never bake business roles into the entity class by turning every `memberOf` or `cn` value straight into a `GrantedAuthority` inside the mapper.** The repository layer should only supply directory data; a dedicated application layer decides which groups carry authorization meaning.
 
-## 9. Tính membership bắc cầu: duyệt đồ thị theo DN
+## 9. Computing Transitive Membership: Graph Traversal by DN
 
-Khi server không có API truy vấn transitive membership phù hợp, một cách làm rõ ràng là **duyệt ngược quan hệ `member`**:
+When the server lacks an appropriate transitive membership query API, a clean approach is **traversing `member` links upward**:
 
-1. Bắt đầu bằng **DN đầy đủ** của user.
-2. Tìm các nhóm có `member` chứa DN đó.
-3. Với mỗi nhóm tìm thấy, dùng **DN của nhóm** để tìm nhóm cha.
-4. Lặp cho đến khi hết nhóm cha hoặc gặp giới hạn an toàn.
-5. Hợp nhất theo **DN đã chuẩn hóa**, không theo `cn`; phát hiện vòng lặp và trùng.
-6. Nếu bất kỳ nguồn/query bắt buộc nào thất bại, **không tuyên bố kết quả đầy đủ**.
+1. Start with the user's **full DN**.
+2. Find groups whose `member` contains that DN.
+3. For each group found, use the **group's DN** to find parent groups.
+4. Repeat until no parent groups remain or safety bounds are reached.
+5. Deduplicate by **normalized DN**, not by `cn`; detect cycles and duplicates.
+6. If any required source or query fails, **do not claim the result is complete**.
 
 ```mermaid
 flowchart TD
-    A["DN user"] --> B["Search groupOfNames member = DN"]
-    B --> C["Nhóm trực tiếp"]
-    C --> D["Với mỗi DN nhóm: Search member = DN nhóm"]
-    D --> E{"Có nhóm cha mới?"}
-    E -->|Có| F["Thêm vào queue nếu chưa thăm"]
+    A["User DN"] --> B["Search groupOfNames member = DN"]
+    B --> C["Direct groups"]
+    C --> D["For each group DN: Search member = group DN"]
+    D --> E{"Any new parent groups?"}
+    E -->|Yes| F["Enqueue if not visited"]
     F --> D
-    E -->|Không| G["Kết quả hiệu lực + trạng thái completeness"]
+    E -->|No| G["Effective result + completeness status"]
     D --> H["Timeout / limit / referral / ACL?"]
-    H --> I["PARTIAL/UNKNOWN hoặc lỗi; không cấp quyền bừa"]
+    H --> I["PARTIAL/UNKNOWN or error; do not grant access blindly"]
 ```
 
-### 9.1. Pseudocode với giới hạn và kiểm tra vòng lặp
+### 9.1. Pseudocode with Bounds and Cycle Detection
 
 ```text
 queue = [userFullDn]
@@ -506,8 +506,8 @@ while queue not empty:
         raise MembershipIncomplete("Max nesting depth reached")
 
     parents = findAllDirectParentGroups(memberDn)
-    # Bắt buộc kiểm tra search thành công trên toàn phạm vi,
-    # xử lý hết paging/referrals; không được nuốt lỗi.
+    # Must verify search succeeded across the entire scope,
+    # handle all paging/referrals; never swallow errors.
 
     for group in parents:
         effectiveGroups[group.normalizedDn] = group
@@ -520,44 +520,44 @@ while queue not empty:
 return MembershipResult(effectiveGroups, COMPLETE)
 ```
 
-Đây là **giả mã** của application service, không phải hàm có sẵn trong Spring LDAP. Nó chỉ tạo được kết quả COMPLETE khi `findAllDirectParentGroups` thực sự có thể khẳng định đã tìm **hết các nhóm cần thiết** theo schema, base, scope và topology. Một câu Search bị giới hạn bởi `countLimit(100)` có thể trả đúng 100 nhóm, nhưng không có cơ sở nói đã duyệt hết khi còn khả năng nhiều nhóm hơn.
+This is **application-service pseudocode**, not a built-in Spring LDAP method. It only produces `COMPLETE` when `findAllDirectParentGroups` can genuinely guarantee it retrieved **all required groups** per schema, base, scope, and topology. A search capped at `countLimit(100)` may return 100 groups without proving all groups were seen if more exist.
 
-### 9.2. Vì sao cần giới hạn độ sâu, số node và thời gian?
+### 9.2. Why Bound Depth, Node Count, and Time?
 
-LDAP schema có thể cho phép group A là member của group B, đồng thời group B là member của group A, hoặc nhiều nhánh cùng trỏ về một group. Nếu thuật toán chỉ duyệt đệ quy không có `visited set`, nó có thể:
+LDAP schemas can allow group A to be a member of group B while group B is a member of group A, or allow multiple branches to converge on a single group. Recursive traversal without a `visited set` can:
 
-- Lặp vô hạn hoặc tốn rất nhiều truy vấn LDAP.
-- Chiếm pool/kết nối, khiến API khác không còn khả năng phục vụ.
-- Tạo lỗi “request timeout” dù directory thực ra đang hoạt động bình thường.
-- Mở rộng phạm vi truy vấn sang OU/domain khác mà chưa được cho phép.
+- Loop infinitely or issue excessive LDAP queries.
+- Exhaust connection pools, starving other API endpoints.
+- Trigger request timeouts even while the directory itself is healthy.
+- Leak queries into unauthorized OUs or domains.
 
-Giới hạn 16 tầng và 2.000 node chỉ là **ví dụ**, không phải giá trị chuẩn cho mọi hạ tầng. Chọn mức theo cây nhóm, policy và phép đo thực. Khi vượt giới hạn, trạng thái phải là **PARTIAL/UNKNOWN hoặc lỗi**, không được cắt danh sách rồi gắn nhãn COMPLETE.
+Limits of 16 levels and 2,000 nodes are **illustrative only**, not universal defaults. Tune limits to your group tree, policy, and measurements. When a limit is exceeded, return **PARTIAL/UNKNOWN or an error**—never truncate the list and label it `COMPLETE`.
 
-### 9.3. Dùng cùng một kiểu DN khi truy vấn
+### 9.3. Use Consistent DN Formats When Querying
 
-Ở Spring LDAP, `ContextSource.base` thường được cấu hình `dc=example,dc=org` và query base `ou=groups` thường **tương đối** với nó. Nhưng giá trị `member` trên entry `groupOfNames` là **DN đầy đủ** của thành viên.
+In Spring LDAP, `ContextSource.base` is often configured as `dc=example,dc=org`, and a query base `ou=groups` is **relative** to it. However, `member` values on `groupOfNames` entries are **full DNs** of members.
 
-Ví dụ:
+For example:
 
 ```text
-Search base truyền LdapTemplate:  ou=groups
-ContextSource.base:             dc=example,dc=org
-Giá trị member trong filter:     uid=lan,ou=people,dc=example,dc=org
+Search base passed to LdapTemplate:  ou=groups
+ContextSource.base:                  dc=example,dc=org
+member value in filter:              uid=lan,ou=people,dc=example,dc=org
 ```
 
-Nếu lấy `@Id` hoặc DN từ mapper trong ngữ cảnh tương đối, phải **xác minh** nó là full DN hay relative DN trước khi dùng làm assertion cho `member`. Đừng ghép suffix bằng thao tác string đơn giản khi DN có dấu phẩy, ký tự đặc biệt hoặc RDN nhiều giá trị; dùng `LdapName`/`LdapNameBuilder` và kiểm thử với DN thực.
+If you obtain `@Id` or a DN from a mapper in a relative context, **verify** whether it is a full DN or a relative DN before passing it as a `member` assertion. Never append suffixes with naive string concatenation when DNs contain commas, special characters, or multi-valued RDNs; use `LdapName`/`LdapNameBuilder` and test with real DNs.
 
-## 10. Active Directory: truy vấn nhóm lồng nhau bằng matching rule đặc thù
+## 10. Active Directory: Querying Nested Groups via Specialized Matching Rule
 
-Trong môi trường **AD DS** mà server hỗ trợ `LDAP_MATCHING_RULE_IN_CHAIN`, có thể dùng filter:
+In an **AD DS** environment where the server supports `LDAP_MATCHING_RULE_IN_CHAIN`, you can use the filter:
 
 ```text
 (memberOf:1.2.840.113556.1.4.1941:=cn=app-readers,ou=groups,dc=example,dc=org)
 ```
 
-Ý nghĩa: yêu cầu server kiểm tra quan hệ DN-linked `memberOf` theo **chuỗi liên kết** đến nhóm đích, thay vì chỉ so sánh một giá trị trực tiếp.
+Meaning: instructs the server to evaluate the DN-linked `memberOf` relationship along a **chain of links** up to the target group, rather than comparing only a single direct value.
 
-### 10.1. Dùng ldapsearch để kiểm chứng trên AD
+### 10.1. Verifying on AD with ldapsearch
 
 ```bash
 ldapsearch -x -H ldaps://ad.example.org:636 \
@@ -567,47 +567,47 @@ ldapsearch -x -H ldaps://ad.example.org:636 \
   distinguishedName sAMAccountName memberOf
 ```
 
-Ví dụ dùng mô hình AD với `objectClass=user` và `objectCategory=person`; khác với LDIF `inetOrgPerson`/`groupOfNames` dùng để minh họa directory LDAP tổng quát. Cần thay domain/OU/group bằng giá trị thật theo chính sách, thử trên domain controller phù hợp và kiểm tra quyền Bind, TLS, schema cùng khả năng matching rule.
+This example uses the AD model (`objectClass=user` and `objectCategory=person`), unlike the `inetOrgPerson`/`groupOfNames` LDIF used to illustrate generic LDAP directories. Substitute real domain/OU/group values per policy, test against an appropriate domain controller, and verify Bind permissions, TLS, schema, and matching-rule support.
 
-**Không sử dụng filter này nguyên xi với OpenLDAP** hoặc những server chưa xác nhận OID được hỗ trợ. Một filter đúng về cú pháp RFC 4515 không có nghĩa server có matching rule tương ứng.
+**Do not send this filter verbatim to OpenLDAP** or servers not confirmed to support that OID. A filter that is syntactically valid per RFC 4515 does not mean the server implements that matching rule.
 
-### 10.2. Những gì matching rule không giải quyết
+### 10.2. What the Matching Rule Does Not Solve
 
-- Không làm `primaryGroupID` xuất hiện đầy đủ trong `memberOf`.
-- Không suy ra quyền từ `distribution group` như thể nó là security group.
-- Không tự bỏ qua domain trust, ACL hay group scope.
-- Không tìm hết entry ở forest khác nếu server/topology hiện tại không cung cấp phạm vi đó.
-- Không làm dữ liệu replication/cache tức thời nhất quán.
-- Không tự bảo đảm role ứng dụng có tên giống group sẽ được ánh xạ theo policy.
+- Does not make `primaryGroupID` appear fully in `memberOf`.
+- Does not turn a `distribution group` into a security group for authorization.
+- Does not bypass domain trusts, ACLs, or group scopes.
+- Does not search entries in another forest if the current server/topology lacks that scope.
+- Does not eliminate replication lag or stale caches.
+- Does not guarantee that an application role sharing a group's name is approved by policy.
 
-Khi quyết định quyền truy cập nhạy cảm, cần xác định **chính xác** “nhóm hiệu lực” được tổ chức định nghĩa là gì: trực tiếp, transitive, primary, security group, token SID hay một policy từ Identity Provider. Một query memberOf in-chain chỉ trả lời **một phần** của câu hỏi đó.
+When making sensitive access decisions, define **precisely** what "effective groups" mean for your organization: direct, transitive, primary, security groups, token SIDs, or an Identity Provider policy. An in-chain `memberOf` query only answers **part** of that question.
 
-## 11. memberOf và quyền Spring Security LDAP
+## 11. memberOf and Spring Security LDAP Authorities
 
-Spring Security LDAP có thể xác thực bằng Bind và tìm nhóm để tạo `GrantedAuthority`. Nhưng cần hiểu ba lớp:
+Spring Security LDAP can authenticate via Bind and look up groups to build `GrantedAuthority` instances. Keep the three layers distinct:
 
 ```text
 LDAP Bind authentication
-    -> Xác thực credential của người dùng
+    -> Authenticates user credentials
 
 LDAP group lookup
-    -> Đọc các nhóm trực tiếp/bắc cầu theo schema và server
+    -> Reads direct/transitive groups per schema and server
 
 Application authorization
-    -> Ánh xạ các nhóm được chấp nhận thành authorities/roles
-       và kiểm tra policy của từng endpoint/tài nguyên
+    -> Maps approved groups to authorities/roles
+       and checks policy per endpoint/resource
 ```
 
-Một cấu hình nhóm thường dùng `DefaultLdapAuthoritiesPopulator` với group search. Trong mô hình DN-based, filter thường tra **`member` hoặc `uniqueMember` theo DN user**; với POSIX `memberUid` phải tra theo **username**.
+A common group setup uses `DefaultLdapAuthoritiesPopulator` with a group search. In DN-based models, the filter searches **`member` or `uniqueMember` by user DN**; in POSIX `memberUid`, it searches by **username**.
 
-| Mô hình nhóm | Ví dụ filter tìm nhóm trực tiếp | Điều cần xác minh |
+| Group Model | Example Direct Group Filter | What to Verify |
 | --- | --- | --- |
-| `groupOfNames` | `(member={0})` | `{0}` được ánh xạ tới DN user theo API populator đang dùng |
-| `groupOfUniqueNames` | `(uniqueMember={0})` | Group schema và cú pháp uniqueMember phù hợp |
-| `posixGroup` | `(memberUid={1})` | `{1}` là username, không phải DN; không bao gồm primary group |
-| AD security group nested | Matching rule hoặc cơ chế quyền AD chuyên biệt | Không coi memberOf trực tiếp là effective token |
+| `groupOfNames` | `(member={0})` | `{0}` resolves to the user DN per the populator API |
+| `groupOfUniqueNames` | `(uniqueMember={0})` | Group schema and `uniqueMember` syntax match |
+| `posixGroup` | `(memberUid={1})` | `{1}` is the username, not DN; excludes primary group |
+| AD nested security groups | Matching rule or AD-specific permission mechanism | Never treat direct `memberOf` alone as the effective token |
 
-### 11.1. Ví dụ ánh xạ nhóm với DefaultLdapAuthoritiesPopulator
+### 11.1. Example Group Mapping with DefaultLdapAuthoritiesPopulator
 
 ```java
 import org.springframework.ldap.core.ContextSource;
@@ -629,35 +629,35 @@ public final class GroupAuthoritiesConfiguration {
 }
 ```
 
-Đây là **mảnh cấu hình** cho việc tìm nhóm trực tiếp trong mô hình `groupOfNames`, không phải toàn bộ `SecurityFilterChain`, cũng không có vòng duyệt nested groups. Những API này phụ thuộc phiên bản Spring Security LDAP và cách provider được tạo/tiêm; kiểm tra dependency trước khi tích hợp.
+This is a **configuration fragment** for direct group lookup in a `groupOfNames` model, not a complete `SecurityFilterChain`, nor does it perform nested-group traversal. These APIs depend on your Spring Security LDAP version and how providers are constructed/injected; verify dependencies before integrating.
 
-**Cẩn trọng:** nếu dùng `cn` làm authority, cùng một tên nhóm có thể tồn tại ở nhiều OU, hoặc group `ADMIN` không thuộc namespace quyền ứng dụng. Một thiết kế an toàn cần **allowlist các DN/ID nhóm được phê duyệt** và ánh xạ thành authority với tên ổn định, ví dụ:
+**Caution:** using `cn` as the authority risks collisions when the same group name exists in multiple OUs, or when an `ADMIN` group sits outside your application's authorization namespace. A safe design uses an **allowlist of approved group DNs/IDs** mapped to stable authority names, for example:
 
 ```text
 cn=app-hr-readers,ou=groups,dc=example,dc=org -> ROLE_HR_READ
 cn=app-hr-editors,ou=groups,dc=example,dc=org -> ROLE_HR_WRITE
 
-Các nhóm khác -> không tự phát sinh authority nghiệp vụ
+Other groups -> do not auto-generate business authorities
 ```
 
-Không tự cấp `ROLE_ADMIN` chỉ vì tên group chứa `admin`, vì group nằm trong OU có chữ admin hoặc vì một string `memberOf` không có kiểm chứng. **Không lẫn lộn được xác thực thành công với được phân quyền thành công.**
+Never grant `ROLE_ADMIN` merely because a group name contains `admin`, sits inside an admin OU, or appears in an unverified `memberOf` string. **Never confuse successful authentication with successful authorization.**
 
-### 11.2. Quyền hiệu lực còn phụ thuộc trạng thái và ngữ cảnh
+### 11.2. Effective Permissions Also Depend on State and Context
 
-Ngay cả khi membership đầy đủ, authorization vẫn có thể phụ thuộc:
+Even with complete group membership, authorization can still depend on:
 
-1. Tài khoản đang enabled/không bị khóa hay hết hạn.
-2. Chính sách MFA hoặc phiên đăng nhập có đạt yêu cầu không.
-3. Vai trò chỉ dùng trong một tenant/phòng ban/tài nguyên cụ thể.
-4. Quy tắc phân tách nhiệm vụ (separation of duties), nhóm deny hoặc chính sách ưu tiên.
-5. Thời gian bắt đầu/kết thúc quyền và nhu cầu phê duyệt.
-6. Cache role/claims đã stale chưa; token hoặc session cũ có thể chưa phản ánh thay đổi ở directory.
+1. Whether the account is enabled and not locked or expired.
+2. Whether MFA or session policies are satisfied.
+3. Whether the role is scoped to a specific tenant, department, or resource.
+4. Separation-of-duties rules, deny groups, or precedence policies.
+5. Effective start/end windows and approval requirements.
+6. Whether cached roles/claims are stale; older tokens or sessions may not reflect directory updates.
 
-LDAP group thường chỉ cung cấp một phần tín hiệu cần thiết. **Đừng coi DN trong `memberOf` là một “permission” có thể dùng trực tiếp để cho phép Modify dữ liệu hoặc xem thông tin nhạy cảm.**
+LDAP groups usually supply only part of the required decision signals. **Do not treat a DN in `memberOf` as a standalone "permission" sufficient to allow modifying data or viewing sensitive records.**
 
-## 12. Khi nào kết quả memberOf không đầy đủ?
+## 12. When Is a memberOf Result Incomplete?
 
-Một API `getGroups(user)` trả `List<Group>` không thể tự diễn đạt kết quả là **đầy đủ hay một phần**. Trong hệ thống nhiều directory/naming context, nên định nghĩa contract:
+An API `getGroups(user)` returning `List<Group>` cannot express whether the result is **complete or partial**. In multi-directory or multi-naming-context systems, define an explicit contract:
 
 ```java
 import java.util.List;
@@ -677,60 +677,60 @@ record GroupMembershipResult(
 ) {}
 ```
 
-Các type trên là **model của ứng dụng**, không phải class có sẵn của Spring Data LDAP. Chỉ đánh dấu:
+These types are **application domain models**, not built-in Spring Data LDAP classes. Only mark:
 
-- **COMPLETE** nếu mọi nguồn bắt buộc, nhánh nhóm, trang Search và bước nested lookup đã hoàn tất trong phạm vi/ACL được định nghĩa, không bị cắt bởi limit.
-- **PARTIAL** nếu biết một phần cần thiết chưa được tìm hoặc một bước traversal thất bại.
-- **UNKNOWN** nếu không biết server có tạo backlink không, matching rule/ACL/topology chưa được xác minh, hoặc không thể chứng minh kết quả đã đủ.
+- **COMPLETE** if all required sources, group branches, paged searches, and nested lookups finished within the defined scope/ACLs without hitting limits.
+- **PARTIAL** if a required region is known to have been skipped or a traversal step failed.
+- **UNKNOWN** if you do not know whether the server maintains backlinks, matching rules/ACLs/topology are unverified, or completeness cannot be proven.
 
-Với một ứng dụng chỉ quản lý `ou=groups` của một directory, “complete” có thể có nghĩa **toàn bộ group được quản lý trong OU ấy, dưới Bind ACL xác định**, không có nghĩa toàn bộ nhóm trong mọi forest/tenant.
+For an application managing only `ou=groups` in a single directory, "complete" may mean **all groups managed in that OU under the defined Bind ACL**, not every group across all forests/tenants.
 
-### 12.1. Đừng nuốt PartialResultException
+### 12.1. Do Not Swallow PartialResultException
 
-Spring LDAP có cấu hình `LdapTemplate.setIgnorePartialResultException(true)`. Nếu Search gặp continuation reference/referral chưa xử lý, bật chế độ bỏ qua có thể làm caller nhận `List` trông như thành công dù dữ liệu nhóm ở server khác chưa được tra.
+Spring LDAP exposes `LdapTemplate.setIgnorePartialResultException(true)`. When a search hits an unhandled continuation reference/referral, enabling ignore mode can make callers receive a `List` that looks successful even though group data on another server was never queried.
 
-**Không** dùng kết quả như vậy để cấp hoặc thu hồi quyền nhạy cảm. Một danh sách nhóm rỗng chỉ có ý nghĩa “không có nhóm khớp” khi Search đã hoàn tất đúng phạm vi, quyền và tính năng server. `TimeLimitExceeded`, `SizeLimitExceeded`, referral, pool timeout và chứng chỉ TLS lỗi đều không phải “user không thuộc nhóm”.
+**Never** use such a result to grant or revoke sensitive permissions. An empty group list only means "no matching groups" when the search completed cleanly across the intended scope, permissions, and server capabilities. `TimeLimitExceeded`, `SizeLimitExceeded`, referrals, pool timeouts, and TLS certificate errors never mean "the user is not in any group."
 
-### 12.2. Từ chối đúng cách khi không xác minh được membership
+### 12.2. Fail Closed Properly When Membership Cannot Be Verified
 
-Với use case có rủi ro cao:
+For high-risk use cases:
 
 ```text
-Nếu membership COMPLETE và mapping quyền hợp lệ:
-    Tính authorization theo policy ứng dụng
-Nếu membership PARTIAL/UNKNOWN hoặc directory lỗi:
-    Không cấp quyền chỉ dựa trên tập nhóm thiếu
-    Trả trạng thái dependency/authorization không thể đánh giá
-    Ghi audit và theo dõi phục hồi
+If membership is COMPLETE and role mapping is valid:
+    Evaluate authorization per application policy
+If membership is PARTIAL/UNKNOWN or directory fails:
+    Do not grant access based on an incomplete group set
+    Return an unavailable/unverifiable dependency or authorization state
+    Log audit event and monitor recovery
 ```
 
-Lựa chọn “fail closed” cần **phân biệt với mặc định khóa vĩnh viễn tất cả người dùng**: ứng dụng có thể cho phép cache đã xác minh còn hiệu lực trong TTL ngắn theo policy rủi ro hoặc cung cấp đường xử lý dự phòng, nhưng phải nói rõ độ mới và quyền nào được dùng. Không âm thầm mở quyền hoặc gắn ROLE_ADMIN khi directory không trả lời.
+"Fail closed" must be **distinguished from permanently locking out all users**: an application may allow short-TTL verified caches per risk policy or define fallback handling, while explicitly documenting freshness and allowed permissions. Never silently open access or grant `ROLE_ADMIN` when the directory fails to respond.
 
-## 13. Các rủi ro của suy luận quyền từ tên nhóm
+## 13. Risks of Inferring Permissions from Group Names
 
-| Anti-pattern | Rủi ro | Phương án đúng |
+| Anti-Pattern | Risk | Proper Approach |
 | --- | --- | --- |
-| `memberOf` không trả => không có group | Server/overlay/ACL có thể không cung cấp attribute | Kiểm tra forward membership và cấu hình server |
-| `memberOf` có một DN => đó là toàn bộ nhóm | Bỏ sót nesting, primary group, cross-domain | Thiết kế truy vấn direct/transitive đúng schema |
-| Một group DN có `cn=admin` => `ROLE_ADMIN` | Nhầm group khác OU, tenant hoặc distribution group | Allowlist nhóm ứng dụng theo DN/ID đã phê duyệt |
-| Dùng `cn` làm khóa duy nhất | Có thể trùng tên giữa OU/domain | Dùng DN chuẩn hóa hoặc định danh ổn định có phạm vi |
-| Tìm `memberUid=lan` rồi kết luận đầy đủ | Bỏ sót POSIX primary group qua GID | Đọc `posixAccount.gidNumber` và group GID |
-| Áp matching rule in-chain của AD lên OpenLDAP | Server không hỗ trợ OID/kiểu attribute | Feature detection + adapter theo sản phẩm |
-| Đệ quy nhóm không giới hạn | Vòng lặp, bùng nổ truy vấn, quá tải | Visited set, maxDepth/maxNodes/deadline |
-| Bỏ qua LDAP Search limit/referral | Cấp/thu hồi quyền từ dữ liệu một phần | Báo completeness và không quyết định khi thiếu |
-| Cache group vĩnh viễn trong session | Thu hồi quyền chậm có hiệu lực | TTL/revalidation/sự kiện cập nhật theo policy |
-| Dùng service admin Bind để tránh thiếu group | Mở rộng đặc quyền và che sai ACL | Service account tối thiểu, chính sách truy cập phù hợp |
+| `memberOf` missing => user has no groups | Server/overlay/ACL may simply not expose the attribute | Check forward membership and server configuration |
+| `memberOf` lists one DN => that is all groups | Misses nesting, primary group, cross-domain groups | Design schema-appropriate direct/transitive queries |
+| Group DN has `cn=admin` => `ROLE_ADMIN` | Confuses groups in other OUs, tenants, or distribution groups | Allowlist application groups by approved DN/ID |
+| Using `cn` as a unique key | Name collisions across OUs or domains | Use normalized DNs or scoped stable identifiers |
+| Searching `memberUid=lan` alone is complete | Misses POSIX primary group via GID | Read `posixAccount.gidNumber` and match group GID |
+| Applying AD's in-chain matching rule to OpenLDAP | Server does not support AD OID or attribute behavior | Feature detection + provider-specific adapters |
+| Unbounded group recursion | Infinite loops, query amplification, overload | Visited set, maxDepth/maxNodes/deadline |
+| Ignoring LDAP Search limits/referrals | Granting/revoking permissions from partial data | Track completeness and refuse decisions on partial data |
+| Caching groups indefinitely in session | Delayed revocation of access | Policy-driven TTL, revalidation, or update events |
+| Using an admin Bind account to bypass missing groups | Excessive privileges and masked ACL bugs | Least-privilege service account and proper access policies |
 
-## 14. Kiểm thử tích hợp qua nhiều server và schema
+## 14. Integration Testing Across Servers and Schemas
 
-Unit test có thể xác nhận thuật toán graph traversal, allowlist role và logic fail-closed. Nhưng **không thể chứng minh** một OpenLDAP overlay hoặc AD matching rule thực sự trả đúng dữ liệu nếu chỉ mock repository. Cần integration test với directory có schema/topology gần production.
+Unit tests can verify graph traversal algorithms, role allowlists, and fail-closed logic. However, they **cannot prove** that an OpenLDAP overlay or AD matching rule returns the right data if you only mock repositories. Write integration tests against directories with production-like schemas and topologies.
 
-### 14.1. Bộ dữ liệu tối thiểu
+### 14.1. Minimal Test Dataset
 
-Tạo:
+Create:
 
 ```text
-Người dùng:
+Users:
     Lan
     Nam
 
@@ -740,65 +740,65 @@ DN-based groups:
     app-readers  -> member platform
     hr           -> member Nam
 
-POSIX groups (một namespace test khác):
+POSIX groups (another test namespace):
     posixAccount Lan: gidNumber=21000
     posixGroup engineering-posix: gidNumber=21000
     posixGroup ops-posix: memberUid=lan
 ```
 
-Các nhóm `groupOfNames` phải có ít nhất một `member` hợp lệ; các nhóm POSIX cần `cn`/`gidNumber` theo schema. Với AD, thay mô hình entry bằng objectClass/thuộc tính hợp lệ của **AD** thay vì nạp nguyên văn LDIF `groupOfNames` nếu schema AD không sử dụng loại đó.
+`groupOfNames` groups must contain at least one valid `member`; POSIX groups need `cn`/`gidNumber` per schema. On AD, model entries with valid **AD** objectClasses/attributes rather than importing `groupOfNames` LDIF verbatim if your AD schema does not use it.
 
-### 14.2. Ma trận ca kiểm thử
+### 14.2. Test Case Matrix
 
-| Ca thử | Thao tác | Điều cần xác minh |
+| Test Case | Action | What to Verify |
 | --- | --- | --- |
-| Direct membership | Đọc `memberOf` của Lan trên server hỗ trợ | Thấy `engineering` theo cấu hình; không mặc định có `platform` |
-| Forward membership | Search `groupOfNames.member=LanDN` | Trả đúng `engineering` |
-| Nested group hai tầng | Duyệt từ Lan qua `engineering` đến `platform` | Có `platform` trong effective membership |
-| Nested group ba tầng | Duyệt tiếp tới `app-readers` | Có `app-readers` khi traversal hoàn tất |
-| Group khác | Nam chỉ thuộc `hr` | Không lẫn nhóm của Lan |
-| Missing memberOf | Tắt overlay trên OpenLDAP test khi có thể | Ứng dụng không mặc định “không có nhóm” |
-| Server-specific matching rule | Chạy filter OID `1.2.840.113556.1.4.1941` trên AD test | Kết quả bắc cầu đúng với DN-linked attribute được hỗ trợ |
-| Unsupported matching rule | Dùng cùng filter trên server khác không hỗ trợ | Không nuốt lỗi hoặc đánh dấu COMPLETE |
-| POSIX supplementary | `memberUid=lan` | Tìm `ops-posix` đúng theo username |
-| POSIX primary | `gidNumber` của Lan khớp group | Tìm `engineering-posix` dù `memberUid` không liệt kê Lan |
-| AD primary group | User có `primaryGroupID` | Không kết luận nhóm chính vắng chỉ vì không có trong `memberOf` |
-| Distribution group | AD có nhóm không phải security group | Không biến group đó thành authority bảo mật ngoài policy |
-| Vòng nhóm | A chứa B, B chứa A | Traversal dừng bằng visited set |
-| Độ sâu tối đa | Chuỗi nhóm dài hơn maxDepth | Báo incomplete, không coi kết quả đã đủ |
-| Trùng tên CN | Hai nhóm cùng `cn` ở OU khác nhau | Phân biệt bằng DN hoặc identity tương ứng |
-| Rename/move group | Đổi DN nhóm bằng thao tác được phép | Tham chiếu/backlink/cache được đối soát |
-| ACL hạn chế | Service Bind account không đọc được một nhóm | Báo thiếu hoặc không thể xác minh theo contract |
-| Referral/partial result | Một nguồn nhóm khác không truy cập được | Không đánh dấu COMPLETE, không cấp quyền từ thiếu dữ liệu |
-| Size/time limit | Group có nhiều member, Search bị cắt | Không đánh dấu danh sách đủ nếu thiếu trang/kết quả |
-| TLS lỗi | Không tin cậy CA/hostname | Kết nối thất bại an toàn, không downgrade |
-| App role mapping | User ở group `admin` không nằm trong allowlist | Không tự cấp ROLE_ADMIN |
-| Cache stale | Thu hồi membership trên server | Thời gian cập nhật quyền theo TTL/revalidation đã công bố |
+| Direct membership | Read Lan's `memberOf` on a supporting server | Sees `engineering` per config; does not assume `platform` is present |
+| Forward membership | Search `groupOfNames.member=LanDN` | Returns `engineering` accurately |
+| Two-level nested group | Traverse from Lan through `engineering` to `platform` | `platform` is in effective membership |
+| Three-level nested group | Traverse further to `app-readers` | `app-readers` is present once traversal completes |
+| Unrelated group | Nam belongs only to `hr` | Does not mix in Lan's groups |
+| Missing `memberOf` | Disable overlay on test OpenLDAP where possible | App does not assume "no groups" |
+| Server-specific matching rule | Run OID `1.2.840.113556.1.4.1941` filter on test AD | Accurate transitive results on supported DN-linked attributes |
+| Unsupported matching rule | Run same filter on an unsupported server | Does not swallow errors or report COMPLETE |
+| POSIX supplementary | `memberUid=lan` | Finds `ops-posix` by username |
+| POSIX primary | Lan's `gidNumber` matches group | Finds `engineering-posix` even if `memberUid` omits Lan |
+| AD primary group | User has `primaryGroupID` | Does not assume primary group is absent just because `memberOf` omits it |
+| Distribution group | AD has a non-security group | Does not turn it into a security authority outside policy |
+| Group cycle | A contains B, B contains A | Traversal terminates cleanly via visited set |
+| Max depth | Chain deeper than maxDepth | Reports incomplete rather than claiming sufficient results |
+| Duplicate CN | Two groups share `cn` in different OUs | Distinguished by DN or corresponding identity |
+| Rename/move group | Change group DN via allowed operation | References/backlinks/caches are reconciled |
+| Restricted ACL | Service Bind account cannot read one group | Reports incomplete or unverifiable per contract |
+| Referral/partial result | Another group source is unreachable | Never marks COMPLETE or grants access from partial data |
+| Size/time limit | Large group, search truncated | Never marks list complete if pages/results are missing |
+| TLS error | Untrusted CA or wrong hostname | Connection fails securely without downgrade |
+| App role mapping | User is in an `admin` group outside allowlist | Does not auto-grant `ROLE_ADMIN` |
+| Stale cache | Membership revoked on server | Permissions update within documented TTL/revalidation window |
 
-### 14.3. Kiểm thử một quyết định quyền cụ thể
+### 14.3. Testing a Concrete Permission Decision
 
-Giả sử chính sách cho phép đọc báo cáo khi user thuộc group `cn=app-readers,ou=groups,dc=example,dc=org` **theo membership hiệu lực**. Test nên bao gồm:
+Suppose policy allows reading reports when the user belongs to `cn=app-readers,ou=groups,dc=example,dc=org` **by effective membership**. Tests should cover:
 
-1. Lan là member trực tiếp của `engineering` và hiệu lực của `app-readers` qua nesting → **được phép** khi traversal/nguồn dữ liệu được xác minh COMPLETE.
-2. Nam không thuộc `app-readers` → **không được phép** nếu membership COMPLETE.
-3. LDAP server cho đọc `engineering` nhưng không đọc được `platform` → **không được suy ra** Lan chắc chắn không thuộc `app-readers`.
-4. Một group khác cũng có `cn=app-readers` ở tenant khác → **không được phép** chỉ do CN trùng.
-5. Loại bỏ Lan khỏi `engineering` rồi kiểm tra cache đã hết hạn hoặc invalidation → quyền cần bị thu hồi đúng chính sách.
+1. Lan is a direct member of `engineering` and effective member of `app-readers` via nesting → **allowed** when traversal/data sources are verified COMPLETE.
+2. Nam does not belong to `app-readers` → **denied** when membership is COMPLETE.
+3. LDAP server allows reading `engineering` but denies reading `platform` → **must not infer** Lan is definitely not in `app-readers`.
+4. Another group also named `cn=app-readers` exists in a different tenant → **denied** despite matching CN.
+5. Remove Lan from `engineering` and test cache expiry or invalidation → access is revoked per policy.
 
-Nếu use case còn có quy tắc account disabled, MFA hoặc hạn chế theo tài nguyên, test thêm những điều kiện ấy. “Có group đúng” vẫn chưa là toàn bộ phép quyết định authorization.
+If the use case also enforces disabled-account checks, MFA, or resource-level restrictions, test those conditions too. "Being in the right group" is still only part of the authorization decision.
 
-## 15. Vận hành: quan sát hiệu năng và lỗi kết quả nhóm
+## 15. Operations: Observing Performance and Group Resolution Errors
 
-Nhóm lồng nhau có thể khiến một lần HTTP authorization tạo nhiều LDAP Search. Để giữ dịch vụ ổn định:
+Nested groups can cause a single HTTP authorization check to issue multiple LDAP searches. To keep the service stable:
 
-- Đặt search base hẹp và scope phù hợp; tránh quét toàn directory với `(objectClass=*)`.
-- Dùng filter builder/parameterization; không nhận chuỗi filter, group DN hoặc matching-rule OID tùy ý từ HTTP request.
-- Cấu hình connect/read timeout, time/count limit, giới hạn đồng thời, số node graph và deadline của use case.
-- Nếu server hỗ trợ index trên `member`/`memberOf` theo workload, đo latency trước và sau thay đổi; không đoán index đang có.
-- Khi phân trang membership hoặc tìm nhóm, xử lý hết cookie và lỗi; kiểm tra referral/tính đầy đủ.
-- Quan sát replication lag, stale cache, số role được map và sự kiện thu hồi quyền.
+- Keep search bases narrow with appropriate scopes; avoid scanning the entire directory with `(objectClass=*)`.
+- Use filter builders/parameterization; never accept arbitrary filter strings, group DNs, or matching-rule OIDs from HTTP requests.
+- Configure connect/read timeouts, time/count limits, concurrency caps, graph node caps, and per-use-case deadlines.
+- If the server supports indexing `member`/`memberOf` for your workload, measure latency before and after changes rather than guessing existing indexes.
+- When paging memberships or group searches, consume all cookies/errors and check referrals/completeness.
+- Monitor replication lag, stale caches, mapped role counts, and permission revocation events.
 
-Ví dụ sự kiện log đã loại dữ liệu nhạy cảm:
+Example sanitized log event:
 
 ```json
 {
@@ -815,42 +815,42 @@ Ví dụ sự kiện log đã loại dữ liệu nhạy cảm:
 }
 ```
 
-Các trường trên là **telemetry do ứng dụng tự thiết kế**; JNDI/Spring LDAP không tự tạo `effective_group_count` hay `completeness`. Metric labels chỉ nên dùng giá trị có cardinality thấp như `directory_id`, `resolution_mode`, `outcome` và `error_family`. Không dùng DN, UID, email, LDAP filter hoặc trace ID làm label; log chi tiết cần tuân thủ chính sách bảo vệ thông tin nhân sự.
+These fields are **application-designed telemetry**; JNDI/Spring LDAP does not generate `effective_group_count` or `completeness` on its own. Metric labels should stick to low-cardinality values such as `directory_id`, `resolution_mode`, `outcome`, and `error_family`. Never use DNs, UIDs, emails, LDAP filters, or trace IDs as metric labels; detailed logs must comply with employee data privacy policies.
 
-## 16. Quy trình chẩn đoán khi quyền thực tế không khớp memberOf
+## 16. Diagnostic Checklist When Effective Permissions Disagree with memberOf
 
-Khi người dùng nói “Tôi nằm trong nhóm nhưng ứng dụng vẫn báo không có quyền”, nên điều tra theo thứ tự:
+When a user reports "I'm in the group, yet the app says access denied," investigate in order:
 
-1. **Xác minh authentication:** app thực sự xác thực người dùng nào, UID/UPN/DN thuộc domain nào?
-2. **Xác định ý nghĩa quyền:** cần direct membership hay transitive membership? Có xét primary group, security group và tenant không?
-3. **Xác định server và schema:** OpenLDAP với overlay, AD DS, hay directory khác? `groupOfNames.member`, `groupOfUniqueNames.uniqueMember` hay `posixGroup.memberUid`?
-4. **Đọc forward membership:** entry nhóm thực sự có DN/username người dùng hoặc group con không?
-5. **Đọc reverse membership:** `memberOf` có tồn tại, có cần request tường minh, và có chỉ phản ánh direct membership không?
-6. **Thử transitive lookup đúng server:** AD matching rule nếu hỗ trợ, hoặc graph traversal với visited set và giới hạn.
-7. **Kiểm tra base/scope/topology:** group ở OU/domain khác, referral, Global Catalog, ACL, limit hoặc replication?
-8. **Kiểm tra role mapping:** group DN có nằm trong allowlist quyền ứng dụng không? Có nhầm CN hoặc distribution group không?
-9. **Kiểm tra cache/claims:** token, session hoặc cache đã phản ánh thay đổi membership chưa?
-10. **Đối chiếu audit và test:** dùng account Bind và endpoint giống ứng dụng, không chỉ test bằng admin; không log mật khẩu hoặc raw credential.
+1. **Verify authentication:** whom did the app actually authenticate, and which domain does that UID/UPN/DN belong to?
+2. **Clarify permission semantics:** is direct or transitive membership required? Are primary groups, security groups, and tenant boundaries involved?
+3. **Identify server and schema:** OpenLDAP with overlay, AD DS, or another directory? `groupOfNames.member`, `groupOfUniqueNames.uniqueMember`, or `posixGroup.memberUid`?
+4. **Inspect forward membership:** does the group entry actually list the user's DN/username or child group?
+5. **Inspect reverse membership:** does `memberOf` exist, must it be requested explicitly, and does it only reflect direct membership?
+6. **Test server-appropriate transitive lookup:** AD matching rule if supported, or bounded graph traversal with a visited set.
+7. **Check base/scope/topology:** is the group in another OU/domain, or affected by referrals, Global Catalog, ACLs, limits, or replication?
+8. **Verify role mapping:** is the group DN on the application's permission allowlist? Could CN collisions or distribution groups be involved?
+9. **Check caches/claims:** do tokens, sessions, or caches reflect recent membership changes yet?
+10. **Correlate audits and test cleanly:** use the same Bind account and endpoint as the application—not just admin credentials—and never log passwords or raw credentials.
 
-Không giải quyết bằng cách cấp LDAP admin cho application service, bỏ qua `PartialResultException` hoặc tự thêm `ROLE_ADMIN` vào user để “kiểm tra tạm” ở production.
+Never "fix" this by giving the application service LDAP admin rights, ignoring `PartialResultException`, or manually adding `ROLE_ADMIN` to a user as a "temporary check" in production.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-1. **`memberOf` có phải thuộc tính chuẩn bắt buộc của mọi user LDAP không?** Không. Cách cung cấp và duy trì phụ thuộc directory/schema/plugin.
-2. **Một user có `memberOf=engineering` thì có chắc `memberOf` cũng liệt kê mọi nhóm cha không?** Không. Backlink thường chỉ biểu diễn direct membership.
-3. **Phân biệt `member` và `memberUid`?** `member` thường chứa DN; `memberUid` trong POSIX chứa login name.
-4. **Một group có thể làm member của group khác không?** Có trong mô hình DN-based được schema/server/policy cho phép; cần xử lý nesting và chu trình.
-5. **OpenLDAP có tự bật memberOf overlay trên mọi cài đặt không?** Không. Phải xác minh cấu hình của server đang dùng.
-6. **OID `1.2.840.113556.1.4.1941` dùng làm gì?** LDAP_MATCHING_RULE_IN_CHAIN của AD cho truy vấn quan hệ DN-linked bắc cầu khi được hỗ trợ.
-7. **Có dùng OID đó cho `posixGroup.memberUid` được không?** Không mặc định: `memberUid` là username và server khác có thể không hỗ trợ rule của AD.
-8. **`memberOf` trên AD có luôn chứa primary group không?** Không. Primary group qua `primaryGroupID` cần xử lý riêng theo AD.
-9. **Vì sao không lấy `cn=admin` rồi cấp ROLE_ADMIN?** CN có thể trùng/không thuộc namespace quyền; cần allowlist/policy.
-10. **Sự vắng mặt của `memberOf` có chắc là người dùng không thuộc nhóm không?** Không. Có thể do server không hỗ trợ, quyền, projection, primary group, nesting hoặc dữ liệu thiếu.
-11. **Vì sao thuật toán nhóm lồng nhau cần visited set?** Để tránh lặp vô hạn và truy vấn trùng khi có chu trình hoặc nhiều nhánh cùng trỏ một group.
-12. **Chỉ nhìn số nhóm trả về có chứng minh Search đầy đủ không?** Không. Cần xử lý size/time limit, paging, referral, ACL và topology.
-13. **LdapRepository có tự biến `@Entry` thành giải thuật nested group traversal không?** Không. Repository ánh xạ/truy vấn entry; nesting cần query/matching rule/adapter riêng.
-14. **Bind thành công có đồng nghĩa được phép đọc group hoặc dùng nhóm làm role không?** Không. Bind xác thực identity; ACL và authorization của ứng dụng là kiểm tra khác.
-15. **Một API quyết định quyền nhạy cảm nên làm gì khi membership PARTIAL?** Không cấp quyền dựa trên tập nhóm thiếu; xử lý lỗi hoặc dùng phương án đã được policy cho phép, có audit.
-16. **Làm sao chứng minh group mapping đúng trên server đích?** Integration test với schema, quyền Bind, nesting, primary group, group scope và ACL thật, không chỉ mock repository.
+1. **Is `memberOf` a mandatory standard attribute on every LDAP user?** No. Whether it is provided and how it is maintained depend on the directory, schema, and plugins.
+2. **If a user has `memberOf=engineering`, does `memberOf` automatically list all parent groups too?** No. Backlinks typically reflect only direct membership.
+3. **How do `member` and `memberUid` differ?** `member` normally stores DNs; POSIX `memberUid` stores login names.
+4. **Can a group be a member of another group?** Yes in DN-based models permitted by schema/server/policy; traversal must handle nesting and cycles.
+5. **Does OpenLDAP enable the memberOf overlay automatically on every installation?** No. You must verify the configuration of the server in use.
+6. **What is OID `1.2.840.113556.1.4.1941` used for?** AD's `LDAP_MATCHING_RULE_IN_CHAIN` for querying transitive DN-linked relationships when supported.
+7. **Can that OID be used on `posixGroup.memberUid`?** Not by default: `memberUid` holds usernames, and non-AD servers may not support AD's matching rule.
+8. **Does `memberOf` in AD always include the user's primary group?** No. Primary groups via `primaryGroupID` require AD-specific handling.
+9. **Why shouldn't `cn=admin` automatically grant `ROLE_ADMIN`?** CNs can collide or belong outside the app's permission namespace; use an explicit allowlist and policy.
+10. **Does the absence of `memberOf` prove the user belongs to no groups?** No. It could result from lack of server support, ACLs, projections, primary groups, nesting, or incomplete data.
+11. **Why does a nested-group algorithm need a visited set?** To prevent infinite loops and redundant queries on cycles or diamond paths.
+12. **Does checking the number of returned groups prove a search was complete?** No. You must account for size/time limits, paging, referrals, ACLs, and topology.
+13. **Does `LdapRepository` automatically turn `@Entry` into a nested-group traversal algorithm?** No. Repositories map and query entries; nesting requires dedicated queries, matching rules, or adapters.
+14. **Does a successful Bind mean the account can read groups or use groups as roles?** No. Bind authenticates identity; ACLs and application authorization are separate checks.
+15. **What should a sensitive authorization API do when membership is PARTIAL?** Refuse to grant access based on an incomplete group set; fail or apply a policy-approved fallback with auditing.
+16. **How do you prove group mapping works properly on the target server?** Run integration tests against real schemas, Bind permissions, nesting, primary groups, group scopes, and ACLs—not just mock repositories.
 
-**Ghi nhớ:** `memberOf` là một cách **biểu diễn quan hệ nhóm** có hành vi phụ thuộc LDAP server, không phải danh sách quyền chuẩn toàn cục. Nhóm lồng nhau tạo ra **membership bắc cầu** mà backlink trực tiếp có thể không liệt kê. OpenLDAP có thể cần memberof overlay; Active Directory có cơ chế liên kết và matching rule riêng; POSIX `memberUid` cùng primary GID là một mô hình khác. Với Spring Data LDAP và `LdapTemplate`, hãy xác định schema/topology, truy vấn đúng DN và loại nhóm, xử lý completeness, áp allowlist roles và kiểm thử tích hợp trước khi biến membership thành quyết định truy cập.
+**Takeaway:** `memberOf` is one **representation of group membership** whose behavior depends on the LDAP server, not a universal global permission list. Nested groups introduce **transitive membership** that direct backlinks may omit. OpenLDAP may require the memberof overlay; Active Directory has its own backlink rules and matching rules; POSIX `memberUid` with primary GIDs follows a different model altogether. With Spring Data LDAP and `LdapTemplate`, identify the schema and topology, query using the right DNs and group model, track completeness, enforce role allowlists, and run integration tests before turning membership into access decisions.

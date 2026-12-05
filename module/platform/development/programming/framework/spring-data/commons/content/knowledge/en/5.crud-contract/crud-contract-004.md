@@ -1,14 +1,14 @@
-# findAll, findAllById và giới hạn bảo đảm thứ tự
+# findAll, findAllById, and Ordering Guarantee Limits
 
-`findAll()` đọc các entity thuộc phạm vi repository. `findAllById(ids)` đọc những entity tìm thấy theo tập ID được yêu cầu. Cả hai method CRUD cơ sở đều không cung cấp một hợp đồng sắp xếp theo ý nghĩa nghiệp vụ; riêng `findAllById` cũng không bảo đảm kết quả đi theo thứ tự ID đầu vào.
+`findAll()` reads entities within the repository's scope. `findAllById(ids)` reads the entities found for the requested set of IDs. Neither base CRUD method provides a business-meaningful ordering contract; in particular, `findAllById` also does not guarantee that results follow the input ID order.
 
-Một kết quả có kiểu `List` có vị trí phần tử, nhưng điều đó chưa xác định phần tử ở vị trí nào phải tương ứng với yêu cầu nào. Đây là khác biệt cần hiểu trước khi ghép dữ liệu, trả kết quả tra cứu hàng loạt hoặc xây dựng phân trang.
+A result typed as `List` has element positions, but that does not determine which position must correspond to which requested item. This distinction is essential to understand before pairing data, returning bulk lookup results, or building pagination.
 
-Trong chương **Hợp đồng CRUD** của module `SPRING_DATA_COMMONS`, bài này tập trung vào phạm vi bảo đảm của các method đọc nhiều phần tử, cách xử lý ID không tìm thấy và cách bổ sung một chính sách thứ tự rõ ràng ở tầng ứng dụng.
+In the **CRUD Contract** chapter of the `SPRING_DATA_COMMONS` module, this lesson focuses on the scope of guarantees for multi-element read methods, handling missing IDs, and adding an explicit ordering policy at the application layer.
 
-## 1. Đọc đúng hợp đồng hai method
+## 1. Reading Both Method Contracts Accurately
 
-Với `CrudRepository<T, ID>`:
+With `CrudRepository<T, ID>`:
 
 ```java
 Iterable<T> findAll();
@@ -16,26 +16,26 @@ Iterable<T> findAll();
 Iterable<T> findAllById(Iterable<ID> ids);
 ```
 
-Các điểm chính:
+Key points:
 
-| Khía cạnh | `findAll()` | `findAllById(ids)` |
+| Aspect | `findAll()` | `findAllById(ids)` |
 | --- | --- | --- |
-| Phạm vi tìm kiếm | Các entity do repository quản lý trong ngữ cảnh thực thi | Entity có định danh thuộc các ID được yêu cầu |
-| Tham số đầu vào | Không có | `Iterable<ID>` hợp lệ |
-| Kiểu kết quả | `Iterable<T>` | `Iterable<T>` |
-| Thứ tự theo thuộc tính | Không được chỉ định trong chữ ký | Không được chỉ định trong chữ ký |
-| Quan hệ vị trí với ID đầu vào | Không áp dụng | Không được bảo đảm |
-| ID không tìm thấy | Không áp dụng | Không có entity tương ứng trong kết quả |
+| Search scope | Entities managed by the repository in the execution context | Entities whose identifier is in the requested IDs |
+| Input parameter | None | Valid `Iterable<ID>` |
+| Return type | `Iterable<T>` | `Iterable<T>` |
+| Ordering by property | Not specified in the signature | Not specified in the signature |
+| Positional relation to input IDs | Not applicable | Not guaranteed |
+| Missing IDs | Not applicable | No corresponding entity in the result |
 
-`findAllById` yêu cầu đối số không `null` và không chứa phần tử `null`. Khi một số ID không tồn tại, kết quả chỉ chứa entity tìm thấy; số phần tử có thể ít hơn số ID đã truyền. Javadoc nêu rõ thứ tự kết quả không được bảo đảm. [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
+`findAllById` requires a non-`null` argument containing no `null` elements. When some IDs do not exist, the result contains only the entities found; the element count can be smaller than the number of IDs passed. The Javadoc explicitly states that result order is not guaranteed. [CrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/CrudRepository.html)
 
-Không diễn giải kết quả thành “mỗi ID đầu vào có một ô trả về”. Hợp đồng cơ sở không trả một `Optional<T>` cho từng vị trí và không chèn `null` để bù vị trí thiếu.
+Do not interpret the result as "each input ID has one slot in the return value." The base contract does not return an `Optional<T>` per position and does not insert `null` to fill missing slots.
 
-## 2. Ví dụ domain và repository
+## 2. Domain and Repository Example
 
-Ví dụ xuyên suốt dùng `Customer` có ID `Long`. Để có một mapping cụ thể, phần domain dưới đây dùng JPA; thuật toán xử lý thứ tự phía service dựa trên hợp đồng Commons.
+Throughout the example, we use `Customer` with a `Long` ID. To provide a concrete mapping, the domain code below uses JPA; the service-side ordering logic is based on the Commons contract.
 
-Mỗi kiểu public đặt trong file riêng. Giả định dự án đã có module lưu trữ, repository scanning, kết nối và hạ tầng giao dịch phù hợp.
+Each public type goes in its own file. It is assumed the project already has a storage module, repository scanning, connectivity, and appropriate transaction infrastructure.
 
 ```java
 import jakarta.persistence.Entity;
@@ -70,7 +70,7 @@ public class Customer {
 }
 ```
 
-Repository ban đầu:
+Initial repository:
 
 ```java
 import org.springframework.data.repository.CrudRepository;
@@ -80,7 +80,7 @@ public interface CustomerRepository
 }
 ```
 
-Giả sử dữ liệu đang có:
+Suppose the existing data is:
 
 | ID | name |
 | --- | --- |
@@ -88,49 +88,49 @@ Giả sử dữ liệu đang có:
 | 20 | Binh |
 | 30 | Chi |
 
-Các ID trong bảng chỉ là dữ liệu giả định để đọc ví dụ, không phải giả định về thứ tự sinh ID hoặc kết quả đã chạy từ một dự án cụ thể.
+The IDs in the table are only illustrative sample data for reading the example, not assumptions about ID generation order or output observed from a specific project.
 
-## 3. `findAll()` không mặc định sắp xếp theo ID
+## 3. `findAll()` Does Not Default to Sorting by ID
 
-Lời gọi:
+The call:
 
 ```java
 Iterable<Customer> customers = repository.findAll();
 ```
 
-không đưa ra tiêu chí như `id ASC`, `name ASC` hay thời điểm tạo.
+specifies no criteria such as `id ASC`, `name ASC`, or creation timestamp.
 
-Nếu quan sát thấy kết quả `[10, 20, 30]` nhiều lần, chưa thể kết luận đó là hợp đồng mặc định. Một kế hoạch thực thi, index, cách lưu dữ liệu hoặc phiên bản hạ tầng khác có thể dẫn đến thứ tự quan sát khác.
+Observing `[10, 20, 30]` multiple times does not let you conclude that it is a default contract. A different execution plan, index, storage layout, or infrastructure version can produce a different observed order.
 
-Trong SQL, kết quả không có bước sắp xếp tường minh không có bảo đảm thứ tự. PostgreSQL cũng mô tả rõ nguyên tắc này và yêu cầu chọn sorting để bảo đảm một thứ tự đầu ra. Đây là một ví dụ ở tầng database, không phải quy tắc rằng mọi module Spring Data đều sinh SQL. [PostgreSQL — Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html)
+In SQL, results without an explicit sort step have no ordering guarantee. PostgreSQL also states this rule clearly and requires selecting sorting to guarantee an output order. This is a database-layer example, not a rule that every Spring Data module generates SQL. [PostgreSQL — Sorting Rows](https://www.postgresql.org/docs/current/queries-order.html)
 
-### 3.1. Những thứ tự không nên tự suy ra
+### 3.1. Orders You Should Not Infer
 
-Không mặc định `findAll()` trả theo:
+Do not assume `findAll()` returns in:
 
-- ID tăng dần.
-- Thứ tự insert.
-- Thứ tự mà entity được lưu trong một test fixture.
-- Thứ tự lần đọc trước.
-- Thứ tự của một index đang tồn tại.
+- Ascending ID order.
+- Insertion order.
+- The order in which entities were saved in a test fixture.
+- The order of a previous read.
+- The order of an existing index.
 
-Một mapping quan hệ hoặc cấu hình sorting cho một collection con cũng không tự thiết lập thứ tự cho mọi lời gọi `findAll()` của repository.
+An association mapping or sorting configuration on a child collection also does not automatically establish ordering for every `findAll()` call on the repository.
 
-### 3.2. `Iterable` không cam kết streaming hoặc phân trang
+### 3.2. `Iterable` Does Not Promise Streaming or Pagination
 
-`Iterable` mô tả khả năng duyệt kết quả. Nó không cam kết rằng dữ liệu được tải từng phần với bộ nhớ cố định hoặc được phân trang tự động.
+`Iterable` describes the ability to traverse results. It does not promise that data is loaded in fixed-memory chunks or automatically paginated.
 
-Không chọn `findAll()` để xử lý một tập rất lớn chỉ vì kiểu trả về chưa phải `List`. Cần xét khả năng paging, scrolling hoặc streaming của module và vòng đời tài nguyên tương ứng.
+Do not pick `findAll()` to process a very large dataset simply because its return type is not `List`. Evaluate the module's paging, scrolling, or streaming capabilities and their corresponding resource lifecycles.
 
-### 3.3. “Tất cả” vẫn có ngữ cảnh thực thi
+### 3.3. "All" Still Has an Execution Context
 
-`findAll()` làm việc theo domain và cơ chế của repository đang cấu hình. Nó không phải một lời gọi bỏ qua mọi mapping, filter theo module hoặc phạm vi dữ liệu của ứng dụng.
+`findAll()` operates according to the domain and mechanism of the configured repository. It is not a call that bypasses all mappings, module-level filters, or application data scoping.
 
-Khi cần hiểu vì sao kết quả ít hơn dữ liệu nhìn thấy trực tiếp trong database, hãy đối chiếu domain, nguồn dữ liệu và các điều kiện thực thi thực tế.
+When you need to understand why results are fewer than data visible directly in the database, check the domain, data source, and actual execution conditions.
 
-## 4. `findAllById(ids)` không ghép kết quả theo vị trí
+## 4. `findAllById(ids)` Does Not Match Results by Position
 
-Xét yêu cầu:
+Consider the request:
 
 ```java
 java.util.List<Long> requestedIds =
@@ -140,53 +140,53 @@ Iterable<Customer> found =
         repository.findAllById(requestedIds);
 ```
 
-Trong dữ liệu giả định, ID `99` không tồn tại và ID `10` xuất hiện hai lần ở đầu vào.
+In the sample data, ID `99` does not exist and ID `10` appears twice in the input.
 
-Một kết quả chứa các customer với ID `[20, 10, 30]` là đủ để cho thấy vì sao không thể ghép theo chỉ số. Hợp đồng không yêu cầu danh sách trả về giữ thứ tự `[30, 10, 20, 10, 99]`.
+A result containing customers with IDs `[20, 10, 30]` is enough to show why you cannot pair by index. The contract does not require the returned list to keep `[30, 10, 20, 10, 99]`.
 
-### 4.1. Sai lầm khi “zip” hai danh sách
+### 4.1. Mistake When "Zipping" Two Lists
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```java
-// Sai về giả định hợp đồng:
-// requestedIds.get(i) không được bảo đảm khớp foundList.get(i).
+// Wrong under contract assumptions:
+// requestedIds.get(i) is not guaranteed to match foundList.get(i).
 for (int i = 0; i < foundList.size(); i++) {
     attachToRequest(requestedIds.get(i), foundList.get(i));
 }
 ```
 
-Nếu kết quả bị đổi thứ tự, dữ liệu có thể bị gắn sang ID khác. Nếu có ID thiếu hoặc lặp, số phần tử và vị trí càng không thể suy ra từ đầu vào.
+If the result is reordered, data can be attached to the wrong ID. If there are missing or repeated IDs, element count and positions cannot be inferred from the input at all.
 
-Muốn liên hệ kết quả với yêu cầu, hãy dùng chính định danh của từng entity.
+To correlate results with requests, use each entity's own identifier.
 
-### 4.2. ID thiếu không có placeholder
+### 4.2. Missing IDs Have No Placeholder
 
-Với yêu cầu `[30, 99, 10]`, kết quả không mặc định là:
+With request `[30, 99, 10]`, the result does not default to:
 
 ```text
 [Customer(30), null, Customer(10)]
 ```
 
-Repository trả entity tìm thấy. Ứng dụng phải chủ động quyết định có bỏ qua ID thiếu, báo lỗi hay trả một cấu trúc có trạng thái cho từng ID.
+The repository returns the entities found. The application must explicitly decide whether to ignore missing IDs, raise an error, or return a per-ID status structure.
 
-Không có kết quả cho ID `99` khác với đầu vào chứa `null`. `99` là một giá trị ID hợp lệ để tìm kiếm trong ví dụ; `null` vi phạm điều kiện của method.
+Having no result for ID `99` differs from an input containing `null`. `99` is a valid ID value to search for in the example; `null` violates the method's precondition.
 
-### 4.3. ID lặp không có bảo đảm nhân bản kết quả
+### 4.3. Duplicate IDs Carry No Guarantee of Duplicating Results
 
-Không mặc định rằng `[10, 10]` sẽ tạo ra đúng hai phần tử cùng ID trong kết quả repository. Hợp đồng không hứa một bản sao entity cho mỗi lần xuất hiện của ID.
+Do not assume `[10, 10]` will produce exactly two elements with the same ID in the repository result. The contract does not promise one entity copy per occurrence of an ID.
 
-Cũng không dựa vào việc một implementation cụ thể luôn loại trùng. Nếu ứng dụng cần loại trùng hoặc giữ số lần lặp, hãy tự diễn tả chính sách đó.
+Nor should you rely on a specific implementation always deduplicating. If the application needs deduplication or preserving occurrence counts, express that policy explicitly.
 
-### 4.4. Collection đầu vào có thứ tự chưa đủ
+### 4.4. An Ordered Input Collection Is Not Enough
 
-`List` và `LinkedHashSet` có thể giữ thứ tự duyệt đầu vào của chúng. Khi truyền cho repository, thứ tự đó chưa trở thành một điều khoản sắp xếp của query hoặc kết quả.
+`List` and `LinkedHashSet` can preserve their input iteration order. When passed to the repository, that order does not become a sort clause for the query or result.
 
-Chuyển `List` sang `LinkedHashSet` chỉ thay đổi cấu trúc dữ liệu đầu vào. Nó không tự làm database trả theo thứ tự của set.
+Switching `List` to `LinkedHashSet` only changes the input data structure. It does not make the database return rows in the set's order.
 
-## 5. Đổi sang `ListCrudRepository` có thay đổi bảo đảm không?
+## 5. Does Switching to `ListCrudRepository` Change the Guarantees?
 
-`ListCrudRepository<T, ID>` cung cấp các chữ ký tương ứng:
+`ListCrudRepository<T, ID>` provides the corresponding signatures:
 
 ```java
 java.util.List<T> findAll();
@@ -194,7 +194,7 @@ java.util.List<T> findAll();
 java.util.List<T> findAllById(Iterable<ID> ids);
 ```
 
-Có thể thay khai báo repository bằng:
+You can replace the repository declaration with:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -204,56 +204,56 @@ public interface CustomerRepository
 }
 ```
 
-Đây là phương án thay thế cho interface ở phần 2, không phải khai báo thứ hai cùng tên trong một package.
+This is an alternative to the interface in section 2, not a second declaration with the same name in one package.
 
-Lợi ích là mã gọi nhận `List` trực tiếp ở các method tương ứng. Tuy nhiên, `findAllById` của biến thể này vẫn không bảo đảm thứ tự theo đầu vào và vẫn bỏ qua ID không tìm thấy. [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html)
+The benefit is that calling code receives a `List` directly from those methods. However, `findAllById` on this variant still does not guarantee input order and still omits IDs that are not found. [ListCrudRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/ListCrudRepository.html)
 
-Phân biệt hai ý nghĩa:
+Distinguish two ideas:
 
-| Đặc điểm của `List` | Điều chưa được suy ra |
+| Characteristic of `List` | What cannot be inferred |
 | --- | --- |
-| Có thứ tự các phần tử trong kết quả hiện tại | Thứ tự đó giống danh sách ID yêu cầu |
-| Có thể truy cập theo chỉ số | Cùng chỉ số giữa request và response nói về cùng ID |
-| Có số phần tử xác định | Số phần tử bằng số ID đầu vào |
-| Có thể duyệt theo thứ tự của list | Các lần gọi sau có cùng thứ tự |
+| Has an element order in the current result | That order matches the requested ID list |
+| Supports indexed access | Same index in request and response refers to the same ID |
+| Has a definite element count | Element count equals input ID count |
+| Can be iterated in list order | Subsequent calls have the same order |
 
-Việc chuyển một `Iterable` sang `ArrayList` cũng chỉ giữ thứ tự duyệt vừa quan sát. Nó không tạo thêm bảo đảm từ repository.
+Converting an `Iterable` to an `ArrayList` also only preserves the traversal order just observed. It adds no guarantee from the repository.
 
-Ngoài ra, không mặc định danh sách trả về có thể bị sửa tại chỗ. Nếu cần sort hoặc thay đổi trong bộ nhớ, hãy dùng một bản sao phù hợp thay vì phụ thuộc vào tính mutable của một implementation.
+Additionally, do not assume the returned list can be modified in place. If you need to sort or mutate in memory, use an appropriate copy rather than depending on the mutability of a particular implementation.
 
-## 6. Chọn chính sách thứ tự theo yêu cầu nghiệp vụ
+## 6. Choosing an Ordering Policy by Business Requirement
 
-Có ít nhất ba yêu cầu khác nhau:
+There are at least three distinct requirements:
 
-| Nhu cầu | Ví dụ kết quả theo ID |
+| Requirement | Example result by ID |
 | --- | --- |
-| Sắp xếp theo thuộc tính ID tăng dần | `[10, 20, 30]` |
-| Giữ thứ tự xuất hiện đầu tiên của các ID tìm thấy | `[30, 10, 20]` |
-| Giữ thứ tự và số lần lặp ở đầu vào, bỏ ID thiếu | `[30, 10, 20, 10]` |
-| Giữ đủ vị trí, nêu rõ ID thiếu | `[30:found, 10:found, 20:found, 10:found, 99:missing]` |
+| Sort by ascending ID property | `[10, 20, 30]` |
+| Keep first-occurrence order of found IDs | `[30, 10, 20]` |
+| Keep input order and repeat counts, drop missing IDs | `[30, 10, 20, 10]` |
+| Keep all positions, explicitly mark missing IDs | `[30:found, 10:found, 20:found, 10:found, 99:missing]` |
 
-Bảng dùng cùng đầu vào `[30, 10, 20, 10, 99]`. Đây là các hợp đồng khác nhau; cần chọn trước khi viết mã.
+The table uses the same input `[30, 10, 20, 10, 99]`. These are different contracts; pick one before writing code.
 
-Sắp xếp theo `id ASC` không tạo ra thứ tự tùy ý `[30, 10, 20]`. Để giữ thứ tự do người dùng gửi, một cách dùng chung là tra cứu, lập map theo ID rồi duyệt lại yêu cầu ban đầu.
+Sorting by `id ASC` does not produce an arbitrary order like `[30, 10, 20]`. To preserve a user-submitted order, a general approach is to look up, index by ID in a map, and iterate through the original request again.
 
 ```mermaid
 flowchart LR
-    A["Danh sách ID đầu vào"] --> B["Kiểm tra và chụp lại danh sách"]
-    B --> C["Loại trùng cho lần tra cứu"]
+    A["Input ID list"] --> B["Validate and snapshot the list"]
+    B --> C["Deduplicate for lookup"]
     C --> D["findAllById"]
-    D --> E["Map ID sang entity tìm thấy"]
-    B --> F["Duyệt lại đúng thứ tự đầu vào"]
+    D --> E["Map ID to found entity"]
+    B --> F["Iterate again in exact input order"]
     E --> F
-    F --> G["Áp dụng chính sách thiếu và lặp"]
+    F --> G["Apply missing and duplicate policy"]
 ```
 
-Map là cấu trúc để tìm entity theo khóa. Thứ tự đầu ra đến từ bước duyệt lại danh sách yêu cầu, không đến từ thứ tự duyệt map.
+The map is the structure for finding an entity by key. The output order comes from iterating over the request list again, not from the iteration order of the map.
 
-## 7. Hiện thực hai chính sách ở service
+## 7. Implementing Two Policies in the Service
 
-Phần này dùng Java 17 trở lên cho record. Với dự án JPA đã cấu hình giao dịch, service có thể đặt ranh giới đọc ở tầng nghiệp vụ.
+This section uses Java 17 or later for `record`. With a JPA project that has transactions configured, the service can place a read boundary at the business layer.
 
-Khai báo kết quả cho trường hợp cần giữ đủ vị trí:
+Result declaration for the case that keeps all positions:
 
 ```java
 import java.util.Optional;
@@ -264,7 +264,7 @@ public record CustomerLookup(
 }
 ```
 
-Service sử dụng `CustomerRepository`, với cả phương án `CrudRepository` hoặc `ListCrudRepository` ở các phần trước:
+Service using `CustomerRepository`, compatible with either the `CrudRepository` or `ListCrudRepository` variant from earlier sections:
 
 ```java
 import java.util.ArrayList;
@@ -344,7 +344,7 @@ public class CustomerBatchReader {
     private static List<Long> validatedSnapshot(List<Long> ids) {
         if (ids == null) {
             throw new IllegalArgumentException(
-                    "Danh sách ID không được null");
+                    "ID list must not be null");
         }
 
         List<Long> snapshot = new ArrayList<>(ids);
@@ -352,7 +352,7 @@ public class CustomerBatchReader {
         for (Long id : snapshot) {
             if (id == null) {
                 throw new IllegalArgumentException(
-                        "Danh sách ID không được chứa null");
+                        "ID list must not contain null");
             }
         }
 
@@ -361,25 +361,25 @@ public class CustomerBatchReader {
 }
 ```
 
-### 7.1. Chính sách bỏ ID thiếu và giữ ID lặp
+### 7.1. Policy: Drop Missing IDs and Keep Duplicate IDs
 
-Với `findFoundInRequestedOrder`:
+With `findFoundInRequestedOrder`:
 
 ```text
-Yêu cầu:            [30, 10, 20, 10, 99]
-Repository trả:     [20, 30, 10]
-Service trả:        [30, 10, 20, 10]
+Request:            [30, 10, 20, 10, 99]
+Repository returns: [20, 30, 10]
+Service returns:    [30, 10, 20, 10]
 ```
 
-Method duyệt lại danh sách `requested`, nên giữ thứ tự và số lần xuất hiện của ID tìm thấy. ID `99` bị bỏ theo chính sách được chọn.
+The method iterates through `requested` again, preserving the order and occurrence counts of found IDs. ID `99` is dropped under the chosen policy.
 
-Kết quả service có thể chứa nhiều vị trí hơn số entity trong kết quả repository vì service chủ động tái tạo các vị trí lặp. Đây là hợp đồng riêng của service, không phải một bảo đảm mới của `findAllById`.
+The service result can contain more positions than the number of entities returned by the repository because the service intentionally reconstructs repeated positions. This is the service's own contract, not a new guarantee on `findAllById`.
 
-Những mục cùng ID dùng entity đã tìm được cho ID đó; việc lặp vị trí không tạo thêm một bản ghi hoặc một identity mới.
+Entries with the same ID reuse the entity found for that ID; repeating positions does not create another record or a new identity.
 
-### 7.2. Chính sách giữ đủ vị trí và biểu diễn thiếu
+### 7.2. Policy: Keep All Positions and Represent Absence
 
-Với `findEachInRequestedOrder`:
+With `findEachInRequestedOrder`:
 
 ```text
 30 -> Optional[Customer(30)]
@@ -389,29 +389,29 @@ Với `findEachInRequestedOrder`:
 99 -> Optional.empty
 ```
 
-Số `CustomerLookup` bằng số ID đầu vào hợp lệ. Record này là cấu trúc kết quả của service; repository cơ sở vẫn chỉ trả các entity tìm thấy.
+The count of `CustomerLookup` entries equals the number of valid input IDs. This record is the service's result structure; the underlying repository still returns only found entities.
 
-Nếu ứng dụng cần một dạng response khác, có thể chuyển kết quả service sang DTO phù hợp mà vẫn giữ chính sách vị trí.
+If the application needs a different response shape, you can map the service result to an appropriate DTO while preserving the positional policy.
 
-### 7.3. Vì sao vẫn giữ danh sách ban đầu sau khi loại trùng?
+### 7.3. Why Keep the Original List After Deduplicating?
 
-`uniqueIds` phục vụ việc tra cứu, còn `requested` giữ ý nghĩa của yêu cầu.
+`uniqueIds` serves the lookup, while `requested` preserves the request's meaning.
 
-Nếu thay luôn `requested` bằng set, thông tin số lần lặp sẽ bị mất. Nếu duyệt map để tạo response, thứ tự yêu cầu cũng không còn là nguồn quyết định.
+If you replace `requested` directly with the set, occurrence count information is lost. If you iterate over the map to build the response, request order is no longer the deciding source either.
 
-`LinkedHashSet` trong helper giữ thứ tự lần xuất hiện đầu tiên khi loại trùng, nhưng thuật toán không cần repository bảo toàn thứ tự đó.
+`LinkedHashSet` in the helper preserves first-occurrence order when deduplicating, yet the algorithm does not need the repository to preserve that order.
 
-### 7.4. Nếu muốn loại trùng trong kết quả
+### 7.4. If You Want to Deduplicate the Output
 
-Có thể tạo đầu ra từ danh sách ID duy nhất theo lần xuất hiện đầu tiên, thay vì từ toàn bộ `requested`. Với ví dụ, kết quả sẽ là `[30, 10, 20]` sau khi bỏ ID thiếu.
+You can construct the output from the deduplicated list of IDs in first-occurrence order instead of the full `requested` list. With the example, the result would be `[30, 10, 20]` after dropping missing IDs.
 
-Hãy công bố rõ chính sách này. Không để việc loại trùng xảy ra ngẫu nhiên chỉ vì implementation đang dùng một câu query có ngữ nghĩa tập hợp.
+Publish this policy explicitly. Do not let deduplication happen accidentally just because the implementation happens to use a query with set semantics.
 
-## 8. Khi cần thứ tự theo thuộc tính
+## 8. When You Need Ordering by Property
 
-Nếu yêu cầu là “khách hàng theo name tăng dần”, hãy dùng khả năng sorting phù hợp.
+If the requirement is "customers by ascending name," use the appropriate sorting capability.
 
-Từ Spring Data 3.0, các nhánh CRUD và sorting của Commons được tách ra. Có thể thay repository bằng:
+Since Spring Data 3.0, the CRUD and sorting branches of Commons have been separated. You can replace the repository with:
 
 ```java
 import org.springframework.data.repository.ListCrudRepository;
@@ -423,7 +423,7 @@ public interface CustomerRepository
 }
 ```
 
-Lời gọi:
+The call:
 
 ```java
 import org.springframework.data.domain.Sort;
@@ -433,18 +433,18 @@ java.util.List<Customer> sorted = repository.findAll(
                 .and(Sort.by("id").ascending()));
 ```
 
-`id` là tiêu chí phụ để các customer trùng name vẫn có thứ tự xác định trong tập dữ liệu đang xét. Nhánh paging/sorting công bố các method nhận `Sort` hoặc `Pageable`; nó không tự thêm một overload sorting cho mọi method CRUD. [PagingAndSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/PagingAndSortingRepository.html), [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
+`id` acts as a tiebreaker so customers with identical names still have a deterministic order within the dataset under consideration. The paging/sorting branch exposes methods accepting `Sort` or `Pageable`; it does not automatically add a sorting overload to every CRUD method. [PagingAndSortingRepository API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/PagingAndSortingRepository.html), [Defining Repository Interfaces](https://docs.spring.io/spring-data/commons/reference/repositories/definition.html)
 
-### 8.1. `findAllById(ids, sort)` không phải method CRUD có sẵn
+### 8.1. `findAllById(ids, sort)` Is Not a Built-In CRUD Method
 
-Hai interface trên không cung cấp sẵn:
+The two interfaces above do not provide out of the box:
 
 ```java
-// Không có overload cơ sở này chỉ nhờ kết hợp hai interface:
+// This base overload does not exist merely from combining the two interfaces:
 // repository.findAllById(ids, sort);
 ```
 
-Nếu cần lọc theo danh sách ID rồi sort ở tầng lưu trữ, có thể khai báo query method được module hỗ trợ. Ví dụ JPA với thuộc tính `id` của `Customer`:
+If you need to filter by a list of IDs and sort at the storage layer, you can declare a query method supported by the module. JPA example with `Customer`'s `id` property:
 
 ```java
 java.util.List<Customer> findByIdIn(
@@ -452,143 +452,143 @@ java.util.List<Customer> findByIdIn(
         org.springframework.data.domain.Sort sort);
 ```
 
-Đây là method thêm vào interface, không phải sửa chữ ký `findAllById` kế thừa.
+This is a method added to the interface, not a modification to the inherited `findAllById` signature.
 
-Lời gọi với `Sort.by("id")` yêu cầu thứ tự ID tăng dần. Nó không yêu cầu thứ tự tùy ý theo danh sách đầu vào.
+Calling with `Sort.by("id")` requests ascending ID order. It does not request an arbitrary order matching the input list.
 
-### 8.2. Sorting có giá trị bằng nhau
+### 8.2. Sorting with Equal Values
 
-Nếu chỉ sort theo `name`, các entity có cùng name chưa có một thứ tự duy nhất giữa chúng. Thêm tiêu chí duy nhất phù hợp như ID giúp diễn đạt rõ hơn.
+If you sort only by `name`, entities with the same name do not yet have a unique relative order. Adding a suitable unique criterion such as ID makes the intent clearer.
 
-Với chuỗi, thứ tự còn phụ thuộc quy tắc so sánh của kho dữ liệu, collation và tính năng được module hỗ trợ. Sorting trong Java và sorting tại database không mặc định tương đương về mọi quy tắc.
+For strings, ordering also depends on the data store's comparison rules, collation, and features supported by the module. Sorting in Java and sorting in a database are not equivalent by default across all rules.
 
-### 8.3. Giữ thứ tự tùy ý ngay trong query
+### 8.3. Preserving Arbitrary Order Directly in the Query
 
-Một query chuyên biệt có thể dùng cơ chế của database để xếp theo vị trí ID yêu cầu. Cách đó cần được thiết kế và kiểm tra theo công nghệ cụ thể, không phải bảo đảm của Commons.
+A specialized query can use database mechanisms to order by requested ID position. That approach must be designed and tested for the specific technology; it is not a Commons guarantee.
 
-Nếu cần tái sử dụng qua nhiều loại kho dữ liệu với tập kết quả vừa phải, cách dựng map rồi phục hồi thứ tự ở service dễ làm rõ hợp đồng hơn.
+If you need portability across multiple data-store types with moderate result sets, building a map and restoring order in the service makes the contract easier to state clearly.
 
-## 9. Hiệu năng và giới hạn khi đọc nhiều phần tử
+## 9. Performance and Limits When Reading Many Elements
 
-### 9.1. Không dùng `findAll()` rồi lọc để thay cho truy vấn theo ID
+### 9.1. Do Not Use `findAll()` and Filter to Replace an ID Lookup
 
-Một cách làm dễ gặp là tải mọi customer, sau đó giữ những phần tử có ID nằm trong request.
+A common anti-pattern is loading every customer and then keeping those whose IDs appear in the request.
 
-Điều đó có thể đọc lượng dữ liệu lớn hơn nhiều so với yêu cầu. Nó cũng chưa tự bảo đảm thứ tự theo request.
+That can read far more data than required. Nor does it guarantee request order on its own.
 
-Khi cần một tập ID, bắt đầu từ thao tác truy vấn tập ID hoặc query chuyên biệt. Khi cần duyệt toàn bộ dữ liệu lớn, chọn cơ chế chia phần phù hợp thay vì ngầm tải hết.
+When you need a set of IDs, start from an ID-set lookup operation or a dedicated query. When you need to traverse a large dataset, choose an appropriate chunking mechanism rather than implicitly loading everything.
 
-### 9.2. Một lời gọi repository chưa cam kết một query
+### 9.2. One Repository Call Does Not Promise One Query
 
-Không diễn giải `findAllById` thành “chắc chắn một câu SQL IN duy nhất”.
+Do not interpret `findAllById` as "definitely a single SQL IN query."
 
-Ví dụ, trong `SimpleJpaRepository` tại mốc 3.5.0, nhánh xử lý ID ghép có thể duyệt từng ID và dùng `findById`, trong khi nhánh khóa đơn có đường truy vấn theo tập ID. Đây là khác biệt implementation theo tình huống, không phải hợp đồng phổ quát của Commons. [SimpleJpaRepository 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/SimpleJpaRepository.java)
+For example, in `SimpleJpaRepository` as of 3.5.0, the branch handling composite IDs may iterate over each ID and use `findById`, whereas the single-key branch has an ID-set query path. That is a situational implementation difference, not a universal Commons contract. [SimpleJpaRepository 3.5.0](https://github.com/spring-projects/spring-data-jpa/blob/3.5.0/spring-data-jpa/src/main/java/org/springframework/data/jpa/repository/support/SimpleJpaRepository.java)
 
-Cache, persistence context và cơ chế của module cũng có thể ảnh hưởng số lần thực sự truy cập kho dữ liệu. Đánh giá bằng cấu hình và quan sát thực tế khi hiệu năng là yêu cầu của bài toán.
+Caches, the persistence context, and module mechanisms can also affect how many times the data store is actually accessed. Evaluate with configuration and real observations when performance is a problem requirement.
 
-### 9.3. Không gọi `findById` cho từng phần tử chỉ để giữ thứ tự
+### 9.3. Do Not Call `findById` for Each Element Just to Preserve Order
 
-Một vòng lặp theo request có thể tạo ra thứ tự mong muốn, nhưng cũng tạo nhiều lời gọi repository và có thể tăng chi phí truy cập.
+A loop over the request can produce the desired order, but it also makes many repository calls and can increase access overhead.
 
-Mẫu service ở phần 7 tách hai mục tiêu: lấy dữ liệu theo tập ID trước, phục hồi thứ tự sau. Điều này không cam kết một lần network I/O, nhưng tránh buộc ứng dụng phải gọi lookup riêng cho từng vị trí lặp.
+The service pattern in section 7 separates the two goals: fetch data by ID set first, restore order afterward. This does not promise a single network I/O round-trip, yet it avoids forcing the application to run separate lookups for each repeated position.
 
-### 9.4. Danh sách ID lớn có thể cần chia lô
+### 9.4. Large ID Lists May Need Chunking
 
-Giới hạn tham số query, kích thước request và bộ nhớ phụ thuộc database, driver và module. Commons không cung cấp một batch size tối ưu chung cho mọi kho dữ liệu.
+Query parameter limits, request size, and memory depend on the database, driver, and module. Commons does not provide a single optimal batch size across all data stores.
 
-Nếu cần chia lô:
+If chunking is needed:
 
-1. Giữ lại danh sách yêu cầu làm nguồn thứ tự.
-2. Loại trùng các ID phục vụ lookup.
-3. Chia ID tra cứu thành các lô theo giới hạn đã chọn.
-4. Gộp kết quả tìm thấy vào map theo ID.
-5. Phục hồi đầu ra từ danh sách yêu cầu.
+1. Keep the request list as the source of order.
+2. Deduplicate IDs used for lookup.
+3. Split lookup IDs into chunks according to the chosen limit.
+4. Merge found results into a map by ID.
+5. Reconstruct the output from the request list.
 
-Chỉ nối các danh sách kết quả của từng lô chưa bảo đảm thứ tự trong từng lô giống request.
+Simply concatenating the result lists of each chunk still does not guarantee the order within each chunk matches the request.
 
-Với `n` ID yêu cầu và `m` entity tìm thấy, bước dựng map và phục hồi thứ tự có chi phí kỳ vọng tuyến tính theo `n + m` khi dùng hash map thích hợp. Bộ nhớ vẫn tăng theo kích thước yêu cầu và kết quả; đây không phải thuật toán bộ nhớ cố định.
+With `n` requested IDs and `m` found entities, building the map and restoring order has expected linear cost in `n + m` when using an appropriate hash map. Memory still grows with request and result sizes; this is not a constant-memory algorithm.
 
-### 9.5. Khóa ghép cần equality đúng
+### 9.5. Composite Keys Need Proper Equality
 
-Nếu ID là một lớp khóa ghép thay vì `Long`, map và set cần `equals` cùng `hashCode` nhất quán theo các thành phần khóa.
+If the ID is a composite key class instead of `Long`, maps and sets need consistent `equals` and `hashCode` over the key components.
 
-Không thay đổi giá trị khóa khi đang dùng nó làm key của hash map. Cách ánh xạ ID của module và ngữ nghĩa equality trong Java phải được thiết kế phù hợp.
+Do not mutate a key's value while using it as a hash map key. The module's ID mapping and Java equality semantics must be designed compatibly.
 
-## 10. Thứ tự rõ ràng không có nghĩa là dữ liệu ở một snapshot bất biến
+## 10. Explicit Order Does Not Mean Data Comes from an Immutable Snapshot
 
-Ngay cả khi đầu ra được phục hồi đúng thứ tự request, dữ liệu có thể thay đổi trong thời gian thực hiện truy vấn.
+Even when output is restored in exact request order, data can change while queries execute.
 
-Một entity có thể bị xóa trước lần đọc, hoặc giá trị dùng để sort có thể thay đổi giữa hai lần lấy trang. Chia thành nhiều lô cũng tạo thêm các thời điểm quan sát dữ liệu.
+An entity may be deleted before the read, or a property used for sorting may change between page fetches. Splitting into multiple chunks also introduces multiple observation timestamps.
 
-Trong ví dụ JPA, `@Transactional(readOnly = true)` thể hiện ranh giới đọc và có thể hỗ trợ các tối ưu hóa theo hạ tầng. Nó không tự bảo đảm mọi isolation level đều tạo cùng một snapshot cho mọi lời gọi.
+In the JPA example, `@Transactional(readOnly = true)` marks a read boundary and may enable infrastructure optimizations. It does not guarantee every isolation level produces the same snapshot for every call.
 
-Nếu nghiệp vụ cần tính nhất quán mạnh hơn, hãy xác định yêu cầu giao dịch, isolation hoặc cơ chế khác theo kho dữ liệu. Đây là một yêu cầu bổ sung ngoài việc xếp thứ tự phần tử.
+If business logic needs stronger consistency, define transaction requirements, isolation, or another store-specific mechanism. That is an additional requirement beyond element ordering.
 
-### 10.1. Không kiểm tra tồn tại rồi coi kết quả sau đó là chắc chắn
+### 10.1. Do Not Check Existence and Treat the Subsequent Result as Certain
 
-Gọi `existsById` trước cho từng ID vừa tăng số thao tác, vừa không loại bỏ khả năng dữ liệu thay đổi trước lần đọc sau.
+Calling `existsById` first for each ID both increases operations and fails to prevent data from changing before the subsequent read.
 
-Hãy xử lý trực tiếp kết quả đọc theo chính sách thiếu đã công bố. Nếu yêu cầu là “phải có đủ tất cả ID”, so sánh tập ID tìm thấy với yêu cầu và báo các ID thiếu theo hợp đồng service.
+Handle the read result directly under the published absence policy. If the requirement is "all IDs must be present," compare the found ID set against the request and report missing IDs according to the service contract.
 
-### 10.2. Không biến lỗi truy cập thành kết quả không tìm thấy
+### 10.2. Do Not Turn Access Errors into Not-Found Results
 
-Một danh sách rỗng hợp lệ và một lỗi database là hai kết quả khác nhau.
+A valid empty list and a database error are two different outcomes.
 
-Không bắt mọi exception từ `findAllById` rồi trả `List.of()` chỉ để giữ kiểu kết quả. Cách đó làm mất thông tin liệu các ID thật sự không có dữ liệu hay quá trình truy cập đã thất bại.
+Do not catch every exception from `findAllById` and return `List.of()` just to preserve the return type. Doing so loses whether the IDs genuinely had no data or the access attempt failed.
 
-## 11. Các tình huống nên kiểm tra khi áp dụng
+## 11. Scenarios to Verify When Applying
 
-Với dữ liệu giả định có ID `10`, `20` và `30`:
+With sample data having IDs `10`, `20`, and `30`:
 
-| Đầu vào | Điều nên kiểm tra với repository | Kỳ vọng của service giữ đủ vị trí |
+| Input | What to verify against the repository | Expectation for the position-preserving service |
 | --- | --- | --- |
-| `[]` | Kết quả không có entity | Danh sách rỗng |
-| `[10]` | Có customer 10 | Một vị trí found |
-| `[30, 10, 20]` | Có các ID tìm thấy; không assertion thứ tự input | Các vị trí 30, 10, 20 |
-| `[30, 99, 10]` | Không có placeholder cho 99 | 30:found, 99:missing, 10:found |
-| `[10, 10]` | Không áp đặt số lần lặp từ input lên hợp đồng cơ sở | Hai vị trí cùng requestedId 10 |
-| `[99, 98]` | Không có entity tương ứng | Hai vị trí missing |
-| Danh sách chứa `null` | Đầu vào không hợp lệ | Bị từ chối trước lookup |
-| Đối số danh sách `null` | Đầu vào không hợp lệ | Bị từ chối trước lookup |
+| `[]` | Result has no entities | Empty list |
+| `[10]` | Contains customer 10 | One `found` entry |
+| `[30, 10, 20]` | Contains found IDs; no input-order assertion | Positions 30, 10, 20 |
+| `[30, 99, 10]` | No placeholder for 99 | 30:found, 99:missing, 10:found |
+| `[10, 10]` | Do not enforce input repeat count on base contract | Two entries with requestedId 10 |
+| `[99, 98]` | No matching entities | Two `missing` entries |
+| List containing `null` | Invalid input | Rejected before lookup |
+| `null` list argument | Invalid input | Rejected before lookup |
 
-Khi kiểm tra repository cơ sở, assertion thứ tự phải xuất phát từ một hợp đồng sorting đã được yêu cầu. Với `findAllById` thông thường, đối chiếu membership và chính sách ID thiếu thích hợp thay vì buộc thứ tự bằng request.
+When testing the base repository, any order assertion must come from an explicitly requested sorting contract. With plain `findAllById`, verify membership and the appropriate missing-ID policy instead of forcing request order.
 
-Khi kiểm tra service phục hồi thứ tự, nên cho dependency trả các hoán vị khác nhau, chẳng hạn `[20, 30, 10]` và `[10, 20, 30]`. Kết quả service vẫn phải tuân theo chính sách đã chọn.
+When testing the order-restoring service, have the dependency return different permutations, such as `[20, 30, 10]` and `[10, 20, 30]`. The service result must still obey the chosen policy.
 
-Một test chỉ chạy với ID tăng dần trên một database nhỏ có thể che lỗi ghép theo vị trí. Dùng request có thứ tự đảo, có ID thiếu và có ID lặp sẽ kiểm tra đúng yêu cầu hơn.
+A test that runs only with ascending IDs on a tiny database can hide positional-pairing bugs. Using requests with reversed order, missing IDs, and repeated IDs tests the actual requirement much better.
 
-Các tình huống trên là hướng thực hành; chúng không phải báo cáo rằng mã trong bài đã được chạy ở một dự án cụ thể.
+These scenarios are practical guidelines; they are not claims that the code in this lesson was executed in a specific project.
 
-## 12. Bài tập củng cố
+## 12. Reinforcement Exercises
 
-### Tình huống A: kết quả trông như đã sort
+### Scenario A: Results Look Already Sorted
 
-Một nhóm quan sát `findAll()` luôn trả ID tăng dần nên bỏ toàn bộ sort khỏi màn hình.
+A team observes `findAll()` always returning ascending IDs and removes all sorting from a screen.
 
-**Giải thích:** quan sát đó chưa tạo ra bảo đảm thứ tự. Màn hình cần một hợp đồng sort cụ thể nếu thứ tự có ý nghĩa.
+**Explanation:** That observation does not create an ordering guarantee. The screen needs a concrete sort contract if order matters.
 
-### Tình huống B: ghép response theo index
+### Scenario B: Pairing Responses by Index
 
-Request là `[30, 99, 10]`, repository trả entity 10 rồi entity 30. Mã ứng dụng gắn entity đầu tiên cho ID 30.
+The request is `[30, 99, 10]`, and the repository returns entity 10 then entity 30. Application code attaches the first entity to ID 30.
 
-**Cách sửa:** lập map theo ID của entity và duyệt lại request. Không dùng vị trí response để suy ra ID.
+**Fix:** Build a map keyed by each entity's ID and iterate through the request again. Never use response position to infer ID.
 
-### Tình huống C: chuyển sang `ListCrudRepository`
+### Scenario C: Switching to `ListCrudRepository`
 
-Nhóm phát triển mong đổi kiểu trả về sang `List` sẽ làm `findAllById` giữ nguyên thứ tự request.
+The development team hopes changing the return type to `List` will make `findAllById` preserve request order.
 
-**Giải thích:** thay đổi này chỉ cung cấp kiểu kết quả List ở các method tương ứng. Cần sorting hoặc chính sách phục hồi thứ tự riêng theo yêu cầu.
+**Explanation:** That change only provides a `List` return type on the corresponding methods. Separate sorting or an order-restoration policy is still required per requirements.
 
-### Tình huống D: client yêu cầu giữ ID lặp
+### Scenario D: Client Requests Preserving Repeated IDs
 
-Request là `[10, 20, 10]`. Màn hình cần ba vị trí, trong đó vị trí đầu và cuối cùng tham chiếu customer 10.
+The request is `[10, 20, 10]`. The screen needs three slots, where the first and last slots reference customer 10.
 
-**Cách xử lý:** giữ danh sách request, có thể loại trùng khi lookup, rồi dựng lại đầu ra từ request. Không phụ thuộc số lần entity 10 xuất hiện trong kết quả repository.
+**Solution:** Keep the request list, optionally deduplicate for lookup, and reconstruct the output from the request. Do not rely on how many times entity 10 appears in the repository result.
 
-### Tình huống E: cần thứ tự name thay vì thứ tự request
+### Scenario E: Need Name Order Instead of Request Order
 
-Client gửi `[30, 10, 20]` nhưng yêu cầu bảng kết quả sort theo name và ID.
+The client sends `[30, 10, 20]` but wants the result table sorted by name and ID.
 
-**Cách xử lý:** khai báo query phù hợp để lọc tập ID và yêu cầu sort, hoặc sort tập kết quả đã lấy theo chính sách rõ ràng. Dựng lại theo request sẽ giải quyết một yêu cầu khác.
+**Solution:** Declare an appropriate query to filter the ID set and request sorting, or sort the fetched result set according to an explicit policy. Reconstructing by request order would solve a different requirement.
 
-Khi sử dụng `findAll` và `findAllById`, hãy ghi rõ ba điều trong thiết kế: tập dữ liệu cần đọc, cách xử lý ID thiếu hoặc lặp, và nguồn quyết định thứ tự. Hợp đồng Commons giúp truy xuất entity; những bảo đảm bổ sung cần được diễn tả bằng interface sorting, query theo module hoặc logic service phù hợp.
+When using `findAll` and `findAllById`, document three things in your design: the dataset to read, how missing or repeated IDs are handled, and what determines order. The Commons contract retrieves entities; additional guarantees must be expressed via sorting interfaces, module-specific queries, or appropriate service logic.

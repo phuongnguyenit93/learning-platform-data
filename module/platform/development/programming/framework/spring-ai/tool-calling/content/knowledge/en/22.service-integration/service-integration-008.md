@@ -1,22 +1,22 @@
-# Tích hợp dịch vụ
+# Service Integration
 
-## Ranh giới của module Tool Calling với module MCP và Memory Advisors
+## Boundaries of the Tool Calling Module vs. MCP and Memory Advisors
 
-Một ứng dụng Spring AI có thể sử dụng `@Tool` để tra cứu dữ liệu nghiệp vụ, kết nối tới nhiều MCP server và ghi nhớ lịch sử hội thoại. Ba chức năng này thường cùng xuất hiện trong một `ChatClient`, nhưng chúng có **hợp đồng, trạng thái và ranh giới tin cậy riêng**.
+A Spring AI application can use `@Tool` to look up business data, connect to multiple MCP servers, and remember conversation history. These three capabilities often appear together in a single `ChatClient`, yet they have **distinct contracts, state, and trust boundaries**.
 
-Trong module `SPRING_AI_TOOL_CALLING`, trọng tâm là việc mô hình tạo yêu cầu gọi công cụ; `ToolCallback` và `ToolCallingManager` thực thi yêu cầu; `ToolCallingAdvisor` tiếp tục gọi mô hình với các tool response. **MCP** là giao thức cung cấp tool/resources/prompts ở hệ thống khác, còn **Memory Advisors** là tầng nạp và lưu lịch sử. MCP không tự tạo vòng tool calling; Memory Advisor không tự chạy callback; và sự tồn tại của một tool không tự trao quyền truy cập cho người dùng.
+In the `SPRING_AI_TOOL_CALLING` module, the focus is on the model proposing tool calls; `ToolCallback` and `ToolCallingManager` executing requests; and `ToolCallingAdvisor` calling the model again with tool responses. **MCP** is a protocol providing tools/resources/prompts from external systems, while **Memory Advisors** form the layer that loads and stores conversation history. MCP does not create a tool-calling loop by itself; a Memory Advisor does not execute callbacks by itself; and a tool's existence does not automatically grant access permissions to a user.
 
-Bài học này dựa trên Spring AI **2.1.0**, đồng thời nêu khác biệt chính với legacy `ChatMemory` ở 2.0.x và vòng thực thi trong `ChatModel` của 1.x.
+This lesson is based on Spring AI **2.1.0**, while also highlighting key differences from legacy `ChatMemory` in 2.0.x and the execution loop inside `ChatModel` in 1.x.
 
-### 1. Nhìn kiến trúc theo các ranh giới
+### 1. Viewing the Architecture by Boundaries
 
 ```mermaid
 flowchart TD
-    U[Người dùng đã xác thực] --> A[Application Service / Authorization]
+    U[Authenticated user] --> A[Application Service / Authorization]
     A --> C[ChatClient]
-    C --> S[SessionTurnAdvisor - ngoài tool loop]
-    S --> T[ToolCallingAdvisor - vòng model/tool]
-    T --> M[SessionMemoryAdvisor - từng model round]
+    C --> S[SessionTurnAdvisor - outside tool loop]
+    S --> T[ToolCallingAdvisor - model/tool loop]
+    T --> M[SessionMemoryAdvisor - per model round]
     M --> L[ChatModel / LLM]
     L -->|Tool-call request| T
     T --> X[ToolCallingManager]
@@ -30,29 +30,29 @@ flowchart TD
     S <--> H[SessionService / SessionRepository]
 ```
 
-| Câu hỏi | Tool Calling | MCP | Memory Advisors |
+| Question | Tool Calling | MCP | Memory Advisors |
 | --- | --- | --- | --- |
-| Giải quyết việc gì? | Model yêu cầu công cụ, app thực thi, model tiếp tục | Giao thức kết nối tới tool/resource/prompt ở hệ thống ngoài | Nạp, ghi và thu gọn lịch sử hội thoại |
-| Thành phần chính | `ToolCallback`, `ToolCallingManager`, `ToolCallingAdvisor` | MCP client/server, transport, `SyncMcpToolCallbackProvider` | `SessionService`, `SessionTurnAdvisor`, `SessionMemoryAdvisor` |
-| Có tự quyết định quyền? | Không, service vẫn kiểm tra quyền | Không, MCP server và client cùng phải kiểm tra quyền | Không, app phải kiểm tra session owner/tenant |
-| Có tự chạy lại model? | Có, khi qua `ToolCallingAdvisor` | Không | Memory advisor chạy trong các round mà tool loop tạo |
-| Có lưu history lâu dài? | Chỉ history nội bộ của loop, tùy config | Không phải repository hội thoại | Có, tùy repository và retention |
-| Có thể có side effect? | Có nếu callback thực hiện lệnh ghi | Có nếu remote MCP tool cho phép | Lưu sự kiện, không thực thi lệnh nghiệp vụ |
+| What does it solve? | Model requests tools, app executes, model continues | Protocol for connecting to tools/resources/prompts in external systems | Loading, writing, and compacting conversation history |
+| Core components | `ToolCallback`, `ToolCallingManager`, `ToolCallingAdvisor` | MCP client/server, transport, `SyncMcpToolCallbackProvider` | `SessionService`, `SessionTurnAdvisor`, `SessionMemoryAdvisor` |
+| Decides permissions automatically? | No; services still enforce authorization | No; both MCP server and client must check permissions | No; app must verify session owner/tenant |
+| Re-invokes the model automatically? | Yes, via `ToolCallingAdvisor` | No | Memory advisor runs during rounds created by the tool loop |
+| Persists long-term history? | Only internal loop history, depending on config | Not a conversation repository | Yes, depending on repository and retention |
+| Can cause side effects? | Yes, if a callback performs writes | Yes, if a remote MCP tool allows it | Stores events; does not execute business commands |
 
-**Phân công trách nhiệm:** mô hình *đề nghị*; Spring AI *điều phối*; local service/MCP server *thực hiện*; memory *ghi lại và phát lại*. Không một thành phần nào tự đảm bảo cả authorization, transaction, retry, idempotency và audit.
+**Division of responsibility:** the model *proposes*; Spring AI *orchestrates*; local services/MCP servers *execute*; memory *records and replays*. No single component guarantees authorization, transactions, retries, idempotency, and auditing on its own.
 
-### 2. `ToolCallback` là hợp đồng chung cho local tool và MCP tool
+### 2. `ToolCallback` Is the Common Contract for Local and MCP Tools
 
-Dù tool đến từ method Java hay remote MCP server, `ToolCallingManager` làm việc với abstraction `ToolCallback`. Model thường nhận tên, mô tả, JSON Schema; khi trả tool call, callback tương ứng được gọi với arguments và `ToolContext`.
+Whether a tool originates from a Java method or a remote MCP server, `ToolCallingManager` operates on the `ToolCallback` abstraction. The model receives the name, description, and JSON Schema; when it emits a tool call, the matching callback is invoked with arguments and `ToolContext`.
 
-| Nguồn | Cách tích hợp | Chạy ở đâu |
+| Source | Integration mechanism | Where it runs |
 | --- | --- | --- |
-| Local method | Object có `@Tool` hoặc `MethodToolCallback` | Trong ứng dụng |
-| Local function | `FunctionToolCallback` | Trong ứng dụng |
-| MCP tool | `SyncMcpToolCallbackProvider`/provider async | Qua MCP client đến server ngoài |
-| Custom tool | `ToolCallback` tự triển khai | Nơi adapter quyết định |
+| Local method | Object with `@Tool` or `MethodToolCallback` | Inside the application |
+| Local function | `FunctionToolCallback` | Inside the application |
+| MCP tool | `SyncMcpToolCallbackProvider`/async provider | Over MCP client to an external server |
+| Custom tool | Custom `ToolCallback` implementation | Wherever the adapter decides |
 
-Ví dụ local tool:
+Local tool example:
 
 ```java
 @Component
@@ -64,9 +64,9 @@ public class OrderTools {
         this.orders = orders;
     }
 
-    @Tool(description = "Tra cứu đơn hàng người dùng hiện tại được phép xem")
+    @Tool(description = "Look up an order the current user is allowed to view")
     public OrderSummary lookupOrder(
-            @ToolParam(description = "Mã đơn hàng") String orderId,
+            @ToolParam(description = "Order ID") String orderId,
             ToolContext context) {
 
         String tenant = requiredTrustedContext(context, "tenantId");
@@ -77,19 +77,19 @@ public class OrderTools {
 }
 ```
 
-`requiredTrustedContext` là helper của ứng dụng, phải fail closed nếu scope thiếu hoặc không được xác thực. Model không được tự điền `tenantId` làm căn cứ phân quyền. Callback có thể dùng cùng schema với MCP tool nhưng remote tool thêm ranh giới mạng, credential, server policy và timeout.
+`requiredTrustedContext` is an application helper that must fail closed if the scope is missing or unauthenticated. The model must never supply `tenantId` as an authorization basis. A callback can share the same schema shape as an MCP tool, whereas remote tools add network, credential, server-policy, and timeout boundaries.
 
-### 3. MCP là giao thức, không phải cơ chế tool loop
+### 3. MCP Is a Protocol, Not a Tool-Loop Mechanism
 
-MCP chuẩn hóa việc khám phá/call công cụ và các capability khác như resource, prompt, progress notification. Khi model yêu cầu `get_shipping_status`, đường xử lý đi qua:
+MCP standardizes discovering/calling tools and other capabilities such as resources, prompts, and progress notifications. When the model requests `get_shipping_status`, execution flows through:
 
-1. `ToolCallingAdvisor` nhận response từ model chứa tool call.
-2. `ToolCallingManager` tìm callback theo tên được gắn trong request.
-3. MCP adapter chuyển arguments thành lời gọi MCP.
-4. MCP client gửi request qua STDIO, SSE hoặc Streamable HTTP.
-5. MCP server kiểm tra quyền và gọi service/datasource.
-6. Adapter trả kết quả hoặc báo lỗi cho manager.
-7. Advisor đưa tool response vào lịch sử rồi gọi model tiếp.
+1. `ToolCallingAdvisor` receives a model response containing a tool call.
+2. `ToolCallingManager` looks up the callback by name attached to the request.
+3. The MCP adapter translates arguments into an MCP call.
+4. The MCP client sends the request over STDIO, SSE, or Streamable HTTP.
+5. The MCP server checks permissions and calls its service/datasource.
+6. The adapter returns the result or error to the manager.
+7. The advisor appends the tool response to history and calls the model again.
 
 ```mermaid
 sequenceDiagram
@@ -105,15 +105,15 @@ sequenceDiagram
     S-->>C: tool result
     C-->>M: callback result
     M-->>A: ToolResponse + history
-    A->>L: Lịch sử có tool response
+    A->>L: History with tool response
     L-->>A: Final assistant response
 ```
 
-MCP server **không mặc nhiên biết session history của Spring AI** và không tự thay `ToolCallingAdvisor` quyết định bao nhiêu lần model được gọi. Một MCP resource cũng không tự biến thành `ChatMemory`. Nếu dùng resource làm ngữ cảnh prompt, cần bước tải/chọn/kiểm tra quyền riêng.
+An MCP server **is not inherently aware of Spring AI's session history** and does not replace `ToolCallingAdvisor` in deciding how many times the model is called. Nor does an MCP resource automatically become `ChatMemory`. Using resources as prompt context requires separate loading, selection, and permission verification steps.
 
-### 4. Tiêu thụ MCP tools qua Spring AI client starter
+### 4. Consuming MCP Tools via the Spring AI Client Starter
 
-Spring AI MCP Client Starter có thể kết nối nhiều server và tạo `SyncMcpToolCallbackProvider` hoặc `AsyncMcpToolCallbackProvider`. Ví dụ:
+The Spring AI MCP Client Starter can connect to multiple servers and create `SyncMcpToolCallbackProvider` or `AsyncMcpToolCallbackProvider`. Example:
 
 ```xml
 <dependency>
@@ -137,9 +137,9 @@ spring:
               endpoint: /mcp
 ```
 
-Các địa chỉ chỉ mang tính minh họa. Trong production cần TLS, authentication, allowlist server, kết nối có timeout, retry budget và quyền hẹp. Spring AI cũng có `spring-ai-starter-mcp-client-webflux` cho transport WebFlux; client config chọn `SYNC` hoặc `ASYNC` nhất quán.
+Addresses are illustrative only. Production deployments require TLS, authentication, server allowlists, connection timeouts, retry budgets, and narrow permissions. Spring AI also provides `spring-ai-starter-mcp-client-webflux` for WebFlux transport; keep client configuration consistent on either `SYNC` or `ASYNC`.
 
-**Điểm dễ nhầm:** MCP starter tạo bean provider nhưng **không tự đăng ký các MCP callback vào mọi `ChatClient`**. Spring AI chủ động tránh eager listing của tất cả remote tools lúc khởi động. Ứng dụng phải truyền provider qua `.tools(mcpTools)` hoặc `.defaultTools(mcpTools)`.
+**Common misconception:** the MCP starter creates the provider bean, but **does not automatically register MCP callbacks on every `ChatClient`**. Spring AI intentionally avoids eagerly listing all remote tools at startup. The application must pass the provider via `.tools(mcpTools)` or `.defaultTools(mcpTools)`.
 
 ```java
 @Bean
@@ -153,7 +153,7 @@ ChatClient assistantClient(
 }
 ```
 
-Đường gọi một request kết hợp local và remote:
+Request call path combining local and remote tools:
 
 ```java
 public String ask(
@@ -178,11 +178,11 @@ public String ask(
 }
 ```
 
-`AuthenticatedScope` và `requireOwnedSession` là phần ứng dụng. Trước khi gắn provider, phải xác định người dùng có quyền thấy những tool nào. Nếu nhiều tenant có quyền khác nhau, hãy lọc theo request; đừng dùng một danh sách mặc định quá rộng.
+`AuthenticatedScope` and `requireOwnedSession` belong to the application. Before attaching a provider, determine which tools the user is allowed to see. When multiple tenants have different permissions, filter per request; never register an overly broad default list.
 
-### 5. Phân biệt `.tools(...)`, `.defaultTools(...)` và resolver fallback
+### 5. Distinguishing `.tools(...)`, `.defaultTools(...)`, and Resolver Fallback
 
-`ChatClient.builder(...).defaultTools(...)` đặt danh sách tool áp dụng cho mọi request của client. `prompt().tools(...)` **thêm vào defaults**, không thay thế defaults. Tool có tác dụng phá hủy hoặc rủi ro cao nên được gắn theo request khi có policy phù hợp.
+`ChatClient.builder(...).defaultTools(...)` sets tools applied to every request on that client. `prompt().tools(...)` **adds to the defaults** rather than replacing them. Destructive or high-risk tools should be attached per request under an explicit policy.
 
 ```java
 ChatClient client = ChatClient.builder(model)
@@ -190,23 +190,23 @@ ChatClient client = ChatClient.builder(model)
     .build();
 
 String response = client.prompt()
-    .user("Tra cứu trạng thái giao hàng")
+    .user("Look up shipping status")
     .tools(allowedMcpShippingTools)
     .call()
     .content();
 ```
 
-`ToolCallbackResolver` phục vụ tìm callback theo tên trong các trường hợp phù hợp. Static resolver mặc định nhận các `ToolCallback` beans và callback của một số `ToolCallbackProvider`, **ngoại trừ MCP providers** để tránh liệt kê remote tool quá sớm. Resolution fallback mặc định `false`:
+`ToolCallbackResolver` handles resolving callbacks by name when appropriate. The default static resolver picks up `ToolCallback` beans and callbacks from certain `ToolCallbackProvider` beans, **excluding MCP providers** to avoid premature remote tool listing. Fallback resolution defaults to `false`:
 
 ```properties
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Không bật fallback chỉ để sửa lỗi “MCP tool chưa được gắn request”: fallback có thể cho phép model gọi callback mà request không chủ đích công khai. Gắn MCP provider tường minh và kiểm soát quyền ở service/remote server.
+Never enable fallback just to work around an "MCP tool not attached to request" error: fallback can let the model invoke callbacks the request never intended to expose. Attach MCP providers explicitly and enforce permissions in services/remote servers.
 
-### 6. Khám phá, lọc công cụ và giải quyết xung đột tên
+### 6. Tool Discovery, Filtering, and Resolving Name Collisions
 
-Một ứng dụng có thể dùng nhiều MCP server, mỗi server có tool tên `search`. Spring AI có `McpToolFilter` để lọc theo connection và tool, cùng `DefaultMcpToolNamePrefixGenerator` để tránh trùng **giữa các MCP connections**. Tên local `@Tool` không được prefix generator MCP tự quản lý.
+An application may connect to multiple MCP servers, each exposing a tool named `search`. Spring AI provides `McpToolFilter` to filter by connection and tool, and `DefaultMcpToolNamePrefixGenerator` to prevent collisions **across MCP connections**. Local `@Tool` names are not automatically managed by MCP prefix generators.
 
 ```java
 @Component
@@ -223,15 +223,15 @@ public class TrustedShippingFilter implements McpToolFilter {
 }
 ```
 
-Tên connection trong ví dụ phải được ánh xạ theo cấu hình thật. Bộ lọc này hoạt động ở phạm vi khám phá; nó **không thay thế authorization theo từng user**.
+The connection name in this example must map to your actual configuration. This filter operates at discovery time; it **does not replace per-user authorization**.
 
-`ChatClient` kiểm tra danh sách callback sau khi hợp nhất local+MCP, ném `IllegalStateException` nếu còn hai tên trùng. Nhưng nếu tự gọi `ChatModel.call()`/`stream()` cùng `ToolCallingChatOptions` ghép thủ công, đường kiểm tra này không tự chạy. Cần tự gọi `ToolCallingChatOptions.validateToolCallbacks(...)` hoặc dùng namespace chắc chắn để tránh callback khác cùng tên được chọn nhầm.
+`ChatClient` validates the merged local + MCP callback list and throws `IllegalStateException` if duplicate names remain. However, if you call `ChatModel.call()`/`stream()` directly with manually assembled `ToolCallingChatOptions`, that check does not run automatically. Call `ToolCallingChatOptions.validateToolCallbacks(...)` yourself or enforce strict namespacing to prevent calling the wrong callback with the same name.
 
-MCP tool catalog lớn cũng gây tốn token và giảm độ chính xác lựa chọn tool. Spring AI 2.1 có `ToolSearchToolCallingAdvisor` để khám phá công cụ theo nhu cầu; vẫn phải xây allowlist trước khi cho model tìm, không biến tool search thành bypass quyền.
+Large MCP tool catalogs also consume extra tokens and degrade tool selection accuracy. Spring AI 2.1 includes `ToolSearchToolCallingAdvisor` for on-demand tool discovery; still construct an allowlist before letting the model search, and never turn tool search into a permission bypass.
 
-### 7. Hướng ngược lại: xuất công cụ của ứng dụng làm MCP server
+### 7. The Reverse Direction: Exporting Application Tools as an MCP Server
 
-Khi ứng dụng đóng vai MCP server, nó mở một **bề mặt API mới** cho client khác. Spring AI MCP Server Starter có thể quét các method `@McpTool` và công khai chúng cho MCP clients.
+When an application acts as an MCP server, it opens a **new API surface** to external clients. The Spring AI MCP Server Starter can scan `@McpTool` methods and expose them to MCP clients.
 
 ```xml
 <dependency>
@@ -250,28 +250,28 @@ public class ShippingMcpApi {
         this.shipping = shipping;
     }
 
-    @McpTool(description = "Tra cứu ETA của đơn hàng được phép xem")
+    @McpTool(description = "Look up ETA for an order the caller is allowed to view")
     public EtaResult getEta(
-            @McpToolParam(description = "Mã đơn hàng") String orderId) {
+            @McpToolParam(description = "Order ID") String orderId) {
 
-        // Kiểm tra MCP caller ở server boundary và service.
+        // Verify MCP caller at server boundary and service.
         return shipping.findEtaForAuthorizedCaller(orderId);
     }
 }
 ```
 
-`@McpTool` khác với việc chỉ gắn `@Tool` object vào `ChatClient.tools(...)`. Server cần xác thực MCP client, kiểm tra tenant/resource, rate limit, audit và idempotency. Có thể chuyển `ToolCallback` beans sang MCP tool specs qua converter của MCP server starter, nhưng phải kiểm soát callback nào được công khai và tránh re-expose remote MCP tools không có chủ đích.
+`@McpTool` differs from attaching a `@Tool` object to `ChatClient.tools(...)`. The server must authenticate MCP clients, enforce tenant/resource authorization, rate-limit, audit, and handle idempotency. You can convert `ToolCallback` beans to MCP tool specs via the MCP server starter's converters, but strictly control which callbacks are published and avoid unintentionally re-exposing remote MCP tools.
 
-### 8. `ToolContext` và MCP metadata: ranh giới dễ lộ thông tin
+### 8. `ToolContext` and MCP Metadata: An Easy Information-Leak Boundary
 
-`ToolContext` chứa runtime data cho callback, như `tenantId`, `userId`, request reference hoặc nội dung xác thực. Mô hình không mặc nhiên nhìn thấy map này như schema/arguments, nhưng MCP callback có thể **chuyển nó ra server** qua `ToolContextToMcpMetaConverter`.
+`ToolContext` carries runtime data for callbacks, such as `tenantId`, `userId`, request references, or authentication metadata. The model does not see this map in schemas/arguments, yet an MCP callback can **forward it to the server** via `ToolContextToMcpMetaConverter`.
 
-Spring AI 2.1 converter mặc định:
-1. Loại khóa MCP exchange nội bộ.
-2. Loại entry có giá trị `null`.
-3. Chuyển **mọi context entry còn lại** sang MCP metadata.
+Spring AI 2.1's default converter:
+1. Excludes internal MCP exchange keys.
+2. Excludes entries with `null` values.
+3. Forwards **every remaining context entry** into MCP metadata.
 
-Do đó, đừng đặt access token hoặc đối tượng principal trong context rồi giả định chúng không thể ra khỏi ứng dụng. Nếu remote tool không cần metadata, tắt hoàn toàn:
+Therefore, never put access tokens or raw principal objects into context assuming they cannot leave the application. If remote tools need no metadata, disable forwarding completely:
 
 ```java
 @Configuration
@@ -284,7 +284,7 @@ public class McpMetadataConfiguration {
 }
 ```
 
-Hoặc chỉ cho phép một mã tham chiếu ngẫu nhiên do server tạo:
+Or allow only a server-generated random reference ID:
 
 ```java
 @Bean
@@ -304,36 +304,36 @@ ToolContextToMcpMetaConverter toolContextToMcpMetaConverter() {
 }
 ```
 
-**Hai bean trên là hai phương án thay thế, không đăng ký cùng lúc.** `requestRef` không nên là session ID, bearer token hoặc email. Nếu MCP server cần biết end-user, truyền danh tính qua cơ chế xác thực transport có scope phù hợp, kiểm tra ở server. Không tin `tenantId` do model sinh như tool argument.
+**The two beans above are mutually exclusive alternatives; do not register both at once.** `requestRef` should not be a session ID, bearer token, or email address. If an MCP server needs to know the end user, pass identity through a properly scoped transport authentication mechanism verified on the server. Never trust a model-generated `tenantId` tool argument.
 
-### 9. Security boundary không biến mất khi dùng chung callback
+### 9. Security Boundaries Do Not Disappear Behind a Shared Callback Contract
 
-| Ranh giới | Kiểm tra trách nhiệm |
+| Boundary | Responsibility check |
 | --- | --- |
-| Client → ứng dụng | Xác thực người dùng, lấy tenant/principal từ security context |
-| Ứng dụng → ChatClient | Chỉ công khai tool được quyền dùng, kiểm tra session ownership |
-| ChatClient → local tool | `ToolContext` từ server, kiểm tra quyền trong business service |
-| ToolCallback → MCP client | Chọn server đã cho phép, TLS/timeout, lọc metadata |
-| MCP client → MCP server | Scope credential, authorization trên tool/resource |
-| MCP server → DB/API | Least privilege, validation, audit và idempotency |
-| Remote result → LLM/memory | Chỉ giữ dữ liệu cần thiết, sanitize, chống prompt injection |
+| Client -> application | Authenticate user, extract tenant/principal from security context |
+| Application -> ChatClient | Expose only authorized tools, verify session ownership |
+| ChatClient -> local tool | Server-built `ToolContext`, check permissions in business service |
+| ToolCallback -> MCP client | Select approved servers, TLS/timeouts, filter metadata |
+| MCP client -> MCP server | Scope credentials, authorize tool/resource access |
+| MCP server -> DB/API | Least privilege, validation, auditing, and idempotency |
+| Remote result -> LLM/memory | Keep only needed data, sanitize, defend against prompt injection |
 
-Tool discovery chỉ cho biết tool có tồn tại, không chứng minh caller được phép thực hiện. MCP server phải tự kiểm tra quyền vì còn những MCP clients khác có thể gọi trực tiếp.
+Tool discovery only proves a tool exists—not that the caller is permitted to run it. An MCP server must verify permissions independently because other MCP clients could call it directly.
 
-Nếu nhiều request dùng chung một MCP connection/session, cần xác định danh tính theo **request**, không lưu mutable `userId`/`tenantId` vào field singleton callback. Session của MCP transport không đồng nghĩa session hội thoại của Spring AI.
+If multiple requests share an MCP connection/session, identify callers **per request**, never storing mutable `userId`/`tenantId` in singleton callback fields. An MCP transport session is not equivalent to a Spring AI conversation session.
 
-### 10. Memory Advisors nằm ở đâu so với `ToolCallingAdvisor`?
+### 10. Where Do Memory Advisors Sit Relative to `ToolCallingAdvisor`?
 
-Spring AI 2.1.0 khuyến nghị Session Memory mới; `ChatMemory` và `MessageChatMemoryAdvisor` đã deprecated. Vị trí advisor quyết định thành phần đó có thấy từng model round hay chỉ thấy kết quả cuối của toàn bộ lượt.
+Spring AI 2.1.0 recommends the new Session Memory; `ChatMemory` and `MessageChatMemoryAdvisor` are deprecated. Advisor placement determines whether a component sees every individual model round or only the final outcome of the entire turn.
 
-| Advisor | Order mặc định | Vị trí | Công việc |
+| Advisor | Default order | Position | Responsibility |
 | --- | --- | --- | --- |
-| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Ngoài tool loop | Quản lý toàn bộ turn, kết thúc đặc biệt, compaction |
-| `ToolCallingAdvisor` | `HIGHEST_PRECEDENCE + 300` | Chủ vòng model–tool | Thực thi tool calls và gọi model tiếp |
-| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Trong tool loop | Nạp active view, ghi request/reply từng round |
-| Legacy `MessageChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 200` | Ngoài loop mặc định | Lưu user/final assistant, không thấy tool traffic |
+| `SessionTurnAdvisor` | `HIGHEST_PRECEDENCE + 200` | Outside tool loop | Manages the full turn, special terminations, compaction |
+| `ToolCallingAdvisor` | `HIGHEST_PRECEDENCE + 300` | Owns model–tool loop | Executes tool calls and calls the model again |
+| `SessionMemoryAdvisor` | `HIGHEST_PRECEDENCE + 1000` | Inside tool loop | Loads active view, records per-round request/reply |
+| Legacy `MessageChatMemoryAdvisor` | `HIGHEST_PRECEDENCE + 200` | Outside loop by default | Saves user/final assistant messages; misses tool traffic |
 
-`SessionAdvisors.builder(sessionService).build()` tạo **cả** `SessionTurnAdvisor` lẫn `SessionMemoryAdvisor`. Nếu chỉ dùng Memory Advisor, tool result thuộc đường `returnDirect` có thể chưa được lưu và không có compaction. Nếu chỉ dùng Turn Advisor, nó không lưu toàn bộ message của một lượt model thông thường.
+`SessionAdvisors.builder(sessionService).build()` registers **both** `SessionTurnAdvisor` and `SessionMemoryAdvisor`. Using only Memory Advisor may miss saving `returnDirect` tool outcomes and lacks compaction. Using only Turn Advisor does not persist every message of an ordinary model turn.
 
 ```java
 ChatClient chatClient = ChatClient.builder(chatModel)
@@ -341,72 +341,72 @@ ChatClient chatClient = ChatClient.builder(chatModel)
     .build();
 
 String answer = chatClient.prompt()
-    .user("Đơn hàng ORD-2048 đã được giao chưa?")
+    .user("Has order ORD-2048 been delivered?")
     .advisors(SessionAdvisors.session(authorizedSessionId))
     .tools(localOrderTools, allowedMcpTools)
     .call()
     .content();
 ```
 
-Với Session Memory trong loop, `DefaultChatClient` tự tắt internal history của auto-registered `ToolCallingAdvisor` để memory advisor dựng history của từng iteration. Nếu dùng custom advisor chain, hãy kiểm tra `conversationHistoryEnabled` và thứ tự chain, tránh nhân đôi history hoặc làm mất tool responses.
+With Session Memory inside the loop, `DefaultChatClient` automatically disables internal history on the auto-registered `ToolCallingAdvisor` so the memory advisor constructs history for each iteration. When building a custom advisor chain, check `conversationHistoryEnabled` and chain ordering to avoid duplicating history or losing tool responses.
 
-### 11. Sự khác nhau giữa Spring AI 1.x, 2.0.x và 2.1
+### 11. Differences Between Spring AI 1.x, 2.0.x, and 2.1
 
-| Phiên bản | Tool loop | Memory | Hệ quả |
+| Version | Tool loop | Memory | Consequence |
 | --- | --- | --- | --- |
-| Spring AI 1.x | Vòng tool nằm trong `ChatModel` | Memory advisor không quan sát các call nội bộ | Cách manual loop và advisor khác 2.x |
-| Spring AI 2.0.x | `ToolCallingAdvisor` trong `ChatClient`; `ChatModel` không tự gọi tool | `MessageChatMemoryAdvisor` theo advisor order | Ngoài loop chỉ lưu final exchange; trong loop phải chọn repository hỗ trợ tool messages |
-| Spring AI 2.1.0 | `ToolCallingAdvisor` và `ToolCallingManager` | `SessionAdvisors` + `SessionService` | Event log lưu tool transcript và hỗ trợ turn-aware compaction |
+| Spring AI 1.x | Tool loop inside `ChatModel` | Memory advisors cannot observe internal calls | Manual loops and advisors differ from 2.x |
+| Spring AI 2.0.x | `ToolCallingAdvisor` in `ChatClient`; `ChatModel` does not auto-call tools | `MessageChatMemoryAdvisor` by advisor order | Outside loop stores only final exchange; inside loop requires repository supporting tool messages |
+| Spring AI 2.1.0 | `ToolCallingAdvisor` and `ToolCallingManager` | `SessionAdvisors` + `SessionService` | Event log stores tool transcripts and supports turn-aware compaction |
 
-Với legacy `MessageChatMemoryAdvisor` order +200, memory nạp history trước khi tool loop chạy và lưu user/final assistant sau khi loop kết thúc. Nếu muốn lưu tool calls trung gian, có thể đặt legacy advisor bên trong với order lớn hơn +300, nhưng storage phải hỗ trợ `ToolResponseMessage` và assistant tool-call requests.
+With legacy `MessageChatMemoryAdvisor` at order `+200`, memory loads history before the tool loop runs and saves user/final assistant messages after the loop ends. To persist intermediate tool calls, place the legacy advisor inside with order greater than `+300`, provided the storage supports `ToolResponseMessage` and assistant tool-call requests.
 
-Không phải mọi `ChatMemoryRepository` đều hỗ trợ. Spring AI 2.1 khuyến nghị Session Memory có JDBC Session Repository khi cần persistence bền vững cho đầy đủ tool messages.
+Not every `ChatMemoryRepository` supports them. Spring AI 2.1 recommends Session Memory with a JDBC Session Repository when durable persistence for full tool messages is needed.
 
-### 12. Memory lưu gì và không lưu gì?
+### 12. What Does Memory Store and What Does It Not Store?
 
-Một turn gồm local tool và MCP tool có thể có các message:
+A turn involving both a local tool and an MCP tool can contain these messages:
 
 ```text
-UserMessage: Đơn ORD-2048 khi nào được giao?
+UserMessage: When will order ORD-2048 be delivered?
 AssistantMessage: tool call lookupOrder(id=call-01)
-ToolResponseMessage: kết quả lookupOrder(id=call-01)
+ToolResponseMessage: result of lookupOrder(id=call-01)
 AssistantMessage: tool call getEta(id=call-02)
-ToolResponseMessage: kết quả MCP getEta(id=call-02)
-AssistantMessage: Dự kiến giao ngày mai.
+ToolResponseMessage: result of MCP getEta(id=call-02)
+AssistantMessage: Expected delivery is tomorrow.
 ```
 
-| Thành phần | Phạm vi |
+| Component | Scope |
 | --- | --- |
-| Internal history của `ToolCallingAdvisor` | Message cần cho các iteration trong **một request** |
-| `SessionMemoryAdvisor` | Message/events bền vững trong một session |
-| `SessionTurnAdvisor` | Kết thúc turn, một số tool outcomes không có model round tiếp |
-| MCP client | Remote protocol calls; **không** phải SessionRepository |
-| MCP server | Dữ liệu và trạng thái riêng của dịch vụ ngoài |
-| RAG/vector advisor | Tài liệu phù hợp query, không phải mặc định tool-call transcript |
+| Internal history of `ToolCallingAdvisor` | Messages needed across iterations of **a single request** |
+| `SessionMemoryAdvisor` | Durable messages/events within a session |
+| `SessionTurnAdvisor` | Turn completion, including tool outcomes without another model round |
+| MCP client | Remote protocol calls; **not** a `SessionRepository` |
+| MCP server | External service's own data and state |
+| RAG/vector advisor | Query-relevant documents, not by default a tool-call transcript |
 
-**Tool response không đồng nghĩa final assistant answer.** Dữ liệu MCP trả về là kết quả của server; model có thể diễn giải nó sau đó. Để xác minh hành động hoặc side effect, xem business service/audit, không chỉ dựa vào lời diễn giải của model.
+**A tool response is not the final assistant answer.** Data returned by MCP is the server's output; the model may interpret it afterward. To verify actions or side effects, inspect the business service/audit logs rather than relying solely on the model's phrasing.
 
-### 13. Giữ đúng cặp tool-call request và tool response
+### 13. Keeping Tool-Call Request and Tool-Response Pairs Intact
 
-Provider thường yêu cầu assistant tool-call message phải có các tool responses tương ứng đúng call IDs. Nếu history chỉ lưu một nửa, model request tiếp theo có thể bị từ chối.
+Providers typically require every assistant tool-call message to be paired with matching tool responses having the exact call IDs. If history persists only half of a pair, subsequent model requests may be rejected.
 
-Spring AI Session Memory 2.1 bảo vệ tính toàn vẹn bằng cách:
-- Ghi các tool calls và tool results ngay cả khi `MessageFilter` bỏ một số message thường.
-- Đọc active view có cơ chế bỏ orphaned call/result khỏi prompt.
-- Đặt window/compaction theo ranh giới turn.
-- `SessionTurnAdvisor` lưu tool results khi loop kết thúc không có thêm model round, ví dụ `returnDirect` hoặc giới hạn tool calls.
-- Khi turn trước kết thúc với open call chưa có result, advisor có thể ghi “không có kết quả được ghi” để đóng cặp cho lượt sau.
+Spring AI 2.1 Session Memory preserves integrity by:
+- Recording tool calls and tool results even when `MessageFilter` drops certain regular messages.
+- Reading the active view with mechanisms that drop orphaned calls/results from the prompt.
+- Applying windowing/compaction along turn boundaries.
+- Having `SessionTurnAdvisor` persist tool results when the loop exits without another model round, such as `returnDirect` or tool-call limits.
+- When a previous turn ended with an open call lacking a result, allowing the advisor to record a "no result recorded" entry to close the pair for the next turn.
 
-Thông báo chưa có kết quả **không chứng minh tool chưa từng chạy**. Một MCP server có thể đã thực hiện side effect trước khi kết nối bị timeout. Với lệnh ghi, dùng operation ID, idempotency và đối soát trạng thái remote.
+A "no result recorded" entry **does not prove the tool never executed**. An MCP server may have completed a side effect before a connection timed out. For writes, rely on operation IDs, idempotency, and remote state reconciliation.
 
-### 14. Session ID là khóa lưu trữ, không phải quyền truy cập
+### 14. Session ID Is a Storage Key, Not Access Control
 
-`SessionAdvisors.session(sessionId)` chọn session nhưng không tự tạo ACL theo tenant/user. Khi session ID chưa có, advisor có thể tự tạo session ở lần sử dụng đầu tiên. API nên tách:
+`SessionAdvisors.session(sessionId)` selects a session without automatically creating a tenant/user ACL. When a session ID does not exist yet, the advisor may auto-create the session on first use. Your API should separate:
 
-1. **Create:** server sinh ID, gắn owner và tenant từ security context.
-2. **Resume:** tra session ID và kiểm tra owner, tenant, expiry.
-3. **Run:** chỉ sau khi được phép mới gọi `SessionAdvisors.session(id)`.
-4. **Read/list/export/delete:** áp dụng điều kiện authorization tương tự.
+1. **Create:** server generates the ID and binds owner and tenant from security context.
+2. **Resume:** look up session ID and verify owner, tenant, and expiry.
+3. **Run:** invoke `SessionAdvisors.session(id)` only after authorization passes.
+4. **Read/list/export/delete:** enforce the same authorization checks.
 
 ```java
 public String continueConversation(
@@ -427,127 +427,127 @@ public String continueConversation(
 }
 ```
 
-`ownershipService` và `allowedToolsFor` thuộc ứng dụng. Với hệ thống đòi hỏi cô lập nghiêm ngặt, cần enforce tenant/owner ở storage boundary để ngăn race giữa kiểm tra và ghi, không chỉ kiểm tra trong controller. Session ID khó đoán không thay thế phân quyền.
+`ownershipService` and `allowedToolsFor` belong to the application. In systems requiring strict isolation, enforce tenant/owner checks at the storage boundary to prevent check-vs-write race conditions rather than checking only in the controller. An unguessable session ID does not replace authorization.
 
-### 15. Advisor context, `ToolContext` và MCP metadata không giống nhau
+### 15. Advisor Context, `ToolContext`, and MCP Metadata Are Not the Same
 
-| Kênh | Cách truyền | Ai dùng? | Ghi chú |
+| Channel | How passed | Who consumes it? | Notes |
 | --- | --- | --- | --- |
-| Advisor context | `.advisors(SessionAdvisors.session(id))` | Session advisors | Chọn memory/session |
-| Tool context | `.toolContext(Map.of(...))` | Local hoặc MCP callback | Scope runtime, có thể ra ngoài qua converter |
-| Model input | `.user(question)`, tool definitions | Model | Prompt và schema |
-| MCP metadata | `ToolContextToMcpMetaConverter` | MCP server | Đi qua transport |
-| MCP arguments | Tool-call JSON do model tạo | Tool handler | Không đáng tin, cần validation |
+| Advisor context | `.advisors(SessionAdvisors.session(id))` | Session advisors | Selects memory/session |
+| Tool context | `.toolContext(Map.of(...))` | Local or MCP callbacks | Runtime scope; may leave app via converter |
+| Model input | `.user(question)`, tool definitions | Model | Prompt and schema |
+| MCP metadata | `ToolContextToMcpMetaConverter` | MCP server | Travels over transport |
+| MCP arguments | Tool-call JSON generated by model | Tool handler | Untrusted; requires validation |
 
-`SessionAdvisors.builder(sessionService).sessionIdInToolContext(true)` mặc định **tắt**. Khi bật, session ID được đưa vào tool context của mỗi tool, hữu ích cho session recall nhưng cũng có thể bị MCP converter đưa sang remote metadata. Chỉ bật khi có nhu cầu rõ và chính sách cho từng server.
+`SessionAdvisors.builder(sessionService).sessionIdInToolContext(true)` is **off** by default. When enabled, the session ID is injected into each tool's context—useful for session recall, yet also eligible for forwarding into remote metadata by the MCP converter. Enable it only with an explicit need and per-server policy.
 
-`ToolContext` không phải token xác thực. Dữ liệu trong context phải được server tạo từ principal đã xác thực, và service vẫn phải kiểm tra quyền thật sự.
+`ToolContext` is not an authentication token. Values in context must be populated by the server from an authenticated principal, and the service must still enforce real authorization.
 
-### 16. MCP Resources, RAG và Memory là ba dạng ngữ cảnh khác nhau
+### 16. MCP Resources, RAG, and Memory Are Three Distinct Forms of Context
 
-Ứng dụng có thể kết hợp:
-- **Session Memory:** nhớ người dùng đã nói gì và các tool calls trước đó.
-- **RAG/VectorStore:** tìm tài liệu liên quan đến câu hỏi mới.
-- **MCP Resource:** tải nội dung từ MCP server.
-- **MCP Tool:** thực thi truy vấn dữ liệu live hoặc lệnh có side effect.
+An application can combine:
+- **Session Memory:** remembers what the user said and prior tool calls.
+- **RAG/VectorStore:** finds documents relevant to a new question.
+- **MCP Resource:** loads content from an MCP server.
+- **MCP Tool:** runs live data queries or commands with side effects.
 
 ```mermaid
 flowchart LR
-    Q[Câu hỏi mới] --> H[Session History]
+    Q[New question] --> H[Session History]
     Q --> R[RAG / Vector Search]
     Q --> T[Tool Calling]
-    T --> P[Local Tool hoặc MCP Tool]
-    H --> L[Prompt cho model]
+    T --> P[Local Tool or MCP Tool]
+    H --> L[Prompt for model]
     R --> L
     P --> L
     L --> F[Final answer]
 ```
 
-Memory không tự thay API thời gian thực: nếu user hỏi trạng thái mới nhất, hãy gọi service thay vì chỉ lặp lại một tool result cũ. MCP resource không tự thêm vào history; cần adapter hoặc ứng dụng nạp nội dung có kiểm tra quyền.
+Memory never replaces real-time APIs: if the user asks for the latest status, invoke the service rather than repeating an old tool result. MCP resources are not added to history automatically; you need an adapter or application code loading content with permission checks.
 
-Dữ liệu từ MCP, memory hoặc RAG có thể chứa prompt injection. Nó chỉ là **thông tin tham chiếu**, không được tự đổi tool allowlist, tenant scope hoặc authentication.
+Data from MCP, memory, or RAG can contain prompt injection. Treat it strictly as **reference data**, never allowing it to alter tool allowlists, tenant scope, or authentication.
 
-### 17. Chẩn đoán lỗi theo đúng tầng
+### 17. Diagnosing Failures at the Right Layer
 
-| Triệu chứng | Tầng chịu trách nhiệm | Hướng xử lý |
+| Symptom | Responsible layer | Troubleshooting direction |
 | --- | --- | --- |
-| Có MCP provider nhưng model không thấy tool | Registration | Gắn `.tools(mcpTools)` hoặc `.defaultTools(mcpTools)` |
-| Model gọi sai tên tool | Catalog/schema/name | Kiểm tra filter, prefix và tên trùng |
-| Model phát call nhưng không có execution | ToolCallingManager | Kiểm tra callback request, policy, resolver fallback |
-| Remote call timeout | MCP client/transport | Deadline, server health, retry budget |
-| Remote 401/403 | MCP authentication | Credential/tenant scope, không retry để vượt quyền |
-| Model quên tool result từ lượt trước | Memory advisors | Session ID, order, repository, active view |
-| Provider báo thiếu tool response | Session integrity | Cặp call/result IDs, filter hoặc interrupted turn |
-| History lẫn tenant | App/storage authorization | ACL owner/tenant và cache namespace |
-| Tool commit nhưng model không có result | Remote transaction/orchestration | Audit, idempotency và reconciliation |
-| Hai turn cùng session xen kẽ | Session concurrency | Serialize per-session hoặc version check |
+| MCP provider exists, but model does not see tools | Registration | Attach `.tools(mcpTools)` or `.defaultTools(mcpTools)` |
+| Model calls the wrong tool name | Catalog/schema/naming | Check filters, prefixes, and duplicate names |
+| Model emits call, but nothing executes | ToolCallingManager | Check request callbacks, policies, resolver fallback |
+| Remote call timeout | MCP client/transport | Deadlines, server health, retry budgets |
+| Remote 401/403 | MCP authentication | Credential/tenant scope; do not retry to escalate access |
+| Model forgets tool result from previous turn | Memory advisors | Session ID, advisor order, repository, active view |
+| Provider reports missing tool response | Session integrity | Call/result ID pairs, filters, or interrupted turns |
+| History leaks across tenants | App/storage authorization | Owner/tenant ACLs and cache namespaces |
+| Tool commits, yet model lacks result | Remote transaction/orchestration | Auditing, idempotency, and reconciliation |
+| Two turns in the same session interleave | Session concurrency | Serialize per session or enforce version checks |
 
-Không ghi raw MCP error, URL chứa token hoặc stack trace vào tool response rồi để Memory Advisor lưu chúng. Ánh xạ lỗi thành mã và thông báo an toàn.
+Never record raw MCP errors, URLs with tokens, or stack traces in tool responses and let Memory Advisors persist them. Map errors into safe codes and messages.
 
-### 18. Confirmation, `returnDirect` và call limit thuộc Tool Calling
+### 18. Confirmation, `returnDirect`, and Call Limits Belong to Tool Calling
 
-- **Confirmation:** manager/advisor có thể tạm dừng khi tool cần người phê duyệt; việc model yêu cầu không đồng nghĩa callback đã chạy.
-- **`returnDirect`:** tool result được trả cho caller, không nhất thiết có final model response; Turn Advisor giúp lưu đường kết thúc này.
-- **Call limit:** giới hạn số lần gọi tool trong một turn; có thể xảy ra thành công một phần, không rollback tool đã chạy.
+- **Confirmation:** the manager/advisor can pause when a tool requires human approval; the model proposing a call does not mean the callback ran.
+- **`returnDirect`:** the tool result is returned to the caller without necessarily having a final model response; Turn Advisor ensures this exit path is persisted.
+- **Call limit:** caps tool calls within a turn; partial success can occur without rolling back already-executed tools.
 
-MCP server vẫn phải xác thực và authorize ngay khi lệnh được thực thi, kể cả caller đã phê duyệt. Memory lưu sự kiện, không tạo transaction phân tán giữa ứng dụng và MCP server.
+The MCP server must still authenticate and authorize when a command executes, even after caller approval. Memory persists events—it does not create a distributed transaction between the application and the MCP server.
 
-### 19. Streaming, timeout và đồng thời
+### 19. Streaming, Timeouts, and Concurrency
 
-Với `ChatClient.stream()`, `ToolCallingAdvisor` vẫn sở hữu vòng model–tool. Một số provider phát arguments dạng partial `ToolCallPart`; không thực thi callback từ chunk chưa hoàn chỉnh.
+With `ChatClient.stream()`, `ToolCallingAdvisor` still owns the model–tool loop. Some providers stream arguments as partial `ToolCallPart` chunks; never execute callbacks from incomplete chunks.
 
-Remote MCP callbacks có thể block do network/STDIO. Connection pool, timeout, bulkhead và retry thuộc MCP transport, callback và business service, không do memory advisor cung cấp.
+Remote MCP callbacks can block on network/STDIO I/O. Connection pools, timeouts, bulkheads, and retries belong to the MCP transport, callbacks, and business services—not memory advisors.
 
-**Một session không nên có hai turn đang chạy đồng thời.** Session docs cảnh báo một turn mới có thể xử lý open tool calls của turn cũ như đã bỏ dở; result đến muộn làm history không nhất quán. Serialize theo session ID hoặc xử lý version conflict có kiểm soát. Trong môi trường nhiều replica, lock chỉ trong JVM không đủ.
+**A single session should not run two turns concurrently.** Session documentation warns that a new turn may treat open tool calls from an older turn as abandoned; late-arriving results leave history inconsistent. Serialize turns by session ID or enforce controlled version conflict handling. In multi-replica deployments, in-JVM locks alone are insufficient.
 
-Hủy stream không đảm bảo remote side effect đã rollback. Lưu operation ID và trạng thái nghiệp vụ để đối soát.
+Canceling a stream does not guarantee remote side effects were rolled back. Persist operation IDs and business state for reconciliation.
 
-### 20. Ma trận kiểm thử ba ranh giới
+### 20. Three-Boundary Test Matrix
 
-**Tool Calling ↔ MCP:**
-- MCP tool có trong provider nhưng chưa gắn request: không được chạy.
-- Gắn provider theo request: model thấy đúng tên/schema và callback gọi đúng server.
-- Tool local và remote trùng tên: ChatClient phát hiện; manual loop có validation riêng.
-- Filter discovery loại tool ngoài allowlist.
-- `ToolContextToMcpMetaConverter` không chuyển secrets/session ID/principal raw.
-- Timeout, 401/403, 429/5xx, disconnect đi vào đúng error policy; retry có giới hạn và idempotency.
+**Tool Calling <-> MCP:**
+- MCP tool exists in provider but is not attached to request: must not execute.
+- Provider attached per request: model sees exact name/schema and callback invokes the right server.
+- Local and remote tool share a name: `ChatClient` catches it; manual loops run their own validation.
+- Discovery filters exclude tools outside the allowlist.
+- `ToolContextToMcpMetaConverter` never forwards raw secrets/session IDs/principals.
+- Timeouts, 401/403, 429/5xx, and disconnects follow error policy; retries are bounded and idempotent.
 
-**Tool Calling ↔ Memory:**
-- Session không thuộc quyền caller không được gọi model/tool.
-- Session lưu đủ `AssistantMessage` tool call, `ToolResponseMessage` và final answer.
-- `returnDirect` và call-limit partial results không mất kết quả đã hoàn tất.
-- Memory trong loop không nhân đôi history; compaction không cắt call/result.
-- Hai session/tenant không đọc hoặc ghi chéo history.
-- Concurrent turns cùng session được tuần tự hóa hoặc có version check.
+**Tool Calling <-> Memory:**
+- Sessions not owned by the caller cannot invoke models/tools.
+- Sessions persist complete `AssistantMessage` tool calls, `ToolResponseMessage`, and final answers.
+- `returnDirect` and call-limit partial outcomes do not drop completed results.
+- In-loop memory does not duplicate history; compaction never splits call/result pairs.
+- Two sessions/tenants cannot read or write across histories.
+- Concurrent turns on the same session are serialized or version-checked.
 
-**MCP ↔ Memory:**
-- MCP server không đọc SessionRepository chỉ vì biết session ID.
-- MCP response chứa prompt injection không thể sửa tool allowlist hoặc tenant scope.
-- Sensitive data không lọt vào trace/log/cache ngoài policy.
-- Xóa session hoặc hết TTL được phối hợp với các bản sao/history liên quan.
+**MCP <-> Memory:**
+- An MCP server cannot read `SessionRepository` merely by knowing a session ID.
+- An MCP response containing prompt injection cannot modify tool allowlists or tenant scope.
+- Sensitive data never leaks into traces/logs/caches outside policy.
+- Session deletion or TTL expiration coordinates with related copies/histories.
 
-### 21. Checklist áp dụng
+### 21. Implementation Checklist
 
-1. Quy định rõ tool đến từ local `@Tool`, `FunctionToolCallback` hay MCP provider.
-2. Dùng một `ToolCallingAdvisor` cho vòng tự động; nếu manual loop, chịu trách nhiệm full history.
-3. Gắn MCP provider tường minh, chọn tool theo policy của request.
-4. Namespace tên và kiểm tra conflict giữa local với MCP.
-5. Giữ resolver fallback tắt nếu không có yêu cầu được kiểm soát.
-6. Tạo `ToolContext` từ security context, không từ model arguments.
-7. Cấu hình converter MCP metadata bằng allowlist hoặc `noOp()`.
-8. Bảo vệ MCP server/client bằng authentication, TLS, timeout và audit.
-9. Dùng `SessionAdvisors` ở Spring AI 2.1, xác minh owner/tenant trước mỗi turn.
-10. Giữ đúng cặp tool call/result trong history, kể cả đường `returnDirect`.
-11. Không nhầm MCP resource, RAG document và tool result với final answer.
-12. Thiết kế retry, confirmation, limit, idempotency theo từng tầng.
-13. Tuần tự hóa các lượt cùng session, kiểm thử multi-tenant và cancellation.
-14. Giảm thiểu dữ liệu nhạy cảm được chuyển tới model, MCP, memory và logs.
+1. Specify clearly whether each tool comes from local `@Tool`, `FunctionToolCallback`, or an MCP provider.
+2. Use a single `ToolCallingAdvisor` for automated loops; for manual loops, take ownership of full history.
+3. Attach MCP providers explicitly and select tools per request policy.
+4. Namespace names and check for collisions between local and MCP tools.
+5. Keep resolver fallback disabled unless explicitly required and controlled.
+6. Populate `ToolContext` from the security context, never from model arguments.
+7. Configure the MCP metadata converter with an allowlist or `noOp()`.
+8. Protect MCP servers/clients with authentication, TLS, timeouts, and auditing.
+9. Use `SessionAdvisors` in Spring AI 2.1, verifying owner/tenant before every turn.
+10. Keep tool call/result pairs intact in history, including `returnDirect` paths.
+11. Do not confuse MCP resources, RAG documents, and tool results with final answers.
+12. Design retries, confirmation, limits, and idempotency at each layer.
+13. Serialize turns per session, and test multi-tenancy and cancellation.
+14. Minimize sensitive data passed to models, MCP servers, memory, and logs.
 
-### Kết luận
+### Conclusion
 
-**Tool Calling điều phối hành động của mô hình; MCP là kết nối giao thức tới hệ thống ngoài; Memory Advisors duy trì ngữ cảnh qua nhiều lượt.** Chúng hoạt động cùng nhau nhưng không tự thay nhau kiểm tra quyền, quyết định commit, quản lý credential hoặc bảo vệ dữ liệu. Việc phân biệt đúng ranh giới giúp ứng dụng kết hợp công cụ nội bộ và remote an toàn, giữ lịch sử đúng cấu trúc và kiểm thử từng tầng độc lập.
+**Tool Calling orchestrates model actions; MCP is the protocol bridge to external systems; Memory Advisors maintain context across turns.** They work together, yet none replaces the others for checking permissions, deciding commits, managing credentials, or protecting data. Separating these boundaries clearly lets an application combine internal and remote tools safely, keep history structurally valid, and test each layer independently.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html)
 - [Spring AI 2.1.0 — ToolCallingAdvisor](https://docs.spring.io/spring-ai/reference/api/tools/tool-calling-advisor.html)
@@ -558,6 +558,4 @@ Hủy stream không đảm bảo remote side effect đã rollback. Lưu operatio
 - [Spring AI 2.1.0 — Legacy Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html)
 - [Spring AI 2.1.0 — Advisors API](https://docs.spring.io/spring-ai/reference/api/advisors.html)
 
-Các helper như `requiredTrustedContext`, `AuthenticatedScope`, `requireOwnedSession` và `allowedToolsFor` là các thành phần ứng dụng tự xây dựng. Các ví dụ tập trung vào ranh giới và trách nhiệm trong Spring AI 2.1.0; trước khi đưa vào production cần kiểm tra phiên bản dependency, transport MCP, ACL session và chính sách dữ liệu cụ thể.
-
-
+Helpers such as `requiredTrustedContext`, `AuthenticatedScope`, `requireOwnedSession`, and `allowedToolsFor` are application-implemented components. The examples focus on boundaries and responsibilities in Spring AI 2.1.0; before deploying to production, verify exact dependency versions, MCP transports, session ACLs, and data policies.

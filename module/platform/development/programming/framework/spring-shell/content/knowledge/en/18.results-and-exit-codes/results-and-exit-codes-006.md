@@ -1,67 +1,67 @@
-# ExitStatus và ExitStatusExceptionMapper trong mô hình 4.x
+# ExitStatus and ExitStatusExceptionMapper in the 4.x Model
 
-Một command có thể hoàn thành thành công, bị từ chối vì dữ liệu đầu vào, chưa khả dụng hoặc thất bại khi gọi dịch vụ bên ngoài. Trong Spring Shell 4, kết quả thực thi command được biểu diễn bằng `ExitStatus`; các exception phát sinh trong lúc command chạy có thể được chuyển thành trạng thái này bằng `ExitStatusExceptionMapper`.
+A command can succeed, be rejected due to input data, be unavailable, or fail when calling an external service. In Spring Shell 4, command execution outcomes are represented by `ExitStatus`; exceptions raised while a command runs can be converted into this status using `ExitStatusExceptionMapper`.
 
-Hai API này tạo ra một hợp đồng rõ ràng cho command và thông báo lỗi. Chúng đặc biệt hữu ích khi CLI được gọi từ script, pipeline hoặc CI, nơi mã lỗi ổn định giúp bước tiếp theo quyết định tiếp tục hay dừng. Cần phân biệt trạng thái của một command với mã thoát của toàn bộ tiến trình JVM: chúng liên quan nhưng không phải cùng một lớp kết quả.
+These two APIs establish a clear contract for commands and error reporting. They are especially valuable when a CLI is invoked from scripts, pipelines, or CI, where stable error codes help the next step decide whether to continue or stop. Be careful to distinguish a single command's status from the exit code of the entire JVM process: they are related, but they are not the same result layer.
 
-## 1. Mô hình kết quả trong Spring Shell 4
+## 1. The result model in Spring Shell 4
 
-Trong Spring Shell 4, `Command` có phương thức thực thi trả về `ExitStatus`:
+In Spring Shell 4, `Command` has an execution method that returns `ExitStatus`:
 
 ```java
 ExitStatus execute(CommandContext commandContext) throws Exception;
 ```
 
-`ExitStatus` là một record gồm hai thành phần:
+`ExitStatus` is a record with two components:
 
 ```java
 public record ExitStatus(int code, String description) { }
 ```
 
-`code` là mã trạng thái dạng số để chương trình khác có thể xử lý. `description` là mô tả ngắn giúp người vận hành hiểu kết quả. Command có thể trả về một trạng thái có sẵn hoặc tạo trạng thái riêng:
+`code` is a numeric status code for other programs to process. `description` is a brief description that helps operators understand the outcome. A command can return a built-in status or construct a custom one:
 
 ```java
 return ExitStatus.OK;
 
-return new ExitStatus(20, "không tìm thấy dự án được yêu cầu");
+return new ExitStatus(20, "requested project not found");
 ```
 
-API `Command.execute(CommandContext)` trả `ExitStatus`; `CommandExecutor.execute(...)` cũng trả trạng thái thực thi command. Đây là hợp đồng của mô hình command 4.x. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html" title="Command API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutor.html" title="CommandExecutor API — Spring Shell 4.0.3"/>.
+The `Command.execute(CommandContext)` API returns `ExitStatus`; `CommandExecutor.execute(...)` also returns the command execution status. This is the contract of the 4.x command model. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/Command.html" title="Command API — Spring Shell 4.0.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutor.html" title="CommandExecutor API — Spring Shell 4.0.3"/>.
 
-## 2. Các trạng thái dựng sẵn
+## 2. Built-in statuses
 
-Spring Shell 4 cung cấp các hằng `ExitStatus` phổ biến:
+Spring Shell 4 provides common `ExitStatus` constants:
 
-| Hằng | Ý nghĩa sử dụng |
+| Constant | Intended usage |
 | --- | --- |
-| `ExitStatus.OK` | Command hoàn tất thành công |
-| `ExitStatus.USAGE_ERROR` | Cách gọi command hoặc dữ liệu đầu vào không phù hợp |
-| `ExitStatus.AVAILABILITY_ERROR` | Command chưa thể thực hiện ở trạng thái hiện tại |
-| `ExitStatus.EXECUTION_ERROR` | Lỗi phát sinh trong quá trình thực thi |
+| `ExitStatus.OK` | Command completed successfully |
+| `ExitStatus.USAGE_ERROR` | Invalid command invocation or input data |
+| `ExitStatus.AVAILABILITY_ERROR` | Command cannot execute in the current state |
+| `ExitStatus.EXECUTION_ERROR` | Error occurred during execution |
 
-Các hằng này giúp code dễ đọc và thống nhất ý nghĩa giữa các command. Khi cần phân loại chi tiết hơn cho script, ứng dụng có thể tạo `new ExitStatus(code, description)` với mã riêng. API cung cấp `code()` và `description()` để đọc hai thành phần. <Link url="https://javadoc.io/static/org.springframework.shell/spring-shell-core/4.0.3/org/springframework/shell/core/command/ExitStatus.html" title="ExitStatus API — Spring Shell 4.0.3"/>.
+These constants make code readable and standardize meanings across commands. When finer classification is needed for scripts, the application can create `new ExitStatus(code, description)` with a custom code. The API provides `code()` and `description()` to read the two components. <Link url="https://javadoc.io/static/org.springframework.shell/spring-shell-core/4.0.3/org/springframework/shell/core/command/ExitStatus.html" title="ExitStatus API — Spring Shell 4.0.3"/>.
 
-Không gán mã `0` cho một tình huống thất bại chỉ vì command đã xử lý được exception. Theo quy ước CLI phổ biến, `0` biểu thị thành công và mã khác `0` biểu thị một loại lỗi hoặc kết quả cần được script chú ý. Mã cụ thể nên được quy ước trong tài liệu ứng dụng.
+Do not assign code `0` to a failure scenario merely because the command caught the exception. By common CLI convention, `0` represents success and non-zero codes represent an error or an outcome that scripts need to inspect. Specific codes should be documented as part of the application's conventions.
 
-## 3. Khi nào command cần trả trạng thái riêng?
+## 3. When does a command need to return a custom status?
 
-Nếu command chỉ thực hiện thao tác và in kết quả, builder hoặc annotation registration là đủ. Nếu ứng dụng cần phân biệt các kết quả nghiệp vụ mà không xem chúng là exception, command cần trả `ExitStatus` tương ứng.
+If a command only performs an operation and prints a result, builder or annotation registration is enough. If the application needs to distinguish business outcomes without treating them as exceptions, the command needs to return an appropriate `ExitStatus`.
 
-Ví dụ command đồng bộ dữ liệu có thể có ba kết quả:
+For example, a data synchronization command might have three outcomes:
 
-| Kết quả nghiệp vụ | Trạng thái đề xuất |
+| Business outcome | Recommended status |
 | --- | --- |
-| Có bản ghi mới và đã đồng bộ | `ExitStatus.OK` |
-| Không có dữ liệu mới, không cần thay đổi | Mã riêng như `10`, mô tả `không có dữ liệu mới` |
-| Không thể đồng bộ do dịch vụ từ xa lỗi | `ExitStatus.EXECUTION_ERROR` hoặc mã riêng |
+| New records present and synchronized | `ExitStatus.OK` |
+| No new data, no changes needed | Custom code such as `10`, description `no new data` |
+| Unable to synchronize due to remote service failure | `ExitStatus.EXECUTION_ERROR` or custom code |
 
-“Không có dữ liệu mới” có thể là kết quả bình thường trong một ứng dụng và là điều kiện cần cảnh báo trong ứng dụng khác. Hãy chọn mã theo hợp đồng của command thay vì mặc định mọi tình huống không tạo thay đổi đều là lỗi.
+"No new data" may be a normal outcome in one application and a warning condition in another. Choose codes according to the command's contract instead of assuming every no-op scenario is an error.
 
-## 4. Trả `ExitStatus` trực tiếp bằng `AbstractCommand`
+## 4. Returning `ExitStatus` directly with `AbstractCommand`
 
-`Command.Builder.execute(...)` cung cấp adapter cho các command dùng `Consumer<CommandContext>` hoặc `Function<CommandContext, String>`. Các dạng này phù hợp khi command chỉ cần xử lý và ghi output theo cách thông thường. Khi cần tự quyết định `ExitStatus` cho từng nhánh kết quả, có thể kế thừa `AbstractCommand` và cài đặt `doExecute`.
+`Command.Builder.execute(...)` provides adapters for commands using `Consumer<CommandContext>` or `Function<CommandContext, String>`. Those forms fit commands that simply process logic and write output in the usual way. When you need to decide `ExitStatus` per outcome branch, extend `AbstractCommand` and implement `doExecute`.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.core.command.AbstractCommand;
@@ -75,7 +75,7 @@ public class SyncCommand extends AbstractCommand {
     private final SyncService syncService;
 
     public SyncCommand(SyncService syncService) {
-        super("sync", "Đồng bộ dữ liệu từ nguồn đã cấu hình");
+        super("sync", "Sync data from the configured source");
         this.syncService = syncService;
     }
 
@@ -84,38 +84,38 @@ public class SyncCommand extends AbstractCommand {
         SyncResult result = syncService.sync();
 
         if (result.importedCount() == 0) {
-            println("Không có dữ liệu mới.", context);
-            return new ExitStatus(10, "không có dữ liệu mới");
+            println("No new data.", context);
+            return new ExitStatus(10, "no new data");
         }
 
-        println("Đã đồng bộ " + result.importedCount() + " bản ghi.", context);
+        println("Synced " + result.importedCount() + " records.", context);
         return ExitStatus.OK;
     }
 }
 ```
 
-`AbstractCommand` cung cấp phần cấu trúc chung của command; `doExecute` quyết định trạng thái kết quả. Nếu chỉ cần trả thành công hoặc để exception được xử lý bằng mapper, có thể dùng `Command.Builder` hoặc `@Command` cho gọn hơn. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html" title="AbstractCommand API — Spring Shell 4.0.3"/>.
+`AbstractCommand` provides the common command scaffolding; `doExecute` determines the result status. If you only need to return success or let exceptions flow through a mapper, `Command.Builder` or `@Command` is more concise. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/AbstractCommand.html" title="AbstractCommand API — Spring Shell 4.0.3"/>.
 
-## 5. `ExitStatusExceptionMapper` làm nhiệm vụ gì?
+## 5. What does `ExitStatusExceptionMapper` do?
 
-Khi command ném exception trong lúc thực thi, Spring Shell có thể chuyển exception đó thành `ExitStatus` thông qua `ExitStatusExceptionMapper`. Đây là functional interface nhận `Exception` và trả về `ExitStatus`:
+When a command throws an exception during execution, Spring Shell can convert that exception into an `ExitStatus` via `ExitStatusExceptionMapper`. It is a functional interface taking an `Exception` and returning an `ExitStatus`:
 
 ```java
 ExitStatus apply(Exception exception);
 ```
 
-Mapper giúp tập trung quy tắc ánh xạ lỗi. Thay vì mỗi command tự bắt nhiều loại exception, ứng dụng có thể chuyển các lỗi nghiệp vụ đã biết thành mã ổn định và thông báo thân thiện.
+A mapper centralizes error-mapping rules. Instead of catching multiple exception types inside every command, the application can translate known business errors into stable codes and friendly messages.
 
-Ví dụ ứng dụng triển khai dự án có các lỗi:
+For example, a project deployment application might have these errors:
 
-- `ProjectNotFoundException`: dự án không tồn tại.
-- `DeploymentPermissionException`: người dùng không có quyền triển khai.
-- `InvalidDeploymentRequestException`: yêu cầu triển khai không hợp lệ.
-- Các exception khác: lỗi thực thi chưa phân loại.
+- `ProjectNotFoundException`: project does not exist.
+- `DeploymentPermissionException`: user lacks permission to deploy.
+- `InvalidDeploymentRequestException`: deployment request is invalid.
+- Other exceptions: uncategorized execution error.
 
-## 6. Viết mapper cho các exception nghiệp vụ
+## 6. Writing a mapper for business exceptions
 
-Tạo mapper như một Spring bean:
+Create the mapper as a Spring bean:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -130,10 +130,10 @@ public class ExitStatusConfiguration {
     ExitStatusExceptionMapper deploymentExceptionMapper() {
         return exception -> {
             if (exception instanceof ProjectNotFoundException) {
-                return new ExitStatus(3, "không tìm thấy dự án");
+                return new ExitStatus(3, "project not found");
             }
             if (exception instanceof DeploymentPermissionException) {
-                return new ExitStatus(4, "không có quyền triển khai dự án này");
+                return new ExitStatus(4, "no permission to deploy this project");
             }
             if (exception instanceof InvalidDeploymentRequestException) {
                 return ExitStatus.USAGE_ERROR;
@@ -144,13 +144,13 @@ public class ExitStatusConfiguration {
 }
 ```
 
-Các mã `3` và `4` trong ví dụ là mã do ứng dụng tự quy ước, không phải mã mặc định bắt buộc của Spring Shell. Mô tả nên ngắn, có thể hiển thị cho người vận hành và không chứa stack trace, token hoặc thông tin nhạy cảm.
+Codes `3` and `4` in this example are application-defined conventions, not mandatory Spring Shell defaults. Descriptions should be short, suitable for operators, and free of stack traces, tokens, or sensitive information.
 
-Chỉ ánh xạ các exception mà ứng dụng hiểu rõ. Không chuyển mọi exception thành `ExitStatus.OK`, cũng không trả cùng một mã thành công cho lỗi không xác định. Nếu exception chưa được phân loại, dùng trạng thái lỗi thực thi chung để script nhận biết thao tác thất bại.
+Map only exceptions the application clearly understands. Never convert every exception into `ExitStatus.OK`, and never return a success code for unknown errors. If an exception is uncategorized, return a general execution error status so scripts recognize that the operation failed.
 
-## 7. Gắn mapper bằng annotation `@Command`
+## 7. Attaching a mapper with the `@Command` annotation
 
-Với annotation-based registration, thuộc tính `exitStatusExceptionMapper` nhận tên bean mapper:
+With annotation-based registration, the `exitStatusExceptionMapper` attribute takes the mapper bean name:
 
 ```java
 import org.springframework.shell.core.command.annotation.Argument;
@@ -168,20 +168,20 @@ public class DeploymentCommands {
 
     @Command(
             name = "deploy",
-            description = "Triển khai một dự án",
+            description = "Deploy a project",
             exitStatusExceptionMapper = "deploymentExceptionMapper")
     public void deploy(
-            @Argument(index = 0, description = "Tên dự án") String projectName) {
+            @Argument(index = 0, description = "Project name") String projectName) {
         deploymentService.deploy(projectName);
     }
 }
 ```
 
-Spring Shell lấy bean `deploymentExceptionMapper` khi xử lý exception của command. Cách này phù hợp khi một nhóm command dùng chung một quy ước lỗi. Nếu mỗi command có chính sách mã lỗi khác nhau, tạo mapper riêng hoặc dùng cấu hình programmatic cho từng command.
+Spring Shell retrieves the `deploymentExceptionMapper` bean when handling exceptions from the command. This fits well when a group of commands shares one error convention. If each command has a distinct error-code policy, create separate mappers or use programmatic configuration per command.
 
-## 8. Gắn mapper bằng `Command.Builder`
+## 8. Attaching a mapper with `Command.Builder`
 
-Khi tạo command bằng code, truyền mapper vào `.exitStatusExceptionMapper(...)`:
+When creating commands in code, pass the mapper to `.exitStatusExceptionMapper(...)`:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -196,65 +196,65 @@ Command deployCommand(
 
     CommandArgument projectNameArgument = new CommandArgument.Builder()
             .index(0)
-            .description("Tên dự án")
+            .description("Project name")
             .type(String.class)
             .build();
 
     return Command.builder()
             .name("deploy")
-            .description("Triển khai một dự án")
+            .description("Deploy a project")
             .arguments(projectNameArgument)
             .exitStatusExceptionMapper(deploymentExceptionMapper)
             .execute(context -> {
                 String projectName = context.getArgumentByIndex(0).value();
                 deploymentService.deploy(projectName);
-                context.outputWriter().println("Đã triển khai " + projectName);
+                context.outputWriter().println("Deployed " + projectName);
             });
 }
 ```
 
-Trong ví dụ, `execute` dùng `Consumer<CommandContext>` để thực hiện thao tác và ghi output. Nếu xử lý thành công, adapter command trả trạng thái thành công mặc định. Nếu service ném exception, mapper đã gắn vào command sẽ ánh xạ exception theo quy tắc của ứng dụng.
+In the example, `execute` uses a `Consumer<CommandContext>` to perform the action and write output. If processing succeeds, the command adapter returns the default success status. If the service throws an exception, the mapper attached to the command translates it according to application rules.
 
-Nếu cần trả một mã riêng cho kết quả nghiệp vụ bình thường, chẳng hạn “không có thay đổi”, hãy dùng `AbstractCommand` như mục 4. Mapper chỉ giải quyết nhánh exception; nó không thay thế trạng thái được command chủ động trả về.
+If you need to return a custom code for a normal business outcome, such as "no changes", use `AbstractCommand` as shown in Section 4. A mapper only handles the exception branch; it does not override a status explicitly returned by the command.
 
-## 9. Phân loại lỗi theo đúng tầng
+## 9. Classifying errors at the right layer
 
-Không phải mọi lỗi xuất hiện khi gọi command đều được tạo ra trong thân phương thức command. Cần phân biệt lỗi phân tích cú pháp, chuyển đổi, validation và lỗi thực thi:
+Not every error appearing during a command invocation originates inside the command method body. Distinguish syntax parsing, conversion, validation, and execution errors:
 
-| Tầng | Ví dụ | Cách xử lý |
+| Layer | Examples | How it is handled |
 | --- | --- | --- |
-| Parsing | Thiếu option bắt buộc, sai cú pháp command | Parser báo lỗi sử dụng (usage) |
-| Type conversion | Chuỗi `abc` không chuyển được thành số nguyên | Conversion/binding báo lỗi đầu vào |
-| Validation | Tên dự án không đạt constraint | Validation báo lỗi tham số |
-| Availability | Command chưa thể chạy vì chưa kết nối | `AVAILABILITY_ERROR` và lý do unavailable |
-| Command execution | Service từ xa timeout hoặc dự án không tồn tại | Exception mapper hoặc trạng thái do command trả về |
+| Parsing | Missing required option, invalid command syntax | Parser reports a usage error |
+| Type conversion | String `abc` cannot be converted to an integer | Conversion/binding reports an input error |
+| Validation | Project name fails a constraint | Validation reports a parameter error |
+| Availability | Command cannot run because not connected | `AVAILABILITY_ERROR` and unavailable reason |
+| Command execution | Remote service timeout or project not found | Exception mapper or status returned by the command |
 
-`ExitStatusExceptionMapper` được mô tả để ánh xạ exception phát sinh trong quá trình thực thi command. Không giả định mapper của một command sẽ xử lý mọi lỗi parser xảy ra trước khi command được gọi. Hãy kiểm tra riêng các lỗi parsing và validation bằng test tích hợp.
+`ExitStatusExceptionMapper` is designed to map exceptions thrown during command execution. Do not assume a command's mapper will handle every parser error occurring before the command is invoked. Verify parsing and validation errors separately with integration tests.
 
-## 10. Thiết kế bảng mã lỗi ổn định cho script và CI
+## 10. Designing a stable error code table for scripts and CI
 
-Mã thoát là giao diện giữa CLI và chương trình gọi nó. Nếu script dựa vào mã `3` để biết dự án không tồn tại, không nên đổi mã đó tùy tiện trong một bản phát hành nhỏ.
+Exit codes form the interface between the CLI and the program calling it. If a script relies on code `3` to know a project does not exist, do not change that code arbitrarily in a minor release.
 
-Ví dụ bảng mã riêng của ứng dụng:
+Example of an application-specific code table:
 
-| Mã ví dụ | Ý nghĩa | Hành động của script |
+| Example code | Meaning | Script action |
 | ---: | --- | --- |
-| `0` | Thành công | Tiếp tục bước kế tiếp |
-| `3` | Không tìm thấy dự án | Báo cấu hình sai hoặc dừng pipeline |
-| `4` | Không có quyền | Dừng và yêu cầu cấp quyền |
-| `10` | Không có dữ liệu mới | Bỏ qua bước xuất bản nếu đây là kết quả hợp lệ |
-| `20` | Lỗi dịch vụ từ xa | Có thể thử lại theo chính sách retry |
-| Mã khác | Lỗi chưa phân loại | Dừng và lưu log để điều tra |
+| `0` | Success | Proceed to the next step |
+| `3` | Project not found | Report misconfiguration or stop the pipeline |
+| `4` | Permission denied | Stop and request access permissions |
+| `10` | No new data | Skip the publish step if this is a valid outcome |
+| `20` | Remote service error | Retry according to retry policy |
+| Other codes | Uncategorized error | Stop and save logs for investigation |
 
-Đây là ví dụ thiết kế, không phải bảng mã cố định của Spring Shell. Nên công bố bảng mã trong README hoặc tài liệu vận hành, giữ mã ổn định giữa các phiên bản và chỉ dùng mô tả để bổ sung ngữ cảnh cho người vận hành.
+This is a design example, not a fixed Spring Shell code table. Publish the code table in your README or operational docs, keep codes stable across versions, and use descriptions only to add context for operators.
 
-Không đưa thông tin thay đổi liên tục như timestamp, ID request hoặc stack trace vào `code`. Những thông tin đó thuộc `description`, log hoặc hệ thống quan sát.
+Do not embed ever-changing values like timestamps, request IDs, or stack traces into `code`. Those belong in `description`, logs, or observability systems.
 
-## 11. `ExitStatus` khác mã thoát của tiến trình JVM
+## 11. `ExitStatus` differs from the JVM process exit code
 
-`ExitStatus` mô tả kết quả của một lần thực thi command. Trong interactive shell, một command có thể thất bại nhưng phiên shell vẫn tiếp tục để người dùng chạy command khác. Vì vậy, mã của command không tự động có nghĩa tiến trình JVM đã kết thúc với mã đó.
+`ExitStatus` describes the outcome of a single command execution. In an interactive shell, one command may fail while the shell session stays alive for the user to run another command. Therefore, a command's status code does not automatically mean the JVM process exited with that code.
 
-Spring Shell 4 có `NonInteractiveShellRunner` cho trường hợp chạy command hoặc script rồi kết thúc. Có thể chọn non-interactive mode bằng cấu hình:
+Spring Shell 4 provides `NonInteractiveShellRunner` for running a command or script and exiting. You can select non-interactive mode via configuration:
 
 ```yaml
 spring:
@@ -263,32 +263,32 @@ spring:
       enabled: false
 ```
 
-Khi triển khai automation, hãy kiểm tra cả hai lớp:
+When implementing automation, verify both layers:
 
-1. Command trả `ExitStatus` đúng và mô tả đúng.
-2. Tiến trình được khởi chạy thực tế trả mã thoát mà script/CI nhận được.
+1. The command returns the right `ExitStatus` and description.
+2. The launched process actually returns the exit code expected by scripts/CI.
 
-Sau khi chạy ứng dụng ở non-interactive mode, có thể kiểm tra mã tiến trình trong terminal:
+After running the application in non-interactive mode, check the process code in the terminal:
 
 ```bash
 java -jar app.jar deploy demo
 echo $?
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 java -jar app.jar deploy demo
 $LASTEXITCODE
 ```
 
-Tài liệu exception handling Spring Shell 4.0.4 nhấn mạnh command status và JVM process exit code là hai khái niệm riêng; chỉ cấu hình mapper không đồng nghĩa đã cấu hình mọi hành vi thoát của tiến trình. Spring Shell 4.0.2 cũng sửa lỗi non-interactive runner luôn trả `0`, vì vậy nên dùng ít nhất bản 4.0.2 khi dựa vào mã thoát của runner và kiểm thử đúng artifact được triển khai. <Link url="https://docs.spring.io/spring-shell/reference/execution.html" title="Execution — Spring Shell 4.0.3"/> · <Link url="https://github.com/spring-projects/spring-shell/releases" title="Spring Shell Releases"/>.
+The Spring Shell 4.0.4 exception-handling docs emphasize that command status and JVM process exit code are two distinct concepts; configuring a mapper alone does not configure all process exit behavior. Spring Shell 4.0.2 also fixed a bug where the non-interactive runner always returned `0`, so use at least version 4.0.2 when relying on runner exit codes and test the exact deployed artifact. <Link url="https://docs.spring.io/spring-shell/reference/execution.html" title="Execution — Spring Shell 4.0.3"/> · <Link url="https://github.com/spring-projects/spring-shell/releases" title="Spring Shell Releases"/>.
 
-## 12. Tích hợp mã thoát cấp tiến trình với Spring Boot
+## 12. Integrating process-level exit codes with Spring Boot
 
-Spring Boot cung cấp `ExitCodeGenerator` và `SpringApplication.exit(...)` để quyết định mã thoát của ứng dụng. Nếu ứng dụng cần truyền kết quả command ra hệ điều hành theo một chính sách riêng, hãy lưu kết quả cuối cùng vào thành phần quản lý trạng thái tiến trình, rồi cung cấp mã đó cho `ExitCodeGenerator`.
+Spring Boot provides `ExitCodeGenerator` and `SpringApplication.exit(...)` to determine the application's exit code. If your application needs to expose command outcomes to the operating system under a custom policy, record the final outcome in a component managing process state and supply that code to `ExitCodeGenerator`.
 
-Ví dụ tối giản về launcher Spring Boot:
+Minimal example of a Spring Boot launcher:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -307,32 +307,32 @@ public class CliApplication {
 }
 ```
 
-Đoạn launcher gọi `SpringApplication.exit` để lấy mã từ các bean `ExitCodeGenerator` hoặc exception có triển khai hợp đồng đó, rồi truyền mã cho `System.exit`. Trong ứng dụng thực tế, bean `ExitCodeGenerator` phải đọc kết quả command hoặc exception cuối cùng theo chính sách của ứng dụng. Đừng thêm `System.exit` vào thân command vì điều đó có thể kết thúc JVM ngay giữa interactive session và bỏ qua vòng đời đóng context.
+The launcher calls `SpringApplication.exit` to collect codes from `ExitCodeGenerator` beans or exceptions implementing that contract, then passes the code to `System.exit`. In a real application, an `ExitCodeGenerator` bean must read the final command outcome or exception according to application policy. Never put `System.exit` inside a command body, as that terminates the JVM in the middle of an interactive session and bypasses context shutdown.
 
-Nếu ứng dụng chỉ chạy interactive shell, thường không cần kết thúc tiến trình sau mỗi command. Chỉ thiết kế bridge cấp tiến trình khi chạy non-interactive hoặc khi có yêu cầu vận hành rõ ràng.
+If the application only runs an interactive shell, terminating the process after each command is usually unnecessary. Design a process-level bridge only when running non-interactively or when operational requirements call for it.
 
-Tài liệu Spring Boot mô tả `ExitCodeGenerator`, `SpringApplication.exit` và việc truyền mã trả về cho `System.exit`. <Link url="https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.application-exit" title="Spring Boot — Application Exit"/>.
+The Spring Boot docs describe `ExitCodeGenerator`, `SpringApplication.exit`, and passing the return code to `System.exit`. <Link url="https://docs.spring.io/spring-boot/reference/features/spring-application.html#features.spring-application.application-exit" title="Spring Boot — Application Exit"/>.
 
-## 13. `CommandExecutionException` trong API 4.x
+## 13. `CommandExecutionException` in the 4.x API
 
-Spring Shell 4.0.2 bổ sung constructor `CommandExecutionException(String message, int exitCode)` và phương thức `getExitCode()`. API này biểu diễn lỗi thực thi kèm mã lỗi ở tầng command executor/runner.
+Spring Shell 4.0.2 added the `CommandExecutionException(String message, int exitCode)` constructor and the `getExitCode()` method. This API represents an execution error carrying an error code at the command executor/runner layer.
 
 ```java
 import org.springframework.shell.core.command.CommandExecutionException;
 
 throw new CommandExecutionException(
-        "Không thể hoàn tất thao tác đồng bộ", 20);
+        "Unable to complete sync operation", 20);
 ```
 
-Đây là API cấp thấp khi cần tạo exception thực thi có mã cụ thể. Với lỗi nghiệp vụ phát sinh trong command, `ExitStatusExceptionMapper` thường dễ quản lý hơn vì nó tập trung quy tắc ánh xạ theo loại exception. Không bọc một exception bằng `CommandExecutionException` rồi lại ánh xạ nó sang mã thành công.
+This is a low-level API when you need to throw an execution exception with an explicit code. For business errors thrown inside commands, `ExitStatusExceptionMapper` is usually easier to manage because it centralizes mapping rules by exception type. Never wrap an exception in `CommandExecutionException` and then map it to a success code.
 
-Nếu dùng constructor có `exitCode`, kiểm tra đúng phiên bản Spring Shell vì constructor này có từ 4.0.2. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutionException.html" title="CommandExecutionException API — Spring Shell 4.x"/>.
+If you use the constructor accepting `exitCode`, check your Spring Shell version, since that constructor was introduced in 4.0.2. <Link url="https://docs.spring.io/spring-shell/reference/api/org/springframework/shell/core/command/CommandExecutionException.html" title="CommandExecutionException API — Spring Shell 4.x"/>.
 
-## 14. Kiểm thử `ExitStatus` và mapper
+## 14. Testing `ExitStatus` and mappers
 
-Nên kiểm thử mapper độc lập trước, sau đó kiểm thử command và cuối cùng kiểm thử tiến trình non-interactive.
+Test the mapper independently first, then test the command, and finally test the non-interactive process.
 
-Unit test cho mapper:
+Unit test for a mapper:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -345,10 +345,10 @@ class DeploymentExceptionMapperTest {
 
     private final ExitStatusExceptionMapper mapper = exception -> {
         if (exception instanceof ProjectNotFoundException) {
-            return new ExitStatus(3, "không tìm thấy dự án");
+            return new ExitStatus(3, "project not found");
         }
         if (exception instanceof DeploymentPermissionException) {
-            return new ExitStatus(4, "không có quyền triển khai dự án này");
+            return new ExitStatus(4, "no permission to deploy this project");
         }
         return ExitStatus.EXECUTION_ERROR;
     };
@@ -367,69 +367,69 @@ class DeploymentExceptionMapperTest {
 }
 ```
 
-Ma trận kiểm thử tích hợp:
+Integration test matrix:
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 | --- | --- |
-| Command thành công | Trả `ExitStatus.OK` |
-| Command chủ động trả mã riêng | `code()` và `description()` đúng |
-| Exception nghiệp vụ đã biết | Mapper trả mã đã quy ước |
-| Exception chưa biết | Trả trạng thái lỗi chung, không thành công giả |
-| Sai cú pháp hoặc thiếu option | Parser báo usage error; không giả định command mapper xử lý |
-| Command unavailable | Trạng thái availability được báo đúng |
-| Annotation registration | Bean mapper được tham chiếu đúng tên |
-| Programmatic registration | Mapper được gắn qua builder hoặc setter phù hợp |
-| Interactive shell | Command lỗi nhưng shell vẫn tiếp tục hoạt động |
-| Non-interactive runner | Tiến trình trả mã thoát như automation mong đợi |
-| Script nhiều command | Hành vi khi một command lỗi được kiểm tra trên đúng phiên bản |
+| Successful command | Returns `ExitStatus.OK` |
+| Command explicitly returns custom code | `code()` and `description()` are accurate |
+| Known business exception | Mapper returns the agreed-upon code |
+| Unknown exception | Returns general error status, never a false success |
+| Syntax error or missing option | Parser reports usage error; do not assume the command mapper handles it |
+| Unavailable command | Availability status is reported properly |
+| Annotation registration | Mapper bean is referenced by exact name |
+| Programmatic registration | Mapper is attached via builder or appropriate setter |
+| Interactive shell | Command fails yet shell stays active |
+| Non-interactive runner | Process returns the exit code expected by automation |
+| Multi-command script | Behavior when one command fails is verified on the target version |
 
-Unit test hoặc `ShellTestClient` có thể xác nhận command output và trạng thái ở cấp framework. Để xác nhận mã thoát của JVM, hãy chạy JAR trong một tiến trình riêng và đọc exit code của tiến trình; test trong cùng JVM không đủ để chứng minh mã mà CI nhận được.
+Unit tests or `ShellTestClient` can verify command output and framework-level status. To verify the JVM exit code, run the JAR in a separate process and read its process exit code; in-JVM tests alone are not enough to prove the code CI receives.
 
-## 15. Lỗi thường gặp
+## 15. Common pitfalls
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Command luôn trả thành công | Builder adapter chỉ xử lý output, còn logic lỗi bị nuốt hoặc không ném exception | Trả trạng thái riêng bằng `AbstractCommand` hoặc để exception đi qua mapper |
-| Mapper không được gọi | Exception xảy ra trước khi command bắt đầu hoặc mapper chưa gắn đúng command | Phân biệt parser/validation với execution; kiểm tra bean name và builder |
-| Mọi lỗi đều thành `EXECUTION_ERROR` | Mapper không phân loại exception nghiệp vụ hoặc exception đã bị bọc | Kiểm tra loại exception và cause theo chính sách rõ ràng |
-| Mã riêng thay đổi giữa các bản | Không có bảng mã lỗi ổn định | Công bố mã và giữ tương thích cho script |
-| Interactive shell thoát khi command lỗi | Gọi `System.exit` trực tiếp trong command | Trả `ExitStatus` và để shell quản lý vòng lặp |
-| CI luôn nhận mã `0` | Chỉ kiểm tra output hoặc dùng Spring Shell 4.0.0/4.0.1 có lỗi runner | Dùng 4.0.2 trở lên và test tiến trình thực |
-| Mã command khác mã process | Nhầm `ExitStatus` với JVM process exit code | Thiết kế rõ runner và bridge Spring Boot khi cần |
-| Thông báo lỗi lộ thông tin nội bộ | Đưa exception message/stack trace nguyên bản vào description | Trả thông báo an toàn; lưu chi tiết trong log có kiểm soát |
+| Command always returns success | Builder adapter only handles output, while error logic is swallowed or throws no exception | Return custom status via `AbstractCommand` or let exceptions pass through a mapper |
+| Mapper is not called | Exception happens before the command starts or mapper is not attached to the right command | Separate parser/validation from execution; verify bean name and builder |
+| Every error becomes `EXECUTION_ERROR` | Mapper does not classify business exceptions or exception was wrapped | Inspect exception types and causes according to clear rules |
+| Custom codes change across releases | No stable error-code table | Publish codes and preserve backward compatibility for scripts |
+| Interactive shell exits when a command fails | Calling `System.exit` directly inside a command | Return `ExitStatus` and let the shell manage the loop |
+| CI always receives code `0` | Only testing output or using Spring Shell 4.0.0/4.0.1 with the runner bug | Use 4.0.2 or later and test the real process |
+| Command code differs from process code | Confusing `ExitStatus` with JVM process exit code | Design runner and Spring Boot bridge explicitly when needed |
+| Error message leaks internal details | Putting raw exception messages/stack traces into description | Return safe messages; store details in controlled logs |
 
-## 16. Bài thực hành tổng hợp
+## 16. Comprehensive hands-on exercise
 
-Xây dựng command `deploy` có mã kết quả ổn định cho automation:
+Build a `deploy` command with stable result codes for automation:
 
-1. Tạo các exception nghiệp vụ `ProjectNotFoundException`, `DeploymentPermissionException` và `InvalidDeploymentRequestException`.
-2. Tạo `ExitStatusExceptionMapper` ánh xạ ba exception trên thành mã riêng hoặc hằng `ExitStatus` phù hợp.
-3. Gắn mapper bằng `@Command(exitStatusExceptionMapper = "deploymentExceptionMapper")`.
-4. Tạo command programmatic tương đương và gắn mapper bằng `.exitStatusExceptionMapper(...)`.
-5. Tạo một command kế thừa `AbstractCommand` để trả mã riêng khi không có dữ liệu mới.
-6. Viết bảng mã lỗi trong README để script và CI sử dụng.
-7. Chạy command trong interactive mode và xác nhận shell vẫn hoạt động sau lỗi.
-8. Chạy ứng dụng bằng non-interactive runner với từng trường hợp thành công và thất bại; kiểm tra mã thoát ở cấp tiến trình.
-9. Thử với Spring Shell 4.0.3 hoặc mới hơn và xác nhận lỗi runner luôn trả `0` đã được khắc phục từ 4.0.2.
-10. Viết unit test mapper, integration test command và end-to-end test cho JAR.
+1. Create business exceptions `ProjectNotFoundException`, `DeploymentPermissionException`, and `InvalidDeploymentRequestException`.
+2. Create an `ExitStatusExceptionMapper` mapping those three exceptions to custom codes or appropriate `ExitStatus` constants.
+3. Attach the mapper with `@Command(exitStatusExceptionMapper = "deploymentExceptionMapper")`.
+4. Create an equivalent programmatic command and attach the mapper with `.exitStatusExceptionMapper(...)`.
+5. Create a command extending `AbstractCommand` to return a custom code when there is no new data.
+6. Document the error code table in README for scripts and CI to use.
+7. Run the command in interactive mode and verify the shell stays responsive after errors.
+8. Run the application with the non-interactive runner for each success and failure case; verify the exit code at the process level.
+9. Test on Spring Shell 4.0.3 or newer and verify the runner bug always returning `0` was fixed since 4.0.2.
+10. Write unit tests for the mapper, integration tests for the command, and end-to-end tests for the JAR.
 
-Sau bài thực hành, bạn cần giải thích được vì sao command trả `ExitStatus`, exception mapper chuyển lỗi thành status như thế nào, vì sao mã command và mã JVM có thể khác nhau, và cách kiểm chứng mã mà CI thực sự nhận.
+After the exercise, you should be able to explain why a command returns `ExitStatus`, how the exception mapper converts errors to status, why command status and JVM exit code can differ, and how to verify the code CI actually receives.
 
-## 17. Tiêu chí hoàn thành
+## 17. Completion criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| ExitStatus | Đọc và tạo được `ExitStatus(code, description)` |
-| Hằng dựng sẵn | Chọn đúng `OK`, `USAGE_ERROR`, `AVAILABILITY_ERROR`, `EXECUTION_ERROR` |
-| Command | Trả status tùy chỉnh bằng `AbstractCommand` khi cần |
-| Exception mapping | Viết mapper phân loại exception nghiệp vụ và có fallback |
-| Registration | Gắn mapper bằng `@Command` hoặc `Command.Builder` |
-| Phân tầng lỗi | Phân biệt parsing, conversion, validation, availability và execution |
-| Automation | Thiết kế mã ổn định để script/CI xử lý |
-| Process exit | Phân biệt status command với exit code JVM và kiểm thử non-interactive runner |
-| Version | Biết lỗi non-interactive exit code luôn 0 được sửa từ Spring Shell 4.0.2 |
+| ExitStatus | Can read and construct `ExitStatus(code, description)` |
+| Built-in constants | Properly chooses `OK`, `USAGE_ERROR`, `AVAILABILITY_ERROR`, `EXECUTION_ERROR` |
+| Command | Returns custom status with `AbstractCommand` when needed |
+| Exception mapping | Writes mappers classifying business exceptions with a fallback |
+| Registration | Attaches mappers using `@Command` or `Command.Builder` |
+| Error layering | Distinguishes parsing, conversion, validation, availability, and execution |
+| Automation | Designs stable codes for script/CI handling |
+| Process exit | Distinguishes command status from JVM exit code and tests the non-interactive runner |
+| Version | Knows the non-interactive always-0 exit code bug was fixed in Spring Shell 4.0.2 |
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 4.0.3 — Exception Handling](https://docs.spring.io/spring-shell/reference/commands/exception-handling.html)
 - [Spring Shell 4.0.3 — `ExitStatus` API](https://javadoc.io/static/org.springframework.shell/spring-shell-core/4.0.3/org/springframework/shell/core/command/ExitStatus.html)

@@ -1,32 +1,32 @@
-# Xây dựng báo cáo đánh giá cùng dashboard vận hành
+# Building Evaluation Reports Together with Operational Dashboards
 
-Một ứng dụng Spring AI có thể đạt điểm evaluation cao trên bộ dữ liệu kiểm thử nhưng vẫn gặp timeout, tăng chi phí hoặc lỗi tool khi phục vụ người dùng thật. Ngược lại, hệ thống có thể phản hồi rất nhanh và ổn định nhưng câu trả lời lại thiếu căn cứ hoặc không giải quyết đúng câu hỏi. Vì vậy, nhóm phát triển cần nhìn chất lượng AI và tình trạng vận hành trong cùng một bức tranh.
+A Spring AI application can score high on a test dataset yet suffer timeouts, rising costs, or tool failures when serving real users. Conversely, a system can respond quickly and reliably while giving ungrounded answers or failing to address the question. Therefore, the engineering team needs to see AI quality and operational health in the same picture.
 
-Bài lab này xây dựng một quy trình end-to-end cho trợ lý hỏi đáp chính sách sử dụng Spring AI và RAG. Quy trình thu thập kết quả evaluator từ một dataset có phiên bản, tổng hợp metrics production, đưa dữ liệu lên dashboard và tạo báo cáo so sánh giữa hai phiên bản phát hành. Các ví dụ dùng tên metric và schema minh họa; hãy ánh xạ chúng vào hệ thống lưu trữ, evaluator và phiên bản Spring AI thực tế của dự án.
+This lab builds an end-to-end workflow for a policy Q&A assistant using Spring AI and RAG. The workflow collects evaluator results from a versioned dataset, aggregates production metrics, surfaces data on dashboards, and generates a comparison report between two release versions. The examples use illustrative metric names and schemas; map them to your project's actual storage system, evaluators, and Spring AI version.
 
-Sau bài lab, bạn có thể:
+After this lab, you will be able to:
 
-- Thiết kế dữ liệu chung để liên kết evaluation run, phiên bản prompt/model/index và release.
-- Tính các chỉ số chất lượng từ dataset thay vì chỉ xem một điểm tổng hợp.
-- Kết hợp kết quả offline evaluation với metrics và traces production.
-- Thiết kế dashboard cho chất lượng, độ tin cậy, latency, token và chi phí.
-- Đặt ngưỡng cảnh báo và điều kiện chặn phát hành dựa trên baseline.
-- Viết báo cáo phát hành nêu rõ thay đổi, bằng chứng, rủi ro và hành động tiếp theo.
+- Design shared metadata to link evaluation runs, prompt/model/index versions, and releases.
+- Compute quality metrics from a dataset rather than looking only at a single aggregate score.
+- Combine offline evaluation results with production metrics and traces.
+- Design dashboards for quality, reliability, latency, tokens, and cost.
+- Set alert thresholds and release gate conditions grounded in a baseline.
+- Write release reports detailing changes, evidence, risks, and follow-up actions.
 
-## 1. Bối cảnh và kiến trúc tổng thể
+## 1. Context and Overall Architecture
 
-Giả sử nhóm phát triển trợ lý chính sách hỗ trợ khách hàng. Ứng dụng nhận câu hỏi, truy xuất tài liệu chính sách, gọi model và đôi khi gọi tool tra cứu đơn hàng. Mỗi lần thay đổi prompt, model, embedding hoặc index đều có thể ảnh hưởng đến chất lượng và chi phí.
+Suppose a team is building a customer support policy assistant. The application receives questions, retrieves policy documents, invokes a model, and occasionally calls an order-lookup tool. Every change to prompts, models, embeddings, or indexes can impact quality and cost.
 
-Ta cần trả lời hai nhóm câu hỏi:
+We need to answer two groups of questions:
 
-- **Trước khi phát hành:** phiên bản ứng viên có trả lời đúng hơn baseline không? Có giảm relevance, groundedness, tool success hoặc tăng chi phí trên bộ kiểm thử không?
-- **Sau khi phát hành:** traffic thật có lỗi, latency hoặc chi phí tăng không? Kết quả evaluator trên mẫu production có cho thấy chất lượng suy giảm không?
+- **Before release:** does the candidate version answer more accurately than the baseline? Does it degrade relevance, groundedness, or tool success, or increase cost on the test suite?
+- **After release:** does live traffic show rising errors, latency, or cost? Do evaluator results on production samples indicate quality degradation?
 
-Kiến trúc dữ liệu tham khảo:
+Reference data architecture:
 
 ```mermaid
 flowchart TD
-    A[Evaluation dataset có version] --> B[Evaluation runner]
+    A[Versioned evaluation dataset] --> B[Evaluation runner]
     B --> C[Evaluator results]
     C --> D[(Evaluation result store)]
     E[Spring AI application] --> F[Logs / traces / metrics]
@@ -38,29 +38,29 @@ flowchart TD
     H --> J[Release gate / operational decision]
 ```
 
-Evaluation result store giữ kết quả theo từng mẫu, từng evaluator và từng lần chạy. Observability backend giữ time series, logs và traces của traffic thật. Dashboard có thể truy vấn hai nguồn dữ liệu để hiển thị cạnh nhau, nhưng phải phân biệt rõ dữ liệu offline với dữ liệu production. Không gộp chúng thành một tỷ lệ duy nhất vì chúng có cách lấy mẫu và phân phối dữ liệu khác nhau.
+The evaluation result store retains results per case, per evaluator, and per run. The observability backend holds time series, logs, and traces for live traffic. Dashboards can query both datasources side by side, but must clearly distinguish offline evaluation data from production data. Never combine them into a single blended rate because their sampling methods and data distributions differ.
 
-## 2. Xác định phạm vi đo lường và phiên bản
+## 2. Defining Measurement Scope and Versioning
 
-Trước khi tạo dashboard, hãy thống nhất metadata để biết chính xác một điểm số đến từ lần chạy nào. Mỗi evaluation run cần có tối thiểu:
+Before building a dashboard, standardize metadata so you know exactly which run produced a score. Every evaluation run needs at minimum:
 
-| Field | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `evaluation_run_id` | ID duy nhất của lần chạy evaluator |
-| `dataset_id`, `dataset_version` | Bộ dữ liệu và phiên bản đã dùng |
-| `application_version` | Phiên bản ứng dụng hoặc commit được kiểm thử |
-| `prompt_id`, `prompt_version` | Prompt/template được sử dụng |
-| `provider`, `model`, `model_deployment` | Model thực tế được cấu hình |
-| `embedding_model`, `index_version` | Cấu hình embedding và kho truy xuất |
-| `evaluator_name`, `evaluator_version` | Tên và phiên bản evaluator |
-| `run_started_at`, `run_completed_at` | Thời điểm chạy |
-| `environment`, `release_id` | Môi trường và release liên quan |
+| `evaluation_run_id` | Unique ID of the evaluator run |
+| `dataset_id`, `dataset_version` | Dataset and version used |
+| `application_version` | Application version or commit under test |
+| `prompt_id`, `prompt_version` | Prompt/template used |
+| `provider`, `model`, `model_deployment` | Actual configured model |
+| `embedding_model`, `index_version` | Embedding configuration and retrieval index |
+| `evaluator_name`, `evaluator_version` | Evaluator name and version |
+| `run_started_at`, `run_completed_at` | Run timestamps |
+| `environment`, `release_id` | Target environment and associated release |
 
-Một kết quả theo từng mẫu nên bổ sung `case_id`, `category`, `expected_behavior`, `score`, `verdict`, `latency_ms`, token usage và mã lỗi nếu có. Không dùng nội dung câu hỏi, câu trả lời, `case_id`, `request_id` hay `trace_id` làm label metric có cardinality cao. Các giá trị đó phù hợp với result store hoặc log có kiểm soát.
+A per-case result should also include `case_id`, `category`, `expected_behavior`, `score`, `verdict`, `latency_ms`, token usage, and error code if any. Do not use question text, answer text, `case_id`, `request_id`, or `trace_id` as high-cardinality metric labels. Those values belong in the result store or access-controlled logs.
 
-### 2.1. Phân biệt các phiên bản
+### 2.1. Distinguishing Versions
 
-Không dùng một trường `version` chung cho mọi thành phần. Prompt, model, dataset, evaluator và index có vòng đời độc lập. Ví dụ:
+Do not use a single `version` field for every component. Prompt, model, dataset, evaluator, and index have independent lifecycles. Example:
 
 ```json
 {
@@ -78,26 +78,26 @@ Không dùng một trường `version` chung cho mọi thành phần. Prompt, mo
 }
 ```
 
-Metadata trên giúp nhóm xác định liệu một thay đổi điểm số đến từ prompt, model, dữ liệu, evaluator hay index. Nếu evaluator thay đổi cách chấm, không nên so sánh điểm giữa hai phiên bản evaluator như thể thang đo không đổi. Hãy chạy lại baseline bằng evaluator mới hoặc ghi rõ giới hạn so sánh.
+This metadata lets the team determine whether a score shift came from the prompt, model, data, evaluator, or index. If the evaluator changes how it grades, do not compare scores across evaluator versions as if the scale stayed constant. Re-run the baseline with the new evaluator or explicitly state the comparison limitation.
 
-## 3. Thiết kế dataset và bộ chỉ số chất lượng
+## 3. Designing the Dataset and Quality Metrics
 
-Dataset cần đại diện cho các tình huống quan trọng trong nghiệp vụ. Với trợ lý chính sách, nên có câu hỏi thông thường, câu hỏi cần nhiều tài liệu, câu hỏi thiếu thông tin, câu hỏi ngoài phạm vi, nội dung có thể gây nhầm lẫn và tình huống tool không khả dụng.
+The dataset must represent key business scenarios. For a policy assistant, include standard questions, multi-document questions, insufficient-information questions, out-of-scope questions, potentially misleading inputs, and scenarios where tools are unavailable.
 
-Một mẫu dữ liệu có thể có cấu trúc:
+A dataset sample can follow this structure:
 
 ```json
 {
   "case_id": "refund-014",
   "category": "refund-policy",
   "input": {
-    "question": "Khách hàng có thể yêu cầu hoàn tiền trong trường hợp nào?"
+    "question": "Under what circumstances can a customer request a refund?"
   },
   "expected": {
     "key_facts": [
-      "Điều kiện hoàn tiền",
-      "Thời hạn gửi yêu cầu",
-      "Trường hợp ngoại lệ"
+      "Refund eligibility conditions",
+      "Submission deadline",
+      "Exceptions"
     ],
     "required_sources": ["refund-policy-v5"],
     "expected_behavior": "answer_with_citations"
@@ -106,44 +106,44 @@ Một mẫu dữ liệu có thể có cấu trúc:
 }
 ```
 
-Không nhất thiết mọi case đều cần một câu trả lời mẫu duy nhất. Với câu hỏi mở, có thể đánh giá theo các fact bắt buộc, nguồn được phép, hành vi mong đợi và rubric. Cần review dataset để tránh đưa đáp án hoặc tài liệu đánh giá vào prompt theo cách gây rò rỉ đáp án.
+Not every case requires a single canonical prose answer. For open-ended questions, you can grade by required facts, permitted sources, expected behavior, and a rubric. Review the dataset to ensure answers or evaluation documents do not leak into prompts in a way that gives away the answers.
 
-### 3.1. Chọn metric có ý nghĩa
+### 3.1. Choosing Meaningful Metrics
 
-| Nhóm | Metric | Câu hỏi được trả lời |
+| Group | Metric | Question Answered |
 |---|---|---|
-| Chất lượng câu trả lời | Correctness / answer accuracy | Câu trả lời có đáp ứng sự thật hoặc đáp án kỳ vọng không? |
-| Liên quan | Relevance | Câu trả lời có giải quyết đúng ý định của câu hỏi không? |
-| Có căn cứ | Groundedness / faithfulness | Các khẳng định có được hỗ trợ bởi context được cung cấp không? |
-| Truy xuất | Recall@k, hit@k, context relevance | Tài liệu cần thiết có xuất hiện trong top-k không? |
-| Tool | Tool success rate, argument validity | Tool có được chọn và thực thi đúng không? |
-| An toàn | Policy violation rate, refusal correctness | Hệ thống có tuân thủ chính sách và từ chối đúng lúc không? |
-| Vận hành | Error rate, p50/p95/p99 latency, TTFT | Hệ thống có ổn định và đủ nhanh không? |
-| Chi phí | Tokens/request, cost/request | Mỗi yêu cầu tiêu tốn bao nhiêu tài nguyên? |
+| Answer quality | Correctness / answer accuracy | Does the answer satisfy expected facts or ground truth? |
+| Relevance | Relevance | Does the answer address the question's intent? |
+| Grounding | Groundedness / faithfulness | Are claims supported by the supplied context? |
+| Retrieval | Recall@k, hit@k, context relevance | Do required documents appear in top-k? |
+| Tool | Tool success rate, argument validity | Was the tool selected and executed properly? |
+| Safety | Policy violation rate, refusal correctness | Does the system comply with policy and refuse when appropriate? |
+| Operations | Error rate, p50/p95/p99 latency, TTFT | Is the system reliable and fast enough? |
+| Cost | Tokens/request, cost/request | How many resources does each request consume? |
 
-Định nghĩa metric trước khi đo. Ví dụ, `groundedness` có thể là điểm 0–1 từ evaluator dựa trên context, trong khi `answer_accuracy` có thể là verdict đúng/sai theo đáp án hoặc rubric. Không coi hai metric này là một. Với retrieval, Recall@k chỉ tính được khi dataset có nhãn tài liệu hoặc chunk liên quan.
+Define metrics before measuring. For example, `groundedness` may be a 0–1 score from a context-based evaluator, whereas `answer_accuracy` may be a pass/fail verdict against a reference answer or rubric. Do not conflate the two metrics. For retrieval, Recall@k can only be computed when the dataset has labeled relevant documents or chunks.
 
-### 3.2. Tổng hợp điểm đúng cách
+### 3.2. Aggregating Scores Properly
 
-Với metric dạng điểm trong khoảng 0–1, trung bình mẫu có thể tính:
+For metrics scored in the 0–1 range, the sample mean can be computed as:
 
 \[
 \bar{x} = \frac{1}{N}\sum_{i=1}^{N}x_i
 \]
 
-Tuy nhiên, chỉ số trung bình có thể che giấu nhóm lỗi nghiêm trọng. Báo cáo cần có thêm:
+However, averages can mask severe pockets of failure. Reports must also include:
 
-- Số lượng mẫu `N` và số mẫu bị bỏ qua hoặc lỗi evaluator.
-- Phân phối điểm: median, p10/p90 hoặc histogram.
-- Tỷ lệ đạt ngưỡng theo rubric.
-- Kết quả theo category, loại câu hỏi, nguồn dữ liệu và đường đi RAG/tool.
-- Ví dụ lỗi đại diện đã được rà soát, không chứa dữ liệu nhạy cảm.
+- Sample count `N` and counts of skipped cases or evaluator errors.
+- Score distribution: median, p10/p90, or histogram.
+- Rubric pass rate.
+- Results broken down by category, question type, data source, and RAG/tool path.
+- Reviewed representative failure examples free of sensitive data.
 
-Nếu dùng LLM-as-a-judge, cần theo dõi cả phiên bản judge, rubric và mức độ nhất quán. Với các metric quan trọng, lấy một tập mẫu để con người chấm độc lập và so sánh với evaluator tự động. Một điểm evaluator không phải sự thật tuyệt đối; nó là phép đo theo rubric đã chọn.
+When using LLM-as-a-judge, also track judge version, rubric, and consistency. For critical metrics, have humans independently grade a sample and compare against the automated evaluator. An evaluator score is not absolute truth; it is a measurement under the chosen rubric.
 
-## 4. Lưu kết quả evaluation để báo cáo
+## 4. Storing Evaluation Results for Reporting
 
-Có thể lưu metadata run và kết quả từng mẫu trong cơ sở dữ liệu quan hệ. Schema minh họa:
+Run metadata and per-case results can be stored in a relational database. Illustrative schema:
 
 ```sql
 CREATE TABLE evaluation_run (
@@ -176,11 +176,11 @@ CREATE TABLE evaluation_case_result (
 );
 ```
 
-Schema trên là mô hình khởi đầu. Nếu một case có nhiều lần retry hoặc nhiều lần chấm, hãy thêm `attempt_id` hoặc `result_id` và định nghĩa rõ cách chọn kết quả cuối. Không ghi prompt, response hay toàn văn tài liệu trực tiếp vào bảng tổng hợp nếu không có mục đích lưu payload và chính sách truy cập riêng.
+This schema is a starting model. If a case has multiple retries or multiple scoring attempts, add `attempt_id` or `result_id` and define explicitly how the final result is selected. Never write prompts, responses, or full document texts directly into summary tables unless payload storage is intentional and protected by separate access policies.
 
-### 4.1. Truy vấn tổng hợp
+### 4.1. Aggregation Queries
 
-Ví dụ truy vấn trung bình, tỷ lệ đạt và số mẫu theo evaluator:
+Example query for averages, pass rates, and sample counts per evaluator:
 
 ```sql
 SELECT
@@ -201,15 +201,15 @@ WHERE r.evaluation_run_id = :evaluationRunId
 GROUP BY r.evaluation_run_id, c.evaluator_name;
 ```
 
-`PERCENTILE_CONT` có thể khác nhau giữa các hệ quản trị cơ sở dữ liệu. Hãy thay bằng hàm percentile tương ứng. Với dữ liệu production, cần lọc theo khoảng thời gian và phiên bản release; không trộn run đang chạy dở hoặc run lỗi vào kết quả hoàn chỉnh.
+`PERCENTILE_CONT` syntax varies across database engines; substitute the matching percentile function. For production data, filter by time range and release version; never mix in-progress or failed runs into completed results.
 
-Nếu có nhiều evaluator với thang điểm khác nhau, hãy tổng hợp riêng từng evaluator. Chỉ tạo điểm tổng hợp khi đã định nghĩa cách chuẩn hóa, trọng số và cách xử lý missing score. Luôn hiển thị thành phần của điểm tổng hợp để người đọc hiểu nó được tạo ra như thế nào.
+If multiple evaluators use different scales, aggregate each evaluator separately. Create a composite score only after defining normalization, weights, and missing-score handling. Always display the components of a composite score so readers understand how it was constructed.
 
-## 5. Thu thập metrics vận hành từ ứng dụng Spring AI
+## 5. Collecting Operational Metrics from Spring AI Applications
 
-Evaluation offline cho biết phiên bản có vượt qua bộ kiểm thử hay không. Metrics production cho biết ứng dụng đang hoạt động thế nào dưới traffic thật. Với Spring Boot, Micrometer cung cấp API để ghi Counter, Timer, Gauge và DistributionSummary, sau đó xuất dữ liệu qua registry tương ứng.
+Offline evaluation shows whether a version passes the test suite. Production metrics show how the application behaves under live traffic. With Spring Boot, Micrometer provides APIs to record `Counter`, `Timer`, `Gauge`, and `DistributionSummary`, exporting them through the configured registry.
 
-Ví dụ dưới đây ghi số request và latency bằng Micrometer. Các tag được giới hạn ở giá trị hữu hạn như model, operation và status:
+The example below records request counts and latency with Micrometer. Tags are restricted to bounded values such as model, operation, and status:
 
 ```java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -258,45 +258,45 @@ public class AiRequestMetrics {
 }
 ```
 
-Ở nơi xử lý request, gọi `start()` khi bắt đầu và `completed()` trong nhánh kết thúc, bảo đảm cả thành công lẫn thất bại đều được ghi với `status` phù hợp. Token usage nên lấy từ metadata của provider khi có. Nếu provider không trả usage, không tự suy ra số token rồi ghi như số đo chính xác.
+At the request handler, call `start()` at entry and `completed()` on exit paths, ensuring both successes and failures are recorded with the proper `status`. Token usage should come from provider metadata when available. If the provider omits usage, never guess token counts and record them as exact measurements.
 
-Ví dụ trên minh họa API Micrometer; tên metric được backend chuẩn hóa theo registry. Trong production, cấu hình histogram/percentile cho Timer phù hợp backend và SLO. Nếu cần tách metric theo release hoặc prompt version, chỉ dùng các giá trị có tập hữu hạn và đã cân nhắc cardinality. Không thêm `request_id`, `trace_id`, `conversation_id`, câu hỏi hoặc document ID vào tag.
+The example illustrates the Micrometer API; metric names are normalized by the backend registry. In production, configure histogram/percentile buckets on timers to match your backend and SLOs. If you split metrics by release or prompt version, use only bounded values with deliberate cardinality management. Never add `request_id`, `trace_id`, `conversation_id`, questions, or document IDs as tags.
 
-## 6. Xây dựng dashboard có thể hành động
+## 6. Building an Actionable Dashboard
 
-Dashboard không nên chỉ là tập hợp biểu đồ. Mỗi panel cần giúp trả lời một câu hỏi và gợi ý bước điều tra tiếp theo. Có thể dùng Grafana hoặc công cụ tương đương để kết hợp datasource metrics, evaluation database và log/trace backend.
+A dashboard should not be just a wall of charts. Each panel should answer a question and point to the next investigation step. You can use Grafana or an equivalent tool to combine metrics datasources, the evaluation database, and the log/trace backend.
 
-### 6.1. Bố cục dashboard
+### 6.1. Dashboard Layout
 
-Một dashboard vận hành và chất lượng có thể chia thành sáu hàng:
+An operations and quality dashboard can be organized into six rows:
 
-| Hàng | Panel | Mục đích |
+| Row | Panels | Purpose |
 |---|---|---|
-| 1. Release context | Release, prompt, model, index, dataset/evaluator version | Xác định phiên bản đang xem |
-| 2. Quality | Correctness, relevance, groundedness, pass rate, sample count | Nhìn chất lượng AI và độ tin cậy của phép đo |
-| 3. Retrieval & tools | Recall@k, empty retrieval rate, tool success/failure | Khoanh vùng lỗi truy xuất và hành động |
-| 4. Reliability & latency | Request rate, error rate, p50/p95/p99, TTFT | Phát hiện lỗi và suy giảm tốc độ |
-| 5. Cost & usage | Tokens/request, cost/request, total cost, retry | Nhìn tác động tài nguyên và chi phí |
-| 6. Investigation | Error breakdown, trace links, top regression categories | Đi từ tín hiệu tổng hợp đến bằng chứng |
+| 1. Release context | Release, prompt, model, index, dataset/evaluator version | Identify the exact versions being viewed |
+| 2. Quality | Correctness, relevance, groundedness, pass rate, sample count | View AI quality and measurement confidence |
+| 3. Retrieval & tools | Recall@k, empty retrieval rate, tool success/failure | Isolate retrieval and action failures |
+| 4. Reliability & latency | Request rate, error rate, p50/p95/p99, TTFT | Spot errors and latency regressions |
+| 5. Cost & usage | Tokens/request, cost/request, total cost, retries | See resource and cost impact |
+| 6. Investigation | Error breakdown, trace links, top regression categories | Drill from aggregate signals to evidence |
 
-Trên đầu dashboard, thêm bộ lọc cho `environment`, `service`, `release_id`, `model` và khoảng thời gian. Với dữ liệu evaluation, thêm `dataset_version` và `evaluator_version`. Bộ lọc phải phản ánh đúng datasource: một release production có thể chưa có evaluation run tương ứng hoặc một run offline có thể chưa được triển khai.
+At the top of the dashboard, add filters for `environment`, `service`, `release_id`, `model`, and time range. For evaluation data, add `dataset_version` and `evaluator_version`. Filters must reflect each datasource accurately: a production release may not yet have a matching evaluation run, or an offline run may not yet be deployed.
 
-### 6.2. Chọn loại biểu đồ
+### 6.2. Choosing Chart Types
 
-- **Stat panel:** giá trị hiện tại như error rate, pass rate, p95 latency và cost/request.
-- **Time series:** request rate, latency, token rate, lỗi và chi phí theo thời gian.
-- **Bar chart:** so sánh metric theo release, model, category hoặc tool.
-- **Heatmap/histogram:** phân phối latency hoặc điểm evaluator.
-- **Table:** các case regression, nhóm lỗi, phiên bản và link đến evidence có quyền truy cập.
-- **Trace link:** mở trace theo `trace_id` từ log hoặc exemplar; không hiển thị payload nhạy cảm trực tiếp trong panel.
+- **Stat panel:** current values such as error rate, pass rate, p95 latency, and cost/request.
+- **Time series:** request rate, latency, token rate, errors, and cost over time.
+- **Bar chart:** compare metrics across releases, models, categories, or tools.
+- **Heatmap/histogram:** latency or evaluator score distributions.
+- **Table:** regressed cases, error buckets, versions, and access-controlled links to evidence.
+- **Trace link:** open traces by `trace_id` from logs or exemplars; never render sensitive payloads directly inside panels.
 
-Luôn hiển thị sample count cùng tỷ lệ. Pass rate 100% trên 5 mẫu không có cùng độ tin cậy với 100% trên 5.000 mẫu. Với tỷ lệ hoặc điểm trung bình, nên hiển thị khoảng tin cậy hoặc ít nhất cảnh báo khi cỡ mẫu quá nhỏ.
+Always display sample counts alongside rates. A 100% pass rate over 5 samples does not carry the same confidence as 100% over 5,000 samples. For rates or mean scores, show confidence intervals or at least warn when sample size is too small.
 
-### 6.3. Ví dụ truy vấn PromQL
+### 6.3. Example PromQL Queries
 
-Các truy vấn sau giả định metric đã được xuất với tên và label tương ứng. Tên thực tế có thể khác tùy registry và cấu hình exporter.
+The queries below assume metrics are exported with matching names and labels. Actual names may vary by registry and exporter configuration.
 
-Tỷ lệ lỗi trên tổng request trong 5 phút:
+Error rate over total requests in 5 minutes:
 
 ```promql
 sum(rate(spring_ai_requests_total{status="error"}[5m]))
@@ -304,13 +304,13 @@ sum(rate(spring_ai_requests_total{status="error"}[5m]))
 clamp_min(sum(rate(spring_ai_requests_total[5m])), 1)
 ```
 
-Request throughput theo model:
+Request throughput by model:
 
 ```promql
 sum by (model) (rate(spring_ai_requests_total[5m]))
 ```
 
-P95 latency nếu Timer xuất histogram bucket:
+P95 latency when Timer exports histogram buckets:
 
 ```promql
 histogram_quantile(
@@ -321,75 +321,75 @@ histogram_quantile(
 )
 ```
 
-Nếu Timer chưa bật histogram bucket, truy vấn `histogram_quantile` sẽ không cho kết quả đúng. Cần cấu hình percentile histogram ở Micrometer/registry và xác nhận metric `_bucket` thực sự tồn tại. Không dùng average latency thay cho p95 khi cần phát hiện đuôi phân phối chậm.
+If the Timer does not export histogram buckets, `histogram_quantile` will not return valid results. Enable percentile histograms in Micrometer/registry and verify `_bucket` series actually exist. Never substitute average latency for p95 when detecting slow tails.
 
-## 7. Đặt ngưỡng cảnh báo và release gate
+## 7. Setting Alert Thresholds and Release Gates
 
-Dashboard giúp con người quan sát; alert giúp phát hiện khi cần hành động. Ngưỡng nên dựa trên baseline, SLO và tác động nghiệp vụ. Một bộ ngưỡng minh họa:
+Dashboards help humans observe; alerts notify when action is needed. Thresholds should reflect baselines, SLOs, and business impact. An illustrative set of thresholds:
 
-| Chỉ số | Điều kiện ví dụ | Hành động |
+| Metric | Example Condition | Action |
 |---|---|---|
-| Error rate | Vượt 2% trong 10 phút và có đủ request | Kiểm tra provider, tool, dependency và trace lỗi |
-| p95 latency | Vượt SLO đã thống nhất trong 10 phút | Kiểm tra model deployment, retrieval, retry và queue |
-| Tool success rate | Giảm hơn 5 điểm phần trăm so với baseline | Kiểm tra schema, timeout và dependency của tool |
-| Groundedness | Giảm hơn 0,05 trên cùng dataset/evaluator và cỡ mẫu đạt yêu cầu | Chặn release hoặc yêu cầu review các case regression |
-| Correctness pass rate | Có critical case thất bại hoặc giảm vượt ngưỡng | Review dữ liệu, prompt, model và rubric |
-| Cost/request | Tăng hơn 20% so với baseline mà không có lý do được duyệt | Kiểm tra token, retry, context size và model routing |
+| Error rate | Exceeds 2% over 10 minutes with sufficient requests | Inspect provider, tools, dependencies, and error traces |
+| p95 latency | Exceeds agreed SLO over 10 minutes | Inspect model deployment, retrieval, retries, and queues |
+| Tool success rate | Drops more than 5 percentage points vs. baseline | Inspect tool schemas, timeouts, and dependencies |
+| Groundedness | Drops more than 0.05 on same dataset/evaluator and sufficient sample size | Block release or require review of regressed cases |
+| Correctness pass rate | Any critical case fails or drops past threshold | Review data, prompt, model, and rubric |
+| Cost/request | Rises more than 20% vs. baseline without approved reason | Inspect tokens, retries, context size, and model routing |
 
-Đây là ngưỡng minh họa, cần hiệu chỉnh theo sản phẩm. Tránh alert trên một mẫu đơn lẻ hoặc một tỷ lệ có denominator quá nhỏ. Dùng điều kiện minimum sample count, cửa sổ thời gian và mức độ nghiêm trọng để giảm cảnh báo giả.
+These are illustrative thresholds and must be calibrated per product. Avoid alerting on a single sample or a ratio with a tiny denominator. Use minimum sample counts, time windows, and severity tiers to reduce false alarms.
 
-### 7.1. Release gate trước khi triển khai
+### 7.1. Pre-Deployment Release Gates
 
-Một pipeline có thể chặn release nếu một trong các điều kiện sau xảy ra:
+A pipeline can block a release if any of the following occurs:
 
-1. Critical test case thất bại, ví dụ trả lời sai chính sách có rủi ro cao.
-2. Correctness hoặc groundedness giảm vượt ngưỡng so với baseline trên cùng dataset và evaluator version.
-3. Tool success hoặc retrieval recall giảm đáng kể.
-4. p95 latency hoặc cost/request vượt ngân sách đã duyệt.
-5. Có lỗi evaluator, dataset hoặc thiếu mẫu khiến kết quả không đủ tin cậy.
+1. A critical test case fails, such as giving wrong advice on a high-risk policy.
+2. Correctness or groundedness drops past threshold vs. baseline on the same dataset and evaluator version.
+3. Tool success or retrieval recall drops significantly.
+4. p95 latency or cost/request exceeds the approved budget.
+5. Evaluator errors, dataset errors, or missing samples undermine result reliability.
 
-Không nên chỉ kiểm tra điểm trung bình. Một release có thể cải thiện nhiều câu hỏi thông thường nhưng làm hỏng một nhóm tình huống quan trọng. Hãy định nghĩa critical category và regression threshold theo mức độ ảnh hưởng. Nếu thay đổi evaluator hoặc dataset, cần ghi nhận đây là thay đổi phép đo và chạy lại baseline thích hợp.
+Do not check only the overall mean score. A release can improve many routine questions while breaking a critical scenario group. Define critical categories and impact-weighted regression thresholds. Whenever the evaluator or dataset changes, record it as a measurement change and re-run the baseline appropriately.
 
-## 8. So sánh baseline và candidate
+## 8. Comparing Baseline and Candidate
 
-Giả sử release hiện tại `R1` và candidate `R2` được đánh giá trên cùng dataset version 12, cùng evaluator version 3. Bảng dưới là số liệu giả lập để minh họa cách đọc kết quả:
+Suppose current release `R1` and candidate `R2` are evaluated on the same dataset version 12 and evaluator version 3. The table below uses simulated numbers to illustrate how to interpret results:
 
-| Metric | R1 baseline | R2 candidate | Thay đổi |
+| Metric | R1 Baseline | R2 Candidate | Change |
 |---|---:|---:|---:|
-| Correctness pass rate | 0,91 | 0,94 | +3 điểm phần trăm |
-| Relevance mean | 0,92 | 0,93 | +0,01 |
-| Groundedness mean | 0,95 | 0,89 | -0,06 |
-| Tool success rate | 0,98 | 0,98 | Không đổi |
-| p95 latency | 1.450 ms | 1.720 ms | +18,6% |
-| Average tokens/request | 1.180 | 1.430 | +21,2% |
+| Correctness pass rate | 0.91 | 0.94 | +3 percentage points |
+| Relevance mean | 0.92 | 0.93 | +0.01 |
+| Groundedness mean | 0.95 | 0.89 | -0.06 |
+| Tool success rate | 0.98 | 0.98 | Unchanged |
+| p95 latency | 1,450 ms | 1,720 ms | +18.6% |
+| Average tokens/request | 1,180 | 1,430 | +21.2% |
 
-R2 có correctness tốt hơn nhưng groundedness giảm đáng kể, đồng thời latency và token tăng. Đây là tín hiệu cần điều tra: candidate có thể tạo câu trả lời đúng tình cờ hoặc bổ sung thông tin không được context hỗ trợ; prompt mới có thể dài hơn hoặc model gọi thêm lượt. Không nên kết luận R2 tốt hơn chỉ từ correctness.
+`R2` improves correctness, yet groundedness drops sharply while latency and token consumption rise. This requires investigation: the candidate may be guessing right answers by chance or adding claims unsupported by context; the new prompt may be longer or the model may be taking extra turns. Do not conclude `R2` is better based solely on correctness.
 
-Để so sánh có ý nghĩa:
+For meaningful comparisons:
 
-- Dùng cùng dataset version, evaluator version, sampling strategy và điều kiện chạy nếu có thể.
-- Giữ metadata model/deployment, prompt, embedding và index rõ ràng.
-- So sánh theo category và critical case, không chỉ metric tổng hợp.
-- Báo cáo số mẫu, missing result, evaluator error và phân phối điểm.
-- Nếu kết quả gần ngưỡng, dùng bootstrap hoặc phương pháp thống kê phù hợp để ước lượng độ bất định.
-- Kiểm tra lại một tập regression bằng người đánh giá khi LLM-as-a-judge có thể bị lệch.
+- Use the same dataset version, evaluator version, sampling strategy, and run conditions wherever possible.
+- Keep model/deployment, prompt, embedding, and index metadata explicit.
+- Compare by category and critical cases, not just aggregate metrics.
+- Report sample size, missing results, evaluator errors, and score distributions.
+- When results sit close to thresholds, use bootstrapping or appropriate statistical methods to estimate uncertainty.
+- Re-check a regression sample with human reviewers when LLM-as-a-judge may be biased.
 
-Với traffic production, so sánh theo cửa sổ có cùng điều kiện traffic và phân khúc. Không đối chiếu một ngày cao điểm với một ngày thấp điểm mà bỏ qua thay đổi về lượng request, loại câu hỏi hoặc tenant mix.
+For live traffic, compare windows with matching traffic conditions and segments. Never compare a peak day to a quiet day while ignoring shifts in request volume, question types, or tenant mix.
 
-## 9. Tạo báo cáo đánh giá cho một release
+## 9. Writing an Evaluation Report for a Release
 
-Dashboard phù hợp để theo dõi liên tục. Báo cáo release cần ghi lại kết quả tại một thời điểm để reviewer có thể đọc độc lập và đưa ra quyết định. Một báo cáo ngắn nhưng đủ bằng chứng nên có các phần:
+Dashboards suit continuous monitoring. A release report captures point-in-time results so reviewers can read independently and make a go/no-go decision. A concise, evidence-backed report should include:
 
-1. **Thông tin release:** release ID, commit, prompt/model/index version, môi trường và thời gian đánh giá.
-2. **Phạm vi evaluation:** dataset ID/version, số mẫu, category, evaluator/rubric version và giới hạn dữ liệu.
-3. **Kết quả chất lượng:** correctness, relevance, groundedness, retrieval, tool và critical cases.
-4. **Kết quả vận hành:** error rate, p50/p95/p99 latency, TTFT, token usage, retry và cost/request.
-5. **So sánh baseline:** thay đổi tuyệt đối, thay đổi tương đối, cỡ mẫu và nhóm có regression.
-6. **Phân tích:** nguyên nhân có bằng chứng, trace hoặc case tham chiếu đã được kiểm soát quyền truy cập.
-7. **Quyết định:** pass, conditional pass hoặc block; người phê duyệt và điều kiện còn lại.
-8. **Theo dõi sau release:** dashboard, alert, thời gian canary và tiêu chí rollback.
+1. **Release details:** release ID, commit, prompt/model/index versions, environment, and evaluation timestamp.
+2. **Evaluation scope:** dataset ID/version, sample count, categories, evaluator/rubric version, and data limitations.
+3. **Quality results:** correctness, relevance, groundedness, retrieval, tools, and critical cases.
+4. **Operational results:** error rate, p50/p95/p99 latency, TTFT, token usage, retries, and cost/request.
+5. **Baseline comparison:** absolute delta, relative delta, sample size, and regressed cohorts.
+6. **Analysis:** evidence-backed root causes, plus access-controlled trace or case references.
+7. **Decision:** pass, conditional pass, or block; approver and remaining conditions.
+8. **Post-release monitoring:** dashboard, alerts, canary window, and rollback criteria.
 
-### 9.1. Mẫu báo cáo release
+### 9.1. Release Report Template
 
 ```markdown
 # Evaluation & Operations Report — <release_id>
@@ -435,119 +435,119 @@ Dashboard phù hợp để theo dõi liên tục. Báo cáo release cần ghi l�
 - Canary / rollback criteria:
 ```
 
-Không để báo cáo chỉ chứa ảnh chụp dashboard. Ghi các giá trị quan trọng, khoảng thời gian, filter và phiên bản datasource để người đọc hiểu số liệu được tạo như thế nào. Link dashboard hoặc trace chỉ là đường dẫn hỗ trợ, báo cáo vẫn phải tự giải thích kết luận.
+Never let a report consist solely of dashboard screenshots. Record key values, time windows, filters, and datasource versions so readers understand how the numbers were produced. Links to dashboards or traces are supporting references; the report must explain its conclusions on its own.
 
-## 10. Quy trình lab từ dữ liệu đến quyết định phát hành
+## 10. Lab Workflow from Data to Release Decision
 
-Thực hiện lần lượt các bước sau trên một môi trường kiểm thử:
+Execute the following steps sequentially in a test environment:
 
-### Bước 1: Chuẩn bị dataset có phiên bản
+### Step 1: Prepare a Versioned Dataset
 
-- Tạo dataset `policy-qa-regression` với các category đã xác định.
-- Gán `case_id` ổn định và expected behavior cho từng mẫu.
-- Ghi rõ nguồn dữ liệu và người review.
-- Tạo version mới mỗi khi thay đổi case hoặc expected facts.
+- Create dataset `policy-qa-regression` with defined categories.
+- Assign stable `case_id` values and expected behaviors to each sample.
+- Record data sources and human reviewers.
+- Bump the version whenever cases or expected facts change.
 
-### Bước 2: Chạy baseline và candidate
+### Step 2: Run Baseline and Candidate
 
-- Chọn một release hiện tại làm baseline.
-- Chạy cùng dataset, evaluator và điều kiện model cho candidate.
-- Lưu metadata run và kết quả theo từng case.
-- Đánh dấu evaluator error, timeout và skipped case riêng biệt.
+- Select a current release as the baseline.
+- Run the exact same dataset, evaluators, and model settings for the candidate.
+- Store run metadata and per-case results.
+- Mark evaluator errors, timeouts, and skipped cases separately.
 
-### Bước 3: Tạo aggregate result
+### Step 3: Compute Aggregate Results
 
-- Tính pass rate, average, median và phân phối score.
-- Nhóm theo category, evaluator và critical tag.
-- Tính retrieval/tool metric nếu dataset có nhãn phù hợp.
-- Tạo bảng so sánh baseline/candidate, không bỏ qua số lượng mẫu.
+- Compute pass rate, mean, median, and score distributions.
+- Group by category, evaluator, and critical tag.
+- Compute retrieval/tool metrics if the dataset has matching labels.
+- Build a baseline/candidate comparison table without omitting sample counts.
 
-### Bước 4: Bật observability cho ứng dụng
+### Step 4: Enable Application Observability
 
-- Ghi request counter, duration, token usage và trạng thái.
-- Bật tracing cho model, retrieval và tool call theo cấu hình phù hợp.
-- Liên kết log với trace bằng correlation ID.
-- Kiểm tra redaction và không dùng ID request làm metric label.
+- Record request counters, durations, token usage, and statuses.
+- Enable tracing for models, retrieval, and tool calls per configuration.
+- Correlate logs and traces via correlation IDs.
+- Verify redaction and avoid using request IDs as metric labels.
 
-### Bước 5: Tạo dashboard
+### Step 5: Build the Dashboard
 
-- Tạo hàng release context và bộ lọc phiên bản.
-- Thêm panel quality từ evaluation result store.
-- Thêm panel reliability, latency và cost từ metrics backend.
-- Thêm bảng regression và link trace có kiểm soát quyền.
-- Kiểm tra từng panel bằng một run đã biết kết quả.
+- Add the release context row and version filters.
+- Add quality panels querying the evaluation result store.
+- Add reliability, latency, and cost panels querying the metrics backend.
+- Add regression tables and access-controlled trace links.
+- Verify each panel against a run with known outcomes.
 
-### Bước 6: Đặt alert và release gate
+### Step 6: Configure Alerts and Release Gates
 
-- Định nghĩa SLO cho latency và error rate.
-- Định nghĩa ngưỡng quality theo dataset/evaluator version.
-- Đặt minimum sample count và điều kiện critical failure.
-- Chạy thử alert với dữ liệu giả lập hoặc môi trường staging.
+- Define SLOs for latency and error rate.
+- Define quality thresholds per dataset/evaluator version.
+- Add minimum sample counts and critical-failure conditions.
+- Test alerts using synthetic data or a staging environment.
 
-### Bước 7: Viết báo cáo và quyết định
+### Step 7: Write the Report and Decide
 
-- Tóm tắt cải thiện, regression và giới hạn phép đo.
-- Đưa ra quyết định pass, conditional pass hoặc block.
-- Gắn owner và deadline cho hành động còn lại.
-- Lập kế hoạch canary, theo dõi dashboard và rollback.
+- Summarize improvements, regressions, and measurement limits.
+- Record a pass, conditional pass, or block decision.
+- Assign owners and deadlines for remaining action items.
+- Define the canary rollout, dashboard monitoring, and rollback plan.
 
-## 11. Điều tra khi dashboard cho thấy suy giảm
+## 11. Investigating When Dashboards Show Degradation
 
-Dashboard chỉ ra nơi cần xem xét; trace, event và evaluation case cung cấp bằng chứng để tìm nguyên nhân. Có thể dùng bảng định hướng sau:
+Dashboards show where to look; traces, events, and evaluation cases provide the evidence to find root causes. Use this troubleshooting guide:
 
-| Triệu chứng | Kiểm tra trước | Bằng chứng cần xem |
+| Symptom | Check First | Evidence to Inspect |
 |---|---|---|
-| Groundedness giảm, relevance ổn định | Context retrieval, index và prompt template | Case regression, chunk ID, rank/score, prompt version |
-| Correctness giảm trên một category | Dataset facts, tài liệu nguồn và rubric | Expected facts, source version, evaluator output |
-| p95 tăng nhưng token không đổi | Provider latency, queue, retrieval và network | Trace span duration và retry |
-| Token/request tăng | Context size, prompt template, tool loop | Usage metadata, số message, số lần gọi model |
-| Tool success giảm | Tool schema, timeout, dependency | Tool call ID, error code, span và deployment |
-| Offline evaluation tốt nhưng production xấu | Dataset coverage và phân phối traffic | Production sample, category mix, release metadata |
-| Metric tăng đột biến sau deploy | Instrumentation, duplicate event hoặc retry | Event count, code version, trace và scrape behavior |
+| Groundedness drops, relevance stable | Context retrieval, index, and prompt template | Regressed cases, chunk ID, rank/score, prompt version |
+| Correctness drops in one category | Dataset facts, source documents, and rubric | Expected facts, source version, evaluator output |
+| p95 rises while tokens stay flat | Provider latency, queues, retrieval, and network | Trace span durations and retries |
+| Tokens/request increase | Context size, prompt template, tool loop | Usage metadata, message count, model call count |
+| Tool success drops | Tool schema, timeouts, dependencies | Tool call ID, error code, spans, and deployment |
+| Offline eval looks good yet production degrades | Dataset coverage and traffic distribution | Production samples, category mix, release metadata |
+| Metric spikes right after deploy | Instrumentation, duplicate events, or retries | Event count, code version, traces, and scrape behavior |
 
-Khi điều tra, giữ lại `evaluation_run_id`, `case_id` hoặc `trace_id` để tra cứu ở hệ thống tương ứng. Chỉ mở payload khi metadata không đủ và người điều tra có quyền. Ghi nguyên nhân, phạm vi ảnh hưởng và cách khắc phục vào báo cáo incident; không sao chép hội thoại hoặc dữ liệu nhạy cảm vào dashboard.
+During investigations, keep `evaluation_run_id`, `case_id`, or `trace_id` to look up details in the corresponding system. Open raw payloads only when metadata is insufficient and the investigator is authorized. Document root cause, blast radius, and remediation in the incident report; never paste raw conversations or sensitive data into dashboards.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Gộp offline score và production metric thành một điểm | Mất ý nghĩa do khác phân phối và cách lấy mẫu | Hiển thị hai nguồn cạnh nhau, ghi rõ nguồn và cửa sổ |
-| Chỉ hiển thị average score | Che giấu nhóm lỗi và outlier | Thêm phân phối, category, pass rate và critical cases |
-| Không lưu dataset/evaluator version | Không tái lập hoặc so sánh được kết quả | Gắn version vào mọi evaluation run |
-| Dùng trace/request ID làm label | Cardinality tăng mạnh | Để ID trong log/trace; metric dùng tag hữu hạn |
-| Cảnh báo khi sample quá ít | Alert nhiễu và quyết định thiếu căn cứ | Thêm minimum sample count và cửa sổ ổn định |
-| So sánh model khi index hoặc dataset cũng đổi | Không biết nguyên nhân thay đổi | Ghi mọi phiên bản và thiết kế thí nghiệm tách biệt |
-| Chỉ dựa vào LLM judge | Có thể khuếch đại bias hoặc rubric lỗi | Hiệu chuẩn với human review và test evaluator |
-| Dashboard không ghi filter/time range | Người đọc hiểu sai kết quả | Lưu filter, datasource, time window và release context |
+| Blending offline scores and production metrics into one score | Loses meaning due to different distributions and sampling | Show both sources side by side with explicit source and window |
+| Showing only average scores | Hides failing subgroups and outliers | Add distributions, categories, pass rates, and critical cases |
+| Omitting dataset/evaluator versions | Cannot reproduce or compare results | Attach versions to every evaluation run |
+| Using trace/request IDs as metric labels | Cardinality explodes | Keep IDs in logs/traces; metrics use bounded tags |
+| Alerting on tiny sample sizes | Noisy alerts and ungrounded decisions | Add minimum sample counts and stabilization windows |
+| Comparing models when index or dataset also changed | Cannot isolate cause of change | Record every version and run isolated experiments |
+| Relying solely on an LLM judge | Can amplify judge bias or rubric flaws | Calibrate with human review and test the evaluator |
+| Dashboard lacks filters/time range labels | Readers misinterpret numbers | Display filters, datasources, time windows, and release context |
 
-## 13. Bài tập mở rộng
+## 13. Extended Practice Exercise
 
-Hãy dùng một dataset ít nhất 50 case và tạo hai evaluation run cho hai prompt version. Sau đó mô phỏng một release có correctness tăng nhưng groundedness giảm và p95 latency tăng.
+Use a dataset of at least 50 cases and create two evaluation runs for two prompt versions. Then simulate a release where correctness rises while groundedness drops and p95 latency increases.
 
-Yêu cầu đầu ra:
+Required deliverables:
 
-1. Một bảng metadata cho hai evaluation run.
-2. Một bảng aggregate theo evaluator và category, có sample count.
-3. Một dashboard có panel quality, retrieval/tool, reliability, latency và cost.
-4. Ít nhất hai alert có điều kiện minimum sample hoặc cửa sổ thời gian.
-5. Một báo cáo release có baseline comparison, regression, giới hạn phép đo và quyết định.
-6. Một hướng dẫn điều tra cho ít nhất một regression có liên kết đến case hoặc trace tham chiếu.
+1. A metadata table for the two evaluation runs.
+2. An aggregate table by evaluator and category, including sample counts.
+3. A dashboard containing quality, retrieval/tool, reliability, latency, and cost panels.
+4. At least two alerts with minimum sample or time-window conditions.
+5. A release report with baseline comparison, regressions, measurement limitations, and decision.
+6. An investigation guide for at least one regression linking to reference cases or traces.
 
-**Tiêu chí hoàn thành:** reviewer có thể xác định release nào được đánh giá, dataset/evaluator version nào đã dùng, chất lượng thay đổi ở đâu, production đang đáp ứng SLO không, chi phí biến động thế nào và vì sao nhóm đưa ra quyết định phát hành. Mọi kết luận phải truy ngược được về aggregate, evaluation case hoặc observability signal phù hợp.
+**Completion criteria:** a reviewer can identify which release was evaluated, which dataset/evaluator versions were used, where quality changed, whether production meets SLOs, how costs shifted, and why the team made its release decision. Every conclusion must trace back to an aggregate metric, evaluation case, or observability signal.
 
-## 14. Checklist trước khi dùng dashboard trong vận hành
+## 14. Operational Dashboard Readiness Checklist
 
-- [ ] Evaluation run lưu release, dataset, evaluator, prompt, model và index version.
-- [ ] Kết quả theo case được lưu cùng verdict, score và trạng thái lỗi/skipped.
-- [ ] Metric có định nghĩa, thang đo, nguồn và quy tắc tổng hợp rõ ràng.
-- [ ] Offline evaluation và production observability được phân biệt trên dashboard.
-- [ ] Dashboard hiển thị sample count, time range, release context và filter.
-- [ ] Quality panel có phân phối và breakdown theo category.
-- [ ] Reliability panel có error rate, latency percentile và trạng thái SLO.
-- [ ] Cost panel có token usage, retry và cost/request nếu có dữ liệu giá.
-- [ ] Alert có ngưỡng, cửa sổ, minimum sample và người nhận xử lý.
-- [ ] Release gate bao gồm critical case và regression theo category.
-- [ ] Trace/evidence link được bảo vệ; payload không xuất hiện trực tiếp trong dashboard.
-- [ ] Báo cáo release ghi rõ baseline, giới hạn phép đo, quyết định và rollback criteria.
+- [ ] Evaluation runs store release, dataset, evaluator, prompt, model, and index versions.
+- [ ] Per-case results record verdict, score, and error/skipped states.
+- [ ] Metrics have clear definitions, scales, sources, and aggregation rules.
+- [ ] Offline evaluation and production observability are clearly separated on dashboards.
+- [ ] Dashboards display sample counts, time ranges, release context, and active filters.
+- [ ] Quality panels include distributions and category breakdowns.
+- [ ] Reliability panels include error rate, latency percentiles, and SLO status.
+- [ ] Cost panels include token usage, retries, and cost/request when pricing data exists.
+- [ ] Alerts specify thresholds, windows, minimum sample counts, and on-call owners.
+- [ ] Release gates cover critical cases and per-category regressions.
+- [ ] Trace/evidence links are access-controlled; raw payloads do not appear on dashboards.
+- [ ] Release reports document baseline, measurement limitations, decision, and rollback criteria.
 
-Khi báo cáo evaluation và dashboard vận hành dùng chung metadata phiên bản, nhóm phát triển có thể nối kết quả kiểm thử với hành vi production. Báo cáo cho biết candidate có đạt tiêu chí chất lượng hay không; dashboard cho biết hệ thống tiếp tục hoạt động ra sao sau phát hành. Hai nguồn bằng chứng này giúp quyết định phát hành, điều tra regression và ưu tiên cải tiến dựa trên dữ liệu có thể truy vết.
+When evaluation reports and operational dashboards share common version metadata, the engineering team can connect test outcomes to live production behavior. Reports show whether a candidate meets quality criteria; dashboards show how the system continues performing after release. Together, these two sources of evidence drive release decisions, regression investigations, and improvement priorities backed by traceable data.

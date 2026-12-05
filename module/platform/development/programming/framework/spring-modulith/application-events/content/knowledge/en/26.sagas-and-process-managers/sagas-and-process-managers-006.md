@@ -1,104 +1,104 @@
-# Tác vụ bù trừ
+# Compensating Actions
 
-Trong một quy trình nghiệp vụ chạy qua nhiều module, mỗi bước có thể commit ở một transaction riêng. Ví dụ, module đơn hàng tạo đơn, module kho hàng giữ chỗ sản phẩm, module thanh toán thu tiền và module vận chuyển tạo yêu cầu giao hàng. Nếu bước sau thất bại, transaction của bước trước đã commit nên không thể dùng một lệnh rollback cơ sở dữ liệu để đưa toàn bộ hệ thống về trạng thái ban đầu.
+In a business workflow spanning multiple modules, each step may commit in its own transaction. For example, the order module creates an order, the inventory module reserves items, the payment module collects funds, and the shipping module creates a shipment request. If a later step fails, the earlier step's transaction has already committed, so a single database rollback cannot revert the entire system to its initial state.
 
-Saga giải quyết tình huống này bằng các tác vụ bù trừ (compensating actions). Mỗi bước nghiệp vụ có thể có một hành động bù trừ tương ứng để đưa hệ thống về trạng thái được chấp nhận theo quy tắc kinh doanh. Process manager theo dõi tiến trình, quyết định khi nào bắt đầu bù trừ và phát các yêu cầu tiếp theo. Trong Spring Modulith, application events giúp các module phối hợp mà không phải gọi trực tiếp implementation của nhau.
+Sagas address this scenario with compensating actions. Each business step can have a corresponding compensating action to bring the system to an acceptable state according to business rules. A process manager tracks progress, decides when to start compensation, and emits subsequent requests. In Spring Modulith, application events enable modules to coordinate without calling one another's implementations directly.
 
-## Mục tiêu
+## Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao bù trừ là hành động nghiệp vụ mới chứ không phải rollback transaction.
-- Xác định tác vụ bù trừ cho từng bước đã hoàn tất trong saga.
-- Thiết kế trạng thái saga và process manager để theo dõi tiến trình bù trừ.
-- Phát event hoặc command cho module sở hữu hành động bù trừ.
-- Bảo đảm bù trừ có tính idempotent, retry có giới hạn và xử lý được kết quả đến trễ.
-- Kiểm thử các trường hợp bù trừ thành công, thất bại, lặp và cần can thiệp thủ công.
-- Quan sát tiến trình bù trừ qua event ID, saga ID, trạng thái và số lần thử.
+- Explain why compensation is a new business action rather than a transaction rollback.
+- Identify compensating actions for each completed step in a saga.
+- Design saga state and a process manager to track compensation progress.
+- Emit events or commands to the module that owns a compensating action.
+- Ensure compensation is idempotent, uses bounded retries, and handles late-arriving outcomes.
+- Test successful, failed, duplicate, and manual-intervention compensation scenarios.
+- Observe compensation progress through event IDs, saga IDs, states, and attempt counts.
 
-## 1. Bù trừ khác rollback như thế nào?
+## 1. How Compensation Differs from Rollback
 
-Rollback hoàn tác các thay đổi nằm trong cùng transaction trước khi transaction commit. Bù trừ được thực hiện sau khi một hoặc nhiều bước đã commit, có thể qua nhiều module hoặc hệ thống độc lập. Bù trừ không xóa lịch sử đã xảy ra; nó tạo ra một hành động mới để điều chỉnh kết quả nghiệp vụ.
+A rollback undoes changes within the same transaction before that transaction commits. Compensation occurs after one or more steps have already committed, potentially across multiple independent modules or systems. Compensation does not erase history that already occurred; it creates a new action to adjust the business outcome.
 
-Ví dụ, khi một đơn hàng đã được giữ chỗ hàng và thanh toán đã được xác nhận, bước tạo vận đơn thất bại. Hệ thống có thể cần giải phóng hàng đã giữ và hoàn tiền. Hai hành động đó không phải rollback transaction của kho hàng hoặc cổng thanh toán. Chúng là các giao dịch mới, có thể tiếp tục thất bại và cần được theo dõi riêng.
+For example, when an order already has reserved stock and confirmed payment, creating the shipment fails. The system may need to release the reserved stock and issue a refund. Those two actions are not database transaction rollbacks in the inventory or payment gateway. They are new transactions that can themselves fail and must be tracked separately.
 
-| Khía cạnh | Rollback transaction | Tác vụ bù trừ |
+| Aspect | Transaction rollback | Compensating action |
 |---|---|---|
-| Thời điểm | Trước khi transaction commit | Sau khi một bước hoặc nhiều bước đã commit |
-| Phạm vi | Transaction và resource tham gia transaction | Một hoặc nhiều module/hệ thống độc lập |
-| Cách thực hiện | Cơ sở dữ liệu khôi phục thay đổi chưa commit | Chạy hành động nghiệp vụ mới |
-| Tính nguyên tử | Theo ranh giới transaction | Không nguyên tử trên toàn saga |
-| Kết quả | Transaction không được commit | Có thể thành công, thất bại hoặc cần can thiệp |
-| Lịch sử | Thay đổi chưa commit bị loại bỏ | Hành động ban đầu và hành động bù trừ đều được ghi nhận |
+| Timing | Before transaction commit | After one or more steps have committed |
+| Scope | The transaction and enlisted resources | One or more independent modules/systems |
+| Mechanism | Database discards uncommitted changes | Executes a new business action |
+| Atomicity | Within transaction boundaries | Not atomic across the entire saga |
+| Outcome | Transaction is not committed | Can succeed, fail, or require intervention |
+| History | Uncommitted changes are discarded | Both original action and compensation are recorded |
 
-Không phải lúc nào cũng có thể khôi phục chính xác trạng thái ban đầu. Email đã gửi không thể thu hồi; hàng đã giao không thể đơn giản biến mất; tỷ giá hoặc giá bán có thể đã thay đổi. Vì vậy, mục tiêu của bù trừ là đạt một trạng thái nghiệp vụ hợp lệ, ví dụ tạo khoản hoàn tiền, phát hành credit note hoặc mở quy trình trả hàng.
+It is not always possible to restore the exact original state. An already-sent email cannot be unsent; delivered goods cannot simply vanish; exchange rates or prices may have changed. Therefore, the goal of compensation is to reach a valid business state—for instance, creating a refund, issuing a credit note, or opening a return workflow.
 
-## 2. Xác định hành động bù trừ theo nghiệp vụ
+## 2. Identifying Compensating Actions from Business Semantics
 
-Trước khi viết process manager, hãy liệt kê các bước thuận của saga và tác động mà mỗi bước tạo ra. Với mỗi tác động, xác định hành động bù trừ, điều kiện thực hiện, dữ liệu cần thiết và trường hợp không thể bù trừ tự động.
+Before writing the process manager, list the forward steps of the saga and the effects each step produces. For each effect, define the compensating action, preconditions, required data, and cases that cannot be compensated automatically.
 
-Ví dụ quy trình đặt hàng:
+Example order workflow:
 
-| Bước thuận | Tác động đã commit | Hành động bù trừ có thể dùng |
+| Forward step | Committed effect | Possible compensating action |
 |---|---|---|
-| Tạo đơn hàng | Đơn hàng ở trạng thái `PENDING` | Hủy đơn hoặc chuyển sang `CANCELLED` |
-| Giữ chỗ hàng | Số lượng khả dụng bị giữ | Giải phóng reservation |
-| Xác nhận thanh toán | Tiền đã được thu hoặc ủy quyền | Hoàn tiền hoặc hủy authorization |
-| Tạo vận đơn | Đơn giao hàng đã được tạo | Hủy vận đơn nếu hãng vận chuyển cho phép |
-| Gửi thông báo | Email hoặc SMS đã được gửi | Gửi thông báo điều chỉnh nếu cần; không thể thu hồi thông báo cũ |
+| Create order | Order in `PENDING` state | Cancel order or move to `CANCELLED` |
+| Reserve inventory | Available quantity is held | Release reservation |
+| Confirm payment | Funds captured or authorized | Issue refund or void authorization |
+| Create shipment | Shipment order created | Cancel shipment if carrier allows |
+| Send notification | Email or SMS dispatched | Send adjustment notice if needed; old message cannot be recalled |
 
-Không suy ra hành động bù trừ chỉ bằng cách đảo ngược tên phương thức. `reserveStock()` có thể được bù bằng `releaseReservation()`, nhưng `chargePayment()` có thể cần `refundPayment()` thay vì một thao tác xóa giao dịch. Hành động bù trừ phải tuân theo quy tắc của hệ thống sở hữu tác động.
+Do not derive compensating actions simply by inverting method names. `reserveStock()` may be compensated with `releaseReservation()`, whereas `chargePayment()` may require `refundPayment()` rather than deleting a transaction. Compensating actions must obey the rules of the system that owns the effect.
 
-Với mỗi bước, hãy trả lời:
+For each step, answer:
 
-- Bước đã tạo ra tác động gì và tác động đó đã commit ở đâu?
-- Điều kiện nào cho phép bù trừ?
-- Có thể bù trừ toàn bộ hay chỉ một phần?
-- Hành động bù trừ có thể được thực hiện nhiều lần an toàn không?
-- Có thời hạn hoặc điều kiện bên ngoài khiến bù trừ không còn khả dụng không?
-- Nếu bù trừ thất bại, có thể retry, chọn phương án khác hay cần người vận hành quyết định?
+- What effect did the step produce, and where was that effect committed?
+- What conditions permit compensation?
+- Can it be compensated in full or only partially?
+- Can the compensating action be executed safely multiple times?
+- Is there a deadline or external condition after which compensation is no longer available?
+- If compensation fails, can it be retried, replaced with an alternative, or escalated to an operator?
 
-## 3. Thứ tự bù trừ
+## 3. Compensation Ordering
 
-Một quy tắc thường gặp là bù trừ các bước đã hoàn tất theo thứ tự ngược với thứ tự thực hiện. Nếu saga đã giữ chỗ hàng, thu tiền và tạo vận đơn, khi bước sau thất bại có thể hủy vận đơn trước, hoàn tiền sau đó và cuối cùng giải phóng hàng. Thứ tự ngược giúp tháo gỡ các phụ thuộc được tạo ra trong quá trình tiến về phía trước.
+A common rule is to compensate completed steps in the reverse order of execution. If a saga reserved inventory, collected payment, and created a shipment, a later failure might cancel the shipment first, refund payment next, and finally release inventory. Reverse ordering helps unwind dependencies created while moving forward.
 
-Tuy nhiên, không phải saga nào cũng cần đảo ngược tuần tự. Nếu các tác động độc lập, một số hành động bù trừ có thể chạy song song. Nếu một hành động bù trừ phụ thuộc kết quả của hành động khác, process manager phải biểu diễn quan hệ đó rõ ràng. Quy tắc phải đến từ nghiệp vụ và phụ thuộc dữ liệu, không phải giả định chung rằng mọi compensation đều chạy ngược thứ tự.
+However, not every saga requires strict sequential reversal. If effects are independent, some compensating actions can run in parallel. If one compensating action depends on the outcome of another, the process manager must represent that relationship explicitly. Rules must come from domain and data dependencies, not a blanket assumption that every compensation runs in reverse order.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```mermaid
 flowchart TD
-    A[Tạo đơn hàng] --> B[Giữ chỗ hàng]
-    B --> C[Thu tiền]
-    C --> D[Tạo vận đơn]
-    D -->|Thành công| E[Saga hoàn tất]
-    D -->|Thất bại| F[Bắt đầu bù trừ]
-    F --> G[Hủy vận đơn nếu đã tạo]
-    G --> H[Hoàn tiền]
-    H --> I[Giải phóng hàng]
-    I --> J[Đóng saga sau bù trừ]
+    A[Create order] --> B[Reserve inventory]
+    B --> C[Collect payment]
+    C --> D[Create shipment]
+    D -->|Succeeded| E[Saga completed]
+    D -->|Failed| F[Start compensation]
+    F --> G[Cancel shipment if created]
+    G --> H[Refund payment]
+    H --> I[Release inventory]
+    I --> J[Close saga after compensation]
 ```
 
-Nếu một bước thuận chưa từng thành công, không cần bù trừ tác động chưa xảy ra. Process manager phải dựa vào trạng thái đã ghi nhận, không gửi compensation mù quáng cho mọi bước trong sơ đồ.
+If a forward step never succeeded, do not compensate an effect that never occurred. The process manager must rely on recorded state rather than blindly sending compensation for every step in the diagram.
 
-## 4. Lưu trạng thái saga và tiến trình bù trừ
+## 4. Persisting Saga State and Compensation Progress
 
-Process manager cần lưu trạng thái bền vững để tiếp tục sau khi ứng dụng khởi động lại. Một bản ghi saga thường có `sagaId`, định danh aggregate hoặc đơn hàng, trạng thái tổng thể, bước hiện tại, thời điểm bắt đầu, thời điểm cập nhật và thông tin lỗi. Mỗi bước nên có trạng thái riêng để process manager biết tác động nào đã xảy ra và tác vụ bù trừ nào đã hoàn tất.
+The process manager must persist state durably so it can resume after an application restart. A saga record typically includes `sagaId`, aggregate or order identifier, overall state, current step, start timestamp, update timestamp, and error details. Each step should have its own state so the process manager knows which effects occurred and which compensating actions completed.
 
-Một mô hình trạng thái tham khảo:
+A reference state model:
 
-| Trạng thái saga | Ý nghĩa |
+| Saga state | Meaning |
 |---|---|
-| `RUNNING` | Đang thực hiện các bước thuận |
-| `COMPENSATING` | Đang chạy một hoặc nhiều tác vụ bù trừ |
-| `COMPLETED` | Tất cả bước thuận cần thiết đã hoàn tất |
-| `COMPENSATED` | Các tác động cần bù trừ đã được xử lý thành công |
-| `COMPENSATION_FAILED` | Bù trừ thất bại và còn khả năng retry hoặc xử lý tiếp |
-| `MANUAL_INTERVENTION_REQUIRED` | Không thể tự phục hồi theo chính sách hiện tại |
+| `RUNNING` | Executing forward steps |
+| `COMPENSATING` | Running one or more compensating actions |
+| `COMPLETED` | All required forward steps completed |
+| `COMPENSATED` | Required effects were compensated successfully |
+| `COMPENSATION_FAILED` | Compensation failed and may still be retried or handled further |
+| `MANUAL_INTERVENTION_REQUIRED` | Cannot recover automatically under current policy |
 
-Trạng thái của từng bước có thể gồm `PENDING`, `SUCCEEDED`, `COMPENSATION_PENDING`, `COMPENSATING`, `COMPENSATED` và `COMPENSATION_FAILED`. Không nên chỉ lưu một boolean `failed`: process manager cần phân biệt bước thuận thất bại, bước đã tạo tác động, compensation đang chờ và compensation đã hoàn tất.
+Individual step states may include `PENDING`, `SUCCEEDED`, `COMPENSATION_PENDING`, `COMPENSATING`, `COMPENSATED`, and `COMPENSATION_FAILED`. Never store only a boolean `failed` flag: the process manager must distinguish a failed forward step, a step that produced an effect, a pending compensation, and a completed compensation.
 
-Ví dụ cấu trúc dữ liệu ở mức khái niệm:
+Conceptual data structure example:
 
 ```text
 SagaInstance
@@ -121,13 +121,13 @@ SagaStep
   lastError
 ```
 
-Lưu `externalReference` như reservation ID, payment ID hoặc shipment ID. Khi cần bù trừ, module sở hữu tác động thường cần định danh này để giải phóng hoặc hoàn tác đúng resource. Không phụ thuộc vào việc tái tạo định danh từ dữ liệu hiện tại vì dữ liệu có thể đã thay đổi.
+Store `externalReference` such as reservation ID, payment ID, or shipment ID. When compensating, the module owning the effect typically needs this identifier to release or reverse the exact resource. Do not rely on reconstructing identifiers from current data, as that data may have changed.
 
-## 5. Process manager điều phối compensation bằng application events
+## 5. Process Manager Coordinating Compensation with Application Events
 
-Trong Spring Modulith, process manager có thể là một bean trong module sở hữu quy trình. Nó lắng nghe các event kết quả từ module tham gia, cập nhật trạng thái saga và phát event hoặc command tiếp theo. Các module tham gia giữ quyền sở hữu logic thực hiện hành động của mình.
+In Spring Modulith, a process manager can be a bean in the workflow-owning module. It listens to outcome events from participating modules, updates saga state, and emits the next event or command. Participating modules retain ownership of the logic executing their actions.
 
-Ví dụ event contract:
+Example event contracts:
 
 ```java
 import java.util.UUID;
@@ -152,9 +152,9 @@ public record InventoryReleased(
 ) {}
 ```
 
-`InventoryReleaseRequested` là yêu cầu một module thực hiện hành động. Trong ứng dụng nhỏ, có thể dùng application event với một consumer được xác định rõ. Nếu cần phản hồi tức thời hoặc định tuyến command có đích duy nhất, cân nhắc module API công khai. Dù chọn cách nào, module inventory vẫn là nơi quyết định cách giải phóng reservation.
+`InventoryReleaseRequested` is a request for a module to perform an action. In a small application, an application event with a clearly defined single consumer can be used. If you need immediate feedback or single-destination command routing, consider a public module API. Either way, the inventory module remains responsible for deciding how to release the reservation.
 
-Process manager nhận kết quả thanh toán thất bại và khởi động bù trừ:
+The process manager receives a failed payment outcome and starts compensation:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -193,13 +193,13 @@ class OrderSagaProcessManager {
 }
 ```
 
-`beginCompensation` cần là phép chuyển trạng thái có điều kiện: chỉ saga đang ở trạng thái cho phép mới chuyển sang `COMPENSATING`. Nếu cùng một `PaymentDeclined` được giao lại, handler không được phát một yêu cầu bù trừ mới ngoài ý muốn. Có thể bảo vệ bằng version optimistic locking, unique constraint cho compensation ID hoặc bảng inbox lưu event đã xử lý.
+`beginCompensation` must be a conditional state transition: only a saga in an eligible state moves to `COMPENSATING`. If the same `PaymentDeclined` is redelivered, the handler must not emit an unintended new compensation request. You can protect this with version-based optimistic locking, a unique constraint on compensation ID, or an inbox table storing processed events.
 
-`@ApplicationModuleListener` cung cấp listener bất đồng bộ với transaction riêng theo semantics của Spring Modulith. Trong ví dụ, trạng thái saga và publication của event tiếp theo được ghi trong cùng transaction listener. Khi Event Publication Registry dùng kho lưu trữ tham gia transaction đó, publication có thể được theo dõi và khôi phục nếu việc giao event tiếp theo chưa hoàn tất. Không được phát event rồi chỉ lưu trạng thái ở một transaction độc lập mà không có cơ chế bảo vệ; nếu ứng dụng dừng giữa hai thao tác, process manager có thể quên rằng compensation cần được gửi hoặc gửi lặp mà không nhận diện được.
+`@ApplicationModuleListener` provides an asynchronous listener with its own transaction per Spring Modulith semantics. In this example, saga state and the next event publication are written within the same listener transaction. When the Event Publication Registry uses a store participating in that transaction, the publication can be tracked and recovered if delivery of the next event has not completed. Never emit an event and persist state in a separate, unguarded transaction; if the application crashes between the two operations, the process manager may forget that compensation needed to be sent or send duplicates without recognizing them.
 
-## 6. Module tham gia thực hiện hành động bù trừ
+## 6. Participating Module Executing the Compensating Action
 
-Module inventory nhận yêu cầu và tự thực hiện giải phóng reservation:
+The inventory module receives the request and releases the reservation itself:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -235,9 +235,9 @@ class InventoryCompensationHandler {
 }
 ```
 
-`releaseIfActive` là API nghiệp vụ minh họa. Nó cần xử lý trường hợp reservation đã được giải phóng trước đó và bảo đảm cùng một `compensationId` không giải phóng hai lần. Nếu reservation không tồn tại hoặc đã ở trạng thái không thể giải phóng, module inventory phải trả về kết quả nghiệp vụ rõ ràng thay vì giả định thành công.
+`releaseIfActive` is an illustrative domain API. It must handle cases where the reservation was already released earlier and guarantee that the same `compensationId` does not release stock twice. If the reservation does not exist or is already in a non-releasable state, the inventory module must return an explicit business outcome rather than assuming success.
 
-Process manager tiếp nhận kết quả:
+The process manager receives the outcome:
 
 ```java
 @ApplicationModuleListener
@@ -259,15 +259,15 @@ void on(InventoryReleased event) {
 }
 ```
 
-Đây là đoạn minh họa cho một compensation step. Saga thực tế có thể cần nhiều bước, ví dụ hoàn tiền và hủy vận đơn. Process manager chỉ đánh dấu `COMPENSATED` khi tất cả hành động bắt buộc đã hoàn tất hoặc khi một quy tắc nghiệp vụ cho phép kết thúc với kết quả khác.
+This illustrates a single compensation step. A real saga may require multiple steps, such as refunding payment and cancelling a shipment. The process manager marks `COMPENSATED` only once all mandatory actions have completed or when a business rule permits finishing with another outcome.
 
-## 7. Bù trừ phải idempotent
+## 7. Compensation Must Be Idempotent
 
-Event có thể được giao lại do retry, timeout, restart hoặc phục hồi publication. Compensation handler vì vậy phải chịu được cùng yêu cầu được xử lý nhiều lần. Một lần giải phóng reservation không được làm tồn kho tăng hai lần; một lần hoàn tiền không được tạo hai giao dịch hoàn tiền.
+Events can be redelivered due to retries, timeouts, restarts, or publication recovery. Compensation handlers must therefore tolerate processing the same request multiple times. Releasing a reservation must not double-increment stock; issuing a refund must not create two refund transactions.
 
-Hãy tạo `compensationId` ổn định cho từng hành động bù trừ. Module sở hữu tác động lưu ID này với kết quả thực hiện. Nếu nhận lại cùng ID, module trả lại kết quả đã có thay vì thực hiện lại tác động.
+Generate a stable `compensationId` for each compensating action. The effect-owning module stores this ID along with the execution outcome. If it receives the same ID again, it returns the existing outcome rather than re-executing the effect.
 
-Ví dụ bảng lưu dấu xử lý:
+Example execution tracking table:
 
 ```text
 CompensationExecution
@@ -280,135 +280,135 @@ CompensationExecution
   externalReference
 ```
 
-Việc kiểm tra ID và thực hiện thay đổi nghiệp vụ phải được bảo vệ nguyên tử trong cùng transaction nếu resource nằm trong cùng database. Nếu hành động gọi hệ thống ngoài, truyền idempotency key sang API ngoài khi có hỗ trợ và lưu external reference để đối soát. Nếu dịch vụ ngoài không hỗ trợ idempotency, cần bước truy vấn trạng thái trước khi gửi lại một hành động có tác động tài chính hoặc không thể đảo ngược.
+Checking the ID and executing the domain change must be protected atomically inside the same transaction if the resource lives in the same database. If the action calls an external system, pass an idempotency key to the external API when supported and store the external reference for reconciliation. If the external service lacks idempotency support, include a status query step before resending any action with financial or irreversible impact.
 
-Đừng dùng một event ID duy nhất cho tất cả compensation step. Một saga có thể giải phóng hàng, hoàn tiền và hủy vận đơn; mỗi hành động cần định danh riêng để theo dõi retry và kết quả độc lập. Có thể tạo ID từ saga ID cùng tên step và số lần phát sinh logic, nhưng giá trị phải ổn định qua các lần giao lại cùng một yêu cầu.
+Do not use a single event ID for all compensation steps. A saga may release stock, refund payment, and cancel a shipment; each action needs its own identity to track retries and outcomes independently. You can derive the ID from the saga ID, step name, and logical occurrence count, as long as the value stays stable across redeliveries of the same request.
 
-## 8. Compensation cũng có thể thất bại
+## 8. Compensation Can Also Fail
 
-Không nên giả định hành động bù trừ luôn thành công. Cổng thanh toán có thể tạm thời không truy cập được khi hoàn tiền; reservation có thể đã được dùng cho một quy trình khác; hãng vận chuyển có thể từ chối hủy vận đơn sau khi hàng đã được bàn giao.
+Never assume a compensating action will always succeed. The payment gateway may be temporarily unreachable during a refund; a reservation may already have been consumed by another workflow; a carrier may reject shipment cancellation after handover.
 
-Process manager cần chính sách cho từng nhóm lỗi:
+The process manager needs a policy for each failure category:
 
-| Kết quả compensation | Hướng xử lý |
+| Compensation outcome | Handling approach |
 |---|---|
-| Thành công | Ghi nhận step `COMPENSATED` và chuyển sang bước tiếp theo |
-| Lỗi tạm thời | Retry có giới hạn với backoff và giữ trạng thái đang bù trừ |
-| Đã thực hiện trước đó | Xem là hoàn tất nếu idempotency record xác nhận cùng compensation ID |
-| Không còn điều kiện bù trừ | Áp dụng phương án nghiệp vụ thay thế hoặc chuyển xử lý thủ công |
-| Lỗi dữ liệu hoặc vi phạm nghiệp vụ | Ghi nhận nguyên nhân, không retry vô hạn |
-| Hết ngân sách retry | Chuyển `MANUAL_INTERVENTION_REQUIRED` và phát cảnh báo |
+| Succeeded | Mark step `COMPENSATED` and move to the next step |
+| Transient error | Retry within bounds with backoff while keeping compensating state |
+| Already executed previously | Treat as completed if the idempotency record confirms the same compensation ID |
+| No longer eligible for compensation | Apply an alternative business action or escalate to manual handling |
+| Data error or business violation | Record the cause; do not retry indefinitely |
+| Retry budget exhausted | Transition to `MANUAL_INTERVENTION_REQUIRED` and emit an alert |
 
-Không đánh dấu saga `COMPENSATED` khi một compensation step vẫn đang chờ hoặc thất bại. Trạng thái `COMPENSATION_FAILED` nên giữ lại thông tin lỗi cuối, số lần thử, thời điểm retry tiếp theo và dữ liệu cần thiết để người vận hành tiếp tục xử lý.
+Do not mark a saga `COMPENSATED` while a compensation step is still pending or failed. The `COMPENSATION_FAILED` state should preserve the last error, attempt count, next retry timestamp, and data needed for operators to continue handling it.
 
-Nếu compensation không thể khôi phục trạng thái mong muốn, có thể cần một hành động nghiệp vụ thay thế: tạo khoản tín dụng, phát hành voucher, tạo yêu cầu trả hàng hoặc chuyển sang xử lý bồi hoàn. Đây là quyết định nghiệp vụ cần được định nghĩa trước; không nên để process manager tự suy đoán cách giải quyết.
+If compensation cannot restore the desired state, an alternative business action may be needed: issuing store credit, creating a voucher, initiating a return request, or routing to claims handling. This is a business decision that must be defined up front; do not leave the process manager guessing how to resolve it.
 
-## 9. Xử lý event đến trễ và cạnh tranh
+## 9. Handling Late and Competing Events
 
-Trong hệ thống bất đồng bộ, một kết quả thuận có thể đến sau khi process manager đã bắt đầu bù trừ. Ví dụ, module thanh toán phát `PaymentAuthorized` nhưng message bị trì hoãn; process manager đã nhận timeout và bắt đầu giải phóng hàng. Nếu bỏ qua event đến trễ, hệ thống có thể giữ lại khoản thanh toán mà không hoàn tiền.
+In an asynchronous system, a forward outcome may arrive after the process manager has already begun compensating. For example, the payment module emits `PaymentAuthorized`, but the message is delayed; the process manager hits a timeout and begins releasing inventory. If the late event is ignored, the system could leave an authorized payment unrefunded.
 
-Mỗi event cần có `sagaId`, event ID và định danh bước. Process manager phải kiểm tra trạng thái hiện tại trước khi áp dụng kết quả. Nếu kết quả thuận đến sau khi saga chuyển sang `COMPENSATING`, ghi nhận tác động đã xảy ra và thêm compensation tương ứng nếu nghiệp vụ yêu cầu.
+Every event needs `sagaId`, an event ID, and a step identifier. The process manager must check current state before applying an outcome. If a forward outcome arrives after the saga entered `COMPENSATING`, record the effect that occurred and add the corresponding compensation if required by business rules.
 
-Các biện pháp thường dùng:
+Common safeguards:
 
-- Dùng version hoặc sequence number cho saga để phát hiện event cũ và cập nhật cạnh tranh.
-- Dùng optimistic locking hoặc cập nhật có điều kiện để chỉ một handler chuyển trạng thái saga tại một thời điểm.
-- Lưu event ID đã xử lý để chống xử lý trùng.
-- Không dựa vào thứ tự giao event của nhiều listener hoặc broker nếu không có bảo đảm ordering rõ ràng.
-- Thiết kế trạng thái để chấp nhận kết quả đến trễ, kể cả khi saga đã hoàn tất hoặc đang cần can thiệp.
+- Use a version or sequence number on the saga to detect stale events and competing updates.
+- Use optimistic locking or conditional updates so only one handler transitions saga state at a time.
+- Persist processed event IDs to prevent duplicate handling.
+- Do not rely on delivery ordering across multiple listeners or brokers unless strict ordering guarantees exist.
+- Design states to accept late outcomes even when the saga has completed or already requires intervention.
 
-Timeout không chứng minh bước thuận đã thất bại. Nó chỉ cho biết process manager chưa nhận được kết quả trong khoảng thời gian đã định. Trước khi bù trừ một tác động có thể đã xảy ra, hãy xác minh trạng thái với module sở hữu hoặc hệ thống ngoài khi cần. Nếu gửi lại command, dùng cùng idempotency key để tránh tạo thêm tác động.
+A timeout does not prove the forward step failed. It only tells you the process manager did not receive an outcome within the configured window. Before compensating an effect that may have occurred, verify state with the owning module or external system when necessary. When resending a command, reuse the same idempotency key to avoid creating extra side effects.
 
-## 10. Transaction, publication registry và độ tin cậy
+## 10. Transactions, Publication Registry, and Reliability
 
-Mỗi module tham gia thường commit dữ liệu trong transaction riêng. Process manager cũng lưu trạng thái saga trong transaction của nó. Khi một handler cập nhật trạng thái rồi publish event tiếp theo, cần bảo đảm việc lưu trạng thái và publication được ghi nhận nhất quán.
+Each participating module typically commits data in its own transaction. The process manager also persists saga state in its own transaction. When a handler updates state and publishes the next event, ensure state persistence and publication are recorded consistently.
 
-Spring Modulith Event Publication Registry theo dõi publication của application event tới từng listener. Khi được cấu hình với persistence bền vững, registry có thể hỗ trợ phát hiện và phục hồi publication chưa hoàn tất sau khi ứng dụng dừng. Nó không tự động lưu toàn bộ trạng thái saga, quyết định thứ tự compensation hoặc bảo đảm một hành động ngoài được thực hiện đúng một lần. Các phần đó thuộc trách nhiệm của process manager và module sở hữu tác động.
+The Spring Modulith Event Publication Registry tracks publication of application events to each listener. When configured with durable persistence, the registry assists in detecting and recovering incomplete publications after an application stop. It does not automatically persist full saga state, decide compensation order, or guarantee an external action executes exactly once. Those responsibilities belong to the process manager and effect-owning modules.
 
-Một cách tổ chức thường dùng là lưu saga state và publication record trong cùng database transaction. Khi handler thay đổi trạng thái saga và phát event tiếp theo, registry ghi nhận publication trong transaction tương ứng. Điều này giảm nguy cơ trạng thái đã đổi nhưng event điều phối bị mất. Nếu các phần nằm ở database hoặc hệ thống khác nhau, cần outbox/inbox hoặc cơ chế đồng bộ tương ứng.
+A common structure is persisting saga state and publication records in the same database transaction. When a handler updates saga state and publishes the next event, the registry records the publication within that transaction. This reduces the risk of state changing while the coordinating event is lost. When components span different databases or systems, an outbox/inbox or equivalent synchronization mechanism is required.
 
-Không coi `publishEvent` là bằng chứng consumer đã hoàn tất. Process manager cần chờ event kết quả như `InventoryReleased` hoặc kiểm tra trạng thái đã lưu trước khi chuyển sang compensation step tiếp theo. Khi listener bất đồng bộ, mỗi publication có vòng đời riêng.
+Do not treat `publishEvent` as proof that the consumer finished. The process manager must wait for outcome events like `InventoryReleased` or inspect persisted state before moving to the next compensation step. With asynchronous listeners, each publication has its own lifecycle.
 
-## 11. Kiểm thử tác vụ bù trừ
+## 11. Testing Compensating Actions
 
-Kiểm thử saga cần xác nhận cả thứ tự nghiệp vụ, trạng thái lưu trữ và hành vi khi giao lại event. Có thể kiểm tra các trường hợp sau:
+Saga testing must verify business ordering, persisted state, and behavior under event redelivery. Cover these scenarios:
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to verify |
 |---|---|
-| Tất cả bước thuận thành công | Saga chuyển sang `COMPLETED`, không phát compensation |
-| Bước thuận thất bại sau khi có tác động trước đó | Chỉ những step đã tạo tác động được bù trừ |
-| Nhiều step cần bù trừ | Thứ tự thực hiện tuân theo dependency nghiệp vụ |
-| Cùng compensation request được giao hai lần | Tác động chỉ xảy ra một lần theo compensation ID |
-| Compensation thất bại tạm thời | Retry có giới hạn và trạng thái vẫn phản ánh đang bù trừ |
-| Compensation thất bại vĩnh viễn | Saga chuyển sang trạng thái cần can thiệp, có thông tin lỗi |
-| Kết quả thuận đến trễ | Process manager ghi nhận và bù trừ tác động phát sinh muộn nếu cần |
-| Process manager khởi động lại | Saga state, attempt count và compensation pending được khôi phục |
-| Hai handler cập nhật cùng saga | Version/transaction ngăn chuyển trạng thái cạnh tranh sai |
-| Hệ thống ngoài timeout sau khi đã thực hiện | Idempotency và đối soát ngăn hoàn tiền hoặc hủy trùng |
+| All forward steps succeed | Saga transitions to `COMPLETED`; no compensation is emitted |
+| Forward step fails after prior effects | Only steps that produced effects are compensated |
+| Multiple steps need compensation | Execution order obeys business dependencies |
+| Same compensation request delivered twice | Effect executes only once per compensation ID |
+| Compensation fails transiently | Bounded retries run and state still reflects compensating |
+| Compensation fails permanently | Saga transitions to intervention-required state with error details |
+| Late forward outcome arrives | Process manager records and compensates the late-arriving effect if needed |
+| Process manager restarts | Saga state, attempt counts, and pending compensations recover |
+| Two handlers update the same saga | Versioning/transactions prevent invalid concurrent transitions |
+| External system times out after executing | Idempotency and reconciliation prevent duplicate refunds or cancellations |
 
-Trong unit test, kiểm tra state transition và quyết định step tiếp theo của process manager. Trong integration test, dùng application context, repository và listener thực để xác nhận event được publish và publication được theo dõi. Với hành động ngoài, dùng test double có thể mô phỏng timeout trước và sau khi hệ thống ngoài đã ghi nhận tác động.
+In unit tests, verify state transitions and next-step decisions of the process manager. In integration tests, use the application context, repositories, and real listeners to confirm events are published and publications are tracked. For external actions, use test doubles capable of simulating timeouts both before and after the external system records the effect.
 
-Nên có test cho cả lần chạy lại sau restart. Tạo saga ở trạng thái `COMPENSATING`, lưu một compensation đang chờ, tái tạo process manager và xác nhận hệ thống tiếp tục từ trạng thái đã lưu thay vì chạy lại toàn bộ saga từ đầu.
+Also include restart-recovery tests. Seed a saga in the `COMPENSATING` state, persist a pending compensation, recreate the process manager, and verify the system resumes from persisted state rather than restarting the whole saga from the beginning.
 
-## 12. Quan sát và vận hành
+## 12. Observing and Operating
 
-Process manager là nơi nhìn thấy tiến trình tổng thể, nhưng từng module mới biết chi tiết tác động mà nó sở hữu. Log và metric cần kết nối được cả hai góc nhìn.
+The process manager has visibility into overall progress, while each module knows the details of the effects it owns. Logs and metrics must connect both perspectives.
 
-Theo dõi tối thiểu:
+Minimum metrics to track:
 
-- Số saga đang `RUNNING`, `COMPENSATING`, `COMPENSATED` và `MANUAL_INTERVENTION_REQUIRED`.
-- Số compensation đang chờ, đang retry và đã hết ngân sách.
-- Thời gian từ lúc bắt đầu compensation đến khi hoàn tất.
-- Tỷ lệ thành công theo action type và module sở hữu.
-- Tuổi của compensation pending lâu nhất.
-- Số event trùng, event đến trễ và xung đột version.
-- Số lần gọi hệ thống ngoài, timeout và kết quả đối soát.
+- Counts of sagas in `RUNNING`, `COMPENSATING`, `COMPENSATED`, and `MANUAL_INTERVENTION_REQUIRED`.
+- Counts of pending, retrying, and budget-exhausted compensations.
+- Elapsed time from compensation start to completion.
+- Success rate by action type and owning module.
+- Age of the oldest pending compensation.
+- Counts of duplicate events, late events, and version conflicts.
+- External system call counts, timeouts, and reconciliation outcomes.
 
-Log nên có saga ID, business ID, event ID, compensation ID, step name, attempt, trạng thái trước/sau và correlation ID. Không dùng saga ID hoặc compensation ID làm metric label có cardinality cao; giữ các định danh này trong log và trace, còn metric dùng các nhãn ổn định như module, action type, status và error category.
+Logs should include saga ID, business ID, event ID, compensation ID, step name, attempt, before/after states, and correlation ID. Avoid using saga ID or compensation ID as high-cardinality metric labels; keep those identifiers in logs and traces while using stable metric labels such as module, action type, status, and error category.
 
-Đặt cảnh báo khi saga ở trạng thái bù trừ quá lâu, compensation vượt ngân sách retry, hoặc số saga cần can thiệp tăng bất thường. Dashboard nên cho phép truy từ saga tới các step, publication và external reference để đội vận hành biết tác động nào đã xảy ra và bước nào còn thiếu.
+Configure alerts when a saga stays in compensating state too long, when compensation exceeds its retry budget, or when intervention-required sagas spike abnormally. Dashboards should let operators drill down from a saga to its steps, publications, and external references to see which effects occurred and which steps remain.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Xem compensation như rollback | Cố xóa lịch sử hoặc giả định hệ thống trở về đúng trạng thái cũ | Mô hình hóa hành động nghiệp vụ mới và kết quả của nó |
-| Bù trừ mọi step bất kể đã thành công | Gửi yêu cầu giải phóng hoặc hoàn tiền không có tác động tương ứng | Chỉ bù trừ step đã tạo tác động |
-| Không lưu trạng thái saga bền vững | Restart làm mất tiến trình bù trừ | Lưu saga state và từng compensation step |
-| Compensation không idempotent | Retry tạo hoàn tiền hoặc giải phóng nhiều lần | Dùng compensation ID và unique constraint |
-| Đánh dấu saga hoàn tất quá sớm | Một số tác động vẫn chưa được bù trừ | Chỉ kết thúc khi tất cả compensation bắt buộc đã hoàn tất |
-| Retry vô hạn | Saga bị kẹt và tiêu tốn tài nguyên | Giới hạn retry, backoff và chuyển can thiệp thủ công |
-| Bỏ qua event đến trễ | Tác động thuận có thể tồn tại sau khi saga đã bù trừ | Kiểm tra trạng thái và xử lý late result |
-| Process manager gọi thẳng implementation module khác | Tạo coupling và làm sai quyền sở hữu nghiệp vụ | Gửi event/command qua hợp đồng công khai hoặc module API |
-| Chỉ quan sát lỗi listener | Không thấy saga nào đang bù trừ và tác động nào còn tồn tại | Theo dõi saga state và compensation step |
+| Treating compensation as a rollback | Attempts to erase history or assumes the system returns to exact prior state | Model a new business action and its outcomes |
+| Compensating every step regardless of success | Sends release or refund requests with no matching effect | Compensate only steps that produced effects |
+| Not persisting saga state durably | Restarts lose compensation progress | Persist saga state and individual compensation steps |
+| Non-idempotent compensation | Retries issue multiple refunds or releases | Use compensation IDs and unique constraints |
+| Marking saga complete too early | Some effects remain uncompensated | Finish only once all mandatory compensations complete |
+| Unbounded retries | Sagas get stuck and consume resources | Bound retries, apply backoff, and escalate to manual handling |
+| Ignoring late-arriving events | Forward effects persist after the saga already compensated | Check state and handle late outcomes |
+| Process manager calling other module implementations directly | Creates coupling and violates domain ownership | Send events/commands via published contracts or module APIs |
+| Monitoring only listener errors | Cannot tell which sagas are compensating or which effects remain | Track saga state and compensation steps |
 
-## 14. Quy trình quyết định
+## 14. Decision Flow
 
 ```mermaid
 flowchart TD
-    A[Saga nhận kết quả bước thuận] --> B{Bước thành công?}
-    B -->|Có| C[Lưu tác động và tiếp tục saga]
-    C --> D{Đã hoàn tất mọi bước?}
-    D -->|Có| E[COMPLETED]
-    D -->|Không| F[Phát yêu cầu bước tiếp theo]
-    B -->|Không| G[Lưu lý do thất bại]
-    G --> H[Chuyển COMPENSATING]
-    H --> I[Chọn step đã tạo tác động cần bù trừ]
-    I --> J[Phát compensation request]
-    J --> K{Bù trừ thành công?}
-    K -->|Có| L[Ghi nhận COMPENSATED]
-    K -->|Không| M{Còn ngân sách retry?}
-    M -->|Có| N[Retry có backoff]
+    A[Saga receives forward step outcome] --> B{Step succeeded?}
+    B -->|Yes| C[Record effect and continue saga]
+    C --> D{All steps completed?}
+    D -->|Yes| E[COMPLETED]
+    D -->|No| F[Emit next step request]
+    B -->|No| G[Record failure reason]
+    G --> H[Transition to COMPENSATING]
+    H --> I[Select step with effect needing compensation]
+    I --> J[Emit compensation request]
+    J --> K{Compensation succeeded?}
+    K -->|Yes| L[Record COMPENSATED]
+    K -->|No| M{Retry budget remaining?}
+    M -->|Yes| N[Retry with backoff]
     N --> J
-    M -->|Không| O[MANUAL_INTERVENTION_REQUIRED]
-    L --> P{Còn compensation step?}
-    P -->|Có| I
-    P -->|Không| Q[Đóng saga sau bù trừ]
+    M -->|No| O[MANUAL_INTERVENTION_REQUIRED]
+    L --> P{More compensation steps?}
+    P -->|Yes| I
+    P -->|No| Q[Close saga after compensation]
 ```
 
-Tác vụ bù trừ là một phần của thiết kế nghiệp vụ ngay từ đầu saga. Hãy xác định tác động của từng bước, lưu trạng thái và định danh cần thiết, để module sở hữu tác động thực hiện compensation idempotent, rồi để process manager theo dõi kết quả đến khi hoàn tất hoặc chuyển sang can thiệp thủ công. Với Spring Modulith, application events và Event Publication Registry hỗ trợ giao tiếp và phục hồi publication giữa các module; saga state, quy tắc bù trừ và đối soát vẫn cần được thiết kế rõ ràng trong ứng dụng.
+Compensating actions belong in the business design from the very start of a saga. Identify each step's effects, persist the necessary state and identifiers, let the effect-owning module perform idempotent compensation, and have the process manager track outcomes until completion or manual intervention. With Spring Modulith, application events and the Event Publication Registry support inter-module communication and publication recovery; saga state, compensation rules, and reconciliation must still be designed explicitly in the application.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Working with Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Microservices.io — Saga pattern](https://microservices.io/patterns/data/saga.html)

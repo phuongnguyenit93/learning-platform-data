@@ -1,72 +1,72 @@
-# Nguyên lý HNSW và cân bằng bộ nhớ, thời gian tạo chỉ mục, độ bao phủ
+# HNSW principles and balancing memory, index build time, and recall
 
-Khi số lượng embedding tăng, quét tuần tự toàn bộ vector để tìm nearest neighbors có thể làm truy vấn chậm. PGvector hỗ trợ HNSW (Hierarchical Navigable Small World), một chỉ mục ANN (Approximate Nearest Neighbor) dùng đồ thị nhiều tầng để tìm những vector gần truy vấn mà không cần so sánh với mọi vector trong bảng.
+As the number of embeddings grows, sequentially scanning all vectors to find nearest neighbors can slow down queries. PGvector supports HNSW (Hierarchical Navigable Small World), an ANN (Approximate Nearest Neighbor) index that uses a multi-layer graph to find vectors close to a query without comparing against every vector in the table.
 
-HNSW thường cho trade-off tốc độ và recall tốt hơn IVFFlat, nhưng cần nhiều bộ nhớ hơn và thời gian tạo chỉ mục lâu hơn. Chất lượng và chi phí của nó phụ thuộc vào ba tham số quan trọng: `m`, `ef_construction` và `ef_search`. Trong module **SPRING_AI_EMBEDDINGS_VECTOR_STORE**, cần hiểu vai trò của từng tham số, cách PGvector xây dựng và tìm kiếm trên đồ thị, cũng như cách đo recall để lựa chọn cấu hình phù hợp với dữ liệu và tải thực tế.
+HNSW typically delivers a better speed-recall trade-off than IVFFlat, but requires more memory and longer index build times. Its quality and cost depend on three key parameters: `m`, `ef_construction`, and `ef_search`. In the **SPRING_AI_EMBEDDINGS_VECTOR_STORE** module, you need to understand each parameter's role, how PGvector builds and searches the graph, and how to measure recall to choose settings suited to your actual data and load.
 
-## 1. Vì sao cần chỉ mục vector?
+## 1. Why is a vector index needed?
 
-Một câu truy vấn được `EmbeddingModel` chuyển thành vector. Hệ thống cần tìm những vector đã lưu gần vector truy vấn theo metric như cosine distance, L2 distance hoặc inner product.
+A query is converted into a vector by `EmbeddingModel`. The system needs to find stored vectors close to the query vector according to a metric such as cosine distance, L2 distance, or inner product.
 
-Nếu không có chỉ mục ANN, PGvector thực hiện exact nearest-neighbor search: tính khoảng cách với toàn bộ vector phù hợp rồi sắp xếp để lấy top-k. Cách này có recall đầy đủ theo phép đo đã chọn, nhưng chi phí tăng theo số lượng vector và số chiều.
+Without an ANN index, PGvector performs exact nearest-neighbor search: computing distances against all matching vectors and sorting to take the top-k. This approach achieves full recall under the chosen metric, but cost grows with the number of vectors and dimensions.
 
-HNSW tạo cấu trúc đồ thị để chỉ thăm một phần các vector trong quá trình tìm kiếm. Nó giảm lượng công việc so với quét toàn bộ, đổi lại có thể bỏ qua một số hàng xóm gần nhất. Vì vậy, kết quả ANN có thể khác kết quả exact search. Đây là đánh đổi giữa tốc độ và recall, không phải lỗi dữ liệu.
+HNSW builds a graph structure so only a subset of vectors is visited during search. It reduces work compared to a full scan, at the cost of potentially skipping some nearest neighbors. Therefore, ANN results can differ from exact search results. This is a trade-off between speed and recall, not a data error.
 
-| Cách tìm kiếm | Cách hoạt động | Đặc điểm |
+| Search method | How it works | Characteristics |
 |---|---|---|
-| Exact search (`index-type: NONE`) | So sánh với toàn bộ vector phù hợp | Recall đầy đủ, thời gian tăng theo kích thước tập dữ liệu |
-| HNSW | Đi qua đồ thị nhiều tầng và mở rộng một tập ứng viên giới hạn | Truy vấn nhanh, recall thường tốt, index tốn bộ nhớ và thời gian build |
-| IVFFlat | Chia vector thành các list và chỉ tìm trong một số list gần truy vấn | Build nhanh, ít bộ nhớ hơn HNSW, cần huấn luyện từ dữ liệu và điều chỉnh `lists`/`probes` |
+| Exact search (`index-type: NONE`) | Compares against all matching vectors | Full recall, time grows with dataset size |
+| HNSW | Traverses a multi-layer graph and expands a bounded candidate set | Fast queries, typically good recall, index requires more memory and build time |
+| IVFFlat | Partitions vectors into lists and searches only a subset of lists near the query | Fast build, less memory than HNSW, requires training on data and tuning `lists`/`probes` |
 
-HNSW phù hợp khi cần truy vấn độ trễ thấp và chất lượng nearest-neighbor cao trên tập vector lớn. Với dữ liệu nhỏ, exact search có thể đủ nhanh và hữu ích làm baseline để đo recall của HNSW.
+HNSW is suitable when low-latency queries and high nearest-neighbor quality are needed over large vector sets. For smaller datasets, exact search can be fast enough and serves as a useful baseline to measure HNSW recall.
 
-## 2. Nguyên lý đồ thị nhiều tầng HNSW
+## 2. HNSW multi-layer graph principle
 
-HNSW tổ chức các vector thành một đồ thị phân cấp:
+HNSW organizes vectors into a hierarchical graph:
 
-- Tầng thấp nhất chứa toàn bộ điểm dữ liệu và có nhiều kết nối hơn.
-- Các tầng phía trên thưa hơn, chứa một tập con điểm được chọn ngẫu nhiên.
-- Những kết nối ở tầng cao cho phép di chuyển nhanh qua vùng rộng của không gian vector.
-- Những kết nối ở tầng thấp giúp tinh chỉnh đường đi tới các hàng xóm gần truy vấn.
+- The lowest layer contains all data points and has denser connections.
+- Upper layers are sparser, containing a randomly selected subset of points.
+- Connections in upper layers allow rapid traversal across broad regions of vector space.
+- Connections in lower layers refine the path toward neighbors close to the query.
 
-Khi tìm kiếm, thuật toán bắt đầu từ một entry point ở tầng cao nhất. Nó lần lượt đi sang láng giềng có khoảng cách tới truy vấn tốt hơn; khi không còn cải thiện, thuật toán đi xuống tầng tiếp theo và tiếp tục tìm. Ở tầng thấp nhất, nó mở rộng một danh sách ứng viên để chọn ra các kết quả gần nhất.
+During search, the algorithm starts from an entry point at the highest layer. It repeatedly moves to a neighbor with a better distance to the query; when no improvement is found, it descends to the next layer and continues searching. At the lowest layer, it expands a candidate list to select the closest results.
 
 ```mermaid
 flowchart TD
-    Q[Vector truy vấn] --> L2[Tầng cao: ít node, bước nhảy xa]
-    L2 --> L1[Tầng giữa: thu hẹp vùng tìm kiếm]
-    L1 --> L0[Tầng 0: nhiều node, tinh chỉnh hàng xóm]
-    L0 --> R[Top-k vector gần nhất]
+    Q[Query vector] --> L2[Upper layer: fewer nodes, long hops]
+    L2 --> L1[Middle layer: narrows search region]
+    L1 --> L0[Layer 0: many nodes, refines neighbors]
+    L0 --> R[Top-k nearest vectors]
 ```
 
-Đây là mô hình khái niệm để hiểu quá trình tìm kiếm. Chi tiết cấu trúc nội bộ và cách chọn láng giềng được triển khai trong pgvector; ứng dụng điều khiển chất lượng và chi phí chủ yếu thông qua các tham số HNSW.
+This is a conceptual model for understanding the search process. Internal structural details and neighbor selection logic are implemented inside pgvector; applications control quality and cost primarily through HNSW parameters.
 
-## 3. Ba tham số quan trọng
+## 3. Three key parameters
 
-HNSW trong pgvector có ba tham số thường cần điều chỉnh:
+HNSW in pgvector has three parameters that commonly need tuning:
 
-| Tham số | Thời điểm áp dụng | Mặc định pgvector | Vai trò chính |
+| Parameter | When applied | pgvector default | Primary role |
 |---|---|---:|---|
-| `m` | Khi tạo đồ thị | 16 | Số kết nối tối đa mỗi node ở mỗi tầng |
-| `ef_construction` | Khi xây dựng đồ thị | 64 | Độ rộng tập ứng viên dùng để chọn kết nối lúc build |
-| `ef_search` | Khi truy vấn | 40 | Độ rộng tập ứng viên được xem xét trong quá trình search |
+| `m` | During graph creation | 16 | Maximum number of connections per node per layer |
+| `ef_construction` | During graph construction | 64 | Candidate list width used to select links at build time |
+| `ef_search` | During queries | 40 | Candidate list width examined during search |
 
-Các giá trị mặc định là điểm bắt đầu hợp lý. Tăng tham số không phải lúc nào cũng làm hệ thống tốt hơn: index có thể lớn hơn, build lâu hơn, truy vấn tốn thời gian hơn hoặc dùng thêm bộ nhớ. Hãy điều chỉnh từng tham số và đo trên dữ liệu thực tế.
+Default values are a reasonable starting point. Raising parameters does not always improve the system: the index may become larger, builds slower, queries heavier, or memory usage higher. Tune one parameter at a time and measure on real data.
 
-## 4. m: mật độ kết nối của đồ thị
+## 4. m: graph connectivity density
 
-`m` giới hạn số kết nối mà mỗi node có thể giữ ở mỗi tầng. Có thể hình dung `m` như số đường liên kết mà một điểm dữ liệu có thể dùng để đi tới các điểm lân cận.
+`m` caps the number of connections each node can retain per layer. You can think of `m` as the number of links a data point can use to reach neighboring points.
 
-Khi tăng `m`:
+When increasing `m`:
 
-- Đồ thị có nhiều cạnh hơn, tạo thêm đường đi giữa các vùng vector.
-- Index thường lớn hơn và cần nhiều bộ nhớ hơn.
-- Quá trình tạo index và chèn vector có thể tốn thời gian hơn.
-- Recall và tốc độ truy vấn có thể cải thiện vì thuật toán có thêm đường dẫn để khám phá không gian.
+- The graph gains more edges, creating more paths across vector regions.
+- The index generally grows larger and requires more memory.
+- Index creation and vector insertion can take longer.
+- Recall and query speed can improve because the algorithm has more paths to explore the space.
 
-Khi giảm `m`, index nhỏ hơn và có thể build nhanh hơn, nhưng đồ thị thưa hơn có thể làm giảm khả năng tìm đúng hàng xóm ở một mức `ef_search` nhất định.
+When decreasing `m`, the index is smaller and may build faster, but a sparser graph can reduce the ability to locate true neighbors at a given `ef_search`.
 
-Ví dụ tạo index cosine với `m = 16`:
+Example creating a cosine index with `m = 16`:
 
 ```sql
 CREATE INDEX vector_store_embedding_hnsw
@@ -75,20 +75,20 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
 
-Nếu benchmark cho thấy recall chưa đạt mục tiêu dù đã tăng `ef_search`, có thể thử tăng `m` lên 24 hoặc 32, tạo lại index và đo lại. Đây là các giá trị thử nghiệm, không phải cấu hình bắt buộc cho mọi corpus.
+If benchmarks show recall still falls short even after increasing `ef_search`, you can try raising `m` to 24 or 32, recreating the index, and re-measuring. These are experimental values, not mandatory settings for every corpus.
 
-## 5. ef_construction: chất lượng đồ thị khi build
+## 5. ef_construction: graph quality at build time
 
-`ef_construction` là kích thước danh sách ứng viên động được xem xét khi thêm node và chọn các kết nối cho đồ thị. Giá trị lớn giúp thuật toán có nhiều lựa chọn hơn để tạo các liên kết hữu ích.
+`ef_construction` is the size of the dynamic candidate list considered when adding a node and choosing links for the graph. A larger value gives the algorithm more options to form useful connections.
 
-Tăng `ef_construction` thường:
+Increasing `ef_construction` generally:
 
-- Cải thiện chất lượng đồ thị và recall có thể đạt được khi truy vấn.
-- Tăng thời gian tạo index.
-- Làm thao tác insert vào index tốn công hơn.
-- Có thể làm tăng tài nguyên cần trong giai đoạn xây dựng.
+- Improves graph quality and achievable recall at query time.
+- Increases index creation time.
+- Makes inserts into the index more expensive.
+- Can increase resource requirements during the build phase.
 
-Giá trị mặc định là 64. Nếu recall vẫn thấp sau khi đã thử điều chỉnh `ef_search`, có thể thử `ef_construction` 96, 128 hoặc 200 rồi so sánh. Tăng quá cao có thể kéo dài build đáng kể trong khi lợi ích recall nhỏ dần.
+The default is 64. If recall remains low after tuning `ef_search`, try `ef_construction` of 96, 128, or 200 and compare. Setting it too high can substantially prolong builds with diminishing recall returns.
 
 ```sql
 CREATE INDEX vector_store_embedding_hnsw
@@ -97,20 +97,20 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 128);
 ```
 
-`ef_construction` chỉ ảnh hưởng tới quá trình xây dựng và cập nhật cấu trúc đồ thị; nó không phải tham số đặt số ứng viên cho mỗi truy vấn. Tham số truy vấn là `ef_search`.
+`ef_construction` only affects graph construction and structure updates; it does not set the candidate count per query. The query-time parameter is `ef_search`.
 
-## 6. ef_search: recall và latency khi truy vấn
+## 6. ef_search: recall and latency at query time
 
-`ef_search` là kích thước tập ứng viên động được dùng khi tìm nearest neighbors. Giá trị mặc định của pgvector là 40.
+`ef_search` is the size of the dynamic candidate list used when searching for nearest neighbors. The pgvector default is 40.
 
-Tăng `ef_search` khiến thuật toán khám phá nhiều ứng viên hơn:
+Increasing `ef_search` causes the algorithm to explore more candidates:
 
-- Recall thường tăng vì nhiều vùng lân cận được kiểm tra hơn.
-- Độ trễ và lượng công việc mỗi truy vấn tăng.
-- Bộ nhớ làm việc cho truy vấn có thể tăng.
-- Số kết quả đủ điều kiện sau filter có thể tăng, nhưng không bảo đảm nếu giới hạn scan hoặc dữ liệu không phù hợp.
+- Recall typically rises because more neighborhoods are inspected.
+- Latency and per-query work increase.
+- Working memory per query may increase.
+- Post-filter eligible result count may increase, though not guaranteed if scan limits or data do not match.
 
-Ví dụ SQL trực tiếp dưới đây dùng bảng minh họa `items` có cột `embedding vector(3)` để vector ngắn dễ đọc. Với bảng `vector_store` của ứng dụng, query vector phải có đủ số chiều mà cột và `EmbeddingModel` yêu cầu (ví dụ 1536):
+The direct SQL example below uses an illustrative `items` table with an `embedding vector(3)` column for short, readable vectors. For your application's `vector_store` table, the query vector must have the exact dimensionality required by the column and `EmbeddingModel` (for example, 1536):
 
 ```sql
 CREATE TABLE items (
@@ -121,7 +121,7 @@ CREATE TABLE items (
 );
 ```
 
-Ví dụ đặt `ef_search` là 100 cho phiên làm việc:
+Example setting `ef_search` to 100 for the session:
 
 ```sql
 SET hnsw.ef_search = 100;
@@ -132,7 +132,7 @@ ORDER BY embedding <=> '[0.12, -0.08, 0.31]'::vector
 LIMIT 10;
 ```
 
-Với một truy vấn riêng lẻ, nên dùng `SET LOCAL` trong transaction để tránh thay đổi cấu hình cho các request khác dùng cùng connection:
+For an individual query, use `SET LOCAL` inside a transaction to avoid altering settings for other requests sharing the connection:
 
 ```sql
 BEGIN;
@@ -146,23 +146,23 @@ LIMIT 10;
 COMMIT;
 ```
 
-Không nên đặt `ef_search` thật cao cho mọi request nếu chỉ một số luồng yêu cầu recall cao. Có thể dùng giá trị thấp hơn cho tìm kiếm tương tác cần latency thấp và giá trị cao hơn cho tác vụ offline hoặc truy vấn cần độ bao phủ tốt.
+Avoid setting a very high `ef_search` globally if only certain flows demand high recall. You can use a lower value for interactive searches needing low latency and a higher value for offline tasks or queries requiring high coverage.
 
-## 7. Cân bằng bộ nhớ
+## 7. Balancing memory
 
-HNSW cần bộ nhớ cho cả vector và các cạnh của đồ thị. Dung lượng vector chỉ là một phần của tổng index; số kết nối và cấu trúc đồ thị tạo thêm overhead.
+HNSW requires memory for both vectors and graph edges. Vector size is only part of the total index; link counts and graph structures add overhead.
 
-Với kiểu `vector` của pgvector, mỗi vector chiếm xấp xỉ `4 × dimensions + 8` byte cho dữ liệu vector. Ví dụ vector 1536 chiều chiếm khoảng 6.152 byte trước khi tính tuple, metadata và HNSW graph. Với 100.000 vector, riêng phần vector đã vào khoảng 615 MB theo đơn vị thập phân; index HNSW cần thêm bộ nhớ cho các liên kết và cấu trúc nội bộ.
+With pgvector's `vector` type, each vector occupies approximately `4 × dimensions + 8` bytes for vector data. For instance, a 1536-dimensional vector takes about 6,152 bytes before accounting for tuples, metadata, and the HNSW graph. With 100,000 vectors, the vector portion alone is roughly 615 MB (decimal); the HNSW index requires additional memory for links and internal structures.
 
-Các cách kiểm soát bộ nhớ:
+Ways to control memory:
 
-- Giữ `m` ở mức vừa đủ; chỉ tăng khi benchmark chứng minh recall cần cải thiện.
-- Xem xét `halfvec` nếu chấp nhận giảm độ chính xác số học và model/ứng dụng phù hợp; kiểu half-precision có thể giảm kích thước vector và index.
-- Theo dõi kích thước index bằng `pg_relation_size`.
-- Đảm bảo RAM còn đủ cho PostgreSQL, cache, kết nối và các workload khác.
-- Tránh tăng `maintenance_work_mem` tới mức làm cạn bộ nhớ máy khi tạo index.
+- Keep `m` moderate; increase only when benchmarks show recall needs improvement.
+- Consider `halfvec` if reduced numerical precision is acceptable and fits your model/application; half-precision types can shrink vector and index size.
+- Monitor index size using `pg_relation_size`.
+- Ensure sufficient RAM remains for PostgreSQL, caches, connections, and other workloads.
+- Avoid raising `maintenance_work_mem` to levels that exhaust machine memory during index creation.
 
-Kiểm tra dung lượng index:
+Checking index size:
 
 ```sql
 SELECT pg_size_pretty(
@@ -170,21 +170,21 @@ SELECT pg_size_pretty(
 ) AS hnsw_index_size;
 ```
 
-Kích thước thực tế phụ thuộc số lượng vector, dimensions, `m`, kiểu vector và phiên bản pgvector. Không nên lấy một hệ số cố định để suy ra dung lượng HNSW cho mọi corpus.
+Actual size depends on vector count, dimensions, `m`, vector type, and pgvector version. Do not rely on a single fixed multiplier to estimate HNSW size across all corpora.
 
-## 8. Tối ưu thời gian tạo index
+## 8. Optimizing index build time
 
-HNSW không có bước training như IVFFlat, nên có thể tạo index ngay cả khi bảng chưa có dữ liệu. Tuy nhiên, với lần nạp corpus lớn ban đầu, việc nạp dữ liệu trước rồi tạo index thường nhanh hơn so với tạo index rỗng rồi duy trì index cho từng insert.
+HNSW does not have a training step like IVFFlat, so the index can be created even when the table is empty. However, for a large initial corpus load, loading data first and then creating the index is usually faster than creating an empty index and maintaining it on every insert.
 
-Các yếu tố ảnh hưởng tới build time:
+Factors affecting build time:
 
-1. Số lượng vector và số chiều.
-2. Giá trị `m` và `ef_construction`.
-3. `maintenance_work_mem` và lượng RAM thực có.
-4. Số parallel maintenance workers được PostgreSQL cho phép và thực sự khởi chạy.
-5. Thứ tự nạp dữ liệu và tạo index.
+1. Vector count and dimensionality.
+2. Values of `m` and `ef_construction`.
+3. `maintenance_work_mem` and available physical RAM.
+4. Number of parallel maintenance workers allowed by PostgreSQL and actually launched.
+5. Ordering of data loading and index creation.
 
-PGvector có thể phát thông báo khi đồ thị không còn vừa trong `maintenance_work_mem`; khi đó build sẽ chậm hơn đáng kể. Có thể tăng bộ nhớ dành cho maintenance trong phiên tạo index nếu máy còn đủ RAM:
+PGvector can emit notices when the graph no longer fits in `maintenance_work_mem`; when that happens, builds slow down noticeably. You can increase maintenance memory for the index-creation session if the server has spare RAM:
 
 ```sql
 SET maintenance_work_mem = '4GB';
@@ -196,9 +196,9 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 16, ef_construction = 64);
 ```
 
-Đây chỉ là ví dụ. Chọn `maintenance_work_mem` theo RAM của máy và các workload đồng thời; không sao chép `4GB` lên server có ít bộ nhớ. Tăng số worker cũng không bảo đảm PostgreSQL sẽ dùng hết số worker yêu cầu; hãy quan sát thực tế.
+This is only an example. Choose `maintenance_work_mem` according to your server's RAM and concurrent workloads; do not copy `4GB` onto a low-memory server. Raising the worker limit also does not guarantee PostgreSQL will use every requested worker; observe actual behavior.
 
-Theo dõi tiến trình tạo index:
+Tracking index creation progress:
 
 ```sql
 SELECT
@@ -207,11 +207,11 @@ SELECT
 FROM pg_stat_progress_create_index;
 ```
 
-Với HNSW, các phase thường thấy là `initializing` và `loading tuples`. Nếu index được tạo trên bảng production đang có ghi, cân nhắc `CREATE INDEX CONCURRENTLY` để giảm chặn ghi; lệnh concurrent có giới hạn riêng và không chạy bên trong transaction block. Hãy kiểm tra cách công cụ migration quản lý transaction trước khi dùng.
+For HNSW, typical phases are `initializing` and `loading tuples`. If creating an index on a production table receiving writes, consider `CREATE INDEX CONCURRENTLY` to minimize write blocking; concurrent builds have their own limitations and cannot run inside a transaction block. Check how your migration tool handles transactions before using it.
 
-## 9. Cấu hình HNSW trong Spring AI PgVectorStore
+## 9. Configuring HNSW in Spring AI PgVectorStore
 
-Spring AI cung cấp property để chọn loại index, distance type và dimensions. Ví dụ:
+Spring AI provides properties to choose index type, distance type, and dimensions. Example:
 
 ```yaml
 spring:
@@ -229,11 +229,11 @@ spring:
         max-document-batch-size: 10000
 ```
 
-`index-type: HNSW` chọn HNSW thay vì `IVFFlat` hoặc `NONE`. `distance-type` phải khớp operator class của index; `dimensions` phải khớp output của `EmbeddingModel`. Schema initialization mặc định tắt trong các phiên bản Spring AI hiện hành.
+`index-type: HNSW` chooses HNSW instead of `IVFFlat` or `NONE`. `distance-type` must match the index's operator class; `dimensions` must match the output of `EmbeddingModel`. Schema initialization is disabled by default in current Spring AI versions.
 
-Spring AI cấu hình loại index qua property `index-type`; các tham số chuyên biệt của pgvector như `m`, `ef_construction` và `ef_search` là tùy chọn native của extension. Nếu cần tinh chỉnh `m` và `ef_construction`, quản lý DDL bằng migration hoặc SQL riêng và để `initialize-schema: false`, bảo đảm bảng cùng index đã được tạo đúng trước khi ứng dụng chạy. Với `ef_search`, đặt GUC ở cấp session hoặc transaction theo workload.
+Spring AI configures the index type via `index-type`; pgvector-specific options like `m`, `ef_construction`, and `ef_search` are native extension options. If you need to fine-tune `m` and `ef_construction`, manage DDL through migrations or separate SQL and set `initialize-schema: false`, ensuring tables and indexes are properly created before the application starts. For `ef_search`, set the GUC at session or transaction level based on workload.
 
-Ví dụ DDL migration tạo HNSW index với tham số tùy chỉnh:
+Example migration DDL creating an HNSW index with custom parameters:
 
 ```sql
 CREATE INDEX vector_store_embedding_hnsw
@@ -242,11 +242,11 @@ USING hnsw (embedding vector_cosine_ops)
 WITH (m = 24, ef_construction = 128);
 ```
 
-Không bật schema initialization nếu integration sẽ cố tạo một index mặc định trùng tên với index do migration quản lý. Trước khi triển khai, xác nhận đúng table, column, dimensions và operator class.
+Do not enable schema initialization if the integration would attempt to create a default index conflicting with your migration-managed index. Before deploying, verify the exact table, column, dimensions, and operator class.
 
-## 10. Đặt ef_search riêng cho request trong Spring
+## 10. Setting per-request ef_search in Spring
 
-Nếu cần thay đổi `ef_search` theo từng truy vấn, có thể đặt `SET LOCAL` trong transaction. Ví dụ dưới đây giả định `JdbcTemplate` và `PgVectorStore` dùng cùng `DataSource` và cùng transaction manager để câu lệnh `SET LOCAL` cùng truy vấn vector chạy trên một transaction/connection:
+If `ef_search` needs to vary per query, you can issue `SET LOCAL` inside a transaction. The example below assumes `JdbcTemplate` and `PgVectorStore` share the same `DataSource` and transaction manager so that `SET LOCAL` and the vector query execute on the same transaction/connection:
 
 ```java
 import java.util.List;
@@ -285,13 +285,13 @@ public class KnowledgeSearchService {
 }
 ```
 
-`SET LOCAL` chỉ có hiệu lực trong transaction hiện tại. Nếu `JdbcTemplate` và `PgVectorStore` dùng hai datasource khác nhau, hoặc truy vấn được thực hiện ngoài transaction đó, tham số sẽ không áp dụng. Không nối giá trị tùy ý từ người dùng vào câu lệnh SQL; dùng các mức cấu hình được server cho phép.
+`SET LOCAL` only applies to the current transaction. If `JdbcTemplate` and `PgVectorStore` use separate datasources, or the query executes outside that transaction, the setting will not apply. Never concatenate arbitrary user input into SQL statements; use server-allowed preset levels.
 
-## 11. HNSW kết hợp metadata filter
+## 11. Combining HNSW with metadata filters
 
-Trong pgvector, filter của truy vấn ANN có thể được áp dụng sau khi HNSW đã quét một phần đồ thị. Ví dụ nếu điều kiện `tenant_id = 10` chỉ khớp 10% số dòng, `ef_search = 40` có thể chỉ tìm được khoảng bốn dòng thỏa điều kiện trung bình, dù `topK` yêu cầu mười kết quả.
+In pgvector, filters on an ANN query may be applied after HNSW has scanned part of the graph. For instance, if `tenant_id = 10` matches only 10% of rows, `ef_search = 40` may return around four matching rows on average even when `topK` requests ten results.
 
-Từ pgvector 0.8.0, iterative index scans có thể tiếp tục quét thêm khi filter khiến số kết quả không đủ:
+Since pgvector 0.8.0, iterative index scans can continue scanning further when filters leave too few results:
 
 ```sql
 BEGIN;
@@ -307,39 +307,39 @@ LIMIT 10;
 COMMIT;
 ```
 
-`strict_order` giữ thứ tự kết quả theo distance. `relaxed_order` có thể tăng recall nhưng cho phép kết quả hơi lệch thứ tự distance; nếu dùng, có thể sắp xếp lại kết quả cuối theo distance.
+`strict_order` keeps results strictly ordered by distance. `relaxed_order` can improve recall while allowing results slightly out of distance order; if used, you can re-sort final results by distance.
 
-Có thể giới hạn lượng quét bổ sung bằng `hnsw.max_scan_tuples` và bộ nhớ scan bằng `hnsw.scan_mem_multiplier`. Nếu filter rất chọn lọc hoặc có nhiều tenant, hãy cân nhắc B-tree index trên metadata, partial HNSW index hoặc partitioning theo tenant. Dùng chung một HNSW index cho nhiều tenant có thể khiến vector của tenant khác ảnh hưởng đến recall và tốc độ của tenant hiện tại.
+You can cap extra scanning via `hnsw.max_scan_tuples` and scan memory via `hnsw.scan_mem_multiplier`. If filters are highly selective or there are many tenants, consider B-tree indexes on metadata, partial HNSW indexes, or partitioning by tenant. Sharing a single HNSW index across many tenants can cause other tenants' vectors to affect recall and speed for the active tenant.
 
-## 12. Chọn cấu hình theo mục tiêu
+## 12. Choosing a configuration by objective
 
-Không có một bộ tham số HNSW tối ưu cho mọi dữ liệu. Hãy chọn theo giới hạn vận hành và yêu cầu retrieval:
+There is no single optimal set of HNSW parameters for every dataset. Choose according to operational constraints and retrieval requirements:
 
-| Mục tiêu | Hướng điều chỉnh | Đánh đổi cần theo dõi |
+| Objective | Tuning direction | Trade-off to watch |
 |---|---|---|
-| Giảm bộ nhớ index | Giữ `m` thấp hơn, cân nhắc `halfvec` | Recall có thể giảm hoặc độ chính xác số học thay đổi |
-| Tăng recall mà không rebuild | Tăng `ef_search` | Latency và bộ nhớ query tăng |
-| Cải thiện chất lượng đồ thị | Tăng `ef_construction` | Build và insert chậm hơn |
-| Tăng khả năng kết nối trong graph | Tăng `m` | Index lớn hơn, build và insert tốn kém hơn |
-| Rút ngắn build ban đầu | Nạp dữ liệu trước, đủ `maintenance_work_mem`, parallel workers phù hợp | Cần RAM và thời gian bảo trì trong lúc tạo index |
-| Giảm số kết quả thiếu sau filter | Tăng `ef_search`, bật iterative scan, thiết kế filter index/partition | Có thể tăng scan và latency |
+| Reduce index memory | Keep `m` lower, consider `halfvec` | Recall may drop or numerical precision may change |
+| Increase recall without rebuilding | Increase `ef_search` | Query latency and memory increase |
+| Improve graph quality | Increase `ef_construction` | Slower builds and inserts |
+| Increase graph connectivity | Increase `m` | Larger index, costlier builds and inserts |
+| Shorten initial build | Bulk-load first, sufficient `maintenance_work_mem`, appropriate parallel workers | Requires RAM and maintenance window during creation |
+| Reduce missing results after filtering | Increase `ef_search`, enable iterative scans, design filter indexes/partitions | May increase scanning and latency |
 
-Một thứ tự tuning thực tế:
+A practical tuning sequence:
 
-1. Dùng exact search trên tập mẫu để tạo kết quả chuẩn.
-2. Tạo HNSW với mặc định `m=16`, `ef_construction=64`.
-3. Thử các mức `ef_search` khác nhau và đo recall/latency.
-4. Nếu recall vẫn thấp hoặc đường cong recall-latency chưa đạt yêu cầu, thử tăng `ef_construction` hoặc `m`, tạo lại index và đo lại.
-5. Đo kích thước index, thời gian build, tốc độ insert và mức sử dụng RAM.
-6. Lặp lại benchmark với metadata filter và workload gần production.
+1. Run exact search on a sample set to generate reference results.
+2. Create HNSW with defaults `m=16`, `ef_construction=64`.
+3. Test different `ef_search` levels and measure recall/latency.
+4. If recall remains low or the recall-latency curve falls short, try increasing `ef_construction` or `m`, rebuild the index, and re-measure.
+5. Measure index size, build time, insert rate, and RAM usage.
+6. Repeat benchmarks with metadata filters and production-like workloads.
 
-Thay đổi một nhóm tham số mỗi lần giúp biết cải thiện đến từ đâu. Lưu lại cấu hình cùng kết quả benchmark để có thể so sánh và quay lại.
+Changing one parameter group at a time makes it clear where improvements come from. Save configurations alongside benchmark outputs for comparison and rollback.
 
-## 13. Đo recall so với exact search
+## 13. Measuring recall against exact search
 
-Recall của ANN cần được đo bằng cách so sánh kết quả HNSW với exact nearest-neighbor search trên cùng dữ liệu, cùng query vector, cùng metric và cùng filter.
+ANN recall should be measured by comparing HNSW results with exact nearest-neighbor search over the same data, query vector, metric, and filter.
 
-Ví dụ tạo kết quả exact bằng cách tắt index scan trong transaction:
+Example generating exact results by disabling index scans inside a transaction:
 
 ```sql
 BEGIN;
@@ -353,46 +353,46 @@ LIMIT 10;
 COMMIT;
 ```
 
-Sau đó chạy cùng truy vấn với HNSW bình thường và so sánh tập ID:
+Then run the same query with HNSW normally and compare the ID sets:
 
 \[
 Recall@k = \frac{|ANN_k \cap Exact_k|}{k}
 \]
 
-Ví dụ, nếu exact search trả 10 ID và HNSW tìm được 9 ID trong tập đó, `Recall@10 = 0.9`. Đây là phép đo mức trùng khớp với kết quả exact, không phải đánh giá đầy đủ mức độ liên quan ngữ nghĩa của tài liệu. Nên kết hợp với qrels và các metric đánh giá retrieval như Precision@k, MRR hoặc nDCG.
+For example, if exact search returns 10 IDs and HNSW finds 9 of them, `Recall@10 = 0.9`. This measures overlap with exact results, not a complete evaluation of semantic document relevance. Combine it with qrels and retrieval metrics such as Precision@k, MRR, or nDCG.
 
-Đo nhiều query đại diện, bao gồm query ngắn/dài, nhiều chủ đề, các tenant và filter khác nhau. Báo cáo recall trung bình cùng p50/p95 latency thay vì chỉ dùng một truy vấn đẹp.
+Measure across many representative queries, including short/long queries, diverse topics, different tenants, and varied filters. Report average recall alongside p50/p95 latencies rather than relying on a single favorable query.
 
-## 14. Theo dõi và bảo trì HNSW
+## 14. Monitoring and maintaining HNSW
 
-Sau khi triển khai, theo dõi:
+After deployment, monitor:
 
-- **Index size:** dung lượng HNSW index và tốc độ tăng theo số lượng chunk.
-- **Build time:** thời gian tạo/rebuild và trạng thái tiến trình trong `pg_stat_progress_create_index`.
-- **Query latency:** p50, p95, p99 theo `topK`, `ef_search` và filter.
-- **Recall:** so sánh với exact search trên tập query chuẩn.
-- **Insert/update/delete:** độ trễ ingestion, lượng WAL và thời gian duy trì index.
-- **Memory:** RAM của PostgreSQL, cache hit và áp lực bộ nhớ khi truy vấn đồng thời.
+- **Index size:** HNSW index footprint and growth rate relative to chunk count.
+- **Build time:** create/rebuild duration and progress in `pg_stat_progress_create_index`.
+- **Query latency:** p50, p95, p99 broken down by `topK`, `ef_search`, and filters.
+- **Recall:** comparison against exact search on a benchmark query set.
+- **Insert/update/delete:** ingestion latency, WAL volume, and index maintenance time.
+- **Memory:** PostgreSQL RAM, cache hit rates, and memory pressure under concurrent queries.
 
-Vacuum HNSW có thể mất thời gian. Tài liệu pgvector đề xuất cân nhắc `REINDEX INDEX CONCURRENTLY` trước `VACUUM` khi cần tăng tốc quá trình bảo trì index. Với thay đổi lớn về model, dimensions hoặc cấu hình đồ thị, nên tạo index mới, benchmark và chuyển traffic có kế hoạch thay vì chỉnh trực tiếp trên production mà chưa đo.
+Vacuuming HNSW can be time-consuming. pgvector documentation recommends considering `REINDEX INDEX CONCURRENTLY` before `VACUUM` when index maintenance needs to be sped up. For major changes in model, dimensions, or graph settings, build a new index, benchmark it, and shift traffic on a planned schedule rather than tweaking production blindly.
 
-## 15. Lỗi thường gặp
+## 15. Common errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Index rất lớn | `m` cao, nhiều vector hoặc vector dimensions lớn | Đo index size; thử giảm `m` hoặc dùng half precision nếu phù hợp |
-| Tạo index quá lâu | Graph vượt `maintenance_work_mem`, `ef_construction` cao hoặc build từng insert | Bulk load trước, kiểm tra memory và parallel workers |
-| Recall thấp | `ef_search` thấp hoặc graph chưa đủ kết nối | Tăng `ef_search`; nếu vẫn thấp, thử `m`/`ef_construction` và rebuild |
-| Latency tăng mạnh | `ef_search` quá cao hoặc graph quá lớn | Đo p95; phân loại request và đặt mức ef_search theo workload |
-| Filter trả thiếu kết quả | Filter áp dụng sau ANN scan | Tăng ef_search, bật iterative scans hoặc partition/index filter |
-| Query không dùng HNSW | Thiếu `ORDER BY` distance operator tăng dần hoặc `LIMIT`, metric/opclass không khớp | Kiểm tra SQL và `EXPLAIN (ANALYZE, BUFFERS)` |
-| HNSW build gây áp lực RAM | Đặt `maintenance_work_mem` vượt khả năng máy | Hạ memory, chia lịch build và theo dõi server |
+| Very large index | High `m`, many vectors, or high vector dimensions | Measure index size; try lowering `m` or using half precision if appropriate |
+| Index build takes too long | Graph exceeds `maintenance_work_mem`, high `ef_construction`, or row-by-row inserts | Bulk-load first, check memory and parallel workers |
+| Low recall | Low `ef_search` or under-connected graph | Increase `ef_search`; if still low, try higher `m`/`ef_construction` and rebuild |
+| Latency spikes | `ef_search` too high or oversized graph | Measure p95; classify requests and set `ef_search` levels per workload |
+| Filters return too few results | Filter applied after ANN scan | Increase `ef_search`, enable iterative scans, or partition/index filters |
+| Query does not use HNSW | Missing ascending `ORDER BY` distance operator or `LIMIT`, metric/opclass mismatch | Inspect SQL and `EXPLAIN (ANALYZE, BUFFERS)` |
+| HNSW build causes RAM pressure | `maintenance_work_mem` set beyond machine capacity | Lower memory setting, schedule builds, and monitor server |
 
-## 16. Kết luận
+## 16. Conclusion
 
-HNSW là chỉ mục ANN dựa trên đồ thị nhiều tầng. `m` điều khiển độ kết nối và phần lớn trade-off về kích thước graph; `ef_construction` điều khiển độ rộng tìm ứng viên khi build; `ef_search` điều khiển độ rộng tìm kiếm lúc truy vấn. Tăng các giá trị có thể cải thiện recall nhưng cũng làm tăng bộ nhớ, build time hoặc latency. Hãy bắt đầu bằng mặc định, đo recall so với exact search, sau đó điều chỉnh từng tham số theo mục tiêu. Với PGvector và Spring AI, chọn `index-type: HNSW`, quản lý DDL tùy chỉnh khi cần, đặt `ef_search` theo transaction và kiểm tra riêng tác động của metadata filter để cân bằng độ bao phủ với chi phí vận hành.
+HNSW is an ANN index based on a multi-layer graph. `m` controls connectivity and much of the graph size trade-off; `ef_construction` controls candidate search breadth during build; `ef_search` controls search breadth at query time. Raising these values can improve recall while increasing memory, build time, or latency. Start with defaults, measure recall against exact search, and then tune one parameter at a time toward your goal. With PGvector and Spring AI, select `index-type: HNSW`, manage custom DDL when needed, set `ef_search` per transaction, and test metadata filter effects separately to balance recall with operational cost.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Spring AI PGvector VectorStore](https://docs.spring.io/spring-ai/reference/api/vectordbs/pgvector.html)
 - [pgvector — HNSW Index Options, Query Options and Build Time](https://github.com/pgvector/pgvector#hnsw)

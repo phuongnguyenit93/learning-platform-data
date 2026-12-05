@@ -1,42 +1,42 @@
-# Chuyển từ JPA: thiết kế lại liên kết theo câu hỏi nghiệp vụ
+# Migrating from JPA: Redesigning Associations Around Business Questions
 
-Chuyển một ứng dụng từ JPA sang Spring Data Neo4j (SDN) không đơn thuần là đổi `@ManyToOne` thành `@Relationship`. JPA thường mô hình hóa dữ liệu quanh bảng, khóa chính, khóa ngoại và ranh giới transaction của relational database. Neo4j mô hình hóa dữ liệu quanh node, relationship và những đường đi mà ứng dụng cần truy vấn. Vì vậy, một migration tốt phải bắt đầu từ câu hỏi nghiệp vụ và cách ứng dụng cần đi qua graph.
+Migrating an application from JPA to Spring Data Neo4j (SDN) is not simply replacing `@ManyToOne` with `@Relationship`. JPA typically models data around tables, primary keys, foreign keys, and relational database transaction boundaries. Neo4j models data around nodes, relationships, and the paths the application needs to traverse. Therefore, a good migration must start from business questions and how the application traverses the graph.
 
-Ví dụ, trong hệ thống bán hàng, relational model có thể gồm `customer`, `purchase_order`, `order_item` và `product`. Một câu hỏi như “khách hàng đã mua sản phẩm nào?”, “những khách hàng mua cùng sản phẩm là ai?” hoặc “sản phẩm nào thường được mua cùng nhau?” đi qua nhiều khóa ngoại. Trong graph model, các liên kết `PLACED` và `CONTAINS` trở thành relationship có ý nghĩa trực tiếp, giúp query thể hiện đường đi nghiệp vụ rõ ràng.
+For example, in an e-commerce system, the relational model might contain `customer`, `purchase_order`, `order_item`, and `product`. Questions such as "which products has a customer purchased?", "which customers bought the same product?", or "which products are frequently bought together?" traverse multiple foreign keys. In the graph model, `PLACED` and `CONTAINS` become meaningful direct relationships, allowing queries to express business paths clearly.
 
-Bài học này trình bày cách đọc mô hình JPA hiện tại, rút ra câu hỏi nghiệp vụ quan trọng, thiết kế node và relationship tương ứng, ánh xạ bằng SDN, viết Cypher theo traversal thực tế và chuyển dữ liệu có kiểm chứng. Mục tiêu là giữ lại ý nghĩa nghiệp vụ của dữ liệu trong khi thiết kế graph phù hợp với cách ứng dụng đọc và cập nhật dữ liệu.
+This lesson explains how to read an existing JPA model, extract key business questions, design corresponding nodes and relationships, map them with SDN, write Cypher following actual traversals, and migrate data with verification. The goal is to preserve the business meaning of the data while designing a graph tailored to how the application reads and updates it.
 
-## 1. Khác biệt về tư duy mô hình hóa
+## 1. Differences in Modeling Mindset
 
-Trong relational model, entity thường tương ứng với table; association được biểu diễn bằng foreign key hoặc join table. ORM dùng mapping metadata để dựng SQL join, quản lý persistence context và đồng bộ object state với các hàng dữ liệu.
+In a relational model, entities typically correspond to tables; associations are represented by foreign keys or join tables. An ORM uses mapping metadata to build SQL joins, manage a persistence context, and synchronize object state with table rows.
 
-Trong Neo4j, node biểu diễn thực thể hoặc khái niệm nghiệp vụ; relationship biểu diễn mối liên hệ có tên và có hướng giữa hai node. Property có thể nằm trên node hoặc relationship tùy ý nghĩa của dữ liệu.
+In Neo4j, a node represents an entity or business concept; a relationship represents a named, directed connection between two nodes. Properties can reside on nodes or relationships depending on the data's meaning.
 
-| Khía cạnh | JPA / relational model | Neo4j / graph model |
+| Aspect | JPA / Relational Model | Neo4j / Graph Model |
 |---|---|---|
-| Thực thể | Row trong table | Node có một hoặc nhiều label |
-| Định danh | Primary key | Property được chọn làm ID nghiệp vụ hoặc ID do database quản lý |
-| Liên kết | Foreign key, join table | Relationship có type và direction |
-| Nhiều-nhiều | Join table | Relationship trực tiếp hoặc relationship có properties |
-| Thuộc tính của liên kết | Cột trên join table/entity liên kết | Property trên relationship hoặc node trung gian |
-| Truy vấn liên kết | JOIN giữa các table | MATCH theo pattern và traversal qua relationship |
-| Nạp dữ liệu | Lazy/eager fetch, entity graph, join fetch | Mapping graph theo query và aggregate boundary |
-| Đồng bộ ghi | Dirty checking trong persistence context | SDN đồng bộ node/relationship theo entity graph được lưu |
+| Entity | Row in a table | Node with one or more labels |
+| Identifier | Primary key | Property chosen as a business ID or database-managed ID |
+| Association | Foreign key, join table | Relationship with type and direction |
+| Many-to-many | Join table | Direct relationship or relationship with properties |
+| Association attributes | Columns on join table/join entity | Properties on a relationship or intermediate node |
+| Querying associations | JOIN across tables | Pattern `MATCH` and relationship traversal |
+| Data loading | Lazy/eager fetch, entity graphs, join fetch | Graph mapping by query and aggregate boundary |
+| Write synchronization | Dirty checking in the persistence context | SDN syncs nodes/relationships from the saved entity graph |
 
-Không có quy tắc rằng một table luôn phải trở thành một node hoặc một foreign key luôn phải trở thành một relationship. Đó là điểm khởi đầu để phân tích, không phải kết quả thiết kế cuối cùng.
+There is no rule that one table must always become one node or one foreign key must always become one relationship. Those are starting points for analysis, not the final design.
 
-## 2. Bắt đầu từ câu hỏi nghiệp vụ, không bắt đầu từ annotation
+## 2. Start from Business Questions, Not Annotations
 
-Trước khi viết `@Node` hoặc `@Relationship`, hãy thu thập những truy vấn mà hệ thống thực sự cần hỗ trợ. Ví dụ với domain thương mại:
+Before writing `@Node` or `@Relationship`, gather the queries the system actually needs to support. For example, in a commerce domain:
 
-1. Một khách hàng đã đặt những đơn hàng nào?
-2. Một đơn hàng gồm những sản phẩm nào, số lượng và giá tại thời điểm mua là bao nhiêu?
-3. Những khách hàng nào đã mua cùng một sản phẩm?
-4. Sản phẩm nào thường được mua cùng các sản phẩm trong giỏ hàng?
-5. Những sản phẩm nào có thể được đề xuất cho khách hàng dựa trên lịch sử mua hàng?
-6. Một đơn hàng thuộc khách hàng nào và có những dòng hàng nào?
+1. Which orders has a customer placed?
+2. Which products are in an order, and what were the quantity and price at purchase time?
+3. Which customers bought the same product?
+4. Which products are frequently bought together with items in the cart?
+5. Which products can be recommended to a customer based on purchase history?
+6. Which customer does an order belong to, and what line items does it have?
 
-Từ câu hỏi, xác định đường đi cần có:
+From these questions, identify the required paths:
 
 ```text
 (Customer)-[:PLACED]->(PurchaseOrder)
@@ -44,13 +44,13 @@ Từ câu hỏi, xác định đường đi cần có:
                            + -[:CONTAINS {quantity, unitPriceMinor}]->(Product)
 ```
 
-Mỗi câu hỏi nên được diễn đạt thành một pattern graph. Nếu truy vấn thường xuyên phải đi từ `Customer` qua `PurchaseOrder` tới `Product`, các relationship đó cần được mô hình hóa trực tiếp và có tên thể hiện nghiệp vụ.
+Each question should be expressible as a graph pattern. If queries frequently traverse from `Customer` through `PurchaseOrder` to `Product`, those relationships should be modeled directly with names expressing the domain semantics.
 
-Một graph model tốt giúp người đọc nhìn query và hiểu được nghiệp vụ mà không phải suy luận qua nhiều tên khóa ngoại.
+A good graph model lets readers look at a query and understand the business domain without inferring intent across multiple foreign key names.
 
-## 3. Đọc mô hình JPA hiện tại
+## 3. Reading the Existing JPA Model
 
-Giả sử ứng dụng JPA có các entity sau:
+Suppose the JPA application has the following entities:
 
 ```java
 import java.time.ZonedDateTime;
@@ -119,7 +119,7 @@ class Product {
 }
 ```
 
-Relational schema thường có các khóa ngoại:
+The relational schema typically has these foreign keys:
 
 ```text
 customer
@@ -148,49 +148,49 @@ product
   current_price_minor
 ```
 
-`OrderItem` là entity riêng vì nó có dữ liệu nghiệp vụ `quantity` và `unitPriceMinor`, đồng thời có thể có định danh hoặc lifecycle riêng. Trong graph, có thể biểu diễn nó thành relationship `CONTAINS` giữa `PurchaseOrder` và `Product`, mang theo hai thuộc tính đó. Đây là ví dụ điển hình của việc chuyển join entity thành relationship properties.
+`OrderItem` is a separate entity because it holds business data `quantity` and `unitPriceMinor`, and may have its own identity or lifecycle. In the graph, it can be represented as a `CONTAINS` relationship between `PurchaseOrder` and `Product`, carrying those two properties. This is a classic example of turning a join entity into relationship properties.
 
-Tuy nhiên, nếu `OrderItem` có lifecycle độc lập, được tham chiếu từ nhiều aggregate, có nhiều trạng thái hoặc có các liên kết riêng, giữ nó thành node `OrderLine` có thể phù hợp hơn. Quyết định phụ thuộc vào câu hỏi nghiệp vụ và cách dữ liệu được quản lý.
+However, if `OrderItem` has an independent lifecycle, is referenced by multiple aggregates, has multiple states, or has its own associations, keeping it as an `OrderLine` node may be more appropriate. The decision depends on the business questions and how the data is managed.
 
-## 4. Lập bảng ánh xạ trước khi viết code
+## 4. Building a Mapping Table Before Writing Code
 
-Một bảng mapping giúp nhóm migration thống nhất ý nghĩa của dữ liệu:
+A mapping table helps the migration team align on the meaning of the data:
 
-| Relational source | Graph target | Lý do |
+| Relational Source | Graph Target | Reason |
 |---|---|---|
-| `customer` | `(:Customer)` | Khách hàng là thực thể có định danh và thuộc tính riêng |
-| `purchase_order` | `(:PurchaseOrder)` | Đơn hàng có trạng thái, thời điểm và lifecycle riêng |
-| `product` | `(:Product)` | Sản phẩm được nhiều đơn hàng cùng tham chiếu |
-| `purchase_order.customer_id` | `(:Customer)-[:PLACED]->(:PurchaseOrder)` | Thể hiện hành động khách hàng đặt đơn |
-| `order_item.order_id` + `product_id` | `(:PurchaseOrder)-[:CONTAINS]->(:Product)` | Thể hiện một đơn hàng chứa sản phẩm |
-| `order_item.quantity` | `CONTAINS.quantity` | Số lượng thuộc về lần sản phẩm xuất hiện trong đơn hàng |
-| `order_item.unit_price_minor` | `CONTAINS.unitPriceMinor` | Giá lịch sử thuộc về dòng hàng, không phải giá hiện tại của Product |
-| `order_item.currency_code` | `CONTAINS.currencyCode` | Đơn vị tiền tệ của giá tại thời điểm mua |
-| `order_item.id` | `CONTAINS.legacyOrderItemId` (nếu cần) | Giữ khóa nguồn để đối soát hoặc hỗ trợ đồng bộ trong giai đoạn chuyển đổi |
+| `customer` | `(:Customer)` | Customer is an entity with its own identity and attributes |
+| `purchase_order` | `(:PurchaseOrder)` | Order has its own status, timestamp, and lifecycle |
+| `product` | `(:Product)` | Product is shared and referenced by many orders |
+| `purchase_order.customer_id` | `(:Customer)-[:PLACED]->(:PurchaseOrder)` | Expresses the customer placing an order |
+| `order_item.order_id` + `product_id` | `(:PurchaseOrder)-[:CONTAINS]->(:Product)` | Expresses an order containing a product |
+| `order_item.quantity` | `CONTAINS.quantity` | Quantity belongs to this product's occurrence in the order |
+| `order_item.unit_price_minor` | `CONTAINS.unitPriceMinor` | Historical price belongs to the line item, not the current price of `Product` |
+| `order_item.currency_code` | `CONTAINS.currencyCode` | Currency of the price at purchase time |
+| `order_item.id` | `CONTAINS.legacyOrderItemId` (if needed) | Preserves the source key for reconciliation or sync during transition |
 
-Giữ `unitPriceMinor` trên relationship là quyết định nghiệp vụ quan trọng. Giá hiện tại của sản phẩm có thể thay đổi; giá tại thời điểm mua phải giữ nguyên theo từng đơn hàng. Nếu đặt giá lịch sử lên node `Product`, lần mua mới có thể làm sai lịch sử của các đơn trước.
+Keeping `unitPriceMinor` on the relationship is an important business decision. A product's current price can change; the price at purchase time must stay fixed per order. Placing historical prices on the `Product` node would allow later purchases to corrupt the history of earlier orders.
 
-Giá trị tiền theo đơn vị nhỏ nhất cần đi cùng mã tiền tệ, ví dụ `unitPriceMinor = 125000` và `currencyCode = "VND"`. Nếu toàn hệ thống chỉ dùng một đồng tiền, quy ước đó phải được xác định rõ; nếu hỗ trợ nhiều đồng tiền, không thể so sánh hoặc cộng các giá trị chỉ dựa trên số nguyên.
+Monetary values in minor units should be accompanied by a currency code, such as `unitPriceMinor = 125000` and `currencyCode = "VND"`. If the entire system uses a single currency, document that convention explicitly; if multiple currencies are supported, you cannot compare or sum amounts based solely on the integer values.
 
-Không sao chép toàn bộ cột của `order_item` vào `Product`. Hãy đặt mỗi property ở nơi thể hiện đúng chủ sở hữu của nó.
+Do not copy all `order_item` columns onto `Product`. Place each property on the element that truly owns it.
 
-## 5. Foreign key không phải lúc nào cũng trở thành relationship
+## 5. A Foreign Key Does Not Always Become a Relationship
 
-Khi chuyển từ JPA, có thể dùng các quy tắc khởi đầu:
+When migrating from JPA, you can start with these guidelines:
 
-- Foreign key trỏ tới một thực thể nghiệp vụ thường trở thành relationship.
-- Join table chỉ chứa hai khóa ngoại thường trở thành relationship trực tiếp.
-- Join table có thuộc tính mô tả liên kết có thể trở thành relationship properties.
-- Join table có lifecycle, trạng thái, định danh hoặc liên kết riêng có thể trở thành node trung gian.
-- Bảng kỹ thuật chỉ phục vụ uniqueness, audit hoặc ORM mapping không nhất thiết phải thành node.
+- A foreign key pointing to a business entity usually becomes a relationship.
+- A join table containing only two foreign keys usually becomes a direct relationship.
+- A join table with attributes describing the link can become relationship properties.
+- A join table with its own lifecycle, state, identity, or separate links can become an intermediate node.
+- A technical table serving only uniqueness, auditing, or ORM mapping does not necessarily need to become a node.
 
-Ví dụ `user_role` có thể trở thành `(:User)-[:HAS_ROLE]->(:Role)` nếu chỉ biểu diễn membership. Nếu membership có thời hạn, người cấp quyền, trạng thái duyệt hoặc lịch sử thay đổi, có thể dùng relationship properties hoặc node `RoleAssignment` tùy nhu cầu truy vấn và lifecycle.
+For example, `user_role` can become `(:User)-[:HAS_ROLE]->(:Role)` if it only represents membership. If membership has an expiration date, granter, approval status, or change history, you may use relationship properties or a `RoleAssignment` node depending on query and lifecycle needs.
 
-Không chuyển một join table thành relationship chỉ vì nó có hai foreign key. Hãy hỏi: “Bản ghi này có phải một sự kiện hoặc thực thể mà nghiệp vụ cần truy cập độc lập không?” Nếu câu trả lời là có, node trung gian có thể phù hợp hơn.
+Do not turn a join table into a relationship solely because it has two foreign keys. Ask: "Is this record an event or entity that the business needs to access independently?" If yes, an intermediate node may fit better.
 
-## 6. Chọn node hay relationship properties cho dữ liệu liên kết
+## 6. Choosing a Node vs. Relationship Properties for Link Data
 
-Một relationship có thể mang property khi dữ liệu đó mô tả chính mối liên kết:
+A relationship can carry properties when the data describes the link itself:
 
 ```text
 (PurchaseOrder)-[:CONTAINS {
@@ -201,9 +201,9 @@ Một relationship có thể mang property khi dữ liệu đó mô tả chính 
 }]->(Product)
 ```
 
-Đây là cách biểu diễn tự nhiên khi dòng hàng chỉ có ý nghĩa trong quan hệ giữa một đơn hàng và một sản phẩm.
+This is a natural representation when a line item only has meaning in the link between an order and a product.
 
-Chuyển thành node trung gian khi bản ghi cần được truy vấn hoặc quản lý độc lập:
+Use an intermediate node when the record must be queried or managed independently:
 
 ```text
 (PurchaseOrder)-[:HAS_LINE]->(OrderLine)
@@ -211,47 +211,47 @@ Chuyển thành node trung gian khi bản ghi cần được truy vấn hoặc q
                                   + -[:FOR_PRODUCT]->(Product)
 ```
 
-Chọn relationship properties khi:
+Choose relationship properties when:
 
-- Dữ liệu gắn với đúng một liên kết giữa hai node.
-- Không cần tham chiếu relationship như một node độc lập.
-- Lifecycle của dữ liệu phụ thuộc vào hai endpoint.
-- Các truy vấn thường đi qua relationship đó.
+- Data belongs strictly to a single link between two nodes.
+- There is no need to reference the relationship as an independent node.
+- The data's lifecycle depends on both endpoints.
+- Queries typically traverse across that relationship.
 
-Chọn node trung gian khi:
+Choose an intermediate node when:
 
-- Bản ghi có trạng thái hoặc lifecycle độc lập.
-- Bản ghi được nhiều entity khác tham chiếu.
-- Có nhiều relationship đi vào/đi ra từ bản ghi.
-- Cần audit hoặc định danh nghiệp vụ riêng cho bản ghi.
-- Bản ghi tham gia nhiều câu hỏi nghiệp vụ khác nhau như một thực thể.
+- The record has an independent state or lifecycle.
+- The record is referenced by multiple other entities.
+- Multiple relationships enter or leave the record.
+- Separate auditing or a distinct business identifier is needed for the record.
+- The record participates in multiple different business questions as an entity.
 
-## 7. Cardinality trong graph cần được quản lý rõ ràng
+## 7. Cardinality in a Graph Must Be Managed Explicitly
 
-Relational database có thể dùng unique constraint trên foreign key để biểu diễn một-một hoặc một-nhiều. Neo4j relationship không tự áp đặt cardinality theo kiểu đó. Một node có thể có nhiều relationship cùng type, và graph có thể chứa nhiều cạnh giữa cùng hai node.
+A relational database can use a unique constraint on a foreign key to enforce one-to-one or one-to-many. Neo4j relationships do not automatically enforce cardinality that way. A node can have multiple relationships of the same type, and the graph can hold multiple edges between the same two nodes.
 
-Ví dụ, nếu nghiệp vụ yêu cầu một `PurchaseOrder` chỉ thuộc một `Customer`, ứng dụng phải bảo đảm quy tắc đó khi ghi. Có thể dùng unique constraint cho ID node, nhưng unique constraint không tự ngăn hai relationship `PLACED` từ hai customer khác nhau tới cùng một order.
+For example, if business rules require a `PurchaseOrder` to belong to only one `Customer`, the application must enforce that rule on write. You can use unique constraints for node IDs, but a unique constraint will not prevent two `PLACED` relationships from two different customers to the same order.
 
-Hãy xác định rõ:
+Clarify explicitly:
 
-- Một order có được phép có nhiều customer không?
-- Một customer có thể đặt bao nhiêu order?
-- Một order có thể chứa cùng một product nhiều lần không?
-- Hai node có thể có nhiều relationship cùng type không?
-- Quan hệ có thể bị xóa hay chỉ chuyển sang trạng thái inactive?
+- Can one order have multiple customers?
+- How many orders can one customer place?
+- Can one order contain the same product multiple times?
+- Can two nodes have multiple relationships of the same type?
+- Can a relationship be deleted or only transitioned to an inactive state?
 
-Nếu `OrderItem` cho phép nhiều dòng cùng product trong một order, relationship `CONTAINS` cần được phân biệt bằng `lineNumber` hoặc business key phù hợp. Không gom vào `Set<Product>` nếu việc đó làm mất thông tin nhiều dòng hàng.
+If `OrderItem` allows multiple lines for the same product in one order, the `CONTAINS` relationship must be distinguished by `lineNumber` or an appropriate business key. Do not collapse them into a `Set<Product>` if doing so loses multi-line item information.
 
-## 8. Chọn hướng relationship theo ngữ nghĩa và truy vấn
+## 8. Choosing Relationship Direction Based on Semantics and Queries
 
-Neo4j relationship có hướng. Hướng nên phản ánh một quy ước nhất quán, thường theo chiều hành động hoặc từ chủ thể tới đối tượng:
+Neo4j relationships are directed. Direction should reflect a consistent convention, usually following the direction of action or from subject to object:
 
 ```text
 (Customer)-[:PLACED]->(PurchaseOrder)
 (PurchaseOrder)-[:CONTAINS]->(Product)
 ```
 
-Điều này giúp Cypher đọc tự nhiên:
+This makes Cypher read naturally:
 
 ```cypher
 MATCH (customer:Customer)-[:PLACED]->(order:PurchaseOrder)
@@ -259,7 +259,7 @@ MATCH (customer:Customer)-[:PLACED]->(order:PurchaseOrder)
 RETURN customer, order, product;
 ```
 
-Nếu truy vấn thường đi theo chiều ngược lại, Cypher vẫn có thể match incoming relationship:
+If a query frequently traverses in the reverse direction, Cypher can still match incoming relationships:
 
 ```cypher
 MATCH (product:Product)<-[:CONTAINS]-(order:PurchaseOrder)
@@ -268,15 +268,15 @@ WHERE product.sku = $sku
 RETURN customer, order;
 ```
 
-Không tạo hai relationship ngược chiều chỉ để hỗ trợ query hai hướng nếu chúng biểu diễn cùng một sự kiện. Hai cạnh có thể lệch nhau khi cập nhật. Chỉ tạo relationship riêng khi chúng có ngữ nghĩa nghiệp vụ khác nhau.
+Do not create two opposing relationships just to support bidirectional queries if they represent the same event. Two edges can drift out of sync during updates. Create separate relationships only when they carry distinct business semantics.
 
-Trong SDN, cũng không cần khai báo cùng một association ở cả hai entity chỉ vì JPA trước đây có hai field tham chiếu nhau. Một mapping hai chiều có thể khiến query do SDN tạo tiếp tục nạp các nhánh graph khác theo metadata của cả hai phía. Bắt đầu bằng mapping một chiều ở phía aggregate quản lý relationship; Cypher vẫn có thể match cạnh theo chiều incoming khi use case cần truy vấn ngược.
+In SDN, you also do not need to declare the same association on both entities simply because JPA previously had two fields referencing each other. A bidirectional mapping can cause SDN-generated queries to eagerly pull in further graph branches via metadata on both sides. Start with a unidirectional mapping on the aggregate that owns the relationship; Cypher can still match the edge in the incoming direction when a use case needs reverse queries.
 
-## 9. Thiết kế graph theo workload thay vì tái tạo schema SQL
+## 9. Designing the Graph for the Workload Rather Than Rebuilding the SQL Schema
 
-Một cách kiểm tra thiết kế là viết trước các câu Cypher đại diện cho use case. Nếu query vẫn phải đi qua nhiều node trung gian chỉ để biểu diễn một khái niệm nghiệp vụ đơn giản, xem lại graph model.
+One way to test a design is to write representative Cypher queries for your use cases upfront. If a query still has to hop through multiple intermediate nodes just to express a simple business concept, reconsider the graph model.
 
-Ví dụ câu hỏi “Khách hàng đã mua sản phẩm nào?”:
+Example question "Which products has a customer purchased?":
 
 ```cypher
 MATCH (customer:Customer {customerId: $customerId})
@@ -288,7 +288,7 @@ RETURN product.sku AS sku,
 ORDER BY name;
 ```
 
-Câu hỏi “Ai đã mua cùng sản phẩm với khách hàng này?”:
+Question "Who bought the same product as this customer?":
 
 ```cypher
 MATCH (customer:Customer {customerId: $customerId})
@@ -301,7 +301,7 @@ RETURN DISTINCT other.customerId AS customerId,
        other.name AS name;
 ```
 
-Câu hỏi “Đề xuất sản phẩm khách hàng chưa mua dựa trên khách hàng có lịch sử tương tự”:
+Question "Recommend products the customer has not bought yet based on customers with similar history":
 
 ```cypher
 MATCH (customer:Customer {customerId: $customerId})
@@ -322,11 +322,11 @@ ORDER BY evidence DESC, name
 LIMIT $limit;
 ```
 
-Những truy vấn này thể hiện trực tiếp quan hệ nghiệp vụ. Khi dữ liệu lớn, cần xem `PROFILE`, giới hạn kết quả và kiểm tra index cho các thuộc tính neo như `customerId` và `sku`.
+These queries express business relationships directly. On large datasets, inspect `PROFILE`, limit results, and verify indexes on anchor properties such as `customerId` and `sku`.
 
-## 10. Thiết kế entity SDN từ graph model
+## 10. Designing SDN Entities from the Graph Model
 
-Node `Customer`:
+`Customer` node:
 
 ```java
 import java.util.ArrayList;
@@ -360,7 +360,7 @@ public class Customer {
 }
 ```
 
-Node `PurchaseOrder`:
+`PurchaseOrder` node:
 
 ```java
 import java.time.ZonedDateTime;
@@ -397,7 +397,7 @@ public class PurchaseOrder {
 }
 ```
 
-Relationship properties `OrderLine`:
+`OrderLine` relationship properties:
 
 ```java
 import org.springframework.data.neo4j.core.schema.RelationshipProperties;
@@ -431,7 +431,7 @@ public class OrderLine {
 }
 ```
 
-Node `Product`:
+`Product` node:
 
 ```java
 import org.springframework.data.neo4j.core.schema.Id;
@@ -459,15 +459,15 @@ public class Product {
 }
 ```
 
-Các ví dụ dùng business ID được gán từ hệ thống nguồn và khai báo `@Version` để SDN nhận biết trạng thái mới/cũ và hỗ trợ optimistic locking. Khi tạo node mới qua SDN, để framework quản lý version; không tự tăng version trong nghiệp vụ.
+These examples use business IDs assigned from the source system and declare `@Version` so SDN can detect new/existing state and support optimistic locking. When creating new nodes via SDN, let the framework manage the version; do not manually increment the version in business logic.
 
-`@RelationshipProperties` mô tả property của relationship và cần đúng một field `@TargetNode` để chỉ node ở đầu còn lại. Không đặt `quantity` hoặc `unitPriceMinor` lên `Product`, vì chúng thuộc về một dòng hàng cụ thể.
+`@RelationshipProperties` describes a relationship's properties and requires exactly one `@TargetNode` field pointing to the node at the other end. Do not place `quantity` or `unitPriceMinor` on `Product`, because they belong to a specific order line.
 
-`@RelationshipId` là định danh kỹ thuật do Neo4j/SDN dùng để nhận diện relationship đã ánh xạ khi cập nhật. Không dùng giá trị này làm business key hoặc trao nó ra API; `lineNumber` mới là thuộc tính nghiệp vụ của ví dụ.
+`@RelationshipId` is a technical identifier used by Neo4j/SDN to identify the mapped relationship during updates. Do not use this value as a business key or expose it in an API; `lineNumber` is the business attribute in this example.
 
-## 11. Vì sao không giữ nguyên `OrderItem` thành node?
+## 11. Why Not Keep `OrderItem` as a Node?
 
-Hai cách biểu diễn đều có thể đúng, nhưng phục vụ mục đích khác nhau.
+Both representations can be valid, but they serve different purposes.
 
 Relationship properties:
 
@@ -475,34 +475,34 @@ Relationship properties:
 (PurchaseOrder)-[:CONTAINS {quantity: 2, unitPriceMinor: 125000}]->(Product)
 ```
 
-Node trung gian:
+Intermediate node:
 
 ```text
 (PurchaseOrder)-[:HAS_LINE]->(OrderLine)
 (OrderLine)-[:FOR_PRODUCT]->(Product)
 ```
 
-Chọn relationship properties nếu dòng hàng chỉ là thông tin của liên kết giữa order và product. Chọn node `OrderLine` nếu cần định danh, audit, trạng thái giao hàng riêng cho từng dòng hoặc nhiều liên kết khác cùng trỏ tới dòng hàng.
+Choose relationship properties if the line item only holds information about the link between order and product. Choose an `OrderLine` node if you need a separate identifier, auditing, per-line delivery status, or multiple other relationships pointing directly to the line item.
 
-Không nên biến tất cả join table thành relationship properties một cách máy móc. Một join entity có thể mang nghiệp vụ phức tạp hơn một cạnh.
+Do not mechanically convert every join table into relationship properties. A join entity may carry more complex domain responsibilities than a single edge.
 
-## 12. Định danh khi chuyển từ primary key sang business ID
+## 12. Identifiers When Migrating from Primary Keys to Business IDs
 
-JPA thường dùng numeric surrogate key như `customer.id = 1001`. Trong graph model, có thể tiếp tục dùng ID nguồn hoặc chọn business key như `customerId`, `orderId`, `sku`.
+JPA commonly uses numeric surrogate keys such as `customer.id = 1001`. In the graph model, you can keep using source IDs or choose business keys such as `customerId`, `orderId`, and `sku`.
 
-Các tiêu chí:
+Criteria:
 
-- ID có ổn định trong suốt lifecycle không?
-- Có duy nhất trên toàn graph/database không?
-- Có thể tái sử dụng sau khi xóa không?
-- Có thể ghép từ tenant và ID nguồn không?
-- Có cần giữ source ID để đối soát và đồng bộ không?
+- Is the ID stable throughout its lifecycle?
+- Is it unique across the entire graph/database?
+- Can it be reused after deletion?
+- Can it be composed from tenant and source ID?
+- Does the source ID need to be kept for reconciliation and synchronization?
 
-Nếu `id=42` có thể tồn tại ở cả bảng `customer` và `product`, không dùng cùng một label và cùng một ID namespace mà không phân biệt. Label khác nhau có thể cho phép cùng property ID, nhưng application lookup phải chỉ rõ label. Với multi-tenant, có thể dùng composite business key hoặc giữ `tenantId` làm property cùng unique constraint phù hợp.
+If `id=42` can exist in both the `customer` and `product` tables, do not put them under the same label and same ID namespace without differentiation. Different labels can share the same ID property name, provided application lookups specify the label. For multi-tenancy, you can use a composite business key or keep `tenantId` as a property with an appropriate unique constraint.
 
-Trong ví dụ JPA, primary key là `Long`, còn graph entity dùng `String customerId`, `String orderId` và `String sku` làm ID. Đây là quyết định chuyển sang business key, không phải phép ánh xạ tự động. CSV phải cung cấp các key ổn định tương ứng; nếu chỉ có numeric surrogate key, có thể chuyển thành chuỗi ổn định hoặc lưu riêng như `legacyCustomerId` trong khi tạo business ID. Giữ cùng một kiểu ID giữa field `@Id`, repository generic và dữ liệu đã import.
+In the JPA example, the primary keys are `Long`, whereas the graph entities use `String customerId`, `String orderId`, and `String sku` as IDs. This is an intentional switch to business keys, not an automatic conversion. The CSV must supply corresponding stable keys; if only numeric surrogate keys exist, you can convert them into stable strings or store them separately as `legacyCustomerId` while generating business IDs. Keep the ID type consistent across the `@Id` field, the repository generic parameter, and the imported data.
 
-Ví dụ constraint:
+Constraint examples:
 
 ```cypher
 CREATE CONSTRAINT customer_id_unique IF NOT EXISTS
@@ -518,11 +518,11 @@ FOR (p:Product)
 REQUIRE p.sku IS UNIQUE;
 ```
 
-Constraint giúp tránh node trùng khi import lặp hoặc khi hai request cùng tạo một business entity. `MERGE` không thay thế unique constraint trong môi trường concurrent; constraint là lớp bảo đảm tính duy nhất ở database.
+Constraints prevent duplicate nodes during repeated imports or when two requests concurrently create the same business entity. `MERGE` does not replace a unique constraint in concurrent environments; the constraint is the database-level guarantee of uniqueness.
 
-## 13. Mapping repository và custom Cypher
+## 13. Mapping Repositories and Custom Cypher
 
-Repository cho node có thể khai báo như sau:
+A repository for a node can be declared as follows:
 
 ```java
 import java.util.Optional;
@@ -536,7 +536,7 @@ public interface CustomerRepository extends Neo4jRepository<Customer, String> {
 }
 ```
 
-SDN tạo derived query dựa trên property và mapping metadata. Khi cần traversal cụ thể, có thể dùng `@Query`:
+SDN generates derived queries from properties and mapping metadata. When a specific traversal is needed, use `@Query`:
 
 ```java
 import java.util.List;
@@ -569,43 +569,43 @@ public record ProductPurchaseSummary(
 }
 ```
 
-Alias trong `RETURN` phải khớp property hoặc constructor parameter mà projection dùng. Với custom query trả DTO, chỉ trả những field cần cho use case.
+Aliases in `RETURN` must match the property or constructor parameter names used by the projection. For custom queries returning DTOs, return only the fields needed for the use case.
 
-Nếu custom query trả domain entity, phải trả đủ graph structure cần để SDN hydrate entity đó. Không lấy một entity được map một phần rồi gọi `save()` như thể đó là aggregate đầy đủ; relationship không có trong object có thể bị xóa khi SDN đồng bộ graph. Dùng DTO cho read-only query, tải lại aggregate đầy đủ trước khi ghi hoặc dùng persistence projection để giới hạn rõ field cần cập nhật.
+If a custom query returns a domain entity, it must return the full graph structure needed for SDN to hydrate that entity. Do not take a partially mapped entity and call `save()` as if it were the full aggregate; relationships missing from the object may be deleted when SDN synchronizes the graph. Use DTOs for read-only queries, reload the full aggregate before writing, or use persistence projections to explicitly scope the fields to update.
 
-## 14. Không mang tư duy Lazy Loading sang graph một cách máy móc
+## 14. Do Not Mechanically Carry Lazy-Loading Habits into Graphs
 
-Trong JPA, `FetchType.LAZY` thường được dùng để tránh join hoặc tải association cho tới khi code truy cập. Nhưng nếu service lặp qua collection lazy, có thể phát sinh N+1 query hoặc lỗi lazy initialization khi persistence context đã đóng.
+In JPA, `FetchType.LAZY` is often used to avoid joins or defer loading associations until code accesses them. However, if a service iterates over a lazy collection, it can trigger N+1 queries or lazy initialization errors once the persistence context closes.
 
-Trong SDN, graph mapping được thực hiện theo query và mapping metadata. Query do repository tạo sẽ nạp các relationship mà mapping yêu cầu; custom Cypher quyết định rõ phần graph được trả về. Một mapping hai chiều hoặc có nhiều nhánh liên kết có thể khiến graph được hydrate rộng hơn dự tính. Không nên giả định một relationship field sẽ tự tải ở bất cứ thời điểm nào khi getter được gọi như lazy proxy của Hibernate.
+In SDN, graph mapping executes according to queries and mapping metadata. Repository-generated queries fetch the relationships required by the mapping; custom Cypher explicitly decides which part of the graph is returned. A bidirectional mapping or one with many association branches can cause a wider graph to be hydrated than intended. Do not assume a relationship field will load on demand whenever a getter is called like a Hibernate lazy proxy.
 
-Thay vì chuyển từng `FetchType.LAZY` sang một annotation tương tự, hãy xác định read model cho từng use case:
+Instead of translating every `FetchType.LAZY` into a similar annotation, define a read model per use case:
 
-- Trang danh sách: chỉ cần ID, tên và trạng thái; dùng projection.
-- Trang chi tiết: tải các association thực sự hiển thị.
-- Báo cáo: dùng aggregation Cypher trả DTO.
-- Recommendation: dùng traversal có giới hạn, không hydrate toàn bộ entity graph.
-- Command update: tải đủ aggregate/relationship cần quản lý trước khi save.
+- List page: needs only ID, name, and status; use a projection.
+- Detail page: load only the associations actually displayed.
+- Reports: use aggregation Cypher returning a DTO.
+- Recommendations: use bounded traversals without hydrating the entire entity graph.
+- Command updates: load the full aggregate/relationships to be managed before calling save.
 
-## 15. Aggregate boundary và phạm vi save
+## 15. Aggregate Boundaries and Save Scope
 
-Trong JPA, cascade và orphan removal thường điều khiển lifecycle của entity liên quan. Trong SDN, `save()` đồng bộ node cùng relationship được ánh xạ trong entity graph. Nếu một association được khai báo nhưng object truyền vào chỉ chứa một phần trạng thái, save có thể xóa relationship không hiện diện trong object.
+In JPA, cascades and orphan removal typically govern the lifecycle of related entities. In SDN, `save()` synchronizes the node along with the relationships mapped in the entity graph. If an association is declared but the submitted object contains only partial state, saving can delete relationships absent from that object.
 
-Hãy xác định aggregate boundary: phần graph nào được một command service quản lý như một đơn vị nhất quán? Không nhất thiết toàn bộ graph có thể truy cập từ root đều thuộc cùng aggregate.
+Define aggregate boundaries clearly: which portion of the graph does a command service manage as one consistent unit? Not every part of the graph reachable from a root belongs to the same aggregate.
 
-Các nguyên tắc:
+Principles:
 
-1. Tải đầy đủ các relationship thuộc phạm vi command cần cập nhật.
-2. Không lưu object được hydrate một phần từ custom query như full aggregate.
-3. Dùng DTO cho read path.
-4. Dùng `Neo4jTemplate.saveAs` với persistence projection hoặc targeted Cypher khi chỉ cập nhật một phần.
-5. Đặt transaction ở ranh giới nghiệp vụ cần cập nhật nguyên tử.
+1. Load all relationships within the command's update scope.
+2. Do not save an object partially hydrated from a custom query as a full aggregate.
+3. Use DTOs for read paths.
+4. Use `Neo4jTemplate.saveAs` with a persistence projection or targeted Cypher when updating only a subset.
+5. Place transactions at the business boundary requiring atomic updates.
 
-## 16. Tách read model và write model khi chuyển đổi
+## 16. Separating Read Models and Write Models During Migration
 
-Một ứng dụng JPA có thể dùng cùng entity class cho đọc, sửa và ghi. Khi chuyển sang graph, có thể giữ cách tổ chức service nhưng cần phân biệt rõ query trả dữ liệu và command thay đổi graph.
+A JPA application might use the same entity classes for reading, editing, and writing. When moving to a graph, you can keep the service organization while clearly separating queries that return data from commands that mutate the graph.
 
-Ví dụ read model:
+Read model example:
 
 ```java
 public record CustomerOrderRow(
@@ -618,7 +618,7 @@ public record CustomerOrderRow(
 }
 ```
 
-Ví dụ query đọc:
+Read query example:
 
 ```cypher
 MATCH (c:Customer {customerId: $customerId})
@@ -632,23 +632,23 @@ RETURN o.orderId AS orderId,
 ORDER BY orderId, productSku;
 ```
 
-Command service nên nhận command object như `ChangeOrderStatus`, xác thực transition hợp lệ, tải order cùng association cần thiết rồi cập nhật. Không nhận trực tiếp một DTO kết quả truy vấn làm entity để save.
+A command service should accept a command object such as `ChangeOrderStatus`, validate allowed state transitions, load the order along with required associations, and then apply updates. Do not pass a query-result DTO directly as an entity to save.
 
-## 17. Chuyển dữ liệu từ relational database sang Neo4j
+## 17. Migrating Data from a Relational Database to Neo4j
 
-Migration dữ liệu cần tách thành các bước có thể lặp và đối soát:
+Data migration should be split into repeatable, reconcilable steps:
 
-1. Chốt mapping table/column/FK sang label/property/relationship.
-2. Chốt ID strategy và constraint cho node.
-3. Import node trước: `Customer`, `PurchaseOrder`, `Product`.
-4. Import relationship sau khi endpoint node đã tồn tại.
-5. Chuyển dữ liệu join table thành relationship properties hoặc node trung gian theo thiết kế.
-6. Kiểm tra count, orphan reference, duplicate key và property null/format.
-7. Chạy reconciliation theo batch và lưu báo cáo sai lệch.
-8. Chạy thử query nghiệp vụ trên graph đã import.
-9. Chọn chiến lược cutover và rollback trước khi chuyển production traffic.
+1. Finalize table/column/FK mappings to labels/properties/relationships.
+2. Finalize ID strategies and node constraints.
+3. Import nodes first: `Customer`, `PurchaseOrder`, `Product`.
+4. Import relationships after endpoint nodes exist.
+5. Transform join table data into relationship properties or intermediate nodes as designed.
+6. Verify counts, orphan references, duplicate keys, and null/formatted properties.
+7. Run batch reconciliation and save discrepancy reports.
+8. Trial business queries against the imported graph.
+9. Choose a cutover and rollback strategy before shifting production traffic.
 
-Ví dụ import node từ CSV:
+Example importing nodes from CSV:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///customers.csv' AS row
@@ -660,7 +660,7 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Ví dụ import `PurchaseOrder`:
+Example importing `PurchaseOrder`:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///orders.csv' AS row
@@ -673,7 +673,7 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Ví dụ import node Product:
+Example importing `Product` nodes:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///products.csv' AS row
@@ -686,7 +686,7 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Ví dụ import relationship sau khi Customer và PurchaseOrder đã có:
+Example importing relationships after `Customer` and `PurchaseOrder` exist:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///orders.csv' AS row
@@ -698,7 +698,7 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Ví dụ import `CONTAINS` relationship có properties:
+Example importing `CONTAINS` relationships with properties:
 
 ```cypher
 LOAD CSV WITH HEADERS FROM 'file:///order_items.csv' AS row
@@ -714,164 +714,164 @@ CALL {
 } IN TRANSACTIONS OF 1000 ROWS;
 ```
 
-Trong ví dụ cuối, `lineNumber` được dùng để phân biệt các dòng cùng sản phẩm trong một order. Hãy xác nhận business key này là duy nhất trong phạm vi order; nếu không, cần chọn key khác hoặc dùng node `OrderLine`.
+In the last example, `lineNumber` distinguishes lines for the same product within an order. Confirm this business key is unique per order; otherwise choose a different key or use an `OrderLine` node.
 
-Các node ví dụ có `@Version`, vì vậy dữ liệu import trực tiếp bằng Cypher cần khởi tạo `version` khi tạo node. `ON CREATE SET` tránh đặt version về `0` mỗi lần chạy lại migration sau khi ứng dụng đã cập nhật entity. Chỉ chạy lại backfill trong giai đoạn đã khóa hoặc điều phối rõ ràng với các writer đang hoạt động. `row.line_number` phải có giá trị và ổn định; nếu null hoặc trùng trong cùng order, `MERGE` có thể không tạo được quan hệ đúng như mong đợi.
+The example nodes have `@Version`, so direct Cypher imports must initialize `version` when creating nodes. `ON CREATE SET` prevents resetting `version` back to `0` on migration reruns after the application has already updated entities. Only rerun backfills during locked windows or in explicit coordination with active writers. `row.line_number` must be non-null and stable; if null or duplicated within the same order, `MERGE` may fail to create the expected relationships.
 
-`LOAD CSV` yêu cầu file nằm trong import directory được Neo4j cho phép hoặc dùng nguồn URL được cấu hình phù hợp. `CALL { ... } IN TRANSACTIONS` chạy các batch transaction và cần được thực thi trong ngữ cảnh hỗ trợ transactional subquery; không mặc định chạy bên trong transaction do client đã mở. Với nguồn dữ liệu lớn, có thể dùng ETL tool hoặc batch application thay vì một lệnh duy nhất.
+`LOAD CSV` requires files to reside in Neo4j's permitted import directory or use a properly configured URL source. `CALL { ... } IN TRANSACTIONS` executes batched transactions and must run in a context supporting transactional subqueries; do not run it by default inside an already-open client transaction. For large data sources, consider an ETL tool or batch application rather than a single statement.
 
-## 18. Migration phải idempotent và có thể đối soát
+## 18. Migrations Must Be Idempotent and Reconcilable
 
-Một job migration có thể bị chạy lại sau timeout hoặc restart. Dùng business key và `MERGE` để tạo lại node mà không nhân bản dữ liệu. Với relationship, `MERGE` phải dùng key phân biệt đúng một quan hệ nghiệp vụ; không dùng toàn bộ property có thể thay đổi làm pattern định danh.
+A migration job may be rerun after a timeout or restart. Use business keys and `MERGE` to recreate nodes without duplicating data. For relationships, `MERGE` must use keys that uniquely identify a single business link; do not use all mutable properties in the identifying pattern.
 
-Các kiểm tra nên có:
+Checks to include:
 
-| Kiểm tra | Mục tiêu |
+| Check | Goal |
 |---|---|
-| Count source/target node | Phát hiện thiếu hoặc trùng entity |
-| Count relationship theo type | Phát hiện thiếu association |
-| Orphan FK | Tìm row tham chiếu endpoint không tồn tại |
-| Duplicate business key | Bảo đảm `MERGE` không chọn nhầm nhiều node |
-| Relationship properties | Đối chiếu quantity, historical price, timestamp |
-| Null/type conversion | Phát hiện giá trị không chuyển đổi đúng |
-| Query result sampling | So sánh kết quả nghiệp vụ giữa JPA và graph |
-| Re-run migration | Xác nhận job idempotent |
+| Source/target node counts | Detect missing or duplicate entities |
+| Relationship counts by type | Detect missing associations |
+| Orphan FKs | Find rows referencing non-existent endpoints |
+| Duplicate business keys | Ensure `MERGE` does not match multiple nodes |
+| Relationship properties | Verify quantities, historical prices, timestamps |
+| Null/type conversions | Detect improperly converted values |
+| Query result sampling | Compare business query results between JPA and graph |
+| Migration rerun | Confirm job idempotency |
 
-Đừng chỉ so sánh tổng số node và relationship. Hai graph có cùng count vẫn có thể nối sai endpoint hoặc mất property. Nên đối soát theo business key và lấy mẫu theo use case.
+Do not compare only total node and relationship counts. Two graphs with identical counts can still connect the wrong endpoints or lose properties. Reconcile by business key and sample by use case.
 
-## 19. Dual read, dual write và cutover
+## 19. Dual Read, Dual Write, and Cutover
 
-Với hệ thống đang hoạt động, có thể cần thời gian chạy song song relational database và Neo4j. Cần xác định rõ nguồn dữ liệu chính trong từng giai đoạn.
+For live systems, a period of running the relational database and Neo4j in parallel may be needed. Clearly define the primary source of truth during each stage.
 
-Một lộ trình thường dùng:
+A common roadmap:
 
 ```text
-JPA database là source of truth
+JPA database is the source of truth
         |
         v
-Backfill dữ liệu hiện tại sang Neo4j
+Backfill existing data to Neo4j
         |
         v
-Phát change event / outbox cho dữ liệu phát sinh
+Emit change events / outbox for incoming changes
         |
         v
-Đối soát số lượng và query result
+Reconcile counts and query results
         |
         v
-Shadow read: so sánh kết quả, chưa trả graph cho user
+Shadow read: compare results without serving graph data to users
         |
         v
-Chuyển read traffic theo từng use case
+Shift read traffic use case by use case
         |
         v
-Chuyển write ownership theo kế hoạch cutover
+Transfer write ownership per the cutover plan
 ```
 
-Không ghi đồng bộ hai database bằng hai lệnh độc lập rồi giả định chúng luôn cùng commit. Nếu JPA transaction commit nhưng Neo4j write thất bại, hai nguồn sẽ lệch. Dùng transactional outbox/CDC để phát change event có thể retry, idempotent consumer và reconciliation định kỳ.
+Do not write synchronously to two databases with two independent commands and assume both will always commit together. If the JPA transaction commits while the Neo4j write fails, the two sources will drift. Use a transactional outbox/CDC to emit retryable change events, idempotent consumers, and periodic reconciliation.
 
-Trước cutover, thống nhất:
+Before cutover, align on:
 
-- Nguồn nào là source of truth?
-- Event nào cần được phát khi row thay đổi?
-- Làm sao đảm bảo event không mất khi transaction relational rollback/commit?
-- Consumer có idempotent không?
-- Có thể replay event từ checkpoint nào?
-- Shadow read sẽ so sánh những query nào?
-- Khi rollback cutover, dữ liệu phát sinh trong Neo4j được xử lý ra sao?
+- Which source is the source of truth?
+- Which events must be emitted when a row changes?
+- How do you guarantee events are not lost when a relational transaction rolls back/commits?
+- Are consumers idempotent?
+- From which checkpoint can events be replayed?
+- Which queries will shadow reads compare?
+- When rolling back cutover, how will data written in Neo4j be handled?
 
-## 20. Giữ dữ liệu nguồn để truy vết và đồng bộ
+## 20. Keeping Source Data for Traceability and Sync
 
-Trong giai đoạn chuyển đổi, nên giữ source ID hoặc source key trên node để đối soát. Ví dụ `legacyCustomerId` có thể được lưu cùng `customerId` nếu cần liên kết với relational system trong thời gian dual run.
+During the transition phase, keep source IDs or source keys on nodes for reconciliation. For example, `legacyCustomerId` can be stored alongside `customerId` if links to the relational system are needed during dual-run periods.
 
-Không nhất thiết giữ mọi cột kỹ thuật của schema cũ mãi mãi. Sau khi cutover và hết thời hạn đồng bộ, có thể loại bỏ các property chỉ phục vụ migration theo một migration riêng. Nhưng cần giữ traceability nếu còn yêu cầu audit, replay hoặc đối chiếu lịch sử.
+You do not necessarily need to keep all technical columns from the old schema forever. After cutover and once the sync window ends, migration-only properties can be removed in a separate migration. However, retain traceability if audit, replay, or historical reconciliation requirements remain.
 
-Nếu source ID không duy nhất giữa tenant hoặc bảng, hãy lưu namespace rõ ràng như `sourceSystem`, `sourceTable` hoặc composite key. Không dùng ID nội bộ của Neo4j làm khóa đồng bộ với hệ thống nguồn; internal ID có thể thay đổi và không phải business identifier ổn định.
+If source IDs are not unique across tenants or tables, store an explicit namespace such as `sourceSystem`, `sourceTable`, or a composite key. Do not use Neo4j internal IDs as sync keys with the source system; internal IDs can change and are not stable business identifiers.
 
-## 21. Hiệu năng: graph traversal không tự động luôn nhanh hơn JOIN
+## 21. Performance: Graph Traversal Is Not Automatically Faster Than JOINs
 
-Neo4j phù hợp khi câu hỏi cần đi qua nhiều liên kết và những liên kết đó là thành phần quan trọng của domain. Nhưng graph model kém phù hợp nếu thiết kế tạo ra quá nhiều node/relationship không cần thiết hoặc query traversal không giới hạn.
+Neo4j excels when queries traverse multiple connections and those connections are central to the domain. However, a graph model performs poorly if the design creates excessive unnecessary nodes/relationships or if traversal queries are unbounded.
 
-Các nguyên tắc:
+Principles:
 
-1. Tạo index/unique constraint cho điểm bắt đầu traversal như `customerId`, `orderId`, `sku`.
-2. Dùng relationship type có ngữ nghĩa rõ và hướng phù hợp.
-3. Tránh traversal độ sâu không giới hạn trong endpoint công khai.
-4. Chỉ trả property cần thiết bằng DTO/projection.
-5. Dùng `PROFILE` để kiểm tra số row, DB hits và operator.
-6. Không hydrate toàn bộ graph khi màn hình chỉ cần vài field.
-7. Kiểm tra độ phân bố degree; một node có hàng triệu relationship có thể trở thành điểm nóng.
-8. Đặt pagination/limit cho truy vấn danh sách và recommendation.
+1. Create indexes/unique constraints on traversal starting points such as `customerId`, `orderId`, `sku`.
+2. Use semantically clear relationship types and appropriate directions.
+3. Avoid unbounded-depth traversals in public endpoints.
+4. Return only necessary properties using DTOs/projections.
+5. Use `PROFILE` to inspect row counts, DB hits, and operators.
+6. Do not hydrate an entire graph when a screen only needs a few fields.
+7. Check degree distribution; a node with millions of relationships can become a hotspot.
+8. Add pagination/limits to list and recommendation queries.
 
-Không chuyển một truy vấn SQL nhiều JOIN thành một pattern graph dài mà không kiểm tra workload. Thiết kế graph cần được đánh giá bằng câu hỏi nghiệp vụ, cardinality, degree distribution và execution plan thực tế.
+Do not translate a multi-JOIN SQL query into a long graph pattern without checking the workload. Evaluate the graph design against business questions, cardinality, degree distribution, and actual execution plans.
 
-## 22. Những phần JPA không có ánh xạ một-một
+## 22. Parts of JPA Without a One-to-One Mapping
 
-Một số khái niệm ORM cần được thiết kế lại:
+Some ORM concepts must be redesigned:
 
-| JPA concept | Khi chuyển sang SDN cần xem xét |
+| JPA Concept | What to Consider When Migrating to SDN |
 |---|---|
-| `@ManyToOne` / `@OneToMany` | Relationship type, direction và quy tắc cardinality do ứng dụng bảo đảm |
-| `@ManyToMany` | Relationship trực tiếp hay relationship properties/node trung gian |
-| `@JoinTable` | Quan hệ graph có ý nghĩa gì; thuộc tính join table thuộc edge hay node |
-| `FetchType.LAZY` | Query/read model nào cần nạp graph; không giả định lazy proxy như Hibernate |
-| `CascadeType` / `orphanRemoval` | Aggregate boundary và semantics khi SDN đồng bộ relationship |
-| `@Embedded` / `@Embeddable` | Property phẳng, `@CompositeProperty` để flatten map hoặc node riêng; Neo4j không lưu nested map như property value |
-| `@Inheritance` | Label hierarchy, nhiều label trên node hoặc mô hình node riêng |
-| `@Version` | Optimistic locking cho node khi nhiều transaction cùng cập nhật |
-| `@EntityGraph` | Query graph hoặc projection thể hiện chính xác phần dữ liệu cần đọc |
-| `@Formula` / native SQL | Cypher expression, projection hoặc service-level calculation |
+| `@ManyToOne` / `@OneToMany` | Relationship type, direction, and application-enforced cardinality rules |
+| `@ManyToMany` | Direct relationship vs. relationship properties/intermediate node |
+| `@JoinTable` | What the graph relation means; whether join table attributes belong on an edge or node |
+| `FetchType.LAZY` | Which query/read model loads the graph; do not assume lazy proxies like Hibernate |
+| `CascadeType` / `orphanRemoval` | Aggregate boundaries and semantics when SDN syncs relationships |
+| `@Embedded` / `@Embeddable` | Flat properties, `@CompositeProperty` to flatten a map, or a separate node; Neo4j does not store nested maps as property values |
+| `@Inheritance` | Label hierarchy, multiple labels on a node, or separate node models |
+| `@Version` | Optimistic locking for nodes when concurrent transactions update them |
+| `@EntityGraph` | Graph queries or projections expressing the exact subset of data to read |
+| `@Formula` / native SQL | Cypher expressions, projections, or service-level calculations |
 
-Không cố giữ tất cả semantics của Hibernate nếu chúng không còn phù hợp. Hãy viết lại command/query contract dựa trên graph và transaction model mới.
+Do not try to preserve every Hibernate semantic if it no longer fits. Rewrite command/query contracts around the graph and new transaction model.
 
-## 23. Lỗi thường gặp khi chuyển từ JPA
+## 23. Common Mistakes When Migrating from JPA
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | How to Handle It |
 |---|---|---|
-| Chuyển mỗi table thành một node mà không xét use case | Graph chỉ là relational schema đổi hình thức | Thiết kế từ câu hỏi và đường đi nghiệp vụ |
-| Chuyển mọi FK thành relationship cùng tên kỹ thuật | Query khó đọc, thiếu ngữ nghĩa | Đặt relationship type bằng động từ nghiệp vụ |
-| Chuyển mọi join table thành relationship | Mất lifecycle hoặc identity của join entity | Chọn relationship properties hoặc node trung gian |
-| Đặt giá lịch sử lên Product | Đơn cũ thay đổi theo giá hiện tại | Đặt giá trên relationship/dòng hàng của order |
-| Giả định Neo4j tự enforce one-to-one | Graph có thể chứa nhiều relationship trái quy tắc | Validate trong command và kiểm tra graph consistency |
-| Tạo relationship hai chiều cho cùng một sự kiện | Hai cạnh có thể lệch nhau khi cập nhật | Dùng một cạnh có direction và match hai chiều khi cần |
-| Hydrate domain entity một phần rồi save | Relationship chưa tải có thể bị xóa | DTO, full aggregate hoặc `saveAs` projection |
-| Dùng `Set` làm mất nhiều dòng hàng cùng product | Thông tin order line bị gộp | Dùng relationship properties có key hoặc node `OrderLine` |
-| Dùng Neo4j internal ID làm source key | Đồng bộ không ổn định | Giữ business ID/source ID và unique constraint |
-| Dual write không có outbox | Hai database lệch khi một write thất bại | Outbox/CDC, retry và reconciliation |
-| Cho phép traversal không giới hạn | Query mở rộng quá lớn | Giới hạn độ sâu, endpoint và kết quả |
+| Turning every table into a node without examining use cases | The graph is merely a relational schema in disguise | Design from business questions and traversal paths |
+| Turning every FK into a relationship with a technical name | Hard-to-read queries lacking semantics | Name relationship types with domain verbs |
+| Turning every join table into a relationship | Loses lifecycle or identity of the join entity | Choose relationship properties or an intermediate node |
+| Placing historical prices on `Product` | Past orders change with the current price | Store prices on the order's relationship/line item |
+| Assuming Neo4j auto-enforces one-to-one | Graph can contain multiple rule-violating relationships | Validate in commands and check graph consistency |
+| Creating bidirectional relationships for the same event | Two edges can drift out of sync on updates | Use one directed edge and match bidirectionally when needed |
+| Hydrating a partial domain entity and calling `save` | Unloaded relationships may be deleted | Use DTOs, full aggregates, or `saveAs` projections |
+| Using `Set` and losing multiple lines for the same product | Order line details get collapsed | Use keyed relationship properties or an `OrderLine` node |
+| Using Neo4j internal IDs as source keys | Unstable synchronization | Keep business IDs/source IDs and unique constraints |
+| Dual write without an outbox | Databases drift when one write fails | Use outbox/CDC, retries, and reconciliation |
+| Allowing unbounded traversals | Queries expand excessively | Bound depth, endpoints, and results |
 
-## 24. Quy trình chuyển đổi theo từng use case
+## 24. Use-Case-Driven Migration Process
 
-1. Liệt kê câu hỏi nghiệp vụ và truy vấn quan trọng trong ứng dụng JPA.
-2. Xác định table, foreign key và join entity hiện đang tham gia mỗi truy vấn.
-3. Chọn node cho thực thể có identity/lifecycle riêng.
-4. Chọn relationship type theo động từ nghiệp vụ, xác định direction và cardinality.
-5. Quyết định dữ liệu join table là relationship properties hay node trung gian.
-6. Chọn business ID và tạo unique constraint trước khi import.
-7. Viết Cypher cho các query quan trọng trước khi hoàn thiện entity mapping.
-8. Tạo entity SDN với `@Node`, `@Relationship`, `@RelationshipProperties` và `@TargetNode`.
-9. Phân tách DTO/read projection khỏi aggregate dùng cho ghi.
-10. Import node trước, relationship sau; dùng `MERGE` và batch transaction.
-11. Đối soát endpoint, relationship properties và kết quả nghiệp vụ.
-12. Chạy shadow read, cutover theo từng use case và có kế hoạch rollback.
+1. List business questions and critical queries in the JPA application.
+2. Identify tables, foreign keys, and join entities involved in each query.
+3. Choose nodes for entities with independent identity/lifecycle.
+4. Choose relationship types from domain verbs, and define direction and cardinality.
+5. Decide whether join table data becomes relationship properties or an intermediate node.
+6. Choose business IDs and create unique constraints before importing.
+7. Write Cypher for critical queries before finalizing entity mappings.
+8. Create SDN entities with `@Node`, `@Relationship`, `@RelationshipProperties`, and `@TargetNode`.
+9. Separate read DTOs/projections from write aggregates.
+10. Import nodes first, relationships second; use `MERGE` and batched transactions.
+11. Reconcile endpoints, relationship properties, and business query results.
+12. Run shadow reads, cut over use case by use case, and keep a rollback plan ready.
 
-## 25. Tự kiểm tra
+## 25. Self-Check
 
-1. Vì sao chuyển JPA sang SDN không chỉ là thay annotation?
-2. Một foreign key thường trở thành gì trong graph model và khi nào không nên chuyển thành relationship?
-3. Khi nào join table phù hợp với relationship properties, khi nào nên thành node trung gian?
-4. Vì sao `unitPriceMinor` của một dòng hàng nên nằm trên relationship thay vì node Product?
-5. Hướng relationship nên được chọn theo nguyên tắc nào?
-6. Neo4j có tự enforce cardinality một-một hoặc một-nhiều không?
-7. Vì sao không nên tạo hai cạnh ngược chiều cho cùng một sự kiện?
-8. `@RelationshipProperties` và `@TargetNode` biểu diễn điều gì?
-9. Tại sao business ID và unique constraint quan trọng khi import dữ liệu?
-10. Vì sao custom query trả entity một phần không nên được dùng trực tiếp cho save?
-11. Aggregate boundary khác lazy loading của Hibernate ở điểm nào?
-12. Làm sao kiểm chứng migration không nối sai endpoint dù tổng số node/relationship đúng?
-13. Vì sao dual write cần outbox hoặc CDC?
-14. Khi nào graph traversal có thể không nhanh hơn JOIN?
+1. Why is migrating from JPA to SDN not just swapping annotations?
+2. What does a foreign key usually become in a graph model, and when should it not become a relationship?
+3. When does a join table fit relationship properties, and when should it become an intermediate node?
+4. Why should a line item's `unitPriceMinor` live on the relationship rather than the `Product` node?
+5. What principle guides choosing relationship direction?
+6. Does Neo4j automatically enforce one-to-one or one-to-many cardinality?
+7. Why shouldn't you create two opposing edges for the same event?
+8. What do `@RelationshipProperties` and `@TargetNode` represent?
+9. Why are business IDs and unique constraints important when importing data?
+10. Why shouldn't a custom query returning a partial entity be passed directly to `save`?
+11. How do aggregate boundaries differ from Hibernate lazy loading?
+12. How do you verify a migration did not connect the wrong endpoints even when total node/relationship counts match?
+13. Why does dual write require an outbox or CDC?
+14. When might a graph traversal not be faster than a JOIN?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j — Object Mapping](https://docs.spring.io/spring-data/neo4j/reference/object-mapping.html)
 - [Spring Data Neo4j — Mapping Relationships](https://docs.spring.io/spring-data/neo4j/reference/object-mapping/metadata-based-mapping.html)

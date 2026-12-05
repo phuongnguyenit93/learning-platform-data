@@ -1,56 +1,56 @@
-# Phân biệt phụ thuộc khám phá dịch vụ, cấu hình và cân bằng tải
+# Distinguishing Discovery, Configuration, and Load Balancing Dependencies
 
-## 1. Ba nhu cầu thường bị trộn lẫn
+## 1. Three Needs Often Confused
 
-Khi đưa ứng dụng Spring lên Kubernetes, một câu hỏi dễ xuất hiện là: “Có cần thêm Spring Cloud Kubernetes hay không?”. Câu hỏi này quá rộng. Cần tách thành ba nhu cầu khác nhau:
+When bringing a Spring application to Kubernetes, a common question quickly appears: "Do we need to add Spring Cloud Kubernetes?" That question is too broad. You must separate it into three distinct needs:
 
-1. Ứng dụng cần biết dịch vụ hoặc instance nào đang tồn tại.
-2. Ứng dụng cần đọc cấu hình từ môi trường triển khai.
-3. Ứng dụng cần chọn một instance để gửi request.
+1. The application needs to know which services or instances exist.
+2. The application needs to read configuration from the deployment environment.
+3. The application needs to choose an instance to send a request to.
 
-Ba nhu cầu có thể cùng xuất hiện trong một hệ thống, nhưng không phải lúc nào cũng cần cùng một thư viện hoặc cùng một quyền Kubernetes API.
+All three needs may exist in the same system, yet they do not always require the same library or the same Kubernetes API permissions.
 
-- **Khám phá dịch vụ** trả lời nơi tìm service hoặc instance.
-- **Cấu hình** trả lời ứng dụng dùng giá trị vận hành nào.
-- **Cân bằng tải** trả lời request cụ thể được chọn đến instance nào.
+- **Service discovery** answers where to find a service or instance.
+- **Configuration** answers which operational values the application uses.
+- **Load balancing** answers which instance receives a given request.
 
-Kubernetes đã cung cấp Service và DNS cho nhiều đường gọi nội bộ. Vì vậy, một ứng dụng Spring chỉ gọi http://orders:8080 thường không cần DiscoveryClient hay Spring Cloud LoadBalancer chỉ để tên orders được phân giải. Tương tự, ConfigMap được mount thành file hoặc environment không nhất thiết yêu cầu ứng dụng tự gọi Kubernetes API.
+Kubernetes already provides Services and DNS for many internal calls. Therefore, a Spring application that simply calls `http://orders:8080` usually does not need `DiscoveryClient` or Spring Cloud LoadBalancer just to resolve the name `orders`. Similarly, a ConfigMap mounted as a file or environment variable does not necessarily require the application to call the Kubernetes API itself.
 
-Mục tiêu của bài thuộc phần Thiết lập dự án là giúp chọn dependency theo nhu cầu thật, tách dependency bắt buộc khỏi dependency tùy chọn và tránh cấp quyền RBAC rộng hơn cần thiết.
+The goal of this lesson in the Project Setup chapter is to help select dependencies based on actual needs, separate mandatory dependencies from optional ones, and avoid granting broader RBAC permissions than necessary.
 
-## 2. Mô hình tổng quan
+## 2. Overview Model
 
 ~~~text
-                    Ứng dụng Spring
-                           |
-       +-------------------+-------------------+
-       |                   |                   |
-       v                   v                   v
-  Discovery           Configuration        Load balancing
-  Tìm service/        Đọc giá trị           Chọn instance
-  instance            vận hành              cho request
-       |                   |                   |
-       v                   v                   v
-Kubernetes API       env/volume/API       danh sách instance
-Service, Endpoint    ConfigMap, Secret    + policy chọn
-                           |
-                           v
-                    Cách nạp lại runtime
+                    Spring Application
+                            |
+        +-------------------+-------------------+
+        |                   |                   |
+        v                   v                   v
+   Discovery          Configuration       Load balancing
+   Find service/      Read operational    Choose instance
+   instance           values              for request
+        |                   |                   |
+        v                   v                   v
+ Kubernetes API       env/volume/API       instance list
+ Service, Endpoint    ConfigMap, Secret    + selection policy
+                            |
+                            v
+                     Runtime reload mode
 ~~~
 
-Các nhánh có thể độc lập:
+The branches can be independent:
 
-- Gọi Service bằng DNS chỉ dùng đường mạng và không nhất thiết đi qua Kubernetes API.
-- Đọc cấu hình qua environment chỉ cần Kubernetes đưa dữ liệu vào Pod trước khi process chạy.
-- Cân bằng tải phía client chỉ có ý nghĩa nếu client có nguồn instance và chính sách chọn rõ ràng.
+- Calling a Service via DNS uses only the network path and does not necessarily go through the Kubernetes API.
+- Reading configuration via environment variables only requires Kubernetes to inject data into the Pod before the process starts.
+- Client-side load balancing only makes sense if the client has an instance source and an explicit selection policy.
 
-Một dependency nên được thêm vì một khả năng cụ thể mà ứng dụng cần, không phải vì tên công nghệ trong mô tả hạ tầng.
+A dependency should be added for a specific capability the application needs, not because of a technology name in the infrastructure description.
 
-## 3. Khám phá dịch vụ là gì?
+## 3. What Is Service Discovery?
 
-### 3.1. Khám phá bằng Kubernetes Service và DNS
+### 3.1. Discovery via Kubernetes Service and DNS
 
-Kubernetes Service cung cấp tên ổn định cho một nhóm Pod. Client trong cùng cluster có thể dùng tên Service theo namespace:
+A Kubernetes Service provides a stable name for a group of Pods. Clients in the same cluster can address the Service name by namespace:
 
 ~~~text
 http://orders:8080
@@ -58,59 +58,59 @@ http://orders.shop:8080
 http://orders.shop.svc.cluster-domain:8080
 ~~~
 
-Tên đầy đủ phụ thuộc cluster-domain thực tế. Service selector tìm Pod theo label, còn EndpointSlice biểu diễn endpoint. Khi Pod đổi IP hoặc replica thay đổi, client vẫn dùng tên Service.
+The full name depends on the actual cluster domain. The Service selector matches Pods by label, while EndpointSlices represent the endpoints. When Pods change IPs or replicas scale, clients keep using the Service name.
 
-Trong mô hình này, Kubernetes dataplane thực hiện việc chuyển traffic từ ClusterIP đến backend. HTTP client không cần liệt kê Pod và không cần có quyền list hoặc watch Pod chỉ để gọi API.
+In this model, the Kubernetes dataplane forwards traffic from the ClusterIP to the backend. The HTTP client does not need to list Pods and does not need `list` or `watch` Pod permissions just to call an API.
 
-Đây là lựa chọn đơn giản khi:
+This is the simplest option when:
 
-- API đích có một tên ổn định;
-- các replica có hợp đồng xử lý tương đương;
-- client không cần metadata của từng instance;
-- cách phân phối kết nối của Service đáp ứng yêu cầu;
-- không cần chọn instance theo dữ liệu nghiệp vụ.
+- the target API has a stable name;
+- replicas share an equivalent processing contract;
+- the client does not need per-instance metadata;
+- the Service's connection distribution meets requirements;
+- instance selection does not depend on business payload data.
 
 ### 3.2. DiscoveryClient
 
-DiscoveryClient cung cấp một mô hình để ứng dụng hỏi danh sách service hoặc instance thay vì chỉ gọi một URL cố định. Ứng dụng có thể dùng service ID, metadata hoặc địa chỉ instance theo cách abstraction của hệ sinh thái Spring Cloud.
+`DiscoveryClient` provides a model for an application to query a list of services or instances instead of calling only a fixed URL. The application can use service IDs, metadata, or instance addresses following Spring Cloud ecosystem abstractions.
 
-DiscoveryClient có ý nghĩa khi ứng dụng thật sự cần:
+`DiscoveryClient` makes sense when the application genuinely needs to:
 
-- liệt kê service theo tên hoặc thuộc tính;
-- biết nhiều instance và metadata liên quan;
-- chọn hoặc loại instance ở lớp ứng dụng;
-- tích hợp với một cơ chế discovery thống nhất giữa nhiều môi trường;
-- xử lý sự thay đổi danh sách instance ngoài khả năng mà URL Service cung cấp.
+- list services by name or attributes;
+- know individual instances and their associated metadata;
+- select or filter instances at the application layer;
+- integrate with a unified discovery mechanism across multiple environments;
+- react to instance list changes beyond what a Service URL provides.
 
-Nếu ứng dụng chỉ gọi một Service bằng DNS, DiscoveryClient có thể là một lớp phụ không cần thiết. Bật discovery không tự làm API nghiệp vụ tốt hơn và cũng không thay thế timeout, retry, authentication hay xử lý lỗi.
+If the application only calls a Service via DNS, `DiscoveryClient` may be an unnecessary extra layer. Enabling discovery does not automatically make business APIs better, nor does it replace timeouts, retries, authentication, or error handling.
 
-### 3.3. Discovery dựa trên Kubernetes API
+### 3.3. Discovery Based on the Kubernetes API
 
-Một integration discovery có thể đọc Service, EndpointSlice hoặc resource liên quan qua Kubernetes API. Tùy implementation và phiên bản dependency, resource cụ thể có thể khác. Cần kiểm tra tài liệu và behavior của phiên bản dự án trước khi viết RBAC.
+A discovery integration may read Services, EndpointSlices, or related resources via the Kubernetes API. Depending on the implementation and dependency version, the exact resources may vary. Check your project version's documentation and behavior before writing RBAC manifests.
 
-Khi discovery gọi API, ứng dụng cần:
+When discovery calls the API, the application needs:
 
-- ServiceAccount đúng;
-- quyền đọc resource đúng;
-- namespace hoặc phạm vi cluster đúng;
-- xử lý lỗi API, reconnect và thay đổi danh sách;
-- chiến lược cache nếu API tạm thời không truy cập được.
+- the right ServiceAccount;
+- permissions to read the right resources;
+- the right namespace or cluster scope;
+- handling for API errors, reconnects, and list updates;
+- a caching strategy if the API is temporarily unreachable.
 
-Quyền API của discovery không đồng nghĩa với quyền gọi API nghiệp vụ. Một ứng dụng có thể được phép đọc Service nhưng vẫn không được phép gọi HTTP đến Service nếu NetworkPolicy hoặc authentication của API đích chặn.
+Discovery API permissions do not equal permission to call business APIs. An application may be allowed to read Services yet still be blocked from making HTTP calls to a Service if NetworkPolicy or target API authentication denies it.
 
-## 4. Cấu hình là một nhu cầu khác
+## 4. Configuration Is a Separate Need
 
-### 4.1. Cấu hình tĩnh, environment và volume
+### 4.1. Static Configuration, Environment Variables, and Volumes
 
-Ứng dụng Spring cần các giá trị như URL dependency, timeout, cờ tính năng và thông tin kết nối. Kubernetes có thể đưa chúng vào Pod qua:
+Spring applications need values such as dependency URLs, timeouts, feature flags, and connection settings. Kubernetes can pass them into a Pod via:
 
-- biến môi trường;
-- volume từ ConfigMap hoặc Secret;
-- một file được đóng gói trong image;
-- một hệ thống cấu hình bên ngoài;
-- integration đọc Kubernetes API.
+- environment variables;
+- volumes from ConfigMaps or Secrets;
+- a file packaged inside the image;
+- an external configuration system;
+- an integration that reads the Kubernetes API.
 
-Ví dụ đưa ConfigMap vào environment:
+Example injecting a ConfigMap into environment variables:
 
 ~~~yaml
 apiVersion: v1
@@ -138,13 +138,13 @@ spec:
                 name: checkout-settings
 ~~~
 
-Với mô hình này, Pod nhận giá trị khi container được tạo. Một thay đổi ConfigMap không tự sửa environment của process đang chạy. Muốn giá trị mới có hiệu lực, thường cần rollout hoặc cơ chế nạp lại riêng.
+In this model, the Pod receives values when the container is created. A ConfigMap change does not automatically modify the running process's environment. For new values to take effect, a rollout or a dedicated reload mechanism is usually required.
 
 ### 4.2. Spring Cloud Kubernetes Config
 
-Spring Cloud Kubernetes Config có thể giúp ứng dụng đọc cấu hình từ ConfigMap hoặc Secret theo integration được chọn. Ưu điểm là ứng dụng có mô hình truy cập cấu hình gần với môi trường Kubernetes. Đổi lại, ứng dụng phải có dependency, namespace, tên resource và quyền API phù hợp nếu đọc trực tiếp từ Kubernetes API.
+Spring Cloud Kubernetes Config can help an application read configuration from ConfigMaps or Secrets according to the chosen integration. The advantage is a configuration access model aligned with the Kubernetes environment. In return, the application must have the right dependency, namespace, resource names, and API permissions if reading directly from the Kubernetes API.
 
-Cấu hình minh họa ở mức khái niệm:
+Conceptual configuration illustration:
 
 ~~~yaml
 spring:
@@ -157,217 +157,217 @@ spring:
         name: checkout-settings
 ~~~
 
-Tên property và starter cần khớp với phiên bản dependency của dự án. Ví dụ này dùng để minh họa quyết định kiến trúc, không phải thay thế việc kiểm tra tài liệu phiên bản.
+Property names and starters must match your project's dependency version. This example illustrates an architectural decision, not a substitute for checking version-specific documentation.
 
-Khi chọn Config integration, cần quyết định:
+When choosing Config integration, decide:
 
-- cấu hình được đọc lúc startup hay có thể đổi runtime;
-- Secret có được phép đưa vào log hoặc actuator không;
-- cấu hình sai làm ứng dụng fail startup hay giữ giá trị cũ;
-- một Pod có thể dùng giá trị cũ trong bao lâu;
-- cách rollback khi ConfigMap mới có lỗi.
+- whether configuration is read at startup or can change at runtime;
+- whether Secrets are ever allowed in logs or Actuator endpoints;
+- whether invalid configuration fails startup or retains old values;
+- how long a Pod may keep using stale values;
+- how to roll back when a new ConfigMap is faulty.
 
-### 4.3. Configuration Watcher và reload
+### 4.3. Configuration Watcher and Reload
 
-Configuration Watcher theo dõi thay đổi resource và kích hoạt cách phản ứng đã thiết kế. Watcher không tự bảo đảm mọi bean Spring được cập nhật an toàn. Việc áp dụng cấu hình cần xét đến:
+Configuration Watcher monitors resource changes and triggers the designed reaction. A watcher does not automatically ensure every Spring bean updates safely. Applying configuration must account for:
 
-- bean có giữ giá trị cũ trong memory không;
-- request đang chạy dùng giá trị cũ hay mới;
-- thay đổi có cần refresh scope hoặc restart không;
-- cấu hình mới có được validate trước khi áp dụng không;
-- nếu API Kubernetes mất kết nối thì ứng dụng dùng giá trị nào.
+- whether beans hold old values in memory;
+- whether in-flight requests use old or new values;
+- whether changes require refresh scope or a restart;
+- whether new configuration is validated before being applied;
+- which values the application uses if the Kubernetes API disconnects.
 
-Một ứng dụng có thể dùng ConfigMap để cấu hình lúc startup nhưng không cần watcher. Nếu cấu hình thay đổi không thường xuyên, rollout có kiểm soát có thể dễ vận hành hơn reload runtime.
+An application can use ConfigMaps for startup configuration without needing a watcher. If configuration changes infrequently, a controlled rollout can be easier to operate than runtime reload.
 
-## 5. Cân bằng tải là quyết định chọn instance
+## 5. Load Balancing Is an Instance Selection Decision
 
-### 5.1. Cân bằng tải ở Service
+### 5.1. Load Balancing at the Service
 
-Khi client gọi ClusterIP, Kubernetes Service chuyển traffic đến backend theo cơ chế của cluster. Đây là một hình thức cân bằng tải ở hạ tầng. Client chỉ biết một địa chỉ ổn định.
+When a client calls a ClusterIP, the Kubernetes Service forwards traffic to backends via the cluster's mechanism. This is an infrastructure-level form of load balancing. The client knows only one stable address.
 
-Ưu điểm:
+Advantages:
 
-- ứng dụng đơn giản;
-- không cần đọc Kubernetes API để tìm Pod;
-- thay đổi replica được xử lý ở hạ tầng;
-- quyền API của client có thể nhỏ hơn.
+- simpler application;
+- no need to read the Kubernetes API to find Pods;
+- replica changes are handled by the infrastructure;
+- client API permissions can be smaller.
 
-Giới hạn:
+Limitations:
 
-- client không trực tiếp chọn Pod theo metadata;
-- phân phối request có thể phụ thuộc kết nối TCP và keep-alive;
-- không tự hiểu quy tắc theo user, header, tenant hoặc trọng số nghiệp vụ;
-- không thay thế retry, timeout và circuit breaker.
+- the client cannot directly select a Pod by metadata;
+- request distribution can depend on TCP connections and keep-alive;
+- it does not inherently understand rules by user, header, tenant, or business weights;
+- it does not replace retries, timeouts, and circuit breakers.
 
-Nhiều request HTTP có thể đi trên một connection lâu dài. Vì vậy, tăng số replica không bảo đảm mỗi Pod nhận đúng một phần số request.
+Many HTTP requests can travel over a single long-lived connection. Thus, scaling up replicas does not guarantee each Pod receives an exact equal share of requests.
 
 ### 5.2. Spring Cloud LoadBalancer
 
-Spring Cloud LoadBalancer cung cấp một lớp chọn instance phía client. Nó cần một nguồn danh sách instance và một chính sách chọn, chẳng hạn round-robin hoặc logic tùy chỉnh.
+Spring Cloud LoadBalancer provides a client-side instance selection layer. It requires an instance list source and a selection policy, such as round-robin or custom logic.
 
-LoadBalancer có ý nghĩa khi:
+LoadBalancer makes sense when:
 
-- client cần chọn instance trước khi mở request;
-- muốn áp dụng quy tắc chọn ở phía ứng dụng;
-- discovery trả về địa chỉ instance mà client có thể gọi trực tiếp;
-- cần kết hợp metadata với chính sách chọn;
-- môi trường có nhiều nguồn discovery nhưng muốn dùng một abstraction.
+- the client needs to choose an instance before sending a request;
+- you want to apply selection rules on the application side;
+- discovery returns instance addresses that the client can call directly;
+- metadata must be combined with a selection policy;
+- the environment has multiple discovery sources yet you want one abstraction.
 
-Chỉ thêm annotation hoặc starter LoadBalancer không tạo ra danh sách instance đúng. Cần biết client đang nhận:
+Simply adding a LoadBalancer annotation or starter does not produce the right instance list. You must know whether the client is receiving:
 
-1. địa chỉ Pod;
-2. địa chỉ Service;
-3. địa chỉ gateway;
-4. một danh sách đã cache;
-5. một danh sách từ nguồn discovery khác.
+1. Pod addresses;
+2. Service addresses;
+3. gateway addresses;
+4. a cached list;
+5. a list from another discovery source.
 
-Nếu LoadBalancer chọn một địa chỉ Service rồi Service lại chọn Pod, quy tắc chọn phía client không nhất thiết kiểm soát Pod cuối cùng. Điều này có thể vẫn hữu ích nếu LoadBalancer chọn giữa nhiều Service hoặc vùng, nhưng không nên nhầm với cân bằng tải trực tiếp từng Pod.
+If LoadBalancer chooses a Service address and the Service then selects a Pod, the client-side selection rule does not necessarily control the final Pod. That may still be useful if LoadBalancer selects across multiple Services or regions, but it should not be confused with direct per-Pod load balancing.
 
-### 5.3. Service ID và URL cố định
+### 5.3. Service ID vs. Fixed URL
 
-Một HTTP client gọi URL cố định như http://orders:8080 có semantics khác với client gọi service ID orders thông qua LoadBalancer. URL cố định dựa trên DNS hoặc resolver thông thường. Service ID cần một interceptor, client integration hoặc factory biết cách biến service ID thành instance.
+An HTTP client calling a fixed URL like `http://orders:8080` has different semantics from a client calling a service ID `orders` through LoadBalancer. A fixed URL relies on DNS or a standard resolver. A service ID requires an interceptor, client integration, or factory that knows how to resolve a service ID into an instance.
 
-Nếu dùng LoadBalancer, phải kiểm tra:
+If using LoadBalancer, check:
 
-- client nào được tạo;
-- bean nào có annotation hoặc interceptor;
-- URL có host là service ID hay hostname thật;
-- danh sách instance được cung cấp từ đâu;
-- timeout và retry nằm ở lớp nào;
-- log có cho thấy instance cuối cùng được chọn không.
+- which client is created;
+- which beans carry the annotation or interceptor;
+- whether the URL host is a service ID or a real hostname;
+- where the instance list comes from;
+- at which layer timeouts and retries reside;
+- whether logs show the final selected instance.
 
-Không nên vừa cấu hình DNS Service vừa kỳ vọng LoadBalancer đang chọn từng Pod nếu chưa có bằng chứng về nguồn instance.
+Do not configure a DNS Service URL and expect LoadBalancer to pick individual Pods without evidence of the underlying instance source.
 
-## 6. Bảng phân biệt ba nhóm phụ thuộc
+## 6. Table Distinguishing the Three Dependency Groups
 
-| Nhu cầu | Câu hỏi chính | Cơ chế có thể dùng | Kubernetes API/RBAC |
+| Need | Key Question | Available Mechanisms | Kubernetes API/RBAC |
 | --- | --- | --- | --- |
-| Gọi API nội bộ đơn giản | Tên Service có ổn định không? | Service, DNS, HTTP client | Không nhất thiết cần |
-| Liệt kê service | Ứng dụng cần biết service nào tồn tại? | DiscoveryClient | Thường cần quyền đọc resource |
-| Biết từng instance | Cần địa chỉ hoặc metadata từng backend? | DiscoveryClient hoặc registry khác | Cần quyền và xử lý thay đổi |
-| Đưa giá trị vào startup | Giá trị có thể cố định trong một lần chạy? | ConfigMap/Secret env hoặc volume | Có thể không cần app gọi API |
-| Đọc cấu hình trực tiếp | Ứng dụng cần truy cập resource khi chạy? | Config integration | Cần quyền get/list tùy cách dùng |
-| Cập nhật cấu hình runtime | Thay đổi phải có hiệu lực khi Pod không restart? | Watcher và cơ chế reload | Cần watch và reconnect |
-| Chọn backend phía client | Client cần quy tắc chọn instance? | Spring Cloud LoadBalancer | Phụ thuộc nguồn instance |
-| Chuyển traffic theo hạ tầng | Chỉ cần phân phối qua Service? | ClusterIP và dataplane | Không cần discovery trong app |
+| Call simple internal API | Is the Service name stable? | Service, DNS, HTTP client | Not strictly required |
+| List services | Does the app need to know which services exist? | DiscoveryClient | Usually needs resource read permissions |
+| Know individual instances | Need per-backend addresses or metadata? | DiscoveryClient or another registry | Needs permissions and change handling |
+| Inject values at startup | Can values stay fixed for one run? | ConfigMap/Secret env or volume | App may not need API calls |
+| Read configuration directly | Does the app need runtime resource access? | Config integration | Needs get/list depending on mode |
+| Update configuration at runtime | Must changes take effect without Pod restart? | Watcher and reload mechanism | Needs watch and reconnect |
+| Client-side backend selection | Does the client need instance selection rules? | Spring Cloud LoadBalancer | Depends on instance source |
+| Infrastructure traffic routing | Only need distribution via Service? | ClusterIP and dataplane | No discovery needed inside app |
 
-Bảng này là khung quyết định. Một dự án có thể cần nhiều dòng, nhưng mỗi dòng phải có lý do và cách kiểm chứng riêng.
+This table is a decision framework. A project may need multiple rows, but each row must have its own rationale and verification plan.
 
-## 7. Dependency tối thiểu theo kịch bản
+## 7. Minimal Dependencies by Scenario
 
-### Kịch bản A: Gọi Service bằng DNS
+### Scenario A: Calling a Service via DNS
 
-Yêu cầu: checkout gọi orders trong cùng cluster; replica orders tương đương; không cần biết Pod.
+Requirement: `checkout` calls `orders` in the same cluster; `orders` replicas are equivalent; Pod details are not needed.
 
-Thiết kế:
+Design:
 
 ~~~yaml
 orders:
   base-url: http://orders:8080
 ~~~
 
-Ứng dụng dùng HTTP client thông thường. Có thể dùng RestClient, WebClient hoặc thư viện khác phù hợp. Không cần DiscoveryClient chỉ để phân giải orders. Không cần Spring Cloud LoadBalancer nếu Service đã cung cấp điểm truy cập và cách phân phối phù hợp.
+The application uses a standard HTTP client, such as `RestClient`, `WebClient`, or another suitable library. No `DiscoveryClient` is needed just to resolve `orders`. No Spring Cloud LoadBalancer is needed if the Service already provides an appropriate endpoint and distribution.
 
-Cần tập trung vào timeout, status code, retry an toàn, authentication và quan sát.
+Focus on timeouts, status codes, safe retries, authentication, and observability.
 
-### Kịch bản B: Chọn instance theo metadata
+### Scenario B: Selecting Instances by Metadata
 
-Yêu cầu: client chỉ gọi instance có label hoặc metadata phù hợp với vùng xử lý; danh sách backend thay đổi runtime.
+Requirement: the client only calls instances whose labels or metadata match a processing zone; the backend list changes at runtime.
 
-Thiết kế cần:
+Design needs:
 
-1. Nguồn discovery trả về instance và metadata.
-2. Chính sách loại bỏ hoặc ưu tiên instance.
-3. LoadBalancer chọn instance cho request.
-4. Cache và thời hạn dữ liệu discovery.
-5. Cách phản ứng khi không còn instance phù hợp.
+1. A discovery source returning instances and metadata.
+2. A policy to filter or prioritize instances.
+3. LoadBalancer choosing an instance per request.
+4. Caching and expiration for discovery data.
+5. Fallback behavior when no matching instance remains.
 
-Trong kịch bản này, DiscoveryClient và Spring Cloud LoadBalancer có thể cùng cần thiết, nhưng phải xác định discovery trả về địa chỉ nào và client có thể kết nối đến địa chỉ đó hay không.
+In this scenario, `DiscoveryClient` and Spring Cloud LoadBalancer may both be needed, provided you verify which addresses discovery returns and whether the client can connect to them directly.
 
-### Kịch bản C: Cấu hình lúc startup
+### Scenario C: Configuration at Startup
 
-Yêu cầu: timeout và cờ tính năng được đặt khi Pod tạo; đổi cấu hình sẽ rollout lại.
+Requirement: timeouts and feature flags are set when Pods are created; configuration changes trigger a rollout.
 
-Thiết kế có thể dùng ConfigMap và Secret qua environment hoặc volume. Ứng dụng không cần Configuration Watcher nếu rollout là chính sách cập nhật.
+The design can use ConfigMaps and Secrets via environment variables or volumes. The application does not need Configuration Watcher if rollout is the update policy.
 
-Ưu điểm là vòng đời đơn giản và dễ kiểm toán. Hạn chế là thay đổi không có hiệu lực ngay trong process cũ.
+Advantages include a simple lifecycle and easy auditability. The limitation is that changes do not take effect immediately inside already-running processes.
 
-### Kịch bản D: Cấu hình runtime
+### Scenario D: Runtime Configuration
 
-Yêu cầu: thay đổi một số cờ tính năng phải có hiệu lực mà không restart toàn bộ Pod.
+Requirement: certain feature flags must take effect without restarting all Pods.
 
-Thiết kế cần:
+Design needs:
 
-- cơ chế nhận thay đổi;
+- a change-delivery mechanism;
 - validation;
-- lưu giá trị hiện hành;
-- đồng bộ giữa các replica;
-- hành vi khi watcher mất kết nối;
-- rollback khi cấu hình không hợp lệ;
-- metric hoặc log cho phiên bản cấu hình.
+- storage of current active values;
+- synchronization across replicas;
+- behavior when the watcher loses connection;
+- rollback when new configuration is invalid;
+- metrics or logs tracking configuration versions.
 
-Configuration Watcher có thể là một phần của thiết kế, nhưng không tự giải quyết việc thread đang dùng giá trị cũ hoặc bean không hỗ trợ refresh.
+Configuration Watcher can be part of this design, but it does not automatically solve threads holding stale values or beans that do not support refresh.
 
-## 8. Quan hệ giữa dependency và RBAC
+## 8. Relationship Between Dependencies and RBAC
 
-Một dependency có thể làm thay đổi quyền API của Pod. Cần lập bảng quyền trước khi triển khai:
+A dependency can change a Pod's API permission requirements. Build a permission table before deployment:
 
-| Thành phần | Resource có thể cần | Verb có thể cần | Phạm vi cần kiểm tra |
+| Component | Resources Possibly Needed | Verbs Possibly Needed | Scope to Verify |
 | --- | --- | --- | --- |
-| DNS/HTTP client gọi Service | Không cần đọc resource để gọi | Không cần | NetworkPolicy và API auth |
-| DiscoveryClient | Service, EndpointSlice hoặc resource tương ứng | get, list, watch tùy implementation | Namespace hoặc cluster |
-| Config integration | ConfigMap, Secret | get, list, watch tùy implementation | Namespace |
-| Configuration Watcher | Resource cấu hình | watch và quyền đọc liên quan | Namespace hoặc phạm vi cấu hình |
-| LoadBalancer | Danh sách instance từ discovery | Phụ thuộc discovery | Cùng nguồn instance |
+| DNS/HTTP client calling Service | No resource reads needed to call | None | NetworkPolicy and API auth |
+| DiscoveryClient | Service, EndpointSlice, or matching resource | get, list, watch depending on implementation | Namespace or cluster |
+| Config integration | ConfigMap, Secret | get, list, watch depending on implementation | Namespace |
+| Configuration Watcher | Configuration resources | watch and related read permissions | Namespace or config scope |
+| LoadBalancer | Instance list from discovery | Depends on discovery | Same instance source |
 
-ServiceAccount chỉ là danh tính. Role hoặc ClusterRole mới mô tả quyền; RoleBinding hoặc ClusterRoleBinding mới gắn quyền vào danh tính.
+A ServiceAccount is only an identity. A Role or ClusterRole describes permissions; a RoleBinding or ClusterRoleBinding binds those permissions to the identity.
 
-Nguyên tắc tối thiểu:
+Least-privilege principles:
 
-- Không cấp list/watch Pod chỉ vì ứng dụng gọi Service.
-- Không cấp quyền đọc Secret nếu ứng dụng chỉ cần ConfigMap.
-- Không dùng ClusterRoleBinding khi một Role trong namespace là đủ.
-- Không thêm create, update, patch hoặc delete cho component chỉ đọc.
-- Kiểm tra quyền của dependency thật sự đang bật, không cấp quyền cho mọi tính năng có thể bật trong tương lai.
+- Do not grant list/watch Pods just because the app calls a Service.
+- Do not grant Secret read access if the app only needs ConfigMaps.
+- Do not use ClusterRoleBinding when a namespaced Role is enough.
+- Do not add create, update, patch, or delete for a read-only component.
+- Verify permissions for dependencies actually enabled rather than granting permissions for every future capability.
 
-RBAC không thay thế NetworkPolicy. Có quyền đọc Service không bảo đảm có thể mở TCP connection tới backend. Ngược lại, có network access không đồng nghĩa được đọc resource qua API.
+RBAC does not replace NetworkPolicy. Having permission to read a Service does not guarantee you can open a TCP connection to the backend. Conversely, having network access does not grant permission to read resources via the API.
 
-## 9. Cấu hình dự án theo lớp
+## 9. Structuring Project Dependencies in Layers
 
-Một dự án nên tách dependency thành các lớp có thể giải thích:
+A project should separate dependencies into explainable layers:
 
-### Lớp ứng dụng
+### Application Layer
 
-Đây là HTTP client, serialization, timeout và xử lý lỗi. Lớp này cần tồn tại dù endpoint được định địa chỉ bằng DNS hay discovery.
+This covers the HTTP client, serialization, timeouts, and error handling. This layer is required regardless of whether endpoints are addressed via DNS or discovery.
 
-### Lớp discovery
+### Discovery Layer
 
-Chỉ thêm khi ứng dụng cần service hoặc instance information. Ghi rõ service ID nào được dùng, nguồn instance là gì và behavior khi danh sách rỗng.
+Add only when the application needs service or instance information. Document which service IDs are used, what the instance source is, and how an empty list is handled.
 
-### Lớp configuration
+### Configuration Layer
 
-Chọn một phương thức chính cho từng loại cấu hình. Secret nhạy cảm cần chính sách log, quyền đọc và rotation. ConfigMap không nhạy cảm nhưng vẫn cần kiểm soát thay đổi.
+Choose a primary mechanism for each configuration type. Sensitive Secrets need logging policies, read restrictions, and rotation. ConfigMaps are non-sensitive yet still require change control.
 
-### Lớp load balancing
+### Load Balancing Layer
 
-Chỉ thêm khi cần chọn instance phía client hoặc policy mà Service không đáp ứng. Xác định load balancing xảy ra một lần cho mỗi request, mỗi connection hay ở một tầng khác.
+Add only when client-side instance selection or policies unavailable at the Service level are required. Clarify whether load balancing happens per request, per connection, or at another layer.
 
-### Lớp reload hoặc watcher
+### Reload or Watcher Layer
 
-Chỉ thêm khi runtime update mang lại giá trị đủ lớn so với rollout. Xác định bean, cache và request nào bị ảnh hưởng.
+Add only when runtime updates bring sufficient value over rollouts. Identify which beans, caches, and requests are affected.
 
-Tách lớp giúp một lỗi được khoanh vùng: lỗi DNS không phải tự động là lỗi discovery; lỗi 403 từ Kubernetes API không phải lỗi HTTP API nghiệp vụ; cấu hình cũ không phải tự động là lỗi LoadBalancer.
+Layer separation helps isolate failures: a DNS error is not automatically a discovery error; a `403` from the Kubernetes API is not a business HTTP API error; stale configuration is not automatically a LoadBalancer bug.
 
-## 10. Một ví dụ Spring minh họa
+## 10. Illustrative Spring Example
 
-Giả sử checkout gọi orders. Cách đơn giản:
+Suppose `checkout` calls `orders`. The simple approach:
 
 ~~~yaml
 orders:
   base-url: http://orders:8080
 ~~~
 
-Trong ứng dụng, HTTP client dùng base URL này. Khi chạy trong Kubernetes, environment có thể truyền URL Service:
+In the application, the HTTP client uses this base URL. When running in Kubernetes, the environment can pass the Service URL:
 
 ~~~yaml
 env:
@@ -375,9 +375,9 @@ env:
     value: http://orders.shop:8080
 ~~~
 
-Không gắn LoadBalancer nếu base URL là hostname mà DNS đã xử lý. Nếu chuyển sang mô hình service ID, phải thay đổi cách tạo client và cấu hình discovery/load balancing một cách có chủ đích.
+Do not attach LoadBalancer if the base URL is a hostname already resolved by DNS. If switching to a service ID model, update client creation and discovery/load-balancing configuration intentionally.
 
-Khi thêm ConfigMap:
+When adding a ConfigMap:
 
 ~~~yaml
 apiVersion: v1
@@ -390,88 +390,88 @@ data:
   ORDERS_TIMEOUT_MS: "800"
 ~~~
 
-Có thể inject vào Pod bằng envFrom. Nếu muốn cấu hình được đọc trực tiếp và theo dõi thay đổi qua Kubernetes API, khi đó mới thêm Config integration hoặc watcher cùng RBAC tương ứng.
+It can be injected into the Pod via `envFrom`. Only if you want configuration read directly and watched for changes through the Kubernetes API should you add Config integration or a watcher along with matching RBAC.
 
-Một hệ thống hoàn chỉnh có thể có cả ba nhóm, nhưng cần giữ các câu hỏi độc lập:
+A complete system can involve all three groups, provided the underlying questions remain separate:
 
-- Địa chỉ orders lấy từ đâu?
-- Giá trị timeout lấy từ đâu?
-- Instance cụ thể được chọn ở tầng nào?
+- Where does the `orders` address come from?
+- Where does the `timeout` value come from?
+- At which layer is the specific instance chosen?
 
-## 11. Những ngộ nhận thường gặp
+## 11. Common Misconceptions
 
-### “Dùng Kubernetes thì luôn phải dùng DiscoveryClient”
+### "Using Kubernetes always requires DiscoveryClient"
 
-Không. Service và DNS đã cung cấp tên ổn định cho nhiều API nội bộ. Discovery chỉ cần khi ứng dụng cần thông tin discovery cụ thể.
+No. Services and DNS already provide stable names for many internal APIs. Discovery is only needed when the application requires specific discovery information.
 
-### “Có DiscoveryClient thì tự động cân bằng tải”
+### "Having DiscoveryClient automatically provides load balancing"
 
-Không. Discovery cung cấp thông tin; LoadBalancer áp dụng chính sách chọn. Hai việc có thể nằm trong cùng một integration nhưng vẫn là hai trách nhiệm.
+No. Discovery supplies information; LoadBalancer applies a selection policy. Both may live in the same integration yet remain two separate responsibilities.
 
-### “Có LoadBalancer thì không cần Service”
+### "With LoadBalancer, you don't need a Service"
 
-Không nhất thiết. LoadBalancer cần nguồn instance và đường kết nối. Service có thể vẫn là lớp truy cập, hoặc discovery có thể trả địa chỉ riêng. Cần biết chính xác mô hình đang dùng.
+Not necessarily. LoadBalancer needs an instance source and a network path. A Service may still serve as the access layer, or discovery may return direct addresses. You must know the exact model in use.
 
-### “ConfigMap thay đổi thì environment của Java tự đổi”
+### "When a ConfigMap changes, Java's environment updates automatically"
 
-Không. Environment của process đã khởi chạy không tự cập nhật. Cần rollout, volume với cơ chế đọc lại hoặc integration reload.
+No. An already-running process's environment does not self-update. You need a rollout, a volume with a reload mechanism, or a reload integration.
 
-### “Config Watcher làm mọi bean tự refresh”
+### "Config Watcher automatically refreshes every bean"
 
-Không. Watcher nhận sự kiện; ứng dụng phải có cơ chế áp dụng dữ liệu mới và xử lý an toàn.
+No. Watcher receives events; the application must have a safe mechanism to apply new data.
 
-### “Cấp quyền read mọi resource để discovery chạy”
+### "Grant read access to all resources so discovery works"
 
-Không nên. Xác định resource và verb mà implementation cần, giới hạn namespace nếu có thể và kiểm tra bằng ServiceAccount thực tế.
+You shouldn't. Identify the exact resources and verbs required by your implementation, restrict to namespaces whenever possible, and test with the real ServiceAccount.
 
-### “Service đã cân bằng tải nên không cần timeout”
+### "Services already load-balance, so timeouts aren't needed"
 
-Không. Service định tuyến traffic; HTTP client vẫn cần timeout, xử lý lỗi và retry có điều kiện.
+No. Services route traffic; HTTP clients still need timeouts, error handling, and conditional retries.
 
-## 12. Quy trình ra quyết định
+## 12. Decision-Making Workflow
 
-Trước khi thêm dependency, trả lời lần lượt:
+Before adding a dependency, answer in order:
 
-1. Client có chỉ cần một địa chỉ ổn định không? Nếu có, bắt đầu bằng Service và DNS.
-2. Client có cần liệt kê service hoặc instance không? Nếu không, bỏ qua discovery.
-3. Cấu hình có cần API access không, hay env/volume đủ? Chọn cách ít trạng thái hơn nếu phù hợp.
-4. Thay đổi cấu hình có cần hiệu lực khi process đang chạy không? Nếu không, rollout có kiểm soát có thể đủ.
-5. Client có cần chọn instance theo metadata hoặc policy riêng không? Nếu không, không thêm client-side load balancing.
-6. Nếu cần LoadBalancer, nguồn instance là gì và địa chỉ có thể gọi được không?
-7. Dependency mới cần RBAC verb nào, resource nào và namespace nào?
-8. Khi API Kubernetes hoặc discovery tạm thời lỗi, ứng dụng dùng cache, giá trị cũ, retry hay fail startup?
-9. Khi không có instance hoặc cấu hình mới sai, hành vi quan sát và rollback là gì?
+1. Does the client only need a stable address? If yes, start with Service and DNS.
+2. Does the client need to list services or instances? If no, skip discovery.
+3. Does configuration need API access, or are env/volumes sufficient? Choose the less stateful option when appropriate.
+4. Must configuration changes take effect while the process is running? If no, a controlled rollout may be enough.
+5. Does the client need to select instances by custom metadata or policy? If no, do not add client-side load balancing.
+6. If LoadBalancer is needed, what is the instance source and are returned addresses reachable?
+7. Which RBAC verbs, resources, and namespaces does the new dependency require?
+8. When the Kubernetes API or discovery temporarily fails, does the app use cache, stale values, retries, or fail startup?
+9. When no instances exist or new configuration is invalid, what are the observability and rollback behaviors?
 
-Một decision record ngắn có thể ghi:
+A short decision record might look like:
 
 ~~~text
-Gọi orders: Service DNS, không dùng DiscoveryClient.
-Cấu hình timeout: ConfigMap env, cập nhật qua rollout.
-Dữ liệu nhạy cảm: Secret volume, không log giá trị.
-Client-side selection: không cần.
-RBAC của ứng dụng: không đọc Kubernetes API cho đường gọi orders.
+Calling orders: Service DNS, no DiscoveryClient.
+Timeout configuration: ConfigMap env, updated via rollout.
+Sensitive data: Secret volume, never log values.
+Client-side selection: not needed.
+Application RBAC: no Kubernetes API read access for the orders call path.
 ~~~
 
-Tài liệu như vậy giúp dependency trong build file, manifest và RBAC có lý do nhất quán.
+Such documentation keeps build dependencies, manifests, and RBAC aligned under one consistent rationale.
 
-## 13. Kiểm tra sau khi thiết lập
+## 13. Post-Setup Verification
 
-Không chạy build hoặc test trong bài này; các bước dưới đây là checklist để người học dùng trong môi trường phù hợp:
+We do not run builds or tests in this lesson; the steps below serve as a checklist for learners in an appropriate environment:
 
-- Kiểm tra URL thực tế ứng dụng nhận được khi chạy trong Pod.
-- Xác định host là DNS Service hay service ID cho LoadBalancer.
-- Kiểm tra Service selector và endpoint khi gọi API.
-- Nếu dùng discovery, xác định danh sách instance và metadata được trả về.
-- Nếu dùng ConfigMap hoặc Secret, xác định dữ liệu đến qua env, volume hay Kubernetes API.
-- Nếu dùng watcher, kiểm tra sự kiện thay đổi, reconnect và version cấu hình.
-- Kiểm tra ServiceAccount và quyền tối thiểu theo đúng resource, verb, namespace.
-- Quan sát timeout, retry, số connection và instance được chọn.
-- Kiểm tra behavior khi backend không sẵn sàng hoặc danh sách instance rỗng.
+- Verify the actual URL the application receives when running inside a Pod.
+- Confirm whether the host is a Service DNS name or a service ID for LoadBalancer.
+- Check the Service selector and endpoints when calling the API.
+- If using discovery, inspect the returned instance list and metadata.
+- If using ConfigMaps or Secrets, verify whether data arrives via env, volume, or the Kubernetes API.
+- If using a watcher, test change events, reconnects, and configuration versioning.
+- Verify the ServiceAccount and least-privilege permissions for exact resources, verbs, and namespaces.
+- Observe timeouts, retries, connection counts, and selected instances.
+- Test behavior when backends are unready or the instance list is empty.
 
-Mỗi kiểm tra nên trả lời một câu hỏi kiến trúc cụ thể. Không thêm dependency hoặc RBAC chỉ để làm mất một lỗi mà chưa xác định lớp nguyên nhân.
+Every check should answer a specific architectural question. Never add a dependency or RBAC permission just to silence an error without identifying the failing layer.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Khám phá dịch vụ, cấu hình và cân bằng tải là ba nhu cầu liên quan nhưng khác nhau. Service và DNS thường đủ cho một client gọi API nội bộ bằng tên ổn định. DiscoveryClient phù hợp khi ứng dụng cần biết service hoặc instance. ConfigMap, Secret và Config integration cung cấp các lựa chọn đưa cấu hình vào ứng dụng; Configuration Watcher chỉ cần khi thay đổi runtime thật sự cần thiết. Spring Cloud LoadBalancer phù hợp khi client phải chọn instance theo chính sách riêng.
+Service discovery, configuration, and load balancing are three related yet distinct needs. Services and DNS are often sufficient for a client calling an internal API by a stable name. `DiscoveryClient` fits when the application needs to know about services or instances. ConfigMaps, Secrets, and Config integration offer ways to supply configuration to an application; Configuration Watcher is only needed when runtime changes are truly required. Spring Cloud LoadBalancer fits when the client must select instances using its own policy.
 
-Chọn dependency theo nhu cầu làm giảm mã tích hợp, quyền RBAC và trạng thái vận hành. Trước khi bật một starter, hãy xác định địa chỉ được tìm ở đâu, cấu hình được nạp bằng cách nào và instance được chọn ở tầng nào. Khi ba câu hỏi này có câu trả lời rõ, thiết lập dự án Spring Cloud Kubernetes sẽ dễ kiểm tra và dễ chẩn đoán hơn.
+Choosing dependencies by actual need reduces integration code, RBAC scope, and operational state. Before enabling a starter, identify where addresses are resolved, how configuration is loaded, and at which layer instances are selected. When these three questions have clear answers, your Spring Cloud Kubernetes project setup becomes much easier to verify and diagnose.

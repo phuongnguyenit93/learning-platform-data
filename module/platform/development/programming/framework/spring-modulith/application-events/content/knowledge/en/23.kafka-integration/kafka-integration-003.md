@@ -1,38 +1,38 @@
-# Consumer group của Kafka
+# Kafka Consumer Groups
 
-Trong module **SPRING_MODULITH_APPLICATION_EVENTS**, application events giúp các module Spring Modulith giao tiếp qua sự kiện nghiệp vụ, giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Khi sự kiện được externalize sang Kafka, consumer group quyết định cách nhiều instance của một ứng dụng cùng đọc topic và chia sẻ công việc. Hiểu đúng group, partition và offset giúp triển khai consumer có khả năng mở rộng, phục hồi sau lỗi và giữ được tính nhất quán của nghiệp vụ.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** module, application events help Spring Modulith modules communicate through business events, reducing direct coupling and protecting module boundaries. When events are externalized to Kafka, the consumer group determines how multiple instances of an application read a topic together and share work. Understanding groups, partitions, and offsets properly helps you deploy consumers that are scalable, resilient to failures, and preserve business consistency.
 
-Một consumer group đại diện cho một nhóm consumer cùng hợp tác đọc dữ liệu từ topic. Trong cùng group, Kafka phân chia các partition cho các consumer đang hoạt động; mỗi partition tại một thời điểm chỉ được gán cho tối đa một consumer trong group đó. Một group khác có thể đọc cùng topic độc lập với group thứ nhất. Vì vậy, group ID vừa xác định danh tính của một subscriber logic, vừa quyết định cách Kafka quản lý offset của subscriber đó.
+A consumer group represents a group of consumers cooperating to read data from a topic. Within the same group, Kafka distributes partitions across active consumers; each partition is assigned to at most one consumer in that group at any given time. Another group can read the same topic independently of the first group. Therefore, the group ID both identifies a logical subscriber and determines how Kafka manages that subscriber's offsets.
 
-## 1. Consumer group là gì?
+## 1. What Is a Consumer Group?
 
-Kafka lưu message trong topic, và mỗi topic được chia thành một hoặc nhiều partition. Consumer đọc các record từ partition. Khi nhiều consumer thuộc cùng một group, Kafka phối hợp việc gán partition để các instance chia sẻ lượng công việc.
+Kafka stores messages in topics, and each topic is split into one or more partitions. Consumers read records from partitions. When multiple consumers belong to the same group, Kafka coordinates partition assignment so instances share the workload.
 
-Ví dụ, topic orders.events có ba partition. Ba instance của dịch vụ Inventory cùng tham gia group inventory-service. Kafka có thể gán mỗi instance một partition. Khi có thêm instance thứ tư, instance mới có thể chưa nhận partition nào vì số consumer đang nhiều hơn số partition.
+For example, the topic orders.events has three partitions. Three instances of the Inventory service join the group inventory-service. Kafka can assign one partition to each instance. When a fourth instance is added, the new instance may not receive any partition because there are more consumers than partitions.
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| Topic | Luồng record được producer ghi vào Kafka. |
-| Partition | Đơn vị lưu trữ và phân phối thứ tự record trong topic. |
-| Consumer | Tiến trình đọc record từ một hoặc nhiều partition. |
-| Consumer group | Nhóm consumer cùng chia sẻ việc đọc topic và offset. |
-| Group ID | Định danh ổn định của một subscriber logic. |
-| Offset | Vị trí record trong một partition mà group đã đọc hoặc commit. |
+| Topic | Stream of records written to Kafka by producers. |
+| Partition | Unit of storage and ordered record distribution within a topic. |
+| Consumer | Process that reads records from one or more partitions. |
+| Consumer group | Group of consumers sharing topic reading and offset tracking. |
+| Group ID | Stable identifier for a logical subscriber. |
+| Offset | Position of a record within a partition that a group has read or committed. |
 
-Consumer group không phải là một hàng đợi riêng chứa bản sao message. Các group đọc cùng log của topic nhưng giữ tiến độ độc lập. Một record trong topic có thể được Inventory group, Analytics group và Notification group xử lý riêng.
+A consumer group is not a separate queue containing copies of messages. Groups read the same topic log while maintaining independent progress. A record in a topic can be processed separately by the Inventory group, Analytics group, and Notification group.
 
-## 2. Cùng group và khác group
+## 2. Same Group vs. Different Groups
 
-Sự khác biệt giữa cùng group và khác group quyết định event được chia tải hay được nhiều ứng dụng xử lý độc lập.
+The distinction between sharing a group and using separate groups determines whether events are load-balanced or processed independently by multiple applications.
 
-| Cấu hình | Kết quả |
+| Configuration | Outcome |
 | --- | --- |
-| Nhiều consumer cùng group ID | Chia partition và công việc của cùng một subscriber. |
-| Mỗi ứng dụng có group ID riêng | Mỗi ứng dụng đọc toàn bộ luồng record theo tiến độ riêng. |
-| Nhiều instance cùng group ID | Mở rộng năng lực xử lý của một ứng dụng. |
-| Nhiều group cùng đọc một topic | Mỗi group nhận luồng record độc lập, phù hợp cho nhiều mục đích nghiệp vụ. |
+| Multiple consumers with the same group ID | Share partitions and workload of the same subscriber. |
+| Each application has its own group ID | Each application reads the entire record stream at its own pace. |
+| Multiple instances with the same group ID | Scale up the processing capacity of a single application. |
+| Multiple groups reading one topic | Each group receives an independent stream of records, suited for different business purposes. |
 
-Ví dụ, Inventory và Analytics đều cần nhận OrderConfirmed. Inventory có ba instance nhưng cả ba dùng group ID inventory-service. Analytics dùng group ID analytics-projection. Kafka phân chia partition trong Inventory group; Analytics group vẫn nhận toàn bộ record của topic theo offset riêng.
+For example, Inventory and Analytics both need to receive OrderConfirmed. Inventory has three instances, all using the group ID inventory-service. Analytics uses the group ID analytics-projection. Kafka splits partitions within the Inventory group; the Analytics group still receives all records from the topic with its own offsets.
 
 ~~~mermaid
 flowchart TD
@@ -56,47 +56,47 @@ flowchart TD
     P2 --> A1
 ~~~
 
-Nếu vô tình cấp group ID khác nhau cho từng instance Inventory, mỗi instance trở thành một subscriber độc lập và tất cả có thể đọc toàn bộ topic. Kết quả là cùng một nghiệp vụ bị xử lý nhiều lần. Ngược lại, nếu Inventory và Analytics dùng chung group ID, hai ứng dụng sẽ chia partition với nhau và mỗi ứng dụng có thể bỏ lỡ một phần record. Hãy chọn group ID theo subscriber logic, không theo tên máy hoặc ID của pod.
+If you accidentally assign different group IDs to each Inventory instance, each instance becomes an independent subscriber and all of them can read the entire topic. The result is duplicate business processing. Conversely, if Inventory and Analytics share the same group ID, the two applications will split the partitions between them and each will miss part of the records. Choose the group ID based on the logical subscriber, not on hostnames or pod IDs.
 
-## 3. Quan hệ giữa partition và số consumer
+## 3. Relationship Between Partitions and Consumer Count
 
-Kafka gán partition cho consumer trong từng group. Trong một group, một partition chỉ thuộc về tối đa một consumer tại cùng thời điểm. Một consumer có thể nhận nhiều partition nếu số consumer nhỏ hơn số partition.
+Kafka assigns partitions to consumers within each group. Within one group, a partition belongs to at most one consumer at any point in time. One consumer can receive multiple partitions if there are fewer consumers than partitions.
 
-Giả sử topic có sáu partition:
+Suppose a topic has six partitions:
 
-| Số consumer trong group | Tình huống điển hình |
+| Consumers in Group | Typical Situation |
 | --- | --- |
-| 1 | Một consumer đọc cả sáu partition. |
-| 2 | Mỗi consumer có thể đọc ba partition. |
-| 3 | Mỗi consumer có thể đọc hai partition. |
-| 6 | Mỗi consumer có thể đọc một partition. |
-| 8 | Hai consumer có thể không được gán partition. |
+| 1 | One consumer reads all six partitions. |
+| 2 | Each consumer can read three partitions. |
+| 3 | Each consumer can read two partitions. |
+| 6 | Each consumer can read one partition. |
+| 8 | Two consumers may be left without any partition assigned. |
 
-Đây là ví dụ minh họa; cách chia cụ thể phụ thuộc partition assignor, số consumer đang hoạt động và trạng thái group. Tăng số consumer vượt số partition không làm tăng số luồng đọc song song của group. Muốn tăng mức song song, cần cân nhắc số partition, khả năng xử lý của consumer và thứ tự nghiệp vụ.
+This is an illustrative example; the exact assignment depends on the partition assignor, active consumers, and group state. Increasing the number of consumers beyond the partition count does not increase parallel reading concurrency for the group. To increase parallelism, consider the partition count, consumer processing capacity, and business ordering.
 
-Partition count cũng ảnh hưởng đến thứ tự. Kafka bảo đảm thứ tự record trong một partition, không bảo đảm thứ tự toàn cục giữa các partition. Nếu các event của cùng một aggregate phải được xử lý theo thứ tự, producer thường dùng aggregate ID làm message key để các record cùng key được đưa vào cùng partition. Consumer vẫn phải xử lý cẩn thận khi có retry hoặc xử lý bất đồng bộ.
+Partition count also affects ordering. Kafka guarantees record ordering within a partition, not global ordering across partitions. If events for the same aggregate must be processed in order, producers typically use the aggregate ID as the message key so records with the same key land in the same partition. Consumers must still handle ordering carefully during retries or asynchronous processing.
 
-## 4. Group ID và offset
+## 4. Group ID and Offsets
 
-Offset là vị trí của record trong một partition. Kafka lưu offset đã commit theo cặp consumer group và partition. Vì mỗi group có offset riêng, các subscriber có thể đọc cùng topic ở những tiến độ khác nhau.
+An offset is a record's position within a partition. Kafka stores committed offsets per consumer group and partition pair. Because each group has its own offsets, subscribers can read the same topic at different paces.
 
-Ví dụ, Inventory group đã commit đến offset 120 của partition 0, trong khi Analytics group mới commit đến offset 95. Điều này không làm thay đổi dữ liệu trong topic; mỗi group tiếp tục từ tiến độ đã lưu của chính nó.
+For example, the Inventory group may have committed up to offset 120 on partition 0, while the Analytics group has only committed up to offset 95. This does not alter data in the topic; each group continues from its own saved progress.
 
-Offset commit biểu thị tiến độ mà consumer group đã xác nhận với Kafka. Nếu consumer đã thực hiện side effect trong database nhưng dừng trước khi commit offset, record có thể được giao lại sau khi consumer khởi động hoặc partition được gán lại. Vì vậy, việc xử lý event cần idempotent.
+An offset commit indicates the progress a consumer group has acknowledged to Kafka. If a consumer executes a database side effect and crashes before committing the offset, the record can be redelivered after the consumer restarts or the partition is reassigned. Therefore, event handling needs to be idempotent.
 
 ### auto.offset.reset
 
-Thuộc tính auto.offset.reset xác định hành vi khi group chưa có offset hợp lệ cho partition, chẳng hạn group mới hoặc offset cũ không còn nằm trong retention. Các giá trị thường gặp:
+The auto.offset.reset property defines behavior when a group has no valid committed offset for a partition, such as a brand-new group or when old offsets have fallen outside retention. Common values:
 
-- earliest: bắt đầu từ record sớm nhất còn có trong partition.
-- latest: bắt đầu từ record mới được ghi sau thời điểm consumer tham gia.
-- none: phát lỗi nếu không tìm thấy offset hợp lệ.
+- earliest: start from the earliest record still available in the partition.
+- latest: start from new records written after the consumer joins.
+- none: throw an error if no valid offset is found.
 
-Thiết lập này không tự đặt lại offset đã commit hợp lệ của một group đang hoạt động. Muốn phát lại dữ liệu đã đọc, cần một quy trình reset offset có kiểm soát hoặc tạo group ID mới theo chính sách vận hành. Trước khi replay, phải đánh giá tác động trùng lặp lên hệ thống nhận.
+This setting does not automatically reset valid committed offsets for an active group. To replay previously read data, you need a controlled offset-reset procedure or a new group ID according to operational policy. Before replaying, evaluate the impact of duplicate processing on downstream systems.
 
-## 5. Cấu hình consumer group với Spring Kafka
+## 5. Configuring Consumer Groups with Spring Kafka
 
-Trong Spring Boot, group ID có thể được cấu hình ở consumer properties:
+In Spring Boot, the group ID can be configured in consumer properties:
 
 ~~~yaml
 spring:
@@ -109,9 +109,9 @@ spring:
       value-deserializer: org.springframework.kafka.support.serializer.JsonDeserializer
 ~~~
 
-Ví dụ trên dùng JSON deserializer để minh họa; cấu hình thực tế cần chỉ rõ kiểu payload, trusted package hoặc type mapping theo phiên bản Spring Kafka và chính sách bảo mật của ứng dụng. Không nên mở rộng trusted packages một cách tùy tiện khi consumer nhận dữ liệu từ hệ thống ngoài.
+The example above uses a JSON deserializer for illustration; real configurations must specify payload types, trusted packages, or type mappings according to the Spring Kafka version and the application's security policy. Do not broaden trusted packages arbitrarily when consumers receive data from external systems.
 
-Một listener có thể khai báo group ID trực tiếp:
+A listener can declare a group ID directly:
 
 ~~~java
 @Component
@@ -122,18 +122,18 @@ class InventoryKafkaListener {
         groupId = "inventory-service"
     )
     void on(OrderConfirmedPayload event) {
-        // Xử lý event trong module Inventory.
+        // Handle event in the Inventory module.
     }
 }
 ~~~
 
-Khi khai báo groupId trong annotation, giá trị này được dùng cho listener đó và có thể ghi đè group ID mặc định trong consumer properties. Hãy thống nhất cấu hình ở một nơi nếu có thể để tránh các listener trong cùng một ứng dụng vô tình tham gia các group khác nhau.
+When groupId is declared in the annotation, that value is used for that listener and can override the default group ID in consumer properties. Keep configuration consistent in one place when possible so listeners within the same application do not accidentally join different groups.
 
-Tên group ID nên ổn định qua các lần deploy và giống nhau giữa các instance của cùng một subscriber. Khi đổi group ID, Kafka xem đó là group mới với offset riêng. Điều này có thể khiến consumer đọc lại nhiều record hoặc chỉ đọc record mới tùy auto.offset.reset và dữ liệu offset hiện có.
+A group ID name should remain stable across deployments and be identical across instances of the same subscriber. When you change the group ID, Kafka treats it as a new group with separate offsets. This can cause the consumer to re-read many records or read only new records depending on auto.offset.reset and existing offset metadata.
 
-## 6. Concurrency của listener container
+## 6. Listener Container Concurrency
 
-Spring Kafka cho phép cấu hình concurrency cho listener container. Concurrency tạo các consumer instance trong cùng ứng dụng; Kafka vẫn chịu trách nhiệm gán partition cho từng consumer thuộc group.
+Spring Kafka allows configuring concurrency on the listener container. Concurrency creates multiple consumer instances within the same application; Kafka remains responsible for assigning partitions to each consumer in the group.
 
 ~~~java
 @KafkaListener(
@@ -142,35 +142,35 @@ Spring Kafka cho phép cấu hình concurrency cho listener container. Concurren
     concurrency = "3"
 )
 void on(OrderConfirmedPayload event) {
-    // Xử lý một record.
+    // Process a single record.
 }
 ~~~
 
-Nếu topic có ba partition và concurrency bằng ba, container có thể chạy tối đa ba consumer để đọc song song. Nếu topic chỉ có hai partition, consumer thứ ba có thể không được gán partition. Cần phối hợp concurrency với partition count, CPU, database connection pool và thời gian xử lý của handler.
+If a topic has three partitions and concurrency is set to three, the container can run up to three consumers reading in parallel. If the topic only has two partitions, the third consumer may remain idle without a partition assignment. Coordinate concurrency with partition count, CPU, database connection pools, and handler execution time.
 
-Concurrency không tự làm cho logic nghiệp vụ thread-safe. Các consumer có thể chạy đồng thời và cập nhật các aggregate khác nhau hoặc thậm chí cùng một tài nguyên nếu key/partitioning không phù hợp. Hãy bảo vệ invariant bằng transaction, optimistic/pessimistic locking hoặc cơ chế đồng bộ phù hợp.
+Concurrency does not automatically make business logic thread-safe. Consumers can run concurrently and update different aggregates—or even the same resource if key/partitioning is misaligned. Protect invariants using transactions, optimistic/pessimistic locking, or appropriate synchronization mechanisms.
 
-## 7. Rebalance và thay đổi thành viên group
+## 7. Rebalances and Group Membership Changes
 
-Kafka group coordinator theo dõi thành viên consumer group. Khi consumer mới tham gia, consumer rời đi, heartbeat bị mất hoặc partition thay đổi, Kafka có thể thực hiện **rebalance** để phân phối lại partition.
+The Kafka group coordinator monitors consumer group members. When a new consumer joins, an existing consumer leaves, heartbeats are missed, or partitions change, Kafka can trigger a **rebalance** to redistribute partitions.
 
-Trong thời gian rebalance, một số consumer có thể tạm dừng nhận record. Sau khi assignment mới hoàn tất, consumer tiếp tục đọc từ offset đã commit hoặc vị trí được xác định theo cấu hình. Nếu handler xử lý lâu nhưng offset chưa được commit, record có thể được xử lý lại sau rebalance.
+During a rebalance, some consumers may temporarily pause receiving records. After the new assignment completes, consumers resume reading from committed offsets or positions determined by configuration. If a handler takes a long time and the offset has not yet been committed, the record may be reprocessed after the rebalance.
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- Scale deployment tăng hoặc giảm số instance.
-- Pod bị restart, bị terminate hoặc mất kết nối mạng.
-- Consumer không gửi heartbeat kịp do xử lý quá lâu hoặc thread bị chặn.
-- Thay đổi partition count của topic.
-- Cấu hình timeout hoặc poll không phù hợp với thời gian xử lý.
+- Scaling deployments up or down in instance count.
+- Pods restarting, terminating, or losing network connectivity.
+- A consumer failing to send heartbeats in time due to slow processing or blocked threads.
+- Changing the topic's partition count.
+- Timeout or poll settings misaligned with processing duration.
 
-Để giảm rebalance không cần thiết, giữ thời gian xử lý mỗi batch trong giới hạn phù hợp, cấu hình poll/heartbeat/session timeout theo phiên bản Kafka client, đóng consumer đúng cách khi shutdown và tránh giữ thread listener trong các tác vụ blocking quá lâu. Không nên tăng timeout vô hạn để che giấu handler bị treo.
+To reduce unnecessary rebalances, keep batch processing times within appropriate bounds, tune poll/heartbeat/session timeouts for your Kafka client version, close consumers cleanly on shutdown, and avoid holding listener threads in long blocking operations. Do not raise timeouts indefinitely to mask a hung handler.
 
-## 8. Commit offset và acknowledgement
+## 8. Offset Commits and Acknowledgments
 
-Consumer chỉ nên commit offset sau khi đã xử lý record theo mức đảm bảo mà nghiệp vụ yêu cầu. Nếu commit trước khi side effect hoàn tất, lỗi xảy ra sau đó có thể làm record bị bỏ qua khi consumer khởi động lại. Nếu side effect hoàn tất nhưng offset chưa commit, record có thể được giao lại.
+A consumer should only commit an offset after processing the record to the level of guarantee the business requires. If you commit before side effects complete, a subsequent error can cause the record to be skipped when the consumer restarts. If side effects complete but the offset is not committed, the record can be redelivered.
 
-Spring Kafka cung cấp các chế độ acknowledgement thông qua listener container. Với auto commit bị tắt, container có thể quản lý commit theo ack mode; ứng dụng cũng có thể dùng acknowledgement thủ công khi thật sự cần điều khiển thời điểm xác nhận.
+Spring Kafka provides acknowledgment modes through the listener container. With auto-commit disabled, the container can manage commits via the ack mode; the application can also use manual acknowledgment when explicit control over confirmation timing is genuinely required.
 
 ~~~java
 @KafkaListener(
@@ -186,101 +186,101 @@ void on(
 }
 ~~~
 
-Ví dụ trên chỉ minh họa ý tưởng xác nhận sau khi service xử lý thành công. Để dùng tham số Acknowledgment, cần cấu hình container với chế độ manual acknowledgement tương ứng. Nếu service ném exception, không gọi acknowledge; error handler của Spring Kafka sẽ áp dụng chính sách retry/recovery đã cấu hình.
+The example above only illustrates acknowledging after the service succeeds. To use the Acknowledgment parameter, configure the container with the corresponding manual acknowledgment mode. If the service throws an exception, do not call acknowledge; Spring Kafka's error handler will apply the configured retry/recovery policy.
 
-Commit offset là tiến độ của consumer group, không phải transaction database của module. Kafka transaction có thể phối hợp việc consume-transform-produce và commit offset trong một số kiến trúc, nhưng side effect vào database quan hệ không tự động nằm trong cùng một transaction Kafka. Với database side effect, cần idempotency/inbox hoặc một thiết kế tích hợp phù hợp.
+Committing an offset tracks consumer group progress, not a module's database transaction. Kafka transactions can coordinate consume-transform-produce and offset commits in certain architectures, but relational database side effects are not automatically part of the same Kafka transaction. For database side effects, use idempotency/inbox patterns or an appropriate integration design.
 
-## 9. At-least-once và idempotency
+## 9. At-Least-Once Delivery and Idempotency
 
-Trong nhiều cấu hình consumer thông dụng, ứng dụng hướng tới at-least-once: record có thể được giao lại nếu xử lý thành công nhưng offset chưa được commit. Điều này tránh mất record do commit quá sớm nhưng yêu cầu handler chịu được duplicate.
+In many common consumer configurations, applications target at-least-once delivery: a record can be redelivered if processing succeeded but the offset was not committed. This avoids losing records from premature commits while requiring handlers to tolerate duplicates.
 
-Ví dụ, Inventory nhận OrderConfirmed và tạo reservation. Nếu reservation đã được tạo nhưng consumer dừng trước khi offset commit, Kafka có thể giao lại event. Nếu handler tạo reservation mới mỗi lần, tồn kho sẽ bị giữ hai lần.
+For example, Inventory receives OrderConfirmed and creates a reservation. If the reservation is created but the consumer crashes before committing the offset, Kafka can redeliver the event. If the handler creates a new reservation every time, stock will be reserved twice.
 
-Các biện pháp chống xử lý trùng:
+Measures to prevent duplicate processing:
 
-- Mang eventId ổn định trong payload hoặc metadata.
-- Lưu eventId đã xử lý trong bảng inbox/deduplication có unique constraint.
-- Cập nhật inbox record và dữ liệu nghiệp vụ trong cùng transaction database.
-- Dùng business key như orderId và loại thao tác khi một nghiệp vụ chỉ được phép xảy ra một lần.
-- Với API bên ngoài, truyền idempotency key nếu nhà cung cấp hỗ trợ.
+- Carry a stable eventId in the payload or metadata.
+- Store processed eventIds in an inbox/deduplication table with a unique constraint.
+- Update the inbox record and business data within the same database transaction.
+- Use a business key such as orderId and operation type when an action is allowed to happen only once.
+- For external APIs, pass an idempotency key if the provider supports it.
 
-Không dùng offset đơn lẻ làm khóa idempotency toàn hệ thống vì offset chỉ có ý nghĩa trong một partition của một topic và group. Khi event được phát lại qua topic khác hoặc được chuyển đổi, offset có thể khác trong khi event nghiệp vụ vẫn là một.
+Do not use an offset alone as a system-wide idempotency key, because an offset is only meaningful within one partition of a single topic and group. When an event is replayed through another topic or transformed, the offset may differ while the underlying business event remains the same.
 
-## 10. Retry, error handler và dead-letter topic
+## 10. Retries, Error Handlers, and Dead-Letter Topics
 
-Lỗi khi xử lý record có thể là lỗi tạm thời như timeout database hoặc lỗi nghiệp vụ như dữ liệu không hợp lệ. Chính sách retry cần phân biệt các loại lỗi, giới hạn số lần thử và có cách xử lý khi không thể tiếp tục.
+Failures when processing a record can be transient, such as database timeouts, or business errors, such as invalid data. Retry policies must distinguish error types, cap retry attempts, and define handling when processing cannot proceed.
 
-Trong Spring Kafka, error handler và cơ chế backoff/recovery có thể được cấu hình ở listener container factory. Tùy cấu hình, record có thể được retry tại consumer, chuyển sang dead-letter topic hoặc được xử lý bởi một recoverer. Dead-letter topic nên giữ thông tin nguồn như topic, partition, offset, exception và thời điểm lỗi để hỗ trợ điều tra.
+In Spring Kafka, error handlers and backoff/recovery mechanisms can be configured on the listener container factory. Depending on configuration, records can be retried in the consumer, routed to a dead-letter topic, or handled by a recoverer. Dead-letter topics should preserve source metadata such as topic, partition, offset, exception, and failure timestamp to aid investigation.
 
-Không retry vô hạn một record độc hại hoặc payload sai schema vì nó có thể chặn tiến độ của partition. Khi chuyển record sang dead-letter topic, cần xác định ai chịu trách nhiệm phân tích, sửa dữ liệu và replay; replay phải giữ eventId gốc để idempotency tiếp tục hoạt động.
+Do not retry a poison record or schema-invalid payload indefinitely, as it can stall partition progress. When moving records to a dead-letter topic, define who is responsible for analyzing, fixing data, and replaying; replays must preserve the original eventId so idempotency continues to work.
 
-Một điểm cần lưu ý là retry tại chỗ có thể ảnh hưởng thứ tự xử lý trong partition. Nếu một record lỗi giữ partition không tiến lên, các record sau có thể bị trì hoãn. Nếu error handler bỏ qua hoặc chuyển record lỗi đi, thứ tự nghiệp vụ có thể thay đổi. Hãy chọn chiến lược dựa trên yêu cầu ordering của domain.
+One caveat is that in-place retries can affect processing order within a partition. If a failing record blocks the partition from advancing, subsequent records are delayed. If the error handler skips or diverts the failing record, business ordering can change. Choose a strategy based on domain ordering requirements.
 
-## 11. Consumer group và Spring Modulith
+## 11. Consumer Groups and Spring Modulith
 
-Spring Modulith application events và Kafka consumer group giải quyết hai phạm vi giao tiếp khác nhau:
+Spring Modulith application events and Kafka consumer groups address two different communication scopes:
 
-| Cơ chế | Phạm vi | Theo dõi tiến độ |
+| Mechanism | Scope | Progress Tracking |
 | --- | --- | --- |
-| Spring application event | Listener trong application context của ứng dụng. | Dispatch nội bộ; transactional listener có thể được theo dõi bởi Event Publication Registry. |
-| Kafka consumer group | Consumer đọc topic và partition trên Kafka. | Offset được commit theo group và partition. |
+| Spring application event | Listeners within the application's application context. | Internal dispatch; transactional listeners can be tracked by the Event Publication Registry. |
+| Kafka consumer group | Consumers reading topics and partitions on Kafka. | Offsets committed per group and partition. |
 
-Event Publication Registry của Spring Modulith theo dõi publication đến transactional listener nội bộ; registry không thay thế Kafka group coordinator và không lưu offset của Kafka. Kafka group quản lý assignment và tiến độ đọc topic; nó không tự quản lý trạng thái nghiệp vụ của các module trong ứng dụng.
+Spring Modulith's Event Publication Registry tracks publications to internal transactional listeners; the registry does not replace the Kafka group coordinator and does not store Kafka offsets. Kafka groups manage partition assignment and topic read progress; they do not automatically manage business state across application modules.
 
-Nếu ứng dụng nhận message Kafka rồi công bố Spring application event nội bộ, cần xác định rõ ranh giới giữa hai cơ chế. Consumer Kafka có thể commit offset sau khi phần tiếp nhận đã được lưu bền vững; các listener nội bộ sau đó có thể được theo dõi riêng bởi publication registry. Không nên giả định commit offset và hoàn tất tất cả listener nội bộ là một transaction nguyên tử.
+If an application receives a Kafka message and then publishes an internal Spring application event, clearly define the boundary between the two mechanisms. The Kafka consumer can commit the offset after ingestion has been durably stored; internal listeners can then be tracked separately by the publication registry. Do not assume that committing the Kafka offset and completing all internal listeners form a single atomic transaction.
 
-Một thiết kế phổ biến là Kafka listener xác thực message, lưu inbox hoặc dữ liệu tiếp nhận trong transaction, rồi phát application event nội bộ sau khi dữ liệu đã được ghi nhận. Nếu cần đảm bảo không mất event nội bộ giữa commit database và publish, hãy dùng cơ chế publication/outbox phù hợp với transaction thay vì chỉ dựa vào thứ tự gọi phương thức.
+A common design is for the Kafka listener to validate the message, persist an inbox record or ingested state within a transaction, and then publish an internal application event once the data is recorded. If you need to guarantee no internal event is lost between database commit and publishing, use a transactional publication/outbox mechanism rather than relying solely on method-call order.
 
-## 12. Kiểm thử consumer group
+## 12. Testing Consumer Groups
 
-Unit test cho handler xác minh logic nghiệp vụ và idempotency. Integration test với Kafka thật hoặc test container phù hợp giúp kiểm tra group ID, partition assignment, offset, rebalance và retry.
+Unit tests for handlers verify business logic and idempotency. Integration tests against real Kafka or an appropriate test container verify group IDs, partition assignment, offsets, rebalances, and retries.
 
-Các trường hợp nên kiểm tra:
+Cases worth testing:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Hai consumer cùng group | Partition được chia giữa consumer; một partition không bị gán đồng thời cho hai consumer trong group. |
-| Hai group khác nhau | Cả hai group đều đọc được toàn bộ luồng record theo offset riêng. |
-| Consumer mới tham gia | Rebalance diễn ra và record chưa commit có thể được giao lại. |
-| Restart consumer | Consumer tiếp tục theo offset đã commit. |
-| Group ID mới | Group có tiến độ độc lập và hành vi khởi đầu đúng theo auto.offset.reset. |
-| Xử lý lỗi | Record được retry hoặc chuyển sang DLT theo chính sách. |
-| Duplicate delivery | Handler không tạo side effect lặp. |
-| Key và ordering | Các record cùng key được xử lý theo yêu cầu thứ tự của nghiệp vụ. |
-| Nhiều partition | Concurrency và assignment phù hợp với partition count. |
+| Two consumers in the same group | Partitions are divided across consumers; one partition is never simultaneously assigned to two consumers in the group. |
+| Two different groups | Both groups read the full record stream with independent offsets. |
+| New consumer joins | A rebalance occurs and uncommitted records may be redelivered. |
+| Consumer restarts | Consumer resumes from committed offsets. |
+| New group ID | Group tracks independent progress and starts according to auto.offset.reset. |
+| Error handling | Records are retried or routed to a DLT per policy. |
+| Duplicate delivery | Handler produces no duplicate side effects. |
+| Keys and ordering | Records with the same key are processed according to business ordering requirements. |
+| Multiple partitions | Concurrency and assignment align with partition count. |
 
-Không nên viết test chỉ dựa vào thời gian sleep cố định để đoán rằng rebalance hoặc consume đã xong. Dùng consumer assignment, latch, condition hoặc kiểm tra offset với timeout hợp lý để test ổn định hơn.
+Avoid writing tests that rely on fixed sleep durations to assume a rebalance or consumption has finished. Use consumer assignment callbacks, latches, conditions, or offset assertions with reasonable timeouts for more stable tests.
 
-## 13. Quan sát và vận hành consumer group
+## 13. Observing and Operating Consumer Groups
 
-Theo dõi consumer group cần nhìn cả trạng thái thành viên, partition assignment và độ trễ xử lý. Các tín hiệu hữu ích gồm:
+Monitoring consumer groups requires watching membership state, partition assignments, and processing latency. Useful signals include:
 
-- Consumer group đang ổn định hay liên tục rebalance.
-- Số member và số partition được gán cho mỗi member.
-- Consumer lag theo từng partition và xu hướng tăng/giảm.
-- Thời gian xử lý record và tỷ lệ exception theo event type.
-- Số lần retry, số record chuyển vào dead-letter topic và tuổi của record lâu nhất.
-- Offset commit gần nhất và thời điểm commit cuối.
+- Whether the consumer group is stable or continuously rebalancing.
+- Member count and number of partitions assigned per member.
+- Consumer lag per partition and whether the trend is rising or falling.
+- Record processing duration and exception rates by event type.
+- Retry counts, records routed to dead-letter topics, and age of the oldest pending record.
+- Most recent committed offset and last commit timestamp.
 
-Consumer lag là chênh lệch giữa vị trí record mới nhất và offset mà group đã commit hoặc đang xử lý, tùy công cụ đo. Lag tăng liên tục có thể cho thấy producer nhanh hơn consumer, handler chậm, partition bị nghẽn hoặc consumer group đang rebalance quá thường xuyên.
+Consumer lag is the difference between the latest record position and the offset the group has committed or is processing, depending on the monitoring tool. Continuously growing lag can indicate producers outpacing consumers, slow handlers, stalled partitions, or overly frequent consumer group rebalances.
 
-Log nên có group ID, topic, partition, offset, eventId và correlationId. Những trường này giúp nối lỗi ở Kafka listener với event nghiệp vụ và các bước xử lý nội bộ. Không log toàn bộ payload nếu có dữ liệu nhạy cảm.
+Logs should include group ID, topic, partition, offset, eventId, and correlationId. These fields help link Kafka listener failures to business events and internal processing steps. Do not log full payloads if they contain sensitive data.
 
-Khi điều tra consumer không nhận được record, kiểm tra group ID có đúng không, topic có record và partition nào, consumer có được gán partition không, offset hiện tại ở đâu, auto.offset.reset có áp dụng không, có lỗi deserialization hoặc authorization không và listener có đang bị retry một record lỗi hay không.
+When investigating a consumer that is not receiving records, check whether the group ID is correct, whether the topic has records and on which partitions, whether the consumer has assigned partitions, where current offsets sit, how auto.offset.reset applies, whether deserialization or authorization errors exist, and whether the listener is stuck retrying a failing record.
 
-## 14. Checklist thiết kế consumer group
+## 14. Consumer Group Design Checklist
 
-- Mỗi subscriber logic có group ID ổn định và riêng biệt.
-- Các instance của cùng subscriber dùng chung group ID.
-- Các ứng dụng cần nhận độc lập dùng group ID khác nhau.
-- Số partition và concurrency được chọn theo tải, ordering và năng lực xử lý.
-- Message key hỗ trợ phân phối partition và thứ tự theo aggregate khi cần.
-- Offset chỉ được xác nhận sau khi xử lý đạt mức an toàn đã chọn.
-- Handler idempotent và có cơ chế deduplication bền vững.
-- Retry phân biệt lỗi tạm thời với lỗi không thể phục hồi; có DLT và quy trình replay.
-- Cấu hình timeout, poll và shutdown phù hợp để giảm rebalance không cần thiết.
-- Consumer group được theo dõi bằng lag, assignment, rebalance và tỷ lệ lỗi.
-- Ranh giới Kafka offset và Spring Modulith Event Publication Registry được thiết kế, quan sát riêng.
-- Integration test bao phủ nhiều group, nhiều consumer, restart, retry và duplicate delivery.
+- Each logical subscriber has a stable, distinct group ID.
+- Instances of the same subscriber share the same group ID.
+- Applications needing independent consumption use different group IDs.
+- Partition count and concurrency are chosen based on load, ordering, and processing capacity.
+- Message keys support partition distribution and per-aggregate ordering where required.
+- Offsets are confirmed only after processing meets the chosen safety level.
+- Handlers are idempotent with durable deduplication.
+- Retries distinguish transient errors from unrecoverable ones; a DLT and replay process exist.
+- Timeout, poll, and shutdown settings are tuned to reduce unnecessary rebalances.
+- Consumer groups are monitored via lag, assignments, rebalances, and error rates.
+- The boundary between Kafka offsets and the Spring Modulith Event Publication Registry is designed and observed separately.
+- Integration tests cover multiple groups, multiple consumers, restarts, retries, and duplicate deliveries.
 
-Consumer group là cơ chế để nhiều instance cùng xử lý một luồng Kafka theo cách có kiểm soát. Khi group ID phản ánh đúng subscriber logic, partition phù hợp với mức song song, offset được commit đúng thời điểm và handler idempotent, ứng dụng có thể mở rộng consumer mà vẫn giữ được khả năng phục hồi. Kết hợp quan sát lag, rebalance và dead-letter flow sẽ giúp giao tiếp Kafka hỗ trợ tốt cho kiến trúc application events giữa các module.
+Consumer groups are the mechanism that lets multiple instances process a Kafka stream in a controlled manner. When group IDs accurately reflect logical subscribers, partitions match concurrency, offsets commit at the right time, and handlers are idempotent, applications can scale consumers while staying resilient. Combining lag monitoring, rebalance tracking, and dead-letter workflows ensures Kafka communication reliably supports event-driven architecture across modules.

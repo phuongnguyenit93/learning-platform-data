@@ -1,18 +1,18 @@
-# Trạng thái tùy chọn
+# Optional State
 
-## 1. Trạng thái tùy chọn là gì trong hợp đồng sự kiện?
+## 1. What Is Optional State in an Event Contract?
 
-Trong một ứng dụng **Spring Modulith**, các module giao tiếp qua application events để giảm phụ thuộc trực tiếp và bảo vệ ranh giới nghiệp vụ. Một event mô tả sự thật đã xảy ra, chẳng hạn `OrderStatusChanged` (trạng thái đơn hàng đã thay đổi), `PaymentCaptured` (đã ghi nhận thanh toán) hoặc `ShipmentDispatched` (đã bàn giao hàng cho đơn vị vận chuyển). Module nhận event có thể xử lý sau khi transaction của module nguồn commit, thậm chí xử lý lại nếu lần trước thất bại.
+In a **Spring Modulith** application, modules communicate via application events to reduce direct coupling and protect business boundaries. An event describes a fact that has occurred, such as `OrderStatusChanged` (order status changed), `PaymentCaptured` (payment captured), or `ShipmentDispatched` (shipment handed over to the carrier). Receiving modules may process it after the source module's transaction commits, or even reprocess it if a prior attempt failed.
 
-**Trạng thái tùy chọn** trong hợp đồng sự kiện là một thông tin trạng thái **có thể chưa tồn tại, không áp dụng hoặc không được biết tại thời điểm phát event**, trong khi event vẫn có đủ thông tin bắt buộc để giữ nguyên ý nghĩa nghiệp vụ. Ví dụ, với `OrderStatusChanged`:
+**Optional state** in an event contract is state information that **may not yet exist, does not apply, or is unknown when the event is published**, while the event still contains enough required data to preserve its business meaning. For example, with `OrderStatusChanged`:
 
-- `currentStatus` cho biết trạng thái **đã đạt tới** sau thay đổi. Đây là dữ liệu cốt lõi, không thể thiếu.
-- `previousStatus` có thể không biết khi nhập lịch sử cũ. Trường này có thể được định nghĩa là **tùy chọn**.
-- `reasonCode` có thể chỉ xuất hiện với một số loại chuyển trạng thái, ví dụ `CANCELLED_BY_CUSTOMER`.
+- `currentStatus` indicates the state **reached** after the change. This is core data and cannot be omitted.
+- `previousStatus` may be unknown when importing legacy history. This field can be defined as **optional**.
+- `reasonCode` may appear only for certain status transitions, such as `CANCELLED_BY_CUSTOMER`.
 
-Một hợp đồng rõ ràng phải trả lời được: **thiếu trường có nghĩa là gì, người nhận được phép làm gì khi thiếu, và phiên bản event cũ/mới có xử lý giống nhau hay không?**
+A clear contract must answer: **what does omitting the field mean, what may receivers do when it is missing, and do old and new event versions behave identically?**
 
-Ví dụ hai event minh họa:
+Two illustrative events:
 
 ~~~json
 {
@@ -33,32 +33,32 @@ Ví dụ hai event minh họa:
 }
 ~~~
 
-Trong event thứ hai, `previousStatus` không xuất hiện. Nếu contract đã quy định **“thiếu previousStatus = không biết trạng thái trước”**, người nhận vẫn hiểu đơn đã chuyển sang `CONFIRMED`, nhưng không được tự suy diễn nó chắc chắn chuyển từ `CREATED`.
+In the second event, `previousStatus` does not appear. If the contract states **"missing `previousStatus` = prior status unknown"**, receivers still know the order transitioned to `CONFIRMED`, yet must not infer that it definitely came from `CREATED`.
 
-**Điểm cốt lõi:** sự kiện `OrderStatusChanged` phải chứa `currentStatus` hợp lệ. Nếu trạng thái mới còn chưa xác định, không nên phát một event “đã thay đổi trạng thái” với `currentStatus = null`; hãy chọn loại event khác thể hiện đúng sự thật, ví dụ `OrderSubmitted` hoặc `StatusDeterminationPending` nếu thực sự có trạng thái chờ xác định.
+**Core point:** an `OrderStatusChanged` event must carry a valid `currentStatus`. If the new status is not yet known, do not publish a "status changed" event with `currentStatus = null`; choose another event type expressing the true fact, such as `OrderSubmitted` or `StatusDeterminationPending` if a pending-determination state truly exists.
 
-Sau bài này, bạn sẽ biết cách mô hình trường trạng thái tùy chọn, phân biệt thiếu dữ liệu với một giá trị trạng thái thực, xử lý tương thích phiên bản, thiết kế listener an toàn, và kiểm thử event được lưu bền hay phát lại trong Spring Modulith.
+After this lesson, you will know how to model optional state fields, distinguish missing data from an actual state value, handle version compatibility, design safe listeners, and test persisted or replayed events in Spring Modulith.
 
-## 2. Phân biệt bốn trường hợp dễ bị nhầm
+## 2. Distinguishing Four Easily Confused Cases
 
-Một trường “không có giá trị” có thể mang nhiều ý nghĩa khác nhau. Cần thống nhất ý nghĩa **trước khi chọn kiểu Java hoặc định dạng JSON**.
+A field "without a value" can carry several distinct meanings. Align on semantics **before picking Java types or JSON representations**.
 
-| Trường hợp | Ý nghĩa nghiệp vụ | Cách mô hình thường phù hợp |
+| Case | Business Meaning | Commonly Appropriate Modeling |
 | --- | --- | --- |
-| Có giá trị | Giá trị trạng thái đã được biết, ví dụ `CREATED` | Enum hoặc value object có kiểm tra |
-| Chưa biết (*unknown*) | Sự kiện có thật nhưng không có thông tin trạng thái trước | Trường tùy chọn với quy ước “vắng mặt = unknown” |
-| Không áp dụng (*not applicable*) | Thuộc tính này không có nghĩa ở trường hợp hiện tại | Trường tùy chọn được mô tả rõ, hoặc biến thể event |
-| Đang chờ (*pending*) | Nghiệp vụ có một trạng thái cụ thể là đang chờ | Một enum/value object `PENDING` thực sự |
+| Present value | State value is known, e.g., `CREATED` | Validated enum or value object |
+| Unknown (*unknown*) | The event is real, but prior state info is unavailable | Optional field with convention "absent = unknown" |
+| Not applicable (*not applicable*) | This attribute makes no sense in the current case | Well-documented optional field, or event variant |
+| Pending (*pending*) | The domain has an explicit waiting state | A true `PENDING` enum/value object |
 
-**`null` không tự động đồng nghĩa `PENDING`.** “Chưa biết trạng thái cũ” khác hoàn toàn “đơn đang chờ xác nhận”. Cũng không nên dùng `UNKNOWN`, `NONE`, `N_A` và `null` thay thế lẫn nhau nếu chúng biểu diễn các khái niệm khác nhau.
+**`null` does not automatically mean `PENDING`.** "Previous state unknown" differs completely from "order pending confirmation." Nor should `UNKNOWN`, `NONE`, `N_A`, and `null` be used interchangeably if they represent distinct concepts.
 
-Ví dụ: đơn mới được tạo chưa có ngày giao dự kiến. Nếu ngày giao dự kiến chưa được quyết định, trường `estimatedDeliveryAt` có thể vắng mặt theo hợp đồng. Nhưng khi chuyển sang trạng thái `SHIPPED`, hệ thống phải biết trạng thái đó thực sự đã xảy ra; không thể coi `currentStatus` là tùy chọn để che việc thiếu dữ liệu nghiệp vụ bắt buộc.
+For example, a newly created order does not yet have an estimated delivery date. If the estimated delivery date has not been decided, `estimatedDeliveryAt` can be omitted per the contract. Yet when transitioning to `SHIPPED`, the system must know that state actually occurred; `currentStatus` cannot be made optional to mask missing mandatory business data.
 
-Với trường **thực sự có ba trạng thái** như “chưa được đánh giá”, “được duyệt”, “bị từ chối”, nên biểu diễn tường minh bằng enum `NOT_REVIEWED` / `APPROVED` / `REJECTED` thay vì chỉ dựa vào boolean nullable. Khi có từ bốn khả năng nghiệp vụ trở lên hoặc cần metadata khác nhau, các biến thể event chuyên biệt thường dễ hiểu hơn.
+For a field with **genuinely three states** such as "not yet reviewed", "approved", "rejected", represent it explicitly with an enum `NOT_REVIEWED` / `APPROVED` / `REJECTED` rather than relying on a nullable boolean. When there are four or more domain possibilities or differing metadata, dedicated event variants are usually clearer.
 
-## 3. Vắng mặt, `null` và chuỗi rỗng trong JSON
+## 3. Absence, `null`, and Empty Strings in JSON
 
-Xét ba payload:
+Consider three payloads:
 
 ~~~json
 {"currentStatus":"CONFIRMED"}
@@ -72,32 +72,32 @@ Xét ba payload:
 {"currentStatus":"CONFIRMED","previousStatus":""}
 ~~~
 
-Chúng không nhất thiết có cùng ngữ nghĩa:
+They do not necessarily carry identical semantics:
 
-- **Vắng mặt (absent):** key `previousStatus` không tồn tại. Đây có thể là cách biểu diễn chuẩn cho “không biết” hoặc cho event thuộc phiên bản cũ chưa có trường đó.
-- **`null` tường minh:** key tồn tại nhưng mang JSON `null`. Có hệ thống xem tương đương “vắng mặt”, có hệ thống phân biệt “được chủ động xóa”; hợp đồng phải nói rõ.
-- **Chuỗi rỗng:** key có kiểu chuỗi nhưng giá trị rỗng. Với enum trạng thái, đây thường là **dữ liệu sai hợp đồng**, không nên âm thầm coi là `null`.
+- **Absent:** key `previousStatus` does not exist. This can be the standard representation for "unknown" or for an older event version lacking that field.
+- **Explicit `null`:** key exists with JSON `null`. Some systems treat it as equivalent to "absent," while others distinguish "explicitly cleared"; the contract must specify.
+- **Empty string:** key is a string type with an empty value. For status enums, this is usually **contract-violating data**, and should not silently be coerced to `null`.
 
-Trong một domain event thông báo **sự thật đã xảy ra**, việc phân biệt “không gửi trường” và “yêu cầu xóa trường” thường không cần thiết. Đó là ngữ nghĩa hay gặp ở API *patch/update command*. Với `OrderStatusChanged`, cách đơn giản là định nghĩa **vắng mặt hoặc `null` của `previousStatus` cùng nghĩa “không biết”**, còn chuỗi rỗng và giá trị enum không hợp lệ bị từ chối.
+In a domain event announcing **a fact that happened**, distinguishing "field not sent" from "request to clear field" is rarely needed. Those semantics belong to *patch/update command* APIs. For `OrderStatusChanged`, the simple rule is defining **absent or `null` for `previousStatus` as "unknown"**, while rejecting empty strings and invalid enum values.
 
-Nếu hệ thống **thực sự cần phân biệt** ba trạng thái “không được cung cấp”, “được cung cấp để xóa”, “được cung cấp một giá trị”, một trường Java nullable đơn giản là chưa đủ. Khi đó cần kiểu biểu diễn tường minh, ví dụ biến thể có `kind` cùng giá trị, hoặc một cấu trúc *presence marker*. Cần đặc biệt cẩn trọng vì nhiều bộ deserialize mặc định ánh xạ cả JSON absent và JSON `null` thành Java `null`.
+If the system **truly needs to distinguish** three states—"not supplied", "supplied to clear", and "supplied with a value"—a plain nullable Java field is insufficient. Use an explicit representation such as a discriminated variant with a `kind` and value, or a *presence marker* wrapper. Take special care because many default deserializers map both absent JSON keys and JSON `null` to Java `null`.
 
-Không dùng giá trị mặc định tưởng như “an toàn” nhưng mang ý nghĩa sai:
+Do not apply seemingly "safe" defaults that introduce false semantics:
 
 ~~~java
-// Sai: tự suy diễn trạng thái trước mà event không hề khẳng định.
+// Wrong: inferring a previous status that the event never asserted.
 OrderStatus before = event.previousStatus() == null
         ? OrderStatus.CREATED
         : event.previousStatus();
 ~~~
 
-Nếu listener chỉ cần biết trạng thái mới là `CONFIRMED`, nó có thể xử lý theo `currentStatus`. Nếu listener **cần biết chính xác chuyển từ đâu sang đâu**, thiếu `previousStatus` phải được xử lý thành một nhánh nghiệp vụ rõ ràng: bỏ qua có giám sát, gọi API đọc trạng thái thích hợp nếu hợp lệ về thời điểm, hoặc chuyển event vào luồng đối soát.
+If a listener only needs to know the new status is `CONFIRMED`, it can act on `currentStatus`. If a listener **must know exactly where the transition came from**, missing `previousStatus` must route to an explicit business branch: skip with monitoring, call an appropriate state-query API if timing permits, or send the event to a reconciliation flow.
 
-## 4. Thiết kế kiểu Java cho event có trường trạng thái tùy chọn
+## 4. Designing Java Types for Events with Optional State Fields
 
-Trong Java, `Optional<T>` hữu ích để thể hiện kết quả có thể vắng mặt ở **API nội bộ**. Tuy nhiên, với DTO event có thể được serialize, lưu trong Event Publication Registry và đọc lại sau khi triển khai phiên bản mới, **trường record kiểu `Optional<OrderStatus>` không phải lựa chọn mặc định tốt nhất**: hỗ trợ serialize/deserialize tùy bộ thư viện và cấu hình, và `Optional` còn có thể bị truyền thành `null` do code bên ngoài.
+In Java, `Optional<T>` is helpful for representing potentially absent return values in **internal APIs**. However, for event DTOs that may be serialized, stored in the Event Publication Registry, and deserialized after deploying a new version, **`Optional<OrderStatus>` record components are not the best default choice**: serialization/deserialization support varies by library and configuration, and external code can still pass a `null` `Optional`.
 
-Một giải pháp thực dụng là dùng trường Java nullable có tài liệu hợp đồng và xác minh bất biến ở constructor. Trong ví dụ này, mỗi khai báo `public` nằm trong **file Java riêng**:
+A pragmatic solution is a nullable Java field backed by contract documentation and constructor invariant checks. In this example, each `public` declaration sits in **its own Java file**:
 
 ~~~java
 // com/example/shop/orders/OrderStatus.java
@@ -119,9 +119,9 @@ import java.util.Objects;
 import java.util.UUID;
 
 /**
- * Sự kiện trạng thái đơn đã thay đổi.
- * previousStatus == null: trạng thái trước không được biết.
- * reasonCode == null: thay đổi này không cung cấp lý do bổ sung.
+ * Order status changed event.
+ * previousStatus == null: previous status is unknown.
+ * reasonCode == null: no additional reason was provided for this change.
  */
 public record OrderStatusChanged(
         UUID eventId,
@@ -154,50 +154,50 @@ public record OrderStatusChanged(
 }
 ~~~
 
-Hợp đồng của record đặt **bất biến bắt buộc** lên `eventId`, `correlationId`, `orderId`, `currentStatus` và `occurredAt`. Trường `previousStatus` có thể là `null` do lịch sử không đủ thông tin; `reasonCode` có thể là `null` khi không có lý do bổ sung.
+The record's contract enforces **mandatory invariants** on `eventId`, `correlationId`, `orderId`, `currentStatus`, and `occurredAt`. `previousStatus` may be `null` when history lacks information; `reasonCode` may be `null` when no extra reason applies.
 
-Các lựa chọn thiết kế cần được ghi nhận:
+Design choices to document:
 
-1. **Không yêu cầu consumer đoán giá trị.** Tên `hasKnownPreviousStatus()` làm rõ điều kiện có dữ liệu; không có `getPreviousStatusOrCreated()` vì việc tự chọn `CREATED` có thể sai.
-2. **Không dùng giá trị mặc định cho trạng thái bắt buộc.** `currentStatus = null` bị chặn ngay lúc tạo.
-3. **Giữ kiểu event ở API công khai của module `orders`.** Module khác chỉ import event, không dùng entity JPA hay repository nội bộ.
-4. **Chọn chính sách serializer nhất quán.** Nếu contract JSON quy định bỏ field khi `null`, cấu hình bộ serialize tương ứng và kiểm thử round trip.
-5. **Không coi event là lệnh cập nhật một phần.** Event khẳng định trạng thái mới; `previousStatus` là metadata bổ sung, không phải chỉ thị “nếu rỗng thì giữ nguyên trạng thái”.
+1. **Do not force consumers to guess values.** `hasKnownPreviousStatus()` clarifies data presence; there is no `getPreviousStatusOrCreated()` because defaulting to `CREATED` could be wrong.
+2. **Do not use defaults for required state.** `currentStatus = null` is rejected at construction time.
+3. **Keep event types in the public API of `orders`.** Other modules import only the event, not internal JPA entities or repositories.
+4. **Choose a consistent serializer policy.** If the JSON contract specifies omitting `null` properties, configure the serializer accordingly and test round trips.
+5. **Do not treat the event as a partial update command.** The event asserts the new status; `previousStatus` is supplementary metadata, not an instruction saying "if empty, keep status unchanged."
 
-Với Spring/Jackson, ví dụ cấu hình để bỏ những thuộc tính `null` khỏi JSON là `@JsonInclude(JsonInclude.Include.NON_NULL)` trên record hoặc cấu hình tương đương tại mapper được sử dụng. Annotation đó **chỉ có tác dụng khi đường serialize thực tế dùng Jackson và tôn trọng cấu hình ấy**; không giả định mọi backend lưu event của Spring Modulith đều có đúng hành vi này.
+With Spring/Jackson, an example configuration to omit `null` properties from JSON is `@JsonInclude(JsonInclude.Include.NON_NULL)` on the record or an equivalent setting on the active mapper. That annotation **only takes effect when the actual serialization path uses Jackson and honors that configuration**; do not assume every Spring Modulith event storage backend behaves identically.
 
-## 5. Khi nào nên tách loại event thay cho trạng thái tùy chọn?
+## 5. When Should You Split Event Types Instead of Using Optional State?
 
-Trường tùy chọn hợp lý khi thiếu nó **không làm đổi bản chất của event**. Nếu một trường quyết định event thuộc loại nghiệp vụ nào, một event riêng thường rõ nghĩa hơn.
+An optional field makes sense when omitting it **does not alter the fundamental nature of the event**. If a field determines which business category the event belongs to, a dedicated event is usually clearer.
 
-Ví dụ thiết kế quá chung chung:
+Example of an overly generic design:
 
 ~~~java
 public record OrderEvent(
         UUID orderId,
-        OrderStatus status,     // Có thể null?
-        String paymentResult,   // Có thể null?
-        String cancellationReason // Có thể null?
+        OrderStatus status,     // Nullable?
+        String paymentResult,   // Nullable?
+        String cancellationReason // Nullable?
 ) {}
 ~~~
 
-Người nhận phải đoán ý nghĩa từ nhiều tổ hợp `null`. Có thể xuất hiện trạng thái mâu thuẫn như “đơn đã hủy” nhưng `paymentResult = SUCCESS` mà không rõ đây là kết quả trước hay sau hoàn tiền.
+Receivers must guess meaning across many `null` combinations. Contradictory states can emerge, such as "order cancelled" with `paymentResult = SUCCESS`, leaving unclear whether that preceded or followed a refund.
 
-Một cách tách có chủ đích:
+An intentional separation:
 
-| Sự kiện | Sự thật bắt buộc | Thuộc tính có thể tùy chọn |
+| Event | Mandatory Fact | Potentially Optional Attribute |
 | --- | --- | --- |
-| `OrderPlaced` | Đơn mới đã được đặt, có `orderId` | `promotionCode` nếu khách không áp mã |
-| `OrderConfirmed` | Đơn được xác nhận, có `orderId` và thời điểm xác nhận | `confirmedByAgentId` nếu xác nhận tự động |
-| `OrderCancelled` | Đơn đã hủy, có `orderId` | `reasonCode` nếu lịch sử không đủ dữ liệu |
-| `PaymentCaptured` | Thanh toán đã được ghi nhận, có `paymentId` và số tiền | `externalReference` nếu không có mã đối tác |
-| `OrderStatusChanged` | Trạng thái mới hợp lệ | `previousStatus` khi dữ liệu lịch sử chưa biết |
+| `OrderPlaced` | New order placed, has `orderId` | `promotionCode` if customer applied no promo code |
+| `OrderConfirmed` | Order confirmed, has `orderId` and confirmation time | `confirmedByAgentId` if confirmed automatically |
+| `OrderCancelled` | Order cancelled, has `orderId` | `reasonCode` if historical data is incomplete |
+| `PaymentCaptured` | Payment recorded, has `paymentId` and amount | `externalReference` if no partner reference exists |
+| `OrderStatusChanged` | Valid new status | `previousStatus` when historical data is unknown |
 
-Không nhất thiết phải tách mọi trạng thái thành một loại event khác nhau. Nếu hệ thống có nhu cầu thực tế theo dõi mọi chuyển trạng thái qua một contract `OrderStatusChanged`, đây vẫn là lựa chọn hợp lệ. Tiêu chí quan trọng là **tên và các field bắt buộc phải khẳng định được một sự thật rõ ràng**.
+It is not mandatory to split every status into a separate event type. If the system genuinely needs to track all transitions through a single `OrderStatusChanged` contract, that remains valid. The key criterion is that **the name and required fields must assert one clear fact**.
 
-## 6. Publisher chỉ đưa thông tin thực sự biết
+## 6. Publishers Only Supply Information They Actually Know
 
-Module sở hữu đơn hàng chịu trách nhiệm xác thực quy tắc chuyển trạng thái. Trong giao dịch thông thường, module này thường **biết** trạng thái trước và sau, vì vậy nên phát cả hai. Trường tùy chọn chủ yếu hỗ trợ các nguồn sự kiện hợp lệ mà dữ liệu lịch sử không đầy đủ hoặc không áp dụng.
+The module owning orders is responsible for enforcing state transition rules. In normal transactions, it typically **knows** both prior and new states and should publish both. Optional fields primarily support legitimate event sources where historical data is incomplete or inapplicable.
 
 ~~~java
 package com.example.shop.orders.internal;
@@ -230,31 +230,31 @@ public class OrderService {
         OrderEntity order = orders.findById(orderId).orElseThrow();
         OrderStatus before = order.getStatus();
         if (before == OrderStatus.CONFIRMED) {
-            return; // Không phát sự kiện đổi trạng thái khi không đổi.
+            return; // Do not publish a status-change event when unchanged.
         }
 
-        order.confirm(); // Kiểm tra quy tắc và chuyển trạng thái.
+        order.confirm(); // Validate rules and transition state.
         events.publishEvent(new OrderStatusChanged(
                 UUID.randomUUID(),
                 correlationId,
                 orderId,
                 OrderStatus.CONFIRMED,
                 before,
-                null,                  // Không có lý do bổ sung.
+                null,                  // No extra reason.
                 Instant.now(clock)));
     }
 }
 ~~~
 
-`OrderRepository`, `OrderEntity` và `Clock` là những thành phần minh họa đã được cấu hình trong ứng dụng. Trong môi trường có cập nhật đồng thời, owner phải thực thi locking hoặc optimistic versioning thích hợp để tránh hai transaction cùng công bố các chuyển trạng thái mâu thuẫn.
+`OrderRepository`, `OrderEntity`, and `Clock` are illustrative components configured in the application. Under concurrent updates, the owner must enforce appropriate locking or optimistic versioning to prevent two transactions from publishing conflicting transitions.
 
-Nếu nhập dữ liệu cũ và chỉ biết `currentStatus = CONFIRMED`, publisher nhập lịch sử **có thể** phát `OrderStatusChanged` với `previousStatus = null` theo contract đã thỏa thuận. Điều này khác với việc lấy dữ liệu hiện tại trong database rồi tùy tiện suy đoán trạng thái trước của một event xảy ra từ nhiều tháng trước.
+When importing legacy records where only `currentStatus = CONFIRMED` is known, a historical import publisher **may** emit `OrderStatusChanged` with `previousStatus = null` per the agreed contract. This differs from reading the current database row and guessing the previous status of an event from months earlier.
 
-**`ApplicationEventPublisher.publishEvent(...)` không khẳng định transaction đã commit.** Listener `@EventListener` thường chạy đồng bộ ngay; còn listener `@TransactionalEventListener` mặc định nhận sau commit thành công khi publisher chạy trong transaction. Quy tắc tùy chọn của payload không làm thay đổi ngữ nghĩa transaction ấy.
+**`ApplicationEventPublisher.publishEvent(...)` does not assert that the transaction committed.** Plain `@EventListener` methods usually run synchronously right away, whereas `@TransactionalEventListener` receives after a successful commit by default when the publisher runs inside a transaction. Optionality rules in the payload do not alter those transaction semantics.
 
-## 7. Consumer xử lý trạng thái tùy chọn mà không đoán
+## 7. Consumers Handle Optional State Without Guessing
 
-Module `notifications` có thể chỉ cần biết khi trạng thái **mới** là `CONFIRMED`. Lúc đó, `previousStatus` chỉ dùng để chẩn đoán và không nên trở thành điều kiện ngầm để gửi thông báo:
+The `notifications` module may only care when the **new** status is `CONFIRMED`. In that case, `previousStatus` serves diagnostics only and should not become an implicit condition for sending the notification:
 
 ~~~java
 package com.example.shop.notifications.internal;
@@ -297,88 +297,88 @@ class OrderConfirmationListener {
 }
 ~~~
 
-Ví dụ giả định `NotificationService.sendConfirmationOnce(...)` thực thi idempotency phù hợp với quy tắc “mỗi đơn được gửi một thông báo xác nhận”. Nếu nghiệp vụ cho phép xác nhận nhiều lần hợp lệ, khóa idempotency cần phản ánh mỗi lần xác nhận hoặc một định danh sự kiện, tùy đặc tả; không thể luôn dùng mỗi `orderId`.
+The example assumes `NotificationService.sendConfirmationOnce(...)` implements idempotency matching the rule "send at most one confirmation per order." If the domain permits multiple valid confirmations, the idempotency key must reflect each confirmation or an event identifier per specification; `orderId` alone will not always suffice.
 
-`@ApplicationModuleListener` do Spring Modulith cung cấp và kết hợp cơ chế listener sau commit, thực thi bất đồng bộ cùng một transaction mới (`REQUIRES_NEW`) cho listener. Ứng dụng phải cấu hình hỗ trợ xử lý async/executor phù hợp. Một listener có thể nhận event khi transaction nguồn đã commit; lỗi gửi thông báo **không rollback được giao dịch nguồn**.
+`@ApplicationModuleListener` is provided by Spring Modulith and combines an after-commit listener mechanism, asynchronous execution, and a new transaction (`REQUIRES_NEW`) for the listener. The application must configure async/executor support appropriately. A listener can receive an event once the source transaction commits; notification failures **cannot roll back the source transaction**.
 
-Đối với consumer **bắt buộc cần trạng thái trước**, như tính thời lượng ở trạng thái `CREATED`, cần chọn một chính sách minh bạch:
+For consumers that **strictly require the previous status**, such as measuring time spent in `CREATED`, choose a transparent policy:
 
-- Với `previousStatus` hiện diện và hợp lệ, tính toán bình thường.
-- Với `previousStatus` không có, ghi nhận dữ liệu không đủ và chuyển sang đối soát hoặc bỏ qua phép đo nếu phép đo chỉ là bổ trợ.
-- Nếu nghiệp vụ cho phép truy vấn module nguồn, dùng **API công khai** để lấy thông tin; tuy nhiên trạng thái **hiện tại** của đơn chưa chắc bằng trạng thái **trước tại thời điểm event**. Không coi truy vấn hiện tại là cách tự động khôi phục lịch sử.
-- Nếu không thể thực hiện an toàn, chủ động báo lỗi theo chính sách xử lý và để publication được quan sát/khôi phục. Không retry vô hạn một lỗi dữ liệu vĩnh viễn.
+- When `previousStatus` is present and valid, compute normally.
+- When `previousStatus` is missing, record insufficient data and route to reconciliation, or skip the metric if it is purely supplementary.
+- If business rules permit querying the source module, use a **public API** to fetch details; note that the order's **current** status may not equal its **previous** status at event time. Never treat a current-state query as automatic history recovery.
+- If safe execution is impossible, fail explicitly according to handling policy so the publication can be observed/recovered. Never retry a permanent data defect infinitely.
 
-Mỗi consumer phải xác định **những trường nào nó cần bắt buộc** cho hành vi của mình; “tùy chọn trong contract” không đồng nghĩa “mọi consumer phải xử lý thành công trong mọi trạng thái thiếu”.
+Every consumer must define **which fields are mandatory for its own behavior**; "optional in the contract" does not mean "every consumer must succeed regardless of what is missing."
 
-## 8. Tương thích khi bổ sung trường tùy chọn vào event
+## 8. Compatibility When Adding Optional State Fields to an Event
 
-Tình huống thường gặp: phiên bản đầu tiên của `OrderStatusChanged` chỉ có `eventId`, `orderId`, `currentStatus`, `occurredAt`. Sau này nhóm phát triển muốn thêm `previousStatus` để quan sát, nhưng event cũ vẫn tồn tại trong database/registry hoặc payload từ hệ thống khác.
+A common scenario: the first version of `OrderStatusChanged` only had `eventId`, `orderId`, `currentStatus`, and `occurredAt`. Later the team wants to add `previousStatus` for observability, while older events still exist in the database/registry or in payloads from external systems.
 
 ~~~mermaid
 flowchart LR
-    V1["Event v1<br/>currentStatus"] --> D["Consumer đọc sự kiện"]
+    V1["Event v1<br/>currentStatus"] --> D["Consumer reads event"]
     V2["Event v2<br/>currentStatus + previousStatus?"] --> D
-    D --> C{"Có previousStatus?"}
-    C -->|Có| K["Sử dụng chuyển trạng thái đầy đủ"]
-    C -->|Không| U["Đánh dấu unknown<br/>không đoán"]
+    D --> C{"Has previousStatus?"}
+    C -->|Yes| K["Use full state transition"]
+    C -->|No| U["Mark unknown<br/>do not guess"]
 ~~~
 
-Quy trình thay đổi contract an toàn gồm:
+A safe contract evolution workflow includes:
 
-1. **Xác nhận ý nghĩa trường mới.** `previousStatus` có nghĩa “trạng thái trước khi chuyển”, chứ không phải “trạng thái gần nhất khi listener chạy”.
-2. **Định nghĩa giá trị khi dữ liệu v1 không có.** Consumer v2 hiểu vắng mặt hoặc `null` là **unknown**. Không tạo dữ liệu lịch sử giả.
-3. **Đánh giá constructor/binary compatibility.** Thêm thành phần vào Java `record` thay đổi canonical constructor, nên code producer/consumer gọi constructor cũ có thể phải sửa hoặc cần overload/phương án tương thích.
-4. **Đánh giá wire/storage compatibility.** Nếu event lưu trong Event Publication Registry hoặc externalize, phải kiểm thử việc deserialize bản ghi cũ bằng phiên bản mới; việc thêm nullable field **không bảo đảm** serializer của mọi backend tự tương thích.
-5. **Triển khai consumer chấp nhận cả dạng cũ và mới trước khi bắt buộc producer phát field mới** nếu có nhiều phiên bản hệ thống cùng chạy hoặc có event lưu bền.
-6. **Kiểm thử event round trip qua chính serializer đang dùng**, bằng payload v1, payload v2, null tường minh, giá trị enum sai và dữ liệu bắt buộc bị thiếu.
+1. **Confirm the new field's semantics.** `previousStatus` means "status prior to the transition," not "latest status when the listener ran."
+2. **Define the value when v1 data omits it.** A v2 consumer treats absence or `null` as **unknown**. Never fabricate historical data.
+3. **Evaluate constructor/binary compatibility.** Adding a component to a Java `record` changes its canonical constructor, so producer/consumer code calling the old constructor may need updates or an overload/compatibility plan.
+4. **Evaluate wire/storage compatibility.** If events are stored in the Event Publication Registry or externalized, test deserializing old records with the new version; adding a nullable field **does not guarantee** every backend serializer is automatically compatible.
+5. **Deploy consumers that accept both old and new shapes before requiring producers to emit the new field** when multiple versions coexist or events are durably persisted.
+6. **Test event round trips through your actual serializer**, using v1 payloads, v2 payloads, explicit nulls, invalid enum values, and missing required data.
 
-| Thay đổi contract | Rủi ro | Hướng xử lý thường phù hợp |
+| Contract Change | Risk | Commonly Appropriate Approach |
 | --- | --- | --- |
-| Thêm field bổ trợ nullable | Constructor thay đổi; event cũ thiếu field | Consumer có fallback rõ; kiểm thử serializer và mã gọi |
-| Đổi field tùy chọn thành bắt buộc | Event cũ có thể thiếu | Version event, migration/upcaster hoặc duy trì hỗ trợ v1 |
-| Đổi ý nghĩa `null` | Consumer có thể diễn giải sai | Tránh đổi âm thầm; công bố phiên bản/loại event mới |
-| Đổi tên field | Bản ghi cũ không còn khớp | Giữ alias tương thích nếu thư viện hỗ trợ, hoặc migration |
-| Đổi tên/loại bỏ enum constant | Deserialization event cũ có thể thất bại | Chiến lược version/mapping; không xóa giá trị đang lưu |
-| Thêm trạng thái enum mới | Consumer cũ không biết trạng thái | Fallback chính sách, nâng cấp consumer hoặc event version |
+| Adding a nullable supplementary field | Constructor changes; legacy events lack the field | Consumer has clear fallback; test serializer and callers |
+| Changing an optional field to required | Legacy events may omit it | Version event, migrate/upcast, or retain v1 support |
+| Changing the meaning of `null` | Consumers may misinterpret it | Avoid silent changes; publish a new version/event type |
+| Renaming a field | Old records no longer match | Keep compatibility alias if library supports, or migrate |
+| Renaming/removing an enum constant | Deserializing old events may fail | Versioning/mapping strategy; do not delete persisted values |
+| Adding a new enum status | Old consumers do not recognize the status | Fallback policy, upgrade consumers, or version event |
 
-Với event thuộc **API công khai của module**, cả hợp đồng Java và dữ liệu bền vững đều phải được xem xét. Dù Spring Modulith chạy trong một JVM, sự kiện còn chưa xử lý có thể sống qua một lần triển khai ứng dụng và được phục hồi bằng phiên bản code mới.
+For events in a module's **public API**, consider both the Java contract and durable data. Even though Spring Modulith runs inside a single JVM, unprocessed events can survive an application deployment and be recovered by new code.
 
-## 9. Optional state không phải optional event delivery
+## 9. Optional State Is Not Optional Event Delivery
 
-Hai khái niệm này độc lập:
+These two concepts are independent:
 
-- **Trường trạng thái tùy chọn:** một thuộc tính event hợp lệ có thể vắng mặt theo quy ước (ví dụ `previousStatus`).
-- **Giao sự kiện đáng tin cậy:** một event đã phát cần đến được transactional listener hoặc có dấu vết để xử lý lại khi thất bại.
+- **Optional state field:** a valid event attribute that may be omitted by convention (e.g., `previousStatus`).
+- **Reliable event delivery:** an emitted event must reach transactional listeners or leave a record for reprocessing on failure.
 
-Event Publication Registry của Spring Modulith có thể ghi bản ghi publication tương ứng với từng transactional listener, theo dõi hoàn tất và giúp xác định publication chưa được xử lý. Để có tính bền vững, phải cấu hình implementation lưu trữ phù hợp (chẳng hạn JDBC/JPA) cùng transaction và schema/database cần thiết. Chỉ dùng `@ApplicationModuleListener` **không tự làm mọi event được ghi bền vững**.
+Spring Modulith's Event Publication Registry can record publication entries per transactional listener, track completion, and identify unprocessed publications. To achieve durability, configure an appropriate storage implementation (such as JDBC/JPA) along with the required transactions and database schema. Using `@ApplicationModuleListener` alone **does not automatically make every event durably persisted**.
 
-Giả sử `OrderStatusChanged` có `previousStatus = null` và listener đã xử lý gửi email nhưng gặp sự cố trước khi registry ghi completion. Khi publication được phát lại:
+Suppose `OrderStatusChanged` has `previousStatus = null`, and a listener sends an email but fails before the registry records completion. When the publication is replayed:
 
-- Payload logic vẫn phải diễn tả cùng event: `eventId`, `orderId`, `currentStatus`, `previousStatus` và `correlationId` không được thay tùy tiện.
-- `previousStatus` vẫn là **unknown**; retry không có nghĩa hệ thống bỗng biết dữ liệu đã thiếu.
-- Listener phải idempotent với tác động của mình, ví dụ ràng buộc duy nhất khi ghi trạng thái gửi email, hoặc idempotency key tại dịch vụ bên ngoài.
-- Correlation ID giúp nối log lần phát đầu với lần retry; nó **không phải** khóa deduplicate cho mọi event thuộc cùng workflow.
-- Lỗi dữ liệu thiếu không thể bổ sung được không nên được retry vô hạn như lỗi mạng tạm thời. Cần chính sách phân loại, cảnh báo và đối soát.
+- The logical payload must still describe the same event: `eventId`, `orderId`, `currentStatus`, `previousStatus`, and `correlationId` must not be altered arbitrarily.
+- `previousStatus` remains **unknown**; a retry does not mean the system suddenly knows missing historical data.
+- The listener must be idempotent regarding its effects, e.g., a unique constraint when recording email-send status, or an idempotency key at the external service.
+- Correlation ID helps tie initial delivery logs to retry logs; it is **not** a deduplication key for all events in the same workflow.
+- Unrecoverable missing-data errors should not be retried indefinitely like transient network glitches. Classify, alert, and reconcile them.
 
-Registry giảm nguy cơ thất lạc publication, nhưng **không bảo đảm exactly-once cho side effect bên ngoài**. Khi một email đã gửi thành công nhưng trạng thái hoàn tất chưa được lưu, listener có thể bị gọi lại. Quy tắc chống trùng nằm ở module tiêu thụ.
+The registry lowers the risk of losing publications, yet **does not guarantee exactly-once external side effects**. If an email succeeds but completion status fails to persist, the listener may be invoked again. Deduplication rules belong in the consuming module.
 
-## 10. Kiểm thử contract và giá trị tùy chọn
+## 10. Testing Contracts and Optional Values
 
-Kiểm thử chỉ tình huống “đủ mọi field” là chưa đủ. Với một field có thể vắng mặt, cần xác minh cả **điều gì được cho phép**, **điều gì bị từ chối** và **consumer được làm gì khi dữ liệu thiếu**.
+Testing only the "all fields populated" case is insufficient. When a field can be absent, verify **what is allowed**, **what is rejected**, and **what consumers may do when data is missing**.
 
-| Kịch bản | Kết quả mong muốn |
+| Scenario | Expected Outcome |
 | --- | --- |
-| Event có `currentStatus = CONFIRMED` và `previousStatus = CREATED` | Consumer hiểu đầy đủ chuyển trạng thái |
-| Event có `currentStatus = CONFIRMED` và `previousStatus = null` | Event hợp lệ; consumer không đoán trạng thái cũ |
-| Event có `currentStatus = null` | Constructor/validation từ chối |
-| Event có `previousStatus = currentStatus` | Từ chối event “đã thay đổi” nhưng không có chuyển trạng thái |
-| `reasonCode` là chuỗi rỗng | Từ chối theo hợp đồng |
-| JSON v1 không chứa `previousStatus` | Consumer v2 nhận đúng semantics `unknown` nếu serializer hỗ trợ |
-| JSON có trạng thái enum không tồn tại | Báo lỗi tương thích; không tự ánh xạ sang một trạng thái hợp lệ |
-| Transaction nguồn rollback | Listener sau commit không được chạy như thể event đã hoàn tất |
-| Retry cùng event sau khi listener lỗi | Giữ semantics của `null` và không gây tác động trùng |
+| Event with `currentStatus = CONFIRMED` and `previousStatus = CREATED` | Consumer understands the full state transition |
+| Event with `currentStatus = CONFIRMED` and `previousStatus = null` | Valid event; consumer does not guess prior status |
+| Event with `currentStatus = null` | Rejected by constructor/validation |
+| Event with `previousStatus = currentStatus` | Reject "changed" event lacking an actual transition |
+| `reasonCode` is an empty string | Rejected per contract |
+| v1 JSON omits `previousStatus` | v2 consumer receives proper `unknown` semantics if serializer supports it |
+| JSON has non-existent enum status | Compatibility error raised; never silently mapped to a valid status |
+| Source transaction rolls back | After-commit listener must not execute as if committed |
+| Retrying the same event after listener failure | Preserves `null` semantics and produces no duplicate effects |
 
-### 10.1. Unit test kiểm tra bất biến của event
+### 10.1. Unit Testing Event Invariants
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -424,66 +424,66 @@ class OrderStatusChangedTest {
 }
 ~~~
 
-Đây là unit test hợp đồng trong bộ nhớ, không phải kiểm thử serializer hay transaction. Nếu dùng Jackson lưu JSON, cần test riêng với `ObjectMapper` và các module/cấu hình của ứng dụng (đặc biệt là xử lý `Instant`, enum, Java record, null/absent). Nếu dùng implementation registry khác, phải kiểm tra bằng đúng cách lưu/khôi phục mà nó dùng.
+This is an in-memory contract unit test, not a serializer or transaction test. If using Jackson for JSON storage, write dedicated tests with your application's `ObjectMapper` and modules/configuration (especially for `Instant`, enums, Java records, and null/absent handling). If using another registry implementation, test with the exact persistence/recovery mechanism it uses.
 
-### 10.2. Kiểm thử Spring Modulith và xử lý sau commit
+### 10.2. Testing Spring Modulith and After-Commit Processing
 
-Các phép kiểm thử tích hợp nên bao gồm:
+Integration tests should cover:
 
-1. Gọi publisher trong transaction rồi commit; chờ listener bất đồng bộ với timeout, kiểm tra side effect.
-2. Cho publisher rollback; kiểm tra listener `AFTER_COMMIT` không chạy.
-3. Publish event có `previousStatus = null` nhưng `currentStatus` hợp lệ; xác minh consumer theo chính sách fallback.
-4. Gây lỗi listener, kiểm tra publication chưa hoàn tất và cơ chế phục hồi đã cấu hình; xử lý lại cùng event không gây gửi thông báo trùng.
-5. Dùng payload phiên bản cũ đã lưu, chạy lại đường deserialize và listener của phiên bản mới.
-6. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để kiểm tra ranh giới phụ thuộc; `notifications` chỉ import API event công khai của `orders`.
+1. Calling the publisher inside a transaction and committing; awaiting the async listener with a timeout and checking side effects.
+2. Rolling back the publisher; verifying `AFTER_COMMIT` listeners do not run.
+3. Publishing an event with `previousStatus = null` and valid `currentStatus`; verifying the consumer's fallback policy.
+4. Failing a listener, verifying incomplete publication tracking and configured recovery; reprocessing the same event produces no duplicate notifications.
+5. Using a persisted legacy-version payload, running the new version's deserialization and listener path.
+6. Running `ApplicationModules.of(ShopApplication.class).verify()` to verify dependency boundaries; `notifications` imports only `orders`' public event API.
 
-Test sau commit phải **thực sự commit transaction nguồn**. Một test được bao bởi transaction tự rollback có thể không kích hoạt listener mặc định của `@TransactionalEventListener`. Khi dùng `@ApplicationModuleListener`, không assert ngay sau `publishEvent(...)` vì listener chạy bất đồng bộ.
+After-commit tests must **genuinely commit the source transaction**. A test wrapped in an auto-rolling-back transaction may not trigger default `@TransactionalEventListener` callbacks. With `@ApplicationModuleListener`, do not assert immediately after `publishEvent(...)` because the listener runs asynchronously.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Đưa trạng thái mới thành tùy chọn trong event “đã thay đổi trạng thái”.** Nếu không biết trạng thái mới, event không khẳng định được điều nó đặt tên. Cần sửa mô hình event hoặc luồng nghiệp vụ.
+**Making the new status optional in a "status changed" event.** If the new status is unknown, the event fails to assert what its name promises. Fix the event model or business workflow.
 
-**Coi `null` luôn là một trạng thái nghiệp vụ.** Nếu `null` có nghĩa “không biết” còn `PENDING` là trạng thái thật, phải tách bạch.
+**Treating `null` as always representing a business status.** If `null` means "unknown" while `PENDING` is a real status, separate them explicitly.
 
-**Dùng `Optional<T>` làm field payload mà không kiểm tra serializer.** `Optional` thích hợp cho API truy vấn nội bộ, nhưng việc lưu và deserialize record chứa `Optional` phụ thuộc hạ tầng và module serializer thực tế.
+**Using `Optional<T>` as a payload field without checking the serializer.** `Optional` fits internal query APIs, whereas persisting and deserializing records containing `Optional` depends on actual infrastructure and serializer modules.
 
-**Áp giá trị mặc định tùy tiện khi event cũ thiếu trường.** `previousStatus = CREATED` có thể tạo dữ liệu lịch sử sai. Cần fallback được mô tả trong contract.
+**Applying arbitrary default values when legacy events omit a field.** `previousStatus = CREATED` can corrupt historical data. Use a fallback specified in the contract.
 
-**Đổi enum hoặc đổi ý nghĩa trường mà không xét publication cũ.** Event chưa xử lý trong registry có thể bị lỗi deserialize sau khi triển khai phiên bản mới.
+**Changing enums or field semantics without considering legacy publications.** Unprocessed events in the registry may fail deserialization after deploying a new version.
 
-**Tự cho rằng event có `null` cần retry.** Trường tùy chọn được contract cho phép là dữ liệu **hợp lệ**; còn lỗi dữ liệu bắt buộc thiếu có thể là lỗi vĩnh viễn, cần cảnh báo/đối soát hơn là retry liên tục.
+**Assuming events with `null` need retries.** An optional field permitted by the contract is **valid** data; missing required fields are typically permanent defects calling for alerts/reconciliation rather than endless retries.
 
-**Dùng một event với hàng chục trường tùy chọn và tên quá chung.** Khi các tổ hợp giá trị thể hiện các sự thật nghiệp vụ khác nhau, tách thành event chuyên biệt sẽ dễ hiểu và an toàn hơn.
+**Using a single generic event with dozens of optional fields.** When combinations represent distinct business facts, splitting into dedicated events is clearer and safer.
 
-**Dùng dữ liệu hiện tại để suy diễn trạng thái quá khứ.** Sau khi listener chạy trễ hoặc retry, đơn hàng có thể đã chuyển tiếp sang trạng thái khác. Chỉ tra cứu hiện tại nếu logic nghiệp vụ chấp nhận sự khác biệt thời điểm.
+**Using current data to infer past state.** When a listener runs late or retries, the order may have already moved to another status. Query current state only if business logic tolerates the time skew.
 
-## 12. Bài thực hành: hợp đồng trạng thái đơn hàng có trường tùy chọn
+## 12. Hands-On Exercise: Order Status Contract with Optional Fields
 
-Thiết kế module `orders` phát `OrderStatusChanged`; module `notifications` gửi xác nhận khi đơn chuyển sang `CONFIRMED`; module `analytics` dùng trạng thái trước để đo tỉ lệ chuyển đổi.
+Design module `orders` to emit `OrderStatusChanged`, module `notifications` to send confirmations when an order reaches `CONFIRMED`, and module `analytics` to use previous status for conversion-rate metrics.
 
-Yêu cầu thực hiện:
+Requirements:
 
-1. Công bố `OrderStatus` cùng `OrderStatusChanged` trong API của `orders`. Bắt buộc `currentStatus`, `orderId`, `eventId`, `correlationId` và `occurredAt`; cho phép `previousStatus` và `reasonCode` vắng mặt theo quy ước rõ ràng.
-2. Trong publisher, phát event sau khi áp dụng chuyển trạng thái hợp lệ trong transaction; không phát event khi đơn vốn đã ở trạng thái mục tiêu.
-3. Viết listener `notifications` dùng `@ApplicationModuleListener`. Nếu `currentStatus = CONFIRMED` thì gửi xác nhận, bất kể `previousStatus` biết hay không; triển khai idempotency.
-4. Viết consumer `analytics` có nhánh xử lý “previous status unknown”: ghi số lượng event không đủ dữ liệu hoặc chuyển đối soát, tránh mặc định `CREATED`.
-5. Tạo hai payload JSON đại diện cho v1 (chỉ có trạng thái mới) và v2 (thêm trạng thái cũ); kiểm thử deserialize vào consumer v2 bằng serializer được cấu hình thực tế.
-6. Thử rollback, gửi lại event và mô phỏng listener thất bại. Xác minh kết quả đã commit, publication, log và dữ liệu cuối cùng.
+1. Expose `OrderStatus` and `OrderStatusChanged` in `orders`' public API. Require `currentStatus`, `orderId`, `eventId`, `correlationId`, and `occurredAt`; allow `previousStatus` and `reasonCode` to be absent under clear conventions.
+2. In the publisher, emit the event after applying a valid state transition inside a transaction; do not emit when the order is already in the target status.
+3. Write a `notifications` listener using `@ApplicationModuleListener`. Send confirmation whenever `currentStatus = CONFIRMED`, regardless of whether `previousStatus` is known; implement idempotency.
+4. Write an `analytics` consumer with an explicit "previous status unknown" branch: count events lacking sufficient data or route to reconciliation instead of defaulting to `CREATED`.
+5. Create two JSON payloads representing v1 (new status only) and v2 (adding previous status); test deserializing into the v2 consumer using your configured serializer.
+6. Test rollback, event replay, and simulated listener failure. Verify committed results, publications, logs, and final data.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- Vì sao `previousStatus` có thể tùy chọn trong `OrderStatusChanged` nhưng `currentStatus` không thể?
-- Trường `null` có giống với enum `PENDING` không? Khi nào nên dùng một enum mới?
-- Khi event cũ bị retry sau khi thay phiên bản, có thể “điền bừa” trạng thái trước từ bản ghi đơn hàng hiện tại không?
-- Vì sao Event Publication Registry và idempotency của listener là hai cơ chế bổ sung cho nhau?
+- Why can `previousStatus` be optional in `OrderStatusChanged` while `currentStatus` cannot?
+- Is a `null` field the same as a `PENDING` enum value? When should you introduce a new enum value?
+- When a legacy event is retried after a version change, can you "fill in" its previous status from the current order record?
+- Why are the Event Publication Registry and listener idempotency complementary mechanisms?
 
-## 13. Kết luận
+## 13. Conclusion
 
-**Trạng thái tùy chọn là một quyết định về ngữ nghĩa hợp đồng**, không đơn thuần là chọn `Optional` hay cho phép Java `null`. Một event phải vẫn mô tả chính xác sự thật nghiệp vụ khi field tùy chọn vắng mặt. Với `OrderStatusChanged`, trạng thái mới là bắt buộc; trạng thái trước có thể không biết và consumer phải xử lý theo quy tắc đã thống nhất.
+**Optional state is a contract-semantics decision**, not merely choosing `Optional` or allowing Java `null`. An event must still accurately describe a business fact when optional fields are absent. In `OrderStatusChanged`, the new status is mandatory; the prior status may be unknown, and consumers must handle it under agreed rules.
 
-Trong Spring Modulith, hợp đồng này còn phải hoạt động đúng khi listener chạy sau commit, khi publication được lưu bền, khi retry, và khi ứng dụng nâng cấp phiên bản. Hãy kiểm tra chặt field bắt buộc, mô tả rõ nghĩa của absent/null, giữ event bất biến, xử lý idempotent và kiểm thử với dữ liệu đã lưu. Những lựa chọn ấy giúp các module phát triển độc lập mà không làm sai ý nghĩa dữ liệu khi sự kiện đi qua nhiều ranh giới nghiệp vụ.
+In Spring Modulith, this contract must also hold when listeners run after commit, when publications are durably persisted, during retries, and across application upgrades. Enforce strict checks on required fields, clearly document absent/null semantics, keep events immutable, handle delivery idempotently, and test against persisted payloads. These practices let modules evolve independently without corrupting data semantics as events cross business boundaries.
 
-**Tài liệu chính thức để đọc thêm:**
+**Official Documentation for Further Reading:**
 
 - [Spring Modulith — Application Events](https://docs.spring.io/spring-modulith/reference/events.html)
 - [Spring Modulith — Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)

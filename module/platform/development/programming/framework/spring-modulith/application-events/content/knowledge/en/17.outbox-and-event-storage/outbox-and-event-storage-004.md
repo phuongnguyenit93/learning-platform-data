@@ -1,47 +1,47 @@
-# Đọc event từ outbox
+# Reading Events from the Outbox
 
-Outbox là nơi ứng dụng lưu bền vững các sự kiện cần chuyển tiếp sau khi một giao dịch nghiệp vụ hoàn tất. Thành phần đọc outbox lấy những bản ghi đang chờ, chuyển chúng đến đích nhận, rồi cập nhật trạng thái để hệ thống biết sự kiện nào đã được xử lý. Cách làm này giúp ứng dụng không mất sự kiện khi tiến trình dừng giữa lúc ghi dữ liệu nghiệp vụ và lúc gửi thông điệp.
+An outbox is where an application durably stores events that need to be forwarded after a business transaction completes. The component reading the outbox picks up pending records, forwards them to the destination, and updates their status so the system knows which events have been processed. This prevents losing events when the process stops between writing business data and sending messages.
 
-Trong Spring Modulith cần phân biệt **outbox do ứng dụng tự xây dựng** với **Event Publication Registry**. Outbox thường phục vụ việc chuyển sự kiện qua ranh giới tiến trình, chẳng hạn từ cơ sở dữ liệu sang message broker. Event Publication Registry theo dõi việc giao một application event đến từng transactional event listener trong ứng dụng. Registry cung cấp khả năng lưu lại publication chưa hoàn tất và gửi lại khi cần; nó có thể đáp ứng nhu cầu giao sự kiện bền vững giữa các module mà không cần tự truy vấn bảng lưu trữ nội bộ. Hai cơ chế có ý tưởng gần nhau nhưng khác mục tiêu và giao kèo vận hành.
+In Spring Modulith, distinguish between an **application-built outbox** and the **Event Publication Registry**. An outbox typically serves to transfer events across process boundaries, such as from a database to a message broker. The Event Publication Registry tracks delivery of an application event to each transactional event listener within the application. The registry provides the ability to store incomplete publications and resubmit them when needed; it can satisfy durable event delivery between modules without manually querying internal storage tables. Both mechanisms share similar ideas but have different goals and operational contracts.
 
-## 1. Outbox lưu điều gì?
+## 1. What Does the Outbox Store?
 
-Khi một use case thay đổi trạng thái nghiệp vụ và phát sinh sự kiện, ứng dụng ghi cả hai thay đổi trong cùng một transaction:
+When a use case changes business state and emits an event, the application records both changes in the same transaction:
 
-1. Lưu trạng thái nghiệp vụ, ví dụ đơn hàng chuyển sang `CONFIRMED`.
-2. Thêm một bản ghi outbox mô tả sự kiện `OrderConfirmed`.
-3. Commit transaction.
+1. Save the business state, for example transitioning an order to `CONFIRMED`.
+2. Insert an outbox record describing the `OrderConfirmed` event.
+3. Commit the transaction.
 
-Nếu transaction rollback, cả thay đổi nghiệp vụ lẫn bản ghi outbox đều không tồn tại. Nếu commit thành công nhưng ứng dụng dừng trước khi gửi sự kiện, bản ghi outbox vẫn còn để relay đọc lại sau khi khởi động.
+If the transaction rolls back, neither the business change nor the outbox record exists. If the commit succeeds but the application stops before sending the event, the outbox record remains for the relay to read after startup.
 
-Một bản ghi outbox thường có các thông tin sau. Tên cột và kiểu dữ liệu cụ thể phụ thuộc cơ sở dữ liệu và thiết kế của ứng dụng.
+An outbox record typically contains the following fields. Exact column names and data types depend on the database and application design.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `event_id` | Định danh duy nhất, ổn định của sự kiện; dùng để phát hiện bản tin trùng. |
-| `aggregate_type`, `aggregate_id` | Loại và định danh đối tượng nghiệp vụ tạo ra sự kiện. |
-| `event_type` | Tên loại sự kiện theo hợp đồng đã công bố. |
-| `payload` | Nội dung sự kiện ở định dạng trao đổi như JSON. |
-| `schema_version` | Phiên bản cấu trúc payload để hỗ trợ thay đổi hợp đồng. |
-| `occurred_at` | Thời điểm sự kiện xảy ra trong nghiệp vụ. |
-| `status` | Trạng thái chuyển tiếp, ví dụ `PENDING`, `PROCESSING`, `PUBLISHED` hoặc `FAILED`. |
-| `attempts`, `next_attempt_at` | Số lần thử và thời điểm sớm nhất được phép thử lại. |
-| `published_at`, `last_error` | Thời điểm gửi thành công và thông tin lỗi gần nhất nếu có. |
+| `event_id` | Unique, stable identifier of the event; used to detect duplicate messages. |
+| `aggregate_type`, `aggregate_id` | Type and identifier of the business object that produced the event. |
+| `event_type` | Event type name according to the published contract. |
+| `payload` | Event content in an interchange format such as JSON. |
+| `schema_version` | Payload structure version to support contract evolution. |
+| `occurred_at` | Timestamp when the event occurred in the domain. |
+| `status` | Forwarding status, such as `PENDING`, `PROCESSING`, `PUBLISHED`, or `FAILED`. |
+| `attempts`, `next_attempt_at` | Attempt count and earliest timestamp allowed for the next retry. |
+| `published_at`, `last_error` | Timestamp of successful delivery and the latest error details, if any. |
 
-`event_id` nên được tạo một lần và giữ nguyên qua mọi lần retry. Payload nên mô tả sự kiện đã xảy ra, chẳng hạn `OrderConfirmed`, thay vì chỉ mô tả một lệnh như `ConfirmOrder`. Không nên lưu đối tượng Java bằng cơ chế tuần tự hóa phụ thuộc lớp hoặc phiên bản runtime; một định dạng có hợp đồng rõ ràng giúp consumer đọc được dữ liệu sau khi ứng dụng nâng cấp. Chỉ đưa vào payload những dữ liệu consumer thực sự cần và áp dụng quy tắc bảo vệ dữ liệu nhạy cảm.
+`event_id` should be generated once and remain unchanged across all retries. The payload should describe an event that occurred, such as `OrderConfirmed`, rather than just a command like `ConfirmOrder`. Do not store Java objects using serialization mechanisms tied to classes or runtime versions; a contract-driven format allows consumers to read data after application upgrades. Include only the data consumers genuinely need in the payload and apply sensitive-data protection rules.
 
-## 2. Luồng đọc và chuyển tiếp
+## 2. Reading and Forwarding Flow
 
-Một relay đọc outbox thường thực hiện bốn bước:
+A relay reading an outbox typically performs four steps:
 
-1. **Claim bản ghi:** chọn một nhóm sự kiện đến hạn và đánh dấu chúng thuộc quyền xử lý của worker hiện tại.
-2. **Chuyển tiếp:** gửi payload đến broker hoặc adapter đích bằng `event_id` làm message key hoặc idempotency key khi giao thức hỗ trợ.
-3. **Xác nhận:** chỉ đánh dấu `PUBLISHED` sau khi đích nhận xác nhận gửi thành công.
-4. **Lên lịch thử lại:** nếu gặp lỗi tạm thời, lưu số lần thử và thời điểm retry tiếp theo; nếu lỗi không thể khắc phục tự động, chuyển sang trạng thái cần can thiệp.
+1. **Claim records:** select a batch of due events and mark them as owned by the current worker.
+2. **Forward:** send the payload to the destination broker or adapter using `event_id` as the message key or idempotency key when supported by the protocol.
+3. **Confirm:** mark `PUBLISHED` only after the destination acknowledges successful delivery.
+4. **Schedule retry:** on transient errors, record the attempt count and next retry timestamp; on errors that cannot self-heal, transition to a state requiring intervention.
 
-Việc claim phải tránh để nhiều worker xử lý cùng một bản ghi đồng thời. Với cơ sở dữ liệu hỗ trợ khóa hàng, có thể dùng `SELECT ... FOR UPDATE SKIP LOCKED` trong một transaction ngắn. Một cách triển khai khác là cập nhật trạng thái có điều kiện và kiểm tra số hàng được cập nhật. Cú pháp chính xác tùy hệ quản trị cơ sở dữ liệu.
+Claiming must prevent multiple workers from processing the same record concurrently. On databases supporting row locking, you can use `SELECT ... FOR UPDATE SKIP LOCKED` inside a short transaction. Another approach is a conditional status update checking the affected row count. Exact syntax depends on the database engine.
 
-Ví dụ SQL dưới đây minh họa ý tưởng claim theo lô; cần điều chỉnh cú pháp và chiến lược khóa theo cơ sở dữ liệu thực tế:
+The SQL example below illustrates batched claiming; adapt syntax and locking strategy to your actual database:
 
 ```sql
 BEGIN;
@@ -54,19 +54,19 @@ ORDER BY created_at, event_id
 LIMIT 100
 FOR UPDATE SKIP LOCKED;
 
--- Cập nhật các event_id vừa chọn thành PROCESSING,
--- đồng thời ghi worker_id và thời hạn lease.
+-- Update the selected event_id rows to PROCESSING,
+-- recording worker_id and lease expiration.
 
 COMMIT;
 ```
 
-Worker nên giữ transaction claim ngắn và thực hiện lời gọi mạng sau khi transaction đã commit. Nếu giữ khóa cơ sở dữ liệu trong suốt thời gian chờ broker, một broker chậm có thể làm tăng thời gian khóa, gây nghẽn các giao dịch ghi và giảm khả năng xử lý song song.
+Workers should keep the claim transaction short and make network calls after the transaction has committed. Holding database locks while waiting on the broker can allow a slow broker to lengthen lock durations, stall write transactions, and reduce concurrency.
 
-Trạng thái `PROCESSING` cần có lease hoặc thời hạn sở hữu. Nếu worker bị dừng đột ngột, một tiến trình phục hồi có thể đưa bản ghi có lease hết hạn trở lại hàng đợi. Nếu không có cơ chế này, bản ghi bị claim có thể mắc kẹt vô thời hạn.
+The `PROCESSING` state needs a lease or ownership timeout. If a worker stops abruptly, a recovery process can return records with expired leases to the queue. Without this mechanism, claimed records could remain stuck indefinitely.
 
-## 3. Ghi sự kiện cùng transaction nghiệp vụ
+## 3. Writing Events in the Business Transaction
 
-Ví dụ sau mô tả một use case ghi đơn hàng và sự kiện outbox trong cùng transaction. `OutboxRepository` là thành phần do ứng dụng định nghĩa; chi tiết lưu trữ không phụ thuộc vào API của Spring Modulith.
+The following example illustrates a use case writing an order and an outbox event in the same transaction. `OutboxRepository` is an application-defined component; storage details do not depend on Spring Modulith's API.
 
 ```java
 public record OrderConfirmed(
@@ -115,9 +115,9 @@ public class ConfirmOrderService {
 }
 ```
 
-Ví dụ giả định `orders` và `outbox` cùng tham gia một transaction manager và cùng một transaction cơ sở dữ liệu. Nếu ghi hai nơi không có chung ranh giới transaction, bảo đảm nguyên tử của outbox không còn đúng; khi đó cần một thiết kế phối hợp khác.
+The example assumes `orders` and `outbox` participate in the same transaction manager and the same database transaction. If the two writes do not share a transaction boundary, the outbox's atomicity guarantee no longer holds; a different coordination design is then required.
 
-Relay có thể được gọi định kỳ bằng scheduler hoặc chạy liên tục theo cơ chế polling. Nên tách phần lấy bản ghi khỏi phần chuyển tiếp để dễ thay adapter đích và kiểm thử:
+The relay can be invoked periodically by a scheduler or run continuously via polling. Separate fetching records from dispatching them to make swapping destination adapters and testing easier:
 
 ```java
 public interface OutboxDispatcher {
@@ -158,13 +158,13 @@ public class OutboxRelay {
 }
 ```
 
-Đây là khung minh họa: `claimBatch`, `markPublished` và `scheduleRetry` phải được triển khai với transaction, lease, bộ đếm retry và chính sách lỗi phù hợp. Trong hệ thống thực, không nên bắt mọi exception rồi retry vô hạn. Lỗi tạm thời như timeout có thể thử lại; lỗi hợp đồng như payload không hợp lệ cần được đưa vào luồng xử lý lỗi có chủ đích.
+This is an illustrative skeleton: `claimBatch`, `markPublished`, and `scheduleRetry` must be implemented with appropriate transactions, leases, retry counters, and error policies. In a production system, do not catch every exception and retry forever. Transient failures such as timeouts can be retried; contract errors such as invalid payloads should be routed to an explicit error-handling workflow.
 
-## 4. Đọc publication trong Spring Modulith
+## 4. Reading Publications in Spring Modulith
 
-Với application event được giao đến các module trong cùng ứng dụng, Spring Modulith cung cấp Event Publication Registry. Registry theo dõi publication theo từng listener đủ điều kiện, lưu trạng thái publication và ghi nhận khi listener hoàn tất. Nhờ vậy, nếu listener lỗi hoặc tiến trình dừng trước khi publication được đánh dấu hoàn tất, publication chưa hoàn tất có thể được phát hiện và gửi lại theo cấu hình, phiên bản và chính sách vận hành của ứng dụng.
+For application events delivered to modules within the same application, Spring Modulith provides the Event Publication Registry. The registry tracks publications per eligible listener, stores publication state, and records when a listener finishes. Thus, if a listener fails or the process stops before a publication is marked completed, incomplete publications can be detected and re-sent according to the application's configuration, version, and operational policy.
 
-Một listener trong module có thể khai báo bằng `@ApplicationModuleListener`:
+A module listener can be declared with `@ApplicationModuleListener`:
 
 ```java
 @Component
@@ -183,9 +183,9 @@ public class InventoryEventListener {
 }
 ```
 
-`@ApplicationModuleListener` là lựa chọn phù hợp cho listener theo mô hình Spring Modulith; annotation này thiết lập cách xử lý bất đồng bộ và transaction cho listener theo cơ chế của framework. Cần bảo đảm listener có thể được chạy lại an toàn vì lỗi sau khi thực hiện một phần công việc có thể khiến publication được gửi lại.
+`@ApplicationModuleListener` is the idiomatic choice for listeners following the Spring Modulith model; this annotation sets up asynchronous execution and transaction handling for the listener according to the framework's mechanism. Ensure the listener can be safely re-executed, because a failure after doing partial work may cause the publication to be re-sent.
 
-Khi cần kiểm tra publication chưa hoàn tất, có thể dùng API `EventPublicationRegistry` thay vì phụ thuộc trực tiếp vào cấu trúc bảng của adapter lưu trữ:
+When inspecting incomplete publications, you can use the `EventPublicationRegistry` API rather than coupling directly to the storage adapter's table structure:
 
 ```java
 @Component
@@ -203,22 +203,22 @@ public class PublicationInspector {
 }
 ```
 
-Đoạn mã trên minh họa cách lấy danh sách publication chưa hoàn tất. Cách đọc chi tiết thuộc tính, lọc, resubmit và cấu hình lưu trữ cần theo API của phiên bản Spring Modulith mà ứng dụng đang sử dụng. Không nên cập nhật trực tiếp bản ghi registry bằng SQL để ép hoàn tất hoặc xóa lỗi; thao tác đó có thể làm mất khả năng khôi phục và bỏ qua quy tắc của framework.
+The snippet above illustrates retrieving the list of incomplete publications. Reading detailed attributes, filtering, resubmitting, and storage configuration must follow the API of the Spring Modulith version used by the application. Do not directly update registry records via SQL to force completion or erase errors; doing so can break recoverability and bypass framework rules.
 
-Registry và outbox tùy biến giải quyết hai phạm vi khác nhau:
+The registry and a custom outbox address two different scopes:
 
-| Nhu cầu | Cách tiếp cận phù hợp |
+| Need | Suitable approach |
 | --- | --- |
-| Giao application event đến transactional listener giữa các module trong cùng ứng dụng | Dùng Spring Modulith Event Publication Registry và listener theo convention của framework. |
-| Chuyển sự kiện từ database sang broker hoặc hệ thống bên ngoài | Dùng outbox và relay, hoặc một tích hợp chuyên biệt có cùng bảo đảm nguyên tử. |
-| Kiểm tra publication nội bộ còn dang dở | Dùng API registry và công cụ quan sát được cấu hình cho ứng dụng. |
-| Đọc, claim, phân phối và quản lý vòng đời message theo hợp đồng riêng | Dùng repository/relay outbox do ứng dụng sở hữu. |
+| Deliver application events to transactional listeners across modules in the same application | Use the Spring Modulith Event Publication Registry and listeners following framework conventions. |
+| Transfer events from the database to a broker or external system | Use an outbox and relay, or a dedicated integration providing the same atomicity guarantee. |
+| Inspect unfinished internal publications | Use the registry API and observability tools configured for the application. |
+| Read, claim, distribute, and manage message lifecycle under a custom contract | Use an application-owned outbox repository/relay. |
 
-Nếu cần cả hai luồng, hãy xác định rõ ranh giới: application event nào được giao nội bộ, sự kiện nào được ghi thành message tích hợp để gửi ra ngoài, và thành phần nào chịu trách nhiệm retry ở mỗi chặng. Tránh để cả listener và relay cùng gửi một sự kiện ra cùng đích mà không có quy tắc chống trùng.
+If both flows are needed, define the boundary clearly: which application events are delivered internally, which events are recorded as integration messages for external delivery, and which component owns retries at each leg. Avoid having both a listener and a relay send the same event to the same destination without deduplication rules.
 
-## 5. Truy vấn để vận hành và chẩn đoán
+## 5. Queries for Operations and Diagnostics
 
-Với outbox tùy biến, một truy vấn chỉ đọc có thể giúp kiểm tra hàng đợi:
+For a custom outbox, a read-only query can help inspect the queue:
 
 ```sql
 SELECT event_id,
@@ -235,23 +235,23 @@ WHERE status IN ('PENDING', 'PROCESSING', 'FAILED')
 ORDER BY created_at, event_id;
 ```
 
-Truy vấn này là ví dụ cho schema outbox tự thiết kế, không phải cam kết về tên bảng hoặc cột của Event Publication Registry. Khi sử dụng adapter của Spring Modulith, hãy xem tài liệu của đúng adapter và phiên bản để biết cách quan sát dữ liệu. Không dùng câu lệnh cập nhật/xóa trực tiếp để thay thế API quản lý publication.
+This query is an example for a self-designed outbox schema, not a guarantee of table or column names for the Event Publication Registry. When using a Spring Modulith adapter, consult the documentation for that exact adapter and version to see how to inspect data. Do not use direct update/delete statements to replace the publication management API.
 
-Các chỉ số vận hành hữu ích gồm:
+Useful operational metrics include:
 
-- Số lượng event `PENDING`, `PROCESSING` và `FAILED`.
-- Tuổi của event chờ lâu nhất, vì số lượng nhỏ vẫn có thể che giấu một event bị kẹt.
-- Tốc độ đọc, tốc độ publish thành công và độ trễ từ `occurred_at` đến `published_at`.
-- Số lần retry, tỷ lệ lỗi theo event type và số event chuyển sang dead-letter.
-- Số lease hết hạn hoặc số lần worker phải claim lại bản ghi.
+- Count of `PENDING`, `PROCESSING`, and `FAILED` events.
+- Age of the oldest waiting event, because a small count can still hide a stuck event.
+- Read rate, publish success rate, and latency from `occurred_at` to `published_at`.
+- Retry counts, failure rate by event type, and number of events moved to dead-letter.
+- Expired lease count or how often workers have to reclaim records.
 
-Log nên có `event_id`, `aggregate_id`, `event_type`, worker, lần thử và correlation/trace id. Không ghi toàn bộ payload nếu payload chứa dữ liệu nhạy cảm hoặc có dung lượng lớn.
+Logs should include `event_id`, `aggregate_id`, `event_type`, worker, attempt number, and correlation/trace ID. Do not log full payloads if they contain sensitive data or are very large.
 
-## 6. Bảo đảm xử lý đúng khi có lỗi
+## 6. Ensuring Correct Processing Under Failures
 
-Outbox thường cung cấp giao nhận **ít nhất một lần**. Một tình huống phổ biến là relay gửi message thành công, nhưng tiến trình dừng trước khi cập nhật `PUBLISHED`. Khi chạy lại, relay gửi cùng message thêm lần nữa. Không thể giả định chỉ có một lần gửi nếu việc gửi đến broker và cập nhật database không nằm trong cùng một giao dịch nguyên tử.
+An outbox typically provides **at-least-once** delivery. A common scenario is that the relay sends a message successfully, but the process stops before updating `PUBLISHED`. On restart, the relay sends the same message again. You cannot assume single delivery if sending to the broker and updating the database are not in the same atomic transaction.
 
-Consumer vì vậy cần idempotent. Một cách làm là lưu `event_id` đã xử lý trong bảng inbox có ràng buộc unique, đồng thời thực hiện thay đổi nghiệp vụ và ghi nhận inbox trong cùng transaction:
+Consumers must therefore be idempotent. One approach is storing processed `event_id` values in an inbox table with a unique constraint while performing business changes and recording the inbox entry in the same transaction:
 
 ```java
 @Transactional
@@ -265,44 +265,44 @@ public void handle(OrderConfirmed event) {
 }
 ```
 
-Trong triển khai thực tế, cần bảo đảm việc kiểm tra và ghi inbox không tạo race condition giữa hai consumer đồng thời; ràng buộc unique ở database là lớp bảo vệ quan trọng. Nếu xử lý nghiệp vụ thất bại, transaction phải rollback cả thay đổi nghiệp vụ lẫn bản ghi inbox để lần giao lại có thể thử lại.
+In production implementations, ensure checking and writing to the inbox do not create a race condition between two concurrent consumers; a database unique constraint is an essential safeguard. If business processing fails, the transaction must roll back both the business change and the inbox record so redelivery can retry.
 
-Các nguyên tắc vận hành khác:
+Other operational principles:
 
-- **Retry có giới hạn:** dùng exponential backoff và jitter để tránh nhiều worker retry cùng lúc. Phân loại lỗi tạm thời và lỗi không thể tự khắc phục.
-- **Dead-letter và redrive:** lưu thông tin lỗi đủ để điều tra; cho phép sửa nguyên nhân rồi gửi lại có kiểm soát. Không âm thầm bỏ event lỗi.
-- **Thứ tự:** nếu thứ tự theo aggregate quan trọng, lưu sequence/version trên aggregate và chỉ cho phép xử lý đúng thứ tự trong từng aggregate. `ORDER BY created_at` kết hợp nhiều worker không tự bảo đảm thứ tự hoàn tất.
-- **Lease:** đặt thời hạn xử lý và cơ chế thu hồi lease hết hạn để worker chết không giữ event mãi mãi.
-- **Batch:** chọn kích thước lô phù hợp với giới hạn broker, dung lượng payload và thời gian xử lý; lô quá lớn làm tăng thời gian giữ tài nguyên và khó phục hồi.
-- **Retention:** xác định thời gian giữ event đã publish, cách dọn dữ liệu và yêu cầu lưu vết. Không xóa bản ghi đang chờ hoặc đang được điều tra.
-- **Hợp đồng payload:** có `schema_version`, quy tắc tương thích ngược và chiến lược xử lý event type không còn được hỗ trợ.
+- **Bounded retries:** use exponential backoff and jitter to avoid many workers retrying simultaneously. Classify transient errors versus non-recoverable errors.
+- **Dead-letter and redrive:** retain enough error details for investigation; allow fixing the cause and then replaying in a controlled way. Never silently drop failed events.
+- **Ordering:** if per-aggregate ordering matters, store a sequence/version on the aggregate and allow processing only in order within each aggregate. `ORDER BY created_at` combined with multiple workers does not guarantee completion order.
+- **Leases:** set a processing timeout and a mechanism to reclaim expired leases so a dead worker does not hold an event forever.
+- **Batching:** choose a batch size suited to broker limits, payload sizes, and processing time; overly large batches increase resource hold time and complicate recovery.
+- **Retention:** define how long published events are retained, how data is cleaned up, and auditing requirements. Do not delete pending records or records under investigation.
+- **Payload contracts:** include `schema_version`, backward-compatibility rules, and a strategy for handling unsupported event types.
 
-## 7. Kiểm thử luồng đọc outbox
+## 7. Testing the Outbox Reading Flow
 
-Các kiểm thử nên tập trung vào ranh giới transaction và tình huống lỗi có thể làm mất hoặc gửi lặp sự kiện:
+Tests should focus on transaction boundaries and failure scenarios that could drop or duplicate events:
 
-1. Khi use case commit, trạng thái nghiệp vụ và outbox record cùng tồn tại.
-2. Khi use case rollback, không có outbox record cho thay đổi chưa commit.
-3. Hai worker đọc đồng thời không claim cùng một record trong cùng lease.
-4. Khi đích nhận xác nhận thành công, record chuyển sang `PUBLISHED`.
-5. Khi đích timeout hoặc worker dừng sau khi gửi, record có thể được retry và consumer không tạo tác dụng phụ trùng.
-6. Khi lease hết hạn, record có thể được worker khác tiếp nhận.
-7. Khi payload sai schema hoặc lỗi không thể retry, record đi vào trạng thái xử lý lỗi có thể quan sát.
-8. Với Spring Modulith, kiểm tra listener hoàn tất được registry ghi nhận và publication chưa hoàn tất có thể được khôi phục theo cấu hình ứng dụng.
+1. When the use case commits, both business state and the outbox record exist.
+2. When the use case rolls back, no outbox record exists for the uncommitted change.
+3. Two workers reading concurrently do not claim the same record during the same lease.
+4. When the destination confirms success, the record transitions to `PUBLISHED`.
+5. When the destination times out or the worker stops after sending, the record can be retried and the consumer produces no duplicate side effects.
+6. When a lease expires, the record can be picked up by another worker.
+7. When a payload violates the schema or encounters a non-retryable error, the record enters an observable error-handling state.
+8. With Spring Modulith, verify that completed listeners are recorded by the registry and incomplete publications can be recovered per application configuration.
 
-Kiểm thử tích hợp với cơ sở dữ liệu thật hoặc Testcontainers hữu ích cho phần khóa hàng, transaction và truy vấn claim vì các hành vi này có thể khác giữa database. Kiểm thử đơn vị vẫn phù hợp để xác minh chính sách retry, phân loại lỗi và ánh xạ payload.
+Integration tests against a real database or Testcontainers are valuable for row locking, transactions, and claim queries because these behaviors can differ across databases. Unit tests remain suitable for verifying retry policies, error classification, and payload mapping.
 
-## 8. Checklist khi triển khai
+## 8. Implementation Checklist
 
-- [ ] Ghi business state và outbox record trong cùng transaction.
-- [ ] Mỗi event có ID ổn định, event type rõ ràng và phiên bản payload.
-- [ ] Claim có khóa hoặc cập nhật có điều kiện để tránh worker tranh chấp.
-- [ ] Transaction claim ngắn; gửi ra ngoài sau khi commit claim.
-- [ ] Có lease để thu hồi record bị bỏ dở.
-- [ ] Chỉ xác nhận publish sau khi đích nhận phản hồi thành công.
-- [ ] Consumer xử lý idempotent bằng event ID và ràng buộc lưu trữ phù hợp.
-- [ ] Có retry, dead-letter, redrive và log phục vụ điều tra.
-- [ ] Có chỉ số về backlog, tuổi event, độ trễ và lỗi.
-- [ ] Đã xác định rõ phần việc của outbox tùy biến và Event Publication Registry của Spring Modulith.
+- [ ] Write business state and outbox records in the same transaction.
+- [ ] Give each event a stable ID, clear event type, and payload version.
+- [ ] Claim with locks or conditional updates to prevent worker contention.
+- [ ] Keep claim transactions short; send externally after the claim commits.
+- [ ] Use leases to reclaim abandoned records.
+- [ ] Confirm publication only after the destination responds with success.
+- [ ] Make consumers idempotent using event IDs and appropriate storage constraints.
+- [ ] Implement retries, dead-lettering, redrive, and logs for investigation.
+- [ ] Track metrics for backlog, event age, latency, and failures.
+- [ ] Clearly separate responsibilities between a custom outbox and Spring Modulith's Event Publication Registry.
 
-Đọc event từ outbox là một quy trình có trạng thái: chọn đúng bản ghi, claim an toàn, chuyển tiếp, xác nhận và phục hồi khi lỗi. Khi kết hợp ranh giới transaction rõ ràng, consumer idempotent và quan sát backlog, ứng dụng có thể giao sự kiện đáng tin cậy hơn mà vẫn giữ các module phụ thuộc vào hợp đồng sự kiện thay vì phụ thuộc trực tiếp vào chi tiết triển khai của nhau.
+Reading events from an outbox is a stateful workflow: selecting the right records, claiming safely, forwarding, confirming, and recovering on errors. Combining clear transaction boundaries, idempotent consumers, and backlog observability lets an application deliver events more reliably while keeping modules dependent on event contracts rather than each other's implementation details.

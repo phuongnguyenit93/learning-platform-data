@@ -1,26 +1,26 @@
-# Search continuation, referral và partial result trong Spring LDAP
+# Search Continuation, Referrals, and Partial Results in Spring LDAP
 
-Khi tìm kiếm LDAP trong một cây thư mục nhỏ, ứng dụng Spring LDAP thường gọi `LdapTemplate.search(...)` và nhận danh sách entry khớp filter. Nhưng trong hệ thống lớn, các nhánh dữ liệu có thể nằm ở **nhiều server hoặc naming context**. Máy chủ mà ứng dụng đang kết nối có thể trả về những entry nó quản lý và đồng thời giới thiệu thêm nơi cần tìm. Nếu client không xử lý được những hướng dẫn đó, kết quả tìm kiếm có thể **chỉ là một phần** của dữ liệu mong đợi.
+When searching LDAP in a small directory tree, a Spring LDAP application typically calls `LdapTemplate.search(...)` and receives a list of entries matching the filter. In larger systems, however, directory branches may reside across **multiple servers or naming contexts**. The server the application is connected to may return the entries it manages while referring the client elsewhere for the rest. If the client fails to handle those pointers, search results may represent **only part** of the expected data.
 
-Bài này giải thích ba khái niệm thường gặp trong **Search nâng cao**:
+This lesson explains three common concepts in **Advanced Search**:
 
-- **Search continuation reference**: thông điệp LDAP chứa địa chỉ của nơi có thể tiếp tục tìm kiếm khi một phần phạm vi thuộc nguồn khác.
-- **Referral**: chỉ dẫn tới server hoặc dịch vụ khác, có thể xuất hiện như mã kết quả của một thao tác hoặc được dùng trong continuation reference của search.
-- **Partial result**: tình huống client không nhận được đầy đủ dữ liệu theo phạm vi truy vấn, thường biểu hiện ở Java/JNDI qua `PartialResultException`.
+- **Search continuation reference**: an LDAP message containing the address where searching can continue when part of the scope belongs to another source.
+- **Referral**: a pointer to another server or service, which can appear as an operation result code or be used inside a search continuation reference.
+- **Partial result**: a situation where the client did not receive complete data for the queried scope, commonly surfaced in Java/JNDI as `PartialResultException`.
 
-Với Spring LDAP, hiểu đúng ba khái niệm này giúp thiết kế tìm kiếm theo DN, filter, scope, `ContextSource`, TLS và ACL mà không vô tình công bố kết quả thiếu là kết quả đầy đủ.
+In Spring LDAP, understanding these three concepts helps you design searches across DNs, filters, scopes, `ContextSource`, TLS, and ACLs without accidentally presenting incomplete results as complete.
 
-## 1. Bối cảnh: một cây LDAP, nhiều nơi quản lý
+## 1. Context: One LDAP Tree, Multiple Managing Locations
 
-Giả sử công ty chia dữ liệu nhân sự theo các miền thư mục:
+Suppose a company splits HR data across directory domains:
 
 ~~~text
 LDAP Server A
 dc=example,dc=org
-├── ou=people          (lưu tại Server A)
+├── ou=people          (stored on Server A)
 │   ├── uid=an
 │   └── uid=binh
-└── ou=partners        (điểm tham chiếu đến Server B)
+└── ou=partners        (reference point to Server B)
 
 LDAP Server B
 ou=partners,dc=example,dc=org
@@ -28,24 +28,24 @@ ou=partners,dc=example,dc=org
 └── uid=dung
 ~~~
 
-Ứng dụng hỏi Server A: tìm mọi entry `(objectClass=inetOrgPerson)` dưới `dc=example,dc=org` với search scope `SUBTREE`. Server A có thể tìm `an` và `binh`, nhưng không tự tìm dữ liệu `chi`, `dung` tại Server B. Thay vì gửi những entry nó không có, server có thể trả **SearchResultReference** chứa LDAP URL hướng dẫn client tới Server B.
+The application asks Server A to find all `(objectClass=inetOrgPerson)` entries under `dc=example,dc=org` with `SUBTREE` scope. Server A can find `an` and `binh`, yet cannot directly query `chi` and `dung` on Server B. Instead of sending entries it does not hold, the server may return a **SearchResultReference** containing an LDAP URL pointing the client to Server B.
 
-Nếu ứng dụng chỉ lấy hai entry tại Server A rồi công bố “toàn bộ danh sách có hai người”, kết luận đó có thể sai. Cách ứng dụng phải xử lý phụ thuộc yêu cầu: tìm **chỉ nhân viên nội bộ của Server A**, hay tìm **toàn bộ đối tượng trong tất cả nhánh**, kể cả nguồn được giới thiệu.
+If the application simply takes the two entries from Server A and announces "the entire list has two people," that conclusion can be wrong. How the application should behave depends on the requirement: searching **only internal employees on Server A**, or searching **every subject across all branches**, including referred sources.
 
-## 2. Ba loại thông điệp khi LDAP search
+## 2. Three Message Types During an LDAP Search
 
-LDAPv3 mô tả chuỗi phản hồi tìm kiếm bằng các kiểu thông điệp riêng:
+LDAPv3 models a search response sequence with distinct message types:
 
-| Thông điệp / kết quả | Khi nào xuất hiện | Ý nghĩa đối với client |
+| Message / Result | When it appears | Meaning to the client |
 | --- | --- | --- |
-| `SearchResultEntry` | Máy chủ tìm thấy entry khớp filter | Entry dữ liệu thực tế được trả về |
-| `SearchResultReference` | Máy chủ đã định vị được search base nhưng một phần đối tượng trong phạm vi tìm kiếm là dữ liệu không nằm ở nguồn mà nó sẽ tìm tiếp | Chứa một hay nhiều LDAP URL để client có thể tìm tiếp ở nguồn khác |
-| `SearchResultDone` | Máy chủ kết thúc phần xử lý search của mình | Mang LDAP result code cho phần thao tác đó; không đồng nghĩa mọi server liên quan đều đã được truy vấn |
-| `SearchResultDone` với result code `referral` | Search base không nằm tại máy chủ được hỏi nhưng máy chủ biết nơi phù hợp khác | Giới thiệu nơi thực hiện lại truy vấn, thay vì đã tìm base rồi gửi continuation references |
+| `SearchResultEntry` | Server finds an entry matching the filter | Actual data entry returned |
+| `SearchResultReference` | Server located the search base, yet part of the search scope lies outside what it will traverse directly | Contains one or more LDAP URLs so the client can continue searching another source |
+| `SearchResultDone` | Server finishes its own portion of the search | Carries the LDAP result code for that part; does not mean every related server was queried |
+| `SearchResultDone` with result code `referral` | The search base does not reside on the queried server, yet it knows a better location | Redirects where to reissue the query, instead of finding the base and emitting continuation references |
 
-Theo RFC 4511, nếu máy chủ **đã tìm được `baseObject`** nhưng không thể hoặc không muốn tìm một số entry không cục bộ, nó có thể trả một hay nhiều `SearchResultReference`. Nếu **không tìm được search base**, máy chủ không được trả continuation reference theo cách đó; nó có thể kết thúc bằng `referral` hoặc `noSuchObject`, tùy thông tin mà nó biết.
+Per RFC 4511, if the server **located the `baseObject`** yet cannot or will not search some non-local entries, it may return one or more `SearchResultReference` messages. If it **cannot locate the search base**, it must not emit continuation references that way; instead it ends with `referral` or `noSuchObject`, depending on what it knows.
 
-### 2.1. Trình tự phản hồi minh họa
+### 2.1. Illustrative Response Sequence
 
 ~~~text
 Client                           LDAP Server A               LDAP Server B
@@ -57,43 +57,43 @@ Client                           LDAP Server A               LDAP Server B
   |      ldap://server-b/...          |                            |
   |<-- SearchResultDone (success) ----|                            |
   |                                   |                            |
-  |-- SearchRequest (theo URL tham chiếu) ------------------------->|
+  |-- SearchRequest (following reference URL) --------------------->|
   |<-- SearchResultEntry(uid=chi) ---------------------------------|
   |<-- SearchResultEntry(uid=dung) --------------------------------|
   |<-- SearchResultDone (success) ---------------------------------|
 ~~~
 
-Đây là sơ đồ **luồng logic**: JNDI có thể tự theo referral khi được cấu hình, hoặc ứng dụng phải chủ động truy vấn nguồn khác. Kết quả `success` của Server A xác nhận phần tìm kiếm do Server A xử lý, nhưng **không tự xác nhận** rằng Server B đã được truy cập.
+This illustrates the **logical flow**: JNDI may follow referrals automatically when configured, or the application must explicitly query the other source. A `success` result from Server A confirms Server A's portion of the search, yet **does not by itself confirm** that Server B was ever reached.
 
-### 2.2. Continuation reference khác với paging cookie
+### 2.2. Continuation References Differ From Paging Cookies
 
-Tên “continuation” dễ bị nhầm với **phân trang kết quả**:
+The word "continuation" is easily confused with **result pagination**:
 
-| Tiêu chí | Search continuation reference | Paged results (RFC 2696) |
+| Criterion | Search continuation reference | Paged results (RFC 2696) |
 | --- | --- | --- |
-| Cần tiếp tục ở đâu? | Server hoặc nhánh LDAP khác theo LDAP URL | Phần tiếp theo của một phiên tìm kiếm có phân trang |
-| Dữ liệu điều hướng | Một hoặc nhiều LDAP URL | Cookie dạng byte do server cấp |
-| Mục tiêu | Khám phá và truy vấn phần dữ liệu không được server hiện tại tìm trực tiếp | Chia một tập kết quả lớn thành những trang |
-| Điều kiện hoàn tất | Các nguồn cần thiết đã được truy vấn thành công theo hợp đồng nghiệp vụ | Nhận được cookie rỗng ở trang cuối theo giao thức phân trang |
-| Có thể thay thế cho nhau? | Không | Không |
+| Where to continue? | Another LDAP server or branch via an LDAP URL | Next slice of a single paged search session |
+| Navigation data | One or more LDAP URLs | Server-issued byte cookie |
+| Purpose | Discover and query data not searched directly by the current server | Split a large result set into pages |
+| Completion condition | All required sources queried successfully per business contract | Empty cookie received on the final page per paging protocol |
+| Interchangeable? | No | No |
 
-Một server hoàn toàn có thể vừa trả trang kết quả vừa phát sinh continuation reference. **Cookie rỗng không chứng minh rằng mọi referral ngoài nguồn đã được theo**. Ngược lại, đi theo các continuation reference không có nghĩa là client đã lấy đủ mọi trang tại nguồn được giới thiệu.
+A server can both return paged results and emit continuation references. **An empty cookie does not prove every external referral was followed.** Conversely, following continuation references does not mean the client retrieved all pages from the referred source.
 
-## 3. Điều khiển referral của JNDI
+## 3. JNDI Referral Controls
 
-Spring LDAP sử dụng JNDI phía dưới `ContextSource`. Thuộc tính JNDI `Context.REFERRAL` (tên môi trường `java.naming.referral`) quyết định cách provider xử lý cả **referral response** lẫn **continuation references**.
+Spring LDAP uses JNDI under `ContextSource`. The JNDI property `Context.REFERRAL` (environment key `java.naming.referral`) determines how the provider handles both **referral responses** and **continuation references**.
 
-| Giá trị | Hành vi cơ bản | Hệ quả trong tìm kiếm |
+| Value | Basic behavior | Search consequences |
 | --- | --- | --- |
-| `ignore` | Không tự theo URL referral; giá trị mặc định của JNDI LDAP provider thông dụng | Có thể chỉ tìm phần cục bộ; nếu server vẫn trả referral mà provider không xử lý được, có thể phát sinh `PartialResultException` |
-| `follow` | Provider cố gắng tự đi theo referral | Có thể tìm thêm dữ liệu nhưng phụ thuộc DNS, kết nối, TLS, quyền xác thực, chính sách server và việc theo referral thành công |
-| `throw` | Provider ném `ReferralException` để caller quyết định | Có thể phục vụ nhu cầu điều phối referral thủ công ở tầng JNDI; cần quản lý các URL và context liên quan |
+| `ignore` | Does not automatically follow referral URLs; default in common JNDI LDAP providers | May search only local entries; if the server still returns a referral the provider cannot handle, `PartialResultException` may be thrown |
+| `follow` | Provider attempts to follow referrals automatically | Can retrieve additional data, subject to DNS, connectivity, TLS, auth credentials, server policy, and referral success |
+| `throw` | Provider throws `ReferralException` so the caller decides | Supports manual referral orchestration at the JNDI layer; requires managing the URLs and related contexts |
 
-Với **LDAPv3**, nhà cung cấp LDAP JNDI điển hình sẽ gửi **ManageDsaIT control** khi `Context.REFERRAL=ignore`, để server xử lý referral entry như entry thông thường thay vì tự trả referral. Tuy nhiên, nếu server không hỗ trợ cơ chế tương ứng hoặc vẫn trả continuation reference, client **vẫn có thể gặp** `PartialResultException`.
+Under **LDAPv3**, typical JNDI LDAP providers send the **ManageDsaIT control** when `Context.REFERRAL=ignore`, asking the server to treat referral entries as ordinary entries instead of issuing referrals. However, if the server does not support that control or still emits continuation references, the client **can still encounter** `PartialResultException`.
 
-Không nên hiểu `ignore` là “bảo đảm lấy được toàn bộ dữ liệu” hoặc `follow` là “bảo đảm truy vấn hết mọi nơi”. Đó chỉ là **chính sách xử lý chuyển hướng** của client.
+Do not interpret `ignore` as "guaranteed to retrieve all data" or `follow` as "guaranteed to query everywhere." They are strictly client **redirection-handling policies**.
 
-### 3.1. Cấu hình trong LdapContextSource
+### 3.1. Configuration in LdapContextSource
 
 ~~~java
 import org.springframework.ldap.core.support.LdapContextSource;
@@ -101,62 +101,62 @@ import org.springframework.ldap.core.support.LdapContextSource;
 LdapContextSource source = new LdapContextSource();
 source.setUrl("ldaps://ldap-a.example.org:636");
 source.setBase("dc=example,dc=org");
-source.setReferral("ignore"); // Có thể là "follow" hoặc "throw"
+source.setReferral("ignore"); // Can also be "follow" or "throw"
 
-// Trong ứng dụng thực, cấu hình bind DN và credential qua nguồn bí mật
-// phù hợp; để Spring khởi tạo bean ContextSource trước khi sử dụng.
+// In a real application, configure bind DN and credentials from a suitable
+// secret source; let Spring initialize the ContextSource bean before use.
 ~~~
 
-Khi cấu hình `base = dc=example,dc=org`, các `base` truyền vào phương thức tìm kiếm Spring LDAP thường **tương đối với DN này**. Ví dụ `"ou=people"` trỏ tới `ou=people,dc=example,dc=org`, còn `""` biểu thị chính base đã cấu hình.
+When `base = dc=example,dc=org` is configured, bases passed to Spring LDAP search methods are typically **relative to this DN**. For instance, `"ou=people"` points to `ou=people,dc=example,dc=org`, while `""` denotes the configured base itself.
 
-Để tìm referral theo cách có kiểm soát, chỉ bật `follow` khi các endpoint được giới thiệu là nguồn đáng tin cậy. Cần xác thực TLS, kiểm tra host và chứng chỉ, tránh gửi credential tới server không được phép và giới hạn số lần chuyển hướng. LDAP URL có thể chứa base DN, scope hoặc filter cần được provider xử lý; ứng dụng không nên tự nối URL không được kiểm tra vào filter/host của mình.
+To follow referrals safely, enable `follow` only when referred endpoints are trusted sources. Validate TLS, verify hostnames and certificates, avoid sending credentials to unauthorized servers, and cap redirect hops. An LDAP URL can carry a base DN, scope, or filter handled by the provider; the application must never concatenate unverified URLs into its own hosts or filters.
 
-### 3.2. Nếu cần chủ động xử lý referral
+### 3.2. When You Need Explicit Referral Handling
 
-Với JNDI thuần, `Context.REFERRAL="throw"` có thể làm xuất hiện `javax.naming.ReferralException` khi duyệt `NamingEnumeration`. Theo quy trình JNDI, ứng dụng có thể xem referral information, quyết định có cho phép server đích hay không, rồi lấy `referral context` để tiếp tục tìm.
+In raw JNDI, `Context.REFERRAL="throw"` can raise `javax.naming.ReferralException` while iterating `NamingEnumeration`. Following the JNDI workflow, the application inspects the referral info, decides whether the target server is permitted, and obtains the `referral context` to continue searching.
 
-`LdapTemplate` là lớp trừu tượng giúp quản lý context và chuyển ngoại lệ JNDI thành ngoại lệ Spring LDAP; nó **không cung cấp một luồng đơn giản để lựa chọn từng URL referral** trong kết quả search. Nếu nghiệp vụ đòi hỏi kiểm soát từng nguồn, có thể thiết kế điều phối theo danh sách server được phép và gọi các `ContextSource` riêng, hoặc thao tác JNDI cấp thấp có kiểm soát. Không mặc định rằng bắt `javax.naming.ReferralException` trực tiếp quanh `ldapTemplate.search(...)` là đủ.
+`LdapTemplate` is an abstraction that manages contexts and translates JNDI exceptions into Spring LDAP exceptions; it **does not provide a simple built-in flow to inspect and pick individual referral URLs** during a search. If business logic requires per-source control, orchestrate against an allowlisted set of servers using dedicated `ContextSource` instances, or use controlled low-level JNDI operations. Do not assume wrapping `ldapTemplate.search(...)` in a `catch (javax.naming.ReferralException)` block suffices.
 
-## 4. PartialResultException thực sự báo điều gì?
+## 4. What Does PartialResultException Actually Report?
 
-Trong JNDI, `javax.naming.PartialResultException` mô tả tình huống **không thể hoàn tất việc trả toàn bộ kết quả**. Spring LDAP chuyển lỗi tương ứng thành ngoại lệ runtime `org.springframework.ldap.PartialResultException`.
+In JNDI, `javax.naming.PartialResultException` indicates that **the full set of results could not be returned completely**. Spring LDAP translates this into the runtime exception `org.springframework.ldap.PartialResultException`.
 
-Một tình huống hay gặp với Active Directory: truy vấn subtree vượt qua những nhánh có referral, nhưng provider JNDI không tự theo referral thành công. Khi duyệt kết quả, nó có thể phát sinh `PartialResultException` mặc dù đã trả về một số entry cục bộ.
+A frequent scenario with Active Directory: a subtree search crosses branches containing referrals, yet the JNDI provider cannot follow those referrals successfully. During result iteration, it may throw `PartialResultException` even though some local entries were already returned.
 
-Điều này dẫn đến các phân biệt quan trọng:
+This highlights critical distinctions:
 
-- **Kết quả đã nhìn thấy**: các entry client nhận được trước khi gặp vấn đề.
-- **Kết quả đầy đủ**: mọi phần thuộc phạm vi mà hợp đồng nghiệp vụ yêu cầu đã được tìm thành công.
-- **Ngoại lệ partial**: client không thể khẳng định điều kiện đầy đủ nói trên bằng lần tìm kiếm hiện tại.
+- **Visible results received**: entries the client obtained before hitting the issue.
+- **Complete results**: every part of the scope required by the business contract was searched successfully.
+- **Partial exception**: the client cannot assert that completeness condition from the current search.
 
-`PartialResultException` **không đồng nghĩa** `sizeLimitExceeded`, `timeLimitExceeded` hay `adminLimitExceeded`. Các trường hợp giới hạn có result code và cách xử lý riêng; không được gộp mọi lỗi tìm kiếm thành “referral”.
+`PartialResultException` is **not synonymous with** `sizeLimitExceeded`, `timeLimitExceeded`, or `adminLimitExceeded`. Limit failures have their own result codes and handling; never lump all search errors together as "referrals."
 
-## 5. Cờ ignorePartialResultException của Spring LDAP
+## 5. Spring LDAP's ignorePartialResultException Flag
 
-`LdapTemplate` có cấu hình:
+`LdapTemplate` offers the configuration:
 
 ~~~java
-ldapTemplate.setIgnorePartialResultException(false); // Mặc định
-ldapTemplate.setIgnorePartialResultException(true);  // Cho phép bỏ qua ngoại lệ
+ldapTemplate.setIgnorePartialResultException(false); // Default
+ldapTemplate.setIgnorePartialResultException(true);  // Allow ignoring the exception
 ~~~
 
-Khi là `false`, ngoại lệ partial khiến lời gọi search báo lỗi; ứng dụng có thể thông báo rằng chưa xác nhận được kết quả hoàn chỉnh. Khi là `true`, `LdapTemplate` bỏ qua `PartialResultException` phát sinh trong quá trình tìm và phương thức có thể trả về **những entry thu thập được trước đó**.
+When `false`, a partial exception causes the search call to fail; the application can report that complete results could not be confirmed. When `true`, `LdapTemplate` suppresses `PartialResultException` raised during the search and the method may return **the entries collected beforehand**.
 
-Spring LDAP ghi nhận đây là một giải pháp thực dụng cho một số trường hợp Active Directory gặp vấn đề referral. Tuy nhiên:
+Spring LDAP notes this as a pragmatic workaround for certain Active Directory referral scenarios. However:
 
-> **Bỏ qua ngoại lệ không có nghĩa là đã tìm được toàn bộ nhánh.** Nếu API nghiệp vụ cần kết quả đầy đủ, đừng bật tùy chọn này như cách “sửa” dữ liệu thiếu.
+> **Ignoring the exception does not mean the entire branch was searched.** If a business API requires complete results, do not toggle this option as a "fix" for missing data.
 
-Đặc biệt, `LdapTemplate` không cung cấp một cờ kết quả đơn giản cho biết đã bỏ qua bao nhiêu referral hoặc nhánh nào chưa được duyệt (ngoài thông tin chẩn đoán trong log). Vì thế không nên trả về `complete=true` chỉ vì một lời gọi với `ignorePartialResultException(true)` không ném ngoại lệ.
+In particular, `LdapTemplate` exposes no simple result flag stating how many referrals were skipped or which branches went unsearched (beyond diagnostic log entries). Therefore, never return `complete=true` just because a call with `ignorePartialResultException(true)` threw no exception.
 
-### 5.1. Trường hợp có thể cân nhắc bỏ qua
+### 5.1. Cases Where Ignoring Can Be Considered
 
-Một giao diện danh bạ **chỉ cần những tài khoản cục bộ tại một miền đã xác định**, đã có điều kiện phạm vi rõ ràng và chấp nhận kết quả giới hạn theo chính sách, đôi khi có thể chấp nhận cách xử lý partial này. Nhưng nên ưu tiên tìm tại search base thực sự nằm dưới nhánh được quản lý, với filter và scope chính xác, để tránh chạm referral không cần thiết.
+A directory UI that **only needs local accounts within a well-defined domain**, with clear scope boundaries and a policy accepting partial results, may sometimes tolerate this handling. Even then, prefer targeting a search base strictly inside the managed branch with accurate filter and scope to avoid hitting unnecessary referrals.
 
-Ngược lại, chức năng **kiểm kê tài khoản, kiểm tra quyền, thống kê toàn tổ chức hoặc đồng bộ toàn bộ dữ liệu** phải biết chính xác nguồn nào được quét và liệu có nguồn nào lỗi. Với các chức năng đó, nuốt `PartialResultException` có thể tạo dữ liệu sai mà không có tín hiệu rõ ràng.
+Conversely, **account inventories, access audits, organization-wide statistics, or full data synchronizations** must know exactly which sources were scanned and whether any source failed. For those functions, swallowing `PartialResultException` silently produces inaccurate data.
 
-### 5.2. Đừng nhầm với giới hạn số lượng và thời gian
+### 5.2. Do Not Confuse With Count and Time Limits
 
-`LdapTemplate` còn có các tùy chọn độc lập:
+`LdapTemplate` also has independent options:
 
 ~~~java
 ldapTemplate.setIgnoreSizeLimitExceededException(false);
@@ -164,11 +164,11 @@ ldapTemplate.setDefaultCountLimit(0);
 ldapTemplate.setDefaultTimeLimit(0);
 ~~~
 
-`defaultCountLimit=0` và `defaultTimeLimit=0` có nghĩa là **không áp hạn mức tương ứng ở phía client theo các thiết lập này**, không tắt hạn mức do server hoặc chính sách quản trị áp đặt. Theo API Spring LDAP, `ignoreSizeLimitExceededException` mặc định là `true`; nếu cần nhận biết truy vấn bị cắt bởi giới hạn số lượng, hãy cân nhắc đặt `false` và xử lý riêng `SizeLimitExceededException`. Với hệ thống thực, vẫn nên giới hạn scope, timeout và số entry tối đa theo SLA.
+`defaultCountLimit=0` and `defaultTimeLimit=0` mean **no corresponding client-side caps are applied via these settings**; they do not disable server-side or administrative quotas. Per the Spring LDAP API, `ignoreSizeLimitExceededException` defaults to `true`; if you need to detect queries truncated by a size cap, consider setting it to `false` and handling `SizeLimitExceededException` explicitly. In real systems, still bound scope, timeouts, and maximum entries per SLA.
 
-## 6. Ví dụ Java: tìm kiếm và không nuốt lỗi partial
+## 6. Java Example: Searching Without Swallowing Partial Errors
 
-Ví dụ sau dùng `LdapTemplate.search` với search base tương đối `ou=people`. Service chỉ trả danh sách nếu lời gọi search hoàn tất mà không báo `PartialResultException`; các lỗi LDAP khác vẫn được truyền ra để tầng ứng dụng phân loại.
+The following example uses `LdapTemplate.search` with relative search base `ou=people`. The service returns the list only if the search completes without `PartialResultException`; other LDAP errors propagate for upper layers to classify.
 
 ~~~java
 import java.util.List;
@@ -207,10 +207,10 @@ public class PeopleSearchService {
                     )
             );
         } catch (PartialResultException partial) {
-            // Tầng gọi quyết định báo tìm kiếm chưa hoàn tất hoặc
-            // chuyển sang quy trình tìm ở các nguồn LDAP được phép.
+            // Caller decides whether to report an incomplete search or
+            // switch to querying allowed LDAP sources explicitly.
             throw new IllegalStateException(
-                "Tìm kiếm LDAP chưa xác nhận được đầy đủ kết quả",
+                "LDAP search could not confirm complete results",
                 partial
             );
         }
@@ -224,7 +224,7 @@ public class PeopleSearchService {
 }
 ~~~
 
-Để bật chính sách phát hiện rõ lỗi partial và lỗi giới hạn kết quả, cấu hình `LdapTemplate` như sau:
+To enforce explicit detection of partial results and size-limit errors, configure `LdapTemplate` as follows:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -245,38 +245,38 @@ public class DirectorySearchConfiguration {
 }
 ~~~
 
-Đoạn mã giả định `ContextSource` đã có endpoint, bind account, TLS và base DN hợp lệ. Trường `uid`/`cn` trong ví dụ được ép kiểu `String` theo schema người dùng thường gặp; với thuộc tính nhị phân cần cách đọc phù hợp. `PersonView` là cấu trúc dữ liệu hiển thị; trong hệ thống thật có thể cần cả DN, định danh ổn định và thông tin nguồn để tránh trùng khi tìm nhiều server.
+This code assumes `ContextSource` already has a valid endpoint, bind account, TLS, and base DN. Fields `uid`/`cn` are cast to `String` per common user schemas; binary attributes require appropriate handling. `PersonView` is a display DTO; real systems may also need the DN, a stable identifier, and source metadata to prevent collisions across multiple servers.
 
-**Lưu ý về hợp đồng API:** đoạn mã ném lỗi nếu thư viện **phát hiện** partial result. Nếu một nguồn khác hoàn toàn không được khai báo trong cấu hình và server không gửi continuation reference, API không thể suy ra rằng nguồn đó tồn tại. Bảo đảm đầy đủ còn phụ thuộc định nghĩa **tất cả những nguồn cần tìm** của ứng dụng.
+**API contract note:** this code throws if the library **detects** a partial result. If another source is completely missing from configuration and the server sends no continuation reference, the API cannot infer that source exists. Completeness also depends on defining **every required source** in the application.
 
-## 7. Thiết kế tìm kiếm qua nhiều nguồn một cách có kiểm soát
+## 7. Designing Controlled Multi-Source Searches
 
-Khi phải tìm nhiều miền LDAP, một thiết kế tường minh thường dễ kiểm toán hơn việc mặc định theo mọi referral:
+When querying multiple LDAP domains, an explicit design is usually far easier to audit than blindly following every referral:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu tìm kiếm"] --> B["Xác định các nguồn được phép và search base"]
-    B --> C["Gửi search tới từng nguồn với TLS, ACL, scope và filter đã kiểm soát"]
-    C --> D{"Nguồn có lỗi/referral/giới hạn?"}
-    D -->|Không| E["Ghi nhận kết quả và trạng thái nguồn"]
-    D -->|Có| F["Đánh dấu nguồn chưa hoàn tất hoặc xử lý theo chính sách"]
-    E --> G["Gộp và khử trùng lặp bằng định danh phù hợp"]
+    A["Search request"] --> B["Determine authorized sources and search bases"]
+    B --> C["Send search to each source with verified TLS, ACL, scope, and filter"]
+    C --> D{"Source error/referral/limit?"}
+    D -->|No| E["Record results and source status"]
+    D -->|Yes| F["Mark source incomplete or handle per policy"]
+    E --> G["Merge and deduplicate using a suitable identifier"]
     F --> G
-    G --> H{"Tất cả nguồn bắt buộc đã hoàn tất?"}
-    H -->|Có| I["Trả kết quả đã xác nhận theo hợp đồng"]
-    H -->|Không| J["Trả trạng thái không đầy đủ hoặc báo lỗi"]
+    G --> H{"All required sources complete?"}
+    H -->|Yes| I["Return confirmed results per contract"]
+    H -->|No| J["Return incomplete status or raise error"]
 ~~~
 
-Trong ứng dụng quy mô lớn, nên tách việc **tìm kiếm từng nguồn** khỏi việc **điều phối kết quả**:
+In large-scale applications, separate **searching each source** from **orchestrating results**:
 
-1. Định nghĩa phạm vi nguồn bắt buộc, chẳng hạn `dc=corp,dc=example,dc=org` và `dc=partners,dc=example,dc=org`, cùng các endpoint/credential đủ quyền.
-2. Dùng đúng `ContextSource` và cấu hình TLS cho từng nguồn. Không tự động sử dụng referral URL do một server lạ cung cấp.
-3. Kiểm soát filter, search base và scope. Với dữ liệu đầu vào của người dùng, sử dụng `LdapQueryBuilder`/filter builder hoặc escape đúng RFC 4515, tránh ghép chuỗi filter từ đầu vào không tin cậy.
-4. Ghi nhận cho từng nguồn: số entry đã nhận, trạng thái thành công/không đầy đủ, loại lỗi, thời gian và endpoint được gọi.
-5. Nếu nhiều nguồn có thể trả cùng một entry, dùng định danh ổn định và có namespace nguồn khi gộp; DN và `uid` có thể không duy nhất giữa các directory khác nhau.
-6. Chỉ đánh dấu kết quả **đầy đủ** nếu mọi nguồn **bắt buộc** theo hợp đồng đã hoàn tất và các giới hạn liên quan không làm cắt bớt kết quả.
+1. Define the required source scope, e.g., `dc=corp,dc=example,dc=org` and `dc=partners,dc=example,dc=org`, along with endpoints and least-privilege credentials.
+2. Use the proper `ContextSource` and TLS setup for each source. Never automatically connect to referral URLs supplied by an untrusted server.
+3. Control filters, search base, and scope. For user-supplied input, use `LdapQueryBuilder`/filter builders or proper RFC 4515 escaping, avoiding raw filter string concatenation.
+4. Track per source: received entry count, success/incomplete status, error type, latency, and target endpoint.
+5. If multiple sources can return the same entry, use a stable identifier namespaced by source when merging; DNs and `uid`s may not be unique across different directories.
+6. Mark results **complete** only when every **required** source per contract finished without truncation from limits.
 
-Nếu ứng dụng hỗ trợ trạng thái từng nguồn, một response thiết kế ở tầng nghiệp vụ có thể mang dữ liệu như:
+If the application exposes per-source status, a business-layer response might carry data like:
 
 ~~~json
 {
@@ -292,67 +292,67 @@ Nếu ứng dụng hỗ trợ trạng thái từng nguồn, một response thi�
 }
 ~~~
 
-Đây là **ví dụ hợp đồng ứng dụng tự thiết kế**, không phải JSON do LDAP hoặc `LdapTemplate` tự tạo. Nếu nguồn `partners` chưa hoàn tất, không được âm thầm bỏ trường `complete` rồi khiến caller hiểu danh sách là toàn bộ tổ chức.
+This is an **illustrative application-designed contract**, not JSON produced automatically by LDAP or `LdapTemplate`. If the `partners` source did not complete, never omit `complete` silently and let callers assume the list covers the whole organization.
 
-## 8. Phân biệt partial result với các sự cố khác
+## 8. Distinguishing Partial Results From Other Failures
 
-| Triệu chứng | Nguyên nhân cần xem xét | Hướng xử lý |
+| Symptom | Causes to inspect | Resolution |
 | --- | --- | --- |
-| Search trả một số entry rồi ném `PartialResultException` | Continuation reference/referral chưa được xử lý; đặc biệt trong một số môi trường Active Directory | Kiểm tra search base, `java.naming.referral`, các nhánh không cục bộ và chính sách completeness |
-| Search trả danh sách nhưng thiếu entry ở server khác | Referral bị bỏ qua, server không giới thiệu nguồn hoặc ứng dụng chỉ quét nguồn cục bộ | So danh sách nguồn cần tìm và kiểm chứng độc lập các endpoint |
-| `SizeLimitExceededException` | Giới hạn entry phía server hoặc client | Giảm scope/filter, xem paged results, xử lý cờ giới hạn riêng |
-| `TimeLimitExceededException` | Vượt thời hạn tìm kiếm | Tối ưu filter/index, giảm phạm vi, xem timeout/server policy |
-| `LimitExceededException` | Có thể vượt giới hạn quản trị hoặc referral-hop limit của JNDI | Kiểm tra diagnostic message và giới hạn cụ thể |
-| `NameNotFoundException` | Search base không tồn tại hoặc không đúng base DN | Xác minh DN tương đối/tuyệt đối và naming context |
-| `CommunicationException` hoặc lỗi TLS | Không kết nối được endpoint, chứng chỉ không hợp lệ hoặc timeout mạng | Kiểm tra DNS, TLS, mạng; không quy kết “0 kết quả” |
-| Có kết quả trùng sau khi theo referral | Nguồn được truy vấn trùng nhau, cùng entry có nhiều đường tới | Dedupe theo định danh và nguồn, phân tích topology |
+| Search returns some entries then throws `PartialResultException` | Unhandled continuation reference/referral; especially in some Active Directory setups | Inspect search base, `java.naming.referral`, non-local branches, and completeness policy |
+| Search returns a list yet misses entries on another server | Referral ignored, server omitted reference, or app queried only local source | Audit the list of required sources and verify endpoints independently |
+| `SizeLimitExceededException` | Server or client entry limit hit | Narrow scope/filter, evaluate paged results, handle limit flags separately |
+| `TimeLimitExceededException` | Search duration limit exceeded | Optimize filters/indexes, narrow scope, inspect timeout/server policy |
+| `LimitExceededException` | Administrative limit or JNDI referral-hop limit exceeded | Inspect diagnostic message and specific limits |
+| `NameNotFoundException` | Search base does not exist or incorrect base DN | Verify relative vs. full DN and naming context |
+| `CommunicationException` or TLS error | Endpoint unreachable, invalid certificate, or network timeout | Check DNS, TLS, network; do not report "0 results" |
+| Duplicate results after following referrals | Same source queried twice, or multiple paths to the same entry | Deduplicate by identifier and source; analyze topology |
 
-**Không có ngoại lệ** chưa đủ chứng minh dữ liệu đầy đủ nếu chính ứng dụng đã cấu hình bỏ qua lỗi hoặc không biết hết các nguồn cần truy vấn. Ngoài ra, kết quả tìm kiếm luôn chịu giới hạn bởi ACL: account chỉ có quyền đọc một phần cây không thể dùng kết quả để khẳng định không tồn tại các entry bị ẩn.
+**No exception thrown** is insufficient to prove data completeness if the application itself ignores errors or is unaware of all required sources. Furthermore, search results remain bounded by ACLs: an account permitted to read only part of a tree cannot use search output to assert that hidden entries do not exist.
 
-## 9. Kiểm thử tích hợp referral và partial result
+## 9. Integration Testing Referrals and Partial Results
 
-Để kiểm thử có giá trị, cần môi trường LDAP thử nghiệm có topology đại diện: ít nhất một nhánh dữ liệu cục bộ và một nhánh referral/continuation tới nguồn khác, cùng account có quyền đã biết.
+For meaningful tests, use a lab LDAP environment with representative topology: at least one local branch and one referral/continuation branch pointing to another source, with accounts whose permissions are known.
 
-| Ca kiểm thử | Thiết lập | Điều cần khẳng định |
+| Test case | Setup | What to assert |
 | --- | --- | --- |
-| Tìm cục bộ | Search base chỉ chứa entry tại Server A | Danh sách đúng với dữ liệu cục bộ, không phát sinh referral |
-| Search subtree qua nhánh không cục bộ | Server A giới thiệu Server B | Quan sát continuation reference và hành vi JNDI/Spring LDAP |
-| `referral=ignore` | Không theo server được giới thiệu | Không nhầm tập cục bộ thành tập đầy đủ; ghi nhận exception nếu có |
-| `referral=follow` | Server B cho phép kết nối và bind | Có thể nhận thêm kết quả; xác minh TLS, quyền và tổng tập |
-| `referral=throw` | Provider phát sinh referral để caller xử lý | Luồng chủ động xử lý referral theo tầng JNDI được thiết kế |
-| `ignorePartialResultException=true` | Dựng trường hợp provider báo partial | Method có thể trả dữ liệu cục bộ; nghiệp vụ không gắn nhãn complete |
-| Server giới hạn số entry | Đặt size limit thấp hoặc tạo nhiều kết quả | Tách lỗi size limit khỏi partial/referral, không chấp nhận thống kê bị cắt |
-| Paging kết hợp referral | Nguồn hỗ trợ RFC 2696 | Hết cookie không được xem là đã theo mọi referral |
+| Local search | Search base holds only entries on Server A | List matches local data; no referrals emitted |
+| Subtree search across non-local branch | Server A refers to Server B | Observe continuation reference and JNDI/Spring LDAP behavior |
+| `referral=ignore` | Do not follow referred server | Do not mistake local subset for complete set; record exception if thrown |
+| `referral=follow` | Server B permits connection and bind | Additional results may arrive; verify TLS, permissions, and combined set |
+| `referral=throw` | Provider raises referral for caller handling | Explicit JNDI referral-handling flow runs as designed |
+| `ignorePartialResultException=true` | Trigger a partial-result condition | Method may return local data; business layer never labels it complete |
+| Server caps entry count | Configure low size limit or seed many entries | Separate size-limit errors from partial/referral; reject truncated stats |
+| Paging combined with referrals | Source supports RFC 2696 | Empty cookie is never treated as having followed all referrals |
 
-Tại mỗi bước, đối chiếu số lượng và định danh entry với dữ liệu seed, không chỉ kiểm tra lời gọi search trả `List`. Nếu ứng dụng có nhiều node hoặc replica, cố định endpoint kiểm thử khi cần để tránh độ trễ replication làm nhiễu kết luận. Không dùng tài khoản production hoặc ghi credential/LDAP URL chứa bí mật vào log.
+At every step, compare counts and entry identities against seeded data, rather than merely checking that `search` returned a `List`. If multiple nodes or replicas exist, pin test endpoints when needed so replication lag does not skew conclusions. Never use production accounts or log credentials or secret-bearing LDAP URLs.
 
-## 10. Bài tập vận dụng
+## 10. Practice Exercise
 
-Một ứng dụng dùng `ContextSource` với `base=dc=example,dc=org` và `referral=ignore`. Truy vấn subtree bắt đầu từ `""`, Server A có 120 entry cục bộ và Server B có thêm 35 entry trong nhánh được referral.
+An application uses `ContextSource` with `base=dc=example,dc=org` and `referral=ignore`. A subtree query starts from `""`; Server A holds 120 local entries and Server B holds 35 more entries in a referred branch.
 
-1. Nếu Server A trả 120 `SearchResultEntry` và một `SearchResultReference`, **120** có thể được khẳng định là tổng toàn hệ thống không? Vì sao?
-2. Nếu JNDI phát sinh `PartialResultException`, bật `setIgnorePartialResultException(true)` có khiến Server B được tìm tự động không?
-3. Nếu ứng dụng cần đúng toàn bộ **155 entry**, nên thay đổi chiến lược tìm kiếm và kiểm tra kết quả như thế nào?
-4. Nếu Server A trả 120 entry kèm paging cookie rỗng, có thể kết luận đã nhận 35 entry ở Server B chưa?
-5. Vì sao lỗi `SizeLimitExceededException` và `TimeLimitExceededException` phải được xử lý riêng với `PartialResultException`?
+1. If Server A returns 120 `SearchResultEntry` messages and one `SearchResultReference`, can **120** be reported as the organization-wide total? Why?
+2. If JNDI throws `PartialResultException`, does setting `setIgnorePartialResultException(true)` make it automatically query Server B?
+3. If the application needs all **155 entries** accurately, how should you change the search strategy and result verification?
+4. If Server A returns 120 entries with an empty paging cookie, can you conclude the 35 entries on Server B were received?
+5. Why must `SizeLimitExceededException` and `TimeLimitExceededException` be handled separately from `PartialResultException`?
 
-**Gợi ý:** (1) không, 120 chỉ là số entry đã nhận từ phần cục bộ; (2) không, tùy chọn chỉ bỏ qua ngoại lệ trong search; (3) theo referral hợp lệ hoặc tìm tường minh từng nguồn tin cậy, kiểm tra hoàn tất từng nguồn rồi gộp/dedupe; (4) không, cookie rỗng thuộc cơ chế phân trang; (5) chúng phản ánh giới hạn số lượng/thời gian với nguyên nhân, biện pháp khắc phục và mức bảo đảm khác nhau.
+**Hints:** (1) no, 120 is only the local entries received; (2) no, the flag merely ignores the exception during search; (3) follow valid referrals or explicitly query each trusted source, verify completion per source, then merge/deduplicate; (4) no, the empty cookie belongs to pagination; (5) they reflect count/time limits with different causes, mitigations, and completeness guarantees.
 
-## 11. Ghi nhớ
+## 11. Key Takeaways
 
-- `SearchResultReference` là **gợi ý tiếp tục search ở nguồn khác**, khác với `SearchResultDone` có mã `referral` khi search base không nằm tại server và khác với paging cookie của RFC 2696.
-- Chính sách `Context.REFERRAL` gồm **`ignore`**, **`follow`** và **`throw`**, áp dụng cho referral và continuation references; hành vi thực tế còn phụ thuộc JNDI provider và LDAP server.
-- `LdapTemplate.setIgnorePartialResultException(true)` là cách bỏ qua ngoại lệ partial trong search, **không tự bảo đảm tính đầy đủ** hay tìm tất cả các nguồn.
-- Phân biệt `PartialResultException` với lỗi giới hạn kích thước, thời gian, quyền và kết nối. Khi dữ liệu phải đầy đủ, hãy phát hiện riêng mỗi loại lỗi và xác minh tất cả nguồn cần thiết.
-- Với truy vấn xuyên nhiều directory, xác định rõ scope, filter, endpoint, TLS, quyền đọc, dedupe và **trạng thái hoàn tất từng nguồn** trước khi công bố kết quả.
+- `SearchResultReference` is a **hint to continue searching another source**, distinct from `SearchResultDone` with code `referral` when the search base is absent from the server, and distinct from RFC 2696 paging cookies.
+- `Context.REFERRAL` policies include **`ignore`**, **`follow`**, and **`throw`**, governing referrals and continuation references; exact runtime behavior also depends on the JNDI provider and LDAP server.
+- `LdapTemplate.setIgnorePartialResultException(true)` suppresses partial-result exceptions during search; it **does not guarantee completeness** or search all sources.
+- Distinguish `PartialResultException` from size-limit, time-limit, permission, and connection errors. When data must be complete, detect each error class separately and verify every required source.
+- For queries spanning multiple directories, clearly define scope, filters, endpoints, TLS, read permissions, deduplication, and **per-source completion status** before publishing results.
 
-### Tài liệu tham khảo
+### References
 
-- [RFC 4511 — LDAPv3, mục 4.5.3: Continuation References](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.5.3)
+- [RFC 4511 — LDAPv3, Section 4.5.3: Continuation References](https://www.rfc-editor.org/rfc/rfc4511.html#section-4.5.3)
 - [RFC 2696 — Simple Paged Results](https://www.rfc-editor.org/rfc/rfc2696)
 - [Oracle JNDI Tutorial — Referrals in the JNDI](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/jndi.html)
 - [Oracle JNDI Tutorial — Manually Following Referrals](https://docs.oracle.com/javase/jndi/tutorial/ldap/referral/throw.html)
 - [Oracle JNDI — LDAP Status Codes and Exceptions](https://docs.oracle.com/javase/jndi/tutorial/ldap/models/exceptions.html)
-- [Spring LDAP — LdapTemplate API và setIgnorePartialResultException](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
+- [Spring LDAP — LdapTemplate API and setIgnorePartialResultException](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/LdapTemplate.html)
 - [Spring LDAP — AbstractContextSource.setReferral](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/core/support/AbstractContextSource.html)
 - [Spring LDAP — PartialResultException API](https://docs.spring.io/spring-ldap/reference/api/java/org/springframework/ldap/PartialResultException.html)

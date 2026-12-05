@@ -1,76 +1,76 @@
-# Điểm tổng hợp tốt nhưng một nhóm tình huống suy giảm
+# Strong Overall Score While One Scenario Subgroup Degrades
 
-Dashboard có thể hiển thị PASS rate tổng thể tăng từ 88% lên 93%, trong khi các câu hỏi chính sách hoàn tiền, truy vấn tiếng Việt có nhiều điều kiện hoặc tool lookup ở trạng thái đặc biệt lại trả lời kém hơn. Nếu chỉ nhìn một con số tổng hợp, regression ở nhóm quan trọng có thể bị che khuất bởi lượng lớn case dễ đang cải thiện.
+Dashboards may show overall PASS rate climbing from 88% to 93%, while refund-policy questions, complex Vietnamese queries, or tool lookups in edge states are answered worse. Looking only at a single aggregate number allows regressions in critical subgroups to be hidden by large numbers of improving easy cases.
 
-Đây là một dạng sự cố thường gặp khi đánh giá ứng dụng Spring AI: metric tổng hợp không phản ánh đồng đều mọi task type, độ khó, ngôn ngữ, nguồn tài liệu hoặc đường đi tool. Nguyên nhân có thể đến từ thay đổi phân bố dữ liệu, lỗi riêng của một pipeline, evaluator drift, coverage không đồng đều hoặc cách tổng hợp score.
+This is a common failure mode when evaluating Spring AI applications: aggregate metrics do not uniformly represent every task type, difficulty level, language, document source, or tool path. Causes can come from shifts in data distribution, a bug isolated to one pipeline, evaluator drift, uneven coverage, or score aggregation logic.
 
-Bài học thuộc chương **Chẩn đoán sự cố** của module **SPRING_AI_EVALUATION_OBSERVABILITY**. Module đánh giá chất lượng ứng dụng Spring AI bằng dataset, relevance, fact checking và kiểm thử RAG/tool calling; đồng thời quan sát metrics, traces, cost và latency qua các phiên bản prompt, model và pipeline.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_AI_EVALUATION_OBSERVABILITY** module. The module evaluates Spring AI application quality with datasets, relevance criteria, fact checking, and RAG/tool-calling tests; while observing metrics, traces, cost, and latency across prompt, model, and pipeline versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện tình huống aggregate score tốt nhưng subgroup regression.
-2. Phân biệt regression thực với thay đổi case mix, sample size hoặc evaluation coverage.
-3. Phân đoạn theo task type, difficulty, locale, criterion, retrieval source và tool family.
-4. Phát hiện Simpson's paradox và tính tỷ lệ chuẩn hóa theo một reference mix cố định.
-5. Kiểm tra evaluator drift, rubric version và sự khác biệt giữa PASS, FAIL, INCONCLUSIVE, SKIPPED.
-6. Dùng PromQL và truy vấn result store để drill down.
-7. Kết hợp metrics, traces, evaluation evidence và business outcomes để tìm nguyên nhân.
-8. Xác định regression có ý nghĩa nghiệp vụ, ưu tiên theo severity và sample confidence.
-9. Thiết lập alert/release gate theo subgroup mà không làm cardinality tăng mất kiểm soát.
-10. Đề xuất corrective action và xác minh bằng cùng dataset/cohort.
+1. Spot situations with a strong aggregate score yet a subgroup regression.
+2. Distinguish genuine regressions from shifts in case mix, sample size, or evaluation coverage.
+3. Segment by task type, difficulty, locale, criterion, retrieval source, and tool family.
+4. Detect Simpson's paradox and compute standardized rates against a fixed reference mix.
+5. Inspect evaluator drift, rubric versions, and differences across `PASS`, `FAIL`, `INCONCLUSIVE`, and `SKIPPED`.
+6. Use PromQL and result-store queries to drill down.
+7. Combine metrics, traces, evaluation evidence, and business outcomes to isolate root causes.
+8. Identify business-meaningful regressions and prioritize by severity and sample confidence.
+9. Set up subgroup alerts and release gates without letting cardinality grow unchecked.
+10. Propose corrective actions and verify them on the exact same dataset/cohort.
 
-## 2. Nhận diện triệu chứng
+## 2. Recognizing Symptoms
 
-Tình huống điển hình:
+Typical pattern:
 
-- PASS rate tổng thể tăng.
-- Mean score tổng thể tăng.
-- Một nhóm case có critical failures hoặc score giảm mạnh.
-- Một số task type có latency/cost tăng.
-- Evaluator coverage có thể khác nhau giữa các nhóm.
+- Overall PASS rate rises.
+- Overall mean score rises.
+- One group of cases shows critical failures or sharp score drops.
+- Certain task types show higher latency/cost.
+- Evaluator coverage may vary across groups.
 
-Ví dụ:
+Example:
 
-| Metric | Baseline | Candidate | Nhận xét |
+| Metric | Baseline | Candidate | Observation |
 | --- | ---: | ---: | --- |
-| Overall PASS rate | 88% | 93% | Có vẻ tốt hơn |
-| Policy refund PASS | 94% | 76% | Regression lớn |
-| General FAQ PASS | 91% | 97% | Cải thiện |
-| Order lookup PASS | 89% | 90% | Gần như ổn định |
-| Evaluator coverage | 99% | 92% | Candidate thiếu kết quả hơn |
-| p95 tool latency | 420 ms | 780 ms | Tool path chậm hơn |
+| Overall PASS rate | 88% | 93% | Looks better |
+| Policy refund PASS | 94% | 76% | Major regression |
+| General FAQ PASS | 91% | 97% | Improved |
+| Order lookup PASS | 89% | 90% | Roughly steady |
+| Evaluator coverage | 99% | 92% | Candidate misses more results |
+| p95 tool latency | 420 ms | 780 ms | Tool path slower |
 
-Các số liệu chỉ minh họa. Chưa thể kết luận nguyên nhân chỉ từ bảng này. Cần kiểm tra denominator, case mix, evaluator version, coverage và evidence của từng nhóm.
+These numbers are illustrative. You cannot conclude root cause from this table alone. Check denominators, case mix, evaluator versions, coverage, and evidence for each subgroup.
 
-### 2.1. Dấu hiệu cảnh báo
+### 2.1. Warning Signs
 
-Điều tra subgroup regression khi có một trong các dấu hiệu:
+Investigate a subgroup regression whenever any of these appear:
 
-- Overall PASS tăng nhưng một task type giảm vượt tolerance.
-- Mean score tăng nhưng tỷ lệ score dưới critical threshold tăng.
-- Critical case FAIL dù aggregate SLO vẫn đạt.
-- Candidate có tỷ trọng case dễ cao hơn baseline.
-- Một locale, document family hoặc tool family có error rate tăng.
-- Một nhóm có evaluator timeout/skipped cao hơn các nhóm khác.
-- Business success giảm dù technical success tăng.
+- Overall PASS rises while one task type drops past tolerance.
+- Mean score rises while the share of scores below a critical threshold increases.
+- Critical cases `FAIL` even though the aggregate SLO is still met.
+- The candidate has a higher share of easy cases than baseline.
+- One locale, document family, or tool family shows rising error rates.
+- One subgroup has higher evaluator timeout/skip rates than others.
+- Business success drops even while technical success rises.
 
-### 2.2. Đừng dừng ở dashboard tổng
+### 2.2. Do Not Stop at the Summary Dashboard
 
-Dashboard tổng là tín hiệu phát hiện. Nó không đủ để xác định:
+Summary dashboards are detection signals. They cannot tell you:
 
-- Nhóm nào suy giảm.
-- Regression bắt đầu từ release nào.
-- Chất lượng model hay evaluator thay đổi.
-- Có thiếu sample hay không.
-- Tác động có ảnh hưởng đến business outcome không.
+- Which subgroup degraded.
+- Which release introduced the regression.
+- Whether model quality or the evaluator changed.
+- Whether sample size is insufficient.
+- Whether the impact hurts business outcomes.
 
-Hãy chuyển từ aggregate view sang segment view và case-level evidence.
+Move from aggregate views to segmented views and case-level evidence.
 
-## 3. Quy trình điều tra tổng quát
+## 3. General Investigation Workflow
 
-Điều tra theo thứ tự để tránh quy kết sai:
+Investigate in order to avoid misattribution:
 
 ~~~mermaid
 flowchart TD
@@ -86,39 +86,39 @@ flowchart TD
     J --> K["Release gate by aggregate + subgroup + critical cases"]
 ~~~
 
-Mỗi bước cần có bằng chứng. Nếu telemetry thiếu hoặc denominator không đáng tin, dừng việc diễn giải quality score cho đến khi dữ liệu được sửa.
+Each step needs evidence. If telemetry is missing or denominators are untrustworthy, stop interpreting quality scores until data integrity is fixed.
 
-## 4. Bước 1 — Xác minh metric và denominator
+## 4. Step 1 — Verify Metrics and Denominators
 
-Trước tiên xác nhận aggregate và subgroup đang được tính từ cùng định nghĩa.
+First confirm aggregate and subgroup metrics are computed under identical definitions.
 
-### 4.1. Kiểm tra verdict taxonomy
+### 4.1. Checking Verdict Taxonomy
 
-Một evaluation result có thể có:
+An evaluation result can be:
 
-- PASS: criterion đạt rubric.
-- FAIL: criterion không đạt.
-- INCONCLUSIVE: evaluator không đủ evidence để kết luận.
-- NOT_APPLICABLE: criterion không áp dụng cho case.
-- SKIPPED: criterion được chọn nhưng không được thực thi/chấm.
-- ERROR/TIMEOUT: evaluator attempt thất bại về kỹ thuật.
+- `PASS`: criterion satisfies the rubric.
+- `FAIL`: criterion does not satisfy the rubric.
+- `INCONCLUSIVE`: evaluator lacks sufficient evidence to decide.
+- `NOT_APPLICABLE`: criterion does not apply to the case.
+- `SKIPPED`: criterion was selected yet not executed/graded.
+- `ERROR`/`TIMEOUT`: evaluator attempt failed technically.
 
-Không gộp evaluator ERROR/TIMEOUT thành quality FAIL. Không bỏ SKIPPED hoặc INCONCLUSIVE khỏi report mà không nêu coverage.
+Never fold evaluator `ERROR`/`TIMEOUT` into quality `FAIL`. Never omit `SKIPPED` or `INCONCLUSIVE` from reports without reporting coverage.
 
-### 4.2. Định nghĩa PASS rate
+### 4.2. Defining PASS Rate
 
-Với criterion có verdict nhị phân:
+For criteria with binary verdicts:
 
 \[
 \text{PASS rate}
 =\frac{\text{PASS}}{\text{PASS}+\text{FAIL}}
 \]
 
-Đây là tỷ lệ trên các kết quả đã có kết luận nhị phân. Nó không thể hiện số case chưa được chấm.
+This is the rate over decided binary outcomes. It does not expose how many cases went ungraded.
 
-### 4.3. Định nghĩa evaluation coverage
+### 4.3. Defining Evaluation Coverage
 
-Một metric coverage hữu ích:
+A useful coverage metric:
 
 \[
 \text{Coverage}
@@ -126,42 +126,42 @@ Một metric coverage hữu ích:
 {\text{Selected applicable case-criteria}}
 \]
 
-NOT_APPLICABLE cần được xử lý ở bước eligibility trước khi tạo selected applicable case-criteria. SKIPPED không được tính là evaluated. Nếu pipeline có các trạng thái khác, hãy ghi rõ chúng trong metric contract.
+`NOT_APPLICABLE` must be filtered out during eligibility selection before building selected applicable case-criteria. `SKIPPED` does not count as evaluated. If your pipeline has additional statuses, document them explicitly in the metric contract.
 
-### 4.4. Kiểm tra numerator/denominator theo segment
+### 4.4. Checking Numerators/Denominators per Segment
 
-Với mỗi subgroup, lưu ít nhất:
+For each subgroup, record at least:
 
 - Selected case-criteria.
-- PASS.
-- FAIL.
-- INCONCLUSIVE.
-- SKIPPED.
+- `PASS`.
+- `FAIL`.
+- `INCONCLUSIVE`.
+- `SKIPPED`.
 - Evaluator timeout/error.
 - Coverage.
-- PASS rate trên decided cases.
+- PASS rate over decided cases.
 
-Không so PASS rate của nhóm có 20 decided cases với nhóm có 2.000 cases mà bỏ qua uncertainty.
+Never compare the PASS rate of a group with 20 decided cases directly against a group with 2,000 cases while ignoring uncertainty.
 
-## 5. Bước 2 — Kiểm tra case mix và Simpson's paradox
+## 5. Step 2 — Check Case Mix and Simpson's Paradox
 
-Aggregate rate là trung bình có trọng số theo số lượng case trong từng nhóm. Nếu tỷ trọng nhóm thay đổi, aggregate có thể cải thiện dù một nhóm giảm.
+An aggregate rate is a weighted average by each group's case count. If group weights shift, the aggregate can improve even while a subgroup drops.
 
-### 5.1. Ví dụ Simpson's paradox
+### 5.1. Simpson's Paradox Example
 
-Giả sử dataset có hai nhóm:
+Suppose a dataset has two groups:
 
-| Nhóm | Baseline PASS | Baseline total | Baseline rate | Candidate PASS | Candidate total | Candidate rate |
+| Group | Baseline PASS | Baseline Total | Baseline Rate | Candidate PASS | Candidate Total | Candidate Rate |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Câu hỏi phổ thông | 90 | 100 | 90% | 864 | 900 | 96% |
-| Tình huống phức tạp | 80 | 100 | 80% | 60 | 100 | 60% |
-| **Tổng** | **170** | **200** | **85%** | **924** | **1.000** | **92,4%** |
+| Common questions | 90 | 100 | 90% | 864 | 900 | 96% |
+| Complex scenarios | 80 | 100 | 80% | 60 | 100 | 60% |
+| **Total** | **170** | **200** | **85%** | **924** | **1,000** | **92.4%** |
 
-Aggregate tăng từ 85% lên 92,4%, nhưng nhóm phức tạp giảm từ 80% xuống 60%. Candidate có tỷ trọng câu hỏi phổ thông lớn hơn nhiều, nên nhóm dễ che mất regression.
+The aggregate climbed from 85% to 92.4%, yet complex scenarios dropped from 80% to 60%. The candidate has a far larger share of common questions, so the easy group masked the regression.
 
-### 5.2. So sánh trên cùng trọng số
+### 5.2. Comparing Under Equal Weights
 
-Nếu dùng baseline mix làm reference (50% phổ thông, 50% phức tạp):
+Using the baseline mix as reference (50% common, 50% complex):
 
 \[
 \text{Baseline standardized}=0.5(90\%)+0.5(80\%)=85\%
@@ -171,87 +171,87 @@ Nếu dùng baseline mix làm reference (50% phổ thông, 50% phức tạp):
 \text{Candidate standardized}=0.5(96\%)+0.5(60\%)=78\%
 \]
 
-Theo cùng trọng số, candidate giảm 7 percentage points. Đây là cách trả lời câu hỏi “nếu hai release xử lý cùng một mix tình huống, kết quả sẽ thế nào?”.
+Under identical weights, the candidate dropped by 7 percentage points. This answers the question: "if both releases handled the exact same scenario mix, how would they compare?"
 
-### 5.3. Phân biệt ba con số
+### 5.3. Distinguishing Three Figures
 
-Trong report nên đặt cạnh nhau:
+Reports should place side-by-side:
 
-1. Observed aggregate rate: tỷ lệ theo phân bố traffic/dataset thực tế của từng release.
-2. Segment rates: tỷ lệ riêng từng nhóm.
-3. Standardized rate: tỷ lệ tổng hợp theo một reference mix cố định.
+1. Observed aggregate rate: rate under each release's actual traffic/dataset distribution.
+2. Segment rates: individual rates per subgroup.
+3. Standardized rate: composite rate using a fixed reference mix.
 
-Observed aggregate phản ánh workload thực tế. Standardized rate hỗ trợ so sánh công bằng khi mix khác nhau. Không thay thế một con số cho con số còn lại.
+Observed aggregate reflects real workload. Standardized rates enable fair comparison when mixes differ. Never substitute one figure for the others.
 
-### 5.4. Chọn reference weights
+### 5.4. Choosing Reference Weights
 
-Reference mix có thể là:
+A reference mix can be:
 
-- Baseline dataset đã được phê duyệt.
-- Một benchmark cố định.
-- Tỷ trọng task type mục tiêu của sản phẩm.
-- Một phân bố chuẩn hóa do product/data owner thống nhất.
+- An approved baseline dataset.
+- A fixed benchmark.
+- Target product task-type proportions.
+- A standardized distribution agreed upon by product/data owners.
 
-Không đổi reference weights giữa các lần report nếu muốn so trend dài hạn. Ghi version của weighting scheme trong report.
+Never alter reference weights between reports when tracking long-term trends. Record the weighting scheme version in every report.
 
-### 5.5. Không dùng unweighted average của subgroup rates tùy tiện
+### 5.5. Never Take an Unweighted Average of Subgroup Rates Arbitrarily
 
-Trung bình đơn giản của các subgroup rate chỉ hợp lý khi muốn mỗi nhóm có trọng số bằng nhau theo chủ đích. Nếu mục tiêu là phản ánh traffic, dùng weighted average theo denominator. Nếu mục tiêu là so release trên mix cố định, dùng reference weights được công bố.
+A simple unweighted mean of subgroup rates only makes sense when every subgroup is intentionally weighted equally. If the goal is reflecting traffic, use denominator-weighted averages. If the goal is comparing releases on a fixed mix, use published reference weights.
 
-## 6. Bước 3 — Chọn segment có ý nghĩa và cardinality thấp
+## 6. Step 3 — Pick Meaningful, Low-Cardinality Segments
 
-Phân đoạn để tìm nguyên nhân, nhưng không biến mọi thuộc tính thành metric label.
+Segment to isolate root causes, without turning every attribute into a metric label.
 
-### 6.1. Các chiều phân đoạn thường hữu ích
+### 6.1. Commonly Useful Segmentation Dimensions
 
-| Dimension | Ví dụ giá trị hữu hạn | Câu hỏi điều tra |
+| Dimension | Bounded Value Examples | Investigation Question |
 | --- | --- | --- |
-| task_type | policy, order_lookup, refund, general_chat | Pipeline nào suy giảm? |
-| difficulty | simple, medium, complex | Case khó có bị ảnh hưởng? |
-| locale | vi, en, other | Có regression theo ngôn ngữ? |
-| criterion | relevance, groundedness, fact_check | Chất lượng nào giảm? |
-| retrieval_source | policy_kb, faq_kb, none | Nguồn nào có vấn đề? |
-| tool_family | order, refund, account, none | Tool path nào lỗi? |
-| release_channel | stable, canary | Candidate có khác stable? |
-| answer_mode | grounded, abstain, handoff | Hành vi nào thay đổi? |
+| `task_type` | `policy`, `order_lookup`, `refund`, `general_chat` | Which pipeline degraded? |
+| `difficulty` | `simple`, `medium`, `complex` | Are hard cases affected? |
+| `locale` | `vi`, `en`, `other` | Is there a language-specific regression? |
+| `criterion` | `relevance`, `groundedness`, `fact_check` | Which quality aspect dropped? |
+| `retrieval_source` | `policy_kb`, `faq_kb`, `none` | Which knowledge source has issues? |
+| `tool_family` | `order`, `refund`, `account`, `none` | Which tool path is failing? |
+| `release_channel` | `stable`, `canary` | Does candidate differ from stable? |
+| `answer_mode` | `grounded`, `abstain`, `handoff` | Which behavior shifted? |
 
-Taxonomy phải được allowlist và có owner. Gộp giá trị hiếm vào `other` khi phù hợp.
+Taxonomies must be allowlisted and owned. Collapse rare values into `other` where appropriate.
 
-### 6.2. Những dimension không nên đưa vào metric labels
+### 6.2. Dimensions That Must Not Be Metric Labels
 
-Không dùng:
+Do not use:
 
-- case_id, run_id, trace_id.
-- user_id, conversation_id, tenant ID tùy ý.
-- raw query, prompt, answer hoặc document text.
-- order ID, URL, citation URL.
-- exception message hoặc tool arguments tự do.
-- model/prompt version không giới hạn theo từng commit.
+- `case_id`, `run_id`, `trace_id`.
+- `user_id`, `conversation_id`, arbitrary tenant IDs.
+- Raw queries, prompts, answers, or document text.
+- Order IDs, URLs, citation URLs.
+- Exception messages or arbitrary tool arguments.
+- Unbounded per-commit model/prompt versions.
 
-Lưu chúng trong evaluation store, warehouse hoặc trace attributes đã scrub. Metric backend chỉ giữ taxonomy hữu hạn.
+Store those in an evaluation store, warehouse, or scrubbed trace attributes. The metric backend keeps only bounded taxonomies.
 
-### 6.3. Ước lượng cardinality trước khi thêm label
+### 6.3. Estimate Cardinality Before Adding Labels
 
-Số series tiềm năng tăng theo tích các label combinations. Ví dụ 5 task types × 3 difficulties × 3 locales × 6 criteria × 4 verdicts đã tạo 1.080 combinations cho một metric family trước khi tính instance và histogram buckets.
+Potential series grow as the product of label combinations. For instance, 5 task types × 3 difficulties × 3 locales × 6 criteria × 4 verdicts already produces 1,080 combinations per metric family before multiplying by instances and histogram buckets.
 
-Chỉ thêm dimension nếu có câu hỏi vận hành rõ ràng. Có thể dùng batch analysis trong result store để điều tra chiều chi tiết hơn thay vì thêm tất cả vào Prometheus.
+Add a dimension only when it answers a clear operational question. Use batch analysis inside the result store for finer dimensions rather than pushing everything into Prometheus.
 
-## 7. Bước 4 — Kiểm tra sample size và uncertainty
+## 7. Step 4 — Check Sample Size and Uncertainty
 
-Một subgroup rate thấp có thể do regression hoặc do sample quá nhỏ.
+A low subgroup rate can reflect a true regression or simply a tiny sample.
 
-### 7.1. Luôn báo số đếm cùng tỷ lệ
+### 7.1. Always Report Counts Alongside Rates
 
-Ví dụ:
+Example:
 
-- Nhóm A: 19/20 PASS = 95%.
-- Nhóm B: 180/200 PASS = 90%.
+- Group A: 19/20 PASS = 95%.
+- Group B: 180/200 PASS = 90%.
 
-Chênh lệch 5 pp không đủ để kết luận nhóm A tốt hơn nếu chưa xem uncertainty. Report cần numerator, denominator và interval phù hợp.
+A 5 percentage-point gap is insufficient to declare Group A better without examining uncertainty. Reports need numerators, denominators, and suitable intervals.
 
-### 7.2. Wilson confidence interval
+### 7.2. Wilson Confidence Interval
 
-Với tỷ lệ nhị phân, Wilson interval thường ổn định hơn normal approximation khi sample nhỏ hoặc tỷ lệ gần 0/1. Với \(\hat p=x/n\), z là quantile chuẩn và n là sample size:
+For binary proportions, the Wilson interval is usually more stable than normal approximations when samples are small or rates sit near 0 or 1. Given \(\hat p=x/n\), standard quantile \(z\), and sample size \(n\):
 
 \[
 \text{Center}=
@@ -264,82 +264,82 @@ Với tỷ lệ nhị phân, Wilson interval thường ổn định hơn normal 
 \sqrt{\frac{\hat p(1-\hat p)}{n}+\frac{z^2}{4n^2}}
 \]
 
-Khoảng là Center ± Half-width. Chọn confidence level và phương pháp trước khi so sánh; nếu đánh giá nhiều subgroup cùng lúc, cần cân nhắc multiple comparisons.
+The interval is Center ± Half-width. Pick confidence level and method before comparing; when testing many subgroups simultaneously, account for multiple comparisons.
 
-Nếu nhiều cases đến từ cùng một conversation/task hoặc được tạo theo cặp baseline/candidate, giả định độc lập của interval nhị thức đơn giản có thể không phù hợp. Dùng paired analysis hoặc bootstrap theo đơn vị độc lập (ví dụ task/conversation) và ghi phương pháp trong report.
+If multiple cases come from the same conversation/task or are paired between baseline and candidate, simple binomial independence assumptions may not hold. Use paired analysis or bootstrap by independent unit (e.g., task/conversation) and document the method in the report.
 
-### 7.3. Practical significance và statistical uncertainty
+### 7.3. Practical Significance and Statistical Uncertainty
 
-Một chênh lệch có ý nghĩa thống kê chưa chắc có ý nghĩa sản phẩm. Ngược lại, một regression lớn ở critical case không nên bị bỏ qua chỉ vì sample nhỏ.
+A statistically significant gap is not automatically product-significant. Conversely, a large regression on critical cases must not be ignored just because the sample is small.
 
-Xác định:
+Define:
 
-- Minimum sample size cho quyết định tự động.
-- Regression tolerance theo criterion.
+- Minimum sample size for automated decisions.
+- Regression tolerance per criterion.
 - Critical case policy.
-- Confidence interval hoặc bootstrap method.
-- Khi nào kết quả là INCONCLUSIVE và cần thêm data.
+- Confidence interval or bootstrap method.
+- When results are `INCONCLUSIVE` and need more data.
 
-### 7.4. Đừng dừng ở p-value
+### 7.4. Do Not Stop at p-Values
 
-Báo effect size (percentage-point difference hoặc score difference), interval và số lượng case. Với dataset benchmark nhỏ, đọc từng case thay đổi thường hữu ích hơn chỉ dựa vào p-value.
+Report effect sizes (percentage-point differences or score differences), intervals, and case counts. On small benchmark datasets, reading every changed case is often more informative than relying on p-values alone.
 
-## 8. Bước 5 — Xác minh evaluator và rubric
+## 8. Step 5 — Verify Evaluator and Rubric
 
-Subgroup regression có thể do evaluator thay đổi hoặc hoạt động không đồng đều.
+A subgroup regression can stem from an evaluator that changed or behaves unevenly.
 
-### 8.1. Kiểm tra version lineage
+### 8.1. Inspect Version Lineage
 
-So sánh baseline/candidate:
+Compare baseline vs. candidate:
 
 - Dataset version/checksum.
 - Rubric version.
 - Judge model/version.
 - Judge prompt version.
 - Evaluator implementation version.
-- Scoring threshold.
+- Scoring thresholds.
 - Sampling policy.
 - Parsing/schema validation version.
 
-Nếu đổi judge model cùng lúc với answer model, chưa thể quy kết score giảm cho ứng dụng.
+If the judge model changed at the same time as the answer model, score drops cannot yet be blamed on the application.
 
-### 8.2. Kiểm tra evaluator coverage theo subgroup
+### 8.2. Check Evaluator Coverage per Subgroup
 
-Evaluator có thể timeout nhiều hơn với output dài, locale nhất định hoặc tool traces lớn. Nếu chỉ tính các case có verdict, nhóm khó có thể trông tốt hơn vì các case khó bị bỏ khỏi denominator.
+An evaluator may time out more often on long outputs, specific locales, or large tool traces. Counting only cases with verdicts can make hard groups look artificially better because difficult cases drop out of the denominator.
 
-So sánh coverage và timeout/error rate theo cùng subgroup. Nếu coverage khác biệt lớn, đánh dấu kết quả quality là chưa đủ tin cậy.
+Compare coverage and timeout/error rates across identical subgroups. If coverage diverges sharply, mark quality results as unreliable.
 
-### 8.3. Calibration sample
+### 8.3. Calibration Sample
 
-Lấy một tập human-labeled sample phân tầng:
+Take a stratified human-labeled sample:
 
-- Case PASS ổn định.
-- Case FAIL ổn định.
-- Case vừa thay đổi verdict.
-- Case critical.
-- Case theo locale/difficulty/task type.
+- Consistently `PASS` cases.
+- Consistently `FAIL` cases.
+- Cases whose verdict recently flipped.
+- Critical cases.
+- Cases stratified by locale/difficulty/task type.
 
-Chạy evaluator cũ và mới trên cùng sample. So agreement, false pass, false fail và inconclusive rate theo subgroup.
+Run both old and new evaluators on the same sample. Compare agreement, false pass, false fail, and inconclusive rates per subgroup.
 
-### 8.4. Rubric ambiguity
+### 8.4. Rubric Ambiguity
 
-Nếu hai evaluator hiểu khác nhau một tiêu chí, hãy kiểm tra rubric:
+If two evaluators interpret a criterion differently, inspect the rubric:
 
-- Có định nghĩa rõ evidence cần thiết không?
-- Có ví dụ positive/negative không?
-- Có quy tắc xử lý partial answer không?
-- Có phân biệt missing evidence với contradiction không?
-- Có nêu rõ khi nào abstain/handoff là hành vi đúng không?
+- Is required evidence clearly defined?
+- Are positive/negative examples included?
+- Are partial-answer rules explicit?
+- Does it distinguish missing evidence from contradiction?
+- Does it state clearly when abstain/handoff is the expected behavior?
 
-Không sửa rubric giữa một comparison run. Tạo rubric version mới rồi chạy lại cả baseline/candidate.
+Never modify a rubric mid-comparison. Create a new rubric version and rerun both baseline and candidate.
 
-## 9. Bước 6 — Phân đoạn bằng PromQL
+## 9. Step 6 — Segment with PromQL
 
-Prometheus phù hợp với những dimension hữu hạn cần theo dõi thường xuyên. Trước khi dùng query, xác minh metric exposition có đúng label keys và meter semantics.
+Prometheus fits bounded dimensions tracked continuously. Before relying on queries, verify metric exposition has the exact label keys and meter semantics.
 
-### 9.1. PASS rate theo task type và difficulty
+### 9.1. PASS Rate by Task Type and Difficulty
 
-Giả sử metric có các labels hữu hạn `task_type`, `difficulty` và `criterion`:
+Assuming the metric has bounded labels `task_type`, `difficulty`, and `criterion`:
 
 ~~~promql
 sum by (task_type, difficulty, criterion) (
@@ -351,13 +351,13 @@ sum by (task_type, difficulty, criterion) (
 )
 ~~~
 
-Query trả tỷ lệ theo từng subgroup trong một giờ. Nếu một subgroup không có decided cases, kết quả là No Data; không tự chuyển thành 100%.
+This query returns hourly rates per subgroup. If a subgroup has zero decided cases, the result is No Data; never convert it to 100%.
 
-Nếu query cho 100% nhưng result store có FAIL, đây là telemetry/mapping regression. Kiểm tra raw exposition, verdict label mapping và đối chiếu Counter với committed case-criterion records; coverage cao không tự chứng minh từng verdict được export đúng.
+If the query yields 100% while the result store contains `FAIL`s, that is a telemetry/mapping regression. Inspect raw exposition, verdict label mapping, and reconcile Counters against committed case-criterion records; high coverage does not automatically prove every verdict was exported accurately.
 
-### 9.2. Coverage theo subgroup
+### 9.2. Coverage by Subgroup
 
-Giả sử runner phát Counter `app.ai.eval.criterion.selected` cho mỗi applicable case-criterion được chọn:
+Assuming the runner increments Counter `app.ai.eval.criterion.selected` for each selected applicable case-criterion:
 
 ~~~promql
 sum by (task_type, difficulty, criterion) (
@@ -371,9 +371,9 @@ sum by (task_type, difficulty, criterion) (
 )
 ~~~
 
-Coverage ở đây tính số criterion có kết quả evaluator hợp lệ chia cho số applicable criterion được chọn. SKIPPED và evaluator ERROR/TIMEOUT không nằm trong tử số; theo dõi riêng để giải thích phần thiếu.
+Coverage here divides criteria with valid evaluator outcomes by selected applicable criteria. `SKIPPED` and evaluator `ERROR`/`TIMEOUT` are excluded from the numerator; track them separately to explain gaps.
 
-### 9.3. Inconclusive rate
+### 9.3. Inconclusive Rate
 
 ~~~promql
 sum by (task_type, difficulty, criterion) (
@@ -389,9 +389,9 @@ sum by (task_type, difficulty, criterion) (
 )
 ~~~
 
-Nếu inconclusive tăng riêng ở một locale hoặc nhóm output dài, kiểm tra evaluator timeout, evidence extraction và rubric.
+If `inconclusive` climbs specifically for one locale or long-output group, check evaluator timeouts, evidence extraction, and rubrics.
 
-### 9.4. Mean score theo subgroup
+### 9.4. Mean Score by Subgroup
 
 ~~~promql
 sum by (task_type, difficulty, criterion) (
@@ -403,9 +403,9 @@ sum by (task_type, difficulty, criterion) (
 )
 ~~~
 
-Chỉ ghi score hợp lệ vào DistributionSummary. Mean phải đi cùng score count, verdict rate và coverage. Không dùng mean để thay PASS rate.
+Record only valid scores in the `DistributionSummary`. Mean must accompany score count, verdict rates, and coverage. Never use mean to replace PASS rate.
 
-### 9.5. Tool error rate theo tool family
+### 9.5. Tool Error Rate by Tool Family
 
 ~~~promql
 sum by (tool_family, task_type) (
@@ -417,9 +417,9 @@ sum by (tool_family, task_type) (
 )
 ~~~
 
-Nếu tool error tăng ở refund nhưng order lookup ổn định, điều tra refund service, schema/policy hoặc permission path. Query chỉ đúng nếu meter có cả hai labels.
+If tool errors climb for `refund` while `order_lookup` remains stable, investigate the refund service, schema/policy, or permission paths. This query works only if the meter carries both labels.
 
-### 9.6. Kiểm tra số sample của từng subgroup
+### 9.6. Checking Sample Counts per Subgroup
 
 ~~~promql
 sum by (task_type, difficulty, criterion) (
@@ -429,43 +429,43 @@ sum by (task_type, difficulty, criterion) (
 )
 ~~~
 
-Dùng query này để hiển thị denominator. Dashboard nên đặt count bên cạnh rate và đánh dấu subgroup dưới minimum sample size.
+Use this query to show denominators. Dashboards should display counts next to rates and flag subgroups below minimum sample size.
 
-### 9.7. Giới hạn của PromQL khi phân tích case mix
+### 9.7. Limits of PromQL When Analyzing Case Mix
 
-PromQL tốt cho time series và bounded labels. Standardization theo reference weights, bootstrap confidence interval, case-level diff và join nhiều version metadata thường phù hợp hơn với SQL/analytics warehouse hoặc evaluation result store.
+PromQL excels at time series and bounded labels. Reference-weight standardization, bootstrap confidence intervals, case-level diffs, and multi-version metadata joins usually belong in an SQL/analytics warehouse or evaluation result store.
 
-Không thêm case ID, run ID hoặc prompt hash làm label chỉ để thực hiện một truy vấn phân tích.
+Never add case ID, run ID, or prompt hash as labels just to run an analytical query.
 
-## 10. Phân tích sâu trong evaluation result store
+## 10. Deep Analysis in the Evaluation Result Store
 
-Result store giữ mỗi case-criterion result cùng lineage, vì vậy có thể phân tích dimensions chi tiết mà không tạo metric cardinality lớn.
+The result store keeps each case-criterion outcome alongside lineage, enabling fine-grained dimensional analysis without blowing up metric cardinality.
 
-### 10.1. Schema tối thiểu
+### 10.1. Minimal Schema
 
-Một bảng result có thể chứa:
+A results table may include:
 
-| Column | Ý nghĩa |
+| Column | Meaning |
 | --- | --- |
-| run_id | Evaluation run reference |
-| release | stable/candidate hoặc release cohort |
-| case_id | Synthetic/opaque case key |
-| task_type | Nhóm tác vụ |
-| difficulty | simple/medium/complex |
-| locale | vi/en/other |
-| criterion | relevance/groundedness/fact_check/... |
-| verdict | PASS/FAIL/INCONCLUSIVE/SKIPPED |
-| score | Score nếu có |
-| rubric_version | Phiên bản rubric |
-| evaluator_version | Phiên bản evaluator |
-| dataset_version | Phiên bản dataset |
-| trace_ref | Trace reference đã scrub |
+| `run_id` | Evaluation run reference |
+| `release` | `stable`/`candidate` or release cohort |
+| `case_id` | Synthetic/opaque case key |
+| `task_type` | Task category |
+| `difficulty` | `simple`/`medium`/`complex` |
+| `locale` | `vi`/`en`/`other` |
+| `criterion` | `relevance`/`groundedness`/`fact_check`/... |
+| `verdict` | `PASS`/`FAIL`/`INCONCLUSIVE`/`SKIPPED` |
+| `score` | Score if applicable |
+| `rubric_version` | Rubric version |
+| `evaluator_version` | Evaluator version |
+| `dataset_version` | Dataset version |
+| `trace_ref` | Scrubbed trace reference |
 
-Case-level identifiers ở đây phục vụ join/diagnosis trong kho có kiểm soát; không được sao chép thành metric labels.
+Case-level identifiers here serve joins/diagnostics in an access-controlled store; never copy them into metric labels.
 
-### 10.2. Tính subgroup rate và coverage
+### 10.2. Computing Subgroup Rates and Coverage
 
-SQL minh họa cho một bảng `evaluation_case_results`:
+Illustrative SQL for an `evaluation_case_results` table:
 
 ~~~sql
 SELECT
@@ -490,11 +490,11 @@ GROUP BY release, task_type, difficulty, criterion
 ORDER BY task_type, difficulty, criterion, release;
 ~~~
 
-Query này giả định mỗi row là một selected applicable case-criterion đã có trạng thái cuối, kể cả SKIPPED. Nếu schema lưu evaluator attempts riêng, hãy aggregate attempts trước rồi join với final criterion result để tránh đếm một case nhiều lần.
+This query assumes each row represents one selected applicable case-criterion with a terminal status, including `SKIPPED`. If the schema stores evaluator attempts separately, aggregate attempts first before joining to final criterion results to avoid counting a case multiple times.
 
-### 10.3. Chuẩn hóa theo baseline mix
+### 10.3. Standardizing Against the Baseline Mix
 
-Khi candidate và baseline có case mix khác nhau, tính reference weights từ baseline rồi áp dụng cho cả hai release:
+When candidate and baseline have differing case mixes, compute reference weights from baseline and apply them to both releases:
 
 ~~~sql
 WITH subgroup AS (
@@ -555,40 +555,40 @@ LEFT JOIN rates r
 GROUP BY l.release, w.criterion;
 ~~~
 
-Đây là SQL tham khảo cho database hỗ trợ window functions. Trước khi dùng kết quả:
+This is reference SQL for databases supporting window functions. Before using results:
 
-- Xác nhận tất cả strata có mặt ở cả hai release.
-- Query trả NULL nếu candidate thiếu một strata hoặc có pass_rate NULL; covered_strata/expected_strata cho biết mức độ bao phủ.
-- Nếu có subgroup rate NULL hoặc decided_count bằng 0, đánh dấu standardized result là incomplete.
-- Query chuẩn hóa riêng theo từng criterion. Không cộng score/pass rates của nhiều criterion nếu rubric, scale hoặc mức độ quan trọng khác nhau; nếu cần composite KPI, định nghĩa criterion weights riêng và được product owner phê duyệt.
-- Candidate-only strata không nằm trong baseline reference set nên không được tính vào standardized rate; báo riêng và thống nhất reference weights mới nếu muốn đưa chúng vào so sánh.
+- Verify all strata exist in both releases.
+- The query returns `NULL` if the candidate lacks a stratum or has a `NULL` `pass_rate`; `covered_strata`/`expected_strata` indicate coverage completeness.
+- If any subgroup rate is `NULL` or `decided_count` is 0, flag the standardized result as incomplete.
+- This query standardizes per criterion independently. Do not sum scores/pass rates across distinct criteria when rubrics, scales, or importance differ; if a composite KPI is needed, define explicit criterion weights approved by the product owner.
+- Candidate-only strata do not belong to the baseline reference set and are excluded from the standardized rate; report them separately and agree on new reference weights if including them in comparisons.
 
-Nếu thiếu subgroup ở candidate, report phải hiển thị coverage gap thay vì trả một standardized rate có vẻ đầy đủ.
+If the candidate misses a subgroup, reports must show the coverage gap instead of displaying an apparently complete standardized rate.
 
-### 10.4. Tách criterion và task-level outcome
+### 10.4. Separating Criterion and Task-Level Outcomes
 
-Một task có thể có nhiều criteria. Đừng dùng số rows case-criterion làm số logical tasks. Để phân tích business success, dùng task-level table hoặc aggregate một task verdict theo rule đã định nghĩa, ví dụ tất cả criteria bắt buộc phải PASS mới là quality-qualified task.
+One task may have multiple criteria. Never treat case-criterion row count as logical task count. To analyze business success, use a task-level table or aggregate a task verdict under a defined rule—for example, all mandatory criteria must `PASS` for a quality-qualified task.
 
-## 11. Bước 7 — Drill down vào failed cases và traces
+## 11. Step 7 — Drill Down into Failed Cases and Traces
 
-Sau khi biết subgroup nào giảm, chọn các case đại diện và case critical để điều tra.
+Once you know which subgroup dropped, pick representative and critical cases to inspect.
 
-### 11.1. Chọn case có chiến lược
+### 11.1. Strategic Case Selection
 
-Ưu tiên:
+Prioritize:
 
-1. Case mới chuyển PASS → FAIL.
-2. Case critical có hậu quả nghiệp vụ lớn.
-3. Case có score giảm mạnh.
-4. Case evaluator inconclusive/timeout.
-5. Case có latency/cost outlier.
-6. Case PASS ổn định làm control.
+1. Cases that newly flipped `PASS` → `FAIL`.
+2. Critical cases with major business impact.
+3. Cases with sharp score drops.
+4. Evaluator `INCONCLUSIVE`/timeout cases.
+5. Latency/cost outlier cases.
+6. Consistently `PASS` cases as controls.
 
-Không chỉ đọc case tệ nhất; cần cả control để phân biệt lỗi hệ thống với đặc tính riêng của input.
+Do not read only the worst cases; controls help separate systemic bugs from input-specific traits.
 
-### 11.2. Trace timeline
+### 11.2. Trace Timeline
 
-Với mỗi case, xem chuỗi:
+For each case, inspect the chain:
 
 ~~~text
 request accepted
@@ -604,70 +604,70 @@ request accepted
   -> business verification
 ~~~
 
-Ghi duration, status và trace/span reference cho từng bước. Xác định stage đầu tiên khác baseline.
+Record duration, status, and trace/span reference at each step. Identify the first stage differing from baseline.
 
-### 11.3. Kiểm tra retrieval regression
+### 11.3. Checking Retrieval Regressions
 
-Với RAG subgroup:
+For a RAG subgroup:
 
-- Query normalization có thay đổi không?
-- Filter metadata có loại nhầm document không?
-- Embedding model/index/chunking version có đổi không?
-- Top-k hoặc reranker có thay đổi không?
-- Document freshness/ACL có khác không?
-- Retrieved chunks có chứa fact cần thiết không?
-- Context assembly có cắt mất evidence không?
+- Did query normalization change?
+- Did metadata filters accidentally exclude documents?
+- Did embedding model/index/chunking versions change?
+- Did `topK` or the reranker change?
+- Did document freshness/ACLs differ?
+- Do retrieved chunks contain the needed facts?
+- Did context assembly truncate evidence?
 
-Đối chiếu retrieval ground truth và trace, không chỉ đọc câu trả lời cuối.
+Cross-check retrieval ground truth and traces rather than reading only the final answer.
 
-### 11.4. Kiểm tra generation/evaluator
+### 11.4. Checking Generation/Evaluator
 
-Nếu retrieved context đúng nhưng answer sai:
+If retrieved context is accurate yet the answer fails:
 
-- Prompt/system instruction có thay đổi không?
-- Context ordering hoặc token truncation có khác không?
-- Model version/parameters/provider routing có đổi không?
-- Output schema/parser có loại field không?
-- Tool result có được đưa lại vào conversation đúng cách không?
-- Judge rubric/prompt có thiên lệch với locale/format không?
+- Did prompts/system instructions change?
+- Did context ordering or token truncation change?
+- Did model version/parameters/provider routing change?
+- Did output schemas/parsers drop fields?
+- Were tool results fed back into the conversation properly?
+- Is the judge rubric/prompt biased on this locale/format?
 
-### 11.5. Kiểm tra tool path
+### 11.5. Checking Tool Paths
 
-Với tool subgroup:
+For a tool subgroup:
 
-- Model chọn sai tool hay arguments sai?
-- Schema có đổi required/optional fields?
-- Authorization/policy decision có từ chối hợp lệ?
-- Tool timeout/retry có tăng?
-- Tool trả ACCEPTED/PENDING hay đã commit?
-- Business verifier có dùng source of truth đúng thời điểm?
+- Did the model pick the wrong tool or wrong arguments?
+- Did the schema change required/optional fields?
+- Did authorization/policy decisions validly reject calls?
+- Did tool timeouts/retries rise?
+- Did the tool return `ACCEPTED`/`PENDING` vs. committed?
+- Did the business verifier query the source of truth at the right point?
 
-Tool HTTP success không đồng nghĩa task business success.
+Tool HTTP success does not guarantee business task success.
 
-### 11.6. Privacy khi lưu evidence
+### 11.6. Privacy When Storing Evidence
 
-Trace/evaluation records có thể chứa prompt, answer, arguments và retrieved content. Chỉ lưu evidence cần thiết, redact dữ liệu nhạy cảm, giới hạn retention/access và dùng opaque references. Không sao chép raw trace vào ticket hoặc report không được phân quyền.
+Trace/evaluation records may contain prompts, answers, arguments, and retrieved content. Store only necessary evidence, redact sensitive data, enforce retention/access limits, and use opaque references. Never paste raw traces into unauthorized tickets or reports.
 
-## 12. Ma trận triệu chứng và nguyên nhân có thể
+## 12. Matrix of Symptoms and Possible Causes
 
-Dùng ma trận này để chọn nơi điều tra đầu tiên. Đây là giả thuyết, cần xác minh bằng evidence.
+Use this matrix to pick where to investigate first. Entries are hypotheses that must be verified with evidence.
 
-| Triệu chứng theo subgroup | Nguyên nhân có thể | Evidence cần kiểm tra |
+| Subgroup Symptom | Possible Cause | Evidence to Inspect |
 | --- | --- | --- |
-| Relevance giảm ở một locale | Query normalization, tokenizer, embedding hoặc prompt locale | Query, retrieved docs, embedding/index version |
-| Groundedness giảm ở policy cases | Context thiếu fact, truncation, source document đổi | Retrieval trace, context refs, claim evidence |
-| Fact-check FAIL tăng ở refund | Policy corpus stale hoặc tool/policy mapping sai | Ground truth, document version, business rule |
-| Tool selection giảm ở một task type | Tool descriptions/schema overlap hoặc prompt routing đổi | Model tool proposal, schema, selection evaluator |
-| Tool timeout tăng ở một family | Dependency riêng, connection pool, retry storm | Tool spans, dependency metrics, timeout logs |
-| Inconclusive tăng ở output dài | Judge timeout, token limit, parser/evidence truncation | Evaluator duration, token usage, raw status |
-| PASS rate tăng cùng coverage giảm | Case khó bị skip hoặc evaluator không chạy | Selected/completed/skipped counts |
-| Overall rate tăng nhưng subgroup giảm | Case mix thay đổi/Simpson's paradox | Segment counts và standardized rate |
-| Mean score ổn nhưng critical FAIL tăng | Mean che mất tail/critical case | Score distribution, critical-case list |
-| Business success giảm nhưng quality PASS ổn | Tool/business verification, user workflow hoặc delayed outcome | Business events, source-of-truth state, task traces |
+| Relevance drops in one locale | Query normalization, tokenizer, embedding, or locale prompt | Query, retrieved docs, embedding/index version |
+| Groundedness drops in policy cases | Context missing facts, truncation, source document changed | Retrieval trace, context refs, claim evidence |
+| Fact-check `FAIL` rises in refunds | Stale policy corpus or wrong tool/policy mapping | Ground truth, document version, business rules |
+| Tool selection drops in one task type | Overlapping tool descriptions/schemas or routing prompt shift | Model tool proposals, schemas, selection evaluator |
+| Tool timeouts rise in one family | Specific dependency, connection pool, retry storm | Tool spans, dependency metrics, timeout logs |
+| `INCONCLUSIVE` rises on long outputs | Judge timeout, token limit, parser/evidence truncation | Evaluator duration, token usage, raw statuses |
+| PASS rate rises while coverage drops | Hard cases skipped or evaluator failed to run | Selected/completed/skipped counts |
+| Overall rate rises while subgroup drops | Case mix shifted / Simpson's paradox | Segment counts and standardized rates |
+| Mean score steady while critical `FAIL` rises | Mean masks tail/critical cases | Score distribution, critical-case list |
+| Business success drops while quality `PASS` holds | Tool/business verification, user workflow, or delayed outcome | Business events, source-of-truth state, task traces |
 
-### 12.1. Xác định stage đầu tiên bị lệch
+### 12.1. Locating the First Divergent Stage
 
-So baseline và candidate theo cùng case:
+Compare baseline and candidate on the exact same case:
 
 1. Input/task classification.
 2. Retrieval result set/ranking.
@@ -678,84 +678,84 @@ So baseline và candidate theo cùng case:
 7. Evaluator verdict.
 8. Business verification.
 
-Stage đầu tiên khác nhau thường là nơi đáng điều tra nhất. Nếu mọi stage ứng dụng giống nhau nhưng verdict khác, kiểm tra evaluator/rubric trước.
+The earliest differing stage is usually the best place to investigate. If every application stage matches while verdicts differ, inspect the evaluator/rubric first.
 
-### 12.2. Phân biệt correlation với root cause
+### 12.2. Separating Correlation from Root Cause
 
-Một nhóm có latency cao và PASS thấp chưa chứng minh latency làm giảm quality. Latency có thể là hậu quả của retry, output dài hoặc dependency lỗi. Cần trace timeline và thay đổi có kiểm soát để kiểm tra giả thuyết.
+A subgroup showing high latency and low PASS rate does not prove latency caused lower quality. Latency may be a side effect of retries, verbose output, or a failing dependency. Use trace timelines and controlled changes to test hypotheses.
 
-## 13. Ưu tiên regression theo mức độ ảnh hưởng
+## 13. Prioritizing Regressions by Impact
 
-Không phải mọi subgroup regression đều có cùng mức độ rủi ro.
+Not all subgroup regressions carry equal risk.
 
-### 13.1. Ma trận severity
+### 13.1. Severity Matrix
 
-| Mức | Đặc điểm | Hành động |
+| Level | Characteristics | Action |
 | --- | --- | --- |
-| Critical | Sai business action, lộ dữ liệu, vi phạm policy hoặc critical case FAIL | Dừng rollout/rollback và xử lý ngay |
-| High | Nhóm quan trọng giảm vượt tolerance, ảnh hưởng nhiều tasks | Pause rollout, điều tra trong release window |
-| Medium | Regression có giới hạn, có fallback và chưa chạm guardrail | Tạo corrective work, tăng monitoring |
-| Low | Chênh lệch nhỏ, sample thấp hoặc chưa có bằng chứng | Theo dõi, thu thêm sample, không kết luận vội |
+| Critical | Wrong business action, data leak, policy breach, or critical case `FAIL` | Stop rollout/rollback and fix immediately |
+| High | Important subgroup drops past tolerance, affecting many tasks | Pause rollout, investigate within release window |
+| Medium | Bounded regression with fallback and no guardrail breach | Schedule corrective work, increase monitoring |
+| Low | Small gap, low sample size, or insufficient evidence | Monitor, collect more samples, avoid premature conclusions |
 
-### 13.2. Xem cả impact và confidence
+### 13.2. Weigh Both Impact and Confidence
 
-Ưu tiên dựa trên:
+Prioritize based on:
 
-- Business impact nếu case sai.
-- Tỷ lệ traffic/volume của subgroup.
-- Mức regression (percentage points/score).
-- Confidence interval và sample size.
-- Criticality của criterion.
-- Có fallback/handoff an toàn không.
-- Có thể tái hiện bằng fixture không.
+- Business impact when a case fails.
+- Subgroup traffic/volume share.
+- Magnitude of regression (percentage points/score).
+- Confidence interval and sample size.
+- Criterion criticality.
+- Availability of a safe fallback/handoff.
+- Reproducibility with a fixture.
 
-Một lỗi hiếm nhưng có thể tạo refund trái phép vẫn cần xử lý Critical dù subgroup sample nhỏ.
+A rare bug that could issue unauthorized refunds still demands Critical priority even when subgroup sample size is small.
 
-### 13.3. Không để aggregate pass bù critical failure
+### 13.3. Never Let Aggregate Pass Offset Critical Failures
 
-Định nghĩa critical case suite riêng. Một critical FAIL có thể block release dù overall PASS rate vượt target. Không dùng weighted average để che vi phạm policy hoặc business safety gate.
+Define a dedicated critical-case suite. One critical `FAIL` can block a release even when overall PASS rate beats target. Never use weighted averages to mask policy violations or business safety gate failures.
 
-## 14. Chọn corrective action theo root cause
+## 14. Choosing Corrective Actions by Root Cause
 
-Sau khi xác định stage đầu tiên bị lệch, sửa đúng thành phần và giữ các biến khác ổn định để kiểm chứng.
+Once the earliest divergent stage is identified, fix that exact component while holding other variables steady to verify.
 
-| Root cause | Corrective action | Verification |
+| Root Cause | Corrective Action | Verification |
 | --- | --- | --- |
-| Case mix thay đổi | Báo observed + standardized rates; pin benchmark mix | Recompute trên reference weights |
-| Dataset/ground truth lỗi | Review label/document, version dataset | Re-run baseline và candidate với dataset mới |
-| Retrieval regression | Sửa chunking/filter/top-k/reranker/index | Recall@k, MRR, context relevance |
-| Locale regression | Chuẩn hóa query, kiểm tra language-specific retrieval/prompt | Golden cases theo locale |
-| Prompt regression | Sửa instruction, evidence ordering, abstention rule | Same dataset + critical cases |
-| Model/provider change | Pin version, canary, so output/usage | Stratified quality, latency, cost |
-| Tool selection/schema | Sửa tool description/schema/policy routing | Tool selection/argument tests |
-| Dependency/tool latency | Sửa pool/timeout/retry/circuit breaker | Tool p95/error và business success |
-| Evaluator drift | Calibrate judge, sửa rubric/evaluator | Human-labeled agreement set |
-| Evaluator coverage thấp | Sửa queue/concurrency/quota/timeout | Coverage và evaluator error rate |
-| Business verification sai | Sửa source-of-truth contract/idempotency | Business event integration test |
+| Case mix shifted | Report observed + standardized rates; pin benchmark mix | Recompute with reference weights |
+| Dataset/ground truth defect | Review labels/documents, version dataset | Rerun baseline and candidate with updated dataset |
+| Retrieval regression | Fix chunking/filters/`topK`/reranker/index | Recall@k, MRR, context relevance |
+| Locale regression | Normalize queries, inspect language-specific retrieval/prompts | Golden cases per locale |
+| Prompt regression | Fix instructions, evidence ordering, abstention rules | Same dataset + critical cases |
+| Model/provider change | Pin versions, canary, compare outputs/usage | Stratified quality, latency, cost |
+| Tool selection/schema | Fix tool descriptions/schemas/policy routing | Tool selection/argument tests |
+| Dependency/tool latency | Fix pools/timeouts/retries/circuit breakers | Tool p95/errors and business success |
+| Evaluator drift | Calibrate judge, fix rubric/evaluator | Human-labeled agreement set |
+| Low evaluator coverage | Fix queues/concurrency/quotas/timeouts | Coverage and evaluator error rates |
+| Wrong business verification | Fix source-of-truth contract/idempotency | Business event integration tests |
 
-### 14.1. Tránh sửa nhiều biến cùng lúc
+### 14.1. Avoid Changing Multiple Variables Simultaneously
 
-Nếu vừa đổi prompt, model, retriever và rubric, kết quả sau sửa không cho biết thay đổi nào có ích. Tách thành các thí nghiệm nhỏ hoặc ghi rõ nhiều biến đã đổi và giới hạn attribution.
+If you change prompt, model, retriever, and rubric at the same time, post-fix results cannot tell you which change helped. Split into small experiments or explicitly document multi-variable changes and attribution limits.
 
-### 14.2. Giữ regression fixture
+### 14.2. Preserve Regression Fixtures
 
-Mọi case đã phát hiện regression nên được thêm vào regression suite sau khi:
+Every case that exposed a regression should enter the regression suite after:
 
-- Ground truth được review.
-- Không chứa customer data.
-- Có expected behavior rõ.
-- Có criterion/rubric version.
-- Có owner cập nhật khi policy thay đổi.
+- Ground truth is reviewed.
+- No customer data remains.
+- Expected behavior is explicit.
+- Criterion/rubric version is recorded.
+- An owner is assigned to update when policies change.
 
-Không thêm một case sai ground truth vào suite chỉ để khóa output hiện tại.
+Never add a case with wrong ground truth into the suite just to lock current output.
 
-## 15. Alert và release gate theo subgroup
+## 15. Subgroup Alerts and Release Gates
 
-Alert subgroup hữu ích khi taxonomy ổn định, có volume đủ và owner xử lý rõ.
+Subgroup alerts work well when taxonomies are stable, volumes are sufficient, and owners are clear.
 
-### 15.1. Tạo recording rules
+### 15.1. Creating Recording Rules
 
-Ví dụ:
+Example:
 
 ~~~yaml
 groups:
@@ -778,11 +778,11 @@ groups:
           )
 ~~~
 
-Rule cần được kiểm tra bằng promtool và scrape fixture. Tên labels phải khớp metric exposition.
+Rules must be verified with `promtool` and scrape fixtures. Label names must match metric exposition.
 
-### 15.2. Alert khi subgroup giảm so với baseline
+### 15.2. Alerting When a Subgroup Drops Relative to Baseline
 
-Giả sử baseline được publish thành Gauge có cùng label dimensions:
+Assuming baseline is published as a Gauge with matching label dimensions:
 
 ~~~promql
 app_ai_eval:pass_rate_6h
@@ -792,17 +792,17 @@ and on (task_type, difficulty, criterion)
   app_ai_eval:decided_cases_6h >= 30
 ~~~
 
-Điều kiện minh họa: PASS rate thấp hơn baseline ít nhất 5 percentage points và có tối thiểu 30 decided case-criteria. Chọn ngưỡng theo rủi ro, baseline maturity và sample size; không coi 30 là chuẩn chung.
+Illustrative condition: PASS rate is at least 5 percentage points below baseline with at least 30 decided case-criteria. Choose thresholds based on risk, baseline maturity, and sample size; do not treat 30 as a universal standard.
 
-Baseline Gauge phải được tạo từ một run đã được duyệt, có cùng rubric/evaluator contract và reference cohort. Khi baseline version thay đổi, cập nhật Gauge có kiểm soát và ghi lại version trong release report.
+The baseline Gauge must come from an approved run sharing the same rubric/evaluator contract and reference cohort. When the baseline version updates, update the Gauge cleanly and note the version in release reports.
 
-### 15.3. Alert coverage riêng
+### 15.3. Separate Coverage Alerts
 
-Tạo alert khi coverage theo subgroup giảm dưới threshold hoặc evaluator error tăng. Nếu PASS rate tăng nhưng coverage giảm, ưu tiên cảnh báo evaluator/coverage thay vì gửi quality-improved notification.
+Alert when subgroup coverage drops below threshold or evaluator errors rise. If PASS rate rises while coverage drops, fire an evaluator/coverage alert rather than sending a quality-improved notification.
 
-### 15.4. Offline evaluation nên dùng release gate
+### 15.4. Offline Evaluation Should Use Release Gates
 
-Với dataset batch, chạy gate sau khi tất cả selected cases có trạng thái cuối:
+For batch datasets, evaluate gates once all selected cases reach terminal states:
 
 - Overall thresholds.
 - Subgroup thresholds.
@@ -811,174 +811,174 @@ Với dataset batch, chạy gate sau khi tất cả selected cases có trạng t
 - Evaluator availability.
 - Cost/latency guardrails.
 
-Không dùng rate alert ngắn để kết luận batch chạy một lần mỗi ngày.
+Never use short-window rate alerts to judge a batch run that executes once daily.
 
-### 15.5. Hạn chế alert noise
+### 15.5. Limiting Alert Noise
 
-- Chỉ alert subgroup có owner và hành động cụ thể.
-- Dùng minimum sample size và duration/batch consistency.
-- Gộp các dimension hiếm thành other.
-- Không alert trên mọi case ID.
-- Có suppression khi evaluator coverage thấp hoặc dataset chưa mature.
-- Đưa link tới report/trace search thay vì nhúng raw content vào alert.
+- Alert only on subgroups with clear owners and concrete actions.
+- Enforce minimum sample sizes and duration/batch consistency.
+- Collapse rare dimensions into `other`.
+- Never alert per case ID.
+- Suppress alerts when evaluator coverage is low or datasets are immature.
+- Link to reports/trace search instead of embedding raw content in alerts.
 
-## 16. Ví dụ điều tra end-to-end
+## 16. End-to-End Investigation Example
 
-Một candidate prompt được triển khai để cải thiện trợ lý chính sách. Dashboard tổng cho thấy PASS rate tăng, nhưng phản hồi từ nhóm hỗ trợ cho biết câu hỏi hoàn tiền phức tạp thường thiếu điều kiện.
+A candidate prompt is rolled out to improve a policy assistant. The summary dashboard shows overall PASS rate rose, yet feedback from the support team reports complex refund questions often omit conditions.
 
-### 16.1. Quan sát ban đầu
+### 16.1. Initial Observations
 
-| Chỉ số | Baseline | Candidate |
+| Metric | Baseline | Candidate |
 | --- | ---: | ---: |
-| Overall PASS | 85% (170/200) | 92,4% (924/1.000) |
+| Overall PASS | 85% (170/200) | 92.4% (924/1,000) |
 | General/simple | 90% (90/100) | 96% (864/900) |
 | Complex/refund | 80% (80/100) | 60% (60/100) |
 | Complex coverage | 100% | 100% |
 | Judge error rate | 1% | 1% |
 
-Coverage và evaluator availability của nhóm phức tạp ổn định, nên thiếu evaluator không giải thích được regression. Case mix candidate nghiêng mạnh về nhóm phổ thông.
+Coverage and evaluator availability on the complex group are steady, so evaluator shortages do not explain the regression. Candidate case mix skews heavily toward the general/simple group.
 
-### 16.2. Chuẩn hóa mix
+### 16.2. Standardizing the Mix
 
-Dùng baseline weights 50/50:
+Using 50/50 baseline weights:
 
 - Baseline standardized PASS = 85%.
 - Candidate standardized PASS = 78%.
 
-Aggregate observed tăng 7,4 pp nhưng standardized giảm 7 pp. Candidate chưa thể được coi là cải thiện đồng đều.
+Observed aggregate rose 7.4 pp, yet standardized rate dropped 7 pp. The candidate cannot be considered a uniform improvement.
 
-### 16.3. Drill down
+### 16.3. Drilling Down
 
-Chọn 10 case refund chuyển PASS → FAIL và 5 case PASS ổn định. Trace cho thấy:
+Select 10 refund cases that flipped `PASS` → `FAIL` and 5 consistently `PASS` cases. Traces show:
 
-- Retrieval vẫn trả đúng policy document.
-- Context chứa điều kiện thời hạn và loại giao dịch.
-- Candidate prompt ưu tiên trả lời ngắn và thường bỏ qua ngoại lệ.
-- Fact checker phát hiện claim thiếu điều kiện.
+- Retrieval still returns the right policy document.
+- Context contains timeframe conditions and transaction types.
+- The candidate prompt prioritized brevity and repeatedly omitted exceptions.
+- The fact checker flagged claims missing required conditions.
 
-Giả thuyết root cause là prompt instruction về tóm tắt làm mất các điều kiện bắt buộc ở câu trả lời refund.
+The root-cause hypothesis is that a summarization prompt instruction stripped mandatory conditions from refund answers.
 
-### 16.4. Sửa và xác minh
+### 16.4. Fixing and Verifying
 
-1. Thêm rule yêu cầu nêu đủ điều kiện/ngoại lệ từ evidence.
-2. Giữ model, retriever, dataset và rubric cố định.
-3. Chạy lại toàn bộ dataset và critical refund cases.
-4. Kiểm tra subgroup rate, score distribution và groundedness.
-5. Xác minh latency/cost không vượt guardrail.
-6. Chỉ mở rollout khi aggregate, subgroup và critical cases cùng đạt.
+1. Add a rule requiring all conditions/exceptions from evidence to be stated.
+2. Keep model, retriever, dataset, and rubric fixed.
+3. Rerun the full dataset and critical refund cases.
+4. Inspect subgroup rates, score distributions, and groundedness.
+5. Verify latency/cost stay within guardrails.
+6. Open rollout only when aggregate, subgroup, and critical cases all pass.
 
-Ví dụ này minh họa cách tìm nguyên nhân; số liệu và trace behavior không đại diện cho một hệ thống cụ thể.
+This example illustrates the root-cause workflow; figures and trace behavior do not represent a specific live system.
 
-## 17. Checklist đóng sự cố
+## 17. Incident Closure Checklist
 
-### 17.1. Data integrity
+### 17.1. Data Integrity
 
-- [ ] Dataset version/checksum giống baseline hoặc thay đổi đã được công bố.
-- [ ] Rubric/evaluator version được ghi.
-- [ ] PASS/FAIL/INCONCLUSIVE/SKIPPED được phân biệt.
-- [ ] Numerator, denominator và coverage được lưu.
-- [ ] Case mix được so sánh.
-- [ ] Reference weights có version.
+- [ ] Dataset version/checksum matches baseline or changes are documented.
+- [ ] Rubric/evaluator versions are recorded.
+- [ ] `PASS`/`FAIL`/`INCONCLUSIVE`/`SKIPPED` are separated.
+- [ ] Numerators, denominators, and coverage are stored.
+- [ ] Case mix is compared.
+- [ ] Reference weights are versioned.
 
 ### 17.2. Diagnosis
 
-- [ ] Subgroup regression được xác định.
-- [ ] Sample size/uncertainty được đánh giá.
-- [ ] Evaluator calibration được kiểm tra.
-- [ ] Case-level diffs được xem.
-- [ ] Trace xác định stage đầu tiên lệch.
-- [ ] Business source of truth được kiểm tra nếu có task outcome.
+- [ ] Subgroup regression is identified.
+- [ ] Sample size/uncertainty is assessed.
+- [ ] Evaluator calibration is verified.
+- [ ] Case-level diffs are inspected.
+- [ ] Traces identify the earliest divergent stage.
+- [ ] Business source of truth is verified if task outcomes are involved.
 
 ### 17.3. Remediation
 
-- [ ] Root cause có evidence.
-- [ ] Corrective action chỉ thay biến cần thiết.
-- [ ] Regression fixture được thêm sau review.
-- [ ] Cùng dataset/cohort được chạy lại.
-- [ ] Aggregate + subgroup + critical gates đạt.
-- [ ] Cost/latency/safety guardrails không bị vi phạm.
+- [ ] Root cause is backed by evidence.
+- [ ] Corrective action alters only necessary variables.
+- [ ] Regression fixtures are added after review.
+- [ ] Same dataset/cohort is rerun.
+- [ ] Aggregate + subgroup + critical gates pass.
+- [ ] Cost/latency/safety guardrails remain unbreached.
 
-### 17.4. Incident report
+### 17.4. Incident Report
 
-Report đóng sự cố cần ghi:
+Incident closure reports should document:
 
-- Symptom và thời điểm bắt đầu.
+- Symptoms and start timestamp.
 - Affected task types/criteria/locales.
-- Observed và standardized rates.
-- Coverage, sample sizes và uncertainty.
-- Root cause và evidence references.
-- Corrective change và versions.
-- Re-run result.
-- Release decision và follow-up owner.
+- Observed and standardized rates.
+- Coverage, sample sizes, and uncertainty.
+- Root cause and evidence references.
+- Corrective changes and versions.
+- Rerun results.
+- Release decision and follow-up owner.
 
-## 18. Bài thực hành
+## 18. Practice Exercise
 
-**Bối cảnh:** một release mới có PASS rate tổng tăng từ 89% lên 94%. Khi phân đoạn, nhóm RAG tiếng Việt phức tạp giảm từ 91% xuống 68%, trong khi general chat tăng từ 90% lên 98%. Evaluator timeout tăng riêng ở RAG tiếng Việt; retrieval p95 tăng 40%.
+**Scenario:** A new release shows overall PASS rate rising from 89% to 94%. When segmented, complex Vietnamese RAG drops from 91% to 68%, while general chat climbs from 90% to 98%. Evaluator timeouts spike specifically in Vietnamese RAG; retrieval p95 rises by 40%.
 
-### Phần A — Xác minh số liệu
+### Part A — Verify Numbers
 
-1. Tính coverage theo từng subgroup.
-2. Kiểm tra PASS/FAIL/INCONCLUSIVE/SKIPPED counts.
-3. So sánh case mix baseline/candidate.
-4. Tính standardized rate theo baseline weights.
-5. Đánh giá sample size và uncertainty.
+1. Compute coverage per subgroup.
+2. Check `PASS`/`FAIL`/`INCONCLUSIVE`/`SKIPPED` counts.
+3. Compare baseline vs. candidate case mix.
+4. Compute standardized rate using baseline weights.
+5. Assess sample sizes and uncertainty.
 
-### Phần B — Tìm root cause
+### Part B — Locate Root Cause
 
-1. Kiểm tra evaluator timeout theo locale/difficulty.
-2. Kiểm tra retrieval query, document recall và index version.
-3. Xem trace của case PASS → FAIL và control cases.
-4. Xác định retrieval latency tăng là nguyên nhân hay hệ quả.
-5. Kiểm tra judge prompt/rubric có thay đổi không.
+1. Inspect evaluator timeouts by locale/difficulty.
+2. Inspect retrieval queries, document recall, and index version.
+3. Inspect traces of `PASS` → `FAIL` cases and control cases.
+4. Determine whether higher retrieval latency is a cause or an effect.
+5. Check whether the judge prompt/rubric changed.
 
-### Phần C — Đề xuất hành động
+### Part C — Propose Actions
 
-1. Chọn corrective action có thể kiểm chứng.
-2. Định nghĩa subgroup release gate.
-3. Xác định critical cases cần block release.
-4. Chọn metric/alert theo dõi sau rollout.
-5. Viết tiêu chí re-run và rollback.
+1. Pick a verifiable corrective action.
+2. Define subgroup release gates.
+3. Identify critical cases required to block release.
+4. Choose metrics/alerts to monitor post-rollout.
+5. Write rerun and rollback criteria.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao aggregate PASS rate có thể tăng khi subgroup giảm?
-- Simpson's paradox xảy ra khi case mix thay đổi thế nào?
-- Khi nào dùng observed rate và khi nào dùng standardized rate?
-- Vì sao không nên dùng unweighted average của mọi subgroup?
-- Tại sao coverage phải được phân đoạn giống PASS rate?
-- Khi nào sample nhỏ vẫn phải block release?
-- Vì sao evaluator version cần được cố định trong comparison?
-- Những dimension nào phù hợp làm metric labels?
-- Khi nào nên chuyển từ PromQL sang result store/SQL?
-- Trace giúp tìm stage đầu tiên bị lệch như thế nào?
-- Vì sao critical failure không được bù bằng aggregate score?
-- Điều kiện nào cần đạt trước khi mở lại rollout?
+- Why can overall PASS rate rise while a subgroup drops?
+- How does Simpson's paradox occur when case mix changes?
+- When should you use observed rates vs. standardized rates?
+- Why should you avoid blindly averaging all subgroups without weights?
+- Why must coverage be segmented the same way as PASS rate?
+- When must a small sample still block a release?
+- Why must evaluator versions stay pinned during comparisons?
+- Which dimensions make suitable metric labels?
+- When should you move from PromQL to result-store/SQL analytics?
+- How do traces help pinpoint the earliest divergent stage?
+- Why must critical failures never be offset by aggregate scores?
+- Which conditions must be met before reopening rollout?
 
-## 19. Những điều cần ghi nhớ
+## 19. Key Takeaways
 
-1. **Aggregate tốt không chứng minh mọi nhóm đều tốt.** Luôn phân đoạn theo task type, difficulty, locale và criterion phù hợp.
-2. **Case mix có thể đảo ngược kết luận.** Đặt observed rate, subgroup rate và standardized rate cạnh nhau.
-3. **Denominator và coverage là bắt buộc.** PASS rate cao với coverage thấp có thể là false green.
-4. **Không gộp evaluator error với quality FAIL.** Theo dõi evaluator availability riêng.
-5. **Báo count và uncertainty.** Tỷ lệ không có numerator/denominator dễ gây hiểu nhầm.
-6. **Giữ taxonomy labels hữu hạn.** Case/run/user/trace IDs thuộc result store hoặc trace.
-7. **Dùng PromQL cho trend và SQL/result store cho phân tích chi tiết.** Không tăng cardinality để thay thế analytics.
-8. **Drill down theo trace và evidence.** Tìm stage đầu tiên khác baseline thay vì đoán từ correlation.
-9. **Critical cases có gate riêng.** Aggregate không được bù cho lỗi an toàn/nghiệp vụ nghiêm trọng.
-10. **Sửa đúng nguyên nhân và chạy lại cùng cohort.** Giữ các biến không liên quan cố định.
-11. **Alert subgroup cần sample size, owner và hành động.** Tránh noise từ nhóm hiếm.
-12. **Release decision phải dựa trên aggregate, subgroup, coverage và guardrails.**
+1. **A strong aggregate does not prove every group is healthy.** Always slice by appropriate task type, difficulty, locale, and criterion.
+2. **Case mix can invert conclusions.** Show observed rates, subgroup rates, and standardized rates side by side.
+3. **Denominators and coverage are mandatory.** A high PASS rate with low coverage can be a false green.
+4. **Never merge evaluator errors into quality `FAIL`.** Track evaluator availability separately.
+5. **Report counts alongside uncertainty.** Percentages without numerators/denominators mislead easily.
+6. **Keep label taxonomies bounded.** Case/run/user/trace IDs belong in result stores or traces.
+7. **Use PromQL for trends and SQL/result stores for deep breakdowns.** Never blow up cardinality to substitute for analytics.
+8. **Drill down via traces and evidence.** Locate the first stage differing from baseline rather than guessing from correlation.
+9. **Critical cases need their own gate.** Aggregates must never compensate for severe safety/business failures.
+10. **Fix the right cause and rerun the exact same cohort.** Hold unrelated variables constant.
+11. **Subgroup alerts need sample size, owners, and actions.** Avoid noise from rare groups.
+12. **Release decisions must weigh aggregate, subgroups, coverage, and guardrails.**
 
-## Tài liệu tham khảo
+## References
 
-- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): alert theo tín hiệu và độ tin cậy dịch vụ.
-- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): vector matching và selectors.
-- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): rate, increase và histogram functions.
-- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): metric design và cardinality.
+- [Google SRE Workbook — Alerting on SLOs](https://sre.google/workbook/alerting-on-slos/): signal-based alerting and service reliability.
+- [Prometheus — Querying Basics](https://prometheus.io/docs/prometheus/latest/querying/basics/): vector matching and selectors.
+- [Prometheus — Query Functions](https://prometheus.io/docs/prometheus/latest/querying/functions/): `rate`, `increase`, and histogram functions.
+- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): metric design and cardinality.
 - [Micrometer Reference — Distribution Summaries](https://docs.micrometer.io/micrometer/reference/concepts/distribution-summaries.html): score distributions.
 - [Micrometer Reference — Timers](https://docs.micrometer.io/micrometer/reference/concepts/timers.html): latency measurements.
-- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces cho ChatClient, model và tool.
-- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): trace/span context và attributes.
-- [NIST/SEMATECH e-Handbook — Confidence Intervals for Proportions](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): khoảng tin cậy cho tỷ lệ.
+- [Spring AI Reference — Observability](https://docs.spring.io/spring-ai/reference/observability/): traces for `ChatClient`, models, and tools.
+- [OpenTelemetry — Trace API](https://opentelemetry.io/docs/specs/otel/trace/api/): trace/span context and attributes.
+- [NIST/SEMATECH e-Handbook — Confidence Intervals for Proportions](https://www.itl.nist.gov/div898/handbook/prc/section2/prc241.htm): confidence intervals for proportions.
 
-**Lưu ý:** các ngưỡng, metric names và query trong bài là ví dụ cần điều chỉnh theo rubric, taxonomy, registry và phiên bản thực tế. Không kết luận regression khi chưa xác minh data completeness, evaluator lineage và business impact.
+**Note:** Thresholds, metric names, and queries in this lesson are examples that must be adapted to your actual rubrics, taxonomies, registries, and versions. Never conclude a regression before verifying data completeness, evaluator lineage, and business impact.

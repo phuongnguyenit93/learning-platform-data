@@ -1,28 +1,28 @@
-# Hiển thị mặc định, tham số bắt buộc và lý do chưa khả dụng
+# Default Display, Required Parameters, and Unavailability Reasons
 
-Trợ giúp là một phần của giao diện người dùng trong ứng dụng dòng lệnh. Người dùng cần biết command nào tồn tại, command làm gì, cần truyền tham số nào, giá trị nào được mặc định và vì sao một command chưa thể chạy trong trạng thái hiện tại.
+Help is part of the user interface of a command-line application. Users need to know which commands exist, what each command does, which parameters must be passed, which values have defaults, and why a command cannot run in the current state.
 
-Spring Shell cung cấp command `help` cùng metadata của command và tham số để tạo nội dung trợ giúp. Với Spring Shell 3.4, danh sách trợ giúp có thể chứa cả command chưa khả dụng; trang chi tiết command cung cấp thông tin về kiểu tham số, tính bắt buộc, mô tả và giá trị mặc định. Help model cũng mang trạng thái availability và lý do chưa khả dụng để template có thể trình bày cho người dùng.
+Spring Shell provides the `help` command along with command and parameter metadata to generate help content. In Spring Shell 3.4, the help listing can include unavailable commands as well; the detailed command page provides information on parameter types, required status, descriptions, and default values. The help model also carries availability status and the unavailability reason so templates can present them to users.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Dùng `help`, `help <command>` và `--help`/`-h` để khám phá command.
-- Giải thích nội dung danh sách command và trang trợ giúp chi tiết theo template mặc định.
-- Phân biệt tham số bắt buộc, tham số tùy chọn và tham số có giá trị mặc định.
-- Khai báo `required` và `defaultValue` trong annotation model hoặc programmatic model.
-- Giải thích vì sao giá trị mặc định không đồng nghĩa với việc input đã được kiểm tra nghiệp vụ.
-- Hiểu cách help hiển thị command đã đăng ký nhưng hiện chưa khả dụng.
-- Thiết kế lý do availability ngắn gọn và hữu ích.
-- Tùy chỉnh template trợ giúp mà vẫn giữ đầy đủ thông tin cần thiết.
-- Kiểm thử nội dung help, tham số bắt buộc, giá trị mặc định và trạng thái unavailable.
+- Use `help`, `help <command>`, and `--help`/`-h` to discover commands.
+- Explain the content of the command list and detailed help page in the default template.
+- Distinguish required parameters, optional parameters, and parameters with default values.
+- Declare `required` and `defaultValue` in the annotation model or programmatic model.
+- Explain why having a default value does not mean the input has been validated by business rules.
+- Understand how help displays commands that are registered but currently unavailable.
+- Design concise and helpful availability reasons.
+- Customize help templates while preserving essential information.
+- Test help content, required parameters, default values, and unavailable states.
 
-## 1. Khám phá command bằng trợ giúp tích hợp
+## 1. Discovering Commands with Built-in Help
 
-Spring Shell cung cấp command tích hợp `help`. Trong phiên tương tác, nhập `help` rồi nhấn Enter để xem danh sách command mà shell biết. Danh sách thường được tổ chức theo nhóm và hiển thị tên cùng mô tả ngắn.
+Spring Shell provides the built-in `help` command. In an interactive session, enter `help` and press Enter to see the list of commands known to the shell. The list is usually organized into groups and shows command names with short descriptions.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 support:> help
@@ -30,97 +30,97 @@ support:> help
 AVAILABLE COMMANDS
 
 Customer
-    customer find       Tìm khách hàng theo mã hoặc email
-    customer list       Liệt kê khách hàng
+    customer find       Find a customer by code or email
+    customer list       List customers
 
 Deployment
-    deploy              Triển khai ứng dụng lên môi trường đã chọn
-    deployment status   Xem trạng thái triển khai
+    deploy              Deploy the application to the selected environment
+    deployment status   View deployment status
 
 Built-In Commands
-    help                Hiển thị trợ giúp về các command
-    history             Xem lịch sử command
-    quit                Thoát shell
+    help                Show help about commands
+    history             View command history
+    quit                Exit the shell
 ```
 
-Đây là output minh họa. Tên nhóm, cách căn lề, chữ hoa và danh sách built-in command phụ thuộc ứng dụng, phiên bản và template đang dùng.
+This is an illustrative output. Group names, alignment, capitalization, and the list of built-in commands depend on the application, version, and template in use.
 
-Để xem chi tiết một command, nhập `help` theo sau là tên command:
+To view details for a specific command, enter `help` followed by the command name:
 
 ```text
 support:> help deploy
 ```
 
-Trang chi tiết thường cung cấp tên, mô tả, cú pháp tổng quát và các tham số cùng kiểu dữ liệu, mô tả, trạng thái bắt buộc hoặc tùy chọn. Đây là nơi người dùng kiểm tra chính xác một command cần những input nào.
+The detailed page typically provides the name, description, general synopsis, and parameters with their data types, descriptions, and required or optional status. This is where users verify the exact inputs a command requires.
 
-Trong Spring Shell 3.4, `help` liệt kê cả command đang unavailable. Vì vậy, command chưa chạy được vẫn có thể được khám phá; người dùng có thể đọc lý do và chuẩn bị điều kiện cần thiết trước khi gọi lại. [Tài liệu Help của Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/help.html).
+In Spring Shell 3.4, `help` lists unavailable commands as well. As a result, commands that cannot run yet remain discoverable; users can read the reason and satisfy the prerequisites before running them again. [Spring Shell 3.4 Help Documentation](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/help.html).
 
-## 2. Ba cách yêu cầu trợ giúp
+## 2. Three Ways to Request Help
 
-Có ba cách sử dụng phổ biến:
+There are three common ways to request help:
 
-| Cách gọi | Mục đích |
+| Invocation | Purpose |
 |---|---|
-| `help` | Liệt kê các command đã đăng ký |
-| `help deploy` | Hiển thị trợ giúp chi tiết của command `deploy` |
-| `deploy --help` hoặc `deploy -h` | Yêu cầu trợ giúp ngắn ngay tại command đang nhập |
+| `help` | Lists registered commands |
+| `help deploy` | Displays detailed help for the `deploy` command |
+| `deploy --help` or `deploy -h` | Requests short help directly on the command being entered |
 
-Spring Shell 3.x có thể tự thêm option `--help` và `-h` vào command theo cấu hình mặc định. Khi option trợ giúp xuất hiện, luồng thực thi được chuyển sang command help thay vì gọi nghiệp vụ của command. Cấu hình này có thể bật/tắt và đổi tên option toàn cục; programmatic registration còn cho phép điều chỉnh trên từng command.
+Spring Shell 3.x can automatically add `--help` and `-h` options to commands under its default configuration. When a help option is present, execution is redirected to the help command instead of invoking the command's business logic. This configuration can be enabled/disabled and option names changed globally; programmatic registration also allows per-command customization.
 
-Ví dụ:
+Example:
 
 ```text
 support:> deploy --help
 NAME
-    deploy - Triển khai ứng dụng lên môi trường đã chọn
+    deploy - Deploy the application to the selected environment
 
 SYNOPSIS
     deploy --environment String --version String --dry-run
 ```
 
-Không nên giả định mọi ứng dụng đều giữ nguyên `--help` và `-h`. Nếu nhóm dự án đã thay cấu hình help options, hãy dùng tên đã công bố trong tài liệu của ứng dụng.
+Do not assume every application keeps `--help` and `-h` unchanged. If the project team changed help option settings, use the names documented by that application.
 
-## 3. Nội dung của trang trợ giúp chi tiết
+## 3. Contents of a Detailed Help Page
 
-Trang trợ giúp chi tiết thường có các phần:
+A detailed help page usually includes these sections:
 
-- **NAME:** tên command và mô tả tổng quát.
-- **SYNOPSIS:** hình dạng lời gọi, gồm tên command và các tham số.
-- **OPTIONS hoặc PARAMETERS:** tên option/argument, kiểu dữ liệu, mô tả và trạng thái bắt buộc.
-- **Availability:** thông tin command có thể chạy hay chưa và lý do nếu đang bị khóa, tùy template.
+- **NAME:** command name and overall description.
+- **SYNOPSIS:** invocation shape, including the command name and parameters.
+- **OPTIONS or PARAMETERS:** option/argument names, data types, descriptions, and required status.
+- **Availability:** whether the command can run and the reason if it is locked, depending on the template.
 
-Ví dụ minh họa cho command triển khai:
+Illustrative example for a deployment command:
 
 ```text
 NAME
-    deploy - Triển khai ứng dụng lên môi trường đã chọn
+    deploy - Deploy the application to the selected environment
 
 SYNOPSIS
     deploy --environment String --version String [--dry-run]
 
 OPTIONS
     --environment String
-        Môi trường đích để triển khai
+        Target environment for deployment
         [Mandatory]
 
     --version String
-        Phiên bản ứng dụng cần triển khai
+        Application version to deploy
         [Mandatory]
 
     --dry-run Boolean
-        Chỉ kiểm tra kế hoạch, không thực hiện triển khai
+        Validate the plan only without executing the deployment
         [Optional] Default: false
 ```
 
-Đây là cách trình bày minh họa cho ý nghĩa metadata, không phải bản output cố định của mọi phiên bản hoặc template. Template quyết định nhãn, thứ tự, cách biểu diễn default và trạng thái availability.
+This layout illustrates the meaning of the metadata, not a fixed output format for every version or template. Templates determine labels, ordering, how defaults are rendered, and availability status.
 
-## 4. Tham số bắt buộc và tham số tùy chọn
+## 4. Required and Optional Parameters
 
-Một tham số **bắt buộc** phải được người dùng cung cấp để command có thể được phân tích và gọi đúng. Nếu thiếu tham số bắt buộc, Spring Shell báo lỗi usage/input trước khi chạy phần thân command.
+A **required** parameter must be provided by the user for the command to be parsed and invoked properly. If a required parameter is missing, Spring Shell reports an input/usage error before running the command body.
 
-Một tham số **tùy chọn** có thể vắng mặt. Khi không truyền option tùy chọn, giá trị mà command nhận được phụ thuộc kiểu tham số, target và cấu hình mặc định. Với kiểu tham chiếu không có default, ứng dụng thường cần xử lý trường hợp không có giá trị; hãy kiểm thử hành vi thực tế của target đang dùng.
+An **optional** parameter may be omitted. When an optional option is not passed, the value the command receives depends on the parameter type, target, and default configuration. For reference types without a default, the application usually needs to handle the absent value; test the actual behavior of your target.
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.shell.command.annotation.Command;
@@ -130,50 +130,50 @@ import org.springframework.stereotype.Component;
 @Component
 public class CustomerCommands {
 
-    @Command(command = "customer find", description = "Tìm khách hàng")
+    @Command(command = "customer find", description = "Find a customer")
     public String find(
             @Option(longNames = "customer-id", required = true,
-                    description = "Mã khách hàng") String customerId,
+                    description = "Customer ID") String customerId,
             @Option(longNames = "include-disabled", required = false,
-                    description = "Bao gồm khách hàng đã vô hiệu hóa") boolean includeDisabled) {
-        return "Tìm khách hàng " + customerId
+                    description = "Include disabled customers") boolean includeDisabled) {
+        return "Finding customer " + customerId
                 + "; includeDisabled=" + includeDisabled;
     }
 }
 ```
 
-Trong ví dụ:
+In the example:
 
-- `customer-id` là bắt buộc vì `required = true`.
-- `include-disabled` là tùy chọn vì `required = false`.
-- Người dùng phải truyền mã khách hàng, còn cờ boolean có thể được bỏ qua theo quy tắc binding của option.
+- `customer-id` is required because `required = true`.
+- `include-disabled` is optional because `required = false`.
+- The user must pass the customer ID, whereas the boolean flag can be omitted according to option binding rules.
 
-Các cách gọi:
+Invocations:
 
 ```text
 customer find --customer-id C-100
 customer find --customer-id C-100 --include-disabled true
 ```
 
-Lời gọi thiếu mã khách hàng:
+An invocation missing the customer ID:
 
 ```text
 customer find --include-disabled true
 ```
 
-sẽ không thỏa hợp đồng tham số bắt buộc. Command method không nên được gọi với một `customerId` còn thiếu.
+will not satisfy the required parameter contract. The command method should not be invoked with a missing `customerId`.
 
-## 5. Khai báo required trong các mô hình đăng ký
+## 5. Declaring required Across Registration Models
 
-Spring Shell 3.x hỗ trợ khai báo option bằng annotation model, programmatic model và legacy annotation model. Cùng một ý nghĩa required/optional được diễn đạt khác nhau theo API.
+Spring Shell 3.x supports declaring options via the annotation model, programmatic model, and legacy annotation model. The same required/optional semantics are expressed differently by each API.
 
-| Mô hình | Bắt buộc | Tùy chọn |
+| Model | Required | Optional |
 |---|---|---|
 | Annotation model | `@Option(required = true)` | `@Option(required = false)` |
 | Programmatic model | `.required()` | `.required(false)` |
-| Legacy annotation | `@ShellOption` mặc định là bắt buộc | `@ShellOption(defaultValue = ShellOption.NULL)` |
+| Legacy annotation | `@ShellOption` defaults to required | `@ShellOption(defaultValue = ShellOption.NULL)` |
 
-Ví dụ programmatic model:
+Programmatic model example:
 
 ```java
 CommandRegistration registration = CommandRegistration.builder()
@@ -199,93 +199,93 @@ CommandRegistration registration = CommandRegistration.builder()
         .build();
 ```
 
-Ví dụ này chỉ minh họa metadata option và target. Trong ứng dụng thật, hãy kiểm tra kiểu dữ liệu mà `CommandContext` trả về và xử lý giá trị vắng mặt phù hợp với cấu hình.
+This example only illustrates option metadata and the target. In a real application, check the data type returned by `CommandContext` and handle absent values appropriately for your configuration.
 
-Tài liệu Spring Shell 3.4 có ví dụ riêng cho option bắt buộc và tùy chọn trong cả ba mô hình. [Optional Value — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html).
+Spring Shell 3.4 documentation has dedicated examples for required and optional options in all three models. [Optional Value — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html).
 
-## 6. Giá trị mặc định có ý nghĩa gì?
+## 6. What Does Default Value Mean?
 
-Giá trị mặc định được dùng khi người dùng không truyền option tương ứng. Nó giúp command có hành vi xác định mà không bắt người dùng nhập lại một giá trị thường dùng.
+A default value is used when the user does not pass the corresponding option. It gives the command deterministic behavior without forcing the user to re-type a common value.
 
-Ví dụ, command liệt kê báo cáo có thể mặc định trả về 50 dòng:
+For example, a report-listing command can default to returning 50 rows:
 
 ```java
-@Command(command = "report list", description = "Liệt kê báo cáo")
+@Command(command = "report list", description = "List reports")
 public String list(
         @Option(longNames = "limit", defaultValue = "50",
-                description = "Số báo cáo tối đa cần hiển thị") Integer limit) {
-    return "Hiển thị tối đa " + limit + " báo cáo.";
+                description = "Maximum number of reports to display") Integer limit) {
+    return "Displaying up to " + limit + " reports.";
 }
 ```
 
-Người dùng có thể bỏ qua `--limit`:
+Users can omit `--limit`:
 
 ```text
 support:> report list
-Hiển thị tối đa 50 báo cáo.
+Displaying up to 50 reports.
 ```
 
-Hoặc ghi đè default:
+Or override the default:
 
 ```text
 support:> report list --limit 100
-Hiển thị tối đa 100 báo cáo.
+Displaying up to 100 reports.
 ```
 
-Trong programmatic model, khai báo bằng `.defaultValue("50")`; trong legacy annotation model, dùng `@ShellOption(defaultValue = "50")`. [Default Value — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/options/default.html).
+In the programmatic model, declare it with `.defaultValue("50")`; in the legacy annotation model, use `@ShellOption(defaultValue = "50")`. [Default Value — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/options/default.html).
 
-### 6.1. Default value không giống giá trị người dùng đã nhập
+### 6.1. A Default Value Is Not the Same as User-Provided Input
 
-Khi tham số nhận giá trị mặc định, command vẫn chạy với một giá trị cụ thể dù người dùng không nhập option. Nếu nghiệp vụ cần phân biệt người dùng có chủ động chỉ định giá trị hay không, hãy thiết kế thêm thông tin hoặc logic phù hợp; đừng suy luận sự hiện diện của option chỉ từ giá trị tham số sau binding.
+When a parameter receives a default value, the command still runs with a concrete value even though the user did not enter the option. If business logic needs to distinguish whether the user explicitly specified the value, design additional metadata or logic accordingly; do not infer option presence solely from the bound parameter value.
 
-Ví dụ, `--limit 50` do người dùng nhập và `50` được áp dụng làm default có thể cho cùng giá trị Java. Nếu cần phân biệt hai trường hợp, hãy kiểm tra metadata hoặc dùng một thiết kế tham số thể hiện rõ ý định đó theo API đang dùng.
+For example, user-entered `--limit 50` and `50` applied as a default can produce the exact same Java value. If you need to distinguish the two cases, inspect metadata or use a parameter design that explicitly captures that intent under the API you are using.
 
-### 6.2. Default value cần đúng kiểu và hợp lệ
+### 6.2. Default Values Must Match Type and Be Valid
 
-Giá trị mặc định thường được khai báo dưới dạng chuỗi trong metadata rồi được chuyển đổi sang kiểu tham số. Vì vậy, default phải chuyển đổi được sang kiểu Java đích.
+Default values are typically declared as strings in metadata and then converted to the parameter type. Therefore, the default must be convertible to the target Java type.
 
-Ví dụ:
+Example:
 
 ```java
 @Option(longNames = "limit", defaultValue = "50") Integer limit
 ```
 
-phù hợp với kiểu `Integer`. Nếu đặt default là `many`, conversion sang `Integer` sẽ thất bại.
+matches the `Integer` type. Setting the default to `many` will fail conversion to `Integer`.
 
-Default cũng phải thỏa validation và quy tắc nghiệp vụ. Nếu `@Min(1)` được dùng cho `limit`, default `0` là một cấu hình không hợp lệ về mặt hợp đồng. Hãy kiểm tra các default trong test và bảo đảm chúng nằm trong miền giá trị được cho phép.
+Defaults must also satisfy validation and business rules. If `@Min(1)` is applied to `limit`, a default of `0` violates the contract. Test your defaults and ensure they fall within the allowed domain.
 
-## 7. Required, default và validation là ba khái niệm riêng
+## 7. Required, Default, and Validation Are Three Distinct Concepts
 
-Các khái niệm này có liên quan nhưng không thay thế nhau:
+These concepts are related but do not replace one another:
 
-| Cơ chế | Câu hỏi được trả lời | Ví dụ |
+| Mechanism | Question answered | Example |
 |---|---|---|
-| `required` | Người dùng có phải cung cấp option không? | `--customer-id` bắt buộc phải xuất hiện |
-| `defaultValue` | Nếu option vắng mặt thì dùng giá trị nào? | `--limit` mặc định là `50` |
-| Validation | Giá trị sau binding có thỏa điều kiện không? | `limit` phải nằm trong khoảng 1–500 |
+| `required` | Must the user provide the option? | `--customer-id` must be present |
+| `defaultValue` | If the option is absent, what value is used? | `--limit` defaults to `50` |
+| Validation | Does the bound value satisfy constraints? | `limit` must be between 1 and 500 |
 
-Một option có thể được truyền đầy đủ nhưng giá trị vẫn không hợp lệ. Ví dụ:
+An option can be provided properly yet still have an invalid value. Example:
 
 ```text
 report list --limit 0
 ```
 
-Option `limit` đã xuất hiện, nhưng giá trị `0` có thể vi phạm `@Min(1)`. Ngược lại, nếu người dùng bỏ qua một option bắt buộc, lỗi xảy ra do thiếu input trước khi validation nghiệp vụ có thể kiểm tra giá trị đó.
+The `limit` option is present, but the value `0` may violate `@Min(1)`. Conversely, if the user omits a required option, an error occurs for missing input before business validation ever runs on that value.
 
-Với chuỗi bắt buộc, `required = true` bảo đảm option phải được cung cấp theo cú pháp. Nếu chuỗi chỉ chứa khoảng trắng cũng phải bị từ chối, cần thêm `@NotBlank`. Việc option xuất hiện không tự bảo đảm nội dung có ý nghĩa.
+For required strings, `required = true` ensures the option is syntactically provided. If whitespace-only strings must also be rejected, add `@NotBlank`. Option presence alone does not guarantee meaningful content.
 
-## 8. Lý do command chưa khả dụng
+## 8. Unavailability Reasons for Commands
 
-Một command có thể đã được đăng ký nhưng chỉ thực thi được khi trạng thái ứng dụng thỏa mãn một điều kiện. Ví dụ:
+A command may already be registered yet only execute when the application state meets a condition. Examples:
 
-- `download` cần phiên kết nối đang hoạt động.
-- `deploy` cần người dùng chọn môi trường trước.
-- `report export` không thể chạy khi một tác vụ export khác đang chiếm tài nguyên.
-- `user delete` cần người dùng có quyền quản trị.
+- `download` requires an active connection session.
+- `deploy` requires the user to select an environment first.
+- `report export` cannot run while another export job holds the resource.
+- `user delete` requires administrator privileges.
 
-Spring Shell biểu diễn điều kiện trạng thái bằng `Availability`. Provider trả `Availability.available()` khi command có thể chạy hoặc `Availability.unavailable(reason)` khi chưa thể chạy.
+Spring Shell represents state conditions with `Availability`. A provider returns `Availability.available()` when the command can run or `Availability.unavailable(reason)` when it cannot run yet.
 
-Ví dụ annotation model 3.x:
+3.x annotation model example:
 
 ```java
 import org.springframework.shell.Availability;
@@ -299,16 +299,16 @@ public class RemoteCommands {
 
     private boolean connected;
 
-    @Command(command = "connect", description = "Kết nối tới máy chủ")
+    @Command(command = "connect", description = "Connect to the server")
     public String connect() {
         connected = true;
-        return "Đã kết nối.";
+        return "Connected.";
     }
 
-    @Command(command = "download", description = "Tải dữ liệu từ máy chủ")
+    @Command(command = "download", description = "Download data from the server")
     @CommandAvailability(provider = "downloadAvailability")
     public String download() {
-        return "Đang tải dữ liệu...";
+        return "Downloading data...";
     }
 
     @org.springframework.context.annotation.Bean
@@ -320,63 +320,63 @@ public class RemoteCommands {
 }
 ```
 
-Khi chưa kết nối, `download` vẫn tồn tại trong danh sách command. Nếu người dùng gọi trực tiếp, Spring Shell có thể hiển thị thông báo dạng:
+When not connected, `download` still exists in the command list. If a user invokes it directly, Spring Shell may display a message such as:
 
 ```text
 Command 'download' exists but is not currently available because you are not connected; run connect first.
 ```
 
-Lý do nên là một cụm ngắn nối tự nhiên sau từ “because”: bắt đầu bằng chữ thường và không kết thúc bằng dấu chấm. Không đưa password, token hoặc chi tiết nội bộ vào reason. [Command Availability — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/commands/availability.html).
+The reason should be a short phrase that reads naturally after the word "because": start with a lowercase letter and do not end with a period. Do not include passwords, tokens, or internal details in the reason. [Command Availability — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/commands/availability.html).
 
-## 9. Help hiển thị command unavailable như thế nào?
+## 9. How Help Displays Unavailable Commands
 
-Danh sách `help` của Spring Shell 3.4 bao gồm các command đã đăng ký kể cả khi chúng hiện không khả dụng. Đây là chủ đích của giao diện trợ giúp: người dùng vẫn khám phá được chức năng và biết điều kiện cần thỏa mãn trước khi chạy.
+Spring Shell 3.4's `help` listing includes registered commands even when they are currently unavailable. This is intentional in the help interface: users can still discover features and learn what condition must be met before running them.
 
-Help model có trường availability gồm:
+The help model contains an availability field with:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `available` | `true` nếu command đang khả dụng; ngược lại là `false` |
-| `reason` | Lý do command chưa khả dụng, nếu có |
+| `available` | `true` if the command is currently available; otherwise `false` |
+| `reason` | Reason the command is unavailable, if any |
 
-Ví dụ trình bày minh họa:
+Illustrative presentation example:
 
 ```text
 Deployment
-    connect             Kết nối tới máy chủ
-    download            Tải dữ liệu từ máy chủ
-                        Chưa khả dụng: you are not connected; run connect first
+    connect             Connect to the server
+    download            Download data from the server
+                        Unavailable: you are not connected; run connect first
 ```
 
-Template mặc định hoặc template tùy chỉnh quyết định cách trạng thái và reason được hiển thị. Nếu help list chỉ hiện tên và mô tả ngắn, người dùng vẫn có thể gọi `help download` để xem chi tiết, hoặc gọi command để nhận thông báo unavailable. Khi tùy chỉnh template, hãy giữ trường reason để người dùng không mất thông tin quan trọng.
+The default template or a custom template determines how status and reason are displayed. If the help list only shows names and short descriptions, users can still run `help download` to see details or invoke the command to receive the unavailable message. When customizing templates, keep the `reason` field so users do not lose important guidance.
 
-### 9.1. Phân biệt unavailable với command không tồn tại
+### 9.1. Distinguishing Unavailable from Nonexistent Commands
 
-| Trạng thái | Ý nghĩa | Trải nghiệm người dùng |
+| State | Meaning | User experience |
 |---|---|---|
-| Không được đăng ký | Runtime không biết command đó | Help không liệt kê; gọi tên sẽ báo không tìm thấy |
-| Đã đăng ký và available | Command tồn tại, điều kiện hiện tại cho phép chạy | Có thể thực thi |
-| Đã đăng ký nhưng unavailable | Command tồn tại, điều kiện trạng thái chưa thỏa | Help vẫn có thể liệt kê; gọi command sẽ nêu reason |
+| Not registered | Runtime does not know the command | Help does not list it; invoking it reports command not found |
+| Registered and available | Command exists, current state permits running | Can execute |
+| Registered but unavailable | Command exists, state condition is not met | Help can still list it; invoking it states the reason |
 
-Không nên ẩn một command chỉ vì nó chưa khả dụng trong trạng thái hiện tại. Người dùng cần biết chức năng tồn tại và cách mở khóa nó. Nếu command thật sự không dành cho người dùng hoặc môi trường đó, hãy dùng chính sách đăng ký/ẩn command phù hợp thay vì lạm dụng availability.
+Do not hide a command just because it is unavailable in the current state. Users need to know the feature exists and how to unlock it. If a command is genuinely not intended for that user or environment, use appropriate command registration/hiding policies instead of misusing availability.
 
-## 10. Tùy chỉnh template trợ giúp
+## 10. Customizing Help Templates
 
-Spring Shell 3.4 dùng template cho cả danh sách command và trang chi tiết command. Hai property chính là:
+Spring Shell 3.4 uses templates for both the command listing and the single-command detail page. The two main properties are:
 
-| Property | Chức năng |
+| Property | Function |
 |---|---|
-| `spring.shell.command.help.commands-template` | Template hiển thị danh sách command và nhóm |
-| `spring.shell.command.help.command-template` | Template hiển thị chi tiết một command |
+| `spring.shell.command.help.commands-template` | Template for displaying the command list and groups |
+| `spring.shell.command.help.command-template` | Template for displaying details of a single command |
 
-Các template mặc định nằm trong classpath:
+The default templates reside on the classpath:
 
 ```text
 classpath:template/help-commands-default.stg
 classpath:template/help-command-default.stg
 ```
 
-Có thể cấu hình grouping mode để hiển thị theo nhóm hoặc danh sách phẳng. Ví dụ cấu hình:
+You can configure the grouping mode to render by group or as a flat list. Configuration example:
 
 ```yaml
 spring:
@@ -389,30 +389,30 @@ spring:
         command-template: classpath:template/custom-help-command.stg
 ```
 
-Nếu dùng `grouping-mode: flat`, danh sách command được hiển thị không chia theo nhóm. Nếu dùng `group`, help giữ cấu trúc nhóm khi metadata có nhóm tương ứng.
+If using `grouping-mode: flat`, the command list is rendered without dividing into groups. If using `group`, help preserves group structure when metadata specifies corresponding groups.
 
-Help template nhận model dữ liệu đã được Spring Shell chuẩn bị. Với trang danh sách, `GroupsInfoModel` cung cấp các trường như `showGroups`, `groups`, `commands` và `hasUnavailableCommands`. Với trang chi tiết, `CommandInfoModel` cung cấp tên, alias, mô tả, tham số và availability.
+Help templates receive a data model prepared by Spring Shell. For the listing page, `GroupsInfoModel` provides fields such as `showGroups`, `groups`, `commands`, and `hasUnavailableCommands`. For the detail page, `CommandInfoModel` provides name, aliases, description, parameters, and availability.
 
-Các trường quan trọng trong `CommandParameterInfoModel`:
+Key fields in `CommandParameterInfoModel`:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `type` | Kiểu tham số |
-| `arguments` | Tên hoặc các dạng argument được mô tả |
-| `required` | Tham số có bắt buộc hay không |
-| `description` | Mô tả tham số |
-| `defaultValue` | Giá trị mặc định nếu có |
-| `hasDefaultValue` | Có default value hay không |
+| `type` | Parameter type |
+| `arguments` | Argument name or described forms |
+| `required` | Whether the parameter is required |
+| `description` | Parameter description |
+| `defaultValue` | Default value if present |
+| `hasDefaultValue` | Whether a default value exists |
 
-Với `CommandAvailabilityInfoModel`, template có thể đọc `available` và `reason`. Khi viết template riêng, hãy kiểm tra `hasDefaultValue` trước khi hiển thị `defaultValue`; tránh in `null` hoặc dòng “Default” trống cho tham số không có default.
+With `CommandAvailabilityInfoModel`, templates can read `available` and `reason`. When writing a custom template, check `hasDefaultValue` before displaying `defaultValue`; avoid printing `null` or an empty "Default" line for parameters without defaults.
 
-Không cần viết lại toàn bộ help renderer chỉ để đổi một nhãn. Nếu template được tùy chỉnh, hãy giữ đầy đủ tên command, mô tả, kiểu, required, default và availability để tài liệu tự sinh không làm mất hợp đồng input.
+There is no need to rewrite the entire help renderer just to change a label. If a template is customized, retain command name, description, type, required, default, and availability so auto-generated documentation does not lose input contract details.
 
-## 11. Hai nhóm cấu hình help khác nhau
+## 11. Two Different Help Configuration Groups
 
-Spring Shell có cấu hình cho command help và cấu hình cho các option `--help`/`-h` tự động gắn vào command. Hai nhóm này có mục đích khác nhau.
+Spring Shell has configuration for the help command and configuration for `--help`/`-h` options automatically attached to commands. These two groups serve different purposes.
 
-**Cấu hình built-in help command và template:**
+**Built-in help command and template configuration:**
 
 ```yaml
 spring:
@@ -425,7 +425,7 @@ spring:
         command-template: classpath:template/help-command-default.stg
 ```
 
-**Cấu hình help options gắn vào command:**
+**Configuration for help options attached to commands:**
 
 ```yaml
 spring:
@@ -437,105 +437,105 @@ spring:
       command: help
 ```
 
-Nhóm đầu điều khiển command `help` và cách render nội dung. Nhóm thứ hai điều khiển option trợ giúp nhanh được thêm vào command. Không nhầm `spring.shell.command.help.enabled` với `spring.shell.help.enabled`.
+The first group controls the `help` command and how content is rendered. The second group controls the quick-help options added to commands. Do not confuse `spring.shell.command.help.enabled` with `spring.shell.help.enabled`.
 
-Trong annotation model, cấu hình help options thường được điều khiển toàn cục. Với programmatic registration, có thể cấu hình help options riêng trên từng command qua `withHelpOptions()`.
+In the annotation model, help option configuration is usually controlled globally. With programmatic registration, help options can be configured individually per command via `withHelpOptions()`.
 
-## 12. Thiết kế help rõ ràng và nhất quán
+## 12. Designing Clear and Consistent Help
 
-Help là hợp đồng công khai của CLI. Mỗi command nên có mô tả nêu hành động và mỗi tham số nên giải thích giá trị mà người dùng cần truyền.
+Help is the public contract of a CLI. Each command should have a description stating the action, and each parameter should explain the value the user needs to pass.
 
-Một số nguyên tắc:
+Some principles:
 
-- Dùng tên command và alias nhất quán với cách người dùng gọi.
-- Mô tả command bằng động từ và kết quả cụ thể.
-- Ghi kiểu dữ liệu khi kiểu không thể suy ra dễ dàng.
-- Đánh dấu rõ tham số bắt buộc và tùy chọn.
-- Hiển thị default value khi có, đặc biệt nếu default ảnh hưởng kết quả nghiệp vụ.
-- Nếu command unavailable, cung cấp reason có thể hành động được.
-- Không đưa stack trace hoặc dữ liệu nhạy cảm vào help.
-- Không để template tùy chỉnh loại bỏ metadata quan trọng.
+- Use command names and aliases consistent with how users invoke them.
+- Describe commands using verbs and concrete outcomes.
+- State data types when the type cannot be inferred easily.
+- Clearly mark required and optional parameters.
+- Show default values when present, especially if the default affects business outcomes.
+- If a command is unavailable, provide an actionable reason.
+- Never include stack traces or sensitive data in help.
+- Do not let custom templates strip out important metadata.
 
-Ví dụ mô tả tốt:
+Good description examples:
 
-| Mô tả yếu | Mô tả hữu ích hơn |
+| Weak description | More helpful description |
 |---|---|
-| `limit` | `Số bản ghi tối đa cần hiển thị` |
-| `environment` | `Môi trường đích: dev, staging hoặc production` |
-| `run command` | `Triển khai phiên bản đã chọn lên môi trường đích` |
+| `limit` | `Maximum number of records to display` |
+| `environment` | `Target environment: dev, staging, or production` |
+| `run command` | `Deploy the selected version to the target environment` |
 | `not ready` | `you must select an environment first` |
 
-## 13. Kiểm thử nội dung trợ giúp
+## 13. Testing Help Content
 
-Nên kiểm thử cả metadata và output thực tế. Unit test phương thức command không chứng minh help renderer đã hiển thị đúng required, default hoặc reason.
+Test both metadata and actual rendered output. Unit tests on command methods do not prove the help renderer properly displays required flags, defaults, or reasons.
 
-Một bộ kiểm thử tích hợp nên bao gồm:
+An integration test suite should cover:
 
-1. Gọi `help` và xác nhận các command dự kiến có mặt.
-2. Gọi `help <command>` và xác nhận mô tả cùng các tham số được trình bày.
-3. Xác nhận option bắt buộc được đánh dấu đúng.
-4. Xác nhận option tùy chọn không bị trình bày thành bắt buộc.
-5. Xác nhận default value được phản ánh đúng trong help model hoặc output template.
-6. Gọi command không truyền option có default và xác nhận giá trị mặc định được sử dụng.
-7. Bỏ qua option bắt buộc và xác nhận command không thực thi.
-8. Đặt command ở trạng thái unavailable và xác nhận help vẫn có thể liệt kê nó cùng reason theo template.
-9. Thay đổi state để command available và xác nhận reason không còn được trình bày như trạng thái hiện tại.
-10. Kiểm tra `--help`/`-h` nếu ứng dụng bật help options.
+1. Invoke `help` and confirm expected commands are present.
+2. Invoke `help <command>` and confirm description and parameters are presented.
+3. Verify required options are marked properly.
+4. Verify optional options are not presented as required.
+5. Verify default values are accurately reflected in the help model or template output.
+6. Invoke the command without passing an option that has a default and verify the default value is used.
+7. Omit a required option and confirm the command does not execute.
+8. Put the command in an unavailable state and confirm help can still list it with its reason per the template.
+9. Change state to make the command available and confirm the reason is no longer presented as the current state.
+10. Test `--help`/`-h` if the application enables help options.
 
-Ma trận kiểm thử ví dụ:
+Example test matrix:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected verification |
 |---|---|
-| `help` | Danh sách command và mô tả ngắn |
-| `help report list` | Chi tiết tham số và kiểu |
-| `report list` không có `--limit` | Dùng default đã khai báo |
-| `customer find` không có `--customer-id` | Báo thiếu option bắt buộc |
-| `download` khi chưa kết nối | Nêu lý do unavailable |
-| `help download` khi chưa kết nối | Command vẫn được khám phá; reason được template xử lý |
-| `download` sau khi kết nối | Command thực thi theo điều kiện mới |
-| `deploy --help` | Hiển thị trợ giúp mà không gọi nghiệp vụ deploy |
+| `help` | Command list and short descriptions |
+| `help report list` | Parameter details and types |
+| `report list` without `--limit` | Uses declared default |
+| `customer find` without `--customer-id` | Reports missing required option |
+| `download` when disconnected | States unavailability reason |
+| `help download` when disconnected | Command remains discoverable; reason handled by template |
+| `download` after connecting | Command executes under the new state |
+| `deploy --help` | Displays help without running deploy business logic |
 
-Nếu template được tùy chỉnh, hãy kiểm thử nội dung ở mức snapshot hoặc kiểm tra các trường quan trọng thay vì phụ thuộc vào khoảng trắng, màu ANSI hoặc cách căn lề không thuộc hợp đồng.
+If templates are customized, test content at the snapshot level or check key fields rather than depending on whitespace, ANSI colors, or alignment outside the contract.
 
-## 14. Các lỗi thường gặp
+## 14. Common Mistakes
 
-### Command không xuất hiện trong help
+### Command does not appear in help
 
-Kiểm tra command đã được đăng ký vào runtime chưa, help command có bị tắt không và template có lọc command theo điều kiện riêng hay không. Command không được đăng ký khác với command đã đăng ký nhưng unavailable.
+Check whether the command is registered in the runtime, whether the help command is disabled, and whether the template filters commands by custom conditions. An unregistered command differs from a registered command that is unavailable.
 
-### Tham số bắt buộc không được đánh dấu đúng
+### Required parameters are not marked properly
 
-Kiểm tra `required` trong annotation hoặc `.required()` trong programmatic registration. Với legacy annotation, kiểm tra `@ShellOption` và giá trị mặc định vì cách khai báo optional khác mô hình mới.
+Check `required` in annotations or `.required()` in programmatic registration. With legacy annotations, check `@ShellOption` and default values because optionality works differently from the new model.
 
-### Help hiển thị default nhưng command không dùng default đó
+### Help shows a default, yet the command does not use that default
 
-Kiểm tra metadata `defaultValue` có được gắn đúng option, kiểu dữ liệu có chuyển đổi được và target có nhận giá trị qua binding như dự kiến. Help phản ánh metadata; test thực thi mới xác nhận hành vi.
+Check that `defaultValue` metadata is attached to the right option, the type can be converted, and the target receives the value through binding as expected. Help reflects metadata; execution tests verify behavior.
 
-### Default value không hợp lệ
+### Invalid default value
 
-Kiểm tra default có chuyển đổi được sang kiểu tham số và có thỏa Bean Validation hay không. Giá trị mặc định cũng phải tuân theo hợp đồng input.
+Check that the default converts to the parameter type and satisfies Bean Validation. Default values must also obey the input contract.
 
-### Command unavailable nhưng bị hiểu là không tồn tại
+### Unavailable command is mistaken for nonexistent
 
-Giữ thông tin availability trong help. Reason nên giải thích điều kiện còn thiếu, ví dụ cần kết nối hoặc chọn môi trường.
+Keep availability information in help. The reason should explain the missing condition, such as needing to connect or select an environment.
 
-### Lý do unavailable hiển thị câu không tự nhiên
+### Unavailability reason reads unnaturally
 
-Reason được nối sau “because” trong thông báo mặc định. Hãy bắt đầu bằng chữ thường và không kết thúc bằng dấu chấm; không lặp lại từ “because”.
+The reason is appended after "because" in the default message. Start with a lowercase letter and omit a trailing period; do not repeat the word "because".
 
-### Template tùy chỉnh làm mất thông tin tham số
+### Custom template drops parameter information
 
-Kiểm tra template có duyệt `parameters`, `required`, `defaultValue` và `hasDefaultValue` hay không. Đừng chỉ render tên command và description nếu người dùng cần biết cách gọi.
+Check whether the template iterates over `parameters`, `required`, `defaultValue`, and `hasDefaultValue`. Do not render only the command name and description if users need to know how to invoke it.
 
-### Nhầm hai nhóm property help
+### Confusing the two help property namespaces
 
-`spring.shell.command.help.*` điều khiển built-in help command và template; `spring.shell.help.*` điều khiển help options gắn vào command. Kiểm tra đúng namespace trước khi đổi cấu hình.
+`spring.shell.command.help.*` controls the built-in help command and templates; `spring.shell.help.*` controls help options attached to commands. Verify the right namespace before changing configuration.
 
-## 15. Lưu ý khi dùng Spring Shell 4.x
+## 15. Notes When Using Spring Shell 4.x
 
-Spring Shell 4.x tổ chức lại annotation và package. `@Command` có thể chứa các thuộc tính cấu hình command như tên, mô tả và availability provider; `@Option` dùng `longName`, `shortName`, `required` và `defaultValue` theo API mới.
+Spring Shell 4.x reorganizes annotations and packages. `@Command` can hold command configuration attributes such as name, description, and availability provider; `@Option` uses `longName`, `shortName`, `required`, and `defaultValue` in the new API.
 
-Ví dụ rút gọn theo annotation model 4.x:
+Condensed example using the 4.x annotation model:
 
 ```java
 import org.springframework.shell.core.command.annotation.Command;
@@ -545,67 +545,67 @@ import org.springframework.stereotype.Component;
 @Component
 public class ReportCommandsV4 {
 
-    @Command(name = "report list", description = "Liệt kê báo cáo")
+    @Command(name = "report list", description = "List reports")
     public String list(
             @Option(longName = "limit", required = false,
                     defaultValue = "50",
-                    description = "Số bản ghi tối đa cần hiển thị") Integer limit) {
-        return "Hiển thị tối đa " + limit + " báo cáo.";
+                    description = "Maximum number of records to display") Integer limit) {
+        return "Displaying up to " + limit + " reports.";
     }
 }
 ```
 
-Trong 4.x, `--help`/`-h` vẫn là cách gọi trợ giúp ngắn được tài liệu hóa; help command tiếp tục cung cấp danh sách và chi tiết command. Tuy nhiên, output mặc định, package và thuộc tính annotation có thể khác giữa các major version. Đối chiếu tài liệu đúng phiên bản trước khi sao chép cấu hình 3.x sang 4.x.
+In 4.x, `--help`/`-h` remains a documented short help invocation; the help command continues to provide command lists and details. However, default output, packages, and annotation attributes can differ across major versions. Check the documentation for your exact version before copying 3.x configuration into 4.x.
 
-## 16. Checklist trước khi phát hành CLI
+## 16. Pre-Release CLI Checklist
 
-- [ ] `help` liệt kê đúng các command người dùng cần khám phá.
-- [ ] `help <command>` cung cấp mô tả và cú pháp đầy đủ.
-- [ ] Help options `--help`/`-h` được bật và có tên nhất quán nếu sử dụng.
-- [ ] Mỗi tham số có trạng thái required/optional đúng.
-- [ ] Default value được hiển thị hoặc giải thích khi có ý nghĩa với người dùng.
-- [ ] Default value chuyển đổi được và thỏa validation.
-- [ ] Help model/template giữ trường `required`, `defaultValue`, `hasDefaultValue`.
-- [ ] Command unavailable vẫn có thể được khám phá theo thiết kế help.
-- [ ] Reason nêu điều kiện còn thiếu và bước tiếp theo.
-- [ ] Reason không tiết lộ bí mật hoặc thông tin nội bộ.
-- [ ] Hai nhóm property `spring.shell.command.help.*` và `spring.shell.help.*` được cấu hình đúng mục đích.
-- [ ] Có integration test cho help, required, default và availability.
-- [ ] Đã đối chiếu API với major/minor version đang dùng.
+- [ ] `help` accurately lists the commands users need to discover.
+- [ ] `help <command>` provides complete descriptions and syntax.
+- [ ] Help options `--help`/`-h` are enabled and consistently named if used.
+- [ ] Each parameter has the right required/optional status.
+- [ ] Default values are displayed or explained when meaningful to users.
+- [ ] Default values are convertible and pass validation.
+- [ ] Help model/template retains `required`, `defaultValue`, and `hasDefaultValue` fields.
+- [ ] Unavailable commands remain discoverable per the help design.
+- [ ] Reasons state the missing prerequisite and next step.
+- [ ] Reasons do not leak secrets or internal information.
+- [ ] Both `spring.shell.command.help.*` and `spring.shell.help.*` property groups are configured for their intended purposes.
+- [ ] Integration tests cover help, required, default, and availability.
+- [ ] APIs have been verified against the exact major/minor version in use.
 
-## 17. Tự kiểm tra
+## 17. Self-Check
 
-**Câu 1.** `help` và `help deploy` cung cấp hai loại thông tin nào?
+**Question 1.** What two kinds of information do `help` and `help deploy` provide?
 
-**Gợi ý trả lời:** `help` liệt kê command và mô tả ngắn; `help deploy` hiển thị chi tiết command, cú pháp và metadata tham số.
+**Suggested answer:** `help` lists commands and short descriptions; `help deploy` displays command details, syntax, and parameter metadata.
 
-**Câu 2.** `required = true` khác `defaultValue = "50"` như thế nào?
+**Question 2.** How does `required = true` differ from `defaultValue = "50"`?
 
-**Gợi ý trả lời:** `required` quy định người dùng có phải cung cấp option hay không; `defaultValue` cung cấp giá trị thay thế khi option không được truyền.
+**Suggested answer:** `required` dictates whether the user must provide the option; `defaultValue` supplies a fallback value when the option is omitted.
 
-**Câu 3.** Vì sao default value vẫn cần được kiểm thử?
+**Question 3.** Why do default values still need to be tested?
 
-**Gợi ý trả lời:** Default phải chuyển đổi được sang kiểu tham số và thỏa validation/nghiệp vụ. Metadata help đúng chưa chứng minh runtime binding hoạt động đúng.
+**Suggested answer:** Defaults must convert to the parameter type and pass validation/business rules. Accurate help metadata alone does not prove runtime binding works properly.
 
-**Câu 4.** Command unavailable có nên biến mất khỏi help không?
+**Question 4.** Should unavailable commands disappear from help?
 
-**Gợi ý trả lời:** Không nhất thiết. Spring Shell 3.4 liệt kê cả command unavailable để người dùng khám phá chức năng và biết lý do chưa thể chạy.
+**Suggested answer:** Not necessarily. Spring Shell 3.4 lists unavailable commands as well so users can discover capabilities and learn why they cannot run yet.
 
-**Câu 5.** Help template có thể dùng trường nào để quyết định hiển thị giá trị mặc định?
+**Question 5.** Which fields can a help template use to decide whether to display a default value?
 
-**Gợi ý trả lời:** `hasDefaultValue` cho biết có default hay không; `defaultValue` chứa giá trị để hiển thị.
+**Suggested answer:** `hasDefaultValue` indicates whether a default exists; `defaultValue` holds the value to display.
 
-**Câu 6.** Lý do availability nên được viết như thế nào?
+**Question 6.** How should an availability reason be written?
 
-**Gợi ý trả lời:** Ngắn gọn, cụ thể, nối tự nhiên sau “because”, bắt đầu bằng chữ thường, không có dấu chấm cuối và gợi ý bước khắc phục.
+**Suggested answer:** Concise, specific, reading naturally after "because", starting with a lowercase letter, without a trailing period, and suggesting the corrective step.
 
-## Kết luận
+## Conclusion
 
-Trợ giúp của Spring Shell cho người dùng biết command nào tồn tại và cách gọi chúng. `help` hiển thị danh sách command; `help <command>` cung cấp chi tiết; `--help` hoặc `-h` có thể mở trợ giúp ngắn ngay tại command. Metadata tham số cho biết kiểu, mô tả, tính bắt buộc và giá trị mặc định.
+Spring Shell's help tells users which commands exist and how to invoke them. `help` shows the command list; `help <command>` provides details; `--help` or `-h` can open short help directly on a command. Parameter metadata indicates types, descriptions, required status, and default values.
 
-`required` quyết định người dùng có phải truyền option, `defaultValue` xác định giá trị dùng khi option vắng mặt, còn validation kiểm tra giá trị sau binding có hợp lệ hay không. Availability bổ sung thông tin trạng thái: command có thể đã đăng ký nhưng chưa chạy được và cần nêu lý do. Hãy giữ các trường này trong help template, viết reason có thể hành động được và kiểm thử cả output trợ giúp lẫn hành vi command để CLI tự mô tả chính xác.
+`required` decides whether a user must pass an option, `defaultValue` defines the value used when the option is absent, and validation checks whether the bound value is valid. Availability adds state information: a command may be registered yet unable to run and needs to state why. Keep these fields in your help template, write actionable reasons, and test both help output and command behavior so the CLI documents itself accurately.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Shell 3.4.3 — Help](https://docs.spring.io/spring-shell/reference/3.4/commands/builtin/help.html)
 - [Spring Shell 3.4.1 — Optional Value](https://docs.spring.io/spring-shell/reference/3.4/options/optional.html)

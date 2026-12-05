@@ -1,36 +1,36 @@
-# Phân biệt kiểu kết quả projection với kiểu trong hệ kế thừa của entity
+# Distinguishing Projection Result Types from Types in the Entity Hierarchy
 
-## Mục tiêu bài học
+## Lesson objectives
 
-Hai interface có cùng getter chưa chắc có cùng ý nghĩa đối với Spring Data. Nếu entity đã triển khai một interface, trả kết quả dưới kiểu interface đó có thể chỉ là nhìn entity qua một hợp đồng Java hẹp hơn. Một projection độc lập lại mô tả hình dạng kết quả mà repository cần cung cấp.
+Two interfaces with the same getters do not necessarily mean the same thing to Spring Data. If an entity already implements an interface, returning results as that interface type may simply be viewing the entity through a narrower Java contract. An independent projection, by contrast, describes a result shape that the repository needs to supply.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt domain type, kiểu cha của domain và kiểu kết quả projection.
-- Nhận diện bẫy entity tự triển khai interface định dùng làm projection.
-- Sử dụng DTO hoặc interface projection nằm ngoài quan hệ kế thừa của entity.
-- Chọn đúng `Class<T>` khi dùng projection động.
-- Tránh nhầm chuyển kiểu Java, ánh xạ dữ liệu và tối ưu truy vấn.
+- Distinguish the domain type, domain supertypes, and projection result types.
+- Spot the trap where an entity implements an interface intended for use as a projection.
+- Use DTOs or interface projections outside the entity's inheritance hierarchy.
+- Pick the right `Class<T>` when using dynamic projections.
+- Avoid confusing Java type casting, data mapping, and query optimization.
 
-Bài thuộc chương **DTO và projection động** của module **SPRING_DATA_COMMONS**. Commons cung cấp abstraction repository và thông tin kiểu kết quả. Khả năng tạo projection, chọn trường và ánh xạ constructor vẫn cần được xét theo module lưu trữ, chẳng hạn JPA hoặc MongoDB.
+This lesson belongs to the **DTOs and Dynamic Projections** chapter of the **SPRING_DATA_COMMONS** module. Commons provides the repository abstraction and return-type metadata. Projection instantiation, field selection, and constructor mapping capabilities must still be evaluated per storage module, such as JPA or MongoDB.
 
-## 1. Ba loại kiểu cần tách biệt
+## 1. Three type categories to keep separate
 
-Giả sử repository quản lý aggregate `Customer`.
+Suppose a repository manages the `Customer` aggregate.
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| Domain type | `Customer` | Kiểu aggregate được repository quản lý |
-| Kiểu trong hệ kế thừa của domain | `CustomerBase`, `NameContract` mà Customer triển khai | Một cách biểu diễn quan hệ “Customer là một kiểu này” |
-| Kiểu kết quả projection độc lập | `CustomerNamesView`, `CustomerNameDto` | Hợp đồng đọc hoặc đối tượng dữ liệu được tạo cho kết quả query |
+| Domain type | `Customer` | The aggregate type managed by the repository |
+| Type in the domain hierarchy | `CustomerBase`, `NameContract` implemented by Customer | A representation of the "Customer is-a type" relationship |
+| Independent projection result type | `CustomerNamesView`, `CustomerNameDto` | A read contract or data object created for query results |
 
-Điểm quyết định không phải tên có hậu tố `View`, `Dto` hay `Projection`. Cần xem quan hệ kiểu thật sự và cách query tạo kết quả.
+The deciding factor is not whether the name ends with `View`, `Dto`, or `Projection`. You must inspect the actual type relationship and how the query constructs the result.
 
-Tài liệu Spring Data phân biệt rõ projection type nằm ngoài hệ kiểu của entity với superclass/interface mà entity đã triển khai. Trả về một kiểu cha hoặc interface đã được entity triển khai sẽ trả một entity đã được materialize theo cơ chế của store, thay vì tự tạo một partial projection. Xem [quy tắc về type hierarchy trong Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+Spring Data documentation clearly distinguishes a projection type outside the entity's type hierarchy from a superclass or interface that the entity already implements. Returning a supertype or interface already implemented by the entity returns an entity materialized by the store's mechanism rather than automatically creating a partial projection. See [type hierarchy rules in Spring Data Commons](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-## 2. Cùng getter nhưng khác quan hệ kiểu
+## 2. Same getters, different type relationships
 
-### 2.1. Interface là hợp đồng của domain
+### 2.1. Interface as a domain contract
 
 ```java
 public interface NameContract {
@@ -41,13 +41,13 @@ public interface NameContract {
 }
 ```
 
-Giả sử `Customer` đã triển khai hợp đồng này:
+Suppose `Customer` already implements this contract:
 
 ```text
 Customer extends CustomerBase implements NameContract
 ```
 
-Domain có các thuộc tính:
+The domain has these properties:
 
 ```text
 Customer
@@ -58,22 +58,22 @@ Customer
 └── internalNotes: String
 ```
 
-Ví dụ giả định `Customer` được mapping hợp lệ trong module đang dùng, có getter tương ứng. `CustomerBase` là một superclass Java của Customer; việc superclass đó có mapping persistence hay không là quyết định riêng của ứng dụng.
+The example assumes `Customer` is validly mapped in the module in use, with corresponding getters. `CustomerBase` is a Java superclass of Customer; whether that superclass has persistence mapping is a separate application decision.
 
-Một đối tượng Customer có thể được gán trực tiếp cho biến NameContract:
+A Customer object can be assigned directly to a NameContract variable:
 
 ```java
 Customer customer = loadCustomer();
 NameContract names = customer;
 ```
 
-`loadCustomer()` ở đây đại diện cho lời gọi lấy entity của ứng dụng, không phải API có sẵn của Spring Data.
+Here `loadCustomer()` represents an application call that fetches an entity, not a built-in Spring Data API.
 
-Phép gán không tạo đối tượng dữ liệu mới, không bỏ `internalNotes` khỏi đối tượng và không chạy một query chọn ít trường hơn.
+The assignment creates no new data object, does not strip `internalNotes` from the object, and does not execute a query selecting fewer fields.
 
-### 2.2. Interface projection độc lập
+### 2.2. Independent interface projection
 
-Khai báo một interface khác:
+Declare another interface:
 
 ```java
 public interface CustomerNamesView {
@@ -84,15 +84,15 @@ public interface CustomerNamesView {
 }
 ```
 
-Trong ví dụ, `Customer` **không implements CustomerNamesView**.
+In this example, `Customer` **does not implement CustomerNamesView**.
 
-Mặc dù hai interface có cùng getter, một đối tượng Customer không tự trở thành CustomerNamesView. Java dùng quan hệ khai báo `extends`/`implements`, không coi hai kiểu tương đương chỉ vì có các phương thức trông giống nhau.
+Although both interfaces declare the same getters, a Customer object does not automatically become a CustomerNamesView. Java uses explicit `extends`/`implements` declarations and does not treat two types as equivalent merely because they share matching method signatures.
 
-Khi query method trả CustomerNamesView và module hỗ trợ, Spring Data có thể tạo projection proxy cho interface đó.
+When a query method returns CustomerNamesView and the module supports it, Spring Data can generate a projection proxy for that interface.
 
-### 2.3. DTO độc lập
+### 2.3. Independent DTO
 
-Với Java 17, có thể khai báo:
+With Java 17, you can declare:
 
 ```java
 public record CustomerNameDto(
@@ -101,11 +101,11 @@ public record CustomerNameDto(
 }
 ```
 
-CustomerNameDto không kế thừa Customer và không phải một entity subtype. Nó là đối tượng dữ liệu riêng, được tạo bằng constructor hoặc cơ chế mapping mà module hỗ trợ.
+CustomerNameDto does not inherit from Customer and is not an entity subtype. It is a separate data object constructed via its constructor or a mapping mechanism supported by the module.
 
-Một record có accessor `givenName()`, `familyName()`. Không nhầm chúng với getter `getGivenName()`, `getFamilyName()` của interface projection.
+A record has `givenName()` and `familyName()` accessors. Do not confuse them with the `getGivenName()` and `getFamilyName()` getters of an interface projection.
 
-## 3. Sơ đồ quan hệ kiểu
+## 3. Type relationship diagram
 
 ```mermaid
 classDiagram
@@ -135,15 +135,15 @@ classDiagram
     Customer ..> CustomerNameDto : result mapping
 ```
 
-Mũi tên kế thừa/triển khai cho biết Customer là một CustomerBase và một NameContract.
+The inheritance/implementation arrows indicate that Customer is a CustomerBase and a NameContract.
 
-Hai đường phụ thuộc tới CustomerNamesView và CustomerNameDto chỉ diễn tả việc query có thể tạo kết quả theo các kiểu đó. Chúng không khai báo rằng Customer kế thừa hay triển khai hai kiểu kết quả.
+The two dependency lines to CustomerNamesView and CustomerNameDto only depict that queries can produce results in those types. They do not declare that Customer inherits from or implements those two result types.
 
-Đây là khác biệt giữa **quan hệ kiểu của domain** và **cơ chế tạo kết quả đọc**.
+This is the distinction between **domain type relationships** and **read-result instantiation mechanisms**.
 
-## 4. Trả entity qua interface không tự tạo projection
+## 4. Returning an entity via an interface does not create a projection
 
-Ví dụ repository với hai phương thức riêng:
+Repository example with two separate methods:
 
 ```java
 import java.util.List;
@@ -166,38 +166,38 @@ public interface CustomerReadRepository
 }
 ```
 
-`Contracts` và `Views` là phần mô tả trong tên query method. Hai truy vấn đều lọc tenant và sắp xếp theo id, nhưng kiểu phần tử trả về mang ý nghĩa khác nhau.
+`Contracts` and `Views` are descriptive parts in the query method names. Both queries filter by tenant and order by id, yet their returned element types carry different meanings.
 
-| Phương thức | Quan hệ với Customer | Ý nghĩa trong ví dụ |
+| Method | Relationship to Customer | Meaning in the example |
 | --- | --- | --- |
-| Trả `NameContract` | Customer đã implements interface | Nhận entity dưới kiểu hợp đồng của nó |
-| Trả `CustomerNamesView` | Customer không implements interface | Yêu cầu interface projection độc lập |
+| Returns `NameContract` | Customer implements the interface | Receives the entity typed as its contract |
+| Returns `CustomerNamesView` | Customer does not implement the interface | Requests an independent interface projection |
 
-Không kết luận query đầu chỉ lấy hai thuộc tính tên vì NameContract chỉ công khai hai getter.
+Do not conclude that the first query only fetches the two name properties just because NameContract exposes only two getters.
 
-### 4.1. Kiểu biến hẹp hơn không làm đối tượng nhỏ hơn
+### 4.1. A narrower variable type does not make the object smaller
 
-Trong đoạn Java:
+In the Java snippet:
 
 ```java
 NameContract names = customer;
 ```
 
-compiler chỉ cho caller sử dụng những thành viên của NameContract qua biến `names`. Đối tượng phía sau vẫn là entity Customer hoặc đối tượng entity do provider tạo theo mapping.
+the compiler only lets callers use NameContract's members through the `names` variable. The underlying object is still the Customer entity or an entity instance created by the provider per its mapping.
 
-Nếu một lời gọi trước đó đã tải entity, đổi kiểu biến về interface không hoàn tác chi phí tải, mapping hoặc quản lý entity đã xảy ra.
+If an earlier call already loaded the entity, changing the variable type to an interface does not undo the loading, mapping, or entity-management cost that already occurred.
 
-### 4.2. Materialize entity không có nghĩa tải eager mọi quan hệ
+### 4.2. Materializing an entity does not mean eagerly loading all relationships
 
-Với JPA, nhận entity theo hợp đồng entity không đồng nghĩa mọi quan hệ lazy hoặc mọi thuộc tính có khả năng tải trì hoãn đều đã được đọc ngay.
+In JPA, receiving an entity under its entity contract does not mean every lazy relationship or lazily fetched attribute has been loaded immediately.
 
-Cần hiểu kết luận ở đây là **kết quả có bản chất entity**, chứ không phải cam kết rằng một câu query đã tải toàn bộ đồ thị đối tượng.
+The takeaway here is that **the result is entity-natured**, not a promise that a single query loaded the entire object graph.
 
-Fetch plan, provider, transaction và mapping vẫn quyết định những dữ liệu nào sẵn có tại thời điểm sử dụng.
+The fetch plan, provider, transaction, and mapping still determine which data is available at usage time.
 
-## 5. Projection độc lập cho phép một cơ chế kết quả khác
+## 5. Independent projections enable a different result mechanism
 
-Với CustomerNamesView nằm ngoài quan hệ kế thừa của Customer:
+With CustomerNamesView outside Customer's inheritance hierarchy:
 
 ```java
 List<CustomerNamesView> rows =
@@ -211,20 +211,20 @@ for (CustomerNamesView row : rows) {
 }
 ```
 
-Đoạn gọi sử dụng `PageRequest` từ `org.springframework.data.domain`.
+The call uses `PageRequest` from `org.springframework.data.domain`.
 
-Các accessor khớp property của domain giúp module biết dữ liệu đầu vào của projection. Tuy nhiên:
+Accessors matching domain properties let the module know the projection's input data. However:
 
-- Việc tối ưu select/field list phụ thuộc module và dạng query.
-- Projection proxy không phải entity chỉ vì getter giống getter của entity.
-- Một projection không tự có các phương thức cập nhật hoặc hợp đồng persistence của Customer.
-- Kết quả có thể được dựng từ tuple, map hoặc nguồn thích hợp, tùy module.
+- Optimization of the select/field list depends on the module and query form.
+- A projection proxy is not an entity merely because its getters resemble entity getters.
+- A projection does not automatically carry Customer's update methods or persistence contract.
+- Results may be built from a tuple, map, or suitable source depending on the module.
 
-Trong JPA, tài liệu mô tả việc sử dụng tuple để dựng interface projection và những quy tắc riêng cho DTO constructor query. Xem [projections với Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
+In JPA, the documentation describes using tuples to construct interface projections and specific rules for DTO constructor queries. See [projections with Spring Data JPA](https://docs.spring.io/spring-data/jpa/reference/repositories/projections.html).
 
-### 5.1. DTO cần được tạo, không phải chỉ được ép kiểu
+### 5.1. A DTO must be constructed, not merely cast
 
-Đoạn ánh xạ rõ ràng:
+An explicit mapping snippet:
 
 ```java
 CustomerNameDto dto = new CustomerNameDto(
@@ -232,32 +232,32 @@ CustomerNameDto dto = new CustomerNameDto(
         customer.getFamilyName());
 ```
 
-tạo một đối tượng dữ liệu mới.
+creates a new data object.
 
-Ngược lại:
+Conversely:
 
 ```java
-// Sai: cast không chuyển entity thành DTO.
+// Wrong: casting does not convert an entity into a DTO.
 CustomerNameDto dto = CustomerNameDto.class.cast(customer);
 ```
 
-không sao chép hay chuyển đổi dữ liệu; với Customer không phải CustomerNameDto, phép cast thất bại.
+does not copy or transform data; because Customer is not a CustomerNameDto, the cast fails.
 
-Có hai đường khác nhau để nhận DTO:
+There are two distinct paths to obtain a DTO:
 
 ```text
-Query trả entity
-    → ứng dụng gọi constructor DTO
+Query returns entity
+    → application calls DTO constructor
 
-Query được hỗ trợ trả DTO trực tiếp
-    → store/module ánh xạ dữ liệu vào constructor
+Supported query returns DTO directly
+    → store/module maps data into constructor
 ```
 
-Đường thứ nhất hữu ích khi entity đã cần cho đơn vị công việc. Đường thứ hai có thể phù hợp khi chỉ cần dữ liệu đọc. Tạo DTO sau khi tải entity không tự tạo tối ưu truy vấn ngược về trước.
+The first path is useful when the entity is already needed for the unit of work. The second path can fit when only read data is required. Creating a DTO after loading an entity does not retroactively optimize the query.
 
-## 6. Projection động không thay đổi quy tắc kế thừa
+## 6. Dynamic projections do not alter inheritance rules
 
-Query method có thể cho caller chọn kiểu kết quả:
+A query method can let callers choose the result type:
 
 ```java
 import java.util.List;
@@ -275,7 +275,7 @@ public interface CustomerDynamicRepository
 }
 ```
 
-Giả sử module và dạng query hỗ trợ các lựa chọn dưới đây:
+Assuming the module and query form support the options below:
 
 ```java
 Pageable page = PageRequest.of(0, 20);
@@ -297,20 +297,20 @@ List<CustomerNameDto> dtos =
                 tenantId, CustomerNameDto.class, page);
 ```
 
-Chữ ký `<T> ... Class<T>` giúp ràng buộc kiểu kết quả với type token ở lời gọi. Nó không có nghĩa mọi class bất kỳ đều là một lựa chọn được mapping thành công.
+The `<T> ... Class<T>` signature binds the result type to the type token at the call site. It does not mean every arbitrary class is a successfully mappable choice.
 
-| Type token | Cần hiểu |
+| Type token | What to understand |
 | --- | --- |
-| `Customer.class` | Yêu cầu entity/domain result |
-| `NameContract.class` | Interface mà Customer đã triển khai; không tự trở thành partial projection |
-| `CustomerNamesView.class` | Interface projection độc lập trong ví dụ |
-| `CustomerNameDto.class` | DTO độc lập; cần constructor/mapping được hỗ trợ |
+| `Customer.class` | Requests an entity/domain result |
+| `NameContract.class` | Interface implemented by Customer; does not become a partial projection |
+| `CustomerNamesView.class` | Independent interface projection in the example |
+| `CustomerNameDto.class` | Independent DTO; requires a supported constructor/mapping |
 
-Đổi type token không làm một interface vốn thuộc hệ kiểu của Customer trở thành projection độc lập.
+Switching type tokens does not turn an interface already inside Customer's type hierarchy into an independent projection.
 
-### 6.1. Không ràng buộc projection thành subtype của entity
+### 6.1. Do not constrain projections to entity subtypes
 
-Chữ ký sau chỉ cho phép T thuộc nhánh Customer:
+The following signature allows T only within the Customer branch:
 
 ```java
 <T extends Customer> List<T> findByTenantId(
@@ -318,28 +318,28 @@ Chữ ký sau chỉ cho phép T thuộc nhánh Customer:
         Class<T> type);
 ```
 
-CustomerNameDto không extends Customer, nên không thể dùng nó như T theo chữ ký này.
+CustomerNameDto does not extend Customer, so it cannot be passed as T under this signature.
 
-Nếu mục tiêu là chọn cả entity lẫn DTO độc lập, một ràng buộc như `T extends Customer` đã loại DTO ra ngay ở tầng Java. Không nên cho DTO kế thừa entity chỉ để vượt qua giới hạn generic đó.
+If the goal is to allow selecting both entities and independent DTOs, a bound like `T extends Customer` already excludes the DTO at the Java level. Do not make DTOs inherit from entities just to bypass that generic bound.
 
-### 6.2. Class<T> không phải phép biến đổi entity tùy ý
+### 6.2. Class<T> is not an arbitrary entity transformer
 
-Truyền một class không có constructor phù hợp, property không ánh xạ được hoặc không được module hỗ trợ vẫn có thể thất bại.
+Passing a class without a matching constructor, unmappable properties, or lacking module support can still fail.
 
-Projection động chọn hợp đồng kết quả. Nó không tự giải quyết mọi chuyển đổi, lọc subtype hoặc dựng đồ thị đối tượng cho caller.
+Dynamic projections choose the result contract. They do not solve arbitrary conversions, subtype filtering, or object-graph assembly for callers.
 
-## 7. Có interface cha chung chưa chắc projection thuộc hệ kiểu của entity
+## 7. Sharing a common super-interface does not put a projection in the entity hierarchy
 
-Xét một projection kế thừa hợp đồng tên:
+Consider a projection extending the name contract:
 
 ```java
 public interface CustomerNamesProjection extends NameContract {
 }
 ```
 
-Customer đã implements NameContract, nhưng **không implements CustomerNamesProjection**.
+Customer implements NameContract, yet **does not implement CustomerNamesProjection**.
 
-Quan hệ là:
+The relationship is:
 
 ```text
                 NameContract
@@ -347,9 +347,9 @@ Quan hệ là:
           Customer       CustomerNamesProjection
 ```
 
-Hai nhánh cùng có một hợp đồng cha không làm Customer trở thành CustomerNamesProjection.
+Two branches sharing a parent contract does not make Customer a CustomerNamesProjection.
 
-Kiểm tra Java:
+Checking in Java:
 
 ```java
 boolean contractAcceptsCustomer =
@@ -362,35 +362,35 @@ System.out.println(contractAcceptsCustomer);   // true
 System.out.println(projectionAcceptsCustomer); // false
 ```
 
-Với các accessor phù hợp và query được hỗ trợ, CustomerNamesProjection vẫn có thể là interface projection độc lập cho Customer.
+With appropriate accessors and a supported query, CustomerNamesProjection can still serve as an independent interface projection for Customer.
 
-Điểm cần hỏi là “Customer có thể được dùng trực tiếp như kiểu kết quả này không?”, không phải “hai kiểu có bất kỳ ancestor chung nào không?”. Nếu dùng tiêu chí có ancestor chung, gần như mọi class Java đều liên hệ qua Object.
+The question to ask is "Can Customer be used directly as this result type?", not "Do the two types share any common ancestor?". Using the common-ancestor criterion, nearly every Java class is related through Object.
 
-### 7.1. Bẫy cho entity triển khai luôn projection
+### 7.1. The trap of making the entity implement the projection
 
-Giả sử ban đầu:
+Suppose initially:
 
 ```text
-Customer không implements CustomerNamesView
+Customer does not implement CustomerNamesView
 ```
 
-Nhóm phát triển có thể thêm:
+The development team might add:
 
 ```text
 Customer implements CustomerNamesView
 ```
 
-để tái sử dụng cùng interface cho nhiều nơi.
+to reuse the same interface in more places.
 
-Thay đổi này làm Customer trở thành một instance hợp lệ của CustomerNamesView. Chữ ký query method có thể vẫn biên dịch như cũ, nhưng kiểu kết quả đã nằm trong quan hệ triển khai của entity.
+This change makes Customer a valid instance of CustomerNamesView. The query method signature may still compile unchanged, yet the result type now sits inside the entity's implementation hierarchy.
 
-Không nên giữ nguyên giả định rằng repository vẫn phải tạo một partial projection độc lập như trước.
+Do not keep assuming the repository must still build an independent partial projection as before.
 
-Nếu NameContract là hợp đồng domain cần dùng chung, có thể để domain triển khai NameContract và để một projection con riêng kế thừa NameContract, miễn domain không triển khai chính projection con đó.
+If NameContract is a domain contract meant to be shared, you can have the domain implement NameContract and let a separate child projection extend NameContract, provided the domain does not implement that child projection itself.
 
-### 7.2. DTO cũng có thể dùng chung hợp đồng nếu có chủ đích
+### 7.2. A DTO can also share a contract intentionally
 
-Một DTO có thể triển khai NameContract bằng các getter adapter:
+A DTO can implement NameContract via adapter getters:
 
 ```java
 public record CustomerNameDto(
@@ -409,83 +409,83 @@ public record CustomerNameDto(
 }
 ```
 
-Đây là phiên bản thay thế của record đã giới thiệu, không phải một khai báo thứ hai cùng tên trong cùng project.
+This is an alternative version of the record introduced earlier, not a second declaration with the same name in the same project.
 
-DTO và Customer cùng implements NameContract, nhưng DTO không extends Customer. Chia sẻ hợp đồng đọc không đồng nghĩa chia sẻ bản chất entity hoặc danh tính persistence.
+The DTO and Customer both implement NameContract, yet the DTO does not extend Customer. Sharing a read contract does not imply sharing entity nature or persistence identity.
 
-Việc DTO constructor có được query sử dụng trực tiếp hay không vẫn phụ thuộc mapping projection của module.
+Whether the DTO constructor is used directly by queries still depends on the module's projection mapping.
 
-## 8. Entity subtype không phải một DTO ít field
+## 8. An entity subtype is not a narrow-field DTO
 
-Giả sử:
+Suppose:
 
 ```text
 PremiumCustomer extends Customer
 ```
 
-và PremiumCustomer là subtype được mapping hợp lệ theo store của ứng dụng.
+and PremiumCustomer is a validly mapped subtype under the application's store.
 
-PremiumCustomer biểu diễn một loại Customer trong mô hình nghiệp vụ hoặc persistence. Nó không chỉ là cách chọn vài field để hiển thị.
+PremiumCustomer represents a kind of Customer in the domain or persistence model. It is not merely a way to pick a few fields for display.
 
-| Nhu cầu | Cách biểu đạt phù hợp |
+| Need | Appropriate representation |
 | --- | --- |
-| Đọc tên của mọi khách hàng | Projection/DTO với các thuộc tính tên |
-| Đọc khách hàng thuộc loại Premium | Query hoặc repository cho subtype theo mapping store |
-| Trả một hợp đồng chung của Customer | Kiểu cha hoặc interface entity đã triển khai |
-| Thêm field vào dữ liệu phản hồi | DTO hoặc projection có dữ liệu và mapping phù hợp |
+| Read names of all customers | Projection/DTO with the name properties |
+| Read customers of type Premium | Query or repository for the subtype per store mapping |
+| Return a shared Customer contract | Supertype or interface implemented by the entity |
+| Add fields to response data | DTO or projection with matching data and mapping |
 
-### 8.1. Không tạo DTO bằng cách extends entity
+### 8.1. Do not create a DTO by extending the entity
 
-Ví dụ thiết kế dễ gây nhầm:
+A misleading design example:
 
 ```java
-// Không phù hợp để diễn tả một DTO đọc độc lập.
+// Not suitable for expressing an independent read DTO.
 class CustomerSummaryDto extends Customer {
 }
 ```
 
-Tên có chữ Dto không thay đổi quan hệ Java: đây vẫn là subtype của Customer.
+Having Dto in the name does not alter Java's type relationship: this is still a subtype of Customer.
 
-Tùy module, constructor, mapping và cách query, kiểu đó có thể không được chấp nhận hoặc bị xử lý khác với class-based projection độc lập. Không coi đây là cách yêu cầu Spring Data lấy một tập field nhỏ.
+Depending on the module, constructor, mapping, and query style, that type may be rejected or handled differently from an independent class-based projection. Do not treat this as a way to ask Spring Data to fetch a small set of fields.
 
-Một DTO phù hợp hơn thường giữ các giá trị cần đọc bằng constructor, không kế thừa entity để tái sử dụng property hoặc vượt qua một generic bound.
+A more suitable DTO typically holds the values to read via a constructor, without extending the entity to reuse properties or bypass a generic bound.
 
-### 8.2. Chọn subtype không tự tạo điều kiện lọc subtype
+### 8.2. Selecting a subtype does not automatically add subtype filtering
 
-Không truyền `PremiumCustomer.class` vào một dynamic projection rồi mặc định rằng query sẽ:
+Do not pass `PremiumCustomer.class` to a dynamic projection and assume the query will:
 
-- Chuyển mọi Customer thành PremiumCustomer.
-- Tự thêm mọi điều kiện discriminator cần thiết.
-- Bỏ các Customer không thuộc subtype theo cùng một quy tắc trên mọi store.
+- Convert every Customer into a PremiumCustomer.
+- Automatically add all required discriminator predicates.
+- Drop non-subtype Customers by the same rule across every store.
 
-Nếu cần đọc entity subtype, thiết kế query/repository dựa trên mapping inheritance mà store hỗ trợ. Projection type token không phải một API lọc subtype phổ quát.
+If you need to read entity subtypes, design queries/repositories around the inheritance mapping supported by the store. A projection type token is not a universal subtype-filtering API.
 
-## 9. Optional, List và Page không thay đổi bản chất phần tử
+## 9. Optional, List, and Page do not change element nature
 
-Các wrapper mô tả số lượng hoặc metadata kết quả:
+Wrappers describe cardinality or result metadata:
 
-| Kiểu trả về | Điều phải xem bên trong |
+| Return type | What to inspect inside |
 | --- | --- |
-| `Optional<Customer>` | Entity hoặc không có kết quả |
-| `Optional<NameContract>` | Trong ví dụ, entity qua interface đã triển khai |
-| `List<CustomerNamesView>` | Các phần tử projection độc lập khi được hỗ trợ |
-| `Page<CustomerNameDto>` | DTO cùng metadata phân trang |
-| `List<CustomerBase>` | Entity qua superclass nếu query/module cho phép |
+| `Optional<Customer>` | Entity or no result |
+| `Optional<NameContract>` | In the example, the entity through an implemented interface |
+| `List<CustomerNamesView>` | Independent projection elements when supported |
+| `Page<CustomerNameDto>` | DTOs along with pagination metadata |
+| `List<CustomerBase>` | Entity through a superclass if the query/module allows |
 
-Không kết luận một kết quả là projection chỉ vì nó nằm trong List hay Optional.
+Do not conclude a result is a projection just because it sits inside a List or Optional.
 
-### 9.1. Generic collection không thực hiện phép chiếu
+### 9.1. Generic collections do not perform projection
 
-Java không cho phép gán trực tiếp:
+Java does not permit direct assignment:
 
 ```java
-// Không hợp lệ dù Customer implements NameContract:
+// Invalid even though Customer implements NameContract:
 List<NameContract> contracts = customers;
 ```
 
-khi `customers` có kiểu `List<Customer>`.
+when `customers` has type `List<Customer>`.
 
-Có thể tạo một collection chứa các tham chiếu tương thích:
+You can create a collection holding compatible references:
 
 ```java
 import java.util.ArrayList;
@@ -494,29 +494,29 @@ import java.util.List;
 List<NameContract> contracts = new ArrayList<>(customers);
 ```
 
-Nhưng đây chỉ là một danh sách mới chứa các đối tượng Customer cũ. Không có DTO mới hoặc query chọn trường mới được tạo.
+Yet this is just a new list holding the existing Customer objects. No new DTO or field-selecting query was created.
 
-Nếu hai danh sách có phần tử và không bị thay đổi:
+If both lists have elements and are unmodified:
 
 ```java
 boolean sameObject =
         contracts.get(0) == customers.get(0); // true
 ```
 
-Đây là một ví dụ cho thấy “đổi kiểu nhìn” khác “dựng một kết quả projection”.
+This illustrates how "changing the view type" differs from "building a projection result".
 
-## 10. Không thay kiểu trả về của base method để ép projection
+## 10. Do not change a base method's return type to force a projection
 
-Một repository kế thừa CrudRepository có sẵn:
+A repository extending CrudRepository already provides:
 
 ```java
 Optional<Customer> findById(Long id);
 ```
 
-Không khai báo lại nó như sau:
+Do not redeclare it like this:
 
 ```java
-// Ví dụ không hợp lệ về kiểu trả về kế thừa:
+// Invalid example of inherited return type:
 interface BrokenCustomerRepository
         extends CrudRepository<Customer, Long> {
 
@@ -524,11 +524,11 @@ interface BrokenCustomerRepository
 }
 ```
 
-Optional<CustomerNamesView> không phải kiểu trả về tương thích với Optional<Customer>. Generic wrapper không tự có quan hệ covariance như mong muốn ở đây.
+Optional<CustomerNamesView> is not a compatible return type for Optional<Customer>. Generic wrappers do not have the covariance sought here.
 
-Ngoài vấn đề biên dịch, các base method của repository có hợp đồng riêng. Không coi việc đổi tên kiểu kết quả trên một base method là cách chung để bật projection.
+Beyond compilation issues, repository base methods carry their own contracts. Do not treat changing the result type name on a base method as a general way to enable projections.
 
-Một phương thức query riêng biểu đạt ý định rõ hơn:
+A dedicated query method expresses intent much more clearly:
 
 ```java
 import java.util.Optional;
@@ -542,15 +542,15 @@ public interface CustomerRepository
 }
 ```
 
-`Projected` là phần mô tả trước `By`; điều kiện vẫn dùng property id. `findById` kế thừa giữ hợp đồng entity, còn `findProjectedById` là query method riêng cho projection khi module hỗ trợ.
+`Projected` is a descriptive prefix before `By`; the condition still uses the id property. Inherited `findById` keeps its entity contract, while `findProjectedById` is a dedicated query method for projections when the module supports it.
 
-Nếu chức năng cần điều kiện tenant, có thể dùng query riêng như `findProjectedByTenantIdAndId(...)` với đầy đủ tham số tương ứng.
+If the feature needs a tenant predicate, use a dedicated query such as `findProjectedByTenantIdAndId(...)` with the corresponding full parameter list.
 
-Một số module có cơ chế query khai báo cho những trường hợp đặc biệt, nhưng cần theo đúng tài liệu module; không suy thành quy tắc rằng mọi base method đều có thể đổi tùy ý sang DTO.
+Some modules offer declared query mechanisms for special cases, yet you must follow the module documentation; do not generalize that any base method can be arbitrarily switched to a DTO.
 
-## 11. Quan hệ gán Java là công cụ phân tích, không phải bộ nhận diện projection hoàn chỉnh
+## 11. Java assignability is an analysis tool, not a complete projection recognizer
 
-`Class.isAssignableFrom` giúp kiểm tra hướng quan hệ kiểu:
+`Class.isAssignableFrom` helps inspect the direction of type relationships:
 
 ```java
 NameContract.class.isAssignableFrom(Customer.class);      // true
@@ -559,165 +559,165 @@ CustomerNamesView.class.isAssignableFrom(Customer.class); // false
 CustomerNameDto.class.isAssignableFrom(Customer.class);   // false
 ```
 
-Có thể đọc biểu thức `A.class.isAssignableFrom(B.class)` là: một tham chiếu kiểu B có thể được gán cho biến kiểu A mà không cần phép chuyển kiểu thu hẹp hay không, trong các ví dụ reference type này.
+You can read `A.class.isAssignableFrom(B.class)` as: whether a reference of type B can be assigned to a variable of type A without a narrowing cast, in these reference-type examples.
 
-Hướng kiểm tra quan trọng. Nếu PremiumCustomer extends Customer:
+Check direction matters. If PremiumCustomer extends Customer:
 
 ```java
 Customer.class.isAssignableFrom(PremiumCustomer.class); // true
 PremiumCustomer.class.isAssignableFrom(Customer.class); // false
 ```
 
-Xem [hợp đồng Class.isAssignableFrom của Java](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#isAssignableFrom(java.lang.Class)).
+See [Java's Class.isAssignableFrom contract](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Class.html#isAssignableFrom(java.lang.Class)).
 
-### 11.1. Kết quả false chưa đủ để gọi một kiểu là DTO projection
+### 11.1. A false result is not enough to call a type a DTO projection
 
-Một kiểu nằm ngoài quan hệ gán từ Customer có thể là:
+A type outside assignability from Customer could be:
 
-- Interface projection hợp lệ.
-- DTO constructor projection hợp lệ.
-- Kiểu scalar hoặc aggregate result của một query.
-- Entity subtype theo hướng quan hệ ngược lại.
-- Một class không liên quan và không được query mapping hỗ trợ.
+- A valid interface projection.
+- A valid constructor DTO projection.
+- A scalar or aggregate query result type.
+- An entity subtype in the reverse relationship direction.
+- An unrelated class unsupported by query mapping.
 
-Do đó, không viết quy tắc đơn giản “không assignable thì chắc chắn là projection hợp lệ”.
+Therefore, do not write a simplistic rule like "not assignable means it is definitely a valid projection".
 
-Spring Data có metadata kiểu trả về như `ReturnedType`, biểu diễn domain type, returned type và dữ liệu cần để dựng kết quả. Các khái niệm này giúp hạ tầng phân biệt yêu cầu query; không chỉ dựa vào tên class. Xem [API ReturnedType](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/ReturnedType.html).
+Spring Data has return-type metadata such as `ReturnedType`, representing the domain type, returned type, and data required to build the result. These concepts help the infrastructure distinguish query requirements rather than relying purely on class names. See [ReturnedType API](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/repository/query/ReturnedType.html).
 
-### 11.2. Runtime proxy có thể làm getClass() gây hiểu nhầm
+### 11.2. Runtime proxies can make getClass() misleading
 
-Entity JPA có thể được biểu diễn bằng proxy của provider. Interface projection cũng có thể là proxy do hạ tầng projection tạo.
+JPA entities can be represented by provider proxies. Interface projections can also be proxies created by the projection infrastructure.
 
-Vì vậy:
+Therefore:
 
-- Tên runtime class có chữ Proxy chưa đủ để phân loại.
-- `getClass() == Customer.class` không phải phép kiểm tra chung cho mọi entity instance.
-- Một projection proxy không tự có danh tính persistence của Customer.
-- Cần xem quan hệ kiểu, chữ ký query, mapping và dạng dữ liệu được query trả.
+- A runtime class name containing Proxy is not enough to classify it.
+- `getClass() == Customer.class` is not a general check for every entity instance.
+- A projection proxy does not automatically carry Customer's persistence identity.
+- You must consider type relationships, query signatures, mapping, and the data shape returned by the query.
 
-Quan sát runtime hữu ích khi chẩn đoán, nhưng không thay thế việc hiểu hợp đồng kết quả.
+Runtime inspection is helpful during diagnostics, yet it does not replace understanding the result contract.
 
-## 12. Hệ quả đối với persistence, hiệu năng và phản hồi API
+## 12. Implications for persistence, performance, and API responses
 
 ### 12.1. Persistence
 
-Với JPA trong phạm vi persistence context phù hợp, entity có thể được quản lý và tham gia dirty checking theo cấu hình. Trả entity dưới NameContract không làm nó tự biến thành một DTO tách rời.
+With JPA inside an appropriate persistence context scope, an entity can be managed and participate in dirty checking per configuration. Returning an entity typed as NameContract does not turn it into a detached DTO.
 
-Một DTO chỉ giữ các giá trị chuỗi như CustomerNameDto không trở thành managed Customer chỉ vì nó có cùng tên thuộc tính.
+A DTO holding only string values like CustomerNameDto does not become a managed Customer merely because it has matching property names.
 
-Không mở rộng kết luận đó thành mọi DTO đều hoàn toàn độc lập với entity: một DTO khác có thể chứa tham chiếu entity bên trong. Cần xem kiểu dữ liệu thực sự được giữ.
+Do not overgeneralize that conclusion to mean every DTO is completely independent of entities: another DTO might hold an entity reference inside. Check the actual data types retained.
 
-### 12.2. Hiệu năng
+### 12.2. Performance
 
-Trả entity qua kiểu cha không tạo yêu cầu chọn ít field.
+Returning an entity through a supertype does not create a requirement to select fewer fields.
 
-Projection độc lập có thể cung cấp cơ sở cho module tối ưu truy vấn, nhưng còn phụ thuộc:
+An independent projection can provide the basis for a module to optimize queries, yet it still depends on:
 
-- Projection đóng hay mở.
-- Query suy ra hay query khai báo.
-- Constructor/alias có khớp hay không.
-- Quan hệ lồng nhau và fetch plan.
-- Khả năng của store và provider.
+- Whether the projection is closed or open.
+- Derived query vs. explicitly declared query.
+- Whether constructors/aliases match.
+- Nested relationships and fetch plans.
+- Capabilities of the store and provider.
 
-Vì vậy, có hai câu hỏi riêng:
+Thus, there are two separate questions:
 
-1. Đây là entity result hay projection result?
-2. Query cụ thể lấy những dữ liệu nào và tốn bao nhiêu công việc?
+1. Is this an entity result or a projection result?
+2. Which data does the specific query fetch and how much work does it cost?
 
-Trả lời câu thứ nhất chưa tự trả lời toàn bộ câu thứ hai.
+Answering the first question does not automatically answer the whole second question.
 
-### 12.3. Phản hồi API
+### 12.3. API responses
 
-Kiểu biến Java không phải một hợp đồng chắc chắn về field JSON. Serializer có thể dựa vào runtime type hoặc cấu hình khác của ứng dụng.
+A Java variable type is not a guaranteed contract for JSON fields. A serializer may inspect runtime types or other application configurations.
 
-Nếu API chỉ được có tên, một DTO phản hồi rõ ràng giúp thể hiện hợp đồng đó. Không dùng riêng phép gán Customer sang NameContract như bằng chứng rằng mọi property khác chắc chắn biến mất khỏi phản hồi.
+If an API should expose only names, an explicit response DTO expresses that contract. Do not rely solely on assigning Customer to NameContract as proof that all other properties definitely disappear from the response.
 
-Lựa chọn dữ liệu ở query và lựa chọn field ở API là hai quyết định liên quan nhưng khác nhau.
+Selecting data in the query and selecting fields in the API are two related yet distinct decisions.
 
-## 13. Thực hành phân loại trước khi viết query
+## 13. Practice: classifying types before writing queries
 
-Với mỗi kiểu kết quả định dùng, thực hiện lần lượt:
+For each result type you intend to use, walk through these steps in order:
 
-1. Xác định domain type thật sự của repository.
-2. Kiểm tra domain có extends/implements kiểu kết quả không.
-3. Kiểm tra kiểu kết quả có phải một entity subtype không.
-4. Nếu là interface độc lập, đối chiếu accessor với dữ liệu query cung cấp.
-5. Nếu là DTO độc lập, đối chiếu constructor và quy tắc mapping của module.
-6. Nếu dùng dynamic projection, bảo đảm type token khớp kiểu T và được hỗ trợ.
-7. Quan sát query và kết quả thực tế cho chức năng cần hoàn thành.
+1. Identify the repository's actual domain type.
+2. Check whether the domain extends or implements the result type.
+3. Check whether the result type is an entity subtype.
+4. If it is an independent interface, verify accessors against data provided by the query.
+5. If it is an independent DTO, verify constructors and the module's mapping rules.
+6. If using dynamic projections, ensure the type token matches T and is supported.
+7. Observe the actual query and results for the feature being built.
 
-Các tình huống hữu ích:
+Useful scenarios:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| Customer implements NameContract | Trả NameContract không được mặc định là partial projection |
-| Customer không implements CustomerNamesView | Query tạo được interface projection phù hợp |
-| CustomerNamesProjection extends NameContract | Quan hệ cha chung không làm Customer triển khai projection con |
-| CustomerNameDto có constructor phù hợp | DTO được dựng đúng khi module hỗ trợ |
-| Thêm implements projection vào entity | Giả định về phân loại kết quả có thay đổi không |
-| Dùng superclass của Customer | Kết quả vẫn thuộc hợp đồng entity nếu được query hỗ trợ |
-| Dùng PremiumCustomer | Mapping và điều kiện subtype được xác định rõ |
-| Dùng Optional hoặc Page | Xem bản chất kiểu phần tử, không chỉ wrapper |
-| Đổi select hoặc alias | Projection/DTO còn đủ dữ liệu và đúng kiểu hay không |
+| Customer implements NameContract | Returning NameContract should not be assumed to be a partial projection |
+| Customer does not implement CustomerNamesView | Query creates the expected interface projection |
+| CustomerNamesProjection extends NameContract | Shared parent does not make Customer implement the child projection |
+| CustomerNameDto has matching constructor | DTO is instantiated properly when supported by module |
+| Adding `implements projection` to the entity | Whether assumptions about result classification changed |
+| Using a superclass of Customer | Results still follow the entity contract if supported by the query |
+| Using PremiumCustomer | Subtype mapping and predicates are explicitly defined |
+| Using Optional or Page | Inspect the nature of the element type, not just the wrapper |
+| Changing select or alias | Whether projection/DTO still has sufficient data and matching types |
 
-Đây là các hướng thực hành, không phải những kiểm thử tích hợp đã được chạy trong bài.
+These are practice guidelines, not integration tests executed within this lesson.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-### Câu 1: Entity triển khai interface có hai getter
+### Question 1: Entity implements an interface with two getters
 
-Customer implements NameContract với hai getter tên. Query trả NameContract có chắc chỉ lấy hai trường tên không?
+Customer implements NameContract with two name getters. Is a query returning NameContract guaranteed to fetch only the two name fields?
 
-**Trả lời:** Không. Interface đó nằm trong quan hệ triển khai của entity; kết quả có thể là entity dưới kiểu hợp đồng của nó. Số getter không tạo yêu cầu partial projection.
+**Answer:** No. That interface lies inside the entity's implementation hierarchy; the result may be the entity under its contract type. Getter count does not create a partial projection requirement.
 
-### Câu 2: Hai interface có cùng chữ ký phương thức
+### Question 2: Two interfaces with identical method signatures
 
-NameContract và CustomerNamesView có cùng getter, nhưng Customer chỉ implements NameContract. Chúng có thể được dùng thay thế tùy ý như cùng một kiểu Java không?
+NameContract and CustomerNamesView have the same getters, yet Customer only implements NameContract. Can they be used interchangeably as the same Java type?
 
-**Trả lời:** Không. Java cần quan hệ kiểu được khai báo. Hình dạng phương thức giống nhau không làm Customer tự implements CustomerNamesView.
+**Answer:** No. Java requires declared type relationships. Identical method shapes do not make Customer automatically implement CustomerNamesView.
 
-### Câu 3: Projection con của hợp đồng domain
+### Question 3: Child projection of a domain contract
 
-Customer implements NameContract. CustomerNamesProjection extends NameContract, còn Customer không implements CustomerNamesProjection. Projection con có bắt buộc trở thành entity result không?
+Customer implements NameContract. CustomerNamesProjection extends NameContract, while Customer does not implement CustomerNamesProjection. Must the child projection become an entity result?
 
-**Trả lời:** Không. Customer không phải CustomerNamesProjection. Interface con vẫn có thể là projection độc lập khi accessor và query được hỗ trợ.
+**Answer:** No. Customer is not a CustomerNamesProjection. The child interface can still be an independent projection when accessors and queries are supported.
 
-### Câu 4: Dùng DTO extends Customer
+### Question 4: Using a DTO that extends Customer
 
-Đặt tên một subclass là CustomerSummaryDto có làm nó thành class-based projection độc lập không?
+Does naming a subclass CustomerSummaryDto make it an independent class-based projection?
 
-**Trả lời:** Không. Nó vẫn là subtype của Customer. Cần một DTO độc lập với constructor/mapping phù hợp nếu muốn mô tả kết quả đọc riêng.
+**Answer:** No. It remains a subtype of Customer. You need an independent DTO with a matching constructor/mapping if you want to describe a separate read result.
 
-### Câu 5: Dynamic projection với interface entity đã triển khai
+### Question 5: Dynamic projection with an entity-implemented interface
 
-Query có `<T> List<T> ... Class<T>`. Truyền NameContract.class có làm interface đó tự trở thành một projection ngoài hệ kiểu entity không?
+A query has `<T> List<T> ... Class<T>`. Does passing NameContract.class turn that interface into a projection outside the entity type hierarchy?
 
-**Trả lời:** Không. Dynamic projection không thay đổi quan hệ extends/implements của các kiểu.
+**Answer:** No. Dynamic projections do not change `extends`/`implements` relationships between types.
 
-### Câu 6: Chuyển danh sách sang kiểu interface
+### Question 6: Copying a list to an interface type
 
-Tạo `new ArrayList<NameContract>(customers)` có materialize các DTO mới không?
+Does creating `new ArrayList<NameContract>(customers)` materialize new DTOs?
 
-**Trả lời:** Không. Nó tạo collection mới nhưng giữ tham chiếu tới các Customer đã có.
+**Answer:** No. It creates a new collection holding references to the existing Customer instances.
 
-### Câu 7: Cast entity sang record
+### Question 7: Casting an entity to a record
 
-Có thể dùng cast để biến Customer thành CustomerNameDto chứa tên không?
+Can a cast turn Customer into a CustomerNameDto containing names?
 
-**Trả lời:** Không. Cast kiểm tra quan hệ runtime, không thực hiện ánh xạ dữ liệu. Cần constructor, mapper hoặc query DTO được hỗ trợ.
+**Answer:** No. A cast checks runtime type relationships; it does not perform data mapping. You need a constructor, mapper, or supported DTO query.
 
-### Câu 8: Kiểu độc lập luôn được query hỗ trợ?
+### Question 8: Are independent types always supported by queries?
 
-Một class không nằm trong hệ kế thừa Customer có tự trở thành projection hợp lệ khi truyền vào Class<T> không?
+Does a class outside Customer's inheritance hierarchy automatically become a valid projection when passed to Class<T>?
 
-**Trả lời:** Không. Còn phải đáp ứng hợp đồng constructor/accessor, dữ liệu nguồn, dạng query và khả năng module.
+**Answer:** No. It must also satisfy constructor/accessor contracts, source data, query form, and module capabilities.
 
-## Những điểm cần nhớ
+## Key takeaways
 
-- Kiểu cha hoặc interface entity đã triển khai cung cấp một cách nhìn entity qua hợp đồng Java.
-- Projection độc lập biểu diễn một hợp đồng kết quả đọc ngoài quan hệ kế thừa trực tiếp đó.
-- Cùng getter, cùng tên field hoặc cùng interface cha chưa đủ để đồng nhất hai kiểu.
-- DTO không cần và thường không nên kế thừa entity để được dùng làm kết quả query.
-- Dynamic projection chọn kiểu kết quả nhưng không thay đổi quan hệ kiểu hoặc mapping.
-- Wrapper như List, Optional và Page không sửa bản chất entity/projection của phần tử.
-- Phân loại kiểu kết quả và kiểm chứng dữ liệu query lấy là hai bước riêng.
+- A superclass or interface already implemented by an entity provides a view of the entity through a Java contract.
+- An independent projection represents a read-result contract outside that direct inheritance relationship.
+- Identical getters, matching field names, or a shared parent interface are not enough to equate two types.
+- DTOs do not need—and usually should not—inherit from entities to be used as query results.
+- Dynamic projections select the result type without altering type relationships or mappings.
+- Wrappers like List, Optional, and Page do not change the entity/projection nature of elements.
+- Classifying the result type and verifying the data fetched by the query are two separate steps.

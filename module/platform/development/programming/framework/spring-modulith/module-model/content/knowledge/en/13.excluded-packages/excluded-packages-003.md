@@ -1,12 +1,12 @@
 # JavaClass.Predicates.resideInAPackage
 
-Bài này thuộc chương **Excluding packages** của module **SPRING_MODULITH_MODULE_MODEL**. Spring Modulith giúp mô hình hóa application module trong ứng dụng Spring Boot, xác định ranh giới API và kiểm tra phụ thuộc giữa các package. Trong một số codebase, không phải mọi lớp nằm dưới phạm vi quét của ứng dụng đều thuộc mô hình module mà nhóm muốn kiểm tra.
+This lesson belongs to the **Excluding packages** chapter of the **SPRING_MODULITH_MODULE_MODEL** module. Spring Modulith helps model application modules in a Spring Boot application, define API boundaries, and verify dependencies between packages. In some codebases, not every class within the application's scan scope belongs to the module model that the team wants to verify.
 
-`JavaClass.Predicates.resideInAPackage` cung cấp một cách mô tả package cần bỏ qua khi tạo mô hình bằng `ApplicationModules`. Nhờ đó, nhóm có thể loại trừ một package hạ tầng, mã sinh tự động hoặc phần code nằm ngoài phạm vi kiến trúc đang kiểm tra.
+`JavaClass.Predicates.resideInAPackage` provides a way to describe packages to ignore when building the model with `ApplicationModules`. As a result, the team can exclude an infrastructure package, auto-generated code, or code outside the architectural scope being verified.
 
-## 1. Vì sao cần loại trừ package?
+## 1. Why Exclude a Package?
 
-Giả sử ứng dụng bán hàng có package như sau:
+Suppose a retail application has the following package layout:
 
 ~~~text
 com.acme.shop
@@ -23,15 +23,15 @@ com.acme.shop
     └── internal
 ~~~
 
-Các package `order` và `inventory` là capability nghiệp vụ mà nhóm muốn mô hình hóa thành application module. Package `db` chứa một số thành phần hạ tầng dùng chung, không phải capability nghiệp vụ mà nhóm muốn đưa vào kiểm tra module trong ví dụ này.
+The `order` and `inventory` packages are business capabilities that the team wants to model as application modules. The `db` package contains shared infrastructure components, rather than a business capability that the team wants to include in module verification in this example.
 
-Khi phân tích cấu trúc ứng dụng, có thể cần bỏ qua package `db` để mô hình tập trung vào các module nghiệp vụ. Spring Modulith hỗ trợ truyền một predicate vào overload của `ApplicationModules.of(…)` để xác định những kiểu cần bỏ qua.
+When analyzing the application structure, it may be necessary to ignore the `db` package so the model focuses on the business modules. Spring Modulith supports passing a predicate to an `ApplicationModules.of(…)` overload to specify the types to ignore.
 
-## 2. JavaClass.Predicates.resideInAPackage làm gì?
+## 2. What Does JavaClass.Predicates.resideInAPackage Do?
 
-`JavaClass.Predicates.resideInAPackage(String)` tạo ra một predicate kiểm tra package của một kiểu Java theo biểu thức package matcher của ArchUnit.
+`JavaClass.Predicates.resideInAPackage(String)` creates a predicate that checks a Java type's package against an ArchUnit package matcher expression.
 
-Spring Modulith nhận predicate đó làm tham số thứ hai của `ApplicationModules.of`:
+Spring Modulith accepts that predicate as the second parameter of `ApplicationModules.of`:
 
 ~~~java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -45,39 +45,39 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- `ShopApplication.class` xác định ứng dụng và package gốc dùng để xây dựng mô hình.
-- `JavaClass.Predicates.resideInAPackage("com.acme.shop.db..")` mô tả các lớp nằm trong package `com.acme.shop.db` và những package con của nó.
-- Predicate được truyền vào `ApplicationModules.of` là điều kiện nhận diện các kiểu cần bỏ qua khỏi quá trình kiểm tra module.
-- `verify()` thực hiện kiểm tra kiến trúc trên mô hình đã được tạo sau khi áp dụng điều kiện loại trừ.
+- `ShopApplication.class` identifies the application and the root package used to build the model.
+- `JavaClass.Predicates.resideInAPackage("com.acme.shop.db..")` describes classes residing in the `com.acme.shop.db` package and its subpackages.
+- The predicate passed to `ApplicationModules.of` is the condition that identifies types to omit from module verification.
+- `verify()` performs architectural verification on the model created after applying the exclusion condition.
 
-Điểm quan trọng: predicate trả về `true` cho những lớp cần loại trừ. Nó không phải danh sách các lớp được giữ lại.
+The key point: the predicate returns `true` for the classes to be excluded. It is not a list of classes to keep.
 
-## 3. Phân biệt package chính xác và package con
+## 3. Distinguishing Exact Packages and Subpackages
 
-Biểu thức truyền vào `resideInAPackage` tuân theo cú pháp matcher của ArchUnit, tương tự cách biểu diễn package trong AspectJ. Hai dấu chấm `..` có ý nghĩa đặc biệt: chúng đại diện cho một chuỗi package bất kỳ, có thể gồm nhiều cấp.
+The expression passed to `resideInAPackage` follows ArchUnit's matcher syntax, similar to how packages are expressed in AspectJ. Double dots `..` have a special meaning: they represent any sequence of packages, potentially spanning multiple levels.
 
-| Biểu thức | Phạm vi khớp | Ví dụ |
+| Expression | Matching scope | Example |
 |---|---|---|
-| `com.acme.shop.db` | Chỉ package chính xác `com.acme.shop.db`. | `com.acme.shop.db.DatabaseConfiguration` |
-| `com.acme.shop.db..` | Package `db` và tất cả package con. | `com.acme.shop.db.internal.ConnectionFactory` |
-| `..db..` | Package có đoạn tên `db` ở vị trí bất kỳ và các package con bên dưới nó. | `com.acme.shop.db`, `com.acme.shop.shared.db.internal` |
-| `..generated..` | Các package có đoạn `generated` ở vị trí bất kỳ. | `com.acme.shop.generated`, `com.acme.shop.order.generated.dto` |
+| `com.acme.shop.db` | Only the exact package `com.acme.shop.db`. | `com.acme.shop.db.DatabaseConfiguration` |
+| `com.acme.shop.db..` | The `db` package and all subpackages. | `com.acme.shop.db.internal.ConnectionFactory` |
+| `..db..` | Packages with a `db` segment at any position and the subpackages beneath them. | `com.acme.shop.db`, `com.acme.shop.shared.db.internal` |
+| `..generated..` | Packages with a `generated` segment at any position. | `com.acme.shop.generated`, `com.acme.shop.order.generated.dto` |
 
-Nếu mục tiêu là bỏ qua toàn bộ package `db`, bao gồm các package con, hãy dùng:
+If the goal is to ignore the entire `db` package, including subpackages, use:
 
 ~~~java
 JavaClass.Predicates.resideInAPackage("com.acme.shop.db..")
 ~~~
 
-Nếu chỉ dùng `com.acme.shop.db`, các lớp trong `com.acme.shop.db.internal` không được bao phủ bởi biểu thức đó. Đây là nguyên nhân phổ biến khiến nhóm tưởng đã loại trừ toàn bộ cây package nhưng một số kiểu vẫn xuất hiện trong mô hình.
+If you only use `com.acme.shop.db`, classes in `com.acme.shop.db.internal` are not covered by that expression. This is a common reason why a team thinks they have excluded an entire package tree yet some types still appear in the model.
 
-Dấu `*` có thể đại diện cho một chuỗi ký tự trong tên package; `..` đại diện cho một chuỗi package. Với các mẫu phức tạp, hãy kiểm tra quy tắc của ArchUnit `PackageMatcher` trước khi dùng rộng rãi.
+The `*` token can represent a character sequence within a package name; `..` represents a sequence of packages. For complex patterns, check ArchUnit's `PackageMatcher` rules before using them broadly.
 
-## 4. Loại trừ một package khỏi ApplicationModules
+## 4. Excluding a Package from ApplicationModules
 
-Ví dụ đầy đủ với ứng dụng bán hàng:
+Complete example with the retail application:
 
 ~~~java
 package com.acme.shop.architecture;
@@ -99,13 +99,13 @@ class ModularityTests {
 }
 ~~~
 
-Bài kiểm tra trên yêu cầu Spring Modulith xây dựng mô hình ứng dụng, bỏ qua các lớp nằm trong cây package `com.acme.shop.db`, rồi xác minh cấu trúc module còn lại.
+The test above asks Spring Modulith to build the application model, ignore classes residing in the `com.acme.shop.db` package tree, and then verify the remaining module structure.
 
-Cách làm này hữu ích khi package bị loại trừ thực sự nằm ngoài phạm vi kiến trúc cần kiểm tra, chẳng hạn một khu vực hỗ trợ hạ tầng dùng chung mà nhóm chưa coi là application module.
+This approach is useful when the excluded package truly lies outside the architectural scope to verify, such as a shared infrastructure support area that the team does not yet treat as an application module.
 
-## 5. Loại trừ nhiều package
+## 5. Excluding Multiple Packages
 
-Nếu cần bỏ qua nhiều vùng package, ArchUnit cung cấp `JavaClass.Predicates.resideInAnyPackage(String...)`. Có thể truyền predicate này vào cùng overload của `ApplicationModules.of`:
+If you need to ignore multiple package areas, ArchUnit provides `JavaClass.Predicates.resideInAnyPackage(String...)`. This predicate can be passed to the same `ApplicationModules.of` overload:
 
 ~~~java
 import com.tngtech.archunit.core.domain.JavaClass;
@@ -123,17 +123,17 @@ ApplicationModules modules = ApplicationModules.of(
 modules.verify();
 ~~~
 
-Trong ví dụ, ba vùng package được bỏ qua:
+In the example, three package areas are ignored:
 
-- `db`: thành phần hỗ trợ lưu trữ và cấu hình cơ sở dữ liệu.
-- `generated`: mã được sinh tự động.
-- `legacybridge`: một vùng tích hợp cũ chưa thuộc phạm vi kiểm tra module hiện tại.
+- `db`: storage support components and database configuration.
+- `generated`: auto-generated code.
+- `legacybridge`: a legacy integration area not yet within the current module verification scope.
 
-Chỉ thêm package vào danh sách loại trừ khi có lý do rõ ràng. Nếu `legacybridge` thực tế chứa capability nghiệp vụ cần kiểm tra, việc loại trừ nó sẽ khiến các phụ thuộc trong vùng đó không được phản ánh trong mô hình.
+Only add a package to the exclusion list when there is a clear reason. If `legacybridge` actually contains business capabilities that need verification, excluding it will prevent dependencies in that area from being reflected in the model.
 
-## 6. Kotlin cũng sử dụng được predicate này
+## 6. Kotlin Can Use This Predicate Too
 
-Spring Modulith cung cấp cách gọi tương ứng cho Kotlin. Vì `ApplicationModules` nhận Java `Class`, dùng `Application::class.java` để chuyển class reference của Kotlin:
+Spring Modulith provides the equivalent call for Kotlin. Because `ApplicationModules` accepts a Java `Class`, use `Application::class.java` to pass the Kotlin class reference:
 
 ~~~kotlin
 import com.tngtech.archunit.core.domain.JavaClass
@@ -145,63 +145,63 @@ ApplicationModules.of(
 ).verify()
 ~~~
 
-Predicate vẫn có cùng ý nghĩa: xác định các lớp nằm trong package được chỉ định để bỏ qua khỏi quá trình kiểm tra module. Khác biệt chỉ là cú pháp tham chiếu lớp ứng dụng trong Kotlin.
+The predicate still has the same meaning: identifying classes in the specified package to skip during module verification. The only difference is the syntax for referencing the application class in Kotlin.
 
-## 7. Loại trừ package không thay đổi ứng dụng đang chạy
+## 7. Excluding a Package Does Not Change the Running Application
 
-Cần hiểu đúng phạm vi của cơ chế này:
+It is important to understand the scope of this mechanism accurately:
 
-- Nó lọc các kiểu khỏi mô hình kiểm tra application module mà `ApplicationModules` xây dựng.
-- Nó không xóa source code hoặc file class khỏi dự án.
-- Nó không thay đổi component scanning của Spring Boot.
-- Nó không ngăn Spring tạo bean hoặc ngăn ứng dụng gọi lớp trong package đó ở runtime.
-- Nó không tự tạo module mới, không công khai API và không sửa dependency giữa các module.
+- It filters types out of the application module verification model built by `ApplicationModules`.
+- It does not delete source code or class files from the project.
+- It does not change Spring Boot component scanning.
+- It does not prevent Spring from creating beans or prevent the application from calling classes in that package at runtime.
+- It does not automatically create new modules, expose APIs, or fix dependencies between modules.
 
-Ví dụ, loại trừ `com.acme.shop.db..` khỏi mô hình không có nghĩa Spring Boot ngừng quét `DatabaseConfiguration`. Nếu lớp đó được cấu hình để đăng ký bean, ứng dụng vẫn có thể khởi tạo bean như trước. Việc loại trừ chỉ ảnh hưởng đến phần phân tích cấu trúc module do Spring Modulith thực hiện.
+For example, excluding `com.acme.shop.db..` from the model does not mean Spring Boot stops scanning `DatabaseConfiguration`. If that class is configured to register a bean, the application can still instantiate the bean as before. Exclusion only affects the module structure analysis performed by Spring Modulith.
 
-Tương tự, đây không phải cơ chế bảo mật hay cách ly package. Các lớp trong package bị loại trừ vẫn tồn tại và có thể được code khác tham chiếu theo các quy tắc Java/Spring thông thường.
+Likewise, this is not a security or package isolation mechanism. Classes in the excluded package still exist and can be referenced by other code under standard Java/Spring rules.
 
-## 8. Khi nào nên và không nên loại trừ?
+## 8. When Should and Shouldn't You Exclude?
 
-| Tình huống | Khuyến nghị |
+| Situation | Recommendation |
 |---|---|
-| Package chứa mã sinh tự động hoặc adapter hạ tầng ngoài phạm vi module cần kiểm tra. | Có thể loại trừ nếu phạm vi đó được xác định rõ. |
-| Package chứa thư viện hoặc bridge legacy mà nhóm chưa quản lý như module nghiệp vụ. | Có thể loại trừ tạm thời, đồng thời ghi lại lý do và phạm vi. |
-| Package chứa service, repository hoặc entity của một capability trong ứng dụng. | Không nên loại trừ chỉ để làm verification hết lỗi. |
-| Package có phụ thuộc chéo cần được phát hiện và xử lý. | Giữ trong mô hình để Spring Modulith kiểm tra. |
-| Package chứa mã nguồn nghiệp vụ mà nhóm muốn bảo vệ ranh giới lâu dài. | Nên giữ trong mô hình và sửa cấu trúc/API thay vì bỏ qua. |
+| Package contains auto-generated code or infrastructure adapters outside the module scope to verify. | Can be excluded if that scope is clearly defined. |
+| Package contains libraries or legacy bridges that the team does not yet manage as business modules. | Can be temporarily excluded while documenting the reason and scope. |
+| Package contains services, repositories, or entities of a capability in the application. | Should not be excluded just to make verification pass. |
+| Package has cross-dependencies that need to be detected and resolved. | Keep in the model so Spring Modulith checks them. |
+| Package contains business source code whose boundaries the team wants to protect long-term. | Keep in the model and fix the structure/API rather than ignoring it. |
 
-Nếu loại trừ một package nghiệp vụ, nhóm sẽ mất khả năng dùng mô hình Spring Modulith để phát hiện những vi phạm liên quan đến các kiểu nằm trong vùng đó. Việc kiểm tra thành công khi ấy có thể tạo cảm giác an toàn giả.
+If a business package is excluded, the team loses the ability to use the Spring Modulith model to detect violations involving types in that area. A passing check in that case can create a false sense of security.
 
-## 9. Phân biệt exclusion với các cơ chế cấu hình khác
+## 9. Distinguishing Exclusion from Other Configuration Mechanisms
 
-Không nên nhầm loại trừ package với các cơ chế sau:
+Do not confuse package exclusion with the following mechanisms:
 
-| Cơ chế | Mục đích |
+| Mechanism | Purpose |
 |---|---|
-| `JavaClass.Predicates.resideInAPackage` | Bỏ qua các kiểu khớp package pattern khi tạo mô hình ApplicationModules. |
-| `ApplicationModuleDetectionStrategy` | Quyết định package nào được chọn làm module base package. |
-| `@NamedInterface` | Công khai một package con như API có tên của module. |
-| `@ApplicationModule(allowedDependencies = ...)` | Khai báo các dependency được phép của module. |
-| `@ApplicationModule(type = OPEN)` | Nới lỏng quy tắc đóng gói đối với các kiểu nội bộ của module. |
+| `JavaClass.Predicates.resideInAPackage` | Ignores types matching a package pattern when building the ApplicationModules model. |
+| `ApplicationModuleDetectionStrategy` | Determines which packages are selected as module base packages. |
+| `@NamedInterface` | Exposes a subpackage as a named API of a module. |
+| `@ApplicationModule(allowedDependencies = ...)` | Declares the allowed dependencies of a module. |
+| `@ApplicationModule(type = OPEN)` | Relaxes encapsulation rules for a module's internal types. |
 
-Nếu muốn thay đổi module nào được phát hiện, hãy xem chiến lược module detection. Nếu muốn module khác được truy cập một package con, hãy dùng named interface. Nếu muốn bỏ qua một vùng code khỏi quá trình inspection, hãy dùng predicate loại trừ.
+If you want to change which modules are detected, look at the module detection strategy. If you want another module to access a subpackage, use a named interface. If you want to omit a code area from inspection, use an exclusion predicate.
 
-## 10. Quy trình chọn và kiểm tra package cần loại trừ
+## 10. Process for Selecting and Verifying Packages to Exclude
 
-1. **Xác định mục tiêu kiểm tra.** Nêu rõ mô hình ApplicationModules cần bao gồm những capability nào.
-2. **Phân loại package ngoài phạm vi.** Xác định package nào chỉ chứa code hạ tầng, generated hoặc bridge mà nhóm không muốn kiểm tra ở bước này.
-3. **Chọn biểu thức package.** Dùng tên package chính xác nếu chỉ bỏ qua một package; thêm `..` nếu cần bao gồm cả cây package con.
-4. **Truyền predicate vào ApplicationModules.of.** Đặt bộ lọc tại nơi tạo mô hình dùng cho verification.
-5. **Kiểm tra phạm vi bị loại trừ.** Đảm bảo không vô tình bỏ qua package chứa logic nghiệp vụ cần được bảo vệ.
-6. **Chạy verify.** Xem các vi phạm còn lại và xử lý theo ranh giới module.
-7. **Rà soát lại theo thời gian.** Khi codebase được modular hóa, xem xét bỏ các exclusion tạm thời để đưa vùng code đó trở lại mô hình kiểm tra.
+1. **Define the verification goal.** Clearly state which capabilities the ApplicationModules model needs to include.
+2. **Classify out-of-scope packages.** Identify which packages only contain infrastructure, generated, or bridge code that the team does not want to check at this stage.
+3. **Choose the package expression.** Use the exact package name if ignoring only a single package; add `..` if the subpackage tree also needs to be included.
+4. **Pass the predicate to ApplicationModules.of.** Place the filter where the model used for verification is constructed.
+5. **Inspect the excluded scope.** Ensure you do not accidentally ignore packages containing business logic that needs protection.
+6. **Run verify.** Review the remaining violations and address them according to module boundaries.
+7. **Review over time.** As the codebase becomes modularized, consider removing temporary exclusions to bring those areas back into the verification model.
 
-Nên đặt cấu hình exclusion trong bài kiểm tra kiến trúc hoặc một helper dùng chung để nhóm hiểu rõ predicate đang áp dụng cho mô hình nào. Tránh tạo nhiều cấu hình lọc khác nhau mà không ghi lại mục đích.
+Exclusion configuration should be placed in the architecture test or a shared helper so the team clearly understands which predicate applies to which model. Avoid creating multiple different filter configurations without documenting their purpose.
 
-## 11. Ví dụ kiểm tra phạm vi matcher
+## 11. Example of Checking Matcher Scope
 
-Giả sử có các kiểu:
+Suppose there are the following types:
 
 ~~~text
 com.acme.shop.db.DatabaseConfiguration
@@ -210,21 +210,21 @@ com.acme.shop.order.OrderManagement
 com.acme.shop.generated.OrderMapper
 ~~~
 
-Nếu dùng `resideInAPackage("com.acme.shop.db")`, chỉ kiểu trong package chính xác `com.acme.shop.db` được khớp.
+If using `resideInAPackage("com.acme.shop.db")`, only types in the exact `com.acme.shop.db` package are matched.
 
-Nếu dùng `resideInAPackage("com.acme.shop.db..")`, cả `DatabaseConfiguration` và `ConnectionFactory` được khớp. `OrderManagement` và `OrderMapper` không bị loại trừ bởi biểu thức này.
+If using `resideInAPackage("com.acme.shop.db..")`, both `DatabaseConfiguration` and `ConnectionFactory` are matched. `OrderManagement` and `OrderMapper` are not excluded by this expression.
 
-Nếu cần loại trừ thêm mã sinh tự động, có thể dùng `resideInAnyPackage("com.acme.shop.db..", "com.acme.shop.generated..")`. Khi đó các kiểu trong hai cây package đều bị bỏ qua khỏi mô hình inspection.
+If auto-generated code also needs to be excluded, you can use `resideInAnyPackage("com.acme.shop.db..", "com.acme.shop.generated..")`. Types in both package trees are then ignored from the inspection model.
 
-Ví dụ này cho thấy việc chọn đúng pattern quan trọng không kém việc chọn đúng package. Một dấu `..` bị thiếu có thể khiến một phần package con vẫn tham gia kiểm tra.
+This example shows that choosing the right pattern is just as important as choosing the right package. A missing `..` can leave part of the subpackages still participating in inspection.
 
-## Ghi nhớ
+## Key Takeaways
 
-`JavaClass.Predicates.resideInAPackage` tạo predicate theo package pattern của ArchUnit. Khi truyền predicate đó vào `ApplicationModules.of(Application.class, predicate)`, các lớp khớp predicate được bỏ qua khỏi quá trình kiểm tra cấu trúc application module.
+`JavaClass.Predicates.resideInAPackage` creates a predicate based on an ArchUnit package pattern. When passed to `ApplicationModules.of(Application.class, predicate)`, classes matching the predicate are omitted from application module structure verification.
 
-Dùng `com.example.db` để khớp package chính xác, `com.example.db..` để khớp cả package và các package con. Hãy chỉ loại trừ những vùng thực sự nằm ngoài phạm vi kiểm tra, vì các kiểu bị bỏ qua sẽ không được mô hình Spring Modulith dùng để phát hiện vi phạm kiến trúc.
+Use `com.example.db` to match the exact package, and `com.example.db..` to match the package and its subpackages. Only exclude areas that genuinely lie outside the verification scope, because ignored types will not be used by the Spring Modulith model to detect architectural violations.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Modulith — Fundamentals: Excluding Packages](https://docs.spring.io/spring-modulith/reference/fundamentals.html#fundamentals.application-modules.excluding-packages)
 - [Spring Modulith — ApplicationModules API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModules.html)

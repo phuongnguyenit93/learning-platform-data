@@ -1,33 +1,33 @@
-# Bài thực hành: Triển khai truy vấn CQL tham số hóa qua @Query hoặc CqlTemplate
+# Practice: Implementing Parameterized CQL Queries via @Query or CqlTemplate
 
-Trong **Spring Data Cassandra**, truy vấn CQL tham số hóa cho phép tách **cấu trúc câu lệnh** khỏi **giá trị được đưa vào lúc chạy**. Thay vì ghép mã khách hàng, UUID hoặc trạng thái vào một chuỗi CQL, ứng dụng sử dụng các bind marker và để framework/Java Driver truyền giá trị theo đúng kiểu dữ liệu. Cách làm này giúp tránh lỗi cú pháp, giảm rủi ro CQL injection, có thể tận dụng prepared statements và làm rõ tham số thuộc về truy vấn nào.
+In **Spring Data Cassandra**, parameterized CQL queries separate **statement structure** from **runtime values**. Instead of concatenating customer IDs, UUIDs, or statuses into a CQL string, the application uses bind markers and lets the framework/Java Driver pass values with the proper data types. This approach prevents syntax errors, reduces CQL injection risks, can leverage prepared statements, and clarifies which parameters belong to which query.
 
-Bài thuộc chương **Bài thực hành** của module `SPRING_DATA_CASSANDRA`. Người học sẽ tạo một bảng theo truy vấn, ánh xạ entity, triển khai truy vấn tham số bằng **`@Query` của `CassandraRepository`** và **`CqlTemplate`**, sau đó viết integration test chạy trên Cassandra thật. Bài cũng giải thích những giới hạn đặc thù của Cassandra: phải truy vấn theo partition key hợp lý, hiểu phân trang và consistency, không dùng bind marker để thay thế tên bảng/cột hay che một mô hình dữ liệu chưa phù hợp.
+This exercise belongs to the **Practice** chapter of the `SPRING_DATA_CASSANDRA` module. Learners will build a query-driven table, map an entity, implement parameterized queries using **`@Query` on `CassandraRepository`** and **`CqlTemplate`**, and write integration tests running against real Cassandra. The exercise also explains Cassandra-specific constraints: querying properly by partition key, understanding pagination and consistency, and never using bind markers to replace table/column names or mask an unsuitable data model.
 
-> **Phạm vi ví dụ:** Java 17, Spring Boot 3.x, Spring Data Cassandra dùng Java Driver 4.x, JUnit Jupiter và Testcontainers 1.x để minh họa. Một số tên dependency hoặc API khác nhau giữa các nhánh phiên bản. Chọn version thống nhất theo BOM của dự án và đối chiếu API nếu đang dùng Spring Boot/Testcontainers mới hơn.
+> **Example scope:** Java 17, Spring Boot 3.x, Spring Data Cassandra using Java Driver 4.x, JUnit Jupiter, and Testcontainers 1.x for illustration. Some dependency names or APIs differ across version branches. Pick consistent versions via your project BOM and check APIs if using newer Spring Boot/Testcontainers releases.
 
-## 1. Mục tiêu và kết quả cần đạt
+## 1. Objectives and Expected Outcomes
 
-Sau khi hoàn thành, bạn có thể:
+Upon completion, you will be able to:
 
-1. Viết CQL có `?` thay cho các **giá trị** người dùng truyền vào.
-2. Dùng `@Query` với cú pháp vị trí `?0`, `?1` của Spring Data Cassandra.
-3. Dùng `CqlTemplate` với bind marker `?`, ánh xạ `Row` thành DTO chỉ đọc và cập nhật có tham số.
-4. Hiểu sự khác nhau giữa `CqlTemplate`, `CassandraTemplate` và `CqlSession`.
-5. Kiểm tra câu CQL có ràng buộc partition key, tránh `ALLOW FILTERING` chỉ để làm một truy vấn chạy được.
-6. Viết test xác nhận cả hai đường truy vấn trả cùng dữ liệu và xử lý trường hợp không tìm thấy.
-7. Phát hiện những nguy cơ như dùng `UPDATE` tạo row ngoài ý muốn, tải quá nhiều cột hay ghép chuỗi từ input.
+1. Write CQL with `?` placeholders for **values** supplied by callers.
+2. Use `@Query` with Spring Data Cassandra's positional syntax `?0`, `?1`.
+3. Use `CqlTemplate` with `?` bind markers, map `Row` to a read-only DTO, and run parameterized updates.
+4. Understand the differences between `CqlTemplate`, `CassandraTemplate`, and `CqlSession`.
+5. Verify CQL queries include partition key predicates, avoiding `ALLOW FILTERING` just to make a query execute.
+6. Write tests confirming both query paths return identical data and handle missing-row cases.
+7. Spot risks such as `UPDATE` creating unintended rows, fetching excessive columns, or concatenating raw input strings.
 
-Sản phẩm của bài thực hành là một chức năng nhỏ cho dịch vụ đơn hàng:
+The deliverable of this practice is a small feature for an order service:
 
-- Lấy đơn hàng bằng `order_id` từ repository có `@Query`.
-- Lấy bản tóm tắt đơn hàng bằng `CqlTemplate`.
-- Đổi `order_state` bằng CQL có tham số.
-- Có integration test chứng minh dữ liệu thực sự được lưu/đọc từ Cassandra.
+- Fetch an order by `order_id` from a repository using `@Query`.
+- Fetch an order summary using `CqlTemplate`.
+- Change `order_state` via parameterized CQL.
+- Provide integration tests proving data is actually persisted to and read from Cassandra.
 
-## 2. Bài toán và thiết kế bảng theo truy vấn
+## 2. Problem Statement and Query-First Table Design
 
-Giả sử API có yêu cầu: “khi đã biết ID của một đơn hàng, đọc trạng thái và tổng tiền của đơn hàng đó”. Bảng Cassandra cần phục vụ trực tiếp truy vấn theo `order_id`:
+Suppose an API requirement states: "given an order's ID, read the order's state and total amount." The Cassandra table must directly serve lookup by `order_id`:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop
@@ -44,34 +44,34 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_id (
 );
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `order_id` là **partition key**. Truy vấn `WHERE order_id = ?` xác định một partition.
-- `customer_id`, `order_state` và `total_cents` là các cột dữ liệu thông thường.
-- `bigint` ánh xạ thuận tiện sang Java `Long`; lưu tổng tiền theo đơn vị nhỏ nhất để tránh làm tròn dấu phẩy động.
-- `SimpleStrategy` với RF=1 chỉ dùng cho một node trong bài thực hành. Cụm production nhiều datacenter cần replication strategy phù hợp như `NetworkTopologyStrategy` và replication factor được thiết kế riêng.
+- `order_id` is the **partition key**. The query `WHERE order_id = ?` targets one partition.
+- `customer_id`, `order_state`, and `total_cents` are regular data columns.
+- `bigint` maps cleanly to Java `Long`; store monetary totals in the smallest currency unit to avoid floating-point rounding.
+- `SimpleStrategy` with RF=1 is only for a single-node practice environment. Multi-datacenter production clusters require an appropriate replication strategy such as `NetworkTopologyStrategy` and a tailored replication factor.
 
-**Không nên dùng bảng này để liệt kê tất cả đơn hàng của một khách hàng bằng `WHERE customer_id = ?`.** Vì `customer_id` không phải partition key, truy vấn đó không phù hợp với bảng hiện tại. Nếu ứng dụng cần “đơn hàng của khách theo ngày”, hãy thiết kế thêm bảng theo truy vấn tương ứng, ví dụ `orders_by_customer_day` với composite partition key và clustering key phù hợp.
+**Do not use this table to list all orders of a customer with `WHERE customer_id = ?`.** Because `customer_id` is not the partition key, that query does not fit this table. If the application needs "customer orders by day," design an additional query-driven table such as `orders_by_customer_day` with an appropriate composite partition key and clustering key.
 
-### CQL được phép và không phù hợp
+### Allowed vs. Unsuitable CQL
 
 ~~~sql
--- Tốt: định vị đúng một partition.
+-- Good: targets exactly one partition.
 SELECT order_id, order_state, total_cents
 FROM shop.orders_by_id
 WHERE order_id = ?;
 
--- Không phù hợp với bảng này: customer_id không thuộc primary key.
+-- Unsuitable for this table: customer_id is not part of the primary key.
 SELECT order_id, order_state
 FROM shop.orders_by_id
 WHERE customer_id = ?;
 ~~~
 
-Tham số hóa không thay đổi luật chọn partition của Cassandra. Một câu CQL được bind đúng kiểu vẫn có thể không hợp lệ hoặc có hiệu năng kém nếu bảng không hỗ trợ access pattern.
+Parameterization does not alter Cassandra's partition selection rules. A properly typed bound CQL statement can still be invalid or perform poorly if the table does not support the access pattern.
 
-## 3. Chuẩn bị dự án Spring Boot
+## 3. Preparing the Spring Boot Project
 
-Các dependency Gradle Groovy DSL cơ bản:
+Basic Gradle Groovy DSL dependencies:
 
 ~~~groovy
 dependencies {
@@ -87,9 +87,9 @@ tasks.named('test') {
 }
 ~~~
 
-Ví dụ sử dụng **Testcontainers 1.x** với module `org.testcontainers:cassandra` và import `org.testcontainers.containers.CassandraContainer`. Trên Testcontainers 2.x, module/import Cassandra đã đổi; cần dùng bộ dependency nhất quán theo phiên bản thực tế. Dự án không dùng Spring Boot BOM phải tự khóa version tương thích.
+The example uses **Testcontainers 1.x** with the `org.testcontainers:cassandra` module and `org.testcontainers.containers.CassandraContainer` import. In Testcontainers 2.x, Cassandra modules/imports changed; use a consistent dependency set for your actual version. Projects not using the Spring Boot BOM must lock compatible versions explicitly.
 
-Cấu hình Cassandra cho ứng dụng khi chạy với cluster ngoài Docker test:
+Cassandra configuration when running against an external cluster outside Docker tests:
 
 ~~~yaml
 spring:
@@ -101,9 +101,9 @@ spring:
     schema-action: NONE
 ~~~
 
-Các giá trị host/port và tên datacenter chỉ là ví dụ; trong integration test phía dưới, Testcontainers sẽ cung cấp endpoint và datacenter lúc chạy. `schema-action: NONE` thể hiện schema do script/migration chuẩn bị, không để ứng dụng tự ý tạo/xóa bảng.
+Host/port values and datacenter name are examples; in the integration tests below, Testcontainers provides the runtime endpoint and datacenter. `schema-action: NONE` indicates the schema is managed via scripts/migrations rather than letting the application auto-create or drop tables.
 
-Cần một lớp ứng dụng Spring Boot và các class cùng package hoặc package con để component scanning hoạt động:
+You need a Spring Boot application class with all classes in the same package or subpackages for component scanning to work:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -117,11 +117,11 @@ public class ShopApplication {
 }
 ~~~
 
-Khi chạy test, cần Docker Engine hoặc runtime container được Testcontainers hỗ trợ, đủ CPU/RAM để Cassandra khởi động.
+When running tests, you need a Docker Engine or Testcontainers-supported container runtime with enough CPU/RAM for Cassandra to start.
 
-## 4. Entity mapping cho bảng orders_by_id
+## 4. Entity Mapping for the orders_by_id Table
 
-Tạo `CustomerOrder.java`:
+Create `CustomerOrder.java`:
 
 ~~~java
 import java.util.UUID;
@@ -189,13 +189,13 @@ public class CustomerOrder {
 }
 ~~~
 
-Mapping đầy đủ giúp repository đọc/ghi entity. Với một API chỉ trả trạng thái và tổng tiền, ta có thể đọc **ít cột hơn** qua `CqlTemplate` và ánh xạ DTO riêng.
+Full mapping enables the repository to read and write the entity. For an API returning only state and total amount, we can read **fewer columns** via `CqlTemplate` and map a dedicated DTO.
 
-Không lấy entity chỉ có một phần cột rồi gọi `save()` như đối tượng đầy đủ: những trường không được tải có thể trở thành `null`, và ý nghĩa của `null` khi ghi tùy vào query/write options. Một DTO chỉ đọc giảm nguy cơ ghi nhầm dữ liệu.
+Never fetch a partially populated entity and then pass it to `save()` as if it were complete: unloaded fields may be `null`, and the effect of writing `null` depends on query/write options. A read-only DTO reduces the risk of accidentally overwriting data.
 
-## 5. Cách 1: @Query trong CassandraRepository
+## 5. Approach 1: @Query in CassandraRepository
 
-Tạo `CustomerOrderRepository.java`:
+Create `CustomerOrderRepository.java`:
 
 ~~~java
 import java.util.Optional;
@@ -211,15 +211,15 @@ public interface CustomerOrderRepository
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-- `@Query` cho biết CQL cụ thể thay vì để Spring Data suy ra query từ tên method.
-- `?0` là tham số ở **vị trí 0** của method Java, ở đây là `orderId`. Spring Data xử lý marker này và liên kết giá trị khi thực thi.
-- Giá trị UUID được truyền như một giá trị CQL; **không bọc `?0` bằng dấu nháy đơn**.
-- `Optional<CustomerOrder>` biểu thị trường hợp không tìm thấy row.
-- Nếu mục tiêu chỉ là tìm theo primary key, `findById(orderId)` có sẵn trong `CassandraRepository`. `@Query` được dùng ở đây để học truy vấn CQL tùy biến, không phải vì CRUD mặc định không làm được.
+- `@Query` specifies explicit CQL rather than having Spring Data derive a query from the method name.
+- `?0` refers to the Java method parameter at **position 0**, here `orderId`. Spring Data handles this marker and binds the value at execution time.
+- The UUID value is bound as a CQL value; **do not wrap `?0` in single quotes**.
+- `Optional<CustomerOrder>` represents the case where no row is found.
+- If the sole goal is primary-key lookup, `findById(orderId)` already exists on `CassandraRepository`. `@Query` is used here to practice custom CQL queries, not because default CRUD cannot do it.
 
-Ví dụ gọi từ service:
+Example service call:
 
 ~~~java
 import java.util.Optional;
@@ -241,13 +241,13 @@ public class OrderLookupService {
 }
 ~~~
 
-### Thêm tham số thứ hai khi schema có composite key
+### Adding a Second Parameter When the Schema Has a Composite Key
 
-Bài cơ bản dùng một khóa `order_id`, nên một tham số là đủ. Với một bảng khác có primary key `((customer_id), order_id)`, cú pháp tham số vị trí sẽ là:
+The basic exercise uses a single `order_id` key, so one parameter suffices. For a different table with primary key `((customer_id), order_id)`, the positional parameter syntax would be:
 
 ~~~java
-// Ví dụ riêng cho bảng có composite key, không áp dụng trực tiếp cho
-// schema orders_by_id ở trên.
+// Separate example for a composite-key table, not directly applicable
+// to the orders_by_id schema above.
 @Query("""
     SELECT * FROM orders_by_customer
     WHERE customer_id = ?0 AND order_id = ?1
@@ -256,15 +256,15 @@ List<CustomerOrderByCustomer> findByCustomerAndOrder(
     UUID customerId, UUID orderId);
 ~~~
 
-Trong ví dụ minh họa này, `CustomerOrderByCustomer` là entity ánh xạ **bảng khác** và khóa tương ứng; cần định nghĩa class nếu triển khai mở rộng. Cách đánh số `?0` và `?1` theo thứ tự tham số method, khác với marker CQL thuần `?` của `CqlTemplate`.
+In this illustrative snippet, `CustomerOrderByCustomer` is an entity mapped to **another table** with its corresponding key; define that class if implementing the extension. Positional numbering `?0` and `?1` matches method parameter order, unlike `CqlTemplate`'s plain CQL `?` marker.
 
-Không thay `?0` bằng chuỗi nội suy từ controller như `"... WHERE order_id = " + input`. Ngoài bảo mật, việc đó làm binding kiểu dữ liệu trở nên khó kiểm soát.
+Never replace `?0` with string interpolation from a controller like `"... WHERE order_id = " + input`. Beyond security risks, doing so makes type binding hard to control.
 
-## 6. Cách 2: CqlTemplate để đọc một DTO gọn
+## 6. Approach 2: CqlTemplate for Reading a Lean DTO
 
-`CqlTemplate` nằm trong package `org.springframework.data.cassandra.core.cql`. Nó cung cấp API làm việc với CQL và ánh xạ trực tiếp từ `Row`, thay vì yêu cầu luôn phải dùng entity đầy đủ.
+`CqlTemplate` resides in package `org.springframework.data.cassandra.core.cql`. It provides an API to execute CQL and map directly from `Row`, rather than always requiring a full entity.
 
-Tạo DTO chỉ đọc:
+Create a read-only DTO:
 
 ~~~java
 import java.util.UUID;
@@ -276,7 +276,7 @@ public record OrderSummary(
 ) {}
 ~~~
 
-Tạo component `OrderSummaryReader.java`:
+Create the `OrderSummaryReader.java` component:
 
 ~~~java
 import java.util.List;
@@ -318,19 +318,19 @@ public class OrderSummaryReader {
 }
 ~~~
 
-Trong lời gọi này:
+In this call:
 
-- CQL chứa `?` là **bind marker**.
-- Tham số `orderId` ở cuối lời gọi `query(...)` được bind theo vị trí marker.
-- `RowMapper` chỉ đọc ba cột được SELECT, đúng với cấu trúc `OrderSummary`.
-- `row.isNull("total_cents")` giúp phân biệt cột chưa có giá trị với `0L` khi nghiệp vụ cần phân biệt.
-- Khi không có kết quả, method trả `Optional.empty()`.
+- `?` in the CQL string is a **bind marker**.
+- The `orderId` argument at the end of `query(...)` is bound positionally to the marker.
+- `RowMapper` reads only the three selected columns, matching `OrderSummary`.
+- `row.isNull("total_cents")` distinguishes an unset column from `0L` when business logic cares about the difference.
+- When there are no results, the method returns `Optional.empty()`.
 
-Đây là biến thể có lợi khi chỉ cần bản tóm tắt cho response. Nó không tạo entity thiếu cột rồi tái sử dụng làm đối tượng ghi.
+This variant is beneficial when only a summary is needed for a response. It avoids creating a partially populated entity that might later be misused as a write object.
 
-### Nếu dự án chưa có bean CqlTemplate
+### If the Project Does Not Yet Have a CqlTemplate Bean
 
-Tùy cách cấu hình Spring Data Cassandra, bean `CqlTemplate` có thể đã được đăng ký. Nếu chưa có, có thể cấu hình một bean dùng chung từ `CqlSession` do Spring quản lý:
+Depending on how Spring Data Cassandra is configured, a `CqlTemplate` bean may already be registered. If not, you can configure a shared bean from the Spring-managed `CqlSession`:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -348,22 +348,22 @@ class CqlAccessConfiguration {
 }
 ~~~
 
-**Chỉ thêm cấu hình này khi thật sự cần.** Đăng ký bean trùng với cấu hình hiện hữu có thể gây ambiguity khi tiêm dependency. Không tạo một `CqlSession` mới trong mỗi repository call; session nên được dùng chung và đóng theo vòng đời Spring context.
+**Only add this configuration if genuinely needed.** Registering a duplicate bean alongside auto-configuration can cause dependency injection ambiguity. Never instantiate a new `CqlSession` per repository call; the session should be shared and closed with the Spring context lifecycle.
 
-### CqlTemplate khác CassandraTemplate thế nào?
+### How Does CqlTemplate Differ from CassandraTemplate?
 
-| API | Thế mạnh | Mức ánh xạ |
+| API | Strengths | Mapping Level |
 | --- | --- | --- |
-| `CassandraRepository` và `@Query` | Repository interface, CRUD và truy vấn CQL có sẵn trong method | Ánh xạ entity / projection của Spring Data |
-| `CassandraTemplate` | Entity operations và query/update API của Spring Data | Thường làm việc với mapping entity, conversion và table metadata |
-| `CqlTemplate` | Thực thi CQL thấp hơn, truyền bind parameters, RowMapper | Tự quyết định ánh xạ dữ liệu hàng |
-| `CqlSession` | API Java Driver trực tiếp, prepared/bound statement và paging chi tiết | Tự quản lý câu CQL, row/result và options |
+| `CassandraRepository` and `@Query` | Repository interface, CRUD, and CQL queries declared on methods | Spring Data entity / projection mapping |
+| `CassandraTemplate` | Entity operations and Spring Data query/update APIs | Typically uses entity mapping, conversions, and table metadata |
+| `CqlTemplate` | Lower-level CQL execution, bind parameters, RowMapper | You decide how rows are mapped |
+| `CqlSession` | Direct Java Driver API, prepared/bound statements, detailed paging | Manual management of CQL, rows/results, and options |
 
-Trong một ứng dụng, có thể dùng repository cho các thao tác thông thường và `CqlTemplate` cho đường đọc chuyên biệt. Sử dụng abstraction đơn giản nhất đáp ứng access pattern và độ kiểm soát cần thiết.
+Within one application, you can use repositories for standard operations and `CqlTemplate` for specialized read paths. Choose the simplest abstraction that satisfies the access pattern and required level of control.
 
-## 7. Cập nhật giá trị bằng CqlTemplate với tham số
+## 7. Updating Values Using CqlTemplate with Parameters
 
-Cho tình huống đơn hàng đã tồn tại và cần đổi trạng thái. Tạo thêm một method trong component chuyên xử lý write hoặc trong một service ghi riêng:
+Consider the scenario where an order already exists and needs its state changed. Add a method in a write-focused component or dedicated write service:
 
 ~~~java
 import java.util.Set;
@@ -398,24 +398,24 @@ public class OrderStateWriter {
 }
 ~~~
 
-Ở đây có **hai marker `?`**: marker đầu nhận `newState`, marker thứ hai nhận `orderId`. Vị trí giá trị phải khớp đúng thứ tự CQL. Việc nối hai **chuỗi hằng do lập trình viên kiểm soát** để trình bày query không đưa dữ liệu người dùng vào cú pháp CQL; tránh nối các biến runtime vào chuỗi CQL.
+Here there are **two `?` markers**: the first receives `newState`, and the second receives `orderId`. Parameter positions must match CQL order exactly. Concatenating two **developer-controlled constant strings** for formatting does not inject user data into CQL syntax; avoid concatenating runtime variables into CQL strings.
 
-**Giới hạn quan trọng:** `UPDATE` của Cassandra có ngữ nghĩa **upsert**. Nếu `orderId` chưa tồn tại, lệnh trên có thể tạo partition/row mới chỉ có cột `order_state`. Vì vậy một API “chỉ cập nhật nếu đơn hàng tồn tại” cần thêm hợp đồng nghiệp vụ, hoặc một conditional update phù hợp và xử lý kết quả `[applied]` của lightweight transaction (LWT) nếu thực sự cần điều kiện nguyên tử. Một bước `SELECT` rồi `UPDATE` riêng biệt **không** ngăn được race condition giữa hai request.
+**Important limitation:** Cassandra `UPDATE` has **upsert** semantics. If `orderId` does not yet exist, the statement above can create a new partition/row containing only `order_state`. Consequently, an API that must "update only if the order exists" requires an explicit business contract, or an appropriate conditional update checking the `[applied]` column of a lightweight transaction (LWT) when atomicity is genuinely needed. A separate `SELECT` followed by `UPDATE` **does not** prevent race conditions between concurrent requests.
 
-Trong bài tập cơ bản, ta sẽ gọi `changeState` **chỉ với order đã được tạo**. Không suy ra rằng method này đảm bảo sự tồn tại hoặc chuyển trạng thái hợp lệ giữa các trạng thái chỉ vì nó dùng parameter binding.
+In the baseline exercise, we will call `changeState` **only on orders that have already been created**. Do not assume this method enforces existence or valid state transitions merely because it uses parameter binding.
 
-## 8. Vì sao cách ghép chuỗi trực tiếp không phù hợp?
+## 8. Why Direct String Concatenation Is Unsuitable
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 String cql = "SELECT * FROM shop.orders_by_id " +
     "WHERE order_id = " + userSuppliedId;
 ~~~
 
-Ngoài rủi ro chèn dữ liệu không đáng tin cậy vào cấu trúc truy vấn, cách này dễ gây lỗi cú pháp, nhầm kiểu UUID với text và khiến mỗi tập giá trị tạo ra một chuỗi CQL khác nhau.
+Besides the risk of injecting untrusted input into the query structure, this easily causes syntax errors, confuses UUIDs with text literals, and turns every distinct value into a different CQL string.
 
-Cách đúng khi dùng `CqlTemplate`:
+Proper way with `CqlTemplate`:
 
 ~~~java
 cqlTemplate.query(
@@ -425,27 +425,27 @@ cqlTemplate.query(
 );
 ~~~
 
-Hoặc với `@Query`:
+Or with `@Query`:
 
 ~~~java
 @Query("SELECT * FROM orders_by_id WHERE order_id = ?0")
 Optional<CustomerOrder> findViaCql(UUID orderId);
 ~~~
 
-**Không viết** `WHERE order_id = '?0'` hoặc `WHERE order_id = '?'`. Dấu nháy làm marker trở thành nội dung chuỗi thay vì placeholder cần bind, hoặc khiến query parser hoạt động không như mong đợi.
+**Never write** `WHERE order_id = '?0'` or `WHERE order_id = '?'`. Quotes turn the marker into a literal string rather than a bind placeholder, or cause the query parser to behave unexpectedly.
 
-### Marker chỉ thay thế giá trị, không thay thế identifier
+### Markers Only Replace Values, Never Identifiers
 
-Sai ý tưởng:
+Wrong idea:
 
 ~~~sql
 SELECT * FROM ? WHERE order_id = ?;
 SELECT ? FROM shop.orders_by_id WHERE order_id = ?;
 ~~~
 
-Không thể dùng bind marker để chọn tùy ý **tên bảng** hoặc **tên cột**. Những identifier này thuộc cú pháp CQL.
+Bind markers cannot arbitrarily parameterize **table names** or **column names**. Those identifiers are part of CQL syntax.
 
-Nếu phải chọn một trong vài bảng hợp lệ, ứng dụng phải dùng **allowlist xác định trước**:
+If the application must choose among several valid tables, it must use a **predefined allowlist**:
 
 ~~~java
 String table = switch (view) {
@@ -453,19 +453,19 @@ String table = switch (view) {
     case "by-customer-day" -> "shop.orders_by_customer_day";
     default -> throw new IllegalArgumentException("Unsupported view");
 };
-// Bảng thứ hai chỉ là ví dụ của một read model đã được tạo riêng.
-// Giá trị truyền vào WHERE vẫn phải dùng bind markers.
+// The second table is only an example of a separately created read model.
+// Values passed to WHERE must still use bind markers.
 ~~~
 
-Không dùng `view` nguyên văn từ request làm tên bảng. Trong Cassandra, việc lựa chọn bảng còn liên quan trực tiếp đến partition key và access pattern, không chỉ xác minh chuỗi tên hợp lệ.
+Never use a raw `view` parameter from a request as a table name. In Cassandra, selecting a table also directly ties to partition keys and access patterns, not merely validating a string name.
 
-### Bind marker không thay thế kiểm tra nghiệp vụ
+### Bind Markers Do Not Replace Business Authorization
 
-Parameter binding không tự kiểm tra rằng người dùng HTTP có quyền xem đơn hàng này. Khi service là hệ thống đa khách hàng, cần kiểm tra quyền truy cập/tenant trong lớp nghiệp vụ hoặc thiết kế bảng với tenant ID trong partition key phù hợp. Một query an toàn về cú pháp vẫn có thể làm lộ dữ liệu nếu authorization bị bỏ qua.
+Parameter binding does not verify whether the HTTP caller is allowed to view that order. In a multi-tenant service, enforce tenant/access checks in the business layer or design tables with tenant IDs in the partition key as appropriate. A syntactically safe query can still leak data if authorization is skipped.
 
-## 9. Chuẩn bị schema và dữ liệu thử
+## 9. Preparing Schema and Sample Data
 
-Lưu script sau trong **`src/test/resources/cassandra/schema.cql`**:
+Save the following script in **`src/test/resources/cassandra/schema.cql`**:
 
 ~~~sql
 CREATE KEYSPACE IF NOT EXISTS shop
@@ -482,7 +482,7 @@ CREATE TABLE IF NOT EXISTS shop.orders_by_id (
 );
 ~~~
 
-Thử trực tiếp bằng `cqlsh` nếu có Cassandra:
+Test directly in `cqlsh` if Cassandra is running:
 
 ~~~sql
 INSERT INTO shop.orders_by_id (
@@ -499,15 +499,15 @@ FROM shop.orders_by_id
 WHERE order_id = 11111111-1111-1111-1111-111111111111;
 ~~~
 
-Giá trị `125000` được hiểu là **125.000 đơn vị nhỏ nhất** (ví dụ cent với đồng tiền có phần thập phân), không tự suy ra đơn vị tiền tệ khi dữ liệu không có thông tin đó.
+The value `125000` represents **125,000 minor units** (e.g., cents for currencies with decimal subdivisions); do not infer a currency unit when the data carries no currency field.
 
-Trên môi trường thực hành có Testcontainers, chúng ta không cần insert thủ công vào `cqlsh`: test sẽ tạo row với UUID ngẫu nhiên, đọc và xóa sau mỗi ca kiểm thử.
+In a practice environment with Testcontainers, we do not need manual `cqlsh` inserts: tests create rows with random UUIDs, read them back, and delete them after each test case.
 
-## 10. Viết integration test chạy trên Cassandra thật
+## 10. Writing Integration Tests on Real Cassandra
 
-Một unit test mock `CqlTemplate` có thể chỉ xác nhận method được gọi; nó không chứng minh CQL đúng schema hay bind marker đúng kiểu. Để xác nhận toàn bộ luồng, dùng `CassandraContainer` để khởi chạy Cassandra thật trong Docker.
+A unit test mocking `CqlTemplate` only confirms the method was called; it does not prove the CQL matches the schema or that bind markers use compatible types. To verify the whole flow, use `CassandraContainer` to launch real Cassandra in Docker.
 
-Ví dụ lớp `ParameterizedCqlIT.java`:
+Example `ParameterizedCqlIT.java`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -599,67 +599,67 @@ class ParameterizedCqlIT {
 }
 ~~~
 
-Test xác minh:
+What the test verifies:
 
-1. `repository.save(...)` ghi dữ liệu bằng Spring Data Cassandra.
-2. `@Query` đọc đúng row theo partition key.
-3. `CqlTemplate` nhận tham số, đọc đúng ba cột và ánh xạ thành DTO.
-4. `UPDATE ... SET order_state = ? WHERE order_id = ?` thay đổi trường đích.
-5. Query với UUID không tồn tại trả về `Optional.empty()` ở cả hai đường.
-6. Dữ liệu thử được xóa theo ID ngay cả khi assertion thất bại.
+1. `repository.save(...)` writes data via Spring Data Cassandra.
+2. `@Query` reads the right row by partition key.
+3. `CqlTemplate` accepts parameters, reads three columns, and maps them to a DTO.
+4. `UPDATE ... SET order_state = ? WHERE order_id = ?` updates the target field.
+5. Querying with a non-existent UUID returns `Optional.empty()` on both paths.
+6. Test data is deleted by ID even if assertions fail.
 
-Thời gian khởi động Cassandra có thể đáng kể. `@Container static` cho phép một test class tái sử dụng container giữa các test method. Không mặc định rằng các test class khác sẽ dùng cùng container, và cần chú ý Spring context caching nếu thay đổi cách chia sẻ container giữa nhiều lớp.
+Cassandra startup time can be noticeable. `@Container static` allows a test class to reuse the container across test methods. Do not assume other test classes automatically share the same container, and mind Spring context caching if changing how containers are shared across classes.
 
-**Lưu ý:** Với Testcontainers, không hard-code host mapped port thành `localhost:9042`. `getHost()` và `getMappedPort(9042)` phản ánh endpoint mà JVM test thực sự truy cập. `getLocalDatacenter()` giúp Spring/driver dùng đúng datacenter của container.
+**Note:** With Testcontainers, never hardcode the mapped host port to `localhost:9042`. `getHost()` and `getMappedPort(9042)` return the actual endpoint accessed by the test JVM. `getLocalDatacenter()` ensures Spring/the driver uses the container's datacenter.
 
-### Dấu hiệu đạt yêu cầu
+### Signs of Success
 
-- Context Spring Boot khởi động được và mở kết nối tới container.
-- Script init tạo keyspace/bảng trước lúc repository chạy.
-- Test đọc/ghi không ném `InvalidQueryException`, mapping exception hoặc lỗi connection.
-- Hai cách đọc trả cùng `orderId`, trạng thái và tổng tiền.
-- Sau cleanup, bản ghi test không còn trong Cassandra.
+- The Spring Boot context starts and connects to the container.
+- The init script creates the keyspace/table before repositories run.
+- Read/write tests do not throw `InvalidQueryException`, mapping exceptions, or connection errors.
+- Both read approaches return the same `orderId`, state, and total amount.
+- After cleanup, the test record is gone from Cassandra.
 
-Nếu test không chạy vì runner không có Docker, đây là **lỗi điều kiện môi trường** chứ chưa phải bằng chứng CQL sai. Kiểm tra Docker daemon, quyền truy cập, tài nguyên và registry image trước khi sửa query.
+If the test fails to run because the runner lacks Docker, that is an **environment condition error**, not proof that the CQL is wrong. Check the Docker daemon, permissions, resources, and image registry before modifying queries.
 
-## 11. Kiểm soát lỗi truy vấn và ngoại lệ
+## 11. Query Error Handling and Exceptions
 
-Các lỗi có thể gặp:
+Possible errors:
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng khắc phục |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `InvalidQueryException` vì cột không tồn tại | Tên cột CQL không trùng schema | Đối chiếu DDL, mapping và query |
-| `InvalidQueryException` về thiếu primary key | Query không ràng buộc partition key đúng | Đổi access pattern hoặc thiết kế bảng mới |
-| Lỗi số lượng marker | Số `?`/`?0` không khớp số tham số | Kiểm tra thứ tự và số lượng bind values |
-| Type mismatch | Đưa `String` thay vì `UUID`/`Long` hoặc mapping sai type | Bind đúng kiểu dữ liệu Java/CQL |
-| Kết quả không map được | RowMapper đọc tên cột không có trong `SELECT` | Chọn đúng cột hoặc sửa mapper |
-| Row không tồn tại | Partition key không khớp hoặc dữ liệu chưa có | Trả `Optional.empty()`, kiểm tra ID và phạm vi nghiệp vụ |
-| `AllNodesFailedException` | Driver không kết nối/khám phá được node thích hợp | Đọc lỗi con theo node: DNS, TCP, TLS, auth, datacenter |
-| Lỗi thiếu quyền | Role Cassandra không có quyền `SELECT`/`MODIFY` | Cấp quyền tối thiểu trên đúng bảng |
-| UPDATE làm xuất hiện row không mong muốn | Cassandra upsert khi khóa chưa tồn tại | Dùng điều kiện tồn tại/logic nghiệp vụ phù hợp |
+| `InvalidQueryException` for unknown column | CQL column name mismatches schema | Compare DDL, mappings, and query |
+| `InvalidQueryException` for missing primary key | Query lacks valid partition key restriction | Change access pattern or design a new table |
+| Marker count mismatch | Number of `?`/`?0` mismatches argument count | Verify order and count of bind values |
+| Type mismatch | Passing `String` instead of `UUID`/`Long` or wrong mapped type | Bind matching Java/CQL data types |
+| Result fails to map | RowMapper reads a column absent from `SELECT` | Select required columns or fix the mapper |
+| Row not found | Partition key mismatch or row absent | Return `Optional.empty()`, verify ID and business scope |
+| `AllNodesFailedException` | Driver cannot connect/discover a valid node | Inspect per-node child errors: DNS, TCP, TLS, auth, datacenter |
+| Permission error | Cassandra role lacks `SELECT`/`MODIFY` privileges | Grant least-privilege permissions on the target table |
+| UPDATE creates unexpected rows | Cassandra upserts when key does not exist | Use existence condition / appropriate business logic |
 
-Khi trả lỗi ra API, không để lộ thông tin đăng nhập, CQL bind values nhạy cảm hoặc topology nội bộ. Lỗi Cassandra authentication của **service** không tự đồng nghĩa người dùng HTTP cần đăng nhập lại.
+When returning errors over an API, never expose credentials, sensitive CQL bind values, or internal topology. A **service** Cassandra authentication failure does not automatically mean the HTTP user needs to log in again.
 
-## 12. Điều kiện hiệu năng và phân trang của truy vấn tham số
+## 12. Performance and Pagination Considerations for Parameterized Queries
 
-Chỉ dùng bind marker không đảm bảo hiệu năng. Cần kiểm tra đồng thời:
+Using bind markers alone does not guarantee performance. Simultaneously verify:
 
-- **Partition key:** truy vấn ở bài này có `WHERE order_id = ?` nên tiếp cận một partition. Nếu cần tìm theo `customer_id`, hãy tạo read model phù hợp.
-- **Projection:** `CqlTemplate` chỉ đọc ba cột cần cho `OrderSummary`, tránh gửi dữ liệu không cần thiết.
-- **Số row:** bài hiện tại trả tối đa một row do primary key. Với bảng danh sách theo partition key, thêm `LIMIT` hợp lý và dùng paging state của driver/Spring Data Cassandra.
-- **Prepared statement:** cả đường Spring Data binding và `CqlTemplate` có thể tận dụng cơ chế chuẩn bị/thực thi CQL tùy API/phiên bản; không tạo vô hạn câu lệnh với tên bảng hay điều kiện khác nhau.
-- **Consistency level:** phải phù hợp replication factor và yêu cầu đọc/ghi của nghiệp vụ. Một node RF=1 trong Testcontainers không kiểm chứng được quorum/failover của production.
-- **Timeout và retry:** một write timeout không chứng minh chắc chắn dữ liệu chưa được ghi. Nếu cần retry, phải xem xét idempotency; không retry vô hạn vì lỗi CQL sai hoặc thiếu quyền.
+- **Partition key:** the query here uses `WHERE order_id = ?`, hitting one partition. If lookups by `customer_id` are required, create a suitable read model.
+- **Projection:** `CqlTemplate` reads only the three columns needed for `OrderSummary`, avoiding transferring unnecessary payload.
+- **Row count:** this exercise returns at most one row due to the primary key. For partition-keyed list tables, add a sensible `LIMIT` and use driver/Spring Data Cassandra paging state.
+- **Prepared statements:** both Spring Data binding and `CqlTemplate` can leverage CQL preparation/execution mechanisms depending on API/version; avoid generating unboundedly many distinct statements with varying table names or predicates.
+- **Consistency level:** must align with replication factor and business read/write guarantees. Single-node RF=1 in Testcontainers does not test production quorum/failover.
+- **Timeouts and retries:** a write timeout does not prove the data was not written. When retrying, consider idempotency; never retry indefinitely on invalid CQL or permission errors.
 
-Khi query nhiều dòng, cần phân biệt `LIMIT` và driver page size. `LIMIT 50` giới hạn tổng số row của câu CQL; page size quyết định số row driver lấy theo từng lần fetch. Nếu code duyệt toàn bộ `ResultSet`, driver có thể lấy nhiều page, nên page size không tự hạn chế kích thước HTTP response.
+When querying multiple rows, distinguish `LIMIT` from driver page size. `LIMIT 50` caps the total rows returned by the CQL query; page size governs how many rows the driver fetches per round trip. If code iterates over the entire `ResultSet`, the driver may fetch multiple pages, so page size alone does not cap HTTP response size.
 
-## 13. Mở rộng bài thực hành
+## 13. Extending the Practice
 
-### Bài A — Thêm query nhiều điều kiện theo đúng primary key
+### Exercise A — Add a Multi-Predicate Query Following Primary Key Rules
 
-Yêu cầu: tìm toàn bộ order theo một khách hàng **trong một ngày**. Đừng cố viết `WHERE customer_id = ?` trên `orders_by_id`.
+Requirement: find all orders for a customer **within one day**. Do not try writing `WHERE customer_id = ?` on `orders_by_id`.
 
-Đề xuất bảng riêng:
+Proposed separate table:
 
 ~~~sql
 CREATE TABLE shop.orders_by_customer_day (
@@ -673,7 +673,7 @@ CREATE TABLE shop.orders_by_customer_day (
 ) WITH CLUSTERING ORDER BY (placed_at DESC, order_id ASC);
 ~~~
 
-Truy vấn tham số:
+Parameterized query:
 
 ~~~sql
 SELECT placed_at, order_id, order_state, total_cents
@@ -683,16 +683,16 @@ WHERE customer_id = ?
 LIMIT 20;
 ~~~
 
-Bảng này giới hạn theo partition **`(customer_id, order_day)`**. Hãy triển khai một entity composite key phù hợp, dùng `@Query` với `?0`/`?1` hoặc `CqlTemplate` với hai marker `?`, rồi viết test với hai khách hàng để chứng minh không trộn dữ liệu.
+This table bounds partitions by **`(customer_id, order_day)`**. Implement a matching composite-key entity, use `@Query` with `?0`/`?1` or `CqlTemplate` with two `?` markers, and write a test with two customers proving data does not mix.
 
-Để lấy nhiều ngày, ứng dụng phải xử lý nhiều partition và phân trang/gộp kết quả có giới hạn; không giả định một query thiếu partition key với `LIMIT 20` là đủ.
+To span multiple days, the application must query multiple partitions and paginate/merge bounded results; never assume a single query missing the partition key with `LIMIT 20` is sufficient.
 
-### Bài B — Kiểm tra thứ tự binding
+### Exercise B — Checking Binding Order
 
-Đổi nhầm thứ tự hai tham số trong `changeState`:
+Intentionally swap the two arguments in `changeState`:
 
 ~~~java
-// Sai: kiểu tham số không tương ứng với marker.
+// Wrong: parameter types do not match the markers.
 cqlTemplate.execute(
     "UPDATE shop.orders_by_id " +
     "SET order_state = ? WHERE order_id = ?",
@@ -701,11 +701,11 @@ cqlTemplate.execute(
 );
 ~~~
 
-Hãy chạy test để quan sát lỗi kiểu dữ liệu CQL. Sửa lại thứ tự thành `newState, orderId` và xác nhận kiểm thử đạt.
+Run the test to observe the CQL data type error. Fix the order back to `newState, orderId` and confirm the test passes.
 
-### Bài C — Thêm kiểm tra điều kiện tồn tại
+### Exercise C — Adding an Existence Condition
 
-Yêu cầu: đổi trạng thái **chỉ khi order tồn tại**. Hãy tìm hiểu lệnh CQL:
+Requirement: change state **only if the order exists**. Explore the CQL statement:
 
 ~~~sql
 UPDATE shop.orders_by_id
@@ -714,45 +714,44 @@ WHERE order_id = ?
 IF EXISTS;
 ~~~
 
-Đây là **lightweight transaction (LWT)**. Hãy dùng API trả về kết quả có thể đọc cột `[applied]` và kiểm tra giá trị đó trước khi nói cập nhật thành công. `IF EXISTS` tăng chi phí và độ trễ so với update thông thường; chỉ dùng khi hợp đồng nghiệp vụ thực sự yêu cầu tính nguyên tử của điều kiện.
+This is a **lightweight transaction (LWT)**. Use an API returning a result where you can read the `[applied]` column and verify it before reporting success. `IF EXISTS` increases cost and latency compared to normal updates; use it only when the business contract truly requires conditional atomicity.
 
-### Bài D — Đánh giá đọc đúng cột
+### Exercise D — Evaluating Column Projection
 
-Thêm một cột `shipping_note text` rất dài vào bảng. Đo và so sánh response/payload khi:
+Add a very long `shipping_note text` column to the table. Measure and compare response/payload sizes when:
 
-1. Repository trả entity với `SELECT *`.
-2. `CqlTemplate` chỉ trả `order_id`, `order_state`, `total_cents`.
+1. Repository returns the full entity via `SELECT *`.
+2. `CqlTemplate` returns only `order_id`, `order_state`, and `total_cents`.
 
-Cần hiểu rằng giảm cột chắc chắn giảm dữ liệu **được trả về**, nhưng tiết kiệm I/O disk phía Cassandra còn phụ thuộc cấu trúc lưu trữ, cache và kích thước cột; nên đo trên workload đại diện.
+Understand that selecting fewer columns definitely reduces data **returned over the wire**, while server-side disk I/O savings in Cassandra also depend on storage structure, caches, and column sizes; measure on a representative workload.
 
-## 14. Tiêu chí tự đánh giá
+## 14. Self-Assessment Criteria
 
-| Tiêu chí | Đạt khi |
+| Criterion | Passing Standard |
 | --- | --- |
-| CQL tham số hóa | Không ghép dữ liệu request trực tiếp vào query |
-| `@Query` | Dùng `?0` đúng vị trí, trả `Optional<CustomerOrder>` |
-| `CqlTemplate` | Dùng `?` và RowMapper, trả DTO chỉ có dữ liệu cần |
-| Schema | Có partition key phù hợp với điều kiện `WHERE` |
-| Đọc dữ liệu | Repository và template cùng trả đúng giá trị |
-| Ghi dữ liệu | Update có binding đúng thứ tự, test xác minh trạng thái |
-| Trường hợp vắng mặt | Không ném lỗi null khi ID không tồn tại |
-| Isolation | UUID test riêng, cleanup theo primary key |
-| Bảo mật | Không nối identifier/input tùy ý, có kiểm soát quyền nghiệp vụ |
-| Vận hành | Có kiểm soát giới hạn query, timeout và retry theo ngữ nghĩa |
+| Parameterized CQL | Request data is never concatenated directly into queries |
+| `@Query` | Uses `?0` positionally, returns `Optional<CustomerOrder>` |
+| `CqlTemplate` | Uses `?` and RowMapper, returns a DTO with only needed fields |
+| Schema | Partition key matches `WHERE` predicates |
+| Data reads | Both repository and template return matching values |
+| Data writes | Updates bind arguments in exact order; tests verify state |
+| Absent rows | Does not throw null errors when ID is missing |
+| Isolation | Separate test UUIDs; cleanup by primary key |
+| Security | No arbitrary identifier/input concatenation; business authorization enforced |
+| Operations | Query bounds, timeouts, and retries match operational semantics |
 
-## 15. Checklist hoàn thành
+## 15. Completion Checklist
 
-- [ ] Schema `shop.orders_by_id` được tạo và có đúng partition key `order_id`.
-- [ ] Entity mapping `CustomerOrder` và `CustomerOrderRepository` hoạt động với Cassandra thật.
-- [ ] `@Query` sử dụng `?0` đúng và không đặt marker trong nháy đơn.
-- [ ] `CqlTemplate.query(...)` dùng bind marker `?` và mapper đọc đúng cột.
-- [ ] `CqlTemplate.execute(...)` update đúng `order_state`, `order_id`.
-- [ ] Hiểu rằng UPDATE không kèm điều kiện có thể upsert khi row chưa có.
-- [ ] Không dùng bind marker thay tên bảng/cột hoặc dùng `ALLOW FILTERING` để bù lỗi partition key.
-- [ ] Đã chạy integration test trong môi trường có Docker và kiểm tra cả ID tồn tại/vắng mặt.
-- [ ] Không tạo `CqlSession` theo từng request; endpoint Testcontainers được lấy động.
-- [ ] Khi cần đọc theo `customer_id`, có kế hoạch bảng/read model theo truy vấn phù hợp.
-- [ ] Mức consistency, paging và hiệu năng production được kiểm tra riêng trên cluster đại diện.
+- [ ] Schema `shop.orders_by_id` is created with the correct `order_id` partition key.
+- [ ] `CustomerOrder` entity mapping and `CustomerOrderRepository` work against real Cassandra.
+- [ ] `@Query` uses `?0` properly without enclosing markers in single quotes.
+- [ ] `CqlTemplate.query(...)` uses `?` bind markers and mapper reads exact columns.
+- [ ] `CqlTemplate.execute(...)` updates `order_state` and `order_id` properly.
+- [ ] Understand that unconditional `UPDATE` can upsert when a row does not yet exist.
+- [ ] Bind markers are never used for table/column names, nor `ALLOW FILTERING` to compensate for partition key errors.
+- [ ] Integration tests executed in a Docker environment testing both existing and missing IDs.
+- [ ] `CqlSession` is not created per request; Testcontainers endpoints are resolved dynamically.
+- [ ] When reads by `customer_id` are needed, an appropriate query-driven table/read model is planned.
+- [ ] Consistency levels, paging, and production performance are verified separately on a representative cluster.
 
-**Ghi nhớ:** `@Query` và `CqlTemplate` cùng giúp thực thi **CQL có tham số**, nhưng ở hai mức trừu tượng khác nhau: `@Query` gắn truy vấn vào repository, còn `CqlTemplate` cho phép chủ động đọc từng cột và ánh xạ kết quả. Trong Cassandra, truy vấn đúng còn phải có **partition key, giới hạn dữ liệu và hợp đồng nghiệp vụ** phù hợp. Hãy kiểm chứng bằng dữ liệu thật và test cả đường đọc lẫn đường ghi.
-
+**Takeaway:** `@Query` and `CqlTemplate` both execute **parameterized CQL**, at two different levels of abstraction: `@Query` attaches queries to repositories, while `CqlTemplate` gives you direct control over reading columns and mapping results. In Cassandra, a valid query also requires an appropriate **partition key, data bounds, and business contract**. Verify both read and write paths using real data and tests.

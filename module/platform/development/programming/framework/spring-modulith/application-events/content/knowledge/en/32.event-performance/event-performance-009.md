@@ -1,136 +1,136 @@
-# Tối ưu truy vấn registry
+# Optimizing Registry Queries
 
-Event Publication Registry lưu trạng thái giao application event tới từng listener. Khi số event và listener tăng, registry trở thành một phần quan trọng của đường xử lý: ứng dụng ghi publication trong transaction nguồn, cập nhật trạng thái khi listener hoàn tất, truy vấn publication chưa hoàn tất để phục hồi và có thể dọn các bản ghi đã hoàn thành theo chính sách lưu giữ.
+The Event Publication Registry stores the delivery status of application events for each listener. As the number of events and listeners grows, the registry becomes a critical part of the processing path: the application writes publications in the source transaction, updates status when listeners complete, queries incomplete publications for recovery, and may clean up completed records according to a retention policy.
 
-Nếu truy vấn registry quét quá nhiều hàng, tải database tăng, thời gian khởi động/phục hồi kéo dài và các thao tác cập nhật publication có thể tranh chấp với truy vấn nền. Tối ưu cần bắt đầu từ workload thực tế: ứng dụng thường tìm publication chưa hoàn tất, lọc theo listener, resubmit event cũ hay dọn dữ liệu hoàn tất? Mỗi truy vấn có điều kiện lọc, thứ tự và tần suất khác nhau nên cần chiến lược index và retention phù hợp.
+If registry queries scan too many rows, database load increases, startup and recovery take longer, and publication updates can contend with background queries. Optimization must start from the actual workload: does the application frequently look up incomplete publications, filter by listener, resubmit older events, or clean up completed data? Each query has different filter predicates, ordering, and frequency, requiring an appropriate index and retention strategy.
 
-Bài này trình bày cách đo và tối ưu truy vấn Event Publication Registry trong Spring Modulith, cách thiết kế index theo query pattern, phân trang và xử lý batch, giảm tranh chấp transaction, quản lý dữ liệu hoàn tất và xác minh hiệu quả mà không làm sai semantics phục hồi event.
+This lesson explains how to measure and optimize Event Publication Registry queries in Spring Modulith, design indexes for query patterns, apply pagination and batch processing, reduce transaction contention, manage completed data, and verify improvements without breaking event recovery semantics.
 
-## 1. Registry lưu gì và vì sao truy vấn có thể chậm?
+## 1. What Does the Registry Store and Why Can Queries Be Slow?
 
-Khi một application event được publish tới các transactional listener, Spring Modulith ghi nhận publication tương ứng cho từng listener. Một event có ba listener có thể tạo ba publication độc lập. Mỗi publication có vòng đời riêng: được tạo, listener xử lý và publication được đánh dấu hoàn tất.
+When an application event is published to transactional listeners, Spring Modulith records a corresponding publication per listener. One event with three listeners can create three independent publications. Each publication has its own lifecycle: it is created, handled by the listener, and marked completed.
 
-Registry vì vậy không chỉ lưu một hàng cho mỗi event. Số hàng có thể tăng theo:
+Accordingly, the registry does not store just one row per event. Row count grows with:
 
-- Số event được publish.
-- Số listener đăng ký nhận mỗi event.
-- Tỷ lệ listener thất bại hoặc chưa hoàn tất.
-- Thời gian giữ publication đã hoàn tất.
-- Số lần resubmit và cách implementation ghi nhận trạng thái.
+- The number of published events.
+- The number of listeners registered for each event.
+- The rate of listener failures or incomplete runs.
+- How long completed publications are retained.
+- The number of resubmissions and how the implementation records status.
 
-Các workload phổ biến:
+Common workloads:
 
-| Truy vấn | Mục đích | Đặc điểm tải |
+| Query | Purpose | Load Characteristics |
 |---|---|---|
-| Tìm publication chưa hoàn tất | Phục hồi listener sau lỗi hoặc restart | Thường cần lọc trạng thái và đọc định kỳ |
-| Lọc publication theo listener | Điều tra listener cụ thể hoặc resubmit có chọn lọc | Có thể cần lọc listener và sắp xếp theo thời gian |
-| Tìm publication quá cũ | Phát hiện event bị kẹt | Thường lọc trạng thái chưa hoàn tất và tuổi |
-| Xóa publication đã hoàn tất quá thời hạn | Giữ kích thước registry ổn định | Thường lọc theo thời điểm hoàn tất |
-| Đọc publication theo khoảng thời gian | Vận hành, audit hoặc thống kê | Có thể đọc nhiều hàng và payload lớn |
+| Find incomplete publications | Recover listeners after failure or restart | Typically requires status filtering and periodic reads |
+| Filter publications by listener | Investigate a specific listener or selectively resubmit | May require listener filtering and time ordering |
+| Find overly old publications | Detect stuck events | Typically filters by incomplete status and age |
+| Delete expired completed publications | Keep registry size bounded | Typically filters by completion timestamp |
+| Read publications by time range | Operations, auditing, or reporting | May read many rows and large payloads |
 
-Truy vấn chậm thường xuất hiện khi bảng tăng liên tục nhưng index không khớp điều kiện lọc, truy vấn lấy payload lớn dù chỉ cần đếm, cleanup quét cả bảng hoặc tác vụ phục hồi đọc toàn bộ publication chưa hoàn tất trong một lần.
+Slow queries commonly arise when the table grows steadily while indexes do not match filter predicates, queries fetch large payloads even when only a count is needed, cleanup scans the whole table, or recovery jobs load all incomplete publications at once.
 
-## 2. Bắt đầu từ query pattern, không bắt đầu từ index
+## 2. Start from Query Patterns, Not from Indexes
 
-Index chỉ có ích khi phục vụ truy vấn thực tế. Trước khi thêm index, hãy xác định các câu hỏi:
+An index is useful only when it serves actual queries. Before adding indexes, answer:
 
-1. Registry implementation đang dùng là JDBC, JPA, MongoDB hay implementation khác?
-2. Truy vấn nào chạy thường xuyên: incomplete publications, resubmit, cleanup hay thống kê?
-3. Điều kiện lọc có gồm listener ID, trạng thái, publication time hoặc completion time không?
-4. Truy vấn cần thứ tự nào và có giới hạn số hàng không?
-5. Payload có được tải trong cùng truy vấn hay chỉ cần ID/trạng thái?
-6. Tỷ lệ publication chưa hoàn tất so với tổng số hàng là bao nhiêu?
-7. Bản ghi hoàn tất được giữ trong bao lâu?
+1. Is the registry implementation JDBC, JPA, MongoDB, or another backend?
+2. Which queries run frequently: incomplete publications, resubmission, cleanup, or statistics?
+3. Do filter conditions include listener ID, status, publication time, or completion time?
+4. What sort order and row limit do queries require?
+5. Is the payload loaded in the same query, or are only IDs/statuses needed?
+6. What is the ratio of incomplete publications to total rows?
+7. How long are completed records retained?
 
-Không giả định tên bảng, cột hoặc SQL giống nhau giữa các phiên bản Spring Modulith và persistence implementation. Hãy xem schema/migration và SQL thực tế do phiên bản đang dùng tạo ra. Các ví dụ index trong bài là mẫu thiết kế theo ý nghĩa cột; cần ánh xạ sang schema thật trước khi triển khai.
+Do not assume table names, column names, or SQL are identical across Spring Modulith versions and persistence implementations. Inspect the actual schema/migrations and SQL generated by your active version. Index examples in this lesson are design patterns based on column semantics; map them to your real schema before applying.
 
-## 3. Đo baseline trước khi thay đổi
+## 3. Measure a Baseline Before Making Changes
 
-Ghi nhận baseline để biết truy vấn nào cần tối ưu và tránh thêm index không cần thiết.
+Capture a baseline so you know which queries need tuning and avoid adding unnecessary indexes.
 
-Các số liệu hữu ích:
+Useful measurements:
 
-- Tổng số publication.
-- Số publication chưa hoàn tất.
-- Số publication hoàn tất theo ngày/tuần.
-- Tuổi publication chưa hoàn tất lâu nhất.
-- Số hàng được đọc và số hàng trả về cho mỗi truy vấn.
-- P50/P95/P99 latency của truy vấn registry.
-- Thời gian cleanup và số hàng bị xóa mỗi batch.
-- Database CPU, I/O, buffer hit, lock wait và connection pool usage.
-- Kích thước bảng, index và payload trung bình.
+- Total publication count.
+- Incomplete publication count.
+- Completed publications per day/week.
+- Age of the oldest incomplete publication.
+- Rows read and rows returned per query.
+- P50/P95/P99 latency of registry queries.
+- Cleanup duration and rows deleted per batch.
+- Database CPU, I/O, buffer hit ratio, lock waits, and connection pool usage.
+- Table size, index sizes, and average payload size.
 
-Ví dụ bảng baseline:
+Example baseline table:
 
-| Chỉ số | Giá trị cần ghi nhận |
+| Metric | Value to Record |
 |---|---|
-| Tổng publication | Số hàng hiện tại |
-| Incomplete publication | Số hàng completion chưa có giá trị |
+| Total publications | Current row count |
+| Incomplete publications | Rows without a completion value |
 | Incomplete ratio | Incomplete / total |
-| Oldest incomplete age | Tuổi bản ghi chưa hoàn tất lâu nhất |
-| Query latency | P50/P95/P99 theo loại truy vấn |
-| Rows scanned / returned | Mức độ chọn lọc của truy vấn |
-| Cleanup throughput | Hàng được dọn mỗi giây hoặc mỗi batch |
-| Index size | Dung lượng index và mức tăng theo thời gian |
+| Oldest incomplete age | Age of the oldest incomplete record |
+| Query latency | P50/P95/P99 by query type |
+| Rows scanned / returned | Query selectivity |
+| Cleanup throughput | Rows cleaned per second or per batch |
+| Index size | Index size and growth over time |
 
-Lấy số liệu trong điều kiện tải đại diện. Một bảng nhỏ trên môi trường local có thể dùng sequential scan nhanh hơn index; khi dữ liệu lớn hơn, query plan có thể thay đổi hoàn toàn.
+Gather measurements under representative load. A small table in a local environment may run faster with a sequential scan than an index; once data grows, query plans can change completely.
 
-## 4. Tối ưu truy vấn publication chưa hoàn tất
+## 4. Optimizing Incomplete Publication Queries
 
-Truy vấn incomplete publication thường là đường quan trọng nhất cho phục hồi. Điều kiện logic thường tương đương với việc tìm các publication chưa có thời điểm hoàn tất. Tuy nhiên, phải xác nhận predicate và thứ tự thực tế của implementation đang dùng.
+Querying incomplete publications is usually the most critical path for recovery. The logical condition usually corresponds to finding publications without a completion timestamp. However, verify the exact predicate and ordering used by your implementation.
 
-Nếu workload thường tìm mọi publication chưa hoàn tất, index nên giúp database bỏ qua phần lớn bản ghi đã hoàn tất. Với PostgreSQL, partial index là một lựa chọn nếu điều kiện của truy vấn khớp với predicate của index:
+If the workload regularly fetches all incomplete publications, indexes should help the database skip the vast majority of completed records. In PostgreSQL, a partial index is an option when the query condition matches the index predicate:
 
 ~~~sql
--- Mẫu minh họa, thay tên bảng/cột bằng schema thực tế.
+-- Illustrative pattern; replace table/column names with your actual schema.
 CREATE INDEX CONCURRENTLY idx_publication_incomplete_age
     ON event_publication (publication_date, id)
     WHERE completion_date IS NULL;
 ~~~
 
-Nếu truy vấn thường lọc thêm listener, có thể cần index có listener đứng trước thời gian:
+If queries also frequently filter by listener, an index with listener leading time may be needed:
 
 ~~~sql
--- Chỉ dùng nếu query thường lọc listener_id.
+-- Use only if queries frequently filter by listener_id.
 CREATE INDEX CONCURRENTLY idx_publication_incomplete_listener_age
     ON event_publication (listener_id, publication_date, id)
     WHERE completion_date IS NULL;
 ~~~
 
-Không tạo cả hai index theo thói quen. Chọn theo query pattern, cardinality và execution plan. Nếu truy vấn không lọc listener, index bắt đầu bằng listener_id có thể không hiệu quả cho việc tìm toàn bộ incomplete publication theo thời gian.
+Do not create both indexes out of habit. Choose based on query patterns, cardinality, and execution plans. If queries do not filter by listener, an index starting with `listener_id` may be ineffective for scanning all incomplete publications chronologically.
 
-Với database không hỗ trợ partial index, có thể dùng composite index bắt đầu bằng cột trạng thái phù hợp, nhưng hiệu quả phụ thuộc kiểu dữ liệu, độ chọn lọc và optimizer. Không nên thêm cột boolean trạng thái mới nếu implementation không quản lý trạng thái đó một cách nhất quán.
+For databases that do not support partial indexes, a composite index starting with an appropriate status column may help, though effectiveness depends on data types, selectivity, and the optimizer. Avoid adding a new boolean status column if the implementation does not maintain that status consistently.
 
-### 4.1. Thứ tự cột trong composite index
+### 4.1. Column Order in Composite Indexes
 
-Thứ tự cột ảnh hưởng việc database có thể dùng prefix của index. Một quy tắc thực hành:
+Column order determines whether the database can use an index prefix. Practical guidelines:
 
-- Đặt cột equality filter có độ chọn lọc phù hợp trước.
-- Đặt cột range như publication time sau các cột equality.
-- Thêm ID làm tie-breaker nếu query cần thứ tự ổn định.
-- Tránh đưa payload lớn vào index.
-- Xem xét chiều ASC/DESC nếu query có ORDER BY cụ thể và database hỗ trợ tối ưu tương ứng.
+- Place selective equality filter columns first.
+- Place range columns like publication time after equality columns.
+- Append ID as a tie-breaker when deterministic ordering is needed.
+- Avoid including large payloads in indexes.
+- Consider ASC/DESC direction when queries specify a particular ORDER BY and the database optimizes for it.
 
-Ví dụ truy vấn listener cụ thể có thể lọc listener_id bằng equality, sau đó lấy publication cũ nhất theo publication_date. Index gồm listener_id, publication_date và id có thể phù hợp hơn index chỉ theo publication_date. Query toàn cục lại có thể cần index khác.
+For example, a listener-specific query might filter `listener_id` by equality and then fetch the oldest publications by `publication_date`. An index on `(listener_id, publication_date, id)` fits better than an index on `publication_date` alone. Global queries, meanwhile, may call for a different index.
 
-Index không bảo đảm thứ tự nếu query không có ORDER BY. Luôn khai báo thứ tự cần thiết trong query thay vì dựa vào thứ tự vật lý của index.
+An index does not guarantee ordering unless the query specifies ORDER BY. Always declare the required sort order in the query rather than relying on physical index order.
 
-## 5. Tối ưu truy vấn publication hoàn tất và cleanup
+## 5. Optimizing Completed Publication Queries and Cleanup
 
-Publication đã hoàn tất thường chiếm phần lớn dữ liệu sau thời gian chạy dài. Nếu chính sách cho phép xóa chúng sau một khoảng retention, truy vấn cleanup thường lọc theo completion time.
+Completed publications usually account for most of the data after long-running operation. If policy permits deleting them after a retention window, cleanup queries typically filter by completion time.
 
-Một index theo thời điểm hoàn tất có thể giúp tìm các bản ghi quá hạn:
+An index on completion timestamp can speed up locating expired records:
 
 ~~~sql
--- Mẫu minh họa cho cleanup theo completion time.
+-- Illustrative pattern for cleanup by completion time.
 CREATE INDEX CONCURRENTLY idx_publication_completed_at
     ON event_publication (completion_date, id)
     WHERE completion_date IS NOT NULL;
 ~~~
 
-Nếu database không hỗ trợ partial index, cân nhắc composite index trên completion time và ID. Cần đo lợi ích so với chi phí ghi thêm index cho mỗi publication.
+If the database lacks partial index support, consider a composite index on completion time and ID. Weigh query gains against the added write cost on every publication.
 
-Cleanup nên xóa theo batch giới hạn thay vì xóa hàng triệu bản ghi trong một transaction dài. Một mẫu PostgreSQL minh họa:
+Cleanup should delete in bounded batches instead of deleting millions of rows in a single long transaction. An illustrative PostgreSQL pattern:
 
 ~~~sql
 WITH candidates AS (
@@ -145,32 +145,32 @@ USING candidates c
 WHERE p.id = c.id;
 ~~~
 
-Tên bảng/cột chỉ là minh họa; không chạy SQL trực tiếp lên bảng do Spring Modulith quản lý nếu API cleanup công khai của phiên bản hiện tại đã đáp ứng nhu cầu. Ưu tiên API được hỗ trợ để framework duy trì semantics và tương thích schema.
+Table/column names are illustrative only; do not run direct SQL against tables managed by Spring Modulith if the current version's public cleanup API already covers your needs. Prefer supported APIs so the framework maintains semantics and schema compatibility.
 
-Không xóa publication chưa hoàn tất chỉ vì chúng cũ. Publication cũ có thể là dấu hiệu listener đang lỗi và cần điều tra. Chính sách retention phải phân biệt rõ publication hoàn tất với publication đang chờ phục hồi.
+Never delete incomplete publications merely because they are old. Old publications may signal failing listeners requiring investigation. Retention policies must strictly separate completed publications from publications awaiting recovery.
 
-## 6. Dùng API registry thay vì tự truy vấn bảng nội bộ
+## 6. Use the Registry API Instead of Querying Internal Tables Directly
 
-Spring Modulith cung cấp abstraction để truy vấn và resubmit publication chưa hoàn tất, chẳng hạn API IncompleteEventPublications. Các API cụ thể có thể thay đổi theo phiên bản; cần đối chiếu tài liệu và dependency đang dùng.
+Spring Modulith provides abstractions to query and resubmit incomplete publications, such as the `IncompleteEventPublications` API. Specific APIs may evolve across versions; check the documentation and dependencies in use.
 
-Ứng dụng nên dùng API công khai để:
+Applications should use public APIs to:
 
-- Liệt kê publication chưa hoàn tất.
-- Resubmit theo điều kiện được API hỗ trợ.
-- Xóa publication hoàn tất theo chính sách retention nếu implementation cung cấp chức năng đó.
-- Truy vấn trạng thái phục vụ quy trình vận hành.
+- List incomplete publications.
+- Resubmit according to conditions supported by the API.
+- Purge completed publications by retention policy when supported by the implementation.
+- Query status for operational workflows.
 
-Không để business service phụ thuộc trực tiếp vào tên bảng hoặc cột nội bộ của JDBC implementation. Việc query thẳng schema nội bộ có thể hỏng khi nâng cấp Spring Modulith hoặc đổi persistence implementation.
+Do not let business services depend directly on internal table or column names of the JDBC implementation. Querying internal schemas directly can break during Spring Modulith upgrades or persistence backend changes.
 
-Truy vấn SQL trực tiếp có thể hữu ích cho DBA và quan sát read-only, nhưng phải được xem là phụ thuộc vào schema cụ thể. Nếu cần một truy vấn tùy chỉnh trong ứng dụng, hãy đặt nó sau adapter/repository riêng, ghi rõ phiên bản schema được hỗ trợ và có migration/test tương ứng.
+Direct SQL queries can help DBAs and read-only observability, but must be treated as coupled to a specific schema. If a custom query is needed inside the application, isolate it behind a dedicated adapter/repository, document the supported schema version, and maintain corresponding migrations/tests.
 
-## 7. Phân trang và xử lý theo batch
+## 7. Pagination and Batch Processing
 
-Một tác vụ phục hồi hoặc báo cáo không nên tải toàn bộ registry vào bộ nhớ. Khi số publication lớn, dùng batch nhỏ để giới hạn memory, thời gian transaction và lượng dữ liệu đọc.
+Recovery or reporting jobs should never load the entire registry into memory. When publication counts are large, use small batches to bound memory, transaction duration, and read volume.
 
-Nếu API công khai hỗ trợ giới hạn/pagination, hãy dùng API đó. Nếu đang thiết kế một repository riêng cho dữ liệu vận hành, keyset pagination thường phù hợp hơn offset pagination cho tập dữ liệu lớn.
+If the public API supports limits/pagination, use it. When designing a custom repository for operational data, keyset pagination usually suits large datasets better than offset pagination.
 
-Ví dụ keyset theo cặp thời gian và ID:
+Keyset example on a timestamp and ID pair:
 
 ~~~sql
 SELECT id, publication_date, listener_id
@@ -181,241 +181,241 @@ ORDER BY publication_date, id
 LIMIT :batch_size;
 ~~~
 
-Cặp publication_date và id tạo thứ tự ổn định khi nhiều publication có cùng timestamp. Điều kiện cursor phải khớp với ORDER BY và index. Với database không hỗ trợ row-value comparison, viết điều kiện tương đương bằng các nhánh so sánh.
+The `(publication_date, id)` pair provides stable ordering when multiple publications share the same timestamp. The cursor predicate must match ORDER BY and the index. For databases lacking row-value comparison syntax, write equivalent comparisons using boolean branches.
 
-Offset pagination với offset rất lớn có thể phải đọc và bỏ qua nhiều hàng trước khi trả batch. Keyset pagination bắt đầu từ vị trí cursor nên thường ổn định hơn khi đi sâu vào tập dữ liệu.
+Offset pagination with very large offsets must read and discard many rows before returning each batch. Keyset pagination starts directly from the cursor position, making performance far steadier deep into a dataset.
 
-Tuy nhiên, không tự triển khai keyset query trên bảng registry nội bộ chỉ để thay thế API framework. Hãy dùng nó cho repository riêng hoặc báo cáo read-only khi schema và quyền truy cập được quản lý rõ.
+However, do not build custom keyset queries over internal registry tables solely to bypass framework APIs. Reserve them for dedicated repositories or read-only reporting where schema and access are explicitly governed.
 
-### 7.1. Chọn batch size
+### 7.1. Choosing Batch Size
 
-Batch quá nhỏ tạo nhiều round trip và overhead; batch quá lớn làm tăng memory, lock duration và thời gian phục hồi mỗi lần chạy.
+Batches that are too small generate many round trips and overhead; batches that are too large increase memory usage, lock duration, and recovery time per cycle.
 
-Chọn batch size bằng thử nghiệm tải:
+Choose batch size via load testing:
 
-- Bắt đầu với batch vừa phải.
-- Đo thời gian đọc, xử lý và cập nhật mỗi batch.
-- Theo dõi database CPU, I/O và connection pool.
-- Giảm batch nếu transaction kéo dài hoặc listener tạo tải đột biến.
-- Tăng batch từ từ nếu database còn dư năng lực và throughput chưa đạt mục tiêu.
+- Start with a moderate batch size.
+- Measure read, processing, and update durations per batch.
+- Monitor database CPU, I/O, and connection pools.
+- Shrink the batch if transactions drag on or listeners cause load spikes.
+- Increase the batch gradually if the database has headroom and throughput has not hit target.
 
-Không đặt batch size cố định cho mọi môi trường nếu dữ liệu và năng lực database khác nhau. Cần có giới hạn tối đa để cấu hình sai không tạo một truy vấn quá lớn.
+Do not hardcode one batch size for all environments if data volumes and database capacities differ. Enforce a maximum cap so misconfiguration cannot produce an oversized query.
 
-## 8. Giảm chi phí đọc payload
+## 8. Reducing Payload Read Overhead
 
-Publication record có thể chứa serialized event. Payload lớn làm tăng I/O, memory và chi phí deserialize, đặc biệt khi truy vấn chỉ nhằm đếm số incomplete publication hoặc tìm tuổi bản ghi.
+Publication records may contain serialized events. Large payloads increase I/O, memory, and deserialization cost, particularly when queries only aim to count incomplete publications or find backlog age.
 
-Tách hai loại nhu cầu:
+Separate two query needs:
 
-- Query metadata: đếm, lọc theo listener/trạng thái/thời gian, đo tuổi backlog.
-- Query nội dung: tải payload để resubmit hoặc điều tra một publication cụ thể.
+- Metadata queries: counting, filtering by listener/status/time, measuring backlog age.
+- Content queries: loading payloads to resubmit or inspect a specific publication.
 
-Với metadata dashboard, chỉ chọn các cột cần thiết nếu API/adapter cho phép. Tránh SELECT toàn bộ payload cho một báo cáo count hoặc age. Với resubmit, payload là cần thiết nhưng nên tải theo batch có giới hạn.
+For metadata dashboards, select only required columns when the API/adapter permits. Avoid `SELECT`ing full payloads for a count or age report. For resubmission, payloads are needed, but should be fetched in bounded batches.
 
-Không đưa payload vào covering index. Payload có thể lớn và thay đổi cách lưu trữ của database; index nên chứa khóa lọc/sắp xếp và có thể một số cột nhỏ thực sự cần cho query.
+Do not include payloads in covering indexes. Payloads can be large and alter database storage behavior; indexes should contain filter/sort keys and possibly a few small columns genuinely needed by queries.
 
-Nếu payload rất lớn, xem xét kích thước event contract. Event nên mang dữ liệu đủ cho listener nhưng không nhất thiết chứa toàn bộ aggregate hoặc binary blob. Dữ liệu tham chiếu lớn có thể được lưu ở nơi phù hợp, nhưng phải cân nhắc khả năng replay và tính bất biến của dữ liệu được tham chiếu.
+If payloads are very large, revisit the event contract size. Events should carry enough data for listeners without necessarily embedding whole aggregates or binary blobs. Large referenced data can live in an appropriate store, factoring in replayability and immutability of the referenced data.
 
-## 9. Quản lý retention để giới hạn kích thước registry
+## 9. Managing Retention to Bound Registry Size
 
-Registry không phải event store đầy đủ. Publication record phục vụ theo dõi giao event tới listener. Nếu cần lưu lịch sử event dài hạn, hãy dùng event store, audit log hoặc archive riêng với chính sách retention phù hợp.
+The registry is not a full event store. Publication records exist to track event delivery to listeners. If long-term event history is required, use a separate event store, audit log, or archive with its own retention policy.
 
-Đối với publication đã hoàn tất:
+For completed publications:
 
-- Xác định thời gian lưu dựa trên nhu cầu điều tra và vận hành.
-- Dọn theo batch để tránh transaction dài.
-- Theo dõi số hàng bị xóa và thời gian cleanup.
-- Chạy cleanup ở tần suất phù hợp với tốc độ phát sinh event.
-- Xác minh backup, audit và yêu cầu lưu trữ trước khi xóa.
+- Define retention duration based on investigative and operational needs.
+- Clean up in batches to avoid long transactions.
+- Track deleted row counts and cleanup durations.
+- Run cleanup at a cadence matched to event generation rate.
+- Verify backup, audit, and compliance requirements before deletion.
 
-Đối với publication chưa hoàn tất:
+For incomplete publications:
 
-- Không áp dụng retention cleanup thông thường.
-- Theo dõi tuổi bản ghi và listener liên quan.
-- Resubmit sau khi sửa nguyên nhân theo chính sách.
-- Chỉ xóa hoặc đóng trạng thái khi có quy trình vận hành được phê duyệt và đã xác định kết quả nghiệp vụ.
+- Do not apply routine retention cleanup.
+- Monitor record age and affected listeners.
+- Resubmit after fixing the root cause per policy.
+- Delete or close status only under an approved operational procedure once business outcome is established.
 
-Nếu completed publication được giữ vô thời hạn, bảng và index sẽ tiếp tục tăng. Nếu xóa quá sớm, đội vận hành có thể mất dấu vết cần thiết để điều tra. Chọn retention dựa trên SLA, thời gian phát hiện sự cố và nhu cầu audit thực tế.
+If completed publications are kept indefinitely, tables and indexes continue growing. If purged too early, operations teams lose traces needed for investigations. Choose retention based on SLAs, incident detection times, and real audit needs.
 
-## 10. Tránh tranh chấp giữa query, listener và cleanup
+## 10. Avoiding Contention Among Queries, Listeners, and Cleanup
 
-Registry được ghi liên tục khi publish event và khi listener hoàn tất. Query phục hồi, cleanup và báo cáo có thể chạy đồng thời với các thao tác ghi này.
+The registry is written continuously whenever events are published and listeners complete. Recovery queries, cleanup, and reporting may run concurrently with those writes.
 
-Các nguyên tắc:
+Principles:
 
-- Giữ transaction đọc/ghi ngắn.
-- Không giữ database lock trong lúc gọi HTTP hoặc broker.
-- Chạy cleanup theo batch nhỏ.
-- Tránh chạy nhiều job cleanup hoặc resubmit toàn bảng đồng thời.
-- Dùng scheduler/leader coordination hoặc distributed lock nếu nhiều instance có thể khởi chạy cùng một job vận hành.
-- Theo dõi lock wait, deadlock và transaction age.
+- Keep read/write transactions short.
+- Never hold database locks while making HTTP or broker calls.
+- Run cleanup in small batches.
+- Avoid running multiple full-table cleanup or resubmission jobs concurrently.
+- Use scheduler/leader coordination or distributed locks if multiple instances might launch the same operational job.
+- Monitor lock waits, deadlocks, and transaction age.
 
-Nếu hai instance cùng chạy một quy trình resubmit, một publication có thể bị giao lại nhiều lần tùy semantics của implementation và cơ chế claim. Không giả định API tự bảo đảm một worker duy nhất nếu tài liệu phiên bản không nêu rõ. Hãy kiểm tra hành vi concurrency, dùng cơ chế điều phối phù hợp và giữ listener idempotent.
+If two instances run a resubmission job simultaneously, a publication may be redelivered multiple times depending on implementation semantics and claiming behavior. Do not assume the API guarantees single-worker execution unless explicitly documented for your version. Test concurrency behavior, apply proper coordination, and keep listeners idempotent.
 
-Một transaction dài có thể giữ snapshot cũ và làm tăng áp lực vacuum hoặc lock. Không mở transaction bao trùm cả việc quét registry, gọi listener và chờ dependency bên ngoài.
+A long transaction can hold an old snapshot open and raise vacuum or lock pressure. Never open a transaction spanning scanning the registry, invoking listeners, and waiting on external dependencies.
 
-## 11. Chỉ mục phụ trợ cho báo cáo và cảnh báo
+## 11. Auxiliary Indexing for Reporting and Alerting
 
-Các dashboard thường cần các truy vấn tổng hợp như:
+Dashboards often need aggregate queries such as:
 
-- Đếm incomplete publication theo listener.
-- Tìm publication chưa hoàn tất cũ nhất.
-- Đếm publication hoàn tất trong một khoảng thời gian.
-- Tính số publication tạo mới theo giờ/ngày.
+- Counting incomplete publications per listener.
+- Finding the oldest incomplete publication.
+- Counting completed publications in a time window.
+- Measuring new publications created per hour/day.
 
-Nếu các truy vấn này chạy thường xuyên trên bảng lớn, index phù hợp có thể giảm scan. Tuy nhiên, COUNT(*) trên tập incomplete rất lớn vẫn có thể tốn tài nguyên dù có index; cân nhắc metric định kỳ hoặc bảng tổng hợp nếu dashboard cần cập nhật liên tục.
+When these queries run frequently over large tables, appropriate indexes can cut scan cost. However, `COUNT(*)` over a very large incomplete set can still be expensive even with an index; consider periodic metrics or summary tables if dashboards refresh continuously.
 
-Không chạy truy vấn tổng hợp nặng trên primary database theo chu kỳ quá ngắn. Có thể:
+Do not run heavy aggregate queries against the primary database on overly tight intervals. Alternatives:
 
-- Thu thập metric định kỳ với tần suất phù hợp.
-- Cache số liệu vận hành trong thời gian ngắn nếu chấp nhận độ trễ.
-- Dùng read replica cho báo cáo khi topology hỗ trợ.
-- Dùng bảng tổng hợp riêng được cập nhật incremental.
+- Collect periodic metrics at a reasonable cadence.
+- Cache operational stats briefly if slight staleness is acceptable.
+- Route reporting to a read replica when topology allows.
+- Maintain a separate summary table updated incrementally.
 
-Metric là số liệu quan sát, không phải nguồn sự thật để quyết định publication nào cần resubmit. Khi thực hiện thao tác phục hồi, hãy đọc trạng thái hiện tại từ registry qua API được hỗ trợ.
+Metrics are observability data, not the source of truth for deciding which publications to resubmit. When executing recovery actions, read current state from the registry via supported APIs.
 
-## 12. Đọc execution plan và xác minh index
+## 12. Reading Execution Plans and Verifying Indexes
 
-Sau khi thêm hoặc thay index, hãy so sánh execution plan trước và sau với dữ liệu đại diện. Với PostgreSQL, EXPLAIN ANALYZE BUFFERS cho biết thời gian thực thi, số hàng thực tế và hoạt động buffer. Với database khác, dùng công cụ tương ứng.
+After adding or changing indexes, compare execution plans before and after on representative data. In PostgreSQL, `EXPLAIN ANALYZE BUFFERS` shows execution time, actual row counts, and buffer activity. On other databases, use the equivalent profiler tool.
 
-Kiểm tra:
+Check:
 
-- Có index scan hoặc bitmap scan phù hợp không?
-- Số hàng ước lượng có gần số hàng thực tế không?
-- Rows removed by filter có quá lớn không?
-- Có sort lớn ngoài index không?
-- Có heap/table fetch quá nhiều không?
-- Buffer reads và I/O có giảm không?
-- Query latency P95/P99 có cải thiện dưới tải không?
+- Is an appropriate index scan or bitmap scan used?
+- Are estimated rows close to actual rows?
+- Is "Rows removed by filter" excessive?
+- Is there a large external sort outside the index?
+- Are there too many heap/table fetches?
+- Did buffer reads and I/O decrease?
+- Did P95/P99 query latency improve under load?
 
-Index scan không phải lúc nào cũng nhanh hơn sequential scan. Nếu predicate trả về phần lớn bảng, sequential scan có thể là lựa chọn đúng của optimizer. Mục tiêu là giảm tổng chi phí của workload, không phải ép mọi truy vấn dùng index.
+An index scan is not always faster than a sequential scan. If a predicate returns most of the table, a sequential scan may be the optimizer's right choice. The goal is lowering total workload cost, not forcing every query through an index.
 
-Sau khi tạo index, cập nhật statistics theo cơ chế database. Với PostgreSQL, ANALYZE giúp planner có thống kê mới; vacuum/maintenance cần được theo dõi khi cleanup xóa nhiều hàng.
+After creating indexes, refresh statistics per your database's mechanism. In PostgreSQL, `ANALYZE` gives the planner fresh stats; monitor vacuum/maintenance when cleanup deletes many rows.
 
-## 13. Cân bằng chi phí đọc và ghi
+## 13. Balancing Read and Write Costs
 
-Mỗi index bổ sung làm tăng chi phí INSERT, UPDATE, DELETE và dung lượng lưu trữ. Registry có thể ghi một publication khi event được publish và cập nhật completion khi listener hoàn tất. Quá nhiều index làm chậm chính đường xử lý event mà ta muốn tối ưu.
+Every added index raises the cost of INSERT, UPDATE, DELETE, and storage capacity. The registry may insert a publication on publish and update completion when the listener finishes. Too many indexes slow down the very event processing path you want to optimize.
 
-Trước khi thêm index:
+Before adding an index:
 
-1. Xác định query nào chiếm phần lớn thời gian hoặc tài nguyên.
-2. Xác định index hiện có và mức độ sử dụng.
-3. Ước lượng số publication ghi mỗi giây.
-4. Ước lượng kích thước index mới.
-5. Đo chi phí ghi trước và sau.
-6. Xóa index trùng lặp hoặc không còn được dùng chỉ sau khi có bằng chứng và kế hoạch an toàn.
+1. Identify which queries account for most of the time or resource usage.
+2. Inspect existing indexes and their usage stats.
+3. Estimate publication writes per second.
+4. Estimate the size of the new index.
+5. Measure write cost before and after.
+6. Drop duplicate or unused indexes only with evidence and a safe rollback plan.
 
-Không tạo index riêng cho mọi field. Index có chi phí bảo trì, và một composite index có thể phục vụ nhiều query nếu prefix phù hợp. Ngược lại, một index quá rộng có thể không phục vụ tốt query có điều kiện lọc khác nhau.
+Do not create a dedicated index for every field. Indexes carry maintenance overhead, and one composite index can serve multiple queries if prefixes align. Conversely, an overly wide index may perform poorly for queries with differing filter predicates.
 
-## 14. Triển khai index an toàn
+## 14. Safe Index Rollout
 
-Với bảng lớn, tạo index có thể gây tải hoặc khóa ghi tùy database và phương thức tạo. Hãy dùng cơ chế online/concurrent index phù hợp với hệ quản trị.
+On large tables, creating indexes can generate heavy load or block writes depending on the database and creation method. Use online/concurrent index mechanisms supported by your database engine.
 
-Ví dụ PostgreSQL hỗ trợ CREATE INDEX CONCURRENTLY để giảm chặn ghi, nhưng câu lệnh này có giới hạn riêng và không chạy trong transaction block thông thường. Với database khác, cách online index khác nhau.
+For example, PostgreSQL supports `CREATE INDEX CONCURRENTLY` to avoid blocking writes, though it has its own constraints and cannot run inside a standard transaction block. Other databases have different online indexing mechanisms.
 
-Một kế hoạch triển khai nên gồm:
+A rollout plan should include:
 
-- Kiểm tra dung lượng đĩa và tải I/O.
-- Xác minh index có trùng với index hiện tại không.
-- Tạo index theo cơ chế online được database hỗ trợ.
-- Theo dõi tiến trình và lỗi build index.
-- Kiểm tra execution plan sau khi index sẵn sàng.
-- Theo dõi write latency và dung lượng index.
-- Có kế hoạch rollback nếu index gây chi phí ghi không chấp nhận được.
+- Checking disk space and I/O load.
+- Verifying whether the index duplicates an existing index.
+- Creating the index via an online mechanism supported by the database.
+- Monitoring build progress and build failures.
+- Checking execution plans once the index is ready.
+- Monitoring write latency and index size.
+- Having a rollback plan if write overhead proves unacceptable.
 
-Không sửa schema do Spring Modulith quản lý mà không có migration rõ ràng. Nếu dùng schema migration riêng, cần đảm bảo nâng cấp ứng dụng và persistence implementation vẫn tương thích.
+Do not alter schemas managed by Spring Modulith without explicit migrations. When using custom schema migrations, ensure future application upgrades and persistence implementations remain compatible.
 
-## 15. Tối ưu theo từng persistence implementation
+## 15. Tuning by Persistence Implementation
 
-Không có một chiến lược SQL duy nhất cho mọi registry store.
+There is no single SQL strategy across every registry store.
 
-**JDBC:** truy vấn và index phụ thuộc schema quan hệ do implementation/migration tạo ra. Có thể dùng execution plan, partial/composite index, batch cleanup và keyset pagination cho truy vấn tùy chỉnh được quản lý.
+**JDBC:** queries and indexes depend on the relational schema created by the implementation/migration. Use execution plans, partial/composite indexes, batch cleanup, and keyset pagination for managed custom queries.
 
-**JPA:** ngoài index database, cần xem SQL ORM sinh ra, fetch strategy và kích thước persistence context. Tránh tải hàng loạt entity có payload lớn chỉ để thống kê. Dùng projection DTO hoặc query metadata khi repository tùy chỉnh cho phép.
+**JPA:** beyond database indexes, examine ORM-generated SQL, fetch strategies, and persistence context size. Avoid loading batches of entities with large payloads purely for stats. Use DTO projections or metadata queries where custom repositories allow.
 
-**MongoDB:** index cần khớp filter và sort của query; compound index và thứ tự field ảnh hưởng khả năng dùng index. Theo dõi explain executionStats, documents examined và keys examined. Tránh tạo index nhiều field không phục vụ query thực tế.
+**MongoDB:** indexes must match query filters and sorts; compound indexes and field order govern index usability. Watch `explain` `executionStats`, `documents examined`, and `keys examined`. Avoid creating multi-field indexes that do not match real queries.
 
-**Implementation khác:** dùng công cụ phân tích query của store tương ứng, xem xét consistency, pagination và chi phí index theo semantics của nó.
+**Other implementations:** use the target store's query analysis tools and evaluate consistency, pagination, and index overhead according to its semantics.
 
-Dù dùng store nào, ứng dụng nên ưu tiên abstraction công khai của Spring Modulith cho các thao tác publication. Tối ưu storage-specific cần được cô lập để việc đổi implementation không làm lan phụ thuộc vào schema tới các module nghiệp vụ.
+Regardless of the store, applications should favor Spring Modulith's public abstractions for publication operations. Isolate storage-specific optimizations so swapping implementations does not leak schema coupling into business modules.
 
-## 16. Quan sát hiệu năng registry
+## 16. Observing Registry Performance
 
-Một registry được tối ưu cần có số liệu để phát hiện khi workload thay đổi.
+An optimized registry needs telemetry to detect when workloads shift.
 
-Các metric nên theo dõi:
+Metrics to track:
 
-- Tổng publication và số incomplete publication.
-- Incomplete count theo listener.
-- Tuổi incomplete publication lâu nhất.
-- Publication tạo mới và hoàn tất mỗi phút.
-- Query latency theo nhóm truy vấn.
-- Số hàng đọc/trả về và cleanup throughput.
-- Thời gian resubmit và tỷ lệ listener hoàn tất sau resubmit.
-- Database CPU, I/O, connection pool, lock wait và deadlock.
-- Kích thước bảng/index và tốc độ tăng dữ liệu.
+- Total publications and incomplete publication count.
+- Incomplete count by listener.
+- Age of the oldest incomplete publication.
+- Publications created and completed per minute.
+- Query latency grouped by query type.
+- Rows read/returned and cleanup throughput.
+- Resubmission duration and post-resubmission listener completion rate.
+- Database CPU, I/O, connection pools, lock waits, and deadlocks.
+- Table/index sizes and data growth rate.
 
-Không dùng eventId hoặc correlationId làm label metric vì cardinality không giới hạn. Có thể dùng listener ID hoặc nhóm event type nếu tập giá trị được kiểm soát; định danh chi tiết nên nằm trong log/traces.
+Do not use `eventId` or `correlationId` as metric labels because of unbounded cardinality. You can use `listenerId` or event type groups if the value set is bounded; detailed identifiers belong in logs/traces.
 
-Cảnh báo khi incomplete count tăng liên tục, oldest age vượt SLA, cleanup không theo kịp tốc độ ghi hoặc query latency tăng đột biến. Một registry có nhiều publication chưa hoàn tất không nhất thiết do query chậm; cần phân biệt backlog do listener lỗi với backlog do database query.
+Alert when incomplete counts grow steadily, oldest age breaches SLAs, cleanup falls behind write rates, or query latency spikes. A registry holding many incomplete publications is not necessarily caused by slow queries; distinguish backlogs from failing listeners from backlogs caused by slow database queries.
 
-## 17. Kiểm thử tối ưu truy vấn
+## 17. Testing Query Optimizations
 
-Kiểm thử hiệu năng cần dữ liệu gần với phân phối production. Một bảng vài trăm hàng không thể đại diện cho registry có hàng triệu publication và tỷ lệ incomplete rất thấp.
+Performance tests need data matching production distributions. A table with a few hundred rows cannot represent a registry with millions of publications and a very low incomplete ratio.
 
-Các kịch bản nên đo:
+Scenarios to measure:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Tỷ lệ incomplete thấp | Query tìm publication chờ không quét quá nhiều dữ liệu |
-| Một listener có backlog lớn | Lọc theo listener có kế hoạch truy vấn phù hợp |
-| Nhiều publication cùng timestamp | Phân trang có thứ tự ổn định, không bỏ sót |
-| Cleanup lượng lớn | Batch xóa giới hạn transaction và lock |
-| Payload lớn | Query metadata không tải payload không cần thiết |
-| Publish đồng thời với cleanup | Không làm tăng lỗi hoặc lock wait bất thường |
-| Nhiều instance phục hồi | Không tạo tải truy vấn/resubmit không kiểm soát |
-| Bảng tăng theo thời gian | Latency và index size vẫn trong giới hạn |
-| Nâng cấp Spring Modulith | Query/API và schema vẫn tương thích |
+| Low incomplete ratio | Queries finding pending publications do not scan excessive data |
+| One listener with large backlog | Listener filtering produces an efficient query plan |
+| Many publications sharing timestamps | Pagination maintains stable order without skipping rows |
+| Large-scale cleanup | Batch deletes bound transaction duration and locks |
+| Large payloads | Metadata queries do not load unnecessary payloads |
+| Publishing concurrent with cleanup | No abnormal increase in errors or lock waits |
+| Multi-instance recovery | Does not generate uncontrolled query/resubmission load |
+| Table growth over time | Latency and index size remain within bounds |
+| Spring Modulith upgrades | Queries/APIs and schemas remain compatible |
 
-So sánh baseline và sau tối ưu dưới cùng dữ liệu, concurrency và cấu hình database. Đo cả read latency lẫn write latency; một index có thể làm query nhanh hơn nhưng khiến publish/complete chậm hơn.
+Compare baseline against post-optimization under identical data, concurrency, and database settings. Measure both read latency and write latency; an index can speed up queries while slowing down publish/completion writes.
 
-Không dùng benchmark chỉ đo một câu SELECT cô lập. Workload thực tế gồm INSERT publication, UPDATE completion, query incomplete, resubmit và cleanup cùng lúc.
+Do not rely on benchmarks measuring only a single isolated SELECT. Real workloads combine publication INSERTs, completion UPDATEs, incomplete queries, resubmissions, and cleanup simultaneously.
 
-## 18. Các lỗi tối ưu thường gặp
+## 18. Common Optimization Mistakes
 
-**Tạo index trước khi xem query plan.** Index có thể không được dùng hoặc làm tăng chi phí ghi. Bắt đầu từ query pattern và baseline.
+**Creating indexes before checking query plans.** Indexes may go unused or inflate write costs. Start from query patterns and a baseline.
 
-**Giả định schema giống nhau giữa mọi phiên bản.** Tên bảng/cột và SQL phụ thuộc persistence implementation. Đọc migration và query thực tế của phiên bản đang chạy.
+**Assuming schemas are identical across all versions.** Table/column names and SQL depend on the persistence implementation. Read migrations and actual queries of the running version.
 
-**Dùng index chỉ theo trạng thái nhưng quên thứ tự.** Query cần lọc và ORDER BY có thể vẫn phải sort nhiều hàng. Thiết kế composite index theo predicate và sort.
+**Indexing only status while forgetting ordering.** Queries filtering and running ORDER BY may still sort many rows. Design composite indexes around both predicates and sort order.
 
-**Tạo quá nhiều index.** INSERT/UPDATE/DELETE chậm và dung lượng tăng. Chỉ giữ index có lợi ích đo được.
+**Creating too many indexes.** INSERT/UPDATE/DELETE slow down and storage expands. Keep only indexes with measurable benefits.
 
-**Tải payload cho dashboard.** Tăng I/O và memory. Dùng query metadata hoặc metric tổng hợp.
+**Loading payloads for dashboards.** Increases I/O and memory. Use metadata queries or aggregated metrics.
 
-**Cleanup toàn bảng trong một transaction.** Tạo lock, WAL/undo lớn và ảnh hưởng listener. Xóa theo batch và giữ incomplete publication.
+**Running full-table cleanup in one transaction.** Causes locks, large WAL/undo, and disrupts listeners. Delete in batches and preserve incomplete publications.
 
-**Dùng OFFSET lớn.** Database phải bỏ qua nhiều hàng khi phân trang sâu. Dùng keyset cho repository tùy chỉnh khi phù hợp.
+**Using large OFFSETs.** Databases must scan and skip many rows during deep pagination. Use keyset pagination for custom repositories when appropriate.
 
-**Chạy nhiều job resubmit đồng thời.** Tăng tải và có thể tạo delivery trùng. Điều phối job và giữ listener idempotent.
+**Running concurrent resubmission jobs.** Amplifies load and can cause duplicate deliveries. Coordinate jobs and keep listeners idempotent.
 
-**Query trực tiếp bảng nội bộ trong business code.** Tạo phụ thuộc schema và làm nâng cấp khó khăn. Dùng API registry công khai.
+**Querying internal tables directly in business code.** Creates schema coupling and complicates upgrades. Use the public registry API.
 
-**Xóa publication hoàn tất quá sớm.** Mất dữ liệu điều tra. Chọn retention dựa trên nhu cầu vận hành và audit.
+**Deleting completed publications too early.** Loses investigative history. Choose retention based on operational and audit needs.
 
-## 19. Quy trình tối ưu registry
+## 19. Registry Optimization Workflow
 
-Khi registry bắt đầu chậm, thực hiện theo trình tự:
+When the registry begins slowing down, follow this sequence:
 
-1. Đo tổng số publication, incomplete ratio và tuổi backlog.
-2. Thu thập query latency, execution plan, rows scanned và database I/O.
-3. Xác định query pattern chiếm phần lớn chi phí.
-4. Đối chiếu schema/migration và index hiện có của đúng persistence implementation.
-5. Thiết kế một thay đổi nhỏ: index, batch, pagination hoặc retention.
-6. Đo cả read path lẫn write path trên dữ liệu đại diện.
-7. Triển khai index/migration theo cơ chế online phù hợp.
-8. Theo dõi query latency, publication throughput, lock wait và backlog sau rollout.
-9. Điều chỉnh batch/cleanup cadence nếu dữ liệu hoàn tất tăng nhanh.
-10. Ghi lại query plan và số liệu baseline để so sánh ở lần nâng cấp tiếp theo.
+1. Measure total publications, incomplete ratio, and backlog age.
+2. Collect query latencies, execution plans, rows scanned, and database I/O.
+3. Identify the query patterns accounting for most of the cost.
+4. Check the schema/migrations and existing indexes of the exact persistence implementation.
+5. Design one small change: index, batching, pagination, or retention.
+6. Measure both read paths and write paths on representative data.
+7. Roll out indexes/migrations using an appropriate online mechanism.
+8. Monitor query latency, publication throughput, lock waits, and backlogs after rollout.
+9. Adjust batch/cleanup cadence if completed data grows rapidly.
+10. Record query plans and baseline metrics for comparison on the next upgrade.
 
-Tối ưu truy vấn registry là bài toán cân bằng giữa truy vấn phục hồi nhanh, ghi publication ít tốn kém và lưu trữ có kiểm soát. Với Spring Modulith, hãy dùng API publication được hỗ trợ cho thao tác ứng dụng, tối ưu index theo query thực tế của persistence implementation, xử lý theo batch và giữ publication chưa hoàn tất cho tới khi có kết quả rõ ràng. Khi đo cả query plan, read/write latency, backlog và retention, registry có thể mở rộng mà không làm giảm độ tin cậy của giao event.
+Optimizing registry queries is a balancing act between fast recovery queries, low-cost publication writes, and bounded storage. With Spring Modulith, use supported publication APIs for application operations, tailor indexes to the persistence implementation's actual queries, process in batches, and retain incomplete publications until clear outcomes are reached. By measuring query plans, read/write latency, backlogs, and retention together, the registry can scale without sacrificing event delivery reliability.

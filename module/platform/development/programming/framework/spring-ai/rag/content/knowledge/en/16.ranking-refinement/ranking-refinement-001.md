@@ -1,85 +1,85 @@
-# DocumentPostProcessor và vị trí hậu xử lý truy xuất
+# DocumentPostProcessor and Retrieval Post-Processing Placement
 
-Trong một ứng dụng Retrieval-Augmented Generation (RAG), vector store thường trả về một tập tài liệu ứng viên dựa trên độ tương đồng giữa embedding của câu hỏi và embedding của các chunk. Tập kết quả này là đầu vào cho bước xây dựng context, nhưng chưa chắc đã là tập tốt nhất để gửi đến mô hình ngôn ngữ. Kết quả có thể chứa chunk trùng lặp, tài liệu hết hiệu lực, đoạn ít liên quan hoặc nhiều đoạn gần như nói cùng một ý.
+In a Retrieval-Augmented Generation (RAG) application, a vector store typically returns a set of candidate documents based on the similarity between the query embedding and chunk embeddings. This result set serves as input to the context-building step, but it is not necessarily the best set to send to the language model. The results may contain duplicate chunks, expired documents, marginally relevant passages, or multiple chunks saying almost the same thing.
 
-Spring AI cung cấp `DocumentPostProcessor` để xử lý danh sách `Document` sau bước retrieval. Thành phần này cho phép lọc, sắp xếp, loại trùng, tinh lọc hoặc xếp hạng lại candidate trước khi chúng trở thành context cho chat model. Khi đặt đúng vị trí, post-processing giúp giảm nhiễu và sử dụng ngân sách context hiệu quả hơn; khi đặt sai hoặc lọc quá mạnh, nó có thể loại mất bằng chứng cần thiết.
+Spring AI provides `DocumentPostProcessor` to process the list of `Document` objects after the retrieval step. This component allows filtering, sorting, deduplicating, refining, or reranking candidates before they become context for the chat model. When placed correctly, post-processing reduces noise and uses the context budget more efficiently; when misplaced or filtered too aggressively, it can discard essential evidence.
 
-Bài học thuộc chương **Xếp hạng và tinh lọc** của module **SPRING_AI_RAG**. Module hướng dẫn xây dựng ứng dụng Retrieval-Augmented Generation bằng Spring AI, kết hợp nạp và chia nhỏ tài liệu, embedding, vector store, truy xuất và bổ sung ngữ cảnh cho mô hình ngôn ngữ. Nội dung chú trọng đánh giá chất lượng câu trả lời, dẫn nguồn, bảo vệ dữ liệu, quan sát pipeline và tối ưu chi phí.
+This lesson belongs to the **Ranking and Refinement** chapter of the **SPRING_AI_RAG** module. The module guides you through building a Retrieval-Augmented Generation application with Spring AI, combining document loading and splitting, embeddings, vector stores, retrieval, and context augmentation for language models. The content emphasizes answer quality evaluation, source citations, data protection, pipeline observability, and cost optimization.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Xác định vị trí của `DocumentPostProcessor` trong pipeline RAG.
-- Phân biệt retrieval, filtering, deduplication, reranking và context selection.
-- Viết một `DocumentPostProcessor` tùy chỉnh trong Spring AI.
-- Kết hợp nhiều bước hậu xử lý theo thứ tự rõ ràng.
-- Bảo toàn ID, metadata, phiên bản và vị trí nguồn của `Document`.
-- Đánh giá tác động của hậu xử lý đến Recall@k, Precision@k, citation và chi phí.
+- Identify the position of `DocumentPostProcessor` in a RAG pipeline.
+- Distinguish between retrieval, filtering, deduplication, reranking, and context selection.
+- Write a custom `DocumentPostProcessor` in Spring AI.
+- Combine multiple post-processing steps in an explicit order.
+- Preserve the ID, metadata, version, and source location of a `Document`.
+- Evaluate the impact of post-processing on Recall@k, Precision@k, citations, and cost.
 
-## 1. Vị trí của DocumentPostProcessor trong pipeline
+## 1. Position of DocumentPostProcessor in the Pipeline
 
-Retrieval và post-processing giải quyết hai nhiệm vụ khác nhau. Retrieval tìm một tập candidate có khả năng liên quan. Post-processing xem xét tập candidate đó để quyết định tài liệu nào nên tiếp tục, thứ tự nào phù hợp và bao nhiêu nội dung nên được đưa vào context.
+Retrieval and post-processing solve two different tasks. Retrieval finds a set of potentially relevant candidates. Post-processing examines that candidate set to decide which documents should proceed, what order is appropriate, and how much content should be placed into the context.
 
-Luồng RAG khái quát:
+General RAG flow:
 
 ```mermaid
 flowchart TD
-    Q[Câu hỏi người dùng] --> T[Query transformation nếu cần]
+    Q[User query] --> T[Query transformation if needed]
     T --> R[DocumentRetriever]
     V[(VectorStore / Search index)] <--> R
     R --> C[Candidate Documents]
-    C --> J[Hợp nhất kết quả nếu có nhiều truy vấn]
+    C --> J[Merge results if multiple queries exist]
     J --> P[DocumentPostProcessor]
-    P --> S[Documents đã tinh lọc và xếp hạng]
+    P --> S[Refined and ranked documents]
     S --> A[Prompt / Context augmentation]
     A --> L[Chat model]
-    L --> O[Câu trả lời]
+    L --> O[Answer]
 ```
 
-Trong luồng một truy vấn, `DocumentPostProcessor` nhận danh sách document do retriever trả về. Trong luồng multi-query, các danh sách có thể được hợp nhất trước để post-processor nhìn thấy toàn bộ candidate và loại trùng trên phạm vi chung. Vị trí chính xác của bước hợp nhất phụ thuộc cấu hình advisor và phiên bản Spring AI, nhưng nguyên tắc là post-processing cần chạy sau khi có candidate và trước khi nội dung được đưa vào prompt.
+In a single-query flow, `DocumentPostProcessor` receives the document list returned by the retriever. In a multi-query flow, the lists may be merged beforehand so that the post-processor sees all candidates and deduplicates across the combined scope. The exact position of the merge step depends on the advisor configuration and Spring AI version, but the principle is that post-processing must run after candidates are obtained and before content is inserted into the prompt.
 
-Ví dụ, vector store trả về 10 chunk. Trong đó có ba chunk cùng trích một điều khoản, hai chunk thuộc phiên bản chính sách cũ, một chunk có điểm liên quan thấp và bốn chunk hỗ trợ các phần khác nhau của câu hỏi. Post-processor có thể loại chunk cũ, gộp bản trùng theo ID, xếp hạng lại phần còn lại rồi chọn các đoạn phù hợp nhất cho context.
+For example, the vector store returns 10 chunks. Among them, three chunks cite the same clause, two chunks belong to an old policy version, one chunk has a low relevance score, and four chunks support different parts of the question. A post-processor can remove old chunks, merge duplicates by ID, rerank the remaining ones, and then select the most suitable passages for the context.
 
-## 2. DocumentPostProcessor làm gì?
+## 2. What Does DocumentPostProcessor Do?
 
-`DocumentPostProcessor` là abstraction hậu xử lý danh sách `Document` trong RAG module của Spring AI. Về mặt sử dụng, processor nhận `Query` cùng danh sách tài liệu được truy xuất và trả về danh sách đã xử lý. API thường có dạng:
+`DocumentPostProcessor` is the post-retrieval abstraction for processing a list of `Document` objects in Spring AI's RAG module. In usage, the processor takes a `Query` along with the list of retrieved documents and returns a processed list. The API typically takes the form:
 
 ```java
 List<Document> process(Query query, List<Document> documents);
 ```
 
-`Query` cung cấp câu truy vấn để processor hiểu tiêu chí liên quan; danh sách `Document` là tập candidate cần xử lý. Processor có thể trả về danh sách rỗng nếu không có tài liệu nào đáp ứng điều kiện, hoặc danh sách mới có thứ tự và số lượng khác với đầu vào.
+`Query` provides the search query so the processor understands the relevance criteria; the `Document` list is the candidate set to process. The processor may return an empty list if no documents meet the criteria, or a new list whose order and count differ from the input.
 
-Các nhiệm vụ thường gặp:
+Common tasks:
 
-| Nhiệm vụ | Mục đích | Ví dụ |
+| Task | Purpose | Example |
 |---|---|---|
-| Filtering | Loại tài liệu không đáp ứng điều kiện | Bỏ tài liệu đã hết hiệu lực |
-| Deduplication | Loại các bản ghi trùng | Giữ một chunk cho mỗi `chunkId` |
-| Score filtering | Loại candidate dưới ngưỡng | Bỏ kết quả có điểm rerank quá thấp |
-| Reranking | Tính lại mức liên quan theo query và nội dung | Dùng cross-encoder xếp hạng lại top 20 |
-| Diversity selection | Giảm các đoạn lặp ý, tăng độ bao phủ | Chọn các đoạn từ nhiều mục khác nhau |
-| Context selection | Giữ số document hoặc token trong ngân sách | Chọn tối đa 5 chunk tốt nhất |
+| Filtering | Remove documents that do not meet conditions | Drop expired documents |
+| Deduplication | Remove duplicate records | Keep one chunk per `chunkId` |
+| Score filtering | Remove candidates below a threshold | Drop results with an excessively low rerank score |
+| Reranking | Recompute relevance based on query and content | Use a cross-encoder to rerank the top 20 |
+| Diversity selection | Reduce repetitive passages, increase coverage | Select passages from different sections |
+| Context selection | Keep document or token count within budget | Select at most the 5 best chunks |
 
-Một post-processor có thể kết hợp nhiều nhiệm vụ, nhưng nên tách các bước có mục đích khác nhau thành các processor nhỏ khi cần kiểm thử, quan sát hoặc thay đổi độc lập.
+A post-processor can combine multiple tasks, but steps with different purposes should be split into small processors when they need to be tested, observed, or changed independently.
 
-## 3. Phân biệt retrieval với hậu xử lý
+## 3. Distinguishing Retrieval from Post-Processing
 
-Không nên dùng `DocumentPostProcessor` để thay thế mọi vấn đề của retrieval. Hai bước có ảnh hưởng đến các chỉ số khác nhau.
+`DocumentPostProcessor` should not be used to compensate for every retrieval issue. The two steps affect different metrics.
 
-| Thành phần | Câu hỏi cần trả lời | Kết quả |
+| Component | Question to answer | Output |
 |---|---|---|
-| Query transformation | Câu hỏi có cần làm rõ hoặc viết lại trước khi tìm không? | Query đã biến đổi |
-| DocumentRetriever | Những tài liệu nào có khả năng liên quan? | Candidate documents |
-| Document join/merge | Kết quả từ nhiều query được kết hợp thế nào? | Tập candidate hợp nhất |
-| DocumentPostProcessor | Candidate nào nên giữ, thứ tự ra sao? | Danh sách đã tinh lọc/xếp hạng |
-| Context augmentation | Đưa tài liệu vào prompt theo cấu trúc nào? | Prompt có context |
-| Chat model | Trả lời dựa trên câu hỏi và bằng chứng ra sao? | Câu trả lời |
+| Query transformation | Does the question need clarification or rewriting before searching? | Transformed query |
+| DocumentRetriever | Which documents are potentially relevant? | Candidate documents |
+| Document join/merge | How are results from multiple queries combined? | Merged candidate set |
+| DocumentPostProcessor | Which candidates should be kept, and in what order? | Refined/ranked list |
+| Context augmentation | In what structure are documents placed into the prompt? | Augmented prompt with context |
+| Chat model | How should the answer be generated from the question and evidence? | Answer |
 
-Nếu retriever không tìm thấy tài liệu cần thiết, post-processor không thể tự khôi phục tài liệu đó. Nếu retrieval trả về 100 candidate kém liên quan, lọc sau đó có thể loại nhiều kết quả nhưng không tự tạo ra bằng chứng đúng. Vì vậy, cần đánh giá retrieval và post-processing riêng biệt.
+If the retriever fails to find a necessary document, the post-processor cannot recover that document on its own. If retrieval returns 100 poorly relevant candidates, subsequent filtering can discard many results but cannot fabricate correct evidence. Therefore, retrieval and post-processing need to be evaluated separately.
 
-## 4. Viết DocumentPostProcessor tùy chỉnh
+## 4. Writing a Custom DocumentPostProcessor
 
-Một ví dụ đơn giản là loại bỏ các chunk không còn hiện hành. Giả sử pipeline ingest gắn metadata `isCurrent` dưới dạng Boolean cho mỗi chunk. Processor có thể lọc theo metadata này:
+A simple example is removing chunks that are no longer current. Suppose the ingestion pipeline attaches `isCurrent` metadata as a Boolean to each chunk. A processor can filter on this metadata:
 
 ```java
 import java.util.List;
@@ -105,32 +105,32 @@ public final class CurrentDocumentPostProcessor
 }
 ```
 
-Ví dụ giả định metadata `isCurrent` đã được backend và pipeline ingest gắn từ nguồn tin cậy. Nếu metadata thiếu hoặc sai kiểu, processor loại document đó; có thể chọn chính sách khác như báo lỗi hoặc gửi metric để điều tra. Không lấy giá trị `isCurrent` do người dùng tự nhập làm căn cứ.
+The example assumes that the `isCurrent` metadata has been attached by the backend and ingestion pipeline from a trusted source. If the metadata is missing or has the wrong type, the processor drops that document; another policy could be chosen, such as raising an error or emitting a metric for investigation. Do not rely on user-supplied `isCurrent` values.
 
-Đặc điểm cần giữ khi viết processor:
+Characteristics to maintain when writing a processor:
 
-- Xử lý danh sách rỗng một cách an toàn.
-- Không thay đổi trực tiếp danh sách đầu vào nếu không cần thiết.
-- Giữ nguyên `Document` và metadata nguồn khi chỉ lọc hoặc sắp xếp.
-- Có kết quả xác định với cùng input để dễ kiểm thử.
-- Không thực hiện công việc I/O hoặc gọi LLM không giới hạn trong vòng lặp từng document.
-- Đặt timeout và xử lý lỗi nếu processor cần gọi dịch vụ reranker bên ngoài.
+- Handle empty lists safely.
+- Do not mutate the input list directly unless necessary.
+- Preserve the `Document` and source metadata when only filtering or sorting.
+- Produce deterministic results for the same input to simplify testing.
+- Avoid performing I/O work or unbounded LLM calls inside a per-document loop.
+- Configure timeouts and error handling if the processor needs to call an external reranker service.
 
-Chữ ký và package của `DocumentPostProcessor` cần được đối chiếu với release Spring AI trong BOM của dự án. Ví dụ trên minh họa cách triển khai interface; API có thể thay đổi giữa các phiên bản.
+The signature and package of `DocumentPostProcessor` should be verified against the Spring AI release in your project's BOM. The example above illustrates how to implement the interface; APIs may change across versions.
 
-## 5. Loại bỏ document trùng lặp
+## 5. Deduplicating Documents
 
-Khi truy xuất từ nhiều query, cùng một chunk có thể xuất hiện nhiều lần. Một tài liệu cũng có thể được index lặp do job ingest chạy lại hoặc do dữ liệu nguồn có bản sao. Nếu giữ tất cả bản trùng, context bị chiếm chỗ mà không tăng lượng bằng chứng.
+When retrieving from multiple queries, the same chunk can appear multiple times. A document can also be indexed repeatedly due to rerun ingestion jobs or duplicate source data. Keeping all duplicates wastes context space without adding more evidence.
 
-Ưu tiên dùng định danh ổn định để nhận diện trùng:
+Prefer stable identifiers to detect duplicates:
 
-1. `chunkId` nếu mỗi chunk có ID duy nhất.
-2. `Document.getId()` nếu ID document được quản lý ổn định.
-3. Khóa kết hợp `sourceDocumentId`, `sourceVersion`, vị trí nguồn và loại chunk nếu nguồn không có chunk ID riêng.
+1. `chunkId` if each chunk has a unique ID.
+2. `Document.getId()` if document IDs are managed stably.
+3. A composite key of `sourceDocumentId`, `sourceVersion`, source position, and chunk type if the source lacks a dedicated chunk ID.
 
-Không nên chỉ dùng text hash trong mọi trường hợp. Hai chunk có cùng nội dung có thể hợp lệ nếu chúng xuất hiện trong hai tài liệu hoặc hai phiên bản khác nhau; việc gộp nhầm sẽ làm mất nguồn dẫn.
+You should not rely solely on a text hash in every case. Two chunks with identical text may both be valid if they appear in two different documents or two different versions; merging them by mistake loses source provenance.
 
-Ví dụ processor loại trùng theo `chunkId`, giữ kết quả xuất hiện đầu tiên:
+Example of a processor that deduplicates by `chunkId`, keeping the first occurrence:
 
 ```java
 import java.util.LinkedHashMap;
@@ -156,7 +156,7 @@ public final class UniqueChunkPostProcessor
 
             if (key == null || key.isBlank()) {
                 throw new IllegalArgumentException(
-                    "Document phải có chunkId hoặc document ID ổn định");
+                    "Document must have a stable chunkId or document ID");
             }
 
             unique.putIfAbsent(key, document);
@@ -167,32 +167,32 @@ public final class UniqueChunkPostProcessor
 }
 ```
 
-Nếu `chunkId` và document ID đều có thể thiếu, cần xác định fallback rõ ràng hoặc từ chối document thiếu định danh. Không dùng chung một khóa rỗng cho mọi document vì điều đó sẽ khiến nhiều kết quả bị gộp nhầm thành một.
+If both `chunkId` and document ID can be missing, define an explicit fallback or reject documents lacking an identifier. Do not use a shared empty key for all documents, because that would mistakenly collapse multiple results into one.
 
-Khi các bản trùng có điểm số khác nhau, có thể giữ bản có điểm tốt nhất thay vì bản xuất hiện đầu tiên. Nếu muốn cộng dồn nguồn hỗ trợ, cần giữ danh sách nguồn và vị trí tương ứng; không ghi đè metadata nguồn này bằng metadata của nguồn khác.
+When duplicates have different scores, you can keep the highest-scoring one instead of the first occurrence. If you want to aggregate supporting sources, preserve the list of sources and their corresponding locations; do not overwrite one source's metadata with another's.
 
-## 6. Xếp hạng lại bằng reranker
+## 6. Reranking with a Reranker
 
-Vector search thường xếp hạng theo độ gần của embedding. Cách này hiệu quả để tìm candidate trên tập dữ liệu lớn, nhưng similarity không luôn phản ánh chính xác mức độ một đoạn văn trả lời câu hỏi cụ thể.
+Vector search typically ranks by embedding proximity. This approach is effective for finding candidates across large datasets, but similarity does not always accurately reflect how well a passage answers a specific question.
 
-Reranker đánh giá trực tiếp cặp `(query, document)` để sắp xếp lại candidate. Một số reranker dùng cross-encoder hoặc mô hình chuyên đánh giá relevance. Do chi phí mỗi lần chấm điểm cao hơn vector search, thường chỉ rerank một tập top-N candidate đã được retrieval thu hẹp.
+A reranker evaluates the `(query, document)` pair directly to reorder candidates. Some rerankers use a cross-encoder or a model specialized in relevance scoring. Because per-pair scoring costs more than vector search, usually only a top-N candidate set narrowed down by retrieval is reranked.
 
-Ví dụ:
+Example:
 
-| Hạng | Vector search | Điểm similarity | Reranker | Điểm relevance |
+| Rank | Vector search | Similarity score | Reranker | Relevance score |
 |---:|---|---:|---|---:|
-| 1 | Chunk A: định nghĩa vận chuyển | 0,89 | Chunk C: điều kiện miễn phí giao hàng | 0,96 |
-| 2 | Chunk B: mô tả dịch vụ giao hàng | 0,86 | Chunk A: định nghĩa vận chuyển | 0,78 |
-| 3 | Chunk C: điều kiện miễn phí giao hàng | 0,83 | Chunk D: ngoại lệ theo khu vực | 0,74 |
-| 4 | Chunk D: ngoại lệ theo khu vực | 0,79 | Chunk B: mô tả dịch vụ giao hàng | 0,52 |
+| 1 | Chunk A: shipping definition | 0.89 | Chunk C: free shipping conditions | 0.96 |
+| 2 | Chunk B: delivery service description | 0.86 | Chunk A: shipping definition | 0.78 |
+| 3 | Chunk C: free shipping conditions | 0.83 | Chunk D: regional exceptions | 0.74 |
+| 4 | Chunk D: regional exceptions | 0.79 | Chunk B: delivery service description | 0.52 |
 
-Các điểm trong bảng chỉ minh họa thứ tự. Điểm similarity của vector store và điểm relevance của reranker có thể dùng thang đo khác nhau; không nên so sánh trực tiếp hoặc cộng chúng nếu chưa có phương pháp chuẩn hóa.
+The scores in the table only illustrate ordering. Vector store similarity scores and reranker relevance scores may use different scales; do not compare or sum them directly without a normalization method.
 
-Reranking không thể tìm thấy tài liệu nằm ngoài tập candidate ban đầu. Nếu retriever lấy top 10 mà bằng chứng đúng ở vị trí 200, reranker không có cơ hội đưa bằng chứng đó lên đầu. Do đó, cần chọn `topK` đủ để đạt recall tốt trước khi rerank, đồng thời giữ candidate budget phù hợp.
+Reranking cannot find documents outside the initial candidate set. If the retriever fetches top 10 while the right evidence sits at rank 200, the reranker has no opportunity to promote that evidence to the top. Therefore, choose a `topK` large enough to achieve good recall before reranking, while maintaining an appropriate candidate budget.
 
-### 6.1. Minh họa một post-processor dùng reranker
+### 6.1. Illustrating a Post-Processor Using a Reranker
 
-Spring AI có thể tích hợp dịch vụ reranking qua một adapter của ứng dụng. Ví dụ sau dùng interface nội bộ `DocumentReranker` để tách cách gọi provider khỏi `DocumentPostProcessor`:
+Spring AI can integrate a reranking service through an application adapter. The following example uses an internal `DocumentReranker` interface to decouple provider calls from `DocumentPostProcessor`:
 
 ```java
 import java.util.Comparator;
@@ -217,7 +217,7 @@ public final class RerankingDocumentPostProcessor
     public RerankingDocumentPostProcessor(
             DocumentReranker reranker, int maxCandidates) {
         if (maxCandidates < 1) {
-            throw new IllegalArgumentException("maxCandidates phải lớn hơn 0");
+            throw new IllegalArgumentException("maxCandidates must be greater than 0");
         }
         this.reranker = reranker;
         this.maxCandidates = maxCandidates;
@@ -242,87 +242,87 @@ public final class RerankingDocumentPostProcessor
 }
 ```
 
-`DocumentReranker` trong ví dụ là abstraction do ứng dụng định nghĩa, không phải tên một provider API cố định của Spring AI. Adapter triển khai interface này sẽ gọi dịch vụ reranker, ghép response với đúng document ID và trả về điểm relevance. Trong production cần thêm timeout, giới hạn candidate, xử lý lỗi provider, kiểm tra số kết quả và chính sách fallback.
+`DocumentReranker` in the example is an application-defined abstraction, not the name of a fixed Spring AI provider API. An adapter implementing this interface calls the reranker service, maps the response back to the right document IDs, and returns relevance scores. In production, add timeouts, candidate limits, provider error handling, result count checks, and a fallback policy.
 
-Ví dụ giả định `Query` cung cấp `text()` và `Document` cung cấp `getId()`/`getMetadata()` theo API release tương ứng. Kiểm tra chữ ký thực tế của phiên bản Spring AI trước khi sao chép vào dự án.
+The example assumes `Query` exposes `text()` and `Document` exposes `getId()`/`getMetadata()` according to the corresponding release API. Verify the actual signatures of your Spring AI version before copying into your project.
 
-## 7. Lọc theo trạng thái, phiên bản và phạm vi dữ liệu
+## 7. Filtering by Status, Version, and Data Scope
 
-Một document có thể liên quan về nội dung nhưng không được dùng vì đã hết hiệu lực, thuộc version cũ hoặc không đáp ứng quy tắc nghiệp vụ. Post-processing có thể kiểm tra metadata để loại những candidate không còn phù hợp.
+A document may be relevant in content yet unusable because it has expired, belongs to an old version, or fails business rules. Post-processing can inspect metadata to remove candidates that are no longer appropriate.
 
-Ví dụ metadata thường cần:
+Examples of commonly needed metadata:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `sourceDocumentId` | Liên kết chunk với tài liệu gốc |
-| `sourceVersion` | Phân biệt phiên bản nội dung |
-| `isCurrent` | Cho biết version có đang hiện hành không |
-| `effectiveFrom`, `effectiveTo` | Kiểm tra khoảng thời gian hiệu lực |
-| `tenantId` | Phạm vi tenant |
-| `classification` | Nhãn phân loại dữ liệu |
-| `accessScope` | Phạm vi truy cập đã được backend xác định |
-| `pageNumber`, `sectionPath` | Vị trí để dẫn nguồn |
+| `sourceDocumentId` | Link the chunk to the original document |
+| `sourceVersion` | Distinguish content versions |
+| `isCurrent` | Indicate whether the version is currently active |
+| `effectiveFrom`, `effectiveTo` | Check the effective validity window |
+| `tenantId` | Tenant scope |
+| `classification` | Data classification label |
+| `accessScope` | Access scope determined by the backend |
+| `pageNumber`, `sectionPath` | Location for citations |
 
-Ví dụ, câu hỏi về chính sách hiện hành không nên dùng chunk từ version đã bị thay thế. Câu hỏi lịch sử có thể cần version cũ nếu người dùng được phép xem và query nêu rõ mốc thời gian. Vì vậy, filter version cần dựa trên ngữ cảnh nghiệp vụ, không phải lúc nào cũng chỉ giữ `isCurrent=true`.
+For example, a question about current policy should not use chunks from a superseded version. A historical question may need an older version if the user is authorized to view it and the query specifies a timeframe. Thus, version filtering needs to depend on business context rather than always keeping only `isCurrent=true`.
 
-**Phân quyền phải được áp dụng ở bước retrieval hoặc lớp bảo vệ trước khi tài liệu được đưa vào context.** Post-processor có thể là lớp kiểm tra bổ sung, nhưng không nên là ranh giới bảo mật duy nhất. Nếu candidate ngoài quyền đã được gửi đến reranker bên ngoài hoặc log, dữ liệu đã có thể bị lộ trước khi processor loại bỏ nó.
+**Authorization must be enforced at the retrieval step or a guard layer before documents are placed into the context.** A post-processor can serve as an additional check layer, but it should not be the sole security boundary. If unauthorized candidates are already sent to an external reranker or logged, data may already have leaked before the processor removes it.
 
-Không lấy `tenantId`, role hoặc ACL từ nội dung do người dùng gửi. Backend cần tạo filter từ danh tính đã xác thực, áp dụng cho mọi truy vấn và kiểm tra quyền lại khi người dùng mở citation.
+Do not take `tenantId`, role, or ACL from user-submitted content. The backend must construct filters from the authenticated identity, apply them to every query, and re-verify permissions when the user opens a citation.
 
-## 8. Chọn document đa dạng thay vì nhiều đoạn gần giống nhau
+## 8. Selecting Diverse Documents Instead of Near-Duplicate Passages
 
-Sau reranking, top kết quả có thể vẫn tập trung vào cùng một đoạn hoặc một chủ đề. Với câu hỏi nhiều khía cạnh, chọn các chunk đa dạng có thể giúp context bao phủ câu hỏi tốt hơn.
+After reranking, the top results may still cluster around the same passage or topic. For multi-faceted questions, selecting diverse chunks can help the context cover the question better.
 
-Ví dụ câu hỏi “Chính sách giao hàng quy định phí, thời gian và trường hợp ngoại lệ thế nào?” cần bằng chứng về ba khía cạnh. Nếu năm kết quả đầu đều nói về mức phí, context thiếu thông tin thời gian và ngoại lệ.
+For example, the question "What does the shipping policy specify about fees, delivery times, and exceptions?" needs evidence for three aspects. If the top five results all talk about fee rates, the context lacks information on delivery times and exceptions.
 
-Một cách tiếp cận là Maximal Marginal Relevance (MMR), cân bằng giữa độ liên quan với query và độ khác biệt so với các document đã chọn:
+One approach is Maximal Marginal Relevance (MMR), which balances relevance to the query against difference from already selected documents:
 
 \[
 MMR(d) = \lambda \cdot Sim(d,q) - (1-\lambda) \cdot \max_{s \in S} Sim(d,s)
 \]
 
-Trong đó:
+Where:
 
-- `d` là candidate đang xem xét.
-- `q` là query.
-- `S` là tập document đã chọn.
-- `Sim(d,q)` đo mức liên quan của document với query.
-- `Sim(d,s)` đo mức tương đồng của document với các document đã chọn.
-- `λ` điều chỉnh cân bằng giữa relevance và diversity.
+- `d` is the candidate under consideration.
+- `q` is the query.
+- `S` is the set of already selected documents.
+- `Sim(d,q)` measures the document's relevance to the query.
+- `Sim(d,s)` measures the document's similarity to already selected documents.
+- `λ` adjusts the trade-off between relevance and diversity.
 
-`λ` gần 1 ưu tiên relevance; giá trị thấp hơn tăng ưu tiên diversity. MMR hữu ích với câu hỏi nhiều phần hoặc corpus có nhiều chunk lặp ý. Tuy nhiên, diversity quá mạnh có thể đưa một đoạn khác biệt nhưng ít liên quan vào context. Cần đánh giá theo loại câu hỏi.
+`λ` close to 1 favors relevance; lower values increase priority for diversity. MMR is useful for multi-part questions or corpora with many repetitive chunks. However, overly strong diversity can pull a distinct yet weakly relevant passage into the context. Evaluate it by question type.
 
-## 9. Giới hạn số document và token context
+## 9. Limiting Document Count and Context Tokens
 
-Post-processing thường là nơi áp dụng giới hạn cuối trước khi dựng prompt. Có hai giới hạn khác nhau:
+Post-processing is usually where the final limits are applied before building the prompt. There are two different limits:
 
-- **Document count:** số chunk tối đa được giữ lại.
-- **Token budget:** tổng số token của nội dung được đưa vào prompt.
+- **Document count:** maximum number of chunks retained.
+- **Token budget:** total number of tokens of content placed into the prompt.
 
-Ví dụ retrieval trả 20 candidate, reranker sắp xếp lại, processor giữ tối đa 5 document. Nhưng nếu một document dài 5.000 token, tổng context vẫn có thể vượt ngân sách. Do đó, cần ước lượng token từng document và cộng dồn cho đến khi hết ngân sách.
+For instance, retrieval returns 20 candidates, the reranker reorders them, and the processor keeps at most 5 documents. But if one document is 5,000 tokens long, the total context can still exceed the budget. Therefore, estimate tokens per document and accumulate them until the budget is reached.
 
-Không nên cắt tùy tiện nội dung ở giữa câu hoặc điều khoản để vừa context. Có thể chia chunk tốt hơn ở bước ingest, chọn đoạn con có vị trí nguồn rõ ràng hoặc bỏ candidate ít liên quan hơn. Nếu phải trích một phần document, cần giữ metadata về offset/trang/section để citation vẫn chính xác.
+Do not arbitrarily truncate content mid-sentence or mid-clause to fit the context. You can chunk better at ingestion time, select sub-passages with clear source locations, or drop less relevant candidates. If you must extract part of a document, retain offset/page/section metadata so citations remain accurate.
 
-Một chiến lược chọn context:
+A context selection strategy:
 
-1. Loại document không hợp lệ hoặc sai version.
-2. Deduplicate theo chunk ID.
-3. Rerank candidate.
-4. Chọn các document đa dạng nhưng vẫn liên quan.
-5. Thêm từng document theo thứ tự cho đến khi đạt giới hạn số lượng hoặc token.
-6. Giữ metadata nguồn của mọi document được chọn.
+1. Remove invalid or wrong-version documents.
+2. Deduplicate by chunk ID.
+3. Rerank candidates.
+4. Select diverse yet still relevant documents.
+5. Add documents in order until the count or token limit is reached.
+6. Retain source metadata for all selected documents.
 
-## 10. Kết hợp nhiều DocumentPostProcessor theo thứ tự
+## 10. Combining Multiple DocumentPostProcessors in Order
 
-Các bước hậu xử lý không giao hoán. Ví dụ, nếu rerank trước khi loại version cũ, reranker phải xử lý nhiều candidate không được phép dùng. Nếu truncate trước khi rerank, bằng chứng tốt có thể bị cắt khỏi tập candidate quá sớm.
+Post-processing steps are not commutative. For example, if you rerank before removing old versions, the reranker must process many disallowed candidates. If you truncate before reranking, good evidence may be cut from the candidate set too early.
 
-Một chuỗi có thể phù hợp:
+A suitable sequence can be:
 
-1. Validate metadata và loại candidate không hợp lệ.
-2. Loại tài liệu sai version hoặc trạng thái hiệu lực.
-3. Deduplicate theo ID ổn định.
-4. Rerank phần candidate còn lại.
-5. Chọn đa dạng và giới hạn context.
+1. Validate metadata and drop invalid candidates.
+2. Drop documents with the wrong version or effective status.
+3. Deduplicate by stable ID.
+4. Rerank the remaining candidates.
+5. Select for diversity and enforce context limits.
 
 ```mermaid
 flowchart TD
@@ -335,13 +335,13 @@ flowchart TD
     G --> H[Context augmentation]
 ```
 
-Đây là thứ tự tham khảo. Nếu reranker phụ thuộc metadata hoặc cần nhiều candidate để đánh giá, có thể điều chỉnh. Tuy nhiên, kiểm soát quyền phải được thực thi trước khi bất kỳ nội dung nào được gửi ra dịch vụ ngoài.
+This is a reference order. If the reranker depends on metadata or needs many candidates to evaluate, it can be adjusted. However, access control must be enforced before any content is sent to an external service.
 
-## 11. Tích hợp DocumentPostProcessor với RetrievalAugmentationAdvisor
+## 11. Integrating DocumentPostProcessor with RetrievalAugmentationAdvisor
 
-Trong Spring AI RAG module, `RetrievalAugmentationAdvisor` điều phối các thành phần retrieval và augmentation. Có thể đăng ký một hoặc nhiều document post-processor trong cấu hình advisor để xử lý candidate trước khi đưa vào context.
+In the Spring AI RAG module, `RetrievalAugmentationAdvisor` coordinates retrieval and augmentation components. One or more document post-processors can be registered in the advisor configuration to process candidates before putting them into the context.
 
-Ví dụ cấu hình khái quát:
+General configuration example:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -386,13 +386,13 @@ class RagConfiguration {
 }
 ```
 
-Ví dụ minh họa cách tổ chức: retriever lấy một tập candidate lớn hơn context cuối; các processor lọc version, loại trùng và rerank trước khi advisor tạo context. Tên package, builder method, overload `documentPostProcessors(...)` và cách advisor gọi processor cần được kiểm tra với đúng release Spring AI trong BOM dự án.
+The example illustrates the organization: the retriever fetches a candidate set larger than the final context; the processors filter versions, deduplicate, and rerank before the advisor builds the context. Package names, builder methods, the `documentPostProcessors(...)` overload, and how the advisor invokes processors must be checked against the exact Spring AI release in the project's BOM.
 
-Nếu phiên bản chỉ nhận một danh sách processor hoặc yêu cầu một processor tổng hợp, có thể tạo composite `DocumentPostProcessor` để gọi các bước theo thứ tự. Hãy xác minh thứ tự thực thi được API bảo đảm, không dựa vào thứ tự khai báo bean nếu framework không cam kết.
+If a version only accepts a single processor list or requires one aggregate processor, you can create a composite `DocumentPostProcessor` to invoke the steps in order. Verify that the execution order is guaranteed by the API, rather than relying on bean declaration order if the framework does not guarantee it.
 
-## 12. Composite processor khi cần điều phối rõ ràng
+## 12. Composite Processor for Explicit Coordination
 
-Một composite processor cho phép ứng dụng định nghĩa thứ tự xử lý trong một nơi:
+A composite processor allows the application to define the processing order in one place:
 
 ```java
 import java.util.List;
@@ -426,154 +426,154 @@ public final class SequentialDocumentPostProcessor
 }
 ```
 
-Composite này truyền danh sách đầu ra của bước trước sang bước sau. Nó tạo snapshot bất biến ở ranh giới từng bước, giúp hạn chế processor thay đổi danh sách dùng chung. Trong production, cần kiểm tra đầu vào `null`, xử lý lỗi theo chính sách và quyết định rõ có cho phép một processor trả về danh sách rỗng hay không.
+This composite passes the output list of the previous step to the next step. It creates an immutable snapshot at each step boundary, helping prevent a processor from mutating a shared list. In production, check for `null` inputs, handle errors according to policy, and explicitly decide whether a processor is allowed to return an empty list.
 
-Không nên bọc quá nhiều bước vào một processor lớn khó quan sát. Có thể ghi metric riêng cho từng bước, chẳng hạn số document đầu vào/đầu ra, thời gian xử lý và số lượng bị loại theo lý do.
+Do not wrap too many steps into a single large processor that is hard to observe. You can record separate metrics for each step, such as input/output document counts, processing duration, and drop counts by reason.
 
-## 13. Bảo toàn citation và provenance
+## 13. Preserving Citations and Provenance
 
-Post-processor có thể đổi thứ tự hoặc loại bớt document, nhưng cần giữ khả năng truy ngược về tài liệu nguồn. Với mỗi document được giữ lại, metadata nên tiếp tục chứa:
+A post-processor can change the order or remove documents, but it must preserve traceability back to the source document. For each retained document, metadata should continue to contain:
 
-- `sourceDocumentId` và `sourceVersion`.
-- `chunkId` hoặc document ID ổn định.
-- `title`, `pageNumber`, `sectionPath` hoặc vị trí bản ghi.
-- `tenantId` và metadata quyền đã được backend xác định.
-- ID rerank hoặc trace liên quan nếu cần điều tra.
+- `sourceDocumentId` and `sourceVersion`.
+- `chunkId` or a stable document ID.
+- `title`, `pageNumber`, `sectionPath`, or record location.
+- `tenantId` and backend-determined permission metadata.
+- Rerank ID or relevant trace ID if investigation is needed.
 
-Không tạo citation từ điểm số hoặc thứ hạng. Điểm rerank cho biết mức liên quan, không cho biết tài liệu nào là nguồn có thẩm quyền. Citation cần được dựng từ metadata nguồn đáng tin cậy và phải kiểm tra quyền khi mở tài liệu.
+Do not construct citations from scores or ranks. The rerank score indicates relevance, not which document is the authoritative source. Citations must be built from trustworthy source metadata and permissions must be checked when opening the document.
 
-Nếu processor hợp nhất hai document trùng nội dung, hãy giữ danh sách nguồn hỗ trợ hoặc chọn một bản theo quy tắc có thể giải thích. Không ghi đè `sourceDocumentId` bằng ID khác khiến citation không còn khớp với bằng chứng.
+If a processor merges two duplicate-content documents, keep the list of supporting sources or choose one according to an explainable rule. Do not overwrite `sourceDocumentId` with another ID that causes the citation to no longer match the evidence.
 
-## 14. Bảo mật khi hậu xử lý
+## 14. Security During Post-Processing
 
-Post-processing là một điểm kiểm tra hữu ích, nhưng không thay thế các biện pháp bảo mật trước retrieval.
+Post-processing is a useful checkpoint, but it does not replace pre-retrieval security measures.
 
-- Áp dụng tenant và ACL filter tại retrieval dựa trên danh tính đã xác thực.
-- Không gửi document ngoài quyền đến reranker bên ngoài, kể cả khi sẽ loại nó sau đó.
-- Kiểm tra trạng thái thu hồi và version hiện hành trước khi đưa context vào prompt.
-- Không tin metadata do người tải tài liệu tự khai báo nếu nó ảnh hưởng đến quyền.
-- Hạn chế log nội dung đầy đủ; dùng ID, số lượng, score và lý do lọc khi phù hợp.
-- Coi text trong document là dữ liệu không đáng tin cậy, có thể chứa prompt injection.
+- Apply tenant and ACL filters at retrieval based on the authenticated identity.
+- Do not send unauthorized documents to an external reranker, even if they would be dropped afterward.
+- Check revocation status and current version before placing context into the prompt.
+- Do not trust metadata self-declared by the document uploader if it affects permissions.
+- Avoid logging full content; use IDs, counts, scores, and filter reasons where appropriate.
+- Treat text inside documents as untrusted data that may contain prompt injection.
 
-Nếu post-processor gọi dịch vụ reranker, cần xem xét nơi dữ liệu được gửi, retention của provider, vùng xử lý, credential và chính sách dữ liệu. Chỉ gửi các candidate mà người dùng hiện tại được phép sử dụng.
+If a post-processor calls a reranker service, evaluate where data is sent, provider retention, processing region, credentials, and data policies. Only send candidates that the current user is permitted to use.
 
-## 15. Xử lý lỗi và fallback
+## 15. Error Handling and Fallbacks
 
-Một processor có thể lỗi do metadata không hợp lệ, reranker timeout, provider rate limit hoặc lỗi lập trình. Ứng dụng cần quy định hành vi cho từng loại lỗi.
+A processor can fail due to invalid metadata, reranker timeout, provider rate limits, or programming bugs. The application needs to define behavior for each failure type.
 
-| Tình huống | Cách xử lý gợi ý |
+| Scenario | Suggested handling |
 |---|---|
-| Danh sách đầu vào rỗng | Trả danh sách rỗng, không gọi reranker |
-| Thiếu metadata tùy chọn | Bỏ qua bước phụ thuộc metadata hoặc loại document theo chính sách đã định nghĩa |
-| Metadata quyền thiếu hoặc sai | Fail closed hoặc từ chối candidate; không mặc định cấp quyền |
-| Reranker timeout | Dùng thứ tự retrieval ban đầu nếu chính sách cho phép và kết quả đã được lọc quyền |
-| Reranker trả thiếu document | Kiểm tra ID và chỉ giữ kết quả được ánh xạ đúng; ghi nhận lỗi từng phần |
-| Reranker trả score không hữu hạn | Loại score lỗi hoặc dùng fallback có ghi nhận |
-| Processor lỗi lập trình | Ghi lỗi và trả trạng thái có kiểm soát; không âm thầm bỏ qua kiểm tra bảo mật |
+| Empty input list | Return an empty list without calling the reranker |
+| Missing optional metadata | Skip metadata-dependent step or drop document per defined policy |
+| Missing or invalid permission metadata | Fail closed or reject candidate; never grant access by default |
+| Reranker timeout | Use initial retrieval order if policy allows and results are already permission-filtered |
+| Reranker returns missing documents | Verify IDs and keep only properly mapped results; log partial error |
+| Reranker returns non-finite score | Drop invalid score or use logged fallback |
+| Processor programming error | Log error and return controlled state; never silently bypass security checks |
 
-Fallback về thứ tự retrieval ban đầu có thể phù hợp khi reranker chỉ là cải thiện chất lượng. Không dùng fallback để bỏ qua bước kiểm tra ACL, version hoặc trạng thái thu hồi. Các kiểm tra bắt buộc về quyền và hiệu lực cần fail closed.
+Falling back to initial retrieval order can be appropriate when the reranker is only a quality enhancement. Do not use fallback to bypass ACL, version, or revocation checks. Mandatory permission and validity checks must fail closed.
 
-## 16. Kiểm thử DocumentPostProcessor
+## 16. Testing DocumentPostProcessor
 
-Nên kiểm thử từng processor độc lập và cả chuỗi tích hợp. Các trường hợp cần có:
+Each processor should be tested independently as well as in an integrated chain. Cases to cover:
 
-1. Danh sách rỗng và danh sách có một document.
-2. Nhiều document cùng `chunkId`.
-3. Document thiếu ID hoặc metadata bắt buộc.
-4. Tài liệu thuộc version cũ và version hiện hành.
-5. Hai document cùng nội dung nhưng thuộc nguồn khác nhau.
-6. Reranker thay đổi thứ hạng, trả score trùng hoặc không hợp lệ.
-7. Reranker timeout hoặc trả kết quả thiếu.
-8. Context vượt giới hạn số document hoặc token.
-9. Tenant không có quyền và tenant được phép.
-10. Citation sau hậu xử lý vẫn trỏ đúng nguồn và vị trí.
+1. Empty list and single-document list.
+2. Multiple documents with the same `chunkId`.
+3. Documents missing an ID or required metadata.
+4. Documents from an old version and the current version.
+5. Two documents with identical content belonging to different sources.
+6. Reranker changing rank order, returning tied scores, or returning invalid scores.
+7. Reranker timeout or returning incomplete results.
+8. Context exceeding document count or token limits.
+9. Unauthorized tenant and authorized tenant.
+10. Citations after post-processing still pointing to the right source and location.
 
-Ví dụ kiểm thử cho processor lọc version:
+Test example for the version-filtering processor:
 
 ```java
 @Test
 void removesDocumentsThatAreNotCurrent() {
     Document current = Document.builder()
         .id("policy:v4:chunk:1")
-        .text("Điều khoản hiện hành")
+        .text("Current clause")
         .metadata(Map.of("isCurrent", true))
         .build();
 
     Document old = Document.builder()
         .id("policy:v3:chunk:1")
-        .text("Điều khoản cũ")
+        .text("Old clause")
         .metadata(Map.of("isCurrent", false))
         .build();
 
     List<Document> result = processor.process(
-        new Query("Điều khoản hiện hành"),
+        new Query("Current clause"),
         List.of(current, old));
 
     assertThat(result).containsExactly(current);
 }
 ```
 
-Đây là ví dụ kiểm thử minh họa; constructor `Query`, builder `Document` và thư viện assertion cần khớp với phiên bản cùng test stack của dự án. Kiểm thử quan trọng là tài liệu cũ bị loại và tài liệu hiện hành được giữ lại.
+This is an illustrative test example; the `Query` constructor, `Document` builder, and assertion library must match your project's version and test stack. The key test is that the old document is removed and the current document is retained.
 
-## 17. Đánh giá chất lượng trước và sau post-processing
+## 17. Evaluating Quality Before and After Post-Processing
 
-Hậu xử lý có thể cải thiện thứ hạng và giảm nhiễu, nhưng cũng có thể làm mất bằng chứng. Nên so sánh candidate ban đầu với danh sách sau xử lý.
+Post-processing can improve ranking and reduce noise, but it can also drop evidence. Compare initial candidates with the post-processed list.
 
-| Chỉ số | Đo ở đâu | Ý nghĩa |
+| Metric | Where measured | Meaning |
 |---|---|---|
-| Recall@k | Sau retrieval và sau post-processing | Bằng chứng liên quan có còn trong top-k không |
-| Precision@k | Sau retrieval và sau post-processing | Tỷ lệ kết quả được giữ lại thực sự liên quan |
-| MRR / nDCG | Sau reranking | Bằng chứng phù hợp có được đẩy lên thứ hạng cao không |
-| Duplicate rate | Trước và sau deduplication | Mức giảm kết quả trùng |
-| Context utilization | Sau context selection | Ngân sách token được dùng cho bằng chứng hữu ích đến đâu |
-| Citation accuracy | Sau generation | Citation có trỏ đúng nguồn hỗ trợ nhận định không |
-| Latency / cost | Từng processor và toàn request | Chi phí bổ sung do hậu xử lý |
+| Recall@k | After retrieval and after post-processing | Whether relevant evidence remains in the top-k |
+| Precision@k | After retrieval and after post-processing | Proportion of retained results that are truly relevant |
+| MRR / nDCG | After reranking | Whether relevant evidence is pushed to higher ranks |
+| Duplicate rate | Before and after deduplication | Reduction in duplicate results |
+| Context utilization | After context selection | How well the token budget is spent on useful evidence |
+| Citation accuracy | After generation | Whether citations point to the right source supporting the claim |
+| Latency / cost | Per processor and per request | Additional overhead introduced by post-processing |
 
-Nên tạo tập câu hỏi có nhãn các chunk hỗ trợ. So sánh baseline chỉ dùng vector retrieval với cấu hình có filtering, dedup, reranking hoặc diversity selection. Không chỉ đo câu trả lời cuối vì một prompt hoặc model tốt có thể che đi vấn đề retrieval.
+Create a question set labeled with supporting chunks. Compare a vector-retrieval-only baseline against configurations with filtering, dedup, reranking, or diversity selection. Do not measure only the final answer, because a strong prompt or model can mask retrieval issues.
 
-## 18. Quan sát pipeline
+## 18. Observing the Pipeline
 
-Mỗi processor nên phát ra số liệu tối thiểu để biết tác động của nó:
+Each processor should emit minimal metrics to reveal its impact:
 
-- Tên processor và phiên bản cấu hình.
-- Số document đầu vào và đầu ra.
-- Số document bị loại theo từng lý do.
-- Thời gian xử lý và timeout.
-- Số lần gọi reranker, token hoặc chi phí nếu có.
-- Số document không có metadata nguồn hoặc ID hợp lệ.
-- Số candidate vượt ngưỡng score và số document cuối cùng đưa vào context.
+- Processor name and configuration version.
+- Input and output document counts.
+- Number of documents dropped by reason.
+- Processing latency and timeouts.
+- Reranker call count, tokens, or cost if applicable.
+- Number of documents lacking valid source metadata or ID.
+- Number of candidates passing the score threshold and final documents placed in context.
 
-Gắn `requestId`, query ID và trace ID để nối các bước retrieval, post-processing và generation. Không ghi toàn bộ nội dung tài liệu hoặc prompt nhạy cảm vào log mặc định. Khi cần điều tra, ưu tiên ID document, hash nội dung, metadata tối thiểu và score.
+Attach `requestId`, query ID, and trace ID to correlate retrieval, post-processing, and generation steps. Do not write full document contents or sensitive prompts to default logs. When investigation is needed, prefer document IDs, content hashes, minimal metadata, and scores.
 
-Nếu số candidate đầu vào cao nhưng đầu ra thường chỉ còn một document, hãy kiểm tra lại `topK`, query expansion và threshold. Có thể retrieval đang lấy quá nhiều nhiễu hoặc post-processor đang lọc quá mạnh. Nếu reranker cải thiện MRR nhưng làm p95 tăng vượt mục tiêu, hãy cân nhắc giảm số candidate hoặc dùng reranker nhỏ hơn.
+If the input candidate count is high but the output often leaves only one document, recheck `topK`, query expansion, and thresholds. Retrieval may be pulling too much noise or the post-processor may be filtering too aggressively. If a reranker improves MRR but pushes p95 above target, consider reducing candidate count or using a smaller reranker.
 
-## 19. Những nhầm lẫn thường gặp
+## 19. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác |
+| Misconception | Accurate understanding |
 |---|---|
-| DocumentPostProcessor thay thế DocumentRetriever | Retriever tìm candidate; post-processor xử lý candidate đã có |
-| Reranker có thể tìm tài liệu không nằm trong candidate | Reranker chỉ xếp hạng tập đầu vào; recall vẫn phụ thuộc retrieval |
-| Similarity score và rerank score cùng thang đo | Hai điểm có thể được tính khác nhau và không thể so sánh trực tiếp |
-| Loại trùng chỉ cần so sánh text | Cần giữ phân biệt nguồn, version và vị trí; nội dung giống nhau có thể thuộc hai tài liệu hợp lệ |
-| Lọc ACL sau reranking là đủ | Candidate ngoài quyền không được gửi đến dịch vụ reranker hoặc prompt ngay từ đầu |
-| Giữ topK là đủ kiểm soát context | Cần giới hạn token vì độ dài document khác nhau |
-| Processor được phép sửa metadata nguồn tùy ý | Metadata nguồn và citation phải được bảo toàn, thay đổi cần có quy tắc rõ |
-| Hậu xử lý càng mạnh càng tốt | Lọc quá mức có thể làm giảm recall và loại mất bằng chứng |
+| DocumentPostProcessor replaces DocumentRetriever | The retriever finds candidates; the post-processor refines existing candidates |
+| A reranker can find documents not in the candidate set | A reranker only ranks its input set; recall still depends on retrieval |
+| Similarity scores and rerank scores share the same scale | The two scores may be computed differently and cannot be compared directly |
+| Deduplication only needs text comparison | You must distinguish source, version, and location; identical text may belong to two valid documents |
+| Filtering ACLs after reranking is enough | Unauthorized candidates must not be sent to a reranker service or prompt in the first place |
+| Keeping topK is enough to control context | Token limits are needed because document lengths vary |
+| Processors can freely modify source metadata | Source and citation metadata must be preserved; changes require clear rules |
+| More aggressive post-processing is always better | Over-filtering can lower recall and discard evidence |
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- [ ] Đã xác định vị trí post-processing sau retrieval và trước context augmentation.
-- [ ] Đã xác định candidate set có được hợp nhất từ nhiều query trước khi xử lý không.
-- [ ] Mỗi processor có trách nhiệm và thứ tự thực thi rõ ràng.
-- [ ] Có xử lý danh sách rỗng, metadata thiếu và ID không hợp lệ.
-- [ ] Deduplicate dựa trên ID nguồn/chunk ổn định.
-- [ ] Reranker chỉ nhận candidate đã qua kiểm soát quyền.
-- [ ] Có giới hạn candidate, số document và token context.
-- [ ] Giữ nguyên source ID, version, page/section và metadata citation.
-- [ ] Có timeout, fallback và xử lý lỗi cho dịch vụ hậu xử lý bên ngoài.
-- [ ] Các kiểm tra bảo mật bắt buộc không bị bỏ qua khi fallback.
-- [ ] Đã đánh giá Recall@k, Precision@k, MRR/nDCG và citation accuracy.
-- [ ] Đã theo dõi latency, candidate count, số document bị loại và chi phí.
-- [ ] Đã kiểm thử version cũ, dữ liệu trùng, tenant và prompt injection.
+- [ ] Positioned post-processing after retrieval and before context augmentation.
+- [ ] Determined whether candidate sets from multiple queries are merged before processing.
+- [ ] Each processor has a clear responsibility and execution order.
+- [ ] Handles empty lists, missing metadata, and invalid IDs.
+- [ ] Deduplicates based on stable source/chunk IDs.
+- [ ] Reranker receives only candidates that have passed access control.
+- [ ] Enforces candidate, document count, and context token limits.
+- [ ] Preserves source ID, version, page/section, and citation metadata.
+- [ ] Configures timeouts, fallbacks, and error handling for external post-processing services.
+- [ ] Mandatory security checks are never bypassed during fallback.
+- [ ] Evaluated Recall@k, Precision@k, MRR/nDCG, and citation accuracy.
+- [ ] Tracked latency, candidate count, dropped document count, and cost.
+- [ ] Tested old versions, duplicate data, tenant isolation, and prompt injection.
 
-`DocumentPostProcessor` nằm sau bước tìm kiếm tài liệu và trước khi các đoạn được đưa vào context cho chat model. Nó giúp ứng dụng lọc candidate không phù hợp, loại trùng, xếp hạng lại và chọn nội dung trong ngân sách. Hãy giữ retrieval chịu trách nhiệm tìm đủ bằng chứng, để post-processing tinh lọc tập kết quả, đồng thời bảo toàn metadata nguồn và thực thi quyền truy cập trước khi nội dung đi vào bất kỳ dịch vụ bên ngoài hoặc prompt nào.
+`DocumentPostProcessor` sits after document search and before passages are placed into the context for the chat model. It helps the application filter out unsuitable candidates, deduplicate, rerank, and select content within budget. Keep retrieval responsible for finding sufficient evidence, let post-processing refine the result set, and preserve source metadata while enforcing access permissions before content enters any external service or prompt.

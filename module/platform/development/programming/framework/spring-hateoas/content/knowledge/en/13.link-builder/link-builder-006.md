@@ -1,20 +1,20 @@
-# Path variable
+# Path variables
 
-Trong REST API, URI của một tài nguyên đơn lẻ thường chứa định danh ở phần path. Ví dụ, /api/orders/42 tham chiếu đến đơn hàng có mã 42; /api/orders/42/items/3 tham chiếu đến dòng hàng số 3 thuộc đơn hàng 42. Spring MVC nhận các đoạn định danh này bằng annotation PathVariable.
+In a REST API, the URI of a single resource typically includes an identifier in the path. For example, /api/orders/42 references order 42; /api/orders/42/items/3 references item 3 belonging to order 42. Spring MVC binds these identifier segments using the PathVariable annotation.
 
-Khi dùng Spring HATEOAS, server cần tạo các liên kết đến tài nguyên dựa trên cùng mapping của controller. WebMvcLinkBuilder cung cấp linkTo(...) và methodOn(...) để xây URI từ phương thức controller. Cách này giúp link được tạo theo mapping thực tế, bao gồm đường dẫn cấp lớp, đường dẫn cấp phương thức và giá trị path variable.
+When using Spring HATEOAS, the server needs to create links to resources based on those same controller mappings. WebMvcLinkBuilder provides linkTo(...) and methodOn(...) to build URIs from controller methods. This ensures links are constructed from actual mappings, including class-level paths, method-level paths, and path variable values.
 
-Bài học này tập trung vào cách tạo link cho một hoặc nhiều path variable, cách kết hợp RequestMapping với GetMapping, cách dùng link builder trong assembler và cách kiểm thử URI được sinh ra.
+This lesson focuses on building links for one or more path variables, combining RequestMapping with GetMapping, using link builders in assemblers, and testing the generated URIs.
 
-## 1. Path variable trong REST và Spring MVC
+## 1. Path variables in REST and Spring MVC
 
-Path variable là một phần của path trong URI, thường dùng để nhận diện tài nguyên. Ví dụ:
+A path variable is part of the URI path, commonly used to identify a resource. For example:
 
 ~~~http
 GET /api/orders/42
 ~~~
 
-Trong controller, đoạn 42 được ánh xạ vào tham số:
+In the controller, the segment 42 is mapped to a parameter:
 
 ~~~java
 @GetMapping("/{orderId}")
@@ -23,9 +23,9 @@ public OrderDto one(@PathVariable("orderId") Long orderId) {
 }
 ~~~
 
-@PathVariable("orderId") yêu cầu Spring MVC lấy giá trị từ biến orderId trong mapping và chuyển đổi sang kiểu Long. Tên trong annotation phải khớp với placeholder của đường dẫn. Có thể bỏ tên trong annotation nếu tên tham số Java được giữ và có thể khám phá tại runtime, nhưng khai báo tường minh thường giúp mapping dễ đọc và ít phụ thuộc cấu hình biên dịch.
+@PathVariable("orderId") tells Spring MVC to extract the value from the orderId variable in the mapping and convert it to Long. The name in the annotation must match the path placeholder. The annotation name can be omitted if Java parameter names are preserved and discoverable at runtime, but declaring it explicitly generally makes mappings easier to read and less dependent on compiler configuration.
 
-Một controller thường kết hợp mapping ở cấp lớp và cấp phương thức:
+A controller typically combines class-level and method-level mappings:
 
 ~~~java
 @RestController
@@ -41,28 +41,28 @@ public class OrderController {
 }
 ~~~
 
-Spring kết hợp hai mapping thành đường dẫn /api/orders/{orderId}. Khi client gọi /api/orders/42, tham số orderId nhận giá trị 42.
+Spring combines both mappings into the path /api/orders/{orderId}. When a client calls /api/orders/42, the orderId parameter receives the value 42.
 
-## 2. Vì sao link nên được tạo từ mapping của controller?
+## 2. Why should links be generated from controller mappings?
 
-Nếu assembler tự nối chuỗi:
+If an assembler manually concatenates strings:
 
 ~~~java
 String href = "/api/orders/" + orderId;
 ~~~
 
-thì đường dẫn bị lặp lại ở nhiều nơi. Khi endpoint đổi từ /api/orders/{orderId} thành /api/purchases/{orderId}, các chuỗi cũ trong assembler có thể không được cập nhật. Tương tự, nếu controller có context path hoặc mapping cấp lớp khác nhau theo cấu hình, chuỗi tự ghép có thể không còn chính xác.
+then the path is duplicated across multiple places. When an endpoint changes from /api/orders/{orderId} to /api/purchases/{orderId}, old strings inside assemblers may be missed. Similarly, if a controller has a context path or class-level mapping that varies by configuration, manually concatenated strings may become inaccurate.
 
-Spring HATEOAS cho phép tham chiếu trực tiếp phương thức controller để lấy mapping. Khi mapping thay đổi, link builder sử dụng mapping mới mà không cần sao chép lại đường dẫn trong assembler.
+Spring HATEOAS lets you reference controller methods directly to resolve mappings. When a mapping changes, the link builder uses the new mapping without duplicating paths inside the assembler.
 
-Hai phương thức thường dùng:
+Two commonly used methods:
 
-| Phương thức | Vai trò |
+| Method | Role |
 | --- | --- |
-| linkTo(...) | Tạo builder từ controller, phương thức controller hoặc URI đã xác định |
-| methodOn(...) | Tạo proxy để tham chiếu lời gọi phương thức controller và các tham số của nó |
+| linkTo(...) | Creates a builder from a controller, controller method, or resolved URI |
+| methodOn(...) | Creates a proxy to reference a controller method invocation and its arguments |
 
-Với path variable, mẫu phổ biến là:
+For path variables, the common pattern is:
 
 ~~~java
 linkTo(methodOn(OrderController.class)
@@ -70,13 +70,13 @@ linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-methodOn(OrderController.class) tạo proxy tham chiếu đến controller. Lời gọi .one(orderId) cung cấp phương thức và giá trị tham số để Spring HATEOAS xác định mapping. linkTo(...) tạo link builder từ thông tin đó; withSelfRel() gắn quan hệ self cho link.
+methodOn(OrderController.class) creates a proxy referencing the controller. Calling .one(orderId) provides the method and argument value so Spring HATEOAS can resolve the mapping. linkTo(...) creates a link builder from that information; withSelfRel() attaches the self relation to the link.
 
-Lời gọi phương thức trên proxy không thực thi logic nghiệp vụ của controller. Nó được dùng để xác định mapping và tham số đường dẫn.
+Calling a method on the proxy does not execute the controller's business logic. It is only used to resolve the mapping and path arguments.
 
-## 3. Tạo link cho một path variable
+## 3. Creating a link for a single path variable
 
-Giả sử controller có endpoint chi tiết:
+Suppose a controller has a detail endpoint:
 
 ~~~java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -98,7 +98,7 @@ public class OrderController {
 }
 ~~~
 
-Assembler tạo link self:
+Assembler creating the self link:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -126,7 +126,7 @@ public class OrderModelAssembler {
 }
 ~~~
 
-Nếu order.id() bằng 42, link được tạo sẽ trỏ đến /api/orders/42 trên origin của request hiện tại. Khi HAL được cấu hình, response có thể chứa:
+If order.id() equals 42, the generated link points to /api/orders/42 on the current request's origin. When HAL is configured, the response may contain:
 
 ~~~json
 {
@@ -141,11 +141,11 @@ Nếu order.id() bằng 42, link được tạo sẽ trỏ đến /api/orders/42
 }
 ~~~
 
-Địa chỉ tuyệt đối trong ví dụ phụ thuộc vào request, cấu hình ứng dụng và proxy phía trước. Không nên hard-code hostname vào assembler.
+The absolute address in the example depends on the request, application configuration, and any upstream proxy. Never hardcode hostnames inside assemblers.
 
-## 4. Kết hợp nhiều path variable
+## 4. Combining multiple path variables
 
-Một endpoint có thể chứa nhiều biến đường dẫn. Ví dụ:
+An endpoint can contain multiple path variables. For example:
 
 ~~~java
 @GetMapping("/{orderId}/items/{itemId}")
@@ -158,7 +158,7 @@ public EntityModel<OrderItemDto> item(
 }
 ~~~
 
-Mapping đầy đủ là /api/orders/{orderId}/items/{itemId}. Để tạo link đến dòng hàng cụ thể, truyền cả hai giá trị cho phương thức controller:
+The full mapping is /api/orders/{orderId}/items/{itemId}. To build a link to a specific order item, pass both values to the controller method:
 
 ~~~java
 Link itemLink = linkTo(methodOn(OrderController.class)
@@ -166,15 +166,15 @@ Link itemLink = linkTo(methodOn(OrderController.class)
         .withSelfRel();
 ~~~
 
-Nếu order.id() bằng 42 và item.id() bằng 3, URI kết quả tương ứng là:
+If order.id() equals 42 and item.id() equals 3, the corresponding resulting URI is:
 
 ~~~text
 /api/orders/42/items/3
 ~~~
 
-Thứ tự đối số truyền vào methodOn(...).item(...) phải khớp với thứ tự tham số của phương thức Java. Tên biến trong @PathVariable xác định placeholder mà Spring MVC ánh xạ; vị trí đối số xác định giá trị truyền cho từng tham số khi link builder dựng URI.
+The order of arguments passed to methodOn(...).item(...) must match the Java method parameter order. The variable name in @PathVariable determines which placeholder Spring MVC maps; the argument position determines which value is passed to each parameter when the link builder constructs the URI.
 
-Khi phương thức có nhiều path variable, nên dùng tên annotation tường minh:
+When a method has multiple path variables, use explicit annotation names:
 
 ~~~java
 @GetMapping("/{customerId}/orders/{orderId}")
@@ -182,15 +182,15 @@ public EntityModel<OrderDto> customerOrder(
         @PathVariable("customerId") Long customerId,
         @PathVariable("orderId") Long orderId
 ) {
-    // Xử lý yêu cầu.
+    // Handle request.
 }
 ~~~
 
-Điều này giúp tránh nhầm lẫn giữa các placeholder có kiểu dữ liệu giống nhau.
+This helps prevent confusion between placeholders of the same data type.
 
-## 5. Tổ chức controller và assembler hoàn chỉnh
+## 5. Organizing a complete controller and assembler
 
-Ví dụ dưới đây kết hợp endpoint đơn hàng, collection dòng hàng và endpoint chi tiết dòng hàng:
+The example below combines the order endpoint, the order items collection, and the item detail endpoint:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -263,7 +263,7 @@ public class OrderController {
 }
 ~~~
 
-Assembler của dòng hàng có thể tạo các liên kết:
+The order item assembler can build these links:
 
 ~~~java
 import static org.springframework.hateoas.server.mvc.WebMvcLinkBuilder.linkTo;
@@ -293,13 +293,13 @@ public class OrderItemModelAssembler {
 }
 ~~~
 
-Các kiểu Order, OrderItem, DTO, service và assembler được giả định đã được khai báo trong ứng dụng. Trong dự án Java, mỗi kiểu public được đặt trong file nguồn riêng. Ví dụ tập trung vào cách tạo link theo mapping và path variable.
+The Order, OrderItem, DTO, service, and assembler types are assumed to be declared in the application. In a Java project, each public type resides in its own source file. The example focuses on generating links from mappings and path variables.
 
-Trong assembler, item.orderId() được truyền vào biến orderId, còn item.id() được truyền vào itemId. Link self trỏ đến dòng hàng; link order trỏ về đơn hàng cha. Client có thể điều hướng theo relation mà không cần tự ghép URI.
+In the assembler, item.orderId() is passed to the orderId variable, and item.id() is passed to itemId. The self link points to the line item; the order link points back to the parent order. Clients can navigate via relations without constructing URIs manually.
 
-## 6. Tạo link với linkTo(Class).slash(...)
+## 6. Creating links with linkTo(Class).slash(...)
 
-Với đường dẫn đơn giản, Spring HATEOAS cũng cho phép tạo builder từ controller class rồi nối thêm một path segment:
+For simple paths, Spring HATEOAS also lets you create a builder from the controller class and append a path segment:
 
 ~~~java
 Link orderLink = linkTo(OrderController.class)
@@ -307,34 +307,34 @@ Link orderLink = linkTo(OrderController.class)
         .withSelfRel();
 ~~~
 
-Nếu controller có @RequestMapping("/api/orders"), link trên tạo URI dựa trên mapping cấp lớp rồi thêm mã đơn hàng. Cách này ngắn gọn khi chỉ cần thêm một đoạn path vào mapping gốc.
+If the controller has @RequestMapping("/api/orders"), the link above creates a URI based on the class-level mapping and appends the order ID. This is concise when you only need to append a single path segment to the root mapping.
 
-So sánh hai cách:
+Comparing both approaches:
 
-| Cách tạo | Điểm mạnh | Khi nên dùng |
+| Approach | Strength | When to use |
 | --- | --- | --- |
-| linkTo(methodOn(...).one(id)) | Theo mapping cụ thể của phương thức, gồm cả path variable | Endpoint có mapping rõ ràng hoặc nhiều biến |
-| linkTo(Controller.class).slash(id) | Ngắn gọn, thêm segment vào mapping cấp lớp | Đường dẫn đơn giản được xây từ base mapping |
+| linkTo(methodOn(...).one(id)) | Follows the method's specific mapping, including path variables | Endpoints with explicit mappings or multiple variables |
+| linkTo(Controller.class).slash(id) | Concise, appends a segment to the class-level mapping | Simple paths built from a base mapping |
 
-Với endpoint có nhiều biến, mapping lồng nhau hoặc cần bám sát chữ ký phương thức, methodOn thường rõ ràng hơn. Cách slash không tự biết tham số nào thuộc endpoint nào; người viết chịu trách nhiệm bảo đảm thứ tự segment đúng với hợp đồng.
+For endpoints with multiple variables, nested mappings, or where adherence to method signatures matters, methodOn is usually clearer. The slash approach has no awareness of which parameter belongs to which endpoint; the author is responsible for ensuring segment order matches the contract.
 
-## 7. Path variable và query parameter là hai phần khác nhau
+## 7. Path variables and query parameters are two different parts
 
-Path variable là thành phần của đường dẫn:
+A path variable is a component of the path:
 
 ~~~text
 /api/orders/42
 ~~~
 
-Query parameter là dữ liệu sau dấu ?:
+A query parameter is data after the ? mark:
 
 ~~~text
 /api/orders?status=PENDING&page=0
 ~~~
 
-Trong Spring MVC, path variable dùng @PathVariable; query parameter dùng @RequestParam. Khi tạo link, methodOn có thể tham chiếu đến cả hai loại tham số theo mapping, nhưng cần xác định đúng tham số nào nằm trong path và tham số nào nằm trong query.
+In Spring MVC, path variables use @PathVariable; query parameters use @RequestParam. When building links, methodOn can reference both parameter types via mappings, but you must distinguish which parameters belong in the path and which belong in the query.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.web.bind.annotation.RequestParam;
@@ -345,11 +345,11 @@ public CollectionModel<EntityModel<OrderItemDto>> items(
         @RequestParam(required = false) Integer page,
         @RequestParam(required = false) Integer size
 ) {
-    // Trả collection dòng hàng theo trang.
+    // Return paginated collection of order items.
 }
 ~~~
 
-Khi tạo link đến collection:
+When creating a link to the collection:
 
 ~~~java
 Link itemsLink = linkTo(methodOn(OrderController.class)
@@ -357,36 +357,36 @@ Link itemsLink = linkTo(methodOn(OrderController.class)
         .withRel("items");
 ~~~
 
-Các giá trị null cho query parameter tùy chọn có thể được dùng để tạo link template trong các trường hợp phù hợp với cơ chế mapping và phiên bản Spring HATEOAS. Cần kiểm tra href và cờ templated trong response thực tế. Nếu chỉ muốn tạo link đến một trang cụ thể, truyền các giá trị page và size cụ thể.
+Passing null for optional query parameters can produce a templated link where supported by the mapping mechanism and Spring HATEOAS version. Inspect the actual href and templated flag in the response. If you only want a link to a specific page, pass concrete page and size values.
 
-## 8. Mã hóa giá trị path variable
+## 8. Encoding path variable values
 
-Giá trị path variable có thể chứa ký tự cần mã hóa. Không nên nối chuỗi URI thủ công vì ký tự như /, ?, # hoặc % có thể làm thay đổi cấu trúc URI.
+Path variable values may contain characters that require encoding. Never manually concatenate URI strings, because characters like /, ?, #, or % can alter the URI structure.
 
-Khi dùng linkTo(methodOn(...)), Spring HATEOAS kết hợp mapping và giá trị tham số để dựng URI. Hãy truyền giá trị thô đúng kiểu dữ liệu và để cơ chế URI builder xử lý việc mở rộng, thay vì tự percent-encode trước rồi có nguy cơ mã hóa hai lần.
+When using linkTo(methodOn(...)), Spring HATEOAS combines the mapping and parameter values to construct the URI. Pass raw values of the proper data type and let the URI builder handle expansion, rather than percent-encoding beforehand and risking double encoding.
 
-Với định danh số như Long, việc tạo link khá đơn giản. Nếu định danh là chuỗi có dấu cách hoặc ký tự Unicode, cần có kiểm thử cho giá trị thực tế và xác nhận URI được tạo có thể được phân tích đúng khi client theo liên kết.
+With numeric identifiers like Long, link generation is straightforward. If an identifier is a string with spaces or Unicode characters, test with realistic values and confirm the generated URI parses properly when a client follows the link.
 
-Path variable cũng cần có quy tắc nghiệp vụ rõ ràng. Việc URI được tạo thành công không đảm bảo tài nguyên tồn tại. Service vẫn phải kiểm tra mã định danh và trả lỗi thích hợp nếu không tìm thấy tài nguyên.
+Path variables also require clear business validation. Successfully generating a URI does not guarantee the resource exists. The service must still validate the identifier and return an appropriate error if the resource is not found.
 
-## 9. Xử lý base path, context path và reverse proxy
+## 9. Handling base paths, context paths, and reverse proxies
 
-Ứng dụng có thể chạy với context path, chẳng hạn /store, hoặc đứng sau reverse proxy với một host và scheme công khai khác với địa chỉ nội bộ. Link được tạo cần phản ánh địa chỉ mà client có thể truy cập.
+An application may run under a context path such as /store, or sit behind a reverse proxy with a public host and scheme different from the internal address. Generated links must reflect the address reachable by clients.
 
-Một số điểm cần cấu hình đúng:
+Key items to configure properly:
 
-- Mapping cấp lớp và cấp phương thức phải phản ánh endpoint thực tế.
-- Context path của ứng dụng cần được tính vào URI khi framework tạo link.
-- Nếu proxy thay đổi scheme, host hoặc prefix, ứng dụng cần xử lý forwarded headers theo cấu hình triển khai.
-- Không cố định hostname và port trong assembler.
+- Class-level and method-level mappings must reflect the actual endpoints.
+- The application's context path must be factored into URIs when the framework builds links.
+- If a proxy changes the scheme, host, or prefix, the application must process forwarded headers according to the deployment setup.
+- Do not hardcode hostnames and ports inside assemblers.
 
-Ví dụ, ứng dụng nội bộ có thể lắng nghe HTTP trên một cổng riêng, trong khi client truy cập qua HTTPS tại api.example.com. Nếu forwarded headers không được xử lý đúng, link tuyệt đối có thể mang scheme hoặc host nội bộ. Cần kiểm thử link trong môi trường proxy tương ứng.
+For example, an internal application might listen on HTTP on a dedicated port, while clients connect via HTTPS at api.example.com. If forwarded headers are not processed correctly, absolute links may expose the internal scheme or host. Test links in an environment matching the proxy setup.
 
-## 10. Kiểm thử link có path variable bằng MockMvc
+## 10. Testing links with path variables using MockMvc
 
-Kiểm thử nên xác nhận endpoint nhận đúng path variable và link được tạo trỏ về đúng mapping.
+Tests should verify that the endpoint accepts the path variable properly and that generated links point to the right mapping.
 
-Ví dụ:
+Example:
 
 ~~~java
 import static org.mockito.Mockito.when;
@@ -432,9 +432,9 @@ class OrderControllerTest {
 }
 ~~~
 
-Đây là ví dụ test slice. Các kiểu Order, OrderDto, OrderService, controller và assembler cần khớp với package của ứng dụng. @Import đăng ký assembler trong @WebMvcTest; service được mock để kiểm soát kết quả.
+This is a test slice example. The Order, OrderDto, OrderService, controller, and assembler types must match the application's package structure. @Import registers the assembler in @WebMvcTest; the service is mocked to control the result.
 
-Với endpoint có hai path variable, nên kiểm tra cả hai giá trị trong link:
+For endpoints with two path variables, verify both values in the link:
 
 ~~~java
 mockMvc.perform(get("/api/orders/42/items/3")
@@ -446,37 +446,37 @@ mockMvc.perform(get("/api/orders/42/items/3")
             )));
 ~~~
 
-Nên bổ sung các trường hợp:
+Additional scenarios to cover:
 
-- Path variable hợp lệ được chuyển đổi đúng kiểu dữ liệu.
-- Giá trị không hợp lệ trả về lỗi chuyển đổi theo hợp đồng HTTP.
-- Resource không tồn tại trả về 404 Not Found.
-- Link self chứa đúng định danh của resource.
-- Link quan hệ đến resource cha giữ đúng path variable của cha.
-- Context path và forwarded headers tạo URI công khai đúng trong môi trường triển khai.
+- Valid path variables are converted to the expected data types.
+- Invalid values return conversion errors per the HTTP contract.
+- Missing resources return 404 Not Found.
+- Self links contain the resource's exact identifier.
+- Relation links to parent resources preserve the parent's path variable.
+- Context paths and forwarded headers produce accurate public URIs in deployment environments.
 
-Ưu tiên kiểm tra phần path hoặc quan hệ link thay vì khóa toàn bộ hostname và cổng trong test. Host có thể khác giữa môi trường phát triển, kiểm thử và production.
+Prefer checking the path portion or link relations rather than locking down the entire hostname and port in tests. Hosts can vary across development, testing, and production environments.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-**Tên placeholder không khớp @PathVariable.** Mapping dùng {orderId} nhưng annotation lại trỏ đến id có thể khiến Spring không ánh xạ được tham số. Hãy đặt tên tường minh và nhất quán.
+**Placeholder name does not match @PathVariable.** A mapping using {orderId} while the annotation references id can prevent Spring from binding the parameter. Keep names explicit and consistent.
 
-**Truyền nhầm thứ tự biến cho methodOn.** Khi phương thức có nhiều path variable cùng kiểu, compiler không phát hiện việc đảo hai đối số. Hãy đối chiếu chữ ký phương thức và dùng tên tham số rõ nghĩa.
+**Passing variables in the wrong order to methodOn.** When a method has multiple path variables of the same type, the compiler will not catch swapped arguments. Cross-check the method signature and use descriptive parameter names.
 
-**Tự ghép chuỗi URL trong assembler.** Đường dẫn bị lặp lại và dễ lỗi khi mapping thay đổi. Dùng linkTo(methodOn(...)) để tạo link theo mapping.
+**Manual URL string concatenation in assemblers.** Paths become duplicated and break easily when mappings change. Use linkTo(methodOn(...)) to generate links from mappings.
 
-**Dùng slash cho endpoint phức tạp mà không kiểm tra kết quả.** slash chỉ nối thêm segment vào builder. Với nhiều biến hoặc mapping lồng nhau, dùng methodOn để tham chiếu chính xác phương thức.
+**Using slash for complex endpoints without checking the result.** slash simply appends segments to the builder. With multiple variables or nested mappings, use methodOn to reference the exact method.
 
-**Hard-code host hoặc context path.** Link có thể sai khi ứng dụng chạy sau proxy hoặc thay đổi môi trường. Dùng cơ chế tạo link theo request và cấu hình forwarded headers.
+**Hardcoding host or context path.** Links can break when the application runs behind a proxy or changes environments. Use request-based link generation and configure forwarded headers.
 
-**Mã hóa giá trị trước khi đưa vào link builder.** Việc mã hóa hai lần có thể khiến định danh thay đổi. Truyền giá trị thô và để URI builder xử lý theo ngữ cảnh.
+**Encoding values before passing them to the link builder.** Double encoding can corrupt identifiers. Pass raw values and let the URI builder handle context-appropriate encoding.
 
-**Cho rằng link chứng minh tài nguyên tồn tại hoặc người dùng có quyền truy cập.** Link chỉ mô tả đích điều hướng. Service vẫn phải kiểm tra tồn tại, quyền và quy tắc nghiệp vụ khi nhận request.
+**Assuming a link proves a resource exists or the user has access.** Links only describe navigation targets. Services must still validate existence, authorization, and business rules on incoming requests.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-@PathVariable ánh xạ placeholder trong path của Spring MVC vào tham số phương thức. Spring HATEOAS dùng WebMvcLinkBuilder.linkTo(methodOn(Controller.class).method(pathValue)) để tạo liên kết dựa trên mapping controller và giá trị path variable. Với nhiều biến, truyền đủ giá trị theo đúng thứ tự tham số của phương thức.
+@PathVariable maps placeholders in Spring MVC paths to method parameters. Spring HATEOAS uses WebMvcLinkBuilder.linkTo(methodOn(Controller.class).method(pathValue)) to construct links based on controller mappings and path variable values. With multiple variables, pass all values in the exact parameter order of the method.
 
-linkTo(Controller.class).slash(id) là cách ngắn gọn để nối một segment vào mapping cấp lớp; với endpoint phức tạp, methodOn thường rõ ràng hơn vì tham chiếu trực tiếp đến phương thức và chữ ký của nó. Query parameter được xử lý bằng @RequestParam, khác với path variable, dù cả hai có thể tham gia tạo link.
+linkTo(Controller.class).slash(id) is a concise way to append a segment to a class-level mapping; for complex endpoints, methodOn is usually clearer because it directly references the method and its signature. Query parameters are handled via @RequestParam, distinct from path variables, though both can participate in link building.
 
-Hãy giữ tên placeholder và annotation nhất quán, tránh tự ghép URI, kiểm soát encoding và cấu hình forwarded headers khi chạy sau proxy. Kiểm thử link self và các link quan hệ để xác nhận mọi path variable được đưa vào đúng vị trí và client có thể điều hướng theo URI mà server công bố.
+Keep placeholder and annotation names consistent, avoid manual URI concatenation, handle encoding properly, and configure forwarded headers when running behind a proxy. Test self links and relation links to confirm all path variables are placed accurately and clients can navigate via the URIs published by the server.

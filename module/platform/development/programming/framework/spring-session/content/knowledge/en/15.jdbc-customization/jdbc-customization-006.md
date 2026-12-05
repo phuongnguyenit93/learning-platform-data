@@ -1,49 +1,49 @@
-# DataSource riêng cho phiên và @SpringSessionDataSource
+# Dedicated Session DataSource and @SpringSessionDataSource
 
-Một ứng dụng Spring thường có nhiều loại dữ liệu với tải và yêu cầu vận hành khác nhau. Dữ liệu nghiệp vụ có thể nằm trong database chính, trong khi session HTTP được lưu bằng Spring Session JDBC. Khi cả hai dùng chung một `DataSource`, request nghiệp vụ và thao tác đọc/ghi session cùng cạnh tranh connection pool, quyền truy cập và tài nguyên database.
+A Spring application often handles multiple categories of data with different workloads and operational requirements. Business data may live in the primary database, while HTTP sessions are stored using Spring Session JDBC. When both share a single `DataSource`, business requests and session read/write operations compete for the same connection pool, access permissions, and database resources.
 
-Spring Session JDBC cho phép chọn một `DataSource` riêng cho repository session bằng qualifier `@SpringSessionDataSource`. Ứng dụng có thể giữ database nghiệp vụ làm `@Primary`, đồng thời đánh dấu nguồn kết nối dành cho session. Điều này giúp kiểm soát pool, credential, schema và transaction cho session mà không thay đổi cách các repository nghiệp vụ truy cập database chính.
+Spring Session JDBC lets you select a dedicated `DataSource` for the session repository using the `@SpringSessionDataSource` qualifier. An application can keep the business database as `@Primary` while marking the connection source dedicated to sessions. This helps control the pool, credentials, schema, and transactions for sessions without changing how business repositories access the main database.
 
-## 1. DataSource của ứng dụng và DataSource của session
+## 1. Application DataSource and Session DataSource
 
-`DataSource` là abstraction của JDBC dùng để cấp kết nối đến database. Một bean `DataSource` thường bao gồm JDBC URL, driver, thông tin xác thực và cấu hình pool kết nối.
+`DataSource` is the JDBC abstraction used to obtain database connections. A `DataSource` bean typically includes a JDBC URL, driver, authentication credentials, and connection pool configuration.
 
-Trong ứng dụng chỉ có một database, Spring Session JDBC thường dùng chính `DataSource` đó. Khi ứng dụng có nhiều nguồn dữ liệu, cần xác định rõ nguồn nào dành cho session.
+In an application with only one database, Spring Session JDBC usually uses that same `DataSource`. When an application has multiple data sources, you need to specify clearly which source is for sessions.
 
-Ví dụ một ứng dụng thương mại điện tử có thể có:
+For example, an e-commerce application might have:
 
-| Nguồn dữ liệu | Trách nhiệm | Dữ liệu tiêu biểu |
+| Data Source | Responsibility | Typical Data |
 |---|---|---|
-| Business DataSource | Đọc/ghi dữ liệu nghiệp vụ | Đơn hàng, sản phẩm, khách hàng |
-| Session DataSource | Lưu trạng thái HTTP session | `SPRING_SESSION`, `SPRING_SESSION_ATTRIBUTES` |
-| Reporting DataSource | Truy vấn báo cáo, phân tích | View hoặc bản sao chỉ đọc |
+| Business DataSource | Read/write business data | Orders, products, customers |
+| Session DataSource | Store HTTP session state | `SPRING_SESSION`, `SPRING_SESSION_ATTRIBUTES` |
+| Reporting DataSource | Reporting and analytics queries | Views or read-only replicas |
 
-Hai `DataSource` không nhất thiết phải trỏ đến hai máy chủ database vật lý khác nhau. Chúng có thể dùng hai connection pool và credential khác nhau trên cùng một database, hoặc trỏ đến hai database độc lập. Lựa chọn phụ thuộc mục tiêu cô lập tải, bảo mật và tính sẵn sàng.
+Two `DataSource` beans do not have to point to two physically separate database servers. They can use two distinct connection pools and credentials on the same database, or point to two independent databases. The choice depends on workload isolation, security, and availability goals.
 
-## 2. Spring Session chọn DataSource nào theo mặc định?
+## 2. Which DataSource Does Spring Session Choose by Default?
 
-Khi chỉ có một bean `DataSource`, Spring Session JDBC có thể sử dụng bean đó. Khi có nhiều bean, mặc định Spring Session sử dụng `@Primary` `DataSource` của application context nếu không có qualifier dành riêng cho session.
+When there is only a single `DataSource` bean, Spring Session JDBC can use that bean. When there are multiple beans, Spring Session defaults to using the `@Primary` `DataSource` in the application context if no session-specific qualifier is present.
 
-Hành vi mặc định này tiện cho ứng dụng đơn giản, nhưng có thể không phù hợp nếu database nghiệp vụ đang là primary còn session cần một nguồn riêng.
+This default behavior is convenient for simple applications, yet it may not be appropriate if the business database is primary while sessions need a dedicated source.
 
-Ví dụ, ứng dụng có:
+For example, suppose an application has:
 
-- `businessDataSource` được đánh dấu `@Primary` để `JdbcTemplate` và repository nghiệp vụ dùng database chính.
-- `sessionDataSource` dành riêng cho Spring Session JDBC.
+- `businessDataSource` marked `@Primary` so `JdbcTemplate` and business repositories use the main database.
+- `sessionDataSource` dedicated to Spring Session JDBC.
 
-Nếu chỉ khai báo hai bean mà không đánh dấu bean session, Spring Session có thể tiếp tục chọn primary DataSource. Khi đó, ứng dụng vẫn khởi động nhưng session vẫn được lưu ở database nghiệp vụ. Để chọn đúng nguồn, hãy đánh dấu bean session bằng `@SpringSessionDataSource`.
+If you merely declare both beans without marking the session bean, Spring Session may continue choosing the primary `DataSource`. In that case, the application still starts, yet sessions end up stored in the business database. To select the right source, mark the session bean with `@SpringSessionDataSource`.
 
-## 3. @SpringSessionDataSource là gì?
+## 3. What Is @SpringSessionDataSource?
 
-`@SpringSessionDataSource` là qualifier annotation của Spring Session JDBC, nằm trong package:
+`@SpringSessionDataSource` is a qualifier annotation of Spring Session JDBC, located in package:
 
 ```java
 org.springframework.session.jdbc.config.annotation.SpringSessionDataSource
 ```
 
-Annotation này đánh dấu bean `DataSource` mà `JdbcIndexedSessionRepository` cần sử dụng. Nó không tạo connection pool, không tạo database và không khởi tạo schema. Ứng dụng vẫn phải định nghĩa bean `DataSource` cùng cấu hình kết nối phù hợp.
+This annotation marks the `DataSource` bean that `JdbcIndexedSessionRepository` should use. It does not create a connection pool, create a database, or initialize a schema. The application still needs to define the `DataSource` bean with appropriate connection settings.
 
-Ví dụ tối thiểu:
+Minimal example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -53,19 +53,19 @@ public class SessionConfiguration {
     @Bean
     @SpringSessionDataSource
     DataSource sessionDataSource() {
-        // Tạo DataSource dành cho Spring Session.
+        // Create the DataSource dedicated to Spring Session.
         return createSessionDataSource();
     }
 }
 ```
 
-Khi repository được cấu hình, Spring Session nhận biết nguồn kết nối có qualifier này và dùng nó để thực hiện các thao tác session. Tên bean không phải yếu tố quyết định; qualifier mới là dấu hiệu lựa chọn dành cho Spring Session.
+When the repository is configured, Spring Session recognizes the connection source carrying this qualifier and uses it for session operations. The bean name is not the deciding factor; the qualifier is what signals selection for Spring Session.
 
-Chỉ đánh dấu một `DataSource` dành cho session trong cùng application context. Nếu có nhiều bean cùng mang qualifier này, việc chọn nguồn có thể trở nên mơ hồ hoặc thất bại khi khởi tạo.
+Mark only one `DataSource` for sessions within the same application context. If multiple beans carry this qualifier, source selection can become ambiguous or fail during initialization.
 
-## 4. Cấu hình hai DataSource bằng Spring Boot
+## 4. Configuring Two DataSources with Spring Boot
 
-Với Spring Boot, có thể định nghĩa riêng cấu hình cho database nghiệp vụ và database session. Ví dụ sau dùng HikariCP và hai nhóm thuộc tính riêng.
+With Spring Boot, you can define separate configurations for the business database and session database. The following example uses HikariCP and two separate property groups.
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -91,7 +91,7 @@ public class DataSourceConfiguration {
 }
 ```
 
-Cấu hình tương ứng trong `application.yml`:
+Corresponding configuration in `application.yml`:
 
 ```yaml
 app:
@@ -110,17 +110,17 @@ app:
       maximum-pool-size: 8
 ```
 
-Trong ví dụ này, `businessDataSource` là primary để các thành phần ứng dụng thông thường tiếp tục dùng database nghiệp vụ. `sessionDataSource` có qualifier `@SpringSessionDataSource` để Spring Session JDBC chọn đúng nguồn.
+In this example, `businessDataSource` is primary so regular application components continue using the business database. `sessionDataSource` carries the `@SpringSessionDataSource` qualifier so Spring Session JDBC selects the right source.
 
-Vì đang bind trực tiếp vào `HikariDataSource`, thuộc tính URL dùng tên `jdbc-url`. Nếu dùng `DataSourceProperties` để tạo pool, có thể dùng thuộc tính `url` ở lớp properties rồi gọi `initializeDataSourceBuilder()` để xử lý khác biệt giữa `url` và `jdbcUrl` của pool.
+Because properties bind directly onto `HikariDataSource`, the URL property uses the name `jdbc-url`. If using `DataSourceProperties` to build the pool, you can use the `url` property on the properties class and then call `initializeDataSourceBuilder()` to handle the difference between `url` and the pool's `jdbcUrl`.
 
-Cần có dependency JDBC driver tương ứng và dependency Spring Session JDBC. Nếu dự án dùng starter hoặc BOM của Spring Boot, nên để dependency management chọn các phiên bản tương thích.
+The corresponding JDBC driver dependency and Spring Session JDBC dependency are required. If the project uses a Spring Boot starter or BOM, let dependency management select compatible versions.
 
-## 5. Kết hợp với Spring Boot auto-configuration
+## 5. Combining with Spring Boot Auto-Configuration
 
-Trong ứng dụng Spring Boot, khi có Spring Session JDBC trên classpath và cấu hình store phù hợp, Boot có thể tự cấu hình repository và `SessionRepositoryFilter`. Bean `@SpringSessionDataSource` cho phép chỉ định nguồn kết nối riêng trong context có nhiều DataSource.
+In a Spring Boot application, when Spring Session JDBC is on the classpath and the store is properly configured, Boot can automatically configure the repository and `SessionRepositoryFilter`. The `@SpringSessionDataSource` bean lets you designate a dedicated connection source in a context with multiple DataSources.
 
-Ví dụ dependency Maven:
+Maven dependency example:
 
 ```xml
 <dependency>
@@ -129,9 +129,9 @@ Ví dụ dependency Maven:
 </dependency>
 ```
 
-Nếu dự án dùng dependency `spring-session-jdbc` trực tiếp thay cho starter, cần bảo đảm các dependency JDBC và auto-configuration phù hợp có mặt.
+If the project uses the `spring-session-jdbc` dependency directly instead of the starter, ensure the appropriate JDBC and auto-configuration dependencies are present.
 
-Có thể cấu hình timeout và schema initialization bằng thuộc tính Boot tương ứng với phiên bản đang sử dụng:
+You can configure timeout and schema initialization using the Boot properties matching your version:
 
 ```yaml
 spring:
@@ -142,15 +142,15 @@ spring:
       table-name: SPRING_SESSION
 ```
 
-`initialize-schema: never` thường phù hợp khi schema đã được quản lý bằng Flyway hoặc Liquibase. Việc tạo schema phải diễn ra trên database mà session DataSource trỏ tới, không phải mặc nhiên trên database nghiệp vụ.
+`initialize-schema: never` is usually appropriate when the schema is already managed by Flyway or Liquibase. Schema creation must run on the database pointed to by the session `DataSource`, not automatically on the business database.
 
-Khi dùng auto-configuration, không cần thêm `@EnableJdbcHttpSession` chỉ để chỉ định DataSource. Nếu chủ động dùng cấu hình tường minh bằng `@EnableJdbcHttpSession`, vẫn có thể đánh dấu bean DataSource bằng `@SpringSessionDataSource`. Tránh bật cả auto-configuration và cấu hình tường minh trùng nhau nếu chưa xác định rõ cơ chế nào chịu trách nhiệm đăng ký repository và filter.
+When using auto-configuration, you do not need to add `@EnableJdbcHttpSession` merely to specify the `DataSource`. If you intentionally use explicit Java configuration via `@EnableJdbcHttpSession`, you can still mark the `DataSource` bean with `@SpringSessionDataSource`. Avoid enabling both auto-configuration and overlapping explicit configuration unless it is clear which mechanism is responsible for registering the repository and filter.
 
-## 6. Kết hợp với @EnableJdbcHttpSession
+## 6. Combining with @EnableJdbcHttpSession
 
-Trong ứng dụng cấu hình Spring thuần hoặc khi chủ động quản lý Spring Session bằng Java configuration, `@EnableJdbcHttpSession` bật `JdbcIndexedSessionRepository` và filter tích hợp Servlet.
+In plain Spring applications or when explicitly managing Spring Session with Java configuration, `@EnableJdbcHttpSession` enables `JdbcIndexedSessionRepository` and the Servlet integration filter.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -170,58 +170,58 @@ public class SessionConfiguration {
 }
 ```
 
-Đoạn code minh họa vị trí của qualifier; trong production, thông tin kết nối nên được đưa ra cấu hình bên ngoài và quản lý bằng secret store. Cần bổ sung driver PostgreSQL, pool phù hợp và schema Spring Session trên database đích.
+The snippet illustrates qualifier placement; in production, connection details should be externalized into configuration and managed with a secret store. You must add the PostgreSQL driver, an appropriate pool, and the Spring Session schema on the target database.
 
-`@EnableJdbcHttpSession` không tự tạo database vật lý. Nó cấu hình repository và filter trong ứng dụng; database phải tồn tại, truy cập được và có các bảng Spring Session tương ứng.
+`@EnableJdbcHttpSession` does not create the physical database itself. It configures the repository and filter within the application; the database must already exist, be reachable, and contain the corresponding Spring Session tables.
 
-## 7. DataSource riêng có thể trỏ đến database hay schema riêng
+## 7. A Dedicated DataSource Can Point to a Separate Database or Schema
 
-Có ba cách tổ chức thường gặp:
+There are three common organizational models:
 
-| Cách tổ chức | Mức cô lập | Điểm cần cân nhắc |
+| Organization Model | Isolation Level | Considerations |
 |---|---|---|
-| Cùng database, cùng schema, pool riêng | Cô lập connection pool | Vẫn dùng chung CPU, I/O, storage và giới hạn database |
-| Cùng database, schema riêng | Tách namespace và quyền theo schema | Cần cấu hình schema mặc định, migration và quyền truy cập |
-| Database hoặc cluster riêng | Cô lập tài nguyên và vận hành cao hơn | Tăng chi phí, backup, monitoring và quản lý failover |
+| Same database, same schema, separate pool | Connection pool isolation | Still shares CPU, I/O, storage, and database limits |
+| Same database, dedicated schema | Separates namespace and permissions by schema | Requires configuring default schema, migrations, and access permissions |
+| Dedicated database or cluster | Higher resource and operational isolation | Increases cost, backup, monitoring, and failover management |
 
-Dùng pool riêng trên cùng database có thể là bước đầu hợp lý nếu mục tiêu là tránh session chiếm hết pool của ứng dụng. Nếu session có lưu lượng lớn hoặc cần chính sách lưu trữ riêng, schema/database riêng có thể giúp kiểm soát quyền và vòng đời dữ liệu tốt hơn.
+Using a separate pool on the same database can be a sensible first step if the goal is preventing sessions from exhausting the application pool. If sessions carry heavy traffic or require separate retention policies, a dedicated schema/database can provide better control over permissions and data lifecycle.
 
-Tên bảng Spring Session mặc định thường là `SPRING_SESSION` và `SPRING_SESSION_ATTRIBUTES`. Nếu nhiều ứng dụng dùng chung schema, hãy cân nhắc table name hoặc schema riêng để tránh xung đột. Tên bảng cần được cấu hình đồng nhất trên tất cả instance của cùng ứng dụng.
+The default Spring Session table names are typically `SPRING_SESSION` and `SPRING_SESSION_ATTRIBUTES`. If multiple applications share a schema, consider dedicated table names or schemas to avoid collisions. Table names must be configured consistently across all instances of the same application.
 
-## 8. Quyền database tối thiểu cho session DataSource
+## 8. Least-Privilege Database Permissions for the Session DataSource
 
-Một lợi ích quan trọng của DataSource riêng là có thể dùng credential chỉ có quyền trên các bảng session. Ứng dụng không cần quyền đọc hoặc ghi bảng đơn hàng, khách hàng hay thanh toán chỉ để duy trì session.
+An important benefit of a dedicated `DataSource` is using credentials that only have permissions on the session tables. The application does not need read or write access to order, customer, or payment tables just to maintain sessions.
 
-Tùy cách quản lý schema, tài khoản runtime của session thường cần quyền:
+Depending on how the schema is managed, the session runtime account typically needs:
 
-- `SELECT` để tìm session và thuộc tính.
-- `INSERT` để tạo session hoặc thuộc tính.
-- `UPDATE` để cập nhật thời điểm truy cập và dữ liệu phiên.
-- `DELETE` để xóa session và dữ liệu thuộc tính liên quan.
+- `SELECT` to look up sessions and attributes.
+- `INSERT` to create sessions or attributes.
+- `UPDATE` to update last access timestamps and session data.
+- `DELETE` to delete sessions and related attribute data.
 
-Tài khoản runtime thường không cần quyền `CREATE TABLE`, `ALTER TABLE` hoặc quyền quản trị database. Một tài khoản migration riêng có thể được cấp quyền DDL trong giai đoạn triển khai.
+The runtime account usually does not need `CREATE TABLE`, `ALTER TABLE`, or database admin permissions. A separate migration account can be granted DDL privileges during deployment.
 
-Ví dụ mô hình quyền:
+Permission model example:
 
 ```text
 session_migrator:
-  - CREATE / ALTER schema session
-  - chạy migration Spring Session
+  - CREATE / ALTER session schema
+  - run Spring Session migrations
 
 session_runtime:
   - SELECT / INSERT / UPDATE / DELETE
-  - chỉ trên SPRING_SESSION và SPRING_SESSION_ATTRIBUTES
+  - only on SPRING_SESSION and SPRING_SESSION_ATTRIBUTES
 ```
 
-Nếu session DataSource trỏ đến database riêng, hãy cấu hình TLS, xác thực và network policy như với dữ liệu nhạy cảm khác. Session có thể chứa SecurityContext hoặc thông tin người dùng; việc tách database không làm dữ liệu session trở nên công khai hay ít nhạy cảm hơn.
+If the session `DataSource` points to a separate database, configure TLS, authentication, and network policies just as for any other sensitive data. Sessions can contain `SecurityContext` or user details; separating the database does not make session data public or less sensitive.
 
-## 9. Transaction manager khi có nhiều DataSource
+## 9. Transaction Manager When Multiple DataSources Exist
 
-Khi có nhiều DataSource, ứng dụng thường có nhiều `PlatformTransactionManager` tương ứng. Spring Session JDBC cần transaction manager phù hợp với DataSource được chọn.
+When multiple DataSources exist, an application typically has multiple corresponding `PlatformTransactionManager` beans. Spring Session JDBC needs the transaction manager matching the selected `DataSource`.
 
-Theo cấu hình mặc định, Spring Session JDBC tìm primary transaction manager trong application context. Nếu transaction manager primary gắn với database nghiệp vụ nhưng repository session sử dụng session DataSource riêng, cần chỉ rõ transaction manager dành cho Spring Session bằng `@SpringSessionTransactionManager`.
+By default, Spring Session JDBC looks for the primary transaction manager in the application context. If the primary transaction manager is tied to the business database while the session repository uses a dedicated session `DataSource`, you must specify the transaction manager for Spring Session with `@SpringSessionTransactionManager`.
 
-Ví dụ:
+Example:
 
 ```java
 @Configuration(proxyBeanMethods = false)
@@ -243,58 +243,58 @@ public class TransactionConfiguration {
 }
 ```
 
-`@SpringSessionTransactionManager` là qualifier dành cho transaction manager mà Spring Session JDBC sử dụng. Đặt qualifier này trên bean manager gắn với session DataSource giúp repository không vô tình thực hiện transaction trên database nghiệp vụ.
+`@SpringSessionTransactionManager` is the qualifier for the transaction manager used by Spring Session JDBC. Placing this qualifier on the manager bean bound to the session `DataSource` prevents the repository from accidentally executing transactions against the business database.
 
-Nếu cần tùy chỉnh cách repository quản lý transaction, Spring Session JDBC còn hỗ trợ `TransactionOperations` qua bean có tên `springSessionTransactionOperations`. Đây là extension point nâng cao; chỉ thay đổi khi đã hiểu tác động đến tính nhất quán, rollback và thời điểm lưu session.
+If you need to customize how the repository manages transactions, Spring Session JDBC also supports `TransactionOperations` via a bean named `springSessionTransactionOperations`. This is an advanced extension point; change it only after understanding its impact on consistency, rollbacks, and when sessions are saved.
 
-## 10. Giao dịch session và giao dịch nghiệp vụ không tự động nguyên tử
+## 10. Session Transactions and Business Transactions Are Not Automatically Atomic
 
-Khi session và dữ liệu nghiệp vụ nằm ở hai DataSource khác nhau, một transaction cục bộ không thể tự động bao phủ cả hai database. Ví dụ, một request tạo đơn hàng trong business database và cập nhật thuộc tính session trong session database. Hai thao tác này không tự động commit hoặc rollback như một transaction duy nhất.
+When sessions and business data reside in two different DataSources, a single local transaction cannot automatically span both databases. For example, a request creates an order in the business database and updates a session attribute in the session database. These two operations do not automatically commit or roll back as a single atomic transaction.
 
-Spring Session JDBC thực hiện các thao tác repository trong transaction riêng; mặc định transaction có propagation `REQUIRES_NEW` để tránh bị ảnh hưởng ngoài dự kiến bởi transaction hiện có. Vì vậy, việc ghi session có thể được commit độc lập với transaction nghiệp vụ của request.
+Spring Session JDBC executes repository operations in their own transactions; by default the transaction uses `REQUIRES_NEW` propagation to avoid unexpected interference from an existing transaction. Therefore, session writes can commit independently of the request's business transaction.
 
-Hãy tránh lưu trạng thái nghiệp vụ quan trọng chỉ trong session với giả định nó sẽ commit đồng thời cùng database chính. Session phù hợp với trạng thái tương tác tạm thời như ID giỏ hàng hoặc bước hiện tại của một quy trình. Đơn hàng, thanh toán và tồn kho phải được lưu trong transaction nghiệp vụ tương ứng.
+Avoid storing critical business state solely in the session under the assumption it will commit simultaneously with the primary database. Sessions fit transient interactive state such as a cart ID or the current step of a flow. Orders, payments, and inventory must be persisted inside their corresponding business transactions.
 
-Nếu nghiệp vụ yêu cầu phối hợp nhiều database, cần thiết kế transaction phân tán hoặc quy trình nhất quán kiểu saga/outbox theo yêu cầu thực tế. Không nên cố biến `@SpringSessionDataSource` thành cơ chế giao dịch xuyên database.
+If business logic requires coordinating multiple databases, design distributed transactions or consistency workflows such as saga/outbox based on actual requirements. Do not try to turn `@SpringSessionDataSource` into a cross-database transaction mechanism.
 
-## 11. Connection pool và giới hạn tài nguyên
+## 11. Connection Pools and Resource Limits
 
-Tách DataSource cho session thường đồng nghĩa có thêm connection pool. Điều này cô lập tải giữa session và nghiệp vụ, nhưng tổng số connection mà ứng dụng mở tới database sẽ tăng.
+Separating a `DataSource` for sessions usually means adding another connection pool. This isolates load between sessions and business logic, yet the total number of connections the application opens to databases increases.
 
-Ví dụ có 6 instance ứng dụng, mỗi instance có:
-- Business pool tối đa 20 connection.
-- Session pool tối đa 8 connection.
+For example, with 6 application instances, each having:
+- Business pool max 20 connections.
+- Session pool max 8 connections.
 
-Tổng mức tối đa lý thuyết có thể đạt `6 × (20 + 8) = 168` connection, chưa tính job nền và các dịch vụ khác. Database phải đủ giới hạn connection và tài nguyên xử lý cho tổng tải đó.
+The theoretical maximum can reach `6 × (20 + 8) = 168` connections, excluding background jobs and other services. The database must have sufficient connection limits and compute resources for that combined load.
 
-Khi sizing pool, hãy dựa trên:
-- Số instance tối đa trong autoscaling hoặc rolling deployment.
-- Lưu lượng request cần đọc/ghi session.
-- Thời gian query và transaction.
-- Số connection cần dành cho migration, cleanup job và quản trị.
-- Giới hạn connection của database và các ứng dụng dùng chung.
+When sizing pools, base decisions on:
+- Maximum instance count during autoscaling or rolling deployments.
+- Request traffic requiring session reads/writes.
+- Query and transaction durations.
+- Connections reserved for migrations, cleanup jobs, and administration.
+- Connection limits of the database and shared applications.
 
-Không đặt pool session quá lớn chỉ vì session được truy cập ở hầu hết request. Hãy đo thời gian chờ connection, số connection active/idle, query latency và timeout. Nếu session database quá tải, request cần session có thể bị chậm hoặc thất bại ngay cả khi business database vẫn khỏe.
+Do not size the session pool overly large simply because sessions are accessed on most requests. Measure connection wait times, active/idle connection counts, query latency, and timeouts. If the session database becomes overloaded, requests needing sessions can slow down or fail even when the business database remains healthy.
 
-## 12. Schema và migration trên session DataSource
+## 12. Schema and Migrations on the Session DataSource
 
-Các bảng Spring Session phải tồn tại trên database mà `@SpringSessionDataSource` lựa chọn. Nếu ứng dụng có schema trên business database nhưng session DataSource trỏ sang một database trống, repository sẽ gặp lỗi thiếu bảng khi đọc hoặc ghi session.
+The Spring Session tables must exist in the database selected by `@SpringSessionDataSource`. If the application has the schema on the business database while the session `DataSource` points to an empty database, the repository will encounter missing-table errors when reading or writing sessions.
 
-Trong production, nên quản lý schema session bằng Flyway hoặc Liquibase. Migration phải kết nối đến đúng session database và tạo các bảng, khóa chính, index cùng foreign key theo script phù hợp với DBMS.
+In production, manage the session schema with Flyway or Liquibase. Migrations must connect to the exact session database and create the tables, primary keys, indexes, and foreign keys according to the DBMS-appropriate script.
 
-Một quy trình triển khai an toàn:
-1. Tạo database/schema dành cho session.
-2. Tạo credential migration và credential runtime riêng.
-3. Chạy migration Spring Session trên đúng database đích.
-4. Cấu hình bean session DataSource và transaction manager.
-5. Khởi động ứng dụng và xác nhận repository truy cập đúng schema.
-6. Chạy kiểm thử tạo, đọc, cập nhật, hết hạn và xóa session.
+A safe deployment workflow:
+1. Create the database/schema dedicated to sessions.
+2. Create separate migration credentials and runtime credentials.
+3. Run the Spring Session migration on the target database.
+4. Configure the session `DataSource` bean and transaction manager.
+5. Start the application and confirm the repository accesses the right schema.
+6. Run tests for creating, reading, updating, expiring, and deleting sessions.
 
-Nếu dùng Spring Boot schema initialization trong môi trường phát triển, hãy xác minh initializer đang dùng đúng DataSource. Không dựa vào việc ứng dụng khởi động thành công để kết luận schema đã được tạo ở database dự định.
+If using Spring Boot schema initialization in development, verify the initializer uses the right `DataSource`. Do not rely on the application starting up without error as proof that the schema was created on the intended database.
 
-## 13. Nhiều instance phải dùng cùng session DataSource logic
+## 13. Multiple Instances Must Share the Same Logical Session DataSource
 
-Trong hệ thống nhiều instance, mỗi instance cần truy cập cùng kho session logic. Chúng có thể có connection pool riêng, nhưng phải trỏ đến cùng database/schema, dùng cùng table name và cấu hình tương thích.
+In a multi-instance system, every instance needs to access the same logical session store. They can maintain separate connection pools, but they must point to the same database/schema, use the same table name, and share compatible configurations.
 
 ```mermaid
 flowchart TB
@@ -310,76 +310,75 @@ flowchart TB
     BB --> BDB
 ```
 
-Mỗi instance có thể tạo pool kết nối riêng tới session database. Nếu instance A dùng schema `SESSION_A` còn instance B dùng `SESSION_B`, chúng sẽ không nhìn thấy cùng session dù cookie chứa cùng session ID.
+Each instance can open its own connection pool to the session database. If instance A uses schema `SESSION_A` while instance B uses `SESSION_B`, they will not see the same session even when the cookie holds the same session ID.
 
-Cần giữ nhất quán:
-- JDBC URL hoặc endpoint database.
-- Schema và table name.
-- Credential có quyền tương đương.
-- Transaction manager được chọn.
-- Timeout, serialization và phiên bản schema tương thích.
+Keep these consistent:
+- JDBC URL or database endpoint.
+- Schema and table name.
+- Credentials with equivalent permissions.
+- Selected transaction manager.
+- Compatible timeout, serialization, and schema version.
 
-Khi failover hoặc chuyển database, cần cập nhật cấu hình đồng bộ và có kế hoạch giữ dữ liệu session. Nếu session database bị thay thế bằng một kho rỗng, người dùng có thể phải đăng nhập lại.
+During failover or database migration, update configuration consistently and plan how to preserve session data. If the session database is replaced with an empty store, users may be forced to log in again.
 
-## 14. Chẩn đoán khi Spring Session dùng nhầm DataSource
+## 14. Diagnosing When Spring Session Uses the Wrong DataSource
 
-Một số triệu chứng thường gặp:
+Some common symptoms:
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Session tables xuất hiện ở business DB | Spring Session dùng primary DataSource | Kiểm tra bean có `@SpringSessionDataSource` và cấu hình repository |
-| Lỗi thiếu bảng ở session DB | Migration chạy nhầm database hoặc chưa chạy | Kiểm tra JDBC URL của session DataSource và schema |
-| Repository không khởi tạo được vì nhiều bean | Có nhiều DataSource nhưng không rõ bean được chọn | Kiểm tra qualifier và bean definitions |
-| Session query chạy trên business DB | Session repository đang nhận sai DataSource | Kiểm tra transaction/query log và cấu hình bean |
-| Transaction lỗi hoặc không tìm thấy manager | Repository dùng transaction manager không gắn với session DB | Kiểm tra `@SpringSessionTransactionManager` |
-| Hết connection trong session pool | Pool quá nhỏ, query chậm hoặc cleanup cạnh tranh | Theo dõi active/pending connection và database metrics |
+| Session tables appear in business DB | Spring Session uses primary DataSource | Check bean with `@SpringSessionDataSource` and repository configuration |
+| Missing table error in session DB | Migration ran on wrong database or has not run | Check JDBC URL of session DataSource and schema |
+| Repository fails to initialize due to multiple beans | Multiple DataSources exist without clear selection | Check qualifiers and bean definitions |
+| Session queries run against business DB | Session repository receives wrong DataSource | Check transaction/query logs and bean configuration |
+| Transaction error or manager not found | Repository uses a transaction manager not bound to session DB | Check `@SpringSessionTransactionManager` |
+| Session pool exhausted | Pool too small, slow queries, or cleanup contention | Monitor active/pending connections and database metrics |
 
-Quy trình chẩn đoán:
-1. Xác nhận có đúng một bean `@SpringSessionDataSource` trong application context.
-2. Kiểm tra bean đó thực sự trỏ đến JDBC URL và schema mong muốn.
-3. Xác nhận repository là `JdbcIndexedSessionRepository` và được tạo trong context.
-4. Kiểm tra transaction manager dành cho session nếu có nhiều manager.
-5. Kiểm tra bảng và quyền của tài khoản runtime trên database đích.
-6. Dùng log SQL hoặc database audit ở môi trường kiểm thử để xác nhận query đi đúng nơi.
-7. Tạo session mới, đọc lại bằng request tiếp theo và kiểm tra dữ liệu trong session database.
+Diagnostic checklist:
+1. Confirm there is exactly one `@SpringSessionDataSource` bean in the application context.
+2. Verify that bean actually points to the intended JDBC URL and schema.
+3. Confirm the repository is `JdbcIndexedSessionRepository` and created in the context.
+4. Check the transaction manager for sessions if multiple managers exist.
+5. Check tables and permissions of the runtime account on the target database.
+6. Use SQL logging or database auditing in a test environment to verify queries go to the right destination.
+7. Create a new session, read it back in a subsequent request, and verify the row in the session database.
 
-Không log password, JDBC URL có chứa credential hoặc nội dung session nhạy cảm. Có thể ghi nhận tên bean, database host đã được che, schema và trạng thái kết nối để hỗ trợ chẩn đoán.
+Do not log passwords, JDBC URLs containing credentials, or sensitive session contents. You can log bean names, masked database hosts, schemas, and connection status to aid diagnosis.
 
-## 15. Kiểm thử DataSource riêng
+## 15. Testing a Dedicated DataSource
 
-Một bài kiểm thử tích hợp nên xác nhận rằng Spring Session thực sự sử dụng DataSource được đánh dấu, còn repository nghiệp vụ vẫn dùng business DataSource.
+An integration test should verify that Spring Session actually uses the qualified `DataSource`, while business repositories continue using the business `DataSource`.
 
-Có thể chuẩn bị hai database test riêng:
-- Business database có bảng kiểm thử nghiệp vụ.
-- Session database có schema Spring Session.
+You can prepare two separate test databases:
+- Business database with a business test table.
+- Session database with the Spring Session schema.
 
-Sau khi khởi động application context:
-1. Gọi endpoint tạo session.
-2. Xác nhận bản ghi xuất hiện trong session database.
-3. Xác nhận không có bản ghi session tương ứng trong business database.
-4. Gửi request tiếp theo với cookie session và xác nhận thuộc tính được khôi phục.
-5. Kiểm tra `JdbcTemplate` hoặc repository nghiệp vụ vẫn truy cập business database.
-6. Logout và xác nhận session bị xóa khỏi session database.
-7. Nếu có hai transaction manager, xác nhận repository session dùng manager được qualifier riêng.
-8. Chạy nhiều instance hoặc nhiều application context cùng session database để xác nhận chia sẻ phiên.
+After starting the application context:
+1. Call an endpoint that creates a session.
+2. Verify the record appears in the session database.
+3. Verify no corresponding session record exists in the business database.
+4. Send a follow-up request with the session cookie and verify attributes are restored.
+5. Verify `JdbcTemplate` or business repositories still access the business database.
+6. Log out and verify the session is deleted from the session database.
+7. If two transaction managers exist, verify the session repository uses the specifically qualified manager.
+8. Run multiple instances or multiple application contexts against the same session database to confirm session sharing.
 
-Không chỉ kiểm tra bean có annotation. Hãy kiểm tra hành vi thực tế và dữ liệu được ghi vào đúng database. Kiểm thử này có thể phát hiện lỗi cấu hình mà một bài test chỉ xác nhận ApplicationContext khởi động không phát hiện được.
+Do not merely check that a bean carries the annotation. Verify actual behavior and that rows are written to the right database. This test can uncover configuration mistakes that a test checking only `ApplicationContext` startup would miss.
 
-## 16. Khi nào nên tách DataSource cho session?
+## 16. When Should You Separate the Session DataSource?
 
-Một DataSource riêng hữu ích khi session có tải đọc/ghi đáng kể, database nghiệp vụ cần giới hạn connection riêng, đội vận hành muốn cấp quyền tối thiểu cho session hoặc hệ thống cần quản lý vòng đời session độc lập.
+A dedicated `DataSource` is useful when sessions generate significant read/write load, the business database requires independent connection limits, operations teams want least-privilege access for sessions, or the system needs independent session lifecycle management.
 
-Tuy nhiên, tách DataSource cũng tạo thêm pool, credential, migration, transaction manager, giám sát và điểm lỗi. Nếu ứng dụng nhỏ và session load không đáng kể, dùng primary DataSource có thể đơn giản hơn. Hãy tách khi có mục tiêu vận hành cụ thể và đo được lợi ích.
+However, separating the `DataSource` also adds another pool, credential set, migration path, transaction manager, monitoring target, and failure point. If the application is small and session load is negligible, using the primary `DataSource` may be simpler. Separate them when you have concrete operational goals and measurable benefits.
 
-Trước khi triển khai, xác nhận:
-- Bean session DataSource được đánh dấu `@SpringSessionDataSource`.
-- Business DataSource vẫn được chọn đúng cho repository nghiệp vụ.
-- Transaction manager cho session được chọn đúng khi có nhiều manager.
-- Schema Spring Session đã được tạo trên database đích.
-- Credential runtime có quyền tối thiểu.
-- Pool sizing phù hợp với số instance tối đa.
-- Tất cả instance cùng trỏ đến một session database/schema.
-- Integration test chứng minh session được ghi, đọc và xóa đúng nguồn.
+Before deploying, confirm:
+- The session `DataSource` bean is marked `@SpringSessionDataSource`.
+- The business `DataSource` is still selected properly for business repositories.
+- The session transaction manager is selected properly when multiple managers exist.
+- The Spring Session schema has been created on the target database.
+- Runtime credentials have least-privilege permissions.
+- Pool sizing matches the maximum instance count.
+- All instances point to the same session database/schema.
+- Integration tests prove sessions are written to, read from, and deleted from the right source.
 
-`@SpringSessionDataSource` giúp Spring Session JDBC chọn rõ DataSource dành cho session trong ứng dụng có nhiều nguồn kết nối. Khi kết hợp với primary DataSource cho nghiệp vụ, transaction manager phù hợp, schema riêng và quyền database tối thiểu, ứng dụng có thể cô lập tải session và vận hành session độc lập hơn. Sự tách biệt này cần được triển khai nhất quán trên mọi instance và kiểm thử bằng dữ liệu thực tế.
-
+`@SpringSessionDataSource` lets Spring Session JDBC explicitly select the `DataSource` dedicated to sessions in applications with multiple connection sources. Combined with a `@Primary` `DataSource` for business logic, a matching transaction manager, a dedicated schema, and least-privilege database permissions, applications can isolate session load and operate sessions more independently. This separation must be deployed consistently across every instance and verified with real data.

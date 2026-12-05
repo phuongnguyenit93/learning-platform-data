@@ -1,28 +1,28 @@
-# Chuyển hàm bean phân giải theo tên sang đăng ký callback tường minh khi cần
+# Migrating Name-Resolved Function Beans to Explicit Callback Registration When Needed
 
-> **Chương:** Nâng cấp  
-> **Module:** `SPRING_AI_TOOL_CALLING` — yêu cầu mô hình gọi công cụ từ ứng dụng Spring AI; ứng dụng Java quản lý đăng ký, thực thi, dữ liệu đầu vào, quyền và lỗi.  
-> **Phạm vi phiên bản:** Từ Spring AI **1.x** lên **2.0/2.1**, tập trung API đang dùng trong **Spring AI 2.1.0**. Những đoạn ghi “trước” là mã cũ để đối chiếu, **không dùng nguyên xi trên 2.1**.
+> **Chapter:** Upgrades  
+> **Module:** `SPRING_AI_TOOL_CALLING` — the model requests tool calls from a Spring AI application; the Java application manages registration, execution, input data, permissions, and errors.  
+> **Version Scope:** From Spring AI **1.x** to **2.0/2.1**, focusing on APIs used in **Spring AI 2.1.0**. Snippets labeled "before" represent legacy code for comparison and **must not be used verbatim on 2.1**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận diện code cũ dùng `@Bean Function<...>` hoặc `Supplier`/`Consumer` rồi truyền tên bằng `toolNames(...)`.
-2. Giải thích vì sao Spring AI 2.1 yêu cầu một công cụ được khai báo dưới dạng `ToolCallback` hoặc phương thức `@Tool` thay vì kỳ vọng bean hàm tự trở thành tool.
-3. Viết lại bean hàm cũ thành `FunctionToolCallback` có tên, mô tả và schema đầu vào tường minh; cấp cho `ChatClient` đúng phạm vi bằng `.tools(...)`.
-4. Phân biệt **tên bean Spring**, **tên tool mà model nhìn thấy** và **tên dùng để phân giải trong `ToolCallbackResolver`**.
-5. Chọn đúng trường hợp dùng callback tường minh, `@Tool` hay resolver động; biết những rủi ro khi bật fallback phân giải theo tên.
-6. Kiểm chứng migration bằng hành vi chọn tool, đối số, quyền, số lần thực thi và lỗi phiên bản.
+1. Recognize legacy code using `@Bean Function<...>` or `Supplier`/`Consumer` and passing names via `toolNames(...)`.
+2. Explain why Spring AI 2.1 requires a tool to be declared as a `ToolCallback` or `@Tool` method instead of expecting function beans to become tools automatically.
+3. Rewrite legacy function beans into `FunctionToolCallback` instances with explicit names, descriptions, and input schemas; attach them cleanly to `ChatClient` via `.tools(...)`.
+4. Distinguish a **Spring bean name**, the **AI tool name seen by the model**, and the **lookup name used by `ToolCallbackResolver`**.
+5. Choose appropriately between explicit callbacks, `@Tool`, or dynamic resolution; understand the risks of enabling name-based resolution fallback.
+6. Verify the migration by testing tool selection, arguments, authorization, execution counts, and version-specific failures.
 
-## 1. Vấn đề cũ: bean hàm được tìm theo tên
+## 1. The Legacy Pattern: Function Beans Looked Up by Name
 
-Trong nhiều ứng dụng Spring AI 1.x, một thao tác nghiệp vụ được gói trong bean Java có kiểu `Function<Input, Output>`, `Supplier<Output>` hoặc `Consumer<Input>`. Ứng dụng đăng ký bean vào Spring context và đưa **tên** cho AI thông qua `toolNames(...)`. Cơ chế phân giải cũ dựa vào `SpringBeanToolCallbackResolver` để tìm bean và biến nó thành công cụ.
+In many Spring AI 1.x applications, a business operation was wrapped in a Java bean of type `Function<Input, Output>`, `Supplier<Output>`, or `Consumer<Input>`. The application registered the bean in the Spring context and exposed its **name** to the AI via `toolNames(...)`. The legacy resolution mechanism relied on `SpringBeanToolCallbackResolver` to find the bean and turn it into a tool.
 
-Ví dụ mang tính **lịch sử, theo Spring AI 1.x**:
+A **historical example from Spring AI 1.x**:
 
 ```java
-// MÃ CŨ — MINH HỌA, KHÔNG BIÊN DỊCH VỚI SPRING AI 2.1
+// LEGACY CODE — ILLUSTRATIVE ONLY, DOES NOT COMPILE WITH SPRING AI 2.1
 
 @Bean
 @Description("Get the current weather for a city")
@@ -31,69 +31,69 @@ Function<WeatherRequest, WeatherResponse> currentWeather(
     return weatherService::getWeather;
 }
 
-// Ứng dụng cũ tham chiếu bằng tên bean:
+// Legacy app referenced by bean name:
 chatClient.prompt()
-    .user("Thời tiết hiện tại ở Hà Nội?")
-    .toolNames("currentWeather")  // API đã bị loại bỏ từ 2.0
+    .user("What is the current weather in Hanoi?")
+    .toolNames("currentWeather")  // API removed since 2.0
     .call()
     .content();
 ```
 
-Cách này khiến một string vừa đóng vai trò tra cứu bean, vừa gián tiếp quyết định tool được cung cấp. Khi refactor tên bean, đổi API hoặc mở rộng nhiều nguồn tool, ứng dụng dễ mắc lỗi khó nhận diện: tên trỏ sai, không rõ schema được tạo thế nào, hoặc một bean có mặt trong Spring context nhưng không nên được cấp cho một request.
+This approach made a single string serve both as a bean lookup key and as the implicit selector for which tool was exposed. When refactoring bean names, changing APIs, or scaling to multiple tool sources, applications easily ran into subtle bugs: misspelled names, unclear schema generation, or beans residing in the Spring context being callable on requests that should never have access to them.
 
-**Thay đổi phiên bản quan trọng:**
+**Key version changes:**
 
-- Spring AI **1.x**: cách phân giải bean hàm theo tên từng được hỗ trợ. Trước khi lên 2.x, mã cũ có thể dùng `toolNames(...)` hoặc các API mang tên `functions(...)`.
-- Spring AI **2.0.0**: bỏ `SpringBeanToolCallbackResolver` và `toolNames(...)`; loại bỏ các API `FunctionCallback` cũ đã deprecated. Các công cụ phải được mô tả bằng `ToolCallback` hoặc đối tượng chứa phương thức `@Tool`.
-- Spring AI **2.0.1 trở đi, gồm 2.1.0**: khả năng fallback tìm `ToolCallback` theo tên **không đính kèm vào request** mặc định **tắt** (`spring.ai.tools.resolution.fallback.enabled=false`).
-- Spring AI **2.1.0**: `ChatClient` tự điều phối vòng tool calling qua `ToolCallingAdvisor` trong cấu hình thông thường; khi dùng `ChatModel` trực tiếp, ứng dụng phải tự xử lý chuỗi yêu cầu/đáp ứng công cụ.
+- Spring AI **1.x**: name-based function bean resolution was supported. Prior to 2.x, legacy code could use `toolNames(...)` or APIs named `functions(...)`.
+- Spring AI **2.0.0**: removed `SpringBeanToolCallbackResolver` and `toolNames(...)`; removed deprecated legacy `FunctionCallback` APIs. Tools must be described via `ToolCallback` or objects containing `@Tool` methods.
+- Spring AI **2.0.1 onward, including 2.1.0**: fallback resolution of a `ToolCallback` by name when **not attached to the request** is **disabled** by default (`spring.ai.tools.resolution.fallback.enabled=false`).
+- Spring AI **2.1.0**: `ChatClient` automatically orchestrates the tool-calling loop via `ToolCallingAdvisor` in standard setups; when using `ChatModel` directly, the application must handle the tool request/response cycle itself.
 
-Vì vậy đây không chỉ là đổi một tên phương thức. Cần **khai báo chính xác công cụ được nhìn thấy và được thực thi trong từng yêu cầu**.
+Therefore, this is more than a method rename. You must **explicitly declare which tools are visible and executable on each request**.
 
-## 2. Bản đồ trước/sau khi nâng cấp
+## 2. Before/After Upgrade Map
 
-| Thành phần | Cách cũ cần nhận diện | Cách dùng trong Spring AI 2.1 |
+| Component | Legacy Pattern to Identify | Usage in Spring AI 2.1 |
 |---|---|---|
-| Bean đại diện tool | `@Bean Function<I,O>` được truy ra theo tên | `@Bean ToolCallback`, hoặc object có `@Tool` |
-| Cấp cho model | `.toolNames("currentWeather")` | `.tools(currentWeatherCallback)` |
-| Công cụ mặc định | `defaultFunctions(...)` hoặc tên hàm trong API cũ | `defaultTools(...)` cho các công cụ thực sự luôn cần |
-| Callback tường minh | `FunctionCallback` legacy | `FunctionToolCallback`, `MethodToolCallback` hoặc triển khai `ToolCallback` |
-| Tên và schema | Có thể dựa quá nhiều vào tên bean/annotation | Chỉ định tên tool, `description`, `inputType` / schema |
-| Phân giải động | `SpringBeanToolCallbackResolver` cho bean hàm | `ToolCallbackResolver` cho **ToolCallback** được đăng ký |
-| Thực thi tool | Một số đường đi tự lặp bên trong `ChatModel` 1.x | Ưu tiên `ChatClient`/`ToolCallingAdvisor`; `ChatModel` trực tiếp cần loop riêng |
-| Phạm vi cho phép | Khó kiểm soát nếu chỉ dựa tên trong context | Allowlist theo request, kèm xác thực/ủy quyền tại Java handler |
+| Bean representing a tool | `@Bean Function<I,O>` looked up by name | `@Bean ToolCallback`, or an object with `@Tool` |
+| Exposing to the model | `.toolNames("currentWeather")` | `.tools(currentWeatherCallback)` |
+| Default tools | `defaultFunctions(...)` or function names in legacy APIs | `defaultTools(...)` for tools genuinely needed everywhere |
+| Explicit callback | Legacy `FunctionCallback` | `FunctionToolCallback`, `MethodToolCallback`, or custom `ToolCallback` |
+| Name and schema | Often over-relied on bean name/annotations | Explicitly specify tool name, `description`, and `inputType` / schema |
+| Dynamic resolution | `SpringBeanToolCallbackResolver` for function beans | `ToolCallbackResolver` for registered **`ToolCallback`** instances |
+| Tool execution | Some 1.x `ChatModel` paths auto-looped internally | Prefer `ChatClient`/`ToolCallingAdvisor`; direct `ChatModel` needs a manual loop |
+| Allowed scope | Hard to restrict when relying solely on context names | Per-request allowlist plus authentication/authorization in Java handlers |
 
-**Quyết định migration:** Bạn **không nhất thiết phải thay đổi nghiệp vụ** `weatherService.getWeather(...)`. Hãy thay **lớp biên giới với AI**: từ đăng ký bean hàm rồi tìm theo tên sang tạo callback có định nghĩa tường minh và đưa callback vào request có chủ đích.
+**Migration decision:** you **do not necessarily need to change the business logic** in `weatherService.getWeather(...)`. Replace the **AI boundary layer**: move from registering function beans and resolving by name to building callbacks with explicit definitions and attaching them intentionally per request.
 
-## 3. Mô hình vận hành mới: tách Spring bean khỏi AI tool
+## 3. The New Operating Model: Separating Spring Beans from AI Tools
 
-Cần hiểu ba khái niệm có thể trùng tên nhưng không đồng nhất:
+Keep three concepts distinct—they may share strings, yet serve different roles:
 
-1. **Tên bean:** định danh đối tượng trong Spring DI; ví dụ `weatherToolBean` do `@Bean("weatherToolBean")` tạo. Dùng để inject bean bằng `@Qualifier` hoặc tên biến.
-2. **Tên AI tool:** giá trị truyền làm đối số đầu tiên của `FunctionToolCallback.builder("currentWeather", ...)`. Đây là tên trong `ToolDefinition` mà model dùng khi yêu cầu gọi công cụ.
-3. **Tên tra cứu callback:** `ToolCallbackResolver.resolve("currentWeather")` tra theo **tên AI tool**, không có nghĩa là tra một `Function` bean bất kỳ tên `currentWeather`.
+1. **Bean name:** the object identifier in Spring DI; e.g., `weatherToolBean` created by `@Bean("weatherToolBean")`. Used to inject the bean via `@Qualifier` or parameter names.
+2. **AI tool name:** the value passed as the first argument to `FunctionToolCallback.builder("currentWeather", ...)`. This is the name inside `ToolDefinition` that the model uses when requesting a tool call.
+3. **Callback lookup name:** `ToolCallbackResolver.resolve("currentWeather")` looks up by **AI tool name**, not an arbitrary `Function` bean named `currentWeather`.
 
 ```mermaid
 flowchart TD
-    A["WeatherService: logic nghiệp vụ"] --> B["ToolCallback bean: name + description + schema + executor"]
+    A["WeatherService: business logic"] --> B["ToolCallback bean: name + description + schema + executor"]
     B --> C["ChatClient .tools(callback)"]
-    C --> D["Model nhận ToolDefinition"]
-    D --> E{"Model yêu cầu currentWeather?"}
-    E -->|Không| F["Trả lời trực tiếp / hỏi lại"]
-    E -->|Có| G["ToolCallingAdvisor / ToolCallingManager"]
-    G --> H["Gọi ToolCallback đã đính kèm"]
+    C --> D["Model receives ToolDefinition"]
+    D --> E{"Model requests currentWeather?"}
+    E -->|No| F["Answer directly / ask follow-up"]
+    E -->|Yes| G["ToolCallingAdvisor / ToolCallingManager"]
+    G --> H["Invoke attached ToolCallback"]
     H --> A
-    H --> I["Kết quả quay lại model"]
+    H --> I["Result returns to model"]
 ```
 
-**Đăng ký một `ToolCallback` bean không đồng nghĩa tự động quảng bá nó cho mọi model request.** Bean đó được hệ thống phân giải callback biết tới, nhưng cách dùng dễ dự đoán nhất là **truyền đối tượng callback cụ thể** vào `.tools(...)` hoặc `.defaultTools(...)`. Đó chính là thay đổi có ích cho an toàn: người thiết kế request quyết định những công cụ nào được sử dụng.
+**Registering a `ToolCallback` bean does not automatically advertise it to every model request.** The bean becomes known to the callback resolution subsystem, yet the most predictable usage is **passing the specific callback instance** into `.tools(...)` or `.defaultTools(...)`. That safety-enhancing change ensures the request author decides which tools are available.
 
-## 4. Chuyển đổi đầy đủ: từ `Function` bean sang `FunctionToolCallback`
+## 4. Complete Conversion: From a `Function` Bean to `FunctionToolCallback`
 
-Giả sử nghiệp vụ hiện hữu có interface và DTO sau:
+Assume the existing business layer has the following interface and DTOs:
 
 ```java
-// DTO của dự án, dùng chung cho nghiệp vụ và schema input.
+// Project DTOs shared between business logic and input schema.
 public record WeatherRequest(String city) {}
 public record WeatherResponse(String city, String condition, double temperatureC) {}
 
@@ -102,7 +102,7 @@ public interface WeatherService {
 }
 ```
 
-Mã sau là **cách đăng ký trong Spring AI 2.1.0**:
+Here is the **registration pattern in Spring AI 2.1.0**:
 
 ```java
 import org.springframework.ai.tool.ToolCallback;
@@ -118,23 +118,23 @@ class WeatherToolConfiguration {
         return FunctionToolCallback.builder(
                     "currentWeather", weatherService::getWeather)
             .description(
-                "Tra cứu thời tiết hiện tại của thành phố do người dùng cung cấp. " +
-                "Chỉ gọi khi cần dữ liệu thời tiết mới nhất.")
+                "Look up current weather for a city provided by the user. " +
+                "Only call when latest weather data is needed.")
             .inputType(WeatherRequest.class)
             .build();
     }
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `weatherToolBean` là **Spring bean name**; `currentWeather` là **AI tool name**. Hai tên khác nhau là hợp lệ và được chủ ý làm rõ.
-- `weatherService::getWeather` giữ nguyên nghiệp vụ. Bạn có thể dùng một `Function<WeatherRequest, WeatherResponse>` sẵn có thay cho method reference.
-- `description(...)` nêu công dụng và điều kiện dùng. Mô hình xem mô tả này khi cân nhắc gọi tool.
-- `inputType(WeatherRequest.class)` giúp tạo **JSON schema đầu vào** cho trường `city`. Nó không thay thế validation ở Java: mã thành phố rỗng, tên địa danh không hợp lệ hoặc yêu cầu vượt quyền vẫn phải được xử lý.
-- Callback chuyển JSON do model gửi thành DTO, gọi hàm Java và đưa kết quả về vòng hội thoại theo API Spring AI.
+- `weatherToolBean` is the **Spring bean name**; `currentWeather` is the **AI tool name**. Keeping them distinct is valid and clarifies their roles intentionally.
+- `weatherService::getWeather` preserves the existing business method. You can supply an existing `Function<WeatherRequest, WeatherResponse>` instead of a method reference.
+- `description(...)` explains the tool's purpose and usage conditions. The model reads this description when deciding whether to invoke the tool.
+- `inputType(WeatherRequest.class)` generates the **input JSON Schema** for the `city` field. It does not replace Java validation: blank cities, invalid locations, or unauthorized requests must still be handled.
+- The callback deserializes JSON sent by the model into the DTO, invokes the Java function, and feeds the result back into the conversation per the Spring AI API.
 
-Tiếp theo, inject callback và **cấp phát ở đúng request**:
+Next, inject the callback and **attach it to the exact request**:
 
 ```java
 import org.springframework.ai.chat.client.ChatClient;
@@ -153,10 +153,10 @@ class WeatherAssistant {
             @Qualifier("weatherToolBean") ToolCallback weatherTool) {
         this.chatClient = builder
             .defaultSystem("""
-                Bạn là trợ lý thời tiết. Khi cần thời tiết hiện tại của
-                thành phố được nêu rõ, hãy sử dụng currentWeather.
-                Nếu người dùng chưa cho biết thành phố, hãy hỏi lại.
-                Không suy đoán thời tiết hiện tại từ trí nhớ mô hình.
+                You are a weather assistant. When you need the current weather
+                for a clearly named city, use currentWeather.
+                If the user has not specified a city, ask for clarification.
+                Do not guess current weather from model memory.
                 """)
             .build();
         this.weatherTool = weatherTool;
@@ -165,18 +165,18 @@ class WeatherAssistant {
     String answer(String question) {
         return chatClient.prompt()
             .user(question)
-            .tools(weatherTool)    // Cấp AI tool này cho yêu cầu hiện tại
+            .tools(weatherTool)    // Provide this AI tool to the current request
             .call()
             .content();
     }
 }
 ```
 
-**Điều kiện môi trường:** ứng dụng phải có `ChatModel` và các Spring AI starter/phụ thuộc tương ứng đã cấu hình; `WeatherService` cần một implementation thật hoặc stub. Mỗi Java `public record` và `public interface` trên phải được đặt trong file nguồn Java hợp lệ theo quy tắc của ngôn ngữ; các khối mã ở đây tách ra để người học nhìn rõ trách nhiệm. Ví dụ không tự tạo một dịch vụ thời tiết hoặc credential.
+**Environment prerequisites:** the application must have a configured `ChatModel` and matching Spring AI starter/dependencies; `WeatherService` needs a real or stub implementation. Each Java `public record` and `public interface` above must live in its own valid Java source file per language rules; code blocks here are grouped so learners clearly see responsibilities. The example does not fabricate a live weather service or credentials.
 
-### Khi nào dùng `defaultTools(...)`?
+### When Should You Use `defaultTools(...)`?
 
-Nếu mọi yêu cầu của **chính client này** đều là hội thoại thời tiết, có thể đăng ký callback ở builder:
+If every request issued by **this specific client** is a weather conversation, you can register the callback on the builder:
 
 ```java
 ChatClient weatherOnlyClient = builder
@@ -184,11 +184,11 @@ ChatClient weatherOnlyClient = builder
     .build();
 ```
 
-Đối với trợ lý có nhiều chức năng hoặc tool thay đổi dữ liệu, nên cấp từng callback ở `.tools(...)` theo request/role/tình huống. Theo API 2.1, `.tools(...)` **cộng vào** `.defaultTools(...)`; nó **không ghi đè** danh sách mặc định. Vì vậy, muốn tránh gửi tool nhạy cảm cho request không liên quan thì đừng đưa tool đó vào defaults từ đầu.
+For multi-purpose assistants or tools that mutate data, attach individual callbacks via `.tools(...)` per request/role/context. Under the 2.1 API, `.tools(...)` **appends to** `.defaultTools(...)`; it **does not override** the default list. Therefore, to prevent exposing sensitive tools to unrelated requests, never put them in defaults to begin with.
 
-## 5. Nếu bean `Function` cũ còn được hệ thống khác dùng thì sao?
+## 5. What If Other Systems Still Use the Old `Function` Bean?
 
-Không nhất thiết xóa bean hàm Java đang phục vụ những consumer **không liên quan AI**. Có thể giữ nó và khai báo **một bean `ToolCallback` riêng** bao bọc lại:
+You do not need to delete a Java function bean that still serves **non-AI consumers**. You can keep it and declare **a separate `ToolCallback` bean** wrapping it:
 
 ```java
 import java.util.function.Function;
@@ -202,42 +202,42 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 class SharedWeatherConfiguration {
 
-    // Bean hàm phục vụ code Java bình thường; tự nó không thành AI tool.
+    // Function bean serving ordinary Java code; does not become an AI tool by itself.
     @Bean("weatherFunction")
     Function<WeatherRequest, WeatherResponse> weatherFunction(
             WeatherService service) {
         return service::getWeather;
     }
 
-    // Ranh giới AI tường minh: xác định tên tool, mô tả và schema.
+    // Explicit AI boundary: defines tool name, description, and schema.
     @Bean("weatherCallback")
     ToolCallback weatherCallback(
             @Qualifier("weatherFunction")
             Function<WeatherRequest, WeatherResponse> function) {
         return FunctionToolCallback.builder("currentWeather", function)
-            .description("Tra cứu thời tiết hiện tại theo thành phố")
+            .description("Look up current weather by city")
             .inputType(WeatherRequest.class)
             .build();
     }
 }
 ```
 
-Đây là **một phương án thay thế** cho cấu hình ở mục 4, **không đăng ký cả hai ví dụ cùng lúc** với tên tool `currentWeather`. Nếu vô tình có hai callback cùng tên AI tool, sẽ phát sinh xung đột. Mọi nơi từng gọi `weatherFunction.apply(request)` vẫn có thể tiếp tục sử dụng logic Java như trước; các nhánh liên quan ChatClient chỉ inject `weatherCallback`.
+This is an **alternative** to the configuration in section 4—**do not register both examples simultaneously** under the tool name `currentWeather`. Accidentally registering two callbacks with the same AI tool name causes a conflict. Every place calling `weatherFunction.apply(request)` continues using the Java logic as before; `ChatClient` call sites simply inject `weatherCallback`.
 
-Tương tự, với `Supplier` hoặc `Consumer`, cách chuyển là tạo `FunctionToolCallback` bằng overload tương ứng, mô tả ý nghĩa kết quả hoặc tác động và kiểm tra schema. Đừng suy rằng tên class hoặc generic type tự cung cấp mô tả nghiệp vụ đầy đủ.
+Likewise, for `Supplier` or `Consumer`, migrate by building a `FunctionToolCallback` with the matching overload, describing its outcome or effect, and verifying the schema. Never assume class names or generic types automatically convey sufficient business documentation.
 
-## 6. Lựa chọn `@Tool` hoặc `MethodToolCallback` khi phù hợp
+## 6. Choosing `@Tool` or `MethodToolCallback` When Appropriate
 
-Bạn không phải gói mọi thao tác thành `Function`. Cách phù hợp phụ thuộc vào khả năng sửa lớp nghiệp vụ và nhu cầu tùy biến:
+You do not have to wrap every operation as a `Function`. The right choice depends on whether you can modify the business class and how much customization you need:
 
-| Cách định nghĩa | Dùng khi | Lưu ý |
+| Definition Style | Use When | Notes |
 |---|---|---|
-| `@Tool` trên phương thức | Bạn sở hữu lớp/method và muốn code gọn, truyền `ToolContext` vào handler | Tên mặc định là tên method; bổ sung `@ToolParam`, phân quyền trong handler |
-| `FunctionToolCallback.builder(...)` | Bạn đã có `Function`/method reference/lambda, cần định nghĩa AI tool rõ ràng | Phải cung cấp tên, mô tả, `inputType` đúng; có overload cho `BiFunction` với `ToolContext` |
-| `MethodToolCallback.builder(...)` | Cần tạo callback từ method qua reflection, hoặc không sửa annotation của lớp sở hữu | Phải cung cấp `ToolDefinition`, `Method` và object đích với instance method |
-| Tự triển khai `ToolCallback` | Cần proxy tích hợp đặc thù hoặc cơ chế chuyển đổi riêng | Tăng trách nhiệm schema, lỗi, input/output và quan sát |
+| `@Tool` on a method | You own the class/method and want concise code with `ToolContext` passed to the handler | Defaults to the method name; add `@ToolParam`, enforce permissions in handler |
+| `FunctionToolCallback.builder(...)` | You already have a `Function`/method reference/lambda and need an explicit AI tool definition | Must provide accurate name, description, and `inputType`; `BiFunction` overload accepts `ToolContext` |
+| `MethodToolCallback.builder(...)` | You need to build a callback from a method via reflection, or cannot annotate the owning class | Must supply `ToolDefinition`, `Method`, and target object for instance methods |
+| Custom `ToolCallback` implementation | You need a specialized integration proxy or custom conversion logic | Increases responsibility for schemas, errors, I/O, and observability |
 
-Ví dụ khai báo bằng phương thức:
+Example using method annotation:
 
 ```java
 import org.springframework.ai.tool.annotation.Tool;
@@ -255,210 +255,209 @@ class WeatherTools {
 
     @Tool(
         name = "currentWeather",
-        description = "Tra cứu thời tiết hiện tại khi có tên thành phố")
+        description = "Look up current weather when given a city name")
     WeatherResponse currentWeather(
-            @ToolParam(description = "Tên thành phố cần tra cứu")
+            @ToolParam(description = "Name of the city to look up")
             String city) {
         return service.getWeather(new WeatherRequest(city));
     }
 }
 
-// Ở request cần chức năng thời tiết:
+// On a request requiring weather functionality:
 chatClient.prompt()
-    .user("Thời tiết hiện tại ở Hà Nội?")
-    .tools(weatherTools)   // weatherTools là bean của class ở trên
+    .user("What is the current weather in Hanoi?")
+    .tools(weatherTools)   // weatherTools is a bean of the class above
     .call()
     .content();
 ```
 
-Đây cũng là phương án thay thế: **chọn một cách đăng ký tool `currentWeather` trong cùng request**, tránh đưa đồng thời cả `WeatherTools` và callback mang tên `currentWeather`. Nếu cần truyền danh tính/tenant nội bộ đến method, `@Tool` có thể nhận thêm `ToolContext` và ứng dụng chuyển giá trị đã xác thực qua `.toolContext(...)`; dữ liệu đó không do model tự sinh.
+This is also an alternative approach: **pick one registration mechanism for `currentWeather` per request**, avoiding passing both `WeatherTools` and a callback named `currentWeather` together. If you need to pass internal identity/tenant data to the method, `@Tool` can accept `ToolContext` and the application supplies verified values via `.toolContext(...)`; those values are never model-generated.
 
-## 7. Phân giải theo tên vẫn tồn tại trong 2.1 — nhưng khác hẳn bean-hàm cũ
+## 7. Name Resolution Still Exists in 2.1—But Very Differently from Legacy Function Beans
 
-Spring AI 2.1 vẫn có interface:
+Spring AI 2.1 retains the interface:
 
 ```java
 public interface ToolCallbackResolver {
-    ToolCallback resolve(String toolName); // Có thể trả về null nếu không tìm thấy.
+    ToolCallback resolve(String toolName); // May return null if not found.
 }
 ```
 
-`StaticToolCallbackResolver` của cơ chế auto-configuration biết các **bean `ToolCallback`** và callback từ một số `ToolCallbackProvider`. Việc tra cứu này không làm hồi sinh khả năng tìm các **bare `Function` beans** bằng `toolNames(...)`: API và resolver cũ đã bị bỏ.
+Auto-configuration's `StaticToolCallbackResolver` knows about **`ToolCallback` beans** and callbacks from certain `ToolCallbackProvider` instances. This lookup does not revive resolving **bare `Function` beans** via `toolNames(...)`: the old API and resolver were removed.
 
-Thực tế nên ưu tiên hai luồng:
+In practice, prefer two clean patterns:
 
-- **Cấp callback cụ thể:** inject bean rồi gọi `.tools(weatherCallback)`. Đây là con đường đơn giản, rõ ràng và kiểm soát được phạm vi.
-- **Chọn callback động:** ứng dụng có một allowlist theo role/tenant và cần chọn một số công cụ ở runtime. Khi đó có thể gọi `ToolCallbackResolver.resolve(...)` **trong mã ứng dụng**, kiểm tra kết quả và đưa chính callback đã được phép vào request.
+- **Attach a specific callback:** inject the bean and call `.tools(weatherCallback)`. This is the simplest, clearest, and most tightly scoped path.
+- **Select callbacks dynamically:** the application maintains a per-role/per-tenant allowlist and selects specific tools at runtime. You can call `ToolCallbackResolver.resolve(...)` **in application code**, validate the result, and pass only the authorized callback into the request.
 
-Ví dụ ý tưởng cho router động:
+Conceptual example of a dynamic router:
 
 ```java
-// Chỉ là phần lõi lựa chọn trong một service đã có chatClient/resolver.
-// Danh sách được cho phép phải lấy từ policy tin cậy phía server.
+// Selection core inside a service that already has chatClient/resolver.
+// The allowed list must come from a trusted server-side policy.
 Set<String> allowedToolNames = Set.of("currentWeather");
 
-String toolName = "currentWeather"; // Do logic ứng dụng chọn.
+String toolName = "currentWeather"; // Chosen by application logic.
 if (!allowedToolNames.contains(toolName)) {
-    throw new SecurityException("Tool không được phép");
+    throw new SecurityException("Tool not allowed");
 }
 
 ToolCallback selected = toolCallbackResolver.resolve(toolName);
 if (selected == null) {
-    throw new IllegalStateException("Không tìm thấy ToolCallback hợp lệ");
+    throw new IllegalStateException("Valid ToolCallback not found");
 }
 
 String reply = chatClient.prompt()
-    .user("Thời tiết hiện tại ở Hà Nội?")
+    .user("What is the current weather in Hanoi?")
     .tools(selected)
     .call()
     .content();
 ```
 
-Điểm mấu chốt: **router của ứng dụng** chọn callback hợp lệ *trước* khi gọi model. Chuỗi `toolName` không nên lấy trực tiếp từ text người dùng hay tên do model tự tuyên bố mà bỏ qua chính sách quyền.
+Key point: **the application router** selects valid callbacks *before* calling the model. The `toolName` string should never come straight from user text or model-claimed names while bypassing permission policies.
 
-### Cẩn trọng với `spring.ai.tools.resolution.fallback.enabled`
+### Be Careful with `spring.ai.tools.resolution.fallback.enabled`
 
-Trong Spring AI **2.1.0**, mặc định là:
+In Spring AI **2.1.0**, the default is:
 
 ```properties
-# Mặc định false từ Spring AI 2.0.1, nên đặt rõ để dễ review.
+# Defaults to false since Spring AI 2.0.1; set explicitly for easier review.
 spring.ai.tools.resolution.fallback.enabled=false
 ```
 
-Với `false`, `ToolCallingManager` chỉ thực thi callback đã **đính kèm vào request**. Nếu chủ động đặt `true`, khi model yêu cầu một tool không nằm trong danh sách request, framework có thể tìm callback cùng tên qua `ToolCallbackResolver` rồi thực thi. Điều này mở rộng phạm vi thực thi ngoài allowlist request, đặc biệt nguy hiểm nếu resolver biết tool có tác động thay đổi dữ liệu.
+With `false`, `ToolCallingManager` only executes callbacks **attached to the request**. If you explicitly set `true`, whenever the model requests a tool absent from the request list, the framework can look up a callback of that name via `ToolCallbackResolver` and execute it. This widens execution scope beyond the request allowlist—especially dangerous if the resolver knows about tools that mutate state.
 
-| Cấu hình | Model đã được gửi định nghĩa tool? | Tool không đính kèm request có thể thực thi qua resolver? |
+| Configuration | Did the model receive the tool definition? | Can an unattached tool run via resolver? |
 |---|---|---|
-| `.tools(callback)` + fallback `false` | Có | Không cần fallback; chính callback đó đã nằm trong request |
-| Không `.tools(callback)` + fallback `false` | Không | **Không**, chỉ có bean trong context là chưa đủ |
-| Không `.tools(callback)` + fallback `true` | Không mặc định | Có thể nếu model phát ra tên chính xác và resolver tìm được; **không dùng làm cơ chế giới thiệu tool cho model** |
-| Callback `defaultTools(...)` | Có trên mọi request của client đó | Đã đính kèm mặc định, tùy chính sách của client |
+| `.tools(callback)` + fallback `false` | Yes | No fallback needed; that exact callback is already on the request |
+| No `.tools(callback)` + fallback `false` | No | **No**; having a bean in the context is not enough |
+| No `.tools(callback)` + fallback `true` | Not by default | Possible if model emits the exact name and resolver finds it; **do not use this to expose tools to the model** |
+| Callback in `defaultTools(...)` | Yes, on every request of that client | Attached by default per client policy |
 
-Fallback **không giải quyết lỗi migration** của mã `@Bean Function` cũ: nó phân giải `ToolCallback`, không khôi phục `toolNames(...)` hay `SpringBeanToolCallbackResolver`. Trong đa số ứng dụng, giữ `false` và đưa callback được phép vào request là cách rõ ràng hơn.
+Fallback **does not fix migration errors** from old `@Bean Function` code: it resolves `ToolCallback` instances and does not restore `toolNames(...)` or `SpringBeanToolCallbackResolver`. In most applications, keep `false` and pass permitted callbacks explicitly per request.
 
-## 8. Những thay đổi ngoài callback khi từ 1.x lên 2.1
+## 8. Changes Beyond Callbacks When Moving from 1.x to 2.1
 
-Việc đổi cách đăng ký tool thường đi cùng thay đổi vòng điều phối; nếu chỉ sửa `FunctionToolCallback` nhưng giữ kỳ vọng cũ, test vẫn có thể sai.
+Changing tool registration often coincides with orchestration changes; fixing only `FunctionToolCallback` while keeping legacy expectations can still leave tests failing.
 
-**ChatClient và ChatModel.** Trong Spring AI 2.x, `ChatClient` thường tự đăng ký `ToolCallingAdvisor`, cho model phản hồi tool call, thực thi công cụ, đưa kết quả trở lại model cho đến khi có câu trả lời cuối. `ChatModel.call(...)` trực tiếp không tự thực thi vòng đó; ứng dụng phải xây vòng lặp qua `ToolCallingManager` nếu muốn. Đọc tool call ở tầng thấp và không chạy callback sẽ khiến lỗi bị hiểu nhầm là “tool không được tìm thấy”.
+**ChatClient and ChatModel.** In Spring AI 2.x, `ChatClient` auto-registers `ToolCallingAdvisor`, handles model tool-call responses, executes tools, and feeds results back to the model until a final answer emerges. Direct `ChatModel.call(...)` does not run that loop automatically; the app must build the loop via `ToolCallingManager` if needed. Reading low-level tool calls without running callbacks often gets misdiagnosed as "tool not found."
 
-**Tên trùng.** Trong 2.1, `ChatClient` kiểm tra tên tool trùng trong tập callback đã gộp và có thể báo `IllegalStateException`. Khi tự ghép options và gọi thẳng `ChatModel`, cơ chế kiểm tra này có thể không chạy; callback trùng tên dẫn đến phân giải không như mong muốn. Cần đặt tên khác biệt (đặc biệt nếu kết hợp tool local và MCP) và xác minh tập tool trước thực thi.
+**Duplicate names.** In 2.1, `ChatClient` checks for duplicate tool names within the merged callback set and can throw `IllegalStateException`. When assembling options manually and calling `ChatModel` directly, that validation may not run, causing ambiguous resolution on colliding names. Enforce unique names (especially when mixing local and MCP tools) and validate the tool set prior to execution.
 
-**Hợp nhất danh sách.** `.tools(...)` thêm vào `.defaultTools(...)`. Chỉ chuyển từ `defaultFunctions(...)` sang `defaultTools(...)` mà không xem xét role có thể vô tình cấp quá nhiều khả năng cho mọi request. Không đặt tool ghi/xóa/hoàn tiền làm default của một client dùng chung chỉ để giữ hành vi cũ.
+**List merging.** Request `.tools(...)` appends to `.defaultTools(...)`. Mechanically renaming `defaultFunctions(...)` to `defaultTools(...)` without reviewing roles can accidentally grant excessive capabilities to every request. Never register write/delete/refund tools as defaults on a shared client just to mimic old behavior.
 
-**Đối số không tin cậy.** JSON schema giúp model tạo cấu trúc đúng; nó không xác thực người dùng hay quyền nghiệp vụ. Tránh đưa tenant ID, token hoặc user ID từ prompt làm tham số do model kiểm soát. Hãy truyền context đã xác thực vào Java handler bằng `ToolContext` khi cần, rồi kiểm tra quyền trên từng tài nguyên.
+**Untrusted arguments.** JSON Schema helps the model produce valid structure; it does not authenticate users or enforce business permissions. Avoid letting the model supply tenant IDs, tokens, or user IDs from prompts as model-controlled arguments. Pass verified context into Java handlers via `ToolContext` when needed, then enforce resource-level checks.
 
-**Thực thi lại và chi phí.** Khi callback làm thay đổi dữ liệu, cần xử lý idempotency, timeout, xác nhận thao tác và giới hạn tool call; model có thể đề nghị nhiều lượt. Thay đổi API callback không tự giải quyết logic giao dịch.
+**Re-execution and cost.** When callbacks mutate state, address idempotency, timeouts, confirmation, and tool-call limits; models can issue multiple rounds. Updating the callback API does not automatically solve transactional safety.
 
-## 9. Quy trình migration từng bước trong một dự án
+## 9. Step-by-Step Project Migration Process
 
-### Bước 1 — Kiểm kê điểm nối AI cũ
+### Step 1 — Inventory Old AI Entry Points
 
-Tìm các vị trí dùng `toolNames(...)`, `SpringBeanToolCallbackResolver`, `FunctionCallback`, `defaultFunctions(...)`, `functions(...)`, `@Bean Function`/`Supplier`/`Consumer` liên quan AI. Phân biệt bean hàm còn phục vụ consumer Java khác và bean chỉ dùng làm AI tool. Ghi lại tên tool cũ, mô tả, DTO, service và quyền cần thiết.
+Locate all occurrences of `toolNames(...)`, `SpringBeanToolCallbackResolver`, `FunctionCallback`, `defaultFunctions(...)`, `functions(...)`, and AI-related `@Bean Function`/`Supplier`/`Consumer` declarations. Separate function beans still used by other Java consumers from beans solely acting as AI tools. Document each legacy tool name, description, DTO, service, and required permissions.
 
-### Bước 2 — Chọn chiến lược thay thế
+### Step 2 — Choose Replacement Strategies
 
-- Nếu hàm đang dùng method reference: tạo `FunctionToolCallback`.
-- Nếu sở hữu method và cần `ToolContext`/tham số tường minh: cân nhắc `@Tool`.
-- Nếu bắt buộc kiểm soát definition và invocation qua reflection: dùng `MethodToolCallback`.
-- Nếu một `Function` bean còn được dùng ở nơi khác: giữ nguyên bean Java đó và tạo **thêm** bean `ToolCallback` bao bọc, không để mã AI phụ thuộc vào tên function bean.
+- If the function wraps a method reference: create a `FunctionToolCallback`.
+- If you own the method and need `ToolContext`/explicit parameters: consider `@Tool`.
+- If reflection-based definition and invocation control is required: use `MethodToolCallback`.
+- If a `Function` bean is still used elsewhere: preserve that Java bean and add a **separate** `ToolCallback` wrapper bean so AI code stops depending on function bean names.
 
-### Bước 3 — Kiểm tra hợp đồng callback
+### Step 3 — Verify Callback Contracts
 
-Xác định **AI tool name** duy nhất, `description` mô tả khi nào nên gọi, `inputType`/JSON schema đúng thuộc tính và required/optional, cách chuyển kết quả và cách ném/báo lỗi. Ví dụ `WeatherRequest.city` phải cho phép model gửi cấu trúc JSON hợp lệ; nhưng cần xử lý thành phố rỗng hoặc không tồn tại trong service.
+Lock down a unique **AI tool name**, a `description` explaining when to invoke it, `inputType`/JSON Schema with accurate properties and required/optional flags, result conversion, and error handling. For instance, `WeatherRequest.city` must let the model emit valid JSON, while the service handles blank or nonexistent cities cleanly.
 
-### Bước 4 — Cấp phát callback có chủ đích
+### Step 4 — Attach Callbacks Deliberately
 
-Thay `.toolNames("currentWeather")` bằng `.tools(weatherTool)`; nếu ứng dụng cần mặc định, chỉ đặt tool an toàn và phù hợp vào `.defaultTools(...)`. Đối với yêu cầu theo role/tenant, tạo allowlist server-side trước khi chọn callback. Giữ `resolution.fallback.enabled=false` trừ khi có lý do cụ thể được đánh giá bảo mật.
+Replace `.toolNames("currentWeather")` with `.tools(weatherTool)`; if client defaults are warranted, place only safe, appropriate tools in `.defaultTools(...)`. For role/tenant-scoped requests, build a server-side allowlist before selecting callbacks. Keep `resolution.fallback.enabled=false` unless a security-reviewed need exists.
 
-### Bước 5 — Chuyển vòng điều phối nếu cần
+### Step 5 — Migrate the Orchestration Loop If Needed
 
-Nếu mã cũ gọi `ChatModel` rồi trông đợi model tự chạy function, chuyển sang `ChatClient` hoặc hiện thực vòng riêng qua `ToolCallingManager`. Tránh để cùng một yêu cầu vừa được `ToolCallingAdvisor` xử lý vừa bị code custom chạy callback thêm lần nữa.
+If legacy code called `ChatModel` expecting automatic function execution, move to `ChatClient` or implement an explicit loop with `ToolCallingManager`. Avoid letting the same request run through `ToolCallingAdvisor` while custom code also invokes callbacks a second time.
 
-### Bước 6 — Kiểm chứng rồi loại bỏ đường cũ
+### Step 6 — Verify Before Removing Legacy Paths
 
-Sau khi chạy test thích hợp ở bước riêng của dự án, bỏ các lời gọi API cũ, điều kiện fallback rộng và cấu hình trùng tên không còn cần thiết. Quan sát số lần gọi, input/output được kiểm soát, lỗi và latency. Không đánh giá migration chỉ bằng việc ứng dụng compile hoặc model trả lời văn bản hợp lý.
+After running dedicated project tests, remove old API calls, broad fallback settings, and duplicate-name configurations. Observe invocation counts, validated inputs/outputs, error behavior, and latency. Never judge a migration solely by compilation or plausible-looking model text.
 
-## 10. Ma trận kiểm thử hành vi cần có
+## 10. Required Behavioral Test Matrix
 
-| Ca kiểm thử | Điều kiện | Kỳ vọng |
+| Test Case | Condition | Expected Result |
 |---|---|---|
-| M1: định nghĩa | Spring khởi tạo `weatherToolBean` | Bean là `ToolCallback`, tool name = `currentWeather`; schema chứa `city` |
-| M2: đính kèm | Request gọi `.tools(weatherTool)` | Model nhận đúng tool definition và description |
-| M3: cần tra cứu | “Thời tiết hiện tại ở Hà Nội?” | Model có thể đề nghị `currentWeather` với đúng thành phố; Java chỉ chạy nếu yêu cầu hợp lệ |
-| M4: không cần tool | “Khái niệm nhiệt độ cảm nhận là gì?” | Có thể trả lời trực tiếp, không gọi API thời tiết vô ích |
-| M5: thiếu tham số | “Thời tiết lúc này ra sao?” | Hỏi lại thành phố, không tự bịa giá trị |
-| M6: không đính kèm | Client không có defaults, request không `.tools(...)`, fallback `false` | `ToolCallback` bean tồn tại nhưng không tự thực thi |
-| M7: tên sai | Router tìm `unknownTool` | Resolver trả `null` hoặc ứng dụng báo lỗi rõ ràng; không tự chọn tool khác |
-| M8: tên trùng | Hai callback cùng AI tool name | Tập tool qua `ChatClient` bị từ chối; không âm thầm chọn tool sai |
-| M9: quyền | Yêu cầu tra cứu dữ liệu khác tenant khi dùng tool nghiệp vụ nhạy cảm | Handler chặn theo danh tính và quyền thật, dù model đã đề nghị |
-| M10: lỗi dịch vụ | Weather API timeout/503 | Trả thông báo phù hợp và log trace; không tạo dữ liệu thời tiết giả |
-| M11: fallback mở nhầm | Chỉ cấu hình bean, bật resolver fallback toàn cục | Đánh giá rằng callback chưa đính kèm vẫn có thể bị gọi qua tên; kiểm tra chặn và tắt lại |
-| M12: vòng thực thi | `ChatModel` trực tiếp hoặc `ChatClient` | Xác nhận công cụ được thực thi đúng một lần mỗi lời gọi có chủ đích, không chạy trùng |
+| M1: definition | Spring initializes `weatherToolBean` | Bean is a `ToolCallback`, tool name = `currentWeather`, schema includes `city` |
+| M2: attachment | Request calls `.tools(weatherTool)` | Model receives exact tool definition and description |
+| M3: lookup needed | "What is the current weather in Hanoi?" | Model may request `currentWeather` with the right city; Java runs only if request is valid |
+| M4: no tool needed | "What does 'feels like' temperature mean?" | Answers directly without unnecessary weather API calls |
+| M5: missing parameter | "What is the weather like right now?" | Asks for the city instead of fabricating a value |
+| M6: unattached | Client has no defaults, request omits `.tools(...)`, fallback `false` | `ToolCallback` bean exists yet never executes |
+| M7: invalid name | Router looks up `unknownTool` | Resolver returns `null` or app errors clearly; never picks another tool |
+| M8: duplicate name | Two callbacks share the same AI tool name | `ChatClient` tool set is rejected rather than silently picking the wrong tool |
+| M9: authorization | Cross-tenant lookup attempt on sensitive business tool | Handler blocks based on real identity and permissions even if model requested it |
+| M10: service failure | Weather API timeout/503 | Returns controlled message and trace log; never fabricates weather data |
+| M11: accidental fallback | Bean configured, global resolver fallback enabled | Confirms unattached callback could be invoked by name; verify blocking and revert to `false` |
+| M12: execution loop | Direct `ChatModel` or `ChatClient` | Tool executes exactly once per intended call without duplicate runs |
 
-Phép kiểm tra cấp callback không nhất thiết cần gọi model thật: có thể dùng callback với `WeatherService` giả hoặc kiểm tra `getToolDefinition()` để xác nhận tên, mô tả, schema; dùng mô hình stub cho các ca chọn tool; dùng integration test có kiểm soát khi cần kiểm tra provider cụ thể.
+Callback-level checks do not always require calling a live model: you can test the callback with a fake `WeatherService` or inspect `getToolDefinition()` to verify name, description, and schema; use stub models for tool-selection tests; and use controlled integration tests when verifying specific providers.
 
-**Ví dụ kiểm tra contract ở mức callback (ý tưởng JUnit):**
+**Example callback-level contract check (JUnit idea):**
 
 ```java
-// Với weatherTool được inject từ Spring context:
+// With weatherTool injected from Spring context:
 ToolDefinition definition = weatherTool.getToolDefinition();
 
 assertEquals("currentWeather", definition.name());
-assertTrue(definition.description().contains("thời tiết"));
+assertTrue(definition.description().contains("weather"));
 assertTrue(definition.inputSchema().contains("city"));
 
-// Với fake WeatherService không gọi mạng:
-String result = weatherTool.call("{\"city\":\"Hà Nội\"}");
-assertTrue(result.contains("Hà Nội"));
+// With a fake WeatherService making no network calls:
+String result = weatherTool.call("{\"city\":\"Hanoi\"}");
+assertTrue(result.contains("Hanoi"));
 ```
 
-Đoạn test trên minh họa các assert cần có, không phải một lớp test hoàn chỉnh; nó giả định stub trả về thành phố tương ứng. Để kiểm thử chính xác theo version và runtime thực tế, triển khai class test trong quy trình kiểm thử của dự án, không phụ thuộc một kết quả ngẫu nhiên từ model.
+This snippet illustrates key assertions rather than a complete test class; it assumes the stub returns the matching city. For exact version and runtime verification, implement full test classes in your project suite without relying on nondeterministic live model outputs.
 
-## 11. Những lỗi thường gặp và cách chẩn đoán
+## 11. Common Mistakes and Diagnostics
 
-**“Thêm `@Bean Function` nhưng model không thấy tool.”** Đây là hành vi phù hợp 2.1: một bean `Function` thông thường không được coi là tool có thể gọi bằng tên qua API đã bỏ. Hãy khai báo `ToolCallback`/`@Tool` và đính kèm callback đúng request.
+**"Added `@Bean Function` yet the model doesn't see the tool."** Expected behavior in 2.1: a plain `Function` bean is not exposed as a name-callable tool via the removed API. Declare a `ToolCallback`/`@Tool` and attach it to the request.
 
-**“Bật `spring.ai.tools.resolution.fallback.enabled=true` để `toolNames(...)` chạy lại.”** Không có tác dụng phục hồi API bị xóa; đồng thời có thể mở đường thực thi tool ngoài danh sách request. Hãy sửa code sang callback rõ ràng.
+**"Enabling `spring.ai.tools.resolution.fallback.enabled=true` will make `toolNames(...)` work again."** It cannot restore removed APIs, and it risks letting tools outside the request list execute. Update code to pass explicit callbacks.
 
-**“Đã có bean `weatherToolBean` nên gọi `.tools("weatherToolBean")`.”** `.tools(...)` nhận công cụ/callback/provider, không phải tên bean để thực hiện cách phân giải `Function` 1.x. Phải inject đối tượng callback thực, ví dụ với `@Qualifier("weatherToolBean")`. Tên mà model biết là `currentWeather` nếu bạn đã đặt tên đó trong builder.
+**"Since `weatherToolBean` exists, I called `.tools("weatherToolBean")`."** `.tools(...)` accepts tool objects/callbacks/providers—not bean names for 1.x `Function` resolution. Inject the actual callback object, e.g., with `@Qualifier("weatherToolBean")`. The name the model sees is `currentWeather` if that is what you configured in the builder.
 
-**“Tôi đổi bean method từ `currentWeather` sang `weatherToolBean` nên tool đổi tên theo.”** Không tự động: tên AI tool là tên truyền vào `FunctionToolCallback.builder(...)`; kiểm tra `getToolDefinition().name()`.
+**"I renamed the bean method from `currentWeather` to `weatherToolBean`, so the tool name changed too."** Not automatically: the AI tool name is the string passed to `FunctionToolCallback.builder(...)`; check `getToolDefinition().name()`.
 
-**“Tôi đưa cả callback cũ lẫn mới vào request để dự phòng.”** Nếu cùng AI tool name, sẽ xung đột. Nếu khác tên nhưng cùng side effect, model có thể chọn tool không mong muốn. Cần chuyển đổi theo từng điểm gọi và loại bỏ callback trùng.
+**"I attached both old and new callbacks to the request as a backup."** If they share the same AI tool name, they collide. If names differ with the same side effect, the model may pick the wrong one. Migrate per call site and remove duplicates.
 
-**“Sau nâng cấp `ChatModel.call(...)` không chạy tool nữa.”** Đây là thay đổi kiến trúc từ 2.0, không phải lỗi `FunctionToolCallback`. Sử dụng `ChatClient` với `ToolCallingAdvisor` hoặc vòng gọi thủ công qua `ToolCallingManager`.
+**"After upgrading, `ChatModel.call(...)` stopped running tools."** That is the architectural change since 2.0, not a `FunctionToolCallback` bug. Use `ChatClient` with `ToolCallingAdvisor` or orchestrate manually via `ToolCallingManager`.
 
-**“Model đã chọn đúng tool nên đủ an toàn.”** Model không có quyền quyết định phân quyền nghiệp vụ. Validator và chính sách tại Java handler vẫn cần thiết để xử lý đối số, tenant, xác nhận hành động và dữ liệu nhạy cảm.
+**"The model chose the right tool, so it's safe."** The model has no authority over business authorization. Validators and service-layer policies remain essential for arguments, tenant checks, action confirmation, and sensitive data protection.
 
-## 12. Checklist hoàn tất migration
+## 12. Migration Completion Checklist
 
-- [ ] Mã sản phẩm không còn gọi `toolNames(...)`, `SpringBeanToolCallbackResolver` hoặc `FunctionCallback` bị loại bỏ.
-- [ ] Mỗi công cụ AI được định nghĩa bằng `ToolCallback` hoặc `@Tool` và có AI tool name duy nhất.
-- [ ] Tên bean Spring và tên AI tool được hiểu rõ; injection có `@Qualifier` khi cần.
-- [ ] Có `description` giúp model biết khi nào cần gọi; schema phản ánh DTO thực tế.
-- [ ] Request chỉ đính kèm callback cần thiết; rà `defaultTools(...)` và resolver fallback.
-- [ ] Phân quyền và xác thực input vẫn diễn ra trong ứng dụng/handler, không dựa vào system prompt.
-- [ ] Đã phân biệt `ChatClient` và `ChatModel` trực tiếp để tránh bỏ qua hoặc thực thi lặp tool call.
-- [ ] Test tên/schema, request có/không có tool, lỗi tên, tên trùng, lỗi dịch vụ và quyền vượt phạm vi.
-- [ ] Đã ghi nhận thay đổi hành vi quan sát được: callback thực thi, đối số, kết quả, latency và giới hạn vòng gọi.
+- [ ] Production code no longer calls removed `toolNames(...)`, `SpringBeanToolCallbackResolver`, or `FunctionCallback`.
+- [ ] Every AI tool is defined via `ToolCallback` or `@Tool` with a unique AI tool name.
+- [ ] Spring bean names and AI tool names are clearly distinguished; `@Qualifier` is used where needed.
+- [ ] `description` clearly guides the model on when to call; schema matches the real DTO.
+- [ ] Requests attach only necessary callbacks; `defaultTools(...)` and resolver fallback are audited.
+- [ ] Authorization and input validation remain in application handlers/services rather than system prompts.
+- [ ] `ChatClient` vs. direct `ChatModel` usage is clear to prevent skipped or duplicate tool execution.
+- [ ] Tests cover name/schema, tool vs. no-tool requests, invalid names, duplicate names, service errors, and out-of-scope permissions.
+- [ ] Observable behaviors are verified: callback executions, arguments, outputs, latency, and call-loop limits.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Vì sao `@Bean Function<WeatherRequest, WeatherResponse>` và `.toolNames("currentWeather")` không còn là phương án hợp lệ trên Spring AI 2.1?
-2. Trong ví dụ `@Bean("weatherToolBean")` và `FunctionToolCallback.builder("currentWeather", ...)`, tên nào xuất hiện với mô hình?
-3. Tại sao tồn tại một `ToolCallback` bean trong ApplicationContext chưa đủ để bảo đảm model thấy nó ở request?
-4. Nếu cần giữ bean `Function` cho consumer Java cũ, làm thế nào để bổ sung AI tool mà không phá những consumer đó?
-5. Bật fallback phân giải theo tên khác gì việc đưa callback vào `.tools(...)`?
-6. Khi thay từ `ChatModel` trực tiếp sang `ChatClient`, cần kiểm tra gì để tránh lặp hoặc bỏ qua việc thực thi tool?
+1. Why are `@Bean Function<WeatherRequest, WeatherResponse>` and `.toolNames("currentWeather")` no longer valid on Spring AI 2.1?
+2. Given `@Bean("weatherToolBean")` and `FunctionToolCallback.builder("currentWeather", ...)`, which name does the model see?
+3. Why is having a `ToolCallback` bean in `ApplicationContext` insufficient to guarantee the model sees it on a request?
+4. If an existing `Function` bean must remain for legacy Java consumers, how can you add an AI tool without breaking those consumers?
+5. How does enabling name-based resolution fallback differ from attaching a callback via `.tools(...)`?
+6. When moving from direct `ChatModel` to `ChatClient`, what should you check to avoid duplicate or skipped tool execution?
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html), các mục **Upgrading to 2.0.0 / Removed: `SpringBeanToolCallbackResolver` and `toolNames()`** và **Tool Resolution Fallback Disabled by Default** (thay đổi từ 2.0.1).
-2. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `FunctionToolCallback`, `MethodToolCallback`, callback beans, cách truyền tools, resolver và schema.
-3. [Spring AI 2.1.0 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): cấu hình `ChatClient`, `.tools(...)`, `.defaultTools(...)` và vòng advisor.
-4. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): dùng `ToolCallingManager` khi tự điều phối model tầng thấp.
-5. [Spring AI — `FunctionToolCallback` Java API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html): các builder overload và phương thức `call(...)`.
+1. [Spring AI 2.1.0 — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html), sections **Upgrading to 2.0.0 / Removed: `SpringBeanToolCallbackResolver` and `toolNames()`** and **Tool Resolution Fallback Disabled by Default** (changed in 2.0.1).
+2. [Spring AI 2.1.0 — Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools.html): `@Tool`, `FunctionToolCallback`, `MethodToolCallback`, callback beans, passing tools, resolvers, and schemas.
+3. [Spring AI 2.1.0 — Chat Client API](https://docs.spring.io/spring-ai/reference/api/chatclient.html): configuring `ChatClient`, `.tools(...)`, `.defaultTools(...)`, and the advisor loop.
+4. [Spring AI 2.1.0 — ChatModel Tool Calling](https://docs.spring.io/spring-ai/reference/api/tools/chatmodel-tool-calling.html): using `ToolCallingManager` for low-level manual model orchestration.
+5. [Spring AI — `FunctionToolCallback` Java API](https://docs.spring.io/spring-ai/docs/2.1.x/api/org/springframework/ai/tool/function/FunctionToolCallback.html): builder overloads and `call(...)` methods.
 
-*Ghi chú thực hành:* các interface `WeatherService` và DTO trong bài là ví dụ đơn giản hóa. Migration hoàn tất khi tool được khai báo và cấp phát bằng callback tường minh, các đường phân giải cũ được thay thế, quyền nghiệp vụ được giữ vững và hành vi gọi tool đã được xác minh trên đúng provider/model mà dự án sử dụng.
-
+*Practical note:* the `WeatherService` interface and DTOs in this lesson are simplified examples. Migration is complete when tools are declared and attached via explicit callbacks, legacy resolution paths are replaced, business authorization holds firm, and tool-calling behavior is verified on the exact provider and model used by your project.

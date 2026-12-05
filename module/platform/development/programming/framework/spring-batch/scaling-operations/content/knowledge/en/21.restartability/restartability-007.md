@@ -1,59 +1,59 @@
-# StepExecution status khi restart trong Spring Batch
+# StepExecution Status on Restart in Spring Batch
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong module **SPRING_BATCH_SCALING_OPERATIONS**, mở rộng Spring Batch cho workload dữ liệu lớn bằng multi-threaded step, parallel steps, partitioning hoặc worker phân tán chỉ an toàn khi **trạng thái thực thi được hiểu đúng và công việc chưa hoàn tất có thể tiếp tục một cách đáng tin cậy**.
+In the **SPRING_BATCH_SCALING_OPERATIONS** module, scaling Spring Batch for large data workloads with multi-threaded steps, parallel steps, partitioning, or distributed workers is only safe when **execution statuses are interpreted accurately and incomplete work can resume reliably**.
 
-Bài học thuộc chương **Restartability**, tập trung vào câu hỏi: **Khi một JobInstance được restart, Spring Batch dựa vào trạng thái StepExecution trước đó như thế nào để bỏ qua, chạy lại hoặc từ chối một step?**
+This lesson belongs to the **Restartability** chapter, focusing on the question: **When a JobInstance is restarted, how does Spring Batch use the previous StepExecution status to skip, rerun, or reject a step?**
 
-Sau khi học, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt `BatchStatus` của `StepExecution` với `ExitStatus` và trạng thái `JobExecution`.
-- Lý giải vì sao step đã `COMPLETED` thường được bỏ qua, còn `FAILED`/`STOPPED` có thể được thực hiện lại trong một restart hợp lệ.
-- Hiểu ý nghĩa vận hành của `STARTED` còn treo, `STOPPING`, `UNKNOWN` và `ABANDONED`; không sửa metadata tùy tiện.
-- Nắm hai cấu hình quan trọng: `allowStartIfComplete` và `startLimit`.
-- Kết nối bước chạy lại với `StepExecutionContext`, checkpoint, transaction đã commit, idempotency và dữ liệu thực tế ở đích.
-- Thiết kế kịch bản kiểm thử restart nhiều step và phân biệt restart với tạo `JobInstance` mới.
-- Áp dụng nguyên tắc status vào multi-threaded step, parallel flows, local/remote partitioning và remote chunking.
+- Distinguish a `StepExecution`'s `BatchStatus` from `ExitStatus` and `JobExecution` status.
+- Explain why `COMPLETED` steps are normally skipped while `FAILED`/`STOPPED` steps can rerun during a valid restart.
+- Understand the operational meaning of stale `STARTED`, `STOPPING`, `UNKNOWN`, and `ABANDONED` statuses without arbitrarily editing metadata.
+- Master two key configuration flags: `allowStartIfComplete` and `startLimit`.
+- Connect step reruns with `StepExecutionContext`, checkpoints, committed transactions, idempotency, and actual target data.
+- Design multi-step restart test scenarios and distinguish restarts from creating a new `JobInstance`.
+- Apply status principles to multi-threaded steps, parallel flows, local/remote partitioning, and remote chunking.
 
-> **Phiên bản minh họa:** Spring Batch **5.2.x**, Java 17+ và Spring Framework 6.x. Các ví dụ có thể cần thêm imports, bean và schema để chạy trong project cụ thể. Những nhận định về tính đúng của business data chỉ có hiệu lực khi transaction và idempotency được thiết kế phù hợp.
+> **Illustrative version:** Spring Batch **5.2.x**, Java 17+, and Spring Framework 6.x. Examples may require additional imports, beans, and schemas to run in a specific project. Claims regarding business data accuracy hold only when transactions and idempotency are properly designed.
 
-## 1. Ba tầng trạng thái không được đánh đồng
+## 1. Three Status Layers That Must Not Be Conflated
 
-Trước khi xem `StepExecution.status`, cần xác định đúng đơn vị đang bàn tới.
+Before examining `StepExecution.status`, identify the exact entity under discussion.
 
 ```mermaid
 flowchart TD
-    I["JobInstance: tên job + identifying JobParameters"] --> E1["JobExecution lần 1: FAILED"]
-    I --> E2["JobExecution lần 2: COMPLETED"]
+    I["JobInstance: job name + identifying JobParameters"] --> E1["JobExecution run 1: FAILED"]
+    I --> E2["JobExecution run 2: COMPLETED"]
     E1 --> S11["StepExecution prepare: COMPLETED"]
     E1 --> S12["StepExecution import: FAILED"]
     E2 --> S21["StepExecution import: COMPLETED"]
     E2 --> S22["StepExecution publish: COMPLETED"]
-    S12 -. "checkpoint / state đã lưu" .-> S21
+    S12 -. "saved checkpoint / state" .-> S21
 ```
 
-**`JobInstance`** biểu diễn một đơn vị công việc logic, ví dụ `settlementJob` cho snapshot ngày D. **`JobExecution`** là một lần thử chạy của instance đó. Khi restart, Spring Batch tạo **JobExecution mới**, không biến execution cũ thành một lần chạy mới.
+**`JobInstance`** represents a logical unit of work, e.g., `settlementJob` for day D's snapshot. **`JobExecution`** is one attempt to run that instance. On restart, Spring Batch creates a **new JobExecution** rather than mutating the old execution into a fresh run.
 
-**`StepExecution`** là một lần thực thi của một step trong JobExecution. Khi step phải thực hiện lại trên lần restart, nó có **StepExecution mới** với ID và thời gian/status riêng. Các StepExecution cũ vẫn ở repository để phục vụ audit và khôi phục trạng thái.
+**`StepExecution`** is one execution of a step inside a JobExecution. When a step must run again on restart, it gets a **new StepExecution** with its own ID, timestamps, and status. Old StepExecutions remain in the repository for auditing and state recovery.
 
-| Thuộc tính | Câu hỏi trả lời | Điều không nên suy ra |
+| Property | Question It Answers | What Not to Infer |
 | --- | --- | --- |
-| `JobInstance` | Đang xử lý đơn vị dữ liệu logic nào? | Không phải mỗi lần JVM khởi động |
-| `JobExecution.status` | Toàn job trong lần thực thi hiện tại ra sao? | Không nói mọi step đều đã thành công |
-| `StepExecution.status` | Step này trong lần thực thi cụ thể ra sao? | Không nói mọi external side effect đã commit đúng một lần |
-| `StepExecution.exitStatus` | Flow nên diễn giải kết quả step thế nào? | Không thay thế `BatchStatus` |
-| `StepExecution.executionContext` | State nào được lưu để tiếp tục? | Không tự bảo đảm exactly-once |
-| `JobRepository` | Metadata và lịch sử được lưu ở đâu? | Không thay thế transaction của hệ thống nghiệp vụ |
+| `JobInstance` | Which logical unit of data is being processed? | Not each JVM startup |
+| `JobExecution.status` | How did the overall job fare in this execution attempt? | Does not imply every step succeeded |
+| `StepExecution.status` | How did this step fare in this specific execution? | Does not mean every external side effect committed exactly once |
+| `StepExecution.exitStatus` | How should the flow interpret the step's outcome? | Does not replace `BatchStatus` |
+| `StepExecution.executionContext` | What state was saved for continuation? | Does not automatically guarantee exactly-once |
+| `JobRepository` | Where are metadata and history stored? | Does not replace business system transactions |
 
-### BatchStatus khác ExitStatus
+### `BatchStatus` vs. `ExitStatus`
 
-`BatchStatus` là enum thể hiện **vòng đời kỹ thuật**: `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, `ABANDONED`, `UNKNOWN`.
+`BatchStatus` is an enum representing the **technical lifecycle**: `STARTING`, `STARTED`, `STOPPING`, `STOPPED`, `FAILED`, `COMPLETED`, `ABANDONED`, `UNKNOWN`.
 
-`ExitStatus` chứa **exit code** và mô tả tùy chọn, thường là `COMPLETED`, `FAILED` hoặc mã tùy chỉnh do listener/flow thiết lập. Flow transitions như `on("FAILED")` dựa vào **exit code**, không đơn thuần là enum `BatchStatus`.
+`ExitStatus` contains an **exit code** and optional description—typically `COMPLETED`, `FAILED`, or a custom code set by a listener or flow. Flow transitions like `on("FAILED")` evaluate the **exit code**, not simply the `BatchStatus` enum.
 
 ```java
-StepExecution stepExecution = /* listener nhận từ Spring Batch */;
+StepExecution stepExecution = /* received by listener from Spring Batch */;
 BatchStatus technicalStatus = stepExecution.getStatus();
 ExitStatus flowResult = stepExecution.getExitStatus();
 
@@ -61,93 +61,93 @@ String exitCode = flowResult.getExitCode();
 String exitDescription = flowResult.getExitDescription();
 ```
 
-Một listener có thể thêm mã cảnh báo vào `ExitStatus` trong khi StepExecution vẫn `COMPLETED` về mặt kỹ thuật. Ngược lại, nếu flow được cấu hình `end()` khi một step fail, **JobExecution có thể kết thúc COMPLETED** và không restart theo mặc định dù step trước đó có `FAILED`. Vì thế kiểm tra **cả status kỹ thuật, exit code và flow definition**.
+A listener may attach a warning code to `ExitStatus` while the StepExecution remains technically `COMPLETED`. Conversely, if a flow uses `end()` when a step fails, **JobExecution can finish as COMPLETED** and refuse default restarts even though an earlier step was `FAILED`. Always inspect **technical status, exit code, and flow definition** together.
 
-## 2. Ma trận StepExecution.status khi restart
+## 2. `StepExecution.status` Matrix on Restart
 
-Các trạng thái dưới đây mô tả **StepExecution của lần chạy trước**; không phải lời khẳng định rằng tất cả đều tạo được JobExecution mới. **Trước tiên JobInstance và JobExecution phải đủ điều kiện restart**, rồi mới xét status của từng step.
+The statuses below describe the **previous run's StepExecution**; they do not imply every case automatically allows creating a new JobExecution. **First, the JobInstance and JobExecution must be eligible for restart**, and only then is each step's status evaluated.
 
-| Status của lần trước | Cách xử lý khi có restart hợp lệ | Ý nghĩa vận hành |
+| Previous Status | Handling on Valid Restart | Operational Meaning |
 | --- | --- | --- |
-| **`COMPLETED`** | **Thường bỏ qua step** nếu `allowStartIfComplete=false`; có thể chạy lại nếu `true` | Step đã được framework ghi nhận hoàn tất, không muốn lặp side effect vô ích |
-| **`FAILED`** | **Có thể thực hiện lại**, tạo StepExecution mới, dùng checkpoint phù hợp | Phải tìm nguyên nhân và bảo đảm retry/replay không gây trùng |
-| **`STOPPED`** | **Có thể tiếp tục** khi JobExecution đủ điều kiện restart và chính sách step cho phép | Stop có kiểm soát; vẫn phải xem transaction/in-flight |
-| **`ABANDONED`** | **Bỏ qua trên restart** theo cơ chế restart step thông thường | Dùng cho step không muốn framework tự chạy lại; cần quyết định vận hành rõ |
-| **`UNKNOWN`** | Không coi là an toàn để tự restart; cần kiểm tra và khôi phục trạng thái | Không biết kết quả thực tế có commit hay chưa |
-| **`STARTING` / `STARTED`** | Thường là trạng thái đang chạy; **không được tự launch chồng** chỉ vì nghi process đã chết | Cần xác minh worker/manager và metadata |
-| **`STOPPING`** | Chưa phải `STOPPED`; chờ hoàn tất stop hoặc xử lý sự cố | Các transaction/worker có thể vẫn đang hoạt động |
+| **`COMPLETED`** | **Usually skips step** if `allowStartIfComplete=false`; may rerun if `true` | Framework recorded step as done; avoid needlessly repeating side effects |
+| **`FAILED`** | **Eligible to rerun**, creating a new StepExecution using appropriate checkpoints | Must identify root cause and ensure retries/replays cause no duplicates |
+| **`STOPPED`** | **Eligible to resume** when JobExecution is restartable and step policy permits | Controlled stop; still inspect transactions/in-flight work |
+| **`ABANDONED`** | **Skipped on restart** under standard step restart mechanics | Used for steps the framework shouldn't auto-rerun; needs explicit operational decision |
+| **`UNKNOWN`** | Not considered safe for auto-restart; requires inspection and state recovery | Unknown whether actual outcomes committed |
+| **`STARTING` / `STARTED`** | Normally an active running state; **never launch concurrently** merely on suspicion of process death | Verify worker/manager processes and metadata |
+| **`STOPPING`** | Not yet `STOPPED`; wait for stop completion or handle incident | Transactions/workers may still be active |
 
-**Phân biệt ABANDONED:** Một **StepExecution `ABANDONED`** có ý nghĩa đặc biệt là step đó được bỏ qua khi restart theo xử lý mặc định; còn **JobExecution `ABANDONED`** không được xem là một lượt chạy có thể restart bình thường. Không tự gán `ABANDONED` để che lỗi hoặc ép workflow đi tiếp nếu nghiệp vụ thực sự cần xử lý lại dữ liệu.
+**Distinguishing `ABANDONED`:** An **`ABANDONED` StepExecution** specifically means that step is skipped on restart under default handling, whereas an **`ABANDONED` JobExecution** is not treated as a normally restartable run. Never assign `ABANDONED` to mask an error or force a workflow forward if business rules truly require reprocessing the data.
 
-Không biến bảng trên thành logic kiểu:
+Do not reduce the table above to naive logic like:
 
 ```java
-// Sai: lựa chọn restart chỉ từ một chuỗi status.
+// Wrong: deciding restarts from a raw status string alone.
 if ("FAILED".equals(previousStatus)) {
     forceRunStepAgain();
 }
 ```
 
-Spring Batch sử dụng `JobRepository`, lịch sử StepExecution của **cùng JobInstance**, cấu hình `Step`, chính sách start limit, status của JobExecution và flow. Việc tự ép bước chạy ngoài framework có thể bỏ qua checkpoint và tạo side effect trùng.
+Spring Batch evaluates `JobRepository`, StepExecution history of **the same JobInstance**, `Step` configuration, start-limit policies, JobExecution status, and flow rules. Forcing steps outside the framework can bypass checkpoints and produce duplicate side effects.
 
-## 3. Ví dụ ba step: prepare → import → publish
+## 3. Three-Step Example: `prepare` → `import` → `publish`
 
-Giả sử job `dailySettlement` có ba bước tuần tự:
+Suppose job `dailySettlement` has three sequential steps:
 
-1. `prepareSnapshot`: tạo snapshot bất biến của input, có thể đã hoàn tất.
-2. `importPayments`: reader/processor/writer theo chunk; có checkpoint và writer idempotent.
-3. `publishSummary`: kiểm tra đủ dữ liệu, xuất báo cáo cuối.
+1. `prepareSnapshot`: builds an immutable input snapshot; may already be done.
+2. `importPayments`: chunked reader/processor/writer with checkpoints and an idempotent writer.
+3. `publishSummary`: verifies completeness and publishes final reports.
 
 ```mermaid
 flowchart LR
     P["prepareSnapshot"] --> I["importPayments"] --> U["publishSummary"]
 ```
 
-Một lần chạy đầu có lỗi ở `importPayments` sau khi một số chunk đã commit:
+First run fails inside `importPayments` after several chunks committed:
 
-| Lần thực thi | prepareSnapshot | importPayments | publishSummary | JobExecution |
+| Execution | `prepareSnapshot` | `importPayments` | `publishSummary` | JobExecution |
 | --- | --- | --- | --- | --- |
-| Lần 1 | **COMPLETED** | **FAILED** | Chưa được thực hiện | FAILED |
-| Lần 2, restart mặc định | **Bỏ qua**, không thực thi lại | **Thực hiện lại** với StepExecution mới | Chạy sau khi import thành công | COMPLETED |
+| Run 1 | **COMPLETED** | **FAILED** | Not yet executed | FAILED |
+| Run 2, default restart | **Skipped**, not re-executed | **Rerun** with new StepExecution | Runs after import succeeds | COMPLETED |
 
-Các row `StepExecution` của lần 1 không bị “đổi trạng thái thành COMPLETED” khi lần 2 thành công. Repository giữ **lịch sử các lần thử**.
+Run 1's `StepExecution` rows are not "mutated to COMPLETED" when Run 2 succeeds. The repository preserves **full attempt history**.
 
-### Nếu lỗi ở publish?
+### What If Failure Happens in `publish`?
 
-Nếu `prepareSnapshot` và `importPayments` đã `COMPLETED` nhưng `publishSummary` `FAILED`, restart thông thường bỏ qua hai step đầu và thực thi lại bước publish. Đây là một lợi ích chính của restartability: **không tái xử lý toàn bộ dữ liệu khi chỉ phần cuối bị lỗi**.
+If `prepareSnapshot` and `importPayments` are `COMPLETED` while `publishSummary` is `FAILED`, normal restart skips the first two steps and reruns only the publish step. This is a primary benefit of restartability: **no reprocessing of the entire dataset when only the tail step failed**.
 
-Tuy nhiên, nếu `publishSummary` đã gọi API bên ngoài thành công rồi mới fail trước khi ghi trạng thái, lần restart có thể gọi lại API. Status `FAILED` không cho biết API đó đã thực hiện hay chưa. Cần idempotency key hoặc outbox/manifest.
+However, if `publishSummary` already called an external API successfully and failed right before recording status, restarting can call that API again. A `FAILED` status does not reveal whether the API call executed. You need idempotency keys or an outbox/manifest.
 
-## 4. Quyết định chạy lại không chỉ dựa vào status cuối
+## 4. Rerun Decisions Rely on More Than the Final Status
 
-Spring Batch cần xét ít nhất bốn yếu tố:
+Spring Batch evaluates at least four factors:
 
-1. **JobInstance có thể restart không?** Cùng tên job và identifying `JobParameters`; một JobInstance đã `COMPLETED` không được launch lại như một restart theo hành vi mặc định.
-2. **Lần JobExecution trước kết thúc/đủ điều kiện chưa?** Với `FAILED`/`STOPPED`, có thể restart; với `STARTED` còn active hoặc `UNKNOWN`, phải xác minh và khôi phục an toàn.
-3. **Step cuối cùng của cùng tên trong JobInstance có status gì?** `COMPLETED` thường skip, `FAILED`/`STOPPED` có thể chạy lại, `ABANDONED` có logic skip đặc biệt.
-4. **Chính sách step cho phép không?** `allowStartIfComplete`, `startLimit`, transition flow, cấu hình restartability và dependency của step có thể quyết định kết quả.
+1. **Is the JobInstance restartable?** Same job name and identifying `JobParameters`; a `COMPLETED` JobInstance cannot be relaunched as a restart under default behavior.
+2. **Did the prior JobExecution finish clearly / qualify?** `FAILED`/`STOPPED` allow restarts; active `STARTED` or `UNKNOWN` require verification and safe recovery.
+3. **What is the latest status of that step name in the JobInstance?** `COMPLETED` typically skips, `FAILED`/`STOPPED` can rerun, and `ABANDONED` follows special skip rules.
+4. **Do step policies permit it?** `allowStartIfComplete`, `startLimit`, flow transitions, restartability flags, and step dependencies can govern the outcome.
 
 ```mermaid
 flowchart TD
-    S["Yêu cầu tiếp tục job"] --> J{"JobInstance có thể restart?"}
-    J -->|Không| X["Từ chối hoặc lập kế hoạch reprocess JobInstance mới"]
-    J -->|Có| E{"Execution trước đã kết thúc rõ ràng?"}
-    E -->|Không / chưa chắc| Q["Kiểm tra manager, worker, JobRepository và business sink"]
-    E -->|Có| C{"Step status gần nhất?"}
+    S["Request to resume job"] --> J{"Is JobInstance restartable?"}
+    J -->|No| X["Reject or plan new JobInstance reprocess"]
+    J -->|Yes| E{"Did prior execution end cleanly?"}
+    E -->|No / uncertain| Q["Inspect manager, workers, JobRepository, and business sink"]
+    E -->|Yes| C{"Latest step status?"}
     C -->|COMPLETED| A{"allowStartIfComplete?"}
-    A -->|false| K["Bỏ qua step đã hoàn tất"]
-    A -->|true| L["Xem startLimit và chạy lại"]
+    A -->|false| K["Skip completed step"]
+    A -->|true| L["Check startLimit and rerun"]
     C -->|FAILED / STOPPED| L
     C -->|ABANDONED| K
     C -->|STARTED / UNKNOWN / STOPPING| Q
-    L --> R["Tạo StepExecution mới, nạp checkpoint khi phù hợp"]
+    L --> R["Create new StepExecution, load checkpoint when applicable"]
 ```
 
-Lưu ý sơ đồ giản lược; Spring Batch có thể kiểm tra thêm metadata và policy của flow/JobRepository. Không dùng sơ đồ thay cho hành vi thực tế của phiên bản cài đặt.
+Note that this diagram is simplified; Spring Batch may check additional flow/JobRepository metadata and policies. Do not treat the diagram as a substitute for the actual behavior of your installed version.
 
-## 5. `allowStartIfComplete`: cho phép một step đã hoàn tất chạy lại
+## 5. `allowStartIfComplete`: Allowing a Completed Step to Rerun
 
-Mặc định, step đã `COMPLETED` trong cùng JobInstance thường **không chạy lại** khi restart. Nhưng một số bước có mục đích được thực hiện lại, ví dụ xác thực lại dữ liệu, dọn staging tạm hoặc tạo báo cáo từ dữ liệu bền vững. Khi đó, cân nhắc `allowStartIfComplete(true)`.
+By default, a step already `COMPLETED` within the same JobInstance **does not rerun** on restart. Still, certain steps are meant to rerun—such as re-validating data, cleaning temporary staging, or regenerating reports from persisted data. In those cases, consider `allowStartIfComplete(true)`.
 
 ```java
 @Bean("validateSnapshotStep")
@@ -163,24 +163,24 @@ Step validateSnapshotStep(
 }
 ```
 
-**Ý nghĩa chính xác:** Khi **JobInstance đủ điều kiện restart**, framework được phép thực thi lại step này kể cả khi một StepExecution trước đó của nó đã `COMPLETED`.
+**Exact meaning:** When the **JobInstance is eligible for restart**, the framework is allowed to re-execute this step even if a prior `StepExecution` of it ended `COMPLETED`.
 
-`allowStartIfComplete(true)` **không có nghĩa**:
+`allowStartIfComplete(true)` **does not mean**:
 
-- Cho phép launch lại một **JobInstance đã COMPLETED** với cùng identifying JobParameters.
-- Tự bảo đảm rằng side effect của step chạy nhiều lần là an toàn.
-- Ép step phải chạy bất chấp flow không đi đến step đó.
-- Bỏ qua giới hạn `startLimit` hoặc các kiểm tra repository khác.
+- Allowing relaunch of an **already-`COMPLETED` JobInstance** with the same identifying JobParameters.
+- Automatically guaranteeing that running the step's side effects multiple times is safe.
+- Forcing the step to execute even when flow transitions bypass it.
+- Bypassing `startLimit` or other repository checks.
 
-### Khi nào không nên bật?
+### When Should You NOT Enable It?
 
-Giả sử `prepareSnapshot` ghi đè bảng snapshot từ một nguồn đang thay đổi. Nếu lần 1 import fail và lần 2 restart lại `prepareSnapshot`, snapshot có thể khác nhưng reader checkpoint của `importPayments` vẫn trỏ vào vị trí trên input cũ. Kết quả có thể **bỏ sót hoặc xử lý sai item**.
+Suppose `prepareSnapshot` overwrites the snapshot table from a live changing source. If Run 1 fails during import and Run 2 restarts `prepareSnapshot`, the snapshot may shift while `importPayments`'s reader checkpoint still points into the old input. The result can **miss or misprocess items**.
 
-Vì vậy, với step **tạo snapshot đầu vào cho các bước khác**, thường muốn nó `COMPLETED` và **không chạy lại** trong restart, trừ khi có versioning và migration checkpoint rõ ràng.
+Therefore, for a step that **creates input snapshots for downstream steps**, you normally want it `COMPLETED` and **not rerun** on restart, unless explicit versioning and checkpoint migration exist.
 
-## 6. `startLimit`: giới hạn số lần một step được khởi chạy
+## 6. `startLimit`: Capping How Many Times a Step Starts
 
-`startLimit(n)` giới hạn số lần step có thể được bắt đầu trong **một JobInstance**; khi vượt, Spring Batch có thể ném `StartLimitExceededException` hoặc lỗi theo tình huống thực thi.
+`startLimit(n)` caps how many times a step may start within **one JobInstance**; exceeding it causes Spring Batch to throw `StartLimitExceededException` or an execution-context-specific failure.
 
 ```java
 @Bean("importPaymentsStep")
@@ -202,40 +202,40 @@ Step importPaymentsStep(
 }
 ```
 
-Ví dụ `startLimit(3)` đặt **giới hạn khởi chạy step**, không phải “ba lần retry của từng item”, cũng không phải “ba lần fail rồi còn một lần restart”. Mỗi lần step thực sự được bắt đầu trong cùng JobInstance được tính theo metadata tương ứng; skip step đã COMPLETED không nhất thiết tiêu thụ thêm một start.
+For example, `startLimit(3)` sets a **step launch cap**, not "three retries per item" and not "three failures plus one extra restart." Each time the step actually starts inside the same JobInstance counts against metadata; skipping an already-`COMPLETED` step does not necessarily consume an additional start.
 
-Nếu cần retry lỗi nhất thời trong chunk, sử dụng cấu hình fault tolerance như `retry(...)/retryLimit(...)` ở cấp item/chunk, không nhầm với `startLimit`.
+To retry transient errors inside a chunk, use fault-tolerance settings like `retry(...)/retryLimit(...)` at the item/chunk level—never confuse them with `startLimit`.
 
-### Phân biệt ba bộ giới hạn
+### Distinguishing Three Limit Layers
 
-| Giới hạn | Điều bị kiểm soát | Ví dụ |
+| Limit | What It Controls | Example |
 | --- | --- | --- |
-| `startLimit` | Số lần bắt đầu **Step** trong JobInstance | Tối đa ba lần chạy import |
-| `retryLimit` | Số lần thử xử lý lại theo policy fault tolerance | Retry lỗi DB transient |
-| Broker max redelivery | Số lần gửi lại message tới worker theo middleware | Ba lần trước DLQ |
+| `startLimit` | Number of **Step** starts within a JobInstance | At most three import runs |
+| `retryLimit` | Number of processing retries per fault-tolerance policy | Retrying transient DB errors |
+| Broker max redelivery | Number of middleware message redeliveries to workers | Three attempts before DLQ |
 
-Các giới hạn có thể cộng hưởng: một JobExecution có nhiều retry item, và nhiều JobExecution có thể chạy cùng step lại. Không dùng `startLimit` như một chính sách thay thế cho broker retry hay idempotency.
+Limits can multiply: one JobExecution can retry items many times, and multiple JobExecutions can rerun the same step. Never use `startLimit` as a substitute for broker retries or idempotency.
 
-## 7. Checkpoint: STEP FAILED không có nghĩa mọi dữ liệu bị rollback
+## 7. Checkpoints: `STEP FAILED` Does Not Mean All Data Rolled Back
 
-Chunk-oriented step thường commit từng chunk. Nếu step fail tại chunk thứ tư, **các chunk trước đã commit có thể vẫn tồn tại**.
+Chunk-oriented steps normally commit chunk by chunk. If a step fails on the fourth chunk, **previously committed chunks still remain**.
 
-Ví dụ `chunk(2)`, input snapshot bất biến gồm ID 10, 20, 30, 40, 50, 60:
+Example with `chunk(2)` and an immutable input snapshot of IDs 10, 20, 30, 40, 50, 60:
 
-| Thời điểm | StepExecution status | Kết quả DB đã commit | Reader checkpoint bền vững |
+| Point in Time | StepExecution Status | Committed DB State | Durable Reader Checkpoint |
 | --- | --- | --- | --- |
-| Trước khi chạy | STARTING / STARTED | Trống | 0 |
-| Sau chunk 1 | STARTED | 10, 20 | Sau item 20 |
-| Sau chunk 2 | STARTED | 10, 20, 30, 40 | Sau item 40 |
-| Chunk 3 lỗi trước commit | FAILED sau xử lý lỗi | **Vẫn có 10–40** | **Vẫn sau item 40** |
-| Restart JobInstance | StepExecution mới STARTED | Giữ 10–40 | Reader tiếp tục từ checkpoint |
-| Sau khi hoàn tất | COMPLETED | 10–60 | Cuối input |
+| Before running | STARTING / STARTED | Empty | 0 |
+| After chunk 1 | STARTED | 10, 20 | After item 20 |
+| After chunk 2 | STARTED | 10, 20, 30, 40 | After item 40 |
+| Chunk 3 fails before commit | FAILED after error handling | **Still has 10–40** | **Still after item 40** |
+| Restart JobInstance | New StepExecution STARTED | Retains 10–40 | Reader resumes from checkpoint |
+| After completion | COMPLETED | 10–60 | End of input |
 
-Đây là **mô hình lý tưởng** với input bất biến, một transaction manager phù hợp và reader/writer tuân theo vòng đời `ItemStream`. Với output nằm ở API/queue/DB khác transaction, checkpoint **không đảm bảo** side effect đã commit cùng lúc.
+This is the **ideal model** with immutable input, a single appropriate transaction manager, and a reader/writer honoring `ItemStream` lifecycles. For outputs in external APIs/queues/separate DBs, checkpoints **do not guarantee** side effects committed atomically together.
 
-### `ExecutionContext` của step khi restart
+### Step `ExecutionContext` on Restart
 
-`StepExecutionContext` chứa trạng thái cần tiếp tục như vị trí reader, last sort key, file offset hoặc partition bounds. `ItemStream.open(context)` dùng state đã persist khi khởi tạo; `ItemStream.update(context)` cập nhật vị trí ở ranh giới checkpoint trước commit.
+`StepExecutionContext` stores resume state such as reader position, last sort key, file offset, or partition bounds. `ItemStream.open(context)` reads persisted state at initialization; `ItemStream.update(context)` updates position at checkpoint boundaries before commit.
 
 ```java
 @Override
@@ -249,26 +249,26 @@ public void update(ExecutionContext context) {
 }
 ```
 
-Snippet chỉ là phần giao ước của reader tùy chỉnh, không phải implementation đầy đủ. Tên key phải ổn định và không xung đột với ItemStream khác trong cùng StepExecution.
+This snippet is only the state contract of a custom reader, not a full implementation. Key names must be stable and not collide with other `ItemStream`s in the same StepExecution.
 
-**JobExecutionContext khác StepExecutionContext:** Job context phù hợp truyền dữ liệu giữa step và thường được persist ở ranh giới step, không dùng như checkpoint cập nhật từng chunk hoặc accumulator concurrent cho parallel steps.
+**`JobExecutionContext` differs from `StepExecutionContext`:** Job context is meant for inter-step data handoffs and is typically persisted at step boundaries, not used as a per-chunk checkpoint or concurrent accumulator for parallel steps.
 
-### Khi restart không thể tin checkpoint?
+### When Can Restarts Not Trust Checkpoints?
 
-- Reader đọc nguồn **live** bị update/delete/insert giữa hai JobExecution.
-- Sort key không duy nhất hoặc thay đổi giữa các lần chạy.
-- Reader bị đổi `name`, `saveState`, schema serialization hoặc logic paging.
-- Multi-threaded step có nhiều chunk hoàn tất **không theo thứ tự** nhưng reader chỉ lưu một offset tuyến tính.
-- Worker remote đã commit nhưng reply/metadata phía manager chưa kịp lưu.
-- Writer có side effect nằm ngoài transaction của checkpoint.
+- Reader queries a **live** source mutated via updates/deletes/inserts between JobExecutions.
+- Sort key is non-unique or changes across runs.
+- Reader `name`, `saveState`, serialization schema, or paging logic changed.
+- Multi-threaded step has multiple chunks committing **out of order** while the reader only stores a linear offset.
+- Remote worker committed yet manager-side reply/metadata failed to persist.
+- Writer performs side effects outside the checkpoint transaction.
 
-Khi đó cần snapshot/watermark, idempotency, process indicator, partition theo range ổn định, hoặc một kế hoạch reprocess có kiểm soát.
+In those cases, you need snapshots/watermarks, idempotency, process indicators, stable range partitioning, or a controlled reprocessing plan.
 
-## 8. Ví dụ Spring Batch 5.2.x: một job ba step và listener trạng thái
+## 8. Spring Batch 5.2.x Example: A Three-Step Job with Status Listener
 
-Các đoạn dưới trình bày một cấu hình tham khảo. Tập trung vào status và restart; DataSource, JobRepository, transaction manager, migrations và một số bean được giả định đã được cấu hình.
+The snippets below present a reference configuration focusing on statuses and restarts; `DataSource`, `JobRepository`, transaction manager, migrations, and supporting beans are assumed configured.
 
-### 8.1. Input, output và job identity
+### 8.1. Input, Output, and Job Identity
 
 ```java
 public record Payment(long id, BigDecimal amount) {}
@@ -288,9 +288,9 @@ JobParameters params = new JobParametersBuilder()
         .toJobParameters();
 ```
 
-Identifying parameters xác định **JobInstance**. Khi restart cùng JobInstance, giữ nguyên các giá trị identifying; đổi `run.id` identifying sẽ tạo JobInstance khác, **không phải resume checkpoint cũ**.
+Identifying parameters define the **JobInstance**. When restarting the same JobInstance, keep identifying values unchanged; changing an identifying `run.id` creates another JobInstance rather than **resuming the old checkpoint**.
 
-### 8.2. Reader StepScope có checkpoint
+### 8.2. `@StepScope` Reader with Checkpointing
 
 ```java
 @Bean("paymentReader")
@@ -316,9 +316,9 @@ JdbcPagingItemReader<Payment> paymentReader(
 }
 ```
 
-Đối với bảng `payment_snapshot`, khóa `(snapshot_id, payment_id)` nên unique; tập item phải ổn định qua restart. `@StepScope` giúp late binding tham số theo StepExecution nhưng **không bảo đảm riêng một reader cho mỗi thread** của multi-threaded step.
+For `payment_snapshot`, `(snapshot_id, payment_id)` should be unique; the item set must stay immutable across restarts. `@StepScope` enables late binding per StepExecution, yet **does not guarantee a separate reader per thread** in a multi-threaded step.
 
-### 8.3. Processor stateless và writer idempotent
+### 8.3. Stateless Processor and Idempotent Writer
 
 ```java
 @Bean("paymentProcessor")
@@ -359,9 +359,9 @@ JdbcBatchItemWriter<ProcessedPayment> paymentWriter(
 }
 ```
 
-SQL dùng **PostgreSQL** và yêu cầu unique key trên `(run_key, payment_id)`. Đây là idempotency ở mức row cho cùng payload/version; nếu input thay đổi, UPSERT có thể thay kết quả cũ, nên snapshot và chính sách version cần được bảo đảm.
+The SQL targets **PostgreSQL** and requires a unique key on `(run_key, payment_id)`. This provides row-level idempotency for the same payload/version; if inputs change, UPSERT overwrites old results, so snapshots and versioning policies must be enforced.
 
-### 8.4. Listener quan sát trạng thái step
+### 8.4. Listener Observing Step Status
 
 ```java
 @Bean("stepAuditListener")
@@ -389,17 +389,17 @@ StepExecutionListener stepAuditListener() {
                     stepExecution.getCommitCount(),
                     stepExecution.getRollbackCount());
 
-            return null; // Không thay đổi ExitStatus đã tính.
+            return null; // Do not alter computed ExitStatus.
         }
     };
 }
 ```
 
-`beforeStep` và `afterStep` chỉ được gọi khi **step thực sự chạy** theo lifecycle của step. Với một step được bỏ qua khi restart, không nên kỳ vọng listener của nó chạy lại; dùng JobRepository để xem StepExecution cũ.
+`beforeStep` and `afterStep` fire only when the **step actually executes** per step lifecycle. For a step skipped on restart, do not expect its listener to run again; query JobRepository to view old StepExecutions.
 
-**Không** dùng listener ghi một singleton `lastStepStatus` cho nhiều job chạy đồng thời: trạng thái sẽ bị trộn giữa các StepExecution. Với production, dùng structured logging và metric có tag cardinality kiểm soát.
+**Never** use a listener updating a singleton `lastStepStatus` field across concurrent jobs: statuses will interleave across StepExecutions. In production, use structured logging and metrics with bounded tag cardinality.
 
-### 8.5. Hai tasklet và Step xử lý
+### 8.5. Two Tasklets and Processing Step
 
 ```java
 @Bean("prepareSnapshotStep")
@@ -463,14 +463,14 @@ Job dailySettlementJob(
 }
 ```
 
-`prepareSnapshotTasklet` và `publishSummaryTasklet` là **bean do ứng dụng cung cấp**. Ví dụ khung:
+`prepareSnapshotTasklet` and `publishSummaryTasklet` are **application-supplied beans**. Skeleton example:
 
 ```java
 @Bean("prepareSnapshotTasklet")
 Tasklet prepareSnapshotTasklet() {
     return (contribution, context) -> {
-        // Kiểm tra snapshot đã tồn tại và bất biến;
-        // không ghi đè snapshot trong restart.
+        // Verify snapshot already exists and is immutable;
+        // do not overwrite snapshot during restart.
         return RepeatStatus.FINISHED;
     };
 }
@@ -478,21 +478,21 @@ Tasklet prepareSnapshotTasklet() {
 @Bean("publishSummaryTasklet")
 Tasklet publishSummaryTasklet() {
     return (contribution, context) -> {
-        // Đối soát business key và tạo publish marker idempotent.
+        // Reconcile business keys and emit idempotent publish marker.
         return RepeatStatus.FINISHED;
     };
 }
 ```
 
-Các comment ở tasklet nhấn mạnh hợp đồng phải được cài đặt trong sản phẩm thật. Không coi skeleton này là giải pháp publish có thể chịu failure ngay lập tức.
+The tasklet comments highlight the contract that real production code must implement. Do not treat this skeleton as an immediately failure-resilient publish solution.
 
-## 9. Kiểm thử FAILED → restart và StepExecution history
+## 9. Testing `FAILED` → Restart and `StepExecution` History
 
-Một bài test quan trọng phải xác nhận **khác JobExecution, cùng JobInstance**, step trước đó `COMPLETED` **không chạy lại**, step `FAILED` được chạy lại và dữ liệu đã commit không trùng.
+An essential test must verify **different JobExecution, same JobInstance**, that an already-`COMPLETED` step **does not rerun**, that the `FAILED` step reruns, and that committed data has no duplicates.
 
-### 9.1. Tiêm lỗi một lần ở writer
+### 9.1. Single-Shot Fault Injection in the Writer
 
-Tạo decorator trong **test profile**, ném lỗi trước khi ghi chunk chứa `paymentId=30`:
+Create a decorator in the **test profile** that throws right before writing the chunk containing `paymentId=30`:
 
 ```java
 public final class FailOnceWriter
@@ -524,13 +524,13 @@ public final class FailOnceWriter
 }
 ```
 
-Đặt `AtomicBoolean(true)` ở phạm vi test bao trùm **hai lần launch**; inject decorator vào `importPaymentsStep` thay cho writer gốc. Nếu dùng chunk size 2 với IDs 10,20,30,40,50,60, lần đầu chunk 1 có thể commit còn chunk 2 fail trước delegate.
+Keep `AtomicBoolean(true)` scoped across **both launches** in the test; wire the decorator into `importPaymentsStep` instead of the original writer. With chunk size 2 over IDs 10,20,30,40,50,60, the first run commits chunk 1 while chunk 2 fails before reaching the delegate.
 
-**Caveat:** Ví dụ step production ở trên cấu hình `chunk(200)`. Để dùng fixture lỗi tại chunk 2 và dự kiến có **2 hàng commit sau lần đầu**, test profile phải cấu hình riêng `chunk(2)`. Không dùng assertion “2 hàng” với cấu hình `chunk(200)` khi chỉ có 6 input.
+**Caveat:** The production step example above configures `chunk(200)`. To trigger the chunk-2 failure fixture and assert **2 committed rows after the first run**, the test profile must explicitly configure `chunk(2)`. Never assert "2 rows" under `chunk(200)` with only 6 input items.
 
 ### 9.2. JUnit + Spring Batch Test
 
-Khai báo test context dùng `@SpringBatchTest`, `@SpringBootTest`, `JobLauncherTestUtils`, `JdbcTemplate` và test datasource/schema. Đây là **skeleton logic**, không phải test class chạy ngay nếu thiếu bean/fixture/fault injector.
+Configure a test context using `@SpringBatchTest`, `@SpringBootTest`, `JobLauncherTestUtils`, `JdbcTemplate`, and a test datasource/schema. This is a **logic skeleton**, not runnable as-is without beans, fixtures, and fault injection wired up.
 
 ```java
 @Test
@@ -565,7 +565,7 @@ void failedStepRestartsButCompletedStepIsSkipped() throws Exception {
     assertEquals(BatchStatus.COMPLETED, secondPublish.getStatus());
     assertNotEquals(firstImport.getId(), secondImport.getId());
 
-    // Step đã COMPLETED ở attempt 1 thường không được thực thi lại.
+    // A step COMPLETED in attempt 1 normally does not re-execute.
     assertTrue(restarted.getStepExecutions().stream()
             .noneMatch(s -> s.getStepName().equals("prepareSnapshot")));
 }
@@ -578,9 +578,9 @@ private StepExecution findStep(JobExecution execution, String name) {
 }
 ```
 
-Test này cần job/flow tuyến tính như cấu hình ở phần 8, và fixture idempotent. Trong một số harness sử dụng decorator/flow tùy chỉnh, nên **đếm invocation của prepare tasklet** thay vì chỉ dựa trên có/không có đối tượng trong collection in-memory; điều quan trọng là step **không được thực thi lại**.
+This test requires a linear job/flow like Section 8 and idempotent fixtures. In harnesses using custom decorators/flows, **count invocations of the prepare tasklet** rather than relying solely on presence/absence in an in-memory collection; what matters is that the step **never re-executed**.
 
-### 9.3. Assert output và checkpoint, không chỉ status
+### 9.3. Assert Output and Checkpoints, Not Status Alone
 
 ```java
 Long count = jdbcTemplate.queryForObject(
@@ -591,25 +591,25 @@ Long count = jdbcTemplate.queryForObject(
 assertEquals(6L, count);
 ```
 
-Với 6 ID đầu vào hợp lệ và writer idempotent, kết quả cuối phải có đúng 6 business keys. Kiểm tra thêm tập ID hoặc `LEFT JOIN` để phát hiện bỏ sót; `COUNT(*)=6` chỉ đủ khi ràng buộc khóa duy nhất và coverage đã được xác minh.
+With 6 valid input IDs and an idempotent writer, final output must contain exactly 6 business keys. Also verify the full ID set or use a `LEFT JOIN` to catch missing items; `COUNT(*)=6` alone is sufficient only when unique key constraints and coverage are verified.
 
-### 9.4. Test `allowStartIfComplete`
+### 9.4. Testing `allowStartIfComplete`
 
-Với job mà `validateSnapshot` đã `COMPLETED`, một step sau bị lỗi, hãy restart:
+With a job where `validateSnapshot` is `COMPLETED` and a subsequent step failed, restart:
 
-- Nếu `allowStartIfComplete=false`, expect validation không chạy lại.
-- Nếu `true`, expect listener/tasklet validation được gọi lại **một lần trong JobExecution mới**, khi flow đi qua step đó.
-- Cả hai test đều phải để job **chưa COMPLETED** trước khi restart. Không dùng một JobInstance đã COMPLETED để kiểm tra flag này.
+- If `allowStartIfComplete=false`, expect validation not to run again.
+- If `true`, expect the validation listener/tasklet to be invoked again **once inside the new JobExecution** when flow reaches that step.
+- Both tests must leave the job **not yet `COMPLETED`** before restarting. Never use an already-`COMPLETED` JobInstance to test this flag.
 
-### 9.5. Test `startLimit`
+### 9.5. Testing `startLimit`
 
-Cố ý làm step `importPayments` fail qua nhiều lần chạy của cùng JobInstance, với `startLimit(2)`. Hai lần bắt đầu step được phép trong ví dụ; lần tiếp theo vượt giới hạn và job không thể tiếp tục step bình thường. Test phải dùng metadata JobRepository **không bị xóa giữa các lần launch**; nếu test reset DB mỗi lần, start count không còn ý nghĩa.
+Intentionally fail `importPayments` across multiple runs of the same JobInstance with `startLimit(2)`. Two step starts are permitted in this example; the next attempt exceeds the limit and the job cannot resume the step normally. The test must keep `JobRepository` metadata **unpurged between launches**; resetting the DB each run invalidates the start count.
 
-## 10. Đọc trạng thái từ JobRepository
+## 10. Reading State from JobRepository
 
-Khi điều tra restart, đừng chỉ xem log của lần chạy mới nhất; phải xem lịch sử **tất cả JobExecution của cùng JobInstance** và các StepExecution liên quan.
+When investigating restarts, never look only at logs from the latest run; inspect the history of **all JobExecutions of the same JobInstance** and their associated StepExecutions.
 
-### 10.1. SQL danh sách StepExecution theo JobInstance
+### 10.1. SQL Listing StepExecutions by JobInstance
 
 ```sql
 SELECT ji.JOB_INSTANCE_ID,
@@ -634,18 +634,18 @@ WHERE ji.JOB_INSTANCE_ID = :jobInstanceId
 ORDER BY je.JOB_EXECUTION_ID, se.STEP_EXECUTION_ID;
 ```
 
-Một JobInstance có thể có các hàng như:
+One JobInstance can return rows such as:
 
-| JobExecution | StepExecution | Step status |
+| JobExecution | StepExecution | Step Status |
 | --- | --- | --- |
 | E1 (FAILED) | prepareSnapshot | COMPLETED |
 | E1 (FAILED) | importPayments | FAILED |
 | E2 (COMPLETED) | importPayments | COMPLETED |
 | E2 (COMPLETED) | publishSummary | COMPLETED |
 
-Không cộng `READ_COUNT`/`WRITE_COUNT` của **mọi execution** rồi cho rằng đó là số item nghiệp vụ duy nhất: một item có thể được đọc/làm lại khi retry hoặc restart, trong khi writer dùng UPSERT hoặc side effect bên ngoài transaction.
+Never sum `READ_COUNT`/`WRITE_COUNT` across **every execution** and assume that equals unique business items: items can be re-read/reprocessed during retries or restarts, while writers use UPSERTs or out-of-transaction side effects.
 
-### 10.2. SQL xem context checkpoint của step
+### 10.2. SQL Inspecting Step Checkpoint Contexts
 
 ```sql
 SELECT se.JOB_EXECUTION_ID,
@@ -660,11 +660,11 @@ WHERE se.JOB_EXECUTION_ID = :jobExecutionId
 ORDER BY se.STEP_EXECUTION_ID;
 ```
 
-`SHORT_CONTEXT` là biểu diễn lưu trữ, có thể bị rút gọn hoặc thay đổi theo serializer/schema. Không update/delete các hàng context bằng SQL để “reset checkpoint” mà không có runbook và kiểm chứng dữ liệu.
+`SHORT_CONTEXT` is a storage representation that may be truncated or formatted differently depending on serializer/schema. Never update/delete context rows via SQL to "reset a checkpoint" without a validated runbook and data verification.
 
-### 10.3. JobExplorer thay vì tự đọc schema khi thích hợp
+### 10.3. Using `JobExplorer` Instead of Direct Schema Reads When Appropriate
 
-`JobExplorer` cung cấp API read-only để truy lịch sử job:
+`JobExplorer` provides a read-only API to query job history:
 
 ```java
 JobInstance instance = jobExplorer.getJobInstance(jobInstanceId);
@@ -687,132 +687,132 @@ for (JobExecution attempt : attempts) {
 }
 ```
 
-API có thể trả về bản sao/lần tải snapshot metadata; không dùng đối tượng từ `JobExplorer` để tự thay đổi trạng thái đang chạy, và không suy ra worker đã dừng chỉ từ một row `STARTED` cũ.
+The API may return snapshot copies of metadata; never mutate objects from `JobExplorer` to alter running state, and never assume a worker has stopped solely from an old `STARTED` row.
 
-## 11. `STOPPED`, `STARTED` còn treo và `UNKNOWN`: vận hành thế nào?
+## 11. `STOPPED`, Stale `STARTED`, and `UNKNOWN`: How to Operate?
 
-### STOPPED có chủ đích
+### Intentional `STOPPED`
 
-Một operator có thể yêu cầu dừng job qua `JobOperator.stop(jobExecutionId)`. Đây là **yêu cầu dừng có kiểm soát**, không nhất thiết có hiệu lực tức thì:
+An operator can request a job stop via `JobOperator.stop(jobExecutionId)`. This is a **controlled stop request**, not necessarily instantaneous:
 
-1. Execution được đánh dấu đang dừng (ví dụ `STOPPING`).
-2. Step/worker đi tới điểm có thể dừng phù hợp.
-3. Status chuyển thành `STOPPED` và metadata/checkpoint được persist theo lifecycle.
-4. Khi JobInstance đủ điều kiện, có thể restart.
+1. Execution is marked stopping (e.g., `STOPPING`).
+2. Step/worker reaches an appropriate stopping point.
+3. Status transitions to `STOPPED` and metadata/checkpoints persist per lifecycle.
+4. Once eligible, the JobInstance can be restarted.
 
-Một tasklet không kiểm tra interruption hoặc một remote worker đang chạy lâu có thể trì hoãn việc stop. **Không restart khi trạng thái còn `STOPPING` mà chưa xác minh thực thi thực sự dừng.**
+A tasklet that ignores interruption or a long-running remote worker can delay stopping. **Never restart while status is still `STOPPING` without confirming execution has actually halted.**
 
-### STARTED còn treo sau process crash
+### Stale `STARTED` After a Process Crash
 
-Nếu manager JVM chết không kịp ghi `FAILED`, JobRepository có thể vẫn chứa status `STARTED`. Điều này **không xác nhận** process còn sống, cũng **không xác nhận** tất cả chunk/remote worker đã dừng.
+If the manager JVM dies before writing `FAILED`, JobRepository may still show `STARTED`. This **neither confirms** the process is alive **nor confirms** all chunks/remote workers have stopped.
 
-Runbook an toàn:
+Safe runbook:
 
-1. Xác minh manager và mọi worker cũ bằng log, orchestrator, PID/session và broker in-flight.
-2. Chặn trigger trùng từ scheduler; ngăn hai execution cùng run key xử lý song song.
-3. Đối soát business sink và các transaction/message còn in-flight.
-4. Khôi phục metadata qua quy trình/hành động được framework và hệ thống vận hành hỗ trợ; không SQL UPDATE tùy tiện.
-5. Chỉ cho phép restart sau khi có bằng chứng execution cũ đã dừng và bảo đảm replay không làm trùng side effect.
+1. Verify manager and all old workers via logs, orchestrator, PID/session, and broker in-flight messages.
+2. Block duplicate scheduler triggers; prevent two executions with the same run key from running concurrently.
+3. Reconcile the business sink and in-flight transactions/messages.
+4. Recover metadata via workflows/actions supported by the framework and operational tooling; never run arbitrary SQL UPDATEs.
+5. Allow restart only after proving the old execution stopped and verifying replays will not duplicate side effects.
 
-### UNKNOWN và ABANDONED
+### `UNKNOWN` and `ABANDONED`
 
-`UNKNOWN` biểu thị trạng thái không đáng tin cậy hoặc không xác định; việc tự động coi nó tương đương `FAILED` có thể làm lặp một tác động đã hoàn tất. Cần điều tra metadata, logs, broker và business sink trước khi chọn reprocess/recovery.
+`UNKNOWN` signals an unreliable or indeterminate status; automatically treating it as `FAILED` can repeat already-committed effects. Inspect metadata, logs, broker, and business sinks before choosing reprocess/recovery.
 
-`ABANDONED` ở cấp step thường dùng để **bỏ qua step trên restart**, ví dụ một step lỗi nhưng việc xử lý tiếp được quyết định ngoài luồng. Đây là quyết định có tác động nghiệp vụ lớn: nếu step đó tạo dữ liệu bắt buộc, bỏ qua có thể làm các bước sau chạy trên dữ liệu thiếu.
+`ABANDONED` at the step level is typically used to **skip a step on restart**, such as when a step failed but continuation is handled out of band. This carries major business impact: if that step produces required data, skipping it can leave downstream steps running on incomplete data.
 
-**Không** dùng `ABANDONED` hoặc `UNKNOWN` để che một tình huống mất dữ liệu, và không sửa database metadata trực tiếp khi chưa có quy trình đã thử nghiệm.
+**Never** use `ABANDONED` or `UNKNOWN` to hide data loss, and never edit database metadata directly without a tested procedure.
 
-## 12. Những mô hình concurrency thay đổi điều gì?
+## 12. What Do Concurrency Models Change?
 
-### 12.1. Multi-threaded step
+### 12.1. Multi-Threaded Step
 
-Multi-threaded chunk-oriented step có thể chạy nhiều chunk thread nhưng **vẫn thuộc một StepExecution**. Status chỉ báo kết quả tổng thể step; nó không phải một status riêng cho mỗi chunk thread.
+A multi-threaded chunk-oriented step runs multiple chunk threads yet **still belongs to one StepExecution**. Status reports only the overall step outcome, not a separate status per chunk thread.
 
-Các chunk có thể commit lệch thứ tự. Nếu reader chỉ lưu một offset tuyến tính, StepExecution `FAILED` có thể còn nhiều chunk đã commit không liên tiếp. Thêm `@StepScope` không tự tách reader theo thread. Cần kiểm chứng restart hoặc cân nhắc partitioning/process-indicator.
+Chunks can commit out of order. If the reader stores only a linear offset, a `FAILED` StepExecution may have non-contiguous committed chunks. Adding `@StepScope` does not isolate readers per thread. Verify restart behavior or consider partitioning/process-indicators.
 
-### 12.2. Parallel steps
+### 12.2. Parallel Steps
 
-Một job có hai flow song song với hai StepExecution độc lập. Một step `COMPLETED`, step khác `FAILED` có thể khiến JobExecution thất bại tùy flow transition. Restart phải bảo toàn phần đã hoàn tất và quyết định chạy lại theo cấu hình flow.
+A job with two parallel flows has two independent StepExecutions. One step `COMPLETED` and another `FAILED` may fail the JobExecution depending on flow transitions. Restarts must preserve completed branches and decide reruns per flow config.
 
-Không dùng một singleton mutable status/counter chung để quyết định step nào đã thành công; đọc metadata JobRepository của đúng JobInstance và kết quả business đã commit.
+Never use a shared mutable singleton status/counter to track which steps succeeded; read JobRepository metadata for the exact JobInstance and committed business outcomes.
 
-### 12.3. Local partitioning
+### 12.3. Local Partitioning
 
-`PartitionStep` ở manager tạo nhiều worker `StepExecution` con, thường có tên như `worker:partition-0`. Mỗi partition có status và `ExecutionContext` riêng. Khi restart:
+Manager `PartitionStep` spawns multiple child worker `StepExecution` instances, typically named like `worker:partition-0`. Each partition has its own status and `ExecutionContext`. On restart:
 
-- Giữ tên step, tên partition, range và snapshot ổn định.
-- Partition `COMPLETED` có thể được bỏ qua theo metadata.
-- Partition `FAILED` có thể được thực hiện lại với context phù hợp.
-- Manager aggregate/điều phối kết quả và có status StepExecution riêng.
-- Không thay partition naming/grid mapping giữa các attempts nếu checkpoint cũ đang gắn với các tên đó.
+- Keep step names, partition names, ranges, and snapshots stable.
+- `COMPLETED` partitions can be skipped per metadata.
+- `FAILED` partitions can rerun with their corresponding context.
+- Manager aggregates/coordinates results and owns its own StepExecution status.
+- Never change partition naming or grid mappings between attempts while old checkpoints rely on those names.
 
 ```mermaid
 flowchart TD
     M["Manager PartitionStep E1: FAILED"] --> P0["worker:partition-0 COMPLETED"]
     M --> P1["worker:partition-1 FAILED"]
     M --> P2["worker:partition-2 COMPLETED"]
-    M2["Manager PartitionStep E2: restart"] --> Q0["partition-0: tái sử dụng completion"]
-    M2 --> Q1["partition-1: chạy lại"]
-    M2 --> Q2["partition-2: tái sử dụng completion"]
+    M2["Manager PartitionStep E2: restart"] --> Q0["partition-0: reuse completion"]
+    M2 --> Q1["partition-1: rerun"]
+    M2 --> Q2["partition-2: reuse completion"]
     P1 -. "checkpoint" .-> Q1
 ```
 
-Đây là hành vi **điển hình** khi naming/metadata phù hợp và chính sách partition restart bình thường. Không diễn giải rằng manager luôn tạo một execution mới cho tất cả worker đã COMPLETED; logic splitter/handler và trạng thái thực tế quyết định partition nào được gửi lại.
+This is **typical behavior** when naming/metadata align under standard partition restart policies. Do not assume the manager always creates a new execution for every completed worker; splitter/handler logic and actual state decide which partitions get dispatched again.
 
-### 12.4. Remote partitioning
+### 12.4. Remote Partitioning
 
-Worker nằm ở JVM khác và thực thi StepExecution con. Manager có thể timeout hoặc kết thúc FAILED khi một worker **vẫn còn chạy**. Trước khi restart, phải biết worker cũ có còn tác động lên DB; một status `STARTED` có thể đã stale, nhưng cập nhật metadata không tự dừng worker đó.
+Workers live in other JVMs and execute child StepExecutions. The manager may time out or end `FAILED` while a worker **is still running**. Before restarting, verify whether old workers are still touching the DB; a `STARTED` status may be stale, yet updating metadata does not automatically kill that worker.
 
-Checkpoint/StepExecutionStatus phải tương thích với JobRepository dùng chung và broker/transport. Bảo vệ bằng idempotency, khóa vùng dữ liệu và runbook drain in-flight.
+Checkpoints/StepExecutionStatus must be compatible with the shared JobRepository and broker/transport. Guard with idempotency, data range locking, and in-flight draining runbooks.
 
-### 12.5. Remote chunking
+### 12.5. Remote Chunking
 
-Manager giữ reader và StepExecution điều phối, gửi `ChunkRequest` tới worker qua broker. Worker có thể đã commit nhưng reply chưa về; manager StepExecution `FAILED` không suy ra mọi chunk thất bại. Khi restart cùng JobInstance, một item/chunk có thể được phát lại.
+The manager holds the reader and orchestrating StepExecution, sending `ChunkRequest`s to workers over a broker. A worker may commit while its reply never arrives; a `FAILED` manager StepExecution does not mean every chunk failed. On restarting the same JobInstance, some items/chunks may replay.
 
-Với remote chunking, **idempotency per business item và đối soát kết quả worker** quan trọng hơn suy luận chỉ từ StepExecution status. `JobExecutionId` thay đổi giữa các attempts, nên không dùng làm unique key duy nhất của business side effect.
+With remote chunking, **per-business-item idempotency and worker result reconciliation** matter more than inferences from StepExecution status alone. `JobExecutionId` changes across attempts, so never use it as the sole unique key for business side effects.
 
-## 13. Khi nào nên cố ý cho step chạy lại?
+## 13. When Should a Step Intentionally Rerun?
 
-Một step đã `COMPLETED` có thể cần chạy lại khi job restart nếu nó:
+A `COMPLETED` step may legitimately need to rerun on job restart if it:
 
-- Chỉ đọc và xác nhận trạng thái của dữ liệu đã commit, không tạo side effect mới.
-- Tạo lại một cache tạm không tham gia business source of truth.
-- Tính lại validation/checksum sau khi những step khác được sửa.
-- Dọn resource tạm theo một thao tác idempotent đã được thiết kế.
+- Only reads and validates committed data state without producing new side effects.
+- Rebuilds a transient cache not acting as a business source of truth.
+- Recomputes validation/checksums after other steps were fixed.
+- Cleans up temporary resources via a designed idempotent operation.
 
-Nhưng những bước sau **không nên tự chạy lại** nếu thiếu kế hoạch:
+By contrast, these steps **should not automatically rerun** without careful design:
 
-- Tạo snapshot mới từ nguồn live.
-- Gọi API chuyển tiền, phát email hoặc ghi message không có idempotency key.
-- Append vào một file chung không có manifest/versioning.
-- Tạo ID ngẫu nhiên mới làm thay đổi business identity.
-- Ghi đè bảng output đang được một JobInstance khác sử dụng.
+- Generating a fresh snapshot from a live source.
+- Calling money-transfer APIs, sending emails, or publishing messages without idempotency keys.
+- Appending to a shared file without a manifest/versioning.
+- Generating new random IDs that alter business identities.
+- Overwriting an output table currently used by another JobInstance.
 
-Nếu cần reprocess sau khi job **đã COMPLETED**, tạo JobInstance mới với identifying parameters/version có chủ đích và đảm bảo output đích được version hóa hoặc thay thế an toàn. Không lạm dụng `allowStartIfComplete` để “chạy lại cả job”.
+If you need to reprocess after a job **already `COMPLETED`**, create a new JobInstance with intentional identifying parameters/versions and ensure destination outputs are versioned or safely replaced. Never abuse `allowStartIfComplete` to "rerun an entire job."
 
-## 14. Các anti-pattern và lỗi thường gặp
+## 14. Anti-Patterns and Common Mistakes
 
-| Anti-pattern / hiểu nhầm | Hậu quả | Cách xử lý |
+| Anti-Pattern / Misconception | Consequence | Fix |
 | --- | --- | --- |
-| “FAILED nghĩa là DB phải trống” | Bỏ qua các chunk trước đã commit | Đối soát checkpoint và output thực tế |
-| “COMPLETED của step nghĩa job đã hoàn tất” | Không biết bước sau bị FAILED | Xem JobExecution và cả flow |
-| “Job COMPLETED thì allowStartIfComplete sẽ rerun” | Launch cùng identity bị từ chối | Tạo JobInstance mới nếu thực sự reprocess |
-| “STEP ABANDONED sẽ tự retry như FAILED” | Bỏ qua phần việc quan trọng hoặc lệch kỳ vọng | Hiểu chính sách ABANDONED |
-| “STARTED trong DB nghĩa process còn sống” | Sai trong crash, nhưng cũng có thể vẫn in-flight | Điều tra process/broker/worker |
-| “UNKNOWN cứ đổi thành FAILED” | Có thể phát lại side effect đã commit | Recovery và reconciliation có kiểm soát |
-| “startLimit=3 là retryLimit=3” | Giới hạn sai tầng, job dừng sớm | Phân biệt step start với item retry |
-| “StepExecution cũ được chuyển sang COMPLETED khi restart” | Mất lịch sử và hiểu sai metadata | New StepExecution, giữ execution cũ |
-| “writeCount bằng số row mới” | Sai nếu UPSERT, skip, side effect | Query business sink theo run key |
-| “JobExecutionId là idempotency key ổn định” | Restart tạo ID mới, ghi trùng | Business run key bất biến |
-| “@StepScope là mỗi thread một reader” | Race/cursor sai trong multi-threaded step | Audit state, dùng partitioning nếu phù hợp |
-| “Thay tên partition không ảnh hưởng restart” | Checkpoint không còn gắn đúng worker | Giữ tên/mapping ổn định |
-| “Update STATUS trực tiếp trong SQL cho nhanh” | Hai execution/worker cùng ghi hoặc metadata corrupt | Dùng runbook/framework có kiểm chứng |
+| "`FAILED` means the DB must be empty" | Ignores earlier committed chunks | Reconcile checkpoints and actual output |
+| "Step `COMPLETED` means the whole job finished" | Misses a downstream `FAILED` step | Inspect JobExecution and full flow |
+| "If Job is `COMPLETED`, `allowStartIfComplete` will rerun it" | Relaunching same identity is rejected | Create a new JobInstance if reprocessing |
+| "An `ABANDONED` step auto-retries like `FAILED`" | Skips critical work or surprises operators | Understand `ABANDONED` policy |
+| "`STARTED` in DB means process is alive" | False after crashes, though may still be in-flight | Investigate processes/broker/workers |
+| "Just flip `UNKNOWN` to `FAILED`" | Risks replaying already-committed side effects | Controlled recovery and reconciliation |
+| "`startLimit=3` equals `retryLimit=3`" | Wrong layer capped; job halts prematurely | Separate step starts from item retries |
+| "Old StepExecution flips to `COMPLETED` on restart" | Misreads history and metadata | New StepExecution; old execution stays |
+| "`writeCount` equals newly inserted rows" | Wrong under UPSERT, skips, or side effects | Query business sink by run key |
+| "`JobExecutionId` is a stable idempotency key" | Restarts assign new IDs, creating duplicates | Immutable business run key |
+| "`@StepScope` gives one reader per thread" | Races/broken cursors in multi-threaded steps | Audit state; use partitioning if appropriate |
+| "Renaming partitions doesn't affect restarts" | Checkpoints fail to match workers | Keep names/mappings stable |
+| "Quickly `UPDATE STATUS` in SQL" | Concurrent writes or metadata corruption | Use verified runbooks/framework tools |
 
-## 15. SQL đối soát business data sau restart
+## 15. SQL Reconciling Business Data After Restart
 
-Giả sử input snapshot có khóa `(snapshot_id, payment_id)` và output có unique key `(run_key, payment_id)`.
+Suppose the input snapshot is keyed by `(snapshot_id, payment_id)` and output has unique key `(run_key, payment_id)`.
 
-### Item nguồn còn thiếu ở đích
+### Source Items Missing at Destination
 
 ```sql
 SELECT s.payment_id
@@ -825,9 +825,9 @@ WHERE s.snapshot_id = :snapshotId
 ORDER BY s.payment_id;
 ```
 
-Sau khi JobInstance hoàn tất, truy vấn phải trả 0 hàng **nếu hợp đồng yêu cầu mỗi item hợp lệ có một output**. Nếu có filter/skip theo nghiệp vụ, thêm predicate hợp lệ cụ thể. Một StepExecution `COMPLETED` không tự chứng minh tập ID đích đã đủ.
+Once the JobInstance finishes, this query must return 0 rows **if the contract requires one output per valid item**. If business rules filter/skip items, include those exact valid predicates. A `COMPLETED` StepExecution alone does not prove target ID coverage is complete.
 
-### Output không thuộc snapshot dự kiến
+### Output Not Belonging to Expected Snapshot
 
 ```sql
 SELECT p.payment_id
@@ -839,7 +839,7 @@ WHERE p.run_key = :runKey
   AND s.payment_id IS NULL;
 ```
 
-### Tổng hợp theo run key
+### Aggregation by Run Key
 
 ```sql
 SELECT run_key,
@@ -850,74 +850,74 @@ WHERE run_key = :runKey
 GROUP BY run_key;
 ```
 
-Nếu hệ thống có nhiều currency, **không cộng amount của các đơn vị tiền tệ khác nhau thành một tổng nghiệp vụ**. Thêm `currency` vào bảng, nhóm theo currency hoặc quy đổi tỷ giá qua snapshot đã định nghĩa. Kết quả SQL bền vững mới là nguồn chính xác để đối soát, không phải tổng `writeCount` của tất cả StepExecution.
+If the system handles multiple currencies, **never sum amounts across different currencies into a single business total**. Add `currency` to the table, group by currency, or convert via a defined snapshot exchange rate. Persisted SQL results—not the sum of `writeCount` across StepExecutions—are the authoritative source for reconciliation.
 
-## 16. Runbook xử lý lỗi restart trong production
+## 16. Runbook for Restart Failures in Production
 
-1. **Nhận diện JobInstance:** lấy job name và toàn bộ identifying JobParameters; xác nhận đây là restart hay reprocess version mới.
-2. **Xem JobExecution cuối:** `FAILED`/`STOPPED`, `COMPLETED` hay `STARTED`/`UNKNOWN` bất thường? Có scheduler khác đang trigger không?
-3. **Xem mọi StepExecution:** Step nào `COMPLETED`, `FAILED`, `ABANDONED`; step nào chưa chạy? Xem `ExitStatus` và flow transition.
-4. **Đọc checkpoint:** `StepExecutionContext`, tên reader/step, sort key, snapshot ID và metadata commit. Không sửa context bằng SQL theo suy đoán.
-5. **Kiểm tra in-flight:** với parallel/partitioned/remote, tìm worker cũ, broker message và transaction chưa kết thúc.
-6. **Đối soát business data:** SQL theo run key, business key, version; xác định hàng đã commit và sự kiện đã publish.
-7. **Xử lý nguyên nhân gốc:** input lỗi, schema thay đổi, deadlock, pool bão hòa, message timeout hoặc logic side effect.
-8. **Thực hiện restart hợp lệ:** dùng JobLauncher/JobOperator theo policy của framework, **giữ identifying JobParameters**; không tạo run ID mới vô ý.
-9. **Xác minh sau restart:** lịch sử JobExecution mới, StepExecution mới/step được skip, count và business coverage; quan sát worker late reply.
-10. **Ghi audit và tối ưu:** phát hiện retry storm, start limit, bottleneck, SLA; cải thiện test và dashboard.
+1. **Identify the JobInstance:** capture job name and all identifying JobParameters; confirm whether this is a restart or a new versioned reprocess.
+2. **Inspect latest JobExecution:** is it `FAILED`/`STOPPED`, `COMPLETED`, or anomalously `STARTED`/`UNKNOWN`? Is another scheduler triggering concurrently?
+3. **Inspect all StepExecutions:** which steps are `COMPLETED`, `FAILED`, `ABANDONED`, or unstarted? Check `ExitStatus` and flow transitions.
+4. **Read checkpoints:** `StepExecutionContext`, reader/step names, sort keys, snapshot IDs, and committed metadata. Never edit contexts via SQL by guesswork.
+5. **Check in-flight work:** in parallel/partitioned/remote setups, locate old workers, broker messages, and unfinished transactions.
+6. **Reconcile business data:** SQL by run key, business keys, and version; confirm committed rows and published events.
+7. **Fix root cause:** malformed input, schema drift, deadlocks, exhausted pools, message timeouts, or side-effect logic.
+8. **Execute valid restart:** use `JobLauncher`/`JobOperator` per framework policy, **preserving identifying JobParameters**; never accidentally create a new run ID.
+9. **Verify post-restart:** new JobExecution history, new/skipped StepExecutions, counts, and business coverage; watch for late worker replies.
+10. **Log audit & optimize:** catch retry storms, start limits, bottlenecks, and SLA impact; improve tests and dashboards.
 
-### Metrics cần theo dõi
+### Metrics to Monitor
 
-- JobInstanceId, JobExecutionId, StepExecutionId, `BatchStatus` và `ExitStatus`.
-- Số lần bắt đầu step trong một JobInstance; tỷ lệ `FAILED`/`STOPPED` và thời gian phục hồi.
+- JobInstanceId, JobExecutionId, StepExecutionId, `BatchStatus`, and `ExitStatus`.
+- Step start count within a JobInstance; `FAILED`/`STOPPED` rate and recovery time.
 - `readCount`, `writeCount`, `filterCount`, `skipCount`, `commitCount`, `rollbackCount`.
-- Checkpoint age, thời gian update `JobRepository`, độ lớn serialized `ExecutionContext`.
-- CPU/GC, pool DB, lock wait, thread pool queue, partition skew và broker in-flight.
-- Business coverage theo `runKey/snapshotId`, duplicate/upsert conflict và external side effect status.
+- Checkpoint age, `JobRepository` update latency, and serialized `ExecutionContext` size.
+- CPU/GC, DB pool, lock waits, thread pool queues, partition skew, and broker in-flight counts.
+- Business coverage by `runKey/snapshotId`, duplicate/upsert conflicts, and external side-effect statuses.
 
-## 17. Checklist trước khi bật restart tự động
+## 17. Checklist Before Enabling Automated Restarts
 
-- [ ] JobInstance được định danh bằng snapshot/run key ổn định; không dùng `JobExecutionId` làm business key.
-- [ ] Có flow definition rõ và kiểm thử status/ExitStatus ở tất cả nhánh lỗi.
-- [ ] Đã phân biệt `COMPLETED` skip mặc định với `allowStartIfComplete(true)`.
-- [ ] `startLimit` được thiết kế theo số lần **Step** chạy, không nhầm với retry item/broker.
-- [ ] Step `FAILED`/`STOPPED` được restart với context đúng và writer idempotent.
-- [ ] Step `ABANDONED` chỉ được sử dụng khi có quyết định nghiệp vụ bỏ qua rõ ràng.
-- [ ] JobExecution `STARTED/STOPPING/UNKNOWN` bất thường không được restart chồng thiếu điều tra.
-- [ ] Input snapshot, sort key, tên reader và tên partition ổn định qua các lần chạy.
-- [ ] Context/metadata và output business được bảo vệ theo transaction thực tế; không giả định một distributed transaction tự tồn tại.
-- [ ] Multi-threaded step đã được kiểm thử chunks hoàn tất ngoài thứ tự.
-- [ ] Partitioning đã được kiểm thử worker `COMPLETED`/`FAILED` hỗn hợp và mapping restart.
-- [ ] Remote worker có chính sách drain, timeout, correlation và idempotency.
-- [ ] Có fault injection test `FAILED → restart → COMPLETED`, test stop, test completed-step-skip và test start limit.
-- [ ] Có SQL đối soát đủ/thiếu/trùng theo business key trước khi publish.
-- [ ] Có dashboard, alert và runbook khi metadata/worker trạng thái không nhất quán.
+- [ ] JobInstance is identified by stable snapshot/run keys; `JobExecutionId` is never used as a business key.
+- [ ] Flow definition is explicit and status/`ExitStatus` behavior is tested across all error branches.
+- [ ] Default `COMPLETED` step skipping is distinguished from intentional `allowStartIfComplete(true)`.
+- [ ] `startLimit` is sized for **Step** start attempts, not confused with item/broker retries.
+- [ ] `FAILED`/`STOPPED` steps restart with accurate contexts and idempotent writers.
+- [ ] `ABANDONED` steps are used only with an explicit business skip decision.
+- [ ] Anomalous `STARTED/STOPPING/UNKNOWN` JobExecutions are never blindly restarted without investigation.
+- [ ] Input snapshots, sort keys, reader names, and partition names remain stable across runs.
+- [ ] Context/metadata and business outputs are protected per real transaction boundaries without assuming a global distributed transaction exists.
+- [ ] Multi-threaded steps are tested for out-of-order chunk commits.
+- [ ] Partitioning is tested with mixed `COMPLETED`/`FAILED` workers and restart mappings.
+- [ ] Remote workers enforce drain, timeout, correlation, and idempotency policies.
+- [ ] Fault-injection tests cover `FAILED → restart → COMPLETED`, stops, completed-step skipping, and start limits.
+- [ ] Reconciliation SQL checks completeness, missing items, and duplicates by business key prior to publishing.
+- [ ] Dashboards, alerts, and runbooks cover inconsistent metadata/worker states.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-**1. Khi restart một JobInstance đã FAILED, StepExecution của step đã COMPLETED có bị sửa status hay chạy lại không?** Thông thường không. Metadata lịch sử vẫn nguyên; step được bỏ qua nếu `allowStartIfComplete=false` và flow đi qua step đó.
+**1. When restarting a `FAILED` JobInstance, is a `COMPLETED` step's StepExecution mutated or rerun?** Normally no. Historical metadata stays intact; the step is skipped if `allowStartIfComplete=false` and flow reaches that step.
 
-**2. StepExecution FAILED đồng nghĩa tất cả write trong step rollback hết không?** Không. Các chunk trước đó có thể đã commit; chỉ transaction bị rollback mới mất phần write tương ứng.
+**2. Does `StepExecution FAILED` mean every write in the step rolled back?** No. Earlier chunks may have committed; only the rolled-back transaction loses its uncommitted writes.
 
-**3. `allowStartIfComplete(true)` cho phép rerun một JobInstance đã COMPLETED?** Không. Nó cho phép một **step đã COMPLETED** được thực thi lại **trong một restart của job hợp lệ**.
+**3. Does `allowStartIfComplete(true)` allow rerunning an already-`COMPLETED` JobInstance?** No. It permits an already-`COMPLETED` **step** to re-execute **during a valid job restart**.
 
-**4. `startLimit(2)` có nghĩa hai lần item retry?** Không. Đây là giới hạn số lần **step bắt đầu** trong JobInstance; retry item/chunk có cấu hình khác.
+**4. Does `startLimit(2)` mean two item retries?** No. It caps how many times the **step starts** within a JobInstance; item/chunk retries use separate settings.
 
-**5. Khi thấy `STARTED` trong DB sau JVM crash, có thể sửa luôn thành FAILED không?** Không nên. Phải xác minh manager/worker/broker còn chạy không và output đã commit chưa, sau đó dùng quy trình recovery an toàn.
+**5. When seeing `STARTED` in the DB after a JVM crash, can you immediately update it to `FAILED`?** You should not. Verify whether manager/workers/broker are still active and what output committed, then follow a safe recovery procedure.
 
-**6. Worker partition đã COMPLETED trong lần trước có luôn phải chạy lại khi manager restart?** Không. Framework thường sử dụng metadata để tránh chạy lại partition hoàn tất theo chính sách, miễn naming/mapping/context ổn định.
+**6. Must a worker partition that `COMPLETED` in the prior run always rerun when the manager restarts?** No. The framework normally uses metadata to skip completed partitions per policy, provided naming/mapping/context remain stable.
 
-**7. Vì sao cần idempotency dù có StepExecution.status?** Vì status/checkpoint không mặc định commit nguyên tử với side effect ở DB/API/broker khác; replay có thể đến lại cùng business item.
+**7. Why is idempotency still needed despite `StepExecution.status`?** Because status/checkpoints do not automatically commit atomically with external DB/API/broker side effects; replays can deliver the same business item again.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Batch 5.2 — Domain Language](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `JobExecution`, `StepExecution`, trạng thái và ExecutionContext.
-- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `startLimit`, `allowStartIfComplete` và xử lý step khi restart.
+- [Spring Batch 5.2 — Domain Language](https://docs.spring.io/spring-batch/reference/5.2/domain.html): `JobExecution`, `StepExecution`, statuses, and `ExecutionContext`.
+- [Spring Batch 5.2 — Configuring a Step for Restart](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing/restart.html): `startLimit`, `allowStartIfComplete`, and step handling on restart.
 - [Spring Batch 5.2 — Controlling Step Flow](https://docs.spring.io/spring-batch/reference/5.2/step/controlling-flow.html): `ExitStatus`, flow transitions, end/fail/stop.
-- [Spring Batch 5.2 — Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/running.html): JobLauncher, JobOperator và điều kiện restart.
-- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): commit interval và rollback.
-- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threaded, partitioning và remote execution.
-- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils` và kiểm thử restart.
-- [Spring Batch 5.2 API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): status, exit status và bộ đếm.
-- [Spring Batch 5.2 API — BatchStatus](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/BatchStatus.html): các giá trị trạng thái và tiện ích đánh giá lifecycle.
+- [Spring Batch 5.2 — Running a Job](https://docs.spring.io/spring-batch/reference/5.2/job/running.html): JobLauncher, JobOperator, and restart conditions.
+- [Spring Batch 5.2 — Chunk-oriented Processing](https://docs.spring.io/spring-batch/reference/5.2/step/chunk-oriented-processing.html): commit intervals and rollbacks.
+- [Spring Batch 5.2 — Scaling and Parallel Processing](https://docs.spring.io/spring-batch/reference/5.2/scalability.html): multi-threading, partitioning, and remote execution.
+- [Spring Batch 5.2 — Testing](https://docs.spring.io/spring-batch/reference/5.2/testing.html): `@SpringBatchTest`, `JobLauncherTestUtils`, and restart testing.
+- [Spring Batch 5.2 API — StepExecution](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/StepExecution.html): statuses, exit statuses, and counters.
+- [Spring Batch 5.2 API — BatchStatus](https://docs.spring.io/spring-batch/docs/5.2.x/api/org/springframework/batch/core/BatchStatus.html): status values and lifecycle utilities.
 
-**Điều cần nhớ:** **StepExecution.status mô tả kết quả của một lần thực thi step, không phải toàn bộ trạng thái nghiệp vụ đã commit.** Khi một JobInstance được restart hợp lệ, step `COMPLETED` thường được bỏ qua, step `FAILED`/`STOPPED` có thể chạy lại với StepExecution mới, còn `ABANDONED`/`UNKNOWN`/`STARTED` bất thường cần xử lý theo chính sách và bằng chứng vận hành. Để một restart thực sự an toàn, phải kết hợp **JobRepository, ExecutionContext checkpoint, transaction, idempotency và đối soát dữ liệu** — đặc biệt khi job chạy song song hoặc phân tán.
+**Key takeaway:** **`StepExecution.status` describes the outcome of a single step execution, not the entire committed business state.** When a JobInstance restarts validly, `COMPLETED` steps are normally skipped, `FAILED`/`STOPPED` steps can rerun under new StepExecutions, and anomalous `ABANDONED`/`UNKNOWN`/`STARTED` states require policy-driven investigation and operational evidence. For truly safe restarts, combine **JobRepository, ExecutionContext checkpoints, transactions, idempotency, and data reconciliation**—especially in parallel or distributed jobs.

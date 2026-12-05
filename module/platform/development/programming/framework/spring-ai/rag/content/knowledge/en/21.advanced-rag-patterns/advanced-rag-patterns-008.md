@@ -1,77 +1,77 @@
-# Phân biệt mô đun Spring AI có sẵn với chiến lược cần tự triển khai
+# Distinguishing Built-In Spring AI Modules from Custom Strategies
 
-Spring AI cung cấp nhiều thành phần để xây dựng Retrieval-Augmented Generation (RAG): đọc và biến đổi tài liệu, embedding, vector store, truy vấn, advisor, query transformer, document post-processor, tạo câu trả lời, đánh giá và quan sát hệ thống. Tuy nhiên, một ứng dụng RAG thực tế còn cần quyết định tài liệu nào được phép truy cập, nguồn nào có thẩm quyền, cách đồng bộ dữ liệu, cách hợp nhất kết quả, cách dẫn nguồn và cách xử lý khi retrieval thất bại. Những quyết định này phụ thuộc nghiệp vụ và thường cần được triển khai ở tầng ứng dụng.
+Spring AI provides many building blocks for Retrieval-Augmented Generation (RAG): reading and transforming documents, embeddings, vector stores, queries, advisors, query transformers, document post-processors, answer generation, evaluation, and observability. Yet a production RAG application must still decide which documents a user may access, which source is authoritative, how data stays synchronized, how results are merged, how citations are mapped, and how failures are handled. Those decisions depend on business requirements and usually belong in the application layer.
 
-Điểm quan trọng khi thiết kế **SPRING_AI_RAG** là phân biệt ba mức độ:
+A key principle when designing **SPRING_AI_RAG** is distinguishing three levels:
 
-1. **API hoặc mô đun có sẵn:** Spring AI đã cung cấp interface, class hoặc advisor có thể cấu hình và sử dụng trực tiếp.
-2. **Abstraction có sẵn, chiến lược cần lắp ghép:** Spring AI cung cấp hợp đồng và điểm mở rộng, nhưng ứng dụng phải chọn thuật toán, cấu hình thứ tự hoặc viết implementation phù hợp.
-3. **Chính sách và tích hợp riêng của ứng dụng:** logic phụ thuộc dữ liệu, quyền, quy trình, nguồn và mục tiêu chất lượng của tổ chức.
+1. **Built-in APIs or modules:** Spring AI already provides interfaces, classes, or advisors you can configure and use directly.
+2. **Built-in abstractions with assembled strategies:** Spring AI supplies the contracts and extension points, while the application picks algorithms, configures ordering, or writes custom implementations.
+3. **Application-specific policies and integrations:** logic tied to your organization's data, permissions, workflows, sources, and quality targets.
 
-Phân biệt đúng giúp tránh hai thái cực: tự viết lại những thành phần framework đã có, hoặc kỳ vọng một advisor tổng quát sẽ tự giải quyết mọi yêu cầu vận hành và bảo mật. Bài này đi qua từng giai đoạn RAG, chỉ ra phần Spring AI cung cấp, phần cần cấu hình và phần thường phải tự triển khai; đồng thời đưa ra ví dụ để chọn mức độ tùy biến phù hợp.
+Making this distinction cleanly prevents two extremes: reimplementing framework components that already exist, or expecting a general-purpose advisor to solve every operational and security requirement automatically. This lesson walks through each RAG stage, highlighting what Spring AI provides, what needs configuration, and what typically requires custom implementation—along with examples for choosing the right level of customization.
 
-## 1. Phân biệt module, abstraction và strategy
+## 1. Distinguishing Modules, Abstractions, and Strategies
 
-Trong Spring AI, một module là một phần thư viện hoặc nhóm chức năng có thể được thêm vào dự án. Abstraction là hợp đồng mô tả một vai trò, ví dụ **DocumentRetriever** hoặc **DocumentPostProcessor**. Strategy là cách cụ thể ứng dụng thực hiện vai trò đó, chẳng hạn tìm kiếm vector theo tenant, hợp nhất kết quả bằng Reciprocal Rank Fusion (RRF), hoặc lấy đoạn cha của một chunk.
+In Spring AI, a module is a library artifact or feature group added to your project. An abstraction is a contract defining a role, such as `DocumentRetriever` or `DocumentPostProcessor`. A strategy is the concrete way your application fulfills that role—for instance, tenant-scoped vector search, merging results with Reciprocal Rank Fusion (RRF), or fetching a chunk's parent section.
 
-Ví dụ:
+Examples:
 
-| Mức | Ví dụ | Ai cung cấp? |
+| Level | Examples | Provided By |
 |---|---|---|
-| API nền tảng | Document, VectorStore, EmbeddingModel, ChatClient | Spring AI |
-| Abstraction RAG | QueryTransformer, DocumentRetriever, DocumentJoiner, DocumentPostProcessor | Spring AI |
-| Implementation có sẵn | VectorStoreDocumentRetriever, RewriteQueryTransformer, MultiQueryExpander | Spring AI |
-| Cấu hình chiến lược | Chọn topK, threshold, filter, transformer và thứ tự post-processor | Ứng dụng cấu hình |
-| Chính sách nghiệp vụ | Chỉ tìm tài liệu còn hiệu lực của tenant hiện tại | Ứng dụng |
-| Tích hợp nguồn riêng | Đọc tài liệu từ hệ thống hợp đồng nội bộ | Ứng dụng hoặc adapter riêng |
+| Core APIs | `Document`, `VectorStore`, `EmbeddingModel`, `ChatClient` | Spring AI |
+| RAG abstractions | `QueryTransformer`, `DocumentRetriever`, `DocumentJoiner`, `DocumentPostProcessor` | Spring AI |
+| Built-in implementations | `VectorStoreDocumentRetriever`, `RewriteQueryTransformer`, `MultiQueryExpander` | Spring AI |
+| Strategy configuration | Choosing `topK`, threshold, filters, transformers, and post-processor order | Configured by application |
+| Business policy | Searching only active documents belonging to the current tenant | Application |
+| Custom source integration | Reading documents from an internal contract system | Application or custom adapter |
 
-Có abstraction không đồng nghĩa đã có mọi implementation. Ví dụ, DocumentPostProcessor cho phép xử lý lại tài liệu sau retrieval; ứng dụng có thể dùng implementation được Spring AI cung cấp trong phiên bản đang dùng hoặc tự viết processor để nén context theo quy tắc riêng.
+Having an abstraction does not mean every implementation exists out of the box. For example, `DocumentPostProcessor` lets you process documents after retrieval; your application can use implementations provided in your Spring AI version or write a custom processor to compress context by domain rules.
 
-Ngược lại, không phải mọi logic cần tùy biến đều phải tạo một module mới. Nếu QuestionAnswerAdvisor đã đáp ứng truy xuất vector và ghép context cơ bản, chỉ cần cấu hình SearchRequest hoặc prompt template phù hợp. Chỉ mở rộng khi có yêu cầu mà cấu hình hiện tại không đáp ứng.
+Conversely, not every customization warrants writing a new module. If `QuestionAnswerAdvisor` already meets basic vector retrieval and context injection needs, simply configure an appropriate `SearchRequest` or prompt template. Extend only when requirements outgrow configuration.
 
-## 2. Bản đồ chức năng RAG trong Spring AI
+## 2. Map of RAG Capabilities in Spring AI
 
-Tài liệu Spring AI mô tả kiến trúc Modular RAG theo các giai đoạn pre-retrieval, retrieval, post-retrieval và generation. Các module có thể được kết hợp trong RetrievalAugmentationAdvisor, hoặc được gọi riêng trong một pipeline do ứng dụng điều phối.
+Spring AI documentation organizes Modular RAG into pre-retrieval, retrieval, post-retrieval, and generation stages. Modules can be assembled inside `RetrievalAugmentationAdvisor`, or invoked individually within an application-controlled pipeline.
 
-| Giai đoạn | Thành phần Spring AI có sẵn | Phần ứng dụng thường phải quyết định |
+| Stage | Built-In Spring AI Components | Decisions Usually Left to the Application |
 |---|---|---|
-| Ingestion | DocumentReader, DocumentTransformer, DocumentWriter, Document, reader và splitter có sẵn | Nguồn dữ liệu riêng, lịch đồng bộ, phân quyền, version, xóa/cập nhật tăng dần |
-| Embedding và lưu trữ | EmbeddingModel, VectorStore, các adapter vector store, metadata filter | Chọn model, dimension, metric, collection, schema metadata và chiến lược index |
-| Pre-retrieval | QueryTransformer, CompressionQueryTransformer, RewriteQueryTransformer, TranslationQueryTransformer, MultiQueryExpander | Điều kiện bật transformer, prompt, giới hạn số query, bảo toàn ý định và định tuyến |
-| Retrieval | DocumentRetriever, VectorStoreDocumentRetriever, SearchRequest | Truy vấn SQL/Graph/API, hybrid search, multi-tenant ACL, federation nhiều nguồn |
-| Join | DocumentJoiner, ConcatenationDocumentJoiner | Trọng số nguồn, fusion policy, namespace ID, xử lý mâu thuẫn và dedup theo nghiệp vụ |
-| Post-retrieval | DocumentPostProcessor; trong tài liệu 2.1.0 có DecisionDocumentFilter và DecisionDocumentReranker | Quy tắc lọc/rerank theo miền nghiệp vụ, ngưỡng riêng, parent/neighbor expansion, provenance |
-| Generation | QueryAugmenter, ContextualQueryAugmenter, ChatClient, prompt template | Citation mapping, cấu trúc câu trả lời, fallback, kiểm tra claim và định dạng đầu ra |
-| Evaluation | Evaluator, RelevancyEvaluator, FactCheckingEvaluator | Dataset có nhãn, tiêu chí nghiệp vụ, recall/precision, citation accuracy và ngưỡng phát hành |
-| Observability | Micrometer observations cho ChatClient, model, embedding và vector store | Trace nghiệp vụ xuyên pipeline, dashboard, alert, SLO và chính sách log dữ liệu nhạy cảm |
+| Ingestion | `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, `Document`, built-in readers and splitters | Custom data sources, sync schedules, permissions, versioning, incremental updates/deletes |
+| Embedding and storage | `EmbeddingModel`, `VectorStore`, vector store adapters, metadata filters | Model choice, dimensions, metric, collections, metadata schema, and indexing strategy |
+| Pre-retrieval | `QueryTransformer`, `CompressionQueryTransformer`, `RewriteQueryTransformer`, `TranslationQueryTransformer`, `MultiQueryExpander` | When to enable transformers, prompts, query caps, intent preservation, and routing |
+| Retrieval | `DocumentRetriever`, `VectorStoreDocumentRetriever`, `SearchRequest` | SQL/Graph/API queries, hybrid search, multi-tenant ACLs, multi-source federation |
+| Join | `DocumentJoiner`, `ConcatenationDocumentJoiner` | Source weights, fusion policy, ID namespacing, conflict handling, business deduplication |
+| Post-retrieval | `DocumentPostProcessor`; 2.1.0 docs include `DecisionDocumentFilter` and `DecisionDocumentReranker` | Domain filtering/reranking rules, custom thresholds, parent/neighbor expansion, provenance |
+| Generation | `QueryAugmenter`, `ContextualQueryAugmenter`, `ChatClient`, prompt templates | Citation mapping, answer structure, fallbacks, claim verification, output formatting |
+| Evaluation | `Evaluator`, `RelevancyEvaluator`, `FactCheckingEvaluator` | Labeled datasets, domain criteria, recall/precision, citation accuracy, release gates |
+| Observability | Micrometer observations for `ChatClient`, models, embeddings, and vector stores | End-to-end business traces, dashboards, alerts, SLOs, sensitive-data logging policies |
 
-Đây là bản đồ khái quát, không phải cam kết rằng mọi class có mặt trong mọi release. Hãy kiểm tra đúng phiên bản Spring AI và dependency đang dùng trước khi chọn API.
+This is a conceptual map, not a guarantee that every class exists in every release. Always verify your exact Spring AI version and dependencies before selecting an API.
 
-## 3. Những thành phần nền tảng đã có sẵn
+## 3. Core Building Blocks Provided Out of the Box
 
-Spring AI cung cấp các API chung để ứng dụng không phải tự xây toàn bộ giao tiếp với model hoặc vector database:
+Spring AI supplies shared APIs so applications do not have to build model or vector database integrations from scratch:
 
-- **ChatClient:** API fluent để tạo request chat, gọi đồng bộ hoặc streaming và gắn advisor.
-- **EmbeddingModel:** abstraction tạo embedding cho văn bản.
-- **VectorStore:** API ghi, cập nhật, xóa và tìm kiếm Document trong các vector database được hỗ trợ.
-- **SearchRequest:** mô tả truy vấn vector, gồm query, topK, similarity threshold và metadata filter theo khả năng adapter.
-- **Document:** cấu trúc nội dung cùng metadata và các phần media được hỗ trợ.
-- **Advisor:** cơ chế đóng gói các bước xử lý request/response quanh chat model.
-- **ETL API:** các vai trò đọc, biến đổi và ghi Document.
+- **`ChatClient`:** fluent API for building chat requests, synchronous or streaming calls, and attaching advisors.
+- **`EmbeddingModel`:** abstraction for generating text embeddings.
+- **`VectorStore`:** API for writing, updating, deleting, and searching `Document`s across supported vector databases.
+- **`SearchRequest`:** describes a vector query, including query text, `topK`, similarity threshold, and adapter-supported metadata filters.
+- **`Document`:** container for content, metadata, and supported media attachments.
+- **`Advisor`:** mechanism wrapping request/response processing steps around a chat model.
+- **ETL API:** roles for reading, transforming, and writing `Document`s.
 
-Những API này giúp thay adapter hoặc provider dễ hơn, nhưng không làm cho mọi backend có cùng đặc tính. Metric, filter grammar, khả năng hybrid search, transaction, consistency, index update và semantics score vẫn phụ thuộc adapter cùng hệ thống lưu trữ.
+These APIs make swapping adapters or providers easier, but they do not erase backend differences. Similarity metrics, filter grammar, hybrid search capabilities, transactions, consistency, index updates, and score semantics still depend on the underlying adapter and storage engine.
 
-## 4. Ingestion: framework có reader và splitter, ứng dụng sở hữu vòng đời dữ liệu
+## 4. Ingestion: The Framework Has Readers and Splitters; the App Owns the Data Lifecycle
 
-Spring AI định nghĩa ETL pipeline với ba vai trò:
+Spring AI defines an ETL pipeline with three roles:
 
-| Vai trò | Hợp đồng | Ví dụ |
+| Role | Contract | Examples |
 |---|---|---|
-| DocumentReader | Đọc nguồn và tạo List<Document> | PagePdfDocumentReader, JsonReader |
-| DocumentTransformer | Biến đổi danh sách document | TokenTextSplitter và các transformer khác |
-| DocumentWriter | Ghi document tới đích | VectorStore |
+| `DocumentReader` | Read a source and produce `List<Document>` | `PagePdfDocumentReader`, `JsonReader` |
+| `DocumentTransformer` | Transform a list of documents | `TokenTextSplitter` and other transformers |
+| `DocumentWriter` | Write documents to a destination | `VectorStore` |
 
-Một pipeline cơ bản có thể viết:
+A basic pipeline looks like:
 
 ~~~java
 List<Document> pages = pdfReader.read();
@@ -79,25 +79,25 @@ List<Document> chunks = tokenTextSplitter.split(pages);
 vectorStore.write(chunks);
 ~~~
 
-Đây là cách kết hợp API ETL được Spring AI cung cấp. PagePdfDocumentReader đọc PDF theo trang; TokenTextSplitter chia nội dung theo giới hạn token; VectorStore lưu các document đã biến đổi.
+This wires Spring AI's built-in ETL APIs. `PagePdfDocumentReader` reads PDFs page by page; `TokenTextSplitter` chunks text by token limits; `VectorStore` persists the transformed documents.
 
-Tuy nhiên, pipeline mẫu chưa giải quyết toàn bộ vòng đời ingestion. Ứng dụng vẫn cần quyết định:
+However, this sample pipeline does not solve the full ingestion lifecycle. Your application still must decide:
 
-- Lấy dữ liệu từ đâu và bằng credential nào.
-- Lịch đồng bộ định kỳ hay theo sự kiện.
-- Cách phát hiện tài liệu mới, tài liệu thay đổi và tài liệu bị xóa.
-- Cách tạo document_id, source_id, version và metadata ACL.
-- Cách xử lý tài liệu lỗi, trang scan, bảng, hình ảnh, code hoặc cấu trúc đặc thù.
-- Cách chống ingest trùng và bảo đảm retry không tạo bản ghi trùng.
-- Cách xóa vector cũ khi tài liệu bị thu hồi hoặc thay phiên bản.
+- Where data comes from and which credentials to use.
+- Scheduled polling versus event-driven synchronization.
+- How new, updated, and deleted documents are detected.
+- How `document_id`, `source_id`, version, and ACL metadata are generated.
+- How malformed files, scanned pages, tables, images, code, or custom formats are handled.
+- How duplicate ingestion is prevented and retries remain idempotent.
+- How stale vectors are deleted when a document is revoked or superseded.
 
-TokenTextSplitter là splitter tổng quát. Nếu chính sách cần giữ nguyên bảng, heading, điều khoản, code block hoặc parent-child mapping, cần cấu hình phù hợp hoặc viết DocumentTransformer riêng. Không nên giả định splitter tổng quát tự hiểu ranh giới nghiệp vụ.
+`TokenTextSplitter` is a general-purpose splitter. If your domain requires keeping tables, headings, policy clauses, code blocks, or parent-child mappings intact, configure accordingly or write a custom `DocumentTransformer`. Never assume a generic splitter understands business boundaries automatically.
 
-## 5. Embedding và VectorStore: abstraction có sẵn, quyết định index thuộc ứng dụng
+## 5. Embedding and VectorStore: Built-In Abstractions, App-Owned Index Decisions
 
-Spring AI cung cấp EmbeddingModel và VectorStore, cùng nhiều adapter cho các backend. Điều này giúp service sử dụng API chung thay vì phụ thuộc trực tiếp vào SDK của một vector database.
+Spring AI supplies `EmbeddingModel` and `VectorStore` along with adapters for many backends. This lets services code against a unified API rather than coupling directly to a single vector database SDK.
 
-Một truy vấn cơ bản:
+A basic search query:
 
 ~~~java
 SearchRequest request = SearchRequest.builder()
@@ -110,25 +110,25 @@ SearchRequest request = SearchRequest.builder()
 List<Document> documents = vectorStore.similaritySearch(request);
 ~~~
 
-SearchRequest và VectorStore là API có sẵn. Các giá trị topK, threshold và filter là cấu hình do ứng dụng chọn. Ví dụ filter chỉ minh họa cú pháp; trong production, tenant phải được lấy từ security context đã xác thực ở server, không lấy từ câu hỏi hoặc tham số client chưa kiểm tra.
+`SearchRequest` and `VectorStore` are built-in APIs. `topK`, threshold, and filters are application-chosen configurations. The filter string above illustrates syntax only; in production, derive the tenant from the server-side authenticated security context—never from the question or unvalidated client parameters.
 
-Các quyết định sau vẫn thuộc ứng dụng và backend:
+These decisions still belong to the application and backend:
 
-- Chọn embedding model và phiên bản; query và document phải dùng không gian embedding tương thích.
-- Chọn dimension và metric được vector store hỗ trợ.
-- Thiết kế metadata schema, index và collection.
-- Hiệu chỉnh threshold trên dữ liệu có nhãn.
-- Chọn topK theo context budget và loại truy vấn.
-- Quy định tenant, ACL, classification và trạng thái tài liệu.
-- Theo dõi thay đổi model để re-embedding và re-index đúng cách.
+- Choosing the embedding model and version; queries and documents must share a compatible embedding space.
+- Choosing dimensions and metrics supported by the vector store.
+- Designing metadata schemas, indexes, and collections.
+- Calibrating thresholds on labeled evaluation data.
+- Sizing `topK` based on context budget and query type.
+- Governing tenant, ACL, classification, and document lifecycle fields.
+- Managing model upgrades so re-embedding and re-indexing happen safely.
 
-API chung không thể bảo đảm mọi adapter có score cùng thang đo hoặc hỗ trợ cùng toán tử filter. Cần kiểm thử semantics trên backend thực tế trước khi dùng chung một cấu hình cho nhiều store.
+A unified API cannot guarantee identical score scales or filter operators across adapters. Test exact semantics against your real backend before sharing one configuration across multiple stores.
 
-## 6. Naive RAG: dùng QuestionAnswerAdvisor khi nhu cầu còn đơn giản
+## 6. Naive RAG: Using QuestionAnswerAdvisor When Needs Are Simple
 
-QuestionAnswerAdvisor là advisor có sẵn cho luồng hỏi đáp cơ bản. Nó dùng VectorStore để tìm document liên quan rồi bổ sung nội dung tìm được vào prompt của ChatClient.
+`QuestionAnswerAdvisor` is a built-in advisor for straightforward Q&A flows. It queries `VectorStore` for relevant documents and injects retrieved content into the `ChatClient` prompt.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -154,22 +154,22 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Để dùng QuestionAnswerAdvisor, dự án cần dependency spring-ai-vector-store-advisor. Advisor phù hợp khi ứng dụng đã có VectorStore và cần một luồng similarity search → thêm context → gọi model.
+Using `QuestionAnswerAdvisor` requires the `spring-ai-vector-store-advisor` dependency. This advisor fits well when your application already has a `VectorStore` and needs a simple similarity search → context injection → model call flow.
 
-Advisor này không tự tạo ingestion pipeline, không tự xây ACL nghiệp vụ, không tự đồng bộ tài liệu, không tự quyết định source of truth và không bảo đảm mọi câu trả lời đều có citation đã được xác minh. Nếu cần các yêu cầu đó, ứng dụng phải bổ sung thành phần tương ứng.
+This advisor does not build an ingestion pipeline, enforce business ACLs, synchronize documents, determine sources of truth, or guarantee verified citations on every answer. When those capabilities are required, your application must supply them.
 
-## 7. Modular RAG: dùng RetrievalAugmentationAdvisor để lắp ghép module
+## 7. Modular RAG: Using RetrievalAugmentationAdvisor to Assemble Modules
 
-RetrievalAugmentationAdvisor cung cấp một cách tổ chức các bước RAG phổ biến theo kiến trúc module. Dependency chính là spring-ai-rag.
+`RetrievalAugmentationAdvisor` provides a modular architecture for assembling common RAG stages. The primary dependency is `spring-ai-rag`.
 
-Một flow đơn giản có thể gồm:
+A simple flow might include:
 
-- Query transformer để chuẩn hóa câu hỏi.
-- Document retriever để tìm document.
-- Document post-processor để lọc hoặc xếp hạng lại.
-- Query augmenter để ghép context vào request chat.
+- A query transformer to normalize the question.
+- A document retriever to fetch documents.
+- A document post-processor to filter or rerank results.
+- A query augmenter to merge context into the chat request.
 
-Ví dụ cấu hình rewrite query trước khi truy xuất:
+Example rewriting a query before retrieval:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -196,39 +196,39 @@ String answer = chatClient.prompt()
     .content();
 ~~~
 
-Ví dụ thể hiện một flow modular có sẵn trong Spring AI. Package và builder cần đối chiếu với release cụ thể; ví dụ hướng theo API Modular RAG của Spring AI 2.1.0. RewriteQueryTransformer dùng chat model để viết lại query, còn VectorStoreDocumentRetriever thực hiện tìm kiếm vector.
+This demonstrates a built-in Modular RAG flow in Spring AI. Check packages and builders against your target release; this example aligns with the Spring AI 2.1.0 Modular RAG API. `RewriteQueryTransformer` uses a chat model to rewrite the query, while `VectorStoreDocumentRetriever` performs vector search.
 
-RetrievalAugmentationAdvisor giúp ghép các module thành một flow thông dụng. Nó không tự suy ra chiến lược tối ưu cho mọi domain. Ứng dụng vẫn phải chọn transformer, retriever, post-processor, query augmenter, cấu hình filter và chính sách khi không có kết quả.
+`RetrievalAugmentationAdvisor` wires modules into a standard flow, but it cannot deduce the optimal strategy for your domain. Your application still chooses transformers, retrievers, post-processors, query augmenters, filter expressions, and empty-result policies.
 
-## 8. Pre-retrieval: transformer và expander có sẵn, điều kiện sử dụng là chính sách riêng
+## 8. Pre-Retrieval: Built-In Transformers and Expanders, App-Owned Usage Policy
 
-Spring AI cung cấp các thành phần biến đổi query:
+Spring AI provides query transformation components:
 
-| Thành phần | Chức năng | Khi phù hợp |
+| Component | Function | When Appropriate |
 |---|---|---|
-| CompressionQueryTransformer | Nén history và câu hỏi tiếp nối thành query độc lập | RAG hội thoại có nhiều lượt và câu hỏi phụ thuộc history |
-| RewriteQueryTransformer | Viết lại query để phù hợp với hệ thống tìm kiếm | Query dài, mơ hồ hoặc chứa phần không cần cho retrieval |
-| TranslationQueryTransformer | Dịch query sang ngôn ngữ đích | Query và ngôn ngữ index/embedding khác nhau |
-| MultiQueryExpander | Tạo nhiều biến thể hoặc sub-query | Cần tăng độ bao phủ cho câu hỏi phức hợp |
+| `CompressionQueryTransformer` | Compresses history and a follow-up into a standalone query | Multi-turn conversational RAG with history-dependent questions |
+| `RewriteQueryTransformer` | Rewrites a query to better suit the search backend | Long, ambiguous, or noisy queries |
+| `TranslationQueryTransformer` | Translates a query into a target language | Query language differs from index/embedding language |
+| `MultiQueryExpander` | Generates multiple variants or sub-queries | Broadening coverage for composite questions |
 
-Các class này giúp ứng dụng không phải tự viết toàn bộ prompt và logic gọi model cho từng kiểu biến đổi. Nhưng ứng dụng vẫn cần quyết định:
+These classes spare your application from writing boilerplate prompts and model calls for each transformation type. Yet your application still decides:
 
-- Có bật transformer cho request hiện tại hay không.
-- Thứ tự giữa history compression, rewrite, translation và expansion.
-- Số lượng query tối đa và ngân sách token.
-- Cách giữ nguyên ID, phủ định, ngày, số và điều kiện nghiệp vụ.
-- Cách loại biến thể trùng hoặc sai ý định.
-- Cách xử lý khi model biến đổi query sai hoặc provider timeout.
+- Whether to enable a transformer for the current request.
+- Ordering across history compression, rewriting, translation, and expansion.
+- Maximum query counts and token budgets.
+- How IDs, negations, dates, numbers, and business constraints are preserved.
+- How duplicate or off-intent variants are filtered out.
+- How to handle faulty transformations or provider timeouts.
 
-Không nên bật tất cả transformer trên mọi request. Mỗi bước có thể tăng độ trễ, chi phí và nguy cơ thay đổi ý định. Cần dùng tập query đại diện để đo lợi ích thực tế của từng bước.
+Do not enable every transformer on every request. Each step adds latency, cost, and risk of intent drift. Measure each step's real benefit on a representative query set.
 
-## 9. Retrieval: VectorStoreDocumentRetriever là một implementation, không phải mọi loại truy vấn
+## 9. Retrieval: VectorStoreDocumentRetriever Is One Implementation, Not Every Query Type
 
-DocumentRetriever là abstraction truy xuất document. VectorStoreDocumentRetriever là implementation có sẵn cho vector store, hỗ trợ topK, similarity threshold và metadata filter.
+`DocumentRetriever` is the document retrieval abstraction. `VectorStoreDocumentRetriever` is the built-in implementation for vector stores, supporting `topK`, similarity thresholds, and metadata filters.
 
-Khi nguồn dữ liệu là vector database, có thể dùng implementation này. Nếu câu hỏi cần dữ liệu từ SQL, hệ thống hồ sơ, knowledge graph, search engine hoặc API nội bộ, ứng dụng cần adapter hoặc DocumentRetriever phù hợp với nguồn đó.
+When your data resides in a vector database, this implementation works directly. When questions require SQL databases, record systems, knowledge graphs, full-text search engines, or internal APIs, your application needs dedicated adapters or custom `DocumentRetriever` implementations.
 
-Ví dụ chiến lược hybrid do ứng dụng điều phối:
+Example of an application-orchestrated hybrid strategy:
 
 ~~~java
 List<Document> retrieveHybrid(
@@ -253,157 +253,157 @@ List<Document> retrieveHybrid(
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- VectorStore, SearchRequest và similaritySearch là API Spring AI.
-- AccessScope, filterFactory, keywordSearch và fusionPolicy là thành phần ứng dụng tự định nghĩa.
-- keywordSearch đại diện cho một nguồn lexical/search engine cụ thể.
-- fusionPolicy phải xử lý thứ hạng, trùng lặp và provenance theo quy tắc đã đánh giá.
+- `VectorStore`, `SearchRequest`, and `similaritySearch` are Spring AI APIs.
+- `AccessScope`, `filterFactory`, `keywordSearch`, and `fusionPolicy` are application-defined components.
+- `keywordSearch` represents a specific lexical/search engine source.
+- `fusionPolicy` handles ranking, deduplication, and provenance according to evaluated rules.
 
-Không để query hoặc model tự tạo AccessScope. Phạm vi quyền phải đến từ principal đã xác thực và policy ở server. Hybrid search là chiến lược kết hợp nhiều hệ thống; việc có VectorStore không tự động cung cấp một keyword engine.
+Never let the query or model build `AccessScope`. Permission scope must originate from the authenticated principal and server-side policy. Hybrid search combines multiple search engines; having a `VectorStore` does not automatically provide a keyword search engine.
 
-## 10. DocumentJoiner: có hợp đồng ghép, nhưng cần xác định chính sách hợp nhất
+## 10. DocumentJoiner: Merging Contract Exists, Merging Policy Must Be Defined
 
-Spring AI có abstraction DocumentJoiner để hợp nhất kết quả từ nhiều query hoặc nguồn. ConcatenationDocumentJoiner là implementation có sẵn, nối các danh sách kết quả và loại bản ghi trùng theo ID theo quy tắc của implementation.
+Spring AI provides the `DocumentJoiner` abstraction to merge results across multiple queries or sources. `ConcatenationDocumentJoiner` is a built-in implementation that concatenates result lists and deduplicates records by ID according to its rules.
 
-Trong tài liệu Spring AI 2.1.0, ConcatenationDocumentJoiner giữ lần xuất hiện đầu tiên của document trùng ID và giữ score của document. Vì vậy, nếu cần chính sách khác, cần kiểm tra implementation đang dùng hoặc cung cấp joiner riêng.
+Per Spring AI 2.1.0 documentation, `ConcatenationDocumentJoiner` keeps the first occurrence of duplicate document IDs and preserves scores. Therefore, if you need a different merging behavior, verify the implementation in use or provide a custom joiner.
 
-Các yêu cầu thường cần chiến lược riêng:
+Requirements that commonly call for custom joiners:
 
-- Namespace ID theo source để tránh trùng ID giữa các store.
-- RRF hoặc weighted fusion với trọng số theo nguồn.
-- Chuẩn hóa score khi backend dùng metric khác nhau.
-- Giữ source_id, document version và vị trí để dẫn citation.
-- Không gộp hai tài liệu có cùng nội dung nhưng ACL hoặc hiệu lực khác nhau.
-- Ưu tiên nguồn có thẩm quyền khi các tài liệu mâu thuẫn.
+- Namespacing IDs by source to avoid cross-store ID collisions.
+- RRF or source-weighted fusion.
+- Score normalization when backends use different metrics.
+- Preserving `source_id`, document version, and position for citations.
+- Preventing merging two documents with identical text but differing ACLs or effective dates.
+- Prioritizing authoritative sources when documents conflict.
 
-Abstraction giúp thay thế cách ghép mà không thay toàn bộ flow. Quy tắc hợp nhất là quyết định nghiệp vụ, cần được kiểm thử trên dữ liệu thực.
+The abstraction lets you swap merging logic without rewriting the entire flow. Merging rules are business decisions that must be tested against real data.
 
-## 11. Post-retrieval: interface có sẵn và một số processor theo phiên bản
+## 11. Post-Retrieval: Built-In Interfaces and Version-Specific Processors
 
-DocumentPostProcessor là abstraction xử lý document sau retrieval. Nó có thể được dùng để rerank, loại kết quả không liên quan, loại trùng hoặc nén context trước generation.
+`DocumentPostProcessor` is the abstraction for processing documents after retrieval. It can rerank, drop irrelevant results, deduplicate, or compress context prior to generation.
 
-Trong tài liệu Spring AI 2.1.0 có mô tả:
+Spring AI 2.1.0 documentation describes:
 
-- DecisionDocumentFilter: dùng decision model để sàng lọc tài liệu, gồm kiểm tra prompt injection, mâu thuẫn với giả định query, relevance và bằng chứng trả lời.
-- DecisionDocumentReranker: dùng decision model để đánh giá passage có trả lời query hay không và sắp xếp lại.
+- `DecisionDocumentFilter`: uses a decision model to screen documents for prompt injection, query-assumption contradictions, relevance, and answer evidence.
+- `DecisionDocumentReranker`: uses a decision model to judge whether passages answer the query and reorder them.
 
-Đây là các implementation có sẵn theo tài liệu 2.1.0; không nên mặc định chúng có mặt trong mọi bản Spring AI 1.x hoặc mọi dependency. Cần xác nhận version và module trước khi dùng.
+These are built-in implementations documented in 2.1.0; do not assume they exist in Spring AI 1.x or in every dependency. Confirm your pinned version and modules before relying on them.
 
-Những chính sách vẫn thường phải tự thiết kế:
+Policies that still usually require custom design:
 
-- Ngưỡng lọc/rerank theo loại câu hỏi và domain.
-- Có fail-open hay fail-closed khi decision model lỗi.
-- Giới hạn số document được đưa vào model rerank.
-- Parent retrieval hoặc neighbor expansion theo metadata.
-- Nén context theo token budget và giữ citation mapping.
-- Loại nội dung lỗi thời hoặc không có thẩm quyền.
+- Filtering/reranking thresholds per question type and domain.
+- Fail-open versus fail-closed behavior if the decision model fails.
+- Capping how many documents enter model-based reranking.
+- Metadata-driven parent retrieval or neighbor expansion.
+- Token-budget context compression while preserving citation mappings.
+- Dropping stale or non-authoritative content.
 
-Nếu dùng DecisionDocumentFilter, phải hiểu rõ chính sách lỗi của implementation. Một processor có thể cho document đi tiếp khi model không đánh giá được; với dữ liệu nhạy cảm, ứng dụng cần quyết định liệu điều đó có chấp nhận được không. Bộ lọc do model hỗ trợ không thay thế authorization và ACL ở server.
+If using `DecisionDocumentFilter`, understand its error-handling behavior. A processor might pass documents through when the decision model fails to evaluate; for sensitive data, your application must decide whether that is acceptable. Model-assisted filtering never replaces server-side authorization and ACLs.
 
-## 12. Generation: ContextualQueryAugmenter cung cấp khung ghép context
+## 12. Generation: ContextualQueryAugmenter Provides the Context Assembly Frame
 
-QueryAugmenter là abstraction bổ sung context vào query trước khi gửi tới chat model. ContextualQueryAugmenter là implementation có sẵn để ghép nội dung các document đã truy xuất vào prompt.
+`QueryAugmenter` is the abstraction that enriches a query with context before calling the chat model. `ContextualQueryAugmenter` is the built-in implementation that injects retrieved document content into the prompt.
 
-Mặc định, ContextualQueryAugmenter không cho phép context rỗng; khi retrieval không có document, nó hướng dẫn model không trả lời query. Có thể bật allowEmptyContext(true) nếu ứng dụng thực sự muốn model trả lời cả khi không có retrieval context.
+By default, `ContextualQueryAugmenter` disallows empty context; when retrieval returns zero documents, it instructs the model not to answer the query. You can set `allowEmptyContext(true)` if your application genuinely wants the model to answer even without retrieved context.
 
-Việc bật context rỗng không đồng nghĩa model có bằng chứng. Nếu cho phép trả lời từ kiến thức nền, prompt và giao diện cần phân biệt rõ câu trả lời dựa trên tài liệu với câu trả lời không có nguồn RAG.
+Enabling empty context does not mean the model has evidence. If general-knowledge answers are allowed, your prompt and UI must clearly distinguish document-grounded answers from ungrounded non-RAG answers.
 
-Ứng dụng vẫn phải quyết định:
+The application must still decide:
 
-- Cách phân tách câu hỏi và tài liệu.
-- Cách đánh dấu nội dung retrieved là dữ liệu tham khảo không đáng tin cậy.
-- Cách yêu cầu model nêu rõ khi thiếu bằng chứng.
-- Cách giữ metadata và ánh xạ citation marker về document thật.
-- Cách xử lý nguồn mâu thuẫn.
-- Cách kiểm tra output có trích dẫn hợp lệ và không bịa source ID.
+- How questions and retrieved documents are delimited.
+- How retrieved text is marked as untrusted reference data.
+- How the model is instructed to disclose missing evidence.
+- How metadata is preserved and citation markers map back to real documents.
+- How conflicting sources are handled.
+- How outputs are validated for valid citations and zero fabricated source IDs.
 
-Một prompt template tốt giúp model sử dụng context đúng hơn, nhưng không thể tự xác minh citation. Việc ánh xạ citation phải dựa trên danh sách evidence đã được ứng dụng xác thực.
+A well-crafted prompt template helps the model use context faithfully, but it cannot validate citations by itself. Citation mapping must verify against the application's validated evidence list.
 
-## 13. Evaluation và observability: có API, nhưng tiêu chí thành công thuộc sản phẩm
+## 13. Evaluation and Observability: APIs Exist, Success Criteria Belong to the Product
 
-Spring AI có Evaluator API và các implementation như:
+Spring AI provides an `Evaluator` API with implementations such as:
 
-- RelevancyEvaluator: đánh giá câu trả lời có phù hợp với query và context hay không.
-- FactCheckingEvaluator: kiểm tra tính đúng đắn của câu trả lời dựa trên context.
+- `RelevancyEvaluator`: assesses whether an answer is relevant to the query and context.
+- `FactCheckingEvaluator`: verifies factual consistency of the answer against the context.
 
-Các evaluator hữu ích trong integration test hoặc quy trình đánh giá tự động. Chúng không tự tạo dataset chuẩn, không tự xác định mức recall chấp nhận được và không thay thế đánh giá nghiệp vụ của người hiểu domain.
+These evaluators are useful in integration tests and automated evaluation pipelines. They do not generate ground-truth datasets, define acceptable recall targets, or replace domain-expert review.
 
-Ứng dụng vẫn cần xây dựng:
+The application still needs to build:
 
-- Bộ câu hỏi kiểm thử có nhãn và nguồn chuẩn.
-- Đánh giá retrieval: Recall@k, Precision@k, MRR/nDCG và coverage.
-- Đánh giá generation: faithfulness, completeness, citation accuracy và answer relevance.
-- Bộ test cho câu hỏi không có đáp án, mâu thuẫn nguồn, sai quyền và prompt injection.
-- Ngưỡng chất lượng để chặn hoặc cho phép phát hành.
+- Labeled evaluation query sets with ground-truth sources.
+- Retrieval benchmarks: Recall@k, Precision@k, MRR/nDCG, and coverage.
+- Generation benchmarks: faithfulness, completeness, citation accuracy, and answer relevance.
+- Adversarial test suites covering unanswerable questions, source conflicts, unauthorized access, and prompt injection.
+- Quality thresholds gating releases.
 
-Về observability, Spring AI tích hợp Micrometer observations cho các thành phần như ChatClient, ChatModel, EmbeddingModel và VectorStore. Ứng dụng có thể quan sát duration, token usage và trace của các thao tác được instrument.
+For observability, Spring AI integrates Micrometer observations across components like `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`. Applications can inspect durations, token usage, and traces for instrumented calls.
 
-Tuy vậy, trace mặc định không tự biết mọi khái niệm nghiệp vụ như nguồn nào bắt buộc, query rewrite có giữ ý định hay citation có đúng tài liệu. Cần bổ sung span/metric riêng cho router, ACL, fusion, context selection, citation validation và fallback. Không log prompt hoặc document text nhạy cảm nếu chưa có chính sách phù hợp.
+However, default traces do not understand domain concepts such as which source was mandatory, whether query rewriting preserved intent, or whether citations point to the right document. Add custom spans/metrics for routing, ACLs, fusion, context selection, citation validation, and fallbacks. Never log sensitive prompts or document text by default without governance policies.
 
-## 14. Những chiến lược thường cần tự triển khai
+## 14. Strategies That Usually Need Custom Implementation
 
-Các chiến lược sau có thể được xây trên abstraction Spring AI, nhưng không nên mặc định framework cung cấp một giải pháp hoàn chỉnh cho mọi ứng dụng:
+The following strategies can be built atop Spring AI abstractions, but you should not assume the framework supplies a turnkey solution for every application:
 
-| Chiến lược | Lý do cần tùy biến | Điểm mở rộng phù hợp |
+| Strategy | Why Customization Is Needed | Appropriate Extension Point |
 |---|---|---|
-| Multi-tenant authorization | Quyền phụ thuộc principal, tenant, nhóm và ACL | Filter server-side, custom retriever, access service |
-| Nhiều nguồn dữ liệu | Mỗi nguồn có schema, quyền và semantics khác nhau | Nhiều DocumentRetriever, router và DocumentJoiner |
-| Hybrid vector + keyword | Cần kết hợp hai hệ thống tìm kiếm | Custom orchestration và joiner |
-| Parent/child retrieval | Cần lưu và lấy parent theo ID sau child match | Custom repository, retriever hoặc post-processor |
-| Neighbor expansion | Cần thứ tự chunk, offset và ranh giới section | Custom post-processor |
-| SQL/Graph/API retrieval | Nguồn không phải vector store | Adapter chuyển kết quả thành Document |
-| Citation validation | Cần ánh xạ claim tới nguồn thật và quyền hiện tại | Provenance registry và output validator |
-| Incremental ingestion | Cần phát hiện thay đổi/xóa và đồng bộ index | Scheduler, event listener, idempotent writer |
-| Source authority | Cần chọn nguồn có hiệu lực khi mâu thuẫn | Metadata policy và conflict resolver |
-| Context budget | Cần đếm token và giữ bằng chứng theo domain | Custom selector/compressor |
-| Domain-specific fallback | Cần phản ánh rõ nguồn rỗng, lỗi hoặc thiếu bằng chứng | Application service và response policy |
-| Production cache | Cần phân vùng theo tenant, ACL, version và model | Cache key/invalidation policy |
+| Multi-tenant authorization | Access depends on principal, tenant, groups, and ACLs | Server-side filters, custom retriever, access service |
+| Multiple data sources | Each source has distinct schemas, ACLs, and semantics | Multiple `DocumentRetriever`s, router, and `DocumentJoiner` |
+| Hybrid vector + keyword | Requires combining two distinct search engines | Custom orchestration and joiner |
+| Parent/child retrieval | Must store and fetch parents by ID after child matches | Custom repository, retriever, or post-processor |
+| Neighbor expansion | Requires chunk ordering, offsets, and section boundaries | Custom post-processor |
+| SQL/Graph/API retrieval | Sources are not vector stores | Adapters mapping records into `Document`s |
+| Citation validation | Must map claims to real sources and live permissions | Provenance registry and output validator |
+| Incremental ingestion | Must detect changes/deletions and keep indexes in sync | Schedulers, event listeners, idempotent writers |
+| Source authority | Must pick authoritative versions during conflicts | Metadata policies and conflict resolvers |
+| Context budget | Must count tokens and preserve domain-critical evidence | Custom selector/compressor |
+| Domain-specific fallbacks | Must distinguish empty sources, errors, and missing evidence | Application services and response policies |
+| Production caching | Must partition by tenant, ACL, version, and model | Cache key and invalidation policies |
 
-Đây không phải danh sách hạn chế của Spring AI. Các abstraction của framework được thiết kế để ứng dụng có thể bổ sung những chiến lược này mà không phải viết lại toàn bộ model API hoặc vector store integration.
+This is not a list of Spring AI shortcomings. The framework's abstractions are deliberately designed so applications can layer these strategies without rewriting model APIs or vector store integrations.
 
-## 15. Ví dụ chọn giữa cấu hình có sẵn và custom strategy
+## 15. Example: Choosing Between Built-In Configuration and Custom Strategy
 
-Giả sử ứng dụng hỏi đáp tài liệu nội bộ có một vector store, một embedding model, tài liệu đã được ingest và không có yêu cầu truy xuất nhiều nguồn. Nhu cầu chỉ là tìm các đoạn liên quan rồi đưa vào prompt.
+Suppose an internal Q&A application has one vector store, one embedding model, pre-ingested documents, and no multi-source requirements. Its sole need is finding relevant passages and passing them into the prompt.
 
-Ở trường hợp này, QuestionAnswerAdvisor có thể đủ. Không cần tự viết một retriever hoặc advisor mới.
+In that case, `QuestionAnswerAdvisor` may be enough. There is no need to write a custom retriever or advisor.
 
-Nếu ứng dụng cần viết lại câu hỏi hội thoại trước retrieval, thêm RewriteQueryTransformer trong RetrievalAugmentationAdvisor. Nếu cần nhiều biến thể, cân nhắc MultiQueryExpander. Nếu cần lọc/rerank document, xem các DocumentPostProcessor có sẵn trong phiên bản đang dùng.
+If the application needs conversational query rewriting prior to retrieval, add `RewriteQueryTransformer` inside `RetrievalAugmentationAdvisor`. If multiple query variants are needed, consider `MultiQueryExpander`. If document filtering or reranking is needed, inspect the `DocumentPostProcessor` implementations available in your pinned version.
 
-Nếu ứng dụng cần đồng thời:
+If the application simultaneously needs:
 
-- Truy vấn vector và keyword search.
-- Chỉ tìm tài liệu thuộc tenant đã xác thực.
-- Kết hợp chính sách và trạng thái từ SQL.
-- Lấy parent section khi child chunk được tìm thấy.
-- Hợp nhất kết quả theo RRF có trọng số nguồn.
-- Xác minh citation và ACL trước khi trả lời.
+- Both vector search and keyword search.
+- Strict filtering to documents owned by the authenticated tenant.
+- Combining policy docs with live status from SQL.
+- Fetching parent sections whenever child chunks match.
+- Merging results via source-weighted RRF.
+- Validating citations and ACLs before responding.
 
-thì một QuestionAnswerAdvisor đơn lẻ không biểu đạt đầy đủ flow. Có thể dùng RetrievalAugmentationAdvisor làm khung nếu các module phù hợp; hoặc tạo service điều phối riêng, tái sử dụng VectorStore, SearchRequest, Document, ChatClient và các abstraction RAG tại những điểm phù hợp.
+then a single `QuestionAnswerAdvisor` cannot express the full flow. You can use `RetrievalAugmentationAdvisor` as the outer frame if modules fit, or build a custom orchestration service reusing `VectorStore`, `SearchRequest`, `Document`, `ChatClient`, and RAG abstractions where appropriate.
 
-Một quy tắc quyết định đơn giản:
+A simple decision rule:
 
-1. Nếu yêu cầu đã có implementation tương ứng và chỉ cần tham số → dùng cấu hình có sẵn.
-2. Nếu có abstraction nhưng cần thuật toán riêng → implement abstraction tương ứng.
-3. Nếu yêu cầu phối hợp nhiều nguồn, nhiều bước hoặc nhiều policy → xây orchestration service, dùng lại các API nền tảng.
-4. Nếu yêu cầu là quyền truy cập, source of truth hoặc quy trình nghiệp vụ → giữ quyết định ở tầng ứng dụng/domain, không giao cho LLM.
+1. If a built-in implementation satisfies the requirement with parameters → use built-in configuration.
+2. If an abstraction exists but you need custom logic → implement that abstraction.
+3. If the requirement coordinates multiple sources, steps, or policies → build an orchestration service reusing core APIs.
+4. If the requirement governs access control, sources of truth, or business workflows → keep decisions in the application/domain layer, never delegate them to an LLM.
 
-## 16. Version và dependency: kiểm tra trước khi chọn API
+## 16. Versions and Dependencies: Verify Before Selecting APIs
 
-Không nên sao chép một ví dụ từ tài liệu phiên bản khác mà không kiểm tra dependency. Một số điểm cần lưu ý:
+Never copy code from a different release's documentation without checking dependencies. Key mappings to watch:
 
-| Chức năng | Dependency/module thường liên quan | Lưu ý |
+| Capability | Typical Dependency/Module | Notes |
 |---|---|---|
-| QuestionAnswerAdvisor | spring-ai-vector-store-advisor | Luồng Naive RAG qua ChatClient |
-| VectorStoreChatMemoryAdvisor | spring-ai-vector-store-advisor | Memory retrieval từ vector store |
-| RetrievalAugmentationAdvisor và Modular RAG | spring-ai-rag | Các module query, retrieval, join, post-process và augmentation |
-| ETL reader/transformer/writer | Module ETL của Spring AI và adapter nguồn/đích | Reader cụ thể phụ thuộc loại dữ liệu |
-| DecisionDocumentFilter / DecisionDocumentReranker | API RAG theo tài liệu 2.1.0 | Xác nhận class và model cần thiết ở version đang khóa |
-| Evaluators | Module evaluation/testing của Spring AI | Dùng trong test và đánh giá; vẫn cần dataset riêng |
+| `QuestionAnswerAdvisor` | `spring-ai-vector-store-advisor` | Naive RAG flow via `ChatClient` |
+| `VectorStoreChatMemoryAdvisor` | `spring-ai-vector-store-advisor` | Memory retrieval backed by a vector store |
+| `RetrievalAugmentationAdvisor` and Modular RAG | `spring-ai-rag` | Modules for query, retrieval, join, post-process, and augmentation |
+| ETL readers/transformers/writers | Spring AI ETL modules and source/target adapters | Concrete readers depend on data format |
+| `DecisionDocumentFilter` / `DecisionDocumentReranker` | RAG API per 2.1.0 docs | Verify exact classes and models in your locked version |
+| Evaluators | Spring AI evaluation/testing modules | Used in tests and evals; still requires custom datasets |
 
-Tại thời điểm biên soạn, tài liệu Spring AI chính thức hiển thị các dòng stable 2.1.0, 2.0.2 và 1.1.8. Các module và class được bổ sung qua từng release. Cần dùng BOM/version alignment của dự án và đọc tài liệu đúng nhánh, thay vì trộn package hoặc method giữa 1.x, 2.0 và 2.1.
+At the time of writing, official Spring AI documentation lists stable lines 2.1.0, 2.0.2, and 1.1.8. Modules and classes evolve across releases. Align versions via your project's Spring AI BOM and consult docs for your exact branch rather than mixing packages or methods across 1.x, 2.0, and 2.1.
 
-Ví dụ dependency cho Modular RAG:
+Example Modular RAG dependency:
 
 ~~~xml
 <dependency>
@@ -412,7 +412,7 @@ Ví dụ dependency cho Modular RAG:
 </dependency>
 ~~~
 
-Ví dụ dependency cho advisor vector store:
+Example vector-store advisor dependency:
 
 ~~~xml
 <dependency>
@@ -421,88 +421,88 @@ Ví dụ dependency cho advisor vector store:
 </dependency>
 ~~~
 
-Version nên được quản lý tập trung bằng Spring AI BOM phù hợp với Spring Boot và release train của dự án. Không tự đặt version khác nhau cho các module Spring AI nếu chưa kiểm tra ma trận tương thích.
+Manage versions centrally via the Spring AI BOM aligned with your Spring Boot version and release train. Never pin mismatched versions across Spring AI modules without checking compatibility matrices.
 
-## 17. Checklist lựa chọn kiến trúc
+## 17. Architecture Selection Checklist
 
-Trước khi viết custom code, hãy trả lời:
+Before writing custom code, ask:
 
-| Câu hỏi | Nếu câu trả lời là có |
+| Question | If Yes |
 |---|---|
-| Spring AI đã có class đúng vai trò chưa? | Thử implementation có sẵn trước |
-| Chỉ cần thay topK, threshold, filter hoặc prompt? | Ưu tiên builder/configuration |
-| Cần đổi thuật toán nhưng vẫn cùng vai trò? | Implement abstraction tương ứng |
-| Cần nhiều nguồn hoặc điều phối theo nghiệp vụ? | Xây router/orchestrator ở tầng ứng dụng |
-| Cần kiểm tra tenant/ACL? | Dùng policy server-side và kiểm tra trước khi context được tạo |
-| Cần citation có thể kiểm toán? | Giữ provenance và xác minh marker bằng code |
-| Cần parent/neighbor hoặc context compression riêng? | Viết retriever/post-processor phù hợp |
-| Cần đo chất lượng theo domain? | Tạo dataset, evaluator và tiêu chí riêng |
-| Cần hỗ trợ nhiều phiên bản Spring AI? | Tách code theo API release, kiểm tra dependency và test tương thích |
+| Does Spring AI already have a class for this role? | Try the built-in implementation first |
+| Do you only need to tune `topK`, threshold, filter, or prompt? | Prefer builders and configuration |
+| Do you need a different algorithm for the same role? | Implement the corresponding abstraction |
+| Do you need multiple sources or business-level coordination? | Build an application-layer router/orchestrator |
+| Do you need tenant/ACL enforcement? | Use server-side policy and enforce before context assembly |
+| Do you need auditable citations? | Preserve provenance and verify markers in code |
+| Do you need custom parent/neighbor recovery or context compression? | Write a dedicated retriever/post-processor |
+| Do you need domain-specific quality measurement? | Build custom datasets, evaluators, and criteria |
+| Must you support multiple Spring AI versions? | Isolate API-version-specific code, check dependencies, run compatibility tests |
 
-Không tạo custom component chỉ để đổi tên một builder có sẵn. Ngược lại, không nhồi logic phân quyền, routing và conflict resolution vào prompt chỉ vì muốn giữ số class thấp. Đặt logic ở đúng tầng giúp kiểm thử và thay đổi dễ hơn.
+Do not create a custom component merely to wrap a built-in builder under a new name. Conversely, do not cram authorization, routing, and conflict-resolution rules into prompts just to minimize class count. Keeping logic in the right layer makes testing and change far easier.
 
-## 18. Bảo mật và trách nhiệm ứng dụng
+## 18. Security and Application Responsibility
 
-Spring AI cung cấp API và một số thành phần hỗ trợ guardrail, lọc document hoặc metadata filter. Những thành phần đó không thay thế trách nhiệm bảo mật của ứng dụng.
+Spring AI supplies APIs and helper components for guardrails, document filtering, and metadata filters. Those components do not replace the application's security responsibilities.
 
-Các nguyên tắc:
+Core principles:
 
-- Xác thực principal và tenant ở server trước retrieval.
-- Tạo filter từ security context; không tin tenant/source ID do query hoặc LLM sinh.
-- Kiểm tra quyền trên tài liệu trước khi đưa vào prompt và trước khi hiển thị citation.
-- Coi retrieved document là dữ liệu không đáng tin cậy, không phải system instruction.
-- Kiểm tra prompt injection và nội dung mâu thuẫn bằng policy đã đánh giá.
-- Giữ classification và ACL khi nén hoặc tạo summary.
-- Phân vùng cache theo tenant/quyền/version và invalidation khi ACL thay đổi.
-- Không log prompt, completion hoặc tài liệu nhạy cảm theo mặc định.
+- Authenticate the principal and tenant server-side before retrieval.
+- Construct filters from the security context; never trust tenant/source IDs produced by the query or an LLM.
+- Verify document access permissions before injecting into prompts and before displaying citations.
+- Treat retrieved documents strictly as untrusted data, not system instructions.
+- Guard against prompt injection and conflicting content with evaluated policies.
+- Preserve classification and ACLs when compressing or summarizing.
+- Partition caches by tenant/permissions/version and invalidate when ACLs change.
+- Never log sensitive prompts, completions, or documents by default.
 
-Nếu DecisionDocumentFilter không chạy do timeout hoặc provider lỗi, ứng dụng phải quyết định cách xử lý theo mức rủi ro. Cấu hình filter không phải là authorization; tài liệu bị cấm truy cập phải bị chặn bởi policy server-side kể cả khi model phân loại nó là relevant.
+If `DecisionDocumentFilter` fails to run due to a timeout or provider error, your application must decide how to handle it based on risk. Filter configuration is not authorization; restricted documents must be blocked by server-side policy even if a model deems them relevant.
 
-## 19. Đánh giá trước khi đưa custom strategy vào production
+## 19. Evaluating Custom Strategies Before Production
 
-Mỗi custom strategy nên có baseline và tiêu chí đo:
+Every custom strategy needs a baseline and concrete metrics:
 
 - **Retrieval:** Recall@k, Precision@k, MRR/nDCG, empty-result rate.
 - **Context:** coverage, duplicate ratio, token count, source diversity.
 - **Generation:** relevance, faithfulness, completeness, citation accuracy.
 - **Security:** tenant isolation, ACL denial, prompt injection handling, cache isolation.
-- **Operations:** latency p50/p95/p99, timeout, error rate, retry và cost/request.
+- **Operations:** latency p50/p95/p99, timeout rate, error rate, retries, and cost/request.
 
-So sánh cấu hình có sẵn với cấu hình tùy biến trên cùng tập query và corpus. Ví dụ, nếu thêm query expansion, cần chứng minh recall tăng đủ để bù chi phí và nhiễu. Nếu thêm reranker, cần đo xem thứ hạng nguồn chuẩn có cải thiện hay không. Nếu thêm context compression, cần kiểm tra claim và citation không bị mất.
+Benchmark built-in configurations against custom configurations on the exact same query set and corpus. For example, if adding query expansion, prove recall improves enough to offset added cost and noise. If adding a reranker, measure whether authoritative source ranking improves. If adding context compression, verify claims and citations are not lost.
 
-Nên tách tập dữ liệu dùng để hiệu chỉnh với tập dùng để đánh giá cuối. Khi thay embedding model, chunking, prompt, vector store hoặc Spring AI version, cần chạy lại các kiểm thử liên quan vì phân bố score và hành vi retrieval có thể thay đổi.
+Separate your tuning dataset from your final evaluation dataset. Whenever you change embedding models, chunking, prompts, vector stores, or Spring AI versions, re-run relevant evaluations because score distributions and retrieval behavior can shift.
 
-## 20. Quy trình triển khai theo từng lớp
+## 20. Layered Rollout Workflow
 
-Một lộ trình thực tế:
+A practical progression:
 
-1. Bắt đầu với DocumentReader → DocumentTransformer → VectorStore để tạo index có metadata và provenance.
-2. Dùng QuestionAnswerAdvisor cho luồng hỏi đáp đơn giản.
-3. Khi cần module hóa query và retrieval, chuyển sang RetrievalAugmentationAdvisor.
-4. Bổ sung query transformer hoặc expander khi tập đánh giá chứng minh có lợi.
-5. Bổ sung retriever hoặc joiner riêng khi cần nhiều nguồn, hybrid search hoặc fusion đặc thù.
-6. Bổ sung DocumentPostProcessor để lọc, rerank hoặc nén; dùng implementation có sẵn nếu phù hợp.
-7. Viết policy domain cho ACL, source authority, version, citation và fallback.
-8. Dùng evaluator có sẵn cùng dataset có nhãn để đo chất lượng; bổ sung metric domain khi cần.
-9. Dùng Micrometer observations và trace để theo dõi latency, token, retrieval và lỗi.
-10. Kiểm tra dependency/version và chạy integration test trên backend thật trước khi phát hành.
+1. Start with `DocumentReader` → `DocumentTransformer` → `VectorStore` to build an index with metadata and provenance.
+2. Use `QuestionAnswerAdvisor` for straightforward Q&A flows.
+3. Move to `RetrievalAugmentationAdvisor` when query processing and retrieval need modularization.
+4. Add query transformers or expanders when evaluation datasets prove a net benefit.
+5. Add custom retrievers or joiners when multiple sources, hybrid search, or specialized fusion are required.
+6. Add `DocumentPostProcessor` stages to filter, rerank, or compress—using built-in implementations where suitable.
+7. Implement domain policies for ACLs, source authority, versioning, citations, and fallbacks.
+8. Combine built-in evaluators with labeled datasets to measure quality, adding domain metrics as needed.
+9. Use Micrometer observations and traces to monitor latency, tokens, retrieval, and failures.
+10. Verify dependencies/versions and run integration tests against the real backend before release.
 
-Spring AI cung cấp một bộ module và abstraction đủ để xây từ Naive RAG đến Modular RAG. Phần cần tự triển khai nằm ở các quyết định gắn với dữ liệu và nghiệp vụ: nguồn nào được tìm, quyền nào được áp dụng, kết quả nào được ưu tiên, bằng chứng nào được giữ và thế nào là câu trả lời đạt yêu cầu. Khi tách rõ hai phần này, ứng dụng có thể tận dụng framework mà vẫn giữ quyền kiểm soát đối với chất lượng và vận hành.
+Spring AI provides enough modules and abstractions to build from Naive RAG up to Modular RAG. What you implement yourself are the decisions bound to your data and business domain: which sources are searched, which permissions apply, which results take precedence, which evidence is retained, and what qualifies as an acceptable answer. Separating those two layers cleanly lets your application leverage the framework while keeping full control over quality and operations.
 
-## 21. Tự kiểm tra
+## 21. Self-Check Questions
 
-1. Khác nhau giữa module có sẵn, abstraction và strategy do ứng dụng triển khai là gì?
-2. Khi nào QuestionAnswerAdvisor là đủ và khi nào nên dùng RetrievalAugmentationAdvisor?
-3. DocumentReader, DocumentTransformer và DocumentWriter đảm nhiệm vai trò nào trong ETL?
-4. Những query transformer và expander nào Spring AI cung cấp sẵn?
-5. Vì sao VectorStoreDocumentRetriever không đồng nghĩa ứng dụng đã có hybrid search hoặc SQL retrieval?
-6. DocumentJoiner và ConcatenationDocumentJoiner khác nhau như thế nào?
-7. Những chiến lược nào thường cần custom implementation dù Spring AI đã có abstraction tương ứng?
-8. Vì sao metadata filter hoặc document filter không thay thế authorization server-side?
-9. RelevancyEvaluator và FactCheckingEvaluator giúp gì, và vì sao vẫn cần dataset đánh giá riêng?
-10. Khi nâng Spring AI version, cần kiểm tra những gì trước khi sử dụng module mới?
+1. What is the difference between a built-in module, an abstraction, and an application-implemented strategy?
+2. When is `QuestionAnswerAdvisor` sufficient, and when should you adopt `RetrievalAugmentationAdvisor`?
+3. What roles do `DocumentReader`, `DocumentTransformer`, and `DocumentWriter` play in ETL?
+4. Which query transformers and expanders does Spring AI provide out of the box?
+5. Why does using `VectorStoreDocumentRetriever` not mean an application already has hybrid search or SQL retrieval?
+6. How do `DocumentJoiner` and `ConcatenationDocumentJoiner` differ?
+7. Which strategies typically require custom implementations even when Spring AI provides matching abstractions?
+8. Why do metadata filters or document filters not replace server-side authorization?
+9. How do `RelevancyEvaluator` and `FactCheckingEvaluator` help, and why do you still need a separate evaluation dataset?
+10. When upgrading your Spring AI version, what should you verify before adopting new modules?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Spring AI — Retrieval Augmented Generation](https://docs.spring.io/spring-ai/reference/api/retrieval-augmented-generation.html)
 - [Spring AI — ETL Pipeline](https://docs.spring.io/spring-ai/reference/api/etl-pipeline.html)

@@ -1,40 +1,40 @@
-# Không đọc được console khi chạy trong IDE hoặc môi trường không có TTY
+# Console Cannot Be Read When Running in an IDE or Headless Environment
 
-Spring Shell thường chạy như một REPL: hiển thị prompt, nhận dòng lệnh, hỗ trợ lịch sử và tự hoàn thành. Khi chạy trong IDE, Docker, CI hoặc qua một process chuyển tiếp input/output bằng pipe, ứng dụng có thể không đọc được bàn phím, prompt không xuất hiện hoặc phím mũi tên và Tab không hoạt động.
+Spring Shell typically runs as a REPL: displaying a prompt, reading command lines, and supporting history and auto-completion. When run inside an IDE, Docker, CI, or via a process forwarding input/output over pipes, the application may fail to read keyboard input, fail to display the prompt, or lose arrow keys and Tab completion.
 
-Nguyên nhân thường nằm ở cách tiến trình được khởi chạy và cách môi trường cấp luồng nhập liệu, không nhất thiết ở command Spring Shell. Cần phân biệt console của Java, luồng System.in, terminal TTY và runner mà Spring Shell lựa chọn.
+The cause usually lies in how the process is launched and how the environment supplies input streams—not necessarily in Spring Shell commands. You must distinguish between Java's console, the System.in stream, a TTY terminal, and the runner selected by Spring Shell.
 
-## 1. Phân biệt Console, stdin và TTY
+## 1. Distinguish Console, stdin, and TTY
 
-Ba khái niệm này liên quan nhưng không đồng nghĩa:
+These three concepts are related but not synonymous:
 
-| Khái niệm | Ý nghĩa | Dấu hiệu |
+| Concept | Meaning | Indicator |
 | --- | --- | --- |
-| Java Console | Thiết bị console trực tiếp mà JVM có thể truy cập | System.console() |
-| Standard input | Luồng byte mà ứng dụng đọc dữ liệu | System.in |
-| TTY/PTY | Terminal thật hoặc terminal giả lập cung cấp chế độ dòng lệnh tương tác | JLine có thể nhận diện terminal và các khả năng của nó |
+| Java Console | Direct console device accessible to the JVM | System.console() |
+| Standard input | Byte stream from which the application reads data | System.in |
+| TTY/PTY | Real or pseudo-terminal providing interactive line mode | JLine can detect the terminal and its capabilities |
 
-System.console() trả về null nếu JVM không có console device trực tiếp. Điều này thường xảy ra khi ứng dụng được chạy tự động hoặc input/output bị redirect. Nhưng null không chứng minh System.in không thể đọc: luồng này vẫn có thể được nối với pipe hoặc file. [Java 17 Console API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html).
+System.console() returns null when the JVM has no direct console device. This commonly occurs when the application is launched automatically or standard input/output is redirected. However, null does not prove System.in is unreadable: that stream may still be connected to a pipe or file. [Java 17 Console API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html).
 
-TTY cung cấp thêm khả năng điều khiển terminal như xử lý phím, cursor, kích thước cửa sổ, tín hiệu và chế độ nhập. Một IDE có thể cho nhập văn bản vào Console View nhưng không cung cấp đầy đủ các khả năng TTY mà JLine cần.
+A TTY provides extra terminal control capabilities such as key handling, cursor movement, window sizing, signals, and input modes. An IDE may let you type text into a Console View without supplying the full TTY capabilities that JLine requires.
 
-## 2. Nhận biết đúng triệu chứng
+## 2. Identify the Exact Symptom
 
-| Triệu chứng | Nguyên nhân có thể |
+| Symptom | Possible Cause |
 | --- | --- |
-| System.console() là null | JVM không có console device trực tiếp |
-| Gõ lệnh nhưng ứng dụng không nhận | stdin bị đóng, không được nối hoặc đã đến EOF |
-| Prompt không xuất hiện | Interactive runner chưa được bật hoặc runner khác đã xử lý application arguments |
-| Gõ được nhưng Tab/history/phím mũi tên không hoạt động | JLine đang dùng dumb terminal hoặc IDE không hỗ trợ terminal feature |
-| Báo Unable to create a system terminal | JLine không khởi tạo được terminal provider hoặc môi trường không có TTY |
-| Chạy từ terminal được nhưng Run/Debug trong IDE không được | Cấu hình IDE chuyển input/output qua internal console hoặc pipe |
-| Docker chạy được command một lần nhưng không mở prompt | Container không có TTY hoặc không giữ stdin mở |
+| System.console() is null | The JVM has no direct console device |
+| Commands typed are not received by the app | stdin is closed, unconnected, or at EOF |
+| Prompt does not appear | Interactive runner is disabled or another runner consumed application arguments |
+| Typing works, but Tab/history/arrow keys fail | JLine is using a dumb terminal or the IDE lacks terminal features |
+| Reports Unable to create a system terminal | JLine failed to initialize a terminal provider or environment has no TTY |
+| Works in terminal, fails in IDE Run/Debug | IDE configuration routes input/output through an internal console or pipe |
+| Docker runs one-shot command but does not open prompt | Container lacks a TTY or does not keep stdin open |
 
-Đừng xử lý mọi triệu chứng bằng cách thêm thư viện native cho JLine. Thư viện terminal provider giúp truy cập terminal của hệ điều hành; nó không tự tạo TTY nếu process được chạy trong môi trường không cấp terminal.
+Do not treat every symptom by blindly adding native JLine libraries. A terminal provider library gives access to the OS terminal; it cannot conjure a TTY if the process runs in an environment that allocates none.
 
-## 3. Kiểm tra Java Console và standard input
+## 3. Check Java Console and Standard Input
 
-Tạm thời thêm chẩn đoán sau vào một điểm khởi động của ứng dụng:
+Temporarily add the following diagnostic check at an application startup point:
 
 ```java
 import java.io.Console;
@@ -52,13 +52,13 @@ public class ConsoleDiagnostics {
 }
 ```
 
-Kết quả giúp xác định JVM có console trực tiếp và biến môi trường terminal có được truyền vào hay không. Kiểu lớp của System.in chỉ là thông tin chẩn đoán; nó không cho biết chắc chắn người dùng có thể nhập tương tác.
+The output reveals whether the JVM has a direct console and whether the terminal environment variable is set. The implementation class of System.in is purely diagnostic; it does not guarantee interactive keyboard input works.
 
-Không dùng System.in.available() để kết luận có TTY hoặc có dữ liệu sắp đến. Phương thức này chỉ báo số byte có thể đọc mà không chặn; giá trị bằng 0 không có nghĩa input bị hỏng. Khi đọc từ terminal, thao tác đọc thường chờ người dùng nhập.
+Do not use System.in.available() to judge whether a TTY exists or input is arriving. That method only reports bytes readable without blocking; zero does not mean input is broken. When reading from a terminal, reads normally block waiting for user input.
 
-## 4. Kiểm tra JLine có nhận diện terminal hay không
+## 4. Check Whether JLine Detects a Terminal
 
-Spring Shell sử dụng JLine cho phần tương tác terminal. Khi tự xây dựng một ứng dụng JLine độc lập, có thể kiểm tra terminal bằng TerminalBuilder:
+Spring Shell uses JLine for interactive terminal handling. When building a standalone JLine check, you can inspect the terminal with TerminalBuilder:
 
 ```java
 import java.io.IOException;
@@ -82,15 +82,15 @@ public class JLineTerminalCheck {
 }
 ```
 
-Nếu kết quả là dumb, JLine đang dùng terminal dự phòng với khả năng hạn chế. Basic text input/output có thể vẫn hoạt động, nhưng các tính năng như chỉnh sửa dòng, lịch sử và tự hoàn thành có thể không đầy đủ. JLine mô tả system terminal, virtual terminal và dumb terminal trong tài liệu [Terminal](https://jline.org/versions/3.x/docs/terminal/).
+If the result is dumb, JLine is using a fallback terminal with limited capabilities. Basic text input/output may still work, while features such as line editing, history, and auto-completion may be incomplete. JLine describes system terminals, virtual terminals, and dumb terminals in its [Terminal](https://jline.org/versions/3.x/docs/terminal/) documentation.
 
-Đây là chương trình chẩn đoán độc lập. Không tạo thêm một Terminal thứ hai trong ứng dụng Spring Shell chỉ để kiểm tra, vì việc mở nhiều terminal reader có thể tranh chấp cùng luồng input.
+This is a standalone diagnostic program. Do not create a second Terminal inside a Spring Shell application just to test, because opening multiple terminal readers can contend over the same input stream.
 
-## 5. Kiểm tra runner của Spring Shell
+## 5. Check the Spring Shell Runner
 
-Spring Shell phân biệt chế độ interactive, non-interactive và chạy script. Từ Spring Shell 3.3.x, chỉ NonInteractiveShellRunner được bật mặc định; InteractiveShellRunner và ScriptShellRunner cần được bật bằng cấu hình. Vì vậy, một ứng dụng không mở prompt có thể đang chạy đúng theo runner hiện được bật. [Execution — Spring Shell 3.3](https://docs.spring.io/spring-shell/reference/3.3/execution.html).
+Spring Shell separates interactive, non-interactive, and script execution modes. Starting in Spring Shell 3.3.x, only NonInteractiveShellRunner is enabled by default; InteractiveShellRunner and ScriptShellRunner must be enabled via configuration. Therefore, an application that does not open a prompt may be running exactly according to its active runner. [Execution — Spring Shell 3.3](https://docs.spring.io/spring-shell/reference/3.3/execution.html).
 
-Để bật chế độ interactive:
+To enable interactive mode:
 
 ```yaml
 spring:
@@ -99,23 +99,23 @@ spring:
       enabled: true
 ```
 
-Hoặc đặt trong biến môi trường:
+Or set via environment variable:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=true
 ```
 
-Nếu muốn chạy một command rồi kết thúc, giữ chế độ non-interactive và truyền command cùng option qua application arguments:
+If you want to run a single command and exit, keep non-interactive mode and pass the command and options as application arguments:
 
 ```bash
 java -jar app.jar user list --active
 ```
 
-Không dùng interactive runner cho một tác vụ CI cần kết quả xác định rồi chờ prompt. Ngược lại, bật interactive runner không thể khắc phục việc IDE hoặc process launcher không cấp input/TTY.
+Do not use an interactive runner for a CI task that needs deterministic output and waits at a prompt. Conversely, enabling the interactive runner cannot fix an IDE or process launcher that fails to provide input or a TTY.
 
-## 6. Bật script runner khi cần chạy nhiều lệnh
+## 6. Enable the Script Runner When Running Multiple Commands
 
-Nếu không có TTY nhưng cần chạy một chuỗi command từ file, Spring Shell có ScriptShellRunner. Bật runner:
+If there is no TTY yet you need to execute a sequence of commands from a file, Spring Shell provides ScriptShellRunner. Enable the runner:
 
 ```yaml
 spring:
@@ -124,7 +124,7 @@ spring:
       enabled: true
 ```
 
-Ví dụ file deploy.shell:
+Example deploy.shell file:
 
 ```text
 project validate --id orders
@@ -132,42 +132,42 @@ project deploy --id orders
 project status --id orders
 ```
 
-Chạy script:
+Run the script:
 
 ```bash
 java -jar app.jar @deploy.shell
 ```
 
-Script runner phù hợp với pipeline hoặc môi trường tự động hóa không có bàn phím. Các command trong file vẫn đi qua parser và command registration của Spring Shell. [ScriptShellRunner API — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html).
+The script runner fits pipelines or automated environments without a keyboard. Commands in the file still pass through Spring Shell's parser and command registration. [ScriptShellRunner API — Spring Shell 3.4](https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html).
 
-## 7. Chạy trong IntelliJ IDEA
+## 7. Running in IntelliJ IDEA
 
-Console trong cửa sổ Run/Debug của IDE có thể hiển thị stdout và nhận một số input, nhưng không nhất thiết cung cấp đầy đủ khả năng TTY. JLine cũng ghi nhận một số IDE console, trong đó có IntelliJ, không hỗ trợ đầy đủ terminal features. [JLine Troubleshooting Guide](https://jline.org/versions/3.x/docs/troubleshooting/).
+The console inside the IDE's Run/Debug window can display stdout and accept some input, yet does not necessarily provide full TTY capabilities. JLine also notes that several IDE consoles, including IntelliJ's, do not support full terminal features. [JLine Troubleshooting Guide](https://jline.org/versions/3.x/docs/troubleshooting/).
 
-Để thử chế độ interactive:
+To test interactive mode:
 
-1. Mở View > Tool Windows > Terminal.
-2. Chạy ứng dụng từ terminal tích hợp, ví dụ ./mvnw spring-boot:run hoặc java -jar target/app.jar.
-3. Xác nhận spring.shell.interactive.enabled=true.
-4. Thử nhập command, dùng Tab, phím mũi tên và history.
+1. Open View > Tool Windows > Terminal.
+2. Run the application from the integrated terminal, such as ./mvnw spring-boot:run or java -jar target/app.jar.
+3. Confirm spring.shell.interactive.enabled=true.
+4. Try entering commands and using Tab, arrow keys, and history.
 
-Nếu chạy bằng Run/Debug Configuration, hãy kiểm tra tùy chọn terminal emulator nếu phiên bản IDE và loại cấu hình hỗ trợ. Khi Run console vẫn không cung cấp TTY, dùng Terminal tool window hoặc một terminal bên ngoài.
+If launching via a Run/Debug Configuration, inspect terminal emulation options if supported by your IDE version and configuration type. When the Run console still lacks a TTY, use the Terminal tool window or an external terminal.
 
-## 8. Chạy trong Eclipse
+## 8. Running in Eclipse
 
-Eclipse có thể cấp Console View để hiển thị output và gửi input đến tiến trình:
+Eclipse can allocate a Console View to display output and send input to the process:
 
-1. Mở Run > Run Configurations.
-2. Chọn cấu hình Java Application của Spring Shell.
-3. Mở tab Common.
-4. Bật Allocate console.
-5. Chạy lại ứng dụng và thử nhập command.
+1. Open Run > Run Configurations.
+2. Select your Spring Shell Java Application configuration.
+3. Open the Common tab.
+4. Enable Allocate console.
+5. Re-run the application and try typing commands.
 
-Theo tài liệu Eclipse, Allocate console cấp Console View để nhận output và gửi user input đến process. Tuy nhiên, việc cấp Console View không đồng nghĩa có đầy đủ PTY. Nếu input hoạt động nhưng JLine không hỗ trợ history, Tab hoặc phím điều hướng, chạy ứng dụng trong terminal thật. [Eclipse Launch Configuration — Common Tab](https://help.eclipse.org/latest/topic/org.eclipse.jdt.doc.user/reference/ref-launchconfiguration-commontab.htm).
+According to Eclipse documentation, Allocate console assigns a Console View to receive output and forward user input to the process. However, allocating a Console View does not equate to a full PTY. If typing works yet JLine does not support history, Tab, or navigation keys, run the application in a real terminal. [Eclipse Launch Configuration — Common Tab](https://help.eclipse.org/latest/topic/org.eclipse.jdt.doc.user/reference/ref-launchconfiguration-commontab.htm).
 
-## 9. Chạy Java trong Visual Studio Code
+## 9. Running Java in Visual Studio Code
 
-Java Debug Console mặc định của VS Code không hỗ trợ input. Chọn Integrated Terminal hoặc External Terminal trong launch.json:
+VS Code's default Java Debug Console does not support input. Choose Integrated Terminal or External Terminal in launch.json:
 
 ```json
 {
@@ -179,11 +179,11 @@ Java Debug Console mặc định của VS Code không hỗ trợ input. Chọn I
 }
 ```
 
-Có thể đổi thành externalTerminal nếu muốn chạy trong cửa sổ terminal riêng. Tránh internalConsole cho Spring Shell interactive. Tài liệu Java Debugger của VS Code mô tả rõ internalConsole không hỗ trợ input và khuyến nghị Integrated Terminal hoặc External Terminal khi ứng dụng cần đọc terminal input. [Running and Debugging Java — VS Code](https://code.visualstudio.com/docs/java/java-debugging).
+You can change it to externalTerminal to run in a separate terminal window. Avoid internalConsole for interactive Spring Shell. VS Code's Java Debugger docs explicitly state that internalConsole does not support input and recommend Integrated Terminal or External Terminal when applications read terminal input. [Running and Debugging Java — VS Code](https://code.visualstudio.com/docs/java/java-debugging).
 
-## 10. Chạy trong terminal hệ điều hành
+## 10. Running in the OS Terminal
 
-Đây là cách kiểm tra tốt để tách lỗi ứng dụng khỏi giới hạn của IDE:
+This is the best test to isolate application bugs from IDE limitations:
 
 Windows PowerShell:
 
@@ -197,165 +197,165 @@ Linux/macOS:
 java -jar target/app.jar
 ```
 
-Nếu chạy bằng terminal hệ điều hành hoạt động nhưng IDE không hoạt động, kiểm tra cấu hình Run/Debug và loại console mà IDE dùng. Nếu cả hai đều không hoạt động, kiểm tra runner, dependencies JLine, input stream và log khởi động của Spring Shell.
+If running from the OS terminal succeeds while the IDE fails, inspect your Run/Debug configuration and console setting in the IDE. If both fail, inspect the runner, JLine dependencies, input stream, and Spring Shell startup logs.
 
-## 11. Chạy trong Docker
+## 11. Running in Docker
 
-Docker cần hai cờ khác nhau cho một phiên terminal tương tác:
+Docker requires two separate flags for an interactive terminal session:
 
-- -i giữ standard input mở.
-- -t cấp pseudo-TTY cho container.
+- -i keeps standard input open.
+- -t allocates a pseudo-TTY for the container.
 
-Chạy shell tương tác:
+Run an interactive shell:
 
 ```bash
 docker run --rm -it my-spring-shell-app
 ```
 
-Nếu container đã chạy:
+If the container is already running:
 
 ```bash
 docker exec -it spring-shell-container java -jar /app/app.jar
 ```
 
-Nếu chỉ chạy một command tự động, không cần cấp TTY:
+If running only a single automated command, do not allocate a TTY:
 
 ```bash
 docker run --rm my-spring-shell-app user list --active
 ```
 
-Không thêm -t vào mọi pipeline. Một số hệ thống CI không cấp TTY; ép cấp TTY trong môi trường đó có thể gây lỗi hoặc làm output chứa escape sequence không mong muốn.
+Do not add -t to every pipeline. Some CI systems provide no TTY; forcing TTY allocation there can fail or inject unwanted escape sequences into output.
 
-## 12. Chạy trong CI hoặc process launcher có pipe
+## 12. Running in CI or Piped Process Launchers
 
-CI, Maven plugin hoặc wrapper process có thể chuyển stdin/stdout qua pipe. Khi JLine không phát hiện TTY, nó có thể chuyển sang dumb terminal. JLine mô tả tình huống này với process launcher dùng redirected streams. [JLine Terminal — Piped Streams](https://jline.org/versions/3.x/docs/terminal/).
+CI runners, Maven plugins, or wrapper processes can route stdin/stdout through pipes. When JLine detects no TTY, it can fall back to a dumb terminal. JLine documents this behavior for process launchers using redirected streams. [JLine Terminal — Piped Streams](https://jline.org/versions/3.x/docs/terminal/).
 
-Trong CI:
+In CI:
 
-- Truyền command và option qua application arguments.
-- Đưa cấu hình vào application properties hoặc biến môi trường.
-- Dùng script runner nếu cần chạy nhiều command tuần tự.
-- Tắt interactive runner cho job không có prompt.
-- Đảm bảo command thất bại trả exit code khác 0 để pipeline nhận biết.
+- Pass commands and options via application arguments.
+- Supply configuration in application properties or environment variables.
+- Use the script runner if running multiple commands sequentially.
+- Disable the interactive runner for jobs with no prompt.
+- Ensure failing commands return a non-zero exit code so pipelines detect failures.
 
-Ví dụ:
+Example:
 
 ```bash
 SPRING_SHELL_INTERACTIVE_ENABLED=false java -jar app.jar user list --active
 ```
 
-Không để job CI chờ người dùng nhập password hoặc xác nhận trên prompt. Cung cấp secret qua secret store hoặc cơ chế bảo mật của CI; tránh truyền password trực tiếp trong command line vì command line có thể xuất hiện trong danh sách process.
+Do not leave a CI job waiting for interactive password or confirmation prompts. Inject secrets via a secret store or CI secrets mechanism; avoid passing passwords directly on the command line because command lines can appear in process listings.
 
-## 13. Dùng /dev/tty khi input/output bị pipe trên POSIX
+## 13. Using /dev/tty When I/O Is Piped on POSIX
 
-Trên Linux và macOS, một process có thể có controlling terminal dù stdin/stdout đang được chuyển qua pipe. JLine 3 hỗ trợ thử mở /dev/tty để truy cập controlling terminal:
+On Linux and macOS, a process may still have a controlling terminal even when stdin/stdout are piped. JLine 3 supports attempting to open /dev/tty to reach the controlling terminal:
 
 ```bash
 java -Dorg.jline.terminal.devtty=true -jar app.jar
 ```
 
-Tùy chọn này chỉ có ý nghĩa trên hệ thống POSIX khi process thực sự còn controlling terminal. Nó không tạo TTY trong Docker/CI headless và không phải giải pháp cho Windows. Chỉ dùng khi launcher chuyển stream qua pipe nhưng người dùng vẫn có terminal điều khiển phiên process. [JLine Terminal — /dev/tty fallback](https://jline.org/versions/3.x/docs/terminal/).
+This option is meaningful only on POSIX systems where the process genuinely has a controlling terminal. It will not create a TTY in Docker/headless CI and is not a solution for Windows. Use it only when a launcher pipes streams while the user still has an interactive terminal controlling the session. [JLine Terminal — /dev/tty fallback](https://jline.org/versions/3.x/docs/terminal/).
 
-## 14. Dumb terminal và giới hạn tính năng
+## 14. Dumb Terminals and Feature Limitations
 
-Dumb terminal là chế độ dự phòng khi JLine không thể tạo system terminal đầy đủ. Chế độ này hữu ích cho basic text I/O, nhưng có thể thiếu:
+A dumb terminal is JLine's fallback mode when it cannot create a full system terminal. It is usable for basic text I/O, but may lack:
 
 - Tab completion.
-- Lịch sử command và di chuyển trong dòng nhập.
-- Điều khiển cursor, màu và định dạng terminal nâng cao.
-- Phát hiện resize hoặc xử lý terminal signal theo cách đầy đủ.
+- Command history and in-line cursor navigation.
+- Cursor control, colors, and advanced terminal formatting.
+- Full resize detection or terminal signal handling.
 
-Trong ứng dụng tự tích hợp JLine, có thể yêu cầu dumb fallback bằng TerminalBuilder.builder().system(true).dumb(true).build(). Với Spring Shell, để framework quản lý terminal và runner; không tự tạo thêm terminal để cố ghi đè cấu hình bên trong.
+In applications integrating JLine directly, dumb fallback can be requested with TerminalBuilder.builder().system(true).dumb(true).build(). In Spring Shell, let the framework manage terminals and runners; do not instantiate extra terminals trying to override internal configuration.
 
-Nếu cần interactive experience đầy đủ, cấp TTY thực hoặc PTY. Nếu chỉ cần nhận command văn bản đơn giản, dùng non-interactive runner hoặc script runner.
+If a full interactive experience is required, supply a real TTY or PTY. If only plain text command execution is needed, use the non-interactive runner or script runner.
 
-## 15. Phân biệt lỗi TTY với lỗi terminal provider
+## 15. Distinguishing TTY Errors from Terminal Provider Errors
 
-Thông báo Unable to create a system terminal cũng có thể do thiếu provider native hoặc không tương thích hệ điều hành. JLine 3 có các provider khác nhau; tài liệu troubleshooting phân biệt lỗi dependency provider với lỗi môi trường không interactive. [JLine Troubleshooting Guide](https://jline.org/versions/3.x/docs/troubleshooting/).
+The message Unable to create a system terminal can also result from missing native providers or OS incompatibility. JLine 3 supports multiple providers; its troubleshooting docs separate provider dependency failures from non-interactive environments. [JLine Troubleshooting Guide](https://jline.org/versions/3.x/docs/troubleshooting/).
 
-| Dấu hiệu | Hướng kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| Lỗi load native library hoặc provider class | Kiểm tra dependency JLine được Spring Shell quản lý và tương thích OS/JDK |
-| stdin/stdout là pipe, không có TTY | Chạy bằng terminal/PTY hoặc chọn non-interactive runner |
-| JLine dùng dumb nhưng vẫn đọc được dòng | Chấp nhận basic input hoặc cấp TTY nếu cần line editing |
-| Windows không nhận console feature | Kiểm tra terminal host và provider tương thích; thử Windows Terminal hoặc PowerShell |
+| Error loading native library or provider class | Check JLine dependencies managed by Spring Shell and OS/JDK compatibility |
+| stdin/stdout are pipes, no TTY | Run via a terminal/PTY or pick the non-interactive runner |
+| JLine uses dumb terminal yet reads lines | Accept basic input or provide a TTY if line editing is needed |
+| Windows misses console features | Check terminal host and compatible provider; try Windows Terminal or PowerShell |
 
-Không tự thêm một phiên bản jline-terminal-* khác với dependency management của Spring Shell. Trộn các phiên bản JLine có thể gây NoSuchMethodError, ClassNotFoundException hoặc lỗi khởi tạo provider.
+Do not manually add a jline-terminal-* version that differs from Spring Shell's dependency management. Mixing JLine versions can trigger NoSuchMethodError, ClassNotFoundException, or provider initialization errors.
 
-## 16. Xử lý nhập mật khẩu khi không có console
+## 16. Handling Password Input Without a Console
 
-Console.readPassword() được thiết kế để đọc password mà không echo ký tự ra console. Nếu System.console() là null, ứng dụng không thể dùng API đó. Không thay bằng cách đọc password qua Scanner(System.in) rồi giả định input được che; dữ liệu có thể hiển thị trên màn hình hoặc log.
+Console.readPassword() is designed to read passwords without echoing characters to the console. If System.console() is null, the application cannot use that API. Do not replace it by reading passwords via Scanner(System.in) assuming input is hidden; characters may appear on screen or in logs.
 
-Trong môi trường tự động:
+In automated environments:
 
-- Dùng secret store hoặc secret injection của nền tảng triển khai.
-- Hạn chế quyền đọc biến môi trường hoặc file secret.
-- Không ghi secret vào log.
-- Tránh đặt password trong application arguments.
-- Xóa mảng ký tự sau khi xử lý nếu ứng dụng nhận password dưới dạng char[].
+- Use a secret store or your deployment platform's secret injection.
+- Restrict read permissions on environment variables or secret files.
+- Never write secrets to logs.
+- Avoid placing passwords in application arguments.
+- Zero out character arrays after processing if handling passwords as char[].
 
-Nếu ứng dụng yêu cầu người dùng nhập password tương tác, chạy trong terminal có TTY và dùng API nhập mật khẩu an toàn phù hợp với terminal implementation.
+If the application requires interactive password entry, run it in a terminal with a TTY and use a secure password-reading API compatible with your terminal implementation.
 
-## 17. Checklist chẩn đoán theo thứ tự
+## 17. Ordered Diagnostic Checklist
 
-Khi console không nhận input, kiểm tra theo thứ tự:
+When the console does not accept input, check in order:
 
-1. System.console() có null không?
-2. System.in có được cấp và có dữ liệu đầu vào hay đã EOF?
-3. Process đang chạy trong terminal/PTY hay qua pipe?
-4. JLine đang dùng system terminal hay dumb terminal?
-5. Spring Shell có bật spring.shell.interactive.enabled không?
-6. Ứng dụng có đang chạy non-interactive command hoặc script runner không?
-7. IDE có cấp input cho process hay chỉ hiển thị output?
-8. Docker có cần -i -t không?
-9. Có lỗi native provider hoặc dependency version mismatch không?
-10. Nếu không có TTY, có thể chuyển tác vụ sang command arguments hoặc script không?
+1. Is System.console() null?
+2. Is System.in connected and supplying data, or already at EOF?
+3. Is the process running inside a terminal/PTY or over a pipe?
+4. Is JLine using a system terminal or a dumb terminal?
+5. Does Spring Shell have spring.shell.interactive.enabled turned on?
+6. Is the application running a non-interactive command or the script runner?
+7. Does the IDE send input to the process or only display output?
+8. Does Docker need -i -t?
+9. Is there a native provider error or dependency version mismatch?
+10. Without a TTY, can the task move to command arguments or a script?
 
-## 18. Lỗi thường gặp
+## 18. Common Issues
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| System.console() là null trong IDE | IDE không cấp console device trực tiếp | Dùng IDE terminal hoặc terminal ngoài |
-| Eclipse chỉ hiện output, không nhận input | Chưa bật Allocate console | Bật tùy chọn trong tab Common |
-| VS Code không nhập được trong Debug Console | Java Debug Console không hỗ trợ input | Chọn integratedTerminal hoặc externalTerminal |
-| Spring Shell không mở prompt | Interactive runner chưa bật | Đặt spring.shell.interactive.enabled=true |
-| Tab và history không hoạt động | JLine chạy bằng dumb terminal | Chạy với TTY/PTY hoặc chấp nhận basic I/O |
-| Docker không nhận bàn phím | Container không giữ stdin hoặc không có PTY | Dùng docker run -it khi thực sự cần tương tác |
-| CI bị treo ở prompt | Job tự động đang chạy interactive flow | Dùng command arguments hoặc script runner |
-| Lỗi tạo system terminal | Thiếu provider hoặc môi trường không có TTY | Phân biệt dependency/native error với pipe/no-TTY |
-| Password prompt không hoạt động | System.console() không có | Dùng TTY an toàn hoặc secret injection |
+| System.console() is null in IDE | IDE does not provide a direct console device | Use the IDE terminal or an external terminal |
+| Eclipse shows output only, ignores input | Allocate console is not checked | Enable the option in the Common tab |
+| VS Code cannot type in Debug Console | Java Debug Console does not support input | Select integratedTerminal or externalTerminal |
+| Spring Shell does not show prompt | Interactive runner not enabled | Set spring.shell.interactive.enabled=true |
+| Tab and history do not work | JLine fell back to dumb terminal | Run with a TTY/PTY or accept basic I/O |
+| Docker ignores keyboard | Container lacks stdin or PTY | Use docker run -it when true interactivity is needed |
+| CI hangs at prompt | Automated job entered interactive flow | Use command arguments or the script runner |
+| Error creating system terminal | Missing provider or no-TTY environment | Separate dependency/native errors from piped/no-TTY runs |
+| Password prompt fails | System.console() unavailable | Use a secure TTY or secret injection |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Practice Exercise
 
-Tạo một Spring Shell CLI có command system info và user list:
+Create a Spring Shell CLI with commands system info and user list:
 
-1. Chạy ứng dụng từ terminal thật và kiểm tra prompt, Tab, history.
-2. Chạy từ IDE Debug Console và ghi lại kết quả System.console().
-3. Chuyển cấu hình IDE sang integrated terminal rồi chạy lại.
-4. Thử bật/tắt spring.shell.interactive.enabled.
-5. Chạy command trực tiếp bằng application arguments.
-6. Bật spring.shell.script.enabled và chạy một file script.
-7. Chạy Docker container với và không có -it.
-8. Chạy command trong CI không có TTY.
-9. So sánh hành vi khi JLine dùng terminal đầy đủ và dumb terminal.
-10. Viết hướng dẫn vận hành: khi nào dùng interactive terminal, khi nào dùng command/script.
+1. Run the application from a real terminal and test prompt, Tab, and history.
+2. Run from the IDE Debug Console and record System.console() output.
+3. Switch IDE configuration to the integrated terminal and re-run.
+4. Toggle spring.shell.interactive.enabled on and off.
+5. Run commands directly via application arguments.
+6. Enable spring.shell.script.enabled and run a script file.
+7. Run the Docker container with and without -it.
+8. Run a command in CI without a TTY.
+9. Compare behavior when JLine has a full terminal versus a dumb terminal.
+10. Write an operations guide: when to use an interactive terminal versus commands/scripts.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Console | Giải thích được vì sao System.console() có thể là null |
-| Standard input | Phân biệt stdin với Java Console |
-| TTY/PTY | Hiểu terminal đầy đủ và dumb terminal |
-| JLine | Nhận biết lỗi terminal provider và fallback |
-| Spring Shell runner | Cấu hình interactive, non-interactive và script runner |
-| IDE | Cấu hình input phù hợp trong IntelliJ, Eclipse hoặc VS Code |
-| Container | Biết khi nào cần docker run -it |
-| CI | Chạy command/script không phụ thuộc prompt |
-| Secrets | Không đọc password qua input không được bảo vệ |
-| Troubleshooting | Xác định đúng tầng gây lỗi trước khi thay đổi dependency |
+| Console | Explain why System.console() can be null |
+| Standard input | Distinguish stdin from Java Console |
+| TTY/PTY | Understand full terminals versus dumb terminals |
+| JLine | Recognize terminal provider errors and fallbacks |
+| Spring Shell runner | Configure interactive, non-interactive, and script runners |
+| IDE | Configure proper input in IntelliJ, Eclipse, or VS Code |
+| Container | Know when docker run -it is required |
+| CI | Execute commands/scripts without depending on a prompt |
+| Secrets | Never read passwords through unprotected input streams |
+| Troubleshooting | Identify the failing layer before changing dependencies |
 
-## Tài liệu tham khảo
+## References
 
 - [Java 17 — Console API](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/Console.html)
 - [Spring Shell 3.3 — Execution and Shell Runners](https://docs.spring.io/spring-shell/reference/3.3/execution.html)

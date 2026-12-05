@@ -1,81 +1,81 @@
-# EnableReactiveCouchbaseAuditing và ReactiveAuditorAware trong Spring Data Couchbase
+# EnableReactiveCouchbaseAuditing and ReactiveAuditorAware in Spring Data Couchbase
 
-Trong ứng dụng **Spring WebFlux** hoặc một worker sử dụng `ReactiveCouchbaseRepository`, metadata auditing không thể dựa vào cách lấy người dùng bằng `SecurityContextHolder` đồng bộ như một request servlet thông thường. Một luồng Reactor có thể được đăng ký (*subscribe*) về sau, chuyển scheduler và xử lý nhiều yêu cầu đồng thời. Nếu actor bị lưu trong một biến toàn cục hoặc `ThreadLocal` không được truyền đúng ngữ cảnh, document của Alice có thể bị ghi `lastModifiedBy=bob`, hoặc field auditor rỗng dù request đã xác thực.
+In a **Spring WebFlux** application or a worker using `ReactiveCouchbaseRepository`, auditing metadata cannot rely on reading users from synchronous `SecurityContextHolder` like a traditional servlet request. A Reactor stream can be *subscribed* later, switch schedulers, and process many concurrent requests. If the actor is stored in a global variable or a `ThreadLocal` without proper context propagation, Alice's document may be stamped `lastModifiedBy=bob`, or auditor fields may remain blank even for authenticated requests.
 
-**Spring Data Couchbase** có hai thành phần chuyên biệt để giải quyết vấn đề này:
+**Spring Data Couchbase** provides two dedicated components to solve this:
 
-- `@EnableReactiveCouchbaseAuditing`: kích hoạt **hạ tầng auditing reactive**.
-- `ReactiveAuditorAware<T>`: cung cấp **actor hiện hành dưới dạng `Mono<T>`**, thường dựa trên Reactor/Spring Security context.
+- `@EnableReactiveCouchbaseAuditing`: enables **reactive auditing infrastructure**.
+- `ReactiveAuditorAware<T>`: supplies the **current actor as a `Mono<T>`**, typically backed by the Reactor/Spring Security context.
 
-Bài thuộc chương **Vòng đời và auditing** trong module `SPRING_DATA_COUCHBASE`. Ngoài cấu hình hai thành phần trên, chúng ta sẽ kiểm tra @CreatedDate, @LastModifiedDate, @CreatedBy, @LastModifiedBy, `@Version`/CAS, `ReactiveCouchbaseTemplate`, SQL++, bucket/scope/collection, clock, retry và cách viết integration test có đối chiếu dữ liệu thực bằng Couchbase Java SDK.
+This lesson belongs to the **Lifecycle and Auditing** chapter in the `SPRING_DATA_COUCHBASE` module. Beyond configuring those two components, we will examine `@CreatedDate`, `@LastModifiedDate`, `@CreatedBy`, `@LastModifiedBy`, `@Version`/CAS, `ReactiveCouchbaseTemplate`, SQL++, bucket/scope/collection, clocks, retries, and writing integration tests verified against real data with the Couchbase Java SDK.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `@EnableCouchbaseAuditing` với `@EnableReactiveCouchbaseAuditing` và chỉ dùng loại phù hợp cho pipeline.
-2. Cài đúng chữ ký `ReactiveAuditorAware<T>.getCurrentAuditor(): Mono<T>`.
-3. Lấy user ID đáng tin từ `ReactiveSecurityContextHolder`, không dựa vào mutable singleton hoặc `ThreadLocal`.
-4. Chọn đúng bean bằng `auditorAwareRef` khi ứng dụng có nhiều auditor.
-5. Cấu hình `DateTimeProvider`, `modifyOnCreate` và `setDates`; hiểu quan hệ giữa creation auditing và `@Version`.
-6. Kiểm thử actor khi create/update, actor vắng mặt, hai request đồng thời, resubscription và CAS conflict.
-7. Giải thích giới hạn khi ghi trực tiếp qua SDK, SQL++ DML, import/ETL hoặc expiry server-side.
-8. Xác minh kết quả ở đúng `bucket.scope.collection`, thay vì chỉ nhìn entity trước khi publisher hoàn tất.
+1. Distinguish `@EnableCouchbaseAuditing` from `@EnableReactiveCouchbaseAuditing` and use only the right one for your pipeline.
+2. Implement the exact signature `ReactiveAuditorAware<T>.getCurrentAuditor(): Mono<T>`.
+3. Obtain a trusted user ID from `ReactiveSecurityContextHolder` without relying on mutable singletons or `ThreadLocal`.
+4. Select the right bean using `auditorAwareRef` when the application has multiple auditors.
+5. Configure `DateTimeProvider`, `modifyOnCreate`, and `setDates`, and understand the relationship between creation auditing and `@Version`.
+6. Test actors during create/update, missing actor, two concurrent requests, resubscription, and CAS conflicts.
+7. Explain boundaries when writing directly via SDK, SQL++ DML, import/ETL, or server-side expiry.
+8. Verify results in the exact `bucket.scope.collection` rather than inspecting entities before the publisher completes.
 
-## 2. Auditing reactive khác auditing imperative ở đâu?
+## 2. How reactive auditing differs from imperative auditing
 
-| Tiêu chí | Imperative | Reactive |
+| Criterion | Imperative | Reactive |
 | --- | --- | --- |
-| Bật auditing | `@EnableCouchbaseAuditing` | `@EnableReactiveCouchbaseAuditing` |
-| Nguồn actor | `AuditorAware<T>` | `ReactiveAuditorAware<T>` |
-| Phương thức lấy actor | `Optional<T> getCurrentAuditor()` | `Mono<T> getCurrentAuditor()` |
-| Security context thường dùng | `SecurityContextHolder` | `ReactiveSecurityContextHolder` |
-| Đường ghi | `CouchbaseRepository`, `CouchbaseTemplate` | `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` |
-| Hoàn tất thao tác | Kết quả/exception khi method trả | Publisher cần subscription và phát signal |
-| Callback | `BeforeConvertCallback`/`AfterConvertCallback` | `ReactiveBeforeConvertCallback`/`ReactiveAfterConvertCallback` |
-| Vấn đề thường gặp | Thread-local context mất khi chuyển executor | Reactor context không được truyền vào subscription |
+| Enable auditing | `@EnableCouchbaseAuditing` | `@EnableReactiveCouchbaseAuditing` |
+| Actor source | `AuditorAware<T>` | `ReactiveAuditorAware<T>` |
+| Actor retrieval method | `Optional<T> getCurrentAuditor()` | `Mono<T> getCurrentAuditor()` |
+| Typical security context | `SecurityContextHolder` | `ReactiveSecurityContextHolder` |
+| Write path | `CouchbaseRepository`, `CouchbaseTemplate` | `ReactiveCouchbaseRepository`, `ReactiveCouchbaseTemplate` |
+| Operation completion | Result/exception when method returns | Publisher requires subscription and emits signals |
+| Callbacks | `BeforeConvertCallback`/`AfterConvertCallback` | `ReactiveBeforeConvertCallback`/`ReactiveAfterConvertCallback` |
+| Common pitfall | Thread-local context lost when switching executors | Reactor context not propagated to subscription |
 
-Sự khác biệt nằm ở **mô hình thực thi**. Reactive auditing không phải thao tác “đổi tên `AuditorAware` rồi gọi `Mono.just(...)`” nếu giá trị bên trong Mono đã được lấy từ một `ThreadLocal` không đáng tin.
+The difference lies in the **execution model**. Reactive auditing is not just “renaming `AuditorAware` and calling `Mono.just(...)`” if the value inside the `Mono` was fetched from an unreliable `ThreadLocal`.
 
-### Dùng loại nào?
+### Which type should you use?
 
-Nếu bạn lưu entity bằng `ReactiveCouchbaseRepository.save(...)`, hãy cấu hình auditing reactive và `ReactiveAuditorAware`. Nếu service dùng repository imperative, dùng loại imperative. Một ứng dụng có cả hai có thể cần cấu hình phù hợp cho từng đường, nhưng không nên bật nhiều cấu hình trùng lặp thiếu kiểm soát hoặc giả định một auditor của loại này tự phục vụ loại kia.
+If you save entities with `ReactiveCouchbaseRepository.save(...)`, configure reactive auditing and `ReactiveAuditorAware`. If your service uses imperative repositories, use the imperative variants. An application using both may configure each path appropriately, but should never enable overlapping configurations without control or assume an auditor from one style serves the other.
 
-**Kiểm tra API theo version:** Javadoc `@EnableReactiveCouchbaseAuditing` ghi tính năng có từ dòng 4.2. Không sao chép cấu hình này vào một ứng dụng còn dùng Spring Data Couchbase 4.1 rồi đoán interface tồn tại; luôn đối chiếu dependency được resolve.
+**Check API by version:** `@EnableReactiveCouchbaseAuditing` Javadoc notes availability since the 4.2 line. Do not copy this configuration into an app still running Spring Data Couchbase 4.1 assuming the interface exists; always check your resolved dependency.
 
-## 3. Mô hình luồng: principal được lấy tại subscription
+## 3. Flow model: principal is resolved upon subscription
 
 ```mermaid
 flowchart TD
     A["HTTP WebFlux / message / job"] --> B["Authentication, authorization, tenant"]
-    B --> C["Service tạo Mono từ repository.save(entity)"]
-    C --> D["Subscription của ứng dụng"]
+    B --> C["Service creates Mono from repository.save(entity)"]
+    C --> D["Application subscription"]
     E["Reactor SecurityContext"] --> F["ReactiveAuditorAware.getCurrentAuditor()"]
     D --> G["Reactive auditing callback"]
     F --> G
     H["DateTimeProvider"] --> G
-    G --> I["Điền created*/lastModified*"]
+    G --> I["Populate created*/lastModified*"]
     I --> J["MappingCouchbaseConverter"]
     J --> K["Couchbase KV write"]
-    K --> L{"Hoàn tất?"}
-    L -->|Có| M["onNext/onComplete + CAS mới"]
-    L -->|Không| N["onError: CAS, RBAC, timeout ..."]
+    K --> L{"Completed?"}
+    L -->|Yes| M["onNext/onComplete + new CAS"]
+    L -->|No| N["onError: CAS, RBAC, timeout ..."]
 ```
 
-Đây là sơ đồ **khái niệm** nhằm xác định những thành phần cần test, không cam kết mọi callback được gọi ở một thời điểm tuyệt đối của tất cả phiên bản. Javadoc Couchbase 6.1 mô tả `ReactiveAuditingEntityCallback` thực thi `ReactiveBeforeConvertCallback<Object>` và `ReactiveAfterConvertCallback<Object>`. Thứ tự giữa callback tùy chỉnh và auditing cần được kiểm tra bằng `Ordered` và integration test ở version sử dụng.
+This is a **conceptual** diagram identifying components to test, not a promise that all callbacks run at an exact universal point across every version. Couchbase 6.1 Javadoc describes `ReactiveAuditingEntityCallback` implementing `ReactiveBeforeConvertCallback<Object>` and `ReactiveAfterConvertCallback<Object>`. Ordering between custom callbacks and auditing should be verified via `Ordered` and integration tests on your version.
 
-**Không có subscription thì chưa có bằng chứng lệnh lưu đã chạy.** Một entity có `@CreatedBy` chưa bảo đảm metadata đã được ghi nếu `save(...)` chỉ tạo ra một `Mono` mà không ai consume.
+**Without a subscription, there is no proof the save executed.** An entity having `@CreatedBy` does not guarantee metadata was persisted if `save(...)` merely constructed an unconsumed `Mono`.
 
-## 4. Cấu hình dependency và đối chiếu phiên bản
+## 4. Dependency configuration and version verification
 
-Với Spring Boot và Couchbase reactive, có thể dùng starter tương ứng; ví dụ Gradle:
+With Spring Boot and reactive Couchbase, use the corresponding starter; Gradle example:
 
 ```groovy
 dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-couchbase-reactive")
     implementation("org.springframework.boot:spring-boot-starter-webflux")
 
-    // Chỉ cần khi sử dụng các API Spring Security trong ví dụ.
+    // Needed only when using Spring Security APIs in the examples.
     implementation("org.springframework.boot:spring-boot-starter-security")
 
     testImplementation("io.projectreactor:reactor-test")
@@ -83,7 +83,7 @@ dependencies {
 }
 ```
 
-Tên starter, phiên bản và phạm vi dependency cần đối chiếu với Spring Boot BOM trong dự án; bài không giả định version cụ thể đã được cài đặt ở workspace. Trong môi trường được phép chạy build, có thể xem:
+Starter names, versions, and dependency scopes should be checked against your project's Spring Boot BOM; this lesson does not assume a specific version is installed in the workspace. In an environment where build commands can run, check:
 
 ```bash
 ./gradlew dependencyInsight \
@@ -91,25 +91,25 @@ Tên starter, phiên bản và phạm vi dependency cần đối chiếu với S
   --configuration runtimeClasspath
 ```
 
-Các lệnh này **chỉ là hướng dẫn cho người học**; trong tác vụ soạn bài không chạy Gradle, Testcontainers hay server thật.
+These commands are **guidance for the learner only**; authoring this lesson does not run Gradle, Testcontainers, or a live server.
 
-Nếu dùng Maven, kiểm tra `mvn dependency:tree` để xác định phiên bản `spring-data-couchbase` đã resolve. Đừng dựa hoàn toàn vào một trang Javadoc “current” nếu ứng dụng đang ở dòng 4.x/5.x.
+When using Maven, run `mvn dependency:tree` to identify the resolved `spring-data-couchbase` version. Do not rely solely on a “current” Javadoc page if the app runs on 4.x/5.x.
 
-### Hai package cần phân biệt
+### Two packages to distinguish
 
 ```java
-// Kích hoạt riêng cho Couchbase reactive:
+// Activation specific to reactive Couchbase:
 import org.springframework.data.couchbase.repository.auditing.EnableReactiveCouchbaseAuditing;
 
-// SPI auditor dùng chung thuộc Spring Data Commons:
+// Shared auditor SPI from Spring Data Commons:
 import org.springframework.data.domain.ReactiveAuditorAware;
 ```
 
-Chúng không thuộc `org.springframework.security`. Spring Security chỉ cung cấp context xác thực để auditor có thể đọc.
+Neither belongs to `org.springframework.security`. Spring Security only supplies the authentication context for the auditor to read.
 
-## 5. Entity mẫu với @CreatedDate, @LastModifiedDate và hai field By
+## 5. Sample entity with @CreatedDate, @LastModifiedDate, and both By fields
 
-Giả sử bucket `shop`, scope `commerce` và collection `orders` tồn tại.
+Suppose bucket `shop`, scope `commerce`, and collection `orders` exist.
 
 ```java
 package example.shop.order;
@@ -171,7 +171,7 @@ public class OrderDocument {
 }
 ```
 
-Một repository reactive:
+A reactive repository:
 
 ```java
 package example.shop.order;
@@ -183,17 +183,17 @@ public interface ReactiveOrderRepository
 }
 ```
 
-**Chú ý import:** `@Scope` và `@Collection` dùng để chọn keyspace của Couchbase nằm trong `org.springframework.data.couchbase.repository`; đừng dùng nhầm `org.springframework.context.annotation.Scope` của Spring bean.
+**Import note:** `@Scope` and `@Collection` for selecting Couchbase keyspaces reside in `org.springframework.data.couchbase.repository`; do not confuse them with Spring bean's `org.springframework.context.annotation.Scope`.
 
-### Vì sao cần @Version?
+### Why is @Version needed?
 
-Spring Data Couchbase nhấn mạnh rằng **entity cần có `@Version` để creation auditing nhận diện đúng lần tạo**; một object mới vẫn có thể có ID do ứng dụng cấp trước. Với `@Version long`, giá trị `0L` thể hiện entity mới theo cơ chế nhận diện thông thường; khi lưu/đọc, trường này mang **CAS** của Couchbase, không phải bộ đếm nghiệp vụ tự tăng.
+Spring Data Couchbase emphasizes **an entity needs `@Version` so creation auditing detects initial creation reliably**; a brand-new object may already have an application-assigned ID. With `@Version long`, `0L` denotes a new entity under standard detection; upon save/read, this field carries Couchbase's **CAS**, not an auto-incrementing business counter.
 
-Nếu tạo một DTO rồi dựng lại object chỉ có ID/status nhưng làm mất CAS, việc save như một update có thể bị xem là tạo mới, dẫn đến sai nhánh auditing hoặc lỗi ghi. Dùng load → kiểm tra quyền/trạng thái → mutate → save để giữ CAS từ document hiện có.
+If you accept a DTO and construct a new object containing only ID/status while losing CAS, saving an update may be treated as creation, leading to the wrong auditing branch or write errors. Use load → check permissions/state → mutate → save to preserve CAS from the existing document.
 
-## 6. Kích hoạt @EnableReactiveCouchbaseAuditing
+## 6. Enabling @EnableReactiveCouchbaseAuditing
 
-Cấu hình tối giản:
+Minimal configuration:
 
 ```java
 package example.shop.config;
@@ -207,22 +207,22 @@ public class ReactiveAuditConfiguration {
 }
 ```
 
-Annotation này đăng ký hạ tầng reactive auditing khi được Spring xử lý trong `ApplicationContext`. Nó **không tự tạo nguồn principal đáng tin cậy** hoặc tự cấu hình Couchbase credentials, bucket, scope/collection và SecurityWebFilterChain.
+This annotation registers reactive auditing infrastructure when processed by Spring in the `ApplicationContext`. It does **not automatically create a trusted principal source** or configure Couchbase credentials, buckets, scopes/collections, or `SecurityWebFilterChain`.
 
-Để dùng hai field “By”, thêm một bean `ReactiveAuditorAware<String>`. Để xác định rõ bean nào được chọn, nên dùng cấu hình tường minh ở phần sau.
+To populate the two “By” fields, add a `ReactiveAuditorAware<String>` bean. To make bean selection explicit, prefer the configuration in the next section.
 
-### Các thuộc tính annotation
+### Annotation attributes
 
-Javadoc Couchbase 6.1 mô tả bốn thuộc tính:
+Couchbase 6.1 Javadoc describes four attributes:
 
-| Thuộc tính | Mặc định | Ý nghĩa |
+| Attribute | Default | Meaning |
 | --- | --- | --- |
-| `auditorAwareRef` | `""` | Tên bean `ReactiveAuditorAware<?>` cấp actor. |
-| `dateTimeProviderRef` | `""` | Tên bean `DateTimeProvider` cấp timestamp. |
-| `setDates` | `true` | Có tự điền ngày tạo/sửa hay không. |
-| `modifyOnCreate` | `true` | Có điền trường modified khi tạo entity mới hay không. |
+| `auditorAwareRef` | `""` | Bean name of `ReactiveAuditorAware<?>` supplying the actor. |
+| `dateTimeProviderRef` | `""` | Bean name of `DateTimeProvider` supplying timestamps. |
+| `setDates` | `true` | Whether to auto-populate created/modified dates. |
+| `modifyOnCreate` | `true` | Whether to populate modified fields when creating a new entity. |
 
-Ví dụ đầy đủ:
+Complete example:
 
 ```java
 package example.shop.config;
@@ -241,11 +241,11 @@ public class ProductionReactiveAuditConfiguration {
 }
 ```
 
-Đây là **phương án thay thế** cho cấu hình tối giản trên; không dùng đồng thời cả hai trong cùng context nếu chúng trùng đăng ký hạ tầng. Hai bean mang tên `securityReactiveAuditor` và `auditTimeProvider` cần tồn tại và có kiểu phù hợp.
+This is an **alternative** to the minimal configuration above; never enable both simultaneously in the same context if they register duplicate infrastructure. Both beans `securityReactiveAuditor` and `auditTimeProvider` must exist with compatible types.
 
-## 7. ReactiveAuditorAware<T> thực sự trả gì?
+## 7. What does ReactiveAuditorAware<T> actually return?
 
-Chữ ký của Spring Data Commons:
+Spring Data Commons signature:
 
 ```java
 package org.springframework.data.domain;
@@ -256,11 +256,11 @@ public interface ReactiveAuditorAware<T> {
 }
 ```
 
-`T` là kiểu actor được lưu trong field gắn `@CreatedBy` và `@LastModifiedBy`. Nếu hai field là `String`, dùng `ReactiveAuditorAware<String>`. Nếu là một value object như `ActorRef`, cần cùng kiểu và một converter phù hợp.
+`T` is the actor type stored in fields annotated with `@CreatedBy` and `@LastModifiedBy`. If both fields are `String`, use `ReactiveAuditorAware<String>`. If using a value object like `ActorRef`, match the type and configure a suitable converter.
 
-Khi không xác định được actor, auditor có thể trả `Mono.empty()`. **Không trả `null` thay cho `Mono`**. Reactor không cho `Mono.just(null)`; nếu nguồn identity có thể null, dùng `Mono.justOrEmpty(...)`.
+When no actor can be resolved, the auditor can return `Mono.empty()`. **Never return `null` instead of a `Mono`**. Reactor forbids `Mono.just(null)`; if the identity source can be null, use `Mono.justOrEmpty(...)`.
 
-### ReactiveAuditorAware không đồng nghĩa AuditorAware
+### ReactiveAuditorAware is not equivalent to AuditorAware
 
 ```java
 // Imperative:
@@ -270,9 +270,9 @@ Optional<String> getCurrentAuditor();
 Mono<String> getCurrentAuditor();
 ```
 
-Hai interface là hai SPI riêng; dùng `AuditorAware<String>` trong một ứng dụng reactive rồi dựa vào `SecurityContextHolder` thread-local không bảo đảm current principal đúng khi pipeline chạy.
+These two interfaces are separate SPIs; using `AuditorAware<String>` in a reactive app backed by thread-local `SecurityContextHolder` does not guarantee the right current principal when pipelines run.
 
-### Bean demo tối giản
+### Minimal demo bean
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -290,13 +290,13 @@ public class DemoReactiveAuditorBeans {
 }
 ```
 
-Đây là **ví dụ học tập**, không dùng actor hardcode cho toàn bộ production traffic. Nếu dùng cấu hình demo, đặt `auditorAwareRef="demoReactiveAuditor"`; không đồng thời khai báo demo và production config mà để auditing chọn mơ hồ.
+This is a **learning example**; never hardcode an actor for all production traffic. When using the demo configuration, set `auditorAwareRef="demoReactiveAuditor"`; do not declare both demo and production configs and leave auditing selection ambiguous.
 
-## 8. Nguồn actor từ ReactiveSecurityContextHolder
+## 8. Actor source from ReactiveSecurityContextHolder
 
-Với Spring Security WebFlux, `SecurityContext` của request được truyền theo **Reactor Context**, không phải giả định mọi operator đều chạy trên một thread HTTP duy nhất.
+In Spring Security WebFlux, a request's `SecurityContext` propagates via the **Reactor Context**, rather than assuming every operator runs on a single HTTP thread.
 
-Ví dụ bean production:
+Production bean example:
 
 ```java
 package example.shop.config;
@@ -329,33 +329,33 @@ public class ReactiveSecurityAuditorConfiguration {
 }
 ```
 
-Giải thích các bước:
+Step-by-step breakdown:
 
-1. `ReactiveSecurityContextHolder.getContext()` lấy `SecurityContext` theo Reactor subscriber context.
-2. `flatMap(...Mono.justOrEmpty(...))` tránh phát phần tử `null` khi thiếu `Authentication`.
-3. `isAuthenticated()` kiểm tra trạng thái authentication.
-4. Loại `AnonymousAuthenticationToken`: token này có thể được đánh dấu authenticated nhưng không đại diện user đã đăng nhập.
-5. `getName()` lấy một tên principal theo authentication provider.
-6. `filter(!isBlank)` loại actor name trống.
+1. `ReactiveSecurityContextHolder.getContext()` retrieves `SecurityContext` from the Reactor subscriber context.
+2. `flatMap(...Mono.justOrEmpty(...))` avoids emitting `null` when `Authentication` is absent.
+3. `isAuthenticated()` checks authentication status.
+4. Reject `AnonymousAuthenticationToken`: this token can be marked authenticated yet does not represent a logged-in user.
+5. `getName()` extracts a principal name per the authentication provider.
+6. `filter(!isBlank)` filters out blank actor names.
 
-**Không dùng trực tiếp `auth.getCredentials()`, JWT thô hoặc session token làm actor.** Những dữ liệu này nhạy cảm và có thể hết hạn. Với audit lâu dài, ưu tiên một **user ID bất biến** từ principal/JWT claim đã xác minh.
+**Never use raw `auth.getCredentials()`, raw JWTs, or session tokens directly as the actor.** That data is sensitive and can expire. For long-term auditing, prefer an **immutable user ID** from a verified principal/JWT claim.
 
-### @CreatedBy có tự xác thực người dùng không?
+### Does @CreatedBy automatically authenticate users?
 
-Không. Auditing chỉ **ghi lại actor** mà provider trả về. Authentication, authorization và tenant routing phải được đảm bảo tại security/service layer. Một user biết tên scope hoặc biết document ID **không tự có quyền sửa document đó**.
+No. Auditing only **records the actor** returned by the provider. Authentication, authorization, and tenant routing must be enforced at the security/service layer. A user knowing a scope name or document ID **does not automatically have permission to modify that document**.
 
-## 9. Principal name hay stable ID?
+## 9. Principal name or stable ID?
 
-`Authentication.getName()` có thể là:
+`Authentication.getName()` can be:
 
-- Username (có thể đổi).
-- Email (có thể đổi).
-- Subject ID từ JWT (tùy cấu hình).
-- Một chuỗi định danh của custom principal.
+- Username (mutable).
+- Email (mutable).
+- Subject ID from JWT (depending on configuration).
+- An identifier from a custom principal.
 
-Nếu cần truy vết lâu dài, nên ghi ID ổn định như `user:7841` thay vì email đang dùng.
+For long-term traceability, store a stable ID such as `user:7841` rather than an active email address.
 
-Ví dụ principal ứng dụng:
+Example application principal:
 
 ```java
 package example.shop.security;
@@ -366,7 +366,7 @@ public record ShopPrincipal(
 ) {}
 ```
 
-Ví dụ auditor chỉ chấp nhận principal kiểu đó:
+Example auditor accepting only that principal type:
 
 ```java
 @Bean("stableReactiveAuditor")
@@ -387,27 +387,27 @@ ReactiveAuditorAware<String> stableReactiveAuditor() {
 }
 ```
 
-Đây là **một phương án tùy ứng dụng**, cần import `ShopPrincipal` và xác thực đúng kiểu principal. Spring Security không mặc định tạo `ShopPrincipal` chỉ vì bạn định nghĩa record. Nếu sử dụng auditor này, cấu hình annotation phải chọn `auditorAwareRef="stableReactiveAuditor"`.
+This is an **application-specific option** requiring importing `ShopPrincipal` and authenticating the right principal type. Spring Security does not automatically instantiate `ShopPrincipal` just because you defined the record. If using this auditor, set `auditorAwareRef="stableReactiveAuditor"` on the annotation.
 
-Với JWT/opaque token, chỉ dùng claim identity đã được xác minh bởi authentication layer; không đọc raw header `X-User` hoặc request body rồi tin là user ID.
+With JWTs/opaque tokens, use only identity claims verified by the authentication layer; never read a raw `X-User` header or request body and trust it as a user ID.
 
-## 10. Khi thiếu security context: empty có nghĩa gì?
+## 10. When security context is missing: what does empty mean?
 
-Có nhiều nguyên nhân khiến `ReactiveAuditorAware.getCurrentAuditor()` trả `Mono.empty()`:
+Several reasons can cause `ReactiveAuditorAware.getCurrentAuditor()` to return `Mono.empty()`:
 
-1. Request không xác thực hoặc được phép đi qua endpoint anonymous.
-2. Một job chạy không có HTTP SecurityContext.
-3. Pipeline được subscribe ở nơi không mang Reactor context tương ứng.
-4. Một publisher được tạo và subscribe thủ công làm mất context dự kiến.
-5. Principal không có kiểu hoặc claim mà auditor yêu cầu.
-6. Có lỗi cấu hình security filter chain hoặc test không gắn authentication.
-7. Bean auditor đang được cấu hình sai tên trong `auditorAwareRef`.
+1. The request is unauthenticated or allowed through an anonymous endpoint.
+2. A job runs without an HTTP `SecurityContext`.
+3. The pipeline is subscribed in a place lacking the corresponding Reactor context.
+4. A publisher was created and manually subscribed, losing the expected context.
+5. The principal lacks the type or claim required by the auditor.
+6. The security filter chain is misconfigured or tests did not attach authentication.
+7. `auditorAwareRef` points to the wrong bean name.
 
-Nếu actor rỗng, các trường `@CreatedBy/@LastModifiedBy` có thể không được điền. **Đừng âm thầm chuyển mọi trường hợp đó thành `"admin"` hoặc `"system"`.** Điều này sẽ làm một request chưa xác thực trông giống thao tác hệ thống hợp lệ.
+When the actor is empty, `@CreatedBy/@LastModifiedBy` fields remain unpopulated. **Never silently map all such cases to `"admin"` or `"system"`.** That makes unauthenticated requests look like legitimate system actions.
 
-### Thực thi policy “actor bắt buộc” ở đâu?
+### Where to enforce a “mandatory actor” policy?
 
-Khi một nghiệp vụ yêu cầu actor, service nên xác thực/authorize trước khi gọi repository. Không đặt trách nhiệm authorization vào auditing callback. Có thể định nghĩa một guard reactive ở service:
+When a business flow requires an actor, the service should authenticate/authorize before calling the repository. Do not place authorization responsibilities inside auditing callbacks. You can define a reactive guard in the service:
 
 ```java
 public Mono<OrderDocument> saveForAuthenticatedUser(
@@ -432,13 +432,13 @@ public Mono<OrderDocument> saveForAuthenticatedUser(
 }
 ```
 
-Đây là **phương thức minh họa trong service** có repository đã inject. Nó chỉ kiểm tra *có authentication hợp lệ*, chưa đủ kiểm tra quyền sở hữu order hoặc tenant; service thực tế phải thực hiện authorization có điều kiện theo resource.
+This is an **illustrative service method** with an injected repository. It checks only that *valid authentication exists*, which is not enough to check order ownership or tenant access; real services must perform resource-level authorization.
 
-## 11. DateTimeProvider cho reactive auditing
+## 11. DateTimeProvider for reactive auditing
 
-Mặc dù **actor** dùng `ReactiveAuditorAware<T>`, thuộc tính `dateTimeProviderRef` của `@EnableReactiveCouchbaseAuditing` chọn bean **`DateTimeProvider`** (SPI thời gian của Spring Data Commons).
+Even though the **actor** uses `ReactiveAuditorAware<T>`, `@EnableReactiveCouchbaseAuditing`'s `dateTimeProviderRef` attribute selects a **`DateTimeProvider`** bean (Spring Data Commons' temporal SPI).
 
-Chữ ký:
+Signature:
 
 ```java
 package org.springframework.data.auditing;
@@ -448,7 +448,7 @@ public interface DateTimeProvider {
 }
 ```
 
-Ví dụ dùng `Instant` và `Clock`:
+Example using `Instant` and `Clock`:
 
 ```java
 package example.shop.config;
@@ -476,32 +476,32 @@ public class AuditClockConfiguration {
 }
 ```
 
-Đặt `dateTimeProviderRef="auditTimeProvider"` trong annotation để hạ tầng auditing chọn đúng bean.
+Set `dateTimeProviderRef="auditTimeProvider"` in the annotation so auditing picks the right bean.
 
-**Không gọi network/HTTP hoặc Couchbase blocking query trong DateTimeProvider.** Nguồn thời gian nên nhanh, nhất quán và có thể kiểm thử. `Clock.systemUTC()` giúp lấy `Instant` trên trục UTC, nhưng **không** bảo đảm đồng hồ của mọi node được đồng bộ tuyệt đối. Theo dõi clock skew ở hạ tầng nếu timestamp dùng để điều tra sự cố.
+**Never perform network/HTTP calls or blocking Couchbase queries inside `DateTimeProvider`.** The time source should be fast, consistent, and testable. `Clock.systemUTC()` yields `Instant` on the UTC timeline, but **does not** guarantee clocks across all nodes are perfectly synchronized. Monitor clock skew at the infrastructure level when timestamps are used for incident investigation.
 
-### Có cần ReactiveAuditorAware khi chỉ dùng timestamp?
+### Is ReactiveAuditorAware required when only tracking timestamps?
 
-Không bắt buộc. Spring Data Commons cho phép auditing chỉ theo dõi `@CreatedDate/@LastModifiedDate` mà không cần nguồn actor. Nếu entity có hai field “By”, cần auditor để chúng mang giá trị có ý nghĩa.
+No. Spring Data Commons allows auditing solely for `@CreatedDate/@LastModifiedDate` without an actor source. When the entity includes the two “By” fields, an auditor is needed for them to carry meaningful values.
 
-## 12. modifyOnCreate và setDates trong trường hợp reactive
+## 12. modifyOnCreate and setDates in reactive flows
 
-Hai thuộc tính không chỉ là cấu hình thẩm mỹ.
+These two attributes are not merely cosmetic settings.
 
-| Thiết lập | Khi entity mới | Khi cập nhật |
+| Setting | On new entity | On update |
 | --- | --- | --- |
-| `modifyOnCreate=true` | Điền các trường created; cũng có thể điền lastModified. | Điền lastModified. |
-| `modifyOnCreate=false` | Ưu tiên created; modified thường để trống. | Điền modified. |
-| `setDates=true` | Auditing điền ngày nếu provider có thời gian. | Auditing điền thời gian sửa. |
-| `setDates=false` | Không tự điền ngày audit. | Không tự điền ngày audit. |
+| `modifyOnCreate=true` | Populates created fields; also populates lastModified. | Populates lastModified. |
+| `modifyOnCreate=false` | Prioritizes created; modified typically left empty. | Populates modified. |
+| `setDates=true` | Auditing populates dates if provider supplies time. | Auditing populates modification time. |
+| `setDates=false` | Does not auto-populate audit dates. | Does not auto-populate audit dates. |
 
-Nếu production entity bắt buộc `lastModifiedAt != null` ngay từ lần tạo, phải giữ semantics phù hợp với `modifyOnCreate`. Nếu muốn hai field modified chỉ xuất hiện sau update, cho phép chúng nullable ở lần tạo.
+If production entities require `lastModifiedAt != null` from creation, keep `modifyOnCreate` aligned with those semantics. If modified fields should appear only after updates, allow them to be nullable at creation.
 
-Đừng gán `@CreatedDate` bằng timestamp do client gửi trong JSON request để “sửa” việc `setDates=false`, trừ khi đó là một yêu cầu migration được kiểm soát và ghi rõ nguồn dữ liệu.
+Never assign `@CreatedDate` from a client-supplied timestamp in JSON requests to “work around” `setDates=false`, unless it is a controlled migration with documented data provenance.
 
-## 13. Phân biệt newness và thời điểm commit
+## 13. Distinguishing newness and commit time
 
-Một lệnh tạo:
+A create command:
 
 ```java
 OrderDocument candidate =
@@ -510,22 +510,22 @@ OrderDocument candidate =
 Mono<OrderDocument> create = reactiveOrderRepository.save(candidate);
 ```
 
-Trước subscription, `candidate.getVersion()` thường vẫn là `0L`. Khi publisher được consume và lệnh ghi thành công, auditing có thể điền created fields và mapping cập nhật CAS/version.
+Before subscription, `candidate.getVersion()` is still `0L`. Once the publisher is consumed and the write succeeds, auditing populates created fields and mapping updates CAS/version.
 
-Nhưng nếu save **thất bại** vì duplicate key, CAS conflict, hết quyền ghi hoặc timeout, entity trong bộ nhớ có thể đã được callback thay đổi. Điều đó **không có nghĩa server đã commit**.
+However, if the save **fails** due to duplicate key, CAS conflict, insufficient write permissions, or timeout, the in-memory entity may already have been mutated by callbacks. That **does not mean the server committed**.
 
-Quy tắc:
+Rules:
 
-- **Newness trong Spring Data** phụ thuộc entity metadata như `@Version`.
-- **Key existence trong Couchbase** phụ thuộc document thực tại collection.
-- **Business creation** phụ thuộc command, quyền và idempotency.
-- **Commit success** phụ thuộc kết quả ghi, không dựa vào việc auditor đã được gọi.
+- **Newness in Spring Data** depends on entity metadata like `@Version`.
+- **Key existence in Couchbase** depends on the actual document in the collection.
+- **Business creation** depends on commands, permissions, and idempotency.
+- **Commit success** depends on the write outcome, not on whether the auditor ran.
 
-Không tự tăng `@Version` như `version++`. CAS là một token opaque do Couchbase cấp.
+Never manually increment `@Version` as `version++`. CAS is an opaque token issued by Couchbase.
 
-## 14. Ví dụ service reactive: đọc → xác thực nghiệp vụ → lưu
+## 14. Reactive service example: read → validate business rules → save
 
-Ví dụ dùng `ReactiveOrderRepository` đã inject:
+Example using an injected `ReactiveOrderRepository`:
 
 ```java
 package example.shop.application;
@@ -563,17 +563,17 @@ public class ConfirmOrderService {
 }
 ```
 
-Đây là một **khung nghiệp vụ tối giản**, chưa có authorization/tenant membership. Production phải xác thực principal và kiểm tra quyền với resource cụ thể **trước thao tác DB**.
+This is a **minimal business skeleton** without authorization/tenant membership checks. Production must authenticate the principal and verify permissions on the specific resource **before DB operations**.
 
-Khi request đã có Reactor SecurityContext, auditor có thể lấy actor hiện hành trong pipeline save. Nếu bạn gọi `confirm(id).subscribe()` thủ công bên ngoài lifecycle request mà không chuyển context, actor có thể rỗng hoặc subscription bị tách khỏi error handling của caller. **Không tự subscribe trong service**; trả `Mono` cho tầng sở hữu request/worker.
+When a request already carries a Reactor `SecurityContext`, the auditor resolves the current actor during the save pipeline. If you manually call `confirm(id).subscribe()` outside the request lifecycle without propagating context, the actor may be empty or errors detached from the caller's handling. **Do not subscribe inside services**; return the `Mono` to the layer owning the request/worker.
 
-### Khi chuyển giữa scheduler
+### When switching schedulers
 
-Operator như `publishOn(...)` có thể đổi thread. Trong pipeline Reactor được quản lý đúng, **Reactor Context** là nơi lưu thông tin theo subscriber; không nên tự dựa vào `ThreadLocal` user vì một thread có thể phục vụ nhiều subscriber.
+Operators like `publishOn(...)` can switch threads. In a properly managed Reactor pipeline, **Reactor Context** holds per-subscriber data; never rely on user `ThreadLocal`s since one thread can serve many subscribers.
 
-## 15. Nhiều actor trong cùng ứng dụng: request, job và consumer
+## 15. Multiple actors in one app: requests, jobs, and consumers
 
-Một hệ thống có thể nhận thao tác từ:
+A system may receive operations from:
 
 ```text
 HTTP request  -> user:7841
@@ -582,17 +582,17 @@ Queue worker  -> service:fulfillment-consumer
 Admin repair  -> service:manual-data-repair
 ```
 
-Có ba chiến lược thường gặp.
+Three common strategies apply:
 
-**Chiến lược A — Actor từ authenticated principal:** dành cho HTTP/WebFlux hoặc service-to-service đã xác thực. `ReactiveSecurityContextHolder` lấy thông tin identity từ security layer.
+**Strategy A — Actor from authenticated principal:** for HTTP/WebFlux or authenticated service-to-service calls. `ReactiveSecurityContextHolder` reads identity from the security layer.
 
-**Chiến lược B — Actor job/service được cấp riêng:** worker được cấu hình identity và chỉ đặt nó trong một **trusted execution boundary**. Không tự fallback mọi request thiếu authentication sang cùng một service account.
+**Strategy B — Dedicated job/service actor:** the worker is configured with an identity and sets it strictly within a **trusted execution boundary**. Never fall back to a shared service account for unauthenticated requests.
 
-**Chiến lược C — Hai trường domain riêng:** lưu `initiatedBy` (user khởi xướng) và `executedBy` (service thi hành), nếu một `@LastModifiedBy` không đủ biểu đạt chuỗi ủy quyền.
+**Strategy C — Two dedicated domain fields:** store `initiatedBy` (initiating user) and `executedBy` (executing service) when a single `@LastModifiedBy` cannot capture the delegation chain.
 
-### Ví dụ actor từ Reactor Context cho **job được kiểm soát**
+### Example actor from Reactor Context for a **controlled job**
 
-Một test/worker có thể dùng một key context nội bộ:
+A test/worker can define an internal context key:
 
 ```java
 public final class JobAuditContext {
@@ -604,7 +604,7 @@ public final class JobAuditContext {
 }
 ```
 
-Provider dành riêng cho **trusted job pipeline**:
+Provider dedicated to a **trusted job pipeline**:
 
 ```java
 @Bean("jobReactiveAuditor")
@@ -617,7 +617,7 @@ ReactiveAuditorAware<String> jobReactiveAuditor() {
 }
 ```
 
-Trong một worker đã được xác thực và authorize:
+Inside an authenticated and authorized worker:
 
 ```java
 return orderRepository.save(order)
@@ -629,9 +629,9 @@ return orderRepository.save(order)
     );
 ```
 
-**Quan trọng:** đây là **một phương án riêng cho trusted job**, không phải một cơ chế bảo mật tổng quát. Ai có quyền tạo publisher/context phải được giới hạn; nếu actor string đến từ payload public chưa xác thực thì người gửi có thể giả danh. Không bật đồng thời auditor này và security auditor rồi để hạ tầng chọn ngẫu nhiên. Có thể dùng hai application contexts/entrypoints với cấu hình riêng hoặc một policy actor thống nhất đã được kiểm soát.
+**Important:** this is a **dedicated approach for trusted jobs**, not a general security mechanism. Who can construct the publisher/context must be restricted; if the actor string originates from an unauthenticated public payload, senders can spoof identities. Do not enable both this auditor and the security auditor at once and let infrastructure guess between them. Use separate application contexts/entrypoints with distinct configurations or one unified, controlled actor policy.
 
-## 16. Không dùng ThreadLocal hoặc mutable singleton làm auditor reactive
+## 16. Never use ThreadLocal or mutable singletons as a reactive auditor
 
 Anti-pattern:
 
@@ -639,7 +639,7 @@ Anti-pattern:
 @Component
 public class UnsafeReactiveAuditor implements ReactiveAuditorAware<String> {
 
-    // KHÔNG AN TOÀN: dùng chung cho mọi request.
+    // UNSAFE: shared across all requests.
     private String currentUser;
 
     public void setCurrentUser(String value) {
@@ -653,25 +653,25 @@ public class UnsafeReactiveAuditor implements ReactiveAuditorAware<String> {
 }
 ```
 
-Với hai request đồng thời, request B có thể thay `currentUser` sau khi request A tạo `Mono` nhưng trước khi auditing của A được thực thi. Hậu quả: audit actor sai, khó phát hiện qua unit test đơn luồng.
+With two concurrent requests, Request B can overwrite `currentUser` after Request A builds its `Mono` but before A's auditing executes. Result: wrong audit actor, hard to catch in single-threaded unit tests.
 
-Dùng `ReactiveSecurityContextHolder` hoặc một Reactor Context key chỉ được gắn tại trusted boundary. Không dùng static mutable field để truyền actor, tenant, request ID hoặc principal.
+Use `ReactiveSecurityContextHolder` or a Reactor Context key attached strictly at a trusted boundary. Never use static mutable fields to pass actor, tenant, request ID, or principal.
 
-### Không dùng block() trong auditor
+### Never use block() inside an auditor
 
-Đoạn sau nên tránh:
+Avoid code like:
 
 ```java
-// Anti-pattern: biến reactive lookup thành blocking.
+// Anti-pattern: turning a reactive lookup into a blocking call.
 String user = remoteReactiveUserService.findUser().block();
 return Mono.justOrEmpty(user);
 ```
 
-Nó có thể block event loop, tăng latency và gây deadlock trong một số cách chạy. Nếu cần xác thực hoặc nạp user từ hệ thống khác, nên thực hiện ở security/service layer với timeout, error handling, phân quyền rồi truyền identity ổn định theo context. Auditor nên nhẹ, xác định và không có side effect nghiệp vụ.
+This can block the event loop, inflate latency, and trigger deadlocks under certain schedulers. If authenticating or loading user details from another service is needed, perform it in the security/service layer with timeouts, error handling, and authorization, then pass a stable identity via context. Auditors should be lightweight, deterministic, and free of business side effects.
 
-## 17. Một publisher có thể được subscribe nhiều lần
+## 17. A publisher can be subscribed multiple times
 
-Ví dụ:
+Example:
 
 ```java
 Mono<OrderDocument> saving = reactiveOrderRepository.save(order);
@@ -680,30 +680,30 @@ Mono<OrderDocument> first = saving;
 Mono<OrderDocument> second = saving;
 ```
 
-Nếu cả hai được subscribe riêng, có thể xảy ra **hai lần thực thi đường save** (tùy cách tạo publisher, retry và ngữ nghĩa API). Không nên nghĩ việc dùng cùng biến `saving` biến thao tác ghi thành một “transaction exactly once”.
+If both are subscribed separately, **two executions of the save path** may happen (depending on publisher construction, retries, and API semantics). Never assume reusing the `saving` variable turns the write into an “exactly-once transaction.”
 
-Tương tự:
+Similarly:
 
 ```java
 reactiveOrderRepository.save(order)
     .retry(2);
 ```
 
-`retry(2)` có thể **resubscribe** khi upstream lỗi. Một lần timeout có thể xảy ra sau khi server đã ghi nhưng client chưa nhận được kết quả; callback/auditor có thể được gọi lại trong lần thử tiếp theo.
+`retry(2)` can **resubscribe** on upstream errors. A timeout can occur after the server already persisted the write while the client missed the response; callbacks/auditors may run again on the next attempt.
 
-**Hệ quả cho auditing:**
+**Implications for auditing:**
 
-- `lastModifiedAt` có thể được tính lại ở retry khác.
-- Actor có thể được lấy lại từ Reactor context.
-- `@Version`/CAS của entity có thể đã cũ hoặc mutation ở server đã thành công chưa rõ kết quả.
-- Không sử dụng việc auditor được gọi như bằng chứng save đã commit.
-- Không gửi email, thanh toán hoặc broker message từ auditor/callback.
+- `lastModifiedAt` may be recomputed on another retry attempt.
+- The actor may be re-read from the Reactor context.
+- `@Version`/CAS on the entity may now be stale, or the server mutation already succeeded with unknown outcome.
+- Never treat the auditor having run as proof the save committed.
+- Never send emails, payments, or broker messages from auditors/callbacks.
 
-### Retry CAS đúng cách
+### Retrying CAS properly
 
-Với optimistic locking conflict, quy trình đúng là **load lại → kiểm tra domain và quyền → áp dụng command → save**, không lặp mãi cùng một entity/version cũ.
+On optimistic locking conflicts, the right flow is **reload → check domain and permissions → apply command → save**, never repeating the exact same stale entity/version.
 
-Phác thảo:
+Sketch:
 
 ```java
 Mono<OrderDocument> attempt =
@@ -713,7 +713,7 @@ Mono<OrderDocument> attempt =
                 new IllegalArgumentException("Order not found")
             ))
             .flatMap(current -> {
-                requireCanConfirm(current); // domain guard tự định nghĩa
+                requireCanConfirm(current); // custom domain guard
                 current.setStatus("CONFIRMED");
                 return orders.save(current);
             })
@@ -729,11 +729,11 @@ return attempt.retryWhen(
 );
 ```
 
-Đoạn này là **mẫu trong service**, cần định nghĩa `requireCanConfirm` và quản lý authorization, exception translation, retry policy. Không retry mọi lỗi hạ tầng/permission/validation; không làm side effect ngoài DB trong nhánh có thể được chạy lại.
+This is a **service-layer pattern**, requiring `requireCanConfirm`, authorization checks, exception translation, and a retry policy. Do not retry infrastructure/permission/validation errors indiscriminately; avoid non-DB side effects in code blocks that can re-execute.
 
-## 18. Cách kiểm tra dữ liệu auditing sau create và update
+## 18. How to inspect auditing data after create and update
 
-Ví dụ đầu ra mong đợi với `modifyOnCreate=true` và actor Alice:
+Expected output with `modifyOnCreate=true` and actor Alice:
 
 ```json
 {
@@ -746,7 +746,7 @@ Ví dụ đầu ra mong đợi với `modifyOnCreate=true` và actor Alice:
 }
 ```
 
-Sau khi Bob cập nhật `status=CONFIRMED`:
+After Bob updates `status=CONFIRMED`:
 
 ```json
 {
@@ -759,15 +759,15 @@ Sau khi Bob cập nhật `status=CONFIRMED`:
 }
 ```
 
-JSON ở đây là **minh họa ngữ nghĩa**, không phải hợp đồng converter thời gian bắt buộc phải lưu chuỗi ISO. Custom conversions hoặc release khác có thể lưu date ở dạng số/định dạng khác. Trong test, đối chiếu representation thực tế thay vì luôn dùng `getString("createdAt")`.
+This JSON is a **semantic illustration**, not a contract forcing temporal converters to emit ISO strings. Custom conversions or different releases may serialize dates as numbers or other formats. In tests, inspect the actual stored representation rather than always assuming `getString("createdAt")`.
 
-**Created fields nên giữ nguyên khi update.** Nếu một mapper tự gán lại `createdBy` hoặc mất `@Version` khi dựng entity từ DTO, auditing có thể nhận diện nhầm tạo/cập nhật.
+**Created fields must stay intact across updates.** If a mapper overwrites `createdBy` or drops `@Version` when building an entity from a DTO, auditing can misdetect creation vs. update.
 
-## 19. Test đơn vị ReactiveAuditorAware: có và không có principal
+## 19. Unit testing ReactiveAuditorAware: with and without a principal
 
-Giả sử bean auditor ở mục 8 được khai báo trong class `ReactiveSecurityAuditorConfiguration`.
+Assume the auditor bean from section 8 is declared in `ReactiveSecurityAuditorConfiguration`.
 
-Test có Authentication được thiết lập trong Reactor context:
+Test with `Authentication` placed in the Reactor context:
 
 ```java
 package example.shop.config;
@@ -816,21 +816,21 @@ class ReactiveSecurityAuditorTest {
 }
 ```
 
-Trong cùng package, test có thể truy cập bean method package-private. Nếu tổ chức package khác, tạo một provider class có API test phù hợp hoặc kiểm tra thông qua Spring test context.
+In the same package, tests can call package-private bean methods. For other package layouts, extract an accessible provider class or test via a Spring test context.
 
-Dùng `UsernamePasswordAuthenticationToken` constructor **có authorities** ở ví dụ để tạo token có trạng thái authenticated cho test; không dùng constructor hai tham số nếu cần `isAuthenticated=true`.
+Use the `UsernamePasswordAuthenticationToken` constructor **with authorities** in the example so the token starts authenticated; do not use the two-argument constructor if `isAuthenticated=true` is required.
 
-### Test anonymous
+### Testing anonymous users
 
-Tạo `AnonymousAuthenticationToken` hợp lệ và gắn bằng `contextWrite(...)`; assert publisher rỗng. Điều này phát hiện việc chỉ lọc `isAuthenticated()` nhưng vô tình chấp nhận anonymous principal.
+Create a valid `AnonymousAuthenticationToken` and attach it via `contextWrite(...)`; assert the publisher completes empty. This catches filters that only check `isAuthenticated()` and accidentally accept anonymous principals.
 
-**Chú ý isolation:** nếu test framework đã gắn SecurityContext trên Reactor context, test “missing” cần chạy trong một publisher/context độc lập. Không coi một unit test xác nhận actor là đủ để chứng minh endpoint đã authorize user.
+**Isolation note:** if a test harness attaches a `SecurityContext` on the Reactor context, the “missing” test must run in an isolated publisher/context. Never treat a unit test verifying the auditor alone as proof that an endpoint authorizes users.
 
-## 20. Test cấu hình auditing bằng DateTimeProvider kiểm soát được
+## 20. Testing auditing configuration with a controllable DateTimeProvider
 
-Để không viết test phụ thuộc `Instant.now()`, tạo một clock cho test.
+To avoid tests depending on `Instant.now()`, create a test clock.
 
-Ví dụ nguồn test:
+Test source example:
 
 ```java
 package example.shop.test;
@@ -858,7 +858,7 @@ public final class MutableAuditClock {
 }
 ```
 
-Cấu hình test riêng cho reactive auditing:
+Dedicated test configuration for reactive auditing:
 
 ```java
 import org.springframework.boot.test.context.TestConfiguration;
@@ -886,21 +886,21 @@ public class ReactiveAuditingTestConfiguration {
 }
 ```
 
-Trong test context, **không kích hoạt đồng thời cấu hình auditing production và cấu hình test** nếu cả hai cùng đăng ký auditing không chủ đích. Cần thiết kế context riêng hoặc override cấu hình một cách rõ ràng. Test config ở trên dùng bean `securityReactiveAuditor` đã định nghĩa ở mục 8, vì vậy phải import/scan bean đó.
+In the test context, **never activate both production auditing configuration and test configuration simultaneously** if both register auditing unintentionally. Design an isolated context or override cleanly. The test config above references `securityReactiveAuditor` defined in section 8, so ensure that bean is imported/scanned.
 
-Một `MutableAuditClock` được chia sẻ giữa các test chạy parallel có thể gây trộn thời điểm; cô lập test hoặc không parallelize nhóm test này.
+A shared `MutableAuditClock` across parallel tests can mix timestamps; isolate tests or disable parallelism for that test group.
 
-## 21. Integration test: Alice tạo, Bob cập nhật
+## 21. Integration test: Alice creates, Bob updates
 
-Giả sử integration test có:
+Suppose the integration test has:
 
 - Couchbase test bucket `shop`, scope `commerce`, collection `orders`.
-- `ReactiveOrderRepository` từ Spring context.
-- `MutableAuditClock`/`ReactiveAuditorAware<String>` đã đăng ký đúng.
-- Couchbase Java SDK `Cluster` để đọc dữ liệu độc lập.
-- JUnit/StepVerifier và các static assertions cần thiết.
+- `ReactiveOrderRepository` from the Spring context.
+- `MutableAuditClock`/`ReactiveAuditorAware<String>` properly registered.
+- Couchbase Java SDK `Cluster` for independent verification reads.
+- JUnit/`StepVerifier` and required static assertions.
 
-Ví dụ khung test:
+Test skeleton example:
 
 ```java
 import java.time.Instant;
@@ -982,18 +982,18 @@ class ReactiveOrderAuditingIT {
 }
 ```
 
-Đây là **khung integration test**, không phải một test chạy độc lập chỉ với đoạn code này; cần Spring Boot test context, Couchbase test server, cấu hình repository, security auditor bean, fixture, cleanup và các imports của entity/clock.
+This is an **integration test skeleton**, not a standalone runnable test with just this snippet; it needs a Spring Boot test context, Couchbase test server, repository configuration, security auditor bean, fixtures, cleanup, and entity/clock imports.
 
-### Điều kiện để test đủ mạnh
+### Conditions for a strong test
 
-- Gieo dữ liệu riêng mỗi test bằng ID ngẫu nhiên.
-- Test cả `findById` và query/Template nếu ứng dụng thực dùng chúng.
-- Khi test actor đồng thời, **không dùng cùng một mutable clock đang đổi giá trị giữa hai publisher**; dùng clock cố định hoặc định nghĩa context riêng.
-- Không chỉ assert entity được phát ra bởi publisher; đối chiếu KV trên server bằng SDK.
+- Seed isolated data per test using random IDs.
+- Test both `findById` and queries/Templates if the app actually uses them.
+- When testing concurrent actors, **never use a single mutable clock changing values between two publishers**; use a fixed clock or isolated contexts.
+- Do not assert only the entity emitted by the publisher; verify KV state on the server via the SDK.
 
-## 22. Oracle độc lập: kiểm tra JSON tại đúng collection
+## 22. Independent oracle: inspecting JSON in the right collection
 
-Sau test create/update, dùng Java SDK ngoài reactive pipeline:
+After the create/update test, use the Java SDK outside the reactive pipeline:
 
 ```java
 var result = sdkCluster.bucket("shop")
@@ -1007,15 +1007,15 @@ assertEquals("user:alice", json.getString("createdBy"));
 assertEquals("user:bob", json.getString("lastModifiedBy"));
 ```
 
-Vì đây là lệnh SDK blocking trong **một test method** sau khi StepVerifier đã hoàn tất, nó có thể được chấp nhận cho mục đích đối chiếu. Không gọi SDK blocking tương tự trong reactive `map/flatMap` của production event loop.
+Because this is a blocking SDK call inside **a test method** after `StepVerifier` finishes, it is acceptable for verification. Never make similar blocking SDK calls inside reactive `map/flatMap` operators on the production event loop.
 
-Trường `@Version` ánh xạ **CAS**; metadata CAS không phải một field JSON bình thường. Có thể so sánh `result.cas()` với version của entity được materialize từ Spring Data, theo đặc tả version dùng.
+The `@Version` field maps **CAS**; CAS metadata is not a regular JSON field. You can compare `result.cas()` against the version materialized by Spring Data according to your version specification.
 
-**Vì sao cần oracle độc lập?** Nếu cả `repository.save` và `repository.findById` cùng cấu hình nhầm sang `shop.archive.orders`, test save/find có thể vẫn pass. SDK đọc trực tiếp `shop.commerce.orders` sẽ phát hiện sai namespace.
+**Why use an independent oracle?** If both `repository.save` and `repository.findById` are misconfigured to point at `shop.archive.orders`, save/find tests may still pass. Direct SDK reads from `shop.commerce.orders` immediately catch namespace mismatches.
 
-## 23. Test concurrency: hai request không được trộn actor
+## 23. Concurrency test: two requests must never mix actors
 
-Một test phản ánh giá trị lớn nhất của ReactiveAuditorAware:
+A test showcasing the core value of `ReactiveAuditorAware`:
 
 ```text
 Publisher A:
@@ -1026,12 +1026,12 @@ Publisher B:
   id=order::B
   Reactor authentication=user:bob
 
-Cả hai chạy đồng thời:
+Both run concurrently:
   saved(order::A).createdBy == user:alice
   saved(order::B).createdBy == user:bob
 ```
 
-Phác thảo:
+Sketch:
 
 ```java
 Mono<OrderDocument> a =
@@ -1058,21 +1058,21 @@ StepVerifier.create(Mono.zip(a, b))
     .verifyComplete();
 ```
 
-Cần đặt trong test có `orders` và `auth` đã định nghĩa. `Mono.zip` tạo subscription cho hai nhánh và có thể chạy chúng cùng thời điểm. Với test concurrency tin cậy, kiểm tra cả raw JSON và có thể tạo nhiều vòng stress theo giới hạn CI.
+Place this in a test where `orders` and `auth` are defined. `Mono.zip` subscribes to both branches and can execute them concurrently. For reliable concurrency tests, inspect raw JSON too and consider stress iterations within CI limits.
 
-Không dùng một biến `currentActor` global để kết luận test an toàn; hãy assert actor từ từng subscriber context.
+Never use a global `currentActor` variable and claim concurrency safety; assert actors per subscriber context.
 
-## 24. Kiểm thử lỗi: auditor empty, CAS conflict và callback chạy lại
+## 24. Error testing: empty auditor, CAS conflicts, and callback re-execution
 
-Ba ca kiểm thử khác nhau:
+Three distinct test cases:
 
-**Ca 1: thiếu principal.** Nếu business policy yêu cầu user, service cần trả lỗi authorization trước save. Nếu cho phép actor rỗng, audit fields “By” có thể null; test kết quả đúng contract.
+**Case 1: missing principal.** When business policy requires a user, the service must return an authorization error before saving. If empty actors are allowed, “By” audit fields remain null; assert matching contract behavior.
 
-**Ca 2: CAS conflict.** Hai publisher đọc cùng document/CAS. Writer A save trước; writer B save stale và phải bị từ chối theo semantics optimistic locking. Không suy rằng callback đã điền `lastModifiedBy=bob` là Bob đã cập nhật thành công.
+**Case 2: CAS conflict.** Two publishers read the same document/CAS. Writer A saves first; Writer B saves stale data and must be rejected under optimistic locking semantics. Never infer from callbacks setting `lastModifiedBy=bob` that Bob updated successfully.
 
-**Ca 3: retry/resubscription.** Nếu command bị retry, ReactiveAuditorAware có thể được gọi lại. Test rằng actor vẫn đến từ đúng Reactor context, normalizer/callback không gửi thông báo ngoài DB, và retry không làm business command lặp thiếu kiểm soát.
+**Case 3: retry/resubscription.** When a command retries, `ReactiveAuditorAware` may be invoked again. Verify the actor still comes from the exact Reactor context, normalizers/callbacks emit no external notifications, and retries do not duplicate business commands unchecked.
 
-### Test CAS conflict phác thảo
+### CAS conflict test sketch
 
 ```java
 Mono<OrderDocument> staleAttempt =
@@ -1092,11 +1092,11 @@ Mono<OrderDocument> staleAttempt =
     });
 ```
 
-Test thật phải có fixture, actor/context, assert kiểu lỗi phù hợp phiên bản và xác nhận status cuối cùng trên server. **Không dùng một publisher hay cùng object reference cho cả hai bản đọc** nếu muốn mô phỏng hai writer; test nên xác minh CAS của hai bản đầu bằng nhau rồi một bản bị stale sau mutation của bản kia.
+Real tests need fixtures, actors/contexts, version-appropriate error assertions, and verification of the final server status. **Never use the same publisher or object reference for both reads** when simulating two writers; verify both initial reads carry identical CAS and one becomes stale after the other's mutation.
 
-## 25. ReactiveCouchbaseTemplate có nhận auditing không?
+## 25. Does ReactiveCouchbaseTemplate receive auditing?
 
-Ví dụ API Template reactive:
+Reactive Template API example:
 
 ```java
 import org.springframework.data.couchbase.core.ReactiveCouchbaseTemplate;
@@ -1109,60 +1109,60 @@ Mono<OrderDocument> persisted =
         .one(order);
 ```
 
-Đây là đường mapping Spring Data nên có thể tham gia lifecycle callbacks/auditing khi Template được cấu hình đúng. **Không chỉ nhìn tên `ReactiveCouchbaseTemplate` mà kết luận mọi Template tùy chỉnh luôn dùng cùng callbacks**. Nếu dự án cấu hình nhiều bucket hoặc tự tạo converter/Template, cần integration test riêng trên đường đó.
+This is a Spring Data mapping path and can participate in lifecycle callbacks/auditing when the Template is configured properly. **Do not assume from the class name `ReactiveCouchbaseTemplate` that every custom Template automatically shares the same callbacks**. If a project configures multiple buckets or manually builds converters/Templates, write dedicated integration tests on those paths.
 
-Nên test hai đường:
+Test both paths:
 
-| Đường | Assertion |
+| Path | Assertion |
 | --- | --- |
-| `ReactiveOrderRepository.save(entity)` | created/modified actor và time đúng. |
-| `ReactiveCouchbaseTemplate.upsertById(...).one(entity)` | Callback/auditing thực sự chạy trong Template cụ thể. |
+| `ReactiveOrderRepository.save(entity)` | Created/modified actor and timestamps are correct. |
+| `ReactiveCouchbaseTemplate.upsertById(...).one(entity)` | Callbacks/auditing actually execute on that specific Template. |
 
-Sự khác nhau giữa `insert`, `replace` và `upsert` cũng ảnh hưởng semantics newness/CAS. Không dùng upsert không điều kiện để thay thế authorization hoặc optimistic locking.
+Differences among `insert`, `replace`, and `upsert` also affect newness/CAS semantics. Never use unconditional upsert to replace authorization or optimistic locking.
 
-## 26. Actor không quyết định tenant hoặc collection
+## 26. Actors do not determine tenants or collections
 
-Một user có thể thuộc nhiều tenant:
+A user may belong to multiple tenants:
 
 ```text
 user:alice -> tenant_acme:WRITE
 user:alice -> tenant_globex:READ
 ```
 
-Nếu hai scope đều có collection tên `orders`:
+If both scopes contain a collection named `orders`:
 
 ```text
 shop.tenant_acme.orders
 shop.tenant_globex.orders
 ```
 
-`ReactiveAuditorAware<String>` chỉ cung cấp actor `user:alice`. Nó **không trả một giấy phép toàn cục** cho cả hai scope.
+`ReactiveAuditorAware<String>` only supplies actor `user:alice`. It **does not grant blanket permission** across both scopes.
 
-Quy trình an toàn:
+Safe workflow:
 
-1. Xác thực principal từ token/session/service identity.
-2. Kiểm tra membership và permission với tenant/document được yêu cầu.
-3. Resolve keyspace từ registry đáng tin.
-4. Chọn repository/Template phù hợp.
-5. Thực hiện business validation.
-6. Save qua Spring Data, để auditing điền metadata từ subscriber context.
-7. Nếu cần event nghiệp vụ, dùng outbox/workflow đáng tin, không gửi trong auditor.
+1. Authenticate principal from token/session/service identity.
+2. Verify membership and permissions on the requested tenant/document.
+3. Resolve keyspace from a trusted registry.
+4. Select the matching repository/Template.
+5. Perform business validation.
+6. Save through Spring Data, letting auditing populate metadata from subscriber context.
+7. If business events are required, use a reliable outbox/workflow rather than sending inside an auditor.
 
-Không suy tenant từ tham số `collection="orders"` của callback; đó không phải full `bucket.scope.collection`, và nhiều tenant có thể dùng cùng collection name.
+Never infer tenant from the callback's `collection="orders"` parameter; that is not the full `bucket.scope.collection`, and multiple tenants can share the same collection name.
 
-## 27. Những đường truy cập bypass auditing reactive
+## 27. Access paths that bypass reactive auditing
 
-| Đường truy cập | ReactiveAuditorAware có tự chạy không? |
+| Access path | Does ReactiveAuditorAware run automatically? |
 | --- | --- |
-| `ReactiveCouchbaseRepository.save(entity)` | Có thể, nếu hạ tầng reactive auditing đã bật và publisher được consume. |
-| `ReactiveCouchbaseTemplate` mapping operations | Có thể, tùy wiring Template/callback. |
-| Couchbase Java SDK `collection.upsert(...)` | **Không** gọi Spring Data auditing callback. |
-| Couchbase Reactive SDK `reactiveCollection.upsert(...)` trực tiếp | **Không** gọi Spring Data auditing callback. |
-| SQL++ `UPDATE/INSERT/MERGE` trực tiếp | **Không** chạy callback Java cho từng document. |
-| Import/ETL/XDCR | Không tự chạy Spring Data callbacks trong JVM ứng dụng. |
-| TTL expiry server-side | Không phải một lần save qua Spring Data. |
+| `ReactiveCouchbaseRepository.save(entity)` | Yes, if reactive auditing is enabled and the publisher is consumed. |
+| `ReactiveCouchbaseTemplate` mapping operations | Yes, depending on Template/callback wiring. |
+| Couchbase Java SDK `collection.upsert(...)` | **Does not** invoke Spring Data auditing callbacks. |
+| Direct Couchbase Reactive SDK `reactiveCollection.upsert(...)` | **Does not** invoke Spring Data auditing callbacks. |
+| Direct SQL++ `UPDATE/INSERT/MERGE` | **Does not** run per-document Java callbacks. |
+| Import/ETL/XDCR | Does not automatically run Spring Data callbacks in the app JVM. |
+| Server-side TTL expiry | Not a save through Spring Data. |
 
-Nếu một worker thực hiện SQL++:
+If a worker executes SQL++:
 
 ```sql
 UPDATE `shop`.`commerce`.`orders` AS o
@@ -1172,151 +1172,150 @@ SET o.status = $newStatus,
     o.lastModifiedAt = $timestamp;
 ```
 
-cần điền `$actorId` từ identity đã kiểm chứng và `$timestamp` theo schema converter để dữ liệu tương thích. Query Service không biết `ReactiveAuditorAware` của ứng dụng. Một SQL++ update cũng không tự áp `@Version`/CAS từ Java entity khi không có điều kiện concurrency tương ứng.
+supply `$actorId` from a verified identity and `$timestamp` in converter-compatible schema so data stays consistent. Query Service knows nothing about your application's `ReactiveAuditorAware`. A SQL++ update also does not enforce `@Version`/CAS from Java entities without explicit concurrency conditions.
 
-## 28. Những lỗi thường gặp và cách khắc phục
+## 28. Common pitfalls and fixes
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Remediation |
 | --- | --- | --- |
-| `@CreatedBy` null trong reactive save | Chưa bật reactive auditing, thiếu bean auditor hoặc context actor rỗng. | Kiểm tra `@EnableReactiveCouchbaseAuditing`, `auditorAwareRef` và subscriber context. |
-| Auditing imperative hoạt động, reactive không | Chỉ dùng `@EnableCouchbaseAuditing`/`AuditorAware`. | Bật reactive annotation, đăng ký `ReactiveAuditorAware`. |
-| Auditor nhận user khác khi concurrent requests | Mutable singleton hoặc ThreadLocal truyền sai. | Dùng Reactor Context/ReactiveSecurityContextHolder. |
-| `Mono.just(user)` ném lỗi khi user null | Reactor cấm null element. | Dùng `Mono.justOrEmpty(...)`. |
-| Anonymous user được ghi làm creator | Chỉ lọc `isAuthenticated`. | Lọc `AnonymousAuthenticationToken` và security policy. |
-| Job luôn ghi `"admin"` | Fallback thiếu phân biệt trusted job/anonymous request. | Cấp service/job identity có kiểm soát. |
-| `createdAt` có nhưng `createdBy` rỗng | Time provider hoạt động nhưng auditor thiếu identity. | Test actor source và principal propagation. |
-| Trường created không được đặt khi ID cấp trước | Entity thiếu `@Version`, bị nhận diện là update. | Thêm/test `@Version` và creation path. |
-| Last-modified chưa có khi create | `modifyOnCreate=false` hoặc thiếu actor/time. | Chọn semantics và test theo cấu hình. |
-| Timestamp tất cả document giống nhau | Test fixed clock lọt production. | Kiểm tra beans/profiles. |
-| Test tạo Mono nhưng không có dữ liệu | Chưa subscribe. | Dùng StepVerifier/WebFlux request để consume. |
-| `block()` trong auditor gây stall | I/O blocking trên event loop. | Lấy principal sẵn có từ context, tách network I/O. |
-| `retry(2)` không giải quyết CAS conflict | Retry cùng entity/version cũ. | Load lại, kiểm tra domain và save có CAS mới. |
-| Callback đã điền lastModifiedBy nhưng save lỗi | Mutation sau callback thất bại. | Dựa vào result/commit, không vào object JVM. |
-| Reactive Template không có auditing | Template tùy chỉnh thiếu callback wiring. | Test từng Template và repository. |
-| SQL++ update không sửa audit fields | DML bypass callbacks JVM. | Set metadata có kiểm soát ở DML/transaction. |
-| Audit actor đúng nhưng dữ liệu ở sai tenant | Auditor không thay thế authorization/routing. | Kiểm tra tenant membership + keyspace trước ghi. |
-| Query SQL++ không thấy document mới | Index/scan consistency chưa bắt kịp. | Dùng KV kiểm tra, đánh giá REQUEST_PLUS nếu cần. |
-| Metadata actor chứa email/token | Identity không được tối thiểu hóa. | Lưu ID ổn định, tránh secret/PII không cần thiết. |
+| `@CreatedBy` null in reactive save | Reactive auditing disabled, missing auditor bean, or empty context actor. | Check `@EnableReactiveCouchbaseAuditing`, `auditorAwareRef`, and subscriber context. |
+| Imperative auditing works, reactive does not | Used only `@EnableCouchbaseAuditing`/`AuditorAware`. | Enable reactive annotation and register `ReactiveAuditorAware`. |
+| Auditor picks another user under concurrent requests | Mutable singleton or broken ThreadLocal propagation. | Use Reactor Context/`ReactiveSecurityContextHolder`. |
+| `Mono.just(user)` throws when user is null | Reactor forbids null elements. | Use `Mono.justOrEmpty(...)`. |
+| Anonymous user recorded as creator | Filtered only `isAuthenticated`. | Filter `AnonymousAuthenticationToken` and check security policy. |
+| Jobs always stamp `"admin"` | Fallback conflates trusted jobs with anonymous requests. | Provision controlled service/job identities. |
+| `createdAt` populated while `createdBy` is empty | Time provider works, auditor lacks identity. | Test actor source and principal propagation. |
+| Created fields missing when ID is pre-assigned | Entity lacks `@Version`, misclassified as update. | Add/test `@Version` and creation path. |
+| Last-modified missing on create | `modifyOnCreate=false` or missing actor/time. | Choose semantics and test against config. |
+| All documents share identical timestamps | Test fixed clock leaked to production. | Inspect beans/profiles. |
+| Test creates Mono but writes nothing | Never subscribed. | Use `StepVerifier`/WebFlux requests to consume. |
+| `block()` inside auditor causes stalls | Blocking I/O on event loop. | Read existing principal from context; keep network I/O outside. |
+| `retry(2)` fails to resolve CAS conflict | Retries the same stale entity/version. | Reload, re-check domain rules, and save with fresh CAS. |
+| Callback set `lastModifiedBy` yet save failed | Mutation after callback failed. | Trust commit outcome, not in-memory JVM state. |
+| Reactive Template lacks auditing | Custom Template missing callback wiring. | Test every Template and repository. |
+| SQL++ update leaves audit fields stale | DML bypasses JVM callbacks. | Set metadata explicitly in DML/transactions. |
+| Audit actor right yet data lands in wrong tenant | Auditor does not replace authorization/routing. | Verify tenant membership + keyspace before write. |
+| SQL++ query misses new document | Index/scan consistency lag. | Verify via KV; evaluate `REQUEST_PLUS` if needed. |
+| Actor metadata contains email/token | Identity not minimized. | Store stable ID; avoid unnecessary secrets/PII. |
 
-## 29. Ma trận kiểm thử trước khi triển khai
+## 29. Pre-deployment test matrix
 
-| Mã | Kịch bản | Điều cần chứng minh |
+| Code | Scenario | What to prove |
 | --- | --- | --- |
-| R01 | Reactive auditor với authenticated principal | Phát đúng `Mono<String>` user ID. |
-| R02 | Không có SecurityContext | Publisher empty hoặc service từ chối theo policy. |
-| R03 | Anonymous token | Không ghi actor ẩn danh như user thật. |
-| R04 | Create entity với `@Version long=0` | Created fields được điền. |
-| R05 | `modifyOnCreate=true` | Last-modified fields cũng có lúc tạo. |
-| R06 | `modifyOnCreate=false` | Semantics create/update đúng. |
-| R07 | Update bởi Bob | Created vẫn là Alice, modified thành Bob. |
-| R08 | Hai subscriber đồng thời | Không trộn actor giữa hai document. |
-| R09 | `publishOn`/scheduler khác | Reactor context được giữ đúng. |
-| R10 | Resubscribe/retry | Không gửi side effect và không ghi actor sai. |
-| R11 | Stale CAS | Mutation lỗi không cập nhật audit metadata trên server. |
-| R12 | Template custom/multi-bucket | Audit callback thực sự chạy ở Template được dùng. |
-| R13 | SQL++ / reactive SDK direct | Không giả định Spring auditing tự chạy. |
-| R14 | Tenant A/B cùng tên collection | Routing/authorization đúng, metadata ở đúng keyspace. |
-| R15 | Job service principal | Actor job đáng tin, không fallback admin cho request. |
-| R16 | DateTimeProvider clock cố định | Timestamp ổn định và đúng kiểu. |
-| R17 | Legacy document thiếu audit fields | Có chiến lược migrate/compatibility. |
-| R18 | SDK oracle | JSON, CAS, actor tại collection thật đúng. |
+| R01 | Reactive auditor with authenticated principal | Emits expected `Mono<String>` user ID. |
+| R02 | Missing `SecurityContext` | Empty publisher or service rejection per policy. |
+| R03 | Anonymous token | Anonymous actor never recorded as real user. |
+| R04 | Create entity with `@Version long=0` | Created fields populated. |
+| R05 | `modifyOnCreate=true` | Last-modified fields also populated on creation. |
+| R06 | `modifyOnCreate=false` | Create/update semantics hold. |
+| R07 | Update by Bob | Created remains Alice, modified becomes Bob. |
+| R08 | Two concurrent subscribers | No actor mixing across documents. |
+| R09 | `publishOn`/different scheduler | Reactor context preserved properly. |
+| R10 | Resubscribe/retry | No external side effects and no wrong actor recorded. |
+| R11 | Stale CAS | Failed mutation does not update server audit metadata. |
+| R12 | Custom/multi-bucket Template | Audit callback runs on the actual Template used. |
+| R13 | Direct SQL++ / reactive SDK | No assumption Spring auditing runs automatically. |
+| R14 | Tenant A/B sharing collection name | Routing/authorization right, metadata in right keyspace. |
+| R15 | Job service principal | Trusted job actor used, never falling back to admin for requests. |
+| R16 | Fixed `DateTimeProvider` clock | Stable timestamps of expected type. |
+| R17 | Legacy documents missing audit fields | Migration/compatibility strategy in place. |
+| R18 | SDK oracle | JSON, CAS, and actor verified in real collection. |
 
-Dùng Couchbase test instance/Testcontainers trong môi trường test, ID duy nhất và cleanup phù hợp. Không dùng production bucket chỉ để chạy validation lifecycle.
+Use a Couchbase test instance/Testcontainers in test environments with unique IDs and proper cleanup. Never run lifecycle validation against a production bucket.
 
-## 30. Câu hỏi vận dụng
+## 30. Applied questions
 
-**Câu 1.** Vì sao `ReactiveAuditorAware<T>` trả `Mono<T>` thay vì `Optional<T>`?
+**Question 1.** Why does `ReactiveAuditorAware<T>` return `Mono<T>` instead of `Optional<T>`?
 
-**Đáp án:** API reactive cần cung cấp actor theo ngữ cảnh subscriber mà không block; `Mono<T>` cho phép lấy identity tại thời điểm pipeline được subscribe. `Optional<T>` là giao ước của auditor imperative.
+**Answer:** Reactive APIs must resolve the actor from the subscriber context without blocking; `Mono<T>` fetches identity when the pipeline is subscribed. `Optional<T>` is the imperative auditor contract.
 
-**Câu 2.** Chỉ có `@EnableCouchbaseAuditing` có đủ để auditing qua `ReactiveCouchbaseRepository` không?
+**Question 2.** Is `@EnableCouchbaseAuditing` alone enough for auditing via `ReactiveCouchbaseRepository`?
 
-**Đáp án:** Không nên mặc định. Reactive có annotation `@EnableReactiveCouchbaseAuditing` và nguồn `ReactiveAuditorAware` riêng; phải cấu hình và test đường reactive cụ thể.
+**Answer:** Do not assume so. Reactive has its own `@EnableReactiveCouchbaseAuditing` annotation and `ReactiveAuditorAware` SPI; configure and test the reactive path explicitly.
 
-**Câu 3.** Có nên dùng `SecurityContextHolder.getContext()` trong reactive auditor không?
+**Question 3.** Should `SecurityContextHolder.getContext()` be used inside a reactive auditor?
 
-**Đáp án:** Không nên dựa vào ThreadLocal; dùng `ReactiveSecurityContextHolder.getContext()` và Reactor Context khi xử lý reactive pipeline.
+**Answer:** Do not rely on `ThreadLocal`; use `ReactiveSecurityContextHolder.getContext()` and Reactor Context for reactive pipelines.
 
-**Câu 4.** Vì sao `isAuthenticated()` chưa đủ để xác định user thật?
+**Question 4.** Why is `isAuthenticated()` insufficient to confirm a real user?
 
-**Đáp án:** Một `AnonymousAuthenticationToken` có thể được đánh dấu authenticated. Cần lọc anonymous và kiểm tra principal theo policy.
+**Answer:** An `AnonymousAuthenticationToken` can be marked authenticated. Filter out anonymous tokens and check principals per policy.
 
-**Câu 5.** Khi không có actor hợp lệ, `getCurrentAuditor()` nên trả `null` hay `Mono.empty()`?
+**Question 5.** When no valid actor exists, should `getCurrentAuditor()` return `null` or `Mono.empty()`?
 
-**Đáp án:** `Mono.empty()` hoặc lỗi theo contract. Không trả `null` publisher.
+**Answer:** `Mono.empty()` or an error per contract. Never return a `null` publisher.
 
-**Câu 6.** Đã cấu hình auditing reactive nhưng chỉ tạo `Mono<OrderDocument> saved = repository.save(order)`. Có chứng minh DB đã được ghi không?
+**Question 6.** Reactive auditing is configured and code creates `Mono<OrderDocument> saved = repository.save(order)`. Does that prove DB persistence?
 
-**Đáp án:** Chưa. Cần subscriber/StepVerifier hoặc WebFlux runtime consume publisher và xác minh kết quả.
+**Answer:** Not yet. A subscriber/`StepVerifier` or WebFlux runtime must consume the publisher and verify the outcome.
 
-**Câu 7.** Hai user save đồng thời trên scheduler khác nhau, làm sao tránh trộn actor?
+**Question 7.** Two users save concurrently across different schedulers—how do you prevent actor mix-ups?
 
-**Đáp án:** Lấy identity từ Reactor subscriber context (ReactiveSecurityContextHolder), không dùng biến singleton/ThreadLocal mutable.
+**Answer:** Resolve identity from the Reactor subscriber context (`ReactiveSecurityContextHolder`), never from mutable singletons or `ThreadLocal`s.
 
-**Câu 8.** `dateTimeProviderRef` của annotation reactive trỏ tới SPI nào?
+**Question 8.** Which SPI does `dateTimeProviderRef` on the reactive annotation reference?
 
-**Đáp án:** `DateTimeProvider` của Spring Data Commons; còn `auditorAwareRef` chọn bean `ReactiveAuditorAware`.
+**Answer:** Spring Data Commons' `DateTimeProvider`; `auditorAwareRef` selects the `ReactiveAuditorAware` bean.
 
-**Câu 9.** `@Version` có ý nghĩa gì trong Couchbase reactive auditing?
+**Question 9.** What role does `@Version` play in Couchbase reactive auditing?
 
-**Đáp án:** Giúp phân biệt entity mới/cũ và mang CAS cho optimistic locking, đặc biệt quan trọng với ID được cấp trước. Không tăng version như bộ đếm.
+**Answer:** It distinguishes new vs. existing entities and carries CAS for optimistic locking, especially critical with pre-assigned IDs. Never increment version like a counter.
 
-**Câu 10.** Một SDK reactive client ghi JSON trực tiếp có tự chạy `ReactiveAuditorAware` không?
+**Question 10.** Does a direct reactive SDK JSON write automatically trigger `ReactiveAuditorAware`?
 
-**Đáp án:** Không. Nó bypass Spring Data lifecycle; nguồn actor/time cần được xử lý ở đường SDK đó.
+**Answer:** No. It bypasses the Spring Data lifecycle; actor/timestamps must be supplied on that SDK path.
 
-**Câu 11.** LastModifiedBy đã được đặt trong entity nhưng save thất bại CAS. Có thể coi actor đã update thành công không?
+**Question 11.** `lastModifiedBy` was populated on the entity, yet the save failed with a CAS error. Can the actor be considered to have updated successfully?
 
-**Đáp án:** Không. Auditing callback có thể chạy trước mutation; chỉ trạng thái commit trên server xác nhận thành công.
+**Answer:** No. Auditing callbacks can run prior to the mutation; only committed server state confirms success.
 
-**Câu 12.** Vì sao không dùng `createdBy` để quyết định tenant được phép truy cập?
+**Question 12.** Why shouldn't `createdBy` decide which tenant can be accessed?
 
-**Đáp án:** Nó chỉ ghi actor hiện hành, không thay membership/authorization và không mang đầy đủ bucket.scope.collection.
+**Answer:** It only records the current actor; it does not replace membership/authorization checks and does not carry full `bucket.scope.collection` context.
 
-## 31. Checklist code review
+## 31. Code review checklist
 
-- [ ] Đã xác định phiên bản Spring Data Couchbase và Commons đang resolve.
-- [ ] Bật `@EnableReactiveCouchbaseAuditing` cho đường reactive trong đúng context.
-- [ ] Không có hai auditing configuration chồng lấn không chủ đích.
-- [ ] Bean `ReactiveAuditorAware<T>` có generic type khớp `@CreatedBy/@LastModifiedBy`.
-- [ ] `getCurrentAuditor()` trả `Mono<T>`, không trả null hoặc block.
-- [ ] `auditorAwareRef` chọn đúng bean khi có nhiều auditor.
-- [ ] `DateTimeProvider` được cấu hình đúng và không gọi blocking I/O.
-- [ ] `modifyOnCreate` và `setDates` phù hợp contract auditing.
-- [ ] Entity có `@Version` để nhận diện creation với ID được cấp trước.
-- [ ] User ID lấy từ principal đã xác thực, ưu tiên ID ổn định.
-- [ ] Loại anonymous authentication và actor rỗng đúng policy.
-- [ ] Không lưu raw JWT, secret hoặc password trong audit metadata.
-- [ ] Job/consumer có service identity hoặc initiatedBy/executedBy rõ ràng.
-- [ ] Không dùng static singleton/ThreadLocal mutable làm nguồn actor reactive.
-- [ ] Reactor SecurityContext được truyền vào đúng subscriber.
-- [ ] Service tự thực hiện authorization/tenant scoping trước DB.
-- [ ] Không tự subscribe hoặc block trong service/reactive auditor.
-- [ ] Retry/CAS conflict có reload/revalidate giới hạn; không có side effect ngoài DB trong auditor.
-- [ ] Repo và `ReactiveCouchbaseTemplate` tùy chỉnh đều được test callback/auditing.
-- [ ] SQL++, SDK direct, ETL có chính sách audit riêng.
-- [ ] Chỉ số timestamp là audit của save, không phải event history/TTL.
-- [ ] Kiểm thử create/update bằng hai actor và clock điều khiển được.
-- [ ] Có test anonymous, missing context và concurrent principals.
-- [ ] Đọc JSON/CAS trực tiếp bằng SDK tại đúng `bucket.scope.collection`.
-- [ ] Không dựa vào việc object trong JVM có audit fields để kết luận mutation đã commit.
+- [ ] Verified resolved Spring Data Couchbase and Commons versions.
+- [ ] Enabled `@EnableReactiveCouchbaseAuditing` for reactive paths in the right context.
+- [ ] No unintended overlapping auditing configurations.
+- [ ] `ReactiveAuditorAware<T>` bean generic type matches `@CreatedBy/@LastModifiedBy`.
+- [ ] `getCurrentAuditor()` returns `Mono<T>`, never null and never blocking.
+- [ ] `auditorAwareRef` selects the exact bean when multiple auditors exist.
+- [ ] `DateTimeProvider` configured cleanly with no blocking I/O.
+- [ ] `modifyOnCreate` and `setDates` match auditing contracts.
+- [ ] Entities have `@Version` for creation detection with pre-assigned IDs.
+- [ ] User ID derived from authenticated principal, preferring stable IDs.
+- [ ] Anonymous authentication rejected and empty actors handled per policy.
+- [ ] No raw JWTs, secrets, or passwords stored in audit metadata.
+- [ ] Jobs/consumers use explicit service identities or `initiatedBy`/`executedBy`.
+- [ ] No static singletons or mutable `ThreadLocal`s used as reactive actor sources.
+- [ ] Reactor `SecurityContext` propagated to the right subscriber.
+- [ ] Services enforce authorization and tenant scoping before DB operations.
+- [ ] No self-subscription or blocking inside services or reactive auditors.
+- [ ] Retry/CAS conflict logic reloads/revalidates within bounds; no non-DB side effects in auditors.
+- [ ] Repositories and custom `ReactiveCouchbaseTemplate` instances tested for callbacks/auditing.
+- [ ] SQL++, direct SDK, and ETL paths have dedicated audit policies.
+- [ ] Timestamps treated strictly as save audit metadata, not event history or TTL.
+- [ ] Create/update tested with two actors and a controllable clock.
+- [ ] Tests cover anonymous users, missing context, and concurrent principals.
+- [ ] JSON/CAS verified directly via SDK in the exact `bucket.scope.collection`.
+- [ ] Committed state never inferred merely from JVM objects having audit fields populated.
 
-## Kết luận
+## Conclusion
 
-**`@EnableReactiveCouchbaseAuditing` bật hạ tầng auditing dành cho pipeline reactive; `ReactiveAuditorAware<T>` cung cấp actor dưới dạng `Mono<T>` trong ngữ cảnh subscriber.** Đây là cách đúng để giữ identity nhất quán khi Reactor chuyển scheduler hoặc nhiều yêu cầu cùng thực thi.
+**`@EnableReactiveCouchbaseAuditing` enables auditing infrastructure for reactive pipelines; `ReactiveAuditorAware<T>` supplies the actor as a `Mono<T>` within the subscriber context.** This is the right pattern for keeping identities consistent when Reactor switches schedulers or executes many concurrent requests.
 
-Cấu hình thành công phải kết hợp entity có `@Version` và bốn audit annotations, một bean auditor đáng tin được chọn bằng `auditorAwareRef`, `DateTimeProvider` phù hợp, và Spring Security Reactor context hoặc trusted job context. Auditing không thay thế authorization, CAS, TTL, transaction hay audit trail bất biến. Hãy chứng minh bằng **StepVerifier + integration test + SDK oracle tại đúng bucket.scope.collection**, đồng thời kiểm tra những đường truy cập bypass Spring Data callbacks.
+A solid configuration combines an entity with `@Version` and the four audit annotations, a trusted auditor bean selected via `auditorAwareRef`, a clean `DateTimeProvider`, and a Spring Security Reactor context or trusted job context. Auditing does not replace authorization, CAS, TTL, transactions, or an immutable audit trail. Prove correctness with **`StepVerifier` + integration tests + an SDK oracle in the exact `bucket.scope.collection`**, while accounting for access paths that bypass Spring Data callbacks.
 
-## Tài liệu tham khảo
+## References
 
-1. [Spring Data Couchbase 6.1 — EnableReactiveCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): `auditorAwareRef`, `dateTimeProviderRef`, `setDates`, `modifyOnCreate` và cấu hình reactive.
-2. [Spring Data Commons — ReactiveAuditorAware Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html): chữ ký `Mono<T> getCurrentAuditor()`.
-3. [Spring Data Commons — Auditing Reference](https://docs.spring.io/spring-data/commons/reference/auditing.html): bốn auditing annotations, `ReactiveAuditorAware` và ví dụ Spring Security.
-4. [Spring Data Couchbase 6.1 — ReactiveAuditingEntityCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/ReactiveAuditingEntityCallback.html): callback auditing reactive, `ReactiveBeforeConvertCallback` và `ReactiveAfterConvertCallback`.
-5. [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`, CAS và yêu cầu để creation auditing nhận diện đúng.
-6. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): checkpoint callbacks, thứ tự và sự khác nhau giữa imperative/reactive.
-7. [Spring Security — ReactiveSecurityContextHolder Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html): security context trong Reactor.
-8. [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): reactive fluent operations và mapping/template.
-9. [Project Reactor — Context Reference](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): ngữ cảnh per-subscriber, `contextWrite`, `deferContextual`.
-10. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, KV mutation, direct SDK và cách đọc document thực tế.
-
+1. [Spring Data Couchbase 6.1 — EnableReactiveCouchbaseAuditing Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/repository/auditing/EnableReactiveCouchbaseAuditing.html): `auditorAwareRef`, `dateTimeProviderRef`, `setDates`, `modifyOnCreate`, and reactive configuration.
+2. [Spring Data Commons — ReactiveAuditorAware Javadoc](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/ReactiveAuditorAware.html): `Mono<T> getCurrentAuditor()` signature.
+3. [Spring Data Commons — Auditing Reference](https://docs.spring.io/spring-data/commons/reference/auditing.html): the four auditing annotations, `ReactiveAuditorAware`, and Spring Security examples.
+4. [Spring Data Couchbase 6.1 — ReactiveAuditingEntityCallback Javadoc](https://docs.spring.io/spring-data/couchbase/docs/6.1.x/api/org/springframework/data/couchbase/core/mapping/event/ReactiveAuditingEntityCallback.html): reactive auditing callback, `ReactiveBeforeConvertCallback`, and `ReactiveAfterConvertCallback`.
+5. [Spring Data Couchbase — Modeling Entities](https://docs.spring.io/spring-data/couchbase/reference/couchbase/entity.html): `@Version`, CAS, and requirements for creation auditing detection.
+6. [Spring Data Commons — Entity Callbacks](https://docs.spring.io/spring-data/commons/reference/entity-callbacks.html): checkpoint callbacks, ordering, and differences between imperative and reactive.
+7. [Spring Security — ReactiveSecurityContextHolder Javadoc](https://docs.spring.io/spring-security/site/docs/current/api/org/springframework/security/core/context/ReactiveSecurityContextHolder.html): security context in Reactor.
+8. [Spring Data Couchbase — ReactiveCouchbaseTemplate Javadoc](https://docs.spring.io/spring-data/couchbase/docs/current/api/org/springframework/data/couchbase/core/ReactiveCouchbaseTemplate.html): reactive fluent operations and mapping/templates.
+9. [Project Reactor — Context Reference](https://projectreactor.io/docs/core/release/reference/advancedFeatures/context.html): per-subscriber context, `contextWrite`, `deferContextual`.
+10. [Couchbase Java SDK — KV Operations](https://docs.couchbase.com/java-sdk/current/howtos/kv-operations.html): CAS, KV mutations, direct SDK, and reading actual documents.

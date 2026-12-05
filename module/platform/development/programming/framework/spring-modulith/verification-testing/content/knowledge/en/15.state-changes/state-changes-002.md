@@ -1,24 +1,24 @@
-# Chọn repository hoặc aggregate làm nguồn state khi kiểm thử Spring Modulith
+# Choosing a Repository or Aggregate as the State Source in Spring Modulith Testing
 
-## 1. Bài toán: trạng thái nào chứng minh hệ thống đã xử lý xong?
+## 1. The Problem: Which State Proves the System Finished Processing?
 
-Trong một ứng dụng Spring Modulith, module `payments` có thể phát sự kiện `PaymentCaptured`, còn module `orders` xử lý sự kiện và cập nhật đơn hàng thành `PAID`. Listener có thể chạy sau commit hoặc bất đồng bộ. Vì thế, việc phát sự kiện thành công **không đồng nghĩa** trạng thái mới đã được ghi và có thể đọc.
+In a Spring Modulith application, the `payments` module may publish a `PaymentCaptured` event, while the `orders` module handles it and updates the order to `PAID`. The listener may run after commit or asynchronously. Therefore, successfully publishing an event **does not guarantee** that the new state has been written and is readable.
 
-Spring Modulith cung cấp `Scenario` trong gói `org.springframework.modulith.test` để kiểm thử các luồng như vậy. Sau khi `publish(...)` hoặc `stimulate(...)` kích hoạt một hành vi, `andWaitForStateChange(...)` liên tục lấy giá trị từ một hàm đọc trạng thái cho đến khi điều kiện thành công được đáp ứng hoặc timeout.
+Spring Modulith provides `Scenario` in the `org.springframework.modulith.test` package to test such flows. After `publish(...)` or `stimulate(...)` triggers a behavior, `andWaitForStateChange(...)` repeatedly reads a value from a state reader function until the success condition is met or a timeout occurs.
 
-Điểm thiết kế quyết định chất lượng bài test là **chọn nguồn state**: chỉ đọc một giá trị từ repository, hay lấy lại cả aggregate để kiểm chứng quy tắc nghiệp vụ? Đây là nội dung của chương *State change* trong module `SPRING_MODULITH_VERIFICATION_TESTING`. Kỹ năng này bổ trợ cho `@ApplicationModuleTest`, kiểm thử sự kiện và cơ sở dữ liệu, đồng thời gắn với xác minh ranh giới kiến trúc và quality gate trong CI.
+The design decision that determines test quality is **choosing the state source**: reading only a single value from a repository, or reloading the entire aggregate to verify business rules? This is the subject of the *State change* chapter in the `SPRING_MODULITH_VERIFICATION_TESTING` module. This skill complements `@ApplicationModuleTest`, event and database testing, and connects with architectural boundary verification and CI quality gates.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **nguồn quan sát trạng thái** với thành phần thực hiện thay đổi trạng thái.
-- Chọn truy vấn repository nhẹ hoặc aggregate theo mục tiêu kiểm chứng.
-- Viết `Supplier` đọc trạng thái mới ở mỗi lượt poll và `Predicate` nhận diện chính xác trạng thái đích.
-- Tránh đọc nhầm entity cũ do persistence context, transaction hoặc reference được giữ lại.
-- Giữ ranh giới module khi tổ chức test, và bổ sung phép kiểm chứng kiến trúc trong CI.
+- Distinguish the **state observation source** from the component performing the state change.
+- Choose a lightweight repository query or an aggregate based on the verification goal.
+- Write a `Supplier` that reads fresh state on each poll and a `Predicate` that accurately identifies the target state.
+- Avoid reading stale entities due to persistence context, transactions, or retained references.
+- Respect module boundaries when organizing tests, and add architectural verification checks in CI.
 
-## 2. `Supplier` mới là nguồn state của `Scenario`
+## 2. The `Supplier` Is the State Source of `Scenario`
 
-Ví dụ sau minh họa cấu trúc chung; tên event và thành phần nghiệp vụ là ví dụ giả định:
+The following example illustrates the general structure; event names and domain components are hypothetical examples:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId))
@@ -28,56 +28,56 @@ scenario.publish(new PaymentCaptured(orderId))
         .andVerify(state -> assertExpectedState(state));
 ```
 
-Trong đó:
+Where:
 
-1. `publish(...)` là **stimulus**: nguyên nhân có thể dẫn tới thay đổi.
-2. `() -> stateReader.read(orderId)` là `Supplier<S>`: **nguồn state** được gọi lại khi cần, có thể là một phương thức repository, query service hoặc thao tác tải aggregate.
-3. `Predicate<? super S>` là **điều kiện hoàn tất**: phải diễn tả đúng trạng thái cần chờ.
-4. `andVerify(...)` là **assertion cuối** trên kết quả đã đáp ứng điều kiện.
+1. `publish(...)` is the **stimulus**: the cause that may lead to a change.
+2. `() -> stateReader.read(orderId)` is the `Supplier<S>`: the **state source** re-invoked as needed, which may be a repository method, a query service, or an aggregate load operation.
+3. `Predicate<? super S>` is the **completion condition**: it must express the exact state being awaited.
+4. `andVerify(...)` is the **final assertion** on the result that satisfied the condition.
 
 ```mermaid
 flowchart LR
-    A["Scenario: phát event / gọi service"] --> B["Module xử lý và lưu thay đổi"]
-    A --> C["Supplier: đọc state"]
-    B -. "commit / cập nhật dữ liệu" .-> D[("Nguồn dữ liệu")]
+    A["Scenario: publish event / call service"] --> B["Module processes and persists changes"]
+    A --> C["Supplier: read state"]
+    B -. "commit / update data" .-> D[("Data Source")]
     C --> D
-    D --> E{"Predicate đã đúng?"}
-    E -->|"Chưa"| C
-    E -->|"Rồi"| F["andVerify: assertion"]
-    E -->|"Hết timeout"| G["Test thất bại"]
+    D --> E{"Predicate true?"}
+    E -->|"Not yet"| C
+    E -->|"Yes"| F["andVerify: assertion"]
+    E -->|"Timeout expires"| G["Test fails"]
 ```
 
-**Phân biệt quan trọng:** repository và aggregate không nhất thiết là hai cách lưu dữ liệu khác nhau. Repository thường là cổng **tải aggregate** từ storage. Trong bài này, “chọn repository hay aggregate” chủ yếu là chọn **độ chi tiết của kết quả quan sát và điều kiện kiểm chứng**:
+**Important distinction:** a repository and an aggregate are not necessarily two different ways of storing data. A repository is typically the port for **loading an aggregate** from storage. In this lesson, "choosing a repository or an aggregate" primarily means choosing the **granularity of the observed result and verification condition**:
 
-- **Repository/projection:** lấy trực tiếp một thuộc tính hoặc DTO trạng thái bằng truy vấn chuyên biệt, ví dụ `Optional<OrderStatus>`.
-- **Aggregate:** tải **một phiên bản hiện tại** của aggregate rồi kiểm tra các quy tắc nghiệp vụ trên object đó, ví dụ `Optional<Order>`.
+- **Repository/projection:** directly retrieves a single attribute or status DTO using a dedicated query, such as `Optional<OrderStatus>`.
+- **Aggregate:** loads **a fresh version** of the aggregate and evaluates business rules on that object, such as `Optional<Order>`.
 
-Không nên hiểu “aggregate làm nguồn state” là giữ nguyên một entity Java từ trước lúc phát sự kiện và đọc lại cùng object đó. Với persistence như JPA, object đã giữ có thể là ảnh chụp cũ, kể cả khi database đã đổi.
+Do not interpret "aggregate as state source" as keeping a Java entity reference from before publishing the event and re-reading that same object. With persistence technologies like JPA, a retained object can be a stale snapshot even after the database has changed.
 
-## 3. Tiêu chí chọn nguồn state
+## 3. Criteria for Choosing a State Source
 
-| Tình huống kiểm thử | Nguồn nên ưu tiên | Lý do |
+| Test scenario | Preferred source | Reason |
 | --- | --- | --- |
-| Cần đợi một cờ `processed`, trạng thái enum `PAID`, hoặc timestamp hoàn tất. | Truy vấn repository/projection chỉ trả trường cần kiểm tra. | Đơn giản, ít dữ liệu, dễ viết predicate rõ ràng. |
-| Cần chứng minh *nhiều thuộc tính thuộc cùng aggregate* đạt bất biến nghiệp vụ. | Tải aggregate mới ở mỗi lượt đọc, kiểm tra các thuộc tính cần thiết. | Các thuộc tính được quan sát cùng một lần tải, diễn đạt quy tắc domain. |
-| Kết quả bên ngoài module là một read model cập nhật bất đồng bộ. | Query service hoặc repository của read model đó. | Kiểm chứng đúng kết quả mà consumer thực sự đọc. |
-| Kiểm thử luồng xuyên module từ góc nhìn consumer. | API truy vấn **được module sở hữu công khai**. | Tránh làm test phụ thuộc vào repository/entity nội bộ của module khác. |
-| Chỉ cần xác nhận một sự kiện đã được phát. | Cơ chế chờ và kiểm chứng **event** của `Scenario`. | Đọc repository hoặc aggregate không chứng minh trực tiếp việc event được phát. |
-| State chỉ nằm trong object Java tạm thời, không được quản lý và chia sẻ an toàn. | Thiết kế một cổng quan sát ổn định trước khi viết state test. | Object bị giữ lại không bảo đảm phản ánh trạng thái thực của hệ thống. |
+| Need to wait for a `processed` flag, `PAID` enum status, or completion timestamp. | Repository/projection query returning only the field to check. | Simple, minimal data, easy to write a clear predicate. |
+| Need to prove *multiple properties belonging to the same aggregate* satisfy a domain invariant. | Reload a fresh aggregate on each read and inspect the required properties. | Properties are observed in a single load, expressing domain rules. |
+| The externally visible result of a module is an asynchronously updated read model. | Query service or repository of that read model. | Verifies the exact outcome that consumers actually read. |
+| Testing a cross-module flow from a consumer perspective. | A query API **publicly owned by the module**. | Avoids coupling tests to another module's internal repositories or entities. |
+| Only need to confirm that an event was published. | `Scenario`'s **event** waiting and verification mechanism. | Reading a repository or aggregate does not directly prove an event was published. |
+| State lives only in a temporary, unmanaged Java object that is not safely shared. | Design a stable observation port before writing the state test. | A retained object does not guarantee reflection of the system's true state. |
 
-Một quy tắc thực dụng là: **chọn nguồn nhỏ nhất vẫn chứng minh đầy đủ yêu cầu nghiệp vụ**. Chỉ đợi `status = PAID` thì query một trạng thái thường đủ; nếu hoàn tất phải có cả `paymentReference` và `paidAt`, cần kiểm chứng thêm các trường đó. Chọn nguồn theo **điều kiện thành công** chứ không theo sở thích dùng repository hay object.
+A practical rule is: **choose the smallest source that still completely proves the business requirement**. If you only wait for `status = PAID`, querying a single status is usually enough; if completion requires both `paymentReference` and `paidAt`, you must verify those fields as well. Choose the source based on the **success condition**, not a preference for repositories or objects.
 
-### 3.1. Đặt câu hỏi trước khi viết code
+### 3.1. Questions to Ask Before Writing Code
 
-- **Ai sở hữu dữ liệu?** Repository nằm trong module được test hay trong module khác?
-- **Điều kiện nào cho biết đã hoàn tất?** Record tồn tại, trạng thái có giá trị đích hay toàn bộ bất biến đã đúng?
-- **Dữ liệu có đổi giữa các lần đọc không?** Listener bất đồng bộ, read model cập nhật sau commit hoặc transactional visibility?
-- **Đọc từ đâu để phản ánh hành vi thực?** Bảng gốc, API truy vấn public, hay projection cho consumer?
-- **Mỗi lượt đọc có an toàn không?** Có phải query không gây side effect, không giữ entity cũ và không quá tốn tài nguyên?
+- **Who owns the data?** Does the repository belong to the module under test or another module?
+- **Which condition indicates completion?** Does a record exist, does a status hold the target value, or does the full invariant hold?
+- **Does the data change between reads?** Asynchronous listeners, post-commit read model updates, or transactional visibility?
+- **Where should you read to reflect real behavior?** The source table, a public query API, or a consumer projection?
+- **Is each read safe?** Is the query side-effect-free, free of stale entities, and lightweight enough for polling?
 
-## 4. Tình huống nền: `PaymentCaptured` cập nhật đơn hàng
+## 4. Background Scenario: `PaymentCaptured` Updates an Order
 
-Giả định module `orders` có aggregate `Order`, ID kiểu `UUID`, enum trạng thái `OrderStatus` với `AWAITING_PAYMENT` và `PAID`. Module `payments` công bố sự kiện `PaymentCaptured(orderId)`, module `orders` nhận event, cập nhật đơn hàng và commit. Các class bên dưới minh họa hợp đồng, không phải thành phần được Spring Modulith tạo tự động:
+Assume the `orders` module has an `Order` aggregate with a `UUID` ID and an `OrderStatus` enum with `AWAITING_PAYMENT` and `PAID`. The `payments` module publishes a `PaymentCaptured(orderId)` event, and the `orders` module receives the event, updates the order, and commits. The classes below illustrate the contract and are not generated automatically by Spring Modulith:
 
 ```java
 public enum OrderStatus {
@@ -86,7 +86,7 @@ public enum OrderStatus {
 
 public record PaymentCaptured(UUID orderId, String paymentReference) {}
 
-// Rút gọn: entity/aggregate thực tế có mapping và logic nghiệp vụ riêng.
+// Abbreviated: real entity/aggregate has its own mappings and business logic.
 public class Order {
     private UUID id;
     private OrderStatus status;
@@ -102,7 +102,7 @@ public class Order {
 }
 ```
 
-Với Spring Data JPA, repository của **chính module `orders`** có thể cấp hai kiểu phép đọc:
+With Spring Data JPA, a repository in the **`orders` module itself** can provide both kinds of reads:
 
 ```java
 import java.util.Optional;
@@ -114,19 +114,19 @@ import org.springframework.data.repository.query.Param;
 
 interface OrderRepository extends JpaRepository<Order, UUID> {
 
-    // Chỉ trả trạng thái; tên entity/thuộc tính phải khớp mapping JPA của dự án.
+    // Returns status only; entity/property names must match the project's JPA mapping.
     @Query("select o.status from Order o where o.id = :id")
     Optional<OrderStatus> findStatusById(@Param("id") UUID id);
 
-    // findById(UUID) được JpaRepository kế thừa: trả Optional<Order>.
+    // findById(UUID) is inherited from JpaRepository: returns Optional<Order>.
 }
 ```
 
-`@Query` chỉ là minh họa nếu dự án dùng JPA; với JDBC, MongoDB hay một adapter khác, repository vẫn có thể cung cấp API truy vấn tương đương. Không buộc module chỉ được dùng JPA. Điểm chung là **mỗi lần gọi `Supplier` đều đọc lại trạng thái được lưu**.
+`@Query` is merely an illustration if the project uses JPA; with JDBC, MongoDB, or another adapter, a repository can still expose an equivalent query API. A module is not forced to use JPA. The common requirement is that **each invocation of `Supplier` re-reads the persisted state**.
 
-## 5. Cách A — Chọn repository để chờ một trạng thái đơn giản
+## 5. Approach A — Choosing a Repository to Wait for a Simple State
 
-Khi yêu cầu là *đơn hàng đã chuyển sang `PAID`*, phép đọc `findStatusById(...)` diễn tả đúng điều cần kiểm chứng với chi phí thấp.
+When the requirement is *the order has transitioned to `PAID`*, the `findStatusById(...)` read expresses exactly what needs to be verified at low cost.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -146,7 +146,7 @@ class OrderStateFromRepositoryTests {
 
     @Test
     void paymentMakesOrderPaid(Scenario scenario) {
-        // Fixture do dự án cung cấp, phải ghi và commit trạng thái ban đầu.
+        // Project-provided fixture; must write and commit the initial state.
         UUID orderId = fixture.createAwaitingPaymentAndCommit();
 
         assertThat(orders.findStatusById(orderId))
@@ -163,15 +163,15 @@ class OrderStateFromRepositoryTests {
 }
 ```
 
-Ở đây `OrderFixture` là **test fixture giả định**, không thuộc framework. Dự án cần triển khai nó bằng cách phù hợp với transaction test để dữ liệu ban đầu đã commit trước lúc phát sự kiện. Listener xử lý `PaymentCaptured` cũng phải hiện diện trong application context của `@ApplicationModuleTest`.
+Here `OrderFixture` is a **hypothetical test fixture**, not part of the framework. The project needs to implement it in a way compatible with test transactions so that initial data is committed before the event is published. The listener handling `PaymentCaptured` must also be present in the `@ApplicationModuleTest` application context.
 
-Vì sao cần `Predicate` tường minh? Giá trị từ `findStatusById` là `Optional<OrderStatus>`. Ngay trước khi thanh toán, giá trị đã là `Optional.of(AWAITING_PAYMENT)`. Overload chỉ nhận `Supplier` có thể coi `Optional` có giá trị là đã đạt, dẫn đến assertion chạy quá sớm. Predicate ở đây chỉ trở thành `true` khi **nội dung** là `PAID`.
+Why is an explicit `Predicate` needed? The value returned by `findStatusById` is `Optional<OrderStatus>`. Right before payment, the value is already `Optional.of(AWAITING_PAYMENT)`. The overload taking only a `Supplier` treats a present `Optional` as satisfied, causing the assertion to run too early. Here, the predicate becomes `true` only when the **content** is `PAID`.
 
-**Repository phù hợp khi:** trạng thái nhỏ, có thể truy vấn nhất quán và được định nghĩa rõ trong hợp đồng của module. Đối với một read model ngoài module, nên inject **public query service** thay vì repository nội bộ.
+**A repository is suitable when:** the state is small, can be queried consistently, and is clearly defined in the module's contract. For a read model outside the module, inject a **public query service** instead of an internal repository.
 
-## 6. Cách B — Chọn aggregate để kiểm chứng bất biến nghiệp vụ
+## 6. Approach B — Choosing an Aggregate to Verify Business Invariants
 
-Giả sử `PAID` chỉ hợp lệ khi đồng thời có mã tham chiếu thanh toán. Nếu test chỉ chờ enum `PAID`, lỗi ghi thiếu `paymentReference` có thể lọt qua. Khi đó, tải aggregate mới cho mỗi lần quan sát rồi kiểm tra invariant sẽ phù hợp hơn.
+Suppose `PAID` is only valid when a payment reference is also present. If the test only waits for the `PAID` enum, a bug that omits `paymentReference` could slip through. In that case, loading a fresh aggregate on each observation and checking the invariant is more appropriate.
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -206,19 +206,19 @@ class OrderStateFromAggregateTests {
 }
 ```
 
-`Order::isPaid` là phương thức domain minh họa. Nó phát biểu **quy tắc nghiệp vụ** thay vì buộc test biết mọi chi tiết biểu diễn. `andVerify` vẫn kiểm tra các thuộc tính quan trọng để báo lỗi rõ ràng nếu có hồi quy.
+`Order::isPaid` is an illustrative domain method. It states the **business rule** instead of forcing the test to know every representation detail. `andVerify` still checks the key properties to provide clear failure messages if a regression occurs.
 
-Đây là cách dùng aggregate **đúng**:
+This is the **right** way to use an aggregate:
 
 ```java
-// Tốt: mỗi lần Supplier chạy đều tải lại aggregate từ repository.
+// Good: each time Supplier runs, it reloads the aggregate from the repository.
 () -> orders.findById(orderId)
 ```
 
-Đây là cách dễ gây sai lệch:
+This is an approach that easily leads to misleading results:
 
 ```java
-// Không nên: entity được lấy trước event có thể vẫn là bản cũ.
+// Avoid: an entity fetched before the event may remain a stale snapshot.
 Order cachedOrder = orders.findById(orderId).orElseThrow();
 
 scenario.publish(new PaymentCaptured(orderId, "PAY-003"))
@@ -227,18 +227,18 @@ scenario.publish(new PaymentCaptured(orderId, "PAY-003"))
                 isPaid -> isPaid);
 ```
 
-`cachedOrder` không tự động trở thành dữ liệu mới chỉ vì listener ở transaction khác đã cập nhật database. Tùy persistence context, phép đọc này có thể **không thấy** thay đổi hoặc tình cờ pass khi test dùng chung object mutable với production code. Cả hai đều làm kiểm thử thiếu tin cậy.
+`cachedOrder` does not automatically become fresh data just because a listener in another transaction updated the database. Depending on the persistence context, this read may **fail to see** changes or accidentally pass when the test shares a mutable object with production code. Both make tests unreliable.
 
-**Aggregate phù hợp khi:** trạng thái đích gắn với nhiều field hoặc invariant, bạn muốn quan sát logic domain cùng một phiên bản aggregate, và có thể tải lại dữ liệu với chi phí chấp nhận được. Nếu aggregate chứa collection lazy hoặc đồ thị entity rất lớn, nên cân nhắc một query projection đầy đủ các trường cần kiểm tra thay cho việc tải toàn bộ.
+**An aggregate is suitable when:** the target state involves multiple fields or invariants, you want to observe domain logic on a consistent aggregate snapshot, and reloading the data has acceptable cost. If the aggregate contains lazy collections or a very large entity graph, consider a query projection containing all required fields instead of loading everything.
 
-## 7. Cách C — Dùng query service hoặc read model qua ranh giới module
+## 7. Approach C — Using a Query Service or Read Model Across Module Boundaries
 
-Trong kiến trúc module, test cần phân biệt hai góc nhìn:
+In a modular architecture, tests should distinguish two perspectives:
 
-- **Kiểm thử nội bộ module `orders`:** có thể inject `OrderRepository` để chuẩn bị fixture và quan sát persistence của chính module, nếu test nằm đúng phạm vi module.
-- **Kiểm thử từ module khác:** không nên inject `orders.internal.OrderRepository` chỉ để đọc trạng thái. Dùng API truy vấn công khai hoặc named interface mà module `orders` chủ động cung cấp.
+- **Testing inside the `orders` module:** you may inject `OrderRepository` to prepare fixtures and observe the module's own persistence, provided the test resides within the module's scope.
+- **Testing from another module:** do not inject `orders.internal.OrderRepository` just to read state. Use a public query API or named interface intentionally exposed by the `orders` module.
 
-Giả sử `orders` công khai một DTO:
+Suppose `orders` exposes a DTO:
 
 ```java
 public record OrderPaymentView(UUID orderId, OrderStatus status,
@@ -256,7 +256,7 @@ public interface OrderQueries {
 }
 ```
 
-Kịch bản của module consumer có thể quan sát qua API đó:
+A consumer module's scenario can observe through that API:
 
 ```java
 scenario.publish(new PaymentCaptured(orderId, "PAY-004"))
@@ -266,47 +266,47 @@ scenario.publish(new PaymentCaptured(orderId, "PAY-004"))
         .andVerify(view -> assertThat(view).isPresent());
 ```
 
-Ví dụ chỉ chạy được khi `OrderQueries`, event contract và các module cần thiết được đưa vào test context theo cấu hình `@ApplicationModuleTest`; `@ApplicationModuleTest` mặc định không bảo đảm tự khởi tạo mọi module liên quan. Vì vậy, cần chọn bootstrap mode/dependency phù hợp hoặc sử dụng bài kiểm thử tích hợp phạm vi rộng hơn cho luồng xuyên module.
+This example only runs when `OrderQueries`, the event contract, and the necessary modules are included in the test context according to the `@ApplicationModuleTest` configuration; `@ApplicationModuleTest` does not automatically bootstrap every related module by default. Therefore, choose an appropriate bootstrap mode/dependency setting or use a broader integration test for cross-module flows.
 
-Read model có thể chậm hơn bảng gốc do pipeline cập nhật bất đồng bộ. Nếu hành vi cần bảo đảm là *consumer thấy `PAID`*, quan sát read model mới đo đúng hợp đồng. Nếu cần bảo đảm *transaction ghi đơn hàng thành công*, truy vấn ở tầng lưu trữ chính có thể phản ánh trạng thái sớm hơn. Hai phép đo trả lời **hai câu hỏi khác nhau**.
+A read model may lag behind the source table due to an asynchronous update pipeline. If the guaranteed behavior is *consumers see `PAID`*, observing the read model measures the right contract. If the requirement is *the order write transaction succeeded*, querying the primary storage layer may reflect the state sooner. The two measurements answer **two different questions**.
 
-## 8. Tránh đọc state cũ: transaction, JPA và khả năng quan sát
+## 8. Avoiding Stale State Reads: Transactions, JPA, and Observability
 
-`Supplier` được gọi nhiều lần không đồng nghĩa các lượt đọc chắc chắn nhìn thấy dữ liệu mới. Các trường hợp hay gây hiểu nhầm:
+Invoking `Supplier` multiple times does not guarantee each read sees fresh data. Common sources of confusion include:
 
-| Vấn đề | Biểu hiện | Cách xử lý |
+| Issue | Symptom | Resolution |
 | --- | --- | --- |
-| Giữ reference `Order` trước khi phát event. | Predicate mãi đọc `AWAITING_PAYMENT` dù DB đã cập nhật. | Tải aggregate mới trong supplier; không cache entity của fixture. |
-| Persistence context cấp một giữ entity cũ. | Gọi lại `findById` nhưng vẫn nhận cùng managed entity và state cũ. | Kiểm tra transaction boundary; để mỗi lượt quan sát dùng trạng thái đã commit và persistence context phù hợp, hoặc đọc projection độc lập. |
-| Test giữ transaction dài với isolation/snapshot. | Các lần đọc không thấy commit từ listener. | Tránh đặt toàn test trong transaction giữ snapshot khi chờ async state; tổ chức fixture commit trước scenario. |
-| Listener dùng `@TransactionalEventListener(AFTER_COMMIT)`. | Event không kích hoạt cập nhật như kỳ vọng. | Bảo đảm luồng phát event thực sự đi đến commit; kiểm tra transaction của stimulus và listener. |
-| Truy vấn đi qua cache hoặc read replica. | State đạt chậm hoặc không cập nhật trong timeout. | Biết rõ nguồn đọc và cách invalidate cache/replication; chọn quan sát phù hợp hợp đồng. |
-| Aggregate có thuộc tính/collection lazy. | Predicate chạm dữ liệu ngoài transaction và ném lỗi lazy initialization. | Đọc projection đủ trường, fetch cần thiết hoặc tổ chức query method có transaction thích hợp. |
+| Holding an `Order` reference before publishing the event. | Predicate keeps reading `AWAITING_PAYMENT` even though DB updated. | Reload the aggregate inside the supplier; do not cache fixture entities. |
+| First-level persistence context holds a stale entity. | Calling `findById` again still returns the same managed entity with old state. | Inspect transaction boundaries; ensure each observation uses committed state and a clean persistence context, or read an independent projection. |
+| Test holds a long-running transaction with snapshot isolation. | Reads do not see commits from the listener. | Avoid wrapping the whole test in a snapshot-holding transaction when waiting for async state; commit fixtures before the scenario. |
+| Listener uses `@TransactionalEventListener(AFTER_COMMIT)`. | Event does not trigger updates as expected. | Ensure the event-publishing flow actually commits; check stimulus and listener transactions. |
+| Query goes through a cache or read replica. | State arrives late or never updates within the timeout. | Understand the read source and cache/replication invalidation; pick an observation matching the contract. |
+| Aggregate has lazy properties/collections. | Predicate accesses data outside a transaction and throws a lazy initialization exception. | Read a projection with needed fields, fetch eagerly as needed, or structure a properly transactional query method. |
 
-Với JPA, `EntityManager` có persistence context cấp một. Nếu một test method được `@Transactional` bọc từ đầu đến cuối, `findById(...)` có thể trả lại entity đang được quản lý từ trước thay vì truy vấn thấy commit mới của listener. Cách giải quyết cụ thể phụ thuộc transaction manager, propagation và cách fixture hoạt động; đừng chữa lỗi bằng cách chỉ tăng timeout.
+With JPA, `EntityManager` maintains a first-level persistence context. If a test method is wrapped in `@Transactional` from start to finish, `findById(...)` may return an already-managed entity instead of querying the listener's new commit. The specific fix depends on the transaction manager, propagation, and how fixtures work; do not try to fix this by merely increasing the timeout.
 
-Ngoài ra, không nên `entityManager.clear()` hay `refresh(...)` tùy tiện trong supplier nếu nó can thiệp vào transaction của test, làm rơi thay đổi chưa flush hoặc tác động tới các assertion khác. Hãy thiết kế một **state reader** thực sự quan sát trạng thái đã commit, thường đơn giản nhất là repository projection hoặc một service đọc riêng có transaction rõ ràng.
+Additionally, avoid calling `entityManager.clear()` or `refresh(...)` arbitrarily inside the supplier if it interferes with the test transaction, drops unflushed changes, or affects other assertions. Design a **state reader** that genuinely observes committed state—most simply a repository projection or a dedicated read service with explicit transactions.
 
-### 8.1. Quy tắc của một `Supplier` tốt
+### 8.1. Rules for a Good `Supplier`
 
 ```java
-// Đọc thuần túy, định danh rõ, có thể gọi lặp lại.
+// Pure read, clear identifier, safe to invoke repeatedly.
 () -> orders.findStatusById(orderId)
 
-// Không tốt: ghi trạng thái trong thao tác đang được poll.
+// Bad: mutating state inside the polled operation.
 () -> {
-    orders.markAsPaid(orderId); // side effect, mỗi lần poll lại ghi!
+    orders.markAsPaid(orderId); // side effect, writes on every poll!
     return orders.findStatusById(orderId);
 }
 ```
 
-Một supplier tốt có đặc tính: chỉ đọc; không phát thêm event; không gửi HTTP command; luôn dùng cùng business key; không phụ thuộc biến mutable của test; có chi phí truy vấn tương xứng với tần suất poll; và có khả năng quan sát trạng thái đã commit.
+A good supplier has these properties: read-only; publishes no additional events; sends no HTTP commands; consistently uses the same business key; does not depend on mutable test variables; has a query cost proportional to poll frequency; and observes committed state.
 
-## 9. Predicate phải diễn tả **đạt state**, không phải **có state**
+## 9. Predicates Must Express **State Reached**, Not **State Exists**
 
-Nhiều truy vấn trả giá trị hợp lệ ngay từ đầu: số đếm `0`, `Optional.of(AWAITING_PAYMENT)`, `Order` ở trạng thái chờ, hoặc DTO với `complete = false`. Nếu gọi `andWaitForStateChange(supplier)` mà không định nghĩa predicate, điều kiện thành công mặc định có thể rộng hơn yêu cầu, chẳng hạn `Optional` có giá trị hoặc object khác `null` được coi là đã xuất hiện.
+Many queries return a valid value right from the start: count `0`, `Optional.of(AWAITING_PAYMENT)`, an `Order` in pending status, or a DTO with `complete = false`. If you call `andWaitForStateChange(supplier)` without defining a predicate, the default success condition may be broader than intended—for example, a populated `Optional` or non-`null` object is treated as already present.
 
-| Kiểu đọc | Điều kiện hoàn tất đáng tin cậy |
+| Read type | Reliable completion condition |
 | --- | --- |
 | `Optional<OrderStatus>` | `v -> v.filter(s -> s == OrderStatus.PAID).isPresent()` |
 | `Optional<Order>` | `v -> v.filter(Order::isPaid).isPresent()` |
@@ -314,21 +314,21 @@ Nhiều truy vấn trả giá trị hợp lệ ngay từ đầu: số đếm `0`
 | `long processedCount` | `count -> count >= expectedCount` |
 | `boolean committed` | `committed -> committed` |
 
-Đặc biệt, `andVerify(...)` **không thay thế** predicate: callback xác minh chạy sau khi phép chờ đã quyết định đạt điều kiện, không tự biến một điều kiện chờ sai thành phép đợi đúng. Đặt điều kiện nghiệp vụ vào `Predicate`, và dùng `andVerify` để tạo assertion có thông điệp/chi tiết rõ ràng.
+In particular, `andVerify(...)` **does not replace** the predicate: the verification callback runs after waiting has already decided the condition is satisfied, and it will not turn a wrong wait condition into a proper wait. Put the business condition into the `Predicate`, and use `andVerify` for clear, detailed failure assertions.
 
-### 9.1. Khi không cần đợi cả aggregate
+### 9.1. When You Do Not Need to Wait on the Full Aggregate
 
-Nếu rule chỉ là `status == PAID`, một query scalar thường:
+If the rule is simply `status == PAID`, a scalar query typically:
 
-- tránh tải thêm collection/relationship của aggregate;
-- ít bị vướng lazy loading khi callback chạy sau transaction;
-- thể hiện rõ điều kiện pass/fail và dễ tạo bằng chứng CI.
+- avoids loading extra aggregate collections or relationships;
+- is less prone to lazy-loading issues when callbacks run outside transactions;
+- makes pass/fail conditions explicit and simplifies CI diagnostics.
 
-Ngược lại, nếu logic "đã thanh toán" bao gồm nhiều điều kiện, chỉ kiểm tra enum có thể là **false positive**. Khi đó dùng aggregate hoặc một projection chứa đủ thuộc tính cho invariant. Việc query nhỏ hơn không có ý nghĩa nếu nó bỏ sót điều cần bảo đảm.
+Conversely, if "paid" entails multiple conditions, checking only the enum can produce a **false positive**. In that case, use the aggregate or a projection containing every field needed for the invariant. A smaller query is pointless if it misses what needs to be guaranteed.
 
-## 10. Timeout, dữ liệu kiểm thử và tính ổn định trong CI
+## 10. Timeouts, Test Data, and CI Stability
 
-Các phép đọc lặp của `Scenario` cần có thời gian chờ hữu hạn. Spring Modulith hỗ trợ cấu hình thời gian chờ của scenario; ví dụ có thể dùng `andWaitAtMost(...)` rồi `forStateChange(...)`:
+`Scenario`'s repeated reads require a bounded wait duration. Spring Modulith supports configuring the scenario timeout; for example, you can use `andWaitAtMost(...)` followed by `forStateChange(...)`:
 
 ```java
 import java.time.Duration;
@@ -342,33 +342,33 @@ scenario.publish(new PaymentCaptured(orderId, "PAY-005"))
         .andVerify(state -> assertThat(state).contains(OrderStatus.PAID));
 ```
 
-Thời gian `5` giây ở đây chỉ minh họa; ngưỡng phù hợp phụ thuộc tốc độ listener, commit, adapter và môi trường CI. Không dùng `Thread.sleep(...)` để thay thế vì nó vừa trì hoãn cố định, vừa không bảo đảm trạng thái đạt ở máy chậm.
+The `5`-second duration here is illustrative; the right threshold depends on listener speed, commits, adapters, and the CI environment. Do not use `Thread.sleep(...)` as a substitute, since it adds a fixed delay while still failing to guarantee the state is reached on slow machines.
 
-Để test ổn định:
+For stable tests:
 
-1. Tạo ID khác nhau cho mỗi scenario để tránh đọc nhầm bản ghi của lần chạy khác.
-2. Commit fixture ở trạng thái xuất phát, rồi assertion xác nhận đúng trạng thái đó.
-3. Phát event hoặc gọi API nghiệp vụ đúng tuyến xử lý production.
-4. Chờ một trạng thái cụ thể qua repository/aggregate/query service thích hợp.
-5. Đặt timeout có giới hạn; khi lỗi hãy ghi nhận event ID, aggregate ID và giá trị trạng thái cuối cùng.
-6. Dọn dữ liệu kiểm thử sau test bằng cơ chế phù hợp với các transaction async; tránh giả định rollback của test cũng hoàn tác commit của listener.
+1. Generate a distinct ID per scenario to avoid reading records from another run.
+2. Commit the fixture in the starting state, then assert that exact starting state.
+3. Publish the event or invoke the business API along the production execution path.
+4. Wait for a specific state via an appropriate repository, aggregate, or query service.
+5. Set a bounded timeout; on failure, log the event ID, aggregate ID, and last observed state value.
+6. Clean up test data afterward using a mechanism compatible with async transactions; do not assume test rollback also undoes listener commits.
 
-## 11. Chẩn đoán lỗi theo nguồn state
+## 11. Diagnosing Failures by State Source
 
-| Dấu hiệu | Câu hỏi cần điều tra | Hướng sửa |
+| Symptom | Questions to investigate | How to fix |
 | --- | --- | --- |
-| Test dừng quá sớm rồi báo chưa `PAID`. | Supplier trả `Optional`/aggregate đã tồn tại ngay từ đầu? | Dùng predicate kiểm tra giá trị đích, không chỉ non-null/present. |
-| Test timeout nhưng DB đã `PAID`. | Có entity cache, transaction giữ snapshot, hoặc truy vấn sai ID? | Quan sát qua query projection độc lập; kiểm tra persistence context và transaction boundary. |
-| Test pass dù thiếu `paymentReference`. | Predicate chỉ xem enum và bỏ qua invariant? | Quan sát aggregate hoặc DTO chứa đủ thuộc tính; kiểm tra invariant. |
-| Module test không có listener. | Listener thuộc module khác hoặc bootstrap không bao gồm dependency? | Điều chỉnh phạm vi tích hợp và module test context. |
-| CI lúc pass lúc fail. | Dữ liệu test trùng ID, trạng thái không được commit, timing không ổn định? | Fixture độc lập, transaction nhất quán, timeout hợp lý. |
-| Test phải import package `.internal` từ module khác. | Nguồn state vượt ranh giới public API? | Đọc qua API công khai/named interface của module sở hữu. |
+| Test stops too early and reports not yet `PAID`. | Does the supplier return an `Optional`/aggregate that already exists from the start? | Use a predicate checking the target value, not merely non-null/present. |
+| Test times out even though DB is already `PAID`. | Is there entity caching, a snapshot-holding transaction, or a wrong ID query? | Observe via an independent query projection; check persistence context and transaction boundaries. |
+| Test passes even though `paymentReference` is missing. | Did the predicate only check the enum and ignore the invariant? | Observe the aggregate or a DTO with all required fields; assert the invariant. |
+| Module test has no listener. | Does the listener live in another module or does the bootstrap omit the dependency? | Adjust integration scope and module test context. |
+| CI passes intermittently. | Reused test IDs, uncommitted state, or unstable timing? | Independent fixtures, consistent transactions, reasonable timeouts. |
+| Test must import an `.internal` package from another module. | Does the state source cross a public API boundary? | Read through a public API or named interface of the owning module. |
 
-Khi nghi ngờ lỗi đọc state, nên kiểm tra song song (a) trạng thái được commit ở storage, (b) kết quả thực tế do supplier trả về và (c) thời điểm listener kết thúc. Ba quan sát này giúp phân biệt lỗi nghiệp vụ, lỗi transaction và lỗi nguồn state.
+When a state-reading issue is suspected, inspect in parallel: (a) the committed state in storage, (b) the actual value returned by the supplier, and (c) when the listener completes. These three observations distinguish business bugs, transaction issues, and state-source flaws.
 
-## 12. Kết hợp với kiểm chứng ranh giới kiến trúc
+## 12. Combining with Architectural Boundary Verification
 
-Chọn đúng nguồn state là một phần của bài test hành vi. Với Spring Modulith, kiểm chứng còn bao gồm **quy tắc phụ thuộc giữa các module**. Một test `Scenario` có thể chạy qua dù code đang import implementation nội bộ của module khác; vì vậy cần kiểm tra kiến trúc độc lập:
+Choosing the right state source is part of behavioral testing. With Spring Modulith, verification also includes **inter-module dependency rules**. A `Scenario` test can pass even if code imports another module's internal implementation; therefore, independent architectural checks are essential:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -383,33 +383,33 @@ class ModulithArchitectureTests {
 }
 ```
 
-Trong code thật, thay `MyApplication.class` bằng application class của Spring Boot. Sử dụng các khai báo như `@ApplicationModule(allowedDependencies = ...)` hoặc `@NamedInterface` khi có nhu cầu giới hạn API được phép sử dụng. Khi đó:
+In real code, replace `MyApplication.class` with your Spring Boot application class. Use declarations like `@ApplicationModule(allowedDependencies = ...)` or `@NamedInterface` when restricting allowed APIs. Together:
 
-- `ApplicationModules.verify()` kiểm tra cấu trúc, quan hệ phụ thuộc và ranh giới giữa module.
-- `@ApplicationModuleTest` cùng `Scenario.andWaitForStateChange(...)` kiểm tra thay đổi trạng thái có thể quan sát sau hành vi/event.
-- Quality gate trên pull request chạy cả hai nhóm test; timeout, assertion và vi phạm phụ thuộc phải làm CI thất bại.
+- `ApplicationModules.verify()` checks structure, dependency relationships, and boundaries between modules.
+- `@ApplicationModuleTest` with `Scenario.andWaitForStateChange(...)` checks observable state changes after behavior/events.
+- The pull-request quality gate runs both test suites; timeouts, failed assertions, and dependency violations must fail CI.
 
-Với dự án Gradle đã cấu hình các test JUnit trong task `test`, có thể đưa `./gradlew test` vào CI. Việc bảo đảm database/test infrastructure sẵn sàng và mọi test tích hợp được task thu thập là trách nhiệm của cấu hình dự án.
+For a Gradle project with JUnit tests configured under the `test` task, `./gradlew test` can be placed in CI. Ensuring the database/test infrastructure is ready and all integration tests are picked up by the task is the responsibility of the project configuration.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 – chọn repository:** viết test phát `PaymentCaptured` rồi đọc `findStatusById(orderId)` bằng `Scenario`; predicate chỉ thành công khi trạng thái bằng `PAID`. Giải thích vì sao không dùng `Optional::isPresent`.
+**Exercise 1 – Choosing a repository:** write a test that publishes `PaymentCaptured` and reads `findStatusById(orderId)` using `Scenario`; the predicate should succeed only when the status equals `PAID`. Explain why `Optional::isPresent` must not be used.
 
-**Bài 2 – chọn aggregate:** mở rộng quy tắc thanh toán: `PAID` chỉ hợp lệ khi `paymentReference` khác rỗng. Viết test tải `Order` mỗi lần poll và kiểm tra `Order::isPaid`. Tạo một lỗi giả lập chỉ đổi enum mà không ghi reference để thấy test mới phát hiện hồi quy.
+**Exercise 2 – Choosing an aggregate:** extend the payment rule so `PAID` is only valid when `paymentReference` is non-blank. Write a test that loads `Order` on each poll and checks `Order::isPaid`. Introduce a simulated bug that updates only the enum without writing the reference to verify that the new test catches the regression.
 
-**Bài 3 – quan sát xuyên module:** chuyển phép đọc trạng thái sang `OrderQueries.paymentViewOf(...)` được công khai từ module `orders`. Kiểm tra các test vẫn tôn trọng `allowedDependencies` và không import repository nội bộ của module `orders` từ test của module khác.
+**Exercise 3 – Cross-module observation:** switch state reading to `OrderQueries.paymentViewOf(...)` exposed publicly from the `orders` module. Verify that tests still respect `allowedDependencies` and do not import the `orders` module's internal repository from another module's tests.
 
-**Bài 4 – stale state:** thử lấy `Order` một lần trước khi phát event và dùng method reference làm supplier. Phân tích lý do phép chờ có thể không thấy dữ liệu mới. Thay bằng việc tải lại từ repository hoặc đọc một projection được commit; xác minh lại kết quả.
+**Exercise 4 – Stale state:** try fetching `Order` once before publishing the event and using a method reference as the supplier. Analyze why the wait may fail to observe new data. Replace it with reloading from the repository or reading a committed projection, and re-verify the result.
 
-**Tiêu chí hoàn thành:** bạn giải thích được vì sao chọn repository/projection hoặc aggregate, supplier không có side effect, predicate khớp trạng thái nghiệp vụ, phép đọc tránh dữ liệu cũ, và CI có cả kiểm thử hành vi lẫn xác minh kiến trúc.
+**Completion criteria:** you can justify why you chose a repository/projection or an aggregate, the supplier has no side effects, the predicate matches the domain state, reads avoid stale data, and CI includes both behavioral tests and architectural verification.
 
-## 14. Tổng kết và tham khảo
+## 14. Summary and References
 
-“Chọn repository hoặc aggregate làm nguồn state” là bài toán về **ngữ nghĩa quan sát**. Repository/projection phù hợp khi chỉ cần một trạng thái nhỏ, cụ thể. Aggregate phù hợp khi cần kiểm chứng invariant hoặc nhiều thuộc tính liên quan. Trong cả hai cách, phải đọc dữ liệu đủ mới, bảo đảm transaction quan sát được commit, và viết predicate đánh dấu **trạng thái đã đạt**, không chỉ **bản ghi đã tồn tại**. Khi luồng đi qua ranh giới module, hãy ưu tiên contract truy vấn công khai thay vì implementation nội bộ.
+"Choosing a repository or aggregate as the state source" is fundamentally a question of **observation semantics**. A repository/projection fits when you only need a small, specific state. An aggregate fits when you need to verify invariants or multiple related properties. In both cases, you must read sufficiently fresh data, ensure transactions observe commits, and write predicates that mark **state reached**, not merely **record exists**. When a flow crosses module boundaries, prefer public query contracts over internal implementations.
 
-Tài liệu tra cứu:
+References:
 
-- [Spring Modulith Reference – Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, event và state change.
-- [Spring Modulith Javadoc – `Scenario`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): hợp đồng API của `Scenario`.
-- [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules` và xác minh dependency.
-- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): repository, JPA query và cơ chế truy cập dữ liệu để thiết kế phép đọc state.
+- [Spring Modulith Reference – Testing Application Modules](https://docs.spring.io/spring-modulith/reference/testing.html): `@ApplicationModuleTest`, `Scenario`, events, and state changes.
+- [Spring Modulith Javadoc – `Scenario`](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/test/Scenario.html): `Scenario` API contract.
+- [Spring Modulith Reference – Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html): `ApplicationModules` and dependency verification.
+- [Spring Data JPA Reference](https://docs.spring.io/spring-data/jpa/reference/): repositories, JPA queries, and data access mechanisms for designing state reads.

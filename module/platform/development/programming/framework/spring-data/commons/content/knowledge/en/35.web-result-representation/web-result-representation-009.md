@@ -1,67 +1,67 @@
-# DTO đầu ra để kiểm soát trường dữ liệu và hợp đồng API
+# Output DTOs to Control Data Fields and API Contracts
 
-## Mục tiêu và phạm vi
+## Objectives and Scope
 
-Một đối tượng mà repository trả về thường chứa nhiều thông tin hơn một client cần. Nếu đưa nguyên đối tượng đó qua HTTP, schema API có thể phụ thuộc vào entity, quan hệ dữ liệu và cấu hình serialization bên trong.
+An object returned by a repository often contains far more information than a client needs. Sending that exact object over HTTP couples the API schema to entities, data relationships, and internal serialization settings.
 
-DTO đầu ra là kiểu dữ liệu được thiết kế cho response. Nó xác định rõ các trường được công khai, cách biểu diễn giá trị và ý nghĩa mà client có thể dựa vào.
+An output DTO is a data type designed specifically for responses. It explicitly defines which fields are exposed, how values are represented, and the semantics clients can rely on.
 
-Bài học thuộc chương **Biểu diễn kết quả web** của module **SPRING_DATA_COMMONS**. Nội dung liên hệ DTO với repository, projection, phân trang và metadata của Spring Data Commons, đồng thời giữ rõ phần truy vấn và mapping phụ thuộc từng module store.
+This lesson belongs to the **Web Result Representation** chapter of the **SPRING_DATA_COMMONS** module. The content connects DTOs to Spring Data Commons repositories, projections, pagination, and metadata, while keeping query execution and mapping clearly scoped to individual store modules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt entity/domain model, repository projection và response DTO.
-2. Chọn trường đầu ra theo nhu cầu của người gọi.
-3. Viết mapper tường minh cho ID, tiền tệ, thời gian và trạng thái.
-4. Ánh xạ một trang dữ liệu mà vẫn giữ metadata.
-5. Kiểm thử schema thực tế ở biên HTTP và quản lý thay đổi hợp đồng.
+1. Distinguish entity/domain models, repository projections, and response DTOs.
+2. Select output fields based on caller needs.
+3. Write explicit mappers for IDs, money, timestamps, and statuses.
+4. Map a page of data while preserving metadata.
+5. Test actual schemas at the HTTP boundary and manage contract changes.
 
-Các ví dụ sử dụng Java 17 trở lên. Phần controller giả định Spring MVC và JSON message converter phù hợp đã được cấu hình. Phần danh sách dùng Spring Data `PagedModel`, có từ Spring Data 3.3; nếu dự án chưa có kiểu này, có thể dùng envelope DTO do ứng dụng định nghĩa.
+Examples use Java 17 or later. Controller examples assume Spring MVC and an appropriate JSON message converter are configured. The list section uses Spring Data `PagedModel`, available since Spring Data 3.3; if a project does not yet have this type, an application-defined envelope DTO can be used.
 
-## 1. Ba kiểu dữ liệu có ba vai trò khác nhau
+## 1. Three Data Types Serving Three Different Roles
 
-| Kiểu | Phục vụ ai? | Ví dụ trách nhiệm |
+| Type | Who does it serve? | Example responsibilities |
 |---|---|---|
-| Domain model hoặc entity | Nghiệp vụ và tầng lưu trữ | Danh tính, trạng thái nội bộ, liên kết aggregate |
-| Repository projection | Nhu cầu đọc từ repository | Chọn các thuộc tính cần lấy hoặc cần biểu diễn |
-| Response DTO | Client của API | Tên trường, kiểu JSON và giá trị công khai |
+| Domain model or entity | Business logic and persistence layer | Identity, internal state, aggregate associations |
+| Repository projection | Repository read requirements | Selecting properties to fetch or project |
+| Response DTO | API clients | Field names, JSON types, and public values |
 
-Một class có thể được dùng cho nhiều vai trò trong hệ thống nhỏ, nhưng cần hiểu sự đánh đổi. Tái sử dụng một kiểu không làm các trách nhiệm tự trở thành giống nhau.
+One class may serve multiple roles in a small system, provided the trade-offs are understood. Reusing a single type does not make those responsibilities identical.
 
-Chẳng hạn, entity đơn hàng có thể có `tenantId`, email khách hàng, chi phí nhập hàng và ghi chú kiểm tra nội bộ. Endpoint tra cứu trạng thái đơn hàng có thể chỉ cần ID, tổng tiền, trạng thái công khai và thời điểm tạo.
+For example, an order entity might contain `tenantId`, customer email, supplier cost, and internal audit notes. An order status lookup endpoint might only need the ID, total amount, public status, and creation timestamp.
 
-Projection giúp lấy một phần dữ liệu. Response DTO quyết định dữ liệu nào trở thành hợp đồng HTTP. Việc repository dùng projection không tự giải quyết phân quyền hoặc thiết kế schema.
+Projections help fetch a subset of data. Response DTOs decide what data becomes the HTTP contract. Using a projection in a repository does not by itself resolve authorization or schema design.
 
-Luồng thường gặp:
+Typical flow:
 
 ~~~mermaid
 flowchart LR
-    A["Danh tính người gọi"] --> B["Phạm vi truy vấn được phép"]
-    B --> C["Repository hoặc read port"]
-    C --> D["Domain hoặc projection"]
-    D --> E["Mapper đầu ra"]
+    A["Caller identity"] --> B["Authorized query scope"]
+    B --> C["Repository or read port"]
+    C --> D["Domain or projection"]
+    D --> E["Output mapper"]
     E --> F["Response DTO"]
-    F --> G["JSON cho client"]
+    F --> G["JSON for client"]
 ~~~
 
-Mỗi bước có trách nhiệm riêng. Mapper chọn trường đầu ra không thay thế điều kiện giới hạn dữ liệu ở bước truy vấn.
+Each step has its own responsibility. A mapper selecting output fields does not replace data-scoping filters at the query step.
 
-## 2. Vì sao trả trực tiếp entity tạo phụ thuộc ngoài ý muốn?
+## 2. Why Returning Entities Directly Creates Unintended Coupling
 
-Giả sử một entity có getter mới phục vụ nghiệp vụ nội bộ. Tùy cấu hình serializer, getter đó có thể làm xuất hiện một thuộc tính JSON mới. Client nhìn thấy một thay đổi dù controller không được sửa.
+Suppose an entity gains a new getter for internal business logic. Depending on serializer configuration, that getter may introduce a new JSON property. Clients see a change even though the controller was not touched.
 
-Những vấn đề thường gặp gồm:
+Common problems include:
 
-- Entity thêm trường thì response cũng thay đổi theo.
-- Tên property nội bộ trở thành tên trường public.
-- Quan hệ dữ liệu làm JSON sâu hơn dự kiến.
-- Getter hoặc quan hệ lazy trong một số store có thể tạo thêm thao tác đọc.
-- Trạng thái hoặc metadata kỹ thuật bị đưa ra dù client không cần.
-- Một kiểu được dùng đồng thời cho input và output dù hai hợp đồng khác nhau.
+- Adding a field to an entity changes the response as well.
+- Internal property names become public field names.
+- Data relationships make JSON deeper than expected.
+- Getters or lazy relationships in some stores trigger extra read operations.
+- Technical states or metadata are exposed even though clients do not need them.
+- One type is used for both input and output despite having two different contracts.
 
-Không phải mọi store đều có proxy hoặc lazy loading giống JPA. Điểm chung là một graph domain không mặc nhiên là representation phù hợp cho HTTP.
+Not every store uses proxies or lazy loading like JPA. The common rule is that a domain graph is not by default an appropriate HTTP representation.
 
-Một DTO nhỏ giúp nhìn thấy ngay phạm vi công khai:
+A small DTO makes the public scope immediately clear:
 
 ~~~java
 public record OrderResponse(
@@ -78,13 +78,13 @@ public record OrderResponse(
 }
 ~~~
 
-Bốn component trên là bốn thuộc tính mà ví dụ muốn đưa ra. Tuy vậy, DTO vẫn đi qua JSON converter; cấu hình naming, module và annotation cần được kiểm tra bằng response thực tế.
+Those four components are the four properties this example intends to expose. Still, the DTO passes through a JSON converter; naming conventions, modules, and annotations must be verified against actual responses.
 
-DTO cũng có thể bị thiết kế sai. Nếu nó chứa `Object entity`, `Map<String, Object> allFields` hoặc một object domain lồng bên trong, phạm vi đầu ra lại trở nên khó kiểm soát.
+A DTO can also be poorly designed. If it holds `Object entity`, `Map<String, Object> allFields`, or a nested domain object, the output scope becomes hard to control again.
 
-## 3. Chọn hợp đồng trước khi viết mapper
+## 3. Design the Contract Before Writing the Mapper
 
-Trong ví dụ, endpoint đọc một đơn hàng trả:
+In this example, the single-order read endpoint returns:
 
 ~~~json
 {
@@ -98,38 +98,38 @@ Trong ví dụ, endpoint đọc một đơn hàng trả:
 }
 ~~~
 
-Đây là schema do ứng dụng lựa chọn, không phải JSON mặc định của Spring Data.
+This is an application-chosen schema, not Spring Data's default JSON.
 
-| Trường | Hợp đồng đã chọn |
+| Field | Chosen contract |
 |---|---|
-| `id` | Chuỗi biểu diễn ID công khai |
-| `total.amount` | Chuỗi số thập phân, không dùng ký pháp số mũ |
-| `total.currency` | Mã tiền tệ |
-| `status` | Mã trạng thái công khai do API định nghĩa |
-| `createdAt` | Chuỗi thời điểm theo ISO-8601, biểu diễn UTC trong ví dụ |
+| `id` | String representing the public ID |
+| `total.amount` | Decimal string without scientific notation |
+| `total.currency` | Currency code |
+| `status` | Public status code defined by the API |
+| `createdAt` | ISO-8601 timestamp string, UTC in this example |
 
-Các trường nội bộ không nằm trong schema:
+Internal fields excluded from the schema:
 
-| Dữ liệu nguồn | Có xuất hiện ở response này? | Lý do thiết kế |
+| Source data | Present in this response? | Design rationale |
 |---|---|---|
-| `tenantId` | Không | Dùng xác định phạm vi dữ liệu ở backend |
-| `customerEmail` | Không | Endpoint này không cần thông tin liên hệ |
-| `supplierCost` | Không | Thuộc thông tin vận hành nội bộ |
-| `fraudReviewNote` | Không | Không thuộc hợp đồng tra cứu đơn hàng |
+| `tenantId` | No | Used to scope data on the backend |
+| `customerEmail` | No | This endpoint does not need contact details |
+| `supplierCost` | No | Internal operational data |
+| `fraudReviewNote` | No | Not part of the order lookup contract |
 
-Không cần thêm một trường rồi đặt null chỉ để cho thấy nó đã bị ẩn. Với schema này, những trường trên không tồn tại trong response.
+Do not include a field and set it to `null` just to show it was hidden. With this schema, the fields above do not exist in the response.
 
-### Đầu ra cần tách khỏi đầu vào
+### Output Must Be Separated from Input
 
-Một request tạo đơn hàng không nên cho client tự đặt ID, tổng tiền đã tính toán hoặc trạng thái xử lý nội bộ chỉ vì response có các trường đó.
+An order creation request should not let clients set the ID, calculated total, or internal processing state merely because the response contains those fields.
 
-Vì vậy, một hệ thống có thể có `CreateOrderRequest`, `UpdateDeliveryRequest` và `OrderResponse` riêng. Chúng có thể dùng chung một vài kiểu giá trị, nhưng không cần dùng chung toàn bộ shape.
+Therefore, a system can have separate `CreateOrderRequest`, `UpdateDeliveryRequest`, and `OrderResponse`. They may share a few value types without needing to share the entire shape.
 
-Tên DTO theo mục đích giúp người đọc hiểu hợp đồng hơn một class `OrderDto` chứa mọi trường của mọi endpoint.
+Naming DTOs by purpose helps readers understand contracts far better than a single `OrderDto` class holding every field of every endpoint.
 
-## 4. Nguồn dữ liệu nội bộ dùng cho ví dụ
+## 4. Internal Data Source Used for the Example
 
-Để không phụ thuộc annotation của một module store cụ thể, ta dùng snapshot nội bộ làm đầu vào cho mapper:
+To avoid depending on annotations from a specific store module, we use an internal snapshot as input to the mapper:
 
 ~~~java
 public enum OrderState {
@@ -162,21 +162,21 @@ public record OrderSnapshot(
 }
 ~~~
 
-`OrderSnapshot` không được khẳng định là một entity có thể lưu trực tiếp trong mọi store. Nó là model nội bộ của ví dụ, do tầng đọc tạo ra từ entity hoặc projection phù hợp.
+`OrderSnapshot` is not claimed to be a directly persistable entity across all stores. It is the example's internal model, produced by the read layer from an appropriate entity or projection.
 
-Tầng đọc phải bảo đảm các giá trị cần thiết như ID, số tiền, tiền tệ, trạng thái và thời điểm đã có giá trị hợp lệ. Những bất biến nghiệp vụ của số tiền được xử lý trước khi chuyển sang response.
+The read layer must ensure required fields such as ID, amount, currency, state, and timestamp hold valid values. Business invariants on monetary amounts are handled before converting to the response.
 
-Việc có thông tin nội bộ trong model này không yêu cầu đưa chúng ra HTTP. Mapper chỉ gọi những accessor cần thiết cho hợp đồng đã chọn.
+Having internal fields in this model does not mean exposing them over HTTP. The mapper only invokes the accessors required for the chosen contract.
 
-### DTO không làm thay đổi giá trị nguồn
+### DTOs Do Not Mutate Source Values
 
-Khi response dùng một mã trạng thái hoặc định dạng khác, không sửa entity chỉ để vừa JSON. Tạo giá trị đầu ra mới.
+When the response uses a different status code or format, do not mutate the entity just to fit the JSON. Construct a new output value.
 
-Cũng không gán null vào entity trước khi serialize để “xóa trường”. Cách đó trộn thay đổi trạng thái nghiệp vụ với việc trình bày, có thể gây tác dụng phụ khi đối tượng vẫn được tầng lưu trữ quản lý.
+Likewise, do not set entity fields to `null` before serialization to "remove fields". Doing so mixes business state mutation with presentation and can cause side effects when objects remain managed by the persistence layer.
 
-## 5. Mapper tường minh cho hợp đồng công khai
+## 5. Explicit Mapper for the Public Contract
 
-Mapper dưới đây chỉ tạo những giá trị mà `OrderResponse` cần:
+The mapper below builds only the values `OrderResponse` needs:
 
 ~~~java
 import java.util.Objects;
@@ -214,49 +214,49 @@ public final class OrderResponseMapper {
 }
 ~~~
 
-Các class và record trong bài được hiểu là những đơn vị mã nguồn riêng trong cùng package ứng dụng khi thực hành.
+The classes and records in this lesson are meant as separate source units in the same application package when practicing.
 
-Mapper không dùng phép sao chép tất cả property theo tên. Vì vậy, một trường mới được thêm vào `OrderSnapshot` không tự trở thành trường mới trong response.
+The mapper does not copy all properties by name. Consequently, adding a new field to `OrderSnapshot` does not automatically turn it into a new response field.
 
-Đây là lựa chọn rõ ràng cho ví dụ có ít trường và một số quy tắc chuyển đổi. Với hệ thống lớn, có thể dùng công cụ sinh mapper, nhưng cấu hình mapper vẫn phải thể hiện đúng tập trường và quy tắc của hợp đồng.
+This is a clear approach for examples with few fields and specific conversion rules. In larger systems, mapper generators can be used, provided mapper configuration faithfully reflects the exact field set and contract rules.
 
-### 5.1. ID là một kiểu giá trị public
+### 5.1. IDs Are a Public Value Type
 
-Ví dụ chuyển UUID thành chuỗi. Điều đó tách kiểu JSON khỏi kiểu định danh trong Java.
+The example converts `UUID` to a string. That decouples the JSON type from the Java identifier type.
 
-Với ID dạng số lớn, cần cân nhắc khả năng biểu diễn chính xác của client. Một số client JavaScript không giữ chính xác mọi giá trị trong miền Java `long` khi dùng `Number`. Chọn ID dạng chuỗi từ đầu có thể phù hợp nếu hợp đồng yêu cầu như vậy.
+For large numeric IDs, consider client precision capabilities. Some JavaScript clients cannot accurately represent all values in Java's `long` range using `Number`. Choosing string IDs from the start can be appropriate when the contract calls for it.
 
-Không tự đổi một trường ID đã công bố từ số sang chuỗi mà không đánh giá tương thích.
+Do not change an already-published ID field from number to string without a compatibility assessment.
 
-### 5.2. Số tiền cần cả giá trị và đơn vị
+### 5.2. Monetary Amounts Need Both Value and Unit
 
-Ví dụ dùng `BigDecimal.toPlainString()` để tránh tự chuyển sang số thực nhị phân hoặc ký pháp số mũ ở bước mapper.
+The example uses `BigDecimal.toPlainString()` to avoid converting to binary floating-point or scientific notation in the mapper step.
 
-`"123.45"` là chuỗi theo hợp đồng này. Một API khác có thể dùng JSON number hoặc số đơn vị nhỏ nhất, nhưng phải mô tả chính xác cách diễn giải.
+`"123.45"` is a string under this contract. Another API might use a JSON number or minor-unit integers, but must document how to interpret it accurately.
 
-Mapper trên không tự chuẩn hóa mọi tiền tệ về hai chữ số thập phân. Quy tắc scale, làm tròn và đơn vị tiền phải đến từ nghiệp vụ; không giả định mọi tiền tệ có cùng số chữ số phần lẻ.
+The mapper above does not normalize every currency to two decimal places. Scale, rounding, and currency unit rules must come from business logic; do not assume all currencies share the same number of fractional digits.
 
-### 5.3. Thời điểm cần quy ước rõ
+### 5.3. Timestamps Need an Explicit Convention
 
-`Instant.toString()` tạo biểu diễn thời điểm UTC theo định dạng ISO-8601. Ví dụ chọn chuỗi này làm giá trị đầu ra thay vì để cấu hình thời gian mặc định của serializer quyết định.
+`Instant.toString()` produces a UTC timestamp representation in ISO-8601 format. The example chooses this string as the output value instead of letting the serializer's default date configuration decide.
 
-Nếu API cần độ chính xác cố định, timezone hoặc định dạng khác, phải định nghĩa thêm quy tắc. Một chuỗi thời gian đẹp mắt nhưng không chỉ rõ ý nghĩa vẫn có thể gây nhầm lẫn.
+If an API requires fixed precision, a specific timezone, or another format, define additional rules. A neat-looking timestamp string whose meaning is unspecified can still cause confusion.
 
-Các quy tắc về kiểu JSON và giới hạn tương tác số có thể đối chiếu trong [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html).
+Rules regarding JSON types and number interoperability limits can be checked in [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259.html).
 
-### 5.4. Trạng thái công khai không cần trùng enum nội bộ
+### 5.4. Public Statuses Do Not Need to Match Internal Enums
 
-Hai trạng thái `PAYMENT_CAPTURED` và `PACKING` cùng ánh xạ thành `processing`. Client chỉ cần biết đơn hàng đang được xử lý; chi tiết quy trình nội bộ có thể thay đổi.
+Both `PAYMENT_CAPTURED` and `PACKING` map to `processing`. Clients only need to know the order is being processed; internal workflow details can evolve.
 
-Dùng trực tiếp `state.name()` sẽ gắn API với tên enum Java. Một lần đổi tên hoặc tách trạng thái nội bộ có thể thành thay đổi hợp đồng ngoài ý muốn.
+Using `state.name()` directly couples the API to Java enum names. Renaming or splitting an internal state can become an unintended contract change.
 
-Switch tường minh còn giúp lập trình viên phải xem xét ánh xạ khi thêm trạng thái mới. Tuy nhiên, thêm một mã trạng thái public vẫn có thể ảnh hưởng client, nhất là client sinh enum hoặc xử lý tập giá trị đóng.
+An explicit `switch` also forces developers to review the mapping when adding a new state. Still, adding a new public status code can affect clients, especially clients that generate enums or switch over a closed set of values.
 
-## 6. Phân quyền dữ liệu phải xảy ra trước khi trình bày
+## 6. Data Authorization Must Happen Before Presentation
 
-DTO kiểm soát trường nào được đưa ra. Nó không tự kiểm tra người gọi được đọc bản ghi nào.
+A DTO controls which fields are emitted. It does not check which records the caller is permitted to read.
 
-Ta định nghĩa cổng đọc có phạm vi tenant rõ ràng:
+We define a read port with explicit tenant scoping:
 
 ~~~java
 import java.util.Optional;
@@ -279,7 +279,7 @@ public interface OrderReadPort {
 }
 ~~~
 
-Tenant của người gọi được cung cấp bởi một abstraction ngữ cảnh:
+The caller's tenant is provided by a context abstraction:
 
 ~~~java
 public interface CurrentTenant {
@@ -288,9 +288,9 @@ public interface CurrentTenant {
 }
 ~~~
 
-Implementation của `CurrentTenant` phải lấy tenant từ ngữ cảnh người dùng đã được xác thực và kiểm tra phù hợp. Không coi một tham số tenant do client tùy ý gửi là bằng chứng được phép truy cập tenant đó.
+Implementations of `CurrentTenant` must obtain the tenant from an authenticated user context with proper verification. Never treat an arbitrary client-supplied tenant parameter as proof of permission to access that tenant.
 
-Service thực hiện truy vấn rồi ánh xạ:
+The service executes the query and then maps:
 
 ~~~java
 import java.util.UUID;
@@ -337,15 +337,15 @@ public class OrderQueryService {
 }
 ~~~
 
-Ví dụ chọn 404 khi không tìm thấy đơn hàng trong phạm vi được phép. Đây là một chính sách minh họa; hệ thống cần thống nhất chính sách lỗi của mình.
+The example chooses 404 when an order is not found within the permitted scope. This is an illustrative policy; a system must establish its own consistent error policy.
 
-Implementation của `OrderReadPort` phải thực thi phạm vi truy vấn như hợp đồng, đồng thời áp dụng các điều kiện nghiệp vụ/quyền khác nếu có. Interface không tự tạo cơ chế phân quyền chỉ nhờ tên phương thức.
+Implementations of `OrderReadPort` must enforce query scope per contract while applying any additional business/permission rules. An interface does not magically create authorization checks just from its method names.
 
-Với danh sách, count và nội dung phải cùng thuộc phạm vi được phép. Không đọc mọi tenant, lọc nội dung ở mapper rồi giữ nguyên tổng toàn hệ thống.
+For lists, count and content must belong to the same permitted scope. Do not read across all tenants, filter content in the mapper, and leave a system-wide total intact.
 
-## 7. Controller trả DTO và giữ phân trang
+## 7. Controller Returns DTOs and Preserves Pagination
 
-Controller không trả snapshot nội bộ:
+The controller does not return the internal snapshot:
 
 ~~~java
 import java.util.UUID;
@@ -390,25 +390,25 @@ public class OrderController {
 }
 ~~~
 
-Để chạy ứng dụng thật, cần cung cấp bean implementation cho `OrderReadPort` và `CurrentTenant`, cùng hạ tầng web/store tương ứng. Các port trong ví dụ giữ bài học tập trung vào ranh giới đầu ra.
+To run in a real application, provide implementation beans for `OrderReadPort` and `CurrentTenant` alongside web/store infrastructure. The ports in this example keep the lesson focused on the output boundary.
 
-`Page.map` chuyển từng phần tử sang DTO trong khi giữ thông tin phân trang. Nó không lọc bớt bản ghi và không tự chạy một truy vấn count mới. Xem API [Page](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html).
+`Page.map` converts each element to a DTO while preserving pagination info. It does not filter out records or run a new count query. See the [Page](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/domain/Page.html) API.
 
-Envelope của danh sách và DTO của từng phần tử là hai quyết định riêng:
+The list envelope and element DTO are two separate decisions:
 
-- `OrderResponse` kiểm soát trường của một đơn hàng.
-- `PagedModel` kiểm soát representation phân trang bên ngoài.
+- `OrderResponse` controls the fields of a single order.
+- `PagedModel` controls the outer paginated representation.
 
-`org.springframework.data.web.PagedModel` cung cấp representation ổn định cho trang, có từ Spring Data 3.3. Đây không phải lớp cùng tên của Spring HATEOAS. Tham khảo [Spring Data PagedModel](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html).
+`org.springframework.data.web.PagedModel` provides a stable representation for pages, available since Spring Data 3.3. It is not the same-named class from Spring HATEOAS. Refer to [Spring Data PagedModel](https://docs.spring.io/spring-data/commons/docs/current/api/org/springframework/data/web/PagedModel.html).
 
-Nếu ứng dụng có envelope riêng, vẫn có thể dùng cùng `OrderResponse` làm kiểu phần tử. Không cần trả trực tiếp `PageImpl` chỉ vì nội dung đã được chuyển sang DTO.
+If an application has its own custom envelope, it can still use the same `OrderResponse` as the element type. There is no reason to return `PageImpl` directly just because content was mapped to DTOs.
 
 
-## 8. Kết hợp response DTO với repository projection
+## 8. Combining Response DTOs with Repository Projections
 
-Response DTO không có nghĩa phải đọc toàn bộ entity trước. Tầng repository có thể dùng projection để lấy dữ liệu phù hợp hơn, nếu module store hỗ trợ.
+Having a response DTO does not mean you must read the full entity first. The repository layer can use projections to fetch data more appropriately, if supported by the store module.
 
-Ví dụ một interface projection cho nhu cầu đọc:
+Example interface projection for read needs:
 
 ~~~java
 import java.math.BigDecimal;
@@ -430,7 +430,7 @@ public interface OrderListProjection {
 }
 ~~~
 
-Một chữ ký query minh họa:
+An illustrative query signature:
 
 ~~~java
 Page<OrderListProjection> findByTenantId(
@@ -439,33 +439,33 @@ Page<OrderListProjection> findByTenantId(
 );
 ~~~
 
-Chữ ký này được hiểu là nằm trong repository của domain đã được mapping. Không phải cứ khai báo interface là mọi store tự cung cấp cùng một chiến lược truy vấn.
+This signature is understood to belong inside a repository for a mapped domain. Declaring an interface does not make every store provide the exact same query optimization strategy.
 
-Interface projection thường được Spring Data biểu diễn qua proxy. Closed projection có thể cho phép tối ưu việc lấy dữ liệu, còn khả năng cụ thể phụ thuộc module. Class-based projection là một lựa chọn khác với yêu cầu constructor và mapping tương ứng. Xem [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
+Interface projections are commonly backed by proxies in Spring Data. Closed projections can enable data-fetching optimizations, with exact capabilities depending on the module. Class-based projections are another option with corresponding constructor and mapping requirements. See [Spring Data Commons — Projections](https://docs.spring.io/spring-data/commons/reference/repositories/projections.html).
 
-Sau khi có projection, ứng dụng vẫn có thể ánh xạ sang `OrderResponse` để giữ tên trường và mã trạng thái public.
+Once a projection is obtained, the application can still map it to `OrderResponse` to preserve public field names and status codes.
 
-### Projection và response có thể thay đổi độc lập
+### Projections and Responses Can Evolve Independently
 
-Giả sử thay đổi store làm tầng đọc cần một projection khác, hoặc cần gộp dữ liệu từ hai nguồn. Nếu response DTO giữ nguyên hợp đồng, client không cần biết thay đổi đó.
+Suppose a store change requires a different projection at the read layer, or combining data from two sources. If the response DTO keeps its contract unchanged, clients need not know about that change.
 
-Ngược lại, một phiên bản API mới có thể thêm `trackingUrl` trong khi projection hiện tại chưa có dữ liệu cần thiết. Đây là yêu cầu đọc mới cần thiết kế, không phải chỉ thêm một getter rồi hy vọng serializer tìm được dữ liệu.
+Conversely, a new API version might add `trackingUrl` when the existing projection lacks the needed data. That is a new read requirement to design, not just adding a getter and hoping the serializer finds data.
 
-Nếu dùng cùng một class làm repository projection và response DTO, hãy chấp nhận có chủ đích sự liên kết giữa constructor/query mapping và hợp đồng public. Với response có nhiều chuyển đổi như ví dụ tiền tệ và trạng thái, mapper riêng thường làm ranh giới dễ nhìn hơn.
+If you use the exact same class as both repository projection and response DTO, consciously accept the coupling between constructor/query mapping and the public contract. For responses involving multiple conversions like currency and status in this example, a dedicated mapper keeps boundaries clearer.
 
-### Tên trường JSON không tự đổi tên property truy vấn
+### JSON Field Names Do Not Automatically Rename Query Properties
 
-Nếu response dùng `createdAt` nhưng domain đổi thành `createdOn`, mapper có thể giữ nguyên trường public.
+If the response uses `createdAt` while the domain renames it to `createdOn`, the mapper can preserve the public field name.
 
-Tuy nhiên, query derivation và `Sort` vẫn làm việc theo mô hình thuộc tính mà tầng truy vấn hỗ trợ. Annotation đổi tên JSON không tự đổi cách repository hiểu một khóa sort.
+However, query derivation and `Sort` still operate against the property model supported by the query layer. JSON renaming annotations do not automatically change how a repository interprets a sort key.
 
-Nếu client được sort theo khóa public, cần bảng ánh xạ và tập khóa cho phép. Đừng công khai mọi property nội bộ chỉ vì chúng xuất hiện trong model.
+If clients can sort by public keys, maintain a mapping table and an allowlist of permitted keys. Do not expose every internal property merely because it exists on the model.
 
-## 9. Annotation serialization và DTO có vai trò bổ sung
+## 9. Serialization Annotations and DTOs Have Complementary Roles
 
-Jackson cung cấp các annotation như `@JsonProperty`, `@JsonIgnore` và `@JsonInclude`. Chúng điều khiển representation, nhưng không tự xác định nghiệp vụ hoặc quyền đọc bản ghi.
+Jackson provides annotations such as `@JsonProperty`, `@JsonIgnore`, and `@JsonInclude`. They control representation, but do not define business logic or record read permissions.
 
-Ví dụ giữ một tên JSON khi tên component Java khác:
+Example keeping a JSON name when the Java component name differs:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -477,17 +477,17 @@ public record TimestampResponse(
 }
 ~~~
 
-Trong cấu hình Jackson phù hợp, trường public vẫn mang tên `createdAt`.
+In a compatible Jackson configuration, the public field still carries the name `createdAt`.
 
-Nếu dùng annotation trên DTO, có thể quản lý quy tắc JSON ngay tại kiểu dữ liệu public. Nếu dùng annotation trực tiếp trên domain, các quyết định serialization có thể ảnh hưởng nhiều nơi cùng dùng domain đó.
+Using annotations on DTOs keeps JSON rules localized to public data types. Placing annotations directly on domain classes lets serialization decisions ripple across every place sharing that domain model.
 
-`@JsonIgnore` có thể hữu ích cho một thuộc tính cụ thể, nhưng một danh sách trường bị bỏ qua không thay thế việc xem xét toàn bộ những trường được công khai. Khi thêm field hoặc getter mới, cần xác định nó có trở thành JSON hay không.
+`@JsonIgnore` can be useful for a specific property, but an ignore list does not replace reviewing the entire set of exposed fields. Whenever adding a new field or getter, decide explicitly whether it belongs in JSON.
 
-Mô tả các annotation nằm trong tài liệu chính thức [Jackson Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations).
+Annotation descriptions are in the official [Jackson Annotations](https://github.com/FasterXML/jackson-annotations/wiki/Jackson-Annotations) documentation.
 
-### Null và trường vắng mặt cần ý nghĩa rõ
+### Null and Missing Fields Need Clear Semantics
 
-Hai response sau không có cùng cấu trúc:
+These two responses do not share the same structure:
 
 ~~~json
 {
@@ -499,55 +499,55 @@ Hai response sau không có cùng cấu trúc:
 {}
 ~~~
 
-Hệ thống phải quyết định:
+The system must decide:
 
-- Null có nghĩa là đã xét trường nhưng chưa có giá trị?
-- Trường không hiện diện có nghĩa là không thuộc representation này?
-- Một giá trị rỗng có nghĩa nghiệp vụ riêng hay chỉ là mặc định kỹ thuật?
+- Does `null` mean the field was considered and currently has no value?
+- Does omitting a field mean it does not belong to this representation?
+- Does an empty value carry specific business meaning or is it just a technical default?
 
-Một DTO cho phép null không tự quy định nó sẽ bị bỏ qua hay vẫn được serialize. Chính sách `@JsonInclude` hoặc cấu hình converter có thể tác động đến điều đó.
+A DTO that permits `null` does not by itself decide whether it is omitted or serialized. `@JsonInclude` policies or converter configurations can affect that behavior.
 
-Không dùng chuỗi rỗng, 0 hoặc một thời điểm giả để lấp giá trị chưa biết nếu chúng có thể bị client hiểu thành dữ liệu thật.
+Do not use empty strings, `0`, or synthetic timestamps to fill unknown values if clients might interpret them as real data.
 
-Trong `OrderResponse` chính của bài, bốn trường đều được kỳ vọng có giá trị. Nếu nguồn dữ liệu thiếu một giá trị bắt buộc, cần xử lý theo hợp đồng nghiệp vụ/lỗi thay vì âm thầm làm schema thay đổi.
+In the lesson's main `OrderResponse`, all four fields are expected to be present with values. If the data source lacks a required value, handle it per the business/error contract instead of silently altering the schema.
 
-## 10. Một DTO cho mỗi nhu cầu có ý nghĩa
+## 10. One DTO per Meaningful Use Case
 
-Không nhất thiết phải có một class response riêng cho mọi endpoint. Có thể tái sử dụng một DTO khi ý nghĩa và phạm vi công khai thực sự giống nhau.
+You do not need a separate response class for every single endpoint. A DTO can be reused when semantics and public exposure are genuinely identical.
 
-Ngược lại, một DTO khổng lồ dùng cho mọi nhóm người dùng thường tạo nhiều điều kiện:
+Conversely, one giant DTO serving every consumer group often spawns conditionals:
 
 ~~~text
-Nếu là danh sách: bỏ bớt trường.
-Nếu là chi tiết: thêm quan hệ.
-Nếu là vận hành: thêm chi phí.
-Nếu là khách hàng: xóa ghi chú nội bộ.
+If list: drop fields.
+If detail: include relationships.
+If operations: include costs.
+If customer: remove internal notes.
 ~~~
 
-Một lựa chọn dễ kiểm soát hơn là các representation riêng:
+A more controllable alternative is separate representations:
 
-| Representation | Nhu cầu ví dụ |
+| Representation | Example need |
 |---|---|
-| `OrderListResponse` | Hiển thị danh sách ngắn |
-| `OrderDetailResponse` | Thông tin chi tiết được phép đọc |
-| `OrderOperationsResponse` | Dữ liệu cho nghiệp vụ vận hành đã được cấp quyền |
-| `OrderExportRow` | Các cột theo hợp đồng xuất dữ liệu |
+| `OrderListResponse` | Concise list display |
+| `OrderDetailResponse` | Detailed info permitted for reading |
+| `OrderOperationsResponse` | Data for authorized operations workflows |
+| `OrderExportRow` | Columns per data export contract |
 
-Các kiểu có thể dùng chung một kiểu giá trị nhỏ như `MoneyResponse` nếu ý nghĩa giống nhau. Không cần lặp lại mọi thứ, cũng không cần buộc mọi response vào một mô hình kế thừa chung.
+Types can share small value types such as `MoneyResponse` when semantics match. Neither copy everything needlessly nor force every response into one shared inheritance hierarchy.
 
-Điều kiện chọn DTO cho nghiệp vụ vận hành phải dựa trên ngữ cảnh đã được kiểm tra. Một query parameter như `view=operations` không tự cấp quyền xem thêm trường.
+Choosing an operations-focused DTO must rely on verified authorization context. A query parameter like `view=operations` does not by itself grant permission to see extra fields.
 
-### Fields hoặc expand không phải quyền truy cập
+### Fields or Expand Parameters Are Not Access Control
 
-Một số API cho client chọn `fields` hoặc mở rộng quan hệ bằng `expand`. Nếu có chức năng này, server cần ánh xạ các lựa chọn public vào tập trường được phép cho người gọi.
+Some APIs let clients select `fields` or expand relations via `expand`. When supporting this, the server must map public selections onto fields permitted for the caller.
 
-Không dùng trực tiếp tên field từ request để phản chiếu mọi property trên entity. Cũng không tự chọn class projection Java từ dữ liệu không được kiểm soát.
+Do not take field names directly from requests to reflect across arbitrary entity properties. Nor should you select Java projection classes from unvalidated input.
 
-Việc không công khai một trường ở schema không làm bản thân giá trị đó được bảo vệ ở mọi kênh. Log, cache và những endpoint khác vẫn cần dùng đúng ngữ cảnh của chúng; phạm vi của DTO ở bài này là response đang thiết kế.
+Hiding a field from a schema does not protect that value across every channel. Logs, caches, and other endpoints still require proper context handling; the DTO's scope in this lesson is the response being designed.
 
-## 11. Graph lồng nhau và chi phí mapping
+## 11. Nested Graphs and Mapping Costs
 
-DTO có thể chứa các DTO khác:
+DTOs can contain other DTOs:
 
 ~~~java
 import java.util.List;
@@ -565,35 +565,35 @@ public record OrderDetailResponse(
 }
 ~~~
 
-Trong ví dụ này, quan hệ đầu ra kết thúc ở dữ liệu của dòng hàng. Nó không quay ngược về toàn bộ đơn hàng và không đưa nguyên product entity vào trong.
+In this example, the output relationship stops at line-item data. It does not loop back to the entire order or embed the raw product entity.
 
-Những điểm cần quyết định khi dùng nested DTO:
+Points to decide when using nested DTOs:
 
-- Một collection có luôn hiện diện dưới dạng mảng không?
-- Thứ tự các phần tử có ý nghĩa gì?
-- Số phần tử tối đa có thể lớn đến mức nào?
-- Quan hệ đó đã được đọc hay mapper sẽ kích hoạt thêm thao tác lấy dữ liệu?
-- Một endpoint riêng có phù hợp hơn cho collection lớn không?
+- Should a collection always appear as an array?
+- Does element order carry meaning?
+- How large can the element count grow?
+- Is the relationship already loaded, or will the mapper trigger extra data fetches?
+- Is a separate endpoint better suited for large collections?
 
-Không gọi repository cho từng phần tử ngay trong mapper mà không tính đến số lượng truy vấn. Với một trang gồm nhiều đơn hàng, việc tra cứu từng khách hàng hoặc sản phẩm có thể tạo mẫu N+1.
+Do not call a repository per item inside a mapper without accounting for query counts. On a page of many orders, looking up each customer or product can create an N+1 pattern.
 
-Giải pháp có thể là projection, truy vấn theo lô, fetch phù hợp với module hoặc một mô hình đọc chuyên biệt. Không có một annotation fetch chung của Commons giải quyết giống nhau cho mọi store.
+Solutions include projections, batched queries, module-appropriate fetching, or a dedicated read model. There is no single generic Commons fetch annotation that works identically across all stores.
 
-DTO giúp giới hạn graph JSON. Nó không tự làm query nhẹ hơn nếu backend đã đọc toàn bộ dữ liệu không cần thiết trước đó.
+DTOs bound the JSON graph. They do not make queries lighter if the backend already loaded unnecessary data beforehand.
 
-### Mapper nên dễ dự đoán
+### Mappers Should Be Predictable
 
-Trong ví dụ chính, mapper chỉ chuyển đổi dữ liệu đã có, không mở transaction hoặc gọi hệ thống ngoài.
+In the main example, the mapper only transforms already-available data without opening transactions or calling external systems.
 
-Nếu response cần dữ liệu bổ sung từ dịch vụ khác, service nên điều phối việc lấy dữ liệu theo chính sách rõ ràng, rồi đưa đầu vào cần thiết cho bước mapping. Điều đó giúp nhìn thấy chi phí, lỗi và vòng đời công việc.
+If a response needs supplementary data from another service, the service layer should orchestrate fetching under explicit policies and pass required inputs to the mapping step. That makes costs, failures, and execution lifecycles visible.
 
-Metadata auditing như người tạo hoặc thời điểm sửa cũng cần được xem xét theo hợp đồng. Việc một field được hạ tầng auditing quản lý không có nghĩa nó tự động là trường cần công khai.
+Auditing metadata such as creator or last-modified time must also be evaluated against the contract. Just because a field is managed by auditing infrastructure does not mean it automatically belongs in public responses.
 
-## 12. Công bố schema và quản lý thay đổi
+## 12. Publishing Schemas and Managing Changes
 
-Một DTO Java chỉ là một phần của hợp đồng. Client cần schema, mô tả ý nghĩa và ví dụ JSON.
+A Java DTO is only part of the contract. Clients need schemas, semantic descriptions, and JSON examples.
 
-Đoạn dưới là phần schema OpenAPI minh họa, không phải một tài liệu OpenAPI đầy đủ:
+Below is an illustrative OpenAPI schema excerpt, not a complete OpenAPI document:
 
 ~~~yaml
 components:
@@ -606,11 +606,11 @@ components:
       properties:
         amount:
           type: string
-          description: Giá trị thập phân, không dùng ký pháp số mũ.
+          description: Decimal value without scientific notation.
           example: "123.45"
         currency:
           type: string
-          description: Mã tiền tệ.
+          description: Currency code.
           example: EUR
 
     OrderResponse:
@@ -637,37 +637,37 @@ components:
         createdAt:
           type: string
           format: date-time
-          description: Thời điểm UTC theo ISO-8601.
+          description: UTC timestamp in ISO-8601 format.
 ~~~
 
-Các ràng buộc trong schema phải phù hợp dữ liệu thật. Nếu một trường có thể null, cần mô tả nullability theo phiên bản schema đang dùng thay vì chỉ đánh dấu required rồi để client đoán.
+Schema constraints must match real data. If a field can be null, describe nullability per your schema version instead of just marking it required and leaving clients guessing.
 
-`required` nói về sự hiện diện. Nó không tự giải thích toàn bộ ý nghĩa nghiệp vụ của giá trị. Tương tự, một trường có `format` không có nghĩa mọi công cụ sẽ xác minh toàn bộ quy tắc ứng dụng cần.
+`required` describes presence. It does not explain the full business meaning of values. Likewise, having `format` on a field does not mean every tool will validate all rules the application needs.
 
-Tham khảo [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) cho cách mô tả schema và response.
+Refer to [OpenAPI Specification 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) for describing schemas and responses.
 
-### Phân biệt thay đổi nội bộ với thay đổi public
+### Distinguishing Internal Changes from Public Changes
 
-| Thay đổi | Có nhất thiết đổi API? |
+| Change | Necessarily changes the API? |
 |---|---|
-| Đổi tên field domain, mapper vẫn giữ output | Không |
-| Đổi store nhưng cùng dữ liệu và representation | Không |
-| Đổi mã `processing` thành `packing` | Có thay đổi ý nghĩa/giá trị public |
-| Đổi amount từ chuỗi thành JSON number | Có thay đổi kiểu |
-| Xóa trường đang được công bố | Có thay đổi schema |
-| Thêm một giá trị enum public | Cần đánh giá client xử lý tập giá trị đóng |
-| Thêm trường tùy chọn | Cần xét khả năng bỏ qua field mới của client |
-| Đổi chính sách null thành vắng mặt | Có thể ảnh hưởng cách client đọc dữ liệu |
+| Rename domain field while mapper keeps output identical | No |
+| Change store while keeping data and representation identical | No |
+| Change code `processing` to `packing` | Changes public value/meaning |
+| Change `amount` from string to JSON number | Changes type |
+| Remove a published field | Changes schema |
+| Add a public enum value | Must evaluate clients handling closed value sets |
+| Add an optional field | Must consider clients' ability to ignore new fields |
+| Change null policy to omitted | Can affect how clients parse data |
 
-Không mặc định mọi SDK đều chấp nhận trường mới hoặc enum mới. Chính sách tương thích cần dựa vào các consumer đang được hỗ trợ.
+Do not assume every SDK accepts new fields or new enum values. Compatibility policies must be grounded in supported consumers.
 
-Nếu representation cũ đã công khai entity, chuyển sang DTO có thể vẫn làm hỏng client đang đọc trường cũ. Cần xác định schema mục tiêu và kế hoạch chuyển tiếp thay vì coi việc đổi kiểu Java ở controller là luôn tương thích.
+If an older representation exposed entities directly, switching to a DTO can still break clients reading legacy fields. Define the target schema and migration plan rather than assuming changing a Java return type at the controller is always compatible.
 
-## 13. Kiểm thử các trường thực sự đi qua HTTP
+## 13. Testing the Fields That Actually Cross HTTP
 
-Chỉ kiểm tra `mapper.toResponse(source)` chưa xác minh JSON converter có trả đúng tên và kiểu trường. Kiểm thử biên HTTP giúp kiểm tra representation mà client nhận.
+Testing only `mapper.toResponse(source)` does not verify that the JSON converter emits the right field names and types. HTTP boundary testing verifies the representation clients receive.
 
-Ví dụ dưới dùng Mockito và MockMvc với các class ở phần trước:
+The example below uses Mockito and MockMvc with the classes from earlier sections:
 
 ~~~java
 import java.math.BigDecimal;
@@ -764,63 +764,63 @@ class OrderResponseContractTest {
 }
 ~~~
 
-Ví dụ cần JUnit, Mockito, spring-test, Hamcrest/JSONPath tương ứng và JSON converter hỗ trợ record. Đây là mẫu kiểm thử để người học áp dụng, không phải báo cáo rằng ứng dụng thực tế đã được chạy kiểm thử.
+This example requires JUnit, Mockito, spring-test, the corresponding Hamcrest/JSONPath libraries, and a JSON converter supporting records. This is a test pattern for learners to apply, not a report claiming tests were already run on a live application.
 
-Test đầu dùng tenant từ context giả đã cung cấp cho service, dù request gửi thêm một query parameter khác. Nó xác minh cách sử dụng context trong ví dụ, không chứng minh cơ chế xác thực người dùng đã được triển khai đúng.
+The first test uses the tenant from the stub context provided to the service, even though the request passes another query parameter. It verifies context usage in the example, not that real user authentication has been implemented properly.
 
-Kiểm tra số field ở root và object lồng giúp phát hiện những thuộc tính mới xuất hiện ngoài ý định. Khi thêm trường public có chủ đích, cập nhật schema và kiểm thử cùng thay đổi đó.
+Checking field counts at the root and in nested objects catches unintended properties appearing. When intentionally adding a public field, update the schema and tests along with the change.
 
-### Những kiểm tra nên có thêm
+### Additional Checks Worth Including
 
-| Trường hợp | Điều cần xác nhận |
+| Case | What to verify |
 |---|---|
-| Hai trạng thái nội bộ cùng mã public | Mapper giữ đúng chính sách |
-| ID hoặc số tiền có miền giá trị đặc biệt | Kiểu JSON và biểu diễn không bị đổi ngoài ý muốn |
-| Thời điểm có phần giây lẻ | Đúng chính sách định dạng/độ chính xác |
-| Nguồn thiếu giá trị bắt buộc | Lỗi được xử lý có chủ đích |
-| DTO có trường tùy chọn | Null/vắng mặt đúng schema |
-| Danh sách có phân trang | Nội dung DTO và metadata cùng đúng |
-| Một audience khác | Chọn đúng representation theo quyền đã kiểm tra |
-| Nâng cấp converter | Không vô tình đổi tên hoặc kiểu trường |
-| Thêm field nội bộ vào nguồn | Response public giữ nguyên tập trường |
-| Truy vấn trên store thật | Projection, phạm vi dữ liệu và chi phí đọc phù hợp |
+| Two internal states with same public code | Mapper preserves the exact policy |
+| ID or monetary amount with edge-case range | JSON type and representation do not drift unexpectedly |
+| Timestamp with fractional seconds | Matches formatting/precision policy |
+| Source missing required value | Error is handled intentionally |
+| DTO with optional fields | Null/omission behavior matches schema |
+| Paginated list | Both DTO content and metadata are accurate |
+| Different audience | Right representation chosen per verified permissions |
+| Converter upgrade | Field names and types do not change accidentally |
+| Adding an internal field to source | Public response keeps the exact same field set |
+| Querying on a real store | Projection, data scope, and read cost are appropriate |
 
-Standalone MockMvc chưa xác minh toàn bộ cấu hình JSON hoặc security của ứng dụng thật. Khi những cấu hình đó có ảnh hưởng đến hợp đồng, cần có test với application context phù hợp.
+Standalone MockMvc does not verify the full JSON or security configuration of a real application. When such configurations affect the contract, write tests using the appropriate application context.
 
-## 14. Những lỗi thiết kế dễ gặp
+## 14. Common Design Mistakes
 
-| Cách làm | Hệ quả | Cách xử lý |
+| Practice | Consequence | How to handle |
 |---|---|---|
-| Trả entity trực tiếp cho mọi endpoint | Schema phụ thuộc model lưu trữ | Định nghĩa representation theo nhu cầu |
-| DTO chứa lại toàn bộ entity | Graph public vẫn khó kiểm soát | Dùng kiểu phần tử/nested DTO tường minh |
-| Sao chép mọi property theo tên | Field nội bộ mới có thể đi theo mapper | Chọn rõ tập trường public |
-| Chỉ ẩn field ở frontend | Giá trị vẫn nằm trong response HTTP | Kiểm soát trước serialization |
-| Dùng `enum.name()` làm mã public mặc định | API gắn với tên enum nội bộ | Ánh xạ mã public có chủ đích |
-| Gọi repository trong mỗi vòng mapping | Có thể phát sinh nhiều thao tác đọc | Điều phối/batch/projection ở tầng đọc |
-| Lọc bớt bản ghi sau khi phân trang | Content và tổng không còn cùng nghĩa | Áp dụng điều kiện đúng trong query |
-| Dùng cùng DTO cho tạo, sửa và đọc | Trộn các quyền và dữ liệu khác nhau | Tách hợp đồng theo mục đích |
-| Dùng `Map<String, Object>` cho mọi response | Khó kiểm soát kiểu và schema | Dùng kiểu rõ ràng khi shape đã biết |
-| Đổi annotation mà không kiểm tra HTTP | Schema runtime có thể lệch tài liệu | Kiểm thử JSON thực tế |
+| Returning entities directly for every endpoint | Schema coupled to persistence model | Define representations per use case |
+| DTO wraps the whole entity again | Public graph remains hard to control | Use explicit element/nested DTO types |
+| Copying all properties by name | New internal fields can leak through the mapper | Explicitly select public fields |
+| Hiding fields only on the frontend | Values still travel in HTTP responses | Control fields before serialization |
+| Using `enum.name()` as default public code | API coupled to internal enum names | Map public codes intentionally |
+| Calling repositories inside each mapping iteration | Can trigger excessive read operations | Coordinate/batch/project at the read layer |
+| Filtering records after pagination | Content and total lose consistent meaning | Apply conditions inside the query |
+| Using the same DTO for create, update, and read | Mixes distinct permissions and fields | Separate contracts by purpose |
+| Using `Map<String, Object>` for every response | Hard to control types and schema | Use explicit types when shape is known |
+| Changing annotations without testing HTTP | Runtime schema can drift from docs | Verify actual JSON over HTTP |
 
-Mapper thủ công không phải lựa chọn bắt buộc trong mọi dự án. Tiêu chí là tập trường và quy tắc chuyển đổi phải review được, không phải số lượng dòng code.
+A manual mapper is not mandatory in every project. The criterion is that field sets and conversion rules are reviewable, not the line count of code.
 
-Tương tự, DTO không thay thế thiết kế domain. Một domain model tốt vẫn có trách nhiệm bảo vệ bất biến nghiệp vụ; response DTO tập trung vào cách cung cấp thông tin cho bên ngoài.
+Similarly, DTOs do not replace domain design. A good domain model still bears responsibility for protecting business invariants; response DTOs focus on how information is delivered externally.
 
-## 15. Bài thực hành
+## 15. Hands-On Exercise
 
-Chọn một endpoint đọc dữ liệu có repository hoặc read port:
+Pick a data-reading endpoint backed by a repository or read port:
 
-1. Liệt kê tất cả dữ liệu nguồn và mục đích của từng field.
-2. Xác định tập trường mà client thực sự cần, gồm cả nested object.
-3. Đặt tên, kiểu JSON, quy tắc null và ý nghĩa của mỗi field.
-4. Tạo response DTO và mapper không làm thay đổi nguồn.
-5. Ánh xạ một enum nội bộ sang mã public có chủ đích.
-6. Chọn quy ước cho ID, tiền tệ và thời gian.
-7. Đặt phạm vi dữ liệu ở tầng truy vấn theo ngữ cảnh người gọi.
-8. Nếu có phân trang, dùng `Page.map` và envelope phù hợp.
-9. Cân nhắc projection theo khả năng của module store để tránh đọc dư.
-10. Viết kiểm thử HTTP xác nhận cả field cần có và field không được công khai.
-11. Thêm thử một field nội bộ vào nguồn và xem hợp đồng public có giữ nguyên không.
-12. Mô tả cách chuyển tiếp nếu API cũ đã công khai một schema khác.
+1. List all source data fields and the purpose of each field.
+2. Determine the exact set of fields clients actually need, including nested objects.
+3. Specify the name, JSON type, null rule, and meaning of each field.
+4. Create a response DTO and a mapper that does not mutate the source.
+5. Map an internal enum to intentional public codes.
+6. Choose conventions for IDs, money, and timestamps.
+7. Scope data at the query layer based on caller context.
+8. If paginated, use `Page.map` and an appropriate envelope.
+9. Consider projections within your store module's capabilities to avoid over-fetching.
+10. Write HTTP tests verifying both required fields and excluded private fields.
+11. Try adding an internal field to the source and check whether the public contract stays unchanged.
+12. Document a migration path if an older API already exposed a different schema.
 
-Kết quả mong muốn là: **client phụ thuộc một representation được thiết kế rõ; repository và projection phục vụ việc đọc; mapper chuyển dữ liệu đã được phép đọc thành DTO; thay đổi nội bộ không tự biến thành thay đổi hợp đồng API.**
+The desired outcome is: **clients depend on a clearly designed representation; repositories and projections serve data reading; mappers turn authorized data into DTOs; internal changes do not automatically become API contract changes.**

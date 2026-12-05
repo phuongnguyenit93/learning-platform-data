@@ -1,94 +1,94 @@
-# Phiên bản hóa ConfigMap và Secret cùng manifest triển khai
+# Versioning ConfigMaps and Secrets Together with Deployment Manifests
 
-## Mục tiêu của thiết kế
+## Design Goals
 
-Trong module **SPRING_CLOUD_KUBERNETES**, cấu hình ứng dụng phải được quản lý cùng cách ứng dụng được triển khai. Một bản phát hành cần trả lời được: chạy image nào, đọc ConfigMap nào, dùng phiên bản thông tin xác thực nào và có thể khôi phục tổ hợp đó bằng cách nào?
+In the **SPRING_CLOUD_KUBERNETES** module, application configuration must be managed alongside how the application is deployed. A release should be able to answer: which image is running, which ConfigMap is being read, which credential version is in use, and how can that combination be rolled back?
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xây dựng một bản phát hành gồm image, ConfigMap, tham chiếu Secret và Pod template nhất quán.
-- Chọn giữa tên có phiên bản, hậu tố băm và checksum trong Pod template.
-- Triển khai thay đổi cấu hình, quan sát Pod và quay lui có điều kiện.
-- Phân biệt cập nhật tài nguyên Kubernetes với cập nhật giá trị trong Spring.
-- Chọn đúng vai trò của Spring Cloud Kubernetes Config, Configuration Watcher và RBAC.
+- Construct a release with a consistent image, ConfigMap, Secret reference, and Pod template.
+- Choose between versioned names, hash suffixes, and checksums in the Pod template.
+- Deploy configuration changes, observe Pods, and roll back conditionally.
+- Distinguish updating Kubernetes resources from updating values inside Spring.
+- Choose the proper role for Spring Cloud Kubernetes Config, Configuration Watcher, and RBAC.
 
-Bài học thuộc chương **Thiết kế cấu hình**. Các ví dụ dùng dịch vụ đặt hàng `orders` trong namespace `shop`. Đây là thiết kế theo hướng **cấu hình cố định trong vòng đời một Pod; thay cấu hình bằng rollout**, phù hợp khi cần truy vết và khôi phục rõ ràng.
+This lesson belongs to the **Configuration Design** chapter. Examples use the ordering service `orders` in the `shop` namespace. This design follows **configuration fixed for a Pod's lifetime; configuration changes via rollout**, suited for cases requiring clear traceability and rollback.
 
-## 1. Đơn vị phát hành là một tổ hợp
+## 1. The Release Unit Is a Combination
 
-Nếu Deployment dùng tên cố định `orders-config` và `orders-db`, sửa dữ liệu của hai tài nguyên này sẽ làm thay đổi ý nghĩa của cùng một manifest. Một commit cũ chỉ lưu được tên tham chiếu, chưa chắc khôi phục được dữ liệu cũ.
+If a Deployment uses fixed names `orders-config` and `orders-db`, editing the data of those two resources changes the meaning of the exact same manifest. An older commit only records the reference names and may not recover the old data.
 
-Hãy coi một release là tổ hợp:
+Treat a release as a combination:
 
 ```text
 Release =
-  image đã định danh
-  + phiên bản cấu hình không nhạy cảm
-  + phiên bản/tham chiếu bí mật
+  identified image
+  + non-sensitive configuration version
+  + secret version/reference
   + Pod template
-  + namespace và profile
-  + điều kiện tương thích với hệ thống bên ngoài
+  + namespace and profile
+  + compatibility conditions with external systems
 ```
 
-Ví dụ thiết kế:
+Design example:
 
-| Release | Image minh họa | ConfigMap | Secret | Mục đích |
+| Release | Illustrative Image | ConfigMap | Secret | Purpose |
 |---|---|---|---|---|
-| R1 | orders:1.8.0 | orders-config-r1 | orders-db-v1 | Mốc ban đầu |
-| R2 | orders:1.8.0 | orders-config-r2 | orders-db-v1 | Chỉ thay cấu hình nghiệp vụ |
-| R3 | orders:1.8.1 | orders-config-r3 | orders-db-v2 | Đổi ứng dụng và thông tin xác thực |
+| R1 | orders:1.8.0 | orders-config-r1 | orders-db-v1 | Initial baseline |
+| R2 | orders:1.8.0 | orders-config-r2 | orders-db-v1 | Business configuration change only |
+| R3 | orders:1.8.1 | orders-config-r3 | orders-db-v2 | Application and credentials change |
 
-Image trong bảng là ký hiệu dễ đọc. Trong môi trường cần tái lập chính xác, manifest nên ghim image theo digest `registry/path@sha256:...`; tag có thể bị gán lại nếu registry không chặn thao tác đó.
+Images in the table are readable labels. In environments requiring exact reproducibility, manifests should pin images by digest `registry/path@sha256:...`; tags can be reassigned if the registry does not block retagging.
 
-Không cần tạo Secret mới cho mọi lần đổi timeout. Chỉ tạo phiên bản Secret mới khi nội dung bí mật hoặc hợp đồng sử dụng nó thay đổi. Sổ phát hành lưu **định danh phiên bản**, không lưu mật khẩu.
+You do not need to create a new Secret for every timeout tweak. Create a new Secret version only when secret contents or the contract using them changes. Release ledgers store **version identifiers**, not passwords.
 
-Một quy ước hữu ích là: **một tên cấu hình đã phát hành chỉ có một nội dung trong thời gian còn được giữ lại**. Tên có hậu tố giúp nhận diện; quy trình và chính sách bảo vệ mới duy trì được quy ước này.
+A useful rule is: **a released configuration name has only one content payload for as long as it is retained**. Suffixed names make identification visible; workflows and protection policies are what enforce the rule.
 
-## 2. Đổi dữ liệu không đồng nghĩa ứng dụng đã đổi cấu hình
+## 2. Changing Data Does Not Mean the Application Changed Configuration
 
-| Cách ứng dụng nhận dữ liệu | Điều xảy ra khi sửa tài nguyên cùng tên | Cách kiểm soát trong bài |
+| How the Application Receives Data | What Happens When Editing a Same-Named Resource | How It Is Controlled in This Lesson |
 |---|---|---|
-| `env`, `envFrom`, `secretKeyRef` | Biến môi trường trong container đang chạy không được cập nhật | Tạo Pod mới |
-| ConfigMap/Secret mount thành volume | File được chiếu vào volume có thể cập nhật sau một khoảng trễ | Dùng tài nguyên có tên phiên bản và đọc khi khởi động |
-| Volume mount qua `subPath` | Không nhận cập nhật tự động của nguồn ConfigMap/Secret | Không dùng để minh họa cập nhật trực tiếp |
-| Spring đọc file cấu hình lúc khởi động | File đổi không tự làm mọi bean đọc lại giá trị | Rollout hoặc thiết kế refresh riêng |
-| Spring Cloud Kubernetes đọc qua API | Kết quả còn phụ thuộc nguồn đã cấu hình và cơ chế refresh | Chỉ rõ tên nguồn và quyền truy cập |
+| `env`, `envFrom`, `secretKeyRef` | Environment variables inside a running container are not updated | Create new Pods |
+| ConfigMap/Secret mounted as a volume | Files projected into the volume may update after a delay | Use versioned resource names and read at startup |
+| Volume mount via `subPath` | Does not receive automatic ConfigMap/Secret updates | Do not use to demonstrate live updates |
+| Spring reads config file at startup | File changes do not automatically make all beans re-read values | Rollout or dedicated refresh design |
+| Spring Cloud Kubernetes reads via API | Outcome also depends on configured sources and refresh mechanism | Explicitly specify source names and access permissions |
 
-Kubernetes mô tả riêng hành vi cập nhật của biến môi trường, volume và `subPath` trong tài liệu [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) và [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
+Kubernetes separately documents the update behavior of environment variables, volumes, and `subPath` in [ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/) and [Secrets](https://kubernetes.io/docs/concepts/configuration/secret/).
 
-Không có giao dịch nguyên tử bao trùm ConfigMap, Secret, Deployment và trạng thái trong JVM. Vì vậy, quy trình phát hành phải tạo các phụ thuộc trước, chuyển tham chiếu trong Pod template sau, rồi kiểm tra ứng dụng thực sự phục vụ được yêu cầu.
+There is no atomic transaction spanning ConfigMap, Secret, Deployment, and JVM state. Therefore, the release process must create dependencies first, switch references in the Pod template next, and then verify the application actually serves requests.
 
-## 3. Chọn cách gắn phiên bản
+## 3. Choosing a Versioning Strategy
 
-| Phương án | Điều làm Pod template thay đổi | Điểm cần quản lý |
+| Approach | What Triggers a Pod Template Change | What Must Be Managed |
 |---|---|---|
-| Tên thủ công, như `orders-config-r2` | Tham chiếu trong volume hoặc biến môi trường | Không tái sử dụng tên với nội dung khác |
-| Kustomize sinh tên có hậu tố băm | Tên sinh ra và các tham chiếu được biến đổi | Kiểm tra manifest kết xuất, giữ phiên bản cũ |
-| Giữ tên cố định, thêm checksum annotation | Annotation trong `spec.template.metadata` | Giữ riêng bản dữ liệu cũ để có thể khôi phục |
+| Manual naming, such as `orders-config-r2` | Reference in volume or environment variable | Never reuse a name with different content |
+| Kustomize generated hash suffix | Generated names and references are rewritten | Inspect rendered manifests, retain older versions |
+| Keep fixed name, add checksum annotation | Annotation inside `spec.template.metadata` | Keep a separate copy of older data to enable rollback |
 
-Checksum chỉ nên được tính tự động từ đầu vào xác định, thay vì nhập một giá trị tượng trưng bằng tay. Nếu annotation nằm ở `metadata.annotations` của Deployment mà không nằm dưới `spec.template`, thay annotation đó không tạo rollout.
+Checksums should only be computed deterministically from defined inputs, rather than entered as symbolic manual values. If an annotation sits on the Deployment's `metadata.annotations` instead of under `spec.template`, changing that annotation does not trigger a rollout.
 
-Deployment tạo rollout khi Pod template thay đổi; sửa riêng ConfigMap hoặc Secret cùng tên không tạo một revision Deployment mới. Xem [cơ chế cập nhật Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
+A Deployment triggers a rollout when its Pod template changes; editing a same-named ConfigMap or Secret alone does not create a new Deployment revision. See [Deployment update mechanism](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#updating-a-deployment).
 
-**Lựa chọn cho ví dụ chính:** tên có phiên bản và `immutable: true`. Đối với ConfigMap/Secret immutable, không thể sửa dữ liệu hoặc chuyển lại thành mutable; cần tạo tài nguyên khác. Cờ này không cấm xóa tài nguyên, nên vẫn phải kiểm soát quyền xóa và tránh xóa rồi tạo lại cùng tên. Xem [cấu hình immutable](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/).
+**Choice for the main example:** versioned names with `immutable: true`. For immutable ConfigMaps/Secrets, data cannot be modified or switched back to mutable; a new resource must be created. This flag does not forbid deleting the resource, so you must still control delete permissions and avoid deleting and recreating under the same name. See [immutable configuration](https://kubernetes.io/docs/tutorials/configuration/updating-configuration-via-a-configmap/).
 
-## 4. Ví dụ R1: cấu hình, bí mật và Deployment khớp nhau
+## 4. Example R1: Matching Configuration, Secrets, and Deployment
 
-### 4.1. Điều kiện thực hành
+### 4.1. Practice Prerequisites
 
-Ví dụ giả định:
+The example assumes:
 
-- Namespace `shop` đã tồn tại và bạn đang dùng đúng Kubernetes context.
-- Có một image ứng dụng Spring Boot `orders` hỗ trợ cấu hình ngoài, Spring Boot Actuator, JDBC và trình điều khiển PostgreSQL.
-- Service cơ sở dữ liệu `orders-db` trong namespace đó đang hoạt động; tài khoản và mật khẩu được cấp thực sự ở PostgreSQL.
-- Ứng dụng nghe cổng `8080`; đường dẫn health không yêu cầu đăng nhập đối với probe nội bộ. Mọi chính sách Spring Security và mạng phải được cấu hình phù hợp.
-- Ứng dụng không cần gọi Kubernetes API trong biến thể minh họa này; không bật nguồn `kubernetes:` hoặc bootstrap đọc cấu hình qua API.
+- Namespace `shop` already exists and you are using the right Kubernetes context.
+- A Spring Boot `orders` application image exists supporting externalized configuration, Spring Boot Actuator, JDBC, and the PostgreSQL driver.
+- Database Service `orders-db` in that namespace is running; the account and password are actually provisioned in PostgreSQL.
+- The application listens on port `8080`; health paths do not require login for internal probes. All Spring Security and network policies must be configured appropriately.
+- The application does not need to call the Kubernetes API in this illustrative variant; do not enable `kubernetes:` sources or API-reading bootstrap.
 
-Tên image và mật khẩu dưới đây là **giá trị mẫu**, không phải tài nguyên đã được cung cấp. Thay bằng image có thật và thông tin lab khớp cơ sở dữ liệu trước khi triển khai. Các tên file trong ví dụ là cách tổ chức tài liệu triển khai cho người học.
+The image names and passwords below are **sample values**, not pre-provisioned resources. Replace them with a real image and lab credentials matching your database before deploying. Filenames in the example reflect how deployment artifacts are organized for learners.
 
-### 4.2. ConfigMap chứa cấu hình công khai
+### 4.2. ConfigMap Containing Public Configuration
 
-Nội dung minh họa của `configmap-r1.yaml`:
+Illustrative contents of `configmap-r1.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -128,15 +128,15 @@ data:
               include: readinessState,db
 ```
 
-`app.checkout.timeout` là thuộc tính do ứng dụng tự định nghĩa: mã nghiệp vụ phải bind và sử dụng nó. Việc thêm key vào ConfigMap không tự tạo hành vi timeout.
+`app.checkout.timeout` is an application-defined property: business code must bind and use it. Adding a key to a ConfigMap does not create timeout behavior on its own.
 
-`app.credential-version` là nhãn truy vết không nhạy cảm. Giá trị này giúp đối chiếu bản phát hành, nhưng không chứng minh mật khẩu đã được backend chấp nhận.
+`app.credential-version` is a non-sensitive tracing label. This value helps cross-check releases, though it does not prove the password has been accepted by the backend.
 
-Readiness ở đây chủ động bao gồm `db` vì giả định dịch vụ không thể phục vụ khi không truy cập được cơ sở dữ liệu. Với hệ thống có khả năng phục vụ một phần khi DB lỗi, cần xem lại lựa chọn này.
+Readiness intentionally includes `db` here because the service is assumed unable to serve when the database is unreachable. For systems capable of partial service during a DB outage, revisit that choice.
 
-### 4.3. Secret riêng, dùng dữ liệu giả cho lab
+### 4.3. Dedicated Secret Using Fake Lab Data
 
-Nội dung minh họa của `secret-r1.yaml`:
+Illustrative contents of `secret-r1.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -153,13 +153,13 @@ stringData:
   password: LAB_ONLY_REPLACE_WITH_MATCHING_DB_PASSWORD
 ```
 
-`stringData` giúp viết ví dụ dễ đọc; tài liệu này không chứa bí mật thật. Không đưa manifest có thông tin xác thực thật vào Git công khai hoặc log pipeline. Dữ liệu base64 trong trường `data` cũng không phải mã hóa bảo mật. Trong môi trường thật, dùng quy trình cấp bí mật được bảo vệ, quyền tối thiểu và mã hóa khi lưu trữ. Xem [thực hành quản lý Secret](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
+`stringData` makes the example readable; this document contains no real secrets. Never put manifests with real credentials into public Git or pipeline logs. Base64 data in `data` is not security encryption either. In real environments, use a protected secret-provisioning flow, least privilege, and encryption at rest. See [Secret management practices](https://kubernetes.io/docs/concepts/security/secrets-good-practices/).
 
-Đặt `immutable: true` không tự tạo tài khoản PostgreSQL, không đổi mật khẩu ở DB và không đảm bảo backend còn chấp nhận phiên bản cũ.
+Setting `immutable: true` does not create the PostgreSQL account, change the password in the DB, or guarantee the backend still accepts the older version.
 
-### 4.4. Pod template tham chiếu đúng hai phiên bản
+### 4.4. Pod Template Referencing the Exact Two Versions
 
-Nội dung minh họa của `deployment-r1.yaml`:
+Illustrative contents of `deployment-r1.yaml`:
 
 ```yaml
 apiVersion: apps/v1
@@ -244,21 +244,21 @@ spec:
             name: orders-config-r1
 ```
 
-Các liên kết quan trọng:
+Key bindings:
 
-- `application.yaml` được mount thành `/etc/orders-config/application.yaml`.
-- `SPRING_CONFIG_ADDITIONAL_LOCATION` bổ sung thư mục cấu hình ngoài, giữ các vị trí mặc định của Spring Boot. Không dùng `optional:` vì bản cấu hình này là phụ thuộc bắt buộc.
-- Username và password đến từ đúng `orders-db-v1`. Biến môi trường có thể ghi đè thuộc tính cùng tên trong Config Data, nên phải kiểm soát cả `env` và `envFrom`.
-- Annotation release nằm trong Pod template để mỗi Pod mang dấu vết release.
-- Selector của Deployment giữ ổn định qua các release.
+- `application.yaml` is mounted as `/etc/orders-config/application.yaml`.
+- `SPRING_CONFIG_ADDITIONAL_LOCATION` adds the external config directory while keeping Spring Boot's default locations. `optional:` is omitted because this config set is a mandatory dependency.
+- Username and password come explicitly from `orders-db-v1`. Environment variables can override same-named properties in Config Data, so both `env` and `envFrom` must be controlled.
+- The release annotation lives on the Pod template so each Pod carries the release marker.
+- The Deployment selector remains stable across releases.
 
-Quy tắc vị trí cấu hình và độ ưu tiên được mô tả trong [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
+Configuration location rules and precedence are described in [Spring Boot Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html).
 
-`maxUnavailable: 0` cho phép giữ Pod cũ trong khi chờ Pod mới sẵn sàng, nhưng không phải cam kết không gián đoạn trong mọi tình huống. Cụm phải có tài nguyên cho Pod tăng thêm; ứng dụng và cấu hình cũ/mới phải hoạt động đồng thời được.
+`maxUnavailable: 0` keeps old Pods running while waiting for new Pods to become ready, though it is not a zero-downtime guarantee under all circumstances. The cluster must have capacity for surge Pods, and old/new application and configuration versions must be able to run concurrently.
 
-## 5. Triển khai R1 và kiểm tra đúng lớp
+## 5. Deploying R1 and Verifying the Right Layers
 
-Áp dụng lần lượt để phụ thuộc tồn tại trước khi tạo Pod:
+Apply in sequence so dependencies exist before Pods are created:
 
 ```bash
 kubectl config current-context
@@ -271,17 +271,17 @@ kubectl rollout status deployment/orders -n shop --timeout=300s
 kubectl get pods -n shop -l app.kubernetes.io/name=orders
 ```
 
-Lệnh áp dụng Secret ở trên dành cho lab với manifest được bảo vệ. Trong production, thay bước đó bằng cơ chế cấp bí mật của hệ thống triển khai.
+The Secret apply command above is for a lab with protected manifests. In production, replace that step with your deployment system's secret provisioning mechanism.
 
-Đừng chỉ kiểm tra lệnh `apply` trả về thành công. Hãy xác minh ba lớp:
+Do not check only that `apply` succeeded. Verify three layers:
 
-| Lớp | Bằng chứng cần có |
+| Layer | Evidence Needed |
 |---|---|
-| Kubernetes | Deployment đã hội tụ; Pod mới Ready |
-| Định danh release | Pod đang tham chiếu ConfigMap/Secret đúng phiên bản |
-| Nghiệp vụ | Giao dịch kiểm thử thành công với cấu hình và thông tin xác thực mới |
+| Kubernetes | Deployment converged; new Pods are Ready |
+| Release identity | Pods reference the expected ConfigMap/Secret versions |
+| Business behavior | Test transaction succeeds with the new configuration and credentials |
 
-Các lệnh sau chỉ đọc tên tham chiếu, không xuất nội dung Secret:
+The following commands read only reference names and do not print Secret contents:
 
 ```bash
 kubectl get deployment orders -n shop -o jsonpath='{.spec.template.spec.volumes[0].configMap.name}'
@@ -289,23 +289,23 @@ kubectl get deployment orders -n shop -o jsonpath='{.spec.template.spec.containe
 kubectl get pods -n shop -l app.kubernetes.io/name=orders -o custom-columns='NAME:.metadata.name,RELEASE:.metadata.annotations.learning\.example\.com/release-id,CONFIG:.spec.volumes[0].configMap.name'
 ```
 
-Chỉ số `[0]` và `[1]` dựa vào cấu trúc manifest ví dụ. Khi thêm volume/container/biến môi trường, cập nhật truy vấn hoặc dùng công cụ chọn theo tên.
+Indices `[0]` and `[1]` assume the example manifest layout. When adding volumes, containers, or environment variables, update the queries or select by name.
 
-Ứng dụng nên ghi `app.release-id` và `app.credential-version` một lần khi khởi động, đồng thời có một phép thử kết nối DB hoặc giao dịch tổng hợp. Không ghi username/password, nội dung Secret hay toàn bộ Spring Environment.
+The application should log `app.release-id` and `app.credential-version` once at startup, alongside a DB connectivity test or synthetic transaction. Never log username/password, Secret contents, or the full Spring `Environment`.
 
-Startup probe cho ứng dụng thời gian khởi động trước khi các probe còn lại hoạt động. Readiness quyết định Pod có sẵn sàng nhận lưu lượng; liveness xử lý tình trạng tiến trình cần khởi động lại. Xem [Kubernetes probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
+The startup probe gives the application time to boot before the remaining probes activate. Readiness determines whether the Pod is ready to receive traffic; liveness handles process states requiring restart. See [Kubernetes probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/).
 
-Spring Boot không mặc định đưa kiểm tra DB vào readiness; ví dụ đã bổ sung có chủ ý. Không đưa DB vào liveness vì sự cố DB có thể khiến hàng loạt instance bị khởi động lại. Xem [kiểm tra hệ thống ngoài với Spring Boot probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
+Spring Boot does not include DB checks in readiness by default; the example added it intentionally. Do not put DB checks into liveness because a DB outage could trigger mass restarts across instances. See [checking external systems with Spring Boot probes](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html#actuator.endpoints.kubernetes-probes.external-state).
 
-## 6. Phát hành R2 chỉ thay đổi cấu hình
+## 6. Releasing R2 with Only Configuration Changes
 
-Giả sử cần tăng `app.checkout.timeout` từ `2s` lên `3s`, không đổi thông tin xác thực.
+Suppose you need to raise `app.checkout.timeout` from `2s` to `3s` without changing credentials.
 
-1. Tạo `orders-config-r2` với toàn bộ cấu hình đã duyệt: `release-id: r2`, timeout `3s` và vẫn `credential-version: db-v1`.
-2. Giữ `orders-config-r1` nguyên vẹn.
-3. Tạo manifest Deployment R2 từ tổ hợp R1, đổi tên ConfigMap trong volume sang `orders-config-r2` và annotation Pod sang `r2`.
-4. Cập nhật `kubernetes.io/change-cause` để mô tả R2; giữ Secret `orders-db-v1` và image cũ.
-5. Tạo ConfigMap mới trước, rồi áp dụng Deployment R2.
+1. Create `orders-config-r2` with the complete approved configuration: `release-id: r2`, timeout `3s`, and still `credential-version: db-v1`.
+2. Keep `orders-config-r1` intact.
+3. Create the R2 Deployment manifest from R1's combination, changing the volume's ConfigMap name to `orders-config-r2` and the Pod annotation to `r2`.
+4. Update `kubernetes.io/change-cause` to describe R2; keep Secret `orders-db-v1` and the existing image.
+5. Create the new ConfigMap first, then apply Deployment R2.
 
 ```bash
 kubectl apply -f configmap-r2.yaml
@@ -314,19 +314,19 @@ kubectl rollout status deployment/orders -n shop --timeout=300s
 kubectl rollout history deployment/orders -n shop
 ```
 
-Thay tham chiếu volume nằm trong `spec.template` làm Pod template đổi. Các Pod R1 vẫn đọc cấu hình R1; Pod R2 khởi động với cấu hình R2.
+Changing the volume reference inside `spec.template` alters the Pod template. R1 Pods continue reading R1 configuration; R2 Pods start up with R2 configuration.
 
-Trong thời gian rolling update, hai giá trị timeout có thể cùng tồn tại. Chọn thay đổi tương thích với giai đoạn này. Nếu nghiệp vụ đòi hỏi chuyển toàn bộ người dùng tại cùng một thời điểm, cần thiết kế chuyển lưu lượng và quản lý trạng thái phù hợp, thay vì mặc định rolling update đáp ứng được.
+During the rolling update, both timeout values can coexist. Choose changes compatible with that overlap window. If business logic requires switching all users at a single point in time, design traffic shifting and state management appropriately rather than assuming a rolling update satisfies it.
 
-Với mô hình cấu hình cố định theo Pod, không sửa R1 tại chỗ rồi chạy `rollout restart` để thay cho một bản cấu hình có định danh. Restart có thể tạo Pod mới, nhưng tự nó không lưu lại dữ liệu cấu hình cũ.
+With the Pod-immutable configuration model, do not edit R1 in place and run `rollout restart` as a substitute for a versioned configuration release. A restart creates new Pods, yet by itself preserves no copy of the old configuration data.
 
-## 7. Quay lui: khôi phục đúng tổ hợp
+## 7. Rollback: Restoring the Right Combination
 
-### 7.1. Quay lui R2 về R1
+### 7.1. Rolling Back R2 to R1
 
-Nếu R2 chỉ thay timeout và `orders-config-r1` còn tồn tại, có thể triển khai lại manifest đã duyệt của R1. Đây là cách làm rõ ràng khi hệ thống vận hành lấy Git hoặc một kho artifact làm nguồn mong muốn.
+If R2 only changed the timeout and `orders-config-r1` still exists, you can redeploy the approved R1 manifest. This is clean when operations treat Git or an artifact repository as the desired state source.
 
-Trong thao tác khẩn cấp bằng kubectl, xem lịch sử và chọn revision tương ứng:
+During an emergency with `kubectl`, inspect history and pick the corresponding revision:
 
 ```bash
 kubectl rollout history deployment/orders -n shop
@@ -336,47 +336,47 @@ kubectl rollout undo deployment/orders -n shop --to-revision=1
 kubectl rollout status deployment/orders -n shop --timeout=300s
 ```
 
-`1` chỉ là ví dụ về revision; phải đối chiếu lịch sử thực tế. Release `R1` do nhóm đặt tên không phải lúc nào cũng trùng revision số `1` của Kubernetes.
+`1` is only an example revision number; check actual rollout history. Team-assigned release `R1` does not always match Kubernetes revision `1`.
 
-`rollout undo` quay lại Pod template, không khôi phục dữ liệu ConfigMap, Secret hay DB. Vì template R1 tham chiếu tên riêng còn được giữ lại, Pod mới có thể đọc lại cấu hình R1. Xem [phạm vi rollback Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
+`rollout undo` reverts the Pod template; it does not restore ConfigMap, Secret, or DB data. Because the R1 template references a dedicated name that was retained, new Pods can read R1 configuration again. See [Deployment rollback scope](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#rolling-back-a-deployment).
 
-Nếu GitOps controller vẫn mong muốn R2, thao tác undo có thể bị điều hòa trở lại. Phải cập nhật nguồn mong muốn theo quy trình của nhóm và xác minh trạng thái cuối cùng.
+If a GitOps controller still expects R2, an ad-hoc `undo` may be reconciled back to R2. You must update the desired-state source through your team's workflow and verify the final state.
 
-### 7.2. Những điều khiến rollback không còn an toàn
+### 7.2. Conditions That Make Rollback Unsafe
 
-- ConfigMap/Secret cũ đã bị xóa hoặc tên cũ bị tạo lại với dữ liệu khác.
-- Credential cũ vẫn có trong Secret nhưng đã bị DB thu hồi.
-- Image dùng tag cũ nhưng nội dung tag đã thay đổi hoặc image không còn tải được.
-- Ứng dụng mới đã thực hiện migration khiến phiên bản cũ không còn đọc được dữ liệu.
-- Cấu hình R1 phụ thuộc endpoint, chứng chỉ hoặc chính sách không còn hiệu lực.
+- The old ConfigMap/Secret was deleted or the old name was recreated with different data.
+- The old credential still sits in the Secret but has been revoked by the DB.
+- The image uses an old tag whose tag target changed or is no longer pullable.
+- The newer application ran migrations making data unreadable by the older version.
+- R1 configuration depends on an endpoint, certificate, or policy that is no longer valid.
 
-Giữ ReplicaSet cũ bằng `revisionHistoryLimit` hỗ trợ lịch sử Deployment, nhưng không tự giữ các tài nguyên cấu hình độc lập và không sao lưu trạng thái bên ngoài.
+Keeping old ReplicaSets via `revisionHistoryLimit` supports Deployment history, but does not automatically retain independent configuration resources or back up external state.
 
-## 8. Xoay vòng Secret cần phối hợp với backend
+## 8. Secret Rotation Requires Coordination with the Backend
 
-Khi phát hành R3 dùng `orders-db-v2`, chỉ tạo một Secret Kubernetes mới là chưa đủ. Một trình tự thiết kế có khả năng quay lui là:
+When releasing R3 with `orders-db-v2`, creating a new Kubernetes Secret alone is not enough. A rollback-capable sequence is:
 
-1. Cấp thông tin xác thực V2 tại backend; xác định có cho V1 và V2 cùng hợp lệ trong giai đoạn chuyển tiếp hay không.
-2. Đưa V2 vào kho bí mật được bảo vệ, tạo `orders-db-v2` từ đúng phiên bản đó.
-3. Kiểm tra khả năng sử dụng V2 bằng quy trình không làm lộ giá trị.
-4. Tạo ConfigMap R3 với dấu vết `credential-version: db-v2` và Deployment R3 tham chiếu V2.
-5. Rollout, kiểm tra Pod mới và một giao dịch thực tế; quan sát lỗi xác thực và kết nối.
-6. Giữ V1 trong cửa sổ quay lui đã xác định; thu hồi V1 sau khi đủ điều kiện kết thúc.
-7. Cập nhật mốc có thể khôi phục và kế hoạch dọn tài nguyên.
+1. Issue V2 credentials at the backend; determine whether V1 and V2 can both be valid during a transition period.
+2. Store V2 in the protected secret vault and create `orders-db-v2` from that exact version.
+3. Verify V2 usability via a process that does not expose the value.
+4. Create ConfigMap R3 with trace marker `credential-version: db-v2` and Deployment R3 referencing V2.
+5. Roll out, check new Pods and a real transaction; monitor authentication and connection errors.
+6. Retain V1 through the defined rollback window; revoke V1 once closing conditions are met.
+7. Update the recoverable baseline and resource cleanup plan.
 
-Nếu backend chỉ hỗ trợ một mật khẩu đang hiệu lực cho mỗi tài khoản, đổi mật khẩu có thể làm Pod cũ mất khả năng mở kết nối mới. Phương án có thể là dùng hai tài khoản chuyển tiếp, cơ chế nhiều khóa của backend hoặc cửa sổ bảo trì đã thiết kế.
+If the backend supports only one active password per account, changing the password can prevent old Pods from opening new connections. Options include using two transition accounts, backend multi-key support, or a planned maintenance window.
 
-Đây là lựa chọn kiến trúc của hệ thống, không phải bảo đảm của Kubernetes. Sau khi thu hồi V1, quay lui image và ConfigMap có thể vẫn cần giữ credential V2 nếu ứng dụng cũ tương thích; không được mặc định phục hồi nguyên Secret V1 là đủ.
+That is a system architecture choice, not a Kubernetes guarantee. Once V1 is revoked, rolling back the image and ConfigMap may still require keeping V2 credentials if the older app is compatible; do not assume restoring Secret V1 verbatim will suffice.
 
-Với bộ điều khiển đồng bộ bí mật bên ngoài, tên Secret ổn định chưa chắc tương ứng với nội dung cố định. Muốn giữ ngữ nghĩa release, cần ghim phiên bản nguồn hoặc cấp một tên đích riêng theo khả năng của công cụ đang dùng.
+With external secret sync controllers, a stable Secret name does not necessarily imply fixed contents. To preserve release semantics, pin the source version or provision a distinct target name according to the tool's capabilities.
 
-## 9. Tự động sinh tên bằng Kustomize
+## 9. Automatic Name Generation with Kustomize
 
-Khi số phiên bản tăng, có thể để Kustomize sinh hậu tố băm. Ví dụ này là **phương án thay thế** cho cách đặt tên `r1/r2` thủ công.
+As version counts grow, you can let Kustomize generate hash suffixes. This example is an **alternative** to manual `r1/r2` naming.
 
-Giả sử `deployment-base.yaml` có cùng cấu trúc Deployment phía trên, nhưng tham chiếu tên gốc `orders-config` và `orders-db`. File `application.yaml` là cấu hình không nhạy cảm. Hai file trong `.runtime-secrets` do pipeline cấp trong vùng làm việc được bảo vệ.
+Suppose `deployment-base.yaml` has the same Deployment structure above, but references base names `orders-config` and `orders-db`. File `application.yaml` holds non-sensitive config. Two files in `.runtime-secrets` are supplied by the pipeline inside a protected workspace.
 
-Nội dung `kustomization.yaml` minh họa:
+Illustrative `kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -403,38 +403,38 @@ generatorOptions:
   disableNameSuffixHash: false
 ```
 
-Kustomize thêm hậu tố theo nội dung và cập nhật các trường tham chiếu Kubernetes được hỗ trợ, như tên ConfigMap trong volume và tên Secret trong `secretKeyRef`. Dữ liệu thay đổi có thể làm tên tham chiếu trong Pod template thay đổi, từ đó tạo rollout. Xem [quản lý cấu hình bằng Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+Kustomize appends content-based suffixes and updates supported Kubernetes reference fields, such as ConfigMap names in volumes and Secret names in `secretKeyRef`. Data changes alter the referenced names in the Pod template, triggering a rollout. See [managing configuration with Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
 ```bash
 kubectl apply -k .
 kubectl rollout status deployment/orders -n shop --timeout=300s
 ```
 
-Những giới hạn cần đưa vào quy trình:
+Constraints to build into your workflow:
 
-- File nguồn Secret và manifest kết xuất vẫn chứa bí mật; không commit, lưu artifact công khai hoặc in toàn bộ kết quả build vào log.
-- Kiểm soát ký tự xuống dòng trong file mật khẩu vì chúng có thể trở thành một phần giá trị.
-- Giữ hậu tố băm giúp nhận diện thay đổi; nó không tự bật `immutable: true` hay cấm người có quyền sửa tài nguyên sinh ra.
-- Không giả định Kustomize sửa mọi chuỗi chứa tên ConfigMap. Chuỗi nằm trong nội dung `application.yaml` hay biến môi trường tùy ý cần được xử lý và xác minh riêng.
-- Việc giữ hoặc xóa tài nguyên cũ tùy thuộc công cụ triển khai và chính sách prune; cần thiết kế rõ cửa sổ rollback.
+- Secret source files and rendered manifests still contain secrets; never commit them, store them in public artifacts, or print full build outputs into logs.
+- Control trailing newlines in password files because they can become part of the value.
+- Keeping hash suffixes identifies changes; it does not automatically enable `immutable: true` or prevent authorized users from modifying generated resources.
+- Do not assume Kustomize rewrites every string containing a ConfigMap name. Strings inside `application.yaml` or arbitrary environment variables must be handled and verified separately.
+- Retaining or deleting old resources depends on deployment tooling and prune policies; design the rollback window explicitly.
 
-Đặc biệt, nếu Spring Cloud Kubernetes đọc qua API, một tên nguồn nằm bên trong `spring.cloud.kubernetes.config.sources` không mặc nhiên được biến đổi như `volumes[].configMap.name`.
+In particular, if Spring Cloud Kubernetes reads via API, a source name inside `spring.cloud.kubernetes.config.sources` is not automatically rewritten like `volumes[].configMap.name`.
 
-## 10. Chọn vai trò phù hợp cho Spring Cloud Kubernetes
+## 10. Choosing the Right Role for Spring Cloud Kubernetes
 
-### 10.1. Đọc file hoặc biến môi trường lúc khởi động
+### 10.1. Reading Files or Environment Variables at Startup
 
-Ví dụ chính dùng cơ chế Kubernetes mount dữ liệu và Spring Boot đọc cấu hình ngoài. Nó không cần Spring Cloud Kubernetes Config gọi API để lấy cùng nguồn dữ liệu.
+The main example uses Kubernetes volume/env mounting and Spring Boot externalized configuration reading. It does not need Spring Cloud Kubernetes Config to call the API for the same data source.
 
-`automountServiceAccountToken: false` phù hợp với giả định không có chức năng nào trong Pod cần Kubernetes API. Nếu ứng dụng sử dụng DiscoveryClient, nguồn cấu hình qua API hoặc thành phần khác cần token, phải thiết kế lại việc cấp danh tính và RBAC trước khi dùng manifest này.
+`automountServiceAccountToken: false` matches the assumption that nothing in the Pod needs the Kubernetes API. If the application uses DiscoveryClient, API-based config sources, or other components requiring a token, redesign identity provisioning and RBAC before using this manifest.
 
-Spring Cloud LoadBalancer và DiscoveryClient giải quyết việc tìm/chọn đích gọi dịch vụ. Chúng không gắn phiên bản ConfigMap/Secret với release và không khôi phục credential.
+Spring Cloud LoadBalancer and DiscoveryClient handle service discovery and target instance selection. They do not tie ConfigMap/Secret versions to releases and do not restore credentials.
 
-### 10.2. Đọc ConfigMap theo tên qua API
+### 10.2. Reading Named ConfigMaps via API
 
-Nếu chọn Spring Cloud Kubernetes Config, hãy cấu hình tên nguồn trùng phiên bản được triển khai, thay vì trông chờ tên mặc định suy từ `spring.application.name`. Cấu hình chọn nguồn phải sẵn có trước khi thực hiện lần đọc nguồn đó.
+If choosing Spring Cloud Kubernetes Config, configure the source name to match the deployed version rather than relying on a default name inferred from `spring.application.name`. Source-selection configuration must be available before that source load executes.
 
-Ví dụ ý tưởng cho một nguồn đặt tên rõ ràng:
+Conceptual example for an explicitly named source:
 
 ```yaml
 spring:
@@ -451,87 +451,87 @@ spring:
         include-profile-specific-sources: false
 ```
 
-Đây là cấu hình **phương án API**, không thêm nguyên khối vào ví dụ đọc file. Cần dependency phù hợp với Spring Cloud release train, danh tính gọi API, RBAC và chiến lược xử lý nguồn thiếu. Nếu thực sự cần profile-specific sources, hãy quản lý chúng như một phần tổ hợp release thay vì tắt.
+This is an **API approach** configuration; do not paste it verbatim into the file-reading example. You need dependencies matching your Spring Cloud release train, an API-calling identity, RBAC, and a missing-source handling strategy. If profile-specific sources are genuinely needed, manage them as part of the release combination instead of disabling them.
 
-Cách chọn nguồn và profile được mô tả trong [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html); cơ chế import được mô tả trong [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
+Source selection and profiles are described in [ConfigMap PropertySource](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config/configmap-propertysource.html); the import mechanism is described in [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/property-source-config.html).
 
-### 10.3. Configuration Watcher dành cho chính sách refresh
+### 10.3. Configuration Watcher Is for Refresh Policies
 
-Watcher hữu ích khi nhóm chủ động muốn thay đổi cấu hình mà không rollout mọi Pod. Nó gửi thông báo refresh; tính đúng đắn vẫn phụ thuộc nguồn được nạp, đường truyền thông báo và các bean có hỗ trợ refresh.
+Watcher is useful when a team intentionally wants to change configuration without rolling out every Pod. It sends refresh notifications; correctness still depends on loaded sources, notification delivery paths, and beans supporting refresh.
 
-Tạo `orders-config-r2` không tự làm Pod đang mount `orders-config-r1` chuyển sang đọc R2. Một thông báo refresh cũng không sửa tham chiếu trong Pod spec. Nếu tên tài nguyên có hậu tố khác tên ứng dụng, còn phải cấu hình ánh xạ thông báo đúng ứng dụng.
+Creating `orders-config-r2` does not automatically switch Pods mounting `orders-config-r1` to read R2. Nor does a refresh notification alter references in the Pod spec. If resource names carry suffixes differing from the application name, you must also configure target-app notification mappings.
 
-Nếu chọn mô hình refresh, cần kiểm soát endpoint quản trị, quyền của watcher, độ trễ cập nhật volume và giai đoạn các instance đọc giá trị khác nhau. Xem [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
+If choosing the refresh model, control management endpoints, watcher permissions, volume update propagation delay, and the window where instances read different values. See [Spring Cloud Kubernetes Configuration Watcher](https://docs.spring.io/spring-cloud-kubernetes/reference/spring-cloud-kubernetes-configuration-watcher.html).
 
-Với bài toán cấu hình cố định theo release đang thực hành, rollout là cơ chế áp dụng thay đổi chính. Không cần bật watcher chỉ vì ứng dụng chạy trên Kubernetes.
+For the release-pinned immutable configuration model practiced here, rollout is the primary change-application mechanism. There is no need to enable Watcher merely because the application runs on Kubernetes.
 
-## 11. RBAC và quyền sở hữu vòng đời tài nguyên
+## 11. RBAC and Resource Lifecycle Ownership
 
-Tách trách nhiệm giữa các thành phần:
+Separate responsibilities across components:
 
-| Thành phần | Trách nhiệm | Quyền cần xem xét |
+| Component | Responsibility | Permissions to Review |
 |---|---|---|
-| Pipeline triển khai | Tạo cấu hình, áp dụng Deployment | Quyền ghi giới hạn namespace và loại tài nguyên |
-| Cơ chế cấp bí mật | Cấp đúng Secret từ phiên bản được bảo vệ | Quyền phù hợp với nơi lưu bí mật và Secret đích |
-| Ứng dụng đọc file/env | Đọc dữ liệu được đưa vào container | Không cần quyền API `get secrets` chỉ để nhận volume/env |
-| Ứng dụng đọc API | Truy vấn nguồn cấu hình đã chọn | Role/RoleBinding khớp thư viện và cách truy vấn |
-| Watcher | Theo dõi thay đổi và gửi refresh | Quyền watch/list cùng quyền kết nối quản trị cần thiết |
-| Tác vụ dọn dẹp | Xóa phiên bản hết hạn giữ lại | Quyền xóa tách khỏi quyền đọc của ứng dụng |
+| Deployment pipeline | Create configs, apply Deployments | Write permissions scoped by namespace and resource type |
+| Secret provisioning mechanism | Supply exact Secret from protected version | Permissions matching secret store and target Secret |
+| Application reading files/env | Read data injected into container | No `get secrets` API permission needed solely for volume/env intake |
+| Application reading API | Query selected configuration sources | Role/RoleBinding matching library and query mode |
+| Watcher | Watch changes and send refresh | Watch/list permissions plus required management-endpoint connectivity |
+| Cleanup job | Delete versions past retention | Delete permissions separated from application read permissions |
 
-Không cấp `cluster-admin` để giải quyết lỗi đọc một ConfigMap. Đồng thời, không cho rằng giới hạn `resourceNames` luôn dùng được với mọi chế độ đọc API: một số cách triển khai truy vấn theo danh sách cần quyền khác. Hãy đối chiếu chế độ đọc của phiên bản thư viện và kiểm tra quyền thực tế.
+Never grant `cluster-admin` to work around an error reading a ConfigMap. Also, do not assume `resourceNames` restrictions always work with every API read mode: list-based query implementations require different permissions. Check your library version's read mode and test actual permissions.
 
-Người có quyền tạo Pod trong namespace có thể tạo Pod tham chiếu Secret ở namespace đó. Vì vậy, bảo vệ bí mật không chỉ là chặn thao tác `get secret`; còn phải kiểm soát ai được triển khai workload. Kubernetes nhấn mạnh các quan hệ quyền này trong [khuyến nghị bảo vệ Secret](https://kubernetes.io/docs/concepts/configuration/secret/#information-security-for-secrets).
+Anyone permitted to create Pods in a namespace can create a Pod referencing Secrets in that namespace. Therefore, protecting secrets is not just blocking `get secret`; you must also control who can deploy workloads. Kubernetes highlights these permission relationships in [Secret security recommendations](https://kubernetes.io/docs/concepts/configuration/secret/#information-security-for-secrets).
 
-## 12. Dọn dẹp mà vẫn giữ khả năng khôi phục
+## 12. Cleaning Up While Preserving Recoverability
 
-Đừng xóa tất cả ConfigMap/Secret “không còn được Deployment hiện tại trỏ tới”. Một phiên bản cũ có thể vẫn cần cho Pod đang kết thúc, Job, một Deployment khác hoặc release được phép rollback.
+Do not delete every ConfigMap/Secret "no longer pointed to by the current Deployment." An older version may still be needed by terminating Pods, Jobs, another Deployment, or a rollback-eligible release.
 
-Quy trình dọn dẹp nên dựa trên:
+Cleanup processes should rely on:
 
-1. Danh sách release còn được hỗ trợ khôi phục.
-2. Tham chiếu của các workload và Pod còn tồn tại.
-3. Thời điểm kết thúc cửa sổ quay lui.
-4. Trạng thái còn hiệu lực hay đã thu hồi của credential.
-5. Chính sách bảo vệ artifact, dữ liệu bí mật và lịch sử kiểm toán.
+1. The list of releases still supported for rollback.
+2. References from existing workloads and Pods.
+3. Expiration of the rollback window.
+4. Whether credentials remain active or have been revoked.
+5. Policies protecting artifacts, secret data, and audit history.
 
-Xóa Secret Kubernetes không đồng nghĩa đã thu hồi mật khẩu ở backend. Giữ Secret Kubernetes cũng không đồng nghĩa mật khẩu vẫn hợp lệ.
+Deleting a Kubernetes Secret does not mean the password has been revoked on the backend. Keeping a Kubernetes Secret also does not mean the password is still valid.
 
-Với Secret đã bị lộ, ưu tiên thu hồi theo quy trình sự cố; không giữ credential nguy hiểm chỉ để duy trì khả năng rollback nguyên trạng. Sau đó xác lập lại một tổ hợp release an toàn.
+For exposed Secrets, prioritize revocation under incident response; do not keep compromised credentials around merely to preserve as-is rollback capability. Afterward, re-establish a safe release combination.
 
-## 13. Tình huống thực hành và chẩn đoán
+## 13. Practice Scenarios and Diagnostics
 
-Thực hiện trong môi trường lab, dùng dữ liệu giả:
+Execute in a lab environment using dummy data:
 
-| Tình huống | Quan sát mong đợi | Hướng xử lý |
+| Scenario | Expected Observation | Resolution Path |
 |---|---|---|
-| R1 → R2 chỉ đổi timeout và tên ConfigMap | Có rollout, Pod mới tham chiếu R2 | Kiểm tra giá trị ứng dụng dùng và giao dịch mẫu |
-| Deployment R2 trỏ tới Secret không tồn tại | Pod mới có lỗi tạo cấu hình container; rollout không hoàn tất | Tạo đúng phụ thuộc hoặc khôi phục tham chiếu |
-| Sửa dữ liệu ConfigMap immutable R1 | API từ chối thay đổi dữ liệu | Tạo tên phiên bản mới |
-| Đổi annotation ngoài Pod template | Không có rollout chỉ vì thay annotation đó | Chuyển dấu vết cần rollout vào `spec.template.metadata` |
-| DB đã thu hồi V1 rồi undo về template dùng V1 | Pod có thể chạy nhưng kết nối DB thất bại hoặc không Ready | Chọn credential còn hiệu lực và tương thích |
-| Xóa ConfigMap R1 rồi rollback về R1 | Pod mới không mount được cấu hình cần thiết | Khôi phục tài nguyên chính xác từ nguồn được bảo vệ |
+| R1 → R2 changing only timeout and ConfigMap name | Rollout occurs, new Pods reference R2 | Check values used by app and sample transaction |
+| Deployment R2 points to non-existent Secret | New Pods fail container config setup; rollout stalls | Create missing dependency or restore reference |
+| Edit immutable ConfigMap R1 data | API rejects data mutation | Create a new versioned name |
+| Edit annotation outside Pod template | No rollout triggered merely by changing that annotation | Move rollout-triggering marker into `spec.template.metadata` |
+| DB revoked V1 then undo to template using V1 | Pods may start but DB connection fails or fails Readiness | Choose valid, compatible credentials |
+| Delete ConfigMap R1 then roll back to R1 | New Pods cannot mount required configuration | Restore exact resource from protected source |
 
-Khi rollout thất bại, bắt đầu từ Pod mới và sự kiện của nó:
+When a rollout fails, start with the new Pod and its events:
 
 ```bash
 kubectl get pods -n shop -l app.kubernetes.io/name=orders
-kubectl describe pod TEN_POD_MOI -n shop
+kubectl describe pod NEW_POD_NAME -n shop
 kubectl rollout status deployment/orders -n shop --timeout=60s
 ```
 
-Thay `TEN_POD_MOI` bằng tên Pod thực tế. Phân biệt lỗi không tìm thấy ConfigMap/Secret, thiếu key, không kéo được image, ứng dụng khởi động lỗi, và readiness thất bại. Đọc log theo chính sách che giấu bí mật của hệ thống; tránh xuất toàn bộ Secret để chẩn đoán.
+Replace `NEW_POD_NAME` with the actual Pod name. Distinguish missing ConfigMap/Secret, missing keys, image pull failure, application startup failure, and readiness failure. Read logs in line with your system's secret-masking policy; avoid dumping full Secrets for diagnosis.
 
-## 14. Điều kiện một release sẵn sàng đưa vào vận hành
+## 14. Criteria for a Production-Ready Release
 
-Trước khi coi bản phát hành hoàn tất, xác nhận:
+Before considering a release complete, verify:
 
-- Image, ConfigMap, Secret, namespace và profile có định danh nhất quán.
-- Cấu hình không nhạy cảm được lưu phiên bản; bí mật chỉ được tham chiếu qua quy trình được bảo vệ.
-- Pod template đổi khi cần rollout; nguồn cấu hình bắt buộc đã tồn tại.
-- Pod mới Ready và giao dịch kiểm thử chứng minh hành vi mong muốn.
-- Giai đoạn Pod cũ/mới chạy đồng thời đã được cân nhắc.
-- Kế hoạch quay lui chỉ rõ tài nguyên cần giữ và credential còn hợp lệ.
-- Vai trò của Spring Cloud Kubernetes Config, DiscoveryClient, LoadBalancer và Watcher được chọn theo nhu cầu thực tế.
-- Quyền triển khai, đọc API, theo dõi và dọn dẹp được phân công rõ ràng.
+- Image, ConfigMap, Secret, namespace, and profile have consistent identifiers.
+- Non-sensitive configuration is versioned; secrets are referenced only through protected workflows.
+- The Pod template changes when a rollout is needed; mandatory configuration sources already exist.
+- New Pods are Ready and test transactions demonstrate expected behavior.
+- The overlap window with old and new Pods running concurrently has been accounted for.
+- The rollback plan names which resources must be retained and which credentials remain valid.
+- Roles for Spring Cloud Kubernetes Config, DiscoveryClient, LoadBalancer, and Watcher are chosen based on real needs.
+- Deployment, API read, watch, and cleanup permissions are clearly assigned.
 
-Kết quả cần đạt là khả năng xác định chính xác **ứng dụng nào đang dùng cấu hình và phiên bản bí mật nào**, rồi triển khai hoặc khôi phục một tổ hợp đã biết mà không phụ thuộc vào dữ liệu bị sửa âm thầm dưới cùng một tên.
+The target outcome is knowing precisely **which application is running which configuration and secret version**, and being able to deploy or roll back a known combination without depending on data silently edited under the same name.

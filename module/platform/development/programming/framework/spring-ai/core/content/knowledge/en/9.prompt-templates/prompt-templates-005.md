@@ -1,32 +1,32 @@
-# Đọc mẫu từ Resource và tệp trong classpath
+# Loading Templates from Resource and Classpath Files
 
-Trong module **SPRING_AI_CORE**, `PromptTemplate` giúp tách phần chỉ dẫn ổn định khỏi dữ liệu thay đổi theo từng yêu cầu. Khi prompt dài hoặc được dùng lại ở nhiều nơi, đặt nội dung mẫu trong tệp tài nguyên giúp đội phát triển chỉnh sửa, review và quản lý phiên bản thuận tiện hơn. Spring cung cấp abstraction `Resource` để đọc nội dung từ classpath, hệ thống tệp hoặc những nguồn tài nguyên khác; Spring AI có thể dùng nội dung đọc được để tạo `Prompt`.
+In the **SPRING_AI_CORE** module, `PromptTemplate` helps separate stable instructions from data that varies per request. When prompts are long or reused in multiple places, storing template content in resource files makes it more convenient for the development team to edit, review, and version them. Spring provides the `Resource` abstraction to read content from the classpath, filesystem, or other resource sources; Spring AI can use the loaded content to create a `Prompt`.
 
-Một ứng dụng Spring Boot thường lưu prompt mẫu trong `src/main/resources`. Khi build, các tài nguyên này được đóng gói cùng ứng dụng và có thể đọc qua classpath kể cả khi ứng dụng chạy từ JAR. Nếu cần quản lý prompt bên ngoài gói triển khai, ứng dụng có thể đọc từ `file:` hoặc một nguồn `Resource` được cấu hình có kiểm soát.
+A Spring Boot application typically stores prompt templates in `src/main/resources`. At build time, these resources are packaged with the application and can be read via the classpath even when running from a JAR. If prompts need to be managed outside the deployment package, the application can read from `file:` or a controlled configured `Resource` source.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cách `Resource` và classpath được dùng để đọc prompt mẫu.
-- Tổ chức tệp prompt trong `src/main/resources` và tham chiếu bằng đường dẫn `classpath:`.
-- Đọc nội dung tài nguyên với encoding UTF-8 và tạo `PromptTemplate`.
-- Truyền biến động vào mẫu và gửi `Prompt` đến `ChatModel`.
-- Chọn giữa tài nguyên classpath và tệp bên ngoài, đồng thời kiểm thử và bảo vệ nguồn prompt.
+- Explain how `Resource` and the classpath are used to load prompt templates.
+- Organize prompt files in `src/main/resources` and reference them with `classpath:` paths.
+- Read resource content with UTF-8 encoding and create a `PromptTemplate`.
+- Pass dynamic variables into a template and send the `Prompt` to `ChatModel`.
+- Choose between classpath resources and external files, as well as test and protect prompt sources.
 
-## 1. Vì sao nên lưu PromptTemplate trong tệp?
+## 1. Why Store PromptTemplates in Files?
 
-Một prompt có thể chứa vai trò trợ lý, phạm vi dữ liệu, quy tắc định dạng và các biến như tên khách hàng, câu hỏi hoặc đoạn tài liệu truy xuất. Nếu viết toàn bộ prompt trực tiếp trong Java, nội dung và logic xử lý bị trộn lẫn. Với prompt được lưu thành tệp, ứng dụng có thể:
+A prompt can contain assistant roles, data scope, formatting rules, and variables such as customer name, question, or retrieved document passages. If you write the entire prompt inline in Java, content and processing logic become mixed together. When prompts are stored as files, the application can:
 
-- Tách nội dung ngôn ngữ tự nhiên khỏi mã Java.
-- Tái sử dụng cùng một mẫu ở nhiều nơi.
-- Review thay đổi prompt như thay đổi mã nguồn.
-- Quản lý phiên bản và so sánh chất lượng giữa các phiên bản.
-- Dùng `Resource` để thay đổi nguồn đọc mà không thay đổi logic tạo `Prompt`.
+- Separate natural-language content from Java code.
+- Reuse the same template across multiple places.
+- Review prompt changes just like source code changes.
+- Manage versions and compare quality between versions.
+- Use `Resource` to swap the source location without changing `Prompt` creation logic.
 
-Ví dụ, một trợ lý hỗ trợ khách hàng có thể dùng cùng mẫu câu trả lời cho nhiều người dùng. Các giá trị `customerName`, `policyContext` và `question` được truyền khi xử lý từng request, còn cấu trúc nhiệm vụ được giữ trong tệp mẫu.
+For example, a customer support assistant can reuse the same answer template for many users. The values `customerName`, `policyContext`, and `question` are passed when handling each request, while the task structure stays in the template file.
 
-## 2. Tổ chức prompt trong classpath
+## 2. Organizing Prompts on the Classpath
 
-Trong dự án Spring Boot, tài nguyên ứng dụng thường nằm dưới `src/main/resources`. Có thể tạo thư mục `prompts` và lưu mẫu ở đó:
+In a Spring Boot project, application resources usually reside under `src/main/resources`. You can create a `prompts` directory and store templates there:
 
 ```text
 src/
@@ -36,46 +36,46 @@ src/
             └── support-answer.st
 ```
 
-Ví dụ nội dung `support-answer.st`:
+Example contents of `support-answer.st`:
 
 ```text
-Bạn là trợ lý hỗ trợ khách hàng của cửa hàng.
-Trả lời bằng tiếng Việt, rõ ràng và lịch sự.
-Chỉ sử dụng thông tin trong phần chính sách được cung cấp.
-Nếu thông tin chưa đủ để kết luận, hãy nêu rõ điều còn thiếu.
+You are a customer support assistant for the store.
+Respond in Vietnamese, clearly and politely.
+Use only the information in the provided policy section.
+If the information is insufficient to draw a conclusion, clearly state what is missing.
 
-Tên khách hàng: {customerName}
+Customer name: {customerName}
 
-Nội dung chính sách:
+Policy content:
 {policyContext}
 
-Câu hỏi:
+Question:
 {question}
 ```
 
-Các biểu thức `{customerName}`, `{policyContext}` và `{question}` là placeholder được điền khi render template. Với renderer mặc định của Spring AI, cú pháp placeholder thường dùng dấu ngoặc nhọn theo tên biến. Nếu dự án cấu hình một `TemplateRenderer` khác, cú pháp và quy tắc escape có thể thay đổi; hãy thống nhất cú pháp trong tệp với renderer thực tế.
+The expressions `{customerName}`, `{policyContext}`, and `{question}` are placeholders populated when rendering the template. With Spring AI's default renderer, placeholder syntax typically uses curly braces around variable names. If the project configures a different `TemplateRenderer`, syntax and escaping rules may differ; keep the file syntax aligned with the actual renderer.
 
-Khi build ứng dụng, Maven hoặc Gradle sao chép nội dung `src/main/resources` vào classpath của ứng dụng. Vì vậy, đường dẫn logic để đọc tệp trên là:
+When building the application, Maven or Gradle copies the contents of `src/main/resources` onto the application classpath. Therefore, the logical path to load the file above is:
 
 ```text
 classpath:/prompts/support-answer.st
 ```
 
-Không thêm `src/main/resources` vào đường dẫn classpath. Đây là đường dẫn trong cây tài nguyên đã đóng gói, không phải đường dẫn hệ thống tệp lúc ứng dụng chạy.
+Do not include `src/main/resources` in the classpath path. This is a path within the packaged resource tree, not a filesystem path at runtime.
 
-## 3. Resource và ResourceLoader của Spring
+## 3. Spring's Resource and ResourceLoader
 
-`Resource` là abstraction của Spring để biểu diễn một nguồn dữ liệu có thể đọc, chẳng hạn tài nguyên trong classpath hoặc tệp trên đĩa. `ResourceLoader` cung cấp phương thức `getResource(...)` để tạo đối tượng `Resource` từ một location.
+`Resource` is Spring's abstraction representing a readable data source, such as a classpath resource or a file on disk. `ResourceLoader` provides the `getResource(...)` method to create a `Resource` object from a location.
 
-Một số dạng location thường gặp:
+Common location forms:
 
-| Prefix/location | Ý nghĩa | Ví dụ |
+| Prefix/Location | Meaning | Example |
 |---|---|---|
-| `classpath:` | Tìm tài nguyên trên classpath của ứng dụng. | `classpath:/prompts/support-answer.st` |
-| `file:` | Đọc tài nguyên từ hệ thống tệp. | `file:/etc/myapp/prompts/support-answer.st` |
-| URL được hỗ trợ | Đọc tài nguyên từ một URL nếu ResourceLoader/Resource implementation hỗ trợ. | `https://example.invalid/prompts/support.st` |
+| `classpath:` | Look up a resource on the application classpath. | `classpath:/prompts/support-answer.st` |
+| `file:` | Read a resource from the filesystem. | `file:/etc/myapp/prompts/support-answer.st` |
+| Supported URL | Read a resource from a URL if the ResourceLoader/Resource implementation supports it. | `https://example.invalid/prompts/support.st` |
 
-Trong ứng dụng Spring Boot, có thể inject `ResourceLoader` vào lớp cấu hình:
+In a Spring Boot application, you can inject `ResourceLoader` into a configuration class:
 
 ```java
 import org.springframework.core.io.Resource;
@@ -86,17 +86,17 @@ Resource resource = resourceLoader.getResource(
 );
 ```
 
-Lệnh trên tạo đối tượng đại diện cho tài nguyên. Có thể kiểm tra `resource.exists()` trước khi đọc để đưa ra lỗi cấu hình dễ hiểu. Nội dung được đọc qua `getInputStream()`; không nên giả định mọi `Resource` đều có một đường dẫn file vật lý.
+This call creates an object representing the resource. You can check `resource.exists()` before reading to produce a clear configuration error. Content is read via `getInputStream()`; do not assume every `Resource` has a physical file path.
 
-### Vì sao không dùng Resource.getFile()?
+### Why Not Use Resource.getFile()?
 
-Khi chạy từ IDE, tài nguyên classpath có thể nằm trong thư mục build và trông giống một file bình thường. Nhưng khi ứng dụng được đóng gói thành JAR, tài nguyên nằm bên trong archive. `getFile()` có thể thất bại vì tài nguyên không tồn tại dưới dạng file riêng trên hệ thống tệp.
+When running from an IDE, classpath resources may live in a build directory and look like regular files. However, when the application is packaged into a JAR, resources reside inside the archive. `getFile()` can fail because the resource does not exist as a standalone file on the filesystem.
 
-Hãy dùng `getInputStream()` hoặc API đọc tài nguyên tương ứng. Cách này hoạt động với classpath resource trong JAR và nhiều loại resource khác mà không cần biết nguồn vật lý nằm ở đâu.
+Use `getInputStream()` or the corresponding resource-reading API. This works for classpath resources inside a JAR and many other resource types regardless of where the physical source resides.
 
-## 4. Đọc Resource và tạo PromptTemplate
+## 4. Reading a Resource and Creating a PromptTemplate
 
-Một cách rõ ràng là đọc nội dung `Resource` thành chuỗi UTF-8 rồi tạo `PromptTemplate` từ chuỗi đó. Ví dụ khai báo bean dùng lại trong ứng dụng:
+A clear approach is to read the `Resource` content into a UTF-8 string and then create a `PromptTemplate` from that string. Example declaring a reusable bean in an application:
 
 ```java
 package com.example.ai.config;
@@ -124,7 +124,7 @@ public class PromptConfiguration {
 
         if (!resource.exists()) {
             throw new IllegalStateException(
-                "Không tìm thấy prompt: classpath:/prompts/support-answer.st"
+                "Prompt not found: classpath:/prompts/support-answer.st"
             );
         }
 
@@ -141,20 +141,20 @@ public class PromptConfiguration {
 }
 ```
 
-Quy trình trong bean gồm bốn bước:
+The bean setup follows four steps:
 
-1. `ResourceLoader` tìm tài nguyên theo location `classpath:`.
-2. `Resource` cung cấp `InputStream` để đọc nội dung.
-3. `StreamUtils.copyToString(...)` chuyển byte thành chuỗi theo UTF-8.
-4. `PromptTemplate` nhận chuỗi mẫu và sẵn sàng render biến thành `Prompt`.
+1. `ResourceLoader` locates the resource at the `classpath:` location.
+2. `Resource` provides an `InputStream` to read the content.
+3. `StreamUtils.copyToString(...)` converts bytes into a UTF-8 string.
+4. `PromptTemplate` receives the template string and is ready to render variables into a `Prompt`.
 
-Đọc mẫu khi Spring khởi tạo bean giúp phát hiện sớm lỗi thiếu tệp hoặc lỗi đọc tài nguyên. Bean `PromptTemplate` có thể được dùng lại giữa các request nếu mẫu là bất biến. Không cần đọc lại cùng một tệp trên mỗi lần gọi model trừ khi ứng dụng có yêu cầu cập nhật động rõ ràng.
+Reading the template when Spring initializes the bean catches missing-file or resource-reading errors early. A `PromptTemplate` bean can be reused across requests if the template is immutable. There is no need to re-read the same file on every model call unless the application explicitly requires dynamic updates.
 
-Spring AI cũng có API nhận `Resource` trực tiếp ở những phiên bản cung cấp constructor tương ứng. Khi dùng cách đó, hãy kiểm tra API của phiên bản dependency và quy tắc encoding của nó. Đọc `Resource` thành chuỗi UTF-8 như ví dụ trên làm rõ thời điểm đọc và encoding, đồng thời dùng được với constructor `PromptTemplate(String)`.
+Spring AI also offers APIs that accept `Resource` directly in versions providing the corresponding constructor. When using that approach, check your dependency version's API and its encoding rules. Reading a `Resource` into a UTF-8 string as shown above makes the read timing and encoding explicit, and works with the `PromptTemplate(String)` constructor.
 
-## 5. Render template và gửi Prompt đến ChatModel
+## 5. Rendering the Template and Sending a Prompt to ChatModel
 
-Sau khi có bean `PromptTemplate`, service truyền các giá trị cần thiết vào `create(...)`. Kết quả là một `Prompt` hoàn chỉnh để gửi đến `ChatModel`:
+Once the `PromptTemplate` bean is available, the service passes the required values to `create(...)`. The result is a complete `Prompt` ready to send to `ChatModel`:
 
 ```java
 package com.example.ai.service;
@@ -197,15 +197,15 @@ public class SupportAssistantService {
 }
 ```
 
-`Map.of(...)` phù hợp khi mọi biến đều khác `null`. Nếu một biến có thể vắng mặt, hãy xác định giá trị mặc định hoặc dùng một map có thể thay đổi sau khi kiểm tra đầu vào; `Map.of` không chấp nhận khóa hoặc giá trị `null`.
+`Map.of(...)` works well when every variable is non-`null`. If a variable may be absent, define a default value or use a mutable map after validating inputs; `Map.of` does not accept `null` keys or values.
 
-Các tên khóa phải trùng với placeholder trong tệp. Nếu template yêu cầu `{policyContext}` nhưng map chỉ có `policy`, quá trình render có thể báo lỗi vì thiếu biến. Hãy kiểm tra tập biến bắt buộc và giá trị đầu vào trước khi gọi model.
+Key names must match the placeholders in the file. If the template expects `{policyContext}` but the map only contains `policy`, rendering may fail with a missing-variable error. Validate the required variable set and input values before calling the model.
 
-Với các tầng cần metadata, finish reason hoặc nhiều generation, hãy trả `ChatResponse` hoặc một kiểu kết quả của ứng dụng thay vì chỉ lấy `.getText()`. Nội dung được sinh vẫn cần xác thực trước khi hiển thị hoặc dùng cho quyết định nghiệp vụ.
+For layers that need metadata, finish reasons, or multiple generations, return `ChatResponse` or an application result type instead of only calling `.getText()`. Generated content still needs validation before being displayed or used for business decisions.
 
-## 6. Dùng location cấu hình thay vì cố định đường dẫn
+## 6. Using a Configured Location Instead of Hardcoding Paths
 
-Classpath phù hợp khi prompt được đóng gói cùng phiên bản ứng dụng. Nếu muốn triển khai nội dung prompt bên ngoài JAR, có thể lấy location từ cấu hình Spring Boot:
+Classpath works well when prompts are packaged with the application release. If you want to deploy prompt content outside the JAR, you can load the location from Spring Boot configuration:
 
 ```yaml
 app:
@@ -214,7 +214,7 @@ app:
       support: ${SUPPORT_PROMPT_LOCATION:classpath:/prompts/support-answer.st}
 ```
 
-Bean cấu hình có thể nhận location và đọc qua cùng `ResourceLoader`:
+The configuration bean can receive the location and read it through the same `ResourceLoader`:
 
 ```java
 import java.io.IOException;
@@ -236,7 +236,7 @@ PromptTemplate supportPromptTemplate(
 
     Resource resource = resourceLoader.getResource(location);
     if (!resource.exists()) {
-        throw new IllegalStateException("Không tìm thấy prompt resource: " + location);
+        throw new IllegalStateException("Prompt resource not found: " + location);
     }
 
     try (InputStream input = resource.getInputStream()) {
@@ -246,43 +246,43 @@ PromptTemplate supportPromptTemplate(
 }
 ```
 
-Trong ví dụ rút gọn này, các import `Value`, `InputStream`, `StandardCharsets` và `StreamUtils` được dùng như phần cấu hình trước. Location có thể là `classpath:/...` hoặc `file:/...` tùy môi trường. Giá trị mặc định giúp máy phát triển dùng prompt đóng gói, còn production có thể trỏ đến tệp được quản lý bên ngoài.
+In this condensed example, imports such as `Value`, `InputStream`, `StandardCharsets`, and `StreamUtils` are used just like in the previous configuration section. The location can be `classpath:/...` or `file:/...` depending on the environment. The default value lets local development use the packaged prompt, while production can point to an externally managed file.
 
-Không lấy location tùy ý từ request HTTP hoặc dữ liệu người dùng. Nếu người dùng có thể chọn một đường dẫn, ứng dụng có nguy cơ đọc tệp ngoài phạm vi dự kiến. Chỉ cho phép location từ cấu hình do người vận hành có quyền quản lý và giới hạn các thư mục được phép.
+Never accept an arbitrary location from an HTTP request or user input. If a user can choose a path, the application risks reading files outside the intended scope. Only allow locations from operator-managed configuration and restrict permitted directories.
 
-## 7. Classpath resource và file resource
+## 7. Classpath Resources vs. File Resources
 
-Hai cách lưu prompt có đặc điểm khác nhau:
+The two ways of storing prompts have different characteristics:
 
-| Tiêu chí | Classpath resource | File resource bên ngoài |
+| Criterion | Classpath Resource | External File Resource |
 |---|---|---|
-| Vị trí | Đóng gói trong ứng dụng/JAR. | Nằm trên hệ thống tệp của môi trường chạy. |
-| Triển khai | Thay đổi prompt thường cần build/deploy phiên bản mới. | Có thể thay tệp mà không build lại ứng dụng, nếu quy trình triển khai cho phép. |
-| Tính nhất quán | Prompt gắn với phiên bản ứng dụng. | Cần quản lý phiên bản và đồng bộ giữa các instance. |
-| Vận hành | Đơn giản, phù hợp prompt mặc định. | Linh hoạt hơn nhưng cần phân quyền, backup, audit và cơ chế cập nhật. |
-| Đóng gói JAR | Đọc qua `InputStream`, không cần file vật lý. | Đọc từ đường dẫn mà workload có quyền truy cập. |
+| Location | Packaged inside the application/JAR. | Resides on the runtime environment's filesystem. |
+| Deployment | Prompt changes typically require building/deploying a new release. | Files can be swapped without rebuilding the app, if deployment processes allow. |
+| Consistency | Prompt is tied to the application version. | Requires version management and synchronization across instances. |
+| Operations | Simple, well-suited for default prompts. | More flexible, but requires permissions, backups, auditing, and an update mechanism. |
+| JAR packaging | Read via `InputStream`, no physical file needed. | Read from a path accessible to the workload. |
 
-Chọn classpath khi prompt là một phần của logic phát hành và cần đi cùng mã nguồn. Chọn file bên ngoài khi có nhu cầu vận hành thay đổi nội dung độc lập, nhưng cần quy trình review, phiên bản, đồng bộ và rollback rõ ràng.
+Choose classpath when the prompt is part of release logic and should travel with source code. Choose external files when operations need to update content independently, while ensuring clear review, versioning, synchronization, and rollback processes.
 
-Nếu tệp bên ngoài thay đổi trong khi ứng dụng đang chạy, bean `PromptTemplate` đã tạo từ nội dung cũ không tự cập nhật. Muốn hỗ trợ reload, cần thiết kế rõ thời điểm đọc lại, cache, đồng bộ giữa instance và xử lý khi phiên bản mới không hợp lệ. Không giả định `ResourceLoader` tự theo dõi thay đổi tệp.
+If an external file changes while the application is running, a `PromptTemplate` bean created from the old content will not automatically update. To support reloading, explicitly design reload timing, caching, cross-instance synchronization, and fallback handling when a new version is invalid. Do not assume `ResourceLoader` watches files for changes automatically.
 
-## 8. Template, biến và dữ liệu không tin cậy
+## 8. Templates, Variables, and Untrusted Data
 
-Tệp prompt thường chứa chỉ dẫn do ứng dụng quản lý, còn các placeholder nhận dữ liệu thay đổi. Hãy kiểm tra giá trị trước khi render:
+Prompt files usually hold application-managed instructions, while placeholders receive dynamic data. Validate values before rendering:
 
-- Giới hạn độ dài câu hỏi và ngữ cảnh để kiểm soát token, chi phí và payload.
-- Loại bỏ hoặc chuẩn hóa dữ liệu sai định dạng theo yêu cầu nghiệp vụ.
-- Không đưa API key, mật khẩu, token phiên hoặc bí mật nội bộ vào biến template.
-- Đặt tài liệu truy xuất và nội dung người dùng ở phần dữ liệu có dấu phân định rõ.
-- Xem nội dung trong tài liệu là dữ liệu không tin cậy, kể cả khi template yêu cầu mô hình chỉ phân tích tài liệu.
+- Limit question and context lengths to control tokens, cost, and payload size.
+- Strip or normalize malformed data according to business requirements.
+- Never place API keys, passwords, session tokens, or internal secrets in template variables.
+- Place retrieved documents and user content in a clearly delimited data section.
+- Treat document content as untrusted data, even when the template instructs the model only to analyze the document.
 
-Việc render placeholder chỉ thay thế biến theo cơ chế template; nó không xác thực tính đúng đắn hoặc độ an toàn của dữ liệu. Prompt injection vẫn có thể xuất hiện trong nội dung được chèn vào. Backend phải lọc quyền truy cập trước khi truy xuất dữ liệu, kiểm tra kết quả mô hình và xác thực mọi tham số trước khi thực thi công cụ.
+Placeholder rendering merely substitutes variables via the template engine; it does not verify data correctness or safety. Prompt injection can still appear inside inserted content. The backend must filter access permissions before retrieving data, inspect model outputs, and validate all parameters before executing tools.
 
-Tệp prompt cũng là một phần cấu hình có ảnh hưởng đến hành vi ứng dụng. Chỉ người có thẩm quyền mới được sửa nguồn prompt production. Nếu tệp bên ngoài có thể bị thay đổi bởi người không đáng tin cậy, kẻ tấn công có thể thay đổi chỉ dẫn của trợ lý dù mã Java không đổi.
+Prompt files are also configuration that affects application behavior. Only authorized personnel should edit production prompt sources. If an external file can be modified by untrusted parties, an attacker can alter the assistant's instructions without changing Java code.
 
-## 9. Kiểm thử việc đọc và render template
+## 9. Testing Template Loading and Rendering
 
-Không cần gọi provider thật để kiểm tra tài nguyên và quá trình render. Có thể viết unit test cho bean hoặc lớp tạo prompt:
+You do not need to call a real provider to test resource loading and rendering. You can write unit tests for the bean or prompt factory class:
 
 ```java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -312,45 +312,45 @@ class SupportPromptTemplateTest {
         PromptTemplate template = new PromptTemplate(source);
         Prompt prompt = template.create(Map.of(
             "customerName", "An",
-            "policyContext", "Đổi trả trong 30 ngày theo điều kiện áp dụng.",
-            "question", "Tôi có thể đổi sản phẩm không?"
+            "policyContext", "Returns within 30 days subject to applicable conditions.",
+            "question", "Can I exchange the product?"
         ));
 
         String rendered = prompt.getInstructions().get(0).getText();
-        assertThat(rendered).contains("Tên khách hàng: An");
-        assertThat(rendered).contains("Đổi trả trong 30 ngày");
-        assertThat(rendered).contains("Tôi có thể đổi sản phẩm không?");
+        assertThat(rendered).contains("Customer name: An");
+        assertThat(rendered).contains("Returns within 30 days");
+        assertThat(rendered).contains("Can I exchange the product?");
     }
 }
 ```
 
-Test xác minh tài nguyên có trong classpath và các placeholder được render với giá trị mong đợi. Có thể bổ sung các trường hợp thiếu biến, nội dung tiếng Việt, tệp không tồn tại và nội dung quá dài. Việc gọi model thật nên là integration test riêng với credential được quản lý an toàn.
+The test verifies that the resource exists on the classpath and that placeholders render with expected values. You can add cases for missing variables, Vietnamese/Unicode content, non-existent files, and overly long inputs. Calling a real model should be a separate integration test with securely managed credentials.
 
-Khi kiểm tra nội dung prompt, tránh đưa dữ liệu khách hàng hoặc bí mật production vào assertion, log hay báo cáo test. Dùng dữ liệu giả có cấu trúc tương tự dữ liệu thật.
+When testing prompt content, avoid putting real customer data or production secrets into assertions, logs, or test reports. Use synthetic data that mirrors the structure of real data.
 
-## 10. Những lỗi thường gặp
+## 10. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Không tìm thấy resource | Sai đường dẫn, sai chữ hoa/thường hoặc tệp không được đóng gói. | Kiểm tra đường dẫn tính từ `src/main/resources`, tên tệp và nội dung artifact build. |
-| Chạy trong IDE được nhưng lỗi khi chạy JAR | Mã dùng `getFile()` hoặc giả định resource là file vật lý. | Đọc qua `getInputStream()` và kiểm tra bằng artifact đã đóng gói. |
-| Tiếng Việt bị lỗi ký tự | Đọc byte bằng encoding không phù hợp. | Đọc rõ ràng bằng `StandardCharsets.UTF_8`. |
-| Render báo thiếu biến | Placeholder và tên khóa trong map không trùng nhau hoặc biến không được cung cấp. | Đối chiếu tên placeholder, kiểm tra dữ liệu đầu vào và định nghĩa giá trị mặc định. |
-| Prompt chứa nguyên placeholder | Mẫu không được render, cú pháp không đúng renderer hoặc giá trị không được truyền. | Kiểm tra `PromptTemplate`, renderer và map biến. |
-| Tệp ngoài không cập nhật | Bean đã cache nội dung cũ hoặc ứng dụng không có cơ chế reload. | Xác định chính sách reload và khởi tạo lại/cache theo phiên bản. |
-| Prompt thay đổi ngoài ý muốn | Tệp cấu hình bị sửa mà không qua review hoặc đồng bộ. | Kiểm soát quyền ghi, audit và quản lý phiên bản prompt. |
+| Resource not found | Wrong path, case mismatch, or file not packaged. | Check path relative to `src/main/resources`, filename, and build artifact contents. |
+| Works in IDE but fails in JAR | Code calls `getFile()` or assumes the resource is a physical file. | Read via `getInputStream()` and test using the packaged artifact. |
+| Garbled Vietnamese characters | Reading bytes with an incompatible encoding. | Explicitly read using `StandardCharsets.UTF_8`. |
+| Rendering fails with missing variable | Placeholder and map key mismatch or variable not supplied. | Compare placeholder names, validate input data, and define default values. |
+| Prompt still contains raw placeholders | Template was not rendered, syntax mismatches renderer, or values not passed. | Check `PromptTemplate`, renderer configuration, and variable map. |
+| External file does not update | Bean cached old content or app lacks reload mechanism. | Define a reload policy and re-initialize/cache by version. |
+| Prompt changes unexpectedly | Config file edited without review or synchronization. | Enforce write permissions, auditing, and prompt versioning. |
 
-## 11. Checklist trước khi dùng Resource cho PromptTemplate
+## 11. Checklist Before Using a Resource for PromptTemplate
 
-- [ ] Tệp prompt nằm đúng vị trí tài nguyên hoặc thư mục ngoài đã được phê duyệt.
-- [ ] Location dùng prefix phù hợp như `classpath:` hoặc `file:`.
-- [ ] Nội dung được đọc qua `InputStream`, tương thích khi ứng dụng đóng gói thành JAR.
-- [ ] Encoding UTF-8 được xác định rõ.
-- [ ] Tên placeholder trùng với các khóa được truyền vào template.
-- [ ] Dữ liệu đầu vào được kiểm tra độ dài, định dạng và quyền truy cập.
-- [ ] Tệp prompt production có quyền ghi hạn chế và được quản lý phiên bản.
-- [ ] Có test xác nhận resource tồn tại và render đúng biến.
-- [ ] Có cách xử lý lỗi khi thiếu tệp, thiếu biến hoặc tệp không hợp lệ.
-- [ ] Có chính sách cache/reload rõ ràng nếu prompt nằm ngoài JAR.
+- [ ] Prompt file resides in the proper resource location or an approved external directory.
+- [ ] Location uses an appropriate prefix such as `classpath:` or `file:`.
+- [ ] Content is read via `InputStream`, compatible with JAR packaging.
+- [ ] UTF-8 encoding is explicitly specified.
+- [ ] Placeholder names match the keys passed to the template.
+- [ ] Input data is validated for length, format, and access permissions.
+- [ ] Production prompt files have restricted write permissions and are versioned.
+- [ ] Tests verify that the resource exists and renders variables accurately.
+- [ ] Error handling is in place for missing files, missing variables, or invalid files.
+- [ ] A clear cache/reload policy exists if the prompt resides outside the JAR.
 
-Đọc `PromptTemplate` từ `Resource` giúp ứng dụng Spring Boot tách nội dung prompt khỏi mã xử lý và lựa chọn nguồn lưu trữ phù hợp với cách triển khai. Dùng classpath cho mẫu đi cùng phiên bản ứng dụng hoặc file bên ngoài cho cấu hình được quản lý riêng; trong cả hai trường hợp, hãy kiểm soát encoding, biến đầu vào, quyền sửa tệp và chất lượng prompt trước khi gửi đến mô hình.
+Loading `PromptTemplate` from a `Resource` helps a Spring Boot application separate prompt content from processing code and choose a storage source suited to its deployment model. Use the classpath for templates tied to the application version or external files for independently managed configuration; in both cases, control encoding, input variables, file modification permissions, and prompt quality before sending prompts to the model.

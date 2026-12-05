@@ -1,16 +1,16 @@
-# Kiến trúc bổ sung
+# Additional Architecture Rules
 
-## Spring Modulith tích hợp jMolecules ở mức nào?
+## To what extent does Spring Modulith integrate jMolecules?
 
-Spring Modulith có thể đọc và tận dụng các khái niệm mà **jMolecules** biểu đạt trong mã nguồn. Sự kết hợp này giúp mô hình mô-đun thể hiện rõ hơn ngôn ngữ DDD, đồng thời cho phép kiểm tra một số quy tắc kiến trúc bằng ArchUnit.
+Spring Modulith can read and leverage the concepts that **jMolecules** expresses in source code. This combination helps the module model express DDD language more clearly, while also allowing certain architecture rules to be verified using ArchUnit.
 
-Mức tích hợp tập trung vào ba việc: nhận diện mô-đun từ annotation jMolecules, bổ sung thông tin DDD khi phân tích và sinh tài liệu mô-đun, và chạy các quy tắc kiến trúc jMolecules trong quá trình kiểm chứng. Đây là tích hợp tùy chọn dựa trên thư viện có mặt trong classpath; Spring Modulith không tự biến một lớp Java thành aggregate, repository hay cơ chế xử lý sự kiện chỉ vì lớp đó mang annotation.
+The integration focuses on three things: identifying modules from jMolecules annotations, enriching DDD information when analyzing and generating module documentation, and running jMolecules architecture rules during verification. This is an optional integration based on the libraries present on the classpath; Spring Modulith does not automatically turn a Java class into an aggregate, repository, or event-handling mechanism just because that class carries an annotation.
 
-### 1. jMolecules bổ sung ngôn ngữ kiến trúc cho mã nguồn
+### 1. jMolecules adds architectural vocabulary to source code
 
-jMolecules cung cấp annotation và interface để biểu đạt vai trò của các thành phần phần mềm bằng thuật ngữ kiến trúc. Với DDD, mã nguồn có thể đánh dấu aggregate root, entity, value object, repository và domain service. Với kiến trúc, mã nguồn có thể biểu đạt các lớp Layered, các vòng Onion, hoặc port và adapter của Hexagonal Architecture. Thư viện sự kiện của jMolecules còn cung cấp `@DomainEvent` và `@DomainEventHandler`.
+jMolecules provides annotations and interfaces to express the roles of software components in architectural terms. For DDD, source code can mark aggregate roots, entities, value objects, repositories, and domain services. For architecture, source code can express Layered layers, Onion rings, or the ports and adapters of Hexagonal Architecture. The jMolecules events library also provides `@DomainEvent` and `@DomainEventHandler`.
 
-Ví dụ, một mô hình đơn hàng có thể dùng annotation để làm rõ vai trò của từng kiểu:
+For example, an order model can use annotations to clarify the role of each type:
 
 ```java
 import org.jmolecules.ddd.annotation.AggregateRoot;
@@ -19,25 +19,25 @@ import org.jmolecules.ddd.annotation.ValueObject;
 
 @AggregateRoot
 public class Order {
-    // Hành vi và trạng thái của đơn hàng.
+    // Behavior and state of the order.
 }
 
 @Entity
 public class OrderLine {
-    // Một entity thuộc vòng đời của Order.
+    // An entity belonging to the lifecycle of Order.
 }
 
 @ValueObject
 public record Money(long amount, String currency) {}
 ```
 
-Các annotation này bổ sung ý nghĩa cho mã nguồn và cung cấp metadata để công cụ phân tích. Chúng không thay thế thiết kế hành vi, bất biến của aggregate, hay cấu hình persistence của ứng dụng.
+These annotations add semantic meaning to source code and provide metadata for analysis tools. They do not replace behavior design, aggregate invariants, or the application's persistence configuration.
 
-### 2. Nhận diện application module bằng `@Module`
+### 2. Identifying application modules with `@Module`
 
-Theo mặc định, Spring Modulith suy ra application module từ cấu trúc package: các package con trực tiếp của package chứa lớp `@SpringBootApplication` được xem là những mô-đun. Khi muốn chỉ nhận diện những package được đánh dấu tường minh, có thể chọn chiến lược `explicitly-annotated`.
+By default, Spring Modulith infers application modules from package structure: direct subpackages of the package containing the `@SpringBootApplication` class are treated as modules. When you want to recognize only explicitly marked packages, you can choose the `explicitly-annotated` strategy.
 
-Chiến lược này nhận diện package được đánh dấu bằng annotation `@ApplicationModule` của Spring Modulith hoặc `@Module` của jMolecules. Ví dụ với `@Module`:
+This strategy recognizes packages marked with Spring Modulith's `@ApplicationModule` annotation or jMolecules' `@Module` annotation. Example with `@Module`:
 
 ```java
 // src/main/java/com/acme/orders/package-info.java
@@ -45,7 +45,7 @@ Chiến lược này nhận diện package được đánh dấu bằng annotati
 package com.acme.orders;
 ```
 
-Khai báo chiến lược trong `application.yml`:
+Declare the strategy in `application.yml`:
 
 ```yaml
 spring:
@@ -53,31 +53,31 @@ spring:
     detection-strategy: explicitly-annotated
 ```
 
-Hoặc dùng dạng properties:
+Or using properties format:
 
 ```properties
 spring.modulith.detection-strategy=explicitly-annotated
 ```
 
-Khi bật chiến lược này, chỉ những package được đánh dấu phù hợp mới được đưa vào quá trình phát hiện mô-đun. Vì vậy, cần rà soát các package dự kiến là mô-đun và đánh dấu chúng đầy đủ. Nếu ứng dụng đang dùng `@ApplicationModule`, có thể tiếp tục dùng annotation đó; không cần thêm `@Module` chỉ để có hai annotation cùng biểu đạt một ranh giới.
+When this strategy is enabled, only appropriately annotated packages are included in module detection. Therefore, you need to review the packages intended to be modules and annotate them completely. If the application is already using `@ApplicationModule`, you can continue using that annotation; there is no need to add `@Module` just to have two annotations expressing the same boundary.
 
-Lưu ý với dự án Kotlin: `kmolecules-ddd` không cung cấp annotation Java `org.jmolecules.ddd.annotation.Module`. Nếu dùng chiến lược `explicitly-annotated`, có thể đánh dấu mô-đun bằng `@ApplicationModule` của Spring Modulith trên một kiểu trong package gốc, hoặc cung cấp `ApplicationModuleDetectionStrategy` phù hợp.
+Note for Kotlin projects: `kmolecules-ddd` does not provide the Java annotation `org.jmolecules.ddd.annotation.Module`. If using the `explicitly-annotated` strategy, you can mark the module using Spring Modulith's `@ApplicationModule` on a type in the root package, or provide a suitable `ApplicationModuleDetectionStrategy`.
 
-`@Module` giúp Spring Modulith nhận diện package như một mô-đun. Những quy tắc riêng của Spring Modulith về API công khai, named interface và phụ thuộc giữa các mô-đun vẫn được cấu hình bằng các cơ chế tương ứng của Spring Modulith, chẳng hạn `@NamedInterface` và `@ApplicationModule(allowedDependencies = ...)`.
+`@Module` helps Spring Modulith recognize a package as a module. Spring Modulith's own rules regarding public APIs, named interfaces, and dependencies between modules are still configured using the corresponding Spring Modulith mechanisms, such as `@NamedInterface` and `@ApplicationModule(allowedDependencies = ...)`.
 
-### 3. Bổ sung thông tin DDD vào mô hình và tài liệu
+### 3. Enriching models and documentation with DDD information
 
-Khi phân tích application module, Spring Modulith có thể nhận biết các stereotype jMolecules bên cạnh stereotype chuẩn của Spring. Thông tin này được dùng trong Application Module Canvas do `Documenter` sinh ra.
+When analyzing application modules, Spring Modulith can recognize jMolecules stereotypes alongside standard Spring stereotypes. This information is used in the Application Module Canvas generated by `Documenter`.
 
-Một canvas có thể thể hiện:
+A canvas can display:
 
-- Các Spring bean được công khai, được nhóm theo vai trò như service hoặc repository. Những vai trò này có thể đến từ annotation Spring hoặc stereotype jMolecules.
-- Aggregate root được công khai. Spring Modulith có thể nhận diện entity có repository tương ứng hoặc kiểu được khai báo rõ là aggregate bằng jMolecules.
-- Domain event do mô-đun phát hành. Kiểu sự kiện cần được đánh dấu bằng `@DomainEvent` hoặc triển khai interface `DomainEvent` của jMolecules.
-- Các sự kiện mà mô-đun lắng nghe. Spring Modulith nhận diện listener dùng `@EventListener`, `@TransactionalEventListener`, `@DomainEventHandler` hoặc `ApplicationListener`.
-- Các configuration property được công khai, nếu ứng dụng cung cấp metadata cần thiết từ Spring Boot configuration processor.
+- Exposed Spring beans, grouped by roles such as service or repository. These roles can come from Spring annotations or jMolecules stereotypes.
+- Exposed aggregate roots. Spring Modulith can recognize entities that have a corresponding repository or types explicitly declared as aggregates with jMolecules.
+- Domain events published by the module. Event types need to be annotated with `@DomainEvent` or implement jMolecules' `DomainEvent` interface.
+- Events that the module listens to. Spring Modulith recognizes listeners using `@EventListener`, `@TransactionalEventListener`, `@DomainEventHandler`, or `ApplicationListener`.
+- Exposed configuration properties, if the application provides the required metadata from the Spring Boot configuration processor.
 
-Ví dụ khai báo domain event:
+Example of declaring a domain event:
 
 ```java
 import org.jmolecules.event.annotation.DomainEvent;
@@ -88,7 +88,7 @@ import java.util.UUID;
 public record OrderPlaced(UUID orderId) {}
 ```
 
-Sau đó có thể sinh tài liệu mô-đun:
+You can then generate module documentation:
 
 ```java
 import org.springframework.modulith.core.ApplicationModules;
@@ -106,13 +106,13 @@ class ModuleDocumentation {
 }
 ```
 
-Canvas giúp người đọc hiểu mô-đun đang công khai service, aggregate và sự kiện nào. Sơ đồ PlantUML thể hiện các mô-đun và quan hệ phụ thuộc giữa chúng. jMolecules cung cấp ngữ nghĩa cho các thành phần; Spring Modulith tổng hợp thông tin đó vào mô hình application module.
+Canvases help readers understand which services, aggregates, and events a module exposes. PlantUML diagrams illustrate the modules and the dependency relationships between them. jMolecules provides semantics for the components; Spring Modulith aggregates that information into the application module model.
 
-### 4. Kiểm tra quy tắc jMolecules qua ArchUnit
+### 4. Checking jMolecules rules via ArchUnit
 
-Spring Modulith có thể tích hợp với thư viện `jmolecules-archunit`. Khi thư viện này hiện diện trên classpath, các cấu hình kiểm chứng mặc định của Spring Modulith sẽ bổ sung những quy tắc DDD và kiến trúc do jMolecules cung cấp.
+Spring Modulith can integrate with the `jmolecules-archunit` library. When this library is present on the classpath, Spring Modulith's default verification configuration adds the DDD and architecture rules provided by jMolecules.
 
-Trong Gradle, một cấu hình thường gặp là đặt annotation DDD và annotation sự kiện trong dependencies của mã nguồn chính, còn bộ quy tắc ArchUnit trong dependencies kiểm thử:
+In Gradle, a common configuration is placing the DDD and event annotations in main source dependencies, and the ArchUnit rule set in test dependencies:
 
 ```kotlin
 dependencies {
@@ -125,9 +125,9 @@ dependencies {
 }
 ```
 
-Thay các placeholder bằng phiên bản tương thích với phiên bản Spring Modulith và các module jMolecules đang sử dụng. Chỉ thêm `jmolecules-events` nếu mã nguồn dùng abstraction về domain event; các annotation cho Layered, Onion hoặc Hexagonal Architecture cũng cần module annotation tương ứng của jMolecules.
+Replace the placeholders with versions compatible with the Spring Modulith version and jMolecules modules in use. Only add `jmolecules-events` if the codebase uses domain event abstractions; annotations for Layered, Onion, or Hexagonal Architecture also require the corresponding jMolecules annotation module.
 
-Có thể chạy kiểm chứng trong một bài test:
+Verification can be run in a test:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -142,15 +142,15 @@ class ModularityTests {
 }
 ```
 
-Lệnh `verify()` kiểm tra các quy tắc mô-đun của Spring Modulith, gồm:
+Calling `verify()` checks Spring Modulith's module rules, including:
 
-1. Đồ thị phụ thuộc giữa các application module không có chu trình.
-2. Mô-đun chỉ truy cập API package hoặc named interface được công khai của mô-đun khác, theo cấu hình tương ứng.
-3. Nếu khai báo `allowedDependencies`, mô-đun chỉ phụ thuộc vào những mô-đun hoặc named interface được cho phép.
+1. The dependency graph between application modules has no cycles.
+2. Modules only access exposed API packages or named interfaces of other modules, according to their respective configurations.
+3. If `allowedDependencies` is declared, the module only depends on the permitted modules or named interfaces.
 
-Khi `jmolecules-archunit` có mặt, các quy tắc DDD và kiến trúc jMolecules phù hợp với classpath cũng được chạy. Vi phạm sẽ làm `verify()` ném exception, nhờ đó bài test có thể làm build thất bại và ngăn thay đổi phá vỡ quy tắc kiến trúc.
+When `jmolecules-archunit` is present, jMolecules DDD and architecture rules applicable to the classpath are also executed. Violations cause `verify()` to throw an exception, allowing the test to fail the build and prevent changes that break architectural rules.
 
-Nếu muốn bổ sung một quy tắc cụ thể, chẳng hạn kiểm tra Hexagonal Architecture, có thể kết hợp quy tắc đó với các quy tắc mặc định:
+If you want to add a specific rule, such as verifying Hexagonal Architecture, you can combine that rule with the default rules:
 
 ```java
 import org.jmolecules.archunit.JMoleculesArchitectureRules;
@@ -164,51 +164,51 @@ var options = VerificationOptions.defaults()
 ApplicationModules.of(Application.class).verify(options);
 ```
 
-`VerificationOptions.defaults()` giữ cấu hình kiểm chứng mặc định, bao gồm phần tích hợp jMolecules nếu dependency cần thiết hiện diện. `andAdditionalVerifications(…)` thêm quy tắc tùy chỉnh vào tập quy tắc đó. Khi cần thu thập và xử lý vi phạm trước khi quyết định ném exception, có thể dùng `ApplicationModules.detectViolations()` thay cho `verify()`.
+`VerificationOptions.defaults()` retains the default verification configuration, including the jMolecules integration if the required dependency is present. `andAdditionalVerifications(…)` adds custom rules to that rule set. When you need to collect and process violations before deciding to throw an exception, you can use `ApplicationModules.detectViolations()` instead of `verify()`.
 
-### 5. Luồng tích hợp tổng thể
+### 5. Overall integration flow
 
 ```mermaid
 flowchart TD
-    A[Package và kiểu Java] --> B[Annotation và interface jMolecules]
-    B --> C[Mô hình ApplicationModules]
+    A[Packages and Java types] --> B[jMolecules annotations and interfaces]
+    B --> C[ApplicationModules model]
     C --> D[ApplicationModules.verify]
     C --> E[Documenter]
-    D --> F[Quy tắc mô-đun Spring Modulith]
-    D --> G[Quy tắc DDD và kiến trúc jMolecules qua ArchUnit]
-    E --> H[Module Canvas và sơ đồ PlantUML]
+    D --> F[Spring Modulith module rules]
+    D --> G[jMolecules DDD and architecture rules via ArchUnit]
+    E --> H[Module Canvas and PlantUML diagrams]
 ```
 
-Trong luồng này, jMolecules cung cấp vocabulary và metadata. Spring Modulith đọc metadata đó để nhận diện, mô tả và kiểm tra cấu trúc ứng dụng. ArchUnit thực hiện các phép kiểm tra tĩnh trên cấu trúc và quan hệ phụ thuộc của mã nguồn.
+In this flow, jMolecules provides vocabulary and metadata. Spring Modulith reads that metadata to identify, describe, and verify application structure. ArchUnit performs static checks on the structure and dependency relationships of the source code.
 
-### 6. Giới hạn cần hiểu đúng
+### 6. Limitations to understand properly
 
-| Thành phần | Spring Modulith có thể tận dụng | Điều không nên suy diễn |
+| Component | What Spring Modulith can leverage | What should not be inferred |
 |---|---|---|
-| `@Module` | Nhận diện package là application module khi dùng chiến lược `explicitly-annotated` | Tự khai báo toàn bộ API công khai hoặc whitelist phụ thuộc |
-| Annotation DDD | Nhận diện stereotype và đưa thông tin aggregate, service, repository vào mô hình/tài liệu | Tự tạo persistence mapping, repository implementation hoặc bảo đảm bất biến nghiệp vụ |
-| Annotation sự kiện | Nhận diện domain event và handler khi lập tài liệu mô-đun | Tự động bảo đảm event được phát hành, lưu trữ hoặc xử lý thành công |
-| `jmolecules-archunit` | Chạy các quy tắc kiến trúc và DDD phù hợp trong quá trình kiểm chứng | Kiểm tra được mọi quyết định thiết kế hoặc mọi quy tắc nghiệp vụ chưa được biểu đạt thành rule |
+| `@Module` | Identifies a package as an application module when using the `explicitly-annotated` strategy | Automatically declaring the entire public API or dependency whitelist |
+| DDD annotations | Recognizes stereotypes and brings aggregate, service, and repository info into the model/docs | Automatically generating persistence mappings, repository implementations, or enforcing business invariants |
+| Event annotations | Recognizes domain events and handlers when documenting modules | Automatically guaranteeing that events are published, persisted, or processed successfully |
+| `jmolecules-archunit` | Runs suitable architecture and DDD rules during verification | Verifying every design decision or every business rule not yet expressed as a rule |
 
-Một annotation chỉ mô tả ý định kiến trúc. Ví dụ, `@AggregateRoot` giúp công cụ hiểu vai trò của `Order`, nhưng lập trình viên vẫn phải thiết kế các phương thức thay đổi trạng thái và bảo vệ invariant. Tương tự, `@DomainEvent` đánh dấu một kiểu sự kiện; cơ chế phát hành, giao dịch, lưu publication và retry vẫn thuộc trách nhiệm của phần triển khai sự kiện trong ứng dụng.
+An annotation only describes architectural intent. For example, `@AggregateRoot` helps tools understand the role of `Order`, but developers still have to design state-mutating methods and protect invariants. Similarly, `@DomainEvent` marks an event type; publishing, transactions, publication storage, and retry mechanisms remain the responsibility of the event implementation in the application.
 
-Vì vậy, nên kết hợp các lớp công cụ theo đúng vai trò: dùng jMolecules để biểu đạt thuật ngữ DDD và phong cách kiến trúc; dùng Spring Modulith để quản lý ranh giới, API và phụ thuộc giữa các application module; dùng ArchUnit để biến các quy tắc đã chọn thành kiểm tra tự động. Với named interface và allowed dependencies, tiếp tục khai báo bằng API Spring Modulith để kiểm soát chính xác hợp đồng giữa các mô-đun.
+Therefore, tool layers should be combined according to their proper roles: use jMolecules to express DDD terminology and architectural style; use Spring Modulith to manage boundaries, APIs, and dependencies between application modules; and use ArchUnit to turn chosen rules into automated checks. For named interfaces and allowed dependencies, continue declaring them using Spring Modulith APIs to precisely control contracts between modules.
 
-### 7. Khi nào nên dùng tích hợp này?
+### 7. When should you use this integration?
 
-Tích hợp đặc biệt hữu ích khi nhóm muốn đưa DDD hoặc Hexagonal Architecture vào một modular monolith đang phát triển:
+This integration is especially useful when a team wants to introduce DDD or Hexagonal Architecture into a growing modular monolith:
 
-- Dự án đã có các lớp domain nhưng vai trò aggregate, entity và value object chưa được thể hiện nhất quán.
-- Nhóm muốn xem aggregate root, service và domain event của từng mô-đun trong tài liệu kiến trúc.
-- Nhóm muốn kiểm tra các quy tắc DDD hoặc hướng phụ thuộc ngay trong test suite và CI.
-- Dự án cần nhận diện mô-đun từ package được đánh dấu rõ ràng thay vì dựa hoàn toàn vào quy ước package.
+- The project already has domain classes, but aggregate, entity, and value object roles are not yet expressed consistently.
+- The team wants to see each module's aggregate roots, services, and domain events in architecture documentation.
+- The team wants to verify DDD rules or dependency directions directly in the test suite and CI.
+- The project needs to identify modules from explicitly annotated packages rather than relying solely on package conventions.
 
-Không cần đưa tất cả annotation jMolecules vào dự án ngay từ đầu. Hãy bắt đầu với những khái niệm đang được nhóm sử dụng, bổ sung kiểm tra cho quy tắc có giá trị thực tế, rồi mở rộng khi mô hình đã ổn định. Một bộ quy tắc nhỏ, rõ và được nhóm hiểu sẽ hữu ích hơn nhiều annotation mà không có kiểm tra hoặc quy ước sử dụng.
+There is no need to introduce all jMolecules annotations into the project from the start. Begin with the concepts the team is already using, add checks for rules that provide practical value, and expand once the model stabilizes. A small, clear set of rules understood by the team is more useful than many annotations without checks or usage conventions.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html)
-- [Spring Modulith — Fundamentals và nhận diện application module](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
+- [Spring Modulith — Fundamentals and Identifying Application Modules](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [Spring Modulith — Documenting Application Modules](https://docs.spring.io/spring-modulith/reference/documentation.html)
 - [jMolecules — Architectural abstractions for Java](https://github.com/xmolecules/jmolecules)
 - [jMolecules ArchUnit integration](https://github.com/xmolecules/jmolecules-integrations/tree/main/jmolecules-archunit)

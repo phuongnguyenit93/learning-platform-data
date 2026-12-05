@@ -1,37 +1,37 @@
-# Phân biệt địa chỉ Pod, ClusterIP và địa chỉ DNS
+# Distinguishing Pod IP, ClusterIP, and DNS addresses
 
-Thuộc chương **ServiceInstance và cổng** của module **SPRING_CLOUD_KUBERNETES**.
+Part of the **ServiceInstance and Ports** chapter of the **SPRING_CLOUD_KUBERNETES** module.
 
-Khi tích hợp ứng dụng Spring với Kubernetes, cùng một dịch vụ có thể được biểu diễn bằng tên logic trong DiscoveryClient, địa chỉ của một Pod, ClusterIP hoặc tên DNS. Nhầm các giá trị này thường dẫn đến việc gọi đúng ứng dụng bằng sai cổng, kết nối thành công trong cluster nhưng thất bại trên máy phát triển, hoặc chọn thêm cơ chế discovery khi DNS đã đáp ứng nhu cầu.
+When integrating Spring applications with Kubernetes, the same service can be represented by a logical name in DiscoveryClient, a Pod address, a ClusterIP, or a DNS name. Confusing these values often leads to calling the right application on the wrong port, connecting successfully inside the cluster while failing on a developer machine, or adding discovery mechanisms when DNS already meets the requirement.
 
-Module bao quát DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, RBAC và theo dõi sức khỏe Pod. Bài này tập trung vào ý nghĩa của địa chỉ và cổng, giúp bạn đọc đúng ServiceInstance và lựa chọn đường kết nối cần thiết cho triển khai.
+The module covers DiscoveryClient, ConfigMap, Secret, Spring Cloud LoadBalancer, Configuration Watcher, RBAC, and Pod health monitoring. This lesson focuses on the meaning of addresses and ports, helping you read `ServiceInstance` accurately and choose the necessary connection path for your deployment.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết địa chỉ nào trỏ tới một Pod và địa chỉ nào đại diện cho Kubernetes Service.
-- Giải thích DNS của Service thông thường phân giải tới đâu và vì sao headless Service có hành vi khác.
-- Ghép đúng host, port và scheme khi đọc ServiceInstance hoặc tạo URI.
-- Đối chiếu kết quả discovery với Service, EndpointSlice và truy vấn DNS trong cluster.
-- Phân biệt lỗi khám phá địa chỉ, lỗi phân giải tên và lỗi kết nối tới ứng dụng.
+- Identify which address points to a Pod and which represents a Kubernetes Service.
+- Explain what a regular Service's DNS resolves to and why a headless Service behaves differently.
+- Pair `host`, `port`, and `scheme` accurately when reading a `ServiceInstance` or constructing a URI.
+- Cross-check discovery results against the Service, EndpointSlice, and DNS queries inside the cluster.
+- Distinguish address-discovery failures, name-resolution failures, and application-connection failures.
 
-## 1. Một dịch vụ, nhiều cách biểu diễn địa chỉ
+## 1. One service, multiple address representations
 
-Giả sử dịch vụ `inventory-api` chạy trong namespace `address-lab`, có hai Pod và một Service:
+Suppose the `inventory-api` service runs in the `address-lab` namespace with two Pods and one Service:
 
-| Thành phần | Giá trị minh họa |
+| Component | Illustrative Value |
 | --- | --- |
-| Tên Kubernetes Service | `inventory-api` |
+| Kubernetes Service name | `inventory-api` |
 | Namespace | `address-lab` |
-| Pod thứ nhất | `10.244.1.23`, ứng dụng nghe cổng `8080` |
-| Pod thứ hai | `10.244.2.37`, ứng dụng nghe cổng `8080` |
-| ClusterIP của Service | `10.96.40.12` |
-| Cổng Service | `80` |
-| Cổng đích trên Pod | `8080` |
-| DNS của Service | `inventory-api.address-lab.svc.cluster.local` |
+| First Pod | `10.244.1.23`, application listening on port `8080` |
+| Second Pod | `10.244.2.37`, application listening on port `8080` |
+| Service ClusterIP | `10.96.40.12` |
+| Service port | `80` |
+| Target port on Pod | `8080` |
+| Service DNS | `inventory-api.address-lab.svc.cluster.local` |
 
-Các IP chỉ là dữ liệu minh họa; cluster của bạn sẽ cấp địa chỉ khác. Bài dùng `cluster.local` làm cluster domain giả định. Nếu cluster dùng domain khác, phải thay phần hậu tố tương ứng.
+These IPs are illustrative data; your cluster will assign different addresses. This lesson uses `cluster.local` as the assumed cluster domain. If your cluster uses a different domain, substitute the corresponding suffix.
 
-Service được mô tả như sau:
+The Service is defined as follows:
 
 ~~~yaml
 apiVersion: v1
@@ -50,7 +50,7 @@ spec:
       targetPort: http
 ~~~
 
-Trong Pod được chọn, cổng có tên `http` tương ứng với cổng ứng dụng:
+In the selected Pod, the port named `http` corresponds to the application port:
 
 ~~~yaml
 ports:
@@ -58,140 +58,140 @@ ports:
     containerPort: 8080
 ~~~
 
-Từ đây có ba cách biểu diễn đích kết nối:
+From here, there are three ways to represent the connection target:
 
 ~~~text
-Một Pod cụ thể:
+A specific Pod:
 http://10.244.1.23:8080/
 
-Service qua địa chỉ ảo:
+Service via virtual address:
 http://10.96.40.12:80/
 
-Service qua tên DNS:
+Service via DNS name:
 http://inventory-api.address-lab.svc.cluster.local:80/
 ~~~
 
-Ba URI này có thể dẫn tới cùng loại phản hồi nghiệp vụ, nhưng đường tìm đích và thành phần chịu trách nhiệm chọn backend khác nhau. Không thay một host bằng host khác rồi giữ nguyên cổng mà chưa kiểm tra ý nghĩa của cặp địa chỉ–cổng.
+These three URIs can yield the same business response, but the lookup path and the component responsible for selecting the backend differ. Never swap one host for another while keeping the same port without verifying the meaning of the address–port pair.
 
-## 2. Pod IP: địa chỉ của một đơn vị thực thi
+## 2. Pod IP: the address of an execution unit
 
-Pod IP cho phép client liên lạc với Pod cụ thể khi mạng và chính sách truy cập cho phép. Các container trong cùng Pod chia sẻ không gian mạng; hai container cùng Pod không có hai Pod IP độc lập để client bên ngoài lựa chọn. [Mô hình mạng Kubernetes](https://kubernetes.io/docs/concepts/services-networking/).
+A Pod IP allows a client to communicate with a specific Pod when networking and access policies permit it. Containers in the same Pod share a network namespace; two containers in the same Pod do not have two separate Pod IPs for external clients to choose between. [Kubernetes networking model](https://kubernetes.io/docs/concepts/services-networking/).
 
-Trong ví dụ, gọi:
+In the example, calling:
 
 ~~~text
 http://10.244.1.23:8080/
 ~~~
 
-có nghĩa là nhắm tới listener cổng 8080 trên Pod mang IP đó. Lời gọi không cần đi qua ClusterIP của Service `inventory-api` để nhờ Service chọn Pod.
+means targeting the port 8080 listener on the Pod with that IP. The call does not need to pass through the `inventory-api` Service ClusterIP for the Service to pick a Pod.
 
-“Gọi trực tiếp Pod” mô tả cách chọn địa chỉ đích. Trên đường truyền vẫn có thể có CNI, NetworkPolicy, sidecar hoặc cơ chế mạng khác. Không thể suy ra rằng gọi Pod IP sẽ bỏ qua mọi lớp kiểm soát.
+"Calling a Pod directly" describes how the target address is chosen. Along the network path there can still be a CNI, NetworkPolicy, sidecar, or other networking mechanism. You cannot assume that calling a Pod IP bypasses all control layers.
 
-### 2.1. Độ ổn định của Pod IP
+### 2.1. Stability of a Pod IP
 
-Pod có thể bị thay thế khi rollout, reschedule hoặc khi controller tạo replica mới. Một tiến trình container khởi động lại trong cùng Pod khác với việc cả Pod bị thay thế. Khi Pod mới xuất hiện, không nên kỳ vọng nó giữ nguyên địa chỉ của Pod cũ.
+A Pod can be replaced during a rollout, rescheduling, or when a controller creates new replicas. A container process restarting inside the same Pod is different from the entire Pod being replaced. When a new Pod appears, you should not expect it to keep the old Pod's address.
 
-Vì vậy, không ghi cố định Pod IP vào cấu hình nghiệp vụ dài hạn. Nếu cần chọn từng instance, hãy dùng một nguồn discovery cập nhật theo vòng đời endpoint và chấp nhận việc địa chỉ thay đổi giữa lúc chọn instance và lúc kết nối.
+Therefore, never hardcode Pod IPs into long-lived business configuration. If you need per-instance selection, use a discovery source that tracks endpoint lifecycles and handle address changes occurring between instance selection and connection.
 
-Một địa chỉ từng kết nối được cũng không phải định danh vĩnh viễn của một replica. Log điều tra nên đi kèm thời điểm quan sát, namespace và thông tin Pod liên quan nếu có.
+An address that previously succeeded is also not a permanent identifier for a replica. Diagnostic logs should include the observation timestamp, namespace, and related Pod info when available.
 
-### 2.2. Khi nào chọn Pod IP có ích?
+### 2.2. When is choosing a Pod IP useful?
 
-Các tình huống phù hợp gồm kiểm tra một instance cụ thể, cân bằng tải ở phía client hoặc giao thức cần biết danh sách peer. Mỗi tình huống đều cần xử lý endpoint biến mất, timeout và thay đổi readiness.
+Suitable scenarios include inspecting a specific instance, client-side load balancing, or protocols that need to know the peer list. Each scenario must handle disappearing endpoints, timeouts, and readiness changes.
 
-Pod IP không phải lựa chọn mặc định cho mọi client. Nếu chỉ cần gọi một dịch vụ HTTP trong cluster, tên DNS của Service thường là điểm bắt đầu đơn giản hơn.
+A Pod IP is not the default choice for every client. If you only need to call an HTTP service inside the cluster, the Service's DNS name is usually the simpler starting point.
 
-## 3. ClusterIP: địa chỉ ảo đại diện cho Service
+## 3. ClusterIP: a virtual address representing the Service
 
-ClusterIP là địa chỉ của Kubernetes Service trong không gian mạng dịch vụ. Service xác định tập backend; cơ chế mạng của cluster đưa lưu lượng tới endpoint phù hợp.
+A ClusterIP is the Kubernetes Service's address within the service network space. The Service defines a backend set; the cluster's networking mechanism routes traffic to an eligible endpoint.
 
-Với ví dụ trên:
+In the example above:
 
 ~~~text
-10.96.40.12:80 -> một endpoint như 10.244.1.23:8080
+10.96.40.12:80 -> an endpoint such as 10.244.1.23:8080
 ~~~
 
-ClusterIP không phải IP của một container chuyên chạy “Service”. Tùy hạ tầng, cơ chế thực hiện có thể dựa trên kube-proxy hoặc một thành phần mạng thay thế. Không nên hình dung luôn có một tiến trình ứng dụng đang lắng nghe trực tiếp trên địa chỉ ảo đó. [Service và cơ chế virtual IP của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/).
+A ClusterIP is not the IP of a dedicated container running "the Service". Depending on the infrastructure, the implementation may rely on kube-proxy or an alternative networking component. Do not picture an application process actively listening directly on that virtual address. [Services and Kubernetes virtual IPs](https://kubernetes.io/docs/concepts/services-networking/service/).
 
-### 3.1. Phạm vi ổn định
+### 3.1. Stability scope
 
-ClusterIP thường giữ nguyên trong vòng đời của Service, kể cả khi các Pod phía sau thay đổi. Nếu xóa rồi tạo lại Service, địa chỉ được cấp có thể khác. Tên DNS giúp client tiếp tục tham chiếu Service bằng tên thay vì lưu IP này.
+A ClusterIP generally remains unchanged for the lifetime of the Service, even when the backing Pods change. If you delete and recreate the Service, the allocated address may differ. The DNS name lets clients keep referencing the Service by name instead of storing this IP.
 
-ClusterIP là địa chỉ phục vụ kết nối trong cluster theo thiết kế của mạng Kubernetes. Máy phát triển hoặc một máy bên ngoài không tự có route tới nó. Một môi trường có VPN, routing hoặc gateway riêng có thể mở rộng khả năng truy cập, nhưng đó là cấu hình mạng bổ sung.
+By Kubernetes network design, a ClusterIP serves in-cluster connectivity. A developer laptop or external machine does not automatically have a route to it. An environment with a VPN, routing, or dedicated gateway may extend reachability, but that is additional network configuration.
 
-### 3.2. ClusterIP không đồng nghĩa với một Pod cố định
+### 3.2. ClusterIP does not mean a single fixed Pod
 
-Nhiều kết nối tới cùng ClusterIP có thể tới các Pod khác nhau. Một kết nối TCP đã thiết lập thường tiếp tục gắn với backend của kết nối đó; HTTP keep-alive hoặc HTTP/2 có thể tái sử dụng kết nối cho nhiều yêu cầu.
+Multiple connections to the same ClusterIP can reach different Pods. An established TCP connection generally stays bound to that connection's backend; HTTP keep-alive or HTTP/2 may reuse the connection for multiple requests.
 
-Vì vậy, gọi lặp lại một URL rồi thấy cùng tên Pod vài lần không chứng minh Service chỉ có một backend. Ngược lại, hai lần nhận hai tên Pod khác nhau cũng không chứng minh cơ chế phân phối luôn chia đều từng yêu cầu.
+Therefore, calling a URL repeatedly and seeing the same Pod name several times does not prove the Service has only one backend. Conversely, receiving two different Pod names on two calls does not prove the distribution mechanism always splits every request evenly.
 
-Tính khả dụng còn phụ thuộc endpoint, readiness, chính sách lưu lượng và trạng thái mạng. Có ClusterIP không bảo đảm ứng dụng luôn trả lời thành công.
+Availability also depends on endpoints, readiness, traffic policies, and network state. Having a ClusterIP does not guarantee the application will always respond successfully.
 
-## 4. DNS: tên để tìm đích, không phải một cổng mạng mới
+## 4. DNS: a name to locate the target, not a new network port
 
-Với Service thông thường trong ví dụ:
+For the regular Service in the example:
 
 ~~~text
 inventory-api.address-lab.svc.cluster.local
     -> 10.96.40.12
 ~~~
 
-DNS phân giải tên thành địa chỉ. Sau khi có địa chỉ, client mới thực hiện kết nối tới cổng của URI. Với Service thông thường, tên DNS là một cách tham chiếu ClusterIP; không có thêm một tầng “DNS proxy” chuyển mọi gói HTTP.
+DNS resolves a name to an address. Once the address is obtained, the client connects to the port in the URI. For a regular Service, the DNS name is a way to reference the ClusterIP; there is no extra "DNS proxy" tier forwarding every HTTP packet.
 
-### 4.1. Tên ngắn và namespace
+### 4.1. Short names and namespaces
 
-Trong Pod có cấu hình DNS thông thường của Kubernetes, có thể gặp các dạng:
+Inside a Pod with standard Kubernetes DNS configuration, you can encounter these forms:
 
-| Dạng tên | Ý nghĩa trong ví dụ |
+| Name Form | Meaning in Example |
 | --- | --- |
-| `inventory-api` | Tên ngắn, được tìm theo search domain của Pod gọi |
-| `inventory-api.address-lab` | Có thêm namespace trong cấu hình DNS thông thường |
-| `inventory-api.address-lab.svc.cluster.local` | Tên đầy đủ theo cluster domain giả định của bài |
+| `inventory-api` | Short name, searched using the calling Pod's search domains |
+| `inventory-api.address-lab` | Includes the namespace under standard DNS configuration |
+| `inventory-api.address-lab.svc.cluster.local` | Fully qualified name under the lesson's assumed cluster domain |
 
-Nếu client cũng ở `address-lab`, tên ngắn thường đủ. Nếu client ở namespace khác, tên ngắn có thể trỏ tới Service cùng tên trong namespace của client hoặc không tìm thấy gì. Cần chỉ rõ namespace khi thiết kế lời gọi qua namespace.
+If the client is also in `address-lab`, the short name is usually sufficient. If the client is in another namespace, the short name might point to a same-named Service in the client's own namespace or resolve to nothing. Always specify the namespace explicitly when designing cross-namespace calls.
 
-Kubernetes cấu hình search domain cho Pod; tên DNS của Service thông thường có bản ghi A hoặc AAAA tương ứng với ClusterIP. Headless Service là ngoại lệ cần hiểu riêng ở phần sau. [DNS cho Service và Pod](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
+Kubernetes configures search domains for Pods; a regular Service's DNS name has an A or AAAA record matching its ClusterIP. A headless Service is an exception covered separately later. [DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/).
 
-Không áp dụng nguyên xi quy tắc search domain của Pod cho laptop. Máy phát triển có thể dùng DNS doanh nghiệp hoặc DNS Internet, không biết zone nội bộ của cluster.
+Do not apply Pod search-domain rules directly to a laptop. A developer machine may use corporate or public Internet DNS and has no knowledge of the cluster's internal zone.
 
-### 4.2. DNS A/AAAA không cung cấp cổng HTTP
+### 4.2. DNS A/AAAA records do not supply the HTTP port
 
-Phân giải `inventory-api.address-lab.svc.cluster.local` thành công không nói rằng phải dùng cổng 8080. Với Service trong ví dụ, client dùng cổng 80 vì `spec.ports[].port` là 80.
+Successfully resolving `inventory-api.address-lab.svc.cluster.local` does not tell you to use port 8080. For the Service in the example, the client uses port 80 because `spec.ports[].port` is 80.
 
-Bản ghi SRV có thể mô tả cổng được đặt tên, nhưng một HTTP client thông thường không tự thực hiện truy vấn SRV chỉ vì nhận được URL HTTP. Khi cấu hình URL, vẫn cần biết scheme và cổng thích hợp.
+SRV records can describe named ports, but a standard HTTP client does not automatically perform an SRV lookup simply because it received an HTTP URL. When configuring the URL, you still must know the appropriate scheme and port.
 
-Tên cổng `http` là tên cấu hình, không phải lệnh làm server tự mở cổng 80. Tương tự, dùng `https://` cần listener và TLS phù hợp; đổi scheme trong URI không biến một listener HTTP thành HTTPS.
+The port name `http` is a configuration name, not a command causing the server to open port 80 automatically. Similarly, using `https://` requires a matching listener and TLS setup; changing the scheme in the URI does not turn an HTTP listener into HTTPS.
 
-## 5. Ghép đúng địa chỉ với cổng
+## 5. Pairing the right address with the right port
 
-Với Service `port: 80`, `targetPort: http` và cổng Pod có tên `http` là 8080:
+With Service `port: 80`, `targetPort: http`, and a Pod port named `http` at 8080:
 
-| Đích kết nối | Cổng dùng trong ví dụ | Giải thích |
+| Connection Target | Port Used in Example | Explanation |
 | --- | --- | --- |
-| Pod IP `10.244.1.23` | `8080` | Đây là cổng listener trên endpoint |
-| ClusterIP `10.96.40.12` | `80` | Đây là cổng được công bố bởi Service |
-| DNS Service thông thường | `80` | Tên phân giải tới ClusterIP |
-| `localhost` trong Pod client | Cổng của tiến trình trong chính Pod client | Không tự đại diện cho Service inventory |
-| DNS headless trong lab mở rộng | `8080` | Tên phân giải tới Pod IP; không có virtual IP để ánh xạ 80 sang 8080 |
+| Pod IP `10.244.1.23` | `8080` | This is the listener port on the endpoint |
+| ClusterIP `10.96.40.12` | `80` | This is the port exposed by the Service |
+| Regular Service DNS | `80` | The name resolves to the ClusterIP |
+| `localhost` inside client Pod | Port of a process inside the client Pod itself | Does not automatically represent the inventory Service |
+| Headless DNS in extended lab | `8080` | The name resolves to Pod IPs; there is no virtual IP mapping 80 to 8080 |
 
-Hai phép ghép dễ sai là:
+Two common mispairings are:
 
 ~~~text
 http://10.244.1.23:80/
 http://10.96.40.12:8080/
 ~~~
 
-Trong ví dụ, không có cấu hình nào bảo đảm hai địa chỉ này phục vụ HTTP. Lỗi không nằm ở việc “Kubernetes chưa cập nhật DNS”; client đã ghép host thuộc một tầng với cổng thuộc tầng khác.
+In the example, no configuration guarantees either address serves HTTP. The bug is not that "Kubernetes hasn't updated DNS yet"; the client combined a host from one layer with a port from another layer.
 
-### 5.1. containerPort không tự khởi động listener
+### 5.1. containerPort does not start a listener
 
-Khai báo `containerPort: 8080` mô tả cổng và cho phép tham chiếu bằng tên. Ứng dụng trong container vẫn phải thực sự mở listener ở cổng 8080.
+Declaring `containerPort: 8080` documents the port and allows referencing it by name. The application inside the container must still actually open a listener on port 8080.
 
-Nếu server chỉ bind vào loopback trong Pod, truy cập qua Pod IP có thể không hoạt động như mong đợi. Cần kiểm tra cả cấu hình ứng dụng, không chỉ manifest.
+If the server binds only to loopback inside the Pod, access via the Pod IP may not work as expected. Always check the application configuration as well, not just the manifest.
 
-### 5.2. host, port, scheme và URI là các trường khác nhau
+### 5.2. host, port, scheme, and URI are distinct fields
 
-Một biểu diễn hợp lệ:
+A valid representation:
 
 ~~~text
 host   = 10.244.1.23
@@ -200,17 +200,17 @@ scheme = http
 uri    = http://10.244.1.23:8080
 ~~~
 
-Không đưa `http://10.244.1.23:8080` vào trường `host` nếu API yêu cầu riêng host và port. Khi dùng IPv6, URI còn cần dấu ngoặc vuông quanh địa chỉ, ví dụ `http://[fd00::23]:8080/`; dùng API dựng URI hoặc URI do thư viện cung cấp sẽ tránh được nhiều lỗi ghép chuỗi.
+Do not pass `http://10.244.1.23:8080` into the `host` field when an API expects separate host and port values. With IPv6, a URI also needs square brackets around the address, such as `http://[fd00::23]:8080/`; using URI builder APIs or library-provided URIs avoids many string-concatenation errors.
 
-Một URI không có cổng tường minh có thể sử dụng cổng mặc định của scheme ở phía HTTP client. Điều đó khác với việc Kubernetes tự dò `targetPort` từ tên DNS.
+A URI without an explicit port may default to the scheme's standard port on the HTTP client side. That is different from Kubernetes automatically inferring `targetPort` from a DNS name.
 
-## 6. ServiceInstance trong Spring Cloud Kubernetes biểu diễn điều gì?
+## 6. What does ServiceInstance represent in Spring Cloud Kubernetes?
 
-`DiscoveryClient.getInstances("inventory-api")` truy vấn các instance theo tên dịch vụ. Tham số này là service ID mà provider discovery hiểu; với Spring Cloud Kubernetes, đó thường là tên Kubernetes Service trong phạm vi namespace được cấu hình.
+`DiscoveryClient.getInstances("inventory-api")` queries instances by service name. This argument is the service ID understood by the discovery provider; in Spring Cloud Kubernetes, it is typically the Kubernetes Service name within the configured namespace scope.
 
-Kết quả discovery dựa trên endpoint thường chứa địa chỉ của các instance phía sau Service. Vì vậy, ServiceInstance có `serviceId` là `inventory-api` nhưng `host` là Pod IP là một biểu diễn bình thường.
+Endpoint-based discovery results usually contain the addresses of the instances behind the Service. Consequently, a `ServiceInstance` having `serviceId` `inventory-api` while its `host` is a Pod IP is completely normal.
 
-Ví dụ minh họa khi khám phá các endpoint của Service trong bài:
+Illustrative example when discovering endpoints of the Service in this lesson:
 
 ~~~json
 [
@@ -229,23 +229,23 @@ Ví dụ minh họa khi khám phá các endpoint của Service trong bài:
 ]
 ~~~
 
-Đây là biểu diễn rút gọn do ứng dụng quan sát có thể tạo ra, không phải cam kết mọi phiên bản đều serialize ServiceInstance thành đúng JSON trên. Cần đối chiếu `host` với địa chỉ và `port` với cổng endpoint thực tế; không lấy cổng 80 của Service gán lại cho mọi instance.
+This is a simplified representation that an observation app might produce, not a guarantee that every version serializes `ServiceInstance` to this exact JSON. Compare `host` against the address and `port` against the actual endpoint port; do not take the Service's port 80 and assign it to every instance.
 
-Spring Cloud Kubernetes mô tả các trường như serviceId, host, port, URI và metadata của instance. Việc lựa chọn cổng còn phụ thuộc cấu hình khi Service có nhiều cổng. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes exposes fields such as `serviceId`, `host`, `port`, `URI`, and instance metadata. Port selection also depends on configuration when a Service defines multiple ports. [DiscoveryClient for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 6.1. Không mặc định host luôn là Pod IP
+### 6.1. Do not assume host is always a Pod IP
 
-Ý nghĩa của host phụ thuộc provider và loại đối tượng được khám phá. Một Service `ExternalName` có thể dẫn tới tên DNS bên ngoài thay vì Pod IP. Một Service không selector cũng có thể được hậu thuẫn bởi endpoint do người vận hành quản lý.
+The meaning of `host` depends on the provider and the discovered object kind. An `ExternalName` Service can resolve to an external DNS name instead of a Pod IP. A selectorless Service can also be backed by operator-managed endpoints.
 
-Vì vậy, quy tắc phù hợp là: **đọc host cùng port và nguồn tạo instance**. Không suy “mọi host của ServiceInstance đều là ClusterIP”, cũng không đóng cứng “mọi host luôn là Pod IP”.
+Therefore, the right rule is: **read host together with port and the instance source**. Do not assume "every ServiceInstance host is a ClusterIP", and do not hardcode "every host is always a Pod IP".
 
-Service ID là tên logic để tìm danh sách instance. Nó không phải bằng chứng rằng hệ điều hành của client có thể phân giải đúng chuỗi đó bằng DNS.
+Service ID is a logical name for looking up an instance list. It is not proof that the client's operating system can resolve that exact string via DNS.
 
-### 6.2. Đoạn Java quan sát dữ liệu
+### 6.2. Java code to inspect the data
 
-Ví dụ dùng Java 17 trở lên, Spring Boot và một starter discovery tương thích của Spring Cloud Kubernetes, chẳng hạn starter Fabric8. Các phiên bản cần được quản lý bằng BOM phù hợp của dự án.
+The example uses Java 17 or later, Spring Boot, and a compatible Spring Cloud Kubernetes discovery starter, such as the Fabric8 starter. Versions should be managed by an appropriate project BOM.
 
-Lớp cấu hình dưới đây có thể đặt trong package được ứng dụng quét:
+The following configuration class can be placed in a package scanned by the application:
 
 ~~~java
 package example.discovery;
@@ -287,7 +287,7 @@ public class AddressInspectionConfiguration {
 }
 ~~~
 
-Cấu hình cho ví dụ chạy trong cluster:
+Configuration for the example running inside the cluster:
 
 ~~~yaml
 spring:
@@ -301,75 +301,75 @@ spring:
         primary-port-name: http
 ~~~
 
-Bật profile `address-inspection` cho lượt quan sát. Cần cấp cho ServiceAccount quyền đọc Service và EndpointSlice tương ứng; nếu backend hoặc tính năng sử dụng thêm tài nguyên khác, quyền đọc phải phù hợp với yêu cầu của backend đó.
+Enable the `address-inspection` profile for the inspection run. Grant the ServiceAccount permissions to read the corresponding Services and EndpointSlices; if the backend or other features access additional resources, read permissions must match those requirements too.
 
-Ví dụ chỉ ghi dữ liệu địa chỉ, không gọi tới mọi URI và không coi số lượng instance là kết quả kiểm tra sức khỏe. Nếu cache discovery chưa hoàn tất hoặc endpoint đang thay đổi, cần đọc lại sau khi hệ thống hội tụ thay vì kết luận từ một lần log duy nhất.
+This example only logs address data; it does not call every URI and does not treat the instance count as a health check result. If the discovery cache is not yet populated or endpoints are changing, re-read after the system converges rather than drawing conclusions from a single log line.
 
-Không cần bật ConfigMap, Secret hoặc Configuration Watcher chỉ để đọc các địa chỉ. Các tính năng cấu hình không tạo route mạng tới Pod và không đổi ý nghĩa của ClusterIP.
+You do not need to enable ConfigMap, Secret, or Configuration Watcher merely to read addresses. Configuration features neither create network routes to Pods nor change the meaning of a ClusterIP.
 
-## 7. Gọi DNS thông thường và gọi qua LoadBalancer là hai đường xử lý
+## 7. Calling standard DNS and calling via LoadBalancer are two distinct paths
 
-Một ứng dụng có thể dùng HTTP client thông thường:
+An application can use a standard HTTP client:
 
 ~~~text
-URL đầu vào:
+Input URL:
 http://inventory-api.address-lab.svc.cluster.local:80/
 
-Diễn tiến:
-DNS -> ClusterIP:80 -> endpoint Pod:8080
+Flow:
+DNS -> ClusterIP:80 -> Pod endpoint:8080
 ~~~
 
-Trong đường này, HTTP client không bắt buộc dùng DiscoveryClient. Khả năng đọc Kubernetes API cũng không phải điều kiện mặc định chỉ để phân giải DNS và gọi Service.
+On this path, the HTTP client is not required to use DiscoveryClient. The ability to read the Kubernetes API is also not a prerequisite just to resolve DNS and call the Service.
 
-Một HTTP client đã tích hợp Spring Cloud LoadBalancer có thể nhận URL logic:
+An HTTP client integrated with Spring Cloud LoadBalancer can accept a logical URL:
 
 ~~~text
-URL đầu vào:
+Input URL:
 http://inventory-api/
 
-Diễn tiến có thể có:
-service ID -> nguồn instance -> chọn một đích -> kết nối
+Possible flow:
+service ID -> instance source -> pick a target -> connect
 ~~~
 
-URL nhìn giống nhau không bảo đảm cơ chế bên trong giống nhau. Cần biết client bean nào có interceptor hoặc filter của LoadBalancer.
+Visually similar URLs do not guarantee the same internal mechanism. You must know which client beans carry LoadBalancer interceptors or filters.
 
-### 7.1. POD và SERVICE trong Spring Cloud Kubernetes LoadBalancer
+### 7.1. POD and SERVICE in Spring Cloud Kubernetes LoadBalancer
 
-Spring Cloud Kubernetes LoadBalancer hỗ trợ chế độ `POD` và `SERVICE`, chọn qua `spring.cloud.kubernetes.loadbalancer.mode`. Chế độ POD sử dụng DiscoveryClient để lấy instance; chế độ SERVICE tạo đích theo Service và cổng Service. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
+Spring Cloud Kubernetes LoadBalancer supports `POD` and `SERVICE` modes, configured via `spring.cloud.kubernetes.loadbalancer.mode`. `POD` mode uses DiscoveryClient to fetch instances; `SERVICE` mode builds the target from the Service and Service port. [LoadBalancer for Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/load-balancer.html).
 
-Hai sơ đồ minh họa cho cùng `inventory-api`:
+Two diagrams illustrating the same `inventory-api`:
 
 ~~~text
 POD:
-URL logic inventory-api
+Logical URL inventory-api
  -> DiscoveryClient
- -> chọn 10.244.1.23:8080
- -> Pod đã chọn
+ -> select 10.244.1.23:8080
+ -> selected Pod
 
 SERVICE:
-URL logic inventory-api
- -> xác định Service và namespace
+Logical URL inventory-api
+ -> resolve Service and namespace
  -> inventory-api.address-lab.svc.cluster.local:80
- -> cơ chế Service chọn endpoint
+ -> Service mechanism selects endpoint
 ~~~
 
-Đổi chế độ LoadBalancer không có nghĩa là mọi lời gọi `DiscoveryClient.getInstances()` khác trong ứng dụng tự đổi thành danh sách ClusterIP. Đó là các điểm sử dụng có hợp đồng riêng.
+Changing the LoadBalancer mode does not mean every other `DiscoveryClient.getInstances()` call in the application turns into a list of ClusterIPs. Those are separate usage points with their own contracts.
 
-Một client có LoadBalancer cũng có thể diễn giải toàn bộ hostname trong URL thành service ID. Vì vậy, không tùy tiện đưa FQDN Kubernetes vào client đang kỳ vọng tên logic rồi giả định nó sẽ dùng DNS theo cách của client thông thường. Cần chọn client và nguồn địa chỉ nhất quán với đường gọi.
+A LoadBalancer-enabled client may also treat the entire hostname in the URL as a service ID. Therefore, do not arbitrarily pass a Kubernetes FQDN into a client expecting a logical name and assume it will use DNS like a regular client. Choose a client and address source consistent with your call path.
 
-### 7.2. Tránh thêm nhiều tầng chọn đích không cần thiết
+### 7.2. Avoid adding unnecessary target-selection layers
 
-Nếu client đã chọn Pod IP từ discovery, Kubernetes Service không thực hiện thêm bước chọn backend qua ClusterIP cho chính địa chỉ đó. Nếu client chọn Service, tầng Service vẫn tham gia đưa kết nối tới endpoint.
+If the client has already chosen a Pod IP from discovery, the Kubernetes Service does not perform an extra backend selection step via ClusterIP for that address. If the client targets the Service, the Service layer still participates in routing the connection to an endpoint.
 
-Mục tiêu không phải tối đa hóa số lớp cân bằng tải. Hãy xác định tầng nào chịu trách nhiệm chọn replica, cập nhật endpoint, áp dụng timeout và xử lý kết nối lỗi.
+The goal is not to maximize the number of load-balancing layers. Determine which layer is responsible for picking replicas, refreshing endpoints, enforcing timeouts, and handling failed connections.
 
-Không lưu cache Pod IP vô thời hạn chỉ vì đã có Circuit Breaker. Cũng không giả định DNS sẽ đổi backend cho một kết nối HTTP/2 đang tồn tại.
+Do not cache a Pod IP indefinitely simply because a Circuit Breaker is configured. Likewise, do not assume DNS will switch backends for an already open HTTP/2 connection.
 
-## 8. Hai ngoại lệ làm tên DNS không trỏ tới ClusterIP
+## 8. Two exceptions where a DNS name does not point to a ClusterIP
 
 ### 8.1. Headless Service
 
-Headless Service có `clusterIP: None`. Với selector chọn Pod trong ví dụ, DNS có thể trả về các địa chỉ Pod tương ứng thay vì một virtual IP.
+A headless Service sets `clusterIP: None`. With the Pod selector in the example, DNS can return the corresponding Pod addresses directly instead of a virtual IP.
 
 ~~~yaml
 apiVersion: v1
@@ -388,24 +388,24 @@ spec:
       targetPort: http
 ~~~
 
-Ở đây, DNS của `inventory-peers` hướng client tới các endpoint; không có bước ánh xạ qua ClusterIP từ cổng 80 sang 8080. Ví dụ chọn cổng 8080 để khớp listener của Pod.
+Here, DNS for `inventory-peers` directs the client to the endpoints; there is no ClusterIP translation step mapping port 80 to 8080. The example chooses port 8080 to match the Pod listener.
 
 ~~~text
 inventory-peers.address-lab.svc.cluster.local
     -> 10.244.1.23
     -> 10.244.2.37
 
-Kết nối HTTP:
+HTTP connection:
 http://inventory-peers.address-lab.svc.cluster.local:8080/
 ~~~
 
-Client hoặc resolver quyết định cách sử dụng các địa chỉ nhận được. Danh sách DNS không tự bảo đảm chia đều từng yêu cầu, không thay cho cơ chế kiểm tra lỗi kết nối và có thể chịu ảnh hưởng của cache.
+The client or resolver decides how to use the returned addresses. A DNS record list does not guarantee even per-request distribution, does not replace connection error handling, and can be affected by caching.
 
-Tập địa chỉ được công bố còn liên quan tới readiness và chính sách của Service. Không suy rằng DNS headless sẽ luôn trả mọi Pod bất kể trạng thái. Với nhu cầu định danh ổn định cho từng peer, cần thêm thiết kế hostname, subdomain hoặc StatefulSet phù hợp. [Headless Services trong Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services).
+The published address set also depends on readiness and Service policy. Do not assume headless DNS always returns every Pod regardless of status. If you need stable per-peer identity, design hostnames, subdomains, or a StatefulSet appropriately. [Headless Services in Kubernetes](https://kubernetes.io/docs/concepts/services-networking/service/#headless-services).
 
 ### 8.2. ExternalName
 
-Một Service kiểu `ExternalName` có thể đặt bí danh DNS nội bộ tới một hostname khác:
+A Service of type `ExternalName` can define an internal DNS alias to another hostname:
 
 ~~~yaml
 apiVersion: v1
@@ -418,19 +418,19 @@ spec:
   externalName: api.partner.example
 ~~~
 
-DNS của tên Service trả quan hệ CNAME; không tạo cơ chế proxy Pod hoặc ánh xạ cổng cho hostname bên ngoài. Việc truy cập HTTP hoặc HTTPS còn phụ thuộc cổng, header Host, SNI và chứng thư của đích.
+DNS for the Service name returns a CNAME relationship; it does not create a Pod proxy mechanism or port mapping for the external hostname. HTTP or HTTPS access still depends on the port, Host header, SNI, and target certificate.
 
-Ví dụ này chỉ minh họa cấu trúc; `api.partner.example` không phải endpoint thực hành đang được cung cấp. Khi dùng discovery cho ExternalName, phải kiểm tra khả năng hỗ trợ và cấu hình của provider Spring đang sử dụng.
+This example only illustrates the structure; `api.partner.example` is not a live lab endpoint being provided. When using discovery for ExternalName, verify the support and configuration of your Spring provider.
 
-Hai ngoại lệ trên cho thấy “địa chỉ DNS” là một cách đặt tên. Muốn biết tên dẫn tới Pod, ClusterIP hay hệ thống ngoài, phải biết loại Service và kết quả phân giải.
+These two exceptions show that "DNS address" is simply a naming mechanism. To know whether a name leads to a Pod, a ClusterIP, or an external system, check both the Service type and the resolution result.
 
-## 9. Lab: kiểm chứng ba đường truy cập
+## 9. Lab: verifying the three access paths
 
-### 9.1. Chuẩn bị workload riêng cho lab
+### 9.1. Preparing dedicated workloads for the lab
 
-Bạn cần cluster thử nghiệm, `kubectl`, quyền tạo tài nguyên trong namespace lab và khả năng kéo image BusyBox. Các lệnh trong bài dành cho người học thực hiện; địa chỉ, tên Pod và thời gian khởi động phụ thuộc cluster.
+You need a test cluster, `kubectl`, permission to create resources in the lab namespace, and the ability to pull the BusyBox image. The commands in this lesson are for you to execute; addresses, Pod names, and startup times depend on your cluster.
 
-Lưu manifest sau vào môi trường lab của bạn rồi áp dụng bằng `kubectl apply -f <tệp>`:
+Save the following manifest in your lab environment and apply it with `kubectl apply -f <file>`:
 
 ~~~yaml
 apiVersion: v1
@@ -501,9 +501,9 @@ spec:
       command: ["sleep", "3600"]
 ~~~
 
-Server trả về hostname của Pod để người học nhận biết backend. Pod `address-client` chỉ dùng DNS và kết nối mạng; không cần token ServiceAccount để đọc Kubernetes API. Việc tạo, quan sát tài nguyên từ `kubectl` vẫn sử dụng quyền của người vận hành.
+The server returns the Pod hostname so learners can identify the backend. The `address-client` Pod uses only DNS and network connectivity; it does not need a ServiceAccount token to read the Kubernetes API. Creating and observing resources with `kubectl` still uses the operator's permissions.
 
-Chờ workload sẵn sàng:
+Wait for the workloads to become ready:
 
 ~~~bash
 kubectl rollout status deployment/inventory-api --namespace address-lab
@@ -511,9 +511,9 @@ kubectl rollout status deployment/inventory-api --namespace address-lab
 kubectl wait --for=condition=Ready pod/address-client --namespace address-lab --timeout=120s
 ~~~
 
-Pod client tồn tại trong khoảng thời gian sleep của lab. Nếu quay lại sau thời gian đó, cần khởi tạo lại client thử nghiệm theo quy trình của môi trường bạn.
+The client Pod remains alive for the duration of the lab sleep interval. If you return after that time expires, recreate the test client according to your environment's workflow.
 
-### 9.2. Lấy ba nguồn dữ liệu riêng
+### 9.2. Inspecting the three separate data sources
 
 ~~~bash
 kubectl get pods --namespace address-lab --selector app=inventory-demo --output wide
@@ -523,53 +523,53 @@ kubectl get service inventory-api --namespace address-lab --output yaml
 kubectl get endpointslices --namespace address-lab --selector kubernetes.io/service-name=inventory-api --output yaml
 ~~~
 
-Ghi lại:
+Record:
 
-| Nguồn | Giá trị cần lấy |
+| Source | Values to Collect |
 | --- | --- |
-| Pod | IP của từng Pod |
-| Service | `spec.clusterIP`, `port`, `targetPort` và selector |
-| EndpointSlice | `addresses`, cổng endpoint, condition và `targetRef` |
+| Pod | IP of each Pod |
+| Service | `spec.clusterIP`, `port`, `targetPort`, and selector |
+| EndpointSlice | `addresses`, endpoint port, conditions, and `targetRef` |
 
-EndpointSlice có thể được chia thành nhiều tài nguyên. Cần đối chiếu toàn bộ tập slice mang nhãn của Service, không lấy một IP đầu tiên rồi kết luận đó là ClusterIP.
+An EndpointSlice can be split across multiple resources. Cross-check the entire set of slices bearing the Service's label; do not grab the first IP and conclude it is the ClusterIP.
 
-Trong lab, cổng endpoint phải phù hợp với listener 8080. ClusterIP lấy từ Service là một giá trị riêng, không phải một phần tử bắt buộc trong danh sách endpoint.
+In the lab, the endpoint port must match the 8080 listener. The ClusterIP obtained from the Service is a separate value, not an expected entry in the endpoint list.
 
-### 9.3. Phân giải tên từ vị trí client thực sự chạy
+### 9.3. Resolving the name from where the client actually runs
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- nslookup inventory-api
 ~~~
 
-Kỳ vọng tên Service thông thường phân giải tới ClusterIP vừa đọc. Kết quả `nslookup` thường hiển thị cả địa chỉ DNS server; không nhầm địa chỉ nameserver với địa chỉ được trả về cho `inventory-api`.
+The regular Service name is expected to resolve to the ClusterIP you just observed. `nslookup` output typically also displays the DNS server address; do not confuse the nameserver address with the address returned for `inventory-api`.
 
-Thử tên đầy đủ, với cluster domain của bài:
+Test the fully qualified name using the lesson's cluster domain:
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- nslookup inventory-api.address-lab.svc.cluster.local
 ~~~
 
-Nếu tên ngắn hoạt động nhưng tên đầy đủ ví dụ không hoạt động, hãy xác nhận cluster domain thực tế. Có thể xem cấu hình resolver trong Pod:
+If the short name works while the example FQDN does not, verify your actual cluster domain. You can inspect the resolver configuration inside the Pod:
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- cat /etc/resolv.conf
 ~~~
 
-Các thông tin này phải được quan sát trong Pod gọi. Kết quả phân giải trên laptop không thay thế kiểm tra trong Pod. [Hướng dẫn Kubernetes về điều tra DNS](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/).
+These checks must be run inside the calling Pod. Resolution results on your laptop are no substitute for testing inside the Pod. [Kubernetes guide on debugging DNS](https://kubernetes.io/docs/tasks/administer-cluster/dns-debugging-resolution/).
 
-### 9.4. Gọi qua DNS của Service
+### 9.4. Calling via Service DNS
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- wget -T 3 -qO- http://inventory-api/
 ~~~
 
-URL dùng HTTP không ghi cổng nên HTTP client sử dụng cổng mặc định 80, khớp cổng Service của lab.
+The HTTP URL omits a port, so the HTTP client defaults to port 80, matching the lab Service port.
 
-Kỳ vọng nhận hostname của một Pod `inventory-api`. Có thể chạy lại để quan sát, nhưng không đặt điều kiện bắt buộc hai lần liên tiếp phải tới hai Pod khác nhau.
+You should receive the hostname of an `inventory-api` Pod. You can run it again to observe, though you should not expect two consecutive calls to always hit two different Pods.
 
-### 9.5. Gọi ClusterIP và Pod IP với đúng cổng
+### 9.5. Calling ClusterIP and Pod IP with the right ports
 
-Giả sử giá trị bạn đọc được đúng bằng các IP minh họa, các lệnh tương ứng là:
+Assuming the values you observed match the illustrative IPs, the corresponding commands are:
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- wget -T 3 -qO- http://10.96.40.12:80/
@@ -577,23 +577,23 @@ kubectl exec --namespace address-lab address-client -- wget -T 3 -qO- http://10.
 kubectl exec --namespace address-lab address-client -- wget -T 3 -qO- http://10.244.1.23:8080/
 ~~~
 
-**Thay cả hai IP bằng dữ liệu của cluster trước khi chạy.**
+**Replace both IPs with your cluster's actual values before running.**
 
-Lệnh qua ClusterIP có thể trả về hostname của một trong hai Pod. Lệnh gọi Pod IP phải nhắm tới Pod cụ thể ứng với IP đó, miễn là Pod chưa thay đổi và kết nối được phép.
+The ClusterIP command may return the hostname of either Pod. The Pod IP command must target the specific Pod matching that IP, provided the Pod has not been replaced and connectivity is permitted.
 
-Bảng đối chiếu của bạn nên chứa:
+Your comparison table should contain:
 
-| Lời gọi | Đích biểu diễn | Kết quả cần đối chiếu |
+| Call | Target Represented | Result to Verify |
 | --- | --- | --- |
-| DNS Service, cổng 80 | Tên dẫn tới Service | Hostname thuộc tập backend |
-| ClusterIP, cổng 80 | Service trực tiếp bằng IP | Hostname thuộc tập backend |
-| Pod IP, cổng 8080 | Một endpoint cụ thể | Hostname của đúng Pod được chọn |
+| Service DNS, port 80 | Name pointing to the Service | Hostname belonging to the backend set |
+| ClusterIP, port 80 | Service directly by IP | Hostname belonging to the backend set |
+| Pod IP, port 8080 | One specific endpoint | Hostname of the exact selected Pod |
 
-Không dùng việc nhận cùng nội dung phản hồi làm bằng chứng rằng ba dạng địa chỉ là một. Chính việc đối chiếu Service và endpoint mới giải thích được tại sao chúng cùng dẫn tới workload này.
+Do not treat receiving identical response bodies as proof that the three address forms are the same thing. Cross-checking the Service and endpoints is what explains why they all reach this workload.
 
-### 9.6. Quan sát khi thay thế Pod
+### 9.6. Observing Pod replacement
 
-Ghi lại ClusterIP hiện tại, sau đó thực hiện rollout trong lab:
+Note the current ClusterIP, then trigger a rollout in the lab:
 
 ~~~bash
 kubectl rollout restart deployment/inventory-api --namespace address-lab
@@ -605,89 +605,89 @@ kubectl get pods --namespace address-lab --selector app=inventory-demo --output 
 kubectl get service inventory-api --namespace address-lab --output wide
 ~~~
 
-Sau rollout:
+After the rollout:
 
-- Tên và danh tính các Pod có thể đổi; Pod IP cũ không phải địa chỉ bền vững của dịch vụ.
-- Service không bị tạo lại nên ClusterIP của nó vẫn giữ nguyên.
-- DNS Service vẫn tham chiếu tên Service; client không cần ghi lại từng Pod IP.
-- Discovery dựa trên endpoint cần nhận tập endpoint mới, với khoảng trễ cập nhật tùy cơ chế.
+- Pod names and identities may change; the old Pod IP is not a durable address for the service.
+- Because the Service was not recreated, its ClusterIP remains unchanged.
+- Service DNS still references the Service name; clients do not need to store each Pod IP.
+- Endpoint-based discovery must receive the updated endpoint set, with an update delay depending on the mechanism.
 
-IP có thể được tái sử dụng, vì vậy không đặt điều kiện bắt buộc mọi IP sau rollout đều khác trước. Điều quan trọng là client không dựa vào một Pod IP cố định để biểu diễn toàn bộ dịch vụ.
+IPs can be reused, so do not require every post-rollout IP to differ from before. What matters is that clients do not rely on a fixed Pod IP to represent the entire service.
 
-### 9.7. Mở rộng lab với headless Service
+### 9.7. Extending the lab with a headless Service
 
-Áp dụng manifest `inventory-peers` ở phần 8, rồi truy vấn:
+Apply the `inventory-peers` manifest from section 8, then query:
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- nslookup inventory-peers
 ~~~
 
-Kỳ vọng nhìn thấy các địa chỉ endpoint phù hợp thay vì ClusterIP của `inventory-api`. Sau đó gọi:
+Expect to see the eligible endpoint addresses instead of `inventory-api`'s ClusterIP. Then call:
 
 ~~~bash
 kubectl exec --namespace address-lab address-client -- wget -T 3 -qO- http://inventory-peers:8080/
 ~~~
 
-Service headless này dùng cổng 8080, không phải cổng 80 của Service thông thường trong lab. Sự khác biệt về cổng giúp làm rõ rằng DNS headless không cung cấp bước ánh xạ qua virtual IP.
+This headless Service uses port 8080 rather than port 80 from the regular Service in the lab. The port difference highlights that headless DNS provides no virtual-IP mapping step.
 
-## 10. Đối chiếu lỗi theo đúng tầng
+## 10. Troubleshooting errors at the right layer
 
-| Hiện tượng | Tầng nên kiểm tra | Điều cần tránh suy luận |
+| Symptom | Layer to Inspect | Pitfall to Avoid |
 | --- | --- | --- |
-| `UnknownHostException` hoặc không phân giải được tên | Tên, namespace, cluster domain, resolver và DNS | Chưa có căn cứ kết luận Pod đã tắt |
-| Phân giải được ClusterIP nhưng HTTP timeout | Route, NetworkPolicy, Service, endpoint và listener | DNS thành công không bảo đảm kết nối thành công |
-| Pod IP:8080 chạy được nhưng ClusterIP:80 lỗi | Selector, EndpointSlice, cổng Service và cơ chế Service | Không mặc định lỗi nằm ở mã Java |
-| DNS Service:8080 lỗi trong lab | Cổng sai ở URL Service | Không dùng cổng Pod cho mọi host |
-| Discovery trả host nhưng client không kết nối được | Vị trí client, cổng, endpoint cũ, chính sách mạng và TLS | Discovery không kiểm tra toàn bộ đường truyền |
-| HTTP 401 hoặc 403 từ ứng dụng đích | Xác thực, phân quyền HTTP, gateway hoặc mesh liên quan | Không tự đồng nhất với lỗi RBAC Kubernetes |
-| Kubernetes API trả 403 khi discovery đọc endpoint | ServiceAccount và quyền API | Không sửa DNS để chữa quyền đọc API |
-| HTTP phản hồi từ một Pod ngoài dự kiến | Selector, namespace, Service ID, cache và tầng chọn đích | Không suy địa chỉ IP từ tên nghiệp vụ trong log |
+| `UnknownHostException` or name resolution failure | Name, namespace, cluster domain, resolver, and DNS | Not enough evidence to conclude the Pod is down |
+| Resolves to ClusterIP but HTTP times out | Route, NetworkPolicy, Service, endpoints, and listener | Successful DNS does not guarantee successful connection |
+| Pod IP:8080 works while ClusterIP:80 fails | Selector, EndpointSlice, Service port, and Service dataplane | Do not assume the bug is in Java code |
+| Service DNS:8080 fails in the lab | Wrong port in the Service URL | Do not use the Pod port for every host |
+| Discovery returns host but client cannot connect | Client location, port, stale endpoint, network policy, and TLS | Discovery does not verify the full network path |
+| HTTP 401 or 403 from target app | HTTP authentication, authorization, gateway, or related mesh | Do not equate automatically with Kubernetes RBAC errors |
+| Kubernetes API returns 403 when discovery reads endpoints | ServiceAccount and API permissions | Do not tweak DNS to fix API read permissions |
+| HTTP response comes from an unexpected Pod | Selector, namespace, Service ID, cache, and target-selection layer | Do not infer IP addresses from business names in logs |
 
-Một trình tự chẩn đoán hiệu quả là lấy dữ liệu theo từng lớp: Pod có IP và listener nào, Service chọn Pod nào, endpoint công bố cổng nào, DNS trả địa chỉ nào và client cuối cùng kết nối tới host:port nào.
+An effective diagnostic sequence collects data layer by layer: what IP and listener the Pod has, which Pods the Service selects, what port the endpoint advertises, which address DNS returns, and which `host:port` the client ultimately connects to.
 
-Kubernetes cũng hướng dẫn kiểm tra Service bằng cách đối chiếu selector, endpoint, cổng và khả năng truy cập backend. Thứ tự này giúp tách lỗi cấu hình Service khỏi lỗi ứng dụng. [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
+Kubernetes also recommends debugging Services by checking selectors, endpoints, ports, and backend reachability. This order separates Service configuration errors from application bugs. [Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/).
 
-### 10.1. Máy phát triển không đại diện cho mạng trong cluster
+### 10.1. A developer machine does not represent in-cluster networking
 
-Một chương trình Java chạy trên laptop có thể đọc Kubernetes API nhờ kubeconfig, nhưng vẫn không có route tới Pod IP được discovery trả về. Quyền đọc API và khả năng kết nối dữ liệu là hai điều độc lập.
+A Java program running on a laptop can read the Kubernetes API via kubeconfig while still having no route to the Pod IPs returned by discovery. API read permission and data-plane reachability are two independent concerns.
 
-Để kiểm tra ứng dụng trong lab từ máy phát triển, có thể dùng:
+To test the lab application from a developer machine, you can use:
 
 ~~~bash
 kubectl port-forward --namespace address-lab service/inventory-api 18080:80
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 curl http://localhost:18080/
 ~~~
 
-Ở đây, `localhost:18080` thuộc máy chạy port-forward. Đây là đường truy cập do công cụ thiết lập tới backend, không chứng minh laptop đã định tuyến trực tiếp được tới ClusterIP. Port-forward cũng không phải phép kiểm chứng toàn bộ đường cân bằng tải của Service.
+Here, `localhost:18080` belongs to the machine running port-forward. It is a tool-established tunnel to the backend, not proof that the laptop can route directly to the ClusterIP. Port-forward also does not verify the Service's full load-balancing path.
 
-### 10.2. Tên và IP không thay thế cấu hình bảo mật
+### 10.2. Names and IPs do not replace security configuration
 
-Gọi IP thay cho DNS có thể làm HTTP Host header hoặc tên kiểm tra chứng thư TLS khác đi. Một lỗi TLS sau khi thay host chưa chắc là do cổng không mở.
+Calling an IP instead of DNS can change the HTTP Host header or the hostname checked against a TLS certificate. A TLS failure after changing the host does not necessarily mean the port is closed.
 
-Không vô hiệu hóa kiểm tra chứng thư để che khác biệt này. Cần dùng tên, chứng thư và chính sách xác thực đúng với đường gọi được thiết kế.
+Do not disable certificate verification to mask this difference. Use the hostname, certificates, and authentication policy matching the designed call path.
 
-## 11. Chọn cách truy cập theo nhu cầu
+## 11. Choosing an access method based on requirements
 
-| Nhu cầu | Điểm bắt đầu phù hợp | Trách nhiệm cần tính tới |
+| Requirement | Appropriate Starting Point | Responsibilities to Account For |
 | --- | --- | --- |
-| Gọi dịch vụ HTTP thông thường trong cluster | DNS của Service | Cổng Service, timeout và khả năng truy cập |
-| Xem từng replica để điều tra | Endpoint hoặc Pod IP được quan sát tại thời điểm đó | Địa chỉ thay đổi, cổng quản trị và quyền truy cập |
-| Chọn replica ở phía Spring client | DiscoveryClient và LoadBalancer phù hợp | Làm mới danh sách, readiness, chọn cổng và xử lý lỗi |
-| Tìm peer với yêu cầu định danh riêng | Headless Service và thiết kế workload phù hợp | Giao thức peer, DNS cache, readiness và vòng đời thành viên |
-| Gọi ứng dụng từ bên ngoài cluster | Ingress, Gateway, LoadBalancer hoặc cơ chế truy cập đã thiết kế | DNS ngoài cluster, TLS và định tuyến tới dịch vụ |
-| Kiểm tra cục bộ trong thời gian ngắn | Port-forward | Phân biệt đường kiểm tra với đường truy cập triển khai |
+| Calling a regular HTTP service inside the cluster | Service DNS | Service port, timeouts, and reachability |
+| Inspecting individual replicas for troubleshooting | Endpoint or Pod IP observed at that time | Changing addresses, management ports, and access permissions |
+| Selecting replicas on the Spring client side | DiscoveryClient and appropriate LoadBalancer | List refresh, readiness, port selection, and error handling |
+| Finding peers with individual identity requirements | Headless Service and matching workload design | Peer protocol, DNS caching, readiness, and member lifecycle |
+| Calling the application from outside the cluster | Ingress, Gateway, LoadBalancer, or designed access path | External DNS, TLS, and routing to the service |
+| Short-term local testing | Port-forward | Distinguish test paths from production deployment paths |
 
-Nếu yêu cầu chỉ là gọi `inventory-api` bằng tên Service, không cần tự viết mã lấy ClusterIP rồi lưu lại trong ConfigMap. Nếu cần dùng ConfigMap để quản lý URL, nên quản lý đúng tên logic hoặc URL phù hợp với HTTP client đang dùng; cập nhật cấu hình không thay đổi hợp đồng của cặp host–port.
+If the requirement is simply to call `inventory-api` by Service name, you do not need to write code to fetch the ClusterIP and save it in a ConfigMap. If you use a ConfigMap to manage URLs, manage the logical name or URL appropriate for the HTTP client in use; updating configuration does not alter the contract of the host–port pair.
 
-Secret quản lý thông tin nhạy cảm, Configuration Watcher phục vụ luồng cập nhật cấu hình và DiscoveryClient phục vụ tìm dịch vụ. Chúng không thay thế DNS, đường mạng hay listener HTTP. Việc hiểu đúng từng lớp giúp chỉ bật những tính năng Spring Cloud Kubernetes thực sự cần.
+Secrets manage sensitive data, Configuration Watcher supports configuration refresh flows, and DiscoveryClient serves service lookup. They do not replace DNS, network routing, or HTTP listeners. Understanding each layer helps enable only the Spring Cloud Kubernetes features you actually need.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-Pod IP hướng tới một đơn vị thực thi cụ thể. ClusterIP đại diện cho Service bằng địa chỉ ảo. DNS là tên được phân giải theo loại Service và môi trường resolver: Service thông thường thường dẫn tới ClusterIP, headless Service dẫn tới endpoint, còn ExternalName tạo bí danh tới hostname khác.
+A Pod IP targets a specific execution unit. A ClusterIP represents a Service with a virtual address. DNS is a name resolved according to the Service type and resolver environment: a regular Service normally resolves to a ClusterIP, a headless Service resolves to endpoints, and ExternalName creates an alias to another hostname.
 
-Khi đọc ServiceInstance, hãy xem service ID, host, port và URI cùng nhau rồi đối chiếu với nguồn endpoint. Với ví dụ `port: 80` và listener Pod ở 8080, kết nối tới Service dùng cổng 80, còn kết nối trực tiếp Pod dùng cổng 8080. Đường gọi chỉ rõ ràng khi bạn biết cả địa chỉ đại diện cho tầng nào và thành phần nào chịu trách nhiệm chọn backend.
+When reading a `ServiceInstance`, inspect `serviceId`, `host`, `port`, and `URI` together and cross-check them against the endpoint source. With `port: 80` and a Pod listener on 8080 as in the example, connecting to the Service uses port 80, whereas connecting directly to a Pod uses port 8080. The call path is only clear when you know both which layer an address represents and which component is responsible for picking the backend.

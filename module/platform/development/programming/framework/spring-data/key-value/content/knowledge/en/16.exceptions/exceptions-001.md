@@ -1,12 +1,12 @@
-# Phân biệt lỗi cấu hình, lỗi ánh xạ, lỗi truy vấn và lỗi kho lưu trữ
+# Distinguishing Configuration Errors, Mapping Errors, Query Errors, and Store Errors
 
-Trong `SPRING_DATA_KEY_VALUE`, entity được ánh xạ vào keyspace và được thao tác qua `KeyValueTemplate` hoặc repository. Một lời gọi repository có thể thất bại ở nhiều giai đoạn: ứng dụng chưa khởi tạo được repository, Spring Data không ánh xạ được entity, tên phương thức không tạo được query, hoặc adapter không thể đọc/ghi dữ liệu.
+In `SPRING_DATA_KEY_VALUE`, entities are mapped to a keyspace and manipulated via `KeyValueTemplate` or a repository. A repository call can fail at several stages: the application fails to initialize the repository, Spring Data cannot map the entity, the method name cannot produce a query, or the adapter cannot read/write data.
 
-Phân biệt đúng nhóm lỗi giúp tìm nguyên nhân ở đúng tầng. Lỗi cấu hình thường xuất hiện khi Spring khởi động; lỗi ánh xạ có thể xuất hiện khi metadata được tạo hoặc khi chuyển đổi entity; lỗi query có thể xuất hiện lúc repository query được tạo hoặc lúc query chạy; lỗi kho lưu trữ thường xuất hiện khi adapter thực hiện thao tác. Không nên gom tất cả thành một lỗi “database” chung vì cách khắc phục và phản hồi cho caller khác nhau.
+Correctly distinguishing error categories helps locate the root cause in the right layer. Configuration errors typically appear at Spring startup; mapping errors can appear when metadata is created or when converting entities; query errors can appear when creating the repository query or when executing the query; store errors typically appear when the adapter performs an operation. Do not lump all of them into a generic "database" error, because remediation and caller responses differ.
 
-## 1. Nhìn lỗi theo giai đoạn thực thi
+## 1. Viewing Errors by Execution Stage
 
-Luồng tổng quát khi gọi repository:
+General flow when calling a repository:
 
 ```text
 Spring ApplicationContext
@@ -33,30 +33,30 @@ QueryEngine / KeyValueAdapter
 Keyspace store
 ```
 
-| Nhóm lỗi | Thời điểm thường gặp | Ví dụ nguyên nhân |
+| Error Category | Typical Timing | Example Causes |
 |---|---|---|
-| Cấu hình | Khởi động ApplicationContext | Không tìm thấy bean, sai package repository, cấu hình adapter không tương thích |
-| Ánh xạ | Tạo metadata hoặc đọc/ghi entity | Thiếu constructor phù hợp, property/ID không hợp lệ, không chuyển đổi được kiểu |
-| Truy vấn | Tạo repository query hoặc thực thi query | Sai tên property, keyword không hỗ trợ, tham số không khớp, query engine không hiểu criteria |
-| Kho lưu trữ/adapter | Khi thao tác dữ liệu | Lỗi kết nối, lỗi tài nguyên, vi phạm ràng buộc hoặc lỗi riêng của adapter |
+| Configuration | ApplicationContext startup | Bean not found, wrong repository package, incompatible adapter configuration |
+| Mapping | Metadata creation or reading/writing entities | Missing suitable constructor, invalid property/ID, type conversion failure |
+| Query | Creating or executing a repository query | Wrong property name, unsupported keyword, mismatched parameters, query engine does not understand criteria |
+| Store/adapter | During data operations | Connection error, resource error, constraint violation, or adapter-specific error |
 
-Đây là cách phân loại theo vị trí phát sinh. Một exception có thể được bọc bởi exception khác khi đi qua Spring; hãy đọc cả chuỗi `cause` và stack trace để tìm lỗi gốc.
+This is a classification by point of origin. An exception may be wrapped by another exception as it passes through Spring; read the entire `cause` chain and stack trace to find the root error.
 
-## 2. Lỗi cấu hình: repository hoặc adapter không khởi tạo được
+## 2. Configuration Errors: Repository or Adapter Fails to Initialize
 
-Lỗi cấu hình thường làm ApplicationContext không khởi động. Khi đó, request chưa thể đi tới service sử dụng repository.
+Configuration errors usually prevent the ApplicationContext from starting. In that case, requests cannot reach the service using the repository yet.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- Repository interface nằm ngoài package được `@EnableMapRepositories` hoặc cấu hình repository scan bao phủ.
-- Chưa đăng ký `KeyValueTemplate`, `KeyValueOperations` hoặc adapter cần thiết.
-- Ứng dụng có nhiều bean cùng vai trò và Spring không xác định được bean phù hợp.
-- Query creator và query engine được tùy biến nhưng không tương thích.
-- Cấu hình repository tham chiếu tới class hoặc package không tồn tại.
+- The repository interface is outside the package covered by `@EnableMapRepositories` or the repository scan configuration.
+- Required `KeyValueTemplate`, `KeyValueOperations`, or adapter beans have not been registered.
+- The application has multiple beans for the same role and Spring cannot determine the right bean.
+- A custom query creator and query engine are incompatible.
+- The repository configuration references a non-existent class or package.
 
-Các exception có thể thấy trong log gồm `BeanCreationException`, `NoSuchBeanDefinitionException`, `UnsatisfiedDependencyException` hoặc một exception cụ thể hơn nằm bên trong chuỗi nguyên nhân. Tên exception cho biết Spring không tạo được bean hoặc không thỏa dependency; nguyên nhân gốc thường nằm ở phần `Caused by` sâu hơn.
+Exceptions that may appear in logs include `BeanCreationException`, `NoSuchBeanDefinitionException`, `UnsatisfiedDependencyException`, or a more specific exception inside the cause chain. The exception name indicates that Spring could not create a bean or satisfy a dependency; the root cause is usually deeper in the `Caused by` section.
 
-Ví dụ bật Map repositories:
+Example enabling Map repositories:
 
 ```java
 @Configuration
@@ -65,9 +65,9 @@ public class KeyValueConfiguration {
 }
 ```
 
-Nếu `ProductRepository` nằm trong `com.example.product.repositories` (có thêm chữ `s`), package scan trên không bao phủ repository đó. Kiểm tra package thực tế, vị trí cấu hình và log khởi tạo trước khi sửa code nghiệp vụ.
+If `ProductRepository` is in `com.example.product.repositories` (with an extra `s`), the package scan above does not cover that repository. Check the actual package, configuration location, and startup logs before modifying business code.
 
-Ví dụ đăng ký template và adapter:
+Example registering a template and adapter:
 
 ```java
 @Configuration
@@ -85,23 +85,23 @@ public class KeyValueConfiguration {
 }
 ```
 
-Ví dụ này minh họa việc đăng ký một adapter và template trong cùng context. Nếu ứng dụng đã có cấu hình Map repositories tự tạo các bean tương ứng, không thêm một bộ bean thứ hai một cách máy móc. Hãy xác định cấu hình nào đang sở hữu `KeyValueOperations` mà repository sử dụng.
+This example illustrates registering an adapter and template in the same context. If the application already has a Map repositories configuration that automatically creates the corresponding beans, do not mechanically add a second set of beans. Identify which configuration owns the `KeyValueOperations` used by the repository.
 
-**Cách xử lý:** sửa cấu hình hoặc dependency trước khi ứng dụng phục vụ request. Không bắt `BeanCreationException` trong controller để trả về một response nghiệp vụ; lỗi này cần được phát hiện ở giai đoạn khởi động và làm ứng dụng fail fast.
+**How to handle:** fix the configuration or dependencies before the application serves requests. Do not catch `BeanCreationException` in a controller to return a business response; this error should be detected at startup and fail fast.
 
-## 3. Lỗi ánh xạ: Spring Data không tạo hoặc chuyển đổi được entity
+## 3. Mapping Errors: Spring Data Cannot Create or Convert an Entity
 
-Spring Data cần metadata để biết ID, property và cách tạo entity. Lỗi ánh xạ có thể xuất hiện khi:
+Spring Data needs metadata to know the ID, properties, and how to instantiate the entity. Mapping errors can occur when:
 
-- Entity không có constructor phù hợp với dữ liệu được đọc.
-- Constructor được chọn không thể nhận các giá trị đã ánh xạ.
-- Property ID thiếu hoặc metadata không nhất quán.
-- Kiểu dữ liệu lưu trong store không chuyển đổi được sang kiểu property của entity.
-- Property lồng nhau hoặc kiểu tùy chỉnh không có converter phù hợp.
+- The entity lacks a constructor matching the data being read.
+- The chosen constructor cannot accept the mapped values.
+- The ID property is missing or metadata is inconsistent.
+- The data type stored in the store cannot be converted to the entity's property type.
+- Nested properties or custom types lack a suitable converter.
 
-Một số exception liên quan gồm `MappingException`, `MappingInstantiationException` và các exception của Spring Conversion Service như `ConversionFailedException` hoặc `ConverterNotFoundException`. Không phải mọi lỗi ánh xạ đều có cùng class exception; class cụ thể phụ thuộc vào giai đoạn và thao tác chuyển đổi.
+Related exceptions include `MappingException`, `MappingInstantiationException`, and Spring Conversion Service exceptions such as `ConversionFailedException` or `ConverterNotFoundException`. Not all mapping errors share the same exception class; the specific class depends on the stage and conversion operation.
 
-Ví dụ entity có ID và constructor rõ ràng:
+Example entity with a clear ID and constructor:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -127,15 +127,15 @@ public class Product {
 }
 ```
 
-`@Id` xác định property làm khóa. Constructor không tham số có thể hỗ trợ quá trình tạo entity trong các kiểu mapping sử dụng property access; constructor có tham số cho phép ứng dụng tạo entity một cách tường minh. Cách Spring Data chọn constructor phụ thuộc metadata, visibility và quy tắc mapping của phiên bản đang dùng.
+`@Id` identifies the property serving as the key. A no-arg constructor can support entity instantiation in mapping styles that use property access; a parameterized constructor allows the application to instantiate the entity explicitly. How Spring Data selects a constructor depends on metadata, visibility, and the mapping rules of the version in use.
 
-Nếu store hoặc adapter lưu object trực tiếp (như Map adapter), một số vấn đề chuyển đổi có thể không xuất hiện giống adapter chuyển dữ liệu qua serializer hoặc driver. Tuy nhiên, metadata entity vẫn được dùng cho repository query và các thao tác mapping khác. Không suy luận rằng mọi adapter có cùng hành vi ánh xạ.
+If the store or adapter stores objects directly (such as the Map adapter), some conversion issues may not appear the way they do in adapters that transfer data through a serializer or driver. However, entity metadata is still used for repository queries and other mapping operations. Do not assume that all adapters share the exact same mapping behavior.
 
-**Cách xử lý:** kiểm tra class entity, `@Id`, constructor, property type và converter. Tái hiện lỗi bằng một entity nhỏ và dữ liệu đầu vào cụ thể. Không đổi kiểu property chỉ để làm mất exception nếu điều đó phá vỡ hợp đồng dữ liệu.
+**How to handle:** inspect the entity class, `@Id`, constructors, property types, and converters. Reproduce the error with a minimal entity and specific input data. Do not change a property type just to make an exception disappear if doing so breaks the data contract.
 
-## 4. Lỗi tạo truy vấn: tên phương thức không thể phân tích
+## 4. Query Creation Errors: Method Name Cannot Be Parsed
 
-Derived query được tạo từ tên phương thức repository. Ví dụ:
+Derived queries are created from repository method names. For example:
 
 ```java
 public interface ProductRepository
@@ -145,84 +145,84 @@ public interface ProductRepository
 }
 ```
 
-Spring Data phân tích `Category` và `Active` dựa trên property của `Product`. Nếu entity không có property tương ứng hoặc tên phương thức không đúng cú pháp, repository query có thể thất bại ngay trong quá trình khởi tạo.
+Spring Data parses `Category` and `Active` based on properties of `Product`. If the entity lacks a corresponding property or the method name syntax is invalid, the repository query can fail right during initialization.
 
-Các exception có thể gặp:
+Exceptions you may encounter:
 
-- `PropertyReferenceException`: không phân giải được property được nhắc trong tên truy vấn.
-- `QueryCreationException`: Spring Data không tạo được query cho repository method; exception này có thể bao bọc nguyên nhân chi tiết hơn.
-- `IllegalArgumentException` hoặc exception liên quan tham số: giá trị hoặc cấu trúc đầu vào không phù hợp với query API đang được gọi.
+- `PropertyReferenceException`: unable to resolve a property referenced in the query name.
+- `QueryCreationException`: Spring Data could not create a query for the repository method; this exception may wrap a more detailed cause.
+- `IllegalArgumentException` or parameter-related exceptions: input values or structure do not match the query API being invoked.
 
-Ví dụ sai:
+Incorrect example:
 
 ```java
 List<Product> findByCatagory(String category);
 ```
 
-Nếu entity chỉ có `category`, `Catagory` là lỗi chính tả. Sửa thành:
+If the entity only has `category`, `Catagory` is a typo. Fix it to:
 
 ```java
 List<Product> findByCategory(String category);
 ```
 
-Một số lỗi query khác không nằm ở chính tả:
+Other query errors that are not typos:
 
-- Dùng `Optional<Product>` cho điều kiện có thể khớp nhiều entity.
-- Khai báo số tham số không tương ứng với số điều kiện.
-- Dùng keyword mà query creator hoặc adapter không hỗ trợ.
-- Dùng `OrderBy` với property không tồn tại.
-- Tùy biến query creator nhưng query engine không xử lý được loại criteria được tạo ra.
+- Using `Optional<Product>` for a condition that can match multiple entities.
+- Declaring a number of parameters that does not match the number of conditions.
+- Using a keyword not supported by the query creator or adapter.
+- Using `OrderBy` with a non-existent property.
+- Customizing the query creator while the query engine cannot handle the generated criteria type.
 
-**Cách xử lý:** xác định lỗi xảy ra khi repository được tạo hay khi method được gọi. Nếu lỗi xảy ra lúc khởi động, xem `QueryCreationException` và nguyên nhân sâu nhất. Nếu xảy ra lúc chạy, kiểm tra tham số, kiểu trả về, keyword và khả năng thực thi của adapter.
+**How to handle:** determine whether the error occurs when the repository is created or when the method is called. If it occurs at startup, inspect `QueryCreationException` and its deepest cause. If it occurs at runtime, check parameters, return types, keywords, and adapter capabilities.
 
-## 5. Lỗi thực thi truy vấn: query hợp lệ nhưng không chạy được
+## 5. Query Execution Errors: Valid Query Fails to Run
 
-Một derived query có thể được phân tích thành công nhưng thất bại khi thực thi. Ví dụ, query creator tạo criteria hợp lệ theo cú pháp nhưng query engine hoặc adapter đang cấu hình không hỗ trợ kiểu criteria hay toán tử đó.
+A derived query may be parsed successfully yet fail at execution time. For example, the query creator generates syntactically valid criteria, but the configured query engine or adapter does not support that criteria type or operator.
 
-Các nguyên nhân có thể gồm:
+Possible causes include:
 
-- Query engine không hỗ trợ loại criteria do query creator sinh ra.
-- Property có kiểu dữ liệu không phù hợp với toán tử so sánh.
-- Adapter không hỗ trợ thao tác hoặc điều kiện mà query yêu cầu.
-- Dữ liệu chứa giá trị không tương thích với phép so sánh hoặc conversion.
-- Query yêu cầu sort, paging hoặc nested property mà implementation không hỗ trợ như mong đợi.
+- The query engine does not support the criteria type produced by the query creator.
+- The property has a data type unsuitable for the comparison operator.
+- The adapter does not support the operation or condition required by the query.
+- The data contains values incompatible with comparison or conversion.
+- The query requests sorting, paging, or nested properties that the implementation does not support as expected.
 
-Ví dụ repository:
+Repository example:
 
 ```java
 List<Product> findByPriceGreaterThan(long minPrice);
 ```
 
-Nếu adapter không hỗ trợ toán tử `GreaterThan` cho kiểu property đang dùng, lỗi có thể xuất hiện ở giai đoạn thực thi dù tên phương thức được phân tích thành công. Hãy xác minh toán tử cụ thể với query creator và adapter; không coi toàn bộ keyword Spring Data Commons là được hỗ trợ đồng nhất bởi mọi store.
+If the adapter does not support the `GreaterThan` operator for the property type in use, an error can occur at execution time even though the method name was parsed successfully. Verify the specific operator against the query creator and adapter; do not assume every Spring Data Commons keyword is uniformly supported by every store.
 
-Một trường hợp khác là tùy biến query creator:
+Another case is customizing the query creator:
 
 ```text
-QueryCreator -> tạo Predicate criteria
-QueryEngine  -> phải có khả năng đánh giá Predicate
+QueryCreator -> creates Predicate criteria
+QueryEngine  -> must be able to evaluate Predicate
 ```
 
-Nếu query creator tạo `Predicate` nhưng query engine chỉ hiểu dạng criteria khác, cặp cấu hình này không tương thích. Sửa query creator/query engine thành một cặp có thể làm việc cùng nhau.
+If the query creator creates a `Predicate` while the query engine only understands another criteria form, this configuration pair is incompatible. Adjust the query creator/query engine into a pair that can work together.
 
-**Cách xử lý:** tách lỗi tạo query khỏi lỗi chạy query bằng cách kiểm tra log khởi động và stack trace tại thời điểm gọi method. Dùng một truy vấn tối giản, một entity mẫu và một toán tử để xác định giới hạn adapter.
+**How to handle:** separate query creation errors from query execution errors by inspecting startup logs and the stack trace at method invocation time. Use a minimal query, a sample entity, and a single operator to determine adapter limitations.
 
-## 6. Lỗi kho lưu trữ và adapter
+## 6. Store and Adapter Errors
 
-Khi query hoặc thao tác CRUD đi tới adapter, lỗi có thể xuất phát từ store bên dưới. Với một adapter kết nối hệ thống bên ngoài, các nguyên nhân có thể gồm mất kết nối, timeout, xác thực thất bại, hết tài nguyên hoặc vi phạm ràng buộc. Với Map adapter trong bộ nhớ, lỗi thường liên quan đến cấu trúc Map, kiểu dữ liệu, truy cập đồng thời hoặc thao tác không được hỗ trợ.
+When a query or CRUD operation reaches the adapter, errors can originate from the underlying store. For an adapter connecting to an external system, causes can include lost connections, timeouts, failed authentication, resource exhaustion, or constraint violations. For an in-memory Map adapter, errors typically involve Map structure, data types, concurrent access, or unsupported operations.
 
-Spring DAO cung cấp hệ exception `DataAccessException` để biểu diễn nhiều loại lỗi truy cập dữ liệu. Một số subclass thường gặp trong các store có hỗ trợ tương ứng:
+Spring DAO provides the `DataAccessException` hierarchy to represent many types of data access errors. Common subclasses in stores with corresponding support include:
 
-| Exception | Ý nghĩa tổng quát |
+| Exception | General Meaning |
 |---|---|
-| `DataAccessResourceFailureException` | Tài nguyên cần cho thao tác dữ liệu bị lỗi |
-| `TransientDataAccessResourceException` | Lỗi tài nguyên có tính tạm thời theo phân loại exception |
-| `DataIntegrityViolationException` | Vi phạm ràng buộc toàn vẹn dữ liệu |
-| `DuplicateKeyException` | Vi phạm ràng buộc khóa trùng |
-| `InvalidDataAccessApiUsageException` | API truy cập dữ liệu được dùng không đúng cách |
+| `DataAccessResourceFailureException` | A resource required for the data operation failed |
+| `TransientDataAccessResourceException` | A resource error classified as transient by exception categorization |
+| `DataIntegrityViolationException` | Data integrity constraint violation |
+| `DuplicateKeyException` | Duplicate key constraint violation |
+| `InvalidDataAccessApiUsageException` | Data access API used improperly |
 
-Đây là các loại exception trong hệ Spring DAO, không phải cam kết rằng mọi `KeyValueAdapter` đều ném đúng subclass đó. Adapter cụ thể có thể ném `DataAccessException`, exception riêng của driver hoặc runtime exception khác. Kiểm tra tài liệu và hành vi của adapter đang dùng.
+These are exception types in the Spring DAO hierarchy, not a guarantee that every `KeyValueAdapter` throws those exact subclasses. A specific adapter may throw `DataAccessException`, a driver-specific exception, or another runtime exception. Check the documentation and behavior of the adapter in use.
 
-Ví dụ một service có thể bắt lỗi truy cập dữ liệu ở ranh giới nghiệp vụ:
+Example of a service catching data access errors at the business boundary:
 
 ```java
 import org.springframework.dao.DataAccessException;
@@ -242,14 +242,14 @@ public class ProductService {
             return repository.save(product);
         } catch (DataAccessException ex) {
             throw new ProductStoreException(
-                    "Không thể lưu sản phẩm vào key-value store", ex
+                    "Unable to save product to key-value store", ex
             );
         }
     }
 }
 ```
 
-Exception nghiệp vụ giữ nguyên nguyên nhân:
+The business exception preserves the cause:
 
 ```java
 public class ProductStoreException extends RuntimeException {
@@ -260,34 +260,34 @@ public class ProductStoreException extends RuntimeException {
 }
 ```
 
-Không bắt `DataAccessException` chỉ để ghi log rồi tiếp tục như thể thao tác đã thành công. Nếu chuyển thành exception nghiệp vụ, hãy giữ `cause` để log và chẩn đoán vẫn thấy được exception gốc.
+Do not catch `DataAccessException` merely to log it and continue as if the operation succeeded. When translating it into a business exception, keep the `cause` so logs and diagnostics still show the original exception.
 
-## 7. Exception translation hoạt động ở đâu?
+## 7. Where Does Exception Translation Happen?
 
-Spring DAO định nghĩa `DataAccessException` là unchecked exception để tầng gọi không phải phụ thuộc vào exception riêng của một nhà cung cấp dữ liệu. Cơ chế exception translation có thể chuyển exception đặc thù của công nghệ lưu trữ sang hệ exception Spring khi adapter và cấu hình hỗ trợ.
+Spring DAO defines `DataAccessException` as an unchecked exception so callers do not have to depend on storage-vendor-specific exceptions. The exception translation mechanism can convert storage-technology-specific exceptions into Spring's exception hierarchy when supported by the adapter and configuration.
 
-Trong Spring Data repository, lời gọi đi qua repository proxy và các interceptor do Spring Data/Spring Framework thiết lập. Tuy nhiên, không nên giả định mọi runtime exception từ bất kỳ adapter nào đều tự động được chuyển thành `DataAccessException`. Một adapter tự viết có thể cần chủ động ném exception thuộc hệ Spring DAO hoặc cung cấp cơ chế translation thích hợp.
+In Spring Data repositories, calls pass through the repository proxy and interceptors set up by Spring Data/Spring Framework. However, you should not assume every runtime exception from any adapter is automatically translated into `DataAccessException`. A custom-written adapter may need to proactively throw Spring DAO exceptions or provide an appropriate translation mechanism.
 
-Với adapter tùy biến, nên thống nhất hợp đồng lỗi:
+For custom adapters, establish a consistent error contract:
 
-- Lỗi tài nguyên/tạm thời được biểu diễn đủ rõ để tầng trên cân nhắc retry.
-- Lỗi dữ liệu hoặc vi phạm ràng buộc không bị nhầm thành lỗi tạm thời.
-- Lỗi dùng API sai được phát hiện sớm và có thông tin thao tác/property liên quan.
-- Exception gốc được giữ làm `cause` khi chuyển đổi.
+- Resource/transient errors are represented clearly enough for upper layers to consider retries.
+- Data errors or constraint violations are not mistaken for transient errors.
+- Improper API usage is caught early and includes details about the related operation/property.
+- The original exception is preserved as `cause` during translation.
 
-## 8. Xử lý lỗi tại đúng tầng
+## 8. Handling Errors at the Right Layer
 
-Mỗi tầng có trách nhiệm khác nhau:
+Each layer has a different responsibility:
 
-| Tầng | Nên xử lý |
+| Layer | Should Handle |
 |---|---|
-| Cấu hình ứng dụng | Bean thiếu, repository scan sai, cấu hình creator/engine sai; fail fast khi khởi động |
-| Mapping/entity | ID, constructor, property type, converter và metadata |
-| Repository/query | Property name, keyword, tham số, kiểu trả về và criteria |
-| Service | Chuyển lỗi kỹ thuật thành lỗi nghiệp vụ có ý nghĩa; quyết định retry nếu phù hợp |
-| API/controller | Ánh xạ lỗi nghiệp vụ sang HTTP status và response nhất quán |
+| Application configuration | Missing beans, wrong repository scan, wrong creator/engine config; fail fast at startup |
+| Mapping/entity | ID, constructors, property types, converters, and metadata |
+| Repository/query | Property names, keywords, parameters, return types, and criteria |
+| Service | Translating technical errors into meaningful business errors; deciding on retries if appropriate |
+| API/controller | Mapping business errors to consistent HTTP statuses and responses |
 
-Ví dụ exception handler cho lỗi nghiệp vụ:
+Example exception handler for business errors:
 
 ```java
 @RestControllerAdvice
@@ -310,7 +310,7 @@ public class ApiExceptionHandler {
     ) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.INTERNAL_SERVER_ERROR,
-                "Không thể hoàn tất thao tác dữ liệu"
+                "Unable to complete data operation"
         );
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(problem);
@@ -318,63 +318,63 @@ public class ApiExceptionHandler {
 }
 ```
 
-Ví dụ dùng `ProblemDetail` của Spring Framework 6+. Với phiên bản cũ hơn, có thể trả về DTO lỗi riêng. Không trả stack trace, tên lớp nội bộ, thông tin kết nối hoặc dữ liệu nhạy cảm trong response cho client; thông tin chi tiết nên nằm trong log có kiểm soát.
+The example uses Spring Framework 6+'s `ProblemDetail`. On older versions, you can return a custom error DTO. Do not return stack traces, internal class names, connection details, or sensitive data in client responses; detailed information belongs in controlled logs.
 
-Không ánh xạ mọi `DataAccessException` thành `404`. `404` có nghĩa entity hoặc tài nguyên nghiệp vụ không tồn tại; lỗi store có thể là sự cố hạ tầng hoặc lỗi thao tác và cần status phù hợp với hợp đồng API.
+Do not map every `DataAccessException` to `404`. `404` means the entity or business resource does not exist; a store error can be an infrastructure outage or an operational error and requires an HTTP status matching the API contract.
 
-## 9. Khi nào nên retry?
+## 9. When Should You Retry?
 
-Retry chỉ phù hợp với lỗi có khả năng tạm thời và thao tác có thể thực hiện lại an toàn. Ví dụ, một lỗi tài nguyên tạm thời có thể được xem xét retry nếu adapter phân loại rõ và thao tác có tính idempotent.
+Retrying is only suitable for potentially transient errors where the operation can be safely repeated. For example, a transient resource error may be considered for retry if the adapter classifies it clearly and the operation is idempotent.
 
-Không retry máy móc các trường hợp sau:
+Do not blindly retry the following cases:
 
-- Lỗi cấu hình hoặc thiếu bean: khởi động lại với cùng cấu hình không sửa được nguyên nhân.
-- Lỗi mapping: entity hoặc converter vẫn không hợp lệ.
-- Lỗi tạo query: tên property hoặc query method vẫn sai.
-- Lỗi vi phạm ràng buộc: gửi lại cùng dữ liệu thường vẫn thất bại.
-- Thao tác ghi không idempotent: retry có thể tạo bản ghi trùng hoặc thực hiện hành động nhiều lần.
+- Configuration errors or missing beans: restarting or retrying with the same configuration will not fix the cause.
+- Mapping errors: the entity or converter remains invalid.
+- Query creation errors: the property name or query method remains wrong.
+- Constraint violation errors: resending the same data typically continues to fail.
+- Non-idempotent write operations: retrying may create duplicate records or perform an action multiple times.
 
-Nếu retry, cần có giới hạn số lần, backoff, jitter khi phù hợp và log số lần thử. Cơ chế transaction, rollback và retry cụ thể phụ thuộc adapter; không mặc định Map adapter cung cấp semantics giống một cơ sở dữ liệu giao dịch.
+If retrying, enforce attempt limits, backoff, jitter where appropriate, and log attempt counts. Specific transaction, rollback, and retry mechanisms depend on the adapter; do not assume a Map adapter provides the semantics of a transactional database.
 
-## 10. Quy trình chẩn đoán một exception
+## 10. Workflow for Diagnosing an Exception
 
-Khi repository method thất bại, thực hiện theo thứ tự:
+When a repository method fails, proceed in order:
 
-1. **Xác định thời điểm:** lỗi xảy ra khi ApplicationContext khởi động, khi repository được tạo hay khi method được gọi?
-2. **Đọc exception ngoài cùng và `Caused by`:** tìm exception gốc, không chỉ nhìn message đầu tiên.
-3. **Xác định tầng:** bean/configuration, mapping context, query creation, query execution hay adapter/store.
-4. **Thu nhỏ ví dụ:** dùng một entity, một keyspace, một ID và một query đơn giản để tái hiện.
-5. **Kiểm tra metadata:** `@Id`, `@KeySpace`, tên property, constructor và converter.
-6. **Kiểm tra query:** method name, keyword, số lượng/kiểu tham số, query creator và query engine.
-7. **Kiểm tra adapter:** thao tác được hỗ trợ, cấu trúc dữ liệu, trạng thái tài nguyên và exception contract.
-8. **Chọn nơi xử lý:** cấu hình được sửa khi khởi động; lỗi nghiệp vụ được xử lý ở service/API; lỗi kỹ thuật được giữ nguyên cause và log đúng mức.
-9. **Chỉ retry khi an toàn:** xác định tính tạm thời và idempotency trước khi thử lại.
+1. **Identify the timing:** did the error happen during ApplicationContext startup, when creating the repository, or when invoking the method?
+2. **Read the outermost exception and `Caused by`:** find the root exception rather than looking only at the first message.
+3. **Identify the layer:** bean/configuration, mapping context, query creation, query execution, or adapter/store.
+4. **Minimize the reproduction:** use one entity, one keyspace, one ID, and a simple query to reproduce.
+5. **Check metadata:** `@Id`, `@KeySpace`, property names, constructors, and converters.
+6. **Check the query:** method name, keywords, parameter count/types, query creator, and query engine.
+7. **Check the adapter:** supported operations, data structure, resource state, and exception contract.
+8. **Choose where to handle:** fix configuration at startup; handle business errors at the service/API layer; preserve `cause` and log technical errors at the right level.
+9. **Retry only when safe:** confirm transience and idempotency before retrying.
 
-## 11. Những lỗi xử lý thường gặp
+## 11. Common Error-Handling Mistakes
 
-**Bắt `Exception` quanh mọi lời gọi repository.** Cách này che mất nhóm lỗi và làm khó việc phân loại. Chỉ bắt exception mà tầng hiện tại có thể xử lý có ý nghĩa.
+**Catching `Exception` around every repository call.** This hides error categories and makes triage difficult. Only catch exceptions that the current layer can handle meaningfully.
 
-**Chỉ log message, bỏ qua cause.** Message ngoài cùng có thể chỉ nói “query creation failed”. Giữ stack trace và chuỗi nguyên nhân để tìm property, converter hoặc adapter gây lỗi.
+**Logging only the message and ignoring the cause.** The outermost message might only say "query creation failed". Preserve the stack trace and cause chain to locate the offending property, converter, or adapter.
 
-**Trả `404` cho lỗi kho lưu trữ.** Thiếu entity và không truy cập được store là hai tình huống khác nhau. Phân loại theo exception nghiệp vụ và exception kỹ thuật.
+**Returning `404` for store errors.** A missing entity and an unreachable store are two different situations. Separate business exceptions from technical exceptions.
 
-**Retry lỗi không thể phục hồi bằng retry.** Lỗi cấu hình, mapping hoặc query không tự biến mất sau một khoảng chờ. Sửa nguyên nhân thay vì lặp lại thao tác.
+**Retrying errors that cannot recover via retry.** Configuration, mapping, or query errors will not disappear after a wait. Fix the root cause instead of repeating the operation.
 
-**Giả định mọi adapter ném cùng exception.** Adapter có thể có exception contract riêng. Kiểm tra loại exception thực tế và chuẩn hóa ở ranh giới adapter nếu cần.
+**Assuming every adapter throws the same exceptions.** Adapters can have their own exception contracts. Check the actual exception types and normalize at the adapter boundary if needed.
 
-**Cho rằng mọi thao tác có transaction.** Khả năng transaction, rollback và isolation phụ thuộc adapter. Không dựa vào semantics của một store khác khi dùng Map hoặc adapter tùy biến.
+**Assuming every operation is transactional.** Transaction, rollback, and isolation capabilities depend on the adapter. Do not rely on semantics from another store when using Map or a custom adapter.
 
-## 12. Checklist trước khi phát hành
+## 12. Pre-Release Checklist
 
-- Repository scan và bean `KeyValueOperations`/adapter được cấu hình rõ ràng.
-- Entity có `@Id`, keyspace và constructor/property mapping phù hợp.
-- Derived query tham chiếu property tồn tại và dùng keyword được adapter hỗ trợ.
-- Kiểu trả về phù hợp với số lượng kết quả có thể có.
-- Lỗi cấu hình được phát hiện khi khởi động.
-- Service phân biệt lỗi nghiệp vụ với lỗi kỹ thuật.
-- Exception chuyển đổi giữ nguyên `cause`.
-- API không làm lộ stack trace hoặc chi tiết hạ tầng.
-- Retry chỉ áp dụng cho lỗi tạm thời và thao tác an toàn khi lặp lại.
-- Hành vi transaction, rollback và consistency đã được xác minh trên adapter thực tế.
+- Repository scanning and `KeyValueOperations`/adapter beans are explicitly configured.
+- Entities have `@Id`, keyspace, and suitable constructor/property mapping.
+- Derived queries reference existing properties and use keywords supported by the adapter.
+- Return types match the possible number of results.
+- Configuration errors are caught at startup.
+- Services distinguish business errors from technical errors.
+- Translated exceptions preserve `cause`.
+- APIs do not expose stack traces or infrastructure details.
+- Retries are applied only to transient errors and operations that are safe to repeat.
+- Transaction, rollback, and consistency behavior has been verified on the actual adapter.
 
-Khi phân loại lỗi theo tầng, ta có thể sửa đúng nguyên nhân: cấu hình để ứng dụng khởi động, mapping để entity được hiểu đúng, query để điều kiện được tạo và thực thi đúng, hoặc adapter/store để thao tác dữ liệu thành công. Service và API sau đó chỉ cần chuyển những lỗi còn lại thành phản hồi phù hợp với nghiệp vụ.
+When errors are categorized by layer, you can fix the exact root cause: configuration so the application starts, mapping so entities are understood correctly, queries so conditions are created and executed properly, or the adapter/store so data operations succeed. Services and APIs then only need to translate remaining failures into appropriate business responses.

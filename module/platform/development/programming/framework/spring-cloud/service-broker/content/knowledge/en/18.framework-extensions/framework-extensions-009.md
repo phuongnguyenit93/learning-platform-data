@@ -1,62 +1,62 @@
-# Ranh giới giữa event flow trong ứng dụng và cơ chế tác vụ bền vững
+# Boundary Between In-Application Event Flows and Durable Task Mechanisms
 
-Một service broker thường kết hợp hai kiểu xử lý. Bên trong một tiến trình Spring, các thành phần có thể phát event để thông báo thay đổi, phối hợp bước xử lý hoặc nối các publisher bằng Reactor. Ở cấp độ vòng đời dịch vụ, broker lại phải thực hiện những công việc kéo dài như provision database, thay đổi plan, tạo binding hay deprovision tài nguyên. Những công việc này cần tồn tại qua restart, retry và nhiều replica.
+A service broker commonly combines two styles of processing. Inside a Spring process, components can emit events to announce changes, coordinate processing steps, or compose publishers with Reactor. At the service lifecycle level, however, the broker must execute long-running work such as provisioning a database, changing a plan, creating a binding, or deprovisioning resources. That work must survive restarts, retries, and multiple replicas.
 
-Hai kiểu xử lý có mục đích khác nhau. Event flow trong ứng dụng giúp các thành phần giao tiếp trong phạm vi runtime; durable task/workflow ghi nhận một yêu cầu nghiệp vụ để có thể tiếp tục sau khi tiến trình dừng. Nếu dùng một Spring application event hoặc một Reactor sink trong bộ nhớ làm hàng đợi duy nhất cho provision, broker có thể trả lời platform rằng operation đã được nhận nhưng mất công việc khi process crash.
+The two styles serve different purposes. In-application event flows let components communicate within runtime scope; durable tasks/workflows record a business request so it can continue after a process stops. If an in-memory Spring application event or Reactor sink is used as the sole queue for provisioning, the broker may tell the platform an operation was accepted yet lose the work if the process crashes.
 
-Trong module **SPRING_CLOUD_SERVICE_BROKER**, ranh giới này đặc biệt quan trọng vì Open Service Broker API (OSB API) quy định vòng đời provision, update, bind, unbind và deprovision; Spring Cloud Open Service Broker (SCOSB) cung cấp service abstraction và request/response model; còn ứng dụng broker chịu trách nhiệm lưu trạng thái và điều phối tác vụ tới provider.
+In the **SPRING_CLOUD_SERVICE_BROKER** module, this boundary is especially critical because the Open Service Broker API (OSB API) defines the lifecycle for provision, update, bind, unbind, and deprovision; Spring Cloud Open Service Broker (SCOSB) provides service abstractions and request/response models; and the broker application is responsible for persisting state and dispatching work to providers.
 
-Bài học này phân biệt event, command và durable operation; giải thích giới hạn của Spring ApplicationEvent và Reactor; thiết kế transactional outbox, queue và worker; tổ chức state machine, retry, idempotency và recovery; đồng thời chỉ ra cách kết hợp các cơ chế trong một broker Spring.
+This lesson distinguishes events, commands, and durable operations; explains the limits of Spring `ApplicationEvent` and Reactor; covers designing a transactional outbox, queue, and worker; organizes state machines, retries, idempotency, and recovery; and shows how to combine these mechanisms in a Spring broker.
 
-## 1. Hai loại flow giải quyết hai bài toán
+## 1. Two Flow Types Solve Two Different Problems
 
-**Event flow trong ứng dụng** là luồng thông báo hoặc phối hợp giữa các thành phần đang chạy trong một ứng dụng. Ví dụ, sau khi một binding được lưu thành công, service có thể phát event để cập nhật metric hoặc làm mới cache. Các thành phần tham gia thường nằm trong cùng process hoặc cùng runtime.
+An **in-application event flow** is a notification or coordination flow among components running inside a single application. For instance, after a binding is saved successfully, a service can publish an event to update metrics or refresh a cache. Participating components typically live in the same process or runtime.
 
-**Durable task** là một yêu cầu nghiệp vụ đã được ghi nhận bền vững và phải được xử lý cho đến khi đạt kết quả cuối cùng hoặc được đưa vào trạng thái cần can thiệp. Ví dụ, yêu cầu provision một database phải tiếp tục được xử lý kể cả khi pod broker bị restart hoặc queue consumer tạm thời không hoạt động.
+A **durable task** is a business request that has been persisted durably and must be driven until it reaches a terminal outcome or enters a state requiring intervention. For example, a request to provision a database must continue processing even if a broker pod restarts or a queue consumer goes down temporarily.
 
-| Tiêu chí | Event flow trong ứng dụng | Durable task/workflow |
+| Criterion | In-application event flow | Durable task/workflow |
 |---|---|---|
-| Mục tiêu | Thông báo hoặc phối hợp trong runtime | Hoàn tất một công việc nghiệp vụ |
-| Nơi lưu | Thường ở bộ nhớ hoặc message nội bộ | Database bền vững và/hoặc durable broker |
-| Vòng đời | Thường gắn với process hiện tại | Độc lập với vòng đời một process |
-| Restart | Event chưa xử lý có thể mất | Có thể phục hồi từ trạng thái đã lưu |
-| Retry | Tùy executor hoặc code gọi | Có policy, attempt, backoff và kết quả rõ ràng |
-| Theo dõi | Log, metric hoặc trace | Operation ID, state, history và endpoint polling |
-| Đảm bảo | Thường best-effort trong runtime | Thiết kế để chịu lỗi và xử lý lại an toàn |
-| Ví dụ | Làm mới cache sau khi binding đổi | Provision database và theo dõi tới khi thành công |
+| Goal | Notify or coordinate within runtime | Complete a business job |
+| Storage | Typically in memory or internal messages | Durable database and/or durable broker |
+| Lifecycle | Usually tied to the current process | Independent of any single process lifecycle |
+| Restart | Unprocessed events may be lost | Recoverable from persisted state |
+| Retry | Depends on executor or caller code | Explicit policy, attempts, backoff, and outcome |
+| Tracking | Logs, metrics, or traces | Operation ID, state, history, and polling endpoint |
+| Guarantee | Typically best-effort within runtime | Designed to tolerate failures and reprocess safely |
+| Example | Refreshing a cache after a binding changes | Provisioning a database and tracking until completion |
 
-Không phải mọi event đều cần durable. Một event chỉ dùng để cập nhật cache có thể được tái tạo từ database sau restart. Nhưng một yêu cầu tạo tài nguyên bên ngoài có side effect và cần được platform theo dõi thì phải có bản ghi bền vững.
+Not every event needs to be durable. An event used purely to refresh a cache can be reconstructed from the database after a restart. By contrast, a request to create an external resource with side effects that the platform must track requires a durable record.
 
-## 2. Phân biệt command, event và operation
+## 2. Distinguishing Command, Event, and Operation
 
-Ba khái niệm thường xuất hiện cùng nhau nhưng không đồng nghĩa:
+Three concepts frequently appear together but are not synonymous:
 
-- **Command** diễn đạt điều cần hệ thống thực hiện, ví dụ ProvisionInstance hoặc RotateBindingCredential.
-- **Event** diễn đạt điều đã xảy ra, ví dụ InstanceProvisionRequested, ProviderResourceCreated hoặc BindingActivated.
-- **Operation** là bản ghi vòng đời của một lần thực thi nghiệp vụ, có ID, trạng thái, thời điểm, lỗi và liên kết tới instance.
+- **Command** expresses what the system should do, e.g. `ProvisionInstance` or `RotateBindingCredential`.
+- **Event** expresses what has happened, e.g. `InstanceProvisionRequested`, `ProviderResourceCreated`, or `BindingActivated`.
+- **Operation** is the lifecycle record of one business execution, carrying an ID, state, timestamps, errors, and a link to the instance.
 
-Ví dụ một yêu cầu provision:
+Example of a provision request:
 
 ~~~mermaid
 flowchart LR
-    A["Platform gửi provision request"] --> B["Command: ProvisionInstance"]
-    B --> C["Operation được lưu"]
+    A["Platform sends provision request"] --> B["Command: ProvisionInstance"]
+    B --> C["Operation persisted"]
     C --> D["Event: InstanceProvisionRequested"]
-    D --> E["Worker thực hiện provider call"]
+    D --> E["Worker executes provider call"]
     E --> F["Event: ProviderResourceCreated"]
     F --> G["Operation: SUCCEEDED"]
     G --> H["Instance: READY"]
 ~~~
 
-Command có thể bị từ chối trước khi tạo operation nếu request sai schema, caller không có quyền hoặc instance ID xung đột. Khi command được chấp nhận để xử lý bất đồng bộ, broker tạo operation bền vững và liên kết mọi event/work item phát sinh với operation đó.
+A command can be rejected before creating an operation if the request violates the schema, the caller lacks permission, or the instance ID conflicts. Once a command is accepted for asynchronous processing, the broker creates a durable operation and links every resulting event/work item to that operation.
 
-Event thường là một sự kiện bất biến: nó ghi lại một việc đã xảy ra tại một thời điểm. Không sửa một event cũ từ requested thành succeeded; hãy phát event mới hoặc cập nhật operation state. Operation là mô hình trạng thái hiện tại của một công việc, còn event history có thể lưu các mốc đã xảy ra để audit và điều tra.
+An event is typically an immutable fact: it records something that happened at a point in time. Do not mutate an old event from requested to succeeded; emit a new event or update the operation state instead. The operation models the current status of a job, whereas event history can preserve milestones for auditing and investigation.
 
-## 3. Spring ApplicationEvent phù hợp ở đâu?
+## 3. Where Does Spring `ApplicationEvent` Fit?
 
-Spring cung cấp **ApplicationEventPublisher** để một bean thông báo event cho các listener trong application context. Cách dùng này hữu ích khi các thành phần cần tách rời nhau nhưng vẫn hoạt động trong cùng một ứng dụng.
+Spring provides **ApplicationEventPublisher** so a bean can broadcast events to listeners within the application context. This is useful when components should be decoupled yet still operate within the same application.
 
-Ví dụ, sau khi một binding được kích hoạt, service phát event nội bộ:
+For example, after a binding is activated, a service emits an internal event:
 
 ~~~java
 import org.springframework.context.ApplicationEventPublisher;
@@ -90,7 +90,7 @@ public record BindingActivated(
 }
 ~~~
 
-Listener có thể thực hiện công việc phụ trợ:
+A listener can perform auxiliary work:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -102,28 +102,28 @@ public class BindingMetricsListener {
 
     @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
     public void onBindingActivated(BindingActivated event) {
-        // Cập nhật metric hoặc phát tín hiệu nội bộ không mang tính quyết định.
+        // Update metrics or emit non-critical internal signals.
     }
 }
 ~~~
 
-Mặc định, event listener của Spring được gọi trong luồng publish theo cơ chế multicaster mặc định. Nếu listener chạy lâu, nó có thể kéo dài transaction hoặc thời gian phản hồi của request. Có thể cấu hình executor hoặc dùng **@Async** cho công việc phụ trợ, nhưng điều đó không biến event thành một thông điệp bền vững.
+By default, Spring event listeners are invoked on the publishing thread via the default multicaster. If a listener runs slowly, it can extend the transaction or request response time. You can configure an executor or use **@Async** for auxiliary work, but that does not turn an event into a durable message.
 
-Application event thích hợp cho các hoạt động như:
+Application events are suitable for activities such as:
 
-- Cập nhật metric, cache hoặc read model có thể tái tạo.
-- Ghi log nghiệp vụ hoặc phát tín hiệu trong cùng process.
-- Làm sạch tài nguyên bộ nhớ sau khi trạng thái đã được lưu.
-- Thông báo cho thành phần khác trong ứng dụng rằng một thay đổi đã xảy ra.
-- Kích hoạt một tác vụ best-effort mà mất event không làm sai lệch trạng thái nghiệp vụ.
+- Updating metrics, caches, or rebuildable read models.
+- Writing business logs or emitting signals within the same process.
+- Cleaning up in-memory state after state has been persisted.
+- Notifying other components in the application that a change occurred.
+- Triggering a best-effort task where losing the event does not corrupt business state.
 
-Không dùng ApplicationEvent đơn thuần làm bằng chứng duy nhất rằng một tác vụ provider đã được ghi nhận và sẽ được thực hiện sau restart.
+Never rely solely on a plain `ApplicationEvent` as the only guarantee that a provider task was recorded and will execute after a restart.
 
-## 4. Vì sao @Async không tự tạo durable queue?
+## 4. Why `@Async` Does Not Create a Durable Queue
 
-**@Async** cho phép method chạy trên executor khác thay vì thread gọi. Điều này có thể giúp request HTTP trả về nhanh hơn, nhưng executor thông thường chỉ là cơ chế thực thi trong process.
+**@Async** allows a method to execute on another executor instead of the caller thread. This can let an HTTP request return sooner, yet a standard executor is purely an in-process execution mechanism.
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.springframework.scheduling.annotation.Async;
@@ -134,30 +134,30 @@ public class ProviderEventListener {
 
     @Async
     public void handle(InstanceProvisionRequested event) {
-        // Thực hiện xử lý trong executor của process hiện tại.
+        // Execute processing on the current process executor.
     }
 }
 ~~~
 
-Nếu process dừng trước khi executor thực hiện xong, công việc đang nằm trong memory queue có thể mất. Khi ứng dụng có nhiều replica, mỗi replica còn có executor riêng; event được publish ở replica A không tự động được chuyển tới executor của replica B.
+If the process stops before the executor finishes, tasks sitting in the in-memory queue can be lost. When the application runs multiple replicas, each replica also has its own executor; an event published on replica A is not automatically routed to replica B's executor.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Cơ chế | Điều nó cung cấp | Điều nó không tự bảo đảm |
+| Mechanism | What it provides | What it does not guarantee on its own |
 |---|---|---|
-| @Async | Chạy method trên executor | Lưu job bền vững qua restart |
-| ThreadPoolTaskExecutor | Quản lý thread và hàng đợi trong process | Phục hồi queue sau process crash |
-| ApplicationEventPublisher | Phát event trong application context | Giao nhận qua network hoặc lưu event |
-| @TransactionalEventListener | Gắn listener với phase của transaction | Atomic durable delivery nếu process crash sau commit |
-| Scheduled task | Chạy công việc theo lịch | Theo dõi riêng từng OSB operation nếu không có state store |
+| `@Async` | Runs a method on an executor | Persisting jobs across restarts |
+| `ThreadPoolTaskExecutor` | Manages threads and in-process queues | Recovering queues after a process crash |
+| `ApplicationEventPublisher` | Broadcasts events inside the application context | Network delivery or event persistence |
+| `@TransactionalEventListener` | Binds a listener to a transaction phase | Atomic durable delivery if the process crashes right after commit |
+| Scheduled task | Runs jobs on a schedule | Tracking individual OSB operations without a state store |
 
-Có thể dùng @Async cho công việc không quan trọng nếu ứng dụng chấp nhận mất event và có cách tái tạo kết quả. Với provision/update/deprovision, cần lưu operation và công việc trong một kho bền vững trước khi trả 202.
+You can use `@Async` for non-critical tasks if losing an event is acceptable and results can be reconstructed. For provision/update/deprovision, persist the operation and work item in a durable store before returning `202`.
 
-## 5. Reactor Mono và Flux cũng không phải durable task store
+## 5. Reactor `Mono` and `Flux` Are Not a Durable Task Store Either
 
-Spring WebFlux và SCOSB sử dụng Reactor để biểu diễn xử lý bất đồng bộ. **Mono** mô tả tối đa một kết quả, **Flux** mô tả một chuỗi kết quả. Chúng giúp kết hợp I/O non-blocking và điều khiển luồng trong thời gian ứng dụng đang chạy.
+Spring WebFlux and SCOSB use Reactor to represent asynchronous processing. **Mono** describes at most one result; **Flux** describes a stream of results. They compose non-blocking I/O and control execution flow while the application is running.
 
-Ví dụ:
+Example:
 
 ~~~java
 Mono<ProviderResult> result =
@@ -166,24 +166,24 @@ Mono<ProviderResult> result =
                 .retryWhen(retryPolicy);
 ~~~
 
-Publisher trên mô tả cách thực hiện lời gọi provider. Nó không tự lưu command, trạng thái operation hoặc checkpoint xuống database. Nếu process dừng khi subscription đang chạy, subscription đó không tự khởi động lại sau khi broker được deploy lại.
+The publisher above describes how to perform the provider call. It does not persist the command, operation state, or checkpoints to a database. If the process stops while the subscription is running, that subscription does not automatically restart after the broker is redeployed.
 
-Một **Sinks.Many** hoặc queue trong memory cũng chỉ giữ dữ liệu trong bộ nhớ của process. Nó hữu ích cho fan-out hoặc phối hợp trong runtime, nhưng không thay thế database, durable message broker hay workflow engine.
+A **Sinks.Many** or in-memory queue likewise holds data only in process memory. It is useful for fan-out or runtime coordination, but it does not replace a database, durable message broker, or workflow engine.
 
-Có thể dùng Reactor bên trong worker để thực hiện một durable task. Ranh giới là: trước khi bắt đầu side effect, task và operation phải được ghi nhận bền vững; sau đó worker mới tạo subscription để xử lý. Nếu worker dừng, một worker khác đọc lại task chưa hoàn tất và tiếp tục theo checkpoint cùng idempotency policy.
+Reactor can be used inside a worker to execute a durable task. The boundary is: before starting any side effect, the task and operation must be durably persisted; only then does the worker create a subscription to execute it. If the worker stops, another worker picks up the unfinished task and resumes using checkpoints and idempotency policies.
 
-## 6. OSB API đặt yêu cầu bền vững ở đâu?
+## 6. Where Does the OSB API Require Durability?
 
-OSB API cho phép broker xử lý đồng bộ hoặc bất đồng bộ. Khi operation hoàn tất nhanh, broker có thể trả response thành công ngay. Khi operation cần chạy nền và platform chấp nhận asynchronous operation, broker trả **202 Accepted** cùng operation identifier theo hợp đồng của endpoint.
+The OSB API permits brokers to process synchronously or asynchronously. When an operation finishes quickly, the broker can return a success response immediately. When an operation must run in the background and the platform accepts asynchronous operations, the broker returns **202 Accepted** along with an operation identifier per the endpoint contract.
 
-Ví dụ flow provision:
+Provision flow example:
 
 ~~~http
 PUT /v2/service_instances/instance-100?accepts_incomplete=true
 Content-Type: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -196,13 +196,13 @@ Content-Type: application/json
 }
 ~~~
 
-Platform tiếp tục hỏi:
+The platform continues polling:
 
 ~~~http
 GET /v2/service_instances/instance-100/last_operation?operation=provision-op-100
 ~~~
 
-Broker trả trạng thái đã lưu:
+The broker returns the persisted state:
 
 ~~~json
 {
@@ -211,13 +211,13 @@ Broker trả trạng thái đã lưu:
 }
 ~~~
 
-Khi worker hoàn tất, operation được lưu ở trạng thái cuối cùng và lần polling tiếp theo trả **succeeded** hoặc **failed**.
+When the worker finishes, the operation is saved in its terminal state and subsequent polls return **succeeded** or **failed**.
 
-Điểm mấu chốt: broker không nên trả 202 trước khi có một bản ghi operation bền vững và một cách đáng tin cậy để worker nhận được công việc. Nếu chỉ publish ApplicationEvent rồi trả 202, một process crash giữa hai bước có thể khiến platform tiếp tục polling một operation không bao giờ được thực hiện.
+Key takeaway: a broker must never return `202` before having both a durable operation record and a reliable way for a worker to receive the work. Publishing only an `ApplicationEvent` and returning `202` means a crash between those two steps leaves the platform polling an operation that will never execute.
 
-## 7. Mẫu kiến trúc: request, outbox, queue và worker
+## 7. Architecture Pattern: Request, Outbox, Queue, and Worker
 
-Một cấu trúc phổ biến kết hợp transaction database, **transactional outbox**, durable message broker và worker:
+A common architecture combines a database transaction, a **transactional outbox**, a durable message broker, and a worker:
 
 ~~~mermaid
 flowchart TD
@@ -239,36 +239,36 @@ flowchart TD
     G --> S
 ~~~
 
-Các thành phần có trách nhiệm riêng:
+Each component has a distinct responsibility:
 
-- **SCOSB service handler:** nhận request OSB, kiểm tra dữ liệu và gọi application service.
-- **Database transaction:** tạo operation, cập nhật trạng thái instance và ghi outbox event một cách nguyên tử.
-- **Outbox publisher:** chuyển event đã commit tới durable queue.
-- **Durable queue:** giữ message khi worker tạm thời không hoạt động, theo cấu hình durability của hệ thống.
-- **Worker:** claim operation, gọi provider và lưu checkpoint/kết quả.
-- **Provider adapter:** chuyển command nghiệp vụ thành API call cụ thể tới cloud hoặc Kubernetes.
-- **getLastOperation():** đọc operation store để trả trạng thái cho platform.
+- **SCOSB service handler:** receives OSB requests, validates input, and calls the application service.
+- **Database transaction:** atomically creates the operation, updates instance state, and inserts the outbox event.
+- **Outbox publisher:** delivers committed events to the durable queue.
+- **Durable queue:** retains messages while workers are temporarily unavailable, according to the system's durability configuration.
+- **Worker:** claims operations, invokes the provider, and persists checkpoints/outcomes.
+- **Provider adapter:** translates business commands into concrete API calls to the cloud or Kubernetes.
+- **`getLastOperation()`:** reads the operation store to report status to the platform.
 
-Durable queue không loại bỏ nhu cầu lưu operation trong database. Queue điều phối công việc; database là nguồn dữ liệu nghiệp vụ để truy vấn instance, operation và kết quả. Nếu queue message bị xử lý xong nhưng platform tiếp tục polling, broker vẫn phải có operation record để trả lời.
+A durable queue does not eliminate the need to persist operations in a database. The queue coordinates work delivery; the database is the business source of truth for querying instances, operations, and outcomes. Even after a queue message has been processed, the broker still needs the operation record to answer continued platform polling.
 
-## 8. Transactional outbox giải quyết khoảng trống commit/publish
+## 8. The Transactional Outbox Closes the Commit/Publish Gap
 
-Một lỗi phổ biến là ghi operation vào database rồi publish message bằng hai bước độc lập:
+A common mistake is writing the operation to the database and publishing a queue message in two independent steps:
 
-1. Database commit thành công.
-2. Broker process crash trước khi gửi message.
+1. The database commit succeeds.
+2. The broker process crashes before sending the message.
 
-Kết quả là operation tồn tại nhưng không có worker nhận việc.
+As a result, the operation exists yet no worker ever receives the job.
 
-Đảo thứ tự cũng có vấn đề:
+Reversing the order is also broken:
 
-1. Message được publish.
-2. Database transaction rollback.
-3. Worker nhận message nhưng không tìm thấy operation hợp lệ.
+1. The message is published.
+2. The database transaction rolls back.
+3. A worker receives the message but finds no valid operation.
 
-Transactional outbox lưu operation và event trong cùng transaction database. Publisher riêng đọc các event chưa publish và chuyển chúng tới queue.
+A transactional outbox stores both the operation and the event within the same database transaction. A separate publisher reads unpublished events and forwards them to the queue.
 
-Ví dụ schema rút gọn:
+Simplified schema example:
 
 ~~~sql
 CREATE TABLE broker_operation (
@@ -294,7 +294,7 @@ CREATE TABLE broker_outbox (
 );
 ~~~
 
-Trong cùng transaction:
+Inside the same transaction:
 
 ~~~java
 @Transactional
@@ -310,15 +310,15 @@ public OperationAccepted acceptProvision(ProvisionCommand command) {
 }
 ~~~
 
-Đoạn code minh họa ranh giới transaction. Việc gửi queue không diễn ra trực tiếp bên trong transaction này. Sau khi commit, publisher sẽ chuyển outbox event.
+This snippet illustrates the transaction boundary. Queue publishing does not occur directly inside this transaction. After commit, the publisher forwards the outbox event.
 
-Publisher có thể đọc theo batch, gửi message rồi đánh dấu PUBLISHED. Nếu publisher crash sau khi queue đã nhận message nhưng trước khi cập nhật trạng thái outbox, event có thể được gửi lại. Vì vậy, outbox thường cung cấp giao nhận ít nhất một lần; consumer phải idempotent.
+The publisher can read in batches, send messages, and mark them `PUBLISHED`. If the publisher crashes after the queue accepted the message but before updating the outbox status, the event may be sent again. Thus, an outbox generally provides at-least-once delivery; consumers must be idempotent.
 
-## 9. Worker phải có checkpoint và state machine
+## 9. Workers Must Have Checkpoints and a State Machine
 
-Worker không nên chỉ nhận một message rồi chạy một đoạn code dài mà không lưu tiến độ. Provider có thể trả về operation ID riêng, timeout, hoặc yêu cầu polling. Broker cần ghi nhận các bước để có thể tiếp tục sau restart.
+A worker should not simply pull a message and run a long block of code without recording progress. Providers may return their own operation IDs, time out, or require polling. The broker must record intermediate steps so work can resume after restarts.
 
-Một state machine nội bộ ví dụ:
+An example internal state machine:
 
 ~~~mermaid
 stateDiagram-v2
@@ -335,20 +335,20 @@ stateDiagram-v2
     RECONCILIATION_REQUIRED --> FAILED: Confirmed terminal failure
 ~~~
 
-Mỗi bước chuyển trạng thái cần có điều kiện rõ ràng:
+Each state transition needs clear preconditions:
 
-- QUEUED chỉ được claim bởi worker hợp lệ.
-- CLAIMED cần lưu worker/lease và thời điểm hết hạn.
-- IN_PROGRESS được lưu trước hoặc sau các side effect theo checkpoint đã thiết kế.
-- WAITING_PROVIDER lưu provider operation ID để worker có thể tiếp tục truy vấn.
-- SUCCEEDED chỉ được ghi khi provider và broker đã commit dữ liệu cần thiết.
-- FAILED chỉ dùng khi đã xác định lỗi kết thúc; timeout không rõ kết quả có thể cần reconciliation.
+- `QUEUED` can only be claimed by a valid worker.
+- `CLAIMED` must record the worker/lease and expiration timestamp.
+- `IN_PROGRESS` is persisted before or after side effects according to designed checkpoints.
+- `WAITING_PROVIDER` persists the provider operation ID so any worker can continue polling.
+- `SUCCEEDED` is recorded only after both provider and broker have committed required data.
+- `FAILED` is used only when a terminal error is confirmed; ambiguous timeouts may require reconciliation.
 
-Khi worker nhận lại task sau khi lease hết hạn, nó phải đọc operation hiện tại và provider state trước khi thực hiện side effect. Không mặc định rằng worker cũ đã chết đồng nghĩa provider chưa thực hiện lệnh.
+When a worker picks up a task after a lease expires, it must read the current operation and provider state before performing side effects. Never assume that because the previous worker died, the provider did not execute the command.
 
-## 10. Dùng ApplicationEvent ở đúng vị trí trong kiến trúc
+## 10. Using `ApplicationEvent` in the Right Place in the Architecture
 
-ApplicationEvent vẫn hữu ích trong kiến trúc durable task. Ví dụ, sau khi worker cập nhật operation thành SUCCEEDED, broker có thể phát event nội bộ để refresh cache hoặc cập nhật metric.
+`ApplicationEvent` remains valuable within a durable task architecture. For example, after a worker updates an operation to `SUCCEEDED`, the broker can emit an internal event to refresh a cache or update metrics.
 
 ~~~mermaid
 flowchart TD
@@ -360,21 +360,21 @@ flowchart TD
     D --> G["Notify in-process observer"]
 ~~~
 
-Trong flow này, trạng thái thành công đã được commit trước khi phát local event. Nếu event bị mất do process crash, cache hoặc metric có thể được làm mới lại từ database. Tác vụ phụ trợ không quyết định kết quả provision.
+In this flow, the success state is committed before publishing the local event. If the event is lost due to a process crash, caches or metrics can be rebuilt from the database. Auxiliary tasks do not govern the outcome of provisioning.
 
-Có thể dùng **@TransactionalEventListener(phase = AFTER_COMMIT)** để listener chỉ chạy sau khi transaction commit. Tuy nhiên, listener vẫn chạy trong process; process có thể crash ngay sau commit và trước khi listener hoàn tất. Nếu hành động của listener là bắt buộc phải giao nhận, hãy ghi một outbox event trong transaction thay vì chỉ dựa vào AFTER_COMMIT.
+You can use **@TransactionalEventListener(phase = AFTER_COMMIT)** so the listener runs only after the transaction commits. Still, the listener runs in-process; the process can crash right after commit and before the listener finishes. If the listener's action requires guaranteed delivery, write an outbox event inside the transaction rather than relying solely on `AFTER_COMMIT`.
 
-Quy tắc thực tế:
+Practical guidelines:
 
-- Event best-effort, có thể tái tạo: dùng Spring ApplicationEvent.
-- Công việc phải được thực hiện sau restart: dùng durable task/outbox/queue.
-- Thay đổi trạng thái nghiệp vụ: lưu database trong transaction.
-- Tác vụ phụ thuộc provider: thực hiện trong worker có retry và idempotency.
-- Thông báo cho thành phần nội bộ sau commit: dùng application event nếu mất event không làm sai nghiệp vụ.
+- Best-effort, rebuildable events: use Spring `ApplicationEvent`.
+- Work that must execute after restarts: use durable tasks/outbox/queues.
+- Business state changes: persist to the database inside a transaction.
+- Provider-dependent tasks: execute inside a worker with retries and idempotency.
+- Post-commit internal notifications: use application events if losing the event does not corrupt business logic.
 
-## 11. Kết hợp Reactor bên trong durable worker
+## 11. Combining Reactor Inside a Durable Worker
 
-Reactor phù hợp để thực hiện I/O non-blocking trong worker. Ví dụ, worker có thể đọc operation, lấy credential, gọi provider và ghi kết quả bằng chuỗi Mono.
+Reactor fits well for performing non-blocking I/O inside a worker. For instance, a worker can read the operation, acquire credentials, call the provider, and persist the outcome using a `Mono` chain.
 
 ~~~java
 public Mono<Void> executeProvision(String operationId) {
@@ -393,48 +393,48 @@ public Mono<Void> executeProvision(String operationId) {
 }
 ~~~
 
-Đây là pseudocode kiến trúc. Implementation cần xử lý lease, version, provider operation ID, timeout và phân loại lỗi. Nếu worker dùng reactive pipeline, subscription phải được tạo bởi worker runtime sau khi message đã được nhận; không tạo một subscription trong request handler rồi bỏ tham chiếu và kỳ vọng nó tự sống qua restart.
+This is architectural pseudocode. A real implementation must handle leases, versions, provider operation IDs, timeouts, and error classification. If the worker uses a reactive pipeline, the subscription must be triggered by the worker runtime after receiving the message; never create a detached subscription inside a request handler and expect it to survive restarts.
 
-Một số nguyên tắc Reactor:
+Reactor rules of thumb:
 
-- Không gọi block() trên event loop của WebFlux.
-- Không dùng publishOn/subscribeOn như một cách lưu công việc bền vững.
-- Không gọi subscribe() rời rạc trong service handler để fire-and-forget.
-- Giữ lỗi trong pipeline để worker có thể cập nhật trạng thái operation.
-- Giới hạn concurrency và prefetch để không làm quá tải provider.
-- Dùng timeout theo từng provider call và deadline tổng của operation.
-- Nếu gọi API blocking, cô lập trên boundedElastic hoặc dùng client non-blocking phù hợp.
+- Never call `block()` on the WebFlux event loop.
+- Never use `publishOn`/`subscribeOn` as a substitute for persisting durable work.
+- Never call `subscribe()` in a request handler for fire-and-forget work.
+- Keep errors inside the pipeline so the worker can update operation status.
+- Bound concurrency and prefetch so providers are not overwhelmed.
+- Apply per-call timeouts and an overall operation deadline.
+- If calling blocking APIs, isolate them on `boundedElastic` or use a suitable non-blocking client.
 
-## 12. Retry, idempotency và giao nhận ít nhất một lần
+## 12. Retries, Idempotency, and At-Least-Once Delivery
 
-Durable queue và outbox thường có thể gửi cùng message nhiều lần. Worker có thể crash sau khi provider đã thực hiện side effect nhưng trước khi broker đánh dấu operation thành công. Vì vậy, không nên dựa vào giả định message chỉ được xử lý đúng một lần.
+Durable queues and outboxes can deliver the same message multiple times. A worker can crash after the provider executed the side effect but before the broker marked the operation succeeded. Therefore, never assume a message is processed strictly once.
 
-Worker cần idempotency ở cả hai lớp:
+Workers need idempotency at both layers:
 
-1. **Broker-level idempotency:** cùng operation ID không tạo operation nghiệp vụ mới hoặc ghi đè kết quả khác.
-2. **Provider-level idempotency:** nếu provider hỗ trợ idempotency key, gửi operation ID hoặc key ổn định để provider nhận diện request lặp.
+1. **Broker-level idempotency:** the same operation ID must not create a new business operation or overwrite a different result.
+2. **Provider-level idempotency:** if the provider supports idempotency keys, send the operation ID or a stable key so the provider recognizes repeated requests.
 
-Nếu provider không hỗ trợ idempotency key, broker cần truy vấn resource theo marker/metadata hoặc provider operation ID trước khi gửi lại lệnh tạo. Một retry sau timeout phải xác định provider đã làm gì, thay vì gửi lại một create request mù quáng.
+If the provider does not support idempotency keys, the broker must query resources by marker/metadata or provider operation ID before resending a creation command. A retry after a timeout must determine what the provider already did rather than blindly sending another create request.
 
-Retry policy nên phân biệt:
+Retry policies should distinguish:
 
-| Lỗi | Hướng xử lý |
+| Failure | Handling |
 |---|---|
-| Provider throttling | Backoff có jitter, tôn trọng Retry-After |
-| Network timeout, kết quả chưa rõ | Tra cứu provider operation/resource trước retry |
-| Token hết hạn | Refresh credential rồi retry nếu side effect an toàn |
-| Permission denied | Dừng retry tự động và cảnh báo policy |
-| Invalid parameter | Đánh dấu lỗi cuối cùng |
-| Provider 5xx tạm thời | Retry có giới hạn nếu operation idempotent |
-| Resource conflict | Đọc trạng thái hiện tại và reconcile |
+| Provider throttling | Backoff with jitter, honor `Retry-After` |
+| Network timeout, ambiguous outcome | Query provider operation/resource before retrying |
+| Expired token | Refresh credentials then retry if side effect is safe |
+| Permission denied | Stop automatic retries and raise policy alert |
+| Invalid parameter | Mark terminal failure |
+| Transient provider 5xx | Bounded retry if the operation is idempotent |
+| Resource conflict | Read current state and reconcile |
 
-Không retry vô hạn. Khi vượt retry budget, chuyển operation sang FAILED hoặc RECONCILIATION_REQUIRED tùy mức độ chắc chắn của kết quả và quy trình vận hành.
+Never retry indefinitely. Once the retry budget is exhausted, transition the operation to `FAILED` or `RECONCILIATION_REQUIRED` depending on outcome certainty and operational procedures.
 
-## 13. Transaction boundary và saga
+## 13. Transaction Boundaries and Sagas
 
-Database broker và provider thường không tham gia cùng một transaction ACID. Không giữ transaction database mở trong lúc gọi cloud API trong nhiều phút. Cách làm đó giữ lock lâu, gây contention và không thể rollback side effect bên ngoài.
+The broker database and external providers usually do not participate in a single ACID transaction. Never hold a database transaction open while calling a cloud API for minutes. Doing so holds locks too long, causes contention, and cannot roll back external side effects anyway.
 
-Dùng transaction ngắn để ghi ý định và operation, sau đó thực hiện provider call ngoài transaction. Khi provider phản hồi, mở transaction mới để lưu external resource mapping, instance state và operation result.
+Use short transactions to record intent and operations, then execute provider calls outside transactions. Once the provider responds, open a new transaction to persist external resource mappings, instance state, and operation results.
 
 ~~~mermaid
 sequenceDiagram
@@ -454,175 +454,174 @@ sequenceDiagram
     DB-->>W: Commit
 ~~~
 
-Nếu workflow gồm nhiều side effect, chẳng hạn tạo database, tạo network policy và tạo backup schedule, có thể dùng saga. Mỗi bước có trạng thái và có thể có hành động bù trừ:
+If a workflow involves multiple side effects — such as creating a database, configuring a network policy, and creating a backup schedule — a saga can be used. Each step tracks its state and may define a compensating action:
 
-- Tạo database thành công.
-- Tạo network policy thất bại.
-- Broker thử lại bước network policy.
-- Nếu không thể khôi phục, broker có thể chạy compensating action để xóa database theo policy.
-- Operation kết thúc với trạng thái phản ánh kết quả thực tế.
+- Creating the database succeeds.
+- Creating the network policy fails.
+- The broker retries the network policy step.
+- If unrecoverable, the broker may execute a compensating action to delete the database per policy.
+- The operation ends in a state reflecting the actual outcome.
 
-Compensation không phải rollback ACID. Một tài nguyên đã được tạo rồi xóa vẫn có thể để lại log, chi phí hoặc dữ liệu audit. Vì vậy, mỗi bước cần idempotency và trạng thái riêng.
+Compensation is not an ACID rollback. A resource created and then deleted can still leave behind logs, billing charges, or audit records. Therefore, every step requires idempotency and explicit state.
 
-## 14. Phục hồi sau restart và xử lý worker cạnh tranh
+## 14. Post-Restart Recovery and Competing Workers
 
-Khi broker restart, worker mới cần biết operation nào chưa hoàn tất. Có thể truy vấn operation ở QUEUED, IN_PROGRESS hoặc WAITING_PROVIDER cùng với lease hết hạn.
+When a broker restarts, new workers need to discover unfinished operations. Query operations in `QUEUED`, `IN_PROGRESS`, or `WAITING_PROVIDER` whose leases have expired.
 
-Một chiến lược claim:
+A claiming strategy:
 
-1. Worker đọc một nhóm operation đủ điều kiện.
-2. Thực hiện conditional update để chuyển QUEUED sang CLAIMED hoặc gia hạn lease.
-3. Chỉ worker claim thành công mới thực hiện side effect.
-4. Mỗi lần cập nhật lưu version/fencing token.
-5. Worker cũ không được ghi đè kết quả sau khi lease của nó hết hạn.
-6. Worker mới kiểm tra provider state trước khi tiếp tục operation đã bị bỏ dở.
+1. Worker reads a batch of eligible operations.
+2. Executes a conditional update to transition `QUEUED` to `CLAIMED` or extend the lease.
+3. Only the worker that claimed successfully executes side effects.
+4. Every update checks a version/fencing token.
+5. An old worker cannot overwrite results after its lease expires.
+6. The new worker inspects provider state before resuming an interrupted operation.
 
-Với database hỗ trợ, có thể dùng row locking hoặc SELECT ... FOR UPDATE SKIP LOCKED để nhiều worker lấy các operation khác nhau. Nếu dùng distributed queue, broker vẫn cần xử lý duplicate delivery và lease/visibility timeout.
+Where supported by the database, use row locking or `SELECT ... FOR UPDATE SKIP LOCKED` so multiple workers pick up distinct operations. If using a distributed queue, the broker must still handle duplicate delivery and lease/visibility timeouts.
 
-Không giữ một lock database trong suốt provider call. Dùng lease có thời hạn, cập nhật heartbeat hoặc checkpoint; provider call có thể lâu hơn lease nên cần gia hạn hoặc fencing để tránh worker cũ và worker mới cùng thao tác.
+Never hold a database lock across a provider call. Use time-bounded leases with heartbeats or checkpoints; provider calls can outlive a lease, requiring renewal or fencing to prevent old and new workers from acting concurrently.
 
-## 15. Phân biệt event history với current state
+## 15. Distinguishing Event History from Current State
 
-Một số broker cần audit chi tiết hơn trạng thái hiện tại. Có thể lưu event history append-only:
+Some brokers need more detailed auditing than current state alone. You can store an append-only event history:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| ProvisionRequested | Platform yêu cầu tạo instance |
-| ProvisionAccepted | Broker chấp nhận và tạo operation |
-| ProviderCreateStarted | Worker bắt đầu gọi provider |
-| ProviderOperationPending | Provider trả mã operation đang chạy |
-| ProviderResourceCreated | Provider xác nhận tài nguyên |
-| InstanceReady | Broker lưu trạng thái instance sẵn sàng |
-| ProvisionFailed | Operation kết thúc thất bại |
+| `ProvisionRequested` | Platform requested instance creation |
+| `ProvisionAccepted` | Broker accepted and created operation |
+| `ProviderCreateStarted` | Worker started calling provider |
+| `ProviderOperationPending` | Provider returned an in-progress operation ID |
+| `ProviderResourceCreated` | Provider confirmed the resource |
+| `InstanceReady` | Broker persisted instance as ready |
+| `ProvisionFailed` | Operation ended in failure |
 
-Event history hỗ trợ audit và phân tích, còn bảng operation và instance giữ current state. Không nên coi event log là nguồn duy nhất nếu chưa thiết kế replay, ordering, schema evolution và xử lý duplicate.
+Event history supports auditing and analysis, while operation and instance tables store current state. Do not treat an event log as the sole source of truth without designing replay, ordering, schema evolution, and duplicate handling.
 
-Khi event được phát từ nhiều replica, cần có event ID, aggregate ID, sequence/version và timestamp. Consumer phải xử lý duplicate; nếu thứ tự quan trọng, cần kiểm tra sequence trước khi áp dụng event. Event payload không nên chứa credential hoặc secret.
+When events are emitted from multiple replicas, include an event ID, aggregate ID, sequence/version, and timestamp. Consumers must handle duplicates; if ordering matters, validate sequence numbers before applying events. Event payloads should not contain credentials or secrets.
 
-## 16. Backpressure và giới hạn tải worker
+## 16. Backpressure and Worker Load Limits
 
-Durable queue có thể tích lũy message khi provider chậm hoặc worker thiếu tài nguyên. Nếu worker lấy quá nhiều message cùng lúc, broker có thể tạo hàng loạt connection, vượt quota provider hoặc chiếm hết thread.
+A durable queue can accumulate messages when a provider slows down or workers lack resources. If a worker pulls too many messages at once, the broker can open excessive connections, exceed provider quotas, or exhaust threads.
 
-Cần giới hạn:
+Bound the following:
 
-- Số operation worker claim đồng thời.
-- Số provider call đồng thời theo provider account.
-- Số operation đồng thời theo tenant hoặc plan.
-- Queue prefetch và batch size.
-- Thời gian tối đa một bước provider call.
-- Số retry và tổng retry budget.
-- Tốc độ publish từ outbox.
+- Concurrent operations claimed by a worker.
+- Concurrent provider calls per provider account.
+- Concurrent operations per tenant or plan.
+- Queue prefetch and batch sizes.
+- Maximum duration per provider call step.
+- Retry count and total retry budget.
+- Outbox publishing rate.
 
-Reactor có thể giúp giới hạn concurrency trong pipeline, nhưng giới hạn phải phối hợp với queue consumer và provider quota. Ví dụ flatMap với concurrency hữu hạn kiểm soát số publisher con đang chạy trong một subscription; nó không thay thế rate limiter phân tán giữa nhiều replica.
+Reactor can limit concurrency within a pipeline, but those limits must align with queue consumers and provider quotas. For example, `flatMap` with bounded concurrency limits concurrent inner publishers within one subscription; it does not replace a distributed rate limiter across multiple replicas.
 
-## 17. Observability cho durable operation
+## 17. Observability for Durable Operations
 
-Một event flow trong process có thể theo dõi bằng log và trace, nhưng durable workflow cần định danh xuyên suốt nhiều process và nhiều lần retry.
+An in-process event flow can be traced via logs and spans, while a durable workflow needs identifiers spanning multiple processes and retries.
 
-Mỗi operation nên có:
+Each operation should track:
 
-- operation ID ổn định.
-- service instance ID và loại operation.
-- correlation ID hoặc trace context được truyền qua message.
-- tenant reference đã được mask phù hợp.
-- attempt count, worker ID và lease expiry.
-- provider operation ID.
-- trạng thái hiện tại, thời gian bắt đầu và thời điểm cập nhật gần nhất.
-- mã lỗi đã chuẩn hóa và kết quả cuối cùng.
+- Stable operation ID.
+- Service instance ID and operation type.
+- Correlation ID or trace context propagated through messages.
+- Appropriately masked tenant reference.
+- Attempt count, worker ID, and lease expiry.
+- Provider operation ID.
+- Current state, start timestamp, and last-updated timestamp.
+- Normalized error code and final outcome.
 
-Metric hữu ích:
+Useful metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| broker_operations_queued | Số operation đang chờ |
-| broker_operations_in_progress | Số operation đang chạy |
-| broker_operation_duration_seconds | Thời gian hoàn tất operation |
-| broker_operation_retry_total | Tổng số lần retry |
-| broker_outbox_pending | Số outbox event chưa publish |
-| broker_queue_oldest_message_age_seconds | Tuổi message cũ nhất |
-| broker_provider_request_failures_total | Lỗi provider theo nhóm |
-| broker_operation_reconciliation_total | Operation cần đối chiếu |
+| `broker_operations_queued` | Count of queued operations |
+| `broker_operations_in_progress` | Count of active operations |
+| `broker_operation_duration_seconds` | Operation completion duration |
+| `broker_operation_retry_total` | Total retry attempts |
+| `broker_outbox_pending` | Count of unpublished outbox events |
+| `broker_queue_oldest_message_age_seconds` | Age of oldest queued message |
+| `broker_provider_request_failures_total` | Provider failures by category |
+| `broker_operation_reconciliation_total` | Operations requiring reconciliation |
 
-Không đưa token, password, raw parameters nhạy cảm hoặc toàn bộ request body vào log. Dùng operation ID và correlation ID để tìm log liên quan.
+Never log tokens, passwords, sensitive raw parameters, or full request bodies. Use operation IDs and correlation IDs to look up related logs.
 
-## 18. Kiểm thử ranh giới giữa event flow và durable task
+## 18. Testing the Boundary Between Event Flows and Durable Tasks
 
-Test cần xác minh cả hai cơ chế hoạt động đúng mục đích.
+Tests should verify that both mechanisms behave according to their roles.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected result |
 |---|---|
-| Application event được publish | Listener nội bộ nhận event theo cấu hình |
-| Listener chạy @Async | Request không phải chờ listener, nhưng không coi queue là durable |
-| Transaction rollback | AFTER_COMMIT listener không được chạy |
-| Process crash sau DB commit nhưng trước publish | Outbox publisher vẫn tìm thấy event PENDING |
-| Queue giao cùng message hai lần | Worker không tạo side effect trùng |
-| Worker crash sau provider success | Worker mới reconcile bằng provider operation/resource ID |
-| Broker restart khi operation IN_PROGRESS | Operation vẫn có thể được tiếp tục |
-| Provider trả operation ID | Broker lưu ID và worker theo dõi tiếp |
-| Platform polling | getLastOperation đọc state đã lưu, không chạy lại provider |
-| Retry vượt budget | Operation chuyển sang trạng thái lỗi hoặc reconciliation |
-| Nhiều worker cạnh tranh | Chỉ worker claim hợp lệ thực hiện bước có side effect |
-| Queue backlog tăng | Concurrency và rate limit giữ tải trong giới hạn |
+| Application event published | Internal listener receives the event as configured |
+| Listener runs `@Async` | Request does not wait on listener, yet queue is not treated as durable |
+| Transaction rolls back | `AFTER_COMMIT` listener does not run |
+| Process crashes after DB commit before publish | Outbox publisher still finds the `PENDING` event |
+| Queue delivers the same message twice | Worker does not duplicate side effects |
+| Worker crashes after provider success | New worker reconciles using provider operation/resource ID |
+| Broker restarts while operation is `IN_PROGRESS` | Operation can still be resumed |
+| Provider returns operation ID | Broker persists ID and worker continues tracking |
+| Platform polling | `getLastOperation` reads persisted state without re-running provider |
+| Retries exceed budget | Operation transitions to failure or reconciliation state |
+| Multiple competing workers | Only the worker holding a valid claim executes side effects |
+| Queue backlog grows | Concurrency and rate limits keep load bounded |
 
-Có thể kiểm thử transactional outbox với database thật qua Testcontainers, còn message broker có thể dùng container tương ứng hoặc test fixture của hệ thống. Mock publisher chỉ xác minh code gọi publisher, không chứng minh transaction database và queue được phối hợp bền vững.
+You can test the transactional outbox against a real database using Testcontainers, and test the message broker using its container or system test fixture. Mocking the publisher only verifies that code calls the publisher; it does not prove that database transactions and queue delivery coordinate reliably.
 
-## 19. Quy trình lựa chọn cơ chế
+## 19. Mechanism Selection Process
 
-Khi thêm một luồng xử lý vào broker, hãy tự hỏi:
+When adding a processing flow to the broker, ask yourself:
 
-1. Nếu process dừng ngay sau khi nhận yêu cầu, có được phép mất công việc không?
-2. Platform hoặc người vận hành có cần biết trạng thái và kết quả cuối cùng không?
-3. Công việc có gọi provider hoặc tạo side effect bên ngoài không?
-4. Có cần retry sau timeout hoặc phục hồi sau restart không?
-5. Nhiều replica có thể cùng xử lý công việc không?
-6. Có cần audit operation và xác định request lặp không?
+1. If the process stops immediately after receiving the request, is it acceptable to lose the work?
+2. Do the platform or operators need visibility into progress and final outcome?
+3. Does the work call a provider or create external side effects?
+4. Does it need retries after timeouts or recovery after restarts?
+5. Might multiple replicas process work concurrently?
+6. Are operation auditing and duplicate request detection required?
 
-Nếu câu trả lời cho các câu hỏi về mất công việc, trạng thái, side effect hoặc phục hồi là có, hãy dùng durable operation. ApplicationEvent có thể được dùng bổ sung cho thông báo nội bộ sau commit, nhưng không thay thế operation store và queue.
+If the answer to losing work, tracking state, side effects, or recovery is yes, use a durable operation. `ApplicationEvent` can be used additionally for post-commit internal notifications, but it does not replace the operation store and queue.
 
-Một cách chọn nhanh:
+Quick reference:
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate mechanism |
 |---|---|
-| Thông báo nội bộ trong cùng process | Spring ApplicationEvent |
-| I/O non-blocking trong request/worker | Reactor Mono/Flux |
-| Chạy method trên executor trong process | @Async / TaskExecutor |
-| Lưu yêu cầu nghiệp vụ qua restart | Database operation store |
-| Đồng bộ commit database với publish event | Transactional outbox |
-| Giao công việc giữa nhiều process | Durable message broker |
-| Điều phối nhiều bước có checkpoint/compensation | Durable workflow hoặc saga |
-| Platform hỏi trạng thái OSB operation | last_operation đọc operation store |
+| Internal notification within the same process | Spring `ApplicationEvent` |
+| Non-blocking I/O inside a request/worker | Reactor `Mono`/`Flux` |
+| Running a method on an in-process executor | `@Async` / `TaskExecutor` |
+| Persisting business requests across restarts | Database operation store |
+| Synchronizing DB commits with event publishing | Transactional outbox |
+| Handing off work across multiple processes | Durable message broker |
+| Coordinating multi-step work with checkpoints/compensation | Durable workflow or saga |
+| Platform querying OSB operation status | `last_operation` reading the operation store |
 
-## 20. Checklist triển khai cho service broker
+## 20. Implementation Checklist for a Service Broker
 
-Trước khi đưa một tác vụ provision/update/deprovision vào production, hãy kiểm tra:
+Before deploying a provision/update/deprovision task to production, verify:
 
-- Command và operation có định danh ổn định.
-- Operation được lưu trước khi broker trả 202.
-- Instance state và operation state được cập nhật bằng transaction phù hợp.
-- Outbox event được ghi cùng transaction nếu công việc cần publish ra queue.
-- Publisher và worker xử lý duplicate delivery.
-- Worker có claim/lease, checkpoint và giới hạn concurrency.
-- Provider call có timeout, retry budget và idempotency.
-- Provider operation ID được lưu để polling hoặc reconciliation.
-- Operation có thể phục hồi sau broker restart.
-- getLastOperation chỉ đọc state và trả đúng operation platform yêu cầu.
-- Spring ApplicationEvent chỉ dùng cho event nội bộ phù hợp.
-- @Async, executor và Reactor không bị nhầm với durable queue.
-- Secret không xuất hiện trong event payload, log hoặc trace.
-- Có metric cho queue backlog, operation duration, retry và lỗi provider.
-- Có integration test cho transaction/outbox/worker và tình huống crash.
+- Commands and operations carry stable identifiers.
+- Operations are persisted before the broker returns `202`.
+- Instance state and operation state are updated within appropriate transactions.
+- Outbox events are written in the same transaction when work must be published to a queue.
+- Publishers and workers handle duplicate deliveries.
+- Workers implement claim/lease, checkpoints, and concurrency limits.
+- Provider calls have timeouts, retry budgets, and idempotency.
+- Provider operation IDs are persisted for polling or reconciliation.
+- Operations can recover after a broker restart.
+- `getLastOperation` only reads state and returns the exact operation the platform requested.
+- Spring `ApplicationEvent` is used only for suitable internal events.
+- `@Async`, executors, and Reactor are not mistaken for durable queues.
+- Secrets never appear in event payloads, logs, or traces.
+- Metrics track queue backlog, operation duration, retries, and provider errors.
+- Integration tests cover transaction/outbox/worker behavior and crash scenarios.
 
-## Kết luận
+## Conclusion
 
-Event flow trong ứng dụng Spring và durable task giải quyết hai bài toán khác nhau. **ApplicationEvent**, **@Async** và **Reactor Mono/Flux** giúp phối hợp xử lý trong runtime, nhưng tự chúng không lưu công việc qua restart. Với các operation OSB API có side effect như provision, update, bind hoặc deprovision, broker cần ghi operation bền vững, dùng transactional outbox để chuyển công việc tới durable queue và worker có checkpoint, idempotency cùng recovery. Sau khi trạng thái đã commit, application event có thể thông báo cho các thành phần nội bộ như cache hoặc metric. Tách đúng ranh giới này giúp broker vừa tận dụng mô hình reactive của Spring vừa bảo đảm công việc hạ tầng được theo dõi và phục hồi đáng tin cậy.
+In-application Spring event flows and durable tasks solve two different problems. **ApplicationEvent**, **@Async**, and **Reactor Mono/Flux** coordinate runtime execution, but they do not persist work across restarts on their own. For OSB API operations with side effects such as provision, update, bind, or deprovision, the broker must persist operations durably and use a transactional outbox to hand work off to a durable queue and workers equipped with checkpoints, idempotency, and recovery. After state is committed, application events can notify internal components such as caches or metrics. Maintaining this boundary lets a broker leverage Spring's reactive model while keeping infrastructure work reliably tracked and recoverable.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Framework — Application Events and Listeners](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html) — event publication và listener trong application context.
-- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — TaskExecutor, @Async và scheduling.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — TransactionalEventListener và transaction phase.
-- [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/) — Mono, Flux, Sinks, scheduler và backpressure.
-- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — provision, update, deprovision và last_operation.
-- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — service abstraction và xử lý operation trong SCOSB.
-- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — ghi dữ liệu nghiệp vụ và event trong cùng transaction.
-
+- [Spring Framework — Application Events and Listeners](https://docs.spring.io/spring-framework/reference/core/beans/context-introduction.html) — event publication and listeners in the application context.
+- [Spring Framework — Task Execution and Scheduling](https://docs.spring.io/spring-framework/reference/integration/scheduling.html) — `TaskExecutor`, `@Async`, and scheduling.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html) — `TransactionalEventListener` and transaction phases.
+- [Project Reactor Reference Guide](https://projectreactor.io/docs/core/release/reference/) — `Mono`, `Flux`, `Sinks`, schedulers, and backpressure.
+- [Open Service Broker API Specification](https://github.com/openservicebrokerapi/servicebroker/blob/master/spec.md) — provision, update, deprovision, and `last_operation`.
+- [Spring Cloud Open Service Broker Reference Documentation](https://docs.spring.io/spring-cloud-open-service-broker/docs/current/reference/) — service abstractions and operation handling in SCOSB.
+- [Transactional Outbox pattern](https://microservices.io/patterns/data/transactional-outbox.html) — writing business data and events within the same transaction.

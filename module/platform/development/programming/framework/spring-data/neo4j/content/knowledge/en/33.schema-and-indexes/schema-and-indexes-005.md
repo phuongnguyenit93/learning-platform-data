@@ -1,36 +1,36 @@
-# Chỉ mục range, text, point và token lookup theo nhu cầu truy vấn
+# Range, Text, Point, and Token Lookup Indexes by Query Need
 
-Trong Neo4j, truy vấn thường bắt đầu bằng việc tìm node hoặc relationship phù hợp, sau đó đi theo các cạnh để lấy phần graph cần thiết. Chỉ mục (index) giúp database tìm điểm bắt đầu nhanh hơn bằng cách tạo access path từ label, relationship type hoặc giá trị property đến các thực thể tương ứng.
+In Neo4j, a query typically starts by finding matching nodes or relationships and then traversing edges to retrieve the needed subgraph. Indexes help the database locate starting points faster by creating access paths from labels, relationship types, or property values to the corresponding entities.
 
-Neo4j có bốn loại performance index chính: **range**, **text**, **point** và **token lookup**. Mỗi loại phục vụ một dạng điều kiện khác nhau. Chọn đúng index giúp Cypher planner tìm dữ liệu hiệu quả; tạo index không phù hợp chỉ làm tăng dung lượng và chi phí ghi mà không cải thiện truy vấn.
+Neo4j has four main performance index types: **range**, **text**, **point**, and **token lookup**. Each serves a different kind of condition. Choosing the right index helps the Cypher planner find data efficiently; creating unsuitable indexes only adds storage and write overhead without improving queries.
 
-Với Spring Data Neo4j (SDN), repository và `@Query` vẫn gửi Cypher đến Neo4j. Database tự chọn index phù hợp dựa trên truy vấn và schema hiện có. Vì vậy, thiết kế index cần bắt đầu từ các truy vấn thực tế của ứng dụng, sau đó được quản lý như một phần của schema database.
+With Spring Data Neo4j (SDN), repositories and `@Query` methods still send Cypher to Neo4j. The database automatically selects appropriate indexes based on the query and existing schema. Therefore, index design should start from the application's real queries and then be managed as part of the database schema.
 
-## 1. Index giải quyết phần nào của truy vấn graph?
+## 1. Which Part of a Graph Query Does an Index Solve?
 
-Giả sử ứng dụng quản lý phim, diễn viên, địa điểm và lượt đánh giá:
+Suppose an application manages movies, actors, places, and reviews:
 
-- Tìm phim theo `status`, `releaseYear` hoặc `title`.
-- Tìm tên phim có chứa một đoạn ký tự.
-- Tìm địa điểm trong bán kính quanh tọa độ người dùng.
-- Duyệt tất cả node `Movie` hoặc relationship `ACTED_IN`.
+- Find movies by `status`, `releaseYear`, or `title`.
+- Find movie titles containing a substring.
+- Find places within a radius around a user's coordinates.
+- Scan all `Movie` nodes or `ACTED_IN` relationships.
 
-Các truy vấn này có hình dạng khác nhau. Một index property không thể tối ưu mọi dạng điều kiện:
+These queries have different shapes. A single property index cannot optimize every kind of predicate:
 
-| Nhu cầu truy vấn | Index phù hợp |
+| Query need | Suitable index |
 |---|---|
-| So sánh bằng, `IN`, điều kiện lớn/nhỏ, khoảng giá trị, tiền tố | Range |
-| Tìm chuỗi có chứa đoạn con hoặc kết thúc bằng hậu tố | Text |
-| Lọc điểm địa lý theo khoảng cách hoặc hộp tọa độ | Point |
-| Tìm node theo label hoặc relationship theo type | Token lookup |
+| Equality, `IN`, greater/less-than conditions, value ranges, prefixes | Range |
+| String searches containing a substring or ending with a suffix | Text |
+| Filtering geographic points by distance or bounding box | Point |
+| Finding nodes by label or relationships by type | Token lookup |
 
-Index không lưu kết quả truy vấn hoàn chỉnh. Nó cung cấp đường truy cập nhanh đến các node hoặc relationship thỏa điều kiện. Sau khi tìm được điểm bắt đầu, Neo4j vẫn phải đọc property và duyệt relationship cần thiết để hoàn thành truy vấn.
+An index does not store complete query results. It provides a fast access path to nodes or relationships satisfying a condition. After locating starting points, Neo4j still must read properties and traverse the required relationships to finish the query.
 
-Ví dụ, nếu tìm một phim theo ID rồi duyệt các diễn viên tham gia, index trên ID giúp tìm node `Movie`; index không thay thế việc duyệt `ACTED_IN` để lấy `Actor`.
+For example, if you look up a movie by ID and then traverse its participating actors, an index on the ID helps locate the `Movie` node; the index does not replace traversing `ACTED_IN` to retrieve `Actor` nodes.
 
-## 2. Range index: lựa chọn mặc định cho phần lớn điều kiện property
+## 2. Range Index: The Default Choice for Most Property Predicates
 
-Range index là performance index tổng quát và là loại mặc định khi dùng lệnh `CREATE INDEX` mà không chỉ định loại. Nó phù hợp với nhiều kiểu property và các phép so sánh phổ biến:
+A range index is a general-purpose performance index and is the default when running `CREATE INDEX` without specifying a type. It fits many property types and common comparisons:
 
 - Equality: `m.status = $status`.
 - Membership: `m.status IN $statuses`.
@@ -38,14 +38,14 @@ Range index là performance index tổng quát và là loại mặc định khi 
 - Existence: `m.title IS NOT NULL`.
 - Prefix: `m.title STARTS WITH $prefix`.
 
-Tạo range index cho label `Movie` và property `status`:
+Create a range index for the `Movie` label and `status` property:
 
 ```cypher
 CREATE RANGE INDEX movie_status_range IF NOT EXISTS
 FOR (m:Movie) ON (m.status);
 ```
 
-Truy vấn tương ứng:
+Corresponding query:
 
 ```cypher
 MATCH (m:Movie)
@@ -54,7 +54,7 @@ RETURN m
 ORDER BY m.title;
 ```
 
-Range index cũng phù hợp với truy vấn lọc theo khoảng số:
+Range indexes also fit numeric range filters:
 
 ```cypher
 MATCH (m:Movie)
@@ -64,18 +64,18 @@ RETURN m.title, m.releaseYear
 ORDER BY m.releaseYear;
 ```
 
-Với khoảng `[fromYear, toYear)`, cận dưới được lấy còn cận trên không được lấy. Cách biểu diễn này tiện khi chia dữ liệu theo năm hoặc khoảng thời gian liên tiếp.
+With the interval `[fromYear, toYear)`, the lower bound is inclusive and the upper bound is exclusive. This representation is convenient when partitioning data by consecutive years or time intervals.
 
-### Range index cho nhiều property
+### Range Indexes Across Multiple Properties
 
-Nếu ứng dụng thường xuyên lọc đồng thời theo trạng thái và năm phát hành, có thể cân nhắc composite range index:
+If the application frequently filters by both status and release year together, consider a composite range index:
 
 ```cypher
 CREATE RANGE INDEX movie_status_year_range IF NOT EXISTS
 FOR (m:Movie) ON (m.status, m.releaseYear);
 ```
 
-Truy vấn thể hiện đúng hai điều kiện:
+Query matching both conditions:
 
 ```cypher
 MATCH (m:Movie)
@@ -84,13 +84,13 @@ WHERE m.status = $status
 RETURN m;
 ```
 
-Composite index có thứ tự property. Thứ tự khai báo ảnh hưởng cách planner sử dụng index, vì vậy nên đặt các property theo những tổ hợp điều kiện xuất hiện thường xuyên trong truy vấn. Không tạo composite index chỉ vì entity có nhiều field.
+A composite index has an explicit property order. Declaration order affects how the planner uses the index, so order properties according to the predicate combinations that appear most frequently in queries. Do not create a composite index simply because an entity has many fields.
 
-Khả năng sử dụng composite index phụ thuộc predicate và thứ tự property; không giả định index gồm `(status, releaseYear)` sẽ tối ưu truy vấn chỉ lọc `releaseYear`. Dùng `EXPLAIN` hoặc `PROFILE` để kiểm tra execution plan cho từng dạng query thực tế.
+Composite index usability depends on predicates and property order; do not assume an index on `(status, releaseYear)` will optimize a query filtering only on `releaseYear`. Use `EXPLAIN` or `PROFILE` to inspect the execution plan for each real query pattern.
 
-### Index trên relationship property
+### Indexes on Relationship Properties
 
-Neo4j cũng hỗ trợ range index trên property của relationship. Ví dụ, nếu truy vấn thường lọc các lần tham gia diễn xuất theo năm:
+Neo4j also supports range indexes on relationship properties. For example, if queries frequently filter acting appearances by year:
 
 ```cypher
 CREATE RANGE INDEX acted_in_since_range IF NOT EXISTS
@@ -103,24 +103,24 @@ WHERE r.since >= $year
 RETURN a.name, m.title, r.since;
 ```
 
-Index relationship property có ích khi predicate trên relationship giúp thu hẹp đáng kể tập quan hệ cần xét. Nếu truy vấn luôn tìm một node `Movie` có ID chọn lọc trước rồi chỉ duyệt một số relationship kề nó, index relationship có thể không phải điểm tối ưu đầu tiên. Hãy đo execution plan và số lượng dữ liệu thực tế.
+A relationship property index helps when a predicate on the relationship narrows down the candidate set substantially. If queries always look up a selective `Movie` node by ID first and only traverse a handful of adjacent relationships, a relationship index may not be the primary optimization point. Measure the execution plan and real data volumes.
 
-## 3. Text index: tìm substring và suffix trong property kiểu chuỗi
+## 3. Text Index: Searching Substrings and Suffixes in String Properties
 
-Text index được thiết kế cho predicate trên giá trị `STRING`, đặc biệt:
+Text indexes are designed for predicates on `STRING` values, specifically:
 
-- `CONTAINS`: chuỗi có chứa đoạn con.
-- `ENDS WITH`: chuỗi kết thúc bằng hậu tố.
-- `STARTS WITH`: chuỗi bắt đầu bằng tiền tố.
+- `CONTAINS`: string contains a substring.
+- `ENDS WITH`: string ends with a suffix.
+- `STARTS WITH`: string starts with a prefix.
 
-Tạo text index cho tên phim:
+Create a text index for movie titles:
 
 ```cypher
 CREATE TEXT INDEX movie_title_text IF NOT EXISTS
 FOR (m:Movie) ON (m.title);
 ```
 
-Truy vấn tìm đoạn con:
+Substring search query:
 
 ```cypher
 MATCH (m:Movie)
@@ -128,7 +128,7 @@ WHERE m.title CONTAINS $fragment
 RETURN m.title;
 ```
 
-Truy vấn tìm hậu tố:
+Suffix search query:
 
 ```cypher
 MATCH (m:Movie)
@@ -136,28 +136,28 @@ WHERE m.title ENDS WITH $suffix
 RETURN m.title;
 ```
 
-Text index cũng có thể giải quyết một số predicate equality, `IN` và prefix nếu planner biết property được so sánh là chuỗi. Tuy nhiên, khi có cả range index và text index trên cùng property, range index thường được ưu tiên cho equality hoặc `STARTS WITH`; text index được ưu tiên cho `CONTAINS` và `ENDS WITH`.
+Text indexes can also satisfy certain equality, `IN`, and prefix predicates when the planner knows the compared property is a string. However, when both a range index and a text index exist on the same property, the range index is usually preferred for equality or `STARTS WITH`; the text index is preferred for `CONTAINS` and `ENDS WITH`.
 
-Text index không phải công cụ tìm kiếm toàn văn có xếp hạng. Nếu yêu cầu là tìm từ khóa trong nội dung dài, hỗ trợ tokenization, relevance score hoặc tìm kiếm gần đúng theo từ, hãy tìm hiểu **full-text index**. Full-text index thuộc nhóm search index, được gọi tường minh; nó khác performance text index được Cypher planner tự chọn.
+A text index is not a ranked full-text search engine. If the requirement is keyword search over long content with tokenization, relevance scoring, or fuzzy word matching, look into **full-text indexes**. A full-text index belongs to search indexes and is invoked explicitly; it differs from a performance text index chosen automatically by the Cypher planner.
 
-Không tạo text index cho mọi property `String`. Nếu ứng dụng chủ yếu tìm bằng chính xác hoặc tiền tố, range index thường đáp ứng tốt. Chỉ thêm text index khi query thực tế có `CONTAINS` hoặc `ENDS WITH` và phép đo cho thấy cần thiết.
+Do not create text indexes on every `String` property. If the application mainly performs exact or prefix lookups, a range index usually suffices. Only add a text index when real queries use `CONTAINS` or `ENDS WITH` and measurements show it is needed.
 
-## 4. Point index: truy vấn dữ liệu không gian
+## 4. Point Index: Querying Spatial Data
 
-Point index dành cho property có giá trị kiểu `POINT`. Nó tối ưu các truy vấn không gian như:
+Point indexes are built for properties with `POINT` values. They optimize spatial queries such as:
 
-- Tìm địa điểm trong một bán kính quanh tọa độ.
-- Tìm điểm nằm trong một bounding box.
-- Lọc theo khoảng cách giữa điểm được lưu và điểm truy vấn.
+- Finding places within a radius around coordinates.
+- Finding points inside a bounding box.
+- Filtering by distance between a stored point and a query point.
 
-Tạo index cho tọa độ của node `Place`:
+Create an index for the coordinates of `Place` nodes:
 
 ```cypher
 CREATE POINT INDEX place_location_point IF NOT EXISTS
 FOR (p:Place) ON (p.location);
 ```
 
-Giả sử property `location` lưu điểm WGS-84. Với CRS này, `longitude` là kinh độ, `latitude` là vĩ độ và khoảng cách được tính theo mét:
+Assume the `location` property stores WGS-84 points. With this CRS, `longitude` is longitude, `latitude` is latitude, and distance is measured in meters:
 
 ```cypher
 MATCH (p:Place)
@@ -171,7 +171,7 @@ WHERE point.distance(
 RETURN p.name, p.location;
 ```
 
-Truy vấn trong một bounding box:
+Query within a bounding box:
 
 ```cypher
 MATCH (p:Place)
@@ -183,22 +183,22 @@ WHERE point.withinBBox(
 RETURN p.name, p.location;
 ```
 
-`point.withinBBox()` nhận góc dưới bên trái và góc trên bên phải. Nếu vùng truy vấn đi qua kinh tuyến 180 độ, cần chia vùng thành hai hộp phù hợp thay vì giả định một hộp kinh độ thông thường sẽ bao phủ đúng khu vực đó.
+`point.withinBBox()` takes the lower-left corner and upper-right corner. If the query region crosses the 180th meridian, split the region into two boxes rather than assuming a single standard longitude box will cover that area accurately.
 
-### Phân biệt Point index và Range index
+### Distinguishing Point Indexes and Range Indexes
 
-Range index có thể hỗ trợ equality trên một số giá trị point, nhưng không thay thế point index cho truy vấn khoảng cách và bounding box. Không dùng phép so sánh `<`, `>` để lọc tọa độ point. Hãy dùng `point.distance()` hoặc `point.withinBBox()` theo đúng ý nghĩa không gian.
+A range index can support equality on some point values, but it does not replace a point index for distance and bounding-box queries. Do not use `<` or `>` comparisons to filter point coordinates. Use `point.distance()` or `point.withinBBox()` with proper spatial semantics.
 
-Point index là index đơn property, không phải composite index để ghép nhiều thuộc tính tùy ý. Nếu query vừa lọc trạng thái địa điểm vừa lọc khoảng cách, planner có thể kết hợp các access path hoặc áp dụng một điều kiện sau khi tìm điểm; hãy kiểm tra execution plan.
+A point index is a single-property index, not a composite index for arbitrarily combining multiple attributes. If a query filters by both place status and distance, the planner may combine access paths or apply one condition after locating points; inspect the execution plan.
 
-## 5. Token lookup index: tìm theo label và relationship type
+## 5. Token Lookup Index: Finding by Label and Relationship Type
 
-Token lookup index khác ba loại index property. Nó lập đường tra cứu từ:
+A token lookup index differs from the three property index types. It builds lookup paths from:
 
-- Label đến node mang label đó.
-- Relationship type đến relationship thuộc type đó.
+- A label to nodes carrying that label.
+- A relationship type to relationships of that type.
 
-Ví dụ, truy vấn chỉ yêu cầu tất cả node `Movie`:
+For example, a query requesting all `Movie` nodes:
 
 ```cypher
 MATCH (m:Movie)
@@ -206,7 +206,7 @@ RETURN m
 LIMIT 20;
 ```
 
-Hoặc truy vấn relationship theo type:
+Or querying relationships by type:
 
 ```cypher
 MATCH ()-[r:ACTED_IN]->()
@@ -214,9 +214,9 @@ RETURN r
 LIMIT 20;
 ```
 
-Token lookup index giúp Neo4j tìm node theo label `Movie` hoặc relationship theo type `ACTED_IN`. Nó **không** lập chỉ mục property như `title`, `status`, `since` hoặc `location`.
+Token lookup indexes help Neo4j find nodes by the `Movie` label or relationships by the `ACTED_IN` type. They do **not** index properties such as `title`, `status`, `since`, or `location`.
 
-Hai token lookup index — một cho node label và một cho relationship type — được tạo mặc định khi tạo database Neo4j. Thông thường ứng dụng không cần tự tạo lại. Nếu index đã bị xóa và cần khôi phục, cú pháp là:
+Two token lookup indexes — one for node labels and one for relationship types — are created by default when a Neo4j database is created. Applications normally do not need to recreate them. If an index was dropped and needs restoration, the syntax is:
 
 ```cypher
 CREATE LOOKUP INDEX node_label_lookup IF NOT EXISTS
@@ -226,29 +226,29 @@ CREATE LOOKUP INDEX relationship_type_lookup IF NOT EXISTS
 FOR ()-[r]-() ON EACH type(r);
 ```
 
-Không xóa token lookup index để tiết kiệm dung lượng nếu chưa hiểu ảnh hưởng. Nó hỗ trợ truy vấn theo label/type và cả quá trình population của các index khác.
+Do not drop token lookup indexes to save space without understanding the impact. They support label/type queries as well as the population process of other indexes.
 
-Nếu truy vấn có điều kiện property chọn lọc như `m.id = $id`, range index trên `id` thường hữu ích hơn việc chỉ bắt đầu từ token lookup rồi lọc property. Planner có thể chọn access path phù hợp nhất.
+If a query has a selective property predicate like `m.id = $id`, a range index on `id` is usually far more useful than starting from token lookup and filtering properties afterward. The planner can choose the best access path.
 
-## 6. So sánh bốn loại performance index
+## 6. Comparing the Four Performance Index Types
 
-| Loại index | Dữ liệu được lập chỉ mục | Predicate tiêu biểu | Ví dụ nhu cầu |
+| Index type | Indexed data | Typical predicates | Example use case |
 |---|---|---|---|
-| Range | Property trên node hoặc relationship | `=`, `IN`, `>`, `<`, `STARTS WITH`, `IS NOT NULL` | Tìm phim theo trạng thái/năm |
-| Text | Property chuỗi | `CONTAINS`, `ENDS WITH`; cũng hỗ trợ một số equality/prefix | Tìm tên có chứa cụm ký tự |
-| Point | Property kiểu `POINT` | `point.distance`, `point.withinBBox` | Tìm địa điểm gần tọa độ |
-| Token lookup | Node label hoặc relationship type | `MATCH (n:Label)`, `MATCH ()-[r:TYPE]-()` | Bắt đầu từ một loại node hoặc relationship |
+| Range | Properties on nodes or relationships | `=`, `IN`, `>`, `<`, `STARTS WITH`, `IS NOT NULL` | Find movies by status/year |
+| Text | String properties | `CONTAINS`, `ENDS WITH`; also supports some equality/prefix | Find titles containing a character sequence |
+| Point | `POINT` properties | `point.distance`, `point.withinBBox` | Find places near coordinates |
+| Token lookup | Node labels or relationship types | `MATCH (n:Label)`, `MATCH ()-[r:TYPE]-()` | Start from a node label or relationship type |
 
-Không nhầm các loại sau:
+Do not confuse the following:
 
-- **Text index** tối ưu một số phép so khớp chuỗi theo predicate; **full-text index** phục vụ tìm kiếm từ khóa và relevance.
-- **Point index** phục vụ dữ liệu không gian; range index không thay thế được truy vấn distance/bounding box.
-- **Token lookup index** chỉ xử lý label/type; nó không thể thay index trên property.
-- **Constraint** bảo đảm quy tắc dữ liệu như uniqueness; index thuần túy chủ yếu cung cấp access path. Một số constraint có index hỗ trợ riêng.
+- **Text indexes** optimize certain predicate-based string matches; **full-text indexes** serve keyword search and relevance.
+- **Point indexes** serve spatial data; range indexes cannot substitute for distance/bounding-box queries.
+- **Token lookup indexes** only handle labels/types; they cannot replace property indexes.
+- **Constraints** enforce data rules such as uniqueness; standalone indexes primarily provide access paths. Some constraints have their own backing indexes.
 
-## 7. Index và constraint: hai mục tiêu khác nhau
+## 7. Indexes and Constraints: Two Different Goals
 
-Nếu `Movie.id` phải duy nhất, yêu cầu đó nên được mô hình hóa bằng uniqueness constraint:
+If `Movie.id` must be unique, model that requirement with a uniqueness constraint:
 
 ```cypher
 CREATE CONSTRAINT movie_id_unique IF NOT EXISTS
@@ -256,17 +256,17 @@ FOR (m:Movie)
 REQUIRE m.id IS UNIQUE;
 ```
 
-Unique constraint vừa bảo đảm không có hai node `Movie` cùng ID, vừa có backing range index để hỗ trợ tra cứu. Không tạo thêm một range index trùng trên cùng label/property chỉ để tìm theo ID.
+A unique constraint both prevents two `Movie` nodes from sharing the same ID and includes a backing range index to support lookups. Do not create another duplicate range index on the same label/property just to look up by ID.
 
-Index thông thường không ngăn dữ liệu trùng lặp. Nếu ứng dụng cần bảo đảm uniqueness hoặc existence, hãy dùng constraint phù hợp với phiên bản và edition Neo4j thay vì kỳ vọng một index đơn lẻ thực hiện điều đó.
+Regular indexes do not prevent duplicate data. If the application needs to guarantee uniqueness or existence, use constraints supported by your Neo4j version and edition instead of expecting a plain index to enforce it.
 
-Trước khi thêm index, kiểm tra xem constraint đã tạo backing index cùng schema hay chưa. Một index dư thừa làm tăng chi phí ghi, dung lượng và thời gian bảo trì.
+Before adding an index, verify whether a constraint has already created a backing index on the same schema. Redundant indexes increase write overhead, storage consumption, and maintenance time.
 
-## 8. Planner tự chọn index như thế nào?
+## 8. How Does the Planner Choose Indexes Automatically?
 
-Performance indexes được Cypher planner lựa chọn tự động. Ứng dụng thường chỉ cần viết predicate đúng và bảo đảm index phù hợp đã ở trạng thái sử dụng được.
+Performance indexes are selected automatically by the Cypher planner. The application usually only needs to write appropriate predicates and ensure the matching index is online and usable.
 
-Ví dụ repository SDN có thể dùng derived query hoặc `@Query`:
+For example, an SDN repository can use derived queries or `@Query`:
 
 ```java
 public interface MovieRepository
@@ -285,13 +285,13 @@ public interface MovieRepository
 }
 ```
 
-Index không được chọn bởi tên method Java hay annotation repository. Planner xem Cypher đã sinh, label, property, kiểu predicate, kiểu giá trị, thống kê và các index đang tồn tại.
+Indexes are not selected by Java method names or repository annotations. The planner inspects the generated Cypher, labels, properties, predicate types, value types, statistics, and existing indexes.
 
-Trong đa số trường hợp, không cần viết index hint. `USING INDEX` có thể ép planner xem xét một access path cụ thể, nhưng chỉ nên dùng khi đã đo execution plan và hiểu vì sao lựa chọn tự động chưa phù hợp. Hint có thể trở nên bất lợi khi dữ liệu hoặc thống kê thay đổi.
+In most cases, index hints are unnecessary. `USING INDEX` can force the planner to consider a specific access path, but should only be used after measuring execution plans and understanding why the automatic choice fell short. Hints can become counterproductive as data or statistics evolve.
 
-## 9. Kiểm tra index đã được tạo và sẵn sàng
+## 9. Checking That Indexes Are Created and Ready
 
-Sau khi tạo index, kiểm tra trạng thái:
+After creating an index, check its status:
 
 ```cypher
 SHOW INDEXES
@@ -302,17 +302,17 @@ RETURN name, type, entityType, labelsOrTypes, properties,
 ORDER BY name;
 ```
 
-Các cột cần chú ý:
+Columns to watch:
 
-- `type`: `RANGE`, `TEXT`, `POINT`, `LOOKUP` hoặc loại khác.
-- `labelsOrTypes` và `properties`: schema mà index phục vụ.
-- `state`: trạng thái hiện tại.
-- `populationPercent`: tiến độ tạo index nếu đang population.
-- `lastRead` và `readCount`: tín hiệu hỗ trợ đánh giá index có được truy vấn dùng hay không.
+- `type`: `RANGE`, `TEXT`, `POINT`, `LOOKUP`, or other types.
+- `labelsOrTypes` and `properties`: the schema served by the index.
+- `state`: current state.
+- `populationPercent`: creation progress if still populating.
+- `lastRead` and `readCount`: signals to help evaluate whether queries are using the index.
 
-Index ở trạng thái `POPULATING` chưa sẵn sàng phục vụ truy vấn. Chờ đến khi `ONLINE` rồi mới đánh giá hiệu quả. Nếu `FAILED`, cần xem lỗi population và xử lý trước khi kỳ vọng planner dùng index.
+An index in the `POPULATING` state is not yet ready to serve queries. Wait until it is `ONLINE` before evaluating performance. If it is `FAILED`, inspect the population error and resolve it before expecting the planner to use the index.
 
-Có thể lọc theo loại:
+You can filter by index type:
 
 ```cypher
 SHOW RANGE INDEXES;
@@ -321,13 +321,13 @@ SHOW POINT INDEXES;
 SHOW LOOKUP INDEXES;
 ```
 
-Không xóa index chỉ vì `readCount` thấp trong một khoảng ngắn. Hãy xét chu kỳ sử dụng ứng dụng, truy vấn hiếm nhưng quan trọng và thời gian theo dõi trước khi kết luận index không cần thiết.
+Do not drop an index just because `readCount` is low over a brief window. Consider the application's usage cycles, rare yet critical queries, and observation duration before concluding an index is unnecessary.
 
-## 10. Dùng EXPLAIN và PROFILE để xác minh
+## 10. Using EXPLAIN and PROFILE to Verify
 
-Không thể kết luận một index có ích chỉ từ việc nó tồn tại. Cần xem execution plan của query thật.
+You cannot conclude an index helps solely from its existence. Inspect the execution plan of the real query.
 
-`EXPLAIN` lập kế hoạch nhưng không thực thi query:
+`EXPLAIN` plans the query without executing it:
 
 ```cypher
 EXPLAIN
@@ -336,7 +336,7 @@ WHERE m.status = $status
 RETURN m;
 ```
 
-`PROFILE` thực thi query và bổ sung số liệu thực tế:
+`PROFILE` executes the query and adds actual metrics:
 
 ```cypher
 PROFILE
@@ -345,51 +345,51 @@ WHERE m.status = $status
 RETURN m;
 ```
 
-Khi đọc plan, quan sát:
+When reading the plan, observe:
 
-- Planner có bắt đầu bằng index seek/scan phù hợp không?
-- Có đang quét toàn bộ label rồi mới lọc property không?
-- Số hàng thực tế có chênh lệch lớn so với ước lượng không?
-- Số DB hits và lượng dữ liệu trung gian có hợp lý không?
-- Sau khi tìm điểm bắt đầu, phần traversal có tạo quá nhiều hàng không?
+- Does the planner start with an appropriate index seek/scan?
+- Is it scanning the entire label and filtering properties afterward?
+- Do actual row counts diverge significantly from estimates?
+- Are DB hits and intermediate row volumes reasonable?
+- After finding starting points, does the traversal produce excessive rows?
 
-Tên operator cụ thể có thể khác theo phiên bản và hình dạng truy vấn. Mục tiêu là xác nhận access path thực tế, số hàng và chi phí, không chỉ tìm một tên operator cố định.
+Exact operator names can differ by version and query shape. The goal is to confirm the actual access path, row counts, and cost, not just look for a fixed operator name.
 
-`PROFILE` thực sự chạy query. Với truy vấn ghi hoặc truy vấn có side effect, hãy hiểu tác động trước khi chạy; dùng `EXPLAIN` khi chỉ muốn xem kế hoạch mà không thực thi.
+`PROFILE` actually executes the query. For write queries or queries with side effects, understand their impact before running; use `EXPLAIN` when you only want to view the plan without executing.
 
-## 11. Từ truy vấn đến index: ví dụ thiết kế cho một ứng dụng
+## 11. From Queries to Indexes: An Application Design Example
 
-Giả sử ứng dụng có các use case sau:
+Suppose an application has these use cases:
 
-| Use case | Cypher predicate/pattern | Index nên xem xét |
+| Use case | Cypher predicate/pattern | Index to consider |
 |---|---|---|
-| Tìm phim theo ID | `m.id = $id` | Range hoặc uniqueness constraint trên `Movie.id` |
-| Lọc phim theo trạng thái và năm | `m.status = $status AND m.releaseYear >= $year` | Composite range nếu đây là pattern thường xuyên |
-| Tìm tiêu đề chứa đoạn ký tự | `m.title CONTAINS $fragment` | Text |
-| Tìm địa điểm trong bán kính | `point.distance(p.location, $center) <= $radius` | Point |
-| Lấy node theo label | `MATCH (m:Movie)` | Token lookup mặc định |
-| Lấy relationship theo type | `MATCH ()-[r:ACTED_IN]-()` | Token lookup mặc định |
+| Find movie by ID | `m.id = $id` | Range or uniqueness constraint on `Movie.id` |
+| Filter movies by status and year | `m.status = $status AND m.releaseYear >= $year` | Composite range if this is a frequent pattern |
+| Search titles containing substring | `m.title CONTAINS $fragment` | Text |
+| Find places within radius | `point.distance(p.location, $center) <= $radius` | Point |
+| Fetch nodes by label | `MATCH (m:Movie)` | Default token lookup |
+| Fetch relationships by type | `MATCH ()-[r:ACTED_IN]-()` | Default token lookup |
 
-Không nhất thiết phải tạo tất cả index ngay khi thiết kế entity. Bắt đầu từ truy vấn có tần suất cao hoặc độ trễ quan trọng, đo trên dữ liệu gần với production rồi bổ sung index có bằng chứng.
+You do not need to create every index when initially designing entities. Start from high-frequency or latency-sensitive queries, measure on production-like data, and add indexes based on evidence.
 
-### Quy trình quyết định
+### Decision Workflow
 
-1. Viết query đại diện với đúng label, relationship type và predicate.
-2. Xác định predicate là equality/range/prefix, substring/suffix, spatial hay label/type.
-3. Kiểm tra index hoặc constraint hiện có bằng `SHOW INDEXES`.
-4. Tạo index đúng loại nếu thiếu.
-5. Chờ index ở trạng thái `ONLINE`.
-6. Chạy `EXPLAIN` để xem planner dự kiến dùng access path nào.
-7. Chạy `PROFILE` trên dữ liệu đại diện để so sánh DB hits, rows và thời gian.
-8. Theo dõi tác động lên tốc độ ghi, dung lượng và các query khác.
+1. Write representative queries with exact labels, relationship types, and predicates.
+2. Determine whether each predicate is equality/range/prefix, substring/suffix, spatial, or label/type.
+3. Check existing indexes or constraints with `SHOW INDEXES`.
+4. Create the appropriate index type if missing.
+5. Wait until the index reaches the `ONLINE` state.
+6. Run `EXPLAIN` to see which access path the planner expects to use.
+7. Run `PROFILE` on representative data to compare DB hits, rows, and duration.
+8. Monitor effects on write throughput, storage size, and other queries.
 
-## 12. Quản lý index trong dự án Spring Data Neo4j
+## 12. Managing Indexes in Spring Data Neo4j Projects
 
-Với SDN 6 trở lên, các annotation index cũ của Neo4j-OGM như `@Index`, `@CompositeIndex` và `@Required` đã bị loại bỏ, không có thay thế trực tiếp trong entity mapping. SDN tách mô hình domain khỏi việc tạo schema và khuyến nghị quản lý index/constraint bằng database migration có kiểm soát.
+In SDN 6 and later, legacy Neo4j-OGM index annotations such as `@Index`, `@CompositeIndex`, and `@Required` were removed without direct replacements in entity mapping. SDN separates domain modeling from schema creation and recommends managing indexes/constraints via controlled database migrations.
 
-Điều này quan trọng khi triển khai nhiều phiên bản ứng dụng song song. Nếu mỗi lần khởi động ứng dụng tự ý tạo hoặc xóa schema theo entity metadata, các phiên bản khác nhau có thể tranh chấp trạng thái database. Migration giúp thay đổi schema có phiên bản, có thể review và triển khai theo môi trường.
+This matters when running multiple application versions side by side. If every application startup automatically created or dropped schema objects from entity metadata, different versions could fight over database state. Migrations make schema changes versioned, reviewable, and deployable per environment.
 
-Ví dụ migration Cypher có thể chứa:
+An example Cypher migration might contain:
 
 ```cypher
 CREATE RANGE INDEX movie_status_range IF NOT EXISTS
@@ -402,60 +402,60 @@ CREATE POINT INDEX place_location_point IF NOT EXISTS
 FOR (p:Place) ON (p.location);
 ```
 
-Các lệnh có thể được đặt trong công cụ migration Neo4j mà dự án lựa chọn. Cần bảo đảm migration chạy trên đúng database, dùng tài khoản có quyền tạo index và được theo dõi đến khi index `ONLINE`.
+Statements can be placed in your project's chosen Neo4j migration tool. Ensure migrations run on the right database, use an account with index-creation privileges, and are monitored until indexes become `ONLINE`.
 
-Repository SDN không cần biết index được tạo bởi migration nào. Repository khai báo truy vấn bằng method hoặc `@Query`; Neo4j planner sử dụng schema đã triển khai.
+SDN repositories do not need to know which migration created an index. Repositories declare queries via methods or `@Query`; the Neo4j planner uses the deployed schema.
 
-### Tương thích với SDN 5.x
+### Compatibility with SDN 5.x
 
-SDN 5.x dựa trên Neo4j-OGM từng có cơ chế index management và annotation như `@Index`/`@CompositeIndex`. Không sao chép hướng dẫn đó sang SDN 6+ vì annotation đã bị loại bỏ. Khi nâng cấp, kiểm kê các index thực tế trong database và chuyển chúng thành migration Cypher rõ ràng.
+SDN 5.x, based on Neo4j-OGM, had index management mechanisms and annotations such as `@Index`/`@CompositeIndex`. Do not copy those instructions into SDN 6+ because the annotations were removed. When upgrading, inventory existing database indexes and convert them into explicit Cypher migrations.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | How to fix |
 |---|---|---|
-| Dùng range index cho `CONTAINS` mà không đo | Substring query có thể không dùng access path tối ưu | Xem xét text index |
-| Dùng text index cho equality/prefix dù range đã phù hợp | Tạo index dư thừa, tăng chi phí ghi | Ưu tiên range cho phần lớn predicate thông thường |
-| Dùng text index như full-text search | Không có hành vi tokenization/relevance như mong đợi | Dùng full-text index cho tìm kiếm từ khóa |
-| Dùng range index cho distance/bounding box | Không tối ưu truy vấn không gian | Dùng point index và spatial predicate |
-| Mong token lookup index lọc property | Index chỉ tìm label/type, không tìm property value | Tạo range/text/point index đúng property |
-| Tạo index cho mọi field | Tăng storage, chi phí ghi và thời gian population | Chỉ index các query đã xác định |
-| Tạo range index trùng backing index của constraint | Schema dư thừa hoặc xung đột | Kiểm tra `SHOW INDEXES` trước |
-| Tạo composite index nhưng truy vấn không theo pattern tương ứng | Planner có thể không sử dụng như mong muốn | Thiết kế theo predicate thực tế và kiểm tra plan |
-| Đánh giá index khi còn `POPULATING` | Query chưa được hưởng lợi từ index mới | Chờ trạng thái `ONLINE` |
-| Tin rằng index luôn làm query nhanh hơn | Có thể chọn sai index hoặc tăng chi phí ghi | So sánh bằng `PROFILE` trên dữ liệu đại diện |
-| Dùng annotation Neo4j-OGM trong SDN 6+ | Không biên dịch hoặc không quản lý schema như kỳ vọng | Dùng migration Cypher |
+| Using a range index for `CONTAINS` without measuring | Substring queries may not use an optimal access path | Consider a text index |
+| Using a text index for equality/prefix when range suffices | Redundant index, extra write overhead | Prefer range for most standard predicates |
+| Treating a text index like full-text search | Lacks expected tokenization/relevance behavior | Use a full-text index for keyword search |
+| Using a range index for distance/bounding box | Does not optimize spatial queries | Use a point index and spatial predicates |
+| Expecting token lookup indexes to filter properties | Only looks up labels/types, not property values | Create range/text/point indexes on the right properties |
+| Creating indexes on every field | Increases storage, write cost, and population time | Index only for identified queries |
+| Creating a range index duplicating a constraint backing index | Redundant schema or conflict | Check `SHOW INDEXES` first |
+| Creating a composite index without matching query patterns | Planner may not use it as intended | Design around real predicates and verify plans |
+| Evaluating an index while still `POPULATING` | Queries do not yet benefit from the new index | Wait for the `ONLINE` state |
+| Assuming an index always speeds up queries | May pick the wrong index or raise write overhead | Compare with `PROFILE` on representative data |
+| Using Neo4j-OGM annotations in SDN 6+ | Fails to compile or fails to manage schema as expected | Use Cypher migrations |
 
-## 14. Checklist chọn index
+## 14. Index Selection Checklist
 
-1. Query cần tìm theo label/type hay theo property?
-2. Nếu theo property, predicate là equality, range, prefix, substring hay suffix?
-3. Property có kiểu dữ liệu `POINT` và query có dùng distance/bounding box không?
-4. Query có lọc nhiều property cùng lúc đủ thường xuyên để cần composite range index không?
-5. Đã có uniqueness constraint hoặc backing index tương ứng chưa?
-6. Index có đúng label/relationship type và property không?
-7. Index đã ở trạng thái `ONLINE` chưa?
-8. `EXPLAIN`/`PROFILE` có cho thấy planner dùng access path phù hợp không?
-9. Index có cải thiện truy vấn mà không làm chi phí ghi/storage tăng quá mức không?
-10. Index được quản lý qua migration phù hợp với phiên bản SDN và Neo4j không?
+1. Does the query search by label/type or by property?
+2. If by property, is the predicate equality, range, prefix, substring, or suffix?
+3. Is the property of type `POINT` and does the query use distance/bounding box?
+4. Does the query filter multiple properties together frequently enough to warrant a composite range index?
+5. Does a corresponding uniqueness constraint or backing index already exist?
+6. Does the index match the exact label/relationship type and properties?
+7. Is the index in the `ONLINE` state?
+8. Do `EXPLAIN`/`PROFILE` show the planner choosing an appropriate access path?
+9. Does the index improve the query without excessively increasing write/storage cost?
+10. Is the index managed via migrations appropriate for your SDN and Neo4j versions?
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Range index phù hợp với những loại predicate property nào?
-2. Khi nào nên thêm text index cho một property kiểu chuỗi?
-3. Text index khác full-text index ở mục tiêu và cách sử dụng như thế nào?
-4. Point index tối ưu hai dạng truy vấn không gian phổ biến nào?
-5. Token lookup index lập chỉ mục label và relationship type ra sao?
-6. Vì sao token lookup index không thay thế range index trên property `id`?
-7. Composite range index cần được thiết kế theo thứ tự property và query pattern như thế nào?
-8. Uniqueness constraint khác index thuần túy ở điểm nào?
-9. Vì sao phải đợi index ở trạng thái `ONLINE` trước khi đo hiệu năng?
-10. `EXPLAIN` khác `PROFILE` như thế nào?
-11. Vì sao SDN 6+ khuyến nghị quản lý index bằng migration thay vì annotation Neo4j-OGM?
+1. Which property predicates are range indexes suited for?
+2. When should you add a text index to a string property?
+3. How does a text index differ from a full-text index in purpose and usage?
+4. What two common spatial query shapes does a point index optimize?
+5. How do token lookup indexes index labels and relationship types?
+6. Why doesn't a token lookup index replace a range index on an `id` property?
+7. How should a composite range index be designed regarding property order and query patterns?
+8. How does a uniqueness constraint differ from a plain index?
+9. Why should you wait until an index is `ONLINE` before measuring performance?
+10. How does `EXPLAIN` differ from `PROFILE`?
+11. Why does SDN 6+ recommend managing indexes via migrations instead of Neo4j-OGM annotations?
 
-Khi liên hệ từng index với predicate và hình dạng truy vấn cụ thể, người học có thể thiết kế access path phù hợp cho node, relationship và dữ liệu không gian; kiểm tra lựa chọn của Cypher planner; đồng thời quản lý schema có phiên bản trong ứng dụng Spring Data Neo4j.
+By tying each index to specific predicates and query shapes, learners can design appropriate access paths for nodes, relationships, and spatial data; verify Cypher planner choices; and manage versioned schemas in Spring Data Neo4j applications.
 
-## Tài liệu tham khảo
+## References
 
 - [Neo4j Cypher Manual — Performance indexes](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/)
 - [Neo4j Cypher Manual — Create indexes](https://neo4j.com/docs/cypher-manual/current/indexes/performance-indexes/create-indexes/)

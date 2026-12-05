@@ -1,16 +1,16 @@
-# Kết quả thay đổi do thứ tự Map hoặc tham chiếu đối tượng dùng chung
+# Changing Results Due to Map Order or Shared Object References
 
-Khi dùng Spring Data KeyValue với Map adapter, một số kết quả có thể thay đổi dù dữ liệu nghiệp vụ tưởng như không đổi. Hai nguyên nhân thường gặp là **thứ tự duyệt Map không được bảo đảm** và **nhiều thành phần cùng giữ tham chiếu tới một object mutable**.
+When using Spring Data KeyValue with the Map adapter, some results may vary even when the business data appears unchanged. Two common causes are **unpredictable Map iteration order** and **multiple components holding references to the same mutable object**.
 
-Thứ tự iteration có thể phụ thuộc implementation của Map, cách thêm/xóa entry và kích thước cấu trúc bên trong. Nếu ứng dụng lấy phần tử đầu tiên, chọn bản ghi mới nhất dựa trên thứ tự trả về hoặc tạo output mà không sort, kết quả có thể khác giữa các lần chạy.
+Iteration order can depend on the Map implementation, the order of entry additions/removals, and internal structure sizing. If an application takes the first element, picks the newest record based on returned order, or produces output without sorting, results can differ between runs.
 
-Aliasing xảy ra khi nhiều biến hoặc nhiều entity cùng tham chiếu một object. Nếu adapter hoặc converter giữ lại chính instance đó, thay đổi qua một tham chiếu có thể được nhìn thấy qua tham chiếu khác. Mức độ xảy ra phụ thuộc adapter, conversion và cách object được tạo; không nên giả định mọi lần save/find đều sao chép sâu hoặc luôn giữ nguyên instance.
+Aliasing happens when multiple variables or multiple entities reference the same object. If the adapter or converter retains that exact instance, mutations made through one reference become visible through another. How often this happens depends on the adapter, conversion, and how objects are constructed; do not assume every save/find always deep-copies or always preserves the same instance.
 
-Bài viết trình bày cách nhận biết hai nhóm vấn đề này, kiểm thử để xác định behavior thực tế và nâng cấp code để kết quả ổn định, dễ dự đoán.
+This article explains how to recognize these two issue groups, test to verify actual behavior, and upgrade code so results are stable and deterministic.
 
-## 1. Hai nguồn gây ra kết quả không ổn định
+## 1. Two Sources of Non-Deterministic Results
 
-Giả sử ứng dụng lưu Customer vào keyspace customers:
+Suppose the application stores `Customer` in the `customers` keyspace:
 
 ```java
 import org.springframework.data.annotation.Id;
@@ -52,7 +52,7 @@ public class Customer {
 }
 ```
 
-Repository dùng trong ví dụ:
+Repository used in the example:
 
 ```java
 import org.springframework.data.keyvalue.repository.KeyValueRepository;
@@ -62,7 +62,7 @@ public interface CustomerRepository
 }
 ```
 
-Nếu service đọc tất cả Customer rồi lấy phần tử đầu tiên:
+If a service reads all `Customer`s and takes the first element:
 
 ```java
 Customer first = customerRepository.findAll()
@@ -70,9 +70,9 @@ Customer first = customerRepository.findAll()
         .next();
 ```
 
-Code này đang ngầm giả định thứ tự của findAll() có ý nghĩa. Repository trả về tập entity; nếu contract không quy định thứ tự, phần tử đầu tiên không thể được xem là bản ghi cũ nhất, mới nhất hay quan trọng nhất.
+This code implicitly assumes the order of `findAll()` is meaningful. The repository returns a collection of entities; if the contract specifies no ordering, the first element cannot be treated as the oldest, newest, or most important record.
 
-Nguồn thứ hai là object mutable được chia sẻ:
+The second source is shared mutable objects:
 
 ```java
 import java.util.ArrayList;
@@ -85,30 +85,30 @@ UserProfile first = new UserProfile("user-1", permissions);
 UserProfile second = new UserProfile("user-2", permissions);
 ```
 
-Cả hai UserProfile cùng tham chiếu tới một List. Khi thêm quyền vào permissions, cả hai profile đều quan sát thấy thay đổi nếu không có defensive copy.
+Both `UserProfile`s reference the same `List`. Adding a permission to `permissions` causes both profiles to observe the change if there is no defensive copy.
 
-Hai vấn đề có thể xuất hiện cùng lúc: thứ tự trả về thay đổi, trong khi dữ liệu bên trong entity cũng bị thay đổi thông qua một tham chiếu khác.
+Both issues can occur simultaneously: returned order shifts while data inside entities is also mutated through another reference.
 
-## 2. Map interface không bảo đảm một thứ tự duyệt chung
+## 2. The Map Interface Does Not Guarantee a Universal Iteration Order
 
-Map trong Java mô tả ánh xạ key-value. Interface này không quy định mọi implementation phải duy trì thứ tự giống nhau.
+`Map` in Java describes a key-value mapping. The interface does not require every implementation to maintain the same ordering.
 
-| Implementation | Thứ tự iteration | Đặc điểm chính |
+| Implementation | Iteration Order | Key Characteristics |
 |---|---|---|
-| `HashMap` | Không được bảo đảm | Tối ưu lookup theo hash; thứ tự có thể thay đổi khi cấu trúc thay đổi |
-| `LinkedHashMap` | Thứ tự chèn hoặc access order tùy cấu hình | Có thể giữ insertion order; có thêm chi phí liên kết entry |
-| `TreeMap` | Theo comparator hoặc natural ordering của key | Duy trì thứ tự key; lookup/update thường O(log n) |
-| `ConcurrentHashMap` | Không bảo đảm thứ tự | Hỗ trợ truy cập đồng thời; iteration có semantics weakly consistent |
+| `HashMap` | Not guaranteed | Optimized for hash lookups; order can change when internal structure resizes or mutates |
+| `LinkedHashMap` | Insertion order or access order depending on configuration | Can preserve insertion order; incurs extra entry-linking overhead |
+| `TreeMap` | By comparator or natural ordering of keys | Maintains key order; lookup/update typically O(log n) |
+| `ConcurrentHashMap` | Not guaranteed | Supports concurrent access; iteration has weakly consistent semantics |
 
-Không nên suy luận thứ tự từ một lần chạy. Một HashMap có thể tình cờ trả về cùng thứ tự trong nhiều lần test, nhưng điều đó không tạo ra cam kết cho ứng dụng.
+Do not infer ordering guarantees from a single run. A `HashMap` may happen to return the same order across multiple tests, but that creates no contract for the application.
 
-LinkedHashMap có thể giữ thứ tự chèn, nhưng chỉ khi chính Map được dùng và dữ liệu được thêm theo đúng trình tự mong muốn. Nếu adapter thay đổi implementation hoặc dữ liệu được nạp từ nguồn khác, ứng dụng vẫn cần xác định rõ contract thứ tự.
+`LinkedHashMap` can preserve insertion order, but only when that exact Map is used and data is added in the desired sequence. If the adapter swaps implementations or data is loaded from another source, the application still needs an explicit ordering contract.
 
-TreeMap sắp xếp theo key, không tự động sắp xếp theo property của entity như createdAt hoặc name.
+`TreeMap` sorts by key, not automatically by an entity property like `createdAt` or `name`.
 
-## 3. Không dùng vị trí trong findAll làm quy tắc nghiệp vụ
+## 3. Do Not Use Position in findAll as a Business Rule
 
-Các thao tác như sau dễ tạo lỗi:
+Operations like the following are error-prone:
 
 ```java
 Iterable<Customer> customers = customerRepository.findAll();
@@ -116,16 +116,16 @@ Iterable<Customer> customers = customerRepository.findAll();
 Customer first = customers.iterator().next();
 ```
 
-Đoạn code không chứng minh first là bản ghi mới nhất. Tương tự, không nên dùng phần tử cuối cùng để suy ra bản ghi cũ nhất hoặc chọn một entity đại diện theo thứ tự Map.
+This snippet does not prove `first` is the newest record. Similarly, do not use the last element to infer the oldest record or pick a representative entity by Map order.
 
-Nếu nghiệp vụ cần thứ tự, hãy diễn đạt thứ tự đó bằng dữ liệu:
+If business logic requires ordering, express that ordering using data:
 
-- Thời điểm tạo hoặc cập nhật.
-- Priority hoặc rank.
-- Sequence number do ứng dụng quản lý.
-- ID dùng làm tie-breaker khi hai giá trị chính bằng nhau.
+- Creation or update timestamp.
+- Priority or rank.
+- Application-managed sequence number.
+- ID used as a tie-breaker when two primary values are equal.
 
-Ví dụ sort theo tên giảm dần, rồi theo ID để có kết quả ổn định:
+Example sorting by name descending, then by ID for a deterministic result:
 
 ```java
 import java.util.Comparator;
@@ -143,13 +143,13 @@ List<Customer> nameDescending =
                 .collect(Collectors.toList());
 ```
 
-Ví dụ sử dụng property name đã có trong entity. Nếu hai entity có cùng tên, ID đóng vai trò tie-breaker để thứ tự tổng thể xác định. Khi dữ liệu lớn, sort toàn bộ kết quả trong heap có thể tốn bộ nhớ; hãy dùng backend có sort/index phù hợp hoặc pagination có thứ tự ổn định.
+The example uses the `name` property already on the entity. If two entities share the same name, the ID acts as a tie-breaker so the overall order is deterministic. For large datasets, sorting all results on the heap can consume significant memory; use a backend with proper sorting/indexing or pagination with a stable order.
 
-## 4. Thứ tự key khác thứ tự entity
+## 4. Key Order Differs from Entity Order
 
-Map có thể sắp xếp theo key nhưng điều đó không có nghĩa entity được sắp xếp theo thuộc tính nghiệp vụ.
+A Map can sort by key, which does not mean entities are sorted by a business property.
 
-Ví dụ TreeMap với key là ID chuỗi sẽ sắp xếp theo thứ tự từ điển của ID:
+For example, a `TreeMap` with string IDs as keys sorts lexicographically by ID:
 
 ```java
 import java.util.Map;
@@ -161,34 +161,34 @@ customers.put("cus-10", customer10);
 customers.put("cus-2", customer2);
 ```
 
-Thứ tự key từ điển có thể là cus-10 trước cus-2, không phải thứ tự số mà con người mong đợi. Nếu cần sort theo thời gian hoặc priority, hãy dùng comparator trên property tương ứng.
+Lexicographical key order can put `cus-10` before `cus-2`, rather than the numeric order humans expect. If you need sorting by timestamp or priority, use a comparator on the corresponding property.
 
-Đừng tái sử dụng ID như một sequence thời gian trừ khi định dạng ID có semantics và quy tắc so sánh được thiết kế rõ ràng.
+Do not repurpose IDs as a time sequence unless the ID format has explicitly designed ordering semantics and comparison rules.
 
-## 5. Query engine và adapter có thể ảnh hưởng thứ tự trả về
+## 5. Query Engine and Adapter Can Affect Returned Order
 
-Spring Data KeyValue sử dụng query engine để đánh giá điều kiện và adapter để truy cập dữ liệu. Kết quả trả về phụ thuộc cách implementation lấy và duyệt các entry.
+Spring Data KeyValue uses a query engine to evaluate conditions and an adapter to access data. Returned results depend on how the implementation retrieves and iterates over entries.
 
-Một query theo thuộc tính có thể duyệt các giá trị trong keyspace rồi thêm entity phù hợp vào collection kết quả. Nếu nguồn là Map không cam kết thứ tự, kết quả scan cũng không nên được coi là có thứ tự ổn định.
+A property query may iterate over values in a keyspace and add matching entities to a result collection. If the underlying Map does not guarantee order, scan results should not be treated as having a stable order either.
 
 ```mermaid
 flowchart TD
     A["Repository / KeyValueTemplate"]
     B["QueryEngine"]
     C["KeyValueAdapter"]
-    D["Map của keyspace"]
-    E["Iteration qua entries/values"]
-    F["Tập entity phù hợp"]
-    G["Sort rõ ràng nếu được yêu cầu"]
+    D["Keyspace Map"]
+    E["Iteration over entries/values"]
+    F["Matching entity set"]
+    G["Explicit sort if requested"]
 
     A --> B --> C --> D --> E --> F --> G
 ```
 
-Ngay cả khi adapter hiện tại dùng LinkedHashMap, không nên để logic nghiệp vụ phụ thuộc vào insertion order nếu repository API không cam kết điều đó. Một adapter khác hoặc một lần thay đổi cách nạp dữ liệu có thể làm thứ tự khác đi.
+Even if the current adapter uses `LinkedHashMap`, business logic should not depend on insertion order when the repository API does not guarantee it. A different adapter or a change in how data is loaded can alter the order.
 
-## 6. Aliasing: nhiều tham chiếu cùng trỏ tới một object
+## 6. Aliasing: Multiple References Pointing to One Object
 
-Java luôn truyền tham số theo giá trị; với object, giá trị được truyền là một bản sao của tham chiếu. Khi gán cùng một tham chiếu vào biến khác hoặc đưa object vào nhiều collection, các biến có thể cùng trỏ tới một instance:
+Java always passes parameters by value; for objects, the value passed is a copy of the reference. Assigning the same reference to another variable or putting the object into multiple collections causes variables to point to the same instance:
 
 ```java
 Customer original = new Customer("cus-001", "An", "ACTIVE");
@@ -197,9 +197,9 @@ Customer alias = original;
 System.out.println(original == alias); // true
 ```
 
-Thay đổi object thông qua alias cũng được nhìn thấy qua original, vì cả hai cùng trỏ tới một instance.
+Mutating the object through `alias` is also visible through `original`, because both point to the same instance.
 
-Điều này khác với việc tạo object mới có cùng dữ liệu:
+This differs from creating a new object with the same data:
 
 ```java
 Customer copy = new Customer(
@@ -211,11 +211,11 @@ Customer copy = new Customer(
 System.out.println(original == copy); // false
 ```
 
-Hai object có thể có cùng giá trị field nhưng không phải cùng identity. Khi điều tra vấn đề, cần phân biệt equality theo dữ liệu và identity theo tham chiếu.
+Two objects can have identical field values without having the same identity. When investigating issues, distinguish value equality from reference identity.
 
-## 7. Shared mutable object trong entity
+## 7. Shared Mutable Objects Inside Entities
 
-Một entity có thể chứa collection mutable:
+An entity may hold a mutable collection:
 
 ```java
 import java.util.List;
@@ -236,7 +236,7 @@ public class UserProfile {
 }
 ```
 
-Nếu nhiều entity dùng chung một List:
+If multiple entities share the same `List`:
 
 ```java
 import java.util.ArrayList;
@@ -254,13 +254,13 @@ UserProfile bob =
 sharedPermissions.add("WRITE");
 ```
 
-Cả alice và bob đều nhìn thấy WRITE. Nếu entity được lưu vào Map adapter mà object graph vẫn giữ chung List, thay đổi có thể xuất hiện khi đọc lại entity khác.
+Both `alice` and `bob` see `WRITE`. If entities are saved to the Map adapter while their object graphs still share the `List`, mutations can appear when reading back another entity.
 
-Để tránh aliasing ngoài ý muốn, hãy tạo collection riêng cho mỗi entity hoặc sao chép tại ranh giới constructor/accessor.
+To prevent unintended aliasing, create a separate collection per entity or copy at the constructor/accessor boundary.
 
-## 8. Defensive copy khi nhận collection
+## 8. Defensive Copy When Accepting Collections
 
-Một cách đơn giản là sao chép collection khi nhận vào:
+A simple approach is to copy collections when receiving them:
 
 ```java
 import java.util.ArrayList;
@@ -282,17 +282,17 @@ public class UserProfile {
 }
 ```
 
-Constructor tạo List riêng để object bên ngoài không còn giữ cùng collection mutable. Getter trả về immutable snapshot để caller không sửa trực tiếp state nội bộ.
+The constructor creates its own `List` so external objects no longer hold the same mutable collection. The getter returns an immutable snapshot so callers cannot mutate internal state directly.
 
-List.copyOf tạo collection không thể thay đổi qua reference trả về, nhưng đây là **shallow copy**. Nếu phần tử bên trong là object mutable, các phần tử đó vẫn có thể được chia sẻ. Với object graph lồng nhau, cần copy sâu hoặc dùng value object immutable.
+`List.copyOf` creates a collection that cannot be modified via the returned reference, but it is a **shallow copy**. If the elements inside are mutable objects, those elements can still be shared. For nested object graphs, you need deep copies or immutable value objects.
 
-Một lựa chọn khác là dùng collection immutable xuyên suốt vòng đời entity, cập nhật bằng cách tạo instance mới thay vì mutate collection cũ.
+Another option is to use immutable collections throughout the entity's lifecycle, updating by creating new instances instead of mutating old collections.
 
-## 9. Defensive copy khi lưu và khi đọc
+## 9. Defensive Copy on Save and on Read
 
-Ngay cả khi constructor đã copy collection, adapter hoặc converter vẫn cần được kiểm tra để xác định dữ liệu được copy ở thời điểm save/find hay không.
+Even when constructors copy collections, you still need to check the adapter or converter to see whether data is copied during save/find.
 
-Một phép thử đơn giản:
+A simple test:
 
 ```java
 Customer customer = new Customer("cus-001", "An", "ACTIVE");
@@ -307,18 +307,18 @@ Customer loaded = customerRepository.findById("cus-001")
 System.out.println(loaded.getName());
 ```
 
-Kết quả phụ thuộc cách adapter và conversion xử lý object:
+The outcome depends on how the adapter and conversion handle objects:
 
-- Nếu adapter giữ trực tiếp cùng instance, thay đổi sau save có thể xuất hiện khi find.
-- Nếu converter tạo representation hoặc copy khác, thay đổi trên instance bên ngoài có thể không ảnh hưởng dữ liệu đã lưu.
-- Nếu find trả về cùng instance đang được giữ, mutate object vừa đọc có thể thay đổi state trong Map.
-- Nếu find tạo object mới, mutate object đọc ra có thể không ảnh hưởng entry đã lưu.
+- If the adapter keeps the exact same instance directly, mutations after `save` can appear on `find`.
+- If the converter builds another representation or copy, mutating the external instance may not affect stored data.
+- If `find` returns the same stored instance, mutating the returned object can alter state inside the Map.
+- If `find` creates a new object, mutating the returned object may not affect the stored entry.
 
-Không nên dựa vào một trong các behavior này nếu contract của adapter không bảo đảm. Hãy kiểm tra bằng test trên đúng adapter, converter và phiên bản đang chạy.
+Do not rely on either behavior unless the adapter's contract guarantees it. Verify via tests on the exact adapter, converter, and version in use.
 
-## 10. Copy nông và copy sâu
+## 10. Shallow Copy vs. Deep Copy
 
-Copy nông chỉ tạo object/container mới nhưng vẫn chia sẻ các object con:
+A shallow copy creates only a new container/outer object while still sharing child objects:
 
 ```java
 import java.util.ArrayList;
@@ -327,9 +327,9 @@ import java.util.List;
 List<Address> copied = new ArrayList<>(addresses);
 ```
 
-Nếu Address mutable, sửa một Address trong copied có thể được nhìn thấy ở collection gốc.
+If `Address` is mutable, modifying an `Address` in `copied` can be seen in the original collection.
 
-Copy sâu tạo bản sao độc lập cho các object mutable lồng nhau:
+A deep copy creates independent copies for nested mutable objects:
 
 ```java
 import java.util.ArrayList;
@@ -344,66 +344,66 @@ List<Address> copied = addresses.stream()
         .collect(Collectors.toCollection(ArrayList::new));
 ```
 
-Ví dụ này cần Address có constructor tương ứng. Với object graph phức tạp, hãy dùng copy constructor, factory chuyên biệt hoặc mapping layer rõ ràng. Tránh serialize rồi deserialize để copy sâu một cách tùy tiện vì chi phí và semantics có thể khó kiểm soát.
+This example requires `Address` to have a matching constructor. For complex object graphs, use copy constructors, dedicated factories, or an explicit mapping layer. Avoid casually serializing and deserializing to deep-copy because the cost and semantics can be hard to control.
 
-Nếu toàn bộ nested value object immutable, shallow copy của collection thường đã đủ vì không thể mutate phần tử thông qua reference.
+If all nested value objects are immutable, a shallow copy of the collection is usually sufficient because elements cannot be mutated through references.
 
-## 11. Tham chiếu dùng chung giữa các lần đọc và ghi
+## 11. Shared References Across Reads and Writes
 
-| Tình huống | Rủi ro | Cách kiểm soát |
+| Situation | Risk | Control |
 |---|---|---|
-| Cùng entity instance được lưu ở nhiều nơi | Một nơi mutate làm nơi khác thấy thay đổi | Dùng immutable entity hoặc copy tại boundary |
-| Nhiều entity dùng chung một List | Thay đổi collection ảnh hưởng nhiều entity | Tạo collection riêng hoặc copy |
-| find trả lại cùng instance đang lưu | Caller mutate làm thay đổi dữ liệu trong adapter | Trả snapshot/copy hoặc cấm mutate |
-| Cache giữ cùng entity với repository | Cache và store thay đổi cùng nhau ngoài dự kiến | Cache immutable DTO hoặc bản sao |
-| Event chứa entity mutable | Listener sau có thể thấy state đã đổi sau lúc publish | Publish immutable snapshot |
-| Async task giữ entity reference | Task chạy muộn và đọc state đã bị mutate | Truyền ID hoặc immutable payload |
+| Same entity instance stored in multiple places | Mutating in one place causes changes to show elsewhere | Use immutable entities or copy at boundaries |
+| Multiple entities share one `List` | Mutating the collection affects multiple entities | Create separate collections or copy |
+| `find` returns the same stored instance | Caller mutation changes data inside the adapter | Return snapshots/copies or forbid mutation |
+| Cache holds the same entity as repository | Cache and store mutate together unexpectedly | Cache immutable DTOs or copies |
+| Event contains mutable entity | Later listener sees state mutated after publish | Publish immutable snapshots |
+| Async task holds entity reference | Task runs late and reads mutated state | Pass IDs or immutable payloads |
 
-Event là một trường hợp dễ bị bỏ qua. Nếu service publish event chứa entity mutable rồi tiếp tục thay đổi entity trước khi listener bất đồng bộ xử lý, listener có thể nhìn thấy trạng thái mới thay vì snapshot tại thời điểm phát event.
+Events are an easy case to overlook. If a service publishes an event containing a mutable entity and then keeps mutating the entity before an async listener processes it, the listener can see the newer state rather than a snapshot at publish time.
 
-## 12. Map và truy cập đồng thời
+## 12. Maps and Concurrent Access
 
-HashMap và LinkedHashMap không an toàn cho concurrent structural modification nếu nhiều thread truy cập và sửa mà không có đồng bộ thích hợp.
+`HashMap` and `LinkedHashMap` are not safe for concurrent structural modifications if multiple threads access and modify them without proper synchronization.
 
-ConcurrentHashMap hỗ trợ truy cập đồng thời tốt hơn cho từng thao tác, nhưng không biến một chuỗi nhiều thao tác thành transaction. Iteration của nó là weakly consistent: iterator có thể phản ánh một phần thay đổi đồng thời và không đại diện cho một snapshot nguyên tử của toàn Map.
+`ConcurrentHashMap` supports concurrent access better for individual operations, but does not turn a sequence of multiple operations into a transaction. Its iteration is weakly consistent: iterators may reflect partial concurrent modifications and do not represent an atomic snapshot of the entire Map.
 
-Do đó:
+Therefore:
 
-- Không dùng HashMap chia sẻ giữa nhiều thread nếu không có cơ chế đồng bộ.
-- Không coi ConcurrentHashMap là transaction manager.
-- Không assume iteration nhìn thấy toàn bộ thay đổi tại một thời điểm duy nhất.
-- Tránh mutate entity trong khi query engine đang duyệt dữ liệu.
-- Dùng immutable snapshot hoặc lock/transaction phù hợp khi cần đọc nhất quán.
+- Do not share a `HashMap` across multiple threads without synchronization.
+- Do not treat `ConcurrentHashMap` as a transaction manager.
+- Do not assume iteration sees all changes at a single point in time.
+- Avoid mutating entities while the query engine is iterating over data.
+- Use immutable snapshots or appropriate locks/transactions when consistent reads are required.
 
-Nếu adapter tự quản lý concurrency, hãy dùng contract và implementation của adapter đó. Không nên thay đổi backing Map trong lúc adapter đang hoạt động nếu API không cho phép.
+If the adapter manages concurrency itself, follow that adapter's contract and implementation. Do not mutate the backing Map while the adapter is active unless the API permits it.
 
-## 13. Chẩn đoán thứ tự Map không ổn định
+## 13. Diagnosing Unstable Map Ordering
 
-Khi kết quả query thay đổi thứ tự, hãy kiểm tra theo trình tự:
+When query results change order, check in sequence:
 
-1. Xác định method trả về Iterable, List hay Page và contract có quy định sort không.
-2. Xác định code đang dựa vào first/last/index của collection ở đâu.
-3. Xác định backing Map implementation thực tế nếu có thể quan sát qua cấu hình adapter.
-4. So sánh kết quả sau khi nạp cùng dataset theo thứ tự khác nhau.
-5. Kiểm tra có sort explicit hay chỉ vô tình nhận được một iteration order.
-6. Kiểm tra query engine có materialize collection trung gian không.
-7. Xác minh các test có phụ thuộc thứ tự mà không khai báo comparator hay không.
+1. Identify whether the method returns `Iterable`, `List`, or `Page`, and whether the contract specifies sorting.
+2. Locate where the code relies on first/last/index of the collection.
+3. Identify the actual backing Map implementation if observable from adapter configuration.
+4. Compare results after loading the same dataset in different orders.
+5. Check whether an explicit sort exists or if you only accidentally observed one iteration order.
+6. Check whether the query engine materializes an intermediate collection.
+7. Verify whether tests depend on order without declaring a comparator.
 
-Không nên chỉ chạy lại test nhiều lần rồi kết luận đã ổn định. Test phải cố tình thay đổi thứ tự insert hoặc dùng dataset có key phân bố khác để phát hiện giả định ẩn.
+Do not simply re-run tests multiple times and conclude ordering is stable. Tests must intentionally vary insertion order or use datasets with different key distributions to uncover hidden assumptions.
 
-## 14. Chẩn đoán object aliasing
+## 14. Diagnosing Object Aliasing
 
-Khi dữ liệu thay đổi mà không có lệnh save tương ứng, hãy kiểm tra identity và object graph:
+When data changes without a corresponding save command, inspect identity and the object graph:
 
-- So sánh hai reference bằng == khi cần xác định có cùng instance không.
-- Dùng System.identityHashCode() như một tín hiệu chẩn đoán bổ trợ, không coi nó là định danh duy nhất.
-- Mutate object sau save rồi đọc lại để xác định adapter/converter giữ reference hay copy.
-- Mutate object trả về từ find rồi đọc lại lần nữa.
-- Tạo hai entity với cùng collection đầu vào và mutate collection đó.
-- Kiểm tra getter có trả trực tiếp mutable collection nội bộ không.
-- Kiểm tra event/cache/async task có giữ entity gốc hay snapshot.
+- Compare two references with `==` when determining whether they are the exact same instance.
+- Use `System.identityHashCode()` as a supplementary diagnostic signal, without treating it as a unique identifier.
+- Mutate the object after `save` and read it back to see whether the adapter/converter keeps the reference or copies it.
+- Mutate the object returned from `find` and read it back again.
+- Construct two entities with the same input collection and mutate that collection.
+- Check whether getters directly return internal mutable collections.
+- Check whether events/caches/async tasks retain the original entity or a snapshot.
 
-Ví dụ log identity:
+Example identity logging:
 
 ```java
 System.out.println(
@@ -419,24 +419,24 @@ System.out.println(
 );
 ```
 
-Không log toàn bộ entity nếu chứa thông tin cá nhân hoặc dữ liệu bí mật. Chỉ ghi ID giả lập, type, identity signal và thông tin cần thiết để chẩn đoán.
+Do not log the entire entity if it contains personal data or confidential information. Log only synthetic IDs, types, identity signals, and the details needed for diagnosis.
 
-## 15. Nâng cấp code để kết quả có tính xác định
+## 15. Upgrading Code for Deterministic Results
 
-Một số thay đổi thường đem lại hiệu quả:
+Several changes commonly yield immediate improvements:
 
-1. Không dùng vị trí trong kết quả findAll làm thứ tự nghiệp vụ.
-2. Sort explicit bằng comparator dựa trên property và tie-breaker ổn định.
-3. Dùng immutable value object cho dữ liệu lồng nhau khi phù hợp.
-4. Copy collection tại constructor và không expose mutable state.
-5. Tạo snapshot event thay vì publish entity mutable.
-6. Chỉ truyền ID hoặc DTO nhỏ vào async task khi không cần entity đầy đủ.
-7. Xác định adapter/converter có copy hay giữ reference bằng test.
-8. Tránh thay backing Map khi adapter đang hoạt động.
-9. Dùng cơ chế đồng bộ hoặc backend hỗ trợ transaction khi có concurrent update.
-10. Nếu cần thứ tự bền vững và truy vấn lớn, chuyển sang backend có sorting/index semantics rõ ràng.
+1. Never use position in `findAll` results as a business ordering rule.
+2. Sort explicitly using a comparator on properties with a stable tie-breaker.
+3. Use immutable value objects for nested data where appropriate.
+4. Copy collections in constructors and avoid exposing mutable state.
+5. Create event snapshots instead of publishing mutable entities.
+6. Pass only IDs or small DTOs to async tasks when the full entity is not needed.
+7. Verify with tests whether the adapter/converter copies or retains references.
+8. Avoid mutating the backing Map while the adapter is running.
+9. Use synchronization or a transaction-capable backend when concurrent updates occur.
+10. If durable ordering and large queries are required, move to a backend with explicit sorting/indexing semantics.
 
-Ví dụ comparator ổn định:
+Example of a stable comparator:
 
 ```java
 import java.util.Comparator;
@@ -446,11 +446,11 @@ Comparator<Customer> byStatusThenId =
                 .thenComparing(Customer::getId);
 ```
 
-Comparator phải xử lý null theo quy tắc nghiệp vụ nếu property có thể null. Nếu có nhiều entity cùng status, ID tạo thứ tự phụ xác định.
+The comparator must handle nulls according to business rules if properties can be null. When multiple entities share the same status, the ID provides a deterministic secondary ordering.
 
-## 16. Kiểm thử thứ tự và aliasing
+## 16. Testing Ordering and Aliasing
 
-Test không nên giả định thứ tự trả về nếu repository không cam kết. Với dữ liệu không yêu cầu order, so sánh tập kết quả thay vì so sánh vị trí:
+Tests should not assume return order unless the repository guarantees it. For unordered data, compare result sets rather than positions:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -467,7 +467,7 @@ Set<String> actualIds = StreamSupport
 assertEquals(Set.of("cus-001", "cus-002"), actualIds);
 ```
 
-Nếu nghiệp vụ yêu cầu order, sort trước khi assert:
+If business logic requires order, sort before asserting:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -486,51 +486,51 @@ List<String> actualIds = StreamSupport
 assertEquals(List.of("cus-001", "cus-002"), actualIds);
 ```
 
-Với aliasing, test cả hai hướng: thay đổi object đầu vào sau save và thay đổi object đọc ra sau find. Kiểm tra xem entity trong adapter có đổi theo không; kết quả mong đợi phải được xác định theo contract mà ứng dụng chọn.
+For aliasing, test both directions: mutating the input object after `save` and mutating the object returned after `find`. Verify whether the entity inside the adapter changes along with it; expected behavior should match the contract chosen by the application.
 
-Các test hữu ích:
+Useful tests:
 
-| Test | Điều cần xác minh |
+| Test | What to Verify |
 |---|---|
-| Insert cùng dataset theo thứ tự khác nhau | Logic không phụ thuộc Map iteration |
-| findAll nhiều lần | Không giả định thứ tự nếu contract không quy định |
-| Sort theo property + ID | Kết quả có thứ tự xác định |
-| Mutate entity sau save | Biết adapter có giữ cùng reference không |
-| Mutate entity sau find | Biết object đọc ra có alias với stored value không |
-| Hai entity nhận cùng List đầu vào | Không vô tình chia sẻ mutable collection |
-| Event được xử lý async | Payload phản ánh snapshot mong muốn |
-| Nhiều thread cập nhật | Không có race do cấu trúc Map hoặc entity mutable |
+| Insert same dataset in different orders | Logic does not rely on Map iteration order |
+| Call `findAll` multiple times | No order assumptions if contract specifies none |
+| Sort by property + ID | Results have deterministic order |
+| Mutate entity after `save` | Know whether adapter retains the same reference |
+| Mutate entity after `find` | Know whether returned object aliases stored value |
+| Two entities receive the same input `List` | No accidental sharing of mutable collections |
+| Event processed asynchronously | Payload reflects the intended snapshot |
+| Concurrent updates from multiple threads | No races from Map structure or mutable entities |
 
-## 17. Khi nào cần thay đổi adapter hoặc backend?
+## 17. When Should You Change the Adapter or Backend?
 
-Nếu ứng dụng cần một trong các khả năng sau, Map adapter có thể không còn phù hợp:
+If the application needs any of the following capabilities, the Map adapter may no longer be suitable:
 
-- Thứ tự kết quả được lưu trữ và truy vấn một cách ổn định.
-- Sort, range query hoặc pagination trên tập dữ liệu lớn.
-- Cập nhật đồng thời với transaction hoặc optimistic locking.
-- Secondary index được quản lý bởi backend.
-- Dữ liệu cần persistence, backup và phục hồi.
-- Nhiều instance cần chia sẻ cùng một trạng thái.
+- Persisting and querying result order stably.
+- Sorting, range queries, or pagination over large datasets.
+- Concurrent updates with transactions or optimistic locking.
+- Secondary indexes managed by the backend.
+- Data requiring persistence, backup, and recovery.
+- Multiple instances needing to share the same state.
 
-Một repository API thống nhất không có nghĩa các adapter có semantics giống nhau về order, concurrency, durability hoặc index. Khi nâng cấp backend, hãy kiểm tra lại các giả định này và chạy integration test trên adapter mới.
+A unified repository API does not mean all adapters share the same semantics for ordering, concurrency, durability, or indexing. When upgrading the backend, re-verify these assumptions and run integration tests against the new adapter.
 
-Với `MapKeyValueAdapter`, hãy xác minh backing Map implementation và conversion path đang được cấu hình trong ứng dụng. Đừng suy ra loại Map hoặc copy semantics chỉ từ tên adapter; constructor, converter và phiên bản có thể ảnh hưởng đến chi tiết đó.
+With `MapKeyValueAdapter`, verify the backing Map implementation and conversion path configured in the application. Do not deduce Map type or copy semantics merely from the adapter name; constructors, converters, and versions can affect those details.
 
-Nếu chỉ cần output có thứ tự, sort explicit ở query/service có thể đủ. Nếu cần index và sort hiệu quả ở quy mô lớn, dùng backend có native query/index phù hợp thay vì giữ toàn bộ dữ liệu trong Map.
+If only ordered output is needed, explicit sorting in queries/services may suffice. If efficient indexing and sorting at scale are needed, use a backend with suitable native query/index support rather than keeping all data in a Map.
 
-## 18. Quy trình điều tra và nâng cấp
+## 18. Investigation and Upgrade Workflow
 
-1. Ghi nhận kết quả không ổn định và xác định method query tạo ra kết quả đó.
-2. Kiểm tra code có dùng first/last hoặc vị trí collection như một quy tắc nghiệp vụ không.
-3. Xác định Map implementation và query path thực tế.
-4. Nạp cùng dataset theo nhiều thứ tự để tái hiện vấn đề order.
-5. Kiểm tra identity của entity và collection trước/sau save/find.
-6. Xác định adapter/converter có giữ reference hay tạo bản sao.
-7. Thêm comparator và tie-breaker nếu nghiệp vụ cần thứ tự.
-8. Dùng immutable object hoặc defensive copy để ngăn aliasing không mong muốn.
-9. Kiểm tra concurrency và semantics của backing Map.
-10. Viết regression test cho order, mutation và shared reference.
-11. Đánh giá backend khác nếu cần transaction, sorting, index hoặc durability.
-12. Chạy integration test với đúng adapter sau khi nâng cấp.
+1. Document the unstable results and identify the query method producing them.
+2. Check whether code uses first/last or collection positions as a business rule.
+3. Identify the actual Map implementation and query path.
+4. Load the same dataset in multiple orders to reproduce ordering issues.
+5. Inspect entity and collection identities before and after save/find.
+6. Determine whether the adapter/converter keeps references or creates copies.
+7. Add comparators and tie-breakers if business logic requires order.
+8. Use immutable objects or defensive copies to prevent unwanted aliasing.
+9. Review concurrency and backing Map semantics.
+10. Write regression tests for ordering, mutation, and shared references.
+11. Evaluate another backend if transactions, sorting, indexes, or durability are needed.
+12. Run integration tests against the actual adapter after upgrading.
 
-Kết quả thay đổi do Map order thường bắt nguồn từ giả định về thứ tự mà API không cam kết; thay đổi ngoài ý muốn của entity thường liên quan đến object mutable được chia sẻ qua nhiều tham chiếu. Hãy biểu diễn thứ tự bằng comparator rõ ràng, kiểm soát object graph bằng immutability hoặc defensive copy, và xác minh semantics của adapter/converter bằng test. Cách đó giúp hành vi của Spring Data KeyValue ổn định hơn khi dữ liệu, tải đồng thời hoặc implementation lưu trữ thay đổi.
+Changing results due to Map order usually stem from assuming an ordering contract the API does not provide; unintended entity mutations usually involve mutable objects shared across multiple references. Express ordering via explicit comparators, control object graphs with immutability or defensive copies, and verify adapter/converter semantics with tests. That keeps Spring Data KeyValue behavior stable as data, concurrency load, or storage implementations evolve.

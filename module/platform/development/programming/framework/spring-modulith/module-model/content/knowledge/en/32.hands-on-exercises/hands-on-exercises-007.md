@@ -1,21 +1,21 @@
-# Viết custom ApplicationModuleDetectionStrategy
+# Writing a Custom ApplicationModuleDetectionStrategy
 
-## Mục tiêu thực hành
+## Practice Objectives
 
-Trong bài này, bạn sẽ tạo một chiến lược phát hiện application module theo quy ước package của một ứng dụng Spring Boot. Sau khi hoàn thành, bạn có thể:
+In this exercise, you will create a custom application module detection strategy tailored to a Spring Boot application's package conventions. After completing it, you will be able to:
 
-- Giải thích khi nào quy tắc mặc định của Spring Modulith chưa phù hợp.
-- Viết lớp triển khai ApplicationModuleDetectionStrategy.
-- Chọn đúng package con của package gốc làm module.
-- Đăng ký chiến lược qua spring.modulith.detection-strategy.
-- Kiểm tra danh sách module được phát hiện và chạy ApplicationModules.verify().
-- Phân biệt cấu hình chỉ phục vụ test/tài liệu với cấu hình cần có trong production runtime.
+- Explain when Spring Modulith's default rules are not a good fit.
+- Write a class implementing ApplicationModuleDetectionStrategy.
+- Select the right subpackages of the root package as modules.
+- Register the strategy via spring.modulith.detection-strategy.
+- Verify the list of detected modules and run ApplicationModules.verify().
+- Distinguish configuration used only for tests/documentation from configuration required in production runtime.
 
-Bài thực hành sử dụng một ứng dụng quản lý hoàn tất đơn hàng có các package nghiệp vụ orders, stock và delivery, cùng các package kỹ thuật configuration, bootstrap và observability.
+This hands-on exercise uses an order fulfillment application with business packages orders, stock, and delivery, alongside technical packages configuration, bootstrap, and observability.
 
-## Tình huống và cấu trúc ban đầu
+## Scenario and Initial Structure
 
-Giả sử lớp Spring Boot application nằm tại com.acme.fulfillment. Cấu trúc package hiện tại:
+Assume the Spring Boot application class sits at com.acme.fulfillment. Current package structure:
 
 ~~~text
 com.acme.fulfillment
@@ -37,38 +37,38 @@ com.acme.fulfillment
     └── FulfillmentMetrics.java
 ~~~
 
-Theo mặc định, Spring Modulith xem các package con trực tiếp của package gốc là application module. Với cấu trúc này, configuration, bootstrap và observability cũng có thể được phát hiện như module, dù nhóm chỉ muốn quản lý ranh giới nghiệp vụ của orders, stock và delivery.
+By default, Spring Modulith treats direct subpackages of the root package as application modules. With this layout, configuration, bootstrap, and observability could also be detected as modules, even though the team only wants to govern the business boundaries of orders, stock, and delivery.
 
-Ta cần một quy tắc cụ thể:
+We need a concrete rule:
 
-- Chỉ orders, stock và delivery là module nghiệp vụ.
-- Các package kỹ thuật không trở thành module độc lập.
-- Package con như orders.internal vẫn thuộc module orders, không được phát hiện thành module cấp cao riêng.
+- Only orders, stock, and delivery are business modules.
+- Technical packages do not become standalone modules.
+- Subpackages such as orders.internal still belong to orders and are not detected as separate top-level modules.
 
-Custom ApplicationModuleDetectionStrategy cho phép triển khai quy tắc này.
+A custom ApplicationModuleDetectionStrategy lets you implement this rule.
 
-## Bước 1: Xác định package gốc và quy ước phát hiện
+## Step 1: Identifying the Root Package and Detection Convention
 
-Package gốc là package chứa lớp được đánh dấu @SpringBootApplication. Trong ví dụ, đó là com.acme.fulfillment.
+The root package is the package containing the class annotated with @SpringBootApplication. In this example, that is com.acme.fulfillment.
 
-Chiến lược sẽ nhận một JavaPackage đại diện cho package gốc, duyệt các package con trực tiếp và chỉ giữ lại những package có tên cục bộ nằm trong danh sách module nghiệp vụ.
+The strategy receives a JavaPackage representing the root package, iterates over its direct subpackages, and retains only those whose local name appears in the business module list.
 
-| Package con trực tiếp | Local name | Kết quả |
+| Direct subpackage | Local name | Result |
 |---|---|---|
-| com.acme.fulfillment.orders | orders | Phát hiện module |
-| com.acme.fulfillment.stock | stock | Phát hiện module |
-| com.acme.fulfillment.delivery | delivery | Phát hiện module |
-| com.acme.fulfillment.configuration | configuration | Bỏ qua |
-| com.acme.fulfillment.bootstrap | bootstrap | Bỏ qua |
-| com.acme.fulfillment.observability | observability | Bỏ qua |
+| com.acme.fulfillment.orders | orders | Detected as module |
+| com.acme.fulfillment.stock | stock | Detected as module |
+| com.acme.fulfillment.delivery | delivery | Detected as module |
+| com.acme.fulfillment.configuration | configuration | Ignored |
+| com.acme.fulfillment.bootstrap | bootstrap | Ignored |
+| com.acme.fulfillment.observability | observability | Ignored |
 
-Dùng local name giúp chiến lược không phải ghép hoặc so sánh toàn bộ tên package ở nhiều vị trí. Tuy nhiên, quy tắc này giả định các module nghiệp vụ đều là package con trực tiếp của package gốc.
+Using the local name avoids concatenating or comparing full package names in multiple places. However, this rule assumes that business modules are always direct subpackages of the root package.
 
-Nếu dự án đặt module ở nhiều root package khác nhau hoặc có nested module, hãy xác định rõ quy ước trước khi viết strategy. Một chiến lược chọn package con trực tiếp không tự động phát hiện mọi module nằm sâu trong cây package.
+If a project places modules across multiple root packages or has nested modules, define the convention clearly before writing the strategy. A strategy selecting direct subpackages will not automatically discover modules nested deeper in the package tree.
 
-## Bước 2: Tạo lớp chiến lược tùy chỉnh
+## Step 2: Creating the Custom Strategy Class
 
-Tạo file BusinessModuleDetectionStrategy.java. Nếu chiến lược chỉ phục vụ kiểm chứng kiến trúc và tạo tài liệu trong test, đặt file tại src/test/java. Ví dụ:
+Create BusinessModuleDetectionStrategy.java. If the strategy only serves architecture verification and documentation generation in tests, place the file in src/test/java. For example:
 
 ~~~text
 src/test/java
@@ -76,7 +76,7 @@ src/test/java
     └── BusinessModuleDetectionStrategy.java
 ~~~
 
-Nội dung lớp:
+Class contents:
 
 ~~~java
 package com.acme.fulfillment.architecture;
@@ -105,33 +105,33 @@ public class BusinessModuleDetectionStrategy
 }
 ~~~
 
-Có ba phần quan trọng:
+There are three key parts:
 
-1. MODULE_NAMES là danh sách các package được phép trở thành module.
-2. getDirectSubPackages() lấy các package con trực tiếp của package gốc.
-3. getLocalName() trả về tên đoạn cuối của package, ví dụ orders hoặc stock.
+1. MODULE_NAMES lists the packages permitted to become modules.
+2. getDirectSubPackages() retrieves direct subpackages of the root package.
+3. getLocalName() returns the trailing segment name of the package, such as orders or stock.
 
-Phương thức trả về Stream<JavaPackage>, đúng với hợp đồng của ApplicationModuleDetectionStrategy. Spring Modulith dùng các package được trả về làm module base package.
+The method returns Stream<JavaPackage>, matching the contract of ApplicationModuleDetectionStrategy. Spring Modulith uses the returned packages as module base packages.
 
-Không trả về package gốc, package kỹ thuật hoặc package con nội bộ như orders.internal. Nếu trả về cả orders và orders.internal, bạn có thể vô tình tạo cấu trúc module lồng nhau ngoài chủ đích.
+Do not return the root package, technical packages, or internal subpackages like orders.internal. Returning both orders and orders.internal can unintentionally create nested module structures.
 
-## Bước 3: Đăng ký strategy bằng application.properties
+## Step 3: Registering the Strategy via application.properties
 
-Tạo hoặc cập nhật file src/test/resources/application.properties:
+Create or update src/test/resources/application.properties:
 
 ~~~properties
 spring.modulith.detection-strategy=com.acme.fulfillment.architecture.BusinessModuleDetectionStrategy
 ~~~
 
-Giá trị phải là tên đầy đủ của lớp, gồm package và tên class. Lớp strategy phải có trên test classpath khi bài kiểm chứng chạy.
+The value must be the fully qualified class name, including package and class name. The strategy class must be on the test classpath when verification runs.
 
-Spring Modulith nhận diện các giá trị strategy dựng sẵn như direct-subpackages và explicitly-annotated. Nếu giá trị cấu hình không phải tên của strategy dựng sẵn, Spring Modulith diễn giải nó như tên lớp triển khai tùy chỉnh.
+Spring Modulith recognizes built-in strategy values like direct-subpackages and explicitly-annotated. If the configured value is not a built-in strategy name, Spring Modulith interprets it as the class name of a custom implementation.
 
-Không khai báo tên class ngắn như BusinessModuleDetectionStrategy nếu class nằm trong package architecture. Tên đầy đủ giúp Spring Modulith tìm đúng lớp khi khởi tạo.
+Do not specify a short class name like BusinessModuleDetectionStrategy when the class lives in the architecture package. The fully qualified name ensures Spring Modulith finds the right class during initialization.
 
-## Bước 4: Viết test kiểm tra kết quả phát hiện
+## Step 4: Writing Tests to Verify Detection Results
 
-Tạo bài test trong package gốc để mô hình được tạo từ đúng lớp ứng dụng:
+Create a test in the root package so the model is built from the right application class:
 
 ~~~text
 src/test/java
@@ -139,7 +139,7 @@ src/test/java
     └── ModularityDetectionTests.java
 ~~~
 
-Nội dung test:
+Test contents:
 
 ~~~java
 package com.acme.fulfillment;
@@ -168,36 +168,36 @@ class ModularityDetectionTests {
 }
 ~~~
 
-Các assertion kiểm tra cả hai phía:
+The assertions check both sides:
 
-- Module nghiệp vụ phải được phát hiện.
-- Package kỹ thuật phải không xuất hiện như application module.
+- Business modules must be detected.
+- Technical packages must not appear as application modules.
 
-Cuối cùng, verify() kiểm tra các quy tắc kiến trúc trên mô hình đã tạo. Nếu strategy chọn sai package, test sẽ giúp phát hiện ngay tại bước xác nhận danh sách module.
+Finally, verify() checks architectural rules against the constructed model. If the strategy selects the wrong packages, the test catches it immediately when verifying the module list.
 
-Có thể in mô hình ra console để quan sát thêm:
+You can also print the model to the console for further inspection:
 
 ~~~java
 var modules = ApplicationModules.of(FulfillmentApplication.class);
 modules.forEach(System.out::println);
 ~~~
 
-Kết quả cần có các module orders, stock và delivery. Không nên chỉ dựa vào số lượng module; hãy kiểm tra tên và base package để phát hiện trường hợp package sai bị chọn thay cho package mong muốn.
+The output should contain orders, stock, and delivery. Do not rely solely on module count; inspect module names and base packages to catch cases where an unintended package was picked instead of an expected one.
 
-## Bước 5: Mở rộng quy tắc khi thêm module mới
+## Step 5: Extending the Rule When Adding a New Module
 
-Giả sử nhóm thêm module returns. Nếu vẫn dùng danh sách tường minh, cần cập nhật strategy:
+Suppose the team adds a returns module. If still using an explicit allowlist, update the strategy:
 
 ~~~java
 private static final Set<String> MODULE_NAMES =
     Set.of("orders", "stock", "delivery", "returns");
 ~~~
 
-Sau đó cập nhật test để xác nhận returns được phát hiện.
+Then update the test to confirm returns is detected.
 
-Cách dùng danh sách tường minh phù hợp khi số module ít và nhóm muốn kiểm soát chính xác module nào được đưa vào mô hình. Đổi lại, mỗi lần thêm module phải cập nhật strategy và test tương ứng.
+Using an explicit list works well when the number of modules is small and the team wants strict control over which modules enter the model. The trade-off is having to update the strategy and test each time a module is added.
 
-Nếu tổ chức có quy ước package ổn định, có thể dùng quy tắc đặt tên. Ví dụ, tất cả module nghiệp vụ nằm trong package con trực tiếp có tên bắt đầu bằng business:
+If the organization follows a stable package naming convention, you can use a naming rule instead. For example, all business modules live in direct subpackages whose names start with business:
 
 ~~~java
 return rootPackage.getDirectSubPackages().stream()
@@ -206,36 +206,36 @@ return rootPackage.getDirectSubPackages().stream()
     );
 ~~~
 
-Với cách này, nhóm có thể đặt package như businessOrders hoặc businessInventory. Tuy nhiên, tên package cần được thống nhất trong toàn bộ dự án. Một quy tắc quá rộng có thể đưa nhầm package kỹ thuật vào mô hình.
+With this approach, the team can name packages like businessOrders or businessInventory. However, package naming must remain consistent across the project. An overly broad rule could accidentally pull technical packages into the model.
 
-Không dùng naming convention chỉ để giảm vài dòng cấu hình nếu danh sách module có thể thay đổi không kiểm soát. Hãy chọn quy tắc dễ giải thích, có test xác nhận và phù hợp với cách tổ chức mã nguồn.
+Do not adopt a naming convention just to save a few lines of configuration if the module list may evolve unpredictably. Pick a rule that is easy to explain, covered by tests, and aligned with how the codebase is organized.
 
-## Bước 6: So sánh với strategy dựng sẵn
+## Step 6: Comparing with Built-in Strategies
 
-Trước khi duy trì custom strategy, hãy xác nhận các strategy có sẵn không đáp ứng được yêu cầu.
+Before maintaining a custom strategy, verify that the built-in strategies cannot meet your needs.
 
-| Strategy | Cách chọn module | Trường hợp sử dụng |
+| Strategy | Module selection approach | When to use |
 |---|---|---|
-| direct-subpackages | Chọn tất cả package con trực tiếp | Package gốc chỉ chứa các module |
-| explicitly-annotated | Chỉ chọn package được đánh dấu @ApplicationModule hoặc jMolecules @Module | Nhóm muốn khai báo module ngay tại package |
-| Custom strategy | Chọn package bằng naming convention hoặc logic riêng | Cấu trúc dự án cần quy tắc đặc thù |
+| direct-subpackages | Selects all direct subpackages | Root package contains only modules |
+| explicitly-annotated | Selects only packages annotated with @ApplicationModule or jMolecules @Module | Team wants to declare modules directly on packages |
+| Custom strategy | Selects packages via naming conventions or custom logic | Project structure requires bespoke rules |
 
-Nếu package gốc chỉ có orders, stock và delivery, strategy mặc định thường đã đủ. Nếu nhóm muốn chọn module theo annotation, explicitly-annotated có thể phù hợp hơn. Chỉ duy trì custom strategy khi có quy tắc riêng mà hai lựa chọn dựng sẵn không biểu đạt được.
+If the root package contains only orders, stock, and delivery, the default strategy is usually sufficient. If the team prefers declaring modules with annotations, explicitly-annotated may fit better. Maintain a custom strategy only when you have specific rules that neither built-in option can express.
 
-Custom strategy cũng có thể override detectNamedInterfaces() để tùy chỉnh việc phát hiện named interface bên trong từng module. Đó là một trách nhiệm khác với việc chọn module base package. Trong bài thực hành này, ta chỉ triển khai getModuleBasePackages() để giữ phạm vi rõ ràng.
+A custom strategy can also override detectNamedInterfaces() to customize how named interfaces are discovered inside each module. That is a separate responsibility from selecting module base packages. In this exercise, we implement only getModuleBasePackages() to keep the scope focused.
 
-## Bước 7: Chuyển strategy sang production khi runtime cần
+## Step 7: Moving the Strategy to Production When Needed at Runtime
 
-Nếu custom strategy chỉ phục vụ ApplicationModules.verify() và Documenter trong test, đặt lớp và cấu hình trong test sources là đủ.
+If the custom strategy only serves ApplicationModules.verify() and Documenter in tests, keeping the class and configuration in test sources is enough.
 
-Nếu ứng dụng dùng Spring Modulith runtime components, ví dụ ApplicationModuleInitializer, actuator hoặc observability, runtime cũng cần nạp cùng strategy. Khi đó:
+If the application uses Spring Modulith runtime components—such as ApplicationModuleInitializer, actuator endpoints, or observability—the runtime needs to load the same strategy. In that case:
 
-- Chuyển BusinessModuleDetectionStrategy.java sang src/main/java.
-- Chuyển thuộc tính spring.modulith.detection-strategy sang src/main/resources/application.properties.
-- Đảm bảo spring-modulith-core có trên compile classpath.
-- Nếu sử dụng runtime auto-configuration, khai báo spring-modulith-runtime theo cấu hình runtime phù hợp.
+- Move BusinessModuleDetectionStrategy.java to src/main/java.
+- Move the spring.modulith.detection-strategy property to src/main/resources/application.properties.
+- Ensure spring-modulith-core is on the compile classpath.
+- If using runtime auto-configuration, declare spring-modulith-runtime according to the appropriate runtime setup.
 
-Cấu trúc sau khi chuyển:
+Structure after moving:
 
 ~~~text
 src
@@ -253,62 +253,62 @@ src
             └── ModularityDetectionTests.java
 ~~~
 
-Không duy trì hai bản strategy riêng cho test và production. Nếu hai môi trường chọn module theo hai quy tắc khác nhau, test có thể xác minh một kiến trúc trong khi ứng dụng chạy với kiến trúc khác.
+Do not maintain two separate strategy implementations for test and production. If the two environments select modules by different rules, tests may verify one architecture while the application runs with another.
 
-## Bước 8: Xử lý các lỗi thường gặp
+## Step 8: Troubleshooting Common Issues
 
-**Không tìm thấy class strategy.** Kiểm tra tên đầy đủ trong spring.modulith.detection-strategy, package khai báo trong file Java và source set chứa lớp. Nếu cấu hình nằm trong test resources, class phải nằm trong test source set.
+**Strategy class not found.** Check the fully qualified name in spring.modulith.detection-strategy, the package declaration in the Java file, and which source set contains the class. If configuration is in test resources, the class must be in the test source set.
 
-**Không có module nào được phát hiện.** Kiểm tra package gốc của FulfillmentApplication, tên local của package và danh sách MODULE_NAMES. Đảm bảo lớp ứng dụng nằm ở package cha của orders, stock và delivery.
+**No modules detected.** Check the root package of FulfillmentApplication, package local names, and MODULE_NAMES. Ensure the application class sits in the parent package of orders, stock, and delivery.
 
-**Package kỹ thuật bị phát hiện thành module.** Kiểm tra điều kiện filter. Nếu strategy trả về tất cả direct sub-packages hoặc dùng prefix quá rộng, configuration và bootstrap có thể lọt vào danh sách.
+**Technical packages detected as modules.** Check the filter predicate. If the strategy returns all direct subpackages or uses too broad a prefix, configuration and bootstrap may slip into the list.
 
-**Module mới không xuất hiện.** Với allowlist tên tường minh, thêm tên module vào MODULE_NAMES và cập nhật assertion. Với naming convention, xác nhận package mới thực sự tuân thủ quy ước.
+**New module does not appear.** With an explicit allowlist of names, add the module name to MODULE_NAMES and update assertions. With a naming convention, confirm the new package actually follows the convention.
 
-**Module con bị tạo thành module riêng.** Chỉ trả về package con trực tiếp từ rootPackage. Không duyệt đệ quy toàn bộ cây nếu không có chủ đích tạo nested application modules.
+**Subpackages turned into separate modules.** Return only direct subpackages of rootPackage. Do not traverse the package tree recursively unless you explicitly intend to create nested application modules.
 
-**Test qua nhưng runtime dùng danh sách khác.** Kiểm tra vị trí lớp strategy và file application.properties. Nếu runtime components cần strategy, cả hai phải nằm trong production sources.
+**Tests pass but runtime uses a different list.** Check the location of the strategy class and application.properties. If runtime components need the strategy, both must live in production sources.
 
-**Verification báo lỗi dependency sau khi module được phát hiện.** Đây có thể là lỗi kiến trúc thật, không phải lỗi detection. Đọc module nguồn, module đích và package được tham chiếu; sửa dependency hoặc công bố API đúng cách.
+**Verification reports dependency errors after modules are detected.** This may be a genuine architectural violation rather than a detection issue. Inspect the source module, target module, and referenced package; fix the dependency or expose the API properly.
 
-## Bài thực hành hoàn chỉnh
+## Complete Hands-On Exercise
 
-Hãy thực hiện lần lượt trên một ứng dụng Spring Boot thử nghiệm:
+Walk through these steps on a sample Spring Boot application:
 
-1. Tạo package gốc com.acme.fulfillment và lớp FulfillmentApplication.
-2. Tạo ba package nghiệp vụ orders, stock và delivery.
-3. Tạo thêm các package kỹ thuật configuration, bootstrap và observability.
-4. Viết BusinessModuleDetectionStrategy chọn đúng ba package nghiệp vụ.
-5. Đăng ký strategy bằng spring.modulith.detection-strategy trong test resources.
-6. Viết ModularityDetectionTests để xác nhận ba module được phát hiện và ba package kỹ thuật bị bỏ qua.
-7. Gọi ApplicationModules.verify() để kiểm tra cấu trúc.
-8. Thêm module returns và cập nhật strategy cùng assertion.
-9. Nếu ứng dụng dùng runtime components, chuyển strategy và cấu hình sang production sources.
-10. In danh sách module để kiểm tra kết quả cuối cùng.
+1. Create root package com.acme.fulfillment and class FulfillmentApplication.
+2. Create three business packages: orders, stock, and delivery.
+3. Create technical packages: configuration, bootstrap, and observability.
+4. Write BusinessModuleDetectionStrategy selecting only the three business packages.
+5. Register the strategy via spring.modulith.detection-strategy in test resources.
+6. Write ModularityDetectionTests confirming the three modules are detected and the three technical packages are ignored.
+7. Call ApplicationModules.verify() to check the structure.
+8. Add a returns module and update the strategy and assertions.
+9. If the application uses runtime components, move the strategy and configuration to production sources.
+10. Print the module list to inspect the final result.
 
-Kết quả mong đợi:
+Expected outcome:
 
-| Tên module | Base package |
+| Module name | Base package |
 |---|---|
 | orders | com.acme.fulfillment.orders |
 | stock | com.acme.fulfillment.stock |
 | delivery | com.acme.fulfillment.delivery |
 | returns | com.acme.fulfillment.returns |
 
-Các package configuration, bootstrap và observability không xuất hiện trong danh sách module. Các package con như orders.internal vẫn thuộc orders.
+The packages configuration, bootstrap, and observability do not appear in the module list. Subpackages like orders.internal remain part of orders.
 
-## Tiêu chí hoàn tất
+## Completion Criteria
 
-Bài thực hành hoàn tất khi bạn có thể:
+The exercise is complete when you can:
 
-- Triển khai ApplicationModuleDetectionStrategy với phương thức getModuleBasePackages().
-- Dùng JavaPackage để duyệt package con và chọn module theo quy tắc rõ ràng.
-- Đăng ký strategy bằng spring.modulith.detection-strategy.
-- Viết test xác nhận module được chọn và package bị loại.
-- Chạy ApplicationModules.verify() trên mô hình kết quả.
-- Giải thích khi nào strategy cần nằm trong test sources và khi nào phải chuyển sang production sources.
+- Implement ApplicationModuleDetectionStrategy with the getModuleBasePackages() method.
+- Use JavaPackage to traverse subpackages and select modules according to clear rules.
+- Register the strategy via spring.modulith.detection-strategy.
+- Write tests verifying selected modules and excluded packages.
+- Run ApplicationModules.verify() on the resulting model.
+- Explain when the strategy belongs in test sources versus when it must move to production sources.
 
-Tài liệu tham khảo:
+References:
 
 - [Spring Modulith — Customizing Module Detection](https://docs.spring.io/spring-modulith/reference/fundamentals.html)
 - [ApplicationModuleDetectionStrategy API](https://docs.spring.io/spring-modulith/docs/current/api/org/springframework/modulith/core/ApplicationModuleDetectionStrategy.html)

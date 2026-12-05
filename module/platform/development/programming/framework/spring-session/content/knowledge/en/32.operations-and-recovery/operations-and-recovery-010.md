@@ -1,20 +1,20 @@
-﻿# Cảnh báo lỗi lưu phiên, công việc dọn dẹp tồn đọng và bất thường tạo phiên
+﻿# Alerting on Session Save Failures, Cleanup Backlogs, and Abnormal Session Creation
 
-Spring Session lưu trạng thái phiên trong Redis hoặc JDBC để nhiều instance có thể khôi phục cùng HttpSession. Vì session thường tham gia vào xác thực và trải nghiệm người dùng, lỗi lưu phiên, cleanup hết hạn bị chậm hoặc tốc độ tạo session tăng bất thường đều có thể ảnh hưởng đến độ ổn định và an toàn của hệ thống.
+Spring Session stores session state in Redis or JDBC so multiple instances can restore the same `HttpSession`. Because sessions often participate in authentication and user experience, save failures, delayed expiration cleanup, or abnormal spikes in session creation rate can all undermine system stability and security.
 
-Ba nhóm tín hiệu cần theo dõi riêng:
+Three signal groups should be monitored separately:
 
-- **Lỗi lưu phiên:** repository không ghi được thay đổi, timeout, lỗi kết nối, lỗi serialization hoặc hết tài nguyên.
-- **Dọn dẹp tồn đọng:** session đã hết hạn nhưng dữ liệu hoặc công việc xử lý expiration chưa được dọn đúng nhịp.
-- **Tạo phiên bất thường:** ứng dụng tạo quá nhiều session mới, thường do endpoint vô tình gọi getSession(), cookie không được gửi lại, bot traffic hoặc cấu hình sai sau triển khai.
+- **Session save failures:** the repository fails to persist changes due to timeouts, connection errors, serialization failures, or resource exhaustion.
+- **Cleanup backlog:** sessions have expired, yet underlying data or expiration processing has not been cleaned up on cadence.
+- **Abnormal session creation:** the application mints far too many new sessions, often caused by endpoints accidentally calling `getSession()`, cookies not being sent back, bot traffic, or post-deployment misconfiguration.
 
-Không nên gom tất cả thành một cảnh báo chung. Cần đo riêng số lần tạo, tải, lưu, xóa, hết hạn; thời gian xử lý; tỷ lệ lỗi; dung lượng store; và độ trễ cleanup. Khi các tín hiệu được phân tách, đội vận hành có thể xác định sự cố nằm ở request path, Redis/JDBC, cookie, cấu hình hay tác vụ nền.
+Do not lump everything into one generic alert. Measure creation, load, save, delete, and expiration counts separately, along with processing latency, error rates, store utilization, and cleanup lag. When signals are separated, operations teams can pinpoint whether an incident lives in the request path, Redis/JDBC, cookies, configuration, or background jobs.
 
-## 1. Vòng đời session và các điểm có thể phát sinh lỗi
+## 1. Session Lifecycle and Potential Failure Points
 
-Trong ứng dụng Servlet, Spring Session thay thế việc lưu HttpSession cục bộ thông qua SessionRepositoryFilter. Filter tải session khi request cần, theo dõi thay đổi và lưu phiên theo lifecycle của request/response.
+In Servlet applications, Spring Session replaces local `HttpSession` storage via `SessionRepositoryFilter`. The filter loads the session when needed, tracks changes, and persists the session according to the request/response lifecycle.
 
-    Browser gửi cookie
+    Browser sends cookie
            |
            v
     SessionRepositoryFilter
@@ -23,76 +23,76 @@ Trong ứng dụng Servlet, Spring Session thay thế việc lưu HttpSession c�
     findById(sessionId)
            |
            v
-    Controller đọc / cập nhật thuộc tính
+    Controller reads / updates attributes
            |
            v
     Repository save(session)
            |
            v
-    Redis hoặc JDBC
+    Redis or JDBC
 
-Lỗi có thể xảy ra ở nhiều điểm:
+Failures can occur at multiple points:
 
-1. Client không gửi cookie hoặc gửi cookie sai.
-2. Repository không tìm thấy session.
-3. Store không kết nối được hoặc phản hồi quá chậm.
-4. Session attribute không serialize/deserialize được.
-5. Lệnh ghi bị từ chối do hết memory hoặc quota.
-6. JDBC transaction bị timeout, deadlock hoặc thiếu quyền.
-7. Request kết thúc nhưng save chưa hoàn tất.
-8. Cleanup hoặc expiration xảy ra đồng thời với request đang dùng session.
+1. The client omits the cookie or sends the wrong cookie.
+2. The repository does not find the session.
+3. The store is unreachable or responds too slowly.
+4. Session attributes fail to serialize/deserialize.
+5. Writes are rejected due to memory exhaustion or quotas.
+6. JDBC transactions time out, deadlock, or lack privileges.
+7. The request ends before saving finishes.
+8. Cleanup or expiration runs concurrently with an active request using the session.
 
-Một HTTP response thành công không phải lúc nào cũng chứng minh dữ liệu session đã được ghi bền vững. Cần quan sát lỗi ở repository/filter boundary và kiểm thử bằng request tiếp theo tải lại session từ store.
+A successful HTTP response does not always prove session data was durably persisted. Observe failures at the repository/filter boundary and verify with a subsequent request reloading the session from the store.
 
-## 2. Phân biệt lỗi request với lỗi lưu session
+## 2. Distinguishing Request Errors from Session Save Failures
 
-Không phải mọi HTTP 401, 403 hoặc 500 đều là lỗi save session.
+Not every HTTP `401`, `403`, or `500` is a session save error.
 
-| Triệu chứng | Có thể liên quan đến | Kiểm tra |
+| Symptom | Potentially related to | What to check |
 |---|---|---|
-| 401 sau login | Cookie không được gửi, session không được tải, SecurityContext không còn | Cookie, repository lookup, security chain |
-| 403 | CSRF hoặc authorization | Security logs, CSRF token, quyền principal |
-| 500 ở cuối response | Save session hoặc lỗi xử lý response | Exception chain, repository latency |
-| Login thành công nhưng request sau mất đăng nhập | Save lỗi, cookie không được phát, namespace sai | Set-Cookie, store, namespace |
-| Request chậm khi có session | Redis/JDBC latency hoặc serialization | Repository timer, connection pool, payload |
-| Session hết hạn sớm | Timeout, clock, last access hoặc cleanup | Expiry metadata, TTL, node clock |
+| `401` after login | Cookie not sent, session not loaded, `SecurityContext` missing | Cookies, repository lookup, security chain |
+| `403` | CSRF or authorization | Security logs, CSRF token, principal authorities |
+| `500` at end of response | Session save or response commit error | Exception chain, repository latency |
+| Login succeeds, next request loses auth | Save failed, cookie not issued, wrong namespace | `Set-Cookie`, store, namespace |
+| Slow requests when session exists | Redis/JDBC latency or serialization | Repository timers, connection pool, payload |
+| Session expires early | Timeout, clock skew, last access, or cleanup | Expiry metadata, TTL, node clocks |
 
-Đặt metric và log ở nơi có thể phân biệt operation load, save, delete và event. Nếu chỉ theo dõi HTTP status, sẽ khó biết lỗi phát sinh ở controller hay khi Spring Session filter lưu phiên ở cuối request.
+Place metrics and logs where load, save, delete, and event operations are distinguishable. Monitoring HTTP status codes alone makes it hard to tell whether an error happened in a controller or when the Spring Session filter saved the session at request end.
 
-## 3. Những nguyên nhân thường gặp khiến save thất bại
+## 3. Common Causes of Save Failures
 
 **Redis:**
 
-- Redis không sẵn sàng, failover hoặc network chập chờn.
-- Connection pool cạn hoặc command timeout.
-- Redis từ chối ghi do maxmemory và policy noeviction.
-- ACL không cho phép command hoặc key pattern cần thiết.
-- Serialization lỗi vì thuộc tính session không tương thích.
-- Redis latency tăng do workload khác hoặc hot key.
-- Namespace hoặc cấu hình endpoint khác nhau giữa các node.
+- Redis unavailable, failing over, or experiencing unstable networking.
+- Connection pool exhaustion or command timeouts.
+- Redis rejecting writes due to `maxmemory` and `noeviction`.
+- ACLs denying required commands or key patterns.
+- Serialization errors from incompatible session attributes.
+- Elevated Redis latency from other workloads or hot keys.
+- Mismatched namespaces or endpoint configurations across nodes.
 
 **JDBC:**
 
-- Database không kết nối được hoặc pool hết connection.
-- Transaction timeout, lock wait hoặc deadlock.
-- Bảng session/attributes thiếu, sai schema hoặc sai kiểu cột.
-- Runtime user thiếu quyền INSERT/UPDATE/DELETE.
-- Index hoặc query plan không phù hợp khi bảng lớn.
-- Serialization lỗi trước khi ghi attributes.
-- Cleanup job cạnh tranh với request đang cập nhật.
+- Database unreachable or connection pool exhausted.
+- Transaction timeouts, lock waits, or deadlocks.
+- Missing session/attributes tables, wrong schema, or mismatched column types.
+- Runtime user missing `INSERT`/`UPDATE`/`DELETE` privileges.
+- Unsuitable indexes or query plans as tables grow.
+- Serialization failures before writing attributes.
+- Cleanup jobs contending with concurrent request updates.
 
-**Ứng dụng:**
+**Application:**
 
-- Lưu object không serializable với serializer đang dùng.
-- Thay đổi class session attribute không tương thích giữa các phiên bản.
-- Session payload quá lớn.
-- Nhiều request đồng thời ghi snapshot cũ.
-- Request bị ngắt khi store đang ghi.
-- Code bỏ qua exception hoặc phát response thành công trước khi thao tác lưu hoàn tất trong workflow tự quản lý.
+- Storing objects not serializable by the configured serializer.
+- Incompatible session attribute class changes across versions.
+- Oversized session payloads.
+- Concurrent requests overwriting with stale snapshots.
+- Request aborted mid-write.
+- Code swallowing exceptions or sending a success response before saving completes in self-managed workflows.
 
-## 4. Instrument repository operation
+## 4. Instrumenting Repository Operations
 
-Đối với thao tác SessionRepository được gọi trực tiếp trong service, có thể đo thời gian và lỗi ngay tại service boundary:
+For `SessionRepository` operations called directly in services, measure duration and errors right at the service boundary:
 
 ~~~java
 public void saveWorkflowSession(Session session) {
@@ -120,47 +120,47 @@ public void saveWorkflowSession(Session session) {
 }
 ~~~
 
-Đây là ví dụ cho code gọi repository trực tiếp. Với HttpSession thông thường, thao tác save có thể diễn ra bên trong SessionRepositoryFilter sau khi controller đã trả về. Khi đó, đo ở service không bao phủ toàn bộ đường ghi. Hãy instrument repository implementation/decorator hoặc filter boundary theo cách tương thích với cấu hình Spring Session của ứng dụng.
+This example applies to code invoking the repository directly. With standard `HttpSession`, saving often runs inside `SessionRepositoryFilter` after the controller returns. In that case, service-layer instrumentation misses the filter write path. Instrument repository implementations/decorators or the filter boundary in a manner compatible with your Spring Session setup.
 
-Không nuốt exception rồi trả thành công. Nếu repository không lưu được SecurityContext hoặc trạng thái bắt buộc, request cần đi theo chính sách lỗi đã định. Nếu session chỉ chứa dữ liệu phụ có thể tái tạo, ứng dụng có thể chọn fallback có chủ đích, nhưng phải phân biệt rõ với phiên xác thực.
+Never swallow exceptions and return success. If the repository fails to persist `SecurityContext` or mandatory state, follow the defined error policy. If a session holds only rebuildable secondary data, an application may opt into an explicit fallback, clearly separated from authenticated session state.
 
-## 5. Bộ metric tối thiểu
+## 5. Minimum Metric Set
 
-Nên có một bộ metric nhất quán giữa Redis và JDBC:
+Maintain a consistent metric set across Redis and JDBC:
 
-| Metric | Loại | Ý nghĩa |
+| Metric | Type | Meaning |
 |---|---|---|
-| app.session.repository.operations | Counter | Số operation theo operation/result |
-| app.session.repository.duration | Timer | Độ trễ load/save/delete |
-| app.session.repository.errors | Counter | Lỗi theo store và nhóm nguyên nhân |
-| app.session.created | Counter | Tốc độ tạo session |
-| app.session.expired | Counter | Số event expiration quan sát được |
-| app.session.deleted | Counter | Số session bị xóa |
-| app.session.active.estimated | Gauge | Ước lượng session còn hiệu lực |
-| app.session.cleanup.duration | Timer | Thời gian cleanup |
-| app.session.cleanup.deleted | Counter | Số bản ghi/key được cleanup |
-| app.session.cleanup.failures | Counter | Số lần cleanup thất bại |
-| app.session.payload.bytes | Distribution summary | Kích thước payload nếu đo được |
+| `app.session.repository.operations` | Counter | Operation counts by operation/result |
+| `app.session.repository.duration` | Timer | Latency of load/save/delete |
+| `app.session.repository.errors` | Counter | Errors by store and root-cause category |
+| `app.session.created` | Counter | Session creation rate |
+| `app.session.expired` | Counter | Observed expiration events |
+| `app.session.deleted` | Counter | Deleted sessions count |
+| `app.session.active.estimated` | Gauge | Estimated active valid sessions |
+| `app.session.cleanup.duration` | Timer | Cleanup execution duration |
+| `app.session.cleanup.deleted` | Counter | Records/keys removed by cleanup |
+| `app.session.cleanup.failures` | Counter | Failed cleanup runs |
+| `app.session.payload.bytes` | Distribution summary | Payload size where measurable |
 
-Tên metric là quy ước ứng dụng, không khẳng định mọi metric này có sẵn tự động từ Spring Session. Cần tự instrument hoặc tích hợp exporter phù hợp.
+These metric names are application conventions, not claims that Spring Session emits all of them automatically. Instrument them explicitly or integrate suitable exporters.
 
-Không dùng session ID, username, email, IP đầy đủ hoặc tenant ID tùy ý làm tag metric. Các tag có cardinality lớn sẽ làm hệ thống metrics tăng nhanh và có thể lộ dữ liệu. Dùng tag hữu hạn như store=redis/jdbc, operation=save, result=success/failure, error_class=timeout/serialization/connection.
+Never use session IDs, usernames, emails, full IPs, or arbitrary tenant IDs as metric tags. High-cardinality tags bloat metric backends and risk leaking sensitive data. Stick to bounded tags like `store=redis/jdbc`, `operation=save`, `result=success/failure`, `error_class=timeout/serialization/connection`.
 
-## 6. Đo tỷ lệ lỗi và độ trễ, không chỉ đếm lỗi
+## 6. Measuring Error Rates and Latency, Not Just Raw Counts
 
-Một lỗi đơn lẻ có thể là nhiễu tạm thời. Một tỷ lệ lỗi tăng liên tục hoặc p99 tăng cao thường quan trọng hơn tổng số lỗi.
+A single error may be transient noise. A steadily rising error ratio or elevated p99 latency usually matters far more than raw error totals.
 
-Các phép đo nên có:
+Key measurements to maintain:
 
-- Tỷ lệ save lỗi trên tổng số save.
-- Tỷ lệ load miss so với tổng request cần session.
-- p50/p95/p99 latency cho load, save và delete.
-- Số timeout theo store.
-- Số request login thất bại có liên quan repository.
-- Thời gian từ khi session được tạo đến khi được tải lại thành công.
-- Tỷ lệ retry và số lần retry trung bình.
+- Ratio of failed saves to total save attempts.
+- Ratio of load misses to total session-requiring requests.
+- p50/p95/p99 latency for load, save, and delete.
+- Timeouts broken down by store.
+- Login request failures linked to repository errors.
+- Time elapsed from session creation until successful reload.
+- Retry rate and average retry count.
 
-Ví dụ công thức:
+Example formulas:
 
     save_error_ratio =
         save_failure_count / max(save_attempt_count, 1)
@@ -168,127 +168,127 @@ Ví dụ công thức:
     save_p99 =
         percentile_99(save_duration)
 
-Cảnh báo nên dựa trên cửa sổ thời gian và baseline của hệ thống. Không đặt ngưỡng tuyệt đối tùy tiện cho mọi môi trường; lưu lượng, số node, Redis topology và database capacity khác nhau.
+Alerts should rely on time windows and system baselines. Never hardcode arbitrary absolute thresholds across every environment; traffic volume, node count, Redis topology, and database capacity all differ.
 
-## 7. Phân loại exception để cảnh báo có ích
+## 7. Classifying Exceptions for Actionable Alerts
 
-Không nên chỉ đếm mọi RuntimeException như nhau. Phân nhóm nguyên nhân giúp runbook đưa ra hành động đúng:
+Do not count every `RuntimeException` identically. Grouping causes enables runbooks to prescribe the right response:
 
-| Nhóm | Ví dụ | Hướng xử lý |
+| Group | Example | Actionable direction |
 |---|---|---|
-| Connection | Redis/database unavailable | Kiểm tra network, endpoint, failover |
-| Timeout | Command/query timeout | Kiểm tra latency, pool, tải |
-| Capacity | Redis OOM, connection limit | Kiểm tra memory, quota, pool |
-| Authorization | Redis ACL, database permission | Kiểm tra secret và quyền |
-| Serialization | Invalid class/type, serializer mismatch | Kiểm tra session attributes và rollout |
-| Schema | Missing table/column, SQL mismatch | Kiểm tra migration |
-| Concurrency | Deadlock, stale update | Kiểm tra lock và request song song |
-| Configuration | Namespace, table, cookie mismatch | So sánh cấu hình node |
+| Connection | Redis/database unavailable | Check network, endpoints, failover |
+| Timeout | Command/query timeout | Check latency, pools, load |
+| Capacity | Redis OOM, connection limits | Check memory, quotas, pools |
+| Authorization | Redis ACLs, database permissions | Check secrets and privileges |
+| Serialization | Invalid class/type, serializer mismatch | Check session attributes and rollouts |
+| Schema | Missing table/column, SQL mismatch | Check migrations |
+| Concurrency | Deadlocks, stale updates | Check locks and concurrent requests |
+| Configuration | Namespace, table, cookie mismatch | Compare node configurations |
 
-Giữ exception cause trong log nội bộ với quyền truy cập phù hợp. Không ghi session object hoặc cookie vào stack trace bổ sung. Một số exception message có thể chứa key hoặc thông tin nhạy cảm; cần lọc trước khi đưa vào log tập trung.
+Keep exception causes in internal logs protected by appropriate access controls. Never inject session objects or cookies into extra stack trace context. Some exception messages can embed keys or sensitive strings; sanitize them before shipping to centralized logging.
 
-## 8. Cảnh báo save failure theo mức độ
+## 8. Severity Tiers for Save Failure Alerts
 
-Có thể chia mức độ:
+Severity can be tiered as:
 
-- **Warning:** lỗi lẻ tẻ dưới ngưỡng, retry hoặc request tiếp theo thành công.
-- **Critical:** tỷ lệ save lỗi vượt ngưỡng trong nhiều cửa sổ liên tiếp.
-- **Urgent:** login/session xác thực không thể persist, Redis/database unavailable hoặc pool cạn trên toàn cụm.
+- **Warning:** sporadic errors below threshold where retries or subsequent requests succeed.
+- **Critical:** save error ratio exceeds threshold across consecutive evaluation windows.
+- **Urgent:** login/authenticated sessions cannot persist, Redis/database unavailable, or cluster-wide pool exhaustion.
 
-Một rule cần xét cả tỷ lệ và lưu lượng tối thiểu. Nếu chỉ có một request và một lỗi, tỷ lệ là 100% nhưng không nhất thiết cần page on-call. Nếu có hàng nghìn request và 2% save lỗi trong 10 phút, đó có thể là sự cố đáng báo động.
+Rules must factor in both error ratio and minimum traffic volume. One request yielding one error equals 100%, yet rarely warrants paging on-call. Across thousands of requests, a 2% save error rate sustained for 10 minutes is an actionable incident.
 
-Cũng nên cảnh báo theo node. Nếu chỉ một node lỗi, khả năng cao là cấu hình lệch, network path hoặc pool cục bộ. Nếu mọi node lỗi cùng lúc, kiểm tra store dùng chung trước.
+Alert per node as well. If only one node fails, suspect configuration drift, a local network path, or a local pool. If all nodes fail simultaneously, inspect shared dependencies first.
 
-## 9. Log và trace không làm lộ session credential
+## 9. Logging and Tracing Without Exposing Session Credentials
 
-Khi điều tra, cần liên kết log của request với repository operation. Có thể dùng:
+During investigations, correlate request logs with repository operations using:
 
-- Trace ID hoặc correlation ID.
-- Node ID và build version.
+- Trace ID or correlation ID.
+- Node ID and build version.
 - Operation: load/save/delete.
 - Store type: Redis/JDBC.
-- Duration và result.
-- Exception class đã phân loại.
-- Session ID đã hash bằng cơ chế an toàn nếu thực sự cần đối chiếu.
+- Duration and outcome.
+- Classified exception class.
+- Safely hashed session ID only when correlation is strictly necessary.
 
-Không ghi raw session ID, cookie header, SecurityContext, access token hoặc toàn bộ session attributes. Session ID là bearer credential; ai có nó có thể chiếm phiên nếu các biện pháp bảo vệ khác không ngăn được.
+Never log raw session IDs, cookie headers, `SecurityContext`, access tokens, or full session attributes. A session ID is a bearer credential; anyone possessing it can hijack the session unless other defenses block them.
 
-Tránh log payload để debug serialization trong production. Nếu phải tái hiện, dùng dữ liệu test đã làm sạch và môi trường riêng.
+Avoid logging payloads to debug serialization in production. If reproduction is needed, use sanitized test fixtures in an isolated environment.
 
-## 10. Cleanup: dữ liệu hết hạn và event expiration khác nhau
+## 10. Cleanup: Expired Data Deletion vs. Expiration Events
 
-Cần phân biệt hai việc:
+Distinguish two separate actions:
 
-1. **Dữ liệu hết hạn được loại bỏ khỏi store:** Redis áp dụng TTL; JDBC cần cơ chế cleanup xóa các hàng đã hết hạn.
-2. **Ứng dụng nhận được event expiration/deletion:** listener có thể cần sự kiện để thu hồi tài nguyên phụ hoặc cập nhật thống kê.
+1. **Removing expired data from the store:** Redis applies TTLs; JDBC requires cleanup jobs deleting expired rows.
+2. **Delivering expiration/deletion events to the app:** listeners may need events to release auxiliary resources or update metrics.
 
-Hai việc này không đồng nghĩa. Một session có thể hết hạn logic nhưng event listener chưa xử lý; ngược lại, event có thể bị bỏ lỡ trong một khoảng thời gian do cấu hình notification hoặc consumer lỗi.
+These two are not synonymous. A session may expire logically before listeners process it; conversely, events may be missed temporarily due to notification misconfiguration or consumer failures.
 
-Không dùng số event nhận được làm nguồn duy nhất để kết luận số session hết hạn. Hãy có reconciliation định kỳ với store và metric cleanup.
+Never treat received event counts as the sole measure of expired sessions. Pair them with periodic store reconciliation and cleanup metrics.
 
-## 11. Redis TTL và expiration
+## 11. Redis TTL and Expiration
 
-Spring Session Redis lưu session với expiration theo repository implementation. Redis có cơ chế hết hạn key dựa trên TTL, kết hợp kiểm tra chủ động và khi truy cập. Thời điểm key bị loại bỏ vật lý có thể không trùng chính xác với giây hết hạn.
+Spring Session Redis stores sessions with expirations per repository implementation. Redis expires keys via TTL using both lazy access checks and active background sweeps. Physical removal timestamps may not match the exact expiration second.
 
-Theo dõi các chỉ số Redis:
+Track these Redis metrics:
 
-- used_memory và used_memory_rss.
-- expired_keys.
-- evicted_keys.
-- keyspace_hits/keyspace_misses nếu phù hợp.
-- Command latency và rejected writes.
-- Connection count và replication lag.
-- Số key trong namespace session nếu có thể lấy an toàn.
+- `used_memory` and `used_memory_rss`.
+- `expired_keys`.
+- `evicted_keys`.
+- `keyspace_hits`/`keyspace_misses` where relevant.
+- Command latency and rejected writes.
+- Connection counts and replication lag.
+- Key counts inside the session namespace if safely observable.
 
-expired_keys là số key hết hạn trong Redis, không nhất thiết bằng số session hết hạn: một session có thể dùng nhiều key/metadata. Không diễn giải trực tiếp thành số người dùng đã logout.
+`expired_keys` measures Redis keys expired, not necessarily expired sessions: one session may span multiple keys/metadata structures. Do not equate it directly with logged-out users.
 
-Tránh quét toàn bộ keyspace liên tục để đếm session. Với cụm lớn, SCAN vẫn tạo tải và kết quả là ảnh chụp không nguyên tử. Dùng metric store, index được hỗ trợ hoặc công cụ kiểm tra giới hạn trong cửa sổ vận hành.
+Avoid continuously scanning the entire keyspace to count sessions. On large clusters, `SCAN` adds load and returns a non-atomic snapshot. Rely on store metrics, supported indexes, or bounded inspection tools during maintenance windows.
 
-## 12. Redis keyspace notifications và session events
+## 12. Redis Keyspace Notifications and Session Events
 
-Spring Session Redis có thể phát session lifecycle event dựa trên Redis keyspace notifications. Để nhận expiration event, Redis cần bật loại notification phù hợp. Trên managed Redis, ứng dụng có thể không có quyền CONFIG; cấu hình notification cần được provision bởi người quản trị hoặc hạ tầng.
+Spring Session Redis can emit session lifecycle events driven by Redis keyspace notifications. To receive expiration events, Redis must enable matching notification flags. On managed Redis, applications often lack `CONFIG` privileges; notification settings must be provisioned by administrators or infrastructure.
 
-Khi dùng Spring Session Redis, kiểm tra:
+When running Spring Session Redis, verify:
 
-- Keyspace notifications được bật theo yêu cầu phiên bản.
-- Redis ACL cho phép các lệnh/subscription cần thiết.
-- Listener container kết nối đúng Redis và namespace.
-- Executor xử lý event có đủ thread.
-- Listener không block lâu.
-- Lỗi listener được ghi nhận và có cơ chế retry/reconciliation.
+- Keyspace notifications are enabled per version requirements.
+- Redis ACLs permit required commands and subscriptions.
+- Listener containers connect to the right Redis endpoint and namespace.
+- Event executor pools have adequate threads.
+- Listeners do not block for long durations.
+- Listener errors are logged with retry/reconciliation mechanisms.
 
-Redis expiration event không phải hàng đợi bền vững bảo đảm exactly-once. Event có thể đến trễ hoặc không được xử lý khi listener bị ngắt. Nếu nghiệp vụ cần bảo đảm thu hồi một tài nguyên phụ, hãy thiết kế idempotent handler và tác vụ đối soát định kỳ.
+Redis expiration events are not a durable queue guaranteeing exactly-once delivery. Events can arrive late or be dropped while listeners are disconnected. When business workflows require guaranteed cleanup of auxiliary resources, build idempotent handlers backed by periodic reconciliation.
 
-## 13. Theo dõi event listener và backlog
+## 13. Monitoring Event Listeners and Backlogs
 
-Nếu listener nhận session expiration/deletion để dọn dữ liệu phụ, cần đo:
+When listeners consume session expiration/deletion events to clean up secondary data, measure:
 
-- Số event nhận theo loại.
-- Số event xử lý thành công/thất bại.
-- Thời gian từ event nhận đến hoàn tất.
-- Queue depth hoặc executor active/pending.
-- Số lần retry.
-- Số event bị bỏ qua do session/resource đã không còn.
-- Tuổi của event lâu nhất đang chờ.
+- Events received by type.
+- Events processed successfully/failed.
+- Latency from event receipt to completion.
+- Queue depth or executor active/pending counts.
+- Retry counts.
+- Events skipped because the session/resource was already gone.
+- Age of the oldest pending event.
 
-Handler nên nhanh và idempotent. Nếu cần gọi dịch vụ ngoài hoặc chạy tác vụ lâu, hãy ghi nhận công việc vào hàng đợi bền vững phù hợp thay vì giữ thread listener. Không dùng listener để thực hiện công việc có thể mất khi process restart mà không có cơ chế phục hồi.
+Handlers must be fast and idempotent. If external API calls or long tasks are required, enqueue durable work items rather than blocking listener threads. Never rely on listeners for work that cannot survive process restarts without recovery mechanisms.
 
-SessionDeletedEvent và SessionExpiredEvent có thể được phát tùy repository và cấu hình. Không giả định mọi implementation phát event giống hệt nhau hoặc phát đúng một lần. Kiểm tra contract và thử nghiệm với store thực tế.
+`SessionDeletedEvent` and `SessionExpiredEvent` fire depending on repository implementation and configuration. Never assume every implementation emits identical events or guarantees single delivery. Verify contracts and test against your actual store.
 
-## 14. Cleanup JDBC và hàng hết hạn tồn đọng
+## 14. JDBC Cleanup and Expired Row Backlogs
 
-Spring Session JDBC lưu metadata session trong bảng session và thuộc tính trong bảng attributes. Session hết hạn có thể vẫn còn hàng trong database cho đến khi cleanup task xóa chúng.
+Spring Session JDBC stores session metadata in the session table and attributes in the attributes table. Expired sessions remain in database tables until the cleanup task deletes them.
 
-Các dấu hiệu backlog:
+Signs of a cleanup backlog:
 
-- Số hàng có expiry time đã qua tăng liên tục.
-- Cleanup task chạy lâu hơn chu kỳ dự kiến.
-- Số hàng xóa mỗi lần giảm bất thường trong khi hàng hết hạn tăng.
-- Query cleanup bị lock hoặc timeout.
-- Bảng/index tăng nhanh hơn dự kiến.
-- Connection pool có nhiều request cleanup chờ.
+- Rows with past expiry timestamps climbing continuously.
+- Cleanup tasks running longer than their scheduled interval.
+- Rows deleted per run dropping abnormally while expired rows climb.
+- Cleanup queries experiencing lock waits or timeouts.
+- Tables/indexes growing faster than expected.
+- Connection pool saturation from queued cleanup work.
 
-Đối với schema mặc định, bảng thường có tên SPRING_SESSION và cột EXPIRY_TIME; tên bảng/cột có thể khác nếu ứng dụng tùy biến. Có thể dùng truy vấn chỉ đọc để ước lượng hàng hết hạn, điều chỉnh cú pháp theo database:
+For default schemas, the table is commonly named `SPRING_SESSION` with column `EXPIRY_TIME`; names may differ if customized. Run read-only queries to estimate expired rows, adjusting SQL syntax to your database:
 
 ~~~sql
 SELECT COUNT(*)
@@ -296,98 +296,98 @@ FROM SPRING_SESSION
 WHERE EXPIRY_TIME < CURRENT_TIMESTAMP;
 ~~~
 
-Đây là truy vấn minh họa. Kiểm tra kiểu dữ liệu timestamp, timezone và tên bảng thực tế trước khi dùng. Truy vấn count trên bảng lớn cũng có thể tốn tài nguyên; chạy theo lịch phù hợp, dùng index và không đưa nó vào mọi request.
+This is an illustrative query. Verify timestamp column types, timezones, and actual table names before executing. Counting huge tables can also be expensive; run on an appropriate schedule using indexes, never on every request.
 
-## 15. Lịch cleanup và năng lực database
+## 15. Cleanup Schedules and Database Capacity
 
-Spring Session JDBC có cơ chế cleanup session hết hạn; cách cấu hình lịch và tên property phụ thuộc phiên bản Spring Session/Spring Boot. Nếu ứng dụng tự quản lý cleanup, tránh vô tình chạy đồng thời nhiều scheduler trên tất cả instance mà không có điều phối.
+Spring Session JDBC includes an expired-session cleanup mechanism; exact scheduling configuration and property names vary by Spring Session/Spring Boot version. When managing cleanup explicitly, avoid accidentally running uncoordinated schedulers concurrently on every application instance.
 
-Khi cleanup backlog tăng:
+When cleanup backlogs grow:
 
-1. Xác nhận cleanup task thực sự được kích hoạt.
-2. Kiểm tra exception, cron/schedule và lần chạy thành công gần nhất.
-3. Kiểm tra query plan và index expiry.
-4. Đo lock wait, deadlock, transaction duration và pool usage.
-5. Kiểm tra lượng session mới tạo có tăng đột biến không.
-6. Điều chỉnh batch size hoặc lịch chạy sau khi đo tải.
-7. Tránh xóa hàng đang còn hiệu lực.
-8. Kiểm tra quan hệ giữa bảng session và attributes để dữ liệu phụ được dọn đúng.
-9. Chạy reconciliation sau khi khôi phục.
-10. Ghi lại số hàng xóa và thời gian xử lý.
+1. Confirm the cleanup task is actually enabled.
+2. Inspect exceptions, cron/schedule settings, and the last successful run timestamp.
+3. Inspect query plans and expiry indexes.
+4. Measure lock waits, deadlocks, transaction duration, and pool usage.
+5. Check whether new session creation spiked abruptly.
+6. Tune batch sizes or schedules after measuring load.
+7. Never delete rows that are still valid.
+8. Verify session-to-attributes relationships so child data is purged properly.
+9. Run reconciliation after recovery.
+10. Record deleted row counts and execution durations.
 
-Không tăng tần suất cleanup một cách mù quáng. Job chạy quá dày có thể tranh chấp với request save và làm database chậm hơn. Nếu custom cleanup chạy trên nhiều node, dùng scheduler singleton/lock hoặc cơ chế phân công để tránh nhiều node cùng quét và xóa một tập dữ liệu.
+Do not increase cleanup frequency blindly. Overly frequent jobs contend with live session saves and slow down the database. If custom cleanup runs across multiple nodes, use singleton scheduling/locking or partitioning so multiple nodes do not scan and delete the same rows simultaneously.
 
-## 16. Đo backlog cleanup
+## 16. Measuring Cleanup Backlogs
 
-Một dashboard cleanup nên hiển thị:
+A cleanup dashboard should display:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| expired_rows_estimate | Ước lượng hàng đã hết hạn nhưng còn tồn tại |
-| cleanup_last_success_timestamp | Lần cleanup thành công gần nhất |
-| cleanup_duration | Thời gian mỗi lần chạy |
-| cleanup_rows_deleted | Số hàng bị xóa mỗi lần |
-| cleanup_failures | Số lần cleanup lỗi |
-| oldest_expired_age | Tuổi của hàng hết hạn cũ nhất |
-| cleanup_pool_wait | Thời gian chờ connection |
-| cleanup_lock_wait | Thời gian chờ lock |
+| `expired_rows_estimate` | Estimated expired rows still present |
+| `cleanup_last_success_timestamp` | Most recent successful cleanup run |
+| `cleanup_duration` | Execution duration per run |
+| `cleanup_rows_deleted` | Rows deleted per run |
+| `cleanup_failures` | Failed cleanup runs |
+| `oldest_expired_age` | Age of the oldest expired row |
+| `cleanup_pool_wait` | Wait time for DB connections |
+| `cleanup_lock_wait` | Wait time on database locks |
 
-Không phải tất cả metric đều có sẵn; cần instrument job và query phù hợp. Với Redis, dùng TTL và expired/evicted metrics, đồng thời theo dõi event listener backlog riêng. Không cố quy đổi số key Redis thành số session nếu không biết cấu trúc key của phiên bản đang chạy.
+Not all metrics come out of the box; instrument jobs and queries appropriately. With Redis, rely on TTL and expired/evicted metrics alongside separate event-listener backlog tracking. Never attempt to convert Redis key counts directly into session counts without knowing your running version's exact key layout.
 
-## 17. Bất thường tạo session: cần đo creation rate
+## 17. Abnormal Session Creation: Measuring Creation Rate
 
-Tăng số session active có thể do nhiều người dùng mới, nhưng cũng có thể do mỗi request vô tình tạo session. Theo dõi:
+A jump in active sessions can reflect genuine new users, or it can mean requests are accidentally minting sessions. Monitor:
 
-- SessionCreatedEvent rate.
-- Tỷ lệ session mới trên request.
-- Session creation theo endpoint.
-- Session anonymous so với session đã xác thực.
-- Session được tạo nhưng không có request tiếp theo.
-- Số session mới trên mỗi principal/device nếu có model tương ứng.
-- Tỷ lệ session bị tạo rồi xóa trong thời gian ngắn.
-- Cookie được phát và cookie quay lại ở request kế tiếp.
+- `SessionCreatedEvent` rate.
+- Ratio of new sessions to total requests.
+- Session creation broken down by endpoint.
+- Anonymous sessions vs. authenticated sessions.
+- Sessions created that never receive a second request.
+- New sessions per principal/device if modeled.
+- Rate of sessions created and deleted/expired shortly thereafter.
+- Cookies issued vs. cookies returned on subsequent requests.
 
-SessionCreatedEvent có thể hữu ích để đếm creation, nhưng event delivery phụ thuộc repository. Kết hợp với application instrumentation và store metrics; không coi event count là nguồn duy nhất.
+`SessionCreatedEvent` is helpful for counting creation, though delivery depends on repository capabilities. Combine it with application instrumentation and store metrics rather than relying on event counts alone.
 
-## 18. Nguyên nhân phổ biến của session creation tăng bất thường
+## 18. Common Causes of Abnormal Session Creation Spikes
 
-**Code tạo session vô tình:**
+**Code creating sessions accidentally:**
 
-- Gọi request.getSession() ở filter/interceptor cho mọi request.
-- Health check hoặc static resource tạo session.
-- API vốn stateless nhưng code gọi getSession().
-- Template/view hoặc CSRF flow tạo session khi render.
-- Một service tạo session trước khi biết request có cần hay không.
+- Calling `request.getSession()` in a filter/interceptor on every request.
+- Health checks or static assets creating sessions.
+- Stateless APIs calling `getSession()`.
+- Templates/views or CSRF flows creating sessions during rendering.
+- Services creating sessions before verifying whether the request needs one.
 
-**Cookie không được gửi lại:**
+**Cookies not sent back:**
 
-- Cookie Domain hoặc Path sai.
-- Secure cookie được phát nhưng request kế tiếp dùng HTTP.
-- SameSite không phù hợp với redirect/cross-site flow.
-- Reverse proxy không chuyển forwarded headers đúng.
-- Cookie name thay đổi giữa node.
-- Browser chặn hoặc xóa cookie.
-- Response song song ghi đè cookie mới bằng cookie cũ.
+- Wrong cookie `Domain` or `Path`.
+- `Secure` cookie issued while follow-up requests arrive over HTTP.
+- `SameSite` incompatible with redirects/cross-site flows.
+- Reverse proxy failing to forward scheme/host headers accurately.
+- Cookie names differing across nodes.
+- Browsers blocking or clearing cookies.
+- Parallel responses overwriting a new cookie with an older cookie.
 
-**Traffic bất thường:**
+**Anomalous traffic:**
 
-- Bot/crawler gửi request tạo session.
-- Credential stuffing hoặc scan endpoint.
-- Retry loop từ frontend hoặc client.
-- Load test vượt thiết kế.
-- Client không giữ cookie jar.
+- Bots/crawlers hitting session-creating endpoints.
+- Credential stuffing or endpoint scanning.
+- Retry loops from frontends or clients.
+- Load tests exceeding planned capacity.
+- Clients omitting cookie jars.
 
-**Triển khai/configuration:**
+**Deployment/configuration:**
 
-- Namespace đổi khiến session cũ không được tìm thấy.
-- Node dùng store hoặc database khác.
-- Session cookie serializer khác nhau.
-- Lỗi serialization làm session không khôi phục được, code tạo session mới.
-- Rolling deployment trộn các phiên bản không tương thích.
+- Namespace changes preventing old sessions from being found.
+- Nodes pointing to different stores or databases.
+- Mismatched session cookie serializers.
+- Serialization errors preventing session restoration, causing code to mint new sessions.
+- Rolling deployments mixing incompatible versions.
 
-## 19. Hạn chế tạo session không cần thiết
+## 19. Curbing Unnecessary Session Creation
 
-Nếu chỉ cần kiểm tra session hiện có, dùng getSession(false):
+When only checking for an existing session, use `getSession(false)`:
 
 ~~~java
 @GetMapping("/account/status")
@@ -402,26 +402,26 @@ public ResponseEntity<String> status(HttpServletRequest request) {
 }
 ~~~
 
-getSession() không tham số tạo session mới nếu chưa có. Dùng nó trong filter chạy trên mọi request có thể tạo session cho cả health check, static asset và bot traffic.
+No-arg `getSession()` creates a new session if none exists. Calling it inside a global filter creates sessions even for health checks, static assets, and bot traffic.
 
-Các biện pháp:
+Preventive measures:
 
-- Dùng getSession(false) khi chỉ đọc session hiện tại.
-- Chỉ tạo session ở luồng thực sự cần state.
-- Để health check và static resource stateless.
-- Cấu hình Spring Security SessionCreationPolicy theo loại API.
-- Rate-limit endpoint có thể tạo anonymous session.
-- Tránh tạo session trước khi xác thực nếu không cần.
-- Kiểm tra view, CSRF và OAuth/OIDC flow có yêu cầu session hay không.
-- Đo creation rate theo endpoint và trạng thái authentication.
+- Use `getSession(false)` when only reading existing sessions.
+- Create sessions strictly in flows genuinely requiring state.
+- Keep health checks and static assets stateless.
+- Configure Spring Security `SessionCreationPolicy` to match API types.
+- Rate-limit endpoints capable of creating anonymous sessions.
+- Avoid creating sessions pre-authentication unless required.
+- Audit views, CSRF, and OAuth/OIDC flows for session requirements.
+- Measure creation rates by endpoint and authentication state.
 
-SessionCreationPolicy.STATELESS ảnh hưởng cách Spring Security dùng HttpSession cho SecurityContext; nó không cấm mọi code ứng dụng tự gọi request.getSession(). Cần rà cả filter, interceptor, controller và thư viện tích hợp.
+`SessionCreationPolicy.STATELESS` governs how Spring Security uses `HttpSession` for `SecurityContext`; it does not stop application code from calling `request.getSession()` directly. Audit filters, interceptors, controllers, and third-party libraries alike.
 
-## 20. Phân biệt tạo mới, đổi ID và đăng nhập
+## 20. Distinguishing Creation, ID Rotation, and Login
 
-Không nên gộp session creation với session ID rotation. Sau xác thực, Spring Security có thể đổi ID để chống session fixation. Đây là lifecycle event khác với việc tạo một phiên hoàn toàn mới.
+Do not conflate session creation with session ID rotation. Upon authentication, Spring Security may rotate IDs to mitigate session fixation. That lifecycle event differs from creating a brand-new session.
 
-Khi xây dashboard, phân biệt:
+On dashboards, separate:
 
 - Session created.
 - Session ID changed/rotated.
@@ -430,13 +430,13 @@ Khi xây dashboard, phân biệt:
 - Session expired.
 - Login success/failure.
 
-Nếu chỉ đếm Set-Cookie hoặc số lần đổi ID, có thể báo động sai về session creation. Ngược lại, nếu không đếm rotation, có thể bỏ sót hoạt động xác thực bất thường.
+Counting only `Set-Cookie` headers or ID changes can trigger false alarms about session creation. Conversely, ignoring rotation can hide anomalous authentication behavior.
 
-Tùy repository và integration, event cụ thể có thể khác nhau. Kiểm tra các event class và cách phát event của phiên bản đang dùng trước khi dựa vào chúng.
+Depending on repository and integration, exact event classes and emission behavior vary. Check your running version's event classes and emission behavior before relying on them.
 
-## 21. Event listener cho lifecycle
+## 21. Lifecycle Event Listeners
 
-Spring Session có các event như SessionCreatedEvent, SessionDeletedEvent và SessionExpiredEvent. Ứng dụng có thể lắng nghe để cập nhật metric hoặc dọn tài nguyên phụ:
+Spring Session exposes events such as `SessionCreatedEvent`, `SessionDeletedEvent`, and `SessionExpiredEvent`. Applications can listen to update metrics or clean up secondary resources:
 
 ~~~java
 @Component
@@ -474,147 +474,147 @@ public class SessionLifecycleMetrics {
 }
 ~~~
 
-Đây là ví dụ minh họa; xác minh package và event support của phiên bản Spring Session cùng repository đang dùng. Với Redis, expiration event phụ thuộc keyspace notifications và listener configuration. Với repository khác, khả năng phát event có thể khác.
+This is an illustrative example; verify package names and event support for your Spring Session version and repository. With Redis, expiration events depend on keyspace notifications and listener configuration. Other repositories may differ in event support.
 
-Listener chỉ nên tăng metric hoặc phát tín hiệu nhẹ. Không log session ID thô. Nếu cần dọn dữ liệu ngoài hệ thống, dùng handler idempotent và lưu công việc bền vững nếu không thể chấp nhận mất event.
+Listeners should only increment metrics or emit lightweight signals. Never log raw session IDs. If external data cleanup is needed, use idempotent handlers and persist work items durably when dropped events are unacceptable.
 
-## 22. Cảnh báo bất thường tạo session
+## 22. Alerting on Abnormal Session Creation
 
-Một số rule có thể áp dụng:
+Rules to consider:
 
-- Creation rate tăng nhiều lần so với baseline trong 5-10 phút.
-- Session created/request ratio tăng mạnh ở endpoint không cần state.
-- Anonymous session tăng nhưng login success không tăng.
-- Session create rồi expire/delete rất nhanh tăng bất thường.
-- Cookie return ratio giảm: cookie được phát nhưng không quay lại ở request sau.
-- Session active estimate tăng nhanh hơn traffic và số người dùng.
-- Một node tạo session nhiều hơn đáng kể các node khác.
-- Namespace hoặc cookie configuration thay đổi đúng thời điểm spike bắt đầu.
+- Creation rate multiplying above baseline for 5–10 minutes.
+- Session-created-to-request ratio spiking on stateless endpoints.
+- Anonymous sessions surging while login successes stay flat.
+- Rapid create-then-expire/delete churn spiking abnormally.
+- Cookie return ratio dropping: cookies issued yet absent on follow-up requests.
+- Estimated active sessions climbing faster than traffic and user counts.
+- One node minting markedly more sessions than peer nodes.
+- Namespace or cookie config changes coinciding with spike onset.
 
-Cảnh báo phải gắn với nguyên nhân có thể điều tra. Ví dụ creation spike trên /health gợi ý health check tạo session; spike trên endpoint login có thể liên quan bot hoặc flow xác thực. Không tự động chặn toàn bộ người dùng chỉ vì creation rate cao.
+Alerts must point toward investigable causes. For example, a creation spike on `/health` suggests health checks minting sessions; a spike on login endpoints points toward bots or auth flow issues. Never auto-block all users simply because creation rates rise.
 
-## 23. Runbook khi save session lỗi
+## 23. Runbook for Session Save Failures
 
-Khi cảnh báo save failure:
+When alerted on save failures:
 
-1. Xác định phạm vi: một node, một AZ hay toàn bộ cụm.
-2. Xem tỷ lệ lỗi, latency p95/p99 và thời điểm bắt đầu.
-3. Phân loại exception: connection, timeout, capacity, ACL, serialization, schema hay deadlock.
-4. Kiểm tra Redis health/memory/eviction hoặc JDBC pool/locks/schema.
-5. So sánh cấu hình namespace, endpoint và secret giữa các node.
-6. Kiểm tra thay đổi deployment gần nhất và session attribute class.
-7. Xác minh login/session persistence bằng test account và cookie jar riêng.
-8. Khôi phục store/pool hoặc rollback cấu hình nếu cần.
-9. Không xóa toàn bộ session để che lỗi save.
-10. Sau khi phục hồi, kiểm tra request mới tải lại session và theo dõi tỷ lệ lỗi trở về baseline.
+1. Determine scope: single node, single AZ, or entire cluster.
+2. Check error rate, p95/p99 latency, and start timestamp.
+3. Classify exceptions: connection, timeout, capacity, ACL, serialization, schema, or deadlock.
+4. Inspect Redis health/memory/eviction or JDBC pool/locks/schema.
+5. Compare namespace, endpoint, and secret configurations across nodes.
+6. Check recent deployments and session attribute class changes.
+7. Verify login/session persistence using a test account and isolated cookie jar.
+8. Restore store/pool health or roll back config changes if needed.
+9. Never wipe all sessions to mask save failures.
+10. Post-recovery, confirm subsequent requests reload sessions and error rates return to baseline.
 
-Nếu lỗi chỉ xảy ra trên một node, đưa node đó ra khỏi traffic theo quy trình vận hành và so sánh cấu hình. Nếu mọi node cùng lỗi, ưu tiên kiểm tra dependency dùng chung.
+If failures occur on a single node, drain that node per operational procedure and diff its config. If all nodes fail together, inspect shared dependencies first.
 
-## 24. Runbook khi cleanup tồn đọng
+## 24. Runbook for Cleanup Backlogs
 
-Khi backlog cleanup tăng:
+When cleanup backlogs climb:
 
-1. Kiểm tra lần cleanup thành công gần nhất.
-2. Xác định backlog thuộc JDBC expired rows hay Redis event/listener processing.
-3. Kiểm tra job có đang chạy trùng trên nhiều node không.
-4. Xem query duration, lock wait, pool saturation và số hàng xóa.
-5. Kiểm tra index expiry và query plan.
-6. Với Redis, kiểm tra TTL, expired_keys, notifications và listener health.
-7. Điều chỉnh batch/interval sau khi đánh giá tải.
-8. Không xóa hàng hoặc key chưa hết hạn.
-9. Chạy reconciliation và đo backlog giảm.
-10. Lưu lại nguyên nhân, thay đổi và thời điểm phục hồi.
+1. Check the most recent successful cleanup timestamp.
+2. Determine whether the backlog sits in JDBC expired rows or Redis event/listener processing.
+3. Check whether jobs run redundantly across multiple nodes.
+4. Inspect query durations, lock waits, pool saturation, and deleted row counts.
+5. Inspect expiry indexes and query execution plans.
+6. For Redis, check TTLs, `expired_keys`, notifications, and listener health.
+7. Adjust batch sizes/intervals after measuring load.
+8. Never delete unexpired rows or keys.
+9. Run reconciliation and confirm backlog shrinks.
+10. Document root cause, changes, and recovery timestamp.
 
-Không chạy FLUSHDB/FLUSHALL để xử lý backlog session. Lệnh đó có thể xóa cả session hợp lệ và dữ liệu của workload khác dùng chung Redis.
+Never run `FLUSHDB`/`FLUSHALL` to clear a session backlog. Those commands destroy valid sessions and unrelated workloads sharing Redis.
 
-## 25. Runbook khi creation rate bất thường
+## 25. Runbook for Abnormal Creation Rates
 
-Khi số session mới tăng đột biến:
+When new session counts surge suddenly:
 
-1. Xem creation rate theo node và endpoint.
-2. Tách anonymous với authenticated session.
-3. Kiểm tra cookie được phát và có quay lại request sau không.
-4. Rà các filter/interceptor gọi getSession().
-5. Kiểm tra health check, static resource, CSRF và OAuth flow.
-6. Kiểm tra bot traffic, retry loop và rate-limit logs.
-7. So sánh cookie name/domain/path/Secure/SameSite giữa node.
-8. So sánh Redis namespace hoặc JDBC datasource/schema.
-9. Kiểm tra deployment/serializer change gần thời điểm spike.
-10. Giảm nguồn tạo session không cần thiết và xác nhận rate trở về baseline.
+1. Check creation rate by node and endpoint.
+2. Separate anonymous sessions from authenticated sessions.
+3. Check whether issued cookies return on follow-up requests.
+4. Audit filters/interceptors calling `getSession()`.
+5. Inspect health checks, static assets, CSRF, and OAuth flows.
+6. Inspect bot traffic, retry loops, and rate-limit logs.
+7. Compare cookie name/domain/path/`Secure`/`SameSite` across nodes.
+8. Compare Redis namespaces or JDBC datasources/schemas.
+9. Check deployments/serializer changes near spike start.
+10. Eliminate unnecessary session creation and confirm rates return to baseline.
 
-Nếu cookie không quay lại, mỗi request có thể tạo một session mới. Điều này làm store tăng nhanh và có thể tạo vòng lặp người dùng liên tục bị xem là chưa đăng nhập.
+If cookies fail to return, every request can mint a new session. That swells the store rapidly and traps users in continuous unauthenticated loops.
 
-## 26. Kiểm thử cảnh báo và phục hồi
+## 26. Testing Alerts and Recovery
 
-Nên có integration/operational test cho từng nhóm:
+Maintain integration/operational tests for each category:
 
 **Save failure**
 
-- Redis unavailable hoặc timeout.
-- Redis noeviction khi gần hết memory trong môi trường test.
-- JDBC pool exhausted.
-- SQL lock timeout/deadlock.
-- Serialization failure.
-- Xác nhận metric, log và alert được phát.
-- Xác nhận lỗi không bị nuốt và request phản ánh đúng trạng thái.
+- Redis unavailable or timing out.
+- Redis `noeviction` near memory exhaustion in a test environment.
+- JDBC pool exhaustion.
+- SQL lock timeouts/deadlocks.
+- Serialization failures.
+- Confirm metrics, logs, and alerts fire.
+- Confirm errors are not swallowed and responses reflect true state.
 
 **Cleanup backlog**
 
-- Tạo session đã hết hạn trong môi trường test.
-- Tạm dừng cleanup hoặc listener.
-- Quan sát backlog tăng.
-- Khôi phục job/listener.
-- Xác nhận cleanup tiếp tục và không xóa session còn hiệu lực.
-- Kiểm tra xử lý lặp không gây lỗi.
+- Seed expired sessions in a test environment.
+- Pause cleanup or listeners temporarily.
+- Observe backlog metrics rising.
+- Restore jobs/listeners.
+- Confirm cleanup resumes without deleting valid sessions.
+- Confirm repeated runs cause no errors.
 
 **Abnormal creation**
 
-- Gửi request không cookie đến endpoint có gọi getSession().
-- So sánh endpoint dùng getSession(false).
-- Gửi nhiều request health check và xác nhận không tạo session.
-- Mô phỏng cookie domain/path sai.
-- Kiểm tra alert creation rate và endpoint attribution.
+- Send cookie-less requests to an endpoint calling `getSession()`.
+- Contrast with an endpoint using `getSession(false)`.
+- Send repeated health check requests and verify zero sessions created.
+- Simulate mismatched cookie domain/path.
+- Verify creation-rate alerts and endpoint attribution.
 
-Không dùng production session hoặc credential thật trong test lỗi. Thực hiện chaos/failure injection ở môi trường cô lập và có giới hạn tác động.
+Never use production sessions or real credentials in fault tests. Run chaos/failure injection in isolated, blast-radius-limited environments.
 
-## 27. Dashboard vận hành đề xuất
+## 27. Recommended Operational Dashboard
 
-Một dashboard có thể chia thành bốn hàng:
+A dashboard can be organized into four rows:
 
-| Khu vực | Biểu đồ/chỉ số |
+| Area | Charts/metrics |
 |---|---|
-| Save/load health | Operation rate, error ratio, p95/p99 latency, timeout |
+| Save/load health | Operation rate, error ratio, p95/p99 latency, timeouts |
 | Lifecycle | Created, ID changed, authenticated, deleted, expired |
 | Cleanup | Last success, duration, expired row estimate, listener queue/lag |
 | Capacity | Redis memory/eviction, JDBC pool/table size, payload size, active session estimate |
 
-Bộ lọc nên giới hạn ở environment, application, node, store type và operation. Không thêm session ID làm filter. Đặt annotation trên dashboard cho deploy, config change, Redis failover, database maintenance và cleanup schedule change.
+Restrict filters to environment, application, node, store type, and operation. Never add session IDs as dashboard filters. Annotate dashboards with deployments, config changes, Redis failovers, database maintenance, and cleanup schedule changes.
 
-## 28. Checklist trước khi đưa cảnh báo vào production
+## 28. Pre-Production Alerting Checklist
 
-- [ ] Có metric riêng cho load, save, delete và lifecycle event.
-- [ ] Có tỷ lệ lỗi và p95/p99 latency cho repository.
-- [ ] Exception được phân loại mà không log session credential.
-- [ ] Alert có cửa sổ thời gian, baseline và minimum traffic.
-- [ ] Có phân biệt lỗi một node với lỗi store toàn cụm.
-- [ ] Có giám sát Redis memory, eviction, TTL và connection.
-- [ ] Có giám sát JDBC pool, lock, query latency và expired rows.
-- [ ] Có metric lần cleanup thành công gần nhất và backlog ước lượng.
-- [ ] Event listener có giám sát queue, lỗi và thời gian xử lý.
-- [ ] Không coi Redis expiration event là nguồn exactly-once.
-- [ ] Có creation rate theo endpoint và anonymous/authenticated.
-- [ ] Health check và endpoint stateless không tạo session ngoài ý muốn.
-- [ ] Cookie return ratio được theo dõi khi có spike.
-- [ ] Có runbook save failure, cleanup backlog và creation spike.
-- [ ] Có test failure injection trong môi trường riêng.
-- [ ] Không dùng FLUSHDB/FLUSHALL như biện pháp cleanup.
-- [ ] Không log raw session ID, cookie hoặc session attributes.
+- [ ] Separate metrics exist for load, save, delete, and lifecycle events.
+- [ ] Error ratios and p95/p99 latencies exist for the repository.
+- [ ] Exceptions are classified without logging session credentials.
+- [ ] Alerts incorporate evaluation windows, baselines, and minimum traffic gates.
+- [ ] Single-node errors are distinguishable from cluster-wide store errors.
+- [ ] Monitoring covers Redis memory, eviction, TTL, and connections.
+- [ ] Monitoring covers JDBC pools, locks, query latency, and expired rows.
+- [ ] Metrics track last successful cleanup and estimated backlog.
+- [ ] Event listeners monitor queues, errors, and processing latency.
+- [ ] Redis expiration events are never treated as an exactly-once source.
+- [ ] Creation rates break down by endpoint and anonymous vs. authenticated.
+- [ ] Health checks and stateless endpoints do not accidentally mint sessions.
+- [ ] Cookie return ratio is tracked during creation spikes.
+- [ ] Runbooks exist for save failures, cleanup backlogs, and creation spikes.
+- [ ] Failure-injection tests run in isolated environments.
+- [ ] `FLUSHDB`/`FLUSHALL` are never used as cleanup tools.
+- [ ] Raw session IDs, cookies, and session attributes are never logged.
 
-## Kết luận
+## Conclusion
 
-Vận hành Spring Session cần quan sát riêng lỗi save, cleanup tồn đọng và tốc độ tạo session. Đo operation rate, error ratio, latency và phân loại exception để phát hiện Redis/JDBC connection, capacity, serialization hoặc schema failure. Với cleanup, phân biệt TTL vật lý, expired JDBC rows và event listener backlog; theo dõi lần chạy thành công, thời gian, số lượng xóa và reconciliation. Với session creation, đo theo endpoint, node và trạng thái authentication; kiểm tra getSession(), cookie return, bot traffic và thay đổi cấu hình. Event lifecycle hữu ích cho metrics và xử lý phụ nhưng không nên được xem là nguồn exactly-once. Một dashboard cùng runbook và bài test failure injection sẽ giúp phát hiện sớm sự cố mà không xóa nhầm các phiên còn hiệu lực.
+Spring Session operations require monitoring save failures, cleanup backlogs, and session creation rates separately. Track operation rates, error ratios, and latencies while classifying exceptions to catch Redis/JDBC connection, capacity, serialization, or schema failures. For cleanup, distinguish physical TTLs, expired JDBC rows, and event-listener backlogs; track last successful runs, durations, deletion counts, and reconciliation. For session creation, slice by endpoint, node, and authentication state; inspect `getSession()`, cookie return ratios, bot traffic, and configuration drift. Lifecycle events are valuable for metrics and secondary cleanup but must not be treated as an exactly-once source. Pairing a clear dashboard with runbooks and failure-injection tests surfaces incidents early without accidentally deleting valid sessions.
 
-## Tài liệu tham khảo
+## References
 
 - Spring Session Reference: https://docs.spring.io/spring-session/reference/
 - Spring Session Redis Configuration: https://docs.spring.io/spring-session/reference/configuration/redis.html

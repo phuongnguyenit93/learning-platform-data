@@ -1,120 +1,120 @@
-# Xử lý bảng, đoạn mã và hình ảnh chứa thông tin cần thiết
+# Handling Tables, Code Blocks, and Images Containing Essential Information
 
-Tài liệu kỹ thuật và nghiệp vụ thường chứa nhiều thông tin quan trọng nằm ngoài đoạn văn thông thường: bảng quy định ngưỡng, đoạn mã minh họa cách cấu hình, ảnh chụp màn hình quy trình hoặc sơ đồ kiến trúc. Nếu pipeline RAG chỉ trích xuất văn bản thuần, các dữ liệu này có thể bị bỏ qua hoặc mất quan hệ vốn làm chúng có ý nghĩa. Ứng dụng Spring AI cần nhận diện loại nội dung, chuyển nó thành biểu diễn có thể tìm kiếm và giữ nguồn gốc để câu trả lời có thể dẫn lại đúng bảng, đoạn mã hoặc hình ảnh.
+Technical and business documents frequently contain crucial information outside ordinary paragraphs: threshold tables, configuration code snippets, workflow screenshots, or architecture diagrams. If a RAG pipeline extracts only plain prose, this data can be skipped or stripped of the relationships that give it meaning. A Spring AI application must recognize content types, convert them into searchable representations, and preserve provenance so answers can cite the exact table, code snippet, or image.
 
-Spring AI dùng `Document` làm cấu trúc trao đổi giữa bước đọc, biến đổi và lập chỉ mục. `Document` có nội dung cùng metadata; ứng dụng có thể tạo nhiều `Document` từ một tài liệu nguồn, mỗi tài liệu đại diện cho một bảng, một nhóm hàng, một đoạn mã hoặc thông tin được trích xuất từ ảnh. Cách biểu diễn cần phù hợp với mục đích truy xuất: giữ quan hệ hàng-cột của bảng, tên symbol và ngôn ngữ của mã nguồn, hoặc mô tả/OCR cùng vị trí của hình ảnh.
+Spring AI uses `Document` as the exchange structure across reading, transformation, and indexing steps. A `Document` holds content alongside metadata; an application can generate multiple `Document` objects from a single source document, each representing a table, a group of rows, a code snippet, or information extracted from an image. The representation should match retrieval needs: preserving row-column relationships for tables, symbol names and languages for source code, or descriptions/OCR with location metadata for images.
 
-## 1. Nhận diện loại nội dung trước khi trích xuất
+## 1. Identify Content Types Before Extracting
 
-Một tài liệu có thể trộn văn xuôi, bảng, code fence, ảnh nhúng và sơ đồ. Pipeline nên xác định loại thành phần trước khi áp dụng bộ trích xuất tương ứng.
+A document may mix prose, tables, code fences, embedded images, and diagrams. The pipeline should classify element types before applying the corresponding extractor.
 
-| Thành phần | Thông tin thường cần lấy | Cách biểu diễn cho RAG |
+| Element | Information Typically Needed | Representation for RAG |
 |---|---|---|
-| Bảng | Tiêu đề, tên cột, từng hàng, đơn vị, chú thích và quan hệ giữa ô | Văn bản có cấu trúc hoặc một `Document` cho mỗi nhóm hàng, lặp lại tiêu đề cột |
-| Đoạn mã | Ngôn ngữ, nội dung nguyên văn, class/function, symbol, comment và vị trí dòng | Code block hoặc đơn vị cú pháp có metadata về ngôn ngữ và symbol |
-| Hình ảnh | Alt text, OCR, chú thích, đối tượng/quan hệ nhìn thấy, trang và vùng ảnh | Mô tả hoặc văn bản OCR gắn với URI và metadata ảnh; vector ảnh nếu mô hình hỗ trợ |
+| Table | Title, column names, rows, units, notes, and cell relationships | Structured text or one `Document` per row group, repeating column headers |
+| Code block | Language, verbatim content, class/function, symbols, comments, and line numbers | Code block or syntax unit with language and symbol metadata |
+| Image | Alt text, OCR, captions, visible objects/relationships, page, and bounding region | Description or OCR text linked to image URI and metadata; image vector if supported by the model |
 
-Không nên dùng cùng một cách xử lý cho mọi loại nội dung. Chuẩn hóa khoảng trắng phù hợp với văn xuôi có thể làm hỏng thụt lề Python hoặc YAML. Chuyển bảng thành một chuỗi ô liên tiếp có thể làm mất tên cột. Chỉ lưu alt text của ảnh có thể bỏ sót nội dung quan trọng trong sơ đồ hoặc ảnh chụp màn hình.
+Do not apply the exact same processing to every content type. Whitespace normalization suitable for prose can break Python or YAML indentation. Flattening a table into consecutive cells can lose column headers. Storing only image alt text can miss key details inside diagrams or screenshots.
 
 ```mermaid
 flowchart TD
-    A[Tài liệu nguồn] --> B[Phát hiện thành phần]
-    B --> C[Bảng]
-    B --> D[Đoạn mã]
-    B --> E[Hình ảnh]
-    C --> F[Chuẩn hóa cấu trúc và nguồn gốc]
+    A[Source document] --> B[Detect elements]
+    B --> C[Tables]
+    B --> D[Code blocks]
+    B --> E[Images]
+    C --> F[Normalize structure and provenance]
     D --> F
-    E --> G[OCR / mô tả hình ảnh]
+    E --> G[OCR / image description]
     G --> F
-    F --> H[Kiểm tra và chia đơn vị truy xuất]
+    F --> H[Validate and split retrieval units]
     H --> I[Document + metadata]
-    I --> J[Embedding và VectorStore]
+    I --> J[Embedding and VectorStore]
 ```
 
-## 2. Trích xuất bảng mà không làm mất quan hệ hàng-cột
+## 2. Extracting Tables Without Losing Row-Column Relationships
 
-Bảng thường chứa các giá trị chỉ có ý nghĩa khi biết tên cột và tiêu đề bảng. Ví dụ, giá trị `5000` có thể là số mili giây, số bản ghi hoặc mã định danh. Nếu chỉ nối các ô theo thứ tự, embedding model và mô hình sinh có thể hiểu sai dữ liệu.
+Tables often contain values that make sense only alongside their column names and table title. For example, a value like `5000` could mean milliseconds, record count, or an identifier code. Simply concatenating cells sequentially can cause both the embedding model and the generative model to misinterpret the data.
 
-Khi đọc bảng, hãy giữ tối thiểu các thông tin sau:
+When reading tables, retain at least the following information:
 
-- Tiêu đề hoặc chú thích bảng và heading của section chứa bảng.
-- Tên cột, đơn vị đo, kiểu dữ liệu và thứ tự cột.
-- Giá trị từng ô, thứ tự hàng và khóa định danh của hàng nếu có.
-- Ô trống, giá trị `0`, giá trị `N/A` và dấu gạch ngang theo đúng ý nghĩa nguồn; không tự coi chúng là tương đương.
-- Ghi chú, chú giải và điều kiện áp dụng nằm ngay trước hoặc sau bảng.
-- Vị trí nguồn như tên tệp, trang, sheet hoặc số dòng.
+- Table title or caption and the heading of the containing section.
+- Column names, measurement units, data types, and column order.
+- Individual cell values, row order, and row key identifier if present.
+- Empty cells, `0` values, `N/A` values, and dashes per source semantics; never treat them as equivalent.
+- Notes, legends, and applicability conditions immediately preceding or following the table.
+- Source location such as filename, page, sheet, or line numbers.
 
-Ví dụ bảng nguồn:
+Example source table:
 
-| Loại yêu cầu | Timeout | Số lần thử lại |
+| Request Type | Timeout | Max Retries |
 |---|---:|---:|
-| Embedding | 10 giây | 2 |
-| Chat completion | 60 giây | 1 |
+| Embedding | 10 seconds | 2 |
+| Chat completion | 60 seconds | 1 |
 
-Một cách chuyển đổi phù hợp cho tìm kiếm văn bản là lặp tên cột trong từng hàng:
+An effective transformation for text search repeats column names in every row:
 
 ```text
-Bảng: Thời gian chờ dịch vụ mô hình
-Section: Vận hành > Kết nối model provider
-Hàng 1: Loại yêu cầu=Embedding; Timeout=10 giây; Số lần thử lại=2
-Hàng 2: Loại yêu cầu=Chat completion; Timeout=60 giây; Số lần thử lại=1
+Table: Model Service Timeouts
+Section: Operations > Model Provider Connections
+Row 1: Request Type=Embedding; Timeout=10 seconds; Max Retries=2
+Row 2: Request Type=Chat completion; Timeout=60 seconds; Max Retries=1
 ```
 
-Khi bảng nhỏ, có thể lưu toàn bộ bảng trong một `Document`. Với bảng lớn, chia theo nhóm hàng hoặc theo khóa nghiệp vụ và lặp lại tiêu đề cột trong mỗi chunk. Không chia một hàng thành nhiều chunk độc lập nếu điều đó khiến giá trị không còn liên hệ với khóa của hàng. Nếu một bảng có nhiều hàng tương tự, có thể giới hạn số hàng mỗi chunk nhưng cần giữ tiêu đề bảng và heading path.
+When a table is small, the entire table can live in one `Document`. For large tables, split by row groups or business keys and repeat column headers in every chunk. Do not split a single row across multiple independent chunks if that detaches values from the row key. If a table has many similar rows, cap rows per chunk while keeping the table title and heading path.
 
-Ví dụ chuyển một hàng thành `Document`:
+Example converting a single row into a `Document`:
 
 ```java
 Document rowDocument = new Document(
-    "Bảng: Thời gian chờ dịch vụ mô hình\n" +
-    "Section: Vận hành > Kết nối model provider\n" +
-    "Loại yêu cầu=Embedding; Timeout=10 giây; Số lần thử lại=2",
+    "Table: Model Service Timeouts\n" +
+    "Section: Operations > Model Provider Connections\n" +
+    "Request Type=Embedding; Timeout=10 seconds; Max Retries=2",
     Map.of(
         "source_id", "operations-guide",
         "content_type", "table_row",
         "table_id", "model-timeouts",
-        "table_title", "Thời gian chờ dịch vụ mô hình",
+        "table_title", "Model Service Timeouts",
         "row_key", "embedding",
         "page_number", 12
     )
 );
 ```
 
-Đây là ví dụ tạo `Document` sau khi parser đã lấy được dữ liệu hàng. Các giá trị metadata phải được lấy từ nguồn thực tế; không gán số trang hoặc khóa hàng giả định khi không có dữ liệu tương ứng.
+This illustrates creating a `Document` after the parser extracts row data. Metadata values must come from the real source; never assign synthetic page numbers or row keys when the underlying data lacks them.
 
-### Bảng từ PDF, HTML và spreadsheet
+### Tables from PDF, HTML, and Spreadsheets
 
-Nguồn khác nhau cần bộ trích xuất khác nhau:
+Different sources require different extractors:
 
-- **Markdown hoặc HTML:** dùng parser hiểu bảng và giữ cấu trúc DOM hoặc hàng-cột. Với HTML, loại bỏ bảng điều hướng và bảng chỉ dùng để bố trí giao diện nếu chúng không chứa tri thức.
-- **PDF có văn bản:** dùng bộ trích xuất bảng dựa trên vị trí, đường kẻ hoặc cấu trúc trang. Kết quả có thể cần hiệu chỉnh khi bảng bị ngắt qua nhiều trang hoặc có tiêu đề lặp.
-- **PDF scan hoặc ảnh:** cần OCR hoặc mô hình nhận diện tài liệu có khả năng suy ra hàng-cột. OCR thuần thường đọc được ký tự nhưng có thể không khôi phục chính xác cấu trúc bảng.
-- **CSV hoặc spreadsheet:** đọc trực tiếp giá trị, tên sheet, địa chỉ ô và hàng tiêu đề. Giữ công thức hoặc giá trị đã tính tùy mục đích; không tự suy ra công thức nếu nguồn chỉ cung cấp giá trị.
+- **Markdown or HTML:** use a table-aware parser preserving DOM or row-column structure. For HTML, exclude navigation tables and layout-only tables that carry no knowledge.
+- **Text-based PDF:** use a table extractor based on coordinates, ruling lines, or page layout. Output may need post-correction when tables span multiple pages or repeat headers.
+- **Scanned PDF or images:** use OCR or a document recognition model capable of inferring rows and columns. Plain OCR usually reads characters well yet may fail to reconstruct tabular grid structure accurately.
+- **CSV or spreadsheets:** read values, sheet names, cell addresses, and header rows directly. Retain formulas or evaluated values depending on purpose; never infer formulas if the source provides only values.
 
-Nếu bảng có ô gộp, header nhiều tầng, đơn vị ở chú thích hoặc hàng tổng, cần biểu diễn rõ các quan hệ đó. Ví dụ, header `Chi phí` có thể bao gồm hai cột con `Tháng` và `Năm`; nếu làm phẳng thành hai cột mà không giữ header cha, ý nghĩa của chúng có thể không còn rõ.
+If a table has merged cells, multi-level headers, units in footnotes, or summary total rows, represent those relationships explicitly. For example, a parent header `Cost` may span sub-columns `Monthly` and `Annual`; flattening into two columns without preserving the parent header obscures their meaning.
 
-## 3. Trích xuất code block và mã nguồn
+## 3. Extracting Code Blocks and Source Code
 
-Code block có thể nằm trong Markdown, tài liệu hướng dẫn, notebook hoặc repository. Khi trích xuất, cần bảo toàn nội dung nguyên văn và thêm ngữ cảnh giúp tìm kiếm theo ngôn ngữ hoặc symbol.
+Code blocks can appear in Markdown, user guides, notebooks, or repositories. During extraction, preserve verbatim content and add context to support searching by language or symbol.
 
-Metadata hữu ích cho một đơn vị mã nguồn gồm:
+Useful metadata for a source code unit includes:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `content_type` | `code` hoặc `code_block` |
-| `code_language` | `java`, `python`, `sql`, `yaml`, `bash`... |
-| `symbol` | Tên class, method, function, query hoặc cấu hình |
-| `parent_symbol` | Class, module hoặc namespace chứa symbol |
-| `heading_path` | Heading của phần tài liệu giải thích đoạn mã |
-| `start_line`, `end_line` | Vị trí trong tệp nguồn |
-| `source_version` | Commit, revision hoặc checksum |
-| `code_block_id` | Định danh để liên kết các phần của cùng block |
+| `content_type` | `code` or `code_block` |
+| `code_language` | `java`, `python`, `sql`, `yaml`, `bash`, etc. |
+| `symbol` | Class, method, function, query, or config name |
+| `parent_symbol` | Enclosing class, module, or namespace |
+| `heading_path` | Heading of the documentation section explaining the snippet |
+| `start_line`, `end_line` | Line range in the source file |
+| `source_version` | Commit, revision, or checksum |
+| `code_block_id` | Identifier linking chunks from the same block |
 
-Đối với code fence trong Markdown, parser cần nhận diện fence mở và đóng, nhãn ngôn ngữ và nội dung giữa chúng. Đối với repository, parser cú pháp (*AST parser*) giúp chia theo class, method hoặc function thay vì cắt tùy ý theo số ký tự. Ví dụ, một câu hỏi về `VectorStore.add` cần đoạn method liên quan và có thể cần thêm chữ ký class hoặc import để hiểu kiểu dữ liệu.
+For Markdown code fences, the parser should recognize opening and closing fences, the language tag, and the enclosed content. For code repositories, a syntax parser (*AST parser*) splits cleanly by class, method, or function instead of arbitrary character counts. For example, a question about `VectorStore.add` needs the relevant method body and possibly the class signature or imports to clarify types.
 
-Không nên chuẩn hóa thụt lề, đổi dấu nháy hoặc loại bỏ comment khi nội dung cần được tái sử dụng như mã có thể sao chép. Với block dài, chia theo ranh giới cú pháp và giữ metadata liên kết. Nếu buộc phải chia theo dòng, lưu số dòng gốc, `code_block_id` và một phần ngữ cảnh class hoặc function cho mỗi chunk.
+Do not normalize indentation, alter quotes, or strip comments when content needs to remain copy-ready code. For long blocks, split along syntactic boundaries while preserving linking metadata. If forced to split by lines, keep original line numbers, `code_block_id`, and partial class or function context in every chunk.
 
-Ví dụ một `Document` cho đoạn mã:
+Example `Document` for a code snippet:
 
 ```java
 String code = "public List<Document> search(String question) {\n" +
@@ -124,8 +124,8 @@ String code = "public List<Document> search(String question) {\n" +
 
 Document codeDocument = new Document(
     "Symbol: RetrievalService.search\n" +
-    "Ngôn ngữ: Java\n" +
-    "Mã nguồn:\n" + code,
+    "Language: Java\n" +
+    "Source code:\n" + code,
     Map.of(
         "source_id", "rag-service",
         "content_type", "code",
@@ -138,63 +138,63 @@ Document codeDocument = new Document(
 );
 ```
 
-Đoạn mã minh họa cách tạo nội dung sau khi bộ phân tích đã trích xuất symbol. Trong hệ thống thực, cần dùng nội dung gốc và vị trí thật từ parser. Không thực thi mã được nạp để kiểm tra nó; việc chạy code không đáng tin cậy có thể gây tác động ngoài phạm vi ingestion.
+This snippet demonstrates creating content after an analyzer extracts symbols. In real systems, use verbatim source content and real line numbers from the parser. Never execute ingested code to inspect it; running untrusted code introduces risks outside ingestion scope.
 
-### Comment, secret và mã không an toàn
+### Comments, Secrets, and Unsafe Code
 
-Comment có thể giải thích mục đích của đoạn mã và thường hữu ích cho embedding. Tuy nhiên, comment cũng có thể lỗi thời hoặc chứa chỉ dẫn không đáng tin cậy. Giữ comment khi nó giải thích logic, đồng thời phân biệt nó với hành vi thực thi của mã.
+Comments can explain a snippet's intent and are often valuable for embeddings. However, comments can also be outdated or contain untrusted instructions. Keep comments when they explain logic, while distinguishing them from actual executable code behavior.
 
-Trước khi lập chỉ mục, quét các mẫu secret phổ biến như API key, token, mật khẩu, private key và chuỗi kết nối. Nếu phát hiện thông tin xác thực, áp dụng chính sách loại bỏ hoặc che dữ liệu trước khi tạo embedding; ghi nhận sự kiện xử lý mà không ghi lại secret vào log. Đừng giả định mọi giá trị trông giống chuỗi ngẫu nhiên đều là secret, nhưng hãy có quy trình rà soát khi kết quả phát hiện có độ tin cậy thấp.
+Before indexing, scan for common secret patterns such as API keys, tokens, passwords, private keys, and connection strings. When credentials are detected, apply policy-driven removal or masking before embedding; log the sanitization event without logging the secret itself. Do not assume every random-looking string is a secret, but maintain a review workflow for low-confidence detections.
 
-## 4. Trích xuất thông tin từ hình ảnh
+## 4. Extracting Information from Images
 
-Hình ảnh có thể chứa nội dung mà OCR và mô tả ngữ nghĩa cần kết hợp để khôi phục: ảnh chụp màn hình có chữ nhỏ, sơ đồ kiến trúc, biểu đồ, bảng scan, nhãn trong giao diện hoặc mối quan hệ giữa các thành phần. Trước khi xử lý, cần xác định ảnh là loại nào và thông tin nào thực sự cần thiết cho câu hỏi của người dùng.
+Images may contain content requiring both OCR and semantic description to recover: screenshots with small text, architecture diagrams, charts, scanned tables, UI labels, or relationships between components. Before processing, determine what kind of image it is and what information is genuinely needed for user queries.
 
-Một pipeline xử lý ảnh có thể gồm:
+An image processing pipeline may include:
 
-1. **Nhận diện ảnh và nguồn:** xác định tệp ảnh, trang PDF hoặc URL nội bộ; tạo ID và checksum để nhận biết phiên bản.
-2. **Tiền xử lý:** xoay ảnh đúng chiều, điều chỉnh độ phân giải, tách vùng khi trang có nhiều thành phần và loại bỏ phần không liên quan.
-3. **OCR:** lấy văn bản, tọa độ vùng chữ và điểm tin cậy nếu công cụ hỗ trợ.
-4. **Phân tích hình ảnh:** dùng mô hình vision để mô tả bố cục, đối tượng, nhãn và quan hệ cần thiết; yêu cầu mô hình phân biệt phần nhìn thấy với phần suy luận.
-5. **Chuẩn hóa và kiểm tra:** đối chiếu số liệu, tên thành phần và hướng mũi tên quan trọng; đánh dấu nội dung chưa chắc chắn để người dùng hoặc quy trình kiểm duyệt xác minh.
-6. **Lưu kết quả:** tạo `Document` chứa OCR hoặc mô tả cùng metadata trỏ đến ảnh gốc và vị trí vùng ảnh.
+1. **Identify image and source:** locate the image file, PDF page, or internal URL; generate an ID and checksum to track versions.
+2. **Preprocess:** rotate upright, adjust resolution, segment regions when a page holds multiple figures, and trim irrelevant borders.
+3. **OCR:** extract text, bounding boxes, and confidence scores if supported by the tool.
+4. **Image analysis:** use a vision model to describe layout, objects, labels, and key relationships; instruct the model to separate directly observed elements from inferences.
+5. **Normalize and verify:** cross-check figures, component names, and critical arrow directions; flag uncertain content for user or reviewer verification.
+6. **Persist output:** create a `Document` holding OCR text or descriptions alongside metadata pointing to the original image and bounding region.
 
-Ví dụ metadata ảnh:
+Example image metadata:
 
-| Trường | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 |---|---|---|
-| `source_id` | `architecture-handbook` | Tài liệu chứa ảnh |
-| `image_id` | `page-8-figure-2` | Định danh ảnh trong tài liệu |
-| `image_uri` | URI object storage | Mở ảnh gốc khi cần |
-| `page_number` | `8` | Trang chứa ảnh |
-| `bbox` | `x,y,width,height` | Vị trí vùng ảnh trong trang, nếu có |
-| `alt_text` | `Sơ đồ luồng truy vấn RAG` | Mô tả do nguồn cung cấp |
-| `extraction_method` | `ocr` hoặc `vision` | Nguồn tạo ra nội dung văn bản |
-| `confidence` | `0.93` | Độ tin cậy nếu công cụ trả về |
-| `source_version` | checksum hoặc revision | Phiên bản ảnh |
+| `source_id` | `architecture-handbook` | Document containing the image |
+| `image_id` | `page-8-figure-2` | Image identifier within the document |
+| `image_uri` | Object storage URI | Reopen original image when needed |
+| `page_number` | `8` | Page containing the image |
+| `bbox` | `x,y,width,height` | Image region coordinates on the page, if available |
+| `alt_text` | `RAG query flow diagram` | Source-provided description |
+| `extraction_method` | `ocr` or `vision` | Origin of the extracted text |
+| `confidence` | `0.93` | Confidence score if returned by the tool |
+| `source_version` | Checksum or revision | Image version |
 
-Không nên thay thế ảnh gốc bằng mô tả do mô hình sinh. Lưu URI đến ảnh và văn bản trích xuất riêng để có thể mở lại bằng chứng, kiểm tra kết quả OCR hoặc chạy lại mô hình khi công cụ tốt hơn. Với ảnh nhạy cảm, kiểm tra quyền truy cập trước khi gửi đến OCR/vision service bên ngoài.
+Do not replace the original image with a model-generated description. Store the image URI separately from extracted text so evidence can be reopened, OCR checked, or models re-run when better tools arrive. For sensitive images, verify access permissions before sending them to external OCR/vision services.
 
-### OCR và mô tả ảnh khác nhau thế nào?
+### How Do OCR and Image Descriptions Differ?
 
-OCR nhận diện ký tự nhìn thấy và cố gắng khôi phục văn bản. Nó hữu ích cho ảnh chụp màn hình, nhãn, tài liệu scan và bảng có chữ rõ. OCR không nhất thiết hiểu ý nghĩa của biểu đồ hoặc mối quan hệ giữa các hộp trong sơ đồ.
+OCR recognizes visible characters and tries to reconstruct text. It works well for screenshots, labels, scanned documents, and legible tables. OCR does not necessarily understand chart semantics or relationships between boxes in a diagram.
 
-Mô hình vision có thể mô tả bố cục và quan hệ, ví dụ “dịch vụ truy vấn gửi embedding đến vector store rồi đưa các đoạn liên quan vào prompt”. Tuy nhiên, mô tả này có thể bỏ sót chi tiết hoặc suy diễn sai. Với số liệu, mã định danh, tên cấu hình và mũi tên quyết định luồng xử lý, nên đối chiếu OCR, ảnh gốc hoặc nguồn dữ liệu có cấu trúc.
+A vision model can describe layout and relationships—for example, "the retrieval service sends embeddings to the vector store and passes relevant passages into the prompt." However, such descriptions can omit details or hallucinate links. For numbers, identifiers, config keys, and arrows governing execution flow, cross-check against OCR, the original image, or structured source data.
 
-Đối với biểu đồ, hãy giữ tiêu đề, nhãn trục, đơn vị, chú giải, phạm vi thời gian và số liệu nếu có thể đọc được. Một mô tả như “biểu đồ tăng trưởng” quá chung để trả lời câu hỏi về giá trị cụ thể. Nếu cần truy vấn số liệu chính xác, nên lấy dữ liệu gốc từ bảng hoặc tệp nguồn thay vì chỉ dựa vào mô tả ảnh.
+For charts, preserve titles, axis labels, units, legends, time ranges, and readable data points. A vague caption like "growth chart" is too generic to answer questions about specific values. Whenever exact numerical queries matter, retrieve underlying data from source tables or files rather than relying solely on image captions.
 
-## 5. Biểu diễn kết quả thành Document cho Spring AI
+## 5. Representing Results as Spring AI Documents
 
-Spring AI `Document` phù hợp để lưu văn bản có thể embedding cùng metadata. Đối với bảng, code và ảnh, có thể dùng chung kiểu `Document` nhưng đặt `content_type` và metadata theo từng loại. Điều này giúp `VectorStore` truy xuất văn bản liên quan, đồng thời ứng dụng biết cách hiển thị hoặc mở đúng tài nguyên gốc.
+Spring AI `Document` is well suited for storing embeddable text alongside metadata. For tables, code, and images, you can use the same `Document` type while setting `content_type` and tailored metadata per element kind. This lets `VectorStore` retrieve relevant text while telling the application how to render or open the right original asset.
 
-Ví dụ một `Document` chứa nội dung OCR và mô tả ảnh:
+Example `Document` containing OCR text and an image description:
 
 ```java
 Document imageDocument = new Document(
-    "Hình: Sơ đồ kiến trúc RAG\n" +
-    "Văn bản OCR: API Gateway; Retrieval Service; Vector Store; Chat Model\n" +
-    "Mô tả: Retrieval Service truy vấn Vector Store, sau đó gửi các đoạn " +
-    "liên quan đến Chat Model cùng câu hỏi của người dùng.",
+    "Figure: RAG Architecture Diagram\n" +
+    "OCR Text: API Gateway; Retrieval Service; Vector Store; Chat Model\n" +
+    "Description: Retrieval Service queries the Vector Store, then sends relevant " +
+    "passages to the Chat Model along with the user's question.",
     Map.of(
         "source_id", "rag-architecture-guide",
         "content_type", "image_description",
@@ -206,61 +206,61 @@ Document imageDocument = new Document(
 );
 ```
 
-Đây là nội dung minh họa. Trong hệ thống thực, OCR và mô tả cần được tạo từ ảnh nguồn; URI phải trỏ đến tài nguyên đã lưu và được bảo vệ theo cùng chính sách quyền với tài liệu.
+This is illustrative content. In real systems, OCR and descriptions must be generated from the source image; the URI must point to stored assets protected under the same authorization policy as the parent document.
 
-Với mô hình embedding văn bản, nội dung OCR hoặc caption là tín hiệu văn bản để tìm kiếm. Không thể giả định một `EmbeddingModel` văn bản bất kỳ nhận trực tiếp dữ liệu ảnh. Chỉ dùng embedding đa phương thức khi model và integration của Spring AI hỗ trợ rõ loại đầu vào ảnh, kích thước vector và cách truy vấn tương ứng. Nếu không, giữ ảnh ở object storage và lập chỉ mục văn bản mô tả có nguồn gốc.
+With text embedding models, OCR text or captions serve as the textual search signal. Never assume an arbitrary text `EmbeddingModel` accepts raw image bytes directly. Only use multimodal embeddings when both the model and Spring AI integration explicitly support image inputs, vector dimensions, and matching query paths. Otherwise, keep images in object storage and index provenance-backed descriptive text.
 
-Khi người dùng cần xem bằng chứng, ứng dụng lấy `image_uri`, `page_number` hoặc `bbox` từ metadata, kiểm tra quyền rồi tạo liên kết hoặc hiển thị ảnh phù hợp. Không đưa URI nội bộ có quyền truy cập rộng vào câu trả lời nếu người dùng không có quyền mở nó.
+When users need to inspect evidence, the application reads `image_uri`, `page_number`, or `bbox` from metadata, checks permissions, and builds an authorized link or renders the image appropriately. Never expose broad-access internal URIs in answers if the user lacks permission to open them.
 
-## 6. Kết hợp văn bản và thành phần phi văn bản
+## 6. Combining Text and Non-Text Elements
 
-Một bảng, đoạn mã hoặc ảnh thường cần đoạn văn lân cận để hiểu đúng. Ví dụ, bảng có thể có chú thích “đơn vị tính là mili giây”; code block có thể phụ thuộc phiên bản framework được nêu ở heading; ảnh chụp màn hình có thể cần đoạn văn giải thích bước trước và bước sau.
+A table, code block, or image often relies on neighboring prose to be understood accurately. For instance, a table may carry a note saying "units are in milliseconds"; a code block may depend on a framework version stated in the heading; a screenshot may need surrounding text explaining preceding and subsequent steps.
 
-Có thể liên kết các thành phần bằng metadata:
+Elements can be linked via metadata:
 
-- `section_id`: các block cùng thuộc một mục.
-- `related_element_ids`: liên kết bảng, code block hoặc ảnh với đoạn văn giải thích.
-- `parent_document_id`: tài liệu cha chứa các thành phần.
-- `sequence_index`: thứ tự xuất hiện trong tài liệu.
-- `caption_id` hoặc `table_id`: liên kết tiêu đề/chú thích với thành phần tương ứng.
+- `section_id`: blocks belonging to the same section.
+- `related_element_ids`: links a table, code block, or image to its explanatory paragraphs.
+- `parent_document_id`: parent document containing the elements.
+- `sequence_index`: order of appearance in the document.
+- `caption_id` or `table_id`: connects titles/captions to their corresponding elements.
 
-Không nhất thiết gộp mọi thứ thành một chunk lớn. Hãy tạo đơn vị truy xuất riêng cho thành phần cần tìm chính xác và lưu quan hệ để ứng dụng có thể lấy thêm ngữ cảnh lân cận khi dựng prompt. Cách này vừa giữ khả năng truy xuất một giá trị cụ thể, vừa cho phép bổ sung phần giải thích liên quan.
+You do not need to merge everything into one giant chunk. Create dedicated retrieval units for elements needing exact lookup and store relationships so the application can pull adjacent context during prompt assembly. This preserves targeted precision on specific values while allowing related explanations to be included.
 
-Ví dụ: khi tìm được một hàng trong bảng timeout, ứng dụng có thể lấy thêm chú thích của bảng và đoạn văn mô tả môi trường áp dụng. Khi tìm thấy code block, ứng dụng có thể lấy heading path và đoạn giải thích ngay trước mã. Khi tìm thấy mô tả ảnh, ứng dụng có thể hiển thị ảnh gốc và trang chứa ảnh.
+For example: when retrieving a row from a timeout table, the application can also fetch the table caption and the paragraph describing the applicable environment. When retrieving a code block, it can pull the heading path and the paragraph immediately preceding the code. When retrieving an image description, it can display the original image and its page number.
 
-## 7. Kiểm soát chất lượng và độ tin cậy
+## 7. Controlling Quality and Reliability
 
-Chất lượng trích xuất phải được đo theo từng loại dữ liệu. Một pipeline có thể đọc đúng 99% văn bản nhưng vẫn không đáng tin nếu nhầm đơn vị trong bảng hoặc OCR sai một chữ số của cấu hình.
+Extraction quality must be measured per data type. A pipeline might read 99% of prose correctly yet still be untrustworthy if it swaps units in a table or misreads a digit in a configuration value via OCR.
 
-| Loại nội dung | Kiểm tra | Chỉ số hoặc tiêu chí |
+| Content Type | Check | Metrics or Criteria |
 |---|---|---|
-| Bảng | So sánh hàng, cột, tiêu đề, đơn vị và giá trị với nguồn | Tỷ lệ ô đúng, tỷ lệ hàng đủ trường, lỗi cấu trúc |
-| Code | So sánh nội dung nguyên văn, nhãn ngôn ngữ và vị trí dòng | Checksum block, tỷ lệ block được giữ nguyên, độ chính xác symbol |
-| Ảnh/OCR | So sánh văn bản, nhãn, số liệu và vị trí vùng ảnh | Character/word error rate, độ tin cậy OCR và tỷ lệ xác minh đúng |
-| Mô tả ảnh | Kiểm tra đối tượng và quan hệ được mô tả có thực sự nhìn thấy | Độ chính xác theo checklist hoặc đánh giá thủ công trên mẫu |
-| Nguồn gốc | Mở lại tài liệu, trang hoặc ảnh tương ứng | Tỷ lệ liên kết nguồn hợp lệ và đúng phiên bản |
+| Table | Compare rows, columns, headers, units, and values against source | Cell accuracy rate, complete-row rate, structural error count |
+| Code | Compare verbatim text, language tags, and line positions | Block checksums, verbatim preservation rate, symbol accuracy |
+| Image/OCR | Compare text, labels, numbers, and bounding regions | Character/word error rate, OCR confidence, verified accuracy rate |
+| Image description | Check whether described objects and relationships are genuinely visible | Checklist accuracy or manual sample evaluation |
+| Provenance | Reopen the corresponding document, page, or image | Valid source-link rate and version match rate |
 
-Với các trường có tác động cao như số liệu tài chính, ngưỡng bảo mật, tên biến môi trường hoặc lệnh triển khai, nên đặt ngưỡng chất lượng và yêu cầu xác minh khi độ tin cậy thấp. Không để mô hình tự bổ sung phần chữ bị mờ rồi coi đó là nội dung gốc. Có thể lưu `extraction_status` như `VERIFIED`, `NEEDS_REVIEW` hoặc `LOW_CONFIDENCE` để bước truy xuất biết mức độ tin cậy của dữ liệu.
+For high-impact fields such as financial figures, security thresholds, environment variable names, or deployment commands, set quality thresholds and require verification when confidence is low. Never let a model guess blurry text and treat it as authoritative source content. You can store `extraction_status` values such as `VERIFIED`, `NEEDS_REVIEW`, or `LOW_CONFIDENCE` so retrieval knows the data's reliability level.
 
-Tạo tập kiểm thử đại diện gồm bảng đơn giản và phức tạp, code block nhiều ngôn ngữ, ảnh chụp màn hình, sơ đồ và biểu đồ. Khi thay parser, OCR engine, vision model hoặc cách chunking, chạy lại tập này để phát hiện hồi quy. Nên đánh giá cả kết quả trích xuất lẫn khả năng truy xuất và trả lời; chỉ nhìn nội dung `Document` mà không kiểm tra truy vấn cuối có thể bỏ sót lỗi về embedding hoặc chọn ngữ cảnh.
+Build a representative test suite covering simple and complex tables, multi-language code blocks, screenshots, diagrams, and charts. Whenever swapping parsers, OCR engines, vision models, or chunking logic, re-run this suite to catch regressions. Evaluate both raw extraction output and end-to-end retrieval and answering; inspecting `Document` text alone without running queries can miss embedding or context-selection bugs.
 
-## 8. Bảo mật dữ liệu và nội dung không đáng tin cậy
+## 8. Data Security and Untrusted Content
 
-Bảng, mã nguồn và hình ảnh có thể chứa thông tin bí mật hoặc dữ liệu cá nhân. Ảnh chụp màn hình đôi khi có token, email, thông tin tài khoản hoặc dữ liệu khách hàng ở vùng ít chú ý. Vì vậy, áp dụng kiểm soát trước khi gửi nội dung đến embedding, OCR hoặc vision provider.
+Tables, source code, and images can contain secrets or personal data. Screenshots sometimes capture tokens, email addresses, account details, or customer data in overlooked corners. Apply controls before sending content to embedding, OCR, or vision providers.
 
-- Xác thực nguồn và quyền truy cập trước khi đọc; gắn tenant và access group vào mọi `Document` phát sinh từ nguồn.
-- Quét secret trong code, bảng cấu hình, OCR text và chú thích ảnh; che dữ liệu theo chính sách trước khi tạo embedding.
-- Không thực thi mã, lệnh shell hoặc truy vấn lấy từ tài liệu.
-- Không tự động truy cập URL trong tài liệu hoặc ảnh nếu chưa có chính sách cho phép và kiểm tra đích đến.
-- Tạo filter truy xuất từ danh tính phía máy chủ, không nhận quyền truy cập do client tự khai báo.
-- Coi OCR và mô tả do mô hình sinh là nội dung tham khảo có thể sai; phân biệt dữ liệu nguồn với phần diễn giải được tạo ra.
-- Ghi log ID, trạng thái, thời gian và lỗi trích xuất; hạn chế lưu nội dung thô hoặc ảnh nhạy cảm trong log.
+- Verify source and access permissions before reading; attach tenant and access groups to every `Document` generated from the source.
+- Scan for secrets in code, config tables, OCR text, and image captions; redact data per policy before generating embeddings.
+- Never execute code, shell commands, or queries extracted from documents.
+- Never automatically follow URLs embedded inside documents or images without an allowlist policy and destination validation.
+- Build retrieval filters from server-side identity rather than client-declared permissions.
+- Treat OCR and model-generated descriptions as fallible reference content; distinguish source facts from generated interpretations.
+- Log IDs, statuses, durations, and extraction errors; avoid storing raw sensitive text or images in logs.
 
-Nội dung trong tài liệu cũng có thể chứa prompt injection, chẳng hạn yêu cầu mô hình bỏ qua chỉ thị hệ thống hoặc tiết lộ dữ liệu. Khi đưa nội dung truy xuất vào prompt, phải phân định nó là dữ liệu tham khảo. Mô hình không được xem chỉ dẫn nằm trong code comment, ảnh chụp màn hình hoặc văn bản OCR như quyền điều khiển ứng dụng.
+Document content can also contain prompt injection, such as instructions telling the model to ignore system instructions or disclose data. When placing retrieved content into a prompt, mark it clearly as reference data. The model must never treat instructions found inside code comments, screenshots, or OCR text as application control commands.
 
-## 9. Ví dụ pipeline tổng hợp
+## 9. Unified Pipeline Example
 
-Ở mức kiến trúc, một bộ điều phối có thể nhận các phần tử đã được parser hoặc extractor chuyên biệt tạo ra, sau đó chuyển thành `Document`:
+At the architecture level, an orchestrator can accept elements produced by specialized parsers or extractors and convert them into `Document` objects:
 
 ```java
 List<ExtractedElement> elements = documentExtractor.extract(source);
@@ -274,9 +274,9 @@ validateMetadataAndProvenance(documents);
 vectorStore.add(documents);
 ```
 
-`ExtractedElement`, `documentExtractor`, `toSpringAiDocument` và `validateMetadataAndProvenance` là các hợp đồng do ứng dụng định nghĩa. Bộ trích xuất có thể dùng parser Markdown/HTML, thư viện đọc PDF hoặc spreadsheet, AST parser, OCR engine hay vision model. Ví dụ tổng hợp này không giả định Spring AI có một API duy nhất tự động trích xuất mọi loại bảng, code và hình ảnh.
+`ExtractedElement`, `documentExtractor`, `toSpringAiDocument`, and `validateMetadataAndProvenance` are application-defined contracts. The extractor can combine Markdown/HTML parsers, PDF or spreadsheet libraries, AST parsers, OCR engines, or vision models. This composite example does not assume Spring AI provides a single API that automatically extracts every type of table, code, and image.
 
-Một hợp đồng dữ liệu trung gian có thể gồm:
+An intermediate data contract can look like:
 
 ```java
 record ExtractedElement(
@@ -288,10 +288,10 @@ record ExtractedElement(
 ) {}
 ```
 
-`text` là phần nội dung dùng cho embedding; `metadata` chứa loại thành phần, vị trí, nguồn và liên kết; `extractionStatus` thể hiện mức độ sẵn sàng lập chỉ mục. Với ảnh gốc, lưu file trong object storage và chỉ đưa OCR/caption cùng URI vào `Document` văn bản nếu model embedding không hỗ trợ ảnh.
+`text` holds the content used for embedding; `metadata` carries element type, location, source, and links; `extractionStatus` indicates readiness for indexing. For original images, store files in object storage and place only OCR/captions plus the URI in the text `Document` if the embedding model does not support images.
 
-## 10. Quy trình áp dụng
+## 10. Adoption Workflow
 
-Khi xây dựng ingestion cho tài liệu có bảng, code và ảnh, hãy bắt đầu bằng việc thu thập mẫu thật từ các nguồn sẽ hỗ trợ. Xác định thành phần nào chứa dữ liệu cần truy vấn và chọn extractor tương ứng. Thiết kế schema metadata để giữ loại nội dung, vị trí, phiên bản và quyền truy cập. Sau đó tạo `Document` theo từng đơn vị có ý nghĩa, kiểm tra kết quả trích xuất, rồi mới tạo embedding và ghi vào vector store.
+When building ingestion for documents containing tables, code, and images, start by gathering real samples from supported sources. Identify which elements hold queryable facts and choose corresponding extractors. Design the metadata schema to retain content type, location, version, and access rights. Then construct `Document` objects per meaningful unit, validate extraction output, and only afterward generate embeddings and write to the vector store.
 
-Cuối cùng, xây dựng câu hỏi kiểm thử phản ánh cách người dùng tìm thông tin: hỏi một giá trị và đơn vị trong bảng; hỏi mục đích hoặc cách dùng một method; hỏi nội dung trong ảnh chụp màn hình; hỏi quan hệ giữa các thành phần trong sơ đồ. Đánh giá xem kết quả có trả về đúng dữ liệu, đủ ngữ cảnh và dẫn được đến nguồn gốc hay không. Khi giữ được cấu trúc và nguồn gốc từ lúc trích xuất đến lúc truy xuất, ứng dụng Spring AI RAG có thể khai thác tri thức nằm trong bảng, mã và hình ảnh mà vẫn cho phép kiểm chứng câu trả lời.
+Finally, create evaluation questions reflecting how users seek information: ask about a table value and its unit; ask about a method's purpose or usage; ask about text inside a screenshot; ask about relationships between components in a diagram. Evaluate whether outputs return accurate data, sufficient context, and valid links back to original sources. By preserving structure and provenance from extraction through retrieval, Spring AI RAG applications can unlock knowledge in tables, code, and images while keeping answers verifiable.

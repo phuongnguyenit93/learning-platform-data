@@ -1,39 +1,39 @@
-# Đóng client, phiên kết nối và tiến trình con khi ứng dụng dừng
+# Closing clients, sessions, and child processes on application shutdown
 
-Trong **Spring AI MCP** (**Model Context Protocol**), việc kết nối thành công tới MCP Server chỉ là nửa đầu của quản lý vòng đời. Nửa còn lại là **đóng kết nối đúng cách khi ứng dụng dừng**, đặc biệt nếu MCP Client mở HTTP stream, duy trì session trên MCP Server hoặc khởi chạy MCP Server **STDIO dưới dạng tiến trình con**.
+In **Spring AI MCP** (**Model Context Protocol**), connecting successfully to an MCP Server is only the first half of lifecycle management. The other half is **closing connections cleanly when the application stops**, especially when the MCP Client opens HTTP streams, maintains a session on the MCP Server, or launches a **STDIO MCP Server as a child process**.
 
-Nếu chỉ dừng web server mà để tiến trình con tiếp tục sống, hệ thống vẫn có thể giữ file handle, bộ nhớ và quyền truy cập không còn cần thiết. Nếu đóng transport khi một lời gọi tool ghi dữ liệu đang chạy, host có thể không biết giao dịch đã thành công chưa. Nếu client có cơ chế kết nối lại, nó thậm chí có thể mở một phiên mới đúng lúc ứng dụng đang shutdown.
+If only the web server stops while the child process keeps running, the system can retain unnecessary file handles, memory, and access permissions. If a transport closes while a write tool call is executing, the host may not know whether the transaction succeeded. If the client has a reconnection mechanism, it might even open a brand-new session right while the application is shutting down.
 
-Bài học thuộc chương **Xây dựng MCP Client và quản lý vòng đời** của module **SPRING_AI_MCP**. Chúng ta sẽ thiết kế quy trình kết thúc có giới hạn thời gian, tách biệt việc **ngừng nhận công việc mới**, **hoàn tất hoặc hủy công việc đang chạy**, **đóng MCP Client**, **kết thúc session**, **đóng transport** và **thu hồi tiến trình con**. Các nguyên tắc áp dụng cho ứng dụng **ChatClient**, tools/resources/prompts, transport **STDIO** hoặc **Streamable HTTP**, có kiểm soát quyền và kiểm thử lỗi.
+This lesson belongs to the chapter **Building an MCP Client and Managing Its Lifecycle** in the **SPRING_AI_MCP** module. We will design a time-bounded termination flow that separates **stopping new work**, **completing or cancelling in-flight work**, **closing the MCP Client**, **ending sessions**, **closing transports**, and **reaping child processes**. These principles apply to **ChatClient** applications, tools/resources/prompts, and **STDIO** or **Streamable HTTP** transports, with authorization controls and fault testing.
 
-**Nguyên tắc trung tâm:** **client**, **session**, **transport** và **process** là những tài nguyên khác nhau. Gọi một phương thức close không tự động chứng minh tất cả đã được thu hồi; phải biết ai sở hữu tài nguyên, trách nhiệm đóng và hành vi thực tế của phiên bản SDK.
+**Core principle:** **client**, **session**, **transport**, and **process** are distinct resources. Calling a single close method does not automatically prove all of them have been reclaimed; you must know who owns each resource, who is responsible for closing it, and how your SDK version actually behaves.
 
-## 1. Kết quả học tập
+## 1. Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt vòng đời **MCP Client**, **MCP session**, **STDIO child process**, **HTTP connection/SSE** và **Spring ApplicationContext**.
-2. Thiết kế trình tự **drain → close → release** để không từ chối công việc đang chạy một cách tùy tiện.
-3. Sử dụng **SmartLifecycle**, **DisposableBean** hoặc **@PreDestroy** của Spring Boot phù hợp với quyền sở hữu tài nguyên.
-4. Đóng HTTP MCP Client mà không xóa nhầm phiên của người dùng khác; hiểu cách **DELETE với Mcp-Session-Id** hoạt động nếu MCP Server hỗ trợ.
-5. Đóng MCP Client qua STDIO, xử lý stdin/stdout/stderr và kết thúc đúng tiến trình con do ứng dụng sở hữu.
-6. Thiết kế deadline, timeout, cancellation và retry của tools/call, bao gồm tool có tác dụng phụ.
-7. Ngăn reconnect và tool call mới được tạo sau khi ứng dụng bắt đầu shutdown.
-8. Kiểm thử rò rỉ process, session, stream, task và executor.
-9. Quan sát và ghi log shutdown mà không tiết lộ token hoặc dữ liệu tool nhạy cảm.
+1. Distinguish the lifecycles of **MCP Client**, **MCP session**, **STDIO child process**, **HTTP connection/SSE**, and **Spring ApplicationContext**.
+2. Design a **drain → close → release** sequence without arbitrarily rejecting in-flight work.
+3. Use Spring Boot's **SmartLifecycle**, **DisposableBean**, or **@PreDestroy** appropriately according to resource ownership.
+4. Close an HTTP MCP Client without accidentally deleting another user's session; understand how **DELETE with Mcp-Session-Id** works when supported by the MCP Server.
+5. Close a STDIO MCP Client, handle stdin/stdout/stderr, and terminate application-owned child processes properly.
+6. Design deadlines, timeouts, cancellation, and retries for `tools/call`, including side-effecting tools.
+7. Prevent new reconnects and tool calls after application shutdown begins.
+8. Test for process, session, stream, task, and executor leaks.
+9. Observe and log shutdown without exposing tokens or sensitive tool payloads.
 
-## 2. Tình huống: trợ lý kết nối hai MCP Server
+## 2. Scenario: an assistant connected to two MCP Servers
 
-Một ứng dụng **warehouse-assistant** viết bằng Spring Boot dùng Spring AI **ChatClient** để trả lời câu hỏi quản lý kho. Ứng dụng kết nối:
+A Spring Boot **warehouse-assistant** application uses Spring AI **ChatClient** to answer inventory management questions. The app connects to:
 
-- **local-docs-mcp** qua **STDIO**, chạy bằng một executable/JAR do host khởi động, cung cấp **resources/read** cho tài liệu cục bộ được phép.
-- **inventory-mcp** qua **Streamable HTTP**, chạy trên dịch vụ mạng, cung cấp **tools/list**, **tools/call** và có thể cấp session được quản lý phía server.
+- **local-docs-mcp over STDIO**, running via a host-launched executable/JAR and providing **resources/read** for permitted local documentation.
+- **inventory-mcp over Streamable HTTP**, running as a network service, providing **tools/list**, **tools/call**, and optionally server-managed sessions.
 
-Một request có thể đọc resource hoặc gọi tool **get_stock**, **reserve_stock**. Trong lúc request chạy, nền tảng yêu cầu dừng ứng dụng để triển khai phiên bản mới.
+A request may read a resource or call **get_stock** or **reserve_stock**. While a request is in flight, the platform signals the application to stop in order to deploy a new version.
 
 ~~~mermaid
 flowchart LR
-    USER["Người dùng"] --> API["Spring Boot API"]
+    USER["User"] --> API["Spring Boot API"]
     API --> CHAT["Spring AI ChatClient"]
     CHAT --> CALLBACKS["MCP ToolCallbacks / Host adapter"]
     CALLBACKS --> LOCAL["MCP Client STDIO"]
@@ -46,151 +46,151 @@ flowchart LR
     LIFECYCLE -.-> REMOTE
 ~~~
 
-Nếu dừng không có quy trình, các lỗi sau có thể xuất hiện:
+Without an orderly shutdown process, the following failures can occur:
 
-| Triệu chứng | Nguyên nhân khả dĩ | Tác động |
+| Symptom | Possible cause | Impact |
 |---|---|---|
-| Host đã thoát nhưng JAR MCP Server còn chạy. | Host không thu hồi child process hoặc process tạo tiến trình con khác. | Tốn RAM, giữ quyền và lock file. |
-| HTTP connection/SSE vẫn mở. | Không đóng stream hoặc client pool. | Shutdown chậm, connection leak. |
-| Server giữ session không còn dùng. | Client không kết thúc phiên khi server hỗ trợ hoặc chết đột ngột. | Giữ cache/subscription/session state tới khi hết hạn. |
-| Lệnh reserve_stock đã ghi DB nhưng host báo timeout. | Response bị mất trong lúc dừng. | Nguy cơ retry trùng. |
-| Client đóng xong lại tự reconnect. | Scheduler/retry loop không biết trạng thái shutdown. | Mở tài nguyên mới khi hệ thống đang dừng. |
-| Bean cleanup vừa close vừa force-kill. | Không xác định owner và thiếu idempotency. | Race, log khó hiểu và kết thúc process quá sớm. |
+| Host exited, yet MCP Server JAR keeps running. | Host failed to reap child process or child spawned sub-processes. | Wastes RAM; retains permissions and file locks. |
+| HTTP connections/SSE stay open. | Stream or client pool never closed. | Slow shutdown; connection leaks. |
+| Server keeps unused sessions alive. | Client skipped session termination when supported, or died abruptly. | Holds cache/subscription/session state until expiry. |
+| `reserve_stock` committed to DB, yet host reported timeout. | Response lost during shutdown. | Risk of duplicate retries. |
+| Client reconnects right after closing. | Scheduler/retry loop unaware of shutdown state. | Opens new resources while system is stopping. |
+| Bean cleanup calls both close and force-kill. | Unclear ownership and lack of idempotency. | Races, confusing logs, premature process termination. |
 
-Mục tiêu không phải bảo đảm mọi shutdown đều graceful: crash, mất điện hoặc SIGKILL vẫn có thể xảy ra. Mục tiêu là **kết thúc best-effort có giới hạn, an toàn khi gọi lặp lại và có thể quan sát**.
+The goal is not guaranteeing every shutdown is graceful—crashes, power loss, or SIGKILL can still happen. The goal is **bounded, idempotent, observable best-effort termination**.
 
-## 3. Phân biệt tài nguyên và quyền sở hữu
+## 3. Distinguishing resources and ownership
 
-Trước khi viết code, cần lập danh sách mọi tài nguyên mà host tạo trong quá trình khởi động.
+Before writing code, inventory every resource the host creates during startup.
 
-| Tài nguyên | Ai thường tạo? | Ai đóng? | Tiêu chí xác minh |
+| Resource | Who typically creates it? | Who closes it? | Verification criterion |
 |---|---|---|---|
-| **MCP Client object** | Spring AI auto-configuration hoặc ứng dụng. | Bean/manager sở hữu client. | Không còn request mới, client đóng đúng API. |
-| **MCP session** | MCP Server có session tạo khi initialize. | Client/server phối hợp qua cơ chế protocol hỗ trợ. | Session được kết thúc hoặc hết hạn theo chính sách. |
-| **HTTP transport** | MCP SDK và HTTP client. | Owner của transport/pool. | Streams và pool chuyên dụng được đóng. |
-| **SSE stream/notification handler** | MCP Client hoặc host. | Component tạo stream/listener. | Không còn consumer và callback tạo request mới. |
-| **STDIO child process** | Host hoặc transport khởi chạy. | Thành phần thực sự sở hữu process. | PID kết thúc, pipe/reader được dọn. |
-| **Tool requests đang chạy** | ChatClient/ToolCallback/MCP Client. | Request coordinator theo dõi và drain/cancel. | Hoàn tất hoặc được phân loại UNKNOWN/FAILED. |
-| **Reconnect/refresh scheduler** | Host/client. | Owner của scheduled jobs. | Không tái tạo kết nối trong lúc closing. |
-| **Shared HTTP pool/executor** | ApplicationContext/shared infrastructure. | Owner chung, không nhất thiết từng MCP Client. | Không phá các dịch vụ còn sử dụng. |
-| **Caches** | Host/callback provider. | Cache owner. | Không dùng snapshot thuộc phiên/tenant cũ. |
+| **MCP Client object** | Spring AI auto-configuration or application. | Bean/manager owning the client. | No new requests accepted; client closed via proper API. |
+| **MCP session** | Session-enabled MCP Server at initialize. | Client/server coordinate via protocol-supported mechanism. | Session terminated or expires per policy. |
+| **HTTP transport** | MCP SDK and HTTP client. | Owner of transport/pool. | Dedicated streams and pools closed. |
+| **SSE stream/notification handler** | MCP Client or host. | Component that opened the stream/listener. | No remaining consumers or callbacks issuing new requests. |
+| **STDIO child process** | Host or launching transport. | Component that actually owns the process. | PID exited; pipes/readers cleaned up. |
+| **In-flight tool requests** | ChatClient/ToolCallback/MCP Client. | Request coordinator tracking and draining/cancelling. | Completed or classified as UNKNOWN/FAILED. |
+| **Reconnect/refresh scheduler** | Host/client. | Owner of scheduled jobs. | No new connections created while closing. |
+| **Shared HTTP pool/executor** | ApplicationContext/shared infrastructure. | Shared owner, not necessarily each MCP Client. | Does not break other services still using it. |
+| **Caches** | Host/callback provider. | Cache owner. | No stale snapshots from old sessions/tenants reused. |
 
-Một số Spring AI starter hoặc MCP Java SDK **tự đóng client và transport khi bean bị hủy**. Nếu dùng auto-configuration, cần kiểm tra cơ chế sở hữu thực tế của phiên bản đang chạy trước khi viết thêm shutdown hook. Đóng một client từ nhiều owner khác nhau chỉ an toàn nếu close idempotent và các bước không cạnh tranh.
+Some Spring AI starters or MCP Java SDK versions **automatically close clients and transports when beans are destroyed**. When using auto-configuration, verify your version's actual ownership model before adding extra shutdown hooks. Closing a client from multiple places is only safe if close is idempotent and steps do not race.
 
-### 3.1. Session khác connection
+### 3.1. Sessions differ from connections
 
-Trong Streamable HTTP, một **MCP session** có thể kéo dài qua nhiều POST, còn từng request HTTP có thể dùng các TCP connection khác nhau. Ngược lại, một HTTP keep-alive connection có thể phục vụ nhiều request mà không đồng nghĩa có session MCP.
+In Streamable HTTP, a single **MCP session** can span many POSTs while individual HTTP requests use different TCP connections. Conversely, an HTTP keep-alive connection can serve many requests without implying an MCP session exists.
 
-Trong STDIO, client/server thường trao đổi qua các pipe liên kết với một process sống lâu. Khi process thoát, transport không thể tiếp tục giao tiếp; nhưng **đóng đối tượng Java MCP Client** có thực sự dừng process hay không phụ thuộc SDK và owner.
+In STDIO, client and server typically exchange messages over pipes tied to a long-lived process. Once the process exits, the transport cannot continue; however, whether **closing the Java MCP Client object** actually terminates the process depends on the SDK and ownership.
 
-### 3.2. ChatClient khác MCP Client
+### 3.2. ChatClient differs from MCP Client
 
-**ChatClient** điều phối model và tool callbacks. Kết thúc một lượt hội thoại không nhất thiết đóng MCP Client dùng chung giữa nhiều request. Khi toàn ứng dụng dừng, phải bảo đảm ChatClient không tiếp tục tạo lời gọi cần dùng MCP Client đã được đóng.
+**ChatClient** orchestrates the model and tool callbacks. Ending a single conversation turn does not mean closing an MCP Client shared across requests. When the whole application stops, ensure `ChatClient` does not keep issuing calls against an already-closed MCP Client.
 
-Một model có thể phát **tool call thứ hai** trong khi application shutdown đã bắt đầu. Vì vậy cần đặt **admission gate** tại request coordinator/ToolCallback, chứ không chỉ đóng transport ở cuối.
+A model might emit a **second tool call** after application shutdown has already begun. Therefore, place an **admission gate** on the request coordinator/`ToolCallback`, rather than only closing the transport at the very end.
 
-## 4. State machine cho vòng đời client
+## 4. State machine for client lifecycle
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> NEW
-    NEW --> CONNECTING: Tạo transport
-    CONNECTING --> READY: Initialize thành công
-    CONNECTING --> FAILED: Handshake lỗi
-    READY --> RECONNECTING: Mất kết nối bất ngờ
-    RECONNECTING --> READY: Reconnect thành công
-    RECONNECTING --> FAILED: Hết retry
+    NEW --> CONNECTING: Create transport
+    CONNECTING --> READY: Initialize succeeded
+    CONNECTING --> FAILED: Handshake error
+    READY --> RECONNECTING: Unexpected disconnect
+    RECONNECTING --> READY: Reconnect succeeded
+    RECONNECTING --> FAILED: Retries exhausted
     READY --> DRAINING: Shutdown
     RECONNECTING --> DRAINING: Shutdown
     FAILED --> DRAINING: Shutdown
-    DRAINING --> CLOSING: Hoàn tất hoặc hết deadline
-    CLOSING --> CLOSED: Cleanup hoàn tất
+    DRAINING --> CLOSING: Completed or deadline expired
+    CLOSING --> CLOSED: Cleanup completed
     CLOSED --> [*]
 ~~~
 
-Các trạng thái:
+States:
 
-- **NEW/CONNECTING:** chưa sẵn sàng cho tool call bình thường.
-- **READY:** có thể gọi các tính năng đã được capability và policy cho phép.
-- **RECONNECTING:** khôi phục sau lỗi ngoài ý muốn, chỉ khi ứng dụng chưa dừng.
-- **DRAINING:** từ chối công việc mới; cho request đang chạy một cơ hội kết thúc.
-- **CLOSING:** thực hiện protocol cleanup, đóng client/transport, thu hồi process.
-- **CLOSED:** hoàn tất hoặc đã ghi nhận giới hạn cleanup; không mở tài nguyên mới.
-- **FAILED:** lỗi kết nối, nhưng vẫn cần cleanup tài nguyên còn tồn tại.
+- **NEW/CONNECTING:** not yet ready for normal tool calls.
+- **READY:** can invoke features permitted by capabilities and policy.
+- **RECONNECTING:** recovering from an unexpected error, only while the app is not shutting down.
+- **DRAINING:** rejects new work; gives in-flight requests a chance to finish.
+- **CLOSING:** runs protocol cleanup, closes client/transport, reaps processes.
+- **CLOSED:** finished or recorded cleanup bounds; no new resources opened.
+- **FAILED:** connection errored, yet still needs cleanup of any remaining resources.
 
-**Quy tắc 1 — Shutdown chỉ khởi động một lần.** Dùng **AtomicBoolean.compareAndSet** hoặc state nguyên tử để tránh chạy toàn bộ cleanup khi nhận nhiều tín hiệu dừng.
+**Rule 1 — Shutdown starts only once.** Use **`AtomicBoolean.compareAndSet`** or atomic state transitions to avoid running full cleanup repeatedly on multiple stop signals.
 
-**Quy tắc 2 — Không có request mới sau khi drain bắt đầu.** Một admission gate đặt trước **tools/call**, **resources/read**, **prompts/get**. Cần phối hợp gate và bộ đếm in-flight bằng cơ chế atomic/lock nhất quán để tránh race “request qua gate nhưng chưa được tính” lúc shutdown nhìn thấy in-flight bằng 0.
+**Rule 2 — No new requests once draining begins.** Place an admission gate before **`tools/call`**, **`resources/read`**, and **`prompts/get`**. Coordinate the gate and in-flight counter with consistent atomic/locking primitives so shutdown never sees in-flight == 0 while a request just slipped past the gate.
 
-**Quy tắc 3 — Một lần close được bắt đầu không đồng nghĩa đã hoàn tất.** Nếu thread thứ hai cũng yêu cầu shutdown, nó có thể chờ kết quả lần đầu qua future/condition thay vì giả định tài nguyên đã đóng.
+**Rule 3 — Starting close does not mean close has finished.** If a second thread also triggers shutdown, it should await the first shutdown's future/condition rather than assuming resources are already closed.
 
-## 5. Quy trình graceful shutdown theo thứ tự
+## 5. Ordered graceful shutdown sequence
 
 ~~~mermaid
 flowchart TD
-    A["Nhận tín hiệu dừng"] --> B["Đánh dấu DRAINING"]
-    B --> C["Ngừng request/tool call mới"]
-    C --> D["Dừng reconnect, refresh, poller"]
-    D --> E{"In-flight hoàn tất?"}
-    E -- Còn thời gian --> F["Chờ có giới hạn"]
+    A["Receive stop signal"] --> B["Mark DRAINING"]
+    B --> C["Stop new requests/tool calls"]
+    C --> D["Stop reconnect, refresh, poller"]
+    D --> E{"In-flight completed?"}
+    E -- Time remaining --> F["Wait with bounded timeout"]
     F --> E
-    E -- Đã xong --> G["Protocol cleanup nếu hỗ trợ"]
-    E -- Hết hạn --> H["Cancel wait; ghi trạng thái UNKNOWN nếu cần"]
+    E -- Done --> G["Protocol cleanup if supported"]
+    E -- Expired --> H["Cancel wait; record UNKNOWN status if needed"]
     H --> G
-    G --> I["Đóng MCP Client/streams"]
-    I --> J["Đóng transport; thu hồi child process"]
-    J --> K["Dọn owned executor/cache/telemetry"]
-    K --> L["Ghi CLOSED hoặc cleanup incomplete"]
+    G --> I["Close MCP Client/streams"]
+    I --> J["Close transport; reap child process"]
+    J --> K["Clean up owned executor/cache/telemetry"]
+    K --> L["Record CLOSED or cleanup incomplete"]
 ~~~
 
-Trình tự tham khảo:
+Reference sequence:
 
-1. **Đánh dấu DRAINING** trong registry/manager.
-2. **Ngừng nhận công việc mới**, bao gồm API ingress và tool callbacks mới được model đề xuất.
-3. **Hủy reconnect, polling và scheduled refresh** để không mở tài nguyên mới trong lúc đóng.
-4. **Đợi các lời gọi đang chạy** trong một khoảng được cấp.
-5. Nếu hết thời gian, **ngừng chờ hoặc gửi cancellation best-effort**, đánh dấu tác vụ chưa có kết quả rõ ràng.
-6. **Unsubscribe/session termination** nếu giao thức, SDK và kết nối còn cho phép.
-7. **Đóng MCP Client** và những streams/transport thuộc owner.
-8. Với STDIO, **đợi child thoát**, terminate và force nếu cần theo chính sách.
-9. **Dọn executor/cache và ghi metric**.
+1. **Mark DRAINING** in the registry/manager.
+2. **Stop accepting new work**, including API ingress and new tool callbacks proposed by the model.
+3. **Cancel reconnects, polling, and scheduled refreshes** so no new resources open during close.
+4. **Await in-flight calls** within an allotted window.
+5. If time expires, **stop waiting or send best-effort cancellation**, marking tasks without definitive outcomes as uncertain.
+6. **Unsubscribe/terminate sessions** if protocol, SDK, and connection still allow it.
+7. **Close the MCP Client** and owned streams/transports.
+8. For STDIO, **wait for child exit**, terminating and force-killing if needed per policy.
+9. **Clean up executors/caches and record metrics**.
 
-Thứ tự cụ thể có thể khác giữa các SDK: **client.close** có thể tự đóng transport và process, hoặc yêu cầu transport còn sống để gửi thông điệp cuối. Ưu tiên **contract sở hữu và API lifecycle đúng phiên bản**, không đóng transport trước khi gửi một thông điệp cần dùng transport đó.
+Exact ordering can vary across SDKs: **`client.close`** may close transports and processes itself, or require the transport to remain alive while sending final messages. Respect **the ownership contract and version-specific lifecycle APIs**; never close a transport before sending a message that depends on it.
 
-### 5.1. Dùng deadline toàn cục thay vì cộng nhiều timeout
+### 5.1. Use a global deadline instead of adding multiple timeouts
 
-Nếu nền tảng cấp tối đa **25 giây** cho việc dừng, mà code đợi 20 giây cho mỗi bước drain, close client, wait process và shutdown executor, thời gian thực có thể vượt xa ngân sách.
+If the platform grants at most **25 seconds** to stop, and code waits 20 seconds each for draining, closing clients, waiting on processes, and shutting down executors, total duration will far exceed the budget.
 
-Nên thiết kế một **deadline chung**:
+Design a **shared deadline**:
 
 ~~~text
-T_shutdown = tín hiệu dừng
-Ngân sách = 25 giây
+T_shutdown = stop signal
+Budget = 25 seconds
 
-0s–1s:   ngừng admission, reconnect và timer
+0s–1s:   stop admission, reconnect, and timers
 1s–12s:  drain in-flight calls
-12s–16s: unsubscribe/session close best-effort
+12s–16s: best-effort unsubscribe/session close
 16s–21s: close client/transport
-21s–24s: chờ/terminate process nếu cần
+21s–24s: wait/terminate process if needed
 24s–25s: verify, metrics, final log
 ~~~
 
-Các con số chỉ minh họa. Mỗi bước phải nhận **remaining time** của cùng deadline, không bắt đầu lại đồng hồ. Deadline ứng dụng nên nhỏ hơn thời gian kết thúc cưỡng bức của orchestrator/hệ điều hành.
+Numbers are illustrative only. Every step must consume **`remaining time`** from the same deadline rather than resetting the clock. The application deadline should be shorter than the orchestrator/OS force-kill grace period.
 
-## 6. Điểm đóng trong Spring Boot
+## 6. Shutdown hooks in Spring Boot
 
-Spring Boot gọi lifecycle callbacks khi **ApplicationContext được đóng đúng cách**.
+Spring Boot invokes lifecycle callbacks when **`ApplicationContext` closes cleanly**.
 
-| Cơ chế | Vai trò | Khi dùng |
+| Mechanism | Role | When to use |
 |---|---|---|
-| **SmartLifecycle** | Start/stop theo phase; hỗ trợ stop callback. | Cần chặn công việc mới sớm và điều phối nhiều client. |
-| **DisposableBean.destroy()** | Callback hủy bean. | Bean sở hữu trực tiếp client hoặc transport. |
-| **@PreDestroy** | Cleanup ở cuối vòng đời bean. | Logic đóng đơn giản, ngắn và có thời hạn. |
-| **Bean destroyMethod/AutoCloseable** | Spring gọi cơ chế close theo cấu hình bean. | Tài nguyên có close method riêng. |
-| **ContextClosedEvent** | Thông báo ApplicationContext đóng. | Báo cho thành phần khác ngừng tạo task; không thay thế dispose. |
-| **server.shutdown: graceful** | Web server dừng nhận request mới và xử lý request đang chạy trong giới hạn. | HTTP host, nhưng không tự đóng MCP child. |
+| **SmartLifecycle** | Phased start/stop; supports stop callbacks. | Need to block new work early and coordinate multiple clients. |
+| **DisposableBean.destroy()** | Bean destruction callback. | Bean directly owns a client or transport. |
+| **@PreDestroy** | Cleanup at end of bean lifecycle. | Simple, short, bounded close logic. |
+| **Bean destroyMethod/AutoCloseable** | Spring calls configured close method. | Resource exposes its own close method. |
+| **ContextClosedEvent** | Signals ApplicationContext closing. | Notify components to stop spawning tasks; does not replace dispose. |
+| **`server.shutdown: graceful`** | Web server stops new requests and drains active ones within limits. | HTTP hosts, though it does not close MCP children automatically. |
 
-**Không tạo ba callback cùng close một client nếu không có owner/idempotency rõ.** Với các client bean do Spring AI auto-configuration tạo, hãy xác minh cách framework quản lý vòng đời trước khi bổ sung cleanup thủ công.
+**Do not attach three separate callbacks closing the same client without clear ownership and idempotency.** For client beans created by Spring AI auto-configuration, verify how the framework manages lifecycle before adding manual cleanup.
 
 ### 6.1. Graceful HTTP host
 
@@ -203,25 +203,25 @@ spring:
     timeout-per-shutdown-phase: 20s
 ~~~
 
-Đây là cấu hình Spring Boot trong các phiên bản hỗ trợ graceful shutdown. Nó **không tự đảm bảo tất cả MCP Client, SSE streams, remote sessions và STDIO children đều đã dừng**. Spring lifecycle phases và deadline của orchestrator phải được phối hợp.
+This is Spring Boot configuration in releases supporting graceful shutdown. It **does not automatically guarantee all MCP Clients, SSE streams, remote sessions, and STDIO children have stopped**. Spring lifecycle phases and orchestrator deadlines must align.
 
-Với một ứng dụng chỉ là STDIO host không có web server, phần graceful HTTP có thể không áp dụng, nhưng việc đóng ApplicationContext và MCP resources vẫn cần thiết.
+For a pure STDIO host without a web server, graceful HTTP settings may not apply, yet closing `ApplicationContext` and MCP resources remains essential.
 
-### 6.2. SmartLifecycle và phase
+### 6.2. SmartLifecycle and phases
 
-Thông thường, **phase cao được start muộn hơn và stop sớm hơn phase thấp**, ngoại trừ quan hệ phụ thuộc bean có thể thay đổi thứ tự. Một thiết kế là:
+Normally, **higher phases start later and stop earlier than lower phases**, though bean dependencies can alter ordering. One design pattern:
 
 ~~~text
-Phase cao: chặn ingress, tool admission và reconnect
+High phase: block ingress, tool admission, and reconnect
     ↓
-Phase giữa: drain workflows và in-flight tool requests
+Middle phase: drain workflows and in-flight tool requests
     ↓
-Phase thấp: close MCP Client, transport, process
+Low phase: close MCP Client, transport, process
 ~~~
 
-Đây là thiết kế của ứng dụng, không phải các phase mặc định được bảo đảm của Spring AI. Nếu việc close cần executor để hoàn tất future, **đừng dừng executor đó trước khi callback/cleanup đã chạy xong**.
+This is an application design, not guaranteed default phases of Spring AI. If closing requires an executor to complete futures, **never shut down that executor before cleanup callbacks finish running**.
 
-### 6.3. Ví dụ @PreDestroy có owner rõ
+### 6.3. Example `@PreDestroy` with clear ownership
 
 ~~~java
 @Component
@@ -245,23 +245,23 @@ public final class McpClientShutdownOwner {
 }
 ~~~
 
-**ManagedMcpClients là abstraction do ứng dụng tạo**, không phải kiểu Spring AI/MCP SDK mặc định. Mã này trình bày **owner và idempotency**; manager còn phải xử lý drain, reconnect, session và process như các mục tiếp theo. Nếu starter đã tự quản lý close, cần điều chỉnh để không tạo hai owner cạnh tranh.
+**`ManagedMcpClients` is an application-created abstraction**, not a built-in Spring AI/MCP SDK type. This code demonstrates **ownership and idempotency**; the manager must also handle draining, reconnects, sessions, and processes as detailed below. If the starter already manages close, adjust so two owners do not compete.
 
-## 7. Shutdown coordinator của ứng dụng
+## 7. Application shutdown coordinator
 
-Một manager hữu ích giữ những thông tin sau:
+A useful manager tracks:
 
-- Danh sách **client, transport và process do chính manager sở hữu**.
-- Bộ đếm **in-flight request** và admission gate.
-- **Notification subscriptions, SSE streams và reconnect tasks**.
-- **Session ID do server cấp** nếu phiên MCP dùng session.
-- **Deadline và chính sách fail-safe**.
-- **Kết quả đóng** để logs/metrics/tests kiểm chứng.
+- The list of **clients, transports, and processes owned by the manager itself**.
+- **In-flight request** counters and admission gates.
+- **Notification subscriptions, SSE streams, and reconnect tasks**.
+- **Server-issued Session IDs** if MCP sessions are used.
+- **Deadlines and fail-safe policies**.
+- **Close outcomes** for verification in logs, metrics, and tests.
 
-### 7.1. Interface minh họa
+### 7.1. Illustrative interface
 
 ~~~java
-// Application interface minh họa, KHÔNG phải API của MCP SDK.
+// Illustrative application interface, NOT an MCP SDK API.
 public interface ManagedMcpConnection {
     String name();
     void rejectNewRequests();
@@ -275,14 +275,14 @@ public interface ManagedMcpConnection {
 }
 ~~~
 
-Một implementation cho **STDIO** có thể xử lý pipe/process; implementation cho **Streamable HTTP** xử lý SSE/session/HTTP resources. Với shared HTTP pool, cần owner chung hoặc quản lý reference để không đóng tài nguyên còn được sử dụng.
+A **STDIO** implementation handles pipes/processes; a **Streamable HTTP** implementation handles SSE/sessions/HTTP resources. For shared HTTP pools, use a shared owner or reference counting so resources still used elsewhere are not closed prematurely.
 
-### 7.2. Coordinator có deadline và idempotency
+### 7.2. Coordinator with deadline and idempotency
 
 ~~~java
-// PSEUDOCODE gần Java.
-// remaining(deadline), safely(...) và recordFailure(...)
-// là tiện ích phải triển khai, không phải API Spring AI.
+// Java-like PSEUDOCODE.
+// remaining(deadline), safely(...), and recordFailure(...)
+// are helpers to implement, not Spring AI APIs.
 public final class McpShutdownCoordinator {
 
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
@@ -340,24 +340,24 @@ public final class McpShutdownCoordinator {
 }
 ~~~
 
-Đây là **mô tả ý định**, không phải lớp Java có thể copy biên dịch ngay: overload **safely**, helper **remaining** và logging cần được triển khai. Code thật cần bảo đảm:
+This expresses **intent**, not a drop-in compilable Java class: `safely` overloads, `remaining`, and logging must be implemented. Production code must ensure:
 
-1. **remaining(deadline)** không âm.
-2. Mọi hoạt động blocking có thời hạn hoặc có lối thoát.
-3. Lỗi của một client không ngăn cleanup của client khác khi an toàn.
-4. Khi interrupt, code ghi nhận và xử lý cờ interrupt rõ.
-5. Nếu nhiều client độc lập, có thể cleanup song song trong ngân sách chung, tránh race với shared resources.
-6. Khi một shutdown đã bắt đầu nhưng chưa xong, caller thứ hai không nên coi tài nguyên đã closed chỉ vì cờ đã bật.
+1. **`remaining(deadline)`** never returns negative values.
+2. Every blocking operation is bounded or interruptible.
+3. One client failing does not block cleaning up other clients when safe.
+4. On interruption, code records it and preserves/handles the interrupt flag properly.
+5. Independent clients can be cleaned up concurrently under a shared budget, avoiding races on shared resources.
+6. While shutdown is in progress, a second caller must not assume resources are already closed merely because the flag is set.
 
-### 7.3. Báo thành công dựa trên trạng thái cuối
+### 7.3. Report success based on final state
 
-Một log kiểu **client.close returned** chưa chứng minh child process đã thoát hoặc HTTP SSE stream đã đóng. Định nghĩa thành công bằng tiêu chí quan sát: **request mới bị chặn, không còn stream thuộc sở hữu, client đã closed, process exited**. Nếu hết deadline mà process vẫn sống, ghi rõ **forced termination/cleanup incomplete**.
+A log saying **`client.close` returned** does not prove the child process exited or the HTTP SSE stream closed. Define success by observable criteria: **new requests blocked, no owned streams open, client closed, process exited**. If the deadline expires while a process stays alive, log **`forced termination/cleanup incomplete`** explicitly.
 
-## 8. Đóng MCP Client STDIO và thu hồi child process
+## 8. Closing STDIO MCP Clients and reaping child processes
 
-Với STDIO, MCP Client thường khởi chạy server bằng command/arguments và trao đổi JSON-RPC qua **stdin/stdout** của child process; **stderr** được dành cho log. Hành vi của client.close phụ thuộc **SDK có sở hữu process và tự chờ exit hay không**.
+With STDIO, the MCP Client typically spawns the server with `command`/`args` and exchanges JSON-RPC over child **`stdin`/`stdout`**; **`stderr`** carries logs. The exact behavior of `client.close` depends on **whether the SDK owns the process and waits for exit**.
 
-### 8.1. Thứ tự đóng mong muốn
+### 8.1. Desired close order
 
 ~~~mermaid
 sequenceDiagram
@@ -369,32 +369,32 @@ sequenceDiagram
     APP->>M: Begin shutdown
     M->>M: Reject new calls, stop retry
     M->>M: Drain/timeout in-flight
-    M->>T: Close theo SDK owner API
-    T->>P: Close stdin / EOF nếu phù hợp
-    P-->>T: Process exit nếu xử lý EOF
+    M->>T: Close via SDK owner API
+    T->>P: Close stdin / EOF if applicable
+    P-->>T: Process exit if EOF handled
     T-->>M: Streams/process completion
-    alt Child không thoát trong grace deadline
-        M->>P: Terminate nếu process thuộc sở hữu
-        P-->>M: Exit hoặc forced termination
+    alt Child does not exit within grace deadline
+        M->>P: Terminate if process is owned
+        P-->>M: Exit or forced termination
     end
     M-->>APP: Cleanup result
 ~~~
 
-Đóng đầu ghi **stdin** của child có thể gửi EOF và khiến server thoát nếu server được viết để kết thúc khi hết input. Nhưng **không có bảo đảm mọi MCP Server thoát ngay khi EOF**; nó có thể còn thread, scheduled jobs hoặc tác vụ nền.
+Closing the child's **`stdin`** write end sends EOF and prompts the server to exit if written to terminate when input ends. However, **there is no guarantee every MCP Server exits immediately on EOF**; it may still have threads, scheduled jobs, or background tasks.
 
-Nếu **MCP SDK khởi chạy child**, ưu tiên API close của SDK trước. Không tự tạo ProcessBuilder thứ hai, cũng không tự đóng pipe mà SDK còn đang dùng.
+If the **MCP SDK launched the child**, call the SDK's close API first. Never instantiate a second `ProcessBuilder` or manually close pipes still managed by the SDK.
 
-### 8.2. Không trộn stderr vào stdout MCP
+### 8.2. Do not mix stderr into MCP stdout
 
-Trong shutdown, nếu MCP Server in:
+During shutdown, if the MCP Server prints:
 
 ~~~text
-[SAI - stdout]
+[WRONG - stdout]
 Shutting down MCP Server...
 {"jsonrpc":"2.0","id":42,"result":{...}}
 ~~~
 
-client có thể đọc dòng chẩn đoán như JSON-RPC, báo parse error. **stdout là kênh protocol**; log của child nên đi tới **stderr** hoặc sink riêng. Không bật **redirectErrorStream(true)** trong ProcessBuilder nếu stdout được dùng làm protocol.
+the client may try to parse the diagnostic line as JSON-RPC and fail. **`stdout` is the protocol channel**; child logs must go to **`stderr`** or a separate sink. Never enable **`redirectErrorStream(true)`** in `ProcessBuilder` when stdout carries the protocol.
 
 ~~~java
 ProcessBuilder builder = new ProcessBuilder(
@@ -405,13 +405,13 @@ builder.redirectErrorStream(false);
 builder.redirectError(ProcessBuilder.Redirect.INHERIT);
 
 Process process = builder.start();
-// Minh họa khi ứng dụng sở hữu process.
-// Nếu MCP SDK đã tạo process, KHÔNG start thêm process mới.
+// Illustrates when the application owns the process.
+// If the MCP SDK already created the process, DO NOT start another process.
 ~~~
 
-Đây là ví dụ **phân tách stderr**, chưa phải một MCP STDIO transport hoàn chỉnh.
+This illustrates **separating stderr**, not a complete MCP STDIO transport.
 
-### 8.3. Terminate process do chính ứng dụng sở hữu
+### 8.3. Terminating an application-owned process
 
 ~~~java
 void stopOwnedProcess(Process child) {
@@ -419,13 +419,13 @@ void stopOwnedProcess(Process child) {
         return;
     }
 
-    // Ưu tiên cho SDK đóng MCP transport/stdin trước.
+    // Prefer letting the SDK close the MCP transport/stdin first.
     try {
         if (child.waitFor(3, TimeUnit.SECONDS)) {
-            return; // Child đã thoát tự nhiên.
+            return; // Child exited gracefully.
         }
 
-        child.destroy(); // Yêu cầu kết thúc.
+        child.destroy(); // Request termination.
         if (child.waitFor(2, TimeUnit.SECONDS)) {
             return;
         }
@@ -442,126 +442,126 @@ void stopOwnedProcess(Process child) {
 }
 ~~~
 
-Các hàm **record...** là của ứng dụng và đoạn code chỉ minh họa process termination. Trong production, phải tính thời gian theo **deadline chung**, không cộng 3 + 2 + 2 giây cho từng process rồi vượt ngân sách. Hành vi cụ thể của destroy/destroyForcibly còn phụ thuộc hệ điều hành và Java runtime.
+`record...` methods are application helpers, and this snippet only illustrates process termination. In production, compute wait times from the **shared deadline** rather than adding 3 + 2 + 2 seconds per process and blowing the budget. Exact `destroy`/`destroyForcibly` behavior also depends on the OS and Java runtime.
 
-**Chỉ terminate process được xác minh thuộc sở hữu.** Nếu MCP Server là daemon dùng chung, việc client đóng không đồng nghĩa được dừng daemon. Không chạy lệnh kill tất cả java.exe hay tiến trình có tên chứa mcp.
+**Terminate only processes verified to be owned by you.** If an MCP Server is a shared daemon, closing a client does not authorize stopping the daemon. Never run commands killing all `java.exe` processes or anything matching `mcp`.
 
-### 8.4. Child có thể tạo process khác
+### 8.4. A child process may spawn sub-processes
 
-Đóng một process cha không luôn chấm dứt mọi subprocess. Với Java, **ProcessHandle.descendants()** có thể giúp kiểm tra, nhưng phải xác minh quan hệ sở hữu, tránh race và không dừng process bên ngoài. Với yêu cầu nghiêm ngặt, nên dùng OS process group, Windows Job Object hoặc container process isolation khi nền tảng hỗ trợ.
+Stopping a parent process does not always terminate all sub-processes. In Java, **`ProcessHandle.descendants()`** helps inspect descendants, though you must verify ownership, avoid races, and never kill external processes. For strict guarantees, use OS process groups, Windows Job Objects, or container process isolation where supported by the platform.
 
-Ngoài process còn phải thu hồi:
+Besides processes, reclaim:
 
-- Pipe stdin gửi JSON-RPC.
-- Thread/subscriber đọc stdout.
-- Consumer đọc stderr nếu có.
-- Pending request map và notification listeners.
-- Scheduled jobs của transport.
+- The `stdin` pipe sending JSON-RPC.
+- Threads/subscribers reading `stdout`.
+- Consumers draining `stderr` if present.
+- Pending request maps and notification listeners.
+- Transport scheduled jobs.
 
-Đừng giữ một lock rồi chờ reader thread nếu reader cần lock đó để thoát, vì dễ deadlock.
+Never hold a lock while waiting for a reader thread if that thread needs the same lock to exit—that causes deadlocks.
 
-## 9. Đóng MCP Client Streamable HTTP và session
+## 9. Closing Streamable HTTP MCP Clients and sessions
 
-Với **Streamable HTTP**, client dùng HTTP POST tới endpoint MCP; response có thể là JSON hoặc SSE theo method/transport. Một số server quản lý **MCP session**, một số chạy **stateless**.
+With **Streamable HTTP**, the client uses HTTP POST to the MCP endpoint; responses may be JSON or SSE depending on method and transport. Some servers manage **MCP sessions**, while others run **stateless**.
 
-### 9.1. Server cấp Mcp-Session-Id
+### 9.1. Server-issued `Mcp-Session-Id`
 
-Một MCP Server có session có thể cấp header **Mcp-Session-Id** trong initialize response. Client giữ ID do server cấp và gửi theo yêu cầu giao thức ở các request sau.
+A session-enabled MCP Server may issue the **`Mcp-Session-Id`** header in the initialize response. The client retains the server-issued ID and sends it per protocol rules on subsequent requests.
 
-Trong phiên bản giao thức hỗ trợ session termination, client có thể yêu cầu xóa session qua **HTTP DELETE** tới MCP endpoint, mang **Mcp-Session-Id**, **nếu server hỗ trợ**. Ví dụ:
+In protocol versions supporting session termination, the client may request session deletion via **HTTP DELETE** to the MCP endpoint carrying **`Mcp-Session-Id`**, **if supported by the server**. Example:
 
 ~~~http
 DELETE /mcp HTTP/1.1
 Host: inventory.example.org
-Mcp-Session-Id: session-id-do-server-cap
+Mcp-Session-Id: server-issued-session-id
 MCP-Protocol-Version: 2025-06-18
-Authorization: Bearer <token-hop-le>
+Authorization: Bearer <valid-token>
 ~~~
 
-Phiên bản **2025-06-18** chỉ minh họa, không khẳng định mới nhất. Đây **không phải bảo đảm mọi MCP Server đều triển khai DELETE**. Một server có thể trả **405 Method Not Allowed** nếu không cho phép client chủ động kết thúc session. Trường hợp **404** có thể là session không còn tồn tại, hết hạn hoặc ID không hợp lệ. Cần xử lý theo contract và không lộ session ID/token trong log.
+Version **2025-06-18** is illustrative only, not claiming to be the latest. There is **no guarantee every MCP Server implements DELETE**. A server may respond **`405 Method Not Allowed`** if clients are not permitted to terminate sessions explicitly. A **`404`** can mean the session no longer exists, expired, or had an invalid ID. Handle per contract without leaking session IDs or tokens in logs.
 
-**Mcp-Session-Id không phải access token.** Không dùng quyền của người khác để xóa session và không tạo ID giả cho server stateless.
+**`Mcp-Session-Id` is not an access token.** Never use someone else's privileges to delete a session, and never fabricate IDs for stateless servers.
 
-### 9.2. Trình tự đóng HTTP client
+### 9.2. HTTP client close order
 
-1. Ngừng tạo tools/call, prompts/get, resources/read mới.
-2. Drain/cancel POST đang chạy theo deadline.
-3. Nếu đã đăng ký resource subscription và kết nối còn hợp lệ, gửi **resources/unsubscribe** best-effort theo SDK.
-4. Dừng/đóng SSE streams và notification consumers mà client sở hữu.
-5. Yêu cầu kết thúc MCP session nếu server cấp ID và hỗ trợ cơ chế DELETE.
-6. Đóng client transport/HTTP resources do ứng dụng sở hữu.
-7. Xóa session ID, cached capabilities/tool metadata và listeners của phiên cũ.
+1. Stop issuing new `tools/call`, `prompts/get`, and `resources/read` requests.
+2. Drain/cancel active POSTs within the deadline.
+3. If resource subscriptions were registered and the connection is still valid, send best-effort **`resources/unsubscribe`** per SDK.
+4. Stop/close SSE streams and notification consumers owned by the client.
+5. Request MCP session termination if the server issued an ID and supports DELETE.
+6. Close client transports/HTTP resources owned by the application.
+7. Clear session IDs, cached capabilities/tool metadata, and listeners from the old session.
 
-Thứ tự giữa đóng SSE stream và DELETE phụ thuộc đường truyền cần thiết của SDK; **không đóng toàn bộ transport trước khi gửi DELETE** nếu muốn request đó tới server. Trong một số SDK, client.close có thể tự thực hiện toàn bộ quy trình.
+Whether SSE streams close before or after DELETE depends on the SDK's transport needs; **do not close the entire transport before sending DELETE** if that request must reach the server. In some SDKs, `client.close` handles the entire sequence automatically.
 
-### 9.3. Session khác connection pool
+### 9.3. Sessions differ from connection pools
 
-**Đóng session MCP** không nhất thiết đóng toàn bộ **HTTP connection pool** nếu pool dùng chung bởi các service khác. Ngược lại, đóng pool trước session cleanup có thể khiến DELETE không gửi được.
+**Closing an MCP session** does not necessarily mean closing the entire **HTTP connection pool** if that pool is shared with other services. Conversely, closing the pool before session cleanup can prevent DELETE from being sent.
 
 ~~~text
 MCP Client A ─┐
-              ├─ Shared HTTP client/pool ─ các service khác
+              ├─ Shared HTTP client/pool ─ other services
 MCP Client B ─┘
 
-Đóng A → cleanup requests/session của A
-Đóng B → cleanup requests/session của B
-Đóng pool → chỉ owner chung thực hiện khi không còn consumer
+Close A → clean up A's requests/session
+Close B → clean up B's requests/session
+Close pool → executed only by shared owner when no consumers remain
 ~~~
 
-Cách tổ chức thật phụ thuộc transport SDK và WebClient/HttpClient đã cấu hình. Không tự close một shared resource tại mỗi lời gọi session.close.
+Actual wiring depends on the SDK transport and configured `WebClient`/`HttpClient`. Never close a shared resource inside every `session.close` call.
 
 ### 9.4. Stateless Streamable HTTP
 
-Server stateless thường không cấp **Mcp-Session-Id**. Khi đó shutdown tập trung vào:
+Stateless servers typically do not issue **`Mcp-Session-Id`**. Shutdown then focuses on:
 
-- Ngừng request mới, retry và polling.
-- Drain/cancel các HTTP POST đang chạy.
-- Đóng SSE response/GET stream nếu mode có hỗ trợ.
-- Đóng MCP Client, transport và HTTP pool **do mình sở hữu**.
-- Gỡ callback/listener và cache của kết nối.
+- Stopping new requests, retries, and polling.
+- Draining/cancelling in-flight HTTP POSTs.
+- Closing SSE responses/GET streams if supported in that mode.
+- Closing the MCP Client, transport, and **owned** HTTP pools.
+- Removing callbacks/listeners and connection caches.
 
-**Không phát minh DELETE session** khi server không tạo session. Stateless không có nghĩa không có request chậm: một HTTP POST lâu vẫn cần chính sách shutdown.
+**Do not invent a session DELETE** when the server never issued a session. Stateless does not mean no slow requests exist: a long-running HTTP POST still needs a shutdown policy.
 
 ## 10. In-flight tool calls: drain, cancel, unknown
 
-Khi ứng dụng dừng, tool call có thể chưa gửi, đang truyền, backend đang xử lý, đã commit, đang chờ response hoặc đang được ChatClient đưa vào câu trả lời.
+When the application stops, a tool call may be queued, in transit, running on the backend, already committed, awaiting response delivery, or being woven into an answer by `ChatClient`.
 
-| Loại công việc | Ví dụ | Chính sách khi dừng |
+| Work type | Example | Policy on shutdown |
 |---|---|---|
-| **Đọc/idempotent** | get_stock, resources/read, prompts/get. | Cho hoàn tất trong grace; nếu hết hạn có thể cancel và báo chưa có dữ liệu. |
-| **Ghi có idempotency** | reserve_stock với transaction/key. | Có thể truy vấn trạng thái, retry cùng key sau restart nếu chính sách cho phép. |
-| **Ghi không idempotent** | confirm_dispatch không có chống trùng. | Không tự retry khi response mất; cần reconciliation. |
-| **Job dài** | Tổng hợp báo cáo nhiều phút. | Dùng job ID và backend bền vững thay vì giữ lời gọi vô hạn. |
-| **Subscription/stream** | resources/subscribe, GET SSE. | Unsubscribe/đóng consumer và listener đúng API. |
+| **Read / idempotent** | `get_stock`, `resources/read`, `prompts/get`. | Let finish within grace period; if expired, cancel and report data unavailable. |
+| **Idempotent write** | `reserve_stock` with transaction/key. | Query status afterward; retry with the same key after restart if policy allows. |
+| **Non-idempotent write** | `confirm_dispatch` without duplicate guard. | Never auto-retry if response lost; require reconciliation. |
+| **Long-running job** | Multi-minute report generation. | Use job IDs and durable backend state instead of holding calls open indefinitely. |
+| **Subscription / stream** | `resources/subscribe`, GET SSE. | Unsubscribe/close consumers and listeners via proper APIs. |
 
-### 10.1. Cancellation không phải rollback
+### 10.1. Cancellation is not rollback
 
 ~~~text
-T0: Host gửi reserve_stock(SKU-18, 5)
-T1: MCP Server commit thành công trong database
-T2: Host bắt đầu shutdown
-T3: HTTP stream đóng trước khi host nhận response
-T4: Người dùng không có kết quả xác nhận
-T5: Người dùng thử lại
+T0: Host sends reserve_stock(SKU-18, 5)
+T1: MCP Server commits successfully in database
+T2: Host starts shutdown
+T3: HTTP stream closes before host receives response
+T4: User receives no confirmation result
+T5: User retries
 ~~~
 
-Nếu service không có idempotency key, giao dịch có thể được thực hiện hai lần. **Hủy Future/Mono, đóng HTTP connection hoặc gửi cancellation không chứng minh backend chưa thực thi**.
+If the service lacks an idempotency key, the transaction may execute twice. **Cancelling a Future/Mono, closing an HTTP connection, or sending cancellation does not prove the backend never executed**.
 
-Với tool có tác dụng phụ, cần:
+For side-effecting tools, enforce:
 
-- **Idempotency key** tạo từ thành phần tin cậy.
-- Transaction/lưu kết quả theo key tại backend.
-- Operation ID để truy vấn/reconcile sau restart.
-- Ngừng retry mù quáng khi trạng thái chưa biết.
-- Phân biệt **SUCCEEDED**, **FAILED** và **UNKNOWN**.
+- An **idempotency key** generated by a trusted component.
+- Transactions/outcome persistence keyed by that key on the backend.
+- An operation ID for post-restart status queries/reconciliation.
+- Stopping blind retries when state is unknown.
+- Distinguishing **SUCCEEDED**, **FAILED**, and **UNKNOWN**.
 
 ### 10.2. MCP cancellation notification
 
-Một số phiên bản MCP có **notifications/cancelled** để báo phía đối tác không còn cần kết quả của request đang chờ, theo cơ chế SDK hỗ trợ. Gửi notification **không buộc backend phải dừng tức thì**, và không phải SDK nào cũng tự phát khi Future bị cancel.
+Some MCP versions define **`notifications/cancelled`** to inform the peer that a pending request's result is no longer needed, as supported by the SDK. Sending the notification **does not force the backend to halt immediately**, and not every SDK emits it automatically when a Future is cancelled.
 
-Không gửi cancellation sau khi transport đã đóng; notification cũng có thể mất trong quá trình shutdown. Hệ thống vẫn cần timeout, idempotency và kiểm tra trạng thái giao dịch.
+Never send cancellations after the transport has already closed; notifications can also be lost during shutdown. The system still needs timeouts, idempotency, and transaction-state checks.
 
-### 10.3. ChatClient có thể tạo tool call mới giữa một hội thoại
+### 10.3. ChatClient can emit a new tool call mid-conversation
 
 ~~~text
 User → LLM → tool get_stock
@@ -570,44 +570,44 @@ User → LLM → tool get_stock
            → tool result → final answer
 ~~~
 
-Nếu shutdown bắt đầu sau get_stock, **reserve_stock mới** phải đi qua admission gate và có thể bị từ chối, dù nó thuộc cùng lượt hội thoại được nhận trước shutdown. Nếu không thể hoàn tất câu trả lời, trả trạng thái gián đoạn phù hợp; không bịa dữ liệu nghiệp vụ.
+If shutdown starts right after `get_stock`, the **new `reserve_stock` call** must pass through the admission gate and may be rejected, even though it belongs to a conversation turn started before shutdown. When an answer cannot complete, return an appropriate interrupted status; never fabricate business data.
 
-## 11. Subscriptions, listeners và scheduled tasks
+## 11. Subscriptions, listeners, and scheduled tasks
 
-MCP Client không chỉ giữ request-response. Nó có thể giữ:
+An MCP Client holds more than request-response calls. It may hold:
 
-- **resources/subscribe** và nội dung notification.
-- GET SSE hoặc streaming response đang mở.
-- Listener cho **notifications/tools/list_changed**, **notifications/resources/list_changed**, **notifications/prompts/list_changed**.
-- Refresh scheduler sau notification.
+- **`resources/subscribe`** registrations and notification payloads.
+- Open GET SSE or streaming responses.
+- Listeners for **`notifications/tools/list_changed`**, **`notifications/resources/list_changed`**, **`notifications/prompts/list_changed`**.
+- Notification-triggered refresh schedulers.
 - Reconnect/heartbeat tasks.
-- Cache tool callbacks, prompt/resource metadata và capabilities theo session.
+- Cached tool callbacks, prompt/resource metadata, and session capabilities.
 
-Khi shutdown cần:
+During shutdown:
 
-1. Dừng scheduler sinh request và retry.
-2. Đánh dấu cached callbacks/session không còn hợp lệ.
-3. **resources/unsubscribe** best-effort nếu có subscription và SDK cho phép.
-4. Đóng local subscriptions/SSE consumers.
-5. Gỡ listener để không callback vào bean đã destroy.
-6. Dọn executor **sau** khi task cleanup cần executor hoàn tất.
+1. Stop schedulers that issue requests or retries.
+2. Mark cached callbacks/sessions invalid.
+3. Best-effort **`resources/unsubscribe`** if subscriptions exist and SDK allows.
+4. Close local subscriptions/SSE consumers.
+5. Unregister listeners so they do not call into destroyed beans.
+6. Shut down executors **after** cleanup tasks requiring those executors complete.
 
-**Không tự tạo method unsubscribe cho tools/prompts list_changed**, vì các notification nhóm này không mặc định có subscription per-client cần hủy bằng method riêng.
+**Do not invent an unsubscribe method for `tools`/`prompts` `list_changed`**, as those notifications do not carry per-client subscriptions requiring a dedicated unsubscribe RPC by default.
 
-### 11.1. Ngăn reconnect tự mở client khi đang dừng
+### 11.1. Prevent reconnects from reopening clients during shutdown
 
-Một chuỗi lỗi phổ biến:
+A classic bug sequence:
 
 ~~~text
-Client mất kết nối → schedule reconnect sau 2 giây
+Client loses connection → schedule reconnect in 2 seconds
 Shutdown → close client
-Timer kích hoạt → tạo client mới → khởi chạy STDIO process mới
+Timer fires → creates new client → spawns new STDIO process
 ~~~
 
-Manager phải kiểm tra trạng thái shutdown cả lúc lập lịch và ngay trước khi kết nối:
+The manager must check shutdown state both when scheduling and immediately before connecting:
 
 ~~~java
-// Pseudocode, không phải API MCP Java SDK.
+// Pseudocode, not an MCP Java SDK API.
 void scheduleReconnect() {
     if (shuttingDown.get()) {
         return;
@@ -622,64 +622,64 @@ void scheduleReconnect() {
 }
 ~~~
 
-Ngoài cờ trạng thái, cần synchronization cho quá trình **đăng ký client mới**: một reconnect đã bắt đầu trước shutdown có thể hoàn tất sau khi shutdown quét danh sách client. Nếu không có registration gate, tài nguyên mới có thể không được dọn.
+Beyond the boolean flag, synchronize **new client registration**: a reconnect started just before shutdown might finish after shutdown scans the client list. Without a registration gate, the newly created resource may escape cleanup.
 
-### 11.2. Notification đến muộn
+### 11.2. Late-arriving notifications
 
-Khi server gửi **prompts/list_changed** đồng thời client đang đóng, một callback có thể chạy và cố gọi prompts/list trên transport đã close. Giải pháp:
+When the server emits **`prompts/list_changed`** just as the client is closing, a callback could fire and try to call `prompts/list` on a closed transport. Solutions:
 
-- Bỏ qua notification sau DRAINING.
-- Hủy refresh tasks đã xếp hàng.
-- Không tạo retry mới khi CLOSING.
-- Tách expected-on-close errors khỏi lỗi runtime bất thường.
-- Gỡ listener/consumer sau khi drain thích hợp.
+- Ignore notifications once in `DRAINING`.
+- Cancel queued refresh tasks.
+- Never start new retries during `CLOSING`.
+- Separate expected-on-close errors from unexpected runtime errors.
+- Unregister listeners/consumers after appropriate draining.
 
-## 12. Spring AI auto-configuration và MCP SDK ownership
+## 12. Spring AI auto-configuration and MCP SDK ownership
 
-MCP Client trong các phiên bản Spring AI có thể do starter **auto-configure**, do factory tạo hoặc do ứng dụng tự xây. MCP Java SDK cung cấp các loại sync/async client và API close khác nhau theo release. **Không mặc định một tên method, return type hay hành vi đóng process đúng cho mọi phiên bản**.
+Across Spring AI releases, MCP Clients may be **auto-configured** by a starter, built by a factory, or assembled manually by the app. The MCP Java SDK provides sync/async client types and close APIs that vary by release. **Never assume one method name, return type, or process-termination behavior holds across all versions**.
 
-### 12.1. Client được Spring quản lý
+### 12.1. Spring-managed clients
 
 ~~~text
 Spring ApplicationContext
   ├── Spring AI MCP Client starter / auto-config
   │     ├── MCP Client object(s)
   │     ├── transport(s)
-  │     └── lifecycle/destroy hooks nếu được hỗ trợ
+  │     └── lifecycle/destroy hooks if supported
   └── ChatClient + ToolCallbacks
 ~~~
 
-Hãy xác định:
+Verify:
 
-- Những client/transport nào thuộc owner Spring.
-- SDK có tự thu hồi STDIO child không.
-- HTTP session có được terminate khi được hỗ trợ không.
-- Close có chờ in-flight requests không.
-- Ứng dụng có cần một **admission/drain coordinator** bổ sung không.
+- Which clients/transports are owned by Spring.
+- Whether the SDK automatically reaps STDIO children.
+- Whether HTTP sessions are terminated when supported.
+- Whether close waits for in-flight requests.
+- Whether the app needs an additional **admission/drain coordinator**.
 
-Nếu starter tự đóng tài nguyên, ứng dụng có thể chỉ bổ sung logic **ngăn request mới và drain**, để starter chịu trách nhiệm dispose thấp nhất. Không tạo hai owner close cùng một instance mà chưa xem hành vi SDK.
+If the starter closes resources itself, the application may only need to layer on **rejecting new calls and draining**, leaving low-level disposal to the starter. Never create two owners closing the same instance without checking SDK behavior first.
 
-### 12.2. Client do ứng dụng tự tạo
+### 12.2. Application-created clients
 
 ~~~text
 Application-owned MCP Client manager
-  ├── Create/initialize theo transport
-  ├── Register callbacks vào host
+  ├── Create/initialize per transport
+  ├── Register callbacks with host
   ├── Track in-flight/retry/session
-  ├── Reject new requests khi draining
+  ├── Reject new requests while draining
   └── SDK close → verify process/stream
 ~~~
 
-Manager có trách nhiệm đầy đủ cho tài nguyên do mình tạo. Không khởi tạo MCP Client mới cho mỗi request ChatClient nếu không có yêu cầu cụ thể; cách đó có thể tăng số phiên, process churn và nguy cơ rò.
+The manager bears full responsibility for resources it creates. Do not instantiate a new MCP Client for every `ChatClient` request unless explicitly required; doing so increases session churn, process overhead, and leak risks.
 
-### 12.3. Sync và async close
+### 12.3. Sync vs. async close
 
-**Sync client:** một close method có thể blocking hoặc chỉ khởi động cleanup, tùy SDK. Cần deadline và chờ trạng thái cuối trong thời gian giới hạn.
+**Sync client:** a close method may block or merely initiate cleanup depending on the SDK. Enforce a deadline and wait for final state within bounds.
 
-**Async client:** close có thể trả **Mono** hoặc **CompletionStage**. Phải subscribe/await đúng theo API để cleanup chạy. **Mono không được subscribe không có nghĩa đã hoàn tất.** Đồng thời, không gọi block() trên reactive event-loop rồi gây deadlock. Nếu shutdown cần chờ, chạy trên context phù hợp.
+**Async client:** close may return **`Mono`** or **`CompletionStage`**. Subscribe/await per API so cleanup actually executes. **An unsubscribed `Mono` does not mean close completed.** At the same time, never call `block()` on a reactive event loop and deadlock. If shutdown must wait, run on an appropriate scheduler/context.
 
 ~~~java
-// Pseudocode không phải API SDK chuẩn.
+// Pseudocode, not a standard SDK API.
 CompletionStage<Void> closeAsync(ManagedClient client) {
     client.rejectNewRequests();
 
@@ -691,28 +691,28 @@ CompletionStage<Void> closeAsync(ManagedClient client) {
 }
 ~~~
 
-Một Future hoàn tất thành công cũng không chứng minh session trên server remote đã bị xóa nếu server không hỗ trợ DELETE. Cần phân biệt **local cleanup** và **remote session termination**.
+Even a completed Future does not prove the remote server deleted its session if the server lacks DELETE support. Distinguish **local cleanup** from **remote session termination**.
 
-## 13. Bảo mật khi đóng client và process
+## 13. Security when closing clients and processes
 
-| Đối tượng | Nguy cơ | Biện pháp |
+| Subject | Risk | Mitigation |
 |---|---|---|
-| **STDIO child** | Tiếp tục sống với quyền đọc file/secret sau khi host dừng. | Thu hồi process thuộc sở hữu, giới hạn OS permissions. |
-| **Command/args** | Token có thể xuất hiện trong command line và log. | Không đặt secret trong command line nếu có cơ chế an toàn hơn. |
-| **HTTP session ID** | Bị coi là token hoặc log nguyên văn. | Xử lý như metadata nhạy cảm, che trong log. |
-| **Bearer token** | Rò qua lỗi DELETE/POST, trace hoặc telemetry. | Redact Authorization, không log credential. |
-| **Shared process** | Dừng nhầm process của ứng dụng khác. | Xác minh ownership, không kill theo tên chung. |
-| **Shared HTTP pool** | Close làm hỏng service khác. | Owner/reference counting rõ ràng. |
-| **Tool write** | Cancel response dù DB commit. | Idempotency, reconciliation và audit. |
-| **Client cache** | Tái sử dụng session/capability cũ. | Invalidate hoặc validate lại khi reconnect/restart. |
+| **STDIO child** | Keeps running with file/secret access after host stops. | Reap owned processes; enforce least-privilege OS permissions. |
+| **Command/args** | Tokens exposed in command lines and logs. | Keep secrets out of command lines whenever safer mechanisms exist. |
+| **HTTP session ID** | Treated as a token or logged verbatim. | Treat as sensitive metadata; mask in logs. |
+| **Bearer token** | Leaked in DELETE/POST errors, traces, or telemetry. | Redact `Authorization`; never log credentials. |
+| **Shared process** | Accidentally killing another app's process. | Verify ownership; never kill by generic process name. |
+| **Shared HTTP pool** | Close breaks other services. | Clear ownership and reference counting. |
+| **Write tools** | Response cancelled despite DB commit. | Idempotency, reconciliation, and audit. |
+| **Client caches** | Reusing stale sessions/capabilities. | Invalidate or revalidate on reconnect/restart. |
 
-**Đóng MCP session không thay thế revoke token.** Nếu credential vẫn hợp lệ sau khi host dừng, cần chính sách credential riêng. Và với remote MCP Server, client chỉ được kết thúc **session của chính nó**; không tự gọi một tool quản trị “shutdown server” để dừng dịch vụ dùng chung.
+**Closing an MCP session does not revoke tokens.** If credentials stay valid after the host stops, enforce separate credential lifetimes. And with remote MCP Servers, a client must terminate **only its own session**; never invoke an administrative "shutdown server" tool to stop a shared service.
 
-## 14. Logging và metrics shutdown
+## 14. Shutdown logging and metrics
 
-Một hệ thống có nhiều MCP Client phải biết **client nào đã đóng** và **tài nguyên nào còn sống**.
+A system with multiple MCP Clients must know **which clients closed** and **which resources remain alive**.
 
-### 14.1. Log có cấu trúc
+### 14.1. Structured logs
 
 ~~~text
 event=mcp_shutdown_start connection=local-docs transport=stdio inFlight=2
@@ -724,117 +724,117 @@ event=mcp_transport_closed connection=inventory
 event=mcp_shutdown_finished totalMs=4820 status=PARTIAL_GRACEFUL
 ~~~
 
-**PARTIAL_GRACEFUL** trong ví dụ có nghĩa tài nguyên local đã được dọn nhưng server không hỗ trợ tùy chọn DELETE session. Đây không nhất thiết là lỗi nghiêm trọng nếu server có session expiry theo thiết kế. Cần phân biệt **unsupported optional feature** và **cleanup broken**.
+**PARTIAL_GRACEFUL** in this example means local resources were cleaned up while the server did not support optional session DELETE. That is not necessarily a severe error if the server expires sessions by design. Distinguish **unsupported optional feature** from **broken cleanup**.
 
-Không log access token, full session ID, nội dung tool chứa dữ liệu riêng tư hoặc arguments nhạy cảm.
+Never log access tokens, full session IDs, private tool payloads, or sensitive arguments.
 
-### 14.2. Metrics phù hợp
+### 14.2. Relevant metrics
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| **mcp_client_active** | Số client còn hoạt động. |
-| **mcp_inflight_requests** | Số request đang chạy khi dừng. |
-| **mcp_close_duration** | Thời gian đóng theo transport. |
-| **mcp_session_delete_result** | Thành công, unsupported hoặc error. |
-| **mcp_owned_child_alive** | Số process con do ứng dụng sở hữu còn sống. |
-| **mcp_shutdown_forced_total** | Số lần phải ép process thoát. |
-| **mcp_reconnect_after_draining_total** | Số reconnect attempt xảy ra sau khi dừng bắt đầu. |
+| **`mcp_client_active`** | Number of active clients remaining. |
+| **`mcp_inflight_requests`** | In-flight requests at shutdown start. |
+| **`mcp_close_duration`** | Close duration by transport. |
+| **`mcp_session_delete_result`** | Success, unsupported, or error. |
+| **`mcp_owned_child_alive`** | Application-owned child processes still alive. |
+| **`mcp_shutdown_forced_total`** | Count of forced process terminations. |
+| **`mcp_reconnect_after_draining_total`** | Reconnect attempts occurring after shutdown began. |
 
-Không dùng userId/sessionId/full URI làm metric labels có cardinality và độ nhạy cao.
+Never use `userId`, `sessionId`, or full URIs as metric labels due to high cardinality and sensitivity.
 
-## 15. Các lỗi shutdown thường gặp
+## 15. Common shutdown bugs
 
-| Triệu chứng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Host thoát, child Java còn chạy. | SDK không sở hữu child hoặc server không thoát khi EOF. | Xác minh owner; graceful → terminate → force có deadline. |
-| Close xong xuất hiện process mới. | Reconnect loop vẫn chạy. | DRAINING trước, hủy timer, chặn registration race. |
-| Session remote còn tồn tại. | DELETE không hỗ trợ hoặc không được gửi. | Kiểm tra ID, 405/404, expiry của server. |
-| Client mất response sau tool ghi. | Cancellation không rollback. | Idempotency/reconciliation. |
-| App treo ở client.close. | Stream/future chờ vô hạn, deadlock. | Deadline, close streams, scheduler đúng. |
-| Shutdown hook chạy hai lần. | Multiple owner/duplicate callbacks. | One owner, idempotency. |
-| Log server phá STDIO JSON-RPC. | Ghi stdout hoặc merge stderr. | Dùng stderr cho log. |
-| HTTP pool vẫn sống sau client.close. | Pool shared hoặc owner khác. | Phân biệt shared resource với leak. |
-| Close MCP client làm hỏng service khác. | Đóng nhầm shared pool. | Đóng tại owner cuối. |
-| Client nhận list_changed rồi refresh sau close. | Listener/scheduler chưa dừng. | Unregister và state check. |
-| SIGKILL không chạy @PreDestroy. | OS kết thúc cưỡng bức. | Best-effort cleanup, TTL và durable recovery. |
-| Test mock close pass nhưng production còn PID. | Không kiểm tra process thực. | Integration test process exit. |
-| Reconnect dùng session ID cũ. | Cache state không reset. | Initialize/session negotiation lại. |
-| Timeout bị biến thành “hết hàng”. | Sai phân loại lỗi tại host. | Trả chưa xác minh được, không bịa dữ liệu. |
+| Host exits, Java child keeps running. | SDK does not own child or server ignores EOF. | Verify owner; bounded graceful → terminate → force. |
+| New process spawns right after close. | Reconnect loop still running. | Mark DRAINING first, cancel timers, guard registration race. |
+| Remote session stays alive. | DELETE unsupported or never sent. | Check ID, 405/404, server expiry settings. |
+| Client loses response after write tool. | Cancellation does not roll back. | Implement idempotency and reconciliation. |
+| App hangs in `client.close`. | Stream/future waits forever, deadlock. | Enforce deadlines, close streams, use right schedulers. |
+| Shutdown hook runs twice. | Multiple owners / duplicate callbacks. | Single owner, idempotency. |
+| Server logs break STDIO JSON-RPC. | Writing to stdout or merging stderr. | Send logs to stderr. |
+| HTTP pool stays alive after `client.close`. | Shared pool or different owner. | Distinguish shared resources from leaks. |
+| Closing MCP client breaks other services. | Accidentally closing shared pool. | Close only at final owner. |
+| Client receives `list_changed` and refreshes after close. | Listener/scheduler still active. | Unregister listeners and check state. |
+| SIGKILL skips `@PreDestroy`. | OS forced termination. | Best-effort cleanup, TTLs, and durable recovery. |
+| Mock close tests pass yet prod leaks PIDs. | Never tested real processes. | Add integration tests verifying process exit. |
+| Reconnect reuses stale session ID. | Cache/state not reset. | Re-run initialize and session negotiation. |
+| Timeout turned into "out of stock." | Wrong error classification in host. | Report unverified; never fabricate data. |
 
-## 16. Kiểm thử shutdown ở nhiều tầng
+## 16. Multi-layer shutdown testing
 
-**Chỉ unit test gọi close() là chưa đủ.** Phải kiểm tra cả MCP Client, transport và MCP Server thực.
+**Unit-testing `close()` mocks is not enough.** You must test with real MCP Clients, transports, and MCP Servers.
 
-### 16.1. Ma trận kiểm thử
+### 16.1. Test matrix
 
-| ID | Thiết lập | Kết quả cần đạt |
+| ID | Setup | Expected outcome |
 |---|---|---|
-| **L01** | Start client STDIO, initialize. | Child process có PID và ownership rõ. |
-| **L02** | Shutdown khi không có request. | Client đóng, child exit trong grace deadline. |
-| **L03** | Shutdown khi resources/read đang chạy. | Drain/cancel có giới hạn, không bịa nội dung. |
-| **L04** | STDIO child không thoát sau EOF. | Có terminate/force và ghi trạng thái đúng. |
-| **L05** | Server log khi shutdown. | stderr có log; stdout vẫn thuần MCP. |
-| **L06** | Child tạo subprocess. | Thu hồi descendant thuộc sở hữu theo chính sách. |
-| **L07** | HTTP server cấp session ID và hỗ trợ DELETE. | Session được kết thúc đúng ID/quyền. |
-| **L08** | DELETE trả 405. | Không crash; đóng transport và ghi optional unsupported. |
-| **L09** | Stateless server không cấp session ID. | Không gửi DELETE hoặc ID giả. |
-| **L10** | HTTP SSE stream đang mở. | Consumer/transport được đóng có giới hạn. |
-| **L11** | reserve_stock commit, response mất. | Ghi UNKNOWN, retry chỉ với idempotency/reconciliation. |
-| **L12** | Reconnect timer được lập trước shutdown. | Không tạo client/process mới khi draining. |
-| **L13** | Notification đến muộn. | Không tạo request refresh mới. |
-| **L14** | Hai thread gọi shutdown. | Idempotent, không kill/close sai owner. |
-| **L15** | Một client close bị treo. | Có deadline và vẫn dọn client khác nếu an toàn. |
-| **L16** | Shutdown trong lúc initialize. | Kết nối/transport chưa ready được thu hồi. |
-| **L17** | Pool HTTP dùng chung với service khác. | MCP client close không làm hỏng service khác. |
-| **L18** | ApplicationContext đóng bình thường. | Lifecycle callbacks và final metrics được thực hiện. |
-| **L19** | Process bị kill cưỡng bức. | Không giả định callback chạy; recovery/expiry thiết kế đúng. |
-| **L20** | Host restart sau shutdown. | Không tái dùng stale session; initialize/discovery lại. |
+| **L01** | Start STDIO client, initialize. | Child process has clear PID and ownership. |
+| **L02** | Shutdown with no active requests. | Client closes; child exits within grace deadline. |
+| **L03** | Shutdown while `resources/read` is running. | Bounded drain/cancel; no fabricated content. |
+| **L04** | STDIO child ignores EOF. | Terminated/force-killed with accurate status logged. |
+| **L05** | Server logs during shutdown. | Logs hit stderr; stdout stays pure MCP. |
+| **L06** | Child spawns subprocesses. | Owned descendants reaped per policy. |
+| **L07** | HTTP server issues session ID and supports DELETE. | Session terminated with right ID and auth. |
+| **L08** | DELETE returns 405. | No crash; transport closed and optional unsupported logged. |
+| **L09** | Stateless server issues no session ID. | Sends neither DELETE nor fabricated IDs. |
+| **L10** | Open HTTP SSE stream. | Consumer/transport closed within deadline. |
+| **L11** | `reserve_stock` commits, response lost. | Records UNKNOWN; retry only via idempotency/reconciliation. |
+| **L12** | Reconnect timer scheduled before shutdown. | No new client/process spawned while draining. |
+| **L13** | Late notification arrives. | No new refresh request triggered. |
+| **L14** | Two threads invoke shutdown. | Idempotent; no double-kill or wrong-owner close. |
+| **L15** | One client's close hangs. | Bounded by deadline; other clients still cleaned up safely. |
+| **L16** | Shutdown during initialize. | Unready connections/transports reclaimed. |
+| **L17** | HTTP pool shared with other services. | Closing MCP client does not disrupt other services. |
+| **L18** | Normal `ApplicationContext` close. | Lifecycle callbacks and final metrics execute. |
+| **L19** | Process forcibly killed. | Never assumes callbacks ran; recovery/expiry handles it. |
+| **L20** | Host restarts after shutdown. | Never reuses stale sessions; reinitializes/rediscovers cleanly. |
 
-### 16.2. Unit test thứ tự hành động
+### 16.2. Unit-testing action order
 
-Dùng fake **ManagedMcpConnection** ghi method được gọi:
+Use a fake **`ManagedMcpConnection`** recording invoked methods:
 
 ~~~text
 Expected order:
   rejectNewRequests
   stopReconnectAndPolling
   awaitInFlight
-  [cancelPendingRequests nếu hết hạn]
+  [cancelPendingRequests if expired]
   unsubscribeBestEffort
   terminateServerSessionBestEffort
   closeClientAndTransport
   stopOwnedProcessIfAny
 ~~~
 
-Bổ sung test khi lỗi ở **unsubscribe** vẫn thử đóng transport, khi hai luồng cùng shutdown, khi remaining deadline bằng 0, khi thread bị interrupt và khi shared pool/process không thuộc owner.
+Add tests where **`unsubscribe`** fails yet transport close still runs, where two threads shut down concurrently, where remaining deadline is zero, where the thread is interrupted, and where shared pools/processes are not owned.
 
-### 16.3. Integration test STDIO
+### 16.3. STDIO integration tests
 
-Dùng một MCP Server thử nghiệm có thể:
+Use a test MCP Server capable of:
 
-- Thực hiện một tool call chậm có thể hoàn tất.
-- Giả lập tool không trả response.
-- Ghi log ra stderr.
-- Không thoát khi nhận EOF.
-- Tạo child process phụ trong môi trường cô lập.
+- Running a slow tool call that finishes cleanly.
+- Simulating a hung tool returning no response.
+- Logging to stderr.
+- Refusing to exit on EOF.
+- Spawning a child subprocess in an isolated environment.
 
-Ghi PID và xác minh process đã thoát sau shutdown theo timeout. Không kill process của người dùng hoặc của ứng dụng khác. Đừng chỉ kiểm tra số JVM thread của host, vì child có thể sống độc lập.
+Record the PID and verify process exit after shutdown within timeout. Never kill processes belonging to users or other applications. Do not check only the host's JVM thread count, since child processes run independently.
 
-### 16.4. Integration test Streamable HTTP
+### 16.4. Streamable HTTP integration tests
 
-Dùng MCP Server thử nghiệm có các mode:
+Use a test MCP Server supporting modes:
 
-1. Cấp **Mcp-Session-Id** và hỗ trợ session termination.
-2. Trả **405** khi DELETE.
-3. Stateless, không cấp session ID.
-4. Có SSE stream duy trì lâu.
-5. Có tool đọc chậm và tool ghi với idempotency key.
+1. Issuing **`Mcp-Session-Id`** and supporting session termination.
+2. Returning **`405`** on DELETE.
+3. Stateless, issuing no session ID.
+4. Keeping a long-lived SSE stream open.
+5. Providing a slow read tool and a write tool with an idempotency key.
 
-Kiểm tra request/response trên wire, header, token và quyền. Sau khi đóng, không dùng session ID cũ và không tiếp tục retry khi draining.
+Inspect requests/responses on the wire, headers, tokens, and permissions. After closing, verify old session IDs are never reused and no retries occur while draining.
 
-### 16.5. End-to-end qua ChatClient
+### 16.5. End-to-end via ChatClient
 
-Dùng fake model tạo tool call xác định:
+Use a fake model producing deterministic tool calls:
 
 ~~~text
 User → ChatClient → tool get_stock
@@ -842,92 +842,92 @@ User → ChatClient → tool get_stock
      → ChatClient → final response
 ~~~
 
-Khi tool đang chạy, kích hoạt shutdown:
+Trigger shutdown while the tool is running:
 
-- Hoàn tất trong grace: host xử lý kết quả theo policy.
-- Quá grace: host báo gián đoạn, không bịa tồn kho.
-- Model phát tool call mới sau DRAINING: callback từ chối an toàn.
-- Theo dõi in-flight về 0 hoặc có UNKNOWN để đối soát.
+- Finishes within grace: host processes the result per policy.
+- Exceeds grace: host reports interruption without fabricating inventory.
+- Model emits a new tool call after `DRAINING`: callback rejects safely.
+- Verify in-flight count drops to 0 or records `UNKNOWN` for reconciliation.
 
-## 17. Bài thực hành: dừng trợ lý kho hai transport
+## 17. Hands-on exercise: shutting down a dual-transport warehouse assistant
 
-Xây một Spring Boot host dùng hai MCP Client:
+Build a Spring Boot host using two MCP Clients:
 
-- **local-docs-mcp qua STDIO**: tài liệu hoặc tool đọc file trong sandbox.
-- **inventory-mcp qua Streamable HTTP**: get_stock, có thể cấp session ID.
+- **local-docs-mcp over STDIO**: documentation or sandboxed file-reading tool.
+- **inventory-mcp over Streamable HTTP**: `get_stock`, optionally issuing a session ID.
 
-### Yêu cầu triển khai
+### Implementation requirements
 
-1. Xác định bean/manager sở hữu từng client, transport, process và session.
-2. Tạo trạng thái **DRAINING** chung, chặn yêu cầu mới.
-3. Theo dõi in-flight calls và deadline tổng.
-4. Dừng reconnect/refresh timer trước khi close.
-5. Với STDIO, dùng API SDK đóng phù hợp và xác minh child exit, thêm fallback cho process thuộc sở hữu.
-6. Với HTTP, xác minh initialize có Mcp-Session-Id; chỉ terminate session nếu có và server hỗ trợ.
-7. Đóng SSE/subscriptions, listeners trước khi giải phóng transport.
-8. Tách expected-on-shutdown errors khỏi lỗi nghiệp vụ.
-9. Kiểm thử tool chạy dở, reconnect race, DELETE 405, child không thoát và double shutdown.
-10. Tích hợp ChatClient để xác minh không có tool call mới sau DRAINING và không trả kết quả đoán mò khi kết nối dừng.
+1. Identify the bean/manager owning each client, transport, process, and session.
+2. Create a shared **`DRAINING`** state blocking new requests.
+3. Track in-flight calls against a global deadline.
+4. Stop reconnect/refresh timers before closing.
+5. For STDIO, use the matching SDK close API, verify child exit, and add a termination fallback for owned processes.
+6. For HTTP, check whether initialize returned `Mcp-Session-Id`; terminate the session only if present and supported by the server.
+7. Close SSE/subscriptions and listeners before releasing transports.
+8. Separate expected-on-shutdown errors from business errors.
+9. Test mid-flight tools, reconnect races, DELETE 405, non-exiting children, and double shutdown.
+10. Wire `ChatClient` to verify no new tool calls execute after `DRAINING` and no guessed results are returned on disconnect.
 
-### Gợi ý ngân sách
+### Suggested budget
 
 ~~~text
-Ứng dụng được cấp 20 giây:
+Application is given 20 seconds:
 
 0–1s:   DRAINING + stop admission/retry
 1–10s:  wait in-flight
-10–14s: unsubscribe/session close best-effort
-14–18s: close client/transport, terminate nếu cần
+10–14s: best-effort unsubscribe/session close
+14–18s: close client/transport, terminate if needed
 18–20s: verify exits, metrics, final log
 
-Mọi bước dùng remaining deadline, không cộng timeout vô hạn.
+Every step uses remaining deadline, without adding unbounded timeouts.
 ~~~
 
-Nếu nghiệp vụ có job dài hơn grace period, nên dùng **job ID + backend durable state** và cơ chế tra lại kết quả thay vì giữ tool request chờ vô hạn.
+If a business job exceeds the grace period, use a **job ID + durable backend state** with status polling instead of holding tool requests open indefinitely.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-**Câu 1.** Gọi close trên MCP Client có luôn bảo đảm STDIO Server child thoát không?
+**Q1.** Does calling `close` on an MCP Client always guarantee the STDIO Server child exits?
 
-**Gợi ý:** không có bảo đảm chung. Kiểm tra SDK/transport có sở hữu process không và xác minh exit thực tế.
+**Hint:** there is no universal guarantee. Check whether the SDK/transport owns the process and verify actual exit.
 
-**Câu 2.** Server HTTP không cấp Mcp-Session-Id, client có nên tự tạo ID rồi DELETE khi shutdown không?
+**Q2.** If an HTTP server does not issue `Mcp-Session-Id`, should the client invent an ID and send DELETE at shutdown?
 
-**Gợi ý:** không. Không phát minh session; chỉ terminate session khi server tạo thật và hợp đồng cho phép.
+**Hint:** no. Never fabricate sessions; only terminate sessions when the server genuinely issued one and the contract permits it.
 
-**Câu 3.** Vì sao đóng transport trước khi DELETE hoặc unsubscribe có thể sai?
+**Q3.** Why can closing the transport before DELETE or unsubscribe be wrong?
 
-**Gợi ý:** những request protocol đó cần kênh còn sống. Cleanup protocol best-effort trước, trừ khi SDK gộp thứ tự trong close.
+**Hint:** those protocol requests need a live channel. Perform best-effort protocol cleanup first unless the SDK bundles that order inside `close`.
 
-**Câu 4.** Host mất response sau khi reserve_stock commit có thể kết luận nghiệp vụ thất bại không?
+**Q4.** If the host loses the response after `reserve_stock` commits, can it conclude the business operation failed?
 
-**Gợi ý:** không. Trạng thái là UNKNOWN cho tới khi đối soát; dùng idempotency để chống trùng.
+**Hint:** no. Status is `UNKNOWN` until reconciled; use idempotency to prevent duplicates.
 
-**Câu 5.** Reconnect scheduler chạy lại khi CLOSING có nguy cơ gì?
+**Q5.** What risk arises if a reconnect scheduler fires while `CLOSING`?
 
-**Gợi ý:** tạo client/session/process mới. Chặn bằng shutdown state và synchronization tại registration.
+**Hint:** spawning a brand-new client, session, or process. Block it via shutdown state and synchronization at registration.
 
-**Câu 6.** Có nên kill tất cả tiến trình Java để dọn MCP Server?
+**Q6.** Should you kill all Java processes to clean up MCP Servers?
 
-**Gợi ý:** không. Chỉ dừng process được xác minh thuộc sở hữu; dùng OS isolation khi cần.
+**Hint:** no. Stop only processes verified to be owned by you; use OS isolation where needed.
 
-**Câu 7.** Đóng SSE stream có nghĩa MCP session bị xóa không?
+**Q7.** Does closing an SSE stream mean the MCP session was deleted?
 
-**Gợi ý:** không. Stream/connection và session riêng biệt; session có thể cần DELETE hoặc expiry.
+**Hint:** no. Streams/connections and sessions are separate; sessions may still require DELETE or expiry.
 
-## 18. Tổng kết
+## 18. Summary
 
-1. **MCP Client, session, transport, process, stream và Spring bean là những tầng tài nguyên khác nhau** với owner riêng.
-2. **Ngừng nhận request/tool call mới trước khi đóng kết nối** để không tiếp tục tạo công việc trong shutdown.
-3. **Drain có deadline**; hết hạn phải dừng chờ và ghi nhận trạng thái chưa xác định khi cần, không bịa kết quả.
-4. **Tool có tác dụng phụ cần idempotency/reconciliation**, vì cancel/disconnect không đảm bảo rollback.
-5. **Spring Boot lifecycle callbacks hỗ trợ cleanup**, nhưng không tự đảm bảo mọi STDIO child hoặc HTTP session đã bị dọn.
-6. **STDIO process phải được thu hồi đúng quyền sở hữu**, ưu tiên SDK close, chờ graceful exit rồi terminate/force nếu cần.
-7. **Streamable HTTP session** có thể hỗ trợ **DELETE với Mcp-Session-Id**; không áp dụng cho stateless server không có ID.
-8. **SSE stream và HTTP pool không phải MCP session**; không đóng shared pool khi service khác còn cần.
-9. **Listeners, subscriptions, retry/reconnect loops phải dừng**, tránh tự tạo kết nối mới sau close.
-10. **Close cần idempotent, quan sát được và có integration tests** xác nhận session/stream/process cuối cùng.
-11. **Bảo mật tồn tại cả khi shutdown**: không lộ token, không kill process ngoài quyền, không dùng cache của phiên cũ.
-12. **ChatClient phải tôn trọng DRAINING**, bao gồm những tool calls mới được model đề nghị trong hội thoại đang chạy.
+1. **MCP Client, session, transport, process, stream, and Spring beans are distinct resource layers** with separate owners.
+2. **Stop accepting new requests/tool calls before closing connections** so work is not created mid-shutdown.
+3. **Drain with a deadline**; once expired, stop waiting and record uncertain status when needed rather than fabricating results.
+4. **Side-effecting tools require idempotency/reconciliation**, because cancellation or disconnection never guarantees rollback.
+5. **Spring Boot lifecycle callbacks aid cleanup**, but do not automatically prove every STDIO child or HTTP session was cleaned up.
+6. **STDIO processes must be reaped per ownership**, preferring SDK close, waiting for graceful exit, then terminating/forcing if needed.
+7. **Streamable HTTP sessions** may support **DELETE with `Mcp-Session-Id`**; do not apply this to stateless servers with no ID.
+8. **SSE streams and HTTP pools are not MCP sessions**; never close a shared pool while other services still rely on it.
+9. **Listeners, subscriptions, and retry/reconnect loops must stop**, preventing new connections from opening after close.
+10. **Close must be idempotent, observable, and backed by integration tests** verifying final sessions, streams, and processes.
+11. **Security applies during shutdown too**: never leak tokens, kill unowned processes, or reuse stale session caches.
+12. **`ChatClient` must respect `DRAINING`**, including new tool calls proposed by the model mid-conversation.
 
-Khi quản lý vòng đời kết thúc đúng cách, **SPRING_AI_MCP** có thể vận hành ổn định từ môi trường phát triển tới production: MCP Client được đóng, phiên và transport được xử lý theo khả năng thực tế, tiến trình con được thu hồi khi thuộc sở hữu ứng dụng, còn những tool calls quan trọng có đường theo dõi và khôi phục an toàn khi hệ thống dừng.
+When shutdown lifecycle is managed properly, **SPRING_AI_MCP** operates reliably from development to production: MCP Clients close cleanly, sessions and transports follow actual capabilities, application-owned child processes are reclaimed, and critical tool calls retain safe tracking and recovery when the system stops.

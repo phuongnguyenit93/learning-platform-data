@@ -1,164 +1,164 @@
-# Cơ chế theo dõi sự kiện và thăm dò định kỳ khi được hỗ trợ
+# Event Watching and Periodic Polling When Supported
 
-## 1. Trước khi chọn cơ chế, xác định thành phần nào đang hỗ trợ nó
+## 1. Before choosing a mechanism, identify which component supports it
 
-Một ConfigMap được sửa lúc 10:00:00, nhưng đến 10:00:20 ứng dụng mới dùng giá trị mới. Độ trễ đó có thể đến từ lịch thăm dò, truyền dữ liệu xuống volume, phân phối thông báo hoặc việc cập nhật bean. Muốn giải thích đúng, cần biết ai phát hiện thay đổi và ai áp dụng nó.
+A ConfigMap is edited at 10:00:00, yet the application only starts using the new value at 10:00:20. That latency can come from the polling interval, volume propagation, notification delivery, or bean updates. To explain it accurately, you must know who detects changes and who applies them.
 
-Trong module **SPRING_CLOUD_KUBERNETES**, bài thuộc chương **Cập nhật cấu hình**, tập trung vào hai cách phát hiện thay đổi:
+In the **SPRING_CLOUD_KUBERNETES** module, this lesson belongs to the **Configuration Updates** chapter and focuses on two change-detection approaches:
 
-- **Theo dõi sự kiện, event/watch:** đăng ký nhận thông báo khi nguồn thay đổi.
-- **Thăm dò định kỳ, polling:** chủ động đọc lại nguồn theo lịch rồi so sánh trạng thái.
+- **Event watching (`event/watch`):** subscribing to notifications when a source changes.
+- **Periodic polling (`polling`):** actively re-reading the source on a schedule and comparing state.
 
-Cụm từ **“khi được hỗ trợ”** rất quan trọng. Không phải mọi starter, Kubernetes client, đường cung cấp cấu hình và phiên bản đều cung cấp cùng các chế độ hoặc dùng cùng tên thuộc tính.
+The phrase **“when supported”** matters greatly. Not every starter, Kubernetes client, configuration delivery path, and version provides the same modes or uses the same property names.
 
-Bài dùng Spring Cloud Kubernetes **3.3.x** làm mốc cho những thuộc tính cụ thể. Tài liệu của dòng này vẫn mô tả PropertySource Reload với event và polling, nhưng tính năng đó đã deprecated từ release 2020.0; Configuration Watcher là phương án khác được tài liệu chỉ dẫn. Không lấy ví dụ của cơ chế cũ để suy ra công tắc cấu hình của watcher. Xem [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
+This lesson uses Spring Cloud Kubernetes **3.3.x** as the reference point for concrete properties. That line's documentation still describes PropertySource Reload with event and polling, yet that feature has been deprecated since the 2020.0 release; Configuration Watcher is the alternative pointed to by the documentation. Do not take examples from the legacy mechanism to infer configuration switches for the watcher. See [PropertySource Reload 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/propertysource-reload.html).
 
-| Thành phần hoặc đường dữ liệu | Câu hỏi cần trả lời trước khi cấu hình |
+| Component or data path | Question to answer before configuring |
 | --- | --- |
-| PropertySource Reload cũ bên trong ứng dụng | Phiên bản và client đang dùng còn tạo detector event/polling tương ứng không? |
-| Configuration Watcher triển khai riêng | Watcher quan sát nguồn nào, gửi thông báo theo cách nào, ứng dụng nào nhận? |
-| File ConfigMap/Secret được mount | Ai cập nhật file, ai đọc lại file và ai cập nhật đối tượng Java? |
-| Biến môi trường của tiến trình | Có kế hoạch tạo tiến trình mới để nhận giá trị mới không? |
-| Bộ theo dõi do đội phát triển tự viết | Ai chịu trách nhiệm retry, so sánh, validation và áp dụng cấu hình? |
+| Legacy PropertySource Reload inside the app | Do your version and client still construct the corresponding event/polling detector? |
+| Separately deployed Configuration Watcher | Which sources does the watcher observe, how does it notify, and which apps receive it? |
+| Mounted ConfigMap/Secret files | Who updates the file, who re-reads the file, and who updates Java objects? |
+| Process environment variables | Is there a plan to start new processes to pick up new values? |
+| Custom watcher written by the dev team | Who handles retries, diffing, validation, and applying configuration? |
 
-Các ví dụ bên dưới là hướng dẫn cùng kết quả kỳ vọng, chưa phải báo cáo đã chạy trên cluster.
+The examples below are instructions along with expected outputs, not reports from a live cluster run.
 
-## 2. Theo dõi sự kiện: nhận tín hiệu rồi kiểm tra trạng thái
+## 2. Event watching: receive a signal then check state
 
-### 2.1. Một sự kiện chưa phải cấu hình đã được áp dụng
+### 2.1. An event is not yet applied configuration
 
-Ở mức Kubernetes API, watch cung cấp luồng thông báo thay đổi tài nguyên. Client thường cần thiết lập trạng thái ban đầu và duy trì việc theo dõi từ mốc resourceVersion thích hợp. Đây là thông báo thay đổi của đối tượng API, khác với tài nguyên Event thường xem bằng kubectl get events. Xem [Kubernetes API: Efficient detection of changes](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+At the Kubernetes API level, a watch provides a stream of resource change notifications. Clients typically establish an initial state and maintain watching from an appropriate `resourceVersion`. These are API object change notifications, distinct from Kubernetes `Event` resources viewed with `kubectl get events`. See [Kubernetes API: Efficient detection of changes](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Một đường xử lý có thể được thiết kế như sau:
+A processing pipeline can be designed as follows:
 
 ```mermaid
 flowchart TD
-    A[API server lưu thay đổi ConfigMap hoặc Secret] --> B[Watch hoặc informer nhận tín hiệu]
-    B --> C[Kiểm tra namespace và bộ lọc]
-    C --> D[Đọc lại bộ cấu hình liên quan]
-    D --> E{Nội dung có thay đổi hữu ích?}
-    E -->|Không| F[Không thực hiện cập nhật không cần thiết]
-    E -->|Có| G[Kiểm tra và áp dụng theo cơ chế đã chọn]
-    G --> H[Đọc lại hành vi hoặc appliedVersion của ứng dụng]
+    A[API server stores ConfigMap or Secret change] --> B[Watch or informer receives signal]
+    B --> C[Check namespace and filters]
+    C --> D[Re-read relevant configuration set]
+    D --> E{Did content change meaningfully?}
+    E -->|No| F[Do not perform unnecessary update]
+    E -->|Yes| G[Validate and apply via chosen mechanism]
+    G --> H[Re-check app behavior or appliedVersion]
 ```
 
-Sơ đồ mô tả các trách nhiệm cần phân biệt, không khẳng định mọi implementation thực hiện cùng một thuật toán. Có thành phần chỉ phát thông báo; có thành phần vừa đọc lại vừa kích hoạt refresh.
+The diagram describes responsibilities to distinguish, not a claim that every implementation runs the exact same algorithm. Some components only emit notifications; others both re-read and trigger refresh.
 
-Trong triển khai Fabric8 của PropertySource Reload 3.3.3, detector tạo informer theo namespace, có nhánh lọc label và chỉ xử lý update khi data của ConfigMap thay đổi. Vì thế một thay đổi metadata nhìn thấy trên watch không nhất thiết gây reload. Xem [Fabric8EventBasedConfigMapChangeDetector 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8EventBasedConfigMapChangeDetector.java).
+In the Fabric8 implementation of PropertySource Reload 3.3.3, the detector creates a namespaced informer, supports label filtering, and processes updates only when the ConfigMap's `data` changes. Thus, a metadata-only update seen on the watch does not necessarily trigger a reload. See [Fabric8EventBasedConfigMapChangeDetector 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-fabric8-config/src/main/java/org/springframework/cloud/kubernetes/fabric8/config/reload/Fabric8EventBasedConfigMapChangeDetector.java).
 
-### 2.2. Ưu điểm và chi phí của watch
+### 2.2. Benefits and costs of watch
 
-Watch phù hợp khi cần phản ứng tương đối nhanh và nguồn ít thay đổi so với số lần có thể phải đọc lại theo lịch. Hệ thống không phải chủ động hỏi “đã đổi chưa?” ở mọi chu kỳ chỉ để nhận lại cùng một dữ liệu.
+Watch fits well when relatively fast reaction is needed and sources change infrequently compared to scheduled re-reads. The system does not have to repeatedly ask “did it change?” every cycle only to receive identical data.
 
-Tuy vậy, watch vẫn có chi phí: kết nối, bộ nhớ cache, xử lý callback, thiết lập lại quan sát và phân phối thông báo tới các replica. Nếu mỗi Pod tự tạo bộ theo dõi cho nhiều namespace và loại tài nguyên, tổng số bộ theo dõi có thể lớn.
+Even so, watches carry costs: persistent connections, in-memory caches, callback processing, re-establishing watches, and distributing notifications to replicas. If every Pod opens its own watchers across many namespaces and resource types, the total number of watchers can grow large.
 
-Một controller dùng chung có thể giảm việc mỗi ứng dụng tự quan sát nguồn, nhưng vẫn cần giải quyết khâu tìm instance và gửi thông báo. Đừng chỉ đếm số kết nối tới API server mà bỏ qua tải fan-out đến ứng dụng.
+A shared controller can reduce the number of applications directly watching sources, though it still must solve instance discovery and notification delivery. Do not count only connections to the API server while ignoring fan-out load to applications.
 
-### 2.3. Mất kết nối là một trạng thái vận hành cần xử lý
+### 2.3. Disconnection is an operational state to handle
 
-Không thiết kế consumer với giả định mỗi lần sửa cấu hình sẽ được xử lý đúng một lần trong mọi tình huống. Khi stream kết thúc, reconnect, cache đồng bộ lại hoặc tiến trình khởi động lại, hệ thống cần phục hồi việc quan sát và đối chiếu trạng thái hiện tại.
+Do not design consumers assuming every configuration edit will be processed exactly once under all conditions. When a stream ends, reconnects, caches resync, or processes restart, the system must recover observation and reconcile current state.
 
-Kubernetes có thể trả 410 Gone khi resourceVersion yêu cầu đã quá cũ; client phải xử lý bằng cách lấy trạng thái mới rồi thiết lập lại watch. Không tự tăng resourceVersion bằng phép cộng hoặc dùng nó làm số phiên bản nghiệp vụ. Xem [Kubernetes API: xử lý lịch sử watch không còn khả dụng](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
+Kubernetes can return `410 Gone` when the requested `resourceVersion` is too old; clients must handle this by fetching fresh state and re-establishing the watch. Do not increment `resourceVersion` arithmetically or use it as a business version number. See [Kubernetes API: handling expired watch history](https://kubernetes.io/docs/reference/using-api/api-concepts/#efficient-detection-of-changes).
 
-Đối với cấu hình, câu hỏi thường là “đã hội tụ về bộ giá trị được chấp nhận hiện tại chưa?”. Nếu nghiệp vụ cần lưu mọi lần chuyển trạng thái để kiểm toán, hãy có lịch sử phát hành hoặc hệ thống audit riêng. Một callback cấu hình không thay thế một hàng đợi sự kiện nghiệp vụ có hợp đồng lưu trữ.
+For configuration, the central question is usually “have we converged on the currently accepted value set?” If the business requires auditing every state transition, maintain a separate release history or audit system. A configuration callback does not replace a business event queue with persistence guarantees.
 
-## 3. Polling: đọc snapshot theo lịch và so sánh
+## 3. Polling: reading snapshots on a schedule and comparing
 
-### 3.1. Chu kỳ gồm nhiều việc hơn một lần sleep
+### 3.1. A cycle involves more than a sleep
 
-Một bộ thăm dò có thể thực hiện:
+A poller may execute:
 
 ```text
-Đợi đến lượt đọc
-    -> lấy bộ dữ liệu nguồn
-    -> kiểm tra lần đọc có thành công và đủ dữ liệu không
-    -> so sánh với mốc liên quan
-    -> nếu cần thì kiểm tra và áp dụng cấu hình
-    -> ghi nhận kết quả
-    -> lên lịch lần tiếp theo
+Wait for next read cycle
+    -> fetch source dataset
+    -> check whether read succeeded and data is complete
+    -> compare against relevant baseline
+    -> if needed, validate and apply configuration
+    -> record outcome
+    -> schedule next cycle
 ```
 
-Polling không có nghĩa “cứ đến chu kỳ là restart”. Việc đọc, phát hiện khác biệt và lựa chọn hành động sau khác biệt là các bước riêng.
+Polling does not mean “restart every cycle.” Reading, detecting differences, and choosing an action after detecting a difference are separate steps.
 
-Trong mã nguồn 3.3.3, PollingConfigMapChangeDetector lên lịch một tác vụ, đọc lại qua PropertySourceLocator và chỉ gọi chiến lược cập nhật khi hàm kiểm tra báo thay đổi. Xem [PollingConfigMapChangeDetector 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/PollingConfigMapChangeDetector.java).
+In the 3.3.3 source code, `PollingConfigMapChangeDetector` schedules a task, re-reads via `PropertySourceLocator`, and invokes the update strategy only when the comparison function reports a change. See [PollingConfigMapChangeDetector 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/PollingConfigMapChangeDetector.java).
 
-ConfigReloadUtil còn kiểm tra các PropertySource phù hợp đã tồn tại trong Environment. Không có nguồn thuộc loại cần theo dõi, hoặc cấu trúc nguồn không phù hợp, không đồng nghĩa detector sẽ tự tạo một đường nạp cấu hình hoàn chỉnh. Xem [ConfigReloadUtil 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadUtil.java).
+`ConfigReloadUtil` also checks that matching `PropertySource`s already exist in `Environment`. Lacking a source of the watched kind, or having an incompatible source structure, does not mean the detector will build a complete configuration loading path on its own. See [ConfigReloadUtil 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadUtil.java).
 
-### 3.2. Độ trễ phát hiện và độ trễ áp dụng khác nhau
+### 3.2. Detection latency and application latency differ
 
-Gọi P là khoảng chờ giữa các lượt đọc trong mô hình đơn giản. Nếu thao tác đọc nhanh và lịch chạy đều, một thay đổi thường phải đợi từ gần 0 đến gần P trước khi được quan sát. Đây là mô hình ước lượng, không phải SLA cứng của Spring Cloud Kubernetes.
+Let `P` be the wait interval between reads in a simple model. If reads are fast and scheduling is steady, a change typically waits from near `0` to near `P` before being observed. This is an estimation model, not a hard SLA of Spring Cloud Kubernetes.
 
-Ví dụ P = 15 giây:
+Example `P = 15` seconds:
 
 ```text
-Lượt đọc:         00s                  15s                  30s
-Nguồn:           v1 ---- v2 ---- v3 ----------------------- v3
-Mẫu quan sát:     v1                   v3                   v3
+Read cycle:       00s                  15s                  30s
+Source:          v1 ---- v2 ---- v3 ----------------------- v3
+Observed sample:  v1                   v3                   v3
 ```
 
-V2 có thể tồn tại rồi bị thay bởi v3 giữa hai lượt đọc. Polling vẫn có thể hội tụ về v3 mà không từng quan sát v2. Watch cũng cần được đánh giá cùng khả năng phục hồi sau gián đoạn; không mặc định biến nó thành lịch sử bền vững của mọi phát hành.
+`v2` can appear and be replaced by `v3` between two reads. Polling can still converge on `v3` without ever observing `v2`. Watch must likewise be evaluated alongside recovery after interruptions; do not assume it provides a durable log of every release.
 
-Để ước lượng lúc ứng dụng thực sự đổi hành vi, cần cộng thêm các thành phần:
+To estimate when the application actually changes behavior, add the remaining components:
 
 ```text
-Độ trễ áp dụng
-≈ độ trễ nhìn thấy dữ liệu nguồn
-+ thời gian chờ phát hiện
-+ thời gian đọc và kiểm tra
-+ thời gian phân phối thông báo nếu có
-+ thời gian cập nhật consumer
+Application latency
+≈ latency for source data to become visible
++ detection wait time
++ read and validation time
++ notification delivery time if applicable
++ consumer update time
 ```
 
-Với volume mount, “nguồn có thể đọc” là nội dung đã xuất hiện trong file của Pod. Rút chu kỳ polling xuống 1 giây không loại bỏ độ trễ truyền dữ liệu xuống volume.
+With volume mounts, “readable source” means content that has appeared in the Pod's file. Reducing the polling interval to 1 second does not eliminate volume propagation latency.
 
-### 3.3. Ước lượng tải trước khi giảm chu kỳ
+### 3.3. Estimating load before reducing the interval
 
-Nếu có N bộ thăm dò, mỗi chu kỳ thực sự phát q yêu cầu API, chu kỳ xấp xỉ P giây, tốc độ đọc nền có thể ước lượng:
+If there are `N` pollers, each cycle actually issues `q` API requests, and the period is roughly `P` seconds, the baseline read rate can be estimated as:
 
 ```text
-R ≈ N × q / P    yêu cầu mỗi giây
+R ≈ N × q / P    requests per second
 ```
 
-Ví dụ 30 ứng dụng, mỗi ứng dụng 3 replica, mỗi replica phát 2 yêu cầu ở mỗi chu kỳ 15 giây:
+For example, 30 applications with 3 replicas each, each replica issuing 2 requests per 15-second cycle:
 
 ```text
 N = 30 × 3 = 90
-R ≈ 90 × 2 / 15 = 12 yêu cầu/giây
+R ≈ 90 × 2 / 15 = 12 requests/second
 ```
 
-Đây là phép tính minh họa, chưa gồm retry, relist, đợt khởi động đồng thời hoặc các lệnh quản trị. Q phải được đo theo client và cache thực tế; không mặc định mỗi khóa cấu hình tương ứng một request.
+This is an illustrative calculation, excluding retries, relists, synchronized startup bursts, or administrative commands. Measure `q` against your real client and cache; do not assume one request corresponds to one configuration key.
 
-Nếu tất cả tiến trình cùng thăm dò tại một thời điểm, tải đỉnh có thể lớn dù R trung bình nhỏ. Với cơ chế tự xây, cân nhắc lịch lệch nhau, jitter và backoff; với thư viện có sẵn, chỉ dùng các tùy chọn thật sự được phiên bản đó hỗ trợ.
+If all processes poll at the exact same instant, peak load can be high even when average `R` is small. For custom mechanisms, consider staggered schedules, jitter, and backoff; for built-in libraries, use only options genuinely supported by that version.
 
-## 4. Cấu hình event và polling trong cơ chế reload cũ còn được hỗ trợ
+## 4. Event and polling configuration in the still-supported legacy reload mechanism
 
-### 4.1. Phân biệt ba nhóm thuộc tính
+### 4.1. Distinguishing three property groups
 
-Những tên dưới đây thuộc **PropertySource Reload**, không phải giao diện cấu hình chung của mọi watcher:
+The names below belong to **PropertySource Reload**, not a universal configuration interface across all watchers:
 
-| Thuộc tính dưới spring.cloud.kubernetes.reload | Ý nghĩa | Mốc mặc định trong 3.3.3 |
+| Property under `spring.cloud.kubernetes.reload` | Meaning | Default in 3.3.3 |
 | --- | --- | --- |
-| enabled | Cho phép cơ chế reload hoạt động | false |
-| mode | Cách phát hiện: event hoặc polling | event |
-| strategy | Hành động: refresh, restart_context hoặc shutdown | refresh |
-| period | Khoảng thời gian dùng cho polling | 15s |
-| monitoring-config-maps | Theo dõi ConfigMap | true |
-| monitoring-secrets | Theo dõi Secret | false |
+| enabled | Enables the reload mechanism | false |
+| mode | Detection method: `event` or `polling` | event |
+| strategy | Action: `refresh`, `restart_context`, or `shutdown` | refresh |
+| period | Interval used for polling | 15s |
+| monitoring-config-maps | Watch ConfigMaps | true |
+| monitoring-secrets | Watch Secrets | false |
 
-Các kiểu và giá trị mặc định này có trong [ConfigReloadProperties 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadProperties.java).
+These types and defaults appear in [ConfigReloadProperties 3.3.3](https://github.com/spring-cloud/spring-cloud-kubernetes/blob/v3.3.3/spring-cloud-kubernetes-commons/src/main/java/org/springframework/cloud/kubernetes/commons/config/reload/ConfigReloadProperties.java).
 
-Có thể có mode = polling và strategy = refresh: định kỳ kiểm tra rồi refresh nếu có khác biệt. Mode = event không có nghĩa phải restart Pod; nó chỉ nói về cách phát hiện.
+You can combine `mode = polling` with `strategy = refresh`: check periodically and refresh when differences exist. `mode = event` does not mean Pods must restart; it only specifies detection.
 
-### 4.2. Ví dụ cấu hình theo sự kiện
+### 4.2. Event-based configuration example
 
-Ví dụ sau giả định:
+The following example assumes:
 
-- Dự án JVM đã dùng bộ Spring Boot/Spring Cloud tương thích với Spring Cloud Kubernetes 3.3.x.
-- Có starter Config của họ Fabric8, nguồn ConfigMap được nạp thành Kubernetes PropertySource.
-- ServiceAccount có quyền đọc và theo dõi đúng namespace.
-- Consumer đã được thiết kế để áp dụng cấu hình khi refresh.
+- A JVM project using a Spring Boot/Spring Cloud set compatible with Spring Cloud Kubernetes 3.3.x.
+- A Fabric8-family Config starter is present, loading the ConfigMap as a Kubernetes `PropertySource`.
+- The ServiceAccount has read and watch permissions in the target namespace.
+- Consumers are designed to apply configuration on refresh.
 
-Đây là phần cấu hình tích hợp, không phải một ứng dụng hoàn chỉnh chỉ cần chép YAML là chạy:
+This is an integration configuration snippet, not a complete application you can run just by copying YAML:
 
 ```yaml
 spring:
@@ -183,7 +183,7 @@ spring:
         enable-reload-filtering: true
 ```
 
-Nguồn cần vượt qua bộ lọc informer của ví dụ:
+The source must match the example's informer filter:
 
 ```yaml
 apiVersion: v1
@@ -198,13 +198,13 @@ data:
   demo.message: alpha
 ```
 
-Config Data import và bootstrap là hai đường nạp cần lựa chọn theo dự án; không bật cả hai như hai cách “bổ sung cho chắc”. Với ví dụ trên, nguồn được chọn bằng name và namespace một cách tường minh. Xem [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
+Config Data import and bootstrap are two loading paths to pick per project; do not enable both as “belt and suspenders.” In the example above, the source is selected explicitly by name and namespace. See [Kubernetes PropertySource implementations](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config.html).
 
-Namespace theo dõi và namespace nạp dữ liệu cần được đối chiếu với nhau. Quan sát được một ConfigMap không có nghĩa ConfigMap đó đã được chọn làm PropertySource của ứng dụng.
+Watched namespaces and data-loading namespaces must align. Observing a ConfigMap does not mean that ConfigMap was selected as a `PropertySource` for the application.
 
-### 4.3. Biến thể polling
+### 4.3. Polling variant
 
-Nếu hệ thống đang duy trì cơ chế reload cũ và phiên bản thực tế hỗ trợ detector polling, giữ phần khai báo nguồn cấu hình, thay phần reload bằng:
+If a system maintains the legacy reload mechanism and your actual version supports the polling detector, keep the configuration source declaration and replace the reload block with:
 
 ```yaml
 spring:
@@ -219,60 +219,60 @@ spring:
         monitoring-secrets: false
 ```
 
-Hai đoạn reload là lựa chọn thay thế cho nhau. Không tạo hai khóa spring ở cùng cấp trong một tài liệu YAML khi ghép ví dụ.
+These two reload blocks are mutually exclusive alternatives. Do not create two `spring` keys at the same level in one YAML document when combining examples.
 
-Khai báo đơn vị rõ ràng cho period. Chỉ giảm chu kỳ sau khi đo được độ trễ và tải. Với polling, phạm vi dữ liệu được đọc phải được xác định từ cấu hình nguồn và implementation đang dùng; không suy rằng danh sách namespaces dành cho event tự biến thành một lệnh polling mọi namespace.
+Specify an explicit unit for `period`. Shorten the interval only after measuring latency and load. With polling, the scope of data read must be determined from the source configuration and implementation in use; do not assume a `namespaces` list intended for `event` turns into a command polling all namespaces.
 
-Theo mã ConfigReloadProperties 3.3.3, namespaces và enable-reload-filtering là các tùy chọn liên quan đến event. Vì vậy, thay mode nhưng vẫn giữ nguyên kỳ vọng về bộ lọc là một lỗi thiết kế dễ gặp.
+Per `ConfigReloadProperties` 3.3.3, `namespaces` and `enable-reload-filtering` are event-related options. Switching `mode` while keeping the same expectations for those filters is a common design mistake.
 
-Các thuộc tính điều khiển reload nên nằm trong cấu hình khởi động được kiểm soát, không nằm trong chính ConfigMap/Secret đang được reload. Tài liệu cũng lưu ý việc xóa khóa hoặc xóa toàn bộ ConfigMap không tự khôi phục trạng thái ban đầu của bean ở mức refresh. Xem [Reload namespace and label filtering](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-label-filtering.html).
+Properties controlling reload should reside in controlled startup configuration, not inside the very ConfigMap/Secret being reloaded. The documentation also notes that deleting a key or deleting the whole ConfigMap does not automatically restore beans' initial state at the refresh level. See [Reload namespace and label filtering](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/property-source-config/namespace-label-filtering.html).
 
-### 4.4. Xác nhận detector đã được tạo trước khi đo kết quả
+### 4.4. Confirming the detector was created before measuring outcomes
 
-Trong phiên bản mã nguồn đã tham chiếu, có thể tìm các thông báo như:
+In the referenced source version, you can look for log messages such as:
 
 ```text
 Kubernetes event-based configMap change detector activated
 Kubernetes polling configMap change detector activated
 ```
 
-Đây là chuỗi log tham khảo từ implementation, không phải log đã thu được trong bài. Đối chiếu tên lớp và thông báo với đúng phiên bản đang chạy.
+These are reference log strings from the implementation, not logs captured from a live run in this lesson. Match class names and messages against your exact running version.
 
-Một log “activated” chỉ xác nhận detector đã được tạo; nó không chứng minh nguồn được chọn đúng, lượt đọc tiếp theo thành công hoặc consumer đã dùng dữ liệu mới.
+An “activated” log only confirms the detector was constructed; it does not prove the right source was selected, the next read succeeded, or consumers adopted new data.
 
-## 5. Configuration Watcher là một kiến trúc khác
+## 5. Configuration Watcher is a different architecture
 
-Configuration Watcher là controller riêng, theo dõi nguồn rồi gửi thông báo refresh bằng HTTP hoặc Spring Cloud Bus. Trong dòng 3.3, các label chọn nguồn phát thông báo là spring.cloud.kubernetes.config hoặc spring.cloud.kubernetes.secret với giá trị "true"; HTTP dùng DiscoveryClient tìm instance đích. Xem [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
+Configuration Watcher is a separate controller that watches sources and sends refresh notifications via HTTP or Spring Cloud Bus. In the 3.3 line, labels selecting sources for notification are `spring.cloud.kubernetes.config` or `spring.cloud.kubernetes.secret` with value `"true"`; HTTP uses `DiscoveryClient` to find target instances. See [Configuration Watcher 3.3](https://docs.spring.io/spring-cloud-kubernetes/reference/3.3/spring-cloud-kubernetes-configuration-watcher.html).
 
-Ba loại thiết lập dễ bị nhầm:
+Three settings commonly confused:
 
-| Thiết lập | Trách nhiệm |
+| Setting | Responsibility |
 | --- | --- |
-| reload.mode của cơ chế cũ | Chọn detector event/polling trong cơ chế đó |
-| Label chọn nguồn của watcher | Xác định nguồn được phép phát thông báo |
-| Refresh delay của watcher | Trì hoãn thông báo, hữu ích khi phải chờ file mount |
+| `reload.mode` of the legacy mechanism | Selects the event/polling detector in that mechanism |
+| Watcher source-selection label | Identifies which sources are allowed to emit notifications |
+| Watcher refresh delay | Delays notifications, useful when waiting for mounted files |
 
-Refresh delay không phải chu kỳ polling. Đặt reload.mode = polling vào một ứng dụng không chứng minh controller watcher đã chuyển sang thăm dò.
+Refresh delay is not a polling period. Putting `reload.mode = polling` in an application does not prove the watcher controller switched to polling.
 
-Tương tự, một tùy chọn resync của informer, nếu client có hỗ trợ, không nên được diễn giải thành cùng hợp đồng với “đọc lại cấu hình qua API mỗi P giây”. Cần xem hành vi của implementation: có đọc mạng, dùng cache hay chỉ phát lại callback.
+Similarly, an informer resync option, if supported by the client, should not be interpreted as equivalent to “re-read configuration via API every P seconds.” Inspect the implementation behavior: whether it makes network reads, reads cache, or merely replays callbacks.
 
-Không mặc định bật đồng thời watcher riêng và detector cũ trong mỗi ứng dụng. Khi có nhiều đường kích hoạt, phải biết cách tránh thao tác trùng và cách truy ra nguồn của mỗi lần cập nhật.
+Do not enable both an external watcher and the legacy detector in every application by default. When multiple triggers exist, you must know how to avoid duplicate actions and trace the origin of each update.
 
-DiscoveryClient có vai trò tìm instance; Spring Cloud LoadBalancer có vai trò phân phối lời gọi. Việc thêm hai tính năng đó vào ứng dụng không tự tạo một bộ theo dõi ConfigMap hoặc Secret.
+`DiscoveryClient`'s role is finding instances; Spring Cloud LoadBalancer's role is distributing calls. Adding those two features to an application does not automatically create a ConfigMap or Secret watcher.
 
-## 6. Quyền truy cập và nguồn dữ liệu quyết định khả năng quan sát
+## 6. Access permissions and data sources determine observability
 
-### 6.1. Polling không đồng nghĩa không cần RBAC
+### 6.1. Polling does not mean RBAC is unnecessary
 
-| Đường truy cập | Quyền hoặc điều kiện cần kiểm tra |
+| Access path | Permissions or conditions to verify |
 | --- | --- |
-| Watch qua Kubernetes API | Danh tính client, namespace, quyền list/watch và các thao tác đọc mà client thực hiện |
-| Polling qua Kubernetes API | Quyền get/list theo đường truy xuất thực tế |
-| Polling file đã mount | Quyền đọc file; không cần cấp quyền API cho ứng dụng chỉ để nó đọc file |
-| Watcher riêng | Quyền của ServiceAccount watcher, thêm nhu cầu discovery/phân phối của controller |
-| Người chạy lệnh lab | Quyền của kubeconfig đang dùng, độc lập với ServiceAccount trong Pod |
+| Watch via Kubernetes API | Client identity, namespace, `list`/`watch` permissions, and read operations performed |
+| Polling via Kubernetes API | `get`/`list` permissions matching the actual retrieval path |
+| Polling mounted files | File read permissions; no need to grant API permissions just to read files |
+| External Watcher | Permissions of the watcher ServiceAccount, plus controller's discovery/delivery needs |
+| Lab command operator | Permissions of the active kubeconfig, independent of the Pod's ServiceAccount |
 
-Ví dụ Role cho **client đọc và watch ConfigMap** trong một namespace đã tồn tại:
+Example Role for a **client reading and watching ConfigMaps** in an existing namespace:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -300,38 +300,38 @@ roleRef:
   name: config-observer
 ```
 
-ServiceAccount observer-app phải được tạo và gán cho Pod tương ứng nếu dùng ví dụ này. Role không bao gồm Secret hoặc các tài nguyên discovery, nên không phải manifest quyền hoàn chỉnh cho Configuration Watcher.
+ServiceAccount `observer-app` must be created and assigned to the corresponding Pod if using this example. The Role does not include Secrets or discovery resources, so it is not a complete permission manifest for Configuration Watcher.
 
-Label filtering không thay thế ranh giới phân quyền: giới hạn tài nguyên mà client yêu cầu theo dõi khác với giới hạn mà API server cho phép danh tính đó đọc. Xem [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
+Label filtering does not replace authorization boundaries: limiting which resources a client asks to watch differs from limiting what the API server permits that identity to read. See [Kubernetes RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/).
 
-### 6.2. Theo dõi đúng nguồn mà ứng dụng có thể dùng
+### 6.2. Watching the right source the application can actually use
 
-Kubernetes cập nhật ConfigMap volume thông thường theo cơ chế eventual consistency. Biến môi trường của container đang chạy không tự thay đổi, và mount qua subPath không nhận cập nhật ConfigMap tự động. Xem [ConfigMaps: cập nhật dữ liệu mount](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
+Kubernetes updates standard ConfigMap volumes via eventual consistency. Environment variables of a running container do not change automatically, and mounts via `subPath` do not receive automatic ConfigMap updates. See [ConfigMaps: mounted data updates](https://kubernetes.io/docs/concepts/configuration/configmap/#mounted-configmaps-are-updated-automatically).
 
-Vì vậy:
+Therefore:
 
-- Watch API có thể phát hiện tài nguyên đổi trước khi file của Pod đổi.
-- Polling file chỉ thấy dữ liệu đã xuất hiện ở đường dẫn mà ứng dụng mở lại.
-- Polling Environment không tự làm mới một PropertySource đã chụp dữ liệu cũ.
-- Kiểm tra biến môi trường mỗi giây vẫn đọc giá trị của tiến trình hiện tại.
+- An API watch can detect a changed resource before the Pod's file updates.
+- File polling sees only data that has appeared at the path the application reopens.
+- Polling `Environment` does not automatically refresh a `PropertySource` that already captured old data.
+- Checking an environment variable every second still reads the current process's fixed value.
 
-Không xử lý lỗi đường truyền hoặc thiếu quyền bằng cách giả định có một fallback tự động từ watch sang polling. Chỉ có thể dựa vào fallback nếu thành phần và phiên bản đang dùng thật sự cung cấp hợp đồng đó.
+Do not handle transport errors or missing permissions by assuming an automatic fallback from watch to polling. You can rely on fallback only if the exact component and version in use genuinely provide that contract.
 
-## 7. Thực hành quan sát cùng một nguồn bằng watch và polling
+## 7. Hands-on observation of the same source with watch and polling
 
-### 7.1. Mục tiêu và giới hạn của thí nghiệm
+### 7.1. Experiment goal and scope
 
-Thí nghiệm này dùng kubectl và PowerShell để quan sát **tài nguyên Kubernetes** theo hai cách. Nó không triển khai ứng dụng Spring, không chứng minh bean đã refresh và không mô phỏng toàn bộ logic informer của thư viện.
+This experiment uses `kubectl` and PowerShell to observe a **Kubernetes resource** in two ways. It does not deploy a Spring application, does not prove beans refreshed, and does not simulate the full informer logic of the library.
 
-Nhờ tách phần quan sát, bạn có thể thấy đặc điểm độ trễ và việc bỏ qua trạng thái trung gian mà chưa cần một dự án Java. Khi nối với Spring, bổ sung kiểm chứng ở mục 8.
+By isolating observation, you can see latency behavior and skipped intermediate states without needing a Java project first. When connecting to Spring, add the verifications in Section 8.
 
-Điều kiện thực hành:
+Prerequisites:
 
-- Có cluster và kubeconfig được phép tạo namespace, ConfigMap và đọc/watch tài nguyên lab.
-- Có kubectl và PowerShell.
-- Dùng namespace riêng của bài, không dùng dữ liệu bí mật.
+- A cluster and kubeconfig permitted to create namespaces, ConfigMaps, and read/watch lab resources.
+- `kubectl` and PowerShell.
+- A dedicated namespace for this lesson, with no sensitive data.
 
-Tạo baseline trong một namespace mới dành cho thực hành:
+Create the baseline in a fresh namespace dedicated to practice:
 
 ```powershell
 kubectl create namespace config-observe-lab
@@ -339,23 +339,23 @@ kubectl -n config-observe-lab create configmap signal-demo --from-literal=demo.v
 kubectl -n config-observe-lab get configmap signal-demo -o yaml
 ```
 
-Nếu tài nguyên đã tồn tại, đối chiếu mục đích sử dụng của namespace và nội dung trước khi tiếp tục; không xóa tài nguyên đang thuộc một bài thực hành khác để làm sạch baseline.
+If the resources already exist, verify the namespace's purpose and contents before proceeding; do not delete resources belonging to another lab just to reset the baseline.
 
-### 7.2. Cửa sổ A: theo dõi sự kiện thay đổi đối tượng
+### 7.2. Window A: watching object change events
 
 ```powershell
 kubectl -n config-observe-lab get configmap signal-demo --watch --output-watch-events -o json
 ```
 
-Giữ cửa sổ này hoạt động. Quan sát các trường type, object.metadata.resourceVersion và object.data.
+Keep this window running. Observe the `type`, `object.metadata.resourceVersion`, and `object.data` fields.
 
-Trạng thái ban đầu có thể được trình bày như một đối tượng đã có sẵn khi bắt đầu theo dõi. Không coi mọi đối tượng hiển thị ban đầu là một lần phát hành mới sau khi bạn mở lệnh.
+The initial state may be emitted as an existing object when the watch starts. Do not treat every initially displayed object as a new publish occurring after you started the command.
 
-Lệnh này dùng danh tính trong kubeconfig của người chạy. Thành công ở đây không chứng minh ServiceAccount của ứng dụng cũng có quyền watch.
+This command uses the identity in the operator's kubeconfig. Success here does not prove the application's ServiceAccount also has watch permissions.
 
-### 7.3. Cửa sổ B: thăm dò theo chu kỳ hữu hạn
+### 7.3. Window B: polling on a finite schedule
 
-Chạy đoạn sau trong một cửa sổ khác:
+Run the following in another window:
 
 ```powershell
 $lastObserved = $null
@@ -364,13 +364,13 @@ $lastObserved = $null
     try {
         $raw = & kubectl -n config-observe-lab get configmap signal-demo -o json
         if ($LASTEXITCODE -ne 0) {
-            throw 'Khong doc duoc ConfigMap'
+            throw 'Failed to read ConfigMap'
         }
 
         $cm = ($raw -join [Environment]::NewLine) | ConvertFrom-Json -ErrorAction Stop
         $version = $cm.data.'demo.version'
         if ([string]::IsNullOrWhiteSpace($version)) {
-            throw 'Thieu demo.version'
+            throw 'Missing demo.version'
         }
 
         if ($null -eq $lastObserved) {
@@ -392,20 +392,20 @@ $lastObserved = $null
         $lastObserved = $version
     }
     catch {
-        Write-Warning ('Doc that bai; giu moc lastObserved. {0}' -f $_.Exception.Message)
+        Write-Warning ('Read failed; keeping lastObserved. {0}' -f $_.Exception.Message)
     }
 
     Start-Sleep -Seconds 15
 }
 ```
 
-Đây là vòng lặp hữu hạn, đợi 15 giây sau mỗi lượt xử lý. Khoảng cách giữa hai lần bắt đầu đọc còn bao gồm thời gian thực hiện lệnh; không coi đây là đồng hồ lấy mẫu chính xác tuyệt đối.
+This is a finite loop waiting 15 seconds after each iteration. The interval between read starts also includes command execution time; do not treat this as a precision sampling clock.
 
-Script so sánh demo.version để dễ đọc kết quả. Nó giả định bạn thay version mỗi khi thay nội dung; đây chưa phải thuật toán so sánh đầy đủ cho mọi trường cấu hình.
+The script compares `demo.version` for readable output. It assumes you update `version` whenever contents change; this is not a full diffing algorithm for every configuration field.
 
-### 7.4. Cửa sổ C: tạo hai thay đổi gần nhau
+### 7.4. Window C: making two updates close together
 
-Định nghĩa hàm cập nhật dữ liệu minh họa:
+Define an illustrative data-update helper:
 
 ```powershell
 function Set-LabConfig {
@@ -417,12 +417,12 @@ function Set-LabConfig {
 
     $manifest = & kubectl -n config-observe-lab create configmap signal-demo --from-literal="demo.version=$Version" --from-literal="demo.message=$Message" --dry-run=client -o yaml
     if ($LASTEXITCODE -ne 0) {
-        throw 'Khong tao duoc manifest'
+        throw 'Failed to generate manifest'
     }
 
     $manifest | kubectl apply -f -
     if ($LASTEXITCODE -ne 0) {
-        throw 'Khong cap nhat duoc ConfigMap'
+        throw 'Failed to update ConfigMap'
     }
 }
 
@@ -430,121 +430,121 @@ Set-LabConfig -Version v2 -Message beta
 Set-LabConfig -Version v3 -Message gamma
 ```
 
-Chạy hai cập nhật gần nhau sau khi cửa sổ B vừa ghi một mẫu. Tùy thời điểm và thời gian gọi API, cửa sổ B có thể chỉ thấy v1 rồi v3; nếu nó thấy cả v2, lần thử đó đã rơi vào lịch lấy mẫu khác. Đây là kết quả phụ thuộc thời gian, không phải điều kiện bắt buộc phải bỏ qua v2.
+Run two rapid updates right after Window B records a sample. Depending on timing and API call duration, Window B may see only `v1` then `v3`; if it happens to see `v2`, that run landed on a different sampling alignment. That outcome is timing-dependent, not a guarantee that `v2` must be skipped.
 
-Khi lệnh watch hoạt động liên tục, bạn có thể đối chiếu các thông báo nhận được với các mẫu polling. Không dùng số dòng log của hai cửa sổ làm tiêu chí duy nhất; kiểm tra version và trạng thái cuối cùng.
+While the watch command runs continuously, compare the notifications received against the polling samples. Do not use line counts in the two windows as the sole criterion; verify the final version and state.
 
-### 7.5. Những quan sát cần ghi lại
+### 7.5. Observations to record
 
-| Thao tác | Câu trả lời cần thu được |
+| Action | Question to answer |
 | --- | --- |
-| Không đổi dữ liệu qua nhiều chu kỳ | Polling vẫn đọc nhưng có thể báo UNCHANGED |
-| Chuyển v1 sang v2 và giữ đủ lâu | Khi nào watch thấy, khi nào polling thấy? |
-| Chuyển nhanh v2 sang v3 | Có mẫu polling nào thấy v2 không? |
-| Chỉ sửa annotation không đổi data | Có thông báo tài nguyên nhưng có thay đổi cấu hình cần áp dụng không? |
-| Dừng cửa sổ watch, sửa cấu hình, mở lại | Bộ quan sát mới thấy trạng thái hiện tại nào? |
-| Một lần đọc polling thất bại | Script có giữ mốc quan sát trước đó và báo lỗi không? |
+| No data changes across multiple cycles | Does polling keep reading while reporting UNCHANGED? |
+| Switch v1 to v2 and hold long enough | When does watch see it, and when does polling see it? |
+| Switch quickly from v2 to v3 | Did any polling sample observe v2? |
+| Edit only an annotation without changing data | Is there a resource notification, and is there a config change to apply? |
+| Stop the watch window, edit config, reopen it | Which current state does the new observer see? |
+| Simulate one failed polling read | Does the script keep the previous observed marker and report an error? |
 
-Để tạo thay đổi metadata không đổi dữ liệu:
+To create a metadata-only change without changing data:
 
 ```powershell
 kubectl -n config-observe-lab annotate configmap signal-demo lab-note=metadata-only --overwrite
 ```
 
-Dừng và mở lại lệnh watch là thử nghiệm mất tiến trình quan sát, không phải kiểm chứng đầy đủ thuật toán reconnect của Spring Cloud Kubernetes hoặc Fabric8.
+Stopping and reopening `watch` tests losing the observer process, not full verification of Spring Cloud Kubernetes or Fabric8 reconnect algorithms.
 
-Ghi thời gian quan sát bằng cùng một máy giúp so sánh thí nghiệm đơn giản hơn. Khi đo xuyên nhiều node và Pod, cần tính cả sai lệch đồng hồ và định nghĩa rõ bạn đang đo thời điểm nào.
+Recording timestamps on the same machine simplifies comparing results. When measuring across multiple nodes and Pods, account for clock skew and define clearly which moment you are measuring.
 
-## 8. Nối kết quả phát hiện với ứng dụng Spring
+## 8. Connecting detection outcomes to a Spring application
 
-### 8.1. Theo dõi được thay đổi vẫn chưa đủ
+### 8.1. Watching changes alone is still not enough
 
-Để thí nghiệm với một ứng dụng Spring dùng cơ chế cập nhật đã chọn, cần kiểm tra thêm:
+To experiment with a Spring application using your chosen update mechanism, also check:
 
-1. Nguồn signal-demo thực sự được nạp vào Environment, không chỉ được watch.
-2. Khóa hiệu lực không bị một nguồn ưu tiên cao hơn che mất.
-3. Consumer nhận cấu hình theo cơ chế hỗ trợ refresh hoặc được triển khai lại.
-4. Giá trị hợp lệ và hành vi nghiệp vụ được xác nhận trên từng instance.
+1. The `signal-demo` source is actually loaded into `Environment`, not merely watched.
+2. Effective keys are not shadowed by a higher-precedence source.
+3. Consumers receive configuration through a refresh-supporting mechanism or are redeployed.
+4. Valid values and business behavior are verified on each instance.
 
-Spring Cloud Context có cơ chế rebind @ConfigurationProperties và tạo lại target @RefreshScope trong luồng refresh thích hợp. Tuy nhiên, record @ConfigurationProperties không được refresh trong dòng Commons 4.3; singleton đã chụp một chuỗi qua constructor cũng không tự nhận giá trị mới chỉ vì tài nguyên đổi. Xem [Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
+Spring Cloud Context provides mechanisms to rebind `@ConfigurationProperties` and recreate `@RefreshScope` targets in the appropriate refresh flow. However, `@ConfigurationProperties` records are not refreshed in the Commons 4.3 line; a singleton that captured a string via its constructor also does not receive the new value just because a resource changed. See [Spring Cloud Context 4.3](https://docs.spring.io/spring-cloud-commons/reference/4.3/spring-cloud-commons/application-context-services.html).
 
-Với ví dụ event có enable-reload-filtering ở mục 4, ConfigMap của lab phải có label phù hợp trước khi thử tích hợp:
+For the event example with `enable-reload-filtering` in Section 4, the lab ConfigMap must carry the matching label before testing integration:
 
 ```powershell
 kubectl -n config-observe-lab label configmap signal-demo spring.cloud.kubernetes.config.informer.enabled=true --overwrite
 ```
 
-Label này phục vụ bộ lọc detector cũ được cấu hình trong ví dụ. Nếu thay bằng Configuration Watcher, phải dùng đúng điều kiện chọn nguồn của watcher, không suy rằng một label áp dụng cho mọi cơ chế.
+This label serves the legacy detector filter configured in the example. If replacing it with Configuration Watcher, use the watcher's exact source-selection condition rather than assuming one label applies to every mechanism.
 
-### 8.2. Phân biệt mốc quan sát và mốc áp dụng
+### 8.2. Distinguishing observed marker from applied marker
 
-Một thiết kế giám sát có thể phân biệt:
+A monitoring design can distinguish:
 
-| Mốc do ứng dụng thiết kế | Ý nghĩa |
+| App-designed marker | Meaning |
 | --- | --- |
-| observedVersion | Đã đọc thấy phiên bản nào từ nguồn |
-| lastObservationAt | Lần quan sát thành công gần nhất |
-| appliedVersion | Phiên bản đang phục vụ nghiệp vụ |
-| lastApplyStatus | Kết quả lần áp dụng gần nhất |
-| lastApplyError | Loại lỗi được phép công bố, không chứa bí mật |
+| observedVersion | Which version was read from the source |
+| lastObservationAt | Most recent successful observation |
+| appliedVersion | Version currently serving business logic |
+| lastApplyStatus | Outcome of the most recent apply attempt |
+| lastApplyError | Error category permitted to expose, free of secrets |
 
-Đây là hợp đồng chẩn đoán đề xuất, không phải các thuộc tính actuator hoặc metric mặc định của Spring Cloud Kubernetes.
+This is a proposed diagnostic contract, not default actuator attributes or metrics provided by Spring Cloud Kubernetes.
 
-Ví dụ đã quan sát v3 nhưng validation thất bại: observedVersion có thể là v3, trong khi appliedVersion vẫn là v2 **nếu ứng dụng đã có cơ chế giữ trạng thái cũ hợp lệ**. Nếu chưa thiết kế cơ chế đó, phải kiểm tra trạng thái thực tế thay vì tự tuyên bố “giá trị tốt gần nhất” được bảo toàn.
+For example, suppose `v3` was observed but validation failed: `observedVersion` can be `v3`, while `appliedVersion` remains `v2` **if the application already implements preserving the previous valid state**. If you have not designed that mechanism, inspect the actual runtime state instead of claiming “last known good” is preserved.
 
-Một quy trình do ứng dụng tự kiểm soát có thể tổ chức như sau:
+A self-controlled application workflow can be structured as:
 
 ```text
-candidate = đọc nguồn hiện tại
-ghi nhận kết quả quan sát
+candidate = read current source
+record observation result
 
-nếu candidate tương đương cấu hình đang hoạt động:
-    kết thúc lượt xử lý
+if candidate equals active configuration:
+    end processing cycle
 
-kiểm tra candidate
-chuẩn bị consumer hoặc tài nguyên mới
-công bố bộ cấu hình mới theo hợp đồng đồng thời của ứng dụng
-chỉ sau khi thành công mới cập nhật mốc applied
+validate candidate
+prepare new consumer or resource
+publish new configuration set per app concurrency contract
+only after success update applied marker
 ```
 
-Đây là thuật toán đề xuất, không mô tả một giao dịch tự động có sẵn của reload. Tránh lỗi cập nhật “đã xử lý v3” trước khi áp dụng thành công rồi bỏ qua v3 ở các lượt retry tiếp theo.
+This is a recommended algorithm, not a built-in automatic transaction of reload. Avoid the bug of marking “`v3` processed” before applying succeeds, which causes subsequent retries to skip `v3`.
 
-### 8.3. Nhiều replica cần bằng chứng riêng
+### 8.3. Multiple replicas require separate evidence
 
-Một watcher thấy v3 hoặc một Pod áp dụng v3 chưa chứng minh toàn bộ ứng dụng đã hội tụ. Replica khác có thể thiếu quyền, mất kết nối, dùng nguồn khác hoặc lỗi khi tạo lại bean.
+One watcher seeing `v3` or one Pod applying `v3` does not prove the entire application has converged. Another replica may lack permissions, lose connectivity, read a different source, or fail when recreating beans.
 
-Nếu đo qua một Service hoặc Spring Cloud LoadBalancer, hãy ghi lại Pod/instance phục vụ mỗi request. Một loạt phản hồi đúng từ cùng một instance không thay thế kiểm tra các replica còn lại.
+If measuring through a Service or Spring Cloud LoadBalancer, record which Pod/instance served each request. A string of correct responses from the same instance does not substitute for checking the remaining replicas.
 
-Readiness và liveness của Pod cần được diễn giải đúng. Một tiến trình có thể còn khỏe để phục vụ cấu hình hiện tại trong khi đường theo dõi đang lỗi; cũng có hệ thống yêu cầu dừng nhận traffic nếu cấu hình quá cũ. Chính sách này phải được thiết kế riêng, không suy từ việc watch dùng event hay polling.
+Pod readiness and liveness must be interpreted properly. A process may remain healthy enough to serve its current configuration while the watch path is failing; conversely, some systems require stopping traffic if configuration grows too stale. That policy must be designed explicitly, not inferred from whether watching uses events or polling.
 
-## 9. Chọn cơ chế theo yêu cầu và khả năng vận hành
+## 9. Choosing a mechanism based on requirements and operability
 
-| Điều kiện | Hướng cân nhắc | Điều cần chứng minh |
+| Condition | Path to consider | What must be proven |
 | --- | --- | --- |
-| Cần phản ứng nhanh, client hỗ trợ watch ổn định | Event/watch hoặc watcher riêng | Khôi phục sau gián đoạn, chọn đúng nguồn, áp dụng đúng instance |
-| Chấp nhận trễ và thành phần có polling được hỗ trợ | Polling với chu kỳ có tính toán | Tải nền, lịch thực tế, retry và khả năng hội tụ |
-| Ứng dụng chỉ đọc file mount | Cơ chế đọc lại file được hỗ trợ hoặc rollout | File đã đổi trước khi nạp; consumer thực sự áp dụng |
-| Cấu hình chỉ an toàn khi khởi động | Rollout có kiểm soát | Validation startup, readiness, phiên bản cấu hình gắn với release |
-| Thư viện/phiên bản không có chế độ mong muốn | Chọn một cơ chế khác có hợp đồng rõ | Không dựa vào thuộc tính không được consumer nào đọc |
+| Need fast reaction and client supports stable watch | Event/watch or external watcher | Recovery after disconnects, right source selection, right target instances |
+| Latency acceptable and component supports polling | Polling with calculated interval | Background load, actual schedule, retries, and convergence |
+| App reads only mounted files | Supported file-reload mechanism or rollout | File updated before reload; consumer actually applies it |
+| Config safe only at startup | Controlled rollout | Startup validation, readiness, config version tied to release |
+| Library/version lacks desired mode | Choose another mechanism with a clear contract | Do not rely on properties read by no consumer |
 
-Watch không bảo đảm độ trễ bằng 0. Polling không tự trở nên đáng tin cậy chỉ vì ít thành phần hơn. Chất lượng phụ thuộc vào toàn bộ đường đọc, so sánh, kiểm tra, áp dụng và phục hồi.
+Watch does not guarantee zero latency. Polling does not become reliable automatically just by having fewer components. Quality depends on the entire read, compare, validate, apply, and recovery chain.
 
-Với Secret, cần đánh giá thêm vòng đời client và credential. Nhận sự kiện đổi Secret hoặc đọc được file mới không chứng minh connection pool, authorization header hay TLS context đã dùng vật liệu mới. Không đưa nội dung Secret vào log để đo thời gian hội tụ.
+With Secrets, also evaluate client and credential lifecycles. Receiving a Secret change event or reading a new file does not prove connection pools, authorization headers, or TLS contexts have switched to the new material. Never write Secret contents to logs to measure convergence time.
 
-## 10. Chẩn đoán theo từng điểm của đường cập nhật
+## 10. Diagnosing at each point in the update path
 
-| Hiện tượng | Hướng kiểm tra |
+| Symptom | Where to check |
 | --- | --- |
-| Không có log detector hoạt động | Starter, điều kiện auto-configuration, enabled, mode và phiên bản |
-| Watch bị Forbidden | Danh tính thật, namespace và quyền list/watch/đọc tương ứng |
-| Polling đọc thất bại | Quyền get/list, đường API hoặc file, kết nối và xử lý lỗi |
-| Có sự kiện nhưng không refresh | Bộ lọc, data có đổi không, nguồn có thuộc PropertySource đang nạp không? |
-| Period đã đổi nhưng nhịp không đổi | Có đúng detector đang dùng thuộc tính đó không; đã thay cấu hình khởi động chưa? |
-| ConfigMap mới nhưng file cũ | Độ trễ projection, tên volume, subPath và Pod đang quan sát |
-| Đọc được dữ liệu mới nhưng hành vi cũ | Override, binding, lifecycle của bean/client và lỗi áp dụng |
-| Watcher gửi thông báo nhưng chỉ vài Pod đổi | Discovery, instance đích, quyền truy cập actuator và kết quả từng instance |
-| Hệ thống đọc dồn dập dù ít thay đổi | Số replica, số nguồn, chu kỳ polling, retry và nhiều detector trùng nhiệm vụ |
+| No active detector logs | Starter, auto-configuration conditions, `enabled`, `mode`, and version |
+| Watch gets Forbidden | Real identity, namespace, and corresponding `list`/`watch`/read permissions |
+| Polling reads fail | `get`/`list` permissions, API or file path, connectivity, and error handling |
+| Events arrive yet no refresh | Filters, whether `data` changed, whether source is a loaded `PropertySource` |
+| Period changed yet cadence unchanged | Is the right detector using that property; was startup configuration updated? |
+| ConfigMap new yet file old | Projection latency, volume name, `subPath`, and which Pod is inspected |
+| New data read yet behavior old | Overrides, binding, bean/client lifecycle, and apply errors |
+| Watcher sends notifications yet only some Pods change | Discovery, target instances, actuator access permissions, and per-instance results |
+| Heavy read traffic despite few changes | Replica count, source count, polling period, retries, and duplicate detectors |
 
-Một thiết kế đủ rõ cần ghi được thành phần sở hữu việc quan sát, cơ chế và phiên bản hỗ trợ, nguồn được chọn, giới hạn quyền, độ trễ chấp nhận và cách xác nhận appliedVersion. Khi lỗi xảy ra, phải phân biệt được **không nhìn thấy thay đổi**, **nhìn thấy nhưng chưa áp dụng**, và **đã áp dụng ở một phần replica**.
+A sufficiently clear design documents which component owns observation, the supported mechanism and version, selected sources, permission boundaries, acceptable latency, and how `appliedVersion` is confirmed. When failures occur, you must be able to distinguish **change not seen**, **seen but not applied**, and **applied on only a subset of replicas**.
 
-Chỉ chọn tính năng Spring Cloud Kubernetes cho bước thực sự cần đến nó: đọc cấu hình, phát hiện thay đổi, tìm instance hoặc gửi thông báo. Quyết định event hay polling có ý nghĩa khi toàn bộ đường áp dụng và bằng chứng hoàn thành đã được xác định.
+Select Spring Cloud Kubernetes features only for the steps that actually need them: reading configuration, detecting changes, finding instances, or sending notifications. Choosing event vs. polling becomes meaningful once the full application path and completion evidence are defined.

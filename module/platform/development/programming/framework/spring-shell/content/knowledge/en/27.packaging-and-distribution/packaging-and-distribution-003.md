@@ -1,79 +1,79 @@
-# Phân biệt tham số JVM với tham số của ứng dụng hoặc command
+# Distinguishing JVM Arguments from Application or Command Arguments
 
-Khi chạy một Spring Shell executable JAR, một dòng lệnh có thể chứa nhiều loại tham số: tùy chọn dành cho Java launcher, system property của JVM, cấu hình Spring Boot và đối số của command Spring Shell. Các loại này có cú pháp khá giống nhau nhưng được đọc ở những thời điểm và bởi những thành phần khác nhau.
+When running a Spring Shell executable JAR, a single command line can contain several types of arguments: options for the Java launcher, JVM system properties, Spring Boot configuration, and Spring Shell command arguments. These look quite similar syntactically, but they are read at different times and by different components.
 
-Nếu đặt `-Xmx` sau tên JAR, JVM không nhận đó là cấu hình heap. Nếu đặt `--spring.profiles.active=staging` trong command line, Spring Boot có thể dùng nó làm property của `Environment`. Nếu truyền `--project-id=orders`, Spring Shell có thể hiểu đó là option của command đang chạy. Muốn đóng gói và vận hành CLI đúng cách, cần biết chính xác tham số nào thuộc lớp nào.
+If you place `-Xmx` after the JAR name, the JVM does not treat it as heap configuration. If you place `--spring.profiles.active=staging` on the command line, Spring Boot may use it as an `Environment` property. If you pass `--project-id=orders`, Spring Shell may interpret it as an option for the command being executed. To package and operate a CLI properly, you need to know exactly which layer each argument belongs to.
 
-## 1. Ba lớp tham số trong một lệnh chạy
+## 1. Three Layers of Arguments in an Invocation Command
 
-Một lệnh chạy JAR thường có dạng:
+A JAR invocation command typically has the form:
 
 ```bash
 java [JVM_OPTIONS] -jar app.jar [APPLICATION_ARGS]
 ```
 
-Các thành phần:
+Components:
 
-| Thành phần | Ví dụ | Ai xử lý? |
+| Component | Example | Processed By |
 | --- | --- | --- |
-| Java launcher options | `-Xms256m`, `-Xmx1g`, `--add-opens` | Java launcher và JVM |
-| JVM system properties | `-Duser.timezone=UTC` | JVM; ứng dụng đọc qua `System.getProperty` hoặc Spring Environment |
-| Application arguments | `--spring.profiles.active=staging`, `deploy` | `main(String[])`, Spring Boot và Spring Shell |
-| Command arguments/options | `deploy --project-id=orders --dry-run` | Spring Shell command parser và command method |
+| Java launcher options | `-Xms256m`, `-Xmx1g`, `--add-opens` | Java launcher and JVM |
+| JVM system properties | `-Duser.timezone=UTC` | JVM; read by the application via `System.getProperty` or Spring `Environment` |
+| Application arguments | `--spring.profiles.active=staging`, `deploy` | `main(String[])`, Spring Boot, and Spring Shell |
+| Command arguments/options | `deploy --project-id=orders --dry-run` | Spring Shell command parser and command method |
 
-Ranh giới quan trọng nằm ở `-jar app.jar`. Các tùy chọn JVM phải nằm trước `-jar`; các token sau tên JAR được truyền vào `main(String[])` của ứng dụng. Quy tắc này do Java launcher quy định. <Link url="https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html" title="The java Command — Java 17"/>.
+The critical boundary lies at `-jar app.jar`. JVM options must precede `-jar`; tokens after the JAR name are passed to the application's `main(String[])`. This rule is enforced by the Java launcher. <Link url="https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html" title="The java Command — Java 17"/>.
 
-## 2. Đọc một lệnh từ trái sang phải
+## 2. Reading a Command from Left to Right
 
-Xét ví dụ dùng biến môi trường để chọn profile:
+Consider an example using an environment variable to select a profile:
 
 ```bash
 SPRING_PROFILES_ACTIVE=staging java -Xms256m -Xmx1g -Duser.timezone=UTC -jar spring-shell-app.jar deploy --project-id=orders --dry-run
 ```
 
-Diễn giải:
+Breakdown:
 
-1. `java`: khởi chạy Java launcher.
-2. `-Xms256m`: heap ban đầu của JVM.
-3. `-Xmx1g`: giới hạn heap tối đa.
-4. `-Duser.timezone=UTC`: tạo system property cho JVM.
-5. `-jar spring-shell-app.jar`: chạy ứng dụng trong JAR.
-6. `SPRING_PROFILES_ACTIVE=staging`: biến môi trường được Spring Boot bind thành property.
-7. `deploy`: tên command mà Spring Shell thực thi trong chế độ non-interactive.
-8. `--project-id=orders --dry-run`: các option được command parser xử lý.
+1. `java`: launches the Java launcher.
+2. `-Xms256m`: initial JVM heap size.
+3. `-Xmx1g`: maximum heap limit.
+4. `-Duser.timezone=UTC`: sets a JVM system property.
+5. `-jar spring-shell-app.jar`: runs the application packaged inside the JAR.
+6. `SPRING_PROFILES_ACTIVE=staging`: environment variable bound by Spring Boot as a property.
+7. `deploy`: command name executed by Spring Shell in non-interactive mode.
+8. `--project-id=orders --dry-run`: options processed by the command parser.
 
-Các đối số sau JAR đều thuộc `String[] args` mà `main` nhận. Spring Boot và Spring Shell có thể cùng phân tích tập đối số này cho mục đích riêng. Vì vậy, không nên suy luận rằng một token sau JAR chỉ được một framework nhìn thấy.
+All arguments after the JAR belong to `String[] args` received by `main`. Both Spring Boot and Spring Shell can inspect this same argument array for their own purposes. Therefore, do not assume a token after the JAR is only visible to a single framework.
 
-## 3. Tham số dành cho Java launcher và JVM
+## 3. Arguments for the Java Launcher and JVM
 
-Tùy chọn JVM điều khiển cách tiến trình Java khởi chạy và vận hành. Một số tùy chọn thường gặp:
+JVM options control how the Java process starts and operates. Common options include:
 
-| Tùy chọn | Tác dụng | Ví dụ |
+| Option | Effect | Example |
 | --- | --- | --- |
-| `-Xms` | Heap ban đầu | `-Xms256m` |
-| `-Xmx` | Heap tối đa | `-Xmx1g` |
-| `-Dname=value` | Tạo system property | `-Duser.timezone=UTC` |
-| `-ea` | Bật Java assertions | `-ea` |
-| `--add-opens` | Mở package cho reflection theo module system | `--add-opens=java.base/java.lang=ALL-UNNAMED` |
-| `-XX:...` | Tùy chọn nâng cao của HotSpot JVM | `-XX:+UseG1GC` |
+| `-Xms` | Initial heap size | `-Xms256m` |
+| `-Xmx` | Maximum heap size | `-Xmx1g` |
+| `-Dname=value` | Sets a system property | `-Duser.timezone=UTC` |
+| `-ea` | Enables Java assertions | `-ea` |
+| `--add-opens` | Opens packages for reflection under the module system | `--add-opens=java.base/java.lang=ALL-UNNAMED` |
+| `-XX:...` | Advanced HotSpot JVM options | `-XX:+UseG1GC` |
 
-Các tùy chọn này đặt trước `-jar`:
+These options go before `-jar`:
 
 ```bash
 java -Xmx1g -Duser.timezone=UTC -jar app.jar
 ```
 
-Nếu đặt sau tên JAR:
+If placed after the JAR name:
 
 ```bash
 java -jar app.jar -Xmx1g -Duser.timezone=UTC
 ```
 
-thì `-Xmx1g` và `-Duser.timezone=UTC` trở thành application arguments. JVM đã khởi chạy trước đó và không quay lại áp dụng chúng. Nếu Spring Shell không có command hoặc option tương ứng, các token này có thể khiến command thất bại vì cú pháp không hợp lệ.
+then `-Xmx1g` and `-Duser.timezone=UTC` become application arguments. The JVM has already started and does not go back to apply them. If Spring Shell has no matching command or option, these tokens can cause the command to fail with invalid syntax.
 
-## 4. System property -D và Spring Boot property --
+## 4. System Property -D vs. Spring Boot Property --
 
-Hai cách sau có thể cùng thiết lập một thuộc tính Spring:
+Both of the following can set a Spring property:
 
 ```bash
 java -Dspring.profiles.active=staging -jar app.jar
@@ -83,30 +83,30 @@ java -Dspring.profiles.active=staging -jar app.jar
 java -jar app.jar --spring.profiles.active=staging
 ```
 
-Nhưng nguồn property khác nhau:
+However, the property sources differ:
 
-- `-Dspring.profiles.active=staging` tạo Java system property trước khi ứng dụng chạy.
-- `--spring.profiles.active=staging` là application argument. Mặc định Spring Boot chuyển các option argument bắt đầu bằng `--` thành property trong `Environment`.
+- `-Dspring.profiles.active=staging` creates a Java system property before the application runs.
+- `--spring.profiles.active=staging` is an application argument. By default, Spring Boot converts option arguments starting with `--` into properties in `Environment`.
 
-Command-line properties của Spring Boot có độ ưu tiên cao hơn system properties và file cấu hình. Vì vậy, nếu cùng một key được đặt ở nhiều nguồn, giá trị từ command line có thể ghi đè giá trị từ file hoặc `-D`. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html" title="Externalized Configuration — Spring Boot 3.4"/>.
+Spring Boot command-line properties have higher precedence than system properties and configuration files. Thus, if the same key is set in multiple sources, the command-line value can override values from files or `-D`. <Link url="https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html" title="Externalized Configuration — Spring Boot 3.4"/>.
 
-Không nên nhầm `-D` với `--`. Một bên là cú pháp của Java launcher; bên kia là quy ước application property mà Spring Boot nhận diện.
+Do not confuse `-D` with `--`. One is Java launcher syntax; the other is the application property convention recognized by Spring Boot.
 
-Khi chạy command non-interactive, hãy lưu ý application arguments sau JAR cũng là đầu vào của Spring Shell. Nếu đưa `--spring.profiles.active=staging` vào cùng danh sách token với command, token đó vừa là Boot property vừa có thể đi vào quá trình dựng command line. Để lệnh dễ dự đoán, nên chọn profile bằng biến môi trường hoặc system property `-D` trước JAR; chỉ dùng Boot command-line property sau JAR khi đã xác nhận runner và cách phân tách arguments của ứng dụng.
+When running non-interactive commands, note that application arguments after the JAR are also inputs to Spring Shell. If you put `--spring.profiles.active=staging` in the same token list as the command, that token acts both as a Boot property and can enter command-line construction. To keep invocations predictable, prefer selecting profiles via environment variables or `-D` system properties before the JAR; only use Boot command-line properties after the JAR once you have verified the runner and how the application separates arguments.
 
-## 5. ApplicationArguments của Spring Boot
+## 5. Spring Boot's ApplicationArguments
 
-Spring Boot cung cấp bean `ApplicationArguments` để đọc các đối số truyền vào `SpringApplication.run(...)`. Interface này phân biệt:
+Spring Boot provides the `ApplicationArguments` bean to read arguments passed into `SpringApplication.run(...)`. This interface distinguishes:
 
-| API | Giá trị |
+| API | Value |
 | --- | --- |
-| `getSourceArgs()` | Mảng đối số thô ban đầu |
-| `getOptionNames()` | Tên các option dạng `--key` hoặc `--key=value` |
-| `containsOption(name)` | Kiểm tra option có xuất hiện |
-| `getOptionValues(name)` | Lấy danh sách giá trị của option |
-| `getNonOptionArgs()` | Các đối số không có dạng option |
+| `getSourceArgs()` | Original raw argument array |
+| `getOptionNames()` | Names of options formatted as `--key` or `--key=value` |
+| `containsOption(name)` | Checks whether an option is present |
+| `getOptionValues(name)` | Retrieves the list of values for an option |
+| `getNonOptionArgs()` | Arguments not formatted as options |
 
-Ví dụ:
+Example:
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -126,24 +126,24 @@ public class StartupArgumentInspector {
 }
 ```
 
-Với lệnh:
+With the command:
 
 ```bash
 java -jar app.jar --spring.profiles.active=staging deploy
 ```
 
-Spring Boot có thể đọc `spring.profiles.active` từ option argument và `deploy` từ non-option arguments. `ApplicationArguments` hữu ích khi ứng dụng cần kiểm tra tham số khởi động hoặc viết `ApplicationRunner`/`CommandLineRunner`. Nó không thay thế command parser của Spring Shell. <Link url="https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/ApplicationArguments.html" title="ApplicationArguments API — Spring Boot 3.4"/>.
+Spring Boot can read `spring.profiles.active` from option arguments and `deploy` from non-option arguments. `ApplicationArguments` is useful when an application needs to inspect startup arguments or write an `ApplicationRunner`/`CommandLineRunner`. It does not replace Spring Shell's command parser. <Link url="https://docs.spring.io/spring-boot/3.4/api/java/org/springframework/boot/ApplicationArguments.html" title="ApplicationArguments API — Spring Boot 3.4"/>.
 
-## 6. Tham số của command Spring Shell
+## 6. Spring Shell Command Arguments
 
-Spring Shell có hai cách vận hành chính:
+Spring Shell has two main modes of operation:
 
-- **Non-interactive:** nhận command và các option từ application arguments, chạy command rồi kết thúc.
-- **Interactive:** mở shell để người dùng nhập nhiều command trong một phiên.
+- **Non-interactive:** receives a command and its options from application arguments, executes the command, and exits.
+- **Interactive:** opens a shell for users to enter multiple commands in a session.
 
-Trong Spring Shell 3.4, `ShellApplicationRunner` nhận `ApplicationArguments` của Spring Boot rồi lựa chọn `ShellRunner` phù hợp. `NonInteractiveShellRunner` chuyển application arguments thành command line để thực thi. Từ nhánh 3.3, chỉ `NonInteractiveShellRunner` được bật mặc định; các runner interactive và script có thể bật bằng property tương ứng. <Link url="https://docs.spring.io/spring-shell/reference/3.4/execution.html" title="Execution — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html" title="NonInteractiveShellRunner API — Spring Shell 3.4"/>.
+In Spring Shell 3.4, `ShellApplicationRunner` receives Spring Boot's `ApplicationArguments` and selects the appropriate `ShellRunner`. `NonInteractiveShellRunner` converts application arguments into a command line for execution. Starting in the 3.3 line, only `NonInteractiveShellRunner` is enabled by default; interactive and script runners can be enabled via their corresponding properties. <Link url="https://docs.spring.io/spring-shell/reference/3.4/execution.html" title="Execution — Spring Shell 3.4.3"/> · <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/NonInteractiveShellRunner.html" title="NonInteractiveShellRunner API — Spring Shell 3.4"/>.
 
-Ví dụ command:
+Example command:
 
 ```java
 import org.springframework.shell.standard.ShellComponent;
@@ -153,68 +153,68 @@ import org.springframework.shell.standard.ShellOption;
 @ShellComponent
 public class DeploymentCommands {
 
-    @ShellMethod(key = "deploy", value = "Triển khai một project")
+    @ShellMethod(key = "deploy", value = "Deploy a project")
     public String deploy(
             @ShellOption(value = "--project-id") String projectId,
             @ShellOption(value = "--dry-run", defaultValue = "false") boolean dryRun) {
 
         if (dryRun) {
-            return "Chạy thử triển khai project " + projectId;
+            return "Dry run deployment for project " + projectId;
         }
-        return "Đã gửi yêu cầu triển khai project " + projectId;
+        return "Deployment request submitted for project " + projectId;
     }
 }
 ```
 
-Gọi command:
+Invoking the command:
 
 ```bash
 java -jar app.jar deploy --project-id=orders --dry-run
 ```
 
-`deploy` là tên command. `--project-id` và `--dry-run` là option thuộc command. Chúng nằm sau JAR vì command là một phần của application arguments.
+`deploy` is the command name. `--project-id` and `--dry-run` are command options. They appear after the JAR because the command is part of the application arguments.
 
-## 7. Một token --... có thể được nhiều lớp phân tích
+## 7. A Single --... Token Can Be Parsed by Multiple Layers
 
-Spring Boot mặc định xem option application argument bắt đầu bằng `--` là command-line property. Spring Shell cũng dùng tiền tố `--` cho option của command. Vì vậy, một token sau JAR có thể vừa xuất hiện trong `ApplicationArguments`/`Environment`, vừa được Spring Shell chuyển đến command parser.
+By default, Spring Boot treats option application arguments starting with `--` as command-line properties. Spring Shell also uses the `--` prefix for command options. Consequently, a token after the JAR can both appear in `ApplicationArguments`/`Environment` and be forwarded by Spring Shell to the command parser.
 
-Ví dụ:
+Example:
 
 ```bash
 java -jar app.jar deploy --project-id=orders
 ```
 
-Boot có thể tạo property `project-id=orders`; Spring Shell có thể dùng token đó để bind tham số `projectId` của command `deploy`. Điều này không có nghĩa hai framework dùng chung một parser hoặc cùng một hợp đồng.
+Boot can create the property `project-id=orders`; Spring Shell can use that token to bind the `projectId` parameter of the `deploy` command. This does not mean the two frameworks share one parser or one contract.
 
-Để tránh xung đột:
+To avoid conflicts:
 
-- Dành namespace `spring.*`, `logging.*` và các key cấu hình cho Spring Boot.
-- Dùng tên option riêng theo nghiệp vụ, chẳng hạn `--project-id`, `--dry-run`, `--output-file`.
-- Tránh đặt tên command option trùng với property cấu hình mà ứng dụng đọc từ `Environment`.
-- Kiểm tra `ApplicationArguments` và test command thực tế khi thay đổi tên option.
-- Nếu không muốn Spring Boot thêm command-line properties vào `Environment`, có thể gọi `SpringApplication.setAddCommandLineProperties(false)`; nhưng hãy đánh giá ảnh hưởng tới toàn bộ cấu hình khởi động trước khi tắt.
+- Reserve the `spring.*`, `logging.*`, and configuration key namespaces for Spring Boot.
+- Use distinct business option names, such as `--project-id`, `--dry-run`, and `--output-file`.
+- Avoid naming command options identically to configuration properties that the application reads from `Environment`.
+- Inspect `ApplicationArguments` and test actual commands whenever renaming options.
+- If you do not want Spring Boot to add command-line properties to `Environment`, you can call `SpringApplication.setAddCommandLineProperties(false)`; however, evaluate the impact on the entire startup configuration before disabling it.
 
-## 8. Không nhầm application property với option của command
+## 8. Do Not Confuse Application Properties with Command Options
 
-Giả sử ứng dụng có property:
+Suppose an application has the property:
 
 ```yaml
 deployment:
   default-project: orders
 ```
 
-Và command có option:
+And a command has the option:
 
 ```text
 deploy --project-id=payments
 ```
 
-Hai giá trị có mục đích khác nhau:
+The two values serve different purposes:
 
-- `deployment.default-project` là cấu hình ứng dụng, được bind vào bean hoặc đọc qua `Environment`.
-- `--project-id=payments` là dữ liệu người dùng gửi cho lần gọi command.
+- `deployment.default-project` is application configuration, bound into a bean or read via `Environment`.
+- `--project-id=payments` is user input supplied for a specific command invocation.
 
-Command có thể dùng option làm giá trị ưu tiên cho lần chạy hiện tại, hoặc dùng cấu hình mặc định khi option không được truyền. Hãy thể hiện quy tắc đó rõ trong code:
+A command may treat the option as an override for the current run, or fall back to the default configuration when the option is omitted. Express that rule clearly in code:
 
 ```java
 @ShellMethod(key = "deploy")
@@ -228,21 +228,21 @@ public String deploy(
 }
 ```
 
-Ví dụ trên minh họa việc command tự chọn cấu hình mặc định khi option vắng mặt. Kiểm tra API `@ShellOption` của phiên bản Spring Shell đang sử dụng nếu muốn dùng một sentinel như `ShellOption.NULL`; có thể thay bằng default rõ ràng hoặc một lớp wrapper để biểu diễn giá trị chưa được truyền.
+The example above illustrates a command choosing its default configuration when an option is absent. Check the `@ShellOption` API of your Spring Shell version if you want to use a sentinel like `ShellOption.NULL`; you can replace it with an explicit default or a wrapper class to represent an omitted value.
 
-## 9. Truyền tham số trong Maven spring-boot:run
+## 9. Passing Arguments in Maven spring-boot:run
 
-Khi phát triển, `mvn spring-boot:run` chạy ứng dụng qua Maven plugin. Plugin tách riêng tham số JVM và tham số của ứng dụng:
+During development, `mvn spring-boot:run` runs the application through the Maven plugin. The plugin separates JVM arguments from application arguments:
 
-| Thuộc tính plugin | Dùng cho |
+| Plugin Property | Used For |
 | --- | --- |
-| `jvmArguments` | Tùy chọn JVM, ví dụ `-Xmx512m`, `-D...` |
-| `arguments` | Mảng đối số truyền cho ứng dụng |
-| `commandlineArguments` | Chuỗi đối số ứng dụng; khi có sẽ ưu tiên hơn `arguments` |
-| `profiles` | Shortcut để chọn Spring profile |
-| `environmentVariables` | Biến môi trường của tiến trình fork |
+| `jvmArguments` | JVM options, such as `-Xmx512m`, `-D...` |
+| `arguments` | Array of arguments passed to the application |
+| `commandlineArguments` | Application arguments string; when present, takes precedence over `arguments` |
+| `profiles` | Shortcut for selecting Spring profiles |
+| `environmentVariables` | Environment variables for the forked process |
 
-Ví dụ cấu hình trong `pom.xml`:
+Example configuration in `pom.xml`:
 
 ```xml
 <plugin>
@@ -261,19 +261,19 @@ Ví dụ cấu hình trong `pom.xml`:
 </plugin>
 ```
 
-Hoặc truyền user properties khi chạy:
+Or pass user properties at runtime:
 
 ```bash
 mvn spring-boot:run -Dspring-boot.run.jvmArguments="-Xmx512m -Duser.timezone=UTC" -Dspring-boot.run.arguments="deploy --project-id=orders --dry-run"
 ```
 
-Các `-Dspring-boot.run...` trong lệnh trên là Maven user properties để cấu hình plugin. Chúng không đồng nghĩa với việc ứng dụng nhận một system property có cùng tên. Plugin chạy ứng dụng trong tiến trình fork và có tham số riêng cho JVM với application arguments. <Link url="https://docs.spring.io/spring-boot/3.4/maven-plugin/run.html" title="Running your Application with Maven — Spring Boot 3.4"/>.
+The `-Dspring-boot.run...` flags in the command above are Maven user properties used to configure the plugin. They do not mean the application receives a system property with the same name. The plugin launches the application in a forked process and provides separate parameters for JVM arguments and application arguments. <Link url="https://docs.spring.io/spring-boot/3.4/maven-plugin/run.html" title="Running your Application with Maven — Spring Boot 3.4"/>.
 
-## 10. Truyền tham số trong Gradle bootRun
+## 10. Passing Arguments in Gradle bootRun
 
-Gradle Spring Boot plugin cũng phân biệt application arguments và JVM arguments.
+The Gradle Spring Boot plugin also distinguishes application arguments from JVM arguments.
 
-Có thể cấu hình task:
+You can configure the task:
 
 ```groovy
 tasks.named("bootRun") {
@@ -282,45 +282,45 @@ tasks.named("bootRun") {
 }
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 ./gradlew bootRun
 ```
 
-Hoặc chỉ truyền application arguments trên command line:
+Or pass only application arguments on the command line:
 
 ```bash
 ./gradlew bootRun --args="deploy --project-id=orders --dry-run"
 ```
 
-`--args` là option của Gradle task `bootRun`, không phải JVM option. Để truyền JVM option, cấu hình `jvmArgs` trong task hoặc dùng cấu hình run phù hợp của Gradle. Không đặt `-Xmx` vào `--args` vì khi đó nó được chuyển vào `main(String[])` của ứng dụng.
+`--args` is an option of the Gradle `bootRun` task, not a JVM option. To pass JVM options, configure `jvmArgs` on the task or use Gradle's appropriate run configuration. Do not put `-Xmx` inside `--args`, because it would then be passed to the application's `main(String[])`.
 
-## 11. Dùng biến môi trường cho tùy chọn JVM
+## 11. Using Environment Variables for JVM Options
 
-Khi triển khai trên máy chủ hoặc container, có thể cần cung cấp JVM options mà không sửa lệnh khởi chạy. Java hỗ trợ biến môi trường launcher `JDK_JAVA_OPTIONS`; nội dung của biến được thêm vào command line của Java launcher.
+When deploying on servers or containers, you may need to supply JVM options without modifying the launch command. Java supports the `JDK_JAVA_OPTIONS` launcher environment variable; its contents are prepended to the Java launcher command line.
 
-Ví dụ Linux/macOS:
+Linux/macOS example:
 
 ```bash
 export JDK_JAVA_OPTIONS="-Xmx1g -Duser.timezone=UTC"
 java -jar app.jar deploy --project-id=orders
 ```
 
-`JAVA_TOOL_OPTIONS` cũng được JVM nhận diện để thêm tùy chọn khi tạo VM. Hai biến có phạm vi và thời điểm xử lý khác nhau; chọn một cơ chế theo chuẩn vận hành của tổ chức và tránh đặt cùng một flag ở nhiều nơi khiến khó truy vết.
+`JAVA_TOOL_OPTIONS` is also recognized by the JVM to add options during VM creation. The two variables differ in scope and processing timing; choose one mechanism according to your organization's operational standards and avoid setting the same flag in multiple places, which makes troubleshooting harder.
 
-Các biến cấu hình ứng dụng như `SPRING_PROFILES_ACTIVE` lại là biến môi trường mà Spring Boot bind vào `Environment`:
+Application configuration variables such as `SPRING_PROFILES_ACTIVE`, on the other hand, are environment variables that Spring Boot binds into `Environment`:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=staging
 java -Xmx1g -jar app.jar deploy --project-id=orders
 ```
 
-Không dùng `JDK_JAVA_OPTIONS` để truyền tên command hoặc option nghiệp vụ. Không dùng `SPRING_PROFILES_ACTIVE` để thay đổi heap JVM.
+Do not use `JDK_JAVA_OPTIONS` to pass command names or business options. Do not use `SPRING_PROFILES_ACTIVE` to change JVM heap size.
 
-## 12. Truyền tham số trong Docker
+## 12. Passing Arguments in Docker
 
-Với Docker image, `ENTRYPOINT` thường cố định Java launcher và JAR; `CMD` cung cấp application arguments mặc định:
+In a Docker image, `ENTRYPOINT` typically fixes the Java launcher and JAR, while `CMD` provides default application arguments:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre
@@ -330,23 +330,23 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["deploy", "--project-id=orders", "--dry-run"]
 ```
 
-Khi chạy container:
+When running the container:
 
 ```bash
 docker run --rm my-cli
 ```
 
-Docker truyền các phần tử `CMD` vào sau `ENTRYPOINT`, vì vậy chúng trở thành application arguments. Có thể thay command mặc định:
+Docker appends the elements of `CMD` after `ENTRYPOINT`, so they become application arguments. You can override the default command:
 
 ```bash
 docker run --rm my-cli deploy --project-id=payments
 ```
 
-Nếu cần JVM option, hãy đặt chúng trong `ENTRYPOINT` hoặc dùng wrapper script/biến môi trường JVM được chuẩn hóa. Không nối `-Xmx` vào cuối lệnh `docker run` vì nó sẽ trở thành application argument.
+If JVM options are needed, place them in `ENTRYPOINT` or use a standardized wrapper script/JVM environment variable. Do not append `-Xmx` to the end of the `docker run` command, as it will become an application argument.
 
-## 13. Trích dẫn và khoảng trắng trong tham số
+## 13. Quoting and Whitespace in Arguments
 
-Một giá trị có khoảng trắng phải được shell truyền thành một argument duy nhất. Ví dụ:
+A value containing spaces must be passed by the shell as a single argument. Example:
 
 Linux/macOS:
 
@@ -360,13 +360,13 @@ PowerShell:
 java -jar app.jar project create --name "Order Service"
 ```
 
-Trong Java, command method sẽ nhận một giá trị `Order Service` nếu parser và shell quoting được cấu hình đúng. Nếu bỏ dấu nháy, shell có thể truyền `Order` và `Service` thành hai token khác nhau.
+In Java, the command method will receive a single value `Order Service` if the parser and shell quoting are configured properly. If quotes are omitted, the shell may pass `Order` and `Service` as two separate tokens.
 
-Đừng nhầm dấu nháy của terminal với cú pháp Spring Shell. Shell hệ điều hành xử lý việc gom token trước khi Java nhận `String[] args`; sau đó Spring Shell áp dụng parser của nó. Khi có script trung gian, cần kiểm tra cả cách script quote và cách command parser hiểu token.
+Do not confuse terminal quotes with Spring Shell syntax. The OS shell handles token grouping before Java receives `String[] args`; Spring Shell then applies its own parser. When an intermediate script is involved, verify both how the script quotes arguments and how the command parser interprets tokens.
 
-## 14. Tham số dạng file và argument file của Java
+## 14. File Arguments and Java Argument Files
 
-Java launcher hỗ trợ argument file bằng ký hiệu `@filename`. File chứa các tùy chọn launcher và có thể giúp tránh lệnh quá dài:
+The Java launcher supports argument files via `@filename`. The file holds launcher options and helps avoid overly long command lines:
 
 ```text
 # jvm.args
@@ -375,17 +375,17 @@ Java launcher hỗ trợ argument file bằng ký hiệu `@filename`. File chứ
 -ea
 ```
 
-Chạy:
+Run:
 
 ```bash
 java @jvm.args -jar app.jar deploy --project-id=orders
 ```
 
-Argument file này được Java launcher đọc trước khi chạy ứng dụng. Nó phù hợp với JVM options. Nếu cần lưu application arguments hoặc command Spring Shell, hãy dùng file script riêng của ứng dụng hoặc cơ chế script runner của Spring Shell; không đặt chúng vào JVM argument file với kỳ vọng Java sẽ chuyển chúng thành tham số command.
+This argument file is read by the Java launcher before running the application. It is meant for JVM options. If you need to store application arguments or Spring Shell commands, use a dedicated application script file or Spring Shell's script runner mechanism; do not place them into a JVM argument file expecting Java to turn them into command arguments.
 
-## 15. Script runner và command line của Spring Shell
+## 15. Spring Shell Script Runner and Command Line
 
-Spring Shell 3.4 có `NonInteractiveShellRunner`, `InteractiveShellRunner` và `ScriptShellRunner`. Tài liệu 3.4.3 nêu rằng từ 3.3.x chỉ non-interactive runner được bật mặc định; interactive và script runner cần được bật theo cấu hình:
+Spring Shell 3.4 includes `NonInteractiveShellRunner`, `InteractiveShellRunner`, and `ScriptShellRunner`. The 3.4.3 documentation notes that starting from 3.3.x, only the non-interactive runner is enabled by default; the interactive and script runners must be enabled via configuration:
 
 ```yaml
 spring:
@@ -396,27 +396,27 @@ spring:
       enabled: true
 ```
 
-`NonInteractiveShellRunner` có `setCommandsFromArgs(...)` để chuyển application arguments thành một hoặc nhiều command line. API nhận raw `String[]` và tạo danh sách command, ví dụ `history --file myHistory.txt`. Đây là cơ chế của Spring Shell, khác với việc Spring Boot thêm `--key=value` vào `Environment`.
+`NonInteractiveShellRunner` provides `setCommandsFromArgs(...)` to convert application arguments into one or more command lines. The API accepts a raw `String[]` and produces a list of commands, such as `history --file myHistory.txt`. This is a Spring Shell mechanism, distinct from Spring Boot adding `--key=value` to `Environment`.
 
-`ScriptShellRunner` tìm các application argument bắt đầu bằng ký tự `@` và xem phần theo sau là đường dẫn file script cần chạy. Ví dụ, khi script runner được bật:
+`ScriptShellRunner` looks for application arguments starting with `@` and treats the remainder as the path to a script file to execute. For example, when the script runner is enabled:
 
 ```bash
 java -jar app.jar @deploy.commands
 ```
 
-Đây là quy ước của Spring Shell sau JAR. Nó khác Java launcher argument file `@jvm.args` đặt trước `-jar`; vị trí token quyết định thành phần nào đọc file. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html" title="ScriptShellRunner API — Spring Shell 3.4.3"/>.
+This is a Spring Shell convention after the JAR. It differs from the Java launcher argument file `@jvm.args` placed before `-jar`; token position determines which component reads the file. <Link url="https://docs.spring.io/spring-shell/reference/3.4/api/java/org/springframework/shell/jline/ScriptShellRunner.html" title="ScriptShellRunner API — Spring Shell 3.4.3"/>.
 
-Khi phân phối CLI, hãy quyết định rõ:
+When distributing a CLI, decide clearly:
 
-- Chạy một command rồi thoát: non-interactive.
-- Mở prompt để người dùng chạy nhiều command: interactive.
-- Chạy chuỗi lệnh từ file: script runner.
+- Run one command and exit: non-interactive.
+- Open a prompt for users to run multiple commands: interactive.
+- Run a sequence of commands from a file: script runner.
 
-Đừng bật đồng thời các runner mà không hiểu thứ tự và điều kiện lựa chọn của chúng. Kiểm tra `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled` và `spring.shell.script.enabled` theo đúng cấu hình phiên bản đang dùng.
+Do not enable all runners simultaneously without understanding their ordering and selection conditions. Check `spring.shell.interactive.enabled`, `spring.shell.noninteractive.enabled`, and `spring.shell.script.enabled` according to the configuration of the version in use.
 
-## 16. Kiểm tra tham số thực tế mà ứng dụng nhận
+## 16. Inspecting the Actual Arguments Received by the Application
 
-Khi lệnh chạy sai, hãy xác định tham số bị xử lý ở tầng nào. Có thể tạm thời ghi log an toàn từ `ApplicationArguments`:
+When a command behaves unexpectedly, determine at which layer the argument was processed. You can temporarily log safely from `ApplicationArguments`:
 
 ```java
 import org.springframework.boot.ApplicationArguments;
@@ -436,75 +436,75 @@ public class ArgumentDiagnostics {
 }
 ```
 
-Không log token, password hoặc secret nếu command nhận chúng qua option. Khi cần chẩn đoán JVM, dùng `jcmd <pid> VM.command_line` hoặc công cụ giám sát phù hợp; giới hạn quyền truy cập vì command line có thể chứa thông tin nhạy cảm.
+Never log tokens, passwords, or secrets if commands accept them via options. When JVM-level diagnostics are needed, use `jcmd <pid> VM.command_line` or an appropriate monitoring tool; restrict access because command lines may contain sensitive data.
 
-Sau khi xác nhận tham số đến được ứng dụng, kiểm tra tiếp command registration, tên option, kiểu dữ liệu và quy tắc quoting của shell hệ điều hành.
+Once you confirm the arguments reach the application, next check command registration, option names, data types, and OS shell quoting rules.
 
-## 17. Bảng so sánh nhanh
+## 17. Quick Comparison Table
 
-| Nhu cầu | Cách truyền | Vị trí |
+| Need | How to Pass | Placement |
 | --- | --- | --- |
-| Tăng heap tối đa | `-Xmx1g` | Trước `-jar` |
-| Đặt Java system property | `-Duser.timezone=UTC` | Trước `-jar` |
-| Mở package Java module | `--add-opens=...` | Trước `-jar` |
-| Chọn Spring profile | `SPRING_PROFILES_ACTIVE=staging` hoặc `-Dspring.profiles.active=staging` | Môi trường hoặc trước `-jar` |
-| Chọn cấu hình một lần chạy | `SPRING_CONFIG_LOCATION=...` hoặc `-Dspring.config.location=...` | Môi trường hoặc trước `-jar` |
-| Gọi command | `deploy` | Sau JAR |
-| Truyền option command | `--project-id=orders` | Sau tên command |
-| Truyền chuỗi có khoảng trắng | `"Order Service"` | Sau JAR, quote theo shell |
-| Truyền JVM args khi dùng Maven | `spring-boot.run.jvmArguments` | Maven plugin property |
-| Truyền app args khi dùng Maven | `spring-boot.run.arguments` | Maven plugin property |
-| Truyền app args khi dùng Gradle | `bootRun --args="..."` | Gradle task option |
-| Chạy file lệnh Spring Shell 3.4 | `@deploy.commands` | Sau JAR, khi script runner được bật |
-| Dùng Java launcher argument file | `@jvm.args` | Trước `-jar` |
+| Increase maximum heap | `-Xmx1g` | Before `-jar` |
+| Set a Java system property | `-Duser.timezone=UTC` | Before `-jar` |
+| Open a Java module package | `--add-opens=...` | Before `-jar` |
+| Select a Spring profile | `SPRING_PROFILES_ACTIVE=staging` or `-Dspring.profiles.active=staging` | Environment or before `-jar` |
+| Select config for a single run | `SPRING_CONFIG_LOCATION=...` or `-Dspring.config.location=...` | Environment or before `-jar` |
+| Invoke a command | `deploy` | After JAR |
+| Pass a command option | `--project-id=orders` | After command name |
+| Pass a string with spaces | `"Order Service"` | After JAR, quoted per shell |
+| Pass JVM args with Maven | `spring-boot.run.jvmArguments` | Maven plugin property |
+| Pass app args with Maven | `spring-boot.run.arguments` | Maven plugin property |
+| Pass app args with Gradle | `bootRun --args="..."` | Gradle task option |
+| Run a Spring Shell 3.4 script file | `@deploy.commands` | After JAR, when script runner is enabled |
+| Use a Java launcher argument file | `@jvm.args` | Before `-jar` |
 
-## 18. Lỗi thường gặp
+## 18. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Heap không tăng dù đã truyền `-Xmx` | Đặt `-Xmx` sau tên JAR | Chuyển `-Xmx` về trước `-jar` |
-| `-Dfoo=bar` không xuất hiện trong System properties | Đặt `-D` sau tên JAR | Đặt `-D` trước `-jar` hoặc dùng property phù hợp của Spring Boot |
-| Spring profile không được kích hoạt | Dùng nhầm `-D` sau JAR hoặc sai tên property | Dùng `-Dspring.profiles.active=...` trước JAR hoặc `--spring.profiles.active=...` sau JAR |
-| Command không được tìm thấy | Application arguments không được runner chuyển thành command | Kiểm tra runner và cú pháp command |
-| Command option bị hiểu như cấu hình Boot | Dùng tên option trùng với property ứng dụng | Đặt namespace command rõ ràng và kiểm tra `Environment` |
-| Maven chạy được nhưng JAR không chạy | Tham số đặt trong cấu hình plugin mà chưa chuyển sang cách chạy JAR | So sánh `jvmArguments` với `arguments` và vị trí sau `-jar` |
-| Gradle không áp dụng heap option | Đưa `-Xmx` vào `--args` | Cấu hình `jvmArgs` cho `bootRun` |
-| Giá trị có dấu cách bị tách | Quote sai ở shell hoặc script wrapper | Quote giá trị thành một token duy nhất |
-| Script runner không hoạt động | Chưa bật `spring.shell.script.enabled` | Kiểm tra cấu hình runner của Spring Shell 3.4 |
+| Heap does not increase despite passing `-Xmx` | `-Xmx` placed after the JAR name | Move `-Xmx` before `-jar` |
+| `-Dfoo=bar` does not appear in System properties | `-D` placed after the JAR name | Place `-D` before `-jar` or use the appropriate Spring Boot property |
+| Spring profile is not activated | Mistakenly used `-D` after JAR or misspelled property name | Use `-Dspring.profiles.active=...` before JAR or `--spring.profiles.active=...` after JAR |
+| Command not found | Application arguments were not converted into a command by the runner | Check the runner and command syntax |
+| Command option treated as Boot configuration | Option name collides with an application property | Namespace commands clearly and inspect `Environment` |
+| Works via Maven but not when running JAR | Arguments set in plugin config were not mapped to JAR invocation | Compare `jvmArguments` vs. `arguments` and placement after `-jar` |
+| Gradle does not apply heap option | Placed `-Xmx` inside `--args` | Configure `jvmArgs` on `bootRun` |
+| Value with spaces gets split | Improper quoting in shell or wrapper script | Quote the value as a single token |
+| Script runner does not execute | `spring.shell.script.enabled` is not enabled | Check the Spring Shell 3.4 runner configuration |
 
-## 19. Bài thực hành tổng hợp
+## 19. Comprehensive Practice Exercise
 
-Đóng gói một CLI có command `deploy` và kiểm tra từng lớp tham số:
+Package a CLI with a `deploy` command and verify each layer of arguments:
 
-1. Tạo executable JAR Spring Boot chứa Spring Shell 3.4.3.
-2. Tạo command `deploy` nhận `--project-id`, `--dry-run` và một giá trị có thể chứa khoảng trắng.
-3. Chạy JAR với `-Xmx512m` và `-Duser.timezone=UTC` trước `-jar`.
-4. Chọn profile bằng biến môi trường `SPRING_PROFILES_ACTIVE=staging` hoặc `-Dspring.profiles.active=staging` trước tên JAR.
-5. Gọi command `deploy --project-id=orders --dry-run`.
-6. Inject `ApplicationArguments` và quan sát `getSourceArgs`, `getOptionNames`, `getNonOptionArgs`.
-7. Thử đặt `-Xmx` sau JAR và giải thích vì sao JVM không áp dụng.
-8. Chạy cùng lệnh qua `mvn spring-boot:run`, tách `jvmArguments` và `arguments`.
-9. Chạy qua `./gradlew bootRun --args=...`, cấu hình JVM args riêng.
-10. Tạo Docker image có `ENTRYPOINT` Java và `CMD` command mặc định; thử override command khi `docker run`.
-11. Viết test process để xác nhận command nhận đúng option và trả mã thoát mong đợi.
-12. Bật script runner, chạy file lệnh bằng `@deploy.commands` và phân biệt nó với Java launcher argument file `@jvm.args`.
+1. Create a Spring Boot executable JAR containing Spring Shell 3.4.3.
+2. Create a `deploy` command accepting `--project-id`, `--dry-run`, and a value that may contain spaces.
+3. Run the JAR with `-Xmx512m` and `-Duser.timezone=UTC` before `-jar`.
+4. Select a profile using the `SPRING_PROFILES_ACTIVE=staging` environment variable or `-Dspring.profiles.active=staging` before the JAR name.
+5. Invoke the command `deploy --project-id=orders --dry-run`.
+6. Inject `ApplicationArguments` and observe `getSourceArgs`, `getOptionNames`, and `getNonOptionArgs`.
+7. Try placing `-Xmx` after the JAR and explain why the JVM does not apply it.
+8. Run the same command via `mvn spring-boot:run`, separating `jvmArguments` and `arguments`.
+9. Run via `./gradlew bootRun --args=...`, configuring JVM args separately.
+10. Create a Docker image with a Java `ENTRYPOINT` and a default `CMD` command; test overriding the command during `docker run`.
+11. Write a process test to verify that the command receives the expected options and returns the expected exit code.
+12. Enable the script runner, execute a command file with `@deploy.commands`, and contrast it with the Java launcher argument file `@jvm.args`.
 
-## 20. Tiêu chí hoàn thành
+## 20. Completion Criteria
 
-| Năng lực | Tiêu chí |
+| Competency | Criterion |
 | --- | --- |
-| Java launcher | Xác định đúng ranh giới `-jar` và vị trí JVM options |
-| JVM properties | Phân biệt `-D` với application properties |
-| Spring Boot | Hiểu `ApplicationArguments` và command-line property source |
-| Spring Shell | Hiểu non-interactive, interactive và script runner |
-| Command parsing | Truyền đúng command name, argument và option |
-| Build tools | Phân biệt Maven `jvmArguments`/`arguments` và Gradle `jvmArgs`/`--args` |
-| Container | Hiểu `ENTRYPOINT`, `CMD` và application arguments |
-| Quoting | Truyền đúng giá trị có khoảng trắng |
-| Diagnostics | Kiểm tra được raw args, option names và non-option args |
-| Distribution | Tạo lệnh khởi chạy rõ ràng, có thể lặp lại và dễ vận hành |
+| Java launcher | Correctly identifies the `-jar` boundary and JVM option placement |
+| JVM properties | Distinguishes `-D` from application properties |
+| Spring Boot | Understands `ApplicationArguments` and the command-line property source |
+| Spring Shell | Understands non-interactive, interactive, and script runners |
+| Command parsing | Passes command names, arguments, and options accurately |
+| Build tools | Distinguishes Maven `jvmArguments`/`arguments` and Gradle `jvmArgs`/`--args` |
+| Containers | Understands `ENTRYPOINT`, `CMD`, and application arguments |
+| Quoting | Properly passes values containing spaces |
+| Diagnostics | Can inspect raw args, option names, and non-option args |
+| Distribution | Produces clear, repeatable, and maintainable launch commands |
 
-## Tài liệu tham khảo
+## References
 
 - [Java 17 — The java Command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html)
 - [Spring Boot 3.4 — Externalized Configuration](https://docs.spring.io/spring-boot/3.4/reference/features/external-config.html)

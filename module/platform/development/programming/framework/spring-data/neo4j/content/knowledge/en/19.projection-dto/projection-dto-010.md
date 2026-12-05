@@ -1,38 +1,38 @@
-# Tránh ghi lại projection hoặc entity thiếu dữ liệu bằng save toàn phần
+# Avoiding Re-persisting Projections or Incomplete Entities with Full Save
 
-Trong Spring Data Neo4j (SDN), projection và DTO giúp truy vấn đúng phần dữ liệu mà một màn hình hoặc use case cần. Tuy nhiên, một projection chỉ có vài property không đại diện cho toàn bộ entity trong graph. Nếu chuyển projection thành một entity thiếu field hoặc relationship rồi gọi `repository.save(...)`, ứng dụng có thể ghi đè dữ liệu mới hơn, xóa property hoặc làm mất liên kết mà nó chưa từng tải.
+In Spring Data Neo4j (SDN), projections and DTOs help query the exact subset of data a screen or use case needs. However, a projection containing only a few properties does not represent the entire entity in the graph. If you convert a projection into an entity missing fields or relationships and call `repository.save(...)`, the application may overwrite newer data, delete properties, or lose relationships it never loaded.
 
-Hãy xem projection là mô hình đọc, còn entity được lưu là trạng thái miền mà thao tác ghi chịu trách nhiệm quản lý. Với cập nhật một phần, hãy dùng Cypher chỉ thay đổi đúng property hoặc relationship cần sửa. Nếu nghiệp vụ thực sự cần lưu toàn bộ entity graph, hãy đọc lại đầy đủ phần aggregate cần quản lý, áp dụng thay đổi rồi lưu entity đó trong transaction phù hợp.
+Treat projections as the read model, and persisted entities as the domain state that write operations are responsible for managing. For partial updates, use Cypher that modifies only the specific properties or relationships to change. If business logic genuinely requires saving the entire entity graph, reload the full aggregate to be managed, apply the changes, and save that entity within an appropriate transaction.
 
-## 1. Projection và entity giải quyết hai mục đích khác nhau
+## 1. Projections and entities serve two different purposes
 
-Giả sử node `Movie` có các property `id`, `title`, `releaseYear`, `status`, `description`, `posterUrl` và nhiều relationship tới `Actor`, `Genre` và `Review`.
+Suppose a `Movie` node has properties `id`, `title`, `releaseYear`, `status`, `description`, `posterUrl`, and multiple relationships to `Actor`, `Genre`, and `Review`.
 
-Một trang danh sách phim chỉ cần tiêu đề, năm phát hành và ảnh poster. Truy vấn tất cả property và relationship của `Movie` sẽ tải nhiều dữ liệu không cần thiết. Projection cho phép trả về đúng ba trường:
+A movie list page only needs the title, release year, and poster image. Querying all properties and relationships of `Movie` loads unnecessary data. A projection lets you return just those three fields:
 
 ```mermaid
 flowchart LR
-    DB["Neo4j Movie node<br/>properties + relationships"] --> Q["Query chọn title,<br/>releaseYear, posterUrl"]
+    DB["Neo4j Movie node<br/>properties + relationships"] --> Q["Query selects title,<br/>releaseYear, posterUrl"]
     Q --> DTO["MovieCard DTO<br/>title, releaseYear,<br/>posterUrl"]
     DTO --> UI["Movie list screen"]
-    DB --> FULL["Movie entity<br/>đầy đủ theo mapping"]
+    DB --> FULL["Movie entity<br/>full per mapping"]
     FULL --> SAVE["repository.save(entity)"]
 ```
 
-| Khái niệm | Mục đích | Thành phần thường có |
+| Concept | Purpose | Typical contents |
 |---|---|---|
-| Entity `Movie` | Đại diện node và phần graph được SDN ánh xạ để đọc/ghi | ID, property, relationship |
-| Projection `MovieCard` | Mô tả tập dữ liệu nhỏ phục vụ truy vấn hoặc màn hình | Một vài field được chọn |
-| DTO command `UpdateMovieTitle` | Mang dữ liệu đầu vào cho một thao tác cập nhật | ID và field cần thay đổi |
-| Projection summary | Trả dữ liệu tổng hợp hoặc tính toán | Alias truy vấn như `actorCount`, `averageRating` |
+| `Movie` entity | Represents the node and graph portion mapped by SDN for read/write | ID, properties, relationships |
+| `MovieCard` projection | Describes a small dataset serving a query or screen | A few selected fields |
+| `UpdateMovieTitle` command DTO | Carries input data for an update operation | ID and fields to modify |
+| Summary projection | Returns aggregated or computed data | Query aliases such as `actorCount`, `averageRating` |
 
-Projection không phải entity rút gọn có thể lưu lại như thể nó chứa đầy đủ trạng thái node. DTO command cũng không nên được xem là entity chỉ vì nó có trường `id` và `title`.
+A projection is not a trimmed-down entity that can be saved back as if it held the full node state. A command DTO should also not be treated as an entity simply because it has `id` and `title` fields.
 
-## 2. Vì sao save toàn phần có thể làm mất dữ liệu?
+## 2. Why can a full save lose data?
 
-`repository.save(entity)` thực hiện thao tác lưu theo mapping của entity. SDN dùng trạng thái object và các field được ánh xạ để ghi property cùng relationship thuộc entity graph. Nếu object được tạo từ một kết quả chỉ có một phần dữ liệu, các field không có trong kết quả có thể mang giá trị `null`, giá trị mặc định hoặc collection rỗng.
+`repository.save(entity)` performs a save operation according to the entity's mapping. SDN uses the object's state and mapped fields to write properties and relationships belonging to the entity graph. If the object was built from a result containing only partial data, fields absent from the result may hold `null`, default values, or empty collections.
 
-Ví dụ node trong database đang có:
+For example, the node in the database currently has:
 
 ```cypher
 (:Movie {
@@ -45,28 +45,28 @@ Ví dụ node trong database đang có:
 })
 ```
 
-Giả sử một truy vấn chỉ lấy `id` và `title`, sau đó code tạo entity như sau:
+Suppose a query fetches only `id` and `title`, and then code instantiates an entity like this:
 
 ```java
 Movie partial = new Movie("movie-42", "New title");
 movieRepository.save(partial);
 ```
 
-Nếu constructor không nhận `releaseYear`, `status`, `description`, `posterUrl` và các relationship, object không thể biểu diễn đầy đủ trạng thái đang có trong Neo4j. Khi lưu, những giá trị thiếu có thể bị ghi thành giá trị mặc định hoặc bị loại khỏi graph theo cách SDN đồng bộ entity và relationship. Kết quả là ứng dụng có thể vô tình xóa `description`, `posterUrl`, hoặc làm thay đổi các liên kết mà thao tác chỉ định sửa tiêu đề không hề muốn đụng tới.
+If the constructor does not receive `releaseYear`, `status`, `description`, `posterUrl`, and the relationships, the object cannot fully represent the state currently stored in Neo4j. When saved, missing values may be written as defaults or removed from the graph depending on how SDN synchronizes entities and relationships. As a result, the application may unintentionally delete `description`, `posterUrl`, or alter links that an operation meant only to rename the title never intended to touch.
 
-Đây là lỗi đặc biệt dễ xuất hiện khi:
+This bug is especially prone to occur when:
 
-- Ánh xạ kết quả `RETURN` chỉ gồm một số property vào lớp entity.
-- Dùng constructor tạo entity mới từ DTO có ít field.
-- Tải entity với một phần relationship rồi coi collection đó là danh sách đầy đủ.
-- Dùng object cũ sau khi một ứng dụng hoặc transaction khác đã cập nhật node.
-- Dùng `null` cho cả hai ý nghĩa “không tải trường này” và “xóa property này”.
+- Mapping a `RETURN` result containing only a few properties into an entity class.
+- Using a constructor to build a new entity from a DTO with fewer fields.
+- Loading an entity with a subset of relationships and treating that collection as the full list.
+- Reusing a stale object after another application or transaction has updated the node.
+- Using `null` to mean both "this field was not loaded" and "delete this property".
 
-Không phải mọi lần lưu entity thiếu dữ liệu đều xóa mọi field còn lại theo cùng một cách; hành vi cụ thể phụ thuộc mapping, câu Cypher được tạo và phần graph mà SDN quản lý. Nhưng `save` không phải API patch tự động. Nếu chỉ muốn thay một phần, hãy dùng một thao tác cập nhật có phạm vi rõ ràng.
+Not every save of an incomplete entity deletes all remaining fields in the same way; exact behavior depends on mapping, generated Cypher, and the portion of the graph managed by SDN. However, `save` is not an automatic patch API. If you only want to change a part, use an update operation with an explicit scope.
 
-## 3. Dùng DTO riêng cho truy vấn chỉ đọc
+## 3. Using dedicated DTOs for read-only queries
 
-Tạo DTO chỉ chứa các trường cần cho màn hình:
+Create a DTO containing only the fields needed for the screen:
 
 ```java
 public record MovieCard(
@@ -76,7 +76,7 @@ public record MovieCard(
 }
 ```
 
-Với `Neo4jClient`, có thể chọn property trong Cypher và ánh xạ kết quả một cách tường minh:
+With `Neo4jClient`, you can select properties in Cypher and map the result explicitly:
 
 ```java
 public List<MovieCard> findMovieCards(String status) {
@@ -101,9 +101,9 @@ public List<MovieCard> findMovieCards(String status) {
 }
 ```
 
-`MovieCard` là kết quả đọc, không phải kiểu entity của `MovieRepository`. Các alias trong `RETURN` được ánh xạ trực tiếp vào constructor DTO. Việc kiểm tra giá trị null trước khi chuyển kiểu giúp tránh lỗi khi property không tồn tại trong node.
+`MovieCard` is a read result, not the entity type of `MovieRepository`. Aliases in `RETURN` are mapped directly into the DTO constructor. Checking for null before type conversion avoids errors when a property is absent on the node.
 
-Một DTO có thể chứa cả dữ liệu tính toán:
+A DTO can also contain computed data:
 
 ```java
 public record MovieSummary(
@@ -136,31 +136,31 @@ public MovieSummary getMovieSummary(String movieId) {
 }
 ```
 
-Ví dụ minh họa cách ánh xạ kết quả tổng hợp; trong truy vấn thực tế, nếu hai nhánh `OPTIONAL MATCH` tạo tích số hàng, các phép đếm không loại trùng như `count(r)` có thể bị nhân bội. Hãy tổng hợp từng nhánh độc lập hoặc dùng pattern/subquery phù hợp; `count(DISTINCT a)` trong ví dụ loại trùng diễn viên. Điểm quan trọng là DTO nhận dữ liệu đọc được chọn, không được gửi ngược vào `save` như entity.
+This example illustrates mapping aggregated results; in real queries, if two `OPTIONAL MATCH` clauses create a Cartesian product of rows, non-distinct counts like `count(r)` can be multiplied. Aggregate each branch independently or use appropriate patterns/subqueries; `count(DISTINCT a)` in the example deduplicates actors. The key point is that the DTO receives selected read data and is never passed back into `save` as an entity.
 
-Nếu dùng interface-based projection hoặc DTO projection qua repository, hãy kiểm tra khả năng hỗ trợ và quy tắc mapping của phiên bản SDN đang dùng. Dù dùng cách ánh xạ nào, giữ kiểu kết quả tách biệt với entity là cách giúp compiler và code review nhận ra mục đích chỉ đọc.
+If using interface-based projections or DTO projections through a repository, check the support and mapping rules of your SDN version. Regardless of mapping mechanism, keeping result types separate from entities helps both the compiler and code reviewers recognize read-only intent.
 
-## 4. Không ánh xạ kết quả một phần vào entity rồi lưu lại
+## 4. Do not map partial results into an entity and save it back
 
-Tránh thiết kế phương thức repository trả về entity `Movie` trong khi Cypher chỉ trả một vài property như:
+Avoid designing a repository method returning the `Movie` entity when Cypher returns only a few properties such as:
 
 ```cypher
 MATCH (m:Movie {id: $id})
 RETURN m.id AS id, m.title AS title;
 ```
 
-Kết quả này không mô tả toàn bộ property và relationship mà entity có thể quản lý. Nếu cần hiển thị tiêu đề, hãy trả về DTO `MovieTitleView`. Nếu cần cập nhật tiêu đề, hãy dùng câu lệnh `SET` chỉ thay đổi tiêu đề.
+This result does not describe all the properties and relationships the entity may manage. If you need to display the title, return a `MovieTitleView` DTO. If you need to update the title, use a `SET` statement that changes only the title.
 
-Không dùng projection như một cách tạo “entity nhẹ” để tiết kiệm truy vấn rồi lưu lại. Nếu use case cần thay đổi entity graph, hãy thực hiện một trong hai cách:
+Do not use projections as a way to construct a "lightweight entity" to save queries and then persist it back. If a use case needs to change the entity graph, take one of two approaches:
 
-1. Đọc đầy đủ phần aggregate mà thao tác ghi sở hữu, thay đổi object đó rồi gọi `save`.
-2. Viết câu Cypher chuyên biệt để cập nhật đúng property hoặc relationship, không dựng entity thiếu dữ liệu.
+1. Read the full portion of the aggregate owned by the write operation, modify that object, and call `save`.
+2. Write a dedicated Cypher statement to update the exact properties or relationships, without constructing an incomplete entity.
 
-Lựa chọn phụ thuộc vào phạm vi thay đổi. Sửa một property đơn giản thường phù hợp với Cypher chuyên biệt. Cập nhật một aggregate có nhiều quy tắc miền và quan hệ cần đồng bộ có thể phù hợp với entity đã được tải đầy đủ.
+The choice depends on the scope of change. Editing a single simple property usually fits dedicated Cypher. Updating an aggregate with many domain rules and relationships to synchronize may fit loading the full entity.
 
-## 5. Cập nhật một property bằng Cypher có phạm vi hẹp
+## 5. Updating a single property with narrowly scoped Cypher
 
-Ví dụ chỉ cập nhật tiêu đề phim bằng `Neo4jClient`:
+Example updating only the movie title with `Neo4jClient`:
 
 ```java
 public boolean updateMovieTitle(String movieId, String newTitle) {
@@ -180,9 +180,9 @@ public boolean updateMovieTitle(String movieId, String newTitle) {
 }
 ```
 
-Truy vấn chỉ cập nhật `m.title`. Các property khác và relationship không được nhắc tới sẽ không bị thay đổi bởi câu lệnh này. Giá trị trả về cho biết có node khớp ID hay không; nếu ID không duy nhất theo dữ liệu, cần có unique constraint để bảo đảm số node được cập nhật đúng.
+The query updates only `m.title`. Other properties and unmentioned relationships are left untouched by this statement. The return value indicates whether a matching node ID was found; if IDs are not unique in data, a unique constraint is required to ensure the updated node count is accurate.
 
-Đặt thao tác trong service transaction khi nó là một phần của nghiệp vụ lớn hơn:
+Place the operation inside a service transaction when it is part of a larger business workflow:
 
 ```java
 @Transactional
@@ -194,11 +194,11 @@ public void renameMovie(String movieId, String title) {
 }
 ```
 
-Ví dụ lược bỏ phần khai báo repository và DTO. Câu lệnh cập nhật cùng thao tác ghi audit có thể tham gia một transaction Spring khi dùng cùng transaction manager.
+The example omits repository and DTO declarations. The update statement and audit write can participate in the same Spring transaction when using the same transaction manager.
 
-## 6. Cập nhật nhiều property tùy chọn bằng map
+## 6. Updating multiple optional properties with a map
 
-Khi một API nhận patch gồm nhiều field tùy chọn, có thể dùng `SET n += $patch` để cập nhật các key có trong map:
+When an API receives a patch containing multiple optional fields, you can use `SET n += $patch` to update only keys present in the map:
 
 ```cypher
 MATCH (m:Movie {id: $id})
@@ -206,15 +206,15 @@ SET m += $patch
 RETURN count(m) AS updated;
 ```
 
-Với `SET m += $patch`:
+With `SET m += $patch`:
 
-- Key không có trong map sẽ không thay đổi property tương ứng.
-- Key có giá trị sẽ thêm hoặc thay giá trị property.
-- Key có giá trị `null` sẽ xóa property đó trong Neo4j.
+- Keys absent from the map leave the corresponding properties unchanged.
+- Keys with values add or replace property values.
+- Keys with `null` values remove those properties in Neo4j.
 
-Điều này hữu ích cho patch, nhưng ứng dụng phải phân biệt “field không được gửi” với “field được gửi rõ ràng là null để xóa”. Một DTO chỉ dùng `String title` không phải lúc nào cũng biểu diễn được cả ba trạng thái: không gửi, gửi giá trị và gửi null. Có thể dùng wrapper/field-presence flag hoặc tự xây map patch sau khi parse request.
+This is useful for patches, but the application must distinguish "field not sent" from "field explicitly sent as null to delete". A DTO using only `String title` cannot always represent all three states: omitted, value provided, and null provided. You can use wrappers/field-presence flags or build the patch map manually after parsing the request.
 
-Ví dụ xây map trong service:
+Example building the map in a service:
 
 ```java
 Map<String, Object> patch = new HashMap<>();
@@ -237,15 +237,15 @@ neo4jClient.query("""
     .run();
 ```
 
-`titleWasProvided()` và `descriptionWasProvided()` là accessor minh họa cho DTO có theo dõi sự hiện diện của field. Chỉ đưa key được phép cập nhật vào map. Không chuyển trực tiếp một map tùy ý từ request thành property map của node; hãy dùng allowlist để ngăn client sửa những field như `id`, `version`, `createdAt` hoặc property thuộc ứng dụng khác.
+`titleWasProvided()` and `descriptionWasProvided()` are illustrative accessors for a DTO tracking field presence. Put only allowed-to-update keys into the map. Never pass an arbitrary map straight from a request as a node's property map; use an allowlist to prevent clients from modifying fields such as `id`, `version`, `createdAt`, or properties owned by other parts of the application.
 
-Nếu cần xóa property, có thể đưa key với giá trị `null` theo semantics của `SET +=`, hoặc dùng `REMOVE m.description` tường minh. Hãy kiểm thử rõ cả trường hợp không gửi field và trường hợp yêu cầu xóa field.
+If a property needs to be deleted, either include the key with value `null` per `SET +=` semantics or use `REMOVE m.description` explicitly. Thoroughly test both omitted fields and explicit property deletion requests.
 
-## 7. Cập nhật relationship mà không lưu lại toàn bộ node
+## 7. Updating a relationship without re-saving the entire node
 
-Một projection của `Movie` có thể không tải danh sách `Actor` hoặc relationship properties `ACTED_IN`. Nếu chỉ cần đổi `billingOrder` của một credit, không nên tạo một `Movie` thiếu collection rồi gọi `movieRepository.save(movie)`.
+A `Movie` projection may not load the `Actor` list or `ACTED_IN` relationship properties. If you only need to change `billingOrder` on one credit, do not create a `Movie` missing its collections and call `movieRepository.save(movie)`.
 
-Dùng Cypher để cập nhật đúng relationship:
+Use Cypher to update the exact relationship:
 
 ```cypher
 MATCH (a:Actor {id: $actorId})
@@ -255,13 +255,13 @@ SET credit.billingOrder = $billingOrder
 RETURN count(credit) AS updated;
 ```
 
-`creditCode` là business key minh họa được ứng dụng quản lý. Nếu mô hình không có business key, hãy xác định một tiêu chí khác bảo đảm chọn đúng relationship, đặc biệt khi giữa cùng hai node có thể có nhiều relationship cùng type. Không dùng ID nội bộ của relationship như mã công khai lâu dài.
+`creditCode` is an illustrative business key managed by the application. If the model lacks a business key, define another criterion that uniquely selects the right relationship, especially when multiple relationships of the same type can exist between the same two nodes. Do not use a relationship's internal ID as a long-lived public identifier.
 
-Nếu cần thêm hoặc xóa relationship, viết câu Cypher riêng thể hiện rõ endpoint và điều kiện. Chỉ dùng `save` trên entity nguồn khi collection relationship đã được tải đầy đủ theo phạm vi aggregate và thao tác có chủ đích đồng bộ collection đó.
+If you need to add or remove a relationship, write a dedicated Cypher query explicitly specifying endpoints and conditions. Only use `save` on the source entity when the relationship collection has been loaded in full for the aggregate scope and the operation intentionally synchronizes that collection.
 
-## 8. Khi nào nên đọc lại entity đầy đủ rồi save?
+## 8. When should you reload the full entity and save?
 
-Một số nghiệp vụ cần áp dụng quy tắc miền trên nhiều field hoặc relationship. Khi đó, lưu entity đầy đủ là hợp lý, nhưng phải đọc đúng phần dữ liệu mà thao tác có quyền quản lý.
+Some business operations must enforce domain rules across multiple fields or relationships. In those cases, saving the full entity makes sense, provided you read all data the operation is responsible for managing.
 
 ```java
 @Transactional
@@ -276,27 +276,27 @@ public Movie changeMovieDetails(String movieId, MovieChange command) {
 }
 ```
 
-`findForEditing` là truy vấn đọc được thiết kế để tải đầy đủ property và relationship cần cho quy tắc chỉnh sửa. Tên này chỉ là ví dụ; cần triển khai truy vấn phù hợp với entity graph thực tế. Không giả định `findById` luôn tải toàn bộ graph có thể đi tới. SDN chỉ ánh xạ dữ liệu được truy vấn trả về theo cấu hình và mapping hiện có.
+`findForEditing` is a read query designed to load all properties and relationships needed for editing rules. This name is just an example; implement a query appropriate for the actual entity graph. Do not assume `findById` always loads the entire reachable graph. SDN only maps data returned by the query according to current configuration and mapping.
 
-Trước khi gọi `save`, hãy xác nhận:
+Before calling `save`, verify that:
 
-- Entity được tạo từ dữ liệu đầy đủ cho phạm vi cập nhật.
-- Các relationship collection được dùng để đồng bộ đã được tải theo đúng yêu cầu.
-- Không có field `null` chỉ vì truy vấn không lấy field đó.
-- Không dùng entity cũ sau một khoảng thời gian dài hoặc sau khi có writer khác cập nhật.
-- Transaction bao trùm việc đọc, kiểm tra quy tắc miền và lưu nếu cần tính nhất quán giữa các bước.
+- The entity was built from complete data for the update scope.
+- Relationship collections used for synchronization were loaded as required.
+- No field is `null` simply because the query omitted it.
+- No stale entity is reused after a long delay or after another writer has updated it.
+- A transaction spans reading, domain rule checks, and saving when cross-step consistency is needed.
 
-Nếu chỉ thay đổi một hoặc hai property độc lập, câu Cypher chuyên biệt thường đơn giản và an toàn hơn việc tải rồi lưu toàn bộ entity.
+If only one or two independent properties change, a dedicated Cypher statement is usually simpler and safer than loading and saving the entire entity.
 
-## 9. Entity cũ và optimistic locking
+## 9. Stale entities and optimistic locking
 
-Ngay cả entity được tải đầy đủ cũng có thể trở nên cũ trước khi lưu. Ví dụ:
+Even a fully loaded entity can become stale before saving. For example:
 
-1. Transaction A đọc `Movie.status = DRAFT` và `version = 3`.
-2. Transaction B đổi trạng thái thành `PUBLISHED` và commit `version = 4`.
-3. Transaction A đổi tiêu đề dựa trên object cũ rồi gọi `save`.
+1. Transaction A reads `Movie.status = DRAFT` and `version = 3`.
+2. Transaction B changes status to `PUBLISHED` and commits `version = 4`.
+3. Transaction A changes the title on its stale object and calls `save`.
 
-Nếu không có cơ chế phát hiện xung đột, dữ liệu cũ của A có thể ghi đè thay đổi mới hơn tùy cách cập nhật. SDN hỗ trợ optimistic locking bằng `@Version`:
+Without conflict detection, A's stale data can overwrite newer changes depending on how the update runs. SDN supports optimistic locking with `@Version`:
 
 ```java
 @Node("Movie")
@@ -314,9 +314,9 @@ public class Movie {
 }
 ```
 
-SDN dùng version để kiểm tra entity có bị cập nhật kể từ lần đọc hay không. Nếu version không còn khớp, thao tác lưu có thể thất bại với lỗi optimistic locking. Ứng dụng cần tải lại trạng thái mới, hợp nhất thay đổi theo quy tắc nghiệp vụ rồi thử lại hoặc trả xung đột.
+SDN uses `version` to check whether the entity has been updated since it was read. If the version no longer matches, the save operation can fail with an optimistic locking error. The application must reload the latest state, merge changes according to business rules, and retry or return a conflict.
 
-Với câu Cypher cập nhật thủ công, `@Version` không tự động thêm điều kiện vào query tùy chỉnh. Nếu muốn bảo vệ cùng quy tắc, phải kiểm tra và tăng version trong Cypher:
+For manual Cypher updates, `@Version` does not automatically add checks to custom queries. To enforce the same rule, check and increment the version in Cypher:
 
 ```cypher
 MATCH (m:Movie {id: $id, version: $expectedVersion})
@@ -325,21 +325,21 @@ SET m.title = $title,
 RETURN count(m) AS updated;
 ```
 
-Nếu `updated` bằng 0, node có thể không tồn tại hoặc version đã thay đổi. Ứng dụng nên đọc lại để phân biệt hai trường hợp và quyết định xử lý. Mọi writer cùng sửa node phải tuân thủ giao thức version; một ứng dụng ngoài bỏ qua version có thể làm mất hiệu lực bảo vệ optimistic locking.
+If `updated` is 0, the node may not exist or the version has already changed. The application should re-read to distinguish the two cases and decide how to proceed. Every writer modifying the node must honor the version protocol; an external writer ignoring `version` can defeat optimistic locking protection.
 
-## 10. Kiểm thử để phát hiện mất dữ liệu
+## 10. Testing to catch data loss
 
-Một integration test hữu ích cần tạo node có nhiều property và relationship, sau đó thực hiện thao tác chỉ đọc hoặc cập nhật một phần và xác minh phần dữ liệu không liên quan vẫn được giữ.
+A useful integration test creates a node with multiple properties and relationships, performs a read-only or partial update operation, and verifies that unrelated data remains preserved.
 
-Ví dụ kịch bản:
+Example scenario:
 
-1. Tạo phim có `title`, `description`, `posterUrl` và relationship tới `Actor`.
-2. Đọc `MovieCard` chỉ gồm `title` và `posterUrl`.
-3. Cập nhật tiêu đề bằng Cypher chuyên biệt.
-4. Đọc lại node và relationship bằng truy vấn kiểm tra.
-5. Xác minh `description`, `posterUrl` và relationship diễn viên vẫn tồn tại.
+1. Create a movie with `title`, `description`, `posterUrl`, and relationships to `Actor`.
+2. Read `MovieCard` containing only `title` and `posterUrl`.
+3. Update the title using dedicated Cypher.
+4. Re-read the node and relationships with a verification query.
+5. Verify that `description`, `posterUrl`, and actor relationships still exist.
 
-Ví dụ kiểm tra phần dữ liệu được giữ lại:
+Example verifying preserved data:
 
 ```java
 @Test
@@ -355,63 +355,63 @@ void narrowUpdatePreservesUnrelatedPropertiesAndRelationships() {
 }
 ```
 
-`MovieState` là DTO kiểm tra chỉ đọc; `findState` trả về các giá trị qua truy vấn kiểm tra riêng. Test cần database Neo4j thật hoặc Testcontainers để xác minh hành vi mapping và Cypher thực tế.
+`MovieState` is a read-only verification DTO; `findState` returns values via a separate check query. Tests need a real Neo4j database or Testcontainers to verify actual mapping and Cypher behavior.
 
-Nên có thêm test cho các trường hợp:
+Additional test cases should cover:
 
-- DTO patch không gửi `description`: property hiện tại phải được giữ.
-- DTO patch gửi `description = null` với ý nghĩa xóa: property phải bị xóa đúng chủ đích.
-- Entity thiếu relationship không được dùng để save toàn phần.
-- Hai transaction cùng cập nhật entity có `@Version`: một thao tác stale phải được phát hiện.
-- Câu Cypher cập nhật relationship chọn đúng một liên kết khi có nhiều relationship cùng type giữa hai node.
+- Patch DTO omits `description`: existing property must be preserved.
+- Patch DTO sends `description = null` intending deletion: property must be intentionally removed.
+- An entity missing relationships is never used for a full save.
+- Two transactions concurrently updating an entity with `@Version`: one stale operation must be detected.
+- Cypher updating a relationship selects the exact single link when multiple relationships of the same type exist between two nodes.
 
-## 11. Quy tắc lựa chọn cách ghi
+## 11. Rules for choosing a write approach
 
-| Tình huống | Cách phù hợp | Vì sao |
+| Scenario | Suitable approach | Reason |
 |---|---|---|
-| Trang danh sách chỉ cần vài property | Projection/DTO chỉ đọc | Không tải entity graph dư thừa |
-| Báo cáo cần `count`, `avg` hoặc dữ liệu tổng hợp | DTO/projection từ truy vấn | Kết quả không phải trạng thái entity để lưu |
-| Cập nhật một property độc lập | Cypher `SET` có phạm vi hẹp | Không chạm field và relationship khác |
-| Cập nhật patch nhiều field tùy chọn | `SET n += $patch` với map đã xác thực | Chỉ thay đổi key được gửi |
-| Cập nhật một relationship cụ thể | Cypher match đúng relationship rồi `SET` | Không cần lưu lại toàn bộ node nguồn |
-| Thay đổi nhiều field và relationship theo quy tắc miền | Đọc đầy đủ aggregate rồi `save` trong transaction | SDN có đủ trạng thái để đồng bộ phần graph được quản lý |
-| Entity đã đọc từ lâu hoặc nhiều writer cùng sửa | `@Version` và xử lý xung đột | Phát hiện cập nhật dựa trên trạng thái cũ |
+| List page needs only a few properties | Read-only projection/DTO | Avoids loading excess entity graph |
+| Report needs `count`, `avg`, or aggregated data | DTO/projection from query | Result is not entity state to save |
+| Updating an independent property | Narrowly scoped Cypher `SET` | Does not touch other fields or relationships |
+| Patch updating multiple optional fields | `SET n += $patch` with validated map | Modifies only submitted keys |
+| Updating one specific relationship | Cypher matching the exact relationship then `SET` | Avoids re-saving the entire source node |
+| Changing multiple fields and relationships under domain rules | Read full aggregate then `save` in transaction | SDN has complete state to synchronize the managed graph |
+| Entity read long ago or modified by multiple writers | `@Version` and conflict handling | Detects updates based on stale state |
 
-## 12. Những lỗi thường gặp
+## 12. Common mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Ánh xạ kết quả một phần vào entity rồi gọi `save` | Field thiếu có thể bị ghi thành giá trị mặc định hoặc bị xóa | Dùng DTO/projection cho kết quả đọc |
-| Tạo entity mới từ request patch rồi gọi `save` | Các property không có trong request có thể bị ảnh hưởng | Dùng Cypher patch hoặc đọc aggregate đầy đủ trước khi sửa |
-| Xem collection relationship rỗng là collection đầy đủ | Có thể gỡ liên kết chưa từng tải | Chỉ đồng bộ collection đã tải đúng phạm vi |
-| Dùng `null` cho cả “không gửi” và “xóa” | Xóa dữ liệu ngoài ý muốn | Dùng field-presence/tri-state cho patch |
-| Ghi lại projection tổng hợp như entity | Sai mô hình và không đủ dữ liệu để lưu | Giữ DTO ở luồng đọc |
-| Lưu entity cũ mà không kiểm tra version | Ghi đè thay đổi của transaction khác | Dùng `@Version` và xử lý optimistic lock |
-| Dùng Cypher cập nhật một phần nhưng trả entity không đầy đủ | Caller có thể tiếp tục lưu object thiếu dữ liệu | Trả số hàng, ID hoặc DTO phù hợp |
-| Dùng map patch trực tiếp từ request | Client có thể sửa property không được phép | Xây map theo allowlist ở service |
+| Mapping partial results into an entity and calling `save` | Missing fields may be written as defaults or deleted | Use DTOs/projections for read results |
+| Creating a new entity from a patch request and calling `save` | Properties absent from the request may be affected | Use a Cypher patch or read the full aggregate before editing |
+| Treating an empty relationship collection as complete | May unlink relationships that were never loaded | Synchronize only collections loaded for the right scope |
+| Using `null` for both "not sent" and "delete" | Unintended data deletion | Use field-presence/tri-state for patches |
+| Saving an aggregated projection as an entity | Wrong model and insufficient data for persistence | Keep DTOs in the read flow |
+| Saving a stale entity without version checks | Overwrites another transaction's changes | Use `@Version` and handle optimistic locks |
+| Using partial-update Cypher but returning an incomplete entity | Callers may continue saving an object missing data | Return row counts, IDs, or an appropriate DTO |
+| Applying a patch map directly from the request | Clients may modify disallowed properties | Build the map using an allowlist in the service |
 
-## 13. Checklist trước khi ghi dữ liệu
+## 13. Pre-write checklist
 
-1. Đối tượng hiện tại là entity đầy đủ, projection hay DTO command?
-2. Truy vấn có lấy đủ property và relationship mà thao tác save sẽ quản lý không?
-3. Có field `null` hoặc collection rỗng do chưa tải dữ liệu không?
-4. Use case chỉ sửa một phần? Nếu có, có thể dùng `SET` hoặc `SET +=` để giới hạn cập nhật không?
-5. Patch có phân biệt field bị bỏ qua với field yêu cầu xóa không?
-6. Map patch đã được giới hạn bằng allowlist chưa?
-7. Relationship được cập nhật có được nhận diện đủ chính xác không?
-8. Entity có thể đã cũ? Có cần `@Version` hoặc điều kiện version trong Cypher không?
-9. Test có xác minh các property và relationship không liên quan vẫn được bảo toàn không?
+1. Is the current object a full entity, a projection, or a command DTO?
+2. Did the query load all properties and relationships that the save operation will manage?
+3. Are there `null` fields or empty collections caused by unloaded data?
+4. Does the use case only edit a subset? If so, can `SET` or `SET +=` restrict the update?
+5. Does the patch distinguish omitted fields from fields requested for deletion?
+6. Is the patch map restricted by an allowlist?
+7. Is the relationship being updated uniquely identified?
+8. Could the entity be stale? Is `@Version` or a version check in Cypher needed?
+9. Do tests verify that unrelated properties and relationships remain preserved?
 
-## 14. Tự kiểm tra
+## 14. Self-check
 
-1. Vì sao projection chỉ chứa `title` và `posterUrl` không nên được xem như entity `Movie` đầy đủ?
-2. Những giá trị nào có thể xuất hiện trong field không được tải khi tạo entity từ kết quả một phần?
-3. Vì sao `save` không tương đương với một thao tác PATCH?
-4. Câu Cypher nào phù hợp khi chỉ muốn đổi `Movie.title`?
-5. Với `SET n += $patch`, key bị bỏ qua và key có giá trị `null` có ý nghĩa gì?
-6. Vì sao phải theo dõi field-presence trong DTO patch?
-7. Khi nào nên đọc lại aggregate đầy đủ trước khi gọi `save`?
-8. `@Version` bảo vệ entity stale như thế nào, và tại sao query Cypher thủ công phải xử lý version riêng?
-9. Làm thế nào kiểm thử rằng cập nhật một property không làm mất relationship chưa được tải?
+1. Why should a projection containing only `title` and `posterUrl` not be treated as a full `Movie` entity?
+2. Which values can appear in unloaded fields when constructing an entity from partial results?
+3. Why is `save` not equivalent to a PATCH operation?
+4. Which Cypher query is appropriate when you only want to change `Movie.title`?
+5. With `SET n += $patch`, what do an omitted key and a key with `null` value mean?
+6. Why must field-presence be tracked in a patch DTO?
+7. When should you reload the full aggregate before calling `save`?
+8. How does `@Version` protect stale entities, and why must manual Cypher queries handle versions separately?
+9. How do you test that updating one property does not lose unloaded relationships?
 
-Khi phân biệt rõ projection, DTO command và entity có thể lưu, người học sẽ tránh ghi đè trạng thái chưa tải, chọn được cập nhật Cypher có phạm vi phù hợp và chỉ dùng `save` khi object thực sự đại diện cho phần entity graph mà ứng dụng chịu trách nhiệm quản lý.
+By clearly distinguishing projections, command DTOs, and persistable entities, learners will avoid overwriting unloaded state, choose appropriately scoped Cypher updates, and call `save` only when the object truly represents the portion of the entity graph the application is responsible for managing.

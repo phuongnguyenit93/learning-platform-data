@@ -1,166 +1,166 @@
-# Phân biệt repository tích hợp với phần mở rộng bên ngoài như Cosmos DB
+# Distinguishing Built-In Repositories from External Extensions Like Cosmos DB
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Ứng dụng trợ lý học Java cần nhớ cuộc trao đổi ngay cả khi người dùng đóng trình duyệt hoặc dịch vụ Spring Boot khởi động lại. Để làm được điều đó, ứng dụng có thể lưu các thông điệp bằng `ChatMemoryRepository`. Ngoài cơ sở dữ liệu quan hệ qua JDBC, Spring AI còn hỗ trợ một số kho NoSQL.
+A Java learning assistant application needs to remember conversations even when the user closes the browser or the Spring Boot service restarts. To achieve this, the application can persist messages using `ChatMemoryRepository`. Beyond relational databases via JDBC, Spring AI also supports several NoSQL stores.
 
-Khi tìm tài liệu, bạn có thể thấy `MongoChatMemoryRepository`, `CassandraChatMemoryRepository`, `Neo4jChatMemoryRepository`, `RedisChatMemoryRepository` và `CosmosDBChatMemoryRepository`. Chúng cùng phục vụ lưu trữ hội thoại, nhưng **không cùng thuộc một gói phát hành và không do cùng một nhóm trực tiếp duy trì**. Sự khác biệt này ảnh hưởng đến dependency, cấu hình, hỗ trợ phiên bản và trách nhiệm vận hành.
+When browsing documentation, you may encounter `MongoChatMemoryRepository`, `CassandraChatMemoryRepository`, `Neo4jChatMemoryRepository`, `RedisChatMemoryRepository`, and `CosmosDBChatMemoryRepository`. They all serve conversation storage, yet **they do not belong to the same release package and are not directly maintained by the same team**. This difference affects dependencies, configuration, version support, and operational ownership.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết **repository tích hợp trong dự án Spring AI** và **repository từ module bên ngoài**.
-- Giải thích vì sao Azure Cosmos DB từng xuất hiện trong Spring AI nhưng hiện được phân phối bởi nhóm Azure Cosmos DB.
-- Chọn đúng dependency và kiểu cấu hình cho MongoDB hoặc Cosmos DB.
-- Sử dụng cả hai loại repository thông qua giao diện `ChatMemoryRepository` và kết nối với `ChatMemory`/`MessageChatMemoryAdvisor`.
-- Xây dựng tiêu chí đánh giá tương thích, độ bền dữ liệu, phân quyền, chi phí và khả năng lưu các loại message.
-- Phân biệt lưu trữ chat memory với Vector Store dùng cho truy xuất ngữ nghĩa.
+- Distinguish **repositories built into the Spring AI project** from **repositories provided by external modules**.
+- Explain why Azure Cosmos DB once appeared inside Spring AI but is now distributed by the Azure Cosmos DB team.
+- Choose the right dependencies and configuration style for MongoDB or Cosmos DB.
+- Use both repository types through the `ChatMemoryRepository` interface and wire them into `ChatMemory`/`MessageChatMemoryAdvisor`.
+- Establish evaluation criteria for compatibility, data durability, authorization, cost, and message-type persistence.
+- Distinguish chat memory storage from a Vector Store used for semantic retrieval.
 
-Bài thuộc chương **Lưu trữ NoSQL** của module **SPRING_AI_MEMORY_ADVISORS**, trong đó ChatMemory, ChatMemoryRepository và Advisor phối hợp để duy trì ngữ cảnh cho ChatClient.
+This lesson belongs to the **NoSQL Storage** chapter of the **SPRING_AI_MEMORY_ADVISORS** module, where `ChatMemory`, `ChatMemoryRepository`, and Advisors collaborate to maintain context for `ChatClient`.
 
-## 2. "Tích hợp" và "bên ngoài" là khác nhau ở đâu?
+## 2. How Do "Built-In" and "External" Differ?
 
-**Repository tích hợp (built-in)** là triển khai được phát hành và tài liệu hóa trong hệ module do chính dự án Spring AI duy trì. Bạn thêm starter tương ứng, khai báo kết nối kho dữ liệu và có thể tận dụng cơ chế auto-configuration nếu phiên bản hỗ trợ.
+**Built-in repositories** are implementations released and documented within the module suite maintained directly by the Spring AI project. You add the corresponding starter, configure the data store connection, and can leverage auto-configuration if supported by your version.
 
-**Repository bên ngoài (external extension)** là thư viện do nhóm khác duy trì nhưng triển khai giao diện của Spring AI. Nó vẫn có thể cung cấp Spring Boot auto-configuration, builder và đầy đủ thao tác đọc/ghi. "Bên ngoài" nói về **nguồn duy trì và phát hành**, không có nghĩa bắt buộc phải viết repository thủ công.
+**External extensions** are libraries maintained by another team that implement Spring AI's interface. They can still provide Spring Boot auto-configuration, builders, and full read/write operations. "External" refers to **maintenance and release origin**, and does not imply you must write the repository manually.
 
 ~~~mermaid
 flowchart TD
-    API["ChatMemoryRepository<br/>giao diện của Spring AI"]
-    API --> B["Các triển khai Spring AI duy trì"]
-    API --> X["Các triển khai do bên ngoài duy trì"]
+    API["ChatMemoryRepository<br/>Spring AI interface"]
+    API --> B["Spring AI-maintained implementations"]
+    API --> X["Externally maintained implementations"]
     B --> M["MongoChatMemoryRepository"]
     B --> C["CassandraChatMemoryRepository"]
     B --> N["Neo4jChatMemoryRepository"]
     B --> R["RedisChatMemoryRepository"]
     X --> D["CosmosDBChatMemoryRepository<br/>Azure Cosmos DB team"]
-    API --> CM["ChatMemory<br/>ví dụ MessageWindowChatMemory"]
+    API --> CM["ChatMemory<br/>e.g., MessageWindowChatMemory"]
     CM --> A["MessageChatMemoryAdvisor"]
     A --> CC["ChatClient"]
 ~~~
 
-Bảng so sánh:
+Comparison table:
 
-| Tiêu chí | Repository tích hợp | Repository bên ngoài như Cosmos DB |
+| Criterion | Built-in repository | External repository like Cosmos DB |
 |---|---|---|
-| Nơi duy trì mã nguồn | Dự án Spring AI | Nhóm/tổ chức phát triển extension |
-| Maven groupId thường gặp | `org.springframework.ai` | `com.azure.spring.ai` cho Cosmos DB extension hiện nay |
-| Chu kỳ phát hành | Theo bản phát hành tương ứng của Spring AI | Có phiên bản và lịch phát hành riêng |
-| API tích hợp | Triển khai `ChatMemoryRepository` | Cũng triển khai `ChatMemoryRepository` trong phiên bản tương thích |
-| Auto-configuration | Thường có starter của Spring AI | Có thể có module auto-configuration riêng của extension |
-| Cấu hình kết nối | Thuộc tính của repository và hệ CSDL tương ứng | Thuộc tính do extension quy định |
-| Trách nhiệm kiểm tra tương thích | Theo release notes Spring AI | Phải kiểm tra **cả** Spring AI và extension |
-| Cần chạy dịch vụ dữ liệu? | Có, nếu không dùng kho trong RAM | Có, ví dụ tài khoản Azure Cosmos DB và quyền phù hợp |
+| Source maintenance | Spring AI project | Extension development team/organization |
+| Typical Maven groupId | `org.springframework.ai` | `com.azure.spring.ai` for the current Cosmos DB extension |
+| Release cycle | Follows the corresponding Spring AI release | Has its own versioning and release schedule |
+| Integration API | Implements `ChatMemoryRepository` | Also implements `ChatMemoryRepository` within compatible versions |
+| Auto-configuration | Usually includes a Spring AI starter | May ship its own extension auto-configuration module |
+| Connection configuration | Repository and underlying database properties | Properties defined by the extension |
+| Compatibility responsibility | Follow Spring AI release notes | Must verify **both** Spring AI and the extension |
+| Requires running a data service? | Yes, unless using an in-memory store | Yes, e.g., an Azure Cosmos DB account and proper permissions |
 
-**Đừng suy ra "tích hợp" có nghĩa cơ sở dữ liệu được cài sẵn.** Dù dùng MongoDB starter chính thức, bạn vẫn cần MongoDB đang chạy, cấu hình kết nối, tài khoản và quyền cần thiết.
+**Do not infer that "built-in" means the database is embedded or pre-installed.** Even when using the official MongoDB starter, you still need a running MongoDB server, connection config, accounts, and required permissions.
 
-## 3. Lưu ý đặc biệt về phiên bản Spring AI và Cosmos DB
+## 3. Special Version Notes on Spring AI and Cosmos DB
 
-Trạng thái tích hợp có thể **thay đổi giữa các phiên bản**:
+Integration status can **change between versions**:
 
-1. Ở một số bản Spring AI 1.x, tài liệu và API từng liệt kê module Azure Cosmos DB dưới namespace `org.springframework.ai`.
-2. **Từ Spring AI 2.0.0-M7**, các module Cosmos DB dành cho Vector Store và Chat Memory cùng auto-configuration/starter liên quan **được chuyển khỏi dự án Spring AI**. Nhóm Azure Cosmos DB hiện duy trì các module độc lập.
-3. Tài liệu Spring AI **2.1.0** còn hiển thị `CosmosDBChatMemoryRepository` trong phần repository, nhưng mô tả rõ đó là **module bên ngoài**; việc xuất hiện trong trang tài liệu chính thức không đồng nghĩa nó nằm trong bộ starter Spring AI.
-4. Từ **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor` và các repository chat memory truyền thống được đánh dấu **deprecated**, dự kiến loại bỏ trong **3.0.0** để chuyển sang **Session Memory**. Đây là cảnh báo về lộ trình API, không có nghĩa mọi ứng dụng 2.1 dùng chúng đều dừng hoạt động ngay.
+1. In some Spring AI 1.x releases, docs and APIs listed Azure Cosmos DB modules under the `org.springframework.ai` namespace.
+2. **Since Spring AI 2.0.0-M7**, the Cosmos DB modules for Vector Store and Chat Memory along with their auto-configuration/starters **were moved out of the Spring AI project**. The Azure Cosmos DB team now maintains them as independent modules.
+3. Spring AI **2.1.0** documentation still displays `CosmosDBChatMemoryRepository` in the repository section, but explicitly notes it is an **external module**; appearing on the official documentation page does not mean it ships inside Spring AI's starter suite.
+4. Starting from **Spring AI 2.1.0**, `ChatMemory`, `ChatMemoryRepository`, `MessageChatMemoryAdvisor`, and traditional chat memory repositories are marked **deprecated**, scheduled for removal in **3.0.0** in favor of **Session Memory**. This is a roadmap notice, not a statement that all 2.1 apps using them stop working immediately.
 
-Ví dụ: nếu bạn đang dùng Spring AI 2.x và sao chép Maven dependency Cosmos DB cũ với groupId `org.springframework.ai` từ một hướng dẫn 1.x, bản artifact đó có thể không tồn tại trong dòng phát hành bạn đã chọn. Phải tra tài liệu của nhà duy trì hiện tại để lấy tọa độ Maven và ma trận phiên bản.
+For example, if you use Spring AI 2.x and copy an old Cosmos DB Maven dependency with groupId `org.springframework.ai` from a 1.x tutorial, that artifact may not exist in your chosen release line. Consult the current maintainer's documentation for Maven coordinates and the compatibility matrix.
 
-**Quy tắc thực hành:** luôn kiểm tra **Spring AI version + Spring Boot version + extension version + Java version** trước khi cấu hình. Tài liệu của extension Cosmos DB v1.0.0 ghi yêu cầu Java 21+, Spring Boot 4.1+, Spring AI 2.0+; cần xác minh ma trận đúng với bản phát hành dự định triển khai.
+**Practical rule:** always verify **Spring AI version + Spring Boot version + extension version + Java version** before configuring. Documentation for Cosmos DB extension v1.0.0 lists Java 21+, Spring Boot 4.1+, and Spring AI 2.0+; verify the exact matrix for the release you plan to deploy.
 
-## 4. Những repository NoSQL do Spring AI tích hợp
+## 4. NoSQL Repositories Built Into Spring AI
 
-Theo tài liệu Spring AI 2.1.0, những repository NoSQL điển hình gồm:
+According to Spring AI 2.1.0 documentation, representative built-in NoSQL repositories include:
 
-| Repository | Loại hệ dữ liệu | Dependency starter (groupId `org.springframework.ai`) | Lưu ý vận hành |
+| Repository | Data store type | Starter dependency (groupId `org.springframework.ai`) | Operational notes |
 |---|---|---|---|
-| `MongoChatMemoryRepository` | MongoDB, document | `spring-ai-starter-model-chat-memory-repository-mongodb` | Dùng Spring Data MongoDB; hỗ trợ TTL và tạo index theo cấu hình |
-| `CassandraChatMemoryRepository` | Apache Cassandra, wide-column | `spring-ai-starter-model-chat-memory-repository-cassandra` | Có thể dùng TTL; cần keyspace và kết nối CQL phù hợp |
-| `Neo4jChatMemoryRepository` | Neo4j, graph | `spring-ai-starter-model-chat-memory-repository-neo4j` | Lưu hội thoại bằng node/relationship; quản lý label và index |
-| `RedisChatMemoryRepository` | Redis Stack, key/document JSON | `spring-ai-starter-model-chat-memory-repository-redis` | Yêu cầu Redis Stack với Redis Query Engine và RedisJSON, có TTL/index |
+| `MongoChatMemoryRepository` | MongoDB, document | `spring-ai-starter-model-chat-memory-repository-mongodb` | Uses Spring Data MongoDB; supports configurable TTL and index creation |
+| `CassandraChatMemoryRepository` | Apache Cassandra, wide-column | `spring-ai-starter-model-chat-memory-repository-cassandra` | Supports TTL; requires an appropriate keyspace and CQL connection |
+| `Neo4jChatMemoryRepository` | Neo4j, graph | `spring-ai-starter-model-chat-memory-repository-neo4j` | Stores conversations as nodes/relationships; manage labels and indexes |
+| `RedisChatMemoryRepository` | Redis Stack, key/JSON document | `spring-ai-starter-model-chat-memory-repository-redis` | Requires Redis Stack with Redis Query Engine and RedisJSON; supports TTL/indexes |
 
-`JdbcChatMemoryRepository` cũng là repository tích hợp, nhưng sử dụng cơ sở dữ liệu **quan hệ** nên không thuộc nhóm NoSQL trong bảng.
+`JdbcChatMemoryRepository` is also a built-in repository, but uses a **relational** database and therefore is not in the NoSQL group above.
 
-### 4.1. MongoDB: lựa chọn dễ hình dung cho dữ liệu hội thoại
+### 4.1. MongoDB: an intuitive option for conversational data
 
-MongoDB lưu dữ liệu dạng document. Trong Spring AI, có thể dùng starter để tạo `MongoChatMemoryRepository` tự động hoặc dùng builder với `MongoTemplate`:
+MongoDB stores data as documents. In Spring AI, you can use the starter to auto-configure `MongoChatMemoryRepository` or use the builder with `MongoTemplate`:
 
 ~~~java
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 import org.springframework.ai.chat.memory.repository.mongo.MongoChatMemoryRepository;
 import org.springframework.data.mongodb.core.MongoTemplate;
 
-// mongoTemplate do Spring Data MongoDB cấu hình và cung cấp.
+// mongoTemplate is configured and provided by Spring Data MongoDB.
 ChatMemoryRepository repository = MongoChatMemoryRepository.builder()
     .mongoTemplate(mongoTemplate)
     .build();
 ~~~
 
-Đoạn này minh họa API tạo repository; trong Spring Boot, bạn sẽ dùng nó trong một method `@Bean` hoặc chỉ nhận bean do starter tự cấu hình. Không nên đăng ký hai bean repository mà không chủ động chọn bean nào được sử dụng.
+This snippet illustrates the repository creation API; in Spring Boot, you place it in a `@Bean` method or simply inject the starter's auto-configured bean. Avoid registering two repository beans without intentionally selecting which one is active.
 
-Để lưu lâu dài, cần quy định kết nối, index, TTL và backup. Dữ liệu trong MongoDB khác với transcript hiển thị ở UI nếu `ChatMemory` đã giới hạn cửa sổ.
+For long-term persistence, define connection settings, indexes, TTL, and backups. Data in MongoDB differs from the transcript shown in the UI if `ChatMemory` applies a window limit.
 
-### 4.2. Cassandra: dữ liệu phân tán và TTL
+### 4.2. Cassandra: distributed data and TTL
 
-`CassandraChatMemoryRepository` thích hợp khi hệ thống đã vận hành Cassandra và muốn dùng khả năng phân tán, khả dụng hoặc TTL của Cassandra. Cần xác định keyspace, bảng, kiểu dữ liệu và thời hạn giữ message.
+`CassandraChatMemoryRepository` fits systems already operating Cassandra that want to leverage Cassandra's distribution, availability, or TTL. You must define the keyspace, table, data types, and message retention period.
 
-Việc đặt TTL là một chính sách **lưu trữ**, không phải một chức năng tự động tóm tắt lịch sử. Khi message hết hạn, yêu cầu sau không thể dựa vào message đã bị xóa để tạo ngữ cảnh.
+Setting a TTL is a **storage retention** policy, not an automatic history summarization feature. Once messages expire, subsequent requests cannot rely on those deleted messages for context.
 
-### 4.3. Neo4j: lưu thông điệp trong graph
+### 4.3. Neo4j: storing messages in a graph
 
-`Neo4jChatMemoryRepository` dùng node và relationship để biểu diễn hội thoại. Đây là lựa chọn phù hợp nếu ứng dụng đã dùng Neo4j và muốn quản lý hội thoại trong cùng nền tảng. Các node/label, chỉ mục conversation ID và thứ tự message phải được cấu hình đúng.
+`Neo4jChatMemoryRepository` uses nodes and relationships to represent conversations. It is a good fit if the application already runs Neo4j and wants to manage conversations on the same platform. Node labels, conversation ID indexes, and message ordering must be properly configured.
 
-Có graph database **không có nghĩa** Spring AI tự tìm quan hệ ngữ nghĩa, tự tạo entity hay tự xây knowledge graph từ hội thoại. Repository vẫn chủ yếu đọc/ghi message theo contract.
+Having a graph database **does not mean** Spring AI automatically extracts semantic relationships, creates entities, or builds a knowledge graph from conversations. The repository primarily reads and writes messages per its contract.
 
-### 4.4. Redis Stack: truy xuất nhanh và thời hạn sống
+### 4.4. Redis Stack: fast access and time-to-live
 
-`RedisChatMemoryRepository` sử dụng Redis Stack với RedisJSON và Redis Query Engine, hỗ trợ TTL và có thể cung cấp khả năng truy vấn nâng cao. Nếu sử dụng Redis chỉ như cache tạm, cần xác định chiến lược hết hạn, lưu bền và khôi phục phù hợp với yêu cầu thực tế.
+`RedisChatMemoryRepository` uses Redis Stack with RedisJSON and Redis Query Engine, supporting TTL and optional advanced query capabilities. If using Redis purely as a transient cache, define expiration, persistence, and recovery strategies aligned with real requirements.
 
-**Không đánh đồng Redis Stack chat repository với bất kỳ Redis instance tối giản nào.** Một số tính năng của repository yêu cầu các module/index mà Redis server đích phải có.
+**Do not equate the Redis Stack chat repository with any barebones Redis instance.** Several repository features require modules and indexes that the target Redis server must support.
 
-### 4.5. Giới hạn hỗ trợ loại thông điệp
+### 4.5. Message type support limitations
 
-Một điểm dễ bỏ qua: ở nhánh ChatMemoryRepository truyền thống, các triển khai như **MongoDB, Cassandra và JDBC** được tài liệu Spring AI 2.1 cảnh báo có thể **loại bỏ âm thầm** `AssistantMessage` chứa tool call và `ToolResponseMessage` khi lưu. Vì vậy, không chỉ kiểm tra lưu/đọc văn bản USER/ASSISTANT; nếu trợ lý dùng công cụ, phải kiểm tra round-trip với chính các loại message thực tế.
+An easily overlooked point: in the legacy `ChatMemoryRepository` line, Spring AI 2.1 docs warn that implementations such as **MongoDB, Cassandra, and JDBC** may **silently drop** `AssistantMessage` instances containing tool calls and `ToolResponseMessage` instances during save. Therefore, do not test only USER/ASSISTANT text round-trips; if your assistant uses tools, test round-trips with the actual message types used.
 
-Ở nhánh Session Memory, JDBC session repository được tài liệu khuyến nghị cho trường hợp cần lưu đầy đủ các loại thông điệp. Khả năng của những backend khác, nhất là extension bên ngoài, cần xác minh từ tài liệu và thử nghiệm; không suy ra chúng giống nhau chỉ vì cùng triển khai một interface.
+In the Session Memory line, docs recommend the JDBC session repository when full support for all message types is required. Capabilities of other backends, especially external extensions, must be verified from their documentation and hands-on tests; never assume identical behavior merely because they implement the same interface.
 
-## 5. Cosmos DB: tương thích API nhưng phân phối độc lập
+## 5. Cosmos DB: API-Compatible but Independently Distributed
 
-### 5.1. Repository này thuộc dự án nào?
+### 5.1. Which project owns this repository?
 
-Ở Spring AI 2.x, `CosmosDBChatMemoryRepository` được phân phối qua **Spring AI Azure Cosmos DB** do **Azure Cosmos DB team** duy trì. Nó hỗ trợ **Azure Cosmos DB for NoSQL** và thực hiện contract `ChatMemoryRepository` của Spring AI để lưu và đọc message theo conversation ID.
+In Spring AI 2.x, `CosmosDBChatMemoryRepository` is distributed through **Spring AI Azure Cosmos DB**, maintained by the **Azure Cosmos DB team**. It supports **Azure Cosmos DB for NoSQL** and implements Spring AI's `ChatMemoryRepository` contract to store and read messages by conversation ID.
 
-Vì vậy, hai ý sau có thể đồng thời đúng:
+Consequently, both of the following statements can be true simultaneously:
 
-- `CosmosDBChatMemoryRepository` **tương thích kiến trúc ChatMemory của Spring AI** trong ma trận phiên bản được extension hỗ trợ.
-- Mã phát hành và dependency hiện tại của nó **thuộc một dự án bên ngoài** Spring AI, dù tài liệu Spring AI dẫn đường tới dự án này.
+- `CosmosDBChatMemoryRepository` **is compatible with Spring AI's ChatMemory architecture** within the version matrix supported by the extension.
+- Its current release code and dependency **belong to an external project** outside Spring AI, even though Spring AI documentation links to it.
 
-Điều này quan trọng khi kiểm tra lỗi: lỗi ở tầng `ChatMemory`/Advisor và lỗi ở Cosmos SDK, cách phân vùng, xác thực hay auto-configuration có thể cần theo dõi hai nguồn tài liệu và hai nhóm duy trì khác nhau.
+This matters when troubleshooting: bugs in the `ChatMemory`/Advisor layer versus issues in the Cosmos SDK, partitioning, authentication, or auto-configuration may require consulting two documentation sources and two maintainer teams.
 
-### 5.2. Chat Memory và Vector Store của Cosmos DB là hai mô-đun khác nhau
+### 5.2. Cosmos DB Chat Memory and Vector Store are two distinct modules
 
-Dự án Cosmos DB có các module riêng cho:
+The Cosmos DB project provides separate modules for:
 
-| Chức năng | Cách sử dụng |
+| Feature | Usage |
 |---|---|
-| **Chat Memory Repository** | Lưu/đọc chuỗi Message theo conversation ID để phục vụ ngữ cảnh hội thoại |
-| **Vector Store** | Lưu embedding của `Document` và truy vấn tương đồng để tìm thông tin liên quan |
-| **Auto-configuration cho Chat Memory** | Tạo repository bean theo thuộc tính Spring Boot |
-| **Auto-configuration cho Vector Store** | Cấu hình kết nối và vector store theo các thuộc tính riêng |
+| **Chat Memory Repository** | Stores/reads `Message` sequences by conversation ID for conversational context |
+| **Vector Store** | Stores `Document` embeddings and runs similarity search for relevant information |
+| **Chat Memory Auto-Configuration** | Creates the repository bean from Spring Boot properties |
+| **Vector Store Auto-Configuration** | Configures connections and the vector store via its own properties |
 
-**Cài Chat Memory module không tự động tạo Vector Store hoặc embedding**. Nếu ứng dụng cần bộ nhớ ngữ nghĩa, phải thiết kế khâu lưu/tìm vector, quyền truy cập và cách đưa dữ liệu truy xuất vào prompt.
+**Installing the Chat Memory module does not automatically create a Vector Store or embeddings.** If your application needs semantic memory, you must explicitly design vector storage/search, access control, and prompt injection of retrieved results.
 
-### 5.3. Cách phân vùng dữ liệu
+### 5.3. How data is partitioned
 
-Tài liệu extension sử dụng đường dẫn **`/conversationId`** làm partition key mặc định cho container chat memory. Thiết kế này giúp gom dữ liệu theo cuộc trò chuyện và thuận tiện cho các thao tác theo ID.
+The extension documentation uses **`/conversationId`** as the default partition key path for the chat memory container. This design groups data by conversation and optimizes per-ID operations.
 
-Nhưng **partition key không thay thế cơ chế phân quyền ở tầng ứng dụng**. Người dùng A không nên được phép gửi một conversation ID của B để đọc thông điệp của B. Với hệ thống nhiều tenant, cần chủ động quản lý quyền truy cập, tính duy nhất của ID và xem xét chiến lược partition nếu số lượng hoặc phân bố cuộc trò chuyện thay đổi nhiều.
+However, **a partition key does not replace application-layer authorization**. User A must never be allowed to pass User B's conversation ID and read User B's messages. In multi-tenant systems, actively enforce access control, ensure ID uniqueness, and review partitioning strategy if conversation volume or skew changes significantly.
 
-## 6. Thực hành 1: repository tích hợp qua MongoDB starter
+## 6. Lab 1: Built-In Repository via MongoDB Starter
 
-Ví dụ này dành cho dự án **Spring AI dòng có ChatMemoryRepository 1.x/2.x**, dùng Spring Boot và một MongoDB khả dụng. Đừng kết hợp cả MongoDB và Cosmos DB repository starter trong cùng ví dụ nếu chưa cấu hình chọn bean rõ ràng.
+This example targets **Spring AI 1.x/2.x lines supporting `ChatMemoryRepository`**, using Spring Boot and an accessible MongoDB instance. Do not include both MongoDB and Cosmos DB repository starters in the same demo without explicit bean selection.
 
-### 6.1. Dependency Maven
+### 6.1. Maven dependency
 
-Khi đã dùng Spring AI BOM phù hợp với Spring Boot, thêm:
+When using a Spring AI BOM matching Spring Boot, add:
 
 ~~~xml
 <dependency>
@@ -169,11 +169,11 @@ Khi đã dùng Spring AI BOM phù hợp với Spring Boot, thêm:
 </dependency>
 ~~~
 
-Starter này cung cấp tích hợp `MongoChatMemoryRepository` trong hệ Spring AI. Bạn vẫn cần thiết lập kết nối MongoDB, thông tin xác thực và các quyền cần thiết cho môi trường cụ thể.
+This starter provides `MongoChatMemoryRepository` integration within Spring AI. You still need to configure the MongoDB connection, credentials, and environment-specific permissions.
 
-### 6.2. Dùng repository qua giao diện chung
+### 6.2. Using the repository via the shared interface
 
-Sau khi Spring tạo bean, code ứng dụng có thể chỉ phụ thuộc `ChatMemoryRepository`:
+Once Spring creates the bean, application code can depend solely on `ChatMemoryRepository`:
 
 ~~~java
 import java.util.List;
@@ -194,8 +194,8 @@ public class StoredConversationService {
 
     public void writeExample() {
         repository.saveAll("study-session-001", List.of(
-            new UserMessage("Tôi muốn học về Spring AI."),
-            new AssistantMessage("Ta sẽ bắt đầu từ ChatMemory.")
+            new UserMessage("I want to learn about Spring AI."),
+            new AssistantMessage("We will start with ChatMemory.")
         ));
     }
 
@@ -205,17 +205,17 @@ public class StoredConversationService {
 }
 ~~~
 
-Gọi `writeExample()` một lần, sau đó `readExample()`. Kỳ vọng nhận danh sách hai message theo thứ tự đã ghi. Sau khi khởi động lại ứng dụng, nếu vẫn kết nối cùng database và dữ liệu chưa bị xóa/hết hạn, `readExample()` có thể lấy lại hai message.
+Call `writeExample()` once, then `readExample()`. You should receive a list of two messages in the written order. After restarting the application, if connected to the same database and data has not been deleted or expired, `readExample()` can still retrieve both messages.
 
-**Nhớ rằng `saveAll` ghi thay thế danh sách hiện tại**, không phải phương thức thêm một message vào cuối. Khi cần quản lý cửa sổ và nối lịch sử, sử dụng `ChatMemory.add(...)` theo đúng chính sách của `ChatMemory`.
+**Remember that `saveAll` replaces the current list**, rather than appending a single message to the end. To manage windows and append history, use `ChatMemory.add(...)` according to your `ChatMemory` policy.
 
-## 7. Thực hành 2: repository bên ngoài qua Azure Cosmos DB
+## 7. Lab 2: External Repository via Azure Cosmos DB
 
-Các bước dưới đây dựa trên tài liệu **Azure Cosmos DB extension v1.0.0**. Đây là ví dụ tách biệt với bài MongoDB ở trên; chọn một repository để cấu hình cho ứng dụng demo.
+The steps below are based on **Azure Cosmos DB extension v1.0.0** documentation. This is separate from the MongoDB lab above; choose one repository to configure for the demo application.
 
-### 7.1. Dependency Maven do Azure Cosmos DB team phát hành
+### 7.1. Maven dependency published by the Azure Cosmos DB team
 
-Để sử dụng **auto-configuration** dành riêng cho Cosmos DB chat memory:
+To use dedicated **auto-configuration** for Cosmos DB chat memory:
 
 ~~~xml
 <dependency>
@@ -225,13 +225,13 @@ Các bước dưới đây dựa trên tài liệu **Azure Cosmos DB extension v
 </dependency>
 ~~~
 
-Module trên kéo theo module triển khai `spring-ai-model-chat-memory-repository-cosmos-db` của cùng dự án. Nếu cấu hình thủ công thay cho auto-configuration, có thể dùng trực tiếp module triển khai. **Không dùng lại groupId `org.springframework.ai` cho dependency Cosmos DB hiện hành.**
+This module transitively pulls in `spring-ai-model-chat-memory-repository-cosmos-db` from the same project. If configuring manually instead of using auto-configuration, you can depend directly on the implementation module. **Do not reuse groupId `org.springframework.ai` for current Cosmos DB dependencies.**
 
-Giá trị `1.0.0` ở đây là phiên bản đã được tài liệu external công bố, **không có nghĩa nó trùng phiên bản Spring AI**. Kiểm tra yêu cầu Java, Spring Boot, Spring AI và thông báo phát hành của extension trước khi ứng dụng thực tế được triển khai.
+The value `1.0.0` here is the version published in the external documentation; **it does not mean it matches your Spring AI version**. Check Java, Spring Boot, Spring AI requirements, and the extension's release notes before deploying to production.
 
-### 7.2. Cấu hình Spring Boot
+### 7.2. Spring Boot configuration
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 spring:
@@ -247,27 +247,27 @@ spring:
             partition-key-path: /conversationId
 ~~~
 
-`COSMOS_ENDPOINT` là địa chỉ dịch vụ được cung cấp qua biến môi trường, ví dụ endpoint của Cosmos DB account trong Azure. Theo tài liệu extension, khi **không cấu hình `key`**, auto-configuration sử dụng **DefaultAzureCredential**; bạn cần chuẩn bị Azure Identity và quyền tương ứng.
+`COSMOS_ENDPOINT` is the service address supplied via an environment variable, such as your Azure Cosmos DB account endpoint. According to extension documentation, when **`key` is not configured**, auto-configuration uses **`DefaultAzureCredential`**; prepare Azure Identity and appropriate RBAC permissions accordingly.
 
-Đối với môi trường học tập cần kết nối bằng key, extension cũng cung cấp thuộc tính `spring.ai.chat.memory.repository.cosmosdb.key`. Đừng ghi key thật trong repository, tài liệu công khai hoặc log; hãy dùng secret manager hoặc biến môi trường phù hợp.
+For learning environments needing key-based auth, the extension also provides `spring.ai.chat.memory.repository.cosmosdb.key`. Never commit real keys to repositories, public docs, or logs; use a secret manager or environment variables.
 
-Tài liệu extension cho biết auto-configuration có khả năng tạo database/container nếu chúng chưa tồn tại. Khả năng này còn phụ thuộc quyền của danh tính kết nối. Trong production, cân nhắc quản lý tài nguyên và quyền tạo/xóa bằng hạ tầng triển khai riêng.
+The extension documentation notes that auto-configuration can create the database/container if they do not yet exist. This depends on the permissions of the connecting identity. In production, consider provisioning resources and create/delete permissions via dedicated infrastructure-as-code pipelines.
 
-### 7.3. Inject repository và kiểm tra
+### 7.3. Injecting the repository and verifying
 
-Với dependency, cấu hình và quyền truy cập hợp lệ, Spring Boot có thể tạo bean `CosmosDBChatMemoryRepository`. Lớp `StoredConversationService` ở phần MongoDB tiếp tục sử dụng được **không đổi các lệnh `saveAll`/`findByConversationId`**, vì nó chỉ phụ thuộc `ChatMemoryRepository`.
+With valid dependencies, configuration, and access permissions, Spring Boot creates a `CosmosDBChatMemoryRepository` bean. The `StoredConversationService` class from the MongoDB section continues working **without changing its `saveAll`/`findByConversationId` calls**, because it depends only on `ChatMemoryRepository`.
 
-Điểm khác biệt nằm ở **dependency, auto-configuration, credential và nơi lưu**, không nằm ở hợp đồng đọc/ghi cơ bản mà service sử dụng.
+The difference lies in **dependencies, auto-configuration, credentials, and storage target**, not in the core read/write contract used by the service.
 
-Khi chuyển backend, hãy chạy lại thao tác ghi/đọc và kiểm tra đối tượng bean thực sự được inject. Cần kiểm tra đặc biệt nếu dự án có nhiều bean cùng kiểu `ChatMemoryRepository`; Spring không thể tự quyết định ý định nghiệp vụ của bạn trong mọi cấu hình.
+When switching backends, re-run read/write checks and inspect the actual bean instance injected. Take extra care if the project has multiple `ChatMemoryRepository` beans; Spring cannot infer your business intent automatically in ambiguous setups.
 
-### 7.4. Cấu hình thủ công khi không dùng auto-configuration
+### 7.4. Manual configuration without auto-configuration
 
-Extension cũng cung cấp ví dụ tạo `CosmosDBChatMemoryRepository` bằng client Azure Cosmos DB và cấu hình riêng:
+The extension also provides an example creating `CosmosDBChatMemoryRepository` from an Azure Cosmos DB client and explicit config:
 
 ~~~java
-// Các lớp thuộc extension và Azure SDK cần có dependency tương ứng.
-// Đoạn dưới minh họa cách khởi tạo trong mã cấu hình Java.
+// Classes belong to the extension and Azure SDK and require corresponding dependencies.
+// The snippet below illustrates initialization in Java configuration code.
 CosmosAsyncClient client = new CosmosClientBuilder()
     .endpoint(cosmosEndpoint)
     .credential(new DefaultAzureCredentialBuilder().build())
@@ -283,7 +283,7 @@ ChatMemoryRepository repository = CosmosDBChatMemoryRepository.create(
 );
 ~~~
 
-Các import chính theo tài liệu extension:
+Key imports per the extension docs:
 
 ~~~java
 import com.azure.cosmos.CosmosAsyncClient;
@@ -294,13 +294,13 @@ import com.azure.spring.ai.chat.memory.repository.cosmosdb.CosmosDBChatMemoryRep
 import org.springframework.ai.chat.memory.ChatMemoryRepository;
 ~~~
 
-`cosmosEndpoint` là biến nhận endpoint từ cấu hình của ứng dụng; không phải một hằng cố định của Spring AI. Đoạn code minh họa chỉ hợp lệ khi SDK và extension tương thích, ứng dụng có quyền truy cập Cosmos DB và quản lý vòng đời client đúng cách.
+`cosmosEndpoint` is a variable receiving the endpoint from application configuration; it is not a hardcoded Spring AI constant. This illustrative code is valid only when the SDK and extension are compatible, the application has Cosmos DB permissions, and client lifecycle is properly managed.
 
-Nếu đang dùng starter auto-configuration, **không cần** thêm đoạn cấu hình thủ công này.
+If you are using the auto-configuration starter, **do not** add this manual configuration block.
 
-## 8. Cùng một ChatMemory và Advisor cho các repository tương thích
+## 8. Same ChatMemory and Advisor Across Compatible Repositories
 
-Với interface chung, tầng quản lý ngữ cảnh có thể độc lập với công nghệ lưu trữ:
+With a shared interface, the context management layer remains independent of storage technology:
 
 ~~~java
 import org.springframework.ai.chat.client.ChatClient;
@@ -334,157 +334,156 @@ public class ConversationMemoryConfiguration {
 }
 ~~~
 
-Ví dụ gọi:
+Invocation example:
 
 ~~~java
 String conversationId = "user-42:study-session-001";
 
 chatClient.prompt()
-    .user("Tôi muốn học Spring Boot theo lịch 30 phút mỗi ngày.")
+    .user("I want to study Spring Boot on a 30-minute daily schedule.")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 
 String answer = chatClient.prompt()
-    .user("Mỗi ngày tôi định học bao nhiêu phút?")
+    .user("How many minutes per day did I plan to study?")
     .advisors(a -> a.param(ChatMemory.CONVERSATION_ID, conversationId))
     .call()
     .content();
 ~~~
 
-Hai lời gọi dùng cùng ID để truy xuất cùng lịch sử. `MessageChatMemoryAdvisor` chỉ làm việc qua `ChatMemory`, còn `ChatMemory` dùng repository được inject: MongoDB hoặc Cosmos DB tùy cấu hình đã chọn.
+Both calls use the same ID to retrieve the same history. `MessageChatMemoryAdvisor` interacts only with `ChatMemory`, and `ChatMemory` delegates to whichever repository bean is injected: MongoDB or Cosmos DB depending on your chosen configuration.
 
-**Lưu ý:** Mẫu `ChatMemory`/`MessageChatMemoryAdvisor` ở đây minh họa API truyền thống đang được dùng trong module học. Trên Spring AI 2.1+ cần tính đến việc các API này đã deprecated và xem xét thiết kế mới trên **Session Memory**.
+**Note:** the `ChatMemory`/`MessageChatMemoryAdvisor` pattern here illustrates the legacy API covered in this learning module. On Spring AI 2.1+, account for the deprecation of these APIs and consider **Session Memory** for new designs.
 
-Chỉ có repository không làm ChatClient tự nhớ; nếu không gắn Advisor hoặc không cung cấp conversation ID đúng, lịch sử có thể không được đưa vào lời gọi mô hình.
+Having a repository alone does not make `ChatClient` remember automatically; without attaching the Advisor or passing the right conversation ID, history will not be included in the model call.
 
-## 9. Kiểm tra hợp đồng thay vì chỉ kiểm tra khởi động thành công
+## 9. Verifying the Contract Instead of Just Boot Success
 
-Một extension tương thích trên giấy tờ vẫn cần được kiểm chứng trên backend thực tế.
+An extension that looks compatible on paper still must be verified against the real backend.
 
-### 9.1. Kịch bản đọc/ghi tối thiểu
+### 9.1. Minimal read/write scenario
 
-Dùng `ChatMemoryRepository repository` đã inject và thử:
+Using the injected `ChatMemoryRepository repository`, test:
 
 ~~~java
 String a = "tenantA:conversation-101";
 String b = "tenantB:conversation-202";
 
 repository.saveAll(a, List.of(
-    new UserMessage("Tôi học vào thứ Hai."),
-    new AssistantMessage("Tôi đã ghi nhận thứ Hai.")
+    new UserMessage("I study on Monday."),
+    new AssistantMessage("I have noted Monday.")
 ));
 
 repository.saveAll(b, List.of(
-    new UserMessage("Tôi học vào thứ Sáu.")
+    new UserMessage("I study on Friday.")
 ));
 
 List<Message> messagesA = repository.findByConversationId(a);
 List<Message> messagesB = repository.findByConversationId(b);
 
-System.out.println(messagesA.size()); // Kỳ vọng: 2
-System.out.println(messagesB.size()); // Kỳ vọng: 1
+System.out.println(messagesA.size()); // Expected: 2
+System.out.println(messagesB.size()); // Expected: 1
 
 repository.deleteByConversationId(a);
 System.out.println(repository.findByConversationId(a).isEmpty()); // true
 ~~~
 
-Để xác nhận **lưu bền**, hãy khởi động lại ứng dụng sau khi ghi và trước khi xóa, dùng lại cùng database/container và ID. Trường hợp repository có TTL hoặc quy tắc tự xóa, phải ghi nhận điều kiện này trong kết quả.
+To confirm **durability**, restart the application after writing and before deleting, reconnecting to the same database/container and ID. If the repository uses TTL or auto-expiration rules, record those conditions in your verification results.
 
-### 9.2. Những phép kiểm tra quan trọng
+### 9.2. Essential verification checks
 
-| Kiểm tra | Tại sao cần? |
+| Check | Why is it needed? |
 |---|---|
-| CRUD theo conversation ID | Xác minh đúng contract `saveAll`, `findByConversationId`, `deleteByConversationId` |
-| Giữ đúng thứ tự message | Mô hình cần ngữ cảnh từ cũ tới mới |
-| Không trộn A/B | Ngăn rò rỉ dữ liệu giữa cuộc trò chuyện |
-| Đọc được sau restart | Xác minh kho lưu bền vững thay vì RAM |
-| Lưu và đọc thông điệp có metadata/tool call/media | Phát hiện loại message bị lược hoặc biến đổi khi tuần tự hóa |
-| Xử lý nhiều request cùng ID | Phát hiện ghi đè, mất cập nhật hoặc trùng lặp |
-| Quyền đọc và xóa ở tenant khác | Phát hiện thiếu kiểm tra phân quyền |
-| Theo dõi RU/latency/index/TTL | Đánh giá tải, chi phí và chính sách lưu trữ |
+| CRUD by conversation ID | Verify `saveAll`, `findByConversationId`, and `deleteByConversationId` contract |
+| Message order preservation | The model needs context ordered from oldest to newest |
+| No cross-contamination between A and B | Prevent data leakage across conversations |
+| Readable after restart | Confirm durable persistence rather than RAM |
+| Save/read messages with metadata/tool calls/media | Detect message types stripped or altered during serialization |
+| Handle concurrent requests for the same ID | Detect overwrites, lost updates, or duplicates |
+| Read/delete permissions across tenants | Catch missing authorization checks |
+| Monitor RUs/latency/indexes/TTL | Evaluate load, cost, and retention policies |
 
-**Không suy luận "hỗ trợ mọi loại message" từ việc đọc được hai message văn bản đơn giản.** Đây là một kiểm tra nền tảng; các luồng tool calling và dữ liệu đa phương thức cần được kiểm chứng riêng.
+**Do not infer "supports all message types" from successfully reading back two plain text messages.** That is only a baseline check; tool-calling flows and multimodal payloads must be tested separately.
 
-## 10. Những lỗi chọn repository thường gặp
+## 10. Common Repository Selection Mistakes
 
-### 10.1. Chỉ thấy tên trong tài liệu rồi dùng nhầm dependency
+### 10.1. Seeing a name in docs and grabbing the wrong dependency
 
-Sai lầm: giả định Cosmos DB vẫn thuộc `org.springframework.ai` trên Spring AI 2.x. Hướng xử lý: xem **upgrade notes** và tài liệu extension của nhà duy trì, sau đó kiểm tra Maven coordinates và ma trận phiên bản.
+Mistake: assuming Cosmos DB still lives under `org.springframework.ai` in Spring AI 2.x. Remedy: read the **upgrade notes** and the maintainer's extension docs, then verify Maven coordinates and the version matrix.
 
-### 10.2. Cho rằng external extension không có auto-configuration
+### 10.2. Assuming external extensions lack auto-configuration
 
-Sai lầm: tự viết cấu hình client và bean ngay cả khi đã cài module auto-configuration của Azure Cosmos DB. Hướng xử lý: chọn một cách rõ ràng, xác minh bean nào được tạo và tránh xung đột nhiều bean repository.
+Mistake: manually wiring clients and beans even after installing the Azure Cosmos DB auto-configuration module. Remedy: choose one clear setup path, verify which bean is created, and avoid conflicting repository beans.
 
-### 10.3. Cho rằng cùng interface thì mọi hành vi giống hệt nhau
+### 10.3. Assuming the same interface means identical behavior
 
-Contract của `ChatMemoryRepository` chỉ mô tả thao tác cơ bản. TTL, serialization, thứ tự lưu, khả năng round-trip message có tool call, tự tạo schema/container, giới hạn truy vấn và xử lý cạnh tranh có thể khác. Hướng xử lý: chạy bộ kịch bản nghiệp vụ trên đúng backend và phiên bản.
+The `ChatMemoryRepository` contract only defines basic operations. TTL, serialization, ordering, tool-call round-trip fidelity, auto-schema/container creation, query limits, and concurrency handling can differ. Remedy: run your business test suite against the exact backend and version.
 
-### 10.4. Đánh đồng kho hội thoại với bộ nhớ ngữ nghĩa
+### 10.4. Equating a conversation store with semantic memory
 
-`ChatMemoryRepository` phục vụ thao tác trên message theo conversation ID. `VectorStore` tìm các đoạn liên quan bằng embedding. Việc dùng một dịch vụ dữ liệu như Cosmos DB cho cả hai tính năng không làm chúng tự chia sẻ lịch sử, embedding hoặc quyền truy cập. Hướng xử lý: thiết kế pipeline lưu/tìm ngữ nghĩa một cách tường minh.
+`ChatMemoryRepository` operates on messages by conversation ID. `VectorStore` searches relevant passages using embeddings. Using one data service like Cosmos DB for both features does not make them automatically share history, embeddings, or permissions. Remedy: design semantic storage/retrieval pipelines explicitly.
 
-### 10.5. Trông đợi repository lưu đầy đủ tất cả lượt
+### 10.5. Expecting the repository to store all turns indefinitely
 
-`MessageWindowChatMemory` có thể loại bỏ các message cũ để giữ giới hạn ngữ cảnh. Repository NoSQL lưu những gì chính sách bộ nhớ ghi lại; nó không tự phục hồi những message đã bị loại. Hướng xử lý: nếu yêu cầu lưu transcript đầy đủ, thiết kế kho dữ liệu phục vụ lịch sử/audit riêng, có kiểm soát lưu/xóa.
+`MessageWindowChatMemory` can evict older messages to enforce context bounds. The NoSQL repository stores whatever the memory policy writes; it cannot recover dropped messages by itself. Remedy: if full transcripts are required, design a dedicated history/audit store with explicit retention/deletion controls.
 
-### 10.6. Dùng conversation ID như cơ chế bảo mật
+### 10.6. Treating conversation ID as a security boundary
 
-Có phân vùng bằng `/conversationId` hoặc đặt ID khó đoán vẫn không đủ để xác thực người dùng. Hướng xử lý: ràng buộc conversation ID với user/tenant phía máy chủ, kiểm tra quyền **trước** khi thao tác repository, mã hóa/giới hạn secret, tránh log nội dung nhạy cảm.
+Partitioning by `/conversationId` or using hard-to-guess IDs is insufficient to authenticate users. Remedy: bind conversation IDs to server-side user/tenant identity, enforce authorization **before** invoking repository methods, encrypt/protect secrets, and avoid logging sensitive payloads.
 
-## 11. Cân nhắc vận hành: nhất quán, quyền riêng tư và chi phí
+## 11. Operational Considerations: Consistency, Privacy, and Cost
 
-**Tính nhất quán:** hội thoại có thể được ghi từ nhiều instance ứng dụng. Nếu hai request cùng đọc lịch sử cũ rồi ghi thay thế, một bản ghi cập nhật có thể bị mất. Cần đánh giá semantics của `saveAll`, transaction/concurrency, retries và thứ tự message ở backend đã chọn. Cũng cần cập nhật dữ kiện đã thay đổi thay vì cho mô hình dùng đồng thời thông tin cũ và mới trái ngược.
+**Consistency:** conversations may be written across multiple application instances. If two requests read the same old history and write replacements, one update can be lost. Evaluate `saveAll` semantics, transactions/concurrency, retries, and message ordering on your chosen backend. Also update changed facts rather than leaving conflicting old and new information in model context.
 
-**Quyền riêng tư:** repository có thể chứa thông tin cá nhân hoặc nội dung nội bộ. Cần giới hạn quyền database, tách tenant, quản lý secret, audit thao tác đọc/xóa, đặt thời gian lưu phù hợp và lưu ý bản sao trong cache, backup, log hoặc Vector Store. Với Cosmos DB, Azure Identity/managed identity thường phù hợp hơn đưa key cố định vào cấu hình nguồn.
+**Privacy:** repositories can hold personal data or internal content. Restrict database permissions, isolate tenants, manage secrets, audit read/delete actions, set appropriate retention windows, and account for copies in caches, backups, logs, or Vector Stores. For Cosmos DB, Azure Identity/managed identity is generally preferable to embedding static keys in configuration files.
 
-**Chi phí lưu trữ:** MongoDB có chi phí tài nguyên DB và index; Redis Stack cần đánh giá RAM/retention; Cassandra và Neo4j có chi phí vận hành cụm/index; Cosmos DB tính tới RU và cách phân vùng, throughput, vùng triển khai cùng chi phí lưu dữ liệu. Một lựa chọn có chi phí chấp nhận được ở demo chưa chắc phù hợp khi có nhiều tenant và hội thoại dài.
+**Storage cost:** MongoDB incurs DB resource and index costs; Redis Stack requires RAM/retention planning; Cassandra and Neo4j incur cluster/index operational overhead; Cosmos DB charges for RUs alongside partitioning, throughput, deployment regions, and data storage. An option cheap in a demo may not scale economically across many tenants and long threads.
 
-**Chi phí mô hình:** chuyển sang NoSQL không làm prompt ngắn đi. `maxMessages` giới hạn **số Message** chứ không phải token; tài liệu RAG, system prompt và message dài có thể vẫn vượt context window. Theo dõi token, độ trễ và chất lượng câu trả lời độc lập với hiệu năng repository.
+**Model cost:** moving to NoSQL does not shrink prompts. `maxMessages` limits **message count**, not tokens; RAG documents, system prompts, and long messages can still exceed the context window. Monitor tokens, latency, and answer quality independently of repository throughput.
 
-**Khả năng mở rộng:** nếu cần bộ nhớ dài hạn theo ngữ nghĩa, kết hợp một Vector Store và chiến lược truy xuất có phân quyền, thời hạn hiệu lực và nguồn dữ kiện rõ ràng. Không gửi lại toàn bộ lịch sử chỉ vì backend có thể giữ nhiều document.
+**Scalability:** if semantic long-term memory is needed, pair a Vector Store and retrieval strategy with authorization, expiration, and clear data provenance. Do not resend entire histories simply because the backend can hold many documents.
 
-## 12. Bài tập thực hành và câu hỏi kiểm tra
+## 12. Hands-On Exercises and Check Questions
 
-### Bài tập A — So sánh nguồn phát hành
+### Exercise A — Compare release origins
 
-Hãy lập bảng cho MongoDB và Cosmos DB gồm: tên Maven artifact, groupId, đơn vị bảo trì, loại dịch vụ dữ liệu, khả năng cấu hình tự động, yêu cầu phiên bản và nguồn tài liệu. Giải thích tại sao **cả hai đều có thể được auto-configure** nhưng chỉ một cái là repository tích hợp trong Spring AI 2.x.
+Build a comparison table for MongoDB and Cosmos DB covering: Maven artifact name, groupId, maintainer, data store type, auto-configuration capability, version requirements, and documentation source. Explain why **both can be auto-configured** yet only one is a built-in repository in Spring AI 2.x.
 
-### Bài tập B — Kiểm tra hợp đồng dữ liệu
+### Exercise B — Verify the data contract
 
-Trên một trong hai backend, lưu hai message cho conversation A và một message cho conversation B. Khởi động lại ứng dụng rồi kiểm tra:
+On either backend, save two messages for conversation A and one message for conversation B. Restart the application and verify:
 
-1. A còn đúng message đã lưu theo thứ tự.
-2. B không trả về message của A.
-3. Khi `saveAll(A, List.of(newMessage))`, các message cũ của A bị thay thế.
-4. Khi xóa A, truy vấn A không trả về các message đã xóa.
-5. Một người dùng không được cấp quyền cho B bị từ chối **trước** khi repository được gọi.
+1. A still contains its saved messages in order.
+2. B never returns A's messages.
+3. Calling `saveAll(A, List.of(newMessage))` replaces A's previous messages.
+4. Deleting A makes subsequent queries for A return empty.
+5. A user unauthorized for B is rejected **before** the repository is invoked.
 
-### Bài tập C — Thêm luồng ChatClient
+### Exercise C — Wire the ChatClient flow
 
-Gắn repository đã chọn vào `MessageWindowChatMemory`, đặt `maxMessages(12)` rồi cấu hình `MessageChatMemoryAdvisor` với ChatClient. Tạo cuộc trò chuyện tối thiểu hai lượt dùng cùng conversation ID và kiểm tra lịch sử. Đổi ID để bảo đảm phiên mới không nhận lịch sử của phiên trước.
+Attach the chosen repository to `MessageWindowChatMemory`, set `maxMessages(12)`, and configure `MessageChatMemoryAdvisor` on `ChatClient`. Run at least a two-turn conversation using the same conversation ID and inspect the history. Switch IDs to verify a fresh session does not inherit prior history.
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-- Vì sao một thư viện ngoài Spring AI vẫn có thể triển khai `ChatMemoryRepository`?
-- Từ phiên bản nào các module Cosmos DB được chuyển khỏi Spring AI, và hệ quả với dependency là gì?
-- Maven groupId của extension Cosmos DB hiện hành khác gì so với các starter MongoDB/Cassandra/Neo4j?
-- Nếu muốn dùng Azure Cosmos DB để truy xuất embedding, module Chat Memory có đủ không?
-- Vì sao phải kiểm tra tool call và metadata sau khi đọc lại lịch sử?
-- Partition key `/conversationId` có thay thế kiểm tra quyền sở hữu hội thoại không?
-- Khi nâng cấp lên Spring AI 2.1+, cần lưu ý thay đổi định hướng API nào?
+- Why can a library outside Spring AI still implement `ChatMemoryRepository`?
+- Starting from which version were Cosmos DB modules moved out of Spring AI, and what is the impact on dependencies?
+- How does the Maven groupId of the current Cosmos DB extension differ from the MongoDB/Cassandra/Neo4j starters?
+- If you want to use Azure Cosmos DB for embedding retrieval, is the Chat Memory module sufficient?
+- Why must tool calls and metadata be verified after reading history back?
+- Does the `/conversationId` partition key replace conversation ownership checks?
+- When upgrading to Spring AI 2.1+, which API direction changes must be accounted for?
 
-## 13. Tổng kết
+## 13. Summary
 
-Repository **tích hợp** như MongoDB, Cassandra, Neo4j và Redis là các module chat memory do dự án Spring AI phát hành; **CosmosDBChatMemoryRepository** ở Spring AI 2.x được phân phối dưới dạng **extension của Azure Cosmos DB team**. Cả hai nhóm đều có thể triển khai `ChatMemoryRepository` và được sử dụng qua cùng `ChatMemory`/Advisor trong phạm vi phiên bản tương thích.
+**Built-in** repositories such as MongoDB, Cassandra, Neo4j, and Redis are chat memory modules released by the Spring AI project; **`CosmosDBChatMemoryRepository`** in Spring AI 2.x is distributed as an **extension by the Azure Cosmos DB team**. Both groups can implement `ChatMemoryRepository` and be used through the same `ChatMemory`/Advisor abstractions within compatible version ranges.
 
-Khác biệt cần kiểm tra là **nguồn duy trì, Maven coordinates, auto-configuration, ma trận phiên bản, vận hành và khả năng lưu chính xác các loại Message**. Lưu bền vững không tự thay thế phân quyền, quản lý cửa sổ ngữ cảnh, lưu transcript đầy đủ hoặc bộ nhớ ngữ nghĩa bằng Vector Store. Với dự án mới trên Spring AI 2.1+, cần cân nhắc lộ trình chuyển từ Chat Memory truyền thống sang **Session Memory**.
+The differences to verify are **maintenance origin, Maven coordinates, auto-configuration, version matrix, operations, and exact fidelity for all `Message` types**. Durable storage does not automatically replace authorization, context window management, full transcript archiving, or semantic memory via a Vector Store. For new projects on Spring AI 2.1+, account for the transition roadmap from legacy Chat Memory to **Session Memory**.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): các repository tích hợp và trạng thái API từ 2.1.0.
-- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): việc chuyển các module Azure Cosmos DB ra dự án độc lập.
-- [Spring AI Azure Cosmos DB — Overview](https://azurecosmosdb.github.io/spring-ai/docs/index.html): nhóm duy trì, các module và yêu cầu phiên bản.
-- [Spring AI Azure Cosmos DB — Chat Memory](https://azurecosmosdb.github.io/spring-ai/docs/chat-memory.html): repository và ví dụ cấu hình thủ công.
-- [Spring AI Azure Cosmos DB — Chat Memory Auto-Configuration](https://azurecosmosdb.github.io/spring-ai/docs/chat-memory-autoconfigure.html): Maven dependency, thuộc tính cấu hình và cách xác thực.
-
+- [Spring AI Reference — Chat Memory](https://docs.spring.io/spring-ai/reference/api/chat-memory.html): built-in repositories and API status as of 2.1.0.
+- [Spring AI Reference — Upgrade Notes](https://docs.spring.io/spring-ai/reference/upgrade-notes.html): relocation of Azure Cosmos DB modules to an independent project.
+- [Spring AI Azure Cosmos DB — Overview](https://azurecosmosdb.github.io/spring-ai/docs/index.html): maintainers, modules, and version requirements.
+- [Spring AI Azure Cosmos DB — Chat Memory](https://azurecosmosdb.github.io/spring-ai/docs/chat-memory.html): repository and manual configuration examples.
+- [Spring AI Azure Cosmos DB — Chat Memory Auto-Configuration](https://azurecosmosdb.github.io/spring-ai/docs/chat-memory-autoconfigure.html): Maven dependency, configuration properties, and authentication.

@@ -1,80 +1,80 @@
-# Bind entry con sau khi tạo container trong Spring LDAP
+# Binding a Child Entry After Creating Containers in Spring LDAP
 
-Khi một ứng dụng tạo tài khoản LDAP ở DN `uid=an,ou=engineering,ou=people,dc=example,dc=org`, việc chuẩn bị đầy đủ thuộc tính của tài khoản vẫn chưa đủ. Entry cha `ou=engineering,ou=people,dc=example,dc=org` phải tồn tại, và bản thân entry cha đó cũng cần một đường dẫn hợp lệ lên đến gốc đang được quản lý. Vì vậy, nếu xây dựng cây thư mục mới, thứ tự đúng là **tạo container trước, rồi mới tạo entry con**.
+When an application creates an LDAP account at DN `uid=an,ou=engineering,ou=people,dc=example,dc=org`, preparing all attributes of the account is still not enough. The parent entry `ou=engineering,ou=people,dc=example,dc=org` must exist, and that parent entry itself needs a valid path up to the managed root. Therefore, when building a new directory tree, the proper order is **create containers first, then create child entries**.
 
-Bài học thuộc chương **Bind và tạo entry** của **SPRING_LDAP**. Ta sẽ tạo một nhánh tổ chức bằng object class `organizationalUnit`, sau đó thêm tài khoản `inetOrgPerson` bằng `LdapTemplate.bind(...)`; đồng thời phân tích cách dựng DN, ràng buộc schema, khác biệt giữa bind tạo entry và bind xác thực, xử lý lỗi khi thêm từng cấp, kiểm thử và cách tránh tạo cây dữ liệu dở dang. Kiến thức này sử dụng trực tiếp những nền tảng về DN, schema, filter, `ContextSource` và thao tác LDAP qua Spring.
+This lesson belongs to the **Binding and Creating Entries** chapter of **SPRING_LDAP**. We will create an organizational branch using the `organizationalUnit` object class, then add an `inetOrgPerson` account with `LdapTemplate.bind(...)`; at the same time, we will analyze DN construction, schema constraints, differences between binding to create entries and binding to authenticate, error handling when adding each level, testing, and how to avoid leaving partially created directory trees. This knowledge builds directly on DNs, schemas, filters, `ContextSource`, and LDAP operations in Spring.
 
-## 1. Container và entry con trong cây LDAP
+## 1. Containers and Child Entries in the LDAP Tree
 
-Trong LDAP, **container** là cách gọi một entry có thể chứa các entry con theo cấu trúc *Directory Information Tree* (DIT). Nó không phải thư mục hệ điều hành. Nhiều hệ thống sử dụng object class `organizationalUnit` cho những nhánh có RDN là `ou=...`; những hệ thống khác có thể dùng `organization`, `domain`, `container` hoặc lớp do nhà cung cấp quy định.
+In LDAP, a **container** is a term for an entry that can hold child entries in the *Directory Information Tree* (DIT) structure. It is not an operating system folder. Many systems use the `organizationalUnit` object class for branches with RDNs like `ou=...`; others may use `organization`, `domain`, `container`, or vendor-defined classes.
 
-Giả sử máy chủ đã có entry gốc `dc=example,dc=org`. Ứng dụng cần thêm nhánh `ou=people`, bên trong là `ou=engineering`, rồi tạo người dùng An:
+Suppose the server already has the root entry `dc=example,dc=org`. The application needs to add branch `ou=people`, inside it `ou=engineering`, and then create user An:
 
 ~~~text
-dc=example,dc=org                      [gốc đã tồn tại]
-└── ou=people                          [container cấp 1: tạo trước]
-    └── ou=engineering                 [container cấp 2: tạo tiếp]
-        └── uid=an                     [entry con: tạo cuối]
+dc=example,dc=org                      [existing root]
+└── ou=people                          [level-1 container: create first]
+    └── ou=engineering                 [level-2 container: create next]
+        └── uid=an                     [child entry: create last]
 ~~~
 
-Các DN đầy đủ và quan hệ cha–con:
+Full DNs and parent–child relationships:
 
-| Entry | DN đầy đủ | Parent DN |
+| Entry | Full DN | Parent DN |
 |---|---|---|
-| Gốc | `dc=example,dc=org` | Phụ thuộc cấu trúc directory hiện có |
-| Container people | `ou=people,dc=example,dc=org` | `dc=example,dc=org` |
-| Container engineering | `ou=engineering,ou=people,dc=example,dc=org` | `ou=people,dc=example,dc=org` |
-| Người dùng An | `uid=an,ou=engineering,ou=people,dc=example,dc=org` | `ou=engineering,ou=people,dc=example,dc=org` |
+| Root | `dc=example,dc=org` | Depends on existing directory structure |
+| People container | `ou=people,dc=example,dc=org` | `dc=example,dc=org` |
+| Engineering container | `ou=engineering,ou=people,dc=example,dc=org` | `ou=people,dc=example,dc=org` |
+| User An | `uid=an,ou=engineering,ou=people,dc=example,dc=org` | `ou=engineering,ou=people,dc=example,dc=org` |
 
-DN biểu diễn một chuỗi RDN từ entry hiện tại đến gốc. **RDN mới được thêm ở bên trái DN cha**: `uid=an` là tên tương đối của An trong `ou=engineering`.
+A DN represents a chain of RDNs from the current entry up to the root. **The new RDN is prepended to the left of the parent DN**: `uid=an` is An's relative name within `ou=engineering`.
 
-Thứ tự tạo hợp lệ:
+Valid creation order:
 
 ~~~mermaid
 flowchart TD
-    A["dc=example,dc=org đã tồn tại"] --> B["Add ou=people"]
+    A["dc=example,dc=org already exists"] --> B["Add ou=people"]
     B --> C["Add ou=engineering,ou=people"]
     C --> D["Add uid=an,ou=engineering,ou=people"]
-    D --> E["Lookup hoặc search để kiểm tra"]
-    B -. "Nếu thất bại" .-> X["Dừng, phân loại lỗi"]
-    C -. "Nếu thất bại" .-> X
-    D -. "Nếu thất bại" .-> X
+    D --> E["Lookup or search to verify"]
+    B -. "If failed" .-> X["Stop, classify error"]
+    C -. "If failed" .-> X
+    D -. "If failed" .-> X
 ~~~
 
-Mỗi bước **Add** tạo một entry LDAP độc lập. Server không bắt buộc tự tạo các cấp cha còn thiếu khi nhận yêu cầu tạo con.
+Each **Add** step creates an independent LDAP entry. The server is not required to automatically create missing parent levels upon receiving a child-creation request.
 
-## 2. Từ “bind” ở đây có nghĩa gì?
+## 2. What Does "bind" Mean Here?
 
-Từ **bind** dễ gây nhầm trong LDAP và JNDI vì nó được dùng ở hai ngữ cảnh khác nhau.
+The term **bind** easily causes confusion in LDAP and JNDI because it is used in two different contexts.
 
-| Thuật ngữ/API | Ý nghĩa | Thường dùng khi nào |
+| Term/API | Meaning | When typically used |
 |---|---|---|
-| **LDAP Bind request** | Xác thực hoặc thiết lập danh tính của kết nối LDAP | Kiểm tra tài khoản, thiết lập quyền để thực hiện thao tác |
-| **LDAP Add request** | Thêm một entry mới vào DIT | Tạo container, tài khoản, nhóm |
-| **`LdapTemplate.bind(dn, null, attrs)`** | API Spring LDAP tạo entry với các attribute được cung cấp | Thêm container hoặc entry con |
-| **`DirContext.createSubcontext(dn, attrs)`** | API JNDI tạo subcontext/entry | Thêm entry bằng JNDI trực tiếp |
-| **`ContextSource.getContext(principal, credentials)`** | Lấy context theo thông tin xác thực | Thao tác dưới danh tính chỉ định |
+| **LDAP Bind request** | Authenticating or establishing the identity of an LDAP connection | Verifying accounts, establishing permissions to run operations |
+| **LDAP Add request** | Adding a new entry to the DIT | Creating containers, accounts, groups |
+| **`LdapTemplate.bind(dn, null, attrs)`** | Spring LDAP API to create an entry with supplied attributes | Adding a container or child entry |
+| **`DirContext.createSubcontext(dn, attrs)`** | JNDI API to create a subcontext/entry | Adding an entry via JNDI directly |
+| **`ContextSource.getContext(principal, credentials)`** | Obtaining a context using authentication credentials | Operating under a specified identity |
 
-Ở bài này, **“bind entry con” là đặt entry mới vào cây thông qua phương thức tạo entry của Spring LDAP**, không phải đăng nhập bằng mật khẩu của entry đó.
+In this lesson, **"binding a child entry" means placing a new entry into the tree via Spring LDAP's entry-creation method**, not logging in with that entry's password.
 
-Để tạo entry, ứng dụng đã phải có một `ContextSource` cấu hình được kết nối và xác thực bằng tài khoản có quyền thêm entry ở vị trí đích. Việc thêm một entry chứa `uid` và `cn` không đồng nghĩa tài khoản đó đã có mật khẩu, được phép đăng nhập hay đã vượt qua bước xác thực người dùng.
+To create an entry, the application must already have a `ContextSource` configured to connect and authenticate using an account with permission to add entries at the target location. Adding an entry containing `uid` and `cn` does not mean that account has a password, is enabled for login, or has passed user authentication.
 
-## 3. Điều kiện cần trước khi tạo entry con
+## 3. Prerequisites Before Creating a Child Entry
 
-Cần kiểm tra ít nhất bốn nhóm điều kiện:
+At least four groups of conditions must be checked:
 
-1. **DN cha tồn tại**: entry gốc và mọi container trung gian phải đã có trong DIT.
-2. **Schema hợp lệ**: mỗi entry có `objectClass` phù hợp, chứa các attribute bắt buộc, có RDN và giá trị đúng định nghĩa schema.
-3. **Quyền ghi**: tài khoản được dùng bởi `ContextSource` đủ quyền thêm entry dưới parent tương ứng; quyền có thể khác nhau ở từng nhánh.
-4. **DN đích chưa bị chiếm**: không thể dùng LDAP Add để ghi đè entry có cùng DN; cần quyết định cách xử lý khi entry đã tồn tại.
+1. **Parent DN exists**: the root entry and all intermediate containers must already exist in the DIT.
+2. **Valid schema**: each entry has an appropriate `objectClass`, includes required attributes, and has a schema-compliant RDN and values.
+3. **Write permission**: the account used by `ContextSource` has sufficient privileges to add entries under the corresponding parent; permissions can vary by branch.
+4. **Target DN is unoccupied**: LDAP Add cannot overwrite an entry at the same DN; decide how to handle cases where the entry already exists.
 
-Ví dụ entry `organizationalUnit` thường cần attribute `ou`. Với tài khoản `inetOrgPerson` kế thừa `person`, các attribute `cn` và `sn` là bắt buộc theo schema chuẩn; trong trường hợp chọn RDN `uid=an`, entry cũng phải có giá trị `uid: an` tương ứng. Những attribute khác như `mail` có thể là tùy chọn.
+For example, an `organizationalUnit` entry normally requires the `ou` attribute. For an `inetOrgPerson` account inheriting from `person`, `cn` and `sn` are required under the standard schema; when choosing RDN `uid=an`, the entry must also have a matching `uid: an` value. Other attributes such as `mail` may be optional.
 
-**Thứ tự tạo không thay thế kiểm tra schema và ACL.** Parent đã tồn tại nhưng object class của con không hợp lệ thì Add vẫn thất bại; ngược lại schema hợp lệ mà cha không tồn tại cũng không thêm được entry.
+**Creation order does not replace schema and ACL checks.** If the parent exists yet the child's object class is invalid, Add still fails; conversely, a valid schema without an existing parent cannot add the entry either.
 
-### LDIF minh họa
+### Illustrative LDIF
 
-Giả sử `dc=example,dc=org` đã tồn tại và máy chủ hỗ trợ các object class tiêu chuẩn:
+Suppose `dc=example,dc=org` already exists and the server supports the standard object classes:
 
 ~~~ldif
 dn: ou=people,dc=example,dc=org
@@ -101,41 +101,41 @@ givenName: Van An
 mail: an@example.org
 ~~~
 
-Trong tài liệu LDIF, các entry được ngăn bằng dòng trống. Khi nạp lần đầu, nên giữ đúng thứ tự từ parent đến child như trên. Công cụ nhập LDIF và server có thể có cơ chế xử lý riêng, nhưng **không nên phụ thuộc vào việc chúng tự sắp xếp hoặc tự tạo parent**.
+In an LDIF document, entries are separated by blank lines. On initial import, keep the exact parent-to-child order shown above. LDIF import tools and servers may have their own handling mechanisms, but **do not rely on them to reorder entries or auto-create parents**.
 
-## 4. Chuẩn bị ContextSource và hiểu base DN
+## 4. Preparing ContextSource and Understanding Base DN
 
-Ví dụ Spring LDAP giả định ứng dụng đã cấu hình:
+The Spring LDAP example assumes the application is configured with:
 
 ~~~text
-LDAP URL:          ldaps://ldap.example.org:636
+LDAP URL:           ldaps://ldap.example.org:636
 ContextSource base: dc=example,dc=org
-Bind account:      tài khoản dịch vụ có quyền thêm trong ou=people
+Bind account:       service account with add permission under ou=people
 ~~~
 
-Đây là **cấu hình minh họa**: URL, truststore, thông tin bind và ACL thực tế phụ thuộc môi trường. Với `ContextSource` có base `dc=example,dc=org`, tên được truyền vào `LdapTemplate` thường là **DN tương đối với base**:
+This is an **illustrative configuration**: actual URLs, truststores, bind credentials, and ACLs depend on the environment. With `ContextSource` having base `dc=example,dc=org`, names passed to `LdapTemplate` are normally **DNs relative to the base**:
 
-| Đối tượng cần tạo | DN truyền cho LdapTemplate |
+| Target object to create | DN passed to LdapTemplate |
 |---|---|
 | `ou=people,dc=example,dc=org` | `ou=people` |
 | `ou=engineering,ou=people,dc=example,dc=org` | `ou=engineering,ou=people` |
 | `uid=an,ou=engineering,ou=people,dc=example,dc=org` | `uid=an,ou=engineering,ou=people` |
 
-Không thêm `dc=example,dc=org` lần nữa khi `ContextSource` đã đặt base tương ứng. Nếu vô tình truyền DN đầy đủ trong API đang mong DN tương đối, phép tra cứu hoặc thao tác có thể trỏ đến đường dẫn sai.
+Do not append `dc=example,dc=org` again when `ContextSource` already sets the corresponding base. Accidentally passing a full DN to an API expecting a relative DN can cause lookups or operations to target the wrong path.
 
-**Nhớ phân biệt:** URL chọn server LDAP; base DN xác định phần DIT mà API sẽ coi là gốc tương đối; còn DN của container hoặc người dùng xác định vị trí entry cần thêm.
+**Remember the distinction:** the URL selects the LDAP server; the base DN defines the portion of the DIT the API treats as its relative root; and the container or user DN identifies the location of the entry to add.
 
-## 5. Tạo container cấp đầu bằng LdapTemplate
+## 5. Creating the First-Level Container with LdapTemplate
 
-Với Spring LDAP, có thể dùng phương thức:
+With Spring LDAP, you can use the method:
 
 ~~~java
 ldapTemplate.bind(relativeDn, null, attributes);
 ~~~
 
-Trong đó `relativeDn` là DN entry cần tạo, `attributes` chứa schema và giá trị, còn đối số thứ hai được đặt `null` khi sử dụng dạng tạo entry bằng `Attributes`.
+Here `relativeDn` is the DN of the entry to create, `attributes` holds the schema and values, and the second argument is `null` when using the `Attributes`-based creation form.
 
-Một phương thức tạo container `organizationalUnit` có thể viết như sau:
+A method to create an `organizationalUnit` container can be written as follows:
 
 ~~~java
 import javax.naming.Name;
@@ -174,19 +174,19 @@ public final class OrganizationalUnits {
 }
 ~~~
 
-Giải thích từng thành phần:
+Explanation of each part:
 
-- `LdapNameBuilder` tạo DN từ các RDN; tránh tự nối chuỗi DN nếu giá trị có dấu phẩy, dấu cộng, dấu bằng hoặc ký tự đặc biệt.
-- `new BasicAttributes(true)` xây tập attribute mà **tên attribute** được tra cứu không phân biệt hoa/chữ thường trong đối tượng Java; điều này không quyết định matching rule của LDAP server.
-- `objectClass: top` và `objectClass: organizationalUnit` khai báo kiểu entry.
-- `ou: people` đáp ứng attribute cần thiết của `organizationalUnit` và tương ứng RDN `ou=people`.
-- `ldapTemplate.bind(...)` gửi thao tác tạo entry. Với lời gọi template thông thường, Spring LDAP lấy và trả JNDI context, nên repository không phải tự đóng `DirContext`.
+- `LdapNameBuilder` constructs the DN from RDNs; avoid manual DN string concatenation if values contain commas, plus signs, equals signs, or special characters.
+- `new BasicAttributes(true)` builds an attribute set where **attribute names** are looked up case-insensitively inside the Java object; this does not govern the LDAP server's matching rules.
+- `objectClass: top` and `objectClass: organizationalUnit` declare the entry type.
+- `ou: people` satisfies the required attribute of `organizationalUnit` and matches RDN `ou=people`.
+- `ldapTemplate.bind(...)` sends the entry-creation operation. For normal template calls, Spring LDAP acquires and releases the JNDI context, so the repository does not have to close `DirContext` manually.
 
-Chỉ khi **server trả thành công**, bước tiếp theo mới nên tạo container con. Không coi việc xây được đối tượng Java `Attributes` là bằng chứng LDAP đã lưu entry.
+Only when **the server returns success** should the next step create child containers. Do not treat successfully building a Java `Attributes` object as proof that LDAP stored the entry.
 
-## 6. Tạo container lồng nhau và bind entry người dùng
+## 6. Creating Nested Containers and Binding the User Entry
 
-Sau khi `ou=people` đã tồn tại, ta có thể thêm `ou=engineering,ou=people`; sau đó mới thêm `uid=an`. Một ví dụ tự chứa cho cả ba bước:
+After `ou=people` exists, we can add `ou=engineering,ou=people`, and only then add `uid=an`. A self-contained example for all three steps:
 
 ~~~java
 import javax.naming.Name;
@@ -206,7 +206,7 @@ public final class DirectoryProvisioner {
     }
 
     public void createEngineeringTree() {
-        // DN tương đối với ContextSource base = dc=example,dc=org.
+        // DN relative to ContextSource base = dc=example,dc=org.
         Name peopleDn = LdapNameBuilder.newInstance()
                 .add("ou", "people")
                 .build();
@@ -222,15 +222,15 @@ public final class DirectoryProvisioner {
                 .add("uid", "an")
                 .build();
 
-        // 1) Tạo container cha gần base trước.
+        // 1) Create the parent container closest to base first.
         ldapTemplate.bind(
                 peopleDn, null, organizationalUnit("people"));
 
-        // 2) Tạo container con dưới people.
+        // 2) Create the child container under people.
         ldapTemplate.bind(
                 engineeringDn, null, organizationalUnit("engineering"));
 
-        // 3) Tạo entry người dùng dưới engineering.
+        // 3) Create the user entry under engineering.
         ldapTemplate.bind(
                 personDn, null,
                 person("an", "Nguyen Van An", "Nguyen", "an@example.org"));
@@ -269,21 +269,21 @@ public final class DirectoryProvisioner {
 }
 ~~~
 
-**Điều kiện chạy:** chỉ dùng minh họa này cho một cây mới, nơi `ou=people` và `ou=engineering` chưa tồn tại. Nếu chạy lại sau một lần tạo thành công, lời gọi tạo container đầu tiên sẽ thất bại do DN đã tồn tại. Đừng đưa trực tiếp phương thức này vào một endpoint có thể bị gọi lặp mà chưa bổ sung chính sách idempotency.
+**Running condition:** use this illustration only on a fresh tree where `ou=people` and `ou=engineering` do not exist yet. If run again after a successful creation, the first container-creation call will fail because the DN already exists. Do not expose this method directly on an endpoint that may be called repeatedly without adding an idempotency policy.
 
-### Tại sao gọi `add("ou", "people")` trước `add("uid", "an")`?
+### Why Call `add("ou", "people")` Before `add("uid", "an")`?
 
-Trong đoạn code, thứ tự gọi builder đi từ **parent đến child**. Kết quả DN có dạng:
+In the snippet, builder calls proceed from **parent to child**. The resulting DN has the form:
 
 ~~~text
 uid=an,ou=engineering,ou=people
 ~~~
 
-Đây là cách thư viện dựng chuỗi RDN có thứ tự đúng. Không tự đảo lại bằng phép nối chuỗi. Đặc biệt với tên người hoặc OU có dấu phẩy hay khoảng trắng đầu/cuối, giá trị phải được xử lý như **giá trị RDN**, không phải một đoạn cú pháp DN viết tay.
+This is how the library constructs the RDN chain in the right order. Do not reverse it manually via string concatenation. Especially when person or OU names contain commas or leading/trailing spaces, values must be treated as **RDN values**, not handwritten DN syntax fragments.
 
-### Nếu cần thêm nhiều người vào cùng container
+### When Adding Multiple People to the Same Container
 
-Container cần tạo **một lần**. Sau đó có thể tạo nhiều entry con:
+A container only needs to be created **once**. Afterward, multiple child entries can be created:
 
 ~~~text
 ou=engineering,ou=people,dc=example,dc=org
@@ -292,46 +292,46 @@ ou=engineering,ou=people,dc=example,dc=org
 └── uid=linh
 ~~~
 
-Mỗi tài khoản có DN khác nhau vì RDN `uid` khác nhau trong cùng parent. Không lặp lại thao tác `bind` cho container đã tồn tại ở mỗi lần tạo người dùng. Một phương thức repository tạo người dùng nên giả định parent đã được hệ thống provisioning chuẩn bị, hoặc kiểm tra/thực hiện bước tạo parent theo một chính sách được chỉ định rõ.
+Each account has a distinct DN because the `uid` RDN differs under the same parent. Do not repeat `bind` on an existing container every time a user is created. A repository method that creates users should assume the parent was prepared by provisioning, or check/create the parent per an explicit policy.
 
-## 7. Quan hệ giữa DN, RDN và attribute khi tạo con
+## 7. Relationship Between DN, RDN, and Attributes When Creating Children
 
-Tại mỗi cấp:
+At each level:
 
 ~~~text
-RDN của container people:       ou=people
-RDN của container engineering:  ou=engineering
-RDN của entry người dùng An:    uid=an
+RDN of the people container:       ou=people
+RDN of the engineering container:  ou=engineering
+RDN of An's user entry:            uid=an
 ~~~
 
-Tên tương đối dùng để xác định entry dưới parent tương ứng. Khi xây dựng attribute, cần để ý:
+The relative name identifies the entry under its corresponding parent. When building attributes, note:
 
-| Entry | Object class chính | Attribute schema quan trọng | Attribute khớp RDN |
+| Entry | Primary object class | Key schema attributes | Attribute matching RDN |
 |---|---|---|---|
 | `ou=people` | `organizationalUnit` | `ou` | `ou: people` |
 | `ou=engineering,ou=people` | `organizationalUnit` | `ou` | `ou: engineering` |
-| `uid=an,ou=engineering,ou=people` | `inetOrgPerson` và các class cha | `cn`, `sn`; những thuộc tính khác tùy schema | `uid: an` |
+| `uid=an,ou=engineering,ou=people` | `inetOrgPerson` and superclasses | `cn`, `sn`; others depend on schema | `uid: an` |
 
-Việc đặt RDN `uid=an` không biến `uid` thành duy nhất trên toàn directory. Có thể tồn tại `uid=an,ou=sales,ou=people,dc=example,dc=org` cùng lúc với `uid=an,ou=engineering,ou=people,dc=example,dc=org` vì DN đầy đủ khác nhau. Nếu nghiệp vụ yêu cầu UID duy nhất trong toàn hệ thống, cần thêm chính sách kiểm tra và ràng buộc tương ứng; LDAP schema không mặc định bảo đảm tính duy nhất toàn cây cho mọi attribute.
+Setting RDN `uid=an` does not make `uid` unique across the entire directory. `uid=an,ou=sales,ou=people,dc=example,dc=org` can coexist with `uid=an,ou=engineering,ou=people,dc=example,dc=org` because their full DNs differ. If business rules require system-wide unique UIDs, add corresponding validation policies and constraints; the LDAP schema does not enforce tree-wide uniqueness for every attribute by default.
 
-Ngược lại, hai entry **cùng parent và cùng RDN** không thể cùng tồn tại vì DN sẽ trùng.
+Conversely, two entries with **the same parent and the same RDN** cannot coexist because their DNs would collide.
 
-### Container có cần objectClass đặc biệt để chứa con không?
+### Does a Container Need a Special objectClass to Hold Children?
 
-Trong LDAP, khả năng có con phụ thuộc mô hình DIT, schema và quy tắc DIT/ACL mà máy chủ sử dụng. Dùng `organizationalUnit` là mô hình phổ biến cho OU, nhưng không nên hiểu “có class `organizationalUnit`” là điều kiện đủ để mọi LDAP server đều cho phép tạo bất kỳ loại entry con nào dưới đó.
+In LDAP, the ability to hold children depends on the DIT model, schema, and DIT/ACL rules used by the server. Using `organizationalUnit` is the common model for OUs, but do not assume "having the `organizationalUnit` class" is sufficient for every LDAP server to allow creating any child entry type beneath it.
 
-Một số server có **DIT structure rules**, naming context và chính sách tạo entry dưới parent cụ thể. Do đó, khi có lỗi tạo entry con dù parent tồn tại, hãy kiểm tra cả object class, schema, naming policy và quyền trên parent.
+Some servers enforce **DIT structure rules**, naming contexts, and policies governing entry creation under specific parents. Therefore, when child creation fails even though the parent exists, check object class, schema, naming policy, and permissions on the parent.
 
-## 8. Tìm kiếm và xác minh sau khi tạo
+## 8. Searching and Verifying After Creation
 
-Sau mỗi bước, có thể dùng lookup hoặc search để xác minh trạng thái:
+After each step, you can use lookup or search to verify state:
 
-- Sau khi tạo `ou=people`: lookup DN đó, kiểm tra `objectClass` và `ou`.
-- Sau khi tạo `ou=engineering`: lookup DN mới, xác nhận parent của nó là `ou=people`.
-- Sau khi tạo người dùng: lookup `uid=an,ou=engineering,ou=people`, kiểm tra `uid`, `cn` và `sn`.
-- Nếu cần liệt kê các tài khoản con trực tiếp, tìm dưới base `ou=engineering,ou=people` với scope `ONELEVEL` và filter phù hợp.
+- After creating `ou=people`: look up that DN, checking `objectClass` and `ou`.
+- After creating `ou=engineering`: look up the new DN, confirming its parent is `ou=people`.
+- After creating the user: look up `uid=an,ou=engineering,ou=people`, checking `uid`, `cn`, and `sn`.
+- If you need to list direct child accounts, search under base `ou=engineering,ou=people` with `ONELEVEL` scope and an appropriate filter.
 
-Ví dụ đơn giản để đọc lại tên từ DN người dùng:
+Simple example to read back the common name from the user DN:
 
 ~~~java
 import javax.naming.Name;
@@ -362,130 +362,130 @@ public final class PersonVerification {
 }
 ~~~
 
-Ví dụ giả định caller có quyền đọc `cn`. Nếu entry vừa tạo không thấy khi dùng một kết nối khác, cần xem search base, replication delay hoặc ACL; **không tự động kết luận tạo thất bại** chỉ vì kết quả search rỗng.
+The example assumes the caller has permission to read `cn`. If a newly created entry is not visible over a different connection, check search base, replication delay, or ACLs; **do not automatically conclude creation failed** just because a search returns empty.
 
-Tương tự, lookup thành công chỉ chứng minh có một entry ở DN đó mà tài khoản hiện tại đọc được. Khi kiểm tra khả năng xử lý retry, nên so sánh thêm object class và các thuộc tính định danh hoặc ID hệ thống (nếu server cung cấp) để bảo đảm đúng đối tượng.
+Similarly, a successful lookup only proves an entry exists at that DN and is readable by the current account. When verifying retry handling, also compare object classes and identifying attributes or system IDs (if provided by the server) to ensure it is the right object.
 
-## 9. Lỗi phổ biến khi tạo con trước khi có cha
+## 9. Common Errors When Creating Children Before Parents
 
-Xét trường hợp gọi:
+Consider calling:
 
 ~~~java
-// Chưa tạo ou=people và ou=engineering.
+// ou=people and ou=engineering have not been created yet.
 ldapTemplate.bind(
         personDn, null,
         person("an", "Nguyen Van An", "Nguyen", "an@example.org"));
 ~~~
 
-Máy chủ thường từ chối vì DN cha chưa tồn tại; kết quả LDAP có thể là **`noSuchObject` (32)**. Spring LDAP chuyển lỗi của server/JNDI thành exception phù hợp, tên exception cụ thể tùy phiên bản và cơ chế ánh xạ.
+The server normally rejects this because the parent DN does not exist; the LDAP result may be **`noSuchObject` (32)**. Spring LDAP translates server/JNDI errors into appropriate exceptions, whose exact class names depend on the version and mapping mechanism.
 
-| Mã kết quả LDAP | Tên | Khi tạo container/entry con cần kiểm tra |
+| LDAP result code | Name | What to check when creating containers/child entries |
 |---|---|---|
-| **0** | `success` | Entry được chấp nhận; có thể sang bước tiếp theo |
-| **32** | `noSuchObject` | Parent DN hoặc một cấp đường dẫn không tồn tại; đôi khi ACL che dữ liệu |
-| **34** | `invalidDNSyntax` | DN/RDN sai cú pháp, chẳng hạn tự nối ký tự đặc biệt không escape |
-| **50** | `insufficientAccessRights` | Tài khoản bind không có quyền thêm entry dưới parent |
-| **53** | `unwillingToPerform` | Server từ chối theo chính sách hoặc hạn chế sản phẩm |
-| **64** | `namingViolation` | Quy tắc đặt tên hoặc vị trí entry không phù hợp |
-| **65** | `objectClassViolation` | Thiếu attribute MUST, object class không hợp lệ hoặc attribute không được phép |
-| **68** | `entryAlreadyExists` | DN đích đã có entry; không thể Add ghi đè |
-| **21** | `invalidAttributeSyntax` | Giá trị thuộc tính sai cú pháp schema |
-| **19** | `constraintViolation` | Vi phạm ràng buộc khác, ví dụ chính sách giá trị/uniqueness |
+| **0** | `success` | Entry accepted; proceed to next step |
+| **32** | `noSuchObject` | Parent DN or a path level does not exist; sometimes ACLs hide data |
+| **34** | `invalidDNSyntax` | Malformed DN/RDN syntax, e.g. unescaped special characters concatenated manually |
+| **50** | `insufficientAccessRights` | Bind account lacks permission to add entries under parent |
+| **53** | `unwillingToPerform` | Server refuses per policy or product restriction |
+| **64** | `namingViolation` | Naming rule or entry placement mismatch |
+| **65** | `objectClassViolation` | Missing MUST attribute, invalid object class, or disallowed attribute |
+| **68** | `entryAlreadyExists` | Target DN already has an entry; Add cannot overwrite |
+| **21** | `invalidAttributeSyntax` | Attribute value violates schema syntax |
+| **19** | `constraintViolation` | Other constraint violation, e.g. value/uniqueness policy |
 
-**Không nên phân loại mọi lỗi thêm entry thành “container chưa tồn tại”.** Nếu parent đã có nhưng người gọi thiếu quyền, kết quả xử lý cần khác với việc tạo bù parent. Nếu object class sai, retry không sửa dữ liệu sẽ chỉ lặp lại lỗi.
+**Do not classify every entry-addition error as "container does not exist".** If the parent exists yet the caller lacks permissions, handling must differ from provisioning a missing parent. If the object class is wrong, retrying without fixing the data will just repeat the error.
 
-### Cách chẩn đoán có thứ tự
+### Ordered Diagnosis Steps
 
-1. Đọc lại **DN tương đối và base DN** thực tế.
-2. Xác nhận **parent DN đầy đủ** bằng lookup phù hợp quyền hiện có.
-3. Kiểm tra schema: object class, MUST, MAY, syntax và RDN.
-4. Kiểm tra ACL tài khoản được dùng để tạo entry.
-5. Kiểm tra DN đích có đã tồn tại không.
-6. Nếu lỗi xảy ra giữa chuỗi nhiều Add, kiểm tra cấp nào đã tạo trước khi chạy lại.
+1. Review the actual **relative DN and base DN**.
+2. Verify the **full parent DN** with a lookup matching current permissions.
+3. Check the schema: object class, MUST, MAY, syntax, and RDN.
+4. Check ACLs of the account used to create the entry.
+5. Check whether the target DN already exists.
+6. If an error occurred partway through multiple Add operations, check which levels were created before re-running.
 
-Ví dụ server báo `objectClassViolation` khi tạo `inetOrgPerson` có `cn` nhưng thiếu `sn`; tạo thêm parent không giúp sửa lỗi này.
+For example, if the server reports `objectClassViolation` when creating an `inetOrgPerson` with `cn` but without `sn`, creating more parents will not fix that error.
 
-## 10. Tạo lại an toàn: idempotency và xử lý chạy đồng thời
+## 10. Safe Re-Creation: Idempotency and Concurrency Handling
 
-Trong thực tế, việc tạo container có thể diễn ra lúc khởi tạo môi trường, khi mở phòng ban mới hoặc do một tác vụ tự động. Cùng một lệnh có thể bị gọi lại sau timeout hoặc chạy song song từ nhiều instance ứng dụng.
+In practice, container creation may occur during environment initialization, when opening a new department, or via an automated job. The same command may be retried after a timeout or run concurrently across multiple application instances.
 
-### Không coi “đã tồn tại” luôn là thành công
+### Do Not Treat "Already Exists" as Unconditional Success
 
-Nếu `ou=people` đã tồn tại, cần xác minh đó là **container đúng loại, đúng phạm vi và thuộc đơn vị mà ứng dụng được phép dùng**, thay vì bỏ qua mọi lỗi `entryAlreadyExists`.
+If `ou=people` already exists, verify that it is **the right container type, in the right scope, belonging to an organizational unit the application is permitted to use**, rather than ignoring all `entryAlreadyExists` errors.
 
-Ví dụ một tình huống nguy hiểm:
+Example of a dangerous situation:
 
-- Ứng dụng dự định tạo `ou=engineering,ou=people`.
-- Một tiến trình khác đã tạo entry cùng DN với object class hoặc mục đích không tương thích.
-- Ứng dụng bắt lỗi “đã tồn tại” rồi tiếp tục tạo người dùng dưới entry đó.
+- The application intends to create `ou=engineering,ou=people`.
+- Another process created an entry at the same DN with an incompatible object class or purpose.
+- The application catches "already exists" and proceeds to create users beneath that entry.
 
-Kết quả có thể vi phạm chính sách quản lý dữ liệu. Với workflow idempotent, chỉ coi trạng thái đã tồn tại là hợp lệ khi entry **đúng loại và nội dung tối thiểu như mong đợi**.
+The result can violate data governance policies. In an idempotent workflow, treat an existing state as valid only when the entry **has the expected type and minimum required contents**.
 
-### Vì sao kiểm tra tồn tại trước rồi Add vẫn có thể lỗi?
+### Why Checking Existence Before Add Can Still Fail
 
-Hai luồng có thể cùng thấy container chưa tồn tại, rồi cùng gọi Add:
+Two threads may both observe that the container does not exist yet and both call Add:
 
 ~~~text
-Request A: lookup ou=people -> chưa tồn tại
-Request B: lookup ou=people -> chưa tồn tại
-Request A: add ou=people -> thành công
+Request A: lookup ou=people -> not found
+Request B: lookup ou=people -> not found
+Request A: add ou=people -> success
 Request B: add ou=people -> entryAlreadyExists
 ~~~
 
-Đây là *race condition* thông thường. Không giải quyết chỉ bằng cách thêm một lệnh lookup trước Add. Cần xử lý lỗi khi tạo trùng, đọc lại entry để kiểm tra tính tương thích và chỉ tiếp tục khi trạng thái đúng như mong đợi.
+This is a classic *race condition*. It cannot be solved merely by adding a lookup before Add. You must handle duplicate-creation errors, read back the existing entry to verify compatibility, and proceed only if its state matches expectations.
 
-Một quy trình provisioning lặp lại có thể tổ chức:
+A repeatable provisioning workflow can be structured as:
 
 ~~~text
 ensureContainer(dn, expectedClass, expectedOu):
-    thử tạo entry tại dn
-    nếu thành công:
+    attempt to create entry at dn
+    if succeeded:
         return CREATED
 
-    nếu entryAlreadyExists:
-        đọc entry hiện có và kiểm tra class + ou + ownership
-        nếu hợp lệ: return REUSED
-        nếu khác mong đợi: báo xung đột và dừng
+    if entryAlreadyExists:
+        read existing entry and verify class + ou + ownership
+        if valid: return REUSED
+        if different from expected: report conflict and stop
 
-    các lỗi khác:
-        báo lỗi và dừng
+    other errors:
+        report error and stop
 
 ensureContainer(ou=people)
 ensureContainer(ou=engineering,ou=people)
 createUser(uid=an,ou=engineering,ou=people)
 ~~~
 
-Đây là **giả mã thiết kế**. Tên exception, quyền lookup, thay đổi đồng thời và cách kiểm tra ownership phụ thuộc ứng dụng và LDAP server. Với entry người dùng, việc Add gặp trùng thường cần báo xung đột nghiệp vụ; không tự ghi đè mật khẩu hoặc thuộc tính tài khoản.
+This is **design pseudocode**. Exception names, lookup permissions, concurrent updates, and ownership checks depend on the application and LDAP server. For user entries, hitting a duplicate on Add normally requires reporting a business conflict; do not overwrite passwords or account attributes automatically.
 
-## 11. Chuỗi nhiều thao tác Add có phải một transaction không?
+## 11. Is a Sequence of Multiple Add Operations a Transaction?
 
-**Không mặc định.** Ba lần gọi `ldapTemplate.bind(...)` trong ví dụ là ba thao tác riêng. Nếu hai container tạo thành công nhưng tạo người dùng thất bại, kết quả có thể là:
+**Not by default.** The three `ldapTemplate.bind(...)` calls in the example are three separate operations. If two containers are created successfully yet user creation fails, the result may look like:
 
 ~~~text
 dc=example,dc=org
-└── ou=people                   [đã tạo]
-    └── ou=engineering          [đã tạo]
-        └── (chưa có uid=an)    [tạo người dùng thất bại]
+└── ou=people                   [created]
+    └── ou=engineering          [created]
+        └── (no uid=an yet)     [user creation failed]
 ~~~
 
-LDAP Add thông thường không tạo một giao dịch nhiều thao tác có khả năng rollback toàn bộ. Vì vậy cần xác định chính sách khi có lỗi:
+Standard LDAP Add does not form a multi-operation transaction with full rollback. Therefore, define a policy for failures:
 
-| Cách xử lý | Khi phù hợp | Điều cần chú ý |
+| Handling approach | When appropriate | What to watch out for |
 |---|---|---|
-| **Giữ container đã tạo** | Container là hạ tầng lâu dài và còn phục vụ tài khoản khác | Ghi nhận trạng thái “user create failed”, retry sau |
-| **Dọn container mới tạo** | Container chỉ phục vụ một tác vụ dùng tạm | Chỉ xóa entry do tác vụ sở hữu, bảo đảm không có con mới |
-| **Provisioning theo đợt có đối soát** | Tạo nhiều phòng ban/người dùng | Ghi log các DN đã tạo, tiếp tục/retry có kiểm soát |
-| **Cơ chế transaction riêng của server** | Khi sản phẩm hỗ trợ và nghiệp vụ thực sự yêu cầu | Cần xác minh tài liệu và giới hạn; không phải hành vi mặc định của LDAP |
+| **Keep created containers** | Containers are long-lived infrastructure serving other accounts too | Record "user create failed" state, retry later |
+| **Clean up newly created containers** | Containers only serve a temporary task | Delete only entries owned by this task, ensuring no new children exist |
+| **Batch provisioning with reconciliation** | Creating multiple departments/users | Log created DNs, resume/retry in a controlled manner |
+| **Server-specific transaction mechanism** | When supported by the product and genuinely required by business rules | Verify documentation and limits; not default LDAP behavior |
 
-**Đừng rollback bằng cách xóa nguyên nhánh chỉ vì bước tạo người dùng cuối thất bại.** Container có thể đã tồn tại từ trước hoặc vừa có tài khoản khác được thêm vào. Xóa nhầm parent có thể gây mất dữ liệu nghiêm trọng. Nếu cleanup, chỉ xử lý những DN thực sự do workflow này tạo, sau khi xác minh trạng thái và quan hệ con.
+**Do not roll back by deleting an entire branch just because the final user-creation step failed.** The container may have already existed beforehand or another account may have just been added to it. Deleting the wrong parent can cause severe data loss. If cleaning up, touch only DNs actually created by this workflow, after verifying state and child relationships.
 
-Một cách thiết kế dễ theo dõi là tách hai nghiệp vụ: **khởi tạo cấu trúc OU** (quản trị) và **tạo tài khoản trong OU đã được chuẩn bị** (nghiệp vụ), mỗi nghiệp vụ có quyền và audit riêng.
+A clean design separates two responsibilities: **initializing the OU structure** (administrative) and **creating accounts inside prepared OUs** (business logic), each with its own permissions and auditing.
 
-## 12. So sánh LdapTemplate và JNDI trực tiếp khi tạo entry
+## 12. Comparing LdapTemplate and Direct JNDI When Creating Entries
 
-Spring LDAP được xây trên JNDI. Tạo entry thông qua `LdapTemplate.bind(...)` thường gọn hơn vì framework quản lý context và chuyển đổi nhiều loại exception từ JNDI. Khi cần thao tác ở mức JNDI, có thể dùng `DirContext.createSubcontext(...)`.
+Spring LDAP is built on JNDI. Creating entries via `LdapTemplate.bind(...)` is usually cleaner because the framework manages contexts and translates many JNDI exceptions. When low-level JNDI access is needed, you can use `DirContext.createSubcontext(...)`.
 
-Ví dụ JNDI tạo container `ou=engineering` sau khi `ou=people` tồn tại:
+JNDI example creating container `ou=engineering` after `ou=people` exists:
 
 ~~~java
 import javax.naming.Name;
@@ -524,7 +524,7 @@ public final class RawJndiContainerCreate {
             context = contextSource.getReadWriteContext();
             created = context.createSubcontext(dn, attrs);
         } finally {
-            // Nếu tạo thành công, JNDI có thể trả về context của entry mới.
+            // If creation succeeds, JNDI may return a context for the new entry.
             LdapUtils.closeContext(created);
             LdapUtils.closeContext(context);
         }
@@ -532,27 +532,27 @@ public final class RawJndiContainerCreate {
 }
 ~~~
 
-Khác biệt trách nhiệm:
+Responsibility differences:
 
-- **`LdapTemplate.bind`**: Spring LDAP sở hữu context của lời gọi và quản lý vòng đời tài nguyên.
-- **JNDI trực tiếp**: code đã lấy context từ `ContextSource` phải đóng/trả context; nếu thao tác trả thêm context cho entry vừa tạo, cũng giải phóng khi không dùng nữa.
-- Cả hai đường đi đều tuân thủ schema, ACL, DN và các quy tắc của server; chọn API khác không thể tự khắc phục parent DN chưa tồn tại.
+- **`LdapTemplate.bind`**: Spring LDAP owns the call's context and manages resource lifecycles.
+- **Direct JNDI**: code acquiring a context from `ContextSource` must close/return it; if the operation also returns a context for the newly created entry, release that too once no longer needed.
+- Both paths follow server schema, ACLs, DNs, and rules; switching APIs cannot automatically resolve a nonexistent parent DN.
 
-Không chia sẻ một `DirContext` giữa nhiều luồng hoặc giữ nó trong singleton để sử dụng lâu dài. Nếu bật pooling, đóng context thường là thao tác trả tài nguyên về pool.
+Never share a single `DirContext` across multiple threads or keep it in a singleton for long-term use. When pooling is enabled, closing the context normally returns the resource to the pool.
 
-## 13. Bảo mật khi tạo container và entry con
+## 13. Security When Creating Containers and Child Entries
 
-Việc cung cấp quyền tạo nhánh LDAP cho ứng dụng cần ranh giới rõ ràng:
+Granting an application permission to create LDAP branches requires clear boundaries:
 
-- **Giới hạn vị trí tạo**: không nhận DN hoặc parent tùy ý từ HTTP rồi cho phép tạo bên dưới mọi nhánh. Nên sử dụng allowlist những OU nghiệp vụ được phép.
-- **Giới hạn quyền bind account**: tài khoản dịch vụ chỉ nên được cấp quyền Add/Read cần thiết dưới nhánh provisioning; tránh dùng tài khoản admin toàn directory cho nghiệp vụ đơn giản.
-- **Dựng DN theo thành phần**: dùng `LdapNameBuilder` hoặc `LdapName` và validate UID/OU theo chính sách nghiệp vụ; không tin chuỗi DN tự nhập, cũng không nối chuỗi với ký tự đặc biệt.
-- **Bảo vệ đường truyền**: dùng LDAPS hoặc StartTLS khi thích hợp, xác minh chứng chỉ và hostname; đặc biệt quan trọng nếu tạo tài khoản kèm dữ liệu nhạy cảm.
-- **Quản lý credential**: không hardcode mật khẩu bind vào mã hoặc LDIF dùng chung; lưu trong kho bí mật và tránh ghi ra log.
-- **Tối thiểu hóa attribute**: chỉ gửi những attribute thật sự được schema và nghiệp vụ yêu cầu; không tự giả định mọi server cho phép `userPassword` hay có cùng chính sách mật khẩu.
-- **Ghi audit**: ghi nhận ai yêu cầu, container/user DN đã tạo, thời điểm và kết quả; cân nhắc dữ liệu cá nhân trong DN khi lưu log.
+- **Restrict creation locations**: never accept arbitrary DNs or parents from HTTP requests and allow creating beneath any branch. Use an allowlist of approved business OUs.
+- **Restrict bind account permissions**: the service account should only receive the Add/Read permissions needed under the provisioning branch; avoid using a directory-wide admin account for routine operations.
+- **Build DNs component by component**: use `LdapNameBuilder` or `LdapName` and validate UIDs/OUs per business policy; do not trust raw user-supplied DN strings or concatenate strings containing special characters.
+- **Protect transport**: use LDAPS or StartTLS where appropriate, verifying certificates and hostnames; especially critical when creating accounts with sensitive data.
+- **Manage credentials**: never hardcode bind passwords into code or shared LDIF files; store them in a secret manager and avoid logging them.
+- **Minimize attributes**: send only attributes truly required by schema and business rules; do not assume every server allows `userPassword` or enforces the same password policy.
+- **Audit logging**: record who requested the action, the created container/user DN, timestamp, and outcome; consider personal data inside DNs when storing logs.
 
-Một lỗi thiết kế là để API nhận trực tiếp:
+A classic design flaw is letting an API accept directly:
 
 ~~~text
 POST /directory/create
@@ -560,58 +560,58 @@ parentDn = "dc=example,dc=org"
 childRdn = "ou=super-admins"
 ~~~
 
-Dù DN được escape đúng, quyền nghiệp vụ vẫn cần từ chối nếu caller không được tạo nhánh đó. **Escape ngăn sai cú pháp/injection, nhưng không thay thế authorization**.
+Even if the DN is properly escaped, business authorization must reject it if the caller is not permitted to create that branch. **Escaping prevents syntax errors/injection, but does not replace authorization.**
 
-### Xác thực người dùng sau khi tạo là nghiệp vụ riêng
+### User Authentication After Creation Is a Separate Workflow
 
-Việc Add thành công không có nghĩa tài khoản có thể bind để đăng nhập. Còn tùy chính sách mật khẩu, tài khoản khóa/vô hiệu hóa, quyền xác thực, trạng thái đồng bộ và cấu hình LDAP server. Không suy luận rằng có entry `inetOrgPerson` thì đã có credential hợp lệ.
+A successful Add does not mean the account can bind to log in. That depends on password policies, lock/disabled flags, authentication rights, sync state, and LDAP server configuration. Do not assume having an `inetOrgPerson` entry means valid credentials exist.
 
-Trong ứng dụng Spring LDAP, xác thực thường dùng các API chuyên dụng như `LdapTemplate.authenticate(...)` hoặc quy trình authentication của Spring Security; đây là bước khác với `LdapTemplate.bind(dn, null, attrs)`.
+In Spring LDAP applications, authentication typically uses dedicated APIs such as `LdapTemplate.authenticate(...)` or Spring Security's authentication workflow; this is a separate step from `LdapTemplate.bind(dn, null, attrs)`.
 
-## 14. Kiểm thử từ container đến entry con
+## 14. Testing from Containers to Child Entries
 
-Nên kiểm thử trên môi trường LDAP cô lập có schema và ACL tương tự production. Những ca quan trọng:
+Test in an isolated LDAP environment with schema and ACLs similar to production. Key cases:
 
-| Ca kiểm thử | Thao tác | Kết quả kỳ vọng |
+| Test case | Action | Expected result |
 |---|---|---|
-| **Tạo đúng thứ tự** | Add `ou=people` → `ou=engineering` → `uid=an` | Cả ba entry tồn tại ở DN tương ứng |
-| **Con trước cha** | Add `uid=an` khi `ou=engineering` chưa tồn tại | Thất bại, thường do `noSuchObject` |
-| **Chạy lại** | Gọi tạo container đã tồn tại | Nhận lỗi trùng hoặc kiểm tra và reuse theo chính sách |
-| **Sai schema container** | Thiếu `ou` hoặc `objectClass` không phù hợp | Server từ chối |
-| **Sai schema người dùng** | Thiếu `sn` của class `person` | Server từ chối |
-| **Sai DN** | Nối tay DN có ký tự đặc biệt không escape | Lỗi cú pháp hoặc trỏ sai entry |
-| **Thiếu quyền** | Dùng bind account chỉ đọc để Add | Thất bại do ACL |
-| **Lỗi giữa các bước** | Hai container tạo xong, user Add thất bại | Container không bị xóa ngoài ý muốn |
-| **Cạnh tranh tạo parent** | Hai instance cùng tạo `ou=people` | Một tạo thành công; instance kia xử lý trùng có kiểm tra |
-| **Kiểm tra sau tạo** | Lookup parent và user bằng DN tương đối đúng base | Đọc được entry phù hợp |
+| **Create in order** | Add `ou=people` → `ou=engineering` → `uid=an` | All three entries exist at their corresponding DNs |
+| **Child before parent** | Add `uid=an` when `ou=engineering` does not exist | Fails, typically with `noSuchObject` |
+| **Re-run** | Attempt to create an already-existing container | Receives duplicate error or checks and reuses per policy |
+| **Invalid container schema** | Missing `ou` or invalid `objectClass` | Server rejects |
+| **Invalid user schema** | Missing `sn` from `person` class | Server rejects |
+| **Invalid DN** | Manually concatenate DN with unescaped special characters | Syntax error or targets wrong entry |
+| **Insufficient permissions** | Use read-only bind account to Add | Fails due to ACL |
+| **Mid-sequence error** | Two containers created, user Add fails | Containers are not accidentally deleted |
+| **Concurrent parent creation** | Two instances both create `ou=people` | One succeeds; the other handles duplicate cleanly |
+| **Post-creation verification** | Look up parent and user by relative DN matching base | Reads back expected entries |
 
-**Không chạy test tạo/xóa trên dữ liệu thật.** Dùng một nhánh test tách biệt, ví dụ `ou=test-provisioning,dc=example,dc=org`, và chuẩn bị parent test phù hợp với chính sách của môi trường.
+**Do not run create/delete tests against real data.** Use a dedicated test branch—for example `ou=test-provisioning,dc=example,dc=org`—and prepare test parents in line with environment policies.
 
-### Bài thực hành: tạo đội vận hành
+### Practical Exercise: Creating an Operations Team
 
-Cho cây gốc đã tồn tại:
+Given the existing root tree:
 
 ~~~text
 dc=example,dc=org
 └── ou=teams
 ~~~
 
-Hãy tạo container `ou=operations,ou=teams,dc=example,dc=org`, rồi người dùng `uid=mai,ou=operations,ou=teams,dc=example,dc=org`.
+Create container `ou=operations,ou=teams,dc=example,dc=org`, then user `uid=mai,ou=operations,ou=teams,dc=example,dc=org`.
 
-Yêu cầu:
+Requirements:
 
-1. Viết thứ tự thao tác và DN tương đối nếu `ContextSource` có base `dc=example,dc=org`.
-2. Chọn object class và attribute tối thiểu để tạo OU, tài khoản.
-3. Viết lệnh `LdapTemplate.bind(...)` bằng DN builder và Attributes.
-4. Mô tả lỗi nếu thêm `uid=mai` trước khi tạo `ou=operations`.
-5. Nếu chạy lại sau khi thành công, cần xử lý thế nào khi container đã tồn tại?
-6. Làm sao xác minh không tạo nhầm entry ở `ou=teams` hoặc một OU khác?
+1. Write the operation order and relative DNs if `ContextSource` has base `dc=example,dc=org`.
+2. Choose minimum object classes and attributes to create the OU and the account.
+3. Write `LdapTemplate.bind(...)` calls using a DN builder and Attributes.
+4. Describe the error if `uid=mai` is added before creating `ou=operations`.
+5. If re-run after succeeding, how should you handle the already-existing container?
+6. How do you verify the entry was not mistakenly created under `ou=teams` or another OU?
 
-**Gợi ý giải:**
+**Solution hints:**
 
-- DN container: `ou=operations,ou=teams`; DN người dùng: `uid=mai,ou=operations,ou=teams`. Tạo container trước rồi user.
-- Container dùng `top` + `organizationalUnit`, attribute `ou: operations`. Người dùng dùng chuỗi `top` + `person` + `organizationalPerson` + `inetOrgPerson`, với `cn` và `sn` bắt buộc; `uid: mai` tương ứng RDN.
-- Đoạn mã minh họa (giả sử đã có hàm `organizationalUnit(...)` và `person(...)` của mục 6):
+- Container DN: `ou=operations,ou=teams`; user DN: `uid=mai,ou=operations,ou=teams`. Create the container first, then the user.
+- Container uses `top` + `organizationalUnit`, attribute `ou: operations`. User uses chain `top` + `person` + `organizationalPerson` + `inetOrgPerson`, with required `cn` and `sn`; `uid: mai` matches the RDN.
+- Illustrative snippet (assuming `organizationalUnit(...)` and `person(...)` from section 6):
 
 ~~~java
 Name operationsDn = LdapNameBuilder.newInstance()
@@ -632,33 +632,33 @@ ldapTemplate.bind(
         maiDn, null, person("mai", "Tran Mai", "Tran", "mai@example.org"));
 ~~~
 
-- Nếu parent chưa tồn tại, Add user có thể bị từ chối với `noSuchObject (32)`.
-- Khi chạy lại, phân biệt DN đã tồn tại đúng loại container với xung đột dữ liệu; không bỏ qua tất cả lỗi.
-- Lookup đúng DN đầy đủ/tương đối, kiểm tra `objectClass`, `ou` hoặc `uid` và xem cấu trúc cây với search scope phù hợp.
+- If the parent does not exist yet, user Add may be rejected with `noSuchObject (32)`.
+- When re-running, distinguish an existing valid container of the right type from a data conflict; do not ignore all errors.
+- Look up the exact full/relative DN, check `objectClass`, `ou` or `uid`, and inspect the tree structure with the appropriate search scope.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| “Thêm entry con sẽ tự tạo các OU trên đường đi.” | LDAP Add thông thường yêu cầu parent DN đã tồn tại. |
-| “`LdapTemplate.bind` là dùng username/password để đăng nhập.” | Ở overload tạo entry, đây là thao tác thêm entry; xác thực LDAP Bind là khái niệm khác. |
-| “Có `uid` và `cn` là đủ tạo mọi tài khoản.” | Cần object class hợp lệ, attribute MUST như `sn` và đúng quy tắc RDN/schema. |
-| “`organizationalUnit` luôn được phép chứa mọi class.” | DIT policy, naming rules, ACL và cấu hình server có thể giới hạn. |
-| “Có thể Add lại container mỗi lần tạo user.” | DN trùng gây lỗi; cần tạo container một lần hoặc thiết kế ensure idempotent. |
-| “Kiểm tra tồn tại trước Add là không thể gặp trùng.” | Vẫn có race condition giữa lookup và Add. |
-| “Bước thứ ba lỗi thì hai container trước cũng tự rollback.” | Các thao tác Add độc lập, không mặc định là một transaction. |
-| “DN được escape đúng là có thể tạo ở bất kỳ nhánh nào.” | Vẫn phải kiểm soát quyền nghiệp vụ và ACL LDAP. |
+| "Adding a child entry automatically creates intermediate OUs." | Standard LDAP Add requires parent DNs to exist already. |
+| "`LdapTemplate.bind` uses a username/password to log in." | In entry-creation overloads, it adds an entry; LDAP Bind authentication is a separate concept. |
+| "Having `uid` and `cn` is enough to create any account." | Valid object classes, MUST attributes like `sn`, and RDN/schema rules are also required. |
+| "`organizationalUnit` is always allowed to contain any class." | DIT policies, naming rules, ACLs, and server configuration may impose restrictions. |
+| "You can Add the container again on every user creation." | Duplicate DNs cause errors; create containers once or design an idempotent ensure step. |
+| "Checking existence before Add makes duplicates impossible." | A race condition still exists between lookup and Add. |
+| "If the third step fails, the two earlier containers roll back automatically." | Separate Add operations do not form a transaction by default. |
+| "A properly escaped DN can be created under any branch." | Business authorization and LDAP ACLs must still be enforced. |
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): thao tác Add và LDAP Bind cùng các kết quả lỗi giao thức.
-- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entry, DIT, DN, object class và schema.
-- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): cách biểu diễn và escape DN.
-- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): các object class `organizationalUnit`, `person` và attribute liên quan.
-- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, thao tác tạo entry.
-- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): các overload `bind(...)` và `lookup(...)`.
-- [Java JNDI DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `createSubcontext(...)` và thao tác thư mục qua JNDI.
+- [RFC 4511 — LDAP: The Protocol](https://www.rfc-editor.org/rfc/rfc4511): Add and LDAP Bind operations along with protocol error results.
+- [RFC 4512 — LDAP: Directory Information Models](https://www.rfc-editor.org/rfc/rfc4512): entries, DIT, DN, object classes, and schema.
+- [RFC 4514 — LDAP: String Representation of Distinguished Names](https://www.rfc-editor.org/rfc/rfc4514): DN representation and escaping.
+- [RFC 4519 — LDAP: Schema for User Applications](https://www.rfc-editor.org/rfc/rfc4519): `organizationalUnit`, `person`, and related attributes.
+- [Spring LDAP Reference](https://docs.spring.io/spring-ldap/reference/): `ContextSource`, `LdapTemplate`, entry creation operations.
+- [Spring LDAP API — LdapTemplate](https://docs.spring.io/spring-ldap/docs/current/api/org/springframework/ldap/core/LdapTemplate.html): `bind(...)` and `lookup(...)` overloads.
+- [Java JNDI DirContext](https://docs.oracle.com/en/java/javase/17/docs/api/java.naming/javax/naming/directory/DirContext.html): `createSubcontext(...)` and directory operations via JNDI.
 
-## Ghi nhớ
+## Key Takeaways
 
-Để **bind entry con sau khi tạo container**, hãy đi từ gốc đã tồn tại đến từng cấp cha rồi mới tạo entry lá: **parent trước, child sau**. Mỗi entry cần DN chính xác, `objectClass` hợp lệ và attribute phù hợp schema; trong Spring LDAP, có thể dùng `LdapNameBuilder` cùng `LdapTemplate.bind(relativeDn, null, attrs)`. Cần hiểu “bind tạo entry” khác “LDAP Bind xác thực”, đồng thời xử lý DN trùng, quyền, race condition và lỗi giữa nhiều lần Add. Kiểm tra lại entry sau mỗi bước và quản lý vòng đời provisioning một cách rõ ràng giúp ứng dụng tổ chức dữ liệu thư mục ổn định, nhất quán và an toàn.
+To **bind a child entry after creating containers**, proceed from the existing root down through each parent level before creating the leaf entry: **parent first, child after**. Every entry needs an accurate DN, valid `objectClass`, and schema-compliant attributes; in Spring LDAP, you can use `LdapNameBuilder` together with `LdapTemplate.bind(relativeDn, null, attrs)`. Remember that "bind to create an entry" differs from "LDAP Bind for authentication", and handle duplicate DNs, permissions, race conditions, and mid-sequence Add failures properly. Verifying entries after each step and managing provisioning lifecycles cleanly helps applications organize directory data reliably, consistently, and securely.

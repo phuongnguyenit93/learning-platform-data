@@ -1,12 +1,12 @@
-# ServerHttpHeadersWriter và cơ chế ghi header trên Reactive
+# ServerHttpHeadersWriter and Header Writing Mechanism on Reactive
 
-## 1. Vì sao WebFlux cần cơ chế ghi HTTP security header riêng?
+## 1. Why Does WebFlux Need a Dedicated HTTP Security Header Writing Mechanism?
 
-Trong chương **Kiến trúc HTTP header** thuộc module `SPRING_SECURITY_HTTP_PROTECTION`, HTTP response header là một lớp phòng vệ giữa máy chủ và trình duyệt. Máy chủ phát các chính sách như `X-Content-Type-Options`, `Content-Security-Policy` (CSP), `Strict-Transport-Security` (HSTS) và `X-Frame-Options`; trình duyệt đọc chúng để giới hạn cách trang được hiển thị, tải tài nguyên, nhúng iframe hoặc sử dụng HTTPS. Các header này phối hợp với CSRF, CORS, HTTP firewall và bảo vệ session, nhưng mỗi thành phần giải quyết một nhóm rủi ro khác nhau.
+In the **HTTP Header Architecture** chapter of the `SPRING_SECURITY_HTTP_PROTECTION` module, HTTP response headers form a defense layer between the server and the browser. The server emits policies such as `X-Content-Type-Options`, `Content-Security-Policy` (CSP), `Strict-Transport-Security` (HSTS), and `X-Frame-Options`; the browser reads them to restrict how pages are rendered, how resources are loaded, whether iframes can embed them, or whether HTTPS must be used. These headers work alongside CSRF, CORS, the HTTP firewall, and session protection, with each component addressing a different risk category.
 
-Với **Servlet**, Spring Security dùng `HeaderWriterFilter` và giao diện `HeaderWriter` nhận `HttpServletRequest`/`HttpServletResponse`. Với **Reactive/WebFlux**, Spring Security sử dụng `ServerHttpSecurity`, `SecurityWebFilterChain`, `HttpHeaderWriterWebFilter` và hợp đồng **`ServerHttpHeadersWriter`** trên `ServerWebExchange`. Writer Reactive trả về `Mono<Void>`, phản ánh mô hình thực thi bất đồng bộ và vòng đời commit response của WebFlux.
+For **Servlet**, Spring Security uses `HeaderWriterFilter` and the `HeaderWriter` interface taking `HttpServletRequest`/`HttpServletResponse`. For **Reactive/WebFlux**, Spring Security uses `ServerHttpSecurity`, `SecurityWebFilterChain`, `HttpHeaderWriterWebFilter`, and the **`ServerHttpHeadersWriter`** contract on `ServerWebExchange`. A Reactive writer returns `Mono<Void>`, reflecting WebFlux's asynchronous execution model and response commit lifecycle.
 
-Ví dụ, một WebFlux API trả về:
+For example, a WebFlux API returns:
 
 ```http
 HTTP/1.1 200 OK
@@ -18,54 +18,54 @@ Content-Security-Policy: default-src 'self'; object-src 'none'; frame-ancestors 
 {"status":"ok"}
 ```
 
-Response trên có thể được Spring Security bổ sung header trước khi gửi cho client. **Việc ghi header thành công không đồng nghĩa mọi chính sách đều có ý nghĩa như nhau với JSON**: chẳng hạn CSP về script/iframe thường liên quan trực tiếp hơn đến tài liệu HTML; `nosniff` và HSTS có phạm vi tác dụng khác. Chính sách cần được chọn theo loại response và nhu cầu trình duyệt.
+Spring Security can add headers to the response above before sending it to the client. **Successfully writing a header does not mean every policy carries the same significance for JSON**: for example, CSP directives regarding scripts/iframes are usually more directly relevant to HTML documents; `nosniff` and HSTS have different scopes of effect. Policies should be chosen based on response type and browser needs.
 
-Sau bài học, người học cần có thể:
+After this lesson, learners should be able to:
 
-1. Mô tả đường đi request qua `WebFilterChainProxy`, `SecurityWebFilterChain` và `HttpHeaderWriterWebFilter`.
-2. Giải thích giao diện `ServerHttpHeadersWriter` và ý nghĩa của `Mono<Void>` trong quá trình ghi header.
-3. Phân biệt **đăng ký việc ghi trước khi commit**, **thực thi writer** và **trình duyệt thực thi chính sách**.
-4. Tùy biến `ServerHttpSecurity.headers(...)`, thêm writer riêng, giới hạn writer bằng matcher và xử lý lỗi ghi đè header.
-5. Kiểm thử bằng WebTestClient, HTTP client và trình duyệt; chẩn đoán khác biệt giữa WebFlux, HTTPS, gateway và browser.
+1. Describe the request path through `WebFilterChainProxy`, `SecurityWebFilterChain`, and `HttpHeaderWriterWebFilter`.
+2. Explain the `ServerHttpHeadersWriter` interface and the meaning of `Mono<Void>` during header writing.
+3. Distinguish **registering the write before commit**, **executing the writer**, and **the browser enforcing the policy**.
+4. Customize `ServerHttpSecurity.headers(...)`, add custom writers, scope writers using matchers, and resolve header-overwriting issues.
+5. Test using `WebTestClient`, HTTP clients, and browsers; diagnose differences across WebFlux, HTTPS, gateways, and browsers.
 
-## 2. Kiến trúc ghi header trong Spring Security WebFlux
+## 2. Header Writing Architecture in Spring Security WebFlux
 
-### 2.1. Từ WebFilter đến response header
+### 2.1. From WebFilter to Response Headers
 
-WebFlux dùng mô hình `WebFilter` thay cho `jakarta.servlet.Filter`. Spring Security tích hợp vào luồng này bằng `WebFilterChainProxy`, chọn một `SecurityWebFilterChain` phù hợp với request và áp các web filter trong chain. Thành phần chuyên ghi HTTP response headers là **`HttpHeaderWriterWebFilter`**, phối hợp các implementation của `ServerHttpHeadersWriter` được cấu hình.
+WebFlux uses the `WebFilter` model instead of `jakarta.servlet.Filter`. Spring Security integrates into this flow via `WebFilterChainProxy`, which selects a matching `SecurityWebFilterChain` for the request and applies the web filters in that chain. The component dedicated to writing HTTP response headers is **`HttpHeaderWriterWebFilter`**, which coordinates configured `ServerHttpHeadersWriter` implementations.
 
 ```mermaid
 flowchart TD
-    A[Trình duyệt / API client] --> B[WebFlux HTTP server]
+    A[Browser / API client] --> B[WebFlux HTTP server]
     B --> C[WebFilterChainProxy]
-    C --> D{SecurityWebFilterChain nào khớp?}
-    D -->|Có| E[Các security WebFilter]
-    D -->|Không| X[Không có security headers từ chain đó]
+    C --> D{Which SecurityWebFilterChain matches?}
+    D -->|Yes| E[Security WebFilters]
+    D -->|No| X[No security headers from that chain]
     E --> F[HttpHeaderWriterWebFilter]
     F --> G[ServerHttpHeadersWriter]
     G --> H[ServerHttpResponse headers]
     F --> I[Handler / RouterFunction / Controller]
-    I --> J[Response được commit]
+    I --> J[Response committed]
     H --> J
-    J --> K[Gateway / proxy / CDN nếu có]
-    K --> L[Client nhận HTTP response]
+    J --> K[Gateway / proxy / CDN if present]
+    K --> L[Client receives HTTP response]
 ```
 
-Sơ đồ thể hiện **mối quan hệ trách nhiệm**, không nhằm xác định thứ tự tuyệt đối từng thao tác khi chương trình chạy. Reactive pipeline được dựng trước khi được subscribe; thao tác ghi header có thể được bố trí để hoàn thành trước thời điểm commit response. Không nên suy luận rằng mọi writer chạy ngay khi code cấu hình được gọi.
+The diagram shows **responsibility relationships**, not an absolute runtime sequence of every operation. A reactive pipeline is assembled before it is subscribed to; header writing can be scheduled to complete before the response commit point. Do not infer that every writer executes immediately when the configuration code runs.
 
-| Thành phần | API/ngữ cảnh | Nhiệm vụ |
+| Component | API/context | Responsibility |
 | --- | --- | --- |
-| `ServerHttpSecurity` | Reactive security DSL | Xây dựng cấu hình các web filter và header policy. |
-| `SecurityWebFilterChain` | Reactive | Nhóm security web filter áp cho request khớp chain. |
-| `WebFilterChainProxy` | Reactive | Chọn và điều phối chain phù hợp. |
-| `HttpHeaderWriterWebFilter` | Reactive | Điều phối việc thêm security response headers. |
-| `ServerHttpHeadersWriter` | Reactive | Hợp đồng thực hiện thao tác ghi header trên `ServerWebExchange`. |
-| `ServerWebExchange` | Spring WebFlux | Cung cấp request, response và các thuộc tính cho một lần trao đổi HTTP. |
-| `ServerHttpResponse` | Spring WebFlux | Chứa `HttpHeaders` và trạng thái commit của response. |
+| `ServerHttpSecurity` | Reactive security DSL | Builds the configuration of web filters and header policies. |
+| `SecurityWebFilterChain` | Reactive | Group of security web filters applied to matching requests. |
+| `WebFilterChainProxy` | Reactive | Selects and dispatches to the matching chain. |
+| `HttpHeaderWriterWebFilter` | Reactive | Orchestrates adding security response headers. |
+| `ServerHttpHeadersWriter` | Reactive | Contract for performing header writes on `ServerWebExchange`. |
+| `ServerWebExchange` | Spring WebFlux | Provides request, response, and attributes for an HTTP exchange. |
+| `ServerHttpResponse` | Spring WebFlux | Holds `HttpHeaders` and the response commit state. |
 
-Spring Security Reactive không sử dụng giao diện Servlet `HeaderWriter` để ghi header. Trên WebFlux không có `HttpServletResponse` trong luồng xử lý chuẩn. Việc dùng nhầm API Servlet và Reactive dẫn đến code không biên dịch hoặc cấu hình không tác dụng.
+Spring Security Reactive does not use the Servlet `HeaderWriter` interface to write headers. In WebFlux, there is no `HttpServletResponse` in the standard processing flow. Mixing up Servlet and Reactive APIs leads to code that fails to compile or configurations that have no effect.
 
-### 2.2. Một response đi qua nhiều lớp
+### 2.2. A Response Passing Through Multiple Layers
 
 ```mermaid
 sequenceDiagram
@@ -75,22 +75,22 @@ sequenceDiagram
     participant H as WebFlux handler
     participant R as ServerHttpResponse
     B->>G: GET https://app.example.test/account
-    G->>W: Request chuyển tới backend
-    Note over W: Chain phù hợp chứa HttpHeaderWriterWebFilter
-    W->>R: Chuẩn bị ghi security headers
-    W->>H: Tiếp tục reactive chain
-    H->>R: Viết status, body / hoàn tất response
-    Note over R: Header writer được hoàn tất trước commit
+    G->>W: Request forwarded to backend
+    Note over W: Matching chain contains HttpHeaderWriterWebFilter
+    W->>R: Prepare to write security headers
+    W->>H: Continue reactive chain
+    H->>R: Write status, body / complete response
+    Note over R: Header writer completes before commit
     R-->>G: Response + headers
-    G-->>B: Response public (có thể thay headers)
-    Note over B: Browser diễn giải CSP, HSTS, frame policy...
+    G-->>B: Public response (headers may be altered)
+    Note over B: Browser interprets CSP, HSTS, frame policy...
 ```
 
-Gateway có thể terminate TLS và chuyển tiếp HTTP đến backend. Nếu backend không nhận diện request là HTTPS, điều kiện HSTS có thể khác kỳ vọng. Cần kiểm tra cấu hình proxy/trusted forwarded headers và response thực tế tới browser; đừng chỉ đọc code Java để kết luận header đã tới người dùng.
+A gateway can terminate TLS and forward plain HTTP to the backend. If the backend does not recognize the request as HTTPS, HSTS conditions may behave differently than expected. Inspect proxy/trusted forwarded headers configuration and actual responses reaching the browser; do not just read Java code to conclude headers reached the user.
 
-## 3. Giao diện `ServerHttpHeadersWriter`
+## 3. The `ServerHttpHeadersWriter` Interface
 
-Hợp đồng trung tâm trong Spring Security Reactive là `org.springframework.security.web.server.header.ServerHttpHeadersWriter`. Chữ ký chính thường có dạng:
+The central contract in Spring Security Reactive is `org.springframework.security.web.server.header.ServerHttpHeadersWriter`. Its main signature typically looks like:
 
 ```java
 package org.springframework.security.web.server.header;
@@ -103,9 +103,9 @@ public interface ServerHttpHeadersWriter {
 }
 ```
 
-Đoạn trên biểu diễn **API cốt lõi** để minh họa; khi sử dụng thực tế, import interface từ dependency Spring Security đang chạy thay vì tạo lại interface này trong project.
+The snippet above illustrates the **core API**; in actual usage, import the interface from your running Spring Security dependency instead of redefining this interface in your project.
 
-Đầu vào `ServerWebExchange` chứa cả request và response:
+The input `ServerWebExchange` holds both the request and response:
 
 ```java
 var request = exchange.getRequest();
@@ -113,9 +113,9 @@ var response = exchange.getResponse();
 var headers = response.getHeaders();
 ```
 
-Writer có thể đọc URI, method, secure scheme hoặc thuộc tính request để quyết định header phù hợp. `response.getHeaders()` trả về đối tượng `HttpHeaders`; trước khi response commit, có thể đặt `headers.set("Tên-Header", "giá trị")`.
+A writer can inspect the URI, method, secure scheme, or request attributes to decide the appropriate header. `response.getHeaders()` returns an `HttpHeaders` object; before the response commits, you can set `headers.set("Header-Name", "value")`.
 
-### 3.1. Viết writer đơn giản
+### 3.1. Writing a Simple Writer
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -132,13 +132,13 @@ public final class LabServerHttpHeadersWriter implements ServerHttpHeadersWriter
 }
 ```
 
-`X-Header-Lab` là **header đánh dấu phục vụ học tập**, không phải một header bảo mật tiêu chuẩn. Writer này thực hiện thao tác đồng bộ lên `HttpHeaders` rồi trả về `Mono.empty()` thông báo hoàn tất. Với writer có thao tác phụ thuộc reactive pipeline, có thể trả một `Mono<Void>` đại diện cho công việc cần được thực thi theo luồng.
+`X-Header-Lab` is a **marker header for learning purposes**, not a standard security header. This writer performs a synchronous operation on `HttpHeaders` and returns `Mono.empty()` to signal completion. For a writer whose work depends on a reactive pipeline, it can return a `Mono<Void>` representing the work to be executed along the stream.
 
-### 3.2. Tại sao phải trả `Mono<Void>`?
+### 3.2. Why Return `Mono<Void>`?
 
-`Mono<Void>` biểu diễn một tác vụ bất đồng bộ có thể **hoàn thành**, **thất bại** hoặc được **hủy**, không mang giá trị dữ liệu đầu ra. Spring Security có thể kết hợp tác vụ của các writer với các tác vụ khác trong response lifecycle.
+`Mono<Void>` represents an asynchronous task that can **complete**, **fail**, or be **cancelled**, without emitting a data item. Spring Security can compose writer tasks with other tasks in the response lifecycle.
 
-Ví dụ viết theo kiểu trì hoãn thao tác đến lúc được subscribe:
+Example written to defer the action until subscription:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -155,13 +155,13 @@ public final class DeferredHeaderWriter implements ServerHttpHeadersWriter {
 }
 ```
 
-Đây là ví dụ để thấy `Mono` đại diện cho công việc được chạy khi có subscriber. **Không tự gọi `.subscribe()`** bên trong writer: như vậy công việc tách khỏi pipeline, khó bảo đảm nó hoàn tất trước commit và khó truyền lỗi đúng luồng. **Không gọi `.block()`** trong luồng xử lý WebFlux: chặn thread event loop có thể làm giảm throughput hoặc gây lỗi.
+This example shows that `Mono` represents work executed upon subscription. **Do not call `.subscribe()` manually** inside a writer: doing so detaches the work from the pipeline, making it hard to guarantee completion before commit or propagate errors properly. **Do not call `.block()`** in WebFlux request processing threads: blocking an event-loop thread can degrade throughput or cause errors.
 
-Một writer chỉ sửa `HttpHeaders` trên bộ nhớ không cần thực hiện công việc bất đồng bộ phức tạp. Đừng đưa HTTP call hoặc thao tác blocking vào header writer cho mỗi response nếu không có nhu cầu thực sự.
+A writer that only mutates `HttpHeaders` in memory does not need complex asynchronous work. Avoid putting HTTP calls or blocking operations inside a per-response header writer unless genuinely necessary.
 
-### 3.3. Header phải được ghi trước khi response commit
+### 3.3. Headers Must Be Written Before Response Commit
 
-`ServerHttpResponse` cung cấp cơ chế `beforeCommit(...)` để đăng ký hành động được thực hiện trước commit. Khi viết một `WebFilter` riêng, ta có thể thấy nguyên lý này:
+`ServerHttpResponse` provides `beforeCommit(...)` to register an action executed prior to commit. When writing a custom `WebFilter`, you can observe this principle:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -185,27 +185,27 @@ public final class ConceptualHeaderWebFilter implements WebFilter {
 }
 ```
 
-Đây là **WebFilter minh họa nguyên lý `beforeCommit`**, không phải mã nguồn của `HttpHeaderWriterWebFilter` Spring Security. Trong ứng dụng dùng Spring Security, hãy cấu hình qua `ServerHttpSecurity.headers(...)` để framework tự tích hợp vào chain, tránh đăng ký trùng filter. Việc thêm header khi response đã commit không còn đảm bảo làm thay đổi header mà client nhận.
+This is a **WebFilter illustrating the `beforeCommit` principle**, not the source code of Spring Security's `HttpHeaderWriterWebFilter`. In an application using Spring Security, configure via `ServerHttpSecurity.headers(...)` so the framework integrates it into the chain automatically, avoiding duplicate filter registration. Adding headers after the response has committed is no longer guaranteed to alter the headers the client receives.
 
-Nếu một handler trả `Mono<Void>` sau khi gửi dữ liệu streaming/SSE, phải càng thận trọng với thời điểm commit. Header bảo mật cần được chuẩn bị **trước khung dữ liệu đầu tiên**, không thể chờ nhiều giây rồi mới thêm header khi body đã bắt đầu gửi.
+If a handler returns `Mono<Void>` after sending streaming/SSE data, be even more careful about commit timing. Security headers must be prepared **before the first data frame**, rather than waiting seconds and trying to add headers once the body has started sending.
 
-## 4. Các writer dựng sẵn và tập header tham khảo
+## 4. Built-in Writers and the Reference Header Set
 
-Spring Security có các implementation `ServerHttpHeadersWriter` để tạo header chuẩn, giúp tránh tự viết thủ công những chính sách phức tạp.
+Spring Security provides `ServerHttpHeadersWriter` implementations to generate standard headers, helping avoid hand-rolling complex policies.
 
-| Writer Reactive thường gặp | Header | Lưu ý khi dùng |
+| Common Reactive writer | Header | Usage notes |
 | --- | --- | --- |
-| `CacheControlServerHttpHeadersWriter` | `Cache-Control`, `Pragma`, `Expires` | Liên quan caching; response đặt cache riêng có thể cho kết quả khác. |
-| `ContentTypeOptionsServerHttpHeadersWriter` | `X-Content-Type-Options: nosniff` | Tránh MIME sniffing; vẫn phải cấu hình `Content-Type` đúng. |
-| `FrameOptionsServerHttpHeadersWriter` | `X-Frame-Options` | Chống clickjacking, mặc định tham khảo thường là `DENY`. |
-| `HstsServerHttpHeadersWriter` | `Strict-Transport-Security` | Phụ thuộc HTTPS/secure request; ảnh hưởng subdomain nếu dùng `includeSubDomains`. |
-| `XXssProtectionServerHttpHeadersWriter` | `X-XSS-Protection` | Header lịch sử; mặc định khác nhau giữa các đời Spring Security. |
-| `ContentSecurityPolicyServerHttpHeadersWriter` | `Content-Security-Policy` | Cần chính sách nguồn tài nguyên do ứng dụng lựa chọn. |
-| `ReferrerPolicyServerHttpHeadersWriter` | `Referrer-Policy` | Kiểm soát mức dữ liệu URL nguồn được gửi sang trang khác. |
-| `StaticServerHttpHeadersWriter` | Một hoặc nhiều header với giá trị tĩnh | Phù hợp cho header đặc thù chưa có cấu hình chuyên biệt. |
-| `CompositeServerHttpHeadersWriter` | Tổng hợp từ nhiều writer | Gom các thao tác ghi header theo cấu hình. |
+| `CacheControlServerHttpHeadersWriter` | `Cache-Control`, `Pragma`, `Expires` | Caching-related; responses setting custom cache control can yield different values. |
+| `ContentTypeOptionsServerHttpHeadersWriter` | `X-Content-Type-Options: nosniff` | Prevents MIME sniffing; still requires configuring an accurate `Content-Type`. |
+| `FrameOptionsServerHttpHeadersWriter` | `X-Frame-Options` | Anti-clickjacking; reference default is typically `DENY`. |
+| `HstsServerHttpHeadersWriter` | `Strict-Transport-Security` | Depends on HTTPS/secure request; affects subdomains if `includeSubDomains` is used. |
+| `XXssProtectionServerHttpHeadersWriter` | `X-XSS-Protection` | Historical header; defaults have varied across Spring Security generations. |
+| `ContentSecurityPolicyServerHttpHeadersWriter` | `Content-Security-Policy` | Requires an application-chosen resource origin policy. |
+| `ReferrerPolicyServerHttpHeadersWriter` | `Referrer-Policy` | Controls how much source URL data is sent to other sites. |
+| `StaticServerHttpHeadersWriter` | One or more headers with static values | Suitable for specialized headers lacking dedicated configuration. |
+| `CompositeServerHttpHeadersWriter` | Aggregates multiple writers | Combines configured header-writing operations. |
 
-Tên class và các builder có thể thay đổi theo phiên bản: đối chiếu API của dependency đang dùng. Bảng dưới là **ví dụ baseline thường gặp trong các bản Spring Security 6.x**, không phải hợp đồng bất biến cho mọi phiên bản:
+Class names and builders can vary by version: check the API of your active dependency. Below is an **example baseline commonly seen in Spring Security 6.x releases**, not an immutable contract for every version:
 
 ```http
 Cache-Control: no-cache, no-store, max-age=0, must-revalidate
@@ -217,11 +217,11 @@ X-XSS-Protection: 0
 Strict-Transport-Security: max-age=31536000; includeSubDomains
 ```
 
-**HSTS** thường chỉ được ghi khi request được Spring Security nhận diện là secure (HTTPS). Bởi vậy không thấy HSTS trên HTTP localhost chưa phải là lỗi. `X-XSS-Protection` trong các phiên bản cũ có thể khác; trong trình duyệt hiện đại, CSP và mã hóa/escape đầu ra mới là những công cụ chống XSS chủ lực.
+**HSTS** is normally written only when Spring Security recognizes the request as secure (HTTPS). Hence, not seeing HSTS on HTTP localhost is not automatically a bug. `X-XSS-Protection` in older versions may differ; in modern browsers, CSP and output encoding/escaping are the primary anti-XSS tools.
 
-Spring Security không thể tự suy ra mọi nguồn script, API, CDN và form hợp lệ nên **không nên mặc định xem CSP đã được bật**. `Referrer-Policy`, `Permissions-Policy` và nhiều header kiểm soát isolation cũng cần được cấu hình theo ứng dụng và phiên bản.
+Spring Security cannot automatically deduce every valid script, API, CDN, and form target, so **you should not assume CSP is enabled by default**. `Referrer-Policy`, `Permissions-Policy`, and many isolation headers must also be configured according to your application and version.
 
-### 4.1. `set` và `add` có tác động khác nhau
+### 4.1. `set` and `add` Have Different Effects
 
 ```java
 var headers = exchange.getResponse().getHeaders();
@@ -229,11 +229,11 @@ headers.set("X-Header-Lab", "one");
 headers.add("X-Header-Lab", "two");
 ```
 
-`set` thay danh sách giá trị cho tên header; `add` thêm giá trị. Hai writer hoặc proxy cùng phát CSP, HSTS hoặc `X-Frame-Options` có thể dẫn đến kết quả khó diễn giải và khó chẩn đoán. Với header đã có DSL riêng, hãy sửa bằng DSL tương ứng thay vì thêm một `StaticServerHttpHeadersWriter` trùng tên.
+`set` replaces the value list for a header name; `add` appends a value. Two writers or a proxy both emitting CSP, HSTS, or `X-Frame-Options` can produce results that are hard to interpret and diagnose. For headers that already have a dedicated DSL, modify them via that DSL rather than adding a `StaticServerHttpHeadersWriter` with the same header name.
 
-## 5. Cấu hình header trong `ServerHttpSecurity`
+## 5. Configuring Headers in `ServerHttpSecurity`
 
-Trong WebFlux, ta cấu hình một `SecurityWebFilterChain` bằng `ServerHttpSecurity`. Đoạn code minh họa dưới đây dành cho **Spring Security Reactive dùng lambda DSL**; ví dụ ứng dụng có một route `/health` được truy cập không cần đăng nhập:
+In WebFlux, you configure a `SecurityWebFilterChain` using `ServerHttpSecurity`. The illustrative code below is for **Spring Security Reactive using lambda DSL**, assuming an application has a `/health` route accessible without login:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -271,19 +271,19 @@ public class ReactiveHeaderSecurityConfig {
 }
 ```
 
-Các điểm quan trọng:
+Key points:
 
-- `.headers(...)` cấu hình các writer trong security chain đang tạo; không phải thêm header vào `ServerHttpResponse` ngay lúc khởi động ứng dụng.
-- `.contentSecurityPolicy(...)` bổ sung writer để phát CSP. Policy ở ví dụ hạn chế script và frame, có thể chặn frontend dùng inline script/CDN; cần kiểm kê tài nguyên thực trước khi áp vào production.
-- `.addHeaderWriter(...)` đăng ký thêm một writer tĩnh. Header `X-Header-Lab` chỉ dùng để quan sát và nên bỏ sau bài học.
-- `.pathMatchers("/health").permitAll()` **vẫn để request đi qua security chain**; nhờ vậy request công khai vẫn có thể nhận security headers.
-- Phần authorization chỉ là ví dụ để minh họa. Cần tích hợp với các cấu hình xác thực, CORS, CSRF, session/token và các matcher hiện có thay vì tạo một chain mới chồng lấn các route production.
+- `.headers(...)` configures writers inside the security chain being built; it does not immediately add headers to `ServerHttpResponse` at application startup.
+- `.contentSecurityPolicy(...)` adds a writer to emit CSP. The policy in the example restricts scripts and frames, which may break frontends using inline scripts/CDNs; inventory actual resources before applying to production.
+- `.addHeaderWriter(...)` registers an additional static writer. The `X-Header-Lab` header is only for observation and should be removed after the lesson.
+- `.pathMatchers("/health").permitAll()` **still routes requests through the security chain**, allowing public requests to receive security headers.
+- The authorization section is only an illustrative example. Integrate with existing authentication, CORS, CSRF, session/token configurations, and matchers rather than creating a new chain overlapping production routes.
 
-Không dùng `.headers(headers -> headers.disable())` chỉ để giải quyết một lỗi về iframe hoặc CSP: hành động này có thể bỏ luôn nhiều security headers hữu ích. Hãy sửa đúng policy gây xung đột.
+Do not use `.headers(headers -> headers.disable())` just to fix an iframe or CSP error: doing so can strip away many useful security headers. Fix only the conflicting policy.
 
-### 5.1. Thay riêng frame policy
+### 5.1. Changing Only the Frame Policy
 
-Ứng dụng có dashboard cần nhúng **cùng origin**; `X-Frame-Options: DENY` có thể cản nhu cầu này. Trong `SecurityWebFilterChain` đang quản lý URL, sửa thành:
+An application has a dashboard that needs to be embedded **same-origin**; `X-Frame-Options: DENY` can block that requirement. Inside the `SecurityWebFilterChain` managing the URL, update it to:
 
 ```java
 http.headers(headers -> headers
@@ -292,11 +292,11 @@ http.headers(headers -> headers
 );
 ```
 
-Đoạn trên minh họa kiểu cấu hình **mode** của frame options trong một số phiên bản Spring Security Reactive. Nếu API chính xác của phiên bản bạn dùng khác, hãy đối chiếu tài liệu `ServerHttpSecurity.HeaderSpec.FrameOptionsSpec` trước khi sao chép. Đặc biệt, nếu response đồng thời có `Content-Security-Policy: frame-ancestors 'none'`, trình duyệt vẫn có thể chặn iframe. Khi quyết định cho nhúng cùng origin, phải thiết kế **nhất quán** cả hai policy, ví dụ CSP `frame-ancestors 'self'` khi phù hợp.
+The snippet above illustrates the **mode** style of frame options configuration in certain Spring Security Reactive versions. If your exact version's API differs, check the `ServerHttpSecurity.HeaderSpec.FrameOptionsSpec` documentation before copying. In particular, if the response simultaneously carries `Content-Security-Policy: frame-ancestors 'none'`, the browser may still block the iframe. When deciding to allow same-origin embedding, configure both policies **consistently**—for instance, CSP `frame-ancestors 'self'` when appropriate.
 
-### 5.2. Dùng CSP Report-Only trước khi cưỡng chế
+### 5.2. Using CSP Report-Only Before Enforcing
 
-Nếu hệ thống hiện tại có nhiều script và kết nối API, cấu hình CSP cưỡng chế ngay có thể làm SPA ngừng hoạt động. Khi phiên bản DSL hỗ trợ, dùng:
+If an existing system has many scripts and API connections, immediately enforcing CSP may break the SPA. When supported by your DSL version, use:
 
 ```java
 http.headers(headers -> headers
@@ -306,13 +306,13 @@ http.headers(headers -> headers
 );
 ```
 
-Header phát ra là `Content-Security-Policy-Report-Only`, giúp quan sát vi phạm mà **không chặn** theo policy báo cáo đó. Phải kiểm tra nguồn script, style, font, ảnh, `connect-src` và URL báo cáo; khi hợp lệ mới chuyển sang CSP cưỡng chế. Tránh giải quyết lỗi bằng cách cho phép `'unsafe-inline'` hoặc mọi nguồn không giới hạn mà không đánh giá rủi ro.
+The emitted header is `Content-Security-Policy-Report-Only`, letting you observe violations without **blocking** under that reporting policy. Verify script, style, font, image, `connect-src`, and report URLs; only once legitimate traffic passes should you switch to enforcing CSP. Avoid fixing errors by allowing `'unsafe-inline'` or unrestricted wildcards without evaluating the risk.
 
-## 6. Viết một `ServerHttpHeadersWriter` có điều kiện
+## 6. Writing a Conditional `ServerHttpHeadersWriter`
 
-Không phải mọi URL cần chung một chính sách. Ví dụ ứng dụng muốn một header tùy biến ở endpoint report nhưng không muốn áp lên tài nguyên public tích hợp với bên ngoài. Reactive có giao diện **`ServerWebExchangeMatcher`** để xác định một exchange có khớp quy tắc hay không; kết quả khớp được biểu diễn bằng `Mono<MatchResult>`.
+Not every URL needs the exact same policy. For example, an application may want a custom header on report endpoints while not applying it to public resources integrated externally. Reactive provides the **`ServerWebExchangeMatcher`** interface to determine whether an exchange matches a rule; the match result is represented as `Mono<MatchResult>`.
 
-Ví dụ tự viết writer theo matcher:
+Example of writing a matcher-based writer:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -341,9 +341,9 @@ public final class ConditionalHeadersWriter implements ServerHttpHeadersWriter {
 }
 ```
 
-Code trên có chủ ý **không subscribe thủ công** vào `matcher.matches(exchange)`: điều kiện và thao tác ghi sẽ nằm trong cùng pipeline. Các API matcher cụ thể có thể khác giữa phiên bản; điều quan trọng là writer chỉ thực hiện delegate khi điều kiện khớp.
+The code above intentionally **does not manually subscribe** to `matcher.matches(exchange)`: the condition and the write operation stay in the same pipeline. Specific matcher APIs may vary across versions; the key idea is that the writer only invokes the delegate when the condition matches.
 
-Sử dụng writer trong cấu hình `ServerHttpSecurity`:
+Using the writer in `ServerHttpSecurity` configuration:
 
 ```java
 import org.springframework.security.web.server.header.ServerHttpHeadersWriter;
@@ -359,44 +359,44 @@ ServerHttpHeadersWriter reportOnlyWriter = new ConditionalHeadersWriter(
 http.headers(headers -> headers.addHeaderWriter(reportOnlyWriter));
 ```
 
-Đây là **đoạn chèn vào phương thức cấu hình**, không phải file Java biên dịch độc lập. `Cross-Origin-Resource-Policy: same-origin` có thể hạn chế tài nguyên được nhúng/tải từ origin khác trong những bối cảnh browser hỗ trợ; chỉ chọn nếu dữ liệu report thực sự yêu cầu và kiểm thử luồng tích hợp. Nó **không** thay thế CORS, authentication hay authorization.
+This is a **snippet inserted into a configuration method**, not a standalone compilable Java file. `Cross-Origin-Resource-Policy: same-origin` can restrict resources from being embedded/loaded from another origin in supporting browser contexts; choose it only if report data genuinely requires it and test integration flows. It does **not** replace CORS, authentication, or authorization.
 
-Trong thực tế, hãy ưu tiên writer/matcher có sẵn của phiên bản Spring Security đang dùng khi chúng đáp ứng yêu cầu. Ví dụ tự viết nhằm minh họa cách kết hợp `Mono`, `ServerWebExchangeMatcher` và `ServerHttpHeadersWriter` mà không kéo logic request matcher vào các hàm sửa header phức tạp.
+In practice, prefer built-in writers/matchers from your Spring Security version when they meet requirements. The custom example demonstrates how to combine `Mono`, `ServerWebExchangeMatcher`, and `ServerHttpHeadersWriter` without mixing request-matching logic into complex header-mutating functions.
 
-### 6.1. Tại sao không dùng `String.startsWith("/reports")`?
+### 6.1. Why Not Use `String.startsWith("/reports")`?
 
-So khớp đường dẫn bằng chuỗi thô có thể mắc lỗi với `/reports-v2`, path đã encode, context path và route của gateway. `PathPatternParserServerWebExchangeMatcher` biểu đạt pattern rõ hơn, nhưng vẫn phải kiểm thử URL thực tế sau khi gateway rewrite path. Nếu security chain chứa writer **không khớp request**, matcher của writer không có cơ hội được gọi.
+Raw string prefix matching can fail on `/reports-v2`, encoded paths, context paths, and gateway routes. `PathPatternParserServerWebExchangeMatcher` expresses patterns much more accurately, though you still must test actual URLs after any gateway path rewrites. If the security chain containing the writer **does not match the request**, the writer's matcher never gets invoked.
 
-## 7. Tương tác với CORS, CSRF, session và HTTP firewall
+## 7. Interaction with CORS, CSRF, Session, and HTTP Firewall
 
-Việc module bao gồm CSRF, CORS, security headers, CSP, HSTS, HTTP firewall và bảo vệ session không có nghĩa những cơ chế này đều được triển khai bằng `ServerHttpHeadersWriter`.
+Although the module covers CSRF, CORS, security headers, CSP, HSTS, the HTTP firewall, and session protection, not all of these mechanisms are implemented via `ServerHttpHeadersWriter`.
 
-| Cơ chế | Ai chịu trách nhiệm chủ yếu? | Điểm cần phân biệt |
+| Mechanism | Primarily responsible | Key distinction |
 | --- | --- | --- |
-| HTTP security response headers | `HttpHeaderWriterWebFilter` + `ServerHttpHeadersWriter` | Viết chính sách browser lên response. |
-| CORS | Cấu hình CORS và thành phần xử lý request/preflight | `Access-Control-Allow-*` phụ thuộc origin/method/credentials; không phải thay bằng CSP. |
-| CSRF | `CsrfWebFilter` và cơ chế token tương ứng | Xác minh token cho request thay đổi trạng thái; có header không làm token hợp lệ. |
-| Session | Session/cookie handling và security context | Cookie flags (`Secure`, `HttpOnly`, `SameSite`) không tự được quyết định từ CSP/HSTS. |
-| HTTP firewall / request rejection | Cơ chế kiểm tra request trước hoặc trong security chain | Request bị từ chối quá sớm có thể không đi qua mọi web filter phát header. |
-| Authentication / Authorization | Các security web filter và access rules | HTTP security header không chứng thực người dùng hay cấp quyền API. |
+| HTTP security response headers | `HttpHeaderWriterWebFilter` + `ServerHttpHeadersWriter` | Writes browser policies onto the response. |
+| CORS | CORS configuration and request/preflight handling | `Access-Control-Allow-*` depends on origin/method/credentials; cannot be replaced by CSP. |
+| CSRF | `CsrfWebFilter` and token verification | Validates tokens for state-changing requests; headers alone do not validate tokens. |
+| Session | Session/cookie handling and security context | Cookie flags (`Secure`, `HttpOnly`, `SameSite`) are not automatically set by CSP/HSTS. |
+| HTTP firewall / request rejection | Request validation before or inside the security chain | Requests rejected very early may bypass header-emitting web filters. |
+| Authentication / Authorization | Security web filters and access rules | HTTP security headers neither authenticate users nor authorize APIs. |
 
-Ví dụ, trang React trên `https://frontend.example.test` gọi `https://api.example.test` nhưng bị trình duyệt báo **CORS error**. Việc response API có `X-Content-Type-Options: nosniff` và CSP **không giải quyết** thiếu `Access-Control-Allow-Origin` hoặc preflight `OPTIONS` thất bại. Tương tự, POST thiếu CSRF token có thể trả `403` dù response đầy đủ headers. Phải chẩn đoán cơ chế theo đúng trách nhiệm.
+For example, a React page on `https://frontend.example.test` calls `https://api.example.test` and receives a **CORS error** in the browser. Having `X-Content-Type-Options: nosniff` and CSP on the API response **does not fix** a missing `Access-Control-Allow-Origin` or a failed `OPTIONS` preflight. Similarly, a POST missing a CSRF token can return `403` even with full headers. Diagnose each mechanism according to its own responsibility.
 
-### 7.1. HSTS và HTTPS tại reverse proxy
+### 7.1. HSTS and HTTPS at a Reverse Proxy
 
-Giả sử browser truy cập HTTPS, nhưng gateway gọi backend WebFlux qua HTTP:
+Suppose the browser uses HTTPS, while the gateway calls the WebFlux backend over HTTP:
 
 ```text
-Browser --HTTPS--> Gateway --HTTP nội bộ--> WebFlux backend
+Browser --HTTPS--> Gateway --Internal HTTP--> WebFlux backend
 ```
 
-Nếu policy HSTS do backend phát dựa trên scheme request mà backend nhận diện, header có thể không xuất hiện khi request bị xem là không secure. Cần thiết kế **một nguồn phát HSTS phù hợp** (gateway hoặc ứng dụng), kiểm tra forwarding scheme từ proxy được tin cậy và chứng chỉ HTTPS thực. Tránh tin `X-Forwarded-Proto` do client gửi trực tiếp nếu chưa kiểm soát biên trust proxy.
+If the backend emits HSTS based on the request scheme it perceives, the header may be missing when the request appears insecure. Design **one clear source for HSTS** (the gateway or the application), verify scheme forwarding from trusted proxies, and check real HTTPS certificates. Avoid trusting client-supplied `X-Forwarded-Proto` headers without controlling the trusted proxy boundary.
 
-`max-age=31536000; includeSubDomains` áp thời hạn và phạm vi rộng: trước khi chọn `includeSubDomains` hay `preload`, bảo đảm toàn bộ subdomain liên quan dùng HTTPS hợp lệ. HSTS không thay thế redirect HTTP → HTTPS và không cứu lần kết nối HTTP đầu tiên khi host chưa có trạng thái HSTS (trừ preload).
+`max-age=31536000; includeSubDomains` applies a long duration and broad scope: before choosing `includeSubDomains` or `preload`, make sure every related subdomain serves valid HTTPS. HSTS does not replace HTTP → HTTPS redirects and does not protect the initial HTTP connection when the host has no HSTS state yet (except preload).
 
-## 8. Kiểm thử `ServerHttpHeadersWriter` đơn lẻ
+## 8. Unit Testing a Standalone `ServerHttpHeadersWriter`
 
-Khi cần cô lập logic ghi header khỏi Spring Security chain, dùng `MockServerWebExchange` và `MockServerHttpRequest` từ `spring-test`. Với writer tĩnh, test kiểm tra rằng `Mono` hoàn tất và header được đặt:
+When isolating header-writing logic from the Spring Security chain, use `MockServerWebExchange` and `MockServerHttpRequest` from `spring-test`. For a static writer, test that the `Mono` completes and the header is set:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -427,11 +427,11 @@ class ReactiveHeaderWriterUnitTest {
 }
 ```
 
-`StepVerifier` thuộc `reactor-test`, thường có qua test dependencies của dự án WebFlux. Nếu dự án chưa có, khai báo test dependency phù hợp phiên bản Reactor. Test này chứng minh **writer hoạt động với exchange giả lập**, chưa chứng minh `HttpHeaderWriterWebFilter` của Spring Security đã gọi writer trên đường đi HTTP thật.
+`StepVerifier` belongs to `reactor-test`, usually available via WebFlux project test dependencies. If your project lacks it, declare the test dependency matching your Reactor version. This test proves **the writer works on a mock exchange**, not that Spring Security's `HttpHeaderWriterWebFilter` invokes it on a real HTTP path.
 
-### 8.1. Test matcher không khớp
+### 8.1. Testing Non-Matching Paths
 
-Đối với writer điều kiện mục 6, test nên có ít nhất hai request:
+For the conditional writer from section 6, test at least two requests:
 
 ```java
 var matching = MockServerWebExchange.from(
@@ -448,11 +448,11 @@ assertEquals(null, other.getResponse().getHeaders()
     .getFirst("Cross-Origin-Resource-Policy"));
 ```
 
-Đoạn trên là **phần tiếp theo của unit test**, giả định `reportOnlyWriter` đã được tạo theo mục 6 và đã import `StepVerifier`, `assertEquals`, mock request/exchange. Nó không tự chạy độc lập nếu chưa đặt trong test class. Test này quan trọng hơn chỉ kiểm tra nhánh khớp: nó giúp tránh vô tình phát header hạn chế cross-origin trên những URL cần truy cập công khai.
+The snippet above is a **continuation of the unit test**, assuming `reportOnlyWriter` was created per section 6 and `StepVerifier`, `assertEquals`, and mock request/exchange classes are imported. It will not run standalone outside a test class. Testing the negative branch is even more important than the matching branch: it prevents accidentally emitting cross-origin restriction headers on URLs meant for public access.
 
-## 9. Kiểm thử toàn bộ WebFlux security chain
+## 9. Testing the Entire WebFlux Security Chain
 
-Sau unit test, cần integration test để xác minh writer được thêm vào chain mà request thật đi qua. Với Spring Boot WebFlux có route `/health`, ví dụ controller:
+After unit tests, add an integration test verifying the writer is attached to the chain that real requests pass through. For a Spring Boot WebFlux app with a `/health` route, an example controller is:
 
 ```java
 import org.springframework.web.bind.annotation.GetMapping;
@@ -468,7 +468,7 @@ class HealthEndpoint {
 }
 ```
 
-Nếu dùng cấu hình `ReactiveHeaderSecurityConfig` mục 5, kiểm tra bằng `WebTestClient`:
+Using `ReactiveHeaderSecurityConfig` from section 5, verify with `WebTestClient`:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -498,59 +498,59 @@ class ReactiveSecurityHeadersIntegrationTest {
 }
 ```
 
-Đây là ví dụ theo cách tổ chức test phổ biến của **Spring Boot 3.x**; package/auto-configuration trong một số bản Boot sau này có thể thay đổi. Test chỉ thành công nếu route và chain thực sự tồn tại, có cấu hình giống mục 5 và chưa bị tùy biến header khác. Nếu ứng dụng đã có nhiều security chain hoặc auth riêng, tích hợp vào cấu hình đang dùng và cập nhật expected headers theo chính sách đã quyết định.
+This example follows common **Spring Boot 3.x** test organization; packages/auto-configuration in newer Boot versions may vary. The test passes only if the route and chain actually exist, share the configuration from section 5, and have no conflicting header customizations. If the application already has multiple security chains or custom auth, integrate into the active configuration and update expected headers to match the decided policy.
 
-### 9.1. Đánh giá HSTS bằng HTTPS thật
+### 9.1. Evaluating HSTS with Real HTTPS
 
-Một `WebTestClient` gắn với mock server thường không mô phỏng đầy đủ TLS, reverse proxy hoặc browser HSTS storage. Vì vậy **đừng kết luận WebFlux không phát HSTS chỉ vì unit/integration test giả lập HTTP không thấy header**. Để xác minh deployment, dùng HTTPS với chứng chỉ hợp lệ:
+A `WebTestClient` bound to a mock server typically does not simulate full TLS, reverse proxies, or browser HSTS storage. Therefore, **do not conclude WebFlux fails to emit HSTS just because simulated HTTP unit/integration tests omit the header**. To verify deployment, test HTTPS with a valid certificate:
 
 ```bash
 curl -sS -D - -o /dev/null https://app.example.test/health
 curl -sS -D - -o /dev/null http://localhost:8080/health
 ```
 
-Trên Windows PowerShell, có thể dùng `curl.exe` và `-o NUL` thay cho `/dev/null`. Lệnh trên kiểm tra **response HTTP** chứ chưa xác minh browser có lưu HSTS hay không. Dùng DevTools để xem Network/Response Headers, kiểm tra response HTTPS public và trạng thái TLS/host. `curl -k` chỉ bỏ qua xác minh chứng chỉ cho mục đích chẩn đoán, không chứng minh trình duyệt sẽ tin header HSTS.
+On Windows PowerShell, use `curl.exe` and `-o NUL` instead of `/dev/null`. The commands above inspect the **HTTP response** without proving whether the browser stores HSTS. Use DevTools to inspect Network/Response Headers, check the public HTTPS response, and verify TLS/host status. `curl -k` only bypasses certificate verification for diagnostic inspection; it does not prove a browser will trust the HSTS header.
 
-### 9.2. Đừng chỉ kiểm tra một response `200`
+### 9.2. Do Not Check Only a Single `200` Response
 
-| Tình huống | Điều cần quan sát | Nguyên nhân tiềm ẩn khi thiếu header |
+| Scenario | What to observe | Potential causes when headers are missing |
 | --- | --- | --- |
-| `GET /health` trả `200` | Header cấu hình và các mặc định | WebFilter chain không khớp hoặc writer chưa đăng ký. |
-| `GET /account` chưa đăng nhập | `401`/`302`/error response có headers không? | Auth entry point, chain, hoặc redirect khác. |
-| POST thay đổi trạng thái thiếu CSRF token | `403` và response headers | CSRF policy hoặc error handling; không suy ra lỗi writer từ status. |
-| URL có static asset | Cache, nosniff, CSP nếu áp | Asset do server khác phát hoặc matcher khác. |
-| Truy cập HTTP và HTTPS | HSTS khác nhau không? | Secure scheme/TLS termination. |
-| Request streaming/SSE | Headers đến trước sự kiện đầu tiên? | Response đã commit trước thao tác ghi custom header. |
-| URL qua CDN | Có header bị thêm/ghi đè/trùng? | Cấu hình gateway/proxy. |
+| `GET /health` returns `200` | Configured headers and defaults | WebFilter chain does not match or writer is not registered. |
+| Unauthenticated `GET /account` | Do `401`/`302`/error responses include headers? | Different auth entry point, chain, or redirect path. |
+| State-changing POST missing CSRF token | `403` and response headers | CSRF policy or error handling; do not infer a writer bug from status. |
+| URL with static assets | Cache, nosniff, CSP if applied | Assets served by another server or matched by another rule. |
+| HTTP vs. HTTPS access | Does HSTS differ? | Secure scheme / TLS termination. |
+| Streaming/SSE request | Do headers arrive before the first event? | Response committed before custom header write ran. |
+| URL through CDN | Are headers added/overwritten/duplicated? | Gateway/proxy configuration. |
 
-## 10. Chẩn đoán các lỗi Reactive header thường gặp
+## 10. Diagnosing Common Reactive Header Issues
 
-| Triệu chứng | Nguyên nhân cần kiểm tra | Cách xử lý |
+| Symptom | Cause to check | Resolution |
 | --- | --- | --- |
-| Writer được tạo nhưng header không xuất hiện | Writer chưa thêm vào `ServerHttpSecurity.headers(...)`, hoặc chain không khớp | Kiểm tra DSL, matcher, thứ tự `SecurityWebFilterChain` và request URL. |
-| Dùng `.subscribe()` trong writer rồi thiếu header ngẫu nhiên | Side effect chạy ngoài pipeline trước commit | Trả `Mono<Void>` chứa thao tác; để framework quản lý subscription. |
-| `IllegalStateException` hoặc header không cập nhật | Response đã commit hoặc writer chạy quá muộn | Đăng ký công việc trước commit; tránh ghi trong callback sau streaming. |
-| Header bị lặp hoặc có giá trị không mong muốn | Static writer trùng built-in writer, hoặc proxy/CDN cùng ghi | Dùng DSL riêng của header; xác định nguồn phát tại backend và proxy. |
-| Có header trong `WebTestClient`, thiếu ngoài production | Deployment/image, gateway, chain hoặc routing khác | Đọc dependency runtime, so URL nội bộ và HTTPS public. |
-| HSTS không xuất hiện trên backend HTTP | Secure request chưa được nhận diện, TLS terminate ở gateway | Kiểm tra HTTPS thật và forwarding scheme đáng tin cậy. |
-| CSP chặn CDN/inline script/iframe | Directive quá chặt hoặc `frame-ancestors` trái yêu cầu | Dùng Report-Only, kiểm kê nguồn và chỉnh directive; tránh tắt CSP toàn bộ. |
-| `403` POST dù có mọi header bảo mật | CSRF token thiếu hoặc authorization không hợp lệ | Kiểm tra filter CSRF/auth riêng, cookie và session. |
-| Browser báo lỗi CORS dù response có CSP | Preflight hoặc CORS allowlist không đúng | Kiểm tra `OPTIONS` và `Access-Control-*`; CSP không thay CORS. |
-| API SSE/WebSocket có behavior khác HTTP thông thường | Protocol upgrade hoặc response streaming có lifecycle riêng | Kiểm tra handshake và response trước commit; thiết kế header đúng loại kết nối. |
-| Header của `401`/`500` khác `200` | Exception handler/gateway tạo response ngoài luồng dự kiến | Xác định chain và thành phần tạo lỗi; test từng status. |
+| Writer created but header never appears | Writer not added to `ServerHttpSecurity.headers(...)`, or chain does not match | Check DSL, matchers, `SecurityWebFilterChain` order, and request URL. |
+| Calling `.subscribe()` in writer causes flaky missing headers | Side effect executes outside pipeline before commit | Return a `Mono<Void>` containing the work; let the framework manage subscription. |
+| `IllegalStateException` or headers fail to update | Response already committed or writer ran too late | Schedule work before commit; avoid writing inside callbacks after streaming begins. |
+| Duplicate header or unexpected value | Static writer duplicates built-in writer, or proxy/CDN also writes it | Use the dedicated DSL for that header; identify emitters at backend and proxy. |
+| Header present in `WebTestClient` but missing in production | Different deployment/image, gateway, chain, or routing | Inspect runtime dependencies, compare internal URL vs. public HTTPS. |
+| HSTS absent on HTTP backend | Secure request not detected; TLS terminates at gateway | Verify real HTTPS and trusted scheme forwarding. |
+| CSP blocks CDN/inline script/iframe | Directive too strict or `frame-ancestors` conflicts with requirements | Use Report-Only, inventory sources, and adjust directives; avoid disabling CSP entirely. |
+| `403` on POST despite full security headers | Missing CSRF token or insufficient authorization | Check CSRF/auth filters, cookies, and session separately. |
+| Browser reports CORS error despite CSP on response | Preflight or CORS allowlist is incorrect | Check `OPTIONS` and `Access-Control-*`; CSP does not replace CORS. |
+| SSE/WebSocket API behaves differently from normal HTTP | Protocol upgrade or streaming responses have their own lifecycle | Check handshake and pre-commit response; design headers for the connection type. |
+| Headers on `401`/`500` differ from `200` | Exception handler/gateway generates response outside expected flow | Identify the chain and error-producing component; test each status. |
 
-**Quy trình chẩn đoán nên đi từ thực tế đến code:**
+**Diagnostic workflow should go from reality to code:**
 
-1. Ghi URL, method, status, scheme, server và môi trường của request gặp lỗi.
-2. Quan sát response header ở điểm client nhận bằng `curl -D -` hoặc DevTools Network.
-3. Tìm `SecurityWebFilterChain` khớp request, cấu hình `ServerHttpSecurity.headers(...)` và các writer đang được thêm vào chain.
-4. Nếu writer có điều kiện, xác minh `ServerWebExchangeMatcher` sau mọi path rewrite; nếu HSTS thiếu, xác minh HTTPS và trusted proxy.
-5. Nếu response khác qua gateway, xác định tầng nào thêm/ghi đè header. Nếu CSP bị chặn, đọc Console và policy cụ thể.
-6. Chỉnh đúng matcher/writer/chỉ thị rồi kiểm thử lại response `200`, lỗi, redirect và những browser mục tiêu.
+1. Record the URL, method, status, scheme, server, and environment of the failing request.
+2. Observe response headers at the client-facing point via `curl -D -` or DevTools Network.
+3. Find the `SecurityWebFilterChain` matching the request, its `ServerHttpSecurity.headers(...)` config, and the writers attached to that chain.
+4. For conditional writers, verify `ServerWebExchangeMatcher` after any path rewrites; if HSTS is missing, verify HTTPS and trusted proxies.
+5. If responses differ across a gateway, pinpoint which layer adds/overwrites headers. If CSP blocks something, inspect the Console and exact policy.
+6. Fix only the offending matcher, writer, or directive, then re-test `200` responses, error responses, redirects, and target browsers.
 
-### 10.1. Vì sao `permitAll` không tương đương bỏ qua security chain?
+### 10.1. Why `permitAll` Is Not Equivalent to Bypassing the Security Chain
 
-Ví dụ:
+Example:
 
 ```java
 http.authorizeExchange(exchanges -> exchanges
@@ -558,57 +558,57 @@ http.authorizeExchange(exchanges -> exchanges
     .anyExchange().authenticated());
 ```
 
-Những URL được `permitAll` vẫn đi qua security chain đang match, nên có thể nhận `HttpHeaderWriterWebFilter` cùng các header writer của chain. Nếu request không khớp **bất kỳ** `SecurityWebFilterChain` nào, hoặc gateway phục vụ tài nguyên trực tiếp, header không tự xuất hiện từ chain đó. Phân biệt rõ hai trường hợp trước khi sửa cấu hình header.
+URLs marked `permitAll` still pass through the matching security chain, so they can receive `HttpHeaderWriterWebFilter` and that chain's header writers. If a request matches **no** `SecurityWebFilterChain`, or a gateway serves the resource directly, headers will not automatically appear from that chain. Clearly distinguish the two cases before editing header configuration.
 
-### 10.2. Nhiều chain và thứ tự khớp URL
+### 10.2. Multiple Chains and URL Matching Order
 
-Một ứng dụng có thể có chain cho `/api/**` và chain khác cho giao diện web. `WebFilterChainProxy` chọn chain phù hợp theo thứ tự cấu hình; không tự tổng hợp toàn bộ writer từ mọi chain để phát cho mọi URL. Vì vậy có thể chủ đích chỉ áp CSP cho HTML, trong khi API có cache/security header riêng. Cần kiểm thử cả URL và status đại diện cho từng chain. Khi chain mới được thêm vào, hãy xác nhận thứ tự `@Order` và `securityMatcher` thay vì mặc định rằng chain cũ vẫn nhận mọi request.
+An application might have one chain for `/api/**` and another for the web UI. `WebFilterChainProxy` picks the matching chain in configured order; it does not automatically merge writers from all chains for every URL. Thus, you can intentionally apply CSP only to HTML while APIs get their own cache/security headers. Test representative URLs and statuses for each chain. When adding a new chain, verify `@Order` and `securityMatcher` rather than assuming the older chain still catches every request.
 
-## 11. So sánh với Servlet để tránh dùng sai API
+## 11. Comparison with Servlet to Avoid Using the Wrong API
 
-| Nội dung | Servlet | Reactive/WebFlux |
+| Topic | Servlet | Reactive/WebFlux |
 | --- | --- | --- |
-| Cấu hình DSL | `HttpSecurity` | `ServerHttpSecurity` |
+| Configuration DSL | `HttpSecurity` | `ServerHttpSecurity` |
 | Security chain | `SecurityFilterChain` | `SecurityWebFilterChain` |
-| Bộ điều phối header | `HeaderWriterFilter` | `HttpHeaderWriterWebFilter` |
-| Hợp đồng writer | `HeaderWriter` | `ServerHttpHeadersWriter` |
-| Phương thức writer | `void writeHeaders(HttpServletRequest, HttpServletResponse)` | `Mono<Void> writeHttpHeaders(ServerWebExchange)` |
+| Header coordinator | `HeaderWriterFilter` | `HttpHeaderWriterWebFilter` |
+| Writer contract | `HeaderWriter` | `ServerHttpHeadersWriter` |
+| Writer method | `void writeHeaders(HttpServletRequest, HttpServletResponse)` | `Mono<Void> writeHttpHeaders(ServerWebExchange)` |
 | HTTP exchange | `HttpServletRequest`/`HttpServletResponse` | `ServerWebExchange`/`ServerHttpResponse` |
-| Matcher dùng cho writer | `RequestMatcher` | `ServerWebExchangeMatcher` |
-| Kiểm thử HTTP | `MockMvc` | `WebTestClient` |
-| Lưu ý quan trọng | Response commit trong Servlet lifecycle | Reactive publisher, subscription và `beforeCommit` |
+| Matcher for writers | `RequestMatcher` | `ServerWebExchangeMatcher` |
+| HTTP testing | `MockMvc` | `WebTestClient` |
+| Key consideration | Response commit in Servlet lifecycle | Reactive publisher, subscription, and `beforeCommit` |
 
-Hai stack cùng phát HTTP response headers để trình duyệt thực thi, nhưng **không thể ép `HeaderWriter` Servlet làm `ServerHttpHeadersWriter` Reactive bằng cách ép kiểu**. Khi ứng dụng Spring Boot có đồng thời cả `spring-webmvc` và `spring-webflux` dependency, cần xác định stack thực sự được khởi tạo, không kết luận từ sự hiện diện của một dependency.
+Both stacks emit HTTP response headers for the browser to enforce, but **you cannot cast or adapt a Servlet `HeaderWriter` into a Reactive `ServerHttpHeadersWriter`**. When a Spring Boot app contains both `spring-webmvc` and `spring-webflux` dependencies, identify which stack actually initializes rather than concluding from a single dependency's presence.
 
-## 12. Thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Header biến mất sau khi refactor.** Bạn tạo `new StaticServerHttpHeadersWriter("X-Header-Lab", "reactive")` nhưng không thêm nó vào `.headers(...)`. Dự đoán: không có writer nào gọi instance này, nên không có header mới. Bổ sung writer vào chain thực sự khớp URL và kiểm tra lại với `WebTestClient`.
+**Exercise 1 — Header disappears after refactoring.** You instantiate `new StaticServerHttpHeadersWriter("X-Header-Lab", "reactive")` without adding it to `.headers(...)`. Prediction: nothing invokes this instance, so no new header appears. Add the writer to the chain actually matching the URL and re-test with `WebTestClient`.
 
-**Bài 2 — Hai đường dẫn, một writer có điều kiện.** Dùng `ConditionalHeadersWriter` cho `/reports/**` với `Cross-Origin-Resource-Policy: same-origin`. Kiểm thử `/reports/2026` và `/assets/logo.svg`; chỉ request thứ nhất nên có header theo writer này. Nếu cả hai có header, kiểm tra matcher hoặc một writer/proxy khác đang phát cùng header.
+**Exercise 2 — Two paths, one conditional writer.** Use `ConditionalHeadersWriter` for `/reports/**` with `Cross-Origin-Resource-Policy: same-origin`. Test `/reports/2026` and `/assets/logo.svg`; only the first request should receive the header from this writer. If both have it, check the matcher or another writer/proxy emitting the same header.
 
-**Bài 3 — CSP và SPA.** SPA tải JavaScript từ CDN và API khác origin nhưng bạn chỉ đặt `script-src 'self'` và `default-src 'self'`. Dự đoán: trình duyệt có thể chặn script và kết nối. Chuyển sang Report-Only để nhận diện nguồn, sau đó thiết kế `script-src` và `connect-src` phù hợp, không bỏ CSP tùy tiện.
+**Exercise 3 — CSP and SPA.** An SPA loads JavaScript from a CDN and calls a cross-origin API, yet you only set `script-src 'self'` and `default-src 'self'`. Prediction: the browser can block scripts and connections. Switch to Report-Only to discover origins, then design appropriate `script-src` and `connect-src` instead of dropping CSP altogether.
 
-**Bài 4 — Writer với `.subscribe()`.** Một developer gọi một `Mono` không đồng bộ trong writer rồi `.subscribe()`; header thỉnh thoảng biến mất khi response nhanh. Giải thích: tác vụ đã tách khỏi chuỗi chờ hoàn tất trước commit. Thay bằng `return` publisher thích hợp hoặc ghi header trực tiếp khi an toàn.
+**Exercise 4 — Writer with `.subscribe()`.** A developer calls an asynchronous `Mono` in a writer and invokes `.subscribe()`; headers intermittently vanish on fast responses. Explanation: the task detached from the pipeline waiting to finish before commit. Return the proper publisher instead, or write headers directly when safe.
 
-**Bài 5 — HSTS qua proxy.** URL public HTTPS có HSTS từ gateway, nhưng backend HTTP không có. Điều này có thể vẫn đáp ứng mục tiêu không? Có, nếu browser luôn nhận HSTS chính xác trên HTTPS public và chính sách proxy phù hợp; cần xác định nguồn phát và kiểm tra endpoint ngoài thực tế.
+**Exercise 5 — HSTS via proxy.** The public HTTPS URL receives HSTS from the gateway, while the HTTP backend does not. Can this still meet security goals? Yes, provided the browser always receives accurate HSTS over public HTTPS and the proxy policy is sound; confirm the single source of emission and test external endpoints.
 
-**Bài 6 — POST bị từ chối.** Browser gọi POST với session cookie nhưng thiếu CSRF token; response `403` có HSTS, CSP và `nosniff`. Đó có phải lỗi của `ServerHttpHeadersWriter` không? Không; cần kiểm tra `CsrfWebFilter`, authorization và ngữ cảnh session.
+**Exercise 6 — POST rejected.** The browser sends a POST with a session cookie but no CSRF token; the `403` response includes HSTS, CSP, and `nosniff`. Is this a bug in `ServerHttpHeadersWriter`? No; inspect `CsrfWebFilter`, authorization, and session context.
 
-**Bài 7 — Stream có header muộn.** Handler gửi SSE event đầu tiên rồi mới cố thêm CSP. Dự đoán: headers có thể đã commit. Dùng cơ chế cấu hình trong security chain hoặc `beforeCommit` phù hợp để chuẩn bị header trước khi gửi dữ liệu.
+**Exercise 7 — Stream with late headers.** A handler emits the first SSE event before trying to add CSP. Prediction: headers may already be committed. Use the security chain configuration or an appropriate `beforeCommit` hook to prepare headers before sending data.
 
-**Bài 8 — Dùng class Servlet trong WebFlux.** Người học cố gọi `HeaderWriter.writeHeaders(HttpServletRequest, HttpServletResponse)` trong `ServerHttpSecurity`. Hãy giải thích vì sao không dùng được, và thay bằng `ServerHttpHeadersWriter.writeHttpHeaders(ServerWebExchange)` trả `Mono<Void>`.
+**Exercise 8 — Using Servlet classes in WebFlux.** A learner tries calling `HeaderWriter.writeHeaders(HttpServletRequest, HttpServletResponse)` inside `ServerHttpSecurity`. Explain why this does not work, and replace it with `ServerHttpHeadersWriter.writeHttpHeaders(ServerWebExchange)` returning `Mono<Void>`.
 
-## 13. Checklist triển khai production
+## 13. Production Deployment Checklist
 
-1. **Xác định đúng stack và phiên bản:** WebFlux Reactive dùng `ServerHttpSecurity`, không dùng API `HttpSecurity`/Servlet. Đối chiếu writer và header DSL với version thực tế.
-2. **Giữ writer trong security chain phù hợp:** request hợp lệ và những URL `permitAll` cũng cần nhận chính sách nếu đó là yêu cầu ứng dụng.
-3. **Tôn trọng Reactive lifecycle:** trả `Mono<Void>`, không `.subscribe()` hoặc `.block()` trong request pipeline, bảo đảm header được ghi trước khi response commit.
-4. **Tùy chỉnh có chủ đích:** CSP theo nguồn thực tế; HSTS theo HTTPS/TLS; frame policy theo nhu cầu nhúng; caching theo loại response; không vô hiệu toàn bộ mặc định vì một lỗi cục bộ.
-5. **Tránh ghi đè và lặp:** xác định thành phần tạo header trong Spring Security, ứng dụng và proxy/CDN.
-6. **Kiểm chứng nhiều tầng:** unit test writer, integration test chain bằng `WebTestClient`, kiểm tra HTTPS public và browser Console/Network; thử cả response lỗi và streaming khi có dùng.
-7. **Phân biệt trách nhiệm:** CORS, CSRF, cookie/session và authorization cần cấu hình và kiểm thử riêng. HTTP security headers chỉ là một lớp trong chiến lược phòng vệ.
+1. **Identify the right stack and version:** Reactive WebFlux uses `ServerHttpSecurity`, not `HttpSecurity`/Servlet APIs. Verify writers and header DSLs against your actual version.
+2. **Keep writers in the appropriate security chain:** valid requests and `permitAll` URLs also need policies if required by the application.
+3. **Respect the Reactive lifecycle:** return `Mono<Void>`, do not `.subscribe()` or `.block()` in the request pipeline, and ensure headers are written before response commit.
+4. **Customize intentionally:** base CSP on real origins; base HSTS on HTTPS/TLS; base frame policy on embedding needs; base caching on response types; never disable all defaults for a local issue.
+5. **Avoid overwrites and duplicates:** pinpoint header emitters across Spring Security, the application, and proxies/CDNs.
+6. **Verify across layers:** unit test writers, integration test chains with `WebTestClient`, inspect public HTTPS and browser Console/Network; also test error responses and streaming if used.
+7. **Separate responsibilities:** CORS, CSRF, cookies/sessions, and authorization require separate configuration and testing. HTTP security headers are only one layer in the defense strategy.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security Reference — Reactive Security HTTP Response Headers](https://docs.spring.io/spring-security/reference/reactive/exploits/headers.html)
 - [Spring Security Reference — Reactive WebFlux Security](https://docs.spring.io/spring-security/reference/reactive/configuration/webflux.html)

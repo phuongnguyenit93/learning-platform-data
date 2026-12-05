@@ -1,27 +1,27 @@
-# Kết hợp khẳng định trạng thái, nội dung, header và trạng thái bảo mật
+# Combining Assertions on Status, Body, Headers, and Security State
 
-> **Chương:** Chiến lược kiểm thử  
-> **Module:** `SPRING_SECURITY_TESTING` — kiểm chứng xác thực, phân quyền và bảo vệ HTTP bằng `spring-security-test` trên ứng dụng Servlet và Reactive. Bài sử dụng `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext` và các danh tính JWT/OAuth2/OIDC giả lập.
+> **Chapter:** Testing Strategies  
+> **Module:** `SPRING_SECURITY_TESTING` — verifying authentication, authorization, and HTTP protection using `spring-security-test` on Servlet and Reactive applications. This lesson uses `MockMvc`, `WebTestClient`, `@WithMockUser`, `SecurityContext`, and mock JWT/OAuth2/OIDC identities.
 
-## 1. Vì sao một status code chưa đủ?
+## 1. Why Is a Status Code Alone Not Enough?
 
-Một test bảo mật thường bắt đầu bằng assertion như `status().isForbidden()` hoặc `expectStatus().isUnauthorized()`. Đây là tín hiệu quan trọng, nhưng nó chỉ trả lời một phần câu hỏi: request nhận status nào?
+A security test often begins with an assertion like `status().isForbidden()` or `expectStatus().isUnauthorized()`. That is an important signal, yet it answers only part of the question: which status did the request receive?
 
-Ví dụ `GET /api/reports` trả `403` có thể là kết quả đúng khi user thiếu `REPORT_READ`. Nhưng cùng status đó cũng có thể xuất hiện vì:
+For example, `GET /api/reports` returning `403` may be the right result when a user lacks `REPORT_READ`. Yet the exact same status can also appear because:
 
-- Request POST bị CSRF filter chặn trước khi authorization rule được kiểm tra.
-- User đủ quyền nhưng URL matcher hoặc HTTP method sai.
-- Một access-denied handler tùy chỉnh trả `403` cho lỗi nghiệp vụ không liên quan.
-- Controller hoặc service đã chạy, đọc dữ liệu nhạy cảm, rồi mới phát sinh lỗi.
-- Response body vô tình chứa dữ liệu báo cáo dù status là `403`.
+- A POST request was blocked by the CSRF filter before authorization rules ran.
+- The user had sufficient permission, yet the URL matcher or HTTP method was wrong.
+- A custom access-denied handler returned `403` for an unrelated business error.
+- The controller or service already ran, read sensitive data, and then threw an error.
+- The response body accidentally contained report data despite a `403` status.
 
-Một kiểm thử đáng tin cần kết hợp nhiều loại bằng chứng:
+A trustworthy test must combine multiple kinds of evidence:
 
-1. **Status:** quyết định HTTP có đúng hợp đồng không?
-2. **Nội dung:** response có đúng dữ liệu được phép và không làm lộ dữ liệu bị cấm không?
-3. **Header:** challenge, redirect, cache policy, security headers và CORS có đúng cấu hình không?
-4. **Trạng thái bảo mật:** request được xử lý dưới principal/authority nào; anonymous, authenticated hay bị từ chối?
-5. **Tác động phụ:** service, repository, gateway hoặc event publisher có bị gọi khi request bị chặn không?
+1. **Status:** does the HTTP decision match the contract?
+2. **Body:** does the response contain only permitted data and leak no forbidden data?
+3. **Headers:** are challenge, redirect, cache policy, security headers, and CORS configured properly?
+4. **Security state:** under which principal/authorities was the request processed; anonymous, authenticated, or denied?
+5. **Side effects:** were the service, repository, gateway, or event publisher invoked when the request was blocked?
 
 ```text
 Security test result
@@ -32,63 +32,63 @@ Security test result
   + observable side effects
 ```
 
-Không phải mọi test đều phải assert tất cả các chiều. Hãy chọn assertion theo rủi ro và mục tiêu của từng ca. Với một endpoint công khai đơn giản, status và body có thể đủ. Với API chứa dữ liệu cá nhân hoặc thao tác ghi, cần kiểm tra thêm dữ liệu, trạng thái bảo mật và side effect.
+Not every test must assert every dimension. Choose assertions based on the risk and goal of each case. For a simple public endpoint, status and body may suffice. For an API holding personal data or write operations, also verify data, security state, and side effects.
 
-## 2. Xác định response contract trước khi viết assertion
+## 2. Defining the Response Contract Before Writing Assertions
 
-Giả sử API báo cáo có các quy tắc:
+Suppose the reporting API has these rules:
 
-- `GET /public/status` cho phép anonymous.
-- `GET /api/reports` yêu cầu authority `REPORT_READ`.
-- `POST /api/reports/export` yêu cầu `REPORT_EXPORT` và CSRF hợp lệ trên nhánh session/cookie.
-- `GET /partner/reports` yêu cầu Bearer JWT hợp lệ có scope `reports.read`.
-- API dùng HTTP Basic hoặc Bearer entry point trả `401` khi chưa xác thực; principal đã xác thực nhưng thiếu quyền nhận `403`.
+- `GET /public/status` allows anonymous access.
+- `GET /api/reports` requires authority `REPORT_READ`.
+- `POST /api/reports/export` requires `REPORT_EXPORT` and valid CSRF on the session/cookie branch.
+- `GET /partner/reports` requires a valid Bearer JWT with scope `reports.read`.
+- The API uses an HTTP Basic or Bearer entry point returning `401` when unauthenticated; an authenticated principal lacking permission receives `403`.
 
-Một contract tối thiểu:
+A minimal contract:
 
-| Trường hợp | Status ví dụ | Body | Header / security state |
+| Scenario | Example Status | Body | Headers / Security State |
 |---|---:|---|---|
-| Anonymous vào API bảo vệ bằng Basic | `401` | Không có báo cáo | `WWW-Authenticate: Basic`; unauthenticated |
-| User có `REPORT_READ` | `200` | Báo cáo trong phạm vi cho phép | Authenticated với principal đúng |
-| User thiếu `REPORT_READ` | `403` | Không có nội dung báo cáo | Authenticated; giữ đúng identity |
-| JWT hợp lệ thiếu scope | `403` | Không có dữ liệu đối tác | Bearer authentication đã thành công |
-| JWT hết hạn/sai chữ ký | `401` | Không có dữ liệu | Decoder từ chối; không tạo authenticated principal |
-| POST thiếu CSRF | `403` | Không có xác nhận export | Token bị từ chối; export không chạy |
-| Form login thành công | Thường `302` | Thường không cần body | `Location` theo cấu hình; session/cookie được tạo |
+| Anonymous hitting Basic-protected API | `401` | No report | `WWW-Authenticate: Basic`; unauthenticated |
+| User with `REPORT_READ` | `200` | Report within allowed scope | Authenticated with the right principal |
+| User missing `REPORT_READ` | `403` | No report content | Authenticated; preserves exact identity |
+| Valid JWT missing scope | `403` | No partner data | Bearer authentication succeeded |
+| Expired/bad-signature JWT | `401` | No data | Decoder rejects; no authenticated principal created |
+| POST missing CSRF | `403` | No export confirmation | Token rejected; export does not run |
+| Successful form login | Typically `302` | Usually no body needed | `Location` per config; session/cookie created |
 
-Status và header trong bảng là ví dụ theo cấu hình đã chọn. Form login có thể redirect; API có thể dùng handler khác; ứng dụng che giấu tài nguyên có thể trả `404` thay `403`. Hãy ghi rõ contract thật của ứng dụng thay vì áp một status cho mọi hệ thống.
+Statuses and headers in the table are examples for the chosen configuration. Form login may redirect; APIs may use a different handler; resource-hiding apps may return `404` instead of `403`. Document the application's real contract rather than imposing one status across every system.
 
-### Một response có thể cần nhiều assertion
+### One Response May Need Multiple Assertions
 
-Với anonymous request vào API Basic, các bằng chứng có thể gồm:
+For an anonymous request hitting a Basic API, evidence can include:
 
-- HTTP status là `401`.
-- Header `WWW-Authenticate` chỉ ra challenge Basic.
-- Response không chứa dữ liệu báo cáo.
-- Security context không có authenticated principal.
-- Service đọc báo cáo không được gọi.
+- HTTP status is `401`.
+- `WWW-Authenticate` header indicates a Basic challenge.
+- Response contains no report data.
+- Security context has no authenticated principal.
+- Report-reading service is never invoked.
 
-Mỗi assertion bảo vệ một thuộc tính khác nhau. Nếu chỉ assert `401`, ta chưa phát hiện được việc body lộ dữ liệu hoặc service đã bị gọi.
+Each assertion protects a different property. Asserting `401` alone does not catch a leaking body or an invoked service.
 
-## 3. Khẳng định status đúng loại từ chối
+## 3. Asserting the Status for the Right Denial Type
 
-Các status thường gặp:
+Common statuses:
 
-| Status | Ý nghĩa thường dùng | Câu hỏi cần xác minh |
+| Status | Common Meaning | Question to Verify |
 |---|---|---|
-| `200 OK` | Request đọc/xử lý thành công | Có đúng dữ liệu, đúng principal và đúng phạm vi không? |
-| `201 Created` | Tạo tài nguyên thành công | Location/body có định danh tài nguyên mới không? |
-| `204 No Content` | Thành công không có response body | Tài nguyên có thực sự thay đổi đúng không? |
-| `302 Found` | Redirect, thường gặp ở form login | `Location` có đúng trang đích không? |
-| `401 Unauthorized` | Chưa có authentication hợp lệ | Có challenge/redirect theo entry point không? |
-| `403 Forbidden` | Đã xác thực nhưng không được phép, hoặc request bị CSRF từ chối | Có xác định đúng lớp đã từ chối không? |
-| `404 Not Found` | Không tồn tại hoặc cố ý che giấu tài nguyên | Có tránh tiết lộ sự tồn tại của tài nguyên không? |
-| `405 Method Not Allowed` | HTTP method không được endpoint hỗ trợ | Header `Allow` có liệt kê method hợp lệ không? |
-| `409 Conflict` | Xung đột trạng thái nghiệp vụ | Dữ liệu có giữ nguyên sau thao tác thất bại không? |
+| `200 OK` | Read/processing succeeded | Right data, right principal, and right scope? |
+| `201 Created` | Resource creation succeeded | Do Location/body identify the new resource? |
+| `204 No Content` | Succeeded with no response body | Did the resource actually update properly? |
+| `302 Found` | Redirect, common in form login | Is `Location` the right target page? |
+| `401 Unauthorized` | No valid authentication yet | Is the challenge/redirect per the entry point? |
+| `403 Forbidden` | Authenticated but disallowed, or rejected by CSRF | Was the rejecting layer identified properly? |
+| `404 Not Found` | Does not exist or intentionally hides resource | Does it avoid disclosing resource existence? |
+| `405 Method Not Allowed` | HTTP method not supported by endpoint | Does `Allow` header list valid methods? |
+| `409 Conflict` | Business-state conflict | Does data stay unchanged after failed operation? |
 
-`401` và `403` không thể thay thế nhau trong mọi contract. Một request anonymous có thể bị chuyển hướng `302` trong ứng dụng form login. Một tài nguyên của tenant khác có thể trả `404` để tránh lộ việc tài nguyên tồn tại. Một request POST thiếu CSRF có thể trả `403` trước khi quyền nghiệp vụ được đánh giá.
+`401` and `403` are not interchangeable across all contracts. An anonymous request may be redirected `302` in a form-login app. Another tenant's resource may return `404` to avoid leaking existence. A POST missing CSRF may return `403` before business permissions are evaluated.
 
-### Ví dụ assertion status với MockMvc
+### Example Status Assertions with MockMvc
 
 ```java
 mvc.perform(get("/api/reports"))
@@ -105,7 +105,7 @@ mvc.perform(get("/api/reports")
     .andExpect(status().isOk());
 ```
 
-### Ví dụ assertion status với WebTestClient
+### Example Status Assertions with WebTestClient
 
 ```java
 client.get().uri("/api/reports")
@@ -125,15 +125,15 @@ client.mutateWith(mockUser("an")
     .expectStatus().isOk();
 ```
 
-Hai nhóm ví dụ giả định security filter chain tương ứng đã được nạp và áp dụng. `user()`/`mockUser()` giả lập danh tính để kiểm tra authorization; chúng không kiểm tra password hoặc token thật.
+Both snippet groups assume the corresponding security filter chain is loaded and active. `user()`/`mockUser()` mock identity to test authorization; they do not verify real passwords or tokens.
 
-## 4. Khẳng định nội dung: đúng dữ liệu và không rò rỉ dữ liệu
+## 4. Asserting Body: Right Data and No Data Leakage
 
-Status thành công không đảm bảo body đúng. User có `REPORT_READ` có thể nhận báo cáo của tenant khác; controller có thể serialize cả trường nội bộ không được công bố. Ngược lại, status từ chối nhưng body vẫn có dữ liệu nhạy cảm cũng là lỗi bảo mật.
+A success status does not guarantee a right body. A user with `REPORT_READ` might receive another tenant's report; a controller might serialize undisclosed internal fields. Conversely, a denial status whose body still contains sensitive data is also a security bug.
 
-### 4.1. Kiểm tra body thành công
+### 4.1. Verifying Success Bodies
 
-Giả sử API trả JSON:
+Suppose the API returns JSON:
 
 ```json
 {
@@ -175,11 +175,11 @@ client.mutateWith(mockUser("an")
     .jsonPath("$.total").isEqualTo(125000);
 ```
 
-Những assertion này chứng minh nội dung trả về khớp dữ liệu fixture và contract. Khi dữ liệu có thể thay đổi, tạo fixture ổn định trong test thay vì hardcode giá trị phụ thuộc môi trường.
+These assertions prove the returned content matches the fixture and contract. When data can vary, seed deterministic fixtures in the test rather than hardcoding environment-dependent values.
 
-### 4.2. Kiểm tra body không chứa dữ liệu bị cấm
+### 4.2. Verifying the Body Contains No Forbidden Data
 
-Với user thiếu quyền, ngoài status `403`, kiểm tra response không có trường bí mật:
+For a user lacking permission, in addition to `403`, check that the response contains no confidential fields:
 
 ```java
 mvc.perform(get("/api/reports/R-100")
@@ -190,42 +190,42 @@ mvc.perform(get("/api/reports/R-100")
     .andExpect(jsonPath("$.customerEmail").doesNotExist());
 ```
 
-Nếu response từ chối là body rỗng hoặc error JSON, assertion phải phù hợp contract thực. Không ép JSONPath lên response không phải JSON. Có thể kiểm tra một chuỗi bí mật đã biết không xuất hiện, nhưng tốt hơn là kiểm tra schema/error representation và dữ liệu nhạy cảm quan trọng.
+If the denial response has an empty body or error JSON, assertions must fit the real contract. Do not apply JSONPath to a non-JSON response. Checking that a known secret string does not appear can help, though verifying the error schema/representation and critical sensitive fields is better.
 
-Một test denial có giá trị nên kiểm tra:
+A worthwhile denial test should check:
 
-- Không có tên, email, số tài khoản, nội dung báo cáo hoặc dữ liệu tenant không được phép.
-- Không trả metadata cho phép suy ra tài nguyên bị che giấu, nếu policy yêu cầu che giấu.
-- Error response không chứa stack trace, SQL, token hoặc chi tiết cấu hình nội bộ.
+- No names, emails, account numbers, report content, or unauthorized tenant data.
+- No metadata allowing inference of a hidden resource, if policy requires hiding it.
+- Error responses contain no stack traces, SQL, tokens, or internal configuration details.
 
-Đừng dùng một assertion quá chung như “body không rỗng” cho mọi response lỗi; thông báo lỗi có thể hữu ích nhưng cần bảo đảm không lộ thông tin.
+Avoid overly broad assertions like “body is not empty” for every error response; error messages can be helpful while still needing to leak no sensitive information.
 
-### 4.3. Kiểm tra đúng chủ thể và phạm vi dữ liệu
+### 4.3. Verifying Right Subject and Data Scope
 
-Nếu principal `an` thuộc tenant `acme`, body trả về phải thuộc tenant đó. Một test status `200` mà không kiểm tra tenant có thể bỏ sót lỗi IDOR/BOLA hoặc tenant isolation.
+If principal `an` belongs to tenant `acme`, the returned body must belong to that tenant. A `200` status test that skips checking tenant can miss IDOR/BOLA or tenant-isolation bugs.
 
-Tạo ít nhất hai bản ghi khác tenant và assert rõ tài nguyên trả về. Nếu API trả danh sách, kiểm tra mọi phần tử nằm trong phạm vi cho phép, không chỉ kiểm tra phần tử đầu tiên.
+Create at least two records in different tenants and explicitly assert the returned resource. If the API returns a list, check that every element lies within the permitted scope, not just the first element.
 
-## 5. Khẳng định header: challenge, redirect và security policy
+## 5. Asserting Headers: Challenges, Redirects, and Security Policy
 
-Header là một phần của HTTP contract. Một số header cho biết cách client tiếp tục, một số hạn chế hành vi trình duyệt, và một số phản ánh chính sách bảo mật.
+Headers are part of the HTTP contract. Some headers tell the client how to proceed, some restrict browser behavior, and some reflect security policy.
 
-| Header | Tình huống cần kiểm tra | Ghi chú |
+| Header | When to Check | Notes |
 |---|---|---|
-| `WWW-Authenticate` | API yêu cầu Basic/Bearer authentication | Challenge phải khớp cơ chế được cấu hình |
-| `Location` | Form login hoặc redirect | URL đích đúng theo contract |
-| `Content-Type` | JSON, HTML, problem response | Định dạng khớp body |
-| `Cache-Control` | Response có dữ liệu nhạy cảm | Kiểm tra cache policy theo cấu hình |
-| `X-Content-Type-Options` | Browser hardening | Ví dụ giá trị `nosniff` nếu cấu hình yêu cầu |
-| `X-Frame-Options` | Chống clickjacking | Có thể là `DENY`/`SAMEORIGIN` hoặc CSP frame-ancestors |
-| `Strict-Transport-Security` | HTTPS deployment | Chỉ kiểm tra trong request HTTPS và cấu hình HSTS bật |
-| `Content-Security-Policy` | Chính sách nội dung trình duyệt | Kiểm tra directive cụ thể của ứng dụng |
-| `Access-Control-Allow-Origin` | CORS response/preflight | Chỉ origin được phép mới được cấp |
-| `Allow` | Method không được hỗ trợ | Liệt kê method endpoint cho phép |
+| `WWW-Authenticate` | API requiring Basic/Bearer authentication | Challenge must match configured mechanism |
+| `Location` | Form login or redirect | Target URL matches contract |
+| `Content-Type` | JSON, HTML, problem response | Format matches body |
+| `Cache-Control` | Responses containing sensitive data | Verify cache policy per config |
+| `X-Content-Type-Options` | Browser hardening | E.g., `nosniff` if config requires |
+| `X-Frame-Options` | Clickjacking protection | May be `DENY`/`SAMEORIGIN` or CSP frame-ancestors |
+| `Strict-Transport-Security` | HTTPS deployment | Check only on HTTPS requests with HSTS enabled |
+| `Content-Security-Policy` | Browser content policy | Check application-specific directives |
+| `Access-Control-Allow-Origin` | CORS response/preflight | Granted only to allowed origins |
+| `Allow` | Unsupported method | Lists methods permitted by endpoint |
 
-Không nên assert một header chỉ vì nó thường xuất hiện trong cấu hình mặc định của Spring Security. Header có thể bị thay đổi hoặc tắt theo profile; HSTS còn phụ thuộc request được nhận diện là HTTPS.
+Do not assert a header merely because it appears in Spring Security defaults. Headers may be customized or disabled by profile; HSTS also depends on the request being recognized as HTTPS.
 
-### 5.1. Basic challenge cho anonymous request
+### 5.1. Basic Challenge for Anonymous Requests
 
 ```java
 mvc.perform(get("/api/reports"))
@@ -235,9 +235,9 @@ mvc.perform(get("/api/reports"))
         startsWith("Basic")));
 ```
 
-Với API Bearer, challenge có thể chứa scheme `Bearer` và các tham số như `error` tùy trường hợp. Hãy assert phần contract cần thiết thay vì so sánh nguyên chuỗi header nếu thứ tự/tham số không phải yêu cầu.
+For Bearer APIs, the challenge may carry scheme `Bearer` and parameters like `error` depending on the case. Assert the required contract parts rather than comparing the entire header string if parameter ordering is not guaranteed.
 
-### 5.2. Redirect của form login
+### 5.2. Form Login Redirects
 
 ```java
 mvc.perform(get("/admin/reports"))
@@ -245,9 +245,9 @@ mvc.perform(get("/admin/reports"))
     .andExpect(redirectedUrlPattern("**/login"));
 ```
 
-Đây là ví dụ cho ứng dụng form login có entry point redirect anonymous user đến login page. Nếu app dùng context path hoặc URL login tùy chỉnh, thay matcher cho đúng contract. Với REST API, redirect HTML login có thể là hành vi sai nếu client mong `401`.
+This example fits a form-login app whose entry point redirects anonymous users to the login page. If the app uses a context path or custom login URL, adjust the matcher to match the contract. For REST APIs, redirecting to an HTML login page may be wrong if clients expect `401`.
 
-### 5.3. Security headers
+### 5.3. Security Headers
 
 ```java
 mvc.perform(get("/public/status"))
@@ -256,11 +256,11 @@ mvc.perform(get("/public/status"))
         "X-Content-Type-Options", "nosniff"));
 ```
 
-Chỉ giữ assertion nếu header là một yêu cầu cấu hình của ứng dụng. Với HSTS, hãy chạy request qua HTTPS hoặc mô phỏng request được đánh dấu secure theo cách phù hợp; request HTTP thuần không đủ để kết luận HSTS đang sai nếu header được cấu hình chỉ thêm trên secure request.
+Keep this assertion only if the header is an application configuration requirement. For HSTS, send the request over HTTPS or simulate a secure-marked request appropriately; plain HTTP requests are insufficient to conclude HSTS is broken if configured only for secure requests.
 
-### 5.4. CORS preflight
+### 5.4. CORS Preflight
 
-Một browser preflight thường là `OPTIONS` với `Origin` và `Access-Control-Request-Method`. Test nên kiểm tra origin được phép và origin bị cấm:
+A browser preflight is typically `OPTIONS` with `Origin` and `Access-Control-Request-Method`. Tests should check both an allowed origin and a forbidden origin:
 
 ```java
 mvc.perform(options("/api/reports")
@@ -272,21 +272,21 @@ mvc.perform(options("/api/reports")
         "https://console.example.test"));
 ```
 
-Ví dụ giả định origin trên đã được khai báo cho phép và cấu hình CORS được áp dụng cho security chain. Với origin không được phép, assert không có header allow-origin phù hợp; status có thể phụ thuộc cấu hình CORS và cách server xử lý preflight. CORS không thay thế authorization: một client không phải browser vẫn có thể gọi API, nên rule quyền phải được kiểm tra riêng.
+This example assumes that origin is declared as allowed and CORS configuration is applied to the security chain. For disallowed origins, assert the absence of a matching allow-origin header; status may depend on CORS configuration and how the server handles preflight. CORS does not replace authorization: a non-browser client can still call the API, so permission rules must be tested separately.
 
-## 6. Khẳng định trạng thái bảo mật của request
+## 6. Asserting the Request's Security State
 
-Một test authorization cần biết request đang chạy với principal nào và authorities nào. Chỉ assert status đôi khi chưa đủ để xác định request bị từ chối ở bước nào.
+An authorization test needs to know which principal and authorities the request is executing under. Asserting status alone is sometimes not enough to tell at which step a request was rejected.
 
 ### 6.1. SecurityMockMvcResultMatchers
 
-`spring-security-test` cung cấp matcher cho trạng thái authentication của request:
+`spring-security-test` provides matchers for the request's authentication state:
 
-- `authenticated()`: request được xử lý dưới một authentication hợp lệ trong test.
-- `unauthenticated()`: request không được xác thực.
-- Có thể nối matcher username, roles hoặc authorities để kiểm tra principal theo contract.
+- `authenticated()`: the request was processed under a valid authentication in the test.
+- `unauthenticated()`: the request was not authenticated.
+- You can chain username, roles, or authorities matchers to verify the principal per contract.
 
-Ví dụ:
+Example:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -302,7 +302,7 @@ mvc.perform(get("/api/reports"))
     .andExpect(unauthenticated());
 ```
 
-Với user thiếu quyền:
+For a user lacking permission:
 
 ```java
 mvc.perform(get("/api/reports")
@@ -314,23 +314,23 @@ mvc.perform(get("/api/reports")
             new SimpleGrantedAuthority("ORDER_READ")));
 ```
 
-Điểm quan trọng: request `403` vẫn có thể có authentication hợp lệ. Assertion `authenticated()` giúp phân biệt “đã xác thực nhưng bị từ chối” với “không có danh tính”. Matcher này kiểm tra trạng thái security trong request test; nó không chứng minh password hoặc JWT signature được xác minh thật nếu principal được tạo bằng helper.
+Key point: a `403` request can still carry a valid authentication. The `authenticated()` assertion distinguishes “authenticated yet denied” from “no identity”. This matcher checks security state inside the test request; it does not prove passwords or JWT signatures were verified for real if the principal was created via a helper.
 
-### 6.2. SecurityContext trong Servlet
+### 6.2. SecurityContext in Servlet
 
-Trong Servlet, `SecurityContextHolder` thường cung cấp context trong quá trình xử lý request; cơ chế lưu context qua request/session phụ thuộc `SecurityContextRepository` và cấu hình ứng dụng.
+In Servlet, `SecurityContextHolder` typically supplies the context during request processing; persisting context across requests/sessions depends on `SecurityContextRepository` and application configuration.
 
-Không nên kiểm tra một biến static/thread-local ngoài lifecycle request rồi kết luận session persistence hoạt động. Hãy:
+Do not inspect a static/thread-local variable outside the request lifecycle and conclude session persistence works. Instead:
 
-- Dùng `authenticated()`/`unauthenticated()` cho trạng thái authentication của request hiện tại.
-- Nếu cần kiểm tra session, thực hiện login thật, giữ session/cookie rồi gửi request tiếp theo.
-- Nếu cần kiểm tra logout, gửi logout request theo cấu hình và xác minh session cũ không còn truy cập được endpoint bảo vệ.
+- Use `authenticated()`/`unauthenticated()` for the authentication state of the current request.
+- When testing sessions, perform a real login, retain the session/cookie, and send a follow-up request.
+- When testing logout, send a logout request per configuration and verify the old session can no longer access protected endpoints.
 
-### 6.3. SecurityContext trong Reactive
+### 6.3. SecurityContext in Reactive
 
-WebFlux sử dụng `ReactiveSecurityContextHolder` và Reactor context. Không thể giả định `SecurityContextHolder` dựa trên ThreadLocal phản ánh principal trong pipeline Reactive.
+WebFlux uses `ReactiveSecurityContextHolder` and the Reactor context. Do not assume ThreadLocal-based `SecurityContextHolder` reflects the principal inside a Reactive pipeline.
 
-Một endpoint profile có thể lấy principal từ reactive context để trả về tên hiển thị:
+A profile endpoint might read the principal from the reactive context to return the display username:
 
 ```java
 @RestController
@@ -346,7 +346,7 @@ class CurrentUserController {
 }
 ```
 
-Test với `WebTestClient`:
+Test with `WebTestClient`:
 
 ```java
 client.mutateWith(mockUser("an")
@@ -358,19 +358,19 @@ client.mutateWith(mockUser("an")
     .jsonPath("$.username").isEqualTo("an");
 ```
 
-Đây là ví dụ minh họa cách một handler sử dụng security context; trong ứng dụng thực, không nên trả toàn bộ authorities hoặc claims nhạy cảm ra endpoint chỉ để test. Có thể kiểm tra principal ở service/handler hoặc dùng response profile đã được thiết kế công khai.
+This illustrates how a handler consumes the security context; in real applications, do not expose all authorities or sensitive claims on an endpoint just for testing. Verify the principal inside the service/handler or via a publicly designed profile response.
 
-## 7. Khẳng định cookie, session và redirect trong hành trình đăng nhập
+## 7. Asserting Cookies, Sessions, and Redirects in a Login Journey
 
-Với form login, status `302` một mình chưa chứng minh người dùng đã đăng nhập thành công. Cần kiểm tra:
+With form login, status `302` alone does not prove the user logged in successfully. Verify:
 
-- Redirect đến trang đích đúng.
-- Security context chứa principal mong đợi.
-- Session/cookie được tạo theo cấu hình.
-- Request kế tiếp dùng session đó truy cập được tài nguyên bảo vệ.
-- Logout hoặc hết hạn session làm request tiếp theo mất authentication.
+- Redirect points to the right destination page.
+- Security context holds the expected principal.
+- Session/cookie is created as configured.
+- A subsequent request using that session accesses protected resources.
+- Logout or session expiration causes subsequent requests to lose authentication.
 
-Một ví dụ Servlet sử dụng login endpoint mặc định `/login` và parameter mặc định `username`/`password`; điều chỉnh theo cấu hình thực tế:
+A Servlet example using the default `/login` endpoint and default `username`/`password` parameters; adapt to actual configuration:
 
 ```java
 MvcResult login = mvc.perform(post("/login")
@@ -391,15 +391,15 @@ mvc.perform(get("/admin/reports").session(session))
     .andExpect(authenticated().withUsername("an"));
 ```
 
-Đoạn này giả định login thành công, CSRF bật, session-based security context được cấu hình và user `an` có quyền truy cập `/admin/reports`. Nếu app dùng stateless session policy hoặc custom security context repository, cách giữ danh tính qua request sẽ khác.
+This snippet assumes login succeeds, CSRF is enabled, session-based security context is configured, and user `an` has access to `/admin/reports`. If the app uses a stateless session policy or custom security context repository, carrying identity across requests will differ.
 
-Cookie session có thể được assert qua response cookie nếu test qua server HTTP hoặc container hỗ trợ. Đừng hardcode tên cookie `JSESSIONID` nếu ứng dụng đổi tên hoặc dùng session cookie khác. Điều quan trọng là cookie/session thực sự được tái sử dụng ở request kế tiếp.
+Session cookies can be asserted via response cookies when testing against a real HTTP server or supporting container. Do not hardcode cookie name `JSESSIONID` if the app renames it or uses a different session cookie. What matters is that the cookie/session is genuinely reused on the next request.
 
-Để kiểm tra logout, gửi request đến logout endpoint với session đang dùng và CSRF token nếu logout yêu cầu; sau đó dùng session/cookie cũ truy cập tài nguyên bảo vệ và xác minh request không còn authenticated. Test chỉ assert redirect sau logout mà không thử session cũ chưa chứng minh session đã bị vô hiệu hóa.
+To test logout, send a request to the logout endpoint with the active session and a CSRF token if logout requires it; then use the old session/cookie to access a protected resource and verify the request is no longer authenticated. A test that asserts only the redirect after logout without probing the old session has not proved the session was invalidated.
 
-## 8. Khẳng định CSRF cùng với quyền và side effect
+## 8. Asserting CSRF Alongside Permissions and Side Effects
 
-CSRF là một điều kiện request độc lập. Khi kiểm tra quyền của POST/DELETE trên nhánh session/cookie, hãy cấp token hợp lệ để chỉ quyền là biến thay đổi. Khi kiểm tra CSRF, giữ user và authority đủ để request có thể đi tiếp nếu token hợp lệ.
+CSRF is an independent request condition. When testing permissions on POST/DELETE on a session/cookie branch, supply a valid token so permission is the sole varying variable. When testing CSRF, keep user and authority sufficient so the request could proceed if the token were valid.
 
 Servlet:
 
@@ -427,9 +427,9 @@ void missingCsrfIsRejectedAndExportIsNotQueued() throws Exception {
 }
 ```
 
-Ví dụ giả định export được chấp nhận trả `202 Accepted` và header `X-Export-Status`. Nếu handler thực tế trả status khác, cập nhật theo contract. Ca bị từ chối xác minh service không được gọi, giúp phát hiện lỗi request đi qua quá sâu trước khi bị chặn.
+This example assumes an accepted export returns `202 Accepted` and header `X-Export-Status`. If the real handler returns a different status, update per contract. The denied case verifies the service is never called, catching bugs where requests travel too far before rejection.
 
-Reactive dùng `mutateWith(csrf())` cho request có token hợp lệ. Với ca thiếu token, không gọi helper CSRF:
+Reactive uses `mutateWith(csrf())` for requests with a valid token. For missing-token cases, omit the CSRF helper:
 
 ```java
 client.mutateWith(mockUser("an")
@@ -440,18 +440,18 @@ client.mutateWith(mockUser("an")
     .expectStatus().isForbidden();
 ```
 
-Cần xác minh thêm side effect bằng mock collaborator hoặc dữ liệu tích hợp. Status `403` không tự bảo đảm export queue không nhận lệnh nếu application code có thứ tự xử lý sai.
+Also verify side effects using mock collaborators or integration data. A `403` status alone does not guarantee the export queue received no command if application code has misordered processing.
 
-## 9. JWT: status, body, header và authentication state
+## 9. JWT: Status, Body, Headers, and Authentication State
 
-Với Bearer resource server, các assertion nên phân biệt:
+For a Bearer resource server, assertions should distinguish:
 
-| Trường hợp | Status | Header | Security state | Body |
+| Scenario | Status | Header | Security State | Body |
 |---|---:|---|---|---|
-| Không có token | `401` | Challenge Bearer theo cấu hình | Unauthenticated | Không có dữ liệu |
-| Token sai chữ ký/hết hạn | `401` | Challenge/error theo handler | Không có authenticated principal | Không lộ thông tin |
-| Token hợp lệ thiếu scope | `403` | Có thể không có challenge mới | Authenticated với authorities thiếu | Không có dữ liệu |
-| Token hợp lệ đủ scope | `200` | Content-Type đúng | Authenticated với scope được ánh xạ | Dữ liệu trong phạm vi |
+| No token | `401` | Bearer challenge per config | Unauthenticated | No data |
+| Bad-signature/expired token | `401` | Challenge/error per handler | No authenticated principal | No information leaked |
+| Valid token missing scope | `403` | Possibly no new challenge | Authenticated with insufficient authorities | No data |
+| Valid token with right scope | `200` | Right Content-Type | Authenticated with mapped scopes | Data within scope |
 
 Mock JWT test:
 
@@ -469,21 +469,21 @@ mvc.perform(get("/partner/reports")
     .andExpect(authenticated());
 ```
 
-Hai ca trên chứng minh authorization theo authorities được dựng. Chúng không chứng minh chữ ký, issuer, audience hoặc expiration. Để kiểm tra token lỗi, gửi Bearer token qua decoder thật và assert `401` cùng body/header phù hợp.
+These two cases prove authorization under pre-built authorities. They do not prove signature, issuer, audience, or expiration. To test invalid tokens, send a Bearer token through the real decoder and assert `401` along with appropriate body/headers.
 
-Nếu response chứa lỗi OAuth2 chuẩn, kiểm tra error code theo contract nhưng tránh khóa cứng các chi tiết triển khai không ổn định. Không phản chiếu token nguyên vẹn hoặc claims nhạy cảm vào error body/log.
+If the response includes a standard OAuth2 error, assert the error code per contract while avoiding brittle coupling to unstable implementation details. Never echo raw tokens or sensitive claims into error bodies or logs.
 
-## 10. Khẳng định side effect và trạng thái dữ liệu
+## 10. Asserting Side Effects and Data State
 
-Đối với thao tác thay đổi dữ liệu, response status chỉ là một nửa contract. Một request bị từ chối phải để dữ liệu và các hệ thống liên quan ở trạng thái an toàn.
+For data-mutating operations, response status is only half the contract. A denied request must leave data and related systems in a safe state.
 
-Ví dụ `DELETE /api/orders/42` bị từ chối vì user không phải chủ đơn:
+Example `DELETE /api/orders/42` denied because the user is not the order owner:
 
 ```java
 @Test
 @WithMockUser(username = "binh", authorities = "ORDER_DELETE")
 void anotherOwnerCannotDeleteOrder() throws Exception {
-    // Fixture: order 42 thuộc về an.
+    // Fixture: order 42 belongs to an.
     mvc.perform(delete("/api/orders/42")
             .with(csrf()))
         .andExpect(status().isForbidden());
@@ -493,66 +493,66 @@ void anotherOwnerCannotDeleteOrder() throws Exception {
 }
 ```
 
-Đây là ví dụ integration test; repository phải được seed bằng order có owner `an`, còn gateway mock giúp xác minh lệnh xóa ngoài hệ thống không được gửi. Nếu nghiệp vụ dùng event publisher hoặc queue, kiểm tra collaborator tương ứng.
+This is an integration test example; the repository must be seeded with an order owned by `an`, while the mocked gateway verifies no external deletion command is dispatched. If business logic uses an event publisher or queue, inspect the corresponding collaborator.
 
-Các loại side effect nên cân nhắc:
+Types of side effects to consider:
 
-- Bản ghi không được tạo, xóa hoặc cập nhật khi request bị từ chối.
-- Không phát domain event, message hoặc webhook.
-- Không gọi payment/refund/export gateway.
-- Không tăng bộ đếm hoặc ghi audit “thành công” sai.
-- Không trả file/download stream trước khi xác minh quyền.
+- Records are not created, deleted, or updated when the request is denied.
+- No domain events, messages, or webhooks are emitted.
+- No payment/refund/export gateway is called.
+- Counters are not incremented and false “success” audit entries are not written.
+- No file/download stream is returned before permission checks complete.
 
-Với test transaction, nhớ rằng assertion trong cùng transaction có thể không phát hiện được một số vấn đề commit/flush. Chọn chiến lược kiểm tra persistence phù hợp với cách ứng dụng ghi dữ liệu.
+In transactional tests, remember that assertions inside the same transaction may miss certain commit/flush issues. Choose a persistence-verification strategy aligned with how the application writes data.
 
-## 11. Bảng kết hợp assertion theo từng loại ca
+## 11. Assertion Combination Table by Case Type
 
-| Ca | Status | Body | Header | Security state | Side effect |
+| Case | Status | Body | Headers | Security State | Side Effects |
 |---|---|---|---|---|---|
-| Anonymous vào API Basic | `401` | Không có báo cáo | `WWW-Authenticate` Basic | Unauthenticated | Service không gọi |
-| User đủ quyền đọc báo cáo | `200` | Đúng report/tenant | JSON content type | Authenticated đúng user/authority | Service được gọi |
-| User thiếu quyền | `403` | Không có dữ liệu nhạy cảm | Theo error contract | Authenticated nhưng authority thiếu | Service không gọi |
-| JWT hết hạn | `401` | Error không lộ token | Bearer challenge theo config | Không có authenticated principal | Controller/service không chạy |
-| Form login thành công | `302` | Thường không có body | `Location` đúng | Authenticated | Session/cookie được tạo |
-| POST thiếu CSRF | `403` | Error theo contract | Có thể có cache headers | Principal có thể vẫn authenticated | Export/refund không chạy |
-| Tài nguyên sai tenant | `403`/`404` | Không lộ tài nguyên | Theo contract | Authenticated đúng user | Không đọc/ghi vượt tenant |
-| Method không hỗ trợ | `405` | Error theo contract | `Allow` | Có thể authenticated | Handler nghiệp vụ không chạy |
+| Anonymous hitting Basic API | `401` | No report | `WWW-Authenticate` Basic | Unauthenticated | Service not called |
+| Authorized user reading report | `200` | Right report/tenant | JSON content type | Authenticated with right user/authority | Service called |
+| User lacking permission | `403` | No sensitive data | Per error contract | Authenticated, lacking authority | Service not called |
+| Expired JWT | `401` | Error leaks no token | Bearer challenge per config | No authenticated principal | Controller/service does not run |
+| Successful form login | `302` | Usually empty | Right `Location` | Authenticated | Session/cookie created |
+| POST missing CSRF | `403` | Error per contract | Possible cache headers | Principal may still be authenticated | Export/refund does not run |
+| Resource in wrong tenant | `403`/`404` | Does not leak resource | Per contract | Authenticated right user | Does not read/write across tenants |
+| Unsupported method | `405` | Error per contract | `Allow` | May be authenticated | Business handler does not run |
 
-Không phải test nào cũng cần cả năm cột. Bảng là gợi ý để không bỏ quên bằng chứng quan trọng khi rủi ro cao. Chọn các assertion tối thiểu nhưng đủ để phân biệt nguyên nhân.
+Not every test needs all five columns. The table serves as a checklist so high-risk evidence is not forgotten. Pick the minimal assertions sufficient to distinguish causes.
 
-## 12. Tránh assertion mong manh và kết luận sai
+## 12. Avoiding Brittle Assertions and False Conclusions
 
-**So sánh nguyên văn cả body lỗi** có thể làm test gãy khi message được bản địa hóa hoặc đổi wording. Ưu tiên assert error code/schema và sự vắng mặt của dữ liệu nhạy cảm.
+**Comparing an entire error body verbatim** can break tests when messages are localized or reworded. Prefer asserting error codes/schemas and the absence of sensitive data.
 
-**Hardcode header mặc định** có thể làm test phụ thuộc profile hoặc phiên bản framework. Assert giá trị được quy định trong contract của ứng dụng; với header chỉ xuất hiện qua HTTPS, test phải dùng request secure.
+**Hardcoding default headers** can couple tests to profiles or framework versions. Assert values specified in the application's contract; for HTTPS-only headers, use a secure request.
 
-**Chỉ kiểm tra status** không phát hiện body rò rỉ, principal sai, response sai tenant hoặc side effect đã xảy ra.
+**Checking status alone** misses body leaks, wrong principals, cross-tenant responses, or executed side effects.
 
-**Dùng authenticated matcher với mock principal rồi tuyên bố login thành công** là kết luận quá mức. Matcher chứng minh trạng thái authentication trong request test; credentials đã được xác minh thật hay chưa phụ thuộc cách tạo principal.
+**Using the `authenticated` matcher with a mock principal and claiming login succeeded** overreaches. The matcher proves authentication state within the test request; whether credentials were verified for real depends on how the principal was constructed.
 
-**Kiểm tra SecurityContext sau khi request kết thúc bằng ThreadLocal** có thể sai vì context được dọn theo lifecycle. Dùng matcher trong request hoặc kiểm tra request tiếp theo với session/cookie thực.
+**Inspecting `SecurityContext` via ThreadLocal after a request finishes** can fail because the context is cleared at lifecycle end. Use matchers inside the request or send a follow-up request with a real session/cookie.
 
-**Dùng cùng một assertion `403` cho mọi nguyên nhân** khiến test không rõ nó đang kiểm tra authorization, CSRF, tenant policy hay business state. Thiết kế fixture sao cho chỉ một điều kiện chủ ý sai, rồi assert thêm trạng thái bảo mật và side effect.
+**Using the same `403` assertion for every cause** leaves unclear whether the test checks authorization, CSRF, tenant policy, or business state. Craft fixtures so only one condition is intentionally wrong, and assert security state and side effects as well.
 
-**Khẳng định HSTS trong HTTP test thuần** có thể tạo false failure. HSTS được áp dụng trên HTTPS; test cần request được đánh dấu secure hoặc môi trường HTTPS phù hợp.
+**Asserting HSTS in plain HTTP tests** can cause false failures. HSTS applies over HTTPS; tests need a secure-marked request or an appropriate HTTPS setup.
 
-**CORS không phải authorization.** Preflight được chấp nhận không có nghĩa user có quyền đọc dữ liệu. Test CORS và test authority phải độc lập.
+**CORS is not authorization.** An accepted preflight does not mean a user has permission to read data. CORS tests and authority tests must be independent.
 
-## 13. Quy trình viết một test bảo mật nhiều chiều
+## 13. Workflow for Writing a Multi-Dimensional Security Test
 
-Khi thêm endpoint `GET /api/invoices/{id}`, thực hiện:
+When adding endpoint `GET /api/invoices/{id}`, follow these steps:
 
-1. **Ghi contract:** anonymous nhận gì; owner và authority nào được phép; user sai tenant bị từ chối theo status nào.
-2. **Tạo fixture:** hai invoice khác owner/tenant, principal có quyền và principal thiếu quyền.
-3. **Chọn danh tính:** dùng `@WithMockUser`/`user()` để kiểm tra authorization; dùng login/credentials thật nếu mục tiêu là authentication.
-4. **Assert status:** đúng theo entry point, access-denied handler và contract.
-5. **Assert body:** đúng invoice khi cho phép; không có dữ liệu invoice khi bị từ chối.
-6. **Assert header:** challenge, content type, cache/security headers hoặc CORS nếu thuộc yêu cầu.
-7. **Assert security state:** authenticated principal và authority đúng; anonymous request không có principal được xác thực.
-8. **Assert side effect:** truy vấn không chạy khi bị chặn; thao tác ghi không làm đổi dữ liệu.
-9. **Kiểm tra cặp đối chứng:** user đủ quyền được phép; user thiếu quyền bị từ chối; thay đúng một biến để giải thích khác biệt.
+1. **Record the contract:** what anonymous receives; which owner and authority are allowed; which status denies wrong-tenant users.
+2. **Create fixtures:** two invoices with different owners/tenants, an authorized principal, and an unauthorized principal.
+3. **Choose identity setup:** use `@WithMockUser`/`user()` to test authorization; use real login/credentials when authentication is the target.
+4. **Assert status:** matching entry point, access-denied handler, and contract.
+5. **Assert body:** exact invoice when allowed; no invoice data when denied.
+6. **Assert headers:** challenge, content type, cache/security headers, or CORS if required.
+7. **Assert security state:** right authenticated principal and authorities; anonymous requests have no authenticated principal.
+8. **Assert side effects:** queries do not run when blocked; writes do not mutate data.
+9. **Check control pairs:** authorized user allowed; unauthorized user denied; vary a single variable to explain the difference.
 
-Tên test có thể mô tả đầy đủ contract:
+Test names can capture the full contract:
 
 ```text
 anonymousRequest_returns401AndNoReport
@@ -564,23 +564,23 @@ formLogin_successRedirectsAndPersistsSession
 expiredJwt_returns401WithoutCallingService
 ```
 
-## 14. Bài tập: hoàn thiện assertion cho API thanh toán
+## 14. Exercise: Completing Assertions for a Payment API
 
-Ứng dụng có các endpoint:
+The application exposes these endpoints:
 
-- `GET /api/payments/{id}`: user cùng tenant có `PAYMENT_READ` được xem.
-- `POST /api/payments/{id}/refund`: user cùng tenant có `PAYMENT_REFUND` được refund khi payment ở trạng thái `SETTLED`; web session bật CSRF.
-- `GET /partner/payments`: Bearer JWT cần scope `payments.read`.
-- API dùng error response JSON theo schema riêng, có correlation ID trong header.
+- `GET /api/payments/{id}`: same-tenant users with `PAYMENT_READ` may view.
+- `POST /api/payments/{id}/refund`: same-tenant users with `PAYMENT_REFUND` may refund when payment is in `SETTLED` status; web sessions enable CSRF.
+- `GET /partner/payments`: Bearer JWT requires scope `payments.read`.
+- The API returns a custom JSON error schema with a correlation ID in the header.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Viết ca anonymous đọc payment: assert status, challenge header, body không có dữ liệu payment và service không được gọi.
-2. Viết ca user đủ quyền: assert status, content type, payment ID, tenant và security principal.
-3. Viết ca user đã xác thực thiếu `PAYMENT_READ`: assert `403`, body không lộ số tài khoản, principal vẫn authenticated và service không được gọi.
-4. Viết ca refund thiếu CSRF: assert `403` và payment vẫn `SETTLED`; sau đó thêm ca thiếu quyền nhưng có CSRF hợp lệ để chứng minh authorization riêng.
-5. Viết ca JWT scope đúng/thiếu: assert status và body; giải thích vì sao `mockJwt()` không chứng minh signature/expiry.
-6. Viết ca token hết hạn qua decoder thật: assert `401`, body theo error schema, không có dữ liệu và refund/report service không chạy.
-7. Kiểm tra correlation ID được giữ trong response theo contract; không assert một giá trị ngẫu nhiên cố định nếu hệ thống sinh ID mới mỗi request.
+1. Write the anonymous payment-read case: assert status, challenge header, no payment data in body, and service not invoked.
+2. Write the authorized user case: assert status, content type, payment ID, tenant, and security principal.
+3. Write the authenticated user lacking `PAYMENT_READ` case: assert `403`, no account numbers leaked in body, principal still authenticated, and service not invoked.
+4. Write the refund missing CSRF case: assert `403` and payment remains `SETTLED`; then add a case lacking permission with valid CSRF to prove authorization separately.
+5. Write the valid/missing JWT scope cases: assert status and body; explain why `mockJwt()` does not prove signature/expiration.
+6. Write the expired-token case through a real decoder: assert `401`, body matching error schema, no data, and refund/report service does not run.
+7. Verify the correlation ID is preserved in the response per contract; do not assert a fixed random value if the system generates a new ID per request.
 
-**Tiêu chí hoàn thành:** Mỗi test phải trả lời được: status đúng không, body đúng/không lộ gì, header nào thuộc contract, request có principal/authority nào, và hệ thống có thực hiện tác động phụ nào không? Khi kết hợp được những bằng chứng đó, bộ test mới mô tả đầy đủ cách Spring Security bảo vệ một request qua HTTP chứ không chỉ ghi nhận một con số status.
+**Completion criteria:** Every test must answer: is the status right, is the body right/non-leaking, which headers belong to the contract, which principal/authorities does the request carry, and did the system perform any side effects? Combining that evidence makes the test suite fully describe how Spring Security protects an HTTP request rather than merely recording a status number.

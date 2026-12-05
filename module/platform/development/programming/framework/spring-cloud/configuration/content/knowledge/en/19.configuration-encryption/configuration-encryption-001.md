@@ -1,12 +1,12 @@
-# Phân biệt mã hóa khi lưu trữ, TLS và kiểm soát quyền đọc
+# Distinguishing Encryption at Rest, TLS, and Read Access Control
 
-Spring Cloud Config phân phối cấu hình cho nhiều ứng dụng Spring Boot. Một số giá trị như mật khẩu cơ sở dữ liệu, API token, private key hoặc credential của dịch vụ bên ngoài không được để lộ trong Git, log hay đường truyền mạng. Để bảo vệ chúng, cần phân biệt ba lớp kiểm soát: **mã hóa khi lưu trữ (encryption at rest), TLS khi truyền dữ liệu (encryption in transit) và kiểm soát quyền đọc (authorization/access control)**.
+Spring Cloud Config distributes configuration to multiple Spring Boot applications. Certain values such as database passwords, API tokens, private keys, or external service credentials must not be exposed in Git, logs, or over the network. To protect them, it is necessary to distinguish three layers of control: **encryption at rest, TLS in transit (encryption in transit), and read access control (authorization/access control)**.
 
-Ba lớp này giải quyết các rủi ro khác nhau. Mã hóa at rest bảo vệ dữ liệu khi nằm trong repository, database, filesystem hoặc backup. TLS bảo vệ dữ liệu trên đường truyền giữa các thành phần. Authorization quyết định danh tính nào được phép đọc hoặc thay đổi cấu hình. Không lớp nào thay thế hoàn toàn hai lớp còn lại.
+These three layers address different risks. Encryption at rest protects data when it resides in a repository, database, filesystem, or backup. TLS protects data in transit between components. Authorization determines which identities are allowed to read or modify configuration. None of these layers completely replaces the other two.
 
-## 1. Threat model: bảo vệ dữ liệu ở đâu?
+## 1. Threat model: where should data be protected?
 
-Một luồng cấu hình tập trung thường có các điểm lưu trữ và truyền tải sau:
+A centralized configuration flow typically has the following storage and transport points:
 
 ```mermaid
 flowchart LR
@@ -17,37 +17,37 @@ flowchart LR
     B -.-> F[Local clone / Cache / Logs]
 ```
 
-Mỗi điểm có một loại rủi ro riêng:
+Each point carries its own type of risk:
 
-- Người có quyền đọc Git có thể xem lịch sử repository và các file cấu hình.
-- Bản backup hoặc snapshot có thể bị truy cập ngoài quy trình vận hành bình thường.
-- Kẻ tấn công trên mạng có thể nghe lén hoặc sửa dữ liệu nếu kết nối không được bảo vệ.
-- Một tài khoản hoặc service account có quyền quá rộng có thể đọc cấu hình của ứng dụng khác.
-- Log, trace hoặc endpoint chẩn đoán có thể vô tình tiết lộ giá trị đã giải mã.
-- Nếu khóa mã hóa nằm cùng nơi với dữ liệu mã hóa, người lấy được cả hai có thể giải mã bí mật.
+- Someone with Git read access can view repository history and configuration files.
+- Backups or snapshots may be accessed outside normal operational procedures.
+- An attacker on the network can eavesdrop on or tamper with data if connections are unprotected.
+- An account or service account with overly broad permissions can read configuration belonging to other applications.
+- Logs, traces, or diagnostic endpoints may inadvertently expose decrypted values.
+- If the encryption key resides in the same place as the encrypted data, someone who obtains both can decrypt the secrets.
 
-Vì vậy, thiết kế an toàn cần xác định dữ liệu nhạy cảm nằm ở đâu, ai cần đọc, ai có thể giải mã và thành phần nào chịu trách nhiệm bảo vệ từng chặng.
+Therefore, a secure design must identify where sensitive data resides, who needs to read it, who can decrypt it, and which component is responsible for protecting each hop.
 
-## 2. Mã hóa khi lưu trữ (encryption at rest)
+## 2. Encryption at rest
 
-Encryption at rest bảo vệ dữ liệu khi dữ liệu đang nằm trên một thiết bị hoặc hệ thống lưu trữ, chẳng hạn:
+Encryption at rest protects data while it resides on a storage device or system, such as:
 
-- Git repository trên máy chủ, mirror và bản clone.
-- Database chứa cấu hình.
-- Filesystem hoặc persistent volume của Config Server.
-- Backup, snapshot, archive và bản sao phục hồi thảm họa.
-- Secret store hoặc ổ đĩa chứa key store.
+- Git repositories on the server, mirrors, and clones.
+- Databases storing configuration.
+- The Config Server's filesystem or persistent volume.
+- Backups, snapshots, archives, and disaster recovery replicas.
+- Secret stores or disks containing key stores.
 
-Có hai lớp thường được dùng cùng nhau:
+Two layers are commonly used together:
 
-1. **Mã hóa ở tầng lưu trữ:** mã hóa volume, disk, database hoặc backup bằng cơ chế của nền tảng/hạ tầng.
-2. **Mã hóa giá trị cấu hình:** mã hóa riêng một giá trị nhạy cảm trước khi commit vào Git; Config Server giải mã khi cần cung cấp cho client.
+1. **Storage-layer encryption:** encrypting volumes, disks, databases, or backups using platform/infrastructure mechanisms.
+2. **Configuration value encryption:** encrypting individual sensitive values before committing them to Git; the Config Server decrypts them when serving clients.
 
-Mã hóa volume giúp bảo vệ khi thiết bị hoặc snapshot bị lấy cắp, nhưng không ngăn người dùng có quyền đọc file ở cấp hệ điều hành. Mã hóa từng giá trị trong repository giúp người chỉ đọc Git không thể đọc plaintext nếu họ không có khóa giải mã. Hai cách này bổ sung cho nhau.
+Volume encryption helps protect against theft of physical devices or snapshots, but it does not stop users who have OS-level file read permissions. Encrypting individual values in the repository ensures that users with Git read-only access cannot read plaintext if they do not have the decryption key. These two approaches complement each other.
 
-### Mã hóa giá trị với Spring Cloud Config
+### Encrypting values with Spring Cloud Config
 
-Spring Cloud Config hỗ trợ mã hóa và giải mã giá trị cấu hình. Giá trị đã mã hóa trong repository thường được đánh dấu bằng tiền tố `{cipher}`:
+Spring Cloud Config supports encrypting and decrypting configuration values. Encrypted values in a repository are typically marked with the `{cipher}` prefix:
 
 ```yaml
 spring:
@@ -56,32 +56,32 @@ spring:
     password: '{cipher}AQB...ciphertext...'
 ```
 
-Config Server dùng khóa mã hóa được cấu hình ở phía server để giải mã giá trị có marker `{cipher}` khi xử lý cấu hình. Client nhận giá trị đã giải mã trong response, vì vậy kết nối tới Config Server vẫn phải được bảo vệ bằng TLS và server phải được kiểm soát quyền truy cập.
+The Config Server uses the encryption key configured on the server side to decrypt values with the `{cipher}` marker when processing configuration. The client receives the decrypted value in the response, so the connection to the Config Server must still be protected with TLS and access to the server must be controlled.
 
-Không commit plaintext trước rồi chỉ thêm `{cipher}` sau đó mà bỏ qua lịch sử Git. Nếu secret từng xuất hiện trong commit, tag, fork hoặc backup, hãy coi secret đó có thể đã bị lộ và thực hiện rotation. Mã hóa commit mới không tự xóa plaintext khỏi lịch sử cũ.
+Do not commit plaintext first and merely add `{cipher}` later while ignoring Git history. If a secret ever appeared in a commit, tag, fork, or backup, treat that secret as potentially compromised and rotate it. Encrypting a new commit does not automatically remove plaintext from old history.
 
-## 3. Khóa đối xứng và khóa bất đối xứng
+## 3. Symmetric keys and asymmetric keys
 
-Spring Cloud Config có thể sử dụng khóa đối xứng hoặc keystore bất đối xứng để mã hóa/giải mã.
+Spring Cloud Config can use a symmetric key or an asymmetric keystore for encryption/decryption.
 
-### Khóa đối xứng
+### Symmetric key
 
-Một khóa bí mật được dùng cho cả mã hóa và giải mã. Ví dụ cấu hình khái quát:
+A single secret key is used for both encryption and decryption. Conceptual configuration example:
 
 ```yaml
 encrypt:
   key: ${CONFIG_ENCRYPT_KEY}
 ```
 
-Biến `CONFIG_ENCRYPT_KEY` phải được cấp từ secret manager hoặc cơ chế quản lý bí mật của nền tảng khi Config Server khởi động. Không ghi khóa thật vào `application.yml`, Git, image container hoặc file cấu hình được chia sẻ.
+The `CONFIG_ENCRYPT_KEY` variable must be supplied from a secret manager or the platform's secret management mechanism when the Config Server starts. Do not hardcode the real key into `application.yml`, Git, container images, or shared configuration files.
 
-Ưu điểm là cấu hình đơn giản. Nhược điểm là thành phần mã hóa và thành phần giải mã đều cần cùng bí mật; việc phân phối, lưu giữ, backup và rotation khóa phải được quản lý cẩn thận.
+The advantage is simple configuration. The disadvantage is that both the encrypting and decrypting parties need the same secret; key distribution, storage, backup, and rotation must be managed carefully.
 
-### Khóa bất đối xứng và keystore
+### Asymmetric keys and keystore
 
-Với RSA, bên mã hóa có thể dùng public key còn Config Server giữ private key để giải mã. Private key cần được bảo vệ nghiêm ngặt và không phân phối cho các nhóm chỉ cần mã hóa cấu hình.
+With RSA, the encrypting party can use the public key while the Config Server keeps the private key for decryption. The private key must be strictly protected and must not be distributed to teams that only need to encrypt configuration.
 
-Ví dụ cấu hình keystore trên Config Server:
+Example keystore configuration on the Config Server:
 
 ```yaml
 encrypt:
@@ -92,27 +92,27 @@ encrypt:
     secret: ${CONFIG_KEY_PASSWORD}
 ```
 
-Các giá trị password phải được cấp qua secret manager hoặc nền tảng triển khai. File keystore cần được mount với quyền đọc tối thiểu; không đóng gói private key vào Git repository cấu hình hoặc image công khai.
+Password values must be supplied via a secret manager or deployment platform. The keystore file should be mounted with minimal read permissions; do not bundle private keys into configuration Git repositories or public images.
 
-| Tiêu chí | Khóa đối xứng | Khóa bất đối xứng |
+| Criterion | Symmetric key | Asymmetric key |
 | --- | --- | --- |
-| Khóa mã hóa/giải mã | Cùng một secret | Public key mã hóa, private key giải mã |
-| Phân phối cho nhóm phát triển | Phải bảo vệ secret dùng chung | Có thể phân phối public key; giữ private key ở server |
-| Quản trị | Đơn giản hơn nhưng cần chia sẻ bí mật an toàn | Quản lý keystore và vòng đời certificate/key phức tạp hơn |
-| Trường hợp phù hợp | Môi trường nhỏ hoặc mô hình secret management rõ ràng | Muốn tách quyền mã hóa khỏi quyền giải mã |
+| Encryption/decryption key | Same shared secret | Public key encrypts, private key decrypts |
+| Distribution to development teams | Must protect the shared secret | Public key can be distributed; private key stays on the server |
+| Administration | Simpler, but requires secure secret sharing | Keystore and certificate/key lifecycle management is more complex |
+| Suitable use case | Small environments or clear secret management model | Wanting to separate encryption permissions from decryption permissions |
 
-Lựa chọn thuật toán và độ dài khóa phải theo chính sách mật mã của tổ chức và khả năng của JDK/runtime đang dùng. Không tự tạo thuật toán hoặc tái sử dụng một khóa cho nhiều mục đích không liên quan.
+Algorithm and key length choices must follow organizational cryptographic policies and the capabilities of the JDK/runtime in use. Do not invent custom algorithms or reuse a single key for unrelated purposes.
 
-## 4. Mã hóa khi truyền dữ liệu (TLS)
+## 4. Encryption in transit (TLS)
 
-TLS bảo vệ dữ liệu trong lúc hai thành phần trao đổi qua mạng. Trong hệ thống Config, nên xem xét ít nhất các kết nối:
+TLS protects data while two components exchange it over the network. In a Config system, at least the following connections should be considered:
 
-1. Config Client tới Config Server.
-2. Config Server tới Git server qua HTTPS hoặc SSH được xác minh đúng host.
-3. Config Server tới Vault hoặc secret manager.
-4. Các ứng dụng tới message broker nếu dùng Spring Cloud Bus.
+1. Config Client to Config Server.
+2. Config Server to Git server over HTTPS or SSH with proper host verification.
+3. Config Server to Vault or secret manager.
+4. Applications to the message broker if using Spring Cloud Bus.
 
-Ví dụ Config Server bật HTTPS bằng keystore server:
+Example of Config Server enabling HTTPS with a server keystore:
 
 ```yaml
 server:
@@ -124,45 +124,45 @@ server:
     key-store-type: PKCS12
 ```
 
-Config Client cần tin cậy chứng thư của Config Server thông qua truststore hoặc trust chain được hệ điều hành/JVM quản lý. Nếu dùng mutual TLS, cả hai phía xác thực certificate của nhau theo cấu hình của hạ tầng.
+The Config Client needs to trust the Config Server's certificate via a truststore or a trust chain managed by the OS/JVM. If mutual TLS is used, both sides verify each other's certificates according to the infrastructure configuration.
 
-TLS cung cấp bảo mật đường truyền, xác thực peer và tính toàn vẹn dữ liệu trong phiên kết nối. TLS **không mã hóa Git repository nằm trên disk**, không bảo vệ backup sau khi được lưu và không quyết định người dùng nào được phép đọc một property source.
+TLS provides transport confidentiality, peer authentication, and data integrity within the connection session. TLS **does not encrypt the Git repository on disk**, does not protect backups once stored, and does not decide which users are allowed to read a property source.
 
-Không tắt hostname verification hoặc certificate validation để xử lý lỗi chứng thư. Hãy sửa trust chain, SAN/hostname, thời hạn certificate và cấu hình truststore.
+Do not disable hostname verification or certificate validation to work around certificate errors. Fix the trust chain, SAN/hostname, certificate expiration, and truststore configuration instead.
 
-## 5. Kiểm soát quyền đọc (authorization/access control)
+## 5. Read access control (authorization/access control)
 
-Authorization quyết định ai được phép thực hiện hành động nào. Trong hệ thống Config Server, cần kiểm soát riêng:
+Authorization determines who is allowed to perform which actions. In a Config Server system, the following must be controlled separately:
 
-- Ai được gọi endpoint lấy cấu hình.
-- Client nào được đọc cấu hình của application nào.
-- Ai được truy cập `/encrypt` và `/decrypt`.
-- Ai được thay đổi Git repository, branch, tag hoặc secret path.
-- Ai được gọi Actuator endpoint như `env`, `refresh` hoặc `busrefresh`.
-- Service account nào được đọc private key, keystore và credential backend.
+- Who is allowed to call endpoints to fetch configuration.
+- Which client is allowed to read configuration for which application.
+- Who is allowed to access `/encrypt` and `/decrypt`.
+- Who is allowed to modify Git repositories, branches, tags, or secret paths.
+- Who is allowed to call Actuator endpoints such as `env`, `refresh`, or `busrefresh`.
+- Which service account is allowed to read private keys, keystores, and backend credentials.
 
-Có thể dùng Spring Security để yêu cầu xác thực và phân quyền cho endpoint Config Server. Cần giới hạn quyền theo application hoặc nhóm dịch vụ nếu kiến trúc yêu cầu cách ly. Không nên cấp một tài khoản dùng chung có thể đọc toàn bộ cấu hình cho mọi ứng dụng nếu mỗi client chỉ cần một phần.
+Spring Security can be used to require authentication and authorization for Config Server endpoints. Permissions should be scoped per application or service group if the architecture requires isolation. Do not grant a single shared account access to read all configuration for every application when each client only needs a subset.
 
-Authorization không mã hóa dữ liệu. Người có quyền đọc hợp lệ vẫn có thể nhìn thấy plaintext nếu Config Server đã giải mã và trả về giá trị đó. Ngược lại, mã hóa dữ liệu không thay thế authorization: nếu endpoint `/decrypt` bị lộ cho người không được phép, họ có thể yêu cầu server giải mã ciphertext.
+Authorization does not encrypt data. Users with valid read permissions can still see plaintext if the Config Server has decrypted and returned the value. Conversely, data encryption does not replace authorization: if the `/decrypt` endpoint is exposed to unauthorized users, they can ask the server to decrypt ciphertext.
 
-## 6. So sánh ba lớp bảo vệ
+## 6. Comparing the three protection layers
 
-| Lớp | Bảo vệ điều gì? | Không giải quyết được điều gì? | Ví dụ triển khai |
+| Layer | What does it protect? | What does it not solve? | Implementation examples |
 | --- | --- | --- | --- |
-| Encryption at rest | Dữ liệu lưu trên disk, database, Git storage hoặc backup | Không ngăn người có quyền truy cập runtime đọc plaintext | Volume encryption, database encryption, `{cipher}` trong Git |
-| TLS | Dữ liệu truyền giữa client/server/backend | Không bảo vệ dữ liệu đã lưu trên disk; không phân quyền đọc | HTTPS, mTLS, TLS tới broker/Vault |
-| Authorization | Xác định danh tính và quyền đọc/ghi/thực hiện endpoint | Không mã hóa dữ liệu nếu người dùng có quyền hợp lệ | Spring Security, RBAC, Git ACL, Vault policy |
+| Encryption at rest | Data stored on disk, database, Git storage, or backups | Does not stop users with runtime access from reading plaintext | Volume encryption, database encryption, `{cipher}` in Git |
+| TLS | Data transmitted between client/server/backend | Does not protect data already stored on disk; does not enforce read permissions | HTTPS, mTLS, TLS to broker/Vault |
+| Authorization | Determines identity and permissions to read/write/call endpoints | Does not encrypt data if a user holds valid permissions | Spring Security, RBAC, Git ACL, Vault policy |
 
-Ví dụ, một file Git chứa `{cipher}...` nhưng Git server dùng HTTP không TLS vẫn có thể bị lộ metadata hoặc bị can thiệp trên đường truyền. Một Config Server dùng HTTPS nhưng repository lưu password plaintext vẫn để lộ bí mật nếu Git hoặc backup bị truy cập. Một server có cả TLS và mã hóa at rest nhưng cho mọi client quyền gọi `/decrypt` vẫn có nguy cơ bị lạm dụng.
+For example, a Git file containing `{cipher}...` served over plain HTTP without TLS can still leak metadata or be tampered with in transit. A Config Server using HTTPS while the repository stores plaintext passwords still leaks secrets if Git or backups are accessed. A server with both TLS and encryption at rest that allows every client to call `/decrypt` is still at risk of abuse.
 
-## 7. Dùng endpoint encrypt/decrypt một cách an toàn
+## 7. Using encrypt/decrypt endpoints safely
 
-Config Server cung cấp endpoint mã hóa/giải mã khi chức năng tương ứng được cấu hình và bật. Thông thường:
+Config Server provides encryption/decryption endpoints when the corresponding feature is configured and enabled. Typically:
 
-- `POST /encrypt` nhận plaintext và trả về ciphertext.
-- `POST /decrypt` nhận ciphertext và trả về plaintext.
+- `POST /encrypt` accepts plaintext and returns ciphertext.
+- `POST /decrypt` accepts ciphertext and returns plaintext.
 
-Ví dụ thao tác mã hóa trong môi trường local được bảo vệ:
+Example of an encryption operation in a protected local environment:
 
 ```bash
 curl -X POST \
@@ -171,7 +171,7 @@ curl -X POST \
   https://config-server.internal:8443/encrypt
 ```
 
-Kết quả ciphertext được đưa vào repository với marker `{cipher}`:
+The resulting ciphertext is placed into the repository with the `{cipher}` marker:
 
 ```yaml
 spring:
@@ -179,88 +179,88 @@ spring:
     password: '{cipher}AQB...ciphertext...'
 ```
 
-Endpoint decrypt có thể trả plaintext, vì vậy cần bảo vệ nghiêm ngặt hơn endpoint đọc cấu hình thông thường. Chỉ nhóm vận hành hoặc pipeline được ủy quyền mới nên có quyền gọi endpoint này. Nếu không cần chức năng mã hóa/giải mã trực tiếp qua HTTP trong production, hãy cân nhắc vô hiệu hóa hoặc giới hạn endpoint theo khả năng cấu hình của phiên bản đang dùng.
+The decrypt endpoint can return plaintext, so it must be protected more strictly than regular configuration-reading endpoints. Only authorized operations teams or pipelines should have permission to call this endpoint. If direct HTTP encryption/decryption is not needed in production, consider disabling or restricting these endpoints according to the configuration capabilities of the version in use.
 
-Không gửi plaintext secret qua shell history, ticket, chat hoặc log CI. Nếu pipeline gọi `/encrypt`, hãy truyền dữ liệu qua secret input được bảo vệ và đảm bảo output/log không in plaintext. Không lưu response `/decrypt` thành artifact không mã hóa.
+Do not pass plaintext secrets through shell history, tickets, chat, or CI logs. If a pipeline calls `/encrypt`, pass data via protected secret inputs and ensure outputs/logs do not print plaintext. Do not save `/decrypt` responses as unencrypted artifacts.
 
-## 8. Bảo vệ khóa mã hóa quan trọng hơn ciphertext
+## 8. Protecting the encryption key matters more than ciphertext
 
-Ciphertext chỉ an toàn khi khóa giải mã được bảo vệ độc lập. Nếu attacker lấy được cả repository và khóa, họ có thể giải mã dữ liệu. Các nguyên tắc quan trọng:
+Ciphertext is only secure when the decryption key is protected independently. If an attacker obtains both the repository and the key, they can decrypt the data. Key principles:
 
-1. Lưu khóa đối xứng hoặc private key trong secret manager, KMS, HSM hoặc keystore được bảo vệ.
-2. Không commit khóa cùng repository chứa ciphertext.
-3. Giới hạn service account được đọc khóa; không cấp quyền cho mọi Config Client.
-4. Tách quyền mã hóa và giải mã khi dùng mô hình public/private key.
-5. Backup khóa theo quy trình phục hồi được kiểm soát; mất khóa có thể khiến cấu hình đã mã hóa không thể giải mã.
-6. Audit thao tác đọc, sử dụng, thay đổi và rotation khóa.
-7. Không in key, plaintext hoặc secret trong exception, debug log hay telemetry.
+1. Store symmetric keys or private keys in a secret manager, KMS, HSM, or a protected keystore.
+2. Do not commit keys in the same repository that holds ciphertext.
+3. Restrict which service accounts can read the key; do not grant access to every Config Client.
+4. Separate encryption and decryption permissions when using a public/private key model.
+5. Back up keys under a controlled recovery process; losing a key can render encrypted configuration undecryptable.
+6. Audit key reads, usage, changes, and rotations.
+7. Do not print keys, plaintext, or secrets in exceptions, debug logs, or telemetry.
 
-Config Server là nơi cần quyền giải mã nếu server thực hiện giải mã `{cipher}` trước khi trả cấu hình. Vì vậy, quyền truy cập runtime của chính server và host/container chạy server cần được bảo vệ chặt.
+The Config Server is what needs decryption permission if the server performs `{cipher}` decryption before returning configuration. Therefore, runtime access to the server itself and the host/container running the server must be tightly protected.
 
-## 9. Rotation khóa và xử lý khi nghi ngờ bị lộ
+## 9. Key rotation and handling suspected exposure
 
-Khóa mã hóa có vòng đời: tạo, phân phối, sử dụng, backup, rotation và thu hồi. Khi thay khóa, cần bảo đảm các giá trị trong repository có thể được giải mã bởi key material đang được Config Server sử dụng.
+Encryption keys have a lifecycle: creation, distribution, usage, backup, rotation, and revocation. When rotating keys, ensure that values in the repository can be decrypted by the key material currently used by the Config Server.
 
-Quy trình rotation tổng quát:
+General rotation procedure:
 
-1. Tạo key mới trong KMS/keystore theo chính sách tổ chức.
-2. Xác định cách phiên bản Spring Cloud Config hiện tại chọn key và có hỗ trợ giai đoạn chuyển tiếp nhiều key hay không; không giả định tự động thử mọi key cũ.
-3. Mã hóa lại các giá trị cấu hình bằng key mới trong môi trường an toàn.
-4. Triển khai Config Server với key mới hoặc cấu hình chuyển tiếp đã được kiểm thử.
-5. Gọi endpoint cấu hình thử nghiệm và xác minh các giá trị được giải mã đúng.
-6. Triển khai đồng bộ tất cả Config Server instance để tránh instance dùng key khác nhau.
-7. Sau khi xác nhận không còn ciphertext phụ thuộc key cũ, thu hồi key cũ theo quy trình.
+1. Generate a new key in the KMS/keystore according to organizational policy.
+2. Determine how the current Spring Cloud Config version selects keys and whether it supports a multi-key transition period; do not assume it automatically tries every old key.
+3. Re-encrypt configuration values with the new key in a secure environment.
+4. Deploy the Config Server with the new key or a tested transition configuration.
+5. Call a test configuration endpoint and verify that values are decrypted properly.
+6. Roll out consistently across all Config Server instances to avoid instances using different keys.
+7. After confirming no ciphertext depends on the old key, revoke the old key according to procedure.
 
-Nếu nghi ngờ key hoặc plaintext secret đã bị lộ, không chỉ mã hóa lại cùng secret. Hãy thu hồi/rotate chính credential ở hệ thống đích, cập nhật ciphertext mới, kiểm tra Git history và backup, đồng thời rà soát audit log để xác định phạm vi ảnh hưởng. Mã hóa lại một password bị lộ không làm password cũ mất hiệu lực.
+If a key or plaintext secret is suspected of being exposed, do not merely re-encrypt the same secret. Revoke/rotate the credential itself on the target system, update the new ciphertext, inspect Git history and backups, and review audit logs to determine the scope of impact. Re-encrypting an exposed password does not invalidate the old password.
 
-## 10. Ví dụ kiến trúc bảo vệ một credential
+## 10. Example architecture for protecting a credential
 
-Giả sử `billing-api` cần password để kết nối database:
+Suppose `billing-api` needs a password to connect to a database:
 
-1. Nhóm phát triển tạo credential trong secret manager hoặc hệ thống cấp phát database.
-2. Credential được mã hóa bằng Config Server `/encrypt` hoặc công cụ được phê duyệt dùng cùng public key.
-3. Git repository chỉ lưu ciphertext có marker `{cipher}`.
-4. Config Server lấy repository qua kết nối được xác thực và bảo vệ bằng TLS; server giữ khóa giải mã ở secret store/keystore.
-5. Config Server giải mã khi tạo response cho `billing-api`.
-6. Config Client xác thực với Config Server qua HTTPS và nhận cấu hình cần thiết.
-7. Ứng dụng bind password vào cấu hình runtime; log, Actuator và dump cần được bảo vệ để không lộ giá trị.
+1. The development team creates the credential in a secret manager or database provisioning system.
+2. The credential is encrypted using the Config Server `/encrypt` endpoint or an approved tool using the corresponding public key.
+3. The Git repository stores only the ciphertext with the `{cipher}` marker.
+4. The Config Server fetches the repository over an authenticated, TLS-protected connection; the server keeps the decryption key in a secret store/keystore.
+5. The Config Server decrypts the value when building the response for `billing-api`.
+6. The Config Client authenticates with the Config Server over HTTPS and receives the required configuration.
+7. The application binds the password into its runtime configuration; logs, Actuator, and dumps must be protected so the value is not exposed.
 
-Trong kiến trúc này, Git reader không có key sẽ chỉ thấy ciphertext; người nghe lén mạng không đọc được response nhờ TLS; client không được cấp quyền không thể lấy cấu hình qua authorization. Tuy vậy, một client được cấp quyền hợp lệ và có thể nhận plaintext vẫn phải được bảo vệ như một nơi lưu giữ secret.
+In this architecture, a Git reader without the key sees only ciphertext; a network eavesdropper cannot read the response thanks to TLS; an unauthorized client cannot retrieve the configuration due to authorization. Even so, an authorized client that receives plaintext must still be protected as a place that holds secrets.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-| Sai lầm | Rủi ro | Cách khắc phục |
+| Mistake | Risk | Remediation |
 | --- | --- | --- |
-| Chỉ bật HTTPS | Git, backup hoặc disk vẫn có thể chứa plaintext | Bổ sung mã hóa at rest và secret-value encryption |
-| Chỉ mã hóa `{cipher}` | Plaintext có thể lộ khi truyền hoặc qua endpoint decrypt | Dùng TLS và bảo vệ endpoint |
-| Dùng chung một tài khoản đọc mọi ứng dụng | Một client bị xâm nhập có thể đọc cấu hình không liên quan | Phân quyền tối thiểu theo application/nhóm |
-| Đặt `encrypt.key` trong Git | Kẻ đọc repository có cả ciphertext và key | Lấy key từ secret manager/KMS |
-| Cho phép mọi người gọi `/decrypt` | Endpoint trở thành công cụ giải mã bí mật | Xác thực, phân quyền và giới hạn mạng; tắt nếu không cần |
-| Commit plaintext rồi xóa ở commit sau | Git history và backup vẫn giữ secret | Rotate credential và xử lý lịch sử theo chính sách |
-| Xoay key mà chưa mã hóa lại ciphertext | Config Server mới có thể không giải mã được cấu hình cũ | Lập kế hoạch chuyển tiếp và kiểm thử tương thích key |
-| Log toàn bộ Environment | Plaintext có thể xuất hiện trong log/trace | Mask dữ liệu và chỉ log metadata an toàn |
+| Enabling only HTTPS | Git, backups, or disks may still contain plaintext | Add encryption at rest and secret-value encryption |
+| Encrypting only with `{cipher}` | Plaintext can leak in transit or via the decrypt endpoint | Use TLS and protect endpoints |
+| Using one shared account to read all apps | A compromised client can read unrelated configuration | Apply least-privilege permissions per application/group |
+| Putting `encrypt.key` in Git | Anyone who can read the repository has both ciphertext and key | Fetch the key from a secret manager/KMS |
+| Allowing everyone to call `/decrypt` | The endpoint becomes a secret-decryption oracle | Enforce authentication, authorization, and network restrictions; disable if unneeded |
+| Committing plaintext then deleting it in a later commit | Git history and backups still retain the secret | Rotate the credential and handle history per policy |
+| Rotating keys without re-encrypting ciphertext | The new Config Server may fail to decrypt old configuration | Plan a transition and test key compatibility |
+| Logging the entire Environment | Plaintext may appear in logs/traces | Mask data and log only safe metadata |
 
-## 12. Checklist bảo vệ cấu hình Spring Cloud Config
+## 12. Checklist for securing Spring Cloud Config configuration
 
-- [ ] Phân loại thuộc tính nào là bí mật và không cho phép commit plaintext.
-- [ ] Bật mã hóa at rest cho Git storage, database, volume và backup theo chính sách hạ tầng.
-- [ ] Mã hóa giá trị nhạy cảm trong repository bằng cơ chế được phê duyệt, ví dụ `{cipher}`.
-- [ ] Lưu khóa đối xứng/private key ngoài Git và ngoài image container.
-- [ ] Dùng TLS cho Client–Config Server, Config Server–Git/Vault và kết nối broker.
-- [ ] Xác thực và phân quyền endpoint đọc cấu hình, `/encrypt`, `/decrypt` và Actuator.
-- [ ] Cấp quyền đọc tối thiểu theo application/service account.
-- [ ] Có quy trình backup, rotation, thu hồi và phục hồi khóa.
-- [ ] Kiểm tra Git history, backup và log khi secret từng bị commit plaintext.
-- [ ] Xác minh response Config Server, client binding và masking trước khi phát hành.
+- [ ] Classify which properties are secrets and disallow committing plaintext.
+- [ ] Enable encryption at rest for Git storage, databases, volumes, and backups per infrastructure policy.
+- [ ] Encrypt sensitive values in the repository using an approved mechanism, such as `{cipher}`.
+- [ ] Store symmetric keys/private keys outside Git and outside container images.
+- [ ] Use TLS for Client–Config Server, Config Server–Git/Vault, and broker connections.
+- [ ] Authenticate and authorize configuration-reading endpoints, `/encrypt`, `/decrypt`, and Actuator.
+- [ ] Grant least-privilege read access per application/service account.
+- [ ] Maintain procedures for key backup, rotation, revocation, and recovery.
+- [ ] Check Git history, backups, and logs whenever a secret was ever committed in plaintext.
+- [ ] Verify Config Server responses, client binding, and masking before release.
 
-## 13. Cách kết hợp ba lớp trong thực tế
+## 13. Combining all three layers in practice
 
-Một thiết kế phù hợp thường sử dụng cả ba lớp:
+A sound design typically uses all three layers:
 
-1. **At rest:** mã hóa disk, database, backup và các giá trị bí mật trong Git; giữ khóa ở KMS/secret manager.
-2. **In transit:** dùng TLS giữa các thành phần và xác minh certificate/hostname; dùng mTLS nếu yêu cầu xác thực hai chiều.
-3. **Access control:** xác thực client, phân quyền theo application, giới hạn endpoint quản trị và audit hoạt động.
+1. **At rest:** encrypt disks, databases, backups, and secret values in Git; store keys in a KMS/secret manager.
+2. **In transit:** use TLS between components and verify certificates/hostnames; use mTLS if mutual authentication is required.
+3. **Access control:** authenticate clients, authorize by application, restrict administrative endpoints, and audit activity.
 
-Khi có thêm Vault hoặc secret manager, hãy xác định rõ hệ thống nào là nguồn sự thật của credential, Config Server có giữ plaintext bao lâu và client nào được phép nhận nó. Không nên sao chép bí mật qua quá nhiều repository hoặc cache nếu không có nhu cầu rõ ràng.
+When Vault or a secret manager is also involved, clearly define which system is the source of truth for credentials, how long the Config Server retains plaintext, and which clients are allowed to receive it. Avoid duplicating secrets across too many repositories or caches without a clear need.
 
-Mã hóa khi lưu trữ, TLS và kiểm soát quyền đọc là ba lớp bổ sung cho nhau. Encryption at rest bảo vệ bản lưu; TLS bảo vệ đường truyền; authorization giới hạn ai có thể truy cập dữ liệu. Kết hợp chúng với quản lý khóa độc lập, rotation và audit sẽ giúp cấu hình tập trung của nhiều ứng dụng Spring Boot an toàn hơn trong toàn bộ vòng đời từ Git tới runtime.
+Encryption at rest, TLS, and read access control are three complementary layers. Encryption at rest protects stored copies; TLS protects data in transit; authorization limits who can access data. Combining them with independent key management, rotation, and auditing keeps centralized configuration across multiple Spring Boot applications secure throughout its entire lifecycle from Git to runtime.

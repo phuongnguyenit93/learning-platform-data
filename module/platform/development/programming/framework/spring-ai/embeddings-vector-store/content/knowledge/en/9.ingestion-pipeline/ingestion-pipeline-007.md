@@ -1,81 +1,81 @@
-# Nhập liệu theo lô có giới hạn bộ nhớ và ghi nhận tiến độ từng đợt
+# Memory-Bounded Batch Ingestion and Per-Batch Progress Tracking
 
-Khi đưa hàng nghìn hoặc hàng triệu tài liệu vào Spring AI `VectorStore`, việc đọc toàn bộ nguồn vào một `List<Document>` rồi tạo embedding và lưu trong một lần có thể làm bộ nhớ tăng đột biến, kéo dài thời gian xử lý và khiến một lỗi nhỏ buộc ứng dụng chạy lại từ đầu. Cách làm phù hợp hơn là chia ingestion thành các đợt có giới hạn, ghi nhận tiến độ sau mỗi đợt và có thể tiếp tục từ checkpoint khi tiến trình bị gián đoạn.
+When ingesting thousands or millions of documents into a Spring AI `VectorStore`, reading an entire source into a single `List<Document>` and then embedding and storing it in one shot can cause memory spikes, prolong processing time, and allow a minor failure to force the application to restart from scratch. A better approach is breaking ingestion into bounded batches, persisting progress after each batch, and resuming from a checkpoint if the process is interrupted.
 
-Một pipeline batch tốt cần kiểm soát đồng thời số document, lượng token hoặc byte, số tác vụ chạy song song và dung lượng hàng đợi. Nó cũng cần có quy tắc rõ ràng cho retry, dữ liệu lỗi, cập nhật trùng và thời điểm xác nhận tiến độ. Trong Spring AI, `DocumentReader`, `DocumentTransformer`, `DocumentWriter` và `VectorStore` cung cấp các abstraction hữu ích; việc phân trang nguồn, checkpoint và điều phối batch thường do ứng dụng đảm nhiệm.
+A solid batch pipeline must simultaneously control document count, token or byte volume, concurrent task count, and queue capacity. It also requires clear rules for retries, malformed data, duplicate updates, and when progress is committed. In Spring AI, `DocumentReader`, `DocumentTransformer`, `DocumentWriter`, and `VectorStore` provide useful abstractions; source pagination, checkpointing, and batch orchestration are typically owned by the application.
 
-## 1. Vì sao cần ingestion theo lô?
+## 1. Why Is Batch Ingestion Needed?
 
-Giả sử một hệ thống phải ingest 500.000 chunk tài liệu. Nếu ứng dụng đọc toàn bộ dữ liệu vào RAM, sau đó mới gọi `VectorStore.add()`, bộ nhớ có thể phải giữ cùng lúc:
+Suppose a system must ingest 500,000 document chunks. If the application reads all data into RAM before calling `VectorStore.add()`, memory may end up holding simultaneously:
 
-- Nội dung gốc và metadata của tất cả document.
-- Các document sau khi làm sạch hoặc chia chunk.
-- Chuỗi được chuẩn bị để gửi đến embedding provider.
-- Vector đầu ra và các đối tượng trung gian.
-- Kết quả ghi, log và trạng thái xử lý.
+- Original content and metadata of every document.
+- Documents after cleaning or chunking.
+- Strings prepared for dispatch to the embedding provider.
+- Output vectors and intermediate objects.
+- Write results, logs, and processing states.
 
-Khi số lượng tài liệu lớn, ứng dụng có thể gặp `OutOfMemoryError`, GC hoạt động liên tục, độ trễ tăng hoặc container bị hệ điều hành dừng. Một lần gọi quá lớn cũng có thể vượt giới hạn số input, token, request size hoặc rate limit của embedding provider và vector database.
+At high document volumes, the application can hit `OutOfMemoryError`, constant GC pressure, rising latency, or OS-level container kills. Oversized calls can also breach input count, token, request size, or rate limits of the embedding provider and vector database.
 
-Batch ingestion chia dữ liệu thành các nhóm nhỏ. Mỗi nhóm đi qua các bước đọc, biến đổi, tạo embedding, ghi dữ liệu và cập nhật tiến độ. Sau khi một nhóm hoàn thành, bộ nhớ của nhóm đó có thể được giải phóng trước khi xử lý nhóm tiếp theo.
+Batch ingestion partitions data into small groups. Each group goes through reading, transformation, embedding, writing, and progress tracking. Once a group completes, its memory can be reclaimed before processing the next group.
 
 ```mermaid
 flowchart TD
-    A[Nguồn dữ liệu lớn] --> B[Đọc một batch có giới hạn]
-    B --> C[Chuẩn hóa và chia chunk]
-    C --> D[Kiểm tra dữ liệu và kích thước]
-    D --> E[Tạo embedding / ghi VectorStore]
-    E --> F{Batch ghi thành công?}
-    F -- Có --> G[Lưu checkpoint và tiến độ]
-    G --> H{Còn dữ liệu?}
-    H -- Có --> B
-    H -- Không --> I[Đánh dấu ingestion hoàn tất]
-    F -- Không --> J[Retry / cách ly lỗi / dừng]
-    J --> K[Giữ checkpoint ở batch chưa hoàn tất]
+    A[Large data source] --> B[Read a bounded batch]
+    B --> C[Normalize and chunk]
+    C --> D[Validate data and size]
+    D --> E[Generate embeddings / write to VectorStore]
+    E --> F{Batch write succeeded?}
+    F -- Yes --> G[Save checkpoint and progress]
+    G --> H{More data?}
+    H -- Yes --> B
+    H -- No --> I[Mark ingestion completed]
+    F -- No --> J[Retry / quarantine error / stop]
+    J --> K[Keep checkpoint at incomplete batch]
 ```
 
-## 2. Batch không chỉ là giới hạn số document
+## 2. Batching Is Not Just a Document Count Limit
 
-Giới hạn `batchSize = 100` có thể đủ với các document ngắn, nhưng không bảo đảm an toàn khi một document chứa hàng trăm trang PDF hoặc một đoạn văn bản rất dài. Hai batch có cùng số document có thể khác nhau rất nhiều về số token và dung lượng bộ nhớ.
+A limit of `batchSize = 100` may suffice for short documents, yet fail to guarantee safety when one document spans hundreds of PDF pages or an enormous block of text. Two batches with the same document count can differ dramatically in token count and memory footprint.
 
-Nên kiểm soát ít nhất ba giới hạn:
+At least three limits should be controlled:
 
-| Giới hạn | Mục đích | Ví dụ |
+| Limit | Purpose | Example |
 |---|---|---:|
-| Số document | Giới hạn số đối tượng trong một đợt | 100 document |
-| Tổng token | Giới hạn chi phí và kích thước request embedding | 40.000 token |
-| Tổng byte ước lượng | Giới hạn bộ nhớ và payload truyền tải | 8 MB |
+| Document count | Limit object count in a single batch | 100 documents |
+| Total tokens | Limit cost and embedding request size | 40,000 tokens |
+| Estimated total bytes | Limit memory and transport payload | 8 MB |
 
-Các con số chỉ là ví dụ cấu hình, không phải giới hạn mặc định của Spring AI hoặc provider. Cần xác định theo model embedding, vector store, cấu hình JVM và kích thước dữ liệu thực tế.
+These numbers are configuration examples, not Spring AI or provider defaults. Determine actual values based on your embedding model, vector store, JVM configuration, and real data sizes.
 
-### 2.1. Kích thước batch theo token
+### 2.1. Token-Based Batch Sizing
 
-Embedding provider thường đặt giới hạn token cho mỗi input và/hoặc tổng token trong một request. Vì vậy, ngoài số document, ứng dụng nên đếm token theo tokenizer tương thích với model. Nếu không có tokenizer tương thích, có thể dùng ước lượng thận trọng nhưng phải xác minh lại bằng giới hạn provider.
+Embedding providers commonly enforce token limits per input and/or total tokens per request. Therefore, beyond document counts, the application should count tokens using a tokenizer compatible with the model. If no compatible tokenizer is available, use a conservative estimate while verifying against provider limits.
 
-Ví dụ, một batch có 50 document, mỗi document khoảng 100 token, chỉ có khoảng 5.000 token. Một batch khác cũng có 50 document nhưng mỗi document khoảng 4.000 token sẽ có khoảng 200.000 token. Hai batch có cùng số lượng document nhưng tải embedding hoàn toàn khác nhau.
+For example, a batch of 50 documents at ~100 tokens each totals only ~5,000 tokens. Another batch of 50 documents at ~4,000 tokens each totals ~200,000 tokens. Both batches have the same document count, yet completely different embedding loads.
 
-### 2.2. Kích thước batch theo byte
+### 2.2. Byte-Based Batch Sizing
 
-Token count giúp kiểm soát request embedding, còn byte count giúp kiểm soát bộ nhớ và truyền tải. Văn bản tiếng Việt, JSON metadata, code và chuỗi Unicode có thể chiếm số byte khác nhau dù số ký tự tương tự.
+Token counts control embedding requests, while byte counts control memory and network transport. Vietnamese text, JSON metadata, code, and Unicode strings can occupy different byte counts for similar character counts.
 
-Nên tính cả metadata quan trọng và phần nội dung đã biến đổi. Không cần coi ước lượng byte trong ứng dụng là số byte chính xác của object trên heap; nó là một ngưỡng vận hành để tránh batch tăng không kiểm soát.
+Account for significant metadata alongside transformed content. An application-level byte estimate does not need to equal exact heap object bytes; it serves as an operational threshold to prevent unbounded batch growth.
 
-### 2.3. Kiểm soát kích thước sau chunking
+### 2.3. Controlling Post-Chunking Size
 
-Một document nguồn có thể được chia thành nhiều chunk. Vì vậy, giới hạn số document đầu vào không bảo đảm giới hạn số chunk đầu ra. Ví dụ, 20 file PDF có thể tạo ra hàng nghìn chunk.
+One source document can split into many chunks. Thus, bounding input document counts does not bound output chunk counts. For instance, 20 PDF files can produce thousands of chunks.
 
-Pipeline cần kiểm soát cả batch nguồn và batch chunk đầu ra. Với tài liệu rất lớn, transformer nên phát từng chunk hoặc từng nhóm chunk có giới hạn thay vì tạo một danh sách khổng lồ trong bộ nhớ. Một document đơn lẻ vượt giới hạn cần được chia nhỏ hơn, xử lý riêng hoặc đưa vào vùng cách ly lỗi.
+The pipeline must bound both source batches and output chunk batches. For very large documents, transformers should emit chunks or bounded chunk groups incrementally rather than assembling a massive in-memory list. A single oversized document must be broken down further, handled separately, or routed to an error quarantine.
 
-## 3. Đọc nguồn theo phân trang hoặc luồng
+## 3. Reading Sources via Pagination or Streaming
 
-### 3.1. Hạn chế của việc đọc tất cả bằng DocumentReader
+### 3.1. Limitations of Reading Everything with DocumentReader
 
-Trong Spring AI, `DocumentReader` thường được sử dụng để lấy danh sách document qua `get()`. Cách này thuận tiện cho nguồn nhỏ hoặc tài liệu đã được giới hạn kích thước. Tuy nhiên, nếu reader tạo toàn bộ danh sách trước khi trả về, gọi `get()` trên nguồn rất lớn vẫn có thể tải toàn bộ nội dung vào RAM.
+In Spring AI, `DocumentReader` is commonly used to fetch a list of documents via `get()`. This is convenient for small sources or already-bounded documents. However, if a reader materializes the entire list before returning, calling `get()` on a huge source still loads all content into RAM.
 
-Không nên giả định rằng cứ dùng `DocumentReader` là pipeline đã streaming. Hãy kiểm tra cách reader cụ thể đọc dữ liệu. Với nguồn lớn, có thể dùng reader theo trang, truy vấn phân trang, API có continuation token hoặc một abstraction đọc theo batch do ứng dụng quản lý.
+Never assume that merely using `DocumentReader` makes a pipeline streaming. Check how each specific reader reads data. For large sources, use a paged reader, paginated queries, continuation-token APIs, or an application-managed batch-reading abstraction.
 
-### 3.2. Phân trang theo cursor
+### 3.2. Cursor-Based Pagination
 
-Với cơ sở dữ liệu, keyset pagination thường ổn định hơn offset pagination khi dữ liệu có thể được thêm hoặc xóa trong lúc ingestion. Ví dụ:
+For databases, keyset pagination is generally more stable than offset pagination when records can be inserted or deleted during ingestion. For example:
 
 ```sql
 SELECT id, content, updated_at
@@ -86,13 +86,13 @@ ORDER BY id
 LIMIT :page_size;
 ```
 
-`last_seen_id` là khóa cuối cùng đã đọc thành công; `high_water_mark` là mốc trên được chốt khi bắt đầu một lần ingestion. Cách này tránh việc bản ghi mới liên tục được thêm vào làm một lần chạy không bao giờ kết thúc. Nếu nguồn cần đồng bộ theo thời gian cập nhật, có thể dùng cursor ghép như `(updated_at, id)` để xử lý các bản ghi có cùng timestamp.
+`last_seen_id` is the last key successfully read; `high_water_mark` is an upper bound locked when an ingestion run starts. This prevents continuously arriving records from causing a run to never terminate. If the source syncs by update timestamp, use a composite cursor like `(updated_at, id)` to handle records sharing the same timestamp.
 
-Cursor phải có thứ tự ổn định và duy nhất. Offset pagination có thể phù hợp với nguồn tĩnh, nhưng khi dữ liệu thay đổi giữa các trang, một bản ghi có thể bị bỏ qua hoặc đọc lặp do vị trí dịch chuyển.
+Cursors must have a deterministic and unique ordering. Offset pagination can work for static sources, yet when data shifts between pages, records can be skipped or read twice due to row drift.
 
-### 3.3. Abstraction đọc batch do ứng dụng định nghĩa
+### 3.3. Application-Defined Batch-Reading Abstraction
 
-Có thể tạo một contract riêng để đọc một nhóm document và trả về cursor tiếp theo:
+You can define a dedicated contract to read a group of documents and return the next cursor:
 
 ```java
 import java.util.List;
@@ -116,48 +116,48 @@ public record SourceBatch(
 }
 ```
 
-Đây là abstraction của ứng dụng, không phải API có sẵn của Spring AI. Implementation có thể đọc từ JDBC theo keyset, object storage theo continuation token, message broker theo offset hoặc PDF extractor theo trang. Contract cần bảo đảm batch trả về không vượt các giới hạn đã thỏa thuận, trừ trường hợp một bản ghi đơn lẻ vượt giới hạn và được đánh dấu để xử lý riêng.
+This is an application abstraction, not a built-in Spring AI API. Implementations can read from JDBC via keyset pagination, object storage via continuation tokens, message brokers via offsets, or PDF extractors by page. The contract should guarantee returned batches respect agreed limits, except when a single record exceeds limits and is flagged for special handling.
 
-Không nên chỉ lưu số trang hiện tại nếu nguồn có thể thay đổi. Cursor nên gắn với định danh nguồn và phiên bản/snapshot để có thể tiếp tục đúng tập dữ liệu đã bắt đầu.
+Do not store only a page number if the source can mutate. Cursors should be tied to a source identifier and a version/snapshot so resumption reads the exact dataset that was started.
 
-## 4. Chọn kích thước batch và giới hạn bộ nhớ
+## 4. Choosing Batch Size and Memory Bounds
 
-Batch size là một tham số vận hành. Batch quá nhỏ làm tăng số lần gọi, overhead mạng và số checkpoint; batch quá lớn tăng bộ nhớ, thời gian retry và nguy cơ vượt giới hạn provider.
+Batch size is an operational tuning parameter. Batches that are too small increase call counts, network overhead, and checkpoint writes; batches that are too large increase memory usage, retry duration, and risk of exceeding provider limits.
 
-Một cách ước lượng sơ bộ bộ nhớ đỉnh khi xử lý song song:
+A rough estimate for peak memory during concurrent processing:
 
 \[
 M_{peak} \approx M_{base} + W \times B \times M_{item} + Q \times M_{queued}
 \]
 
-Trong đó:
+Where:
 
-- `M_base`: bộ nhớ nền của JVM và ứng dụng.
-- `W`: số worker đang xử lý đồng thời.
-- `B`: số document hoặc chunk mỗi worker giữ trong một batch.
-- `M_item`: bộ nhớ trung bình cho một item cùng các bản sao trung gian.
-- `Q`: số batch đang chờ trong hàng đợi.
-- `M_queued`: bộ nhớ trung bình của một batch đang chờ.
+- `M_base`: baseline memory of the JVM and application.
+- `W`: number of concurrent workers processing batches.
+- `B`: number of documents or chunks held per worker in one batch.
+- `M_item`: average memory per item including intermediate copies.
+- `Q`: number of batches waiting in the queue.
+- `M_queued`: average memory of one queued batch.
 
-Đây là mô hình ước lượng, không phải công thức đo chính xác heap. Nếu tăng đồng thời worker, batch size và queue capacity, bộ nhớ có thể tăng rất nhanh.
+This is an estimation model, not an exact heap measurement formula. Increasing workers, batch size, and queue capacity simultaneously can cause memory usage to grow rapidly.
 
-### 4.1. Bắt đầu với xử lý tuần tự
+### 4.1. Starting with Sequential Processing
 
-Với pipeline mới, xử lý tuần tự từng batch thường dễ kiểm soát nhất:
+For a new pipeline, sequential batch processing is usually easiest to control:
 
-1. Đọc batch có giới hạn.
-2. Chuẩn hóa và biến đổi batch.
-3. Ghi vào vector store.
-4. Chỉ sau khi ghi thành công mới cập nhật checkpoint.
-5. Giải phóng tham chiếu đến batch rồi đọc batch tiếp theo.
+1. Read a bounded batch.
+2. Normalize and transform the batch.
+3. Write to the vector store.
+4. Update the checkpoint only after the write succeeds.
+5. Release references to the batch, then read the next batch.
 
-Sau khi đo được thời gian đọc, embedding, ghi và checkpoint, mới cân nhắc tăng batch size hoặc mức song song. Đừng thêm concurrency trước khi biết bottleneck nằm ở bước nào.
+Only after measuring read, embedding, write, and checkpoint timings should you consider increasing batch size or parallelism. Never add concurrency before knowing which stage is the bottleneck.
 
-### 4.2. Backpressure khi xử lý song song
+### 4.2. Backpressure During Parallel Processing
 
-Nếu đọc nguồn nhanh hơn tốc độ embedding hoặc ghi vector, các batch sẽ tích tụ trong hàng đợi và tiếp tục tiêu thụ RAM. Backpressure giới hạn lượng công việc được phép chờ để producer phải chậm lại khi consumer chưa xử lý kịp.
+If reading the source outpaces embedding or vector writes, batches pile up in queues and continue consuming RAM. Backpressure caps how much work is allowed to wait so producers slow down when consumers fall behind.
 
-Một thiết kế thường gặp:
+A common design:
 
 ```text
 Source reader
@@ -167,42 +167,42 @@ Source reader
     -> checkpoint/progress recorder
 ```
 
-Queue phải có capacity hữu hạn. Với Java, có thể dùng `BlockingQueue` có giới hạn hoặc một cơ chế reactive có backpressure. Tránh queue không giới hạn khi tải tăng đột biến.
+The queue must have a bounded capacity. In Java, you can use a bounded `BlockingQueue` or a reactive mechanism with backpressure. Avoid unbounded queues during traffic bursts.
 
-Khi dùng nhiều worker, cần bảo đảm checkpoint không nhảy qua một batch chưa hoàn tất. Nếu batch 12 hoàn thành trước batch 11, không được lưu cursor của batch 12 làm mốc duy nhất rồi bỏ qua batch 11 sau khi khởi động lại. Có thể xử lý tuần tự, giữ trạng thái hoàn tất theo từng batch hoặc chỉ commit cursor cao nhất khi mọi batch trước đó đã hoàn tất.
+When using multiple workers, ensure checkpoints never leap over an incomplete batch. If batch 12 finishes before batch 11, never save batch 12's cursor as the sole marker and skip batch 11 on restart. You can process sequentially, track completion status per batch, or advance the committed cursor only up to the highest contiguous completed batch.
 
-## 5. Ghi nhận tiến độ theo từng batch
+## 5. Recording Per-Batch Progress
 
-Một tiến độ hữu ích phải trả lời được:
+Useful progress tracking must answer:
 
-- Đang ingest nguồn nào và phiên bản nào?
-- Đã đọc đến cursor hoặc batch nào?
-- Có bao nhiêu document/chunk được đọc, ghi, bỏ qua hoặc lỗi?
-- Batch cuối cùng nào đã ghi thành công?
-- Lần chạy có thể tiếp tục từ đâu?
-- Tiến trình đang chạy, hoàn tất hay thất bại?
+- Which source and version are currently being ingested?
+- Up to which cursor or batch has been read?
+- How many documents/chunks have been read, written, skipped, or failed?
+- Which batch was last written successfully?
+- Where can the run resume from?
+- Is the job running, completed, or failed?
 
-Không nên chỉ ghi một con số phần trăm trong bộ nhớ. Khi process restart hoặc container bị thay thế, trạng thái đó sẽ mất.
+Never keep only an in-memory percentage counter. When the process restarts or a container is replaced, that state is lost.
 
-### 5.1. Mô hình checkpoint
+### 5.1. Checkpoint Model
 
-Một checkpoint có thể gồm:
+A checkpoint can include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `sourceId` | Định danh nguồn dữ liệu |
-| `sourceVersion` | Phiên bản, snapshot hoặc high-water mark của nguồn |
-| `runId` | Định danh một lần ingestion |
-| `cursor` | Vị trí tiếp tục đọc sau batch đã commit |
-| `lastCompletedBatch` | Số batch cuối đã hoàn tất |
-| `documentsRead` | Tổng document đã đọc |
-| `chunksWritten` | Tổng chunk đã ghi thành công |
-| `documentsSkipped` | Số document được bỏ qua có lý do |
-| `failedItems` | Số item lỗi hoặc đang cách ly |
-| `status` | `RUNNING`, `COMPLETED` hoặc `FAILED` |
-| `updatedAt` | Thời điểm cập nhật checkpoint |
+| `sourceId` | Data source identifier |
+| `sourceVersion` | Source version, snapshot, or high-water mark |
+| `runId` | Identifier for a single ingestion run |
+| `cursor` | Position to resume reading after the committed batch |
+| `lastCompletedBatch` | Last completed batch number |
+| `documentsRead` | Total documents read |
+| `chunksWritten` | Total chunks written successfully |
+| `documentsSkipped` | Count of intentionally skipped documents |
+| `failedItems` | Count of failed or quarantined items |
+| `status` | `RUNNING`, `COMPLETED`, or `FAILED` |
+| `updatedAt` | Timestamp when the checkpoint was updated |
 
-Ví dụ record trong Java:
+Example Java record:
 
 ```java
 import java.time.Instant;
@@ -222,25 +222,25 @@ public record IngestionCheckpoint(
 }
 ```
 
-Đây là mô hình dữ liệu do ứng dụng định nghĩa. Có thể lưu trong PostgreSQL, một bảng quản lý job hoặc hệ thống điều phối tác vụ. Nếu nhiều worker cùng cập nhật một checkpoint, cần optimistic locking, version column hoặc cơ chế khóa phù hợp để tránh ghi đè tiến độ của nhau.
+This is an application-defined data model. It can be stored in PostgreSQL, a job management table, or a task orchestrator. If multiple workers update a checkpoint, use optimistic locking, a version column, or proper locking to prevent overwriting each other's progress.
 
-### 5.2. Quy tắc quan trọng: ghi xong mới tiến checkpoint
+### 5.2. Critical Rule: Write Before Advancing the Checkpoint
 
-Thứ tự xử lý an toàn ở mức ứng dụng là:
+The safe application-level processing order is:
 
-1. Đọc batch tại cursor hiện tại.
-2. Biến đổi và xác thực dữ liệu.
-3. Ghi tất cả document/chunk của batch vào vector store.
-4. Xác nhận bước ghi đã thành công theo hợp đồng backend.
-5. Lưu checkpoint với cursor tiếp theo và bộ đếm mới.
+1. Read the batch at the current cursor.
+2. Transform and validate the data.
+3. Write all documents/chunks in the batch to the vector store.
+4. Confirm the write succeeded per the backend contract.
+5. Persist the checkpoint with the next cursor and updated counters.
 
-Nếu lưu checkpoint trước khi ghi vector, process có thể dừng sau khi checkpoint đã tiến nhưng dữ liệu chưa được ghi; khi chạy lại, batch đó sẽ bị bỏ qua. Nếu ghi vector thành công rồi process dừng trước khi checkpoint được lưu, batch có thể được xử lý lại. Trường hợp thứ hai an toàn hơn khi thao tác ghi có tính idempotent.
+If you save the checkpoint before writing vectors, the process may crash after the checkpoint advances while data remains unwritten; upon restart, that batch would be skipped. If the vector write succeeds and the process crashes before saving the checkpoint, the batch may be reprocessed. The second case is safer when writes are idempotent.
 
-Spring AI `VectorStore` không cam kết mọi backend có cùng semantics transaction hoặc upsert. Nếu checkpoint và vector store nằm ở hai hệ thống khác nhau, không nên giả định hai thao tác được commit nguyên tử. Hãy thiết kế theo hướng at-least-once với ghi idempotent, hoặc dùng transaction/outbox phù hợp khi backend cho phép.
+Spring AI's `VectorStore` does not guarantee identical transaction or upsert semantics across all backends. If the checkpoint and vector store live in separate systems, never assume the two operations commit atomically. Design for at-least-once delivery with idempotent writes, or use transactions/outbox patterns where the backend supports them.
 
-## 6. Ví dụ điều phối batch trong Java
+## 6. Example Batch Orchestration in Java
 
-Ví dụ dưới đây thể hiện vòng lặp tuần tự. `DocumentBatchSource`, `CheckpointStore`, `BatchWriter` và `DocumentBatchTransformer` là abstraction của ứng dụng; `VectorStore` có thể được bọc phía sau `BatchWriter`.
+The example below illustrates a sequential loop. `DocumentBatchSource`, `CheckpointStore`, `BatchWriter`, and `DocumentBatchTransformer` are application abstractions; `VectorStore` can sit behind `BatchWriter`.
 
 ```java
 import java.time.Instant;
@@ -291,7 +291,7 @@ public class BatchIngestionService {
             List<Document> prepared = transformer.transform(batch.documents());
             writer.write(prepared);
 
-            // Chỉ cập nhật cursor sau khi toàn bộ batch được writer xác nhận thành công.
+            // Only update cursor after the entire batch has been confirmed successful by the writer.
             batchNumber++;
             documentsRead += batch.documents().size();
             chunksWritten += prepared.size();
@@ -320,11 +320,11 @@ public class BatchIngestionService {
 }
 ```
 
-Đây là ví dụ điều phối, cần bổ sung constructor, import và implementation cụ thể theo ứng dụng. `transformer.transform()` phải bảo đảm đầu ra có giới hạn; nếu một batch nguồn có thể mở rộng thành quá nhiều chunk, nên dùng transformer phát từng nhóm nhỏ và writer theo từng nhóm thay vì giữ toàn bộ đầu ra trong RAM. `writer.write()` chỉ được trả về thành công sau khi backend xác nhận thao tác theo hợp đồng mà ứng dụng chọn.
+This is an orchestration example; add constructors, imports, and concrete implementations tailored to your application. `transformer.transform()` must keep its output bounded; if one source batch can expand into too many chunks, use a transformer that emits small sub-groups and writes incrementally rather than holding the full output in RAM. `writer.write()` must return success only after the backend confirms the operation under the contract chosen by the application.
 
-Ví dụ cố ý chỉ dùng một luồng để thể hiện rõ ranh giới commit. Khi chuyển sang xử lý song song, cần có trạng thái cho từng batch và cơ chế commit cursor theo thứ tự, không thể đơn giản lấy cursor của tác vụ hoàn thành gần nhất.
+This example intentionally uses a single thread to make commit boundaries clear. When moving to parallel processing, maintain per-batch state and an ordered cursor-commit mechanism rather than blindly committing the cursor of whichever task finishes last.
 
-### 6.1. Bọc VectorStore thành BatchWriter
+### 6.1. Wrapping VectorStore as a BatchWriter
 
 ```java
 import java.util.List;
@@ -350,15 +350,15 @@ public final class VectorStoreBatchWriter implements BatchWriter {
 }
 ```
 
-`VectorStore.add()` nhận danh sách document để lưu theo adapter đã cấu hình. Phương thức này không trả về một kết quả chi tiết cho từng document; nếu ứng dụng cần báo cáo lỗi từng item, hãy dùng adapter hoặc writer ở tầng ứng dụng có thể trả về trạng thái theo ID. Cần kiểm tra hành vi khi một batch ghi lỗi giữa chừng của backend cụ thể.
+`VectorStore.add()` accepts a list of documents to store via the configured adapter. This method does not return a detailed per-document result; if the application needs per-item failure reporting, use an application-layer adapter or writer capable of returning status by ID. Verify how your specific backend behaves when a batch write fails mid-flight.
 
-## 7. Idempotency và tiếp tục sau lỗi
+## 7. Idempotency and Resuming After Errors
 
-Một batch có thể được chạy lại khi timeout, process restart hoặc checkpoint chưa kịp lưu. Nếu lần ghi trước đã thành công nhưng client không nhận được xác nhận, lần retry có thể ghi trùng.
+A batch may be re-executed due to timeouts, process restarts, or unsaved checkpoints. If a prior write succeeded remotely while the client missed the acknowledgment, retrying can cause duplicate writes.
 
-### 7.1. ID ổn định cho document và chunk
+### 7.1. Stable IDs for Documents and Chunks
 
-ID nên được tạo từ định danh nguồn, phiên bản nội dung và vị trí logic của chunk. Ví dụ:
+IDs should be derived from the source identifier, content version, and logical chunk position. For example:
 
 ```text
 source:employee-handbook
@@ -366,92 +366,92 @@ revision:2026-11
 chunk:000042
 ```
 
-Hoặc một khóa hash từ các thành phần ổn định:
+Or a hash key from stable components:
 
 ```text
 employee-handbook:2026-11:chunk-000042
 ```
 
-Khi retry cùng một batch, cùng document/chunk phải có cùng ID. Nếu nội dung thay đổi, revision hoặc content hash cần thay đổi theo chính sách re-index.
+When retrying the same batch, the same document/chunk must produce the exact same ID. When content changes, the revision or content hash should change according to the re-indexing policy.
 
-### 7.2. ID ổn định chưa đủ để bảo đảm idempotency
+### 7.2. Stable IDs Alone Do Not Guarantee Idempotency
 
-Backend có thể xử lý ID trùng theo cách khác nhau: cập nhật, bỏ qua, báo lỗi hoặc tạo bản ghi mới tùy adapter và cấu hình. Cần xác minh semantics của `VectorStore.add()` ở backend đang dùng. Nếu không có bảo đảm upsert, hãy dùng thao tác upsert chuyên biệt, kiểm tra/xóa bản ghi cũ hoặc một cơ chế ghi có idempotency key.
+Backends may handle duplicate IDs differently: updating, skipping, throwing errors, or creating new records depending on the adapter and configuration. Verify the semantics of `VectorStore.add()` on your chosen backend. If upsert is not guaranteed, use a dedicated upsert operation, check/delete existing records, or employ an idempotency-key write mechanism.
 
-### 7.3. Retry có backoff
+### 7.3. Retries with Backoff
 
-Chỉ retry các lỗi có khả năng tạm thời, ví dụ timeout, rate limit hoặc lỗi mạng. Lỗi dữ liệu như văn bản vượt giới hạn, metadata không hợp lệ hoặc vector sai số chiều cần được sửa hoặc cách ly, không nên retry vô hạn.
+Only retry likely transient errors such as timeouts, rate limits, or network errors. Data errors like oversized text, invalid metadata, or wrong vector dimensions must be fixed or quarantined rather than retried indefinitely.
 
-Một chính sách retry nên có:
+A retry policy should include:
 
-- Số lần thử tối đa.
-- Exponential backoff và jitter.
-- Tôn trọng `Retry-After` nếu provider trả về.
-- Giới hạn tổng thời gian retry.
-- Log mã lỗi, batch ID và số lần thử.
-- Không tiến checkpoint khi batch chưa được xác nhận ghi thành công.
+- Maximum retry attempts.
+- Exponential backoff and jitter.
+- Respecting `Retry-After` if returned by the provider.
+- Total retry time budget.
+- Logging error codes, batch IDs, and attempt counts.
+- Never advancing the checkpoint until the batch write is confirmed successful.
 
-Nếu một batch thất bại do một document lỗi, có thể chia nhỏ batch để tìm item gây lỗi. Tuy nhiên, việc chia nhỏ và ghi lại phải giữ ID ổn định để không tạo bản ghi trùng.
+If a batch fails due to one bad document, you can split the batch to isolate the offending item. Keep IDs stable while splitting and rewriting so duplicate records are not created.
 
-## 8. Xử lý lỗi từng phần và Dead Letter Queue
+## 8. Partial Failures and Dead Letter Queues
 
-Không phải lỗi nào cũng nên làm dừng toàn bộ ingestion. Có thể phân loại:
+Not every error should halt the entire ingestion job. Errors can be classified as:
 
-| Nhóm lỗi | Ví dụ | Cách xử lý |
+| Error Category | Examples | Handling |
 |---|---|---|
-| Lỗi tạm thời | Timeout, rate limit, mất kết nối | Retry có giới hạn |
-| Lỗi dữ liệu | Document rỗng, encoding lỗi, quá dài | Cách ly, sửa hoặc bỏ qua theo chính sách |
-| Lỗi cấu hình | Sai số chiều, sai model, filter/schema không tương thích | Dừng pipeline và sửa cấu hình |
-| Lỗi quyền | Không được phép đọc nguồn hoặc ghi vector | Dừng phạm vi liên quan và xử lý quyền |
-| Lỗi backend | Vector database unavailable hoặc schema lỗi | Retry có giới hạn hoặc dừng batch |
+| Transient errors | Timeouts, rate limits, dropped connections | Bounded retries |
+| Data errors | Empty documents, encoding errors, oversized text | Quarantine, fix, or skip per policy |
+| Configuration errors | Dimension mismatch, wrong model, incompatible filter/schema | Stop pipeline and fix configuration |
+| Permission errors | Unauthorized source read or vector write | Stop affected scope and fix permissions |
+| Backend errors | Vector database unavailable or schema errors | Bounded retries or pause batch |
 
 ### 8.1. Dead Letter Queue
 
-Document không thể xử lý sau số lần thử cho phép có thể được ghi vào một vùng cách ly (dead letter queue, DLQ). Mỗi bản ghi lỗi nên lưu:
+Documents that cannot be processed after allowed retries can be written to a quarantine area (dead letter queue, DLQ). Each error record should store:
 
-- ID nguồn và ID document/chunk.
-- Source version và batch ID.
-- Loại lỗi, mã lỗi và thông điệp đã làm sạch.
-- Số lần thử và thời điểm thử cuối.
-- Trạng thái xử lý tiếp theo.
+- Source ID and document/chunk ID.
+- Source version and batch ID.
+- Error category, error code, and sanitized message.
+- Retry count and last attempt timestamp.
+- Next action status.
 
-Không nên lưu toàn bộ nội dung nhạy cảm vào log lỗi nếu không cần thiết. Có thể lưu khóa tham chiếu tới nguồn gốc và thông tin đủ để tái xử lý.
+Avoid storing full sensitive content in error logs unnecessarily. Store a reference key pointing back to the original source along with enough context to reprocess.
 
-### 8.2. Khi nào được tiến checkpoint nếu có item lỗi?
+### 8.2. When Can the Checkpoint Advance When Items Fail?
 
-Điều này phụ thuộc chính sách chất lượng dữ liệu:
+This depends on your data quality policy:
 
-- **Strict batch:** chỉ tiến checkpoint khi tất cả item đã ghi thành công. Một item lỗi khiến batch phải retry hoặc dừng.
-- **Quarantine-and-continue:** item lỗi được ghi bền vững vào DLQ, các item hợp lệ được ghi thành công, sau đó checkpoint lưu cả cursor và trạng thái item bị cách ly.
+- **Strict batch:** advance the checkpoint only when every item succeeds. One bad item forces the batch to retry or stop.
+- **Quarantine-and-continue:** failed items are durably written to the DLQ, valid items succeed, and the checkpoint records both the cursor and quarantined item state.
 
-Không được âm thầm bỏ qua document lỗi rồi tăng cursor như thể toàn bộ dữ liệu đã được ingest. Báo cáo tiến độ phải phân biệt `written`, `skipped` và `failed/quarantined`.
+Never silently drop failed documents and advance the cursor as if all data were ingested. Progress reports must separate `written`, `skipped`, and `failed/quarantined`.
 
-## 9. Theo dõi tiến độ và khả năng quan sát
+## 9. Progress Monitoring and Observability
 
-Tiến độ không chỉ là phần trăm hoàn thành. Nên ghi nhận các chỉ số giúp xác định bottleneck và dự báo thời gian còn lại:
+Progress is more than a completion percentage. Track metrics that reveal bottlenecks and estimate remaining duration:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `ingestion_batches_total` | Số batch đã xử lý |
-| `ingestion_documents_read_total` | Số document đã đọc |
-| `ingestion_chunks_written_total` | Số chunk ghi thành công |
-| `ingestion_documents_skipped_total` | Số document được bỏ qua |
-| `ingestion_items_failed_total` | Số item lỗi hoặc cách ly |
-| `ingestion_tokens_total` | Tổng token đã gửi đến embedding model |
-| `ingestion_batch_duration` | Thời gian xử lý một batch |
-| `ingestion_queue_depth` | Số batch đang chờ |
-| `ingestion_retry_total` | Số lần retry |
-| `ingestion_checkpoint_age` | Thời gian từ lần checkpoint gần nhất |
+| `ingestion_batches_total` | Number of batches processed |
+| `ingestion_documents_read_total` | Number of documents read |
+| `ingestion_chunks_written_total` | Number of chunks written successfully |
+| `ingestion_documents_skipped_total` | Number of skipped documents |
+| `ingestion_items_failed_total` | Number of failed or quarantined items |
+| `ingestion_tokens_total` | Total tokens sent to the embedding model |
+| `ingestion_batch_duration` | Processing duration of one batch |
+| `ingestion_queue_depth` | Number of waiting batches |
+| `ingestion_retry_total` | Number of retries |
+| `ingestion_checkpoint_age` | Time elapsed since the last checkpoint |
 
-Nên gắn log với `runId`, `sourceId`, `batchNumber` và `cursor` để có thể lần theo một lần ingestion. Tránh đưa nội dung tài liệu, token truy cập hoặc metadata nhạy cảm vào log metrics có cardinality cao.
+Attach `runId`, `sourceId`, `batchNumber`, and `cursor` to logs to trace an ingestion run. Avoid putting document content, access tokens, or sensitive metadata into high-cardinality metric labels.
 
-Một giao diện tiến độ có thể hiển thị:
+A progress view might display:
 
 ```text
 Run: handbook-2026-11
 Status: RUNNING
 Source: employee-handbook.pdf
-Batches completed: 42 / 80 (ước tính)
+Batches completed: 42 / 80 (estimated)
 Documents read: 4,200
 Chunks written: 8,760
 Skipped: 3
@@ -460,80 +460,80 @@ Embedding tokens: 2,450,000
 Last checkpoint: 2026-11-28T10:30:00Z
 ```
 
-Tổng số batch chỉ là ước tính nếu nguồn có thể thay đổi hoặc số chunk sau transform chưa biết trước. Hãy ghi rõ khi phần trăm tiến độ là ước tính.
+Total batch count is only an estimate if the source can change or post-transform chunk counts are unknown beforehand. Clearly label progress percentages when they are estimates.
 
-## 10. Cập nhật nguồn và chạy lại ingestion
+## 10. Source Updates and Re-Running Ingestion
 
-Một pipeline cần xử lý không chỉ lần ingest đầu mà cả tài liệu mới, tài liệu thay đổi và tài liệu bị xóa.
+A pipeline must handle not only initial ingestion, but also new documents, modified documents, and deleted documents.
 
-### 10.1. Đồng bộ tăng dần
+### 10.1. Incremental Sync
 
-Có thể truy vấn nguồn theo `updatedAt` hoặc change sequence, nhưng cần xử lý các bản ghi có timestamp trùng nhau và độ trễ cập nhật. Một cursor ghép `(updatedAt, id)` hoặc change data capture (CDC) có thể giúp không bỏ sót sự kiện.
+You can query sources by `updatedAt` or a change sequence, provided you handle records sharing the same timestamp and replication lag. A composite cursor `(updatedAt, id)` or change data capture (CDC) helps prevent missed events.
 
-### 10.2. Re-index theo revision
+### 10.2. Revision-Based Re-Indexing
 
-Khi nội dung thay đổi, tạo revision mới và chunk ID mới theo chiến lược đã chọn. Sau khi revision mới được ghi và kiểm tra thành công, có thể chuyển trạng thái active sang revision mới rồi xóa revision cũ. Cách triển khai blue-green giúp tránh khoảng thời gian kho vector không có tài liệu hoặc trộn hai phiên bản.
+When content changes, assign a new revision and new chunk IDs according to your chosen strategy. Once the new revision is written and verified, switch active status to the new revision and then delete the old revision. A blue-green rollout prevents windows where the vector store lacks documents or mixes two versions.
 
-### 10.3. Xử lý xóa
+### 10.3. Handling Deletions
 
-Nếu tài liệu nguồn bị xóa, cần phát hiện sự kiện xóa và xóa các chunk liên quan theo `parentId` hoặc khóa nguồn. Nếu không xử lý tombstone, vector cũ vẫn có thể được retrieval dù tài liệu gốc đã không còn hiệu lực.
+When a source document is deleted, detect the deletion event and remove associated chunks by `parentId` or source key. Without tombstone handling, stale vectors can still surface in retrieval even after the original document is no longer valid.
 
-## 11. Những lỗi thường gặp khi batch ingestion
+## 11. Common Batch Ingestion Pitfalls
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Pitfall | Consequence | Fix |
 |---|---|---|
-| Đọc toàn bộ nguồn vào RAM | OOM và GC tăng | Phân trang hoặc đọc theo luồng |
-| Chỉ giới hạn số document | Batch chứa vài document rất lớn vẫn vượt RAM/token | Giới hạn thêm token và byte |
-| Transformer tạo quá nhiều chunk | Đầu ra phình sau khi đọc | Giới hạn chunk đầu ra và phát từng nhóm nhỏ |
-| Queue không giới hạn | Producer làm đầy heap khi consumer chậm | Dùng bounded queue và backpressure |
-| Checkpoint lưu trước khi ghi | Có thể bỏ qua batch chưa được lưu | Ghi thành công rồi mới tiến checkpoint |
-| Cursor không ổn định | Bỏ sót hoặc đọc trùng khi nguồn thay đổi | Keyset cursor, snapshot hoặc high-water mark |
-| Retry không idempotent | Bản ghi trùng hoặc nội dung bị ghi đè sai | ID ổn định và upsert theo backend |
-| Worker hoàn thành không theo thứ tự | Checkpoint nhảy qua batch chưa xong | Commit cursor theo thứ tự hoặc lưu trạng thái từng batch |
-| Bỏ qua lỗi mà không ghi nhận | Báo cáo hoàn tất sai | DLQ và bộ đếm skipped/failed riêng |
-| Chỉ log phần trăm | Không thể tiếp tục sau restart | Lưu checkpoint bền vững và cursor |
-| Không theo dõi token usage | Chi phí tăng khó giải thích | Ghi token, batch duration và provider errors |
+| Reading entire source into RAM | OOM and GC spikes | Paginate or stream reads |
+| Limiting only by document count | A batch with a few huge documents still blows RAM/tokens | Add token and byte limits |
+| Transformer expands into too many chunks | Output swells after reading | Cap output chunks and emit small groups |
+| Unbounded queue | Producer fills heap when consumer slows down | Use bounded queue and backpressure |
+| Saving checkpoint before write | Risk skipping unsaved batches | Write successfully before advancing checkpoint |
+| Unstable cursor | Skipped or duplicate reads when source changes | Keyset cursor, snapshot, or high-water mark |
+| Non-idempotent retries | Duplicate records or corrupted overwrites | Stable IDs and backend-verified upserts |
+| Workers finishing out of order | Checkpoint skips incomplete batches | Commit cursor in order or track per-batch state |
+| Dropping errors silently | Inaccurate completion reports | DLQ and separate skipped/failed counters |
+| Logging only percentages | Cannot resume after restart | Persist durable checkpoints and cursors |
+| Not tracking token usage | Unexplained cost spikes | Log tokens, batch duration, and provider errors |
 
-## 12. Quy trình triển khai đề xuất
+## 12. Recommended Implementation Workflow
 
-1. **Xác định nguồn và snapshot:** chọn source ID, version, high-water mark và quy tắc cursor.
-2. **Đặt giới hạn batch:** số document, token, byte và kích thước chunk đầu ra.
-3. **Đọc có giới hạn:** dùng keyset pagination, continuation token hoặc streaming reader.
-4. **Biến đổi và xác thực:** làm sạch, chunk, kiểm tra metadata và giới hạn token.
-5. **Ghi idempotent:** dùng ID ổn định và semantics upsert đã xác minh.
-6. **Lưu checkpoint:** chỉ sau khi batch được ghi thành công hoặc mọi lỗi đã được cách ly bền vững theo chính sách.
-7. **Retry có kiểm soát:** phân biệt lỗi tạm thời với lỗi dữ liệu/cấu hình.
-8. **Theo dõi tiến độ:** batch, document, chunk, token, retry, queue depth và checkpoint age.
-9. **Tiếp tục sau gián đoạn:** khôi phục source version và cursor đã commit.
-10. **Đối soát sau khi hoàn tất:** so sánh số lượng đọc, ghi, bỏ qua, lỗi và số chunk thực tế trong vector store.
+1. **Identify source and snapshot:** choose source ID, version, high-water mark, and cursor rules.
+2. **Set batch bounds:** document count, tokens, bytes, and output chunk size.
+3. **Read boundedly:** use keyset pagination, continuation tokens, or a streaming reader.
+4. **Transform and validate:** clean, chunk, validate metadata, and check token limits.
+5. **Write idempotently:** use stable IDs and verified upsert semantics.
+6. **Persist checkpoints:** only after the batch write succeeds or all failures are durably quarantined per policy.
+7. **Control retries:** separate transient errors from data/configuration errors.
+8. **Track progress:** batches, documents, chunks, tokens, retries, queue depth, and checkpoint age.
+9. **Resume after interruption:** restore source version and last committed cursor.
+10. **Reconcile upon completion:** compare read, written, skipped, failed counts, and actual chunk count in the vector store.
 
-## 13. Checklist trước khi đưa vào production
+## 13. Pre-Production Checklist
 
-- [ ] Nguồn dữ liệu không bị đọc toàn bộ vào RAM khi dung lượng lớn.
-- [ ] Batch có giới hạn số document, token và byte.
-- [ ] Kích thước sau chunking cũng được kiểm soát.
-- [ ] Có xử lý riêng cho document đơn lẻ quá lớn.
-- [ ] Queue và số worker có giới hạn rõ ràng.
-- [ ] Cursor ổn định và gắn với source version/snapshot.
-- [ ] Checkpoint được lưu bền vững sau khi ghi batch.
-- [ ] Retry có backoff, giới hạn số lần và phân loại lỗi.
-- [ ] Ghi dữ liệu có tính idempotent theo semantics backend đã xác minh.
-- [ ] Có DLQ hoặc quy trình cách ly item lỗi.
-- [ ] Báo cáo riêng số đọc, ghi, bỏ qua và lỗi.
-- [ ] Có thể khôi phục sau process restart mà không bỏ sót dữ liệu.
-- [ ] Đo bộ nhớ, token usage, queue depth, batch duration và độ trễ.
-- [ ] Có bước đối soát số lượng sau ingestion.
+- [ ] Large sources are never loaded wholly into RAM.
+- [ ] Batches are bounded by document count, tokens, and bytes.
+- [ ] Post-chunking size is also bounded.
+- [ ] Dedicated handling exists for oversized single documents.
+- [ ] Queue depth and worker count have explicit bounds.
+- [ ] Cursors are stable and tied to a source version/snapshot.
+- [ ] Checkpoints are persisted durably after batch writes.
+- [ ] Retries use backoff, attempt caps, and error classification.
+- [ ] Writes are idempotent under verified backend semantics.
+- [ ] A DLQ or item quarantine workflow is in place.
+- [ ] Separate counts are reported for read, written, skipped, and failed items.
+- [ ] Recovery after process restart loses no data.
+- [ ] Memory, token usage, queue depth, batch duration, and latency are measured.
+- [ ] Post-ingestion count reconciliation runs after completion.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- Batch ingestion giới hạn lượng dữ liệu được giữ và xử lý tại một thời điểm.
-- Chỉ giới hạn số document là chưa đủ; cần thêm token, byte và giới hạn chunk sau transform.
-- `DocumentReader.get()` có thể trả về toàn bộ danh sách; với nguồn lớn cần phân trang hoặc streaming reader phù hợp.
-- Backpressure và bounded queue ngăn producer tạo backlog vượt bộ nhớ.
-- Checkpoint cần lưu cursor, source version, batch number và bộ đếm tiến độ.
-- Chỉ tiến checkpoint sau khi dữ liệu batch được ghi thành công hoặc lỗi đã được cách ly bền vững theo chính sách.
-- Retry có thể khiến batch được chạy lại; cần ID ổn định và thao tác ghi idempotent.
-- Spring AI `VectorStore` là abstraction lưu/tìm kiếm; transaction, upsert và xử lý lỗi từng phần phụ thuộc adapter/backend.
-- Theo dõi token, số chunk, thời gian batch và lỗi giúp tối ưu chi phí cũng như khả năng vận hành.
+- Batch ingestion bounds how much data is held and processed at one time.
+- Limiting document count alone is insufficient; add token, byte, and post-transform chunk limits.
+- `DocumentReader.get()` may return a full list; for large sources, use proper pagination or streaming readers.
+- Backpressure and bounded queues prevent producers from building memory-exhausting backlogs.
+- Checkpoints should store cursor, source version, batch number, and progress counters.
+- Advance checkpoints only after batch data is written successfully or failures are durably quarantined per policy.
+- Retries can re-run batches; use stable IDs and idempotent writes.
+- Spring AI `VectorStore` is a storage/search abstraction; transactions, upserts, and partial error handling depend on the adapter/backend.
+- Tracking tokens, chunk counts, batch durations, and errors optimizes both cost and operability.
 
-Một pipeline ingestion đáng tin cậy không chỉ đưa được dữ liệu vào vector store mà còn phải kiểm soát bộ nhớ, ghi nhận chính xác phần đã hoàn thành và tiếp tục an toàn sau lỗi. Thiết kế batch, checkpoint và idempotency cùng nhau giúp ứng dụng Spring AI xử lý nguồn dữ liệu lớn theo cách có thể quan sát, phục hồi và mở rộng.
+A reliable ingestion pipeline not only gets data into the vector store, but also controls memory, accurately records completed work, and recovers safely from failures. Combining bounded batching, checkpointing, and idempotency enables Spring AI applications to process large data sources in an observable, recoverable, and scalable manner.

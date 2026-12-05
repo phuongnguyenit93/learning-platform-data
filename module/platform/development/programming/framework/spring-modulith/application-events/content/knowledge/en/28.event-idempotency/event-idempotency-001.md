@@ -1,30 +1,30 @@
 # Idempotent handler
 
-*Thiết kế event handler an toàn khi một application event được giao nhiều lần*
+*Designing safe event handlers when an application event is delivered multiple times*
 
-Trong một ứng dụng Spring Modulith, listener thường xử lý application event sau khi transaction nghiệp vụ của module phát đã commit. Listener có thể cập nhật read model, tạo bản ghi nghiệp vụ hoặc gọi một hệ thống khác. Tuy nhiên, khi có timeout, restart, retry hay resubmission, cùng một event có thể đến listener nhiều lần.
+In a Spring Modulith application, a listener typically processes an application event after the publishing module's business transaction commits. The listener may update a read model, create a business record, or call another system. However, when timeouts, restarts, retries, or resubmissions occur, the same event can arrive at the listener multiple times.
 
-**Idempotent handler** là event handler có thể nhận lại cùng một event mà kết quả nghiệp vụ cuối cùng vẫn tương đương với việc xử lý event đó một lần. Đây là đặc tính quan trọng khi xây dựng giao sự kiện đáng tin cậy: publisher và listener có thể retry, còn consumer bảo vệ dữ liệu và side effect khỏi bị nhân đôi.
+An **idempotent handler** is an event handler that can receive the same event multiple times while producing a final business outcome equivalent to processing that event once. This is a critical property when building reliable event delivery: publishers and listeners can retry, while consumers protect data and side effects from being duplicated.
 
-Idempotency không có nghĩa là bỏ qua mọi event trùng nội dung. Hai event khác nhau có thể cùng mô tả một aggregate nhưng đại diện cho hai thay đổi hợp lệ. Handler cần nhận diện đúng lần phát event bằng định danh ổn định và lưu dấu xử lý theo phạm vi consumer.
+Idempotency does not mean ignoring every event with identical content. Two distinct events may describe the same aggregate while representing two valid state changes. A handler must accurately identify each event emission using a stable identifier and record processing markers scoped by consumer.
 
-## 1. Vì sao một event có thể được giao nhiều lần?
+## 1. Why can an event be delivered multiple times?
 
-Trong hệ thống bất đồng bộ, việc gửi message và ghi nhận kết quả thường không nằm trong cùng một transaction xuyên suốt. Một số tình huống phổ biến:
+In an asynchronous system, sending a message and recording the result typically do not occur within a single end-to-end transaction. Several common scenarios include:
 
-- Listener đã cập nhật dữ liệu nhưng tiến trình dừng trước khi publication được ghi nhận hoàn tất.
-- Broker đã nhận message nhưng producer bị timeout trước khi nhận confirm và gửi lại.
-- Consumer xử lý xong nhưng mất kết nối trước khi acknowledgement được broker ghi nhận.
-- Spring Modulith resubmit publication còn chưa hoàn tất sau khi nguyên nhân lỗi được khắc phục.
-- Consumer khởi động lại hoặc đọc lại message do offset chưa được commit.
+- The listener has updated data, but the process stops before the publication is marked completed.
+- The broker has received the message, but the producer times out before receiving confirmation and resends it.
+- The consumer finishes processing, but loses connection before the acknowledgement is recorded by the broker.
+- Spring Modulith resubmits an incomplete publication after the underlying failure cause is resolved.
+- The consumer restarts or re-reads messages because the offset has not been committed.
 
-Ví dụ, listener nhận `PaymentCaptured` và ghi nhận khoản thanh toán. Transaction cơ sở dữ liệu đã commit, nhưng ứng dụng dừng trước khi publication registry cập nhật trạng thái hoàn tất. Khi publication được gửi lại, listener có thể được gọi lần nữa. Nếu handler cứ cộng số tiền vào tổng thanh toán, đơn hàng sẽ bị ghi nhận hai lần.
+For example, a listener receives `PaymentCaptured` and records the payment. The database transaction commits, but the application stops before the publication registry updates the completion status. When the publication is redelivered, the listener may be invoked again. If the handler simply adds the amount to the payment total, the order will be credited twice.
 
-Vì vậy, không nên giả định một event chỉ được giao đúng một lần. Thiết kế thực tế thường chấp nhận khả năng giao ít nhất một lần và làm cho consumer chịu được việc nhận trùng.
+Therefore, you should never assume an event is delivered strictly once. Practical designs generally accept at-least-once delivery and make consumers resilient to receiving duplicates.
 
-## 2. Idempotency key phải đại diện cho một lần phát event
+## 2. The idempotency key must represent a single event emission
 
-Để nhận diện bản giao lại, event cần có một định danh ổn định, chẳng hạn `eventId`:
+To recognize a redelivery, the event needs a stable identifier, such as `eventId`:
 
 ```java
 import java.time.Instant;
@@ -39,24 +39,24 @@ public record PaymentCaptured(
 ) {}
 ```
 
-`eventId` được tạo tại nơi phát event và được giữ nguyên qua mọi lần retry, serialize, publish lại hoặc resubmit. Handler không được tạo một ID mới mỗi lần nhận message, vì như vậy cùng một event sẽ trông giống event mới.
+`eventId` is generated at the point where the event is emitted and preserved across all retries, serializations, republishing, or resubmissions. The handler must not generate a new ID each time it receives a message, because doing so would make the same event look like a new event.
 
-Phân biệt các loại định danh:
+Distinguish between identifier types:
 
-| Định danh | Ý nghĩa | Dùng làm khóa chống trùng? |
+| Identifier | Meaning | Use as deduplication key? |
 |---|---|---|
-| `eventId` | Một lần phát event cụ thể | Thường là lựa chọn phù hợp nhất |
-| `aggregateId` | Aggregate mà event nói đến | Không đủ, vì một aggregate có nhiều event hợp lệ |
-| `paymentId` hoặc `orderId` | Định danh đối tượng nghiệp vụ | Chỉ dùng khi quy tắc nghiệp vụ xác định một hành động duy nhất cho đối tượng đó |
-| `correlationId` | Nhóm các message thuộc cùng một luồng nghiệp vụ | Không, vì một luồng có thể chứa nhiều event khác nhau |
+| `eventId` | A specific event emission | Usually the best choice |
+| `aggregateId` | The aggregate the event refers to | Insufficient, because an aggregate has many valid events |
+| `paymentId` or `orderId` | Business entity identifier | Only when business rules define a single action for that entity |
+| `correlationId` | Groups messages belonging to the same business flow | No, because a single flow may contain many different events |
 
-Ví dụ, một đơn hàng có thể nhận `OrderPlaced`, `OrderPaid` và `OrderShipped`. Dùng `orderId` làm khóa duy nhất sẽ khiến handler nhầm các event khác nhau là duplicate. `eventId` phân biệt từng lần phát, còn `orderId` giúp kiểm tra thứ tự và trạng thái aggregate.
+For example, an order may receive `OrderPlaced`, `OrderPaid`, and `OrderShipped`. Using `orderId` as a unique key would cause the handler to mistake different events for duplicates. `eventId` distinguishes individual emissions, while `orderId` helps validate ordering and aggregate state.
 
-Nếu cùng một yêu cầu nghiệp vụ có thể được gửi lại từ API và tạo ra nhiều event ID khác nhau, cần thêm khóa idempotency ở biên nhận lệnh, ví dụ `requestId` do client gửi. Đây là lớp bảo vệ khác với deduplication event ở consumer.
+If the same business request can be retried from an API and produce multiple distinct event IDs, an idempotency key is also needed at the command boundary, such as a client-supplied `requestId`. This is a separate layer of protection from consumer-side event deduplication.
 
-## 3. Inbox pattern: lưu dấu event đã xử lý
+## 3. Inbox pattern: recording processed events
 
-Một cách triển khai phổ biến là tạo bảng inbox hoặc `processed_event` để ghi nhận event đã được consumer áp dụng. Khóa chính nên gồm tên consumer và event ID, vì nhiều consumer độc lập có thể cần xử lý cùng một event.
+A common implementation is to create an inbox or `processed_event` table to record events already applied by a consumer. The primary key should include both the consumer name and the event ID, since multiple independent consumers may need to process the same event.
 
 ```sql
 CREATE TABLE processed_event (
@@ -67,14 +67,14 @@ CREATE TABLE processed_event (
 );
 ```
 
-Khi handler nhận event, nó thực hiện hai việc trong cùng transaction:
+When the handler receives an event, it performs two actions within the same transaction:
 
-1. Ghi nhận quyền xử lý event ID vào inbox bằng thao tác insert nguyên tử.
-2. Nếu insert thành công, cập nhật read model hoặc dữ liệu nghiệp vụ.
+1. Claim processing rights for the event ID in the inbox using an atomic insert operation.
+2. If the insert succeeds, update the read model or business data.
 
-Nếu event ID đã tồn tại cho consumer đó, handler kết thúc mà không lặp lại side effect. Nếu cập nhật projection thất bại, transaction rollback cả dữ liệu projection lẫn dấu inbox, cho phép lần giao lại xử lý tiếp.
+If the event ID already exists for that consumer, the handler exits without repeating side effects. If updating the projection fails, the transaction rolls back both the projection data and the inbox marker, allowing a subsequent redelivery to process it.
 
-Ví dụ service:
+Service example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -112,13 +112,13 @@ class PaymentProjectionHandler {
 }
 ```
 
-`ProcessedEventInbox.claim` là abstraction của ứng dụng. Phần triển khai cần dùng một thao tác insert nguyên tử được bảo vệ bởi unique constraint, ví dụ `INSERT ... ON CONFLICT DO NOTHING` trên PostgreSQL hoặc cú pháp tương đương của hệ quản trị đang dùng. Không chỉ dùng `existsById()` rồi `save()` như hai thao tác tách rời: hai worker có thể cùng kiểm tra thấy chưa tồn tại và cùng thực hiện side effect.
+`ProcessedEventInbox.claim` is an application abstraction. Its implementation should use an atomic insert operation protected by a unique constraint, such as `INSERT ... ON CONFLICT DO NOTHING` in PostgreSQL or the equivalent syntax for your database engine. Do not simply call `existsById()` followed by `save()` as two separate operations: two workers can both check and see no existing record, and both execute the side effect.
 
-Inbox và read model phải tham gia cùng transaction cơ sở dữ liệu. Nếu inbox nằm ở một database khác với projection, việc ghi hai nơi không còn nguyên tử; khi đó cần thiết kế quy trình phối hợp riêng.
+The inbox and read model must participate in the same database transaction. If the inbox resides in a different database from the projection, writing to both places is no longer atomic; in that case, a separate coordination workflow must be designed.
 
-## 4. Kết hợp với listener của Spring Modulith
+## 4. Combining with Spring Modulith listeners
 
-Với listener xử lý event sau commit, có thể dùng `@ApplicationModuleListener`:
+For listeners that process events after commit, you can use `@ApplicationModuleListener`:
 
 ```java
 import org.springframework.modulith.events.ApplicationModuleListener;
@@ -140,23 +140,23 @@ class PaymentProjectionListener {
 }
 ```
 
-`@ApplicationModuleListener` là lựa chọn thường dùng cho listener bất đồng bộ được xử lý sau khi transaction publisher commit và trong transaction riêng. Khi handler ném exception, cơ chế xử lý publication có thể giữ trạng thái chưa hoàn tất để retry hoặc resubmit theo cấu hình. Nếu handler bắt exception rồi bỏ qua, framework có thể xem lần gọi là thành công; chỉ bắt lỗi khi đã xử lý được hoặc đã chuyển nó sang một trạng thái được theo dõi rõ ràng.
+`@ApplicationModuleListener` is the typical choice for asynchronous listeners executed after the publisher transaction commits and within their own transaction. When the handler throws an exception, the publication processing mechanism can keep the publication in an incomplete state for retry or resubmission according to configuration. If the handler catches an exception and swallows it, the framework may consider the invocation successful; only catch an error when you can handle it or have transitioned it to an explicitly tracked state.
 
-Spring Modulith event publication registry theo dõi việc giao publication cho từng listener. Registry hỗ trợ phát hiện publication chưa hoàn tất và phục hồi việc giao. Nó không tự động làm cho side effect trong handler idempotent. Inbox vẫn cần thiết để bảo vệ read model hoặc thao tác nghiệp vụ khi cùng event được gọi lại.
+The Spring Modulith event publication registry tracks publication delivery per listener. The registry helps detect incomplete publications and recover delivery. It does not automatically make side effects inside the handler idempotent. An inbox is still needed to protect read models or business operations when the same event is invoked again.
 
-## 5. Xử lý duplicate đồng thời
+## 5. Handling concurrent duplicates
 
-Kiểm tra duplicate chỉ bằng câu lệnh đọc trước khi ghi không an toàn khi có nhiều worker. Hai worker có thể cùng đọc trạng thái “chưa xử lý”, sau đó cùng cập nhật projection. Unique constraint trên `(consumer_name, event_id)` là lớp bảo vệ cuối cùng ở database.
+Checking for duplicates solely with a read-before-write query is unsafe when multiple workers run concurrently. Two workers may both read the "unprocessed" state and then both update the projection. A unique constraint on `(consumer_name, event_id)` is the final line of defense at the database level.
 
-Thiết kế thao tác `claim` sao cho chỉ một transaction có thể nhận quyền xử lý event ID. Các transaction cạnh tranh phải chờ hoặc nhận kết quả insert không thành công theo semantics của database. Sau khi claim thành công, handler cập nhật read model trong cùng transaction. Nếu transaction rollback, claim cũng rollback; worker khác hoặc lần retry tiếp theo có thể xử lý lại.
+Design the `claim` operation so that only one transaction can claim processing rights for an event ID. Competing transactions must wait or receive an unsuccessful insert result according to database semantics. Once the claim succeeds, the handler updates the read model in the same transaction. If the transaction rolls back, the claim also rolls back; another worker or the next retry can reprocess it.
 
-Nếu dùng JPA và để unique constraint phát sinh exception, cần chú ý transaction có thể đã bị đánh dấu rollback-only. Không nên bắt `DataIntegrityViolationException` bên trong cùng transaction rồi tiếp tục cập nhật projection. Hãy dùng thao tác insert-if-absent có kết quả rõ ràng hoặc xử lý xung đột ở ranh giới transaction thích hợp.
+If you use JPA and let the unique constraint throw an exception, note that the transaction may already be marked rollback-only. Do not catch `DataIntegrityViolationException` inside the same transaction and continue updating the projection. Instead, use an insert-if-absent operation with an explicit result or handle conflicts at the appropriate transaction boundary.
 
-## 6. Idempotency với side effect bên ngoài
+## 6. Idempotency with external side effects
 
-Inbox pattern bảo vệ tốt khi inbox và dữ liệu được cập nhật nằm trong cùng database transaction. Nó không thể tạo transaction nguyên tử với dịch vụ bên ngoài như cổng thanh toán, email provider hoặc API vận chuyển.
+The inbox pattern provides strong protection when the inbox and updated data reside in the same database transaction. It cannot form an atomic transaction with an external service such as a payment gateway, email provider, or shipping API.
 
-Ví dụ handler gọi API hoàn tiền:
+Example handler calling a refund API:
 
 ```java
 paymentGateway.refund(
@@ -166,20 +166,20 @@ paymentGateway.refund(
 );
 ```
 
-Nếu API đích hỗ trợ idempotency key, truyền `eventId` ổn định để hệ thống đích nhận biết các lần gọi lại là cùng một yêu cầu. Cần xác minh nhà cung cấp giữ key trong bao lâu, phạm vi key là gì và phản hồi khi nhận lại key cũ ra sao.
+If the target API supports an idempotency key, pass the stable `eventId` so the target system recognizes retries as the same request. Verify how long the provider retains keys, what the key scope is, and how it responds when receiving a previously used key.
 
-Nếu dịch vụ đích không hỗ trợ idempotency, không thể bảo đảm chỉ gọi một lần bằng cách đánh dấu inbox trước hoặc sau lời gọi:
+If the target service does not support idempotency, you cannot guarantee at-most-once invocation merely by writing to the inbox before or after the call:
 
-- Ghi inbox trước rồi gọi API: nếu ứng dụng dừng trước lời gọi, event bị xem là đã xử lý dù side effect chưa xảy ra.
-- Gọi API trước rồi ghi inbox: nếu API thành công nhưng ứng dụng dừng trước khi ghi inbox, lần retry có thể gọi API lần nữa.
+- Writing to the inbox first and then calling the API: if the application stops before the call, the event is treated as processed even though the side effect never occurred.
+- Calling the API first and then writing to the inbox: if the API succeeds but the application stops before writing to the inbox, a retry may call the API again.
 
-Các lựa chọn gồm dùng API đích có khóa idempotency, tạo bảng command/outbox để điều phối yêu cầu gửi đi, lưu trạng thái từng bước và đối soát kết quả không rõ ràng. Với side effect quan trọng như thu tiền hoặc hoàn tiền, cần có khả năng tra cứu trạng thái theo request ID trước khi quyết định gọi lại.
+Options include using a target API that supports idempotency keys, creating a command/outbox table to coordinate outgoing requests, persisting step-by-step state, and reconciling ambiguous outcomes. For critical side effects such as charging or refunding money, you should be able to query status by request ID before deciding to call again.
 
-## 7. Idempotent update và kiểm tra version
+## 7. Idempotent updates and version checks
 
-Không phải mọi handler đều cần bảng inbox. Một số phép cập nhật có thể tự idempotent nếu cùng một event tạo ra cùng trạng thái cuối cùng.
+Not every handler needs an inbox table. Some update operations are naturally idempotent if the same event always produces the same final state.
 
-Ví dụ, thay vì tăng bộ đếm mỗi lần nhận `OrderCompleted`, có thể cập nhật trạng thái theo version:
+For example, instead of incrementing a counter each time `OrderCompleted` arrives, you can update state conditioned on version:
 
 ```sql
 UPDATE order_read_model
@@ -188,73 +188,73 @@ WHERE order_id = :orderId
   AND version < :eventVersion;
 ```
 
-Lệnh chỉ áp dụng trạng thái nếu event có version mới hơn. Event cũ được giao lại không thể ghi đè trạng thái mới hơn. Tuy nhiên, cách này chỉ đúng khi `eventVersion` có thứ tự rõ ràng và phép cập nhật được xác định theo trạng thái mong muốn.
+The statement applies the state only if the event has a newer version. A redelivered older event cannot overwrite a newer state. However, this approach only works when `eventVersion` has a clear ordering and the update is defined in terms of the desired state.
 
-Với phép cộng dồn như tổng doanh thu, việc cộng `amount` mỗi lần không idempotent. Cần lưu event ID đã áp dụng hoặc thiết kế projection tính lại từ các giao dịch có định danh duy nhất. Idempotency cũng không tự giải quyết event đến sai thứ tự; dùng sequence/version để phát hiện gap hoặc stale event.
+For cumulative additions such as total revenue, adding `amount` on every delivery is not idempotent. You must store applied event IDs or design the projection to recompute from uniquely identified transactions. Idempotency also does not automatically solve out-of-order events; use sequence/version numbers to detect gaps or stale events.
 
-## 8. Phạm vi và thời gian lưu dấu idempotency
+## 8. Scope and retention of idempotency markers
 
-Khóa inbox cần có phạm vi consumer. `payment-projection` và `customer-history-projection` có thể cùng xử lý `PaymentCaptured`; dấu xử lý của consumer này không được chặn consumer kia.
+Inbox keys must be scoped by consumer. `payment-projection` and `customer-history-projection` may both process `PaymentCaptured`; one consumer's processing marker must not block the other consumer.
 
-Thời gian giữ dấu inbox phải dài ít nhất bằng khoảng thời gian hệ thống cho phép retry, resubmit hoặc replay event. Nếu broker giữ message 30 ngày nhưng inbox chỉ giữ 7 ngày, một replay sau ngày thứ 8 có thể áp dụng side effect lần nữa. Với các thao tác tài chính hoặc tác động không thể đảo ngược, dấu idempotency có thể cần lưu lâu dài cùng hồ sơ kiểm toán.
+Inbox retention must be at least as long as the window during which the system allows retries, resubmissions, or event replays. If the broker retains messages for 30 days but the inbox only retains records for 7 days, a replay after day 8 can apply the side effect a second time. For financial operations or irreversible actions, idempotency markers may need to be retained long-term alongside audit records.
 
-Nếu cần dọn inbox, hãy xác định:
+If you need to clean up the inbox, determine:
 
-- Thời hạn retention tối đa của broker hoặc nguồn event.
-- Khoảng thời gian retry/resubmit có thể xảy ra.
-- Có quy trình replay lịch sử hay rebuild projection không.
-- Consumer có thể được triển khai lại từ snapshot cũ hay không.
-- Dấu xử lý có cần phục vụ kiểm toán hoặc đối soát nghiệp vụ không.
+- Maximum retention period of the broker or event source.
+- Time window during which retries/resubmissions can occur.
+- Whether historical replay or projection rebuild procedures exist.
+- Whether a consumer can be redeployed from an older snapshot.
+- Whether processing markers are needed for audit or business reconciliation.
 
-Không xóa dấu inbox chỉ dựa trên tuổi bản ghi nếu vẫn có khả năng message tương ứng được phát lại.
+Do not delete inbox markers solely based on record age if the corresponding message can still be redelivered.
 
-## 9. Retry, lỗi vĩnh viễn và resubmission
+## 9. Retries, permanent failures, and resubmission
 
-Idempotency cho phép retry an toàn hơn, nhưng không thay thế chính sách retry. Cần phân loại lỗi:
+Idempotency makes retries safer, but it does not replace a retry policy. Classify errors:
 
-- **Lỗi tạm thời:** timeout, mất kết nối hoặc dịch vụ phụ thuộc tạm ngừng. Có thể retry với backoff, jitter và giới hạn số lần.
-- **Lỗi dữ liệu/hợp đồng:** thiếu trường bắt buộc, schema không tương thích hoặc event sai định dạng. Cần sửa dữ liệu hoặc hỗ trợ version trước khi xử lý lại.
-- **Lỗi nghiệp vụ:** trạng thái aggregate không cho phép hành động. Cần chuyển sang xử lý nghiệp vụ hoặc đối soát, không retry vô hạn.
+- **Transient errors:** timeouts, connection drops, or temporarily unavailable dependencies. Can be retried with backoff, jitter, and a maximum attempt limit.
+- **Data/contract errors:** missing required fields, incompatible schemas, or malformed events. Fix the data or add version support before reprocessing.
+- **Business errors:** the aggregate state does not allow the action. Route to business handling or reconciliation rather than retrying indefinitely.
 
-Với Spring Modulith, publication chưa hoàn tất có thể được resubmit sau khi khắc phục nguyên nhân. Trước khi resubmit, xác định listener nào lỗi và xác nhận handler có thể nhận lại event an toàn. Nếu một phần side effect đã xảy ra trước lỗi, cần kiểm tra inbox hoặc trạng thái ở hệ thống đích để không lặp tác động.
+With Spring Modulith, incomplete publications can be resubmitted after fixing the root cause. Before resubmitting, identify which listener failed and confirm the handler can safely receive the event again. If partial side effects already occurred before the failure, check the inbox or target system state so impacts are not duplicated.
 
-Không bắt exception rồi đánh dấu event thành công chỉ để tránh retry. Cách đó làm publication registry mất dấu công việc chưa hoàn tất và khiến read model có thể bị thiếu dữ liệu.
+Do not catch exceptions and mark an event successful merely to avoid retries. Doing so causes the publication registry to lose track of incomplete work and can leave read models missing data.
 
-## 10. Quan sát idempotent handler
+## 10. Observing an idempotent handler
 
-Handler nên phát ra metadata đủ để điều tra mà không ghi toàn bộ payload nhạy cảm. Các chỉ số hữu ích gồm:
+Handlers should emit sufficient metadata for investigation without logging sensitive full payloads. Useful metrics include:
 
-- Số event nhận được, số event bị bỏ qua vì duplicate và tỷ lệ duplicate theo consumer.
-- Số lần xử lý thành công, lỗi, retry và publication chưa hoàn tất.
-- Số xung đột unique constraint khi nhiều worker cùng nhận một event.
-- Thời gian xử lý, độ trễ từ `occurredAt` đến lúc hoàn tất và số event quá hạn.
-- Kết quả gọi API ngoài, số lần dùng lại idempotency key và các request cần đối soát.
+- Events received, events skipped as duplicates, and duplicate rate per consumer.
+- Successful executions, errors, retries, and incomplete publications.
+- Unique constraint conflict counts when multiple workers receive the same event concurrently.
+- Processing duration, latency from `occurredAt` to completion, and overdue events.
+- External API call outcomes, idempotency key reuse counts, and requests requiring reconciliation.
 
-Log nên có `consumerName`, `eventId`, `aggregateId`, `eventType`, correlation ID và nguyên nhân retry. Không log token, dữ liệu thanh toán hoặc toàn bộ payload nếu không cần thiết. Cảnh báo khi duplicate tăng bất thường, inbox tăng nhanh hoặc một event bị retry kéo dài.
+Logs should include `consumerName`, `eventId`, `aggregateId`, `eventType`, correlation ID, and retry reason. Do not log tokens, payment details, or full payloads unnecessarily. Alert when duplicates spike unexpectedly, the inbox grows rapidly, or an event experiences prolonged retries.
 
-## 11. Kiểm thử idempotent handler
+## 11. Testing an idempotent handler
 
-Kiểm thử phải chứng minh cả kết quả dữ liệu và hành vi khi xử lý trùng. Các tình huống nên có:
+Tests must verify both data outcomes and behavior under duplicate processing. Scenarios to cover:
 
-1. **Giao một lần:** event mới được áp dụng và có dấu inbox.
-2. **Giao lại tuần tự:** cùng event ID đến lần hai không tạo thêm side effect.
-3. **Giao đồng thời:** hai worker xử lý cùng event ID chỉ có một worker thực hiện cập nhật nghiệp vụ.
-4. **Rollback:** nếu cập nhật projection thất bại, dấu inbox và thay đổi projection cùng rollback để lần retry có thể xử lý.
-5. **Event khác cùng aggregate:** hai event ID khác nhau của cùng aggregate đều được xử lý theo thứ tự nghiệp vụ.
-6. **Event cũ:** version thấp hơn không ghi đè read model mới hơn.
-7. **API ngoài:** timeout sau khi dịch vụ đích đã thành công không làm side effect bị lặp khi dùng idempotency key.
-8. **Retention:** replay sau khoảng thời gian được hỗ trợ vẫn được nhận diện duplicate.
-9. **Publication retry:** listener ném lỗi, publication chưa hoàn tất và resubmit không nhân đôi tác động đã commit.
+1. **Single delivery:** a new event is applied and an inbox marker is recorded.
+2. **Sequential redelivery:** a second delivery with the same event ID produces no additional side effect.
+3. **Concurrent delivery:** two workers processing the same event ID result in only one worker performing the business update.
+4. **Rollback:** if updating the projection fails, both the inbox marker and projection changes roll back so a retry can process it.
+5. **Different events for the same aggregate:** two distinct event IDs for the same aggregate are both processed in business order.
+6. **Stale event:** a lower version does not overwrite a newer read model.
+7. **External API:** a timeout after the target service succeeded does not duplicate side effects when an idempotency key is used.
+8. **Retention:** a replay within the supported retention window is still recognized as a duplicate.
+9. **Publication retry:** a listener throwing an exception leaves an incomplete publication, and resubmission does not duplicate committed effects.
 
-Với kiểm thử đồng thời, dùng database có unique constraint và transaction thật tương tự môi trường chạy. Mock repository không chứng minh được race condition đã được ngăn chặn. Với API ngoài, mô phỏng cả tình huống timeout sau khi hệ thống đích đã thực hiện side effect.
+For concurrency tests, use a real database with unique constraints and real transactions matching the runtime environment. Mocking repositories does not prove that race conditions are prevented. For external APIs, simulate the scenario where a timeout occurs after the target system has already executed the side effect.
 
-## 12. Những điểm cần nhớ
+## 12. Key takeaways
 
-- Event có thể được giao lại do timeout, restart, retry, acknowledgement hoặc resubmission.
-- Dùng `eventId` ổn định để nhận diện một lần phát; không dùng riêng aggregate ID hoặc correlation ID làm khóa chống trùng.
-- Inbox với unique constraint theo consumer và event ID giúp chống xử lý trùng trong cùng transaction với read model.
-- `@ApplicationModuleListener` và event publication registry hỗ trợ giao, theo dõi và phục hồi listener; handler vẫn phải tự bảo đảm idempotency.
-- Side effect bên ngoài cần idempotency key ở hệ thống đích hoặc quy trình trạng thái và đối soát riêng.
-- Giữ dấu idempotency đủ lâu cho retry và replay; kiểm thử cả giao trùng tuần tự, đồng thời và lỗi giữa chừng.
+- Events can be redelivered due to timeouts, restarts, retries, acknowledgements, or resubmissions.
+- Use a stable `eventId` to identify a single emission; do not use aggregate ID or correlation ID alone as the deduplication key.
+- An inbox with a unique constraint on consumer and event ID prevents duplicate processing in the same transaction as the read model.
+- `@ApplicationModuleListener` and the event publication registry support listener delivery, tracking, and recovery; handlers must still guarantee idempotency themselves.
+- External side effects require idempotency keys on the target system or dedicated state tracking and reconciliation workflows.
+- Retain idempotency markers long enough for retries and replays; test sequential duplicates, concurrent duplicates, and mid-flight failures.
 
-Khi event handler dùng định danh ổn định, ghi dấu xử lý nguyên tử với dữ liệu nghiệp vụ và phối hợp retry có kiểm soát, ứng dụng Spring Modulith có thể chịu được việc giao event nhiều lần mà không nhân đôi side effect. Đây là nền tảng để publisher, listener và event publication registry cùng tạo nên giao tiếp module đáng tin cậy.
+When event handlers use stable identifiers, record processing markers atomically with business data, and coordinate controlled retries, a Spring Modulith application can tolerate multiple event deliveries without duplicating side effects. This forms the foundation for publishers, listeners, and the event publication registry to work together for reliable inter-module communication.

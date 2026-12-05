@@ -1,61 +1,61 @@
-# Phân quyền đọc cấu hình theo ứng dụng và môi trường
+# Authorizing Configuration Reads by Application and Environment
 
-Config Server tập trung cấu hình cho nhiều ứng dụng Spring Boot. Điều đó cũng có nghĩa một endpoint có thể trả về thông tin của nhiều dịch vụ và nhiều môi trường. Nếu mọi client dùng chung một tài khoản có quyền đọc toàn bộ repository, một dịch vụ có thể đọc nhầm hoặc cố ý truy vấn cấu hình của dịch vụ khác, kể cả các giá trị nhạy cảm dành cho production.
+Config Server centralizes configuration for multiple Spring Boot applications. That also means a single endpoint can return information belonging to many services and many environments. If every client shares one account with read access to the entire repository, one service can accidentally or intentionally query another service's configuration, including sensitive production values.
 
-Vì vậy, bảo vệ Config Server cần hai lớp: **xác thực** để biết ai đang gọi và **phân quyền** để quyết định danh tính đó được đọc application, profile và label nào. Chính sách phải áp dụng ở phía server cho mọi request, không dựa vào việc client tự khai báo tên ứng dụng một cách trung thực.
+Therefore, protecting Config Server requires two layers: **authentication** to know who is calling, and **authorization** to decide which application, profile, and label that identity is permitted to read. Policies must be enforced on the server side for every request, rather than relying on the client honestly declaring its own application name.
 
-## 1. Phạm vi cần bảo vệ
+## 1. Scope to Protect
 
-Config Server thường cung cấp cấu hình theo ba selector:
+Config Server typically serves configuration using three selectors:
 
-- **Application:** tên ứng dụng, thường là `spring.application.name`, ví dụ `orders-service` hoặc `inventory-service`.
-- **Profile:** môi trường hoặc nhóm cấu hình, ví dụ `dev`, `test`, `staging`, `prod`.
-- **Label:** phiên bản nguồn cấu hình, thường là branch, tag hoặc commit khi dùng Git.
+- **Application:** the application name, usually `spring.application.name`, such as `orders-service` or `inventory-service`.
+- **Profile:** the environment or configuration group, such as `dev`, `test`, `staging`, `prod`.
+- **Label:** the configuration source version, typically a branch, tag, or commit when using Git.
 
-Endpoint Environment phổ biến có dạng:
+Common Environment endpoints have the form:
 
 ```text
 /{application}/{profile}
 /{application}/{profile}/{label}
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 /orders-service/dev/main
 /orders-service/prod/release-2026.11
 ```
 
-Một client có quyền đọc `orders-service/dev` không nên mặc nhiên được đọc `orders-service/prod`, và client của `orders-service` cũng không nên mặc nhiên được đọc `payment-service`. Quyền nên được cấp theo danh tính service, application và môi trường cụ thể.
+A client authorized to read `orders-service/dev` should not implicitly be allowed to read `orders-service/prod`, and an `orders-service` client should not implicitly be allowed to read `payment-service`. Permissions should be granted per service identity, application, and specific environment.
 
-## 2. Xác thực khác phân quyền
+## 2. Authentication Differs from Authorization
 
-**Xác thực (authentication)** trả lời câu hỏi “request đến từ ai?”. Config Server có thể xác thực bằng HTTP Basic, OAuth 2.0 bearer token/JWT, mTLS tại gateway hoặc cơ chế identity của nền tảng.
+**Authentication** answers the question "who does the request come from?". Config Server can authenticate via HTTP Basic, OAuth 2.0 bearer token/JWT, mTLS at the gateway, or the platform's identity mechanism.
 
-**Phân quyền (authorization)** trả lời câu hỏi “danh tính đó được phép làm gì?”. Sau khi xác thực, server cần kiểm tra quyền đọc application/profile/label trong URL trước khi trả cấu hình.
+**Authorization** answers the question "what is that identity allowed to do?". After authentication, the server must verify read permissions for the application/profile/label in the URL before returning configuration.
 
-| Lớp | Ví dụ | Kết quả cần có |
+| Layer | Example | Required Outcome |
 |---|---|---|
-| Xác thực | Service account `orders-service`, JWT có subject của workload hoặc client certificate. | Xác định được danh tính ổn định của caller. |
-| Phân quyền theo application | `orders-service` chỉ đọc `orders-service`. | Không đọc được cấu hình `inventory-service` hay `payment-service`. |
-| Phân quyền theo môi trường | Workload dev chỉ đọc `dev`; workload production có quyền đọc `prod`. | Không nâng quyền bằng cách sửa profile trong URL. |
-| Phân quyền theo label | Chỉ release agent được đọc tag phát hành hoặc label được phê duyệt. | Giới hạn truy cập các phiên bản cấu hình đặc biệt. |
+| Authentication | Service account `orders-service`, JWT with workload subject, or client certificate. | Establish a stable caller identity. |
+| Per-application authorization | `orders-service` only reads `orders-service`. | Cannot read `inventory-service` or `payment-service` configuration. |
+| Per-environment authorization | Dev workload only reads `dev`; production workload has permission to read `prod`. | Cannot escalate privileges by altering the profile in the URL. |
+| Per-label authorization | Only release agents can read release tags or approved labels. | Restrict access to special configuration versions. |
 
-Một username/password hợp lệ chỉ chứng minh caller có danh tính đã được cấp. Nếu mọi service dùng chung một tài khoản có quyền đọc tất cả application, hệ thống vẫn thiếu phân quyền theo application.
+A valid username/password only proves the caller possesses an issued identity. If every service shares one account that can read all applications, the system still lacks per-application authorization.
 
-## 3. Thiết kế ma trận quyền
+## 3. Designing a Permission Matrix
 
-Trước khi cấu hình Spring Security, hãy xác định ma trận quyền ở mức nghiệp vụ. Ví dụ:
+Before configuring Spring Security, define a permission matrix at the business level. For example:
 
-| Danh tính | Application | Profile | Quyền |
+| Identity | Application | Profile | Permission |
 |---|---|---|---|
-| `orders-dev` | `orders-service` | `dev`, `test` | Đọc |
-| `orders-prod` | `orders-service` | `prod` | Đọc |
-| `inventory-runtime` | `inventory-service` | `dev`, `test`, `prod` | Đọc theo phạm vi workload được cấp |
-| `release-operator` | Các application trong đợt phát hành | Profile được phê duyệt | Đọc và kiểm tra phiên bản |
-| `config-admin` | Tất cả application | Tất cả profile/label | Quyền quản trị được kiểm soát riêng |
+| `orders-dev` | `orders-service` | `dev`, `test` | Read |
+| `orders-prod` | `orders-service` | `prod` | Read |
+| `inventory-runtime` | `inventory-service` | `dev`, `test`, `prod` | Read within granted workload scope |
+| `release-operator` | Applications in the release | Approved profiles | Read and verify versions |
+| `config-admin` | All applications | All profiles/labels | Separately controlled admin permissions |
 
-Ma trận là đầu vào của authorization policy. Có thể biểu diễn quyền bằng role, authority, OAuth scope, claim trong JWT hoặc policy lưu ở một dịch vụ quản trị. Ví dụ các authority:
+The matrix serves as input to the authorization policy. Permissions can be represented as roles, authorities, OAuth scopes, JWT claims, or policies stored in an administration service. Example authorities:
 
 - `CONFIG_APP_ORDERS_READ`
 - `CONFIG_APP_INVENTORY_READ`
@@ -63,11 +63,11 @@ Ma trận là đầu vào của authorization policy. Có thể biểu diễn qu
 - `CONFIG_ENV_PROD_READ`
 - `CONFIG_LABEL_RELEASE_READ`
 
-Trong hệ thống lớn, tránh tạo role cho mọi tổ hợp application/profile nếu số lượng tăng nhanh. Có thể dùng policy dạng dữ liệu với các trường `subject`, `applications`, `profiles` và `labels`, sau đó viết một authorization component đánh giá từng request.
+In large systems, avoid creating roles for every application/profile combination if the count grows rapidly. You can use a data-driven policy with `subject`, `applications`, `profiles`, and `labels` fields, and write an authorization component that evaluates each request.
 
-## 4. Bật Spring Security trên Config Server
+## 4. Enabling Spring Security on Config Server
 
-Thêm Spring Security vào Config Server để bảo vệ các endpoint. Ví dụ Gradle:
+Add Spring Security to Config Server to protect endpoints. Gradle example:
 
 ```gradle
 dependencies {
@@ -76,7 +76,7 @@ dependencies {
 }
 ```
 
-Nếu hệ thống dùng JWT từ identity provider, có thể cấu hình resource server:
+If the system uses JWTs from an identity provider, configure the resource server:
 
 ```yaml
 spring:
@@ -87,15 +87,15 @@ spring:
           issuer-uri: https://identity.example.internal/issuer
 ```
 
-Config Server xác minh chữ ký và các claim theo cấu hình issuer/JWK. Việc xác thực token thành công vẫn chưa quyết định application/profile nào được đọc; authorization policy cần kiểm tra tiếp các selector trong request.
+Config Server verifies the signature and claims according to the issuer/JWK configuration. Successful token verification still does not decide which application/profile can be read; the authorization policy must next inspect the selectors in the request.
 
-Với hệ thống nội bộ nhỏ, HTTP Basic có thể dùng làm ví dụ hoặc giải pháp tạm thời khi kết hợp TLS và credential riêng cho từng workload. Không nên dựa vào một tài khoản mặc định dùng chung cho toàn bộ client. Nếu Spring Security tự tạo user/password khi khởi động, đó không phải mô hình phân quyền production theo application và môi trường.
+For small internal systems, HTTP Basic may serve as an example or temporary solution when paired with TLS and dedicated credentials per workload. Do not rely on a single default account shared by all clients. If Spring Security auto-generates a user/password on startup, that is not a production authorization model by application and environment.
 
-## 5. Phân quyền dựa trên application và profile trong URL
+## 5. Authorizing Based on Application and Profile in the URL
 
-Config Server nhận application và profile từ URL. Một authorization manager có thể lấy các path variable từ request matcher rồi đối chiếu với quyền của caller.
+Config Server receives the application and profile from the URL. An authorization manager can extract path variables from the request matcher and compare them against the caller's permissions.
 
-Ví dụ cấu hình Spring Security 6 dùng `MvcRequestMatcher` cho hai dạng Environment endpoint:
+Example Spring Security 6 configuration using `MvcRequestMatcher` for the two Environment endpoint forms:
 
 ```java
 @Configuration
@@ -140,9 +140,9 @@ public class ConfigServerSecurity {
 }
 ```
 
-`ConfigReadPolicy` là thành phần do ứng dụng triển khai để kiểm tra danh tính và ma trận quyền. Đoạn code minh họa hai dạng JSON Environment endpoint; các endpoint YAML/properties hoặc route tùy chỉnh phải được thêm matcher và áp dụng cùng chính sách nếu hệ thống có bật chúng. `anyRequest().denyAll()` giúp các route chưa được khai báo bị từ chối.
+`ConfigReadPolicy` is an application-implemented component that checks the identity and permission matrix. The snippet illustrates the two JSON Environment endpoint forms; YAML/properties endpoints or custom routes must be given matchers and subjected to the same policy if enabled. `anyRequest().denyAll()` ensures undeclared routes are denied.
 
-Ví dụ policy ở mức khái niệm:
+Conceptual policy example:
 
 ```java
 public boolean canRead(
@@ -163,13 +163,13 @@ public boolean canRead(
 }
 ```
 
-Trong triển khai thực tế, cần chuẩn hóa profile list, kiểm tra label nếu có chính sách theo label, và xử lý alias/encoding/path traversal an toàn. Không lấy `spring.application.name` do client gửi làm bằng chứng về danh tính; danh tính phải đến từ token, certificate hoặc credential đã xác thực.
+In real implementations, normalize profile lists, check labels if a label policy applies, and safely handle aliases/encoding/path traversal. Do not treat `spring.application.name` sent by the client as proof of identity; identity must come from a verified token, certificate, or authenticated credential.
 
-## 6. Kiểm soát profile production
+## 6. Controlling the Production Profile
 
-Profile là ranh giới quan trọng vì file `prod` thường chứa endpoint, thông tin tích hợp và tham số vận hành nhạy cảm hơn `dev`. Không nên cho phép mọi service account đọc mọi profile chỉ vì chúng cùng thuộc một application.
+Profiles form a critical boundary because `prod` files typically contain more sensitive endpoints, integration details, and operational parameters than `dev`. Do not let every service account read every profile just because they belong to the same application.
 
-Ví dụ policy:
+Policy example:
 
 ```text
 orders-dev:
@@ -185,76 +185,76 @@ inventory-runtime:
   profiles: [prod]
 ```
 
-Nếu client gửi nhiều profile, chẳng hạn `prod,region-apac`, policy cần xác định cách xử lý rõ ràng. Một lựa chọn an toàn là chỉ cho phép request khi mọi profile trong danh sách đều nằm trong tập profile được cấp. Không chỉ kiểm tra chuỗi có chứa `prod` hoặc `dev`, vì cách so khớp chuỗi đơn giản có thể tạo lỗ hổng như profile giả mạo hoặc profile ghép.
+If a client sends multiple profiles, such as `prod,region-apac`, the policy must define clear handling rules. A safe option is to allow the request only when every profile in the list falls within the granted profile set. Do not merely check whether the string contains `prod` or `dev`, because naive substring matching can introduce vulnerabilities such as spoofed or composite profiles.
 
-Profile không phải cơ chế xác thực môi trường. Một workload dev có thể sửa URL thành `/orders-service/prod` nếu server không kiểm tra quyền. Server phải dựa trên danh tính workload đã xác thực để quyết định profile được phép.
+A profile is not an environment authentication mechanism. A dev workload could alter the URL to `/orders-service/prod` if the server does not verify permissions. The server must rely on the authenticated workload identity to determine allowed profiles.
 
-## 7. Bảo vệ cấu hình dùng chung và wildcard
+## 7. Protecting Shared Configuration and Wildcards
 
-Config Server có thể kết hợp file dùng chung như `application.yml` với file riêng như `orders-service.yml`. Khi client yêu cầu cấu hình cho `orders-service`, response có thể bao gồm cả property source chung và riêng. Vì vậy, quyền đọc application cần tính đến tất cả nguồn cấu hình sẽ được trả về trong request đó.
+Config Server can combine shared files such as `application.yml` with app-specific files such as `orders-service.yml`. When a client requests configuration for `orders-service`, the response may contain both shared and app-specific property sources. Therefore, application read permissions must account for all configuration sources returned in that request.
 
-Đặc biệt cần kiểm soát:
+In particular, control:
 
-- Request trực tiếp đến application dùng chung như `application`.
-- Application wildcard hoặc selector bao trùm nhiều dịch vụ.
-- Profile list chứa cả profile được phép và không được phép.
-- Label wildcard hoặc label trỏ tới nhánh thử nghiệm ngoài chính sách.
-- Endpoint YAML/properties hoặc endpoint tương thích khác có thể truy cập cùng dữ liệu.
+- Direct requests to the shared application such as `application`.
+- Application wildcards or selectors spanning multiple services.
+- Profile lists containing both permitted and unpermitted profiles.
+- Wildcard labels or labels pointing to experimental branches outside policy.
+- YAML/properties endpoints or compatible endpoints accessing the same data.
 
-Không cấp quyền đọc `application` hoặc wildcard cho service account thông thường chỉ để lấy vài giá trị dùng chung. Client của một ứng dụng nên truy vấn đúng application của nó; Config Server tự kết hợp property source chung theo cơ chế repository.
+Do not grant direct read access to `application` or wildcards to ordinary service accounts just to fetch a few shared values. An application's client should query its own application; Config Server merges shared property sources automatically according to repository rules.
 
-Nếu một nhóm vận hành cần đọc cấu hình chung, cấp quyền riêng có phạm vi và audit rõ ràng. Mọi endpoint biểu diễn cùng dữ liệu đều phải đi qua cùng authorization policy; bảo vệ JSON endpoint nhưng bỏ quên YAML endpoint sẽ tạo đường vòng.
+If an operations group needs to read shared configuration, grant a dedicated scoped permission with clear auditing. Every endpoint representing the same data must pass through the same authorization policy; protecting JSON endpoints while overlooking YAML endpoints creates a bypass.
 
-## 8. Phân quyền label và phiên bản cấu hình
+## 8. Authorizing Labels and Configuration Versions
 
-Label thường là branch, tag hoặc commit trong Git backend. Trong một số tổ chức, nhánh `main` dùng cho môi trường phát triển, còn tag phát hành được phê duyệt dùng cho production.
+Labels are typically branches, tags, or commits in a Git backend. In some organizations, the `main` branch serves development environments while approved release tags serve production.
 
-Policy có thể bổ sung quy tắc:
+Policies can add rules such as:
 
 | Caller | Application | Profile | Label |
 |---|---|---|---|
-| Developer | Ứng dụng thuộc nhóm | `dev`, `test` | `main`, branch feature được phép |
-| Runtime production | Ứng dụng được cấp | `prod` | Tag/release label đã phê duyệt |
-| Release operator | Ứng dụng trong release | Profile được phê duyệt | Tag hoặc commit được chỉ định |
+| Developer | Team's applications | `dev`, `test` | `main`, permitted feature branches |
+| Production runtime | Assigned application | `prod` | Approved tag/release label |
+| Release operator | Applications in release | Approved profiles | Specified tag or commit |
 
-Nếu không có label trong URL, Config Server có thể sử dụng default label. Authorization policy cần xử lý trường hợp này theo cùng quy tắc, không được xem thiếu label là tự động an toàn. Có thể chuẩn hóa label mặc định trước khi đánh giá hoặc giới hạn client production vào một endpoint/release policy riêng.
+If no label is present in the URL, Config Server may use a default label. The authorization policy must handle this case under the same rules rather than treating an omitted label as automatically safe. You can normalize the default label prior to evaluation or restrict production clients to a dedicated endpoint/release policy.
 
-Với Native backend, label có thể chỉ tham gia tạo đường dẫn nếu `search-locations` dùng placeholder `{label}`; nó không tự mang ý nghĩa commit như Git. Policy cần biết backend đang dùng để không áp dụng giả định sai về version.
+With the Native backend, labels may only participate in path resolution if `search-locations` uses the `{label}` placeholder; it does not carry commit semantics like Git. Policies must understand the active backend to avoid invalid assumptions about versions.
 
-## 9. Xác thực client bằng service identity
+## 9. Authenticating Clients with Service Identities
 
-Mỗi ứng dụng nên có danh tính riêng khi truy cập Config Server. Một số mô hình:
+Each application should have its own identity when accessing Config Server. Common models include:
 
-- OAuth 2.0 client credentials: mỗi workload có client identity và nhận access token với scope phù hợp.
-- mTLS: workload dùng client certificate; gateway hoặc Config Server xác minh certificate và ánh xạ sang principal/authority.
-- HTTP Basic: mỗi ứng dụng dùng credential riêng, lưu trong secret manager và chỉ truyền qua TLS.
-- Workload identity của nền tảng: dùng identity gắn với pod, VM hoặc service account để cấp token ngắn hạn.
+- OAuth 2.0 client credentials: each workload has a client identity and receives an access token with appropriate scopes.
+- mTLS: the workload uses a client certificate; the gateway or Config Server validates the certificate and maps it to a principal/authority.
+- HTTP Basic: each application uses dedicated credentials stored in a secret manager and transmitted only over TLS.
+- Platform workload identity: uses an identity bound to a pod, VM, or service account to issue short-lived tokens.
 
-Tránh dùng chung một username/password cho tất cả Config Client. Khi một credential bị lộ, tài khoản riêng giúp thu hồi đúng ứng dụng và giảm phạm vi ảnh hưởng.
+Avoid sharing one username/password across all Config Clients. When a credential is exposed, separate accounts let you revoke the affected application cleanly and minimize blast radius.
 
-Với HTTP Basic trong bootstrap cũ, credential có thể được khai báo bằng thuộc tính `spring.cloud.config.username` và `spring.cloud.config.password`. Giá trị phải đến từ secret store hoặc biến môi trường; không commit vào Git. Với Config Data API, cấu hình credential theo cơ chế được hỗ trợ bởi phiên bản Spring Cloud Config đang dùng.
+With HTTP Basic in legacy bootstrap, credentials can be declared via `spring.cloud.config.username` and `spring.cloud.config.password`. Values must come from a secret store or environment variables; never commit them to Git. With the Config Data API, configure credentials using the mechanism supported by your Spring Cloud Config version.
 
-Token nên có thời hạn phù hợp, audience dành cho Config Server và scope chỉ đọc cấu hình. Không dùng token quản trị có quyền gọi `/encrypt`, `/decrypt`, `/monitor` hoặc Actuator cho runtime client thông thường.
+Tokens should have appropriate lifetimes, an audience targeting Config Server, and read-only configuration scopes. Do not give ordinary runtime clients administrative tokens authorized for `/encrypt`, `/decrypt`, `/monitor`, or Actuator.
 
-## 10. Tách quyền đọc cấu hình khỏi quyền quản trị
+## 10. Separating Configuration Read Permissions from Administrative Permissions
 
-Config Server có nhiều nhóm endpoint với mức độ nhạy cảm khác nhau:
+Config Server exposes endpoint groups with different sensitivity levels:
 
-| Endpoint | Mục đích | Nhóm quyền nên có |
+| Endpoint | Purpose | Recommended Permission Group |
 |---|---|---|
-| `/{application}/{profile}[/{label}]` | Đọc Environment của ứng dụng | Config reader theo application/profile |
-| `/{application}-{profile}.yml` hoặc `.properties` | Đọc cấu hình dạng file | Cùng policy với Environment endpoint |
-| `/encrypt` | Mã hóa giá trị | Secret/configuration operator được ủy quyền |
-| `/decrypt` | Giải mã và trả plaintext | Nhóm quyền rất hạn chế, thường chỉ security/config admin |
-| `/monitor` | Nhận webhook thay đổi repository | Webhook identity đã xác minh hoặc gateway chuyên dụng |
-| `/actuator/health` | Kiểm tra sức khỏe | Monitoring hoặc truy cập nội bộ theo chính sách |
-| Các Actuator endpoint quản trị | Quản lý và chẩn đoán server | Operator/admin riêng biệt |
+| `/{application}/{profile}[/{label}]` | Read application Environment | Config reader scoped by application/profile |
+| `/{application}-{profile}.yml` or `.properties` | Read file-formatted configuration | Same policy as Environment endpoint |
+| `/encrypt` | Encrypt values | Authorized secret/configuration operator |
+| `/decrypt` | Decrypt and return plaintext | Highly restricted group, usually only security/config admins |
+| `/monitor` | Receive repository change webhooks | Verified webhook identity or dedicated gateway |
+| `/actuator/health` | Health checks | Monitoring or internal access per policy |
+| Administrative Actuator endpoints | Server management and diagnostics | Separate operator/admin group |
 
-Không cho phép mọi Config Client gọi tất cả endpoint chỉ vì chúng cần đọc cấu hình. Đặc biệt, `/decrypt` có thể trả plaintext và `/monitor` có thể kích hoạt refresh. Các endpoint này cần authorization riêng, audit và giới hạn mạng.
+Do not allow all Config Clients to call all endpoints merely because they need to read configuration. In particular, `/decrypt` can return plaintext and `/monitor` can trigger refreshes. These endpoints require dedicated authorization, auditing, and network restrictions.
 
-## 11. Cấu hình client và quyền tối thiểu
+## 11. Client Configuration and Least Privilege
 
-Client chỉ cần quyền đọc đúng application/profile/label của nó. Ví dụ client `orders-service`:
+A client only needs permission to read its own application/profile/label. Example `orders-service` client:
 
 ```yaml
 spring:
@@ -264,70 +264,70 @@ spring:
     import: "configserver:https://config.example.internal"
 ```
 
-Tên application trong request giúp Config Server tìm đúng tài liệu; nó không tự cấp quyền. Server xác minh token/certificate trước, sau đó so sánh principal với `orders-service` và profile đang yêu cầu.
+The application name in the request helps Config Server locate the right documents; it does not grant permission by itself. The server validates the token/certificate first, then compares the principal against `orders-service` and the requested profile.
 
-Một service account không nên có quyền đọc tất cả ứng dụng chỉ vì cần một thuộc tính dùng chung. Nếu `orders-service` cần cấu hình chung, Config Server sẽ kết hợp `application.yml` vào response theo repository rules. Nếu ứng dụng cần đọc trực tiếp cấu hình của `application` hoặc dịch vụ khác, phải có lý do và quyền riêng được phê duyệt.
+A service account should not be granted read access to all applications merely because it needs one shared property. If `orders-service` needs shared configuration, Config Server merges `application.yml` into the response per repository rules. If an application must directly read configuration from `application` or another service, it requires an explicit rationale and separately approved permissions.
 
-## 12. Kiểm thử authorization
+## 12. Testing Authorization
 
-Trước khi triển khai production, kiểm thử cả trường hợp được phép và bị từ chối. Ma trận kiểm thử tối thiểu:
+Before deploying to production, test both permitted and denied scenarios. Minimum test matrix:
 
-| Danh tính | Request | Kết quả mong đợi |
+| Identity | Request | Expected Result |
 |---|---|---|
-| `orders-dev` | `/orders-service/dev/main` | Cho phép |
-| `orders-dev` | `/orders-service/prod/main` | Từ chối |
-| `orders-dev` | `/payment-service/dev/main` | Từ chối |
-| `orders-prod` | `/orders-service/prod/release-2026.11` | Cho phép nếu label nằm trong policy |
-| `orders-prod` | `/orders-service/dev/main` | Từ chối nếu không được cấp profile dev |
-| `orders-dev` | `/application/prod/main` | Từ chối nếu không có quyền đọc cấu hình chung trực tiếp |
-| Anonymous | `/orders-service/dev/main` | Từ chối hoặc yêu cầu xác thực |
-| Config Client | `/decrypt` | Từ chối |
+| `orders-dev` | `/orders-service/dev/main` | Allowed |
+| `orders-dev` | `/orders-service/prod/main` | Denied |
+| `orders-dev` | `/payment-service/dev/main` | Denied |
+| `orders-prod` | `/orders-service/prod/release-2026.11` | Allowed if label is within policy |
+| `orders-prod` | `/orders-service/dev/main` | Denied if not granted the dev profile |
+| `orders-dev` | `/application/prod/main` | Denied if lacking permission to read shared config directly |
+| Anonymous | `/orders-service/dev/main` | Denied or requires authentication |
+| Config Client | `/decrypt` | Denied |
 
-Kiểm tra thêm:
+Also test:
 
-- Request không có label và request dùng default label.
-- Profile list có nhiều giá trị, trong đó có profile không được cấp.
-- Các dạng JSON, YAML và properties nếu server bật nhiều endpoint.
-- URL encoding, dấu gạch nối, dấu chấm và ký tự đặc biệt trong selector.
-- Tài khoản bị thu hồi hoặc token hết hạn.
-- Policy không tìm thấy application/profile phải mặc định từ chối.
+- Requests omitting the label and requests using the default label.
+- Multi-value profile lists containing an unauthorized profile.
+- JSON, YAML, and properties formats if the server exposes multiple endpoints.
+- URL encoding, hyphens, dots, and special characters in selectors.
+- Revoked accounts or expired tokens.
+- Policies failing to match an application/profile must deny by default.
 
-Không chỉ kiểm thử HTTP `401` và `403`; cần xác minh response không chứa property source hoặc dữ liệu nhạy cảm khi request bị từ chối.
+Do not check only HTTP `401` and `403`; verify that responses contain no property sources or sensitive data when a request is rejected.
 
-## 13. Audit và vận hành quyền truy cập
+## 13. Auditing and Operating Access Permissions
 
-Phân quyền cần được duy trì như một phần của vòng đời ứng dụng:
+Authorization must be maintained as part of the application lifecycle:
 
-1. Cấp service identity riêng khi triển khai ứng dụng.
-2. Gán application/profile/label theo nguyên tắc least privilege.
-3. Review quyền production và quyền đọc cấu hình nhạy cảm bởi người có thẩm quyền.
-4. Ghi log principal, application, profile, label, thời điểm và kết quả authorization.
-5. Không ghi token, password, plaintext hoặc toàn bộ response cấu hình vào log.
-6. Theo dõi request bị từ chối bất thường và các lần truy cập application ngoài phạm vi.
-7. Thu hồi credential khi workload bị xóa, thay thế hoặc có dấu hiệu bị xâm nhập.
-8. Định kỳ rà soát quyền còn hiệu lực và loại bỏ quyền không còn cần thiết.
+1. Provision a dedicated service identity when deploying an application.
+2. Assign application/profile/label access following least privilege.
+3. Require authorized reviewers for production access and sensitive configuration read permissions.
+4. Log principal, application, profile, label, timestamp, and authorization outcome.
+5. Never log tokens, passwords, plaintext secrets, or full configuration responses.
+6. Monitor anomalous denied requests and out-of-scope application access attempts.
+7. Revoke credentials when a workload is deleted, replaced, or suspected of compromise.
+8. Periodically review active permissions and remove privileges no longer needed.
 
-Với hệ thống nhiều tenant hoặc nhiều nhóm phát triển, nên quản lý policy ở một nguồn có versioning và quy trình review. Thay đổi quyền production cần có audit trail tương tự thay đổi cấu hình nghiệp vụ.
+In multi-tenant or multi-team environments, manage policies from a versioned source with a review workflow. Production permission changes require an audit trail comparable to business configuration changes.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Client đọc được cấu hình của ứng dụng khác | Dùng chung credential hoặc chỉ xác thực mà chưa phân quyền theo path. | Dùng service identity riêng và authorization theo application. |
-| Dev đọc được profile prod | Policy chỉ kiểm tra application, bỏ qua profile. | Kiểm tra đồng thời application và mọi profile trong request. |
-| JSON bị chặn nhưng YAML vẫn đọc được | Chưa áp dụng policy cho tất cả endpoint biểu diễn cấu hình. | Bổ sung matcher cho YAML/properties và route tương đương. |
-| Request `application` trả cấu hình dùng chung cho service thường | Cho phép truy cập trực tiếp wildcard/shared application. | Từ chối selector rộng; cấp quyền đọc chung riêng khi thực sự cần. |
-| Client hợp lệ nhận `403` | Authority/claim không được ánh xạ đúng hoặc policy không nhận diện application/profile. | Kiểm tra token claims, role mapping và policy evaluation log. |
-| Client nhận `401` | Token/credential thiếu, hết hạn hoặc không hợp lệ. | Kiểm tra issuer, audience, chữ ký, credential và TLS. |
-| Quyền mới chưa có hiệu lực | Policy cache hoặc token cũ vẫn còn hiệu lực. | Xác định TTL/cache invalidation và thu hồi token/credential theo quy trình. |
+| Client reads another application's config | Shared credentials or authentication without path-based authorization. | Use separate service identities and per-application authorization. |
+| Dev reads the prod profile | Policy checks only the application and ignores the profile. | Validate both application and every profile in the request. |
+| JSON is blocked but YAML still works | Policy not applied across all configuration endpoint representations. | Add matchers for YAML/properties and equivalent routes. |
+| `application` request returns shared config to ordinary services | Direct wildcard/shared application access permitted. | Deny broad selectors; grant dedicated shared read access only when truly required. |
+| Valid client receives `403` | Authority/claim mapped incorrectly or policy fails to recognize application/profile. | Inspect token claims, role mappings, and policy evaluation logs. |
+| Client receives `401` | Token/credential missing, expired, or invalid. | Check issuer, audience, signature, credentials, and TLS. |
+| New permissions not taking effect | Policy cache or old token still valid. | Check TTL/cache invalidation and revoke tokens/credentials per procedure. |
 
-## 15. Tổng kết
+## 15. Summary
 
-- Config Server cần xác thực caller và phân quyền theo application, profile, label; xác thực thành công không đồng nghĩa được đọc mọi cấu hình.
-- Dùng service identity riêng cho từng workload và áp dụng least privilege.
-- Policy phải kiểm tra selector trong URL ở phía server; không tin tên application do client tự khai báo.
-- Phân biệt quyền dev/test với production và xác định cách xử lý profile list, default label và wildcard.
-- Bảo vệ mọi endpoint JSON, YAML và properties; tránh đường vòng qua `/application` hoặc selector rộng.
-- Tách quyền đọc cấu hình khỏi quyền `/encrypt`, `/decrypt`, `/monitor` và Actuator quản trị.
-- Kiểm thử cả request được phép và bị từ chối, đồng thời xác minh response lỗi không làm lộ dữ liệu.
-- Audit quyền, thu hồi credential và rà soát policy định kỳ để duy trì bảo mật khi hệ thống phát triển.
+- Config Server must authenticate callers and authorize by application, profile, and label; successful authentication does not grant access to all configurations.
+- Use separate service identities per workload and apply least privilege.
+- Policies must evaluate URL selectors on the server side; never trust a client-asserted application name.
+- Separate dev/test permissions from production and define rules for profile lists, default labels, and wildcards.
+- Protect all JSON, YAML, and properties endpoints; prevent bypasses via `/application` or broad selectors.
+- Separate configuration read permissions from `/encrypt`, `/decrypt`, `/monitor`, and administrative Actuator endpoints.
+- Test both allowed and denied requests, and verify error responses leak no data.
+- Audit permissions, revoke credentials, and review policies periodically to preserve security as the system grows.

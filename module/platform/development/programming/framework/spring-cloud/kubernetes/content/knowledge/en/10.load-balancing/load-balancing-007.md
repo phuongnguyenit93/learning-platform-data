@@ -1,25 +1,25 @@
-# Cache danh sách bản sao và độ trễ loại bỏ Pod
+# Replica List Caching and Pod Eviction Delay
 
-Trong chương **Cân bằng tải** của module **SPRING_CLOUD_KUBERNETES**, cache danh sách bản sao giúp ứng dụng tái sử dụng thông tin instance khi chọn đích gọi. Đổi lại, caller có thể còn nhìn thấy một Pod đã không còn phù hợp để nhận yêu cầu mới.
+In the **Load Balancing** chapter of the **SPRING_CLOUD_KUBERNETES** module, replica list caching lets an application reuse instance information when selecting a call target. In return, a caller may continue seeing a Pod that is no longer suitable to receive new requests.
 
-Một tình huống thường gặp: Kubernetes đã đánh dấu Pod không ready hoặc đang kết thúc, nhưng orders-api vẫn có lần chọn địa chỉ cũ của inventory-api. Hiện tượng đó cần được lần theo từ trạng thái endpoint, dữ liệu DiscoveryClient, các lớp cache và thời điểm lựa chọn instance. Chỉ nhìn trạng thái Pod hoặc chỉ giảm một thuộc tính TTL chưa đủ để xác định nguyên nhân.
+A common scenario: Kubernetes has already marked a Pod unready or terminating, yet orders-api still occasionally selects the old address of inventory-api. That symptom must be traced through endpoint status, DiscoveryClient data, cache layers, and instance-selection timing. Looking only at Pod status or reducing a single TTL property is not enough to pinpoint the cause.
 
-Bài học kết nối DiscoveryClient, Spring Cloud LoadBalancer, RBAC và theo dõi sức khỏe Pod trong phạm vi module. ConfigMap, Secret và Configuration Watcher có thể tham gia cung cấp hoặc cập nhật cấu hình, nhưng không mặc định làm mọi cache discovery được xóa khi Pod thay đổi.
+This lesson connects DiscoveryClient, Spring Cloud LoadBalancer, RBAC, and Pod health tracking within the module's scope. ConfigMap, Secret, and Configuration Watcher may participate in supplying or updating configuration, but do not by default clear every discovery cache when Pods change.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện những lớp đang giữ danh sách instance.
-- Phân biệt TTL của cache với độ trễ loại bỏ Pod khỏi lựa chọn.
-- Giải thích vì sao nhiều lớp cache có thể làm dữ liệu cũ tồn tại lâu hơn dự kiến.
-- Chọn cấu hình cache theo nguồn discovery thực tế.
-- Đo các mốc cập nhật mà không nhầm thời điểm hoàn tất request với thời điểm chọn đích.
-- Phối hợp cập nhật discovery và quá trình dừng ứng dụng có kiểm soát.
+- Identify which layers hold the instance list.
+- Distinguish cache TTL from Pod eviction delay in target selection.
+- Explain why multiple cache layers can keep stale data alive longer than expected.
+- Choose cache configuration matching the actual discovery source.
+- Measure update milestones without confusing request completion time with target-selection time.
+- Coordinate discovery updates with controlled application shutdown.
 
-## 1. Cache đang giữ dữ liệu gì?
+## 1. What data does the cache actually hold?
 
-Trong bài này, “danh sách bản sao” là danh sách instance có thể được dùng làm đích cho một service ID, thường biểu diễn bằng các ServiceInstance. Nó không phải số replicas mong muốn trong Deployment.
+In this lesson, “replica list” means the list of instances eligible as targets for a service ID, typically represented as ServiceInstances. It is not the desired replicas count in a Deployment.
 
-Ví dụ một snapshot cho inventory-api:
+Example snapshot for inventory-api:
 
 ~~~text
 serviceId = inventory-api
@@ -31,80 +31,80 @@ serviceId = inventory-api
 ]
 ~~~
 
-Cache có thể giữ snapshot này để LoadBalancer không phải dựng lại danh sách từ nguồn discovery cho mỗi lần lựa chọn.
+A cache can hold this snapshot so LoadBalancer does not have to rebuild the list from the discovery source on every selection.
 
-Cần phân biệt các loại dữ liệu:
+Distinguish between these types of data:
 
-| Loại dữ liệu | Ví dụ | Có được điều khiển bởi TTL danh sách instance không? |
+| Data type | Example | Controlled by the instance list cache TTL? |
 | --- | --- | --- |
-| Danh sách ứng viên | Ba địa chỉ của inventory-api | Có, nếu thuộc đúng lớp cache đang cấu hình |
-| Kết quả nghiệp vụ | Số lượng tồn kho của một sản phẩm | Không |
-| Phân giải DNS | Tên Service thành địa chỉ mạng | Không |
-| HTTP connection pool | Kết nối đã mở tới một địa chỉ | Không |
-| Số replica mong muốn | replicas: 3 trong Deployment | Không |
-| Trạng thái tài nguyên trong discovery | Bản sao Service, Pod hoặc endpoint tại client | Có cơ chế cập nhật riêng, không mặc định cùng TTL |
+| Candidate list | Three addresses of inventory-api | Yes, if in the configured cache layer |
+| Business result | Stock count of a product | No |
+| DNS resolution | Service name to network address | No |
+| HTTP connection pool | Open connections to an address | No |
+| Desired replica count | replicas: 3 in Deployment | No |
+| Resource state in discovery | Client's local copy of Service, Pod, or endpoint | Has its own update mechanism, not tied to the same TTL by default |
 
-Một cache chứa ba instance không có nghĩa Deployment luôn có ba Pod sẵn sàng. Ngược lại, Deployment đã có ba Pod cũng không chứng minh mọi caller đã nhìn thấy đủ ba địa chỉ.
+A cache holding three instances does not mean the Deployment always has three ready Pods. Conversely, a Deployment having three Pods does not prove every caller sees all three addresses.
 
-Cache phía ứng dụng thường nằm trong từng tiến trình caller. Hai Pod orders-api có thể giữ hai snapshot khác nhau tại cùng thời điểm. Việc làm mới danh sách ở một caller không tự chứng minh những caller còn lại đã hội tụ.
+Application-side caches usually live inside each caller process. Two orders-api Pods can hold two different snapshots at the same moment. Refreshing the list on one caller does not prove the remaining callers have converged.
 
-## 2. Vẽ đường dữ liệu trước khi chỉnh TTL
+## 2. Sketch the data path before tuning TTL
 
-Luồng gọi trực tiếp dựa trên Kubernetes DiscoveryClient có thể được mô tả như sau:
+A direct call flow based on Kubernetes DiscoveryClient can be illustrated as:
 
 ~~~mermaid
 flowchart LR
-    K["Kubernetes API: Service, Pod, endpoint"] --> D["Dữ liệu nội bộ DiscoveryClient"]
-    D --> S["Supplier lấy danh sách instance"]
-    S --> C["Cache LoadBalancer nếu được dùng"]
-    C --> L["Chọn một instance"]
-    L --> H["HTTP client gửi request"]
+    K["Kubernetes API: Service, Pod, endpoint"] --> D["Internal DiscoveryClient state"]
+    D --> S["Supplier retrieving instance list"]
+    S --> C["LoadBalancer cache if enabled"]
+    C --> L["Select an instance"]
+    L --> H["HTTP client sends request"]
 ~~~
 
-Các ô là những trách nhiệm cần kiểm tra; không phải implementation nào cũng có đúng từng lớp độc lập như hình.
+The boxes represent responsibilities to inspect; not every implementation has the exact same set of independent layers shown.
 
-Ở kiến trúc HTTP discovery, còn có các thành phần trung gian:
+In an HTTP discovery architecture, intermediate components exist as well:
 
 ~~~text
 Kubernetes API
-  -> Discovery Server và trạng thái nội bộ của server
-  -> HTTP DiscoveryClient ở ứng dụng gọi
-  -> cache bổ sung nếu được bật
-  -> supplier và cache LoadBalancer
-  -> lựa chọn instance
+  -> Discovery Server and server's internal state
+  -> HTTP DiscoveryClient in calling application
+  -> additional cache if enabled
+  -> LoadBalancer supplier and cache
+  -> instance selection
 ~~~
 
-Nếu đầu ra HTTP của server đã cũ, tắt cache LoadBalancer tại caller chỉ khiến caller đọc lại nguồn cũ thường xuyên hơn.
+If the server's HTTP output is already stale, disabling the LoadBalancer cache on the caller only makes the caller re-read the stale source more frequently.
 
-Cũng cần xác định đích cân bằng tải:
+Also identify the load-balancing target:
 
-| Đường gọi | Nơi cần quan sát khi một Pod rời hệ thống |
+| Call path | Where to observe when a Pod leaves the system |
 | --- | --- |
-| Chọn trực tiếp instance từ DiscoveryClient | Danh sách endpoint mà caller nhìn thấy và đích được chọn |
-| Gọi DNS của một Service ClusterIP | Endpoint và hành vi chuyển lưu lượng của tầng mạng |
-| Kubernetes LoadBalancer tích hợp ở chế độ SERVICE | Đích cấp Service và lớp chuyển lưu lượng phía sau |
-| Qua gateway hoặc service mesh | Cả điểm chọn đích tại ứng dụng và các tầng trung gian có liên quan |
+| Selecting instances directly from DiscoveryClient | Endpoint list visible to caller and selected target |
+| Calling DNS of a ClusterIP Service | Endpoints and networking layer traffic forwarding behavior |
+| Integrated Kubernetes LoadBalancer in SERVICE mode | Service-level target and downstream forwarding layer |
+| Through gateway or service mesh | Both application target selection and involved intermediate layers |
 
-TTL danh sách instance trong JVM không điều khiển trực tiếp cache DNS hoặc toàn bộ dataplane của Kubernetes.
+An in-JVM instance-list TTL does not directly control DNS caches or the entire Kubernetes dataplane.
 
-Trong phần thực hành, giả sử orders-api dùng Spring Cloud LoadBalancer để chọn trực tiếp endpoint của inventory-api. Không dùng kết quả của đường gọi này để suy ra mọi kiến trúc Service hoặc gateway đều có cùng độ trễ.
+In the lab section, assume orders-api uses Spring Cloud LoadBalancer to pick inventory-api endpoints directly. Do not use timings from this path to assume every Service or gateway architecture exhibits identical latency.
 
-## 3. “Loại bỏ Pod” là một chuỗi mốc
+## 3. “Pod eviction” is a sequence of milestones
 
-Khi một Pod không còn nhận lưu lượng mới, cần phân biệt ít nhất:
+When a Pod stops taking new traffic, distinguish at least these stages:
 
-1. Xuất hiện tín hiệu cần ngừng nhận yêu cầu mới.
-2. Kubernetes công bố trạng thái endpoint tương ứng.
-3. DiscoveryClient quan sát thay đổi.
-4. Danh sách hiệu lực ở LoadBalancer không còn cho chọn Pod đó.
-5. Các request đã bắt đầu trước đó hoàn tất hoặc thất bại.
-6. Tiến trình và Pod kết thúc.
+1. A signal appears indicating it should stop receiving new requests.
+2. Kubernetes publishes the corresponding endpoint state.
+3. DiscoveryClient observes the change.
+4. The effective list in LoadBalancer no longer offers that Pod for selection.
+5. Previously started requests complete or fail.
+6. The process and Pod terminate.
 
-Những mốc này không nhất thiết xảy ra đồng thời hoặc theo một thứ tự tuần tự tuyệt đối giữa mọi thành phần. Chẳng hạn, tiến trình có thể dừng trước khi một caller mất kết nối cập nhật được discovery.
+These milestones do not necessarily happen simultaneously or in a strict sequential order across all components. For instance, a process might exit before a disconnected caller updates its discovery view.
 
-Với EndpointSlice, một endpoint đang terminating có thể vẫn tồn tại trong đối tượng thay vì bị xóa ngay. Kubernetes công bố các điều kiện như ready, serving và terminating để người tiêu thụ xử lý. Không tìm thấy một địa chỉ bị xóa khỏi YAML chưa phải tiêu chí duy nhất để biết nó đã hết phù hợp cho lưu lượng mới. [Luồng kết thúc Pod của Kubernetes](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/), [điều kiện EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+With EndpointSlice, a terminating endpoint may remain present in the object rather than disappearing immediately. Kubernetes publishes conditions such as ready, serving, and terminating for consumers to handle. Not seeing an address vanish from YAML is not the sole criterion for whether it is still eligible for new traffic. [Kubernetes Pod termination flow](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/), [EndpointSlice conditions](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-Một phần dữ liệu minh họa:
+Illustrative excerpt:
 
 ~~~yaml
 addresses:
@@ -115,78 +115,78 @@ conditions:
   terminating: true
 ~~~
 
-Ví dụ này mô tả một endpoint đang kết thúc nhưng có thể còn phục vụ để hoàn tất công việc đang xử lý. Không được suy ra rằng mọi DiscoveryClient đều tự diễn giải đầy đủ các điều kiện đó theo cùng một cách. Phải kiểm tra implementation và phiên bản của ứng dụng.
+This example depicts a terminating endpoint that may still serve to finish in-flight work. Do not assume every DiscoveryClient interprets all those conditions identically. Check your application's implementation and version.
 
-Thuộc tính include-not-ready-addresses có ảnh hưởng đến việc nhận cả các địa chỉ chưa ready. Nếu mục đích là gọi nghiệp vụ tới instance sẵn sàng, không bật nó chỉ để tránh một danh sách trống. Đồng thời kiểm tra Service có sử dụng publishNotReadyAddresses hoặc cấu hình công bố endpoint đặc biệt hay không. [Thuộc tính discovery của Spring](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html), [EndpointSlice của Kubernetes](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
+The include-not-ready-addresses property affects whether unready addresses are included. If the goal is business calls to ready instances, do not enable it merely to avoid an empty list. Also check whether the Service uses publishNotReadyAddresses or special endpoint publishing settings. [Spring discovery properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html), [Kubernetes EndpointSlice](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/).
 
-## 4. TTL không phải thời hạn loại bỏ Pod trên toàn hệ thống
+## 4. TTL is not a system-wide Pod eviction deadline
 
-### 4.1. TTL ràng buộc bản ghi cache, không ràng buộc trạng thái Pod
+### 4.1. TTL bounds a cache entry, not Pod state
 
-TTL trả lời câu hỏi: “Một bản ghi được ghi vào cache có thể được tái sử dụng trong bao lâu theo chính sách hết hạn?”
+TTL answers the question: “How long may an entry written to the cache be reused under the expiration policy?”
 
-Nó không trả lời trực tiếp:
+It does not directly answer:
 
-- Kubernetes mất bao lâu để phát hiện thay đổi readiness?
-- DiscoveryClient có đang nhận được cập nhật không?
-- Nguồn upstream có đang trả lại snapshot cũ không?
-- Có request nào đã chọn Pod trước khi cache được làm mới không?
-- Các caller khác đã hết giữ địa chỉ đó chưa?
+- How long Kubernetes takes to detect readiness changes?
+- Is DiscoveryClient receiving updates?
+- Is an upstream source returning a stale snapshot?
+- Did a request already select the Pod before the cache refreshed?
+- Have other callers stopped holding that address?
 
-TTL hết hạn cũng không đồng nghĩa có một yêu cầu mạng được gửi đúng tại thời điểm đó. Việc lấy danh sách mới có thể xảy ra ở lần truy cập tiếp theo hoặc theo cơ chế làm mới của implementation đang dùng.
+Cache TTL expiration also does not mean a network request fires at that exact instant. Fetching a new list may happen on the next access or according to the active implementation's refresh mechanism.
 
-### 4.2. Một timeline với một lớp cache bổ sung
+### 4.2. A timeline with an extra cache layer
 
-Giả sử cache LoadBalancer giữ danh sách trong 15 giây, được ghi lúc t = 0. Đây là số liệu minh họa, không phải kết quả benchmark.
+Suppose the LoadBalancer cache keeps the list for 15 seconds, written at t = 0. These numbers are illustrative, not benchmark data.
 
-| Thời điểm | Sự kiện |
+| Time | Event |
 | --- | --- |
-| t = 0 | Cache LoadBalancer nhận danh sách A, B, C |
-| t = 2 | Endpoint của B được quan sát là không còn ready |
-| t = 4 | DiscoveryClient tại caller đã trả danh sách A, C |
-| t = 10 | LoadBalancer vẫn có thể dùng snapshot A, B, C chưa hết hạn |
-| t = 15 | Bản ghi cache đạt thời hạn hết hạn |
-| t = 16 | Một lần truy cập lấy lại danh sách A, C từ nguồn đã cập nhật |
+| t = 0 | LoadBalancer cache receives list A, B, C |
+| t = 2 | B's endpoint is observed as no longer ready |
+| t = 4 | Caller's DiscoveryClient already returns list A, C |
+| t = 10 | LoadBalancer can still use unexpired snapshot A, B, C |
+| t = 15 | Cache entry reaches expiration |
+| t = 16 | An access fetches list A, C from the updated source |
 
-Ở ví dụ này, discovery đã mới từ t = 4, nhưng một lớp cache phía sau giữ dữ liệu cũ thêm một khoảng thời gian.
+In this example, discovery was fresh as of t = 4, yet a downstream cache layer held stale data for an extra window.
 
-Đổi TTL xuống 5 giây có thể giảm phần chờ thuộc lớp này. Nó không làm mốc t = 2 hoặc t = 4 tự dịch chuyển về t = 0.
+Changing TTL to 5 seconds can shrink the wait attributable to that layer. It does not automatically pull t = 2 or t = 4 back to t = 0.
 
-### 4.3. Cache được nạp lại bằng dữ liệu cũ
+### 4.3. Cache refilled with stale data
 
-Giả sử TTL LoadBalancer là 10 giây, nhưng nguồn discovery chỉ cập nhật ở t = 12:
+Suppose LoadBalancer TTL is 10 seconds, while the discovery source updates only at t = 12:
 
-| Thời điểm | Nguồn discovery | Cache LoadBalancer |
+| Time | Discovery source | LoadBalancer cache |
 | --- | --- | --- |
-| t = 0 | A, B, C | Nạp A, B, C |
-| t = 2 | Chưa phản ánh thay đổi của B | Vẫn giữ A, B, C |
-| t = 10 | Vẫn trả A, B, C | Hết hạn rồi nạp lại A, B, C |
-| t = 12 | Đã chuyển thành A, C | Bản ghi vừa nạp lại vẫn còn B |
-| t = 20 | A, C | Lần truy cập tiếp theo có thể nạp A, C |
+| t = 0 | A, B, C | Loads A, B, C |
+| t = 2 | Does not yet reflect B's change | Still holds A, B, C |
+| t = 10 | Still returns A, B, C | Expires and reloads A, B, C |
+| t = 12 | Switched to A, C | Newly reloaded entry still contains B |
+| t = 20 | A, C | Next access can load A, C |
 
-Việc hết hạn tại t = 10 không giúp loại B vì upstream chưa mới. Khoảng dữ liệu cũ tính từ t = 2 có thể dài hơn một TTL của LoadBalancer.
+Expiration at t = 10 failed to remove B because upstream was not fresh yet. The stale-data window measured from t = 2 can exceed a single LoadBalancer TTL.
 
-Đây là lý do không thể lấy một giá trị TTL làm cam kết độ trễ đầu cuối. Nếu upstream bị mất đồng bộ lâu hoặc có cơ chế giữ dữ liệu cũ khi lỗi, chưa có cơ sở để tuyên bố một giới hạn hữu hạn chỉ từ cấu hình cache phía sau.
+This is why a single TTL value cannot serve as an end-to-end latency guarantee. If upstream stalls out of sync for long periods or retains stale data on error, there is no basis to promise a finite bound from downstream cache configuration alone.
 
-### 4.4. Mô hình để phân tích, không phải công thức bảo đảm
+### 4.4. An analytical model, not a guaranteed formula
 
-Với một đường cập nhật đơn giản, có thể phân rã độ trễ thành:
+For a simple update path, delay can be decomposed as:
 
 ~~~text
-Độ trễ ngừng chọn endpoint
-  ≈ thời gian phát hiện và công bố thay đổi
-  + thời gian discovery phản ánh thay đổi
-  + thời gian các snapshot phía sau còn được dùng
-  + thời gian tới lần chọn hoặc lần quan sát tiếp theo
+Delay to stop selecting endpoint
+  ≈ time to detect and publish change
+  + time for discovery to reflect change
+  + time downstream snapshots remain in use
+  + time until next selection or observation
 ~~~
 
-Các thành phần có thể chồng lấp. Chỉ khi hiểu cơ chế cập nhật của từng lớp mới có thể dùng mô hình này để lập ngân sách độ trễ.
+Components can overlap. Only when you understand each layer's update mechanism can you use this model for latency budgeting.
 
-## 5. Cấu hình cache Spring Cloud LoadBalancer
+## 5. Configuring Spring Cloud LoadBalancer cache
 
-### 5.1. Bật cache với thời hạn tường minh
+### 5.1. Enabling cache with an explicit expiration
 
-Một cấu hình để so sánh trong môi trường thực hành:
+A configuration for comparison in a lab environment:
 
 ~~~yaml
 spring:
@@ -198,21 +198,21 @@ spring:
         capacity: 256
 ~~~
 
-Giá trị 5s là lựa chọn thí nghiệm. Không xem đây là khuyến nghị chung cho mọi hệ thống.
+The 5s value is an experimental choice. Do not treat it as a universal recommendation for all systems.
 
-Tài liệu Spring Cloud Commons mô tả TTL tính từ lúc ghi bản ghi, giá trị mặc định 35s và capacity ban đầu 256 cho cấu hình chuẩn. Cần đối chiếu phiên bản, provider và cấu hình có hiệu lực trước khi áp dụng các giá trị đó vào phân tích. [Thuộc tính Spring Cloud Commons](https://docs.spring.io/spring-cloud-commons/reference/configprops.html).
+Spring Cloud Commons documentation describes TTL measured from entry write time, a default of 35s, and an initial capacity of 256 in the standard setup. Verify your version, provider, and effective configuration before applying those numbers in analysis. [Spring Cloud Commons properties](https://docs.spring.io/spring-cloud-commons/reference/configprops.html).
 
-Các khái niệm cần hiểu đúng:
+Concepts to understand accurately:
 
-| Thuộc tính | Ý nghĩa cần kiểm tra | Cách hiểu sai |
+| Property | Meaning to check | Misconception |
 | --- | --- | --- |
-| enabled | Có dùng cơ chế cache LoadBalancer được cấu hình hay không | Tắt toàn bộ cache trong discovery và HTTP |
-| ttl | Thời hạn bản ghi trong lớp cache tương ứng | Thời gian tối đa để mọi caller loại Pod |
-| capacity | Sức chứa ban đầu theo cấu hình chuẩn | Số Pod tối đa được khám phá hoặc giới hạn cứng bộ nhớ |
+| enabled | Whether the configured LoadBalancer cache mechanism is active | Disables all caches in discovery and HTTP |
+| ttl | Entry lifetime in the corresponding cache layer | Maximum time for every caller to evict a Pod |
+| capacity | Initial capacity in the standard configuration | Maximum discovered Pods or hard memory cap |
 
-Một bản ghi có thể giữ cả danh sách nhiều instance. Không dùng capacity để điều chỉnh số replica backend.
+A single entry can hold an entire list of multiple instances. Do not use capacity to tune backend replica counts.
 
-### 5.2. Tắt lớp cache bổ sung để đo ảnh hưởng
+### 5.2. Disabling the extra cache layer to measure impact
 
 ~~~yaml
 spring:
@@ -222,19 +222,19 @@ spring:
         enabled: false
 ~~~
 
-Cấu hình này hữu ích khi cần so sánh với một DiscoveryClient đã có cơ chế lưu và đồng bộ trạng thái riêng. Cần xác minh supplier hiệu lực thực sự đi theo cấu hình đó, nhất là khi ứng dụng có bean hoặc cache manager tùy biến.
+This configuration is useful when comparing against a DiscoveryClient that already maintains and synchronizes its own state. Verify the effective supplier actually follows this setting, especially when custom beans or cache managers exist.
 
-Tài liệu LoadBalancer lưu ý tránh cache lặp khi DiscoveryClient đã có cache. Điều cần quyết định là lớp nào chịu trách nhiệm giữ danh sách và độ mới nào ứng dụng cần, không phải tắt cache ở mọi nơi. [Cache Spring Cloud LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+LoadBalancer documentation advises avoiding redundant caching when DiscoveryClient already caches. What must be decided is which layer owns list retention and what freshness the application needs, not disabling caches everywhere. [Spring Cloud LoadBalancer cache](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Tắt cache bổ sung không đồng nghĩa mỗi lần chọn instance đều tạo một truy vấn Kubernetes API. Với implementation dùng trạng thái nội bộ, lời gọi DiscoveryClient có thể đọc chính trạng thái đang được theo dõi đó.
+Disabling the extra cache does not mean every instance selection triggers a Kubernetes API query. With implementations keeping internal state, DiscoveryClient calls may read that locally watched state.
 
-Không dùng ttl: 0s như một cách thay thế mặc định cho enabled: false. Cách diễn giải thời hạn bằng không có thể phụ thuộc provider và cấu hình; muốn tắt cơ chế đã có thuộc tính điều khiển thì dùng thuộc tính đó và kiểm chứng kết quả.
+Do not use ttl: 0s as a substitute for enabled: false. How zero duration is interpreted can depend on provider and configuration; when an explicit toggle property exists to disable a mechanism, use that property and verify the result.
 
-### 5.3. Caffeine có thể thay đổi cấu hình bạn nghĩ đang áp dụng
+### 5.3. Caffeine can change the config you think is active
 
-Nếu dùng Caffeine và chỉ định specification riêng, specification có thể ghi đè cấu hình TTL và capacity chung. [Tài liệu provider cache của LoadBalancer](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
+If using Caffeine and specifying a custom specification, the specification can override global TTL and capacity settings. [LoadBalancer cache provider docs](https://docs.spring.io/spring-cloud-commons/reference/spring-cloud-commons/loadbalancer.html).
 
-Ví dụ gây hiểu nhầm:
+Misleading example:
 
 ~~~yaml
 spring:
@@ -246,9 +246,9 @@ spring:
           spec: expireAfterWrite=30s,maximumSize=256
 ~~~
 
-Không kết luận hệ thống đang dùng 5 giây chỉ từ dòng ttl. Nếu specification Caffeine này có hiệu lực, thời hạn được chỉ định trong specification là 30 giây.
+Do not conclude the system uses 5 seconds solely from the ttl line. When this Caffeine specification takes effect, the duration specified there is 30 seconds.
 
-Khi thực sự chọn Caffeine, dùng một cấu hình nhất quán, chẳng hạn:
+When intentionally using Caffeine, keep a consistent configuration, for example:
 
 ~~~yaml
 spring:
@@ -260,107 +260,107 @@ spring:
           spec: expireAfterWrite=5s,maximumSize=256
 ~~~
 
-Đoạn này chỉ dành cho ứng dụng đã có Caffeine và dùng provider tương ứng. maximumSize là giới hạn số bản ghi theo chính sách cache, không phải số Pod trong mỗi danh sách.
+This snippet applies only to applications that have Caffeine and use its corresponding provider. maximumSize limits cached entries per cache policy, not Pods within each list.
 
-## 6. Những lớp cập nhật dễ bị bỏ sót
+## 6. Update layers easily overlooked
 
-### 6.1. Trạng thái nội bộ DiscoveryClient
+### 6.1. Internal DiscoveryClient state
 
-Một implementation dựa trên Kubernetes có thể giữ dữ liệu tài nguyên qua cơ chế list/watch, informer hoặc cơ chế đồng bộ tương ứng. Việc API đã có dữ liệu mới không chứng minh trạng thái nội bộ tại từng caller đã mới.
+A Kubernetes-based implementation can maintain resource data via list/watch, informers, or equivalent sync mechanisms. The API having fresh data does not prove internal state on every caller is already fresh.
 
-Khi có nghi ngờ, so sánh đồng thời:
+When in doubt, compare simultaneously:
 
-- Trạng thái endpoint đọc được từ Kubernetes API.
-- Danh sách mà chính DiscoveryClient của caller trả về.
-- Danh sách ứng viên LoadBalancer đang sử dụng.
+- Endpoint state read directly from the Kubernetes API.
+- The list returned by the caller's own DiscoveryClient.
+- The candidate list LoadBalancer is actually using.
 
-Nếu hai lớp đầu đã khác nhau, giảm TTL LoadBalancer chỉ điều chỉnh phần ở phía sau lỗi đồng bộ.
+If the first two layers already differ, lowering LoadBalancer TTL only tunes downstream of a synchronization issue.
 
-Các thuộc tính cache-loading-timeout-seconds và wait-cache-ready liên quan việc khởi tạo dữ liệu discovery theo implementation được tài liệu hóa. Chúng không phải TTL loại bỏ Pod khi chạy ổn định. [Thuộc tính Spring Cloud Kubernetes](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
+Properties cache-loading-timeout-seconds and wait-cache-ready relate to discovery data initialization in documented implementations. They are not Pod eviction TTLs during steady-state execution. [Spring Cloud Kubernetes properties](https://docs.spring.io/spring-cloud-kubernetes/reference/appendix.html).
 
-### 6.2. HTTP discovery và cache phản hồi
+### 6.2. HTTP discovery and response caching
 
-Khi dùng Discovery Server, cần đo cả phía server và caller. Server có thể đã nhận thay đổi, trong khi client hoặc một lớp trung gian còn giữ response cũ; chiều ngược lại cũng có thể xảy ra nếu server chưa đồng bộ.
+When using Discovery Server, measure both server and caller sides. The server may already reflect a change while the client or an intermediate layer still holds a cached response; the opposite can also occur if the server has not synced yet.
 
-Tài liệu Spring Cloud Kubernetes mô tả các tùy chọn cacheable discovery client được bổ sung từ dòng 5.0, với các thuộc tính cacheable.reactive.enabled và cacheable.blocking.enabled trong nhóm discovery. Chỉ sử dụng khi implementation và phiên bản của dự án hỗ trợ. Các tùy chọn này là một lớp khác với loadbalancer.cache.enabled. [Cacheable discovery client](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+Spring Cloud Kubernetes documentation describes cacheable discovery client options added starting in the 5.0 line, with cacheable.reactive.enabled and cacheable.blocking.enabled under discovery. Use them only when your project's implementation and version support them. These options are a separate layer from loadbalancer.cache.enabled. [Cacheable discovery client](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-Không giả định TTL của LoadBalancer cũng cấu hình thời hạn cho một cache dùng Spring Cache hoặc cache phản hồi HTTP.
+Do not assume LoadBalancer TTL also configures expiration for a Spring Cache or HTTP response cache.
 
-### 6.3. Catalog watch và sự kiện thay đổi
+### 6.3. Catalog watch and change events
 
-Nhịp kiểm tra danh mục hoặc heartbeat có thể góp phần phát hiện thay đổi theo cấu hình. Tuy nhiên, một sự kiện được phát ra không chứng minh mọi cache tùy biến đều đăng ký xử lý và xóa đúng khóa.
+Catalog polling or heartbeat intervals can assist change detection as configured. However, an emitted event does not prove every custom cache subscribed and evicted the right key.
 
-Nếu thiết kế dựa vào invalidation theo sự kiện, cần xác minh đủ chuỗi: phát hiện thay đổi, phát sự kiện, bên nhận, khóa bị vô hiệu hóa và lần lấy danh sách mới. Không thay catalog-services-watch-delay rồi mặc định đó là TTL của toàn bộ discovery. [Theo dõi danh mục dịch vụ](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
+If a design relies on event-driven invalidation, verify the full chain: change detection, event emission, receiver, invalidated key, and next list fetch. Do not change catalog-services-watch-delay and assume it is the TTL for all of discovery. [Catalog services watch](https://docs.spring.io/spring-cloud-kubernetes/reference/discovery-client.html).
 
-### 6.4. Supplier kiểm tra sức khỏe hoặc supplier tự viết
+### 6.4. Health-check suppliers or custom suppliers
 
-Health-check supplier có thể giữ trạng thái và có nhịp kiểm tra riêng. Một supplier tự viết có thể lưu danh sách trong một biến, dùng một bộ đếm thời gian khác hoặc giữ dữ liệu cũ khi upstream lỗi.
+A health-check supplier can hold state and run on its own check cadence. A custom supplier might store lists in a variable, use a separate timer, or retain stale data when upstream fails.
 
-Thuộc tính của cache chuẩn không tự kiểm soát mọi bộ nhớ đệm do mã ứng dụng tạo ra. Ghi rõ cấu trúc supplier đang dùng trước khi xem một thay đổi cấu hình là đã có hiệu lực.
+Standard cache properties do not automatically govern every cache created in application code. Document the active supplier pipeline before assuming a configuration change took effect.
 
-Với chuỗi có bộ lọc theo request, không cache một kết quả đã lọc cho request cụ thể rồi vô tình dùng nó cho request khác. Cache danh sách nguồn và việc lọc ứng viên theo ngữ cảnh là hai trách nhiệm cần tổ chức rõ ràng.
+In pipelines with per-request filters, never cache a filtered result built for one specific request and accidentally reuse it for another. Caching the source list and filtering candidates by context are two responsibilities to keep cleanly separated.
 
-## 7. Thiết kế phép đo có thể phân biệt nguyên nhân
+## 7. Designing measurements that distinguish root causes
 
-Giả sử inventory-api có ba Pod A, B, C và bạn muốn đo việc loại B khi nó không còn phù hợp cho lưu lượng mới.
+Suppose inventory-api has three Pods A, B, C and you want to measure evicting B once it is no longer eligible for new traffic.
 
-Dùng namespace thực hành riêng, chọn rõ Pod và ghi nhận UID cùng IP. Một tên Pod hoặc IP có thể xuất hiện lại trong vòng đời khác; UID giúp tránh nhầm instance cũ và mới.
+Use a dedicated lab namespace, target a specific Pod, and record both its UID and IP. A Pod name or IP may reappear in another lifecycle; UID avoids confusing old and new instances.
 
-### 7.1. Chọn mốc quan sát
+### 7.1. Choosing observation milestones
 
-| Mốc | Ý nghĩa |
+| Milestone | Meaning |
 | --- | --- |
-| T0 | Gửi yêu cầu thay đổi hoặc phát tín hiệu drain |
-| T1 | Lần đầu bộ quan sát thấy endpoint không còn ready hoặc phù hợp |
-| T2 | Lần đầu quan sát thấy DiscoveryClient bỏ instance đó |
-| T3 | Lần đầu xác nhận danh sách hiệu lực ở caller không còn ứng viên đó |
-| T4 | Thời điểm chọn đích của một request cụ thể |
-| T5 | Thời điểm request đó hoàn tất |
+| T0 | Change request sent or drain signal issued |
+| T1 | First time the observer sees the endpoint no longer ready or eligible |
+| T2 | First time DiscoveryClient is observed dropping that instance |
+| T3 | First time the caller's effective list is confirmed free of that candidate |
+| T4 | Target-selection timestamp of a specific request |
+| T5 | Completion timestamp of that request |
 
-T1 và T2 trong một phép lấy mẫu là thời điểm **quan sát**, không mặc định là thời điểm thay đổi thật trên hệ thống nguồn. Khoảng lấy mẫu và độ trễ mạng tạo ra sai số.
+T1 and T2 in a polling loop are **observation** timestamps, not automatically the true change timestamp on the source system. Sampling intervals and network latency introduce error bounds.
 
-T4 không đồng nghĩa T5. Một request bắt đầu trước khi endpoint bị loại có thể hoàn tất sau đó mà không chứng minh có lựa chọn mới sai.
+T4 does not equal T5. A request started before endpoint eviction can finish afterward without proving a faulty new selection occurred.
 
-Với nhiều caller, ghi cả định danh caller. Nếu chỉ đo một Pod orders-api, kết luận chỉ áp dụng cho Pod đó và khoảng thời gian đã quan sát.
+With multiple callers, record the caller identifier too. If you measure only one orders-api Pod, conclusions apply only to that Pod and observation window.
 
-### 7.2. Thu thập dữ liệu tối thiểu
+### 7.2. Minimal data to collect
 
-Một bản ghi theo dõi hữu ích có thể chứa:
+A useful tracking record might contain:
 
 ~~~text
 observedAt
 callerPodUID
 serviceId
-backendPodUID hoặc endpoint cần đối chiếu
-endpointReady / endpointTerminating nếu có
-danh sách ứng viên hoặc dấu vân tay của danh sách
+backendPodUID or endpoint to correlate
+endpointReady / endpointTerminating if available
+candidate list or list fingerprint
 requestId
 attemptNumber
 selectedAt
 completedAt
-kết quả hoặc loại lỗi
+outcome or error type
 ~~~
 
-Đây là mẫu dữ liệu do ứng dụng hoặc bộ đo thiết kế, không phải một định dạng log mặc định của Spring Cloud Kubernetes.
+This is a schema designed by the application or test harness, not a default Spring Cloud Kubernetes log format.
 
-Đồng bộ đồng hồ giữa các máy hoặc ghi rõ sai số khi đối chiếu timestamp. Để đo khoảng thời gian trong một tiến trình, có thể dùng đồng hồ đơn điệu; timestamp UTC phục vụ liên kết sự kiện giữa các nguồn.
+Synchronize clocks across machines or note clock skew when comparing timestamps. To measure intervals within one process, use a monotonic clock; UTC timestamps correlate events across sources.
 
-Không cần ghi toàn bộ annotation, Secret hay nội dung request để đo việc loại endpoint. Chỉ giữ các định danh và trạng thái phục vụ phép đo.
+You do not need to log all annotations, Secrets, or request payloads to measure endpoint eviction. Keep only the identifiers and states needed for measurement.
 
-## 8. Quan sát Kubernetes và DiscoveryClient
+## 8. Observing Kubernetes and DiscoveryClient
 
-### 8.1. Ghi nhận Pod và endpoint nguồn
+### 8.1. Recording source Pods and endpoints
 
-Các lệnh sau dành cho người học chạy trong cluster thực hành đã được phép sử dụng. Bài học không giả định chúng đã được thực thi.
+The following commands are for learners to run in an authorized lab cluster. This lesson does not assume they have already been executed.
 
 ~~~powershell
 kubectl -n shop-demo get pods -l app=inventory-api -o wide
 kubectl -n shop-demo get endpointslices -l kubernetes.io/service-name=inventory-api -o yaml
 ~~~
 
-Một Service có thể có nhiều EndpointSlice. Cần xét tất cả slice liên quan và đối chiếu targetRef, địa chỉ, cổng và conditions; không chỉ tìm một đối tượng có tên giống Service.
+A Service can have multiple EndpointSlices. Inspect all related slices and check targetRef, addresses, ports, and conditions; do not inspect only an object matching the Service name.
 
-Có thể lấy mẫu ngắn hạn để in thời điểm quan sát và trạng thái:
+A short sampling loop can print observation timestamps and states:
 
 ~~~powershell
 1..20 | ForEach-Object {
@@ -387,13 +387,13 @@ Có thể lấy mẫu ngắn hạn để in thời điểm quan sát và trạng
 }
 ~~~
 
-Timestamp được ghi khi nhận và xử lý snapshot ở máy quan sát. resourceVersion phục vụ nhận diện phiên bản tài nguyên, không phải timestamp để đổi trực tiếp thành số mili giây.
+Timestamps are recorded when the observer machine receives and processes the snapshot. resourceVersion identifies resource versions, not a timestamp directly convertible into milliseconds.
 
-Một vòng lấy mẫu còn mất thời gian thực hiện lệnh, nên chu kỳ thực tế không chính xác một giây. Dùng phép lấy mẫu có giới hạn cho thí nghiệm; không nhân bản các vòng truy vấn tần suất cao trên toàn hệ thống chỉ để theo dõi thường xuyên.
+Each loop iteration also takes command execution time, so actual cadence is not exactly one second. Keep sampling bounded to experiments; do not replicate high-frequency polling loops across the whole cluster for routine monitoring.
 
-### 8.2. Đọc snapshot từ chính caller
+### 8.2. Reading snapshots from inside the caller
 
-Một thành phần chẩn đoán nội bộ có thể in danh sách mà DiscoveryClient đang trả:
+An internal diagnostic component can log the list returned by DiscoveryClient:
 
 ~~~java
 package com.example.orders;
@@ -435,15 +435,15 @@ public class DiscoverySnapshotProbe {
 }
 ~~~
 
-Ví dụ dùng Java 17 trở lên và một ứng dụng đã có DiscoveryClient. Gọi probe trong ngữ cảnh chẩn đoán được kiểm soát; không đặt lời gọi blocking này trên event loop của WebFlux.
+The example requires Java 17+ and an application with DiscoveryClient configured. Invoke the probe in a controlled diagnostic context; do not place this blocking call on the WebFlux event loop.
 
-Probe chỉ đọc đầu ra DiscoveryClient. Nó chưa chứng minh danh sách hiệu lực sau mọi supplier và cache LoadBalancer đã giống hệt. Nếu cần đo T3 hoặc đích được chọn, bổ sung điểm quan sát tại chuỗi supplier hoặc vòng đời LoadBalancer phù hợp với phiên bản đang dùng.
+The probe reads only DiscoveryClient output. It does not prove the effective list after every supplier and LoadBalancer cache is identical. When measuring T3 or selected targets, add observation points at the supplier chain or LoadBalancer lifecycle appropriate for your version.
 
-Việc thêm probe cũng có thể làm nguồn discovery được truy cập hoặc cache được nạp sớm hơn. Giữ cùng cách đo giữa các lượt thử và ghi nhận ảnh hưởng này khi diễn giải kết quả.
+Adding a probe can also trigger discovery access or warm caches earlier. Keep measurement methods consistent across runs and note this effect when interpreting results.
 
-### 8.3. Kiểm tra quyền và kênh cập nhật
+### 8.3. Checking permissions and update channels
 
-Với caller đọc Kubernetes API trực tiếp, kiểm tra đúng ServiceAccount và các quyền đọc cần cho implementation, gồm list/watch cho nguồn endpoint đang dùng. Với EndpointSlice, API group là discovery.k8s.io.
+For a caller reading the Kubernetes API directly, verify the right ServiceAccount and read permissions required by the implementation, including list/watch on the active endpoint source. For EndpointSlice, the API group is discovery.k8s.io.
 
 ~~~powershell
 $callerIdentity = "system:serviceaccount:shop-demo:orders-discovery-reader"
@@ -453,86 +453,86 @@ kubectl auth can-i watch endpointslices.discovery.k8s.io -n shop-demo --as=$call
 kubectl -n shop-demo logs deployment/orders-api --tail=100
 ~~~
 
-Người thực hiện --as cần quyền impersonation phù hợp. Ngoài RBAC, xem lỗi kết nối API, watch bị ngắt, quá trình kết nối lại và lỗi khởi tạo hoặc đồng bộ cache.
+The person running --as needs appropriate impersonation rights. Beyond RBAC, check API connection errors, broken watches, reconnects, and cache init or sync errors.
 
-Không cấp thêm quyền đọc Secret để sửa một lỗi watch EndpointSlice. Quyền cần bổ sung phải khớp tài nguyên, thao tác và namespace thực sự thiếu.
+Do not grant Secret read permissions to fix an EndpointSlice watch error. Added permissions must match the resource, verb, and namespace actually missing.
 
-## 9. So sánh cấu hình bằng một thí nghiệm có kiểm soát
+## 9. Comparing configurations via a controlled experiment
 
-### 9.1. Chuẩn bị cùng một điều kiện ban đầu
+### 9.1. Preparing identical starting conditions
 
-Giữ các điều kiện sau giống nhau giữa các lượt:
+Hold the following constant across runs:
 
-- Cùng phiên bản ứng dụng và thư viện.
-- Cùng service ID, namespace và nguồn endpoint.
-- Số replica backend và caller được ghi nhận rõ.
-- Cùng cách tạo tải và cách thu thập dữ liệu.
-- Cùng cơ chế readiness và dừng ứng dụng.
-- Những cache khác không bị thay đổi ngoài chủ đích thí nghiệm.
+- Same application and library versions.
+- Same service ID, namespace, and endpoint source.
+- Explicitly recorded backend and caller replica counts.
+- Same load generation and data collection methods.
+- Same readiness and shutdown mechanics.
+- No unintended changes to other caches outside the experiment scope.
 
-Trước mỗi lượt, xác nhận caller đã thấy đủ các instance sẵn sàng và cache cần thử đã được sử dụng. Nếu không làm ấm cache ở lượt bật cache, phép đo có thể bỏ qua chính tình huống giữ danh sách cũ mà bạn muốn kiểm tra.
+Before each run, verify the caller sees all ready instances and the cache under test is active. If you do not warm the cache in cache-enabled runs, the test may miss the exact stale-list condition you intended to examine.
 
-### 9.2. Chọn thay đổi phù hợp mục tiêu
+### 9.2. Choosing variations aligned with the goal
 
-Có thể so sánh ba cấu hình:
+Three configurations can be compared:
 
-| Lượt | Cache bổ sung ở LoadBalancer | Mục đích |
+| Run | Extra cache in LoadBalancer | Purpose |
 | --- | --- | --- |
-| A | Tắt | Ước lượng phần trễ còn lại trong nguồn discovery và các lớp khác |
-| B | TTL 5s | Quan sát ảnh hưởng của một thời hạn ngắn có chủ đích |
-| C | TTL 20s | So sánh khi thời hạn giữ snapshot dài hơn |
+| A | Disabled | Estimate remaining latency in the discovery source and other layers |
+| B | TTL 5s | Observe the impact of an intentionally short expiration |
+| C | TTL 20s | Compare behavior with a longer snapshot retention period |
 
-Các con số là giá trị thử nghiệm, không phải mục tiêu vận hành mặc định.
+Numbers are experimental test values, not default operational targets.
 
-Nếu dùng thao tác xóa Pod, chọn một Pod cụ thể trong môi trường thực hành và giữ quá trình kết thúc thông thường:
+When testing Pod deletion, select a specific Pod in the lab environment and allow normal termination:
 
 ~~~powershell
 $retiringPod = "inventory-api-REPLACE_WITH_POD_NAME"
 kubectl -n shop-demo delete pod $retiringPod --wait=false
 ~~~
 
-Thay placeholder bằng đúng Pod đã ghi nhận UID. Lệnh trên có tác động đến workload khi người học thực hiện; không chạy trên môi trường đang phục vụ ngoài phạm vi thí nghiệm.
+Replace the placeholder with the Pod whose UID was recorded. This command alters workloads when executed; do not run it against serving environments outside the experiment scope.
 
-Xóa Pod và làm readiness thất bại là hai tình huống khác nhau. Không gộp kết quả của chúng thành một độ trễ chung mà không ghi nguyên nhân kích hoạt. ReplicaSet có thể tạo Pod thay thế trong lúc bạn quan sát.
+Deleting a Pod and failing readiness are two distinct scenarios. Do not merge their timings into one combined delay without recording the trigger. ReplicaSet may also create a replacement Pod while you observe.
 
-### 9.3. Đo lựa chọn và kết quả theo hai luồng
+### 9.3. Measuring selection and outcomes in two streams
 
-Luồng thứ nhất ghi trạng thái nguồn và các snapshot. Luồng thứ hai gửi yêu cầu liên tục ở tốc độ có kiểm soát qua caller.
+The first stream records source states and snapshots. The second stream sends continuous requests at a controlled rate through the caller.
 
-Backend nên trả định danh Pod trong endpoint thử nghiệm hoặc gắn định danh đó vào log có request ID. Ghi cả lỗi, thời điểm bắt đầu, thời điểm hoàn tất và lần thử. Nếu chỉ ghi response thành công, các lần chọn Pod cũ nhưng không kết nối được sẽ biến mất khỏi dữ liệu.
+The backend should return the Pod identifier in the test endpoint or log it alongside a request ID. Record errors, start timestamps, completion timestamps, and attempt numbers. Recording only successful responses drops failed attempts that selected a stale Pod and could not connect.
 
-Không dùng retry để che lỗi trong lượt đầu đo ảnh hưởng cache. Nếu hệ thống bắt buộc có retry, ghi từng attempt để phân biệt “lần đầu chọn địa chỉ cũ” với “request cuối cùng vẫn thành công”.
+Do not use retries to hide errors in initial runs measuring cache impact. If the system mandates retries, log each attempt separately to distinguish “first attempt picked stale address” from “request eventually succeeded.”
 
-### 9.4. Diễn giải kết quả
+### 9.4. Interpreting results
 
-Giả sử kết quả minh họa cho thấy:
+Suppose illustrative results show:
 
-| Quan sát | Suy luận có thể kiểm tra tiếp |
+| Observation | Hypothesis to verify next |
 | --- | --- |
-| T1 và T2 gần nhau, T3 muộn hơn rõ ở lượt bật cache | Cache sau discovery có thể là phần trễ đáng kể |
-| T2 luôn muộn ở cả ba lượt | Cần kiểm tra nguồn discovery và đường đồng bộ |
-| T3 đã mới nhưng còn response từ Pod cũ | Có thể là request đang bay hoặc còn tầng định tuyến khác |
-| Chỉ một caller còn dùng Pod cũ | So sánh snapshot, cấu hình và kết nối cập nhật của caller đó |
-| Tắt cache nhưng dữ liệu vẫn cũ rất lâu | Tìm cache hoặc lỗi cập nhật ở upstream |
+| T1 and T2 are close, T3 is noticeably later when cache is enabled | Post-discovery cache may contribute significant delay |
+| T2 is consistently late across all three runs | Inspect discovery source and sync channel |
+| T3 is fresh yet responses still arrive from old Pod | May be in-flight requests or another routing layer |
+| Only one caller still uses old Pod | Compare snapshot, config, and update connectivity of that caller |
+| Cache disabled yet data stays stale for a long time | Search for upstream cache or sync errors |
 
-Đây là hướng suy luận, không phải kết luận chỉ từ một dòng log. Lặp lại đủ lần, thay đổi thời điểm kích hoạt so với lúc nạp cache và so sánh phân bố độ trễ. Một lần chạy thuận lợi không thể đại diện cho trường hợp ngay sau khi một snapshot cũ vừa được nạp lại.
+These are diagnostic leads, not conclusions from one log line. Repeat sufficiently, vary trigger timing relative to cache population, and inspect latency distributions. One lucky run cannot represent the worst case right after a stale snapshot was reloaded.
 
-Nếu khoảng lấy mẫu là một giây, không báo cáo kết quả chính xác đến từng mili giây như thể nguồn đã được quan sát liên tục.
+If the sampling interval is one second, do not report results with millisecond precision as if the source were watched continuously.
 
-## 10. Phối hợp cache với quá trình dừng ứng dụng
+## 10. Coordinating caching with graceful application shutdown
 
-Giảm cửa sổ giữ địa chỉ cũ và dừng ứng dụng có kiểm soát giải quyết hai phần khác nhau của cùng một tình huống.
+Shrinking the stale-address window and shutting down applications cleanly solve two different parts of the same event.
 
-Một quá trình dừng có chủ đích thường cần:
+An intentional shutdown normally requires:
 
-1. Làm workload không còn phù hợp để nhận lựa chọn mới.
-2. Cho phép tín hiệu đó lan tới các thành phần định tuyến và discovery.
-3. Hoàn tất yêu cầu đang xử lý.
-4. Dừng tiến trình trong thời hạn Kubernetes cho phép.
+1. Making the workload ineligible for new selection.
+2. Letting that signal propagate to routing and discovery components.
+3. Completing in-flight requests.
+4. Stopping the process within the grace period allowed by Kubernetes.
 
-Nếu tiến trình đóng cổng ngay khi một caller còn giữ địa chỉ cũ, caller có thể gặp lỗi kết nối. Nếu tiến trình tiếp tục nhận yêu cầu mới vô thời hạn, việc drain lại không có điểm kết thúc.
+If the process closes its port immediately while a caller still holds an old address, callers may hit connection errors. If the process keeps accepting new requests indefinitely, draining never finishes.
 
-Ví dụ cấu hình Spring Boot:
+Example Spring Boot configuration:
 
 ~~~yaml
 server:
@@ -543,69 +543,69 @@ spring:
     timeout-per-shutdown-phase: 20s
 ~~~
 
-Và một phần Pod spec minh họa:
+And an illustrative Pod spec excerpt:
 
 ~~~yaml
 spec:
   terminationGracePeriodSeconds: 40
 ~~~
 
-Đây là các giá trị để phân tích, không bảo đảm mọi request sẽ hoàn tất. Thuộc tính timeout-per-shutdown-phase là thời hạn theo pha dừng, không phải TTL discovery hoặc mặc định một giới hạn tổng cho mọi hoạt động shutdown. Cách web server ngừng nhận yêu cầu mới cũng cần đối chiếu với server đang dùng. [Graceful shutdown của Spring Boot](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
+These are values for analysis, not guarantees that every request will finish. timeout-per-shutdown-phase is a per-phase shutdown timeout, not a discovery TTL or an implicit total cap across all shutdown steps. How the web server stops accepting new requests must also be checked against the active server. [Spring Boot graceful shutdown](https://docs.spring.io/spring-boot/reference/web/graceful-shutdown.html).
 
-Thời gian grace của Pod còn phải tính các công việc trước khi tiến trình kết thúc, gồm preStop nếu được cấu hình. Không dành toàn bộ thời hạn cho một bước chờ rồi kỳ vọng ứng dụng vẫn còn nguyên từng đó thời gian để hoàn tất request. [Kết thúc Pod và preStop](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
+The Pod's grace period must also cover pre-exit tasks, including preStop if configured. Do not allocate the entire grace period to a sleep step and expect the application to retain that full window to drain requests. [Pod termination and preStop](https://kubernetes.io/docs/concepts/workloads/pods/pod-termination/).
 
-Một preStop chỉ chờ cố định không tự chứng minh mọi caller đã làm mới discovery. Nếu dùng một khoảng chờ để hỗ trợ lan truyền trạng thái, phải đo độ trễ thực tế, xác định ứng dụng đang nhận hay từ chối request trong khoảng đó và vẫn dự phòng cho biến động.
+A fixed preStop delay does not by itself prove every caller refreshed discovery. If using a wait window to aid state propagation, measure actual delay, clarify whether the app accepts or rejects requests during that window, and still budget for variance.
 
-Graceful shutdown chủ yếu giúp xử lý việc dừng và các yêu cầu đã nhận. Nó không làm cache trên caller bị xóa từ xa, cũng không buộc mọi lần gọi dùng địa chỉ cũ sẽ thành công.
+Graceful shutdown primarily handles process exit and already-accepted requests. It does not remotely flush caller caches, nor does it force every call using a stale address to succeed.
 
-## 11. Chọn chính sách theo nhu cầu, không chỉ theo TTL nhỏ nhất
+## 11. Choosing policies by need, not just by smallest TTL
 
-| Mục tiêu | Lựa chọn có thể phù hợp | Đánh đổi cần đo |
+| Goal | Potentially suitable option | Trade-off to measure |
 | --- | --- | --- |
-| Hạn chế giữ snapshot lặp | Dùng cơ chế cập nhật của discovery, bỏ cache bổ sung khi phù hợp | Tải và chi phí mỗi lần lấy danh sách từ discovery |
-| Giảm số lần dựng hoặc lấy danh sách | Giữ cache có thời hạn rõ ràng | Cửa sổ dùng danh sách cũ |
-| Loại endpoint nhanh khi đổi trạng thái | Kiểm tra đồng bộ và invalidation theo sự kiện đã được hỗ trợ | Độ tin cậy của kênh sự kiện và hành vi khi mất kết nối |
-| Giữ khả năng hoạt động khi nguồn discovery tạm lỗi | Có chính sách dữ liệu cũ tường minh nếu hệ thống hỗ trợ | Có thể chọn địa chỉ không còn dùng được |
-| Giảm lỗi lúc rollout | Phối hợp readiness, cập nhật danh sách và drain | Thời gian rollout, tài nguyên dự phòng và request đang xử lý |
+| Avoid redundant snapshot retention | Rely on discovery's update mechanism, drop extra cache where suitable | Load and cost per list fetch from discovery |
+| Reduce list rebuilds or fetches | Keep cache with explicit expiration | Window of stale list usage |
+| Evict endpoints quickly on state change | Check sync and supported event-driven invalidation | Reliability of event channel and disconnect behavior |
+| Retain availability during temporary discovery failure | Define explicit stale-data policy if supported | Risk of choosing unusable addresses |
+| Reduce errors during rollouts | Coordinate readiness, list updates, and draining | Rollout duration, headroom resources, and in-flight work |
 
-TTL nhỏ làm giảm một phần thời gian giữ snapshot nhưng có thể tăng số lần truy cập delegate, số lần gọi HTTP discovery hoặc chi phí dựng danh sách. Mức tăng tải Kubernetes API còn tùy delegate đọc trạng thái nội bộ hay truy vấn API trực tiếp.
+A small TTL shortens snapshot retention slightly, but can raise delegate accesses, HTTP discovery calls, or list-construction overhead. Kubernetes API load impact depends on whether delegates read internal state or query the API directly.
 
-Khi có nhiều caller và nhiều service ID, thời điểm hết hạn gần nhau có thể tạo đợt lấy lại dữ liệu tập trung. Cần đo tại lớp thực sự chịu tải, không chỉ đếm số request nghiệp vụ.
+With many callers and service IDs, synchronized expirations can create bursts of re-fetching. Measure at the layer actually bearing the load, rather than counting only business requests.
 
-Nếu cân nhắc giữ dữ liệu cũ khi lỗi, xác định rõ trạng thái nào được chấp nhận và bao lâu. Không để một chính sách phục hồi tạm thời trở thành việc giữ danh sách vô thời hạn mà không có cảnh báo vận hành.
+If considering retaining stale data on errors, specify which states are acceptable and for how long. Never let a temporary resilience fallback turn into indefinite stale-list retention without operational alerts.
 
-Thay TTL qua ConfigMap cũng chưa bảo đảm cache manager và supplier đang chạy được tái cấu hình ngay. Phải kiểm tra vòng đời bean, cách nạp lại cấu hình và cơ chế refresh được dùng. Configuration Watcher chỉ có ý nghĩa trong một luồng cập nhật được thiết kế rõ; không mặc định nó điều khiển cache instance.
+Changing TTL via ConfigMap also does not guarantee running cache managers and suppliers reconfigure immediately. Check bean lifecycle, configuration reload behavior, and the active refresh mechanism. Configuration Watcher only makes sense inside an explicitly designed update flow; do not assume it manages instance caches by default.
 
-## 12. Chẩn đoán theo vị trí danh sách bị chậm
+## 12. Diagnosing by where the list lags
 
-| Triệu chứng | Điều cần kiểm tra | Điều chưa nên kết luận |
+| Symptom | What to inspect | What not to jump to concluding |
 | --- | --- | --- |
-| Pod không ready nhưng endpoint vẫn được coi phù hợp | Probe, Service, điều kiện endpoint và thời điểm quan sát | Cache LoadBalancer chắc chắn sai |
-| API đã mới nhưng DiscoveryClient còn địa chỉ cũ | Đồng bộ, quyền watch, kết nối và cache upstream | Giảm TTL phía sau sẽ chữa toàn bộ vấn đề |
-| DiscoveryClient đã bỏ địa chỉ, LoadBalancer vẫn chọn | Supplier hiệu lực, cache bổ sung, cấu hình Caffeine | Kubernetes chưa loại Pod |
-| Không còn lựa chọn mới nhưng response vẫn về | Request bắt đầu trước đó, thời gian xử lý và retry | Có một lần chọn mới sau khi endpoint bị loại |
-| Tắt cache chuẩn nhưng không đổi hành vi | Bean tùy biến, cache khác, cấu hình có hiệu lực | Thuộc tính chắc chắn bị framework bỏ qua |
-| Chỉ vài caller chậm hội tụ | Version, cấu hình và trạng thái riêng của từng tiến trình | Cần khởi động lại toàn bộ hệ thống |
-| Pod mới ready nhưng chưa được chọn | Cửa sổ giữ danh sách và tiêu chí chọn ứng viên | Pod mới không chạy đúng |
-| Không có lỗi nhưng vẫn chọn Pod cũ | Backend còn phục vụ, retry hoặc cơ chế drain | Danh sách đã hoàn toàn mới |
+| Pod unready yet endpoint still treated as eligible | Probes, Service, endpoint conditions, observation timing | LoadBalancer cache is definitely broken |
+| API is updated yet DiscoveryClient holds old address | Sync, watch permissions, connectivity, upstream caches | Lowering downstream TTL will cure the whole problem |
+| DiscoveryClient dropped address yet LoadBalancer still selects it | Active supplier, extra cache, Caffeine config | Kubernetes has not evicted the Pod yet |
+| No longer chosen for new calls yet responses still arrive | Earlier in-flight requests, processing time, retries | A new selection happened after endpoint eviction |
+| Disabled standard cache yet behavior unchanged | Custom beans, other caches, effective config | Property is definitely ignored by framework |
+| Only a few callers converge slowly | Per-process version, config, and individual state | Whole system must be restarted |
+| New Pod ready yet not selected | Snapshot retention window and candidate criteria | New Pod is malfunctioning |
+| No errors yet old Pod still picked | Backend still serving, retries, or drain behavior | List is completely fresh |
 
-Không lấy việc “khởi động lại caller thì hết” làm bằng chứng duy nhất cho một lỗi cache. Khởi động lại có thể đồng thời tạo lại kết nối watch, nạp cấu hình mới và dựng lại nhiều bean.
+Do not treat “restarting the caller fixed it” as sole evidence of a cache bug. A restart can simultaneously re-establish watch connections, load new config, and rebuild multiple beans.
 
-Nếu tạm giảm TTL để giảm tác động vận hành, vẫn cần tìm vị trí dữ liệu bị cũ. Một thay đổi làm ít lỗi hơn chưa chứng minh nguyên nhân gốc đã được xử lý.
+If you temporarily lower TTL to reduce operational impact, still find where data went stale. A mitigation that reduces error counts does not prove the root cause was resolved.
 
-## 13. Tiêu chí hoàn thành việc phân tích
+## 13. Criteria for completing the analysis
 
-Bạn đã hiểu và kiểm soát được tình huống khi có thể chứng minh:
+You understand and control the scenario when you can demonstrate:
 
-- Đường gọi thực tế chọn endpoint trực tiếp hay đi qua đích cấp Service.
-- Những lớp giữ danh sách và cách cập nhật của từng lớp đã được xác định.
-- TTL, cache provider và cấu hình có hiệu lực đã được đối chiếu với phiên bản.
-- Quyền và đường kết nối cập nhật discovery hoạt động đúng.
-- Mốc endpoint đổi trạng thái, mốc discovery cập nhật và mốc caller ngừng chọn được phân biệt.
-- Kết quả có định danh caller, instance và thông tin từng attempt cần thiết.
-- Request đang bay được tách khỏi lựa chọn mới.
-- Thí nghiệm có ghi sai số lấy mẫu và giới hạn phạm vi quan sát.
-- Chính sách shutdown phù hợp với thời gian lan truyền và công việc đang xử lý.
-- Lựa chọn giữ hoặc bỏ cache bổ sung có lý do dựa trên dữ liệu.
+- Whether the live call path picks endpoints directly or routes through a Service target.
+- Which layers hold the list and how each layer updates.
+- Effective TTL, cache provider, and configuration verified against the version.
+- Discovery update permissions and network paths working properly.
+- Endpoint state-change time, discovery update time, and caller stop-selecting time separated.
+- Results include caller ID, instance ID, and necessary per-attempt details.
+- In-flight requests separated from new selections.
+- Experiments document sampling error and observation scope limits.
+- Shutdown policy aligned with propagation latency and active work.
+- Decisions to keep or drop extra caches backed by measured data.
 
-Cấu hình tốt không chỉ có một TTL nhỏ. Nó giúp giải thích được địa chỉ đã cũ ở lớp nào, trong bao lâu, caller nào còn sử dụng và cơ chế nào đưa hệ thống trở lại danh sách đích hợp lệ.
+Good configuration is not merely a tiny TTL. It lets you explain at which layer an address went stale, for how long, which caller still used it, and what mechanism returns the system to a valid target list.

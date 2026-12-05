@@ -1,22 +1,22 @@
-# Pha BEFORE_COMMIT
+# BEFORE_COMMIT Phase
 
-## 1. BEFORE_COMMIT là gì và tại sao cần hiểu đúng?
+## 1. What is BEFORE_COMMIT and why does understanding it correctly matter?
 
-Trong ứng dụng **Spring Modulith**, một module có thể phát application event để thông báo cho module khác về một thay đổi nghiệp vụ. Ví dụ, `orders` xác nhận đơn hàng và phát `OrderConfirmed`; `notifications` gửi email, `reporting` cập nhật báo cáo, còn `audit` lưu dấu nghiệp vụ.
+In a **Spring Modulith** application, one module can publish an application event to notify other modules about a business change. For example, `orders` confirms an order and publishes `OrderConfirmed`; `notifications` sends an email, `reporting` updates reports, and `audit` persists an audit trail.
 
-Nhưng **thời điểm xử lý event** quyết định tính đúng đắn của dữ liệu. Một event được phát **trong** transaction không có nghĩa transaction đó đã commit. Spring Framework cung cấp `@TransactionalEventListener` để listener gắn với một **pha của vòng đời transaction**. Trong số đó, `TransactionPhase.BEFORE_COMMIT` cho biết: **thực thi callback ngay trước khi transaction nguồn được commit, khi quá trình commit đang diễn ra**.
+However, **when an event is processed** determines data correctness. An event published **inside** a transaction does not mean that transaction has committed. Spring Framework provides `@TransactionalEventListener` to bind a listener to a **transaction lifecycle phase**. Among them, `TransactionPhase.BEFORE_COMMIT` specifies: **execute the callback right before the source transaction is committed, while the commit process is underway**.
 
-Đây là khác biệt quan trọng so với xử lý sau commit:
+This is an important distinction compared to post-commit processing:
 
-- Ở `BEFORE_COMMIT`, transaction nguồn **chưa hoàn tất**. Nếu listener ghi dữ liệu bằng cùng transaction manager và cùng tài nguyên giao dịch, phần ghi đó có thể được commit/rollback **cùng** thay đổi của publisher.
-- Ở `AFTER_COMMIT`, transaction nguồn **đã commit**. Lỗi của listener không thể làm rollback kết quả nguồn vừa commit.
-- `BEFORE_COMMIT` không phải async theo mặc định. Listener có thể kéo dài thời gian chờ commit, giữ lock và làm tăng độ trễ phản hồi.
+- In `BEFORE_COMMIT`, the source transaction **has not completed yet**. If the listener writes data using the same transaction manager and the same transactional resource, that write can be committed or rolled back **together with** the publisher's changes.
+- In `AFTER_COMMIT`, the source transaction **has already committed**. A listener failure cannot roll back the source result that just committed.
+- `BEFORE_COMMIT` is not asynchronous by default. The listener can prolong commit wait time, hold locks, and increase response latency.
 
-Trong mô-đun học **SPRING_MODULITH_APPLICATION_EVENTS**, hiểu pha `BEFORE_COMMIT` giúp lựa chọn đúng giữa hành động cần tính nguyên tử, công việc phụ nên thực hiện sau commit, Event Publication Registry, retry và thiết kế ranh giới module. Bài này tập trung vào **pha BEFORE_COMMIT**, không đồng nhất nó với `@ApplicationModuleListener` vốn được thiết kế cho phản ứng sau commit.
+In the **SPRING_MODULITH_APPLICATION_EVENTS** learning module, understanding the `BEFORE_COMMIT` phase helps you choose properly between actions requiring atomicity, secondary work that should run after commit, the Event Publication Registry, retries, and module boundary design. This guide focuses on the **BEFORE_COMMIT phase** and does not conflate it with `@ApplicationModuleListener`, which is designed for post-commit reactions.
 
-## 2. Thứ tự thực thi: publish trước, callback BEFORE_COMMIT sau
+## 2. Execution order: publish first, BEFORE_COMMIT callback later
 
-Giả sử application service của `orders` chạy trong transaction `T1`:
+Suppose the `orders` application service runs in transaction `T1`:
 
 ~~~mermaid
 sequenceDiagram
@@ -26,43 +26,43 @@ sequenceDiagram
     participant A as audit listener
     participant DB as Database
     API->>O: confirmOrder()
-    Note over O,DB: Transaction T1 bắt đầu
-    O->>DB: Thay đổi trạng thái đơn trong T1
+    Note over O,DB: Transaction T1 starts
+    O->>DB: Update order status in T1
     O->>S: publishEvent(OrderConfirmed)
-    S-->>O: Đăng ký callback BEFORE_COMMIT
-    Note over O,S: Chưa chạy audit listener tại thời điểm publish
-    O-->>S: Phương thức nghiệp vụ kết thúc
-    S->>A: BEFORE_COMMIT trong T1
-    A->>DB: Ghi audit bằng cùng T1
-    A-->>S: Thành công
+    S-->>O: Register BEFORE_COMMIT callback
+    Note over O,S: Audit listener does not run at publish time
+    O-->>S: Business method completes
+    S->>A: BEFORE_COMMIT in T1
+    A->>DB: Write audit using same T1
+    A-->>S: Succeeds
     S->>DB: Commit T1
-    DB-->>API: Ghi nhận đơn và audit đã commit
+    DB-->>API: Order and audit committed
 ~~~
 
-Sơ đồ minh họa **đường thành công** với một transaction imperative do Spring quản lý; vị trí flush SQL thực tế phụ thuộc JPA/JDBC và transaction manager. Đừng hiểu rằng lần gọi `publishEvent(...)` tự bắt đầu commit. Spring đăng ký việc xử lý theo pha, còn transaction manager kích hoạt callback khi **thực sự bắt đầu commit**.
+The diagram illustrates the **happy path** with an imperative transaction managed by Spring; the actual SQL flush point depends on JPA/JDBC and the transaction manager. Do not think that calling `publishEvent(...)` itself starts the commit. Spring registers phase-bound handling, and the transaction manager triggers the callback when **commit actually begins**.
 
-Một cách diễn giải ngắn:
+A concise breakdown:
 
-1. Phương thức `@Transactional` bắt đầu transaction, thay đổi dữ liệu và publish event.
-2. Spring nhận event và nhận diện listener đăng ký ở pha `BEFORE_COMMIT`.
-3. Khi transaction manager đi vào quy trình commit, listener được gọi **trước** thao tác commit cuối cùng.
-4. Listener thành công **không bảo đảm** transaction chắc chắn commit: bước flush, database constraint hoặc chính commit vẫn có thể thất bại sau đó.
-5. Nếu transaction nguồn rollback **trước khi đi vào pha commit**, callback `BEFORE_COMMIT` sẽ không chạy.
+1. The `@Transactional` method starts a transaction, modifies data, and publishes the event.
+2. Spring receives the event and identifies listeners registered for the `BEFORE_COMMIT` phase.
+3. When the transaction manager enters the commit sequence, the listener is invoked **before** the final commit operation.
+4. Listener success **does not guarantee** the transaction will definitely commit: flushing, database constraints, or the commit itself can still fail afterward.
+5. If the source transaction rolls back **before entering the commit phase**, the `BEFORE_COMMIT` callback will not run.
 
-**Điểm dễ nhầm:** `BEFORE_COMMIT` là *trước khi commit*, không phải *ngay khi publish*. Cũng không có nghĩa “mọi câu SQL đã flush ra database”. Ngay trong cùng một transaction, thời điểm flush và khả năng quan sát thay đổi còn phụ thuộc persistence provider và isolation.
+**Common misconception:** `BEFORE_COMMIT` means *before commit*, not *immediately at publish*. Nor does it mean "all SQL statements have already flushed to the database." Even within the same transaction, flush timing and change visibility still depend on the persistence provider and isolation level.
 
-## 3. So sánh bốn pha TransactionPhase
+## 3. Comparing the four TransactionPhase values
 
-Spring Framework định nghĩa những pha thông dụng của `@TransactionalEventListener`:
+Spring Framework defines these standard phases for `@TransactionalEventListener`:
 
-| Pha | Khi nào callback được xử lý? | Nên cân nhắc dùng cho |
+| Phase | When is the callback executed? | Recommended use cases |
 | --- | --- | --- |
-| `BEFORE_COMMIT` | Khi transaction bắt đầu quá trình commit, **trước** commit cuối cùng | Bước ghi/kiểm tra cần cùng transaction nguồn và có thể làm commit thất bại |
-| `AFTER_COMMIT` | Sau khi transaction nguồn commit thành công; **mặc định** nếu không chỉ rõ `phase` | Tác vụ phụ chỉ có ý nghĩa khi nghiệp vụ đã hoàn tất |
-| `AFTER_ROLLBACK` | Sau khi transaction rollback | Quan sát/cleanup không đòi ghi vào chính transaction đã rollback |
-| `AFTER_COMPLETION` | Khi transaction kết thúc, bất kể commit hay rollback | Theo dõi vòng đời, thu dọn ngữ cảnh |
+| `BEFORE_COMMIT` | When the transaction starts the commit process, **before** the final commit | Writes/checks that must share the source transaction and may abort the commit |
+| `AFTER_COMMIT` | After the source transaction commits successfully; **default** if `phase` is omitted | Side effects that only make sense once the business action has completed |
+| `AFTER_ROLLBACK` | After the transaction rolls back | Observation/cleanup that does not require writing into the rolled-back transaction |
+| `AFTER_COMPLETION` | When the transaction ends, whether committed or rolled back | Lifecycle tracking, context cleanup |
 
-Ví dụ cách khai báo:
+Declaration example:
 
 ~~~java
 import org.springframework.transaction.event.TransactionPhase;
@@ -70,30 +70,30 @@ import org.springframework.transaction.event.TransactionalEventListener;
 
 @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
 void beforeCommit(OrderConfirmed event) {
-    // Được gọi trong quá trình commit, trước commit cuối cùng.
+    // Invoked during the commit process, before the final commit.
 }
 ~~~
 
-Không được nhầm pha với **cách chạy thread**:
+Do not confuse the phase with **thread execution semantics**:
 
-- `@EventListener` thông thường được gọi ngay tại `publishEvent(...)` (mặc định đồng bộ), **không chờ pha transaction**.
-- `@TransactionalEventListener(BEFORE_COMMIT)` được gắn với transaction và **không tự trở thành bất đồng bộ**.
-- `@TransactionalEventListener(AFTER_COMMIT)` cũng **không tự trở thành bất đồng bộ**; callback có thể vẫn chạy trên thread kết thúc transaction.
-- Spring Modulith `@ApplicationModuleListener` kết hợp xử lý **sau commit**, **bất đồng bộ** và transaction riêng (`REQUIRES_NEW`). Nó không tương đương `BEFORE_COMMIT`.
+- A plain `@EventListener` is invoked immediately at `publishEvent(...)` (synchronously by default), **without waiting for a transaction phase**.
+- `@TransactionalEventListener(BEFORE_COMMIT)` is bound to the transaction and **does not automatically become asynchronous**.
+- `@TransactionalEventListener(AFTER_COMMIT)` also **does not automatically become asynchronous**; the callback may still run on the thread completing the transaction.
+- Spring Modulith's `@ApplicationModuleListener` combines **post-commit**, **asynchronous** execution, and a separate transaction (`REQUIRES_NEW`). It is not equivalent to `BEFORE_COMMIT`.
 
-Quyết định pha cần dựa trên **yêu cầu nhất quán nghiệp vụ**, không phải chỉ vì muốn dùng một annotation.
+Choosing a phase should be based on **business consistency requirements**, not simply wanting to use a particular annotation.
 
-## 4. Ví dụ: ghi dấu audit bắt buộc cùng transaction xác nhận đơn
+## 4. Example: mandatory audit logging in the same transaction as order confirmation
 
-Giả sử quy tắc nội bộ yêu cầu: **không được commit một đơn đã xác nhận nếu chưa ghi được bản ghi audit tương ứng trong cùng database transaction**. Trách nhiệm ghi audit thuộc module `audit`; còn `orders` chỉ sở hữu đơn hàng.
+Suppose an internal rule requires: **a confirmed order must not be committed unless a corresponding audit record is persisted in the same database transaction**. Audit persistence belongs to the `audit` module, while `orders` owns only orders.
 
-Một cấu trúc Spring Modulith theo quy ước package:
+A Spring Modulith package-convention structure:
 
 ~~~text
 com.example.shop/
 ├── ShopApplication.java
 ├── orders/
-│   ├── OrderConfirmed.java               # API event công khai
+│   ├── OrderConfirmed.java               # Public event API
 │   └── internal/
 │       ├── OrderService.java
 │       ├── OrderEntity.java
@@ -101,13 +101,13 @@ com.example.shop/
 ├── audit/
 │   └── internal/
 │       ├── OrderConfirmationAuditListener.java
-│       └── AuditWriter.java              # Chỉ sở hữu dữ liệu audit
+│       └── AuditWriter.java              # Owns audit data exclusively
 └── notifications/
     └── internal/
         └── ConfirmationNotificationListener.java
 ~~~
 
-### 4.1. Event công khai của orders
+### 4.1. Public event of orders
 
 ~~~java
 // com/example/shop/orders/OrderConfirmed.java
@@ -132,9 +132,9 @@ public record OrderConfirmed(
 }
 ~~~
 
-`eventId` dùng nhận diện event logic; `correlationId` giúp truy vết toàn bộ quy trình; `orderId` là khóa nghiệp vụ. Không truyền `OrderEntity` có thể còn gắn với persistence context sang module nhận. Mỗi `public` type trong ví dụ thuộc file Java riêng.
+`eventId` identifies the logical event; `correlationId` helps trace the entire workflow; `orderId` is the business key. Do not pass an `OrderEntity` that may still be attached to a persistence context to a receiving module. Each `public` type in the example belongs in its own Java file.
 
-### 4.2. Publisher cập nhật dữ liệu và phát event trong transaction
+### 4.2. Publisher updates data and publishes event inside a transaction
 
 ~~~java
 // com/example/shop/orders/internal/OrderService.java
@@ -167,10 +167,10 @@ public class OrderService {
         OrderEntity order = orders.findById(orderId).orElseThrow();
 
         if (order.isConfirmed()) {
-            return; // Không phát event khi trạng thái không thay đổi.
+            return; // Do not emit an event when state has not changed.
         }
 
-        order.confirm(); // Áp dụng các quy tắc nghiệp vụ của orders.
+        order.confirm(); // Apply orders business rules.
 
         publisher.publishEvent(new OrderConfirmed(
                 UUID.randomUUID(),
@@ -181,11 +181,11 @@ public class OrderService {
 }
 ~~~
 
-`OrderEntity`, `OrderRepository` và bean `Clock` là thành phần minh họa cần được cài đặt/cấu hình trong ứng dụng. Đối với hai request xác nhận đồng thời, việc kiểm tra `isConfirmed()` chưa đủ: cần version/optimistic locking hoặc cơ chế tương đương.
+`OrderEntity`, `OrderRepository`, and the `Clock` bean are illustrative components that must be implemented/configured in the application. For two concurrent confirmation requests, checking `isConfirmed()` alone is insufficient: versioning/optimistic locking or an equivalent mechanism is needed.
 
-**Sự kiện được publish trước commit**, nên trong pha `BEFORE_COMMIT` nó là thông tin về thay đổi **đang chuẩn bị commit**, chưa phải sự thật đã được xác nhận bền vững. Những consumer cần bảo đảm dữ liệu đã tồn tại nên chờ `AFTER_COMMIT`.
+**The event is published before commit**, so during the `BEFORE_COMMIT` phase it represents information about a change **about to commit**, not a durably confirmed fact. Consumers that require guaranteed persisted data should wait for `AFTER_COMMIT`.
 
-### 4.3. Listener BEFORE_COMMIT ghi vào dữ liệu do audit sở hữu
+### 4.3. BEFORE_COMMIT listener writes to data owned by audit
 
 ~~~java
 // com/example/shop/audit/internal/OrderConfirmationAuditListener.java
@@ -213,9 +213,9 @@ class OrderConfirmationAuditListener {
 }
 ~~~
 
-Trong ví dụ này, `AuditWriter` và `OrderService` sử dụng **cùng transaction manager và database connection tham gia transaction nguồn**. `AuditWriter` không được chạy trong transaction tách biệt nếu yêu cầu là ghi audit và xác nhận đơn **nguyên tử**.
+In this example, `AuditWriter` and `OrderService` use **the same transaction manager and database connection participating in the source transaction**. `AuditWriter` must not run in a separate transaction if the requirement is for audit logging and order confirmation to be **atomic**.
 
-Ví dụ implementation JDBC theo giả định **PostgreSQL**, dùng `JdbcTemplate` được cấu hình với cùng `DataSource` do transaction manager quản lý:
+Illustrative JDBC implementation assuming **PostgreSQL**, using `JdbcTemplate` configured with the same `DataSource` managed by the transaction manager:
 
 ~~~java
 // com/example/shop/audit/internal/AuditWriter.java
@@ -245,10 +245,10 @@ class AuditWriter {
 }
 ~~~
 
-Một ví dụ bảng audit với khóa duy nhất:
+An example audit table with a unique key:
 
 ~~~sql
--- PostgreSQL; schema audit giả định đã được tạo.
+-- PostgreSQL; assumes audit schema already exists.
 CREATE TABLE audit.order_confirmation_log (
     event_id       UUID PRIMARY KEY,
     order_id       UUID NOT NULL,
@@ -257,76 +257,76 @@ CREATE TABLE audit.order_confirmation_log (
 );
 ~~~
 
-Trong trường hợp bình thường, khi listener thành công, bản ghi audit và thay đổi trạng thái đơn được commit **trong cùng T1**. Nếu câu SQL audit ném exception chưa được xử lý, transaction manager có thể rollback cả hai. Nếu database từ chối commit sau khi listener đã ghi audit trong transaction, cả những thay đổi thuộc T1 cũng rollback.
+In the normal case, when the listener succeeds, the audit record and the order status change are committed **in the same T1**. If the audit SQL statement throws an unhandled exception, the transaction manager can roll back both. If the database rejects the commit after the listener has written the audit record within the transaction, all changes in T1 also roll back.
 
-**Điều kiện nguyên tử là cùng tài nguyên giao dịch và transaction manager phù hợp**, không chỉ việc hai bean chạy trong một JVM. Nếu audit ghi vào database khác, dùng transaction manager khác hoặc gọi dịch vụ HTTP, `BEFORE_COMMIT` **không cung cấp atomicity phân tán**.
+**The condition for atomicity is sharing the transactional resource and an appropriate transaction manager**, not merely two beans running inside one JVM. If `audit` writes to a different database, uses a different transaction manager, or calls an HTTP service, `BEFORE_COMMIT` **does not provide distributed atomicity**.
 
-## 5. Ba tình huống: commit thành công, rollback trước commit, lỗi ở BEFORE_COMMIT
+## 5. Three scenarios: successful commit, rollback before commit, error in BEFORE_COMMIT
 
-### 5.1. Đường thành công
+### 5.1. Happy path
 
 ~~~text
 T1 BEGIN
-  orders: cập nhật trạng thái CONFIRMED
+  orders: update status to CONFIRMED
   orders: publish OrderConfirmed(E1)
-  Spring: đăng ký listener BEFORE_COMMIT(E1)
+  Spring: register BEFORE_COMMIT(E1) listener
 T1 BEFORE_COMMIT
-  audit: INSERT audit_log(E1) trong T1
+  audit: INSERT audit_log(E1) in T1
 T1 COMMIT
-  orders và audit cùng được commit
+  orders and audit committed together
 ~~~
 
-`@TransactionalEventListener(BEFORE_COMMIT)` không chạy ngay lúc publish; nó chờ transaction đi vào quá trình commit. Nếu publish nhiều event trong cùng transaction, mỗi publication phù hợp có thể đăng ký một callback tương ứng; **không mặc nhiên chỉ gọi listener một lần cho toàn transaction**.
+`@TransactionalEventListener(BEFORE_COMMIT)` does not run immediately at publish time; it waits for the transaction to enter the commit process. If multiple events are published in the same transaction, each matching publication can register a corresponding callback; **the listener is not automatically invoked only once for the entire transaction**.
 
-### 5.2. Rollback trước khi tới pha BEFORE_COMMIT
+### 5.2. Rollback before reaching the BEFORE_COMMIT phase
 
 ~~~text
 T1 BEGIN
-  orders: cập nhật trạng thái
+  orders: update status
   orders: publish OrderConfirmed(E1)
-  service: ném exception khiến T1 rollback
+  service: throw exception causing T1 rollback
 T1 ROLLBACK
-  BEFORE_COMMIT không được thực thi
+  BEFORE_COMMIT is not executed
 ~~~
 
-Đây là khác biệt với `@EventListener` đồng bộ: listener thường có thể đã chạy ngay tại `publishEvent(...)`, trước khi nguồn rollback. Đó là lý do không gửi email hoặc gọi cổng thanh toán trong một listener đồng bộ dựa trên sự thật chưa commit.
+This differs from a synchronous `@EventListener`: a regular listener would already have run at `publishEvent(...)`, before the source rolled back. That is why you must not send emails or call a payment gateway inside a synchronous listener based on uncommitted facts.
 
-### 5.3. Listener BEFORE_COMMIT ném exception
+### 5.3. BEFORE_COMMIT listener throws an exception
 
 ~~~mermaid
 flowchart TB
     P["publish OrderConfirmed"] --> BC["BEFORE_COMMIT callback"]
-    BC --> A{"Audit write thành công?"}
-    A -->|"Không; exception được lan ra"| RB["Transaction manager rollback T1"]
-    A -->|"Có"| COM["Tiếp tục quá trình commit T1"]
-    COM --> OK{"Commit DB thành công?"}
-    OK -->|"Có"| DONE["Orders + audit đã commit"]
-    OK -->|"Không"| FAIL["Không thể coi event đã commit"]
+    BC --> A{"Audit write succeeds?"}
+    A -->|"No; exception propagates"| RB["Transaction manager rolls back T1"]
+    A -->|"Yes"| COM["Continue T1 commit process"]
+    COM --> OK{"DB commit succeeds?"}
+    OK -->|"Yes"| DONE["Orders + audit committed"]
+    OK -->|"No"| FAIL["Cannot treat event as committed"]
 ~~~
 
-Với transaction manager thông thường của Spring, exception runtime từ callback `beforeCommit` được truyền lên quá trình commit, từ đó có thể khiến transaction rollback. **Không nuốt exception rồi trả về thành công** nếu audit là điều kiện bắt buộc. Đối với lỗi commit phát sinh sau callback, xử lý trả lỗi và đối soát theo kết quả thực tế của transaction.
+With Spring's standard transaction managers, a runtime exception from a `beforeCommit` callback propagates into the commit process, which can cause the transaction to roll back. **Do not swallow the exception and return normally** if auditing is mandatory. For commit failures occurring after the callback, handle error reporting and reconcile according to the actual transaction outcome.
 
-Không nên đưa một tác vụ không đáng để rollback toàn bộ đơn hàng vào `BEFORE_COMMIT`. Ví dụ, nếu dịch vụ email đang tạm lỗi mà đơn vẫn phải được chấp nhận, email không phải điều kiện commit và nên được chuyển sang listener **sau commit**.
+Do not place work in `BEFORE_COMMIT` if its failure does not warrant rolling back the entire order. For example, if an email service is temporarily down while the order should still be accepted, the email is not a commit condition and should be moved to a **post-commit** listener.
 
-## 6. Giới hạn quan trọng: BEFORE_COMMIT không bảo đảm dữ liệu đã flush
+## 6. Important limitation: BEFORE_COMMIT does not guarantee data is flushed
 
-Trong JPA/Hibernate, `repository.save(...)` hay việc thay đổi managed entity có thể mới được ghi trong persistence context; SQL thực tế có thể được flush khi query, khi commit hoặc theo cấu hình.
+In JPA/Hibernate, `repository.save(...)` or mutating a managed entity may only be recorded in the persistence context; the actual SQL may be flushed on query, on commit, or according to configuration.
 
-Vì vậy:
+Therefore:
 
-- Listener `BEFORE_COMMIT` có thể thấy thay đổi của entity trong **cùng persistence context** nhưng không nên giả định mọi truy vấn SQL bằng đường kết nối khác sẽ thấy được các thay đổi ấy.
-- SQL thực thi trong **cùng transaction** vẫn chịu quy tắc isolation và flush của persistence provider.
-- Nếu listener yêu cầu dữ liệu đã được flush để chạy SQL đọc phụ thuộc, cần thiết kế rõ điểm flush; **không coi tên pha `BEFORE_COMMIT` đồng nghĩa “sau flush”**.
-- Việc cố flush sớm chỉ để phục vụ listener làm tăng coupling về persistence. Có thể tốt hơn khi truyền đủ dữ liệu cần thiết qua event hoặc dùng API đồng bộ có chủ đích.
+- A `BEFORE_COMMIT` listener can see entity changes within **the same persistence context**, but should not assume SQL queries on another connection path will see those changes.
+- SQL executed within **the same transaction** is still subject to the persistence provider's isolation and flush rules.
+- If the listener requires flushed data to execute dependent read SQL, design the flush point explicitly; **do not treat the phase name `BEFORE_COMMIT` as meaning "after flush."**
+- Forcing an early flush just to serve a listener increases persistence coupling. It may be cleaner to pass the required data in the event or use an explicit synchronous API.
 
-Một rủi ro nữa là lỗi ràng buộc database chỉ xuất hiện tại **flush/commit**, sau khi listener tưởng đã hoàn thành. Vì vậy **log “before commit listener success” không phải bằng chứng commit thành công**.
+Another risk is that database constraint errors may only surface at **flush/commit**, after the listener appears to have finished. Therefore, **a "before commit listener success" log is not proof of a successful commit**.
 
-## 7. BEFORE_COMMIT có nên dùng để kiểm tra bất biến nghiệp vụ?
+## 7. Should BEFORE_COMMIT be used to validate business invariants?
 
-Về mặt kỹ thuật, listener `BEFORE_COMMIT` có thể ném lỗi và ngăn transaction hoàn tất. Điều này làm nó hấp dẫn cho việc **validate**. Nhưng với một bất biến cốt lõi, dùng event listener có thể gây **điều phối ẩn**:
+Technically, a `BEFORE_COMMIT` listener can throw an error and prevent the transaction from completing. This makes it tempting for **validation**. However, for a core invariant, using an event listener can introduce **hidden orchestration**:
 
 ~~~java
-// Anti-pattern khi đây là điều kiện bắt buộc để tạo đơn.
+// Anti-pattern when this is a mandatory condition to create an order.
 @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
 void validateStock(OrderConfirmed event) {
     if (!inventoryApi.hasEnoughStock(event.orderId())) {
@@ -335,30 +335,30 @@ void validateStock(OrderConfirmed event) {
 }
 ~~~
 
-Trong trường hợp này, `orders` chỉ biết `publishEvent`, nhưng kết quả **xác nhận đơn** lại ngầm phụ thuộc một listener. Người đọc `OrderService.confirm(...)` không thấy điều kiện tồn kho, khó hiểu vì sao transaction đôi khi rollback. Hơn nữa, việc đọc trạng thái tồn kho rồi commit đơn không nhất thiết bảo vệ được race condition và tính nhất quán xuyên module.
+In this case, `orders` only knows `publishEvent`, yet the **order confirmation** result secretly depends on a listener. Anyone reading `OrderService.confirm(...)` cannot see the inventory check and struggles to understand why the transaction sometimes rolls back. Moreover, reading stock availability and then committing the order does not necessarily prevent race conditions or guarantee cross-module consistency.
 
-Nếu `inventory` phải xác nhận khả năng giữ hàng **trước** khi đơn được chấp nhận, hãy dùng API đồng bộ với kết quả rõ ràng hoặc mô hình workflow có trạng thái (`PENDING_STOCK`, `STOCK_RESERVED`, `CONFIRMED`). Đừng giấu quyết định nghiệp vụ quan trọng sau `BEFORE_COMMIT` chỉ để tránh lời gọi API hiển thị.
+If `inventory` must confirm stock reservation **before** the order is accepted, use a synchronous API with an explicit result or a stateful workflow (`PENDING_STOCK`, `STOCK_RESERVED`, `CONFIRMED`). Do not hide critical business decisions behind `BEFORE_COMMIT` merely to avoid an explicit API call.
 
-Ngược lại, khi quy tắc thật sự là **“phải ghi audit cùng commit của orders”**, listener cùng transaction có thể là một lựa chọn có chủ đích. Đây là **coupling về transaction** mà đội phát triển phải chấp nhận và kiểm thử; không thể vừa yêu cầu nguyên tử giữa hai module vừa hứa chúng hoàn toàn độc lập về khả năng lỗi.
+Conversely, when the rule genuinely is **"must write the audit record along with the orders commit,"** a same-transaction listener can be an intentional choice. This is **transactional coupling** that the team must accept and test; you cannot simultaneously demand atomicity across two modules and promise they are completely independent in failure modes.
 
-**Nguyên tắc:** quyết định nghiệp vụ cần phản hồi rõ ràng nên được thể hiện trong application service/domain service hoặc process manager. `BEFORE_COMMIT` chỉ phù hợp với trách nhiệm phải tham gia commit và được chủ động công bố trong kiến trúc.
+**Rule of thumb:** business decisions requiring an explicit response should live in an application service, domain service, or process manager. `BEFORE_COMMIT` is only appropriate for responsibilities that must participate in the commit and are explicitly documented in the architecture.
 
-## 8. Dùng cùng event cho audit BEFORE_COMMIT và notification AFTER_COMMIT
+## 8. Using the same event for BEFORE_COMMIT audit and AFTER_COMMIT notification
 
-Một event có thể có nhiều listener, mỗi listener đăng ký pha phù hợp với vai trò của nó.
+A single event can have multiple listeners, each registering for the phase suited to its role.
 
 ~~~mermaid
 flowchart TB
-    O["orders xác nhận đơn, publish OrderConfirmed"]
+    O["orders confirms order, publishes OrderConfirmed"]
     O --> BC["audit listener BEFORE_COMMIT"]
-    BC -->|"audit thành công"| C{"Transaction nguồn commit?"}
-    BC -->|"audit lỗi"| R["Rollback nguồn"]
-    C -->|"Có"| AC["notifications listener AFTER_COMMIT"]
-    C -->|"Không"| R
-    AC --> E["Gửi email idempotent"]
+    BC -->|"audit succeeds"| C{"Source transaction commits?"}
+    BC -->|"audit fails"| R["Roll back source"]
+    C -->|"Yes"| AC["notifications listener AFTER_COMMIT"]
+    C -->|"No"| R
+    AC --> E["Send idempotent email"]
 ~~~
 
-Listener gửi thông báo của `notifications` nên xử lý **sau khi nguồn đã commit**:
+The `notifications` listener should process **after the source has committed**:
 
 ~~~java
 // com/example/shop/notifications/internal/ConfirmationNotificationListener.java
@@ -384,122 +384,122 @@ class ConfirmationNotificationListener {
 }
 ~~~
 
-`@ApplicationModuleListener` của Spring Modulith sử dụng mô hình listener **AFTER_COMMIT**, **async** và transaction mới (`REQUIRES_NEW`). Cần cấu hình transaction, async executor và các dependency tương ứng. `NotificationService` là abstraction minh họa; ứng dụng phải hiện thực cơ chế chống gửi trùng và quản lý lỗi.
+Spring Modulith's `@ApplicationModuleListener` uses the **AFTER_COMMIT**, **async**, and new-transaction (`REQUIRES_NEW`) listener model. Transactions, the async executor, and required dependencies must be configured accordingly. `NotificationService` is an illustrative abstraction; the application must implement deduplication and error handling.
 
-Nếu audit `BEFORE_COMMIT` thất bại khiến T1 rollback, listener `AFTER_COMMIT` **không nên được gọi** như thể đơn đã xác nhận thành công. Nếu T1 đã commit nhưng email thất bại, **không rollback lại** được đơn; cần xử lý lỗi email độc lập.
+If the `BEFORE_COMMIT` audit fails and causes T1 to roll back, the `AFTER_COMMIT` listener **must not be invoked** as though the order had been confirmed. If T1 commits but the email fails, the order **cannot be rolled back**; the email failure must be handled independently.
 
-Một thiết kế như vậy có hai chính sách khác nhau:
+Such a design embodies two different policies:
 
-| Tác động | Tính chất nghiệp vụ | Pha phù hợp |
+| Side effect | Business nature | Appropriate phase |
 | --- | --- | --- |
-| Bản ghi audit bắt buộc phải cùng commit | Mất audit thì không được xác nhận đơn | `BEFORE_COMMIT`, cùng T1 |
-| Email xác nhận | Chỉ gửi khi đơn thật sự đã commit; có thể xử lý muộn | `AFTER_COMMIT` / `@ApplicationModuleListener` |
-| Projection báo cáo | Dữ liệu đọc có thể nhất quán sau | `AFTER_COMMIT` với retry/idempotency |
-| Quyết định còn hàng trước khi xác nhận | Điều kiện bắt buộc cần kết quả rõ ràng | API đồng bộ/điều phối tường minh, không giấu vào listener |
+| Mandatory audit record committed together | Without audit, order cannot be confirmed | `BEFORE_COMMIT`, same T1 |
+| Confirmation email | Sent only when order truly committed; can be delayed | `AFTER_COMMIT` / `@ApplicationModuleListener` |
+| Reporting projection | Read data can be eventually consistent | `AFTER_COMMIT` with retry/idempotency |
+| Pre-confirmation stock check | Mandatory condition needing explicit outcome | Explicit synchronous API/orchestration, not hidden in a listener |
 
-## 9. BEFORE_COMMIT tác động đến độ trễ và lock như thế nào?
+## 9. How does BEFORE_COMMIT affect latency and locking?
 
-Listener `BEFORE_COMMIT` nằm trên **đường commit của transaction nguồn**. Vì vậy thời gian xử lý của nó có thể làm tăng:
+A `BEFORE_COMMIT` listener sits on **the commit path of the source transaction**. Therefore, its execution time can increase:
 
-- Thời gian HTTP request phải chờ `@Transactional` kết thúc.
-- Thời gian transaction giữ connection/lock.
-- Mức tranh chấp database khi nhiều transaction đồng thời.
-- Số request bị timeout hoặc tỷ lệ thất bại nếu audit listener gọi dịch vụ chậm.
+- How long the HTTP request waits for `@Transactional` to finish.
+- How long the transaction holds database connections and locks.
+- Database contention under concurrent transactions.
+- Request timeouts or failure rates if the audit listener calls slow services.
 
-Một ví dụ **định lượng giả định**:
+A **hypothetical quantitative** example:
 
-| Bước | Thời gian |
+| Step | Duration |
 | --- | ---: |
-| Kiểm tra và cập nhật đơn | 35 ms |
-| Listener BEFORE_COMMIT ghi audit | 20 ms |
-| Commit và phần overhead khác | 15 ms |
-| **Response xấp xỉ** | **70 ms** |
+| Validate and update order | 35 ms |
+| BEFORE_COMMIT listener writes audit | 20 ms |
+| Commit and other overhead | 15 ms |
+| **Approximate response** | **70 ms** |
 
-Nếu listener audit chuyển sang gọi HTTP bên ngoài mất 800 ms, response có thể bị kéo dài đáng kể và transaction giữ tài nguyên lâu hơn. Đây là lý do không nên dùng pha `BEFORE_COMMIT` cho email, webhook hoặc API mạng ngoài mà không có lý do nhất quán đặc biệt và cơ chế chống lỗi.
+If the audit listener switches to an external HTTP call taking 800 ms, response latency grows substantially and the transaction holds resources much longer. That is why `BEFORE_COMMIT` should not be used for emails, webhooks, or external network APIs without an exceptional consistency justification and failure-handling mechanism.
 
-Đổi sang `@ApplicationModuleListener` sau commit có thể giảm đường chờ của request, nhưng cũng **thay đổi tính nguyên tử của nghiệp vụ**: nếu audit không còn phải được commit cùng nguồn, nó có thể thất bại tạm thời dù đơn đã xác nhận. Đây là **đánh đổi nghiệp vụ**, không chỉ tối ưu performance.
+Switching to post-commit `@ApplicationModuleListener` can shorten the request critical path, but it also **changes business atomicity**: if the audit no longer commits with the source, it can temporarily fail even after the order is confirmed. This is a **business trade-off**, not merely a performance optimization.
 
-## 10. Event Publication Registry có thay BEFORE_COMMIT không?
+## 10. Does the Event Publication Registry replace BEFORE_COMMIT?
 
-**Không.** Spring Modulith Event Publication Registry giúp theo dõi publication của application event tới các transactional listeners, phát hiện publication chưa hoàn tất và hỗ trợ phục hồi theo implementation/cấu hình. Khi sử dụng backend lưu trữ bền vững phù hợp (ví dụ JDBC/JPA), registry có thể phối hợp với transaction nguồn để ghi publication.
+**No.** Spring Modulith's Event Publication Registry tracks application event publications to transactional listeners, detects incomplete publications, and supports recovery depending on implementation/configuration. When backed by a suitable durable store (such as JDBC or JPA), the registry can coordinate with the source transaction to persist publications.
 
-Tuy nhiên:
+However:
 
-1. Registry **không biến tác động ở BEFORE_COMMIT thành tác động đã commit**; kết quả cuối cùng vẫn do transaction manager quyết định.
-2. Registry không thay cho quy tắc audit đồng transaction. Nếu yêu cầu audit nguyên tử, phải kiểm chứng audit cùng transaction/tài nguyên và thất bại của audit làm transaction rollback.
-3. Registry không tự làm listener `BEFORE_COMMIT` chạy bất đồng bộ hay có transaction riêng.
-4. Cơ chế đăng ký/đánh dấu completion cho các loại listener khác nhau cần được xác minh với phiên bản Spring Modulith và backend đang dùng; **không mặc định mọi listener BEFORE_COMMIT đều có chính sách recovery giống listener AFTER_COMMIT**.
-5. Resubmit một publication sau commit có thể không còn ngữ cảnh transaction nguồn ban đầu. **Không được dùng nó để “thực hiện lại BEFORE_COMMIT” và kỳ vọng thay đổi vẫn thuộc T1 đã kết thúc.**
+1. The registry **does not turn a BEFORE_COMMIT side effect into a committed one**; the final outcome is still decided by the transaction manager.
+2. The registry does not replace a same-transaction audit rule. If atomic auditing is required, you must verify the audit shares the transaction/resource and that an audit failure rolls back the transaction.
+3. The registry does not automatically make a `BEFORE_COMMIT` listener run asynchronously or in a separate transaction.
+4. How registration/completion marking works for different listener types must be verified against your Spring Modulith version and backend; **do not assume every BEFORE_COMMIT listener has the same recovery policy as an AFTER_COMMIT listener**.
+5. Resubmitting a publication after commit no longer has the original source transaction context. **Do not use it to "re-run BEFORE_COMMIT" expecting changes to belong to the already-ended T1.**
 
-Phân biệt hai câu hỏi:
+Distinguish two questions:
 
-- **BEFORE_COMMIT:** có được commit transaction nguồn khi phần việc bắt buộc chưa hoàn tất không?
-- **Registry + AFTER_COMMIT:** một tác vụ phụ sau commit đã xử lý thành công chưa; nếu chưa, có thể phục hồi việc giao event thế nào?
+- **BEFORE_COMMIT:** should the source transaction be allowed to commit when mandatory work has not completed?
+- **Registry + AFTER_COMMIT:** has a post-commit side effect succeeded; if not, how can event delivery be recovered?
 
-Với các tác động phụ có thể chạy sau commit, lựa chọn thông thường là `@ApplicationModuleListener` cộng registry bền vững, retry có kiểm soát và listener idempotent. Không dùng `BEFORE_COMMIT` như cách thay thế một hệ thống giao message đáng tin cậy.
+For side effects that can run after commit, the typical choice is `@ApplicationModuleListener` plus a durable registry, controlled retries, and idempotent listeners. Do not use `BEFORE_COMMIT` as a substitute for a reliable messaging system.
 
-## 11. Các tình huống transaction dễ bị bỏ sót
+## 11. Transaction pitfalls easy to miss
 
-### 11.1. Publish ngoài transaction
+### 11.1. Publishing outside a transaction
 
 ~~~java
-// Không có @Transactional, và giả sử không có outer transaction.
+// Without @Transactional, and assuming no outer transaction.
 void confirmWithoutTransaction(OrderConfirmed event) {
     publisher.publishEvent(event);
 }
 ~~~
 
-`@TransactionalEventListener` mặc định **không được thực thi** nếu không có transaction đang hoạt động. Có thể đặt `fallbackExecution = true` để gọi listener ngay cả ngoài transaction, nhưng với logic **bắt buộc phải chạy trước commit**, tùy chọn đó phá vỡ ý nghĩa: chẳng có commit nào để chờ.
+By default, `@TransactionalEventListener` **is not executed** when no transaction is active. You can set `fallbackExecution = true` to invoke the listener even outside a transaction, but for logic **that must run before commit**, that option defeats the purpose: there is no commit to wait for.
 
-**Khuyến nghị:** giữ `fallbackExecution = false` (mặc định) cho các listener BEFORE_COMMIT yêu cầu nguyên tử, bảo đảm publisher được gọi trong transaction do Spring quản lý, và kiểm thử điều đó.
+**Recommendation:** keep `fallbackExecution = false` (the default) for `BEFORE_COMMIT` listeners requiring atomicity, ensure the publisher is called inside a Spring-managed transaction, and test it.
 
-### 11.2. Self-invocation làm mất transaction proxy
+### 11.2. Self-invocation bypassing the transaction proxy
 
-Trong mô hình proxy mặc định, phương thức trong cùng bean gọi trực tiếp một phương thức khác có `@Transactional` có thể **không đi qua proxy**, nên transaction bạn mong đợi không được kích hoạt. Khi đó event được publish ngoài transaction và listener không chạy.
+In the default proxy model, a method in the same bean calling another `@Transactional` method directly can **bypass the proxy**, so the expected transaction never starts. The event is then published outside a transaction and the listener does not run.
 
-Hãy gọi qua một Spring bean/proxy phù hợp hoặc thiết kế transaction boundary ở application service rõ ràng. Đừng sửa bằng cách bật `fallbackExecution` chỉ để listener “có vẻ chạy”.
+Call through a proper Spring bean/proxy or establish clear transaction boundaries at the application service layer. Do not fix this by enabling `fallbackExecution` just to make the listener "seem to run."
 
-### 11.3. `REQUIRES_NEW` có transaction độc lập
+### 11.3. `REQUIRES_NEW` creates an independent transaction
 
-Nếu publisher phát event bên trong một phương thức `@Transactional(propagation = REQUIRES_NEW)`, callback `BEFORE_COMMIT` gắn với **transaction mới ấy**, không phải mặc nhiên gắn với transaction bên ngoài đang bị tạm dừng.
+If the publisher emits an event inside a `@Transactional(propagation = REQUIRES_NEW)` method, the `BEFORE_COMMIT` callback binds to **that inner transaction**, not automatically to the suspended outer transaction.
 
-Kết quả: transaction trong `REQUIRES_NEW` có thể đã commit, rồi transaction ngoài rollback. Đừng giả định hai transaction lồng nhau luôn cùng một số phận. Thiết kế sự kiện cần xác định rõ **transaction nào là nguồn của sự thật nghiệp vụ**.
+As a result, the `REQUIRES_NEW` transaction might commit, and then the outer transaction rolls back. Never assume nested transactions share the same fate. Event design must clearly identify **which transaction is the source of business truth**.
 
-### 11.4. Async và context transaction
+### 11.4. Async and transaction context
 
-Với quản lý transaction imperative, ngữ cảnh transaction thường gắn với thread. Đưa phần việc `BEFORE_COMMIT` sang executor/thread mới có thể khiến phần việc đó **không tham gia T1**.
+With imperative transaction management, the transaction context is typically thread-bound. Offloading `BEFORE_COMMIT` work to a new executor/thread can cause that work **not to participate in T1**.
 
-Không gắn `@Async` lên listener trước commit với kỳ vọng vừa trả response nhanh, vừa ghi chung transaction; hai mục tiêu này mâu thuẫn về thời điểm và ngữ cảnh. Với reactive transaction, việc chuyển ngữ cảnh đòi hỏi cơ chế khác (ví dụ `TransactionalEventPublisher` của Spring Framework trong những phiên bản hỗ trợ), không nên suy từ hành vi thread-bound.
+Do not put `@Async` on a pre-commit listener expecting both a fast response and same-transaction writes; those two goals conflict in timing and context. With reactive transactions, context propagation requires a different mechanism (such as Spring Framework's `TransactionalEventPublisher` in supported versions) and must not be inferred from thread-bound behavior.
 
-### 11.5. Listener có transaction riêng do annotation khác
+### 11.5. Listener starts its own transaction via another annotation
 
-Nếu listener `BEFORE_COMMIT` gọi một service dùng `REQUIRES_NEW`, phần ghi của service có thể commit **độc lập trước T1**. Sau đó T1 rollback, để lại dữ liệu “audit” không khớp đơn hàng. Muốn atomically commit audit cùng orders, không được vô tình chuyển sang transaction riêng.
+If a `BEFORE_COMMIT` listener calls a service using `REQUIRES_NEW`, that service's write can commit **independently before T1**. If T1 then rolls back, orphaned "audit" data remains without a matching order. To commit audit and orders atomically, do not accidentally switch to a separate transaction.
 
-## 12. Kiểm thử pha BEFORE_COMMIT
+## 12. Testing the BEFORE_COMMIT phase
 
-Phải kiểm tra **thời điểm callback** và **ngữ nghĩa rollback**, không chỉ xác nhận một listener nhận được event.
+You must verify **callback timing** and **rollback semantics**, not merely confirm that a listener received an event.
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Expected outcome |
 | --- | --- |
-| Transaction nguồn commit, audit thành công | Trạng thái đơn và audit cùng tồn tại sau commit |
-| Publish trong transaction rồi chủ động rollback | Không có audit từ listener BEFORE_COMMIT và không có thay đổi đơn |
-| Audit listener ném exception ở BEFORE_COMMIT | Phương thức/transaction trả lỗi; đơn không được commit |
-| Audit listener thành công nhưng commit DB thất bại | Không được kết luận đơn đã hoàn tất chỉ từ log audit listener |
-| Publish ngoài transaction | Listener không chạy theo mặc định |
-| Email listener AFTER_COMMIT được đăng ký cùng event | Chỉ chạy khi transaction nguồn commit thành công |
-| Gọi lại cùng command hoặc publish hai event | Phải xác định chính sách idempotency và tránh tạo audit/side effect trùng |
-| Listener cố dùng transaction manager riêng | Kiểm tra tính nguyên tử bằng integration test, không dựa vào tên annotation |
+| Source transaction commits, audit succeeds | Order status and audit both exist after commit |
+| Publish in transaction then explicitly roll back | No audit from BEFORE_COMMIT listener and no order changes |
+| Audit listener throws exception in BEFORE_COMMIT | Method/transaction fails; order is not committed |
+| Audit listener succeeds but DB commit fails | Must not conclude order completed from audit listener log alone |
+| Publish outside transaction | Listener does not run by default |
+| Email AFTER_COMMIT listener registered for same event | Runs only when source transaction commits successfully |
+| Retrying same command or publishing two events | Must define idempotency policy and avoid duplicate audit/side effects |
+| Listener attempts to use a separate transaction manager | Verify atomicity with an integration test, do not rely on annotation names |
 
-### 12.1. Unit test cho việc publish
+### 12.1. Unit testing publication
 
-Test unit của `OrderService` có thể mock `ApplicationEventPublisher`, kiểm tra chỉ phát `OrderConfirmed` khi trạng thái đơn thay đổi. Tuy nhiên, mock publisher **không kích hoạt transaction synchronization**, nên không chứng minh listener `BEFORE_COMMIT` chạy đúng pha.
+A unit test of `OrderService` can mock `ApplicationEventPublisher` to verify `OrderConfirmed` is only published when order state changes. However, a mocked publisher **does not trigger transaction synchronization**, so it does not prove the `BEFORE_COMMIT` listener runs in the right phase.
 
-### 12.2. Integration test với TransactionTemplate
+### 12.2. Integration testing with TransactionTemplate
 
-Ví dụ sau minh họa thời điểm callback, dùng JUnit 5 và AssertJ. Giả sử test có Spring context, `ApplicationEventPublisher` thực, `PlatformTransactionManager` và `AuditProbe` (abstraction kiểm tra các bản ghi audit đã commit):
+The following example illustrates callback timing using JUnit 5 and AssertJ. Assume the test has a Spring context, a real `ApplicationEventPublisher`, `PlatformTransactionManager`, and `AuditProbe` (an abstraction checking committed audit records):
 
 ~~~java
-// Pseudocode integration test: AuditProbe là helper của test.
+// Pseudocode integration test: AuditProbe is a test helper.
 @Autowired TransactionTemplate transactionTemplate;
 @Autowired ApplicationEventPublisher publisher;
 @Autowired AuditProbe auditProbe;
@@ -514,11 +514,11 @@ void beforeCommitListenerRunsAtCommitBoundary() {
         publisher.publishEvent(new OrderConfirmed(
                 eventId, correlationId, orderId, Instant.now()));
 
-        // Tại đây chưa bước vào BEFORE_COMMIT.
+        // Has not entered BEFORE_COMMIT yet at this point.
         assertThat(auditProbe.exists(eventId)).isFalse();
     });
 
-    // TransactionTemplate đã commit, callback BEFORE_COMMIT đã được gọi.
+    // TransactionTemplate has committed, BEFORE_COMMIT callback was invoked.
     assertThat(auditProbe.exists(eventId)).isTrue();
 }
 
@@ -539,97 +539,97 @@ void rollbackSkipsBeforeCommitListener() {
 }
 ~~~
 
-Mã test là **minh họa**: cần đặt trong test class có import phù hợp, khai báo bean `TransactionTemplate` hoặc khởi tạo từ `PlatformTransactionManager`, cung cấp `AuditProbe` và schema/test database. Điểm cần chứng minh là **callback chưa chạy ngay khi publish**, chạy ở commit boundary và không chạy nếu rollback xảy ra trước đó.
+The test code is **illustrative**: it must be placed in a test class with proper imports, declare a `TransactionTemplate` bean or construct one from `PlatformTransactionManager`, and provide `AuditProbe` and a schema/test database. What needs to be proven is that **the callback does not run immediately upon publish**, runs at the commit boundary, and does not run if a rollback occurs beforehand.
 
-Để kiểm tra **listener BEFORE_COMMIT ném lỗi làm rollback**, dùng một `AuditWriter` test double ném exception ở sự kiện được chọn hoặc cấu hình database từ chối bản ghi audit. Gọi publisher trong transaction thực, chờ exception từ commit rồi xác nhận **cả bản ghi đơn và audit không được commit**.
+To test **a BEFORE_COMMIT listener throwing an error causing rollback**, use an `AuditWriter` test double that throws an exception for a chosen event or configure the database to reject the audit record. Call the publisher inside a real transaction, expect an exception from the commit, and assert **neither the order record nor the audit record is committed**.
 
-### 12.3. Kiểm thử Spring Modulith và consumer sau commit
+### 12.3. Testing Spring Modulith and post-commit consumers
 
-Trong test có đầy đủ `OrderService`, audit và notifications:
+In a full test with `OrderService`, audit, and notifications:
 
-1. Xác nhận đơn thành công; audit tồn tại sau commit; listener notification sau commit được gọi.
-2. Audit thất bại trong `BEFORE_COMMIT`; đơn rollback; notification `AFTER_COMMIT` không chạy.
-3. Notification thất bại sau commit; đơn và audit vẫn được commit; publication của notification được theo dõi theo cấu hình registry.
-4. Nếu notification nhận lại cùng event khi retry, không gửi tác động trùng.
-5. Chạy `ApplicationModules.of(ShopApplication.class).verify()` để bảo đảm các listener chỉ import public event contract, không tham chiếu repository/entity nội bộ module khác.
+1. Order confirmation succeeds; audit exists after commit; post-commit notification listener is invoked.
+2. Audit fails in `BEFORE_COMMIT`; order rolls back; `AFTER_COMMIT` notification does not run.
+3. Notification fails after commit; order and audit remain committed; the notification publication is tracked per registry configuration.
+4. When notification receives the same event on retry, no duplicate side effect is sent.
+5. Run `ApplicationModules.of(ShopApplication.class).verify()` to ensure listeners only import the public event contract and do not reference another module's internal repositories/entities.
 
-Listener `@ApplicationModuleListener` chạy bất đồng bộ; test cần **chờ theo điều kiện và timeout**, không assert ngay khi `publishEvent(...)` trả về. Một test method `@Transactional` mặc định rollback ở cuối có thể khiến cả callback commit và after-commit không bao giờ chạy; bố trí test sao cho transaction nguồn **thực sự commit**.
+`@ApplicationModuleListener` listeners run asynchronously; tests must **wait on conditions with a timeout**, not assert immediately after `publishEvent(...)` returns. A `@Transactional` test method rolls back at the end by default, which can prevent both commit and after-commit callbacks from ever running; structure tests so the source transaction **actually commits**.
 
-## 13. Quan sát và vận hành: phân biệt “sắp commit” với “đã commit”
+## 13. Observability and operations: distinguishing "about to commit" from "committed"
 
-Vì `BEFORE_COMMIT` thực thi trước kết quả cuối cùng, log phải diễn đạt **đúng mốc sự kiện**.
+Because `BEFORE_COMMIT` executes before the final outcome, logs must express **the exact lifecycle milestone**.
 
-Không nên ghi:
+Do not log:
 
 ~~~java
-// Sai về ý nghĩa khi đặt trong callback BEFORE_COMMIT:
+// Semantically wrong when placed in a BEFORE_COMMIT callback:
 log.info("Order CONFIRMED and committed, orderId={}", event.orderId());
 ~~~
 
-Thay vào đó:
+Instead:
 
 ~~~java
 log.debug("BEFORE_COMMIT audit attempt eventId={} orderId={} correlationId={}",
         event.eventId(), event.orderId(), event.correlationId());
 ~~~
 
-Để biết đơn và audit **đã commit**, hãy dùng dữ liệu đã commit hoặc telemetry ở đúng mốc sau commit. Không biến log trước commit thành nguồn sự thật cuối cùng khi vận hành.
+To know that the order and audit **have committed**, rely on committed data or telemetry emitted at the proper post-commit milestone. Do not treat pre-commit logs as the final source of truth in operations.
 
-Các tín hiệu quan sát hữu ích:
+Useful observability signals:
 
-- Số transaction rollback do callback `BEFORE_COMMIT` theo loại lỗi.
-- Độ trễ `BEFORE_COMMIT` p95/p99 và mức chờ lock/connection.
-- Số transaction commit thành công so với số yêu cầu xác nhận.
-- Số publication `AFTER_COMMIT` chưa hoàn tất theo listener khi registry được cấu hình.
-- `eventId`, `correlationId`, `orderId` trong log để nối publisher, callback và consumer sau commit.
+- Count of transactions rolled back by `BEFORE_COMMIT` callbacks by error type.
+- `BEFORE_COMMIT` p95/p99 latency and lock/connection wait levels.
+- Count of committed transactions versus confirmation requests.
+- Count of incomplete `AFTER_COMMIT` publications per listener when the registry is configured.
+- `eventId`, `correlationId`, `orderId` in logs to correlate publisher, callback, and post-commit consumers.
 
-Tránh dùng UUID `eventId`/`correlationId` làm tag metrics vì cardinality rất cao; lưu ID ở structured logs/traces, còn metrics dùng tên event, tên listener, trạng thái và loại lỗi.
+Avoid using UUID `eventId`/`correlationId` values as metric tags due to very high cardinality; store IDs in structured logs/traces while keeping metrics tagged by event name, listener name, status, and error type.
 
-## 14. Khi nào nên chọn BEFORE_COMMIT?
+## 14. When should you choose BEFORE_COMMIT?
 
-| Nhu cầu | Có nên dùng BEFORE_COMMIT? | Lý do |
+| Need | Should you use BEFORE_COMMIT? | Reason |
 | --- | --- | --- |
-| Ghi audit trong **cùng database transaction**, thất bại audit phải làm đơn rollback | Có thể, nếu lựa chọn này được thiết kế rõ và kiểm thử | Chia sẻ transaction và điểm thất bại |
-| Gửi email thông báo đơn đã xác nhận | **Không** | Email không rollback được, có thể gửi dù commit sau đó lỗi |
-| Cập nhật projection báo cáo chấp nhận trễ | Thường **không** | Listener after-commit tách được độ trễ và lỗi |
-| Kiểm tra tồn kho bắt buộc trước khi xác nhận đơn | Ưu tiên API/điều phối tường minh | Tránh điều phối ẩn qua listener |
-| Gọi payment gateway hoặc HTTP bên ngoài | **Không nên** | Không có atomicity với T1 và có thể giữ lock quá lâu |
-| Thực hiện cleanup sau rollback | Không | Dùng cơ chế phù hợp `AFTER_ROLLBACK` hoặc xử lý lỗi tường minh |
-| Ghi dấu “đã commit” | Không | Tại BEFORE_COMMIT commit chưa chắc thành công |
+| Write audit in **the same database transaction**, audit failure must roll back order | Possibly, if this choice is explicitly designed and tested | Shares transaction and failure point |
+| Send order confirmation email | **No** | Emails cannot roll back, may send even if commit later fails |
+| Update reporting projection tolerating delay | Usually **no** | Post-commit listener decouples latency and failures |
+| Mandatory stock check before confirming order | Prefer explicit API/orchestration | Avoid hidden orchestration via listeners |
+| Call payment gateway or external HTTP | **Not recommended** | No atomicity with T1 and holds locks too long |
+| Perform cleanup after rollback | No | Use `AFTER_ROLLBACK` or explicit error handling |
+| Record "committed" marker | No | At BEFORE_COMMIT, commit is not yet guaranteed to succeed |
 
-Quy tắc thực dụng: **nếu một tác động có thể thất bại mà nguồn vẫn cần commit thành công, đừng đặt tác động ấy vào BEFORE_COMMIT**. Nếu tác động bắt buộc cùng transaction, phải xác nhận rằng dữ liệu/transaction manager thực sự cho phép nguyên tử, và rằng việc listener thất bại làm cả transaction rollback là đúng với hợp đồng nghiệp vụ.
+Practical rule: **if an effect can fail while the source should still commit successfully, do not put that effect in BEFORE_COMMIT**. If the effect truly must share the transaction, verify that the data/transaction manager genuinely supports atomicity, and that a listener failure rolling back the whole transaction matches the business contract.
 
-## 15. Bài thực hành
+## 15. Hands-on exercise
 
-Thiết kế ứng dụng Spring Modulith với ba module `orders`, `audit`, `notifications`. Quy tắc: **xác nhận đơn và ghi audit phải cùng commit; gửi email chỉ diễn ra sau khi đơn commit**.
+Design a Spring Modulith application with three modules: `orders`, `audit`, `notifications`. Rule: **order confirmation and audit logging must commit together; sending email must occur only after the order commits**.
 
-Yêu cầu:
+Requirements:
 
-1. Tạo record `OrderConfirmed(eventId, correlationId, orderId, occurredAt)` công khai ở `orders`.
-2. Viết `OrderService.confirm(...)` có `@Transactional`, thay đổi trạng thái hợp lệ và publish event đúng một lần.
-3. Viết `OrderConfirmationAuditListener` với `@TransactionalEventListener(phase = BEFORE_COMMIT)`, dùng `JdbcTemplate` ghi bảng do `audit` sở hữu qua cùng transaction manager.
-4. Viết `ConfirmationNotificationListener` với `@ApplicationModuleListener`, gửi email idempotent sau commit; không gửi từ `BEFORE_COMMIT`.
-5. Test ba trường hợp: commit bình thường, rollback trước callback, audit ném exception làm rollback.
-6. Cho email listener thất bại sau commit, quan sát publication khi registry bền vững được cấu hình; xác minh orders/audit vẫn tồn tại và retry không gửi trùng.
-7. Đo latency trước commit khi audit bị làm chậm, giải thích tác động lên transaction duration và p95 HTTP.
-8. Chạy kiểm tra module boundaries với `ApplicationModules.of(ShopApplication.class).verify()` và kiểm tra audit không import repository nội bộ của orders.
+1. Create a public record `OrderConfirmed(eventId, correlationId, orderId, occurredAt)` in `orders`.
+2. Implement `OrderService.confirm(...)` with `@Transactional`, valid state transitions, and publishing the event exactly once.
+3. Implement `OrderConfirmationAuditListener` with `@TransactionalEventListener(phase = BEFORE_COMMIT)`, using `JdbcTemplate` to write to the table owned by `audit` via the same transaction manager.
+4. Implement `ConfirmationNotificationListener` with `@ApplicationModuleListener`, sending an idempotent email after commit; never send from `BEFORE_COMMIT`.
+5. Test three cases: normal commit, rollback before callback, and audit throwing an exception causing rollback.
+6. Force the post-commit email listener to fail, observe the publication when a durable registry is configured; verify `orders`/`audit` remain persisted and retries do not send duplicates.
+7. Measure pre-commit latency when the audit write is artificially slowed, and explain the impact on transaction duration and HTTP p95.
+8. Run module boundary verification with `ApplicationModules.of(ShopApplication.class).verify()` and verify `audit` does not import internal repositories of `orders`.
 
-**Câu hỏi tự đánh giá:**
+**Self-assessment questions:**
 
-- `BEFORE_COMMIT` chạy tại `publishEvent(...)` hay khi transaction chuẩn bị commit?
-- Nếu callback `BEFORE_COMMIT` đã hoàn tất, có chắc database đã commit không?
-- Vì sao gửi email trong `BEFORE_COMMIT` có thể tạo thông báo sai?
-- Nếu publisher không có transaction, listener có chạy theo mặc định không?
-- Tại sao thêm `@Async` hoặc `REQUIRES_NEW` vào công việc cần nguyên tử cùng T1 có thể phá giả định?
-- Registry phục hồi listener sau commit có thay được quy tắc audit ghi cùng transaction không?
+- Does `BEFORE_COMMIT` run at `publishEvent(...)` or when the transaction prepares to commit?
+- If the `BEFORE_COMMIT` callback completes, is the database guaranteed to have committed?
+- Why can sending an email in `BEFORE_COMMIT` produce false notifications?
+- If the publisher has no transaction, does the listener run by default?
+- Why can adding `@Async` or `REQUIRES_NEW` to work that must be atomic with T1 break assumptions?
+- Can the registry recovering post-commit listeners replace a same-transaction audit requirement?
 
-## 16. Tổng kết
+## 16. Summary
 
-**`TransactionPhase.BEFORE_COMMIT` là pha xử lý event ngay trước khi commit transaction nguồn**, không phải lúc publish event và cũng không phải sau khi dữ liệu được commit. Với transaction manager và tài nguyên giao dịch phù hợp, listener có thể tham gia cùng transaction, và exception của listener có thể khiến cả transaction rollback. Đổi lại, mọi công việc tại pha này nằm trên đường commit, tăng coupling, độ trễ và rủi ro giữ lock.
+**`TransactionPhase.BEFORE_COMMIT` is the event-handling phase right before the source transaction commits**, not when the event is published and not after data has been committed. With a compatible transaction manager and transactional resource, the listener can participate in the same transaction, and a listener exception can cause the entire transaction to roll back. In exchange, all work in this phase sits on the commit path, increasing coupling, latency, and lock-holding risk.
 
-Trong Spring Modulith, chỉ dùng `BEFORE_COMMIT` cho công việc **thực sự cần tham gia commit** với trách nhiệm được thiết kế rõ. Với email, projection và phản ứng phụ có thể hoàn tất muộn, dùng xử lý **AFTER_COMMIT** như `@ApplicationModuleListener`, phối hợp Event Publication Registry bền vững, retry có kiểm soát và idempotency. Khi cần một bất biến nghiệp vụ phải được xác nhận trước commit, ưu tiên một API/luồng điều phối tường minh hơn là giấu quyết định trong listener.
+In Spring Modulith, use `BEFORE_COMMIT` only for work that **truly must participate in the commit** with well-designed responsibilities. For emails, projections, and side effects that can finish later, use **AFTER_COMMIT** handling such as `@ApplicationModuleListener` paired with a durable Event Publication Registry, controlled retries, and idempotency. When a business invariant must be verified before commit, prefer an explicit API or orchestration flow over hiding decisions in a listener.
 
-**Tài liệu tham khảo chính thức:**
+**Official references:**
 
 - [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html)
 - [Spring Framework — TransactionPhase API](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/transaction/event/TransactionPhase.html)

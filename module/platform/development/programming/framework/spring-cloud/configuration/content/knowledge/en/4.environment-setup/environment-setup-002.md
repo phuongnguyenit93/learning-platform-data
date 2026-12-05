@@ -1,16 +1,16 @@
-# Quản lý phiên bản bằng Spring Cloud BOM trong Maven và Gradle
+# Managing Versions with the Spring Cloud BOM in Maven and Gradle
 
-Một ứng dụng Spring Boot sử dụng Spring Cloud Config thường kéo theo nhiều thư viện Spring Cloud và các thư viện nền tảng liên quan. Nếu mỗi dependency tự khai báo một phiên bản, dự án có thể vô tình kết hợp những module được phát hành cho các thế hệ Spring Boot khác nhau. Lỗi tương thích đôi khi chỉ xuất hiện lúc khởi động, khi auto-configuration được nạp hoặc khi các API nội bộ không còn khớp nhau.
+A Spring Boot application using Spring Cloud Config typically pulls in multiple Spring Cloud libraries and related foundational libraries. If each dependency declares its own version, the project can accidentally combine modules released for different Spring Boot generations. Compatibility errors sometimes appear only at startup, when auto-configuration is loaded, or when internal APIs no longer align.
 
-Spring Cloud cung cấp một BOM (Bill of Materials) có tên `spring-cloud-dependencies` để quản lý phiên bản của các module thuộc cùng một release train. Maven và Gradle có thể nhập BOM này để các dependency Spring Cloud dùng một tập phiên bản đã được phối hợp. Nhờ vậy, nhóm chỉ cần chọn release train tương thích với Spring Boot đang dùng và để công cụ build áp dụng các phiên bản thành phần tương ứng.
+Spring Cloud provides a BOM (Bill of Materials) named `spring-cloud-dependencies` to manage the versions of modules belonging to the same release train. Maven and Gradle can import this BOM so that Spring Cloud dependencies use a coordinated set of versions. As a result, the team only needs to select a release train compatible with the Spring Boot version in use and let the build tool apply the corresponding component versions.
 
-## 1. BOM giải quyết vấn đề gì?
+## 1. What Problem Does a BOM Solve?
 
-BOM là một POM Maven có `packaging` là `pom`, chứa các quy tắc quản lý dependency. BOM thường khai báo phiên bản cho nhiều thư viện trong phần `dependencyManagement`. Khi một dự án nhập BOM, dự án có thể khai báo các dependency thuộc BOM mà không phải lặp lại phiên bản ở từng dòng.
+A BOM is a Maven POM with `packaging` set to `pom` that contains dependency management rules. A BOM typically declares versions for many libraries in its `dependencyManagement` section. When a project imports the BOM, it can declare dependencies covered by the BOM without repeating the version on each line.
 
-Ví dụ, một dịch vụ có thể cần Config Client, service discovery và load balancing. Các module này có chu kỳ phát hành riêng, nhưng được phát hành theo một Spring Cloud release train. BOM mô tả bộ phiên bản được khuyến nghị cho release train đó.
+For example, a service might need Config Client, service discovery, and load balancing. These modules have their own release cycles, yet they are released together under a Spring Cloud release train. The BOM describes the recommended version set for that release train.
 
-Nếu không dùng BOM, cấu hình có thể trở nên rời rạc:
+Without a BOM, the configuration can become fragmented:
 
 ```xml
 <dependencies>
@@ -27,27 +27,27 @@ Nếu không dùng BOM, cấu hình có thể trở nên rời rạc:
 </dependencies>
 ```
 
-Khi dùng BOM, dự án khai báo phiên bản release train một lần trong dependency management; các starter chỉ cần tọa độ dependency. BOM quản lý phiên bản, còn dependency trong `<dependencies>` mới đưa thư viện vào classpath. Chỉ nhập BOM không tự động thêm Config Client hoặc Config Server vào ứng dụng.
+When using a BOM, the project declares the release train version once in dependency management; the starters only need dependency coordinates. The BOM manages versions, while the dependencies in `<dependencies>` actually add the libraries to the classpath. Importing the BOM alone does not automatically add Config Client or Config Server to the application.
 
-## 2. Chọn release train tương thích với Spring Boot
+## 2. Choosing a Release Train Compatible with Spring Boot
 
-Spring Boot và Spring Cloud có ma trận tương thích giữa các dòng phát hành. Không nên chọn phiên bản Spring Cloud chỉ vì đó là phiên bản mới nhất hoặc vì nó biên dịch được trên máy cá nhân. Trước khi cập nhật, hãy xác định phiên bản Spring Boot của dự án, tra ma trận tương thích và chọn release train Spring Cloud được hỗ trợ cho phiên bản đó.
+Spring Boot and Spring Cloud have a compatibility matrix across release lines. You should not pick a Spring Cloud version simply because it is the latest or because it compiles on a local machine. Before updating, determine the project's Spring Boot version, check the compatibility matrix, and select a Spring Cloud release train supported for that version.
 
-Các nguyên tắc lựa chọn:
+Selection principles:
 
-- Dùng một release train Spring Cloud thống nhất cho các module trong cùng ứng dụng hoặc cùng hệ thống build.
-- Chọn bản service release/patch được hỗ trợ trong release train đã chọn, theo khuyến nghị hiện hành của dự án Spring Cloud.
-- Đọc ghi chú phát hành khi nâng release train vì có thể có thay đổi tương thích, dependency hoặc cấu hình.
-- Tránh trộn starter từ nhiều release train, phiên bản milestone, snapshot và bản GA trong cùng classpath nếu không có một lý do thử nghiệm rõ ràng.
-- Khi nâng Spring Boot, kiểm tra lại release train Spring Cloud tương thích; không mặc định BOM hiện tại vẫn phù hợp.
+- Use a single consistent Spring Cloud release train across modules in the same application or build system.
+- Choose a supported service/patch release within the selected release train, according to current Spring Cloud project recommendations.
+- Read the release notes when upgrading a release train because there may be compatibility, dependency, or configuration changes.
+- Avoid mixing starters from multiple release trains, milestone versions, snapshots, and GA releases on the same classpath unless there is an explicit experimental reason.
+- When upgrading Spring Boot, re-check the compatible Spring Cloud release train; do not assume the current BOM remains suitable.
 
-Spring Boot BOM và Spring Cloud BOM có phạm vi quản lý khác nhau. Spring Boot parent hoặc `spring-boot-dependencies` quản lý phiên bản Spring Boot và nhiều dependency nền tảng. `spring-cloud-dependencies` quản lý các module Spring Cloud cùng những dependency liên quan trong release train. Một dự án Spring Boot thường sử dụng cả hai: Boot parent/BOM cho nền tảng Boot và Cloud BOM cho hệ sinh thái Spring Cloud.
+The Spring Boot BOM and the Spring Cloud BOM have different management scopes. The Spring Boot parent or `spring-boot-dependencies` manages Spring Boot versions and many foundational dependencies. `spring-cloud-dependencies` manages Spring Cloud modules along with related dependencies in the release train. A Spring Boot project typically uses both: the Boot parent/BOM for the Boot platform and the Cloud BOM for the Spring Cloud ecosystem.
 
-Không có một cặp phiên bản phù hợp cho mọi dự án. Phiên bản cụ thể cần được lấy từ ma trận tương thích và tài liệu phát hành tại thời điểm nâng cấp. Các ví dụ bên dưới dùng placeholder `SPRING_CLOUD_RELEASE_TRAIN_VERSION`; hãy thay bằng phiên bản release train đã được xác nhận trước khi build.
+No single version pair fits every project. Specific versions must be taken from the compatibility matrix and release documentation at the time of the upgrade. The examples below use the placeholder `SPRING_CLOUD_RELEASE_TRAIN_VERSION`; replace it with a verified release train version before building.
 
-## 3. Nhập Spring Cloud BOM trong Maven
+## 3. Importing the Spring Cloud BOM in Maven
 
-Với Maven, nhập BOM trong phần `<dependencyManagement>` bằng `type` là `pom` và `scope` là `import`:
+With Maven, import the BOM inside `<dependencyManagement>` using `type` `pom` and `scope` `import`:
 
 ```xml
 <project>
@@ -86,19 +86,19 @@ Với Maven, nhập BOM trong phần `<dependencyManagement>` bằng `type` là 
 </project>
 ```
 
-`SPRING_BOOT_VERSION` và `SPRING_CLOUD_RELEASE_TRAIN_VERSION` là placeholder trong ví dụ, không phải phiên bản Maven có thể tải xuống. Hãy thay chúng bằng các phiên bản cụ thể mà dự án đã chọn. Nếu dự án không dùng `spring-boot-starter-parent`, có thể nhập `spring-boot-dependencies` bằng BOM trong `dependencyManagement` và vẫn nhập Spring Cloud BOM theo cùng cách.
+`SPRING_BOOT_VERSION` and `SPRING_CLOUD_RELEASE_TRAIN_VERSION` are example placeholders, not downloadable Maven versions. Replace them with the specific versions chosen by your project. If the project does not use `spring-boot-starter-parent`, you can import `spring-boot-dependencies` as a BOM in `dependencyManagement` and still import the Spring Cloud BOM in the same way.
 
-Sau khi BOM được nhập, Maven tra phiên bản của `spring-cloud-starter-config` trong dependency management. Vì thế dependency trong `<dependencies>` không cần phần `<version>`. Cách làm tương tự áp dụng cho các starter Spring Cloud khác thuộc release train.
+Once the BOM is imported, Maven looks up the version of `spring-cloud-starter-config` from dependency management. Therefore, the dependency in `<dependencies>` does not need a `<version>` element. The same approach applies to other Spring Cloud starters in the release train.
 
-### BOM không phải dependency runtime
+### A BOM Is Not a Runtime Dependency
 
-Đặt BOM trong `<dependencyManagement>` với `scope=import` chỉ đưa các quy tắc quản lý phiên bản vào mô hình Maven. Nó không đưa các lớp của Config Client vào classpath. Muốn ứng dụng dùng Config Client, vẫn cần khai báo `spring-cloud-starter-config` trong `<dependencies>`. Ứng dụng Config Server cần khai báo dependency `spring-cloud-config-server` tương ứng.
+Placing a BOM in `<dependencyManagement>` with `scope=import` only brings version management rules into the Maven model. It does not place Config Client classes onto the classpath. For an application to use Config Client, you still need to declare `spring-cloud-starter-config` in `<dependencies>`. A Config Server application needs to declare the corresponding `spring-cloud-config-server` dependency.
 
-### Khi dự án có nhiều module Maven
+### When a Project Has Multiple Maven Modules
 
-Với dự án multi-module, nên quản lý phiên bản release train ở parent POM hoặc một POM nền tảng dùng chung. Các module con kế thừa dependency management và chỉ khai báo starter mà module đó thực sự sử dụng. Điều này giúp tránh tình trạng module A dùng một patch release còn module B dùng một patch release khác.
+For multi-module projects, manage the release train version in the parent POM or a shared base POM. Child modules inherit dependency management and declare only the starters each module actually uses. This prevents situations where module A uses one patch release while module B uses a different patch release.
 
-Ví dụ parent POM có thể chứa `<properties>` và `<dependencyManagement>` như ở trên; các module con chỉ cần:
+For example, the parent POM can contain `<properties>` and `<dependencyManagement>` as shown above; child modules only need:
 
 ```xml
 <dependencies>
@@ -109,13 +109,13 @@ Ví dụ parent POM có thể chứa `<properties>` và `<dependencyManagement>`
 </dependencies>
 ```
 
-Không cần khai báo lại BOM trong từng module nếu module đã kế thừa parent có cấu hình đó. Nếu một module không kế thừa đúng parent hoặc nằm ngoài cây module, nó sẽ không tự nhận dependency management này.
+There is no need to re-declare the BOM in each module if the module inherits from a parent that already has that configuration. If a module does not inherit from the right parent or sits outside the module tree, it will not automatically receive this dependency management.
 
-## 4. Nhập Spring Cloud BOM trong Gradle
+## 4. Importing the Spring Cloud BOM in Gradle
 
-Gradle hỗ trợ Maven BOM thông qua dependency platform. Cách native này không đòi hỏi thêm plugin quản lý dependency riêng.
+Gradle supports Maven BOMs through dependency platforms. This native approach does not require a separate dependency management plugin.
 
-Ví dụ với Gradle Kotlin DSL (`build.gradle.kts`):
+Example with Gradle Kotlin DSL (`build.gradle.kts`):
 
 ```kotlin
 val springCloudVersion = providers.gradleProperty("springCloudVersion").get()
@@ -127,13 +127,13 @@ dependencies {
 }
 ```
 
-Đặt phiên bản trong `gradle.properties` ở root của dự án:
+Put the version in `gradle.properties` at the project root:
 
 ```properties
 springCloudVersion=SPRING_CLOUD_RELEASE_TRAIN_VERSION
 ```
 
-Với Gradle Groovy DSL (`build.gradle`), cú pháp tương ứng là:
+With Gradle Groovy DSL (`build.gradle`), the corresponding syntax is:
 
 ```groovy
 def springCloudVersion = providers.gradleProperty('springCloudVersion').get()
@@ -145,11 +145,11 @@ dependencies {
 }
 ```
 
-Thay placeholder trong `gradle.properties` bằng release train tương thích. `platform(...)` nhập các constraint phiên bản từ BOM để Gradle tham gia giải quyết phiên bản dependency. Các dependency Spring Cloud được quản lý bởi platform có thể bỏ phiên bản riêng trong khai báo.
+Replace the placeholder in `gradle.properties` with the compatible release train. `platform(...)` imports version constraints from the BOM so Gradle uses them when resolving dependency versions. Spring Cloud dependencies managed by the platform can omit an individual version in their declaration.
 
-### Dùng dependency management plugin
+### Using the Dependency Management Plugin
 
-Một số dự án Gradle hiện có plugin `io.spring.dependency-management`, thường được dùng cùng Spring Boot Gradle plugin. Khi dự án đã chuẩn hóa theo cách này, có thể nhập BOM bằng DSL của plugin:
+Some existing Gradle projects include the `io.spring.dependency-management` plugin, often used alongside the Spring Boot Gradle plugin. When a project is standardized this way, you can import the BOM using the plugin's DSL:
 
 ```groovy
 ext {
@@ -167,21 +167,21 @@ dependencies {
 }
 ```
 
-Không cần đồng thời áp dụng cả native platform và plugin dependency management cho cùng một BOM nếu không có mục tiêu rõ ràng. Hãy theo một cách quản lý nhất quán trong dự án để tránh khó hiểu khi Gradle giải quyết các constraint.
+There is no need to apply both a native platform and the dependency management plugin for the same BOM simultaneously unless you have a clear reason. Follow one consistent management approach across the project to avoid confusion when Gradle resolves constraints.
 
-### `platform` và `enforcedPlatform`
+### `platform` and `enforcedPlatform`
 
-Gradle `platform(...)` nhập các dependency constraint từ BOM. Nếu có nhiều constraint hoặc dependency khác tham gia giải quyết phiên bản, Gradle vẫn thực hiện quy tắc conflict resolution của nó.
+Gradle `platform(...)` imports dependency constraints from the BOM. If other constraints or dependencies participate in version resolution, Gradle still applies its normal conflict resolution rules.
 
-`enforcedPlatform(...)` áp dụng phiên bản trong platform như các phiên bản bắt buộc và có thể ảnh hưởng đến dependency graph của các project phụ thuộc. Chỉ dùng khi nhóm thật sự muốn ép các phiên bản đó và hiểu tác động khi project được tiêu thụ như thư viện. Với ứng dụng thông thường, `platform(...)` thường là lựa chọn phù hợp hơn.
+`enforcedPlatform(...)` applies the versions in the platform as strict/forced versions and can affect the dependency graph of dependent projects. Use it only when the team genuinely wants to force those versions and understands the impact when the project is consumed as a library. For typical applications, `platform(...)` is usually the better choice.
 
-## 5. Khai báo Config Client và Config Server
+## 5. Declaring Config Client and Config Server
 
-Sau khi nhập BOM, mỗi module khai báo dependency theo vai trò của nó. Ví dụ Maven:
+After importing the BOM, each module declares dependencies according to its role. Maven example:
 
 ```xml
 <dependencies>
-    <!-- Ứng dụng lấy cấu hình từ Config Server -->
+    <!-- Application retrieving configuration from Config Server -->
     <dependency>
         <groupId>org.springframework.cloud</groupId>
         <artifactId>spring-cloud-starter-config</artifactId>
@@ -189,7 +189,7 @@ Sau khi nhập BOM, mỗi module khai báo dependency theo vai trò của nó. V
 </dependencies>
 ```
 
-Module triển khai Config Server dùng dependency server:
+A module implementing Config Server uses the server dependency:
 
 ```xml
 <dependency>
@@ -198,7 +198,7 @@ Module triển khai Config Server dùng dependency server:
 </dependency>
 ```
 
-Với Gradle, khai báo tương ứng là:
+With Gradle, the corresponding declaration is:
 
 ```kotlin
 dependencies {
@@ -206,90 +206,90 @@ dependencies {
 }
 ```
 
-Không thêm phiên bản riêng cho các artifact Spring Cloud nếu BOM đã quản lý chúng. Nếu một dependency không được BOM quản lý, cần xác định phiên bản theo tài liệu của chính dependency đó hoặc một BOM phù hợp khác; không tự suy ra phiên bản bằng cách sao chép số phiên bản release train.
+Do not add individual versions to Spring Cloud artifacts when the BOM already manages them. If a dependency is not managed by the BOM, determine its version from that dependency's own documentation or another suitable BOM; do not guess a version by copying the release train version number.
 
-## 6. Kiểm tra phiên bản thực tế mà build đang chọn
+## 6. Checking the Actual Versions Selected by the Build
 
-Việc import BOM thành công chưa đủ để khẳng định toàn bộ dependency graph đúng như mong muốn. Một dependency khai báo phiên bản tường minh, một BOM khác hoặc một rule resolution có thể làm kết quả khác với dự kiến. Sau khi thay đổi BOM, hãy kiểm tra mô hình và dependency graph.
+Successfully importing a BOM is not enough to guarantee that the entire dependency graph matches expectations. A dependency with an explicitly declared version, another BOM, or a resolution rule can produce a different result than intended. After changing the BOM, inspect the build model and dependency graph.
 
 ### Maven
 
-Xem dependency tree:
+View the dependency tree:
 
 ```bash
 mvn dependency:tree
 ```
 
-Lọc các dependency Spring Cloud:
+Filter Spring Cloud dependencies:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.cloud
 ```
 
-Xem POM hiệu lực để kiểm tra BOM và dependency management sau khi Maven hợp nhất parent, profile và cấu hình hiện hành:
+View the effective POM to inspect the BOM and dependency management after Maven merges parents, profiles, and current configuration:
 
 ```bash
 mvn help:effective-pom
 ```
 
-Nếu dependency có phiên bản không mong đợi, kiểm tra dependency tree để tìm đường dẫn kéo nó vào và kiểm tra POM hiệu lực để tìm khai báo management hoặc phiên bản tường minh. Đừng sửa bằng cách thêm một phiên bản tùy ý ở module con trước khi xác định nguồn xung đột.
+If a dependency has an unexpected version, inspect the dependency tree to find the path pulling it in, and check the effective POM to locate management declarations or explicit versions. Do not fix it by adding an arbitrary version in a child module before identifying the source of the conflict.
 
 ### Gradle
 
-Xem dependency graph của runtime classpath:
+View the dependency graph of the runtime classpath:
 
 ```bash
 ./gradlew dependencies --configuration runtimeClasspath
 ```
 
-Kiểm tra lý do Gradle chọn phiên bản của một module cụ thể:
+Check why Gradle selected a version for a specific module:
 
 ```bash
 ./gradlew dependencyInsight --dependency spring-cloud-starter-config --configuration runtimeClasspath
 ```
 
-Trên Windows, có thể dùng `gradlew.bat` thay cho `./gradlew`. Tên configuration có thể khác tùy loại module và plugin; hãy chọn classpath phù hợp với ứng dụng cần kiểm tra.
+On Windows, you can use `gradlew.bat` instead of `./gradlew`. Configuration names can vary depending on module type and plugins; choose the classpath appropriate for the application under inspection.
 
-Kết quả `dependencyInsight` giúp xác định constraint từ platform, phiên bản được yêu cầu trực tiếp và lý do Gradle nâng hoặc chọn một phiên bản. Đây là bước hữu ích khi nhiều BOM hoặc dependency transitive cùng tác động đến một artifact.
+The `dependencyInsight` output helps identify constraints from the platform, directly requested versions, and why Gradle upgraded or selected a version. This is a useful step when multiple BOMs or transitive dependencies affect the same artifact.
 
-## 7. Các lỗi thường gặp khi quản lý BOM
+## 7. Common Errors When Managing a BOM
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Maven báo thiếu version cho starter | BOM chưa được nhập đúng trong `dependencyManagement`, sai tọa độ hoặc property version chưa được đặt | Kiểm tra POM hiệu lực, vị trí BOM và giá trị property |
-| Gradle không tìm thấy version cho dependency | Platform chưa được khai báo trong configuration phù hợp hoặc property phiên bản không có | Kiểm tra `platform(...)`, `gradle.properties` và dependency graph |
-| Ứng dụng lỗi tương thích lúc khởi động | Spring Boot và Spring Cloud release train không nằm trong cặp tương thích | Tra ma trận tương thích, chọn lại release train và kiểm tra ghi chú phát hành |
-| Một module dùng phiên bản khác dự kiến | Có version tường minh, BOM khác hoặc rule resolution can thiệp | Dùng `dependency:tree`, `effective-pom` hoặc `dependencyInsight` để tìm nguồn |
-| Module con không nhận BOM | Module không kế thừa parent Maven hoặc không áp dụng platform trong Gradle | Đưa quản lý phiên bản về cấu hình gốc hoặc áp dụng platform đúng module |
-| Nâng BOM làm xuất hiện lỗi biên dịch | Có thay đổi API hoặc dependency đi kèm release train mới | Đọc release notes, nâng mã tương thích và chạy kiểm thử liên quan |
+| Maven reports missing version for starter | BOM is not properly imported in `dependencyManagement`, coordinates are wrong, or version property is not set | Check the effective POM, BOM placement, and property value |
+| Gradle cannot find version for dependency | Platform is not declared in the appropriate configuration or the version property is missing | Check `platform(...)`, `gradle.properties`, and the dependency graph |
+| Application fails compatibility check at startup | Spring Boot and Spring Cloud release train are not a compatible pair | Check the compatibility matrix, pick a compatible release train, and review release notes |
+| A module uses a different version than expected | Explicit version, another BOM, or a resolution rule is interfering | Use `dependency:tree`, `effective-pom`, or `dependencyInsight` to locate the source |
+| Child module does not receive the BOM | Module does not inherit the Maven parent or does not apply the platform in Gradle | Move version management to the root configuration or apply the platform to the right module |
+| Upgrading the BOM causes compilation errors | API or dependency changes came with the new release train | Read release notes, update code for compatibility, and run relevant tests |
 
-Một lỗi dễ mắc là thêm phiên bản trực tiếp vào từng starter để làm build hết báo lỗi. Cách này có thể che khuất nguyên nhân BOM chưa được nhập hoặc phiên bản release train không phù hợp, đồng thời tạo ra một classpath khó tái lập. Hãy sửa nguồn quản lý phiên bản ở parent hoặc platform trước, rồi chỉ override riêng khi có lý do được ghi nhận.
+An easy mistake to make is adding versions directly to each starter to silence build errors. This can hide the underlying reason—such as an unimported BOM or an unsuitable release train—while creating a hard-to-reproduce classpath. Fix the source of version management in the parent or platform first, and only apply individual overrides when there is a documented reason.
 
-## 8. Quy trình nâng phiên bản có kiểm soát
+## 8. Controlled Version Upgrade Process
 
-Khi cập nhật Spring Boot hoặc Spring Cloud, nên thực hiện theo một quy trình có thể review:
+When updating Spring Boot or Spring Cloud, follow a reviewable process:
 
-1. Ghi nhận phiên bản Spring Boot, Java và Spring Cloud release train hiện tại.
-2. Tra ma trận tương thích và chọn release train được hỗ trợ cho phiên bản Boot mục tiêu.
-3. Cập nhật một property tập trung trong parent POM hoặc `gradle.properties`/version catalog.
-4. Kiểm tra dependency graph để phát hiện phiên bản bị override và dependency xung đột.
-5. Đọc ghi chú phát hành của Spring Boot, Spring Cloud và các module được nâng.
-6. Build toàn bộ module liên quan, chạy kiểm thử tự động và kiểm tra hành vi khởi động/kết nối Config Server.
-7. Ghi lại phiên bản artifact đã được xác minh để các môi trường dùng cùng bộ dependency.
+1. Record the current Spring Boot, Java, and Spring Cloud release train versions.
+2. Consult the compatibility matrix and select a supported release train for the target Boot version.
+3. Update a single centralized property in the parent POM or `gradle.properties`/version catalog.
+4. Inspect the dependency graph to detect overridden versions and conflicting dependencies.
+5. Read the release notes for Spring Boot, Spring Cloud, and upgraded modules.
+6. Build all related modules, run automated tests, and verify startup and Config Server connectivity behavior.
+7. Record the verified artifact versions so all environments use the same dependency set.
 
-Trong dự án nhiều module, nên có một nơi duy nhất quản lý release train. Với Gradle, có thể tập trung property trong `gradle.properties` hoặc version catalog; với Maven, dùng property ở parent POM. Tránh để mỗi module tự đặt một số phiên bản Cloud riêng.
+In a multi-module project, there should be a single place managing the release train. With Gradle, you can centralize the property in `gradle.properties` or a version catalog; with Maven, use a property in the parent POM. Avoid letting each module set its own separate Cloud version number.
 
-Nếu hệ thống cần tái lập build, có thể kết hợp BOM với dependency locking hoặc cơ chế lưu trữ kết quả build đã được kiểm chứng. BOM xác định bộ constraint được quản lý, còn dependency locking giúp ghi nhận phiên bản thực tế đã được giải quyết trong một lần build. Hai cơ chế phục vụ mục đích liên quan nhưng không thay thế nhau.
+If the system requires reproducible builds, you can combine a BOM with dependency locking or a mechanism for storing verified build outputs. The BOM defines the managed constraint set, while dependency locking records the exact versions resolved during a build. The two mechanisms serve related purposes and do not replace each other.
 
-## 9. Nguyên tắc cần ghi nhớ
+## 9. Principles to Remember
 
-- Dùng `spring-cloud-dependencies` để đồng bộ phiên bản các module thuộc một Spring Cloud release train.
-- Chọn release train dựa trên ma trận tương thích Spring Boot và Spring Cloud tại thời điểm nâng cấp.
-- Với Maven, nhập BOM trong `<dependencyManagement>` bằng `type=pom` và `scope=import`.
-- Với Gradle, dùng `platform(...)` hoặc cách quản lý BOM mà dự án đã chuẩn hóa.
-- BOM quản lý phiên bản; vẫn phải khai báo starter cần dùng trong dependencies.
-- Tránh phiên bản tường minh trên từng starter khi BOM đã quản lý, trừ khi override được chủ đích và kiểm chứng.
-- Kiểm tra dependency tree và phiên bản được giải quyết sau mỗi lần nâng BOM.
-- Quản lý release train tập trung trong dự án nhiều module để các dịch vụ build nhất quán.
+- Use `spring-cloud-dependencies` to synchronize the versions of modules belonging to a Spring Cloud release train.
+- Choose the release train based on the Spring Boot and Spring Cloud compatibility matrix at the time of upgrade.
+- With Maven, import the BOM in `<dependencyManagement>` with `type=pom` and `scope=import`.
+- With Gradle, use `platform(...)` or whichever BOM management approach the project has standardized on.
+- A BOM manages versions; you still need to declare the starters you use in dependencies.
+- Avoid explicit versions on individual starters when the BOM already manages them, unless an override is intentional and verified.
+- Inspect the dependency tree and resolved versions after every BOM upgrade.
+- Centralize release train management in multi-module projects so services build consistently.
 
-Spring Cloud BOM giúp Maven và Gradle sử dụng một tập phiên bản Spring Cloud đã được phối hợp. Khi kết hợp BOM với ma trận tương thích Spring Boot, cấu hình dependency tập trung và kiểm tra dependency graph, nhóm có thể chuẩn bị môi trường build ổn định cho Config Server, Config Client và các thành phần Spring Cloud khác.
+The Spring Cloud BOM helps Maven and Gradle use a coordinated set of Spring Cloud versions. By combining a BOM with the Spring Boot compatibility matrix, centralized dependency configuration, and dependency graph checks, the team can prepare a stable build environment for Config Server, Config Client, and other Spring Cloud components.

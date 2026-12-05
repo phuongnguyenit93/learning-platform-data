@@ -1,55 +1,55 @@
-# Dọn dữ liệu lưu phiên, authorized client và remember-me trong kiểm thử Spring Security
+# Cleaning Up Session Storage, Authorized Clients, and Remember-Me in Spring Security Tests
 
-Một bài kiểm thử xác thực có thể chạy xanh khi đứng riêng nhưng thất bại khi chạy cùng cả test suite. Nguyên nhân thường không nằm ở mật khẩu hay rule phân quyền, mà ở **dữ liệu bảo mật được lưu từ lần thực thi trước**: HTTP session còn `SecurityContext`, OAuth2 authorized client vẫn giữ access token, hoặc remember-me cookie/persistent token vẫn cho phép khôi phục danh tính. Khi các trạng thái đó bị tái sử dụng ngoài chủ đích, test có thể nhìn thấy Alice trong request của Bob hoặc báo đăng nhập thành công mà thực tế đã bỏ qua bước authentication đang muốn kiểm chứng.
+An authentication test may pass when run alone yet fail when run as part of the full test suite. The culprit is often not the password or authorization rule, but **security state persisted from an earlier run**: an HTTP session retaining a `SecurityContext`, an OAuth2 authorized client holding an access token, or a remember-me cookie/persistent token still allowing identity restoration. When those states are unintentionally reused, a test may see Alice inside Bob's request or report a successful login while actually bypassing the authentication step under test.
 
-Trong chương **Dữ liệu và cô lập** của module **`SPRING_SECURITY_TESTING`**, người học cần kiểm chứng xác thực, phân quyền và bảo vệ HTTP thực tế bằng `spring-security-test` trên Servlet và Reactive: MockMvc, WebTestClient, `@WithMockUser`, `SecurityContext`, các dạng JWT/OAuth2/OIDC giả lập và đường đi được phép hoặc từ chối. Bài này tập trung vào đề tài **“Dọn dữ liệu lưu phiên, authorized client và remember-me”**, với cả hướng dẫn chạy test có chủ đích lẫn quy tắc cleanup sau từng ca.
+In the **Data and Isolation** chapter of the **`SPRING_SECURITY_TESTING`** module, learners verify authentication, authorization, and real HTTP protection using `spring-security-test` on Servlet and Reactive applications: MockMvc, WebTestClient, `@WithMockUser`, `SecurityContext`, mock JWT/OAuth2/OIDC forms, and allow/deny paths. This lesson focuses on **"Cleaning up session storage, authorized clients, and remember-me"**, covering both intentional stateful test execution and post-test cleanup rules.
 
-Mục tiêu học tập:
+Learning objectives:
 
-- Chỉ ra dữ liệu nào thuộc **thread**, **HTTP session**, **cookie trình duyệt**, **OAuth2 authorized-client repository/service** và **persistent token repository**.
-- Viết test MockMvc chứng minh hai session khác nhau không chia sẻ principal; logout làm mất phiên đã xác thực.
-- Tạo và dọn `OAuth2AuthorizedClient` đúng theo `registrationId` và `principalName`, thay vì xóa bừa toàn bộ dữ liệu.
-- Phân biệt remember-me dựa trên token ký trong cookie với remember-me có token **lưu phía server**, và kiểm tra cookie lẫn persistent token nếu có.
-- Xây dựng bộ test độc lập về dữ liệu khi dùng `@SpringBootTest`, `@WithMockUser`, `@Sql`, Spring Session, WebTestClient hoặc chạy song song.
-- Biết giới hạn của `@Transactional`, `@DirtiesContext` và `SecurityContextHolder.clearContext()`: mỗi cách chỉ dọn một phạm vi nhất định.
+- Identify which data belongs to the **thread**, **HTTP session**, **browser cookie**, **OAuth2 authorized-client repository/service**, and **persistent token repository**.
+- Write MockMvc tests proving two distinct sessions do not share principals, and that logout invalidates the authenticated session.
+- Create and clean up `OAuth2AuthorizedClient` entries precisely by `registrationId` and `principalName`, instead of wiping all data indiscriminately.
+- Distinguish cookie-signed token-based remember-me from **server-stored** persistent remember-me, verifying both cookies and persistent tokens where applicable.
+- Build data-independent test suites when using `@SpringBootTest`, `@WithMockUser`, `@Sql`, Spring Session, WebTestClient, or parallel execution.
+- Know the boundaries of `@Transactional`, `@DirtiesContext`, and `SecurityContextHolder.clearContext()`: each cleans only a specific scope.
 
-## 1. Những trạng thái nào có thể sống lâu hơn một request?
+## 1. Which States Can Outlive a Single Request?
 
-Không có một lệnh “reset security” chung bảo đảm dọn mọi trạng thái. Trước khi chọn phương án, hãy xác định **chủ thể sở hữu dữ liệu** và **vị trí lưu**.
+There is no universal "reset security" command that clears all state. Before choosing a cleanup strategy, identify **who owns the data** and **where it is stored**.
 
-| Dữ liệu | Nơi lưu thường gặp | Ai thường tạo/đọc? | Cách dọn đúng phạm vi |
+| Data | Common Storage Location | Who Creates/Reads It? | Properly Scoped Cleanup |
 | --- | --- | --- | --- |
-| `SecurityContextHolder` hiện tại | `ThreadLocal` của Servlet | Filter và code đang chạy trên thread | `SecurityContextHolder.clearContext()` trong đúng thread |
-| `SecurityContext` của request đăng nhập | HTTP session hoặc `SecurityContextRepository` tùy cấu hình | Form login, OAuth2 Login, security filters | Logout/invalidate session hoặc xóa bằng repository phù hợp |
-| Saved request, CSRF state, OAuth2 authorization request | HTTP session hoặc repository tùy cấu hình | Request cache, OAuth2 redirect/callback, CSRF | Hoàn tất flow hoặc invalidation/cleanup repository tương ứng |
-| `OAuth2AuthorizedClient` | `OAuth2AuthorizedClientService`, `OAuth2AuthorizedClientRepository`, session hoặc database | OAuth2 Client, login, token manager | `removeAuthorizedClient(...)` theo registration/principal |
-| Remember-me cookie | Cookie ở phía client | Remember-me services và browser | Phản hồi xóa cookie; không gửi lại cookie trong request test |
-| Persistent remember-me token | `PersistentTokenRepository`, ví dụ bảng `persistent_logins` | `PersistentTokenBasedRememberMeServices` | `removeUserTokens(username)` hoặc cơ chế logout/revocation được cấu hình |
-| Session lưu ngoài ứng dụng | Redis/JDBC qua Spring Session | `SessionRepository` | Invalidate/delete session qua API thực sự được dùng; kiểm tra repository |
+| Current `SecurityContextHolder` | Servlet `ThreadLocal` | Filters and code running on the thread | `SecurityContextHolder.clearContext()` on the same thread |
+| Login request `SecurityContext` | HTTP session or configured `SecurityContextRepository` | Form login, OAuth2 Login, security filters | Logout/invalidate session or delete via the matching repository |
+| Saved request, CSRF state, OAuth2 authorization request | HTTP session or configured repository | Request cache, OAuth2 redirect/callback, CSRF | Complete flow or invalidate/clean via the corresponding repository |
+| `OAuth2AuthorizedClient` | `OAuth2AuthorizedClientService`, `OAuth2AuthorizedClientRepository`, session, or database | OAuth2 Client, login, token manager | `removeAuthorizedClient(...)` by registration/principal |
+| Remember-me cookie | Client-side cookie | Remember-me services and browser | Cookie deletion response; omit cookie in subsequent test requests |
+| Persistent remember-me token | `PersistentTokenRepository`, e.g., `persistent_logins` table | `PersistentTokenBasedRememberMeServices` | `removeUserTokens(username)` or configured logout/revocation mechanism |
+| Externalized session | Redis/JDBC via Spring Session | `SessionRepository` | Invalidate/delete session via the actual API in use; inspect repository |
 
-Các lớp trạng thái có vòng đời khác nhau. Một cookie remember-me có thể còn sau khi server session hết hạn; authorized client đã lưu trong database có thể tồn tại sau khi HTTP session của ứng dụng bị xóa; xóa context ở thread test cũng không làm browser mất cookie đã phát.
+Different state layers have different lifecycles. A remember-me cookie can outlive an expired server session; an authorized client saved in a database can survive after the application's HTTP session is deleted; clearing the context on the test thread does not strip an already-issued cookie from a browser.
 
 ```mermaid
 flowchart TD
-    A["Test Alice đăng nhập"] --> B["SecurityContext request"]
+    A["Alice login test"] --> B["Request SecurityContext"]
     B --> C["HttpSession / SecurityContextRepository"]
     A --> D["OAuth2AuthorizedClientRepository / Service"]
     A --> E["Remember-me cookie"]
-    E --> F["PersistentTokenRepository (nếu cấu hình)"]
-    C --> G["Request Bob tiếp theo"]
+    E --> F["PersistentTokenRepository (if configured)"]
+    C --> G["Subsequent Bob request"]
     D --> G
     E --> G
     F --> G
-    G --> H{"Có dọn/cách ly đúng lớp dữ liệu?"}
-    H -->|Không| I["Rò authentication, token hoặc kết quả test sai"]
-    H -->|Có| J["Mỗi test bắt đầu từ trạng thái định nghĩa rõ"]
+    G --> H{"Cleaned/isolated the right data layer?"}
+    H -->|No| I["Authentication leak, token leak, or wrong test results"]
+    H -->|Yes| J["Each test starts from a well-defined state"]
 ```
 
-Điểm mấu chốt: **cô lập không luôn đồng nghĩa xóa tất cả**. Nếu bài test muốn kiểm chứng “Alice đã đăng nhập, request tiếp theo vẫn là Alice”, nó **phải** giữ session/cookie đúng lúc. Nhưng khi kết thúc test, trạng thái đó không được vô tình ảnh hưởng một test khác. Thiết kế test phải chỉ rõ nơi giữ trạng thái *bên trong kịch bản* và điểm cleanup *sau kịch bản*.
+Key point: **isolation does not always mean deleting everything**. If a test intends to verify "Alice logged in, and the next request is still Alice", it **must** retain the session/cookie at the right moment. Once the test finishes, however, that state must not leak into another test. Test design must specify where state is held *within the scenario* and where cleanup happens *after the scenario*.
 
-## 2. SecurityContext trên thread khác với SecurityContext trong session
+## 2. Thread-Bound SecurityContext vs. Session-Stored SecurityContext
 
-Trong ứng dụng Servlet, `SecurityContextHolder` mặc định sử dụng `ThreadLocal` để truy cập Authentication ở thread hiện tại:
+In Servlet applications, `SecurityContextHolder` defaults to `ThreadLocal` for accessing the `Authentication` on the current thread:
 
 ```java
 Authentication authentication =
@@ -58,29 +58,29 @@ Authentication authentication =
 SecurityContextHolder.clearContext();
 ```
 
-Lệnh `clearContext()` giúp dọn **thread hiện tại**. Nó **không tự xóa** `SecurityContext` đã được lưu trong HTTP session, Redis, database, OAuth2 client repository hoặc remember-me cookie. Nếu request mới vẫn mang session hợp lệ, security filter có thể nạp lại Authentication từ `SecurityContextRepository`.
+`clearContext()` clears the **current thread**. It **does not automatically delete** a `SecurityContext` stored in an HTTP session, Redis, database, OAuth2 client repository, or remember-me cookie. If a new request still carries a valid session, the security filter can reload `Authentication` from `SecurityContextRepository`.
 
-Trong Spring Security Servlet, `HttpSessionSecurityContextRepository` là một implementation phổ biến của `SecurityContextRepository`. Nó lưu context trong session bằng key được định nghĩa bởi `HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY`. Khi không dùng session (ví dụ một số REST API stateless), security context có thể không được lưu ở đó.
+In Spring Security Servlet, `HttpSessionSecurityContextRepository` is a common `SecurityContextRepository` implementation. It stores the context in the session under the key defined by `HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY`. When sessions are not used (for instance, stateless REST APIs), the security context may not be stored there.
 
 ```text
-Request đăng nhập thành công
+Successful login request
     ↓
-SecurityContextHolder(Authentication=alice) trong request thread
+SecurityContextHolder(Authentication=alice) on request thread
     ↓
-SecurityContextRepository lưu vào HttpSession (nếu cấu hình stateful)
+SecurityContextRepository saves to HttpSession (if stateful config)
     ↓
-Request mới mang cùng JSESSIONID/session
+New request carrying same JSESSIONID/session
     ↓
-SecurityContextRepository nạp Alice vào request mới
+SecurityContextRepository loads Alice into the new request
 ```
 
-Vì vậy việc `clearContext()` trong test có tác dụng dọn dữ liệu giả lập ở thread JUnit, nhưng không phải bằng chứng logout đã xóa phiên của người dùng. Để kiểm chứng logout, phải thực hiện **request logout** rồi kiểm tra HTTP session/cookie và khả năng truy cập endpoint bảo vệ.
+Therefore, calling `clearContext()` in a test cleans up mock data on the JUnit thread, but is not proof that logout terminated the user's session. To verify logout, execute a **logout request** and inspect the HTTP session/cookies and protected endpoint access.
 
-**Lưu ý về Spring Security version:** từ các phiên bản hiện đại, cơ chế lưu context có thể sử dụng `SecurityContextHolderFilter` với yêu cầu lưu tường minh trong một số luồng; API filter và repository tùy cấu hình. Đừng tự viết controller gọi `SecurityContextHolder.setContext(...)` rồi mặc định context sẽ được lưu bền qua request mới. Test nên đi qua cơ chế đăng nhập mà ứng dụng thật dùng.
+**Spring Security version note:** in modern versions, context persistence may use `SecurityContextHolderFilter` requiring explicit saving in certain flows; filter and repository APIs vary with configuration. Do not write a controller calling `SecurityContextHolder.setContext(...)` and assume the context automatically persists across new requests. Tests should go through the application's real login mechanism.
 
-## 3. Ứng dụng Servlet mẫu để kiểm tra session isolation
+## 3. Sample Servlet Application for Testing Session Isolation
 
-Ví dụ dùng Java 17+, Spring Boot 3.x, Spring Security 6.x với `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test` và `spring-security-test`. Chúng ta tạo **hai tài khoản thử nghiệm Alice/Bob**, form login, remember-me và một endpoint trả username:
+The example uses Java 17+, Spring Boot 3.x, and Spring Security 6.x with `spring-boot-starter-web`, `spring-boot-starter-security`, `spring-boot-starter-test`, and `spring-security-test`. We set up **two test accounts Alice/Bob**, form login, remember-me, and an endpoint returning the username:
 
 ```java
 import org.springframework.boot.SpringApplication;
@@ -150,11 +150,11 @@ class SessionIsolationController {
 }
 ```
 
-`{noop}` và signing key ở đây **chỉ phục vụ bài thực hành**, không dành cho production. Với ứng dụng thật, phải chọn password encoder an toàn, key bí mật đủ mạnh và lifecycle key phù hợp. Bài test có thể sử dụng form login thực tế của ứng dụng hoặc cấu hình test tương đương; không cần Identity Provider bên ngoài.
+`{noop}` and the signing key here are **strictly for this lab exercise**, never for production. In a real application, use a secure password encoder, a strong secret key, and a proper key lifecycle. Tests can use the application's real form login or an equivalent test configuration; no external Identity Provider is required.
 
-### MockMvc không tự tái sử dụng mọi HTTP session giữa các request
+### MockMvc Does Not Automatically Reuse Every HTTP Session Between Requests
 
-Khi gọi `mockMvc.perform(get(...))` ở hai lần khác nhau, đừng giả định một browser/cookie jar thật đang tự chuyển session của lần trước. Nếu muốn mô phỏng cùng người dùng, hãy **lấy `MockHttpSession` từ request đăng nhập và truyền nó vào request kế tiếp**.
+When calling `mockMvc.perform(get(...))` twice, do not assume a real browser/cookie jar automatically carries over the previous session. To simulate the same user, **capture the `MockHttpSession` from the login request and pass it into the next request**.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -217,22 +217,22 @@ class SessionIsolationMvcTest {
                 .andExpect(status().isOk())
                 .andExpect(content().string("bob"));
 
-        // Không truyền session của Alice/Bob vào request mới.
+        // Do not pass Alice's or Bob's session to the new request.
         mvc.perform(get("/private"))
                 .andExpect(status().is3xxRedirection());
     }
 }
 ```
 
-Test trên kiểm chứng **một phiên cho Alice, một phiên cho Bob** và request độc lập chưa đăng nhập sẽ bị dẫn tới login. Đây là ví dụ quan trọng hơn việc chỉ kiểm tra “đăng nhập thành công” một lần: nó giúp phát hiện code test vô tình dùng chung `MockHttpSession`, cookie hoặc SecurityContext.
+The test above verifies **one session for Alice, one session for Bob**, and that an independent unauthenticated request is redirected to login. This is more valuable than checking "login succeeded" once: it catches test code accidentally sharing a `MockHttpSession`, cookie, or `SecurityContext`.
 
-Trong bài thực hành dùng Spring Session (Redis/JDBC), phải xác nhận session thực sự được quản lý bởi implementation phù hợp, không chỉ nhìn object `MockHttpSession`. Nếu hệ thống dùng session ID/cookie được lưu bên ngoài, các request và bước cleanup phải đi qua tầng đó để kiểm chứng persistence thật.
+In exercises using Spring Session (Redis/JDBC), verify that the session is actually managed by the matching implementation rather than only inspecting the `MockHttpSession` object. If the system uses externally stored session IDs/cookies, requests and cleanup steps must go through that layer to prove real persistence.
 
-## 4. Dọn phiên qua logout và kiểm tra lại trạng thái
+## 4. Cleaning Up Sessions via Logout and Re-Checking State
 
-Sau khi đăng nhập, `POST /logout` của Spring Security mặc định cần CSRF token khi CSRF được bật. Một `LogoutHandler` chuẩn thường làm mất authentication và invalidates HTTP session; đồng thời security context được clear theo cơ chế logout.
+After logging in, Spring Security's default `POST /logout` requires a CSRF token when CSRF is enabled. A standard `LogoutHandler` clears the authentication and invalidates the HTTP session, while clearing the security context per the logout mechanism.
 
-Đặt test sau trong `SessionIsolationMvcTest`:
+Place the following test inside `SessionIsolationMvcTest`:
 
 ```java
 @Test
@@ -250,39 +250,39 @@ void logout_invalidatesSession_andNextAnonymousRequestIsDenied()
                     .with(csrf()))
             .andExpect(status().is3xxRedirection());
 
-    // Spring Security logout mặc định làm session mất hiệu lực.
+    // Default Spring Security logout invalidates the session.
     assertThat(session.isInvalid()).isTrue();
 
-    // Không cố reuse MockHttpSession đã invalidated.
+    // Do not attempt to reuse an invalidated MockHttpSession.
     mvc.perform(get("/private"))
             .andExpect(status().is3xxRedirection());
 }
 ```
 
-**Không gửi lại một `MockHttpSession` đã invalidated** rồi coi mọi exception phát sinh là “logout đã hoạt động đúng”. Sau logout, mô phỏng browser không có phiên hợp lệ (hoặc dùng session/cookie mới), kiểm tra request đến endpoint bảo vệ không còn danh tính.
+**Do not re-send an invalidated `MockHttpSession`** and treat any thrown exception as "logout worked". After logout, simulate a browser with no valid session (or a fresh session/cookie) and verify requests to the protected endpoint no longer carry an identity.
 
-Thay vì gọi trực tiếp:
+Instead of directly calling:
 
 ```java
 SecurityContextHolder.clearContext();
 ```
 
-trong test và kết luận “Alice đã logout”, hãy thực hiện request logout qua filter chain rồi kiểm tra session, response cookie và trạng thái endpoint. `clearContext()` chỉ dọn thread hiện tại, không chạy đầy đủ các `LogoutHandler`.
+in a test and concluding "Alice logged out", perform the logout request through the filter chain and check the session, response cookies, and endpoint status. `clearContext()` only clears the current thread and does not run the full set of `LogoutHandler`s.
 
-### Session repository không luôn là bộ nhớ MockMvc
+### The Session Repository Is Not Always MockMvc Memory
 
-Nếu ứng dụng sử dụng Spring Session:
+If the application uses Spring Session:
 
-- `SessionRepository` có thể lưu session bằng Redis/JDBC và chia sẻ giữa nhiều instance.
-- `HttpSession.invalidate()` qua luồng HTTP đúng có thể kích hoạt thao tác xóa/bất hoạt tại repository.
-- Test nên tạo session thật theo cấu hình, thực hiện logout, rồi truy vấn repository hoặc gửi request có session ID cũ để xác nhận bị từ chối.
-- `@DirtiesContext` chỉ đóng/nạp lại Spring context; nó không phải lệnh đảm bảo Redis/JDBC đã xóa session.
+- `SessionRepository` may store sessions in Redis/JDBC and share them across instances.
+- `HttpSession.invalidate()` via a real HTTP flow triggers deletion/invalidation in the repository.
+- Tests should create a real session per configuration, perform logout, and then query the repository or send a request with the old session ID to confirm rejection.
+- `@DirtiesContext` only closes/reloads the Spring context; it is not an instruction guaranteeing Redis/JDBC deleted the session.
 
-Trong test có dữ liệu thật trong kho dùng chung, phải xóa theo **session ID của chính test**, không xóa toàn bộ sessions của môi trường khác. Tốt nhất dùng một Redis namespace/database hoặc JDBC schema tách riêng cho mỗi suite.
+In tests sharing a real store, delete only by **the test's own session ID**, never wiping all sessions belonging to another environment. Ideally, use a separate Redis namespace/database or JDBC schema per suite.
 
-## 5. `@WithMockUser` và `.with(user(...))` không phải thao tác lưu phiên
+## 5. `@WithMockUser` and `.with(user(...))` Are Not Session-Persistence Operations
 
-Spring Security Test có shortcut tạo Authentication:
+Spring Security Test provides shortcuts to create an `Authentication`:
 
 ```java
 @Test
@@ -294,42 +294,42 @@ void canReadPrivateController() throws Exception {
 }
 ```
 
-`@WithMockUser` tạo context thử nghiệm cho test đang chạy; Spring Security Test listener dọn context đó khi test kết thúc theo lifecycle thông thường. `SecurityMockMvcRequestPostProcessors.user("alice")` cũng cho phép gắn danh tính vào request.
+`@WithMockUser` creates a test context for the running test; the Spring Security Test listener cleans up that context when the test finishes under the normal lifecycle. `SecurityMockMvcRequestPostProcessors.user("alice")` likewise attaches an identity to a request.
 
-Nhưng chúng **không chứng minh** form login đã set session, remember-me cookie đã được phát hay authorized client đã được lưu. Nếu mục tiêu là xác minh login/logout/session persistence, phải chạy đường HTTP thực tế như `POST /login` và `POST /logout`. Dùng `@WithMockUser` khi chỉ cần xác minh quyền hoặc xử lý controller **sau khi đã có danh tính**.
+However, they **do not prove** that form login created a session, a remember-me cookie was issued, or an authorized client was stored. If the goal is verifying login/logout/session persistence, execute real HTTP paths such as `POST /login` and `POST /logout`. Use `@WithMockUser` when you only need to verify permissions or controller handling **after an identity already exists**.
 
-Các nguồn contamination vẫn có thể tồn tại ngoài SecurityContext trên test thread:
+Contamination sources can still exist outside the `SecurityContext` on the test thread:
 
-- Test gọi một service singleton có cache chứa thông tin user.
-- Test tự dùng lại một `MockHttpSession` trong field chia sẻ giữa nhiều method.
-- Test lưu OAuth2 authorized client vào service bean dùng chung Spring test context.
-- Test ghi persistent remember-me token hoặc server session vào database/Redis.
-- Test tự đặt SecurityContext trong executor và không dọn worker thread.
+- A test calls a singleton service holding a cache of user info.
+- A test reuses a `MockHttpSession` in a shared field across multiple methods.
+- A test stores an OAuth2 authorized client in a service bean shared across the Spring test context.
+- A test writes a persistent remember-me token or server session to a database/Redis.
+- A test sets a `SecurityContext` inside an executor without cleaning up the worker thread.
 
-Không kỳ vọng `@AfterEach SecurityContextHolder.clearContext()` giải quyết tất cả các trường hợp này. Nó chỉ là một phần của vệ sinh test, còn dữ liệu có persistence phải có teardown đúng tầng.
+Do not expect `@AfterEach SecurityContextHolder.clearContext()` to fix all of these cases. It is only one part of test hygiene; persisted data requires teardown at the appropriate layer.
 
-## 6. Authorized client là trạng thái riêng của OAuth2 Client
+## 6. Authorized Clients Are Separate State in OAuth2 Client
 
-Sau OAuth2/OIDC Login hoặc một OAuth2 grant khác, Spring Security có thể lưu một `OAuth2AuthorizedClient` để ứng dụng sử dụng access token/refresh token khi gọi API khác. Một authorized client thường gắn với:
+After OAuth2/OIDC Login or another OAuth2 grant, Spring Security may save an `OAuth2AuthorizedClient` so the application can use access/refresh tokens when calling downstream APIs. An authorized client is typically keyed by:
 
-- `ClientRegistration.getRegistrationId()`: ví dụ `billing` hay `login-provider`.
-- `principalName`: ví dụ `alice` hoặc tên client kỹ thuật.
-- `OAuth2AccessToken` và tùy grant có thể có `OAuth2RefreshToken`.
+- `ClientRegistration.getRegistrationId()`: e.g., `billing` or `login-provider`.
+- `principalName`: e.g., `alice` or a technical client name.
+- `OAuth2AccessToken` and, depending on the grant, optionally an `OAuth2RefreshToken`.
 
-Đối tượng đó **không đồng nhất** với `Authentication` của HTTP session. Một hệ thống có thể đã hủy session browser nhưng authorized client vẫn tồn tại trong `OAuth2AuthorizedClientService` được lưu bằng database hoặc in-memory store của application context.
+That object is **not identical** to the HTTP session's `Authentication`. A system may have terminated the browser session while the authorized client still lives in an `OAuth2AuthorizedClientService` backed by a database or application-context in-memory store.
 
-Hai API quan trọng trên Servlet:
+Two key Servlet APIs:
 
-| API | Khi nào dùng? | Phương thức dọn |
+| API | When Used? | Cleanup Method |
 | --- | --- | --- |
-| `OAuth2AuthorizedClientService` | Lưu/tra cứu theo client registration và principal, có thể in-memory/JDBC | `removeAuthorizedClient(registrationId, principalName)` |
-| `OAuth2AuthorizedClientRepository` | Gắn authorized client với request/response, có thể dựa vào session hoặc service tùy Authentication | `removeAuthorizedClient(registrationId, authentication, request, response)` |
+| `OAuth2AuthorizedClientService` | Saves/looks up by client registration and principal, e.g., in-memory/JDBC | `removeAuthorizedClient(registrationId, principalName)` |
+| `OAuth2AuthorizedClientRepository` | Associates authorized client with request/response, via session or service depending on `Authentication` | `removeAuthorizedClient(registrationId, authentication, request, response)` |
 
-Một cấu hình phổ biến dùng `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`: với người dùng đã xác thực, nó có thể delegate sang `OAuth2AuthorizedClientService`; còn với anonymous user, nó có thể dùng repository theo session. Vì vậy trước khi cleanup, cần biết **bean/repository mà code thực sự đã sử dụng** và cách lưu ứng với principal đó.
+A common setup uses `AuthenticatedPrincipalOAuth2AuthorizedClientRepository`: for authenticated users it delegates to `OAuth2AuthorizedClientService`, while for anonymous users it can use a session-backed repository. Thus before cleaning up, determine **which bean/repository the code actually used** and how it stores data for that principal.
 
-### Test tự chứa cho `InMemoryOAuth2AuthorizedClientService`
+### Self-Contained Test for `InMemoryOAuth2AuthorizedClientService`
 
-Ví dụ dưới đây không cần IdP hoặc network. Nó dùng token giá trị giả và cho thấy **xóa client của Alice không được xóa client của Bob**.
+The example below requires no IdP or network. It uses dummy token values and shows that **removing Alice's client must not remove Bob's client**.
 
 ```java
 import java.time.Instant;
@@ -401,7 +401,7 @@ class AuthorizedClientIsolationTest {
         assertThat(service.loadAuthorizedClient("billing", "bob"))
                 .isNotNull();
 
-        // Dọn đúng một cặp (registrationId, principalName).
+        // Remove only the exact (registrationId, principalName) pair.
         service.removeAuthorizedClient("billing", "alice");
 
         assertThat(service.loadAuthorizedClient("billing", "alice"))
@@ -412,13 +412,13 @@ class AuthorizedClientIsolationTest {
 }
 ```
 
-Test dùng service **tạo mới trong chính test method**, nên không ảnh hưởng một service singleton đang dùng bởi các test khác. Trong bài test tích hợp với bean thực tế, service có thể là shared Spring singleton hoặc JDBC-backed; khi ấy cần dọn các cặp registration/principal mà test đã ghi ở `@AfterEach` hoặc dùng data fixture riêng.
+This test uses a service **newly created inside the test method**, so it cannot affect a singleton service used by other tests. In integration tests with real beans, the service may be a shared Spring singleton or JDBC-backed; in that case remove the registration/principal pairs written by the test in `@AfterEach` or use isolated data fixtures.
 
-**Quan trọng:** `ClientRegistration` ở ví dụ có grant `client_credentials` nhưng authorized client được gắn với hai tên principal giả để minh họa khóa lưu trong service. Đây là bài test **persistence semantics** của `OAuth2AuthorizedClientService`, không phải mô phỏng authorization grant tới token endpoint thực. Trong ứng dụng production, client-credentials grant thường dùng một principal kỹ thuật nhất quán với policy của `OAuth2AuthorizedClientManager`.
+**Important:** `ClientRegistration` in the example uses `client_credentials` grant, yet the authorized client is stored under two mock principal names to illustrate the service's storage key. This tests the **persistence semantics** of `OAuth2AuthorizedClientService`, not an authorization grant against a real token endpoint. In production apps, the client-credentials grant normally uses a technical principal consistent with the `OAuth2AuthorizedClientManager` policy.
 
-### Cleanup khi controller dùng repository theo request
+### Cleanup When the Controller Uses the Request-Scoped Repository
 
-Nếu ứng dụng lấy authorized client bằng `@RegisteredOAuth2AuthorizedClient` và repository theo HTTP request, API xóa có signature:
+If the app obtains the authorized client via `@RegisteredOAuth2AuthorizedClient` and the HTTP-request-scoped repository, the removal API has this signature:
 
 ```java
 authorizedClientRepository.removeAuthorizedClient(
@@ -428,55 +428,55 @@ authorizedClientRepository.removeAuthorizedClient(
         httpServletResponse);
 ```
 
-Đây là ví dụ ở **mã ứng dụng hoặc mã test đã có đủ request/response thực**. Việc cleanup phải diễn ra với đúng Authentication và session/repository đang được dùng. Gọi `service.removeAuthorizedClient("billing","alice")` sẽ không xóa một bản ghi chỉ nằm trong `HttpSessionOAuth2AuthorizedClientRepository` nếu repository không delegate sang service.
+This applies to **application code or tests holding a real request/response**. Cleanup must happen against the exact `Authentication` and active session/repository. Calling `service.removeAuthorizedClient("billing", "alice")` will not delete a record stored only in `HttpSessionOAuth2AuthorizedClientRepository` if the repository does not delegate to the service.
 
-Ngược lại, nếu authorized client được lưu trong `JdbcOAuth2AuthorizedClientService`, chỉ invalidating HTTP session có thể không xóa row của authorized client. Test cần kiểm tra việc xóa theo cặp registration/principal trong **database test riêng**, chứ không dựa vào kết quả của request logout để suy ra database đã sạch.
+Conversely, if the authorized client is stored in `JdbcOAuth2AuthorizedClientService`, invalidating the HTTP session alone may not delete the authorized client row. Tests must verify deletion by registration/principal pair in an **isolated test database**, rather than inferring database cleanliness from a logout request response.
 
-## 7. Authorization request tạm thời khác authorized client đã được cấp token
+## 7. Pending Authorization Requests Differ from Token-Holding Authorized Clients
 
-Trong OAuth2/OIDC Login, có một trạng thái khác dễ bị bỏ sót: **authorization request đang chờ callback**. Spring Security thường lưu `OAuth2AuthorizationRequest` cùng `state` trong `HttpSessionOAuth2AuthorizationRequestRepository` hoặc một repository tùy biến.
+In OAuth2/OIDC Login, another easily overlooked state is the **authorization request awaiting callback**. Spring Security typically stores the `OAuth2AuthorizationRequest` along with `state` in `HttpSessionOAuth2AuthorizationRequestRepository` or a custom repository.
 
 ```text
 GET /oauth2/authorization/demo
-  → lưu authorization request có state vào session
-  → redirect đến IdP
+  → saves authorization request with state into session
+  → redirects to IdP
 
 GET /login/oauth2/code/demo?code=...&state=...
-  → tìm authorization request ban đầu theo session/state
-  → trao đổi code với token endpoint
-  → sau thành công tạo Authentication + OAuth2AuthorizedClient
+  → looks up original authorization request by session/state
+  → exchanges code with token endpoint
+  → on success creates Authentication + OAuth2AuthorizedClient
 ```
 
-**Authorization request đang chờ** và **OAuth2AuthorizedClient có token** là hai loại dữ liệu khác nhau, có lifecycle và API xóa khác nhau. Với test:
+A **pending authorization request** and a **token-holding `OAuth2AuthorizedClient`** are two distinct data types with different lifecycles and removal APIs. For tests:
 
-- Mỗi kịch bản login nên bắt đầu từ session/cookie riêng, lấy `state` mới từ redirect thật.
-- Callback không được dùng state và session của người dùng khác.
-- Sau callback thành công hoặc lỗi, test nên kiểm tra request state không thể bị tái sử dụng ngoài ý định.
-- Nếu test chủ động abort luồng giữa chừng, hãy invalidating session hoặc dùng API cleanup của `OAuth2AuthorizationRequestRepository` phù hợp.
-- Không hardcode một giá trị `state` chung cho toàn suite; việc đó làm test dễ phụ thuộc thứ tự.
+- Each login scenario should start with its own session/cookie and capture the fresh `state` from the real redirect.
+- A callback must never use another user's state and session.
+- After a successful or failed callback, verify the request state cannot be unintentionally replayed.
+- If a test deliberately aborts the flow mid-way, invalidate the session or call the matching `OAuth2AuthorizationRequestRepository` cleanup API.
+- Never hardcode a single shared `state` across the suite; doing so introduces order dependencies.
 
-Đối với `oauth2Login()`, `oidcLogin()` và `oauth2Client()` trong `spring-security-test`, các post-processor có thể tạo authentication/authorized client giả lập **không cần redirect/callback thật**. Chúng thích hợp test quyền hoặc controller sau login, nhưng không nên dùng để tuyên bố đã kiểm chứng request state được xóa đúng sau OAuth2 code flow.
+For `oauth2Login()`, `oidcLogin()`, and `oauth2Client()` in `spring-security-test`, the post-processors create mock authentication/authorized clients **without real redirects or callbacks**. They suit testing post-login permissions or controllers, but must not be used to claim authorization request state is properly cleaned after an OAuth2 code flow.
 
-## 8. Remember-me: cookie phía client và token phía server
+## 8. Remember-Me: Client-Side Cookies vs. Server-Side Tokens
 
-Remember-me bổ sung khả năng nhận diện người dùng khi HTTP session thông thường đã mất. Hai kiểu phổ biến của Spring Security Servlet có mức độ cleanup khác nhau.
+Remember-me adds user recognition after the normal HTTP session expires. Spring Security Servlet's two common styles have different cleanup characteristics.
 
-### 8.1. Token-based remember-me
+### 8.1. Token-Based Remember-Me
 
-`TokenBasedRememberMeServices` lưu thông tin xác thực remember-me trong một cookie đã được bảo vệ bằng chữ ký/khóa theo thuật toán và cấu hình cụ thể. Nó không cần một bảng persistent token riêng.
+`TokenBasedRememberMeServices` stores remember-me authentication details in a cookie protected by a signature/key using a specific algorithm and configuration. It does not require a separate persistent token table.
 
-Khi logout, hệ thống thường **gửi cookie hết hạn** để trình duyệt xóa remember-me cookie. Nhưng một bản sao của cookie token-based cũ có thể vẫn hợp lệ cho đến lúc hết hạn hoặc các yếu tố xác minh bị thay đổi (ví dụ password/key). Chỉ “xóa cookie ở browser” **không đồng nghĩa đã thu hồi mọi bản sao bị đánh cắp**.
+On logout, the system normally **sends an expired cookie** so the browser deletes the remember-me cookie. However, a copy of an old token-based cookie remains valid until its expiration or until verification inputs (such as password/key) change. Simply "deleting the cookie in the browser" **does not revoke stolen copies**.
 
-Các phép thử nên phân biệt:
+Tests should distinguish:
 
-1. Login có chọn remember-me có phát cookie hay không.
-2. Request mới không mang session nhưng **mang cookie remember-me** có tự xác thực hay không.
-3. Logout có gửi chỉ thị xóa cookie hay không.
-4. Nếu yêu cầu nghiệp vụ bắt buộc thu hồi cookie đã bị sao chép ngay, token-based remember-me có đáp ứng được không; có cần cơ chế lưu token server-side hoặc thay đổi thiết kế?
+1. Does logging in with remember-me selected issue the cookie?
+2. Does a new request without a session but **carrying the remember-me cookie** automatically authenticate?
+3. Does logout send a cookie-deletion directive?
+4. If business rules require immediate revocation of copied cookies, can token-based remember-me satisfy it, or is server-side token storage or a design change required?
 
-### Test remember-me cookie bằng MockMvc
+### Testing the Remember-Me Cookie with MockMvc
 
-Sử dụng ứng dụng mẫu ở mục 3, trong đó cấu hình `rememberMe(...)` dùng cơ chế token-based. Đặt ví dụ sau trong một lớp `@SpringBootTest`/`@AutoConfigureMockMvc` có `MockMvc mvc`:
+Using the sample app from section 3, where `rememberMe(...)` uses the token-based mechanism, place the following example inside a `@SpringBootTest`/`@AutoConfigureMockMvc` class with `MockMvc mvc`:
 
 ```java
 import java.util.Arrays;
@@ -515,16 +515,16 @@ void rememberMeCookieRestoresUserWithoutOldSession()
 
     assertThat(rememberCookie.getValue()).isNotBlank();
 
-    // Mô phỏng browser quay lại không mang JSESSIONID cũ.
+    // Simulate returning browser without the old JSESSIONID.
     mvc.perform(get("/private").cookie(rememberCookie))
             .andExpect(status().isOk())
             .andExpect(content().string("alice"));
 }
 ```
 
-Trong snippet, `@Test` được đặt **bên trong test class** có `MockMvc mvc` được inject; các import được tách ra để người học dễ ghép vào test. `MockMvc` không tự mô phỏng toàn bộ cookie jar của trình duyệt giữa các `perform(...)`: test phải chủ động truyền `.cookie(rememberCookie)` cho request mới.
+In this snippet, `@Test` resides **inside a test class** with `MockMvc mvc` injected; imports are listed separately for easy integration into tests. `MockMvc` does not automatically simulate a full browser cookie jar between `perform(...)` calls: the test must explicitly pass `.cookie(rememberCookie)` on the new request.
 
-Để kiểm tra logout gửi chỉ thị xóa cookie, dùng session đã đăng nhập và remember-me cookie:
+To test that logout emits the cookie deletion directive, pass the logged-in session and remember-me cookie:
 
 ```java
 MvcResult logout = mvc.perform(post("/logout")
@@ -543,11 +543,11 @@ Cookie deleted = Arrays.stream(
 assertThat(deleted.getMaxAge()).isZero();
 ```
 
-Đoạn thứ hai giả định test đã lưu `sessionOfLoggedInUser` và `rememberCookie` từ chính **một lần đăng nhập có chọn remember-me**, không lấy cookie/session từ hai user khác nhau. Khi ứng dụng cấu hình tên cookie, path, secure flag hay logout handlers tùy biến, assertion cần theo đúng tên/cấu hình thực tế. Với `TokenBasedRememberMeServices`, **không viết test “đã logout nên bản sao cookie cũ chắc chắn không còn dùng được” như một giả định bảo mật**.
+The second snippet assumes the test captured `sessionOfLoggedInUser` and `rememberCookie` from **a single remember-me login**, not mixing cookies/sessions from two different users. When the app customizes cookie names, paths, secure flags, or logout handlers, update assertions to match the real config. With `TokenBasedRememberMeServices`, **never write a test asserting "after logout, an old copy of the cookie is guaranteed unusable" as a security assumption**.
 
-### 8.2. Persistent remember-me
+### 8.2. Persistent Remember-Me
 
-`PersistentTokenBasedRememberMeServices` dùng `PersistentTokenRepository` để lưu một chuỗi (series) và token phía server. Một implementation JDBC thường lưu vào bảng `persistent_logins` (schema phải được khởi tạo ở database test).
+`PersistentTokenBasedRememberMeServices` uses `PersistentTokenRepository` to store a series and token on the server side. A JDBC implementation typically writes to the `persistent_logins` table (the schema must be initialized in the test database).
 
 ```text
 Browser: remember-me cookie (series, token)
@@ -563,50 +563,50 @@ PersistentTokenRepository
     removeUserTokens(username)
 ```
 
-Vì có trạng thái phía server, hệ thống có thể **thu hồi các persistent remember-me tokens của một username** qua `removeUserTokens(username)`. Điều này khác với việc chỉ yêu cầu browser xóa cookie. Khi test, cần kiểm chứng cookie đã phát và trạng thái repository tương ứng.
+Because state lives on the server, the system can **revoke a username's persistent remember-me tokens** via `removeUserTokens(username)`. This differs from merely asking the browser to delete a cookie. When testing, verify both the issued cookie and the corresponding repository state.
 
-Để không phụ thuộc database thật trong unit test, có thể mock `PersistentTokenRepository` để verify một service có gọi cleanup hay không. Nhưng một Mockito `verify(...)` **không chứng minh row đã bị xóa**; muốn kiểm tra persistence, dùng repository thật trên database test riêng.
+To avoid needing a real database in unit tests, you can mock `PersistentTokenRepository` to verify whether a service calls cleanup. However, a Mockito `verify(...)` **does not prove rows were actually deleted**; to test persistence, run the real repository against an isolated test database.
 
-Ví dụ về thao tác cleanup có chủ đích:
+Example of intentional cleanup:
 
 ```java
-// Trong một test đã có bean PersistentTokenRepository thực:
+// Inside a test with a real PersistentTokenRepository bean:
 tokenRepository.removeUserTokens("alice-test-123");
 ```
 
-Lệnh này xóa **các token của username được chỉ định** trong implementation phù hợp. Nếu cùng một username được dùng chung bởi nhiều test chạy song song, cleanup của test này có thể phá test kia. Tốt nhất dùng username test duy nhất hoặc tách database/schema.
+This command deletes **tokens belonging to the specified username** in the matching implementation. If the same username is shared across parallel tests, one test's cleanup can break another. Prefer unique test usernames or isolated databases/schemas.
 
-Đối với persistent remember-me, logout tiêu chuẩn có thể phối hợp xóa cookie và repository tokens thông qua remember-me services được cấu hình. Hãy test cả hai hiệu ứng với handler/repository của chính ứng dụng, không mặc định chỉ nhìn response cookie là đủ chứng minh server-side revocation.
+For persistent remember-me, standard logout can coordinate deleting both the cookie and repository tokens through the configured remember-me services. Test both effects against the app's own handler/repository rather than assuming checking the response cookie proves server-side revocation.
 
-### Remember-me không tương đương phiên hoặc OAuth2 refresh token
+### Remember-Me Is Not Equivalent to a Session or an OAuth2 Refresh Token
 
-| Dữ liệu | Chức năng | Cleanup kiểm chứng |
+| Data | Function | Verification Cleanup |
 | --- | --- | --- |
-| `JSESSIONID` / server session | Giữ trạng thái phiên HTTP | Session invalidated và request mới không còn xác thực |
-| Remember-me cookie | Giúp khôi phục Authentication khi thiếu session | Cookie phát/xóa đúng; thử request không session với cookie |
-| Persistent remember-me token | Cho phép kiểm tra/thu hồi remember-me phía server | Kiểm tra repository và hành vi sau xóa |
-| OAuth2 access token / refresh token trong authorized client | Dùng để truy cập hệ thống OAuth2 khác | Xóa/thu hồi client theo registration và principal, kiểm tra manager/repository |
+| `JSESSIONID` / server session | Maintains HTTP session state | Session invalidated and new requests are no longer authenticated |
+| Remember-me cookie | Restores Authentication when session is absent | Cookie issued/deleted properly; test sessionless request with cookie |
+| Persistent remember-me token | Enables server-side inspection/revocation of remember-me | Inspect repository and post-deletion behavior |
+| OAuth2 access / refresh token in authorized client | Used to access downstream OAuth2 systems | Remove/revoke client by registration and principal; verify manager/repository |
 
-Xóa remember-me token không mặc nhiên xóa authorized client; xóa authorized client không mặc nhiên hủy HTTP session. Ngay cả khi cùng một giao diện có nút logout, test phải xác minh **các lớp dữ liệu được yêu cầu phải xóa** theo hợp đồng sản phẩm.
+Deleting a remember-me token does not automatically remove an authorized client; removing an authorized client does not automatically invalidate an HTTP session. Even when a single UI button triggers logout, tests must verify **every data layer required to be cleared** per the product contract.
 
-## 9. Đặt cleanup ở đâu trong vòng đời test?
+## 9. Where Should Cleanup Live in the Test Lifecycle?
 
-Không có một “best practice” duy nhất cho mọi loại dữ liệu. Chọn theo việc test đang kiểm chứng và nơi lưu dữ liệu:
+There is no single "best practice" for every data type. Choose based on what the test verifies and where state is stored:
 
-| Chiến lược | Phạm vi phù hợp | Giới hạn |
+| Strategy | Appropriate Scope | Limitations |
 | --- | --- | --- |
-| Biến `MockHttpSession` cục bộ từng test | Session của MockMvc | Không dọn persistent session database/Redis |
-| `@AfterEach` xóa client theo (registrationId, principalName) | In-memory/JDBC `OAuth2AuthorizedClientService` | Không dọn repository theo session nếu dữ liệu ở nơi khác |
-| `@AfterEach` xóa remember-me tokens theo username test duy nhất | `PersistentTokenRepository` | Không xóa cookie đã nằm ngoài browser test |
-| `SecurityContextHolder.clearContext()` | Thread test hiện tại | Không hủy session/cookie/token database |
-| `@Transactional` rollback | Dữ liệu DB nằm trong transaction của test | Không bao phủ cookies, in-memory stores, Redis; không chắc bao phủ transaction ở thread/process khác |
-| `@Sql` hoặc test fixture cleanup | Bảng dữ liệu của database test | Cần script/SQL scoped, tránh xóa dữ liệu ngoài test |
-| `@DirtiesContext` | Spring application context/cache và singleton bean state | Tốn thời gian; không tự xóa DB, Redis, cookie hoặc dữ liệu bên ngoài |
-| Testcontainers/isolated external store | Cô lập DB/Redis cho suite hoặc test | Tốn tài nguyên; vẫn cần vòng đời và namespace hợp lý |
+| Test-local `MockHttpSession` variable | MockMvc sessions | Does not clear persistent database/Redis sessions |
+| `@AfterEach` deleting client by `(registrationId, principalName)` | In-memory/JDBC `OAuth2AuthorizedClientService` | Does not clear session-scoped repository if data lives elsewhere |
+| `@AfterEach` deleting remember-me tokens by unique test username | `PersistentTokenRepository` | Does not delete cookies held outside the browser test |
+| `SecurityContextHolder.clearContext()` | Current test thread | Does not invalidate sessions, cookies, or DB tokens |
+| `@Transactional` rollback | DB data within the test's transaction | Does not cover cookies, in-memory stores, Redis, or transactions on other threads/processes |
+| `@Sql` or test fixture cleanup | Test database tables | Requires scoped SQL/scripts to avoid deleting unrelated data |
+| `@DirtiesContext` | Spring application context/cache and singleton bean state | Slow; does not clear external DB, Redis, cookies, or outside data |
+| Testcontainers / isolated external store | DB/Redis isolation per suite or test | Resource-heavy; still needs proper lifecycle and namespaces |
 
-### Mẫu cleanup theo ID cụ thể
+### Targeted Cleanup Pattern by Explicit ID
 
-Khi một bài test tích hợp lưu authorized client `billing` của tài khoản thử nghiệm, chỉ xóa đúng cặp đó:
+When an integration test saves a `billing` authorized client for a test account, delete only that exact pair:
 
 ```java
 import org.junit.jupiter.api.AfterEach;
@@ -634,63 +634,63 @@ class SecurityDataCleanupTest {
 }
 ```
 
-Đây là **mẫu teardown cần ghép vào test context đã có hai bean tương ứng**; không phải mọi ứng dụng đều cấu hình persistent remember-me hoặc OAuth2 Client. Chỉ inject bean đang tồn tại trong ứng dụng test, và chỉ xóa dữ liệu mà test có quyền sở hữu. Trong suite chạy song song, `TEST_USER` nên là username riêng của từng ca hoặc namespace riêng, không cố định chung cho toàn suite.
+This is a **teardown pattern for a test context that has both beans**; not every app configures persistent remember-me or OAuth2 Client. Inject only beans that exist in the test app, and delete only data the test owns. In a parallel suite, `TEST_USER` should be unique per test case or namespaced, not fixed globally across the suite.
 
-**Đừng dùng `@BeforeEach repository.deleteAll()` trên một data source có thể chứa dữ liệu của test khác hoặc người dùng thật.** Một cleanup theo `registrationId`/`principalName`, username, session ID hoặc test-specific tenant rõ ràng vừa dễ kiểm tra vừa an toàn hơn.
+**Never run `@BeforeEach repository.deleteAll()` against a datasource that may hold other tests' or real users' data.** Cleanup scoped by `registrationId`/`principalName`, username, session ID, or test-specific tenant is both easier to verify and safer.
 
-### Vì sao `@Transactional` không luôn đủ?
+### Why Is `@Transactional` Not Always Enough?
 
-Nếu một repository JDBC thao tác cùng transaction do test thread mở, test framework có thể rollback sau khi method hoàn thành. Nhưng:
+If a JDBC repository operates inside the transaction opened by the test thread, the test framework can roll it back after the method completes. However:
 
-- HTTP qua embedded server ở test tích hợp thực có thể chạy transaction khác với test method.
-- Task async/`@Async` có thể thực thi trên thread riêng, không tự tham gia transaction của test.
-- Redis, remember-me cookie và in-memory authorized client không thuộc database transaction đó.
-- Một code path có `REQUIRES_NEW`, event listener hoặc external service có thể commit riêng.
+- HTTP requests to an embedded server in real integration tests may run in a different transaction from the test method.
+- Async/`@Async` tasks execute on separate threads and do not join the test transaction automatically.
+- Redis, remember-me cookies, and in-memory authorized clients are outside that database transaction.
+- Code paths with `REQUIRES_NEW`, event listeners, or external services can commit independently.
 
-Vì vậy khi muốn chứng minh **dữ liệu đã được dọn thật**, nên query lại repository sau cleanup, bằng một transaction/ngữ cảnh phù hợp với dữ liệu đang kiểm tra, thay vì chỉ tin annotation trên class test.
+Therefore, when proving **data was genuinely cleaned**, re-query the repository after cleanup using a transaction/context appropriate to that data rather than trusting an annotation on the test class.
 
-## 10. Kiểm thử cô lập khi Spring test context được cache và test chạy song song
+## 10. Testing Isolation with Cached Spring Test Contexts and Parallel Execution
 
-`@SpringBootTest` thường tái sử dụng application context giữa các test có cấu hình tương thích. Điều này giúp suite nhanh hơn, nhưng các singleton bean lưu state trong bộ nhớ như `InMemoryOAuth2AuthorizedClientService` hoặc một cache custom có thể giữ dữ liệu giữa test methods.
+`@SpringBootTest` commonly reuses the application context across tests with compatible configurations. This speeds up the suite, but singleton beans holding in-memory state—such as `InMemoryOAuth2AuthorizedClientService` or a custom cache—can retain data between test methods.
 
-Một số nguyên tắc:
+Key principles:
 
-1. **Dùng unique fixture ID:** `alice-case-01`, `alice-case-02`; tránh dùng cùng user khi các ca đồng thời ghi/xóa persistent remember-me tokens.
-2. **Không đặt `MockHttpSession`/cookie vào static mutable field** dùng chung cả suite.
-3. **Không dùng shared mock client repository mà không reset/cleanup**, nếu trước đó test đã lưu token vào bean thật hoặc mock có state.
-4. **Nếu cần `@DirtiesContext`**, đặt đúng nơi bắt buộc thay application context, không dùng nó làm giải pháp thay cho database cleanup.
-5. **Nếu chạy song song**, tránh các test vừa đọc vừa xóa cùng một user/registration/session. Có thể tách dữ liệu hoặc chạy tuần tự nhóm dùng chung store.
-6. **Bắt đầu và kết thúc mỗi test với trạng thái định nghĩa rõ**, chẳng hạn “không có session/cookie”, “authorized client billing/Alice không tồn tại”.
-7. **Không khẳng định logout thành công chỉ từ HTTP 302**; cần xác minh session, cookie và repository theo yêu cầu.
+1. **Use unique fixture IDs:** `alice-case-01`, `alice-case-02`; avoid sharing one user when concurrent cases write/delete persistent remember-me tokens.
+2. **Never put `MockHttpSession`/cookies in static mutable fields** shared across the suite.
+3. **Never reuse a shared client repository without reset/cleanup** if an earlier test wrote tokens to a real bean or stateful mock.
+4. **If `@DirtiesContext` is needed**, apply it only where the application context truly must be replaced—never as a substitute for database cleanup.
+5. **When running in parallel**, avoid tests concurrently reading and deleting the same user/registration/session. Isolate data or run store-sharing groups sequentially.
+6. **Start and end every test in a well-defined state**, such as "no session/cookie" and "authorized client billing/Alice does not exist".
+7. **Never declare logout successful from HTTP 302 alone**; inspect sessions, cookies, and repositories as required.
 
-### Ma trận xác định nguyên nhân test bị ảnh hưởng lẫn nhau
+### Matrix for Diagnosing Cross-Test Interference
 
-| Hiện tượng | Nguyên nhân thường gặp | Bằng chứng nên thu thập |
+| Symptom | Common Cause | Evidence to Collect |
 | --- | --- | --- |
-| Bob nhìn thấy username Alice | Tái sử dụng `MockHttpSession` hoặc context cũ | So sánh session IDs, Authentication trong hai requests |
-| Request không session vẫn authenticated | Remember-me cookie được gửi lại | Xem cookie của request và loại Authentication |
-| OAuth2 API dùng token của test trước | Authorized client chưa được xóa hoặc key principal trùng | Tra `loadAuthorizedClient(registrationId, principalName)` trước/sau |
-| Logout xong nhưng authorized client còn | Chỉ invalidating session, service lưu token độc lập | Kiểm tra storage thực và logout cleanup policy |
-| Persistent remember-me tự động login sau logout | Token server-side chưa được revoke hoặc cookie cũ được gửi | Kiểm tra `PersistentTokenRepository` và cookie |
-| Suite chạy một mình PASS, song song FAIL | Shared test fixture/ID, in-memory singleton, race cleanup | Chạy riêng hai ca với unique user/store và so sánh |
-| `@DirtiesContext` vẫn thấy dữ liệu cũ | Store nằm ở DB/Redis ngoài context | Query store ngoài sau khi context được nạp lại |
+| Bob sees Alice's username | Reused `MockHttpSession` or stale context | Compare session IDs and `Authentication` across both requests |
+| Sessionless request is still authenticated | Remember-me cookie was re-sent | Inspect request cookies and `Authentication` type |
+| OAuth2 API uses previous test's token | Authorized client wasn't deleted or principal key collided | Call `loadAuthorizedClient(registrationId, principalName)` before/after |
+| Authorized client remains after logout | Only session was invalidated; service stores tokens independently | Check actual storage and logout cleanup policy |
+| Persistent remember-me auto-logs in after logout | Server-side token wasn't revoked or old cookie was sent | Check `PersistentTokenRepository` and cookies |
+| Suite passes sequentially, fails in parallel | Shared fixture/ID, in-memory singleton, cleanup race | Run the two cases with unique users/stores and compare |
+| `@DirtiesContext` still sees stale data | Store lives in external DB/Redis outside context | Query external store after context reload |
 
-## 11. WebFlux và Reactive OAuth2 client: phạm vi dọn khác Servlet
+## 11. WebFlux and Reactive OAuth2 Client: Different Cleanup Scope from Servlet
 
-Ứng dụng Reactive dùng `WebTestClient`, `WebSession` và `ServerSecurityContextRepository`, không dùng `MockHttpSession`/`HttpSessionSecurityContextRepository` của Servlet. Một implementation phổ biến cho security context của phiên WebFlux là `WebSessionServerSecurityContextRepository`.
+Reactive applications use `WebTestClient`, `WebSession`, and `ServerSecurityContextRepository` instead of Servlet's `MockHttpSession`/`HttpSessionSecurityContextRepository`. A common WebFlux session security context implementation is `WebSessionServerSecurityContextRepository`.
 
-Với Reactive OAuth2 Client, các API là:
+For Reactive OAuth2 Client, the APIs are:
 
-- `ReactiveOAuth2AuthorizedClientService`, phương thức `removeAuthorizedClient(registrationId, principalName)` trả `Mono<Void>`.
-- `ServerOAuth2AuthorizedClientRepository`, xóa theo registration/authentication/`ServerWebExchange`.
-- `WebSessionServerOAuth2AuthorizedClientRepository` khi lưu trạng thái client trong WebSession.
-- `AuthenticatedPrincipalServerOAuth2AuthorizedClientRepository` khi ủy nhiệm dữ liệu user đã đăng nhập cho reactive service, có thể dùng session repository cho anonymous.
+- `ReactiveOAuth2AuthorizedClientService`, whose `removeAuthorizedClient(registrationId, principalName)` returns `Mono<Void>`.
+- `ServerOAuth2AuthorizedClientRepository`, deleting by registration/authentication/`ServerWebExchange`.
+- `WebSessionServerOAuth2AuthorizedClientRepository` when storing client state in `WebSession`.
+- `AuthenticatedPrincipalServerOAuth2AuthorizedClientRepository` delegating authenticated user data to the reactive service, potentially using a session repository for anonymous users.
 
-Một test chỉ gọi `mockOAuth2Login()`/`mockOidcLogin()` của `spring-security-test` mô phỏng authentication/authorized client cho request. Nó **không chứng minh** session hoặc database đã lưu một OAuth2 client thật qua redirect và token exchange.
+A test calling only `spring-security-test`'s `mockOAuth2Login()`/`mockOidcLogin()` simulates authentication/authorized clients for the request. It **does not prove** the session or database stored a real OAuth2 client via redirect and token exchange.
 
-### Ví dụ cleanup `ReactiveOAuth2AuthorizedClientService`
+### Example Cleaning Up `ReactiveOAuth2AuthorizedClientService`
 
-Với một service Reactive đã được inject trong Spring test context:
+With a Reactive service injected from the Spring test context:
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -705,7 +705,7 @@ class ReactiveAuthorizedClientCleanupTest {
 
     @Test
     void removeClientForOnePrincipal() {
-        // Giả định setup đã lưu billing + alice-reactive-001.
+        // Assumes setup saved billing + alice-reactive-001.
         StepVerifier.create(
                 clients.removeAuthorizedClient(
                         "billing", "alice-reactive-001"))
@@ -714,79 +714,79 @@ class ReactiveAuthorizedClientCleanupTest {
         StepVerifier.create(
                 clients.loadAuthorizedClient(
                         "billing", "alice-reactive-001"))
-                .verifyComplete(); // Kỳ vọng Mono.empty().
+                .verifyComplete(); // Expects Mono.empty().
     }
 }
 ```
 
-Ví dụ này chỉ minh họa bước cleanup/verification; muốn thành một test đầy đủ, phải tạo authorized client thử nghiệm trước rồi lưu bằng `saveAuthorizedClient(...)` trong chính test hoặc fixture, tốt nhất dùng principal ID riêng. Cũng cần chạy dưới test configuration có bean `ReactiveOAuth2AuthorizedClientService` thực.
+This example only illustrates the cleanup/verification step; to turn it into a complete test, first create a test authorized client and save it via `saveAuthorizedClient(...)` inside the test or fixture, ideally with a unique principal ID. It also requires a test configuration providing a real `ReactiveOAuth2AuthorizedClientService` bean.
 
-Với `ServerOAuth2AuthorizedClientRepository` dựa trên WebSession, gọi service removal có thể **không đụng đến** dữ liệu nằm trong session. Cần làm việc với `ServerWebExchange` hoặc lifecycle WebSession đúng cấu hình. Nếu dùng Redis-backed WebSession, cleanup phải chứng minh session bị xóa hoặc hết hiệu lực thực sự.
+With a `WebSession`-backed `ServerOAuth2AuthorizedClientRepository`, calling service removal may **not touch** data stored in the session. Work through `ServerWebExchange` or the configured `WebSession` lifecycle. When using Redis-backed `WebSession`, cleanup must prove the session was genuinely deleted or invalidated.
 
-**Remember-me:** các ví dụ `TokenBasedRememberMeServices` và `PersistentTokenBasedRememberMeServices` ở mục 8 thuộc **Servlet Spring Security**. Không mặc định có cùng cơ chế remember-me truyền thống trên WebFlux; nếu ứng dụng Reactive tự triển khai cookie “remember me”, phải thiết kế và kiểm thử riêng cách tạo, ký, lưu, thu hồi và làm sạch của implementation đó.
+**Remember-me:** the `TokenBasedRememberMeServices` and `PersistentTokenBasedRememberMeServices` examples in section 8 belong to **Servlet Spring Security**. WebFlux does not provide the same traditional remember-me mechanism out of the box; if a Reactive app implements its own "remember me" cookie, design and test creation, signing, storage, revocation, and cleanup for that implementation separately.
 
-## 12. Một bộ test hoàn chỉnh nên chứng minh những gì?
+## 12. What Should a Complete Test Suite Prove?
 
-Hãy tách các ca theo trách nhiệm, thay vì viết một test khổng lồ vừa đăng nhập form, vừa OAuth2 client, vừa remember-me:
+Split tests by responsibility rather than writing one giant test that performs form login, OAuth2 client, and remember-me all at once:
 
-| Lớp test | Fixture | Assertions quan trọng |
+| Test Layer | Fixture | Key Assertions |
 | --- | --- | --- |
-| **Session isolation** | Alice/Bob login bằng hai sessions | Mỗi `/private` trả đúng username; request không session chưa đăng nhập |
-| **Logout/session cleanup** | Một session đã login | Logout invalidates session; request mới không authenticated |
-| **Remember-me cookie** | Form login với remember-me checked | Cookie được phát; request mới mang cookie được phục hồi Authentication |
-| **Remember-me logout** | Session + remember-me cookie | Response xóa cookie; nếu persistent token, repository bị thu hồi theo policy |
-| **Authorized client service** | Client `billing` của Alice/Bob | Xóa Alice không xóa Bob; query lại không còn Alice |
-| **OAuth2 callback state** | Session có authorization request | Callback chỉ thành công với đúng state/session; không tái sử dụng state |
-| **Reactive client cleanup** | Reactive authorized client theo registration/principal | `Mono<Void>` hoàn thành, load sau xóa trả rỗng |
-| **Data-store integration** | DB/Redis test riêng | Session/authorized client/persistent token thật đã bị xóa |
+| **Session isolation** | Alice/Bob logging in with two sessions | Each `/private` returns the right username; sessionless request is unauthenticated |
+| **Logout / session cleanup** | A logged-in session | Logout invalidates session; new request is unauthenticated |
+| **Remember-me cookie** | Form login with remember-me checked | Cookie is issued; new sessionless request with cookie restores `Authentication` |
+| **Remember-me logout** | Session + remember-me cookie | Response deletes cookie; if persistent token, repository is revoked per policy |
+| **Authorized client service** | `billing` client for Alice/Bob | Removing Alice keeps Bob; re-querying returns null for Alice |
+| **OAuth2 callback state** | Session holding authorization request | Callback succeeds only with matching state/session; state cannot be reused |
+| **Reactive client cleanup** | Reactive authorized client per registration/principal | `Mono<Void>` completes; load after removal is empty |
+| **Data-store integration** | Isolated test DB/Redis | Real session/authorized client/persistent token was deleted |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. Vì sao gọi `SecurityContextHolder.clearContext()` nhưng request mới vẫn nhận Alice?** Vì HTTP session hoặc repository lưu context của Alice vẫn còn; filter có thể nạp lại Authentication cho request mang session đó.
+**1. Why does calling `SecurityContextHolder.clearContext()` still let a new request recognize Alice?** Because the HTTP session or repository storing Alice's context still exists; the filter can reload `Authentication` for any request carrying that session.
 
-**2. `@WithMockUser` đã tự cleanup sau test; sao OAuth2 client vẫn còn?** Vì authorized client có thể nằm trong `OAuth2AuthorizedClientService` hoặc database, độc lập với context trên thread test.
+**2. `@WithMockUser` auto-cleans after the test; why does an OAuth2 client still remain?** Because the authorized client may live in `OAuth2AuthorizedClientService` or a database, independent of the test thread's security context.
 
-**3. Logout trả 302 có chứng minh remember-me token bị thu hồi không?** Không. Cần kiểm tra phản hồi xóa cookie và, nếu dùng persistent remember-me, kiểm tra token repository/khả năng tự đăng nhập lại theo contract.
+**3. Does logout returning 302 prove the remember-me token was revoked?** No. Inspect the cookie-deletion response and, for persistent remember-me, inspect the token repository and verify re-authentication fails per contract.
 
-**4. Tại sao không nên `deleteAll()` persistent remember-me tokens ở `@BeforeEach`?** Vì có thể xóa dữ liệu thuộc test khác hoặc môi trường dùng chung. Hãy dùng username/tenant/schema thử nghiệm riêng và dọn đúng phạm vi.
+**4. Why shouldn't you call `deleteAll()` on persistent remember-me tokens in `@BeforeEach`?** Because it can wipe data belonging to other tests or shared environments. Use dedicated test usernames/tenants/schemas and clean up within scope.
 
-**5. Xóa `OAuth2AuthorizedClientService` có xóa một client nằm trong HTTP session không?** Không thể mặc định. Phải biết `OAuth2AuthorizedClientRepository` nào được cấu hình và xóa đúng store đang chứa client đó.
+**5. Does clearing `OAuth2AuthorizedClientService` remove a client stored in an HTTP session?** Not necessarily. You must know which `OAuth2AuthorizedClientRepository` is configured and clear the exact store holding that client.
 
-**6. `@DirtiesContext` có làm sạch Redis-backed sessions không?** Không tự động. Việc reload context không thay thế thao tác dọn storage bên ngoài.
+**6. Does `@DirtiesContext` clean Redis-backed sessions?** Not automatically. Reloading the Spring context does not replace clearing external storage.
 
-**7. Vì sao một test WebFlux không thể dùng `MockHttpSession` của MockMvc?** Vì WebFlux dùng `WebSession` và Reactive security context/repositories; Servlet API không phải mô hình thực thi của WebFlux.
+**7. Why can't a WebFlux test use MockMvc's `MockHttpSession`?** Because WebFlux uses `WebSession` and Reactive security contexts/repositories; the Servlet API is not WebFlux's execution model.
 
-## 13. Checklist an toàn trước khi hoàn thành test
+## 13. Safety Checklist Before Completing Tests
 
-- [ ] Mỗi kịch bản có session/cookie rõ ràng; không tái sử dụng dữ liệu của user khác.
-- [ ] Có test xác minh cả request authenticated và unauthenticated bằng HTTP thực, không chỉ shortcut `@WithMockUser`.
-- [ ] Logout được kiểm tra ở tầng session/`SecurityContextRepository` tương ứng, không chỉ gọi `clearContext()`.
-- [ ] Với OAuth2 Client, test biết dữ liệu đang nằm trong `OAuth2AuthorizedClientService` hay `OAuth2AuthorizedClientRepository`.
-- [ ] Cleanup authorized client dùng đúng `registrationId` và `principalName`; không xóa bừa client của test khác.
-- [ ] OAuth2 authorization request/state không bị lẫn qua session hoặc callback của user khác.
-- [ ] Với remember-me, test phân biệt cookie token-based và persistent token repository.
-- [ ] Nếu là persistent remember-me, repository có dữ liệu ban đầu và được kiểm tra lại sau cleanup.
-- [ ] Spring Session/DB/Redis trong integration test được cô lập hoặc cleanup theo ID do test tạo.
-- [ ] `@Transactional` và `@DirtiesContext` chỉ được dùng cho phạm vi chúng thực sự bao phủ.
-- [ ] Test chạy song song dùng fixture IDs/store riêng; không dùng static mutable session/cookies/token.
-- [ ] Không log password, remember-me cookie, bearer access token/refresh token hoặc client secret thật.
-- [ ] Có test chứng minh cleanup **không xóa** dữ liệu hợp lệ của principal khác.
+- [ ] Every scenario has explicit sessions/cookies; never reuse another user's state.
+- [ ] Tests verify both authenticated and unauthenticated requests over real HTTP, not only `@WithMockUser` shortcuts.
+- [ ] Logout is verified at the matching session/`SecurityContextRepository` layer, not just by calling `clearContext()`.
+- [ ] For OAuth2 Client, tests know whether data resides in `OAuth2AuthorizedClientService` or `OAuth2AuthorizedClientRepository`.
+- [ ] Authorized client cleanup uses the exact `registrationId` and `principalName`; never wipe other tests' clients.
+- [ ] OAuth2 authorization requests/state never leak across another user's session or callback.
+- [ ] For remember-me, tests distinguish token-based cookies from persistent token repositories.
+- [ ] If using persistent remember-me, the repository is verified before and after cleanup.
+- [ ] Spring Session/DB/Redis in integration tests is isolated or cleaned up by test-created IDs.
+- [ ] `@Transactional` and `@DirtiesContext` are used only for the scopes they actually cover.
+- [ ] Parallel tests use unique fixture IDs/stores; no static mutable sessions, cookies, or tokens.
+- [ ] Passwords, remember-me cookies, bearer access/refresh tokens, and real client secrets are never logged.
+- [ ] Tests prove cleanup **does not delete** valid data belonging to another principal.
 
-### Bài tập thực hành
+### Lab Exercises
 
-**Bài 1 — Cô lập session:** Đăng nhập Alice/Bob bằng hai `MockHttpSession`. Gọi `/private` lần lượt với hai session rồi không truyền session. Giải thích trạng thái 200 cho từng session và redirect khi chưa đăng nhập.
+**Exercise 1 — Session isolation:** Log in Alice and Bob using two `MockHttpSession` instances. Call `/private` with each session in turn and then without a session. Explain the 200 statuses for each session and the redirect when unauthenticated.
 
-**Bài 2 — Logout:** Đăng nhập Alice, thực hiện `POST /logout` với `csrf()`, kiểm tra session bị invalidated. Lặp lại GET `/private` không mang session hoặc remember-me cookie cũ.
+**Exercise 2 — Logout:** Log in Alice, perform `POST /logout` with `csrf()`, and verify the session is invalidated. Repeat `GET /private` without carrying the old session or remember-me cookie.
 
-**Bài 3 — Authorized client:** Tạo hai `OAuth2AuthorizedClient` cho `billing` của Alice/Bob. Xóa Alice bằng service API, assert Bob vẫn còn. Bổ sung một registration thứ hai để chứng minh dọn theo cặp khóa.
+**Exercise 3 — Authorized clients:** Create two `OAuth2AuthorizedClient` entries for `billing` belonging to Alice and Bob. Delete Alice via the service API and assert Bob remains. Add a second registration to prove cleanup targets the key pair.
 
-**Bài 4 — Remember-me:** Login có tham số `remember-me=on`, lấy cookie và gửi request khác không có session. Kiểm tra username được khôi phục. Sau đó làm thêm logout, kiểm tra cookie xóa; giải thích giới hạn thu hồi của token-based remember-me.
+**Exercise 4 — Remember-me:** Log in with `remember-me=on`, capture the cookie, and send another request without a session. Verify the username is restored. Then perform logout and inspect cookie deletion; explain the revocation limit of token-based remember-me.
 
-**Bài 5 — Persistent token:** Dùng `PersistentTokenRepository` trên database test đã tạo schema. Lưu token cho hai username duy nhất, xóa token của một user và chứng minh user còn lại không bị ảnh hưởng.
+**Exercise 5 — Persistent tokens:** Use `PersistentTokenRepository` on a test database with the schema created. Store tokens for two unique usernames, delete one user's tokens, and prove the other user is unaffected.
 
-**Bài 6 — Reactive cleanup:** Tạo `ReactiveOAuth2AuthorizedClientService`, lưu client cho Alice, gọi `removeAuthorizedClient(...)` rồi dùng StepVerifier xác nhận `loadAuthorizedClient(...)` là `Mono.empty()`. Đối chiếu trường hợp client được lưu trong WebSession.
+**Exercise 6 — Reactive cleanup:** Create a `ReactiveOAuth2AuthorizedClientService`, save a client for Alice, call `removeAuthorizedClient(...)`, and use `StepVerifier` to confirm `loadAuthorizedClient(...)` yields `Mono.empty()`. Compare with the case where the client is stored in `WebSession`.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Security — SecurityContext Persistence (Servlet)](https://docs.spring.io/spring-security/reference/servlet/authentication/persistence.html)
 - [Spring Security — Remember-Me Authentication](https://docs.spring.io/spring-security/reference/servlet/authentication/rememberme.html)
@@ -795,4 +795,4 @@ Hãy tách các ca theo trách nhiệm, thay vì viết một test khổng lồ 
 - [Spring Security — Reactive OAuth2 Client](https://docs.spring.io/spring-security/reference/reactive/oauth2/client/index.html)
 - [Spring Session — HTTP Session Integration](https://docs.spring.io/spring-session/reference/http-session.html)
 
-**Kết luận:** Một test Spring Security đáng tin cậy phải biết **trạng thái nào tồn tại giữa các request** và **nơi nào cần cleanup**. Session gắn với `SecurityContextRepository`, OAuth2 authorized client gắn với registration/principal và repository/service, còn remember-me cần xét cả cookie lẫn persistent token nếu có. Test cô lập phải chứng minh rằng Alice vẫn được nhận diện khi *cố ý* giữ trạng thái, Bob không kế thừa trạng thái Alice, và cleanup không làm mất dữ liệu của người dùng khác. Khi phân chia đúng các phạm vi ấy, bộ kiểm thử sẽ ổn định hơn, an toàn hơn và phản ánh sát cơ chế xác thực thực tế.
+**Conclusion:** A trustworthy Spring Security test knows **which state persists across requests** and **where cleanup must occur**. Sessions belong to `SecurityContextRepository`, OAuth2 authorized clients belong to registration/principal keys in a repository/service, and remember-me involves both cookies and persistent tokens where configured. Isolation tests must prove Alice remains recognized when state is *intentionally* preserved, Bob never inherits Alice's state, and cleanup never erases another user's data. Separating these scopes cleanly makes the test suite more stable, safer, and faithful to real authentication behavior.

@@ -1,19 +1,19 @@
-# Ranh giới giao dịch của Neo4j và của ứng dụng Spring
+# Neo4j and Spring Application Transaction Boundaries
 
-Một nghiệp vụ trong ứng dụng thường gồm nhiều thao tác trên graph: tạo đơn hàng, nối đơn hàng với khách hàng, thêm các dòng sản phẩm và cập nhật trạng thái. Nếu chỉ một thao tác thành công còn các thao tác khác thất bại, dữ liệu có thể rơi vào trạng thái dở dang. Transaction giúp gom những thao tác thuộc cùng một nghiệp vụ thành một đơn vị commit hoặc rollback.
+A business operation in an application typically consists of multiple graph operations: creating an order, linking the order to a customer, adding product line items, and updating the status. If only one operation succeeds while the others fail, the data can end up in an inconsistent, partial state. Transactions group operations belonging to the same business workflow into a single commit or rollback unit.
 
-Trong Spring Data Neo4j (SDN), cần phân biệt hai lớp ranh giới. Neo4j quản lý transaction thực thi trên database; Spring quản lý ranh giới transaction ở cấp phương thức hoặc use case của ứng dụng. `Neo4jTransactionManager` nối hai lớp này để các repository và `Neo4jClient` cùng tham gia một transaction Neo4j khi được cấu hình đúng.
+In Spring Data Neo4j (SDN), it is important to distinguish between two boundary layers. Neo4j manages transactions executed on the database; Spring manages transaction boundaries at the application method or use-case level. `Neo4jTransactionManager` bridges these two layers so that repositories and `Neo4jClient` participate in the same Neo4j transaction when properly configured.
 
-## 1. Transaction của Neo4j là gì?
+## 1. What is a Neo4j Transaction?
 
-Transaction là một đơn vị công việc trên database. Một transaction có thể chứa nhiều câu Cypher và bảo đảm các thay đổi được commit cùng nhau hoặc bị rollback cùng nhau. Neo4j cung cấp các thuộc tính ACID:
+A transaction is a unit of work on the database. A transaction can contain multiple Cypher statements and ensures that changes are committed together or rolled back together. Neo4j provides ACID properties:
 
-- **Atomicity:** hoặc tất cả thay đổi trong transaction được ghi nhận, hoặc không thay đổi nào được giữ lại khi rollback.
-- **Consistency:** transaction phải đưa graph từ một trạng thái hợp lệ sang trạng thái hợp lệ khác theo các quy tắc của database.
-- **Isolation:** các transaction đồng thời được kiểm soát để tránh nhìn thấy những thay đổi chưa commit; mức cô lập mặc định của Neo4j là read committed.
-- **Durability:** sau khi commit thành công, dữ liệu được lưu bền vững theo cơ chế phục hồi của database.
+- **Atomicity:** either all changes in the transaction are recorded, or no changes are retained upon rollback.
+- **Consistency:** the transaction must transition the graph from one valid state to another valid state according to the database's rules.
+- **Isolation:** concurrent transactions are controlled to avoid seeing uncommitted changes; Neo4j's default isolation level is read committed.
+- **Durability:** after a successful commit, data is persisted durably according to the database's recovery mechanism.
 
-Ví dụ, một thao tác đặt hàng cần tạo node `Order`, liên kết với `Customer` và thêm relationship tới các `Product`. Nếu việc thêm dòng hàng cuối cùng thất bại, ứng dụng không nên để lại một đơn hàng chỉ có một phần sản phẩm.
+For example, a place-order operation needs to create an `Order` node, link it to a `Customer`, and add relationships to `Product` nodes. If adding the last line item fails, the application should not leave behind an order with only a partial set of products.
 
 ```cypher
 CREATE (o:Order {orderNumber: $orderNumber, status: "NEW"})
@@ -22,47 +22,47 @@ MATCH (c:Customer {customerId: $customerId})
 CREATE (c)-[:PLACED]->(o)
 ```
 
-Đoạn Cypher trên là một query. Khi nghiệp vụ gồm nhiều query tách biệt và có logic Java xen giữa, cần một transaction bao quanh tất cả query đó để chúng cùng commit hoặc rollback.
+The Cypher snippet above is a single query. When a business workflow consists of multiple separate queries with Java logic in between, a transaction is needed to wrap all those queries so they commit or roll back together.
 
-## 2. Phân biệt Driver, Session và Transaction
+## 2. Distinguishing Driver, Session, and Transaction
 
-Neo4j Java Driver có ba khái niệm liên quan nhưng không đồng nghĩa:
+The Neo4j Java Driver has three related but non-synonymous concepts:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Driver` | Đối tượng quản lý cấu hình kết nối và connection pool; thường được dùng chung trong ứng dụng |
-| `Session` | Ngữ cảnh giao tiếp với database, duy trì causal consistency và tạo các transaction |
-| `Transaction` | Đơn vị công việc thực tế trên server, chứa một hoặc nhiều câu query và được commit/rollback |
+| `Driver` | Object that manages connection configuration and the connection pool; typically shared across the application |
+| `Session` | Context for communicating with the database, maintaining causal consistency, and creating transactions |
+| `Transaction` | The actual unit of work on the server, containing one or more queries and being committed/rolled back |
 
-Một `Session` không phải là một transaction. Một session có thể chạy nhiều transaction tuần tự, nhưng chỉ có tối đa một transaction đang hoạt động tại một thời điểm. Session không thread-safe; có thể chia sẻ `Driver` giữa các thread nhưng mỗi thread cần session riêng.
+A `Session` is not a transaction. A session can run multiple sequential transactions, but it can have at most one active transaction at a time. Sessions are not thread-safe; you can share a `Driver` across threads, but each thread needs its own session.
 
 ```mermaid
 flowchart TD
-    A[Driver dùng chung] --> B[Session của luồng A]
-    A --> C[Session của luồng B]
+    A[Shared Driver] --> B[Thread A Session]
+    A --> C[Thread B Session]
     B --> D[Transaction A]
     C --> E[Transaction B]
     D --> F[Query 1]
     D --> G[Query 2]
     E --> H[Query 3]
-    F --> I[Commit hoặc rollback A]
+    F --> I[Commit or rollback A]
     G --> I
-    H --> J[Commit hoặc rollback B]
+    H --> J[Commit or rollback B]
 ```
 
-Luôn đóng session khi hoàn tất. Với Java Driver, dùng try-with-resources để session được trả lại connection pool ngay cả khi có exception.
+Always close the session when finished. With the Java Driver, use try-with-resources so the session is returned to the connection pool even if an exception occurs.
 
-## 3. Các cách tạo transaction bằng Neo4j Java Driver
+## 3. Ways to Create Transactions with the Neo4j Java Driver
 
-Driver cung cấp ba cách phổ biến để chạy query:
+The Driver provides three common ways to run queries:
 
-| Cách chạy | Đặc điểm | Khi phù hợp |
+| Execution Mode | Characteristics | When Appropriate |
 | --- | --- | --- |
-| Implicit/auto-commit (`Session.run`) | Một query chạy trong transaction tự động; cần consume kết quả để bảo đảm hoàn tất | Query đơn giản hoặc các trường hợp đặc biệt như `CALL { ... } IN TRANSACTIONS` |
-| Managed transaction (`executeRead`, `executeWrite`) | Driver quản lý begin/commit/rollback và có thể retry lỗi transient | Nhiều query trong một đơn vị công việc ở ứng dụng dùng Driver trực tiếp |
-| Explicit transaction (`beginTransaction`) | Ứng dụng tự gọi `commit()` hoặc `rollback()` | Cần điều khiển vòng đời transaction chi tiết |
+| Implicit/auto-commit (`Session.run`) | A single query runs in an automatic transaction; the result must be consumed to ensure completion | Simple queries or special cases such as `CALL { ... } IN TRANSACTIONS` |
+| Managed transaction (`executeRead`, `executeWrite`) | The Driver manages begin/commit/rollback and can retry transient errors | Multiple queries in one unit of work in applications using the Driver directly |
+| Explicit transaction (`beginTransaction`) | The application manually calls `commit()` or `rollback()` | When fine-grained control over the transaction lifecycle is needed |
 
-### Managed transaction với `executeWrite`
+### Managed Transaction with `executeWrite`
 
 ```java
 import java.util.Map;
@@ -109,11 +109,11 @@ public class DriverOrderWriter {
 }
 ```
 
-Callback của `executeWrite` chứa ba query. Lệnh `.single()` yêu cầu phải có một record khách hàng; nếu không tìm thấy khách hàng, nó ném exception và làm transaction rollback, bao gồm cả node đơn hàng đã tạo ở query đầu. Nếu callback hoàn tất bình thường, Driver commit transaction. Driver cũng có thể chạy lại transaction function khi gặp một số lỗi transient.
+The `executeWrite` callback contains three queries. Calling `.single()` requires a customer record to exist; if the customer is not found, it throws an exception and rolls back the transaction, including the order node created in the first query. If the callback completes normally, the Driver commits the transaction. The Driver can also re-run the transaction function when encountering certain transient errors.
 
-Vì callback có thể được thực thi nhiều lần, nó phải an toàn khi retry. Không gửi email, gọi dịch vụ thanh toán hoặc thay đổi trạng thái bên ngoài database ngay trong callback nếu các tác vụ đó không có cơ chế idempotency. Hãy chỉ thực hiện thao tác database trong callback; xử lý side effect sau commit hoặc dùng outbox/event pattern.
+Because the callback can be executed multiple times, it must be retry-safe. Do not send emails, call payment services, or mutate state outside the database directly inside the callback if those operations lack an idempotency mechanism. Perform only database operations inside the callback; handle side effects after commit or use the outbox/event pattern.
 
-### Explicit transaction
+### Explicit Transaction
 
 ```java
 import java.util.Map;
@@ -135,13 +135,13 @@ try (Session session = driver.session();
 }
 ```
 
-Nếu explicit transaction được đóng mà chưa commit, Driver rollback transaction. Cách này cho phép điều khiển rõ thời điểm commit, nhưng ứng dụng phải tự quản lý lỗi, đóng tài nguyên và retry phù hợp.
+If an explicit transaction is closed without committing, the Driver rolls back the transaction. This approach provides explicit control over when to commit, but the application must handle errors, resource closing, and appropriate retries on its own.
 
-## 4. Ranh giới transaction ở cấp ứng dụng Spring
+## 4. Transaction Boundaries at the Spring Application Level
 
-Một nghiệp vụ thường trải qua nhiều repository và service. Nếu mỗi repository tự mở và đóng transaction riêng, ứng dụng khó bảo đảm toàn bộ use case là nguyên tử. Spring giải quyết điều này bằng transaction abstraction: service khai báo ranh giới bằng `@Transactional`, còn một `PlatformTransactionManager` cụ thể thực hiện begin, commit và rollback trên resource tương ứng.
+A business operation often spans multiple repositories and services. If each repository opens and closes its own transaction, the application has difficulty guaranteeing that the entire use case is atomic. Spring solves this with its transaction abstraction: the service declares boundaries using `@Transactional`, while a concrete `PlatformTransactionManager` performs begin, commit, and rollback on the corresponding resource.
 
-Với SDN imperative, transaction manager là `Neo4jTransactionManager`. Đây là implementation của `PlatformTransactionManager`, đồng bộ một cặp native Neo4j session/transaction với Spring transaction. `@Transactional` vì thế mô tả ranh giới ở cấp ứng dụng, còn Neo4j thực hiện transaction thật trên database.
+For imperative SDN, the transaction manager is `Neo4jTransactionManager`. It is a `PlatformTransactionManager` implementation that synchronizes a native Neo4j session/transaction pair with a Spring transaction. `@Transactional` thus describes the boundary at the application level, while Neo4j executes the actual transaction on the database.
 
 ```mermaid
 sequenceDiagram
@@ -152,22 +152,22 @@ sequenceDiagram
     participant C as Neo4jClient
     participant DB as Neo4j
     API->>S: placeOrder(...)
-    S->>TM: bắt đầu transaction qua proxy
-    TM->>DB: mở session và transaction
+    S->>TM: start transaction via proxy
+    TM->>DB: open session and transaction
     S->>R: save(order)
-    R->>DB: query trong transaction hiện tại
+    R->>DB: query in current transaction
     S->>C: query(...).run()
-    C->>DB: query trong cùng transaction
-    S-->>TM: method hoàn tất
+    C->>DB: query in same transaction
+    S-->>TM: method completes
     TM->>DB: commit
-    TM-->>API: trả kết quả
+    TM-->>API: return result
 ```
 
-Các thao tác qua repository và `Neo4jClient` có thể dùng chung transaction Spring nếu chúng được cấu hình với cùng `Driver` instance và cùng transaction context.
+Operations through repositories and `Neo4jClient` can share a Spring transaction if they are configured with the same `Driver` instance and the same transaction context.
 
-## 5. Dùng `@Transactional` ở service boundary
+## 5. Using `@Transactional` at the Service Boundary
 
-Đặt `@Transactional` ở phương thức service đại diện cho một nghiệp vụ hoàn chỉnh. Ví dụ:
+Place `@Transactional` on a service method representing a complete business operation. For example:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -210,15 +210,15 @@ public class OrderService {
 }
 ```
 
-Nếu `save(order)` thành công nhưng query trong `Neo4jClient` thất bại với exception khiến transaction rollback, thay đổi của cả hai thao tác sẽ bị rollback cùng nhau. Điều này chỉ đúng khi repository và client tham gia cùng transaction Neo4j; tạo một Driver riêng hoặc tự mở transaction độc lập có thể phá vỡ sự đồng bộ đó.
+If `save(order)` succeeds but the query in `Neo4jClient` fails with an exception that causes the transaction to roll back, the changes from both operations will be rolled back together. This only holds when the repository and client participate in the same Neo4j transaction; creating a separate Driver or opening an independent transaction manually can break that synchronization.
 
-Query không tìm thấy node thường chỉ trả về không có record, chứ không tự ném exception. Vì vậy, ví dụ gọi `.fetch().one().orElseThrow(...)` để biến trường hợp không tìm thấy khách hàng hoặc đơn hàng thành lỗi nghiệp vụ, từ đó kích hoạt rollback.
+A query that finds no node typically simply returns no records rather than throwing an exception on its own. Therefore, the example calls `.fetch().one().orElseThrow(...)` to turn a missing customer or order into a business error, thereby triggering a rollback.
 
-Nếu ứng dụng chỉ có một transaction manager, `@Transactional` mặc định dùng manager đó. Khi có nhiều manager, chỉ rõ manager phù hợp bằng `@Transactional(transactionManager = "neo4jTransactionManager")` hoặc qualifier tương ứng.
+If the application has only one transaction manager, `@Transactional` uses that manager by default. When there are multiple managers, explicitly specify the appropriate manager using `@Transactional(transactionManager = "neo4jTransactionManager")` or the corresponding qualifier.
 
-## 6. Cấu hình `Neo4jTransactionManager`
+## 6. Configuring `Neo4jTransactionManager`
 
-Spring Boot với starter SDN thường tự cấu hình các bean cần thiết. Nếu ứng dụng tự cấu hình hoặc cần chỉ định rõ database selection, có thể khai báo transaction manager:
+Spring Boot with the SDN starter usually auto-configures the necessary beans. If the application uses custom configuration or needs to specify database selection explicitly, you can declare the transaction manager:
 
 ```java
 import org.neo4j.driver.Driver;
@@ -241,26 +241,26 @@ public class Neo4jTransactionConfiguration {
 }
 ```
 
-Bean transaction manager phải nhận cùng `Driver` mà SDN dùng để tạo repository và `Neo4jClient`. Nếu tự tạo `Neo4jClient` từ một Driver khác, client đó không thể đồng bộ với transaction do manager quản lý.
+The transaction manager bean must receive the same `Driver` that SDN uses to create repositories and `Neo4jClient`. If you manually create a `Neo4jClient` from a different Driver, that client cannot synchronize with the transaction managed by the manager.
 
-Khi chỉ định database động hoặc nhiều database, transaction manager và client cần dùng cùng quy tắc lựa chọn database. Nếu transaction đang mở cho một database nhưng query chạy sang database khác, không nên kỳ vọng hai thao tác nằm trong cùng native transaction.
+When specifying databases dynamically or using multiple databases, the transaction manager and the client need to use the same database selection rules. If a transaction is open for one database while a query runs against another database, you should not expect the two operations to be in the same native transaction.
 
-## 7. `Neo4jClient` và Driver thuần có tham gia Spring transaction không?
+## 7. Do `Neo4jClient` and Raw Driver Participate in Spring Transactions?
 
-Không phải mọi cách truy cập Neo4j đều tự động tham gia Spring transaction.
+Not every way of accessing Neo4j automatically participates in a Spring transaction.
 
-| Cách truy cập | Tích hợp với transaction Spring |
+| Access Method | Integration with Spring Transaction |
 | --- | --- |
-| SDN repository | Có; dùng transaction manager SDN đang cấu hình |
-| `Neo4jClient` / `ReactiveNeo4jClient` | Có; client phải dùng cùng Driver với transaction manager tương ứng |
-| Neo4j Java Driver tự mở `Session` và gọi `executeWrite` | Tự quản lý transaction của Driver; không tự động tham gia transaction Spring đang mở |
-| Một Driver instance khác được tạo thủ công | Không đồng bộ với transaction manager dùng Driver khác |
+| SDN repository | Yes; uses the configured SDN transaction manager |
+| `Neo4jClient` / `ReactiveNeo4jClient` | Yes; the client must use the same Driver as the corresponding transaction manager |
+| Neo4j Java Driver manually opening a `Session` and calling `executeWrite` | Manages the Driver's own transaction; does not automatically join an open Spring transaction |
+| Another manually created Driver instance | Does not synchronize with a transaction manager using a different Driver |
 
-SDN `Neo4jClient` được thiết kế để tích hợp transaction cấp ứng dụng của Spring. Driver thuần vẫn hữu ích khi cần kiểm soát thấp tầng, nhưng `session.executeWrite(...)` tự mở managed transaction riêng. Không gọi cách này bên trong `@Transactional` rồi giả định nó là transaction con của Spring. Nếu cần query thấp tầng trong transaction Spring, hãy dùng `Neo4jClient` hoặc cơ chế lấy transaction đã đồng bộ theo hướng dẫn SDN.
+SDN `Neo4jClient` is designed to integrate with Spring's application-level transactions. The raw Driver is still useful when low-level control is needed, but `session.executeWrite(...)` opens its own managed transaction. Do not call this inside `@Transactional` and assume it acts as a child transaction of Spring. If you need low-level queries inside a Spring transaction, use `Neo4jClient` or the mechanism for obtaining a synchronized transaction according to the SDN documentation.
 
-## 8. Ranh giới method và cơ chế proxy của Spring
+## 8. Method Boundaries and Spring's Proxy Mechanism
 
-Trong proxy mode mặc định, Spring tạo proxy quanh bean có `@Transactional`. Khi lời gọi từ bean khác đi qua proxy, transaction advice mới được áp dụng.
+In the default proxy mode, Spring creates a proxy around a bean that has `@Transactional`. Transaction advice is only applied when a call from another bean goes through the proxy.
 
 ```java
 @Service
@@ -272,29 +272,29 @@ public class ImportService {
 
     @Transactional
     public void importOneBatch() {
-        // Các thao tác database ở đây
+        // Database operations here
     }
 }
 ```
 
-Trong ví dụ, `importAll()` gọi trực tiếp method cùng object. Lời gọi nội bộ này không đi qua proxy nên `@Transactional` trên `importOneBatch()` không tự tạo transaction mới. Cách đơn giản là đặt transaction ở method public được gọi từ bên ngoài hoặc chuyển logic transaction sang một Spring bean khác.
+In this example, `importAll()` calls a method on the same object directly. This internal call does not go through the proxy, so `@Transactional` on `importOneBatch()` does not create a new transaction. A simple solution is to place the transaction on a public method called from outside or move the transactional logic to another Spring bean.
 
-Đặt annotation trên concrete service class/method để dễ kiểm soát. Với proxy interface, method cần public và nằm trong interface được proxy. Đừng gọi method transactional trong constructor hoặc `@PostConstruct`, vì proxy chưa sẵn sàng.
+Place the annotation on concrete service classes/methods for easier control. With interface proxies, the method must be public and present on the proxied interface. Do not call transactional methods inside a constructor or `@PostConstruct`, because the proxy is not ready yet.
 
-Imperative transaction của Spring được gắn với luồng thực thi hiện tại. Không chuyển một phần công việc sang `@Async`, thread pool hoặc parallel stream rồi mong thao tác ở thread khác tự tham gia transaction đang mở. Nếu công việc chạy trên thread khác, cần thiết kế một transaction riêng và truyền dữ liệu cần thiết qua ranh giới đó.
+Spring's imperative transactions are bound to the current thread of execution. Do not offload part of the work to `@Async`, a thread pool, or a parallel stream and expect operations on another thread to automatically join the open transaction. If work runs on another thread, design a separate transaction and pass the necessary data across that boundary.
 
-## 9. Quy tắc commit và rollback của `@Transactional`
+## 9. Commit and Rollback Rules of `@Transactional`
 
-Khi method transactional hoàn tất bình thường, Spring yêu cầu transaction manager commit. Khi exception phù hợp với rollback rule thoát khỏi method, Spring rollback transaction.
+When a transactional method completes normally, Spring instructs the transaction manager to commit. When an exception matching the rollback rules escapes the method, Spring rolls back the transaction.
 
-Mặc định của Spring:
+Spring defaults:
 
-- `RuntimeException` và `Error` làm transaction rollback.
-- Checked exception không tự động làm rollback.
-- `rollbackFor` bổ sung loại exception cần rollback.
-- `noRollbackFor` chỉ định loại exception không làm rollback.
+- `RuntimeException` and `Error` trigger a transaction rollback.
+- Checked exceptions do not trigger a rollback automatically.
+- `rollbackFor` adds exception types that should trigger a rollback.
+- `noRollbackFor` specifies exception types that should not trigger a rollback.
 
-Ví dụ yêu cầu rollback cả checked exception:
+Example requiring rollback for checked exceptions as well:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
@@ -307,21 +307,21 @@ public void placeOrder(PurchaseOrder order) throws OrderValidationException {
 }
 ```
 
-Nếu bắt exception bên trong method rồi không ném lại, Spring có thể coi method đã hoàn tất bình thường và commit. Nếu muốn rollback sau khi đã bắt lỗi, hãy ném lại exception hoặc đánh dấu transaction rollback-only bằng API phù hợp. Không nuốt exception rồi kỳ vọng transaction tự rollback.
+If an exception is caught inside the method and not rethrown, Spring may consider the method to have completed normally and commit. If you want a rollback after catching an error, rethrow the exception or mark the transaction as rollback-only using the appropriate API. Do not swallow an exception and expect the transaction to roll back automatically.
 
-## 10. Transaction propagation: các method tham gia cùng use case
+## 10. Transaction Propagation: Methods Participating in the Same Use Case
 
-Propagation quyết định cách một method transactional xử lý khi đã có transaction hiện tại:
+Propagation determines how a transactional method behaves when a current transaction already exists:
 
-| Propagation | Hành vi |
+| Propagation | Behavior |
 | --- | --- |
-| `REQUIRED` | Tham gia transaction hiện tại; nếu chưa có thì tạo mới. Đây là mặc định. |
-| `REQUIRES_NEW` | Tạm treo transaction hiện tại và tạo transaction mới độc lập. |
-| `MANDATORY` | Yêu cầu phải có transaction hiện tại; nếu không có thì báo lỗi. |
-| `SUPPORTS` | Tham gia transaction nếu có; nếu không thì chạy không có transaction được mở bởi method này. |
-| `NOT_SUPPORTED` | Tạm treo transaction hiện tại và chạy ngoài transaction. |
+| `REQUIRED` | Joins the current transaction; creates a new one if none exists. This is the default. |
+| `REQUIRES_NEW` | Suspends the current transaction and creates an independent new transaction. |
+| `MANDATORY` | Requires an existing transaction; throws an error if none exists. |
+| `SUPPORTS` | Joins a transaction if one exists; otherwise executes without a transaction opened by this method. |
+| `NOT_SUPPORTED` | Suspends the current transaction and executes outside a transaction. |
 
-Ví dụ hai service cùng tham gia một nghiệp vụ:
+Example of two services participating in one business workflow:
 
 ```java
 @Service
@@ -346,15 +346,15 @@ public class AuditService {
 }
 ```
 
-Vì `REQUIRED` tham gia transaction hiện tại, thao tác ghi audit và lưu đơn hàng cùng commit hoặc rollback. Nếu audit cần tồn tại độc lập ngay cả khi đơn hàng thất bại, đó là một yêu cầu khác; có thể cân nhắc `REQUIRES_NEW`, nhưng cần hiểu rằng transaction mới commit độc lập và không bị rollback cùng transaction ngoài.
+Because `REQUIRED` joins the current transaction, writing the audit record and saving the order commit or roll back together. If the audit needs to persist independently even when the order fails, that is a different requirement; `REQUIRES_NEW` can be considered, but keep in mind that the new transaction commits independently and is not rolled back with the outer transaction.
 
-Không mặc định `NESTED` tạo savepoint bên trong Neo4j transaction. Khả năng nested/savepoint phụ thuộc transaction manager và resource; hãy dùng propagation được manager hỗ trợ và kiểm thử hành vi thực tế.
+Do not assume `NESTED` creates a savepoint inside a Neo4j transaction. Nested/savepoint support depends on the transaction manager and resource; use propagation modes supported by the manager and test the actual behavior.
 
-## 11. Isolation, locking và cập nhật đồng thời
+## 11. Isolation, Locking, and Concurrent Updates
 
-Neo4j dùng read committed làm mức isolation mặc định. Một transaction đọc node không giữ khóa đọc ngăn transaction khác cập nhật node đó. Vì vậy, nếu hai transaction cùng đọc một giá trị, tính toán ở Java rồi ghi lại sau đó, có thể xảy ra lost update.
+Neo4j uses read committed as its default isolation level. A transaction reading a node does not hold a read lock preventing another transaction from updating that node. Therefore, if two transactions both read a value, compute in Java, and write it back later, a lost update can occur.
 
-Ví dụ không an toàn khi hai request cùng cập nhật số dư:
+Unsafe example when two requests update a balance concurrently:
 
 ```java
 Account account = accountRepository.findById(accountId).orElseThrow();
@@ -362,9 +362,9 @@ account.setBalance(account.getBalance() + amount);
 accountRepository.save(account);
 ```
 
-Hai transaction có thể cùng đọc số dư cũ trước khi một transaction commit. Tùy cách query được tạo và khóa được lấy, kết quả cuối có thể không phản ánh cả hai lần cộng.
+Two transactions can both read the old balance before either commits. Depending on how the query is generated and how locks are acquired, the final result might not reflect both additions.
 
-Với phép cộng trực tiếp trên property, hãy để phép đọc và ghi diễn ra trong cùng Cypher:
+For direct arithmetic on a property, let the read and write happen in the same Cypher statement:
 
 ```cypher
 MATCH (a:Account {accountId: $accountId})
@@ -372,25 +372,25 @@ SET a.balance = a.balance + $amount
 RETURN a.balance AS balance
 ```
 
-Khi biểu thức ghi phụ thuộc trực tiếp vào property đang đọc, Cypher có thể tự lấy write lock trước khi đọc giá trị, giúp tránh lost update cho trường hợp này. Với logic phức tạp qua nhiều query, cần đánh giá khóa tường minh hoặc thiết kế cập nhật phù hợp. `@Transactional` bảo đảm ranh giới nguyên tử, nhưng không tự biến mọi thao tác đọc-sửa-ghi thành serializable.
+When a write expression depends directly on the property being read, Cypher can acquire a write lock before reading the value, helping prevent lost updates in this case. For complex logic spanning multiple queries, evaluate explicit locking or an appropriate update design. `@Transactional` ensures an atomic boundary, but it does not automatically make every read-modify-write operation serializable.
 
-Neo4j tự quản lý write lock trên node và relationship khi cần. Transaction giữ lock đến khi commit hoặc rollback. Khi nhiều transaction ghi cùng node/relationship, chúng có thể phải chờ nhau; deadlock cũng có thể xảy ra nếu các transaction lấy lock theo thứ tự khác nhau. Có thể giảm contention bằng cách cập nhật theo thứ tự ổn định, tránh transaction dài và không giữ transaction trong lúc gọi dịch vụ bên ngoài.
+Neo4j manages write locks on nodes and relationships automatically when needed. A transaction holds locks until commit or rollback. When multiple transactions write to the same nodes/relationships, they may have to wait for each other; deadlocks can also occur if transactions acquire locks in different orders. You can reduce contention by updating in a consistent order, avoiding long transactions, and not holding transactions while calling external services.
 
-## 12. Giữ transaction ngắn và không trộn side effect bên ngoài
+## 12. Keep Transactions Short and Do Not Mix External Side Effects
 
-Transaction nên bao trọn phần công việc cần tính nguyên tử trên Neo4j, nhưng không nên kéo dài qua các thao tác chậm không thuộc database:
+A transaction should encompass the work requiring atomicity in Neo4j, but it should not span slow non-database operations:
 
-- Không gọi HTTP service hoặc gửi email trong lúc đang giữ transaction nếu có thể tránh.
-- Không chờ người dùng nhập dữ liệu hoặc xác nhận trong transaction.
-- Không thực hiện tác vụ tính toán lớn trong khi đang giữ lock.
-- Không dùng transaction callback có retry để gọi dịch vụ bên ngoài mà không có idempotency.
-- Đưa các sự kiện cần phát sau commit vào outbox hoặc cơ chế xử lý đáng tin cậy.
+- Avoid calling HTTP services or sending emails while holding a transaction whenever possible.
+- Do not wait for user input or confirmation inside a transaction.
+- Do not perform heavy computation while holding locks.
+- Do not use a retried transaction callback to call external services without idempotency.
+- Put events that need to be emitted after commit into an outbox or a reliable processing mechanism.
 
-Nếu ứng dụng vừa ghi Neo4j vừa ghi một database quan hệ, một `@Transactional` đơn giản không tự động tạo atomic transaction xuyên hai hệ thống. Spring chọn transaction manager theo cấu hình/qualifier; một manager Neo4j và một manager JDBC riêng là hai ranh giới khác nhau. Chỉ dùng global transaction khi toàn bộ resource và coordinator được cấu hình hỗ trợ; nếu không, thiết kế saga, outbox hoặc quy trình bù trừ phù hợp với nghiệp vụ.
+If the application writes to both Neo4j and a relational database, a single `@Transactional` does not automatically create an atomic transaction across both systems. Spring selects the transaction manager by configuration/qualifier; a Neo4j manager and a separate JDBC manager are two distinct boundaries. Only use global transactions when all resources and the coordinator are configured to support them; otherwise, design a saga, outbox, or compensating workflow suitable for the business requirements.
 
-## 13. Dùng `TransactionTemplate` khi cần điều khiển bằng code
+## 13. Using `TransactionTemplate` for Programmatic Control
 
-Nếu không muốn đặt annotation trên service method, có thể dùng `TransactionTemplate` để tạo ranh giới Spring-managed transaction tường minh:
+If you do not want to place annotations on service methods, you can use `TransactionTemplate` to create an explicit Spring-managed transaction boundary:
 
 ```java
 import org.springframework.transaction.PlatformTransactionManager;
@@ -420,50 +420,50 @@ public class OrderBatchService {
 }
 ```
 
-`TransactionTemplate` dùng transaction manager được inject. Khi callback trả về bình thường, Spring commit; khi exception thoát ra, Spring áp dụng rollback rule của transaction manager. Cách này hữu ích khi ranh giới transaction chỉ bao quanh một đoạn code nhỏ hoặc cần điều khiển programmatic.
+`TransactionTemplate` uses the injected transaction manager. When the callback returns normally, Spring commits; when an exception escapes, Spring applies the transaction manager's rollback rules. This approach is useful when the transaction boundary wraps only a small block of code or requires programmatic control.
 
-## 14. Reactive transaction khác imperative transaction
+## 14. Reactive Transactions Differ from Imperative Transactions
 
-Bài này tập trung vào giao dịch đồng bộ/imperative. SDN có hai transaction manager riêng:
+This article focuses on synchronous/imperative transactions. SDN has two separate transaction managers:
 
-| Mô hình | Transaction manager | Client |
+| Model | Transaction Manager | Client |
 | --- | --- | --- |
 | Imperative | `Neo4jTransactionManager` | `Neo4jClient` |
 | Reactive | `ReactiveNeo4jTransactionManager` | `ReactiveNeo4jClient` |
 
-Không trộn `Neo4jTransactionManager` với `ReactiveNeo4jClient` và kỳ vọng transaction context được chia sẻ. Reactive transaction gắn với Reactor context và cần method trả về reactive type như `Mono` hoặc `Flux`; imperative transaction gắn với luồng gọi đồng bộ của Spring. Dùng đúng cặp client/manager cho mô hình ứng dụng.
+Do not mix `Neo4jTransactionManager` with `ReactiveNeo4jClient` and expect the transaction context to be shared. Reactive transactions are bound to the Reactor context and require methods returning reactive types such as `Mono` or `Flux`; imperative transactions are bound to Spring's synchronous call thread. Use the right client/manager pair for the application model.
 
-## 15. Những lỗi thường gặp
+## 15. Common Pitfalls
 
-| Biểu hiện | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Repository đã ghi nhưng query qua client không rollback cùng | Client dùng Driver khác hoặc tự mở transaction riêng | Dùng cùng Driver và `Neo4jClient` được Spring quản lý |
-| `@Transactional` không có tác dụng | Self-invocation hoặc method không đi qua proxy | Gọi qua bean proxy; đặt transaction ở service boundary bên ngoài |
-| Checked exception nhưng dữ liệu vẫn commit | Mặc định Spring không rollback checked exception | Khai báo `rollbackFor` hoặc cấu hình rollback rule phù hợp |
-| Bắt exception nhưng dữ liệu vẫn commit | Exception bị nuốt, method kết thúc bình thường | Ném lại exception hoặc đánh dấu rollback-only |
-| Hai lần cập nhật đồng thời làm mất một thay đổi | Read-modify-write tách rời dưới read committed | Dùng Cypher atomic update hoặc khóa phù hợp |
-| Transaction giữ lock quá lâu | Gọi HTTP, chờ hoặc xử lý nặng trong transaction | Rút ngắn transaction và chuyển side effect ra ngoài |
-| Deadlock khi cập nhật nhiều node | Các transaction lấy lock theo thứ tự khác nhau | Cập nhật theo thứ tự ổn định, retry có giới hạn |
-| Dùng annotation cho cả Neo4j và JDBC nhưng không rollback cùng nhau | Có nhiều transaction manager độc lập | Chọn global transaction có hỗ trợ hoặc dùng outbox/saga |
+| Repository wrote data but client query did not roll back together | Client uses a different Driver or opens its own transaction | Use the same Driver and Spring-managed `Neo4jClient` |
+| `@Transactional` has no effect | Self-invocation or method call does not go through proxy | Call through the bean proxy; place the transaction at the outer service boundary |
+| Checked exception thrown but data still committed | Spring does not roll back checked exceptions by default | Declare `rollbackFor` or configure appropriate rollback rules |
+| Exception caught but data still committed | Exception swallowed, method ends normally | Rethrow the exception or mark the transaction as rollback-only |
+| Two concurrent updates lose one change | Separate read-modify-write under read committed | Use an atomic Cypher update or appropriate locking |
+| Transaction holds locks too long | HTTP calls, waiting, or heavy processing inside the transaction | Shorten the transaction and move side effects outside |
+| Deadlock when updating multiple nodes | Transactions acquire locks in different orders | Update in a consistent order, with bounded retries |
+| Annotation used for both Neo4j and JDBC but they do not roll back together | Multiple independent transaction managers | Choose a supported global transaction or use outbox/saga |
 
-## 16. Checklist thiết kế transaction boundary
+## 16. Transaction Boundary Design Checklist
 
-1. Xác định use case nào cần commit/rollback như một đơn vị.
-2. Đặt `@Transactional` ở service method đại diện cho use case đó.
-3. Bảo đảm transaction manager là `Neo4jTransactionManager` cho imperative SDN.
-4. Bảo đảm repository, `Neo4jClient` và manager dùng cùng Driver instance.
-5. Dùng propagation `REQUIRED` mặc định để các service con tham gia transaction hiện tại khi phù hợp.
-6. Xác định rollback rule cho checked exception và tránh nuốt exception.
-7. Không trộn Driver-managed transaction độc lập vào Spring transaction nếu không chủ ý.
-8. Kiểm tra concurrency, lost update, lock contention và deadlock cho các node được ghi thường xuyên.
-9. Giữ transaction ngắn; đưa side effect bên ngoài ra sau commit hoặc dùng outbox.
-10. Kiểm thử rollback thực tế bằng integration test với Neo4j, không chỉ kiểm tra annotation tồn tại.
+1. Identify which use cases need to commit/roll back as a single unit.
+2. Place `@Transactional` on the service method representing that use case.
+3. Ensure the transaction manager is `Neo4jTransactionManager` for imperative SDN.
+4. Ensure repositories, `Neo4jClient`, and the manager use the same Driver instance.
+5. Use the default `REQUIRED` propagation so child services participate in the current transaction when appropriate.
+6. Define rollback rules for checked exceptions and avoid swallowing exceptions.
+7. Do not mix independent Driver-managed transactions into a Spring transaction unintentionally.
+8. Check concurrency, lost updates, lock contention, and deadlocks for frequently written nodes.
+9. Keep transactions short; move external side effects after commit or use an outbox.
+10. Test actual rollback behavior using integration tests against Neo4j, not just checking for the annotation's presence.
 
-## Kết luận
+## Conclusion
 
-Neo4j transaction là đơn vị ACID thực thi trên database; Spring transaction là ranh giới nghiệp vụ do ứng dụng khai báo. `Neo4jTransactionManager` nối hai lớp này để repository và `Neo4jClient` dùng cùng transaction khi cùng chia sẻ Driver và transaction context. Đặt `@Transactional` ở service boundary giúp nhiều thao tác graph cùng commit hoặc rollback. Hiểu rõ propagation, rollback rule, proxy, read-committed isolation và locking sẽ giúp tránh dữ liệu dở dang, lost update và deadlock. Với thao tác Driver thuần, nhiều resource hoặc reactive flow, cần chọn đúng transaction model thay vì giả định mọi lệnh truy cập database đều tự tham gia cùng một transaction.
+A Neo4j transaction is the ACID unit executed on the database; a Spring transaction is the business boundary declared by the application. `Neo4jTransactionManager` bridges these two layers so repositories and `Neo4jClient` share the same transaction when sharing a Driver and transaction context. Placing `@Transactional` at the service boundary allows multiple graph operations to commit or roll back together. Understanding propagation, rollback rules, proxies, read-committed isolation, and locking helps prevent partial data, lost updates, and deadlocks. For raw Driver operations, multiple resources, or reactive flows, choose the right transaction model instead of assuming all database calls automatically join the same transaction.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Data Neo4j 8.1.2 — Neo4jTransactionManager API](https://docs.spring.io/spring-data/neo4j/reference/api/java/org/springframework/data/neo4j/core/transaction/Neo4jTransactionManager.html)
 - [Spring Data Neo4j 8.1 — Neo4jClient and Spring transaction integration](https://docs.spring.io/spring-data/neo4j/reference/8.1/appendix/neo4j-client.html)

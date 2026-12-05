@@ -1,43 +1,43 @@
-# Cardinality tăng do nhãn chứa định danh hoặc nội dung động
+# Cardinality Spikes from Labels Containing Identifiers or Dynamic Content
 
-> **Chương:** Chẩn đoán sự cố  
-> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — đánh giá chất lượng ứng dụng Spring AI bằng tập dữ liệu, tiêu chí relevance, fact checking và kiểm thử luồng RAG hoặc gọi công cụ; đồng thời đo metrics, traces, chi phí và độ trễ để phát hiện nguyên nhân suy giảm qua từng phiên bản prompt, model và pipeline.
+> **Chapter:** Troubleshooting  
+> **Module:** SPRING_AI_EVALUATION_OBSERVABILITY — evaluating Spring AI application quality with datasets, relevance criteria, fact checking, and RAG or tool-calling flow testing; while measuring metrics, traces, cost, and latency to detect regression causes across prompt, model, and pipeline versions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích time series được định danh bởi metric name và toàn bộ tập label như thế nào.
-2. Ước lượng tác động của số lượng giá trị label và tổ hợp label lên cardinality.
-3. Phát hiện label không giới hạn như user ID, session ID, trace ID, request ID, document ID, prompt hoặc URL động.
-4. Phân biệt low-cardinality và high-cardinality values trong Micrometer Observation/Spring AI.
-5. Thiết kế metric dimensions hữu hạn, giữ định danh request ở trace/log và dùng exemplar khi phù hợp.
-6. Dùng MeterFilter làm hàng rào bảo vệ và hiểu giới hạn của filter, relabeling, scrape limits.
-7. Chẩn đoán cardinality bằng PromQL, Prometheus self-metrics và kiểm tra registry.
-8. Lập kế hoạch khắc phục, kiểm thử và đặt ngân sách cardinality cho ứng dụng Spring AI.
+1. Explain how a time series is uniquely identified by a metric name and its full label set.
+2. Estimate the impact of label value counts and label combinations on cardinality.
+3. Detect unbounded labels such as user ID, session ID, trace ID, request ID, document ID, prompts, or dynamic URLs.
+4. Distinguish low-cardinality and high-cardinality values in Micrometer Observation/Spring AI.
+5. Design bounded metric dimensions, keep request identifiers in traces/logs, and use exemplars where appropriate.
+6. Use `MeterFilter` as a safety guardrail and understand the limits of filters, relabeling, and scrape limits.
+7. Diagnose cardinality via PromQL, Prometheus self-metrics, and registry inspection.
+8. Plan remediation, testing, and cardinality budgets for Spring AI applications.
 
-## 1. Triệu chứng: số time series tăng nhanh
+## 1. Symptom: Time Series Count Grows Rapidly
 
-Một ứng dụng Spring AI ban đầu chỉ có vài nghìn time series. Sau khi bổ sung metric cho RAG, ChatModel và VectorStore, số series tăng lên hàng triệu. Prometheus tốn RAM, scrape chậm, compaction nặng, remote write backlog tăng và dashboard truy vấn ngày càng chậm.
+A Spring AI application starts with only a few thousand time series. After adding metrics for RAG, `ChatModel`, and `VectorStore`, the series count jumps into the millions. Prometheus consumes excessive RAM, scrapes slow down, compaction gets heavy, the remote write backlog grows, and dashboard queries become progressively slower.
 
-Nguyên nhân thường gặp là đưa giá trị thay đổi theo từng request vào label:
+The common cause is placing per-request varying values into labels:
 
-- user ID, tenant ID, conversation ID, session ID.
-- request ID, invocation ID, trace ID, span ID.
-- document ID, chunk ID, vector ID, collection key không giới hạn.
-- raw prompt, câu hỏi, retrieved text, tool arguments.
-- URL đầy đủ có path parameter hoặc query string.
-- SQL statement, exception message, error detail.
-- tên model hoặc tool được nhận tự do từ input.
-- giá trị timestamp, UUID hoặc hash gần như duy nhất cho mỗi request.
+- `user_id`, `tenant_id`, `conversation_id`, `session_id`.
+- `request_id`, `invocation_id`, `trace_id`, `span_id`.
+- `document_id`, `chunk_id`, `vector_id`, unbounded collection keys.
+- Raw prompts, questions, retrieved text, tool arguments.
+- Full URLs containing path parameters or query strings.
+- SQL statements, exception messages, error details.
+- Model or tool names taken arbitrarily from input.
+- Timestamps, UUIDs, or hashes that are nearly unique per request.
 
-Mỗi tổ hợp label mới có thể tạo một time series mới. Khi traffic tăng, số series không chỉ tăng theo số metric mà còn theo số giá trị khác nhau của từng label.
+Every new label combination can create a new time series. As traffic increases, the series count scales not only with the number of metrics, but also with the distinct values of each label.
 
-**Cardinality cao là vấn đề về số lượng tổ hợp time series, không đơn thuần là số label trên một metric.** Một metric có ít label nhưng một label chứa hàng triệu giá trị vẫn có thể tạo hàng triệu series.
+**High cardinality is a problem of time series combination counts, not simply how many labels a metric has.** A metric with few labels where one label holds millions of values can still create millions of series.
 
-### 1.1. Time series được định danh như thế nào?
+### 1.1. How Is a Time Series Identified?
 
-Trong Prometheus, một time series được nhận diện bởi metric name và tập label/value. Ví dụ:
+In Prometheus, a time series is identified by the metric name and the set of label/value pairs. For example:
 
 ~~~text
 app_ai_tokens_total{
@@ -48,7 +48,7 @@ app_ai_tokens_total{
 }
 ~~~
 
-Mỗi khi một label value thay đổi, tổ hợp mới có thể tạo series mới. Ví dụ thêm request ID:
+Whenever one label value changes, the new combination can create a new series. For example, adding request ID:
 
 ~~~text
 app_ai_tokens_total{
@@ -68,25 +68,25 @@ app_ai_tokens_total{
 }
 ~~~
 
-Hai request có cùng loại operation nhưng đã tạo hai series riêng. Nếu mỗi request có ID duy nhất, series sẽ tăng gần theo số request.
+Two requests performing the exact same operation have created two separate series. If every request has a unique ID, series grow nearly linearly with request count.
 
-### 1.2. Cardinality không giống số lượng label
+### 1.2. Cardinality Is Not the Number of Labels
 
-| Metric | Labels | Cardinality có thể phát sinh |
+| Metric | Labels | Potential Cardinality |
 |---|---|---:|
-| request count | method, route, status | Thấp nếu các giá trị được chuẩn hóa |
-| token usage | provider, model, operation, direction | Thấp nếu dùng alias hữu hạn |
-| token usage | provider, model, request_id | Tăng theo số request |
-| retrieval | store, operation, outcome | Thấp nếu danh mục hữu hạn |
-| retrieval | store, document_id, query_text | Có thể rất cao hoặc gần như không giới hạn |
+| Request count | `method`, `route`, `status` | Low if values are normalized |
+| Token usage | `provider`, `model`, `operation`, `direction` | Low if using bounded aliases |
+| Token usage | `provider`, `model`, `request_id` | Grows with request count |
+| Retrieval | `store`, `operation`, `outcome` | Low if categories are finite |
+| Retrieval | `store`, `document_id`, `query_text` | Can be extreme or virtually unbounded |
 
-Một metric có 5 label không mặc nhiên xấu. Vấn đề là số giá trị có thể xuất hiện ở từng label và số tổ hợp thực tế.
+A metric with 5 labels is not inherently bad. What matters is how many values each label can take and the resulting number of actual combinations.
 
-## 2. Ước lượng cardinality trước khi triển khai
+## 2. Estimating Cardinality Before Deployment
 
-### 2.1. Công thức ước lượng
+### 2.1. Estimation Formula
 
-Với một metric, số tổ hợp tối đa có thể hình thành được ước lượng bằng tích số giá trị của từng label:
+For a single metric, the maximum possible combinations can be estimated as the product of each label's value count:
 
 ~~~text
 possible_series ≈
@@ -97,112 +97,112 @@ possible_series ≈
   × cardinality(label_n)
 ~~~
 
-Đây là cận trên gần đúng; không phải mọi tổ hợp đều nhất thiết xuất hiện. Tuy nhiên, chỉ một label không giới hạn có thể làm cận trên tăng rất nhanh.
+This is an approximate upper bound; not every combination necessarily occurs. However, just one unbounded label can cause that upper bound to explode rapidly.
 
-### 2.2. Ví dụ RAG
+### 2.2. RAG Example
 
-Giả sử metric token có các dimension:
+Suppose a token metric has these dimensions:
 
-| Label | Số giá trị dự kiến |
+| Label | Expected Value Count |
 |---|---:|
-| provider | 3 |
-| model | 4 |
-| operation | 6 |
-| outcome | 4 |
-| environment | 3 |
+| `provider` | 3 |
+| `model` | 4 |
+| `operation` | 6 |
+| `outcome` | 4 |
+| `environment` | 3 |
 
-Số tổ hợp tối đa:
+Maximum combinations:
 
 ~~~text
 3 × 4 × 6 × 4 × 3 = 864 series
 ~~~
 
-Nếu thêm label request_id với 100.000 giá trị trong cùng khoảng lưu trữ:
+If a `request_id` label with 100,000 values is added within the same retention window:
 
 ~~~text
 864 × 100,000 = 86,400,000 series
 ~~~
 
-Ví dụ cho thấy một định danh động có thể làm thay đổi quy mô dữ liệu nhiều bậc độ lớn. Dùng request ID trong trace hoặc log correlation vẫn có ích; đưa nó vào metric label thường không cần thiết.
+This example shows how a single dynamic identifier can change data scale by many orders of magnitude. Keeping request IDs in traces or log correlation remains useful; putting them into metric labels is almost never needed.
 
-### 2.3. Histogram làm tăng số series
+### 2.3. Histograms Multiply Series Counts
 
-Histogram tạo nhiều series theo bucket, ngoài các series tổng/count. Mỗi tổ hợp label lại có một bộ bucket tương ứng. Vì vậy:
+Histograms create multiple bucket series in addition to sum/count series. Each label combination gets its own full set of buckets. Thus:
 
 ~~~text
 histogram_series ≈
   label_combinations × (bucket_series + sum_series + count_series)
 ~~~
 
-Số bucket phụ thuộc cấu hình và cách exporter biểu diễn histogram. Nếu một histogram có nhiều bucket và thêm label request ID, tác động nhân lên rất nhanh.
+Bucket count depends on configuration and how the exporter represents histograms. If a histogram has many buckets and adds a request ID label, the multiplicative effect grows rapidly.
 
-Timer có thể export count/sum/max và histogram buckets tùy cấu hình. Không chỉ tính số series của một counter rồi áp dụng kết quả đó cho toàn bộ metrics.
+Timers can export count/sum/max and histogram buckets depending on configuration. Never compute series counts for a counter alone and apply that number to all metrics.
 
-### 2.4. Đặt ngân sách cardinality
+### 2.4. Setting a Cardinality Budget
 
-Trước khi thêm metric, ghi rõ:
+Before adding a metric, document:
 
-- Metric name và mục đích vận hành.
-- Danh sách label được phép.
-- Số giá trị tối đa dự kiến của mỗi label.
-- Số tổ hợp series tối đa.
-- Số bucket nếu là histogram.
-- Tốc độ tạo series mới theo ngày/giờ.
-- Nhóm dashboard/alert thực sự cần dimension đó.
+- Metric name and operational purpose.
+- Allowed label list.
+- Expected maximum value count for each label.
+- Maximum series combinations.
+- Bucket count if it is a histogram.
+- Expected rate of new series creation per day/hour.
+- Which dashboard/alert actually needs that dimension.
 
-Một label chỉ nên tồn tại khi nó giúp phân nhóm, so sánh hoặc kích hoạt hành động cụ thể. Nếu một giá trị chỉ hữu ích để tìm một request, hãy đặt nó ở trace/log hoặc ledger có quyền truy cập.
+A label should only exist if it enables grouping, comparison, or triggering a specific action. If a value is only useful for looking up a single request, put it in traces/logs or an access-controlled ledger.
 
-## 3. Những label nguy hiểm trong ứng dụng Spring AI
+## 3. Dangerous Labels in Spring AI Applications
 
-### 3.1. Định danh request và người dùng
+### 3.1. Request and User Identifiers
 
-Không đưa các giá trị sau vào metric tags:
+Do not put the following values into metric tags:
 
-- user_id, account_id, tenant_id.
-- conversation_id, session_id.
-- request_id, invocation_id, evaluation_run_id.
-- trace_id, span_id.
-- provider request ID nếu mỗi request có giá trị riêng.
+- `user_id`, `account_id`, `tenant_id`.
+- `conversation_id`, `session_id`.
+- `request_id`, `invocation_id`, `evaluation_run_id`.
+- `trace_id`, `span_id`.
+- Provider request IDs if each request gets a unique value.
 
-Các định danh này hữu ích để điều tra một lần gọi, nhưng không phải dimension tổng hợp ổn định. Đặc biệt, trace ID có thể gần như duy nhất cho mỗi request.
+These identifiers are useful for investigating a single call, not as stable aggregation dimensions. In particular, `trace_id` can be unique for almost every request.
 
-Nếu cần so sánh theo tenant, cân nhắc nhóm theo plan/tier/region hoặc một tập phân loại được quản lý. Nếu bắt buộc có tenant dimension, phải đánh giá cardinality thực tế, retention, số tenant tăng trưởng và ngân sách; không mặc định rằng tenant ID là an toàn.
+If per-tenant comparison is needed, consider grouping by plan/tier/region or a managed classification set. If a tenant dimension is mandatory, evaluate actual cardinality, retention, tenant growth, and budget; never assume tenant ID is safe by default.
 
-### 3.2. Nội dung người dùng và prompt
+### 3.2. User Content and Prompts
 
-Không dùng các giá trị sau làm metric label:
+Do not use the following values as metric labels:
 
-- raw prompt hoặc câu hỏi.
-- nội dung retrieved documents.
-- document title hoặc chunk text.
-- tool arguments hoặc tool result.
-- SQL/query string.
-- exception message hoặc stack trace.
-- URL query string.
+- Raw prompts or questions.
+- Retrieved document content.
+- Document titles or chunk text.
+- Tool arguments or tool results.
+- SQL/query strings.
+- Exception messages or stack traces.
+- URL query strings.
 
-Ngoài cardinality, những giá trị này có thể chứa dữ liệu cá nhân, bí mật hoặc nội dung nghiệp vụ. Metrics thường được giữ lâu, được nhiều nhóm truy cập và được tổng hợp rộng hơn trace/log.
+Beyond cardinality, these values can contain personal data, secrets, or proprietary content. Metrics are often retained longer, accessed by wider groups, and aggregated more broadly than traces/logs.
 
-Nếu cần phân tích nội dung, dùng evaluation dataset đã kiểm soát, trace span attributes có policy redaction hoặc kho dữ liệu chuyên biệt có ACL/retention phù hợp. Không biến nội dung thành label chỉ vì dashboard cần bộ lọc.
+If content analysis is needed, use a controlled evaluation dataset, trace span attributes governed by a redaction policy, or a specialized store with appropriate ACLs/retention. Never turn content into labels just because a dashboard wants a filter.
 
-### 3.3. URL động
+### 3.3. Dynamic URLs
 
-Không gắn path đầy đủ có ID:
+Do not attach full paths containing IDs:
 
 ~~~text
 uri="/documents/8f4a.../chunks/0192"
 ~~~
 
-Chuẩn hóa thành route template:
+Normalize to a route template:
 
 ~~~text
 uri="/documents/{documentId}/chunks/{chunkId}"
 ~~~
 
-Với Spring MVC/WebFlux, ưu tiên route pattern/template do framework cung cấp thay vì raw request URI. Với API tự định nghĩa, chuẩn hóa route ở nơi tạo metric.
+With Spring MVC/WebFlux, prefer the framework-provided route pattern/template instead of raw request URIs. For custom APIs, normalize routes where the metric is recorded.
 
-### 3.4. Model và tool name
+### 3.4. Model and Tool Names
 
-Model name thường có tập giá trị hữu hạn nếu ứng dụng dùng alias cấu hình:
+Model names typically have a finite value set if the application uses configured aliases:
 
 ~~~text
 model="chat-small"
@@ -210,33 +210,33 @@ model="chat-large"
 model="embedding-v2"
 ~~~
 
-Nhưng nếu lấy model name tùy ý từ request hoặc cho phép người dùng nhập model ID, cardinality có thể tăng không kiểm soát. Chuẩn hóa model thành alias đã đăng ký.
+However, if arbitrary model names are accepted from requests or users can enter model IDs freely, cardinality can grow unchecked. Normalize models to registered aliases.
 
-Tool name cũng nên thuộc danh sách công cụ được cấu hình. Không dùng tool arguments hoặc tên tool do nội dung model tự sinh làm metric tag nếu không có allowlist.
+Tool names should likewise come from a configured tool list. Do not use tool arguments or model-generated tool names as metric tags without an allowlist.
 
-### 3.5. Error và status
+### 3.5. Errors and Status
 
-Không dùng exception message làm label vì mỗi lỗi có thể chứa ID, URL, SQL hoặc payload khác nhau. Dùng nhóm lỗi hữu hạn:
+Never use exception messages as labels because every error may contain different IDs, URLs, SQL, or payloads. Use a bounded set of error categories:
 
-- timeout.
-- rate_limited.
-- authentication.
-- invalid_request.
-- provider_unavailable.
-- internal_error.
+- `timeout`.
+- `rate_limited`.
+- `authentication`.
+- `invalid_request`.
+- `provider_unavailable`.
+- `internal_error`.
 
-Tương tự, outcome nên là một tập giá trị như success/error/cancelled; không đưa exception class kèm message hoặc stack trace vào tag.
+Likewise, `outcome` should be a bounded set such as `success`/`error`/`cancelled`; never put exception classes combined with messages or stack traces into tags.
 
-## 4. Low-cardinality và high-cardinality trong Micrometer Observation
+## 4. Low-Cardinality and High-Cardinality in Micrometer Observation
 
-Micrometer Observation phân biệt key-values theo mục đích sử dụng:
+Micrometer Observation distinguishes key-values by intended use:
 
-- **Low-cardinality values:** phù hợp làm metric dimensions/tags và cũng có thể được đưa vào tracing.
-- **High-cardinality values:** phục vụ trace/span context, không nên biến thành metric dimensions.
+- **Low-cardinality values:** suitable as metric dimensions/tags and can also appear in tracing.
+- **High-cardinality values:** intended for trace/span context and should not become metric dimensions.
 
-Đây là ranh giới quan trọng khi instrument Spring AI.
+This is a critical boundary when instrumenting Spring AI.
 
-### 4.1. Ví dụ Observation có dimension an toàn
+### 4.1. Observation Example with Safe Dimensions
 
 ~~~java
 Observation.createNotStarted("app.rag.retrieve", registry)
@@ -246,11 +246,11 @@ Observation.createNotStarted("app.rag.retrieve", registry)
         .observe(() -> vectorStore.similaritySearch(request));
 ~~~
 
-Các giá trị trên nên đến từ cấu hình hoặc enum có tập giá trị hữu hạn. Nếu có nhiều backend, dùng alias như pgvector, redis hoặc opensearch thay vì URL kết nối hoặc tên cluster động.
+These values should come from configuration or an enum with a finite value set. If multiple backends exist, use aliases like `pgvector`, `redis`, or `opensearch` rather than connection URLs or dynamic cluster names.
 
-### 4.2. Định danh invocation ở trace
+### 4.2. Invocation Reference in Traces
 
-Nếu có lý do vận hành để liên kết một invocation cụ thể, có thể thêm opaque reference vào high-cardinality Observation value theo policy:
+If there is an operational reason to correlate a specific invocation, an opaque reference can be added as a high-cardinality Observation value per policy:
 
 ~~~java
 Observation.createNotStarted("app.rag.retrieve", registry)
@@ -260,71 +260,71 @@ Observation.createNotStarted("app.rag.retrieve", registry)
         .observe(() -> vectorStore.similaritySearch(request));
 ~~~
 
-High-cardinality value có thể xuất hiện trong span attributes tùy tracing handler. Nó không tự động an toàn về privacy. Chỉ dùng định danh opaque, không chứa PII/secret, và kiểm soát quyền truy cập/retention của trace backend.
+High-cardinality values may appear in span attributes depending on the tracing handler. They are not automatically privacy-safe. Use only opaque identifiers containing no PII/secrets, and enforce access control and retention on the trace backend.
 
-Không đưa prompt, document content hoặc user identity vào high-cardinality value nếu không có yêu cầu được phê duyệt và biện pháp bảo vệ tương ứng.
+Do not place prompts, document contents, or user identities into high-cardinality values without an approved requirement and matching safeguards.
 
-### 4.3. Không nhầm high-cardinality với miễn phí
+### 4.3. Do Not Confuse High-Cardinality with Free
 
-Đưa ID vào trace thay vì metric giúp tránh tạo hàng loạt time series, nhưng trace storage vẫn có chi phí và rủi ro dữ liệu. High-cardinality không có nghĩa là được phép ghi mọi dữ liệu. Dùng attributes có chọn lọc, redaction và sampling.
+Putting IDs into traces instead of metrics avoids creating vast numbers of time series, yet trace storage still carries cost and data risks. High-cardinality does not mean permission to record arbitrary data. Apply selective attributes, redaction, and sampling.
 
-### 4.4. Spring AI Observation conventions
+### 4.4. Spring AI Observation Conventions
 
-Spring AI sử dụng Observation cho các thành phần như ChatClient, ChatModel, EmbeddingModel và VectorStore theo instrumentation của phiên bản. Khi mở rộng convention:
+Spring AI uses Observations for components such as `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore` according to the version's instrumentation. When extending conventions:
 
-1. Kiểm tra key-values hiện có của adapter.
-2. Phân loại từng field là low-cardinality hay high-cardinality.
-3. Đặt low-cardinality chỉ cho operation, provider/model alias, store alias, outcome và các nhóm hữu hạn.
-4. Đặt high-cardinality chỉ cho trace correlation cần thiết và đã được kiểm soát.
-5. Không copy query, prompt, document hoặc tool payload vào metric tags.
-6. Kiểm thử meter IDs và span attributes sau khi thay convention.
+1. Inspect existing key-values emitted by the adapter.
+2. Classify each field as low-cardinality or high-cardinality.
+3. Put in low-cardinality only operation, provider/model alias, store alias, outcome, and bounded categories.
+4. Put in high-cardinality only necessary, controlled trace correlation keys.
+5. Never copy queries, prompts, documents, or tool payloads into metric tags.
+6. Test resulting meter IDs and span attributes after convention changes.
 
-Tên observation, key và default behavior có thể thay đổi theo Spring AI version/adapter. Xem reference đúng dependency đang dùng; không giả định mọi VectorStore/provider phát cùng tag set.
+Observation names, keys, and default behavior can change across Spring AI versions/adapters. Consult documentation for your exact dependency; do not assume every `VectorStore`/provider emits the exact same tag set.
 
-## 5. Thiết kế metric dimensions hữu hạn
+## 5. Designing Bounded Metric Dimensions
 
-### 5.1. Một bộ dimension phù hợp cho token usage
+### 5.1. An Appropriate Dimension Set for Token Usage
 
-Ví dụ:
+Example:
 
-| Dimension | Giá trị được phép |
+| Dimension | Allowed Values |
 |---|---|
-| provider | provider-a, provider-b, provider-c |
-| model | chat-small, chat-large, embedding-v2 |
-| operation | rewrite, embedding, answer, tool_followup |
-| direction | input, output |
-| outcome | success, error, cancelled |
-| environment | dev, staging, prod |
+| `provider` | `provider-a`, `provider-b`, `provider-c` |
+| `model` | `chat-small`, `chat-large`, `embedding-v2` |
+| `operation` | `rewrite`, `embedding`, `answer`, `tool_followup` |
+| `direction` | `input`, `output` |
+| `outcome` | `success`, `error`, `cancelled` |
+| `environment` | `dev`, `staging`, `prod` |
 
-Những danh mục này có thể được quản lý trong cấu hình và review khi thêm model/provider mới.
+These categories can be managed in configuration and reviewed whenever a new model/provider is added.
 
-### 5.2. Dimension phù hợp cho VectorStore
+### 5.2. Appropriate Dimensions for VectorStore
 
-| Dimension | Ví dụ |
+| Dimension | Example |
 |---|---|
-| store | pgvector, redis, opensearch |
-| operation | query, add, delete |
-| outcome | success, error |
-| query_type | similarity, hybrid, metadata_filter |
-| result_bucket | zero, one_to_five, six_to_twenty, over_twenty |
+| `store` | `pgvector`, `redis`, `opensearch` |
+| `operation` | `query`, `add`, `delete` |
+| `outcome` | `success`, `error` |
+| `query_type` | `similarity`, `hybrid`, `metadata_filter` |
+| `result_bucket` | `zero`, `one_to_five`, `six_to_twenty`, `over_twenty` |
 
-Không dùng document ID, raw query, filter JSON hoặc collection URL làm tag. Nếu số collection rất lớn, cân nhắc nhóm theo backend/collection class hoặc đo riêng ở trace/ledger.
+Never use document IDs, raw queries, filter JSON, or collection URLs as tags. If collection counts are huge, consider grouping by backend/collection class or tracking details in traces/ledgers.
 
-### 5.3. Dimension cho latency
+### 5.3. Dimensions for Latency
 
-Đối với timer, chọn dimension giúp tìm bottleneck:
+For timers, choose dimensions that help locate bottlenecks:
 
-- operation.
-- provider/model alias.
-- store alias.
-- outcome.
-- environment.
+- `operation`.
+- `provider`/`model` alias.
+- `store` alias.
+- `outcome`.
+- `environment`.
 
-Không cần request ID trong mỗi timer. Một histogram theo operation/model có thể cho p50/p95/p99 tổng hợp; trace exemplar hoặc log correlation giúp đi tới request cụ thể.
+There is no need for a request ID in every timer. A histogram by operation/model gives aggregate p50/p95/p99; trace exemplars or log correlation link to specific requests.
 
-### 5.4. Nhóm giá trị thay vì lưu giá trị gốc
+### 5.4. Bucketize Instead of Storing Raw Values
 
-Thay vì đưa số lượng retrieved documents chính xác vào label, dùng bucket:
+Instead of putting exact retrieved document counts into a label, use buckets:
 
 ~~~text
 result_count_bucket="zero"
@@ -333,21 +333,21 @@ result_count_bucket="six_to_twenty"
 result_count_bucket="over_twenty"
 ~~~
 
-Tương tự:
+Similarly:
 
-- token_count_bucket: 0_1k, 1k_4k, 4k_16k, over_16k.
-- latency_bucket: fast, normal, slow, very_slow nếu là dimension phân loại; với latency distribution nên ưu tiên histogram.
-- retry_bucket: zero, one, two_or_more.
+- `token_count_bucket`: `0_1k`, `1k_4k`, `4k_16k`, `over_16k`.
+- `latency_bucket`: `fast`, `normal`, `slow`, `very_slow` if used as a categorical dimension; for latency distributions, prefer histograms.
+- `retry_bucket`: `zero`, `one`, `two_or_more`.
 
-Bucket boundaries phải phản ánh use case và không thay thế số đo histogram khi cần percentile.
+Bucket boundaries should reflect the use case and do not replace histogram measurements when percentiles are required.
 
-## 6. Dùng MeterFilter làm hàng rào bảo vệ
+## 6. Using `MeterFilter` as a Safety Guardrail
 
-Giảm cardinality ở nơi tạo meter là biện pháp quan trọng nhất. Micrometer MeterFilter có thể giới hạn số tag values hoặc số meter để tránh một lỗi cấu hình làm registry tăng không kiểm soát.
+Preventing high cardinality where meters are created is the most important measure. Micrometer `MeterFilter` can cap tag values or total meters so a configuration mistake does not grow the registry uncontrollably.
 
-### 6.1. Giới hạn số giá trị của tag
+### 6.1. Capping Tag Values
 
-Ví dụ giới hạn model tag của metric token:
+Example capping the `model` tag on a token metric:
 
 ~~~java
 import io.micrometer.core.instrument.config.MeterFilter;
@@ -371,13 +371,13 @@ class MetricsCardinalityConfiguration {
 }
 ~~~
 
-Filter trên giới hạn số giá trị model cho meter name có prefix tương ứng. Khi vượt ngưỡng, meter mới khớp điều kiện có thể bị deny theo filter đã chọn. API/package phải khớp phiên bản Micrometer và Spring Boot của dự án.
+This filter caps the number of `model` values for meter names with the matching prefix. Once the threshold is exceeded, new meters matching the condition can be denied according to the chosen filter. APIs/packages must match the project's Micrometer and Spring Boot versions.
 
-Đây là hàng rào bảo vệ, không phải cách thiết kế label. Khi chạm ngưỡng, một phần meter mới bị từ chối và dashboard có thể mất dữ liệu theo giá trị. Hãy cảnh báo khi gần ngưỡng và sửa nguồn tạo giá trị động.
+This is a safety guardrail, not a label design strategy. When the threshold is hit, some new meters are rejected and dashboards may lose data for new values. Alert when approaching the limit and fix the source generating dynamic values.
 
-### 6.2. Giới hạn số meter
+### 6.2. Capping Total Meter Count
 
-Có thể đặt thêm giới hạn tổng số meter:
+You can also add a cap on total meters:
 
 ~~~java
 registry.config().meterFilter(
@@ -386,9 +386,9 @@ registry.config().meterFilter(
                 MeterFilter.deny()));
 ~~~
 
-Giới hạn tổng số meter giúp tránh registry bị phình bất thường, nhưng không thay thế allowlist label. Một metric name với nhiều tag combinations vẫn có thể tạo nhiều meter IDs.
+Capping total meters prevents unbounded registry growth, yet does not replace label allowlists. A single metric name with many tag combinations can still consume many meter IDs.
 
-### 6.3. Chuẩn hóa model/provider alias trước khi ghi
+### 6.3. Normalizing Model/Provider Aliases Before Recording
 
 ~~~java
 import java.util.Set;
@@ -408,82 +408,82 @@ final class MetricDimensions {
 }
 ~~~
 
-Chỉ lấy alias từ cấu hình đã được quản lý. Giá trị lạ được gom vào `other` và nên có log/metric riêng báo số lần fallback vào nhóm này. Không dùng raw model ID làm tag chỉ vì model được chọn động.
+Take aliases only from managed configuration. Unknown values collapse into `other` and should emit a dedicated log/metric counting fallbacks into that bucket. Never use raw model IDs as tags just because models are selected dynamically.
 
-### 6.4. Vì sao không nên chỉ dựa vào MeterFilter?
+### 6.4. Why Should You Not Rely Solely on `MeterFilter`?
 
-- Filter không sửa semantics của metric; nó chỉ deny hoặc biến đổi meter theo cấu hình.
-- Khi vượt ngưỡng, dữ liệu của những giá trị mới có thể không được ghi.
-- Filter theo một meter prefix không bảo vệ các metric name khác.
-- Một label động khác vẫn có thể tạo cardinality cao.
-- Nếu meter đã được tạo từ trước, filter mới không tự xóa lịch sử trong registry/backend.
+- Filters do not fix metric semantics; they only deny or transform meters as configured.
+- Once the threshold is exceeded, data for new values may not be recorded.
+- Filtering on one meter prefix does not protect other metric names.
+- Another dynamic label can still create high cardinality.
+- If meters were already created earlier, a new filter does not automatically purge history from the registry/backend.
 
-Thiết kế allowlist và bounded dimensions ở service/Observation convention vẫn là biện pháp chính.
+Allowlists and bounded dimension design in services/`ObservationConvention` remain the primary defense.
 
-## 7. Đặt định danh ở đúng nơi
+## 7. Putting Identifiers in the Right Place
 
-### 7.1. Metrics: trả lời câu hỏi tổng hợp
+### 7.1. Metrics: Answering Aggregate Questions
 
-Metrics phù hợp cho:
+Metrics are well suited for:
 
-- Token input/output theo model.
-- Latency theo operation/provider.
-- Error rate theo error category.
-- Số document retrieved theo bucket.
-- Retry count theo operation.
-- Cost estimate theo model/operation.
+- Input/output tokens by model.
+- Latency by operation/provider.
+- Error rate by error category.
+- Retrieved documents by bucket.
+- Retry count by operation.
+- Estimated cost by model/operation.
 
-Các dimension nên có tập giá trị hữu hạn, ổn định và giúp phân nhóm.
+Dimensions should have finite, stable value sets that enable grouping.
 
-### 7.2. Traces: điều tra một request
+### 7.2. Traces: Investigating a Single Request
 
-Trace phù hợp để tìm:
+Traces are well suited for finding:
 
-- Một invocation cụ thể.
-- Chuỗi ChatModel → EmbeddingModel → VectorStore → tool.
-- Span nào chậm hoặc lỗi.
-- Quan hệ parent-child.
-- Opaque request/invocation reference đã được cho phép.
+- A specific invocation.
+- The chain `ChatModel` → `EmbeddingModel` → `VectorStore` → tool.
+- Which span was slow or failed.
+- Parent-child relationships.
+- Approved opaque request/invocation references.
 
-High-cardinality span attributes có thể được dùng có chọn lọc, nhưng vẫn phải áp dụng privacy, access control và retention.
+High-cardinality span attributes can be used selectively, while still enforcing privacy, access control, and retention.
 
-### 7.3. Logs: correlation và chi tiết có kiểm soát
+### 7.3. Logs: Correlation and Controlled Details
 
-Structured logs có thể chứa:
+Structured logs may include:
 
-- trace_id và span_id do tracing integration đưa vào MDC.
-- opaque request reference.
-- operation và outcome.
-- error category.
-- model/provider alias.
+- `trace_id` and `span_id` placed into MDC by tracing integration.
+- Opaque request reference.
+- Operation and outcome.
+- Error category.
+- Model/provider alias.
 
-Không log raw prompt, retrieved document, tool arguments hoặc secret chỉ để hỗ trợ correlation. Dùng trace ID/span ID do instrumentation cung cấp thay vì tự thêm trace ID vào metric tags.
+Do not log raw prompts, retrieved documents, tool arguments, or secrets solely to aid correlation. Use Trace ID/Span ID provided by instrumentation instead of adding Trace ID to metric tags.
 
-### 7.4. Exemplars nối metric với trace
+### 7.4. Exemplars Connect Metrics to Traces
 
-Prometheus exemplar có thể gắn một trace reference với sample của histogram/counter mà không biến trace ID thành label của mọi time series. Khi hệ thống hỗ trợ exemplar end-to-end, người vận hành có thể chọn một sample rồi mở trace tương ứng.
+Prometheus exemplars can attach a trace reference to a histogram/counter sample without turning Trace ID into a label on every time series. When supported end-to-end, operators can click a sample and jump directly to a matching trace.
 
-Exemplar có thể bị sampling/giới hạn và không lưu mọi request. Nó là đường dẫn điều tra từ metric tới một trace mẫu, không phải kho lưu tất cả request IDs. Cần cấu hình registry, scrape/storage và dashboard hỗ trợ exemplar.
+Exemplars may be sampled/rate-limited and do not store every request. They are a diagnostic bridge from metrics to sample traces, not a store for all request IDs. Registry, scrape/storage, and dashboard support for exemplars must be configured.
 
-## 8. Chẩn đoán cardinality bằng Prometheus
+## 8. Diagnosing Cardinality with Prometheus
 
-### 8.1. Tổng số series đang hoạt động
+### 8.1. Total Active Series
 
-Trên Prometheus server, metric self-monitoring thường dùng để quan sát số series trong head:
+On a Prometheus server, a common self-monitoring metric for head series count is:
 
 ~~~promql
 prometheus_tsdb_head_series
 ~~~
 
-Theo dõi thay đổi theo thời gian:
+Track rate of change over time:
 
 ~~~promql
 deriv(prometheus_tsdb_head_series[15m])
 ~~~
 
-Đây là số liệu toàn Prometheus server, không chỉ một ứng dụng. Khi điều tra một job, kết hợp với scrape sample metrics và query theo label job.
+This is a server-wide Prometheus number, not for a single application alone. When investigating one job, combine it with scrape sample metrics and queries filtered by the `job` label.
 
-### 8.2. Đếm series theo metric name
+### 8.2. Counting Series by Metric Name
 
 ~~~promql
 topk(
@@ -492,11 +492,11 @@ topk(
 )
 ~~~
 
-Query này giúp tìm metric family có nhiều series nhất trong job được chọn. Một metric family có số series tăng bất thường thường là nơi cần kiểm tra label set.
+This query locates the metric families with the most series in the selected job. A metric family with abnormally growing series counts is where you should inspect the label set.
 
-### 8.3. Đếm số giá trị duy nhất của một label
+### 8.3. Counting Unique Values of a Label
 
-Ví dụ đếm số request_id khác nhau:
+Example counting distinct `request_id` values:
 
 ~~~promql
 count(
@@ -504,9 +504,9 @@ count(
 )
 ~~~
 
-Nếu metric không có label request_id, query sẽ không cho kết quả hữu ích. Thay bằng label đang nghi ngờ như session_id, document_id, trace_id hoặc uri.
+If no metric has the `request_id` label, the query yields nothing useful. Substitute suspected labels such as `session_id`, `document_id`, `trace_id`, or `uri`.
 
-### 8.4. Đếm series theo model/operation
+### 8.4. Counting Series by Model/Operation
 
 ~~~promql
 count by (model, operation) (
@@ -514,9 +514,9 @@ count by (model, operation) (
 )
 ~~~
 
-Dùng để xem nhóm model/operation nào tạo nhiều series. Nếu mỗi model/operation chỉ có vài series nhưng tổng vẫn cao, kiểm tra các label khác trong cùng metric family.
+Use this to see which model/operation groups generate many series. If each model/operation has only a few expected values yet totals remain high, inspect other labels within that metric family.
 
-### 8.5. Kiểm tra scrape sample count
+### 8.5. Checking Scrape Sample Counts
 
 ~~~promql
 scrape_samples_scraped{job="spring-ai-evaluation"}
@@ -526,44 +526,44 @@ scrape_samples_scraped{job="spring-ai-evaluation"}
 scrape_samples_post_metric_relabeling{job="spring-ai-evaluation"}
 ~~~
 
-Hai số liệu giúp phát hiện sample bị loại sau khi scrape. Chúng không thay thế số series đang lưu và không cho biết label nào là nguồn cardinality.
+These two metrics help detect samples dropped after scraping. They do not replace stored series counts and do not identify which label caused cardinality.
 
-### 8.6. Xác định label đáng nghi
+### 8.6. Identifying the Suspect Label
 
-Quy trình:
+Procedure:
 
-1. Dùng topk để tìm metric family có nhiều series.
-2. Mở một số series của family và liệt kê toàn bộ label names.
-3. Đếm số giá trị duy nhất của từng label nghi ngờ.
-4. So sánh label values với request volume và thời gian deploy.
-5. Kiểm tra code tạo Meter/Observation và convention tương ứng.
-6. Đối chiếu thời điểm cardinality bắt đầu tăng với release/config change.
+1. Use `topk` to locate metric families with the most series.
+2. Inspect sample series from that family and list all label names.
+3. Count distinct values for each suspect label.
+4. Compare label values against request volume and deployment timestamps.
+5. Inspect the code building `Meter`/`Observation` and corresponding conventions.
+6. Correlate when cardinality started rising with releases/config changes.
 
-Không chỉ xem dashboard tổng; hãy kiểm tra raw series để thấy label set thực tế.
+Do not rely solely on summary dashboards; inspect raw series to see the actual label sets.
 
-## 9. Khắc phục ở các tầng khác nhau
+## 9. Remediation Across Different Layers
 
-### 9.1. Sửa tại nguồn ứng dụng
+### 9.1. Fix at the Application Source
 
-Ưu tiên:
+Prioritize:
 
-1. Xóa request/session/user/document/trace ID khỏi metric tags.
-2. Xóa raw prompt/query/document/tool payload khỏi tags.
-3. Chuẩn hóa URL thành route template.
-4. Dùng provider/model/tool alias từ allowlist.
-5. Dùng error category hữu hạn thay cho exception message.
-6. Dùng bucket cho giá trị số có nhiều khả năng thay đổi.
-7. Giữ định danh chi tiết ở trace/log/ledger theo policy.
+1. Remove request/session/user/document/trace IDs from metric tags.
+2. Remove raw prompt/query/document/tool payloads from tags.
+3. Normalize URLs into route templates.
+4. Use provider/model/tool aliases from an allowlist.
+5. Use bounded error categories instead of exception messages.
+6. Bucketize numeric values that vary widely.
+7. Keep detailed identifiers in traces/logs/ledgers per policy.
 
-Đây là cách giảm cardinality bền vững nhất vì tránh tạo meter/series ngay từ đầu.
+This is the most sustainable way to reduce cardinality because it avoids creating excessive meters/series at the source.
 
-### 9.2. MeterFilter ở Micrometer
+### 9.2. `MeterFilter` in Micrometer
 
-MeterFilter có thể deny meter khi tag vượt ngân sách hoặc giới hạn tổng số meter. Dùng nó làm guardrail và tạo alert cho trường hợp filter chạm ngưỡng. Không dựa vào filter để chấp nhận label không giới hạn.
+`MeterFilter` can deny meters when tags exceed a budget or cap total meters. Use it as a guardrail and alert when the filter hits its limit. Never rely on filters to justify unbounded labels.
 
-### 9.3. metric_relabel_configs ở Prometheus
+### 9.3. `metric_relabel_configs` in Prometheus
 
-Prometheus có thể drop sample trước khi ingest vào TSDB:
+Prometheus can drop samples before ingesting into TSDB:
 
 ~~~yaml
 scrape_configs:
@@ -577,42 +577,42 @@ scrape_configs:
         regex: "app_debug_request_detail_.*"
 ~~~
 
-Rule này có thể giảm series được lưu ở Prometheus local, nhưng Prometheus vẫn phải scrape và parse payload từ ứng dụng. Nó không giảm số meter đang được tạo trong process và không giải quyết nguồn cardinality.
+This rule reduces stored series in local Prometheus, yet Prometheus must still scrape and parse the payload from the application. It does not reduce meters created in-process and does not solve the root source of cardinality.
 
-### 9.4. Cẩn thận với labeldrop
+### 9.4. Be Careful with `labeldrop`
 
-Drop một label có thể làm nhiều series khác nhau trở thành cùng một metric name và label set. Điều này có thể tạo collision hoặc làm mất ý nghĩa counter/gauge. Không xóa label định danh hàng loạt mà không kiểm tra liệu các series sau khi xóa có bị trùng hay không.
+Dropping a label can collapse many distinct series into the same metric name and label set. This can cause collisions or corrupt counter/gauge meaning. Never drop identifying labels blindly without verifying whether remaining series collide.
 
-Nếu mục tiêu là tổng hợp, hãy aggregate có chủ đích bằng PromQL/recording rule hoặc tạo metric đã chuẩn hóa tại nguồn. Recording rule không tự xóa series gốc khỏi TSDB.
+If aggregation is the goal, aggregate intentionally via PromQL/recording rules or emit normalized metrics at the source. Recording rules do not automatically delete raw series from TSDB.
 
-### 9.5. write_relabel_configs và remote backend
+### 9.5. `write_relabel_configs` and Remote Backends
 
-write relabel có thể drop series trước khi gửi sang remote backend. Nó giảm dữ liệu ở remote destination, nhưng local Prometheus vẫn lưu series nếu đã ingest.
+Write relabeling can drop series before sending to a remote backend. It reduces data at the remote destination, while local Prometheus still stores those series if ingested.
 
-Nếu dashboard đọc remote backend, có thể thấy cardinality giảm ở đó trong khi Prometheus local vẫn tốn tài nguyên. Phải xác định backend nào đang chịu tải.
+If dashboards read the remote backend, cardinality may appear lower there while local Prometheus continues consuming resources. Identify which backend is under load.
 
-### 9.6. Scrape limits không phải giải pháp thiết kế
+### 9.6. Scrape Limits Are Not a Design Solution
 
-sample_limit và các label limits giúp bảo vệ Prometheus khỏi scrape quá lớn. Khi vượt ngưỡng, scrape có thể thất bại và toàn bộ dữ liệu của scrape đó không được ingest theo semantics của phiên bản/cấu hình.
+`sample_limit` and label limits protect Prometheus from oversized scrapes. When limits are exceeded, the scrape may fail and the entire scrape's data is not ingested depending on version/configuration semantics.
 
-Không tăng limit hoặc dựa vào limit để kiểm soát cardinality thay cho việc sửa label. Giới hạn là hàng rào cuối, không phải chiến lược metric dimensions.
+Do not raise limits or rely on limits for cardinality control instead of fixing labels. Limits are a last-resort circuit breaker, not a metric dimension strategy.
 
-### 9.7. Dữ liệu cũ không biến mất ngay
+### 9.7. Old Data Does Not Disappear Immediately
 
-Sau khi deploy sửa label:
+After deploying a label fix:
 
-- Ứng dụng ngừng tạo series mới từ label đã loại.
-- Prometheus vẫn có thể giữ series cũ trong TSDB cho tới khi stale/retention xử lý.
-- Remote backend có retention riêng và có thể tiếp tục giữ dữ liệu lịch sử.
-- Dashboard có thể còn thấy series cũ trong khoảng thời gian truy vấn.
+- The application stops creating new series from the removed label.
+- Prometheus may retain old series in TSDB until stale handling/retention expires them.
+- Remote backends have their own retention and may continue serving historical data.
+- Dashboards may still display old series within the queried time range.
 
-Đừng kết luận bản sửa thất bại chỉ vì series cũ còn hiển thị. Theo dõi tốc độ tạo series mới và head series sau deploy. Xóa dữ liệu lịch sử chỉ theo quy trình vận hành/retention đã được phê duyệt; không xóa bừa toàn bộ TSDB.
+Do not conclude a fix failed simply because old series remain visible. Monitor new-series creation rate and head series after deploy. Delete historical data only via approved operational/retention procedures; never wipe TSDB indiscriminately.
 
-## 10. Kiểm thử chống cardinality regression
+## 10. Testing Against Cardinality Regressions
 
-### 10.1. Kiểm thử danh mục dimension
+### 10.1. Testing Dimension Allowlists
 
-Tạo test cho metric builder và xác minh mọi tag value đến từ danh mục hữu hạn:
+Write tests for metric builders verifying every tag value comes from a bounded set:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -630,11 +630,11 @@ class MetricDimensionsTest {
 }
 ~~~
 
-Test cần khớp allowlist thật của ứng dụng. Có thể thêm test tương tự cho provider, operation, outcome, store và environment.
+Tests must match the application's actual allowlists. Add similar tests for provider, operation, outcome, store, and environment.
 
-### 10.2. Kiểm thử MeterFilter
+### 10.2. Testing `MeterFilter`
 
-Ví dụ với SimpleMeterRegistry:
+Example with `SimpleMeterRegistry`:
 
 ~~~java
 import static org.assertj.core.api.Assertions.assertThat;
@@ -670,194 +670,194 @@ class MeterCardinalityGuardTest {
 }
 ~~~
 
-Test này minh họa guardrail cho một tag key và meter prefix. Xác minh API/filter behavior với phiên bản Micrometer đang dùng. Trong ứng dụng thực, kiểm tra thêm các tag khác và xác nhận metric bị deny có log/alert phù hợp.
+This test illustrates a guardrail for one tag key and meter prefix. Verify API/filter behavior with your Micrometer version. In a real application, test additional tags and confirm denied metrics trigger appropriate logs/alerts.
 
-### 10.3. Kiểm thử series budget
+### 10.3. Testing Series Budgets
 
-Trong integration test:
+In an integration test:
 
-1. Tạo nhiều request fixture với user/request/document IDs khác nhau.
-2. Gọi cùng một số operation/model alias.
-3. Lấy meter IDs từ test registry.
-4. Xác minh số meter tăng theo số dimension hữu hạn, không tăng tuyến tính theo request ID.
-5. Kiểm tra không có label chứa prompt, trace ID, user ID hoặc document ID.
-6. Kiểm tra histogram có số bucket đúng ngân sách.
+1. Create multiple fixture requests with distinct user/request/document IDs.
+2. Call the same bounded set of operation/model aliases.
+3. Read meter IDs from the test registry.
+4. Verify meter count scales with bounded dimensions rather than linearly with request IDs.
+5. Verify no label contains prompts, trace IDs, user IDs, or document IDs.
+6. Verify histograms have bucket counts within budget.
 
-Một test hữu ích phải mô phỏng nhiều request có định danh khác nhau; test một request đơn lẻ khó phát hiện cardinality leak.
+A meaningful test must simulate multiple requests with different identifiers; a single-request test rarely catches cardinality leaks.
 
-### 10.4. Kiểm thử Observation convention
+### 10.4. Testing Observation Conventions
 
-Nếu custom ObservationConvention:
+With a custom `ObservationConvention`:
 
-- Assert low-cardinality key set chỉ chứa các dimension được duyệt.
-- Assert high-cardinality values không bị chuyển sang meter tags.
-- Assert không có raw prompt/document/query.
-- Chạy test qua ChatModel, EmbeddingModel và VectorStore adapter.
-- Kiểm tra exporter metrics thực tế sau convention change.
+- Assert the low-cardinality key set contains only approved dimensions.
+- Assert high-cardinality values are not promoted into meter tags.
+- Assert no raw prompts/documents/queries appear.
+- Run tests across `ChatModel`, `EmbeddingModel`, and `VectorStore` adapters.
+- Inspect actual exported metrics after convention changes.
 
-## 11. Dashboard và cảnh báo cardinality
+## 11. Cardinality Dashboards and Alerts
 
-### 11.1. Dashboard nên có
+### 11.1. Recommended Dashboard Panels
 
-| Panel | Mục đích |
+| Panel | Purpose |
 |---|---|
-| Prometheus head series | Quy mô time series hiện tại |
-| Series theo job | Tìm service/job tăng bất thường |
-| Series theo metric name | Tìm metric family gây cardinality |
-| Unique values theo label nghi ngờ | Xác định request_id/user_id/document_id/uri |
-| Scrape samples per target | Theo dõi payload scrape |
-| New series rate | Phát hiện label mới xuất hiện nhanh |
-| MeterFilter denied count/log | Phát hiện guardrail bị chạm |
-| Histogram series count | Theo dõi tác động bucket × label combinations |
+| Prometheus head series | Current time series scale |
+| Series by job | Locate abnormally growing services/jobs |
+| Series by metric name | Locate metric families driving cardinality |
+| Unique values by suspect label | Identify `request_id`/`user_id`/`document_id`/`uri` |
+| Scrape samples per target | Track scrape payload size |
+| New series rate | Detect new labels emerging rapidly |
+| `MeterFilter` denied count/logs | Detect guardrails being triggered |
+| Histogram series count | Track bucket × label combination impact |
 
-### 11.2. Cảnh báo
+### 11.2. Alerts
 
-Đặt cảnh báo theo:
+Alert on:
 
-- Head series tăng nhanh vượt baseline.
-- Số series của job tăng đột biến sau deploy.
-- Scrape sample count vượt ngân sách.
-- MeterFilter deny bắt đầu tăng.
-- Scrape duration tăng hoặc scrape timeout.
-- Prometheus memory/TSDB head block tăng nhanh.
-- Remote write queue/backlog tăng.
+- Head series growing rapidly above baseline.
+- Job series count spiking after a deploy.
+- Scrape sample count exceeding budget.
+- `MeterFilter` denials starting to climb.
+- Scrape duration rising or scrapes timing out.
+- Prometheus memory/TSDB head block growing fast.
+- Remote write queue/backlog growing.
 
-Ngưỡng phải dựa trên baseline, capacity và retention thực tế. Không dùng một ngưỡng series chung cho mọi Prometheus cluster.
+Thresholds must reflect actual baselines, capacity, and retention. Never apply one arbitrary series threshold across every Prometheus cluster.
 
-## 12. Ma trận chẩn đoán nhanh
+## 12. Quick Diagnosis Matrix
 
-| Triệu chứng | Nguyên nhân có khả năng | Bằng chứng cần xem |
+| Symptom | Likely Cause | Evidence to Inspect |
 |---|---|---|
-| Series tăng gần theo request volume | request_id/trace_id/session_id là label | Unique values theo label |
-| Cardinality tăng sau thêm RAG metrics | document/chunk/query labels hoặc tool arguments | Metric IDs, Observation conventions |
-| Chỉ một metric family tăng | Label động trong một Meter builder | topk series by metric name |
-| Histogram tăng nhanh hơn counter | Nhiều buckets nhân với label combinations | Bucket count và label set |
-| App memory tăng trước Prometheus | Nhiều meter IDs trong registry | Registry meter count, MeterFilter |
-| Prometheus sample count lớn nhưng app registry bình thường | Scrape nhiều targets/instances hoặc duplicate labels | Targets, scrape samples, job labels |
-| Series local nhiều, remote ít | write relabel drop hoặc remote policy | Local query, remote_write config |
-| Series cũ còn sau deploy | TSDB/remote retention chưa hết | Timestamp, stale markers, retention |
-| Scrape fail sau khi cardinality tăng | sample/label/body limit bị vượt | Target last error, scrape logs |
-| Dashboard chậm dù request rate ổn định | Cardinality và query fan-out cao | Query stats, series count, label matchers |
+| Series grow linearly with request volume | `request_id`/`trace_id`/`session_id` used as labels | Unique values per label |
+| Cardinality spikes after adding RAG metrics | Document/chunk/query labels or tool arguments | Metric IDs, Observation conventions |
+| Only one metric family grows | Dynamic label in one meter builder | `topk` series by metric name |
+| Histograms grow faster than counters | Many buckets multiplied by label combinations | Bucket count and label set |
+| App memory rises before Prometheus | Many meter IDs inside registry | Registry meter count, `MeterFilter` |
+| Prometheus sample count high, app registry normal | Scraping multiple targets/instances or duplicate labels | Targets, scrape samples, job labels |
+| Local series high, remote low | `write_relabel` drops or remote policy | Local query, `remote_write` config |
+| Old series remain after deploy | TSDB/remote retention not yet expired | Timestamps, stale markers, retention |
+| Scrapes fail after cardinality grows | Sample/label/body limits exceeded | Target last error, scrape logs |
+| Dashboard slow despite steady request rate | High cardinality and query fan-out | Query stats, series count, label matchers |
 
-## 13. Runbook xử lý cardinality tăng
+## 13. Runbook for Cardinality Spikes
 
-1. **Xác định phạm vi:** Prometheus local, remote backend, Collector hay registry trong process?
-2. **Đo baseline:** ghi head series, series theo job, scrape samples và registry meter count.
-3. **Tìm metric family:** dùng topk count by __name__ cho job của Spring AI.
-4. **Liệt kê label:** xem raw series của metric family gây tăng.
-5. **Đếm unique values:** kiểm tra request_id, trace_id, user_id, document_id, uri, prompt hoặc exception.
-6. **Đối chiếu release:** tìm thay đổi metric builder, ObservationConvention, advisor hoặc instrumentation.
-7. **Sửa ở nguồn:** xóa ID/nội dung động, chuẩn hóa alias/route/error và bucket hóa số liệu.
-8. **Thêm guardrail:** MeterFilter giới hạn tag values/total meters và cảnh báo khi chạm ngưỡng.
-9. **Kiểm thử tải:** tạo nhiều request có ID khác nhau và xác nhận series count không tăng theo request count.
-10. **Triển khai có theo dõi:** so new-series rate, scrape duration, registry size và backend memory.
-11. **Xử lý dữ liệu lịch sử:** để retention xử lý hoặc dùng quy trình xóa series được phê duyệt.
-12. **Cập nhật ngân sách:** ghi lại label allowlist, số giá trị dự kiến và owner của metric.
+1. **Identify scope:** local Prometheus, remote backend, Collector, or in-process registry?
+2. **Measure baseline:** record head series, series by job, scrape samples, and registry meter count.
+3. **Locate metric family:** run `topk` `count by (__name__)` for the Spring AI job.
+4. **List labels:** inspect raw series of the growing metric family.
+5. **Count unique values:** check `request_id`, `trace_id`, `user_id`, `document_id`, `uri`, prompts, or exceptions.
+6. **Correlate with releases:** find changes to meter builders, `ObservationConvention`, advisors, or instrumentation.
+7. **Fix at the source:** remove dynamic IDs/content, normalize aliases/routes/errors, and bucketize numbers.
+8. **Add guardrails:** `MeterFilter` caps for tag values/total meters and alerts when hit.
+9. **Load test:** send many requests with different IDs and confirm series count does not grow with request count.
+10. **Deploy with monitoring:** compare new-series rate, scrape duration, registry size, and backend memory.
+11. **Handle historical data:** let retention expire it or follow approved series-deletion procedures.
+12. **Update the budget:** document label allowlists, expected value counts, and metric owners.
 
-### 13.1. Ví dụ quyết định theo label
+### 13.1. Per-Label Decision Examples
 
-| Label đang dùng | Quyết định | Dimension thay thế |
+| Current Label | Decision | Replacement Dimension |
 |---|---|---|
-| trace_id | Bỏ khỏi metric | Trace correlation/exemplar |
-| request_id | Bỏ khỏi metric | Structured log hoặc trace |
-| user_id | Bỏ khỏi metric | User cohort/tier đã chuẩn hóa nếu thực sự cần |
-| tenant_id | Tránh mặc định | Plan/region hoặc hệ thống phân tích riêng có ACL |
-| document_id | Bỏ khỏi metric | store alias, document type hoặc result bucket |
-| prompt_text | Bỏ khỏi metric và tránh đưa vào trace nếu không được duyệt | prompt version theo danh mục hữu hạn, nếu phù hợp |
-| full_url | Chuẩn hóa | Route template |
-| exception_message | Chuẩn hóa | Error category |
-| model ID tùy ý | Chuẩn hóa | Model alias allowlist |
-| retrieved_count | Bucket hóa hoặc histogram | result_count_bucket / distribution |
+| `trace_id` | Remove from metrics | Trace correlation/exemplar |
+| `request_id` | Remove from metrics | Structured logs or traces |
+| `user_id` | Remove from metrics | Normalized user cohort/tier if truly needed |
+| `tenant_id` | Avoid by default | Plan/region or separate ACL-protected analytics system |
+| `document_id` | Remove from metrics | Store alias, document type, or result bucket |
+| `prompt_text` | Remove from metrics and keep out of traces unless approved | Finite release `prompt_version` if appropriate |
+| `full_url` | Normalize | Route template |
+| `exception_message` | Normalize | Error category |
+| Arbitrary model ID | Normalize | Model alias allowlist |
+| `retrieved_count` | Bucketize or histogram | `result_count_bucket` / distribution |
 
-Prompt hash vẫn có thể có cardinality rất cao nếu mỗi prompt khác nhau. Chỉ dùng prompt version từ danh mục release hữu hạn làm metric dimension; không dùng hash của prompt nội dung tùy ý.
+Prompt hashes can still have extreme cardinality if every prompt differs. Use only a prompt version from a finite release catalog as a metric dimension; never hash arbitrary prompt content.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Cho rằng ít label thì cardinality thấp.** Một label có hàng triệu giá trị vẫn tạo hàng triệu series.
-2. **Đưa trace ID/request ID vào metric để drill down.** Dùng trace/log correlation hoặc exemplar.
-3. **Đưa prompt, query hoặc document text vào label.** Vừa cardinality cao vừa có rủi ro dữ liệu.
-4. **Dùng user/tenant ID làm dimension mặc định.** Số định danh có thể tăng liên tục.
-5. **Dùng raw URL thay route template.** Path parameter và query string tạo giá trị mới.
-6. **Dùng exception message làm error tag.** Nội dung lỗi thay đổi theo request.
-7. **Cho model/tool name tự do từ input.** Chuẩn hóa qua allowlist.
-8. **Quên histogram bucket multiplier.** Mỗi tổ hợp label có thể tạo nhiều bucket series.
-9. **Chỉ dựa vào MeterFilter.** Filter là guardrail; thiết kế label ở nguồn mới là giải pháp.
-10. **Nghĩ metric_relabel_configs giảm meter trong ứng dụng.** Nó chỉ tác động sample ở bước scrape/ingest.
-11. **Nghĩ write_relabel_configs xóa series khỏi local TSDB.** Nó chỉ ảnh hưởng remote write.
-12. **Dùng labeldrop mà không kiểm tra collision.** Nhiều series có thể nhập thành cùng label set.
-13. **Dùng recording rule để nghĩ rằng raw series đã biến mất.** Recording rule tạo series tổng hợp nhưng không tự xóa series gốc.
-14. **Tăng sample_limit để che cardinality.** Scrape có thể vẫn thất bại và tải backend tiếp tục tăng.
-15. **Kết luận bản sửa không hoạt động vì series cũ còn.** Retention và stale handling có độ trễ.
+1. **Assuming few labels means low cardinality.** One label with millions of values still creates millions of series.
+2. **Putting `trace_id`/`request_id` into metrics for drill-down.** Use trace/log correlation or exemplars.
+3. **Putting prompts, queries, or document text into labels.** High cardinality plus data exposure risk.
+4. **Using user/tenant IDs as default dimensions.** Identifier counts can grow continuously.
+5. **Using raw URLs instead of route templates.** Path parameters and query strings create new values.
+6. **Using exception messages as error tags.** Error text changes per request.
+7. **Accepting free-form model/tool names from input.** Normalize through an allowlist.
+8. **Forgetting the histogram bucket multiplier.** Each label combination spawns multiple bucket series.
+9. **Relying solely on `MeterFilter`.** Filters are guardrails; designing labels at the source is the real fix.
+10. **Thinking `metric_relabel_configs` reduces meters inside the app.** It only affects samples at scrape/ingest.
+11. **Thinking `write_relabel_configs` deletes series from local TSDB.** It only affects `remote_write`.
+12. **Using `labeldrop` without checking for collisions.** Multiple series can collapse onto identical label sets.
+13. **Thinking a recording rule removes raw series.** Recording rules create aggregate series without deleting source series.
+14. **Raising `sample_limit` to mask cardinality.** Scrapes can still fail while backend load climbs.
+15. **Concluding a fix failed because old series remain.** Retention and stale handling take time.
 
-## 15. Bài thực hành tự luyện
+## 15. Self-Practice Exercise
 
-**Bối cảnh:** Sau khi thêm metric cho Spring AI RAG, Prometheus head series tăng từ 80.000 lên 2 triệu trong một ngày. Dashboard token usage có các label provider, model, operation, user_id và request_id. Trace backend vẫn hoạt động bình thường.
+**Scenario:** After adding metrics for Spring AI RAG, Prometheus head series jumped from 80,000 to 2 million in one day. The token usage dashboard uses labels `provider`, `model`, `operation`, `user_id`, and `request_id`. The trace backend continues working normally.
 
-Yêu cầu:
+Tasks:
 
-1. Query top metric families theo số series trong job Spring AI.
-2. Liệt kê toàn bộ labels của metric token usage.
-3. Đếm số giá trị duy nhất của user_id và request_id.
-4. Ước lượng series combinations trước/sau khi thêm hai label này.
-5. Xác định trace/log correlation thay thế request_id/trace_id trong metrics.
-6. Chuẩn hóa model/provider/operation bằng alias allowlist.
-7. Xóa raw user/request identifiers khỏi Meter/Observation low-cardinality values.
-8. Nếu cần invocation reference, đưa vào trace high-cardinality attribute theo privacy policy.
-9. Thêm MeterFilter guard cho model và operation tags.
-10. Kiểm thử nhiều request IDs khác nhau nhưng số meter IDs vẫn nằm trong ngân sách.
-11. Kiểm tra histogram bucket count và series growth.
-12. Deploy staging, so head series, scrape samples, new-series rate và registry meter count.
-13. Kiểm tra local/remote retention để giải thích vì sao series cũ còn.
-14. Viết policy metric label allowlist và yêu cầu review khi thêm dimension.
+1. Query top metric families by series count in the Spring AI job.
+2. List all labels on the token usage metric.
+3. Count unique values for `user_id` and `request_id`.
+4. Estimate series combinations before/after adding those two labels.
+5. Define trace/log correlation to replace `request_id`/`trace_id` in metrics.
+6. Normalize model/provider/operation via alias allowlists.
+7. Remove raw user/request identifiers from Meter/Observation low-cardinality values.
+8. If an invocation reference is needed, put it in high-cardinality trace attributes per privacy policy.
+9. Add `MeterFilter` guards for `model` and `operation` tags.
+10. Test with many distinct request IDs and verify meter IDs stay within budget.
+11. Check histogram bucket counts and series growth.
+12. Deploy to staging and compare head series, scrape samples, new-series rate, and registry meter count.
+13. Check local/remote retention to explain why historical series persist.
+14. Document a metric label allowlist policy requiring review before adding dimensions.
 
-**Câu hỏi tự kiểm tra:**
+**Self-Check Questions:**
 
-- Một time series được định danh bởi những thành phần nào?
-- Vì sao cardinality gần với tích số giá trị của các label?
-- Vì sao request_id và trace_id không phù hợp làm metric label?
-- Low-cardinality và high-cardinality Observation values khác nhau thế nào?
-- Vì sao high-cardinality trace attribute vẫn cần privacy control?
-- Histogram làm số series tăng ra sao?
-- MeterFilter.maximumAllowableTags có tác dụng và giới hạn gì?
-- metric_relabel_configs và write_relabel_configs tác động ở đâu?
-- Vì sao labeldrop có thể làm series collision?
-- Làm thế nào phân biệt series cũ còn do retention với series mới tiếp tục được tạo?
+- Which components uniquely identify a time series?
+- Why is cardinality roughly the product of each label's value counts?
+- Why are `request_id` and `trace_id` unsuitable as metric labels?
+- How do low-cardinality and high-cardinality Observation values differ?
+- Why do high-cardinality trace attributes still need privacy controls?
+- How do histograms multiply series counts?
+- What do `MeterFilter.maximumAllowableTags` guards accomplish, and what are their limits?
+- Where do `metric_relabel_configs` and `write_relabel_configs` take effect?
+- Why can `labeldrop` cause series collisions?
+- How do you distinguish historical series kept by retention from newly created series?
 
-## 16. Checklist triển khai
+## 16. Deployment Checklist
 
-- [ ] Mỗi metric có mục đích vận hành và owner rõ ràng.
-- [ ] Có allowlist label names và value domains.
-- [ ] Ước lượng cardinality theo tích số label values.
-- [ ] Tính cả histogram bucket multiplier.
-- [ ] Không có request/user/session/tenant/document/trace/span ID trong metric tags nếu không có ngoại lệ được duyệt.
-- [ ] Không có raw prompt, query, document, tool arguments, SQL hoặc exception message trong metric tags.
-- [ ] URL dùng route template, không dùng raw path/query.
-- [ ] Provider/model/tool/operation/outcome dùng danh mục hữu hạn.
-- [ ] ObservationConvention phân biệt low-cardinality và high-cardinality đúng mục đích.
-- [ ] High-cardinality trace attributes tuân thủ redaction, ACL và retention.
-- [ ] Có MeterFilter guard cho tag values và tổng số meters.
-- [ ] Có cảnh báo khi MeterFilter deny hoặc series growth vượt baseline.
-- [ ] PromQL dashboard hiển thị series theo job/metric/label.
-- [ ] Không dùng relabeling như biện pháp thay thế sửa nguồn.
-- [ ] Kiểm tra collision trước khi labeldrop.
-- [ ] Hiểu rõ local TSDB và remote backend có retention riêng.
-- [ ] Có test nhiều request IDs để phát hiện cardinality tăng theo traffic.
-- [ ] Có regression check cho metric dimensions khi thêm Spring AI instrumentation.
+- [ ] Every metric has a clear operational purpose and owner.
+- [ ] Label name and value domain allowlists exist.
+- [ ] Cardinality is estimated by multiplying label value counts.
+- [ ] Histogram bucket multipliers are included in estimates.
+- [ ] No request/user/session/tenant/document/trace/span IDs appear in metric tags without an approved exception.
+- [ ] No raw prompts, queries, documents, tool arguments, SQL, or exception messages appear in metric tags.
+- [ ] URLs use route templates rather than raw paths/queries.
+- [ ] Provider/model/tool/operation/outcome use bounded categories.
+- [ ] `ObservationConvention` distinguishes low-cardinality and high-cardinality appropriately.
+- [ ] High-cardinality trace attributes comply with redaction, ACLs, and retention.
+- [ ] `MeterFilter` guards cap tag values and total meters.
+- [ ] Alerts trigger when `MeterFilter` denies meters or series growth exceeds baseline.
+- [ ] PromQL dashboards show series by job/metric/label.
+- [ ] Relabeling is not used as a substitute for fixing the source.
+- [ ] Collisions are checked before applying `labeldrop`.
+- [ ] Teams understand that local TSDB and remote backends have independent retention.
+- [ ] Tests send multiple request IDs to catch traffic-proportional cardinality leaks.
+- [ ] Regression checks cover metric dimensions whenever adding Spring AI instrumentation.
 
-## Tổng kết
+## Summary
 
-Cardinality tăng khi metric name kết hợp với nhiều tập label values tạo ra quá nhiều time series. Một dimension hữu hạn như provider/model/operation/outcome thường hữu ích; request ID, trace ID, user ID, document ID, raw prompt, URL hoặc exception message có thể tạo một series mới cho gần như mỗi request. Histogram còn nhân số series theo bucket.
+Cardinality spikes occur when a metric name combined with broad label value sets produces excessive time series. Bounded dimensions like provider/model/operation/outcome are useful; request IDs, trace IDs, user IDs, document IDs, raw prompts, URLs, or exception messages can generate a new series for nearly every request. Histograms further multiply series across buckets.
 
-Với Spring AI, hãy thiết kế Observation và Micrometer metrics theo nguyên tắc low-cardinality cho metric dimensions, còn định danh invocation cần thiết được đặt ở trace/log hoặc exemplar theo policy. Chuẩn hóa model/provider/tool/route/error thành danh mục hữu hạn, dùng MeterFilter làm guardrail và kiểm tra cardinality bằng PromQL. Relabeling có thể giảm dữ liệu ở một tầng thu thập nhưng không thay thế sửa nguồn; recording rules không tự xóa series gốc và dữ liệu lịch sử chỉ biến mất theo retention hoặc quy trình xóa riêng. Cuối cùng, kiểm thử nhiều request có ID khác nhau để chứng minh số meter/series không tăng tuyến tính theo traffic.
+With Spring AI, design Observations and Micrometer metrics around low-cardinality metric dimensions, placing necessary invocation identifiers in traces, logs, or exemplars per policy. Normalize models, providers, tools, routes, and errors into bounded categories, use `MeterFilter` as a guardrail, and audit cardinality with PromQL. Relabeling can trim data at a collection hop without replacing source fixes; recording rules do not delete raw series, and historical data disappears only through retention or controlled deletion procedures. Finally, test with many distinct request IDs to prove meter/series counts do not scale linearly with traffic.
 
-## Tài liệu tham khảo
+## References
 
-- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): metric names, labels và time series identity.
-- [Prometheus — Naming Practices](https://prometheus.io/docs/practices/naming/): quy ước đặt tên metric và labels.
-- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): cardinality và thiết kế instrumentation.
-- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/): metric relabeling, scrape limits và remote write.
-- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): deny/accept, maximum allowable tags và meter limits.
-- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): low-cardinality/high-cardinality key-values và handlers.
-- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation conventions của ChatClient, ChatModel, EmbeddingModel và VectorStore.
-- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric attributes và aggregation.
-- [OpenTelemetry — Exemplars](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exemplars): liên kết sample metrics với trace context.
+- [Prometheus — Data Model](https://prometheus.io/docs/concepts/data_model/): metric names, labels, and time series identity.
+- [Prometheus — Naming Practices](https://prometheus.io/docs/practices/naming/): metric and label naming conventions.
+- [Prometheus — Instrumentation Practices](https://prometheus.io/docs/practices/instrumentation/): cardinality and instrumentation design.
+- [Prometheus — Configuration](https://prometheus.io/docs/prometheus/latest/configuration/configuration/): metric relabeling, scrape limits, and remote write.
+- [Micrometer — Meter Filters](https://docs.micrometer.io/micrometer/reference/concepts/meter-filters.html): deny/accept, maximum allowable tags, and meter limits.
+- [Micrometer — Observation](https://docs.micrometer.io/micrometer/reference/observation.html): low-cardinality/high-cardinality key-values and handlers.
+- [Spring AI — Observability](https://docs.spring.io/spring-ai/reference/observability/): Observation conventions for `ChatClient`, `ChatModel`, `EmbeddingModel`, and `VectorStore`.
+- [OpenTelemetry — Metrics Data Model](https://opentelemetry.io/docs/specs/otel/metrics/data-model/): metric attributes and aggregation.
+- [OpenTelemetry — Exemplars](https://opentelemetry.io/docs/specs/otel/metrics/data-model/#exemplars): linking metric samples to trace context.

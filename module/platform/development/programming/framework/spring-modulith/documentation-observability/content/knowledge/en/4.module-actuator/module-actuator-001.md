@@ -1,60 +1,60 @@
-# Spring Modulith actuator cung cấp thông tin gì
+# What Information Does Spring Modulith Actuator Provide
 
-Trong ứng dụng **Spring Boot** sử dụng **Spring Modulith**, ta thường cần trả lời hai nhóm câu hỏi: *“Hệ thống được chia thành những application module nào, chúng phụ thuộc vào nhau ra sao?”* và *“Khi chạy thật, các module có tương tác đúng như thiết kế không?”* **Application Module Actuator** trả lời chủ yếu nhóm câu hỏi thứ nhất: xuất mô hình cấu trúc các module đang được Spring Modulith nhận diện qua một endpoint của Spring Boot Actuator.
+In a **Spring Boot** application using **Spring Modulith**, we often need to answer two groups of questions: *"Which application modules is the system divided into, and how do they depend on one another?"* and *"At runtime, do the modules interact as designed?"* **Application Module Actuator** primarily answers the first group of questions: it exposes the structural model of the modules recognized by Spring Modulith via a Spring Boot Actuator endpoint.
 
-Bài này thuộc chương **Module Actuator** trong mô-đun học `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY`. Mục tiêu rộng hơn của mô-đun học là dùng **module graph**, tài liệu ranh giới module, **Actuator**, **event metrics**, **tracing** và **context propagation** để hiểu và kiểm chứng kiến trúc mô-đun khi hệ thống vận hành. Vì vậy, cần hiểu chính xác **dữ liệu nào có trong response `/actuator/modulith`** và dữ liệu nào phải lấy từ công cụ khác.
+This lesson belongs to the **Module Actuator** chapter in the `SPRING_MODULITH_DOCUMENTATION_OBSERVABILITY` learning module. The broader goal of the learning module is to use the **module graph**, module boundary documentation, **Actuator**, **event metrics**, **tracing**, and **context propagation** to understand and verify modular architecture in operation. Therefore, it is important to understand precisely **what data is present in the `/actuator/modulith` response** and what data must be obtained from other tools.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích chức năng của Spring Modulith Actuator và cách nó liên hệ với `ApplicationModules`.
-2. Bật và truy cập endpoint `GET /actuator/modulith` trong ứng dụng Spring Boot.
-3. Đọc được `displayName`, `basePackage`, `parent`, `nested` và `dependencies` trong JSON trả về.
-4. Giải thích ý nghĩa chính xác của `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` và **chiều** dependency.
-5. Dùng JSON để đối chiếu module graph, phát hiện điểm cần điều tra và xác định giới hạn của endpoint.
-6. Phân biệt cấu trúc module từ Actuator với số liệu sự kiện, trace và kết quả kiểm thử kiến trúc.
+1. Explain the function of Spring Modulith Actuator and how it relates to `ApplicationModules`.
+2. Enable and access the `GET /actuator/modulith` endpoint in a Spring Boot application.
+3. Read `displayName`, `basePackage`, `parent`, `nested`, and `dependencies` in the returned JSON.
+4. Explain the exact meaning of `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER`, and dependency **direction**.
+5. Use the JSON to cross-check the module graph, identify items to investigate, and recognize the limitations of the endpoint.
+6. Distinguish module structure from Actuator versus event metrics, traces, and architectural verification test results.
 
-## 2. Spring Modulith Actuator là gì?
+## 2. What Is Spring Modulith Actuator?
 
-Spring Boot Actuator cung cấp cơ chế expose thông tin quản trị và chẩn đoán qua HTTP/JMX. Spring Modulith bổ sung một endpoint riêng, có ID **`modulith`**, để công bố thông tin về **cấu trúc application module** mà thư viện phát hiện từ ứng dụng.
+Spring Boot Actuator provides a mechanism to expose management and diagnostic information over HTTP/JMX. Spring Modulith adds a dedicated endpoint with ID **`modulith`** to publish information about the **application module structure** detected by the library from the application.
 
 - **Endpoint ID:** `modulith`.
-- **Đường dẫn HTTP thông thường:** `GET /actuator/modulith` (nếu dùng base path mặc định và cho phép expose).
-- **Định dạng phản hồi qua HTTP:** JSON có các khóa cấp cao nhất là **technical module name**.
-- **Nguồn thông tin:** mô hình module được Spring Modulith suy ra từ cấu trúc package, các khai báo/module customization và quan hệ phụ thuộc trong mã ứng dụng.
-- **Mục đích:** quan sát kiến trúc ứng dụng dưới dạng dữ liệu có thể truy vấn, chia sẻ hoặc dùng để đối chiếu.
+- **Typical HTTP path:** `GET /actuator/modulith` (when using the default base path and allowing exposure).
+- **HTTP response format:** JSON whose top-level keys are the **technical module names**.
+- **Source of information:** the module model inferred by Spring Modulith from the package structure, declarations/module customizations, and dependency relationships in the application code.
+- **Purpose:** observe the application architecture as data that can be queried, shared, or used for cross-checking.
 
-Một hình dung đơn giản:
+A simple illustration:
 
 ~~~mermaid
 flowchart LR
-    A["Mã nguồn Spring Boot<br/>package + module metadata"] --> B["Spring Modulith<br/>ApplicationModules"]
+    A["Spring Boot Source Code<br/>packages + module metadata"] --> B["Spring Modulith<br/>ApplicationModules"]
     B --> C["Application Module Actuator<br/>/actuator/modulith"]
     C --> D["JSON: module names<br/>packages, dependencies"]
-    D --> E["Đối chiếu module graph<br/>và tài liệu kiến trúc"]
+    D --> E["Cross-check module graph<br/>and architecture docs"]
 ~~~
 
-**Phạm vi quan trọng:** `/actuator/modulith` là một **cái nhìn cấu trúc** (architectural model), không phải bản ghi từng lần gọi hàm trong runtime. Nó không tự trả thời gian xử lý request, thống kê số event đã publish, span ID hay trace ID.
+**Important scope:** `/actuator/modulith` is a **structural view** (architectural model), not a log of individual method calls at runtime. It does not directly return request processing times, counts of published events, span IDs, or trace IDs.
 
-## 3. Endpoint cung cấp những trường nào?
+## 3. What Fields Does the Endpoint Provide?
 
-Theo tài liệu chính thức của Spring Modulith, response của module actuator có cấu trúc JSON như bảng sau. Ký hiệu `{moduleName}` đại diện cho định danh kỹ thuật của từng module, chẳng hạn `orders` hoặc `inventory`.
+According to the official Spring Modulith documentation, the module actuator response has the JSON structure shown in the table below. The placeholder `{moduleName}` represents the technical identifier of each module, such as `orders` or `inventory`.
 
-| JSONPath | Thông tin | Cách đọc |
+| JSONPath | Information | How to Read |
 | --- | --- | --- |
-| `$.{moduleName}` | Định danh kỹ thuật của application module | Khóa top-level trong JSON; đích tham chiếu của `dependencies[].target` |
-| `$.{moduleName}.displayName` | Tên module thân thiện với người đọc | Dùng khi trình bày báo cáo hoặc module graph |
-| `$.{moduleName}.basePackage` | Java package gốc của module | Giúp xác định module ứng với phần mã nguồn nào |
-| `$.{moduleName}.parent` | Tên module cha, **nếu có** | Liên hệ với **nested application module** |
-| `$.{moduleName}.nested` | Danh sách tên các module con, **nếu có** | Cho thấy cấu trúc module lồng nhau |
-| `$.{moduleName}.dependencies[]` | Các quan hệ phụ thuộc **đi ra** từ module hiện tại | Mỗi phần tử mô tả module hiện tại phụ thuộc vào một module khác |
-| `$.{moduleName}.dependencies[].target` | Tên kỹ thuật của module đích | Tham chiếu tới khóa của một module khác trong response |
-| `$.{moduleName}.dependencies[].types[]` | Phân loại các dạng phụ thuộc đến cùng module đích | Có thể chứa nhiều loại `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` |
+| `$.{moduleName}` | Technical identifier of the application module | Top-level key in JSON; target referenced by `dependencies[].target` |
+| `$.{moduleName}.displayName` | Human-friendly module name | Used when presenting reports or module graphs |
+| `$.{moduleName}.basePackage` | Root Java package of the module | Helps identify which part of the source code the module corresponds to |
+| `$.{moduleName}.parent` | Name of the parent module, **if present** | Relates to **nested application modules** |
+| `$.{moduleName}.nested` | List of names of nested child modules, **if present** | Shows nested module structure |
+| `$.{moduleName}.dependencies[]` | **Outgoing** dependencies from the current module | Each element describes the current module depending on another module |
+| `$.{moduleName}.dependencies[].target` | Technical name of the target module | References the key of another module in the response |
+| `$.{moduleName}.dependencies[].types[]` | Classification of dependency kinds to the same target module | Can contain multiple types: `DEFAULT`, `USES_COMPONENT`, `EVENT_LISTENER` |
 
-### 3.1. Vì sao cần cả tên kỹ thuật và tên hiển thị?
+### 3.1. Why Are Both Technical Name and Display Name Needed?
 
-Trong JSON:
+In the JSON:
 
 ~~~json
 {
@@ -66,24 +66,24 @@ Trong JSON:
 }
 ~~~
 
-`orders` là **technical name** dùng để nối các tham chiếu giữa các module, trong khi `Order Management` là tên có ích cho người đọc. `basePackage` giúp xác định phần mã nguồn tương ứng. Không nên dùng `displayName` như khóa tham chiếu, bởi `dependencies[].target` trỏ đến **technical name**.
+`orders` is the **technical name** used to link references between modules, while `Order Management` is a name useful for human readers. `basePackage` helps identify the corresponding part of the source code. You should not use `displayName` as a reference key, because `dependencies[].target` points to the **technical name**.
 
-### 3.2. `parent` và `nested` có phải luôn tồn tại?
+### 3.2. Are `parent` and `nested` Always Present?
 
-Không. Hai thuộc tính này hỗ trợ tình huống **nested modules** trong các phiên bản Spring Modulith có hỗ trợ, và chỉ có ý nghĩa khi mô hình chứa quan hệ cha–con. Với bố cục chỉ gồm các module ngang cấp, bạn có thể không thấy chúng trong JSON.
+No. These two properties support **nested modules** in Spring Modulith versions that support them, and are only meaningful when the model contains parent-child relationships. With a layout consisting only of peer modules, you may not see them in the JSON.
 
-Cũng cần phân biệt hai loại quan hệ:
+It is also important to distinguish two kinds of relationships:
 
-- **Cha–con:** quan hệ phân cấp tổ chức module (`parent` / `nested`).
-- **Phụ thuộc:** quan hệ sử dụng một module khác (`dependencies`).
+- **Parent-child:** hierarchical organization between modules (`parent` / `nested`).
+- **Dependency:** usage relationship toward another module (`dependencies`).
 
-Một module con không tự động mang ý nghĩa “đã gọi” module cha. Hai quan hệ này giải thích những khía cạnh khác nhau của kiến trúc.
+A child module does not automatically mean it "called" the parent module. These two relationships explain different aspects of the architecture.
 
-## 4. Đọc ví dụ response của `/actuator/modulith`
+## 4. Reading an Example `/actuator/modulith` Response
 
-Giả sử ứng dụng bán hàng có ba application module: `orders`, `payments` và `inventory`. Module `orders` sử dụng một bean dịch vụ thanh toán từ `payments`. Module `inventory` nhận sự kiện nghiệp vụ `OrderPlaced` do `orders` khai báo.
+Suppose an e-commerce application has three application modules: `orders`, `payments`, and `inventory`. The `orders` module uses a payment service bean from `payments`. The `inventory` module listens to the business event `OrderPlaced` declared by `orders`.
 
-Một response minh họa là:
+An illustrative response is:
 
 ~~~json
 {
@@ -115,9 +115,9 @@ Một response minh họa là:
 }
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải response đã chạy từ một dự án cụ thể. Các kiểu dependency thực tế phụ thuộc vào cách code khai báo, Spring Modulith nhận diện các module và các hình thức tương tác.
+This is **illustrative data**, not a live response captured from a specific project. Actual dependency types depend on how the code is declared, how Spring Modulith detects modules, and the forms of interaction.
 
-Từ JSON, có thể dựng đồ thị:
+From the JSON, you can construct a graph:
 
 ~~~mermaid
 flowchart LR
@@ -128,27 +128,27 @@ flowchart LR
     I -->|"EVENT_LISTENER"| O
 ~~~
 
-Cách đọc đúng:
+The correct way to read this:
 
-- `orders → payments`: code trong module `orders` phụ thuộc vào Spring component của module `payments`.
-- `inventory → orders`: module `inventory` có listener phụ thuộc vào sự kiện được công bố dưới dạng type của module `orders`.
-- `payments.dependencies = []`: mô hình **không ghi nhận dependency đi ra** nào từ `payments` đến các application module khác. Điều này không nói rằng `payments` không có code nội bộ, không gọi database hay không được module khác sử dụng.
+- `orders → payments`: code in the `orders` module depends on a Spring component from the `payments` module.
+- `inventory → orders`: the `inventory` module has a listener that depends on an event published as a type of the `orders` module.
+- `payments.dependencies = []`: the model **records no outgoing dependencies** from `payments` to other application modules. This does not say that `payments` has no internal code, does not call a database, or is not used by other modules.
 
-**Điểm dễ nhầm:** Một luồng nghiệp vụ có thể diễn ra theo thời gian như `orders phát event → inventory xử lý event`, nhưng **mũi tên trong dependency graph** vẫn có thể là **`inventory → orders`**, vì listener của `inventory` cần biết **kiểu sự kiện** do `orders` công bố. **Dependency direction diễn tả “ai phụ thuộc vào ai”, không diễn tả “ai kích hoạt ai theo thời gian”.**
+**Common pitfall:** A business flow may happen chronologically as `orders publishes event → inventory handles event`, yet the **arrow in the dependency graph** can still be **`inventory → orders`**, because the listener in `inventory` needs to know the **event type** published by `orders`. **Dependency direction expresses "who depends on whom," not "who triggers whom in time."**
 
-## 5. Ba kiểu dependency nói lên điều gì?
+## 5. What Do the Three Dependency Types Tell Us?
 
-Mỗi phần tử `dependencies[]` có một `target` và danh sách `types[]`. Tài liệu Modulith mô tả ba loại:
+Each `dependencies[]` element has a `target` and a `types[]` list. The Modulith documentation describes three types:
 
-| Giá trị trong `types[]` | Cách hiểu | Ví dụ có thể gặp |
+| Value in `types[]` | How to Understand | Possible Example |
 | --- | --- | --- |
-| `DEFAULT` | Phụ thuộc type/tham chiếu mã nguồn thông thường | Type của module A được module B tham chiếu |
-| `USES_COMPONENT` | Phụ thuộc vào Spring bean/component của module đích | `orders` tiêm và gọi `PaymentService` thuộc `payments` |
-| `EVENT_LISTENER` | Quan hệ phụ thuộc phát sinh từ event listener | `inventory` khai báo listener nhận `OrderPlaced` thuộc `orders` |
+| `DEFAULT` | Regular type / source-code reference dependency | A type from module A is referenced by module B |
+| `USES_COMPONENT` | Dependency on a Spring bean/component of the target module | `orders` injects and calls `PaymentService` belonging to `payments` |
+| `EVENT_LISTENER` | Dependency relationship arising from an event listener | `inventory` declares a listener receiving `OrderPlaced` belonging to `orders` |
 
-### 5.1. `types[]` là một mảng, không phải một giá trị đơn
+### 5.1. `types[]` Is an Array, Not a Single Value
 
-Một module có thể phụ thuộc cùng một module đích theo nhiều cách. Do đó, dạng:
+A module can depend on the same target module in multiple ways. Therefore, a form like:
 
 ~~~json
 {
@@ -157,26 +157,26 @@ Một module có thể phụ thuộc cùng một module đích theo nhiều các
 }
 ~~~
 
-có nghĩa là hệ thống nhận diện **cả hai kiểu phụ thuộc** đến `orders`. Nó không nói có đúng hai lần gọi hay có đúng hai bean. Đây là **phân loại quan hệ kiến trúc**, không phải bộ đếm runtime.
+means the system detects **both dependency types** to `orders`. It does not say there are exactly two calls or exactly two beans. This is an **architectural relationship classification**, not a runtime counter.
 
-### 5.2. Không suy ra sự kiện đã được xử lý thành công
+### 5.2. Do Not Infer That an Event Was Processed Successfully
 
-Nếu thấy `inventory.dependencies[].types` chứa `EVENT_LISTENER`, bạn có bằng chứng rằng **mô hình** nhận diện quan hệ listener/event. Kết quả đó không chứng minh:
+If you see `inventory.dependencies[].types` containing `EVENT_LISTENER`, you have evidence that the **model** recognizes a listener/event relationship. That result does not prove:
 
-- Sự kiện `OrderPlaced` đã thực sự được publish khi chạy.
-- Listener `inventory` đã chạy ở mọi tình huống.
-- Listener đã commit thay đổi thành công hoặc đã hoàn thành retry.
-- Trace context giữa publisher và listener đã được truyền qua ranh giới bất đồng bộ.
+- That the `OrderPlaced` event was actually published at runtime.
+- That the `inventory` listener ran in every scenario.
+- That the listener committed changes successfully or completed retries.
+- That trace context between publisher and listener was propagated across an asynchronous boundary.
 
-Các câu hỏi vận hành này cần event publication registry, metrics, logs hoặc tracing tùy mục tiêu điều tra.
+These operational questions require the event publication registry, metrics, logs, or tracing depending on the investigation goal.
 
-## 6. Cách bật và truy cập module actuator
+## 6. How to Enable and Access the Module Actuator
 
-Cần hai nhóm điều kiện: **có dependency cung cấp endpoint** và **Spring Boot cho phép truy cập endpoint**.
+Two sets of conditions are required: **having the dependencies that provide the endpoint** and **Spring Boot allowing access to the endpoint**.
 
-### 6.1. Thêm dependency
+### 6.1. Adding Dependencies
 
-**Cách 1 — Chỉ cần module actuator:** với một ứng dụng Gradle đã có Spring Boot và quản lý phiên bản Spring Modulith tương thích:
+**Option 1 — Module actuator only:** for a Gradle application that already has Spring Boot and compatible Spring Modulith version management:
 
 ~~~gradle
 dependencies {
@@ -185,7 +185,7 @@ dependencies {
 }
 ~~~
 
-**Cách 2 — Cần actuator cùng observability của Spring Modulith:**
+**Option 2 — Actuator together with Spring Modulith observability:**
 
 ~~~gradle
 dependencies {
@@ -193,13 +193,13 @@ dependencies {
 }
 ~~~
 
-`spring-modulith-starter-insight` gom khả năng Actuator và Modulith observability. Việc **xuất traces sang backend** như Zipkin/Tempo/Jaeger vẫn cần cấu hình và dependency tracing/exporter phù hợp theo phiên bản Spring Boot. Thêm `starter-insight` một mình không khiến dữ liệu trace tự xuất hiện trong dashboard.
+`spring-modulith-starter-insight` bundles Actuator capabilities and Modulith observability. **Exporting traces to a backend** such as Zipkin/Tempo/Jaeger still requires appropriate tracing/exporter dependencies and configuration matching the Spring Boot version. Adding `starter-insight` alone does not make trace data automatically appear in a dashboard.
 
-Các ví dụ Gradle trên **giả định dự án đã quản lý phiên bản dependency**, chẳng hạn dùng Spring Modulith BOM tương thích với phiên bản Spring Boot. Nếu không có cơ chế quản lý phiên bản, bạn phải khai báo phiên bản cụ thể nhất quán với dự án. Không sao chép số phiên bản trong một bài viết mà chưa đối chiếu compatibility matrix của hệ thống đang dùng.
+The Gradle examples above **assume the project already manages dependency versions**, such as using a Spring Modulith BOM compatible with the Spring Boot version. Without a version management mechanism, you must declare explicit versions consistent with the project. Do not copy version numbers from an article without checking the compatibility matrix of the system in use.
 
-### 6.2. Cho phép expose endpoint qua HTTP
+### 6.2. Allowing Endpoint Exposure over HTTP
 
-Ví dụ `application.yml`:
+Example `application.yml`:
 
 ~~~yaml
 management:
@@ -209,20 +209,20 @@ management:
         include: "health,info,modulith"
 ~~~
 
-Mặc định, Spring Boot chỉ expose một tập endpoint hạn chế qua HTTP (thường là `health`). Do đó, có dependency chưa chắc đã truy cập được `/actuator/modulith` qua HTTP. Bạn phải kiểm tra cả **endpoint availability/access**, cấu hình **web exposure**, và quyền truy cập nếu ứng dụng có Spring Security hoặc bộ lọc mạng.
+By default, Spring Boot only exposes a limited set of endpoints over HTTP (usually `health`). Therefore, having the dependency does not guarantee `/actuator/modulith` is accessible over HTTP. You must check **endpoint availability/access**, **web exposure** configuration, and access permissions if the application has Spring Security or network filters.
 
-### 6.3. Truy cập
+### 6.3. Accessing the Endpoint
 
-Với ứng dụng web chạy ở `localhost:8080`, context path và management base path mặc định:
+For a web application running on `localhost:8080` with the default context path and management base path:
 
 ~~~bash
 curl -i http://localhost:8080/actuator
 curl -i http://localhost:8080/actuator/modulith
 ~~~
 
-Lệnh đầu trả về danh sách resource liên kết của Actuator, trong đó có thể thấy liên kết `modulith` nếu được công bố. Lệnh thứ hai trả về JSON cấu trúc application module.
+The first command returns the list of Actuator resource links, where the `modulith` link may appear if published. The second command returns the application module structure JSON.
 
-Ví dụ phần liên kết có thể gặp trong `GET /actuator`:
+Example of the links section you might see in `GET /actuator`:
 
 ~~~json
 {
@@ -237,53 +237,53 @@ Ví dụ phần liên kết có thể gặp trong `GET /actuator`:
 }
 ~~~
 
-Địa chỉ cổng/đường dẫn sẽ khác nếu ứng dụng thiết lập `management.server.port`, `management.endpoints.web.base-path` hoặc context path. Liên kết discovery cũng có thể không xuất hiện nếu đã tắt discovery; khi đó cần kiểm tra cấu hình endpoint trực tiếp.
+The port/path will differ if the application configures `management.server.port`, `management.endpoints.web.base-path`, or a context path. Discovery links may also be absent if discovery is disabled; in that case, check the endpoint configuration directly.
 
-### 6.4. Đọc dữ liệu bằng công cụ dòng lệnh
+### 6.4. Reading Data with Command-Line Tools
 
-Nếu có `jq`:
+If `jq` is available:
 
 ~~~bash
-# Xem toàn bộ cấu trúc với định dạng dễ đọc
+# View the entire structure in a readable format
 curl -fsS http://localhost:8080/actuator/modulith | jq .
 
-# Tên kỹ thuật của các module được nhận diện
+# Technical names of the detected modules
 curl -fsS http://localhost:8080/actuator/modulith | jq -r 'keys[]'
 
-# Dependency đi ra từ module orders
+# Outgoing dependencies from the orders module
 curl -fsS http://localhost:8080/actuator/modulith | jq '.orders.dependencies'
 
-# Các module đang phụ thuộc vào orders
+# Modules that depend on orders
 curl -fsS http://localhost:8080/actuator/modulith \
   | jq -r 'to_entries[] | select(any(.value.dependencies[]?; .target == "orders")) | .key'
 ~~~
 
-Truy vấn cuối rất hữu ích khi muốn biết **module nào đang sử dụng `orders`**: thay vì chỉ đọc `orders.dependencies` (phụ thuộc **đi ra**), ta duyệt các module khác để tìm tham chiếu có `target=orders` (phụ thuộc **đi vào**).
+The last query is very useful when you want to know **which modules are using `orders`**: instead of only reading `orders.dependencies` (**outgoing** dependencies), we iterate over the other modules to find references with `target=orders` (**incoming** dependencies).
 
-## 7. Ứng dụng kết quả để kiểm chứng kiến trúc
+## 7. Using the Output to Verify Architecture
 
-### 7.1. Đối chiếu ranh giới package
+### 7.1. Cross-Checking Package Boundaries
 
-`basePackage` hỗ trợ kiểm tra rằng các phần nghiệp vụ được nhận diện thành những module như mong muốn. Ví dụ:
+`basePackage` helps verify that business areas are recognized as the intended modules. For example:
 
-| Kỳ vọng | Kiểm tra ở response |
+| Expectation | Check in Response |
 | --- | --- |
-| Có application module `orders` | JSON có khóa top-level `orders` |
-| Module `orders` nằm ở package dự kiến | `orders.basePackage` tương ứng với package đã thiết kế |
-| `inventory` phụ thuộc `orders` vì nhận event | Có `inventory.dependencies[].target = orders` và kiểu phù hợp |
-| `orders` dùng payment service | Có dependency từ `orders` tới `payments` với `USES_COMPONENT` nếu được nhận diện |
+| Application module `orders` exists | JSON has top-level key `orders` |
+| Module `orders` resides in the expected package | `orders.basePackage` matches the designed package |
+| `inventory` depends on `orders` by receiving events | `inventory.dependencies[].target = orders` exists with the appropriate type |
+| `orders` uses a payment service | Dependency exists from `orders` to `payments` with `USES_COMPONENT` if detected |
 
-Nếu thiếu module hoặc package không như dự kiến, kiểm tra base package của Spring Boot application, quy tắc nhận diện module của Spring Modulith, nested module, và các customizations trong production code. Cấu hình phát hiện module chỉ có trong test source không nhất thiết được Actuator dùng khi chạy ứng dụng thật.
+If a module is missing or the package is not as expected, check the Spring Boot application's base package, Spring Modulith's module detection rules, nested modules, and customizations in production code. Module detection configurations present only in test sources are not necessarily used by Actuator when running the real application.
 
-### 7.2. Phân tích chiều phụ thuộc
+### 7.2. Analyzing Dependency Direction
 
-Giả sử một hệ thống kỳ vọng `shipping` chỉ tiêu thụ API/event từ `orders`, nhưng response lại cho thấy `orders.dependencies[]` trỏ tới `shipping`. Đây là tín hiệu cần kiểm tra có dependency từ đơn hàng sang vận chuyển ngoài thiết kế hay không.
+Suppose a system expects `shipping` to only consume APIs/events from `orders`, yet the response shows `orders.dependencies[]` pointing to `shipping`. This is a signal to check whether an unintended dependency from orders to shipping exists outside the design.
 
-Cần đọc **kiểu dependency** trước khi kết luận, vì một reference type, một bean call và một event listener có ý nghĩa kỹ thuật khác nhau. Actuator giúp **phát hiện điều cần điều tra**; việc dependency có **vi phạm quy tắc cho phép hay không** phải đối chiếu với thiết kế và kiểm thử kiến trúc.
+You should inspect the **dependency type** before drawing conclusions, because a type reference, a bean call, and an event listener have different technical meanings. Actuator helps **spot what needs investigation**; whether a dependency **violates allowed rules** must be cross-checked against the design and architectural tests.
 
-### 7.3. Kết hợp với `ApplicationModules.verify()`
+### 7.3. Combining with `ApplicationModules.verify()`
 
-Khi cần **xác minh ràng buộc cấu trúc**, dùng API kiểm thử của Spring Modulith thay vì xem sự hiện diện của endpoint như bằng chứng dự án đã pass kiểm tra kiến trúc:
+When you need to **verify structural constraints**, use Spring Modulith's testing API instead of treating the presence of the endpoint as proof that the project passed architectural checks:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -298,124 +298,124 @@ class ModularityTests {
 }
 ~~~
 
-`ShopApplication` là lớp `@SpringBootApplication` của ví dụ; cần thêm dependency test tương ứng với phiên bản Modulith. Phép `verify()` giúp phát hiện những vi phạm kiến trúc mà Spring Modulith kiểm tra, chẳng hạn phụ thuộc tới package nội bộ không được expose hoặc vấn đề ràng buộc dependency. **Actuator công bố cấu trúc, còn verify xác minh cấu trúc theo quy tắc.**
+`ShopApplication` is the `@SpringBootApplication` class of the example; you need to add the test dependency matching your Modulith version. Calling `verify()` detects architectural violations checked by Spring Modulith, such as dependencies on unexposed internal packages or dependency constraint issues. **Actuator publishes the structure, while `verify()` validates the structure against rules.**
 
-### 7.4. Kết hợp với tài liệu module graph
+### 7.4. Combining with Module Graph Documentation
 
-Spring Modulith còn cung cấp cơ chế sinh tài liệu/diagram (ví dụ `Documenter`) dựa trên mô hình `ApplicationModules`. Có thể dùng Actuator để xem **mô hình được nhận diện trong ứng dụng đã khởi chạy**, sau đó đối chiếu với sơ đồ và tài liệu được tạo ở giai đoạn phát triển.
+Spring Modulith also provides a documentation/diagram generation mechanism (such as `Documenter`) based on the `ApplicationModules` model. You can use Actuator to inspect the **model recognized in the running application**, then compare it with diagrams and documentation generated during development.
 
-Kết quả Actuator là JSON mô tả quan hệ module; nó **không mặc nhiên trả một file SVG/Mermaid/PlantUML đã dựng sẵn**. Muốn tạo hình hoặc báo cáo thiết kế, dùng công cụ tài liệu hoặc tự chuyển đổi dữ liệu JSON thành đồ thị.
+The Actuator output is JSON describing module relationships; it **does not by default return a pre-rendered SVG/Mermaid/PlantUML file**. To create diagrams or design reports, use the documentation tool or convert the JSON data into a graph yourself.
 
-## 8. Actuator, tracing và event metrics: những công cụ bổ sung
+## 8. Actuator, Tracing, and Event Metrics: Complementary Tools
 
-Để tránh dùng sai công cụ, phân biệt chức năng:
+To avoid using the wrong tool, distinguish their roles:
 
-| Công cụ / dữ liệu | Trả lời câu hỏi | Đặc trưng |
+| Tool / Data | Question Answered | Characteristics |
 | --- | --- | --- |
-| **`GET /actuator/modulith`** | Có module nào? Package gốc? Phụ thuộc vào module nào? | Cấu trúc ứng dụng; JSON module/dependency |
-| **Module graph / tài liệu được sinh** | Kiến trúc module trông như thế nào trên sơ đồ/tài liệu? | Trình bày trực quan cấu trúc và ranh giới |
-| **Module entry span trong distributed tracing** | Khi một luồng chạy, request đã đi vào module nào và mất bao lâu? | Một tương tác runtime cụ thể; có trace/span context |
-| **Event publication metrics** | Bao nhiêu event đã được publish theo các chiều đo được instrument? | Dữ liệu đếm/xu hướng; không chứng minh listener đã xử lý thành công |
-| **Event publication registry / logs** | Publication nào đã/chưa được hoàn tất, lỗi nào xảy ra? | Tùy cấu hình registry, logs và cơ chế xử lý sự kiện |
-| **`ApplicationModules.verify()`** | Cấu trúc hiện tại có vi phạm một số quy tắc module được kiểm tra không? | Xác minh kiến trúc trong test/build |
+| **`GET /actuator/modulith`** | Which modules exist? Root packages? Which modules do they depend on? | Application structure; module/dependency JSON |
+| **Generated module graph / documentation** | What does the module architecture look like in diagrams/docs? | Visual presentation of structure and boundaries |
+| **Module entry spans in distributed tracing** | When a flow executes, which modules did the request enter and how long did it take? | A specific runtime interaction; includes trace/span context |
+| **Event publication metrics** | How many events were published across instrumented dimensions? | Count/trend data; does not prove listeners processed successfully |
+| **Event publication registry / logs** | Which publications completed or remain incomplete, and what errors occurred? | Depends on registry configuration, logs, and event handling mechanism |
+| **`ApplicationModules.verify()`** | Does the current structure violate any checked module rules? | Architecture verification during test/build |
 
-Các loại dữ liệu thường được kết hợp trong điều tra:
+These data types are commonly combined during an investigation:
 
-1. **Actuator:** Kiểm tra `inventory` được nhận diện có quan hệ listener tới `orders` hay không.
-2. **Metric/event publication:** Xem ứng dụng có ghi nhận việc publish `OrderPlaced` không.
-3. **Trace/log:** Xem listener có chạy, bao lâu, có lỗi không và quan hệ trace context thế nào.
-4. **Kiểm thử kiến trúc:** Xác minh các quan hệ package/API tuân thủ quy tắc cấu trúc.
+1. **Actuator:** Check whether `inventory` is recognized as having a listener relationship to `orders`.
+2. **Metrics / event publication:** Check whether the application recorded publishing `OrderPlaced`.
+3. **Traces / logs:** Check whether the listener ran, how long it took, whether any error occurred, and how trace context is linked.
+4. **Architectural tests:** Verify that package/API relationships comply with structural rules.
 
-Một trace không thể thay thế toàn bộ module graph; ngược lại, JSON của actuator không chứng minh một luồng đã chạy thành công.
+A single trace cannot replace the entire module graph; conversely, Actuator JSON does not prove that a flow ran successfully.
 
-## 9. Các giới hạn và cách hiểu đúng
+## 9. Limitations and Correct Mental Models
 
-| Nhận định dễ nhầm | Cách hiểu chính xác |
+| Common Misconception | Accurate Understanding |
 | --- | --- |
-| “`/actuator/modulith` là danh sách mọi request đã gọi vào module.” | Endpoint trả **mô hình module**, không trả lịch sử request. |
-| “Không có `dependencies` nghĩa là không có ai sử dụng module.” | `dependencies` chỉ liệt kê **phụ thuộc đi ra**; để tìm ai sử dụng module, hãy truy vấn các module khác trỏ tới nó. |
-| “`EVENT_LISTENER` là mũi tên publisher gửi tới consumer.” | Dependency chỉ chiều **consumer phụ thuộc vào type/module cung cấp event**. |
-| “Có `EVENT_LISTENER` nghĩa là event đã xử lý thành công.” | Quan hệ được nhận diện ở mức code/model; trạng thái xử lý runtime cần nguồn quan sát khác. |
-| “`USES_COMPONENT` cho biết số lần gọi hoặc thời gian xử lý.” | Đây là loại quan hệ sử dụng Spring component, không phải counter/timer. |
-| “`displayName` là khóa định danh để tra dependency.” | `target` tham chiếu **technical module name**. |
-| “Có endpoint là đã tự động có trace dashboard.” | Cần instrumentation, tracing backend/exporter, context propagation và sampling phù hợp. |
-| “Endpoint hiện ra nghĩa là kiến trúc đã verify pass.” | Muốn kiểm tra ràng buộc kiến trúc, chạy `ApplicationModules.verify()` hoặc quy trình kiểm thử tương đương. |
-| “Module graph trong Actuator sẽ đổi ngay khi mã nguồn đang chỉnh sửa.” | Mô hình phản ánh ứng dụng đã build/khởi chạy; thay mã nguồn thường cần build/deploy/restart để có dữ liệu mới. |
+| "`/actuator/modulith` is a list of all requests that called into modules." | The endpoint returns the **module model**, not request history. |
+| "Having no `dependencies` means nobody uses the module." | `dependencies` only lists **outgoing dependencies**; to find who uses a module, query other modules pointing to it. |
+| "`EVENT_LISTENER` is an arrow from publisher sending to consumer." | The dependency points from **consumer depending on the type/module providing the event**. |
+| "Having `EVENT_LISTENER` means the event was processed successfully." | The relationship is detected at the code/model level; runtime processing status requires other observability sources. |
+| "`USES_COMPONENT` shows call counts or processing duration." | It is a Spring component usage relationship type, not a counter/timer. |
+| "`displayName` is the identifier key for looking up dependencies." | `target` references the **technical module name**. |
+| "Having the endpoint means you automatically have trace dashboards." | Appropriate instrumentation, tracing backend/exporter, context propagation, and sampling are required. |
+| "The endpoint appearing means architectural verification passed." | To check architectural constraints, run `ApplicationModules.verify()` or an equivalent test suite. |
+| "The module graph in Actuator changes immediately while editing source code." | The model reflects the built/started application; code changes usually require rebuilding/redeploying/restarting for new data. |
 
-### 9.1. Bảo mật khi expose endpoint
+### 9.1. Security When Exposing the Endpoint
 
-Dù chỉ trả dữ liệu cấu trúc, JSON có thể tiết lộ package, tên module và hướng phụ thuộc của hệ thống. Trong môi trường production, nên giới hạn khả năng truy cập `/actuator/modulith` cho người hoặc hệ thống quản trị có quyền.
+Even though it only returns structural data, the JSON can reveal packages, module names, and dependency directions of the system. In production environments, access to `/actuator/modulith` should be restricted to authorized administrators or management systems.
 
-Chỉ expose những endpoint thực sự cần, dùng Spring Security hoặc rào chắn mạng, và cân nhắc management port riêng. Không nên bật rộng `management.endpoints.web.exposure.include: "*"` cho môi trường công khai chỉ để xem một endpoint.
+Expose only the endpoints actually needed, use Spring Security or network barriers, and consider a separate management port. You should not broadly enable `management.endpoints.web.exposure.include: "*"` in a public environment just to view a single endpoint.
 
-### 9.2. Khi bị lỗi HTTP
+### 9.2. Troubleshooting HTTP Errors
 
-| Triệu chứng | Nơi cần kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| `404 Not Found` | Dependency Modulith Actuator; cấu hình web exposure; base path/port; endpoint access có bị vô hiệu hóa không |
-| `401 Unauthorized` / `403 Forbidden` | Spring Security, xác thực, phân quyền hoặc gateway |
-| Có `/actuator` nhưng không có liên kết `modulith` | Endpoint không được expose/khả dụng hoặc discovery bị tắt |
-| JSON thiếu module dự kiến | Vùng base package, quy tắc phát hiện/customization module, cấu hình production source |
-| Dependency hiển thị ngược với luồng event mong đợi | Phân biệt **chiều phụ thuộc code** với **chiều kích hoạt runtime** |
+| `404 Not Found` | Modulith Actuator dependency; web exposure configuration; base path/port; whether endpoint access is disabled |
+| `401 Unauthorized` / `403 Forbidden` | Spring Security, authentication, authorization, or gateway |
+| `/actuator` works but has no `modulith` link | Endpoint is not exposed/available or discovery is disabled |
+| JSON is missing an expected module | Base package scope, module detection/customization rules, production source configuration |
+| Dependency appears reversed compared to expected event flow | Distinguish **code dependency direction** from **runtime trigger direction** |
 
-## 10. Bài thực hành
+## 10. Exercises
 
-### Bài 1 — Đọc cấu trúc JSON
+### Exercise 1 — Reading the JSON Structure
 
-Xét response trong mục 4, hãy trả lời:
+Consider the response in Section 4 and answer:
 
-1. Có bao nhiêu application module?
-2. Module nào phụ thuộc `payments` và theo kiểu nào?
-3. Module nào phụ thuộc `orders` và vì sao có thể là `EVENT_LISTENER`?
-4. `payments.dependencies = []` có đồng nghĩa `payments` không được ai gọi không?
+1. How many application modules are there?
+2. Which module depends on `payments` and with what type?
+3. Which module depends on `orders` and why might it be `EVENT_LISTENER`?
+4. Does `payments.dependencies = []` mean nothing calls `payments`?
 
-**Gợi ý đáp án:** Có ba module; `orders` phụ thuộc `payments` qua `USES_COMPONENT`; `inventory` phụ thuộc `orders` qua kiểu event listener; danh sách rỗng của `payments` không nói lên dependency **đi vào**.
+**Answer hint:** There are three modules; `orders` depends on `payments` via `USES_COMPONENT`; `inventory` depends on `orders` via the event listener type; the empty list on `payments` says nothing about **incoming** dependencies.
 
-### Bài 2 — So sánh mô hình với thiết kế
+### Exercise 2 — Comparing the Model Against Design
 
-Trong một ứng dụng lab dùng Modulith:
+In a lab application using Modulith:
 
-1. Thêm dependency và exposure để gọi được `GET /actuator/modulith`.
-2. Ghi lại tất cả technical module name và `basePackage`.
-3. Với từng module, liệt kê `dependencies[].target` và `types[]`.
-4. Đối chiếu với module graph hoặc sơ đồ kiến trúc được nhóm thiết kế.
-5. Chọn một dependency và giải thích bằng tham chiếu mã nguồn/bean/event listener tương ứng.
+1. Add the dependencies and exposure configuration so you can call `GET /actuator/modulith`.
+2. Record all technical module names and `basePackage` values.
+3. For each module, list `dependencies[].target` and `types[]`.
+4. Cross-check with the module graph or architectural diagram designed by the team.
+5. Pick one dependency and explain it by referencing the corresponding source code, bean, or event listener.
 
-Ghi chú trong báo cáo rằng response lấy từ **bản build và lần khởi chạy nào**, tránh so sánh dữ liệu từ các phiên bản ứng dụng khác nhau.
+Note in your report **which build and run** the response came from to avoid comparing data across different application versions.
 
-### Bài 3 — Phân biệt dữ liệu tĩnh và runtime
+### Exercise 3 — Distinguishing Static and Runtime Data
 
-Cho tình huống “`inventory` không cập nhật tồn kho sau khi đặt hàng”:
+Given the scenario "`inventory` did not update stock after placing an order":
 
-1. Chỉ ra câu hỏi nào `/actuator/modulith` **có thể** trả lời.
-2. Chỉ ra câu hỏi nào cần event registry, metric, log hoặc trace.
-3. Giải thích tại sao việc thấy `inventory → orders` kiểu `EVENT_LISTENER` chưa đủ để kết luận listener đã chạy thành công.
+1. Identify which questions `/actuator/modulith` **can** answer.
+2. Identify which questions require the event registry, metrics, logs, or traces.
+3. Explain why seeing `inventory → orders` with type `EVENT_LISTENER` is not sufficient to conclude the listener executed successfully.
 
-### Bài 4 — Tìm phụ thuộc ngược
+### Exercise 4 — Finding Reverse Dependencies
 
-Cho mẫu JSON có `orders`, `payments`, `inventory`, hãy viết biểu thức `jq` tìm mọi module **phụ thuộc vào `orders`**. Đối chiếu kết quả với lệnh chỉ đọc `.orders.dependencies` và giải thích sự khác nhau giữa **incoming** và **outgoing** dependencies.
+Given the sample JSON containing `orders`, `payments`, and `inventory`, write a `jq` expression to find every module that **depends on `orders`**. Compare the result with the command that only reads `.orders.dependencies` and explain the difference between **incoming** and **outgoing** dependencies.
 
-## 11. Tự kiểm tra nhanh
+## 11. Quick Self-Check
 
-1. HTTP endpoint của Spring Modulith Actuator có ID là gì?
-2. Trường nào cho biết package gốc của một module?
-3. `dependencies[].target` trỏ đến `displayName` hay technical module name?
-4. Ba loại dependency mà tài liệu chính thức mô tả là gì?
-5. Vì sao event consumer có thể phụ thuộc vào event publisher về mặt mã nguồn, dù luồng event chạy theo hướng ngược lại?
-6. Vì sao không dùng `/actuator/modulith` để xác nhận một event listener đã xử lý xong?
-7. Cần thêm điều kiện nào ngoài dependency để có thể gọi endpoint qua HTTP?
-8. Công cụ nào của Spring Modulith nên sử dụng để **verify** quy tắc ranh giới kiến trúc?
+1. What is the ID of the Spring Modulith Actuator HTTP endpoint?
+2. Which field indicates the root package of a module?
+3. Does `dependencies[].target` point to `displayName` or the technical module name?
+4. What are the three dependency types described in the official documentation?
+5. Why can an event consumer depend on an event publisher in source code even though the event flows in the opposite direction?
+6. Why shouldn't `/actuator/modulith` be used to confirm that an event listener finished processing?
+7. What additional condition is needed besides the dependency to call the endpoint over HTTP?
+8. Which Spring Modulith tool should be used to **verify** architectural boundary rules?
 
-## 12. Tóm tắt
+## 12. Summary
 
-**Spring Modulith Actuator công bố một bản đồ kiến trúc dạng JSON tại `/actuator/modulith`.** Bản đồ cho biết tên kỹ thuật/tên hiển thị của module, base package, quan hệ module lồng nhau khi có, và các dependency **đi ra** được phân loại thành `DEFAULT`, `USES_COMPONENT` hoặc `EVENT_LISTENER`. Đây là một kênh quan sát **cấu trúc** rất hữu ích để đối chiếu ranh giới mô-đun với mô hình thiết kế.
+**Spring Modulith Actuator publishes an architectural map in JSON format at `/actuator/modulith`.** The map shows each module's technical/display name, base package, nested module relationships when present, and **outgoing** dependencies classified as `DEFAULT`, `USES_COMPONENT`, or `EVENT_LISTENER`. It is a very useful **structural** observation channel for cross-checking module boundaries against the design model.
 
-Khi cần biết hệ thống **đã chạy như thế nào**, hãy kết hợp trace, event metrics, logs và context propagation. Khi cần biết quan hệ kiến trúc **có hợp lệ hay không**, hãy chạy kiểm thử xác minh cấu trúc. Hiểu đúng vai trò từng công cụ giúp tránh kết luận sai từ JSON actuator.
+When you need to know **how the system behaved at runtime**, combine traces, event metrics, logs, and context propagation. When you need to know **whether architectural relationships are valid**, run structural verification tests. Understanding the exact role of each tool prevents drawing false conclusions from Actuator JSON.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Modulith — Production-ready Features: Application Module Actuator, mô tả JSON và dependency types](https://docs.spring.io/spring-modulith/reference/production-ready.html).
-- [Spring Modulith — Fundamentals: Application Modules và cấu trúc module](https://docs.spring.io/spring-modulith/reference/fundamentals.html).
+- [Spring Modulith — Production-ready Features: Application Module Actuator, JSON description, and dependency types](https://docs.spring.io/spring-modulith/reference/production-ready.html).
+- [Spring Modulith — Fundamentals: Application Modules and module structure](https://docs.spring.io/spring-modulith/reference/fundamentals.html).
 - [Spring Modulith — Verifying Application Module Structure](https://docs.spring.io/spring-modulith/reference/verification.html).
-- [Spring Boot — Actuator Endpoints: endpoint availability, exposure và security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
-- [Spring Modulith — Appendix: artifact spring-modulith-actuator và starter](https://docs.spring.io/spring-modulith/reference/appendix.html).
+- [Spring Boot — Actuator Endpoints: endpoint availability, exposure, and security](https://docs.spring.io/spring-boot/reference/actuator/endpoints.html).
+- [Spring Modulith — Appendix: spring-modulith-actuator artifact and starters](https://docs.spring.io/spring-modulith/reference/appendix.html).
